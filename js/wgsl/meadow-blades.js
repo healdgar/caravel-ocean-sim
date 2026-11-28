@@ -70,7 +70,7 @@ export const MEADOW_BLADE_DRAW_WORDS = 16;
 // ground and the litters under trees, js/meadow-crops.js) of at most MEADOW_SPECIES_MOST species in all.
 export const MEADOW_MIXES = MEADOW_LITTER_MIX + MEADOW_LITTERS;
 export const MEADOW_SPECIES_MOST = 96;
-export const MEADOW_MIX_BYTES = 64, MEADOW_SPECIES_BYTES = 96;
+export const MEADOW_MIX_BYTES = 128, MEADOW_SPECIES_BYTES = 96;
 export const MEADOW_SWARD_BYTES = MEADOW_MIXES * MEADOW_MIX_BYTES + 16 + MEADOW_SPECIES_MOST * MEADOW_SPECIES_BYTES;
 // Litter is sown no farther than this (m): farther, it is the ground's own colour, and under the crowns unseen.
 export const MEADOW_LITTER_REACH = 260;
@@ -109,7 +109,8 @@ const MEADOW_SHAPE_TWIG: u32 = ${MEADOW_SHAPE.TWIG}u;
 const MEADOW_SHAPE_STRAP: u32 = ${MEADOW_SHAPE.STRAP}u;
 // A species: its colour at the foot (linear) and height (m); at the tip and width (m); its habit: where its share of
 // its mix ends (the shares summed), how far it droops at rest (0 upright, 1 laid over), how stiff it is, the share
-// bearing a head; then the shares dry and in flower; its head's colour and length (a share of the blade); and its
+// bearing a head; then the shares dry and in flower, the height of its mix's top (m) and 1 if its mix is one of the
+// meadow's, whose height its lushness sets; its head's colour and length (a share of the blade); and its
 // form: how much its height varies from plant to plant, its shape, how far it curls or cups, how far up its stalk a
 // broad leaf begins.
 struct MeadowSpecies {
@@ -123,12 +124,18 @@ struct MeadowSpecies {
 // A mix: its first species, how many, the mix between its rows (MEADOW_NO_MIX for bare ground); its mean colour from
 // above (linear) and how dense it grows (a share of the fullest); its rows (how far apart, m, 0 for none; the share
 // of a row planted; a ploughed strip's width, m, 0 for none; the bare furrow between strips, m); its plants along a
-// row (how far apart, m, 0 for none; the share planted).
+// row (how far apart, m, 0 for none; the share planted) and the mean area a plant of it shows the eye (m²): standing,
+// seen from the side, and lying, seen from above; its blades' mean colour at the foot and the share bearing a head,
+// at the tip and the share in flower, their heads' and a head's length; the share dry.
 struct MeadowMix {
   span: vec4u,
   look: vec4f,
   rows: vec4f,
-  plants: vec4f
+  plants: vec4f,
+  foot: vec4f,
+  tip: vec4f,
+  head: vec4f,
+  more: vec4f
 };
 // The pack's sward: its mixes (the meadow's three roles, the crops by MEADOW_GROUND_MIX + their code, the litters by
 // MEADOW_LITTER_MIX + their kind), the colour of its flowers, its species.
@@ -196,10 +203,14 @@ struct MeadowChoice {
   mix: u32,
   amount: f32
 };
+// How much of the fullest sward grows at a point, before its rows and furrows.
+fn meadowBladeAmount(cover: vec4f, ground: MeadowGround) -> f32 {
+  let open = select(smoothstep(0.06, 0.55, cover.r), smoothstep(0.02, 0.2, cover.r), ground.code != 0u);
+  return min(1.0, open * (1.0 - 0.7 * ground.litter) + ground.litter);
+}
 fn meadowBladeChoose(at: vec2f, cover: vec4f, ground: MeadowGround, pickLitter: f32, pickMix: f32) -> MeadowChoice {
   let worked = ground.code != 0u;
-  let open = select(smoothstep(0.06, 0.55, cover.r), smoothstep(0.02, 0.2, cover.r), worked);
-  let amount = min(1.0, open * (1.0 - 0.7 * ground.litter) + ground.litter);
+  let amount = meadowBladeAmount(cover, ground);
   if (amount <= 0.0) { return MeadowChoice(0u, 0.0); }
   if (pickLitter * amount < ground.litter) { return MeadowChoice(MEADOW_LITTER_MIX + ground.slot, amount); }
   if (!worked) {
@@ -556,6 +567,7 @@ export function meadowBladesDrawWGSL() {
 @group(0) @binding(10) var<uniform> wakes: MeadowWakeFrame;
 @group(0) @binding(11) var landCraterLookup: texture_2d<i32>;
 @group(0) @binding(12) var landCraterField: texture_2d_array<f32>;
+@group(0) @binding(13) var elevation: texture_2d<f32>;
 @group(0) @binding(15) var landLight: texture_2d<f32>;
 @group(0) @binding(16) var meadowCover: texture_2d<f32>;
 @group(0) @binding(17) var meadowGround: texture_2d<f32>;
@@ -565,6 +577,11 @@ export function meadowBladesDrawWGSL() {
 @group(0) @binding(21) var landShadowCompare: sampler_comparison;
 ` + LAND_CLOTH_SHADOW + MEADOW_BLADE_TYPES_WGSL + /* wgsl */ `
 override MEADOW_BLADE_SEGMENTS_DRAWN: u32 = 6u;
+// The view's samples a pixel, which a far splat's pixel shares out between the sward and what shows through it.
+override MEADOW_BLADE_SAMPLES: u32 = 4u;
+// Every splat splits a pixel's samples by this one pattern, so splats overlapping there agree on which are the
+// sward's and their union is its share, never more.
+const MEADOW_FIELD_SEED: u32 = 0x2c1b3c6du;
 // Straw: a dry blade's foot and tip (linear).
 const MEADOW_STRAW_FOOT = vec3f(0.092, 0.078, 0.036);
 const MEADOW_STRAW_TIP = vec3f(0.215, 0.178, 0.084);
@@ -576,7 +593,21 @@ struct MeadowBladeVarying {
   @location(3) @interpolate(flat) foot: vec3f,  // its colour at the foot and the tip (linear)
   @location(4) @interpolate(flat) tip: vec3f,
   @location(5) @interpolate(flat) info: vec4f,  // how much larger it is drawn than it is, its bend, its singe, its stature
-  @location(6) @interpolate(flat) look: vec4u   // its species, its flags (1 head, 2 flower, 4 dry, 8 flat), its seed, its shape
+  @location(6) @interpolate(flat) look: vec4u,  // its species, its flags (1 head, 2 flower, 4 dry, 8 flat), its seed, its shape
+  @location(7) @interpolate(flat) top: vec4f,   // drawn larger than it is: the sward's top about it, a plane (its normal, and
+                                                // its offset from the eye along it)
+  @location(8) @interpolate(flat) lift: f32     // and how high that top stands over the ground
+};
+struct MeadowBladeOut {
+  @location(0) colour: vec4f,
+  @builtin(sample_mask) mask: u32
+};
+// A far splat's pixel lies as deep as the sward its line of sight meets, not as the splat carrying it: what stands
+// before that point is seen in front of the sward, whatever the splat stands in front of.
+struct MeadowBladeFieldOut {
+  @location(0) colour: vec4f,
+  @builtin(sample_mask) mask: u32,
+  @builtin(frag_depth) depth: f32
 };
 
 // A piece's breadth along it (0 at its foot, 1 at its tip), by its shape: a blade tapering to its point; a leaf on
@@ -699,7 +730,21 @@ fn meadowShadowVis(world: vec3f, normal: vec3f) -> vec3f {
     footColour = mix(footColour, MEADOW_STRAW_FOOT * vary, 0.85);
     tipColour = mix(tipColour, MEADOW_STRAW_TIP * vary, 0.9);
   }
+  // Drawn larger than it is, a blade stands for the sward about it, whose top each of its pixels finds
+  // (meadowBladeFS): the plane over the ground's slope there, as high as its mix stands.
+  var top = vec4f(0.0, 1.0, 0.0, 0.0);
+  var lift = 0.0;
+  if (drawn.x > 1.8) {
+    let here = foot - meadowBladeShift();
+    let rise = meadowGroundSlope(here.xz, cfg.domain, elevation);
+    let up = normalize(vec3f(-rise.x, 1.0, -rise.y));
+    lift = sp.extra.z * select(1.0, 0.62 + 0.55 * meadowCoverAt(here.xz).b, sp.extra.w > 0.5);
+    let crown = vec3f(foot.x, meadowGroundY(here.xz, cfg.domain, elevation) + lift, foot.z);
+    top = vec4f(up, dot(up, crown - F.camPos.xyz));
+  }
   var out: MeadowBladeVarying;
+  out.top = top;
+  out.lift = lift;
   out.position = F.viewProj * vec4f(at - F.camPos.xyz, 1.0);
   out.world = at;
   out.blade = vec2f(t, across);
@@ -711,28 +756,163 @@ fn meadowShadowVis(world: vec3f, normal: vec3f) -> vec3f {
   return out;
 }
 
-// What the sward shows from here at a point (local), each pixel 'foot' metres across, seen from 'up' (the eye's
-// height over the ground, as a share of its distance): the colour of the blade whose tip is over it, the wind having
-// leaned the tips downwind, or, looking down into it, the shade between them; where a pixel holds many blades, their
-// mean. The alpha is how much of the sky the tips there see.
-fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32) -> vec4f {
+// The share of a window 'span' wide about x that lies in a train of bands 'width' wide, one every 'period' starting at
+// 0: exactly, from the train's running total, so a band narrower than a pixel shows as its share of the pixel.
+fn meadowBandShare(x: f32, period: f32, width: f32, span: f32) -> f32 {
+  let w = clamp(width, 0.0, period);
+  if (span < 1e-4 * period) { return select(0.0, 1.0, fract(x / period) * period < w); }
+  let a = x - 0.5 * span;
+  let b = x + 0.5 * span;
+  let total = (floor(b / period) - floor(a / period)) * w + min(fract(b / period) * period, w) - min(fract(a / period) * period, w);
+  return clamp(total / span, 0.0, 1.0);
+}
+// The share of a worked furlong's ground its crop, or what grows between its rows, covers, seen through a pixel whose
+// footprint there is 'foot' metres across the line of sight and 'foot / up' along it ('toward', on the ground): each
+// row, plant and furrow as much of the pixel as it fills. The crop stands 'lift' high: a line of sight that meets the
+// gap between two rows, or a furrow, reaches the ground only if it clears the crop on the gap's far side before it
+// gets there, so a gap is seen narrower by the crop's height times the line's lean across it, and not at all when
+// looked at low across.
+fn meadowBladeRowShare(at: vec2f, ground: MeadowGround, foot: f32, up: f32, toward: vec2f, lift: f32) -> f32 {
+  if (ground.code == 0u) { return 1.0; }
+  let texel = cfg.domain.z / f32(textureDimensions(meadowGround).x);
+  if (ground.edge < 0.71 * texel + 0.6) { return 1.0; }
+  let m = sward.mixes[MEADOW_GROUND_MIX + ground.code];
+  let along = vec2f(cos(ground.heading), sin(ground.heading));
+  let side = vec2f(-along.y, along.x);
+  let across = dot(at, side);
+  let deep = foot / max(up, 0.03);
+  let spanAcross = length(vec2f(foot * dot(side, vec2f(-toward.y, toward.x)), deep * dot(side, toward)));
+  let spanAlong = length(vec2f(foot * dot(along, vec2f(-toward.y, toward.x)), deep * dot(along, toward)));
+  // How far the line of sight runs over the ground, across the rows and along them, in falling through the crop.
+  let lean = lift * sqrt(max(1.0 - up * up, 0.0)) / max(up, 0.03);
+  let leanAcross = lean * dot(side, toward);
+  let leanAlong = lean * dot(along, toward);
+  var share = 1.0;
+  if (m.rows.z > 0.0) {
+    // A furrow is seen from its start to its end less the crop's shadow on it, at the end the eye looks toward.
+    let open = max(m.rows.w - abs(leanAcross), 0.0);
+    share *= 1.0 - meadowBandShare(across - max(-leanAcross, 0.0), m.rows.z, open, spanAcross);
+  }
+  if (m.rows.x > 0.0 && m.span.z == MEADOW_NO_MIX) {
+    // A row is planted about the middle of its spacing, a plant about the middle of its place along the row; each
+    // hides as much more of the ground beyond it as the line of sight leans past it there.
+    let row = m.rows.y * m.rows.x;
+    share *= meadowBandShare(across - (0.5 - 0.5 * m.rows.y) * m.rows.x + max(leanAcross, 0.0), m.rows.x, min(row + abs(leanAcross), m.rows.x), spanAcross);
+    if (m.plants.x > 0.0) {
+      let plant = m.plants.y * m.plants.x;
+      share *= meadowBandShare(dot(at, along) - (0.5 - 0.5 * m.plants.y) * m.plants.x + max(leanAlong, 0.0), m.plants.x, min(plant + abs(leanAlong), m.plants.x), spanAlong);
+    }
+  }
+  return share;
+}
+
+// A blade's shade, deep in the sward, as far up it as 't' (0 foot, 1 tip): it sees less of the sky and the sun
+// toward its foot, the more for a short one ('stature', how tall beside its kind). Under the tips the sky is seen
+// through blades: the light there greener, the deeper the more.
+fn meadowBladeShade(t: f32, stature: f32) -> f32 { return mix(0.1, 1.0, pow(t, 0.85)) * mix(0.75, 1.0, stature); }
+fn meadowBladeCanopy(t: f32) -> vec3f { return mix(vec3f(1.0), vec3f(0.7, 1.0, 0.5), 0.3 + 0.5 * (1.0 - t)); }
+// A blade's colour as far up it as 't', from its colours at the foot and the tip, its head's ('head', with how long
+// a share of the blade it is) where it bears one, the flower's where it is in flower: of a mix's many blades, those
+// shares the mean.
+fn meadowBladeAlbedo(foot: vec3f, tip: vec3f, head: vec4f, headed: f32, flowering: f32, t: f32) -> vec3f {
+  let a = mix(mix(foot, tip, smoothstep(0.04, 0.96, t)), head.rgb, headed * smoothstep(1.0 - head.w - 0.04, 1.0 - head.w, t));
+  return mix(a, sward.flower.rgb, flowering * smoothstep(0.74, 0.82, t));
+}
+// The sun through a leaf is the greener for its green, a straw's barely.
+fn meadowBladeThroughTint(dry: f32) -> vec3f { return mix(vec3f(1.25, 1.45, 0.55), vec3f(1.2), dry); }
+// How far up its blade a line of sight is stopped, falling into a sward that lays 'deep' optical depth along it from
+// its top to the ground, at 'u' (0 to 1) of the odds of its stopping on a standing blade at all.
+fn meadowBladeMet(deep: f32, u: f32) -> f32 {
+  let fall = select(u, -log(max(1.0 - u * (1.0 - exp(-deep)), 1e-6)) / deep, deep > 1e-3);
+  return clamp(1.0 - fall, 0.0, 1.0);
+}
+
+// What the sward shows where a pixel's line of sight meets its top, at a point (local), each pixel 'foot' metres
+// across, the ground there seen at 'up' (the cosine of the line of sight to it), the line running 'toward' over the
+// ground, the sward 'lift' high: its blades as each would be drawn (meadowBladeVS). A line falls into the sward until
+// a blade stops it, the more likely the more blade it has passed, so it meets most blades near their tips when it
+// comes in low and deeper when it looks down. Where a pixel holds many blades, it shows their mean ('many', at four
+// depths spaced through the odds of where a line stops); where they stand about as far apart as it is broad, the
+// one its line meets ('one', hashed by the ground under it), drawn by the same odds, so that over many pixels the one
+// is the many. Each is lit by meadowBladeFS as its blades are. What lies on the ground is met where the line gets
+// through the standing blades.
+struct MeadowFieldTop {
+  manyAlbedo: vec3f,   // the standing blades met: their mean colour, and it weighed by the sun as deep as they are
+  manySun: vec3f,      // met (sunDeep), by the sky there (canopy, shade), by the sun through them
+  manySky: vec3f,
+  manyThrough: vec3f,
+  manyDeep: vec2f,     // their mean sunDeep and shade
+  lyingAlbedo: vec3f,  // what lies on the ground: its mean colour
+  lying: f32,          // the share of the lines met that meet it
+  oneAlbedo: vec3f,    // the one piece met: its colour, how far up it (0 foot, 1 tip), its stature, which of the
+  oneT: f32,           // MEADOW_FIELD_TURNS ways it faces, 1 if it lies on the ground, 1 if dry
+  oneStature: f32,
+  oneTurn: u32,
+  oneLying: f32,
+  oneDry: f32,
+  single: f32,         // how far a pixel strays from the many toward the one: 1 where it holds one blade, 0 many
+  hides: f32           // the share of the ground there the sward hides from the eye
+};
+const MEADOW_FIELD_TURNS: u32 = 8u;
+fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32) -> MeadowFieldTop {
+  var top: MeadowFieldTop;
   let wind = meadowWindField(at, F.camPos.w, F.windP[0]);
   let speed = max(F.windP[0].z, 0.0);
   let lean = meadowWindDirection() * (0.05 + 0.20 * wind.x * smoothstep(0.5, 9.0, speed));
   let p = at - lean;
   let cover = meadowCoverAt(at + meadowBladeWarp(at));
   let lies = meadowGroundAt(at);
-  // The mean of what grows here: the meadow's mixes by the cover's role, or the furlong's crop; the litter over it.
-  let weights = meadowMixWeights(cover.g, at);
-  var mean = weights.x * sward.mixes[0].look.rgb + weights.y * sward.mixes[1].look.rgb + weights.z * sward.mixes[2].look.rgb;
-  if (lies.code != 0u) { mean = sward.mixes[MEADOW_GROUND_MIX + lies.code].look.rgb; }
+  let amount = meadowBladeAmount(cover, lies);
+  let drift = meadowBladeDrift(p);
+  // The many: the meadow's mixes by the cover's role, or the furlong's crop, and the litter under them.
+  var weights = meadowMixWeights(cover.g, at);
+  var first = 0u;
+  if (lies.code != 0u) { weights = vec3f(1.0, 0.0, 0.0); first = MEADOW_GROUND_MIX + lies.code; }
+  var footMean = vec3f(0.0); var tipMean = vec3f(0.0); var headMean = vec4f(0.0); var shares = vec3f(0.0);
+  var standing = 0.0; var flat = 0.0;
+  for (var k = 0u; k < 3u; k++) {
+    let w = weights[k];
+    if (w <= 0.0) { continue; }
+    let m = sward.mixes[first + k];
+    footMean += w * m.foot.rgb; tipMean += w * m.tip.rgb; headMean += w * m.head;
+    shares += w * vec3f(m.foot.w, m.tip.w * drift, m.more.x);
+    standing += w * m.look.w * m.plants.z; flat += w * m.look.w * m.plants.w;
+  }
+  let litterMix = sward.mixes[MEADOW_LITTER_MIX + lies.slot];
+  let litter = select(0.0, clamp(lies.litter / max(amount, 1e-4), 0.0, 1.0), amount > 0.0);
+  // The optical depth the standing blades lay along the line from the sward's top to the ground, then what lies on
+  // it: of a worked furlong only its rows and plants, and none in its furrows (meadowBladeRowShare).
+  let deep = MEADOW_BLADE_DENSITY * amount * (1.0 - litter) * standing / max(up, 0.03);
+  let bed = MEADOW_BLADE_DENSITY * amount * ((1.0 - litter) * flat + litter * litterMix.look.w * litterMix.plants.w);
+  let through = exp(-deep);
+  top.hides = (1.0 - through * exp(-bed)) * meadowBladeRowShare(at, lies, foot, up, toward, lift);
+  top.lying = through * (1.0 - exp(-bed)) / max(1.0 - through * exp(-bed), 1e-6);
+  let lyingFromLitter = litter * litterMix.look.w * litterMix.plants.w / max((1.0 - litter) * flat + litter * litterMix.look.w * litterMix.plants.w, 1e-6);
+  top.lyingAlbedo = mix(mix(footMean, tipMean, 0.5), mix(litterMix.foot.rgb, litterMix.tip.rgb, 0.5), lyingFromLitter);
+  let tint = meadowBladeThroughTint(shares.z);
+  for (var k = 0u; k < 4u; k++) {
+    let t = meadowBladeMet(deep, (f32(k) + 0.5) * 0.25);
+    let albedo = meadowBladeAlbedo(footMean, tipMean, headMean, shares.x, shares.y, t);
+    let shade = meadowBladeShade(t, 0.5);
+    let sunDeep = mix(shade, 1.0, 0.15);
+    top.manyAlbedo += 0.25 * albedo;
+    top.manySun += 0.25 * albedo * sunDeep;
+    top.manySky += 0.25 * albedo * meadowBladeCanopy(t) * shade;
+    top.manyThrough += 0.25 * tint * albedo * sunDeep;
+    top.manyDeep += 0.25 * vec2f(sunDeep, shade);
+  }
+  // The one: the piece over this pixel's patch of ground, hashed by it, drawn by the odds a line meets it. A pixel
+  // broader than a blade shows as many blades side by side as it holds widths of one, so it strays from their mean
+  // by the one's own stray over the root of that many; past a few metres a pixel, not at all.
+  if (foot > 3.0) { return top; }
   let spacing = inverseSqrt(MEADOW_BLADE_DENSITY);
   let grain = max(foot, spacing);
   let cell = vec2i(floor(p / grain));
   let h0 = continuumHash((bitcast<u32>(cell.x) * 0x8da6b343u) ^ continuumHash(bitcast<u32>(cell.y) * 0xd8163841u + 0x5bd1e995u));
-  let choice = meadowBladeChoose(at, cover, lies, meadowBladeUnit(continuumHash(h0 + 0x51ed270bu)), meadowBladeUnit(h0));
-  if (choice.amount > 0.0) { mean = mix(mean, sward.mixes[MEADOW_LITTER_MIX + lies.slot].look.rgb, clamp(lies.litter / choice.amount, 0.0, 1.0)); }
-  let span = sward.mixes[choice.mix].span;
+  let onFloor = meadowBladeUnit(continuumHash(h0 + 0x51ed270bu)) < top.lying;
+  var mixAt = first + select(select(2u, 1u, meadowBladeUnit(h0) < weights.x + weights.y), 0u, meadowBladeUnit(h0) < weights.x);
+  if (onFloor && meadowBladeUnit(continuumHash(h0 + 0x1b873593u)) < lyingFromLitter) { mixAt = MEADOW_LITTER_MIX + lies.slot; }
+  let span = sward.mixes[mixAt].span;
   let h1 = continuumHash(h0 + 0x7a2e91c5u);
   let pickSpecies = meadowBladeUnit(h1);
   var species = span.x;
@@ -741,90 +921,195 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32) -> vec4f {
     species = span.x + k + 1u;
   }
   let sp = sward.species[species];
+  top.single = sqrt(clamp(sp.tip.w / max(foot, 1e-4), 0.0, 1.0)) * (1.0 - smoothstep(2.0, 3.0, foot));
   let h2 = continuumHash(h1 + 0x4c8a5f13u);
-  // Looking down into the sward, between the tips: its shaded depth. Litter has none.
-  let lying = meadowShapeOf(sp) >= MEADOW_SHAPE_OVAL;
-  let deep = !lying && (meadowBladeUnit(continuumHash(h2 + 0x68e31da4u)) < 0.5 * smoothstep(0.2, 0.9, up));
-  let along = select(0.55 + 0.45 * meadowBladeUnit(h2), 0.12 + 0.3 * meadowBladeUnit(h2), deep);
-  var colour = mix(sp.foot.rgb, sp.tip.rgb, along) * (0.84 + 0.32 * meadowBladeUnit(continuumHash(h2 + 1u)));
   let h3 = continuumHash(h2 + 0x2545f491u);
-  if (meadowBladeUnit(h3) < sp.extra.x) { colour = mix(MEADOW_STRAW_FOOT, MEADOW_STRAW_TIP, along); }
-  if (!deep) {
-    // A head is a little of its blade, a flower less: a pixel of either is mostly blade.
-    if (meadowBladeUnit(continuumHash(h3 + 9u)) < sp.habit.w * 0.5) { colour = mix(colour, sp.head.rgb, 0.55); }
-    if (meadowBladeUnit(continuumHash(h3 + 7u)) < sp.extra.y * 0.5 * meadowBladeDrift(p)) { colour = mix(colour, sward.flower.rgb, 0.8); }
+  let lying = onFloor || (meadowShapeOf(sp) >= MEADOW_SHAPE_OVAL);
+  let t = select(meadowBladeMet(deep, meadowBladeUnit(h2)), meadowBladeUnit(h2), lying);
+  let dry = meadowBladeUnit(h3) < sp.extra.x;
+  let vary = 0.84 + 0.32 * meadowBladeUnit(continuumHash(h2 + 1u));
+  var footColour = sp.foot.rgb * vary;
+  var tipColour = sp.tip.rgb * vary;
+  if (dry) {
+    footColour = mix(footColour, MEADOW_STRAW_FOOT * vary, 0.85);
+    tipColour = mix(tipColour, MEADOW_STRAW_TIP * vary, 0.9);
   }
-  // Many blades to a pixel: the mean, the more so the more there are.
-  let single = clamp(spacing * 1.6 / max(foot, 1e-4), 0.0, 1.0);
-  let lit = select(select(0.62 + 0.38 * along, 0.22 + 0.4 * along, deep), 0.7 + 0.2 * along, lying);
-  return vec4f(mix(mean, colour, single), mix(mix(0.78, 0.52, smoothstep(0.2, 0.9, up)), lit, single));
+  let headed = select(0.0, 1.0, !lying && (meadowBladeUnit(continuumHash(h3 + 9u)) < sp.habit.w));
+  let flowering = select(0.0, 1.0, !lying && (meadowBladeUnit(continuumHash(h3 + 7u)) < sp.extra.y * drift));
+  top.oneAlbedo = meadowBladeAlbedo(footColour, tipColour, sp.head, headed, flowering, t);
+  top.oneT = t;
+  top.oneStature = meadowBladeUnit(continuumHash(h3 + 0x68e31da4u));
+  top.oneTurn = continuumHash(h3 + 0x3c6ef372u) % MEADOW_FIELD_TURNS;
+  top.oneLying = select(0.0, 1.0, lying);
+  top.oneDry = select(0.0, 1.0, dry);
+  return top;
 }
 
-@fragment fn meadowBladeFS(v: MeadowBladeVarying) -> @location(0) vec4f {
+fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
   let shift = meadowBladeShift();
-  let local = v.world - shift;
-  let toEye = F.camPos.xyz - v.world;
+  // Drawn larger than it is, a blade shows the sward its pixel's own line of sight meets, wherever that is: each of
+  // its pixels finds the sward's top (the plane it stands for, then a step onto the ground's own heights), and is
+  // drawn as the sward there, so the far sward is drawn pixel by pixel whatever the size of what carries it. Its
+  // samples are the sward's share there of all a pixel's: none past the end of a field or over a crest, where the
+  // line of sight meets no sward, and of a thin sward only those its blades hide.
+  let field = smoothstep(1.8, 5.0, v.info.x);
+  var world = v.world;
+  var share = 1.0;
+  var upFace = vec3f(0.0, 1.0, 0.0);
+  var top: MeadowFieldTop;
+  if (field > 0.0) {
+    let along = v.world - F.camPos.xyz;
+    let ray = along / max(length(along), 1e-4);
+    upFace = v.top.xyz;
+    let rise = upFace / max(upFace.y, 1e-3);
+    let meet = dot(upFace, ray);
+    var reach = v.top.w / select(meet, -1e-6, abs(meet) < 1e-6);
+    var meets = reach > 0.0;
+    reach = select(length(along), reach, meets);
+    // A step from the plane onto the sward's top over the ground as it lies, at most halfway again.
+    let first = F.camPos.xyz + ray * reach;
+    let over = first.y - (meadowGroundY(first.xz - shift.xz, cfg.domain, elevation) + v.lift);
+    let climb = dot(ray, rise);
+    reach += clamp(-over / select(climb, -1e-6, abs(climb) < 1e-6), -0.5 * reach, 0.5 * reach);
+    world = F.camPos.xyz + ray * reach;
+    let pixel = reach * 2.0 * length(F.camUp.xyz) / max(F.screen.y, 1.0);
+    let above = world.y - (meadowGroundY(world.xz - shift.xz, cfg.domain, elevation) + v.lift);
+    meets = meets && (above <= 1.5 * pixel + 0.05);
+    let toward = select(vec2f(0.0, 1.0), normalize(ray.xz), dot(ray.xz, ray.xz) > 1e-8);
+    top = meadowBladeFieldTop(world.xz - shift.xz, pixel, max(abs(meet), 0.03), toward, v.lift);
+    share = mix(1.0, select(0.0, top.hides, meets), field);
+    world = mix(v.world, world, field);
+  }
+  let local = world - shift;
+  let toEye = F.camPos.xyz - world;
   let dist = length(toEye);
   let view = toEye / max(dist, 1e-4);
-  let t = clamp(v.blade.x, 0.0, 1.0);
-  let flags = v.look.y;
-  let sp = sward.species[v.look.x];
   let lying = v.look.w >= MEADOW_SHAPE_OVAL;
-  var albedo = mix(v.foot, v.tip, smoothstep(0.04, 0.96, t));
-  if ((flags & 1u) != 0u) { albedo = mix(albedo, sp.head.rgb, smoothstep(1.0 - sp.head.w - 0.04, 1.0 - sp.head.w, t)); }
-  if ((flags & 2u) != 0u) { albedo = mix(albedo, sward.flower.rgb, smoothstep(0.74, 0.82, t)); }
-  // Deep in the sward a blade sees less of the sky and the sun: darker toward its foot, the more for a short one.
-  // Litter lies under what stands over it, some pieces deeper in it than others.
-  var shade = select(mix(0.1, 1.0, pow(t, 0.85)) * mix(0.75, 1.0, v.info.w), mix(0.5, 0.92, v.info.w), lying);
   var n = normalize(v.normal);
-  // Drawn larger than it is, a blade shows the sward where it is drawn: the tips over each pixel, leaned by the wind.
-  let field = smoothstep(1.8, 5.0, v.info.x);
-  let windDir = meadowWindDirection();
-  if (field > 0.0) {
-    let foot = dist * 2.0 * length(F.camUp.xyz) / max(F.screen.y, 1.0);
-    let top = meadowBladeFieldTop(local.xz, foot, abs(view.y));
-    albedo = mix(albedo, top.rgb, field);
-    shade = mix(shade, top.a * mix(0.72, 1.0, t), field);
-    let laid = vec3f(windDir.x, 0.0, windDir.y) * (0.25 + 0.6 * v.info.y);
-    n = normalize(mix(n, normalize(vec3f(0.0, 1.0, 0.0) + laid), field));
-  }
-  // A gust lays the blades over, and their faces catch the sky: the wind's bands across the meadow.
-  let crest = smoothstep(0.05, 0.34, v.info.y);
-  if (!lying) { albedo *= mix(0.84, 1.16, crest); }
-  let singe = v.info.z * smoothstep(0.35, 0.92, t);
-  if (singe > 0.001) { albedo = mix(albedo, mix(vec3f(0.022, 0.016, 0.011), vec3f(0.11, 0.048, 0.014), smoothstep(0.7, 0.98, t)), singe * 0.88); }
-  // Lit on the face the eye sees.
   if (dot(n, view) < 0.0) { n = -n; }
+  // The light where it is: the sun, as much as reaches it past the land's and the clouds' shadows, the moon's.
   let L = F.sunDir.xyz;
   let landUV = (local.xz - cfg.domain.xy) / cfg.domain.z + 0.5;
   let edge = min(min(landUV.x, 1.0 - landUV.x), min(landUV.y, 1.0 - landUV.y));
   let inDomain = select(0.0, smoothstep(0.0, 0.08, edge), cfg.more.z != 0u);
   let baked = textureSampleLevel(landLight, sampC, clamp(landUV, vec2f(0.0), vec2f(1.0)), 0.0).rg;
   var castShadow = vec3f(1.0);
-  if (dist < 220.0) { castShadow = meadowShadowVis(local, n); }
-  let sunSeen = mix(1.0, baked.r, inDomain) * solarShadowVisibility(vec3f(cloudShadowAt(v.world * 0.001, L))).x;
+  if (dist < 220.0) { castShadow = meadowShadowVis(local, select(n, upFace, field > 0.5)); }
+  let sunSeen = mix(1.0, baked.r, inDomain) * solarShadowVisibility(vec3f(cloudShadowAt(world * 0.001, L))).x;
   let direct = sunIlluminance() * sunSeen * solarShadowVisibility(castShadow);
-  let sunDeep = mix(shade, 1.0, 0.15);
-  let nDotL = dot(n, L);
-  let diffuse = max(nDotL, 0.0) * 0.86 + max(nDotL * 0.5 + 0.5, 0.0) * 0.14;
-  // The sun through the leaf: from behind it, and most looking toward the sun.
-  let behind = max(-nDotL, 0.0);
+  let moonSeen = vec3f(mix(1.0, baked.g, inDomain)) * lunarShadowVisibility(castShadow);
+  // The sun through the leaf, most looking toward the sun; the gloss of its cuticle, half way between eye and sun.
   let forward = pow(max(dot(-view, L), 0.0), 3.0);
-  // A dead leaf lets little through.
-  let through = (behind * 0.55 + forward * 0.9) * sunDeep * select(1.0, 0.25, lying);
-  let throughColour = mix(albedo * vec3f(1.25, 1.45, 0.55), albedo * 1.2, f32((flags & 4u) != 0u));
-  // The gloss of its cuticle.
   let halfway = normalize(view + L);
-  let gloss = pow(max(dot(n, halfway), 0.0), 24.0) * (0.012 + 0.03 * pow(1.0 - max(dot(n, view), 0.0), 4.0));
-  let skyLight = textureSampleLevel(envCube, sampC, normalize(vec3f(n.x * 0.6, max(n.y, 0.15), n.z * 0.6)), 6.0).rgb;
-  // Under the tips the sky is seen through blades: the light there greener, the deeper the more.
-  let canopy = select(mix(vec3f(1.0), vec3f(0.7, 1.0, 0.5), 0.3 + 0.5 * (1.0 - t)), vec3f(1.0), lying);
-  let ambient = skyLight * canopy * mix(0.55, 1.0, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * shade;
-  // Laid over by a gust, a blade's upper face mirrors the sky: the sheen of the wind's bands.
-  let sheen = skyLight * (crest * 0.05 * pow(1.0 - max(dot(n, view), 0.0), 2.0) + crest * 0.012) * shade;
-  var colour = albedo * (direct * diffuse * sunDeep / PI + ambient) + throughColour * direct * through * 0.32 / PI + direct * gloss * sunDeep / PI + sheen;
-  colour += lunarSurface(n, view, albedo, 0.76, vec3f(0.034), vec3f(mix(1.0, baked.g, inDomain)) * lunarShadowVisibility(castShadow));
-  return vec4f(surfaceAir(colour, v.world), 1.0);
+  // A gust lays the blades over, and their faces catch the sky: the wind's bands across the meadow.
+  let crest = smoothstep(0.05, 0.34, v.info.y);
+  let gusted = mix(0.84, 1.16, crest);
+  let windDir = meadowWindDirection();
+  var colour = vec3f(0.0);
+  if (field < 1.0) {
+    let t = clamp(v.blade.x, 0.0, 1.0);
+    let flags = v.look.y;
+    let sp = sward.species[v.look.x];
+    var albedo = meadowBladeAlbedo(v.foot, v.tip, sp.head, f32((flags & 1u) != 0u), f32((flags & 2u) != 0u), t);
+    // Litter lies under what stands over it, some pieces deeper in it than others.
+    let shade = select(meadowBladeShade(t, v.info.w), mix(0.5, 0.92, v.info.w), lying);
+    if (!lying) { albedo *= gusted; }
+    let singe = v.info.z * smoothstep(0.35, 0.92, t);
+    if (singe > 0.001) { albedo = mix(albedo, mix(vec3f(0.022, 0.016, 0.011), vec3f(0.11, 0.048, 0.014), smoothstep(0.7, 0.98, t)), singe * 0.88); }
+    let sunDeep = mix(shade, 1.0, 0.15);
+    let nDotL = dot(n, L);
+    let diffuse = max(nDotL, 0.0) * 0.86 + max(nDotL * 0.5 + 0.5, 0.0) * 0.14;
+    // From behind it; a dead leaf lets little through.
+    let through = (max(-nDotL, 0.0) * 0.55 + forward * 0.9) * sunDeep * select(1.0, 0.25, lying);
+    let throughColour = albedo * meadowBladeThroughTint(f32((flags & 4u) != 0u));
+    let gloss = pow(max(dot(n, halfway), 0.0), 24.0) * (0.012 + 0.03 * pow(1.0 - max(dot(n, view), 0.0), 4.0));
+    let skyLight = textureSampleLevel(envCube, sampC, normalize(vec3f(n.x * 0.6, max(n.y, 0.15), n.z * 0.6)), 6.0).rgb;
+    let canopy = select(meadowBladeCanopy(t), vec3f(1.0), lying);
+    let ambient = skyLight * canopy * mix(0.55, 1.0, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * shade;
+    // Laid over by a gust, a blade's upper face mirrors the sky: the sheen of the wind's bands.
+    let sheen = skyLight * (crest * 0.05 * pow(1.0 - max(dot(n, view), 0.0), 2.0) + crest * 0.012) * shade;
+    colour = albedo * (direct * diffuse * sunDeep / PI + ambient) + throughColour * direct * through * 0.32 / PI + direct * gloss * sunDeep / PI + sheen;
+    colour += lunarSurface(n, view, albedo, 0.76, vec3f(0.034), moonSeen);
+    colour *= 1.0 - field;
+  }
+  if (field > 0.0) {
+    // Drawn larger than it is, a blade shows the sward's blades its pixel's line of sight meets, lit as each of them
+    // is: standing, turned every way about stems the wind leans, each lit on the face the eye sees (the many, the
+    // mean of MEADOW_FIELD_TURNS ways; the one, its own); lying, face up.
+    let stem = normalize(upFace + vec3f(windDir.x, 0.0, windDir.y) * (0.25 + 0.6 * v.info.y));
+    var lit = vec4f(0.0);
+    var facing = vec3f(0.0);
+    var oneFace = upFace;
+    var oneLit = vec4f(0.0);
+    for (var k = 0u; k < MEADOW_FIELD_TURNS; k++) {
+      let turn = (f32(k) + 0.5) * (6.2831853 / f32(MEADOW_FIELD_TURNS));
+      let leaf = vec3f(cos(turn), 0.22, sin(turn));
+      var nk = normalize(leaf - stem * dot(leaf, stem));
+      if (dot(nk, view) < 0.0) { nk = -nk; }
+      let x = dot(nk, L);
+      let gloss = pow(max(dot(nk, halfway), 0.0), 24.0) * (0.012 + 0.03 * pow(1.0 - max(dot(nk, view), 0.0), 4.0));
+      let terms = vec4f(max(x, 0.0) * 0.86 + max(x * 0.5 + 0.5, 0.0) * 0.14, max(-x, 0.0), gloss, 0.0);
+      lit += terms;
+      facing += nk;
+      if (k == top.oneTurn) { oneFace = nk; oneLit = terms; }
+    }
+    lit /= f32(MEADOW_FIELD_TURNS);
+    let manyFace = normalize(facing);
+    let manySky = textureSampleLevel(envCube, sampC, normalize(vec3f(manyFace.x * 0.6, max(manyFace.y, 0.15), manyFace.z * 0.6)), 6.0).rgb;
+    let manyAmbient = manySky * mix(0.55, 1.0, clamp(manyFace.y * 0.5 + 0.5, 0.0, 1.0));
+    let manySheen = manySky * (crest * 0.05 * pow(1.0 - max(dot(manyFace, view), 0.0), 2.0) + crest * 0.012);
+    var standing = gusted * (top.manySun * direct * lit.x / PI + top.manySky * manyAmbient + top.manyThrough * direct * (lit.y * 0.55 + forward * 0.9) * 0.32 / PI)
+      + direct * lit.z * top.manyDeep.x / PI + manySheen * top.manyDeep.y;
+    standing += lunarSurface(manyFace, view, top.manyAlbedo * gusted, 0.76, vec3f(0.034), moonSeen);
+    // What lies on the ground, face up, some pieces deeper in the litter than others.
+    var floorFace = upFace;
+    if (dot(floorFace, view) < 0.0) { floorFace = -floorFace; }
+    let floorL = dot(floorFace, L);
+    let floorSky = textureSampleLevel(envCube, sampC, normalize(vec3f(floorFace.x * 0.6, max(floorFace.y, 0.15), floorFace.z * 0.6)), 6.0).rgb;
+    let floorGloss = pow(max(dot(floorFace, halfway), 0.0), 24.0) * (0.012 + 0.03 * pow(1.0 - max(dot(floorFace, view), 0.0), 4.0));
+    let floorShade = 0.71;
+    let floorSun = mix(floorShade, 1.0, 0.15);
+    var floorLit = top.lyingAlbedo * (direct * (max(floorL, 0.0) * 0.86 + max(floorL * 0.5 + 0.5, 0.0) * 0.14) * floorSun / PI
+      + floorSky * mix(0.55, 1.0, clamp(floorFace.y * 0.5 + 0.5, 0.0, 1.0)) * floorShade)
+      + top.lyingAlbedo * meadowBladeThroughTint(1.0) * direct * (max(-floorL, 0.0) * 0.55 + forward * 0.9) * floorSun * 0.25 * 0.32 / PI
+      + direct * floorGloss * floorSun / PI;
+    floorLit += lunarSurface(floorFace, view, top.lyingAlbedo, 0.76, vec3f(0.034), moonSeen);
+    var fieldColour = mix(standing, floorLit, top.lying);
+    if (top.single > 0.0) {
+      // The one piece met, lit as meadowBladeFS lights a blade.
+      let oneLying = top.oneLying > 0.5;
+      let face = select(oneFace, floorFace, oneLying);
+      let terms = select(oneLit, vec4f(max(floorL, 0.0) * 0.86 + max(floorL * 0.5 + 0.5, 0.0) * 0.14, max(-floorL, 0.0), floorGloss, 0.0), oneLying);
+      let shade = select(meadowBladeShade(top.oneT, top.oneStature), mix(0.5, 0.92, top.oneStature), oneLying);
+      let sunDeep = mix(shade, 1.0, 0.15);
+      let albedo = top.oneAlbedo * select(gusted, 1.0, oneLying);
+      let sky = textureSampleLevel(envCube, sampC, normalize(vec3f(face.x * 0.6, max(face.y, 0.15), face.z * 0.6)), 6.0).rgb;
+      let canopy = select(meadowBladeCanopy(top.oneT), vec3f(1.0), oneLying);
+      let sheen = select(sky * (crest * 0.05 * pow(1.0 - max(dot(face, view), 0.0), 2.0) + crest * 0.012) * shade, vec3f(0.0), oneLying);
+      var one = albedo * (direct * terms.x * sunDeep / PI + sky * canopy * mix(0.55, 1.0, clamp(face.y * 0.5 + 0.5, 0.0, 1.0)) * shade)
+        + albedo * meadowBladeThroughTint(top.oneDry) * direct * (terms.y * 0.55 + forward * 0.9) * sunDeep * select(1.0, 0.25, oneLying) * 0.32 / PI
+        + direct * terms.z * sunDeep / PI + sheen;
+      one += lunarSurface(face, view, albedo, 0.76, vec3f(0.034), moonSeen);
+      fieldColour = mix(fieldColour, one, top.single);
+    }
+    // Scorched by a shot, as its blades are toward their tips.
+    let singe = v.info.z * 0.8;
+    if (singe > 0.001) { fieldColour = mix(fieldColour, fieldColour * vec3f(0.18, 0.12, 0.08), singe * 0.88); }
+    colour += fieldColour * field;
+  }
+  let samples = select(0xffffffffu, continuumSamples(share, v.position.xy, MEADOW_BLADE_SAMPLES, MEADOW_FIELD_SEED), share < 0.999);
+  let clip = F.viewProj * vec4f(world - F.camPos.xyz, 1.0);
+  let depth = select(v.position.z, clamp(clip.z / max(clip.w, 1e-6), 0.0, 1.0), field > 0.0);
+  return MeadowBladeFieldOut(vec4f(surfaceAir(colour, world), 1.0), samples, depth);
+}
+// The near and middle lists, whose blades are drawn about as large as they are, lie where they are drawn and keep
+// the early depth test; the far list's splats lie where their pixels meet the sward.
+@fragment fn meadowBladeFS(v: MeadowBladeVarying) -> MeadowBladeOut {
+  let out = meadowBladeFragment(v);
+  return MeadowBladeOut(out.colour, out.mask);
+}
+@fragment fn meadowBladeFieldFS(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
+  return meadowBladeFragment(v);
 }
 `;
 }

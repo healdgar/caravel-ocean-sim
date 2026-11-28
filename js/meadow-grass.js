@@ -21,7 +21,7 @@ import { LAND_CRATER_TILE_M } from './wgsl/land-craters.js';
 import { streetEdgeAt, unpackRouteHalfWidthSlope } from './town-streets.js';
 import { MEADOW_MIX_ROLES } from './meadow-continuum.js';
 import {
-  meadowSpecies, MEADOW_SHAPE, meadowCropMixes, meadowLitterMixes, meadowGrowthDay, bakeMeadowGroundFields, layMeadowLitter, meadowTreesSignature,
+  meadowSpecies, MEADOW_SHAPE, MEADOW_GROUND_MIX, meadowCropMixes, meadowLitterMixes, meadowGrowthDay, bakeMeadowGroundFields, layMeadowLitter, meadowTreesSignature,
 } from './meadow-crops.js';
 import { MEADOW_MAX_SHOT_WAKES, MEADOW_MAX_BLAST_RINGS, MEADOW_WAKE_BUFFER_BYTES, MEADOW_CONTINUUM_CFG_BYTES, MEADOW_GUST_WAVE } from './wgsl/meadow-continuum.js';
 import {
@@ -121,12 +121,42 @@ export function packMeadowSward(sward, day = MEADOW_DEFAULT_DAY) {
   mixes.forEach((mix, m) => {
     const total = mix.species.reduce((n, s) => n + s.share, 0) || 1;
     if (next + mix.species.length > MEADOW_SPECIES_MOST) throw Error(`A meadow sward holds at most ${MEADOW_SPECIES_MOST} species`);
+    // Seen from afar: how high its top stands, standing blades as they droop at rest and lying pieces on the ground,
+    // and the mean area a plant of it shows the eye (js/wgsl/meadow-blades.js meadowBladeFieldTop), a standing
+    // blade its side as the sow pass weighs it (a broad leaf only its leaf), a lying piece its face.
+    let top = 0, standing = 0, flat = 0;
+    for (const s of mix.species) {
+      const share = s.share / total, shape = s.shape ?? MEADOW_SHAPE.BLADE, stalk = s.stalk ?? 0.3;
+      if (shape >= MEADOW_SHAPE.OVAL) { flat += share * s.height * s.width * 0.7; top += share * 0.015; continue; }
+      const leafy = shape === MEADOW_SHAPE.LEAF ? 0.62 * (1 - stalk) + 0.08 * stalk : 0.55;
+      standing += share * s.height * s.width * leafy;
+      top += share * 0.85 * s.height * Math.sqrt(Math.max(1 - (0.42 * s.droop) ** 2, 0));
+    }
+    const meadowRole = m < MEADOW_GROUND_MIX + 1 ? 1 : 0;
     let ends = 0;
     const mean = [0, 0, 0];
+    // Its blades' mean colours at the foot and the tip, dry ones as straw (js/wgsl/meadow-blades.js meadowBladeVS),
+    // their heads' and the shares headed, in flower and dry: the far sward is drawn as their mean.
+    const foot = [0, 0, 0], tip = [0, 0, 0], head = [0, 0, 0];
+    let headed = 0, headLength = 0, flowering = 0, dry = 0;
+    for (const s of mix.species) {
+      const share = s.share / total;
+      for (let k = 0; k < 3; k++) {
+        foot[k] += share * (s.foot[k] + (MEADOW_STRAW[0][k] - s.foot[k]) * 0.85 * s.dry);
+        tip[k] += share * (s.tip[k] + (MEADOW_STRAW[1][k] - s.tip[k]) * 0.9 * s.dry);
+        head[k] += share * s.head * s.headColour[k];
+      }
+      headed += share * s.head;
+      headLength += share * s.head * s.headLength;
+      flowering += share * s.flower;
+      dry += share * s.dry;
+    }
+    for (let k = 0; k < 3; k++) head[k] /= Math.max(headed, 1e-6);
+    headLength /= Math.max(headed, 1e-6);
     for (const s of mix.species) {
       ends += s.share / total;
       const lying = (s.shape ?? MEADOW_SHAPE.BLADE) >= MEADOW_SHAPE.OVAL;
-      f.set([...s.foot, s.height, ...s.tip, s.width, ends, s.droop, s.stiffness, s.head, s.dry, s.flower, 0, 0, ...s.headColour, s.headLength,
+      f.set([...s.foot, s.height, ...s.tip, s.width, ends, s.droop, s.stiffness, s.head, s.dry, s.flower, top, meadowRole, ...s.headColour, s.headLength,
         s.vary ?? 0.28, s.shape ?? MEADOW_SHAPE.BLADE, s.curl ?? 0, s.stalk ?? 0.3], first + next * speciesFloats);
       for (let k = 0; k < 3; k++) {
         const along = lying ? 0.5 : 0.775;
@@ -141,7 +171,8 @@ export function packMeadowSward(sward, day = MEADOW_DEFAULT_DAY) {
     u.set([next - mix.species.length, mix.species.length, mix.between >= 0 ? mix.between : 0xffff, 0], at);
     f.set([...mean, mix.density], at + 4);
     f.set(mix.rows ?? [0, 1, 0, 0], at + 8);
-    f.set([...(mix.plants ?? [0, 1]), 0, 0], at + 12);
+    f.set([...(mix.plants ?? [0, 1]), standing, flat], at + 12);
+    f.set([...foot, headed, ...tip, flowering, ...head, headLength, dry, 0, 0, 0], at + 16);
     means.push(mean);
   });
   f.set([...sward.flower, 0], MEADOW_MIXES * mixFloats);
@@ -666,7 +697,7 @@ const MEADOW_BLADE_PASSES = Object.freeze({
 });
 const MEADOW_BLADE_ENTRY_POINTS = Object.freeze({ reset: 'meadowBladeReset', cells: 'meadowBladeCells', args: 'meadowBladeArgs', sow: 'meadowBladeSow', finish: 'meadowBladeFinish' });
 // What the draws bind in group 0, beside the land's own (the frame, the sky's light, the land's light and shadow map).
-const MEADOW_BLADE_VIEW_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 19, 20, 21, 24]);
+const MEADOW_BLADE_VIEW_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 15, 16, 17, 18, 19, 20, 21, 24]);
 export function requestMeadowBladePrograms(device, shader, format, samples) {
   return requestOnce(device, `meadow blades ${format} ${samples}`, async () => {
     const C = GPUShaderStage.COMPUTE, VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
@@ -693,7 +724,7 @@ export function requestMeadowBladePrograms(device, shader, format, samples) {
     const view = device.createBindGroupLayout({ label: 'meadow blades view', entries: [
       buffer(0, 'uniform', VF), texture(1, 'float', '2d', VF), texture(2, 'float', '2d', VF), sampler(3, 'filtering', VF), texture(4, 'float', 'cube', VF),
       buffer(5, 'uniform', VF), buffer(6, 'uniform', VF), buffer(7, 'uniform', VF), buffer(8, 'read-only-storage', VF), buffer(9, 'uniform', VF),
-      texture(15, 'float', '2d', VF), texture(16, 'float', '2d', VF), texture(17, 'float', '2d', VF), sampler(18, 'filtering', VF), buffer(19, 'uniform', VF),
+      texture(13, 'unfilterable-float', '2d', VF), texture(15, 'float', '2d', VF), texture(16, 'float', '2d', VF), texture(17, 'float', '2d', VF), sampler(18, 'filtering', VF), buffer(19, 'uniform', VF),
       texture(20, 'depth', '2d', VF), sampler(21, 'comparison', VF), buffer(24, 'read-only-storage', VF),
     ] });
     const clouds = device.createBindGroupLayout({ label: 'meadow blades clouds', entries: [
@@ -706,7 +737,9 @@ export function requestMeadowBladePrograms(device, shader, format, samples) {
       draws.push(await device.createRenderPipelineAsync({
         label: `meadow blades ${segments}`, layout,
         vertex: { module: drawModule, entryPoint: 'meadowBladeVS', constants: { MEADOW_BLADE_SEGMENTS_DRAWN: segments } },
-        fragment: { module: drawModule, entryPoint: 'meadowBladeFS', targets: [{ format }] },
+        // The fragment shares out a pixel's samples (meadowBladeFS), so it is told how many there are; the far list's
+        // lies as deep as the sward its pixel meets (meadowBladeFieldFS).
+        fragment: { module: drawModule, entryPoint: segments === 1 ? 'meadowBladeFieldFS' : 'meadowBladeFS', constants: { MEADOW_BLADE_SAMPLES: samples }, targets: [{ format }] },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
         depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
         multisample: { count: samples },
@@ -886,7 +919,7 @@ export async function createMeadowGrass({
     viewGroups = lists.map((list, k) => {
       const own = new Map([
         [5, { buffer: cfgBuf }], [6, { buffer: swardBuf }], [7, { buffer: frameBuf }], [8, { buffer: list }], [9, { buffer: nearDomain }],
-        [15, land.get(5)], [16, coverView], [17, groundView], [18, land.get(8)],
+        [13, elevationView], [15, land.get(5)], [16, coverView], [17, groundView], [18, land.get(8)],
       ]);
       return device.createBindGroup({
         label: `${label} blades view ${MEADOW_BLADE_SEGMENTS[k]}`, layout: programs.view,
