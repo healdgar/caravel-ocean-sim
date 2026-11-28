@@ -200,10 +200,13 @@ export function crewQuote(era, casualties) {
 export function hullValue(era, modelId, hullMassKg = 0) {
   return era.ships.find((s) => s.id === modelId)?.price ?? tradeWhole(12 * hullMassKg / 1000);
 }
+// Whether a port has a yard: where its board stands, a yard that stands in it (js/terrain.js portWorks: an arsenal, a
+// careening shed or a slipway); elsewhere, a port of a yard's size.
+const hasYard = (port, works, need) => works ? Boolean(works.yard?.[need]) : (port.baseTier ?? 2) >= YARD_MIN_TIER;
 // A small port patches what it can. A yard's work takes time, and wages keep running.
-export function repairQuote(port, value, damage) {
+export function repairQuote(port, value, damage, works = null) {
   const hull = 1 - (damage?.hullIntegrity ?? 1), rig = 1 - (damage?.rigIntegrity ?? 1), flooding = damage?.floodingTonnes ?? 0;
-  const limit = (port.baseTier ?? 2) >= YARD_MIN_TIER ? 1 : POOR_YARD_HULL_LIMIT;
+  const limit = hasYard(port, works, 'careens') ? 1 : POOR_YARD_HULL_LIMIT;
   const hullWork = Math.max(0, limit - (damage?.hullIntegrity ?? 1)), rigWork = Math.max(0, limit - (damage?.rigIntegrity ?? 1));
   const needed = hullWork > 0.001 || rigWork > 0.001 || flooding > 0.01;
   return {
@@ -213,12 +216,14 @@ export function repairQuote(port, value, damage) {
     rig,
     cost: needed ? Math.max(1, tradeWhole(value * (0.5 * hullWork + 0.2 * rigWork) + flooding * 2)) : 0,
     days: needed ? Math.ceil(10 * hullWork + 5 * rigWork + (flooding > 0.01 ? 1 : 0)) : 0,
+    // Where the work is done, by its name, where a board stands.
+    yard: works?.yard?.name ?? null,
   };
 }
 
 // What this yard will build for you, against your present hull in part exchange.
-export function shipOffers(era, port, { currentId, currentValue, hullIntegrity = 1, cargoTonnes = 0, capacityOf }) {
-  if ((port.baseTier ?? 2) < YARD_MIN_TIER) return [];
+export function shipOffers(era, port, { currentId, currentValue, hullIntegrity = 1, cargoTonnes = 0, capacityOf, works = null }) {
+  if (!hasYard(port, works, 'builds')) return [];
   const tradeIn = tradeWhole(currentValue * hullIntegrity * YARD_TRADE_IN);
   return era.ships.filter((s) => s.id !== currentId).map((s) => ({
     id: s.id,

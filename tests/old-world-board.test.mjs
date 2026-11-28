@@ -66,7 +66,19 @@ test('a road is bridged where it crosses a river: once, along the road, as wide 
 test('a founded board stands in the game as its own buildings, land and woods, and only on its own ground', { timeout: 900000 }, async (t) => {
   const heights = ground();
   const open = await openBoard(boardRequest({ heights, span: SPAN, site: SITE, seed: 1550, era: 1550, seat: 0.5 }));
-  const board = open.board; await open.close();
+  const board = open.board;
+  // Its buildings by the model's own names, and their keepers: a work of trade or the church by its name, a house
+  // by the head of its household; and the model answers for each, by its place, kind and site, with its own card.
+  const { names, name: own, keeper, keeperId } = board.buildings;
+  assert.ok([own, keeper, keeperId].every((list) => list.length === board.buildings.count));
+  assert.ok(own.some((k) => k >= 0) && keeper.some((k) => k >= 0) && own.concat(keeper).every((k) => k < names.length));
+  const named = own.findIndex((k) => k >= 0), kindOf = board.buildings.kinds, standOf = board.buildings.stand;
+  const asked = await open.hook('building', kindOf[named * 6], standOf[named * 6], standOf[named * 6 + 1], board.arches[kindOf[named * 6 + 1]]);
+  assert.ok(asked && /^building:/.test(asked.code) && asked.name === names[own[named]], JSON.stringify(asked));
+  const card = await open.request('view', { kind: 'ui', panel: 'advisor-inspect', code: asked.code });
+  assert.ok(String(card.card).startsWith(names[own[named]] + ' — '), String(card.card).slice(0, 120));
+  assert.equal(await open.hook('building', kindOf[named * 6], standOf[named * 6] + 40, standOf[named * 6 + 1], board.arches[kindOf[named * 6 + 1]]), null, 'nothing of its kind stands 40 m off');
+  await open.close();
   const baked = { port: 'test-bay', year: 1550, survey: boardGroundSurvey(heights), board };
   registerBakedBoard(baked);
   assert.equal(bakedBoardFor(region()), baked);
@@ -132,6 +144,17 @@ test('a founded board stands in the game as its own buildings, land and woods, a
   assert.ok(stood > board.buildings.count * 0.8, `${stood} stand of ${board.buildings.count} founded`);
   const dropped = stats.dropped.wet + stats.dropped.port + stats.dropped.steep + stats.dropped.edge;
   assert.ok(dropped < board.buildings.count * 0.1, `dropped ${JSON.stringify(stats.dropped)}`);
+  // Each of them is called as the model calls it, and is known for the model's building it stands for.
+  assert.equal(plan.typedRefs.length, plan.typedCount); assert.equal(plan.typedNames.length, plan.typedCount);
+  let calledOwn = 0;
+  for (let i = 0; i < plan.typedCount; i++) {
+    const k = plan.typedRefs[i];
+    if (k < 0) continue;
+    assert.ok(k < board.buildings.count, `building ${i} stands for ${k}`);
+    if (own[k] >= 0) { assert.equal(plan.typedNames[i], names[own[k]]); calledOwn++; }
+    else if (keeper[k] >= 0) assert.equal(plan.typedNames[i], `the house of ${names[keeper[k]]}`);
+  }
+  assert.ok(calledOwn >= own.filter((k) => k >= 0).length * 0.8, `${calledOwn} typed things called by their own names`);
   assert.ok(stats.churches >= 1 && stats.streets >= 8, `churches ${stats.churches}, streets ${stats.streets}`);
   for (let i = 0; i < plan.typedCount; i++) {
     const at = plan.typed.subarray(i * CITY_TYPED_FLOATS, (i + 1) * CITY_TYPED_FLOATS);

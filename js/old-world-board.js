@@ -525,7 +525,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const bounds = { x0: ox - half, z0: oz - half, x1: ox + half, z1: oz + half };
   const inside = (x, z, pad) => x > bounds.x0 + pad && x < bounds.x1 - pad && z > bounds.z0 + pad && z < bounds.z1 - pad;
   const rr = mulberry((Math.round(port.center.x * 7.3) * 73856093) ^ (Math.round(port.center.z * 5.1) * 19349663) ^ (board.seed | 0) ^ 0x2b0a4d17);
-  const blocks = [], typed = [], typedTypes = [], typedBlocks = [], gates = [], lots = [], churches = [];
+  const blocks = [], typed = [], typedTypes = [], typedBlocks = [], typedRefs = [], gates = [], lots = [], churches = [];
   // How many of the types stood just after a building are fixed to it (its pentice, sign, ale-stake): they are
   // no targets of their own, and go when it is shot down.
   const attached = new Map();
@@ -1254,7 +1254,11 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     (o) => cityFootprintsOverlap(fp, o, o.isWharf ? -1.5 : 0.8),
   );
 
+  // Which of the model's buildings each typed thing stands for (-1 none): all a building's stand puts up is its own.
+  let markedTo = typedTypes.length, markedK = -1;
+  const markStood = (k) => { for (let i = markedTo; i < typedTypes.length; i++) typedRefs[i] = markedK; markedTo = typedTypes.length; markedK = k; };
   for (let k = 0; k < count; k++) {
+    markStood(k);
     const place = kinds[k * 6], arch = arches[kinds[k * 6 + 1]], church = kinds[k * 6 + 4];
     const wharfAlign = arch === 'wharf' && wharfOverrides ? wharfOverrides.get(k) : null;
     const x = wharfAlign ? wharfAlign.x : ox + stand[k * 6];
@@ -1361,6 +1365,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       standHouse(k, f, Math.min(CITY_HOUSE_STOREYS, storeys), fx || fz, !plain && !extraMural, { extraMural, royalProximity });
     }
   }
+  markStood(-1);
 
   /* ---- the open places: a well on a green; on a market place its cross, and stalls round it ---- */
   const furniture = [];
@@ -3141,11 +3146,26 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const loneTrees = loneFloats.length ? new Float32Array(loneFloats) : null;
   built.loneTrees = loneFloats.length / 4;
 
+  // What each typed thing is called: the model's own name of the building it stands for (a house by the head of its
+  // household), or the name of the work or landmark of the record it is part of; null for whatever has none.
+  const typedNames = new Array(typedTypes.length).fill(null);
+  const { names: ownNames = null, name: ownName = null, keeper: ownKeeper = null } = board.buildings;
+  if (ownNames) for (let i = 0; i < typedTypes.length; i++) {
+    const k = typedRefs[i] ?? -1, own = k >= 0 ? ownName?.[k] ?? -1 : -1, keeper = k >= 0 ? ownKeeper?.[k] ?? -1 : -1;
+    if (own >= 0) typedNames[i] = ownNames[own]; else if (keeper >= 0) typedNames[i] = `the house of ${ownNames[keeper]}`;
+  }
+  for (const work of workRecords) if (work?.name && work.types) for (let i = work.types[0]; i < work.types[1]; i++) typedNames[i] ??= work.name;
+  for (const mark of landmarks) if (mark?.name && mark.piece >= 0) typedNames[mark.piece] = mark.name;
+
   const blockCount = blocks.length / CITY_BLOCK_FLOATS;
   const plan = {
     blocks: new Float32Array(blocks), count: blockCount, houses, streets, places: squares, gates, churches, lots, paving, standing,
     typed: new Float32Array(typed), typedTypes: new Uint32Array(typedTypes), typedCount: typedTypes.length, typedBlocks: new Uint32Array(typedBlocks),
     typedAttached: Uint8Array.from({ length: typedTypes.length }, (_, i) => attached.get(i) ?? 0),
+    // The model's building each stands for (an index into the record's buildings, -1 none), and what it is called.
+    typedRefs: Int32Array.from({ length: typedTypes.length }, (_, i) => typedRefs[i] ?? -1), typedNames,
+    // The record's own tables of its buildings (shared, not copied), with its places' names, for what a typed one stands for.
+    boardBuildings: { ...board.buildings, arches: board.arches, places: board.places.map((place) => place.name) },
     groundAt, treesAt: cityTreesAt,
     stats: {
       blocks: blockCount, typed: typedTypes.length, houses, streets: streets.length, churches: churches.length, gates: gates.length,

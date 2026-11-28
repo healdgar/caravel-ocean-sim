@@ -2011,14 +2011,18 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
         ...(mounted ? { mounted: true } : {}),
       };
     };
+    // Where they go is said by its name where it has one (the model's own, as its sheets name it).
+    const named = buildingNamer();
+    const churchNamed = (at) => { const b = at && s.buildings.find((one) => one.arch === 'temple' && one.x === at.x && one.z === at.z); return b ? named(b) : null; };
     for (const c of plan) {
       const p = c.p, walker = { ...c };
       let to = c.work, goal = 'work', there = c.what, open = !c.workIn;
-      if (sunday && c.church && ageYrs(p) >= 6) { to = c.church; goal = 'church'; there = 'at mass'; open = false; }
+      if (sunday && c.church && ageYrs(p) >= 6) { to = c.church; goal = 'church'; const church = churchNamed(c.church); there = church ? `at mass at ${church}` : 'at mass'; open = false; }
       else if (c.chores) {
         const shop = c.shops?.length ? c.shops[p.id % c.shops.length] : null;
         to = shop ? { x: shop.x, z: shop.z } : c.mk; goal = 'errand'; open = !shop;
-        there = shop ? `at the ${ARCH[shop.arch]?.[4] ?? shop.arch}` : 'at the market';
+        const sign = shop ? named(shop) : null;
+        there = sign ? `at ${sign}` : shop ? `at the ${ARCH[shop.arch]?.[4] ?? shop.arch}` : 'at the market';
       } else if (ageYrs(p) < 14) goal = 'play';
       const sInfo = soul(p);
       if (sInfo.mounted && si === 0 && g?.N?.length) {
@@ -2112,6 +2116,26 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
   // The standing beasts of a place: the staged passage 'settlement-herd-totals'.
   const settlementHerds = (s) => BOARD_STAGED.herdTotals(s);
 
+  // A building's name as the model's own sheets give it (its detailNaming: a copy of each place named in the model's
+  // order with signs of its own, so the model's buildings and the signs they have used are left as they were), or
+  // null for one with no name of its own: a house is known by its household.
+  const buildingNamer = () => (typeof detailNaming === 'function' ? detailNaming() : () => null);
+  // Who keeps a building: the head of the household that lives in it, if one does.
+  const buildingKeeper = (b) => (b.hh || []).find((h) => h && !h.dead && h.bh === b) || null;
+  // The model's own reference to a building of the record: the one of `arch` standing nearest (x, z) of place `si`
+  // (board metres, as the record rounds them), which its inspector reads as a card ('advisor-inspect'); null if none
+  // stands there now.
+  function building(si, x, z, arch) {
+    const s = W.settlements?.[si];
+    let found = null, least = 0.5;
+    for (const b of s?.buildings || []) {
+      if (b.removed || b.state === 'gone' || b.arch !== arch) continue;
+      const off = Math.abs(b.x - x) + Math.abs(b.z - z);
+      if (off < least) { least = off; found = b; }
+    }
+    return found ? { code: buildingReference(found, s), name: buildingNamer()(found) } : null;
+  }
+
   function board() {
     const places = W.settlements.map((s, at) => ({
       name: s.name, kind: s.kind, role: s.role, culture: s.cult, people: Math.round(s.pop), x: r1(s.pos.x), z: r1(s.pos.z),
@@ -2148,9 +2172,16 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
       } : null,
     }));
     const stand = [], form = [], kinds = [], quarter = [], standing = new Map(), state = [], wheels = [], yards = [];
+    // Its name and its keeper's, each an index into `names` (-1 none), and its keeper's id in the model (-1 none).
+    const named = buildingNamer(), names = [], told = new Map(), name = [], keeper = [], keeperId = [];
+    const tell = (word) => { let k = told.get(word); if (k === undefined) { k = names.length; names.push(word); told.set(word, k); } return k; };
     W.settlements.forEach((s, at) => {
       for (const b of s.buildings) {
         if (b.removed || b.state === 'gone') continue;
+        const own = named(b), head = buildingKeeper(b);
+        name.push(own ? tell(own) : -1);
+        keeper.push(head ? tell(folkName(head)) : -1);
+        keeperId.push(head ? head.id : -1);
         standing.set(b, kinds.length / 6);
         stand.push(r1(b.x), r1(b.z), r3(b.rot), r1(b.w), r1(b.d), r1(b.h));
         // To its street, as a unit vector; and whether a church has a tower or a spire.
@@ -2261,10 +2292,11 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
       arches: ARCHES,
       // Six numbers to a building for where it stands (x, z, turn, across, deep, to the eaves), three for its
       // face (the way to its street and its hue), six for what it is (place, arch, tier, roof, church, shed) and
-      // one for its quarter of the town (`quarters`).
+      // one for its quarter of the town (`quarters`); its name and its keeper's, as indices into `names` (-1 for none:
+      // a house is known by its household), and the keeper's id in the model.
       quarters: QUARTERS,
       standings: STANDINGS,
-      buildings: { count: kinds.length / 6, stand, form, kinds, quarter, state },
+      buildings: { count: kinds.length / 6, stand, form, kinds, quarter, state, names, name, keeper, keeperId },
       // Whatever else the model has built or has standing on the ground, as its own scene would draw it: the fences
       // of worked furlongs (five numbers: from, to, and 1 for dry stone plus 2 along a lane), the bridges its tracks
       // cross water by (middle, heading, span, 1 for stone), mill wheels (building, where the wheel turns), churchyards,
@@ -3509,5 +3541,5 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
     };
   }
 
-  return { VERSION, found, live, board, freeze, thaw, serve, folk, watch, embark, disembark, caravans, riverBoats, ships, herds, armies, market, trade, pilotMaritime, diagnostics };
+  return { VERSION, found, live, board, building, freeze, thaw, serve, folk, watch, embark, disembark, caravans, riverBoats, ships, herds, armies, market, trade, pilotMaritime, diagnostics };
 })();

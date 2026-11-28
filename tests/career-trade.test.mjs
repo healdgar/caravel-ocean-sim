@@ -141,6 +141,20 @@ test('a yard offers its hulls against part exchange, if the cargo would fit', ()
   assert.deepEqual(shipOffers(era, port('saba'), { currentId: 'nina', currentValue: 1500, capacityOf }), [], 'no yard at a small port');
 });
 
+test('where a board stands, the yard is whatever yard stands in the town, not the size of the port', () => {
+  const capacityOf = (id) => ({ nina: 40, pinta: 58, 'santa-maria': 66 })[id], hurt = { hullIntegrity: 0.5, rigIntegrity: 1, floodingTonnes: 0 };
+  const none = { place: 'Havana', yard: null, taverns: [], stores: [], shops: [] };
+  assert.equal(repairQuote(port('havana'), 1500, hurt, none).limit, 0.8, 'no yard stands: she is patched on the beach');
+  assert.deepEqual(shipOffers(era, port('havana'), { currentId: 'nina', currentValue: 1500, capacityOf, works: none }), []);
+  const shed = { ...none, place: 'Saba', yard: { name: 'the careening shed of Saba', builds: false, careens: true } };
+  const careened = repairQuote(port('saba'), 1500, hurt, shed);
+  assert.equal(careened.limit, 1, 'a careening shed mends her whole');
+  assert.equal(careened.yard, 'the careening shed of Saba');
+  assert.deepEqual(shipOffers(era, port('saba'), { currentId: 'nina', currentValue: 1500, capacityOf, works: shed }), [], 'a careening shed builds no ships');
+  const slip = { ...shed, yard: { name: 'Ribeira das Naus', builds: true, careens: true } };
+  assert.deepEqual(shipOffers(era, port('saba'), { currentId: 'nina', currentValue: 1500, capacityOf, works: slip }).map((o) => o.id), ['pinta', 'santa-maria']);
+});
+
 test('worth counts purse, cargo and hull, and sets how a life is remembered', () => {
   const ledger = fresh(1000);
   ledger.cargo.sugar = 10;

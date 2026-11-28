@@ -11,7 +11,7 @@ import { DEFAULT_DEPARTURE, voyageDateInEra } from './voyage/passage.js';
 
 const WAGES_MORALE_GAIN = 0.1;
 
-export function createCareerPort({ era, store, boat, getVoyage, getCompany, getPort, capacityOf, hullMassOf, saveVoyage = () => {}, passDays = () => {}, onPutToSea = () => {}, onRepaired = () => {}, onCrewRestored = () => {}, onShipBought = () => {}, onRetired = () => {}, onBoardTrade = () => {} }) {
+export function createCareerPort({ era, store, boat, getVoyage, getCompany, getPort, getWorks = () => null, capacityOf, hullMassOf, saveVoyage = () => {}, passDays = () => {}, onPutToSea = () => {}, onRepaired = () => {}, onCrewRestored = () => {}, onShipBought = () => {}, onRetired = () => {}, onBoardTrade = () => {} }) {
   let ledger = null;
   const boardMarkets = Object.create(null);
   // The voyage keeps its own date inside the era (normaliseVoyageEra); only a ship with no voyage needs a date lent to her.
@@ -60,8 +60,8 @@ export function createCareerPort({ era, store, boat, getVoyage, getCompany, getP
       const port = getPort();
       if (!port) return null;
       load();
-      const date = dateMs(), voyage = getVoyage(), damage = boat.damage;
-      const repair = repairQuote(port, value(), damage), wages = wagesQuote(era, ledger, hands(), date);
+      const date = dateMs(), voyage = getVoyage(), damage = boat.damage, works = getWorks();
+      const repair = repairQuote(port, value(), damage, works), wages = wagesQuote(era, ledger, hands(), date);
       const stores = provisionQuote(era, voyage?.provisions, hands()), crew = crewQuote(era, casualties());
       return {
         port,
@@ -75,7 +75,9 @@ export function createCareerPort({ era, store, boat, getVoyage, getCompany, getP
         crew: { ...crew, able: hands(), total: casualties()?.total ?? 0 },
         repair,
         pilotFee: era.costs.pilotFee,
-        ships: shipOffers(era, port, { currentId: boat.modelId, currentValue: value(), hullIntegrity: damage?.hullIntegrity ?? 1, cargoTonnes: cargoLoad(ledger), capacityOf }),
+        ships: shipOffers(era, port, { currentId: boat.modelId, currentValue: value(), hullIntegrity: damage?.hullIntegrity ?? 1, cargoTonnes: cargoLoad(ledger), capacityOf, works }),
+        // The town's own works the business is done at, as its board stands them (null where none stands).
+        works,
         worth: careerWorth(era, ledger, { value: value(), hullIntegrity: damage?.hullIntegrity ?? 1 }),
       };
     },
@@ -150,7 +152,7 @@ export function createCareerPort({ era, store, boat, getVoyage, getCompany, getP
     repair() {
       const port = getPort();
       if (!port) return false;
-      const quote = repairQuote(port, value(), boat.damage);
+      const quote = repairQuote(port, value(), boat.damage, getWorks());
       if (!quote.needed || quote.cost > load().purse) return false;
       ledger.purse -= quote.cost;
       const whole = quote.limit >= 1;
@@ -163,7 +165,7 @@ export function createCareerPort({ era, store, boat, getVoyage, getCompany, getP
     },
     buyShip(modelId) {
       const port = getPort();
-      const offer = port && shipOffers(era, port, { currentId: boat.modelId, currentValue: value(), hullIntegrity: boat.damage?.hullIntegrity ?? 1, cargoTonnes: cargoLoad(load()), capacityOf }).find((s) => s.id === modelId);
+      const offer = port && shipOffers(era, port, { currentId: boat.modelId, currentValue: value(), hullIntegrity: boat.damage?.hullIntegrity ?? 1, cargoTonnes: cargoLoad(load()), capacityOf, works: getWorks() }).find((s) => s.id === modelId);
       if (!offer || !offer.fits || offer.cost > ledger.purse) return false;
       ledger.purse -= offer.cost;
       store.write({ career: ledger, vessel: { modelId, cargoTonnes: cargoLoad(ledger), provisionDays: boat.provisionDays } });

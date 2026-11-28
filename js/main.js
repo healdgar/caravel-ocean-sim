@@ -15,7 +15,7 @@ import {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_FRAME_FLOATS} from '.
 import { createSailingInstruments } from './instruments.js';
 import { ECON_BOARD_DAY_MS, bindEconSimControls, controlIcon, createHelmControls, keyIsForField } from './controls.js';
 import { createSceneAudio, townWalkerStride } from './audio.js';
-import { createShipGunnery, createPortGunnery, resolveVesselCollisions, resetVesselDamageState } from './gunnery-control.js';
+import { createShipGunnery, createPortGunnery, resolveVesselCollisions, resetVesselDamageState, sweepBuildingSegment } from './gunnery-control.js';
 import { setVesselHullIntegrity, vesselDamageSnapshot, restoreVesselDamageSnapshot } from './vessel-damage.js';
 import { createPortDamageStore } from './port-damage.js';
 import {
@@ -118,6 +118,7 @@ import { BOARD_KEEP_CAREER, forgetKeptBoards, keepBoard, keptBoard } from './boa
 import { resolveBakedBoardYear } from './board-model.js';
 import { boardFolkStreets, folkDoing, watchDoing } from './board-folk.js';
 import { createFolkCard, folkCardFacts, folkSoulOfTitle } from './folk-card.js';
+import { createBuildingCard } from './building-card.js';
 import { createStoryteller, mateShortlist, storytellerScene } from './storyteller.js';
 import { createMateFigure, mateDoing, stepMateFigure } from './first-mate.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
@@ -3823,6 +3824,8 @@ async function main() {
         if(!region||!v)return null;
         return findHistoricalColonialPort(region.latitude,region.longitude,region.id,new Date(v.dateMs).getUTCFullYear());
       },
+      // The works the town in view stands, where its board is laid: its yard, taverns, stores and shops.
+      getWorks:()=>terrain?.portWorks?.()??null,
       capacityOf:id=>cargoCapacityTonnes(hullMassKg(id)),
       hullMassOf:hullMassKg,
       saveVoyage:()=>voyageCtl?.saveNow?.(),
@@ -5314,8 +5317,34 @@ async function main() {
     const press=folkPress;folkPress=null;
     if(!press||press.id!==e.pointerId||Math.hypot(e.clientX-press.x,e.clientY-press.y)>6||performance.now()-press.at>600)return;
     const found=folkUnder(e.clientX,e.clientY);
-    if(found){storyAsked={id:found.soul.id,name:found.soul.name};folkCard.show(found.soul,found.doing);}
+    if(found){storyAsked={id:found.soul.id,name:found.soul.name};buildingCard.hide();folkCard.show(found.soul,found.doing);return;}
+    const building=buildingUnder(e.clientX,e.clientY);
+    if(building){folkCard.hide();buildingCard.show(building);}
   });
+  // A building of the town under the pointer: the first the line from the eye through it meets, if the ground does
+  // not rise across that line first. Its card is the model's own (js/building-card.js), asked of the living board.
+  const BUILDING_PICK_M=900;
+  const buildingCard=createBuildingCard({
+    building:ref=>ref.place>=0&&boardLife?.state==='alive'?boardLife.building(ref.place,ref.x,ref.z,ref.arch):Promise.resolve(null),
+    // Someone the building's card names: as they are seen about the town, else as the model's card of them says.
+    person:async id=>{
+      const seen=folkSeen()?.souls.find(one=>one?.id===id),answer=seen?null:await folkCardOf(id).catch(()=>null);
+      const soul=seen??(answer?.card?folkSoulOfTitle(id,answer.card.split('\n')[0]):null);
+      if(soul)folkCard.show(soul,folkWhereabouts(id));
+    },
+  });
+  function buildingUnder(clientX,clientY){
+    if(!terrain?.sweepCity||!terrain.cityTargets?.count)return null;
+    const rect=canvas.getBoundingClientRect(),nx=(clientX-rect.left)/rect.width*2-1,ny=1-(clientY-rect.top)/rect.height*2,f=frameF;
+    const dx=f[28]+nx*f[20]+ny*f[24],dy=f[29]+nx*f[21]+ny*f[25],dz=f[30]+nx*f[22]+ny*f[26],L=Math.hypot(dx,dy,dz)||1;
+    const from=[f[16],f[17],f[18]],to=[f[16]+dx/L*BUILDING_PICK_M,f[17]+dy/L*BUILDING_PICK_M,f[18]+dz/L*BUILDING_PICK_M];
+    const hit=terrain.sweepCity(from,to,0.05,{previewOnly:true,exact:true},sweepBuildingSegment),index=hit?.building?.city?.index;
+    if(!(index>=0))return null;
+    const reach=hit.fraction*BUILDING_PICK_M,step=Math.max(1.5,reach/240);
+    for(let t=step;t<reach-1.5;t+=step)if(terrain.height(from[0]+dx/L*t,from[2]+dz/L*t)>from[1]+dy/L*t)return null;
+    const ref=terrain.cityBuildingRef?.(index);
+    return ref?{...ref,kind:hit.building.kindLabel??''}:{place:-1,name:null,keeper:null,kind:hit.building.kindLabel??hit.buildingName??''};
+  }
   canvas.addEventListener('pointermove',e=>{
     if(e.pointerType!=='mouse'||e.buttons||!anyFolkActive()){if(!folkName.hidden){folkName.hidden=true;canvas.style.cursor='';}return;}
     // Asked at most every 90 ms while the pointer moves, and once more where it comes to rest: else whoever it

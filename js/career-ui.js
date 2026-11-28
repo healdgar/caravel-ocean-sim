@@ -94,6 +94,12 @@ const careerButton = (label, action, disabled, onclick, extra = '') => careerEl(
 
 // The ship's business in port. Every action goes straight through to the career port,
 // which saves it, and then the panel redraws from what is now true.
+// The first `most` of a town's works by name, as a list is said.
+const portWorksNamed = (works, most) => {
+  const names = works.slice(0, most).map((work) => work.name);
+  return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1);
+};
+
 export function showPortPanel(parent, port, { getDateLabel = () => '', onClose = () => {} } = {}) {
   const backdrop = careerEl('div', { id: 'port-panel' });
   const card = careerEl('div', { class: 'port-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'port-panel-title' });
@@ -117,8 +123,9 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     const money = (n) => careerMoney(view.currency, n);
     const room = view.hold.capacity - view.hold.used;
     const rows = [...view.goods].sort((a, b) => Number(b.held > 0) - Number(a.held > 0) || Number(b.offered) - Number(a.offered) || a.name.localeCompare(b.name));
+    const merchants = view.works?.shops?.length ? ` Dealing here: ${portWorksNamed(view.works.shops, 3)}${view.works.shops.length > 3 ? ` and ${view.works.shops.length - 3} more` : ''}.` : '';
     const section = careerEl('section', { class: 'port-section' }, careerEl('h3', { text: 'Market' }),
-      careerEl('p', { class: 'port-note', text: `Per tonne: what it costs here, and what this market pays. Hold ${view.hold.used} of ${view.hold.capacity} t.` }));
+      careerEl('p', { class: 'port-note', text: `Per tonne: what it costs here, and what this market pays. Hold ${view.hold.used} of ${view.hold.capacity} t.${merchants}` }));
     for (const good of rows) {
       const affordable = good.buy <= view.purse && room >= 1;
       const actions = careerEl('div', { class: 'port-actions' });
@@ -145,26 +152,32 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     const row = (title, detail, button) => careerEl('div', { class: 'port-row' },
       careerEl('div', { class: 'port-good' }, careerEl('strong', { text: title }), careerEl('span', { text: detail })),
       careerEl('div', { class: 'port-actions' }, button));
-    const { wages, stores, crew, repair } = view;
+    const { wages, stores, crew, repair, works } = view;
+    // Where each is done, by the town's own works (js/terrain.js portWorks), where its board stands.
+    const tavern = works?.taverns?.[0] ?? null, keptBy = (work) => work.keeper ? `, kept by ${work.keeper}` : '';
+    const storesAt = works?.stores?.length ? ` · from ${portWorksNamed(works.stores, 2)}` : '';
+    const handsAt = tavern ? ` · hands are found at ${tavern.name}${keptBy(tavern)}` : '';
+    const yardAt = repair.yard ? ` at ${repair.yard}` : works && !works.yard ? ' (no yard stands here)' : '';
     return careerEl('section', { class: 'port-section' }, careerEl('h3', { text: 'Ship’s business' }),
       row('Harbor pilot', 'Takes her out past the bar to open water, ready for a course',
         careerButton(`Put to sea for ${money(view.pilotFee)}`, 'put-to-sea', false, () => { close(); port.putToSea(); })),
       row('Wages', wages.due > 0 ? `${money(wages.due)} owed for ${wages.days} days` : 'The crew are paid up',
         wages.due > 0 ? careerButton(view.purse >= wages.due ? 'Pay' : 'Pay what we can', 'pay-wages', view.purse < 1, act(() => port.payWages())) : null),
-      row('Stores', `Food ${Math.ceil(stores.foodDays)} days, water ${Math.ceil(stores.waterDays)} days`,
+      row('Stores', `Food ${Math.ceil(stores.foodDays)} days, water ${Math.ceil(stores.waterDays)} days${storesAt}`,
         stores.cost > 0 ? careerButton(`Fill for ${money(stores.cost)}`, 'provision', stores.cost > view.purse, act(() => port.provision())) : null),
-      row('Hands', crew.needed > 0 ? `${crew.able} of ${crew.total} fit for duty` : `All ${crew.total} fit for duty`,
+      row('Hands', (crew.needed > 0 ? `${crew.able} of ${crew.total} fit for duty` : `All ${crew.total} fit for duty`) + handsAt,
         crew.needed > 0 ? careerButton(`Hire and tend for ${money(crew.cost)}`, 'hire', crew.cost > view.purse, act(() => port.hireCrew())) : null),
       row('Repairs', repair.needed
-        ? `Hull ${Math.round((1 - repair.hull) * 100)}%, rig ${Math.round((1 - repair.rig) * 100)}%. ${repair.days} day${repair.days === 1 ? '' : 's'} in the yard${repair.limit < 1 ? ', patching only' : ''}`
-        : `Hull ${Math.round((1 - repair.hull) * 100)}%, rig ${Math.round((1 - repair.rig) * 100)}%${repair.limit < 1 ? '. No more can be done here' : ''}`,
+        ? `Hull ${Math.round((1 - repair.hull) * 100)}%, rig ${Math.round((1 - repair.rig) * 100)}%. ${repair.days} day${repair.days === 1 ? '' : 's'} ${repair.limit < 1 ? 'patching on the beach' : 'in the yard'}${yardAt}`
+        : `Hull ${Math.round((1 - repair.hull) * 100)}%, rig ${Math.round((1 - repair.rig) * 100)}%${repair.limit < 1 ? '. No more can be done here' : ''}${repair.limit < 1 ? yardAt : ''}`,
       repair.needed ? careerButton(`Repair for ${money(repair.cost)}`, 'repair', repair.cost > view.purse, act(() => port.repair())) : null));
   }
   function yardSection(view) {
     if (!view.ships.length) return null;
     const money = (n) => careerMoney(view.currency, n);
+    const builtAt = view.works?.yard?.name ? `Built at ${view.works.yard.name}. ` : '';
     const section = careerEl('section', { class: 'port-section' }, careerEl('h3', { text: 'Shipyard' }),
-      careerEl('p', { class: 'port-note', text: `Your present hull is worth ${money(view.ships[0].tradeIn)} in part exchange.` }));
+      careerEl('p', { class: 'port-note', text: `${builtAt}Your present hull is worth ${money(view.ships[0].tradeIn)} in part exchange.` }));
     for (const ship of view.ships) {
       section.append(careerEl('div', { class: 'port-row' },
         careerEl('div', { class: 'port-good' }, careerEl('strong', { text: ship.name }),

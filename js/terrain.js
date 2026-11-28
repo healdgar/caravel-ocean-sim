@@ -22,7 +22,7 @@ import {createLivestockHerds} from './herds.js';
 import {createMeadowGrass,createSectionMeadowGrass} from './meadow-grass.js';
 import {createTradeVessels,requestTradeVesselsPipelines} from './trade-vessels.js';
 import {CITY_BLOCK_FLOATS} from './old-world-city.js';
-import {CITY_TYPED_FLOATS,CITY_TYPES_WATERSIDE,compileCityBuildingType} from './old-world-buildings.js';
+import {CITY_TYPED_FLOATS,CITY_TYPES_WATERSIDE,compileCityBuildingType,cityTypeTarget} from './old-world-buildings.js';
 import {cityContinuumMaterial} from './wgsl/city-continuum.js';
 import {requestCityContinuumAtlas,createCityContinuum} from './city-continuum-draw.js';
 import {requestContinuumPrograms,requestContinuumView,requestContinuumCapture} from './continuum-scene.js';
@@ -2696,6 +2696,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       typedCount:country.plan.typedCount,
       typedBlocks:country.plan.typedBlocks,
       typedAttached:country.plan.typedAttached??null,
+      typedRefs:country.plan.typedRefs??null,
+      typedNames:country.plan.typedNames??null,
+      boardBuildings:country.plan.boardBuildings??null,
       stats:country.plan.stats,
     }:null;
     proceduralPack.board=country.board??null;
@@ -2902,6 +2905,40 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     // What a shot meets among the city's buildings, for js/gunnery-control.js.
     sweepCity(from,to,radius,options,sweepBuilding){return cityTargets?cityTargets.sweep(from,to,radius,options,sweepBuilding):null;},
     get cityTargets(){return cityTargets;},
+    // What a building of the city in view is on its board's record (js/old-world-board.js typedRefs): the model's place,
+    // kind and site of it (board metres), its name and its keeper's; only its name for a work or landmark of the record.
+    cityBuildingRef(index){
+      const city=activeCity,B=city?.boardBuildings,k=city?.typedRefs?.[index]??-1,name=city?.typedNames?.[index]??null;
+      if(!(k>=0)||!B?.kinds)return name?{place:-1,name,keeper:null}:null;
+      const own=B.name?.[k]??-1,keeper=B.keeper?.[k]??-1,place=B.kinds[k*6];
+      return {place,placeName:B.places?.[place]??'',arch:B.arches?.[B.kinds[k*6+1]]??'',x:B.stand[k*6],z:B.stand[k*6+1],
+        name:own>=0?B.names[own]:null,keeper:keeper>=0?B.names[keeper]:null,keeperId:B.keeperId?.[k]??-1};
+    },
+    // The works of the town in view that a ship's business is done at (js/career-port.js), as they stand: its yard (an
+    // arsenal its record pins, else the slipway or careening shed its waterfront lays), and the seat's taverns and inns,
+    // its bakehouses, granaries and storehouses and its shops, each by its name and keeper. Null where no board stands.
+    portWorks(){
+      const city=activeCity,B=city?.boardBuildings;
+      if(!city?.typedRefs||!B?.kinds)return null;
+      const stood=new Set();
+      let arsenal=null;
+      for(let i=0;i<city.typedCount;i++){
+        if(city.typedRefs[i]>=0)stood.add(city.typedRefs[i]);
+        else if(!arsenal&&city.typedNames?.[i]&&cityTypeTarget(city.typedTypes[i])?.prefabId==='city_arsenal')arsenal=city.typedNames[i];
+      }
+      const seat=B.places?.[0]??'',of=(...arches)=>{
+        const out=[];
+        for(const k of stood){
+          if(B.kinds[k*6]!==0||B.state?.[k])continue;
+          const arch=B.arches[B.kinds[k*6+1]],own=B.name?.[k]??-1,keeper=B.keeper?.[k]??-1;
+          if(arches.includes(arch)&&own>=0)out.push({name:B.names[own],keeper:keeper>=0?B.names[keeper]:null,arch});
+        }
+        return out;
+      };
+      const front=(proceduralPack?.port?.waterfront??[]).filter(w=>w.seat!==false),slipway=front.some(w=>w.kind==='slipway'),careening=front.some(w=>w.kind==='careening');
+      const yard=arsenal?{name:arsenal,builds:true,careens:true}:slipway||careening?{name:`the ${slipway?'slipway':'careening shed'} of ${seat}`,builds:slipway,careens:true}:null;
+      return {place:seat,yard,taverns:of('tavern','inn'),stores:of('bakery','granary','warehouse'),shops:of('shop','burgher')};
+    },
     // A struck building of the port in view stands whole again at once (js/castle-duel.js rematch).
     rebuildPortBuilding(instance){portFractures?.rebuild(instance);},
     get inlandWater(){return inlandWater;},

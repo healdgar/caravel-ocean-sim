@@ -101,6 +101,10 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
     dayAt: (dateMs) => world && Number.isFinite(dateMs) ? boardDayAt(dateMs, boardEpochYear(world)) : null,
     // Anyone, by their number: the model's whole card of them, and what it links to.
     person: (id, full = true) => life.inspect('p' + id, full),
+    // A building of the board by its place, kind (`arch`) and site (board metres, as the record gives them): the
+    // model's whole card of it as it stands now, and what it links to; null if nothing of that kind stands there now.
+    building: (place, x, z, arch, full = true) => need().then(() => model.hook('building', place, x, z, arch))
+      .then((found) => found ? life.inspect(found.code, full).then((answer) => ({ ...answer, name: found.name })) : null),
     // This game's own report of the board (js/old-world-board.js stands it), and the whole world frozen as it is now.
     board: () => need().then(() => model.hook('board')),
     freeze: () => need().then(() => model.hook('freeze')),

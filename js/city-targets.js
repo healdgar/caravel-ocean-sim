@@ -113,8 +113,9 @@ export function createCityTargets({ city, types, port, onStruck = null }) {
       return record;
     }
     const o = index * F, type = kinds[index], T = typeOf(index), source = T.source, target = cityTypeTarget(type);
+    // Called by its own name where the model gives it one (js/old-world-board.js typedNames), else by its type's.
     const instance = {
-      id: `city_${index}`, prefabId: target.prefabId, label: target.label,
+      id: `city_${index}`, prefabId: target.prefabId, label: city?.typedNames?.[index] ?? target.label, kindLabel: target.label,
       x: typed[o], y: typed[o + 1], baseY: typed[o + 1], z: typed[o + 2], yaw: typed[o + 3],
       width: T.width, depth: T.length, length: T.length, height: T.height,
       roofHeight: Math.max(0, source.max[1] - T.height), foundationDepth: Math.max(0, -source.min[1]),
