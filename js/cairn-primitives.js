@@ -403,6 +403,68 @@ function computePrimitiveHeight(prim, shapes = {}) {
 }
 
 // Compile & emit a Cairn JSON primitive list into Waterworld's port geometry builder
+// The triangles that close an outline with holes in it: `outer` counter-clockwise, each of `holes` clockwise, every
+// point [a, b]. Each hole is joined to the outline by a cut from its point farthest along a to the nearest point of
+// the outline it can see (crossing no edge of either), the outermost hole first, so that the outline and its holes
+// are one ring; that ring is then cut ear by ear. A ring's cut points come twice, and an ear is never refused for
+// holding a point it shares. Each triangle is three points, counter-clockwise.
+export function cairnOutlineTriangles(outer, holes = []) {
+  const same = (p, q) => p[0] === q[0] && p[1] === q[1];
+  const turn = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  // Whether segments pq and rs meet anywhere (touching counts), save at a point they share.
+  const meet = (p, q, r, s) => {
+    if (same(p, r) || same(p, s) || same(q, r) || same(q, s)) return false;
+    const d1 = turn(r, s, p), d2 = turn(r, s, q), d3 = turn(p, q, r), d4 = turn(p, q, s);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+    const on = (a, b, c, d) => d === 0 && Math.min(a[0], b[0]) <= c[0] && c[0] <= Math.max(a[0], b[0]) && Math.min(a[1], b[1]) <= c[1] && c[1] <= Math.max(a[1], b[1]);
+    return on(r, s, p, d1) || on(r, s, q, d2) || on(p, q, r, d3) || on(p, q, s, d4);
+  };
+  let ring = outer.slice();
+  const left = holes.filter((h) => h.length >= 3).map((h) => {
+    let m = 0;
+    h.forEach((p, k) => { if (p[0] > h[m][0]) m = k; });
+    return { h, m };
+  }).sort((x, y) => y.h[y.m][0] - x.h[x.m][0]);
+  while (left.length) {
+    const { h, m } = left.shift(), M = h[m];
+    const blocked = (V) => {
+      for (let i = 0; i < ring.length; i++) if (meet(M, V, ring[i], ring[(i + 1) % ring.length])) return true;
+      for (const other of [h, ...left.map((o) => o.h)]) for (let i = 0; i < other.length; i++) if (meet(M, V, other[i], other[(i + 1) % other.length])) return true;
+      return false;
+    };
+    const order = ring.map((V, i) => [i, (V[0] - M[0]) ** 2 + (V[1] - M[1]) ** 2]).sort((x, y) => x[1] - y[1]);
+    const at = (order.find(([i]) => !blocked(ring[i])) ?? order[0])[0];
+    ring = [...ring.slice(0, at + 1), ...h.slice(m), ...h.slice(0, m), M, ring[at], ...ring.slice(at + 1)];
+  }
+  const tris = [], live = ring.slice();
+  const holds = (a, b, c, j) => turn(a, b, j) >= 0 && turn(b, c, j) >= 0 && turn(c, a, j) >= 0;
+  const isEar = (k) => {
+    const n = live.length, a = live[(k + n - 1) % n], b = live[k], c = live[(k + 1) % n];
+    if (turn(a, b, c) <= 0) return false;
+    return !live.some((j) => !same(j, a) && !same(j, b) && !same(j, c) && holds(a, b, c, j));
+  };
+  let k = 0, tried = 0;
+  while (live.length > 3) {
+    const n = live.length;
+    k %= n;
+    if (isEar(k)) {
+      tris.push([live[(k + n - 1) % n], live[k], live[(k + 1) % n]]);
+      live.splice(k, 1); k = Math.max(0, k - 1); tried = 0; continue;
+    }
+    if (++tried < n) { k++; continue; }
+    // No ear left: a point on a straight run goes without a triangle, failing that the first convex point is cut.
+    let drop = live.findIndex((b, i) => turn(live[(i + n - 1) % n], b, live[(i + 1) % n]) === 0);
+    if (drop < 0) {
+      drop = live.findIndex((b, i) => turn(live[(i + n - 1) % n], b, live[(i + 1) % n]) > 0);
+      if (drop < 0) break;
+      tris.push([live[(drop + n - 1) % n], live[drop], live[(drop + 1) % n]]);
+    }
+    live.splice(drop, 1); k = 0; tried = 0;
+  }
+  if (live.length === 3 && turn(live[0], live[1], live[2]) > 0) tris.push(live.slice());
+  return tris;
+}
+
 export function emitCairnScene(sceneSpec, helpers) {
   if (!sceneSpec || !helpers) return;
   const {
@@ -876,47 +938,44 @@ export function emitCairnScene(sceneSpec, helpers) {
       }
 
       // An upright solid on a plan of any outline: `points` ([x, z] each, round it either way, convex or not), from
-      // height `from` up to `to`. Its sides are cut into panels of about a box's own size (so a shot breaks it as it
-      // breaks a box), its top is closed and, if asked (`includeBottom`), its foot. A bastion's head, a tower's
-      // salient: what no box can be without a stretch or a seam.
+      // height `from` up to `to`, with `holes` through it (outlines as its own) if it has any. Its sides are cut into
+      // panels of about a box's own size (so a shot breaks it as it breaks a box), its top is closed unless asked not
+      // to be (`includeTop: false`) and so is its foot (`includeBottom: false`). A bastion's head, a tower's salient:
+      // what no box can be without a stretch or a seam. Laid on its side (`axis: 'x'`), its points are [z, y] and it
+      // rises along x from `from` to `to`: a figure cut from a board and fixed to a face of another.
       if (pType === 'prism') {
-        let P = (prim.points ?? []).map((p) => [resolveNumeric(p[0], 0), resolveNumeric(p[1], 0)]);
-        if (P.length < 3) return;
-        let area = 0;
-        for (let i = 0; i < P.length; i++) { const [ax, az] = P[i], [bx, bz] = P[(i + 1) % P.length]; area += ax * bz - bx * az; }
-        if (Math.abs(area) < 1e-6) return;
-        if (area < 0) P = P.reverse();
+        const place = prim.axis === 'x' ? (a, h, b) => primToWorld(h, b, a) : (a, h, b) => primToWorld(a, h, b);
+        const ringOf = (points, ccw) => {
+          let P = (points ?? []).map((p) => [resolveNumeric(p[0], 0), resolveNumeric(p[1], 0)]);
+          if (P.length < 3) return null;
+          let area = 0;
+          for (let i = 0; i < P.length; i++) { const [ax, az] = P[i], [bx, bz] = P[(i + 1) % P.length]; area += ax * bz - bx * az; }
+          if (Math.abs(area) < 1e-12) return null;
+          return (area > 0) === ccw ? P : P.reverse();
+        };
+        const outer = ringOf(prim.points, true);
+        if (!outer) return;
+        const holes = (prim.holes ?? []).map((points) => ringOf(points, false)).filter(Boolean);
         const y0 = resolveNumeric(prim.from, 0), y1 = resolveNumeric(prim.to, y0 + 1);
         const ny = y1 - y0 >= 1.8 ? Math.min(8, Math.max(2, Math.round((y1 - y0) / 1.45))) : 1;
-        for (let i = 0; i < P.length; i++) {
-          const [ax, az] = P[i], [bx, bz] = P[(i + 1) % P.length], len = Math.hypot(bx - ax, bz - az);
-          if (len < 1e-4) continue;
-          const nu = len >= 2.2 ? Math.min(12, Math.max(2, Math.round(len / 1.75))) : 1;
-          for (let v = 0; v < ny; v++) {
-            const ya = y0 + (y1 - y0) * v / ny, yb = y0 + (y1 - y0) * (v + 1) / ny;
-            for (let u = 0; u < nu; u++) {
-              const xa = ax + (bx - ax) * u / nu, za = az + (bz - az) * u / nu, xb = ax + (bx - ax) * (u + 1) / nu, zb = az + (bz - az) * (u + 1) / nu;
-              pushQuad(primToWorld(xa, ya, za), primToWorld(xb, ya, zb), primToWorld(xb, yb, zb), primToWorld(xa, yb, za), kind, shade * 0.94);
+        for (const P of [outer, ...holes]) {
+          for (let i = 0; i < P.length; i++) {
+            const [ax, az] = P[i], [bx, bz] = P[(i + 1) % P.length], len = Math.hypot(bx - ax, bz - az);
+            if (len < 1e-6) continue;
+            const nu = len >= 2.2 ? Math.min(12, Math.max(2, Math.round(len / 1.75))) : 1;
+            for (let v = 0; v < ny; v++) {
+              const ya = y0 + (y1 - y0) * v / ny, yb = y0 + (y1 - y0) * (v + 1) / ny;
+              for (let u = 0; u < nu; u++) {
+                const xa = ax + (bx - ax) * u / nu, za = az + (bz - az) * u / nu, xb = ax + (bx - ax) * (u + 1) / nu, zb = az + (bz - az) * (u + 1) / nu;
+                pushQuad(place(xa, ya, za), place(xb, ya, zb), place(xb, yb, zb), place(xa, yb, za), kind, shade * 0.94);
+              }
             }
           }
         }
         // The top and the foot, cut into triangles ear by ear.
-        const cross = (a, b, c) => (P[b][0] - P[a][0]) * (P[c][1] - P[a][1]) - (P[b][1] - P[a][1]) * (P[c][0] - P[a][0]);
-        const inside = (j, a, b, c) => cross(a, b, j) >= -1e-9 && cross(b, c, j) >= -1e-9 && cross(c, a, j) >= -1e-9;
-        const ring = P.map((_, i) => i), ears = [];
-        for (let guard = 0; ring.length > 3 && guard < 4 * P.length; guard++) {
-          let cut = false;
-          for (let k = 0; k < ring.length && !cut; k++) {
-            const a = ring[(k + ring.length - 1) % ring.length], b = ring[k], c = ring[(k + 1) % ring.length];
-            if (cross(a, b, c) <= 1e-9 || ring.some((j) => j !== a && j !== b && j !== c && inside(j, a, b, c))) continue;
-            ears.push([a, b, c]); ring.splice(k, 1); cut = true;
-          }
-          if (!cut) break;
-        }
-        if (ring.length === 3) ears.push(ring.slice());
-        for (const [a, b, c] of ears) {
-          pushTri(primToWorld(P[a][0], y1, P[a][1]), primToWorld(P[b][0], y1, P[b][1]), primToWorld(P[c][0], y1, P[c][1]), kind, shade);
-          if (prim.includeBottom !== false) pushTri(primToWorld(P[a][0], y0, P[a][1]), primToWorld(P[c][0], y0, P[c][1]), primToWorld(P[b][0], y0, P[b][1]), kind, shade * 0.8);
+        for (const [a, b, c] of cairnOutlineTriangles(outer, holes)) {
+          if (prim.includeTop !== false) pushTri(place(a[0], y1, a[1]), place(b[0], y1, b[1]), place(c[0], y1, c[1]), kind, shade);
+          if (prim.includeBottom !== false) pushTri(place(a[0], y0, a[1]), place(c[0], y0, c[1]), place(b[0], y0, b[1]), kind, shade * 0.8);
         }
         return;
       }

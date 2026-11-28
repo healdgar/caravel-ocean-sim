@@ -81,7 +81,7 @@ order.splice(order.indexOf('js/terrain.js'),0,'js/ground-detail.js','js/neural-p
 order.splice(order.indexOf('js/wgsl/terrain.js'),0,'js/wgsl/ground-detail.js');
 wgslModules.push('js/wgsl/ground-detail.js');
 // The Old World: building types ahead of the land shader, which reads their constants, then the town plan and its country.
-order.splice(order.indexOf('js/wgsl/terrain.js'),0,'js/native-works.js','js/old-world-works.js','js/old-world-buildings.js');
+order.splice(order.indexOf('js/wgsl/terrain.js'),0,'js/native-works.js','js/old-world-works.js','js/sign-pictures.js','js/old-world-buildings.js');
 // The one cut (its pose kinds, the ships' and the wind's among them, then its select, lists and pipeline family,
 // js/wgsl/continuum-cut.js), then the city continuum: its bodies' packing, then its material, which reads the
 // buildings' own constants.

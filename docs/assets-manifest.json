@@ -1015,14 +1015,14 @@
     "sha256": "c3c22cf5f64a7a931155d85a21469461c339f8579476f48fe232fd8c882fb35a"
   },
   "assets/city-continuum/manifest.json": {
-    "url": "assets/city-continuum/manifest.96e7608f4948d2de.json",
-    "bytes": 758128,
-    "sha256": "96e7608f4948d2dedcf3e41f721ac9105efb7d1ea613691d5a13cb454c3c3119"
+    "url": "assets/city-continuum/manifest.06c20d8d96b60d5f.json",
+    "bytes": 827592,
+    "sha256": "06c20d8d96b60d5fdfd8674920511bfac72cfe2524ddf5dffac7518739f74769"
   },
   "assets/city-continuum/atlas.bin.gz": {
-    "url": "assets/city-continuum/atlas.bin.3153e6d8b3b6cd98.gz",
-    "bytes": 45799711,
-    "sha256": "3153e6d8b3b6cd98a16727e900f31f15125259c80e400eddaf98d9c053045520"
+    "url": "assets/city-continuum/atlas.bin.6069cf804ee86cf4.gz",
+    "bytes": 46643273,
+    "sha256": "6069cf804ee86cf4d3ac1c7f7810dda48477c1691c40938df88a65e79b4c141f"
   },
   "assets/animal-continuum/manifest.json": {
     "url": "assets/animal-continuum/manifest.bcff18be1f586286.json",

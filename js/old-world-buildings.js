@@ -9,6 +9,7 @@
 // A type's local frame is the plan's: x along the street, z away from it, the street front at -z, the floor at y = 0.
 import { CITY_WORKS, CITY_WORKS_BUILT, WORKS_BAY_M, WORKS_HOUSE_DEPTHS } from './old-world-works.js';
 import { NATIVE_WORKS_TARGETS } from './native-works.js';
+import { SIGN_PICTURES, SIGN_PICTURE_KEYS, signPictureShapes } from './sign-pictures.js';
 
 export const CITY_STOREY_M = 2.9;
 // A house's front is so many bays of this width, a window or the door to each.
@@ -660,6 +661,29 @@ const CITY_PENTICES = CITY_PENTICE.bays.map((bays) => {
       { primitive: 'box', name: k === 0 ? 'pentice_bracket_left' : 'pentice_bracket', ...(k === 0 ? { partGroup: 'foundation_plinth' } : {}), from: [x, -0.12, -1.38], to: [x + 0.1, 0, 0], material: 'oak' })),
   ]);
 });
+// Where a sign's picture lies on its board (SIGN): metres to a unit of its drawing, the middle of the board's face
+// ([z, y]), the face itself (x), how proud of it the picture's ground stands and each step on it.
+export const CITY_SIGN_PICTURE = Object.freeze({ scale: 0.0056, centre: Object.freeze([-1.2, -0.5]), face: 0.05, ground: 0.016, step: 0.009 });
+function citySignPictureSpec(key) {
+  let primitives = null;
+  // Its outlines are traced when it is first built (the bake, or a struck sign), not when the catalogue is read.
+  const draw = () => {
+    const { scale, centre: [zc, yc], face, ground, step } = CITY_SIGN_PICTURE, steps = signPictureShapes(key);
+    // Seen from +x, the picture's right is toward -z; from -x, toward +z.
+    return [1, -1].map((side) => ({
+      primitive: 'group', name: side > 0 ? 'sign_picture_east' : 'sign_picture_west', ...(side > 0 ? { partGroup: 'foundation_plinth' } : {}),
+      children: steps.flatMap((shapes, k) => {
+        const near = face + (k ? ground + (k - 1) * step : 0), far = face + ground + k * step;
+        const at = ([u, v]) => [zc - side * scale * u, yc + scale * v];
+        return shapes.map((shape) => ({
+          primitive: 'prism', axis: 'x', points: shape.outer.map(at), holes: shape.holes.map((hole) => hole.map(at)),
+          from: side > 0 ? near : -far, to: side > 0 ? far : -near, includeTop: side > 0, includeBottom: side < 0, material: 'stucco',
+        }));
+      }),
+    }));
+  };
+  return { ...cityFurnitureSpec(`Tabuleta: ${SIGN_PICTURES[key].label}`, 0.2, 1.7, 1, null), picture: key, get primitives() { return primitives ??= draw(); } };
+}
 const CITY_STREET_FURNITURE = [
   ['SIGN', cityFurnitureSpec('Tabuleta (sign board on its bracket)', 0.2, 1.7, 1, [
     { primitive: 'box', name: 'sign_bracket', partGroup: 'foundation_plinth', from: [-0.07, 0, -1.6], to: [0.07, 0.14, 0], material: 'oak' },
@@ -668,6 +692,10 @@ const CITY_STREET_FURNITURE = [
     { primitive: 'box', name: 'sign_board', from: [-0.05, -0.86, -1.65], to: [0.05, -0.14, -0.75], material: 'stucco' },
     { primitive: 'box', name: 'sign_frame', from: [-0.065, -0.9, -1.68], to: [0.065, -0.86, -0.72], material: 'oak' },
   ])],
+  // A sign's picture (js/sign-pictures.js), what its name calls it or its trade's token: cut from board and fixed to
+  // each face of the sign board, a step at a time, each proud of the one under it. It is a type of its own, stood
+  // where its sign stands, so that it is painted in its own tincture as the board is in its field.
+  ['SIGN_PICTURE', SIGN_PICTURE_KEYS.map(citySignPictureSpec)],
   ['ALE_STAKE', cityFurnitureSpec('Ramo (the ale-stake and its bush)', 1.2, 2.6, 1.2, [
     { primitive: 'box', name: 'ale_stake', partGroup: 'foundation_plinth', from: [-0.06, 0, -2.1], to: [0.06, 0.12, 0], material: 'oak' },
     { primitive: 'cylinder', name: 'ale_bush', base: [0, -0.58, -2.02], height: 0.6, radius: 0.16, radiusTop: 0.34, segments: 7, material: 'stucco' },
@@ -839,6 +867,8 @@ cityFamilies.forEach((family, f) => CITY_TYPE_FAMILY.fill(f, family.from, family
 // The type a family's name stands for (its canonical size); a house's by cityHouseType.
 export const CITY_TYPE = Object.freeze(CITY_TYPE_NAMED);
 export const cityFamilyOf = (type) => CITY_FAMILIES[CITY_TYPE_FAMILY[type]];
+// The type of the sign picture `key` (js/sign-pictures.js SIGN_PICTURE_KEYS).
+export const citySignPictureType = (key) => cityFamilyOf(CITY_TYPE.SIGN_PICTURE).from + SIGN_PICTURE_KEYS.indexOf(key);
 const cityFamilyTypes = (...keys) => keys.flatMap((key) => {
   const family = cityFamilyOf(CITY_TYPE[key]);
   return Array.from({ length: family.count }, (_, k) => family.from + k);
@@ -866,7 +896,7 @@ export function cityVariant(type, across = null, along = null, up = null) {
 }
 
 // What hangs over a street from a front: whoever walks there passes under it.
-export const CITY_TYPES_OVERHEAD = Object.freeze(new Set(cityFamilyTypes('PENTICE', 'SIGN', 'ALE_STAKE')));
+export const CITY_TYPES_OVERHEAD = Object.freeze(new Set(cityFamilyTypes('PENTICE', 'SIGN', 'SIGN_PICTURE', 'ALE_STAKE')));
 // Bridges are destructible gunnery targets whose intact spans let walkers and caravans cross rivers cleanly.
 export const CITY_TYPES_BRIDGES = Object.freeze(new Set(cityFamilyTypes('FOOTBRIDGE', 'STONE_BRIDGE', 'STONE_BRIDGE_SPAN', 'FOOTBRIDGE_RAMP', 'STONE_BRIDGE_RAMP')));
 // What stands in or over the water, never on the ground the land draws.
@@ -877,7 +907,8 @@ export const CITY_TYPES_SLIGHT = Object.freeze(new Set([...CITY_TYPES_OVERHEAD, 
 // Of those, what is stone standing on the ground in its own right, and shatters when struck.
 export const CITY_TYPES_STONE_SLIGHT = Object.freeze(new Set(cityFamilyTypes('CAIRN', 'FENCE_STONE', 'GRAVES')));
 // The paints a front's cloth and boards take, as tints of the land shader's limewash: after its five washes.
-export const CITY_PAINT = Object.freeze({ LINEN: 1, RED: 5, BLUE: 6, GOLD: 7, GREEN: 8, BROWN: 9, DARK: 10 });
+// After them, the leaf a sign's picture may be laid in: gold, silver and bronze.
+export const CITY_PAINT = Object.freeze({ LINEN: 1, RED: 5, BLUE: 6, GOLD: 7, GREEN: 8, BROWN: 9, DARK: 10, GILT: 11, SILVER: 12, BRONZE: 13 });
 // What a type is to the guns: the name its damage is kept under and reported by. The wall, its
 // towers and bastions, the keep and the gate are fortified stone (js/gunnery-control.js); the rest is masonry.
 const CITY_TARGETS = Object.freeze({
@@ -888,7 +919,7 @@ const CITY_TARGETS = Object.freeze({
   GUN: { prefabId: 'city_gun', label: 'Gun' },
   BATTERY: { prefabId: 'city_battery', label: 'Battery' }, EARTH_BATTERY: { prefabId: 'city_battery', label: 'Earthwork battery' }, EARTH_BULWARK: { prefabId: 'city_bastion', label: 'Timber bulwark' },
   WATCHTOWER: { prefabId: 'city_watchtower', label: 'Watchtower' }, HALL: { prefabId: 'city_castle_hall', label: 'Castle hall' },
-  PENTICE: { prefabId: 'city_shop_front', label: 'Shop front' }, SIGN: { prefabId: 'city_shop_front', label: 'Shop front' }, ALE_STAKE: { prefabId: 'city_shop_front', label: 'Shop front' },
+  PENTICE: { prefabId: 'city_shop_front', label: 'Shop front' }, SIGN: { prefabId: 'city_shop_front', label: 'Shop front' }, SIGN_PICTURE: { prefabId: 'city_shop_front', label: 'Shop front' }, ALE_STAKE: { prefabId: 'city_shop_front', label: 'Shop front' },
   STALL: { prefabId: 'city_market_stall', label: 'Market stall' }, MARKET_CROSS: { prefabId: 'city_market_cross', label: 'Market cross' }, WELL: { prefabId: 'city_well', label: 'Well' },
   WINDMILL: { prefabId: 'city_windmill', label: 'Windmill' }, WATERMILL: { prefabId: 'city_watermill', label: 'Watermill' }, GRANARY: { prefabId: 'city_granary', label: 'Granary' },
   SHED: { prefabId: 'city_outbuilding', label: 'Outbuilding' }, BARN: { prefabId: 'city_barn', label: 'Barn' }, DOVECOTE: { prefabId: 'city_dovecote', label: 'Dovecote' },

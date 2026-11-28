@@ -688,6 +688,8 @@ fn landFinishShadowed(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibi
   let diffuseTerm=direct*diffuse*(0.30+0.70*archShadow)/PI+ambient*effAmbVis+sunGroundBounce;
   let isMetal=wet<-0.01;
   let effWet=select(wet,0.0,isMetal);
+  // A metal reflects in its own colour (gold leaf gold, iron grey): its albedo's hue at full strength.
+  let metalTint=select(vec3f(1.0),albedo/max(max(albedo.r,max(albedo.g,albedo.b)),1e-3),isMetal);
   var col=albedo*(1.0-effWet*0.32)*diffuseTerm;
   // Physical GGX microfacet specular + roughness-mipmapped envCube reflections
   let v=normalize(F.camPos.xyz-world);
@@ -719,9 +721,9 @@ fn landFinishShadowed(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibi
     skyRefl=textureSampleLevel(envCube,sampC,normalize(reflDir),envMip).rgb*reflStrength;
   }
   let specMask=select(clamp((0.72-effRough)/0.42,0.0,1.0)*(0.08+0.92*effWet),0.65,isMetal);
-  col+=direct*min(specBRDF,1.5)*specMask*(0.25+0.75*archShadow)+skyRefl;
+  col+=(direct*min(specBRDF,1.5)*specMask*(0.25+0.75*archShadow)+skyRefl)*metalTint;
   let cloudMoon=lunarShadowVisibility(vec3f(cloudShadowAt(world*0.001,lunarDirection()))).x;
-  col+=lunarSurface(n,v,albedo*(1.0-effWet*.32),effRough,vec3f(f0),vec3f(mix(1.0,bakedLight.g,inPrimaryDomain)*cloudMoon)*lunarShadowVisibility(shadowVis));
+  col+=lunarSurface(n,v,albedo*(1.0-effWet*.32),effRough,vec3f(f0)*metalTint,vec3f(mix(1.0,bakedLight.g,inPrimaryDomain)*cloudMoon)*lunarShadowVisibility(shadowVis));
   col+=lightningSurface(n,v,albedo,effRough)+worldFireSurface(world,n,v,albedo,effRough)+landWindowEmission;
   col=surfaceAir(col,world);
   // Clip cloud integration at high mountain surfaces: high peaks entering the cloud deck get veiled
@@ -1227,8 +1229,13 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       let tint=floor(in.kind.y);
       let tone=0.72+0.28*fract(in.kind.y);
       var wash=vec3f(0.98,0.98,0.96);
-      // Past the washes, the paints of a street's cloth and boards (js/old-world-buildings.js CITY_PAINT).
-      if(tint>9.5){wash=vec3f(0.085,0.075,0.068);}
+      // Past the washes, the paints of a street's cloth and boards (js/old-world-buildings.js CITY_PAINT); past
+      // those, the leaf laid on a sign's picture: gold, silver and bronze, a metal to the light.
+      let leaf=tint>10.5;
+      if(tint>12.5){wash=vec3f(0.42,0.25,0.11);}
+      else if(tint>11.5){wash=vec3f(0.66,0.66,0.64);}
+      else if(tint>10.5){wash=vec3f(0.78,0.55,0.16);}
+      else if(tint>9.5){wash=vec3f(0.085,0.075,0.068);}
       else if(tint>8.5){wash=vec3f(0.24,0.165,0.105);}
       else if(tint>7.5){wash=vec3f(0.095,0.185,0.045);}
       else if(tint>6.5){wash=vec3f(0.48,0.36,0.14);}
@@ -1246,6 +1253,12 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       archNormalOffset=pbr.normalOffset*0.42;
       relief=detailA*0.005*archLodFade;
       roughness=clamp(pbr.roughness+detailB*0.03,0.70,0.92);
+      if(leaf){
+        albedo=wash*tone*(0.95+detailA*0.04);
+        archNormalOffset=pbr.normalOffset*0.12;
+        roughness=clamp(0.34+detailB*0.04,0.28,0.44);
+        surfaceWet=-0.45;
+      }
       ambientVisibility=(0.48+0.36*max(n.y,0.0))*select(0.62+0.38*smoothstep(-0.2,1.4,in.leafUV.y),aoVis,in.leafUV.y<-0.5)*pbr.ao;
       if(in.leafUV.y>0.0){
         let bay=fract(in.leafUV.x);

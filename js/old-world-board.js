@@ -6,7 +6,8 @@
 // game has it. Ground keeps the look of its geography: what the board adds to it is drawn by the GPU
 // (js/board-stamp.js) from the compact tables made here once.
 import { CITY_BLOCK_FLOATS, CITY_GROUND, CITY_ROOF, CITY_TREES, CITY_WALL, cityFootprintsOverlap, cityMasonry, footprint, local, makeHash, mulberry, rectDist, segDist, segRectDist } from './old-world-city.js';
-import { CITY_ARTILLERY_TOWER, CITY_BASTION, CITY_BATTERY, CITY_BUILDING_TYPES, CITY_CORNER_BASTION, CITY_CHURCH, CITY_CURTAIN, CITY_GATE, CITY_HALL, CITY_HOUSE_STOREYS, CITY_KEEP, CITY_PAINT, CITY_PENTICE, CITY_STOREY_M, CITY_THATCH_ROOF, CITY_TOWER, CITY_TYPE, CITY_TYPED_FLOATS, CITY_TYPED_ROOF, CITY_TYPES_WATERSIDE, cityBatteryGuns, cityCornerBastionPlan, cityCornerBastionType, cityGunType, cityHouseType, cityVariant } from './old-world-buildings.js';
+import { CITY_ARTILLERY_TOWER, CITY_BASTION, CITY_BATTERY, CITY_BUILDING_TYPES, CITY_CORNER_BASTION, CITY_CHURCH, CITY_CURTAIN, CITY_GATE, CITY_HALL, CITY_HOUSE_STOREYS, CITY_KEEP, CITY_PAINT, CITY_PENTICE, CITY_STOREY_M, CITY_THATCH_ROOF, CITY_TOWER, CITY_TYPE, CITY_TYPED_FLOATS, CITY_TYPED_ROOF, CITY_TYPES_WATERSIDE, cityBatteryGuns, cityCornerBastionPlan, cityCornerBastionType, cityGunType, cityHouseType, citySignPictureType, cityVariant } from './old-world-buildings.js';
+import { signPictureOf } from './sign-pictures.js';
 import { WORKS_BRIDGE, WORKS_WHEEL } from './old-world-works.js';
 import { NATIVE_PALISADE } from './native-works.js';
 import { FORT_RECORDS } from './fort-records.js';
@@ -34,6 +35,22 @@ export const BOARD_STREETFRONT = Object.freeze({
   smithy: { awn: CITY_PAINT.DARK, sign: CITY_PAINT.DARK }, tannery: { awn: CITY_PAINT.BROWN }, warehouse: { sign: CITY_PAINT.BROWN }, bath: { sign: CITY_PAINT.BLUE, awn: CITY_PAINT.BROWN }, hospital: { sign: CITY_PAINT.LINEN },
   dyer: { awn: true }, toll: { sign: CITY_PAINT.RED }, guildhall: { sign: CITY_PAINT.GOLD, awn: CITY_PAINT.BLUE },
 });
+// A sign's picture is laid in the tincture its name gives it (js/sign-pictures.js), as this paint; and, as a sign is
+// blazoned, metal (leaf, or-ochre, argent-white) lies on colour or colour on metal: where the trade's own field would
+// put one on the other, the field is changed for one of the other kind.
+const BOARD_TINCTURE_PAINT = Object.freeze({
+  gold: CITY_PAINT.GILT, silver: CITY_PAINT.SILVER, bronze: CITY_PAINT.BRONZE, yellow: CITY_PAINT.GOLD, white: CITY_PAINT.LINEN, linen: CITY_PAINT.LINEN,
+  red: CITY_PAINT.RED, blue: CITY_PAINT.BLUE, green: CITY_PAINT.GREEN, black: CITY_PAINT.DARK, brown: CITY_PAINT.BROWN,
+});
+const BOARD_SIGN_METALS = Object.freeze([CITY_PAINT.GOLD, CITY_PAINT.LINEN]), BOARD_SIGN_COLOURS = Object.freeze([CITY_PAINT.RED, CITY_PAINT.BLUE, CITY_PAINT.GREEN, CITY_PAINT.DARK]);
+const boardSignMetal = (paint) => paint === CITY_PAINT.GOLD || paint === CITY_PAINT.LINEN || paint >= CITY_PAINT.GILT;
+/** A sign's field and picture paints: `field` its trade's own, `tincture` its picture's, `pick` in [0, 1) to choose a field anew. */
+export function boardSignPaints(field, tincture, pick) {
+  const ink = BOARD_TINCTURE_PAINT[tincture] ?? CITY_PAINT.GILT;
+  if (boardSignMetal(ink) !== boardSignMetal(field)) return { field, ink };
+  const among = boardSignMetal(ink) ? BOARD_SIGN_COLOURS : BOARD_SIGN_METALS;
+  return { field: among[Math.min(among.length - 1, Math.floor(pick * among.length))], ink };
+}
 const BOARD_CLOTHS = [CITY_PAINT.RED, CITY_PAINT.BLUE, CITY_PAINT.GOLD, CITY_PAINT.GREEN, CITY_PAINT.BROWN], BOARD_STALL_CLOTHS = [CITY_PAINT.RED, CITY_PAINT.BLUE, CITY_PAINT.GOLD, CITY_PAINT.GREEN, CITY_PAINT.LINEN];
 // What each of the model's kinds of building is stood as, where it is neither house, church nor castle: its type;
 // the roof, wall and rise of the plain block that stands in for it far off; whether its ridge lies along the street;
@@ -1051,7 +1068,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const landmarks = layPlaceLandmarks({ port: baked.port, year: baked.year ?? region.year ?? 1550, region, heightAt, inlandAt: shoreAt, inside, taken, keep, occupy, seatBlock, pushBlock, pushTyped, typedTypes, rr });
 
   /* ---- buildings: each one the model stood, as this game's type of that size, turned to its street ---- */
-  const { count, stand, form, kinds } = board.buildings, arches = board.arches;
+  const { count, stand, form, kinds, names = null, name: nameOf = null } = board.buildings, arches = board.arches;
   const market = board.quarters?.indexOf('market') ?? -1, quarter = board.buildings.quarter ?? null;
   let houses = 0, fronts = 0, stalls = 0;
   const works = board.works ?? {}, stateOf = board.buildings.state ?? null, wheelOf = new Map();
@@ -1090,7 +1107,13 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     // Under the eaves of a house of one floor; never so near the ground that a head meets them.
     const penticeY = Math.min(BOARD_PENTICE_M, Math.max(2.25, wallH - 0.7)), signY = Math.min(BOARD_SIGN_M, Math.max(2.7, wallH - 0.3)), stakeY = Math.min(BOARD_STAKE_M, Math.max(2.9, wallH - 0.3));
     if (look.awn && !extraMural) { const [x, z] = local(f, 0, -f.d / 2); furnish(CITY_TYPE.PENTICE, x, floor + penticeY, z, f.yaw, look.awn === true ? BOARD_CLOTHS[Math.floor(hu * 5)] : look.awn, boardHashUnit(k, 67), f.w - CITY_PENTICE.inset); }
-    if (look.sign) { const [x, z] = local(f, f.w * 0.36 * side, -f.d / 2); furnish(CITY_TYPE.SIGN, x, floor + signY, z, f.yaw, look.sign, boardHashUnit(k, 71)); }
+    if (look.sign) {
+      // Its board, and on it the picture its name calls for, or else its trade's token.
+      const [x, z] = local(f, f.w * 0.36 * side, -f.d / 2), named = names && nameOf ? nameOf[k] : -1, sign = signPictureOf(named >= 0 ? names[named] : '', arch);
+      const { field, ink } = sign ? boardSignPaints(look.sign, sign.tincture, boardHashUnit(k, 79)) : { field: look.sign, ink: 0 };
+      furnish(CITY_TYPE.SIGN, x, floor + signY, z, f.yaw, field, boardHashUnit(k, 71));
+      if (sign) furnish(citySignPictureType(sign.picture), x, floor + signY, z, f.yaw, ink, 0.9);
+    }
     if (look.bush) { const [x, z] = local(f, -f.w * 0.36 * side, -f.d / 2); furnish(CITY_TYPE.ALE_STAKE, x, floor + stakeY, z, f.yaw, CITY_PAINT.GREEN, boardHashUnit(k, 73)); }
     fronts++;
   };

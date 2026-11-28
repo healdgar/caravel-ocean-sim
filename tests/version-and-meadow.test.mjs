@@ -111,7 +111,7 @@ test('forest/meadow continuum performance without visual degradation: GPU block/
   }
 });
 
-test('one far chain for every family, tiled 563-type cards, unified cut, verified atlases & dt-scaled vessel separation', async () => {
+test('one far chain for every family, tiled 618-type cards, unified cut, verified atlases & dt-scaled vessel separation', async () => {
   const format = await import('../js/continuum-format.js');
   const { CONTINUUM_HEADER, packContinuumBody, assembleContinuumAtlas, continuumFinestClusters, continuumPiecesFar, buildContinuumClusterCones, loadContinuumAtlas } = format;
   const { continuumModuleWGSL } = await import('../js/wgsl/continuum-cut.js');

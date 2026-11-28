@@ -173,7 +173,7 @@ test('a founded board stands in the game as its own buildings, land and woods, a
   }
   assert.equal(board.buildings.quarter.length, board.buildings.count);
   assert.ok(tradeHouses > 0 && stats.fronts > tradeHouses * 0.6 && stats.fronts <= tradeHouses, `fronts ${stats.fronts} of ${tradeHouses} houses of trade`);
-  const furnished = { PENTICE: 0, SIGN: 0, ALE_STAKE: 0, STALL: 0, MARKET_CROSS: 0, WELL: 0 };
+  const furnished = { PENTICE: 0, SIGN: 0, SIGN_PICTURE: 0, ALE_STAKE: 0, STALL: 0, MARKET_CROSS: 0, WELL: 0 };
   for (let i = 0; i < plan.typedCount; i++) {
     const type = plan.typedTypes[i];
     // A slighter work (a length of fence, a bridge, graves, a tent) has no block either; whatever else stands has.
@@ -182,7 +182,9 @@ test('a founded board stands in the game as its own buildings, land and woods, a
     furnished[keyOf(type)]++;
     assert.equal(plan.typedBlocks[i * 2 + 1], 0, 'a thing of the street has no block');
     const at = plan.typed.subarray(i * CITY_TYPED_FLOATS, (i + 1) * CITY_TYPED_FLOATS), paint = Math.floor(at[4]);
-    assert.ok(paint >= 0 && paint <= 10, `painted ${paint}`);
+    assert.ok(paint >= 0 && paint <= (keyOf(type) === 'SIGN_PICTURE' ? 13 : 10), `painted ${paint}`);
+    // A sign's picture hangs where its board does, the one after it.
+    if (keyOf(type) === 'SIGN_PICTURE') assert.ok(keyOf(plan.typedTypes[i - 1]) === 'SIGN' && [0, 1, 2, 3].every((a) => plan.typed[(i - 1) * CITY_TYPED_FLOATS + a] === at[a]), 'a picture on its sign');
     if (CITY_TYPES_OVERHEAD.has(type)) {
       // Fixed above a head, on the front of a house that stands there.
       const ground = bayHeight(at[0], at[2]);
@@ -197,9 +199,10 @@ test('a founded board stands in the game as its own buildings, land and woods, a
     hung += own;
     for (let k = 1; k <= own; k++) assert.ok(CITY_TYPES_OVERHEAD.has(plan.typedTypes[i + k]) && !CITY_TYPES_OVERHEAD.has(plan.typedTypes[i]), 'a house and what hangs on it');
   }
-  assert.equal(hung, furnished.PENTICE + furnished.SIGN + furnished.ALE_STAKE);
+  assert.equal(hung, furnished.PENTICE + furnished.SIGN + furnished.SIGN_PICTURE + furnished.ALE_STAKE);
   t.diagnostic(JSON.stringify({ tradeHouses, furnished }));
   assert.ok(furnished.SIGN > 0 && furnished.PENTICE > 0, 'signs and pentices');
+  assert.equal(furnished.SIGN_PICTURE, furnished.SIGN, 'every sign carries its picture');
   assert.equal(furnished.STALL, stats.stalls);
   assert.ok(stats.stalls >= 4 && furnished.MARKET_CROSS >= 1, `stalls ${stats.stalls}`);
 

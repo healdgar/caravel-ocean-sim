@@ -127,7 +127,7 @@ export function collectContinuumLevel0Clusters(words, typeId, cellSize = 64, ove
 }
 
 // Bakes relightable depth-aware octahedral G-buffer cards for `typeIds` on the GPU from their half-texel cluster cut.
-// Packs T x T types per 2D array layer when `typeIds.length > maxTextureArrayLayers` (e.g. all 563 city types in 141
+// Packs T x T types per 2D array layer when `typeIds.length > maxTextureArrayLayers` (e.g. all 618 city types in 155
 // 2x2-tiled layers) so zero types ever fall back to flat discs, while keeping cell-isolated power-of-two mipmaps.
 // Returns { albedoTex, geoTex, layerBuf, sphereBuf, paramsBuf, bindGroup, layerCount, typeCount, tilesPerSide, cellSize, destroy() }.
 export function bakeContinuumCardAtlas(options) {

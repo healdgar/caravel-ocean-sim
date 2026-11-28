@@ -1593,8 +1593,9 @@ function bakeFar(type, welded, weight = 0) {
   }
   if (steps[S * CONTINUUM_STEP_WORDS] !== order.filter((t) => chain.death[t] < 0 || chain.death[t] > S).length) throw Error('Chain prefix counts disagree');
 
-  // The splat: the wrap above the type's floor, front and side, with the outline's area and its roof's share.
-  const top = high[1], floor = Math.max(low[1], 0), ry = Math.max((top - floor) / 2, 0.05), cellArea = (frame.size / frame.cells) ** 2;
+  // The splat: the wrap above the type's floor, front and side, with the outline's area and its roof's share. What
+  // hangs wholly below where it is fixed (a sign's picture) has no floor but its own foot.
+  const top = high[1], floor = top > 0 ? Math.max(low[1], 0) : low[1], ry = Math.max((top - floor) / 2, 0.05), cellArea = (frame.size / frame.cells) ** 2;
   let area = 0, roofCells = 0, cellsAbove = 0;
   for (const view of baseOutline.slice(0, 2)) {
     for (let at = 0; at < view.label.length; at++) {
