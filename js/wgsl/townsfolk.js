@@ -101,6 +101,14 @@ fn decodeRouteW(raw:f32)->vec3f {
   let v=u32(raw-16.0+0.5);
   return vec3f(f32(v&511u)*0.01,f32((v>>9u)&2047u)*0.001-0.5,select(0.0,1.0,(v>>20u)!=0u));
 }
+// Their way's heading between its samples i and i+1: the chord from two samples behind to three ahead, eased from the
+// one sample's to the next's, so that whoever walks aside of the way moves on smoothly through its turns.
+fn wayHeading(w:Walker,i:u32,frac:f32)->vec2f {
+  let last=w.count-1u;
+  let chord0=route[w.first+min(i+3u,last)].xz-route[w.first+u32(max(i32(i)-2,0))].xz;
+  let chord1=route[w.first+min(i+4u,last)].xz-route[w.first+u32(max(i32(i)-1,0))].xz;
+  return normalize(mix(chord0,chord1,frac)+vec2f(1e-4,0.0));
+}
 // Somewhere on their way, at explicit lateral offset latOff metres from the route centerline.
 fn wayAtOffset(w:Walker,metres:f32,latOff:f32)->TownSpot {
   let along=metres/${ROUTE_STEP_M.toFixed(4)};
@@ -115,8 +123,7 @@ fn wayAtOffset(w:Walker,metres:f32,latOff:f32)->TownSpot {
   let halfW=ws.x;
   let crossSlope=ws.y;
   let onDeck=max(d0.z,d1.z);
-  let ahead=route[w.first+min(i+3u,w.count-1u)].xz-route[w.first+u32(max(i32(i)-2,0))].xz;
-  let forward=normalize(ahead+vec2f(1e-4,0.0));
+  let forward=wayHeading(w,i,frac);
   let aside=vec2f(forward.y,-forward.x)*latOff;
   return TownSpot(vec3f(hereXYZ.x+aside.x,hereXYZ.y+clamp(latOff,-halfW,halfW)*crossSlope,hereXYZ.z+aside.y),forward,hereXYZ.xz,halfW,onDeck);
 }
@@ -134,8 +141,7 @@ fn wayAtLat(w:Walker,metres:f32,latFrac:f32)->TownSpot {
   let halfW=ws.x;
   let crossSlope=ws.y;
   let onDeck=max(d0.z,d1.z);
-  let ahead=route[w.first+min(i+3u,w.count-1u)].xz-route[w.first+u32(max(i32(i)-2,0))].xz;
-  let forward=normalize(ahead+vec2f(1e-4,0.0));
+  let forward=wayHeading(w,i,frac);
   let latOff=clamp(latFrac,-1.0,1.0)*halfW;
   let aside=vec2f(forward.y,-forward.x)*latOff;
   return TownSpot(vec3f(hereXYZ.x+aside.x,hereXYZ.y+latOff*crossSlope,hereXYZ.z+aside.y),forward,hereXYZ.xz,halfW,onDeck);
@@ -431,9 +437,12 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       let effPushFwd=select(pushFwdM*(1.0-escape),pushFwdM,hardBlocked);
       let maxLat=max(halfW,select(halfW,5.0,sawStatic));
       let wantRightM=clamp(prefRightM+clamp(steerRightM,-maxLat*1.35,maxLat*1.35),-maxLat,maxLat);
-      let maxStep=max(0.04,dt*select(1.85,2.8,sawStatic||hardBlocked));
-      let smoothRightM=curRightM+clamp(wantRightM-curRightM,-maxStep,maxStep);
-      let finalRightM=clamp(smoothRightM+clamp(pushRightM,-1.15,1.15),-maxLat,maxLat);
+      let maxStep=dt*select(1.85,2.8,sawStatic||hardBlocked);
+      // Eased toward where it would be, never stepped past it (js/wgsl/herds.js: the street mounts' lane, alike).
+      let smoothRightM=curRightM+clamp((wantRightM-curRightM)*(1.0-exp(-dt*6.0)),-maxStep,maxStep);
+      // Back within the way at the pace it steers by, never snapped there when what drew it out is passed.
+      let latBound=max(maxLat,abs(curRightM)-maxStep);
+      let finalRightM=clamp(smoothRightM+clamp(pushRightM,-1.15,1.15),-latBound,latBound);
       let finalLatM=finalRightM*going;
       let latVel=select(0.0,(finalRightM-curRightM)/max(dt,0.016),dt>1e-4);
       if(!stopped&&moveFrac<0.995&&dt>0.0){
@@ -448,12 +457,12 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       // Visible physical body-turning & close-pass shoulder-squeeze when moving around people, animals, monuments, or the captain!
       let baseYaw=atan2(facing0.x,facing0.y);
       let travelVec=facing0*max(0.35,w.speed*moveFrac)+right0*clamp(latVel,-1.9,1.9);
-      let steerYaw=select(baseYaw,atan2(travelVec.x,travelVec.y),!stopped&&abs(latVel)>0.06);
+      let steerYaw=select(baseYaw,atan2(travelVec.x,travelVec.y),!stopped);
       let squeezeAmt=select(0.0,clamp(1.0-max(minCloseGap,0.0)/0.48,0.0,1.0),!stopped&&minCloseGap<0.48);
       let targetYaw=steerYaw-closeSide*0.44*squeezeAmt;
       let prevYaw=select(baseYaw,fate.heading,init&&!turnedAround);
-      let maxTurn=max(0.10,dt*5.0);
-      bodyHeading=prevYaw+clamp(turnTo(prevYaw,targetYaw),-maxTurn,maxTurn);
+      let maxTurn=dt*5.0;
+      bodyHeading=prevYaw+clamp(turnTo(prevYaw,targetYaw)*(1.0-exp(-dt*10.0)),-maxTurn,maxTurn);
       useBodyHeading=true;
       latM=finalLatM;
       fate.since=time;

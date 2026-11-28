@@ -15,6 +15,8 @@ fn skinnedGather(at:vec3f)->SkinnedJoint { return SkinnedJoint(vec4f(0.0,0.0,0.0
 fn skinnedRotX(a:f32)->SkinnedJoint { let c=cos(a);let s=sin(a);return SkinnedJoint(vec4f(1.0,0.0,0.0,0.0),vec4f(0.0,c,-s,0.0),vec4f(0.0,s,c,0.0)); }
 fn skinnedRotY(a:f32)->SkinnedJoint { let c=cos(a);let s=sin(a);return SkinnedJoint(vec4f(c,0.0,s,0.0),vec4f(0.0,1.0,0.0,0.0),vec4f(-s,0.0,c,0.0)); }
 fn skinnedRotZ(a:f32)->SkinnedJoint { let c=cos(a);let s=sin(a);return SkinnedJoint(vec4f(c,-s,0.0,0.0),vec4f(s,c,0.0,0.0),vec4f(0.0,0.0,1.0,0.0)); }
+// Leant across: x carried k for each unit below the origin, every height kept.
+fn skinnedLean(k:f32)->SkinnedJoint { return SkinnedJoint(vec4f(1.0,-k,0.0,0.0),vec4f(0.0,1.0,0.0,0.0),vec4f(0.0,0.0,1.0,0.0)); }
 // a after b.
 fn skinnedThen(a:SkinnedJoint,b:SkinnedJoint)->SkinnedJoint {
   let x=vec4f(b.r0.x,b.r1.x,b.r2.x,0.0);let y=vec4f(b.r0.y,b.r1.y,b.r2.y,0.0);let z=vec4f(b.r0.z,b.r1.z,b.r2.z,0.0);let w=vec4f(b.r0.w,b.r1.w,b.r2.w,1.0);

@@ -20,10 +20,10 @@ import { ROUTE_STEP_M } from '../town-streets.js';
 import { CONTINUUM_KIND } from '../continuum-format.js';
 import { CONTINUUM_RECORD_WGSL } from './continuum-cut.js';
 import { SKINNED_POSE_WGSL } from './skinned-pose.js';
-import { ANIMAL_CONTINUUM_TYPES, ANIMAL_CONTINUUM_MATERIAL, ANIMAL_POSE_VEC4S, ANIMAL_RIG_VEC4S } from '../animal-continuum.js';
+import { ANIMAL_CONTINUUM_TYPES, ANIMAL_CONTINUUM_MATERIAL, ANIMAL_GAIT, ANIMAL_GAIT_BEATS, ANIMAL_POSE_VEC4S, ANIMAL_RIG_VEC4S } from '../animal-continuum.js';
 
 export const HERD_SEED_FLOATS = 8;
-export const HERD_FATE_FLOATS = 8;
+export const HERD_FATE_FLOATS = 28;
 export const HERD_SHOT_LIMIT = 8;
 export const HERD_SHOT_FLOATS = 8;
 export const HERD_SHOTS_WORDS = 4 + HERD_SHOT_LIMIT * HERD_SHOT_FLOATS;
@@ -41,8 +41,9 @@ export const HERD_MOUNT_AVOID_ASIDE_M = 5.6;
 
 // The herd rig as joints (js/animal-continuum.js ANIMAL_JOINT; mirrored by scripts/prepare-animal-continuum.mjs, whose
 // bake measures every cluster and far step in these very poses). A beast: its body; its neck and head pitched about the
-// withers while it grazes (or lifted in alarm); four legs swung in a four-beat walk about the shoulder and hip, or
-// folded when felled; each leg's foot lifted as it swings forward; its tail whisking; its saddle and bridle, gathered to
+// withers while it grazes (or lifted in alarm); four legs in a four-beat walk about the shoulder and hip, each hoof
+// held where it was set down while the body passes over it and then swung forward clear of the ground (herdGaitStep),
+// or folded when felled; its tail whisking; its saddle and bridle, gathered to
 // nothing and hidden on a beast without tack. Felled, the whole rolls onto its flank. A road vehicle: a joint a shard,
 // its wheels turned by the distance rolled and its pole swung toward its team; shattered, each shard on its own
 // ballistic flight. Each joint is written with its bound (the sphere about its points at rest, from the rig table).
@@ -52,9 +53,47 @@ const HERD_RIG_VEC4S: u32 = ${ANIMAL_RIG_VEC4S}u;
 fn herdRigAt(species: u32, k: u32) -> vec4f { return herdRig[species * HERD_RIG_VEC4S + k]; }
 fn herdJointBound(species: u32, j: u32) -> vec4f { return herdRig[species * HERD_RIG_VEC4S + 3u + j]; }
 
-// walk: walk phase, walk amount, graze (or the pole's yaw), tail phase (or the pole's pitch); hit: hit age, the hit's
-// bearing about the beast's own heading, the coat seed.
-fn herdWriteJoints(at: u32, species: u32, flags: u32, walk: vec4f, hit: vec3f) {
+// The gait (js/animal-continuum.js ANIMAL_GAIT, animalGaitStride, animalGaitStep, animalGaitFootMax and animalGaitReach,
+// which the bake measures by).
+const HERD_GAIT_SWEEP: f32 = ${ANIMAL_GAIT.sweep};
+const HERD_GAIT_SWEEP_GAIN: f32 = ${ANIMAL_GAIT.sweepGain};
+const HERD_GAIT_DUTY: f32 = ${ANIMAL_GAIT.duty};
+const HERD_GAIT_DUTY_GAIN: f32 = ${ANIMAL_GAIT.dutyGain};
+const HERD_GAIT_LIFT: f32 = ${ANIMAL_GAIT.lift};
+const HERD_GAIT_ASIDE: f32 = ${ANIMAL_GAIT.aside};
+fn herdGaitSweep(amp: f32) -> f32 { let a = clamp(amp, 0.0, 1.0); return a * (HERD_GAIT_SWEEP + HERD_GAIT_SWEEP_GAIN * a); }
+fn herdGaitDuty(amp: f32) -> f32 { return HERD_GAIT_DUTY - HERD_GAIT_DUTY_GAIN * clamp(amp, 0.0, 1.0); }
+// How far one turn of the gait carries a beast whose legs pivot legY above its hooves (type units).
+fn herdGaitStride(legY: f32, amp: f32) -> f32 { return 2.0 * legY * sin(herdGaitSweep(amp)) / herdGaitDuty(amp); }
+// Where a leg's hoof is at its turn of the gait, swept along aside radians off the heading: (across, along, lifted)
+// off its place at rest (type units).
+fn herdGaitStep(phase: f32, amp: f32, legY: f32, aside: f32) -> vec3f {
+  let a = clamp(amp, 0.0, 1.0);
+  let reach = legY * sin(herdGaitSweep(a));
+  let duty = herdGaitDuty(a);
+  let t = fract(phase / 6.2831853);
+  let s = max(0.0, (t - duty) / (1.0 - duty));
+  let stance = t < duty;
+  let ahead = select(-reach * cos(3.14159265 * s), reach * (1.0 - 2.0 * t / duty), stance);
+  let clear = select(HERD_GAIT_LIFT * a * legY * sin(3.14159265 * s), 0.0, stance);
+  let off = clamp(aside, -HERD_GAIT_ASIDE, HERD_GAIT_ASIDE);
+  return vec3f(ahead * sin(off), ahead * cos(off), clear);
+}
+// How far a hoof may be reached for off its place at rest, across and along (type units).
+fn herdGaitFootMax(legY: f32) -> vec2f { let reach = legY * sin(HERD_GAIT_SWEEP + HERD_GAIT_SWEEP_GAIN); return vec2f(reach * sin(HERD_GAIT_ASIDE), reach); }
+// A leg reaching its hoof to foot (across, along, lifted): its swing about its pivot (rotX), its foot's rise over where
+// the swing leaves it, so that a planted hoof stays on the ground the body is lifted from by bob, and its lean across
+// (skinnedLean).
+fn herdGaitReach(foot: vec3f, legY: f32, bob: f32) -> vec3f {
+  let L = max(legY, 1e-4);
+  let turn = -asin(clamp(foot.y / L, -1.0, 1.0));
+  return vec3f(turn, foot.z - bob - legY * (1.0 - cos(turn)), foot.x / (L * cos(turn)));
+}
+
+// walk: walk phase, walk amount, graze (or the pole's yaw), tail phase (or the pole's pitch); feet: where each leg
+// reaches its hoof, (across, along, lifted) off its place at rest; hit: hit age, the hit's bearing about the beast's
+// own heading, the coat seed.
+fn herdWriteJoints(at: u32, species: u32, flags: u32, walk: vec4f, feet: array<vec4f, 4>, hit: vec3f) {
   let neck = herdRigAt(species, 0u);
   let legs = herdRigAt(species, 1u);
   let head = herdRigAt(species, 2u);
@@ -115,7 +154,8 @@ fn herdWriteJoints(at: u32, species: u32, flags: u32, walk: vec4f, hit: vec3f) {
     return;
   }
   let fall = smoothstep(0.0, 0.38, hitAge);
-  var whole = skinnedTranslate(vec3f(0.0, 0.014 * abs(sin(walkPhase)) * walkAmp, 0.0));
+  let bob = 0.014 * abs(sin(walkPhase)) * walkAmp;
+  var whole = skinnedTranslate(vec3f(0.0, bob, 0.0));
   if (felled) {
     // Felled livestock roll 90 degrees onto their flank, resting physically on the ground.
     let barrelY = legs.x * 1.05;
@@ -136,9 +176,9 @@ fn herdWriteJoints(at: u32, species: u32, flags: u32, walk: vec4f, hit: vec3f) {
       m = skinnedAbout(piv, skinnedThen(skinnedScale(vec3f(1.0, 1.0 - 0.42 * fall, 1.0)), skinnedRotX(select(-0.72, 0.72, leg < 2u) * fall)));
       foot = m;
     } else {
-      let ph = walkPhase + array<f32, 4>(0.0, 3.14159265, 4.71238898, 1.57079633)[leg];
-      m = skinnedAbout(piv, skinnedRotX(sin(ph) * 0.36 * walkAmp));
-      foot = skinnedThen(skinnedTranslate(vec3f(0.0, max(0.0, cos(ph)) * 0.045 * walkAmp, 0.0)), m);
+      let gait = herdGaitReach(feet[leg].xyz, legs.x, bob);
+      m = skinnedAbout(piv, skinnedThen(skinnedLean(gait.z), skinnedRotX(gait.x)));
+      foot = skinnedThen(skinnedTranslate(vec3f(0.0, gait.y, 0.0)), m);
     }
     skinnedWriteJoint(at, count, 2u + leg, skinnedThen(whole, m), herdJointBound(species, 2u + leg), slack, false);
     skinnedWriteJoint(at, count, 6u + leg, skinnedThen(whole, foot), herdJointBound(species, 6u + leg), slack, false);
@@ -178,6 +218,8 @@ struct HerdShots {
 struct HerdFate {
   status: vec4f, // (state: 0=ok, 1=stampede, 2=felled/shattered; hitTime; hitDirX; hitDirZ)
   motion: vec4f, // (haltedRolled, savedZ, savedX, savedYaw)
+  gait: vec4f,   // (its gait's turn, where it stood last step x z, 1 once it has stood)
+  feet: array<vec4f, 4>, // each hoof: planted (where it was set down, world x z, 1), or lifted (where from, off its place at rest, 2 going on or 3 backing)
 };
 
 const CARAVAN_YOKE_AHEAD_M: f32 = 4.05;
@@ -238,10 +280,10 @@ fn herdTurnDelta(fromYaw: f32, toYaw: f32) -> f32 {
 }
 // Stood at the drawn (shifted) world place, turned to its heading and pitched to its slope, at its scale; its joints
 // posed by its walk and its fate; its spare words its coat seed and its herd flags (1 tack), for its material.
-fn herdStand(idx: u32, species: u32, at: vec3f, yaw: f32, pitch: f32, scale: f32, flags: u32, seed: u32, herdFlags: u32, walk: vec4f, hit: vec3f) {
+fn herdStand(idx: u32, species: u32, at: vec3f, yaw: f32, pitch: f32, scale: f32, flags: u32, seed: u32, herdFlags: u32, walk: vec4f, feet: array<vec4f, 4>, hit: vec3f) {
   herdRecords[idx] = ContinuumRecord(vec4f(at, scale), skinnedTurn(yaw, pitch, 0.0),
     vec4u(species | (${CONTINUUM_KIND.SKINNED}u << CONTINUUM_KIND_SHIFT) | flags, idx * HERD_POSE_VEC4S, seed, 0u), vec4u(bitcast<u32>(hit.z), herdFlags, 0u, 0u));
-  herdWriteJoints(idx * HERD_POSE_VEC4S, species, herdFlags, walk, hit);
+  herdWriteJoints(idx * HERD_POSE_VEC4S, species, herdFlags, walk, feet, hit);
 }
 
 struct HerdRouteSample { pos: vec2f, dir: vec2f, deckY: f32 };
@@ -427,10 +469,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       streetMountCrossSlope = ws.y;
       streetMountCenterY = hereXYZ.y;
       streetMountCenterXZ = hereXYZ.xz;
-      let aheadIdx = min(si + 3u, sampleCount - 1u);
-      let behindIdx = u32(max(i32(si) - 2, 0));
-      let ahead = routes[routeHeader + 2u + aheadIdx].xz - routes[routeHeader + 2u + behindIdx].xz;
-      let forward = normalize(ahead + vec2f(1e-4, 0.0));
+      // The way's heading: the chord from two samples behind to three ahead, eased from this sample's to the next's so
+      // that a mount set aside of the way moves on smoothly through its turns (js/wgsl/townsfolk.js wayHeading).
+      let route0 = routeHeader + 2u;
+      let last = sampleCount - 1u;
+      let chord0 = routes[route0 + min(si + 3u, last)].xz - routes[route0 + u32(max(i32(si) - 2, 0))].xz;
+      let chord1 = routes[route0 + min(si + 4u, last)].xz - routes[route0 + u32(max(i32(si) - 1, 0))].xz;
+      let forward = normalize(mix(chord0, chord1, sFrac) + vec2f(1e-4, 0.0));
       streetMountForward = forward;
       let prefLat = going * side * ws.x;
       let curLat = select(prefLat, av0.x, hasInit);
@@ -623,7 +668,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       var pushRightM = 0.0;
       var moveFrac = 1.0;
       var sawStatic = false;
-      var sawNear = false;
 
       // Scan captain (slot 1), static square obstacles, all other herds/mounts/vehicles, and pedestrians.
       for (var passKind = 0u; passKind < 4u; passKind++) {
@@ -656,10 +700,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
           let lat = dot(dXZ, right0);
           let lookDist = select(select(3.6, 4.8, isPeerMount || isCap), 6.2, isStat || isVeh);
           let backDist = select(-1.4, -2.8, isStat || isVeh);
-          if (fwd > backDist && fwd < lookDist && gap < select(1.4, 2.8, isStat || isVeh)) {
-            sawNear = true;
+          // Felt from as far as it is steered by, the steer fading to nothing there: a body at the edge of its reach
+          // never flicks it from one side of the way to the other.
+          let reachGap = select(1.8, 3.2, isStat || isVeh);
+          if (fwd > backDist && fwd < lookDist && gap < reachGap) {
             if (isStat) { sawStatic = true; }
-            let prox = 1.0 - clamp(max(gap, 0.0) / select(1.8, 3.2, isStat || isVeh), 0.0, 1.0);
+            let prox = 1.0 - clamp(max(gap, 0.0) / reachGap, 0.0, 1.0);
             let sideSign = select(select(-1.0, 1.0, lat < 0.0), select(-1.0, 1.0, (idx & 1u) == 0u), abs(lat) < 0.12);
             let sameDir = dot(facing0, obDir);
             var passSign = sideSign;
@@ -692,9 +738,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let maxLat = max(streetMountHalfW, select(0.55, ${HERD_MOUNT_AVOID_ASIDE_M.toFixed(1)}, sawStatic));
       let wantRightM = clamp(prefRightM + clamp(steerRightM, -maxLat * 1.4, maxLat * 1.4), -maxLat, maxLat);
       let latRate = select(1.85, 3.6, sawStatic || abs(pushRightM) > 0.05);
-      let maxLatStep = max(0.03, dt * latRate);
-      let smoothRightM = curRightM + clamp(wantRightM - curRightM, -maxLatStep, maxLatStep);
-      let finalRightM = clamp(smoothRightM + clamp(pushRightM, -1.6, 1.6), -maxLat, maxLat);
+      let maxLatStep = dt * latRate;
+      // Eased toward where it would be, never stepped past it: the way aside a body asks depends on where the mount
+      // already is, more than one for one, so a full step each dispatch would overshoot and flick it back and forth.
+      let smoothRightM = curRightM + clamp((wantRightM - curRightM) * (1.0 - exp(-dt * 6.0)), -maxLatStep, maxLatStep);
+      // Back within the way at the pace it steers by, never snapped there when what drew it out is passed.
+      let latBound = max(maxLat, abs(curRightM) - maxLatStep);
+      let finalRightM = clamp(smoothRightM + clamp(pushRightM, -1.6, 1.6), -latBound, latBound);
       let newLat = finalRightM * streetMountGoing;
       let latVel = select(0.0, (finalRightM - curRightM) / max(dt, 0.016), dt > 1e-4);
       let newDelay = curDelay + select(0.0, dt * (1.0 - moveFrac), !streetMountStopped && dt > 0.0);
@@ -706,13 +756,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       if (moveFrac < 0.14) { streetMountStopped = true; }
       moveAmt = select(clamp((streetMountSpeed * moveFrac) / 2.2, 0.20, 1.0), 0.0, streetMountStopped);
 
-      // Turn the horse's physical heading smoothly into the maneuver when curving around obstacles/crowds.
+      // The horse turns to the way it is going, the way's own heading and its going aside together, eased there.
       let baseYaw = atan2(facing0.x, facing0.y);
       let travelVec = facing0 * max(0.45, streetMountSpeed * moveFrac) + right0 * clamp(latVel, -2.4, 2.4);
-      let targetYaw = select(baseYaw, atan2(travelVec.x, travelVec.y), !streetMountStopped && (sawNear || abs(latVel) > 0.06));
+      let targetYaw = select(baseYaw, atan2(travelVec.x, travelVec.y), !streetMountStopped);
       let prevYaw = select(baseYaw, av.w, hasInit);
-      let maxTurn = max(0.08, dt * 3.0);
-      walkYaw = prevYaw + clamp(herdTurnDelta(prevYaw, targetYaw), -maxTurn, maxTurn);
+      let maxTurn = dt * 3.0;
+      walkYaw = prevYaw + clamp(herdTurnDelta(prevYaw, targetYaw) * (1.0 - exp(-dt * 8.0)), -maxTurn, maxTurn);
       herdAvoid[idx] = vec4f(newLat, newDelay, t + 1.0, walkYaw);
     } else {
       // Pasture livestock & loose caravan droves/riders: 2D world-space capsule avoidance + body turning.
@@ -786,8 +836,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let vLen = length(combinedV);
       let prevYaw = select(walkYaw, av.w, hasInit);
       let targetYaw = select(walkYaw, atan2(combinedV.x, combinedV.y), vLen > 0.18);
-      let maxTurn = max(0.06, dt * 2.4);
-      walkYaw = prevYaw + clamp(herdTurnDelta(prevYaw, targetYaw), -maxTurn, maxTurn);
+      let maxTurn = dt * 2.4;
+      walkYaw = prevYaw + clamp(herdTurnDelta(prevYaw, targetYaw) * (1.0 - exp(-dt * 8.0)), -maxTurn, maxTurn);
       moveAmt = max(moveAmt * moveFrac, clamp(length(dispVel) / 1.4, 0.0, 0.85));
       herdAvoid[idx] = vec4f(finalOff.x, finalOff.y, t + 1.0, walkYaw);
     }
@@ -927,9 +977,68 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (isPanicking) {
     grazeAmt = -0.28; // Head raised in alarm while stampeding!
   }
-  let walkFreq = select(select(4.6, 3.1, species == 1u), select(5.2, 3.3, species == 3u), species >= 2u);
-  let roadPhase = select(rolled * 6.2831853 / select(1.6, 2.2, hasTack) + phase * 6.2831853, rolled, isVehicle);
-  let walkPhase = select(tau * walkFreq + phase * 6.2831853, roadPhase, travelling || isStreetMount);
+  // A beast's gait is turned by the ground it covers since its last step, a stride a turn, its legs swept along the
+  // way it went (up to HERD_GAIT_ASIDE off its heading), so each planted hoof stays where it was set down (backing
+  // turns it back); a vehicle's wheels by the road it has rolled. A jump farther than any pace (a beast stood again
+  // elsewhere) turns nothing.
+  let moved = worldXZ - fate.gait.yz;
+  let stood = fate.gait.w > 0.5 && length(moved) < 6.0;
+  let movedOn = dot(moved, vec2f(sin(walkYaw), cos(walkYaw)));
+  let movedAcross = dot(moved, vec2f(cos(walkYaw), -sin(walkYaw)));
+  let backing = select(1.0, -1.0, movedOn < 0.0);
+  let aside = select(0.0, clamp(atan2(movedAcross * backing, movedOn * backing), -HERD_GAIT_ASIDE, HERD_GAIT_ASIDE), stood && !isVehicle && dot(moved, moved) > 1e-8);
+  let covered = select(0.0, movedOn * cos(aside) + movedAcross * sin(aside), stood);
+  let stride = max(herdGaitStride(herdRigAt(species, 1u).x, moveAmt) * scale, 0.05);
+  let gaitTurn = select(phase * 6.2831853, fate.gait.x, fate.gait.w > 0.5) + 6.2831853 * covered / stride;
+  let gaitPhase = gaitTurn - floor(gaitTurn / 6.2831853) * 6.2831853;
+  let walkPhase = select(gaitPhase, rolled, isVehicle);
+  // Each hoof the gait sets down is held where it was set down until the gait lifts it, its leg reaching for it however
+  // the body goes on, turns or is drawn aside (as far as the leg reaches; past that it slides); in the air it is carried
+  // from where it was lifted to where the gait next sets it down. A beast stood again elsewhere sets its hooves afresh.
+  var feet: array<vec4f, 4>;
+  if (!isVehicle) {
+    let legRig = herdRigAt(species, 1u);
+    let walkA = clamp(moveAmt, 0.0, 1.0);
+    let duty = herdGaitDuty(walkA);
+    let footMax = herdGaitFootMax(legRig.x);
+    let onW = vec2f(sin(walkYaw), cos(walkYaw));
+    let acrossW = vec2f(cos(walkYaw), -sin(walkYaw));
+    let turnedBy = gaitPhase - fate.gait.x;
+    let goingOn = (turnedBy - 6.2831853 * round(turnedBy / 6.2831853)) >= 0.0;
+    let felledNow = fate.status.x >= 1.5;
+    let beats = array<f32, 4>(${ANIMAL_GAIT_BEATS.join(', ')});
+    for (var leg = 0u; leg < 4u; leg++) {
+      let rest = vec2f(herdJointBound(species, 6u + leg).x, select(legRig.z, legRig.y, leg < 2u));
+      let tNow = fract((gaitPhase + beats[leg]) / 6.2831853);
+      let tWas = fract((fate.gait.x + beats[leg]) / 6.2831853);
+      let held = fate.feet[leg];
+      let known = stood && !felledNow && held.z > 0.5;
+      let planted = known && held.z < 1.5;
+      let paced = herdGaitStep(gaitPhase + beats[leg], walkA, legRig.x, aside);
+      var keep: vec4f;
+      if (tNow < duty) {
+        let at = select(worldXZ + (acrossW * (rest.x + paced.x) + onW * (rest.y + paced.y)) * scale, held.xy, planted && tWas < duty);
+        let rel = at - worldXZ;
+        feet[leg] = vec4f(clamp(vec2f(dot(rel, acrossW), dot(rel, onW)) / scale - rest, -footMax, footMax), 0.0, 0.0);
+        keep = vec4f(at, 1.0, 0.0);
+      } else {
+        // Lifted going on, it is carried to where the gait sets it down; backing, to where the gait lifted it.
+        let setAt = herdGaitStep(0.0, walkA, legRig.x, aside).xy;
+        let liftAt = herdGaitStep(duty * 6.2831853, walkA, legRig.x, aside).xy;
+        let rel = held.xy - worldXZ;
+        var liftedFrom = liftAt;
+        var mode = 2.0;
+        if (known && !planted) { liftedFrom = held.xy; mode = held.z; }
+        else if (planted) { liftedFrom = clamp(vec2f(dot(rel, acrossW), dot(rel, onW)) / scale - rest, -footMax, footMax); mode = select(3.0, 2.0, goingOn); }
+        let s = clamp((tNow - duty) / max(1.0 - duty, 1e-3), 0.0, 1.0);
+        let ease = 0.5 - 0.5 * cos(3.14159265 * select(1.0 - s, s, mode < 2.5));
+        feet[leg] = vec4f(mix(liftedFrom, select(liftAt, setAt, mode < 2.5), ease), paced.z, 0.0);
+        keep = vec4f(liftedFrom, mode, 0.0);
+      }
+      fates[idx].feet[leg] = keep;
+    }
+    fates[idx].gait = vec4f(gaitPhase, worldXZ, 1.0);
+  }
   let tailPhase = t * (1.2 + 0.35 * fract(phase * 7.13)) + phase * 9.1;
   // Where it is drawn: its record in the one continuum, which the cut reads next. A felled beast is wounded and a
   // shattered vehicle's pieces fly apart: each is cut as clusters alone (its far body was never measured in those
@@ -960,7 +1069,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     );
   }
   herdStand(idx, species, outWorldPos, walkYaw, slopePitch, scale, continuumFlags, thinSeed, flags,
-    vec4f(walkPhase, moveAmt, select(grazeAmt, tongueYaw, isVehicle), select(tailPhase, tonguePitch, isVehicle)),
+    vec4f(walkPhase, moveAmt, select(grazeAmt, tongueYaw, isVehicle), select(tailPhase, tonguePitch, isVehicle)), feet,
     vec3f(hitAge, hitDirAngle - walkYaw, coatSeed));
 }
 `;

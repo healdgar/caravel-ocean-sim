@@ -445,9 +445,11 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
       const si = Math.min(Math.max(0, Math.floor(along)), Math.max(0, sampleCount - 2));
       const frac = Math.max(0, Math.min(1, along - si));
       const a0 = rh + 8 + si * 4, a1 = a0 + 4;
-      const ahead = rh + 8 + Math.min(si + 3, sampleCount - 1) * 4;
-      const behind = rh + 8 + Math.max(si - 2, 0) * 4;
-      const fx = routes[ahead] - routes[behind] + 1e-4, fz = routes[ahead + 2] - routes[behind + 2];
+      // The way's heading, eased from one sample's chord to the next's (js/wgsl/herds.js, as the step reads it).
+      const at = (k) => rh + 8 + Math.max(0, Math.min(sampleCount - 1, k)) * 4;
+      const chord = (k) => [routes[at(k + 3)] - routes[at(k - 2)], routes[at(k + 3) + 2] - routes[at(k - 2) + 2]];
+      const [c0x, c0z] = chord(si), [c1x, c1z] = chord(si + 1);
+      const fx = c0x + (c1x - c0x) * frac + 1e-4, fz = c0z + (c1z - c0z) * frac;
       const fl = Math.hypot(fx, fz) || 1;
       // The way's own packing (js/town-streets.js), as the step reads it: the slope is eleven bits, below the bit that
       // says a made deck carries the way.
@@ -891,8 +893,9 @@ export async function createLivestockHerds({
   const fatesBuf = mkBuf('livestock fates', cpuFates, B.STORAGE);
   const cpuAvoid = new Float32Array(MAX_HERDS * 4);
   const avoidBuf = mkBuf('livestock avoid', cpuAvoid, B.STORAGE);
-  // Each one's body and fate as the last step left them (HerdSeen: four vec4f), which the step reads its neighbours from.
-  const seenBuf = device.createBuffer({ label: 'livestock seen', size: MAX_HERDS * 64, usage: B.STORAGE });
+  // Each one's body and fate as the last step left them (HerdSeen: its two vec4f of body and its fate), which the step
+  // reads its neighbours from.
+  const seenBuf = device.createBuffer({ label: 'livestock seen', size: MAX_HERDS * (32 + HERD_FATE_FLOATS * 4), usage: B.STORAGE });
   const worldBodies = worldBodiesForDevice(device);
   const shotFlights = new Map();
   // The beasts a shot may have started running (herdShotReach), which outlive a change of seeds as their fates do.

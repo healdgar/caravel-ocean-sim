@@ -28,7 +28,7 @@ import { loadMarineGLB } from '../js/marine-asset.js';
 import { createMarineRig, MARINE_SWIM_PERIOD } from '../js/marine-rig.js';
 import {
   ANIMAL_CONTINUUM_FORMAT, ANIMAL_CONTINUUM_VERSION, ANIMAL_CONTINUUM_TYPES, ANIMAL_FAMILY, ANIMAL_FAMILY_JOINTS, ANIMAL_JOINT, ANIMAL_SEA_STATIONS,
-  ANIMAL_CONTINUUM_GRAZE_PITCH, ANIMAL_CONTINUUM_ASSETS, validateAnimalContinuumManifest,
+  ANIMAL_CONTINUUM_GRAZE_PITCH, ANIMAL_CONTINUUM_ASSETS, ANIMAL_GAIT, ANIMAL_GAIT_BEATS, animalGaitFootMax, animalGaitReach, animalGaitStep, validateAnimalContinuumManifest,
 } from '../js/animal-continuum.js';
 import { CONTINUUM_STEP_WORDS } from '../js/continuum-core.js';
 import { CONTINUUM_HEADER_WORDS, assembleContinuumAtlas, checkContinuumAtlas, continuumFloatWord, packContinuumBody, packContinuumUV } from '../js/continuum-format.js';
@@ -50,6 +50,8 @@ const gather = ([x, y, z]) => [0, 0, 0, x, 0, 0, 0, y, 0, 0, 0, z];
 const rotX = (a) => { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0]; };
 const rotY = (a) => { const c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0]; };
 const rotZ = (a) => { const c = Math.cos(a), s = Math.sin(a); return [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0]; };
+// js/wgsl/skinned-pose.js skinnedLean: x carried k for each unit below the origin.
+const lean = (k) => [1, -k, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 // a after b.
 const then = (a, b) => {
   const out = new Array(12);
@@ -61,19 +63,22 @@ const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 
 // js/wgsl/herds.js herdJoints: a herd beast's joints in one pose, before its scale, slope and yaw.
-function livestockJoints(rig, { walkPhase = 0, walkAmp = 0, graze = 0, tail = 0, tack = true, felled = false, hitAge = 0, hitAngle = 0 }) {
+// `reach`, if given, is where every leg reaches its hoof ([across, along, lifted] off its place at rest) in place of the
+// gait's own, as the pass's held hooves do.
+function livestockJoints(rig, { walkPhase = 0, walkAmp = 0, aside = 0, reach = null, graze = 0, tail = 0, tack = true, felled = false, hitAge = 0, hitAngle = 0 }) {
   const { neck, legs } = rig, fall = smooth(0, 0.38, hitAge), nibble = 0.055 * Math.sin(tail * 3.4) * Math.max(0, graze);
+  const bob = 0.014 * Math.abs(Math.sin(walkPhase)) * walkAmp;
   const neckJoint = about(neck.slice(0, 3), then(rotY(felled ? 0 : 0.14 * Math.sin(tail * 0.73) * graze), rotX(felled ? 0.26 : graze * neck[3] + nibble)));
   const joints = [identity(), neckJoint];
   const feet = [];
   for (let leg = 2; leg <= 5; leg++) {
-    const beat = [0, 0, 0, Math.PI, 4.71238898, 1.57079633][leg], piv = [0, legs[0], leg <= 3 ? legs[1] : legs[2]];
+    const beat = ANIMAL_GAIT_BEATS[leg - 2], piv = [0, legs[0], leg <= 3 ? legs[1] : legs[2]];
     if (felled) {
       const m = about(piv, then(scaleBy([1, 1 - 0.42 * fall, 1]), rotX((leg <= 3 ? 0.72 : -0.72) * fall)));
       joints.push(m); feet.push(m);
     } else {
-      const ph = walkPhase + beat, m = about(piv, rotX(Math.sin(ph) * 0.36 * walkAmp));
-      joints.push(m); feet.push(then(translate([0, Math.max(0, Math.cos(ph)) * 0.045 * walkAmp, 0]), m));
+      const gait = animalGaitReach(reach ?? animalGaitStep(walkPhase + beat, walkAmp, legs[0], aside), legs[0], bob), m = about(piv, then(lean(gait.lean), rotX(gait.turn)));
+      joints.push(m); feet.push(then(translate([0, gait.rise, 0]), m));
     }
   }
   joints.push(...feet);
@@ -84,7 +89,7 @@ function livestockJoints(rig, { walkPhase = 0, walkAmp = 0, graze = 0, tail = 0,
   if (felled) {
     const barrelY = legs[0] * 1.05, flank = 0.28 * legs[0] + 0.08, hop = hitAge < 0.36 ? Math.sin((hitAge / 0.36) * Math.PI) * 0.16 : 0;
     global = then(translate([0, -(barrelY - flank) * fall + hop, 0]), about([0, barrelY, 0], rotZ((Math.sin(hitAngle) >= 0 ? 1 : -1) * 1.5707963 * fall)));
-  } else global = translate([0, 0.014 * Math.abs(Math.sin(walkPhase)) * walkAmp, 0]);
+  } else global = translate([0, bob, 0]);
   return joints.map((m) => then(global, m));
 }
 // A road vehicle's joints, a shard each: standing, its wheels turned and its pole swung; shattered, each shard in flight.
@@ -267,7 +272,20 @@ function herdType(id, mesh) {
     for (let k = 0; k < 32; k++) poses.push({ walkPhase: k * 0.2, walkAmp: 1 });
     for (const graze of [-0.56, 0, 0.56]) for (const tail of [-0.34, 0, 0.34]) poses.push({ walkPhase: 0.3, walkAmp: 1, graze, tail });
   } else {
-    for (const walkPhase of [0, Math.PI / 2, Math.PI, 1.5 * Math.PI]) for (const graze of [0, -0.28]) poses.push({ walkPhase, walkAmp: 1, graze, tail: 0 });
+    // The walk through twelve points of its turn, and where each leg is set down and lifted (the ends of its sweep).
+    const lifted = 2 * Math.PI * (ANIMAL_GAIT.duty - ANIMAL_GAIT.dutyGain);
+    for (let k = 0; k < 12; k++) for (const graze of [0, -0.28]) poses.push({ walkPhase: (k * Math.PI) / 6, walkAmp: 1, graze, tail: 0 });
+    for (const beat of ANIMAL_GAIT_BEATS) poses.push({ walkPhase: lifted - beat, walkAmp: 1, graze: 0, tail: 0 });
+    // Going sidelong, its legs swept as far off its heading as they go, either way.
+    for (const aside of [-ANIMAL_GAIT.aside, ANIMAL_GAIT.aside]) {
+      for (let k = 0; k < 12; k++) poses.push({ walkPhase: (k * Math.PI) / 6, walkAmp: 1, aside, graze: 0, tail: 0 });
+      for (const beat of ANIMAL_GAIT_BEATS) poses.push({ walkPhase: lifted - beat, walkAmp: 1, aside, graze: 0, tail: 0 });
+    }
+    // Every hoof held as far off its place as a leg reaches for it, at each corner, set down and at the height of a pace.
+    const [acrossMax, alongMax] = animalGaitFootMax(rig.legs[0]);
+    for (const across of [-acrossMax, acrossMax]) for (const along of [-alongMax, alongMax]) for (const up of [0, ANIMAL_GAIT.lift * rig.legs[0]]) {
+      poses.push({ walkPhase: Math.PI / 2, walkAmp: 1, reach: [across, along, up], graze: 0, tail: 0 });
+    }
     for (const graze of [0.5, 1]) for (const tail of [2.15, -2.15, 0.462, -0.462]) poses.push({ walkPhase: 0, walkAmp: 0, graze, tail });
     for (const walkPhase of [Math.PI / 2, 1.5 * Math.PI]) poses.push({ walkPhase, walkAmp: 0.45, graze: 0.6, tail: 2.15 });
     for (const hitAge of [0.12, 0.2, 0.3, 1]) for (const hitAngle of [Math.PI / 2, -Math.PI / 2]) poses.push({ felled: true, hitAge, hitAngle });

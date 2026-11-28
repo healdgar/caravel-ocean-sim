@@ -145,7 +145,7 @@
     "farFirst": 328,
     "farFirstTriangles": 682,
     "handoffError": 0.1304,
-    "posedDelta": 0.0119
+    "posedDelta": 0.0154
    },
    "splat": {
     "centre": [
@@ -161,8 +161,8 @@
      0.1739
     ]
    },
-   "poses": 26,
-   "bakeMs": 4290
+   "poses": 86,
+   "bakeMs": 10798
   },
   {
    "id": 1,
@@ -301,7 +301,7 @@
     "farFirst": 929,
     "farFirstTriangles": 756,
     "handoffError": 0.2118,
-    "posedDelta": 0.0204
+    "posedDelta": 0.0272
    },
    "splat": {
     "centre": [
@@ -317,8 +317,8 @@
      0.02824
     ]
    },
-   "poses": 26,
-   "bakeMs": 6255
+   "poses": 86,
+   "bakeMs": 12369
   },
   {
    "id": 2,
@@ -457,7 +457,7 @@
     "farFirst": 0,
     "farFirstTriangles": 1060,
     "handoffError": 0.0825,
-    "posedDelta": 0.0214
+    "posedDelta": 0.0229
    },
    "splat": {
     "centre": [
@@ -473,8 +473,8 @@
      0.01954
     ]
    },
-   "poses": 26,
-   "bakeMs": 4325
+   "poses": 86,
+   "bakeMs": 10949
   },
   {
    "id": 3,
@@ -613,7 +613,7 @@
     "farFirst": 700,
     "farFirstTriangles": 822,
     "handoffError": 0.2555,
-    "posedDelta": 0.0324
+    "posedDelta": 0.0348
    },
    "splat": {
     "centre": [
@@ -629,8 +629,8 @@
      0.01399
     ]
    },
-   "poses": 26,
-   "bakeMs": 5932
+   "poses": 86,
+   "bakeMs": 13124
   },
   {
    "id": 4,
@@ -900,7 +900,7 @@
     ]
    },
    "poses": 41,
-   "bakeMs": 7465
+   "bakeMs": 7438
   },
   {
    "id": 5,
@@ -1170,7 +1170,7 @@
     ]
    },
    "poses": 41,
-   "bakeMs": 8044
+   "bakeMs": 8035
   },
   {
    "id": 6,
@@ -1440,7 +1440,7 @@
     ]
    },
    "poses": 41,
-   "bakeMs": 6347
+   "bakeMs": 6072
   },
   {
    "id": 7,
@@ -1555,7 +1555,7 @@
     ]
    },
    "poses": 5,
-   "bakeMs": 6629
+   "bakeMs": 6743
   },
   {
    "id": 8,
@@ -1670,7 +1670,7 @@
     ]
    },
    "poses": 5,
-   "bakeMs": 5793
+   "bakeMs": 5534
   },
   {
    "id": 9,
@@ -1856,19 +1856,19 @@
     ]
    },
    "poses": 9,
-   "bakeMs": 7100
+   "bakeMs": 6742
   }
  ],
  "atlas": {
   "words": 1504853,
   "headerWords": 32,
   "bytes": 6019412,
-  "sha256": "65c1f7e8fffaf4089fbd13e5c76f6a4cf81c4e4b079ff5b4a71c7d1b927cb4ed",
+  "sha256": "7a6b1d453a3735fc4c1a01cc151b830d379ade5b644e50d42c5aec3569917976",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 2380090,
-   "sha256": "747d7d8057ef2b4141dd637e6ca79b0fb639a7632ed101537878b73dbf23e3e7"
+   "bytes": 2380778,
+   "sha256": "bcf6e63131c4e48974e8de3bddee4b40ca4e970891b59d2e3bd81f54ab60997b"
   }
  },
- "bakeSeconds": 63.2
+ "bakeSeconds": 88.9
 }

@@ -1,8 +1,8 @@
 {
-  "version": "1.0.1011",
-  "build": 1011,
-  "commit": "7c882a8",
+  "version": "1.0.1012",
+  "build": 1012,
+  "commit": "5d909a3",
   "branch": "career-foundation",
-  "dirty": false,
-  "builtAt": "2026-11-28T21:38:13.328Z"
+  "dirty": true,
+  "builtAt": "2026-11-28T22:33:01.706Z"
 }

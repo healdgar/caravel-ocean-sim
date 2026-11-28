@@ -1025,14 +1025,14 @@
     "sha256": "6069cf804ee86cf4d3ac1c7f7810dda48477c1691c40938df88a65e79b4c141f"
   },
   "assets/animal-continuum/manifest.json": {
-    "url": "assets/animal-continuum/manifest.bcff18be1f586286.json",
-    "bytes": 25599,
-    "sha256": "bcff18be1f58628628c50eea44cb0621d6028949238d0a321f72a16c4460543a"
+    "url": "assets/animal-continuum/manifest.f6d5023d941b1721.json",
+    "bytes": 25603,
+    "sha256": "f6d5023d941b172154dc6f8c593be126acf153b50f546461bb664ad7bdec0920"
   },
   "assets/animal-continuum/atlas.bin.gz": {
-    "url": "assets/animal-continuum/atlas.bin.747d7d8057ef2b41.gz",
-    "bytes": 2380090,
-    "sha256": "747d7d8057ef2b4141dd637e6ca79b0fb639a7632ed101537878b73dbf23e3e7"
+    "url": "assets/animal-continuum/atlas.bin.bcf6e63131c4e489.gz",
+    "bytes": 2380778,
+    "sha256": "bcf6e63131c4e48974e8de3bddee4b40ca4e970891b59d2e3bd81f54ab60997b"
   },
   "assets/animal-continuum/livestock-sheep.jpg": {
     "url": "assets/animal-continuum/livestock-sheep.e841829301bf60fd.jpg",
@@ -2770,14 +2770,14 @@
     "sha256": "bb14577fd16efe32d08d9d5b01eac221ca56f3552a0b65ab1884452cbd050eca"
   },
   "assets/ships/continuum/trade-cog-underway/manifest.json": {
-    "url": "assets/ships/continuum/trade-cog-underway/manifest.d48de66d0f072323.json",
+    "url": "assets/ships/continuum/trade-cog-underway/manifest.615e4ea4966876f3.json",
     "bytes": 3213,
-    "sha256": "d48de66d0f072323f8cc5c1bc856fb241cf2041a37f6062cf221bf90b775d2ed"
+    "sha256": "615e4ea4966876f3be451900ae1d66135a4075fb77ab38f837f86670aa41c0c6"
   },
   "assets/ships/continuum/trade-cog-underway/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-underway/body.bin.2baed46165efd944.gz",
-    "bytes": 1072990,
-    "sha256": "2baed46165efd9448b0cfe6c4637056228d023685e812a96314006093584dd19"
+    "url": "assets/ships/continuum/trade-cog-underway/body.bin.4e8b7766bec0ffbe.gz",
+    "bytes": 1049682,
+    "sha256": "4e8b7766bec0ffbe0f2a2f1934568fc478bba575cd9ed8d4d81956afa78641e7"
   },
   "assets/ships/continuum/trade-cog-underway/vertices.bin.gz": {
     "url": "assets/ships/continuum/trade-cog-underway/vertices.bin.cd1b8c1cbb57b8f4.gz",
@@ -2790,14 +2790,14 @@
     "sha256": "bc26f9c6724250287b2b83022b5f2279caf3607fbd6040cf776be6ce4512ddb3"
   },
   "assets/ships/continuum/trade-cog-anchored/manifest.json": {
-    "url": "assets/ships/continuum/trade-cog-anchored/manifest.22ebbda805f9c3dc.json",
-    "bytes": 3152,
-    "sha256": "22ebbda805f9c3dc11e8ec789c8fbbd0e7a516485ab0481980037b0a0ab63d2c"
+    "url": "assets/ships/continuum/trade-cog-anchored/manifest.affc6f9db81dab8a.json",
+    "bytes": 3154,
+    "sha256": "affc6f9db81dab8a43c5e5515e2a315d730bf93ee3a5c765e9b117a82a824823"
   },
   "assets/ships/continuum/trade-cog-anchored/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-anchored/body.bin.26f55dff71f3c93e.gz",
-    "bytes": 1015384,
-    "sha256": "26f55dff71f3c93ebe7d95f3c3e3dcf5c1243f2e1735dde0e1f3f5dd6d88e112"
+    "url": "assets/ships/continuum/trade-cog-anchored/body.bin.ba909dc2810b740e.gz",
+    "bytes": 979793,
+    "sha256": "ba909dc2810b740ecc246d04f0676cec9121ee5abeadba4fc09f97a03321ac81"
   },
   "assets/ships/continuum/trade-cog-anchored/vertices.bin.gz": {
     "url": "assets/ships/continuum/trade-cog-anchored/vertices.bin.6d6df87e9326d366.gz",
@@ -2810,14 +2810,14 @@
     "sha256": "eb33c9be4a222af1cb1ae794b1d73ae96a646538d03a05ffb17d81ffa07ff795"
   },
   "assets/ships/continuum/trade-carrack-underway/manifest.json": {
-    "url": "assets/ships/continuum/trade-carrack-underway/manifest.95a24790ed853566.json",
-    "bytes": 3224,
-    "sha256": "95a24790ed8535665ef8de8e4535fdc596fc952be3ca24370f895581570d9ad5"
+    "url": "assets/ships/continuum/trade-carrack-underway/manifest.42b23040a6f6a409.json",
+    "bytes": 3225,
+    "sha256": "42b23040a6f6a40974ad8233da3a636bbeb30f0199e0f8c8844dda5993cb7424"
   },
   "assets/ships/continuum/trade-carrack-underway/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-underway/body.bin.51234fa0b7e3f0b6.gz",
-    "bytes": 1202850,
-    "sha256": "51234fa0b7e3f0b6ac2c5fed6741007e77a2eb22791adb4a9c27be7a93411377"
+    "url": "assets/ships/continuum/trade-carrack-underway/body.bin.2c7f7c0e5d11edb7.gz",
+    "bytes": 1169004,
+    "sha256": "2c7f7c0e5d11edb766eee01f32a0f2da3af228c5d0f2c302bb4e5a1662b21138"
   },
   "assets/ships/continuum/trade-carrack-underway/vertices.bin.gz": {
     "url": "assets/ships/continuum/trade-carrack-underway/vertices.bin.91de89f4eaacb308.gz",
@@ -2830,14 +2830,14 @@
     "sha256": "11fabcdd647f7bb6d0988cde40014e0b4226a9281085e33414783c7e06ea77c1"
   },
   "assets/ships/continuum/trade-carrack-anchored/manifest.json": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/manifest.5e7709472a44b57b.json",
-    "bytes": 3159,
-    "sha256": "5e7709472a44b57be6932028269f0df675756ac1af767ce5652bab042bc7931a"
+    "url": "assets/ships/continuum/trade-carrack-anchored/manifest.abfa5aedf5d0385d.json",
+    "bytes": 3161,
+    "sha256": "abfa5aedf5d0385d6aa7c99eb4f675e8e0cd9c405b87c733b1864de59f363758"
   },
   "assets/ships/continuum/trade-carrack-anchored/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/body.bin.10ce1aa659543aa4.gz",
-    "bytes": 1088063,
-    "sha256": "10ce1aa659543aa4ed5d548abc7856b814b266240dd43f44abded995ea6bd0bf"
+    "url": "assets/ships/continuum/trade-carrack-anchored/body.bin.4fecf3684fd8ddeb.gz",
+    "bytes": 1055851,
+    "sha256": "4fecf3684fd8ddebfe40146b74416d267ceaa61c2dac8c840063b14c7a73988b"
   },
   "assets/ships/continuum/trade-carrack-anchored/vertices.bin.gz": {
     "url": "assets/ships/continuum/trade-carrack-anchored/vertices.bin.ad08ec4fda13afd8.gz",
@@ -2870,14 +2870,14 @@
     "sha256": "0ab0be0c3438eacef552cd528aa9d7e2c6ea220a97edd18af9ba9cefc16aa047"
   },
   "assets/ships/continuum/trade-lateen-caravel/manifest.json": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/manifest.97fb6674af8e6f11.json",
-    "bytes": 3237,
-    "sha256": "97fb6674af8e6f11bda28799cf7a1d531098aef7cdede3c68b9d36a024fdf447"
+    "url": "assets/ships/continuum/trade-lateen-caravel/manifest.b7815fe7ec1e2e6c.json",
+    "bytes": 3243,
+    "sha256": "b7815fe7ec1e2e6c5a62f57244905a031b2903f329daa332e4fb4c724d2dad9d"
   },
   "assets/ships/continuum/trade-lateen-caravel/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/body.bin.96f68bbe70bb4fac.gz",
-    "bytes": 1444844,
-    "sha256": "96f68bbe70bb4fac3f5963bfb95e4efb3821fa0c2e71e18fa0262986fd5d0499"
+    "url": "assets/ships/continuum/trade-lateen-caravel/body.bin.1a4f5a6df8b3f9c9.gz",
+    "bytes": 1390522,
+    "sha256": "1a4f5a6df8b3f9c97b6560fa3adccbfe48ce1f5b739b62b4cf5ead10880ee8a7"
   },
   "assets/ships/continuum/trade-lateen-caravel/vertices.bin.gz": {
     "url": "assets/ships/continuum/trade-lateen-caravel/vertices.bin.c88c89d9e34af5e2.gz",
@@ -2890,14 +2890,14 @@
     "sha256": "433d481c0e9607f52c0327186201f9c2032ed58042e4f4d49170a1895bdce00f"
   },
   "assets/ships/continuum/trade-harbor-barque/manifest.json": {
-    "url": "assets/ships/continuum/trade-harbor-barque/manifest.accb12df673b979b.json",
-    "bytes": 3233,
-    "sha256": "accb12df673b979bfe86f33382977c63e645e9dbf76fcfe7a7604b78834aa11e"
+    "url": "assets/ships/continuum/trade-harbor-barque/manifest.b4b933670224fa51.json",
+    "bytes": 3235,
+    "sha256": "b4b933670224fa51b67df816cb11e3ab280f7cf9e53f37bdd04b7c3df1efb9b7"
   },
   "assets/ships/continuum/trade-harbor-barque/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-harbor-barque/body.bin.4fb4fdcdfb3f2a33.gz",
-    "bytes": 1025462,
-    "sha256": "4fb4fdcdfb3f2a33856c42c0d4015e7efdb7672925fb9944c44d775d2a0c3854"
+    "url": "assets/ships/continuum/trade-harbor-barque/body.bin.1a11b549a7d9d54b.gz",
+    "bytes": 996943,
+    "sha256": "1a11b549a7d9d54be04aad38fbc86d562062c47e5501a2d5f6ef092bc0b24a7c"
   },
   "assets/ships/continuum/trade-harbor-barque/vertices.bin.gz": {
     "url": "assets/ships/continuum/trade-harbor-barque/vertices.bin.3ec0be3b1eda07f3.gz",

@@ -32,6 +32,50 @@ export const ANIMAL_SEA_STATIONS = 6;
 export const ANIMAL_POSE_JOINTS = 32;
 export const ANIMAL_POSE_VEC4S = 1 + ANIMAL_POSE_JOINTS * 4;
 
+// A herd beast's gait: each leg planted for the first `duty` of its turn, its hoof held where it was set down while the
+// body passes over it, then swung forward clear of the ground to be set down ahead again. At walk amount `amp` (0
+// standing to 1 its full pace) a leg sweeps `sweep + sweepGain * amp` radians either side of upright, times `amp`, the
+// duty falls by `dutyGain * amp` as the pace quickens, and the hoof is lifted `lift * amp` of the leg's height in its
+// swing. The gait turns once a stride (animalGaitStride), so a beast's legs keep pace with the ground it covers. A
+// beast going partly sideways sweeps its legs along the way it goes, up to `aside` radians off its heading (its legs
+// leant across under its hips; the rest of a sidelong pace slides). The herds' pass (js/wgsl/herds.js) poses by these,
+// and the bake (scripts/prepare-animal-continuum.mjs) measures them.
+export const ANIMAL_GAIT = Object.freeze({ sweep: 0.36, sweepGain: 0.06, duty: 0.62, dutyGain: 0.10, lift: 0.09, aside: 0.6 });
+// The legs' turns of the gait, front pair then hind pair: a four-beat lateral walk.
+export const ANIMAL_GAIT_BEATS = Object.freeze([0, Math.PI, 1.5 * Math.PI, 0.5 * Math.PI]);
+// How far a beast whose legs pivot `legY` above its hooves goes in one turn of its gait at walk amount `amp` (type units).
+export function animalGaitStride(legY, amp) {
+  const a = Math.min(1, Math.max(0, amp)), sweep = a * (ANIMAL_GAIT.sweep + ANIMAL_GAIT.sweepGain * a);
+  return (2 * legY * Math.sin(sweep)) / (ANIMAL_GAIT.duty - ANIMAL_GAIT.dutyGain * a);
+}
+// Where one leg's hoof is at turn `phase` of its gait, swept along `aside` radians off the beast's heading (toward +x):
+// [across, along, lifted] off its place at rest (type units). A planted hoof that the herds' pass holds where it was
+// set down (js/wgsl/herds.js main) is reached for instead, never farther off than animalGaitFootMax.
+export function animalGaitStep(phase, amp, legY, aside = 0) {
+  const a = Math.min(1, Math.max(0, amp)), sweep = a * (ANIMAL_GAIT.sweep + ANIMAL_GAIT.sweepGain * a);
+  const reach = legY * Math.sin(sweep), duty = ANIMAL_GAIT.duty - ANIMAL_GAIT.dutyGain * a;
+  const t = phase / (2 * Math.PI) - Math.floor(phase / (2 * Math.PI));
+  const s = Math.max(0, (t - duty) / (1 - duty));
+  const ahead = t < duty ? reach * (1 - (2 * t) / duty) : -reach * Math.cos(Math.PI * s);
+  const clear = t < duty ? 0 : ANIMAL_GAIT.lift * a * legY * Math.sin(Math.PI * s);
+  const off = Math.max(-ANIMAL_GAIT.aside, Math.min(ANIMAL_GAIT.aside, aside));
+  return [ahead * Math.sin(off), ahead * Math.cos(off), clear];
+}
+// How far a hoof may be reached for off its place at rest, across and along (type units): its full sweep along, and
+// across as far as a sidelong pace carries it.
+export function animalGaitFootMax(legY) {
+  const reach = legY * Math.sin(ANIMAL_GAIT.sweep + ANIMAL_GAIT.sweepGain);
+  return [reach * Math.sin(ANIMAL_GAIT.aside), reach];
+}
+// A leg whose pivot is `legY` above its hoof reaching the hoof to `foot` ([across, along, lifted]): the angle it swings
+// to about its pivot (rotX; a positive angle carries the hoof aft), how far its foot is raised over where the swing
+// alone leaves it (below 0: let down to the ground), and how far it is leant across (x carried `lean` for each unit
+// below its pivot, which keeps the hoof's height). `bob` is how far the whole beast is lifted, which the hoof gives back.
+export function animalGaitReach([across, along, lifted], legY, bob = 0) {
+  const L = Math.max(legY, 1e-4), turn = -Math.asin(Math.max(-1, Math.min(1, along / L)));
+  return { turn, rise: lifted - bob - legY * (1 - Math.cos(turn)), lean: across / (L * Math.cos(turn)) };
+}
+
 // A type's material block (the last words of its type record): its family, its height (a herd type's legs.w), and its
 // splat's linear colour (-1 for a beast coated by zones, whose rule the GPU follows).
 export const ANIMAL_CONTINUUM_MATERIAL = Object.freeze({ family: CONTINUUM_TYPE.material, height: CONTINUUM_TYPE.material + 1, colour: CONTINUUM_TYPE.material + 2 });
