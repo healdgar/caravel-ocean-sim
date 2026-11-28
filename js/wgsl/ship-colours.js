@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // A ship's colours as a material of her hull shader (js/wgsl/caravel.js): the bunting of her ensign and her masthead
 // pennant (js/vessel-detail.js puts the cloth in her assembly and flies it in her pose pass), woven with the pattern of
-// the colours she wears (js/ship-colors.js SHIP_COLORS, by code; 8 is the white flag she strikes to).
+// the colours she wears (js/ship-colors.js SHIP_COLORS, by code; 8 is the white flag she strikes to). A trade vessel's
+// shader (js/trade-vessels.js) weaves the same bunting by the code her home port's crown gives her.
 
 // The hull program reads a flag's corner as its own material: the cloth's bunting (VESSEL_ENSIGN_MATERIAL 29,
 // VESSEL_PENNANT_MATERIAL 30) is told apart from every other material by VESSEL_COLOURS_MATERIAL plus the colours'
@@ -95,6 +96,11 @@ fn vesselColoursPattern(u: f32, v: f32, code: i32, pennant: bool, weaveFade: f32
     if (abs(sx * 0.62 - sy * 0.78) < 0.05 || abs(sx * 0.62 + sy * 0.78) < 0.05) { col = vec3f(0.12, 0.38, 0.18); }
     if (abs(u - 0.48) < 0.055 || abs(v - 0.50) < 0.085) { col = vec3f(0.89, 0.87, 0.82); }
     return col * weave * hemShade;
+  }
+  if (code == 10) {
+    // The Netherlands: the Prince's Flag, orange over white over blue.
+    let band = select(select(vec3f(0.10, 0.20, 0.48), vec3f(0.89, 0.87, 0.82), v < 0.667), vec3f(0.86, 0.38, 0.06), v < 0.333);
+    return band * weave * hemShade;
   }
   if (code == 5) {
     // England: a white field and the red cross of Saint George.

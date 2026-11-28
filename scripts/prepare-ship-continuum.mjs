@@ -110,16 +110,19 @@ function splitParts(arch) {
 
 // ------------------------------------------------------------------------------------------------ poses
 // Rest; canvas half brailed and brailed; the barge's oars through eight points of their stroke; the helm hard over
-// both ways. A ship whose canvas never brails (moored, or a barge) and that has no oars or helm keeps rest alone.
+// both ways; her colours through twelve points of their flutter. Canvas that never brails (moored, or a barge) keeps
+// its rest.
 function posesFor(archIndex) {
   const poses = [{ time: 0, phase: 0, motion: 0, furl: 0 }];
   if (archIndex !== 1 && archIndex !== 3 && archIndex !== 4) poses.push({ time: 0, phase: 0, motion: 0, furl: 0.5 }, { time: 0, phase: 0, motion: 0, furl: 1 });
   if (archIndex === 4) for (let k = 0; k < 8; k++) poses.push({ time: (k * 2 * Math.PI) / (2.15 * 8), phase: 0, motion: 1.4, furl: 0 });
   if (archIndex === 4 || archIndex === 6) for (const turn of [0.5, 1.5]) poses.push({ time: (turn * Math.PI) / 1.45, phase: 0, motion: 1.4, furl: 0 });
+  // Her colours through a beat of their flutter (the barge flies none).
+  if (archIndex !== 4) for (let k = 0; k < 12; k++) poses.push({ time: (k * 2 * Math.PI) / (12 * (3.2 + 0.38 * 1.5)), phase: 0, motion: 0, furl: 0, wind: 1.5 });
   return poses;
 }
-// Whether a material can move at all (oars, the helm, canvas and its bolt-ropes).
-const moves = (m) => { const k = Math.floor(m); return k === 16 || k === 28 || k === 9 || k === 13 || k === 19; };
+// Whether a material can move at all (oars, the helm, canvas and its bolt-ropes, the bunting of her colours).
+const moves = (m) => { const k = Math.floor(m); return k === 16 || k === 28 || k === 9 || k === 13 || k === 19 || k === 29 || k === 30; };
 // Each pose's points, in metres. `design`, `normal`, `material`, `uv` per point; `rest` the rest pose's metres.
 function posePoints(archIndex, scale, poses, { count, design, designNormal, material, uv, rest }) {
   return poses.map((pose, p) => {

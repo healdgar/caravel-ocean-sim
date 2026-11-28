@@ -94,9 +94,23 @@ export const SHIP_COLORS = Object.freeze({
     isSurrender: false,
     description: 'Wampum-indigo and terracotta-ochre treaty banner bearing a golden Guanín sun disc and white shell-wampum belt.',
   }),
+  netherlands: Object.freeze({
+    id: 'netherlands',
+    code: 10,
+    name: 'States of Holland (Prinsenvlag)',
+    shortLabel: 'Netherlands 🇳🇱',
+    faction: 'dutch',
+    isHostile: false,
+    isSurrender: false,
+    description: 'The Prince\'s Flag of orange, white and blue in three bands, flown by Dutch ships from the Revolt.',
+  }),
 });
 
 export const DEFAULT_SHIP_COLORS = 'portugal';
+
+// The colours a crown's ships wear (a port's record names its crown: js/coastal-world.js).
+export const CROWN_SHIP_COLORS = Object.freeze({ spain: 'castile', portugal: 'portugal', england: 'england', france: 'france', netherlands: 'netherlands' });
+export const crownShipColors = (crown) => SHIP_COLORS[CROWN_SHIP_COLORS[crown] ?? ''] ?? null;
 
 export function getShipColorsInfo(colorsId) {
   return SHIP_COLORS[colorsId] ?? SHIP_COLORS[DEFAULT_SHIP_COLORS];

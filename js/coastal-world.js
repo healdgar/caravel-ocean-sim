@@ -19,7 +19,7 @@ import {
 import { vegetationProbability } from './vegetation.js';
 import { readCrossingRiver } from './river-water.js';
 import { nativeOwnGroundFor } from './native-towns.js';
-import { BOARD_PLACEHOLDERS, boardTownHeld, oldWorldCountry, oldWorldCityNear, oldWorldPeople, oldWorldPortOnCity, runtimeBoardPortKey } from './old-world.js';
+import { BOARD_PLACEHOLDERS, OLD_WORLD_CITIES, boardTownHeld, oldWorldCountry, oldWorldCityNear, oldWorldPeople, oldWorldPortOnCity, runtimeBoardPortKey } from './old-world.js';
 import { CITY_BLOCK_FLOATS } from './old-world-city.js';
 import { createInlandWaterSampler } from './inland-water.js';
 import { createPartAssemblyCatalog } from './part-assembly.js';
@@ -595,6 +595,23 @@ export const HISTORICAL_COLONIAL_PORTS = Object.freeze([
   Object.freeze({ id: 'charleston', name: 'Charles Town · Carolina (Charleston)', latitude: 32.776, longitude: -79.928, shoreBearing: 315, coastalArchetype: 'estuary-bay', foundedYear: 1670, fortProgramYear: 1680, crown: 'england', baseTier: 2 }),
   Object.freeze({ id: 'philadelphia', name: 'Philadelphia · Delaware River', latitude: 39.947, longitude: -75.141, shoreBearing: 285, coastalArchetype: 'river-mouth', foundedYear: 1682, crown: 'england', baseTier: 2 }),
 ]);
+
+// The crown a port of record answers to, read from any of its names: its id, its coast's name or its Old World city's
+// ("Sevilla", "Lisboa", "New Amsterdam"), as the model names a ship's home port. Null for a port no record holds.
+const portCrownFold = (text) => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s*[·,(]\s*/)[0].trim();
+let portCrowns = null;
+export function portCrownByName(name) {
+  const key = portCrownFold(name);
+  if (!key) return null;
+  if (!portCrowns) {
+    portCrowns = new Map();
+    const ports = [...HISTORICAL_1550_PORTS, ...HISTORICAL_COLONIAL_PORTS];
+    const note = (names, crown) => { for (const one of names) { const k = portCrownFold(one); if (k && crown && !portCrowns.has(k)) portCrowns.set(k, crown); } };
+    for (const port of ports) note([port.id, port.name], port.crown);
+    for (const city of OLD_WORLD_CITIES) note([city.id, city.name], ports.find((port) => port.id === city.port)?.crown);
+  }
+  return portCrowns.get(key) ?? portCrowns.get(key.replace(/\s+/g, '-')) ?? null;
+}
 
 export function findHistoricalColonialPort(latitude, longitude, regionId = null, year = 1550, maxDistDeg = 0.32) {
   const simYear = Number.isFinite(Number(year)) ? Math.round(Number(year)) : 1550;

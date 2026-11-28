@@ -38,6 +38,9 @@ import { withNeuralPbrTradeVessels } from './wgsl/neural-pbr.js';
 import { SHIP_CONTINUUM_BODIES, SHIP_CONTINUUM_MATERIAL, SHIP_CONTINUUM_TURN_WGSL, loadShipContinuum, shipContinuumTurn } from './ship-continuum.js';
 import { CONTINUUM_KIND, CONTINUUM_DAMAGED, CONTINUUM_IMPORTANT_FLAG, CONTINUUM_HEADER, CONTINUUM_TYPE, CONTINUUM_TYPE_WORDS, continuumAtlasMetaWords, continuumRoom } from './continuum-format.js';
 import { CONTINUUM_RECORD_WGSL } from './wgsl/continuum-cut.js';
+import { VESSEL_COLOURS_WGSL } from './wgsl/ship-colours.js';
+import { DEFAULT_SHIP_COLORS, crownShipColors, getShipColorsInfo } from './ship-colors.js';
+import { portCrownByName } from './coastal-world.js';
 import { SHIP_RIDER_HEADER, SHIP_DRAPED_SAILS, SHIP_DRAPED_OARS, SHIP_DRAPED_BLOCK, SHIP_DRAPED_CANVAS, SHIP_DRAPED_OARED, SHIP_DRAPED_HELM } from './wgsl/ship-kinds.js';
 import { requestContinuumPrograms, requestContinuumView, requestContinuumCapture, continuumCaptureDraw, uploadContinuumAtlas, createContinuumScene } from './continuum-scene.js';
 import { CONTINUUM_CARD_TINT_VESSEL } from './wgsl/continuum-cards.js';
@@ -962,13 +965,14 @@ export function tradeMaterialLinearColor(matId) {
   if (m === 16 || m === 15 || m === 6) return [0.34, 0.25, 0.16]; // decks / spars / oars
   if (m === 2 || m === 12 || m === 19) return [0.36, 0.28, 0.18]; // cordage
   if (m === 3 || m === 4 || m === 8 || m === 11) return [0.16, 0.15, 0.15]; // ironwork / gunwales
+  if (m === 29 || m === 30) return [0.84, 0.70, 0.64]; // bunting: a white field and its crimson, as most crowns here fly
   return [0.27, 0.18, 0.11]; // oak hull & castles
 }
 
 // Where a vertex of archetype `archIndex` stands in a pose, in design units: the same motion the GPU gives it (the
-// DRAPED kind's oar, helm and brail, js/wgsl/ship-kinds.js, and a damaged vessel's rest pose pass), for the continuum's bake to measure each
+// DRAPED kind's oar, helm, brail and colours, js/wgsl/ship-kinds.js, and a damaged vessel's rest pose pass), for the continuum's bake to measure each
 // cluster's error and bound in every pose a vessel takes. `time` stands for the frame clock (F.camPos.w).
-export function poseTradeVesselPoint(archIndex, position, normal, material, uv, { time = 0, phase = 0, motion = 0, furl = 0 } = {}) {
+export function poseTradeVesselPoint(archIndex, position, normal, material, uv, { time = 0, phase = 0, motion = 0, furl = 0, wind = 0, seed = 0 } = {}) {
   let [px, py, pz] = position;
   let [nx, ny, nz] = normal;
   const mInt = Math.floor(Math.max(0, material));
@@ -1026,6 +1030,15 @@ export function poseTradeVesselPoint(archIndex, position, normal, material, uv, 
       const bent = unit(...[nx, ny, nz].map((c, k) => blend(c / nLength, fold[k], f * 0.52 * gate)));
       [nx, ny, nz] = bent.map((c) => c * nLength);
     }
+  }
+  if (mInt === 29 || mInt === 30) {
+    // Her colours flown (js/wgsl/ship-kinds.js shipDrapedColours): `wind` the frame's wind speed, `seed` her record's.
+    const scale = getTradeVesselArchetype(archIndex).designScale;
+    const beat = time * (3.2 + 0.38 * Math.min(22, Math.max(1.5, wind))) + ((seed >>> 0) & 1023) * 0.37;
+    const u = Math.min(1, Math.max(0, uv[0])), v = Math.min(1, Math.max(0, uv[1])), wave = beat - u * 6.8 + v * 0.9;
+    px += (Math.sin(wave) + 0.38 * Math.sin(wave * 2.3 + 1.1)) * (0.06 + 0.16 * u * u) * Math.max(0.85, scale[0]) / scale[0];
+    const face = nx >= 0 ? 1 : -1, tilt = -Math.cos(wave) * 0.272 * u, l = Math.hypot(1, 0.12, tilt);
+    [nx, ny, nz] = [face / l, (0.12 * face) / l, (tilt * face) / l];
   }
   return { position: [px, py, pz], normal: [nx, ny, nz] };
 }
@@ -3264,7 +3277,17 @@ export function buildTradeVesselRoutes(
     });
   }
 
+  // Each flies the colours of her home port's crown; one whose home port no record holds, those of the port she lies at.
+  const localCrown = portCrownByName(port?.id) ?? portCrownByName(region?.id) ?? region?.crown ?? portCrownByName(region?.name) ?? null;
+  for (const route of routes) route.colours = tradeVesselColoursCode(route, localCrown);
   return routes.slice(0, MAX_TRADE_VESSELS);
+}
+
+// The code of the colours a trade vessel wears (js/ship-colors.js SHIP_COLORS): her home port's crown's, else her port
+// of departure's, else `localCrown`'s.
+export function tradeVesselColoursCode(route, localCrown = null) {
+  const crown = portCrownByName(route?.homePort) ?? portCrownByName(route?.from) ?? localCrown;
+  return (crownShipColors(crown) ?? getShipColorsInfo(DEFAULT_SHIP_COLORS)).code;
 }
 
 /**
@@ -4532,7 +4555,7 @@ const tradeVesselContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + SKY_
 @group(0) @binding(21) var landShadowCompare: sampler_comparison;
 ` + LAND_CLOTH_SHADOW;
 
-const tradeVesselContinuumRawWGSL = () => /* wgsl */ `
+const tradeVesselContinuumRawWGSL = () => VESSEL_COLOURS_WGSL + /* wgsl */ `
 @group(1) @binding(0) var oakAlbedo: texture_2d<f32>;
 @group(1) @binding(1) var oakSampler: sampler;
 struct HullCrater { at: vec3f, packed: u32 };
@@ -4549,7 +4572,7 @@ struct HullDamage {
 ${buildArchetypeScaleWGSL()}
 
 // What a corner of a vessel hands her fragments: where it stands on her at rest, in design units, and its normal
-// there; its material, UV and damage; her archetype, her damaged slot (0 when whole) and scale; her turn; and the far
+// there; its material, UV and damage; her archetype and colours, her damaged slot (0 when whole) and scale; her turn; and the far
 // body's or the splat's own colour (sqrt-encoded rgb8: the far body's in its triangle's word, the splat's in her type's
 // material block).
 fn tradeVesselContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVarying>) {
@@ -4568,8 +4591,9 @@ fn tradeVesselContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVa
   let held = continuumState(s.instance).y >> 16u;
   let slack = select(0.0, (bitcast<f32>(continuumStepWord(s.model, held, 1u)) + bitcast<f32>(continuumStepWord(s.model, held, 2u))) * continuumScale(s.record), continuumShadowShare(s.instance) > 0u);
   (*v).state = vec3f(s.wear, material, slack);
-  let slot = u32(max(bitcast<f32>(s.record.spare.x), 0.0)) >> 16u;
-  (*v).ids = vec4u(u32(max(0.0, floor(material))), min(s.model, ${TRADE_VESSEL_ARCHETYPES - 1}u), slot, bitcast<u32>(max(s.record.place.w, 0.25)));
+  let identity = u32(max(bitcast<f32>(s.record.spare.x), 0.0));
+  // Her archetype, and above it the code of the colours she wears (her identity's bits 12-15).
+  (*v).ids = vec4u(u32(max(0.0, floor(material))), min(s.model, ${TRADE_VESSEL_ARCHETYPES - 1}u) | (((identity >> 12u) & 15u) << 8u), identity >> 16u, bitcast<u32>(max(s.record.place.w, 0.25)));
   (*v).turn = s.record.turn;
   let word = select(continuumType(s.model, ${SHIP_CONTINUUM_MATERIAL.splat}u), s.word, s.what == CONTINUUM_FAR_ENTRY);
   let colour = vec3f(f32(word & 255u), f32((word >> 8u) & 255u), f32((word >> 16u) & 255u)) / 255.0;
@@ -4639,7 +4663,7 @@ fn canvasTearMask(uv: vec2f, p: vec3f, mat: u32, dmg: f32) -> f32 {
 fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
   let stateVal = in.state.x;
   let rawMat = in.state.y;
-  let aIdx = min(in.ids.y, ${TRADE_VESSEL_ARCHETYPES - 1}u);
+  let aIdx = min(in.ids.y & 255u, ${TRADE_VESSEL_ARCHETYPES - 1}u);
   let sc4 = ARCHETYPE_SCALES[aIdx];
   let draftRatio = max(sc4.w, 0.4);
   let tvTurn = in.turn;
@@ -4769,6 +4793,7 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
   var rough = clamp(0.86 + (0.2 - relief) * 0.20 + (grain - 0.5) * 0.08, 0.78, 0.95);
   var metal = 0.0;
   var isSail = false;
+  var isBunting = false;
   var emitGlow = vec3f(0.0);
 
   if (isWoodMat(m) || m == 28u) {
@@ -4893,6 +4918,11 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
     rough = select(0.83, 0.79, isLusoria);
   } else if (m == 26u) {
     albedo = vec3f(0.020, 0.042, 0.10);
+  } else if (m == 29u || m == 30u) {
+    // Her colours: the bunting of her ensign (29) and masthead pennant (30), woven in her crown's pattern.
+    isBunting = true;
+    albedo = vesselColoursPattern(clamp(in.uv.x, 0.0, 1.0), clamp(in.uv.y, 0.0, 1.0), i32(in.ids.y >> 8u), m == 30u, 1.0 - smoothstep(0.35, 1.2, weaveAA * 120.0));
+    rough = 0.86;
   }
 
   if (tvWet > 0.01 && m != 3u && m != 8u && m != 11u && m != 22u && m != 25u) {
@@ -4948,6 +4978,10 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
     let backCos = max(dot(-n, sunDir), 0.0);
     let trans = canvasTransmission(sailDepth, max(backCos, 0.20));
     direct += albedo * sunRad * trans * backCos * 0.42;
+  }
+  if (isBunting) {
+    // Wool bunting lets the sun through, its colours lit from behind.
+    direct += albedo * sunRad * max(dot(-n, sunDir), 0.0) * 0.30;
   }
   let spec = select(vec3f(0.0), vesselSpecular(n, viewDir, sunDir, rough, f0) * sunRad * nDotL, nDotL > 0.0);
   let refl = reflect(-viewDir, n);
@@ -5083,6 +5117,9 @@ fn tradeVesselContinuumCardBake(v:ContinuumCardBakeVarying,front:bool)->Continuu
     albedo=vec3f(0.44,0.19,0.095);
   }else if(m==26u){
     albedo=vec3f(0.020,0.042,0.10);
+  }else if(m==29u||m==30u){
+    isSail=1.0;
+    albedo=vec3f(0.84,0.70,0.64);
   }
   let n=normalize(v.normal+vec3f(0.0,1e-6,0.0))*select(-1.0,1.0,front);
   return ContinuumCardSample(albedo,1.0,n,isSail);
@@ -7785,7 +7822,8 @@ export async function createTradeVessels({
           pose: drawnDamaged ? headersAt + wreck.slot * SHIP_RIDER_HEADER : v.archIndex * drapedRows,
           seed: v.identity,
           reach: drawnDamaged ? typeRadius[v.archIndex] * v.scaleMul + 20 : 0,
-          identity: v.identity + (drawnDamaged ? (wreck.slot + 1) * 65536 : 0), phase: phaseAnim, motion, furl,
+          // Her identity word: her hash's low bits, her colours' code (bits 12-15) and her damaged slot above them.
+          identity: (v.identity & 4095) + (v.route.colours ?? 0) * 4096 + (drawnDamaged ? (wreck.slot + 1) * 65536 : 0), phase: phaseAnim, motion, furl,
         });
         totalIntact++;
       }

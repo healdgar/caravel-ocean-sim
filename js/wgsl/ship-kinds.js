@@ -14,8 +14,8 @@
 //         line vertices], then [design units to the type's metres (x, y, z), 0]. A line vertex reads three rows (position
 //         and u, normal and v, material | the vertex it wets as | shown). Spheres are the bake's: each holds its points
 //         as far as they move.
-// DRAPED  a whole trade vessel: her canvas brailed up its yards by her furl, her oars through their stroke and her helm
-//         swung by her motion, posed in the vertex stage from the record's spare words (identity, phase, motion, furl).
+// DRAPED  a whole trade vessel: her canvas brailed up its yards by her furl, her oars through their stroke, her helm
+//         swung by her motion and her colours flown in the wind, posed in the vertex stage from the record's spare words (identity, phase, motion, furl).
 //         Pose data, vec4f, one block a type: [design units to metres (x, y, z), what moves: 1 canvas, 2 oars, 4 helm],
 //         sixteen sails' yard rows, sixteen lateen tack rows, twenty-four oar pivots (x, y, z, side), then [sweep, dip,
 //         the oar's slope in metres, 0].
@@ -126,6 +126,15 @@ fn shipDrapedBrail(data:u32,p:vec3f,n:vec3f,material:f32,uv:vec2f,furl:f32)->arr
   }
   return array<vec3f,2>(q,o);
 }
+// Her colours flown: her bunting's rest sheet (in its hoist's plane, streaming aft, u along the fly and v down the
+// hoist) beaten across itself by a wave running from the hoist to the fly, as the stations pass flies a ship's own
+// (js/wgsl/vessel-detail.js). \`beat\` is the wave's phase at the hoist (js/trade-vessels.js poseTradeVesselPoint mirrors it).
+fn shipDrapedColours(p:vec3f,n:vec3f,uv:vec2f,beat:f32,scale:vec3f)->array<vec3f,2> {
+  let u=clamp(uv.x,0.0,1.0);let v=clamp(uv.y,0.0,1.0);
+  let wave=beat-u*6.8+v*0.9;
+  let flutter=(sin(wave)+0.38*sin(wave*2.3+1.1))*(0.06+0.16*u*u)*max(0.85,scale.x)/scale.x;
+  return array<vec3f,2>(p+vec3f(flutter,0.0,0.0),normalize(vec3f(1.0,0.12,-cos(wave)*0.272*u))*select(-1.0,1.0,n.x>=0.0));
+}
 fn continuumDrapedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:ContinuumPosed)->ContinuumPosed {
   var out=p;
   let head=continuumPoses[data];let scale=max(head.xyz,vec3f(1e-4));let moves=u32(head.w);
@@ -142,6 +151,10 @@ fn continuumDrapedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Con
   }
   if((moves&${SHIP_DRAPED_CANVAS}u)!=0u){
     let brailed=shipDrapedBrail(data,q,n,material,continuumUV(rides),furl);q=brailed[0];n=brailed[1];
+  }
+  if(m==29u||m==30u){
+    let beat=F.camPos.w*(3.2+0.38*clamp(F.windP[0].z,1.5,22.0))+f32(record.tag.z&1023u)*0.37;
+    let flown=shipDrapedColours(q,n,continuumUV(rides),beat,scale);q=flown[0];n=flown[1];
   }
   out.position=q*scale;
   out.normal=normalize(n/scale);

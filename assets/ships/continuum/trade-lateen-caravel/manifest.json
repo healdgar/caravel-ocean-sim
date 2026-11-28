@@ -56,14 +56,14 @@
   "rode": 0
  },
  "clusters": {
-  "count": 2186,
-  "triangles": 125409,
-  "levels": 9,
-  "roots": 859,
-  "groups": 172,
+  "count": 1979,
+  "triangles": 116055,
+  "levels": 11,
+  "roots": 849,
+  "groups": 571,
   "parts": 479,
-  "rootError": 13.8274,
-  "rootTriangles": 35853
+  "rootError": 13.8176,
+  "rootTriangles": 36597
  },
  "far": {
   "voxel": 0.0693,
@@ -97,14 +97,14 @@
   ],
   "baseTriangles": 8000,
   "baseVertices": 3996,
-  "baseError": 0.209,
-  "baseGeometric": 0.1078,
-  "steps": 3990,
+  "baseError": 0.4264,
+  "baseGeometric": 0.4264,
+  "steps": 3985,
   "coreTriangles": 4,
   "depth": 11,
   "errorRange": [
-   0.209,
-   31.755
+   0.4264,
+   28.0464
   ],
   "inflateMax": 0.7831,
   "euler": -4,
@@ -117,12 +117,12 @@
    1.1401
   ],
   "ry": 8.4092,
-  "rxSide": 6.9102,
-  "rxEnd": 1.5323,
+  "rxSide": 6.9054,
+  "rxEnd": 1.5334,
   "colour": [
-   0.50886,
-   0.43242,
-   0.3368
+   0.52914,
+   0.45076,
+   0.35526
   ]
  },
  "bound": {
@@ -133,15 +133,15 @@
   ],
   "radius": 13.0686
  },
- "poses": 3,
+ "poses": 15,
  "files": {
   "body.bin": {
-   "bytes": 4457488,
-   "sha256": "a39b189cb949a6f8df5ec3aec39199a254b6d9e84c6e16af958093b59f9f657f",
+   "bytes": 4331912,
+   "sha256": "72e4ad2bee9ec21f0ba0fd3959f241c6ba925709714783cbc66d5375b23bd0c2",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 1444844,
-    "sha256": "96f68bbe70bb4fac3f5963bfb95e4efb3821fa0c2e71e18fa0262986fd5d0499"
+    "bytes": 1390522,
+    "sha256": "1a4f5a6df8b3f9c97b6560fa3adccbfe48ce1f5b739b62b4cf5ead10880ee8a7"
    }
   },
   "vertices.bin": {
