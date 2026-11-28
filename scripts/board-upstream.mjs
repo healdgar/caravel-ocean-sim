@@ -264,6 +264,35 @@ dutch:{
     find: "const houseKey=n=>n.replace(/^House /,'').replace(/^(de |von |di |da |della |del )/,'')",
     replace: "const houseKey=n=>n.replace(/^House /,'').replace(/^(de |von |van der |van den |van |di |da |della |del )/,'')",
   },
+  // Fixes, again (after the tongues, so the passages taken before keep their order).
+  {
+    why: 'A port\'s wall was traced round a circle as wide as its farthest house. Where a bearing from the market met water at every radius, the sea up to the quay, no line could cross it, the search for the cheapest circuit failed, and the wall fell back to that circle: at Lisbon a circuit of 15.8 km, 2.5 km out on every side, where its houses stand 0.8 km out at the median. Such a bearing is marked as having no dry ground at all, so the next passages can let the line cross it.',
+    find: 'const nR=Math.max(2,Math.ceil((maxD+margin+12-rMin)/RS)+1),val=new Float32Array(WALLN*nR)',
+    replace: 'const wetK=new Uint8Array(WALLN),nR=Math.max(2,Math.ceil((maxD+margin+12-rMin)/RS)+1),val=new Float32Array(WALLN*nR)',
+  },
+  {
+    why: 'A bearing with no dry ground is guarded by its water: the line may cross it at any radius, and its water costs nothing to wall, unless a keep, a church or a castle\'s yard stands there.',
+    find: "let top=nR-1;while(top>=0&&mul[k*nR+top]===Infinity)top--;if(top>=0&&top<minJ[k])minJ[k]=top; // a green or market at the water's edge: the water guards that side, the wall need not stand in it",
+    replace: "let top=nR-1;while(top>=0&&mul[k*nR+top]===Infinity)top--;if(top>=0&&top<minJ[k])minJ[k]=top; // a green or market at the water's edge: the water guards that side, the wall need not stand in it\n" +
+      "    if(top<0){wetK[k]=1;minJ[k]=0;for(let j=0;j<nR;j++){const r=rMin+j*RS,x=C.x+ca*r,z=C.z+sa*r;if(!solid.some(o=>dist2d(x,z,o.x,o.z)<(o.wallRad?castleRadius(o,Math.atan2(z-o.z,x-o.x)):o.r)))mul[k*nR+j]=0;}} // no dry ground on this bearing at all: the water is its wall, and the line may cross it anywhere",
+  },
+  {
+    why: 'Into and out of a bearing of water the line may step any distance: its wall stops at one shore and starts again at the other.',
+    find: 'for(let i=Math.max(0,j-MAXJ);i<=Math.min(nR-1,j+MAXJ);i++)',
+    replace: 'const free=wetK[kk]||wetK[k-1];for(let i=free?0:Math.max(0,j-MAXJ);i<=(free?nR-1:Math.min(nR-1,j+MAXJ));i++)',
+  },
+  {
+    why: 'Where no closed line can be found at all, each bearing is walled just beyond its own outermost houses (and its neighbours\'), not the whole town at the distance of its farthest one.',
+    find: 'for(let k=0;k<WALLN;k++)raw[k]=best?rMin+best.path[k]*RS:Math.max(maxD+margin,rMin);',
+    replace: 'const reach=new Float32Array(WALLN);if(!best)for(let k=0;k<WALLN;k++)for(let q=-2;q<=2;q++)for(const it of items[(k+q+WALLN)%WALLN])reach[k]=Math.max(reach[k],it.d); // no closed line at all: round each bearing\'s own outermost houses\n' +
+      '  for(let k=0;k<WALLN;k++)raw[k]=best?rMin+best.path[k]*RS:Math.max(reach[k]+margin,rMin);',
+  },
+  {
+    why: 'A bearing of water is a bank (kind 2): no wall is stood in it, and it counts to the town\'s natural defence.',
+    find: 'if(keepOld[k]){lo[k]=hi[k]=rad[k]=old[k];kind[k]=s.wallKind?s.wallKind[k]:0;continue;} // the standing wall stays where it is',
+    replace: 'if(keepOld[k]){lo[k]=hi[k]=rad[k]=old[k];kind[k]=s.wallKind?s.wallKind[k]:0;continue;} // the standing wall stays where it is\n' +
+      '    if(wetK[k]){kind[k]=2;continue;} // no dry ground on this bearing: its water is its wall',
+  },
 ]);
 
 // Staged upstream simulation changes ready to copy back into Castle and Commons' index.html and to promote into

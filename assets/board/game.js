@@ -1950,7 +1950,7 @@ function traceWall(s,margin,old){ // old: the standing circuit, if any — reusi
     const a=Math.atan2(b.z-C.z,b.x-C.x),d=dist2d(b.x,b.z,C.x,C.z)+Math.max(b.w,b.d)*0.6;
     items[((Math.round(a/dA))%WALLN+WALLN)%WALLN].push({d,v:worth(b)});maxD=Math.max(maxD,d);
   }
-  const nR=Math.max(2,Math.ceil((maxD+margin+12-rMin)/RS)+1),val=new Float32Array(WALLN*nR),mul=new Float32Array(WALLN*nR),minJ=new Int16Array(WALLN);
+  const wetK=new Uint8Array(WALLN),nR=Math.max(2,Math.ceil((maxD+margin+12-rMin)/RS)+1),val=new Float32Array(WALLN*nR),mul=new Float32Array(WALLN*nR),minJ=new Int16Array(WALLN);
   /* a house standing on the line is pulled down for it (clearWallLine): lost whole, where a house left outside loses only
      its protection, which the burghers reckon at a fifth of its worth. So a line through a house costs five times its value */
   const dem=new Float32Array(WALLN*nR),DEM=5,demAt=(k,r)=>dem[k*nR+clamp(Math.round((r-rMin)/RS),0,nR-1)];
@@ -1972,6 +1972,7 @@ function traceWall(s,margin,old){ // old: the standing circuit, if any — reusi
       if(W.water[cIdx(toCell(x),toCell(z))]===1||riverAt(x,z,2)||lakeAt(s,x,z,0)||solid.some(o=>dist2d(x,z,o.x,o.z)<(o.wallRad?castleRadius(o,Math.atan2(z-o.z,x-o.x)):o.r))){mul[k*nR+j]=Infinity;continue;} // no wall through water, a keep, a church or a castle's yard
       const drop=hAt(x,z)-hAt(x+ca*22,z+sa*22);mul[k*nR+j]=1-clamp(drop/20,0,0.6);}
     let top=nR-1;while(top>=0&&mul[k*nR+top]===Infinity)top--;if(top>=0&&top<minJ[k])minJ[k]=top; // a green or market at the water's edge: the water guards that side, the wall need not stand in it
+    if(top<0){wetK[k]=1;minJ[k]=0;for(let j=0;j<nR;j++){const r=rMin+j*RS,x=C.x+ca*r,z=C.z+sa*r;if(!solid.some(o=>dist2d(x,z,o.x,o.z)<(o.wallRad?castleRadius(o,Math.atan2(z-o.z,x-o.x)):o.r)))mul[k*nR+j]=0;}} // no dry ground on this bearing at all: the water is its wall, and the line may cross it anywhere
   }
   const lam=0.35,MAXJ=10; // value of a house in metres of wall; how far the line may step out between sectors
   const solve=fix=>{ // forward pass round the circle; with fix set, it must close where it began
@@ -1980,7 +1981,7 @@ function traceWall(s,margin,old){ // old: the standing circuit, if any — reusi
     for(let k=1;k<=WALLN;k++){const kk=k%WALLN,nc=new Float64Array(nR).fill(Infinity),fr=new Int16Array(nR).fill(-1);
       for(let j=minJ[kk];j<nR;j++){const m=mul[kk*nR+j];if(m===Infinity)continue;if(k===WALLN&&fix!=null&&j!==fix)continue;
         const r=rMin+j*RS;
-        for(let i=Math.max(0,j-MAXJ);i<=Math.min(nR-1,j+MAXJ);i++){if(cost[i]===Infinity)continue;const r0=rMin+i*RS,m0=mul[(k-1)*nR+i];
+        const free=wetK[kk]||wetK[k-1];for(let i=free?0:Math.max(0,j-MAXJ);i<=(free?nR-1:Math.min(nR-1,j+MAXJ));i++){if(cost[i]===Infinity)continue;const r0=rMin+i*RS,m0=mul[(k-1)*nR+i];
           const standing=old&&Math.abs(r-old[kk])<=RS*0.75&&Math.abs(r0-old[k-1])<=RS*0.75; // the old wall already runs here
           const c=cost[i]+lam*Math.hypot(dA*(r+r0)/2,r-r0)*(m+m0)/2*(standing?0.25:1)-(k<WALLN?val[kk*nR+j]:0)+gapPen(k-1,i,j);
           if(c<nc[j]){nc[j]=c;fr[j]=i;}}}
@@ -1993,7 +1994,8 @@ function traceWall(s,margin,old){ // old: the standing circuit, if any — reusi
   let open=solve(null),closed=open&&solve(open.path[0]);
   if(!open){minJ.fill(0);open=solve(null);closed=open&&solve(open.path[0]);} // no dry line keeps every square inside: let the water guard them rather than fall back to a circle through it
   const best=closed||open;
-  for(let k=0;k<WALLN;k++)raw[k]=best?rMin+best.path[k]*RS:Math.max(maxD+margin,rMin);
+  const reach=new Float32Array(WALLN);if(!best)for(let k=0;k<WALLN;k++)for(let q=-2;q<=2;q++)for(const it of items[(k+q+WALLN)%WALLN])reach[k]=Math.max(reach[k],it.d); // no closed line at all: round each bearing's own outermost houses
+  for(let k=0;k<WALLN;k++)raw[k]=best?rMin+best.path[k]*RS:Math.max(reach[k]+margin,rMin);
   const keepOld=new Uint8Array(WALLN);if(old)for(let k=0;k<WALLN;k++)if(Math.abs(raw[k]-old[k])<=RS*0.75){keepOld[k]=1;raw[k]=old[k];}
   let rad=raw.slice();
   for(let pass=0;pass<6;pass++){const o=rad.slice();for(let k=0;k<WALLN;k++){if(keepOld[k]){rad[k]=raw[k];continue;}const v=Math.max(raw[k],(o[(k+WALLN-1)%WALLN]+2*o[k]+o[(k+1)%WALLN])/4);if(demAt(k,v)<=demAt(k,o[k]))rad[k]=v;}} // smoothed, but never onto a house
@@ -2003,6 +2005,7 @@ function traceWall(s,margin,old){ // old: the standing circuit, if any — reusi
     const a=k/WALLN*Math.PI*2,ca=Math.cos(a),sa=Math.sin(a),H=r=>hAt(C.x+ca*r,C.z+sa*r);
     const need=raw[k]-margin+6;lo[k]=need;
     if(keepOld[k]){lo[k]=hi[k]=rad[k]=old[k];kind[k]=s.wallKind?s.wallKind[k]:0;continue;} // the standing wall stays where it is
+    if(wetK[k]){kind[k]=2;continue;} // no dry ground on this bearing: its water is its wall
     let dw=1e9;for(let r=need;r<rad[k]+50;r+=4)if(wet(C.x+ca*r,C.z+sa*r)){dw=r;break;}
     let best=rad[k];
     if(dw<1e8&&dw-10>=need&&dw-10<rad[k]+40){best=Math.min(rad[k],dw-10);kind[k]=2;hi[k]=dw-10;} // along the bank
