@@ -121,6 +121,20 @@ fn meadowGroundY(p: vec2f, domain: vec4f, elevTex: texture_2d<f32>) -> f32 {
   let d = textureLoad(elevTex, nxy, 0).r;
   return select(d + (1.0 - f.x) * (c - d) + (1.0 - f.y) * (b - d), a + f.x * (b - a) + f.y * (c - a), f.x + f.y <= 1.0);
 }
+// The ground's rise per metre along x and z under a point: the slope of the lattice's triangle meadowGroundY reads.
+fn meadowGroundSlope(p: vec2f, domain: vec4f, elevTex: texture_2d<f32>) -> vec2f {
+  let dim = vec2i(textureDimensions(elevTex));
+  let limit = max(dim - vec2i(1), vec2i(1));
+  let uv = clamp((p - domain.xy) / domain.z + 0.5, vec2f(0.0), vec2f(1.0));
+  let q = uv * vec2f(limit);
+  let i = min(vec2i(floor(q)), max(limit - vec2i(1), vec2i(0)));
+  let f = q - vec2f(i);
+  let a = textureLoad(elevTex, i, 0).r;
+  let b = textureLoad(elevTex, min(i + vec2i(1, 0), limit), 0).r;
+  let c = textureLoad(elevTex, min(i + vec2i(0, 1), limit), 0).r;
+  let d = textureLoad(elevTex, min(i + vec2i(1, 1), limit), 0).r;
+  return select(vec2f(d - c, d - b), vec2f(b - a, c - a), f.x + f.y <= 1.0) * vec2f(limit) / max(domain.z, 1e-4);
+}
 fn meadowDomainUV(unshiftedXZ: vec2f) -> vec2f {
   return clamp((unshiftedXZ - cfg.domain.xy) / cfg.domain.z + 0.5, vec2f(0.0002), vec2f(0.9998));
 }

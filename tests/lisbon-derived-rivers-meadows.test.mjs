@@ -69,7 +69,8 @@ test('every trade vessel is a ship continuum body and rowed boats carry 3D pilot
     const mats = new Set();
     for (let k = 6; k < a.vertices.length; k += 9) mats.add(Math.floor(a.vertices[k] + 0.001));
     assert.ok(!mats.has(27), `archetype ${idx} must not bake hex peg-man pilot (mat 27)`);
-    assert.ok(![...mats].some((m) => m >= 29), `archetype ${idx} must not bake hex peg-man oarsmen (mat >= 29)`);
+    // 29 and 30 are her colours' bunting (ensign and pennant); the old peg-man oarsmen were the codes past them.
+    assert.ok(![...mats].some((m) => m >= 31), `archetype ${idx} must not bake hex peg-man oarsmen (mat >= 31)`);
     assert.ok(mats.has(28), `archetype ${idx} missing 3D sweep/tiller (mat 28)`);
     assert.ok(Array.isArray(a.deckStations) && a.deckStations.some((s) => s.station === 'pilot' || s.poseKind === 'helm'),
       `archetype ${idx} missing rigged human stern pilot/helm station`);

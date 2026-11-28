@@ -54,7 +54,7 @@ export const MEADOW_BLADE_FILL = 3.0, MEADOW_BLADE_WIDEN = 2.0;
 export const MEADOW_BLADE_BROADEST = 24.0;
 // A splat's breadth, in splat lengths, and how many times broader still a short blade may be drawn when the far list
 // is full.
-export const MEADOW_BLADE_SPLAT_WIDE = 2.0, MEADOW_BLADE_SPLAT_BROADEST = 8.0;
+export const MEADOW_BLADE_SPLAT_WIDE = 1.0, MEADOW_BLADE_SPLAT_BROADEST = 8.0;
 // Segments of a blade in each of the three lists: near, middle and far (and splats); and how long on screen, in
 // pixels, a blade is drawn in the finer two.
 export const MEADOW_BLADE_SEGMENTS = Object.freeze([6, 3, 1]);
@@ -382,21 +382,26 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   let view = toMid / dist;
   let perMetre = meadowBladeFocal() / dist;
   let lenPx = length(restStem - view * dot(restStem, view)) * perMetre;
+  // How squarely the eye sees the ground here: the ground's own slope, not flat ground's. A hillside facing the eye
+  // shows it many more square metres of sward to a pixel than flat ground seen as low would.
+  let groundRise = meadowGroundSlope(at, cfg.domain, elevation);
+  let groundSeen = abs(dot(view, normalize(vec3f(-groundRise.x, 1.0, -groundRise.y))));
   // A flat piece on the ground shows the eye its area foreshortened by the slant it is seen at: drawn as long as it
   // shows, as broad as makes that area. A round one, and a standing blade, is as broad as it is from every side.
   let flatShape = lying && shape != MEADOW_SHAPE_NEEDLE && shape != MEADOW_SHAPE_TWIG;
   var widthPx = width * perMetre;
-  if (flatShape) { widthPx = min(widthPx, width * height * abs(view.y) * perMetre * perMetre / max(lenPx, 1e-4)); }
+  if (flatShape) { widthPx = min(widthPx, width * height * groundSeen * perMetre * perMetre / max(lenPx, 1e-4)); }
   let least = bladeFrame.sizes.x;
   let splat = bladeFrame.sizes.y;
   var drawnLen = max(lenPx, splat);
   var drawnWidth = max(max(widthPx, least), splat - lenPx);
-  // A splat is drawn broad: its colour is the sward's under each of its pixels, and the broader, the fewer laid. So
-  // is every short blade when the far list was full: they too show the sward's colour, not their own.
+  // A splat is drawn as broad as it is long, a speck of the sward; its colour is the sward's under each of its pixels.
+  // It and every short blade are drawn broader, and fewer laid, only when the far list was full: they too show the
+  // sward's colour, not their own.
   drawnWidth = max(drawnWidth, splat * MEADOW_BLADE_SPLAT_WIDE * clamp(1.0 - lenPx / splat, 0.0, 1.0));
   if (drawnLen <= ${MEADOW_BLADE_LIST_PIXELS[1].toFixed(1)}) { drawnWidth *= clamp(bitcast<f32>(bladeCellsRead[4]), 1.0, MEADOW_BLADE_SPLAT_BROADEST); }
   // The blades a pixel's ground holds, the ground seen at a slant, and the depth they lay drawn so.
-  let slant = max(abs(view.y), 0.03);
+  let slant = max(groundSeen, 0.03);
   let perPixel = MEADOW_BLADE_DENSITY * grows / (perMetre * perMetre * slant);
   // A broad leaf on its stalk hides the ground only with its leaf.
   let leafy = select(0.55, 0.62 * (1.0 - sp.form.w) + 0.08 * sp.form.w, shape == MEADOW_SHAPE_LEAF);
