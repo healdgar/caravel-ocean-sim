@@ -239,7 +239,8 @@ test('live Castle & Commons economy couples to career-port and drives sea mercha
       places: country.places,
       seaLevel: 0,
     });
-    const seaUnderway = routes.find((r) => r.mode === 'sea' && r.phase !== 'dock');
+    // Under way: neither alongside nor past its day of arrival, when an inbound ship lies off the port waiting for a berth.
+    const seaUnderway = routes.find((r) => r.mode === 'sea' && r.phase !== 'dock' && caravanSnap.day < r.arrive);
     const riverBoat = routes.find((r) => r.mode === 'river');
     assert.ok(seaUnderway, 'active underway sea merchant ship route produced');
     assert.ok(riverBoat && riverBoat.archetype === 4, 'navigable river trade barge route produced');
