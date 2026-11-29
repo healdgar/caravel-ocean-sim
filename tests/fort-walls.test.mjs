@@ -7,8 +7,9 @@ import {readFileSync} from 'node:fs';
 import {generateProceduralCoastalPack} from '../js/coastal-world.js';
 import {BAKED_BOARDS} from '../js/board-model.js';
 import {registerBakedBoard} from '../js/old-world.js';
-import {depthInOutline,portWorkBuildings} from '../js/fort-plan.js';
-import {CITY_BATTERY,CITY_BUILDING_TYPES,CITY_CORNER_BASTION,CITY_CURTAIN,cityCornerBastionPlan,cityCornerBastionType} from '../js/old-world-buildings.js';
+import {depthInOutline,portCircuitBuildings,portWorkBuildings,portWorkOfPiece} from '../js/fort-plan.js';
+import {createFortGarrison} from '../js/crew.js';
+import {CITY_BATTERY,CITY_BUILDING_TYPES,CITY_CORNER_BASTION,CITY_CURTAIN,CITY_GATE,CITY_TYPE,CITY_TYPED_FLOATS,cityCornerBastionPlan,cityCornerBastionType,cityFamilyOf} from '../js/old-world-buildings.js';
 
 // Boards that stand more than one work.
 const WORKED=['havana:1600','san-juan:1550'];
@@ -50,6 +51,41 @@ test('every work stands its line, its guns and its gate, and is struck through i
       assert.ok(trace.gate.nz>0,`${key}: ${work.name}'s gate opens landward`);
     }
   }
+});
+
+test('a walled seat\'s watch keeps its walls: a lookout on each tower\'s crown and over each gate, guards at its passage',{timeout:300000},()=>{
+  const {port,city}=boardPack('lisbon:1550'),circuits=portCircuitBuildings(port);
+  assert.deepEqual(circuits.map((c)=>c.work.kind),['town','castle'],'the town\'s wall and its castle\'s');
+  const family={crown:'WALL_TOWER','gate-roof':'GATE','gate-portal':'GATE',bastion:'BASTION'};
+  for(const {work} of circuits){
+    assert.equal(work.posts[0].kind,'gate-roof',`${work.kind}: its gates are kept first`);
+    for(const post of work.posts){
+      // Each on the type it stands on, one of its circuit's own, of the kind that post is kept on.
+      assert.ok(post.piece>=work.types[0]&&post.piece<work.types[1],`${work.kind}: a ${post.kind} on its own stone`);
+      const id=city.typedTypes[post.piece],T=CITY_BUILDING_TYPES[id],o=post.piece*CITY_TYPED_FLOATS;
+      assert.equal(cityFamilyOf(id),cityFamilyOf(CITY_TYPE[family[post.kind]]),`${work.kind}: a ${post.kind} on a ${T.name}`);
+      assert.equal(portWorkOfPiece(port,post.piece)?.work,work,'its stone struck reaches its men');
+      const floor=city.typed[o+1],c=Math.cos(city.typed[o+3]),s=Math.sin(city.typed[o+3]),dx=post.x-city.typed[o],dz=post.z-city.typed[o+2],px=dx*c-dz*s,pz=dx*s+dz*c;
+      const within=Math.abs(px)<=T.width/2&&Math.abs(pz)<=T.length/2;
+      if(post.kind==='gate-portal'){
+        // Before the passage, on its ground, outside the circuit.
+        assert.ok(!within&&Math.abs(post.y-floor)<1e-3,`${work.kind}: a gate guard at ${px.toFixed(1)},${pz.toFixed(1)}`);
+        // Across its wall's line from the circuit's middle.
+        const mz=(work.x-city.typed[o])*s+(work.z-city.typed[o+2])*c;
+        assert.ok(pz*mz<0&&Math.abs(pz)>=CITY_GATE.thick/2,`${work.kind}: the guard stands outside the gate`);
+      }else{
+        // On its walk: a crown's and a gate's within their parapets, a bastion's on its deck.
+        assert.ok(within,`${work.kind}: a ${post.kind} at ${px.toFixed(1)},${pz.toFixed(1)} on a ${T.width} m ${T.name}`);
+        assert.ok(Math.abs(post.y-(floor+T.height-(post.kind==='bastion'?0:0.9)))<1e-3,`${work.kind}: a ${post.kind} at its walk`);
+      }
+    }
+  }
+  // Manned from the model's roll, after the works and alongside them, in its order.
+  const garrison=createFortGarrison(port),roll=port.watch.men;
+  assert.ok(garrison.soldiers.length>=40,`${garrison.soldiers.length} posts`);
+  assert.deepEqual(garrison.soldiers.map((s)=>s.soul.id),roll.slice(0,garrison.soldiers.length).map((one)=>one.id),'the roll\'s men, in its order');
+  assert.ok(garrison.soldiers.filter((s)=>s.stationKind==='crown'||s.stationKind==='gate-roof').length>=4,'lookouts aloft');
+  assert.ok(garrison.soldiers.some((s)=>s.buildingPrefabId==='city_castle_wall'),'and on the castle\'s walls');
 });
 
 test('a port with two works keeps them apart, and its waterfront stands clear of both',{timeout:300000},()=>{

@@ -18,10 +18,9 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.closeAllConnections?.(); server?.close(); });
 
-test('Lisbon\'s fort posts are manned by the model\'s watch: each named, each answering, none in the street too', { timeout: 600000 }, async (t) => {
-  // By the palace turret on the waterfront, looking at its crown.
+test('Lisbon\'s fort posts are manned by the model\'s watch: each named, each answering, none in the street too', { timeout: 900000 }, async (t) => {
   const url = coastalRegionStageURL(base, 'lisbon', 'dock', 'clear', 1550);
-  for (const [k, v] of Object.entries({ w: 1280, h: 860, clouds: 0, follower: 0, view: 'free', cam: '84,23,-5878,-44,-4' })) url.searchParams.set(k, String(v));
+  for (const [k, v] of Object.entries({ w: 1280, h: 860, clouds: 0, follower: 0, view: 'free' })) url.searchParams.set(k, String(v));
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } }), errors = [];
   page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => { if (m.type() === 'error' && !/404|favicon/.test(m.text())) errors.push(m.text()); });
   await page.goto(url.toString());
@@ -42,11 +41,27 @@ test('Lisbon\'s fort posts are manned by the model\'s watch: each named, each an
   assert.equal(figures.length, posts.length, 'no figure stands a post without being one of them');
   for (const one of figures) { assert.equal(one.name, one.soul); assert.equal(one.sex, one.soulSex === 'f' ? 'female' : 'male'); }
 
-  // On the roofs and crowns too: the lookouts of the towers and over the gate.
+  // On the roofs and crowns too: the lookouts of the towers and over the gates, of the town's wall and its castle's.
   const aloft = posts.filter((p) => p.kind === 'crown' || p.kind === 'gate-roof');
   assert.ok(aloft.length >= 4 && aloft.every((p) => p.name), `${aloft.length} aloft`);
 
-  // Pointed at, one of them is named; clicked, they answer from the model's record of them.
+  // Pointed at, one of them is named; clicked, they answer from the model's record of them. The eye stands outside the
+  // town's wall, thirty metres before a lookout on a tower's crown and a little above him, looking at him: the tower
+  // nearest the port's middle, wherever its board stands it.
+  const look = await page.evaluate(() => {
+    const { x: cx, z: cz } = oceanLand.pack.port.center;
+    const crowns = oceanLand.pack.port.garrison.soldiers.filter((s) => s.stationKind === 'crown' && s.buildingPrefabId === 'city_town_wall');
+    const s = crowns.sort((a, b) => Math.hypot(a.position[0] - cx, a.position[2] - cz) - Math.hypot(b.position[0] - cx, b.position[2] - cz))[0];
+    return s && { x: s.position[0], y: s.position[1] + 1.5, z: s.position[2], nx: Math.sin(s.yaw), nz: Math.cos(s.yaw) };
+  });
+  assert.ok(look, 'a lookout on the crown of a tower of the town wall');
+  const eye = { x: look.x + look.nx * 30, y: look.y + 4, z: look.z + look.nz * 30 };
+  const yaw = Math.atan2(look.x - eye.x, -(look.z - eye.z)) * 180 / Math.PI, pitch = Math.atan2(look.y - eye.y, 30) * 180 / Math.PI;
+  url.searchParams.set('cam', [eye.x, eye.y, eye.z, yaw, pitch].map((v) => v.toFixed(2)).join(','));
+  await page.goto(url.toString());
+  await page.waitForFunction(() => window.oceanStartup?.state === 'ready' || window.oceanStartup?.state === 'failed', null, { timeout: 300000, polling: 200 });
+  assert.equal(await page.evaluate(() => window.oceanStartup.state), 'ready');
+  await page.waitForFunction(() => window.oceanFolk?.watch, null, { timeout: 120000, polling: 250 });
   await page.waitForFunction(() => window.oceanBoard?.state === 'alive', null, { timeout: 240000, polling: 300 });
   await page.waitForTimeout(1500);
   const inSight = (await page.evaluate(() => oceanFolk.posts.filter((p) => p.seen).map((p) => ({ id: p.soul.id, name: p.soul.name, post: p.post, kind: p.kind, x: p.seen.x, y: p.seen.y, tall: p.seen.tall }))))

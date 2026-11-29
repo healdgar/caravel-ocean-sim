@@ -255,8 +255,8 @@ export function folkDoing(soul, stride, length) {
 }
 
 // What one of the model's people at a port's post is at, in words that may follow "You find me".
-const WATCH_WORKS = Object.freeze({ city_fort: 'the fort', city_battery: 'the battery', city_watchtower: 'the watchtower', torreon_atalaya_farol: 'the watchtower', curtain_wall_and_gate: 'the town wall' });
-const WATCH_POSTS = Object.freeze({ embrasure: 'at a gun of', crown: 'on the crown of', 'gate-roof': 'over the gate of', 'gate-portal': 'at the gate of', plinth: 'at the foot of', parade: 'before the gate of', citadel: 'in the yard of' });
+const WATCH_WORKS = Object.freeze({ city_fort: 'the fort', city_battery: 'the battery', city_watchtower: 'the watchtower', city_town_wall: 'the town wall', city_castle_wall: 'the castle walls', city_citadel: 'the citadel' });
+const WATCH_POSTS = Object.freeze({ embrasure: 'at a gun of', crown: 'on the crown of', bastion: 'on a bastion of', 'gate-roof': 'over the gate of', 'gate-portal': 'at the gate of', plinth: 'at the foot of', parade: 'before the gate of', citadel: 'in the yard of' });
 export function watchDoing(soldier) {
   const soul = soldier?.soul ?? {}, work = soldier?.building ?? {};
   const named = String(work.label || work.cairnSpec?.name || '').split(/\s+(?:[(·&]|Watchtower\b)/)[0].trim();

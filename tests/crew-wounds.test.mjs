@@ -6,6 +6,7 @@ import { sweepCrewBodies, recordCrewWound, applyCrewWounds, clearCrewWounds, cre
 import { applyArrowImpact, applyCrewCasualtiesAndMorale, createGunnerySolidSweep, createVesselDamageState, resolveWaterGunneryImpact, sweepShipSegment, vesselRailHeight } from '../js/gunnery-control.js';
 import { bindVesselModel } from '../js/vessels.js';
 import { reviveCompany, createFortGarrison, stepFortGarrison, reviveGarrisonSoldiers } from '../js/crew.js';
+import { portWorkBuildings } from '../js/fort-plan.js';
 import { sendCrewOverboard, stepCrewOverboard } from '../js/crew-overboard.js';
 
 const sailor = (i, position, extra = {}) => ({ id: 's' + i, crewIndex: i, visible: true, casualtyState: 'able', health: 1, yaw: 0, scale: [1, 1, 1], position: Float32Array.from(position), ...extra });
@@ -160,8 +161,10 @@ test('a new ship in a pooled hull starts whole', () => {
 });
 
 test('people on land take cannonball and crater blast damage, with bodies thrown and limbs wounded', () => {
-  const fort = { id: 'fort_1', prefabId: 'torreon_atalaya_farol', x: 0, y: 0, z: 0, width: 16, length: 16, height: 6, yaw: 0, damageState: { state: 'intact', craters: [], fires: [] } };
-  const port = { center: { x: 0, z: 0 }, reach: 200, instances: [fort] };
+  // A work as its board records it (js/fort-plan.js portWorkBuildings): three guns along its seaward wall.
+  const port = { center: { x: 0, z: 0 }, reach: 200, works: [{ kind: 'fort', form: 'bastioned', name: 'Fort', x: 0, y: 0, z: 0, turn: 0, w: 30, d: 34, outline: [[-15, -17], [15, -17], [15, 17], [-15, 17]],
+    guns: [-8, 0, 8].map((x, i) => ({ x, y: 5, z: -16, nx: 0, nz: -1, wall: 0, on: 0, piece: 1 + i })), salients: [], gate: null, types: [0, 4], bore: { axis: 1.07, muzzle: 1.74, breech: 1.26, calibre: 12 } }] };
+  const fort = Object.assign(portWorkBuildings(port)[0], { damageState: { state: 'intact', craters: [], fires: [] } });
   const garrison = createFortGarrison(port);
   assert.ok(garrison.soldiers.length >= 2, 'fort spawns land garrison soldiers');
   const first = garrison.soldiers.reduce((a, b) => a.position[2] < b.position[2] ? a : b);

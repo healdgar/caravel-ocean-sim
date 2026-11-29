@@ -104,10 +104,36 @@ export function portWorkBuildings(port) {
   return list;
 }
 
-// The work a type of the city's belongs to, by its place in the city's count (js/old-world-board.js `types`), or null.
+// The walls a port's board rings its seat with (js/old-world-board.js; port.circuits): its town's, its castle's and its
+// citadel's, each one building whose posts its watch keeps, in the world's own frame about its middle. Unarmed, they are
+// struck through the city's types as a work is (js/gunnery-control.js strikeWorkThroughPiece), and whoever stands on a
+// piece comes down with it.
+const CIRCUIT_PREFAB = Object.freeze({ town: 'city_town_wall', castle: 'city_castle_wall', citadel: 'city_citadel' });
+export const CIRCUIT_PREFAB_IDS = Object.freeze(Object.values(CIRCUIT_PREFAB));
+export function portCircuitBuildings(port) {
+  if (!port) return [];
+  if (port.circuitBuildings && port.circuitBuildings.circuits === port.circuits) return port.circuitBuildings.list;
+  const list = (port.circuits ?? []).filter((circuit) => circuit?.posts?.length).map((circuit) => {
+    let reach = 0;
+    for (const post of circuit.posts) reach = Math.max(reach, Math.hypot(post.x - circuit.x, post.z - circuit.z));
+    return {
+      id: `circuit:${circuit.kind}:${circuit.place}`, prefabId: CIRCUIT_PREFAB[circuit.kind] ?? CIRCUIT_PREFAB.town, label: '', work: circuit,
+      x: circuit.x, z: circuit.z, y: 0, baseY: 0, yaw: 0, width: 2 * reach, depth: 2 * reach, length: 2 * reach, height: 0, armed: false,
+    };
+  });
+  port.circuitBuildings = { circuits: port.circuits, list };
+  return list;
+}
+// Every building a port's watch mans: its works, then its walls.
+export function portPostBuildings(port) {
+  return [...portWorkBuildings(port), ...portCircuitBuildings(port)];
+}
+
+// The work or circuit a type of the city's belongs to, by its place in the city's count (js/old-world-board.js
+// `types`), or null.
 export function portWorkOfPiece(port, index) {
   if (!(index >= 0)) return null;
-  for (const building of portWorkBuildings(port)) {
+  for (const building of portPostBuildings(port)) {
     const [first, after] = building.work.types ?? [0, 0];
     if (index >= first && index < after) return building;
   }

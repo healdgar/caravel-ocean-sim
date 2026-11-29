@@ -5922,6 +5922,8 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
   if (country?.watch) port.watch = country.watch;
   // The forts, batteries and watchtowers of its board, as built: their guns and posts are manned from its watch.
   port.works = country?.works ?? [];
+  // Its seat's walls, manned from the same watch (js/fort-plan.js portCircuitBuildings).
+  port.circuits = country?.circuits ?? [];
   port.furniture = country?.furniture ?? [];
   if (!pack.skipPortPlacement) {
     settlePortOnWaterfront(port, heights, region, country?.waterfront ?? []);

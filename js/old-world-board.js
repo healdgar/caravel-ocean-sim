@@ -6,7 +6,7 @@
 // game has it. Ground keeps the look of its geography: what the board adds to it is drawn by the GPU
 // (js/board-stamp.js) from the compact tables made here once.
 import { CITY_BLOCK_FLOATS, CITY_GROUND, CITY_ROOF, CITY_TREES, CITY_WALL, cityFootprintsOverlap, cityMasonry, footprint, local, makeHash, mulberry, rectDist, segDist, segRectDist } from './old-world-city.js';
-import { CITY_ARTILLERY_TOWER, CITY_BASTION, CITY_BATTERY, CITY_BUILDING_TYPES, CITY_CORNER_BASTION, CITY_CHURCH, CITY_CURTAIN, CITY_GATE, CITY_HALL, CITY_HOUSE_STOREYS, CITY_KEEP, CITY_PAINT, CITY_PENTICE, CITY_STOREY_M, CITY_THATCH_ROOF, CITY_TOWER, CITY_TYPE, CITY_TYPED_FLOATS, CITY_TYPED_ROOF, CITY_TYPES_WATERSIDE, cityBatteryGuns, cityCornerBastionPlan, cityCornerBastionType, cityGunType, cityHouseType, citySignPictureType, cityVariant } from './old-world-buildings.js';
+import { CITY_ARTILLERY_TOWER, CITY_BASTION, CITY_BATTERY, CITY_BUILDING_TYPES, CITY_CORNER_BASTION, CITY_CHURCH, CITY_CURTAIN, CITY_GATE, CITY_HALL, CITY_HOUSE_STOREYS, CITY_KEEP, CITY_PAINT, CITY_PENTICE, CITY_STOREY_M, CITY_THATCH_ROOF, CITY_TOWER, CITY_TYPE, CITY_TYPED_FLOATS, CITY_TYPED_ROOF, CITY_TYPES_WATERSIDE, cityBatteryGuns, cityCornerBastionPlan, cityCornerBastionType, cityGunType, cityHouseType, citySignPictureType, cityFamilyOf, cityVariant } from './old-world-buildings.js';
 import { signPictureOf } from './sign-pictures.js';
 import { WORKS_BRIDGE, WORKS_WHEEL } from './old-world-works.js';
 import { NATIVE_PALISADE } from './native-works.js';
@@ -794,13 +794,54 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       }
     }
   };
+  // The seat's circuits as the posts its watch keeps (js/fort-plan.js portCircuitBuildings): a lookout on the crown of
+  // each tower, one over each gate and a guard to either side of its passage, a sentry on each bastion. Each post is
+  // on the type it stands on (`piece`), so that it comes down with it; its ground and heights are those its stone was
+  // stood at, `rise` above its floor, once the last of them is seated (below). A town's other walls are kept by their
+  // own people, whom its seat's roll does not hold.
+  const circuits = [];
+  const circuit = (kind, cx, cz, first) => {
+    const gatePosts = [], posts = [], outOf = (x, z) => { const L = Math.hypot(x - cx, z - cz) || 1; return [(x - cx) / L, (z - cz) / L]; };
+    const fam = (key) => cityFamilyOf(CITY_TYPE[key]);
+    for (let i = first; i < typedTypes.length; i++) {
+      const id = typedTypes[i], family = cityFamilyOf(id), T = CITY_BUILDING_TYPES[id], o = i * CITY_TYPED_FLOATS;
+      const x = typed[o], z = typed[o + 2], yaw = typed[o + 3], [nx, nz] = outOf(x, z);
+      if (family === fam('WALL_TOWER')) {
+        // Toward the outer parapet of its crown, behind its merlons.
+        const r = T.width / 2 - 1.1;
+        posts.push({ kind: 'crown', x: x + nx * r, rise: T.height - 0.9, z: z + nz * r, nx, nz, piece: i });
+      } else if (family === fam('BASTION')) {
+        posts.push({ kind: 'bastion', x, rise: T.height, z, nx, nz, piece: i });
+      } else if (family === fam('GATE')) {
+        // Its passage runs across the wall: out is the side of it away from the circuit's middle.
+        const ux = Math.cos(yaw), uz = -Math.sin(yaw), s = (uz * (x - cx) - ux * (z - cz)) >= 0 ? 1 : -1, ox = uz * s, oz = -ux * s;
+        gatePosts.push({ kind: 'gate-roof', x, rise: T.height - 0.9, z, nx: ox, nz: oz, piece: i });
+        for (const hand of [-1, 1]) gatePosts.push({ kind: 'gate-portal', x: x + ox * (CITY_GATE.thick / 2 + 1.3) + ux * hand * 2.6, rise: 0, z: z + oz * (CITY_GATE.thick / 2 + 1.3) + uz * hand * 2.6, nx: ox, nz: oz, piece: i });
+      }
+    }
+    // A watch short of men keeps its gates, then towers as evenly round the circuit as it can: each next the one
+    // farthest from any already kept.
+    const kept = [...gatePosts], left = [...posts];
+    while (left.length) {
+      let best = 0, far = -1;
+      left.forEach((p, k) => { const d = kept.reduce((m, q) => Math.min(m, Math.hypot(p.x - q.x, p.z - q.z)), Infinity); if (d > far) { far = d; best = k; } });
+      kept.push(left.splice(best, 1)[0]);
+    }
+    if (kept.length) circuits.push({ kind, place: seat.name, x: cx, z: cz, types: [first, typedTypes.length], posts: kept });
+  };
   for (const place of places) {
+    const first = typedTypes.length, own = place === seat;
     if (place.wall && place.earthen) stakes(place.x, place.z, place.wall.rad, place.wall.kind, place.wall.gates, place.wall.built ?? null);
     else if (place.wall) ring(place.x, place.z, place.wall.rad, place.wall.kind, place.wall.gates, CITY_CURTAIN.height, 56, place.walls >= 2 || place.wall.bastions, place.wall.built ?? null, place.wall.bastions ? CITY_BASTION.every : 0);
+    if (own && place.wall && !place.earthen) circuit('town', place.x, place.z, first);
     const hill = place.castle?.hill, citadel = place.castle?.citadel;
+    const hillFirst = typedTypes.length;
     if (hill?.rad?.length) ring(ox + hill.x, oz + hill.z, hill.rad, hill.kind, [hill.gate], Math.max(7.5, hill.height || 0) + 2, 40, hill.walls >= 2 && !hill.timber);
+    if (own && hill?.rad?.length) circuit('castle', ox + hill.x, oz + hill.z, hillFirst);
     // The model's citadel is a bastioned work: a bastion to each quarter of its circuit.
+    const citadelFirst = typedTypes.length;
     if (citadel?.rad?.length) ring(ox + citadel.x, oz + citadel.z, citadel.rad, null, [citadel.gate], 9.5, 48, true, null, circuitLength(citadel.rad) / 4);
+    if (own && citadel?.rad?.length) circuit('citadel', ox + citadel.x, oz + citadel.z, citadelFirst);
   }
 
   /* ---- works: the forts, batteries and towers the record names, each where the model set it, in its year's form ---- */
@@ -3181,6 +3222,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   for (const work of workRecords) if (work?.name && work.types) for (let i = work.types[0]; i < work.types[1]; i++) typedNames[i] ??= work.name;
   for (const mark of landmarks) if (mark?.name && mark.piece >= 0) typedNames[mark.piece] = mark.name;
 
+  // Each post of the seat's walls at the height its stone was last seated at.
+  for (const { posts } of circuits) for (const post of posts) post.y = typed[post.piece * CITY_TYPED_FLOATS + 1] + post.rise;
   const blockCount = blocks.length / CITY_BLOCK_FLOATS;
   const plan = {
     blocks: new Float32Array(blocks), count: blockCount, houses, streets, places: squares, gates, churches, lots, paving, standing,
@@ -3206,6 +3249,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     watch: seat.watch ? { ...seat.watch, place: seat.name, day: board.day ?? 0 } : null,
     // The forts, batteries and watchtowers the record names, as built: their lines, guns and gates (js/fort-plan.js portWorkBuildings).
     works: workRecords,
+    // The seat's walls, as the posts its watch keeps (js/fort-plan.js portCircuitBuildings).
+    circuits,
     // The quays, moles, slipways and careening sheds laid along the shore, as built: the port's berths, ways and footing.
     waterfront,
     // Town-square solid furniture (market crosses/Pelourinhos, stone wells, market stalls) for GPU body avoidance & player collision.

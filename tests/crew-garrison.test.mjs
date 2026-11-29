@@ -6,9 +6,18 @@ import { createFortGarrison, isCaptainActor, stepFortGarrison, reviveGarrisonSol
 import { clearCrewWounds } from '../js/crew-wounds.js';
 import { initArticulatedRagdoll } from '../js/crew-physics.js';
 import { createGunnerySolidSweep } from '../js/gunnery-control.js';
+import { portWorkBuildings, portWorkOfPiece } from '../js/fort-plan.js';
 
-const tower = (extra = {}) => ({ id: 'fort_1', prefabId: 'torreon_atalaya_farol', x: 0, y: 0, z: 0, width: 16, length: 16, height: 6, yaw: 0, damageState: { state: 'intact', craters: [], fires: [] }, ...extra });
-const garrisonOf = (fort) => createFortGarrison({ center: { x: 0, z: 0 }, reach: 200, instances: [fort] });
+// A work as its board records it (js/fort-plan.js portWorkBuildings): three guns along its seaward wall, its deck five
+// metres up. A fort is the building its port's garrison mans from it.
+const work = ({ x = 0, y = 0, z = 0 } = {}) => ({ kind: 'fort', form: 'bastioned', name: 'Fort', x, y, z, turn: 0, w: 30, d: 34, outline: [[x - 15, z - 17], [x + 15, z - 17], [x + 15, z + 17], [x - 15, z + 17]],
+  guns: [-8, 0, 8].map((gx, i) => ({ x: x + gx, y: y + 5, z: z - 16, nx: 0, nz: -1, wall: 0, on: 0, piece: 1 + i })), salients: [], gate: null, types: [0, 4], bore: { axis: 1.07, muzzle: 1.74, breech: 1.26, calibre: 12 } });
+const portOf = (works, more = {}) => ({ center: { x: 0, z: 0 }, reach: 200, works, ...more });
+const tower = ({ damageState = { state: 'intact', craters: [], fires: [] }, ...at } = {}) => {
+  const port = portOf([work(at)]), fort = portWorkBuildings(port)[0];
+  return Object.assign(fort, { damageState, port });
+};
+const garrisonOf = (fort, watch = null) => createFortGarrison(watch ? Object.assign(fort.port, { watch }) : fort.port);
 // As js/gunnery-control.js keeps a building's craters: the newest 32.
 const crater = (fort, entry) => { const list = fort.damageState.craters; list.push(entry); if (list.length > 32) list.shift(); };
 const beside = (s, extra = {}) => ({ localPosition: [s.lx - 0.6, s.ly + 0.8, s.lz - 0.6], radius: 1.2, severity: 0.9, ...extra });
@@ -233,7 +242,7 @@ const rollOf = (count, more = {}) => ({ place: 'Lisboa', day: 0, garrison: count
 test('the posts of a founded port are manned from the model\'s own roll, each figure one of its people', () => {
   const own = garrisonOf(tower()), posts = own.soldiers.length;
   assert.ok(posts >= 6, `${posts} posts`); assert.equal(own.watch, null); assert.ok(own.soldiers.every((s) => !s.soul), 'a port with no roll keeps its own company');
-  const watch = rollOf(posts + 5), garrison = createFortGarrison({ center: { x: 0, z: 0 }, reach: 200, instances: [tower()], watch });
+  const watch = rollOf(posts + 5), garrison = garrisonOf(tower(), watch);
   assert.equal(garrison.watch, watch); assert.equal(garrison.soldiers.length, posts);
   garrison.soldiers.forEach((s, k) => {
     const person = watch.men[k];
@@ -244,25 +253,47 @@ test('the posts of a founded port are manned from the model\'s own roll, each fi
   });
   assert.equal(garrison.soldiers[2].sex, 'female'); assert.equal(garrison.soldiers[2].name, 'Aldonça Soul');
   // One person, one face, wherever they are posted.
-  const again = createFortGarrison({ center: { x: 0, z: 0 }, reach: 200, instances: [tower()], watch: { ...watch, men: watch.men.slice(0, posts).reverse() } });
+  const again = garrisonOf(tower(), { ...watch, men: watch.men.slice(0, posts).reverse() });
   const of = (g, id) => g.soldiers.find((s) => s.soul.id === id);
   assert.notEqual(again.soldiers.indexOf(of(again, 100)), garrison.soldiers.indexOf(of(garrison, 100)), 'at another post');
   assert.deepEqual(of(again, 100).skin, of(garrison, 100).skin); assert.deepEqual(of(again, 100).face, of(garrison, 100).face);
 });
 
 test('a post the roll has no one for stands empty, and whoever holds the place has a captain\'s post', () => {
-  const few = createFortGarrison({ center: { x: 0, z: 0 }, reach: 200, instances: [tower()], watch: rollOf(3) });
+  const few = garrisonOf(tower(), rollOf(3));
   assert.equal(few.soldiers.length, 3); assert.deepEqual(few.soldiers.map((s) => s.soul.id), [100, 101, 102]);
   assert.equal(few.units[0].length, 3, 'the building\'s own men are those three');
-  const none = createFortGarrison({ center: { x: 0, z: 0 }, reach: 200, instances: [tower()], watch: rollOf(0) });
+  const none = garrisonOf(tower(), rollOf(0));
   assert.equal(none.soldiers.length, 0);
-  // A work as its board records it: the place's holder stands its captain's post where it has one, and no one else's.
-  const work = () => ({ kind: 'fort', form: 'bastioned', name: 'Fort', x: 0, y: 0, z: 0, turn: 0, w: 30, d: 34, outline: [[-15, -17], [15, -17], [15, 17], [-15, 17]],
-    guns: [-8, 0, 8].map((x, i) => ({ x, y: 5, z: -16, nx: 0, nz: -1, wall: 0, on: 0, piece: 1 + i })), salients: [], gate: null, types: [0, 4], bore: { axis: 1.07, muzzle: 1.74, breech: 1.26, calibre: 12 } });
-  const plain = createFortGarrison({ center: { x: 0, z: 0 }, reach: 200, instances: [], works: [work()] }), captains = plain.soldiers.filter(isCaptainActor).length;
+  // The place's holder stands its captain's post where it has one, and no one else's.
+  const plain = createFortGarrison(portOf([work()])), captains = plain.soldiers.filter(isCaptainActor).length;
   const holder = man(7, { of: 'office', office: 'warden of Lisboa', role: null });
-  const held = createFortGarrison({ center: { x: 0, z: 0 }, reach: 200, instances: [], works: [work()], watch: rollOf(plain.soldiers.length, { captain: holder }) });
+  const held = createFortGarrison(portOf([work()], { watch: rollOf(plain.soldiers.length, { captain: holder }) }));
   const his = held.soldiers.filter((s) => s.soul === holder);
   if (captains) { assert.equal(his.length, 1); assert.ok(isCaptainActor(his[0])); } else assert.equal(his.length, 0, 'no captain\'s post, and he stands none');
   assert.equal(new Set(held.soldiers.map((s) => s.soul.id)).size, held.soldiers.length);
+});
+
+test('a founded port\'s walls are kept from its roll alongside its works, their gates first, and from no one else', () => {
+  // A circuit as its board records it (js/old-world-board.js): a gate, its lookout and two guards, then two towers.
+  const circuit = () => ({ kind: 'town', place: 'Lisboa', x: 0, z: 0, types: [10, 20], posts: [
+    { kind: 'gate-roof', x: 60, y: 10.6, z: 0, nx: 1, nz: 0, piece: 10 },
+    { kind: 'gate-portal', x: 63, y: 0, z: -2.6, nx: 1, nz: 0, piece: 10 },
+    { kind: 'gate-portal', x: 63, y: 0, z: 2.6, nx: 1, nz: 0, piece: 10 },
+    { kind: 'crown', x: 0, y: 12, z: 60, nx: 0, nz: 1, piece: 11 },
+    { kind: 'crown', x: -60, y: 12, z: 0, nx: -1, nz: 0, piece: 12 }] });
+  const works = createFortGarrison(portOf([work()])).soldiers.length;
+  assert.equal(createFortGarrison(portOf([work()], { circuits: [circuit()] })).soldiers.length, works, 'a port with no roll keeps no walls');
+  const port = portOf([work()], { circuits: [circuit()], watch: rollOf(works + 7) }), garrison = createFortGarrison(port);
+  assert.equal(garrison.soldiers.length, works + 5, 'every post of both');
+  assert.deepEqual(garrison.soldiers.map((s) => s.soul.id), port.watch.men.slice(0, works + 5).map((one) => one.id), 'in the roll\'s order');
+  const wall = garrison.soldiers.filter((s) => s.buildingPrefabId === 'city_town_wall');
+  assert.deepEqual(wall.map((s) => s.stationKind), ['gate-roof', 'gate-portal', 'gate-portal', 'crown', 'crown']);
+  const crown = wall[3];
+  assert.deepEqual([crown.position[0], crown.position[2]], [0, 60], 'on the crown its stone has');
+  assert.ok(Math.abs(crown.position[1] - 12) < 0.05 && Math.abs(crown.yaw) < 1e-9, 'at its walk, looking out');
+  assert.equal(portWorkOfPiece(port, 11).work, port.circuits[0], 'a struck piece of the wall reaches its men');
+  // Short of men, the watch keeps the work and the wall alike, the wall's gate first.
+  const short = createFortGarrison(portOf([work()], { circuits: [circuit()], watch: rollOf(4) }));
+  assert.deepEqual(short.soldiers.filter((s) => s.buildingPrefabId === 'city_town_wall').map((s) => s.stationKind), ['gate-roof', 'gate-portal']);
 });

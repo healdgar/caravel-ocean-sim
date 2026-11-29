@@ -1,5 +1,5 @@
 import { footingUnder, restingHeightUnder } from './building-fracture.js';
-import { WORK_GUNNER_BACK_M, WORK_GUNNER_BESIDE_M, insetOutline, portWorkBuildings, traceWalls, workPieceUnder } from './fort-plan.js';
+import { CIRCUIT_PREFAB_IDS, WORK_GUNNER_BACK_M, WORK_GUNNER_BESIDE_M, insetOutline, portPostBuildings, portWorkBuildings, traceWalls, workPieceUnder } from './fort-plan.js';
 import { DRESS_MASK_SCALE, DRESS_PIECES, indigenousDress } from './indigenous-dress.js';
 import { gltfTRS, readGLB, gltfAccessor } from './gltf.js';
 import { hullDeck, vesselDeck, HULL_VERTICAL_SCALE, modelDeck, modelHullDeck, modelDeckWidth, vesselVerticalScale } from './hull.js';
@@ -841,9 +841,9 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
   };
 }
 
-// The works a board stands (js/fort-plan.js portWorkBuildings): the only posts a port mans. Whoever else is ashore is a
-// person of its board's model (js/board-folk.js).
-export const FORTIFICATION_PREFAB_IDS = Object.freeze(['city_fort', 'city_battery', 'city_watchtower']);
+// The works a board stands and the walls it rings its seat with (js/fort-plan.js portPostBuildings): the only posts a
+// port mans. Whoever else is ashore is a person of its board's model (js/board-folk.js).
+export const FORTIFICATION_PREFAB_IDS = Object.freeze(['city_fort', 'city_battery', 'city_watchtower', ...CIRCUIT_PREFAB_IDS]);
 
 let cachedIndigenousModels = new WeakMap();
 
@@ -1750,15 +1750,24 @@ const GARRISON_TROUSERS = Object.freeze([
   [.15,.13,.10],
 ]);
 
+// The posts of a circuit (js/old-world-board.js): each where its stone has it, in the order its watch keeps them.
+const CIRCUIT_POST_ROLES = Object.freeze({ crown: 'Vigía de Torreón', bastion: 'Vigía de Baluarte', 'gate-roof': 'Vigía de Puerta', 'gate-portal': 'Guardia de Puerta' });
+
 export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
-  if (!inst?.trace || !FORTIFICATION_PREFAB_IDS.includes(inst.prefabId)) return [];
+  if (!(inst?.trace || inst?.work?.posts) || !FORTIFICATION_PREFAB_IDS.includes(inst.prefabId)) return [];
   const yGround = inst.y ?? 0;
   const yTop = yGround + (inst.height ?? 8);
   const cosY = Math.cos(inst.yaw ?? 0);
   const sinY = Math.sin(inst.yaw ?? 0);
   const specs = [];
 
-  {
+  if (!inst.trace) {
+    // A circuit stands in the world's frame about its middle (js/fort-plan.js portCircuitBuildings).
+    for (const post of inst.work.posts) {
+      const lx = post.x - inst.x, lz = post.z - inst.z;
+      specs.push({ lx, ly: post.y, lz, routeZ: [lz, lz], localYaw: Math.atan2(post.nx, post.nz), role: CIRCUIT_POST_ROLES[post.kind] ?? 'Centinela de Muralla', stationKind: post.kind });
+    }
+  } else {
     // A work's garrison (js/fort-plan.js portWorkBuildings): a gunner beside each gun, sentries on its salients, on its
     // longest walls and at its gate.
     const yDeck = yTop - 0.85, trace = inst.trace;
@@ -1907,13 +1916,14 @@ export function garrisonEnlist(s, person) {
 }
 
 export function createFortGarrison(port) {
-  // The works its board stands (js/fort-plan.js portWorkBuildings).
-  const instances = portWorkBuildings(port);
+  // The works its board stands, then the walls of its seat (js/fort-plan.js portPostBuildings). Its walls are kept by
+  // the model's watch alone: a port with no roll of its own mans only its works.
+  const muster = garrisonMuster(port?.watch);
+  const instances = muster ? portPostBuildings(port) : portWorkBuildings(port);
   const origin = [port?.center?.x ?? 0, 0, port?.center?.z ?? 0];
   const soldiers = [];
   // `units` is every building's men. `byBuilding` is by name, and two buildings of one plan may share a name.
   const byBuilding = new Map(), units = [];
-  const muster = garrisonMuster(port?.watch);
   const rawUnits = [];
   let cursor = 0;
   for (const inst of instances) {
@@ -1921,16 +1931,20 @@ export function createFortGarrison(port) {
     cursor += unit.length;
     rawUnits.push({ inst, unit });
   }
+  // Who stands which post, in the order they were posted: the roll's, where the port has one.
+  let posted = null;
   if (muster) {
-    // Deal the place's roll across all its non-indigenous works in turn so a second castle across the channel (as the
-    // Morro opposite La Punta at Havana) is manned alongside the first instead of standing empty.
+    posted = [];
+    // Deal the place's roll across all its non-indigenous works and walls in turn, so that a second castle across the
+    // channel (as the Morro opposite La Punta at Havana) is manned alongside the first instead of standing empty, and
+    // the town's wall alongside both.
     const managed = rawUnits.filter(({ inst, unit }) => !inst.indigenous && unit.length > 0).map((entry) => ({ ...entry, kept: [], next: 0 }));
     if (port?.watch?.captain) {
       for (const m of managed) {
         const idx = m.unit.findIndex(isCaptainActor);
         if (idx >= 0) {
           const person = muster(m.unit[idx]);
-          if (person) { m.kept[idx] = garrisonEnlist(m.unit[idx], person); break; }
+          if (person) { m.kept[idx] = garrisonEnlist(m.unit[idx], person); posted.push(m.kept[idx]); break; }
         }
       }
     }
@@ -1943,6 +1957,7 @@ export function createFortGarrison(port) {
         const person = muster(m.unit[m.next]);
         if (!person) { progressed = false; break; }
         m.kept[m.next] = garrisonEnlist(m.unit[m.next], person);
+        posted.push(m.kept[m.next]);
         m.next++;
         progressed = true;
       }
@@ -1950,6 +1965,8 @@ export function createFortGarrison(port) {
     for (const m of managed) m.entryUnit = m.kept.filter(Boolean);
     const byInst = new Map(managed.map((m) => [m.inst, m.entryUnit]));
     for (const r of rawUnits) if (!r.inst.indigenous) r.unit = byInst.get(r.inst) ?? [];
+    // A port's own people of its indigenous works stand after the roll's.
+    for (const r of rawUnits) if (r.inst.indigenous) posted.push(...r.unit);
   }
   for (const { inst, unit } of rawUnits) {
     if (!unit?.length) continue;
@@ -1957,12 +1974,13 @@ export function createFortGarrison(port) {
       const relPos = [s.position[0] - origin[0], s.position[1] - origin[1], s.position[2] - origin[2]];
       gltfTRS(s.transform, relPos, s.rotation, s.scale);
       s._poseReady = true;
-      soldiers.push(s);
+      if (!posted) soldiers.push(s);
     }
     inst.garrisonSoldiers = unit;
     units.push(unit);
     byBuilding.set(inst.id ?? inst.prefabId, unit);
   }
+  if (posted) soldiers.push(...posted);
   // `watch` is the model's roll the posts were manned from, or null where the company is this game's own.
   const garrison = { port, origin, soldiers, byBuilding, units, time: 0, dateMs: null, watch: muster ? port.watch : null };
   if (port && typeof port === 'object') port.garrison = garrison;
@@ -2479,7 +2497,7 @@ export async function createFortSoldiers({
   function syncPort(nextPort) {
     activePort = nextPort;
     posesDirty = true;
-    if (!portWorkBuildings(nextPort).length) {
+    if (!portPostBuildings(nextPort).length) {
       garrison = null;
       for (const b of batches) b.people = [];
       return;
