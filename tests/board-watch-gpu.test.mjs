@@ -28,8 +28,10 @@ test('Lisbon\'s fort posts are manned by the model\'s watch: each named, each an
   await page.waitForFunction(() => window.oceanStartup?.state === 'ready' || window.oceanStartup?.state === 'failed', null, { timeout: 300000, polling: 200 });
   assert.equal(await page.evaluate(() => window.oceanStartup.state), 'ready');
 
-  // The posts are manned the moment the land is: the roll is in the board the land was laid from.
-  const roll = JSON.parse(readFileSync(new URL('../assets/boards/lisbon-1550.json', import.meta.url), 'utf8')).board.places[0].watch;
+  // The posts are manned from the roll in the board the land was laid from, once the garrison's figures have streamed in
+  // (a wave after the first frame, so not yet at ready).
+  await page.waitForFunction(() => window.oceanFolk?.watch, null, { timeout: 120000, polling: 250 }).catch(() => {});
+  const roll =JSON.parse(readFileSync(new URL('../assets/boards/lisbon-1550.json', import.meta.url), 'utf8')).board.places[0].watch;
   const posts = await page.evaluate(() => oceanFolk.posts.map((p) => ({ id: p.soul?.id, name: p.soul?.name, sex: p.soul?.sex, of: p.soul?.of, post: p.post, kind: p.kind, doing: p.doing, seen: p.seen })));
   const watch = await page.evaluate(() => { const w = oceanFolk.watch; return w && { place: w.place, garrison: w.garrison, men: w.men.length }; });
   assert.deepEqual(watch, { place: 'Lisboa', garrison: roll.garrison, men: roll.men.length });
