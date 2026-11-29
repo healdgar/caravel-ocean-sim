@@ -2786,11 +2786,11 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
   const candsOf=st=>{
     if(st.gone||st.planQ||st.kind==='alley')return []; // a planned street is not built along until it is opened; an alley is a way through, not a frontage
     if(st.cands)return st.cands;
-    const out=[];const pts=st.pts;
+    const out=[];const pts=st.pts,run=rr()*18; // a town street's place in the queue, one draw for its whole frontage
     for(let i=0;i<pts.length-1;i++){
       const a=pts[i],b=pts[i+1],dx=b.x-a.x,dz=b.z-a.z,L=Math.hypot(dx,dz)||1,ux=dx/L,uz=dz/L;
       for(let t=0;t<L;t+=isVil?3.5:2.2){const mx=a.x+ux*t,mz=a.z+uz*t; // fine steps: town houses stand shoulder to shoulder
-        for(const side of[-1,1])out.push({mx,mz,ux,uz,side,hw:st.hw,st,d:dist2d(mx,mz,C.x,C.z),j:rr()*18});}
+        for(const side of[-1,1])out.push({mx,mz,ux,uz,side,hw:st.hw,st,d:dist2d(mx,mz,C.x,C.z),j:isVil?rr()*18:run});}
     }
     return st.cands=out;
   };
@@ -2875,13 +2875,16 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
     if(rr()<0.2)t=Math.max(0,t-1);
     return Math.min(cap,isVil?Math.min(1,t):t);
   };
-  const gapFor=c=>WAYS?WAYS.gap:isVil?4.5:(burnAt(c.mx,c.mz)?0.3:c.d<Rmax*0.25?0.35:c.d<Rmax*0.5?1:2.2);
+  let dearF=null,dearTop=1;const dearAgain=()=>{dearF=null;}; // how dear a lot's ground is, 0 to 1 of the dearest in the town: the economy's rent of a home there (lvField), read again each year and whenever the layout asks
+  const dearOf=p=>{if(isVil)return 0;if(!dearF||dearF.y!==year()){dearF=lvField(s);dearTop=1e-6;for(const v of dearF.res)if(v>dearTop)dearTop=v;}const x=p.mx??p.x,z=p.mz??p.z,F=dearF,n=F.cells,u=clamp((x-F.x0)/LVC-0.5,0,n-1),v=clamp((z-F.z0)/LVC-0.5,0,n-1),i=Math.min(n-2,Math.floor(u)),j=Math.min(n-2,Math.floor(v)),a=u-i,b=v-j,R=F.res,k=j*n+i; // read smoothly between the cells, so a street's rent falls evenly along it
+    const r=(R[k]*(1-a)+R[k+1]*a)*(1-b)+(R[k+n]*(1-a)+R[k+n+1]*a)*b,out=Math.max(Math.abs(x-F.x0-n*LVC/2),Math.abs(z-F.z0-n*LVC/2))>n*LVC/2?0.3:1;return r*out/dearTop;};
+  const gapFor=c=>WAYS?WAYS.gap:isVil?4.5:(burnAt(c.mx,c.mz)?0.3:dearOf(c)>=0.45?0.35:dearOf(c)>=0.2?1:2.2); // shoulder to shoulder where the ground is dear, room between where it is cheap
   const keyOf=c=>(focus?dist2d(c.mx,c.mz,focus.x,focus.z):MANNERS[s.mode]?dist2d(c.mx,c.mz,plazaC.x,plazaC.z):c.d)+c.j+(c.st.neu?-120:0)+(c.st.kind==='road'?-22:c.st.market?-30:c.st.kind==='quay'?-12:0)
-    +(s.wallRad&&wallSide(c.mx,c.mz)>0?140:0);
+    +(s.wallRad&&wallSide(c.mx,c.mz)>0?140:0)-(focus?0:Rmax*dearOf(c));
   let built=saved?saved.built:s.buildings.length;
-  const fill=(target,maxD)=>{
+  const fill=(target,maxD,floor=0)=>{ // floor: no lot on ground cheaper than this share of the dearest
     const all=[];
-    for(const st of s.streets)if(!st.hidden)for(const c of candsOf(st))if(!c.done&&c.d<maxD&&frontageAccess(s,c))all.push(c);
+    for(const st of s.streets)if(!st.hidden)for(const c of candsOf(st))if(!c.done&&c.d<maxD&&(floor<=0||dearOf(c)>=floor)&&frontageAccess(s,c))all.push(c);
     all.sort((p,q)=>keyOf(p)-keyOf(q));
     for(const c of all){
       if(built>=target)break;
@@ -2892,12 +2895,15 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
       if(!frontageAccess(s,c))return null;
       let arch=retained?retained.arch:residentialOnly?home(c):archFor(c);
       // in a town, houses and shops on the main streets are burgher houses: gable to the street on a narrow, deep plot
-      const burg=!isVil&&!focus&&MANNERS[s.mode]?.burgher!==false&&AD()>=1100&&(arch==='house'||arch==='shop')&&(c.d<Rmax*0.55||c.st.kind==='road'||c.st.market||c.st.neu);
+      const burg=!isVil&&!focus&&MANNERS[s.mode]?.burgher!==false&&AD()>=1100&&(arch==='house'||arch==='shop')&&(dearOf(c)>=0.15||c.st.kind==='road'||c.st.market||c.st.neu);
       let f,gap=gapFor(c),extra={st:c.st},hm=1;
       if(retained){f={...retained.f};gap=retained.gap;extra={...retained.extra,st:c.st};hm=retained.hm;}else if(burg){
         arch='burgher';const depth=11+rr()*4,front=5.4+rr()*2.2+(tier===2?0.9:0),set=c.hw+0.9+depth/2,px=-c.uz*c.side,pz=c.ux*c.side;
         f={x:c.mx+px*set,z:c.mz+pz*set,w:depth,d:front,rot:-Math.atan2(c.uz,c.ux)+Math.PI/2};
-        gap=c.d<Rmax*0.3||c.st.neu?0.12:Math.min(gap,0.6);extra.back={x:px,z:pz};hm=0.95+rr()*0.3+(tier===2?0.15:0);
+        gap=dearOf(c)>=0.5||c.st.neu?0.12:Math.min(gap,0.6);extra.back={x:px,z:pz};hm=0.95+rr()*0.3+(tier===2?0.15:0);
+        {let to=0,slack=1e9;for(const o of placed.near(f.x,f.z,front+10)){if(o.removed||o.state==='gone'||!o.back||o.st!==c.st)continue; // against the nearer burgher house on this side of the street
+          const al=(o.x-f.x)*c.ux+(o.z-f.z)*c.uz,ac=(o.x-f.x)*px+(o.z-f.z)*pz,sl=Math.abs(al)-(f.d+o.d)/2-gap;if(Math.abs(ac)<3&&sl>0.05&&sl<front&&sl<slack){slack=sl;to=Math.sign(al);}}
+          if(to){const g={...f,x:f.x+c.ux*to*slack,z:f.z+c.uz*to*slack};if(fits(g,gap,false,ownProject))f=g;}}
       }else{
         f=frontFoot(c,arch,tier,rr);
         if(isVil&&(!WAYS||WAYS.yards)){const k=1.5+rr()*3;f.x+=(-c.uz*c.side)*k;f.z+=(c.ux*c.side)*k;} // farmsteads stand back in their yards
@@ -2940,16 +2946,16 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
     }
     return{pts,joined:false};
   };
-  const branch=(n,hidden,reach)=>{
+  const branch=(n,hidden,reach,floor=0)=>{
     const ext=reach||extent(0.85);
     const starts=[];
     for(const st of s.streets){
       if(st.hidden||st.compoundPrivate||st.kind==='edge'||st.kind==='quay')continue;
       const pts=resample(st.pts,20);
       for(let i=1;i<pts.length-1;i++){const d=dist2d(pts[i].x,pts[i].z,C.x,C.z);
-        if(d>18&&d<ext*1.25+30){const a=pts[i-1],b=pts[i+1],L=dist2d(a.x,a.z,b.x,b.z)||1;starts.push({p:pts[i],a,b,st,tx:(b.x-a.x)/L,tz:(b.z-a.z)/L,d});}}
+        if(d>18&&d<ext*1.25+30&&(floor<=0||dearOf(pts[i])>=floor)){const a=pts[i-1],b=pts[i+1],L=dist2d(a.x,a.z,b.x,b.z)||1;starts.push({p:pts[i],a,b,st,tx:(b.x-a.x)/L,tz:(b.z-a.z)/L,d});}}
     }
-    for(const o of starts)o.k=o.d+rr()*60;starts.sort((a,b)=>a.k-b.k); // the nearest first, give or take: each start draws its lot once (a comparator that throws dice is answered as often as each engine's sort asks)
+    for(const o of starts)o.k=o.d+rr()*60-Rmax*dearOf(o.p);starts.sort((a,b)=>a.k-b.k); // the dearest ground first, then the nearest, give or take: each start draws its lot once (a comparator that throws dice is answered as often as each engine's sort asks)
     let made=0;
     for(const o of starts){
       if(made>=n)break;
@@ -2958,6 +2964,9 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
       const side=rr()<0.5?1:-1,hd=Math.atan2(o.tz,o.tx)+side*Math.PI/2+(rr()-0.5)*0.5,len=40+rr()*120,hw=HW*0.78;
       let lane=null;
       for(const M of mouths(o.p,o.a,o.b,hd,o.st.hw+2,o.st,hw)){const r=walk(M.m.x,M.m.z,hd,len,o.st,hw);if(r.pts.length>=4||r.joined){lane=[M.p,M.m,...r.pts];break;}}
+      if(!lane&&floor>0){const q=o.p,m={x:q.x+Math.cos(hd)*(o.st.hw+2),z:q.z+Math.sin(hd)*(o.st.hw+2)},yard={x:q.x+Math.cos(hd)*(o.st.hw+26),z:q.z+Math.sin(hd)*(o.st.hw+26)},pull=laneBlockers(q,yard,hw),homes=pull.filter(b=>HOME.has(b.arch)||b.arch==='shop'); // a plot bought whole for the mouth of a close: its house, and the shed in its yard
+        if(pull.length&&pull.length<=2&&homes.length<=1&&pull.every(b=>!stands(b)&&(homes.includes(b)||b.arch==='shed'))&&buildable(m.x,m.z)&&!nearStreet(m.x,m.z,0.5,o.st)){for(const b of pull)b.removed=true;const r=walk(m.x,m.z,hd,len,o.st,hw);for(const b of pull)b.removed=false;
+          if(r.pts.length>=4||r.joined){pull.forEach(unplace);built=s.buildings.length;lane=[q,m,...r.pts];}}}
       if(!lane)continue;
       addStreet(lane,hw,'lane',{hidden});made++;
     }
@@ -3109,6 +3118,8 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
     if(e===1&&oldVil){focus=null;foundTown();}
     if(!MANNERS[mode]&&!isVil&&!neuDone&&era>=1150&&e===Math.max(2,E-3)&&(role==='crossing'||isCap&&s.river))neustadt(e);
     const target=Math.round(count*FRAC[e]),maxD=Rmax*(0.2+0.8*Math.pow((e+1)/E,0.8));
+    dearAgain(); // the rents of the town as it now stands
+    if(!isVil)for(let floor=0.5,t=0;t<80&&built<target&&floor>0.04;t++){const b0=built;fill(target,maxD,floor);if(built>=target)break;if(!(built>b0||!t)||!branch(isCap?6:isTown?4:2,false,undefined,floor)){floor*=0.7;dearAgain();}} // cheaper ground only when no lane will go into the dear, or the last went unbuilt
     fill(target,maxD);
     for(let t=0;t<8&&built<target;t++){if(!branch(isCap?6:isTown?4:2,false))break;fill(target,maxD);}
     if(!isVil&&e>=2){parish(e);backyards(e);}

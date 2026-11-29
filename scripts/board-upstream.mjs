@@ -321,6 +321,81 @@ dutch:{
     replace: 'const R=lvReach(s),x0=s.pos.x-R,z0=s.pos.z-R,n=Math.ceil(2*R/LVC),N=n*n',
     count: 2,
   },
+  {
+    why: 'A town\'s builders took its lots in order of distance from its centre, spaced them by that distance, and cut a new lane only once every lot out to the year\'s reach was gone, so a town ran out along its roads at a few houses to the hectare before it filled the ground behind its main streets (Lisbon in 1550: 15 to 20 houses a hectare in its core, 2 to 8 in ribbons out to 1.8 km, against the 40 to 80 of a walled town of the time). Distance only stood in for what the economy already prices: the rent of a home at the spot (lvField: a walk to work, the market, the safety of the walls, away from the stink of the tanyards). The layout now reads that rent, as a share of the dearest in the town, wherever it read distance for it.',
+    find: '  const gapFor=c=>',
+    replace: `  let dearF=null,dearTop=1;const dearAgain=()=>{dearF=null;}; // how dear a lot's ground is, 0 to 1 of the dearest in the town: the economy's rent of a home there (lvField), read again each year and whenever the layout asks
+  const dearOf=p=>{if(isVil)return 0;if(!dearF||dearF.y!==year()){dearF=lvField(s);dearTop=1e-6;for(const v of dearF.res)if(v>dearTop)dearTop=v;}const x=p.mx??p.x,z=p.mz??p.z,F=dearF,n=F.cells,u=clamp((x-F.x0)/LVC-0.5,0,n-1),v=clamp((z-F.z0)/LVC-0.5,0,n-1),i=Math.min(n-2,Math.floor(u)),j=Math.min(n-2,Math.floor(v)),a=u-i,b=v-j,R=F.res,k=j*n+i; // read smoothly between the cells, so a street's rent falls evenly along it
+    const r=(R[k]*(1-a)+R[k+1]*a)*(1-b)+(R[k+n]*(1-a)+R[k+n+1]*a)*b,out=Math.max(Math.abs(x-F.x0-n*LVC/2),Math.abs(z-F.z0-n*LVC/2))>n*LVC/2?0.3:1;return r*out/dearTop;};
+  const gapFor=c=>`,
+  },
+  {
+    why: 'Houses stand shoulder to shoulder where the ground is dear, with room between where it is cheap.',
+    find: 'isVil?4.5:(burnAt(c.mx,c.mz)?0.3:c.d<Rmax*0.25?0.35:c.d<Rmax*0.5?1:2.2);',
+    replace: 'isVil?4.5:(burnAt(c.mx,c.mz)?0.3:dearOf(c)>=0.45?0.35:dearOf(c)>=0.2?1:2.2); // shoulder to shoulder where the ground is dear, room between where it is cheap',  },
+  {
+    why: 'A town\'s lots were taken in a shuffled order along each street (each step of frontage drew its own place in the queue), so its houses fell where the dice put them, and the gaps left between them were too short for another house: a street built up as a car park fills, about half its frontage, however dear its ground. A town\'s plots are laid out along a street one after another, from its dear end; a village\'s still fall where they will.',
+    find: 'for(const side of[-1,1])out.push({mx,mz,ux,uz,side,hw:st.hw,st,d:dist2d(mx,mz,C.x,C.z),j:rr()*18});',
+    replace: 'for(const side of[-1,1])out.push({mx,mz,ux,uz,side,hw:st.hw,st,d:dist2d(mx,mz,C.x,C.z),j:isVil?rr()*18:run});',
+  },
+  {
+    why: 'One draw for the street.',
+    find: '    const out=[];const pts=st.pts;',
+    replace: '    const out=[];const pts=st.pts,run=rr()*18; // a town street\'s place in the queue, one draw for its whole frontage',
+  },
+  {
+    why: 'The lots are taken dearest first: a lot on the dearest ground stands as near as the centre would from the town\'s reach. Distance breaks the ties where the rent is flat.',
+    find: '+(s.wallRad&&wallSide(c.mx,c.mz)>0?140:0);',
+    replace: '+(s.wallRad&&wallSide(c.mx,c.mz)>0?140:0)-(focus?0:Rmax*dearOf(c));',
+  },
+  {
+    why: 'A fill may be held to ground at least so dear.',
+    find: 'const fill=(target,maxD)=>{\n    const all=[];\n    for(const st of s.streets)if(!st.hidden)for(const c of candsOf(st))if(!c.done&&c.d<maxD&&frontageAccess(s,c))all.push(c);',
+    replace: 'const fill=(target,maxD,floor=0)=>{ // floor: no lot on ground cheaper than this share of the dearest\n    const all=[];\n    for(const st of s.streets)if(!st.hidden)for(const c of candsOf(st))if(!c.done&&c.d<maxD&&(floor<=0||dearOf(c)>=floor)&&frontageAccess(s,c))all.push(c);',
+  },
+  {
+    why: 'Lanes are cut from the dearest ground first, and a lane may be held to ground at least so dear.',
+    find: 'const branch=(n,hidden,reach)=>{',
+    replace: 'const branch=(n,hidden,reach,floor=0)=>{',
+  },
+  {
+    why: 'Where a lane may start.',
+    find: 'if(d>18&&d<ext*1.25+30){',
+    replace: 'if(d>18&&d<ext*1.25+30&&(floor<=0||dearOf(pts[i])>=floor)){',
+  },
+  {
+    why: 'Which lanes start first.',
+    find: 'for(const o of starts)o.k=o.d+rr()*60;starts.sort((a,b)=>a.k-b.k); // the nearest first, give or take:',
+    replace: 'for(const o of starts)o.k=o.d+rr()*60-Rmax*dearOf(o.p);starts.sort((a,b)=>a.k-b.k); // the dearest ground first, then the nearest, give or take:',
+  },
+  {
+    why: 'A lane opened only through a gap in the frontage, so once a street was built up house against house nothing could reach the ground behind it, and the middles of a town\'s blocks lay empty, 100 to 200 m across. On dear ground a lane into them may now be had as a town\'s closes and wynds were: one plot of the frontage is bought whole and cleared for its mouth, its house and the shed in its yard (never a church, a hall or a work), where no gap will serve. Only while the town is held to its dear ground (floor), so never in play, where a cut street is bought by its own reckoning.',
+    find: '      if(!lane)continue;\n      addStreet(lane,hw,\'lane\',{hidden});made++;',
+    replace: '      if(!lane&&floor>0){const q=o.p,m={x:q.x+Math.cos(hd)*(o.st.hw+2),z:q.z+Math.sin(hd)*(o.st.hw+2)},yard={x:q.x+Math.cos(hd)*(o.st.hw+26),z:q.z+Math.sin(hd)*(o.st.hw+26)},pull=laneBlockers(q,yard,hw),homes=pull.filter(b=>HOME.has(b.arch)||b.arch===\'shop\'); // a plot bought whole for the mouth of a close: its house, and the shed in its yard\n' +
+      '        if(pull.length&&pull.length<=2&&homes.length<=1&&pull.every(b=>!stands(b)&&(homes.includes(b)||b.arch===\'shed\'))&&buildable(m.x,m.z)&&!nearStreet(m.x,m.z,0.5,o.st)){for(const b of pull)b.removed=true;const r=walk(m.x,m.z,hd,len,o.st,hw);for(const b of pull)b.removed=false;\n' +
+      '          if(r.pts.length>=4||r.joined){pull.forEach(unplace);built=s.buildings.length;lane=[q,m,...r.pts];}}}\n' +
+      '      if(!lane)continue;\n      addStreet(lane,hw,\'lane\',{hidden});made++;',
+  },
+  {
+    why: 'Each age, the town builds on its dear ground before its cheap: when the frontage of its dear ground is taken, lanes are cut into the ground behind it, and their frontage is built, before the town is let onto cheaper ground, the rents read again as it stands. A town so packs its core and thins outward by its own rents (Alonso\'s bid-rent, at street scale), instead of running out along its roads.',
+    find: '    fill(target,maxD);\n    for(let t=0;t<8&&built<target;t++){if(!branch(isCap?6:isTown?4:2,false))break;fill(target,maxD);}',
+    replace: '    dearAgain(); // the rents of the town as it now stands\n' +
+      '    if(!isVil)for(let floor=0.5,t=0;t<80&&built<target&&floor>0.04;t++){const b0=built;fill(target,maxD,floor);if(built>=target)break;if(!(built>b0||!t)||!branch(isCap?6:isTown?4:2,false,undefined,floor)){floor*=0.7;dearAgain();}} // cheaper ground only when no lane will go into the dear, or the last went unbuilt\n' +
+      '    fill(target,maxD);\n    for(let t=0;t<8&&built<target;t++){if(!branch(isCap?6:isTown?4:2,false))break;fill(target,maxD);}',
+  },
+  {
+    why: 'A burgher house stands hard against its neighbours where the ground is dear, and is built as one (gable to the street on a narrow, deep plot) wherever a town\'s ground is worth dividing so, as well as on its main streets.',
+    find: "(c.d<Rmax*0.55||c.st.kind==='road'||c.st.market||c.st.neu)",
+    replace: "(dearOf(c)>=0.15||c.st.kind==='road'||c.st.market||c.st.neu)",
+  },
+  {
+    why: 'Its gap; and a burgher house was set where its lot fell, up to a step of frontage (2.2 m) short of its neighbour, so a terrace of them stood a metre or two apart. It is set hard against the nearer burgher house on its side of the same street, at the street\'s gap, where that still fits: a row of houses sharing their walls.',
+    find: "        gap=c.d<Rmax*0.3||c.st.neu?0.12:Math.min(gap,0.6);extra.back={x:px,z:pz};hm=0.95+rr()*0.3+(tier===2?0.15:0);",
+    replace: "        gap=dearOf(c)>=0.5||c.st.neu?0.12:Math.min(gap,0.6);extra.back={x:px,z:pz};hm=0.95+rr()*0.3+(tier===2?0.15:0);\n" +
+      "        {let to=0,slack=1e9;for(const o of placed.near(f.x,f.z,front+10)){if(o.removed||o.state==='gone'||!o.back||o.st!==c.st)continue; // against the nearer burgher house on this side of the street\n" +
+      "          const al=(o.x-f.x)*c.ux+(o.z-f.z)*c.uz,ac=(o.x-f.x)*px+(o.z-f.z)*pz,sl=Math.abs(al)-(f.d+o.d)/2-gap;if(Math.abs(ac)<3&&sl>0.05&&sl<front&&sl<slack){slack=sl;to=Math.sign(al);}}\n" +
+      "          if(to){const g={...f,x:f.x+c.ux*to*slack,z:f.z+c.uz*to*slack};if(fits(g,gap,false,ownProject))f=g;}}",
+  },
 ]);
 
 // Staged upstream simulation changes ready to copy back into Castle and Commons' index.html and to promote into
