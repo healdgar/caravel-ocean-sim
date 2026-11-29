@@ -2122,6 +2122,13 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
   const buildingNamer = () => (typeof detailNaming === 'function' ? detailNaming() : () => null);
   // Who keeps a building: the head of the household that lives in it, if one does.
   const buildingKeeper = (b) => (b.hh || []).find((h) => h && !h.dead && h.bh === b) || null;
+  // What a place's buildings are worked at: the trade of the master whose room a building is, else its keeper's, else
+  // null. Read from the folk as they stand; nothing of the model is indexed or cached by asking.
+  const buildingTrades = (s) => {
+    const room = new Map();
+    for (const p of s.folk || []) if (p && !p.dead && p.tr && p.craft?.rank === 'master') { const b = W.bldList?.[p.craft.room]; if (b && !room.has(b)) room.set(b, p.tr); }
+    return (b) => room.get(b) ?? buildingKeeper(b)?.tr ?? null;
+  };
   // The model's own reference to a building of the record: the one of `arch` standing nearest (x, z) of place `si`
   // (board metres, as the record rounds them), which its inspector reads as a card ('advisor-inspect'); null if none
   // stands there now.
@@ -2173,12 +2180,15 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
     }));
     const stand = [], form = [], kinds = [], quarter = [], standing = new Map(), state = [], wheels = [], yards = [];
     // Its name and its keeper's, each an index into `names` (-1 none), and its keeper's id in the model (-1 none).
-    const named = buildingNamer(), names = [], told = new Map(), name = [], keeper = [], keeperId = [];
+    // What it is worked at, an index into `trades` (-1 none): what a shop's sign shows.
+    const named = buildingNamer(), names = [], told = new Map(), name = [], keeper = [], keeperId = [], tradeNames = [], trade = [];
     const tell = (word) => { let k = told.get(word); if (k === undefined) { k = names.length; names.push(word); told.set(word, k); } return k; };
     W.settlements.forEach((s, at) => {
+      const workedAt = buildingTrades(s);
       for (const b of s.buildings) {
         if (b.removed || b.state === 'gone') continue;
-        const own = named(b), head = buildingKeeper(b);
+        const own = named(b), head = buildingKeeper(b), tr = workedAt(b);
+        trade.push(tr ? (tradeNames.includes(tr) ? tradeNames.indexOf(tr) : tradeNames.push(tr) - 1) : -1);
         name.push(own ? tell(own) : -1);
         keeper.push(head ? tell(folkName(head)) : -1);
         keeperId.push(head ? head.id : -1);
@@ -2293,10 +2303,10 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
       // Six numbers to a building for where it stands (x, z, turn, across, deep, to the eaves), three for its
       // face (the way to its street and its hue), six for what it is (place, arch, tier, roof, church, shed) and
       // one for its quarter of the town (`quarters`); its name and its keeper's, as indices into `names` (-1 for none:
-      // a house is known by its household), and the keeper's id in the model.
+      // a house is known by its household), the keeper's id in the model, and the trade it is worked at (`trades`).
       quarters: QUARTERS,
       standings: STANDINGS,
-      buildings: { count: kinds.length / 6, stand, form, kinds, quarter, state, names, name, keeper, keeperId },
+      buildings: { count: kinds.length / 6, stand, form, kinds, quarter, state, names, name, keeper, keeperId, trades: tradeNames, trade },
       // Whatever else the model has built or has standing on the ground, as its own scene would draw it: the fences
       // of worked furlongs (five numbers: from, to, and 1 for dry stone plus 2 along a lane), the bridges its tracks
       // cross water by (middle, heading, span, 1 for stone), mill wheels (building, where the wheel turns), churchyards,
