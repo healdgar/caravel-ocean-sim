@@ -2895,13 +2895,13 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
   const tierFor=(c,e)=>{if(WAYS)return 0;
     const cap=era<1000?0:era<1200?1:2;
     if(burnAt(c.mx,c.mz))return Math.min(cap,isVil?1:2); // rebuilt in stone after the fire
-    let t=e<=1?1:0;if(!isVil&&c.d<Rmax*0.22)t=2;
+    let t=isVil?(e<=1?1:0):dearTier(dearOf(c)); // to the rent of its ground in a town; in a village, the old farms stand two storeys
     if(rr()<0.2)t=Math.max(0,t-1);
     return Math.min(cap,isVil?Math.min(1,t):t);
   };
-  let dearF=null,dearTop=1;const dearAgain=()=>{dearF=null;}; // how dear a lot's ground is, 0 to 1 of the dearest in the town: the economy's rent of a home there (lvField), read again each year and whenever the layout asks
-  const dearOf=p=>{if(isVil)return 0;if(!dearF||dearF.y!==year()){dearF=lvField(s);dearTop=1e-6;for(const v of dearF.res)if(v>dearTop)dearTop=v;}const x=p.mx??p.x,z=p.mz??p.z,F=dearF,n=F.cells,u=clamp((x-F.x0)/LVC-0.5,0,n-1),v=clamp((z-F.z0)/LVC-0.5,0,n-1),i=Math.min(n-2,Math.floor(u)),j=Math.min(n-2,Math.floor(v)),a=u-i,b=v-j,R=F.res,k=j*n+i; // read smoothly between the cells, so a street's rent falls evenly along it
-    const r=(R[k]*(1-a)+R[k+1]*a)*(1-b)+(R[k+n]*(1-a)+R[k+n+1]*a)*b,out=Math.max(Math.abs(x-F.x0-n*LVC/2),Math.abs(z-F.z0-n*LVC/2))>n*LVC/2?0.3:1;return r*out/dearTop;};
+  let dearR=null,dearY=-1;const dearAgain=()=>{dearR=null;}; // how dear a lot's ground is, 0 to 1 of the dearest in the town: the economy's rent there (dearReader), read again each year and whenever the layout asks
+  const dearOf=(p,use='res')=>{if(isVil)return 0;if(!dearR||dearY!==year()){dearR=dearReader(s);dearY=year();}return dearR(p.mx??p.x,p.mz??p.z,use);};
+  const districtOf=(c,arch)=>isVil?(c.d<Rmax*0.5?(c.d<Rmax*0.25?'market':'artisan'):'residential'):dearDistrict(dearOf(c,'biz'),arch); // the quarter a lot stands in: in a town by the custom its ground draws (dearDistrict), in a village by its lie about the green
   const accessM=new WeakMap(),access=(c,g=streetGraph(s))=>{const m=accessM.get(c);if(m&&m.g===g&&m.q===c.st.planQ)return m.v;const v=frontageAccess(s,c,g);accessM.set(c,{g,q:c.st.planQ,v});return v;}; // whether a lot here meets the streets, read once while they stand as they are
   const covered=c=>{if(isVil)return false;const px=-c.uz*c.side,pz=c.ux*c.side,set=c.hw+4.05,F={x:c.mx+px*set,z:c.mz+pz*set,w:4.6,d:3,rot:-Math.atan2(c.uz,c.ux)}; // the ground any town lot here would take (the narrowest, shallowest house, set furthest back): built on, no lot here can stand
     for(const o of placed.near(F.x,F.z,Math.hypot(F.w,F.d)/2))if(!o.removed&&obbOverlap(F,o))return true;return false;};
@@ -2940,8 +2940,8 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
       if(!fits(f,gap,false,ownProject)||!roadAccessClear(s,f,{x:c.mx,z:c.mz}))return null;
       if(c._why&&!HOME.has(extra.arch||arch))extra.why=c._why;c._why=null;
       {const dx=c.mx-f.x,dz=c.mz-f.z,L=Math.hypot(dx,dz)||1;extra.fx=dx/L;extra.fz=dz/L;} // which face looks onto the street
-      if(mode==='survey'||mode==='validate')return{arch,tier,f:{...f},gap,hm,extra:{...extra,st:undefined},district:c.d<Rmax*0.25?'market':c.d<Rmax*0.5?'artisan':'residential'};
-      const b=place(arch,tier,f,c.d<Rmax*0.25?'market':c.d<Rmax*0.5?'artisan':'residential',hm,extra);c.done=true;built++;
+      if(mode==='survey'||mode==='validate')return{arch,tier,f:{...f},gap,hm,extra:{...extra,st:undefined},district:districtOf(c,arch)};
+      const b=place(arch,tier,f,districtOf(c,arch),hm,extra);c.done=true;built++;
       if(focus===oldVil&&oldVil)b.q='village';
       return b;
   };
@@ -3185,9 +3185,10 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
   }
   // lanes that nobody built on are not yet lanes: they wait for future growth
   for(const st of s.streets)if(st.kind==='lane'&&!st.straight&&liveB().filter(b=>b.st===st).length<2)st.hidden=true;
-  // the town as it stands: older buildings in the heart have been rebuilt finer
-  for(const b of liveB())if(!isVil&&!early&&!b.inst&&b.epoch<=E-3&&dist2d(b.x,b.z,C.x,C.z)<Rmax*0.35&&b.tier<2){
-    b.tier++;const a=ARCH[b.arch];b.h=a[2]*(0.8+b.tier*0.25);}
+  // the town as it stands: its older houses rebuilt finer where the rent of their ground has come to pay for more storeys, and each lot's quarter the custom its ground now draws
+  if(!isVil){dearAgain();for(const b of liveB()){if(b.inst)continue;const T=early?0:Math.min(era<1200?1:2,dearTier(dearOf(b)));
+    if(b.epoch<=E-3&&b.tier<T){b.tier=T;const a=ARCH[b.arch];b.h=a[2]*(0.8+b.tier*0.25);}
+    if(b.district==='market'||b.district==='artisan'||b.district==='residential')b.district=districtOf(b,b.arch);}}
   for(const b of s.buildings)groundBuilding(b);
   if(s.kind==='capital'&&!s.buildings.some(b=>b.cathedral)){const T=s.buildings.filter(b=>b.arch==='temple'&&!b.friary).sort((a,c)=>c.w*c.d-a.w*a.d);if(T[0])T[0].cathedral=true;} // the bishop's seat is the greatest church
   for(const b of s.buildings)if(b.arch==='temple')chOf(b); // each church as its founders could build it
@@ -3685,6 +3686,12 @@ function nameUse(n,d){const U=W.nameUse||(W.nameUse={});U[n]=Math.max(0,(U[n]||0
 const ARCH_TRADE={smithy:['smith'],mill:['miller'],windmill:['miller'],bakery:['baker'],tannery:['tanner','glover'],dyer:['dyer','weaver'],tavern:['brewer'],inn:['brewer','cook'],
   shop:['merchant','chandler','tailor','spicer','shoemaker'],burgher:['merchant','tailor','weaver','shoemaker','glover'],warehouse:['merchant'],granary:['reeve'],guildhall:['merchant'],toll:['reeve']};
 const TILLERS=new Set(['ploughman','herdsman','shepherd']),BOOKISH=new Set(['merchant','spicer','reeve','salter','miller']),LETTERED=new Set(['merchant','spicer','reeve']);
+const OPENINGS_HEARD=4; // the openings a family arriving hears of, and weighs (seedHousehold)
+/* The share of a place's folk its water keeps, and of them the boats' part: the catch of its fishing ground, at what feeds a
+   head at the realm's base prices, its boats' masters one to two netsmen; and, once it has a year's record, the freight
+   its boats wanted hands for. No place lives wholly by its water: its own bread, building and wants keep the rest. */
+function waterWork(s){const head=NEED.grain*GOODBASE.grain+NEED.fish*GOODBASE.fish,fed=(s.res?.fish||0)*0.8*GOODBASE.fish/head,freight=(s._job?.boatman?.want||0)/Math.max(1e-6,foodYr()),all=fed+freight;
+  return {share:clamp(all/Math.max(1,s.pop||0),0,0.6),boat:all>0?(fed/3+freight)/all:0};}
 function tradesOf(s){
   if(s._trades&&s._tradeT>day())return s._trades;const t=[];
   for(const b of s.buildings||[])if(b.state!=='ruin'){const x=ARCH_TRADE[b.arch];if(x)t.push(...x);}
@@ -3693,6 +3700,8 @@ function tradesOf(s){
   const role={fishing:['fisher','boatman'],port:['boatman','roper','fisher'],timber:['forester','carpenter','woodcutter'],mining:['miner','smith'],crossing:['carter','boatman']}[s.role];if(role&&!waysOf(s))t.push(...role,...role);
   if(waysOf(s))t.push(...waysOf(s).trades);else t.push(...(s.kind==='village'?['ploughman','ploughman','ploughman','ploughman','ploughman','herdsman','shepherd','thatcher','carpenter']
     :['carpenter','mason','cooper','potter','weaver','butcher','carter','thatcher','roper','bowyer','fletcher','salter','wheelwright','hunter','cook','ploughman','ploughman','herdsman']));
+  if(!waysOf(s)){const w=waterWork(s); // the water about the place wants hands: heard of by a family weighing its openings as often as the water keeps folk here
+    if(w.share>0){const p=1-Math.pow(1-w.share,1/OPENINGS_HEARD),n=Math.round(t.length*p/(1-p)),nb=Math.round(n*w.boat);for(let k=0;k<n;k++)t.push(k<nb?'boatman':'fisher');}}
   s._trades=t;s._tradeT=day()+360;return t;}
 function locFeature(s){ // the lie of the land the family's first house stood in
   if(!s._locF){const m={ford:'ford',bridge:'bridge',harbor:'shore',mouth:'shore',fish:'shore',wood:'wood',clearing:'grove',hill:'hill',castle:'hill',marsh:'marsh',mine:'stone',valley:'stone',river:'brook',dam:'mill',field:'field',farm:'field'};
@@ -4263,7 +4272,7 @@ function stewardship(n){return n&&n.sk?clamp(0.94+0.08*(n.sk[KR]+n.sk[KH])+0.02*
 function seedHousehold(s,si,young){ // a family arriving, or already there when the annals open
   const c=s.cult||W.crownCult,TL=tradesOf(s),fa=18+frand()*(young?12:28);
   let tr=TL[Math.floor(frand()*TL.length)],bi=tradeIncome(s,tr)*(0.8+0.4*frand());
-  for(let k=0;k<3;k++){const t=TL[Math.floor(frand()*TL.length)],v=tradeIncome(s,t)*(0.8+0.4*frand());if(v>bi){bi=v;tr=t;}} /* the family weighs the openings it hears of and takes the one that keeps a household best: a fourth smith where three want for work is not one */
+  for(let k=1;k<OPENINGS_HEARD;k++){const t=TL[Math.floor(frand()*TL.length)],v=tradeIncome(s,t)*(0.8+0.4*frand());if(v>bi){bi=v;tr=t;}} /* the family weighs the openings it hears of and takes the one that keeps a household best: a fourth smith where three want for work is not one */
   if(s._tc&&s._tcY===year()){s._tc[tr]=(s._tc[tr]||0)+1;marketTradeIndexRecord(W,s,s._tc);}
   const hu=mkPerson(s,si,{sx:'m',b:day()-fa*360,tr});hu.fam=newFamily(s,si,hu);hu.w=(NEED.grain*GOODBASE.grain+NEED.fish*GOODBASE.fish)*360*(2+frand()*2); // what a family brings with it: savings counted at the world's prices
   const wi=mkPerson(s,si,{sx:'f',b:day()-(fa-2+(frand()-0.5)*8)*360,tr});
@@ -18315,8 +18324,25 @@ function tickGrowthVacancy(s){ // roofs need an annual quantity of repair; the d
     if(!(b._fallAt>day())&&chance('sim',rate)){b._fallAt=day()+1;(s._falling||(s._falling=[])).push(b);}
   }
 }
+/* How dear a spot's ground is, 0 to 1 of the dearest in the town, for a home ('res') or a business ('biz'): the economy's
+   rent there (lvField), read smoothly between its cells so a street's rent falls evenly along it; ground beyond the
+   field is the town's cheap edge. A village's ground is not let by the spot. */
+function dearReader(s){if(s.kind==='village')return()=>0;const F=lvField(s),n=F.cells,top={res:1e-6,biz:1e-6};for(const v of F.res)if(v>top.res)top.res=v;for(const v of F.biz)if(v>top.biz)top.biz=v;
+  return(x,z,use='res')=>{const u=clamp((x-F.x0)/LVC-0.5,0,n-1),v=clamp((z-F.z0)/LVC-0.5,0,n-1),i=Math.min(n-2,Math.floor(u)),j=Math.min(n-2,Math.floor(v)),a=u-i,b=v-j,R=F[use],k=j*n+i;
+    const r=(R[k]*(1-a)+R[k+1]*a)*(1-b)+(R[k+n]*(1-a)+R[k+n+1]*a)*b,out=Math.max(Math.abs(x-F.x0-n*LVC/2),Math.abs(z-F.z0-n*LVC/2))>n*LVC/2?0.3:1;return r*out/top[use];};}
+/* What a town's builders put up on ground as dear as this, of the dearest in the town: a cottage where it is cheap, a house
+   of two storeys where its rent pays for one, and of three in stone on the town's best ground. A town's rents are flat
+   within its walls and fall away outside them, so the steps stand high (Lisbon in 1550: half its houses within the walls
+   on ground at four-fifths of its dearest rent or more, nine in ten outside them on ground at less than half). */
+const DEAR_TIER=Object.freeze([0.8,0.9]);
+function dearTier(dear){return dear>=DEAR_TIER[1]?2:dear>=DEAR_TIER[0]?1:0;}
+/* The quarter a town's lot stands in, by the custom its ground draws (its business rent, of the dearest in the town): the
+   market where trade is dearest, the craftsmen's streets about it, and homes beyond; a works that stinks, burns or wants
+   the water (a tannery, a dyer's, a mill, a forge) stands among the craftsmen wherever it is. */
+const DEAR_DISTRICT=Object.freeze([0.5,0.6]),DISTRICT_WORKS=new Set(['tannery','dyer','mill','windmill','smithy','sawmill','kiln','quarry']);
+function dearDistrict(dear,arch){const d=dear>=DEAR_DISTRICT[1]?'market':dear>=DEAR_DISTRICT[0]?'artisan':'residential';return d==='market'&&DISTRICT_WORKS.has(arch)?'artisan':d;}
 function tickGrowthFabric(s){
-  if(s.siegeBy)return;const pending=fabricPendingSurvey(),core=(s.extentR||s.radius||100)*0.4,ups=s.buildings.filter(b=>b.state==='sound'&&!b.removed&&!['wall','wharf','quarry','temple','keep','hall'].includes(b.arch)&&!b.motte&&!b.timberKeep&&!pending(b)&&b.tier<Math.min(tierCap(),b.inst||s.kind!=='village'&&dist2d(b.x,b.z,s.pos.x,s.pos.z)<core?2:1));
+  if(s.siegeBy)return;const pending=fabricPendingSurvey(),dear=dearReader(s),ups=s.buildings.filter(b=>b.state==='sound'&&!b.removed&&!['wall','wharf','quarry','temple','keep','hall'].includes(b.arch)&&!b.motte&&!b.timberKeep&&!pending(b)&&b.tier<Math.min(tierCap(),b.inst?2:Math.max(1,dearTier(dear(b.x,b.z)))));
   let best=null,value=0;for(let k=0;k<Math.min(4,ups.length);k++){const b=ups[(k*7919+day())%ups.length],stone=b.tier>=1?stoneFor(s,'house'):0,method=stone>0?'houseMasonry':null;if(method&&!constructionCapability(s,method).available)continue;const recipe=constructionRecipe(s,b.w*b.d*(b.tier<1?0.8:2.5)*(W._pl||1),Math.max(12,b.w*b.d/3),b.w*b.d*0.07,stone),cost=recipe.labour+recipe.timber*price(s,'timber')+recipe.stone*price(s,'stone'),gain=propValue(b)*25*0.25/(1+0.25*b.tier),net=gain-cost;if(net>value&&means(ownerAcct(b,s))>=cost){value=net;best={b,recipe,method};}}
   if(best)fabricProjectCommission(s,best.b,{work:'tier',tier:best.b.tier+1,payer:ownerAcct(best.b,s),method:best.method,...best.recipe});
 }

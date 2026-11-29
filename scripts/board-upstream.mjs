@@ -324,9 +324,9 @@ dutch:{
   {
     why: 'A town\'s builders took its lots in order of distance from its centre, spaced them by that distance, and cut a new lane only once every lot out to the year\'s reach was gone, so a town ran out along its roads at a few houses to the hectare before it filled the ground behind its main streets (Lisbon in 1550: 15 to 20 houses a hectare in its core, 2 to 8 in ribbons out to 1.8 km, against the 40 to 80 of a walled town of the time). Distance only stood in for what the economy already prices: the rent of a home at the spot (lvField: a walk to work, the market, the safety of the walls, away from the stink of the tanyards). The layout now reads that rent, as a share of the dearest in the town, wherever it read distance for it.',
     find: '  const gapFor=c=>',
-    replace: `  let dearF=null,dearTop=1;const dearAgain=()=>{dearF=null;}; // how dear a lot's ground is, 0 to 1 of the dearest in the town: the economy's rent of a home there (lvField), read again each year and whenever the layout asks
-  const dearOf=p=>{if(isVil)return 0;if(!dearF||dearF.y!==year()){dearF=lvField(s);dearTop=1e-6;for(const v of dearF.res)if(v>dearTop)dearTop=v;}const x=p.mx??p.x,z=p.mz??p.z,F=dearF,n=F.cells,u=clamp((x-F.x0)/LVC-0.5,0,n-1),v=clamp((z-F.z0)/LVC-0.5,0,n-1),i=Math.min(n-2,Math.floor(u)),j=Math.min(n-2,Math.floor(v)),a=u-i,b=v-j,R=F.res,k=j*n+i; // read smoothly between the cells, so a street's rent falls evenly along it
-    const r=(R[k]*(1-a)+R[k+1]*a)*(1-b)+(R[k+n]*(1-a)+R[k+n+1]*a)*b,out=Math.max(Math.abs(x-F.x0-n*LVC/2),Math.abs(z-F.z0-n*LVC/2))>n*LVC/2?0.3:1;return r*out/dearTop;};
+    replace: `  let dearR=null,dearY=-1;const dearAgain=()=>{dearR=null;}; // how dear a lot's ground is, 0 to 1 of the dearest in the town: the economy's rent there (dearReader), read again each year and whenever the layout asks
+  const dearOf=(p,use='res')=>{if(isVil)return 0;if(!dearR||dearY!==year()){dearR=dearReader(s);dearY=year();}return dearR(p.mx??p.x,p.mz??p.z,use);};
+  const districtOf=(c,arch)=>isVil?(c.d<Rmax*0.5?(c.d<Rmax*0.25?'market':'artisan'):'residential'):dearDistrict(dearOf(c,'biz'),arch); // the quarter a lot stands in: in a town by the custom its ground draws (dearDistrict), in a village by its lie about the green
   const accessM=new WeakMap(),access=(c,g=streetGraph(s))=>{const m=accessM.get(c);if(m&&m.g===g&&m.q===c.st.planQ)return m.v;const v=frontageAccess(s,c,g);accessM.set(c,{g,q:c.st.planQ,v});return v;}; // whether a lot here meets the streets, read once while they stand as they are
   const covered=c=>{if(isVil)return false;const px=-c.uz*c.side,pz=c.ux*c.side,set=c.hw+4.05,F={x:c.mx+px*set,z:c.mz+pz*set,w:4.6,d:3,rot:-Math.atan2(c.uz,c.ux)}; // the ground any town lot here would take (the narrowest, shallowest house, set furthest back): built on, no lot here can stand
     for(const o of placed.near(F.x,F.z,Math.hypot(F.w,F.d)/2))if(!o.removed&&obbOverlap(F,o))return true;return false;};
@@ -525,6 +525,82 @@ dutch:{
     why: "Its bill says so.",
     find: "house${hit.length===1?'':'s'} on its line bought out:",
     replace: "house${hit.length===1?'':'s'} on its line or in its ditch bought out:",
+  },
+  {
+    why: "A town's rent of a spot (lvField) is read one way wherever its builders weigh it: in its layout and in its live growth, for a home's ground and a business's.",
+    find: 'function tickGrowthFabric(s){',
+    replace: `/* How dear a spot's ground is, 0 to 1 of the dearest in the town, for a home ('res') or a business ('biz'): the economy's
+   rent there (lvField), read smoothly between its cells so a street's rent falls evenly along it; ground beyond the
+   field is the town's cheap edge. A village's ground is not let by the spot. */
+function dearReader(s){if(s.kind==='village')return()=>0;const F=lvField(s),n=F.cells,top={res:1e-6,biz:1e-6};for(const v of F.res)if(v>top.res)top.res=v;for(const v of F.biz)if(v>top.biz)top.biz=v;
+  return(x,z,use='res')=>{const u=clamp((x-F.x0)/LVC-0.5,0,n-1),v=clamp((z-F.z0)/LVC-0.5,0,n-1),i=Math.min(n-2,Math.floor(u)),j=Math.min(n-2,Math.floor(v)),a=u-i,b=v-j,R=F[use],k=j*n+i;
+    const r=(R[k]*(1-a)+R[k+1]*a)*(1-b)+(R[k+n]*(1-a)+R[k+n+1]*a)*b,out=Math.max(Math.abs(x-F.x0-n*LVC/2),Math.abs(z-F.z0-n*LVC/2))>n*LVC/2?0.3:1;return r*out/top[use];};}
+/* What a town's builders put up on ground as dear as this, of the dearest in the town: a cottage where it is cheap, a house
+   of two storeys where its rent pays for one, and of three in stone on the town's best ground. A town's rents are flat
+   within its walls and fall away outside them, so the steps stand high (Lisbon in 1550: half its houses within the walls
+   on ground at four-fifths of its dearest rent or more, nine in ten outside them on ground at less than half). */
+const DEAR_TIER=Object.freeze([0.8,0.9]);
+function dearTier(dear){return dear>=DEAR_TIER[1]?2:dear>=DEAR_TIER[0]?1:0;}
+/* The quarter a town's lot stands in, by the custom its ground draws (its business rent, of the dearest in the town): the
+   market where trade is dearest, the craftsmen's streets about it, and homes beyond; a works that stinks, burns or wants
+   the water (a tannery, a dyer's, a mill, a forge) stands among the craftsmen wherever it is. */
+const DEAR_DISTRICT=Object.freeze([0.5,0.6]),DISTRICT_WORKS=new Set(['tannery','dyer','mill','windmill','smithy','sawmill','kiln','quarry']);
+function dearDistrict(dear,arch){const d=dear>=DEAR_DISTRICT[1]?'market':dear>=DEAR_DISTRICT[0]?'artisan':'residential';return d==='market'&&DISTRICT_WORKS.has(arch)?'artisan':d;}
+function tickGrowthFabric(s){`,
+  },
+  {
+    why: "A town's houses were rebuilt finer as it grew round them only within a third of its reach of its middle, so Lisbon in 1550 kept two-thirds of the houses within its walls as one-storey cots, on ground as dear as its stone houses stood on (a lot is built when it is the town's cheap edge, and its rent rises as the town grows past it). The town as it stands has rebuilt its older houses to what the rent of their ground now pays for, and names each lot's quarter by the custom its ground now draws.",
+    find: `  // the town as it stands: older buildings in the heart have been rebuilt finer
+  for(const b of liveB())if(!isVil&&!early&&!b.inst&&b.epoch<=E-3&&dist2d(b.x,b.z,C.x,C.z)<Rmax*0.35&&b.tier<2){
+    b.tier++;const a=ARCH[b.arch];b.h=a[2]*(0.8+b.tier*0.25);}`,
+    replace: `  // the town as it stands: its older houses rebuilt finer where the rent of their ground has come to pay for more storeys, and each lot's quarter the custom its ground now draws
+  if(!isVil){dearAgain();for(const b of liveB()){if(b.inst)continue;const T=early?0:Math.min(era<1200?1:2,dearTier(dearOf(b)));
+    if(b.epoch<=E-3&&b.tier<T){b.tier=T;const a=ARCH[b.arch];b.h=a[2]*(0.8+b.tier*0.25);}
+    if(b.district==='market'||b.district==='artisan'||b.district==='residential')b.district=districtOf(b,b.arch);}}`,
+  },
+  {
+    why: "The layout's builders put up each house to the rent of its ground (dearTier), not to its distance from the town's middle.",
+    find: 'let t=e<=1?1:0;if(!isVil&&c.d<Rmax*0.22)t=2;',
+    replace: 'let t=isVil?(e<=1?1:0):dearTier(dearOf(c)); // to the rent of its ground in a town; in a village, the old farms stand two storeys',
+  },
+  {
+    why: "A lot's quarter is the custom its ground draws (districtOf), not its distance from the town's middle, in the plan surveyed and in the house built.",
+    find: "c.d<Rmax*0.25?'market':c.d<Rmax*0.5?'artisan':'residential'",
+    replace: 'districtOf(c,arch)',
+    count: 2,
+  },
+  {
+    why: "In the living town a house is raised to three storeys where the rent of its ground pays for them (dearTier), as the layout builds, not within two-fifths of the town's reach of its middle.",
+    find: 'const pending=fabricPendingSurvey(),core=(s.extentR||s.radius||100)*0.4,ups=s.buildings.filter(',
+    replace: 'const pending=fabricPendingSurvey(),dear=dearReader(s),ups=s.buildings.filter(',
+  },
+  {
+    why: 'Its cap.',
+    find: "b.tier<Math.min(tierCap(),b.inst||s.kind!=='village'&&dist2d(b.x,b.z,s.pos.x,s.pos.z)<core?2:1));",
+    replace: 'b.tier<Math.min(tierCap(),b.inst?2:Math.max(1,dearTier(dear(b.x,b.z)))));',
+  },
+  {
+    why: "A port's water wanted no hands but where the place was named for it (a fishing or port role, two openings each in a capital's nineteen thousand), so Lisbon in 1550 stood with no fisher and no boatman, and its catch went to its lord unlanded. The catch of a place's fishing ground (s.res.fish a day, sold by its fishers and boatmen, PRODUCE) keeps as many of its folk as it would feed, and the freight its boats wanted hands for keeps more; a family arriving hears of a water opening as often as the water keeps folk there.",
+    find: 'function tradesOf(s){',
+    replace: `const OPENINGS_HEARD=4; // the openings a family arriving hears of, and weighs (seedHousehold)
+/* The share of a place's folk its water keeps, and of them the boats' part: the catch of its fishing ground, at what feeds a
+   head at the realm's base prices, its boats' masters one to two netsmen; and, once it has a year's record, the freight
+   its boats wanted hands for. No place lives wholly by its water: its own bread, building and wants keep the rest. */
+function waterWork(s){const head=NEED.grain*GOODBASE.grain+NEED.fish*GOODBASE.fish,fed=(s.res?.fish||0)*0.8*GOODBASE.fish/head,freight=(s._job?.boatman?.want||0)/Math.max(1e-6,foodYr()),all=fed+freight;
+  return {share:clamp(all/Math.max(1,s.pop||0),0,0.6),boat:all>0?(fed/3+freight)/all:0};}
+function tradesOf(s){`,
+  },
+  {
+    why: 'Its openings.',
+    find: '  s._trades=t;s._tradeT=day()+360;return t;}',
+    replace: `  if(!waysOf(s)){const w=waterWork(s); // the water about the place wants hands: heard of by a family weighing its openings as often as the water keeps folk here
+    if(w.share>0){const p=1-Math.pow(1-w.share,1/OPENINGS_HEARD),n=Math.round(t.length*p/(1-p)),nb=Math.round(n*w.boat);for(let k=0;k<n;k++)t.push(k<nb?'boatman':'fisher');}}
+  s._trades=t;s._tradeT=day()+360;return t;}`,
+  },
+  {
+    why: 'A family hears of OPENINGS_HEARD openings.',
+    find: 'for(let k=0;k<3;k++){const t=TL[Math.floor(frand()*TL.length)]',
+    replace: 'for(let k=1;k<OPENINGS_HEARD;k++){const t=TL[Math.floor(frand()*TL.length)]',
   },
 ]);
 
