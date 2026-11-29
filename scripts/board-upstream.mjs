@@ -436,6 +436,96 @@ dutch:{
     find: 'if(c._why&&!HOME.has(arch))extra.why=c._why;c._why=null;',
     replace: 'if(c._why&&!HOME.has(extra.arch||arch))extra.why=c._why;c._why=null;',
   },
+  {
+    why: "A town wall stood with houses hard against it on both sides: nothing but the 7 m of its own line was kept, so at Lisbon the suburbs ran up to the curtain's foot. A curtain had its ditch and a berm outside it, where no house might stand; that breadth (WALL_DITCH, 24 m) is now kept open on every circuit, the trace's, a lord's and a player's.",
+    find: "const WALLN=144;\n",
+    replace: "const WALLN=144,WALL_DITCH=24; // the bearings of a circuit; the breadth kept open outside a curtain, its ditch and the berm beyond, where no house may stand\n",
+  },
+  {
+    why: "The trace is told what the town walls for beyond what stands (wallHope).",
+    find: "function traceWall(s,margin,old){ // old: the standing circuit, if any — reusing it costs next to nothing",
+    replace: "function traceWall(s,margin,old,hope){ // old: the standing circuit, if any — reusing it costs next to nothing; hope: what the town walls for beyond what stands (wallHope)",
+  },
+  {
+    why: "A wall was traced round the houses standing on the day it was begun and no further, so a town that went on growing (Lisbon's 1550 board drew its circuit at 1,550 homes and grew to 4,447) spread at once outside it: its circuit took in 25 ha and 949 of its 4,447 homes. Walls were raised for the town their builders meant to have, the ground they would build on taken in as far as they and their lord could pay (Lisbon's Fernandine wall of 1373 took in 100 ha, much of it gardens). The trace now values the dearest unbuilt ground the town will build next (by lvField's rents, as the layout builds), until it holds the growth hoped for, at 40 houses to the hectare and half a standing house's worth, a hope and not yet a rent.",
+    find: "    items[((Math.round(a/dA))%WALLN+WALLN)%WALLN].push({d,v:worth(b)});maxD=Math.max(maxD,d);\n  }\n",
+    replace: "    items[((Math.round(a/dA))%WALLN+WALLN)%WALLN].push({d,v:worth(b)});maxD=Math.max(maxD,d);\n  }\n  /* A wall is raised for the town it will be as well as the one that stands: the burghers, and a lord who can pay, take in\n     the ground they mean to build on, so the next generation's houses stand inside it. That ground is the dearest the town\n     has not yet built (as its layout builds, by lvField's rents), taken until it holds the houses hoped for (hope.grow) at\n     40 to the hectare of a built quarter, and none across the river, where the wall keeps to the near bank. Each is weighed\n     at half a standing house, a hope and not yet a rent, and less while the wall it asks is more than they can pay (hope.budget). */\n  const futK=Array.from({length:WALLN},()=>[]);\n  if(hope&&hope.grow>0){\n    const F=lvField(s),AH=250,G=4,RB=24,R1=maxD+300,occ=new Map(),key=(k,r)=>Math.floor((((k%WALLN)+WALLN)%WALLN)/G)*1000+Math.floor((r-rMin)/RB),cand=[];\n    for(const b of s.buildings){if(b.removed||b.rural)continue;const r=dist2d(b.x,b.z,C.x,C.z);if(r>=rMin&&r<R1){const q=key(Math.round(Math.atan2(b.z-C.z,b.x-C.x)/dA),r);occ.set(q,(occ.get(q)||0)+Math.max(1,b.w*b.d/90));}} // what of each block of ground is built: a house, or a great building by its floor\n    for(let g=0;g<WALLN/G;g++)for(let r=rMin;r+RB<=R1;r+=RB){const a=(g*G+(G-1)/2)*dA,rc=r+RB/2,x=C.x+Math.cos(a)*rc,z=C.z+Math.sin(a)*rc,ci=toCell(x),cj=toCell(z),i=cIdx(ci,cj);\n      if(W.water[i]===1||W.h[i]<=1||slopeAt(ci,cj)>=0.35||riverAt(x,z,2)||lakeAt(s,x,z,0)||solid.some(o=>dist2d(x,z,o.x,o.z)<o.r))continue;\n      const free=G*dA*rc*RB/AH-(occ.get(key(g*G,r))||0);if(free>0.5)cand.push({g,r,x,z,free,rent:lvAtField(F,x,z,'res')});}\n    cand.sort((p,q)=>q.rent-p.rent);let left=hope.grow;\n    for(const c of cand){if(left<=0)break;if(across(c))continue;const h=Math.min(c.free,left);left-=h;maxD=Math.max(maxD,c.r+RB);\n      for(let q=0;q<G;q++)for(let t=0;t<RB;t+=RS)futK[c.g*G+q].push({d:c.r+t+RS/2,v:h/(G*RB/RS)});}\n  }\n",
+  },
+  {
+    why: "The hoped-for ground is valued apart from the houses that stand, so it can be weighed down to what the town can pay.",
+    find: ",mul=new Float32Array(WALLN*nR),minJ=new Int16Array(WALLN);",
+    replace: ",mul=new Float32Array(WALLN*nR),minJ=new Int16Array(WALLN),valF=new Float32Array(WALLN*nR);",
+  },
+  {
+    why: "Each bearing's hoped-for ground is summed outward as its houses are.",
+    find: "    for(const it of items[k]){const j0=clamp(Math.ceil((it.d+margin-rMin)/RS),0,nR-1);val[k*nR+j0]+=it.v;}\n    for(let j=1;j<nR;j++)val[k*nR+j]+=val[k*nR+j-1];",
+    replace: "    for(const it of items[k]){const j0=clamp(Math.ceil((it.d+margin-rMin)/RS),0,nR-1);val[k*nR+j0]+=it.v;}\n    for(const it of futK[k]){const j0=clamp(Math.ceil((it.d+margin-rMin)/RS),0,nR-1);valF[k*nR+j0]+=it.v;} // the ground it hopes to build on\n    for(let j=1;j<nR;j++){val[k*nR+j]+=val[k*nR+j-1];valF[k*nR+j]+=valF[k*nR+j-1];}",
+  },
+  {
+    why: "A line run within its ditch's breadth inside a house pulls that house down as surely as one run through it, so the trace charges it so, and a new circuit is drawn clear of a suburb's edge or beyond it rather than along it.",
+    find: "const j0=Math.max(0,Math.ceil((D-h-7-rMin)/RS)),j1=",
+    replace: "const j0=Math.max(0,Math.ceil((D-h-WALL_DITCH-rMin)/RS)),j1=",
+  },
+  {
+    why: "Says so.",
+    find: "/* a house standing on the line is pulled down for it (clearWallLine):",
+    replace: "/* a house standing on the line, or in the ditch and berm outside it (WALL_DITCH), is pulled down for it (clearWallLine):",
+  },
+  {
+    why: "The hoped-for ground is weighed at half a standing house's worth while the circuit it asks costs no more than the town and its lord can lay out (hope.budget); past that (or past four fifths of it, a fifth kept back for setting the line out on crests and banks, which lengthens it) it is weighed down, by halving, until the circuit is one they can pay for, and a town too poor for any headroom walls only what stands, as before.",
+    find: "  let open=solve(null),closed=open&&solve(open.path[0]);",
+    replace: "  if(hope&&futK.some(L=>L.length)){ // the hope at half a standing house, less while the wall it asks is more than the town and its lord can pay\n    const valH=val.slice(),metre=wallCost(s,AD()>=1150,1),at=w=>{for(let i=0;i<val.length;i++)val[i]=valH[i]+w*valF[i];},\n      line=()=>{let o=solve(null),c=o&&solve(o.path[0]);if(!o){const m=minJ.slice();minJ.fill(0);o=solve(null);c=o&&solve(o.path[0]);minJ.set(m);}return c||o;},\n      cost=P=>{if(!P)return 0;let L=0;for(let k=0;k<WALLN;k++){const k1=(k+1)%WALLN,r0=rMin+P.path[k]*RS,r1=rMin+P.path[k1]*RS;if(wetK[k]||wetK[k1]||old&&Math.abs(r0-old[k])<=RS*0.75&&Math.abs(r1-old[k1])<=RS*0.75)continue;L+=Math.hypot(dA*(r0+r1)/2,r1-r0);}return L*metre;}; // the new curtain's price: none where water is the wall or the old wall serves\n    const cap=hope.budget*0.8;let w=0.5;at(w);if(cost(line())>cap){let lo=0,hi=w;for(let t=0;t<6;t++){const m=(lo+hi)/2;at(m);if(cost(line())>cap)hi=m;else lo=m;}at(lo);} // a fifth kept back for setting the line out on its crests and banks\n  }\n  let open=solve(null),closed=open&&solve(open.path[0]);\n",
+  },
+  {
+    why: "Raising a wall pulls down what stands on its line and in its ditch outside, and one test (inWallStrip) says which houses those are for the trace's walls, a lord's plan and a player's alike.",
+    find: "function clearWallLine(s){ // houses standing on the new wall line are pulled down to make way for it\n  const C=s.pos,gone=[];\n  for(const b of s.buildings){\n    if(b.inst)continue;\n    let inn=0,out=0,near=false;\n    for(const c of obbCorners(b.x,b.z,b.w,b.d,b.rot)){const wd=dist2d(c.x,c.z,C.x,C.z)-wallRadAt(s,Math.atan2(c.z-C.z,c.x-C.x));if(Math.abs(wd)<7)near=true;if(wd<0)inn++;else out++;}\n    if(near||(inn&&out))gone.push(b);\n  }\n  return gone;\n}\n",
+    replace: "function inWallStrip(C,rad,b){ // whether a building stands on a wall's line (within 7 m inside it), in the ditch and berm kept open outside it (WALL_DITCH), or across it\n  const R={wallRad:rad};let inn=0,out=0;\n  for(const c of obbCorners(b.x,b.z,b.w,b.d,b.rot)){const wd=dist2d(c.x,c.z,C.x,C.z)-wallRadAt(R,Math.atan2(c.z-C.z,c.x-C.x));if(wd>-7&&wd<WALL_DITCH)return true;if(wd<0)inn++;else out++;}\n  return inn>0&&out>0;\n}\nfunction clearWallLine(s){ // houses standing on the new wall line, or in its ditch outside, are pulled down to make way for it\n  const gone=[];\n  for(const b of s.buildings)if(!b.inst&&inWallStrip(s.pos,s.wallRad,b))gone.push(b);\n  return gone;\n}\n",
+  },
+  {
+    why: "No house is built in a wall's ditch, as none is on a bastioned trace's glacis.",
+    find: "if(s.wallRad){const wd=wallSide(c.x,c.z);if(Math.abs(wd)<7)return false;if(s.bastions&&wd>0&&wd<70)return false;",
+    replace: "if(s.wallRad){const wd=wallSide(c.x,c.z);if(wd>-7&&wd<(s.bastions?70:WALL_DITCH))return false;",
+  },
+  {
+    why: "What a town walls for beyond what stands: the buildings its next generation will add (in the generated past the era to come, live a quarter again of what stands) and what it and its lord can lay out on the wall (live, the murage in its chest, which the town's bid for a wall requires; in the generated past a generation's murage at tickRepairs' rate, as much again in a capital from its lord), never more than the wall is worth to them (wallStake).",
+    find: "  const newCircuit=margin=>{",
+    replace: "  const wallHope=isLive=>{ // what the town walls for beyond what stands (traceWall's hope): the buildings its next generation will add and what it and its lord can lay out on the wall, never more than the wall is worth to them\n    const n=s.buildings.length,grow=isLive||curE+1>=E?Math.round(n*0.25):Math.max(Math.round(count*FRAC[curE+1])-n,Math.round(n*0.25));\n    return{grow,budget:Math.min(isLive?means(s):townWorth(s)*0.04*(0.5+townThreat(s))*(isCap?2:1),wallStake(s))};}; // live, the murage in its chest; in the generated past a generation's murage, as much again in a capital from its lord\n  const newCircuit=margin=>{\n",
+  },
+  {
+    why: "A circuit is traced for the town's hope as well as its houses.",
+    find: "    const oldW=s.wallR,oldNat=s.natDef;\n    traceWall(s,margin,old);",
+    replace: "    const oldW=s.wallR,oldNat=s.natDef;\n    traceWall(s,margin,old,wallHope(live));",
+  },
+  {
+    why: "So is the circuit a town bids for (wallBid), out of the murage in its chest.",
+    find: "traceWall(t,bast?20:14,s.wallRad);",
+    replace: "traceWall(t,bast?20:14,s.wallRad,wallHope(true));",
+  },
+  {
+    why: "What a wall is worth to the burghers, as their bid weighs it, is one reckoning (wallStake), shared by the bid and the trace's budget.",
+    find: "function circuitLen(s,fresh){",
+    replace: "function wallStake(s){return townThreat(s)*townWorth(s)*(s.wallRad?outsideFrac(s):1)*0.2;} // what a wall is worth to the burghers: the danger they feel on all that stands, or, for a wider circuit, on what stands outside the old\nfunction circuitLen(s,fresh){",
+  },
+  {
+    why: "The bid takes its stake from wallStake.",
+    find: "first=!s.wallRad,stake=townThreat(s)*townWorth(s)*(first?1:outsideFrac(s))*0.2,floor",
+    replace: "first=!s.wallRad,stake=wallStake(s),floor",
+  },
+  {
+    why: "A town's planned circuit buys out the houses in its ditch as well as on its line.",
+    find: "&&!b.inst&&lineHitsBldg(b,path,7));",
+    replace: "&&!b.inst&&(lineHitsBldg(b,path,7)||inWallStrip(s.pos,P.rad,b)));",
+  },
+  {
+    why: "So does a circuit the player draws.",
+    find: "const hit=s.buildings.filter(b=>{if(!live(b)||b.inst)return false;let inn=0,out=0,near=false;\n      for(const c of obbCorners(b.x,b.z,b.w,b.d,b.rot)){const wd=dist2d(c.x,c.z,C.x,C.z)-at(Math.atan2(c.z-C.z,c.x-C.x));if(Math.abs(wd)<7)near=true;if(wd<0)inn++;else out++;}return near||inn&&out;});",
+    replace: "const hit=s.buildings.filter(b=>live(b)&&!b.inst&&inWallStrip(C,rad,b)); // on its line or in its ditch",
+  },
+  {
+    why: "Its bill says so.",
+    find: "house${hit.length===1?'':'s'} on its line bought out:",
+    replace: "house${hit.length===1?'':'s'} on its line or in its ditch bought out:",
+  },
 ]);
 
 // Staged upstream simulation changes ready to copy back into Castle and Commons' index.html and to promote into

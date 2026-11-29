@@ -1926,8 +1926,8 @@ function frontFoot(c,arch,tier,rnd){ // a footprint set back from the street edg
    the bank where a river or the sea is close (the water is the moat), is
    left open where a cliff does the work, and simply crosses a river that
    runs through the town. Later growth spills out past the gates. */
-const WALLN=144;
-function traceWall(s,margin,old){ // old: the standing circuit, if any — reusing it costs next to nothing
+const WALLN=144,WALL_DITCH=24; // the bearings of a circuit; the breadth kept open outside a curtain, its ditch and the berm beyond, where no house may stand
+function traceWall(s,margin,old,hope){ // old: the standing circuit, if any — reusing it costs next to nothing; hope: what the town walls for beyond what stands (wallHope)
   const C=s.pos,raw=new Float32Array(WALLN);
   const across=b=>{const L=dist2d(C.x,C.z,b.x,b.z);for(let t=8;t<L;t+=6){const f=t/L;if(riverAt(lerp(C.x,b.x,f),lerp(C.z,b.z,f),0))return true;}return false;};
   /* Where the wall runs is a bargain, not a shape. Every house left outside is a loss to the town (a church, a hall
@@ -1950,22 +1950,39 @@ function traceWall(s,margin,old){ // old: the standing circuit, if any — reusi
     const a=Math.atan2(b.z-C.z,b.x-C.x),d=dist2d(b.x,b.z,C.x,C.z)+Math.max(b.w,b.d)*0.6;
     items[((Math.round(a/dA))%WALLN+WALLN)%WALLN].push({d,v:worth(b)});maxD=Math.max(maxD,d);
   }
-  const wetK=new Uint8Array(WALLN),nR=Math.max(2,Math.ceil((maxD+margin+12-rMin)/RS)+1),val=new Float32Array(WALLN*nR),mul=new Float32Array(WALLN*nR),minJ=new Int16Array(WALLN);
-  /* a house standing on the line is pulled down for it (clearWallLine): lost whole, where a house left outside loses only
+  /* A wall is raised for the town it will be as well as the one that stands: the burghers, and a lord who can pay, take in
+     the ground they mean to build on, so the next generation's houses stand inside it. That ground is the dearest the town
+     has not yet built (as its layout builds, by lvField's rents), taken until it holds the houses hoped for (hope.grow) at
+     40 to the hectare of a built quarter, and none across the river, where the wall keeps to the near bank. Each is weighed
+     at half a standing house, a hope and not yet a rent, and less while the wall it asks is more than they can pay (hope.budget). */
+  const futK=Array.from({length:WALLN},()=>[]);
+  if(hope&&hope.grow>0){
+    const F=lvField(s),AH=250,G=4,RB=24,R1=maxD+300,occ=new Map(),key=(k,r)=>Math.floor((((k%WALLN)+WALLN)%WALLN)/G)*1000+Math.floor((r-rMin)/RB),cand=[];
+    for(const b of s.buildings){if(b.removed||b.rural)continue;const r=dist2d(b.x,b.z,C.x,C.z);if(r>=rMin&&r<R1){const q=key(Math.round(Math.atan2(b.z-C.z,b.x-C.x)/dA),r);occ.set(q,(occ.get(q)||0)+Math.max(1,b.w*b.d/90));}} // what of each block of ground is built: a house, or a great building by its floor
+    for(let g=0;g<WALLN/G;g++)for(let r=rMin;r+RB<=R1;r+=RB){const a=(g*G+(G-1)/2)*dA,rc=r+RB/2,x=C.x+Math.cos(a)*rc,z=C.z+Math.sin(a)*rc,ci=toCell(x),cj=toCell(z),i=cIdx(ci,cj);
+      if(W.water[i]===1||W.h[i]<=1||slopeAt(ci,cj)>=0.35||riverAt(x,z,2)||lakeAt(s,x,z,0)||solid.some(o=>dist2d(x,z,o.x,o.z)<o.r))continue;
+      const free=G*dA*rc*RB/AH-(occ.get(key(g*G,r))||0);if(free>0.5)cand.push({g,r,x,z,free,rent:lvAtField(F,x,z,'res')});}
+    cand.sort((p,q)=>q.rent-p.rent);let left=hope.grow;
+    for(const c of cand){if(left<=0)break;if(across(c))continue;const h=Math.min(c.free,left);left-=h;maxD=Math.max(maxD,c.r+RB);
+      for(let q=0;q<G;q++)for(let t=0;t<RB;t+=RS)futK[c.g*G+q].push({d:c.r+t+RS/2,v:h/(G*RB/RS)});}
+  }
+  const wetK=new Uint8Array(WALLN),nR=Math.max(2,Math.ceil((maxD+margin+12-rMin)/RS)+1),val=new Float32Array(WALLN*nR),mul=new Float32Array(WALLN*nR),minJ=new Int16Array(WALLN),valF=new Float32Array(WALLN*nR);
+  /* a house standing on the line, or in the ditch and berm outside it (WALL_DITCH), is pulled down for it (clearWallLine): lost whole, where a house left outside loses only
      its protection, which the burghers reckon at a fifth of its worth. So a line through a house costs five times its value */
   const dem=new Float32Array(WALLN*nR),DEM=5,demAt=(k,r)=>dem[k*nR+clamp(Math.round((r-rMin)/RS),0,nR-1)];
   const gapH=Array.from({length:WALLN},()=>[]); // houses between sector g and g+1: a stretch of wall there sweeps the radii between its two ends
   for(const b of s.buildings){
     if(b.removed||b.inst||b.hill)continue;
     const D=dist2d(b.x,b.z,C.x,C.z),h=Math.hypot(b.w,b.d)/2,a=Math.atan2(b.z-C.z,b.x-C.x),da=Math.atan2(h,Math.max(D,1));
-    const j0=Math.max(0,Math.ceil((D-h-7-rMin)/RS)),j1=Math.min(nR-1,Math.floor((D+h+7-rMin)/RS));if(j0>j1)continue;
+    const j0=Math.max(0,Math.ceil((D-h-WALL_DITCH-rMin)/RS)),j1=Math.min(nR-1,Math.floor((D+h+7-rMin)/RS));if(j0>j1)continue;
     for(let q=Math.round((a-da)/dA);q<=Math.round((a+da)/dA);q++){const k=(q%WALLN+WALLN)%WALLN;for(let j=j0;j<=j1;j++)dem[k*nR+j]+=worth(b)*DEM;}
     for(let g=Math.floor((a-da)/dA);g<=Math.floor((a+da)/dA);g++)gapH[(g%WALLN+WALLN)%WALLN].push([j0,j1,worth(b)*DEM]);
   }
   const gapPen=(g,i,j)=>{let p=0;const lo=Math.min(i,j),hi=Math.max(i,j);for(const H of gapH[g])if(H[0]<=hi&&H[1]>=lo)p+=H[2];return p;};
   for(let k=0;k<WALLN;k++){
     for(const it of items[k]){const j0=clamp(Math.ceil((it.d+margin-rMin)/RS),0,nR-1);val[k*nR+j0]+=it.v;}
-    for(let j=1;j<nR;j++)val[k*nR+j]+=val[k*nR+j-1];
+    for(const it of futK[k]){const j0=clamp(Math.ceil((it.d+margin-rMin)/RS),0,nR-1);valF[k*nR+j0]+=it.v;} // the ground it hopes to build on
+    for(let j=1;j<nR;j++){val[k*nR+j]+=val[k*nR+j-1];valF[k*nR+j]+=valF[k*nR+j-1];}
     for(const p of s.places||[])if(!(s.villageOut&&p.vil))minJ[k]=Math.max(minJ[k],clamp(Math.ceil((placeReach(p,C,k*dA)+4+margin-rMin)/RS),0,nR-1)); // the market stays inside
     const ca=Math.cos(k*dA),sa=Math.sin(k*dA);
     for(let j=0;j<nR;j++){const r=rMin+j*RS,x=C.x+ca*r,z=C.z+sa*r;
@@ -1991,7 +2008,14 @@ function traceWall(s,margin,old){ // old: the standing circuit, if any — reusi
     const path=new Int16Array(WALLN);let j=bj;for(let k=WALLN;k>=1;k--){if(k<WALLN)path[k]=j;j=from[k-1][j];}path[0]=j;
     return{path,cost:bc};
   };
+  if(hope&&futK.some(L=>L.length)){ // the hope at half a standing house, less while the wall it asks is more than the town and its lord can pay
+    const valH=val.slice(),metre=wallCost(s,AD()>=1150,1),at=w=>{for(let i=0;i<val.length;i++)val[i]=valH[i]+w*valF[i];},
+      line=()=>{let o=solve(null),c=o&&solve(o.path[0]);if(!o){const m=minJ.slice();minJ.fill(0);o=solve(null);c=o&&solve(o.path[0]);minJ.set(m);}return c||o;},
+      cost=P=>{if(!P)return 0;let L=0;for(let k=0;k<WALLN;k++){const k1=(k+1)%WALLN,r0=rMin+P.path[k]*RS,r1=rMin+P.path[k1]*RS;if(wetK[k]||wetK[k1]||old&&Math.abs(r0-old[k])<=RS*0.75&&Math.abs(r1-old[k1])<=RS*0.75)continue;L+=Math.hypot(dA*(r0+r1)/2,r1-r0);}return L*metre;}; // the new curtain's price: none where water is the wall or the old wall serves
+    const cap=hope.budget*0.8;let w=0.5;at(w);if(cost(line())>cap){let lo=0,hi=w;for(let t=0;t<6;t++){const m=(lo+hi)/2;at(m);if(cost(line())>cap)hi=m;else lo=m;}at(lo);} // a fifth kept back for setting the line out on its crests and banks
+  }
   let open=solve(null),closed=open&&solve(open.path[0]);
+
   if(!open){minJ.fill(0);open=solve(null);closed=open&&solve(open.path[0]);} // no dry line keeps every square inside: let the water guard them rather than fall back to a circle through it
   const best=closed||open;
   const reach=new Float32Array(WALLN);if(!best)for(let k=0;k<WALLN;k++)for(let q=-2;q<=2;q++)for(const it of items[(k+q+WALLN)%WALLN])reach[k]=Math.max(reach[k],it.d); // no closed line at all: round each bearing's own outermost houses
@@ -2026,14 +2050,14 @@ function traceWall(s,margin,old){ // old: the standing circuit, if any — reusi
   }
   s.wallRad=rad;s.wallKind=kind;s.natDef=nat/WALLN;s.wallR=Math.max(...rad);s.wallKept=keepOld;
 }
-function clearWallLine(s){ // houses standing on the new wall line are pulled down to make way for it
-  const C=s.pos,gone=[];
-  for(const b of s.buildings){
-    if(b.inst)continue;
-    let inn=0,out=0,near=false;
-    for(const c of obbCorners(b.x,b.z,b.w,b.d,b.rot)){const wd=dist2d(c.x,c.z,C.x,C.z)-wallRadAt(s,Math.atan2(c.z-C.z,c.x-C.x));if(Math.abs(wd)<7)near=true;if(wd<0)inn++;else out++;}
-    if(near||(inn&&out))gone.push(b);
-  }
+function inWallStrip(C,rad,b){ // whether a building stands on a wall's line (within 7 m inside it), in the ditch and berm kept open outside it (WALL_DITCH), or across it
+  const R={wallRad:rad};let inn=0,out=0;
+  for(const c of obbCorners(b.x,b.z,b.w,b.d,b.rot)){const wd=dist2d(c.x,c.z,C.x,C.z)-wallRadAt(R,Math.atan2(c.z-C.z,c.x-C.x));if(wd>-7&&wd<WALL_DITCH)return true;if(wd<0)inn++;else out++;}
+  return inn>0&&out>0;
+}
+function clearWallLine(s){ // houses standing on the new wall line, or in its ditch outside, are pulled down to make way for it
+  const gone=[];
+  for(const b of s.buildings)if(!b.inst&&inWallStrip(s.pos,s.wallRad,b))gone.push(b);
   return gone;
 }
 function inPoly(poly,x,z){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];
@@ -2412,7 +2436,7 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
     for(const c of probe(f)){
       if(!(soft==='mill'?hAt(c.x,c.z)>SEA+0.8&&!riverAt(c.x,c.z,0)&&!lakeAt(s,c.x,c.z,0):soft?cellOK(c.x,c.z):buildable(c.x,c.z)))return false;
       if(inPlace(c.x,c.z,1.2))return false;
-      if(s.wallRad){const wd=wallSide(c.x,c.z);if(Math.abs(wd)<7)return false;if(s.bastions&&wd>0&&wd<70)return false;if(wd<0)inside++;else outside++;}
+      if(s.wallRad){const wd=wallSide(c.x,c.z);if(wd>-7&&wd<(s.bastions?70:WALL_DITCH))return false;if(wd<0)inside++;else outside++;}
       if(s.citadel&&dist2d(c.x,c.z,s.citadel.x,s.citadel.z)<s.citadel.S*0.85)return false;
       if(!soft&&s.bailey&&(dist2d(c.x,c.z,s.bailey.x,s.bailey.z)<wallRadAt(s.bailey,Math.atan2(c.z-s.bailey.z,c.x-s.bailey.x))+4||dist2d(c.x,c.z,s.motte.x,s.motte.z)<s.motte.r+7))return false;
       if(!soft&&s.ward&&dist2d(c.x,c.z,s.ward.x,s.ward.z)<casR(s,s.ward)+4)return false;
@@ -2983,10 +3007,14 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
   /* a wider circuit: what of the old wall still lies on the new line is kept; the stretches now inside the town
      go one of two ways. Where streets already cross it thickly the town wants the ground, and it is pulled down
      for a street along its line; a quiet stretch is built into, houses leaning into it and using its stone. */
+  const wallHope=isLive=>{ // what the town walls for beyond what stands (traceWall's hope): the buildings its next generation will add and what it and its lord can lay out on the wall, never more than the wall is worth to them
+    const n=s.buildings.length,grow=isLive||curE+1>=E?Math.round(n*0.25):Math.max(Math.round(count*FRAC[curE+1])-n,Math.round(n*0.25));
+    return{grow,budget:Math.min(isLive?means(s):townWorth(s)*0.04*(0.5+townThreat(s))*(isCap?2:1),wallStake(s))};}; // live, the murage in its chest; in the generated past a generation's murage, as much again in a capital from its lord
   const newCircuit=margin=>{
+
     const old=s.wallRad,oldKind=s.wallKind;
     const oldW=s.wallR,oldNat=s.natDef;
-    traceWall(s,margin,old);
+    traceWall(s,margin,old,wallHope(live));
     if(!old)return null;
     if(Array.from(s.wallKept).reduce((t,v)=>t+v,0)>WALLN*0.96){s.wallRad=old;s.wallKind=oldKind;s.wallR=oldW;s.natDef=oldNat;s.wallKept=null;return 'same';} // not worth a new circuit: the old one serves
     const runs=[];let run=[];const flush=()=>{if(run.length>=3)runs.push(run);run=[];};
@@ -3253,7 +3281,7 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
       live=false;return true;},
     wallPlan(){ // what wall() would raise now, traced on a copy of the town: the metres of new curtain and whether in stone (null: the old circuit still serves)
       const first=!s.wallRad,stone=constructionCapability(s,'stoneCurtain').available,bast=bastioned&&!first&&AD()>=1500&&stone;
-      const t=Object.assign({},s,{villageOut:first?(oldVil?true:s.villageOut):false});traceWall(t,bast?20:14,s.wallRad);
+      const t=Object.assign({},s,{villageOut:first?(oldVil?true:s.villageOut):false});traceWall(t,bast?20:14,s.wallRad,wallHope(true));
       if(!first&&Array.from(t.wallKept).reduce((a,v)=>a+v,0)>WALLN*0.96)return null;
       return{len:circuitLen(t,true),stone,rad:Array.from(t.wallRad),villageOut:t.villageOut};},
     fire(at){live=true;curE=E;fire(at);live=false;},
@@ -8789,15 +8817,14 @@ function planDraft(kind,stroke,payer,legacyWall=false){
     const c=inPoly(poly,s.pos.x,s.pos.z)?s:fortCircuits(s).filter(q=>q!==s&&inPoly(poly,q.x,q.z)).sort((a,b)=>a.wallR-b.wallR)[0];if(!c)return no('The wall must enclose the town or an existing castle.');const C=fortCenter(c),N=c===s?WALLN:c.wallRad.length;
     const rad=[];for(let k=0;k<N;k++)rad.push(Math.max(c===s?30:5,rayPolyR(poly,C.x,C.z,k/N*Math.PI*2)));
     const at=a=>{const f=((a/(Math.PI*2))%1+1)%1*N,i=Math.floor(f)%N,t=f-Math.floor(f);return lerp(rad[i],rad[(i+1)%N],t);};
-    const hit=s.buildings.filter(b=>{if(!live(b)||b.inst)return false;let inn=0,out=0,near=false;
-      for(const c of obbCorners(b.x,b.z,b.w,b.d,b.rot)){const wd=dist2d(c.x,c.z,C.x,C.z)-at(Math.atan2(c.z-C.z,c.x-C.x));if(Math.abs(wd)<7)near=true;if(wd<0)inn++;else out++;}return near||inn&&out;});
+    const hit=s.buildings.filter(b=>live(b)&&!b.inst&&inWallStrip(C,rad,b)); // on its line or in its ditch
     const bad=s.buildings.find(b=>{if(!live(b)||!b.inst||b.hill)return false;let inn=0,out=0;for(const c of obbCorners(b.x,b.z,b.w+4,b.d+4,b.rot||0)){if(dist2d(c.x,c.z,C.x,C.z)<at(Math.atan2(c.z-C.z,c.x-C.x)))inn++;else out++;}return inn&&out;}); // only if the line truly crosses it
     if(bad)return no(`The wall would run through ${named(bad)}; take it round.`);
     const stone=AD()>=1150,need=stone?Math.round(per*0.25):0,have=Math.min(need,s.stores.stone||0),carted=Math.round((need-have)*0.6);
     const comp=hit.reduce((t,b)=>t+planComp(b),0),works=Math.round(per*(stone?2.4:0.8)),land=planLand(resample(poly,12),12*14).c,total=comp+works+carted+land;
     const inside=s.buildings.filter(b=>live(b)&&RESID.has(b.arch)&&dist2d(b.x,b.z,C.x,C.z)<at(Math.atan2(b.z-C.z,b.x-C.x))).length,all=s.buildings.filter(b=>live(b)&&RESID.has(b.arch)).length;
     return{ok:true,kind,si,circuit:c,rad,stone,need,hit,comp,works:works+carted,land,total,first:Math.min(total,land+(hit[0]?planComp(hit[0]):0)),days:Math.round(120+per/6),
-      title:`A ${stone?'stone wall':'palisade and ditch'} of ${(per/1000).toFixed(2)} km about ${c===s?s.name:'the castle of '+s.name}`,lines:[`it takes in ${inside} of ${all} houses`,`${hit.length} house${hit.length===1?'':'s'} on its line bought out: ${comp.toLocaleString()} gold`,land?`ground for the ditch: ${land.toLocaleString()}`:'',`${stone?'masons and stone'+(carted?' (some carted in)':''):'labour and timber'}: ${(works+carted).toLocaleString()}`].filter(Boolean)};}
+      title:`A ${stone?'stone wall':'palisade and ditch'} of ${(per/1000).toFixed(2)} km about ${c===s?s.name:'the castle of '+s.name}`,lines:[`it takes in ${inside} of ${all} houses`,`${hit.length} house${hit.length===1?'':'s'} on its line or in its ditch bought out: ${comp.toLocaleString()} gold`,land?`ground for the ditch: ${land.toLocaleString()}`:'',`${stone?'masons and stone'+(carted?' (some carted in)':''):'labour and timber'}: ${(works+carted).toLocaleString()}`].filter(Boolean)};}
   if(kind==='quarter'){
     if(area<4000)return no('Too small for a quarter: paint a square instead.');if(area>160000)return no('Too great for one quarter.');
     const lines=planGrid(s,poly);if(!lines.length)return no('There is no buildable ground in the loop.');
@@ -8913,6 +8940,7 @@ function wallRate(s){ // a metre of curtain in houses' protection, at the town's
 function townWorth(s){ // current houses and shops at 25 years' rents: what a wall protects
   const shared=typeof LV_NATIVE!=='undefined'&&propValue===LV_NATIVE.property&&propValueField===LV_NATIVE.propertyField&&lvAtField===LV_NATIVE.atField&&useOf===LV_NATIVE.use,F=shared?lvField(s):null;let v=0;
   for(const b of s.buildings)if(b.state==='sound'&&!b.inst)v+=shared?propValueField(b,F):propValue(b);return v*25;}
+function wallStake(s){return townThreat(s)*townWorth(s)*(s.wallRad?outsideFrac(s):1)*0.2;} // what a wall is worth to the burghers: the danger they feel on all that stands, or, for a wider circuit, on what stands outside the old
 function circuitLen(s,fresh){ // metres of curtain a circuit needs: none where a cliff is the wall; fresh: only the stretches not already standing
   if(!s.wallRad)return 2*Math.PI*Math.max(80,(s.extentR||s.radius||90));let L=0;
   const n=s.wallRad.length;for(let k=0;k<n;k++){if(s.wallKind&&s.wallKind[k]===1||fresh&&s.wallKept&&s.wallKept[k])continue;const k1=(k+1)%n,a0=k/n*Math.PI*2,a1=(k+1)/n*Math.PI*2;
@@ -17047,10 +17075,10 @@ function outsideFrac(s){ // how much of the town now stands outside its wall
 }
 function wallBid(s,L){ // cheap actual murage and risk eligibility precedes a fresh native circuit survey
   if(s.wallSections?.some(w=>!w.razed)||s.siegeBy||s.kind==='village'||(W.projects||[]).some(q=>!q.dead&&q.type==='plan'&&q.si===W.settlements.indexOf(s)&&q.kind==='wall'))return null;
-  const first=!s.wallRad,stake=townThreat(s)*townWorth(s)*(first?1:outsideFrac(s))*0.2,floor=wallCost(s,false,60);if(stake<floor||means(s)<floor)return null;
+  const first=!s.wallRad,stake=wallStake(s),floor=wallCost(s,false,60);if(stake<floor||means(s)<floor)return null;
   let P=L.live.wallPlan();if(!P){if(s.walls!==1||!constructionCapability(s,'stoneCurtain').available)return null;P={stone:true,sameSite:true,len:circuitLen(s),rad:Array.from(s.wallRad)};}const cost=wallCost(s,P.stone,P.len);if((P.sameSite?townThreat(s)*townWorth(s)*0.1:stake)<cost||means(s)<cost)return null;
   const path=P.rad.map((r,k)=>({x:s.pos.x+Math.cos(k/P.rad.length*Math.PI*2)*r,z:s.pos.z+Math.sin(k/P.rad.length*Math.PI*2)*r}));path.push({...path[0]});
-  const hit=P.sameSite?[]:s.buildings.filter(b=>!b.removed&&b.state!=='gone'&&!b.inst&&lineHitsBldg(b,path,7));
+  const hit=P.sameSite?[]:s.buildings.filter(b=>!b.removed&&b.state!=='gone'&&!b.inst&&(lineHitsBldg(b,path,7)||inWallStrip(s.pos,P.rad,b)));
   return{ok:true,kind:'wall',automatic:true,si:W.settlements.indexOf(s),circuit:s,rad:P.rad,stone:P.stone,sameSite:P.sameSite,need:P.stone?P.len*0.25:0,hit,works:cost,days:Math.max(60,120+P.len/6),title:`A ${P.stone?'stone wall':'palisade'} about ${s.name}`};
 }
 function townWallProposal(s){const D=wallBid(s,s._lay);return D?planProjectCommission(D,s.owner,s):null;}
