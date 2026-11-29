@@ -19,7 +19,7 @@ import {
 import { vegetationProbability } from './vegetation.js';
 import { readCrossingRiver } from './river-water.js';
 import { nativeOwnGroundFor } from './native-towns.js';
-import { BOARD_PLACEHOLDERS, OLD_WORLD_CITIES, boardTownHeld, oldWorldCountry, oldWorldCityNear, oldWorldPeople, oldWorldPortOnCity, runtimeBoardPortKey } from './old-world.js';
+import { BOARD_PLACEHOLDERS, OLD_WORLD_CITIES, boardTownHeld, oldWorldCityOf, oldWorldCountry, oldWorldCityNear, oldWorldPeople, oldWorldPortOnCity, runtimeBoardPortKey } from './old-world.js';
 import { CITY_BLOCK_FLOATS } from './old-world-city.js';
 import { createInlandWaterSampler } from './inland-water.js';
 import { createPartAssemblyCatalog } from './part-assembly.js';
@@ -5951,7 +5951,7 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
     mesh,
     beaches,
     port,
-    city: cityPlan ? { blocks: cityPlan.blocks, count: cityPlan.count, typed: cityPlan.typed, typedTypes: cityPlan.typedTypes, typedCount: cityPlan.typedCount, typedBlocks: cityPlan.typedBlocks, typedAttached: cityPlan.typedAttached ?? null, typedRefs: cityPlan.typedRefs ?? null, typedNames: cityPlan.typedNames ?? null, boardBuildings: cityPlan.boardBuildings ?? null, stats: cityPlan.stats } : null,
+    city: oldWorldCityOf(cityPlan),
     // Where Castle and Commons' model founded this coast: what the GPU stamps onto the ground's colours.
     board: country?.board ?? null,
     inlandWater: country?.inlandWater ?? null,

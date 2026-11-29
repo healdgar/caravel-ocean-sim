@@ -12,7 +12,7 @@ import {foreshorePalmPlacement} from './forest-trunks.js';
 import {createPortFractures} from './building-fracture.js';
 import {bridgeDeckYAt,bridgeSurfaceAt,layTownStreets,paveCityStreets,streetEdgeAt,waterfrontDeckYAt} from './town-streets.js';
 import {layPortProps} from './port-props.js';
-import {bakedBoardFor,oldWorldCountry,refreshOldWorldBoardCountry,registerBakedBoard,syncOldWorldHeights} from './old-world.js';
+import {bakedBoardFor,oldWorldCityOf,oldWorldCountry,refreshOldWorldBoardCountry,registerBakedBoard,syncOldWorldHeights} from './old-world.js';
 import {nativeOwnGroundFor} from './native-towns.js';
 import {boardAsKept,keptBoard} from './board-keep.js';
 import {bakedBoardAsset,resolveBakedBoardYear} from './board-model.js';
@@ -2688,19 +2688,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       }
       rebindNearTownField(portObj.streets);
     }
-    const nextBaseCity=country.plan?{
-      blocks:country.plan.blocks,
-      count:country.plan.count,
-      typed:country.plan.typed,
-      typedTypes:country.plan.typedTypes,
-      typedCount:country.plan.typedCount,
-      typedBlocks:country.plan.typedBlocks,
-      typedAttached:country.plan.typedAttached??null,
-      typedRefs:country.plan.typedRefs??null,
-      typedNames:country.plan.typedNames??null,
-      boardBuildings:country.plan.boardBuildings??null,
-      stats:country.plan.stats,
-    }:null;
+    const nextBaseCity=oldWorldCityOf(country.plan);
     proceduralPack.board=country.board??null;
     proceduralPack.inlandWater=country.inlandWater??null;
     proceduralPack.city=nextBaseCity;

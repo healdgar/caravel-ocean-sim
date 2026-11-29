@@ -458,6 +458,13 @@ export function runtimeBoardFor({ region, heights, port }) {
   return asked && { port: runtimeBoardPortKey(region) ?? BOARD_PLACEHOLDERS.port, year: asked.year, request: asked.request, runtime: true, world: null };
 }
 
+// What of a city's plan (js/old-world-board.js) the world keeps to draw and name it: its blocks and typed things, what
+// each stands for and is called, the record's own tables and the tally; not what laying it out needed. Null for none.
+const OLD_WORLD_CITY_KEPT = Object.freeze(['blocks', 'count', 'typed', 'typedTypes', 'typedCount', 'typedBlocks', 'typedAttached', 'typedRefs', 'typedNames', 'boardBuildings', 'stats']);
+export function oldWorldCityOf(plan) {
+  return plan ? Object.fromEntries(OLD_WORLD_CITY_KEPT.map((key) => [key, plan[key] ?? null])) : null;
+}
+
 // The country a board founded on a region's ground, or null where none stands and the rules of a wild shore hold.
 // One is made per elevation field and kept, since land cover, ground colour and planting all ask.
 export function oldWorldCountry(region, heights, port = null) {
