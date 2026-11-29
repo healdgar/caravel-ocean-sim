@@ -1974,7 +1974,7 @@ function traceWall(s,margin,old){ // old: the standing circuit, if any — reusi
     let top=nR-1;while(top>=0&&mul[k*nR+top]===Infinity)top--;if(top>=0&&top<minJ[k])minJ[k]=top; // a green or market at the water's edge: the water guards that side, the wall need not stand in it
     if(top<0){wetK[k]=1;minJ[k]=0;for(let j=0;j<nR;j++){const r=rMin+j*RS,x=C.x+ca*r,z=C.z+sa*r;if(!solid.some(o=>dist2d(x,z,o.x,o.z)<(o.wallRad?castleRadius(o,Math.atan2(z-o.z,x-o.x)):o.r)))mul[k*nR+j]=0;}} // no dry ground on this bearing at all: the water is its wall, and the line may cross it anywhere
   }
-  const lam=0.35,MAXJ=10; // value of a house in metres of wall; how far the line may step out between sectors
+  const lam=wallRate(s),MAXJ=10; // a metre of wall in houses' protection at the town's own prices; how far the line may step out between sectors
   const solve=fix=>{ // forward pass round the circle; with fix set, it must close where it began
     let cost=new Float64Array(nR).fill(Infinity);const from=[];
     for(let j=minJ[0];j<nR;j++)if(fix==null||j===fix)if(mul[j]<Infinity)cost[j]=-val[j];
@@ -8887,6 +8887,9 @@ function siegeEngines(a,s){return a?technologyArmySiegeWork(a,s):0;} // actual c
 function townThreat(s){ // how much danger the burghers feel: raids, sieges and wars remembered, a border, robbers about; never quite none
   let th=0.12;if(s.raidedUntil>day()-720)th+=0.6;if(s.lastSiegeDay>day()-3600)th+=0.5;if(houseAtWar(s.owner))th+=0.4;if(s.role==='border')th+=0.3;
   for(const c of W.banditCamps||[])if(dist2d(c.x,c.z,s.pos.x,s.pos.z)<2000*MAPK)th+=0.15;return Math.min(th,2);}
+function wallRate(s){ // a metre of curtain in houses' protection, at the town's own prices: what the metre costs (wallCost, in stone from the stone era) over the danger the burghers feel (townThreat) on a fifth of the mean house's worth (townWorth's 25 years' rents). A rich or frightened town walls wide; a poor one at peace only its densest quarter
+  let n=0;for(const b of s.buildings)if(b.state==='sound'&&!b.inst)n++; // the houses townWorth reckons
+  const guard=townThreat(s)*0.2*townWorth(s)/Math.max(1,n);return guard>0?clamp(wallCost(s,AD()>=1150,1)/guard,0.02,2):0.35;}
 function townWorth(s){ // current houses and shops at 25 years' rents: what a wall protects
   const shared=typeof LV_NATIVE!=='undefined'&&propValue===LV_NATIVE.property&&propValueField===LV_NATIVE.propertyField&&lvAtField===LV_NATIVE.atField&&useOf===LV_NATIVE.use,F=shared?lvField(s):null;let v=0;
   for(const b of s.buildings)if(b.state==='sound'&&!b.inst)v+=shared?propValueField(b,F):propValue(b);return v*25;}
@@ -13326,8 +13329,12 @@ function lvJobs(s){ // where the town's work is, and how many hands each place e
     if(w)J.push([b.x,b.z,w]);}
   for(const p of s.places||[])if(p.kind==='market')J.push([p.x,p.z,10]);
   return J;}
+function lvReach(s){ // how far round its centre a town's land is valued: its wall, its recorded extent, or as far as nine buildings in ten of it now stand (extent's 0.92, counted by the 16 m cell), whichever is widest, and a margin of fields
+  const C=s.pos,d=[];let far=0;for(const b of s.buildings)if(!b.removed&&b.state!=='gone'){const r=dist2d(b.x,b.z,C.x,C.z);d.push(r);if(r>far)far=r;}
+  let reach=0;if(d.length){const bins=new Uint32Array(Math.floor(far/LVC)+1),want=Math.ceil(d.length*0.92);for(const r of d)bins[Math.floor(r/LVC)]++;let k=0,c=bins[0];while(c<want&&k<bins.length-1)c+=bins[++k];reach=(k+1)*LVC;}
+  return Math.max(s.wallR||0,s.extentR||s.radius||100,reach)+90;}
 function lvInputs(s){
-  const R=Math.max(s.wallR||0,(s.extentR||s.radius||100))+90,x0=s.pos.x-R,z0=s.pos.z-R,n=Math.ceil(2*R/LVC),N=n*n,J=lvJobs(s),H=[];
+  const R=lvReach(s),x0=s.pos.x-R,z0=s.pos.z-R,n=Math.ceil(2*R/LVC),N=n*n,J=lvJobs(s),H=[];
   for(const b of s.buildings)if(!b.removed&&b.state==='sound'&&RESID.has(b.arch))H.push([b.x,b.z,1]);
   const M=(s.places||[]).filter(p=>p.kind==='market').map(p=>({x:p.x,z:p.z})),NU=s.buildings.filter(b=>!b.removed&&(b.arch==='tannery'||b.arch==='dyer')).map(b=>({x:b.x,z:b.z})),streets=[];
   const key=[R,x0,z0,n,N,J.length];for(const q of J)key.push(q[0],q[1],q[2]);key.push(H.length);for(const q of H)key.push(q[0],q[1],q[2]);key.push(M.length);for(const q of M)key.push(q.x,q.z);key.push(NU.length);for(const q of NU)key.push(q.x,q.z);
@@ -13371,7 +13378,7 @@ function lvField(s){
   if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,walls,fear,value});s._lvf=value;}return value;}
 function lvCold(s){
   const query=QUERY_LAND_VALUES;
-  const R=Math.max(s.wallR||0,(s.extentR||s.radius||100))+90,x0=s.pos.x-R,z0=s.pos.z-R,n=Math.ceil(2*R/LVC),N=n*n;
+  const R=lvReach(s),x0=s.pos.x-R,z0=s.pos.z-R,n=Math.ceil(2*R/LVC),N=n*n;
   const job=new Float32Array(N),hh=new Float32Array(N),mk=new Float32Array(N),ft=new Float32Array(N),nu=new Float32Array(N);
   const J=lvBin(lvJobs(s),32),H0=[];for(const b of s.buildings)if(!b.removed&&b.state==='sound'&&RESID.has(b.arch))H0.push([b.x,b.z,1]);const H=lvBin(H0,32);
   const M=(s.places||[]).filter(p=>p.kind==='market'),NU=s.buildings.filter(b=>!b.removed&&(b.arch==='tannery'||b.arch==='dyer'));

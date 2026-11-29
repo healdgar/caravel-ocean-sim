@@ -293,6 +293,34 @@ dutch:{
     replace: 'if(keepOld[k]){lo[k]=hi[k]=rad[k]=old[k];kind[k]=s.wallKind?s.wallKind[k]:0;continue;} // the standing wall stays where it is\n' +
       '    if(wetK[k]){kind[k]=2;continue;} // no dry ground on this bearing: its water is its wall',
   },
+  {
+    why: 'The wall\'s bargain was struck at one rate everywhere, a house\'s protection worth 2.9 metres of wall, so a capital of rich houses was walled as meanly as a poor town, and a town that outgrew its first wall never found it worth walling again (Lisbon\'s stayed round its 52 oldest houses while 3,000 grew outside). It is now struck at the town\'s own prices, as its bid for a wall is (wallBid): a metre of curtain at what the economy charges for it (wallCost, in stone from the stone era), against the danger the burghers feel on a fifth of the mean house\'s worth (townThreat, townWorth\'s 25 years\' rents).',
+    find: "function townWorth(s){ // current houses and shops at 25 years' rents: what a wall protects",
+    replace: "function wallRate(s){ // a metre of curtain in houses' protection, at the town's own prices: what the metre costs (wallCost, in stone from the stone era) over the danger the burghers feel (townThreat) on a fifth of the mean house's worth (townWorth's 25 years' rents). A rich or frightened town walls wide; a poor one at peace only its densest quarter\n" +
+      "  let n=0;for(const b of s.buildings)if(b.state==='sound'&&!b.inst)n++; // the houses townWorth reckons\n" +
+      "  const guard=townThreat(s)*0.2*townWorth(s)/Math.max(1,n);return guard>0?clamp(wallCost(s,AD()>=1150,1)/guard,0.02,2):0.35;}\n" +
+      "function townWorth(s){ // current houses and shops at 25 years' rents: what a wall protects",
+  },
+  {
+    why: 'The trace takes its rate from wallRate.',
+    find: 'const lam=0.35,MAXJ=10; // value of a house in metres of wall; how far the line may step out between sectors',
+    replace: 'const lam=wallRate(s),MAXJ=10; // a metre of wall in houses\' protection at the town\'s own prices; how far the line may step out between sectors',
+  },
+  {
+    why: 'The town\'s land was valued over a square sized by the extent it records (extentR), and that is set only when its layout is finished: all through its generated past the square was a hamlet\'s, 240 m across Lisbon\'s 2.5 km, so nine houses in ten stood "beyond the town" at three tenths of their rent, and every bargain priced by rents (the wall, a landlord\'s house, a lane) was struck in a town worth a quarter of what it was. The square now reaches as far as the town\'s own buildings do, nine in ten and a little more (extent\'s measure), whenever it is asked, so the generated past and the lived years value the same houses alike.',
+    find: 'function lvInputs(s){\n',
+    replace: 'function lvReach(s){ // how far round its centre a town\'s land is valued: its wall, its recorded extent, or as far as nine buildings in ten of it now stand (extent\'s 0.92, counted by the 16 m cell), whichever is widest, and a margin of fields\n' +
+      "  const C=s.pos,d=[];let far=0;for(const b of s.buildings)if(!b.removed&&b.state!=='gone'){const r=dist2d(b.x,b.z,C.x,C.z);d.push(r);if(r>far)far=r;}\n" +
+      '  let reach=0;if(d.length){const bins=new Uint32Array(Math.floor(far/LVC)+1),want=Math.ceil(d.length*0.92);for(const r of d)bins[Math.floor(r/LVC)]++;let k=0,c=bins[0];while(c<want&&k<bins.length-1)c+=bins[++k];reach=(k+1)*LVC;}\n' +
+      '  return Math.max(s.wallR||0,s.extentR||s.radius||100,reach)+90;}\n' +
+      'function lvInputs(s){\n',
+  },
+  {
+    why: 'Both the field and its cold reckoning take their square from lvReach.',
+    find: 'const R=Math.max(s.wallR||0,(s.extentR||s.radius||100))+90,x0=s.pos.x-R,z0=s.pos.z-R,n=Math.ceil(2*R/LVC),N=n*n',
+    replace: 'const R=lvReach(s),x0=s.pos.x-R,z0=s.pos.z-R,n=Math.ceil(2*R/LVC),N=n*n',
+    count: 2,
+  },
 ]);
 
 // Staged upstream simulation changes ready to copy back into Castle and Commons' index.html and to promote into
