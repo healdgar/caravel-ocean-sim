@@ -327,6 +327,9 @@ dutch:{
     replace: `  let dearF=null,dearTop=1;const dearAgain=()=>{dearF=null;}; // how dear a lot's ground is, 0 to 1 of the dearest in the town: the economy's rent of a home there (lvField), read again each year and whenever the layout asks
   const dearOf=p=>{if(isVil)return 0;if(!dearF||dearF.y!==year()){dearF=lvField(s);dearTop=1e-6;for(const v of dearF.res)if(v>dearTop)dearTop=v;}const x=p.mx??p.x,z=p.mz??p.z,F=dearF,n=F.cells,u=clamp((x-F.x0)/LVC-0.5,0,n-1),v=clamp((z-F.z0)/LVC-0.5,0,n-1),i=Math.min(n-2,Math.floor(u)),j=Math.min(n-2,Math.floor(v)),a=u-i,b=v-j,R=F.res,k=j*n+i; // read smoothly between the cells, so a street's rent falls evenly along it
     const r=(R[k]*(1-a)+R[k+1]*a)*(1-b)+(R[k+n]*(1-a)+R[k+n+1]*a)*b,out=Math.max(Math.abs(x-F.x0-n*LVC/2),Math.abs(z-F.z0-n*LVC/2))>n*LVC/2?0.3:1;return r*out/dearTop;};
+  const accessM=new WeakMap(),access=(c,g=streetGraph(s))=>{const m=accessM.get(c);if(m&&m.g===g&&m.q===c.st.planQ)return m.v;const v=frontageAccess(s,c,g);accessM.set(c,{g,q:c.st.planQ,v});return v;}; // whether a lot here meets the streets, read once while they stand as they are
+  const covered=c=>{if(isVil)return false;const px=-c.uz*c.side,pz=c.ux*c.side,set=c.hw+4.05,F={x:c.mx+px*set,z:c.mz+pz*set,w:4.6,d:3,rot:-Math.atan2(c.uz,c.ux)}; // the ground any town lot here would take (the narrowest, shallowest house, set furthest back): built on, no lot here can stand
+    for(const o of placed.near(F.x,F.z,Math.hypot(F.w,F.d)/2))if(!o.removed&&obbOverlap(F,o))return true;return false;};
   const gapFor=c=>`,
   },
   {
@@ -351,7 +354,7 @@ dutch:{
   {
     why: 'A fill may be held to ground at least so dear.',
     find: 'const fill=(target,maxD)=>{\n    const all=[];\n    for(const st of s.streets)if(!st.hidden)for(const c of candsOf(st))if(!c.done&&c.d<maxD&&frontageAccess(s,c))all.push(c);',
-    replace: 'const fill=(target,maxD,floor=0)=>{ // floor: no lot on ground cheaper than this share of the dearest\n    const all=[];\n    for(const st of s.streets)if(!st.hidden)for(const c of candsOf(st))if(!c.done&&c.d<maxD&&(floor<=0||dearOf(c)>=floor)&&frontageAccess(s,c))all.push(c);',
+    replace: 'const fill=(target,maxD,floor=0)=>{ // floor: no lot on ground cheaper than this share of the dearest\n    const all=[],g=streetGraph(s); // a fill builds houses, not streets: one graph serves it throughout\n    for(const st of s.streets)if(!st.hidden)for(const c of candsOf(st))if(!c.done&&c.d<maxD&&(floor<=0||dearOf(c)>=floor)&&access(c,g))all.push(c);',
   },
   {
     why: 'Lanes are cut from the dearest ground first, and a lane may be held to ground at least so dear.',
@@ -369,12 +372,9 @@ dutch:{
     replace: 'for(const o of starts)o.k=o.d+rr()*60-Rmax*dearOf(o.p);starts.sort((a,b)=>a.k-b.k); // the dearest ground first, then the nearest, give or take:',
   },
   {
-    why: 'A lane opened only through a gap in the frontage, so once a street was built up house against house nothing could reach the ground behind it, and the middles of a town\'s blocks lay empty, 100 to 200 m across. On dear ground a lane into them may now be had as a town\'s closes and wynds were: one plot of the frontage is bought whole and cleared for its mouth, its house and the shed in its yard (never a church, a hall or a work), where no gap will serve. Only while the town is held to its dear ground (floor), so never in play, where a cut street is bought by its own reckoning.',
-    find: '      if(!lane)continue;\n      addStreet(lane,hw,\'lane\',{hidden});made++;',
-    replace: '      if(!lane&&floor>0){const q=o.p,m={x:q.x+Math.cos(hd)*(o.st.hw+2),z:q.z+Math.sin(hd)*(o.st.hw+2)},yard={x:q.x+Math.cos(hd)*(o.st.hw+26),z:q.z+Math.sin(hd)*(o.st.hw+26)},pull=laneBlockers(q,yard,hw),homes=pull.filter(b=>HOME.has(b.arch)||b.arch===\'shop\'); // a plot bought whole for the mouth of a close: its house, and the shed in its yard\n' +
-      '        if(pull.length&&pull.length<=2&&homes.length<=1&&pull.every(b=>!stands(b)&&(homes.includes(b)||b.arch===\'shed\'))&&buildable(m.x,m.z)&&!nearStreet(m.x,m.z,0.5,o.st)){for(const b of pull)b.removed=true;const r=walk(m.x,m.z,hd,len,o.st,hw);for(const b of pull)b.removed=false;\n' +
-      '          if(r.pts.length>=4||r.joined){pull.forEach(unplace);built=s.buildings.length;lane=[q,m,...r.pts];}}}\n' +
-      '      if(!lane)continue;\n      addStreet(lane,hw,\'lane\',{hidden});made++;',
+    why: 'Into the dear ground of a built-up town a lane seldom goes: its mouth wants a gap in the frontage wider than a plot, and behind the frontage it soon meets the backs of the next street\'s houses, so the middles of a town\'s blocks lay empty, 100 to 200 m across. Its yards were reached as a town\'s were, by closes and wynds: where no lane will go into dear ground, a close is cut, 2.6 m wide, as short as the yards behind allow (16 m), as near as 16 m to the next, through a gap in the frontage or through a plot bought whole, its house and the sheds of its yard (never a church, a hall or a work). Only while the town is held to its dear ground (floor), so never in play, where a cut street is bought by its own reckoning.',
+    find: '      if(s.streets.some(t=>t!==o.st&&t.kind===\'lane\'&&(dist2d(t.pts[0].x,t.pts[0].z,o.p.x,o.p.z)<40||dist2d(t.pts[t.pts.length-1].x,t.pts[t.pts.length-1].z,o.p.x,o.p.z)<25)))continue;\n      const side=rr()<0.5?1:-1,hd=Math.atan2(o.tz,o.tx)+side*Math.PI/2+(rr()-0.5)*0.5,len=40+rr()*120,hw=HW*0.78;\n      let lane=null;\n      for(const M of mouths(o.p,o.a,o.b,hd,o.st.hw+2,o.st,hw)){const r=walk(M.m.x,M.m.z,hd,len,o.st,hw);if(r.pts.length>=4||r.joined){lane=[M.p,M.m,...r.pts];break;}}\n      if(!lane)continue;\n      addStreet(lane,hw,\'lane\',{hidden});made++;',
+    replace: '      const crowd=(a,b)=>s.streets.some(t=>t!==o.st&&t.kind===\'lane\'&&(dist2d(t.pts[0].x,t.pts[0].z,o.p.x,o.p.z)<a||dist2d(t.pts[t.pts.length-1].x,t.pts[t.pts.length-1].z,o.p.x,o.p.z)<b)),wide=!crowd(40,25);\n      if(!wide&&!(floor>0&&!crowd(16,10)))continue; // a close may open nearer its neighbours than a lane\n      const side=rr()<0.5?1:-1,hd=Math.atan2(o.tz,o.tx)+side*Math.PI/2+(rr()-0.5)*0.5,len=40+rr()*120,hw=HW*0.78;\n      let lane=null,lw=hw;\n      if(wide)for(const M of mouths(o.p,o.a,o.b,hd,o.st.hw+2,o.st,hw)){const r=walk(M.m.x,M.m.z,hd,len,o.st,hw);if(r.pts.length>=4||r.joined){lane=[M.p,M.m,...r.pts];break;}}\n      if(!lane&&floor>0){const cw=1.3; // where no lane will go into dear ground, a close: a narrow way into the yards behind, as short as they allow, through a gap in the frontage or a plot bought whole (its house and the sheds of its yard)\n        for(const M of mouths(o.p,o.a,o.b,hd,o.st.hw+2,o.st,cw)){const r=walk(M.m.x,M.m.z,hd,len,o.st,cw);if(r.pts.length>=2||r.joined){lane=[M.p,M.m,...r.pts];lw=cw;break;}}\n        if(!lane){const q=o.p,m={x:q.x+Math.cos(hd)*(o.st.hw+2),z:q.z+Math.sin(hd)*(o.st.hw+2)},yard={x:q.x+Math.cos(hd)*(o.st.hw+24),z:q.z+Math.sin(hd)*(o.st.hw+24)},pull=laneBlockers(q,yard,cw),homes=pull.filter(b=>HOME.has(b.arch)||b.arch===\'shop\');\n          if(pull.length&&pull.length<=3&&homes.length<=1&&pull.every(b=>!stands(b)&&(homes.includes(b)||b.arch===\'shed\'))&&buildable(m.x,m.z)&&!nearStreet(m.x,m.z,0.5,o.st)){for(const b of pull)b.removed=true;const r=walk(m.x,m.z,hd,len,o.st,cw);for(const b of pull)b.removed=false;\n            if(r.pts.length>=2||r.joined){pull.forEach(unplace);built=s.buildings.length;lane=[q,m,...r.pts];lw=cw;}}}}\n      if(!lane)continue;\n      addStreet(lane,lw,\'lane\',{hidden});made++;',
   },
   {
     why: 'Each age, the town builds on its dear ground before its cheap: when the frontage of its dear ground is taken, lanes are cut into the ground behind it, and their frontage is built, before the town is let onto cheaper ground, the rents read again as it stands. A town so packs its core and thins outward by its own rents (Alonso\'s bid-rent, at street scale), instead of running out along its roads.',
@@ -395,6 +395,36 @@ dutch:{
       "        {let to=0,slack=1e9;for(const o of placed.near(f.x,f.z,front+10)){if(o.removed||o.state==='gone'||!o.back||o.st!==c.st)continue; // against the nearer burgher house on this side of the street\n" +
       "          const al=(o.x-f.x)*c.ux+(o.z-f.z)*c.uz,ac=(o.x-f.x)*px+(o.z-f.z)*pz,sl=Math.abs(al)-(f.d+o.d)/2-gap;if(Math.abs(ac)<3&&sl>0.05&&sl<front&&sl<slack){slack=sl;to=Math.sign(al);}}\n" +
       "          if(to){const g={...f,x:f.x+c.ux*to*slack,z:f.z+c.uz*to*slack};if(fits(g,gap,false,ownProject))f=g;}}",
+  },
+  {
+    why: 'Filling a town by its rents, its builders went over every frontage of it a few hundred times, each time asking again whether the lot met the streets (the street graph read afresh, 700,000 times for Lisbon) and what trade would pay there, for lots a house already stood on, so laying Lisbon out took four minutes. The street graph is passed to whoever holds it, and the answer kept while the streets stand as they are; and a lot is given up at once where a house stands on the ground any lot there would take.',
+    find: 'function frontageAccess(s,c){\n  const p={x:c.mx,z:c.mz};if(streetAccessAt(s,p))return true;',
+    replace: 'function frontageAccess(s,c,g=streetGraph(s)){ // g: the street graph, from a caller that holds it\n  const p={x:c.mx,z:c.mz};if(streetAccessAt(s,p,g))return true;',
+  },
+  {
+    why: 'Its ends.',
+    find: 'return [P[0],P.at(-1)].some(q=>streetAccessAt(s,q));',
+    replace: 'return [P[0],P.at(-1)].some(q=>streetAccessAt(s,q,g));',
+  },
+  {
+    why: 'A lot is asked once whether it meets the streets.',
+    find: 'if(!frontageAccess(s,c))return null;',
+    replace: 'if(!access(c))return null;',
+  },
+  {
+    why: 'A lot built over is given up.',
+    find: 'if(!buildLot(c,tierFor(c,curE))){c.fail=(c.fail||0)+1;if(c.fail>2)c.done=true;}',
+    replace: 'if(covered(c)){c.done=true;continue;} // a house stands where any lot here would go\n      if(!buildLot(c,tierFor(c,curE))){c.fail=(c.fail||0)+1;if(c.fail>2)c.done=true;}',
+  },
+  {
+    why: 'A household looking for a home took the one nearest its work it could afford among those with a floor free, so the households of a town filled the floors of its dearest houses while whole houses at its edge stood empty (Lisbon in 1550, laid out by its rents: 6,622 households in 4,396 houses, 1,088 of them empty) and fell for want of a tenant. It takes a house to itself while one of those it looks over stands empty, and shares a house only when none does.',
+    find: 'if(!(cap.get(x)>0)||!housingEligible(x,h))continue;const v=(shared?homeScore(h,s,x.x,x.z,x.st,wk,F||(F=lvField(s))):homeScore(h,s,x.x,x.z,x.st,wk))+(TILLERS.has(h.tr)&&(x.arch===\'house\'||x.arch===\'longhouse\'||x.arch===\'cot\')?0.4:0);if(v>bs){bs=v;b=x;}}} // the nearest to its work it can afford',
+    replace: 'if(!(cap.get(x)>0)||!housingEligible(x,h))continue;const v=(shared?homeScore(h,s,x.x,x.z,x.st,wk,F||(F=lvField(s))):homeScore(h,s,x.x,x.z,x.st,wk))+(TILLERS.has(h.tr)&&(x.arch===\'house\'||x.arch===\'longhouse\'||x.arch===\'cot\')?0.4:0)-(x.hh.length?1e6:0);if(v>bs){bs=v;b=x;}}} // the nearest to its work it can afford, in a house to itself while one it looks over stands empty',
+  },
+  {
+    why: 'A street graph found where each street end meets another street by measuring it against every node of the town, so for a great town each new graph cost some 50 million measurements (80 ms for Lisbon), and its layout, opening a lane between one round of building and the next, made one 400 times. An end is measured against the nodes within reach of it, found in the graph\'s own grid, in the same order.',
+    find: '  for(const e of ends){let b=-1,bd=10;for(let i=0;i<N.length;i++){if(N[i].st===N[e].st)continue;const d=dist2d(N[i].x,N[i].z,N[e].x,N[e].z);if(d<bd&&accessClear(N[e],N[i])){bd=d;b=i;}}if(b>=0)link(e,b);} // T-junctions',
+    replace: '  for(const e of ends){let b=-1,bd=10;const E=N[e],k0=Math.floor(E.x/cell),k1=Math.floor(E.z/cell),near=[];for(let a=-2;a<=2;a++)for(let c=-2;c<=2;c++){const L=H.get((k0+a)+\',\'+(k1+c));if(L)for(const i of L)near.push(i);}near.sort((p,q)=>p-q); // the nodes within 10 m, in the order they were made\n    for(const i of near){if(N[i].st===E.st)continue;const d=dist2d(N[i].x,N[i].z,E.x,E.z);if(d<bd&&accessClear(E,N[i])){bd=d;b=i;}}if(b>=0)link(e,b);} // T-junctions',
   },
 ]);
 

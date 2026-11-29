@@ -2878,21 +2878,25 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
   let dearF=null,dearTop=1;const dearAgain=()=>{dearF=null;}; // how dear a lot's ground is, 0 to 1 of the dearest in the town: the economy's rent of a home there (lvField), read again each year and whenever the layout asks
   const dearOf=p=>{if(isVil)return 0;if(!dearF||dearF.y!==year()){dearF=lvField(s);dearTop=1e-6;for(const v of dearF.res)if(v>dearTop)dearTop=v;}const x=p.mx??p.x,z=p.mz??p.z,F=dearF,n=F.cells,u=clamp((x-F.x0)/LVC-0.5,0,n-1),v=clamp((z-F.z0)/LVC-0.5,0,n-1),i=Math.min(n-2,Math.floor(u)),j=Math.min(n-2,Math.floor(v)),a=u-i,b=v-j,R=F.res,k=j*n+i; // read smoothly between the cells, so a street's rent falls evenly along it
     const r=(R[k]*(1-a)+R[k+1]*a)*(1-b)+(R[k+n]*(1-a)+R[k+n+1]*a)*b,out=Math.max(Math.abs(x-F.x0-n*LVC/2),Math.abs(z-F.z0-n*LVC/2))>n*LVC/2?0.3:1;return r*out/dearTop;};
+  const accessM=new WeakMap(),access=(c,g=streetGraph(s))=>{const m=accessM.get(c);if(m&&m.g===g&&m.q===c.st.planQ)return m.v;const v=frontageAccess(s,c,g);accessM.set(c,{g,q:c.st.planQ,v});return v;}; // whether a lot here meets the streets, read once while they stand as they are
+  const covered=c=>{if(isVil)return false;const px=-c.uz*c.side,pz=c.ux*c.side,set=c.hw+4.05,F={x:c.mx+px*set,z:c.mz+pz*set,w:4.6,d:3,rot:-Math.atan2(c.uz,c.ux)}; // the ground any town lot here would take (the narrowest, shallowest house, set furthest back): built on, no lot here can stand
+    for(const o of placed.near(F.x,F.z,Math.hypot(F.w,F.d)/2))if(!o.removed&&obbOverlap(F,o))return true;return false;};
   const gapFor=c=>WAYS?WAYS.gap:isVil?4.5:(burnAt(c.mx,c.mz)?0.3:dearOf(c)>=0.45?0.35:dearOf(c)>=0.2?1:2.2); // shoulder to shoulder where the ground is dear, room between where it is cheap
   const keyOf=c=>(focus?dist2d(c.mx,c.mz,focus.x,focus.z):MANNERS[s.mode]?dist2d(c.mx,c.mz,plazaC.x,plazaC.z):c.d)+c.j+(c.st.neu?-120:0)+(c.st.kind==='road'?-22:c.st.market?-30:c.st.kind==='quay'?-12:0)
     +(s.wallRad&&wallSide(c.mx,c.mz)>0?140:0)-(focus?0:Rmax*dearOf(c));
   let built=saved?saved.built:s.buildings.length;
   const fill=(target,maxD,floor=0)=>{ // floor: no lot on ground cheaper than this share of the dearest
-    const all=[];
-    for(const st of s.streets)if(!st.hidden)for(const c of candsOf(st))if(!c.done&&c.d<maxD&&(floor<=0||dearOf(c)>=floor)&&frontageAccess(s,c))all.push(c);
+    const all=[],g=streetGraph(s); // a fill builds houses, not streets: one graph serves it throughout
+    for(const st of s.streets)if(!st.hidden)for(const c of candsOf(st))if(!c.done&&c.d<maxD&&(floor<=0||dearOf(c)>=floor)&&access(c,g))all.push(c);
     all.sort((p,q)=>keyOf(p)-keyOf(q));
     for(const c of all){
       if(built>=target)break;
+      if(covered(c)){c.done=true;continue;} // a house stands where any lot here would go
       if(!buildLot(c,tierFor(c,curE))){c.fail=(c.fail||0)+1;if(c.fail>2)c.done=true;}
     }
   };
   const buildLot=(c,tier,residentialOnly=false,mode,retained,ownProject)=>{ // one house on one lot, as the builders of this year would put it there
-      if(!frontageAccess(s,c))return null;
+      if(!access(c))return null;
       let arch=retained?retained.arch:residentialOnly?home(c):archFor(c);
       // in a town, houses and shops on the main streets are burgher houses: gable to the street on a narrow, deep plot
       const burg=!isVil&&!focus&&MANNERS[s.mode]?.burgher!==false&&AD()>=1100&&(arch==='house'||arch==='shop')&&(dearOf(c)>=0.15||c.st.kind==='road'||c.st.market||c.st.neu);
@@ -2960,15 +2964,18 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
     for(const o of starts){
       if(made>=n)break;
       // The parent supplies frontage; endpoint spacing prevents another nearby child lane.
-      if(s.streets.some(t=>t!==o.st&&t.kind==='lane'&&(dist2d(t.pts[0].x,t.pts[0].z,o.p.x,o.p.z)<40||dist2d(t.pts[t.pts.length-1].x,t.pts[t.pts.length-1].z,o.p.x,o.p.z)<25)))continue;
+      const crowd=(a,b)=>s.streets.some(t=>t!==o.st&&t.kind==='lane'&&(dist2d(t.pts[0].x,t.pts[0].z,o.p.x,o.p.z)<a||dist2d(t.pts[t.pts.length-1].x,t.pts[t.pts.length-1].z,o.p.x,o.p.z)<b)),wide=!crowd(40,25);
+      if(!wide&&!(floor>0&&!crowd(16,10)))continue; // a close may open nearer its neighbours than a lane
       const side=rr()<0.5?1:-1,hd=Math.atan2(o.tz,o.tx)+side*Math.PI/2+(rr()-0.5)*0.5,len=40+rr()*120,hw=HW*0.78;
-      let lane=null;
-      for(const M of mouths(o.p,o.a,o.b,hd,o.st.hw+2,o.st,hw)){const r=walk(M.m.x,M.m.z,hd,len,o.st,hw);if(r.pts.length>=4||r.joined){lane=[M.p,M.m,...r.pts];break;}}
-      if(!lane&&floor>0){const q=o.p,m={x:q.x+Math.cos(hd)*(o.st.hw+2),z:q.z+Math.sin(hd)*(o.st.hw+2)},yard={x:q.x+Math.cos(hd)*(o.st.hw+26),z:q.z+Math.sin(hd)*(o.st.hw+26)},pull=laneBlockers(q,yard,hw),homes=pull.filter(b=>HOME.has(b.arch)||b.arch==='shop'); // a plot bought whole for the mouth of a close: its house, and the shed in its yard
-        if(pull.length&&pull.length<=2&&homes.length<=1&&pull.every(b=>!stands(b)&&(homes.includes(b)||b.arch==='shed'))&&buildable(m.x,m.z)&&!nearStreet(m.x,m.z,0.5,o.st)){for(const b of pull)b.removed=true;const r=walk(m.x,m.z,hd,len,o.st,hw);for(const b of pull)b.removed=false;
-          if(r.pts.length>=4||r.joined){pull.forEach(unplace);built=s.buildings.length;lane=[q,m,...r.pts];}}}
+      let lane=null,lw=hw;
+      if(wide)for(const M of mouths(o.p,o.a,o.b,hd,o.st.hw+2,o.st,hw)){const r=walk(M.m.x,M.m.z,hd,len,o.st,hw);if(r.pts.length>=4||r.joined){lane=[M.p,M.m,...r.pts];break;}}
+      if(!lane&&floor>0){const cw=1.3; // where no lane will go into dear ground, a close: a narrow way into the yards behind, as short as they allow, through a gap in the frontage or a plot bought whole (its house and the sheds of its yard)
+        for(const M of mouths(o.p,o.a,o.b,hd,o.st.hw+2,o.st,cw)){const r=walk(M.m.x,M.m.z,hd,len,o.st,cw);if(r.pts.length>=2||r.joined){lane=[M.p,M.m,...r.pts];lw=cw;break;}}
+        if(!lane){const q=o.p,m={x:q.x+Math.cos(hd)*(o.st.hw+2),z:q.z+Math.sin(hd)*(o.st.hw+2)},yard={x:q.x+Math.cos(hd)*(o.st.hw+24),z:q.z+Math.sin(hd)*(o.st.hw+24)},pull=laneBlockers(q,yard,cw),homes=pull.filter(b=>HOME.has(b.arch)||b.arch==='shop');
+          if(pull.length&&pull.length<=3&&homes.length<=1&&pull.every(b=>!stands(b)&&(homes.includes(b)||b.arch==='shed'))&&buildable(m.x,m.z)&&!nearStreet(m.x,m.z,0.5,o.st)){for(const b of pull)b.removed=true;const r=walk(m.x,m.z,hd,len,o.st,cw);for(const b of pull)b.removed=false;
+            if(r.pts.length>=2||r.joined){pull.forEach(unplace);built=s.buildings.length;lane=[q,m,...r.pts];lw=cw;}}}}
       if(!lane)continue;
-      addStreet(lane,hw,'lane',{hidden});made++;
+      addStreet(lane,lw,'lane',{hidden});made++;
     }
     return made;
   };
@@ -5948,7 +5955,7 @@ function houseFolk(s){
   let rr=0;for(const h of later){const want=TRADE_ARCH[h.tr];let b=null;
     if(want)b=homes.find(x=>x.arch===want&&cap.get(x)>0&&housingEligible(x,h));
     if(!b){const wk=workOf(h,s);let bs=-1e9;const st=Math.max(1,Math.floor(homes.length/40)),o0=(h.id>>>0)%st; // a household looks over some forty houses with room, not every one in a great town
-      for(let ii=o0;ii<homes.length;ii+=st){const x=homes[ii];if(!(cap.get(x)>0)||!housingEligible(x,h))continue;const v=(shared?homeScore(h,s,x.x,x.z,x.st,wk,F||(F=lvField(s))):homeScore(h,s,x.x,x.z,x.st,wk))+(TILLERS.has(h.tr)&&(x.arch==='house'||x.arch==='longhouse'||x.arch==='cot')?0.4:0);if(v>bs){bs=v;b=x;}}} // the nearest to its work it can afford
+      for(let ii=o0;ii<homes.length;ii+=st){const x=homes[ii];if(!(cap.get(x)>0)||!housingEligible(x,h))continue;const v=(shared?homeScore(h,s,x.x,x.z,x.st,wk,F||(F=lvField(s))):homeScore(h,s,x.x,x.z,x.st,wk))+(TILLERS.has(h.tr)&&(x.arch==='house'||x.arch==='longhouse'||x.arch==='cot')?0.4:0)-(x.hh.length?1e6:0);if(v>bs){bs=v;b=x;}}} // the nearest to its work it can afford, in a house to itself while one it looks over stands empty
     if(!b)b=homes.find(x=>cap.get(x)>0&&housingEligible(x,h))||null; // none with room among those it looked at: the first that has any
     if(!b&&homes.length){const free=homes.filter(x=>housingEligible(x,h)&&housingSlots(x)>0);if(free.length)b=free[(rr++)%free.length];} // no room left: they lodge with another household
     if(b){cap.set(b,(cap.get(b)||0)-1);b.hh.push(h);}h.bh=b;}
@@ -6253,7 +6260,8 @@ function streetGraph(s,compoundId=null){ // nodes at the street points; streets 
   const ends=[];
   for(const st of s.streets||[]){if(st.hidden||st.gone||st.planQ||st.kind==='edge'||st.compoundPrivate&&st.compoundPrivate!==compoundId||!st.pts||st.pts.length<2)continue;for(const run of fortLocal?fortStreetRuns(s,st,fortLocal):fortStreetRuns(s,st)){const P=resample(run,7,st.kind==='quay'||!!st.serviceAccess);let prev=-1;
     for(const q of P){const i=node(q.x,q.z,st);if(prev>=0)link(prev,i);prev=i;}ends.push(node(P[0].x,P[0].z,st),prev);}}
-  for(const e of ends){let b=-1,bd=10;for(let i=0;i<N.length;i++){if(N[i].st===N[e].st)continue;const d=dist2d(N[i].x,N[i].z,N[e].x,N[e].z);if(d<bd&&accessClear(N[e],N[i])){bd=d;b=i;}}if(b>=0)link(e,b);} // T-junctions
+  for(const e of ends){let b=-1,bd=10;const E=N[e],k0=Math.floor(E.x/cell),k1=Math.floor(E.z/cell),near=[];for(let a=-2;a<=2;a++)for(let c=-2;c<=2;c++){const L=H.get((k0+a)+','+(k1+c));if(L)for(const i of L)near.push(i);}near.sort((p,q)=>p-q); // the nodes within 10 m, in the order they were made
+    for(const i of near){if(N[i].st===E.st)continue;const d=dist2d(N[i].x,N[i].z,E.x,E.z);if(d<bd&&accessClear(E,N[i])){bd=d;b=i;}}if(b>=0)link(e,b);} // T-junctions
   let root=-1,bd=90;for(let i=0;i<N.length;i++)if(!N[i].st.castlePath){const d=dist2d(N[i].x,N[i].z,s.pos.x,s.pos.z);if(d<bd&&accessClear(s.pos,N[i])){root=i;bd=d;}}
   const todo=root<0?[]:[root];if(root>=0)N[root].access=true;for(let k=0;k<todo.length;k++)for(const [j]of adj[todo[k]])if(!N[j].access){N[j].access=true;todo.push(j);}
   const graph={key,N,adj,H};if(!compoundId&&!(typeof QUERY_LAND_VALUES!=='undefined'&&QUERY_LAND_VALUES)&&Object.isExtensible(s))s._sg=graph;return graph;}
@@ -6261,12 +6269,12 @@ function streetAccessAt(s,p,g=streetGraph(s)){
   const x=Math.floor(p.x/6),z=Math.floor(p.z/6);for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++)for(const i of g.H.get((x+a)+','+(z+b))||[]){const q=g.N[i];if(q.access&&dist2d(p.x,p.z,q.x,q.z)<12&&roadAccessClear(s,p,q))return true;}
   return false;
 }
-function frontageAccess(s,c){
-  const p={x:c.mx,z:c.mz};if(streetAccessAt(s,p))return true;
+function frontageAccess(s,c,g=streetGraph(s)){ // g: the street graph, from a caller that holds it
+  const p={x:c.mx,z:c.mz};if(streetAccessAt(s,p,g))return true;
   if(!c.st.hidden||c.st.gone||c.st.planQ)return false;
   // A prospective lane can open with its first house, but must already meet the live network on dry land.
   const P=c.st.pts;if(!P.every((q,k)=>!k||roadAccessClear(s,P[k-1],q)))return false;
-  return [P[0],P.at(-1)].some(q=>streetAccessAt(s,q));
+  return [P[0],P.at(-1)].some(q=>streetAccessAt(s,q,g));
 }
 function nearestNode(g,x,z){let b=-1,bd=1e18;for(let i=0;i<g.N.length;i++){const d=dist2d(g.N[i].x,g.N[i].z,x,z);if(d<bd){bd=d;b=i;}}return b;}
 function streetPath(g,a,b){ // shortest way along the streets (A*)
