@@ -511,6 +511,34 @@ export const SIGN_PICTURES = Object.freeze({
     { marks: [path('M22,30 Q20,24 28,22 L100,22 Q108,24 106,30 L106,78 Q106,84 98,84 L30,84 Q22,84 22,78 Z'), cut(line('M48,22 L48,84', 2.5)), cut(line('M80,22 L80,84', 2.5)), cut(line('M22,52 L106,52', 2.5))] },
     { marks: [line('M58,38 L58,66', 3), line('M58,38 L70,46', 3), line('M58,52 L70,46', 3), line('M50,66 L66,66', 3)] },
   ] },
+  // The tokens of the trades that keep a shop: what the shopkeeper sells.
+  boot: { label: 'a boot', tincture: 'black', steps: [
+    { marks: [path('M40,10 L74,10 L74,58 Q76,66 94,70 Q114,74 114,84 L114,88 L60,88 L60,94 L38,94 L38,72 Q42,42 40,10 Z')] },
+    { marks: [box(36, 8, 78, 20), box(36, 82, 116, 96)] },
+  ] },
+  glove: { label: 'a glove', tincture: 'gold', steps: [
+    { marks: [path('M46,74 L46,44 Q46,38 52,38 L84,38 Q90,38 90,44 L90,74 Z'), line('M52,42 L52,16', 9), line('M62,40 L62,9', 9), line('M72,40 L72,11', 9),
+      line('M82,42 L82,19', 9), taper('M50,64 L34,48 L27,36', 11, 8), poly([44, 72], [92, 72], [100, 96], [36, 96])] },
+    { marks: [poly([44, 72], [92, 72], [100, 96], [36, 96])] },
+  ] },
+  candle: { label: 'a candle', tincture: 'white', steps: [
+    { mirror: true, marks: [box(56, 28, 72, 70), path('M64,5 Q73,15 71,21 Q69,26 64,26 Q59,26 57,21 Q55,15 64,5 Z'), oval(64, 72, 24, 4.5), box(60, 72, 68, 86),
+      path('M38,95 Q42,84 64,84 Q86,84 90,95 Z')] },
+    { mirror: true, marks: [box(56, 28, 72, 70), path('M38,95 Q42,84 64,84 Q86,84 90,95 Z')] },
+  ] },
+  shuttle: { label: 'a weaver’s shuttle', tincture: 'brown', steps: [
+    { marks: [path('M6,50 Q30,30 64,30 Q98,30 122,50 Q98,70 64,70 Q30,70 6,50 Z'), cut(box(40, 41, 88, 59)), box(45, 46, 83, 54), line('M83,50 Q102,74 120,90', 2)] },
+    { marks: [path('M6,50 Q30,30 64,30 Q98,30 122,50 Q98,70 64,70 Q30,70 6,50 Z'), cut(box(36, 37, 92, 63))] },
+  ] },
+  mortar: { label: 'a mortar and pestle', tincture: 'bronze', steps: [
+    { marks: [path('M28,48 L100,48 Q100,80 76,86 L52,86 Q28,80 28,48 Z'), box(22, 42, 106, 50), box(46, 84, 82, 95), taper('M72,46 L98,8', 9, 13)] },
+    { marks: [box(22, 42, 106, 50), box(44, 84, 84, 95)] },
+  ] },
+  bow: { label: 'a bow and arrow', tincture: 'brown', steps: [
+    { marks: [line('M44,6 Q92,50 44,94', 7), line('M44,6 L44,94', 1.8), line('M18,50 L106,50', 3), poly([104, 41], [124, 50], [104, 59]),
+      poly([22, 50], [10, 40], [17, 40], [30, 50]), poly([22, 50], [10, 60], [17, 60], [30, 50])] },
+    { marks: [line('M44,6 Q92,50 44,94', 4)] },
+  ] },
   basin: { label: 'a barber’s basin', tincture: 'bronze', steps: [
     { marks: [disc(64, 52, 40), cut(disc(64, 8, 16))] },
     { marks: [disc(64, 52, 32), cut(disc(64, 8, 22))] },
@@ -602,6 +630,12 @@ const SIGN_PICTURE_WORDS = {
   barrel: ['barrel'],
   shears: ['needle', 'thimble', 'bolt'],
   bale: ['alhóndiga', 'celeiro', 'staple'],
+  boot: ['boot', 'stiefel', 'bota', 'botte'],
+  glove: ['glove', 'handschuh', 'luva', 'gant'],
+  candle: ['candle', 'kerze', 'chandelle'],
+  shuttle: ['shuttle'],
+  mortar: ['mortar', 'mörser', 'almofariz'],
+  bow: ['bow', 'bogen'],
 };
 // The colours a name gives its sign, in each tongue.
 const SIGN_TINCTURE_WORDS = {
@@ -622,18 +656,27 @@ export const SIGN_TRADE_TOKENS = Object.freeze({
   smithy: 'anvil', bakery: 'loaf', shop: 'scales', burgher: 'scales', tavern: 'tankard', inn: 'tankard', warehouse: 'bale', bath: 'basin',
   hospital: 'cross', toll: 'key', guildhall: 'shield',
 });
+// A shop sells what its keeper makes or deals in (the model's trades, assets/board/game.js TRADES): its sign shows that,
+// where its name shows no picture of its own. A keeper of no trade that sells at a counter leaves the mercer's scales.
+export const SIGN_SHOP_ARCHES = Object.freeze(['shop', 'burgher']);
+export const SIGN_WARES = Object.freeze({
+  merchant: 'scales', spicer: 'mortar', chandler: 'candle', tailor: 'shears', shoemaker: 'boot', glover: 'glove', weaver: 'shuttle',
+  dyer: 'bale', salter: 'bale', cooper: 'barrel', potter: 'jug', baker: 'loaf', brewer: 'tankard', cook: 'jug', butcher: 'bull', smith: 'horseshoe',
+  wheelwright: 'wheel', miller: 'mill', bowyer: 'bow', fletcher: 'bow', fisher: 'fish', hunter: 'horn',
+});
 export const SIGN_TINCTURES = Object.freeze(Object.keys(SIGN_TINCTURE_WORDS).concat('brown', 'linen'));
 
 /**
  * The picture a house of trade's sign carries, read from its name as the model gave it: `{ picture, tincture,
- * named }`, `named` when the name shows it (else the trade's token for `arch`, in its own colour). Null where the
- * trade hangs no sign.
+ * named }`, `named` when the name shows it; else, for a shop, the token of what its keeper's `trade` sells; else the
+ * token of `arch`, in its own colour. Null where the trade hangs no sign.
  */
-export function signPictureOf(name, arch) {
+export function signPictureOf(name, arch, trade = null) {
   const words = String(name ?? '').toLowerCase().normalize('NFC').split(/[^\p{L}]+/u).filter(Boolean);
   const picture = words.map((word) => SIGN_PICTURE_OF_WORD.get(word)).find(Boolean) ?? null;
   const tincture = words.map((word) => SIGN_TINCTURE_OF_WORD.get(word)).find(Boolean) ?? null;
-  const key = picture ?? SIGN_TRADE_TOKENS[arch] ?? null;
+  const wares = SIGN_SHOP_ARCHES.includes(arch) ? SIGN_WARES[trade] ?? null : null;
+  const key = picture ?? wares ?? SIGN_TRADE_TOKENS[arch] ?? null;
   if (!key) return null;
   return { picture: key, tincture: tincture ?? SIGN_PICTURES[key].tincture, named: Boolean(picture) };
 }

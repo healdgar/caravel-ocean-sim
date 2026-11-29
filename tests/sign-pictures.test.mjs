@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { SIGN_PICTURES, SIGN_PICTURE_KEYS, SIGN_TINCTURES, SIGN_TRADE_TOKENS, signPictureOf, signPictureShapes } from '../js/sign-pictures.js';
+import { SIGN_PICTURES, SIGN_PICTURE_KEYS, SIGN_TINCTURES, SIGN_TRADE_TOKENS, SIGN_WARES, signPictureOf, signPictureShapes } from '../js/sign-pictures.js';
 import { cairnOutlineTriangles } from '../js/cairn-primitives.js';
 import { CITY_PAINT, CITY_TYPE, CITY_TYPES_OVERHEAD, cityFamilyOf, citySignPictureType } from '../js/old-world-buildings.js';
 import { boardSignPaints } from '../js/old-world-board.js';
@@ -31,6 +31,7 @@ test('every emblem of the model\'s signs, and every trade\'s token, has its pict
   }
   assert.deepEqual(missing, []);
   for (const key of Object.values(SIGN_TRADE_TOKENS)) assert.ok(SIGN_PICTURES[key], key);
+  for (const [trade, key] of Object.entries(SIGN_WARES)) assert.ok(SIGN_PICTURES[key], `${trade}: ${key}`);
   for (const key of SIGN_PICTURE_KEYS) assert.ok(SIGN_TINCTURES.includes(SIGN_PICTURES[key].tincture), `${key} is in a tincture`);
 });
 
@@ -40,6 +41,12 @@ test('a name reads into its picture and tincture, else its trade\'s token', () =
   assert.deepEqual(signPictureOf('The Red Lion', 'inn'), { picture: 'lion', tincture: 'red', named: true });
   assert.deepEqual(signPictureOf('Ferraria de Pedro', 'smithy'), { picture: 'anvil', tincture: SIGN_PICTURES.anvil.tincture, named: false });
   assert.deepEqual(signPictureOf('Loja Estêvão', 'burgher'), { picture: 'scales', tincture: SIGN_PICTURES.scales.tincture, named: false });
+  // A shop shows what its keeper sells, unless its name shows a picture; a smithy keeps its anvil whoever keeps it.
+  assert.deepEqual(signPictureOf('Loja Estêvão', 'shop', 'shoemaker'), { picture: 'boot', tincture: SIGN_PICTURES.boot.tincture, named: false });
+  assert.deepEqual(signPictureOf('Loja Duarte', 'burgher', 'weaver'), { picture: 'shuttle', tincture: SIGN_PICTURES.shuttle.tincture, named: false });
+  assert.deepEqual(signPictureOf('Loja da Sereia de Ouro', 'burgher', 'glover'), { picture: 'mermaid', tincture: 'gold', named: true });
+  assert.deepEqual(signPictureOf('Ferraria de Pedro', 'smithy', 'merchant'), { picture: 'anvil', tincture: SIGN_PICTURES.anvil.tincture, named: false });
+  assert.deepEqual(signPictureOf('Loja Egas', 'shop', 'reeve'), { picture: 'scales', tincture: SIGN_PICTURES.scales.tincture, named: false });
   assert.equal(signPictureOf('Tinturaria', 'dyer'), null);
 });
 

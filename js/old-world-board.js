@@ -1068,7 +1068,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const landmarks = layPlaceLandmarks({ port: baked.port, year: baked.year ?? region.year ?? 1550, region, heightAt, inlandAt: shoreAt, inside, taken, keep, occupy, seatBlock, pushBlock, pushTyped, typedTypes, rr });
 
   /* ---- buildings: each one the model stood, as this game's type of that size, turned to its street ---- */
-  const { count, stand, form, kinds, names = null, name: nameOf = null } = board.buildings, arches = board.arches;
+  const { count, stand, form, kinds, names = null, name: nameOf = null, trades = null, trade: tradeOf = null } = board.buildings, arches = board.arches;
   const market = board.quarters?.indexOf('market') ?? -1, quarter = board.buildings.quarter ?? null;
   let houses = 0, fronts = 0, stalls = 0;
   const works = board.works ?? {}, stateOf = board.buildings.state ?? null, wheelOf = new Map();
@@ -1108,8 +1108,9 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     const penticeY = Math.min(BOARD_PENTICE_M, Math.max(2.25, wallH - 0.7)), signY = Math.min(BOARD_SIGN_M, Math.max(2.7, wallH - 0.3)), stakeY = Math.min(BOARD_STAKE_M, Math.max(2.9, wallH - 0.3));
     if (look.awn && !extraMural) { const [x, z] = local(f, 0, -f.d / 2); furnish(CITY_TYPE.PENTICE, x, floor + penticeY, z, f.yaw, look.awn === true ? BOARD_CLOTHS[Math.floor(hu * 5)] : look.awn, boardHashUnit(k, 67), f.w - CITY_PENTICE.inset); }
     if (look.sign) {
-      // Its board, and on it the picture its name calls for, or else its trade's token.
-      const [x, z] = local(f, f.w * 0.36 * side, -f.d / 2), named = names && nameOf ? nameOf[k] : -1, sign = signPictureOf(named >= 0 ? names[named] : '', arch);
+      // Its board, and on it the picture its name calls for, or else the token of what its keeper sells, or of its trade.
+      const [x, z] = local(f, f.w * 0.36 * side, -f.d / 2), named = names && nameOf ? nameOf[k] : -1, worked = trades && tradeOf ? tradeOf[k] : -1;
+      const sign = signPictureOf(named >= 0 ? names[named] : '', arch, worked >= 0 ? trades[worked] : null);
       const { field, ink } = sign ? boardSignPaints(look.sign, sign.tincture, boardHashUnit(k, 79)) : { field: look.sign, ink: 0 };
       furnish(CITY_TYPE.SIGN, x, floor + signY, z, f.yaw, field, boardHashUnit(k, 71));
       if (sign) furnish(citySignPictureType(sign.picture), x, floor + signY, z, f.yaw, ink, 0.9);
