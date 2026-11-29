@@ -2902,6 +2902,7 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
       const burg=!isVil&&!focus&&MANNERS[s.mode]?.burgher!==false&&AD()>=1100&&(arch==='house'||arch==='shop')&&(dearOf(c)>=0.15||c.st.kind==='road'||c.st.market||c.st.neu);
       let f,gap=gapFor(c),extra={st:c.st},hm=1;
       if(retained){f={...retained.f};gap=retained.gap;extra={...retained.extra,st:c.st};hm=retained.hm;}else if(burg){
+        if(arch==='shop'){extra.home0='burgher';extra.arch='shop';} // its form a burgher house's, its use a shop's
         arch='burgher';const depth=11+rr()*4,front=5.4+rr()*2.2+(tier===2?0.9:0),set=c.hw+0.9+depth/2,px=-c.uz*c.side,pz=c.ux*c.side;
         f={x:c.mx+px*set,z:c.mz+pz*set,w:depth,d:front,rot:-Math.atan2(c.uz,c.ux)+Math.PI/2};
         gap=dearOf(c)>=0.5||c.st.neu?0.12:Math.min(gap,0.6);extra.back={x:px,z:pz};hm=0.95+rr()*0.3+(tier===2?0.15:0);
@@ -2913,7 +2914,7 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
         if(isVil&&(!WAYS||WAYS.yards)){const k=1.5+rr()*3;f.x+=(-c.uz*c.side)*k;f.z+=(c.ux*c.side)*k;} // farmsteads stand back in their yards
       }
       if(!fits(f,gap,false,ownProject)||!roadAccessClear(s,f,{x:c.mx,z:c.mz}))return null;
-      if(c._why&&!HOME.has(arch))extra.why=c._why;c._why=null;
+      if(c._why&&!HOME.has(extra.arch||arch))extra.why=c._why;c._why=null;
       {const dx=c.mx-f.x,dz=c.mz-f.z,L=Math.hypot(dx,dz)||1;extra.fx=dx/L;extra.fz=dz/L;} // which face looks onto the street
       if(mode==='survey'||mode==='validate')return{arch,tier,f:{...f},gap,hm,extra:{...extra,st:undefined},district:c.d<Rmax*0.25?'market':c.d<Rmax*0.5?'artisan':'residential'};
       const b=place(arch,tier,f,c.d<Rmax*0.25?'market':c.d<Rmax*0.5?'artisan':'residential',hm,extra);c.done=true;built++;

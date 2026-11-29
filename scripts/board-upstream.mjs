@@ -426,6 +426,16 @@ dutch:{
     find: '  for(const e of ends){let b=-1,bd=10;for(let i=0;i<N.length;i++){if(N[i].st===N[e].st)continue;const d=dist2d(N[i].x,N[i].z,N[e].x,N[e].z);if(d<bd&&accessClear(N[e],N[i])){bd=d;b=i;}}if(b>=0)link(e,b);} // T-junctions',
     replace: '  for(const e of ends){let b=-1,bd=10;const E=N[e],k0=Math.floor(E.x/cell),k1=Math.floor(E.z/cell),near=[];for(let a=-2;a<=2;a++)for(let c=-2;c<=2;c++){const L=H.get((k0+a)+\',\'+(k1+c));if(L)for(const i of L)near.push(i);}near.sort((p,q)=>p-q); // the nodes within 10 m, in the order they were made\n    for(const i of near){if(N[i].st===E.st)continue;const d=dist2d(N[i].x,N[i].z,E.x,E.z);if(d<bd&&accessClear(E,N[i])){bd=d;b=i;}}if(b>=0)link(e,b);} // T-junctions',
   },
+  {
+    why: 'A lot the town wanted as a shop, where its ground is worth dividing into narrow deep plots, was built as a burgher house and no more: the shop\'s callings (chandler, spicer) went with it, so Lisbon laid out by its rents kept one shop of 61, and not one chandler or spicer of the 900 it had. It is built as a burgher house opened as a shop, as the town\'s change of use opens one.',
+    find: 'arch=\'burgher\';const depth=11+rr()*4',
+    replace: 'if(arch===\'shop\'){extra.home0=\'burgher\';extra.arch=\'shop\';} // its form a burgher house\'s, its use a shop\'s\n        arch=\'burgher\';const depth=11+rr()*4',
+  },
+  {
+    why: 'Why the shop opened there.',
+    find: 'if(c._why&&!HOME.has(arch))extra.why=c._why;c._why=null;',
+    replace: 'if(c._why&&!HOME.has(extra.arch||arch))extra.why=c._why;c._why=null;',
+  },
 ]);
 
 // Staged upstream simulation changes ready to copy back into Castle and Commons' index.html and to promote into
