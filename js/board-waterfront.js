@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // A port's waterfront, laid by the one rule every port is built by (AGENTS.md rule 3): its board's place (js/old-world-
 // board.js layBoardCountry) faces the water, and its quay is laid along the shore nearest it in whole bays of stone,
-// a chord of the shore to each section, corner to corner, never stretched (js/old-world-buildings.js CITY_QUAY); its
-// moles run out from the quay's face to water a ship can lie in (CITY_PIER), as long as the depth asks; its slipway and
-// careening shed stand on the beach past the ends of the quay. Every one is a city type of the one atlas, drawn by the
+// a chord of the shore to each section, corner to corner, never stretched (js/old-world-buildings.js CITY_QUAY), and
+// carried on arches wherever a river runs out under it (QUAY_ARCH); its moles run out from the quay's face to water a
+// ship can lie in (CITY_PIER), as long as the depth asks; its slipway and careening shed stand on the beach past the ends
+// of the quay, clear of any river's mouth. Every one is a city type of the one atlas, drawn by the
 // continuum, struck, flooded and walked as drawn, and each is entered in the waterfront list the port's berths, ways,
 // cleats and footing are read from (js/coastal-world.js, js/town-streets.js, js/port-props.js).
 import { CITY_BUILDING_TYPES, CITY_PIER, CITY_QUAY, CITY_TYPE, CITY_TYPED_ROOF, cityFamilyOf } from './old-world-buildings.js';
@@ -32,12 +33,13 @@ const waterfrontType = (key, k) => cityFamilyOf(CITY_TYPE[key]).from + k;
 /**
  * Lays the waterfront of `place` (a board place in world metres). `inlandAt(x, z)` answers the distance inland of the
  * water's edge, `heightAt` the ground; `inside(x, z, pad)` whether a point is within the board; `taken(f, gap)`
- * whether a footprint meets anything stood. The masons' pushBlock and pushTyped stand each type; keep and occupy mark
- * its footprint. Answers the records, each { kind: 'quay'|'pier'|'slipway'|'careening', type, piece (its index among
- * the city's types), x, y (its floor), z, yaw (+z inland: its face to the water at -z), width, length, deck (the height
- * its deck is walked at, or null) }.
+ * whether a footprint meets anything stood; `channelUnder(f)` whether a river's channel runs under one. The masons'
+ * pushBlock and pushTyped stand each type; keep and occupy mark its footprint. Answers the records, each { kind:
+ * 'quay'|'pier'|'slipway'|'careening', type, piece (its index among the city's types), x, y (its floor), z, yaw (+z
+ * inland: its face to the water at -z), width, length, deck (the height its deck is walked at, or null), and a quay's
+ * `arches`, true where a river runs out under it }.
  */
-export function layBoardWaterfront({ place, seat = false, sovereign = false, heightAt, inlandAt, inside, taken, keep, occupy, pushBlock, pushTyped, typedTypes, rr = Math.random }) {
+export function layBoardWaterfront({ place, seat = false, sovereign = false, heightAt, inlandAt, inside, taken, channelUnder = () => false, keep, occupy, pushBlock, pushTyped, typedTypes, rr = Math.random }) {
   const out = [];
   if (!place) return out;
   // The way to the water at a point: down the slope of the distance inland.
@@ -144,7 +146,7 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
         const h = heightAt(x + lx * f.c * T.width / 2 + lz * f.s * T.length / 2, z - lx * f.s * T.width / 2 + lz * f.c * T.length / 2);
         lo = Math.min(lo, h); hi = Math.max(hi, h);
       }
-      if (lo < -0.9 || hi - lo > 5.0 || hi > WATERFRONT_LOW_M + 3.5 || taken(f, 1.5)) continue;
+      if (lo < -0.9 || hi - lo > 5.0 || hi > WATERFRONT_LOW_M + 3.5 || taken(f, 1.5) || channelUnder(f)) continue;
       const floor = Math.max(0.25, (lo + hi) / 2), tone = 0.72 + 0.18 * rr();
       keep(f); occupy(f);
       pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, birchbark ? 17 : 10, tone, { floor, plinth: Math.max(0.3, floor - lo + 0.4), range: hi - lo });
@@ -238,11 +240,13 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
   }
   const run = [...sections[0].reverse(), ...sections[1]];
   for (const { s, f, n } of run) {
-    const type = waterfrontType('QUAY', CITY_QUAY.bays.indexOf(n)), T = CITY_BUILDING_TYPES[type], tone = 0.84 + 0.1 * rr();
+    // Where a river runs out under it, the section stands on arches and its water passes through to the sea.
+    const arches = channelUnder(f), type = waterfrontType(arches ? 'QUAY_ARCH' : 'QUAY', CITY_QUAY.bays.indexOf(n));
+    const T = CITY_BUILDING_TYPES[type], tone = 0.84 + 0.1 * rr();
     pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 11, tone, { floor: 0, plinth: 0.3, range: 0 });
     pushTyped(type, s.x, 0, s.z, s.yaw, tone);
     keep(f); occupy(f);
-    out.push({ kind: 'quay', type, piece: typedTypes.length - 1, x: s.x, y: 0, z: s.z, yaw: s.yaw, width: T.width, length: T.length, deck: CITY_QUAY.deck });
+    out.push({ kind: 'quay', type, piece: typedTypes.length - 1, x: s.x, y: 0, z: s.z, yaw: s.yaw, width: T.width, length: T.length, deck: CITY_QUAY.deck, arches });
   }
 
   // Its moles: evenly along the run, each from the quay's face straight out to water a ship lies in.
@@ -318,7 +322,7 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
           const h = heightAt(x + lx * f.c * T.width / 2 + lz * f.s * T.length / 2, z - lx * f.s * T.width / 2 + lz * f.c * T.length / 2);
           lo = Math.min(lo, h); hi = Math.max(hi, h);
         }
-        if (lo < -1.2 || hi - lo > 5.5 || hi > WATERFRONT_LOW_M + 4 || taken(f, 1.5)) continue;
+        if (lo < -1.2 || hi - lo > 5.5 || hi > WATERFRONT_LOW_M + 4 || taken(f, 1.5) || channelUnder(f)) continue;
         const floor = Math.max(0.3, (lo + hi) / 2), tone = 0.7 + 0.2 * rr();
         keep(f); occupy(f);
         pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 10, tone, { floor, plinth: Math.max(0.3, floor - lo + 0.5), range: hi - lo });

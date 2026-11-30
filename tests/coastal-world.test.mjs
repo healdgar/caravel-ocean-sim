@@ -57,8 +57,9 @@ import {
 } from '../js/coastal-world.js';
 import { OLD_WORLD_NO_TREES, oldWorldCountry, registerBakedBoard } from '../js/old-world.js';
 import { BAKED_BOARDS } from '../js/board-model.js';
-import { CITY_GROUND, CITY_TREES } from '../js/old-world-city.js';
-import { CITY_BUILDING_TYPES, CITY_TYPE, cityFamilyOf, cityGunType } from '../js/old-world-buildings.js';
+import { CITY_GROUND, CITY_TREES, footprint, segRectDist } from '../js/old-world-city.js';
+import { widenBoardRivers } from '../js/old-world-board.js';
+import { CITY_BUILDING_TYPES, CITY_QUAY, CITY_TYPE, cityFamilyOf, cityGunType } from '../js/old-world-buildings.js';
 import zlib from 'node:zlib';
 import { findNearestPier, MOORING_LINE_REACH_M } from '../js/boarding-docking.js';
 import {
@@ -524,12 +525,38 @@ test('a waterfront type\'s larger sizes add bents, bays and naves without stretc
   assert.ok(Math.abs(longMole.bounds.max[1] - shortMole.bounds.max[1]) < 1e-4, 'and its deck stands no higher');
   const [shortQuay, longQuay] = ends('QUAY');
   assert.ok(longQuay.triangleCount > shortQuay.triangleCount, 'a longer quay has more bollards and landing stairs');
+  // A quay over a river's mouth is the same wall on an arch to each bay: as long, its deck as high, open beneath.
+  const [shortArches, longArches] = ends('QUAY_ARCH');
+  assert.ok(longArches.triangleCount > shortArches.triangleCount, 'a longer quay over a river stands on more arches');
+  for (const [plain, arches] of [[shortQuay, shortArches], [longQuay, longArches]]) {
+    assert.ok(Math.abs(arches.bounds.max[1] - plain.bounds.max[1]) < 1e-4 && Math.abs((arches.bounds.max[0] - arches.bounds.min[0]) - (plain.bounds.max[0] - plain.bounds.min[0])) < 1e-4, 'and its deck is the quay\'s');
+  }
+  // Along its middle, under the deck and above the water, a plumb line meets stone only where it passes a pier.
+  const blocked = (geom, x) => {
+    const V = geom.vertices, I = geom.indices;
+    for (let t = 0; t < I.length; t += 3) {
+      const p = [0, 1, 2].map((k) => [V[I[t + k] * 8], V[I[t + k] * 8 + 1], V[I[t + k] * 8 + 2]]);
+      // Does the level line along z at (x, y = 0.5) cross this triangle?
+      const d = (a, b) => (a[0] - x) * (b[1] - 0.5) - (b[0] - x) * (a[1] - 0.5);
+      const w = [d(p[1], p[2]), d(p[2], p[0]), d(p[0], p[1])];
+      if ((w[0] > 0 && w[1] > 0 && w[2] > 0) || (w[0] < 0 && w[1] < 0 && w[2] < 0)) return true;
+    }
+    return false;
+  };
+  const bays = Math.round((longArches.bounds.max[0] - longArches.bounds.min[0] - 1.56) / CITY_QUAY.bay);
+  for (let b = 0; b < bays; b++) {
+    // (A hair off the middle, which a plain wall's facets may meet edge on.)
+    const x = -bays * CITY_QUAY.bay / 2 + (b + 0.5) * CITY_QUAY.bay + 0.013;
+    assert.ok(!blocked(longArches, x), `the river passes under arch ${b}`);
+    assert.ok(blocked(longQuay, x), 'where the plain wall stops it');
+    assert.ok(blocked(longArches, x - CITY_QUAY.bay / 2), `and stands on a pier beside it`);
+  }
 
   // The arsenal's builder lays as many parallel naves as its breadth takes.
   const arsenal = (width) => buildCityTypeGeometry({ kind: 'royal_atarazanas_arsenal', width, length: 28, height: 8.4, foundationDepth: 4.5, materialKind: 11, roofPitch: 2.5 });
   assert.ok(arsenal(38).triangleCount > arsenal(16).triangleCount + 250, 'a broader arsenal iterates more parallel gabled halls');
 
-  for (const key of ['QUAY', 'PIER', 'SLIPWAY', 'CAREENING_SHED', 'CUSTOMHOUSE', 'ARSENAL', 'WAREHOUSE']) assertSoundMesh(buildType(CITY_TYPE[key]), key);
+  for (const key of ['QUAY', 'QUAY_ARCH', 'PIER', 'SLIPWAY', 'CAREENING_SHED', 'CUSTOMHOUSE', 'ARSENAL', 'WAREHOUSE']) assertSoundMesh(buildType(CITY_TYPE[key]), key);
 });
 
 test('coastline smoothing removes beach potholes, aligns regional swells, and stitches section-by-section maps seamlessly', async () => {
@@ -1762,20 +1789,35 @@ function dockBerthFault(label, port, views, heights, region) {
   return null;
 }
 
-test('every port founded on its board berths the caravel afloat within a line of its waterfront', () => {
+test('every port founded on its board berths the caravel afloat within a line of its waterfront, and lets its rivers out', () => {
   const familyOfKind = { quay: 'QUAY', pier: 'PIER', slipway: 'SLIPWAY', careening: 'CAREENING_SHED', canoe: 'CANOE_LANDING' };
-  const faults = [];
-  let berthed = 0, lisbon = null;
+  const faults = [], dams = [];
+  let berthed = 0, arched = 0, lisbon = null;
   for (const key of Object.keys(BAKED_BOARDS)) {
     const pack = boardPack(key);
-    // Each waterfront record is drawn as the type of its kind.
-    for (const w of pack.port.waterfront) assert.equal(cityFamilyOf(w.type).key, familyOfKind[w.kind], `${key}: a ${w.kind} is drawn as its type`);
+    // Each waterfront record is drawn as the type of its kind: a quay over a river's mouth on its arches.
+    for (const w of pack.port.waterfront) assert.equal(cityFamilyOf(w.type).key, w.arches ? 'QUAY_ARCH' : familyOfKind[w.kind], `${key}: a ${w.kind} is drawn as its type`);
+    // Nothing laid on the shore stands solid across a river's channel: a quay there is carried on arches, and the
+    // beach's works stand clear of it (a mole's bents let it through).
+    const rivers = widenBoardRivers(readBoard(key).board.rivers ?? []), { x: ox, z: oz } = pack.region;
+    for (const w of pack.port.waterfront) {
+      if (w.kind === 'pier') continue;
+      const f = footprint(w.x, w.z, w.width, w.length, w.yaw);
+      const over = rivers.some(({ points: p }) => {
+        for (let k = 0; k + 5 < p.length; k += 3) if (segRectDist(f, ox + p[k], oz + p[k + 1], ox + p[k + 3], oz + p[k + 4]) < (p[k + 2] + p[k + 5]) / 2) return true;
+        return false;
+      });
+      if (over && !w.arches) dams.push(`${key}: a ${w.kind} at ${w.x.toFixed(0)}, ${w.z.toFixed(0)} dams a river`);
+      if (w.arches) arched++;
+    }
     const fault = dockBerthFault(key, pack.port, pack.views, pack.heights, pack.region);
     if (fault) faults.push(fault);
     if (pack.port.waterfront.some((w) => w.kind === 'pier' || w.kind === 'quay')) berthed++;
     if (key === 'lisbon:1550') lisbon = pack;
   }
   assert.deepEqual(faults, []);
+  assert.deepEqual(dams, []);
+  assert.ok(arched > 0, 'some quay is carried over a river on arches');
   assert.ok(berthed > 0, 'some board lays a quay or a mole to berth at');
   // Lisbon's seat lays its quay along the river.
   assert.ok(lisbon.port.waterfront.some((w) => w.seat && w.kind === 'quay'), 'Lisbon lays its quay');

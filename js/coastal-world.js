@@ -21,6 +21,7 @@ import { readCrossingRiver } from './river-water.js';
 import { nativeOwnGroundFor } from './native-towns.js';
 import { BOARD_PLACEHOLDERS, OLD_WORLD_CITIES, boardTownHeld, oldWorldCityOf, oldWorldCountry, oldWorldCityNear, oldWorldPeople, oldWorldPortOnCity, runtimeBoardPortKey } from './old-world.js';
 import { CITY_BLOCK_FLOATS } from './old-world-city.js';
+import { CITY_QUAY } from './old-world-buildings.js';
 import { createInlandWaterSampler } from './inland-water.js';
 import { createPartAssemblyCatalog } from './part-assembly.js';
 import {
@@ -3115,7 +3116,7 @@ const GLAZED_ABOVE_SHADE = 0.25;
 export function buildCityTypeGeometry({ id = 0, kind = null, width, length, height, foundationDepth = 0, materialKind = 11, roofPitch = 0, cairnSpec = null }) {
   const prefabId = kind ?? `city_type_${id}`;
   const portPlacement = {
-    instances: [{ prefabId, id: prefabId, x: 0, y: 0, z: 0, yaw: 0, width, length, depth: length, height, foundationDepth, materialKind, roofPitch, cairnSpec, isQuayRibbon: kind === 'stone_quay_seawall' }],
+    instances: [{ prefabId, id: prefabId, x: 0, y: 0, z: 0, yaw: 0, width, length, depth: length, height, foundationDepth, materialKind, roofPitch, cairnSpec, isQuayRibbon: kind === 'stone_quay_seawall' || kind === 'stone_quay_arches' }],
   };
   const verts = [];
   const indices = [];
@@ -3810,6 +3811,53 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
   const emitFacadeBayX = (toWorld, zWall, outSign, yPlinth, yMid, yTop, bx, hasUpper = true, hasGround = true) =>
     emitFacadeBayZ(rot90(toWorld), -zWall, -outSign, yPlinth, yMid, yTop, bx, hasUpper, hasGround);
 
+  // A quay's wall carried over a river's mouth: piers from its footing to its coping at every joint of its bays
+  // (CITY_QUAY.bay apart), and between each two a barrel vault through the quay's depth, its water face at -z: a round
+  // arch springing at the water, its ring of voussoirs drawn on both faces, the solid above it filled to the coping.
+  // Each pier and each vault is a closed solid. The quay's deck, coping, joint piers and bollards are laid over it as on
+  // the plain wall.
+  const emitQuayArches = (toWorld, hw, hl, yFoot, yCoping) => {
+    const bays = Math.max(1, Math.round(2 * hw / CITY_QUAY.bay)), pitch = 2 * hw / bays;
+    const pier = 0.5, r = pitch / 2 - pier, ring = 0.45, ySpring = yCoping - ring - r, segs = 10;
+    // A quad with the outward normal `out`, its corners in either turn; a triangle where the ring's back has run up into
+    // the coping and two corners meet, nothing where a band has no height left.
+    const face = (a, b, c, d, out, shade) => {
+      let q = [a, b, c, d].filter((p, i, all) => { const o = all[(i + 1) % 4]; return Math.hypot(p[0] - o[0], p[1] - o[1], p[2] - o[2]) > 1e-6; });
+      if (q.length < 3) return;
+      const u = [q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]], v = [q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]];
+      const n = [u[2] * v[1] - u[1] * v[2], u[0] * v[2] - u[2] * v[0], u[1] * v[0] - u[0] * v[1]];
+      if (Math.hypot(n[0], n[1], n[2]) < 1e-9) return;
+      if (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0) q = q.reverse();
+      const P = q.map((p) => toWorld(p[0], p[1], p[2]));
+      if (P.length === 3) pushTri(P[0], P[1], P[2], 11, shade);
+      else pushQuad(P[0], P[1], P[2], P[3], 11, shade);
+    };
+    beginSection('quay_arch_piers');
+    for (let k = 0; k <= bays; k++) {
+      const x = -hw + k * pitch;
+      emitBox(toWorld, Math.max(-hw, x - pier), Math.min(hw, x + pier), yFoot, yCoping, -hl, hl, 11, 0.84);
+    }
+    beginSection('quay_arch_vaults');
+    for (let j = 0; j < bays; j++) {
+      const xc = -hw + (j + 0.5) * pitch;
+      // Where the ring's back meets a plumb line at x: above it the spandrel, below it the voussoirs.
+      const back = (x) => Math.min(yCoping, ySpring + Math.sqrt(Math.max(0, (r + ring) ** 2 - (x - xc) ** 2)));
+      for (let i = 0; i < segs; i++) {
+        const a0 = Math.PI * (1 - i / segs), a1 = Math.PI * (1 - (i + 1) / segs);
+        const x0 = xc + r * Math.cos(a0), y0 = ySpring + r * Math.sin(a0), x1 = xc + r * Math.cos(a1), y1 = ySpring + r * Math.sin(a1);
+        const am = (a0 + a1) / 2, inward = [-Math.cos(am), -Math.sin(am), 0];
+        face([x0, y0, -hl], [x1, y1, -hl], [x1, y1, hl], [x0, y0, hl], inward, 0.8);
+        face([x0, yCoping, -hl], [x1, yCoping, -hl], [x1, yCoping, hl], [x0, yCoping, hl], [0, 1, 0], 0.84);
+        for (const [z, out] of [[-hl, [0, 0, -1]], [hl, [0, 0, 1]]]) {
+          const b0 = back(x0), b1 = back(x1);
+          face([x0, y0, z], [x1, y1, z], [x1, b1, z], [x0, b0, z], out, 0.92);
+          face([x0, b0, z], [x1, b1, z], [x1, yCoping, z], [x0, yCoping, z], out, 0.84);
+        }
+      }
+      for (const [x, out] of [[xc - r, [-1, 0, 0]], [xc + r, [1, 0, 0]]]) face([x, ySpring, -hl], [x, ySpring, hl], [x, yCoping, hl], [x, yCoping, -hl], out, 0.84);
+    }
+  };
+
   // Helper to emit alternating tooth-stone ashlar corner quoins (esquinales de sillería) at the 4 corners of a wing
   const emitCornerQuoins = (toWorld, x0, x1, y0, y1, z0, z1, courses = 5) =>
     withPartGroup('corner_quoins', () => {
@@ -3982,15 +4030,22 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
       emitCylinder(toWorld, hw + 1.30, craneZ - 0.12, yTop + 1.95, yTop + 5.55, 0.045, 0.045, 6, 18, 0.68, true);
       emitCylinder(toWorld, hw + 1.30, craneZ - 0.12, yTop + 1.15, yTop + 1.95, 0.42, 0.38, 10, 10, 0.76, true);
       emitCylinder(toWorld, hw + 1.30, craneZ - 0.12, yTop + 1.35, yTop + 1.42, 0.43, 0.43, 10, 18, 0.62, false);
-    } else if (inst.prefabId === 'stone_quay_seawall') {
+    } else if (inst.prefabId === 'stone_quay_seawall' || inst.prefabId === 'stone_quay_arches') {
       // Continuous Colonial Stone Seawall & Wharf (Malecón y Muelle de Piedra):
       // Vertical dressed ashlar wall down below y = -4.2 m, level paved stone quay deck at y = +2.15 m,
       // octagonal dressed-stone miter joint piers at chord vertices, landing stairs, and mooring bollards.
+      // Over a river's mouth the wall stands on piers instead, an arch to each bay, the river running through to the sea.
+      const arched = inst.prefabId === 'stone_quay_arches';
       const quayBaseY = Math.min(yBase, -4.5);
       const quayDeckY = inst.isQuayRibbon ? 2.15 : Math.max(2.15, yTop);
       const yCoping = quayDeckY - 0.32;
-      beginSection('foundation_seawall_scarp');
-      emitBox(toWorld, -hw, hw, quayBaseY, yCoping, -hl, hl, 11, 0.84, false, 0.0);
+      if (arched) {
+        emitQuayArches(toWorld, hw, hl, quayBaseY, yCoping);
+        beginSection('quay_arch_piers');
+      } else {
+        beginSection('foundation_seawall_scarp');
+        emitBox(toWorld, -hw, hw, quayBaseY, yCoping, -hl, hl, 11, 0.84, false, 0.0);
+      }
       // Dressed-stone octagonal joint piers at both chord ends so angled segments meet in watertight masonry joints
       emitCylinder(toWorld, -hw, -hl + 0.62, quayBaseY, quayDeckY + 0.52, 0.78, 0.74, 8, 11, 0.88, true);
       emitCylinder(toWorld, hw, -hl + 0.62, quayBaseY, quayDeckY + 0.52, 0.78, 0.74, 8, 11, 0.88, true);
@@ -4004,7 +4059,8 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
         emitBox(toWorld, hw * 0.48, hw - 0.75, quayDeckY, quayDeckY + 0.52, -hl, -hl + 0.95, 11, 0.89);
       }
       beginSection('quay_landing_steps');
-      const stairPositions = hw >= 14 ? [-hw * 0.33, hw * 0.33] : [0];
+      // No stair is laid down before an arch, in the river's way.
+      const stairPositions = arched ? [] : hw >= 14 ? [-hw * 0.33, hw * 0.33] : [0];
       for (const stairX of stairPositions) {
         const stairHalfW = Math.min(2.4, Math.max(1.2, 2.2 * qs));
         for (let stepIdx = 0; stepIdx < 5; stepIdx++) {

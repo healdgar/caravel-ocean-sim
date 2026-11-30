@@ -554,6 +554,9 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     Math.hypot(fp.w, fp.d) * 0.5 + 16 + pad,
     (g) => segRectDist(fp, g.ax, g.az, g.bx, g.bz) < g.hw + pad
   );
+  // Whether a river's own channel, and the metre of bank its bed is carved to, runs under a footprint: what stands
+  // over it must let its water through (js/board-waterfront.js lays a quay there on arches).
+  const channelUnder = (fp) => riverSegs.some(fp.x, fp.z, Math.hypot(fp.w, fp.d) * 0.5 + 16, (g) => segRectDist(fp, g.ax, g.az, g.bx, g.bz) < g.channel + 1);
   const { seatBlock, pushBlock, pushTyped, fit, sections, seatRun, fence: layFence, curtain, tower, bastion, gate } = cityMasonry({ heightAt, blocks, typed, typedTypes, typedBlocks, gates, keep, rr });
   const taken = (f, gap) => solids.some(f.x, f.z, Math.hypot(f.w, f.d) / 2 + 34, (o) => cityFootprintsOverlap(f, o, gap));
   const occupy = (f) => { const r = Math.hypot(f.w, f.d) / 2; placed.add(f, f.x - r, f.z - r, f.x + r, f.z + r); lots.push(f); };
@@ -690,8 +693,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     if (!pts || pts.length < 6) continue;
     for (let k = 0; k + 5 < pts.length; k += 3) {
       const ax = ox + pts[k], az = oz + pts[k + 1], bx = ox + pts[k + 3], bz = oz + pts[k + 4];
-      const hw = Math.max(2.8, (pts[k + 2] + pts[k + 5]) * 0.5) + 2.8;
-      const g = { ax, az, bx, bz, hw, river: true };
+      const channel = Math.max(0.75, (pts[k + 2] + pts[k + 5]) * 0.5), hw = Math.max(2.8, channel) + 2.8;
+      const g = { ax, az, bx, bz, hw, channel, river: true };
       riverSegs.add(g, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
     }
   }
@@ -1069,7 +1072,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const waterfront = [];
   places.forEach((place, at) => {
     if (at > 0 && !place.harbour) return;
-    for (const record of layBoardWaterfront({ place, seat: at === 0, sovereign: at === 0 && sovereign, heightAt, inlandAt: shoreAt, inside, taken, keep, occupy, pushBlock, pushTyped, typedTypes, rr })) waterfront.push({ ...record, place: place.name, seat: at === 0 });
+    for (const record of layBoardWaterfront({ place, seat: at === 0, sovereign: at === 0 && sovereign, heightAt, inlandAt: shoreAt, inside, taken, channelUnder, keep, occupy, pushBlock, pushTyped, typedTypes, rr })) waterfront.push({ ...record, place: place.name, seat: at === 0 });
   });
   // A fortified or sovereign Indigenous nation raises an earth-and-timber coastal artillery redoubt beside its landing,
   // armed with captured cannon and manned by its own people (js/indigenous-sovereignty.js, js/crew.js).

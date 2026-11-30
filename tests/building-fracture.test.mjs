@@ -15,7 +15,7 @@ const NOWHERE = 1e6;
 
 // Every building is a city type standing at its own size, as js/city-targets.js stands it when shot comes near: a
 // work's pieces (js/fort-plan.js), a port's waterfront (js/board-waterfront.js) and the town alike.
-const { ARSENAL, BATTERY, BASTION, CAREENING_SHED, CORNER_BASTION, CURTAIN, CUSTOMHOUSE, GUN, PIER, QUAY, SLIPWAY, WAREHOUSE, WATCHTOWER } = CITY_TYPE;
+const { ARSENAL, BATTERY, BASTION, CAREENING_SHED, CORNER_BASTION, CURTAIN, CUSTOMHOUSE, GUN, PIER, QUAY, QUAY_ARCH, SLIPWAY, WAREHOUSE, WATCHTOWER } = CITY_TYPE;
 const typeParts = new Map();
 function partsOf(type) {
   const T = typeParts.get(type) ?? typeParts.set(type, compileCityBuildingType(type, buildCityTypeGeometry)).get(type);
@@ -49,7 +49,7 @@ const shot = (x, y, z, extra = {}) => ({ kind: 'stone-crater', x, y, z, nx: 0, n
 // Every type a builder of its own draws (the waterfront and the pinned buildings), and the works' pieces.
 const BUILT = CITY_FAMILIES.filter((family) => CITY_BUILDING_TYPES[family.canonical].builder).map((family) => family.canonical);
 test('every building, however it is built, stands intact and is within its budget', () => {
-  assert.deepEqual(BUILT.sort((a, b) => a - b), [QUAY, PIER, SLIPWAY, CAREENING_SHED, CUSTOMHOUSE, ARSENAL, WAREHOUSE].sort((a, b) => a - b));
+  assert.deepEqual(BUILT.sort((a, b) => a - b), [QUAY, QUAY_ARCH, PIER, SLIPWAY, CAREENING_SHED, CUSTOMHOUSE, ARSENAL, WAREHOUSE].sort((a, b) => a - b));
   for (const type of [...BUILT, BATTERY, BASTION, CORNER_BASTION, WATCHTOWER, CURTAIN]) {
     const { fracture, vertices, indices, initial } = prepared(type), prefabId = `${cityTypeTarget(type).prefabId} (${type})`;
     assert.ok(fracture.shardCount > 1, `${prefabId} has pieces to lose`);
