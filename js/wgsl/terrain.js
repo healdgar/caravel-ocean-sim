@@ -1588,7 +1588,7 @@ fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   // What the rain leaves, each material by how it drinks (metal keeps its own mark and sheds it); pavement holds it in
   // its hollows (js/wgsl/rain-surface.js).
   if(wet>=-0.01){
-    let paving=select(0.0,1.0,in.kind.x>=15.5&&in.kind.x<16.5);
+    let paving=select(0.0,1.5,in.kind.x>=15.5&&in.kind.x<16.5); // as the land's paved ways: hollows that hold water, a way trodden
     let rained=rainWetSurface(albedo,roughness,n,world,footprint,cityRainPorosity(in.kind.x),pit.sky,paving,wet);
     albedo=rained.albedo;roughness=rained.roughness;n=rained.normal;wet=min(rained.wet,0.96);
   }

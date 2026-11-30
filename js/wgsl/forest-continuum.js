@@ -947,7 +947,8 @@ fn forestContinuumShade(v:ContinuumVarying,front:bool)->vec4f{
  // What the rain leaves: bark drinks it and darkens, leaves and needles shed it and gleam; a trunk under its own crown
  // stays the drier for it (js/wgsl/rain-surface.js).
  let rainOpen=select(select(clamp(v.surface.y,0.,1.),exposure,isLeaf),1.0,isFar);
- let rained=rainWetSurface(colour,roughness,n,v.world,max(length(dx),length(dy)),select(0.7,0.08,isLeaf),rainOpen,0.0,wet);
+ // Snow: needles and leaves hold what is fresh or frozen on their upper faces, the boughs' tops a little less.
+ let rained=rainWetStanding(colour,roughness,n,v.world,max(length(dx),length(dy)),select(0.7,0.08,isLeaf),rainOpen,0.0,wet,1e4,select(0.35,0.55,isLeaf));
  colour=rained.albedo;roughness=rained.roughness;wet=rained.wet;
  let shdN=select(n,normalize(shadowAt-v.world+n*1e-6),isFar);
  var shdVis:vec3f;

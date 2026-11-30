@@ -1312,7 +1312,8 @@ fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: 
   // What the rain leaves: a coat or a fleece drinks it and darkens, a cart's timber less, iron not at all; what is
   // soaked through takes a film that mirrors the sky (js/wgsl/rain-surface.js).
   let soaks = select(select(0.65, 0.45, species >= 4u), 0.0, species == 3u && zone == 5u);
-  let rained = rainWetSurface(dryAlbedo, 0.6, n, world, rainPixelFoot(world), soaks, 1.0, 0.0, 0.0);
+  // Snow on a back only while it falls fresh: a beast shakes it off, a cart's bed holds it.
+  let rained = rainWetStanding(dryAlbedo, 0.6, n, world, rainPixelFoot(world), soaks, 1.0, 0.0, 0.0, 1e4, select(0.15, 0.6, species >= 4u));
   let albedo = rained.albedo;
   let shadow = herdShadowVis(world, n) * herdCloudShadow(world);
   let sunVis = solarShadowVisibility(shadow);

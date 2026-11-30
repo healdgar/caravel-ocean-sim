@@ -1090,7 +1090,8 @@ fn meadowContinuumShadeAt(v: ContinuumVarying, frontFacing: bool, dxW: vec2f, dy
   );
   // What the rain leaves on the sward: the blades darken a little and are beaded and filmed, mirroring the sky and
   // glinting in any sun (js/wgsl/rain-surface.js).
-  let rained = rainWetSurface(clamp(baseCol * tendrilHighlight * windTone, vec3f(0.0), vec3f(0.36)), 0.6, n, world, isoFoot, 0.15, 1.0, 0.0, 0.0);
+  // Snow: the sward stands about as high as its parallax canopy (meadowParallaxSward), buried below the snow lying.
+  let rained = rainWetStanding(clamp(baseCol * tendrilHighlight * windTone, vec3f(0.0), vec3f(0.36)), 0.6, n, world, isoFoot, 0.15, 1.0, 0.0, 0.0, effAlong * 0.28, 0.3);
   let albedo = rained.albedo;
 
   let landUV = (unshiftedWorldXZ - cfg.domain.xy) / cfg.domain.z + 0.5;

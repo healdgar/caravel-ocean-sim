@@ -1,4 +1,5 @@
-import { RAIN_WEATHER_STUB } from './celestial.js';
+import { RAIN_WEATHER_STUB, SNOW_WEATHER_STUB } from './celestial.js';
+import { SNOW_SURFACE_WGSL } from './snow-surface.js';
 
 // What rain does to what it falls on, once for every family (AGENTS.md §3.7). Each material hands the core its own
 // albedo, roughness and normal, its footprint on screen, how porous it is, how much of the sky it sees and how much
@@ -7,8 +8,8 @@ import { RAIN_WEATHER_STUB } from './celestial.js';
 // ground's hollows brimming), z the rain falling on surfaces now, as water (snow and hail bring almost none).
 // Porous stuff (soil, plaster, timber, thatch, cloth, bark) drinks the water first and darkens; a film forms on it
 // only once it is soaked, and at once on what drinks nothing (glass, glazed tile, iron, waxy leaves).
-export const RAIN_SURFACE_WGSL = RAIN_WEATHER_STUB + /* wgsl */ `
-struct RainWet { albedo:vec3f, roughness:f32, normal:vec3f, wet:f32, pool:f32 };
+export const RAIN_SURFACE_WGSL = RAIN_WEATHER_STUB + '\n' + SNOW_WEATHER_STUB + /* wgsl */ `
+struct RainWet { albedo:vec3f, roughness:f32, normal:vec3f, wet:f32, pool:f32, snow:f32 };
 fn rainHash(c:vec2i,salt:u32)->u32 {
   var h=(bitcast<u32>(c.x)*0x8da6b343u)^(bitcast<u32>(c.y)*0xd8163841u)^(salt*0xcb1ab31fu);
   h^=h>>16u;h*=0x7feb352du;h^=h>>15u;h*=0x846ca68bu;h^=h>>16u;
@@ -49,6 +50,7 @@ fn rainRings(xz:vec2f,falling:f32,time:f32,foot:f32)->vec2f {
   }
   return slope*0.004*fade;
 }
+` + SNOW_SURFACE_WGSL + /* wgsl */ `
 // The metres one pixel spans at a point, for a material that has no derivatives of its own at hand.
 fn rainPixelFoot(world:vec3f)->f32 { return distance(F.camPos.xyz,world)*2.0*length(F.camUp.xyz)/max(F.screen.y,1.0); }
 // The sky a wet film mirrors as a share of the light, water's Fresnel at the eye's angle: for a material that has no
@@ -57,14 +59,34 @@ fn rainFilmMirror(n:vec3f,view:vec3f,film:f32)->f32 {
   let c=clamp(1.0-max(dot(n,view),0.0),0.0,1.0);let c2=c*c;
   return film*(0.02+0.98*c2*c2*c);
 }
-// One surface in the weather: albedo, roughness and normal as the rain leaves them, the film's wetness (the larger of
-// the rain's and what the caller already had wet, by the sea or a pool of its own) and the standing water's share.
+// One surface in the weather: albedo, roughness and normal as the snow and the rain leave them, the film's wetness (the
+// larger of the rain's, the snow's and what the caller already had wet, by the sea or a pool of its own), the standing
+// water's share and the snow's cover (js/wgsl/snow-surface.js snowOn), which lies under the rain: rain on snow soaks it
+// to slush, and no water stands where snow lies.
 // foot: metres a pixel spans there. porosity: 0 drinks nothing … 1 soil or thatch. sky: the share of the sky the face
-// sees (0 under eaves or a dense crown). holds: 0 sheds all water (walls, leaves, cloth), 1 level ground, more for ruts.
+// sees (0 under eaves or a dense crown). holds: 0 sheds all water (walls, leaves, cloth), 1 level ground, more for ruts
+// and paving, which the snow takes as a way trodden.
 fn rainWetSurface(albedo:vec3f,roughness:f32,n:vec3f,world:vec3f,foot:f32,porosity:f32,sky:f32,holds:f32,already:f32)->RainWet {
-  var out=RainWet(albedo,roughness,n,clamp(already,0.0,1.0),0.0);
+  return rainWetStanding(albedo,roughness,n,world,foot,porosity,sky,holds,already,-1.0,1.0);
+}
+// The same for a thin thing standing 'stand' metres over the ground (js/wgsl/snow-surface.js snowOn): buried below the
+// snow lying there, above it holding the share 'catches' of the snow; stand < 0 is a surface, as rainWetSurface.
+fn rainWetStanding(albedo:vec3f,roughness:f32,n:vec3f,world:vec3f,foot:f32,porosity:f32,sky:f32,holds:f32,already:f32,stand:f32,catches:f32)->RainWet {
+  var out=RainWet(albedo,roughness,n,clamp(already,0.0,1.0),0.0,0.0);
+  // No snow lies where the sea or a pool already wets the face.
+  var snow=snowOn(n,world,foot,sky,2.0*max(holds-1.0,0.0),stand,catches);
+  let bare=1.0-smoothstep(0.3,0.9,already);
+  snow.cover*=bare;
+  snow.wet*=bare;
+  if(snow.cover>0.0){
+    out.albedo=mix(albedo,snow.albedo,snow.cover);
+    out.roughness=mix(roughness,snow.roughness,snow.cover);
+    out.wet=max(out.wet*(1.0-snow.cover),snow.wet);
+    out.snow=snow.cover;
+  }
   let w=rainWeather();
   if(w.x<=0.0005&&w.y<=0.0005){return out;}
+  let drinks=mix(porosity,1.0,snow.cover);
   // Where it reaches: every face open upward, windward walls as hard as the wind drives it, the splash and the run-off
   // on any wall; next to nothing beneath.
   let wind=F.windP[0];
@@ -82,11 +104,11 @@ fn rainWetSurface(albedo:vec3f,roughness:f32,n:vec3f,world:vec3f,foot:f32,porosi
   let lie=mix(patches,streak,side*0.6);
   let film=smoothstep(lie*0.5,lie*0.5+0.5,w.x*reach);
   // The porous drink it and darken, a little richer in colour; a film forms on them only once they are soaked.
-  let soak=film*clamp(porosity,0.0,1.0);
-  let luma=dot(albedo,vec3f(0.2126,0.7152,0.0722));
-  out.albedo=max(mix(vec3f(luma),albedo,1.0+0.2*soak)*(1.0-0.45*soak),vec3f(0.0));
-  let sheen=smoothstep(0.45*porosity,0.45*porosity+0.4,film);
-  out.roughness=mix(roughness,min(roughness,0.1+0.12*porosity),sheen);
+  let soak=film*clamp(drinks,0.0,1.0);
+  let luma=dot(out.albedo,vec3f(0.2126,0.7152,0.0722));
+  out.albedo=max(mix(vec3f(luma),out.albedo,1.0+0.2*soak)*(1.0-0.45*soak),vec3f(0.0));
+  let sheen=smoothstep(0.45*drinks,0.45*drinks+0.4,film);
+  out.roughness=mix(out.roughness,min(out.roughness,0.1+0.12*drinks),sheen);
   out.wet=max(out.wet,sheen);
   // Standing water in the level ground's hollows, open to the sky, as much as the weather has left; its rings where
   // rain still falls. Far, a pixel takes the share of the ground under water.
@@ -97,7 +119,7 @@ fn rainWetSurface(albedo:vec3f,roughness:f32,n:vec3f,world:vec3f,foot:f32,porosi
     let edge=max(0.012,foot*0.04);
     let near=smoothstep(-edge,edge,brim-hollow);
     let share=smoothstep(0.26,0.62,brim)*0.45;
-    out.pool=level*mix(near,share,smoothstep(1.5,8.0,foot));
+    out.pool=level*mix(near,share,smoothstep(1.5,8.0,foot))*(1.0-snow.cover);
     if(out.pool>0.0){
       let s=rainRings(world.xz,w.z,F.reserved.w,foot);
       out.albedo=mix(out.albedo,out.albedo*0.28,out.pool);

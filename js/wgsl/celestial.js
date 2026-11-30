@@ -26,6 +26,9 @@ export const CELESTIAL_FRAME_WGSL=FRAME_WGSL.replace(/};\s*$/,`
 // Frame, the frame's own in every production shader.
 export const RAIN_WEATHER_STUB=`fn rainWeather()->vec4f{return vec4f(0.0);}`;
 const RAIN_WEATHER_REAL=`fn rainWeather()->vec4f{return F.weather;}`;
+// The snow lying (js/wgsl/snow-surface.js): none where a shader is built without the production Frame.
+export const SNOW_WEATHER_STUB=`fn snowLying()->vec4f{return vec4f(0.0);}\nfn snowSurfaceState()->vec4f{return vec4f(0.0,0.0,10.0,0.0);}`;
+const SNOW_WEATHER_REAL=`fn snowLying()->vec4f{return F.snowDepth;}\nfn snowSurfaceState()->vec4f{return F.snow;}`;
 
 // No lunar bindings leak into legacy isolated tests. Production replaces this
 // exact block, not heuristic fragments or otherwise unused uniform components.
@@ -107,6 +110,7 @@ export function withCelestialFrame(source){
   if(source.includes(FRAME_WGSL)){
     source=source.replaceAll(FRAME_WGSL,CELESTIAL_FRAME_WGSL);
     if(source.includes(RAIN_WEATHER_STUB))source=source.replaceAll(RAIN_WEATHER_STUB,RAIN_WEATHER_REAL);
+    if(source.includes(SNOW_WEATHER_STUB))source=source.replaceAll(SNOW_WEATHER_STUB,SNOW_WEATHER_REAL);
   }
   if(source.includes(CELESTIAL_LIGHT_STUB))source=source.replaceAll(CELESTIAL_LIGHT_STUB,CELESTIAL_LIGHT_REAL);
   return source;

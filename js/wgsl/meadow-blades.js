@@ -268,7 +268,7 @@ fn meadowShapeOf(sp: MeadowSpecies) -> u32 { return u32(sp.form.y + 0.5); }
 
 // ------------------------------------------------------------------------------------------------- sow
 export function meadowBladesComputeWGSL() {
-  return FRAME_WGSL + CONTINUUM_CORE_WGSL + continuumGroundWGSL(0, 13) + MEADOW_COMMON_WGSL + /* wgsl */ `
+  return FRAME_WGSL + RAIN_SURFACE_WGSL + CONTINUUM_CORE_WGSL + continuumGroundWGSL(0, 13) + MEADOW_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<uniform> cfg: MeadowCfg;
 @group(0) @binding(2) var<uniform> nearTerrain: MeadowNearDomain;
@@ -415,6 +415,9 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   let restRise = sqrt(max(height * height - dot(restLean, restLean), 0.04 * height * height));
   let restStem = select(vec3f(restLean.x, restRise, restLean.y), vec3f(cos(turn), 0.0, sin(turn)) * height, lying);
   let root = vec3f(at.x, ground, at.y) + shift;
+  // Under the snow lying there a blade is buried, and what lies on the ground with it (js/wgsl/snow-surface.js): cut
+  // here, never discarded where it is drawn.
+  if (snowGroundDepth(root) > select(0.92 * height, 0.01, lying)) { return; }
   let toMid = root + restStem * 0.5 - F.camPos.xyz;
   let dist = max(length(toMid), CONTINUUM_NEAREST);
   if (!meadowBladeInView(toMid, height * 0.75 + 0.1)) { return; }
@@ -616,7 +619,7 @@ const MEADOW_STRAW_TIP = vec3f(0.215, 0.178, 0.084);
 struct MeadowBladeVarying {
   @builtin(position) position: vec4f,
   @location(0) world: vec3f,                    // the frame's world
-  @location(1) blade: vec2f,                    // how far along it (0 foot, 1 tip), across it (-1 to 1)
+  @location(1) blade: vec3f,                    // how far along it (0 foot, 1 tip), across it (-1 to 1), how high it stands
   @location(2) normal: vec3f,                   // its leaf's own facing
   @location(3) @interpolate(flat) foot: vec3f,  // its colour at the foot and the tip (linear)
   @location(4) @interpolate(flat) tip: vec3f,
@@ -770,12 +773,19 @@ fn meadowShadowVis(world: vec3f, normal: vec3f) -> vec3f {
     let crown = vec3f(foot.x, meadowGroundY(here.xz, cfg.domain, elevation) + lift, foot.z);
     top = vec4f(up, dot(up, crown - F.camPos.xyz));
   }
+  // How high it stands over the ground, for the snow lying about it (js/wgsl/snow-surface.js snowOn): looked up only
+  // while snow lies.
+  var stand = 0.0;
+  let snowNow = snowLying();
+  if (max(max(snowNow.x, snowNow.y), max(snowNow.z, snowNow.w)) > 0.0005) {
+    stand = max(at.y - meadowGroundY((at - meadowBladeShift()).xz, cfg.domain, elevation), 0.0);
+  }
   var out: MeadowBladeVarying;
   out.top = top;
   out.lift = lift;
   out.position = F.viewProj * vec4f(at - F.camPos.xyz, 1.0);
   out.world = at;
-  out.blade = vec2f(t, across);
+  out.blade = vec3f(t, across, stand);
   out.normal = n;
   out.foot = footColour;
   out.tip = tipColour;
@@ -1060,7 +1070,8 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     if (!lying) { albedo *= gusted; }
     let singe = v.info.z * smoothstep(0.35, 0.92, t);
     if (singe > 0.001) { albedo = mix(albedo, mix(vec3f(0.022, 0.016, 0.011), vec3f(0.11, 0.048, 0.014), smoothstep(0.7, 0.98, t)), singe * 0.88); }
-    let rained = rainWetSurface(albedo, 0.6, upFace, world, rainPixelFoot(world), 0.15, 1.0, 0.0, 0.0);
+    // Below the snow lying about it the blade is under it; above, it holds a little of what is fresh.
+    let rained = rainWetStanding(albedo, 0.6, upFace, world, rainPixelFoot(world), 0.15, 1.0, 0.0, 0.0, v.blade.z, 0.3);
     albedo = rained.albedo;
     let sunDeep = mix(shade, 1.0, 0.15);
     let nDotL = dot(n, L);
@@ -1140,8 +1151,18 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
       fieldColour = mix(fieldColour, one, top.single);
     }
     // Wet with rain: what the blades drink darkens them a little, the film on them mirrors the sky.
-    let fieldRain = rainWetSurface(vec3f(1.0), 0.6, upFace, world, rainPixelFoot(world), 0.15, 1.0, 0.0, 0.0);
+    // (The rain alone: stood above any snow and holding none, the snow is laid below.)
+    let fieldRain = rainWetStanding(vec3f(1.0), 0.6, upFace, world, rainPixelFoot(world), 0.15, 1.0, 0.0, 0.0, 1e4, 0.0);
     fieldColour = fieldColour * fieldRain.albedo.x + meadowBladeFilm(manyFace, view, halfway, fieldRain.wet, direct) * mix(top.manyDeep.y, 1.0, top.lying);
+    // Snow: a sward lower than the snow lying there is under it, lit as the ground's snow is; a taller one holds a
+    // little of what is fresh on its tops.
+    let fieldSnow = snowOn(upFace, world, rainPixelFoot(world), 1.0, 0.0, v.lift, 0.3);
+    if (fieldSnow.cover > 0.0) {
+      let snowSky = textureSampleLevel(envCube, sampC, vec3f(0.0, 1.0, 0.0), 6.0).rgb;
+      let snowLit = fieldSnow.albedo * (direct * max(L.y, 0.0) / PI + snowSky)
+        + lunarSurface(vec3f(0.0, 1.0, 0.0), view, fieldSnow.albedo, fieldSnow.roughness, vec3f(0.034), moonSeen);
+      fieldColour = mix(fieldColour, snowLit, fieldSnow.cover);
+    }
     // Scorched by a shot, as its blades are toward their tips.
     let singe = v.info.z * 0.8;
     if (singe > 0.001) { fieldColour = mix(fieldColour, fieldColour * vec3f(0.18, 0.12, 0.08), singe * 0.88); }

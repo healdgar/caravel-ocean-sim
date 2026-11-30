@@ -1,6 +1,6 @@
 # Seasons and snow cover: plan
 
-Status: 2026-11-29. Step 1 (the snow state) is built; steps 2–5 are plans.
+Status: 2026-11-30. Steps 1 (the snow state) and 2 (the snow core on every family) are built; steps 3–5 are plans.
 
 ## Where the seasons stand
 
@@ -93,6 +93,20 @@ continuum needs no texture:
   and material flags, so one rule holds across the whole continuum.
 - **Meadow:** the blade cull pass (compute) drops blades shorter than the local depth and lets tall stalks stand
   out of it. Hidden blades are never discarded in the fragment pass, so TBDR rules hold.
+
+Built (step 2):
+- js/wgsl/snow-surface.js `snowOn`, inside the rain core, so every family's `rainWetSurface` call snows by one rule:
+  height between the pack's bands, pitch (none past about 50°), sky, wind (drifted into the lee), drift and tufts, ways
+  trodden (`holds` above 1) packed grey, none on the wet shore. Rain on snow soaks it, and no water stands on it.
+- `rainWetStanding` for thin things: what stands lower than the snow lying is buried; above it, a thing holds its share
+  (`catches`) of what is fresh, or of any snow in a hard frost. Blades and the far sward stand by their own height;
+  needles 0.55, boughs 0.35, coats 0.15, carts 0.6; far tree cards as their near clusters, other cards as surfaces.
+- Meadow: the sow pass cuts blades the snow buries (`snowGroundDepth`, the same depth the ground draws); a blade's
+  lower part is drawn under the snow; the far field mixes in lit snow by its sward's height.
+- City paving's `holds` is 1.5, as the land's paved ways.
+- tests/snow-surface-gpu.test.mjs.
+- Not yet: aspect (sun-facing faces bare first in a thaw), snow's forward scatter and blue shadow, sub-pixel glints,
+  field furrows through a thin cover, and trunks and legs buried at their feet.
 
 ### 3. Moldable snow close up (GPU fields)
 

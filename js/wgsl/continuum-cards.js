@@ -537,7 +537,9 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   if(tintMode==${CONTINUUM_CARD_TINT_FOREST}u){rainDrinks=mix(0.7,0.08,clamp(matFlag,0.0,1.0));}
   else if(tintMode==${CONTINUUM_CARD_TINT_CITY}u){rainDrinks=mix(0.55,0.7,clamp(matFlag,0.0,1.0));}
   else if(tintMode==${CONTINUUM_CARD_TINT_VESSEL}u){rainDrinks=mix(0.55,0.85,clamp(matFlag,0.0,1.0));}
-  let rained=rainWetSurface(albedo,roughness,nWorld,worldPos,rainPixelFoot(worldPos),rainDrinks,1.0,0.0,0.0);
+  // Snow as on the near clusters: a tree's leaves and boughs hold what is fresh, roofs and decks take it as ground.
+  let cardTree=tintMode==${CONTINUUM_CARD_TINT_FOREST}u;
+  let rained=rainWetStanding(albedo,roughness,nWorld,worldPos,rainPixelFoot(worldPos),rainDrinks,1.0,0.0,0.0,select(-1.0,1e4,cardTree),select(1.0,mix(0.35,0.55,clamp(matFlag,0.0,1.0)),cardTree));
   let finished=continuumCardFinish(worldPos,nWorld,rained.albedo,diffuse,ambient,rained.roughness,shadowVis,rained.wet);
   return ContinuumCardOut(finished,finalMask);
 }
