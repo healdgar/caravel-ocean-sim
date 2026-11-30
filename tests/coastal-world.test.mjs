@@ -57,9 +57,9 @@ import {
 } from '../js/coastal-world.js';
 import { OLD_WORLD_NO_TREES, oldWorldCountry, registerBakedBoard } from '../js/old-world.js';
 import { BAKED_BOARDS } from '../js/board-model.js';
-import { CITY_GROUND, CITY_TREES, footprint, segRectDist } from '../js/old-world-city.js';
+import { CITY_GROUND, CITY_TREES, cityFootprintsOverlap, footprint, segRectDist } from '../js/old-world-city.js';
 import { widenBoardRivers } from '../js/old-world-board.js';
-import { CITY_BUILDING_TYPES, CITY_QUAY, CITY_TYPE, cityFamilyOf, cityGunType } from '../js/old-world-buildings.js';
+import { CITY_BUILDING_TYPES, CITY_QUAY, CITY_TYPE, CITY_TYPED_FLOATS, cityFamilyOf, cityGunType } from '../js/old-world-buildings.js';
 import zlib from 'node:zlib';
 import { findNearestPier, MOORING_LINE_REACH_M } from '../js/boarding-docking.js';
 import {
@@ -1790,13 +1790,19 @@ function dockBerthFault(label, port, views, heights, region) {
 }
 
 test('every port founded on its board berths the caravel afloat within a line of its waterfront, and lets its rivers out', () => {
-  const familyOfKind = { quay: 'QUAY', pier: 'PIER', slipway: 'SLIPWAY', careening: 'CAREENING_SHED', canoe: 'CANOE_LANDING' };
-  const faults = [], dams = [];
-  let berthed = 0, arched = 0, lisbon = null;
+  const familyOfKind = { quay: 'QUAY', 'quay-turn': 'QUAY_TURN', pier: 'PIER', slipway: 'SLIPWAY', careening: 'CAREENING_SHED', canoe: 'CANOE_LANDING' };
+  const faults = [], dams = [], crossed = [];
+  let berthed = 0, arched = 0, turns = 0, lisbon = null;
   for (const key of Object.keys(BAKED_BOARDS)) {
     const pack = boardPack(key);
     // Each waterfront record is drawn as the type of its kind: a quay over a river's mouth on its arches.
     for (const w of pack.port.waterfront) assert.equal(cityFamilyOf(w.type).key, w.arches ? 'QUAY_ARCH' : familyOfKind[w.kind], `${key}: a ${w.kind} is drawn as its type`);
+    // The sections of a quay meet square or about a wedge where the shore turns: no two overlap.
+    const sections = pack.port.waterfront.filter((w) => w.kind === 'quay').map((w) => footprint(w.x, w.z, w.width, w.length, w.yaw));
+    turns += pack.port.waterfront.filter((w) => w.kind === 'quay-turn').length;
+    for (let i = 0; i < sections.length; i++) for (let j = i + 1; j < sections.length; j++) {
+      if (cityFootprintsOverlap(sections[i], sections[j], -0.05)) crossed.push(`${key}: quay sections at ${sections[i].x.toFixed(0)}, ${sections[i].z.toFixed(0)} and ${sections[j].x.toFixed(0)}, ${sections[j].z.toFixed(0)} overlap`);
+    }
     // Nothing laid on the shore stands solid across a river's channel: a quay there is carried on arches, and the
     // beach's works stand clear of it (a mole's bents let it through).
     const rivers = widenBoardRivers(readBoard(key).board.rivers ?? []), { x: ox, z: oz } = pack.region;
@@ -1817,10 +1823,27 @@ test('every port founded on its board berths the caravel afloat within a line of
   }
   assert.deepEqual(faults, []);
   assert.deepEqual(dams, []);
+  assert.deepEqual(crossed, []);
+  assert.ok(turns > 0, 'some quay turns with its shore about a wedge');
   assert.ok(arched > 0, 'some quay is carried over a river on arches');
   assert.ok(berthed > 0, 'some board lays a quay or a mole to berth at');
   // Lisbon's seat lays its quay along the river.
   assert.ok(lisbon.port.waterfront.some((w) => w.seat && w.kind === 'quay'), 'Lisbon lays its quay');
+});
+
+// An earthen town's palisade is stood a section at a time round its circuit; each section meets the next end to end
+// (at a bend, a little past it), open only at its gates, its ways and its water.
+test('a native town\'s palisade stands closed round its circuit but for its gates, ways and water', () => {
+  const pack = boardPack('quebec:1550'), { typed, typedTypes } = pack.city, family = cityFamilyOf(CITY_TYPE.PALISADE), ends = [];
+  for (let i = 0; i < typedTypes.length; i++) {
+    const t = typedTypes[i];
+    if (t < family.from || t >= family.from + family.count) continue;
+    const o = i * CITY_TYPED_FLOATS, half = CITY_BUILDING_TYPES[t].length / 2, ux = Math.sin(typed[o + 3]), uz = Math.cos(typed[o + 3]);
+    ends.push([typed[o] - ux * half, typed[o + 2] - uz * half, i], [typed[o] + ux * half, typed[o + 2] + uz * half, i]);
+  }
+  assert.ok(ends.length > 200, `Stadacona is ringed by its palisade (${ends.length / 2} sections)`);
+  const met = ends.filter(([x, z, i]) => ends.some(([x2, z2, j]) => j !== i && Math.hypot(x - x2, z - z2) < 1.5)).length;
+  assert.ok(met / ends.length > 0.9, `${met} of ${ends.length} ends of its sections meet another`);
 });
 
 test('the same holds on the real coasts kept for the forts, each on its board of 1550', () => {

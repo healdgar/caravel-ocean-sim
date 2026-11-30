@@ -729,7 +729,11 @@ const CITY_STREET_FURNITURE = [
 /* ---- the waterfront and the pinned buildings: types a builder of their own draws, never stretched ---- */
 // A stone quay is laid in bays along the water, its face on the waterline and its deck `deck` metres above the sea,
 // `depth` back to the land; a run of shore takes as many whole bays as it is long (js/board-waterfront.js).
-export const CITY_QUAY = Object.freeze({ bay: 4, bays: Object.freeze([3, 4, 5, 6, 7]), depth: 12, deck: 2.15 });
+// Where the shore turns, two sections meet either side of a wedge of the wall turned through whole `turnStep`s about
+// the corner on the inside of the turn, up to `turns` of them (QUAY_TURN): square-ended sections never overlap or gape.
+export const CITY_QUAY = Object.freeze({ bay: 4, bays: Object.freeze([3, 4, 5, 6, 7]), depth: 12, deck: 2.15, turnStep: Math.PI / 36, turns: 8 });
+// The width of the wedge a quay turns through `k` steps by: the chord of its face.
+export const cityQuayTurnWidth = (k) => cityMetres(2 * CITY_QUAY.depth * Math.sin((k * CITY_QUAY.turnStep) / 2));
 // A timber mole runs out from the quay on bents 4.8 m apart (js/port-props.js pierBentStations), its deck as high.
 export const CITY_PIER = Object.freeze({ width: 7.5, bays: Object.freeze([5, 7, 9, 11, 13]), deck: CITY_QUAY.deck, bent: 4.8, inset: 1.2 });
 export const cityPierLength = (bays) => cityMetres(bays * CITY_PIER.bent + 2 * CITY_PIER.inset);
@@ -828,6 +832,8 @@ const CITY_TYPE_NAMED = {
   // The same quay where a river runs out under it: its deck and face carried on piers, an arch to each bay, the river
   // passing through them to the sea.
   QUAY_ARCH: cityFamily('QUAY_ARCH', CITY_QUAY.bays.map((bays) => builtSpec('stone_quay_arches', `Cais de pedra em arcos (stone quay over a river's mouth, ${bays} arches of ${CITY_QUAY.bay} m)`, bays * CITY_QUAY.bay, CITY_QUAY.depth, CITY_QUAY.deck, 6.5, 11, 0, true)), 2),
+  // The wedge of wall and deck between two sections of quay where the shore turns, at each step it turns by.
+  QUAY_TURN: cityFamily('QUAY_TURN', Array.from({ length: CITY_QUAY.turns }, (_, k) => builtSpec('stone_quay_turn', `Cais de pedra em curva (stone quay's turn of ${Math.round(((k + 1) * CITY_QUAY.turnStep * 180) / Math.PI)}°)`, cityQuayTurnWidth(k + 1), CITY_QUAY.depth, CITY_QUAY.deck, 6.5, 11, 0, true)), 0),
   PIER: cityFamily('PIER', CITY_PIER.bays.map((bays) => builtSpec('timber_mole_pier', `Ponte de madeira (timber mole, ${bays} bays of bents)`, CITY_PIER.width, cityPierLength(bays), CITY_PIER.deck, 8.5, 10, 0, true)), 2),
   SLIPWAY: cityFamily('SLIPWAY', builtSpec('astillero_and_moored_hull', 'Estaleiro (slipway, a hull on the stocks)', 8.2, 23, 5.2, 3.5, 10, 0, true)),
   CAREENING_SHED: cityFamily('CAREENING_SHED', builtSpec('careening_shed', 'Querena (careening shed and pitch works)', 11, 22, 5.6, 2.5, 10, 2, true)),
@@ -903,7 +909,7 @@ export const CITY_TYPES_OVERHEAD = Object.freeze(new Set(cityFamilyTypes('PENTIC
 // Bridges are destructible gunnery targets whose intact spans let walkers and caravans cross rivers cleanly.
 export const CITY_TYPES_BRIDGES = Object.freeze(new Set(cityFamilyTypes('FOOTBRIDGE', 'STONE_BRIDGE', 'STONE_BRIDGE_SPAN', 'FOOTBRIDGE_RAMP', 'STONE_BRIDGE_RAMP')));
 // What stands in or over the water, never on the ground the land draws.
-export const CITY_TYPES_WATERSIDE = Object.freeze(new Set([...cityFamilyTypes('WHARF', 'WATERMILL', 'QUAY', 'QUAY_ARCH', 'PIER', 'TORRE_BELEM', 'CANOE_LANDING'), ...CITY_TYPES_BRIDGES]));
+export const CITY_TYPES_WATERSIDE = Object.freeze(new Set([...cityFamilyTypes('WHARF', 'WATERMILL', 'QUAY', 'QUAY_ARCH', 'QUAY_TURN', 'PIER', 'TORRE_BELEM', 'CANOE_LANDING'), ...CITY_TYPES_BRIDGES]));
 // What is too slight to be laid as a gun's target or to stop anyone walking: what hangs overhead, a fence,
 // graves, a cairn, a standard, a work's guns (silenced with their work, js/port-damage.js).
 export const CITY_TYPES_SLIGHT = Object.freeze(new Set([...CITY_TYPES_OVERHEAD, ...cityFamilyTypes('FENCE_RAIL', 'FENCE_POST', 'FENCE_STONE', 'GRAVES', 'CAIRN', 'STANDARD', 'GUN')]));
@@ -933,7 +939,7 @@ const CITY_TARGETS = Object.freeze({
   FOOTBRIDGE: { prefabId: 'city_timber_bridge', label: 'Timber bridge' }, STONE_BRIDGE: { prefabId: 'city_stone_bridge', label: 'Stone bridge' }, STONE_BRIDGE_SPAN: { prefabId: 'city_stone_bridge', label: 'Stone bridge' },
   FOOTBRIDGE_RAMP: { prefabId: 'city_timber_bridge', label: 'Timber bridge approach' }, STONE_BRIDGE_RAMP: { prefabId: 'city_stone_bridge', label: 'Stone bridge approach' }, GRAVES: { prefabId: 'city_graves', label: 'Graves' },
   CAIRN: { prefabId: 'city_cairn', label: 'Cairn' }, TENT: { prefabId: 'city_tent', label: 'Tent' }, STANDARD: { prefabId: 'city_standard', label: 'Standard' }, SCAFFOLD: { prefabId: 'city_scaffold', label: 'Scaffold' },
-  QUAY: { prefabId: 'city_quay', label: 'Stone quay' }, QUAY_ARCH: { prefabId: 'city_quay', label: 'Stone quay' }, PIER: { prefabId: 'city_pier', label: 'Timber mole' }, SLIPWAY: { prefabId: 'city_slipway', label: 'Slipway' },
+  QUAY: { prefabId: 'city_quay', label: 'Stone quay' }, QUAY_ARCH: { prefabId: 'city_quay', label: 'Stone quay' }, QUAY_TURN: { prefabId: 'city_quay', label: 'Stone quay' }, PIER: { prefabId: 'city_pier', label: 'Timber mole' }, SLIPWAY: { prefabId: 'city_slipway', label: 'Slipway' },
   CAREENING_SHED: { prefabId: 'city_careening_shed', label: 'Careening shed' }, CUSTOMHOUSE: { prefabId: 'city_customhouse', label: 'Customhouse' },
   ARSENAL: { prefabId: 'city_arsenal', label: 'Arsenal' }, WAREHOUSE: { prefabId: 'city_warehouse', label: 'Royal storehouses' },
   LONJA: { prefabId: 'city_exchange', label: 'Exchange' }, JERONIMOS: { prefabId: 'city_monastery', label: 'Monastery' }, TORRE_BELEM: { prefabId: 'city_gun_tower', label: 'Gun tower' }, AQUEDUCT: { prefabId: 'city_aqueduct', label: 'Aqueduct' },

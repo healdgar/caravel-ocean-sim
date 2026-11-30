@@ -125,7 +125,7 @@ import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateRe
 import { WALKER_WORDS, townSolids } from './town-streets.js';
 import { worldBodiesForDevice } from './world-bodies.js';
 import { bakedBoardFor, runtimeBoardFor } from './old-world.js';
-import { coastalRegionId, resolveColonialEra, estimateLocalClimateProfile } from './coastal-world.js';
+import { coastalRegionId, resolveColonialEra, estimateLocalClimateProfile, resolveIndigenousCultureRegion } from './coastal-world.js';
 import { createProps } from './props.js';
 import { HELM_EYE_Z, HELM_EYE_HEIGHT, HULL_UNIFORM_BYTES, HULL_VERTICAL_SCALE, DEFAULT_BOAT_LENGTH, DEFAULT_BOAT_BEAM } from './hull.js';
 import { SAIL_KEYS, sailingState, pointOfSail } from './sailing.js';
@@ -5225,6 +5225,8 @@ async function main() {
         places:terrain?.port?.country?.places??null,
         furniture:terrain?.port?.furniture??null,
         solids:terrain?.port?townSolids(terrain.port):null,
+        // The dress of the land's own peoples, for the hosts of their earthen towns.
+        indigenousCulture:terrain?.port?.indigenousSettlement?.cultureId??resolveIndigenousCultureRegion(region.latitude,region.longitude)?.id??null,
       });
       armyPlan.day=snap?.day??boardLife.day;
       armyPlan.seen=boardArmies;

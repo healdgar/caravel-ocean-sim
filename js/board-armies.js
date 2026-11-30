@@ -1,14 +1,15 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // Live 3D GPU-driven field armies, standing royal/noble household hosts, siege lines, and marching columns
 // from Castle & Commons (`W.armies`, exposed via `boardLife.armies()`). Every rendered commander and soldier
-// is drawn through the One Continuum (`soldier` & `captain` bodies + strand hair) on the GPU
-// with zero fake scenery units: only hosts actually living in `W.armies` exist here, wearing their house's
-// heraldic livery (`sigilHue`) and carrying real named Castle & Commons souls clickable in `folkCard`.
-import { CREW_ACTOR_FLOATS } from './crew.js';
+// is drawn through the One Continuum on the GPU with zero fake scenery units: only hosts actually living in `W.armies`
+// exist here, carrying real named Castle & Commons souls clickable in `folkCard`. A host is drawn as the people it is
+// raised from: a town's host in the `soldier` & `captain` bodies and its house's heraldic livery (`sigilHue`); the host
+// of an earthen town of the land's own peoples in their body, dress, skin and hair (js/indigenous-dress.js), unbearded.
+import { CREW_ACTOR_FLOATS, indigenousArchetypeForCulture } from './crew.js';
 import { CREW_JOINT_COUNT } from './crew-skeleton.js';
 import { createCrewClipPipeline, createCrewClipBatch } from './crew-clip-pose.js';
 import { packCrewFaceW } from './crew-components.js';
-import { DRESS_MASK_SCALE } from './indigenous-dress.js';
+import { DRESS_MASK_SCALE, indigenousDress } from './indigenous-dress.js';
 import {
   CREW_CONTINUUM_ORDER_IMPORTANT, createCrewContinuumBatch, loadCrewContinuumBodies, requestCrewContinuumPipelines,
 } from './crew-continuum-draw.js';
@@ -216,6 +217,28 @@ export async function createBoardArmies({
 
   const soldierBatch = makeBatch('board armies soldiers', soldierBody, MAX_ARMY_SOLDIERS);
   const captainBatch = makeBatch('board armies commanders', captainBody, MAX_ARMY_COMMANDERS);
+  // The hosts of the land's own peoples, a batch to each body (`${archetype}-male`), fetched when one is first raised;
+  // its men wait in `waiting` until it comes. A body that cannot be fetched leaves its hosts undrawn, and says so.
+  const nativeBatches = new Map();
+  const nativeBatchFor = (archetype) => {
+    let entry = nativeBatches.get(archetype);
+    if (!entry) {
+      entry = { batch: null, waiting: [], error: null };
+      nativeBatches.set(archetype, entry);
+      loadCrewContinuumBodies(device, [`${archetype}-male`]).then(([body]) => {
+        if (destroyed) return;
+        entry.batch = makeBatch(`board armies ${archetype} host`, body, MAX_ARMY_SOLDIERS + MAX_ARMY_COMMANDERS);
+        entry.batch.people = entry.waiting;
+        entry.batch.dirty = true;
+      }).catch((error) => { entry.error = error; console.error(`Board armies: the ${archetype} hosts cannot be drawn.`, error); });
+    }
+    return entry;
+  };
+  const batches = () => {
+    const out = [soldierBatch, captainBatch];
+    for (const { batch } of nativeBatches.values()) if (batch) out.push(batch);
+    return out;
+  };
 
   let hostRecords = [];
   let summary = { day: 0, war: false, armiesCount: 0, totalStrength: 0, hosts: [] };
@@ -234,7 +257,7 @@ export async function createBoardArmies({
     return 0;
   }
 
-  function buildFormations(snapshot, { origin = null, groundAt = null, places = null, furniture = null, solids = null } = {}) {
+  function buildFormations(snapshot, { origin = null, groundAt = null, places = null, furniture = null, solids = null, indigenousCulture = null } = {}) {
     if (origin) simOrigin = { x: origin.x ?? 0, z: origin.z ?? 0 };
     if (typeof groundAt === 'function') groundSampler = groundAt;
     const obstacles = Array.isArray(furniture) ? furniture : [];
@@ -304,8 +327,29 @@ export async function createBoardArmies({
 
     const soldiers = [];
     const commanders = [];
+    // The men of the land's own peoples' hosts, by the body they are drawn in.
+    const natives = new Map();
+    let drawnSoldiers = 0, drawnCommanders = 0;
     const hosts = [];
     let totalStrength = 0;
+    // The people a host is raised from: its home's, an earthen town's being the land's own (the region's people's
+    // dress, `indigenousCulture`).
+    const peopleOf = (a) => {
+      const home = Array.isArray(places) && a.at != null ? places[a.at] : null;
+      if (!home?.earthen) return null;
+      return { cultureId: indigenousCulture, archetype: indigenousArchetypeForCulture(indigenousCulture) };
+    };
+    // How a man of a host looks: in its livery, or in his people's own dress, skin and hair.
+    const lookOf = (people, livery, seed, elite, colonial) => {
+      if (!people) return { ...colonial, shirt: livery.shirt, trousers: livery.trousers, mask: 0, indigenous: false };
+      const d = indigenousDress(people.cultureId, 'male', seed % 997, { elite });
+      return { shirt: d.shirt, trousers: d.trousers, skin: d.skin, hair: d.hair, face: d.face, mask: d.mask, indigenous: true };
+    };
+    const enlist = (people, person, commander) => {
+      if (!people) { (commander ? commanders : soldiers).push(person); return; }
+      if (!natives.has(people.archetype)) natives.set(people.archetype, []);
+      natives.get(people.archetype).push(person);
+    };
 
     // Sort strongest / active field hosts first so they get full rank allocation.
     const sorted = rawArmies
@@ -325,7 +369,7 @@ export async function createBoardArmies({
       const ax = a.pos?.x ?? a.x, az = a.pos?.z ?? a.z;
       const strength = Math.max(1, Math.round(a.strength || a.men?.length || 0));
       totalStrength += strength;
-      const livery = boardArmyLiveryForHost(a);
+      const livery = boardArmyLiveryForHost(a), people = peopleOf(a);
       const isMarching = a.state === 'march' || a.state === 'rout';
       const isCombat = a.state === 'battle' || a.state === 'siege';
 
@@ -366,14 +410,15 @@ export async function createBoardArmies({
       const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw);
 
       // Visible formation count scales logarithmically/proportionally to real sim strength
-      const roomLeft = MAX_ARMY_SOLDIERS - soldiers.length;
+      const roomLeft = MAX_ARMY_SOLDIERS - drawnSoldiers;
       const desiredCount = Math.min(MAX_SOLDIERS_PER_HOST, Math.max(4, Math.round(strength / 4)));
       const rankCount = Math.min(roomLeft, desiredCount);
 
       // Commander in front of the formation
       const [cmdX, cmdZ] = pushClearOfObstacles(cx + fwdX * 2.4, cz + fwdZ * 2.4, 1.4);
       const cmdY = sampleGround(cmdX, cmdZ);
-      if (commanders.length < MAX_ARMY_COMMANDERS && cmdY > 0.35) {
+      if (drawnCommanders < MAX_ARMY_COMMANDERS && cmdY > 0.35) {
+        drawnCommanders++;
         const cSeed = boardArmyHashU32(a.commander?.id ?? (a.id * 97 + 1), 31);
         const cmdSoul = a.commander ? {
           id: a.commander.id,
@@ -385,7 +430,12 @@ export async function createBoardArmies({
           houseName: a.houseName || '',
           state: a.state,
         } : null;
-        commanders.push({
+        const cmdLook = lookOf(people, livery, cSeed, true, {
+          skin: BOARD_ARMY_SKIN_TONES[cSeed % BOARD_ARMY_SKIN_TONES.length],
+          hair: BOARD_ARMY_HAIR_TONES[(cSeed >>> 4) % BOARD_ARMY_HAIR_TONES.length],
+          face: [1.0, 1.0, 0.002, 1.0],
+        });
+        enlist(people, {
           hostId: a.id,
           hostName: a.name,
           houseName: a.houseName || '',
@@ -399,18 +449,14 @@ export async function createBoardArmies({
           walkTime: (cSeed % 1000) * 0.005,
           identity: (a.commander?.id ?? (a.id * 97 + 1)) & 0x3fff,
           age: Math.max(20, Math.min(65, Math.round(a.commander?.age ?? 38))),
-          shirt: livery.shirt,
-          trousers: livery.trousers,
-          skin: BOARD_ARMY_SKIN_TONES[cSeed % BOARD_ARMY_SKIN_TONES.length],
-          hair: BOARD_ARMY_HAIR_TONES[(cSeed >>> 4) % BOARD_ARMY_HAIR_TONES.length],
-          face: [1.0, 1.0, 0.002, 1.0],
+          ...cmdLook,
           scale: 1.03,
           soul: cmdSoul,
           position: [cmdX, cmdY, cmdZ],
           visible: true,
           name: cmdSoul?.name || `Commander of ${a.name}`,
           sex: 'm',
-        });
+        }, true);
       }
 
       // Rank-and-file soldiers in formation
@@ -447,7 +493,13 @@ export async function createBoardArmies({
           state: a.state,
         } : null;
 
-        soldiers.push({
+        drawnSoldiers++;
+        const look = lookOf(people, livery, sSeed, false, {
+          skin: BOARD_ARMY_SKIN_TONES[(sSeed >>> 3) % BOARD_ARMY_SKIN_TONES.length],
+          hair: BOARD_ARMY_HAIR_TONES[(sSeed >>> 7) % BOARD_ARMY_HAIR_TONES.length],
+          face: [0.98 + ((sSeed & 15) / 15) * 0.06, 0.98 + (((sSeed >>> 4) & 15) / 15) * 0.06, 0.001, 0.98],
+        });
+        enlist(people, {
           hostId: a.id,
           hostName: a.name,
           houseName: a.houseName || '',
@@ -461,18 +513,14 @@ export async function createBoardArmies({
           walkTime: ((row * 0.14) + ((sSeed >>> 16) % 100) * 0.002),
           identity: personId & 0x3fff,
           age,
-          shirt: livery.shirt,
-          trousers: livery.trousers,
-          skin: BOARD_ARMY_SKIN_TONES[(sSeed >>> 3) % BOARD_ARMY_SKIN_TONES.length],
-          hair: BOARD_ARMY_HAIR_TONES[(sSeed >>> 7) % BOARD_ARMY_HAIR_TONES.length],
-          face: [0.98 + ((sSeed & 15) / 15) * 0.06, 0.98 + (((sSeed >>> 4) & 15) / 15) * 0.06, 0.001, 0.98],
+          ...look,
           scale: 0.96 + (((sSeed >>> 12) & 31) / 31) * 0.08,
           soul,
           position: [sx, sy, sz],
           visible: true,
           name: soul?.name || `Soldier of ${a.name}`,
           sex: 'm',
-        });
+        }, false);
       }
 
       hosts.push({
@@ -496,6 +544,12 @@ export async function createBoardArmies({
     captainBatch.people = commanders;
     soldierBatch.dirty = true;
     captainBatch.dirty = true;
+    for (const archetype of nativeBatches.keys()) if (!natives.has(archetype)) natives.set(archetype, []);
+    for (const [archetype, men] of natives) {
+      const entry = nativeBatchFor(archetype);
+      entry.waiting = men;
+      if (entry.batch) { entry.batch.people = men; entry.batch.dirty = true; }
+    }
     hostRecords = hosts;
     summary = {
       day: snapshot?.day ?? 0,
@@ -503,8 +557,8 @@ export async function createBoardArmies({
       feuds: Array.isArray(snapshot?.feuds) ? snapshot.feuds.length : 0,
       armiesCount: hosts.length,
       totalStrength,
-      drawnSoldiers: soldiers.length,
-      drawnCommanders: commanders.length,
+      drawnSoldiers,
+      drawnCommanders,
       hosts,
     };
   }
@@ -530,11 +584,11 @@ export async function createBoardArmies({
       batch.actors[off + 28] = p.hair[0];
       batch.actors[off + 29] = p.hair[1];
       batch.actors[off + 30] = p.hair[2];
-      batch.actors[off + 31] = 0 / DRESS_MASK_SCALE;
+      batch.actors[off + 31] = (p.mask ?? 0) / DRESS_MASK_SCALE;
       batch.actors[off + 32] = p.face[0];
       batch.actors[off + 33] = p.face[1];
       batch.actors[off + 34] = p.face[2];
-      batch.actors[off + 35] = packCrewFaceW(p.face[3], 0, false);
+      batch.actors[off + 35] = packCrewFaceW(p.face[3], 0, Boolean(p.indigenous));
 
       // Upload immutable GPU seed record once per formation rebuild (slope pre-sampled for exact stride footing).
       const sOff = i * BOARD_ARMY_SEED_FLOATS;
@@ -604,44 +658,37 @@ export async function createBoardArmies({
           device.queue.writeBuffer(hullUBO, 0, hullData);
         }
       }
-      const a = stepBatch(soldierBatch);
-      const b = stepBatch(captainBatch);
-      drawEnabled = a || b;
+      let any = false;
+      for (const batch of batches()) any = stepBatch(batch) || any;
+      drawEnabled = any;
     },
     encodePose(pass) {
       if (destroyed || !drawEnabled) return;
       pass.setPipeline(stepPipeline);
-      if (soldierBatch.activeCount) {
-        pass.setBindGroup(0, soldierBatch.stepGroup);
-        pass.dispatchWorkgroups(Math.ceil(soldierBatch.activeCount / 64));
+      const all = batches();
+      for (const batch of all) {
+        if (!batch.activeCount) continue;
+        pass.setBindGroup(0, batch.stepGroup);
+        pass.dispatchWorkgroups(Math.ceil(batch.activeCount / 64));
       }
-      if (captainBatch.activeCount) {
-        pass.setBindGroup(0, captainBatch.stepGroup);
-        pass.dispatchWorkgroups(Math.ceil(captainBatch.activeCount / 64));
-      }
-      if (soldierBatch.activeCount) soldierBatch.clip.encode(pass);
-      if (captainBatch.activeCount) captainBatch.clip.encode(pass);
-      soldierBatch.cut.encodeSelect(pass);
-      captainBatch.cut.encodeSelect(pass);
+      for (const batch of all) if (batch.activeCount) batch.clip.encode(pass);
+      for (const batch of all) batch.cut.encodeSelect(pass);
     },
     draw(pass) {
       if (destroyed || !drawEnabled) return;
-      soldierBatch.cut.drawOpaque(pass);
-      captainBatch.cut.drawOpaque(pass);
+      for (const batch of batches()) batch.cut.drawOpaque(pass);
     },
     drawShadow(pass) {
       if (destroyed || !drawEnabled) return;
-      soldierBatch.cut.drawShadow(pass);
-      captainBatch.cut.drawShadow(pass);
+      for (const batch of batches()) batch.cut.drawShadow(pass);
     },
     drawSubmerged(pass, above = false) {
       if (destroyed || !drawEnabled) return;
-      soldierBatch.cut.drawSubmerged(pass, above);
-      captainBatch.cut.drawSubmerged(pass, above);
+      for (const batch of batches()) batch.cut.drawSubmerged(pass, above);
     },
     continuumDraws() {
       if (destroyed || !drawEnabled) return [];
-      return [...soldierBatch.cut.continuumDraws(), ...captainBatch.cut.continuumDraws()];
+      return batches().flatMap((batch) => batch.cut.continuumDraws());
     },
     locate() {
       const liveOf = (p) => {
@@ -654,7 +701,7 @@ export async function createBoardArmies({
         p.position[0] = x; p.position[1] = y; p.position[2] = z;
         return p;
       };
-      return [...captainBatch.people.map(liveOf), ...soldierBatch.people.map(liveOf)];
+      return [captainBatch, soldierBatch, ...batches().slice(2)].flatMap((batch) => batch.people.map(liveOf));
     },
     destroy() {
       destroyed = true;
@@ -662,7 +709,7 @@ export async function createBoardArmies({
       hullUBO.destroy();
       dryMoisture.destroy();
       if (!shared?.captainTexture) captainTexture.destroy();
-      for (const b of [soldierBatch, captainBatch]) {
+      for (const b of batches()) {
         b.clip.destroy();
         b.cut.destroy();
         b.bones.destroy();

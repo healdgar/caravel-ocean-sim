@@ -167,7 +167,7 @@ export function classifyGroundingSubstrate(arg0, arg1, arg2 = {}, arg3 = null, a
     return GROUNDING_SUBSTRATES[substrate];
   }
   // A port's waterfront (js/board-waterfront.js) is what a keel strikes there: a stone quay, or the piles of a mole.
-  if (hitStructure) return hitStructure.kind === 'quay' ? GROUNDING_SUBSTRATES.stone : GROUNDING_SUBSTRATES.shoal;
+  if (hitStructure) return hitStructure.kind === 'quay' || hitStructure.kind === 'quay-turn' ? GROUNDING_SUBSTRATES.stone : GROUNDING_SUBSTRATES.shoal;
   if (Array.isArray(ports)) {
     for (const port of ports) {
       const instances = port?.waterfront;
@@ -189,7 +189,7 @@ export function classifyGroundingSubstrate(arg0, arg1, arg2 = {}, arg3 = null, a
         const sinY = inst._sinNegYaw ?? Math.sin(inst.yaw ?? 0);
         const lx = dx * cosY - dz * sinY;
         const lz = dx * sinY + dz * cosY;
-        if (Math.abs(lx) <= hw && Math.abs(lz) <= hl) return inst.kind === 'quay' ? GROUNDING_SUBSTRATES.stone : GROUNDING_SUBSTRATES.shoal;
+        if (Math.abs(lx) <= hw && Math.abs(lz) <= hl) return inst.kind === 'quay' || inst.kind === 'quay-turn' ? GROUNDING_SUBSTRATES.stone : GROUNDING_SUBSTRATES.shoal;
       }
     }
   }

@@ -1,21 +1,21 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // A port's waterfront, laid by the one rule every port is built by (AGENTS.md rule 3): its board's place (js/old-world-
 // board.js layBoardCountry) faces the water, and its quay is laid along the shore nearest it in whole bays of stone,
-// a chord of the shore to each section, corner to corner, never stretched (js/old-world-buildings.js CITY_QUAY), and
-// carried on arches wherever a river runs out under it (QUAY_ARCH); its moles run out from the quay's face to water a
-// ship can lie in (CITY_PIER), as long as the depth asks; its slipway and careening shed stand on the beach past the ends
-// of the quay, clear of any river's mouth. Every one is a city type of the one atlas, drawn by the
-// continuum, struck, flooded and walked as drawn, and each is entered in the waterfront list the port's berths, ways,
-// cleats and footing are read from (js/coastal-world.js, js/town-streets.js, js/port-props.js).
+// a chord of the shore to each section, never stretched (js/old-world-buildings.js CITY_QUAY), meeting square or about
+// a wedge where the shore turns (QUAY_TURN), and carried on arches wherever a river runs out under it (QUAY_ARCH); its
+// moles run out from the quay's face to water a ship can lie in (CITY_PIER), as long as the depth asks; its slipway and
+// careening shed stand on the beach past the ends of the quay, clear of any river's mouth. Every one is a city type of
+// the one atlas, drawn by the continuum, struck, flooded and walked as drawn, and each is entered in the waterfront list
+// the port's berths, ways, cleats and footing are read from (js/coastal-world.js, js/town-streets.js, js/port-props.js).
 import { CITY_BUILDING_TYPES, CITY_PIER, CITY_QUAY, CITY_TYPE, CITY_TYPED_ROOF, cityFamilyOf } from './old-world-buildings.js';
 import { CITY_ROOF, footprint } from './old-world-city.js';
 
 // The quay's centre line runs this far inland of the water's edge: its face (depth/2 to seaward of it) stands a metre
 // into the water.
 const WATERFRONT_LINE_M = CITY_QUAY.depth / 2 - 1;
-// A chord of the shore takes a section of quay only if the shore at its middle is within this of the line, and turns
-// no more than this from the section before it.
-const WATERFRONT_SAG_M = 2.5, WATERFRONT_TURN = 0.7;
+// A chord of the shore takes a section of quay only if the shore at its middle and its end is within this of the line;
+// it turns from the section before it by no more than CITY_QUAY.turns steps.
+const WATERFRONT_SAG_M = 2.5;
 // A quay is laid along a shore that is low: ground no higher than this behind its face.
 const WATERFRONT_LOW_M = 4.5;
 // How far from its place a port looks for its shore, at the least.
@@ -37,7 +37,8 @@ const waterfrontType = (key, k) => cityFamilyOf(CITY_TYPE[key]).from + k;
  * pushBlock and pushTyped stand each type; keep and occupy mark its footprint. Answers the records, each { kind:
  * 'quay'|'pier'|'slipway'|'careening', type, piece (its index among the city's types), x, y (its floor), z, yaw (+z
  * inland: its face to the water at -z), width, length, deck (the height its deck is walked at, or null), and a quay's
- * `arches`, true where a river runs out under it }.
+ * `arches`, true where a river runs out under it }. A 'quay-turn' wedge's face is the arc at -z, which is inland where
+ * the shore turns toward the water.
  */
 export function layBoardWaterfront({ place, seat = false, sovereign = false, heightAt, inlandAt, inside, taken, channelUnder = () => false, keep, occupy, pushBlock, pushTyped, typedTypes, rr = Math.random }) {
   const out = [];
@@ -203,8 +204,10 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
   };
 
   // The run of quay: sections out from the anchor along the shore each way in turn, the largest whose chord keeps to
-  // the shore, until the run is as long as the place asks or the shore turns, rises or is taken. Its own sections are
-  // kept only once the run is laid, so that each meets the one before it at their joint.
+  // the shore, until the run is as long as the place asks or the shore turns, rises or is taken. A section runs on
+  // square from the joint the one before it ends at, or, where the shore turns, past a wedge of wall turned through
+  // whole steps about the corner on the inside of the turn (QUAY_TURN), so that none overlaps or gapes from the next.
+  // Its own sections are kept only once the run is laid, so that each meets the one before it.
   const want = Math.round(waterfrontLength(place.people || 0) / CITY_QUAY.bay);
   const ends = [{ joint: [ax, az], dir: null, open: true }, { joint: [ax, az], dir: null, open: true }];
   {
@@ -212,8 +215,20 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
     if (!w) return out;
     ends[0].dir = [-w[1], w[0]]; ends[1].dir = [w[1], -w[0]];
   }
+  const hd = CITY_QUAY.depth / 2, step = CITY_QUAY.turnStep;
+  const turned = ([x, z], a) => [x * Math.cos(a) - z * Math.sin(a), x * Math.sin(a) + z * Math.cos(a)];
+  // Where a section turned `q` steps from direction u at joint e begins, its direction, and the wedge between them.
+  const turnAt = (e, u, q) => {
+    if (!q) return { start: e, dir: u, wedge: null };
+    const s = Math.sign(q), l = [-u[1], u[0]], apex = [e[0] + s * hd * l[0], e[1] + s * hd * l[1]];
+    const dir = turned(u, q * step), l2 = [-dir[1], dir[0]], mid = turned(u, (q * step) / 2);
+    // The wedge's face is the arc on the outside of the turn: from its apex out along the bisector.
+    const o = [s * mid[1], -s * mid[0]], type = waterfrontType('QUAY_TURN', Math.abs(q) - 1), T = CITY_BUILDING_TYPES[type];
+    const x = apex[0] + o[0] * T.length / 2, z = apex[1] + o[1] * T.length / 2, yaw = Math.atan2(-o[0], -o[1]);
+    return { start: [apex[0] - s * hd * l2[0], apex[1] - s * hd * l2[1]], dir, wedge: { type, T, x, z, yaw, f: footprint(x, z, T.width, T.length, yaw) } };
+  };
   const sections = [[], []];
-  let bays = 0;
+  let bays = 0, first = true;
   for (let turn = 0; bays < want && (ends[0].open || ends[1].open); turn++) {
     const side = turn % 2, end = ends[side];
     if (!end.open) continue;
@@ -221,51 +236,85 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
     for (let k = CITY_QUAY.bays.length - 1; k >= 0 && !laid; k--) {
       const n = CITY_QUAY.bays[k], chord = n * CITY_QUAY.bay;
       if (bays + n > want + 2 && k > 0) continue;
-      let [ex, ez] = [end.joint[0] + end.dir[0] * chord, end.joint[1] + end.dir[1] * chord];
-      for (let i = 0; i < 4; i++) {
-        [ex, ez] = onLine(ex, ez);
-        const L = Math.hypot(ex - end.joint[0], ez - end.joint[1]) || 1;
-        ex = end.joint[0] + (ex - end.joint[0]) * chord / L; ez = end.joint[1] + (ez - end.joint[1]) * chord / L;
+      // The chord from `from` that ends on the line, as near the direction `u` as the shore lets it.
+      const toLine = (from, u) => {
+        let [ex, ez] = [from[0] + u[0] * chord, from[1] + u[1] * chord];
+        for (let i = 0; i < 4; i++) {
+          [ex, ez] = onLine(ex, ez);
+          const L = Math.hypot(ex - from[0], ez - from[1]) || 1;
+          ex = from[0] + (ex - from[0]) * chord / L; ez = from[1] + (ez - from[1]) * chord / L;
+        }
+        return [(ex - from[0]) / chord, (ez - from[1]) / chord];
+      };
+      let t;
+      if (first) t = { start: end.joint, dir: toLine(end.joint, end.dir), wedge: null };
+      else {
+        // The turn in whole steps, found again from where the section would begin after it.
+        let q = 0;
+        for (let i = 0; i < 3; i++) {
+          const from = turnAt(end.joint, end.dir, q).start, d = toLine(from, end.dir);
+          q = Math.round(Math.atan2(d[1] * end.dir[0] - d[0] * end.dir[1], d[0] * end.dir[0] + d[1] * end.dir[1]) / step);
+        }
+        if (Math.abs(q) > CITY_QUAY.turns) continue;
+        t = turnAt(end.joint, end.dir, q);
+        // A wedge stands solid: never over a river's channel, where the run goes on square or not at all.
+        if (t.wedge && (channelUnder(t.wedge.f) || taken(t.wedge.f, 0.5))) t = turnAt(end.joint, end.dir, 0);
       }
-      const ux = (ex - end.joint[0]) / chord, uz = (ez - end.joint[1]) / chord;
-      if (ux * end.dir[0] + uz * end.dir[1] < Math.cos(WATERFRONT_TURN)) continue;
-      const s = section(end.joint, [ex, ez]), f = fits(s, n);
+      const e = [t.start[0] + t.dir[0] * chord, t.start[1] + t.dir[1] * chord];
+      if (Math.abs(shoreAtLine(e[0], e[1]) - WATERFRONT_LINE_M) > WATERFRONT_SAG_M) continue;
+      const s = section(t.start, e), f = fits(s, n);
       if (!f) continue;
-      laid = { s, f, n, e: [ex, ez], u: [ux, uz] };
+      laid = { s, f, n, e, u: t.dir, wedge: t.wedge };
     }
     if (!laid) { end.open = false; continue; }
     sections[side].push(laid);
     bays += laid.n;
     end.joint = laid.e; end.dir = laid.u;
+    // The first section's far end is where the run goes on the other way from: square across the anchor.
+    if (first) { const other = ends[1 - side]; other.dir = [-laid.u[0], -laid.u[1]]; first = false; }
   }
   const run = [...sections[0].reverse(), ...sections[1]];
-  for (const { s, f, n } of run) {
+  for (const r of run) {
+    const { s, f, n } = r;
     // Where a river runs out under it, the section stands on arches and its water passes through to the sea.
-    const arches = channelUnder(f), type = waterfrontType(arches ? 'QUAY_ARCH' : 'QUAY', CITY_QUAY.bays.indexOf(n));
+    const arches = r.arches = channelUnder(f), type = waterfrontType(arches ? 'QUAY_ARCH' : 'QUAY', CITY_QUAY.bays.indexOf(n));
     const T = CITY_BUILDING_TYPES[type], tone = 0.84 + 0.1 * rr();
     pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 11, tone, { floor: 0, plinth: 0.3, range: 0 });
     pushTyped(type, s.x, 0, s.z, s.yaw, tone);
     keep(f); occupy(f);
     out.push({ kind: 'quay', type, piece: typedTypes.length - 1, x: s.x, y: 0, z: s.z, yaw: s.yaw, width: T.width, length: T.length, deck: CITY_QUAY.deck, arches });
+    if (!r.wedge) continue;
+    const { type: wt, T: WT, x, z, yaw, f: wf } = r.wedge, wtone = 0.84 + 0.1 * rr();
+    pushBlock(wf, WT.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 11, wtone, { floor: 0, plinth: 0.3, range: 0 });
+    pushTyped(wt, x, 0, z, yaw, wtone);
+    keep(wf); occupy(wf);
+    out.push({ kind: 'quay-turn', type: wt, piece: typedTypes.length - 1, x, y: 0, z, yaw, width: WT.width, length: WT.length, deck: CITY_QUAY.deck });
   }
 
-  // Its moles: evenly along the run, each from the quay's face straight out to water a ship lies in.
-  const runLength = run.reduce((sum, r) => sum + r.n * CITY_QUAY.bay, 0);
-  const moles = Math.max(1, Math.min(4, Math.round(runLength / WATERFRONT_PIER_EVERY_M)));
+  // Its moles: evenly along the run's plain wall, each from the quay's face straight out to water a ship lies in; none
+  // before an arch, in a river's way, nor so near one that its timbers stand in the water the arch lets out.
   const pierFamily = cityFamilyOf(CITY_TYPE.PIER);
+  const clearOfArch = CITY_PIER.width / 2 + CITY_QUAY.bay;
+  const spans = [];
+  run.forEach((r, i) => {
+    if (r.arches) return;
+    const len = r.n * CITY_QUAY.bay, a = run[i - 1]?.arches ? clearOfArch : 0, b = run[i + 1]?.arches ? clearOfArch : 0;
+    if (len - a - b > 1) spans.push({ r, from: -len / 2 + a, len: len - a - b });
+  });
+  const runLength = spans.reduce((sum, p) => sum + p.len, 0);
+  const moles = Math.max(1, Math.min(4, Math.round(runLength / WATERFRONT_PIER_EVERY_M)));
   const roots = [];
-  if (run.length) {
+  if (spans.length) {
     for (let m = 0; m < moles; m++) {
       let at = (m + 0.5) / moles * runLength;
-      for (const r of run) {
-        const len = r.n * CITY_QUAY.bay;
+      for (const { r, from, len } of spans) {
         if (at > len) { at -= len; continue; }
-        const off = at - len / 2;
+        const off = from + at;
         roots.push({ x: r.s.x + r.s.ux * off - r.s.nx * CITY_QUAY.depth / 2, z: r.s.z + r.s.uz * off - r.s.nz * CITY_QUAY.depth / 2, nx: r.s.nx, nz: r.s.nz, yaw: r.s.yaw });
         break;
       }
     }
-  } else {
+  } else if (!run.length) {
     // No shore to lay a quay on: a mole rooted on the dry strand just above the water's edge.
     const w = toWater(ax, az), [rx, rz] = onLine(ax, az, 4);
     if (w) roots.push({ x: rx, z: rz, nx: -w[0], nz: -w[1], yaw: Math.atan2(-w[0], -w[1]), strand: true });

@@ -492,9 +492,16 @@ const WORKS_CAIRN = worksSpec('Moledro (memorial cairn)', 2.4, 2.4, 1.7, 11, [
   { primitive: 'cone', partGroup: 'foundation_plinth', name: 'cairn_heap', base: [0, -0.6, 0], height: 1.7, radius: 1.2, radiusTop: 0.3, segments: 7, material: 'stone' },
   worksBox('cairn_cross', [-0.06, 1.0, -0.05], [0.06, 1.7, 0.05], 'oak'), worksBox('cairn_cross', [-0.25, 1.36, -0.05], [0.25, 1.46, 0.05], 'oak'),
 ], 0.6);
+// The tent's door lies in the cloth: the cone is turned half a facet so a face, not a seam, looks down -z, and the
+// door is laid on that face's slope rather than stood upright, where it would stand clear of the cloth above.
+const WORKS_TENT_FORM = Object.freeze({ base: -0.3, height: 2.8, radius: 1.9, radiusTop: 0.1, facets: 8, doorWidth: 0.6, doorHeight: 1.2 });
+const worksTentApothem = (y) => (WORKS_TENT_FORM.radius - ((WORKS_TENT_FORM.radius - WORKS_TENT_FORM.radiusTop) * (y - WORKS_TENT_FORM.base)) / WORKS_TENT_FORM.height) * Math.cos(Math.PI / WORKS_TENT_FORM.facets);
+const worksTentLean = Math.atan(worksTentApothem(0) - worksTentApothem(1));
 const WORKS_TENT = worksSpec('Tenda (a tent of a camp)', 3.8, 3.8, 2.6, 10, [
-  { primitive: 'cone', partGroup: 'foundation_plinth', name: 'tent_cloth', base: [0, -0.3, 0], height: 2.8, radius: 1.9, radiusTop: 0.1, segments: 8, material: 'stucco' },
-  worksPost('tent_pole', 0, 0, 2.3, 2.6, 0.04), worksBox('tent_door', [-0.35, 0, -1.72], [0.35, 1.3, -1.2], 'recess'),
+  { primitive: 'cone', partGroup: 'foundation_plinth', name: 'tent_cloth', base: [0, WORKS_TENT_FORM.base, 0], height: WORKS_TENT_FORM.height, radius: WORKS_TENT_FORM.radius, radiusTop: WORKS_TENT_FORM.radiusTop, segments: WORKS_TENT_FORM.facets, rotation: [0, 180 / WORKS_TENT_FORM.facets, 0], material: 'stucco' },
+  worksPost('tent_pole', 0, 0, 2.3, 2.6, 0.04),
+  { primitive: 'group', name: 'tent_doorway', position: [0, 0, -worksTentApothem(0)], rotation: [(worksTentLean * 180) / Math.PI, 0, 0], children: [
+    worksBox('tent_door', [-WORKS_TENT_FORM.doorWidth / 2, 0, -0.03], [WORKS_TENT_FORM.doorWidth / 2, WORKS_TENT_FORM.doorHeight / Math.cos(worksTentLean), 0.02], 'recess')] },
 ], 0.3);
 const WORKS_STANDARD = worksSpec('Estandarte (the standard of a host)', 1.9, 0.2, 6, 10, [
   worksBox('standard_staff', [-0.05, -1, -0.05], [0.05, 6, 0.05], 'oak', { partGroup: 'foundation_plinth' }),

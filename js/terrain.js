@@ -91,6 +91,8 @@ const SPECIES_SHADE_TOLERANCE = Object.freeze({
   fir: 0.78,
   larch: 0.18,
 });
+// How much likelier a country's own tree standing in tended ground is to be of the kinds that ground favours.
+const TENDED_KIND_FAVOUR = 3;
 const SPECIES_VETERAN_AFFINITY = Object.freeze({
   ceiba: 1.45,
   royal_palm: 1.20,
@@ -281,17 +283,21 @@ export function retargetForestPackToProcedural(
     const country = port?._resolvedCountry ?? oldWorldCountry(region, secPack.heights, port);
     const secWaterAt = createInlandWaterSampler(port?.country ?? country, { margin: 3.8 });
     const secCityBlocked = buildCityBlockTester(secPack.city ?? country?.plan, 2.6);
+    // A tended tree is of the kinds its ground is kept for (`tended.species`), each as likely; where it is one of the
+    // country's own trees, left standing or sown of itself (`tended.wild`: in a hedgerow, at a wood's edge, alone in the
+    // open country), it is of every kind the climate grows as its woods have them, those kinds the likelier. Null where
+    // the pack has none of them, and the climate's own pick stands.
     const tendedKinds = new Map();
-    const tendedPrototypes = (tended) => {
-      let ids = tendedKinds.get(tended);
-      if (!ids) {
-        ids = [];
-        forestPack.manifest.prototypes.forEach((p, id) => {
-          if (tended.species.includes(p.species) && (!hasCohorts || p.cohort === tended.cohort)) ids.push(id);
-        });
-        tendedKinds.set(tended, ids);
-      }
-      return ids;
+    const tendedCdf = (tended) => {
+      // A spec resized for one tree keeps the kinds of the spec it was made from (`kinds`).
+      const kinds = tended.kinds ?? tended;
+      if (tendedKinds.has(kinds)) return tendedKinds.get(kinds);
+      const own = (p) => tended.species.includes(p.species) && (!hasCohorts || p.cohort === tended.cohort);
+      const cdf = tended.wild
+        ? buildSpeciesCdf(activeClimate.uplandForestWeights, (sp) => (sp === 'blueberry' ? 0 : vetMod(sp) * (tended.species.includes(sp) ? TENDED_KIND_FAVOUR : 1)), tended.cohort)
+        : forestPack.manifest.prototypes.some(own) ? buildSpeciesCdf(Object.fromEntries(tended.species.map((sp) => [sp, 1])), null, tended.cohort) : null;
+      tendedKinds.set(kinds, cdf);
+      return cdf;
     };
 
     // Pre-index vegetated land cells and stratify into harbor-framing concentric bands
@@ -452,8 +458,8 @@ export function retargetForestPackToProcedural(
       const uSpecies = (hash32Forest(key + 1) & 0xffff) / 65536;
       let protoId = pickProtoFromCdf(zoneCdf, uSpecies);
       if (tended) {
-        const kinds = tendedPrototypes(tended);
-        if (kinds.length) protoId = kinds[(hash32Forest(key + 7) >>> 8) % kinds.length];
+        const cdf = tendedCdf(tended);
+        if (cdf) protoId = pickProtoFromCdf(cdf, (hash32Forest(key + 7) >>> 8) / 16777216);
       }
       if (
         (gy > 115 || slope > 0.34) &&
@@ -691,15 +697,16 @@ export function retargetForestPackToProcedural(
     const loneTrees = country?.loneTrees ?? null;
     if (loneTrees) {
       const LONE_KINDS = [
-        { spacing: 5.5, height: [10.5, 7.5], scale: [0.82, 0.42], species: ['oak', 'elm', 'chestnut'], cohort: 'veteran', tint: [0.94, 0.98, 0.9] },
-        { spacing: 5.5, height: [9.5, 6.5], scale: [0.76, 0.38], species: ['oak', 'birch', 'chestnut'], cohort: 'canopy', tint: [0.88, 0.96, 0.88] },
-        { spacing: 4.5, height: [5.0, 4.2], scale: [0.44, 0.28], species: ['birch', 'maple', 'oak'], cohort: 'canopy', tint: [0.93, 0.98, 0.9] },
+        { spacing: 5.5, height: [10.5, 7.5], scale: [0.82, 0.42], species: ['oak', 'elm', 'chestnut'], cohort: 'veteran', tint: [0.94, 0.98, 0.9], wild: true },
+        { spacing: 5.5, height: [9.5, 6.5], scale: [0.76, 0.38], species: ['oak', 'birch', 'chestnut'], cohort: 'canopy', tint: [0.88, 0.96, 0.88], wild: true },
+        { spacing: 4.5, height: [5.0, 4.2], scale: [0.44, 0.28], species: ['birch', 'maple', 'oak'], cohort: 'canopy', tint: [0.93, 0.98, 0.9], wild: true },
       ];
       for (let k = 0; k + 3 < loneTrees.length; k += 4) {
         const baseSpec = LONE_KINDS[loneTrees[k + 3] | 0] ?? LONE_KINDS[2];
         const sizeMul = Math.max(0.65, Math.min(1.45, loneTrees[k + 2] || 1));
         const loneSpec = {
           ...baseSpec,
+          kinds: baseSpec,
           height: [baseSpec.height[0] * sizeMul, baseSpec.height[1] * sizeMul],
           scale: [baseSpec.scale[0] * sizeMul, baseSpec.scale[1] * sizeMul],
         };

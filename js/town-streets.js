@@ -134,9 +134,11 @@ const PAUSE_SHARE = 0.3;
 
 // Of the waterfront's kinds (js/board-waterfront.js): what is walked on rather than round, what has no door, and the
 // places in the open, where someone arriving stays in view rather than going indoors.
-const NOT_WALKED_ON = new Set(['pier', 'quay']);
-const WITHOUT_DOORS = new Set(['quay']);
-const OPEN_AIR = new Set(['pier', 'quay', 'canoe']);
+// A quay's turn (its wedge between two sections) is quay: walked on, doorless, its face behind the same parapet.
+const QUAY_KINDS = new Set(['quay', 'quay-turn']);
+const NOT_WALKED_ON = new Set(['pier', ...QUAY_KINDS]);
+const WITHOUT_DOORS = new Set([...QUAY_KINDS]);
+const OPEN_AIR = new Set(['pier', ...QUAY_KINDS, 'canoe']);
 // How often people have business at a place. Anything else counts for two.
 const PLACE_BUSINESS = Object.freeze({ pier: 2, slipway: 3, careening: 2 });
 // People abroad at once at each size of town, before those indoors are taken off.
@@ -277,7 +279,7 @@ export function townSolids(port, margin = 0.8, { includeFurniture = false } = {}
     }
     // Stone quays carry a 0.52 m parapet wall and mooring bollards/cleats along their seaward edge (-hl .. -hl + 0.95):
     // mark that seaward coping strip solid so walkers stay cleanly on the paved deck instead of clipping through stone.
-    if (inst.kind === 'quay' && inst.deck != null) {
+    if (QUAY_KINDS.has(inst.kind) && inst.deck != null) {
       const stripHalfL = 0.52 + margin;
       const localZ = -inst.length * 0.5 + 0.48;
       const p = localToWorld(inst, 0, localZ);
@@ -626,7 +628,7 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
       const c = j * grid.nx + i;
       if (deck) {
         const { lx, lz } = worldToLocal(inst, grid.x(c), grid.z(c));
-        if (inst.kind === 'quay') {
+        if (QUAY_KINDS.has(inst.kind)) {
           const parapetInnerZ = -(inst.length * 0.5 - 1.65);
           if (Math.abs(lx) <= deck.halfWidth + CELL_M * 0.2) {
             if (lz >= -(inst.length * 0.5 + 0.6) && lz < parapetInnerZ) grid.cost[c] = Infinity;
@@ -959,7 +961,7 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
       for (const { inst, halfWidth: dHw } of decks) {
         const { lx, lz } = worldToLocal(inst, x, z);
         if (Math.abs(lx) <= inst.width * 0.5 + 0.16 && Math.abs(lz) <= inst.length * 0.5 + 0.18) {
-          if (inst.kind === 'quay') {
+          if (QUAY_KINDS.has(inst.kind)) {
             const zMargin = Math.max(0.35, Math.min(lz - (-inst.length * 0.5 + 1.45), inst.length * 0.5 - lz) - 0.25);
             deckMargin = Math.max(deckMargin, zMargin);
           } else {

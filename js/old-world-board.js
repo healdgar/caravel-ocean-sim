@@ -775,12 +775,14 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const circuitLength = (rad) => { let L = 0; for (let k = 0, n = rad.length; k < n; k++) { const a = k / n * 2 * Math.PI, b = (k + 1) / n * 2 * Math.PI; L += Math.hypot(Math.cos(b) * rad[(k + 1) % n] - Math.cos(a) * rad[k], Math.sin(b) * rad[(k + 1) % n] - Math.sin(a) * rad[k]); } return L; };
   // A place built of earth and timber is ringed by a palisade of stakes (js/native-works.js), stood a section at a time
   // along the model's circuit, whole metres of its stakes, each on its own ground; open where the model has a gate,
-  // where a way runs through it, over water and where the cliff is the wall.
+  // where a way runs through it, over water and where the cliff is the wall. Its sections give way only to what stood
+  // before the ring, never to one another: each touches the next end to end, so all are found before any is kept.
   let palisadeLengths = 0;
   const stakes = (cx, cz, rad, kind, gateAngles, standing = null) => {
     const n = rad.length, corner = (k) => { const a = (k % n) / n * 2 * Math.PI; return [cx + Math.cos(a) * rad[k % n], cz + Math.sin(a) * rad[k % n]]; };
     const openings = gateAngles.map((angle) => { const at = ((angle / (2 * Math.PI) * n) % n + n) % n, k = Math.floor(at), f = at - k, [ax, az] = corner(k), [bx, bz] = corner(k + 1); return [ax + (bx - ax) * f, az + (bz - az) * f]; });
     const per = 3, unit = per * NATIVE_PALISADE.stake, counts = NATIVE_PALISADE.stakes.map((stakes) => stakes / per), width = CITY_BUILDING_TYPES[CITY_TYPE.PALISADE].width;
+    const laid = [];
     for (let k = 0; k < n; k++) {
       if ((kind && kind[k] === BOARD_WALL_CLIFF) || (standing && !standing[k])) continue;
       const [ax, az] = corner(k), [bx, bz] = corner(k + 1);
@@ -792,9 +794,12 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         if ([[x0, z0], [x, z], [x1, z1]].some(([px, pz]) => streetEdge(px, pz, 3) < 0.6)) continue;
         const f = footprint(x, z, width, 2 * half, yaw);
         if (taken(f, 0.3)) continue;
-        pushTyped(cityVariant(CITY_TYPE.PALISADE, null, 2 * half), x, seatRun(run), z, yaw, 0.5, 0);
-        keep(f); palisadeLengths++;
+        laid.push({ run, f });
       }
+    }
+    for (const { run, f } of laid) {
+      pushTyped(cityVariant(CITY_TYPE.PALISADE, null, 2 * run.half), run.x, seatRun(run), run.z, run.yaw, 0.5, 0);
+      keep(f); palisadeLengths++;
     }
   };
   // The seat's circuits as the posts its watch keeps (js/fort-plan.js portCircuitBuildings): a lookout on the crown of
@@ -1069,10 +1074,13 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const shoreField = distanceTo(wet, grid.n, grid.step), shoreAt = (x, z) => fieldAt(shoreField, grid, x, z);
   const indig = port?.indigenousSettlement ?? null;
   const sovereign = Boolean(port?.sovereignPolity || indig?.isSovereignPolity);
-  const waterfront = [];
+  const waterfront = [], quaysOf = places.map(() => []);
   places.forEach((place, at) => {
     if (at > 0 && !place.harbour) return;
-    for (const record of layBoardWaterfront({ place, seat: at === 0, sovereign: at === 0 && sovereign, heightAt, inlandAt: shoreAt, inside, taken, channelUnder, keep, occupy, pushBlock, pushTyped, typedTypes, rr })) waterfront.push({ ...record, place: place.name, seat: at === 0 });
+    for (const record of layBoardWaterfront({ place, seat: at === 0, sovereign: at === 0 && sovereign, heightAt, inlandAt: shoreAt, inside, taken, channelUnder, keep, occupy, pushBlock, pushTyped, typedTypes, rr })) {
+      waterfront.push({ ...record, place: place.name, seat: at === 0 });
+      if (record.kind === 'quay') quaysOf[at].push(record);
+    }
   });
   // A fortified or sovereign Indigenous nation raises an earth-and-timber coastal artillery redoubt beside its landing,
   // armed with captured cannon and manned by its own people (js/indigenous-sovereignty.js, js/crew.js).
@@ -1434,6 +1442,54 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
   }
   markStood(-1);
+
+  /* ---- the way to each quay: from the back of its run to the nearest of its place's streets or the roads ---- */
+  // Laid once the buildings stand, so that it finds its way between them, and before the fences, fields and trees, which
+  // keep clear of it as of any street: straight from the back of a section of the run (its middle first) to the nearest
+  // point of the place's streets or a road it can reach over dry ground, clear of every building and river's channel and
+  // no steeper than a laden cart climbs. A quay with no such way is left as it is.
+  const QUAY_WAY_HW = 2.2, QUAY_WAY_REACH_M = 600, QUAY_WAY_GRADE = 0.16;
+  quaysOf.forEach((run, at) => {
+    if (!run.length) return;
+    const ways = [...placeSegs[at]];
+    for (const line of roads) for (let i = 1; i < line.length; i++) ways.push({ ax: line[i - 1][0], az: line[i - 1][1], bx: line[i][0], bz: line[i][1], hw: 2.6 });
+    if (!ways.length) return;
+    const mid = (run.length - 1) / 2, order = run.map((q, i) => i).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid));
+    const clear = (ax, az, bx, bz) => {
+      const L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 3));
+      let h0 = heightAt(ax, az);
+      for (let i = 1; i <= n; i++) {
+        const x = ax + (bx - ax) * i / n, z = az + (bz - az) * i / n, h = heightAt(x, z);
+        if (!inside(x, z, 4) || h < 0.2 || Math.abs(h - h0) > QUAY_WAY_GRADE * L / n) return false;
+        if (riverSegs.some(x, z, 24, (g) => segDist(x, z, g.ax, g.az, g.bx, g.bz) < g.channel + QUAY_WAY_HW)) return false;
+        if (solids.some(x, z, 40, (o) => rectDist(o, x, z) < QUAY_WAY_HW)) return false;
+        h0 = h;
+      }
+      return true;
+    };
+    for (const k of order) {
+      const q = run[k], nx = Math.sin(q.yaw), nz = Math.cos(q.yaw);
+      // Its foot just behind the quay's back, where the deck meets the land.
+      const ax = q.x + nx * (q.length / 2 + QUAY_WAY_HW + 0.5), az = q.z + nz * (q.length / 2 + QUAY_WAY_HW + 0.5);
+      const ends = ways.map((g) => {
+        const dx = g.bx - g.ax, dz = g.bz - g.az, l2 = dx * dx + dz * dz, t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((ax - g.ax) * dx + (az - g.az) * dz) / l2)) : 0;
+        const x = g.ax + dx * t, z = g.az + dz * t;
+        return { x, z, d: Math.hypot(x - ax, z - az) };
+      }).filter((e) => e.d <= QUAY_WAY_REACH_M).sort((a, b) => a.d - b.d);
+      const end = ends.slice(0, 12).find((e) => e.d < 1 || clear(ax, az, e.x, e.z));
+      if (!end) continue;
+      const pts = [[q.x + nx * (q.length / 2 - 0.5), q.z + nz * (q.length / 2 - 0.5)], [ax, az], [end.x, end.z]];
+      const st = { pts, hw: QUAY_WAY_HW, kind: 'street', place: at, paved: 1, quay: true };
+      streets.push(st);
+      for (let i = 1; i < pts.length; i++) {
+        const [sx, sz] = pts[i - 1], [ex, ez] = pts[i];
+        segs.add({ ax: sx, az: sz, bx: ex, bz: ez, hw: QUAY_WAY_HW, place: at }, Math.min(sx, ex) - QUAY_WAY_HW, Math.min(sz, ez) - QUAY_WAY_HW, Math.max(sx, ex) + QUAY_WAY_HW, Math.max(sz, ez) + QUAY_WAY_HW);
+      }
+      const paved = pts.filter(([x, z]) => inside(x, z, 4)).map(([x, z]) => [x, z, QUAY_WAY_HW * 2, 1]);
+      if (paved.length > 1) paving.push({ points: paved });
+      break;
+    }
+  });
 
   /* ---- the open places: a well on a green; on a market place its cross, and stalls round it ---- */
   const furniture = [];

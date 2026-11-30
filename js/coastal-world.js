@@ -3816,22 +3816,23 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
   // arch springing at the water, its ring of voussoirs drawn on both faces, the solid above it filled to the coping.
   // Each pier and each vault is a closed solid. The quay's deck, coping, joint piers and bollards are laid over it as on
   // the plain wall.
+  // A planar face of stone (kind 11) through local corners a..d with the outward normal `out`, its corners in either
+  // turn; a triangle where two corners meet, nothing where it has no area.
+  const emitStoneFace = (toWorld, a, b, c, d, out, shade) => {
+    let q = [a, b, c, d].filter((p, i, all) => { const o = all[(i + 1) % 4]; return Math.hypot(p[0] - o[0], p[1] - o[1], p[2] - o[2]) > 1e-6; });
+    if (q.length < 3) return;
+    const u = [q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]], v = [q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]];
+    const n = [u[2] * v[1] - u[1] * v[2], u[0] * v[2] - u[2] * v[0], u[1] * v[0] - u[0] * v[1]];
+    if (Math.hypot(n[0], n[1], n[2]) < 1e-9) return;
+    if (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0) q = q.reverse();
+    const P = q.map((p) => toWorld(p[0], p[1], p[2]));
+    if (P.length === 3) pushTri(P[0], P[1], P[2], 11, shade);
+    else pushQuad(P[0], P[1], P[2], P[3], 11, shade);
+  };
   const emitQuayArches = (toWorld, hw, hl, yFoot, yCoping) => {
     const bays = Math.max(1, Math.round(2 * hw / CITY_QUAY.bay)), pitch = 2 * hw / bays;
     const pier = 0.5, r = pitch / 2 - pier, ring = 0.45, ySpring = yCoping - ring - r, segs = 10;
-    // A quad with the outward normal `out`, its corners in either turn; a triangle where the ring's back has run up into
-    // the coping and two corners meet, nothing where a band has no height left.
-    const face = (a, b, c, d, out, shade) => {
-      let q = [a, b, c, d].filter((p, i, all) => { const o = all[(i + 1) % 4]; return Math.hypot(p[0] - o[0], p[1] - o[1], p[2] - o[2]) > 1e-6; });
-      if (q.length < 3) return;
-      const u = [q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]], v = [q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]];
-      const n = [u[2] * v[1] - u[1] * v[2], u[0] * v[2] - u[2] * v[0], u[1] * v[0] - u[0] * v[1]];
-      if (Math.hypot(n[0], n[1], n[2]) < 1e-9) return;
-      if (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0) q = q.reverse();
-      const P = q.map((p) => toWorld(p[0], p[1], p[2]));
-      if (P.length === 3) pushTri(P[0], P[1], P[2], 11, shade);
-      else pushQuad(P[0], P[1], P[2], P[3], 11, shade);
-    };
+    const face = (a, b, c, d, out, shade) => emitStoneFace(toWorld, a, b, c, d, out, shade);
     beginSection('quay_arch_piers');
     for (let k = 0; k <= bays; k++) {
       const x = -hw + k * pitch;
@@ -3855,6 +3856,28 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
         }
       }
       for (const [x, out] of [[xc - r, [-1, 0, 0]], [xc + r, [1, 0, 0]]]) face([x, ySpring, -hl], [x, ySpring, hl], [x, yCoping, hl], [x, yCoping, -hl], out, 0.84);
+    }
+  };
+
+  // A quay's turn (QUAY_TURN): the sector of wall and deck between two square-ended sections that meet at an angle, its
+  // apex the corner on the inside of the turn at +z, its face the arc `radius` out at -z (a facet to every 5° or less),
+  // `lip` beyond it; a closed solid from y0 to y1 whose two radial sides abut the sections.
+  const emitQuayTurnSector = (toWorld, hw, hl, radius, lip, y0, y1, shade) => {
+    const half = Math.asin(Math.min(1, hw / radius)), segs = Math.max(1, Math.ceil((2 * half) / (Math.PI / 36) - 1e-6));
+    const at = (phi, rho, y) => [rho * Math.sin(phi), y, hl - rho * Math.cos(phi)];
+    const apexLow = [0, y0, hl], apexHigh = [0, y1, hl];
+    for (let i = 0; i < segs; i++) {
+      const p0 = -half + (2 * half * i) / segs, p1 = -half + (2 * half * (i + 1)) / segs, pm = (p0 + p1) / 2;
+      // Out along the arc's own normal from its middle, the radial sides along each one's.
+      const r0 = (y, i0) => at(p0, i0 ? radius + lip : radius, y), r1 = (y, i0) => at(p1, i0 ? radius + lip : radius, y);
+      const R0lo = r0(y0, true), R1lo = r1(y0, true), R0hi = r0(y1, true), R1hi = r1(y1, true);
+      emitStoneFace(toWorld, apexHigh, R0hi, R1hi, R1hi, [0, 1, 0], shade);
+      emitStoneFace(toWorld, apexLow, R0lo, R1lo, R1lo, [0, -1, 0], shade);
+      emitStoneFace(toWorld, R0lo, R1lo, R1hi, R0hi, [Math.sin(pm), 0, -Math.cos(pm)], shade);
+    }
+    for (const [phi, sign] of [[-half, -1], [half, 1]]) {
+      const lo = at(phi, radius + lip, y0), hi = at(phi, radius + lip, y1);
+      emitStoneFace(toWorld, apexLow, lo, hi, apexHigh, [sign * Math.cos(phi), 0, sign * Math.sin(phi)], shade);
     }
   };
 
@@ -4046,11 +4069,12 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
         beginSection('foundation_seawall_scarp');
         emitBox(toWorld, -hw, hw, quayBaseY, yCoping, -hl, hl, 11, 0.84, false, 0.0);
       }
-      // Dressed-stone octagonal joint piers at both chord ends so angled segments meet in watertight masonry joints
-      emitCylinder(toWorld, -hw, -hl + 0.62, quayBaseY, quayDeckY + 0.52, 0.78, 0.74, 8, 11, 0.88, true);
+      // A dressed-stone octagonal pier at its +x end, so that each joint of the run has one where it meets the next (its
+      // sections all face the water one way, js/board-waterfront.js), never two drawn in one place.
       emitCylinder(toWorld, hw, -hl + 0.62, quayBaseY, quayDeckY + 0.52, 0.78, 0.74, 8, 11, 0.88, true);
       beginSection('quay_coping_deck_slab');
-      emitBox(toWorld, -hw - 0.12, hw + 0.12, yCoping, quayDeckY, -hl - 0.16, hl + 0.08, 11, 0.93, true);
+      // The coping and deck end square at the section's ends, where the next section's or turn's begin.
+      emitBox(toWorld, -hw, hw, yCoping, quayDeckY, -hl - 0.16, hl + 0.08, 11, 0.93, true);
       const qs = Math.min(1, hw / 22);
       beginSection('quay_parapet_walls');
       if (hw >= 9) {
@@ -4077,6 +4101,14 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
         emitCylinder(toWorld, bx, -hl + 0.52, quayDeckY, quayDeckY + 0.64, 0.24, 0.20, 8, 11, 0.76, true);
         emitTripoDockCleat(pushTri, toWorld, bx, quayDeckY + 0.64, -hl + 0.52, 0.72, 0);
       }
+    } else if (inst.prefabId === 'stone_quay_turn') {
+      // The wedge of a quay where the shore turns: its wall from the footing to the coping and its deck over it, as the
+      // sections either side of it; the inside of the turn at +z, its face the arc at -z.
+      const quayBaseY = Math.min(yBase, -4.5), quayDeckY = Math.max(2.15, yTop), yCoping = quayDeckY - 0.32;
+      beginSection('foundation_seawall_scarp');
+      emitQuayTurnSector(toWorld, hw, hl, inst.length, 0, quayBaseY, yCoping, 0.84);
+      beginSection('quay_coping_deck_slab');
+      emitQuayTurnSector(toWorld, hw, hl, inst.length, 0.16, yCoping, quayDeckY, 0.93);
     } else if (inst.prefabId === 'casa_de_contratacion') {
       // Royal Customhouse (Casa de la Contratación): Bay-iterated radial stone voussoir waterfront loggia + 2nd-story cantilevered balcony
       const yPlinth = yGround + 0.85;
