@@ -945,6 +945,7 @@ async function main() {
   const WORLD_SKY_KEYS=['clouds','rain','thunder','haze','cloudBase','cloudDepth','cloudDensity','cloudAnvil','precipitation','weather'];
   const WORLD_SKY_BOARD_REACH_M=12000,WORLD_SKY_LOADING_S=25,WORLD_SKY_FRONT_S=8;
   let skyByHand=WORLD_SKY_KEYS.some(k=>qs.has(k)),worldSkyHeld=false;
+  const skyByHandWatchers=[],setSkyByHand=v=>{if(skyByHand===v)return;skyByHand=v;for(const f of skyByHandWatchers)f();};
   const createDeferredDolphins=loadFn=>{
     let real=null,loading=null,enabled=true,onSurfaceEvent=null,pendingTrigger=null;
     const load=()=>{
@@ -3351,7 +3352,7 @@ async function main() {
       syncBrowserUrlState(performance.now(),true);
     },
     onOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);},
-    getPosition:()=>boat,onWeather:settings=>{Object.assign(P,settings);skyByHand=true;if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}for(const k of ['sunElev','sunAzim']){const m=landfallMirrorSliders[k];if(m&&P[k]!==undefined){m.input.value=String(P[k]);m.output.textContent=String(P[k]);}}needSpectrum=true;envFull=true;}});
+    getPosition:()=>boat,onWeather:settings=>{Object.assign(P,settings);setSkyByHand(true);if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}for(const k of ['sunElev','sunAzim']){const m=landfallMirrorSliders[k];if(m&&P[k]!==undefined){m.input.value=String(P[k]);m.output.textContent=String(P[k]);}}needSpectrum=true;envFull=true;}});
   controlIcon(cameraDock.querySelector('#landfall-button'),'map','Landfall');
   cameraDock.append(seaSettingsButton,shipSettingsButton,shareButton);
   // ---------------------------------------------------------------- Chart Course voyage
@@ -4563,7 +4564,7 @@ async function main() {
   const typeLabel=document.createElement('label');typeLabel.className='resolution-control';typeLabel.textContent='Precipitation';
   const typeSelect=document.createElement('select');typeSelect.id='precipitation-type';typeSelect.setAttribute('aria-label','Precipitation type');
   WEATHER_TYPES.forEach((label,i)=>{const o=document.createElement('option');o.value=i;o.textContent=label;typeSelect.append(o);});
-  typeSelect.value=String(P.precipitation);typeSelect.onchange=()=>{P.precipitation=Number(typeSelect.value);skyByHand=true;};
+  typeSelect.value=String(P.precipitation);typeSelect.onchange=()=>{P.precipitation=Number(typeSelect.value);setSkyByHand(true);};
   typeLabel.append(typeSelect);seaBody.append(typeLabel);
   addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.classList.contains('hidden'))hideSea.click();});
   const resolutionLabel=document.createElement('label');resolutionLabel.className='resolution-control';resolutionLabel.textContent='Render resolution';
@@ -4601,9 +4602,22 @@ async function main() {
   roughButton.title = '28 m/s wind, 8 m swell, and crossing waves';
   const stormButton=document.createElement('button');stormButton.textContent='Thunderstorm';
   const dryButton=document.createElement('button');dryButton.textContent='Stop precipitation & lightning';
-  const applyWeather=settings=>{Object.assign(P,settings);skyByHand=true;typeSelect.value=String(P.precipitation);for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}envFull=true;};
+  const applyWeather=settings=>{Object.assign(P,settings);setSkyByHand(true);typeSelect.value=String(P.precipitation);for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}envFull=true;};
   stormButton.onclick=()=>applyWeather(STORM_WEATHER);dryButton.onclick=()=>applyWeather({rain:0,thunder:0});
-  seaBody.append(stormButton,dryButton);
+  // The career's own weather back, once the controls or the address have set the sky: it comes on as a front would.
+  const worldWeatherButton=document.createElement('button');worldWeatherButton.textContent='Career weather';
+  const syncWorldWeatherButton=()=>{
+    worldWeatherButton.setAttribute('aria-pressed',String(!skyByHand));
+    worldWeatherButton.title=!careerStore.owned()?'Only a career keeps the world\'s weather; this scene keeps the weather it was given'
+      :skyByHand?'Let the weather follow the world again: the board\'s day in port, the ocean\'s climate at sea':'The weather follows the world';
+  };
+  worldWeatherButton.onclick=()=>{
+    if(worldSkyKey===null)worldSkyKey='by hand';
+    worldSkyFrontUntil=performance.now()/1000+WORLD_SKY_FRONT_S*3;
+    setSkyByHand(false);syncWorldWeatherButton();
+  };
+  skyByHandWatchers.push(syncWorldWeatherButton);syncWorldWeatherButton();
+  seaBody.append(stormButton,dryButton,worldWeatherButton);
   roughButton.onclick = () => {
     Object.assign(P, ROUGH_SEAS);
     for (const [key, { input, output }] of seaSliders) { input.value = P[key]; output.textContent = String(P[key]); }
@@ -4651,7 +4665,7 @@ async function main() {
     if (key === 'neuralPbr') neuralPbrSliderSync = (v) => { inp.value = String(v); val.textContent = String(v); };
     inp.addEventListener('input', () => {
       P[key] = Number(inp.value); val.textContent = inp.value;
-      if(WORLD_SKY_KEYS.includes(key))skyByHand=true;
+      if(WORLD_SKY_KEYS.includes(key))setSkyByHand(true);
       if(key==='neuralPbr'){if(P.neuralPbr>0.001)neuralPbrSavedStrength=P.neuralPbr;syncNeuralPbrButton();}
       if(key==='sunElev'||key==='sunAzim'){
         if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});
