@@ -50,6 +50,7 @@ function openingTradeBackdate(mode,i=0,now=day(),force=false){ // deterministic 
 function riverEconomicCorridors(estuaryLabel){ // navigable multi-endpoint river legs (settlement <-> settlement or settlement <-> sea-connected estuary)
   const S=W.settlements||[],rivStrips=Array.isArray(W.rivStrips)?W.rivStrips:[];
   const distPt=(a,b)=>Math.hypot((b.x||0)-(a.x||0),(b.z||0)-(a.z||0));
+  const RIVER_BOAT_HW=2.2; // the narrowest half-width a river barge (3 m in the beam) works, with room off either bank
   const hubSettlement=S.find(s=>s?.harbor)||S[0]||null,hubSi=hubSettlement?Math.max(0,S.indexOf(hubSettlement)):0;
   const hubName=String(hubSettlement?.name||W?.capital?.name||'Harbor'),estuaryName=estuaryLabel||`${hubName} Estuary`;
   const isNearSea=pt=>{
@@ -82,19 +83,19 @@ function riverEconomicCorridors(estuaryLabel){ // navigable multi-endpoint river
   const corridors=[],validRiverIndices=new Set();
   for(let ri=0;ri<rivStrips.length;ri++){
     const q=rivStrips[ri];if(!q||q.canal||!Array.isArray(q.pts)||q.pts.length<4)continue;
-    const pts=q.pts,cumLen=new Float64Array(pts.length);
+    const pts=q.pts,cumLen=new Float64Array(pts.length),nav=pts.map((_,k)=>(q.hw?.[k]??2)>=RIVER_BOAT_HW);
     for(let k=1;k<pts.length;k++)cumLen[k]=cumLen[k-1]+distPt(pts[k-1],pts[k]);
     const rawWaypoints=[];
     for(let si=0;si<S.length;si++){
       const s=S[si];if(!s?.pos)continue;
       const reachRadius=Math.max(Math.min(Number(s.extentR)||120,380),260);
       let bestK=-1,bestD=Infinity;
-      for(let k=0;k<pts.length;k++){const d=distPt(pts[k],s.pos);if(d<bestD){bestD=d;bestK=k;}}
+      for(let k=0;k<pts.length;k++){if(!nav[k])continue;const d=distPt(pts[k],s.pos);if(d<bestD){bestD=d;bestK=k;}}
       if(bestK>=0&&bestD<=reachRadius)rawWaypoints.push({kind:'settlement',si,name:String(s.name||`Place ${si+1}`),k:bestK,dist:bestD});
     }
     if(!rawWaypoints.length)continue;
-    if(stripEndSea[ri][0]&&!rawWaypoints.some(w=>distPt(pts[w.k],pts[0])<=140))rawWaypoints.push({kind:'estuary',si:-1,name:estuaryName,k:0,dist:0});
-    if(stripEndSea[ri][1]&&!rawWaypoints.some(w=>distPt(pts[w.k],pts[pts.length-1])<=140))rawWaypoints.push({kind:'estuary',si:-1,name:estuaryName,k:pts.length-1,dist:0});
+    if(stripEndSea[ri][0]&&nav[0]&&!rawWaypoints.some(w=>distPt(pts[w.k],pts[0])<=140))rawWaypoints.push({kind:'estuary',si:-1,name:estuaryName,k:0,dist:0});
+    if(stripEndSea[ri][1]&&nav[pts.length-1]&&!rawWaypoints.some(w=>distPt(pts[w.k],pts[pts.length-1])<=140))rawWaypoints.push({kind:'estuary',si:-1,name:estuaryName,k:pts.length-1,dist:0});
     rawWaypoints.sort((a,b)=>a.k-b.k||a.dist-b.dist);
     const waypoints=[];
     for(const wp of rawWaypoints){const prev=waypoints[waypoints.length-1];if(prev&&prev.si===wp.si&&prev.kind===wp.kind){if(wp.dist<prev.dist)waypoints[waypoints.length-1]=wp;continue;}waypoints.push(wp);}
@@ -104,7 +105,7 @@ function riverEconomicCorridors(estuaryLabel){ // navigable multi-endpoint river
       const kLo=Math.min(wpA.k,wpB.k),kHi=Math.max(wpA.k,wpB.k);if(kHi-kLo<3)return;
       const segLen=cumLen[kHi]-cumLen[kLo];if(segLen<140)return;
       let hwSum=0;for(let k=kLo;k<=kHi;k++)hwSum+=q.hw?.[k]??2;
-      const avgHw=hwSum/(kHi-kLo+1);if(avgHw<1.35)return;
+      const avgHw=hwSum/(kHi-kLo+1);for(let k=kLo;k<=kHi;k++)if(!nav[k])return;
       const slice=pts.slice(kLo,kHi+1).map(p=>({x:p.x,z:p.z})),fromWp=wpA.k<=wpB.k?wpA:wpB,toWp=wpA.k<=wpB.k?wpB:wpA;
       validRiverIndices.add(ri);
       corridors.push({ri,legIdx,key:`${ri}:${fromWp.si}>${toWp.si}:${kLo}-${kHi}`,pts:slice,totalLen:segLen,avgHw,fromWp,toWp});

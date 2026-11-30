@@ -2133,6 +2133,11 @@ export function nearestSafeWater(
   return null;
 }
 
+// The narrowest water a river barge (archetype 4, 3 m in the beam) works: half its beam at the sim's largest scale and
+// room off either bank. The board's river corridors (assets/board/runtime.js, riverEconomicCorridors) send its boats
+// only where every station is at least this wide, so none it sends is lost here for want of water.
+export const RIVER_BARGE_MIN_HALF_WIDTH = 2.2;
+
 /**
  * Normalizes live board merchant ships (`W.ships`), sea/river caravans, and navigable `riverReaches`
  * into an ordered list of vessel route records for rendering or CPU verification.
@@ -2519,9 +2524,9 @@ export function buildTradeVesselRoutes(
     return runs[0];
   };
 
-  // Build topological graph of rendered `riverReaches` stations (pruning reaches narrower than `hw < 2.2 m`
-  // or shallower than `depth < 0.55 m`, and subdividing to dense `<= 3.2 m` station spacing).
-  const MIN_RIVER_HW = 2.2;
+  // Build topological graph of rendered `riverReaches` stations (pruning reaches narrower than
+  // RIVER_BARGE_MIN_HALF_WIDTH or shallower than `depth < 0.55 m`, and subdividing to dense `<= 3.2 m` station spacing).
+  const MIN_RIVER_HW = RIVER_BARGE_MIN_HALF_WIDTH;
   const MIN_RIVER_DEPTH = 0.55;
   const DENSE_RIVER_STEP = 3.2;
   const minNavScale = 0.62;
@@ -3222,6 +3227,7 @@ export function buildTradeVesselRoutes(
   // Canonical sim-driven manned river boats (`snapshot.riverBoats` from BOARD_MODEL), snapped & routed strictly
   // along rendered `riverReaches` centerlines (`<= 3.2 m` spacing) whenever `parsedReachChains` is present.
   const simRiverBoats = Array.isArray(snapshot?.riverBoats) ? snapshot.riverBoats : [];
+  const unroutedRiverBoats = [];
   for (let ri = 0; ri < simRiverBoats.length && routes.length < MAX_TRADE_VESSELS; ri++) {
     const rb = simRiverBoats[ri];
     if (!rb || !Array.isArray(rb.points) || rb.points.length < 4) continue;
@@ -3237,7 +3243,7 @@ export function buildTradeVesselRoutes(
       const rawPoly = buildPolylineRoute(pairs, { x: ox, z: oz }, riverYAt);
       poly = rawPoly ? clampRiverPolyToSafeChannel(rawPoly, reqAir, reqHalfBeam) : null;
     }
-    if (!poly) continue;
+    if (!poly) { unroutedRiverBoats.push(rb.id ?? ri); continue; }
     let phaseOffset = Number.isFinite(rb.phaseOffset)
       ? rb.phaseOffset
       : ((hashU32((rb.id ?? ri) + 3, 61) % 1000) / 1000);
@@ -3276,6 +3282,11 @@ export function buildTradeVesselRoutes(
       totalLen: poly.totalLen,
       phaseOffset,
     });
+  }
+  // The board's boats go only where a barge has water (RIVER_BARGE_MIN_HALF_WIDTH); one that finds no way here is
+  // stopped by a bridge too low for her, or the model and the drawn rivers disagree.
+  if (unroutedRiverBoats.length) {
+    console.warn(`trade-vessels: ${unroutedRiverBoats.length} of the board's river boats find no navigable water (${unroutedRiverBoats.slice(0, 6).join(', ')})`);
   }
 
   // Each flies the colours of her home port's crown; one whose home port no record holds, those of the port she lies at.

@@ -677,13 +677,14 @@ export const BOARD_UPSTREAM_PENDING = Object.freeze([
     id: 'river-economic-corridors',
     runtimeHook: 'riverEconomicCorridors',
     runtimeShim: 'buildRiverEconomicCorridors',
-    why: 'Local river fishing and ferry boats need navigable multi-endpoint economic corridors (settlement-to-settlement or settlement-to-estuary via sea-connected confluences), never isolated upland creeks or headwaters past the last settlement. Derive navigable corridors from W.rivStrips, W.water, and W.settlements.',
+    why: 'Local river fishing and ferry boats need navigable multi-endpoint economic corridors (settlement-to-settlement or settlement-to-estuary via sea-connected confluences), never isolated upland creeks or headwaters past the last settlement, and only along water a river barge (3 m in the beam) works at every station: half-width at least RIVER_BOAT_HW, the width the drawn river carries one. Derive navigable corridors from W.rivStrips, W.water, and W.settlements.',
     find: 'if(r&&r.len>400)W.riverPairs.push({a:i,b:j,route:r});\n  }\n  if(seed)seedFolk(); // every soul in every place, with a name, a family, a nature and a schooling\n}',
     replace:
       'if(r&&r.len>400)W.riverPairs.push({a:i,b:j,route:r});\n  }\n  if(seed)seedFolk(); // every soul in every place, with a name, a family, a nature and a schooling\n}\n' +
       'function riverEconomicCorridors(estuaryLabel){ // navigable multi-endpoint river legs (settlement <-> settlement or settlement <-> sea-connected estuary)\n' +
       '  const S=W.settlements||[],rivStrips=Array.isArray(W.rivStrips)?W.rivStrips:[];\n' +
       '  const distPt=(a,b)=>Math.hypot((b.x||0)-(a.x||0),(b.z||0)-(a.z||0));\n' +
+      '  const RIVER_BOAT_HW=2.2; // the narrowest half-width a river barge (3 m in the beam) works, with room off either bank\n' +
       '  const hubSettlement=S.find(s=>s?.harbor)||S[0]||null,hubSi=hubSettlement?Math.max(0,S.indexOf(hubSettlement)):0;\n' +
       "  const hubName=String(hubSettlement?.name||W?.capital?.name||'Harbor'),estuaryName=estuaryLabel||`${hubName} Estuary`;\n" +
       '  const isNearSea=pt=>{\n' +
@@ -716,19 +717,19 @@ export const BOARD_UPSTREAM_PENDING = Object.freeze([
       '  const corridors=[],validRiverIndices=new Set();\n' +
       '  for(let ri=0;ri<rivStrips.length;ri++){\n' +
       '    const q=rivStrips[ri];if(!q||q.canal||!Array.isArray(q.pts)||q.pts.length<4)continue;\n' +
-      '    const pts=q.pts,cumLen=new Float64Array(pts.length);\n' +
+      '    const pts=q.pts,cumLen=new Float64Array(pts.length),nav=pts.map((_,k)=>(q.hw?.[k]??2)>=RIVER_BOAT_HW);\n' +
       '    for(let k=1;k<pts.length;k++)cumLen[k]=cumLen[k-1]+distPt(pts[k-1],pts[k]);\n' +
       '    const rawWaypoints=[];\n' +
       '    for(let si=0;si<S.length;si++){\n' +
       '      const s=S[si];if(!s?.pos)continue;\n' +
       '      const reachRadius=Math.max(Math.min(Number(s.extentR)||120,380),260);\n' +
       '      let bestK=-1,bestD=Infinity;\n' +
-      '      for(let k=0;k<pts.length;k++){const d=distPt(pts[k],s.pos);if(d<bestD){bestD=d;bestK=k;}}\n' +
+      '      for(let k=0;k<pts.length;k++){if(!nav[k])continue;const d=distPt(pts[k],s.pos);if(d<bestD){bestD=d;bestK=k;}}\n' +
       "      if(bestK>=0&&bestD<=reachRadius)rawWaypoints.push({kind:'settlement',si,name:String(s.name||`Place ${si+1}`),k:bestK,dist:bestD});\n" +
       '    }\n' +
       '    if(!rawWaypoints.length)continue;\n' +
-      "    if(stripEndSea[ri][0]&&!rawWaypoints.some(w=>distPt(pts[w.k],pts[0])<=140))rawWaypoints.push({kind:'estuary',si:-1,name:estuaryName,k:0,dist:0});\n" +
-      "    if(stripEndSea[ri][1]&&!rawWaypoints.some(w=>distPt(pts[w.k],pts[pts.length-1])<=140))rawWaypoints.push({kind:'estuary',si:-1,name:estuaryName,k:pts.length-1,dist:0});\n" +
+      "    if(stripEndSea[ri][0]&&nav[0]&&!rawWaypoints.some(w=>distPt(pts[w.k],pts[0])<=140))rawWaypoints.push({kind:'estuary',si:-1,name:estuaryName,k:0,dist:0});\n" +
+      "    if(stripEndSea[ri][1]&&nav[pts.length-1]&&!rawWaypoints.some(w=>distPt(pts[w.k],pts[pts.length-1])<=140))rawWaypoints.push({kind:'estuary',si:-1,name:estuaryName,k:pts.length-1,dist:0});\n" +
       '    rawWaypoints.sort((a,b)=>a.k-b.k||a.dist-b.dist);\n' +
       '    const waypoints=[];\n' +
       '    for(const wp of rawWaypoints){const prev=waypoints[waypoints.length-1];if(prev&&prev.si===wp.si&&prev.kind===wp.kind){if(wp.dist<prev.dist)waypoints[waypoints.length-1]=wp;continue;}waypoints.push(wp);}\n' +
@@ -738,7 +739,7 @@ export const BOARD_UPSTREAM_PENDING = Object.freeze([
       '      const kLo=Math.min(wpA.k,wpB.k),kHi=Math.max(wpA.k,wpB.k);if(kHi-kLo<3)return;\n' +
       '      const segLen=cumLen[kHi]-cumLen[kLo];if(segLen<140)return;\n' +
       '      let hwSum=0;for(let k=kLo;k<=kHi;k++)hwSum+=q.hw?.[k]??2;\n' +
-      '      const avgHw=hwSum/(kHi-kLo+1);if(avgHw<1.35)return;\n' +
+      '      const avgHw=hwSum/(kHi-kLo+1);for(let k=kLo;k<=kHi;k++)if(!nav[k])return;\n' +
       '      const slice=pts.slice(kLo,kHi+1).map(p=>({x:p.x,z:p.z})),fromWp=wpA.k<=wpB.k?wpA:wpB,toWp=wpA.k<=wpB.k?wpB:wpA;\n' +
       '      validRiverIndices.add(ri);\n' +
       '      corridors.push({ri,legIdx,key:`${ri}:${fromWp.si}>${toWp.si}:${kLo}-${kHi}`,pts:slice,totalLen:segLen,avgHw,fromWp,toWp});\n' +

@@ -11,6 +11,7 @@ import { BOARD_UPSTREAM, BOARD_UPSTREAM_ALL, BOARD_UPSTREAM_PENDING, applyPendin
 import { verifyBoardVendoring } from '../scripts/vendor-castle-and-commons.mjs';
 import { BOARD_RIVERS, boardKey, boardPrefix, boardRequest, boardSeat } from '../js/board-model.js';
 import { openBoard } from '../scripts/board-host.mjs';
+import { RIVER_BARGE_MIN_HALF_WIDTH } from '../js/trade-vessels.js';
 
 const asset = (name) => readFileSync(new URL(`../assets/board/${name}`, import.meta.url), 'utf8');
 
@@ -354,10 +355,12 @@ test('every staged upstream copy-back passage applies cleanly, compiles, stays p
       { id: 2, gone: true, at: 0, men: [goneSoldier] },
     ],
     rivStrips: [
-      // Corridor connecting Alpha (x=0) to Beta (x=400), length 400 m >= 140 m, avgHw 3.0 >= 1.35 m.
+      // Corridor connecting Alpha (x=0) to Beta (x=400), length 400 m >= 140 m, every station 3 m wide in the half.
       { pts: [{ x: 0, z: 0 }, { x: 100, z: 0 }, { x: 200, z: 0 }, { x: 300, z: 0 }, { x: 400, z: 0 }], hw: [3, 3, 3, 3, 3] },
       // Isolated upland creek near only Alpha with no sea connection: must be rejected.
       { pts: [{ x: 0, z: 50 }, { x: 0, z: 250 }, { x: 0, z: 450 }, { x: 0, z: 650 }], hw: [3, 3, 3, 3] },
+      // Alpha to Beta again, wide on the mean but pinched midway narrower than a barge passes: must be rejected.
+      { pts: [{ x: 0, z: -60 }, { x: 100, z: -60 }, { x: 200, z: -60 }, { x: 300, z: -60 }, { x: 400, z: -60 }], hw: [3, 3, 1.6, 3, 3] },
     ],
     riverBoats: [],
     water: null,
@@ -380,6 +383,10 @@ test('every staged upstream copy-back passage applies cleanly, compiles, stays p
   assert.equal(cor.corridors[0].ri, 0);
   assert.equal(cor.validRiverIndices.has(0), true);
   assert.equal(cor.validRiverIndices.has(1), false);
+  assert.equal(cor.validRiverIndices.has(2), false, 'a leg pinched narrower than a barge carries none');
+  // The sim sends barges only where the drawn river carries one: one width, in both.
+  const simHw = Number(/const RIVER_BOAT_HW=([\d.]+)/.exec(runtime)?.[1]);
+  assert.equal(simHw, RIVER_BARGE_MIN_HALF_WIDTH, 'runtime.js corridors and js/trade-vessels.js reaches share the barge half-width');
 
   // 5. riverBoatTargetCount & pruneRiverBoats reject ghost-piloted and non-corridor craft and cap by real fishers/boatmen.
   s0.folk = [
