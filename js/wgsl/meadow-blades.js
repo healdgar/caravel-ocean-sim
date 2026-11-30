@@ -541,7 +541,8 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   h = continuumHash(h + 0x2545f491u);
   let flowering = meadowBladeUnit(h) < sp.extra.y * meadowBladeDrift(at);
   h = continuumHash(h + 0x9e3779b9u);
-  let dry = meadowBladeUnit(h) < sp.extra.x;
+  // Dry by its kind, or cured by the winter where snow lies at its foot (js/wgsl/snow-surface.js snowCured).
+  let dry = meadowBladeUnit(h) < max(sp.extra.x, snowCured(root));
   let flags = select(0u, 1u, headed) | select(0u, 2u, flowering) | select(0u, 4u, dry) | select(0u, 8u, flat);
   let stature = u32(clamp(tall, 0.0, 1.0) * 255.0);
   let look = species | (flags << 8u) | (u32(clamp(singe, 0.0, 1.0) * 255.0) << 16u) | (stature << 24u);
@@ -613,9 +614,6 @@ override MEADOW_BLADE_SAMPLES: u32 = 4u;
 // Every splat splits a pixel's samples by this one pattern, so splats overlapping there agree on which are the
 // sward's and their union is its share, never more.
 const MEADOW_FIELD_SEED: u32 = 0x2c1b3c6du;
-// Straw: a dry blade's foot and tip (linear).
-const MEADOW_STRAW_FOOT = vec3f(0.092, 0.078, 0.036);
-const MEADOW_STRAW_TIP = vec3f(0.215, 0.178, 0.084);
 struct MeadowBladeVarying {
   @builtin(position) position: vec4f,
   @location(0) world: vec3f,                    // the frame's world
@@ -908,7 +906,7 @@ struct MeadowFieldTop {
   hides: f32           // the share of the ground there the sward hides from the eye
 };
 const MEADOW_FIELD_TURNS: u32 = 8u;
-fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32) -> MeadowFieldTop {
+fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, cured: f32) -> MeadowFieldTop {
   var top: MeadowFieldTop;
   let wind = meadowWindField(at, F.camPos.w, F.windP[0]);
   let speed = max(F.windP[0].z, 0.0);
@@ -932,6 +930,10 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32) 
     shares += w * vec3f(m.foot.w, m.tip.w * drift, m.more.x);
     standing += w * m.look.w * m.plants.z; flat += w * m.look.w * m.plants.w;
   }
+  // The winter's straw, as each blade is cured where it is sown (snowCured): the green share goes over to it.
+  let greenShare = cured * (1.0 - clamp(shares.z, 0.0, 1.0));
+  footMean = mix(footMean, MEADOW_STRAW_FOOT, greenShare * 0.85); tipMean = mix(tipMean, MEADOW_STRAW_TIP, greenShare * 0.9);
+  shares.z = max(shares.z, cured);
   let litterMix = sward.mixes[MEADOW_LITTER_MIX + lies.slot];
   let litter = select(0.0, clamp(lies.litter / max(amount, 1e-4), 0.0, 1.0), amount > 0.0);
   // The optical depth the standing blades lay along the line from the sward's top to the ground, then what lies on
@@ -980,7 +982,7 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32) 
   let h3 = continuumHash(h2 + 0x2545f491u);
   let lying = onFloor || (meadowShapeOf(sp) >= MEADOW_SHAPE_OVAL);
   let t = select(meadowBladeMet(deep, meadowBladeUnit(h2)), meadowBladeUnit(h2), lying);
-  let dry = meadowBladeUnit(h3) < sp.extra.x;
+  let dry = meadowBladeUnit(h3) < max(sp.extra.x, cured);
   let vary = 0.84 + 0.32 * meadowBladeUnit(continuumHash(h2 + 1u));
   var footColour = sp.foot.rgb * vary;
   var tipColour = sp.tip.rgb * vary;
@@ -1030,7 +1032,8 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     let above = world.y - (meadowGroundY(world.xz - shift.xz, cfg.domain, elevation) + v.lift);
     meets = meets && (above <= 1.5 * pixel + 0.05);
     let toward = select(vec2f(0.0, 1.0), normalize(ray.xz), dot(ray.xz, ray.xz) > 1e-8);
-    top = meadowBladeFieldTop(world.xz - shift.xz, pixel, max(abs(meet), 0.03), toward, v.lift);
+    let ground = vec3f(world.x, meadowGroundY(world.xz - shift.xz, cfg.domain, elevation), world.z);
+    top = meadowBladeFieldTop(world.xz - shift.xz, pixel, max(abs(meet), 0.03), toward, v.lift, snowCured(ground));
     share = mix(1.0, select(0.0, top.hides, meets), field);
     world = mix(v.world, world, field);
   }

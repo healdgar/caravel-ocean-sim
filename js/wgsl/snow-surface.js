@@ -9,6 +9,7 @@
 //  - the pitch: it lies on level and gentle faces and slides from a pitch past about 50°, so walls and cliffs stay dark;
 //  - the sky: thin under a dense crown, none under eaves (the rain core's own `sky`);
 //  - the wind: scoured from faces into it and drifted into the lee, unevenly;
+//  - the sea: none below its still surface, thinning up through the swash;
 //  - the way: a way trodden (the rain core's `holds` above 1) is packed thin and grey to slush in a thaw;
 //  - what pokes through: a thin cover is patchy over tufts and stones, and a far pixel takes the share covered.
 export const SNOW_SURFACE_WGSL = /* wgsl */ `
@@ -22,9 +23,15 @@ fn snowDepthAt(height:f32)->f32 {
 }
 // The drift's unevenness at a place, 0 … 1: the same for the ground and for what stands on it.
 fn snowDrift(xz:vec2f)->f32 { return rainNoise(xz*0.11,29u)*0.6+rainNoise(xz*0.37,31u)*0.4; }
+// How far a place stands clear of the sea, 0 … 1: snow lies on nothing under the still sea and thins up through the
+// swash to half a metre above it, so a seabed seen through shallow water is never white.
+fn snowAboveSea(height:f32)->f32 { return smoothstep(0.1,0.6,height); }
 // The depth lying on open level ground at a point, m: what buries a blade (js/wgsl/meadow-blades.js sow) or the foot
 // of a stalk standing in it.
-fn snowGroundDepth(ground:vec3f)->f32 { return snowDepthAt(ground.y)*max(0.0,1.0+0.9*(snowDrift(ground.xz)-0.5)); }
+fn snowGroundDepth(ground:vec3f)->f32 { return snowDepthAt(ground.y)*snowAboveSea(ground.y)*max(0.0,1.0+0.9*(snowDrift(ground.xz)-0.5)); }
+// The share of a sward about a point that the winter has cured to straw, 0 … 1: where snow lies at its foot, what
+// stands out of it is dead above it. Every meadow family cures its blades by this (near, field and far alike).
+fn snowCured(ground:vec3f)->f32 { return smoothstep(0.004,0.04,snowGroundDepth(ground)); }
 // The snow on one surface: n its normal, world where it is, foot the metres a pixel spans there, sky the share of the
 // sky it sees, trodden how far it is a way people and wheels pack (0 none … 1 a street). stand < 0 for a surface the
 // snow lies on (ground, roof, deck, rock); otherwise the metres a thin thing (a blade, a leaf, a coat) stands over the
@@ -42,7 +49,7 @@ fn snowOn(n:vec3f,world:vec3f,foot:f32,sky:f32,trodden:f32,stand:f32,catches:f32
     let wind=F.windP[0];
     let towards=wind.xy/max(length(wind.xy),1e-4);
     let lee=dot(n.xz,towards)*clamp(wind.z/12.0,0.0,1.0);
-    let depth=snowDepthAt(world.y)*smoothstep(0.5,0.82,n.y)*open*max(0.0,1.0+1.6*lee+0.9*(snowDrift(world.xz)-0.5))*(1.0-0.75*packed);
+    let depth=snowDepthAt(world.y)*snowAboveSea(world.y)*smoothstep(0.5,0.82,n.y)*open*max(0.0,1.0+1.6*lee+0.9*(snowDrift(world.xz)-0.5))*(1.0-0.75*packed);
     if(depth<=0.0){return out;}
     let tufts=mix(0.5,rainNoise(world.xz*3.1,37u)*0.7+rainNoise(world.xz*9.0,41u)*0.3,1.0-smoothstep(0.08,0.6,foot));
     out.depth=depth;

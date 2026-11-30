@@ -15,7 +15,7 @@ board lives one model day per game day (js/board-life.js `boardDayAt`). The scen
 | Rain on surfaces | yes: film, pools, ripples on every family | js/wgsl/rain-surface.js |
 | Crops | yes: wheat, barley, rye, fallow, vines, olives, garden, maize, each through its year | js/meadow-crops.js `meadowCropMixes` |
 | Leaf litter under trees | yes: it falls in autumn and rots down | js/meadow-crops.js `meadowLitterMixes` |
-| Wild sward | **no**: each species has a fixed `dry` share, so Lisbon's hills never brown in August or green in winter | js/meadow-grass.js `packMeadowSward` |
+| Wild sward | **in snow only**: where snow lies it is cured to straw (`snowCured`); otherwise each species has a fixed `dry` share, so Lisbon's hills never brown in August | js/meadow-grass.js `packMeadowSward`, js/wgsl/snow-surface.js |
 | Deciduous trees | **no**: baked at `PEAK_SEASON` and always in full leaf, so there is no leaf-out, autumn colour or bare winter | scripts/bake-forest-mature-pack.py |
 | Woodland library | **no**: only the `leafy` bank ships; the source's `dormant` bank is dropped for memory | scripts/prepare-woodland.py, js/woodland.js |
 | Ground's base colour | **no** | js/wgsl/terrain.js |
@@ -98,12 +98,16 @@ continuum needs no texture:
 Built (step 2):
 - js/wgsl/snow-surface.js `snowOn`, inside the rain core, so every family's `rainWetSurface` call snows by one rule:
   height between the pack's bands, pitch (none past about 50°), sky, wind (drifted into the lee), drift and tufts, ways
-  trodden (`holds` above 1) packed grey, none on the wet shore. Rain on snow soaks it, and no water stands on it.
+  trodden (`holds` above 1) packed grey, none on the wet shore and none under the still sea (`snowAboveSea`, thinning
+  through the swash), so a seabed seen through shallow water stays sand. Rain on snow soaks it, and no water stands on
+  it.
 - `rainWetStanding` for thin things: what stands lower than the snow lying is buried; above it, a thing holds its share
   (`catches`) of what is fresh, or of any snow in a hard frost. Blades and the far sward stand by their own height;
   needles 0.55, boughs 0.35, coats 0.15, carts 0.6; far tree cards as their near clusters, other cards as surfaces.
 - Meadow: the sow pass cuts blades the snow buries (`snowGroundDepth`, the same depth the ground draws); a blade's
-  lower part is drawn under the snow; the far field mixes in lit snow by its sward's height.
+  lower part is drawn under the snow; the far field mixes in lit snow by its sward's height. Where snow lies the sward
+  standing out of it is cured to straw (`snowCured`), by one rule for the sown blades, the field and the far meadow.
+- Not a link: the pack follows the game's date (the voyage's), not `astroDate`, which moves only the sky.
 - City paving's `holds` is 1.5, as the land's paved ways.
 - tests/snow-surface-gpu.test.mjs.
 - Not yet: aspect (sun-facing faces bare first in a thaw), snow's forward scatter and blue shadow, sub-pixel glints,

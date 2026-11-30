@@ -62,6 +62,9 @@ const MEADOW_REACH_UP = 2.0, MEADOW_OVERHANG = 1.0, MEADOW_GROUND_SLACK = 2.0;
 // What the stand pass and the material both know: the hash, the ground, the shared uniform, the mixes, the wind and
 // what shot does to grass.
 export const MEADOW_COMMON_WGSL = LAND_CRATER_SAMPLE_WGSL + /* wgsl */ `
+// Straw: a dry blade's foot and tip (linear), whether dry by its kind or cured by the winter (snowCured).
+const MEADOW_STRAW_FOOT = vec3f(0.092, 0.078, 0.036);
+const MEADOW_STRAW_TIP = vec3f(0.215, 0.178, 0.084);
 const MEADOW_PATCH: f32 = ${MEADOW_PATCH_METRES.toFixed(4)};
 const MEADOW_BLOCK: i32 = ${MEADOW_BLOCK_PATCHES};
 struct MeadowNearDomain {
@@ -1017,6 +1020,9 @@ fn meadowContinuumShadeAt(v: ContinuumVarying, frontFacing: bool, dxW: vec2f, dy
     isContinuum
   );
   grassPigment = mix(grassPigment, goldenOatTip, oatHeadT * 0.82);
+  // What stands out of snow lying is dead above it: straw, as the near blades are cured (snowCured).
+  let cured = snowCured(world - vec3f(0.0, effAlong * 0.28, 0.0));
+  grassPigment = mix(grassPigment, mix(MEADOW_STRAW_FOOT, MEADOW_STRAW_TIP, effAlong), cured * 0.88);
   // Deep in the sward its blades darken toward its own floor (the low leaves and thatch at its foot), never toward
   // the land's soil, which the sward hides; the floor itself keeps its own colour.
   let isFloor = v.harm.w > 0.5;
