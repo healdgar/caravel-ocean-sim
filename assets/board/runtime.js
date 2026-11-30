@@ -83,7 +83,7 @@ function riverEconomicCorridors(estuaryLabel){ // navigable multi-endpoint river
   const corridors=[],validRiverIndices=new Set();
   for(let ri=0;ri<rivStrips.length;ri++){
     const q=rivStrips[ri];if(!q||q.canal||!Array.isArray(q.pts)||q.pts.length<4)continue;
-    const pts=q.pts,cumLen=new Float64Array(pts.length),nav=pts.map((_,k)=>(q.hw?.[k]??2)>=RIVER_BOAT_HW);
+    const pts=q.pts,cumLen=new Float64Array(pts.length),nav=pts.map((_,k)=>(q.hw?.[k]??RIVER_BOAT_HW)>=RIVER_BOAT_HW);
     for(let k=1;k<pts.length;k++)cumLen[k]=cumLen[k-1]+distPt(pts[k-1],pts[k]);
     const rawWaypoints=[];
     for(let si=0;si<S.length;si++){
@@ -184,7 +184,7 @@ function ferryCrossings(){ // short water crossings between harbours that the ro
   const S=W.settlements||[],out=[],FERRY_MAX_M=6000,FERRY_ROUND=2.5; // an hour or two under oar or sail; a road this many times as long sends folk by water
   if(typeof seaRoute!=='function'||typeof route!=='function')return out;
   for(let a=0;a<S.length;a++)for(let b=a+1;b<S.length;b++){
-    const A=S[a],B=S[b];if(!A?.harbor||!B?.harbor||!A.pos||!B.pos||closedToTrade(A,B.pos)||closedToTrade(B,A.pos))continue;
+    const A=S[a],B=S[b];if(!A?.harbor||!B?.harbor||!A.pos||!B.pos||Math.hypot(A.pos.x-B.pos.x,A.pos.z-B.pos.z)>FERRY_MAX_M||closedToTrade(A,B.pos)||closedToTrade(B,A.pos))continue; // no water route is shorter than the line between: plot only those a ferry could work
     const sr=seaRoute(a,b);if(!sr||!Array.isArray(sr.poly)||sr.poly.length<2||!(sr.len>=300&&sr.len<=FERRY_MAX_M))continue;
     const land=route(a,b),landLen=land&&land.len>0?land.len:Infinity;if(landLen<sr.len*FERRY_ROUND)continue; // near as short by road: folk walk
     out.push({a,b,key:a+'~'+b,pts:sr.poly.map(p=>({x:p.x,z:p.z})),len:sr.len,landLen});
@@ -1547,11 +1547,19 @@ function ferryCrossings(){ // short water crossings between harbours that the ro
     const buildFerryCrossings = () => BOARD_STAGED.ferryCrossings();
     const crossings = buildFerryCrossings();
     const crossingByKey = new Map(crossings.map((c) => [c.key, c]));
+    const ferriesWanted = (c) => (((S[c.a]?.pop || 0) + (S[c.b]?.pop || 0)) >= 2500 ? 2 : 1);
     if (!Array.isArray(W.ferries)) W.ferries = [];
-    W.ferries = W.ferries.filter((f) => f && !f.sunk && crossingByKey.has(f.crossingKey));
+    // A ferry keeps to its crossing as the board draws it now, from the shore it is leaving; one the shores no
+    // longer fill (plague, famine, flight) is laid up with the crossing's others.
+    W.ferries = W.ferries.filter((f) => {
+      const c = f && !f.sunk ? crossingByKey.get(f.crossingKey) : null;
+      if (!c || !((f.slotCopy ?? 0) < ferriesWanted(c))) return false;
+      f.points = (f.si === c.a ? c.pts : [...c.pts].reverse()).map((p) => ({ x: p.x, z: p.z }));
+      return true;
+    });
     let nextFerryId = W.ferries.reduce((m, f) => Math.max(m, Number(f?.id) || 0), 0) + 1;
     for (const c of crossings) {
-      const want = ((S[c.a]?.pop || 0) + (S[c.b]?.pop || 0)) >= 2500 ? 2 : 1;
+      const want = ferriesWanted(c);
       for (let copy = 0; copy < want && W.ferries.length < FERRY_FLEET_MAX; copy++) {
         if (W.ferries.some((f) => f.crossingKey === c.key && f.slotCopy === copy)) continue;
         const forward = copy % 2 === 0;

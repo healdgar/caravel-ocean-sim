@@ -717,7 +717,7 @@ export const BOARD_UPSTREAM_PENDING = Object.freeze([
       '  const corridors=[],validRiverIndices=new Set();\n' +
       '  for(let ri=0;ri<rivStrips.length;ri++){\n' +
       '    const q=rivStrips[ri];if(!q||q.canal||!Array.isArray(q.pts)||q.pts.length<4)continue;\n' +
-      '    const pts=q.pts,cumLen=new Float64Array(pts.length),nav=pts.map((_,k)=>(q.hw?.[k]??2)>=RIVER_BOAT_HW);\n' +
+      '    const pts=q.pts,cumLen=new Float64Array(pts.length),nav=pts.map((_,k)=>(q.hw?.[k]??RIVER_BOAT_HW)>=RIVER_BOAT_HW);\n' +
       '    for(let k=1;k<pts.length;k++)cumLen[k]=cumLen[k-1]+distPt(pts[k-1],pts[k]);\n' +
       '    const rawWaypoints=[];\n' +
       '    for(let si=0;si<S.length;si++){\n' +
@@ -846,7 +846,7 @@ export const BOARD_UPSTREAM_PENDING = Object.freeze([
       '  const S=W.settlements||[],out=[],FERRY_MAX_M=6000,FERRY_ROUND=2.5; // an hour or two under oar or sail; a road this many times as long sends folk by water\n' +
       "  if(typeof seaRoute!=='function'||typeof route!=='function')return out;\n" +
       '  for(let a=0;a<S.length;a++)for(let b=a+1;b<S.length;b++){\n' +
-      '    const A=S[a],B=S[b];if(!A?.harbor||!B?.harbor||!A.pos||!B.pos||closedToTrade(A,B.pos)||closedToTrade(B,A.pos))continue;\n' +
+      '    const A=S[a],B=S[b];if(!A?.harbor||!B?.harbor||!A.pos||!B.pos||Math.hypot(A.pos.x-B.pos.x,A.pos.z-B.pos.z)>FERRY_MAX_M||closedToTrade(A,B.pos)||closedToTrade(B,A.pos))continue; // no water route is shorter than the line between: plot only those a ferry could work\n' +
       '    const sr=seaRoute(a,b);if(!sr||!Array.isArray(sr.poly)||sr.poly.length<2||!(sr.len>=300&&sr.len<=FERRY_MAX_M))continue;\n' +
       '    const land=route(a,b),landLen=land&&land.len>0?land.len:Infinity;if(landLen<sr.len*FERRY_ROUND)continue; // near as short by road: folk walk\n' +
       "    out.push({a,b,key:a+'~'+b,pts:sr.poly.map(p=>({x:p.x,z:p.z})),len:sr.len,landLen});\n" +

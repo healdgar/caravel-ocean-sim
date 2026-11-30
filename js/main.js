@@ -4607,7 +4607,7 @@ async function main() {
   // The career's own weather back, once the controls or the address have set the sky: it comes on as a front would.
   const worldWeatherButton=document.createElement('button');worldWeatherButton.textContent='Career weather';
   const syncWorldWeatherButton=()=>{
-    worldWeatherButton.setAttribute('aria-pressed',String(!skyByHand));
+    worldWeatherButton.setAttribute('aria-pressed',String(!skyByHand&&careerStore.owned()));
     worldWeatherButton.title=!careerStore.owned()?'Only a career keeps the world\'s weather; this scene keeps the weather it was given'
       :skyByHand?'Let the weather follow the world again: the board\'s day in port, the ocean\'s climate at sea':'The weather follows the world';
   };
@@ -4874,7 +4874,7 @@ async function main() {
   // game is on the screen (in a worker; the frame never waits on it) and lives a day for each day of the game's
   // calendar. window.oceanBoard is the door to all of it: its annals, people, great houses and every view and
   // command the model has. Its news is told as it happens, not more often than a reader can take in.
-  let worldSkyKey=null,worldSkyLaidAt=-Infinity,worldSkyFrontUntil=-Infinity;
+  let worldSkyKey=null,worldSkyOwned=null,worldSkyLaidAt=-Infinity,worldSkyFrontUntil=-Infinity;
   const worldSkyClimate={region:null,coldest:10},worldSkyTarget={},worldSkyPick={key:null,sky:null};
   let boardLife=null,boardToldAt=-Infinity,missedQuayNews=[],wasInPortContact=true;
   let econTimeScale=1,econStepTargetDay=null,econLastFabricDay=-1,econFabricBusy=false,econDiagBusy=false,econLastDiagAt=-Infinity,econLastDiag=null;
@@ -4901,6 +4901,8 @@ async function main() {
   // coming, are laid at once with the ground as that weather leaves it; a later change of source comes on as a front.
   // The cloud field and the light follow in steps of their own (js/weather-state.js cloudFieldSky).
   function followWorldSky(dt,nowS){
+    const owned=careerStore.owned();
+    if(owned!==worldSkyOwned){worldSkyOwned=owned;syncWorldWeatherButton();} // a career begun or left: the button says so
     const world=worldSkyNow();
     worldSkyHeld=Boolean(world)&&world.key!=='sea';
     if(!world||!(dt>0))return;
@@ -4909,7 +4911,7 @@ async function main() {
     // the calendar runs at the voyage's rate, and the market's time-lapse on top of it in port
     const tau=nowS<worldSkyFrontUntil?WORLD_SKY_FRONT_S:weatherEaseSeconds((voyageCtl?.voyage?.rate??1)+Math.max(0,econTimeScale-1));
     easeSky(P,world.sky,laying?1:1-Math.exp(-dt/tau));
-    const type=world.sky.precipitation??0;
+    const type=world.sky.precipitation??P.precipitation??0; // the ocean's weather names no kind: what falls keeps its kind
     P.precipitation=type;
     if(laying)weather.settle(Math.min(1,Math.max(0,P.rain))*PRECIPITATION_WATER[type]);
   }
