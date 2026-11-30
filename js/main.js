@@ -11,7 +11,7 @@ import {PART_ASSEMBLY_POSE_UPDATE} from './wgsl/part-assembly.js';
 import {SHIP_FRACTURE_POSE_UPDATE} from './wgsl/ship-fracture.js';
 import {createAstronomyClock,writeAstronomyFrame} from './astronomy.js';
 import {createCelestialRenderer} from './celestial.js';
-import {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_FRAME_FLOATS,FRAME_WEATHER} from './wgsl/celestial.js';
+import {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_FRAME_FLOATS,FRAME_WEATHER,FRAME_SNOW} from './wgsl/celestial.js';
 import { createSailingInstruments } from './instruments.js';
 import { ECON_BOARD_DAY_MS, bindEconSimControls, controlIcon, createHelmControls, keyIsForField } from './controls.js';
 import { createSceneAudio, townWalkerStride } from './audio.js';
@@ -54,7 +54,7 @@ import { createDolphins } from './dolphins.js';
 import { createDolphinControls } from './dolphin-ui.js';
 import { createDeferredMarineLife } from './marine-loader.js';
 import { createMarineControls } from './marine-ui.js';
-import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WEATHER_TYPES } from './weather-state.js';
+import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WEATHER_TYPES, climateAirTempC, precipitationAt, createSnowpack, stepSnowpack, settleSnowpack } from './weather-state.js';
 import { createWeatherRenderer, requestWeatherPipelines } from './weather.js';
 import { writeLateenUniform, yardTransferAvailable } from './lateen.js';
 import { packRopeChainUniform } from './rope-wave.js';
@@ -498,7 +498,7 @@ async function main() {
     magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
     addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 16,
   });
-  const frameUBO = mkBuf(CELESTIAL_FRAME_BYTES, GU.UNIFORM | GU.COPY_DST, 'frame ubo (celestial544)');
+  const frameUBO = mkBuf(CELESTIAL_FRAME_BYTES, GU.UNIFORM | GU.COPY_DST, `frame ubo (celestial${CELESTIAL_FRAME_BYTES})`);
   const sunVisBuf = mkBuf(64, GU.STORAGE, 'sun visibility and ocean lighting');
   const transView = transLUT.createView();
   const msView = msLUT.createView();
@@ -2747,6 +2747,10 @@ async function main() {
     f[92]=weather.intensity;f[93]=weather.type;f[94]=weather.flash;f[95]=weather.time;
     // What the rain has left on what it falls on (js/wgsl/rain-surface.js).
     f[FRAME_WEATHER]=weather.film;f[FRAME_WEATHER+1]=weather.pool;f[FRAME_WEATHER+2]=weather.falling;f[FRAME_WEATHER+3]=0;
+    // The snow lying at each of the pack's heights, m, and its surface: how fresh, how wet, the air at sea level, °C,
+    // and the snow falling, mm of water an hour (js/wgsl/celestial.js FRAME_SNOW).
+    for(let k=0;k<4;k++)f[FRAME_SNOW+k]=snowCover.bands[k].depth;
+    f[FRAME_SNOW+4]=snowCover.fresh;f[FRAME_SNOW+5]=snowCover.wet;f[FRAME_SNOW+6]=snowCover.airC??10;f[FRAME_SNOW+7]=snowCover.falling;
     clearFireLights(f);
     if (!Number.isFinite(f[68]) || !(f[68] > 0)) f[68] = 1.0;
     device.queue.writeBuffer(frameUBO, 0, f);
@@ -4875,7 +4879,32 @@ async function main() {
   // calendar. window.oceanBoard is the door to all of it: its annals, people, great houses and every view and
   // command the model has. Its news is told as it happens, not more often than a reader can take in.
   let worldSkyKey=null,worldSkyOwned=null,worldSkyLaidAt=-Infinity,worldSkyFrontUntil=-Infinity;
-  const worldSkyClimate={region:null,coldest:10},worldSkyTarget={},worldSkyPick={key:null,sky:null};
+  const worldSkyTarget={},worldSkyPick={key:null,sky:null};
+  // The air and the snow it lets lie (js/weather-state.js): a pack for the land in sight, laid as its climate leaves
+  // it on the date when the land comes or the date leaps, then lived from the sky as it stands, by the game's own clock.
+  // Out at sea it is only what falls on the ship and has not yet melted.
+  const snowCover=createSnowpack(),snowClimate={key:null,climate:null};
+  const SNOW_SETTLE_LEAP_MS=20*86400000;
+  window.oceanSnow=snowCover;
+  function snowClimateAt(lat,lon){
+    const key=Math.round(lat)+','+Math.round(lon);
+    if(snowClimate.key!==key)Object.assign(snowClimate,{key,climate:estimateLocalClimateProfile(lat,lon)});
+    return snowClimate.climate;
+  }
+  function followSnow(){
+    const dateMs=gameDateMs();if(!Number.isFinite(dateMs))return;
+    const v=voyageCtl?.voyage,region=terrain?.region??null;
+    const lat=Number.isFinite(v?.true?.lat)?v.true.lat:region?.latitude,lon=Number.isFinite(v?.true?.lon)?v.true.lon:region?.longitude;
+    const climate=region?(terrain?.discovery?.climate??snowClimateAt(region.latitude,region.longitude)):Number.isFinite(lat)&&Number.isFinite(lon)?snowClimateAt(lat,lon):null;
+    if(!climate)return;
+    const place=region?'land:'+(region.id??`${region.latitude},${region.longitude}`):'sea';
+    const airC=climateAirTempC(climate,dateMs,{longitude:Number.isFinite(lon)?lon:climate.longitude,latitude:Number.isFinite(lat)?lat:climate.latitude,clouds:P.clouds});
+    const leap=Number.isFinite(snowCover.dateMs)?dateMs-snowCover.dateMs:Infinity;
+    if(place!==snowCover.place&&place!=='sea'||place!=='sea'&&(leap<0||leap>SNOW_SETTLE_LEAP_MS)){settleSnowpack(snowCover,climate,dateMs,{place});snowCover.airC=airC;return;}
+    snowCover.place=place;snowCover.dateMs=dateMs;
+    if(leap>0&&leap<=SNOW_SETTLE_LEAP_MS)stepSnowpack(snowCover,leap/1000,{airC,intensity:P.rain,type:P.precipitation,sun:frameF[33],clouds:P.clouds});
+    else snowCover.airC=airC;
+  }
   let boardLife=null,boardToldAt=-Infinity,missedQuayNews=[],wasInPortContact=true;
   let econTimeScale=1,econStepTargetDay=null,econLastFabricDay=-1,econFabricBusy=false,econDiagBusy=false,econLastDiagAt=-Infinity,econLastDiag=null;
 
@@ -4911,7 +4940,7 @@ async function main() {
     // the calendar runs at the voyage's rate, and the market's time-lapse on top of it in port
     const tau=nowS<worldSkyFrontUntil?WORLD_SKY_FRONT_S:weatherEaseSeconds((voyageCtl?.voyage?.rate??1)+Math.max(0,econTimeScale-1));
     easeSky(P,world.sky,laying?1:1-Math.exp(-dt/tau));
-    const type=world.sky.precipitation??P.precipitation??0; // the ocean's weather names no kind: what falls keeps its kind
+    const type=world.sky.precipitation??(Number.isFinite(snowCover.airC)?precipitationAt(snowCover.airC):P.precipitation??0); // the ocean's weather names no kind: the air's
     P.precipitation=type;
     if(laying)weather.settle(Math.min(1,Math.max(0,P.rain))*PRECIPITATION_WATER[type]);
   }
@@ -4921,8 +4950,7 @@ async function main() {
     const day=boardLife?.state==='alive'&&distToActivePortM()<WORLD_SKY_BOARD_REACH_M?boardLife.status?.weather:null;
     const region=terrain?.region;
     if(day&&region){
-      if(worldSkyClimate.region!==region)Object.assign(worldSkyClimate,{region,coldest:estimateLocalClimateProfile(region.latitude,region.longitude,region)?.coldestMonthTempC??10});
-      const sky=boardSky(day,worldSkyClimate.coldest,worldSkyTarget);
+      const sky=boardSky(day,snowCover.airC??10,worldSkyTarget);
       if(sky)return Object.assign(worldSkyPick,{key:'board:'+boardLife.port,sky});
     }
     return v.passive&&v.weather?Object.assign(worldSkyPick,{key:'sea',sky:v.weather}):null;
@@ -5046,6 +5074,8 @@ async function main() {
     boardLife=createBoardLife({baked,
       kept:()=>BOARD_KEPT?(runtimeFounded?keptBoard(baked.port,baked.year,{clock:boardKeepClock()}):baked.lived?keptBoard(baked.port,baked.year,{clock:boardKeepClock()}).then(left=>left?.day===baked.lived.day?left:null):null):null,
       keep:record=>BOARD_KEPT?keepBoard({...record,clock:boardKeepClock()}):false,
+      // The port's climate, which the realm's rain, snow and snowpack follow (staged passage 'climate-weather-day').
+      climate:()=>activeTerrain?.discovery?.climate??(Number.isFinite(baked.region?.latitude)?estimateLocalClimateProfile(baked.region.latitude,baked.region.longitude,baked.region):null),
       onFounded:async nextBoard=>{
         if(!nextBoard||terrain!==activeTerrain)return;
         if(!window.oceanLand?.pack?.board)await activeTerrain.refreshBoardFabric?.(nextBoard);
@@ -6144,6 +6174,7 @@ async function main() {
 
     astronomy.update(simPaused||castleDuel.active ? 0 : elapsed,boat);
     if(voyageCtl?.active&&!voyageCtl.voyage?.passive&&(frameIndex&7)===0)syncAstronomySliders(true);
+    followSnow();
     followWorldSky(dt,now/1000);
     weather.step(dt,P,cam,frameF[33]);
     frameStages.mark('Sailing and voyage');

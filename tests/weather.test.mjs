@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {createWeatherState,lightningEnvelope,createImpactDetector,weatherAudioLevels,STORM_WEATHER,rainLeaves,cloudFieldSky,boardSky,BOARD_SKY,PRECIPITATION_WATER} from '../js/weather-state.js';
+import {createWeatherState,lightningEnvelope,createImpactDetector,weatherAudioLevels,STORM_WEATHER,rainLeaves,cloudFieldSky,boardSky,BOARD_SKY,PRECIPITATION_WATER,climateAirTempC,climateDayTempC,precipitationAt,createSnowpack,stepSnowpack,settleSnowpack,freshSnowDensity,SNOW_BANDS_M} from '../js/weather-state.js';
+import {estimateLocalClimateProfile} from '../js/coastal-world.js';
 import {easeSky,weatherEaseSeconds} from '../js/voyage/passage.js';
 import {SOUND_ASSETS} from '../js/audio-assets.js';
 
@@ -111,7 +112,7 @@ test('rain brings its own deck of cloud, and any sky reaches the cloud field in 
   assert.equal(cloudFieldSky({clouds:.5},{}).haze,undefined,'an unset haze stays unset');
 });
 
-test('the board\'s day sets the sky over its port, snow only where winters freeze',()=>{
+test('the board\'s day sets the sky over its port, its rain or snow by the air',()=>{
   for(const day of Object.keys(BOARD_SKY))assert.ok(boardSky(day,10),day);
   assert.equal(boardSky('fog'),null);
   assert.equal(boardSky('clear',10).rain,0);
@@ -119,8 +120,60 @@ test('the board\'s day sets the sky over its port, snow only where winters freez
   assert.equal(boardSky('snow',11).precipitation,0,'a Lisbon winter rains');
   assert.equal(boardSky('snow',2).precipitation,2,'near freezing it sleets');
   assert.equal(boardSky('snow',-6).precipitation,1,'a hard winter snows');
+  assert.equal(boardSky('storm',-3).precipitation,1,'a storm in a frost is a blizzard');
+  assert.equal(boardSky('rain',-1).precipitation,1,'a cold rain day snows');
+  assert.equal(boardSky('overcast',-8).precipitation,0,'a dry day drops nothing');
   const P={clouds:.2,rain:0,windSpeed:7};
   const moved=easeSky(P,boardSky('storm',10),1);
   assert.ok(moved>0&&P.rain===BOARD_SKY.storm.rain&&P.windSpeed===7,'the sky eases, the wind is left to the sea');
   assert.ok(weatherEaseSeconds(1)>weatherEaseSeconds(600)&&weatherEaseSeconds(1e9)===1.5);
+});
+
+const LISBOA=estimateLocalClimateProfile(38.71,-9.14),QUEBEC=estimateLocalClimateProfile(46.81,-71.21);
+const at=(date)=>Date.parse(date+'T12:00:00Z');
+
+test('the air follows the climate\'s months and the sun\'s hour',()=>{
+  assert.equal(QUEBEC.monthlyTempC.length,12);assert.equal(QUEBEC.monthlyPrecipMm.length,12);
+  const jan=climateDayTempC(QUEBEC,at('1600-01-16')),jul=climateDayTempC(QUEBEC,at('1600-07-16'));
+  assert.ok(Math.abs(jan-QUEBEC.monthlyTempC[0])<.6&&Math.abs(jul-QUEBEC.monthlyTempC[6])<.6,'mid-month is the month\'s mean');
+  const {monthlyTempC,...waveOnly}=QUEBEC;
+  assert.ok(Math.abs(climateDayTempC(waveOnly,at('1600-07-19'))-QUEBEC.warmestMonthTempC)<.3,'a climate of extremes alone is warmest in late July');
+  // Québec is 71° west: its sun's afternoon falls near 20:00 UTC, its dawn near 10:00 UTC.
+  const afternoon=climateAirTempC(QUEBEC,Date.parse('1600-07-16T19:45:00Z'),{clouds:0}),dawn=climateAirTempC(QUEBEC,Date.parse('1600-07-16T07:45:00Z'),{clouds:0});
+  assert.ok(afternoon-dawn>8,`a clear day swings (${(afternoon-dawn).toFixed(1)} °C)`);
+  const grey=climateAirTempC(QUEBEC,Date.parse('1600-07-16T19:45:00Z'),{clouds:1})-climateAirTempC(QUEBEC,Date.parse('1600-07-16T07:45:00Z'),{clouds:1});
+  assert.ok(grey<(afternoon-dawn)/2,'an overcast holds the day\'s warmth level');
+  assert.deepEqual([precipitationAt(-4),precipitationAt(1.5),precipitationAt(6)],[1,2,0],'snow, sleet, rain');
+});
+
+test('snow lies by the climate and the day, settles, and melts',()=>{
+  assert.ok(freshSnowDensity(-12)<75&&Math.abs(freshSnowDensity(0)-119.2)<.1,'fresh snow is light in the cold');
+  const lisboa=settleSnowpack(createSnowpack(),LISBOA,at('1600-02-01'));
+  assert.equal(lisboa.bands[0].depth,0,'Lisbon\'s streets are never white');
+  const quebec=settleSnowpack(createSnowpack(),QUEBEC,at('1600-02-15'));
+  assert.ok(quebec.bands[0].depth>.3&&quebec.bands[0].depth<1.2,`Québec lies under snow in February (${quebec.bands[0].depth.toFixed(2)} m)`);
+  assert.ok(quebec.bands.every((b,k)=>k===0||b.depth>=quebec.bands[k-1].depth),'deeper the higher the ground');
+  assert.ok(quebec.bands[0].swe/quebec.bands[0].depth>150,'a winter\'s snow has settled');
+  assert.equal(settleSnowpack(createSnowpack(),QUEBEC,at('1600-07-15')).bands[0].depth,0,'its summers are bare');
+  assert.deepEqual(SNOW_BANDS_M,[0,400,1000,2000]);
+  assert.ok(Math.abs(quebec.depthAt(700)-(quebec.bands[1].depth+quebec.bands[2].depth)/2)<1e-12,'heights between bands take their share');
+
+  // Six hours of a board's snowy day in a frost: a hand's breadth of new snow, light and fresh; a mild day melts it.
+  const pack=createSnowpack();
+  stepSnowpack(pack,6*3600,{airC:-3,intensity:.5,type:1,clouds:.92});
+  const fell=pack.bands[0];
+  assert.ok(Math.abs(fell.swe-9)<.05,'1.5 mm of water an hour for six hours');
+  assert.ok(fell.depth>.07&&fell.depth<.12&&pack.fresh>.9,`fresh fallen (${(fell.depth*100).toFixed(1)} cm)`);
+  assert.equal(pack.falling,1.5);
+  const before=fell.depth;
+  stepSnowpack(pack,3*86400,{airC:-6,clouds:.5});
+  assert.ok(fell.depth<before&&fell.swe===9,'it settles without losing water');
+  assert.ok(pack.fresh<.7,'and greys');
+  stepSnowpack(pack,86400,{airC:7,sun:.5,clouds:.2});
+  assert.equal(fell.depth,0,'a day at 7 °C melts it');
+  // Rain on cold ground does not lie; snow at 20 °C melts as it lands.
+  const warm=createSnowpack();stepSnowpack(warm,3600,{airC:20,intensity:1,type:1});
+  assert.equal(warm.bands[0].depth,0);
+  const rained=createSnowpack();stepSnowpack(rained,3600,{airC:-2,intensity:1,type:0});
+  assert.equal(rained.bands[0].depth,0);
 });

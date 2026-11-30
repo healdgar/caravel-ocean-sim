@@ -1607,6 +1607,9 @@ export function classifyKoppenClimateFromNormals({
     climateZone,
     forestPackKind,
     meanAnnualTempC: Number(meanAnnualTempC.toFixed(1)),
+    // The year month by month, January first, which the air and the snow follow (js/weather-state.js climateAirTempC).
+    monthlyTempC: Object.freeze(temps.map((t) => Number(t.toFixed(1)))),
+    monthlyPrecipMm: Object.freeze(monthlyPrecipMm.map((p) => Math.round(p))),
     coldestMonthTempC: Number(coldestMonthTempC.toFixed(1)),
     warmestMonthTempC: Number(warmestMonthTempC.toFixed(1)),
     annualPrecipMm: Math.round(annualPrecipMm),
@@ -1749,7 +1752,7 @@ export async function fetchPublicClimateProfile(
   if (CLIMATE_PROFILE_CACHE.has(cacheKey)) {
     return CLIMATE_PROFILE_CACHE.get(cacheKey);
   }
-  const storageKey = `waterworld_climate_v2_${cacheKey}`;
+  const storageKey = `waterworld_climate_v3_${cacheKey}`;
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(storageKey);

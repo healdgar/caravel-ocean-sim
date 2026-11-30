@@ -19,7 +19,7 @@ test('accepted GPU water and real blade crossings radiate shared height and foam
       const device=await(await navigator.gpu.requestAdapter()).requestDevice(),errors=[],B=GPUBufferUsage,T=GPUTextureUsage;device.addEventListener('uncapturederror',e=>errors.push(e.error.message));
       const computePipe=async(code,label)=>{const module=device.createShaderModule({code,label}),bad=(await module.getCompilationInfo()).messages.filter(m=>m.type==='error');if(bad.length)throw Error(label+': '+bad.map(m=>m.message).join('\n'));return device.createComputePipelineAsync({label,layout:'auto',compute:{module,entryPoint:'main'}});};
       // This isolated query uses the unchanged base Frame prefix (384 B); it
-      // does not qualify the application's separate 544 B astronomy and weather extension.
+      // does not qualify the application's separate 576 B astronomy, weather and snow extension.
       const waves=await createSurfaceWaves({device,computePipe}),frame=device.createBuffer({size:384,usage:B.UNIFORM|B.COPY_DST}),frameData=new Float32Array(96);frameData.fill(1/256,48,54);device.queue.writeBuffer(frame,0,frameData);
       // An explicitly resolved calm GPU sea is valid water. No CPU sampler or
       // the public pose evaluator's optional flat-water default is substituted.

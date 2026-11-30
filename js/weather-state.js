@@ -41,8 +41,8 @@ export function cloudFieldSky(settings,out={}){
 }
 
 // The sky the world's own weather makes over a port, by the board's word for its day (Castle & Commons W.weather.state):
-// a fair day's scattered cloud, an overcast, a day of rain, a storm, a snowy day. Snow falls only where the winters are
-// cold for it: a mild port has rain on the board's snowy days, or sleet where its coldest month is near freezing.
+// a fair day's scattered cloud, an overcast, a day of rain, a storm, a snowy day. What falls is the air's (precipitationAt):
+// a mild port's snowy day rains, a hard winter's rain and storms come as snow.
 export const BOARD_SKY=Object.freeze({
   clear:Object.freeze({clouds:.24,rain:0,thunder:0,haze:1,cloudAnvil:0}),
   overcast:Object.freeze({clouds:.86,rain:0,thunder:0,haze:1.8,cloudAnvil:0}),
@@ -50,12 +50,148 @@ export const BOARD_SKY=Object.freeze({
   storm:Object.freeze({...STORM_WEATHER,rain:.9}),
   snow:Object.freeze({clouds:.92,rain:.5,thunder:0,haze:3.2,cloudAnvil:0}),
 });
-export function boardSky(state,coldestMonthC=10,out={}){
+export function boardSky(state,airC=10,out={}){
   const sky=BOARD_SKY[state];
   if(!sky)return null;
   Object.assign(out,sky);
-  out.precipitation=state==='snow'?(coldestMonthC<0?1:coldestMonthC<4?2:0):0;
+  out.precipitation=sky.rain>0?precipitationAt(airC):0;
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The air, and the snow it lets lie.
+// ---------------------------------------------------------------------------------------------
+const YEAR_DAYS=365.2425,DAY_S=86400;
+const dayOfYearAt=ms=>{const y=new Date(ms).getUTCFullYear();return (ms-Date.UTC(y,0,1))/(DAY_S*1000);};
+// The air cools this much a metre up (the standard atmosphere's lapse).
+export const AIR_LAPSE_C_PER_M=.0065;
+// The air's mean on a date at sea level, °C: the climate's monthly means between their mid-months, or, for a climate
+// that keeps only its mean, coldest and warmest months, the year's wave between them, warmest in late July north of
+// the line and late January south of it.
+export function climateDayTempC(climate,dateMs,latitude=climate?.latitude??40){
+  const d=dayOfYearAt(dateMs),months=climate?.monthlyTempC;
+  if(Array.isArray(months)&&months.length===12&&months.every(Number.isFinite)){
+    const m=(d/(YEAR_DAYS/12)-.5+12)%12,i=Math.floor(m),f=m-i;
+    return months[i]+(months[(i+1)%12]-months[i])*f;
+  }
+  const mean=climate?.meanAnnualTempC??15,cold=climate?.coldestMonthTempC??mean-5,warm=climate?.warmestMonthTempC??mean+5;
+  return mean+(warm-cold)/2*Math.cos(2*Math.PI*(d-(latitude<0?17:200))/YEAR_DAYS);
+}
+// The rain the climate gives on a day of the year, mm of water: its month's, or a twelfth of its year's.
+export function climateDayPrecipMm(climate,dateMs){
+  const d=dayOfYearAt(dateMs),months=climate?.monthlyPrecipMm;
+  if(Array.isArray(months)&&months.length===12&&months.every(Number.isFinite)){
+    const m=(d/(YEAR_DAYS/12)-.5+12)%12,i=Math.floor(m),f=m-i;
+    return (months[i]+(months[(i+1)%12]-months[i])*f)/(YEAR_DAYS/12);
+  }
+  return (climate?.annualPrecipMm??900)/YEAR_DAYS;
+}
+// The air at sea level now, °C: the day's mean and its swing about it, coldest before dawn and warmest in mid-afternoon
+// by the sun's own hour at `longitude`, its swing a third as wide under a full overcast.
+export function climateAirTempC(climate,dateMs,{longitude=climate?.longitude??0,latitude=climate?.latitude??40,clouds=.5}={}){
+  if(!Number.isFinite(dateMs))return null;
+  const hour=((new Date(dateMs).getUTCHours()+new Date(dateMs).getUTCMinutes()/60+longitude/15)%24+24)%24;
+  return climateDayTempC(climate,dateMs,latitude)+4.5*(1-.68*weatherClamp(clouds))*Math.cos(2*Math.PI*(hour-15)/24);
+}
+// What falls at a temperature: snow below half a degree, sleet to two and a half, rain above (WEATHER_TYPES).
+export const precipitationAt=airC=>airC<.5?1:airC<2.5?2:0;
+
+// The snow on the ground, a pack for each of four heights (the land's own, a hillside, an upland, a mountain), each its
+// water (snow-water equivalent, mm, which is kg/m²), its depth (m) and the water held in it (mm). What falls is the
+// sky's: the heaviest snowfall brings 3 mm of water an hour (a few centimetres of snow), a downpour on snow 6 mm.
+// Fresh snow is as light as the cold it falls in (Hedstrom and Pomeroy 1998: 68 kg/m³ in a hard frost, 119 at the
+// thaw) and settles to 300 kg/m³ over days, to 420 when wet. It melts by degree-days, 3.5 mm a day for each degree
+// above freezing, and faster in sun; it holds 8% of its water as liquid and refreezes what it holds in a frost.
+export const SNOW_BANDS_M=Object.freeze([0,400,1000,2000]);
+export const SNOW_FALL_MM_H=3,RAIN_ON_SNOW_MM_H=6;
+const SNOW_MELT_MM_C_DAY=3.5,SNOW_SUN_MELT_MM_DAY=5,SNOW_REFREEZE_MM_C_DAY=1.2,SNOW_HOLDS_LIQUID=.08;
+const SNOW_SETTLED_KG_M3=300,SNOW_WET_KG_M3=420,SNOW_SETTLES_DAYS=4,SNOW_WET_SETTLES_DAYS=1.2;
+// More falls the higher the ground: half as much again at a thousand metres.
+const snowOrographic=h=>1+h/2000;
+export const freshSnowDensity=airC=>67.9+51.3*Math.exp(Math.min(0,airC)/2.6);
+export function createSnowpack(){
+  return {bands:SNOW_BANDS_M.map(height=>({height,swe:0,depth:0,liquid:0})),fresh:0,wet:0,airC:null,falling:0,place:null,dateMs:null,
+    // The depth at a height, m, between the bands' (the shaders' rule, js/wgsl/snow-surface.js).
+    depthAt(height){const b=this.bands;if(height<=b[0].height)return b[0].depth;
+      for(let i=1;i<b.length;i++)if(height<=b[i].height){const f=(height-b[i-1].height)/(b[i].height-b[i-1].height);return b[i-1].depth+(b[i].depth-b[i-1].depth)*f;}
+      return b[b.length-1].depth;},
+  };
+}
+// One band over `dt` seconds at `airC` (its own height's), given the snow and rain falling on it (mm of water) and the
+// melt the warmth and sun bring (mm of water, before the pack's own limit).
+function snowBandStep(band,dt,airC,snowMm,rainMm,meltMm){
+  // Bare ground above a degree melts what lands on it; only a pack already lying keeps it.
+  if(snowMm>0&&(band.swe>0||airC<=1)){band.swe+=snowMm;band.depth+=snowMm/freshSnowDensity(airC);}
+  if(!(band.swe>.05)){band.swe=band.depth=band.liquid=0;return;}
+  const melt=Math.min(band.swe,Math.max(0,meltMm));
+  if(melt>0){band.depth*=1-melt/band.swe;band.swe-=melt;band.liquid+=melt;}
+  band.liquid+=rainMm;
+  if(airC<0&&band.liquid>0){const frozen=Math.min(band.liquid,SNOW_REFREEZE_MM_C_DAY*-airC*dt/DAY_S);band.liquid-=frozen;band.swe+=frozen;}
+  band.liquid=Math.min(band.liquid,SNOW_HOLDS_LIQUID*band.swe); // the rest runs off
+  if(!(band.swe>.05)){band.swe=band.depth=band.liquid=0;return;}
+  const wet=weatherClamp(band.liquid/(SNOW_HOLDS_LIQUID*band.swe)),settled=band.swe/(SNOW_SETTLED_KG_M3+(SNOW_WET_KG_M3-SNOW_SETTLED_KG_M3)*wet);
+  if(band.depth>settled)band.depth=settled+(band.depth-settled)*Math.exp(-dt/(DAY_S*(SNOW_SETTLES_DAYS+(SNOW_WET_SETTLES_DAYS-SNOW_SETTLES_DAYS)*wet)));
+  band.depth=Math.max(band.depth,band.swe/917); // never denser than ice
+}
+// How fresh the surface is (1 just fallen, 0 old and grey) after `snowMm` of new snow and `dt` seconds of ageing, the
+// faster for melting.
+function snowFreshen(pack,dt,snowMm,melting){
+  pack.fresh+=(1-pack.fresh)*(1-Math.exp(-snowMm/3));
+  pack.fresh*=Math.exp(-dt/(DAY_S*(melting?1.5:6)));
+}
+function snowSummary(pack){
+  const lying=pack.bands.find(b=>b.swe>0);
+  pack.wet=lying?weatherClamp(lying.liquid/(SNOW_HOLDS_LIQUID*lying.swe)):0;
+  if(!pack.bands.some(b=>b.swe>0))pack.fresh=0;
+  return pack;
+}
+// Snow over `dt` seconds of the game's own clock (its date's step, whatever the pace), from the sky as it stands: the
+// air at sea level, what is falling (`intensity`, 0…1, of `type`, WEATHER_TYPES), the sun's height (sin) and the cloud.
+// Long steps go in hours.
+export function stepSnowpack(pack,dt,{airC,intensity=0,type=0,sun=0,clouds=.5}={}){
+  if(!(dt>0)||!Number.isFinite(airC))return pack;
+  pack.airC=airC;
+  const share=1-PRECIPITATION_WATER[Math.round(weatherClamp(type,0,3))]??0,falling=weatherClamp(intensity);
+  pack.falling=falling*share*SNOW_FALL_MM_H;
+  const rainMmH=falling*(1-share)*RAIN_ON_SNOW_MM_H,open=Math.max(0,sun)*(1-.85*weatherClamp(clouds));
+  for(let left=dt;left>0;){
+    const h=Math.min(left,3600);left-=h;
+    let snowed=0,melting=false;
+    for(const band of pack.bands){
+      const t=airC-AIR_LAPSE_C_PER_M*band.height,f=snowOrographic(band.height);
+      const snowMm=pack.falling*f*h/3600,rainMm=rainMmH*f*h/3600;
+      const meltMm=(SNOW_MELT_MM_C_DAY*Math.max(0,t)+SNOW_SUN_MELT_MM_DAY*open*(1.2-.6*pack.fresh)*(t>-2?1:0))*h/DAY_S;
+      if(band===pack.bands[0]){snowed=snowMm;melting=t>0;}
+      snowBandStep(band,h,t,snowMm,rainMm,meltMm);
+    }
+    snowFreshen(pack,h,snowed,melting);
+  }
+  return snowSummary(pack);
+}
+// The snow the climate leaves on a date: its days lived from a year before, each with the climate's mean and rain for
+// that day of the year, the day's air spread about its mean (σ 3.5 °C) so a mild month has its snowy days and a cold one
+// its thaws, the share of the rain below half a degree falling as snow and the degree-days above freezing melting it.
+const SNOW_DAY_SPREAD_C=3.5;
+const normalPdf=x=>Math.exp(-x*x/2)/Math.sqrt(2*Math.PI);
+const normalCdf=x=>{const t=1/(1+.2316419*Math.abs(x)),y=1-normalPdf(x)*t*(.31938153+t*(-.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429))));return x<0?1-y:y;};
+export function settleSnowpack(pack,climate,dateMs,{latitude=climate?.latitude??40,place=null}={}){
+  for(const band of pack.bands)band.swe=band.depth=band.liquid=0;
+  pack.fresh=0;pack.place=place;pack.dateMs=dateMs;
+  if(!Number.isFinite(dateMs)||!climate)return snowSummary(pack);
+  const s=SNOW_DAY_SPREAD_C;
+  for(let k=365;k>0;k--){
+    const ms=dateMs-k*DAY_S*1000,mean=climateDayTempC(climate,ms,latitude),rain=climateDayPrecipMm(climate,ms);
+    let snowed=0,melting=false;
+    for(const band of pack.bands){
+      const t=mean-AIR_LAPSE_C_PER_M*band.height,f=snowOrographic(band.height),share=normalCdf((.5-t)/s);
+      const degrees=s*normalPdf(t/s)+t*normalCdf(t/s);
+      if(band===pack.bands[0]){snowed=rain*f*share;melting=degrees>.5;}
+      snowBandStep(band,DAY_S,t,rain*f*share,rain*f*(1-share),SNOW_MELT_MM_C_DAY*degrees);
+    }
+    snowFreshen(pack,DAY_S,snowed,melting);
+  }
+  pack.airC=climateDayTempC(climate,dateMs,latitude);pack.falling=0;
+  return snowSummary(pack);
 }
 
 export function createWeatherState(random=Math.random){

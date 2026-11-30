@@ -96,7 +96,7 @@ function assertFleetSnapshot(snapshot,expected){
   for(const [kind,count]of Object.entries(snapshot.unique))assert.equal(count,expected,'each active ship owns '+kind);
   assert.deepEqual(snapshot.wakes.layers,[expected,expected]);assert.equal(snapshot.wakes.count,expected);
   assert.equal(snapshot.shadows.length,3);assert.ok(snapshot.shadows.every(s=>s.layers===expected&&s.width===2048&&s.height===2048));
-  assert.deepEqual(snapshot.frameBuffers.map(b=>b.size),[544],'actual production celestial Frame allocation');
+  assert.deepEqual(snapshot.frameBuffers.map(b=>b.size),[576],'actual production celestial Frame allocation');
   for(const [index,row]of snapshot.rows.entries()){
     assert.ok(row.vertices>1000&&row.indices>3000,row.model+' actual geometry');assert.equal(row.crew,fullWatch(row.model),row.model+' actual crew');assert.ok(row.crewFinite&&row.probeFinite,row.model+' finite live state');assert.ok(row.probeTime>=0,row.model+' receives its own actual sea readback');
     assert.ok(row.sampleMatches,row.model+' GPU vertex upload matches current instance geometry');assert.equal(row.shadowViews.length,3);assert.ok(row.shadowViews.every(view=>view.layer===index&&view.count===1&&view.total===expected),'shadow draws select this ship’s actual array layers');

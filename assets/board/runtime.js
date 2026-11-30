@@ -192,6 +192,24 @@ function ferryCrossings(){ // short water crossings between harbours that the ro
   return out.sort((p,q)=>p.len-q.len||p.a-q.a||p.b-q.b);
 }
 //>>pending:harbour-ferry-crossings
+//<<pending:climate-weather-day
+function climateDayC(){ // the day's mean air at sea level in degrees C, by the realm's climate (W.climate.monthsC: its months' means, January first), each month's mean at its middle and the year from the first of March; null where the realm keeps none
+  const m=W.climate&&W.climate.monthsC;if(!Array.isArray(m)||m.length!==12||!m.every(Number.isFinite))return null;
+  const f=((day()%360+360)%360)/30+1.5,i=Math.floor(f),t=f-i;
+  return m[i%12]+(m[(i+1)%12]-m[i%12])*t;
+}
+function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: by the air where the realm keeps its climate (a wet day below 1.5 degrees snows and lays 3, each degree of a day's mean above freezing melts 1.2), else by the season (a winter's snowy and stormy days lay 3, the other seasons melt it)
+  const c=climateDayC();
+  if(c===null){
+    if(si===3&&(w.state==='snow'||w.state==='storm'))W.snowpack=Math.min(100,W.snowpack+3);
+    if(si!==3)W.snowpack=Math.max(0,W.snowpack-(si===0?2.2:1));
+    return;
+  }
+  if(w.state==='snow'||w.state==='rain')w.state=c<1.5?'snow':'rain';
+  if(c<1.5&&(w.state==='snow'||w.state==='storm'))W.snowpack=Math.min(100,W.snowpack+3);
+  if(c>0)W.snowpack=Math.max(0,W.snowpack-1.2*c);
+}
+//>>pending:climate-weather-day
     return {
       openingMarketListing: theirs.openingMarketListing ?? openingMarketListing,
       openingTradeBackdate: theirs.openingTradeBackdate ?? openingTradeBackdate,
@@ -203,6 +221,8 @@ function ferryCrossings(){ // short water crossings between harbours that the ro
       settleFoundingMonth: theirs.settleFoundingMonth ?? settleFoundingMonth,
       herdTotals: theirs.herdTotals ?? herdTotals,
       ferryCrossings: theirs.ferryCrossings ?? ferryCrossings,
+      climateDayC: theirs.climateDayC ?? climateDayC,
+      climateWeatherDay: theirs.climateWeatherDay ?? climateWeatherDay,
     };
   })({
     openingMarketListing: typeof openingMarketListing === 'function' ? openingMarketListing : null,
@@ -215,7 +235,11 @@ function ferryCrossings(){ // short water crossings between harbours that the ro
     settleFoundingMonth: typeof settleFoundingMonth === 'function' ? settleFoundingMonth : null,
     herdTotals: typeof herdTotals === 'function' ? herdTotals : null,
     ferryCrossings: typeof ferryCrossings === 'function' ? ferryCrossings : null,
+    climateDayC: typeof climateDayC === 'function' ? climateDayC : null,
+    climateWeatherDay: typeof climateWeatherDay === 'function' ? climateWeatherDay : null,
   });
+  // Whether the program lays the day's rain or snow by the realm's climate itself (staged passage 'climate-weather-day').
+  const PROGRAM_LAYS_CLIMATE_WEATHER = typeof climateWeatherDay === 'function';
 
   // The most ferries a board keeps, and what a ferry is called in its home shore's tongue.
   const FERRY_FLEET_MAX = 6;
@@ -1845,11 +1869,30 @@ function ferryCrossings(){ // short water crossings between harbours that the ro
     }
   }
 
+  // Until the program has staged passage 'climate-weather-day', it laid the day's snow by the season alone: where the
+  // realm keeps its climate, the day is put right after simTick by the passage's own rule, from the snow as it lay.
+  function layClimateWeatherDay(snowpackBefore) {
+    if (PROGRAM_LAYS_CLIMATE_WEATHER || typeof W === 'undefined' || !W?.weather || BOARD_STAGED.climateDayC() === null) return;
+    W.snowpack = snowpackBefore;
+    BOARD_STAGED.climateWeatherDay(W.weather, seasonIdx());
+  }
+  // The realm's climate, from the host: its months' mean air at sea level, °C, January first (W.climate.monthsC), by
+  // which its wet days snow or rain and its snow lies and melts (staged passage 'climate-weather-day'). Anything but
+  // twelve numbers takes it away, and the seasons alone rule its weather again.
+  function setClimate(monthsC) {
+    if (typeof W === 'undefined' || !W) return null;
+    if (Array.isArray(monthsC) && monthsC.length === 12 && monthsC.every(Number.isFinite)) W.climate = { monthsC: monthsC.map(Number) };
+    else delete W.climate;
+    return W.climate ?? null;
+  }
+
   async function live(days) {
     for (let i = 0; i < days; i++) {
       await STORAGE_OUTCOMES.wait();
       applyMaritimePilotBeforeTick();
+      const snowpackBefore = W?.snowpack ?? 0;
       if (simTick() === false) throw new Error('The model would not take a day');
+      layClimateWeatherDay(snowpackBefore);
       ensureMaritimeWorldRoutes();
       if ((i + 1) % 8 === 0) await STORAGE_OUTCOMES.journal.flush();
     }
@@ -3702,5 +3745,5 @@ function ferryCrossings(){ // short water crossings between harbours that the ro
     };
   }
 
-  return { VERSION, found, live, board, building, freeze, thaw, serve, folk, watch, embark, disembark, caravans, riverBoats, ferries, ships, herds, armies, market, trade, pilotMaritime, diagnostics };
+  return { VERSION, found, live, board, building, freeze, thaw, serve, folk, watch, embark, disembark, caravans, riverBoats, ferries, ships, herds, armies, market, trade, pilotMaritime, diagnostics, setClimate };
 })();

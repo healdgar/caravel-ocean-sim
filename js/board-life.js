@@ -35,7 +35,7 @@ export const BOARD_KEEP_DAYS = 10;
 // which case the board stands as it was founded and nothing else is lost. `kept()` answers the world as it was last
 // kept for this port (js/board-keep.js), which is then taken up in place of the founding one; `keep(record)` keeps
 // it, and is given the world as it stands every BOARD_KEEP_DAYS days it lives and whenever `life.keep()` is asked.
-export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWorker, onNews = null, onNewsAll = null, onState = null, onFounded = null, stride = null, kept = null, keep = null, keepEvery = BOARD_KEEP_DAYS }) {
+export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWorker, onNews = null, onNewsAll = null, onState = null, onFounded = null, stride = null, kept = null, keep = null, keepEvery = BOARD_KEEP_DAYS, climate = null }) {
   let world = baked?.world ?? null;
   const asset = world ? bakedWorldAsset(baked.port, baked.year) : null;
   const runtime = Boolean(baked?.runtime && baked?.request);
@@ -109,6 +109,12 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
     board: () => need().then(() => model.hook('board')),
     freeze: () => need().then(() => model.hook('freeze')),
   };
+  // The port's climate (js/coastal-world.js, or a function answering it when the world wakes): the realm's wet days
+  // rain or snow by its months' air, and its snow lies and melts by it (the model's setClimate).
+  const giveClimate = async () => {
+    const months = (typeof climate === 'function' ? climate() : climate)?.monthlyTempC;
+    if (Array.isArray(months) && months.length === 12) await model.hook('setClimate', [...months]).catch(() => null);
+  };
   const state = (next, error = null) => { life.state = next; life.error = error; try { onState?.(next, error); } catch (fault) { console.error(fault); } };
   const need = () => life.state === 'alive' ? Promise.resolve() : Promise.reject(new Error(`The board is ${life.state}`));
 
@@ -130,6 +136,7 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
         }
         model.on.fault = (fault) => state('failed', String(fault?.error || fault));
         const summary = await model.ready;
+        await giveClimate();
         const settledDay = Number.isFinite(summary?.day) ? summary.day : (left?.day ?? 0);
         world = { program: model.program, day: settledDay, year: summary?.year ?? (life.resumed != null ? left.year : baked.year) };
         const foundedBoard = (life.resumed != null && left?.board) ? left.board : await model.hook('board');
@@ -151,6 +158,7 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
         if (model.program !== world.program) throw new Error('The frozen world was saved by another program than the one here');
         model.on.fault = (fault) => state('failed', String(fault?.error || fault));
         const summary = await model.ready;
+        await giveClimate();
         const settledDay = Number.isFinite(summary?.day) ? summary.day : (world.day ?? 0);
         world = { ...world, day: settledDay, year: summary?.year ?? world.year };
         life.day = settledDay; told = settledDay; life.keptDay = settledDay; life.wanted = Math.max(life.wanted, settledDay);

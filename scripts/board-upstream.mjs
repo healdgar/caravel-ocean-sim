@@ -855,6 +855,58 @@ export const BOARD_UPSTREAM_PENDING = Object.freeze([
       '}\n' +
       'function skirtCastles(pts){',
   },
+  {
+    id: 'climate-weather-day',
+    runtimeHook: 'climateWeatherDay',
+    runtimeShim: 'layClimateWeatherDay',
+    why: 'A realm snowed on every wet winter day and kept its snow by the season alone, so a Lisbon winter laid a snowpack (and cost its farms) on days its own air brings rain, and a Quebec November rained. Where a realm keeps its climate (W.climate.monthsC, the months\' mean air at sea level, January first, which a real map or a host may give), the day\'s rain or snow is the air\'s and the snow lies and melts by degree-days; where it keeps none, nothing changes. No dice are thrown in either.',
+    unmirrored: 'tickWeather\'s call of climateWeatherDay in place of its two snowpack lines: runtime.js does not run the program\'s tickWeather; until the program has the passage it puts each day right after simTick (W.snowpack as it stood before the day, then climateWeatherDay), so the day\'s other ticks see the day\'s weather as the program chose it.',
+    find:
+      'function tickWeather(){\n' +
+      '  const w=W.weather,si=seasonIdx();\n' +
+      '  w.t--;\n' +
+      '  if(w.t<=0){\n' +
+      "    const r=rand('sim');\n" +
+      '    const rainy=si===0?0.32:si===1?0.18:si===2?0.3:0.24;\n' +
+      "    if(r<rainy*(W.drought?0.35:1))w.state=si===3?'snow':(chance('sim',0.25)?'storm':'rain');\n" +
+      "    else if(r<rainy+0.24)w.state='overcast';\n" +
+      "    else w.state='clear';\n" +
+      "    w.t=2+randi('sim',5);\n" +
+      "    w.wind+=(rand('sim')-0.5)*1.2;\n" +
+      '  }\n' +
+      "  if(si===3&&(w.state==='snow'||w.state==='storm'))W.snowpack=Math.min(100,W.snowpack+3);\n" +
+      '  if(si!==3)W.snowpack=Math.max(0,W.snowpack-(si===0?2.2:1));\n',
+    replace:
+      "function climateDayC(){ // the day's mean air at sea level in degrees C, by the realm's climate (W.climate.monthsC: its months' means, January first), each month's mean at its middle and the year from the first of March; null where the realm keeps none\n" +
+      '  const m=W.climate&&W.climate.monthsC;if(!Array.isArray(m)||m.length!==12||!m.every(Number.isFinite))return null;\n' +
+      '  const f=((day()%360+360)%360)/30+1.5,i=Math.floor(f),t=f-i;\n' +
+      '  return m[i%12]+(m[(i+1)%12]-m[i%12])*t;\n' +
+      '}\n' +
+      "function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: by the air where the realm keeps its climate (a wet day below 1.5 degrees snows and lays 3, each degree of a day's mean above freezing melts 1.2), else by the season (a winter's snowy and stormy days lay 3, the other seasons melt it)\n" +
+      '  const c=climateDayC();\n' +
+      '  if(c===null){\n' +
+      "    if(si===3&&(w.state==='snow'||w.state==='storm'))W.snowpack=Math.min(100,W.snowpack+3);\n" +
+      '    if(si!==3)W.snowpack=Math.max(0,W.snowpack-(si===0?2.2:1));\n' +
+      '    return;\n' +
+      '  }\n' +
+      "  if(w.state==='snow'||w.state==='rain')w.state=c<1.5?'snow':'rain';\n" +
+      "  if(c<1.5&&(w.state==='snow'||w.state==='storm'))W.snowpack=Math.min(100,W.snowpack+3);\n" +
+      '  if(c>0)W.snowpack=Math.max(0,W.snowpack-1.2*c);\n' +
+      '}\n' +
+      'function tickWeather(){\n' +
+      '  const w=W.weather,si=seasonIdx();\n' +
+      '  w.t--;\n' +
+      '  if(w.t<=0){\n' +
+      "    const r=rand('sim');\n" +
+      '    const rainy=si===0?0.32:si===1?0.18:si===2?0.3:0.24;\n' +
+      "    if(r<rainy*(W.drought?0.35:1))w.state=si===3?'snow':(chance('sim',0.25)?'storm':'rain');\n" +
+      "    else if(r<rainy+0.24)w.state='overcast';\n" +
+      "    else w.state='clear';\n" +
+      "    w.t=2+randi('sim',5);\n" +
+      "    w.wind+=(rand('sim')-0.5)*1.2;\n" +
+      '  }\n' +
+      '  climateWeatherDay(w,si);\n',
+  },
 ]);
 
 // Complete upstream copy-back set (applied + staged) for upstreaming into Castle and Commons.

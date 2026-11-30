@@ -3,11 +3,13 @@ import { FRAME_WGSL } from './common.js';
 // Production Frame extension: original 384 bytes are unchanged. Every production
 // shader is specialized by main.shader(), including capture/compute/post paths.
 // 384 moonDir, 400 moonRight, 416 moonUp, 432 moonSun, 448 celestial,
-// 464 starRotation (64 bytes), 528 weather: total 544. Legacy isolated snippets remain 384.
-export const CELESTIAL_FRAME_FLOATS=136;
-export const CELESTIAL_FRAME_BYTES=544;
+// 464 starRotation (64 bytes), 528 weather, 544 snowDepth, 560 snow: total 576. Legacy isolated snippets remain 384.
+export const CELESTIAL_FRAME_FLOATS=144;
+export const CELESTIAL_FRAME_BYTES=576;
 // The float where the frame's weather on the ground begins (js/weather-state.js, js/wgsl/rain-surface.js).
 export const FRAME_WEATHER=132;
+// The float where the frame's snow begins: its depth at the pack's heights (js/weather-state.js SNOW_BANDS_M), then its surface.
+export const FRAME_SNOW=136;
 export const CELESTIAL_SOLAR_STUB=`fn celestialSolarVisibility()->f32{return 1.0;}`;
 export const CELESTIAL_FRAME_WGSL=FRAME_WGSL.replace(/};\s*$/,`
   moonDir:vec4f,       // world direction, photometric irradiance
@@ -17,6 +19,8 @@ export const CELESTIAL_FRAME_WGSL=FRAME_WGSL.replace(/};\s*$/,`
   celestial:vec4f,     // astronomy enabled, stars, constellations, lunar shadow map
   starRotation:mat4x4f,// J2000 catalogue to local geographic horizon
   weather:vec4f,       // what the rain leaves: surface film, standing water, rain falling on surfaces, unused
+  snowDepth:vec4f,     // the snow lying, m, at 0, 400, 1000 and 2000 m above the sea
+  snow:vec4f,          // its surface: fresh (1 new, 0 old), wet, the air at sea level °C, snow falling mm of water an hour
 };`);
 // What the rain leaves on what it falls on (js/wgsl/rain-surface.js): none where a shader is built without the production
 // Frame, the frame's own in every production shader.

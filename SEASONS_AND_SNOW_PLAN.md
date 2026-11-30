@@ -1,0 +1,164 @@
+# Seasons and snow cover: plan
+
+Status: 2026-11-29. Step 1 (the snow state) is built; steps 2–5 are plans.
+
+## Where the seasons stand
+
+One calendar drives everything: `gameDateMs()` (js/main.js) is the voyage's date, the astronomy follows it, and a living
+board lives one model day per game day (js/board-life.js `boardDayAt`). The scenery reads it in only one place:
+`terrain.setCalendar` → `meadowGrass.setCalendar` (js/meadow-grass.js).
+
+| Family | Follows the season? | Where |
+|---|---|---|
+| Sun, moon, day length | yes, by real date and latitude | js/astronomy.js |
+| Sky and weather | yes: the board's day in port, the ocean's climate at sea; snow falls only where winters are cold enough | js/weather-state.js `boardSky`, js/main.js `followWorldSky` |
+| Rain on surfaces | yes: film, pools, ripples on every family | js/wgsl/rain-surface.js |
+| Crops | yes: wheat, barley, rye, fallow, vines, olives, garden, maize, each through its year | js/meadow-crops.js `meadowCropMixes` |
+| Leaf litter under trees | yes: it falls in autumn and rots down | js/meadow-crops.js `meadowLitterMixes` |
+| Wild sward | **no**: each species has a fixed `dry` share, so Lisbon's hills never brown in August or green in winter | js/meadow-grass.js `packMeadowSward` |
+| Deciduous trees | **no**: baked at `PEAK_SEASON` and always in full leaf, so there is no leaf-out, autumn colour or bare winter | scripts/bake-forest-mature-pack.py |
+| Woodland library | **no**: only the `leafy` bank ships; the source's `dormant` bank is dropped for memory | scripts/prepare-woodland.py, js/woodland.js |
+| Ground's base colour | **no** | js/wgsl/terrain.js |
+| Snow lying | **no**: snow, sleet and hail fall as particles and vanish on landing | js/wgsl/weather.js |
+| Ice on harbours and rivers | **no** | — |
+| River stage, floods | **no** visual, though the board keeps `W.flooding` | BACKLOG.md "Hydrology" |
+| Livestock and townsfolk dress | **no** seasonal coats or clothing | — |
+
+So scenery has a full year in the fields and under the trees, and summer everywhere else. The two biggest gaps are
+lying snow and deciduous trees that never turn.
+
+## Snow cover
+
+### 1. How much snow, and where (sparse sim state, CPU)
+
+`createWeatherState` already steps `film` and `pool` from what falls. Snow joins it as scalars for the region,
+stepped once a frame, with no per-pixel work on the CPU:
+
+- **Air temperature at sea level:** the monthly mean from `estimateLocalClimateProfile`, interpolated by day, plus
+  a daily swing (smaller under cloud) and a weather offset (snow days near or below 0 °C). Nothing in the game has an
+  air temperature yet; this adds one, and gunnery's sound speed can read it too.
+- **Snow-water equivalent (SWE):** grows with `falling` while the type is snow (sleet partly, by
+  `PRECIPITATION_WATER`). It melts by degree-days (about 3–5 mm of water per °C per day, more in sun), and faster
+  under rain falling on snow.
+- **Density and age:** fresh snow is about 100 kg/m³ and settles to 250–350 over days. Depth is SWE ÷ density, so
+  1 mm of water makes about 1 cm of fresh snow. Albedo falls with age, from about 0.88 when fresh to 0.6 old and
+  0.35 dirty.
+- **Settle on load:** like `weather.settle`, a career begun in January starts with the cover that climate and date
+  give, not bare ground.
+- **The board:** Castle & Commons keeps one realm-wide `W.snowpack` (0–100). It gains 3 a day on winter snow and
+  storm days and melts in other seasons, and it costs farms their yield. It is climate-blind: Lisbon's board builds
+  a snowpack on its "snow" days, which `boardSky` already turns to rain. One truth means a staged passage
+  (scripts/board-upstream.mjs) that accrues the board's snowpack from the port's temperature, by the same rule as
+  ours. Its yields then match what is drawn, and the game reads its depth back in port through the board status.
+
+The pack is kept at four heights (0, 400, 1,000 and 2,000 m), each with its own air by the lapse rate and more snow
+the higher it lies, so mountains whiten first. The frame gains `snowDepth: vec4f` (the depth at those heights, m)
+and `snow: vec4f` (how fresh, how wet, the air at sea level °C, snow falling in mm of water an hour). That takes the
+frame from 544 to 576 bytes. `F.weather.w` stays free.
+
+Built (step 1):
+- js/weather-state.js: `climateDayTempC`, `climateAirTempC`, `precipitationAt`, `createSnowpack`, `stepSnowpack`
+  and `settleSnowpack`.
+- js/coastal-world.js: profiles now carry `monthlyTempC` and `monthlyPrecipMm`; the climate cache moves to v3 so
+  real normals keep them.
+- js/main.js `followSnow`:
+  - settles the pack when new land comes or the date leaps more than 20 days;
+  - otherwise steps it by the game date's own step;
+  - picks the career sky's rain, sleet or snow by the air (`boardSky` now takes the air, not the coldest month).
+- Board staged passage `climate-weather-day`, given the port's months through the runtime's `setClimate` hook
+  (js/board-life.js `climate`).
+
+Not yet saved with the career: a reload settles the pack from the climate again.
+
+### 2. How it looks (one WGSL core, every family)
+
+Add `js/wgsl/snow-surface.js` beside the rain core, as the same kind of shared include (AGENTS.md §3.7): each
+material hands it the albedo, roughness, normal, pixel footprint, sky view and how much snow it can hold, and gets
+back the snow's albedo, normal, roughness and cover. The spatial rule runs per pixel and is closed-form, so the far
+continuum needs no texture:
+
+- **Snowline:** air temperature at the pixel's height (−6.5 °C per km), so mountains whiten first and stay white
+  longest.
+- **Slope and pitch:** sheds above about 40–50° (roofs by pitch; thatch holds more than tile). Cliffs stay dark.
+- **Wind:** scoured from windward crests, drifted into lee hollows and against walls, using `F.windP` as the rain
+  core does.
+- **Sky view:** thin under dense crowns and none under eaves, the rain core's `sky` term.
+- **Aspect:** in a thaw, faces towards the sun bare first.
+- **Use of the ground:** streets and roads are trodden to grey slush by the board's traffic, field furrows show
+  through a thin cover, and shores stay bare inside the salt line.
+- **Optics:** highly forward-scattering, with blue in shadow from the sky's light, sub-pixel glints that fade with
+  footprint (as rain rings do), and wet snow turning to the rain core's film.
+- **Families:** ground, buildings and roofs, boulders, props, ships' decks and yards, and herds' backs. Tree
+  clusters and far cards whiten their upward-facing leaf and bough texels: cards already carry view-tangent normals
+  and material flags, so one rule holds across the whole continuum.
+- **Meadow:** the blade cull pass (compute) drops blades shorter than the local depth and lets tall stalks stand
+  out of it. Hidden blades are never discarded in the fragment pass, so TBDR rules hold.
+
+### 3. Moldable snow close up (GPU fields)
+
+Snow gets physical depth only near the eye, where it can be shaped. The land's crater tiles show the pattern: 8 m
+tiles of 64 cells, 12.5 cm a cell, which the land's cut already refines to (js/land-craters.js,
+js/land-continuum.js `landContinuumDig`).
+
+- **Rings round the camera,** wrap-addressed (toroidal) so they scroll without copying:
+  - a fine ring of 512² at 4 cm, about 20 m across: boot treads and hooves;
+  - a near ring of 512² at 12.5 cm, 64 m across: troughs, ruts and drifts, true geometry at the crater cell;
+  - a coarse ring of 512² at 50 cm, 256 m across: trails that outlast the near ring.
+
+  Each texel holds the snow's own height above ground and its compaction. That is about 1 MB a ring.
+- **Geometry:** the land's vertex shader stands its surface at ground + snow, and the cut adds the snow's relief to
+  each patch's error as slack, as skinned meshes add pose slack. Where the fine ring holds tracks, patches subdivide
+  to its cell, as they do over pits. Relief finer than a ball (tread patterns) is a detail layer (AGENTS.md §3.6).
+- **What molds it is all on the GPU:** a contact pass per family reads its own pose buffer and writes footprints
+  with `atomicMin` into a storage buffer. A resolve pass then turns that into the ring textures. There is no readback
+  and no CPU footstep list.
+  - crew: the UE5 skeleton's foot joints;
+  - townsfolk and livestock: feet and hooves;
+  - wagons: wheel contacts from closed-form route placement;
+  - beached hulls: the keel line;
+  - shot: crater records blast the snow out and throw dark spoil over it.
+- **Fresh snow refills tracks,** because new snow raises every texel and a trough is stored as a deficit against
+  the level. Melt lowers everything and leaves trodden paths as the last snow, as packed snow does.
+- **Persistence:** the rings are not saved; a reload shows the cover fresh-fallen over old trails, and the region's
+  SWE and age are saved with the career.
+- **Hands later:** spades, snowballs and drifts dug from doors use the same stamp path, as one more contact source.
+
+### 4. Physical couplings (AGENTS.md rule 1)
+
+- **Footing:** walkers stand on ground plus the compacted remainder (about depth × ρ/400). In powder their shins go
+  under the surface, which the ring draws round them.
+- **Gunnery:** deep snow smothers a ball's graze, while frozen ground under a thin cover throws it on further. It
+  belongs in `js/gunnery-control.js` ground contact, by depth, density and air temperature.
+- **Ships:** snow on decks is a shading layer that rides the part's transform. Its weight is too small to matter to
+  stability.
+
+### 5. Order of work
+
+1. **Snow state:** temperature, SWE, density, settle on load, the frame field, the climate-gated board snowpack
+   passage, and tests in tests/weather.test.mjs. No GPU needed.
+2. **Snow core on every family:** the closed-form rule, meadow burial and snow on far cards. This step makes winter
+   visible everywhere.
+3. **Rings, contacts and land relief:** the moldable close-up.
+4. **Couplings:** footing and ricochet.
+5. **Ice:** freeze-up of harbours and rivers by degree-days (the Baltic, Québec), ships beset, and hoarfrost on clear
+   nights below 0 °C.
+
+## The rest of the seasons
+
+Deciduous trees need a bake change rather than a shader trick:
+
+- Each leaf carries leaf-out, colour-turn and fall days from forestmodeler's phenology (`gardenplans.phenology`,
+  which the bake already calls at `PEAK_SEASON`). The cut then collapses leaves that have fallen through the morph,
+  never by popping.
+- Autumn colour ramps per species.
+- The far cards gain a bare-crown bank, crossfaded through the sample-mask band.
+
+The wild sward greens and browns by the climate's wet and dry months (Lisbon's dry summer), and the ground's base
+colour follows the sward. These need nothing from the GPU queue but a bake slot for the trees.
+
+## Questions for the owner
+
+1. "Moldable": is it enough that the world molds the snow (feet, hooves, wheels, hulls, shot), or should the player's
+   own hands shape it too (digging, snowballs)?
+2. Should the board's snowpack be made climate-true by a staged passage, so its farms suffer only where snow can
+   lie? Recommended.

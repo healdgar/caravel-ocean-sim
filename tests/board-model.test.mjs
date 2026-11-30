@@ -326,11 +326,11 @@ test('every staged upstream copy-back passage applies cleanly, compiles, stays p
   });
   vm.runInContext(
     `${boardPrefix({ ...ask(), heights: null })}${tunedPatched}\n${runtime}\n` +
-    `globalThis.__UP = { get W() { return W; }, setW(v) { W = v; }, findPerson, openingMarketListing, openingTradeBackdate, riverEconomicCorridors, riverBoatTargetCount, pruneRiverBoats, riverBoatParcel, stepRiverBoatArrival, settleFoundingMonth, herdTotals, ferryCrossings, avail };`,
+    `globalThis.__UP = { get W() { return W; }, setW(v) { W = v; }, findPerson, openingMarketListing, openingTradeBackdate, riverEconomicCorridors, riverBoatTargetCount, pruneRiverBoats, riverBoatParcel, stepRiverBoatArrival, settleFoundingMonth, herdTotals, ferryCrossings, climateDayC, climateWeatherDay, avail };`,
     ctx,
   );
   const up = ctx.__UP;
-  for (const fn of ['findPerson', 'openingMarketListing', 'openingTradeBackdate', 'riverEconomicCorridors', 'riverBoatTargetCount', 'pruneRiverBoats', 'riverBoatParcel', 'stepRiverBoatArrival', 'settleFoundingMonth', 'herdTotals', 'ferryCrossings']) {
+  for (const fn of ['findPerson', 'openingMarketListing', 'openingTradeBackdate', 'riverEconomicCorridors', 'riverBoatTargetCount', 'pruneRiverBoats', 'riverBoatParcel', 'stepRiverBoatArrival', 'settleFoundingMonth', 'herdTotals', 'ferryCrossings', 'climateDayC', 'climateWeatherDay']) {
     assert.equal(typeof up[fn], 'function', `upstream hook ${fn} must be defined`);
   }
 
@@ -457,4 +457,23 @@ test('every staged upstream copy-back passage applies cleanly, compiles, stays p
   assert.equal(crossings[0].len, 2000);
   assert.equal(crossings[0].landLen, Infinity);
   assert.equal(crossings[0].pts.length, 3);
+
+  // 10. climateWeatherDay: a realm that keeps its climate rains or snows by its air and lays its snow by degree-days;
+  // one that keeps none keeps the seasons' rule. Board day 300 falls in late December (day 0 is the first of March).
+  const LISBOA_C = [11.6, 12.6, 14.4, 15.8, 18.3, 21.3, 23.1, 23.4, 22.1, 18.9, 15.2, 12.6];
+  const QUEBEC_C = [-12.4, -10.9, -4.9, 3.3, 10.8, 16.3, 19.1, 17.8, 12.8, 6.4, -0.6, -8.6];
+  const weatherDay = (clock, state, snowpack, climate) => {
+    up.setW({ clock: { day: clock }, weather: { state, t: 3, wind: 0 }, snowpack, ...(climate ? { climate: { monthsC: climate } } : {}) });
+    up.climateWeatherDay(up.W.weather, Math.floor((clock % 360) / 90)); // the season: spring first
+    return { state: up.W.weather.state, snowpack: up.W.snowpack };
+  };
+  up.setW({ clock: { day: 300 } });
+  assert.equal(up.climateDayC(), null, 'no climate, no air');
+  up.setW({ clock: { day: 300 }, climate: { monthsC: QUEBEC_C } });
+  assert.ok(Math.abs(up.climateDayC() - (-8.6 + (-12.4 + 8.6) * ((300 / 30 + 1.5) - 11))) < 1e-9, 'late December lies between December and January');
+  assert.deepEqual({ ...weatherDay(300, 'snow', 10, null) }, { state: 'snow', snowpack: 13 }, 'without a climate a winter snow lays 3');
+  assert.deepEqual({ ...weatherDay(300, 'snow', 10, LISBOA_C) }, { state: 'rain', snowpack: 0 }, 'a Lisbon winter rains and melts what lay');
+  assert.deepEqual({ ...weatherDay(255, 'rain', 10, QUEBEC_C) }, { state: 'snow', snowpack: 13 }, 'a Quebec November rain falls as snow and lies');
+  const thaw = weatherDay(60, 'clear', 40, QUEBEC_C);
+  assert.ok(thaw.state === 'clear' && Math.abs(thaw.snowpack - (40 - 1.2 * (3.3 + 10.8) / 2)) < 1e-9, 'the end of a Quebec April melts 1.2 for each degree of its mean');
 });
