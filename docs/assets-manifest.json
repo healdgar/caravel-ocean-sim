@@ -299,6 +299,126 @@
     "bytes": 12117307,
     "sha256": "7bb0dd5949280010ee43702453ed62116a5aef953b1db6934a75381ee2191662"
   },
+  "assets/crew/wardrobe/algonquian-male-robe/manifest.json": {
+    "url": "assets/crew/wardrobe/algonquian-male-robe/manifest.94af281bf27e6211.json",
+    "bytes": 11796,
+    "sha256": "94af281bf27e62112202b49b764c66ffdbc34f1f98be8184c096b5ccc5b76409"
+  },
+  "assets/crew/wardrobe/algonquian-male-robe/atlas.bin.gz": {
+    "url": "assets/crew/wardrobe/algonquian-male-robe/atlas.bin.bd74c72c4083a62e.gz",
+    "bytes": 2162143,
+    "sha256": "bd74c72c4083a62e92e5aea0983d860b61ba10eafe8ede63aead2e170c134de9"
+  },
+  "assets/crew/wardrobe/algonquian-male-robe/albedo.bc7.bin.gz": {
+    "url": "assets/crew/wardrobe/algonquian-male-robe/albedo.bc7.bin.bef6c5cf6315707f.gz",
+    "bytes": 3755067,
+    "sha256": "bef6c5cf6315707fc8e85e73ccc8b8a2bf8b9fd84188b2ee2bdef3b74c992960"
+  },
+  "assets/crew/wardrobe/algonquian-male-robe/albedo.astc.bin.gz": {
+    "url": "assets/crew/wardrobe/algonquian-male-robe/albedo.astc.bin.2bcbb0e8e861744d.gz",
+    "bytes": 4010182,
+    "sha256": "2bcbb0e8e861744da4aa7122addcaa8d7361ac45713cf20201b355b6ebcca066"
+  },
+  "assets/crew/wardrobe/algonquian-female-robe/manifest.json": {
+    "url": "assets/crew/wardrobe/algonquian-female-robe/manifest.7de795b0edd65806.json",
+    "bytes": 11996,
+    "sha256": "7de795b0edd658069c4a744ed442d99c28fa7fe1c7fa7269ebd7c25f0a82fc20"
+  },
+  "assets/crew/wardrobe/algonquian-female-robe/atlas.bin.gz": {
+    "url": "assets/crew/wardrobe/algonquian-female-robe/atlas.bin.b32a3f0784f8e3d4.gz",
+    "bytes": 2374454,
+    "sha256": "b32a3f0784f8e3d4adf51431619be11cda54f66c276cce8290ca4c1f44d85fc1"
+  },
+  "assets/crew/wardrobe/algonquian-female-robe/albedo.bc7.bin.gz": {
+    "url": "assets/crew/wardrobe/algonquian-female-robe/albedo.bc7.bin.9904430e83fe4e40.gz",
+    "bytes": 3763720,
+    "sha256": "9904430e83fe4e40e7aab99208755aa680e45c5883fab88f997ee7d350a7f53a"
+  },
+  "assets/crew/wardrobe/algonquian-female-robe/albedo.astc.bin.gz": {
+    "url": "assets/crew/wardrobe/algonquian-female-robe/albedo.astc.bin.0a9bbcc2923be2c0.gz",
+    "bytes": 4023338,
+    "sha256": "0a9bbcc2923be2c08c49f56d78ff52d77329bb4719e66de94a4f2012808ba210"
+  },
+  "assets/crew/wardrobe/sailor-male-cloak/manifest.json": {
+    "url": "assets/crew/wardrobe/sailor-male-cloak/manifest.ee0560dd79f98abd.json",
+    "bytes": 11634,
+    "sha256": "ee0560dd79f98abd1078511036d00c62c661c29929ee6df4e0a0896ac920122e"
+  },
+  "assets/crew/wardrobe/sailor-male-cloak/atlas.bin.gz": {
+    "url": "assets/crew/wardrobe/sailor-male-cloak/atlas.bin.ace959f571b8dbb1.gz",
+    "bytes": 2064044,
+    "sha256": "ace959f571b8dbb1b44840339a5b805e4d74f50891f9a4beeff135c2595ddf20"
+  },
+  "assets/crew/wardrobe/sailor-male-cloak/albedo.bc7.bin.gz": {
+    "url": "assets/crew/wardrobe/sailor-male-cloak/albedo.bc7.bin.890af682213c3252.gz",
+    "bytes": 2431240,
+    "sha256": "890af682213c3252fdce7f10a815a6dd01f5f90c39010eded59842d8bc4045a8"
+  },
+  "assets/crew/wardrobe/sailor-male-cloak/albedo.astc.bin.gz": {
+    "url": "assets/crew/wardrobe/sailor-male-cloak/albedo.astc.bin.7546bf9e75eb1e3e.gz",
+    "bytes": 2561477,
+    "sha256": "7546bf9e75eb1e3e5489e41055ba55704b49da0ae1ca58b1b3321eb71a6ffacc"
+  },
+  "assets/crew/wardrobe/villager-female-cloak/manifest.json": {
+    "url": "assets/crew/wardrobe/villager-female-cloak/manifest.323651724f33e7ee.json",
+    "bytes": 11960,
+    "sha256": "323651724f33e7ee9cbeeef4357bfdde019ea1e724f05cd819367cc0bb937c51"
+  },
+  "assets/crew/wardrobe/villager-female-cloak/atlas.bin.gz": {
+    "url": "assets/crew/wardrobe/villager-female-cloak/atlas.bin.b5046fe9a646d682.gz",
+    "bytes": 2474583,
+    "sha256": "b5046fe9a646d6823333f2b8181891c42d8a461ce1b99580c4674f87dc8d71da"
+  },
+  "assets/crew/wardrobe/villager-female-cloak/albedo.bc7.bin.gz": {
+    "url": "assets/crew/wardrobe/villager-female-cloak/albedo.bc7.bin.01184fa73a9e5202.gz",
+    "bytes": 2430099,
+    "sha256": "01184fa73a9e520282873ccb4641f85fc8c3db5b3b5b49c0bc4a8ba6c960b78a"
+  },
+  "assets/crew/wardrobe/villager-female-cloak/albedo.astc.bin.gz": {
+    "url": "assets/crew/wardrobe/villager-female-cloak/albedo.astc.bin.c243547599a3a5e7.gz",
+    "bytes": 2557120,
+    "sha256": "c243547599a3a5e74eaa4f6b57f3e02b1c2d1c12e9eff85cdb8cae799217aa81"
+  },
+  "assets/crew/wardrobe/captain-cloak/manifest.json": {
+    "url": "assets/crew/wardrobe/captain-cloak/manifest.3d05fb224b4c9ef8.json",
+    "bytes": 11583,
+    "sha256": "3d05fb224b4c9ef84b0640b985fc375c6f5a022f8f040ee32946dbd16fb6053b"
+  },
+  "assets/crew/wardrobe/captain-cloak/atlas.bin.gz": {
+    "url": "assets/crew/wardrobe/captain-cloak/atlas.bin.f1e5c2ee21c837d4.gz",
+    "bytes": 2209118,
+    "sha256": "f1e5c2ee21c837d4123b40a88e69dc8325ed3a554342384867249ad50a6eb93d"
+  },
+  "assets/crew/wardrobe/captain-cloak/albedo.bc7.bin.gz": {
+    "url": "assets/crew/wardrobe/captain-cloak/albedo.bc7.bin.c1f9bb151f106d73.gz",
+    "bytes": 2436535,
+    "sha256": "c1f9bb151f106d739b4c0aea00d5cf702738ce5e545a9e3ea5ac2c69ee9c7928"
+  },
+  "assets/crew/wardrobe/captain-cloak/albedo.astc.bin.gz": {
+    "url": "assets/crew/wardrobe/captain-cloak/albedo.astc.bin.8d2f2758a282f44a.gz",
+    "bytes": 2565020,
+    "sha256": "8d2f2758a282f44a4569f34041ca1a69fc64d38e08b7d38bb7a27bf625dd8acc"
+  },
+  "assets/crew/wardrobe/soldier-cloak/manifest.json": {
+    "url": "assets/crew/wardrobe/soldier-cloak/manifest.d4f783e3775700dc.json",
+    "bytes": 11409,
+    "sha256": "d4f783e3775700dc190c968af266ffc0b04a48e8a11a14ea608e7de68612479e"
+  },
+  "assets/crew/wardrobe/soldier-cloak/atlas.bin.gz": {
+    "url": "assets/crew/wardrobe/soldier-cloak/atlas.bin.e90eda9c5c659c26.gz",
+    "bytes": 2327727,
+    "sha256": "e90eda9c5c659c263802e6bb3a89456d82bf9f044834939e9b8bdbea572ee046"
+  },
+  "assets/crew/wardrobe/soldier-cloak/albedo.bc7.bin.gz": {
+    "url": "assets/crew/wardrobe/soldier-cloak/albedo.bc7.bin.9092a4fd57e64077.gz",
+    "bytes": 2438519,
+    "sha256": "9092a4fd57e64077bfee3c3097591cf0fa17be548d35abacf7a1da8f06e241db"
+  },
+  "assets/crew/wardrobe/soldier-cloak/albedo.astc.bin.gz": {
+    "url": "assets/crew/wardrobe/soldier-cloak/albedo.astc.bin.724118470eeb1be8.gz",
+    "bytes": 2567607,
+    "sha256": "724118470eeb1be88e97639e49b2957ed88dabec76dfc767a5f47d07ce1ebef9"
+  },
   "assets/mobile-continuum/crew/sailor-male/manifest.json": {
     "url": "assets/mobile-continuum/crew/sailor-male/manifest.a476e52b6171e5ad.json",
     "bytes": 15298,
