@@ -1649,7 +1649,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // The forest's trees as the meadow reads them, for the litter under them (js/meadow-crops.js), and the game's date
   // for the season its crops and litter follow.
   const meadowTreesOf=pack=>pack?.sections?{sections:pack.sections,prototypes:pack.manifest?.prototypes??[]}:null;
-  let meadowTrees=null,meadowDateMs=null;
+  let meadowTrees=null,meadowDateMs=null,meadowClimate=null;
   const forestReadyPromise=(async()=>{
     if(sceneryGate)await sceneryGate;
     if(terrainDisposed)return null;
@@ -1832,7 +1832,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     rec._meadowPending=true;
     createSectionMeadowGrass(rec,{
       device,shader,pack:loadedMeadowPack,nearDomain,clouds,format,samples,
-      shadowFormat:activeLandShadows.format,waterOptics:waterOpticsResolvedPromise,isMobile,worldOffset,trees:meadowTrees,dateMs:meadowDateMs,
+      shadowFormat:activeLandShadows.format,waterOptics:waterOpticsResolvedPromise,isMobile,worldOffset,trees:meadowTrees,dateMs:meadowDateMs,climate:meadowClimate,
     }).then(m=>{
       rec._meadowPending=false;
       if(terrainDisposed||loadedSections.get(rec.key)!==rec){m?.destroy?.();return;}
@@ -1846,7 +1846,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     const meadowPack=await (meadowPromise??startMeadowLoad());
     if(!meadowPack||terrainDisposed)return null;
     try{
-      const made=await createMeadowGrass({device,shader,pack:meadowPack,region:activeRegion,heights,biome,beaches:proceduralPack?.beaches??null,port:proceduralPack?.port??null,city:proceduralPack?.city??null,board:proceduralPack?.board??null,inlandWater:proceduralPack?.inlandWater??null,elevation,nearDomain,resources:nearResources,clouds,format,samples,shadowFormat:activeLandShadows.format,waterOptics:waterOpticsResolvedPromise,isMobile,worldOffset,trees:meadowTrees,dateMs:meadowDateMs});
+      const made=await createMeadowGrass({device,shader,pack:meadowPack,region:activeRegion,heights,biome,beaches:proceduralPack?.beaches??null,port:proceduralPack?.port??null,city:proceduralPack?.city??null,board:proceduralPack?.board??null,inlandWater:proceduralPack?.inlandWater??null,elevation,nearDomain,resources:nearResources,clouds,format,samples,shadowFormat:activeLandShadows.format,waterOptics:waterOpticsResolvedPromise,isMobile,worldOffset,trees:meadowTrees,dateMs:meadowDateMs,climate:meadowClimate});
       loadedMeadowPack=meadowPack;
       if(terrainDisposed){made?.destroy?.();return null;}
       meadowGrass=made;
@@ -2882,12 +2882,14 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     },
     get region(){return worldOffset.x||worldOffset.z?{...activeRegion,x:activeRegion.x+worldOffset.x,z:activeRegion.z+worldOffset.z}:activeRegion;},
     get baseRegion(){return activeRegion;},
-    // The game's date: the season the meadow's crops and litter stand in.
-    setCalendar(ms){
+    // The game's date, and the climate here: the season the meadow's crops and litter stand in and the trees are in
+    // leaf by (js/forest-phenology.js).
+    setCalendar(ms,climate=null){
       if(!Number.isFinite(ms))return;
-      meadowDateMs=ms;
-      meadowGrass?.setCalendar?.(ms);
-      for(const sec of loadedSections.values())sec.meadowGrass?.setCalendar?.(ms);
+      meadowDateMs=ms;meadowClimate=climate;
+      meadowGrass?.setCalendar?.(ms,climate);
+      for(const sec of loadedSections.values())sec.meadowGrass?.setCalendar?.(ms,climate);
+      forest?.setSeason?.(ms,climate,climate?.latitude??activeRegion?.latitude??40);
     },
     get views(){return proceduralPack?.views??null;},get port(){return proceduralPack?.port??null;},
     get ports(){return getActivePorts();},

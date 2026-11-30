@@ -23,13 +23,17 @@ import { continuumGroundWGSL } from '../continuum-ground.js';
 import { continuumHiZWGSL, CONTINUUM_HIZ_TEXTURE_BINDING, CONTINUUM_HIZ_UNIFORM_BINDING } from '../continuum-hiz.js';
 import { FOREST_CONTINUUM_MATERIAL, FOREST_CONTINUUM_UNTEXTURED } from '../forest-continuum.js';
 import { FOREST_FALL_BEARINGS, FOREST_FALL_HEIGHT_STEPS, FOREST_FALL_REST_MIN_DEG, FOREST_FALL_SECONDS, FOREST_WOUND_BEARINGS } from '../forest-trunks.js';
+import { FOREST_SEASON_ROWS, FOREST_SEASON_TYPES } from '../forest-phenology.js';
+import { CONTINUUM_CARD_BARE } from './continuum-cards.js';
 
 // Where the scene's data binds in a forest view: group 2, past the land's own group 2 bindings. Its maps and their
 // optics are group 3.
 export const FOREST_CONTINUUM_DATA = Object.freeze({ group: 2, binding: 40 });
 // The stand pass's uniform: [roots in use, records it may write, 1 if shadows are cast, where the trees' poses begin
-// in the pose buffer (past the skeletons)], then the world's offset [x, 0, z, minPx], then limits [minPx, shadowMaxDist, 0, 0].
-export const FOREST_CONTINUUM_STAND_BYTES = 48;
+// in the pose buffer (past the skeletons)], then the world's offset [x, 0, z, minPx], then limits [minPx, shadowMaxDist,
+// the fraction of the year the game's date stands at, 0], then each kind's season (js/forest-phenology.js
+// forestSeasonTable, FOREST_SEASON_ROWS vec4f a kind).
+export const FOREST_CONTINUUM_STAND_BYTES = 48 + FOREST_SEASON_TYPES * FOREST_SEASON_ROWS * 16;
 // The stand pass's own buffer: the select's workgroups (x, y, z), then how many records it wrote.
 export const FOREST_CONTINUUM_STOOD_BYTES = 16;
 // Spatial block culling: consecutive 256-root blocks (99% grove roots are written tile-by-tile) are bounded once per
@@ -95,7 +99,7 @@ fn forestWindTouched(at:vec3f)->bool{
 export function forestContinuumStandWGSL() {
   const F = CONTINUUM_WIND_FORM, T = CONTINUUM_TYPE;
   return FRAME_WGSL + SHADOW_FRAME + CONTINUUM_RECORD_WGSL + continuumGroundWGSL(0, 8) + forestWindCommonWGSL() + /* wgsl */`
-struct ForestStand {counts:vec4u,shift:vec4f,limits:vec4f};
+struct ForestStand {counts:vec4u,shift:vec4f,limits:vec4f,seasons:array<vec4f,${FOREST_SEASON_TYPES * FOREST_SEASON_ROWS}>};
 @group(0)@binding(0)var<uniform>F:Frame;
 @group(0)@binding(1)var<uniform>SH:ShadowFrame;
 @group(0)@binding(2)var<storage,read>forestRoots:array<ForestRoot>;
@@ -267,9 +271,21 @@ var<workgroup>forestStandBase:u32;
  forestPoses[pose]=vec4f(bones,f32(form));
  forestPoses[pose+1u]=held;
  forestPoses[pose+2u]=vec4f(0.0);
+ // Its leaves' season (js/forest-phenology.js): its clocks from its kind's dates, run a few days its own way, and its
+ // autumn colour within its kind's range (js/wgsl/continuum-wind.js continuumLeafSeason reads them).
+ var season=vec2u(0u);
+ let row=model*${FOREST_SEASON_ROWS}u;let dates=forestStand.seasons[row];
+ if(dates.z>0.0){
+  let h=forestWindHash(seed^0x6b43a9b5u);let fallen=forestStand.seasons[row+1u];let kept=forestStand.seasons[row+2u];
+  let q=fract(forestStand.limits.z-dates.x);
+  let spring=(q-dates.y-(f32(h&255u)/255.0-0.5)*${(10 / 365).toFixed(5)})/dates.z;
+  let autumn=(q-dates.w-(f32((h>>8u)&255u)/255.0-0.5)*${(14 / 365).toFixed(5)})/max(fallen.w,1e-4);
+  let colour=mix(fallen.rgb,kept.rgb,f32((h>>16u)&255u)/255.0);
+  season=vec2u(max(pack2x16float(clamp(vec2f(spring,autumn),vec2f(-60.0),vec2f(60.0))),1u),pack4x8unorm(vec4f(sqrt(colour),kept.w)));
+ }
  let half=yaw*0.5;
  let tag=model|(${CONTINUUM_KIND.WIND}u<<${CONTINUUM_KIND_SHIFT}u)|select(0u,${CONTINUUM_STRUCK >>> 0}u,felled||wounded);
- forestRecords[slot]=ContinuumRecord(vec4f(position,scale),vec4f(0.0,-sin(half),0.0,cos(half)),vec4u(tag,pose,seed,bitcast<u32>(reach)),vec4u(pack4x8unorm(vec4f(r.yawColour.yzw*0.5,0.0)),0u,0u,0u));
+ forestRecords[slot]=ContinuumRecord(vec4f(position,scale),vec4f(0.0,-sin(half),0.0,cos(half)),vec4u(tag,pose,seed,bitcast<u32>(reach)),vec4u(pack4x8unorm(vec4f(r.yawColour.yzw*0.5,0.0)),season.x,season.y,0u));
 }
 // The select's workgroups for the records written, ${CONTINUUM_ROW} a row; every record of the last row past them gone.
 @compute @workgroup_size(64)fn forestStandFinish(@builtin(global_invocation_id)id:vec3u){
@@ -408,6 +424,10 @@ struct ForestLeafMaterial {optics:vec4f,underside:vec4f,coordinates:vec4f};
 @group(${group})@binding(9)var forestNativeRepeatSampler:sampler;
 @group(${group})@binding(10)var<storage,read>forestNativeMaterials:array<ForestLeafMaterial>;
 const FOREST_UNTEXTURED:u32=0xffffu;
+// A far crown's shadow thinned by its season (forestContinuumShadowCoverage), and how much of a leafy crown's cover
+// a bare one's twigs keep.
+const FOREST_SEASON_THINNED:u32=0xfffeu;
+const FOREST_CROWN_BARE=.3;
 fn forestNativeAlbedoOnly(material:ForestLeafMaterial,uv:vec2f,ux:vec2f,uy:vec2f)->vec4f{
  let family=u32(material.coordinates.x);let layer=i32(material.coordinates.y);
  if(family==0u){return textureSampleGrad(forestNativeAlbedo0,forestNativeSampler,uv,layer,ux,uy);}
@@ -786,6 +806,8 @@ fn forestCrownMottle(world:vec3f)->f32{
 const FOREST_CROWN_SHADOW_LIFT=.45;
 const FOREST_CROWN_CLOSING=${FOREST_CROWN_CLOSING.toFixed(4)};
 const FOREST_CROWN_DEPTH_CLOSING=${FOREST_CROWN_DEPTH_CLOSING.toFixed(4)};
+// A bare crown's twigs: their colour (how much of a leafy crown's cover they keep is FOREST_CROWN_BARE, with the maps).
+const FOREST_CROWN_TWIGS=vec3f(.075,.062,.05);
 // A far triangle's word and a splat's: leaf | layer << 1. What it looks like is its vertices' optical moments.
 struct ForestFarLook {leaf:bool,layer:u32};
 fn forestFarLook(word:u32)->ForestFarLook{
@@ -822,6 +844,8 @@ fn forestContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>){
   }
   (*v).surface=vec4f(f32((s.high>>5u)&255u)/255.,word.a,raw,s.local.y);
   (*v).layer=select(FOREST_UNTEXTURED,first+layer,textured)|(leaf<<16u);
+  // A leaf in its season: young and pale, turned, browning (js/wgsl/continuum-wind.js); one out of it is not drawn.
+  if(leaf==1u&&s.record.spare.y!=0u){(*v).crown=continuumLeafSeasonColour(s.record,continuumLeafSeason(s.record,continuumLeafLotAt(s.record,s.vertex)));}
   return;
  }
  // The far body and the splat: a crown of leaves, or the bare wood below it. Its triangle (or its type's splat) says
@@ -852,6 +876,11 @@ fn forestContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>){
   (*v).surface=vec4f(0.,0.,gaps,0.);
   return;
  }
+ // The crown in its season: its leaves' colour as they have turned, and as thin as the share of them still on, the
+ // twigs of a bare crown greying it.
+ let on=continuumCrownOn(s.record);
+ colour=mix(FOREST_CROWN_TWIGS*tint,continuumLeafInSeason(colour,continuumLeafSeasonColour(s.record,continuumCrownSeason(s.record))),on);
+ let thinned=1.-(1.-gaps)*mix(FOREST_CROWN_BARE,1.,on);
  var outward=s.normal;
  if(s.what==CONTINUUM_SPLAT_ENTRY){
   // The splat is a dome toward the eye: its corners lean out from the middle as a crown's sides do.
@@ -864,7 +893,7 @@ fn forestContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>){
  // The sun on its leaves as deep as they are seen, and what of it comes clean through the crown from behind.
  let reach=continuumOpticLight(outward,F.sunDir.xyz,s.optics);
  (*v).colour=lit.colour;(*v).normal=lit.normal;(*v).crown=vec4f(lit.light.x*reach.x+reach.y*(.35+.65*material.optics.z),lit.light.y,lit.finish);
- (*v).surface=vec4f(sky,1.0,gaps,0.0);
+ (*v).surface=vec4f(sky,1.0,thinned,0.0);
 }
 // Hardware 2x2 bilinear PCF single-tap shadow lookup for dappled canopy leaves (zero visual loss vs 4-tap PCF on
 // tiny moving foliage cards; solid bark/ground/walls retain full 4-tap landShadowVisibility).
@@ -933,6 +962,7 @@ fn forestContinuumShade(v:ContinuumVarying,front:bool)->vec4f{
    n=normalize(mappedN+vec3f(uvOff.x*0.04,uvOff.y*0.03,0.0));
    let rawRough=surface.detail.a/max(pigment.a,FOREST_THINNEST_COVERAGE);
    if(!front){colour=forestLeafUnderside(colour,material,v.colour);}
+   colour=continuumLeafInSeason(colour,v.crown);
    let nDotL=dot(n,F.sunDir.xyz);
    let backlit=max(-nDotL,0.)*material.optics.z;
    colour=forestLeafBacklit(colour,backlit,exposure);
@@ -997,7 +1027,14 @@ const FOREST_CONTINUUM_SHADOW = Object.freeze({
 fn forestContinuumShadowVarying(s:ContinuumSurface,v:ptr<function,ContinuumShadowVarying>){
  (*v).seed=continuumHash(s.vertex^(s.record.tag.z*0x9e3779b9u));(*v).uv=vec2f(0.0);(*v).layer=FOREST_UNTEXTURED;
  let layer=s.high&15u;
- if(s.what!=CONTINUUM_CLUSTER_ENTRY||((s.high>>4u)&1u)==0u||layer==${FOREST_CONTINUUM_UNTEXTURED}u){return;}
+ if(s.what!=CONTINUUM_CLUSTER_ENTRY){
+  // A far crown out of leaf casts as thin a shadow as its twigs and the leaves still on.
+  let word=select(continuumType(s.model,${M.splat}u),s.word,s.what==CONTINUUM_FAR_ENTRY);
+  let on=continuumCrownOn(s.record);
+  if((word&1u)!=0u&&on<1.){(*v).layer=FOREST_SEASON_THINNED;(*v).uv=vec2f(mix(FOREST_CROWN_BARE,1.,on),0.);}
+  return;
+ }
+ if(((s.high>>4u)&1u)==0u||layer==${FOREST_CONTINUUM_UNTEXTURED}u){return;}
  let uvLow=vec2f(continuumTypeF(s.model,${M.uvLow}u),continuumTypeF(s.model,${M.uvLow + 1}u));
  let uvScale=vec2f(continuumTypeF(s.model,${M.uvScale}u),continuumTypeF(s.model,${M.uvScale + 1}u));
  (*v).uv=uvLow+continuumUV(s.vertex)*uvScale;
@@ -1012,6 +1049,7 @@ fn forestContinuumShadowCoverage(v:ContinuumShadowVarying)->u32{
    +textureSampleLevel(forestNativeNormal2,forestNativeRepeatSampler,m,0,0.).x+textureSampleLevel(forestNativeNormal3,forestNativeRepeatSampler,m,0,0.).x);
  }
  if(v.layer==FOREST_UNTEXTURED){return 0xffffffffu;}
+ if(v.layer==FOREST_SEASON_THINNED){return forestLeafSampleMask(v.uv.x,v.seed,v.position.xy,1u);}
  return forestLeafSampleMask(forestNativeAlbedoOnly(forestNativeMaterials[v.layer],v.uv,ux,uy).a,v.seed,v.position.xy,1u);
 }
 `;
@@ -1068,10 +1106,13 @@ fn forestContinuumCardBakeVarying(s:ContinuumSurface,v:ptr<function,ContinuumCar
  let textured=layer!=${FOREST_CONTINUUM_UNTEXTURED}u;
  (*v).colour=select(word.rgb*word.rgb,vec3f(1.0),textured);
  (*v).ao=vec2f(f32((s.high>>5u)&255u)/255.0,word.a);
- (*v).layer=select(FOREST_UNTEXTURED,continuumType(s.model,${M.firstLayer}u)+layer,textured)|(leaf<<16u);
+ // A bare bank's record (js/continuum-cards.js bareTypes) draws its type without its leaves: its winter crown.
+ let bare=select(0u,1u<<17u,leaf==1u&&s.record.spare.w==${CONTINUUM_CARD_BARE}u);
+ (*v).layer=select(FOREST_UNTEXTURED,continuumType(s.model,${M.firstLayer}u)+layer,textured)|(leaf<<16u)|bare;
 }
 fn forestContinuumCardBake(v:ContinuumCardBakeVarying,front:bool)->ContinuumCardSample{
  let dx=dpdx(v.local);let dy=dpdy(v.local);let ux=dpdx(v.uv);let uy=dpdy(v.uv);
+ if((v.layer>>17u)!=0u){return ContinuumCardSample(vec3f(0.0),0.0,vec3f(0.0,0.0,1.0),0.0);}
  let layer=v.layer&0xffffu;let leaf=(v.layer>>16u)!=0u;let textured=layer!=FOREST_UNTEXTURED;
  let material=forestNativeMaterials[select(0u,layer,textured)];
  var surf:ForestCardSurface;

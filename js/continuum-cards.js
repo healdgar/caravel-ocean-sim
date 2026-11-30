@@ -16,6 +16,7 @@ import {
   CONTINUUM_CARD_GRID, CONTINUUM_CARD_VIEWS, CONTINUUM_CARD_PAD, CONTINUUM_CARD_ELEV_BIAS,
   continuumCardDirJS, continuumCardBasisJS,
   CONTINUUM_CARD_DILATE_WGSL, CONTINUUM_CARD_MIP_WGSL, continuumCardViewWGSL, continuumCellCardWGSL,
+  CONTINUUM_CARD_BARE, CONTINUUM_CARD_SEASONAL,
 } from './wgsl/continuum-cards.js';
 
 const CONTINUUM_CARD_SCENE_IDS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 19, 20, 21, 24]);
@@ -142,7 +143,7 @@ async function runContinuumCardBake({
   device, shader, renderer, atlas, words = atlas.words, material, typeIds,
   bakeGroup0Entries = null, cellSize = 64, gridSize = CONTINUUM_CARD_GRID, tintMode = 0, salt = 0, neutralSpareX = 0,
   aboveGround = false, batchSize = 2, isCancelled = null, label = 'continuum cards',
-  cards = null, cell = null, elevBias = CONTINUUM_CARD_ELEV_BIAS,
+  cards = null, cell = null, elevBias = CONTINUUM_CARD_ELEV_BIAS, bareTypes = null,
 }) {
   if (!atlas?.pages?.length || (!cards && !words)) throw Error(`Cannot bake ${label}: atlas words/pages missing`);
   const maxLayers = Math.min(256, device.limits?.maxTextureArrayLayers ?? 256);
@@ -160,15 +161,20 @@ async function runContinuumCardBake({
     uniqueIds.push(id);
   }
   if (!uniqueIds.length) return null;
+  // Types baked a second time bare (CONTINUUM_CARD_BARE), after every type as it is.
+  const bareIds = cards ? [] : [...new Set((bareTypes ?? []).map((id) => id | 0))].filter((id) => seen.has(id));
 
   // Choose smallest power-of-two T x T tiling per array layer so EVERY requested type fits within device layer limits.
   let tilesPerSide = 1;
-  while (Math.ceil(uniqueIds.length / (tilesPerSide * tilesPerSide)) > maxLayers && tilesPerSide * 2 * Math.max(tileW, tileH) <= maxTexDim && tilesPerSide < 16) {
+  while (Math.ceil((uniqueIds.length + bareIds.length) / (tilesPerSide * tilesPerSide)) > maxLayers && tilesPerSide * 2 * Math.max(tileW, tileH) <= maxTexDim && tilesPerSide < 16) {
     tilesPerSide *= 2;
   }
   const tilesPerLayer = tilesPerSide * tilesPerSide;
   const maxTypes = maxLayers * tilesPerLayer;
   if (uniqueIds.length > maxTypes) uniqueIds.length = maxTypes;
+  const typeCount = uniqueIds.length;
+  uniqueIds.push(...bareIds.slice(0, Math.max(0, maxTypes - uniqueIds.length)));
+  const isBare = (r) => r >= typeCount;
 
   const paging = continuumAtlasPaging(device, atlas.pages.length);
   if (renderer.paging !== paging) {
@@ -239,13 +245,16 @@ async function runContinuumCardBake({
       position: [0, 0, 0], scale: 1, yaw: 0, type: typeId, kind: CONTINUUM_KIND.RIGID,
       flags: 0, pose: 0, seed: (r + 1) * 2654435761, reach: 0, identity: 0,
     });
-    // Set neutral spare.x word directly (e.g. packed neutral tint for forest, neutral f32 for city).
+    // Set neutral spare.x word directly (e.g. packed neutral tint for forest, neutral f32 for city); a bare bank's
+    // record says so in spare.w.
     recWords[r * CONTINUUM_RECORD_WORDS + 12] = neutralSpareX >>> 0;
+    recWords[r * CONTINUUM_RECORD_WORDS + 15] = isBare(r) ? CONTINUUM_CARD_BARE : 0;
     const tightSp = !card && srcSpheres && (typeId * 4 + 3) < srcSpheres.length
       ? [srcSpheres[typeId * 4], srcSpheres[typeId * 4 + 1], srcSpheres[typeId * 4 + 2], srcSpheres[typeId * 4 + 3]]
       : null;
     const info = card
       ? { clusters: card.clusters, sphere: [card.centre[0], card.centre[1], card.centre[2], Math.hypot(card.half[0], card.half[1], card.half[2])] }
+      : isBare(r) ? { clusters: typeClusters[uniqueIds.indexOf(typeId)], sphere: sphereTable.slice(typeId * 4, typeId * 4 + 4) }
       : collectContinuumLevel0Clusters(words, typeId, cellSize, tightSp);
     typeClusters[r] = info.clusters;
     const [cx, cy, cz, rawR] = info.sphere;
@@ -433,12 +442,14 @@ async function runContinuumCardBake({
     return null;
   }
 
-  const layerTable = new Uint32Array(Math.max(1, totalTypes)).fill(0xffffffff);
+  // Each type's tile, then (a seasonal family's) each type's bare tile, past them.
+  const seasonal = bareIds.length > 0;
+  const layerTable = new Uint32Array(Math.max(1, totalTypes) * (seasonal ? 2 : 1)).fill(0xffffffff);
   for (let i = 0; i < bakedCount; i++) {
     const layerIdx = Math.floor(i / tilesPerLayer);
     const slot = i % tilesPerLayer;
     const tx = slot % tilesPerSide, ty = Math.floor(slot / tilesPerSide);
-    layerTable[uniqueIds[i]] = ((layerIdx << 8) | (ty << 4) | tx) >>> 0;
+    layerTable[uniqueIds[i] + (isBare(i) ? totalTypes : 0)] = ((layerIdx << 8) | (ty << 4) | tx) >>> 0;
   }
   if (cards) {
     let freed = false;
@@ -454,7 +465,7 @@ async function runContinuumCardBake({
   device.queue.writeBuffer(sphereBuf, 0, sphereTable);
 
   const paramsBuf = device.createBuffer({ label: `${label} params`, size: 16, usage: B.UNIFORM | B.COPY_DST });
-  device.queue.writeBuffer(paramsBuf, 0, new Uint32Array([(grid | (tilesPerSide << 16)) >>> 0, cellSize, tintMode >>> 0, salt >>> 0]));
+  device.queue.writeBuffer(paramsBuf, 0, new Uint32Array([(grid | (tilesPerSide << 16)) >>> 0, cellSize, (tintMode | (seasonal ? CONTINUUM_CARD_SEASONAL : 0)) >>> 0, salt >>> 0]));
 
   const bindGroup = device.createBindGroup({
     label: `${label} group`,

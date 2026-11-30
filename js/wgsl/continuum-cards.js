@@ -6,6 +6,8 @@
 import { TERRAIN_FINISH_ONLY } from './terrain.js';
 import { CONTINUUM_TYPE } from '../continuum-format.js';
 import { continuumKindsWGSL } from './continuum-kinds.js';
+// The WIND kind's leaf seasons, which a seasonal family's cards read (its kind defined before any card is composed).
+import './continuum-wind.js';
 import { continuumDataWGSL, continuumCommonWGSL, continuumTouchWGSL, continuumMaterialWGSL, CONTINUUM_SPLAT, CONTINUUM_SINGLE_PAGE } from './continuum-cut.js';
 
 export const CONTINUUM_CARD_GRID = 6;
@@ -17,6 +19,11 @@ export const CONTINUUM_CARD_TINT_NONE = 0;
 export const CONTINUUM_CARD_TINT_FOREST = 1;
 export const CONTINUUM_CARD_TINT_CITY = 2;
 export const CONTINUUM_CARD_TINT_VESSEL = 3;
+// A family whose types change with the seasons bakes some of them twice (js/continuum-cards.js bareTypes): as they
+// are, and bare, from a bake record whose spare.w is CONTINUUM_CARD_BARE (a tree without its leaves). Its card table
+// then holds the bare tiles past its types' own, and its params' tint mode carries CONTINUUM_CARD_SEASONAL.
+export const CONTINUUM_CARD_BARE = 1;
+export const CONTINUUM_CARD_SEASONAL = 256;
 
 // Exact JS mirror of WGSL continuumCardDirFromUV for baking view directions on the biased hemi-octahedral grid.
 export function continuumCardDirJS(ix, iy, grid = CONTINUUM_CARD_GRID, bias = CONTINUUM_CARD_ELEV_BIAS) {
@@ -205,7 +212,7 @@ export function continuumCardViewWGSL(paging = CONTINUUM_SINGLE_PAGE) {
 @group(3) @binding(1) var cardGeoTex:texture_2d_array<f32>;
 @group(3) @binding(2) var cardSampler:sampler;
 @group(3) @binding(3) var<storage,read> cardLayers:array<u32>;
-@group(3) @binding(4) var<uniform> cardParams:vec4u; // x=gridSize|(tilesPerSide<<16), y=cellSize, z=tintMode, w=salt
+@group(3) @binding(4) var<uniform> cardParams:vec4u; // x=gridSize|(tilesPerSide<<16), y=cellSize, z=tintMode|CONTINUUM_CARD_SEASONAL, w=salt
 @group(3) @binding(5) var<storage,read> cardSpheres:array<vec4f>;
 
 struct ContinuumCardVarying {
@@ -219,7 +226,10 @@ struct ContinuumCardVarying {
   @location(6) @interpolate(flat) cardUpLocal:vec3f,
   @location(7) @interpolate(flat) coverage:vec4u,
   @location(8) @interpolate(flat) info:vec4u, // layer, model, spareX, 0
-  @location(9) @interpolate(flat) place:vec3f
+  @location(9) @interpolate(flat) place:vec3f,
+  // A seasonal family's (CONTINUUM_CARD_SEASONAL): its bare tile, its leaves' season colour (square-rooted, and how
+  // far toward it), and the share of its crown in leaf (f32).
+  @location(10) @interpolate(flat) season:vec4u
 };
 
 struct ContinuumCardOut {
@@ -340,6 +350,14 @@ fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisib
   out.coverage=vec4u(CONTINUUM_SPLAT_ENTRY,state.x&65535u,record.tag.z,continuumView.counts.y);
   out.info=vec4u(layer,model,record.spare.x,0u);
   out.place=record.place.xyz;
+  // A tree in its season (js/wgsl/continuum-wind.js): its crown's colour and the share of it in leaf; its bare tile,
+  // past its family's types in the card table.
+  out.season=vec4u(0xffffffffu,0u,bitcast<u32>(1.0),0u);
+  if((cardParams.z&${CONTINUUM_CARD_SEASONAL}u)!=0u&&record.spare.y!=0u){
+    let held=arrayLength(&cardLayers)/2u;
+    let colour=continuumLeafSeasonColour(record,continuumCrownSeason(record));
+    out.season=vec4u(select(0xffffffffu,cardLayers[model+held],model<held),pack4x8unorm(vec4f(sqrt(clamp(colour.rgb,vec3f(0.0),vec3f(1.0))),clamp(colour.w,0.0,1.0))),bitcast<u32>(continuumCrownOn(record)),0u);
+  }
   return out;
 }
 
@@ -384,7 +402,7 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   let tilesPerSide=max(cardParams.x>>16u,1u);
   let invTiles=1.0/f32(tilesPerSide);
   let cellSize=max(cardParams.y,4u);
-  let tintMode=cardParams.z;
+  let tintMode=cardParams.z&255u;
   let salt=cardParams.w;
   let maxMip=log2(f32(cellSize));
   let texelFoot=sqrt(max(length(dcx)*length(dcy),1e-12))*0.5*f32(cellSize);
@@ -402,8 +420,16 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
 
   let centre=v.centreRadius.xyz;
   let baseR=v.centreRadius.w;
-  let layerU=v.info.x;
+  var layerU=v.info.x;
   let p0=v.cardRightLocal*v.corner.x+v.cardUpLocal*v.corner.y;
+  // A crown partly out of leaf: its bare tile where its leaves are gone, a clump of them a texel at the mip it is seen at,
+  // each the tree's own lot (as its near leaves each have theirs), so it thins as it sheds and fills as it leafs.
+  let crownOn=bitcast<f32>(v.season.z);
+  if(v.season.x!=0xffffffffu&&crownOn<1.0){
+    let q=vec3i(floor(p0*f32(cellSize)*exp2(-ceilMip)*0.5));
+    let lot=f32(continuumHash((bitcast<u32>(q.x)*0x8da6b343u)^(bitcast<u32>(q.y)*0xd8163841u)^(bitcast<u32>(q.z)*0xcb1ab31fu)^v.coverage.z)&65535u)/65535.0;
+    if(lot>=crownOn){layerU=v.season.x;}
+  }
   let invTurn=vec4f(-v.turn.xyz,v.turn.w);
   let eyeToFrag=(F.camPos.xyz-continuumShift())-v.worldOnPlane;
   let rayLocal=normalize(continuumQuat(invTurn,eyeToFrag));
@@ -495,6 +521,8 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
     let tint=unpack4x8unorm(v.info.z).rgb*2.0;
     albedo*=tint;
     let isLeaf=clamp(matFlag,0.0,1.0);
+    // Its leaves young, turned or browning, as its near leaves are.
+    if(v.season.y!=0u){let season=unpack4x8unorm(v.season.y);albedo=mix(albedo,continuumLeafInSeason(albedo,vec4f(season.rgb*season.rgb,season.w)),isLeaf);}
     let backlit=max(-nDotL,0.0)*0.30*isLeaf;
     let leafCol=albedo*mix(vec3f(1.0),vec3f(1.12,1.18,0.72),backlit);
     albedo=mix(albedo,leafCol,isLeaf);

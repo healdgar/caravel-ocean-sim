@@ -218,12 +218,16 @@ const MEADOW_LITTER_KINDS = Object.freeze([
 if (MEADOW_LITTER_KINDS.length !== MEADOW_LITTERS) throw Error('A litter for every slot');
 
 // Each kind of tree's litter on a day of the year: a deciduous tree's fresh in the autumn, rotting through the winter
-// and thin by the summer; an evergreen's the same all year.
-export function meadowLitterMixes(day) {
+// and thin by the summer; an evergreen's the same all year. `calendar` (js/forest-phenology.js forestLitterCalendar:
+// a slot's { fall, bare, floor }, days as the north has them) is when each kind drops its leaves where it grows; a
+// kind it does not hold drops them from early October to late November, as southern New England's trees do.
+export function meadowLitterMixes(day, calendar = null) {
   const d = ((Math.round(day) % 365) + 365) % 365;
-  // How much of a deciduous litter is this year's fall: falling from October, rotting from January to July.
-  const fall = d >= 278 ? meadowSmooth(278, 330, d) : 1 - meadowSmooth(10, 200, d);
-  return MEADOW_LITTER_KINDS.map((k) => {
+  return MEADOW_LITTER_KINDS.map((k, slot) => {
+    // How much of a deciduous litter is this year's fall: falling as its leaves do, rotting from some six weeks after
+    // they are all down to the next summer. One that keeps its leaves through a warm winter drops fewer.
+    const when = calendar?.get(slot), from = when?.fall ?? 278, bare = when?.bare ?? 330, since = meadowSince(d, from);
+    const fall = (1 - (when?.floor ?? 0)) * (since <= bare - from + 45 ? meadowSmooth(0, bare - from, since) : 1 - meadowSmooth(bare - from + 45, bare - from + 235, since));
     const fresh = k.deciduous ? meadowLerp(0.12, 0.78, fall) : 0.5;
     const [length, width, shape] = k.leaf;
     return {

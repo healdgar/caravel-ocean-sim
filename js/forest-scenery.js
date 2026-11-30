@@ -13,6 +13,7 @@ import {CONTINUUM_ROW} from './wgsl/continuum-cut.js';
 import {CONTINUUM_WIND_BONES,CONTINUUM_WIND_POSE,CONTINUUM_WIND_SKELETON} from './wgsl/continuum-wind.js';
 import {createContinuumScene,requestContinuumAtlas,requestContinuumPrograms,requestContinuumView} from './continuum-scene.js';
 import {CONTINUUM_CARD_TINT_FOREST} from './wgsl/continuum-cards.js';
+import {FOREST_PHENOLOGY,forestSeasonTable,forestYearPhase} from './forest-phenology.js';
 import {requestContinuumCardRenderer,createContinuumCardSceneBindings,bakeContinuumCardAtlas} from './continuum-cards.js';
 import {loadForestContinuum,forestContinuumAssetsFor,forestPackKindOf} from './forest-continuum.js';
 import {FOREST_BLOCK_ROOTS,FOREST_BLOCK_ROW,FOREST_CONTINUUM_STAND_BYTES,FOREST_CONTINUUM_STOOD_BYTES,FOREST_WIND_BASIS,FOREST_WIND_BYTES,FOREST_WIND_CAPSULES,FOREST_WIND_CAPSULE_AT,FOREST_WIND_EVENT,FOREST_WIND_FORCES,FOREST_WIND_FORCE_AT,FOREST_WIND_LANES,FOREST_WIND_OWN,forestContinuumBlocksWGSL,forestContinuumMaterial,forestContinuumStandWGSL,forestWindSkeletons,forestWindStateBytes,forestWindStepWGSL} from './wgsl/forest-continuum.js';
@@ -713,13 +714,18 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
       device.queue.writeBuffer(windUniform,0,windBytes);windChanged=false;
     };
     let lastStandMinPx=0,lastStandShadowMax=0;
+    // The trees' season (js/forest-phenology.js): the fraction of the year the game's date stands at, and each kind's
+    // dates where it grows, from the climate there. Until the game says, midsummer in New England.
+    const speciesOfType=m.prototypes.map(p=>p.species);
+    let seasonPhase=.5,seasonClimateKey=null;
+    standFloats.set(forestSeasonTable(speciesOfType,null),12);
     const writeStand=capacity=>{
       const fp=continuumProfile('forest'),minPx=fp.minPixels,shadowMax=fp.shadowMaxDistance;
       if(!standChanged&&minPx===lastStandMinPx&&shadowMax===lastStandShadowMax)return;
       lastStandMinPx=minPx;lastStandShadowMax=shadowMax;
       standWords.set([activeRootCount,capacity,1,skeletonRoom],0);
       standFloats.set([shiftX,0,shiftZ,minPx],4);
-      standFloats.set([minPx,shadowMax,0,0],8);
+      standFloats.set([minPx,shadowMax,seasonPhase,0],8);
       device.queue.writeBuffer(standUniform,0,standBytes);standChanged=false;
     };
     let standLayout=null,blockLayout=null,windLayout=null,windRest=null,windGroup=null,atlas=null,programs=null,view=null,forestCards=null;
@@ -890,6 +896,8 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
         device,shader,renderer:cardRenderer,atlas,material:view.material,
         typeIds:Array.from({length:P},(_,i)=>i),
         bakeGroup0Entries:surfaceOwn,cellSize:isMobile?64:128,batchSize:1,tintMode:CONTINUUM_CARD_TINT_FOREST,salt:3,
+        // A deciduous kind is baked bare as well, its winter crown (js/forest-phenology.js).
+        bareTypes:m.prototypes.flatMap((p,i)=>FOREST_PHENOLOGY[p.species]?[i]:[]),
         isCancelled:()=>destroyed,label:'forest cards',
       });
       if(!cardAtlas)return;
@@ -996,6 +1004,15 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
           fall.part[at+11]=FOREST_LONG_FALLEN;
           const slab=slabs.get(fall.part);if(slab)writeRoot(slab,fall.index);
         }
+      },
+      // The game's date, and the climate the trees grow in (js/terrain.js setCalendar): a tree's buds break, its
+      // leaves turn and fall by them. The dates are worked once a climate; the date moves the stand pass's clock.
+      setSeason(dateMs,climate=null,latitude=climate?.latitude??40){
+        if(destroyed||!Number.isFinite(dateMs))return;
+        const key=climate?`${latitude.toFixed(2)}|${(climate.monthlyTempC??[climate.meanAnnualTempC,climate.coldestMonthTempC,climate.warmestMonthTempC]).join(',')}`:null;
+        if(key!==seasonClimateKey){seasonClimateKey=key;standFloats.set(forestSeasonTable(speciesOfType,climate,latitude),12);standChanged=true;}
+        const phase=forestYearPhase(dateMs);
+        if(Math.abs(phase-seasonPhase)>1e-5){seasonPhase=phase;standChanged=true;}
       },
       // Where the scene's frame lies in the world's (js/terrain.js setWorldOffset).
       setWorldOffset(x=0,z=0){

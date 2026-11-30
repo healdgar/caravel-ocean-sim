@@ -14,18 +14,18 @@ board lives one model day per game day (js/board-life.js `boardDayAt`). The scen
 | Sky and weather | yes: the board's day in port, the ocean's climate at sea; snow falls only where winters are cold enough | js/weather-state.js `boardSky`, js/main.js `followWorldSky` |
 | Rain on surfaces | yes: film, pools, ripples on every family | js/wgsl/rain-surface.js |
 | Crops | yes: wheat, barley, rye, fallow, vines, olives, garden, maize, each through its year | js/meadow-crops.js `meadowCropMixes` |
-| Leaf litter under trees | yes: it falls in autumn and rots down | js/meadow-crops.js `meadowLitterMixes` |
+| Leaf litter under trees | yes: it falls with each kind's own leaf fall where it grows, and rots down | js/meadow-crops.js `meadowLitterMixes`, js/forest-phenology.js `forestLitterCalendar` |
 | Wild sward | **in snow only**: where snow lies it is cured to straw (`snowCured`); otherwise each species has a fixed `dry` share, so Lisbon's hills never brown in August | js/meadow-grass.js `packMeadowSward`, js/wgsl/snow-surface.js |
-| Deciduous trees | **no**: baked at `PEAK_SEASON` and always in full leaf, so there is no leaf-out, autumn colour or bare winter | scripts/bake-forest-mature-pack.py |
+| Deciduous trees | yes: buds break and leaves come out over weeks, turn their kind's autumn colours, brown and fall, and the crown stands bare through the winter, each kind's calendar moved by its climate | js/forest-phenology.js, js/wgsl/continuum-wind.js `continuumLeafSeason`, js/continuum-cards.js `bareTypes` |
 | Woodland library | **no**: only the `leafy` bank ships; the source's `dormant` bank is dropped for memory | scripts/prepare-woodland.py, js/woodland.js |
 | Ground's base colour | **no** | js/wgsl/terrain.js |
-| Snow lying | **no**: snow, sleet and hail fall as particles and vanish on landing | js/wgsl/weather.js |
+| Snow lying | yes: a pack at four heights that the sky lays and the warmth melts, on every family through the rain core; molding it close up is still to do | js/weather-state.js, js/main.js `followSnow`, js/wgsl/snow-surface.js |
 | Ice on harbours and rivers | **no** | — |
 | River stage, floods | **no** visual, though the board keeps `W.flooding` | BACKLOG.md "Hydrology" |
 | Livestock and townsfolk dress | **no** seasonal coats or clothing | — |
 
-So scenery has a full year in the fields and under the trees, and summer everywhere else. The two biggest gaps are
-lying snow and deciduous trees that never turn.
+So scenery has a full year in the fields, under the trees and in their crowns. The biggest gaps left are the wild
+sward's dry summer, the ground's colour and ice.
 
 ## Snow cover
 
@@ -164,13 +164,19 @@ js/land-continuum.js `landContinuumDig`).
 
 ## The rest of the seasons
 
-Deciduous trees need a bake change rather than a shader trick:
+Deciduous trees are built, without a rebake (js/forest-phenology.js):
 
-- Each leaf carries leaf-out, colour-turn and fall days from forestmodeler's phenology (`gardenplans.phenology`,
-  which the bake already calls at `PEAK_SEASON`). The cut then collapses leaves that have fallen through the morph,
-  never by popping.
-- Autumn colour ramps per species.
-- The far cards gain a bare-crown bank, crossfaded through the sample-mask band.
+- Each kind keeps forestmodeler's four dates (budburst, full leaf, leaf fall, bare), placed for southern New England,
+  moved 4 days a degree by the climate's warmth against Harvard Forest's: spring earlier, autumn later, the south half
+  a year round. Only a subtropical winter (coldest month past 15 °C) keeps a share of leaves; past 23 °C none fall.
+- The stand pass writes each tree's spring and autumn clocks and its autumn colour (two of its kind's, mixed per tree)
+  into its record; each leaf's lot among its tree's leaves (from its wind word) says when it comes out and falls, so a
+  crown fills and thins leaf by leaf over weeks. A leaf out of season is left out by its pose (`hidden`); no discard.
+- Young leaves come out pale; turned ones take their colour against their own brightness, then brown before they fall.
+- The far body's crown thins to its twigs as a whole; the cards bake every deciduous kind a second time bare and pick
+  the bare tile per texel-locked clump, so a crown thins alike near and far.
+- Still to do: buds that grow out from the leaf's foot need the foot in the pack (a rebake); today a leaf appears whole,
+  pale and young.
 
 The wild sward greens and browns by the climate's wet and dry months (Lisbon's dry summer), and the ground's base
 colour follows the sward. These need nothing from the GPU queue but a bake slot for the trees.

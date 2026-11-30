@@ -67,6 +67,61 @@ defineContinuumKind(CONTINUUM_KIND.WIND, {
   wgsl: () => {
     const wind = CONTINUUM_STREAMS.find((s) => s.name === 'wind'), F = CONTINUUM_WIND_FORM;
     return /* wgsl */`
+// A tree's leaves in their season (js/forest-phenology.js), from the clocks its family's stand pass writes in its
+// record's spare: y its spring clock (0 at budburst, 1 in full leaf) and its autumn clock (0 as its leaves start to
+// fall, 1 bare), f16 each, 0 for a tree always in leaf; z its turned colour (square-rooted) and the share of its crown
+// it keeps through the winter. Each leaf has its lot among its tree's leaves, 0 … 1: the lowest come out first and
+// fall last; one a card (bits 0-23 of its word, the same on every point of it and on the coarser cards made of it).
+const CONTINUUM_LEAF_YOUNG=vec3f(0.13,0.20,0.035);
+const CONTINUUM_LEAF_BROWN=vec3f(0.13,0.08,0.04);
+// The brightness of the leaf green the colours of a season are given against: a leaf keeps its own against it.
+const CONTINUUM_LEAF_LUMA=0.09;
+struct ContinuumLeafSeason { on:bool, turned:f32, young:f32, brown:f32 };
+fn continuumLeafLot(record:ContinuumRecord,word:u32)->f32 { return f32(continuumHash((word&0x00ffffffu)^(record.tag.z*0x9e3779b9u))&65535u)/65535.0; }
+fn continuumLeafSeason(record:ContinuumRecord,lot:f32)->ContinuumLeafSeason {
+  var out=ContinuumLeafSeason(true,0.0,0.0,0.0);
+  if(record.spare.y==0u||lot<unpack4x8unorm(record.spare.z).w){return out;}
+  let clock=unpack2x16float(record.spare.y);
+  // It falls over the autumn clock's 0.15 … 1, the highest lots first; it turns over the weeks before, browns last.
+  let fall=0.15+0.85*(1.0-lot);
+  out.on=lot<clock.x&&clock.y<fall;
+  out.turned=smoothstep(fall-0.6,fall-0.25,clock.y);
+  out.brown=smoothstep(fall-0.22,fall,clock.y);
+  out.young=1.0-clamp((clock.x-lot)/1.2,0.0,1.0);
+  return out;
+}
+// A whole crown's season, for what draws a tree whole (its far body, its card): the share of its leaves on, how far
+// they have turned, how young and how brown.
+fn continuumCrownSeason(record:ContinuumRecord)->ContinuumLeafSeason {
+  var out=ContinuumLeafSeason(true,0.0,0.0,0.0);
+  if(record.spare.y==0u){return out;}
+  let clock=unpack2x16float(record.spare.y);let kept=unpack4x8unorm(record.spare.z).w;let turning=1.0-kept;
+  let on=max(kept,min(clamp(clock.x,0.0,1.0),clamp(1.0-(clock.y-0.15)/0.85,0.0,1.0)));
+  out.on=on>0.0;
+  out.turned=smoothstep(-0.45,0.4,clock.y)*turning;
+  out.brown=smoothstep(0.0,0.9,clock.y)*0.6*turning;
+  out.young=select(0.0,1.0-clamp(0.5*clock.x/1.2,0.0,1.0),clock.x>0.0)*turning;
+  return out;
+}
+fn continuumCrownOn(record:ContinuumRecord)->f32 {
+  if(record.spare.y==0u){return 1.0;}
+  let clock=unpack2x16float(record.spare.y);
+  return max(unpack4x8unorm(record.spare.z).w,min(clamp(clock.x,0.0,1.0),clamp(1.0-(clock.y-0.15)/0.85,0.0,1.0)));
+}
+// The colour a leaf (or a crown) of its season is drawn toward, and how far (w): young leaves pale, turned ones their
+// autumn's, browning as they come to fall. It is a colour for a leaf of CONTINUUM_LEAF_LUMA's brightness.
+fn continuumLeafSeasonColour(record:ContinuumRecord,s:ContinuumLeafSeason)->vec4f {
+  let autumn=unpack4x8unorm(record.spare.z).rgb;
+  let turned=mix(autumn*autumn,CONTINUUM_LEAF_BROWN,s.brown);
+  return select(vec4f(turned,s.turned),vec4f(CONTINUUM_LEAF_YOUNG,0.7*s.young),s.young>s.turned);
+}
+// A leaf's own colour in its season: the season's colour as bright against a leaf green as its own is.
+fn continuumLeafInSeason(own:vec3f,season:vec4f)->vec3f {
+  let luma=dot(own,vec3f(0.2126,0.7152,0.0722));
+  return mix(own,season.rgb*clamp(luma/CONTINUUM_LEAF_LUMA,0.3,2.5),clamp(season.w,0.0,1.0));
+}
+// A cluster point's leaf lot, read from its wind word.
+fn continuumLeafLotAt(record:ContinuumRecord,vertex:u32)->f32 { return continuumLeafLot(record,continuumStreamWord(${CONTINUUM_HEADER.wind}u,${wind.bit}u,${wind.words}u,vertex,0u)); }
 struct ContinuumWindCarried { position:vec3f, normal:vec3f };
 fn continuumWindFall(v:vec3f,bearing:f32,angle:f32)->vec3f {
   let b=vec2f(cos(bearing),sin(bearing));let s=sin(angle);let c=cos(angle);
@@ -223,6 +278,10 @@ fn continuumWindPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Conti
   let word=continuumStreamWord(${CONTINUUM_HEADER.wind}u,${wind.bit}u,${wind.words}u,vertex,0u);
   if(form==${F.DRAPED}u){return continuumWindSward(record,data,vertex,word,p);}
   var out=p;
+  // A leaf of its clusters out of season is not there (its far body's crown thins as a whole, by its material).
+  if((word>>31u)!=0u&&record.spare.y!=0u&&vertex<continuumType(continuumTypeOf(record),${CONTINUUM_TYPE.chainVertices}u)){
+    if(!continuumLeafSeason(record,continuumLeafLot(record,word)).on){out.hidden=true;return out;}
+  }
   if(form==${F.FELLED}u){
     if(p.position.y>held.x){let hinge=vec3f(0.0,held.x,0.0);out.position=hinge+continuumWindFall(p.position-hinge,held.y,held.z);out.normal=continuumWindFall(p.normal,held.y,held.z);}
     return out;

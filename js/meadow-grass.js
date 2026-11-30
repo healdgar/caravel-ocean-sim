@@ -21,8 +21,9 @@ import { LAND_CRATER_TILE_M } from './wgsl/land-craters.js';
 import { streetEdgeAt, unpackRouteHalfWidthSlope } from './town-streets.js';
 import { MEADOW_MIX_ROLES } from './meadow-continuum.js';
 import {
-  meadowSpecies, MEADOW_SHAPE, MEADOW_GROUND_MIX, meadowCropMixes, meadowLitterMixes, meadowGrowthDay, bakeMeadowGroundFields, layMeadowLitter, meadowTreesSignature,
+  meadowSpecies, MEADOW_SHAPE, MEADOW_GROUND_MIX, meadowCropMixes, meadowLitterMixes, meadowGrowthDay, bakeMeadowGroundFields, layMeadowLitter, meadowTreesSignature, MEADOW_LITTER,
 } from './meadow-crops.js';
+import { forestLitterCalendar } from './forest-phenology.js';
 import { MEADOW_MAX_SHOT_WAKES, MEADOW_MAX_BLAST_RINGS, MEADOW_WAKE_BUFFER_BYTES, MEADOW_CONTINUUM_CFG_BYTES, MEADOW_GUST_WAVE } from './wgsl/meadow-continuum.js';
 import {
   MEADOW_BLADE_LEVELS, MEADOW_BLADE_GRID, MEADOW_BLADE_REACH, MEADOW_BLADE_DEPTH, MEADOW_BLADE_SEGMENTS, MEADOW_BLADE_RECORD_BYTES,
@@ -111,9 +112,9 @@ const MEADOW_STRAW = Object.freeze([[0.092, 0.078, 0.036], [0.215, 0.178, 0.084]
 // A sward as the GPU reads it (MeadowSward) on a day of the year: its meadow's three mixes, the crops of worked ground
 // and the litters under trees as they stand that day (js/meadow-crops.js); and each mix's mean colour as seen from
 // above, the share of each kind of blade weighed in (the sward far off, where a pixel holds many blades).
-export function packMeadowSward(sward, day = MEADOW_DEFAULT_DAY) {
+export function packMeadowSward(sward, day = MEADOW_DEFAULT_DAY, litterCalendar = null) {
   const data = new ArrayBuffer(MEADOW_SWARD_BYTES), f = new Float32Array(data), u = new Uint32Array(data);
-  const mixes = [...sward.mixes, ...meadowCropMixes(day), ...meadowLitterMixes(day)];
+  const mixes = [...sward.mixes, ...meadowCropMixes(day), ...meadowLitterMixes(day, litterCalendar)];
   if (mixes.length !== MEADOW_MIXES) throw Error(`A meadow sward has ${MEADOW_MIXES} mixes`);
   const mixFloats = MEADOW_MIX_BYTES / 4, speciesFloats = MEADOW_SPECIES_BYTES / 4, first = MEADOW_MIXES * mixFloats + 4;
   const means = [];
@@ -780,6 +781,8 @@ export async function createMeadowGrass({
   // season the crops and the litter follow.
   trees = null,
   dateMs = null,
+  // The climate here, which moves when each kind of tree drops its leaves (js/forest-phenology.js).
+  climate = null,
 }) {
   const swardName = pack?.sward;
   const sward = MEADOW_SWARDS[swardName];
@@ -806,7 +809,9 @@ export async function createMeadowGrass({
   // The sward on the day, and each mix's mean colour far off.
   const latitude = () => curRegion?.latitude ?? 40;
   let day = meadowGrowthDay(dateMs, region?.latitude ?? 40) ?? MEADOW_DEFAULT_DAY;
-  let packed = packMeadowSward(sward, day);
+  // When each kind of tree's leaves fall here (js/forest-phenology.js), worked once a climate.
+  let litterClimate = climate, litterCalendar = forestLitterCalendar(MEADOW_LITTER, climate, climate?.latitude ?? region?.latitude ?? 40);
+  let packed = packMeadowSward(sward, day, litterCalendar);
   const swardBuf = mkBuf(`${label} sward`, MEADOW_SWARD_BYTES, B.UNIFORM | B.COPY_DST, new Uint8Array(packed.data));
   // The uniform the passes and the draws read: MeadowCfg.
   const cfgData = new ArrayBuffer(MEADOW_CONTINUUM_CFG_BYTES);
@@ -1099,11 +1104,13 @@ export async function createMeadowGrass({
     if (!destroyed) layGround();
   }
   // The crops and the litter as they stand on the game's date.
-  function setCalendar(nextDateMs) {
+  function setCalendar(nextDateMs, nextClimate = litterClimate) {
     const next = meadowGrowthDay(nextDateMs, latitude());
-    if (next === null || next === day || destroyed) return;
+    const moved = nextClimate !== litterClimate;
+    if (next === null || (next === day && !moved) || destroyed) return;
     day = next;
-    packed = packMeadowSward(sward, day);
+    if (moved) { litterClimate = nextClimate; litterCalendar = forestLitterCalendar(MEADOW_LITTER, nextClimate, nextClimate?.latitude ?? latitude()); }
+    packed = packMeadowSward(sward, day, litterCalendar);
     device.queue.writeBuffer(swardBuf, 0, packed.data);
     packed.means.slice(0, 3).forEach((mean, m) => cfgF.set([...mean, 1], 24 + m * 4));
     cfgDirty = true;
