@@ -8,6 +8,7 @@ import {before,after,test} from 'node:test';
 import {chromium} from 'playwright';
 import {createDevServer} from '../server.mjs';
 import {computeAstronomy} from '../js/astronomy.js';
+import {CELESTIAL_FRAME_FLOATS} from '../js/wgsl/celestial.js';
 import {createCompany} from '../js/crew.js';
 
 // Each runtime ship carries its model's full watch (6ef533d).
@@ -162,7 +163,7 @@ test('production544B manual/day/full/new sky cases render with different physica
     try{
       await fleetRuntimeStep(page);await fleetRuntimeStep(page);const snapshot=await fleetRuntimeSnapshot(page);assertFleetSnapshot(snapshot,1);
       const values=await page.evaluate(async()=>{const frame=fleetRuntime.buffers.find(b=>/^frame ubo/.test(b.label));return {frame:await fleetRuntime.read(frame),astro:window.oceanAstronomy.state,mode:window.oceanAstronomy.clock.mode};});
-      assert.equal(values.frame.length,136);assert.equal(values.frame[112],scene.astro?1:0);assert.ok(values.frame.every(Number.isFinite));assert.equal(values.mode,scene.astro?'astronomy':'manual');
+      assert.equal(values.frame.length,CELESTIAL_FRAME_FLOATS);assert.equal(values.frame[112],scene.astro?1:0);assert.ok(values.frame.every(Number.isFinite));assert.equal(values.mode,scene.astro?'astronomy':'manual');
       if(scene.name==='manual'){assert.ok(Math.abs(values.frame[33]-.5)<1e-6);assert.equal(values.frame[99],0);}
       if(scene.name==='day')assert.ok(values.frame[33]>.2,'astronomical Sun remains above horizon');
       if(scene.name==='full-moon'){assert.ok(values.frame[33]<0&&values.frame[97]>0&&values.frame[107]>.995);fullLight=await fleetRuntimeCapture(page,'night-full-moon');}
@@ -196,7 +197,7 @@ test('modular and Pages manual Sun controls cover full angles and restore daylig
       for(const [key,expected]of [['sunAzim',275],['windDir',270],['swellDir',270]]){
         assert.equal(controls[key].value,expected,path+' normalizes imported '+key);assert.equal(controls[key].output,expected,path+' normalized readout matches slider');
       }
-      await settle();const initial=await frame();assert.equal(initial.values.length,136);assert.ok(initial.values.every(Number.isFinite));
+      await settle();const initial=await frame();assert.equal(initial.values.length,CELESTIAL_FRAME_FLOATS);assert.ok(initial.values.every(Number.isFinite));
       near(initial.values[32],Math.sin(275*degrees)*Math.cos(30*degrees),'signed azimuth actual Sun X');
       near(initial.values[33],.5,'signed azimuth actual Sun Y');near(initial.values[34],-Math.cos(275*degrees)*Math.cos(30*degrees),'signed azimuth actual Sun Z');
       near(initial.values[56],0,'normalized imported wind X');near(initial.values[57],-1,'normalized imported wind Z');

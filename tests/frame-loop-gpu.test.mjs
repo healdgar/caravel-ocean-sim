@@ -21,7 +21,7 @@ function instrument(){
   const write=GPUQueue.prototype.writeBuffer;
   // Uploads of the frame block: the whole of it, or a part (buffer offset in bytes, then first float and float count).
   GPUQueue.prototype.writeBuffer=function(buffer,offset,data,dataOffset,size){
-    if(buffer.label==='frame ubo (celestial544)'){
+    if(/^frame ubo \(/.test(buffer.label)){
       if(offset===0&&dataOffset===undefined&&size===undefined)window.frameBlock.whole++;
       else window.frameBlock.patches.push([offset,dataOffset,size]);
     }
