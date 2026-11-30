@@ -334,3 +334,39 @@ test('harbor fleet archetypes, bathymetry & berth safety, caravan bridge decks, 
   const { country } = buildLisbonCountryAndMesh();
   assert.ok(country?.bridges?.length >= 6, `expected >= 6 standing Lisbon bridges, got ${country?.bridges?.length}`);
 });
+
+test("the board's ferries work their crossings as harbour barques, kept to water they float in", () => {
+  // The synthetic bay again: land north of z=0, the water deepening southward.
+  const n = 33, span = 1600, region = { id: 'ferry_test', x: 0, z: 0, span, size: n };
+  const heights = new Float32Array(n * n);
+  for (let iz = 0; iz < n; iz++) {
+    const wz = -span * 0.5 + (iz / (n - 1)) * span;
+    for (let ix = 0; ix < n; ix++) heights[iz * n + ix] = wz < 0 ? 4.0 : Math.min(0, -0.025 * wz);
+  }
+  const crew = [{ id: 31, name: 'Brás Fernandes', role: 'hand' }, { id: 32, name: 'Gil Vaz', role: 'hand' }];
+  const ferry = (id, points) => ({
+    id, key: `ferry:${id}`, shipName: `Barca de Passagem ${id}`, homePort: 'Lisboa', from: 'Lisboa', to: 'Cacilhas',
+    phase: 'shuttle', phaseOffset: 0.3, depart: 10, arrive: 12, good: 'fish', qty: 3, cargo: { fish: 3 },
+    pilot: { id: 30, name: 'Afonso Pires', role: 'ferryman' }, crew, points,
+  });
+  const routes = buildTradeVesselRoutes({ ferries: [ferry(1, [-300, 260, 0, 420, 300, 600])] }, region, {
+    heights, region, seaLevel: 0,
+  });
+  const ferries = routes.filter((r) => r.kind === 'ferry');
+  assert.equal(ferries.length, 1, 'the board\'s ferry is drawn');
+  const f = ferries[0];
+  // She works the board's own crossing, end to end, not one made up here.
+  const [a, b] = [f.pts[0], f.pts[f.pts.length - 1]];
+  assert.ok(Math.hypot(a.x + 300, a.z - 260) < 30 && Math.hypot(b.x - 300, b.z - 600) < 30, `crossing ends (${a.x.toFixed(0)},${a.z.toFixed(0)}) → (${b.x.toFixed(0)},${b.z.toFixed(0)})`);
+  assert.equal(f.id, 'ferry:1');
+  assert.equal(f.archetype, 6);
+  assert.equal(f.phase, 'shuttle');
+  assert.equal(f.captain?.name, 'Afonso Pires');
+  assert.equal(f.crew.length, 2);
+  assert.equal(f.shipName, 'Barca de Passagem 1');
+  for (const t of [0, 40, 160, 600]) {
+    const state = sampleTradeVesselState(f, 10, 0, t);
+    const bedY = terrainSurfaceSample(heights, state.x, state.z, region);
+    assert.ok(bedY <= -1.4, `the ferry floats at t=${t} s (bed ${bedY.toFixed(2)} m)`);
+  }
+});

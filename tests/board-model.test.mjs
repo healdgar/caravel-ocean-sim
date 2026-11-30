@@ -326,11 +326,11 @@ test('every staged upstream copy-back passage applies cleanly, compiles, stays p
   });
   vm.runInContext(
     `${boardPrefix({ ...ask(), heights: null })}${tunedPatched}\n${runtime}\n` +
-    `globalThis.__UP = { get W() { return W; }, setW(v) { W = v; }, findPerson, openingMarketListing, openingTradeBackdate, riverEconomicCorridors, riverBoatTargetCount, pruneRiverBoats, riverBoatParcel, stepRiverBoatArrival, settleFoundingMonth, herdTotals, avail };`,
+    `globalThis.__UP = { get W() { return W; }, setW(v) { W = v; }, findPerson, openingMarketListing, openingTradeBackdate, riverEconomicCorridors, riverBoatTargetCount, pruneRiverBoats, riverBoatParcel, stepRiverBoatArrival, settleFoundingMonth, herdTotals, ferryCrossings, avail };`,
     ctx,
   );
   const up = ctx.__UP;
-  for (const fn of ['findPerson', 'openingMarketListing', 'openingTradeBackdate', 'riverEconomicCorridors', 'riverBoatTargetCount', 'pruneRiverBoats', 'riverBoatParcel', 'stepRiverBoatArrival', 'settleFoundingMonth', 'herdTotals']) {
+  for (const fn of ['findPerson', 'openingMarketListing', 'openingTradeBackdate', 'riverEconomicCorridors', 'riverBoatTargetCount', 'pruneRiverBoats', 'riverBoatParcel', 'stepRiverBoatArrival', 'settleFoundingMonth', 'herdTotals', 'ferryCrossings']) {
     assert.equal(typeof up[fn], 'function', `upstream hook ${fn} must be defined`);
   }
 
@@ -436,4 +436,25 @@ test('every staged upstream copy-back passage applies cleanly, compiles, stays p
   await up.settleFoundingMonth();
   assert.equal(up.W.clock.day, 21);
   assert.deepEqual({ ...ctx.BOARD_MODEL.herds().totals }, { sheep: 14, cattle: 6, horses: 2, swine: 8, total: 30 });
+
+  // 9. ferryCrossings: the short water crossings between harbours that the roads go far round or never reach.
+  // North (0,0) and South (0,2000) face each other with no road between; East (1500,0) is a walk from North, but far
+  // round by road from South; Far (0,9000) lies beyond a ferry's reach; Sick (2600,0) is shut by plague.
+  const harbour = (name, x, z, extra = {}) => ({ name, pos: { x, z }, harbor: true, pop: 600, infected: 0, folk: [], stores: {}, ...extra });
+  up.setW({
+    clock: { day: 30 },
+    settlements: [harbour('North', 0, 0), harbour('South', 0, 2000), harbour('East', 1500, 0), harbour('Far', 0, 9000), harbour('Sick', 2600, 0, { infected: 400 })],
+    routes: {}, seaRoutes: {},
+  });
+  const roads = { '0_2': 1600, '1_2': 9000, '2_4': 1200 };
+  ctx.seaRoute = (a, b) => {
+    const A = up.W.settlements[a].pos, B = up.W.settlements[b].pos;
+    return { poly: [{ x: A.x, z: A.z }, { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 }, { x: B.x, z: B.z }], len: Math.hypot(B.x - A.x, B.z - A.z) };
+  };
+  ctx.route = (a, b) => { const len = roads[`${Math.min(a, b)}_${Math.max(a, b)}`]; return len ? { poly: [], len } : null; };
+  const crossings = up.ferryCrossings();
+  assert.deepEqual(Array.from(crossings, (c) => c.key), ['0~1', '1~2'], 'North–South (no road) and South–East (road 3.6× round) are ferried; North–East is walked; Far and Sick are not');
+  assert.equal(crossings[0].len, 2000);
+  assert.equal(crossings[0].landLen, Infinity);
+  assert.equal(crossings[0].pts.length, 3);
 });

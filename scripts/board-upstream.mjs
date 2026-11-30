@@ -834,6 +834,27 @@ export const BOARD_UPSTREAM_PENDING = Object.freeze([
       '  return {sheep:Math.round(out.sheep),cattle:Math.round(out.cattle),horses:Math.round(out.horses),swine:Math.round(out.swine)};\n' +
       '}',
   },
+  {
+    id: 'harbour-ferry-crossings',
+    runtimeHook: 'ferryCrossings',
+    runtimeShim: 'buildFerryCrossings',
+    why: 'Harbours facing each other across an estuary or bay, which the roads go far round or never reach, were joined by ferries working the crossing every day (the Tagus barcas between Lisboa and Cacilhas). Give the host the short water crossings between harbours (seaRoute no longer than FERRY_MAX_M, and the road route, if any, at least FERRY_ROUND times as long), from W.settlements, seaRoute and route, so its ferries keep to real legs.',
+    find: '  return ai>bi?{poly:[...poly].reverse(),len:r.len}:r;\n}\nfunction skirtCastles(pts){',
+    replace:
+      '  return ai>bi?{poly:[...poly].reverse(),len:r.len}:r;\n}\n' +
+      'function ferryCrossings(){ // short water crossings between harbours that the roads go far round or never reach: the legs the ferries work\n' +
+      '  const S=W.settlements||[],out=[],FERRY_MAX_M=6000,FERRY_ROUND=2.5; // an hour or two under oar or sail; a road this many times as long sends folk by water\n' +
+      "  if(typeof seaRoute!=='function'||typeof route!=='function')return out;\n" +
+      '  for(let a=0;a<S.length;a++)for(let b=a+1;b<S.length;b++){\n' +
+      '    const A=S[a],B=S[b];if(!A?.harbor||!B?.harbor||!A.pos||!B.pos||closedToTrade(A,B.pos)||closedToTrade(B,A.pos))continue;\n' +
+      '    const sr=seaRoute(a,b);if(!sr||!Array.isArray(sr.poly)||sr.poly.length<2||!(sr.len>=300&&sr.len<=FERRY_MAX_M))continue;\n' +
+      '    const land=route(a,b),landLen=land&&land.len>0?land.len:Infinity;if(landLen<sr.len*FERRY_ROUND)continue; // near as short by road: folk walk\n' +
+      "    out.push({a,b,key:a+'~'+b,pts:sr.poly.map(p=>({x:p.x,z:p.z})),len:sr.len,landLen});\n" +
+      '  }\n' +
+      '  return out.sort((p,q)=>p.len-q.len||p.a-q.a||p.b-q.b);\n' +
+      '}\n' +
+      'function skirtCastles(pts){',
+  },
 ]);
 
 // Complete upstream copy-back set (applied + staged) for upstreaming into Castle and Commons.

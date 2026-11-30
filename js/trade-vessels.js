@@ -3163,6 +3163,39 @@ export function buildTradeVesselRoutes(
     }
   }
 
+  // The board's ferries (`snapshot.ferries`, W.ferries) on their crossings between harbours the roads go far round: a
+  // harbour barque each, along the sea route the model gave her, kept to water she floats in and bridges she clears.
+  const unroutedFerries = [];
+  for (const f of Array.isArray(snapshot?.ferries) ? snapshot.ferries : []) {
+    if (routes.length >= MAX_TRADE_VESSELS) break;
+    if (!f || !Array.isArray(f.points) || f.points.length < 4) continue;
+    const arch = 6, archScale = 0.9;
+    const rawPoly = buildPolylineRoute(parseFlatPairs(f.points), { x: ox, z: oz }, () => seaLevel);
+    const poly = rawPoly ? clampSeaPolyToSafeWater(rawPoly, -1.8, 10, archAirDraft(arch, archScale), archHalfBeam(arch, archScale)) : null;
+    if (!poly || !(poly.totalLen >= 120)) { unroutedFerries.push(f.id); continue; }
+    routes.push({
+      id: `ferry:${f.id}`, ferryId: f.id, caravanKey: f.key ?? null, mode: 'sea', phase: 'shuttle',
+      archetype: arch, scale: archScale,
+      depart: f.depart ?? 0, arrive: Math.max((f.depart ?? 0) + 0.25, f.arrive ?? 1),
+      berth: null,
+      shipName: f.shipName || '',
+      homePort: f.homePort || '',
+      from: f.from || '',
+      to: f.to || '',
+      kind: 'ferry',
+      cargo: f.cargo && typeof f.cargo === 'object' ? { ...f.cargo } : (f.good ? { [f.good]: f.qty || 1 } : {}),
+      captain: f.pilot ?? null,
+      merchant: null,
+      crew: Array.isArray(f.crew) ? f.crew : [],
+      pilot: f.pilot ?? null,
+      pts: poly.pts, totalLen: poly.totalLen,
+      phaseOffset: Number.isFinite(f.phaseOffset) ? f.phaseOffset : (hashU32((f.id ?? 0) + 9, 83) % 1000) / 1000,
+    });
+  }
+  if (unroutedFerries.length) {
+    console.warn(`trade-vessels: ${unroutedFerries.length} of the board's ferries find no safe water on their crossing (${unroutedFerries.slice(0, 6).join(', ')})`);
+  }
+
   const coveredRiverSubIndices = new Set();
   const coveredRiverComps = new Map(); // compIdx -> count of board river boats on this component
 

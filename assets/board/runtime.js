@@ -179,6 +179,19 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
   return {sheep:Math.round(out.sheep),cattle:Math.round(out.cattle),horses:Math.round(out.horses),swine:Math.round(out.swine)};
 }
 //>>pending:settlement-herd-totals
+//<<pending:harbour-ferry-crossings
+function ferryCrossings(){ // short water crossings between harbours that the roads go far round or never reach: the legs the ferries work
+  const S=W.settlements||[],out=[],FERRY_MAX_M=6000,FERRY_ROUND=2.5; // an hour or two under oar or sail; a road this many times as long sends folk by water
+  if(typeof seaRoute!=='function'||typeof route!=='function')return out;
+  for(let a=0;a<S.length;a++)for(let b=a+1;b<S.length;b++){
+    const A=S[a],B=S[b];if(!A?.harbor||!B?.harbor||!A.pos||!B.pos||closedToTrade(A,B.pos)||closedToTrade(B,A.pos))continue;
+    const sr=seaRoute(a,b);if(!sr||!Array.isArray(sr.poly)||sr.poly.length<2||!(sr.len>=300&&sr.len<=FERRY_MAX_M))continue;
+    const land=route(a,b),landLen=land&&land.len>0?land.len:Infinity;if(landLen<sr.len*FERRY_ROUND)continue; // near as short by road: folk walk
+    out.push({a,b,key:a+'~'+b,pts:sr.poly.map(p=>({x:p.x,z:p.z})),len:sr.len,landLen});
+  }
+  return out.sort((p,q)=>p.len-q.len||p.a-q.a||p.b-q.b);
+}
+//>>pending:harbour-ferry-crossings
     return {
       openingMarketListing: theirs.openingMarketListing ?? openingMarketListing,
       openingTradeBackdate: theirs.openingTradeBackdate ?? openingTradeBackdate,
@@ -189,6 +202,7 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
       stepRiverBoatArrival: theirs.stepRiverBoatArrival ?? stepRiverBoatArrival,
       settleFoundingMonth: theirs.settleFoundingMonth ?? settleFoundingMonth,
       herdTotals: theirs.herdTotals ?? herdTotals,
+      ferryCrossings: theirs.ferryCrossings ?? ferryCrossings,
     };
   })({
     openingMarketListing: typeof openingMarketListing === 'function' ? openingMarketListing : null,
@@ -200,7 +214,13 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
     stepRiverBoatArrival: typeof stepRiverBoatArrival === 'function' ? stepRiverBoatArrival : null,
     settleFoundingMonth: typeof settleFoundingMonth === 'function' ? settleFoundingMonth : null,
     herdTotals: typeof herdTotals === 'function' ? herdTotals : null,
+    ferryCrossings: typeof ferryCrossings === 'function' ? ferryCrossings : null,
   });
+
+  // The most ferries a board keeps, and what a ferry is called in its home shore's tongue.
+  const FERRY_FLEET_MAX = 6;
+  const FERRY_NAMES = { portuguese: 'Barca de Passagem', iberian: 'Barca de Pasaje', dutch: 'Veerschuit', anglo: 'Ferry', french: 'Bac', german: 'Fähre', italian: 'Barca di Passo' };
+  const ferryName = (s, id) => `${FERRY_NAMES[String(s?.cult || '').toLowerCase()] || 'Ferry'} ${id}`;
 
   const EXTRA_FARPORTS = [
     { n: 'Seville', from: 1250, g: { wine: 0.8, silk: 0.3, spice: 0.3 } },
@@ -1518,6 +1538,83 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
       staffedRiverBoats.push(b);
     }
     W.riverBoats = staffedRiverBoats;
+
+    // 4. Ferries (`W.ferries`) on the short water crossings between harbours that the roads go far round or never reach
+    // (staged passage 'harbour-ferry-crossings'): one to a crossing, two where the shores hold 2,500 souls between them,
+    // each crewed by real boatmen of its home shore and carrying a parcel across each trip without minting goods
+    // (the river boats' own transfer, 'river-boat-cargo-transfer'). A crossing that closes (plague, sealed gates, a
+    // siege's lines) lays its ferries up.
+    const buildFerryCrossings = () => BOARD_STAGED.ferryCrossings();
+    const crossings = buildFerryCrossings();
+    const crossingByKey = new Map(crossings.map((c) => [c.key, c]));
+    if (!Array.isArray(W.ferries)) W.ferries = [];
+    W.ferries = W.ferries.filter((f) => f && !f.sunk && crossingByKey.has(f.crossingKey));
+    let nextFerryId = W.ferries.reduce((m, f) => Math.max(m, Number(f?.id) || 0), 0) + 1;
+    for (const c of crossings) {
+      const want = ((S[c.a]?.pop || 0) + (S[c.b]?.pop || 0)) >= 2500 ? 2 : 1;
+      for (let copy = 0; copy < want && W.ferries.length < FERRY_FLEET_MAX; copy++) {
+        if (W.ferries.some((f) => f.crossingKey === c.key && f.slotCopy === copy)) continue;
+        const forward = copy % 2 === 0;
+        const id = nextFerryId++;
+        const si = forward ? c.a : c.b, destSi = forward ? c.b : c.a;
+        const tripSpan = 2;
+        const phaseOffset = +(((copy + 0.5) / want + ((id * 0.137) % 0.29)) % 1).toFixed(4);
+        const departDay = now - phaseOffset * tripSpan;
+        const parcel = pickRiverParcel(si, id + 500);
+        W.ferries.push({
+          id,
+          key: `ferry:${id}`,
+          crossingKey: c.key,
+          slotCopy: copy,
+          shipName: ferryName(S[si], id),
+          homeSi: si,
+          si,
+          destSi,
+          from: String(S[si]?.name || ''),
+          to: String(S[destSi]?.name || ''),
+          phase: 'shuttle',
+          tripSpan,
+          phaseOffset,
+          departDay,
+          arriveDay: departDay + tripSpan,
+          good: parcel.good,
+          qty: parcel.qty,
+          points: (forward ? c.pts : [...c.pts].reverse()).map((p) => ({ x: p.x, z: p.z })),
+          forward,
+          pilotId: null,
+          pilot: null,
+          oarsmen: [],
+          sunk: false,
+        });
+      }
+    }
+    const staffedFerries = [];
+    for (const f of W.ferries) {
+      advanceRiverBoatArrival(f);
+      const homeSi = f.homeSi ?? f.si;
+      let pilotFolk = findFolkById(f.pilotId);
+      if (!pilotFolk || usedRiverFolk.has(pilotFolk.id)) pilotFolk = pickOrPromoteBoatman(homeSi, 'pilot', usedRiverFolk);
+      else usedRiverFolk.add(pilotFolk.id);
+      if (!pilotFolk) continue;
+      f.pilotId = pilotFolk.id;
+      f.pilot = { id: pilotFolk.id, name: safeFolkName(pilotFolk), settlementId: pilotFolk.si ?? homeSi, trade: 'boatman' };
+      const hands = [];
+      for (const existing of Array.isArray(f.oarsmen) ? f.oarsmen : []) {
+        const hand = findFolkById(existing?.id);
+        if (!hand || usedRiverFolk.has(hand.id)) continue;
+        usedRiverFolk.add(hand.id);
+        hands.push({ id: hand.id, name: safeFolkName(hand), settlementId: hand.si ?? homeSi, trade: 'boatman' });
+      }
+      while (hands.length < 2) {
+        const hand = pickOrPromoteBoatman(homeSi, 'oarsman', usedRiverFolk);
+        if (!hand) break;
+        hands.push({ id: hand.id, name: safeFolkName(hand), settlementId: hand.si ?? homeSi, trade: 'boatman' });
+      }
+      if (hands.length < 2) continue;
+      f.oarsmen = hands;
+      staffedFerries.push(f);
+    }
+    W.ferries = staffedFerries;
   }
 
   // A world founded or frozen at day 0 stands before its first monthly livestock (day % 30 === 18) and
@@ -2673,6 +2770,12 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
     const fishStore = Math.max(0, Number(hub?.stores?.fish) || 0);
     const used = new Set();
     const fleet = [];
+    // Whoever pilots or rows a river boat or a ferry is aboard her, not one of the harbour's own boats.
+    for (const b of [...(W?.riverBoats || []), ...(W?.ferries || [])]) {
+      if (b?.pilot?.id != null) used.add(b.pilot.id);
+      if (b?.merchant?.id != null) used.add(b.merchant.id);
+      for (const o of Array.isArray(b?.oarsmen) ? b.oarsmen : []) if (o?.id != null) used.add(o.id);
+    }
 
     // 1. Real anchored/waiting `W.ships` currently lying off the harbour.
     let roadsteadIdx = 0;
@@ -2944,6 +3047,43 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
           shipName,
         })),
         points: line(b.points),
+      });
+    }
+    return out;
+  }
+
+  // The ferries on their crossings (W.ferries), each with its pilot and hands, for the harbour's water.
+  function ferries() {
+    ensureMaritimeWorldRoutes();
+    const S = W?.settlements || [];
+    const out = [];
+    for (const f of W?.ferries || []) {
+      if (!f || f.sunk || !Array.isArray(f.points) || f.points.length < 2) continue;
+      const homePort = String(S[f.homeSi ?? f.si]?.name || f.from || '');
+      const shipName = String(f.shipName || `Ferry ${f.id}`);
+      const good = String(f.good || 'fish');
+      const qty = Math.max(1, Math.min(5, Math.round(f.qty || 2)));
+      const hand = (p, role) => ({ id: p.id, name: String(p.name || 'Barqueiro'), role, settlementId: p.settlementId ?? f.homeSi ?? 0, trade: 'boatman', homePort, shipName });
+      out.push({
+        id: f.id,
+        key: f.key || `ferry:${f.id}`,
+        crossingKey: f.crossingKey,
+        shipName,
+        homePort,
+        from: String(f.from || ''),
+        to: String(f.to || ''),
+        si: f.si ?? 0,
+        destSi: f.destSi ?? 0,
+        phase: 'shuttle',
+        phaseOffset: Number.isFinite(f.phaseOffset) ? f.phaseOffset : 0,
+        depart: f.departDay ?? day(),
+        arrive: f.arriveDay ?? (day() + 2),
+        good,
+        qty,
+        cargo: { [good]: qty },
+        pilot: f.pilot ? hand(f.pilot, 'ferryman') : null,
+        crew: (Array.isArray(f.oarsmen) ? f.oarsmen : []).map((o) => hand(o, 'hand')),
+        points: line(f.points),
       });
     }
     return out;
@@ -3276,6 +3416,7 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
     const riders = collectMountedRoadRiders(now);
     const shipList = ships();
     const riverBoatList = riverBoats();
+    const ferryList = ferries();
     const hub = S.find((s) => s?.harbor) || S[0] || null;
     const settlements = S.map((s, idx) => {
       const prices = {}, stores = {};
@@ -3309,6 +3450,7 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
       list: out,
       riders,
       riverBoats: riverBoatList,
+      ferries: ferryList,
       ships: shipList,
       harborFleet: harborFleet(),
       partnerPorts: buildPartnerTelemetry(shipList, seaOut),
@@ -3552,5 +3694,5 @@ function herdTotals(s){ // standing beasts in a place: s.stores with per-owner s
     };
   }
 
-  return { VERSION, found, live, board, building, freeze, thaw, serve, folk, watch, embark, disembark, caravans, riverBoats, ships, herds, armies, market, trade, pilotMaritime, diagnostics };
+  return { VERSION, found, live, board, building, freeze, thaw, serve, folk, watch, embark, disembark, caravans, riverBoats, ferries, ships, herds, armies, market, trade, pilotMaritime, diagnostics };
 })();
