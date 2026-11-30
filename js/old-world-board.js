@@ -1864,11 +1864,15 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   };
   const camps = works.camps ?? [];
   for (let k = 0; k + 2 < camps.length; k += 3) camp(ox + camps[k], oz + camps[k + 1], Math.max(3, Math.min(9, Math.round(camps[k + 2] / 4))), CITY_PAINT.BROWN, 107 + k);
+  // A host within a town's walls, or among its houses where it has none, is quartered in them and pitches no camp; its
+  // standard flies there only where its people raise one of cloth, which the earthen towns of the Americas do not.
+  const quarteredIn = (x, z) => places.find((pl) => (pl.wall?.rad?.length || pl.reach > 0 || pl.radius > 0) && Math.hypot(x - pl.x, z - pl.z) <= placeWallRadiusAt(pl, x, z)) ?? null;
   (works.armies ?? []).forEach((host, at) => {
     const x = ox + host.x, z = oz + host.z;
     if (!dry(x, z)) return;
-    slight(CITY_TYPE.STANDARD, x, heightAt(x, z), z, boardHashUnit(at, 109) * Math.PI, BOARD_CLOTHS[(host.house | 0) % BOARD_CLOTHS.length] + 0.6); built.standards++;
-    camp(x, z, Math.max(4, Math.min(24, Math.round(host.men / 25))), CITY_PAINT.LINEN, 113 + at);
+    const town = quarteredIn(x, z);
+    if (!town?.earthen) { slight(CITY_TYPE.STANDARD, x, heightAt(x, z), z, boardHashUnit(at, 109) * Math.PI, BOARD_CLOTHS[(host.house | 0) % BOARD_CLOTHS.length] + 0.6); built.standards++; }
+    if (!town) camp(x, z, Math.max(4, Math.min(24, Math.round(host.men / 25))), CITY_PAINT.LINEN, 113 + at);
   });
   // A work in hand. On a building that stands (its fabric being mended, raised or rebuilt): a scaffold against its
   // back, a side or its front, whichever is clear, its frame to the wall. On open ground (something new): scaffold

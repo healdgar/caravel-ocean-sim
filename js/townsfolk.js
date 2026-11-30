@@ -9,7 +9,7 @@
 import { requestOnce } from './gpu-program-cache.js';
 import { colonialGroomMask, reconcileColonialGroomAndComp, indigenousArchetypeForCulture, CREW_ACTOR_FLOATS } from './crew.js';
 import { packCrewFaceW, townComponentMaskForLook } from './crew-components.js';
-import { DRESS_MASK_SCALE, indigenousDress } from './indigenous-dress.js';
+import { DRESS_MASK_SCALE, indigenousDress, portFolkCulture } from './indigenous-dress.js';
 import { bakeTownClips } from './town-clips.js';
 import { buildStreetMountSeeds, getLivestockHerdsForDevice, STREET_MOUNT_FLAG } from './herds.js';
 import { TOWN_SHOTS_WORDS, createTownShots } from './town-shots.js';
@@ -187,7 +187,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
   // Each culture's pair of continuum bodies, fetched once. A town of it is not drawn until its pair has come, and is
   // laid then. A pair that is not baked is an error that names its files, and that town's people are not drawn.
   const pairs = new Map([['', { bodies: colonial, error: null }]]);
-  const cultureOf = (port) => (port?.hasIndigenousSettlement && !port.hasColonialPort ? indigenousArchetypeForCulture(port.indigenousSettlement?.cultureId) : null);
+  const cultureOf = (port) => { const people = portFolkCulture(port); return people == null ? null : indigenousArchetypeForCulture(people); };
   const pairFor = (culture) => {
     const key = culture ?? '';
     if (!pairs.has(key)) {
@@ -240,7 +240,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     dispose();
     const streets = port?.streets;
     if (!streets?.people) return;
-    const indigenous = Boolean(port.hasIndigenousSettlement && !port.hasColonialPort);
+    const folkCulture = portFolkCulture(port), indigenous = folkCulture != null;
     // Laid when its pair comes.
     const bodies = pairFor(cultureOf(port));
     if (!bodies) return;
@@ -261,7 +261,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
     const walkers = buffer('townsfolk walkers', walkerFloats, B.STORAGE);
     const route = buffer('townsfolk routes', streets.samples, B.STORAGE);
-    const looks = buffer('townsfolk looks', townLooks(random, indigenous, port.indigenousSettlement?.cultureId), B.STORAGE);
+    const looks = buffer('townsfolk looks', townLooks(random, indigenous, folkCulture), B.STORAGE);
     const placed = device.createBuffer({ label: 'townsfolk placed', size: slots * TOWN_PLACED_BYTES, usage: B.STORAGE });
     const joints = device.createBuffer({ label: 'townsfolk joints', size: slots * TOWN_JOINT_BYTES, usage: B.STORAGE });
     const actors = device.createBuffer({ label: 'townsfolk actors', size: slots * TOWN_ACTOR_BYTES, usage: B.STORAGE });

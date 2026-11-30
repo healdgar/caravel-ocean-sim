@@ -124,3 +124,9 @@ export function indigenousDress(cultureId, sex, index, { role = '', elite = DRES
     elite,
   };
 }
+
+// The people a port's own folk are of: its native settlement's culture where no colonial port stands there, else null
+// (a colonial port's). Its townsfolk are drawn by it, and so is a mate chosen there, wherever they go after.
+export function portFolkCulture(port) {
+  return port?.hasIndigenousSettlement && !port.hasColonialPort ? (port.indigenousSettlement?.cultureId ?? 'unknown') : null;
+}

@@ -15,10 +15,12 @@ export const MATE_SETS_OFF_M = 2.4, MATE_STOPS_M = 1.5, MATE_WALK_MS = 1.5, MATE
 // Farther than this they are not walked to but found beside the captain (who came ashore, or was carried off).
 const MATE_LOST_M = 36, MATE_STUCK_S = 2.5, MATE_RECENTRE_M = 300;
 
-// The figure of `person` ({id, name, sex: 'm' | 'f', age, role}) and the captain ashore, in one small garrison.
+// The figure of `person` ({id, name, sex: 'm' | 'f', age, role, people}) and the captain ashore, in one small
+// garrison. `people` is the culture of the native town they were chosen in (js/indigenous-dress.js portFolkCulture),
+// or null for a colonial port's: they are drawn as their people are, and wear the seaman's coat only if colonial.
 export function createMateFigure(person, shipCaptain = null) {
-  const figure = createDeckhand();
-  Object.assign(figure, { id: 'first-mate', role: 'First mate', stationKind: 'mate', garrison: true, indigenous: false, modelVariant: 'colonial', crewIndex: 0,
+  const figure = createDeckhand(), people = person.people ?? null;
+  Object.assign(figure, { id: 'first-mate', role: 'First mate', stationKind: 'mate', garrison: true, indigenous: people != null, cultureId: people, modelVariant: 'colonial', crewIndex: 0,
     time: 0, walkTime: 0, walk: 0, brace: 0, work: 0, yaw: 0, visible: false, shirt: [...MATE_COAT], trousers: [...MATE_BREECHES], dress: 0, stuck: 0, placed: false });
   garrisonEnlist(figure, { ...person, of: 'mate' });
   const captainFigure = createDeckhand();
@@ -31,8 +33,15 @@ export function createMateFigure(person, shipCaptain = null) {
     skin: shipCaptain?.skin ? [...shipCaptain.skin] : captainFigure.skin,
     hair: shipCaptain?.hair ? [...shipCaptain.hair] : captainFigure.hair,
     hat: shipCaptain?.hat ? [...shipCaptain.hat] : captainFigure.hat,
+    face: shipCaptain?.face ? [...shipCaptain.face] : captainFigure.face,
     dress: 0, placed: false,
   });
+  // A captain whose ship brings no look of theirs wears one of the company's faces, under their own name and post.
+  if (!captainFigure.skin || !captainFigure.hair || !captainFigure.face) {
+    const { name, role, stationKind } = captainFigure;
+    garrisonEnlist(captainFigure, { id: 1, name, sex: captainFigure.sex === 'male' ? 'm' : 'f' });
+    Object.assign(captainFigure, { name, role, stationKind, soul: null });
+  }
   const port = { instances: [{ prefabId: 'first-mate' }], center: { x: 0, z: 0 } };
   const garrison = { port, origin: [0, 0, 0], soldiers: [figure, captainFigure], byBuilding: new Map(), units: [], time: 0, dateMs: null, watch: null };
   port.garrison = garrison;

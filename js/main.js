@@ -121,6 +121,7 @@ import { createFolkCard, folkCardFacts, folkSoulOfTitle } from './folk-card.js';
 import { createBuildingCard } from './building-card.js';
 import { createStoryteller, mateShortlist, storytellerScene } from './storyteller.js';
 import { createMateFigure, mateDoing, stepMateFigure } from './first-mate.js';
+import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
 import { WALKER_WORDS, townSolids } from './town-streets.js';
 import { worldBodiesForDevice } from './world-bodies.js';
@@ -5733,7 +5734,7 @@ async function main() {
       if(was?.board===board)await life.disembark(was.id).catch(error=>console.warn('The old mate and the model:',error));
     }
     const scene=await storyPerson(id);
-    firstMate={id,name:scene.person.name,sex:scene.person.sex,age:Math.floor(scene.person.age),role:same?was.role:scene.person.role,port:storyPort(),board,since:same?was.since:life.status?.date??'',about:mateAbout(scene.card)};
+    firstMate={id,name:scene.person.name,sex:scene.person.sex,age:Math.floor(scene.person.age),role:same?was.role:scene.person.role,port:storyPort(),board,people:portFolkCulture(terrain?.port),since:same?was.since:life.status?.date??'',about:mateAbout(scene.card)};
     if(!careerStore.write({mate:firstMate}))try{sessionStorage.setItem(MATE_KEPT,JSON.stringify(firstMate));}catch{/* a private window: the mate is kept while the page is */}
     // Their figure is made afresh, and the streets are laid again without them.
     mateAshore=null;folkPlan.at=-Infinity;folkPlan.day=-1;

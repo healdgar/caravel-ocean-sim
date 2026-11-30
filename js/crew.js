@@ -1898,6 +1898,14 @@ function garrisonMuster(watch) {
 }
 export function garrisonEnlist(s, person) {
   const sex = person.sex === 'f' ? 'female' : 'male', faces = CREW_IDENTITIES.filter((one) => one.sex === sex);
+  // One of a native people (a native fort's post, or a mate chosen in their town) is drawn as their people are, in
+  // their culture's dress and their own of its looks; anyone else wears one of the company's faces.
+  if (s.indigenous) {
+    const look = indigenousDress(s.cultureId, sex, Math.abs(person.id | 0), { role: s.role ?? '' });
+    Object.assign(s, { soul: person, name: person.name, sex, modelVariant: `indigenous-${sex}`, shirt: look.shirt, trousers: look.trousers, skin: look.skin, hair: look.hair, face: look.face, dress: look.mask, compMask: 0 });
+    s.scale.fill((sex === 'female' ? 1.04 : 1.02) * (1 + (((s.crewIndex ?? 0) % 3) - 1) * 0.02));
+    return s;
+  }
   const identity = faces[Math.abs(person.id | 0) % faces.length], look = CREW_APPEARANCES[identity.id];
   Object.assign(s, { soul: person, name: person.name, sex, identityId: identity.id, skin: crewLinearColour(look.skin), hair: crewLinearColour(look.hair), face: [...look.face] });
   const idx = s.crewIndex ?? 0;
@@ -2497,7 +2505,9 @@ export async function createFortSoldiers({
   function syncPort(nextPort) {
     activePort = nextPort;
     posesDirty = true;
-    if (!portPostBuildings(nextPort).length) {
+    // A port's posts are its works and walls; a party that brings its own garrison (the mate and captain ashore,
+    // js/first-mate.js) stands wherever it is.
+    if (!nextPort?.garrison?.soldiers?.length && !portPostBuildings(nextPort).length) {
       garrison = null;
       for (const b of batches) b.people = [];
       return;

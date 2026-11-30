@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { storytellerAddress, mateShortlist, storytellerScene, createStoryteller, MATE_CALLINGS, STORYTELLER_PORT } from '../js/storyteller.js';
 import { createMateFigure, stepMateFigure, mateDoing, MATE_SETS_OFF_M, MATE_STOPS_M, MATE_RUN_MS } from '../js/first-mate.js';
+import { portFolkCulture, indigenousDress } from '../js/indigenous-dress.js';
 
 test('a pairing code leads to this machine and nowhere else', () => {
   assert.equal(storytellerAddress('abcde3'), `ws://127.0.0.1:${STORYTELLER_PORT + 3}/?code=ABCDE3`);
@@ -159,11 +160,23 @@ test('with no storyteller by, the mate answers the captain\'s questions from the
   assert.deepEqual(bare.topics, []); assert.equal(await bare.ask({ id: 'port', label: 'x' }), false); assert.equal(bare.lines.length, 0);
 });
 
+test('a mate chosen in a native town is drawn as their people are; one chosen in a colonial port wears the seaman\'s coat', () => {
+  const stadacona = { hasIndigenousSettlement: true, hasColonialPort: false, indigenousSettlement: { cultureId: 'abenaki-algonquian' } };
+  const havana = { hasIndigenousSettlement: true, hasColonialPort: true, indigenousSettlement: { cultureId: 'taino-greater-antilles' } };
+  assert.equal(portFolkCulture(stadacona), 'abenaki-algonquian'); assert.equal(portFolkCulture(havana), null); assert.equal(portFolkCulture(null), null);
+  const native = createMateFigure({ id: 77, name: 'Taignoagny', sex: 'm', age: 24, role: 'hunter', people: portFolkCulture(stadacona) }).figure;
+  const look = indigenousDress('abenaki-algonquian', 'male', 77, { role: 'First mate' });
+  assert.equal(native.indigenous, true); assert.equal(native.cultureId, 'abenaki-algonquian'); assert.equal(native.modelVariant, 'indigenous-male');
+  assert.deepEqual([native.skin, native.hair, native.face, native.dress, native.compMask], [look.skin, look.hair, look.face, look.mask, 0], 'their people\'s skin, hair and dress, and no beard');
+  const colonial = createMateFigure({ id: 77, name: 'Rui', sex: 'm', age: 30, people: portFolkCulture(havana) }).figure;
+  assert.equal(colonial.indigenous, false); assert.equal(colonial.modelVariant, 'colonial'); assert.notDeepEqual(colonial.skin, look.skin);
+});
+
 test('ashore the mate walks a step behind the captain, runs to catch up, goes round what is shut, and is put away aboard', () => {
   const mate = createMateFigure({ id: 4821, name: 'Elvira Bueno', sex: 'f', age: 38, role: 'fisher' });
   const s = mate.figure;
   assert.equal(s.name, 'Elvira Bueno'); assert.equal(s.sex, 'female'); assert.equal(s.soul.id, 4821); assert.equal(s.visible, false);
-  assert.equal(mate.garrison.soldiers.length, 1); assert.equal(mate.port.garrison, mate.garrison);
+  assert.deepEqual(mate.garrison.soldiers.map((one) => one.stationKind), ['mate', 'captain'], 'the mate, and the captain ashore'); assert.equal(mate.port.garrison, mate.garrison);
   const ground = (x, z) => 3 + x * 0.01, open = () => true;
   const captain = { x: 5000, z: -7000, yaw: 0 };
   // First step ashore: placed beside the captain (behind them: the captain looks along -z), the garrison brought to them.
