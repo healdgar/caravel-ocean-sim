@@ -208,6 +208,33 @@ fn meadowBladeAmount(cover: vec4f, ground: MeadowGround) -> f32 {
   let open = select(smoothstep(0.06, 0.55, cover.r), smoothstep(0.02, 0.2, cover.r), ground.code != 0u);
   return min(1.0, open * (1.0 - 0.7 * ground.litter) + ground.litter);
 }
+// A row crop's plant (a vine at its stake, a stalk of maize) stands about the middle of its place along its row, a
+// little off it and a little larger or smaller than its neighbours by its own lot, its foot an oval of the area the
+// row's planted share and the plant's share of its place give it: the crop covers its ground as a lattice of
+// rectangles did, plant by plant. Each oval keeps within its place. 'p' is across the rows and along them.
+fn meadowPlantOval(cell: vec2i, m: MeadowMix) -> vec4f { // its middle (across, along) and its half-widths
+  let h = meadowHash2(cell);
+  let lot = vec3f(f32(h & 1023u), f32((h >> 10u) & 1023u), f32((h >> 20u) & 1023u)) / 1023.0;
+  let place = vec2f(m.rows.x, m.plants.x);
+  let semi = min(0.5641896 * vec2f(m.rows.y, m.plants.y) * place * (0.88 + 0.24 * lot.z), 0.5 * place); // 0.5641896 = 1 / sqrt(pi): an oval of the rectangle's area
+  return vec4f((vec2f(cell) + 0.5 + (lot.xy - 0.5) * vec2f(0.3, 1.2) * (0.5 - semi / place)) * place, semi);
+}
+// How much of a footprint 'span' metres wide about 'p' sees a plant: the ground there is hidden where the line of sight,
+// falling 'lean' further over the ground (across, along) as it passes down through the crop, meets a plant's oval on
+// the way. A plant of this place, or of the one the line of sight ends over, or between.
+fn meadowPlantSeen(p: vec2f, lean: vec2f, span: f32, m: MeadowMix) -> f32 {
+  let place = vec2f(m.rows.x, m.plants.x);
+  var seen = 0.0;
+  for (var k = 0; k < 3; k++) {
+    let o = meadowPlantOval(vec2i(floor((p + lean * 0.5 * f32(k)) / place)), m);
+    let a = (p - o.xy) / o.zw;
+    let d = lean / o.zw;
+    let t = clamp(-dot(a, d) / max(dot(d, d), 1e-8), 0.0, 1.0);
+    let edge = (length(a + d * t) - 1.0) * min(o.z, o.w); // metres outside the oval, nearly
+    seen = max(seen, clamp(0.5 - edge / max(span, 1e-4), 0.0, 1.0));
+  }
+  return seen;
+}
 fn meadowBladeChoose(at: vec2f, cover: vec4f, ground: MeadowGround, pickLitter: f32, pickMix: f32) -> MeadowChoice {
   let worked = ground.code != 0u;
   let amount = meadowBladeAmount(cover, ground);
@@ -225,9 +252,9 @@ fn meadowBladeChoose(at: vec2f, cover: vec4f, ground: MeadowGround, pickLitter: 
   let across = dot(at, vec2f(-along.y, along.x));
   if (m.rows.z > 0.0 && fract(across / m.rows.z) * m.rows.z < m.rows.w) { return MeadowChoice(0u, 0.0); }
   if (m.rows.x > 0.0) {
-    let inRow = abs(fract(across / m.rows.x) - 0.5) * 2.0 < m.rows.y;
-    let onPlant = (m.plants.x <= 0.0) || (abs(fract(dot(at, along) / m.plants.x) - 0.5) * 2.0 < m.plants.y);
-    if (!(inRow && onPlant)) {
+    var planted = abs(fract(across / m.rows.x) - 0.5) * 2.0 < m.rows.y;
+    if (m.plants.x > 0.0) { planted = meadowPlantSeen(vec2f(across, dot(at, along)), vec2f(0.0), 0.0, m) >= 0.5; }
+    if (!planted) {
       if (m.span.z == MEADOW_NO_MIX) { return MeadowChoice(0u, 0.0); }
       mixAt = MEADOW_GROUND_MIX + m.span.z;
     }
@@ -797,10 +824,18 @@ fn meadowBladeRowShare(at: vec2f, ground: MeadowGround, foot: f32, up: f32, towa
     // A row is planted about the middle of its spacing, a plant about the middle of its place along the row; each
     // hides as much more of the ground beyond it as the line of sight leans past it there.
     let row = m.rows.y * m.rows.x;
-    share *= meadowBandShare(across - (0.5 - 0.5 * m.rows.y) * m.rows.x + max(leanAcross, 0.0), m.rows.x, min(row + abs(leanAcross), m.rows.x), spanAcross);
-    if (m.plants.x > 0.0) {
+    let rows = meadowBandShare(across - (0.5 - 0.5 * m.rows.y) * m.rows.x + max(leanAcross, 0.0), m.rows.x, min(row + abs(leanAcross), m.rows.x), spanAcross);
+    if (m.plants.x <= 0.0) {
+      share *= rows;
+    } else {
+      // A pixel that spans its plants, or looks so low that the crop's lean runs past them, sees them by their share
+      // of the ground; one finer than a plant, looking down through the crop, sees each plant's own oval (meadowPlantSeen).
       let plant = m.plants.y * m.plants.x;
-      share *= meadowBandShare(dot(at, along) - (0.5 - 0.5 * m.plants.y) * m.plants.x + max(leanAlong, 0.0), m.plants.x, min(plant + abs(leanAlong), m.plants.x), spanAlong);
+      let areal = rows * meadowBandShare(dot(at, along) - (0.5 - 0.5 * m.plants.y) * m.plants.x + max(leanAlong, 0.0), m.plants.x, min(plant + abs(leanAlong), m.plants.x), spanAlong);
+      let fine = 1.0 - smoothstep(0.25, 0.75, max((spanAcross + abs(leanAcross)) / m.rows.x, (spanAlong + abs(leanAlong)) / m.plants.x));
+      var oval = areal;
+      if (fine > 0.0) { oval = meadowPlantSeen(vec2f(across, dot(at, along)), vec2f(leanAcross, leanAlong), 0.5 * (spanAcross + spanAlong), m); }
+      share *= mix(areal, oval, fine);
     }
   }
   return share;
