@@ -64,6 +64,10 @@ export function continuumKindsWGSL(kinds = continuumKinds()) {
   const cases = (call) => kinds.map(({ kind, name }) => `case ${kind}u:{out=continuum${name}${call};}`).join('');
   const scaleCases = kinds.filter((k) => k.errorScale).map(({ kind, name }) => `case ${kind}u:{out=continuum${name}ErrorScale(record,data,toEye);}`).join('');
   return kinds.map(({ wgsl }) => wgsl()).join('\n') + /* wgsl */`
+// The eye, in the scene's frame, and the focal length in pixels: what a cut is judged by, and a pose may read (a bare
+// crown's leaves stand for the twigs its cut has dropped, js/wgsl/continuum-wind.js).
+fn continuumEye()->vec3f { return F.camPos.xyz-continuumShift(); }
+fn continuumFocal()->f32 { return F.screen.y/max(2.0*length(F.camUp.xyz),1e-4); }
 fn continuumPose(record:ContinuumRecord,part:u32,vertex:u32,p:ContinuumPosed)->ContinuumPosed {
   var out=p;let data=continuumKindData(record);
   switch(continuumKindOf(record)){${cases('Pose(record,data,part,vertex,p)')}default:{out.hidden=true;}}
@@ -135,7 +139,7 @@ fn continuumShardedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
 // instance is the type's sphere, its record's reach taking in its pieces in the air and on the ground.
 fn continuumShardedSphere(record:ContinuumRecord,data:u32,part:u32,sphere:vec4f)->vec4f {
   if(part==CONTINUUM_WHOLE){return sphere;}
-  var at:ContinuumPosed;at.position=sphere.xyz;at.normal=vec3f(0.0,1.0,0.0);at.hidden=false;at.wear=0.0;
+  var at:ContinuumPosed;at.position=sphere.xyz;at.normal=vec3f(0.0,1.0,0.0);at.hidden=false;at.wear=0.0;at.thinned=0.0;
   let posed=continuumShardedFlight(data,part,at);
   return vec4f(posed.position,select(sphere.w,-1.0,posed.hidden));
 }

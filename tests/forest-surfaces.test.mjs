@@ -62,9 +62,11 @@ test('cohorts that wear the same maps share one layer, and each still gets its o
     const row=Array.from(surfaces.optics.subarray(index*FOREST_MATERIAL_FLOATS,(index+1)*FOREST_MATERIAL_FLOATS)),layer=set.families[row[8]]?.layers[row[9]];
     assert.ok(layer&&[layer.material,...(layer.shares??[])].includes(index),`material ${index} points at a layer baked from other maps`);
     assert.ok(Math.abs(row[0]-material.roughness)<1e-6);
-    // A bark carries its kind's measured bark and twigs, each w 1, where its kind has them; a wound or a leaf neither.
-    const kind=material.name==='bark'?FOREST_BARK[speciesOf[index]]:null,row4=(v,w)=>(v?[...v,w]:[0,0,0,0]);
-    assert.deepEqual(row.slice(12).map(v=>+v.toFixed(4)),[...row4(kind?.bark,1),...row4(kind?.twig,kind?.wraps??1)],`material ${index} (${speciesOf[index]} ${material.name})`);
+    // A bark carries its kind's measured bark and twigs, where its kind has them; a leaf the twigs it hangs on, which a
+    // bare crown's leaves draw where its cut has dropped them; a wound neither.
+    const kind=FOREST_BARK[speciesOf[index]],bark=material.name==='bark',leaf=material.name.startsWith('foliage');
+    const row4=(v,w)=>(v?[...v,w]:[0,0,0,0]);
+    assert.deepEqual(row.slice(12).map(v=>+v.toFixed(4)),[...row4(bark?kind?.bark:null,1),...row4(bark||leaf?kind?.twig:null,kind?.wraps??1)],`material ${index} (${speciesOf[index]} ${material.name})`);
   }
 });
 

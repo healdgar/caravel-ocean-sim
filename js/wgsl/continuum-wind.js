@@ -46,6 +46,12 @@ export const CONTINUUM_WIND_POSE = 3;
 export const CONTINUUM_WIND_DRAPED_POSE = 4;
 // Bones a skeleton holds at most, and its block in the pose buffer: its reach, then two vec4f a bone.
 export const CONTINUUM_WIND_BONES = 32;
+// How much of a leafy crown's cover a bare one's twigs keep, and the cut error (the type's metres) over which a tree's
+// cut drops its twigs: the forest packs' bakes keep all of a tree's twigs to 1.2 cm and nearly none past 7 cm (half at
+// about 3 cm; scripts/measure-forest-twig-cut.mjs). Past that their cover passes to the leaves they bore, each keeping
+// as much as keeps the crown CONTINUUM_CROWN_BARE of its leafy cover (js/wgsl/continuum-cut.js continuumThinnedShare).
+export const CONTINUUM_CROWN_BARE = 0.3;
+export const CONTINUUM_TWIG_CUT = Object.freeze([0.012, 0.07]);
 export const CONTINUUM_WIND_SKELETON = 1 + 2 * CONTINUUM_WIND_BONES;
 // How far a leaf's tip flutters at most, in metres of the world.
 export const CONTINUUM_WIND_FLUTTER = 0.032;
@@ -119,6 +125,16 @@ fn continuumLeafSeasonColour(record:ContinuumRecord,s:ContinuumLeafSeason)->vec4
 fn continuumLeafInSeason(own:vec3f,season:vec4f)->vec3f {
   let luma=dot(own,vec3f(0.2126,0.7152,0.0722));
   return mix(own,season.rgb*clamp(luma/CONTINUUM_LEAF_LUMA,0.3,2.5),clamp(season.w,0.0,1.0));
+}
+// The share of its own cover an out-of-season leaf keeps for the twigs its cut has dropped: none where the cut still
+// draws them, and where it draws none as much as keeps the crown CONTINUUM_CROWN_BARE of its leafy cover, as its far
+// body's does.
+const CONTINUUM_CROWN_BARE=${CONTINUUM_CROWN_BARE};
+const CONTINUUM_TWIG_CUT=vec2f(${CONTINUUM_TWIG_CUT[0]},${CONTINUUM_TWIG_CUT[1]});
+fn continuumCrownTwigs(record:ContinuumRecord)->f32 {
+  let model=continuumTypeOf(record);
+  let error=continuumView.scene.x*length(record.place.xyz-continuumEye())/max(continuumFocal()*continuumScale(record),1e-4);
+  return continuumThinnedShare(model,CONTINUUM_CROWN_BARE)*smoothstep(CONTINUUM_TWIG_CUT.x,CONTINUUM_TWIG_CUT.y,error);
 }
 // A cluster point's leaf lot, read from its wind word.
 fn continuumLeafLotAt(record:ContinuumRecord,vertex:u32)->f32 { return continuumLeafLot(record,continuumStreamWord(${CONTINUUM_HEADER.wind}u,${wind.bit}u,${wind.words}u,vertex,0u)); }
@@ -280,7 +296,12 @@ fn continuumWindPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Conti
   var out=p;
   // A leaf of its clusters out of season is not there (its far body's crown thins as a whole, by its material).
   if((word>>31u)!=0u&&record.spare.y!=0u&&vertex<continuumType(continuumTypeOf(record),${CONTINUUM_TYPE.chainVertices}u)){
-    if(!continuumLeafSeason(record,continuumLeafLot(record,word)).on){out.hidden=true;return out;}
+    if(!continuumLeafSeason(record,continuumLeafLot(record,word)).on){
+      // Where the cut has dropped the twigs it hung on, it stands for them, as thin a cover as they keep.
+      let twigs=continuumCrownTwigs(record);
+      if(twigs<=0.0){out.hidden=true;return out;}
+      out.thinned=twigs;
+    }
   }
   if(form==${F.FELLED}u){
     if(p.position.y>held.x){let hinge=vec3f(0.0,held.x,0.0);out.position=hinge+continuumWindFall(p.position-hinge,held.y,held.z);out.normal=continuumWindFall(p.normal,held.y,held.z);}

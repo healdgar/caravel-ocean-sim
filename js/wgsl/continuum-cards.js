@@ -489,14 +489,16 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   }
 
   // Solid architectural & vessel cards sharpen interior coverage at low mip levels to avoid MSAA stipple on walls/hulls,
-  // while preserving smooth anti-aliased edges and exact area-preserving coverage at far mip levels.
+  // while preserving smooth anti-aliased edges and exact area-preserving coverage at far mip levels. A tree's leaf
+  // clumps sharpen a little; its bare crown, a haze of twigs, keeps the cover it was baked with.
+  let bareTile=v.season.x!=0xffffffffu&&layerU==v.season.x;
   var effAlpha=alpha;
   let crispW=1.0-smoothstep(1.0,2.8,mipF);
   if(tintMode==${CONTINUUM_CARD_TINT_CITY}u){
     effAlpha=mix(alpha,smoothstep(0.16,0.68,alpha),crispW);
   }else if(tintMode==${CONTINUUM_CARD_TINT_VESSEL}u){
     effAlpha=mix(alpha,smoothstep(0.08,0.45,alpha),crispW);
-  }else if(tintMode==${CONTINUUM_CARD_TINT_FOREST}u){
+  }else if(tintMode==${CONTINUUM_CARD_TINT_FOREST}u&&!bareTile){
     effAlpha=mix(alpha,smoothstep(0.10,0.56,alpha),crispW*0.78);
   }
   let cardSeed=continuumHash(v.coverage.z^0x4cf5ad43u);
@@ -518,9 +520,10 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   var shadowVis=vec3f(1.0);
 
   if(tintMode==${CONTINUUM_CARD_TINT_FOREST}u){
+    // The tree's tint greens or browns its leaves; its wood takes only how light it is (js/wgsl/forest-continuum.js).
     let tint=unpack4x8unorm(v.info.z).rgb*2.0;
-    albedo*=tint;
     let isLeaf=clamp(matFlag,0.0,1.0);
+    albedo*=mix(vec3f(dot(tint,vec3f(0.2126,0.7152,0.0722))),tint,isLeaf);
     // Its leaves young, turned or browning, as its near leaves are.
     if(v.season.y!=0u){let season=unpack4x8unorm(v.season.y);albedo=mix(albedo,continuumLeafInSeason(albedo,vec4f(season.rgb*season.rgb,season.w)),isLeaf);}
     let backlit=max(-nDotL,0.0)*0.30*isLeaf;

@@ -28,10 +28,13 @@ export const FOREST_BARK = Object.freeze({
 });
 
 // Each of a pack's materials, in their order: { bark, twig, wraps } of its kind where it is a bark, bark or twig null
-// where the kind has none; null for any other material.
+// where the kind has none; its foliage the twigs it hangs on ({ bark: null, twig, wraps }), which a bare crown's
+// leaves draw where its cut has dropped them (js/wgsl/continuum-wind.js continuumCrownTwigs); null for any other.
 export function forestBarkOfMaterials(prototypes) {
   return prototypes.flatMap((p) => p.nativeMaterials.map((m) => {
-    const kind = m.name === 'bark' ? FOREST_BARK[p.species] : null;
-    return kind ? { bark: kind.bark ?? null, twig: kind.twig ?? null, wraps: kind.wraps ?? 1 } : null;
+    const kind = FOREST_BARK[p.species];
+    if (kind && m.name === 'bark') return { bark: kind.bark ?? null, twig: kind.twig ?? null, wraps: kind.wraps ?? 1 };
+    if (kind?.twig && m.name.startsWith('foliage')) return { bark: null, twig: kind.twig, wraps: kind.wraps ?? 1 };
+    return null;
   }));
 }

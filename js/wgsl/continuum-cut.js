@@ -140,8 +140,10 @@ struct ContinuumView {
   cardErrors:vec4f          // what a card of each level can be in error, in its type's metres
 };
 struct ContinuumPoint { position:vec3f, normal:vec3f, high:u32, word:u32 };
-// A point as its kind poses it, in its type's own metres; wear (0 to ${CONTINUUM_SURFACE_RANGE}) how worn it is.
-struct ContinuumPosed { position:vec3f, normal:vec3f, wear:f32, hidden:bool };
+// A point as its kind poses it, in its type's own metres; wear (0 to ${CONTINUUM_SURFACE_RANGE}) how worn it is;
+// thinned, 0 for a point drawn as it is, or the share of its cover it keeps where it stands for finer parts its cut has
+// dropped (a bare crown's leaves for its twigs, js/wgsl/continuum-wind.js continuumCrownTwigs): the eye passes the rest.
+struct ContinuumPosed { position:vec3f, normal:vec3f, wear:f32, hidden:bool, thinned:f32 };
 // One corner of an entry: posed, its material's words, the atlas vertex its side streams are read by, and its
 // optical moments (ContinuumOptic).
 struct ContinuumCorner { posed:ContinuumPosed, high:u32, word:u32, vertex:u32, shown:bool, optics:vec4f, albedo:vec4f };
@@ -221,7 +223,7 @@ fn continuumAncestor(model:u32,vertex:u32,step:u32)->u32 {
   }
   return v;
 }
-fn continuumUnposed(position:vec3f,normal:vec3f)->ContinuumPosed { var p:ContinuumPosed;p.position=position;p.normal=normal;p.wear=0.0;p.hidden=false;return p; }
+fn continuumUnposed(position:vec3f,normal:vec3f)->ContinuumPosed { var p:ContinuumPosed;p.position=position;p.normal=normal;p.wear=0.0;p.hidden=false;p.thinned=0.0;return p; }
 // A far body's optical moments (rule 3.3; js/continuum-bake.js continuumFarOptics): what a line of sight meets of the
 // body the far surface stands for. normal: the mean of what it sees, leaning to the far surface's own as that
 // disagrees; optics: x the sky that reaches what it sees, y the optical depth it is seen at, z the share of light
@@ -251,6 +253,13 @@ fn continuumFarAge(model:u32,v:u32,when:f32)->f32 {
 }
 // The whole body's moments, which its splat wears.
 fn continuumBodyOptic(model:u32)->ContinuumOptic { return continuumFarOptic(model,continuumType(model,${CONTINUUM_TYPE.chainVertexCount}u),0.0); }
+// The share of its own cover each part of a body keeps so that the whole keeps 'keep' of its own: parts strewn through
+// it at random pass a line of sight as e^-depth, so a share a of each passes e^-a·depth, and a body that passes the
+// share its moments say (z) keeps 1-e^-a·depth = keep·(1-e^-depth). A bare crown's leaves stand so for its twigs.
+fn continuumThinnedShare(model:u32,keep:f32)->f32 {
+  let through=clamp(continuumBodyOptic(model).optics.z,0.01,0.99);
+  return log(1.0-keep*(1.0-through))/log(through);
+}
 // One corner of the far body at a step, on its way to where the next collapse takes it, grown along its normals by
 // what the collapses have taken off the outline, then posed. Its word is its triangle's; its normal and moments are
 // its vertex's, morphed with it.
@@ -369,7 +378,6 @@ fn continuumReserve(list:u32,count:u32)->u32 {
   return continuumView.lists[list].x+at;
 }
 fn continuumChunks(model:u32,step:u32)->u32 { return (continuumStepWord(model,step,0u)+${CONTINUUM_CHUNK_TRIANGLES - 1}u)/${CONTINUUM_CHUNK_TRIANGLES}u; }
-fn continuumFocal()->f32 { return F.screen.y/max(2.0*length(F.camUp.xyz),1e-4); }
 // The pixel error of an instance's cut at level j, as a multiple of its own.
 fn continuumLevel(j:u32)->f32 { return f32(1u<<j); }
 // How near an instance stands, for the plan: the important first, then the rest a quarter octave of distance from
@@ -1005,6 +1013,7 @@ struct ContinuumSurface {
   normal:vec3f,  // its normal, turned and of unit length
   high:u32, word:u32,
   wear:f32,      // how worn it is: its kind's wear (a shard's scorch) or its surface stream's, whichever is more
+  thinned:f32,   // 0, or the share of its cover it keeps standing for parts its cut dropped (ContinuumPosed)
   corner:vec2f,  // a splat's corner: (0, 2) at its apex, (±√3, -1) at its base
   optics:vec4f,  // its optical moments (ContinuumOptic): a cluster's CONTINUUM_NEAR_OPTICS, a splat's its whole body's
   albedo:vec4f,  // the far body's albedo moment, where its family gave one (a cluster's: zero)
@@ -1029,8 +1038,6 @@ fn continuumClipPulled(world:vec3f,pull:f32)->vec4f {
   return F.viewProj*vec4f(earthCurve(relative*max(1.0-pull/max(length(relative),1e-3),0.05),F.camPos.y),1.0);
 }
 fn continuumClip(world:vec3f)->vec4f { return F.viewProj*vec4f(earthCurve(world+continuumShift()-F.camPos.xyz,F.camPos.y),1.0); }
-// The eye, in the scene's frame.
-fn continuumEye()->vec3f { return F.camPos.xyz-continuumShift(); }
 // A corner of a cluster or far-body entry as a material reads it, or false where the entry draws nothing there.
 fn continuumSurfaceOf(s:ptr<function,ContinuumSurface>,record:ContinuumRecord,what:u32,item:u32,vertex:u32,step:u32,morph:f32,lift:vec3f)->bool {
   var corner:ContinuumCorner;
@@ -1039,7 +1046,7 @@ fn continuumSurfaceOf(s:ptr<function,ContinuumSurface>,record:ContinuumRecord,wh
   if(!corner.shown){return false;}
   (*s).local=corner.posed.position;(*s).world=continuumPlace(record,(*s).local)+lift;(*s).normal=continuumTurnNormal(record,corner.posed.normal);
   (*s).high=corner.high;(*s).word=corner.word;(*s).vertex=corner.vertex;(*s).wear=max(corner.posed.wear,continuumSurfaceWear(corner.vertex));
-  (*s).optics=corner.optics;(*s).albedo=corner.albedo;
+  (*s).thinned=corner.posed.thinned;(*s).optics=corner.optics;(*s).albedo=corner.albedo;
   return true;
 }
 `;
@@ -1197,6 +1204,8 @@ struct ContinuumVisibilityVarying {
     let splat=continuumSplatCorner(record,continuumEye(),vertex,unpack2x16float(state.w).x);
     s.local=splat.local;s.world=splat.world+lift;s.normal=splat.toward;s.corner=splat.corner;pull=splat.pull;
   }else if(!continuumSurfaceOf(&s,record,what,item,vertex,state.y&65535u,bitcast<f32>(state.z),lift)){out.position=CONTINUUM_HIDDEN;return out;}
+  // A thinned surface lets the eye through: it hides nothing behind it.
+  if(s.thinned>0.0){out.position=CONTINUUM_HIDDEN;return out;}
   out.position=continuumClipPulled(s.world+vec3f(touched),pull);
   out.coverage=vec4u(what,select(state.x&65535u,continuumClusterYield(instance,state.x&65535u),what==CONTINUUM_CLUSTER_ENTRY),record.tag.z,continuumView.counts.y);
   return out;
