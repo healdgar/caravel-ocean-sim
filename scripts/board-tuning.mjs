@@ -99,6 +99,22 @@ export const BOARD_TUNING = Object.freeze([
     find: 'for(const p of cand.slice(0,160)){const h=detailHead(p).bh,',
     replace: `for(const p of cand.slice(0,${BOARD}?.abroad??160)){const h=detailHead(p).bh,`,
   },
+  {
+    why: 'A seat scaled past the source\'s capital is the capital of a country larger than the board, which the land laid out round it can neither feed nor supply: that country\'s estates send their rents in kind to the seat\'s lord, who sells them there and spends what they fetch with its crafts, so the city neither starves nor pays its coin away for bread.',
+    find: "simPart('tickShips',()=>tickShips());",
+    replace: "simPart('tickCountry',()=>tickCountry());simPart('tickShips',()=>tickShips());",
+  },
+  {
+    why: 'The country beyond the board, day by day (the entry above).',
+    find: 'function tickShips(){',
+    replace: `const BEYOND_GOODS=['grain','wool','timber']; // what the country's estates yield their lords: the corn of its plains, the fleeces of its flocks, the timber of its forests
+function tickCountry(){ // the country beyond the board: the seat stands for a capital as many times the source's as the board's seat says, and the land laid out round it feeds and works for one; the rest of its country lies beyond the board's edge, and its estates' rents come to the seat's lord in kind, by the roads and rivers, as the seat's market wants them: enough that it holds half a year of what it buys (reprice: no glut, no dearth), never more in a day than the country's share of a week's want. The lord sells them there and spends what they fetch with the seat's crafts and servants (tickUpkeep, the houses' month): the capital lives on the country's rents, and no coin leaves the realm for its bread
+  const k=${BOARD}?.seat??1,s=W.capital;if(!(k>1)||W.prehistory||!s||!(s.pop>0)||s.siegeBy||closedToTrade(s))return;const lord=lordAcct(s),share=1-1/k;
+  for(const g of BEYOND_GOODS){const E=s._dAvg&&s._dAvg[g]>0?s._dAvg[g]:s.pop*(g==='grain'?FOOD:NEED[g]||0)*30;if(!(E>0))continue;
+    const q=Math.min(E*6-avail(s,g,price(s,g)),E*share*7/30);if(!(q>0))continue;
+    s.stores[g]=(s.stores[g]||0)+q;offer(s,g,lord,q);if(g==='grain')lordGot(s,lord,q);}}
+function tickShips(){`,
+  },
 ]);
 
 // The tables in the order they are applied, each with the name SOURCE.json records its length under.

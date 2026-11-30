@@ -4003,8 +4003,9 @@ function craftMintRoom(s){const I=craftIndex(s),buildings=s.buildings||[];if(!I.
 function craftRoomValid(s,b,tr){if(!b||b.removed||b.state!=='sound'||b.s&&b.s!==s||b.abbey&&['mill','tannery'].includes(b.compoundKey))return false;const arch=TRADE_ARCH[tr];if(arch)return b.arch===arch||tr==='weaver'&&['house','longhouse','cot','shop','burgher'].includes(b.arch);if(tr==='miller')return b===s.mill||['mill','windmill'].includes(b.arch);return ['house','longhouse','burgher','shop','hall','cot'].includes(b.arch);}
 function craftRoomCapacity(b){return Math.max(1,Math.floor((b.w||8)*(b.d||7)*0.35/10))*(1+(b.tier||0));} // work benches, never residential capacity
 function craftRoomOwner(s,b){const id=b.title?.owner??b.ownerId;if(id==='crown')return 'crown';if(id&&typeof id==='object')return accountOwner(id);if(['lord','town','church'].includes(id)){if(id==='church'&&b.ch)return b;return accountOwner(ownerAcct({...b,title:null,ownerId:id},s));}const c=corpOf(id);if(c)return c.gone?null:c;if(typeof id==='string'&&id.startsWith('household:'))return W.households?.get(id.slice(10))||null;const p=typeof id==='number'?learningPerson(id):null;return p&&!p.dead?accountOwner(p):null;} // read actual titles; symbolic property names are never payable accounts
+let CRAFT_ROOM_SCAN=null; // while craftRecruit weighs its journeymen, how far along each trade's rooms every room is spoken for (none frees meanwhile)
 function craftRoomQuote(s,p,tr){const I=craftIndex(s),check=b=>{if(!craftRoomValid(s,b,tr))return null;let used=0,self=false;for(const id of b.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===b.idx){used++;if(id===p.id)self=true;}}if(!self&&used>=craftRoomCapacity(b))return null;const owner=craftRoomOwner(s,b);if(!owner)return null;const rent=b===p.bh||accountOwner(owner)===accountOwner(p)?0:Math.max(0,b._rent??rentDue(s,p))/craftRoomCapacity(b)/360;return{b,owner,rent};};
-  if(p.bh){const Q=check(p.bh);if(Q)return Q;}const arch=TRADE_ARCH[tr],base=arch?I.rooms.get(arch)||[]:I.rooms.get('shop')||[];if(tr!=='miller'){for(const b of base){const Q=check(b);if(Q)return Q;}return null;}
+  if(p.bh){const Q=check(p.bh);if(Q)return Q;}const arch=TRADE_ARCH[tr],base=arch?I.rooms.get(arch)||[]:I.rooms.get('shop')||[];if(tr!=='miller'){const C=CRAFT_ROOM_SCAN&&p.craft?.rank!=='master'?CRAFT_ROOM_SCAN:null,c=C&&C.get(tr);let k=0;if(c)k=c.base===base?c.k:c.b?Math.max(0,base.indexOf(c.b)):0;for(;k<base.length;k++){const Q=check(base[k]);if(Q){if(C)C.set(tr,{base,k,b:base[k]});return Q;}}if(C)C.set(tr,{base,k,b:null});return null;}
   const rooms=p.bh&&craftRoomValid(s,p.bh,tr)?[p.bh,...base]:[...base];if(s.mill)rooms.push(s.mill);for(const b of I.rooms.get('windmill')||[])if(!rooms.includes(b))rooms.push(b);for(const b of I.rooms.get('mill')||[])if(!rooms.includes(b))rooms.push(b);
   for(const b of rooms){const Q=check(b);if(Q)return Q;}return null;
 }
@@ -4093,7 +4094,7 @@ function craftRecruit(s){ // ordered open slots and masters, local to this decis
   for(const p of students){if(!craftPresent(s,p)||institutionalJobHeld(p)||ageYrs(p)<14||ageYrs(p)>=40)continue;if(!roster){roster=[];for(const[tr,masters]of I.trades)for(const master of masters){if(!works(master)||master.tr!==tr||!CRAFT_TRADES.has(tr))continue;const g=craftGuild(s,tr);roster.push({tr,master,account:accountOwner(master),active:(master.craft.apprentices||[]).filter(id=>!learningPerson(id)?.apprentice?.closed).length,limit:g?.ordinances.apprenticesPerMaster??craftRoomCapacity(W.bldList[master.craft.room])});}if(open)roster=roster.filter(R=>!(R.active>=R.limit));}
     const head=learningHead(p),P={head,account:accountOwner(head),working:working.get(p)||false};let best=null,bestR=null;for(const R of roster){const Q=craftRecruitQuote(s,p,R,P,income);if(Q&&(!best||income(R.tr)-Q.premium/7>income(best.tr)-best.premium/7)){best=Q;bestR=R;}}if(best&&craftApprenticeCommission(best)){bestR.active++;if(open&&bestR.active>=bestR.limit)roster.splice(roster.indexOf(bestR),1);}
   }
-  for(const p of I.heads){if(p.craft?.rank!=='journeyman'||p.craft.employer||p.apprentice&&!p.apprentice.closed||!craftPresent(s,p))continue;const tr=p.tr,Q=hire?craftMasterQuote(s,p,tr,income):craftMasterQuote(s,p);if(Q){if(craftMasterCommission(Q)){incomes.clear();ownCosts.clear();}hirers.delete(tr);continue;}if(!p.craft.qualified||institutionalJobHeld(p)||learningHead(p)!==p)continue;let masters=I.trades.get(p.tr)||[];if(hire){if(!hirers.has(p.tr))hirers.set(p.tr,masters.filter(m=>{if(m?.craft?.rank!=='master'||!craftPresent(s,m))return false;const b=W.bldList[m.craft.room];return craftRoomValid(s,b,m.tr)&&1+(m.craft.employees||[]).length<craftRoomCapacity(b);}));masters=hirers.get(p.tr);}const prepared=hire?{own:ownCosts}:null;for(const m of masters){const Q2=hire?craftHireQuote(s,m,p,prepared):craftHireQuote(s,m,p);if(Q2){if(craftHire(Q2)&&hire&&1+(m.craft.employees||[]).length>=craftRoomCapacity(W.bldList[m.craft.room]))masters.splice(masters.indexOf(m),1);break;}}}
+  CRAFT_ROOM_SCAN=new Map();try{for(const p of I.heads){if(p.craft?.rank!=='journeyman'||p.craft.employer||p.apprentice&&!p.apprentice.closed||!craftPresent(s,p))continue;const tr=p.tr,Q=hire?craftMasterQuote(s,p,tr,income):craftMasterQuote(s,p);if(Q){if(craftMasterCommission(Q)){incomes.clear();ownCosts.clear();}hirers.delete(tr);continue;}if(!p.craft.qualified||institutionalJobHeld(p)||learningHead(p)!==p)continue;let masters=I.trades.get(p.tr)||[];if(hire){if(!hirers.has(p.tr))hirers.set(p.tr,masters.filter(m=>{if(m?.craft?.rank!=='master'||!craftPresent(s,m))return false;const b=W.bldList[m.craft.room];return craftRoomValid(s,b,m.tr)&&1+(m.craft.employees||[]).length<craftRoomCapacity(b);}));masters=hirers.get(p.tr);}const prepared=hire?{own:ownCosts}:null;for(const m of masters){const Q2=hire?craftHireQuote(s,m,p,prepared):craftHireQuote(s,m,p);if(Q2){if(craftHire(Q2)&&hire&&1+(m.craft.employees||[]).length>=craftRoomCapacity(W.bldList[m.craft.room]))masters.splice(masters.indexOf(m),1);break;}}}}finally{CRAFT_ROOM_SCAN=null;}
 }
 function tickCrafts(){if(W._craftDay===day())return;W._craftDay=day();for(const s of W.settlements){if(!s.folk?.length)continue;for(const p of craftIndex(s).heads)if(p.guildWriting)craftMachineWriterRelease(s,p);craftOpening(s);for(const p of craftIndex(s).heads){if(p.craft?.employer!=null){craftEmployeeTick(s,p);continue;}if(p.craft?.rank==='master'){const b=W.bldList[p.craft.room];if(!craftRoomValid(s,b,p.tr)){p.craft.rank='journeyman';delete s._craftIndex;continue;}const Q=craftRoomQuote(s,p,p.tr);if(!Q){p.craft.rank='journeyman';continue;}if(Q.rent>0&&transfer(p,Q.owner,Math.min(Q.rent,learningSpare(s,p)),'shop rent',s)+1e-9<Q.rent){p.craft.rank='journeyman';continue;}if(craftWorking(s,p))p.sk[KCr]+=0.05/360*(1-p.sk[KCr]);}}
     if(!s.siegeBy)craftRecruit(s);for(const tr of craftIndex(s).trades.keys()){const Q=craftGuildQuote(s,tr);if(Q)craftGuildFound(Q);}}
@@ -5202,6 +5203,7 @@ const COMMODITY_ACCOUNT_VIEWS=new WeakMap(),COMMODITY_VIEW_PROXIES=new WeakSet()
 function commodityActive(s){return s.storage?.version===3;}
 function commodityPhysical(g){return g==='char'?'timber':g;}
 function commodityTownTotal(K,g){return K.total(g)+(g==='timber'?K.total('char'):0);}
+function commodityTownTerms(K,g){let n=0;for(const good of g==='timber'?['timber','char']:[g])for(const _ of K.entries({good}))n++;return n;} // the balances its stock here lies in
 function commodityInit(s){
   const raw=Object.fromEntries(Object.keys(s.stores).map(g=>[g,s.stores[g]])),claims=[];
   for(const[o,x]of s._owners||[])claims.push([o,x,{held:{...x.held},sale:{...x.sale}}]);
@@ -5230,7 +5232,7 @@ function commoditySetAccount(s,o,kind,g,value){
   let needed=d;
   // Charcoal is a use of existing timber, not a second physical stock.
   const source=commodityPhysical(g),rows=[...(g==='char'?[...K.entries({owner:null,good:g,availability:'unassigned'})]:[]),...K.entries({owner:null,good:source,availability:'unassigned'})].filter(r=>!K.locations.get(r.location).transit);
-  const have=rows.reduce((n,r)=>n+r.qty,0);if(have<d&&have+Number.EPSILON*Math.max(have,d,value,old,commodityTownTotal(K,source))*32<d)storageInvariantFault('Unbacked '+g+' commodity allocation at '+s.name+' day '+day()+': need '+d+', unassigned '+have+', pending output '+(s._made?.[g]||0));
+  const have=rows.reduce((n,r)=>n+r.qty,0);if(have<d&&have+Number.EPSILON*Math.max(have,d,value,old,commodityTownTotal(K,source))*Math.max(4,commodityTownTerms(K,source)+1)*8<d)storageInvariantFault('Unbacked '+g+' commodity allocation at '+s.name+' day '+day()+': need '+d+', unassigned '+have+', pending output '+(s._made?.[g]||0));
   for(const r of rows){const q=Math.min(needed,r.qty);if(r.good===g)K.transfer(r,q,o,{availability:kind,cause:'allocation'});else{K.consume(r,q,'conversion');K.adjust(r.location,g,o,kind,q,'conversion');}needed-=q;if(!(needed>0))break;}
 }
 function commodityBindAccount(s,o,x){
@@ -5755,7 +5757,7 @@ function citadelStreetCuts(st,polys){ // exact intersections retain the public l
   if(run.length>1)keep.push(run);return keep;
 }
 function citadelStreetSnapshot(st){return JSON.stringify({pts:st.pts,hw:st.hw,kind:st.kind,hidden:!!st.hidden,gone:!!st.gone,planQ:!!st.planQ,name:st.name});}
-function citadelStreetHit(st,polys){return st.pts.some(p=>polys.some(P=>inPolyXZ(P,p.x,p.z)))||st.pts.some((b,k)=>k&&polys.some(P=>P.some((p,j)=>segSegDist(st.pts[k-1],b,p,P[(j+1)%P.length])<.01)));}
+function citadelStreetHit(st,polys){if(st.pts.length&&polys.every(P=>!P.length||outlinesApart(st.pts,P)))return false;return st.pts.some(p=>polys.some(P=>inPolyXZ(P,p.x,p.z)))||st.pts.some((b,k)=>k&&polys.some(P=>P.some((p,j)=>segSegDist(st.pts[k-1],b,p,P[(j+1)%P.length])<.01)));}
 function citadelSiteValidate(s,site,q){
   const ct=site?.ct;if(!ct||s.citadel||!s.bastions||![ct.x,ct.z,ct.rot,ct.S].every(Number.isFinite)||!(ct.S>=60&&ct.S<=120))return false;
   if(site.wallBefore!==JSON.stringify({rad:Array.from(s.wallRad||[]),kind:Array.from(s.wallKind||[]),walls:s.walls,bastions:!!s.bastions}))return false;
@@ -10333,7 +10335,8 @@ function graveyardLandClear(s,P,parcel=null){ // existing furlongs are the land-
 function graveyardFootprintInside(yard,x,z,sx,sz,rot=yard.rot||0){const c=Math.cos(rot),sn=Math.sin(rot),corners=[[-sx/2,-sz/2],[sx/2,-sz/2],[sx/2,sz/2],[-sx/2,sz/2]],world=corners.map(([u,v])=>({x:x+u*c+v*sn,z:z-u*sn+v*c}));
   for(const p of world)if(!inPolyXZ(yard.poly,p.x,p.z))return false;for(let k=0;k<4;k++){const a=world[k],b=world[(k+1)%4],n=Math.max(1,Math.ceil(dist2d(a.x,a.z,b.x,b.z)/0.2));for(let j=1;j<n;j++){const t=j/n;if(!inPolyXZ(yard.poly,lerp(a.x,b.x,t),lerp(a.z,b.z,t)))return false;}}return true;}
 function graveyardInsideParcel(parcel,P){if(!parcel?.length||!P?.length)return false;const contains=(x,z)=>inPolyXZ(parcel,x,z)||parcel.some((a,i)=>segDist(x,z,a,parcel[(i+1)%parcel.length])<1e-6);for(let k=0;k<P.length;k++){const a=P[k],b=P[(k+1)%P.length],n=Math.max(1,Math.ceil(dist2d(a.x,a.z,b.x,b.z)/0.5));if(!contains(a.x,a.z))return false;for(let j=1;j<n;j++){const t=j/n;if(!contains(lerp(a.x,b.x,t),lerp(a.z,b.z,t)))return false;}}return true;}
-function graveyardPolygonsOverlap(A,B){if(!A?.length||!B?.length)return false;if(A.some(p=>inPolyXZ(B,p.x,p.z))||B.some(p=>inPolyXZ(A,p.x,p.z)))return true;for(let i=0;i<A.length;i++)for(let j=0;j<B.length;j++)if(segSegDist(A[i],A[(i+1)%A.length],B[j],B[(j+1)%B.length])<0.01)return true;return false;}
+function outlinesApart(A,B){let ax0=Infinity,ax1=-Infinity,az0=Infinity,az1=-Infinity,bx0=Infinity,bx1=-Infinity,bz0=Infinity,bz1=-Infinity;for(const p of A){if(!Number.isFinite(p.x)||!Number.isFinite(p.z))return false;if(p.x<ax0)ax0=p.x;if(p.x>ax1)ax1=p.x;if(p.z<az0)az0=p.z;if(p.z>az1)az1=p.z;}for(const p of B){if(!Number.isFinite(p.x)||!Number.isFinite(p.z))return false;if(p.x<bx0)bx0=p.x;if(p.x>bx1)bx1=p.x;if(p.z<bz0)bz0=p.z;if(p.z>bz1)bz1=p.z;}return ax0>bx1+1||bx0>ax1+1||az0>bz1+1||bz0>az1+1;} // boxes more than a metre apart (a coordinate that is not a number never proves it)
+function graveyardPolygonsOverlap(A,B){if(!A?.length||!B?.length)return false;if(outlinesApart(A,B))return false;if(A.some(p=>inPolyXZ(B,p.x,p.z))||B.some(p=>inPolyXZ(A,p.x,p.z)))return true;for(let i=0;i<A.length;i++)for(let j=0;j<B.length;j++)if(segSegDist(A[i],A[(i+1)%A.length],B[j],B[(j+1)%B.length])<0.01)return true;return false;}
 function graveyardSampleClear(s,x,z,parcel){
   const ci=toCell(x),cj=toCell(z);if(!inB(ci,cj)||W.water[cIdx(ci,cj)]||hAt(x,z)<=SEA+0.8||riverAt(x,z,0.5)||lakeAt(s,x,z,0))return false;
   if(!W.land?.F)return true;
@@ -13428,11 +13431,12 @@ function lvCompose(s,I,B){const{x0,z0,n,N}=I,{job,hh,mk,ft,nu,mj,mh,mm}=B,cx=i=>
     res[k]=Math.max(0.03,0.06+0.85*job[k]/mj+0.3*mk[k]/mm+safe-0.35*stink);
     biz[k]=Math.max(0.02,0.05+0.9*ft[k]*(0.4+0.6*hh[k]/mh)+0.45*mk[k]/mm+0.25*hh[k]/mh+safe*0.5-0.15*stink);}
   return{res,biz};}
+let LV_SCOPE=null; // while heads weigh moving and nothing is built or pulled down, each town's land values once per state of its folk
 function lvField(s){
-  const query=QUERY_LAND_VALUES;if(query?.has(s))return query.get(s);if(!lvNative())return lvCold(s);
+  const query=QUERY_LAND_VALUES;if(query?.has(s))return query.get(s);const SC=!query&&LV_SCOPE,sc=SC&&SC.get(s);if(sc&&sc.rev===(W._folkRevision||0)&&sc.pop===s.pop&&sc.n===s.buildings.length&&sc.y===year())return sc.value;if(!lvNative())return lvCold(s);
   const I=lvInputs(s),prior=LV_BASES.get(s),same=lvSame(prior?.key,I.key),base=same?prior.base:lvKernel(I),walls=lvWalls(s),fear=lvFear(s),field=same&&prior.fear===fear&&lvSame(prior.walls,walls)?prior.value:lvCompose(s,I,base),scale=Math.pow(Math.max(20,s.pop),0.3);
   const value=!query&&field.y===year()&&field.n===s.buildings.length&&field.scale===scale?field:{y:year(),n:s.buildings.length,x0:I.x0,z0:I.z0,cells:I.n,res:field.res,biz:field.biz,scale};
-  if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,walls,fear,value});s._lvf=value;}return value;}
+  if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,walls,fear,value});s._lvf=value;}if(SC)SC.set(s,{rev:W._folkRevision||0,pop:s.pop,n:s.buildings.length,y:year(),value});return value;}
 function lvCold(s){
   const query=QUERY_LAND_VALUES;
   const R=lvReach(s),x0=s.pos.x-R,z0=s.pos.z-R,n=Math.ceil(2*R/LVC),N=n*n;
@@ -13679,6 +13683,12 @@ function tickStone(){ // closing demand: what remains to be built, for departing
     if(ad>=1200&&s.prosperity>55&&s.kind!=='village')w+=stoneFor(s,'house')*12;if(ad>=1250&&s.harbor)w+=stoneFor(s,'wharf');
     s._stoneActive=storageMaterialDemand(s,'stone')+castleFoundationDemand(s,'stone')+(compoundMaterialDemand(s,'stone')+fabricMaterialDemand(s,'stone'));s._stoneWant=w+s._stoneActive;s._timberWant=castleFoundationDemand(s,'timber')+(compoundMaterialDemand(s,'timber')+fabricMaterialDemand(s,'timber'));}
 } // a road to be paved wants its setts
+const BEYOND_GOODS=['grain','wool','timber']; // what the country's estates yield their lords: the corn of its plains, the fleeces of its flocks, the timber of its forests
+function tickCountry(){ // the country beyond the board: the seat stands for a capital as many times the source's as the board's seat says, and the land laid out round it feeds and works for one; the rest of its country lies beyond the board's edge, and its estates' rents come to the seat's lord in kind, by the roads and rivers, as the seat's market wants them: enough that it holds half a year of what it buys (reprice: no glut, no dearth), never more in a day than the country's share of a week's want. The lord sells them there and spends what they fetch with the seat's crafts and servants (tickUpkeep, the houses' month): the capital lives on the country's rents, and no coin leaves the realm for its bread
+  const k=globalThis.FURLONG_OPTIONS?.board?.seat??1,s=W.capital;if(!(k>1)||W.prehistory||!s||!(s.pop>0)||s.siegeBy||closedToTrade(s))return;const lord=lordAcct(s),share=1-1/k;
+  for(const g of BEYOND_GOODS){const E=s._dAvg&&s._dAvg[g]>0?s._dAvg[g]:s.pop*(g==='grain'?FOOD:NEED[g]||0)*30;if(!(E>0))continue;
+    const q=Math.min(E*6-avail(s,g,price(s,g)),E*share*7/30);if(!(q>0))continue;
+    s.stores[g]=(s.stores[g]||0)+q;offer(s,g,lord,q);if(g==='grain')lordGot(s,lord,q);}}
 function tickShips(){
   W.ships=W.ships||[];const now=day(),ad=AD();
   const seaCap=W.settlements.reduce((t2,s)=>t2+(s.harbor?berthsOf(s).length*2:0),0); // as many ships as the realm's quays can work
@@ -14690,15 +14700,15 @@ function provision(s,heads,size){ // the month's necessaries, bought as each hou
   if(tab.length){const got=clearMarket(s,'meat',tab.map(([h,q])=>[h,q]));tab.forEach(([,,o],i)=>{if(got[i]>0)commodityCreditPurchase(s,o,'meat',got[i]);});} // the tables' meat, cleared once for the town
   { // in a hungry month the neighbours help: each household with more than its own year's need gives toward the others' bread, as its warmth moves it
     let short=0;for(const pl of plan)if(pl.h.gn!==undefined&&(pl.h._fill??1)<1)short+=pl.fq*(1-pl.h._fill);
-    if(short>0.5){const pg2=price(s,'grain');if(avail(s,'grain',pg2)>0)for(const pl of plan){const h=pl.h;if(h.gn===undefined||!(short>0.5)||!(avail(s,'grain',pg2)>0))continue;const spare=(h.w||0)-pl.rent-pl.n*foodYr();if(spare<=0)continue;
-      const give=Math.min(spare*clamp(0.03+0.04*trait(h,GWa),0,0.15),short*pg2);if(!(give>0))continue;purchase(s,'grain',h,give/Math.max(1e-6,pg2));const got=purchase.got;giveFood(s,'grain',got,h);short-=got;
+    if(short>0.5){const pg2=price(s,'grain');let av=avail(s,'grain',pg2);if(av>0)for(const pl of plan){const h=pl.h;if(h.gn===undefined||!(short>0.5))continue;if(av===null)av=avail(s,'grain',pg2);if(!(av>0))continue;const spare=(h.w||0)-pl.rent-pl.n*foodYr();if(spare<=0)continue;
+      const give=Math.min(spare*clamp(0.03+0.04*trait(h,GWa),0,0.15),short*pg2);if(!(give>0))continue;purchase(s,'grain',h,give/Math.max(1e-6,pg2));av=null;const got=purchase.got;giveFood(s,'grain',got,h);short-=got;
         if(got*pg2>foodYr()*0.3&&h._giveY!==year()){h._giveY=year();life(h,`Gave bread to hungry neighbours`);}}}
     const c=parishOf(s);if(short>0.5&&c){const ch=chOf(c);if(ch&&ch.fund>0){for(const g of FOODS.slice().sort((a,b)=>price(s,a)-price(s,b))){if(!(short>0.5)||!(ch.fund>0))break;const p=price(s,g);if(!(avail(s,g,p)>0))continue;purchase(s,g,c,Math.min(short,ch.fund/Math.max(1e-6,p)));const got=purchase.got;if(got>0){giveFood(s,g,got,c);short-=got;}}}}} // what the neighbours cannot, the parish gives: the poor's part of the tithe and the alms comes before the fabric (#12, #23)
   s._fill=sn>0?sf/sn:1;s._wealth=heads.length?sw/heads.length:0; // how well the place lives, as others hear of it
   s._homeDay=homeFood/30; // what the families' own beasts put on the table each day
   if(pay2.length){const poor=heads.filter(h=>(h.w||0)<foodYr()*0.5).sort((a,b)=>(a.w||0)-(b.w||0)).slice(0,5);for(const[h,v]of pay2){const L=poor.filter(q=>q!==h).slice(0,4);if(L.length)payAmong(L,v,h,'wages');}} // four recipients need only the first five candidates when the payer is excluded
   const courtBuyer={who:lordAcct(s)};for(const h of heads)if(h._debt>0)repay(h,Math.max(0,(h.w||0)-foodYr()/12*(size.get(h)||1)),courtBuyer); // debts paid out of what is left once the month's bread is put by; one buyer's reserve reckoned for this month's pleas
-  if(typeof familyMove==='function'&&(!W.prehistory||AD()>=W.startAD)){const si=W.settlements.indexOf(s);for(const h of heads)if(h.gn!==undefined&&!h.dead&&(h._fill??1)<1&&!((h.w||0)>0))familyMove(s,si,h,W.settlements);} // a family that could not buy its bread and has no coin weighs leaving every month, not once a year (#23)
+  if(typeof familyMove==='function'&&(!W.prehistory||AD()>=W.startAD)){const si=W.settlements.indexOf(s);const M0=HH_MEMBERS_SCOPE,L0=LV_SCOPE;HH_MEMBERS_SCOPE=new Map();LV_SCOPE=new Map();try{for(const h of heads)if(h.gn!==undefined&&!h.dead&&(h._fill??1)<1&&!((h.w||0)>0))familyMove(s,si,h,W.settlements);}finally{HH_MEMBERS_SCOPE=M0;LV_SCOPE=L0;}} // a family that could not buy its bread and has no coin weighs leaving every month, not once a year (#23)
   {let lu=0;const ph=price(s,'hay');for(const k of ['sheep','cattle','horses']){let fam=0;for(const h of heads)fam+=(h.herd&&h.herd[k])||0;if(beastYield(s,k)<LU[k]*WINTER_HAY*ph)continue;lu+=Math.max(0,(s.stores[k]||0)-fam)*LU[k];} // the lord's own beasts eat bought hay too: those whose year's yield pays for their winter's hay at its price (#23: he bought it at any price, and a dear year's hay emptied the crown's chest; beasts not worth it go short in the winter)
     const need=lu*WINTER_HAY-(pantry(s,lordAcct(s)).hay||0),short=Math.floor(day()%360/90)<2?Math.min(need,avail(s,'hay',ph)):need;if(short>0){purchase(s,'hay',lordAcct(s),short);commodityCreditPurchase(s,lordAcct(s),'hay',purchase.got);}} // the lord's beasts' winter fodder, topped up as the meadows offer it
   if(Math.floor(day()%360/90)===3){const ph=price(s,'hay'),orders=[],A2=[]; // in the winter a family buys its beasts' month of hay, as its purse allows once its rent and a month's bread are kept back (martinmas bought the first)
@@ -17901,7 +17911,7 @@ function dailyLabourClaim(p,want=1){const avail=remainingPersonDays(p),got=Math.
 function dailyLabourClaimAmong(list,want){if(!(want>0)||!list?.length)return 0;let left=want,claimed=0;const pool=list.filter(p=>remainingPersonDays(p)>1e-9);while(left>1e-9&&pool.length){const each=left/pool.length;let step=0;for(let i=pool.length-1;i>=0;i--){const p=pool[i],got=dailyLabourClaim(p,each);step+=got;left-=got;if(!(remainingPersonDays(p)>1e-9))pool.splice(i,1);}if(!(step>1e-12))break;claimed+=step;}return claimed;}
 function dailyHeadEligible(p,pred){return !!(p&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&remainingPersonDays(p)>1e-9&&(!pred||pred(p)));}
 function dailyHeadsPick(s,pred){if(!s?.folk)return [];const out=[];for(const h of householdsOf(s)){const p=h.head;if(dailyHeadEligible(p,pred))out.push(p);}return out;}
-function dailyLabourExhaustedBuilders(s){if(!dailyLabourActive()||!s?.folk)return false;for(const h of householdsOf(s)){const p=h.head;if(p&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')&&(DAILY_LABOUR.used.get(p.id)||0)>1e-9)return true;}return false;}
+function dailyLabourExhaustedBuilders(s){if(!dailyLabourActive()||!s?.folk)return false;for(const h of householdsOf(s)){const p=h.head;if(p&&(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')&&(DAILY_LABOUR.used.get(p.id)||0)>1e-9&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p)))return true;}return false;}
 function dailyProjectCrew(s){if(!s?.folk)return[];const Q=typeof STORAGE_ROUTE_BATCHES!=='undefined'?STORAGE_ROUTE_BATCHES.get(s):null,B0=!Q&&globalThis.BUILD_WORKS_BATCH?globalThis.BUILD_WORKS_BATCH.get(s):null,K=Q?Q.works:B0&&B0.rev===(W._folkRevision||0)&&B0.folk===s.folk&&B0.len===(s.folk?.length||0)?B0.works:null;if(K)return K.B.filter(p=>remainingPersonDays(p)>1e-9);const isBuilder=h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher',B=dailyHeadsPick(s,isBuilder);if(B.length||dailyLabourExhaustedBuilders(s))return B;const o=(W.settlements||[]).filter(x=>x!==s&&x.folk).sort((a,c)=>dist2d(a.pos.x,a.pos.z,s.pos.x,s.pos.z)-dist2d(c.pos.x,c.pos.z,s.pos.x,s.pos.z)).find(x=>dailyHeadsPick(x,h=>h.tr==='mason'||h.tr==='carpenter').length||dailyLabourExhaustedBuilders(x));if(o)return dailyHeadsPick(o,isBuilder);return dailyHeadsPick(s);}
 function dailyWorksAvailable(s,why='works'){if(!s?.folk)return false;if(why==='carriage'&&dailyHeadsPick(s,h=>h.tr==='carter').length)return true;return dailyProjectCrew(s).length>0;}
 function payWatch(s,young,v,payer){ // a garrison's month: its posts are taken by the men whose own work earns them less than a watchman's wage, the poorest first; the rest of the posts are filled from the other young men of the place (#23: the pay was shared among every young man alike)
@@ -17912,13 +17922,13 @@ function payWatch(s,young,v,payer){ // a garrison's month: its posts are taken b
 function payAmong(list,v,payer,why,town){ // wages shared among households
   if(!(v>0))return 0;if(!list.length){if(!payer)acct('crown',v,'Unclaimed wages',town);return 0;}/* no one to pay: the payer keeps it (or, already paid out, it falls to the crown) */const each=v/list.length;for(const h of list)transfer(payer,h,each,why,town);return v;}
 function buildWorks(s,cost,payer,why){ // building work: wages to the masons, carpenters, thatchers and carters of the place (or the nearest that has them); the payer has paid
-  if(!(cost>0)||!s)return 0;const active=typeof dailyLabourActive==='function'&&dailyLabourActive(),exhausted=active&&typeof dailyLabourExhaustedBuilders==='function'&&dailyLabourExhaustedBuilders(s);
+  if(!(cost>0)||!s)return 0;const active=typeof dailyLabourActive==='function'&&dailyLabourActive();let spent;const exhausted=()=>spent??(spent=active&&typeof dailyLabourExhaustedBuilders==='function'&&dailyLabourExhaustedBuilders(s));
   // Within one storage tick (its route batch) or one daily project pass (`BUILD_WORKS_BATCH`) the place's builders and
   // carters stand as they are: they are found once and kept for its other bills (#15); `hungryHands(s)` stays live per bill.
   const Q=typeof STORAGE_ROUTE_BATCHES!=='undefined'?STORAGE_ROUTE_BATCHES.get(s):null,B0=!Q&&globalThis.BUILD_WORKS_BATCH?globalThis.BUILD_WORKS_BATCH.get(s):null;
   let K=Q?Q.works:B0&&B0.rev===(W._folkRevision||0)&&B0.folk===s.folk&&B0.len===(s.folk?.length||0)?B0.works:null;
-  const want=()=>{if(exhausted)return;const U=s._unmet||(s._unmet={});U.mason=(U.mason||0)+cost*0.4;U.carpenter=(U.carpenter||0)+cost*0.35;};
-  if(!K){let B=workers_(s,h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher'),C=workers_(s,h=>h.tr==='carter');const own=B.length>0||exhausted;
+  const want=()=>{if(exhausted())return;const U=s._unmet||(s._unmet={});U.mason=(U.mason||0)+cost*0.4;U.carpenter=(U.carpenter||0)+cost*0.35;};
+  if(!K){let B=workers_(s,h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher'),C=workers_(s,h=>h.tr==='carter');const own=B.length>0||exhausted();
     if(!own){want();const o=W.settlements.filter(x=>x!==s&&x.folk).sort((a,c)=>dist2d(a.pos.x,a.pos.z,s.pos.x,s.pos.z)-dist2d(c.pos.x,c.pos.z,s.pos.x,s.pos.z)).find(x=>workers_(x,h=>h.tr==='mason'||h.tr==='carpenter').length);if(o){B=workers_(o,h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher');if(!C.length)C=workers_(o,h=>h.tr==='carter');}}
     if(!own&&!B.length)B=workers_(s,()=>true);K={own,B,C};if(Q)Q.works=K;else if(globalThis.BUILD_WORKS_BATCH)globalThis.BUILD_WORKS_BATCH.set(s,{works:K,rev:W._folkRevision||0,folk:s.folk,len:s.folk?.length||0});}
   else if(!K.own)want();
@@ -18022,7 +18032,8 @@ function amenity0(s){
   const seat=s===W.capital?1.2:W.houses.some(o=>o&&!o.exiled&&W.settlements[o.seat]===s)?0.6:0; // the court or a lord's hall: patronage, service, a word in the right ear
   const civic=((s.places||[]).some(p=>p.kind==='market')?0.25:0)+(s.buildings.some(b=>b.arch==='temple'&&b.state==='sound')?0.2:0);
   return mates+prot+fy*(seat+civic);}
-function hhMembers(s,h){return (s.folk||[]).filter(p=>!p.dead&&householdHead(p)===h);}
+let HH_MEMBERS_SCOPE=null; // while heads weigh moving, each town's households drawn up once per state of its folk (any move redraws them)
+function hhMembers(s,h){const M=HH_MEMBERS_SCOPE;if(M){const f=s.folk||[],rev=W._folkRevision||0;let I=M.get(s);if(!I||I.rev!==rev||I.folk!==f||I.n!==f.length){I={rev,folk:f,n:f.length,by:new Map()};for(const p of f)if(!p.dead){const k=householdHead(p),L=I.by.get(k);if(L)L.push(p);else I.by.set(k,[p]);}M.set(s,I);}return (I.by.get(h)||[]).slice();}return (s.folk||[]).filter(p=>!p.dead&&householdHead(p)===h);}
 function rentOfHome(s,h){const b=h.bh&&!h.bh.removed?h.bh:null;return b?(b.rural?(b.ownerId&&b.ownerId!==h.id?foodYr()*0.4:0):lotRentAt(s,b.x,b.z,b.st)*4):foodYr()*0.5;}
 function ruralSite(s,h){ // where this household's work lies out of the place: its outlying strips, the wood, the water (#87)
   const home=h.bh&&!h.bh.removed?h.bh:s.pos,minR=(s.extentR||s.radius||90)+30;
@@ -18104,7 +18115,7 @@ function tickHouseholds(){
     s._poolLast=pool; // next year's living of the crafts
     // Trade entry now follows actual daily master contracts in tickCrafts; no absent master is paid.
     // a family goes where it would do better, if the road is worth it (one choice in a few years)
-    if(!W.prehistory||AD()>=W.startAD)for(const h of heads)familyMove(s,si,h,Ss); // (one choice in a few years)
+    if(!W.prehistory||AD()>=W.startAD){const M0=HH_MEMBERS_SCOPE,L0=LV_SCOPE;HH_MEMBERS_SCOPE=new Map();LV_SCOPE=new Map();try{for(const h of heads)familyMove(s,si,h,Ss);}finally{HH_MEMBERS_SCOPE=M0;LV_SCOPE=L0;}} // (one choice in a few years)
     // homes out on the land
     for(const h of heads){if(h.role||h.bh?.rural)continue;const site=ruralSite(s,h);if(!site)continue;
       const home=h.bh&&!h.bh.removed?h.bh:s.pos,d=site.saved??dist2d(home.x,home.z,site.x,site.z);if(d<150)continue;
@@ -18314,15 +18325,17 @@ function tickGrowthWiden(s){
   for(let k=0;k<Math.min(4,C.length);k++){const b=C[(k*7919+day())%C.length],own=ownerAcct(b,s),minimum=2.5*Math.min(b.w,b.d)*0.8*(W._pl||1);if(means(own)<minimum)continue;const site=s._lay.live.widen(b,'plan');if(!site)continue;const area=site.f.w*site.f.d-b.w*b.d,gain=propValue(b)*(Math.sqrt(site.f.w*site.f.d/(b.w*b.d))-1)*0.12*(W._pl||1),recipe=constructionRecipe(s,area*0.8*(W._pl||1),Math.max(8,area/3),area*0.07);let land=0;for(const[f,a]of occupiedGroundAreas(compoundGround(site).cells))land+=landPrice(f)*Math.min(1,a/Math.max(1,f.area||20000));
     if(gain*12>=recipe.labour+recipe.timber*price(s,'timber')+land&&fabricProjectCommission(s,b,{work:'widen',payer:own,site,extension:true,land,...recipe}))return;}
 }
+function vacancyRefitters(s){return heads_(s,h=>TRADE_ARCH[h.tr]&&(!h.bh||h.bh.arch!==TRADE_ARCH[h.tr])).map(h=>[h,means(h)]);} // the heads whose trade wants a building of its own, and what each can spend
+function vacancyRefitter(b,R){if(b.arch==='court'||b.arch==='hospital'||b.arch==='toll')return undefined;const need=b.w*b.d*0.12*(W._pl||1);let best,top=0;for(const[h,m]of R)if(m>=need&&TRADE_ARCH[h.tr]!==b.arch&&housingEligible(b,h)&&(best===undefined||m>top)){best=h;top=m;}return best;} // the first of the richest that can refit it
 function tickGrowthVacancy(s){ // roofs need an annual quantity of repair; the decision to fund it is daily
   if(!s.folk?.length)return;const homes=s.buildings.filter(b=>RESID.has(b.arch)&&b.state==='sound'&&!b.removed),empty=homes.filter(b=>!(b.hh?.length)),rate=empty.length/Math.max(1,homes.length)/360;
-  for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}if(b._vacSince==null)b._vacSince=day();b._vac=(day()-b._vacSince)/360;if(fabricPending(b)||(b._roofMaintainedUntil||0)>day())continue;
+  const L0=LV_SCOPE;LV_SCOPE=new Map();try{let refitters=null;for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}if(b._vacSince==null)b._vacSince=day();b._vac=(day()-b._vacSince)/360;if(fabricPending(b)||(b._roofMaintainedUntil||0)>day())continue;
     const own=ownerAcct(b,s),up=b.w*b.d*0.03*(W._pl||1),hope=propValue(b)*0.12*(W._pl||1)*Math.pow(0.7,b._vac);
-    const h=housingRefitAllowed(b)&&heads_(s,h=>housingEligible(b,h)&&TRADE_ARCH[h.tr]&&TRADE_ARCH[h.tr]!==b.arch&&(!h.bh||h.bh.arch!==TRADE_ARCH[h.tr])&&b.arch!=='court'&&b.arch!=='hospital'&&b.arch!=='toll'&&means(h)>=b.w*b.d*0.12*(W._pl||1)).sort((a,c)=>means(c)-means(a))[0];
+    const h=housingRefitAllowed(b)&&vacancyRefitter(b,refitters||(refitters=vacancyRefitters(s)));
     if(h){const recipe=constructionRecipe(s,b.w*b.d*0.12*(W._pl||1),Math.max(5,b.w*b.d/6),b.w*b.d*0.025);if(fabricProjectCommission(s,b,{work:'refit',payer:h,occupant:h,arch:TRADE_ARCH[h.tr],...recipe}))continue;}
     if(hope>up){const recipe=constructionRecipe(s,up,10,Math.max(0.25,b.w*b.d*0.01));if(fabricProjectCommission(s,b,{work:'repair',payer:own,...recipe}))continue;}
     if(!(b._fallAt>day())&&chance('sim',rate)){b._fallAt=day()+1;(s._falling||(s._falling=[])).push(b);}
-  }
+  }}finally{LV_SCOPE=L0;} // nothing is built or pulled down while empty homes are weighed: the town's land values hold
 }
 /* How dear a spot's ground is, 0 to 1 of the dearest in the town, for a home ('res') or a business ('biz'): the economy's
    rent there (lvField), read smoothly between its cells so a street's rent falls evenly along it; ground beyond the
@@ -18505,7 +18518,7 @@ function simTick(){
   simPart('tickLivestock',()=>tickLivestock());
   simPart('tickQuarries',()=>tickQuarries());
   simPart('tickEconomy',()=>tickEconomy());
-  simPart('tickShips',()=>tickShips());
+  simPart('tickCountry',()=>tickCountry());simPart('tickShips',()=>tickShips());
   simPart('tickMetro',()=>tickMetro());
   simPart('tickStorage',()=>tickStorage());
   simPart('tickSpoilage',()=>tickSpoilage());

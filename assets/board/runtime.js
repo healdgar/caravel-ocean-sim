@@ -1294,6 +1294,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       return null;
     };
 
+    const caravanActors = new Map(); // this pass's dealers and drivers of each place, as the model's own trade pass keeps them (ladeOut's index): no one's trade, office or household changes meanwhile
     const tryDispatchRoute = (mode, oi, di, poly, len, frac, preferCoachGood = false) => {
       if (!Array.isArray(poly) || poly.length < 2 || !(len > 20)) return false;
       const o = S[oi], d = S[di];
@@ -1332,7 +1333,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         // at the price, a purse too light for all of it), so nothing is put back here: a second return minted the
         // load on every refusal.
         if (needsRawDecrement) o.stores[g] -= qty;
-        if (ladeOut(c, o, true)) {
+        if (ladeOut(c, o, true, caravanActors)) {
           if (c.arriveDay < now + 2.8) c.arriveDay = now + 2.8;
           staffRiverVessel(c, oi, di, mode);
           W.caravans.push(c);

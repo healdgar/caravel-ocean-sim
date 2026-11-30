@@ -41,7 +41,7 @@
 //              (worksStand); its wall goes round them
 //
 // Staged upstream copy-back queue (BOARD_UPSTREAM_PENDING):
-//   `BOARD_UPSTREAM` holds the 28 passages currently applied to `assets/board/game.js` (as recorded in
+//   `BOARD_UPSTREAM` holds the passages currently applied to `assets/board/game.js` (as recorded in
 //   `assets/board/SOURCE.json`), whose SHA-256 is pinned inside all pre-baked `assets/boards/*.world` saves.
 //   `BOARD_UPSTREAM_PENDING` holds subsequent generic simulation improvements written in Castle and Commons' own
 //   code and verified offline against both the untuned source and `assets/board/game.js` by
@@ -601,6 +601,128 @@ function tradesOf(s){`,
     why: 'A family hears of OPENINGS_HEARD openings.',
     find: 'for(let k=0;k<3;k++){const t=TL[Math.floor(frand()*TL.length)]',
     replace: 'for(let k=1;k<OPENINGS_HEARD;k++){const t=TL[Math.floor(frand()*TL.length)]',
+  },
+  // Speed: passes whose cost grew with the square of a great place, each leaving every result as it was.
+  {
+    why: "A journeyman weighing whether to set up as a master looked along every room of his trade in the place from the first, and so did every journeyman after him: in a capital of twenty thousand most of the day went to it. While a place's journeymen are weighed no room frees (masters are made, never unmade), so how far along each trade's rooms every room is spoken for is kept for the round, and each looks on from there.",
+    find: "if(tr!=='miller'){for(const b of base){const Q=check(b);if(Q)return Q;}return null;}",
+    replace: "if(tr!=='miller'){const C=CRAFT_ROOM_SCAN&&p.craft?.rank!=='master'?CRAFT_ROOM_SCAN:null,c=C&&C.get(tr);let k=0;if(c)k=c.base===base?c.k:c.b?Math.max(0,base.indexOf(c.b)):0;for(;k<base.length;k++){const Q=check(base[k]);if(Q){if(C)C.set(tr,{base,k,b:base[k]});return Q;}}if(C)C.set(tr,{base,k,b:null});return null;}",
+  },
+  {
+    why: "The round that is kept for.",
+    find: "function craftRoomQuote(s,p,tr){",
+    replace: "let CRAFT_ROOM_SCAN=null; // while craftRecruit weighs its journeymen, how far along each trade's rooms every room is spoken for (none frees meanwhile)\nfunction craftRoomQuote(s,p,tr){",
+  },
+  {
+    why: "Its round: one place's journeymen, one day.",
+    find: "  for(const p of I.heads){if(p.craft?.rank!=='journeyman'||p.craft.employer||p.apprentice&&!p.apprentice.closed||!craftPresent(s,p))continue;",
+    replace: "  CRAFT_ROOM_SCAN=new Map();try{for(const p of I.heads){if(p.craft?.rank!=='journeyman'||p.craft.employer||p.apprentice&&!p.apprentice.closed||!craftPresent(s,p))continue;",
+  },
+  {
+    why: "Its round's end.",
+    find: "if(craftHire(Q2)&&hire&&1+(m.craft.employees||[]).length>=craftRoomCapacity(W.bldList[m.craft.room]))masters.splice(masters.indexOf(m),1);break;}}}\n}",
+    replace: "if(craftHire(Q2)&&hire&&1+(m.craft.employees||[]).length>=craftRoomCapacity(W.bldList[m.craft.room]))masters.splice(masters.indexOf(m),1);break;}}}}finally{CRAFT_ROOM_SCAN=null;}\n}",
+  },
+  {
+    why: "A household weighing a move counted its members among every soul of its place, once for each household: most of a month's end in a capital. While households weigh moving, a place's households are drawn up once, and again only when someone has moved.",
+    find: "function hhMembers(s,h){return (s.folk||[]).filter(p=>!p.dead&&householdHead(p)===h);}",
+    replace: "let HH_MEMBERS_SCOPE=null; // while heads weigh moving, each town's households drawn up once per state of its folk (any move redraws them)\nfunction hhMembers(s,h){const M=HH_MEMBERS_SCOPE;if(M){const f=s.folk||[],rev=W._folkRevision||0;let I=M.get(s);if(!I||I.rev!==rev||I.folk!==f||I.n!==f.length){I={rev,folk:f,n:f.length,by:new Map()};for(const p of f)if(!p.dead){const k=householdHead(p),L=I.by.get(k);if(L)L.push(p);else I.by.set(k,[p]);}M.set(s,I);}return (I.by.get(h)||[]).slice();}return (s.folk||[]).filter(p=>!p.dead&&householdHead(p)===h);}",
+  },
+  {
+    why: "Each household weighing a move read the land values of its own place and of every place it might go, and each reading laid out the whole place's buildings and streets afresh. While households weigh moving nothing is built or pulled down: a place's values are read once, and again only when someone has moved.",
+    find: "function lvField(s){",
+    replace: "let LV_SCOPE=null; // while heads weigh moving and nothing is built or pulled down, each town's land values once per state of its folk\nfunction lvField(s){",
+  },
+  {
+    why: "Its reading.",
+    find: "const query=QUERY_LAND_VALUES;if(query?.has(s))return query.get(s);if(!lvNative())return lvCold(s);",
+    replace: "const query=QUERY_LAND_VALUES;if(query?.has(s))return query.get(s);const SC=!query&&LV_SCOPE,sc=SC&&SC.get(s);if(sc&&sc.rev===(W._folkRevision||0)&&sc.pop===s.pop&&sc.n===s.buildings.length&&sc.y===year())return sc.value;if(!lvNative())return lvCold(s);",
+  },
+  {
+    why: "Its keeping.",
+    find: "if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,walls,fear,value});s._lvf=value;}return value;}",
+    replace: "if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,walls,fear,value});s._lvf=value;}if(SC)SC.set(s,{rev:W._folkRevision||0,pop:s.pop,n:s.buildings.length,y:year(),value});return value;}",
+  },
+  {
+    why: "The households short of bread at a month's end, weighing a move.",
+    find: "for(const h of heads)if(h.gn!==undefined&&!h.dead&&(h._fill??1)<1&&!((h.w||0)>0))familyMove(s,si,h,W.settlements);}",
+    replace: "const M0=HH_MEMBERS_SCOPE,L0=LV_SCOPE;HH_MEMBERS_SCOPE=new Map();LV_SCOPE=new Map();try{for(const h of heads)if(h.gn!==undefined&&!h.dead&&(h._fill??1)<1&&!((h.w||0)>0))familyMove(s,si,h,W.settlements);}finally{HH_MEMBERS_SCOPE=M0;LV_SCOPE=L0;}}",
+  },
+  {
+    why: "The households weighing a move at the year's turn.",
+    find: "if(!W.prehistory||AD()>=W.startAD)for(const h of heads)familyMove(s,si,h,Ss);",
+    replace: "if(!W.prehistory||AD()>=W.startAD){const M0=HH_MEMBERS_SCOPE,L0=LV_SCOPE;HH_MEMBERS_SCOPE=new Map();LV_SCOPE=new Map();try{for(const h of heads)familyMove(s,si,h,Ss);}finally{HH_MEMBERS_SCOPE=M0;LV_SCOPE=L0;}}",
+  },
+  {
+    why: "Neighbours giving bread to the hungry each asked whether any grain was for sale, summing every seller's stock: nothing but a purchase changes it, so it is asked again only after one.",
+    find: "if(avail(s,'grain',pg2)>0)for(const pl of plan){const h=pl.h;if(h.gn===undefined||!(short>0.5)||!(avail(s,'grain',pg2)>0))continue;",
+    replace: "let av=avail(s,'grain',pg2);if(av>0)for(const pl of plan){const h=pl.h;if(h.gn===undefined||!(short>0.5))continue;if(av===null)av=avail(s,'grain',pg2);if(!(av>0))continue;",
+  },
+  {
+    why: "Its purchase.",
+    find: "purchase(s,'grain',h,give/Math.max(1e-6,pg2));const got=purchase.got;giveFood(s,'grain',got,h);short-=got;",
+    replace: "purchase(s,'grain',h,give/Math.max(1e-6,pg2));av=null;const got=purchase.got;giveFood(s,'grain',got,h);short-=got;",
+  },
+  {
+    why: "Whether a place's builders had worked today asked of every head of household first whether he held an office, a post or a place elsewhere, and only then whether he was a builder who had worked: asked the other way round, the same answer at a fraction of the cost, for every bill of a day's carting.",
+    find: "for(const h of householdsOf(s)){const p=h.head;if(p&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')&&(DAILY_LABOUR.used.get(p.id)||0)>1e-9)return true;}return false;}",
+    replace: "for(const h of householdsOf(s)){const p=h.head;if(p&&(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')&&(DAILY_LABOUR.used.get(p.id)||0)>1e-9&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p)))return true;}return false;}",
+  },
+  {
+    why: "Building work asked whether the place's builders were spent for every bill, though the answer is used only when its builders are first found, or when it has none of its own: asked only then.",
+    find: "const active=typeof dailyLabourActive==='function'&&dailyLabourActive(),exhausted=active&&typeof dailyLabourExhaustedBuilders==='function'&&dailyLabourExhaustedBuilders(s);",
+    replace: "const active=typeof dailyLabourActive==='function'&&dailyLabourActive();let spent;const exhausted=()=>spent??(spent=active&&typeof dailyLabourExhaustedBuilders==='function'&&dailyLabourExhaustedBuilders(s));",
+  },
+  {
+    why: "Its use.",
+    find: "const want=()=>{if(exhausted)return;",
+    replace: "const want=()=>{if(exhausted())return;",
+  },
+  {
+    why: "Its other use.",
+    find: "const own=B.length>0||exhausted;",
+    replace: "const own=B.length>0||exhausted();",
+  },
+  {
+    why: "Each empty home looked for a head whose trade wants a building of its own among every household of the place, and sorted them by purse: in a capital, for each of its empty homes, each day. A vacancy pass commissions refits and repairs but pays, moves and trains no one, so those heads and their purses are found once a pass, and each home takes the first of the richest who can afford it.",
+    find: "function tickGrowthVacancy(s){",
+    replace: "function vacancyRefitters(s){return heads_(s,h=>TRADE_ARCH[h.tr]&&(!h.bh||h.bh.arch!==TRADE_ARCH[h.tr])).map(h=>[h,means(h)]);} // the heads whose trade wants a building of its own, and what each can spend\nfunction vacancyRefitter(b,R){if(b.arch==='court'||b.arch==='hospital'||b.arch==='toll')return undefined;const need=b.w*b.d*0.12*(W._pl||1);let best,top=0;for(const[h,m]of R)if(m>=need&&TRADE_ARCH[h.tr]!==b.arch&&housingEligible(b,h)&&(best===undefined||m>top)){best=h;top=m;}return best;} // the first of the richest that can refit it\nfunction tickGrowthVacancy(s){",
+  },
+  {
+    why: "Once a pass; and while it runs nothing is built or pulled down, so the town's land values are read once.",
+    find: "for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}",
+    replace: "const L0=LV_SCOPE;LV_SCOPE=new Map();try{let refitters=null;for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}",
+  },
+  {
+    why: "Its use.",
+    find: "const h=housingRefitAllowed(b)&&heads_(s,h=>housingEligible(b,h)&&TRADE_ARCH[h.tr]&&TRADE_ARCH[h.tr]!==b.arch&&(!h.bh||h.bh.arch!==TRADE_ARCH[h.tr])&&b.arch!=='court'&&b.arch!=='hospital'&&b.arch!=='toll'&&means(h)>=b.w*b.d*0.12*(W._pl||1)).sort((a,c)=>means(c)-means(a))[0];",
+    replace: "const h=housingRefitAllowed(b)&&vacancyRefitter(b,refitters||(refitters=vacancyRefitters(s)));",
+  },
+  {
+    why: "The pass's end.",
+    find: "(s._falling||(s._falling=[])).push(b);}\n  }\n}",
+    replace: "(s._falling||(s._falling=[])).push(b);}\n  }}finally{LV_SCOPE=L0;} // nothing is built or pulled down while empty homes are weighed: the town's land values hold\n}",
+  },
+  {
+    why: "Whether two outlines meet (a citadel's ground against every building, place, wall and work of the realm) tested every edge of the one against every edge of the other however far apart they lay: a citadel planned in a capital spent seconds on it when proposed and much of each day it stood planned. Outlines whose boxes are a metre apart on either axis hold no corner of each other and meet nowhere within a centimetre, so their boxes are tested first.",
+    find: "function graveyardPolygonsOverlap(A,B){if(!A?.length||!B?.length)return false;",
+    replace: "function outlinesApart(A,B){let ax0=Infinity,ax1=-Infinity,az0=Infinity,az1=-Infinity,bx0=Infinity,bx1=-Infinity,bz0=Infinity,bz1=-Infinity;for(const p of A){if(!Number.isFinite(p.x)||!Number.isFinite(p.z))return false;if(p.x<ax0)ax0=p.x;if(p.x>ax1)ax1=p.x;if(p.z<az0)az0=p.z;if(p.z>az1)az1=p.z;}for(const p of B){if(!Number.isFinite(p.x)||!Number.isFinite(p.z))return false;if(p.x<bx0)bx0=p.x;if(p.x>bx1)bx1=p.x;if(p.z<bz0)bz0=p.z;if(p.z>bz1)bz1=p.z;}return ax0>bx1+1||bx0>ax1+1||az0>bz1+1||bz0>az1+1;} // boxes more than a metre apart (a coordinate that is not a number never proves it)\nfunction graveyardPolygonsOverlap(A,B){if(!A?.length||!B?.length)return false;if(outlinesApart(A,B))return false;",
+  },
+  {
+    why: "The same for a street against a citadel's ground.",
+    find: "function citadelStreetHit(st,polys){return st.pts.some(",
+    replace: "function citadelStreetHit(st,polys){if(st.pts.length&&polys.every(P=>!P.length||outlinesApart(st.pts,P)))return false;return st.pts.some(",
+  },
+  // A fault found living a great port forward for years.
+  {
+    why: "The balances a good's town stock lies in, for a roundoff bound that grows with the steps its pools were dealt in.",
+    find: "function commodityTownTotal(K,g){return K.total(g)+(g==='timber'?K.total('char'):0);}",
+    replace: "function commodityTownTotal(K,g){return K.total(g)+(g==='timber'?K.total('char'):0);}\nfunction commodityTownTerms(K,g){let n=0;for(const good of g==='timber'?['timber','char']:[g])for(const _ of K.entries({good}))n++;return n;} // the balances its stock here lies in",
+  },
+  {
+    why: "A pool of unassigned stock dealt out in shares (a day's catch among a great port's 518 fishers) is a running balance drawn once per share, each draw rounding; the last share found it ~1e-13 short, past a bound of 32 roundings of the town total. Count the terms the stock is split into, as the ledger's own roundoff does; the bound only widens, so nothing changes where it held.",
+    find: "const have=rows.reduce((n,r)=>n+r.qty,0);if(have<d&&have+Number.EPSILON*Math.max(have,d,value,old,commodityTownTotal(K,source))*32<d)",
+    replace: "const have=rows.reduce((n,r)=>n+r.qty,0);if(have<d&&have+Number.EPSILON*Math.max(have,d,value,old,commodityTownTotal(K,source))*Math.max(4,commodityTownTerms(K,source)+1)*8<d)",
   },
 ]);
 
