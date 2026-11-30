@@ -65,10 +65,15 @@ export function chooseForestSurfaceCodec(device,choice='auto'){
   return available('bc7')??available('astc');
 }
 
-// One row of the material table every native forest shader reads.
-export function forestMaterialOptics(optics,index,material,familyId,layer){
+// One row of the material table every native forest shader reads (ForestLeafMaterial): its optics, its leaves'
+// undersides, where its maps are, and the bark and twigs its kind's wood reflects (js/forest-bark.js
+// forestBarkOfMaterials): the bark's w 1, the twigs' w how often its map wraps round a stem, each w 0 where its kind has
+// none.
+export const FOREST_MATERIAL_FLOATS=20;
+export function forestMaterialOptics(optics,index,material,familyId,layer,wood=null){
+  const bark=wood?.bark,twig=wood?.twig;
   optics.set([material.roughness,material.underside,material.transmission,material.opacityThreshold,...material.undersideReference,0,
-    familyId,layer,material.wrap==='repeat'?1:0,material.clearcoat??0],index*12);
+    familyId,layer,material.wrap==='repeat'?1:0,material.clearcoat??0,...(bark??[0,0,0]),bark?1:0,...(twig??[0,0,0]),twig?wood.wraps??1:0],index*FOREST_MATERIAL_FLOATS);
 }
 
 const forestSurfaceDigest=async raw=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),v=>v.toString(16).padStart(2,'0')).join('');
@@ -106,8 +111,8 @@ export async function loadForestSurfaceSet({assets,materials,codec,fetchAsset=fe
 }
 
 // Synchronous, so an error scope around it catches only these textures. It copies about 10 MiB once.
-export function createForestSurfaceTextures({device,set,materials}){
-  const formats=FOREST_SURFACE_CODECS[set.codec],textures=[],families=[],optics=new Float32Array(set.materialCount*12);
+export function createForestSurfaceTextures({device,set,materials,barks=[]}){
+  const formats=FOREST_SURFACE_CODECS[set.codec],textures=[],families=[],optics=new Float32Array(set.materialCount*FOREST_MATERIAL_FLOATS);
   const upload=(label,format,family,data)=>{
     const texture=device.createTexture({label,format,size:[family.width,family.height,family.layers.length],mipLevelCount:family.levels,usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
     textures.push(texture);
@@ -123,7 +128,7 @@ export function createForestSurfaceTextures({device,set,materials}){
   try{
     for(const [id,family]of set.families.entries()){
       const rows=family.layers.map((layer,row)=>{
-        for(const index of forestSurfaceLayerMaterials(layer))forestMaterialOptics(optics,index,materials[index],id,row);
+        for(const index of forestSurfaceLayerMaterials(layer))forestMaterialOptics(optics,index,materials[index],id,row,barks[index]);
         return{material:materials[layer.material]};
       });
       families.push({id,width:family.width,height:family.height,levels:family.levels,rows,

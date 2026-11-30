@@ -4,6 +4,7 @@ import {once} from 'node:events';
 import {test} from 'node:test';
 import {chromium} from 'playwright';
 import {createDevServer} from '../server.mjs';
+import {FOREST_MATERIAL_FLOATS} from '../js/forest-surfaces.js';
 
 // The stand (js/wgsl/forest-continuum.js) lists each tree in view or in the light box for the one cut, which chooses
 // what a listed tree draws; so neither the rendered resolution nor the scene's pixel error moves a tree off the list,
@@ -99,7 +100,8 @@ test('native surface arrays preserve source size, linear pigment and fractional 
     for(let c=0;c<3;c++)close(result.rows[1].pigment[c],linear([32,64,128][c]),'native bark pigment survives minification');
     close(result.rows[1].normal[3],64/255,'native roughness map overrides its scalar fallback');
     assert.equal(result.uploads.length,5,'each actual map uploads once');
-    assert.deepEqual(result.metadata.slice(8,12),[0,0,0,0]);assert.deepEqual(result.metadata.slice(20,24),[1,0,1,0]);
+    const coordinates=(row)=>result.metadata.slice(row*FOREST_MATERIAL_FLOATS+8,row*FOREST_MATERIAL_FLOATS+12);
+    assert.deepEqual(coordinates(0),[0,0,0,0]);assert.deepEqual(coordinates(1),[1,0,1,0]);
     assert.equal(result.created.filter(t=>t.label.startsWith('forest immutable')).length,4);
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 });

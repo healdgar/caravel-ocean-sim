@@ -53,6 +53,7 @@ order.splice(order.indexOf('js/forest-scenery.js'),0,'js/forest-trunk-shapes.js'
 order.splice(order.indexOf('js/forest-scenery.js'),0,'js/forest-continuum.js','js/wgsl/forest-continuum.js');
 // The trees' seasons, read by the forest's stand pass and the meadow's litter.
 order.splice(order.indexOf('js/forest-continuum.js'),0,'js/forest-phenology.js');
+order.splice(order.indexOf('js/forest-surfaces.js'),0,'js/forest-bark.js');
 order.splice(order.indexOf('js/profiler.js')+1,0,'js/gpu-benchmark.js');
 order.splice(order.indexOf('js/main.js'),0,'js/wgsl-prune.js','js/gpu-program-cache.js','js/models/neural-light-weights.js','js/neural-post.js');
 order.splice(order.indexOf('js/main.js'),0,'js/career-save.js','js/career-ui.js','js/career-era.js','js/career-trade.js','js/career-port.js');

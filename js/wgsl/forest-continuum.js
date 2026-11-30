@@ -411,7 +411,7 @@ var<workgroup>fbBase:u32;
 // ---------------------------------------------------------------------------------------------- the leaves' maps
 // The pack's maps and their optics, in `group` (the view's 3, its shadow's 2), and what a leaf card's cut reads of them.
 const forestLeafMapsWGSL = (group) => /* wgsl */`
-struct ForestLeafMaterial {optics:vec4f,underside:vec4f,coordinates:vec4f};
+struct ForestLeafMaterial {optics:vec4f,underside:vec4f,coordinates:vec4f,bark:vec4f,twig:vec4f};
 @group(${group})@binding(0)var forestNativeAlbedo0:texture_2d_array<f32>;
 @group(${group})@binding(1)var forestNativeNormal0:texture_2d_array<f32>;
 @group(${group})@binding(2)var forestNativeAlbedo1:texture_2d_array<f32>;
@@ -434,6 +434,38 @@ fn forestNativeAlbedoOnly(material:ForestLeafMaterial,uv:vec2f,ux:vec2f,uy:vec2f
  if(family==1u){return textureSampleGrad(forestNativeAlbedo1,forestNativeSampler,uv,layer,ux,uy);}
  if(family==2u){return textureSampleGrad(forestNativeAlbedo2,forestNativeSampler,uv,layer,ux,uy);}
  return textureSampleGrad(forestNativeAlbedo3,forestNativeSampler,uv,layer,ux,uy);
+}
+// A bark's own colour (its picture's, coverage divided out) as its kind's wood reflects (js/forest-bark.js FOREST_BARK):
+// scaled so the picture's mean, its coarsest level, is the bark measured (material.bark), its ridges and fissures as
+// much lighter and darker as they were; and, by tip (how far it is the year's twigs, forestTwigTip), the colour of
+// those twigs and their buds (material.twig). A material with neither keeps its picture's colour.
+fn forestBarkReflected(material:ForestLeafMaterial,own:vec3f,tip:f32)->vec3f{
+ let graded=material.bark.w>0.;let twigged=material.twig.w>0.&&tip>0.;
+ if(!graded&&!twigged){return own;}
+ let family=u32(material.coordinates.x);let layer=i32(material.coordinates.y);let middle=vec2f(.5);
+ var whole:vec4f;
+ if(family==0u){whole=textureSampleLevel(forestNativeAlbedo0,forestNativeSampler,middle,layer,f32(textureNumLevels(forestNativeAlbedo0)-1u));}
+ else if(family==1u){whole=textureSampleLevel(forestNativeAlbedo1,forestNativeSampler,middle,layer,f32(textureNumLevels(forestNativeAlbedo1)-1u));}
+ else if(family==2u){whole=textureSampleLevel(forestNativeAlbedo2,forestNativeSampler,middle,layer,f32(textureNumLevels(forestNativeAlbedo2)-1u));}
+ else{whole=textureSampleLevel(forestNativeAlbedo3,forestNativeSampler,middle,layer,f32(textureNumLevels(forestNativeAlbedo3)-1u));}
+ let mean=max(whole.rgb/max(whole.a,1./32.),vec3f(1e-3));
+ let barkMean=select(mean,material.bark.rgb,graded);
+ let toward=select(barkMean,mix(barkMean,material.twig.rgb,clamp(tip,0.,1.)),twigged);
+ return min(own*toward/mean,vec3f(1.));
+}
+// How far wood is the year's twigs and their buds, by its girth: its bark map wraps material.twig.w times round every
+// stem (js/forest-bark.js), so a wrap's length along the surface, from the screen's derivatives of position and map, is
+// its circumference, however coarsely the cut has drawn it. A facet across the map's seam, where it starts its wrap
+// again, runs the map backward (its map and its normal turn opposite ways) and says nothing of its stem. The packs'
+// finest wood is 2 to 4 mm round for a maple, a birch or a blueberry, 4 to 8 mm for an oak, a chestnut or an elm; past
+// 12 mm it is a branch.
+const FOREST_TWIG_RADIUS=vec2f(.003,.012);
+fn forestTwigTip(material:ForestLeafMaterial,normal:vec3f,dx:vec3f,dy:vec3f,ux:vec2f,uy:vec2f)->f32{
+ let det=ux.x*uy.y-ux.y*uy.x;
+ if(material.twig.w<=0.||abs(det)<1e-12){return 0.;}
+ let around=(dx*uy.y-dy*ux.y)/det;let along=(dy*ux.x-dx*uy.x)/det;
+ if(dot(cross(around,along),normal)<=0.){return 0.;}
+ return 1.-smoothstep(FOREST_TWIG_RADIUS.x,FOREST_TWIG_RADIUS.y,length(around)*material.twig.w/6.2831853);
 }
 // The texels of a leaf map one pixel spans, along its longer footprint: under one, the map is seen magnified.
 fn forestNativeTexels(material:ForestLeafMaterial,ux:vec2f,uy:vec2f)->f32{
@@ -857,7 +889,7 @@ fn forestContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>){
  let textured=look.layer!=${FOREST_CONTINUUM_UNTEXTURED}u;
  let material=forestNativeMaterials[select(0u,first+look.layer,textured)];
  var colour=s.albedo.rgb;
- if(textured){colour=forestNativeMean(material);}
+ if(textured){colour=forestBarkReflected(material,forestNativeMean(material),0.);}
  colour*=tint;
  (*v).layer=FOREST_UNTEXTURED;
  let sky=clamp(s.optics.x,0.,1.);
@@ -879,7 +911,9 @@ fn forestContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>){
  // The crown in its season: its leaves' colour as they have turned, and as thin as the share of them still on, the
  // twigs of a bare crown greying it.
  let on=continuumCrownOn(s.record);
- colour=mix(FOREST_CROWN_TWIGS*tint,continuumLeafInSeason(colour,continuumLeafSeasonColour(s.record,continuumCrownSeason(s.record))),on);
+ // A bare crown far off is its twigs and buds (js/forest-bark.js), its type's first material its bark.
+ let wood=forestNativeMaterials[first].twig;
+ colour=mix(select(FOREST_CROWN_TWIGS,wood.rgb,wood.w>0.)*tint,continuumLeafInSeason(colour,continuumLeafSeasonColour(s.record,continuumCrownSeason(s.record))),on);
  let thinned=1.-(1.-gaps)*mix(FOREST_CROWN_BARE,1.,on);
  var outward=s.normal;
  if(s.what==CONTINUUM_SPLAT_ENTRY){
@@ -943,7 +977,9 @@ fn forestContinuumShade(v:ContinuumVarying,front:bool)->vec4f{
    // Bark: coherent furrowed maps, subtle crevice occlusion up close, raw wood where shot has opened it,
    // and grounded moss/soil weathering around the trunk's root collar.
    let pale=v.colour*vec3f(2.7,2.2,1.5)+vec3f(.07,.055,.03);
-   colour=forestOwnColour(surface.pigment)*mix(v.colour,pale,clamp(v.surface.z,0.,1.));
+   var own=forestOwnColour(surface.pigment);
+   if(textured){own=forestBarkReflected(material,own,forestTwigTip(material,v.normal,dx,dy,ux,uy));}
+   colour=own*mix(v.colour,pale,clamp(v.surface.z,0.,1.));
    let rootCollar=(1.0-smoothstep(-0.08,0.95,v.surface.w))*(1.0-clamp(v.surface.z,0.0,1.0));
    colour=mix(colour,colour*vec3f(0.56,0.65,0.46),rootCollar*0.44);
    let detailVec=vec3f(surface.detail.xy*0.92,max(surface.detail.z,0.38));
@@ -1118,7 +1154,8 @@ fn forestContinuumCardBake(v:ContinuumCardBakeVarying,front:bool)->ContinuumCard
  var surf:ForestCardSurface;
  if(textured){surf=forestCardReadNative(material,v.uv,ux,uy);}
  else{surf.pigment=vec4f(1.0);surf.detail=vec4f(0.0,0.0,1.0,0.9);}
- let own=min(surf.pigment.rgb/max(surf.pigment.a,1.0/32.0),vec3f(1.0));
+ var own=min(surf.pigment.rgb/max(surf.pigment.a,1.0/32.0),vec3f(1.0));
+ if(textured&&!leaf){own=forestBarkReflected(material,own,forestTwigTip(material,v.normal,dx,dy,ux,uy));}
  var col=own*v.colour;
  if(leaf&&textured&&!front){col=mix(col,forestCardLinear(material.underside.rgb),material.optics.y);}
  let exposure=clamp(v.ao.x,0.0,1.0);

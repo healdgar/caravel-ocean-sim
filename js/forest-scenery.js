@@ -14,11 +14,12 @@ import {CONTINUUM_WIND_BONES,CONTINUUM_WIND_POSE,CONTINUUM_WIND_SKELETON} from '
 import {createContinuumScene,requestContinuumAtlas,requestContinuumPrograms,requestContinuumView} from './continuum-scene.js';
 import {CONTINUUM_CARD_TINT_FOREST} from './wgsl/continuum-cards.js';
 import {FOREST_PHENOLOGY,forestSeasonTable,forestYearPhase} from './forest-phenology.js';
+import {forestBarkOfMaterials} from './forest-bark.js';
 import {requestContinuumCardRenderer,createContinuumCardSceneBindings,bakeContinuumCardAtlas} from './continuum-cards.js';
 import {loadForestContinuum,forestContinuumAssetsFor,forestPackKindOf} from './forest-continuum.js';
 import {FOREST_BLOCK_ROOTS,FOREST_BLOCK_ROW,FOREST_CONTINUUM_STAND_BYTES,FOREST_CONTINUUM_STOOD_BYTES,FOREST_WIND_BASIS,FOREST_WIND_BYTES,FOREST_WIND_CAPSULES,FOREST_WIND_CAPSULE_AT,FOREST_WIND_EVENT,FOREST_WIND_FORCES,FOREST_WIND_FORCE_AT,FOREST_WIND_LANES,FOREST_WIND_OWN,forestContinuumBlocksWGSL,forestContinuumMaterial,forestContinuumStandWGSL,forestWindSkeletons,forestWindStateBytes,forestWindStepWGSL} from './wgsl/forest-continuum.js';
 import {FOREST_FALL_BEARINGS,FOREST_FALL_SECONDS,FOREST_LONG_FALLEN,TREE_STRIKE_REACH_M,blastForestRoot,buildForestTrunkGridAsync,forestStrikesFromSave,forestStrikesToSave,forestTrunkShape,nearestForestRoot,reapplyForestStrikes,strikeForestTree} from './forest-trunks.js';
-import {FOREST_SURFACE_ASSETS,SUBTROPICAL_FOREST_SURFACE_ASSETS,PORTUGAL_FOREST_SURFACE_ASSETS,NORTHERN_FOREST_SURFACE_ASSETS,chooseForestSurfaceCodec,createForestSurfaceTextures,forestMaterialOptics,loadForestSurfaceSet} from './forest-surfaces.js';
+import {FOREST_SURFACE_ASSETS,SUBTROPICAL_FOREST_SURFACE_ASSETS,PORTUGAL_FOREST_SURFACE_ASSETS,NORTHERN_FOREST_SURFACE_ASSETS,chooseForestSurfaceCodec,createForestSurfaceTextures,forestMaterialOptics,FOREST_MATERIAL_FLOATS,loadForestSurfaceSet} from './forest-surfaces.js';
 
 // What the game fetches of a pack: its manifest, its roots, and the maps a device without block compression
 // builds its surfaces from. The pack's own vertex and index streams are the bake source of its continuum atlas
@@ -485,7 +486,7 @@ export async function createForestLeafSurfaces({device,shader,pack}){
   const images=[],families=[],textures=[],temporary=[];
   let submitted=false;
   try{
-    const optics=new Float32Array(layerCount*12);
+    const optics=new Float32Array(layerCount*FOREST_MATERIAL_FLOATS),barks=forestBarkOfMaterials(pack.manifest.prototypes);
     for(const material of materials){
       for(const kind of ['albedo','normal','roughnessMap'].filter(key=>material[key])){
         const raw=pack.textures?.[material[kind].file];if(!(raw instanceof ArrayBuffer)||raw.byteLength!==material[kind].bytes)throw Error('Missing native forest surface: '+material[kind].file);
@@ -521,7 +522,7 @@ export async function createForestLeafSurfaces({device,shader,pack}){
       const rowKey=`${material.albedo.file}:${material.normal.file}:${material.roughnessMap?.file??''}:${material.roughness}`;
       let rowIdx=family.rows.findIndex(r=>r.rowKey===rowKey);
       if(rowIdx<0){rowIdx=family.rows.length;family.rows.push({maps,material,rowKey});}
-      forestMaterialOptics(optics,index,material,family.id,rowIdx);
+      forestMaterialOptics(optics,index,material,family.id,rowIdx,barks[index]);
     }
     const [init,mip]=await pipelinesPromise;
     const encoder=device.createCommandEncoder({label:'forest immutable surface preparation'}),pass=encoder.beginComputePass();
@@ -838,7 +839,7 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
       if(!set){stats.surfaces.error='Prebuilt surfaces do not match this pack\'s maps; rebake with scripts/prepare-forest-surfaces.py';return null;}
       device.pushErrorScope('validation');
       let result=null;
-      try{result=createForestSurfaceTextures({device,set,materials});}catch(error){stats.surfaces.error=error.message;}
+      try{result=createForestSurfaceTextures({device,set,materials,barks:forestBarkOfMaterials(m.prototypes)});}catch(error){stats.surfaces.error=error.message;}
       const invalid=await device.popErrorScope();
       if(invalid){result?.destroy();stats.surfaces.error=invalid.message;return null;}
       if(result)stats.surfaces={codec,downloadBytes:set.families.reduce((sum,f)=>sum+f.albedo.downloadBytes+f.detail.downloadBytes,0),error:null};

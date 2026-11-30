@@ -7,7 +7,8 @@ import {readFile} from 'node:fs/promises';
 import {gunzipSync} from 'node:zlib';
 import {chromium} from 'playwright';
 import {createDevServer} from '../server.mjs';
-import {FOREST_SURFACE_ASSETS,FOREST_SURFACE_CODECS,PORTUGAL_FOREST_SURFACE_ASSETS,NORTHERN_FOREST_SURFACE_ASSETS,SUBTROPICAL_FOREST_SURFACE_ASSETS,chooseForestSurfaceCodec,createForestSurfaceTextures,forestSurfaceFeatures,loadForestSurfaceSet} from '../js/forest-surfaces.js';
+import {FOREST_SURFACE_ASSETS,FOREST_SURFACE_CODECS,PORTUGAL_FOREST_SURFACE_ASSETS,NORTHERN_FOREST_SURFACE_ASSETS,SUBTROPICAL_FOREST_SURFACE_ASSETS,chooseForestSurfaceCodec,createForestSurfaceTextures,FOREST_MATERIAL_FLOATS,forestSurfaceFeatures,loadForestSurfaceSet} from '../js/forest-surfaces.js';
+import {FOREST_BARK,forestBarkOfMaterials} from '../js/forest-bark.js';
 
 const PACKS=[['saba',FOREST_SURFACE_ASSETS],['subtropical',SUBTROPICAL_FOREST_SURFACE_ASSETS],['portugal',PORTUGAL_FOREST_SURFACE_ASSETS],['northern',NORTHERN_FOREST_SURFACE_ASSETS]];
 const root=new URL('../',import.meta.url);
@@ -55,11 +56,72 @@ test('cohorts that wear the same maps share one layer, and each still gets its o
   // The textures themselves need a GPU; the table of optics does not.
   const writes=[],device={createTexture:d=>({destroy(){},d}),queue:{writeTexture:(...a)=>writes.push(a)}};
   globalThis.GPUTextureUsage??={TEXTURE_BINDING:4,COPY_DST:2};
-  const surfaces=createForestSurfaceTextures({device,set,materials});
+  const surfaces=createForestSurfaceTextures({device,set,materials,barks:forestBarkOfMaterials(forest.prototypes)});
+  const speciesOf=forest.prototypes.flatMap(p=>p.nativeMaterials.map(()=>p.species));
   for(const [index,material]of materials.entries()){
-    const row=Array.from(surfaces.optics.subarray(index*12,index*12+12)),layer=set.families[row[8]]?.layers[row[9]];
+    const row=Array.from(surfaces.optics.subarray(index*FOREST_MATERIAL_FLOATS,(index+1)*FOREST_MATERIAL_FLOATS)),layer=set.families[row[8]]?.layers[row[9]];
     assert.ok(layer&&[layer.material,...(layer.shares??[])].includes(index),`material ${index} points at a layer baked from other maps`);
     assert.ok(Math.abs(row[0]-material.roughness)<1e-6);
+    // A bark carries its kind's measured bark and twigs, each w 1, where its kind has them; a wound or a leaf neither.
+    const kind=material.name==='bark'?FOREST_BARK[speciesOf[index]]:null,row4=(v,w)=>(v?[...v,w]:[0,0,0,0]);
+    assert.deepEqual(row.slice(12).map(v=>+v.toFixed(4)),[...row4(kind?.bark,1),...row4(kind?.twig,kind?.wraps??1)],`material ${index} (${speciesOf[index]} ${material.name})`);
+  }
+});
+
+// What a winter wood shows of its trees: every bark a pack draws, as graded (js/forest-bark.js) or as its picture has it
+// (its coarsest level), is grey-brown as bark is (a kapok's grey-green), no more than twice as red as blue, and no
+// darker than the darkest bark measured nor lighter than a birch's; and its twigs, where its kind has them, dark,
+// red- or purple-brown, never green.
+test('every bark a pack draws is grey-brown, as bark measures, and its twigs dark red- or purple-brown',async()=>{
+  for(const [species,{twig}]of Object.entries(FOREST_BARK)){
+    if(!twig)continue;
+    const [r,g,b]=twig,luma=0.2126*r+0.7152*g+0.0722*b;
+    assert.ok(g<=r&&g<=b*1.25,`${species} twigs are not green`);
+    assert.ok(r<=2.5*b&&luma>0.03&&luma<0.12,`${species} twigs are dark and no redder than a blueberry's`);
+  }
+  for(const [pack,assets]of PACKS){
+    const forest=await json(`assets/forest-scenery/${pack}/manifest.json`),set=await json(assets['manifest.json']),materials=packMaterials(forest);
+    const barks=forestBarkOfMaterials(forest.prototypes),speciesOf=forest.prototypes.flatMap(p=>p.nativeMaterials.map(()=>p.species));
+    for(const family of set.families)for(const layer of family.layers){
+      if(layer.name!=='bark')continue;
+      const [r,g,b,a]=layer.terminal,own=[r/a,g/a,b/a];
+      for(const index of [layer.material,...(layer.shares??[])]){
+        const drawn=barks[index]?.bark??own,name=`${pack} ${speciesOf[index]}`;
+        assert.ok(drawn[0]<=2*drawn[2],`${name} bark is ${(drawn[0]/drawn[2]).toFixed(2)} times as red as blue`);
+        assert.ok(drawn[0]>=drawn[2]*0.95,`${name} bark is not bluish`);
+        const luma=0.2126*drawn[0]+0.7152*drawn[1]+0.0722*drawn[2];
+        assert.ok(luma>0.05&&luma<0.65,`${name} bark's brightness ${luma.toFixed(3)}`);
+      }
+    }
+  }
+});
+
+// The shader reads a stem's girth from its bark map (js/wgsl/forest-continuum.js forestTwigTip), which must wrap round
+// every stem, twig to trunk, as often as FOREST_BARK says: across a stem's facet, the map's step over the facet's width
+// times the stem's radius (the facet's width over its normals' turn) is the share of a wrap the facet spans times its
+// radius, wraps / 2π for a stem of many facets, a little more for one of five or six.
+test('every pack\'s bark map wraps round every stem as often as its kind says',async()=>{
+  const STRIDE=14,at=(f,v,k)=>f[v*STRIDE+k];
+  for(const [pack]of PACKS){
+    const forest=await json(`assets/forest-scenery/${pack}/manifest.json`),dir=new URL(`assets/forest-scenery/${pack}/`,root);
+    const vb=gunzipSync(await readFile(new URL('vertices.bin.gz',dir))),ib=gunzipSync(await readFile(new URL('indices.bin.gz',dir)));
+    const f=new Float32Array(vb.buffer,vb.byteOffset,vb.byteLength/4),index=new Uint32Array(ib.buffer,ib.byteOffset,ib.byteLength/4);
+    for(const p of forest.prototypes){
+      if(!p.nativeMaterials.some(m=>m.name==='bark')||!p.wood?.indexCount)continue;
+      const thin=[],thick=[];
+      for(let t=p.wood.firstIndex;t<p.wood.firstIndex+p.wood.indexCount;t+=3*61){
+        const a=index[t],b=index[t+1];
+        const dp=Math.hypot(at(f,a,0)-at(f,b,0),at(f,a,1)-at(f,b,1),at(f,a,2)-at(f,b,2)),dn=Math.hypot(at(f,a,3)-at(f,b,3),at(f,a,4)-at(f,b,4),at(f,a,5)-at(f,b,5));
+        const du=Math.abs(at(f,a,8)-at(f,b,8));
+        if(dp<1e-7||dn<0.3||du<1e-6||du>0.5)continue;
+        (dp/dn<0.012?thin:thick).push(du/dp*(dp/dn)*2*Math.PI);
+      }
+      const median=a=>a.sort((x,y)=>x-y)[a.length>>1],wraps=FOREST_BARK[p.species]?.wraps??1;
+      for(const [name,share]of [['twigs',thin],['branches',thick]])if(share.length>20){
+        const m=median(share);
+        assert.ok(m>wraps*0.95&&m<wraps*1.2,`${pack} ${p.species} ${p.cohort}: its bark map wraps ${m.toFixed(2)} times round its ${name}, not ${wraps}`);
+      }
+    }
   }
 });
 
