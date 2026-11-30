@@ -17,7 +17,7 @@ import { FOREST_CONTINUUM_ASSETS, SUBTROPICAL_FOREST_CONTINUUM_ASSETS, PORTUGAL_
 import { SUBTROPICAL_FOREST_GROVE_ASSETS, PORTUGAL_FOREST_GROVE_ASSETS, NORTHERN_FOREST_GROVE_ASSETS } from './js/forest-groves.js';
 import { PORTUGAL_MEADOW_GRASS_ASSETS, TROPICAL_MEADOW_GRASS_ASSETS, PORTUGAL_MEADOW_GRASS_MOBILE_ASSETS, TROPICAL_MEADOW_GRASS_MOBILE_ASSETS } from './js/meadow-continuum.js';
 import { FOREST_SURFACE_ASSETS, SUBTROPICAL_FOREST_SURFACE_ASSETS, PORTUGAL_FOREST_SURFACE_ASSETS, NORTHERN_FOREST_SURFACE_ASSETS } from './js/forest-surfaces.js';
-import { CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_MOBILE_ASSETS, crewContinuumMissingMessage } from './js/crew-continuum.js';
+import { CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_GARMENT_ASSETS, CREW_CONTINUUM_MOBILE_ASSETS, crewContinuumMissingMessage } from './js/crew-continuum.js';
 import { HAIR_CONTINUUM_ASSETS } from './js/hair-continuum.js';
 import { CLOTHING_CONTINUUM_ASSETS } from './js/clothing-continuum.js';
 import { CITY_CONTINUUM_ASSETS } from './js/city-continuum.js';
@@ -216,9 +216,10 @@ for(const file of LIVESTOCK_TEXTURE_ASSETS)runtimeAssetTypes.set(file,'image/jpe
   runtimeAssetTypes.set(bakeWorker,'text/javascript');
 }
 // The people continuum's bodies (scripts/prepare-crew-continuum.mjs) and their strand hair & beards (scripts/prepare-hair-continuum.mjs).
-const missingCrewContinuum=Object.values(CREW_CONTINUUM_ASSETS).flatMap(files=>Object.values(files)).filter(file=>!fs.existsSync(path.join(root,file)));
+// The winter garments its people put on over them (scripts/prepare-wardrobe.mjs) are published beside them.
+const missingCrewContinuum=[CREW_CONTINUUM_ASSETS,CREW_CONTINUUM_GARMENT_ASSETS].flatMap(Object.values).flatMap(files=>Object.values(files)).filter(file=>!fs.existsSync(path.join(root,file)));
 if(missingCrewContinuum.length)throw Error(crewContinuumMissingMessage(missingCrewContinuum));
-for(const files of Object.values(CREW_CONTINUUM_ASSETS))for(const file of Object.values(files))
+for(const files of [...Object.values(CREW_CONTINUUM_ASSETS),...Object.values(CREW_CONTINUUM_GARMENT_ASSETS)])for(const file of Object.values(files))
   runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':file.endsWith('.glb')?'model/gltf-binary':'application/octet-stream');
 for(const files of Object.values(CREW_CONTINUUM_MOBILE_ASSETS))for(const file of Object.values(files))
   if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':file.endsWith('.glb')?'model/gltf-binary':'application/octet-stream');
@@ -244,7 +245,7 @@ const externalDownloadGeometry=new Set(['assets/boards/lisbon-1550.world','asset
 // Both block-compressed sets are a saving for online play. Offline, the embedded maps serve instead.
 for(const file of [...Object.values(FOREST_SURFACE_ASSETS),...Object.values(SUBTROPICAL_FOREST_SURFACE_ASSETS),...Object.values(PORTUGAL_FOREST_SURFACE_ASSETS),...Object.values(NORTHERN_FOREST_SURFACE_ASSETS)])if(file.endsWith('.gz'))externalDownloadGeometry.add(file);
 // The people continuum's bodies (hundreds of MB) stay out of the downloads, which fetch the published copies.
-for(const files of Object.values(CREW_CONTINUUM_ASSETS))for(const file of Object.values(files))externalDownloadGeometry.add(file);
+for(const files of [...Object.values(CREW_CONTINUUM_ASSETS),...Object.values(CREW_CONTINUUM_GARMENT_ASSETS)])for(const file of Object.values(files))externalDownloadGeometry.add(file);
 for(const files of Object.values(CREW_CONTINUUM_MOBILE_ASSETS))for(const file of Object.values(files))externalDownloadGeometry.add(file);
 // So do the founded worlds of the Old World cities.
 for(const file of Object.values(BAKED_WORLDS))externalDownloadGeometry.add(file);

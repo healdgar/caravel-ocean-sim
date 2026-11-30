@@ -46,6 +46,28 @@ export const CREW_CONTINUUM_BODIES = Object.freeze([
   { id: 'andean-male', sex: 'male', role: 'andean' },
   { id: 'andean-female', sex: 'female', role: 'andean' },
 ].map(Object.freeze));
+// Garments worn over the bodies, put on in the cold: a hide robe furred within for the people of the northern woodlands,
+// a wool cloak for the colonists. Each is cut to its wearer's fit by scripts/prepare-wardrobe.mjs, laid on it standing
+// at ease, and baked as a body is (scripts/prepare-crew-continuum.mjs --garments): drawn over its wearer, posed by the
+// same joints (js/crew-continuum-draw.js), so it walks, turns and is cut as the body is.
+export const CREW_CONTINUUM_GARMENTS = Object.freeze([
+  { id: 'algonquian-male-robe', wearer: 'algonquian-male', sex: 'male', kind: 'robe' },
+  { id: 'algonquian-female-robe', wearer: 'algonquian-female', sex: 'female', kind: 'robe' },
+  { id: 'sailor-male-cloak', wearer: 'sailor-male', sex: 'male', kind: 'cloak' },
+  { id: 'villager-female-cloak', wearer: 'villager-female', sex: 'female', kind: 'cloak' },
+  { id: 'captain-cloak', wearer: 'captain', sex: 'male', kind: 'cloak' },
+  { id: 'soldier-cloak', wearer: 'soldier', sex: 'male', kind: 'cloak' },
+].map(Object.freeze));
+export const crewContinuumGarmentFor = (wearer) => CREW_CONTINUUM_GARMENTS.find((g) => g.wearer === wearer) ?? null;
+// The share of a garment's wearers who have put it on, by the day's mean air (°C): a robe goes on below 12° and all
+// wear one below 4°; a cloak below 9°, and by the frost most (not every hand at work) wear theirs.
+export const CREW_CONTINUUM_GARMENT_COLD = Object.freeze({ robe: Object.freeze([12, 4, 1]), cloak: Object.freeze([9, 0, 0.85]) });
+export function crewContinuumGarmentShare(kind, airC) {
+  const cold = CREW_CONTINUUM_GARMENT_COLD[kind];
+  if (!cold || !Number.isFinite(airC)) return 0;
+  const [warm, chill, most] = cold;
+  return most * Math.min(1, Math.max(0, (warm - airC) / (warm - chill)));
+}
 // The baked streams of each body, by file: its atlas (one type of the one format) and its picture in each codec. A
 // body is fetched only when a scene first has someone to wear it.
 export const CREW_CONTINUUM_STREAMS = Object.freeze(['atlas.bin', 'albedo.bc7.bin', 'albedo.astc.bin']);
@@ -137,6 +159,46 @@ export const CREW_CONTINUUM_ASSETS = Object.freeze({
     'atlas.bin.gz': 'assets/crew/continuum/andean-female/atlas.bin.gz',
     'albedo.bc7.bin.gz': 'assets/crew/continuum/andean-female/albedo.bc7.bin.gz',
     'albedo.astc.bin.gz': 'assets/crew/continuum/andean-female/albedo.astc.bin.gz',
+  }),
+});
+// Every file of every garment, as CREW_CONTINUUM_ASSETS is for the bodies (a garment has no body.glb: it is posed by its
+// wearer's joints).
+export const CREW_CONTINUUM_GARMENT_ASSETS = Object.freeze({
+  'algonquian-male-robe': Object.freeze({
+    'manifest.json': 'assets/crew/wardrobe/algonquian-male-robe/manifest.json',
+    'atlas.bin.gz': 'assets/crew/wardrobe/algonquian-male-robe/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/crew/wardrobe/algonquian-male-robe/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/crew/wardrobe/algonquian-male-robe/albedo.astc.bin.gz',
+  }),
+  'algonquian-female-robe': Object.freeze({
+    'manifest.json': 'assets/crew/wardrobe/algonquian-female-robe/manifest.json',
+    'atlas.bin.gz': 'assets/crew/wardrobe/algonquian-female-robe/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/crew/wardrobe/algonquian-female-robe/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/crew/wardrobe/algonquian-female-robe/albedo.astc.bin.gz',
+  }),
+  'sailor-male-cloak': Object.freeze({
+    'manifest.json': 'assets/crew/wardrobe/sailor-male-cloak/manifest.json',
+    'atlas.bin.gz': 'assets/crew/wardrobe/sailor-male-cloak/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/crew/wardrobe/sailor-male-cloak/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/crew/wardrobe/sailor-male-cloak/albedo.astc.bin.gz',
+  }),
+  'villager-female-cloak': Object.freeze({
+    'manifest.json': 'assets/crew/wardrobe/villager-female-cloak/manifest.json',
+    'atlas.bin.gz': 'assets/crew/wardrobe/villager-female-cloak/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/crew/wardrobe/villager-female-cloak/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/crew/wardrobe/villager-female-cloak/albedo.astc.bin.gz',
+  }),
+  'captain-cloak': Object.freeze({
+    'manifest.json': 'assets/crew/wardrobe/captain-cloak/manifest.json',
+    'atlas.bin.gz': 'assets/crew/wardrobe/captain-cloak/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/crew/wardrobe/captain-cloak/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/crew/wardrobe/captain-cloak/albedo.astc.bin.gz',
+  }),
+  'soldier-cloak': Object.freeze({
+    'manifest.json': 'assets/crew/wardrobe/soldier-cloak/manifest.json',
+    'atlas.bin.gz': 'assets/crew/wardrobe/soldier-cloak/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/crew/wardrobe/soldier-cloak/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/crew/wardrobe/soldier-cloak/albedo.astc.bin.gz',
   }),
 });
 // Compact mobile crew continuum packs (scripts/prepare-mobile-continuum.mjs): pruned cluster depth (~25k-50k tris) and
@@ -263,7 +325,9 @@ export function crewContinuumWear(manifest) {
 
 export function validateCrewContinuumManifest(manifest) {
   if (manifest?.format !== CREW_CONTINUUM_FORMAT || manifest.version !== CREW_CONTINUUM_VERSION) throw Error('Invalid crew continuum manifest: rebake it');
-  if (!CREW_CONTINUUM_BODIES.some((b) => b.id === manifest.id)) throw Error(`Unknown crew continuum body: ${manifest.id}`);
+  const garment = CREW_CONTINUUM_GARMENTS.find((g) => g.id === manifest.id);
+  if (!garment && !CREW_CONTINUUM_BODIES.some((b) => b.id === manifest.id)) throw Error(`Unknown crew continuum body: ${manifest.id}`);
+  if (garment && (manifest.wearer !== garment.wearer || manifest.kind !== garment.kind)) throw Error(`Crew continuum garment is not cut for its wearer: ${manifest.id}`);
   const { atlas, rig, clusters, chain, splat, texture, files } = manifest;
   if (!(atlas?.words > CONTINUUM_HEADER_WORDS) || atlas.bytes !== atlas.words * 4 || files?.['atlas.bin']?.bytes !== atlas.bytes) throw Error(`Crew continuum atlas is malformed: ${manifest.id}`);
   if (!(clusters?.count > 0) || !(chain?.baseTriangles >= 4) || !(chain.steps >= 1 && chain.steps < CONTINUUM_NEVER)) throw Error(`Crew continuum body is incomplete: ${manifest.id}`);

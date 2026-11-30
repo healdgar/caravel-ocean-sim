@@ -15,13 +15,13 @@ import { continuumGroundView } from './continuum-ground.js';
 import { transcodeBC7Texture } from './bc7-transcode.js';
 import { LAND_SHADOW_FORMAT } from './shadows.js';
 import {
-  CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_BODIES, CREW_CONTINUUM_MOBILE_ASSETS, crewContinuumMissingMessage, crewContinuumRig, crewContinuumWear,
-  validateCrewContinuumManifest,
+  CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_BODIES, CREW_CONTINUUM_GARMENTS, CREW_CONTINUUM_GARMENT_ASSETS, CREW_CONTINUUM_MOBILE_ASSETS,
+  crewContinuumGarmentFor, crewContinuumGarmentShare, crewContinuumMissingMessage, crewContinuumRig, crewContinuumWear, validateCrewContinuumManifest,
 } from './crew-continuum.js';
 import { hairContinuumShiftsFor, loadHairContinuum } from './hair-continuum.js';
 import {
   CREW_CONTINUUM_MATERIAL, CREW_CONTINUUM_POSE_VEC4S, HAIR_CONTINUUM_MATERIAL,
-  crewContinuumHairStandWGSL, crewContinuumPoseWGSL, crewContinuumStandWGSL,
+  crewContinuumGarmentStandWGSL, crewContinuumHairStandWGSL, crewContinuumPoseWGSL, crewContinuumStandWGSL,
 } from './wgsl/crew-continuum.js';
 import { CREW_JOINT_COUNT } from './crew-skeleton.js';
 
@@ -37,6 +37,12 @@ export function crewContinuumBodyFor({ sex = 'male', role = 'hand', culture = nu
   if (role === 'soldier') return female ? 'villager-female' : 'soldier';
   return female ? 'villager-female' : 'sailor-male';
 }
+
+// The day's mean air where people are (°C), by which they put on their garments (crewContinuumGarmentShare). js/main.js
+// follows it with the weather; until it does, it is mild and no one is wrapped up.
+let crewContinuumAirC = 15;
+export function setCrewContinuumAir(celsius) { if (Number.isFinite(celsius)) crewContinuumAirC = celsius; }
+export const crewContinuumAir = () => crewContinuumAirC;
 
 // The picture in the first codec the device reads; a device that reads neither has the BC7 picture decoded on the GPU
 // at load into rgba8 (js/bc7-transcode.js), the same texels, so every device draws a person's own picture.
@@ -83,18 +89,21 @@ async function crewContinuumStream(manifest, name, fetchAsset, paths = CREW_CONT
 
 // A load that found bodies unbaked: the message names every missing file and how it is made; `missing` lists them.
 const crewContinuumMissingError = (missing, cause) => Object.assign(Error(crewContinuumMissingMessage(missing), cause ? { cause } : undefined), { missing });
-// Which of the files a body is drawn from are not there: its manifest, atlas, light mesh and the picture this device
-// reads. Asked beside the load, so a body missing any of them fails at load, naming every one.
+// Which of the files a body is drawn from are not there: its manifest, atlas, light mesh (a garment has none) and the
+// picture this device reads. Asked beside the load, so a body missing any of them fails at load, naming every one.
 function crewContinuumAbsent(paths, codec, fetchAsset) {
-  const wanted = ['manifest.json', 'body.glb', 'atlas.bin.gz', ...(codec ? [`${codec.stream}.gz`] : [])].map((name) => paths[name]);
+  const wanted = ['manifest.json', ...(paths['body.glb'] ? ['body.glb'] : []), 'atlas.bin.gz', ...(codec ? [`${codec.stream}.gz`] : [])].map((name) => paths[name]);
   return Promise.all(wanted.map((path) => Promise.resolve().then(() => fetchAsset(path, { method: 'HEAD' })).then((r) => r.ok, () => false)))
     .then((present) => wanted.filter((_, i) => !present[i]));
 }
 
+// A body, or a garment (CREW_CONTINUUM_GARMENTS), which is loaded as a body is less the light mesh: it is posed by its
+// wearer's joints.
 async function openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha256 } = {}) {
-  if (!CREW_CONTINUUM_BODIES.some((b) => b.id === id)) throw Error(`Unknown crew continuum body: ${id}`);
+  const garment = CREW_CONTINUUM_GARMENTS.some((g) => g.id === id);
+  if (!garment && !CREW_CONTINUUM_BODIES.some((b) => b.id === id)) throw Error(`Unknown crew continuum body: ${id}`);
   const useMobile = crewContinuumIsMobile(device, mobile);
-  let paths = CREW_CONTINUUM_ASSETS[id];
+  let paths = garment ? CREW_CONTINUUM_GARMENT_ASSETS[id] : CREW_CONTINUUM_ASSETS[id];
   if (useMobile && CREW_CONTINUUM_MOBILE_ASSETS[id]) {
     const mobilePaths = CREW_CONTINUUM_MOBILE_ASSETS[id];
     const hasMobile = await Promise.resolve()
@@ -114,7 +123,7 @@ async function openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha
     atlas = await loadContinuumAtlas({ assets: paths, validate: validateCrewContinuumManifest, label: `crew ${id}`, fetchAsset, verifySha256: verify });
     [picture, standIn] = await Promise.all([
       crewContinuumStream(atlas.manifest, codec.stream, fetchAsset, paths, verify),
-      crewContinuumFetch(paths['body.glb'], fetchAsset).then((r) => r.arrayBuffer()).then(loadCrewGLB),
+      garment ? null : crewContinuumFetch(paths['body.glb'], fetchAsset).then((r) => r.arrayBuffer()).then(loadCrewGLB),
     ]);
   } catch (error) {
     const missing = await absent;
@@ -199,6 +208,10 @@ export function requestCrewContinuumPipelines({ device, shader, format = 'rgba16
     label: 'crew continuum hair stand', layout: 'auto',
     compute: { module: await shader(crewContinuumHairStandWGSL(), 'crew continuum hair stand'), entryPoint: 'crewContinuumHairStand' },
   }));
+  const garmentStand = requestOnce(device, 'crew continuum garment stand', async () => device.createComputePipelineAsync({
+    label: 'crew continuum garment stand', layout: 'auto',
+    compute: { module: await shader(crewContinuumGarmentStandWGSL(), 'crew continuum garment stand'), entryPoint: 'crewContinuumGarmentStand' },
+  }));
   const loadAux = (asset, promise) => promise
     .then((value) => ({ value, error: null }))
     .catch((error) => crewContinuumRecordAssetError(asset, error));
@@ -211,9 +224,12 @@ export function requestCrewContinuumPipelines({ device, shader, format = 'rgba16
     waterOptics ? requestOnce(device, `hair continuum capture ${format} ${samples}`, () => requestContinuumCapture(waterOptics, HAIR_CONTINUUM_MATERIAL)) : null,
     hairStand,
     fetchAsset ? loadAux('hair continuum', loadHairContinuum(device, { fetchAsset })) : { value: null, error: null },
-  ]).then(([programs, view, capture, afloat, ashore, hairView, hairCapture, hairStandPipe, hairRes]) => ({
+    garmentStand,
+  ]).then(([programs, view, capture, afloat, ashore, hairView, hairCapture, hairStandPipe, hairRes, garmentStandPipe]) => ({
     programs, view, capture, stand: { afloat, ashore },
     hair: hairRes.value, hairError: hairRes.error, hairView, hairCapture, hairStand: hairStandPipe,
+    // Garments are fetched by each batch when the cold first dresses its people (createCrewContinuumBatch).
+    garmentStand: garmentStandPipe, fetchAsset,
   }));
 }
 
@@ -331,7 +347,31 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
   ]);
   const hairCapture = () => (hairUnder === undefined ? (hairUnder = continuumCaptureDraw(P.hairCapture, hairEntries, shadows)) : hairUnder);
 
-  let count = 0, armed = false;
+  // The garment this body's people put on in the cold, a scene of its own posed by their joints (crewContinuumGarmentStand).
+  // It is fetched the first time the cold dresses anyone here, and drawn from the frame it is wholly on the GPU.
+  const wardrobe = crewContinuumGarmentFor(body.id);
+  const garmentRunWords = new Uint32Array(4), garmentRunFloats = new Float32Array(garmentRunWords.buffer);
+  const garmentSeed = wardrobe ? [...wardrobe.id].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 2166136261) : 0;
+  let garment = null, garmentScene = null, garmentRun = null, garmentStandGroup = null, garmentView = null, garmentUnder, garmentAsked = false, garmentCount = 0;
+  const attachGarment = (worn) => {
+    if (destroyed) return;
+    garment = worn;
+    garmentScene = createContinuumScene({
+      device, atlas: worn.atlas, programs: P.programs, capacity, room: continuumRoom(worn.types, [capacity]).room, view: P.view,
+      poseRoom: capacity * CREW_CONTINUUM_POSE_VEC4S, frame, shadowUniform: shadows.uniform, samples, label: `garment ${worn.id}`, profile: 'people',
+    });
+    garmentRun = device.createBuffer({ label: `crew continuum ${worn.id} run`, size: 16, usage: B.UNIFORM | B.COPY_DST });
+    garmentStandGroup = device.createBindGroup({
+      label: `crew continuum ${worn.id} stand`, layout: P.garmentStand.getBindGroupLayout(0),
+      entries: [scene.records, scene.poses, garmentScene.poses, worn.rig, garmentRun, garmentScene.records, body.rig].map((buffer, binding) => ({ binding, resource: { buffer } })),
+    });
+  };
+  const garmentEntries = () => [...main, { binding: 15, resource: garment.albedo }, { binding: 16, resource: garment.sampler }, { binding: 17, resource: { buffer: garment.wear } }]
+    .map((resource, binding) => (resource?.resource !== undefined && resource?.binding !== undefined ? resource : { binding, resource }));
+  const garmentViewGroups = () => (garmentView ??= [device.createBindGroup({ label: `crew continuum ${garment.id}`, layout: P.view.pipeline.getBindGroupLayout(0), entries: garmentEntries() }), shadows.bind(P.view.pipeline)]);
+  const garmentCapture = () => (garmentUnder === undefined ? (garmentUnder = continuumCaptureDraw(P.capture, garmentEntries(), shadows)) : garmentUnder);
+
+  let count = 0, armed = false, destroyed = false;
   return {
     body, scene, hairScene, orders,
     get count() { return count; },
@@ -352,6 +392,18 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
         hairScene.setCount(count * 2);
         hairScene.setShadows(castShadows);
       }
+      const share = wardrobe ? crewContinuumGarmentShare(wardrobe.kind, crewContinuumAirC) : 0;
+      if (share > 0 && !garmentAsked && P.garmentStand) {
+        garmentAsked = true;
+        loadCrewContinuumBody(device, wardrobe.id, { fetchAsset: P.fetchAsset ?? fetch }).then(attachGarment, (error) => crewContinuumRecordAssetError(`crew garment ${wardrobe.id}`, error));
+      }
+      garmentCount = garmentScene && share > 0 ? count : 0;
+      if (garmentScene) {
+        garmentRunWords[0] = garmentCount; garmentRunFloats[1] = share; garmentRunWords[2] = garmentSeed;
+        device.queue.writeBuffer(garmentRun, 0, garmentRunWords);
+        garmentScene.setCount(garmentCount);
+        garmentScene.setShadows(castShadows);
+      }
       armed = true;
     },
     // In a compute pass, after every joint of the batch is final for the frame: each person stood, then the one cut.
@@ -367,25 +419,34 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
           pass.setBindGroup(0, hairStandGroup);
           pass.dispatchWorkgroups(Math.ceil(count / 64));
         }
+        if (garmentCount) {
+          pass.setPipeline(P.garmentStand);
+          pass.setBindGroup(0, garmentStandGroup);
+          pass.dispatchWorkgroups(garmentCount);
+        }
       }
       scene.encode(pass);
       if (hairScene) hairScene.encode(pass);
+      if (garmentScene) garmentScene.encode(pass);
     },
     drawOpaque(pass) {
       if (!count) return;
       scene.draw(pass, ...viewGroups());
       if (hairScene) hairScene.draw(pass, ...hairViewGroups());
+      if (garmentCount) garmentScene.draw(pass, ...garmentViewGroups());
     },
     drawShadow(pass) {
       if (!count) return;
       scene.drawShadow(pass);
       if (hairScene) hairScene.drawShadow(pass);
+      if (garmentCount) garmentScene.drawShadow(pass);
     },
     // Under water, single-sampled, through the water's own capture: the coarse cut the shadow's lists hold.
     drawSubmerged(pass, above = false) {
       if (!count) return;
       capture()?.draw(pass, [scene], above);
       if (hairScene) hairCapture()?.draw(pass, [hairScene], above);
+      if (garmentCount) garmentCapture()?.draw(pass, [garmentScene], above);
     },
     // For the continuum census: the one cut's triangle counts, with how many people the batch stands (for a counted
     // batch, how many it may hold).
@@ -393,12 +454,18 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       if (!count) return [];
       const bodyDraws = scene.continuumDraws().map((draw) => ({ ...draw, people: count }));
       const strandDraws = hairScene ? hairScene.continuumDraws().map((draw) => ({ ...draw, hair: true, people: count })) : [];
-      return [...bodyDraws, ...strandDraws];
+      const garmentDraws = garmentCount ? garmentScene.continuumDraws().map((draw) => ({ ...draw, garment: garment.id, people: count })) : [];
+      return [...bodyDraws, ...strandDraws, ...garmentDraws];
     },
+    // The garment this batch's people put on in the cold, and how many may wear it this frame (for tests and the census).
+    get garment() { return garment; },
+    get garmentCount() { return garmentCount; },
     destroy() {
-      for (const resource of [orders, run, hairInfo]) resource?.destroy();
+      destroyed = true;
+      for (const resource of [orders, run, hairInfo, garmentRun]) resource?.destroy();
       scene.destroy();
       hairScene?.destroy();
+      garmentScene?.destroy();
     },
   };
 }

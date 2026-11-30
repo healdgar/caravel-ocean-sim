@@ -32,6 +32,10 @@ assets/ground-cover/portugal/meadows/
 assets/crew/continuum/*/*
 !assets/crew/continuum/*/manifest.json
 docs/assets/crew/continuum/
+# The garments worn over them (scripts/prepare-wardrobe.mjs bakes them), kept the same way.
+assets/crew/wardrobe/*/*
+!assets/crew/wardrobe/*/manifest.json
+docs/assets/crew/wardrobe/
 # The ships' continuum is committed whole (no ship draws without it); the build's published copies are not.
 docs/assets/ships/
 assets/ground-cover/tropical/meadows/

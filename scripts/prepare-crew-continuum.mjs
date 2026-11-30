@@ -23,6 +23,11 @@
 //   albedo     the body's texture, filled past its islands, in BC7 and ASTC 4x4 (scripts/crew-continuum-texture.py).
 //   body.glb   the skeleton, clips and a light mesh the pose code measures footing and seating from (never drawn).
 // Streams are written gzipped beside a manifest with their receipts. Only the manifests are kept in git.
+// `--garments` bakes the garments instead (js/crew-continuum.js CREW_CONTINUUM_GARMENTS; their fits are cut by
+// scripts/prepare-wardrobe.mjs, into assets/crew/wardrobe by default): the same bake, less what a garment has not got.
+// Its weights are kept as written (its points were taken back to the bind pose through them, so other weights would
+// move it off its wearer), it carries the wind stream (how freely each point moves, and its phase), and it has no
+// body.glb, being posed by its wearer's joints.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -34,7 +39,7 @@ import { MeshoptSimplifier } from 'meshoptimizer';
 import { readGLB, createSkinAnimator, gltfQuatMultiply } from '../js/gltf.js';
 import { CREW_JOINT_NAMES, CREW_JOINT_COUNT } from '../js/crew-skeleton.js';
 import {
-  CREW_CONTINUUM_FORMAT, CREW_CONTINUUM_VERSION, CREW_CONTINUUM_BODIES, CREW_CONTINUUM_JOINT_PIECE, CREW_CONTINUUM_PIECES, CREW_CONTINUUM_REGIONS,
+  CREW_CONTINUUM_FORMAT, CREW_CONTINUUM_VERSION, CREW_CONTINUUM_BODIES, CREW_CONTINUUM_GARMENTS, CREW_CONTINUUM_JOINT_PIECE, CREW_CONTINUUM_PIECES, CREW_CONTINUUM_REGIONS,
   CREW_CONTINUUM_STREAMS, validateCrewContinuumManifest,
 } from '../js/crew-continuum.js';
 import { CONTINUUM_STEP_WORDS } from '../js/continuum-core.js';
@@ -44,8 +49,9 @@ import { bakeContinuumBody, closest, triangleSpheres, triangleGrid, outline, pos
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const option = (name, fallback) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
-const FITS = path.resolve(ROOT, option('fits', '.tripo/1550-hd/fit-regions'));
-const OUT = path.resolve(ROOT, option('out', 'assets/crew/continuum'));
+const GARMENTS = args.includes('--garments');
+const FITS = path.resolve(ROOT, option('fits', GARMENTS ? '.tripo/1550-hd/wardrobe' : '.tripo/1550-hd/fit-regions'));
+const OUT = path.resolve(ROOT, option('out', GARMENTS ? 'assets/crew/wardrobe' : 'assets/crew/continuum'));
 const ONLY = option('only', null);
 // `--seams=held` keeps every piece's boundary at every level, as a body whose parts can part does (bakeClusters).
 const SEAMS = option('seams', 'coarsen');
@@ -68,6 +74,10 @@ const RANGE_OF_MOTION = [
   [/^(thumb|index|middle|ring|pinky)_/, 70], [/^FACIAL_C_Jaw$/, 25], [/^FACIAL_.*Eyelid/, 30], [/^FACIAL_/, 20],
 ];
 const CLIP_FRAMES = [['Idle', 3], ['Walk', 8], ['Brace', 3]];
+// How far of each joint's reach the range-of-motion poses swing it. A garment hangs over several joints at once (a robe
+// over both arms and the trunk, its skirt across both legs), and swung through a body's whole reach it is torn across
+// the body, every bound with it; it is held to the reach a person dressed in it moves through (`--motion`).
+const MOTION = Number(option('motion', GARMENTS ? 0.4 : 1));
 // What a far-source point wears rides the bake as its two kind floats: its colour's three bytes (the square root of
 // its linear colour) and its region, each kept below 1 by a power of two, so exactly.
 const KIND_WORD = 2 ** -24;
@@ -109,6 +119,16 @@ function readFit(file) {
     if (region[v] >= CREW_CONTINUUM_REGIONS.length) throw Error(`${file}: vertex ${v} has region ${region[v]}`);
   }
   const index = Uint32Array.from(accessorOf(asset, primitive.indices));
+  // A garment's wind: how freely each point moves (0 to 1) and its phase (0 to 1), as the SKINNED kind reads them.
+  let wind = null;
+  if (at._WIND !== undefined) {
+    const raw = accessorOf(asset, at._WIND);
+    wind = new Uint32Array(count);
+    for (let v = 0; v < count; v++) {
+      const flex = Math.round(Math.min(1, Math.max(0, raw[v * 2])) * 65535), phase = Math.round((((raw[v * 2 + 1] % 1) + 1) % 1) * 65535);
+      wind[v] = (flex | (phase << 16)) >>> 0;
+    }
+  }
   const image = g.images?.[0], view = g.bufferViews[image?.bufferView];
   if (!view) throw Error(`${file}: no embedded texture`);
   const picture = asset.bin.subarray(view.byteOffset ?? 0, (view.byteOffset ?? 0) + view.byteLength);
@@ -116,7 +136,7 @@ function readFit(file) {
   CREW_JOINT_NAMES.forEach((name, slot) => {
     if (animator.names[animator.joints[slot]] !== name) throw Error(`${file}: joint ${slot} is ${animator.names[animator.joints[slot]]}, not ${name}`);
   });
-  return { asset, animator, position, normal, uv, joints, weights, region, index, picture, mime: image.mimeType ?? 'image/jpeg', sha256: createHash('sha256').update(bytes).digest('hex') };
+  return { asset, animator, position, normal, uv, joints, weights, region, wind, index, picture, mime: image.mimeType ?? 'image/jpeg', sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
 // The joint a point answers to most.
@@ -226,6 +246,7 @@ function splitPieces(fit) {
   return {
     count: n, copies: copies.size, index, piece: Uint32Array.from(piece), source: Uint32Array.from(source),
     position: pick(fit.position, 3), normal: pick(fit.normal, 3), uv: pick(fit.uv, 2), joints: pick(fit.joints, 4), weights: pick(fit.weights, 4), region: pick(fit.region, 1),
+    wind: fit.wind ? pick(fit.wind, 1) : null,
   };
 }
 
@@ -246,7 +267,7 @@ function samplePoses(animator) {
     CREW_JOINT_NAMES.forEach((name, slot) => {
       const degrees = RANGE_OF_MOTION.find(([pattern]) => pattern.test(name))?.[1] ?? 0;
       if (!degrees) return;
-      const half = (sign * amplitude * degrees * Math.PI) / 360, q = [0, 0, 0, Math.cos(half)];
+      const half = (sign * amplitude * MOTION * degrees * Math.PI) / 360, q = [0, 0, 0, Math.cos(half)];
       q[axis] = Math.sin(half);
       const r = animator.pose[animator.joints[slot]].r;
       gltfQuatMultiply(out, r, q);
@@ -587,7 +608,9 @@ async function bake(entry) {
   const file = path.join(FITS, `${entry.id}.glb`), fit = readFit(file), work = fs.mkdtempSync(path.join(os.tmpdir(), `crew-continuum-${entry.id}-`));
   const fitCount = fit.position.length / 3;
   console.log(`${entry.id}: ${fitCount} vertices, ${fit.index.length / 3} triangles`);
-  continuousSkin(fit);
+  const garment = CREW_CONTINUUM_GARMENTS.includes(entry);
+  if (!garment) continuousSkin(fit);
+  else if (!fit.wind) throw Error(`${file}: a garment carries its wind (scripts/prepare-wardrobe.mjs)`);
   try {
     const dir = path.join(OUT, entry.id);
     const palettes = samplePoses(fit.animator), body = splitPieces(fit), posed = palettes.map((palette) => posedPositions(palette, body));
@@ -789,14 +812,18 @@ async function bake(entry) {
       streams: {
         skin: (v) => packSkin(body.joints.subarray(v * 4, v * 4 + 4), body.weights.subarray(v * 4, v * 4 + 4)),
         uv: (v) => [packContinuumUV([Math.min(1, Math.max(0, body.uv[v * 2])), Math.min(1, Math.max(0, body.uv[v * 2 + 1]))])],
+        ...(body.wind ? { wind: (v) => [body.wind[v]] } : {}),
       },
-      farStreams: { skin: (i) => packSkin(farJoints.subarray(i * 4, i * 4 + 4), farWeights.subarray(i * 4, i * 4 + 4)) },
+      farStreams: {
+        skin: (i) => packSkin(farJoints.subarray(i * 4, i * 4 + 4), farWeights.subarray(i * 4, i * 4 + 4)),
+        ...(fit.wind ? { wind: (i) => [fit.wind[farSkin[i]]] } : {}),
+      },
     }, baked);
     const atlas = checkContinuumAtlas(assembleContinuumAtlas([words.words]), `${entry.id} crew`);
     lap('atlas');
 
-    const standIn = writeBody(fit, weldedFit, surface, texture), drift = contactDrift(fit, standIn.bytes);
-    lap('body.glb');
+    const standIn = garment ? null : writeBody(fit, weldedFit, surface, texture), drift = standIn && contactDrift(fit, standIn.bytes);
+    if (standIn) lap('body.glb');
 
     fs.mkdirSync(dir, { recursive: true });
     const files = {
@@ -804,11 +831,11 @@ async function bake(entry) {
       'albedo.bc7.bin': texture.reusedFiles ? texture.reusedFiles['albedo.bc7.bin'] : receipt(texture.bc7, dir, 'albedo.bc7.bin'),
       'albedo.astc.bin': texture.reusedFiles ? texture.reusedFiles['albedo.astc.bin'] : receipt(texture.astc, dir, 'albedo.astc.bin'),
     };
-    fs.writeFileSync(path.join(dir, 'body.glb'), standIn.bytes);
+    if (standIn) fs.writeFileSync(path.join(dir, 'body.glb'), standIn.bytes);
     // The streams of the format before this one, which nothing reads now.
     for (const old of ['vertices.bin.gz', 'indices.bin.gz', 'clusters.bin.gz', 'chain.bin.gz']) fs.rmSync(path.join(dir, old), { force: true });
     const manifest = {
-      format: CREW_CONTINUUM_FORMAT, version: CREW_CONTINUUM_VERSION, id: entry.id, sex: entry.sex, role: entry.role, generator: 'scripts/prepare-crew-continuum.mjs',
+      format: CREW_CONTINUUM_FORMAT, version: CREW_CONTINUUM_VERSION, id: entry.id, sex: entry.sex, ...(garment ? { wearer: entry.wearer, kind: entry.kind } : { role: entry.role }), generator: 'scripts/prepare-crew-continuum.mjs',
       source: { file: path.basename(file), sha256: fit.sha256, vertices: fitCount, triangles: fit.index.length / 3 },
       atlas: { words: atlas.length, headerWords: CONTINUUM_HEADER_WORDS, bytes: atlas.byteLength, sha256: files['atlas.bin'].sha256, gzip: files['atlas.bin'].gzip },
       pieces: CREW_CONTINUUM_PIECES, regions: CREW_CONTINUUM_REGIONS, regionMedians: surface.medians,
@@ -817,15 +844,15 @@ async function bake(entry) {
       chain: { ...farBody.stats, farSourceTriangles: far.triangles, posedError: +posedError.toFixed(4), posedInward: +inward.toFixed(4), posedOutward: +outward.toFixed(4), farSourceBack: +sourceBack.toFixed(4) },
       splat,
       texture: { width: texture.levels.width, height: texture.levels.height, coverage: texture.levels.coverage, delightVersion: texture.delightVersion, levels: texture.levels.levels },
-      body: { file: 'body.glb', bytes: standIn.bytes.length, sha256: createHash('sha256').update(standIn.bytes).digest('hex'), triangles: standIn.triangles, vertices: standIn.vertices, contactDrift: drift },
-      poses: palettes.length, files, bakeSeconds: +((Date.now() - started) / 1000).toFixed(1),
+      body: standIn ? { file: 'body.glb', bytes: standIn.bytes.length, sha256: createHash('sha256').update(standIn.bytes).digest('hex'), triangles: standIn.triangles, vertices: standIn.vertices, contactDrift: drift } : null,
+      poses: palettes.length, motion: MOTION, files, bakeSeconds: +((Date.now() - started) / 1000).toFixed(1),
     };
     if (Object.keys(files).join() !== CREW_CONTINUUM_STREAMS.join()) throw Error('The streams written are not those the format names');
     validateCrewContinuumManifest(manifest);
     fs.writeFileSync(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 1)}\n`);
     const gz = Object.values(files).reduce((s, f) => s + f.gzip.bytes, 0);
     console.log(`  ${clusters.count} clusters (${clusters.finestTriangles} triangles, ${clusters.levels} levels, ${clusters.roots} roots, root error ${manifest.clusters.rootError} m) · far body ${farBody.stats.baseTriangles} → ${farBody.stats.coreTriangles} triangles in ${farBody.stats.steps} steps, handoff at ${farBody.farFirst} · slack ${slack.toFixed(3)} m · ${(gz / 1048576).toFixed(1)} MiB gzipped · ${manifest.bakeSeconds} s`);
-    console.log('  contact drift', drift, 'piece slack', manifest.rig.pieceSlack);
+    console.log('  contact drift', drift ?? 'none (a garment)', 'piece slack', manifest.rig.pieceSlack);
     return manifest;
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
@@ -834,7 +861,7 @@ async function bake(entry) {
 
 await MeshoptSimplifier.ready;
 const started = Date.now();
-for (const entry of CREW_CONTINUUM_BODIES) {
+for (const entry of GARMENTS ? CREW_CONTINUUM_GARMENTS : CREW_CONTINUUM_BODIES) {
   if (ONLY && !ONLY.split(',').includes(entry.id)) continue;
   await bake(entry);
 }

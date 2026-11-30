@@ -14,8 +14,8 @@ import {
   checkContinuumAtlas,
 } from '../js/continuum-format.js';
 import {
-  CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_BODIES, CREW_CONTINUUM_JOINT_PIECE, CREW_CONTINUUM_MOBILE_ASSETS, CREW_CONTINUUM_PIECES, CREW_CONTINUUM_REGIONS, CREW_CONTINUUM_STREAMS,
-  crewContinuumRig, crewContinuumWear, CREW_CONTINUUM_RIG_VEC4S, CREW_CONTINUUM_WEAR_VEC4S, validateCrewContinuumManifest,
+  CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_BODIES, CREW_CONTINUUM_GARMENT_ASSETS, CREW_CONTINUUM_GARMENTS, CREW_CONTINUUM_JOINT_PIECE, CREW_CONTINUUM_MOBILE_ASSETS, CREW_CONTINUUM_PIECES, CREW_CONTINUUM_REGIONS, CREW_CONTINUUM_STREAMS,
+  crewContinuumGarmentFor, crewContinuumGarmentShare, crewContinuumRig, crewContinuumWear, CREW_CONTINUUM_RIG_VEC4S, CREW_CONTINUUM_WEAR_VEC4S, validateCrewContinuumManifest,
 } from '../js/crew-continuum.js';
 import { CREW_CONTINUUM_MATERIAL, CREW_STAND_FLAG_CLOTHED, crewContinuumStandWGSL } from '../js/wgsl/crew-continuum.js';
 import { createCrewContinuumBatch, loadCrewContinuumBody, requestCrewContinuumPipelines } from '../js/crew-continuum-draw.js';
@@ -218,6 +218,58 @@ for (const { id } of CREW_CONTINUUM_BODIES) {
     assert.equal(createHash('sha256').update(body).digest('hex'), manifest.body.sha256);
   });
 }
+
+// The garments people put on over their bodies in the cold (scripts/prepare-wardrobe.mjs): each cut to one body, baked
+// as a body is, and worn by a share of that body's people that grows as the air cools.
+test('every garment is cut for a body, and its files are named where the build finds and publishes them', () => {
+  const files = ['manifest.json', ...CREW_CONTINUUM_STREAMS.map((name) => `${name}.gz`)];
+  assert.deepEqual(Object.keys(CREW_CONTINUUM_GARMENT_ASSETS), CREW_CONTINUUM_GARMENTS.map(({ id }) => id));
+  const source = fs.readFileSync(new URL('../js/crew-continuum.js', import.meta.url), 'utf8');
+  for (const garment of CREW_CONTINUUM_GARMENTS) {
+    const body = CREW_CONTINUUM_BODIES.find(({ id }) => id === garment.wearer);
+    assert.ok(body, `${garment.id} has no wearer`);
+    assert.equal(garment.sex, body.sex, `${garment.id} is cut for its wearer's sex`);
+    assert.equal(crewContinuumGarmentFor(garment.wearer), garment);
+    assert.deepEqual(CREW_CONTINUUM_GARMENT_ASSETS[garment.id], Object.fromEntries(files.map((file) => [file, `assets/crew/wardrobe/${garment.id}/${file}`])));
+    for (const path of Object.values(CREW_CONTINUUM_GARMENT_ASSETS[garment.id])) assert.ok(source.includes(`'${path}'`), path);
+  }
+});
+
+test('garments are put on as the air cools: none in the warm, every robe in deep cold, never more than all', () => {
+  for (const kind of new Set(CREW_CONTINUUM_GARMENTS.map((g) => g.kind))) {
+    assert.equal(crewContinuumGarmentShare(kind, 25), 0, `${kind} in summer`);
+    let last = 0;
+    for (let airC = 20; airC >= -30; airC -= 1) {
+      const share = crewContinuumGarmentShare(kind, airC);
+      assert.ok(share >= last && share <= 1, `${kind} at ${airC} °C wears ${share}`);
+      last = share;
+    }
+    assert.ok(last > 0.5, `${kind} in deep cold`);
+    assert.equal(crewContinuumGarmentShare(kind, NaN), 0);
+  }
+  assert.equal(crewContinuumGarmentShare('robe', -15), 1);
+  assert.equal(crewContinuumGarmentShare('nothing', -15), 0);
+});
+
+const garmentsBaked = CREW_CONTINUUM_GARMENTS.filter(({ id }) => exists(CREW_CONTINUUM_GARMENT_ASSETS[id]['manifest.json']));
+test('every baked garment is whole: its wearer\'s skeleton, a core at the far end, the whole sheet at its finest, a bounded slack', { skip: !garmentsBaked.length && 'no garments baked here' }, () => {
+  for (const garment of garmentsBaked) {
+    const manifest = validateCrewContinuumManifest(JSON.parse(fs.readFileSync(at(CREW_CONTINUUM_GARMENT_ASSETS[garment.id]['manifest.json']), 'utf8')));
+    assert.equal(manifest.wearer, garment.wearer);
+    assert.equal(manifest.kind, garment.kind);
+    assert.equal(manifest.rig.joints, CREW_JOINT_COUNT);
+    assert.equal(crewContinuumRig(manifest).length, CREW_CONTINUUM_RIG_VEC4S * 4);
+    assert.equal(crewContinuumWear(manifest).length, CREW_CONTINUUM_WEAR_VEC4S * 4);
+    assert.ok(manifest.chain.coreTriangles <= 8, `${garment.id} far end at ${manifest.chain.coreTriangles} triangles`);
+    assert.equal(manifest.clusters.finestTriangles, manifest.source.triangles, `${garment.id} the finest cut is the whole sheet`);
+    // A garment's bounds are measured through the reach a person dressed in it moves through, and stay bounded.
+    assert.ok(manifest.motion > 0 && manifest.motion < 1, `${garment.id} motion ${manifest.motion}`);
+    assert.ok(manifest.rig.slack >= Math.max(...Object.values(manifest.rig.pieceSlack)) && manifest.rig.slack < 1.5, `${garment.id} slack ${manifest.rig.slack}`);
+    const copy = structuredClone(manifest);
+    copy.wearer = 'soldier' === garment.wearer ? 'captain' : 'soldier';
+    assert.throws(() => validateCrewContinuumManifest(copy), /not cut for its wearer/);
+  }
+});
 
 test('all 12 restored bodies are unique ~1.9M-triangle dressed historical meshes with compact mobile fallbacks', { skip: streamed.length < 12 && 'all 12 crew bodies not baked here' }, () => {
   const source = fs.readFileSync(new URL('../js/crew-continuum.js', import.meta.url), 'utf8');

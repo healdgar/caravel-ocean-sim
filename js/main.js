@@ -54,7 +54,8 @@ import { createDolphins } from './dolphins.js';
 import { createDolphinControls } from './dolphin-ui.js';
 import { createDeferredMarineLife } from './marine-loader.js';
 import { createMarineControls } from './marine-ui.js';
-import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WEATHER_TYPES, climateAirTempC, precipitationAt, createSnowpack, stepSnowpack, settleSnowpack, serializeSnowpack, restoreSnowpack } from './weather-state.js';
+import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WEATHER_TYPES, climateAirTempC, climateDayTempC, precipitationAt, createSnowpack, stepSnowpack, settleSnowpack, serializeSnowpack, restoreSnowpack } from './weather-state.js';
+import { setCrewContinuumAir } from './crew-continuum-draw.js';
 import { createWeatherRenderer, requestWeatherPipelines } from './weather.js';
 import { writeLateenUniform, yardTransferAvailable } from './lateen.js';
 import { packRopeChainUniform } from './rope-wave.js';
@@ -4907,6 +4908,8 @@ async function main() {
     const lat=Number.isFinite(v?.true?.lat)?v.true.lat:region?.latitude,lon=Number.isFinite(v?.true?.lon)?v.true.lon:region?.longitude;
     const climate=region?(terrain?.discovery?.climate??snowClimateAt(region.latitude,region.longitude)):Number.isFinite(lat)&&Number.isFinite(lon)?snowClimateAt(lat,lon):null;
     if(!climate)return;
+    // People dress for the season where they are: the day's mean air sets how many put on their winter garments.
+    setCrewContinuumAir(climateDayTempC(climate,dateMs,Number.isFinite(lat)?lat:climate.latitude));
     const place=region?'land:'+(region.id??`${region.latitude},${region.longitude}`):'sea';
     const airC=climateAirTempC(climate,dateMs,{longitude:Number.isFinite(lon)?lon:climate.longitude,latitude:Number.isFinite(lat)?lat:climate.latitude,clouds:P.clouds});
     const leap=Number.isFinite(snowCover.dateMs)?dateMs-snowCover.dateMs:Infinity;
@@ -6710,15 +6713,17 @@ async function main() {
     const audioRevision=boat.revision,audioEpoch=hullContactProbe?.epoch??0,audioRequestedAt=performance.now(),audioSimTime=simTime;
     if(doAudio){enc.copyBufferToBuffer(interaction.contacts,0,audioRead,0,72*64);hullContactProbe?.copy(enc,frameIndex);}
     if(continuumCensus?.idle){
-      // People and their strand hair across every company, the garrison, the mate, the town and the decks of passing vessels.
+      // People, their strand hair and their winter garments across every company, the garrison, the mate, the town and the decks of passing vessels.
       const allPeopleDraws=[...vessels.flatMap(v=>v.crew?.continuumDraws?.()??[]),...(fortSoldiers?.continuumDraws?.()??[]),...(mateSoldiers?.continuumDraws?.()??[]),...(boardArmies?.continuumDraws?.()??[]),...(townsfolk?.continuumDraws?.()??[]),...(terrain?.tradeVessels?.peopleDraws?.()??[])];
-      const people=allPeopleDraws.filter(d=>!d.hair);
+      const people=allPeopleDraws.filter(d=>!d.hair&&!d.garment);
       const hair=allPeopleDraws.filter(d=>d.hair);
+      // The winter garments worn over them, counted apart (js/crew-continuum-draw.js).
+      const garments=allPeopleDraws.filter(d=>d.garment);
       // The sea's animals beside the land's (the herds, among terrain's sources).
       const sea=[{name:'dolphins',draws:dolphins.continuumDraws()},{name:'marine life',draws:marineLife.continuumDraws()}].filter(s=>s.draws.length);
       const ships=hulls.flatMap(v=>v.continuum.continuumDraws());
       const oceanSubmittedTris=nodeCount*GRID*GRID*2*(OCEAN_DEPTH?2:1);
-      continuumCensus.encode(enc,[...(terrain?.continuumSources?.()??[]),...props.continuumSources(),...(people.length?[{name:'people',draws:people}]:[]),...(hair.length?[{name:'hair',draws:hair}]:[]),...(ships.length?[{name:'ships',draws:ships}]:[]),...sea],{oceanSubmittedTris,oceanSurfaceTris:nodeCount*GRID*GRID*2,oceanNodes:nodeCount});
+      continuumCensus.encode(enc,[...(terrain?.continuumSources?.()??[]),...props.continuumSources(),...(people.length?[{name:'people',draws:people}]:[]),...(hair.length?[{name:'hair',draws:hair}]:[]),...(garments.length?[{name:'garments',draws:garments}]:[]),...(ships.length?[{name:'ships',draws:ships}]:[]),...sea],{oceanSubmittedTris,oceanSurfaceTris:nodeCount*GRID*GRID*2,oceanNodes:nodeCount});
     }
     const doTs=profiler.resolve(enc);
     let readBuf = null;

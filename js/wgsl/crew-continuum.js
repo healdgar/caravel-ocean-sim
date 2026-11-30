@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // The people continuum's GPU side (js/crew-continuum.js, js/crew-continuum-draw.js). A person is a record of the one
 // cut's SKINNED kind (js/wgsl/continuum-kinds.js): the cut, its lists, its handoffs, its shadow and its capture under
-// water are the one continuum's (js/wgsl/continuum-cut.js). This supplies three things only: the pass that poses people
-// placed on the GPU into the crew's joints and actors, the stand that turns those joints and actors into each person's
-// record and pose data, and the crew's material.
+// water are the one continuum's (js/wgsl/continuum-cut.js). This supplies the pass that poses people placed on the GPU
+// into the crew's joints and actors, the stand that turns those joints and actors into each person's record and pose
+// data, the stands that dress each person in their hair and in a garment over their body, and the crew's material.
 import { ENV_MIPS, FRAME_WGSL } from './common.js';
 import { CREW_JOINT_BLEND_WGSL, crewRenderWGSL } from './crew.js';
 import { CONTINUUM_RECORD_WGSL } from './continuum-cut.js';
@@ -575,9 +575,25 @@ export const CREW_CONTINUUM_MATERIAL = Object.freeze({
 // Pairs each stood person with up to two records in the hair continuum (2 * person = scalp groom 0..8, 2 * person + 1 =
 // facial groom 9..11), sharing the person's posed joint palette in skinnedPoses and writing walking/stride sway into
 // skinnedPoses[at].zw so CONTINUUM_KIND.SKINNED bends free strand tips with both wind and movement.
+// How a walking person's loose things swing (the SKINNED kind's motion, the head of their pose data's zw): from how far
+// apart their feet are and which way they face, read from the posed joints of the pose data at `at` in `poses`.
+const crewStrideSwayWGSL = (poses) => /* wgsl */`
+fn crewStrideSway(at:u32)->vec2f {
+  let N=${CREW_JOINT_COUNT}u;
+  let m0=${poses}[at+1u+${CREW_SLOT.head}u*3u];
+  let m2=${poses}[at+1u+${CREW_SLOT.head}u*3u+2u];
+  let footL=vec2f(${poses}[at+1u+${CREW_SLOT.foot_l}u*3u].w,${poses}[at+1u+${CREW_SLOT.foot_l}u*3u+2u].w);
+  let footR=vec2f(${poses}[at+1u+${CREW_SLOT.foot_r}u*3u].w,${poses}[at+1u+${CREW_SLOT.foot_r}u*3u+2u].w);
+  let stride=footL-footR;
+  let gait=clamp(length(stride)-0.22,0.0,0.65);
+  let fwdXZ=vec2f(m0.z,m2.z);
+  return clamp(-fwdXZ*gait*0.048+stride*0.022,vec2f(-0.042),vec2f(0.042));
+}
+`;
+
 export function crewContinuumHairStandWGSL() {
   const N = CREW_JOINT_COUNT;
-  return CONTINUUM_RECORD_WGSL + /* wgsl */`
+  return CONTINUUM_RECORD_WGSL + crewStrideSwayWGSL('skinnedPoses') + /* wgsl */`
 struct CrewStandActor { transform:mat4x4f, shirt:vec4f, trousers:vec4f, skin:vec4f, hair:vec4f, face:vec4f };
 struct CrewHairInfo { scalpShift:vec4f, beardShift:vec4f, counts:vec4u };
 @group(0) @binding(0) var<storage,read> crewStandRecords:array<ContinuumRecord>;
@@ -617,12 +633,7 @@ fn crewHairHash(v:u32)->u32 {
   let m0=skinnedPoses[at+1u+9u*3u];
   let m1=skinnedPoses[at+1u+9u*3u+1u];
   let m2=skinnedPoses[at+1u+9u*3u+2u];
-  let footL=vec2f(skinnedPoses[at+1u+83u*3u].w,skinnedPoses[at+1u+83u*3u+2u].w);
-  let footR=vec2f(skinnedPoses[at+1u+91u*3u].w,skinnedPoses[at+1u+91u*3u+2u].w);
-  let stride=footL-footR;
-  let gait=clamp(length(stride)-0.22,0.0,0.65);
-  let fwdXZ=vec2f(m0.z,m2.z);
-  skinnedPoses[at]=vec4f(skinnedPoses[at].xy,clamp(-fwdXZ*gait*0.048+stride*0.022,vec2f(-0.042),vec2f(0.042)));
+  skinnedPoses[at]=vec4f(skinnedPoses[at].xy,crewStrideSway(at));
 
   let female=crewHairInfo.scalpShift.w>0.5||(actor.skin.w>0.5&&actor.skin.w<1.5);
   let indigenous=actor.face.w>1.5;
@@ -689,6 +700,57 @@ fn crewHairHash(v:u32)->u32 {
   let cleanW=rec.spare.w&(~(1u<<17u));
   hairRecords[person*2u]=ContinuumRecord(vec4f(rec.place.xyz+scalpDelta,scale),rec.turn,vec4u(sFlags,at,identity*2u,reachWord),vec4u(slot,scalpType,rec.spare.z,cleanW));
   hairRecords[person*2u+1u]=ContinuumRecord(vec4f(rec.place.xyz+beardDelta,scale),rec.turn,vec4u(bFlags,at,identity*2u+1u,reachWord),vec4u(slot,beardType,rec.spare.z,cleanW));
+}
+`;
+}
+
+// --------------------------------------------------------------------------------------------- the garment over the body
+// A garment (js/crew-continuum.js CREW_CONTINUUM_GARMENTS) is a scene of its own beside its wearers' bodies: one record
+// a person, worn or not. Each person's garment is posed by their own joints, copied from the body's pose data into the
+// garment's with the garment's own bounds about them (its rig) and its own slack, and swings as they walk. Whether they
+// wear it is theirs: a hash of who they are against the share of people the cold has dressed (the batch's run), so a
+// person keeps to their choice while the weather holds and the first to feel the cold are always the same.
+export function crewContinuumGarmentStandWGSL() {
+  const N = CREW_JOINT_COUNT;
+  return CONTINUUM_RECORD_WGSL + SKINNED_POSE_WGSL + crewStrideSwayWGSL('crewBodyPoses') + /* wgsl */`
+struct CrewGarmentRun { count:u32, share:f32, seed:u32, unused:u32 };
+@group(0) @binding(0) var<storage,read> crewStandRecords:array<ContinuumRecord>;
+@group(0) @binding(1) var<storage,read> crewBodyPoses:array<vec4f>;
+@group(0) @binding(2) var<storage,read_write> skinnedPoses:array<vec4f>;
+@group(0) @binding(3) var<uniform> crewGarmentRig:array<vec4f,${CREW_CONTINUUM_RIG_VEC4S}>;
+@group(0) @binding(4) var<uniform> crewGarmentRun:CrewGarmentRun;
+@group(0) @binding(5) var<storage,read_write> crewGarmentRecords:array<ContinuumRecord>;
+@group(0) @binding(6) var<uniform> crewBodyRig:array<vec4f,${CREW_CONTINUUM_RIG_VEC4S}>;
+fn crewGarmentHash(v:u32)->f32 {
+  var h=v*0x9e3779b1u+0x7f4a7c15u;
+  h=(h^(h>>16u))*0x85ebca6bu;h=(h^(h>>13u))*0xc2b2ae35u;
+  return f32((h^(h>>16u))>>8u)/16777216.0;
+}
+@compute @workgroup_size(64) fn crewContinuumGarmentStand(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
+  let person=group.x;
+  if(person>=crewGarmentRun.count){return;}
+  let body=crewStandRecords[person];
+  let at=body.tag.y;
+  let mine=person*${CREW_CONTINUUM_POSE_VEC4S}u;
+  let identity=body.tag.z;
+  let worn=crewGarmentHash(identity^crewGarmentRun.seed)<crewGarmentRun.share;
+  let gone=(body.tag.x&CONTINUUM_GONE)!=0u||!worn;
+  let slack=crewGarmentRig[0].y+0.08+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},(body.tag.x&CONTINUUM_DAMAGED)!=0u);
+  if(!gone){
+    for(var j=lane;j<${N}u;j+=64u){
+      let row=at+1u+j*3u;
+      // A joint the body hides (a parted limb: one that carries some of the body, posed with no bound) hides what it
+      // carries of the garment too.
+      let hidden=crewBodyPoses[at+1u+${N}u*3u+j].w<0.0&&crewBodyRig[1u+j].w>=0.0;
+      skinnedWriteJoint(mine,${N}u,j,SkinnedJoint(crewBodyPoses[row],crewBodyPoses[row+1u],crewBodyPoses[row+2u]),crewGarmentRig[1u+j],slack,hidden);
+    }
+  }
+  if(lane==0u){
+    var flags=body.tag.x;
+    if(gone){flags|=CONTINUUM_GONE;}
+    crewGarmentRecords[person]=ContinuumRecord(body.place,body.turn,vec4u(flags,mine,identity,0u),vec4u(body.spare.x,0u,body.spare.z,body.spare.w));
+    skinnedPoses[mine]=vec4f(f32(${N}u),slack,select(crewStrideSway(at),vec2f(0.0),gone));
+  }
 }
 `;
 }
