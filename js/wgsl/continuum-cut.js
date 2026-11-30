@@ -40,6 +40,11 @@ import { CONTINUUM_HIZ_TEXTURE_BINDING, CONTINUUM_HIZ_UNIFORM_BINDING, continuum
 export const CONTINUUM_ENTRY_VERTICES = Object.freeze(CONTINUUM_ENTRY_TRIANGLES.map((n) => 3 * n));
 // How many cuts an instance may take, each at twice the last's pixel error, when its finest no longer fits the lists.
 export const CONTINUUM_LEVELS = 4;
+// How many times as deep a line of sight meets the leaves a cut draws of a crown as the crown's own moments say: the
+// depth a body's parts are thinned against (continuumThinnedShare). Thinned against the moments alone, a bare crown at
+// middle distance stood half covered (0.54 against the sky, Québec in March), its leaves read as a crowd of buds;
+// against six times that depth it stands at 0.27, a haze of twigs with its limbs showing through.
+export const CONTINUUM_CUT_STACK = 6;
 // The draws buffer: each list's indirect draw (four words); the real triangles the scene's error asks of each of the
 // view's lists; how many instances the select cuts this frame (the scene's count, or what its family's own pass
 // stood); then the plan the cut yields by (continuumReset): the entries its instances ask of each list they yield in,
@@ -255,9 +260,10 @@ fn continuumFarAge(model:u32,v:u32,when:f32)->f32 {
 fn continuumBodyOptic(model:u32)->ContinuumOptic { return continuumFarOptic(model,continuumType(model,${CONTINUUM_TYPE.chainVertexCount}u),0.0); }
 // The share of its own cover each part of a body keeps so that the whole keeps 'keep' of its own: parts strewn through
 // it at random pass a line of sight as e^-depth, so a share a of each passes e^-a·depth, and a body that passes the
-// share its moments say (z) keeps 1-e^-a·depth = keep·(1-e^-depth). A bare crown's leaves stand so for its twigs.
+// share its moments say (z) keeps 1-e^-a·depth = keep·(1-e^-depth), the depth being as deep as the cut stacks its
+// parts (CONTINUUM_CUT_STACK times the moments'). A bare crown's leaves stand so for its twigs.
 fn continuumThinnedShare(model:u32,keep:f32)->f32 {
-  let through=clamp(continuumBodyOptic(model).optics.z,0.01,0.99);
+  let through=clamp(pow(clamp(continuumBodyOptic(model).optics.z,0.01,0.99),${CONTINUUM_CUT_STACK}.0),1e-6,0.99);
   return log(1.0-keep*(1.0-through))/log(through);
 }
 // One corner of the far body at a step, on its way to where the next collapse takes it, grown along its normals by
