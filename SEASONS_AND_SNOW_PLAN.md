@@ -68,7 +68,8 @@ Built (step 1):
 - Board staged passage `climate-weather-day`, given the port's months through the runtime's `setClimate` hook
   (js/board-life.js `climate`).
 
-Not yet saved with the career: a reload settles the pack from the climate again.
+The career keeps the pack (js/weather-state.js `serializeSnowpack`, `restoreSnowpack`), so a reload goes on from the
+snow that lay, not the climate's mean.
 
 ### 2. How it looks (one WGSL core, every family)
 

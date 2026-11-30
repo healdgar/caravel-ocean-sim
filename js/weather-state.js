@@ -145,6 +145,20 @@ function snowSummary(pack){
   if(!pack.bands.some(b=>b.swe>0))pack.fresh=0;
   return pack;
 }
+// The pack as a career keeps it, and laid back from what was kept: a save from elsewhere, or broken, leaves it as it is.
+export function serializeSnowpack(pack){
+  return {place:pack.place,dateMs:pack.dateMs,fresh:+pack.fresh.toFixed(3),
+    bands:pack.bands.map(b=>[+b.swe.toFixed(2),+b.depth.toFixed(4),+b.liquid.toFixed(2)])};
+}
+export function restoreSnowpack(pack,saved){
+  const bands=saved?.bands;
+  if(typeof saved?.place!=='string'||!Number.isFinite(saved.dateMs)||!Array.isArray(bands)||bands.length!==pack.bands.length
+    ||!bands.every(b=>Array.isArray(b)&&b.length===3&&b.every(x=>Number.isFinite(x)&&x>=0)))return false;
+  bands.forEach(([swe,depth,liquid],i)=>Object.assign(pack.bands[i],{swe,depth,liquid}));
+  pack.fresh=weatherClamp(saved.fresh);pack.place=saved.place;pack.dateMs=saved.dateMs;
+  snowSummary(pack);
+  return true;
+}
 // Snow over `dt` seconds of the game's own clock (its date's step, whatever the pace), from the sky as it stands: the
 // air at sea level, what is falling (`intensity`, 0…1, of `type`, WEATHER_TYPES), the sun's height (sin) and the cloud.
 // Long steps go in hours.

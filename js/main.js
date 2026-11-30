@@ -54,7 +54,7 @@ import { createDolphins } from './dolphins.js';
 import { createDolphinControls } from './dolphin-ui.js';
 import { createDeferredMarineLife } from './marine-loader.js';
 import { createMarineControls } from './marine-ui.js';
-import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WEATHER_TYPES, climateAirTempC, precipitationAt, createSnowpack, stepSnowpack, settleSnowpack } from './weather-state.js';
+import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WEATHER_TYPES, climateAirTempC, precipitationAt, createSnowpack, stepSnowpack, settleSnowpack, serializeSnowpack, restoreSnowpack } from './weather-state.js';
 import { createWeatherRenderer, requestWeatherPipelines } from './weather.js';
 import { writeLateenUniform, yardTransferAvailable } from './lateen.js';
 import { packRopeChainUniform } from './rope-wave.js';
@@ -3221,7 +3221,11 @@ async function main() {
     const ports = terrain?.ports;
     return ports?.some(port => port.transient) ? ports.filter(port => !port.transient) : ports;
   };
+  // The snow lying (followSnow, below), kept with the career so a reload goes on from it rather than the climate's mean.
+  const snowCover = createSnowpack();
+  if (continuedCareer?.snow) restoreSnowpack(snowCover, continuedCareer.snow);
   const careerSnapshot = () => ({
+    snow: serializeSnowpack(snowCover),
     url: createShareLink(location.href, P, boat, cameraMode, buildShareCameraPayload()).toString(),
     sovereignty: serializeIndigenousSovereignty(getActiveIndigenousSovereigntyState()),
     vessel: {
@@ -4882,8 +4886,8 @@ async function main() {
   const worldSkyTarget={},worldSkyPick={key:null,sky:null};
   // The air and the snow it lets lie (js/weather-state.js): a pack for the land in sight, laid as its climate leaves
   // it on the date when the land comes or the date leaps, then lived from the sky as it stands, by the game's own clock.
-  // Out at sea it is only what falls on the ship and has not yet melted.
-  const snowCover=createSnowpack(),snowClimate={key:null,climate:null};
+  // Out at sea it is only what falls on the ship and has not yet melted. The career keeps it (snowCover, above).
+  const snowClimate={key:null,climate:null};
   const SNOW_SETTLE_LEAP_MS=20*86400000;
   window.oceanSnow=snowCover;
   function snowClimateAt(lat,lon){

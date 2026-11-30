@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {createWeatherState,lightningEnvelope,createImpactDetector,weatherAudioLevels,STORM_WEATHER,rainLeaves,cloudFieldSky,boardSky,BOARD_SKY,PRECIPITATION_WATER,climateAirTempC,climateDayTempC,precipitationAt,createSnowpack,stepSnowpack,settleSnowpack,freshSnowDensity,SNOW_BANDS_M} from '../js/weather-state.js';
+import {createWeatherState,lightningEnvelope,createImpactDetector,weatherAudioLevels,STORM_WEATHER,rainLeaves,cloudFieldSky,boardSky,BOARD_SKY,PRECIPITATION_WATER,climateAirTempC,climateDayTempC,precipitationAt,createSnowpack,stepSnowpack,settleSnowpack,serializeSnowpack,restoreSnowpack,freshSnowDensity,SNOW_BANDS_M} from '../js/weather-state.js';
 import {estimateLocalClimateProfile} from '../js/coastal-world.js';
 import {easeSky,weatherEaseSeconds} from '../js/voyage/passage.js';
 import {SOUND_ASSETS} from '../js/audio-assets.js';
@@ -176,4 +176,15 @@ test('snow lies by the climate and the day, settles, and melts',()=>{
   assert.equal(warm.bands[0].depth,0);
   const rained=createSnowpack();stepSnowpack(rained,3600,{airC:-2,intensity:1,type:0});
   assert.equal(rained.bands[0].depth,0);
+
+  // A career keeps its snow through JSON, and a broken or foreign keeping leaves the pack as it was.
+  quebec.place='land:quebec';
+  const kept=JSON.parse(JSON.stringify(serializeSnowpack(quebec))),back=createSnowpack();
+  assert.ok(restoreSnowpack(back,kept));
+  assert.equal(back.place,'land:quebec');assert.equal(back.dateMs,quebec.dateMs);
+  assert.ok(Math.abs(back.depthAt(0)-quebec.depthAt(0))<1e-4&&Math.abs(back.bands[3].swe-quebec.bands[3].swe)<.01);
+  for(const bad of [null,{},{...kept,bands:kept.bands.slice(1)},{...kept,bands:kept.bands.map(()=>[1,-1,0])},{...kept,place:3}]){
+    assert.equal(restoreSnowpack(back,bad),false);
+  }
+  assert.equal(back.place,'land:quebec','left as it was');
 });
