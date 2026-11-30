@@ -25,7 +25,7 @@ test('cloud depth target reuse preserves actual RGBA16 history through motion an
         const info=await module.getCompilationInfo();errors.push(...info.messages.filter(m=>m.type==='error').map(m=>label+': '+m.message));
         return device.createComputePipelineAsync({label,layout:'auto',compute:{module,entryPoint:'main'}});
       };
-      const frameUBO=device.createBuffer({size:528,usage:B.UNIFORM|B.COPY_DST});
+      const frameUBO=device.createBuffer({size:544,usage:B.UNIFORM|B.COPY_DST});
       const lut=()=>device.createTexture({size:[1,1],format:'rgba16float',usage:T.TEXTURE_BINDING|T.COPY_DST});
       const trans=lut(),sky=lut();
       const writeLut=(texture,values)=>device.queue.writeTexture({texture},new Uint16Array(values),{bytesPerRow:8},[1,1]);

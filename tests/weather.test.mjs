@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {createWeatherState,lightningEnvelope,createImpactDetector,weatherAudioLevels,STORM_WEATHER} from '../js/weather-state.js';
+import {createWeatherState,lightningEnvelope,createImpactDetector,weatherAudioLevels,STORM_WEATHER,rainLeaves,cloudFieldSky,boardSky,BOARD_SKY,PRECIPITATION_WATER} from '../js/weather-state.js';
+import {easeSky,weatherEaseSeconds} from '../js/voyage/passage.js';
 import {SOUND_ASSETS} from '../js/audio-assets.js';
 
 test('storm events have bounded flashes, natural spacing and distance-delayed thunder',()=>{
@@ -64,4 +65,62 @@ test('only the twelve selected assets ship, with matching provenance and safe lo
     assert.equal(createHash('sha256').update(bytes).digest('hex'),record.sha256);
     assert.equal(asset.seconds,record.seconds);assert.equal(asset.loop,record.loop);
   }
+});
+
+test('rain films a dry surface in a minute or two, pools it once wet, and sun and wind dry it again',()=>{
+  const ground={film:0,pool:0};
+  for(let t=0;t<90;t+=.1)rainLeaves(ground,1,.1,{sun:.2,clouds:.95,wind:6});
+  assert.ok(ground.film>.85,`a downpour wets the ground in a minute and a half (${ground.film})`);
+  assert.ok(ground.pool>0&&ground.pool<.5,`the hollows have begun to fill (${ground.pool})`);
+  for(let t=0;t<600;t+=.1)rainLeaves(ground,1,.1,{sun:.2,clouds:.95,wind:6});
+  assert.ok(ground.pool>.9,`ten minutes of downpour brims them (${ground.pool})`);
+  const wet={...ground};
+  for(let t=0;t<600;t+=.1)rainLeaves(ground,0,.1,{sun:.8,clouds:.2,wind:8});
+  assert.ok(ground.film<wet.film*.6&&ground.film>.05,`sun and wind dry the film over minutes, not at once (${ground.film})`);
+  assert.ok(ground.pool>ground.film*.5,'standing water outlasts the film');
+  const shower={film:0,pool:0};
+  for(let t=0;t<90;t+=.1)rainLeaves(shower,.2,.1);
+  assert.ok(shower.film<wet.film,'a shower wets more slowly than a downpour');
+  assert.equal(PRECIPITATION_WATER[1],0,'snow leaves no film while it falls');
+});
+
+test('weather settles the ground as its own kind leaves it, then steps the film from the settings',()=>{
+  const w=createWeatherState(()=>.5);
+  w.step(1/60,{rain:.8,precipitation:0,thunder:0,clouds:.9},{x:0,z:0});
+  assert.ok(w.film>.99&&w.pool>.9,'a page that opens in rain opens on wet ground');
+  const d=createWeatherState(()=>.5);
+  d.step(1/60,{rain:0,precipitation:0,thunder:0},{x:0,z:0});
+  assert.equal(d.film,0);
+  d.settle(.55);
+  assert.equal(d.film,1,'settled to a rain not yet in the settings');
+  const s=createWeatherState(()=>.5);
+  s.step(1/60,{rain:1,precipitation:1,thunder:0},{x:0,z:0});
+  assert.equal(s.falling,0,'snow is no water on the ground');
+});
+
+test('rain brings its own deck of cloud, and any sky reaches the cloud field in coarse steps',()=>{
+  const dry=cloudFieldSky({clouds:.3,rain:0,cloudBase:1.5,cloudDepth:2,cloudDensity:1,cloudAnvil:.2,haze:1.2},{});
+  assert.deepEqual([dry.clouds,dry.cloudBase,dry.cloudDepth,dry.cloudDensity,dry.cloudAnvil,dry.haze],[.3,1.5,2,1,.2,1.2],'values on the controls\' own steps pass unchanged');
+  const out={},sky=cloudFieldSky({clouds:.3,rain:.5,cloudBase:1.5,cloudDepth:2,cloudDensity:1},out);
+  assert.equal(sky,out);
+  assert.ok(sky.clouds>=.85&&sky.cloudBase<=.95&&sky.cloudDepth>=3&&sky.cloudDensity>=1.4,JSON.stringify(sky));
+  const keys=s=>[s.clouds,s.cloudBase,s.cloudDepth,s.cloudDensity,s.cloudAnvil,s.haze];
+  assert.deepEqual(keys(cloudFieldSky({clouds:.3,rain:.503,cloudBase:1.5,cloudDepth:2,cloudDensity:1},{})),keys(sky),'a slowly rising rain moves the deck a step at a time');
+  const easing=keys(cloudFieldSky({clouds:.4012,rain:0,cloudBase:1.5013,cloudDepth:2.004,cloudDensity:1.002,cloudAnvil:.2004,haze:1.2101},{}));
+  assert.deepEqual(easing,keys(cloudFieldSky({clouds:.4031,rain:0,cloudBase:1.5091,cloudDepth:2.011,cloudDensity:1.009,cloudAnvil:.2031,haze:1.2161},{})),'a dry sky easing by small amounts holds its step');
+  assert.equal(cloudFieldSky({clouds:.5},{}).haze,undefined,'an unset haze stays unset');
+});
+
+test('the board\'s day sets the sky over its port, snow only where winters freeze',()=>{
+  for(const day of Object.keys(BOARD_SKY))assert.ok(boardSky(day,10),day);
+  assert.equal(boardSky('fog'),null);
+  assert.equal(boardSky('clear',10).rain,0);
+  assert.ok(boardSky('rain',10).rain>0&&boardSky('storm',10).thunder>0);
+  assert.equal(boardSky('snow',11).precipitation,0,'a Lisbon winter rains');
+  assert.equal(boardSky('snow',2).precipitation,2,'near freezing it sleets');
+  assert.equal(boardSky('snow',-6).precipitation,1,'a hard winter snows');
+  const P={clouds:.2,rain:0,windSpeed:7};
+  const moved=easeSky(P,boardSky('storm',10),1);
+  assert.ok(moved>0&&P.rain===BOARD_SKY.storm.rain&&P.windSpeed===7,'the sky eases, the wind is left to the sea');
+  assert.ok(weatherEaseSeconds(1)>weatherEaseSeconds(600)&&weatherEaseSeconds(1e9)===1.5);
 });

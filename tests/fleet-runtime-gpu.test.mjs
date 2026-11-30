@@ -96,7 +96,7 @@ function assertFleetSnapshot(snapshot,expected){
   for(const [kind,count]of Object.entries(snapshot.unique))assert.equal(count,expected,'each active ship owns '+kind);
   assert.deepEqual(snapshot.wakes.layers,[expected,expected]);assert.equal(snapshot.wakes.count,expected);
   assert.equal(snapshot.shadows.length,3);assert.ok(snapshot.shadows.every(s=>s.layers===expected&&s.width===2048&&s.height===2048));
-  assert.deepEqual(snapshot.frameBuffers.map(b=>b.size),[528],'actual production celestial Frame allocation');
+  assert.deepEqual(snapshot.frameBuffers.map(b=>b.size),[544],'actual production celestial Frame allocation');
   for(const [index,row]of snapshot.rows.entries()){
     assert.ok(row.vertices>1000&&row.indices>3000,row.model+' actual geometry');assert.equal(row.crew,fullWatch(row.model),row.model+' actual crew');assert.ok(row.crewFinite&&row.probeFinite,row.model+' finite live state');assert.ok(row.probeTime>=0,row.model+' receives its own actual sea readback');
     assert.ok(row.sampleMatches,row.model+' GPU vertex upload matches current instance geometry');assert.equal(row.shadowViews.length,3);assert.ok(row.shadowViews.every(view=>view.layer===index&&view.count===1&&view.total===expected),'shadow draws select this ship’s actual array layers');
@@ -150,7 +150,7 @@ for(const path of ['/', '/docs/index.html'])test(`${path} maximum nine real GPU 
   }finally{await page.close();}
 });
 
-test('production528B manual/day/full/new sky cases render with different physical night illumination',{timeout:300000},async()=>{
+test('production544B manual/day/full/new sky cases render with different physical night illumination',{timeout:300000},async()=>{
   const observer={latitude:17.635,longitude:-63.238,height:0};let fullLight,newLight;
   const cases=[{name:'manual',params:{sunElev:'30'},astro:false},{name:'day',date:'2026-10-21T16:00:00Z',astro:true},{name:'full-moon',date:'2024-01-26T04:00:00Z',astro:true},{name:'new-moon',date:'2024-02-10T04:00:00Z',astro:true}];
   for(const scene of cases){
@@ -162,7 +162,7 @@ test('production528B manual/day/full/new sky cases render with different physica
     try{
       await fleetRuntimeStep(page);await fleetRuntimeStep(page);const snapshot=await fleetRuntimeSnapshot(page);assertFleetSnapshot(snapshot,1);
       const values=await page.evaluate(async()=>{const frame=fleetRuntime.buffers.find(b=>/^frame ubo/.test(b.label));return {frame:await fleetRuntime.read(frame),astro:window.oceanAstronomy.state,mode:window.oceanAstronomy.clock.mode};});
-      assert.equal(values.frame.length,132);assert.equal(values.frame[112],scene.astro?1:0);assert.ok(values.frame.every(Number.isFinite));assert.equal(values.mode,scene.astro?'astronomy':'manual');
+      assert.equal(values.frame.length,136);assert.equal(values.frame[112],scene.astro?1:0);assert.ok(values.frame.every(Number.isFinite));assert.equal(values.mode,scene.astro?'astronomy':'manual');
       if(scene.name==='manual'){assert.ok(Math.abs(values.frame[33]-.5)<1e-6);assert.equal(values.frame[99],0);}
       if(scene.name==='day')assert.ok(values.frame[33]>.2,'astronomical Sun remains above horizon');
       if(scene.name==='full-moon'){assert.ok(values.frame[33]<0&&values.frame[97]>0&&values.frame[107]>.995);fullLight=await fleetRuntimeCapture(page,'night-full-moon');}
@@ -196,7 +196,7 @@ test('modular and Pages manual Sun controls cover full angles and restore daylig
       for(const [key,expected]of [['sunAzim',275],['windDir',270],['swellDir',270]]){
         assert.equal(controls[key].value,expected,path+' normalizes imported '+key);assert.equal(controls[key].output,expected,path+' normalized readout matches slider');
       }
-      await settle();const initial=await frame();assert.equal(initial.values.length,132);assert.ok(initial.values.every(Number.isFinite));
+      await settle();const initial=await frame();assert.equal(initial.values.length,136);assert.ok(initial.values.every(Number.isFinite));
       near(initial.values[32],Math.sin(275*degrees)*Math.cos(30*degrees),'signed azimuth actual Sun X');
       near(initial.values[33],.5,'signed azimuth actual Sun Y');near(initial.values[34],-Math.cos(275*degrees)*Math.cos(30*degrees),'signed azimuth actual Sun Z');
       near(initial.values[56],0,'normalized imported wind X');near(initial.values[57],-1,'normalized imported wind Z');

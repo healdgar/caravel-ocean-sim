@@ -249,7 +249,7 @@ fn continuumCardClipPulled(world:vec3f,pull:f32)->vec4f {
 }
 
 // Lean physical card finish matching landFinishShadowed without wasted GGX/env-reflection/moon/shadow taps on distant matte cards.
-fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibility:f32,roughness:f32,shadowVis:vec3f)->vec4f {
+fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibility:f32,roughness:f32,shadowVis:vec3f,wet:f32)->vec4f {
   let uv=(world.xz-LAND.domain.xy)/LAND.domain.z+0.5;
   let edgeDist=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
   let isPrimary=select(0.0,1.0,LAND.domain.w>0.05);
@@ -271,6 +271,11 @@ fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisib
   let sunGroundBounce=direct*max(F.sunDir.y,0.0)*(1.0-max(n.y,0.0))*0.068*vec3f(0.84,0.74,0.58)*effAmbVis;
   let diffuseTerm=direct*diffuse*(0.30+0.70*archShadow)/PI+ambient*effAmbVis+sunGroundBounce;
   var col=albedo*diffuseTerm;
+  // A wet far face mirrors the sky as its near clusters' film does (js/wgsl/rain-surface.js).
+  if(wet>0.001){
+    let eye=normalize(F.camPos.xyz-world);
+    col+=textureSampleLevel(envCube,sampC,reflect(-eye,n),4.0).rgb*rainFilmMirror(n,eye,wet)*(0.26+0.74*effAmbVis);
+  }
   if(F.sunDir.y<=0.05){
     let v=normalize(F.camPos.xyz-world);
     let cloudMoon=lunarShadowVisibility(vec3f(cloudShadowAt(world*0.001,lunarDirection()))).x;
@@ -527,7 +532,13 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
     roughness=mix(0.76,0.88,isSail);
   }
 
-  let finished=continuumCardFinish(worldPos,nWorld,albedo,diffuse,ambient,roughness,shadowVis);
+  // What the rain leaves, as on the near clusters: bark, thatch, limewash and canvas drink it, leaves and tile less.
+  var rainDrinks=0.55;
+  if(tintMode==${CONTINUUM_CARD_TINT_FOREST}u){rainDrinks=mix(0.7,0.08,clamp(matFlag,0.0,1.0));}
+  else if(tintMode==${CONTINUUM_CARD_TINT_CITY}u){rainDrinks=mix(0.55,0.7,clamp(matFlag,0.0,1.0));}
+  else if(tintMode==${CONTINUUM_CARD_TINT_VESSEL}u){rainDrinks=mix(0.55,0.85,clamp(matFlag,0.0,1.0));}
+  let rained=rainWetSurface(albedo,roughness,nWorld,worldPos,rainPixelFoot(worldPos),rainDrinks,1.0,0.0,0.0);
+  let finished=continuumCardFinish(worldPos,nWorld,rained.albedo,diffuse,ambient,rained.roughness,shadowVis,rained.wet);
   return ContinuumCardOut(finished,finalMask);
 }
 `;

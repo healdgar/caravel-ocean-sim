@@ -5,6 +5,7 @@
 // crystal speckle, grounded soil-skirt blending, warm hillside moss/lichen on sky-facing shelves, salt-spray white
 // crust near the tide line, wet dark glossy tidal skirt, and relightable octahedral G-buffer card baking.
 import { FRAME_WGSL, ATMO_CORE_WGSL } from './common.js';
+import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
 import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './shadows.js';
 import { createNeuralPbrWGSL } from './neural-pbr.js';
@@ -13,7 +14,7 @@ import { BOULDER_CONTINUUM_MATERIAL } from '../boulder-continuum.js';
 // Group 0: the land's resources a boulder is shaded by (js/boulder-continuum.js BOULDER_CONTINUUM_BINDINGS of
 // js/terrain.js nearResources, including the shared Neural PBR bank at bindings 22 & 23). Group 1 is unused;
 // the scene's data is group 2.
-const boulderContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + SHADOW_FRAME + /* wgsl */`
+const boulderContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + SHADOW_FRAME + RAIN_SURFACE_WGSL + /* wgsl */`
 struct BoulderLand { domain:vec4f };
 @group(0) @binding(0) var<uniform> F:Frame;
 @group(0) @binding(1) var transLUT:texture_2d<f32>;
@@ -328,9 +329,13 @@ fn boulderContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   // 4. Wet dark glossy tidal skirt coupled to actual coastal swell & wind-sea splash height.
   let seaSplashH=clamp(select(0.75,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.05,0.35,3.2);
   let tideTop=mix(0.68,2.35,clamp((seaSplashH-0.35)/2.2,0.0,1.0))+(rock.mossNoise-0.5)*0.28;
-  let wet=1.0-smoothstep(0.16,tideTop,world.y);
-  albedo*=mix(1.0,0.44,wet);
-  roughness=mix(roughness,0.16,wet);
+  let tidal=1.0-smoothstep(0.16,tideTop,world.y);
+  albedo*=mix(1.0,0.44,tidal);
+  roughness=mix(roughness,0.16,tidal);
+  // What the rain leaves on the rock: its moss drinks it, the bare stone takes a film (js/wgsl/rain-surface.js).
+  let rained=rainWetSurface(albedo,roughness,n,world,worldFoot,mix(0.3,0.8,mossMask),1.0,0.0,tidal);
+  albedo=rained.albedo;roughness=rained.roughness;
+  let wet=rained.wet;
 
   // 5. Physically based sun, sky, ground bounce, GGX specular, wet sheen, shadow, lunar, and atmospheric lighting.
   let shadowed=boulderContinuumLandShadow(world,n);

@@ -11,6 +11,7 @@
 // Also: atomic coupled hitch culling & hitch destruction, ballistic vehicle shard flight, livestock felling & 38 m
 // stampedes.
 import { FRAME_WGSL, ATMO_CORE_WGSL, SIM_CLOCK_LOOP_S } from './common.js';
+import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
 import { continuumGroundWGSL } from '../continuum-ground.js';
 import { worldBodiesWGSL } from '../world-bodies.js';
@@ -1077,7 +1078,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // The herds' material in the one continuum's pipeline family (js/wgsl/continuum-cut.js): how a beast's coat and a
 // vehicle's timber and cloth are worn and lit. Group 0: the frame, the sky's light and the land's shadow map; group 1
 // the clouds' volume (their shadow); group 2 the scene's data.
-const herdContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + /* wgsl */ `
+const herdContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFACE_WGSL + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var transLUT: texture_2d<f32>;
 @group(0) @binding(2) var skyLUT: texture_2d<f32>;
@@ -1307,7 +1308,12 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
   return coat;
 }
 
-fn shadeHerdSurface(world: vec3f, n: vec3f, albedo: vec3f, ao: f32, species: u32, zone: u32) -> vec3f {
+fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: u32, zone: u32) -> vec3f {
+  // What the rain leaves: a coat or a fleece drinks it and darkens, a cart's timber less, iron not at all; what is
+  // soaked through takes a film that mirrors the sky (js/wgsl/rain-surface.js).
+  let soaks = select(select(0.65, 0.45, species >= 4u), 0.0, species == 3u && zone == 5u);
+  let rained = rainWetSurface(dryAlbedo, 0.6, n, world, rainPixelFoot(world), soaks, 1.0, 0.0, 0.0);
+  let albedo = rained.albedo;
   let shadow = herdShadowVis(world, n) * herdCloudShadow(world);
   let sunVis = solarShadowVisibility(shadow);
   let nDotL = max(dot(n, F.sunDir.xyz), 0.0);
@@ -1331,6 +1337,7 @@ fn shadeHerdSurface(world: vec3f, n: vec3f, albedo: vec3f, ao: f32, species: u32
   let sheen = pow(max(dot(n, h), 0.0), specPow) * sheenAmt * nDotL;
 
   var col = albedo * (direct / PI + ambient) + sunIlluminance() * sunVis * sheen;
+  if (rained.wet > 0.001) { col += textureSampleLevel(envCube, sampC, reflect(-v, n), 3.0).rgb * rainFilmMirror(n, v, rained.wet) * (0.38 + 0.62 * ao); }
   col += lunarSurface(n, v, albedo, rough, vec3f(0.035), lunarShadowVisibility(shadow));
   return surfaceAir(col, world);
 }

@@ -5,7 +5,7 @@ import {test} from 'node:test';
 import {chromium} from 'playwright';
 import {createDevServer} from '../server.mjs';
 
-test('actual528-byte celestial shaders preserve lunar phase orientation, horizon rejection and material illumination',{timeout:120000},async()=>{
+test('actual544-byte celestial shaders preserve lunar phase orientation, horizon rejection and material illumination',{timeout:120000},async()=>{
   const server=createDevServer();server.listen(0,'127.0.0.1');await once(server,'listening');let browser;
   try{
     browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:process.env.WEBGPU_BACKEND==='metal'?['--enable-unsafe-webgpu','--use-angle=metal','--disable-gpu-watchdog']:['--enable-unsafe-webgpu','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gpu-watchdog']});
@@ -16,7 +16,7 @@ test('actual528-byte celestial shaders preserve lunar phase orientation, horizon
       const device=await(await navigator.gpu.requestAdapter()).requestDevice(),errors=[];device.onuncapturederror=e=>errors.push(e.error.message);
       const B=GPUBufferUsage,T=GPUTextureUsage,frameData=new Float32Array(132);
       const buffer=(size,usage)=>device.createBuffer({size,usage});
-      const frame=buffer(528,B.UNIFORM|B.COPY_DST),out=buffer(128*128*16,B.STORAGE|B.COPY_SRC),read=buffer(16*8,B.COPY_DST|B.MAP_READ);
+      const frame=buffer(544,B.UNIFORM|B.COPY_DST),out=buffer(128*128*16,B.STORAGE|B.COPY_SRC),read=buffer(16*8,B.COPY_DST|B.MAP_READ);
       const trans=device.createTexture({size:[1,1],format:'rgba16float',usage:T.TEXTURE_BINDING|T.COPY_DST});device.queue.writeTexture({texture:trans},new Uint16Array([15360,15360,15360,15360]),{bytesPerRow:8},[1,1]);
       const sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
       const source=withCelestialFrame(FRAME_WGSL+ATMO_CORE_WGSL+`
@@ -96,7 +96,7 @@ test('rendered stellar cube agrees with independently rotated HYG stars instead 
       if(!chosen.length)throw Error('Reference stars are unsuitable for side-face direction fixture');
       const device=await(await navigator.gpu.requestAdapter()).requestDevice(),errors=[];device.onuncapturederror=e=>errors.push(e.error.message);const B=GPUBufferUsage,T=GPUTextureUsage,size=128;
       const frameData=new Float32Array(132);frameData[113]=1;frameData[72]=3;frameData.set(state.starRotation,116);
-      const frame=device.createBuffer({size:528,usage:B.UNIFORM|B.COPY_DST});device.queue.writeBuffer(frame,0,frameData);
+      const frame=device.createBuffer({size:544,usage:B.UNIFORM|B.COPY_DST});device.queue.writeBuffer(frame,0,frameData);
       const module=device.createShaderModule({code:withCelestialFrame(CELESTIAL_STARS)});errors.push(...(await module.getCompilationInfo()).messages.filter(m=>m.type==='error').map(m=>m.message));
       const pipeline=await device.createRenderPipelineAsync({layout:'auto',vertex:{module,entryPoint:'vs',buffers:[{arrayStride:24,stepMode:'instance',attributes:[{shaderLocation:0,offset:0,format:'float32x3'},{shaderLocation:1,offset:12,format:'float32x3'}]}]},fragment:{module,entryPoint:'fs',targets:[{format:'rgba16float'}]},primitive:{topology:'triangle-list'}});
       const texture=device.createTexture({size:[size,size,6],format:'rgba16float',usage:T.RENDER_ATTACHMENT|T.TEXTURE_BINDING}),sampler=device.createSampler({magFilter:'linear',minFilter:'linear'});

@@ -1657,7 +1657,7 @@ test('loading controls retain the solved waterline through startup, cargo edits 
       const write=GPUQueue.prototype.writeBuffer;
       GPUQueue.prototype.writeBuffer=function(buffer,offset,data,...args){
         if(buffer.label==='player hull')check.hull=Array.from(data);
-        if(buffer.label==='frame ubo (celestial528)')check.frame=Array.from(data);
+        if(buffer.label==='frame ubo (celestial544)')check.frame=Array.from(data);
         return write.call(this,buffer,offset,data,...args);
       };
     });
@@ -1701,7 +1701,7 @@ test('captain camera boards to windward and follows tacks in the rendered frame'
       GPUComputePassEncoder.prototype.dispatchWorkgroups=function(){};
       const write=GPUQueue.prototype.writeBuffer;
       GPUQueue.prototype.writeBuffer=function(buffer,offset,data,...rest){
-        if(buffer.label==='frame ubo (celestial528)')check.frame=Array.from(data);
+        if(buffer.label==='frame ubo (celestial544)')check.frame=Array.from(data);
         if(buffer.label==='player hull')check.hull=Array.from(data);
         return write.call(this,buffer,offset,data,...rest);
       };
@@ -1885,7 +1885,7 @@ test('tap helm commands and touch look stay independent, with real sail orders a
       const write=GPUQueue.prototype.writeBuffer;
       GPUQueue.prototype.writeBuffer=function(buffer,offset,data,...args){
         if(buffer.label==='player hull')check.hull=Array.from(data);
-        if(buffer.label==='frame ubo (celestial528)')check.frame=Array.from(data);
+        if(buffer.label==='frame ubo (celestial544)')check.frame=Array.from(data);
         return write.call(this,buffer,offset,data,...args);
       };
     });
@@ -2484,7 +2484,7 @@ test('rain variants, lightning illumination and stop controls work in the render
     await page.addInitScript(()=>{
       const write=GPUQueue.prototype.writeBuffer;
       GPUQueue.prototype.writeBuffer=function(buffer,offset,data,...rest){
-        if(buffer.label==='frame ubo (celestial528)')check.weather=Array.from(data);
+        if(buffer.label==='frame ubo (celestial544)')check.weather=Array.from(data);
         return write.call(this,buffer,offset,data,...rest);
       };
     });

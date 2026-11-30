@@ -10,12 +10,66 @@ export function lightningEnvelope(age){
   return Math.min(1,Math.exp(-age*30)+.65*Math.exp(-Math.abs(age-.14)*70)+.15*Math.exp(-age*6));
 }
 
+// What of each kind of precipitation lies on what it falls on as water: rain, snow, sleet, hail.
+export const PRECIPITATION_WATER=Object.freeze([1,0,.8,.25]);
+// What the rain leaves, as authored visual rates: a downpour films a dry surface in under a minute and a shower in a few;
+// sun and wind dry it again over a quarter of an hour; the level's hollows fill once it runs wet and take longer to dry.
+export const RAIN_WETS_S=45,RAIN_DRIES_S=900,RAIN_POOLS_S=240,RAIN_POOLS_DRY_S=2400;
+export function rainLeaves(state,falling,dt,{sun=0,clouds=.5,wind=0}={}){
+  const dry=(.35+1.6*Math.max(0,sun)*(1-weatherClamp(clouds))+Math.min(30,Math.max(0,wind))/12)*(falling>.001?.15:1);
+  const film=falling>.001?state.film+(1-state.film)*(1-Math.exp(-dt*falling/RAIN_WETS_S*(1+3*falling))):state.film;
+  state.film=weatherClamp(film*Math.exp(-dt*dry/RAIN_DRIES_S));
+  const brimming=falling*weatherClamp((state.film-.6)/.4);
+  state.pool=weatherClamp((state.pool+(1-state.pool)*(1-Math.exp(-dt*brimming/RAIN_POOLS_S)))*Math.exp(-dt*dry/RAIN_POOLS_DRY_S));
+  return state;
+}
+// The sky the cloud field is baked from. Where rain falls, a raining deck overhead (nimbostratus, low and deep): the sky,
+// the light the land is given and the cloud shadow all follow it. In steps of a hundredth of cover or storm and a
+// twentieth of a kilometre or of haze, no coarser than the controls' own, so a weather coming on gradually (a passage,
+// a port's day) rebakes the cloud field and the light a step at a time, never every frame.
+export function cloudFieldSky(settings,out={}){
+  const rain=weatherClamp(settings.rain),wet=rain>.001,step=(x,n)=>Math.round(x*n)/n;
+  Object.assign(out,settings);
+  const clouds=settings.clouds??0,base=settings.cloudBase??1.5,depth=settings.cloudDepth??2.2,density=settings.cloudDensity??1;
+  out.clouds=step(wet?Math.max(clouds,.72+.26*rain):clouds,100);
+  out.cloudBase=step(wet?Math.min(base,1.25-.6*rain):base,20);
+  out.cloudDepth=step(wet?Math.max(depth,1.6+2.8*rain):depth,20);
+  out.cloudDensity=step(wet?Math.max(density,1+.8*rain):density,20);
+  out.cloudAnvil=step(settings.cloudAnvil??.15,100);
+  if(Number.isFinite(settings.haze))out.haze=step(settings.haze,20);
+  return out;
+}
+
+// The sky the world's own weather makes over a port, by the board's word for its day (Castle & Commons W.weather.state):
+// a fair day's scattered cloud, an overcast, a day of rain, a storm, a snowy day. Snow falls only where the winters are
+// cold for it: a mild port has rain on the board's snowy days, or sleet where its coldest month is near freezing.
+export const BOARD_SKY=Object.freeze({
+  clear:Object.freeze({clouds:.24,rain:0,thunder:0,haze:1,cloudAnvil:0}),
+  overcast:Object.freeze({clouds:.86,rain:0,thunder:0,haze:1.8,cloudAnvil:0}),
+  rain:Object.freeze({clouds:.9,rain:.55,thunder:0,haze:3.6,cloudAnvil:0}),
+  storm:Object.freeze({...STORM_WEATHER,rain:.9}),
+  snow:Object.freeze({clouds:.92,rain:.5,thunder:0,haze:3.2,cloudAnvil:0}),
+});
+export function boardSky(state,coldestMonthC=10,out={}){
+  const sky=BOARD_SKY[state];
+  if(!sky)return null;
+  Object.assign(out,sky);
+  out.precipitation=state==='snow'?(coldestMonthC<0?1:coldestMonthC<4?2:0):0;
+  return out;
+}
+
 export function createWeatherState(random=Math.random){
-  let time=0,wait=4+random()*4,enabled=false,serial=0,strike=null;
-  return {time:0,intensity:0,type:0,flash:0,strike:null,event:null,
-    step(dt,settings,listener){
+  let time=0,wait=4+random()*4,enabled=false,serial=0,strike=null,settled=false;
+  return {time:0,intensity:0,type:0,flash:0,strike:null,event:null,film:0,pool:0,falling:0,
+    // The ground as long weather of this kind leaves it: wet through and brimming in rain, dry without.
+    // falling: the rain of that weather as water, where it is not yet what the settings give.
+    settle(falling=this.falling){settled=true;this.film=falling>.001?1:0;this.pool=falling>.001?Math.min(1,falling*1.2):0;},
+    step(dt,settings,listener,sun=0){
       dt=weatherClamp(dt,0,.1);time+=dt;this.time=time;this.event=null;
       this.intensity=weatherClamp(settings.rain);this.type=Math.round(weatherClamp(settings.precipitation,0,3));
+      this.falling=this.intensity*PRECIPITATION_WATER[this.type];
+      if(!settled)this.settle();
+      rainLeaves(this,this.falling,dt,{sun,clouds:settings.clouds,wind:settings.windSpeed});
       const storm=weatherClamp(settings.thunder),active=storm>.001;
       if(active&&!enabled)wait=4+random()*4;
       enabled=active;

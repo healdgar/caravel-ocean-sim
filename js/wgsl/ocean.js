@@ -1,4 +1,5 @@
 import { CELESTIAL_STAR_STUB } from './celestial.js';
+import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { HULL_PROFILE } from './hull.js';
 import { WAKE_SAMPLE, FLEET_WAKE_SAMPLE } from './interaction.js';
 import { SCENE_WAKE_SAMPLE, surfaceWaveSource } from './surface-coupling.js';
@@ -69,7 +70,7 @@ export function withFleetHullCount(source,count){
   return source.replace(declaration,'hulls:array<OceanHull,'+count+'>').replaceAll(OCEAN_HULL_MASK,oceanHullMask(count));
 }
 
-function oceanSource(coast='',surfaceWaves=false,cloudShadows=false) { return FOAM_MODEL + HULL_PROFILE + (surfaceWaves?SCENE_WAKE_SAMPLE+surfaceWaveSource(0,18,19):FLEET_WAKE_SAMPLE) + FRAME_WGSL + ATMO_CORE_WGSL + RENDER_BINDINGS + SCENE_SHADOW_SAMPLE + /* wgsl */ `
+function oceanSource(coast='',surfaceWaves=false,cloudShadows=false) { return FOAM_MODEL + HULL_PROFILE + (surfaceWaves?SCENE_WAKE_SAMPLE+surfaceWaveSource(0,18,19):FLEET_WAKE_SAMPLE) + FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFACE_WGSL + RENDER_BINDINGS + SCENE_SHADOW_SAMPLE + /* wgsl */ `
 @group(0) @binding(4) var dispTex: texture_2d_array<f32>;
 @group(0) @binding(5) var derivTex: texture_2d_array<f32>;
 @group(0) @binding(6) var momTex: texture_2d_array<f32>;
@@ -213,7 +214,8 @@ fn foamPattern(xz: vec2f, t: f32) -> f32 {
       sweCoastFoam = clamp(sweC.w * sweCoastW, 0.0, 1.0);
     }` : ''}
   }
-  var sl = vec2f(s.x / jx, s.y / jz) + wakeSlope;
+  // the rings of the rain's drops near the eye; beyond, its pitting rides the unresolved variance (F.waterCol.w)
+  var sl = vec2f(s.x / jx, s.y / jz) + wakeSlope + rainRings(wp, rainWeather().z, F.reserved.w, length(ddxz) + length(ddyz));
   ${coast?'sl = coastalRefractSlope(xz, sl, cws) + cws.extraSlope;':''}
   let nrm = normalize(vec3f(-sl.x, 1.0, -sl.y));
   // specular anti-aliasing: slope variation across the pixel widens the lobe

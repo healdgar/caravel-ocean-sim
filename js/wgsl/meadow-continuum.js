@@ -17,6 +17,7 @@
 //             samples (rule 2: a cut by the sample mask alone): clump by clump for the sward, evenly for the rest.
 // Grass is never a target: shot passes through it.
 import { FRAME_WGSL, ATMO_CORE_WGSL } from './common.js';
+import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './shadows.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
 import { CLOUD_SHADOW_BINDINGS } from './clouds.js';
@@ -596,7 +597,7 @@ fn meadowStandPatch(cell: vec2i, grain: u32, blockSeen: bool) {
 // ---------------------------------------------------------------------------------------------- the material
 // Group 0: the frame, the sky's light, the meadow's uniform, ground, cover map and shot, and the land's light, albedo
 // and shadow map. Group 1 is the clouds'; group 2 the scene's data; group 3 is left to the water's capture.
-const meadowContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + SHADOW_FRAME + SKY_RENDER_FUNCS + CLOUD_SHADOW_BINDINGS + MEADOW_COMMON_WGSL + /* wgsl */ `
+const meadowContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFACE_WGSL + SHADOW_FRAME + SKY_RENDER_FUNCS + CLOUD_SHADOW_BINDINGS + MEADOW_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var transLUT: texture_2d<f32>;
 @group(0) @binding(2) var skyLUT: texture_2d<f32>;
@@ -1087,7 +1088,10 @@ fn meadowContinuumShadeAt(v: ContinuumVarying, frontFacing: bool, dxW: vec2f, dy
     mix(windTrough, windPeak, crest),
     swardWeight * (0.30 + 0.70 * effAlong)
   );
-  let albedo = clamp(baseCol * tendrilHighlight * windTone, vec3f(0.0), vec3f(0.36));
+  // What the rain leaves on the sward: the blades darken a little and are beaded and filmed, mirroring the sky and
+  // glinting in any sun (js/wgsl/rain-surface.js).
+  let rained = rainWetSurface(clamp(baseCol * tendrilHighlight * windTone, vec3f(0.0), vec3f(0.36)), 0.6, n, world, isoFoot, 0.15, 1.0, 0.0, 0.0);
+  let albedo = rained.albedo;
 
   let landUV = (unshiftedWorldXZ - cfg.domain.xy) / cfg.domain.z + 0.5;
   let edgeDist = min(min(landUV.x, 1.0 - landUV.x), min(landUV.y, 1.0 - landUV.y));
@@ -1141,6 +1145,11 @@ fn meadowContinuumShadeAt(v: ContinuumVarying, frontFacing: bool, dxW: vec2f, dy
           + transAlbedo * (direct * backscatter * 0.52 / PI)
           + (direct / PI) * waveSheen * vec3f(0.94, 0.98, 0.72)
           + skyWaveSheen;
+  if (rained.wet > 0.001) {
+    let mirror = rainFilmMirror(n, view, rained.wet) * mix(1.0, ao, swardWeight);
+    let beads = pow(nDotH, 48.0) * 0.35 * rained.wet * max(F.sunDir.y, 0.03);
+    col += textureSampleLevel(envCube, sampC, reflect(-view, n), 3.0).rgb * mirror + (direct / PI) * beads;
+  }
   col += lunarSurface(n, view, albedo, 0.76, vec3f(0.034), vec3f(mix(1.0, bakedLight.g, inDomain)) * lunarShadowVisibility(shadowVis));
   return vec4f(continuumAir(col, world), 1.0);
 }

@@ -30,6 +30,7 @@ import { CLOUD_SHADOW_BINDINGS } from './clouds.js';
 import { CONTINUUM_CORE_WGSL } from '../continuum-core.js';
 import { continuumGroundWGSL } from '../continuum-ground.js';
 import { MEADOW_COMMON_WGSL } from './meadow-continuum.js';
+import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { MEADOW_GROUND_MIX, MEADOW_LITTER_MIX, MEADOW_LITTERS, MEADOW_GROUND_EDGE_STEP, MEADOW_SHAPE } from '../meadow-crops.js';
 
 // Levels of the blades' hierarchy, blades a cell, the side of a finest cell (metres), and how many cells across each
@@ -580,7 +581,7 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
 
 // ------------------------------------------------------------------------------------------------- draw
 export function meadowBladesDrawWGSL() {
-  return FRAME_WGSL + ATMO_CORE_WGSL + SHADOW_FRAME + SKY_RENDER_FUNCS + CLOUD_SHADOW_BINDINGS + CONTINUUM_CORE_WGSL + MEADOW_COMMON_WGSL + /* wgsl */ `
+  return FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFACE_WGSL + SHADOW_FRAME + SKY_RENDER_FUNCS + CLOUD_SHADOW_BINDINGS + CONTINUUM_CORE_WGSL + MEADOW_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var transLUT: texture_2d<f32>;
 @group(0) @binding(2) var skyLUT: texture_2d<f32>;
@@ -853,6 +854,14 @@ fn meadowBladeAlbedo(foot: vec3f, tip: vec3f, head: vec4f, headed: f32, flowerin
   let a = mix(mix(foot, tip, smoothstep(0.04, 0.96, t)), head.rgb, headed * smoothstep(1.0 - head.w - 0.04, 1.0 - head.w, t));
   return mix(a, sward.flower.rgb, flowering * smoothstep(0.74, 0.82, t));
 }
+// Rain on the blades (js/wgsl/rain-surface.js): grass in rain is wet whichever way its blades face, so the film is reached
+// as the ground's is; the waxy cuticle drinks little, so it shows almost at once. What the film adds: the sky mirrored
+// in it, and the sun's beads on its drops.
+fn meadowBladeFilm(n: vec3f, view: vec3f, halfway: vec3f, wet: f32, direct: vec3f) -> vec3f {
+  if (wet <= 0.001) { return vec3f(0.0); }
+  return textureSampleLevel(envCube, sampC, reflect(-view, n), 3.0).rgb * rainFilmMirror(n, view, wet)
+    + direct * pow(max(dot(n, halfway), 0.0), 48.0) * 0.35 * wet / PI;
+}
 // The sun through a leaf is the greener for its green, a straw's barely.
 fn meadowBladeThroughTint(dry: f32) -> vec3f { return mix(vec3f(1.25, 1.45, 0.55), vec3f(1.2), dry); }
 // How far up its blade a line of sight is stopped, falling into a sward that lays 'deep' optical depth along it from
@@ -1051,6 +1060,8 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     if (!lying) { albedo *= gusted; }
     let singe = v.info.z * smoothstep(0.35, 0.92, t);
     if (singe > 0.001) { albedo = mix(albedo, mix(vec3f(0.022, 0.016, 0.011), vec3f(0.11, 0.048, 0.014), smoothstep(0.7, 0.98, t)), singe * 0.88); }
+    let rained = rainWetSurface(albedo, 0.6, upFace, world, rainPixelFoot(world), 0.15, 1.0, 0.0, 0.0);
+    albedo = rained.albedo;
     let sunDeep = mix(shade, 1.0, 0.15);
     let nDotL = dot(n, L);
     let diffuse = max(nDotL, 0.0) * 0.86 + max(nDotL * 0.5 + 0.5, 0.0) * 0.14;
@@ -1065,6 +1076,7 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     let sheen = skyLight * (crest * 0.05 * pow(1.0 - max(dot(n, view), 0.0), 2.0) + crest * 0.012) * shade;
     colour = albedo * (direct * diffuse * sunDeep / PI + ambient) + throughColour * direct * through * 0.32 / PI + direct * gloss * sunDeep / PI + sheen;
     colour += lunarSurface(n, view, albedo, 0.76, vec3f(0.034), moonSeen);
+    colour += meadowBladeFilm(n, view, halfway, rained.wet, direct * sunDeep) * shade;
     colour *= 1.0 - field;
   }
   if (field > 0.0) {
@@ -1127,6 +1139,9 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
       one += lunarSurface(face, view, albedo, 0.76, vec3f(0.034), moonSeen);
       fieldColour = mix(fieldColour, one, top.single);
     }
+    // Wet with rain: what the blades drink darkens them a little, the film on them mirrors the sky.
+    let fieldRain = rainWetSurface(vec3f(1.0), 0.6, upFace, world, rainPixelFoot(world), 0.15, 1.0, 0.0, 0.0);
+    fieldColour = fieldColour * fieldRain.albedo.x + meadowBladeFilm(manyFace, view, halfway, fieldRain.wet, direct) * mix(top.manyDeep.y, 1.0, top.lying);
     // Scorched by a shot, as its blades are toward their tips.
     let singe = v.info.z * 0.8;
     if (singe > 0.001) { fieldColour = mix(fieldColour, fieldColour * vec3f(0.18, 0.12, 0.08), singe * 0.88); }

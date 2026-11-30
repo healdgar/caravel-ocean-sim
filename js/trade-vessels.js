@@ -4,6 +4,7 @@
 // ship-collider) with real oak/canvas PBR optics and full cannon destructibility.
 import { FRAME_WGSL, ATMO_CORE_WGSL, CASCADES, HULL_HOLE_LIMIT, HULL_CRATER_LIMIT } from './wgsl/common.js';
 import { SKY_RENDER_FUNCS } from './wgsl/sky.js';
+import { RAIN_SURFACE_WGSL } from './wgsl/rain-surface.js';
 import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './wgsl/shadows.js';
 import { VESSEL_LIGHTING, CANVAS_OPTICS } from './wgsl/vessel.js';
 import { SURFACE_WAVE_SAMPLE } from './wgsl/surface-waves.js';
@@ -4544,7 +4545,7 @@ fn restPoseRowed(pos: vec3f, norm: vec3f, material: f32, archIdx: u32) -> array<
 
 // Group 0: the frame, the sky's light and the land's shadow set, as the near terrain binds them. Group 1 (in the
 // material's own text): the oak, the damaged slots' hull damage and the neural material bank. Group 2: the scene.
-const tradeVesselContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + SKY_RENDER_FUNCS + SHADOW_FRAME + VESSEL_LIGHTING + CANVAS_OPTICS + /* wgsl */ `
+const tradeVesselContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFACE_WGSL + SKY_RENDER_FUNCS + SHADOW_FRAME + VESSEL_LIGHTING + CANVAS_OPTICS + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var transLUT: texture_2d<f32>;
 @group(0) @binding(2) var skyLUT: texture_2d<f32>;
@@ -4929,6 +4930,16 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
     albedo *= mix(1.0, 0.62, tvWet);
     rough = mix(rough, 0.34, tvWet * 0.55);
   }
+  // What the rain leaves on her: canvas, cordage, bunting and bales drink it, her timber well, her iron, glass and
+  // gilding not at all (js/wgsl/rain-surface.js).
+  {
+    var rainDrinks = 0.6;
+    if (m == 2u || m == 9u || m == 12u || m == 13u || m == 19u || m == 24u || m == 29u || m == 30u) { rainDrinks = 0.85; }
+    if (m == 3u || m == 8u || m == 11u || m == 22u || m == 25u) { rainDrinks = 0.0; }
+    let rained = rainWetSurface(albedo, rough, n, in.world, rainPixelFoot(in.world), rainDrinks, 1.0, 0.0, 0.0);
+    albedo = rained.albedo;
+    rough = rained.roughness;
+  }
 
   let tvSlot = in.ids.z;
   if (tvSlot > 0u) {
@@ -5008,13 +5019,15 @@ fn tvFarShade(in: ContinuumVarying, front: bool) -> vec4f {
   let seaIrr = skyZen * 0.85 + sunIlluminance() * max(farSun.y, 0.0) * 0.28 + lunarIlluminance() * max(lunarDirection().y, 0.0) * 0.28;
   let seaCol = (skyZen * 0.45 + F.waterCol.rgb * seaIrr * 0.65) * reach.z;
   let amb = vesselAmbient(n, skyCol, seaCol);
-  let rough = 0.86;
+  // Far, the rain darkens and films her as it does her clusters (js/wgsl/rain-surface.js).
+  let rained = rainWetSurface(in.colour, 0.86, n, in.world, rainPixelFoot(in.world), 0.7, 1.0, 0.0, 0.0);
+  let rough = rained.roughness;
   let f0 = vec3f(0.04);
-  let direct = (in.colour / PI) * sunRad * (nDotL * reach.x + reach.y);
+  let direct = (rained.albedo / PI) * sunRad * (nDotL * reach.x + reach.y);
   let spec = select(vec3f(0.0), vesselSpecular(n, farView, farSun, rough, f0) * sunRad * nDotL, nDotL > 0.0);
   let envSpec = textureSampleLevel(envCube, sampC, reflect(-farView, n), rough * 7.0).rgb * vesselEnvironment(n, farView, rough, f0) * 0.28;
-  let moonLit = lunarSurface(n, farView, in.colour, rough, f0, lunarShadowVisibility(farShadow));
-  return vec4f(continuumAir(in.colour * amb * 0.82 + direct + spec + envSpec + moonLit, in.world), 1.0);
+  let moonLit = lunarSurface(n, farView, rained.albedo, rough, f0, lunarShadowVisibility(farShadow));
+  return vec4f(continuumAir(rained.albedo * amb * 0.82 + direct + spec + envSpec + moonLit, in.world), 1.0);
 }
 
 // Both shades in uniform control flow (the clusters' samples the oak and takes derivatives), the one drawn chosen.

@@ -18,7 +18,7 @@ function solarDiscVisibleFraction(mu,heightKm){
   return visible/Math.PI;
 }
 
-test('actual528B direct sunlight obeys planet/finite-disc horizon while twilight and Moon stay separate',{timeout:180000},async()=>{
+test('actual544B direct sunlight obeys planet/finite-disc horizon while twilight and Moon stay separate',{timeout:180000},async()=>{
   const server=createDevServer();server.listen(0,'127.0.0.1');await once(server,'listening');let browser;
   try{
     browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:process.env.WEBGPU_BACKEND==='metal'?['--enable-unsafe-webgpu','--use-angle=metal','--disable-gpu-watchdog']:['--enable-unsafe-webgpu','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gpu-watchdog']});
@@ -28,7 +28,7 @@ test('actual528B direct sunlight obeys planet/finite-disc horizon while twilight
       const {OCEAN_LIGHTING}=await import('/js/wgsl/ocean-lighting.js'),{withCelestialFrame}=await import('/js/wgsl/celestial.js');
       const {createAstronomyClock,writeAstronomyFrame}=await import('/js/astronomy.js');
       const device=await(await navigator.gpu.requestAdapter()).requestDevice(),errors=[];device.onuncapturederror=e=>errors.push(e.error.message);
-      const B=GPUBufferUsage,T=GPUTextureUsage,frameData=new Float32Array(132),frame=device.createBuffer({size:528,usage:B.UNIFORM|B.COPY_DST});
+      const B=GPUBufferUsage,T=GPUTextureUsage,frameData=new Float32Array(132),frame=device.createBuffer({size:544,usage:B.UNIFORM|B.COPY_DST});
       const answer=device.createBuffer({size:48,usage:B.STORAGE|B.COPY_SRC}),cache=device.createBuffer({size:64,usage:B.STORAGE|B.COPY_SRC|B.COPY_DST}),read=device.createBuffer({size:112,usage:B.COPY_DST|B.MAP_READ});
       const sampler=device.createSampler({minFilter:'linear',magFilter:'linear',mipmapFilter:'linear'});
       function constantTexture(values,layers=1){const texture=device.createTexture({size:[1,1,layers],format:'rgba16float',usage:T.TEXTURE_BINDING|T.COPY_DST});for(let layer=0;layer<layers;layer++)device.queue.writeTexture({texture,origin:[0,0,layer]},new Uint16Array(values),{bytesPerRow:8},[1,1]);return texture;}
@@ -48,7 +48,7 @@ test('actual528B direct sunlight obeys planet/finite-disc horizon while twilight
  answer[2]=vec4f(lunarIlluminance(),1);
 }`);
       async function pipe(source,label){const module=device.createShaderModule({code:source,label});errors.push(...(await module.getCompilationInfo()).messages.filter(m=>m.type==='error').map(m=>label+': '+m.message));return device.createComputePipelineAsync({label,layout:'auto',compute:{module,entryPoint:'main'}});}
-      const directPipe=await pipe(code,'production528B direct/twilight'),cachePipe=await pipe(withCelestialFrame(OCEAN_LIGHTING),'production528B ocean frame light');
+      const directPipe=await pipe(code,'production544B direct/twilight'),cachePipe=await pipe(withCelestialFrame(OCEAN_LIGHTING),'production544B ocean frame light');
       const group=(pipeline,resources)=>device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:resources.map((resource,binding)=>({binding,resource}))});
       const directGroup=group(directPipe,[{buffer:frame},trans.createView(),sky.createView(),sampler,{buffer:answer}]);
       const cacheGroup=group(cachePipe,[{buffer:frame},trans.createView(),sampler,environment.createView({dimension:'cube'}),{buffer:cache}]);
@@ -73,7 +73,7 @@ test('actual528B direct sunlight obeys planet/finite-disc horizon while twilight
       }
       device.destroy();return {errors,frameBytes:frame.size,rows,nights};
     });
-    assert.deepEqual(result.errors,[]);assert.equal(result.frameBytes,528);
+    assert.deepEqual(result.errors,[]);assert.equal(result.frameBytes,544);
     const rgb=[14,3.5,.875],black=values=>values.every(value=>value===0),close=(a,b,tolerance,label)=>assert.ok(Math.abs(a-b)<=tolerance,`${label}: ${a} vs ${b}`);
     const deep=result.rows.find(row=>row.name==='deep-night'),day=result.rows.find(row=>row.name==='day');
     assert.ok(black(deep.direct)&&black(deep.cachedDirect),'deep-below-horizon Sun supplies no direct solar light to materials or cached ocean foam');

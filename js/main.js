@@ -11,7 +11,7 @@ import {PART_ASSEMBLY_POSE_UPDATE} from './wgsl/part-assembly.js';
 import {SHIP_FRACTURE_POSE_UPDATE} from './wgsl/ship-fracture.js';
 import {createAstronomyClock,writeAstronomyFrame} from './astronomy.js';
 import {createCelestialRenderer} from './celestial.js';
-import {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_FRAME_FLOATS} from './wgsl/celestial.js';
+import {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_FRAME_FLOATS,FRAME_WEATHER} from './wgsl/celestial.js';
 import { createSailingInstruments } from './instruments.js';
 import { ECON_BOARD_DAY_MS, bindEconSimControls, controlIcon, createHelmControls, keyIsForField } from './controls.js';
 import { createSceneAudio, townWalkerStride } from './audio.js';
@@ -32,7 +32,7 @@ import {
   snapshotPortIntel,
 } from './career-save.js';
 import {lookoutEyeHeight} from './voyage/landfall-approach.js';
-import { DEFAULT_DEPARTURE, serializeVoyage, normaliseVoyageEra } from './voyage/passage.js';
+import { DEFAULT_DEPARTURE, serializeVoyage, normaliseVoyageEra, easeSky, weatherEaseSeconds } from './voyage/passage.js';
 import { resetActiveIndigenousSovereigntyState } from './indigenous-sovereignty.js';
 import { coastalRegionStageURL } from './landfall.js';
 import { showCareerPrompt, showSceneNotice, showPortPanel, showCareerEnding, careerMoney } from './career-ui.js';
@@ -54,7 +54,7 @@ import { createDolphins } from './dolphins.js';
 import { createDolphinControls } from './dolphin-ui.js';
 import { createDeferredMarineLife } from './marine-loader.js';
 import { createMarineControls } from './marine-ui.js';
-import { createWeatherState, createImpactDetector, STORM_WEATHER, WEATHER_TYPES } from './weather-state.js';
+import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WEATHER_TYPES } from './weather-state.js';
 import { createWeatherRenderer, requestWeatherPipelines } from './weather.js';
 import { writeLateenUniform, yardTransferAvailable } from './lateen.js';
 import { packRopeChainUniform } from './rope-wave.js';
@@ -125,7 +125,7 @@ import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateRe
 import { WALKER_WORDS, townSolids } from './town-streets.js';
 import { worldBodiesForDevice } from './world-bodies.js';
 import { bakedBoardFor, runtimeBoardFor } from './old-world.js';
-import { coastalRegionId, resolveColonialEra } from './coastal-world.js';
+import { coastalRegionId, resolveColonialEra, estimateLocalClimateProfile } from './coastal-world.js';
 import { createProps } from './props.js';
 import { HELM_EYE_Z, HELM_EYE_HEIGHT, HULL_UNIFORM_BYTES, HULL_VERTICAL_SCALE, DEFAULT_BOAT_LENGTH, DEFAULT_BOAT_BEAM } from './hull.js';
 import { SAIL_KEYS, sailingState, pointOfSail } from './sailing.js';
@@ -498,7 +498,7 @@ async function main() {
     magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
     addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 16,
   });
-  const frameUBO = mkBuf(CELESTIAL_FRAME_BYTES, GU.UNIFORM | GU.COPY_DST, 'frame ubo (celestial528)');
+  const frameUBO = mkBuf(CELESTIAL_FRAME_BYTES, GU.UNIFORM | GU.COPY_DST, 'frame ubo (celestial544)');
   const sunVisBuf = mkBuf(64, GU.STORAGE, 'sun visibility and ocean lighting');
   const transView = transLUT.createView();
   const msView = msLUT.createView();
@@ -940,7 +940,11 @@ async function main() {
   };
   const bgSky=bg(skyPipe,[{buffer:frameUBO},transView,skyView,sampClamp,{buffer:sunVisBuf},celestial.view],'sky');
   window.oceanStartup?.stage('weather-wildlife','Preparing weather, scenery and wildlife…');
-  const weather=createWeatherState();
+  const weather=createWeatherState(),cloudFieldSettings={};
+  // The sky settings an address or the weather controls may set; any of them set by hand stops the sky following the world.
+  const WORLD_SKY_KEYS=['clouds','rain','thunder','haze','cloudBase','cloudDepth','cloudDensity','cloudAnvil','precipitation','weather'];
+  const WORLD_SKY_BOARD_REACH_M=12000,WORLD_SKY_LOADING_S=25,WORLD_SKY_FRONT_S=8;
+  let skyByHand=WORLD_SKY_KEYS.some(k=>qs.has(k)),worldSkyHeld=false;
   const createDeferredDolphins=loadFn=>{
     let real=null,loading=null,enabled=true,onSurfaceEvent=null,pendingTrigger=null;
     const load=()=>{
@@ -2730,7 +2734,9 @@ async function main() {
     f[74]=dx/range;f[75]=dz/range;
     // deep water body scatter colour for this latitude, unresolved slope variance
     const seaColour=deepSeaColour(seaLatitude());
-    f[76] = seaColour[0] * P.turbidity; f[77] = seaColour[1] * P.turbidity; f[78] = seaColour[2] * P.turbidity; f[79] = 0.0024;
+    f[76] = seaColour[0] * P.turbidity; f[77] = seaColour[1] * P.turbidity; f[78] = seaColour[2] * P.turbidity;
+    // Rain's rings and splashes roughen the sea below what the cascades resolve, and its glitter spreads and dulls.
+    f[79] = 0.0024 * (1 + 1.5 * weather.falling);
     f[80] = 0.030; f[81] = 0.105; f[82] = 0.100; f[83] = 2.6;
     f[84] = 0.45; f[85] = 1.0; f[86] = Math.min(1,P.foam);
     f[88] = (5.802e-3 + 4.40e-3 * P.haze) * 1e-3;
@@ -2738,6 +2744,8 @@ async function main() {
     f[90] = (33.1e-3 + 4.40e-3 * P.haze) * 1e-3;
     f[91] = 3.2e-5;
     f[92]=weather.intensity;f[93]=weather.type;f[94]=weather.flash;f[95]=weather.time;
+    // What the rain has left on what it falls on (js/wgsl/rain-surface.js).
+    f[FRAME_WEATHER]=weather.film;f[FRAME_WEATHER+1]=weather.pool;f[FRAME_WEATHER+2]=weather.falling;f[FRAME_WEATHER+3]=0;
     clearFireLights(f);
     if (!Number.isFinite(f[68]) || !(f[68] > 0)) f[68] = 1.0;
     device.queue.writeBuffer(frameUBO, 0, f);
@@ -3343,7 +3351,7 @@ async function main() {
       syncBrowserUrlState(performance.now(),true);
     },
     onOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);},
-    getPosition:()=>boat,onWeather:settings=>{Object.assign(P,settings);if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}for(const k of ['sunElev','sunAzim']){const m=landfallMirrorSliders[k];if(m&&P[k]!==undefined){m.input.value=String(P[k]);m.output.textContent=String(P[k]);}}needSpectrum=true;envFull=true;}});
+    getPosition:()=>boat,onWeather:settings=>{Object.assign(P,settings);skyByHand=true;if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}for(const k of ['sunElev','sunAzim']){const m=landfallMirrorSliders[k];if(m&&P[k]!==undefined){m.input.value=String(P[k]);m.output.textContent=String(P[k]);}}needSpectrum=true;envFull=true;}});
   controlIcon(cameraDock.querySelector('#landfall-button'),'map','Landfall');
   cameraDock.append(seaSettingsButton,shipSettingsButton,shareButton);
   // ---------------------------------------------------------------- Chart Course voyage
@@ -3513,6 +3521,7 @@ async function main() {
       getTerrain:()=>terrain,
       getCamera:()=>cam,
       getVessels:()=>vessels.map(v=>v.boat),
+      worldSkyHeld:()=>worldSkyHeld,
       getMarineLife:()=>marineLife,
       getDolphins:()=>dolphins,
       hasMetIndigenous:()=>{
@@ -3648,7 +3657,7 @@ async function main() {
       },
       regionLatLon:(t,x,z)=>islandCoordinates(x,z,t.region),
       onSpectrum:()=>{needSpectrum=true;},
-      onEnv:()=>{envFull=true;},
+
       resolveLandfallRegion:(lat,lon)=>{
         const liveYear=Number.isFinite(voyageCtl?.voyage?.dateMs)
           ?new Date(voyageCtl.voyage.dateMs).getUTCFullYear()
@@ -4554,7 +4563,7 @@ async function main() {
   const typeLabel=document.createElement('label');typeLabel.className='resolution-control';typeLabel.textContent='Precipitation';
   const typeSelect=document.createElement('select');typeSelect.id='precipitation-type';typeSelect.setAttribute('aria-label','Precipitation type');
   WEATHER_TYPES.forEach((label,i)=>{const o=document.createElement('option');o.value=i;o.textContent=label;typeSelect.append(o);});
-  typeSelect.value=String(P.precipitation);typeSelect.onchange=()=>{P.precipitation=Number(typeSelect.value);};
+  typeSelect.value=String(P.precipitation);typeSelect.onchange=()=>{P.precipitation=Number(typeSelect.value);skyByHand=true;};
   typeLabel.append(typeSelect);seaBody.append(typeLabel);
   addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.classList.contains('hidden'))hideSea.click();});
   const resolutionLabel=document.createElement('label');resolutionLabel.className='resolution-control';resolutionLabel.textContent='Render resolution';
@@ -4592,7 +4601,7 @@ async function main() {
   roughButton.title = '28 m/s wind, 8 m swell, and crossing waves';
   const stormButton=document.createElement('button');stormButton.textContent='Thunderstorm';
   const dryButton=document.createElement('button');dryButton.textContent='Stop precipitation & lightning';
-  const applyWeather=settings=>{Object.assign(P,settings);typeSelect.value=String(P.precipitation);for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}envFull=true;};
+  const applyWeather=settings=>{Object.assign(P,settings);skyByHand=true;typeSelect.value=String(P.precipitation);for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}envFull=true;};
   stormButton.onclick=()=>applyWeather(STORM_WEATHER);dryButton.onclick=()=>applyWeather({rain:0,thunder:0});
   seaBody.append(stormButton,dryButton);
   roughButton.onclick = () => {
@@ -4642,6 +4651,7 @@ async function main() {
     if (key === 'neuralPbr') neuralPbrSliderSync = (v) => { inp.value = String(v); val.textContent = String(v); };
     inp.addEventListener('input', () => {
       P[key] = Number(inp.value); val.textContent = inp.value;
+      if(WORLD_SKY_KEYS.includes(key))skyByHand=true;
       if(key==='neuralPbr'){if(P.neuralPbr>0.001)neuralPbrSavedStrength=P.neuralPbr;syncNeuralPbrButton();}
       if(key==='sunElev'||key==='sunAzim'){
         if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});
@@ -4850,6 +4860,8 @@ async function main() {
   // game is on the screen (in a worker; the frame never waits on it) and lives a day for each day of the game's
   // calendar. window.oceanBoard is the door to all of it: its annals, people, great houses and every view and
   // command the model has. Its news is told as it happens, not more often than a reader can take in.
+  let worldSkyKey=null,worldSkyLaidAt=-Infinity,worldSkyFrontUntil=-Infinity;
+  const worldSkyClimate={region:null,coldest:10},worldSkyTarget={},worldSkyPick={key:null,sky:null};
   let boardLife=null,boardToldAt=-Infinity,missedQuayNews=[],wasInPortContact=true;
   let econTimeScale=1,econStepTargetDay=null,econLastFabricDay=-1,econFabricBusy=false,econDiagBusy=false,econLastDiagAt=-Infinity,econLastDiag=null;
 
@@ -4867,6 +4879,37 @@ async function main() {
       if(d<best)best=d;
     }
     return best;
+  }
+  // The sky follows the world in a career: where a living board keeps the land the ship lies off, the board's day (its
+  // clear, overcast, rain, storm or snow); lying idle anywhere else, the ocean's climate there. Under way at sea the
+  // passage drives it (js/voyage/passage.js createWeatherDriver). Not where the address set the weather, nor once the
+  // weather controls are touched. The first weather of the page, and the board's first word while the land is still
+  // coming, are laid at once with the ground as that weather leaves it; a later change of source comes on as a front.
+  // The cloud field and the light follow in steps of their own (js/weather-state.js cloudFieldSky).
+  function followWorldSky(dt,nowS){
+    const world=worldSkyNow();
+    worldSkyHeld=Boolean(world)&&world.key!=='sea';
+    if(!world||!(dt>0))return;
+    const fresh=world.key!==worldSkyKey,laying=fresh&&(worldSkyKey===null||nowS-worldSkyLaidAt<WORLD_SKY_LOADING_S);
+    if(fresh){worldSkyKey=world.key;if(laying)worldSkyLaidAt=nowS;else worldSkyFrontUntil=nowS+WORLD_SKY_FRONT_S*3;}
+    // the calendar runs at the voyage's rate, and the market's time-lapse on top of it in port
+    const tau=nowS<worldSkyFrontUntil?WORLD_SKY_FRONT_S:weatherEaseSeconds((voyageCtl?.voyage?.rate??1)+Math.max(0,econTimeScale-1));
+    easeSky(P,world.sky,laying?1:1-Math.exp(-dt/tau));
+    const type=world.sky.precipitation??0;
+    P.precipitation=type;
+    if(laying)weather.settle(Math.min(1,Math.max(0,P.rain))*PRECIPITATION_WATER[type]);
+  }
+  function worldSkyNow(){
+    const v=voyageCtl?.voyage;
+    if(skyByHand||!v||!careerStore.owned())return null;
+    const day=boardLife?.state==='alive'&&distToActivePortM()<WORLD_SKY_BOARD_REACH_M?boardLife.status?.weather:null;
+    const region=terrain?.region;
+    if(day&&region){
+      if(worldSkyClimate.region!==region)Object.assign(worldSkyClimate,{region,coldest:estimateLocalClimateProfile(region.latitude,region.longitude,region)?.coldestMonthTempC??10});
+      const sky=boardSky(day,worldSkyClimate.coldest,worldSkyTarget);
+      if(sky)return Object.assign(worldSkyPick,{key:'board:'+boardLife.port,sky});
+    }
+    return v.passive&&v.weather?Object.assign(worldSkyPick,{key:'sea',sky:v.weather}):null;
   }
   function hasLivePortContact(){
     return checkLivePortContact({
@@ -6085,7 +6128,8 @@ async function main() {
 
     astronomy.update(simPaused||castleDuel.active ? 0 : elapsed,boat);
     if(voyageCtl?.active&&!voyageCtl.voyage?.passive&&(frameIndex&7)===0)syncAstronomySliders(true);
-    weather.step(dt,P,cam);
+    followWorldSky(dt,now/1000);
+    weather.step(dt,P,cam,frameF[33]);
     frameStages.mark('Sailing and voyage');
     writeFrame(simTime);
     if(weatherRenderer)weatherRenderer.update(weather,P,dt);
@@ -6100,7 +6144,7 @@ async function main() {
       townShare:townsfolk?.share,
       rowingEvents:flushedRowingEvents,
     });
-    if (clouds.update(frameF,P,dt)) envFull = true;
+    if (clouds.update(frameF,cloudFieldSky(P,cloudFieldSettings),dt)) envFull = true;
     frameStages.mark('Weather and sound');
     for(const v of vessels.slice(1)){v.boat.showProw=!v.dormantEncounter&&followerEnabled;v.boat.crew=boat.crew;v.boat.effects=boat.effects;}
     // The ship her guns are trained on is cut as finely as her own (js/vessel-continuum.js).

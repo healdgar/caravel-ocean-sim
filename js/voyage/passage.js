@@ -425,7 +425,21 @@ function passageDecimate(track) {
 // ---------------------------------------------------------------------------------------------
 // Weather driver: eases the renderer/physics settings toward the voyage weather.
 // ---------------------------------------------------------------------------------------------
-const PASSAGE_SKY_KEYS = ['clouds', 'rain', 'thunder', 'haze', 'cloudBase', 'cloudDepth', 'cloudDensity', 'cloudAnvil'];
+export const PASSAGE_SKY_KEYS = ['clouds', 'rain', 'thunder', 'haze', 'cloudBase', 'cloudDepth', 'cloudDensity', 'cloudAnvil'];
+// Ease the sky's settings a share k of the way to a weather's; returns how far they moved.
+export function easeSky(P, weather, k) {
+  let moved = 0;
+  for (const key of PASSAGE_SKY_KEYS) {
+    if (weather[key] === undefined) continue;
+    const before = P[key] ?? weather[key];
+    P[key] = before + (weather[key] - before) * k;
+    moved += Math.abs(P[key] - before);
+  }
+  return moved;
+}
+// The time a weather takes to come on, in real seconds, at a clock running `rate` times the real one.
+export const weatherEaseSeconds = (rate, { gameTauHours = 1.2, minTauSeconds = 1.5 } = {}) =>
+  Math.max(minTauSeconds, (gameTauHours * 3600) / Math.max(1, rate));
 
 /**
  * Creates a driver that writes voyage weather into the live settings object `P` each frame.
@@ -437,23 +451,18 @@ export function createWeatherDriver({ minSpectrumSeconds = 9, gameTauHours = 1.2
   let sinceSpectrum = Infinity;
   let spectrumWind = null, spectrumDir = null, spectrumSwell = null;
   return {
-    update(P, weather, rate, realDt) {
-      const result = { spectrum: false, env: false };
+    // sky false: the wind and sea only, where the sky follows a weather of its own (a living board's port).
+    update(P, weather, rate, realDt, { sky = true } = {}) {
+      const result = { spectrum: false };
       if (!weather || !(realDt > 0)) return result;
       sinceSpectrum += realDt;
-      const tau = Math.max(minTauSeconds, (gameTauHours * 3600) / Math.max(1, rate));
+      const tau = weatherEaseSeconds(rate, { gameTauHours, minTauSeconds });
       const k = 1 - Math.exp(-realDt / tau);
       P.windSpeed = Number((P.windSpeed + (weather.windSpeed - P.windSpeed) * k).toFixed(3));
       let dd = ((weather.windDir - P.windDir + 540) % 360) - 180;
       P.windDir = Number((((P.windDir + dd * k) % 360 + 360) % 360).toFixed(2));
-      let envDelta = 0;
-      for (const key of PASSAGE_SKY_KEYS) {
-        if (weather[key] === undefined) continue;
-        const before = P[key] ?? weather[key];
-        P[key] = before + (weather[key] - before) * k;
-        envDelta += Math.abs(P[key] - before);
-      }
-      result.env = envDelta > 0.002;
+      // The cloud field and the light rebake from the sky in steps of their own (js/weather-state.js cloudFieldSky).
+      if (sky) easeSky(P, weather, k);
       if (spectrumWind === null) { spectrumWind = P.windSpeed; spectrumDir = P.windDir; spectrumSwell = P.swellHs ?? weather.swellHs; }
       const swellTarget = weather.swellHs;
       const dirDrift = Math.abs(((P.windDir - spectrumDir + 540) % 360) - 180);

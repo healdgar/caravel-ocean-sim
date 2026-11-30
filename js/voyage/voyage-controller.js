@@ -78,7 +78,7 @@ export function shipWatch(solarHours) {
  *  boat, P, astronomy (clock from js/astronomy.js), hudParent (element),
  *  getTerrain(): terrain|null, spawnTerrain({region, placement, lat, lon, name}): Promise<terrain|null>,
  *  regionLatLon(terrain, x, z): {latitude, longitude} for the boat inside an existing terrain,
- *  onSpectrum(), onEnv(), resolveLandfallRegion(lat, lon): region spec (curated port id or coords),
+ *  onSpectrum(), resolveLandfallRegion(lat, lon): region spec (curated port id or coords),
  *  loadLandRings(): Promise<rings>, demLoader (optional tile loader), storage (localStorage).
  */
 /**
@@ -120,7 +120,6 @@ export function createVoyageController(cfg) {
     spawnTerrain = null,
     regionLatLon = null,
     onSpectrum = () => {},
-    onEnv = () => {},
     resolveLandfallRegion = (lat, lon) => ({ latitude: lat, longitude: lon, name: 'Uncharted coast' }),
     loadLandRings = null,
     demLoader = undefined,
@@ -1349,10 +1348,9 @@ export function createVoyageController(cfg) {
 
     // Weather follows the voyage clock when the voyage is actively engaged.
     const w = voyage.passive
-      ? { spectrum: false, env: false }
-      : weatherDriver.update(P, voyage.weather, voyage.rate, dt);
+      ? { spectrum: false }
+      : weatherDriver.update(P, voyage.weather, voyage.rate, dt, { sky: !cfg.worldSkyHeld?.() });
     if (w.spectrum) onSpectrum();
-    if (w.env) onEnv();
     syncAstronomy();
 
     // Seamanship advice when canvas doesn't suit the wind (only during active passage).

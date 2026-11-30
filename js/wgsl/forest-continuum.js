@@ -944,6 +944,11 @@ fn forestContinuumShade(v:ContinuumVarying,front:bool)->vec4f{
  }
  let isLeaf=(v.coverage.x!=CONTINUUM_CLUSTER_ENTRY)||((v.layer>>16u)!=0u);
  let isFar=v.coverage.x==CONTINUUM_FAR_ENTRY||v.coverage.x==CONTINUUM_SPLAT_ENTRY;
+ // What the rain leaves: bark drinks it and darkens, leaves and needles shed it and gleam; a trunk under its own crown
+ // stays the drier for it (js/wgsl/rain-surface.js).
+ let rainOpen=select(select(clamp(v.surface.y,0.,1.),exposure,isLeaf),1.0,isFar);
+ let rained=rainWetSurface(colour,roughness,n,v.world,max(length(dx),length(dy)),select(0.7,0.08,isLeaf),rainOpen,0.0,wet);
+ colour=rained.albedo;roughness=rained.roughness;wet=rained.wet;
  let shdN=select(n,normalize(shadowAt-v.world+n*1e-6),isFar);
  var shdVis:vec3f;
  if(isLeaf){shdVis=forestLeafShadowVis(shadowAt,shdN);}else{shdVis=landShadowVisibility(shadowAt,shdN);}

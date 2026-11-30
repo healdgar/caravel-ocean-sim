@@ -6,6 +6,7 @@ import { LAND_CRATER_PIT } from './land-craters.js';
 import { GROUND_DETAIL_RENDER } from './ground-detail.js';
 import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './shadows.js';
 import { CONTINUUM_CORE_WGSL } from '../continuum-core.js';
+import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 
 // Procedurals need their sampling rate in material coordinates, just as image
 // textures need mip/anisotropic footprints. See pbr-book.org/4ed/Textures_and_Materials/Texture_Sampling_and_Antialiasing.
@@ -573,7 +574,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
 
 // Shared lighting, atmosphere, cloud and land-shadow finish used by land, city and forest continuum pipelines
 // without forcing forest shaders to compile unused terrain/building/Neural-PBR code.
-export const TERRAIN_FINISH_ONLY = FRAME_WGSL + ATMO_CORE_WGSL + SHADOW_FRAME + CONTINUUM_CORE_WGSL + /* wgsl */ `
+export const TERRAIN_FINISH_ONLY = FRAME_WGSL + ATMO_CORE_WGSL + SHADOW_FRAME + CONTINUUM_CORE_WGSL + RAIN_SURFACE_WGSL + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F:Frame;
 @group(0) @binding(1) var transLUT:texture_2d<f32>;
 @group(0) @binding(2) var skyLUT:texture_2d<f32>;
@@ -1516,8 +1517,12 @@ fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   landNormalSpread=min(mirrorSpread+.5*(dot(turnX,turnX)+dot(turnY,turnY)),.18);
   let tidePulse=0.75+0.25*sin(F.camPos.w*0.7+world.x*0.02);
   let shoreWet=(1.0-smoothstep(0.35,2.2,world.y))*tidePulse*0.45;
-  let wet=clamp(max(shoreWet,surfaceWet),0.0,0.96);
   roughness=mix(roughness,min(roughness,0.24),shoreWet*0.65);
+  // What the rain leaves: soil and sand drink it, rock and setts less; the level holds it in its hollows, a way more,
+  // in its ruts and between its stones (js/wgsl/rain-surface.js).
+  let rained=rainWetSurface(albedo,roughness,n,world,footprint,mix(mix(0.85,0.35,rocky),0.4,landOnPavedWay),pit.sky,1.0+0.5*landOnPavedWay,clamp(max(shoreWet,surfaceWet),0.0,0.96));
+  albedo=rained.albedo;roughness=rained.roughness;n=rained.normal;
+  let wet=min(rained.wet,0.96);
   let nDotL=dot(n,F.sunDir.xyz);
   var sunReach=pit.sun;
   let beyondShadowMap=(1.0-landShadowCoverage(world))*smoothstep(60.0,120.0,distance(world,F.camPos.xyz));
@@ -1539,6 +1544,21 @@ export const TERRAIN_CITY = TERRAIN_FINISH_ONLY + /* wgsl */ `
 @group(0) @binding(13) var nearAlbedo:texture_2d<f32>;
 ` + TERRAIN_FILTERING + CITY_ORIENTED_DETAIL + ARCH_MATERIAL_TEX_SAMPLERS + ARCH_MATERIAL_PBR_FN + /* wgsl */ `
 fn landOpaque(in:LandVertex)->vec4f{return landSurface(in,LandPit(vec3f(0.0),-1.0,vec3f(0.0),0.0,1.0,1.0,0.0,1.0,0.0));}
+// How each of a city's materials drinks rain: thatch and limewash deep, timber, bark and unglazed tile well, cut stone and
+// cobbles a little, glass not at all.
+fn cityRainPorosity(kind:f32)->f32{
+  if(kind>=19.5){return 0.55;}
+  if(kind>=18.5){return 0.7;}
+  if(kind>=17.5){return 0.0;}
+  if(kind>=16.5){return 0.7;}
+  if(kind>=15.5){return 0.3;}
+  if(kind>=14.5){return 0.9;}
+  if(kind>=13.5){return 0.05;}
+  if(kind>=12.5){return 0.55;}
+  if(kind>=11.5){return 0.7;}
+  if(kind>=10.5){return 0.35;}
+  return 0.55;
+}
 fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   let world=in.world;
   let rawNLen=length(in.normal);
@@ -1563,8 +1583,15 @@ fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   landNormalSpread=min(mirrorSpread+.5*(dot(turnX,turnX)+dot(turnY,turnY)),.18);
   let tidePulse=0.75+0.25*sin(F.camPos.w*0.7+world.x*0.02);
   let shoreWet=(1.0-smoothstep(0.35,2.2,world.y))*tidePulse*0.22;
-  let wet=select(clamp(max(shoreWet,surfaceWet),0.0,0.96),surfaceWet-shoreWet*0.14,surfaceWet<-0.01);
+  var wet=select(clamp(max(shoreWet,surfaceWet),0.0,0.96),surfaceWet-shoreWet*0.14,surfaceWet<-0.01);
   roughness=mix(roughness,min(roughness,0.24),shoreWet*0.65);
+  // What the rain leaves, each material by how it drinks (metal keeps its own mark and sheds it); pavement holds it in
+  // its hollows (js/wgsl/rain-surface.js).
+  if(wet>=-0.01){
+    let paving=select(0.0,1.0,in.kind.x>=15.5&&in.kind.x<16.5);
+    let rained=rainWetSurface(albedo,roughness,n,world,footprint,cityRainPorosity(in.kind.x),pit.sky,paving,wet);
+    albedo=rained.albedo;roughness=rained.roughness;n=rained.normal;wet=min(rained.wet,0.96);
+  }
   let nDotL=dot(n,F.sunDir.xyz);
   let diffuse=max(nDotL,0.0)*pit.sun;
   return landFinish(world,n,albedo,diffuse,ambientVisibility,wet,roughness);

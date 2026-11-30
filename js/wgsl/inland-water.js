@@ -9,10 +9,11 @@ import { CLOUD_SHADOW_BINDINGS } from './clouds.js';
 import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './shadows.js';
 import { COASTAL_WATER } from './terrain.js';
 import { surfaceWaveSource } from './surface-coupling.js';
+import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 
 export const INLAND_WATER_FLOATS = 12;
 
-export const INLAND_WATER_WGSL = FOAM_MODEL + FRAME_WGSL + ATMO_CORE_WGSL + /* wgsl */ `
+export const INLAND_WATER_WGSL = FOAM_MODEL + FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFACE_WGSL + /* wgsl */ `
 struct InlandNearDomain {
   domain: vec4f,
   grid: vec4f,
@@ -475,12 +476,16 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
     shoreBreak = coastalBreakerFoam(xz, cwsSwashH, oceanSl + barSl, cws);
   }
 
-  let sl = fluvialSl * fluvialW + oceanSl * oceanBlend + barSl + splashSl;
+  // Rain on the water: the rings of its drops where a pixel resolves them, the pitting it leaves in the slope variance
+  // beyond (the sea's share rides F.waterCol.w).
+  let rainFalls = rainWeather().z;
+  let rainSl = rainRings(in.rawXZ, rainFalls, F.reserved.w, footprint);
+  let sl = fluvialSl * fluvialW + oceanSl * oceanBlend + barSl + splashSl + rainSl;
   let nrm = normalize(vec3f(-sl.x, 1.0, -sl.y));
 
   // LEAN anisotropic covariance: merges real mip-filtered FFT fluvial slope variance cleanly into oceanCov.
   let fluvialBaseVar = select(0.0010 + speed * 0.0012 + riffleAmt * 0.0018, 0.0006, isPond || isCanal);
-  let unresFluvial = fluvialBaseVar * (1.0 - boilSlick * 0.68) * fluvialW * fluvialW;
+  let unresFluvial = (fluvialBaseVar * (1.0 - boilSlick * 0.68) + 0.0036 * rainFalls) * fluvialW * fluvialW;
   let unresOcean = F.waterCol.w + 0.0035 * smoothstep(30.0, 500.0, dist);
   var cov = fluvialCov * (fluvialW * fluvialW) + oceanCov * (oceanBlend * oceanBlend) + vec3f(unresOcean * oceanBlend + unresFluvial + length(barSl) * 0.015, unresOcean * oceanBlend + unresFluvial + length(barSl) * 0.015, 0.0);
   cov.x = max(cov.x, 1e-4);

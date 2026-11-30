@@ -5,6 +5,7 @@
 // (its atlas's UV stream) and each far-body triangle carries (its word), refined by the shared neural material bank
 // (js/wgsl/neural-pbr.js), and lit as the ships are. It is seen under water too, through the water's own capture.
 import { FRAME_WGSL, ATMO_CORE_WGSL, ENV_MIPS } from './common.js';
+import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { VESSEL_RIG, VESSEL_LIGHTING } from './vessel.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
 import { SHADOW_SAMPLE } from './shadows.js';
@@ -17,7 +18,7 @@ const PROP_CONTINUUM_FAR_PIGMENT_LEVELS = 5;
 
 // Group 0: the frame, a ship's hull (for its gun flashes), the sky's light, the pigments and the neural material
 // bank. Group 1 is the land's shadow set; group 2 the scene's data.
-const propContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + VESSEL_RIG + VESSEL_LIGHTING + SHADOW_SAMPLE + SKY_RENDER_FUNCS + /* wgsl */`
+const propContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFACE_WGSL + VESSEL_RIG + VESSEL_LIGHTING + SHADOW_SAMPLE + SKY_RENDER_FUNCS + /* wgsl */`
 @group(0) @binding(0) var<uniform> F:Frame;
 @group(0) @binding(1) var<uniform> hull:Hull;
 @group(0) @binding(4) var transLUT:texture_2d<f32>;
@@ -98,8 +99,13 @@ fn propContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let curvature=clamp(length(fwidth(n))*0.42*bumpFilter,0.0,1.0);
   let cavityAO=mix(1.0,clamp(0.72+0.28*smoothstep(0.08,0.52,luma)-0.16*tidalWet,0.52,1.0),weathered);
   let edgeChafe=curvature*smoothstep(0.35,1.65,v.world.y)*0.12;
-  let weatheredAlbedo=clamp(albedo*cavityAO+vec3f(0.11,0.09,0.07)*edgeChafe,vec3f(0.02),vec3f(0.95));
-  let rough=clamp(clamp(select(0.90-luma*0.18-tidalWet*0.18+edgeChafe*0.10,v.plain.w,plain),0.44,0.92)+npbr.roughDelta,0.12,0.94);
+  let dryAlbedo=clamp(albedo*cavityAO+vec3f(0.11,0.09,0.07)*edgeChafe,vec3f(0.02),vec3f(0.95));
+  let dryRough=clamp(clamp(select(0.90-luma*0.18-tidalWet*0.18+edgeChafe*0.10,v.plain.w,plain),0.44,0.92)+npbr.roughDelta,0.12,0.94);
+  // What the rain leaves: canvas, cordage and timber drink it, stone a little, iron not at all (js/wgsl/rain-surface.js).
+  let rainDrinks=select(select(select(0.6,0.3,npbrMat==3u),0.85,npbrMat==6u),0.0,npbrMat==8u);
+  let rained=rainWetSurface(dryAlbedo,dryRough,n,v.world,max(length(dx),length(dy)),rainDrinks,reach.z,0.0,0.0);
+  let weatheredAlbedo=rained.albedo;
+  let rough=rained.roughness;
   let f0=vec3f(.04);let spec=neuralPbrAnisoSpecular(n,npbrBasis,view,sun,rough,npbr.aniso,f0);
   let reflected=textureSampleLevel(envCube,sampC,reflect(-view,n),rough*${ENV_MIPS - 1}.0).rgb;
   let col=lunarSurface(n,view,weatheredAlbedo,rough,f0,sunVis[1]*lunarShadowVisibility(shadowSample))+lightningSurface(n,view,weatheredAlbedo,rough)+gunFlashSurface(v.world,n,view,weatheredAlbedo,rough)+worldFireSurface(v.world,n,view,weatheredAlbedo,rough)

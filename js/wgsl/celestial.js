@@ -3,9 +3,11 @@ import { FRAME_WGSL } from './common.js';
 // Production Frame extension: original 384 bytes are unchanged. Every production
 // shader is specialized by main.shader(), including capture/compute/post paths.
 // 384 moonDir, 400 moonRight, 416 moonUp, 432 moonSun, 448 celestial,
-// 464 starRotation (64 bytes): total 528. Legacy isolated snippets remain 384.
-export const CELESTIAL_FRAME_FLOATS=132;
-export const CELESTIAL_FRAME_BYTES=528;
+// 464 starRotation (64 bytes), 528 weather: total 544. Legacy isolated snippets remain 384.
+export const CELESTIAL_FRAME_FLOATS=136;
+export const CELESTIAL_FRAME_BYTES=544;
+// The float where the frame's weather on the ground begins (js/weather-state.js, js/wgsl/rain-surface.js).
+export const FRAME_WEATHER=132;
 export const CELESTIAL_SOLAR_STUB=`fn celestialSolarVisibility()->f32{return 1.0;}`;
 export const CELESTIAL_FRAME_WGSL=FRAME_WGSL.replace(/};\s*$/,`
   moonDir:vec4f,       // world direction, photometric irradiance
@@ -14,7 +16,12 @@ export const CELESTIAL_FRAME_WGSL=FRAME_WGSL.replace(/};\s*$/,`
   moonSun:vec4f,       // Moon-to-Sun direction, Lambert disc integral
   celestial:vec4f,     // astronomy enabled, stars, constellations, lunar shadow map
   starRotation:mat4x4f,// J2000 catalogue to local geographic horizon
+  weather:vec4f,       // what the rain leaves: surface film, standing water, rain falling on surfaces, unused
 };`);
+// What the rain leaves on what it falls on (js/wgsl/rain-surface.js): none where a shader is built without the production
+// Frame, the frame's own in every production shader.
+export const RAIN_WEATHER_STUB=`fn rainWeather()->vec4f{return vec4f(0.0);}`;
+const RAIN_WEATHER_REAL=`fn rainWeather()->vec4f{return F.weather;}`;
 
 // No lunar bindings leak into legacy isolated tests. Production replaces this
 // exact block, not heuristic fragments or otherwise unused uniform components.
@@ -93,7 +100,10 @@ export function withCelestialFrame(source){
     const binding=/\bvar\s+dst\s*:\s*texture_storage_2d_array/.test(source)?6:5;
     source=source.replace(CELESTIAL_STAR_STUB,"@group(0) @binding("+binding+") var stellarCube:texture_cube<f32>;\nfn celestialStarBackground(dir:vec3f)->vec3f{if(dir.y<=0.0||F.celestial.y<=0.0){return vec3f(0);}if(F.celestial.x>.5&&F.moonDir.y>=0.0&&dot(dir,F.moonDir.xyz)>cos(F.moonRight.w)){return vec3f(0);}return textureSampleLevel(stellarCube,sampC,dir,0).rgb;}");
   }
-  if(source.includes(FRAME_WGSL))source=source.replaceAll(FRAME_WGSL,CELESTIAL_FRAME_WGSL);
+  if(source.includes(FRAME_WGSL)){
+    source=source.replaceAll(FRAME_WGSL,CELESTIAL_FRAME_WGSL);
+    if(source.includes(RAIN_WEATHER_STUB))source=source.replaceAll(RAIN_WEATHER_STUB,RAIN_WEATHER_REAL);
+  }
   if(source.includes(CELESTIAL_LIGHT_STUB))source=source.replaceAll(CELESTIAL_LIGHT_STUB,CELESTIAL_LIGHT_REAL);
   return source;
 }
