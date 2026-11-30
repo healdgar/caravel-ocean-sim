@@ -116,8 +116,9 @@ test('procedural village streets cover Almada/Cacilhas across the bay and trimme
   assert.ok(country.roads.length > 0, 'trimmed inter-settlement roads present');
   let roadCoreHits = 0;
   for (const road of country.roads) {
-    const pts = Array.isArray(road) ? road : road.points;
-    assert.ok(Array.isArray(pts) && pts.length >= 4);
+    // A trimmed road is its [x, z] points (js/old-world-board.js); a straight piece may be only its two ends.
+    const pts = (Array.isArray(road) ? road : road.points).flat();
+    assert.ok(pts.length >= 4 && pts.every(Number.isFinite), 'a road is at least two finite points');
     for (let k = 0; k + 3 < pts.length; k += 2) {
       const ax = pts[k], az = pts[k + 1], bx = pts[k + 2], bz = pts[k + 3];
       const abx = bx - ax, abz = bz - az, len2 = abx * abx + abz * abz || 1;
