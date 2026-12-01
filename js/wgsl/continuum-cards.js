@@ -304,7 +304,6 @@ fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisib
 }
 
 @vertex fn continuumCardVS(@builtin(vertex_index) vertex:u32,listed:ContinuumEntry)->ContinuumCardVarying {
-  let touched=continuumBindings();
   let instance=listed.entry.x;
   let what=listed.entry.y>>28u;
   var out:ContinuumCardVarying;
@@ -336,7 +335,7 @@ fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisib
   let perspBoost=clamp(dist/max(dist-baseR,0.25*baseR),1.0,1.18);
   let triR=baseR*thinned*perspBoost;
   let triCorner=array<vec2f,3>(vec2f(0.0,2.0),vec2f(-1.7320508,-1.0),vec2f(1.7320508,-1.0))[min(vertex,2u)];
-  let worldOnPlane=centre+rightW*(triCorner.x*triR)+upW*(triCorner.y*triR)+vec3f(touched);
+  let worldOnPlane=centre+rightW*(triCorner.x*triR)+upW*(triCorner.y*triR);
   let layer=select(0xffffffffu,cardLayers[model],model<arrayLength(&cardLayers));
   // Analytic front-pulled depth without frag_depth preserves full GPU Early-Z rejection while tight framing prevents plinth overhang.
   out.position=continuumCardClipPulled(worldOnPlane,baseR*0.14);
@@ -412,7 +411,7 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   let invGrid=1.0/f32(grid);
   let invGridM1=1.0/f32(grid-1u);
 
-  let handoffMask=continuumMask(v.coverage,v.position.xy,salt);
+  let handoffMask=continuumMask(v.coverage,v.position.xy,salt,vec2f(0.0));
   let r2=dot(v.corner,v.corner);
   if(handoffMask==0u||r2>1.12){
     return ContinuumCardOut(vec4f(0.0),0u);
@@ -572,7 +571,8 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   let cardTree=tintMode==${CONTINUUM_CARD_TINT_FOREST}u;
   let rained=rainWetStanding(albedo,roughness,nWorld,worldPos,rainPixelFoot(worldPos),rainDrinks,1.0,0.0,0.0,select(-1.0,1e4,cardTree),select(1.0,mix(0.35,0.55,clamp(matFlag,0.0,1.0)),cardTree));
   let finished=continuumCardFinish(worldPos,nWorld,rained.albedo,diffuse,ambient,rained.roughness,shadowVis,rained.wet);
-  return ContinuumCardOut(finished,finalMask);
+  // Keep multi-page Group 2 atlas bindings alive in fragment stage so continuumCardVS stays <= 6 vertex storage buffers even on 4-page atlases.
+  return ContinuumCardOut(vec4f(finished.rgb+vec3f(continuumBindings()),finished.a),finalMask);
 }
 `;
 }

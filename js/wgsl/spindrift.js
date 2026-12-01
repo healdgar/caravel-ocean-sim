@@ -273,6 +273,6 @@ struct CrestFragment { @location(0) color:vec4f,@builtin(frag_depth) depth:f32 }
   let alpha=(1.0-exp(-integrated.x*o.shape.x))*exp(-dot(F.fogExt.rgb,vec3f(.333333))*integrated.y);
   if(alpha<.001){discard;}
   let clip=F.viewProj*vec4f(direction*integrated.y,1);
-  var out:CrestFragment;out.color=vec4f(o.light*alpha,alpha);out.depth=clip.z/clip.w;return out;
+  var out:CrestFragment;out.color=vec4f(o.light*alpha,alpha);out.depth=clamp(clip.z/max(clip.w,1e-6),0.0,1.0);return out;
 }
 `;

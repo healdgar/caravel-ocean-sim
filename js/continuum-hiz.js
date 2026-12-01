@@ -226,6 +226,14 @@ export async function createContinuumHiZ({ device, shader, samples = 4 }) {
   let lastW = 0, lastH = 0;
   let hasPrev = false;
   let prevX = 0, prevY = 0, prevZ = 0, prevFx = 0, prevFy = 0, prevFz = 1;
+  let prevProjX = 0, prevProjY = 0;
+  let hasPrevOffset = false;
+  let prevOffX = 0, prevOffZ = 0;
+
+  const invalidate = () => {
+    hasPrev = false;
+    if (field.valid || field.uniformData[3] > 0.5) continuumHiZReset(device);
+  };
 
   return {
     get enabled() { return enabled; },
@@ -233,12 +241,77 @@ export async function createContinuumHiZ({ device, shader, samples = 4 }) {
       enabled = Boolean(next);
       if (!enabled) {
         hasPrev = false;
+        hasPrevOffset = false;
         continuumHiZReset(device);
       }
     },
     reset() {
       hasPrev = false;
+      hasPrevOffset = false;
+      prevProjX = 0;
+      prevProjY = 0;
       continuumHiZReset(device);
+    },
+    // Call BEFORE frame N's compute culling pass (`cp`) so teleports (>25m), sudden cuts (>25 deg), projection
+    // changes, or terrain `worldOffset` shifts immediately disable stale frame N-1 Hi-Z culling on frame N itself
+    // instead of one frame late. Accepts either `(camPos, worldOffset, camFwd)` or `{ camPos, camFwd, worldOffset, projX, projY }`.
+    beginFrame(camPosOrOpts, worldOffsetArg = null, camFwdArg = null) {
+      if (!enabled) return false;
+      let camPos = camPosOrOpts;
+      let worldOffset = worldOffsetArg;
+      let camFwd = camFwdArg;
+      let projX = null;
+      let projY = null;
+      if (camPosOrOpts && typeof camPosOrOpts === 'object' && !ArrayBuffer.isView(camPosOrOpts) && !Array.isArray(camPosOrOpts) && ('camPos' in camPosOrOpts || 'worldOffset' in camPosOrOpts || 'camFwd' in camPosOrOpts)) {
+        camPos = camPosOrOpts.camPos ?? null;
+        worldOffset = camPosOrOpts.worldOffset ?? null;
+        camFwd = camPosOrOpts.camFwd ?? null;
+        projX = camPosOrOpts.projX ?? null;
+        projY = camPosOrOpts.projY ?? null;
+      }
+      let invalidated = false;
+      if (worldOffset != null) {
+        const ox = Array.isArray(worldOffset) || ArrayBuffer.isView(worldOffset) ? Number(worldOffset[0] || 0) : Number(worldOffset.x || 0);
+        const oz = Array.isArray(worldOffset) || ArrayBuffer.isView(worldOffset) ? Number(worldOffset[1] || 0) : Number(worldOffset.z || 0);
+        if (hasPrevOffset && (Math.abs(ox - prevOffX) > 1e-3 || Math.abs(oz - prevOffZ) > 1e-3)) {
+          invalidate();
+          invalidated = true;
+        }
+        prevOffX = ox;
+        prevOffZ = oz;
+        hasPrevOffset = true;
+      }
+      if (!invalidated && hasPrev && camPos != null) {
+        const cx = Array.isArray(camPos) || ArrayBuffer.isView(camPos) ? Number(camPos[0]) : Number(camPos.x);
+        const cy = Array.isArray(camPos) || ArrayBuffer.isView(camPos) ? Number(camPos[1]) : Number(camPos.y);
+        const cz = Array.isArray(camPos) || ArrayBuffer.isView(camPos) ? Number(camPos[2]) : Number(camPos.z);
+        if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cz)) {
+          const moveSq = (cx - prevX) ** 2 + (cy - prevY) ** 2 + (cz - prevZ) ** 2;
+          if (moveSq > 625) {
+            invalidate();
+            invalidated = true;
+          }
+        }
+      }
+      if (!invalidated && hasPrev && camFwd != null) {
+        const fx = Array.isArray(camFwd) || ArrayBuffer.isView(camFwd) ? Number(camFwd[0]) : Number(camFwd.x);
+        const fy = Array.isArray(camFwd) || ArrayBuffer.isView(camFwd) ? Number(camFwd[1]) : Number(camFwd.y);
+        const fz = Array.isArray(camFwd) || ArrayBuffer.isView(camFwd) ? Number(camFwd[2]) : Number(camFwd.z);
+        if (Number.isFinite(fx) && Number.isFinite(fy) && Number.isFinite(fz)) {
+          const dotF = fx * prevFx + fy * prevFy + fz * prevFz;
+          if (dotF < 0.90) {
+            invalidate();
+            invalidated = true;
+          }
+        }
+      }
+      if (!invalidated && hasPrev && projX != null && projY != null) {
+        if (Math.abs(projX - prevProjX) > 1e-4 || Math.abs(projY - prevProjY) > 1e-4) {
+          invalidate();
+          invalidated = true;
+        }
+      }
+      return invalidated;
     },
     // Call right after the main scene render pass ends (before submit) to build the conservative reverse-Z depth pyramid
     // and publish the camera basis for next frame's continuumSelect pass.
@@ -259,7 +332,6 @@ export async function createContinuumHiZ({ device, shader, samples = 4 }) {
             { binding: 2, resource: { buffer: srcSizeBuf } },
           ],
         });
-        hasPrev = false; // Resize invalidated previous frame's depth buffer
       }
       if (width !== lastW || height !== lastH) {
         lastW = width; lastH = height;
@@ -279,25 +351,22 @@ export async function createContinuumHiZ({ device, shader, samples = 4 }) {
       }
       pass.end();
 
-      // Guard against camera teleports or sudden cuts: disable occlusion for 1 frame if camera jumped >25m or >25 deg.
+      // Frame N's mainPass just rendered a complete depth buffer for this camera basis (with stale Hi-Z already
+      // invalidated pre-cut by beginFrame/reset on any cut, teleport, resize, or worldOffset shift), so the pyramid
+      // built right now is valid for frame N+1.
       const cx = camPos[0], cy = camPos[1], cz = camPos[2];
       const fx = camFwd[0], fy = camFwd[1], fz = camFwd[2];
-      let validNext = 1.0;
-      if (hasPrev) {
-        const moveSq = (cx - prevX) ** 2 + (cy - prevY) ** 2 + (cz - prevZ) ** 2;
-        const dotF = fx * prevFx + fy * prevFy + fz * prevFz;
-        if (moveSq > 625 || dotF < 0.90) validNext = 0.0;
-      }
       hasPrev = true;
       prevX = cx; prevY = cy; prevZ = cz;
       prevFx = fx; prevFy = fy; prevFz = fz;
+      prevProjX = projX; prevProjY = projY;
 
       const u = field.uniformData;
-      u[0] = cx; u[1] = cy; u[2] = cz; u[3] = validNext;
+      u[0] = cx; u[1] = cy; u[2] = cz; u[3] = 1.0;
       u[4] = camRight[0]; u[5] = camRight[1]; u[6] = camRight[2]; u[7] = projX;
       u[8] = camUp[0]; u[9] = camUp[1]; u[10] = camUp[2]; u[11] = projY;
       u[12] = fx; u[13] = fy; u[14] = fz; u[15] = near;
-      field.valid = validNext > 0.5;
+      field.valid = true;
       // Write staging before command execution, then copy to field.uniform AFTER this frame's continuumSelect & Hi-Z build
       // so frame N's continuumSelect always sees frame N-1's exact (pyramid, camera) pair with zero 1-frame skew.
       device.queue.writeBuffer(stagingUniform, 0, u);

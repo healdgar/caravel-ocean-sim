@@ -508,30 +508,30 @@ export function continuumAtlasTypes(words) {
     return { clusters: words[at + T.clusterCount], farChunks: Math.ceil(heaviest / CONTINUUM_CHUNK_TRIANGLES) };
   });
 }
+// Streams whose presence implies a non-RIGID posed kind (skin=1, rider=4, wind=8): continuumSelect only reads
+// per-cluster normal cones for RIGID single-sided meshes, so posed atlases skip CPU cone synthesis on upload.
+const CONTINUUM_NON_RIGID_STREAMS = 1 | 4 | 8;
+export function continuumAtlasNeedsCones(words) {
+  const H = CONTINUUM_HEADER;
+  return words[H.cones] === 0 && words[H.clusterCount] > 0 && (words[H.streams] & CONTINUUM_NON_RIGID_STREAMS) === 0;
+}
 // Total words an atlas occupies on the GPU once its per-cluster normal cone table is appended (1 u32/cluster when
-// absent on disk), so continuumAtlasPages and uploadContinuumAtlas agree without changing on-disk packs.
+// absent on disk and needed for RIGID backface culling), so continuumAtlasPages and uploadContinuumAtlas agree.
 export function continuumAtlasTotalWords(words) {
   const H = CONTINUUM_HEADER;
-  return (words[H.words] || words.length) + (words[H.cones] ? 0 : words[H.clusterCount]);
+  return (words[H.words] || words.length) + (continuumAtlasNeedsCones(words) ? words[H.clusterCount] : 0);
 }
 // Builds one pack4x8snorm-compatible u32 normal cone [nx, ny, nz, sinHalfAngle] per cluster directly from the atlas's
 // quantized vertices and triangle indices. Full-sphere clusters encode (0, 1, 0, 1.0) -> 0x7f007f00 to disable culling.
-// Watertight DAG propagation ensures a flat child (sinHalf < 0.45) never relaxes parentPx more than its parent relaxes ownPx.
 export function buildContinuumClusterCones(words) {
-  const H = CONTINUUM_HEADER, T = CONTINUUM_TYPE;
+  const H = CONTINUUM_HEADER;
   const clusterCount = words[H.clusterCount];
   const cones = new Uint32Array(clusterCount);
   if (!clusterCount) return cones;
   const clustersAt = words[H.clustersAt], verticesAt = words[H.verticesAt], indicesAt = words[H.indicesAt];
-  const typesAt = words[H.typesAt], typeCount = words[H.typeCount];
-  const f32 = new Float32Array(words.buffer, words.byteOffset, words.length);
   const tnx = new Float32Array(CONTINUUM_CLUSTER_TRIANGLES);
   const tny = new Float32Array(CONTINUUM_CLUSTER_TRIANGLES);
   const tnz = new Float32Array(CONTINUUM_CLUSTER_TRIANGLES);
-  const axArr = new Float32Array(clusterCount);
-  const ayArr = new Float32Array(clusterCount);
-  const azArr = new Float32Array(clusterCount);
-  const shArr = new Float32Array(clusterCount);
   for (let c = 0; c < clusterCount; c++) {
     const cb = clustersAt + c * CONTINUUM_CLUSTER_WORDS;
     const first = indicesAt + words[cb + 14];
@@ -560,53 +560,21 @@ export function buildContinuumClusterCones(words) {
     }
     const sumLen = Math.sqrt(sx * sx + sy * sy + sz * sz);
     if (valid === 0 || sumLen < 1e-6) {
-      axArr[c] = 0; ayArr[c] = 1; azArr[c] = 0; shArr[c] = 1.0;
-    } else {
-      const invSum = 1 / sumLen;
-      const ax = sx * invSum, ay = sy * invSum, az = sz * invSum;
-      let minDot = 1.0;
-      for (let m = 0; m < valid; m++) {
-        const d = tnx[m] * ax + tny[m] * ay + tnz[m] * az;
-        if (d < minDot) minDot = d;
-      }
-      axArr[c] = ax; ayArr[c] = ay; azArr[c] = az;
-      shArr[c] = minDot <= 0 ? 1.0 : Math.min(1.0, Math.sqrt(Math.max(0, 1 - minDot * minDot)));
+      cones[c] = 0x7f007f00;
+      continue;
     }
-  }
-  // Keep DAG cuts watertight for perspective weighting: clusters are stored coarsest parent first, so propagating
-  // parent sinHalf downward within the flat band (< 0.45) guarantees child.pPx >= parent.oPx with zero holes while
-  // preserving backface culling (sinHalf <= 0.45 < 0.96).
-  for (let ty = 0; ty < typeCount; ty++) {
-    const tb = typesAt + ty * CONTINUUM_TYPE_WORDS;
-    const first = words[tb + T.clusterFirst], cnt = words[tb + T.clusterCount];
-    let anyFlat = false;
-    for (let i = 0; i < cnt; i++) { if (shArr[first + i] < 0.45) { anyFlat = true; break; } }
-    if (!anyFlat) continue;
-    const byLod = new Map();
-    for (let i = 0; i < cnt; i++) {
-      const c = first + i, cb = clustersAt + c * CONTINUUM_CLUSTER_WORDS;
-      const key = `${words[cb]},${words[cb + 1]},${words[cb + 2]},${words[cb + 3]},${words[cb + 12]}`;
-      const prev = byLod.get(key);
-      if (prev === undefined || shArr[c] > prev) byLod.set(key, shArr[c]);
+    const invSum = 1 / sumLen;
+    const ax = sx * invSum, ay = sy * invSum, az = sz * invSum;
+    let minDot = 1.0;
+    for (let m = 0; m < valid; m++) {
+      const d = tnx[m] * ax + tny[m] * ay + tnz[m] * az;
+      if (d < minDot) minDot = d;
     }
-    for (let i = 0; i < cnt; i++) {
-      const c = first + i, cb = clustersAt + c * CONTINUUM_CLUSTER_WORDS;
-      if (shArr[c] >= 0.45 || f32[cb + 13] > 1e20) continue;
-      const pkey = `${words[cb + 4]},${words[cb + 5]},${words[cb + 6]},${words[cb + 7]},${words[cb + 13]}`;
-      const psh = byLod.get(pkey);
-      if (psh !== undefined && psh > shArr[c]) {
-        shArr[c] = Math.min(psh, 0.45);
-        const ownKey = `${words[cb]},${words[cb + 1]},${words[cb + 2]},${words[cb + 3]},${words[cb + 12]}`;
-        if (shArr[c] > (byLod.get(ownKey) ?? 0)) byLod.set(ownKey, shArr[c]);
-      }
-    }
-  }
-  for (let c = 0; c < clusterCount; c++) {
-    const sh = shArr[c];
+    const sh = minDot <= 0 ? 1.0 : Math.min(1.0, Math.sqrt(Math.max(0, 1 - minDot * minDot)));
     if (sh >= 0.99) { cones[c] = 0x7f007f00; continue; }
-    const bx = Math.max(-127, Math.min(127, Math.round(axArr[c] * 127))) & 0xff;
-    const by = Math.max(-127, Math.min(127, Math.round(ayArr[c] * 127))) & 0xff;
-    const bz = Math.max(-127, Math.min(127, Math.round(azArr[c] * 127))) & 0xff;
+    const bx = Math.max(-127, Math.min(127, Math.round(ax * 127))) & 0xff;
+    const by = Math.max(-127, Math.min(127, Math.round(ay * 127))) & 0xff;
+    const bz = Math.max(-127, Math.min(127, Math.round(az * 127))) & 0xff;
     const bw = Math.min(127, Math.ceil(sh * 127)) & 0xff;
     cones[c] = (bx | (by << 8) | (bz << 16) | (bw << 24)) >>> 0;
   }
@@ -629,12 +597,14 @@ function reverseBits32(v) {
   return (((x >>> 16) | (x << 16)) >>> 0);
 }
 // Computes exact tight bounding spheres [cx, cy, cz, r] per type from Level-0 vertices (and optional above-ground
-// spheres clipping buried underground footings below `clipBelowY` metres) before raw CPU vertex arrays are released.
-export function computeContinuumTightSpheres(words, { clipBelowY = null } = {}) {
+// spheres clipping buried underground footings below `clipBelowY` metres) in a single quantized-integer pass before
+// raw CPU vertex arrays are released.
+export function computeContinuumTightSpherePair(words, clipBelowY = -2.2) {
   const H = CONTINUUM_HEADER, T = CONTINUUM_TYPE;
   const typeCount = words[H.typeCount];
-  const spheres = new Float32Array(typeCount * 4);
-  if (!typeCount) return spheres;
+  const tightSpheres = new Float32Array(typeCount * 4);
+  const aboveGroundSpheres = new Float32Array(typeCount * 4);
+  if (!typeCount) return { tightSpheres, aboveGroundSpheres };
   const typesAt = words[H.typesAt], clustersAt = words[H.clustersAt];
   const verticesAt = words[H.verticesAt], indicesAt = words[H.indicesAt];
   const f32 = new Float32Array(words.buffer, words.byteOffset, words.length);
@@ -645,17 +615,16 @@ export function computeContinuumTightSpheres(words, { clipBelowY = null } = {}) 
     const span = f32[tb + T.span];
     const first = words[tb + T.clusterFirst], cnt = words[tb + T.clusterCount];
     if (!(span > 0) || !cnt || verticesAt >= words.length) {
-      spheres.set([rawX, rawY, rawZ, rawR], ty * 4);
+      tightSpheres.set([rawX, rawY, rawZ, rawR], ty * 4);
+      aboveGroundSpheres.set([rawX, rawY, rawZ, rawR], ty * 4);
       continue;
     }
     const q = span / 65535;
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    let found = false;
-    const scan = (useClip) => {
-      minX = minY = minZ = Infinity;
-      maxX = maxY = maxZ = -Infinity;
-      found = false;
+    const needClip = clipBelowY != null && ly < clipBelowY;
+    const clipQ = needClip ? Math.ceil((clipBelowY - ly) / q) : 0;
+    let minX = 65536, minY = 65536, minZ = 65536, maxX = -1, maxY = -1, maxZ = -1;
+    let aMinX = 65536, aMinY = 65536, aMinZ = 65536, aMaxX = -1, aMaxY = -1, aMaxZ = -1;
+    if (needClip) {
       for (let i = 0; i < cnt; i++) {
         const cb = clustersAt + (first + i) * CONTINUUM_CLUSTER_WORDS;
         const pk = words[cb + 15];
@@ -667,33 +636,63 @@ export function computeContinuumTightSpheres(words, { clipBelowY = null } = {}) 
           const i0 = iFirst + t * 3;
           for (let c = 0; c < 3; c++) {
             const va = verticesAt + words[i0 + c] * CONTINUUM_VERTEX_WORDS;
-            const w0 = words[va], w1 = words[va + 1];
-            const x = lx + (w0 & 65535) * q;
-            const y = ly + (w0 >>> 16) * q;
-            const z = lz + (w1 & 65535) * q;
-            if (useClip && y < clipBelowY) continue;
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-            if (z < minZ) minZ = z;
-            if (z > maxZ) maxZ = z;
-            found = true;
+            const w0 = words[va], qx = w0 & 65535, qy = w0 >>> 16, qz = words[va + 1] & 65535;
+            if (qx < minX) minX = qx; if (qx > maxX) maxX = qx;
+            if (qy < minY) minY = qy; if (qy > maxY) maxY = qy;
+            if (qz < minZ) minZ = qz; if (qz > maxZ) maxZ = qz;
+            if (qy >= clipQ) {
+              if (qx < aMinX) aMinX = qx; if (qx > aMaxX) aMaxX = qx;
+              if (qy < aMinY) aMinY = qy; if (qy > aMaxY) aMaxY = qy;
+              if (qz < aMinZ) aMinZ = qz; if (qz > aMaxZ) aMaxZ = qz;
+            }
           }
         }
       }
-    };
-    scan(clipBelowY != null);
-    if (!found && clipBelowY != null) scan(false);
-    if (!found) {
-      spheres.set([rawX, rawY, rawZ, rawR], ty * 4);
+    } else {
+      for (let i = 0; i < cnt; i++) {
+        const cb = clustersAt + (first + i) * CONTINUUM_CLUSTER_WORDS;
+        const pk = words[cb + 15];
+        if (((pk >>> 8) & 255) !== 0) continue;
+        const tris = pk & 255;
+        const iFirst = indicesAt + words[cb + 14];
+        const step = tris > 64 ? 3 : 1;
+        for (let t = 0; t < tris; t += step) {
+          const i0 = iFirst + t * 3;
+          for (let c = 0; c < 3; c++) {
+            const va = verticesAt + words[i0 + c] * CONTINUUM_VERTEX_WORDS;
+            const w0 = words[va], qx = w0 & 65535, qy = w0 >>> 16, qz = words[va + 1] & 65535;
+            if (qx < minX) minX = qx; if (qx > maxX) maxX = qx;
+            if (qy < minY) minY = qy; if (qy > maxY) maxY = qy;
+            if (qz < minZ) minZ = qz; if (qz > maxZ) maxZ = qz;
+          }
+        }
+      }
+    }
+    if (maxX < 0) {
+      tightSpheres.set([rawX, rawY, rawZ, rawR], ty * 4);
+      aboveGroundSpheres.set([rawX, rawY, rawZ, rawR], ty * 4);
       continue;
     }
-    const cx = 0.5 * (minX + maxX), cy = 0.5 * (minY + maxY), cz = 0.5 * (minZ + maxZ);
-    const r = Math.min(rawR, Math.max(0.5 * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ), 1e-3));
-    spheres.set([cx, cy, cz, r], ty * 4);
+    const cx = lx + 0.5 * (minX + maxX) * q;
+    const cy = ly + 0.5 * (minY + maxY) * q;
+    const cz = lz + 0.5 * (minZ + maxZ) * q;
+    const r = Math.min(rawR, Math.max(0.5 * q * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ), 1e-3));
+    tightSpheres[ty * 4] = cx; tightSpheres[ty * 4 + 1] = cy; tightSpheres[ty * 4 + 2] = cz; tightSpheres[ty * 4 + 3] = r;
+    if (needClip && aMaxX >= 0) {
+      const acx = lx + 0.5 * (aMinX + aMaxX) * q;
+      const acy = ly + 0.5 * (aMinY + aMaxY) * q;
+      const acz = lz + 0.5 * (aMinZ + aMaxZ) * q;
+      const ar = Math.min(rawR, Math.max(0.5 * q * Math.hypot(aMaxX - aMinX, aMaxY - aMinY, aMaxZ - aMinZ), 1e-3));
+      aboveGroundSpheres[ty * 4] = acx; aboveGroundSpheres[ty * 4 + 1] = acy; aboveGroundSpheres[ty * 4 + 2] = acz; aboveGroundSpheres[ty * 4 + 3] = ar;
+    } else {
+      aboveGroundSpheres[ty * 4] = cx; aboveGroundSpheres[ty * 4 + 1] = cy; aboveGroundSpheres[ty * 4 + 2] = cz; aboveGroundSpheres[ty * 4 + 3] = r;
+    }
   }
-  return spheres;
+  return { tightSpheres, aboveGroundSpheres };
+}
+export function computeContinuumTightSpheres(words, { clipBelowY = null } = {}) {
+  const { tightSpheres, aboveGroundSpheres } = computeContinuumTightSpherePair(words, clipBelowY);
+  return clipBelowY != null ? aboveGroundSpheres : tightSpheres;
 }
 // A card grid: every type's square (`size` metres a side on x and z, from the type's origin) cut into cells at each of
 // `levels` ({ cells: cells a side, level: the hierarchy level whose clusters are drawn into its cards }, the finest
@@ -754,20 +753,28 @@ export function computeContinuumCardGrid(words, { size, levels, texels = 64, pad
 // How full an entry of a list is taken to be at least, on the mean, when its lists are sized: a cut of real bodies
 // fills its clusters and chunks far better than this, so a scene within the budget never fills a list.
 export const CONTINUUM_ENTRY_FILL = 0.25;
+// What share of each list's room the plan fills (js/wgsl/continuum-cut.js continuumReset); continuumRoom reserves
+// explicit headroom above raw cluster/chunk counts so a scene sized for `n` entries never trips its own plan cap.
+export const CONTINUUM_PLAN_FILL = 0.9;
 // The one room scheme every scene's lists are sized by, so that every family draws from one budget: each list holds
 // what its instances could enter at once (every cluster of each one's type, its far body at its heaviest step, one
-// splat), but never more than the whole scene's budget could need of it: CONTINUUM_TRIANGLE_BUDGET over the triangles
-// an entry submits at CONTINUUM_ENTRY_FILL. Within the budget nothing is refused; past it the farther instances yield
-// to coarser cuts that fit, nearest last, the census counts what was asked, and the budget's governor coarsens the one
-// scalar (js/wgsl/continuum-cut.js continuumReset). `types` as continuumAtlasTypes gives them, `counts` how many
-// instances of each type a scene may hold. Returns the scene's capacity and each list's room.
+// splat) plus CONTINUUM_PLAN_FILL headroom, capped by what the whole scene's budget could need of it:
+// CONTINUUM_TRIANGLE_BUDGET over the triangles an entry submits at CONTINUUM_ENTRY_FILL. Within the budget nothing is
+// refused; past it the farther instances yield to coarser cuts that fit, nearest last, the census counts what was asked,
+// and the budget's governor coarsens the one scalar (js/wgsl/continuum-cut.js continuumReset). `types` as
+// continuumAtlasTypes gives them, `counts` how many instances of each type a scene may hold. Returns the scene's
+// capacity and each list's room.
 // `cards`: the room of the cell cards' list, for a scene whose types have a card grid (what its instances in the
 // cards' range can enter at once: a level's cells and the next's across a crossfade); none otherwise. Full, an
 // instance keeps its clusters.
 export function continuumRoom(types, counts, { cards = 0 } = {}) {
   let clusters = 0, far = 0, capacity = 0;
   counts.forEach((n, t) => { if (!n) return; capacity += n; clusters += n * types[t].clusters; far += n * types[t].farChunks; });
-  const room = [clusters, clusters, far, capacity, far, clusters, clusters, clusters, far, cards].map((n, list) => Math.max(1, Math.min(n, Math.ceil(CONTINUUM_TRIANGLE_BUDGET / (CONTINUUM_ENTRY_TRIANGLES[list] * CONTINUUM_ENTRY_FILL)))));
+  // +1 past ceil(n / CONTINUUM_PLAN_FILL) ensures float32 `u32(f32(room) * 0.9f) >= n` for every n >= 1 (e.g. n=9).
+  const room = [clusters, clusters, far, capacity, far, clusters, clusters, clusters, far, cards].map((n, list) => {
+    const planned = n > 0 ? Math.ceil(n / CONTINUUM_PLAN_FILL) + 1 : 0;
+    return Math.max(1, Math.min(planned, Math.ceil(CONTINUUM_TRIANGLE_BUDGET / (CONTINUUM_ENTRY_TRIANGLES[list] * CONTINUUM_ENTRY_FILL))));
+  });
   return { capacity, room };
 }
 

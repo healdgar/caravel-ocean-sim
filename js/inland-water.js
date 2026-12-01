@@ -260,7 +260,8 @@ export function requestInlandWaterPipeline({ device, shader, format = 'rgba16flo
         }],
       },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater-equal' },
+      // Alpha-blended estuary plume must not write depth at alpha==0 (would clip downstream translucents & pollute Hi-Z).
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater-equal' },
       multisample: { count: samples },
     });
   });

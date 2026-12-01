@@ -27,7 +27,13 @@ function continuumBakers(text, size) {
     while (idle.length && queue.length) {
       const worker = idle.pop(), job = queue.shift(), id = next++;
       waiting.set(id, { ...job, worker });
-      worker.postMessage({ id, body: job.body });
+      const transfer = [];
+      for (const arr of [job.body.vertices, job.body.parts]) {
+        if (ArrayBuffer.isView(arr) && arr.buffer instanceof ArrayBuffer && arr.byteOffset === 0 && arr.byteLength === arr.buffer.byteLength && !transfer.includes(arr.buffer)) {
+          transfer.push(arr.buffer);
+        }
+      }
+      worker.postMessage({ id, body: job.body }, transfer);
     }
   };
   for (let i = 0; i < size; i++) {

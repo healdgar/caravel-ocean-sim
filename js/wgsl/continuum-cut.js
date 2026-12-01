@@ -30,7 +30,7 @@ import {
   CONTINUUM_CHUNK_TRIANGLES, CONTINUUM_CLUSTER_TRIANGLES, CONTINUUM_SMALL_CLUSTER, CONTINUUM_LISTS, CONTINUUM_ENTRY_TRIANGLES, CONTINUUM_VIEW_LISTS, CONTINUUM_CAPTURE_LISTS,
   CONTINUUM_TYPE_PIECES, CONTINUUM_TYPE_DETAIL_SHIFT, CONTINUUM_KIND, CONTINUUM_KIND_SHIFT, CONTINUUM_GONE, CONTINUUM_STRUCK, CONTINUUM_BROKEN, CONTINUUM_EXACT, CONTINUUM_SEA,
   CONTINUUM_IMPORTANT_FLAG, CONTINUUM_SHATTERED, CONTINUUM_DAMAGED, CONTINUUM_STRETCHED, CONTINUUM_STREAMS, CONTINUUM_SURFACE_RANGE,
-  CONTINUUM_CLUSTER_ENTRY, CONTINUUM_FAR_ENTRY, CONTINUUM_SPLAT_ENTRY, CONTINUUM_CARD_ENTRY, CONTINUUM_CARD_LIST, CONTINUUM_CARD_LEVELS,
+  CONTINUUM_CLUSTER_ENTRY, CONTINUUM_FAR_ENTRY, CONTINUUM_SPLAT_ENTRY, CONTINUUM_CARD_ENTRY, CONTINUUM_CARD_LIST, CONTINUUM_CARD_LEVELS, CONTINUUM_PLAN_FILL,
 } from '../continuum-format.js';
 import { continuumKindsWGSL } from './continuum-kinds.js';
 import { CONTINUUM_GROUNDED, continuumGroundWGSL } from '../continuum-ground.js';
@@ -65,8 +65,6 @@ export const CONTINUUM_PLAN_GROUPS = 4;
 const CONTINUUM_PLAN_ASKED = CONTINUUM_PLAN_ROWS * CONTINUUM_LEVELS * CONTINUUM_PLAN_KEYS;
 const CONTINUUM_PLAN_FLOORS = CONTINUUM_PLAN_WORD + CONTINUUM_PLAN_ASKED;
 export const CONTINUUM_DRAWS_BYTES = (CONTINUUM_PLAN_FLOORS + CONTINUUM_PLAN_GROUPS * CONTINUUM_PLAN_KEYS) * 4;
-// What of a list's room the plan fills: the rest takes what the view asks more of than it did a frame before.
-const CONTINUUM_PLAN_FILL = 0.9;
 export const CONTINUUM_VIEW_BYTES = 32 + CONTINUUM_LISTS.length * 16 + 96;
 // The select's workgroups each cut this many instances, and are laid in rows of CONTINUUM_ROW.
 export const CONTINUUM_BATCH = 8;
@@ -285,7 +283,7 @@ fn continuumFarCorner(record:ContinuumRecord,model:u32,chunk:u32,vertex:u32,step
   let when=f32(step)+morph;
   let oa=continuumFarOptic(model,a,continuumFarAge(model,a,when));let ob=continuumFarOptic(model,b,continuumFarAge(model,b,when));
   out.optics=mix(oa.optics,ob.optics,morph);out.albedo=mix(oa.albedo,ob.albedo,morph);
-  out.posed=continuumPose(record,0u,out.vertex,continuumUnposed(mix(pa.position+pa.normal*grow,pb.position+pb.normal*grow,morph),normalize(mix(oa.normal,ob.normal,morph))));
+  out.posed=continuumPose(record,0u,out.vertex,continuumUnposed(mix(pa.position+pa.normal*grow,pb.position+pb.normal*grow,morph),normalize(mix(oa.normal,ob.normal,morph)+vec3f(0.0,1e-6,0.0))));
   out.shown=!out.posed.hidden;
   return out;
 }
@@ -441,7 +439,8 @@ fn continuumPlanFirstFailing(key:u32,after:u32,limit:u32,fails:bool)->u32 {
   let rows=array<vec2u,${CONTINUUM_PLAN_GROUPS}>(vec2u(0u,1u),vec2u(2u,${CONTINUUM_PLAN_ROWS}u),vec2u(3u,${CONTINUUM_PLAN_ROWS}u),vec2u(4u,${CONTINUUM_PLAN_ROWS}u));
   let lists=array<vec2u,${CONTINUUM_PLAN_GROUPS}>(vec2u(0u,1u),vec2u(2u,2u),vec2u(4u,4u),vec2u(5u,5u));
   let row=rows[g];let list=lists[g];
-  let room=vec2u(vec2f(f32(continuumView.lists[list.x].y),f32(continuumView.lists[list.y].y))*${CONTINUUM_PLAN_FILL});
+  let cap=vec2u(continuumView.lists[list.x].y,continuumView.lists[list.y].y);
+  let room90=vec2u(vec2f(cap)*${CONTINUUM_PLAN_FILL});
   // What this key and every nearer one asked, of each list at each level.
   var sumA=continuumPlanTake(row.x,key);var sumB=continuumPlanTake(row.y,key);
   for(var o=1u;o<${CONTINUUM_PLAN_KEYS}u;o<<=1u){
@@ -452,9 +451,14 @@ fn continuumPlanFirstFailing(key:u32,after:u32,limit:u32,fails:bool)->u32 {
   }
   continuumPlanSumA[key]=sumA;continuumPlanSumB[key]=sumB;
   workgroupBarrier();
-  // The keys listed: the nearest whose coarsest cuts fit together. What a key and its nearer ones leave the rest of
-  // those at their coarsest.
-  let listed=continuumPlanFirstFailing(key,0u,${CONTINUUM_PLAN_KEYS}u,any(vec2u(sumA.w,sumB.w)>room));
+  // The keys listed: the nearest whose coarsest cuts fit together. If the 90% plan cap would exclude even the very
+  // first non-empty key (e.g. a tight fractured-building batch whose shards fit actual list capacity), fall back to
+  // full list capacity so the scene can never self-lock at zero draws.
+  let listed90=continuumPlanFirstFailing(key,0u,${CONTINUUM_PLAN_KEYS}u,any(vec2u(sumA.w,sumB.w)>room90));
+  let empty90=all(continuumPlanBeforeA(listed90)==vec4u(0u))&&all(continuumPlanBeforeB(listed90)==vec4u(0u));
+  let listedCap=continuumPlanFirstFailing(key,0u,${CONTINUUM_PLAN_KEYS}u,any(vec2u(sumA.w,sumB.w)>cap));
+  let room=select(room90,cap,empty90);
+  let listed=select(listed90,listedCap,empty90);
   let rest=vec2u(continuumPlanBeforeA(listed).w,continuumPlanBeforeB(listed).w)-vec2u(sumA.w,sumB.w);
   // The nearest at level 0, then the next at 1, then at 2: each as far out as the room left for the rest allows.
   let at0=continuumPlanFirstFailing(key,0u,listed,any(vec2u(sumA.x,sumB.x)+rest>room));
@@ -535,7 +539,7 @@ fn continuumTry(slot:u32,i:u32)->u32 {
       if(lod.w<0.0){return 0u;}
       let own=continuumPlace(record,lod.xyz)+shift;
       let ownPx=continuumPixels(ownError,cut.x,max(length(own)-lod.w*cut.z,CONTINUUM_NEAREST));
-      if(ownPx*0.42<=cut.y*continuumLevel(CONTINUUM_LEVELS-1u)){
+      if(ownPx<=cut.y*continuumLevel(CONTINUUM_LEVELS-1u)){
         let cull=continuumSphere(record,part,${atlasVec4('at+8u')});
         if(cull.w<0.0){return 0u;}
         let cullWorld=continuumPlace(record,cull.xyz)+vec3f(0.0,continuumSlotLift[slot],0.0);
@@ -548,32 +552,22 @@ fn continuumTry(slot:u32,i:u32)->u32 {
         if(!continuumOutsideFast(select(earthCurve(cullAt,F.camPos.y),cullAt,sea),cullR)
           &&(skipClusterHiZ||!continuumHiZOccluded(cullWorld,cullR,sea))){
           var coneVisible=true;
-          var edgeRelax=1.0;
           let conesAt=continuumAtlas[${CONTINUUM_HEADER.cones}u];
-          if(conesAt!=0u&&continuumKindOf(record)==${CONTINUUM_KIND.RIGID}u&&!continuumFlagged(record,CONTINUUM_EXACT)){
+          if(conesAt!=0u&&(continuumView.counts.w&0x80000000u)!=0u&&continuumKindOf(record)==${CONTINUUM_KIND.RIGID}u&&!continuumFlagged(record,CONTINUUM_EXACT)){
             let cone=unpack4x8snorm(continuumWord(conesAt+tries.z+i));
             let sinHalf=cone.w;
             if(sinHalf>=0.0&&sinHalf<0.96){
               let axisW=continuumTurnNormal(record,cone.xyz);
               let viewDist=max(length(cullAt),1e-3);
               let toEye=-cullAt/viewDist;
-              if((continuumView.counts.w&0x80000000u)!=0u){
-                let sphereMargin=min(cullR/viewDist,1.0);
-                if(dot(toEye,axisW)< -(sinHalf+sphereMargin+0.04)){coneVisible=false;}
-              }
-              if(coneVisible&&sinHalf<0.45){
-                let cosT=abs(dot(toEye,axisW));
-                let flatness=1.0-smoothstep(0.15,0.45,sinHalf);
-                edgeRelax=mix(1.0,clamp(0.42+0.85*cosT,0.42,1.0),flatness*smoothstep(0.08,0.24,cosT));
-              }
+              let sphereMargin=min(cullR/viewDist,1.0);
+              if(dot(toEye,axisW)< -(sinHalf+sphereMargin+0.04)){coneVisible=false;}
             }
           }
           if(coneVisible){
-            let pPx=parentPx*edgeRelax;
-            let oPx=ownPx*edgeRelax;
             for(var j=0u;j<CONTINUUM_LEVELS;j++){
               let allowedJ=cut.y*continuumLevel(j);
-              if(pPx>allowedJ&&oPx<=allowedJ){mask|=1u<<j;}
+              if(parentPx>allowedJ&&ownPx<=allowedJ){mask|=1u<<j;}
             }
           }
         }
@@ -721,7 +715,10 @@ fn continuumTry(slot:u32,i:u32)->u32 {
               // ~0.45..0.68 * cellSize px for cellSize x cellSize octahedral cards, giving >=1.5x texel supersampling).
               let cardScale=select(1.0,max(cardCellSize*0.13,1.0),hasCards);
               let effCurve=vec4f(continuumView.curve.x,continuumView.curve.y,continuumView.curve.z*cardScale,continuumView.curve.w);
-              splatShare=u32(round(continuumProfileSplatShare(span,basePixels,effCurve)*255.0));
+              // Keep non-card 1-triangle horizon splats strictly in the horizon band even when the budget governor
+              // raises livePixelError (e.g. polygons=0.1): the 6-triangle progressive far-body core handles mid-range.
+              let splatErr=select(min(basePixels,CONTINUUM_BASE_PIXEL_ERROR*1.5),basePixels,hasCards);
+              splatShare=u32(round(continuumProfileSplatShare(span,splatErr,effCurve)*255.0));
               // A scene with relightable octahedral G-buffer cards (continuumView.scene.w > 0.5) hands off from its
               // clusters straight into the card (list 3) across the sample-mask band (rule 3, item 4); the rest morph
               // down their far body to the splat. Struck instances keep their clusters, so a felled or broken shape holds.
@@ -978,6 +975,16 @@ fn continuumSplatCorner(record:ContinuumRecord,eye:vec3f,vertex:u32,thinned:f32)
   let model=continuumTypeOf(record);
   var out:ContinuumSplat;
   out.local=vec3f(continuumTypeF(model,${CONTINUUM_TYPE.splatCentre}u),continuumTypeF(model,${CONTINUUM_TYPE.splatCentre + 1}u),continuumTypeF(model,${CONTINUUM_TYPE.splatCentre + 2}u));
+  // Skin-posed bodies carry their posture and turn in their joint palette (record.turn is identity): pose splatCentre
+  // through the active skeleton (root joint for small sub-parts like hair/beards, whole-body centroid for full bodies)
+  // so horizon splats never detach on rolling decks or turning/leaning people.
+  if(continuumKindOf(record)==${CONTINUUM_KIND.SKINNED}u){
+    let firstC=continuumType(model,${CONTINUUM_TYPE.clusterFirst}u);
+    let rootPart=continuumWord(continuumAtlas[${CONTINUUM_HEADER.clustersAt}u]+firstC*${CONTINUUM_CLUSTER_WORDS}u+15u)>>16u;
+    let posePart=select(CONTINUUM_WHOLE,rootPart,continuumTypeF(model,${CONTINUUM_TYPE.splatRy}u)<0.35);
+    let posed=continuumSphere(record,posePart,vec4f(out.local,0.0));
+    if(posed.w>=0.0){out.local=posed.xyz;}
+  }
   let centre=continuumPlace(record,out.local);
   out.toward=normalize(eye-centre);
   let stretch=continuumStretch(record);
@@ -989,7 +996,9 @@ fn continuumSplatCorner(record:ContinuumRecord,eye:vec3f,vertex:u32,thinned:f32)
   if(dot(right,right)<1e-6){let x=continuumQuat(record.turn,vec3f(1.0,0.0,0.0));right=x-out.toward*dot(x,out.toward);}
   right=normalize(right);
   let up=cross(out.toward,right);
-  let k=continuumTypeF(model,${CONTINUUM_TYPE.splatArea}u)*thinned;
+  // The circumscribing equilateral triangle is masked to its inscribed unit ellipse (dot(corner, corner) <= 1) in
+  // continuumMask; dividing out CONTINUUM_SPLAT_AREA makes that inscribed ellipse's area match the exact baked area.
+  let k=(continuumTypeF(model,${CONTINUUM_TYPE.splatArea}u)/CONTINUUM_SPLAT_AREA)*thinned;
   out.corner=array<vec2f,3>(vec2f(0.0,2.0),vec2f(-1.7320508,-1.0),vec2f(1.7320508,-1.0))[min(vertex,2u)];
   out.world=centre+right*(out.corner.x*rx*k)+up*(out.corner.y*sqrt(rx*rx*s*s+ry*ry*c*c)*k);
   out.pull=sqrt(rx*rx*c*c+ry*ry*s*s);
@@ -997,9 +1006,11 @@ fn continuumSplatCorner(record:ContinuumRecord,eye:vec3f,vertex:u32,thinned:f32)
 }
 // The samples of this pixel each draw takes (continuumSamples, the shared core's split): the far side the handoff's
 // share and the clusters the rest; of the far side's, the splat its own share and the far body the rest. Every sample
-// is drawn by exactly one of the three. coverage: the draw, handoff | splat << 8, the record's seed (js/continuum-format.js:
-// it splits the samples, so an instance a family's own pass lists anew each frame keeps its pattern), samples.
-fn continuumMask(coverage:vec4u,pixel:vec2f,salt:u32)->u32 {
+// is drawn by exactly one of the three. Splat entries clip the circumscribing triangle to its smooth inscribed ellipse
+// (dot(corner, corner) <= 1) via @builtin(sample_mask) (no alpha blending, zero sharp triangle corners across all families).
+fn continuumMask(coverage:vec4u,pixel:vec2f,salt:u32,corner:vec2f)->u32 {
+  let r2=dot(corner,corner);
+  let aa=clamp(fwidth(r2),0.02,0.8);
   let samples=clamp(coverage.w,1u,8u);
   let all=(1u<<samples)-1u;
   let seed=coverage.z*0x9e3779b9u+salt;
@@ -1007,7 +1018,10 @@ fn continuumMask(coverage:vec4u,pixel:vec2f,salt:u32)->u32 {
   let splat=handoff&continuumSamples(f32((coverage.y>>8u)&255u)/255.0,pixel,samples,seed+7u);
   if(coverage.x==CONTINUUM_CLUSTER_ENTRY){return all&~handoff;}
   if(coverage.x==CONTINUUM_FAR_ENTRY){return handoff&~splat;}
-  return splat;
+  let diskCov=1.0-smoothstep(max(1.0-0.5*aa,0.0),1.0+0.5*aa,r2);
+  if(diskCov<=0.001){return 0u;}
+  if(diskCov>=0.995){return splat;}
+  return splat&continuumSamples(diskCov,pixel,samples,seed+13u);
 }
 `;
 
@@ -1107,7 +1121,8 @@ struct ContinuumVarying {
   @location(1) normal:vec3f,
   @location(2) @interpolate(flat) coverage:vec4u,   // x the entry (1 clusters, 2 far body, 3 splat, 5 card), y handoff | splat << 8, z the record's seed, w samples
   @location(3) optics:vec4f,                         // its optical moments (ContinuumSurface.optics)
-${continuumVaryingFields(material.varyings, 4)}
+  @location(4) splatCorner:vec2f,                    // splat unit-ellipse coordinates (0 for non-splat entries)
+${continuumVaryingFields(material.varyings, 5)}
 };
 struct ContinuumCoverage { @location(0) colour:vec4f, @builtin(sample_mask) mask:u32 };
 // One corner of an entry. Coarse: an entry of the shadow map's lists, its far body at the step its shadow takes,
@@ -1134,6 +1149,7 @@ fn continuumVertex(vertex:u32,listed:ContinuumEntry,coarse:bool)->ContinuumVaryi
   }else if(!continuumSurfaceOf(&s,record,what,item,vertex,state.y&65535u,bitcast<f32>(state.z),lift)){out.position=CONTINUUM_HIDDEN;return out;}
   out.world=s.world+vec3f(touched);
   out.normal=s.normal;out.optics=s.optics;
+  out.splatCorner=select(vec2f(0.0),s.corner,what==CONTINUUM_SPLAT_ENTRY);
   out.position=continuumClipPulled(out.world,pull);
   out.coverage=vec4u(what,select(state.x&65535u,continuumClusterYield(instance,state.x&65535u),what==CONTINUUM_CLUSTER_ENTRY&&!coarse),record.tag.z,continuumView.counts.y);
   ${material.name}Varying(s,&out);
@@ -1150,7 +1166,7 @@ fn continuumVertex(vertex:u32,listed:ContinuumEntry,coarse:bool)->ContinuumVaryi
 function continuumShadowWGSL(material, part) {
   const hook = material?.shadow ?? null, name = material?.name;
   if (part !== 'whole' && !hook?.canvas) throw Error(`The ${name ?? 'kernel'} shadow has no ${part} part`);
-  const baseMask = `continuumMask(v.coverage,continuumShadowPixel(v.shadowCell),${material?.salt ?? 0}u)${hook?.coverage ? `&${name}ShadowCoverage(v)` : ''}`;
+  const baseMask = `continuumMask(v.coverage,continuumShadowPixel(v.shadowCell),${material?.salt ?? 0}u,vec2f(0.0))${hook?.coverage ? `&${name}ShadowCoverage(v)` : ''}`;
   const mask = part === 'solid'
     ? `select(${baseMask},0u,${name}ShadowCanvas(v))`
     : part === 'canvas'
@@ -1214,7 +1230,8 @@ const continuumVisibilityWGSL = () => /* wgsl */`
 @group(0) @binding(0) var<uniform> F:Frame;
 struct ContinuumVisibilityVarying {
   @invariant @builtin(position) position:vec4f,
-  @location(0) @interpolate(flat) coverage:vec4u
+  @location(0) @interpolate(flat) coverage:vec4u,
+  @location(1) splatCorner:vec2f
 };
 @vertex fn continuumVisibilityVS(@builtin(vertex_index) vertex:u32,listed:ContinuumEntry)->ContinuumVisibilityVarying {
   let touched=continuumBindings();
@@ -1235,13 +1252,14 @@ struct ContinuumVisibilityVarying {
   if(s.thinned>0.0){out.position=CONTINUUM_HIDDEN;return out;}
   out.position=continuumClipPulled(s.world+vec3f(touched),pull);
   out.coverage=vec4u(what,select(state.x&65535u,continuumClusterYield(instance,state.x&65535u),what==CONTINUUM_CLUSTER_ENTRY),record.tag.z,continuumView.counts.y);
+  out.splatCorner=select(vec2f(0.0),s.corner,what==CONTINUUM_SPLAT_ENTRY);
   return out;
 }
 // Return a struct carrying @location(0) vec4f alongside @builtin(sample_mask) u32: Safari/WebKit WebGPU
 // rejects a bare scalar u32 return type (MTLDataTypeUInt=33) when targets[0] is rgba16float (115), even with writeMask: 0.
 struct ContinuumVisibilityOut { @location(0) colour:vec4f, @builtin(sample_mask) mask:u32 };
 @fragment fn continuumVisibilityFS(v:ContinuumVisibilityVarying)->ContinuumVisibilityOut {
-  return ContinuumVisibilityOut(vec4f(0.0), continuumMask(v.coverage,v.position.xy,continuumView.counts.w&0x7fffffffu));
+  return ContinuumVisibilityOut(vec4f(0.0), continuumMask(v.coverage,v.position.xy,continuumView.counts.w&0x7fffffffu,v.splatCorner));
 }
 `;
 
@@ -1363,7 +1381,7 @@ export function continuumModuleWGSL({ pass, material = null, capture = null, pag
     : 'fn continuumAir(colour:vec3f,world:vec3f)->vec3f { if(F.screen.x>=0.0&&captureMode.x<.5){return colour;} return surfaceAir(colour,world); }\n';
   const body = continuumMaterialWGSL(material, pass, paging, air);
   // The samples a fragment keeps: its share of the handoff, and the material's mask and coverage where it has them.
-  const mask = `continuumMask(v.coverage,v.position.xy,${material.salt}u)${material.mask ? `&${material.name}Mask(v,front)` : ''}${material.coverage ? `&${material.name}Coverage(v,front)` : ''}`;
+  const mask = `continuumMask(v.coverage,v.position.xy,${material.salt}u,v.splatCorner)${material.mask ? `&${material.name}Mask(v,front)` : ''}${material.coverage ? `&${material.name}Coverage(v,front)` : ''}`;
   if (pass === 'view') {
     return body + /* wgsl */`
 @vertex fn continuumVS(@builtin(vertex_index) vertex:u32,listed:ContinuumEntry)->ContinuumVarying { return continuumVertex(vertex,listed,false); }

@@ -197,9 +197,13 @@ fn humanMorphPoint(p:vec3f,spareZ:u32,spareW:u32)->vec3f {
   let belowNeck=1.0-humanMorphS5(neckY-0.04,neckY+0.05,p.y);
   let torsoMask=humanMorphS5(0.68,0.88,p.y)*belowNeck*armMask;
   // Strictly mask shBand by armMask so shoulder width never pulls T-pose forearms/hands off their wrist/finger bone pivots!
-  let shBand=exp(-pow((p.y-shY)/0.13,2.0))*belowNeck*armMask;
-  let hipBand=exp(-pow((p.y-(pelvisY-0.06))/0.16,2.0))*armMask;
-  let waistBand=exp(-pow((p.y-(pelvisY+0.07))/0.15,2.0))*armMask;
+  // Use u * u rather than pow(u, 2.0): WGSL §16.7.1 leaves pow(e1, e2) undefined for negative e1.
+  let shU=(p.y-shY)/0.13;
+  let hipU=(p.y-(pelvisY-0.06))/0.16;
+  let waistU=(p.y-(pelvisY+0.07))/0.15;
+  let shBand=exp(-(shU*shU))*belowNeck*armMask;
+  let hipBand=exp(-(hipU*hipU))*armMask;
+  let waistBand=exp(-(waistU*waistU))*armMask;
   let legBand=humanMorphS5(0.14,0.35,p.y)*(1.0-humanMorphS5(0.76,0.92,p.y));
 
   // Center radial body expansion around anatomical spine line (0, y, spineZ) so clothes/belts follow!

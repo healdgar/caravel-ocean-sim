@@ -1052,7 +1052,9 @@ struct GunneryDustVertex{@builtin(position)position:vec4f,@location(0)world:vec3
   let crestFoam=clamp(exp(-age*.55)*ringFade*.88+.14*broken,0.12,0.92);
   let alpha=edge*broken*ringFade*exp(-age*.48)*smoothstep(0.0,.06,age)*(1.0-smoothstep(4.5,6.5,age))*.54;
   if(alpha<.002){discard;}
-  let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
+  let rawN=cross(dpdy(v.world),dpdx(v.world));
+  let nLen=length(rawN);
+  let n=select(vec3f(0.0,1.0,0.0),rawN/max(nLen,1e-6),nLen>1e-6);
   return vec4f(surfaceAir(gunneryWaterRadiance(v.world,n,crestFoam),v.world)*alpha,alpha);
 }
 struct GunneryArcVertex{

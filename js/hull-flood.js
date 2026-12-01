@@ -90,7 +90,19 @@ export function requestHullFloodPipelines({ device, shader, format, samples }) {
       device.createRenderPipelineAsync({
         ...base, label: 'hull flood jets',
         vertex: { module, entryPoint: 'jetVS' },
-        fragment: { ...base.fragment, entryPoint: 'jetFS' },
+        fragment: {
+          module,
+          entryPoint: 'jetFS',
+          targets: [{
+            format,
+            blend: {
+              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+            },
+          }],
+        },
+        // Translucent spray curtain: zero discard, zero depth write (AGENTS.md rule 2 TBDR discipline).
+        depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' },
       }),
     ]);
   });

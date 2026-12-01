@@ -392,9 +392,10 @@ fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scal
 }
 // A word's colour: three bytes, each the square root of its linear channel.
 fn crewContinuumWordColour(word:u32)->vec3f { let c=vec3f(f32(word&255u),f32((word>>8u)&255u),f32((word>>16u)&255u))/255.0;return c*c; }
-// The crew's group 0, named whole on a path never taken, so the layout each pipeline derives holds all of it.
+// The crew's group 0, named whole on a path never taken in the fragment stage so auto layout holds every binding
+// without consuming vertex-stage storage buffer slots (AGENTS.md rule 2).
 fn crewContinuumTouch()->f32 {
-  if(continuumView.counts.y!=0xffffffffu){return 0.0;}
+  if(F.screen.x>=-1.0){return 0.0;}
   return textureSampleLevel(transLUT,sampC,vec2f(0.0),0.0).x+textureSampleLevel(skyLUT,sampC,vec2f(0.0),0.0).x+textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),0.0).x
     +textureSampleLevel(captainTex,captainSampler,vec2f(0.0),0.0).x+textureSampleLevel(crewAlbedo,crewAlbedoSampler,vec2f(0.0),0.0).x
     +joints[0][0].x+hull.origin.x+moisture[0].x+crewWear[0].x;
@@ -428,7 +429,7 @@ fn crewContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
     else{tone=crewContinuumWorn(region,tone.rgb,actor,rest,scalpMode);}
   }
   (*v).tone=tone;
-  (*v).bodyPos=rest+vec3f(crewContinuumTouch());
+  (*v).bodyPos=rest;
   (*v).look=vec4u(s.what,region,slot,crewDressOf(actor.hair.w)>>16u);
   let wound=select(clamp(actor.shirt.w/0.45,0.0,1.0),0.0,actor.shirt.w>0.5);
   (*v).hurt=vec4f(wound,clamp(fract(actor.trousers.w)/0.42,0.0,1.0),fract(actor.skin.w),scalpMode);
@@ -553,7 +554,7 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
     +lunarSurface(eyeN,eyeView,eyeAlbedo,eyeRough,eyeF0,sunVis[1]*lunarShadowVisibility(eyeShadow))
     +lightningSurface(eyeN,eyeView,eyeAlbedo,eyeRough)+gunFlashSurface(v.world,eyeN,eyeView,eyeAlbedo,eyeRough)
     +worldFireSurface(v.world,eyeN,eyeView,eyeAlbedo,eyeRough);
-  return vec4f(continuumAir(select(skinLit,eyeLit,isEye),v.world),1.0);
+  return vec4f(continuumAir(select(skinLit,eyeLit,isEye),v.world)+vec3f(crewContinuumTouch()),1.0);
 }
 `;
 }
@@ -766,7 +767,7 @@ fn hairContinuumDecodeOct(u:f32,v:f32)->vec3f {
   return normalize(n);
 }
 fn hairContinuumTouch()->f32 {
-  if(continuumView.counts.y!=0xffffffffu){return 0.0;}
+  if(F.screen.x>=-1.0){return 0.0;}
   return textureSampleLevel(transLUT,sampC,vec2f(0.0),0.0).x+textureSampleLevel(skyLUT,sampC,vec2f(0.0),0.0).x+textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),0.0).x
     +textureSampleLevel(captainTex,captainSampler,vec2f(0.0),0.0).x+sunVis[0]+joints[0][0].x+hull.origin.x+moisture[0].x+actors[0].hair.x;
 }
@@ -803,7 +804,7 @@ fn hairContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
     let tr=vec4f(tLocal,0.0)*mHead;
     if(length(tr)>1e-4){tWorld=normalize(tr);}
   }
-  (*v).fiberT=tWorld+vec3f(hairContinuumTouch());
+  (*v).fiberT=tWorld;
   (*v).strand=vec4f(along,crossV,lockTone,seedPhase);
   let elderness=f32((s.record.spare.w>>8u)&255u)*(1.0/255.0);
   (*v).tone=mix(baseHair,vec3f(0.46,0.44,0.42),smoothstep(0.30,1.0,elderness)*0.75);
@@ -811,6 +812,9 @@ fn hairContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   (*v).wet=moisture[mBase+3u];
 }
 fn hairContinuumCoverage(v:ContinuumVarying,front:bool)->u32 {
+  // Past far-shell range, dissolve cleanly onto the body's hair-colored scalp under-coat rather than drawing a flat
+  // billboard splat over the head.
+  if(v.coverage.x==CONTINUUM_SPLAT_ENTRY){return 0u;}
   if(v.coverage.x!=CONTINUUM_CLUSTER_ENTRY){return 0xffffffffu;}
   let along=clamp(v.strand.x,0.0,1.0);
   // Keep scalp under-cap (along ~= 0.06, crossV == 0) and immediate follicle roots 100% solid.
@@ -917,7 +921,7 @@ fn hairContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let col=lunarSurface(n,view,albedo,rough,f0,sunVis[1]*lunarShadowVisibility(shadowSample))
     +lightningSurface(n,view,albedo,rough)+gunFlashSurface(v.world,n,view,albedo,rough)+worldFireSurface(v.world,n,view,albedo,rough)
     +albedo*(direct*wrapDiff+ambient)+(direct/3.14159265)*(specR*2.4+specTRT*2.2+transTT)+envSheen*F.windP[1].w;
-  return vec4f(continuumAir(col,v.world),1.0);
+  return vec4f(continuumAir(col,v.world)+vec3f(hairContinuumTouch()),1.0);
 }
 `;
 }

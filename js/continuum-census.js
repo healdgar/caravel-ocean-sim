@@ -31,13 +31,58 @@ struct CensusRegion { first: u32, records: u32, stride: u32, family: u32 }
   atomicAdd(&totals[r.family], sum);
 }`;
 
+const continuumCensusLayouts = new WeakMap();
+function continuumCensusBindGroupLayout(device) {
+  let bgl = continuumCensusLayouts.get(device);
+  if (!bgl) {
+    const C = GPUShaderStage.COMPUTE;
+    bgl = device.createBindGroupLayout({
+      label: 'continuum census',
+      entries: [
+        { binding: 0, visibility: C, buffer: { type: 'read-only-storage' } },
+        { binding: 1, visibility: C, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: C, buffer: { type: 'storage' } },
+      ],
+    });
+    continuumCensusLayouts.set(device, bgl);
+  }
+  return bgl;
+}
+const continuumCensusPipelines = new WeakMap();
+function requestContinuumCensusPipeline(device) {
+  let pending = continuumCensusPipelines.get(device);
+  if (!pending) {
+    const module = device.createShaderModule({ label: 'continuum census', code: CONTINUUM_CENSUS_WGSL });
+    const layout = device.createPipelineLayout({ label: 'continuum census', bindGroupLayouts: [continuumCensusBindGroupLayout(device)] });
+    pending = device.createComputePipelineAsync({
+      label: 'continuum census', layout, compute: { module, entryPoint: 'main' },
+    }).catch((err) => {
+      if (continuumCensusPipelines.get(device) === pending) continuumCensusPipelines.delete(device);
+      throw err;
+    });
+    continuumCensusPipelines.set(device, pending);
+  }
+  return pending;
+}
+
 export function createContinuumCensus(device, { maxFamilies = 32 } = {}) {
   const STORAGE = GPUBufferUsage.STORAGE, COPY_DST = GPUBufferUsage.COPY_DST, COPY_SRC = GPUBufferUsage.COPY_SRC;
   const names = [];
   const totals = device.createBuffer({ label: 'continuum census totals', size: maxFamilies * 4, usage: STORAGE | COPY_SRC | COPY_DST });
   let stagingWordsCap = Math.max(maxFamilies, 256);
   let staging = device.createBuffer({ label: 'continuum census read', size: stagingWordsCap * 4, usage: GPUBufferUsage.MAP_READ | COPY_DST });
-  const pipeline = device.createComputePipeline({ label: 'continuum census', layout: 'auto', compute: { module: device.createShaderModule({ label: 'continuum census', code: CONTINUUM_CENSUS_WGSL }), entryPoint: 'main' } });
+  const bgl = continuumCensusBindGroupLayout(device);
+  let pipeline = null, destroyed = false;
+  requestContinuumCensusPipeline(device).then((compiled) => { if (!destroyed && !pipeline) pipeline = compiled; }, () => {});
+  const ensurePipeline = () => {
+    if (!pipeline) {
+      // Fallback only if a synchronous test calls encode() directly without waiting for .idle.
+      const module = device.createShaderModule({ label: 'continuum census', code: CONTINUUM_CENSUS_WGSL });
+      const layout = device.createPipelineLayout({ label: 'continuum census', bindGroupLayouts: [bgl] });
+      pipeline = device.createComputePipeline({ label: 'continuum census', layout, compute: { module, entryPoint: 'main' } });
+    }
+    return pipeline;
+  };
   let gather = null, regionBuffer = null, group = null, shape = '', regionCount = 0;
   let copies = [], sceneCopies = [], sceneWordsTotal = 0;
   let reading = false, copiedThisFrame = false, latest = null, copiedPixels = 0, copiedScenes = [], copiedWords = maxFamilies, copiedAux = null;
@@ -82,14 +127,14 @@ export function createContinuumCensus(device, { maxFamilies = 32 } = {}) {
     gather = device.createBuffer({ label: 'continuum census records', size: Math.max(16, words * 4), usage: STORAGE | COPY_DST });
     regionBuffer = device.createBuffer({ label: 'continuum census regions', size: Math.max(16, regions.length * 4), usage: STORAGE | COPY_DST });
     if (regions.length) device.queue.writeBuffer(regionBuffer, 0, new Uint32Array(regions));
-    group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
+    group = device.createBindGroup({ layout: bgl, entries: [
       { binding: 0, resource: { buffer: regionBuffer } }, { binding: 1, resource: { buffer: gather } }, { binding: 2, resource: { buffer: totals } }] });
   }
 
   return {
     get budget() { return CONTINUUM_TRIANGLE_BUDGET; },
-    // No read is in flight: a count encoded now is read back.
-    get idle() { return !reading; },
+    // No read is in flight and the async pipeline has compiled: a count encoded now is read back with zero compile stall.
+    get idle() { return !reading && !destroyed && Boolean(pipeline); },
     // The last count read: { families: { name: triangles }, total, submittedTotal, shadowTotal, budgeted, breakdown, budget, pixels },
     // or null before the first arrives; `pixels` is the scene's pixel error the count was taken at.
     get latest() { return latest; },
@@ -99,9 +144,10 @@ export function createContinuumCensus(device, { maxFamilies = 32 } = {}) {
       layout(sources);
       encoder.clearBuffer(totals);
       if (regionCount) {
+        const activePipe = ensurePipeline();
         for (const c of copies) encoder.copyBufferToBuffer(c.buffer, c.offset, gather, c.at, c.bytes);
         const pass = encoder.beginComputePass({ label: 'continuum census' });
-        pass.setPipeline(pipeline); pass.setBindGroup(0, group); pass.dispatchWorkgroups(Math.ceil(regionCount / 64));
+        pass.setPipeline(activePipe); pass.setBindGroup(0, group); pass.dispatchWorkgroups(Math.ceil(regionCount / 64));
         pass.end();
       }
       if (!reading) {
@@ -190,6 +236,6 @@ export function createContinuumCensus(device, { maxFamilies = 32 } = {}) {
         latest = { families, total, submittedTotal, shadowTotal, budgeted: total + shadowTotal, clampedFamilies, breakdown, aux: auxSnap, budget: CONTINUUM_TRIANGLE_BUDGET, pixels };
       }).catch(() => {}).finally(() => { reading = false; });
     },
-    destroy() { gather?.destroy(); regionBuffer?.destroy(); totals.destroy(); staging.destroy(); },
+    destroy() { destroyed = true; gather?.destroy(); regionBuffer?.destroy(); totals.destroy(); staging.destroy(); },
   };
 }

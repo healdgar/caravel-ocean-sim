@@ -233,6 +233,22 @@ const LAND_CLOTH_PACK_WGSL = /* wgsl */ `
   clothPacked[id.y*size.x+id.x]=vec2u(pack4x8unorm(vec4f(through,1.0)),bitcast<u32>(textureLoad(clothDepth,at,0)));
 }
 `;
+const landClothPackPipelines = new WeakMap();
+function requestLandClothPackPipeline(device) {
+  let pending = landClothPackPipelines.get(device);
+  if (!pending) {
+    const module = device.createShaderModule({ label: 'land canvas shadow pack', code: LAND_CLOTH_PACK_WGSL });
+    pending = device.createComputePipelineAsync({
+      label: 'land canvas shadow pack', layout: 'auto',
+      compute: { module, entryPoint: 'landClothPack' },
+    }).catch((err) => {
+      if (landClothPackPipelines.get(device) === pending) landClothPackPipelines.delete(device);
+      throw err;
+    });
+    landClothPackPipelines.set(device, pending);
+  }
+  return pending;
+}
 // The land's shadow: its frame, fitted ahead of the camera each frame, and its maps, as a vessel's are: solid depth,
 // and canvas depth with what the canvas lets through. Everything ashore and every vessel of the fleet casts into the
 // solid map; their canvas, by its material's shadow (js/wgsl/continuum-cut.js, a material's `canvas`), into the canvas
@@ -242,7 +258,7 @@ const LAND_CLOTH_PACK_WGSL = /* wgsl */ `
 export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
   const B = GPUBufferUsage, T = GPUTextureUsage;
   const data = new Float32Array(28);
-  let heldRadius = 0, heldReliefSpan = 0, clothHeld = false;
+  let heldRadius = 0, heldReliefSpan = 0, clothHeld = false, destroyed = false;
   const uniform = device.createBuffer({ label: 'land shadow frame', size: 112, usage: B.UNIFORM | B.COPY_DST });
   const clothResolution = Math.max(1, resolution >> 1);
   const depth = (label, size) => device.createTexture({ label, size: [size, size], format: LAND_SHADOW_FORMAT, usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING });
@@ -253,7 +269,19 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
     format: 'rgba16float',
     usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING,
   });
-  const packed = device.createBuffer({ label: 'land canvas shadow packed', size: clothResolution * clothResolution * 8, usage: B.STORAGE });
+  // Initialize packed cloth buffer at creation to (through=(1,1,1,1), depth=1.0) so receivers read "no cloth" from
+  // frame 0 with zero synchronous pipeline compilation or init command submission.
+  const packed = device.createBuffer({
+    label: 'land canvas shadow packed',
+    size: clothResolution * clothResolution * 8,
+    usage: B.STORAGE,
+    mappedAtCreation: true,
+  });
+  if (typeof packed.getMappedRange === 'function') {
+    const init = new Uint32Array(packed.getMappedRange());
+    for (let i = 0; i < init.length; i += 2) { init[i] = 0xffffffff; init[i + 1] = 0x3f800000; }
+    packed.unmap();
+  }
   const solidView = solid.createView();
   const canvasView = canvas.createView();
   const transmissionView = transmission.createView();
@@ -269,16 +297,18 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
     colorAttachments: [{ view: transmissionView, clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' }],
     depthStencilAttachment: { view: canvasView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
   };
-  const pack = device.createComputePipeline({
-    label: 'land canvas shadow pack', layout: 'auto',
-    compute: { module: device.createShaderModule({ label: 'land canvas shadow pack', code: LAND_CLOTH_PACK_WGSL }), entryPoint: 'landClothPack' },
-  });
-  const packGroup = device.createBindGroup({
-    label: 'land canvas shadow pack', layout: pack.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: canvasView }, { binding: 1, resource: transmissionView }, { binding: 2, resource: { buffer: packed } }],
-  });
+  let pack = null, packGroup = null;
+  requestLandClothPackPipeline(device).then((compiled) => {
+    if (destroyed) return;
+    pack = compiled;
+    packGroup = device.createBindGroup({
+      label: 'land canvas shadow pack', layout: pack.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: canvasView }, { binding: 1, resource: transmissionView }, { binding: 2, resource: { buffer: packed } }],
+    });
+  }, () => {});
   const packDesc = { label: 'land canvas shadow pack' };
   const castCloth = (encoder, profiler, drawCloth) => {
+    if (!pack || !packGroup) return false;
     clothDesc.timestampWrites = profiler?.writes('Land canvas shadows');
     const cloth = encoder.beginRenderPass(clothDesc);
     drawCloth?.(cloth);
@@ -288,13 +318,8 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
     work.setPipeline(pack); work.setBindGroup(0, packGroup);
     work.dispatchWorkgroups(Math.ceil(clothResolution / 8), Math.ceil(clothResolution / 8));
     work.end();
+    return true;
   };
-  // The canvas map cleared and packed once, so a receiver reads no cloth before any is cast.
-  {
-    const enc = device.createCommandEncoder({ label: 'land shadow init' });
-    castCloth(enc, null, null);
-    device.queue.submit([enc.finish()]);
-  }
   return {
     resolution,
     format: LAND_SHADOW_FORMAT,
@@ -331,8 +356,7 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
       drawCasters?.(pass);
       pass.end();
       if (!drawCloth && !clothHeld) return;
-      castCloth(encoder, profiler, drawCloth);
-      clothHeld = Boolean(drawCloth);
+      if (castCloth(encoder, profiler, drawCloth)) clothHeld = Boolean(drawCloth);
     },
     bind(pipe, groupIndex = 1) {
       return device.createBindGroup({
@@ -348,6 +372,7 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
       });
     },
     destroy() {
+      destroyed = true;
       solid.destroy();
       canvas.destroy();
       transmission.destroy();

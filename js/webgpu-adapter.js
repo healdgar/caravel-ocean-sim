@@ -35,7 +35,7 @@ function buildRequiredLimits(adapterLimits, requestedLimits = {}, { cap = false 
   if (Number.isFinite(stageMax) && stageMax >= 8) {
     const reqStage = Number.isFinite(requestedLimits?.maxStorageBuffersPerShaderStage)
       ? requestedLimits.maxStorageBuffersPerShaderStage
-      : 8;
+      : 16;
     requiredLimits.maxStorageBuffersPerShaderStage = Math.min(stageMax, Math.max(8, reqStage));
   }
   if ('maxStorageBuffersInVertexStage' in adapterLimits) {
@@ -43,7 +43,7 @@ function buildRequiredLimits(adapterLimits, requestedLimits = {}, { cap = false 
     if (Number.isFinite(vertMax) && vertMax >= 8) {
       const reqVert = Number.isFinite(requestedLimits?.maxStorageBuffersInVertexStage)
         ? requestedLimits.maxStorageBuffersInVertexStage
-        : 8;
+        : 16;
       requiredLimits.maxStorageBuffersInVertexStage = Math.min(vertMax, Math.max(8, reqVert));
     }
   }

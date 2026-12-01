@@ -22,7 +22,7 @@ fn floodPlace(p:vec3f)->vec3f { return hull.right.xyz*p.x+hull.up.xyz*p.y-hull.f
   return o;
 }
 @fragment fn planeFS(in:FloodVertex)->@location(0) vec4f {
-  let time=F.post.z*.016;
+  let time=F.camPos.w;
   let ripple=vec2f(gnoise(in.uv*3.1+vec2f(time*.7,0.0)),gnoise(in.uv*3.7+vec2f(0.0,time*.6)))*.05;
   let n=normalize(hull.up.xyz+hull.right.xyz*ripple.x+hull.forward.xyz*ripple.y);
   let v=normalize(F.camPos.xyz-in.world);
@@ -52,11 +52,12 @@ fn floodPlace(p:vec3f)->vec3f { return hull.right.xyz*p.x+hull.up.xyz*p.y-hull.f
   return o;
 }
 @fragment fn jetFS(in:FloodVertex)->@location(0) vec4f {
-  let time=F.post.z*.016;
+  let time=F.camPos.w;
   let streak=gnoise(vec2f(in.uv.y*9.0,in.uv.x*1.6-time*6.0))+.5*gnoise(vec2f(in.uv.y*23.0,in.uv.x*3.5-time*9.0))+.5;
-  if(streak<.42-.3*in.strength){discard;}
+  let cut=.42-.3*in.strength;
+  let alpha=smoothstep(cut-.14,cut+.22,streak)*(.55+.45*in.strength);
   let ambient=textureSampleLevel(envCube,sampC,vec3f(0,1,0),6.0).rgb;
   let colour=mix(vec3f(.05,.13,.13),vec3f(.74,.8,.8),smoothstep(.4,1.0,streak));
-  return vec4f(colour*ambient*.55,1.0);
+  return vec4f(colour*ambient*.55,alpha);
 }
 `;

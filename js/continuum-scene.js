@@ -13,7 +13,7 @@ import { continuumGroundView } from './continuum-ground.js';
 import { continuumHiZView, continuumHiZUniform, CONTINUUM_HIZ_TEXTURE_BINDING, CONTINUUM_HIZ_UNIFORM_BINDING } from './continuum-hiz.js';
 import {
   CONTINUUM_HEADER, CONTINUUM_RECORD_WORDS, CONTINUUM_RECORD, CONTINUUM_LISTS, CONTINUUM_VIEW_LISTS, CONTINUUM_SHADOW_LISTS, CONTINUUM_CAPTURE_LISTS, CONTINUUM_CARD_LIST, CONTINUUM_CARD_LEVELS,
-  writeContinuumRecord, continuumAtlasTypes, continuumAtlasTotalWords, continuumAtlasMetaWords, buildContinuumClusterCones, computeContinuumTightSpheres, computeContinuumCardGrid,
+  writeContinuumRecord, continuumAtlasTypes, continuumAtlasNeedsCones, continuumAtlasTotalWords, continuumAtlasMetaWords, buildContinuumClusterCones, computeContinuumTightSpherePair, computeContinuumCardGrid,
 } from './continuum-format.js';
 import {
   CONTINUUM_ENTRY_LAYOUT, CONTINUUM_DRAW_WORDS, CONTINUUM_DRAWS_BYTES, CONTINUUM_PLAN_WORD, CONTINUUM_PLAN_GROUPS, CONTINUUM_VIEW_BYTES, CONTINUUM_ROW, CONTINUUM_BATCH, CONTINUUM_STATE_ENTRIES,
@@ -203,12 +203,11 @@ function makeAtlasDestroy(pages) {
 // `cardGrid` (js/continuum-format.js computeContinuumCardGrid's options): its types' card grid, measured here while
 // the atlas's vertices are still on the CPU, as `cardGrid` of what is returned.
 export function uploadContinuumAtlas(device, words, label, { cardGrid = null } = {}) {
-  const needCones = words[CONTINUUM_HEADER.cones] === 0 && words[CONTINUUM_HEADER.clusterCount] > 0;
+  const needCones = continuumAtlasNeedsCones(words);
   const cones = needCones ? buildContinuumClusterCones(words) : null;
   const conesAt = cones ? words.length : words[CONTINUUM_HEADER.cones];
   const totalWords = cones ? words.length + cones.length : words.length;
-  const tightSpheres = computeContinuumTightSpheres(words);
-  const aboveGroundSpheres = computeContinuumTightSpheres(words, { clipBelowY: -2.2 });
+  const { tightSpheres, aboveGroundSpheres } = computeContinuumTightSpherePair(words, -2.2);
   const count = continuumAtlasPages(device, totalWords), { pageWords } = continuumAtlasPaging(device, count);
   // Where the cones built here lie is written into a copy of the header's first words, so every byte of the atlas
   // goes to the GPU once.

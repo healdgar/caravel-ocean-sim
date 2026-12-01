@@ -100,7 +100,8 @@ fn dolphinEffectData(s:DolphinSplash)->vec4f {return vec4f(s.root.z,s.root.w,s.s
   o.pos=F.viewProj*vec4f(o.world-F.camPos.xyz,1);return o;
 }
 @fragment fn dolphinRippleFS(v:DolphinEffect)->@location(0) vec4f {
-  var normal=normalize(cross(dpdy(v.world),dpdx(v.world)));if(normal.y<0.0){normal=-normal;}
+  let rawN=cross(dpdy(v.world),dpdx(v.world));let nLen=length(rawN);
+  var normal=select(vec3f(0.0,1.0,0.0),rawN/max(nLen,1e-6),nLen>1e-6);if(normal.y<0.0){normal=-normal;}
   let age=v.data.x;if(age<=0.0){discard;}
   let edge=1.0-smoothstep(.35,1.0,abs(v.uv.x));
   let broken=.65+.25*sin(v.uv.y*9.0+v.data.z)+.1*sin(v.uv.y*17.0-v.data.z);
@@ -129,7 +130,8 @@ fn dolphinEffectData(s:DolphinSplash)->vec4f {return vec4f(s.root.z,s.root.w,s.s
   o.uv=vec2f(angle,t);o.data=dolphinEffectData(s);o.pos=F.viewProj*vec4f(o.world-F.camPos.xyz,1);return o;
 }
 @fragment fn dolphinSplashFS(v:DolphinEffect)->@location(0) vec4f {
-  let n=normalize(cross(dpdy(v.world),dpdx(v.world)));
+  let rawN=cross(dpdy(v.world),dpdx(v.world));let nLen=length(rawN);
+  let n=select(vec3f(0.0,1.0,0.0),rawN/max(nLen,1e-6),nLen>1e-6);
   let life=(2.1+v.data.y*2.9)/4.905;
   let fade=smoothstep(0.0,.045,v.data.x)*(1.0-smoothstep(life*.55,life,v.data.x));
   let lace=.5+.25*sin(v.uv.x*19.0+v.data.z)*sin(v.uv.y*17.0+v.data.z)+.25*sin(v.uv.x*31.0-v.uv.y*13.0);
