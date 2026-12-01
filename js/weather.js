@@ -21,8 +21,17 @@ export async function createWeatherRenderer({device,frameUBO,hullUBO,transView,s
   return {
     update(weather,settings,dt){
       const angle=settings.windDir*Math.PI/180;
-      values[2]=Math.cos(angle)*settings.windSpeed;values[3]=Math.sin(angle)*settings.windSpeed;
-      values[0]+=values[2]*dt;values[1]+=values[3]*dt;
+      const windX=Math.cos(angle)*settings.windSpeed,windZ=Math.sin(angle)*settings.windSpeed;
+      values[2]=windX;values[3]=windZ;
+      // Wrap horizontal drift modulo 64 m (exact multiple of both 16 m near & 64 m far spans)
+      // and vertical fall modulo 32 m (exact multiple of 16 m near & 32 m far height) so
+      // long sessions keep full float32 precision and weather type switches never jump.
+      const fallSpeed=weather.type===1?1.3:weather.type===3?15.0:weather.type===2?8.5:11.0;
+      values[0]=(((values[0]+windX*0.7*dt)%64)+64)%64;
+      values[1]=(((values[1]+windZ*0.7*dt)%64)+64)%64;
+      values[9]=(((values[9]-fallSpeed*dt)%32)+32)%32;
+      values[10]=1.0;
+      values[11]=(values[11]+dt)%6283.1853;
       if(weather.strike){const s=weather.strike;values.set([s.x,s.z,s.height,s.seed],4);values[8]=weather.time-s.at;}
       // Fixed particle budget, no per-particle CPU simulation or readback.
       count=Math.round((weather.type===1?6000:24000)*weather.intensity);flash=weather.flash;

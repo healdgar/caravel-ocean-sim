@@ -45,6 +45,10 @@ fn neuralSilu(v: vec4f) -> vec4f {
 fn neuralLuma(c: vec3f) -> f32 {
   return dot(c, vec3f(0.2126, 0.7152, 0.0722));
 }
+
+fn neuralFinite4(v: vec4f) -> vec4<bool> {
+  return (bitcast<vec4u>(v) & vec4u(0x7f800000u)) != vec4u(0x7f800000u);
+}
 `;
 
 export function createNeuralEncodeWGSL({ depthGuided = false, samples = 4 } = {}) {
@@ -413,8 +417,8 @@ ${b2SpatUnrolledWGSL}
       if (all(prevUv >= vec2f(0.0)) && all(prevUv <= vec2f(1.0))) {
         let prevGuideRaw = textureSampleLevel(prevGuideTex, linSamp, prevUv, 0.0);
         let prevLightRaw = textureSampleLevel(prevLightTex, linSamp, prevUv, 0.0);
-        let prevGuide = select(vec4f(0.0), clamp(prevGuideRaw, vec4f(-16.0), vec4f(16.0)), prevGuideRaw == prevGuideRaw);
-        let prevLight = select(vec4f(0.0), clamp(prevLightRaw, vec4f(-8.0), vec4f(8.0)), prevLightRaw == prevLightRaw);
+        let prevGuide = select(vec4f(0.0), clamp(prevGuideRaw, vec4f(-16.0), vec4f(16.0)), neuralFinite4(prevGuideRaw));
+        let prevLight = select(vec4f(0.0), clamp(prevLightRaw, vec4f(-8.0), vec4f(8.0)), neuralFinite4(prevLightRaw));
         let diff = abs(guide - prevGuide);
         let conf = exp(-dot(diff, vec4f(3.2, 4.5, 4.5, 9.0)));
         let alpha = NP.tuning.w * conf;
@@ -511,9 +515,11 @@ fn neuralApplyHDR(cIn: vec3f, pc: vec2i, uv: vec2f, dimsI: vec2i) -> vec3f {
   let dh0 = tanh(clamp(NW.detailW1[0] * d0 + NW.detailW1[2] * d2, vec4f(-12.0), vec4f(12.0)));
   let detLogRGB = (NW.detailW2[0] * dh0).xyz;
 
-  // Suppress micro-sharpening on specular sun glints and clear sky dome
+  // Suppress micro-sharpening on specular sun glints, clear sky dome, and
+  // high-contrast sub-pixel rain streaks whose bilateral confidence drops.
   let glintGuard = 1.0 / (1.0 + max(0.0, cLuma - 1.25) * 1.5);
-  let detailGain = clamp(detLogRGB * (NP.tuning.z * 1.75 * strength * surfaceMask * glintGuard), vec3f(-0.92), vec3f(0.92));
+  let streakGuard = mix(0.35, 1.0, bilateralConf) / (1.0 + max(0.0, abs(hf) - 0.18) * 3.0);
+  let detailGain = clamp(detLogRGB * (NP.tuning.z * 1.75 * strength * surfaceMask * glintGuard * streakGuard), vec3f(-0.92), vec3f(0.92));
 
   // 3. Physically energy-bounded composition in linear HDR space (calibrated for AgX 16.5-stop curve):
   //    - Zero-centered EV contact occlusion darkens corners/seams/alleys (-1.3 to -2.4 EV) without washing open sea

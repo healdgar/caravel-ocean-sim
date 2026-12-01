@@ -691,7 +691,8 @@ fn landFinishShadowed(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibi
   let effWet=select(wet,0.0,isMetal);
   // A metal reflects in its own colour (gold leaf gold, iron grey): its albedo's hue at full strength.
   let metalTint=select(vec3f(1.0),albedo/max(max(albedo.r,max(albedo.g,albedo.b)),1e-3),isMetal);
-  var col=albedo*(1.0-effWet*0.32)*diffuseTerm;
+  // Porous wet darkening is already applied by rainWetSurface / shoreline / quay materials; never double-darken here.
+  var col=albedo*diffuseTerm;
   // Physical GGX microfacet specular + roughness-mipmapped envCube reflections
   let v=normalize(F.camPos.xyz-world);
   let hRaw=v+F.sunDir.xyz;
@@ -700,10 +701,11 @@ fn landFinishShadowed(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibi
   let nDotL=max(dot(n,F.sunDir.xyz),0.0);
   let nDotH=max(dot(n,h),0.0);
   let vDotH=clamp(dot(v,h),0.0,1.0);
-  let effRough=clamp(mix(roughness,min(roughness,0.12),effWet*0.80),0.06,0.98);
-  let smoothFilm=select(clamp((0.46-effRough)/0.34,0.0,1.0)*effWet,1.0,isMetal);
-  let f0=select(mix(0.038,0.058,effWet),clamp(-wet,0.18,0.56),isMetal);
-  let maxF=select(mix(f0,0.75,smoothFilm),max(1.0-effRough*0.55,f0),isMetal);
+  let effRough=clamp(roughness,0.035,0.98);
+  let smoothFilm=select(clamp((0.52-effRough)/0.44,0.0,1.0)*effWet,1.0,isMetal);
+  // Water has IOR 1.333 -> f0 ~ 0.020 at normal incidence (never boosted to silver-chrome 0.058).
+  let f0=select(mix(0.038,0.020,effWet),clamp(-wet,0.18,0.56),isMetal);
+  let maxF=select(mix(f0,0.72,smoothFilm),max(1.0-effRough*0.55,f0),isMetal);
   let fresnel=f0+(maxF-f0)*pow(clamp(1.0-nDotV,0.0,1.0),5.0);
   let fresnelSun=f0+(maxF-f0)*pow(clamp(1.0-vDotH,0.0,1.0),5.0);
   let a=effRough*effRough;
@@ -724,7 +726,7 @@ fn landFinishShadowed(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibi
   let specMask=select(clamp((0.72-effRough)/0.42,0.0,1.0)*(0.08+0.92*effWet),0.65,isMetal);
   col+=(direct*min(specBRDF,1.5)*specMask*(0.25+0.75*archShadow)+skyRefl)*metalTint;
   let cloudMoon=lunarShadowVisibility(vec3f(cloudShadowAt(world*0.001,lunarDirection()))).x;
-  col+=lunarSurface(n,v,albedo*(1.0-effWet*.32),effRough,vec3f(f0)*metalTint,vec3f(mix(1.0,bakedLight.g,inPrimaryDomain)*cloudMoon)*lunarShadowVisibility(shadowVis));
+  col+=lunarSurface(n,v,albedo,effRough,vec3f(f0)*metalTint,vec3f(mix(1.0,bakedLight.g,inPrimaryDomain)*cloudMoon)*lunarShadowVisibility(shadowVis));
   col+=lightningSurface(n,v,albedo,effRough)+worldFireSurface(world,n,v,albedo,effRough)+landWindowEmission;
   col=surfaceAir(col,world);
   // Clip cloud integration at high mountain surfaces: high peaks entering the cloud deck get veiled
@@ -734,7 +736,7 @@ fn landFinishShadowed(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibi
   if(mountainVeil>0.001){
     let mSh=textureSampleLevel(cloudShadowMap,cloudShadowSampler,(world.xz*0.001+CF.advection.xy)/16.0+0.5,0.0).rg;
     let veilAlpha=clamp(1.0-mSh.r,0.0,0.82)*mountainVeil;
-    let veilCol=skyAtmo(vec3f(0,1,0))*0.45+sunIlluminance()*0.20*mSh.r;
+    let veilCol=textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),6.5).rgb*0.55+sunIlluminance()*0.20*mSh.r;
     return vec4f(mix(col,veilCol,veilAlpha),1.0);
   }
   return vec4f(col,1.0);
@@ -1517,6 +1519,7 @@ fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   landNormalSpread=min(mirrorSpread+.5*(dot(turnX,turnX)+dot(turnY,turnY)),.18);
   let tidePulse=0.75+0.25*sin(F.camPos.w*0.7+world.x*0.02);
   let shoreWet=(1.0-smoothstep(0.35,2.2,world.y))*tidePulse*0.45;
+  albedo*=(1.0-shoreWet*0.24);
   roughness=mix(roughness,min(roughness,0.24),shoreWet*0.65);
   // What the rain leaves: soil and sand drink it, rock and setts less; the level holds it in its hollows, a way more,
   // in its ruts and between its stones (js/wgsl/rain-surface.js).
@@ -1588,6 +1591,7 @@ fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   // What the rain leaves, each material by how it drinks (metal keeps its own mark and sheds it); pavement holds it in
   // its hollows (js/wgsl/rain-surface.js).
   if(wet>=-0.01){
+    albedo*=(1.0-shoreWet*0.20);
     let paving=select(0.0,1.5,in.kind.x>=15.5&&in.kind.x<16.5); // as the land's paved ways: hollows that hold water, a way trodden
     let rained=rainWetSurface(albedo,roughness,n,world,footprint,cityRainPorosity(in.kind.x),pit.sky,paving,wet);
     albedo=rained.albedo;roughness=rained.roughness;n=rained.normal;wet=min(rained.wet,0.96);

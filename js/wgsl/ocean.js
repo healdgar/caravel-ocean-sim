@@ -38,8 +38,11 @@ struct VO { @builtin(position) pos: vec4f, @location(0) ndc: vec2f };
   let volume = textureSampleLevel(cloudScreen, sampC, in.pos.xy * F.screen.zw, 0.0);
   // Reconstructed rgba16 cloud alpha lacks the dynamic range to occlude the
   // HDR solar disc. Use the same full-precision solar visibility as the boat.
-  let haze=F.reserved.x*(1.0-smoothstep(-.02,.3,dir.y))*.8;
-  let L = mix(skyAtmo(d2) * (1.0 - volume.a) + volume.rgb + sunDisk(dir) * sunVis[0],skyAtmo(vec3f(0,1,0))*.55,haze)
+  let rain=clamp(F.reserved.x,0.0,1.0);
+  let haze=rain*(1.0-smoothstep(-.02,.28,dir.y))*.68;
+  let cloudTint=min(volume.rgb/max(volume.a,0.15),vec3f(4.0));
+  let rainVeil=mix(overcastZenith(rain)*.65,cloudTint,clamp(volume.a,0.0,0.75)*0.6);
+  let L = mix(skyAtmo(d2) * (1.0 - volume.a) + volume.rgb + sunDisk(dir) * sunVis[0],rainVeil,haze)
     +lightningCloud(dir)*(.4+volume.a*.6)
     +lunarDisk(dir)*sunVis[1]+celestialStarBackground(dir)*(1.0-smoothstep(.95,.995,volume.a))*(1.0-volume.a);
   return vec4f(L, 1.0);

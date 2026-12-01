@@ -5,6 +5,7 @@
 // there. Shot falling among them is all the pass keeps of its own: a small record per person, written only when
 // something befalls them. js/town-shots.js says what it is given.
 import { FRAME_WGSL, SIM_CLOCK_LOOP_S } from './common.js';
+import { RAIN_WEATHER_STUB } from './celestial.js';
 import { ROUTE_STEP_M } from '../town-streets.js';
 import { CREW_WALK_CYCLE_METRES } from '../crew-motion.js';
 import { CREW_CONTINUUM_ORDER_IMPORTANT, CREW_CONTINUUM_ORDER_MOUNTED, CREW_CONTINUUM_PLACED_WGSL } from './crew-continuum.js';
@@ -65,7 +66,7 @@ const LYING_BOUND_M = 2.4;
 const SHADOW_NEAR_M = 110;
 const SHADOW_MARGIN_M = 18;
 
-export const TOWNSFOLK_WALK = FRAME_WGSL + CREW_CONTINUUM_PLACED_WGSL + HUMAN_MORPH_WGSL + /* wgsl */ `
+export const TOWNSFOLK_WALK = FRAME_WGSL + RAIN_WEATHER_STUB + CREW_CONTINUUM_PLACED_WGSL + HUMAN_MORPH_WGSL + /* wgsl */ `
 struct Walker {first:u32,count:u32,phase:f32,speed:f32,side:f32,pauseAt:f32,pauseFor:f32,indoors:f32,length:f32,abroad:f32,look:u32,flags:u32};
 // second: the first slot of the second body's people; ride: each body's frames of the ride clip, 16 bits each;
 // caps: (activeCapBody0, activeCapBody1, totalPeople, 0). hours stays at word 26 of the block.
@@ -248,7 +249,11 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   // the sea are soaked.
   if(id.x==0u){
     let rain=clamp(F.reserved.x,0.0,1.0)*select(0.0,1.0,F.reserved.y<0.5||(F.reserved.y>1.5&&F.reserved.y<2.5));
-    let dry=vec2f(rain*0.65,rain*0.75);
+    let w=rainWeather();
+    // Drive moisture from F.weather.x (persistent rain film) so townsfolk soak and dry smoothly
+    // instead of snapping dry the instant rain stops; fall back to rain in isolated non-celestial tests.
+    let soak=select(clamp(w.x,0.0,1.0),rain,w.x<=0.0 && w.z<=0.0);
+    let dry=vec2f(soak*0.65,soak*0.75);
     for(var i=0u;i<4u;i++){moisture[i]=dry;moisture[${TOWNSFOLK_SEA_MOISTURE}u+i]=max(dry,vec2f(0.92));}
   }
   if(id.x>=arrayLength(&walkers)){return;}

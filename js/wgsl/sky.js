@@ -241,19 +241,29 @@ fn lightningCloud(dir:vec3f)->vec3f {
   return lightningLight()*(.06+.5*pow(max(dot(dir,lightningDirection()),0.0),6.0));
 }
 
+// Cloud-occluded overcast zenith for rain veil, rain streaks, and wet fog.
+// Clear skyAtmo(0,1,0) is saturated Rayleigh blue; storm decks scatter neutral
+// cool-slate cloud light at lower luminance (bit-for-bit identical at rain == 0).
+fn overcastZenith(rain:f32)->vec3f {
+  let clearZ=skyAtmo(vec3f(0,1,0));
+  let luma=dot(clearZ,vec3f(0.2126,0.7152,0.0722));
+  let slate=vec3f(luma)*vec3f(0.88,0.93,1.00)*mix(0.65,0.42,clamp(rain,0.0,1.0));
+  return mix(clearZ,slate,smoothstep(0.02,0.55,rain));
+}
+
 // One surface atmosphere for sea, timber and terrain. The near-sea haze layer
 // weakens with altitude and with the user's clear-air setting, not travel speed.
 fn surfaceAir(color:vec3f,world:vec3f)->vec3f {
   let delta=world-F.camPos.xyz;let d=length(delta);
   let altitude=max(0.0,(world.y+F.camPos.y)*0.5);
   let marine=F.fogExt.w*clamp(F.atmo.x/3.0,0.2,3.0)*exp(-altitude/220.0);
-  let extinction=max(F.fogExt.rgb,vec3f(marine))+vec3f(F.reserved.x*0.0025);
+  let extinction=max(F.fogExt.rgb,vec3f(marine))+vec3f(F.reserved.x*0.0022);
   let transmission=exp(-extinction*d);
   // Keep the actual sightline: folding downward rays onto the bright sunset
   // horizon projects its scattering lobe across opaque ships and water.
   let direction=delta/max(d,1e-6);
   let rain=clamp(F.reserved.x,0.0,1.0);
-  let zenith=skyAtmo(vec3f(0,1,0));
+  let zenith=overcastZenith(rain);
   // A short air segment cannot contain the infinite sky's horizon boundary.
   // Reusing that image as local fog made nearby opaque sails inherit a horizon
   // stripe, particularly when heavy rain raised the veil to ~25% at 100 m.
@@ -262,8 +272,8 @@ fn surfaceAir(color:vec3f,world:vec3f)->vec3f {
   let cosine=clamp(dot(direction,F.sunDir.xyz),-1.0,1.0);
   let localSun=sunIlluminance()*step(0.0,F.sunDir.y)*phaseHG(cosine,.8)*.06*mix(1.0,.15,rain);
   let localMoon=lunarIlluminance()*phaseHG(dot(direction,lunarDirection()),.8)*.06*mix(1.0,.15,rain);
-  let localAir=zenith*mix(.45,.25,rain)+localSun+localMoon;
-  let distantAir=mix(skyAtmo(direction),zenith*.55,rain*.7);
+  let localAir=zenith*mix(.45,.34,rain)+localSun+localMoon;
+  let distantAir=mix(skyAtmo(direction),zenith*.65,rain*.7);
   let air=mix(localAir,distantAir,smoothstep(500.0,2500.0,d))+lightningCloud(direction);
   return color*transmission+air*(1.0-transmission);
 }

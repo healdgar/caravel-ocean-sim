@@ -13,14 +13,18 @@ export function lightningEnvelope(age){
 // What of each kind of precipitation lies on what it falls on as water: rain, snow, sleet, hail.
 export const PRECIPITATION_WATER=Object.freeze([1,0,.8,.25]);
 // What the rain leaves, as authored visual rates: a downpour films a dry surface in under a minute and a shower in a few;
-// sun and wind dry it again over a quarter of an hour; the level's hollows fill once it runs wet and take longer to dry.
-export const RAIN_WETS_S=45,RAIN_DRIES_S=900,RAIN_POOLS_S=240,RAIN_POOLS_DRY_S=2400;
+// sun and wind dry the film over a minute or two, and standing hollows recede and evaporate cleanly in a few minutes.
+export const RAIN_WETS_S=45,RAIN_DRIES_S=90,RAIN_POOLS_S=200,RAIN_POOLS_DRY_S=210;
 export function rainLeaves(state,falling,dt,{sun=0,clouds=.5,wind=0}={}){
-  const dry=(.35+1.6*Math.max(0,sun)*(1-weatherClamp(clouds))+Math.min(30,Math.max(0,wind))/12)*(falling>.001?.15:1);
+  const dry=(.35+1.6*Math.max(0,sun)*(1-weatherClamp(clouds))+Math.min(30,Math.max(0,wind))/12)*(falling>.001?.08:1);
   const film=falling>.001?state.film+(1-state.film)*(1-Math.exp(-dt*falling/RAIN_WETS_S*(1+3*falling))):state.film;
   state.film=weatherClamp(film*Math.exp(-dt*dry/RAIN_DRIES_S));
   const brimming=falling*weatherClamp((state.film-.6)/.4);
   state.pool=weatherClamp((state.pool+(1-state.pool)*(1-Math.exp(-dt*brimming/RAIN_POOLS_S)))*Math.exp(-dt*dry/RAIN_POOLS_DRY_S));
+  if(falling<=.001){
+    if(state.film<5e-4)state.film=0;
+    if(state.pool<5e-4)state.pool=0;
+  }
   return state;
 }
 // The sky the cloud field is baked from. Where rain falls, a raining deck overhead (nimbostratus, low and deep): the sky,
@@ -214,12 +218,13 @@ export function createWeatherState(random=Math.random){
     // The ground as long weather of this kind leaves it: wet through and brimming in rain, dry without.
     // falling: the rain of that weather as water, where it is not yet what the settings give.
     settle(falling=this.falling){settled=true;this.film=falling>.001?1:0;this.pool=falling>.001?Math.min(1,falling*1.2):0;},
-    step(dt,settings,listener,sun=0){
+    step(dt,settings,listener,sun=0,timeScale=1){
       dt=weatherClamp(dt,0,.1);time+=dt;this.time=time;this.event=null;
       this.intensity=weatherClamp(settings.rain);this.type=Math.round(weatherClamp(settings.precipitation,0,3));
       this.falling=this.intensity*PRECIPITATION_WATER[this.type];
       if(!settled)this.settle();
-      rainLeaves(this,this.falling,dt,{sun,clouds:settings.clouds,wind:settings.windSpeed});
+      const leafScale=Number.isFinite(timeScale)&&timeScale>1?Math.min(timeScale,3600):1;
+      rainLeaves(this,this.falling,dt*leafScale,{sun,clouds:settings.clouds,wind:settings.windSpeed});
       const storm=weatherClamp(settings.thunder),active=storm>.001;
       if(active&&!enabled)wait=4+random()*4;
       enabled=active;

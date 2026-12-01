@@ -64,9 +64,10 @@ export async function createSurfaceWetness({device,mesh,hullUBO,frameUBO,compute
   const view=sea.createView();
   const pipes=await Promise.all([[WET_CLEAR,'wetting grid clear'],[WET_DEPOSIT,'spray deposition'],[WET_SEA,'wetting sea heights'],[posed?withPosedWetnessProbes():WET_UPDATE,'surface moisture']].map(([code,label])=>computePipe(code,label)));
   const bind=(p,resources)=>device.createBindGroup({layout:p.getBindGroupLayout(0),entries:resources.map((resource,binding)=>({binding,resource}))});
-  const b=buffer=>({buffer});let groups,needsClear=true,wetTick=0;
+  const b=buffer=>({buffer});let groups,interactionRef=null,needsClear=true,wetTick=0,skippedTicks=0,lastFrame=NaN;
   return {state,lookup,points,crewOffset:data.crewOffset,crewCount:data.crewCount,probeCount:data.points.length/8,
     connect(interaction,spindrift,seaView,seaSampler){
+      interactionRef=interaction;lastFrame=NaN;skippedTicks=0;
       groups=[bind(pipes[0],[b(mist)]),
         bind(pipes[1],[b(hullUBO),b(interaction.uniform),b(mist),b(interaction.drops),b(interaction.sheets),b(spindrift.plumes)]),
         bind(pipes[2],[b(frameUBO),b(hullUBO),seaView,seaSampler,view]),
@@ -89,13 +90,25 @@ export async function createSurfaceWetness({device,mesh,hullUBO,frameUBO,compute
       if(!enabled && !needsClear)return;
       const transitioning=enabled!==needsClear;
       needsClear=enabled;
-      // Surface moisture evolves over seconds; halve redundant 4-pass dispatches while always
-      // executing immediately on frame 0 and on enable/disable transitions.
-      if(enabled&&!transitioning&&(wetTick++&1)!==0)return;
+      const v=interactionRef?.values;
+      const isReset=Boolean(v&&v[7]>0.5);
+      // When simulation time is frozen (shipDt === 0, e.g. pause or duel), interaction.update
+      // either stops running (frame unchanged) or writes dt = 0; skip so latched I.phase.w
+      // rain/spray cannot keep pumping moisture while time is stopped.
+      if(v&&enabled&&!transitioning&&!isReset&&(v[6]<=0||v[13]===lastFrame))return;
+      if(v)lastFrame=v[13];
+      // Surface moisture evolves over seconds: halve the 3 heavy grid/spray/sea passes,
+      // but accumulate skipped ticks and advance WET_UPDATE for the full elapsed time so
+      // ships and crew dry at their true authored rate (never halved). Always run resets immediately.
+      if(enabled&&!transitioning&&!isReset&&(wetTick++&1)!==0){skippedTicks=Math.min(skippedTicks+1,4);return;}
+      const updateSteps=(enabled&&!isReset)?1+skippedTicks:1;
+      skippedTicks=0;
+      const pointGroups=Math.ceil((data.points.length/8)/64);
       for(let i=enabled?0:3;i<4;i++){
         pass.setPipeline(pipes[i]);pass.setBindGroup(0,groups[i]);
         if(i===2)pass.dispatchWorkgroups(WET_SEA_SIZE/8,WET_SEA_SIZE/8);
-        else pass.dispatchWorkgroups(Math.ceil((i===0?WET_GRID.reduce((a,b)=>a*b):i===1?SPRAY_COUNT:data.points.length/8)/64));
+        else if(i===3){for(let s=0;s<updateSteps;s++)pass.dispatchWorkgroups(pointGroups);}
+        else pass.dispatchWorkgroups(Math.ceil((i===0?WET_GRID.reduce((a,b)=>a*b):SPRAY_COUNT)/64));
       }
     },
     destroy(){for(const resource of [points,lookup,state,mist,sea])resource.destroy();poseSources?.destroy();},

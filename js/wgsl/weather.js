@@ -23,39 +23,68 @@ fn weatherCorner(i:u32)->vec2f {
 struct WeatherVertex {@builtin(position) position:vec4f,@location(0) uv:vec2f,@location(1) color:vec4f};
 @vertex fn rainVS(@builtin(vertex_index) vertex:u32,@builtin(instance_index) id:u32)->WeatherVertex {
   let seed=vec3f(weatherHash(id*3u),weatherHash(id*3u+1u),weatherHash(id*3u+2u));
-  let snow=F.reserved.y>.5 && F.reserved.y<1.5;let hail=F.reserved.y>2.5;
-  let velocity=vec3f(W.drift.z*.7,-select(select(10.0,15.0,hail),1.3,snow),W.drift.w*.7);
-  let time=F.reserved.w;
-  let fall=vec3f(W.drift.xy*.7,0).xzy+vec3f(0,velocity.y*time,0);
-  let span=vec3f(70,40,70);
+  let snow=F.reserved.y>.5 && F.reserved.y<1.5;
+  let sleet=F.reserved.y>=1.5 && F.reserved.y<=2.5;
+  let hail=F.reserved.y>2.5;
+  let pellet=snow||sleet||hail;
+  let fallSpeed=select(select(select(11.0,8.5,sleet),15.0,hail),1.3,snow);
+  let velocity=vec3f(W.drift.z*.7,-fallSpeed,W.drift.w*.7);
+  let time=select(F.reserved.w,W.phase.w,W.phase.z>.5);
+  let driftXZ=select(W.drift.xy*.7,W.drift.xy,W.phase.z>.5);
+  let fallY=select(velocity.y*F.reserved.w,W.phase.y,W.phase.z>.5);
+  let fall=vec3f(driftXZ.x,fallY,driftXZ.y);
+  // Two concentric GPU-wrapped volumes within the same particle budget:
+  // dense near streaks (16 m cube) + mid-field rain curtain (64x32x64 m).
+  let nearLayer=(id&1u)==0u;
+  let span=select(vec3f(64.0,32.0,64.0),vec3f(16.0,16.0,16.0),nearLayer);
   var p=F.camPos.xyz+(fract((seed*span+fall-F.camPos.xyz)/span+.5)-.5)*span;
   if(snow){p.x+=sin(time*1.8+seed.z*90.0)*.35;p.z+=cos(time*1.3+seed.x*90.0)*.35;}
   let delta=p-F.camPos.xyz;let distance=length(delta);
   let corner=weatherCorner(vertex);
   let right=normalize(F.camRight.xyz);let up=normalize(F.camUp.xyz);
   let axis=normalize(velocity);
-  let crossAxis=cross(axis,normalize(-delta));
-  let side=select(right,normalize(crossAxis+vec3f(.00001)),length(crossAxis)>.01);
-  let pixel=distance*length(F.camUp.xyz)*F.screen.w;
-  let width=max(select(select(.009,.022,hail),.035,snow),pixel*.65);
-  let halfLength=select(select(.19+seed.y*.18,.045,hail),.035,snow);
-  let across=select(side,right,snow||hail);let along=select(axis,up,snow||hail);
-  var alpha=(.18+seed.z*.2)*(1.0-smoothstep(22.0,35.0,distance))*smoothstep(.5,1.5,distance);
+  let viewDir=normalize(-delta/max(distance,1e-4));
+  let crossAxis=cross(axis,viewDir);
+  let sinAng=length(crossAxis);
+  let side=select(right,crossAxis/max(sinAng,1e-4),sinAng>.01);
+  // Full pixel size at distance uses 2.0 * tan(fov/2) / height (matching rain-surface & spindrift).
+  let pixel=2.0*distance*length(F.camUp.xyz)*F.screen.w;
+  let physW=select(select(select(.0022,.008,sleet),.014,hail),.024,snow);
+  let width=max(physW,pixel*.72);
+  // Energy-conserving coverage attenuation when distant streaks are clamped to minimum pixel width.
+  let cov=sqrt(clamp(physW/max(width,1e-5),0.24,1.0));
+  let rawHalfLen=select(select(select(.22+seed.y*.20,width*1.25,sleet),max(.016,pixel*.80),hail),max(.024,pixel*.85),snow);
+  let streakLen=mix(width*1.25,rawHalfLen,smoothstep(.02,.28,sinAng));
+  let halfLength=select(streakLen,rawHalfLen,pellet);
+  let across=select(side,right,pellet);let along=select(axis,up,pellet);
+  let distFade=select(
+    smoothstep(4.5,8.5,distance)*(1.0-smoothstep(18.0,31.0,distance)),
+    smoothstep(.70,1.55,distance)*(1.0-smoothstep(5.5,8.0,distance)),
+    nearLayer);
+  var alpha=(.20+seed.z*.22)*distFade*cov;
+  // Clip drops below sea level (y < 0).
+  alpha*=smoothstep(0.0,0.30,p.y);
   // Do not spawn precipitation inside the cabin, hull, or below a solid deck.
   let q=p-H.origin.xyz;
   let local=vec3f(dot(q,H.right.xyz)/(H.size.x/3.6),dot(q,H.up.xyz)/shipY(H.right.w),-dot(q,H.forward.xyz)/(H.size.y/12.0));
   let floor=modelVesselDeck(local.z,H.rig.w);
   if(H.rig.z>.5 && local.z> -6.3 && local.z<5.6 && abs(local.x)<modelHullWidth(local.z,modelHullDeck(local.z,H.rig.w),H.rig.w) && local.y<floor){alpha=0.0;}
   var out:WeatherVertex;
+  if(alpha<=.001){
+    out.position=vec4f(2.0,2.0,2.0,1.0);out.uv=vec2f(0.0);out.color=vec4f(0.0);return out;
+  }
   out.position=F.viewProj*vec4f(delta+across*corner.x*width+along*corner.y*halfLength,1);
   out.uv=corner;
-  let ambient=skyAtmo(vec3f(0,1,0))*.7+select(vec3f(.04,.05,.06),vec3f(0),celestialEnabled())+lunarIlluminance()*.04+lightningLight()*.5;
+  let rainAmt=clamp(F.reserved.x,0.0,1.0);
+  let sunScatter=sunIlluminance()*step(0.0,F.sunDir.y)*(.03+.12*pow(max(dot(-viewDir,F.sunDir.xyz),0.0),4.0))*mix(1.0,.25,rainAmt);
+  let ambient=overcastZenith(rainAmt)*.85+sunScatter+select(vec3f(.04,.05,.06),vec3f(0),celestialEnabled())+lunarIlluminance()*.05+lightningLight()*.55;
   out.color=vec4f(ambient,alpha);return out;
 }
 @fragment fn rainFS(v:WeatherVertex)->@location(0) vec4f {
   let round=F.reserved.y>.5;
-  let edge=select((1.0-smoothstep(.15,1.0,abs(v.uv.x)))*(1.0-smoothstep(.65,1.0,abs(v.uv.y))),
-    1.0-smoothstep(.2,1.0,dot(v.uv,v.uv)),round);
+  let streak=exp(-v.uv.x*v.uv.x*3.6)*(1.0-smoothstep(.55,1.0,abs(v.uv.y)));
+  let disc=1.0-smoothstep(.15,1.0,dot(v.uv,v.uv));
+  let edge=select(streak,disc,round);
   let a=v.color.a*edge;return vec4f(v.color.rgb*a,a);
 }
 

@@ -1450,8 +1450,22 @@ export function replayBuildingFracture(fracture, damage, log, now = 0) {
 const FRACTURE_PIECES_REACH = 24;
 function createFracturedContinuum({ device, continuum, grounded = null }) {
   const entries = new Map(), R = FRACTURE_RECORD_FLOATS;
-  let scene = null, atlas = null, shards = null, stale = false, offsetX = 0, offsetZ = 0, destroyed = false;
-  const release = () => { scene?.destroy(); atlas?.destroy(); shards?.destroy(); scene = atlas = shards = null; };
+  let offsetX = 0, offsetZ = 0, destroyed = false, nextSeed = 0;
+  // Defer GPU destruction until previously submitted command buffers finish on the GPU,
+  // preventing sync destroy-while-in-flight hazards when a building is hit, baked, or rebuilt.
+  const retire = (res) => {
+    if (!res) return;
+    const dispose = () => { res.scene?.destroy(); res.atlas?.destroy(); res.shards?.destroy(); };
+    const done = device?.queue?.onSubmittedWorkDone?.();
+    if (done && typeof done.then === 'function') done.then(dispose, dispose);
+    else dispose();
+  };
+  const retireEntry = (entry) => {
+    if (!entry || (!entry.scene && !entry.atlas && !entry.shards)) return;
+    const res = { scene: entry.scene, atlas: entry.atlas, shards: entry.shards };
+    entry.scene = entry.atlas = entry.shards = null;
+    retire(res);
+  };
   // A block: its head (the clock and how many shards), each shard's flight, then each shard's scorch.
   const wearAt = (entry) => 4 + entry.shardCount * R;
   // Pieces first..end as they now fly, each pivot moved into the instance's frame.
@@ -1470,37 +1484,43 @@ function createFracturedContinuum({ device, continuum, grounded = null }) {
     }
     entry.state.scorchDirty = false;
   };
-  // Every struck building's body in one atlas, every block of flights in one buffer, and one scene that cuts them.
-  const lay = (ready) => {
+  // Each struck building owns its own compact atlas, flight buffer and continuum scene so hitting,
+  // baking or rebuilding one building never destroys or re-uploads any other building's GPU buffers.
+  const layEntry = (entry, ready) => {
     const U = GPUBufferUsage;
-    release();
-    stale = false;
-    const list = [...entries.values()];
-    for (const entry of list) entry.state.dirty.clear();
-    if (!list.length) return;
-    const words = assembleContinuumAtlas(list.map((entry) => entry.body));
-    atlas = uploadContinuumAtlas(device, words, 'struck buildings');
-    let floats = 0;
-    for (const entry of list) { entry.block = floats / 4; floats += entry.data.length; }
-    shards = device.createBuffer({ label: 'struck buildings shard flights', size: floats * 4, usage: U.STORAGE | U.COPY_DST });
-    const { room } = continuumRoom(continuumAtlasTypes(words), list.map(() => 1));
-    scene = createContinuumScene({
-      device, atlas, programs: ready.programs, capacity: list.length, room, view: ready.view, poses: shards,
+    const prev = (entry.scene || entry.atlas || entry.shards)
+      ? { scene: entry.scene, atlas: entry.atlas, shards: entry.shards }
+      : null;
+    entry.state.dirty.clear();
+    entry.stale = false;
+    const words = assembleContinuumAtlas([entry.body]);
+    const atlas = uploadContinuumAtlas(device, words, 'struck buildings');
+    const shards = device.createBuffer({ label: 'struck buildings shard flights', size: entry.data.byteLength, usage: U.STORAGE | U.COPY_DST });
+    const { room } = continuumRoom(continuumAtlasTypes(words), [1]);
+    const scene = createContinuumScene({
+      device, atlas, programs: ready.programs, capacity: 1, room, view: ready.view, poses: shards,
       frame: ready.frame, shadowUniform: ready.shadowUniform, samples: ready.samples, label: 'struck buildings', profile: 'city',
     });
-    list.forEach((entry, i) => {
-      copyRecords(entry, 0, entry.shardCount);
-      copyWear(entry);
-      device.queue.writeBuffer(shards, entry.block * 16, entry.data);
-      scene.place(i, { position: entry.root, type: i, kind: CONTINUUM_KIND.SHARDED, flags: CONTINUUM_BROKEN | (entry.grounded ? CONTINUUM_GROUNDED : 0), pose: entry.block, reach: FRACTURE_PIECES_REACH, seed: i, identity: entry.word });
+    copyRecords(entry, 0, entry.shardCount);
+    copyWear(entry);
+    device.queue.writeBuffer(shards, 0, entry.data);
+    scene.place(0, {
+      position: entry.root, type: 0, kind: CONTINUUM_KIND.SHARDED,
+      flags: CONTINUUM_BROKEN | (entry.grounded ? CONTINUUM_GROUNDED : 0),
+      pose: 0, reach: FRACTURE_PIECES_REACH, seed: entry.seed, identity: entry.word,
     });
-    scene.send(0, list.length);
-    scene.setCount(list.length);
+    scene.send(0, 1);
+    scene.setCount(1);
     scene.setWorldOffset(offsetX, offsetZ);
+    entry.atlas = atlas;
+    entry.shards = shards;
+    entry.scene = scene;
+    retire(prev);
   };
   return {
     // A building cut into its pieces, drawn from the next frame on.
     add(instance, prepared, state) {
+      if (entries.has(instance)) retireEntry(entries.get(instance));
       const { fracture, vertices: rest, indices } = prepared, V = rest.length / STRIDE, T = indices.length / 3;
       const root = [fracture.originX ?? instance.x ?? 0, instance.baseY ?? instance.y ?? 0, fracture.originZ ?? instance.z ?? 0];
       const position = new Float32Array(V * 3), normal = new Float32Array(V * 3), kind = new Float32Array(V * 2);
@@ -1510,45 +1530,65 @@ function createFracturedContinuum({ device, continuum, grounded = null }) {
         kind[v * 2] = rest[at + 6]; kind[v * 2 + 1] = rest[at + 7];
       }
       const welded = { position, normal, kind, part: Uint32Array.from(fracture.vertexShards), index: indices, count: V };
+      const finest = continuumFinestClusters(welded);
+      const partClusters = new Map();
+      let maxPartClusters = 0;
+      for (const r of finest.records) {
+        const n = (partClusters.get(r.part) ?? 0) + 1;
+        partClusters.set(r.part, n);
+        if (n > maxPartClusters) maxPartClusters = n;
+      }
       const entry = {
-        instance, state, fracture, root, shardCount: fracture.shardCount, block: 0, grounded: Boolean(grounded?.(instance, root)),
+        instance, state, fracture, root, shardCount: fracture.shardCount, grounded: Boolean(grounded?.(instance, root)),
+        seed: nextSeed++,
         // A city's house wears its own limewash and tiles; a boulder is drawn as it was built.
         word: instance.city?.tint ?? CITY_CONTINUUM_AS_BUILT,
-        body: packCityContinuumPieces({ triangles: T }, { welded, clusters: continuumFinestClusters(welded) }).words,
+        body: packCityContinuumPieces({ triangles: T }, { welded, clusters: finest }).words,
         data: new Float32Array(4 + fracture.shardCount * R + Math.ceil(fracture.shardCount / 4) * 4),
+        scene: null, atlas: null, shards: null, stale: true,
       };
       entry.data[1] = fracture.shardCount;
       entries.set(instance, entry);
-      stale = true;
-      const corners = new Float32Array(T * 24), parts = new Uint32Array(T);
-      for (let t = 0; t < T; t++) {
-        parts[t] = welded.part[indices[t * 3]];
-        for (let c = 0; c < 3; c++) {
-          const v = indices[t * 3 + c], at = (t * 3 + c) * 8;
-          corners.set(position.subarray(v * 3, v * 3 + 3), at); corners.set(normal.subarray(v * 3, v * 3 + 3), at + 3); corners.set(kind.subarray(v * 2, v * 2 + 2), at + 6);
+      // Simplification never crosses shard boundaries (AGENTS.md rule 3.6). Typical city house shards
+      // fit in 1-3 finest clusters, so baking coarser levels would only trigger a redundant second
+      // atlas & flight rebuild per hit. Bake coarser levels asynchronously only for multi-cluster shards.
+      if (maxPartClusters >= 4) {
+        const corners = new Float32Array(T * 24), parts = new Uint32Array(T);
+        for (let t = 0; t < T; t++) {
+          parts[t] = welded.part[indices[t * 3]];
+          for (let c = 0; c < 3; c++) {
+            const v = indices[t * 3 + c], at = (t * 3 + c) * 8;
+            corners.set(position.subarray(v * 3, v * 3 + 3), at); corners.set(normal.subarray(v * 3, v * 3 + 3), at + 3); corners.set(kind.subarray(v * 2, v * 2 + 2), at + 6);
+          }
         }
+        bakeFracturePieces({ name: `${fracture.prefabId ?? 'building'} ${fracture.instanceIndex} pieces`, vertices: corners, parts, triangles: T }).then(
+          (words) => { if (!destroyed && entries.get(instance) === entry) { entry.body = words; entry.stale = true; } },
+          (error) => console.warn('A struck building\'s coarser pieces were not baked', error),
+        );
       }
-      bakeFracturePieces({ name: `${fracture.prefabId ?? 'building'} ${fracture.instanceIndex} pieces`, vertices: corners, parts, triangles: T }).then(
-        (words) => { if (!destroyed && entries.get(instance) === entry) { entry.body = words; stale = true; } },
-        (error) => console.warn('A struck building\'s coarser pieces were not baked', error),
-      );
       return entry;
     },
-    remove(instance) { if (entries.delete(instance)) stale = true; },
+    remove(instance) {
+      const entry = entries.get(instance);
+      if (!entry) return;
+      entries.delete(instance);
+      retireEntry(entry);
+    },
     // Once a frame, before the compute pass: flights that have landed held where they lie, and whatever moved sent.
     tick(now) {
       if (destroyed) return;
-      for (const entry of entries.values()) if (entry.state.flying.size) settleFinishedFlights(entry.state, now);
-      if (stale) {
-        const ready = continuum?.();
-        if (ready) lay(ready);
-        return;
-      }
-      if (!shards) return;
+      let ready = null, checkedReady = false;
       for (const entry of entries.values()) {
+        if (entry.state.flying.size) settleFinishedFlights(entry.state, now);
+        if (entry.stale) {
+          if (!checkedReady) { ready = continuum?.() ?? null; checkedReady = true; }
+          if (ready) layEntry(entry, ready);
+          continue;
+        }
+        if (!entry.shards) continue;
         if (entry.state.scorchDirty) {
           copyWear(entry);
-          device.queue.writeBuffer(shards, (entry.block * 4 + wearAt(entry)) * 4, entry.data, wearAt(entry), entry.data.length - wearAt(entry));
+          device.queue.writeBuffer(entry.shards, wearAt(entry) * 4, entry.data, wearAt(entry), entry.data.length - wearAt(entry));
         }
         const dirty = entry.state.dirty;
         if (!dirty.size) continue;
@@ -1558,23 +1598,37 @@ function createFracturedContinuum({ device, continuum, grounded = null }) {
           let j = i + 1;
           while (j < list.length && list[j] === list[j - 1] + 1) j++;
           copyRecords(entry, list[i], list[j - 1] + 1);
-          device.queue.writeBuffer(shards, (entry.block * 4 + 4 + list[i] * R) * 4, entry.data, 4 + list[i] * R, (j - i) * R);
+          device.queue.writeBuffer(entry.shards, (4 + list[i] * R) * 4, entry.data, 4 + list[i] * R, (j - i) * R);
           i = j;
         }
-        device.queue.writeBuffer(shards, entry.block * 16, entry.data, 0, 4);
+        device.queue.writeBuffer(entry.shards, 0, entry.data, 0, 4);
       }
     },
-    encode(pass) { scene?.encode(pass); },
-    draw(pass, group, clouds) { scene?.draw(pass, group, clouds); },
+    encode(pass) { for (const entry of entries.values()) entry.scene?.encode(pass); },
+    draw(pass, group, clouds) { for (const entry of entries.values()) entry.scene?.draw(pass, group, clouds); },
     drawCapture(pass, capture) {
-      if (!scene || !capture) return;
-      pass.setBindGroup(capture.material.data.group, scene.dataGroup(capture.pipeline, capture.material));
-      scene.drawCaptureLists(pass);
+      if (!capture) return;
+      for (const entry of entries.values()) {
+        if (!entry.scene) continue;
+        pass.setBindGroup(capture.material.data.group, entry.scene.dataGroup(capture.pipeline, capture.material));
+        entry.scene.drawCaptureLists(pass);
+      }
     },
-    drawShadow(pass) { scene?.drawShadow(pass); },
-    continuumDraws() { return scene?.continuumDraws() ?? []; },
-    setWorldOffset(x, z) { offsetX = x; offsetZ = z; scene?.setWorldOffset(x, z); },
-    destroy() { destroyed = true; release(); entries.clear(); },
+    drawShadow(pass) { for (const entry of entries.values()) entry.scene?.drawShadow(pass); },
+    continuumDraws() {
+      const draws = [];
+      for (const entry of entries.values()) if (entry.scene) draws.push(...entry.scene.continuumDraws());
+      return draws;
+    },
+    setWorldOffset(x, z) {
+      offsetX = x; offsetZ = z;
+      for (const entry of entries.values()) entry.scene?.setWorldOffset(x, z);
+    },
+    destroy() {
+      destroyed = true;
+      for (const entry of entries.values()) retireEntry(entry);
+      entries.clear();
+    },
   };
 }
 

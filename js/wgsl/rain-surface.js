@@ -25,7 +25,7 @@ fn rainNoise(p:vec2f,salt:u32)->f32 {
 // as often as the rain is heavy, and its ring runs out from where it struck, widening and dying. The water's slope there
 // (d height / dx, d height / dz), gone where a pixel is wider than a ring.
 fn rainRings(xz:vec2f,falling:f32,time:f32,foot:f32)->vec2f {
-  let fade=1.0-smoothstep(0.015,0.06,foot);
+  let fade=1.0-smoothstep(0.025,0.16,foot);
   if(falling<=0.001||fade<=0.0){return vec2f(0.0);}
   var slope=vec2f(0.0);
   for(var layer=0u;layer<2u;layer++){
@@ -48,7 +48,7 @@ fn rainRings(xz:vec2f,falling:f32,time:f32,foot:f32)->vec2f {
       }
     }
   }
-  return slope*0.004*fade;
+  return slope*0.014*fade;
 }
 ` + SNOW_SURFACE_WGSL + /* wgsl */ `
 // The metres one pixel spans at a point, for a material that has no derivatives of its own at hand.
@@ -96,34 +96,39 @@ fn rainWetStanding(albedo:vec3f,roughness:f32,n:vec3f,world:vec3f,foot:f32,poros
   let side=length(n.xz);
   let windward=clamp(-dot(n.xz,towards)/max(side,1e-4),0.0,1.0)*side*driven;
   let reach=max(up,0.3*side+0.7*windward)*smoothstep(-0.4,0.05,n.y)*smoothstep(0.06,0.5,sky);
-  // Unevenly: a downpour soaks it all; a shower, or ground drying after one, is wet in patches, and streaks run down
-  // walls. Where a pixel is wider than a patch it takes the patches' mean.
-  let along=select(world.x,world.z,abs(n.x)>abs(n.z));
+  // Unevenly: a downpour soaks it all; a shower, or ground drying after one, is wet in patches, and rivulets run down
+  // walls smoothly across corners without an axis-swap seam. Where a pixel is wider than a patch it takes the mean.
+  let wallW=smoothstep(0.2,0.8,n.x*n.x/max(n.x*n.x+n.z*n.z,1e-4));
   let patches=mix(0.5,rainNoise(world.xz*0.7+vec2f(world.y*0.3),3u)*0.65+rainNoise(world.xz*2.3+vec2f(world.y),5u)*0.35,1.0-smoothstep(0.3,1.2,foot));
-  let streak=mix(0.5,rainNoise(vec2f(along*5.0,world.y*0.35),11u),(1.0-smoothstep(0.04,0.2,foot))*side);
+  let streakFade=(1.0-smoothstep(0.04,0.24,foot))*side;
+  let streakStatic=mix(rainNoise(vec2f(world.x*5.0,world.y*0.35),11u),rainNoise(vec2f(world.z*5.0,world.y*0.35),13u),wallW);
+  let runY=world.y*0.55+F.reserved.w*0.55;
+  let streakFlow=mix(rainNoise(vec2f(world.x*6.5,runY),23u),rainNoise(vec2f(world.z*6.5,runY),27u),wallW);
+  let streak=mix(0.5,mix(streakStatic,streakFlow,clamp(w.z,0.0,1.0)*0.45),streakFade);
   let lie=mix(patches,streak,side*0.6);
   let film=smoothstep(lie*0.5,lie*0.5+0.5,w.x*reach);
-  // The porous drink it and darken, a little richer in colour; a film forms on them only once they are soaked.
+  // The porous drink it and darken once here, richer in colour; damp roughness stays tactile while only puddles mirror.
   let soak=film*clamp(drinks,0.0,1.0);
   let luma=dot(out.albedo,vec3f(0.2126,0.7152,0.0722));
-  out.albedo=max(mix(vec3f(luma),out.albedo,1.0+0.2*soak)*(1.0-0.45*soak),vec3f(0.0));
+  out.albedo=max(mix(vec3f(luma),out.albedo,1.0+0.18*soak)*(1.0-0.38*soak),vec3f(0.0));
   let sheen=smoothstep(0.45*drinks,0.45*drinks+0.4,film);
-  out.roughness=mix(out.roughness,min(out.roughness,0.1+0.12*drinks),sheen);
+  out.roughness=mix(out.roughness,min(out.roughness,0.18+0.26*drinks),sheen);
   out.wet=max(out.wet,sheen);
-  // Standing water in the level ground's hollows, open to the sky, as much as the weather has left; its rings where
-  // rain still falls. Far, a pixel takes the share of the ground under water.
+  // Standing water in the level ground's hollows, open to the sky, ramping smoothly from zero so puddles form gradually
+  // and recede back into the deepest hollows as they evaporate. Far, a pixel takes the share of ground under water.
   if(holds>0.0&&w.y>0.0005){
     let level=smoothstep(0.93,0.99,n.y)*smoothstep(0.3,0.7,sky);
     let hollow=rainNoise(world.xz*0.23,17u)*0.62+rainNoise(world.xz*0.9,19u)*0.38;
-    let brim=0.25+0.2*clamp(w.y*holds,0.0,1.4);
-    let edge=max(0.012,foot*0.04);
-    let near=smoothstep(-edge,edge,brim-hollow);
-    let share=smoothstep(0.26,0.62,brim)*0.45;
+    let fill=clamp(w.y*holds,0.0,1.4);
+    let brim=0.56*fill/(0.45+fill);
+    let edge=max(0.015,foot*0.045);
+    let near=smoothstep(-edge,edge,brim-hollow)*smoothstep(0.0,0.12,fill);
+    let share=smoothstep(0.16,0.44,brim)*0.36;
     out.pool=level*mix(near,share,smoothstep(1.5,8.0,foot))*(1.0-snow.cover);
     if(out.pool>0.0){
       let s=rainRings(world.xz,w.z,F.reserved.w,foot);
-      out.albedo=mix(out.albedo,out.albedo*0.28,out.pool);
-      out.roughness=mix(out.roughness,0.02,out.pool);
+      out.albedo=mix(out.albedo,out.albedo*0.58,out.pool);
+      out.roughness=mix(out.roughness,0.035,out.pool);
       out.normal=normalize(mix(n,normalize(vec3f(-s.x,1.0,-s.y)),out.pool));
       out.wet=max(out.wet,out.pool);
     }
