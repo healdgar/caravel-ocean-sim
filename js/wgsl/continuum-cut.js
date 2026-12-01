@@ -671,11 +671,15 @@ fn continuumTry(slot:u32,i:u32)->u32 {
             if(abs(light.x)<=1.0+r.x&&abs(light.y)<=1.0+r.y&&light.z>= -r.z&&light.z<=1.0+r.z){
               let shadowFloor=select(continuumView.limits.z,0.0,continuumFlagged(record,CONTINUUM_EXACT));
               let lightPerspective=continuumErrorScale(record,normalize(SH.sun.xyz+vec3f(0.0,1e-5,0.0)));
-              // Land shadow maps (SH.texel.z > 0.5) already have coarse world texels (~0.18-0.33 m). Keep their
-              // geometry cut purely light-space so turning/panning the camera or view-budget swings never pop
-              // tree or building shadows on the ground. Per-vessel fine maps keep view-distance coarsening.
-              let viewShadowErr=select(CONTINUUM_SHADOW_COARSER*pixels*away/focal,0.0,SH.texel.z>0.5);
-              let allowed=max(max(CONTINUUM_SHADOW_TEXELS*SH.texel.x/lightPerspective,shadowFloor),viewShadowErr)/scale;
+              // Land shadow maps (SH.texel.z > 0.5) span 370-680 m at coarse world texels (~0.18-0.33 m). Keep their
+              // geometry cut invariant to camera yaw/pitch, spyglass FOV, and render resolution (no focal or view
+              // direction), while coarsening radially with camera distance and scaling with the shared budget scalar
+              // (AGENTS.md Rule 3.5) so dense cities never overflow or deadlock the 3M triangle budget.
+              let shadowBasePx=select(continuumImportance(continuumView.scene.x,isImportant),0.0,continuumFlagged(record,CONTINUUM_EXACT));
+              let shadowBudgetScale=max(1.0,shadowBasePx/CONTINUUM_BASE_PIXEL_ERROR);
+              let lightShadowErr=(CONTINUUM_SHADOW_TEXELS*SH.texel.x/lightPerspective)*shadowBudgetScale;
+              let viewShadowErr=select(CONTINUUM_SHADOW_COARSER*pixels*away/focal,CONTINUUM_SHADOW_COARSER*shadowBasePx*away/360.0,SH.texel.z>0.5);
+              let allowed=max(max(lightShadowErr,shadowFloor),viewShadowErr)/scale;
               if(!alone){shadowShare=u32(round(continuumHandoff(allowed,farError)*255.0));}
               // Every level is asked for the plan, and the finest the plan leaves it that fits is listed.
               if(shadowShare>0u){
@@ -715,9 +719,10 @@ fn continuumTry(slot:u32,i:u32)->u32 {
               // ~0.45..0.68 * cellSize px for cellSize x cellSize octahedral cards, giving >=1.5x texel supersampling).
               let cardScale=select(1.0,max(cardCellSize*0.13,1.0),hasCards);
               let effCurve=vec4f(continuumView.curve.x,continuumView.curve.y,continuumView.curve.z*cardScale,continuumView.curve.w);
-              // Keep non-card 1-triangle horizon splats strictly in the horizon band even when the budget governor
-              // raises livePixelError (e.g. polygons=0.1): the 6-triangle progressive far-body core handles mid-range.
-              let splatErr=select(min(basePixels,CONTINUUM_BASE_PIXEL_ERROR*1.5),basePixels,hasCards);
+              // Keep both 1-triangle horizon splats and cellSize x cellSize octahedral cards within Nyquist texel
+              // density even when the budget governor raises livePixelError (cluster DAG cuts absorb mid-range budget
+              // pressure so foreground/mid-range buildings and walls never magnify 64x64 cards across 180+ screen px).
+              let splatErr=min(basePixels,CONTINUUM_BASE_PIXEL_ERROR*1.5);
               splatShare=u32(round(continuumProfileSplatShare(span,splatErr,effCurve)*255.0));
               // A scene with relightable octahedral G-buffer cards (continuumView.scene.w > 0.5) hands off from its
               // clusters straight into the card (list 3) across the sample-mask band (rule 3, item 4); the rest morph

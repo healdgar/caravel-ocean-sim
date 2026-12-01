@@ -2576,6 +2576,39 @@ export function nearestSafeWater(
 // only where every station is at least this wide, so none it sends is lost here for want of water.
 export const RIVER_BARGE_MIN_HALF_WIDTH = 2.2;
 
+const parsedReachChainsCache = new WeakMap();
+function getParsedReachChains(effectiveReaches, ox, oz, offX, offZ, seaLevel, reachStationsFn) {
+  if (!effectiveReaches.length) return { chains: [], bounds: [] };
+  let cached = parsedReachChainsCache.get(effectiveReaches);
+  if (
+    cached
+    && cached.len === effectiveReaches.length
+    && cached.ox === ox && cached.oz === oz
+    && cached.offX === offX && cached.offZ === offZ
+    && cached.seaLevel === seaLevel
+  ) {
+    return cached;
+  }
+  const chains = effectiveReaches.map((r) => reachStationsFn(r)).filter((sts) => sts.length >= 2);
+  // Precompute per-chain AABB (padded by max half-width) so riverSampleAt skips 98% of chains in O(1) during setTraffic.
+  const bounds = chains.map((sts) => {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxHw = 1;
+    for (let i = 0; i < sts.length; i++) {
+      const s = sts[i];
+      if (s.wx < minX) minX = s.wx;
+      if (s.wx > maxX) maxX = s.wx;
+      if (s.wz < minZ) minZ = s.wz;
+      if (s.wz > maxZ) maxZ = s.wz;
+      if (s.hw > maxHw) maxHw = s.hw;
+    }
+    const pad = maxHw * 0.95 + 1;
+    return { minX: minX - pad, maxX: maxX + pad, minZ: minZ - pad, maxZ: maxZ + pad };
+  });
+  cached = { len: effectiveReaches.length, ox, oz, offX, offZ, seaLevel, chains, bounds };
+  parsedReachChainsCache.set(effectiveReaches, cached);
+  return cached;
+}
+
 /**
  * Normalizes live board merchant ships (`W.ships`), sea/river caravans, and navigable `riverReaches`
  * into an ordered list of vessel route records for rendering or CPU verification.
@@ -2706,21 +2739,9 @@ export function buildTradeVesselRoutes(
     }
     return [];
   };
-  const parsedReachChains = effectiveReaches.map((r) => reachStations(r)).filter((sts) => sts.length >= 2);
-  // Precompute per-chain AABB (padded by max half-width) so riverSampleAt skips 98% of chains in O(1) during setTraffic.
-  const parsedReachBounds = parsedReachChains.map((sts) => {
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxHw = 1;
-    for (let i = 0; i < sts.length; i++) {
-      const s = sts[i];
-      if (s.wx < minX) minX = s.wx;
-      if (s.wx > maxX) maxX = s.wx;
-      if (s.wz < minZ) minZ = s.wz;
-      if (s.wz > maxZ) maxZ = s.wz;
-      if (s.hw > maxHw) maxHw = s.hw;
-    }
-    const pad = maxHw * 0.95 + 1;
-    return { minX: minX - pad, maxX: maxX + pad, minZ: minZ - pad, maxZ: maxZ + pad };
-  });
+  const { chains: parsedReachChains, bounds: parsedReachBounds } = getParsedReachChains(
+    effectiveReaches, ox, oz, offX, offZ, seaLevel, reachStations,
+  );
   const riverSampleAt = (lx, lz) => {
     if (effInlandWaterAt) {
       const iw = effInlandWaterAt(lx + offX, lz + offZ);
@@ -7306,6 +7327,9 @@ export async function createTradeVessels({
   // Once the wave pass has posed the vessels on the GPU, the CPU stops sampling the swell for those it leaves to it.
   let hasEncodedGpuOnce = false;
   let dirtySyncFlag = false;
+  let cachedReachesRef = null, cachedReachesLen = -1;
+  let cachedPlacesRef = null, cachedPortRef = null, cachedRegionRef = null, cachedBridgesRef = null, cachedHeightsRef = null;
+  let lastTrafficFingerprint = '';
   let lastEnv = { windVec: [8, 0], storm: false, avoidVessels: null };
   const wakeCandPool = Array.from({ length: MAX_TRADE_VESSELS }, () => ({
     dSq: 0,
@@ -8822,7 +8846,89 @@ export async function createTradeVessels({
       const effReaches = (Array.isArray(riverReaches) && riverReaches.length > 0)
         ? riverReaches
         : (Array.isArray(lastContext?.port?.country?.riverReaches) ? lastContext.port.country.riverReaches : []);
-      contextRiverAt = buildReachChannelSampler(effReaches);
+      const reachesChanged = !contextRiverAt || effReaches !== cachedReachesRef || effReaches.length !== cachedReachesLen;
+      if (reachesChanged) {
+        contextRiverAt = buildReachChannelSampler(effReaches);
+        cachedReachesRef = effReaches;
+        cachedReachesLen = effReaches.length;
+      }
+      const ox = origin?.x ?? 0, oz = origin?.z ?? 0;
+      const wOffX = lastContext?.worldOffset?.x ?? 0, wOffZ = lastContext?.worldOffset?.z ?? 0;
+      const fpParts = [
+        snapshot ? 1 : 0,
+        Number.isFinite(snapshot?.day) ? snapshot.day : -1,
+        Math.round(ox * 10), Math.round(oz * 10),
+        Math.round(wOffX * 10), Math.round(wOffZ * 10),
+        effReaches.length, places?.length ?? 0,
+      ];
+      if (Array.isArray(snapshot?.harborFleet)) {
+        fpParts.push('H', snapshot.harborFleet.length);
+        for (let i = 0; i < snapshot.harborFleet.length; i++) {
+          const h = snapshot.harborFleet[i];
+          if (!h) continue;
+          fpParts.push(h.slot ?? i, h.id ?? '', h.shipName ?? '', h.captain?.id ?? '', h.crew?.length ?? 0);
+        }
+      }
+      if (Array.isArray(snapshot?.ships)) {
+        fpParts.push('S', snapshot.ships.length);
+        for (let i = 0; i < snapshot.ships.length; i++) {
+          const s = snapshot.ships[i];
+          if (!s) continue;
+          fpParts.push(
+            s.id ?? i, s.phase ?? '', s.arch ?? s.archetype ?? s.kind ?? '',
+            s.depart ?? '', s.arrive ?? '', s.waited ?? 0, s.tonnes ?? s.qty ?? 0,
+            s.crew?.length ?? 0, s.captain?.id ?? '', s.merchant?.id ?? '', s.berth?.key ?? '',
+            s.from ?? '', s.to ?? '', s.points?.length ?? 0,
+          );
+        }
+      }
+      if (Array.isArray(snapshot?.ferries)) {
+        fpParts.push('F', snapshot.ferries.length);
+        for (let i = 0; i < snapshot.ferries.length; i++) {
+          const f = snapshot.ferries[i];
+          if (!f) continue;
+          fpParts.push(
+            f.id ?? i, f.key ?? '', f.depart ?? '', f.arrive ?? '',
+            f.pilot?.id ?? '', f.crew?.length ?? 0, f.phaseOffset ?? '',
+            f.points?.length ?? 0, f.points?.[0] ?? '', f.points?.[1] ?? '',
+          );
+        }
+      }
+      if (Array.isArray(snapshot?.list)) {
+        for (let i = 0; i < snapshot.list.length; i++) {
+          const c = snapshot.list[i];
+          if (!c || (c.mode !== 'sea' && c.mode !== 'river')) continue;
+          fpParts.push(
+            'L', c.key ?? i, c.mode, c.depart ?? '', c.arrive ?? '',
+            c.qty ?? 0, c.phaseOffset ?? 0, c.points?.length ?? 0, c.points?.[0] ?? '', c.points?.[1] ?? '',
+          );
+        }
+      }
+      if (Array.isArray(snapshot?.riverBoats)) {
+        fpParts.push('R', snapshot.riverBoats.length);
+        for (let i = 0; i < snapshot.riverBoats.length; i++) {
+          const b = snapshot.riverBoats[i];
+          if (!b) continue;
+          fpParts.push(b.id ?? i, b.reach ?? '', b.phase ?? '', b.depart ?? '', b.arrive ?? '', b.pilot?.id ?? '', b.crew?.length ?? 0, b.points?.length ?? 0);
+        }
+      }
+      const nextFp = fpParts.join('|');
+      const sameRefs = !reachesChanged
+        && places === cachedPlacesRef
+        && (lastContext?.port ?? null) === cachedPortRef
+        && (lastContext?.region ?? null) === cachedRegionRef
+        && (lastContext?.bridges ?? null) === cachedBridgesRef
+        && (lastContext?.heights ?? null) === cachedHeightsRef;
+      if (nextFp === lastTrafficFingerprint && sameRefs && routes.length > 0 && vessels.length > 0) {
+        if (Number.isFinite(snapshot?.day)) boardDay = snapshot.day;
+        return;
+      }
+      lastTrafficFingerprint = nextFp;
+      cachedPlacesRef = places;
+      cachedPortRef = lastContext?.port ?? null;
+      cachedRegionRef = lastContext?.region ?? null;
+      cachedBridgesRef = lastContext?.bridges ?? null;
+      cachedHeightsRef = lastContext?.heights ?? null;
       routes = buildTradeVesselRoutes(snapshot, origin, { riverReaches: effReaches, places, ...(lastContext || {}) });
       lastUploadTime = -Infinity;
       lastOrderTime = -Infinity;

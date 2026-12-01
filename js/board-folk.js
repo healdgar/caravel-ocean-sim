@@ -53,6 +53,9 @@ export function isMountedSoul(person, { indigenous = false, crowdCount = 0, rout
 // some run through them: where `blocked(x, z)` says a point stands in one, the way is walked only along its
 // longest stretch in the open, and whoever takes it goes in at that building's wall. Returns the samples (none for
 // a way too short to walk), whether they begin at the door, and whether they reach the far end.
+const LATERAL_PROBE_STRIDE = 4; // 4 * 1.25 m = 5.0 m between full cross-street probes (endpoints & deck/bridge transitions exact)
+const LATERAL_DISTS = Object.freeze([0.75, 1.20, 1.65, 2.10, 2.50]);
+
 function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = null) {
   const samples = [];
   let length = 0;
@@ -60,6 +63,7 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
   const walked = Math.min(length, FOLK_WAY_MOST_M), count = Math.floor(walked / ROUTE_STEP_M) + 1;
   if (count < 3) return { route, samples, fromDoor: true, whole: length <= FOLK_WAY_MOST_M, cut: false };
   const points = new Float64Array(count * 2);
+  let bridgesAt = null;
   let leg = 2, before = 0, span = Math.hypot(route[2] - route[0], route[3] - route[1]), from = 0, to = -1, run = 0;
   for (let i = 0; i < count; i++) {
     const at = i * ROUTE_STEP_M;
@@ -71,38 +75,57 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     const br = bridgeAt?.(x, z);
     if (br) {
       const safeAcross = Math.max(0.25, br.halfWidth - 0.30);
-      if (br.across > safeAcross) {
+      let across = br.across;
+      if (across > safeAcross) {
         const b = br.bridge;
         const ux = b.ux || 0, uz = b.uz || 1;
         const clamped = Math.sign(br.signedAcross || 1) * safeAcross;
         x = b.x + ux * br.signedAlong - uz * clamped;
         z = b.z + uz * br.signedAlong + ux * clamped;
+        across = safeAcross;
       }
+      if (!bridgesAt) bridgesAt = new Array(count);
+      bridgesAt[i] = { y: br.y, halfWidth: br.halfWidth, across };
     }
     points[i * 2] = x;
     points[i * 2 + 1] = z;
     if (blocked?.(x, z)) run = i + 1; else if (i - run > to - from) { from = run; to = i; }
   }
   if (to - from < 2) return { route, samples, fromDoor: false, whole: false, cut: true };
+  const nWalk = to - from + 1;
+  const ys = new Float64Array(nWalk);
+  const deckFlags = onDeckAt || bridgesAt ? new Uint8Array(nWalk) : null;
+  for (let k = 0; k < nWalk; k++) {
+    const idx = from + k;
+    const x = points[idx * 2], z = points[idx * 2 + 1], y0 = heightAt(x, z);
+    ys[k] = y0;
+    if (deckFlags) {
+      const br = bridgesAt ? bridgesAt[idx] : null;
+      if (br && br.y >= y0 - 0.12) deckFlags[k] = 2;
+      else if (onDeckAt?.(x, z)) deckFlags[k] = 1;
+    }
+  }
+  const hasBlocked = typeof blocked === 'function';
   // Measure real walkable lateral half-width AND cross-street terrain slope so villagers & street mounts
   // stand flush on sloped hillside cobblestones even when offset laterally from the street centerline.
-  const lateralInfoAt = (idx, y0) => {
-    const x = points[idx * 2], z = points[idx * 2 + 1];
-    const br = bridgeAt?.(x, z);
-    const onBridge = Boolean(br && br.y >= y0 - 0.12);
-    const onDeck = Boolean(onBridge || onDeckAt?.(x, z));
-    if (onBridge) {
-      const bridgeHw = Math.max(0.32, Math.min(2.25, br.halfWidth - br.across - 0.12));
-      return packRouteHalfWidthSlope(bridgeHw, 0, true);
+  const measureLateral = (k) => {
+    const idx = from + k, y0 = ys[k];
+    const dFlag = deckFlags ? deckFlags[k] : 0;
+    if (dFlag === 2) {
+      const br = bridgesAt[idx];
+      return { hw: Math.max(0.32, Math.min(2.25, br.halfWidth - br.across - 0.12)), slope: 0, onDeck: true };
     }
-    if (typeof blocked !== 'function') return packRouteHalfWidthSlope(FOLK_LANE_M, 0, onDeck);
+    const onDeck = dFlag === 1;
+    if (!hasBlocked) return { hw: FOLK_LANE_M, slope: 0, onDeck };
+    const x = points[idx * 2], z = points[idx * 2 + 1];
     const i0 = Math.max(from, idx - 2), i1 = Math.min(to, idx + 3);
     const dx = points[i1 * 2] - points[i0 * 2], dz = points[i1 * 2 + 1] - points[i0 * 2 + 1];
     const len = Math.hypot(dx, dz) || 1;
     const rx = dz / len, rz = -dx / len;
     const probeSide = (sign) => {
       let clear = FOLK_LANE_M, sampleD = 0, sampleY = y0;
-      for (const dist of [0.75, 1.20, 1.65, 2.10, 2.50]) {
+      for (let d = 0; d < LATERAL_DISTS.length; d++) {
+        const dist = LATERAL_DISTS[d];
         const px = x + rx * sign * dist, pz = z + rz * sign * dist;
         if (blocked(px, pz)) break;
         const py = heightAt(px, pz);
@@ -116,46 +139,101 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     const pos = probeSide(1), neg = probeSide(-1);
     const hw = Math.max(FOLK_LANE_M, Math.min(2.25, Math.min(pos.clear, neg.clear)));
     // Rigid stone quays, piers, and bridges are flat architectural decks (zero cross-slope, zero terrain ground-lift).
-    if (onDeck) return packRouteHalfWidthSlope(hw, 0, true);
+    if (onDeck) return { hw, slope: 0, onDeck: true };
     // Measure cross-street slope right at the walker's actual walkable half-width so curbs/terraces beyond hw never skew footing.
     const probeD = Math.min(hw, 1.65);
     const yPos = heightAt(x + rx * probeD, z + rz * probeD);
     const yNeg = heightAt(x - rx * probeD, z - rz * probeD);
-    const crossSlope = Number.isFinite(yPos) && Number.isFinite(yNeg) && yPos > 0.15 && yNeg > 0.15
+    const slope = Number.isFinite(yPos) && Number.isFinite(yNeg) && yPos > 0.15 && yNeg > 0.15
       ? (yPos - yNeg) / (2 * probeD)
       : (pos.sampleD + neg.sampleD > 0.2 ? (pos.sampleY - neg.sampleY) / (pos.sampleD + neg.sampleD) : 0);
-    return packRouteHalfWidthSlope(hw, crossSlope, false);
+    return { hw, slope, onDeck: false };
   };
-  for (let i = from; i <= to; i++) {
-    const x = points[i * 2], z = points[i * 2 + 1], y0 = heightAt(x, z);
-    samples.push(x, y0, z, lateralInfoAt(i, y0));
+  // Sample lateral clearance/slope at anchor points every LATERAL_PROBE_STRIDE steps (plus endpoints & any
+  // bridge/deck transitions) and linearly interpolate in between — ~4x fewer probes with exact deck/bridge edges.
+  if (!hasBlocked) {
+    for (let k = 0; k < nWalk; k++) {
+      const idx = from + k;
+      const lat = measureLateral(k);
+      samples.push(points[idx * 2], ys[k], points[idx * 2 + 1], packRouteHalfWidthSlope(lat.hw, lat.slope, lat.onDeck));
+    }
+  } else {
+    let anchorK = 0;
+    let anchorLat = measureLateral(0);
+    for (let k = 0; k < nWalk; k++) {
+      const idx = from + k;
+      let lat;
+      if (k === 0) {
+        lat = anchorLat;
+      } else if (k === nWalk - 1 || (deckFlags && (deckFlags[k] !== 0 || deckFlags[k] !== deckFlags[k - 1]))) {
+        anchorK = k;
+        anchorLat = measureLateral(k);
+        lat = anchorLat;
+      } else {
+        let nextK = Math.min(nWalk - 1, anchorK + LATERAL_PROBE_STRIDE);
+        if (deckFlags) {
+          for (let j = k; j < nextK; j++) {
+            if (deckFlags[j] !== 0) { nextK = j; break; }
+          }
+        }
+        if (k >= nextK) {
+          anchorK = k;
+          anchorLat = measureLateral(k);
+          lat = anchorLat;
+        } else {
+          // Lazily measure the span's end anchor once and interpolate through it.
+          const spanEnd = nextK;
+          const endLat = measureLateral(spanEnd);
+          const invSpan = 1 / Math.max(1, spanEnd - anchorK);
+          for (let j = k; j < spanEnd; j++) {
+            const u = (j - anchorK) * invSpan;
+            const jIdx = from + j;
+            const hw = anchorLat.hw + (endLat.hw - anchorLat.hw) * u;
+            const sl = anchorLat.slope + (endLat.slope - anchorLat.slope) * u;
+            samples.push(points[jIdx * 2], ys[j], points[jIdx * 2 + 1], packRouteHalfWidthSlope(hw, sl, anchorLat.onDeck && endLat.onDeck));
+          }
+          anchorK = spanEnd;
+          anchorLat = endLat;
+          k = spanEnd;
+          const eIdx = from + spanEnd;
+          samples.push(points[eIdx * 2], ys[spanEnd], points[eIdx * 2 + 1], packRouteHalfWidthSlope(endLat.hw, endLat.slope, endLat.onDeck));
+          continue;
+        }
+      }
+      samples.push(points[idx * 2], ys[k], points[idx * 2 + 1], packRouteHalfWidthSlope(lat.hw, lat.slope, lat.onDeck));
+    }
   }
   return { route, samples, fromDoor: from === 0, whole: to === count - 1 && length <= FOLK_WAY_MOST_M, cut: from > 0 || to < count - 1 };
 }
 const sameWay = (a, b) => a.length === b.length && a.every((v, k) => v === b[k]);
 
-/**
- * The streets of a port with the model's people on them. `plan` is what the model's `folk` answered; `origin` the
- * middle of the board's ground in the streets' own coordinates; `heightAt(x, z)` the ground there; `base` the port's
- * streets as they were laid (its ways, doors and those who walk between its own buildings), or null.
- */
-export function boardFolkStreets({ plan: asked, origin, heightAt, base = null, kept = null, blocked = null, away = null, indigenous = null, onDeckAt = null, bridgeAt = null }) {
+function prepareFolkState({ plan: asked, origin, heightAt, base = null, kept = null, blocked = null, away = null, indigenous = null, onDeckAt = null, bridgeAt = null }) {
   const isIndigenous = Boolean(indigenous ?? base?.indigenous ?? asked?.indigenous);
   const about = (list) => away?.size ? list.filter((person) => !away.has(person.id)) : list;
   const plan = { ...asked, people: about(asked.people), others: about(asked.others) };
   const own = base?.people > 0 && base.walkers && base.samples ? Math.min(base.people, Math.floor(base.walkers.length / WALKER_WORDS), plan.others.length) : 0;
   const ownSamples = own ? base.samples.length / 4 : 0;
-  const samples = [], ways = [], taken = kept ? new Map() : null;
-  let cut = 0;
-  for (const person of plan.people) {
-    const before = kept?.get(person.id), way = before && sameWay(before.route, person.route) ? before : folkWay(person.route, origin, heightAt, blocked, onDeckAt, bridgeAt);
-    taken?.set(person.id, way);
-    const first = ownSamples + samples.length / 4, count = way.samples.length / 4;
-    if (way.cut) cut++;
-    if (!count) continue;
-    for (let k = 0; k < way.samples.length; k++) samples.push(way.samples[k]);
-    ways.push({ person, first, count, whole: way.whole, fromDoor: way.fromDoor });
-  }
+  return {
+    isIndigenous, plan, origin, heightAt, base, kept, blocked, onDeckAt, bridgeAt,
+    own, ownSamples, samples: [], ways: [], taken: kept ? new Map() : null, cut: 0,
+  };
+}
+
+function stepFolkPerson(state, person) {
+  const before = state.kept?.get(person.id);
+  const way = before && sameWay(before.route, person.route)
+    ? before
+    : folkWay(person.route, state.origin, state.heightAt, state.blocked, state.onDeckAt, state.bridgeAt);
+  state.taken?.set(person.id, way);
+  const first = state.ownSamples + state.samples.length / 4, count = way.samples.length / 4;
+  if (way.cut) state.cut++;
+  if (!count) return;
+  for (let k = 0; k < way.samples.length; k++) state.samples.push(way.samples[k]);
+  state.ways.push({ person, first, count, whole: way.whole, fromDoor: way.fromDoor });
+}
+
+function finalizeFolkStreets(state) {
+  const { isIndigenous, plan, origin, base, kept, own, ownSamples, samples, ways, taken, cut } = state;
   if (kept) { kept.clear(); for (const [id, way] of taken) kept.set(id, way); }
   const people = ways.length + own;
   const buffer = new ArrayBuffer(people * WALKER_WORDS * 4), words = new Uint32Array(buffer), floats = new Float32Array(buffer), souls = new Array(people);
@@ -236,6 +314,42 @@ export function boardFolkStreets({ plan: asked, origin, heightAt, base = null, k
     out.mountSeeds = buildStreetMountSeeds(out, { indigenous: false });
   }
   return out;
+}
+
+/**
+ * The streets of a port with the model's people on them. `plan` is what the model's `folk` answered; `origin` the
+ * middle of the board's ground in the streets' own coordinates; `heightAt(x, z)` the ground there; `base` the port's
+ * streets as they were laid (its ways, doors and those who walk between its own buildings), or null.
+ */
+export function boardFolkStreets(options) {
+  const state = prepareFolkState(options);
+  for (const person of state.plan.people) stepFolkPerson(state, person);
+  return finalizeFolkStreets(state);
+}
+
+/**
+ * Time-sliced asynchronous version of `boardFolkStreets` for live gameplay (`tendFolk`): builds routes across
+ * animation frames in bounded `budgetMs` slices so refreshing 480 residents never blocks rAF or causes a hitch.
+ * Returns `null` if cancelled mid-flight (e.g. port/terrain changed).
+ */
+export async function boardFolkStreetsAsync(options, { budgetMs = 2.5, isCancelled = null } = {}) {
+  const state = prepareFolkState(options);
+  const people = state.plan.people;
+  const yieldSlice = () => new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(resolve);
+    else setTimeout(resolve, 0);
+  });
+  let sliceStart = performance.now();
+  for (let i = 0; i < people.length; i++) {
+    stepFolkPerson(state, people[i]);
+    if (i + 1 < people.length && performance.now() - sliceStart >= budgetMs) {
+      await yieldSlice();
+      if (isCancelled?.()) return null;
+      sliceStart = performance.now();
+    }
+  }
+  if (isCancelled?.()) return null;
+  return finalizeFolkStreets(state);
 }
 
 export { boardFolkStreets as crowdFromBoard };

@@ -117,7 +117,7 @@ import { createBoardArmies } from './board-armies.js';
 import { createBoardLife } from './board-life.js';
 import { BOARD_KEEP_CAREER, forgetKeptBoards, keepBoard, keptBoard } from './board-keep.js';
 import { resolveBakedBoardYear } from './board-model.js';
-import { boardFolkStreets, folkDoing, watchDoing } from './board-folk.js';
+import { boardFolkStreets, boardFolkStreetsAsync, folkDoing, watchDoing } from './board-folk.js';
 import { createFolkCard, folkCardFacts, folkSoulOfTitle } from './folk-card.js';
 import { createBuildingCard } from './building-card.js';
 import { createStoryteller, mateShortlist, storytellerScene } from './storyteller.js';
@@ -1346,7 +1346,14 @@ async function main() {
     if (w === W && h === H) return;
     W = w; H = h;bloomFrameReady=false;bloomZeroCleared=false;
     canvas.width = W; canvas.height = H;
-    for (const t of [colorMS, depthMS, hdrTex, bloomTex, waterCopy,submergedColor,aboveWaterColor,submergedDepth]) t && t.destroy();
+    // Defer GPU render-target destruction until previously submitted frames finish on the GPU so
+    // adaptive resolution steps or window resizes never synchronously drain the Metal/WebGPU queue.
+    const oldTargets=[colorMS,depthMS,hdrTex,bloomTex,waterCopy,submergedColor,aboveWaterColor,submergedDepth].filter(Boolean);
+    if(oldTargets.length){
+      const drop=()=>{for(const t of oldTargets)t.destroy();};
+      if(typeof device.queue?.onSubmittedWorkDone==='function')device.queue.onSubmittedWorkDone().then(drop,drop);
+      else drop();
+    }
     // Refraction blurs and bends whatever these hold, so half size is all they need.
     const captureSize=[Math.max(1,W>>1),Math.max(1,H>>1)];
     submergedColor=device.createTexture({label:'submerged radiance and eye depth',size:captureSize,format:HDR,usage:TU.RENDER_ATTACHMENT|TU.TEXTURE_BINDING});
@@ -5222,13 +5229,18 @@ async function main() {
       if(!turned&&!moved)return;
     }else if(since<(fastEcon?350:FOLK_EYE_WAIT_MS))return;
     folkPlan.asking=true;
-    boardLife.folk(0,{focus:{x,z},most:FOLK_MOST,others:base.people}).then(plan=>{
+    boardLife.folk(0,{focus:{x,z},most:FOLK_MOST,others:base.people}).then(async plan=>{
       if(terrain?.port!==port||townsfolk.port!==port)return;
       const began=performance.now();
       if(folkPlan.keptFor!==base){folkPlan.keptFor=base;folkPlan.kept.clear();folkPlan.solids=townSolids(port);}
       // Whoever stands a post of the port's forts today walks no street.
       const garrison=port.garrison,posted=garrison?.watch?garrison.posted??=new Set(garrison.soldiers.map(s=>s.soul?.id).filter(id=>id!=null)):null,away=firstMate?new Set([...(posted??[]),firstMate.id]):posted;
-      port.streets=boardFolkStreets({plan,origin:region,heightAt:(px,pz)=>terrain.groundSample(px+offset.x,pz+offset.z),onDeckAt:(px,pz)=>terrain.isOnDeckAt?.(px+offset.x,pz+offset.z)??false,bridgeAt:(px,pz)=>terrain.bridgeSurfaceAt?.(px+offset.x,pz+offset.z)??null,base,kept:folkPlan.kept,blocked:folkPlan.solids,away});
+      const nextStreets=await boardFolkStreetsAsync(
+        {plan,origin:region,heightAt:(px,pz)=>terrain.groundSample(px+offset.x,pz+offset.z),onDeckAt:(px,pz)=>terrain.isOnDeckAt?.(px+offset.x,pz+offset.z)??false,bridgeAt:(px,pz)=>terrain.bridgeSurfaceAt?.(px+offset.x,pz+offset.z)??null,base,kept:folkPlan.kept,blocked:folkPlan.solids,away},
+        {budgetMs:2.5,isCancelled:()=>terrain?.port!==port||townsfolk.port!==port},
+      );
+      if(!nextStreets||terrain?.port!==port||townsfolk.port!==port)return;
+      port.streets=nextStreets;
       townsfolk.refresh(port);
       Object.assign(folkPlan,{day:plan.day,x,z,at:performance.now(),laidMs:performance.now()-began,laid:folkPlan.laid+1});
     }).catch(error=>{console.warn('The board\'s townsfolk:',error);folkPlan.at=performance.now();}).finally(()=>{folkPlan.asking=false;});
@@ -5241,13 +5253,15 @@ async function main() {
   function tendCaravans(now){
     const fastEcon=isEconFastForward();
     const urgentMaritime=Boolean(terrain?.tradeVessels?.consumeDirtySync?.());
+    if(urgentMaritime&&boardLife?.state==='alive'&&terrain?.tradeVessels){
+      boardLife.setMaritimeReport?.(terrain.tradeVessels.getMaritimeReport());
+    }
     const checkEvery=fastEcon?8:CARAVAN_CHECK_FRAMES;
     const waitMs=fastEcon?350:CARAVAN_WAIT_MS;
-    if((!urgentMaritime&&caravanPlan.frames++%checkEvery)||caravanPlan.asking||boardLife?.state!=='alive')return;
+    if((caravanPlan.frames++%checkEvery)||caravanPlan.asking||boardLife?.state!=='alive')return;
     const herds=terrain?.herds;
     if(!herds)return;
-    if(!urgentMaritime&&(boardLife.day===caravanPlan.day&&caravanPlan.seen===herds||now-caravanPlan.at<waitMs))return;
-    if(urgentMaritime&&now-caravanPlan.at<(fastEcon?350:750))return;
+    if(boardLife.day===caravanPlan.day&&caravanPlan.seen===herds||now-caravanPlan.at<waitMs)return;
     caravanPlan.asking=true;
     boardLife.caravans().then(answer=>{
       if(terrain?.herds!==herds)return;
@@ -6829,7 +6843,7 @@ async function main() {
     const doAudio=Boolean(interaction)&&sceneAudio.enabled&&sceneAudio.ready&&!document.hidden&&!audioPending&&boat.showProw&&boat.effects!==false&&(frameIndex&7)===0;
     const audioRevision=boat.revision,audioEpoch=hullContactProbe?.epoch??0,audioRequestedAt=performance.now(),audioSimTime=simTime;
     if(doAudio){enc.copyBufferToBuffer(interaction.contacts,0,audioRead,0,72*64);hullContactProbe?.copy(enc,frameIndex);}
-    if(continuumCensus?.idle&&(!continuumCensus.latest||(frameIndex-lastCensusFrame)>=6)){
+    if(continuumCensus?.idle&&(!continuumCensus.latest||(frameIndex-lastCensusFrame)>=12)){
       lastCensusFrame=frameIndex;
       // People, their strand hair and their winter garments across every company, the garrison, the mate, the town and the decks of passing vessels.
       censusPeople.length=0;censusHair.length=0;censusGarments.length=0;censusShips.length=0;censusSources.length=0;

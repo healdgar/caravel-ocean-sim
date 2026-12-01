@@ -2,9 +2,9 @@
 // The model's people as the walkers the GPU walks, and what each says of themselves when asked.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FOLK_WAY_MOST_M, boardFolkStreets, folkDoing, folkRoll, watchDoing } from '../js/board-folk.js';
+import { FOLK_WAY_MOST_M, boardFolkStreets, boardFolkStreetsAsync, folkDoing, folkRoll, watchDoing } from '../js/board-folk.js';
 import { folkCardFacts, folkSoulOfTitle, folkSpeech } from '../js/folk-card.js';
-import { ROUTE_STEP_M, WALKER_WORDS, townSolids } from '../js/town-streets.js';
+import { ROUTE_STEP_M, WALKER_WORDS, bridgeSurfaceAt, townSolids, waterfrontDeckYAt } from '../js/town-streets.js';
 import { townWalkerStride } from '../js/audio.js';
 
 const person = (id, more = {}) => ({ id, name: `Soul ${id}`, surname: 'Soul', sex: id % 2 ? 'f' : 'm', age: 30, role: 'brewer', goal: 'work', there: 'brewing', via: 'Market street',
@@ -301,4 +301,61 @@ test('board folk streets measure real lateral room when obstacles are provided, 
   assert.ok(wide.samples[3] >= 2.0, `open street exposes wide lateral corridor (got ${wide.samples[3]})`);
   const narrow = boardFolkStreets({ plan: asked, origin, heightAt, blocked: (_x, z) => Math.abs(z) > 0.65 });
   assert.ok(narrow.samples[3] <= 0.55, `narrow alley clamps lateral half-width to stay clear of walls (got ${narrow.samples[3]})`);
+});
+
+test('boardFolkStreetsAsync yields across slices with bit-identical output to sync and honors cancellation without mutating kept', async () => {
+  const people = Array.from({ length: 18 }, (_, i) => person(100 + i, {
+    route: [i * 2, 0, i * 2 + 80, (i % 3) * 15],
+    open: i % 2 === 0,
+  }));
+  const asked = plan(people, [{ id: 901, name: 'Inês Costa', surname: 'Costa', sex: 'f', age: 34, role: 'baker' }]);
+  const origin = { x: 400, z: -200 };
+  const heightAt = (x, z) => 2.5 + Math.sin(x * 0.02) * 0.6 + Math.cos(z * 0.02) * 0.4;
+  const blocked = (x, z) => Math.abs(x - 440) < 3 && Math.abs(z + 200) < 3;
+  const base = ownStreets();
+
+  const keptSync = new Map();
+  const syncOut = boardFolkStreets({ plan: asked, origin, heightAt, blocked, base, kept: keptSync });
+
+  const keptAsync = new Map();
+  const asyncOut = await boardFolkStreetsAsync(
+    { plan: asked, origin, heightAt, blocked, base, kept: keptAsync },
+    { budgetMs: 0 },
+  );
+  assert.ok(asyncOut, 'async folk build resolves when not cancelled');
+  assert.equal(asyncOut.people, syncOut.people);
+  assert.deepEqual(asyncOut.folk, syncOut.folk);
+  assert.deepEqual([...new Uint32Array(asyncOut.walkers.buffer)], [...new Uint32Array(syncOut.walkers.buffer)]);
+  assert.deepEqual([...asyncOut.samples], [...syncOut.samples]);
+  assert.deepEqual([...keptAsync.keys()], [...keptSync.keys()]);
+
+  const untouchedKept = new Map([[777, { route: [0, 0, 10, 0], samples: [] }]]);
+  let checks = 0;
+  const cancelled = await boardFolkStreetsAsync(
+    { plan: asked, origin, heightAt, blocked, base, kept: untouchedKept },
+    { budgetMs: 0, isCancelled: () => ++checks >= 2 },
+  );
+  assert.equal(cancelled, null, 'cancelled async folk build returns null');
+  assert.deepEqual([...untouchedKept.keys()], [777], 'cancellation leaves kept cache untouched');
+});
+
+test('spatial grids for waterfrontDeckYAt and bridgeSurfaceAt match geometry and respect live bridge collapse', () => {
+  const waterfront = [
+    { kind: 'quay', x: 100, y: 0.4, z: -200, width: 20, length: 10, yaw: 0, deck: 1.8 },
+    { kind: 'pier', x: 120, y: 0.2, z: -195, width: 6, length: 30, yaw: Math.PI / 2, deck: 2.3 },
+    { kind: 'careening', x: 70, y: 0.0, z: -200, width: 12, length: 18, yaw: 0, deck: null },
+  ];
+  assert.equal(waterfrontDeckYAt(100, -200, waterfront), 2.2);
+  assert.equal(waterfrontDeckYAt(109, -195, waterfront), 2.5, 'overlapping higher pier deck wins');
+  assert.equal(waterfrontDeckYAt(70, -200, waterfront), -Infinity, 'solid shed without deck returns -Infinity');
+  assert.equal(waterfrontDeckYAt(5000, 5000, waterfront), -Infinity, 'far out-of-bounds fast-rejects');
+
+  const bridges = [
+    { x: 300, z: -500, ux: 1, uz: 0, length: 24, halfWidth: 2.2, deckY: 4.0, isStone: true, collapsed: false, ramps: { neg: { run: 6, drop: 2 }, pos: { run: 6, drop: 2 } } },
+  ];
+  const intact = bridgeSurfaceAt(300, -500, bridges);
+  assert.ok(intact && Math.abs(intact.y - 4.10) < 1e-6, 'intact stone bridge returns deck top');
+  assert.equal(bridgeSurfaceAt(-4000, 3000, bridges), null, 'far bridge query fast-rejects');
+  bridges[0].collapsed = true;
+  assert.equal(bridgeSurfaceAt(300, -500, bridges), null, 'collapsed flag is checked live even with cached spatial grid');
 });

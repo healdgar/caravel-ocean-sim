@@ -165,9 +165,11 @@ test('hilly camera panning keeps texel grid, height, and depth locked via relief
   assert.ok(LAND_SHADOW_RELIEF_SPANS.length >= 4);
 });
 
-test('continuum shadow masks hash world-anchored light texels (never v.position.xy), decouple land shadow cuts from camera turns, and avoid mixed-triangle canvas spikes', () => {
+test('continuum shadow masks hash world-anchored light texels (never v.position.xy), decouple land shadow cuts from camera turns/focal while coupling to shared budget, and avoid mixed-triangle canvas spikes', () => {
   const selectCode = continuumModuleWGSL({ pass: 'select' });
-  assert.match(selectCode, /let viewShadowErr=select\(CONTINUUM_SHADOW_COARSER\*pixels\*away\/focal,0\.0,SH\.texel\.z>0\.5\);/);
+  assert.match(selectCode, /let lightShadowErr=\(CONTINUUM_SHADOW_TEXELS\*SH\.texel\.x\/lightPerspective\)\*shadowBudgetScale;/);
+  assert.match(selectCode, /let viewShadowErr=select\(CONTINUUM_SHADOW_COARSER\*pixels\*away\/focal,CONTINUUM_SHADOW_COARSER\*shadowBasePx\*away\/360\.0,SH\.texel\.z>0\.5\);/);
+  assert.match(selectCode, /let splatErr=min\(basePixels,CONTINUUM_BASE_PIXEL_ERROR\*1\.5\);/, 'octahedral card and splat handoffs stay Nyquist-bounded when livePixelError rises');
 
   const forestShadow = continuumModuleWGSL({ pass: 'shadow', material: forestContinuumMaterial('') });
   assert.match(forestShadow, /@location\(2\) shadowCell:vec2f/);

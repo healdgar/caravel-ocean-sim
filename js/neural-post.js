@@ -236,6 +236,18 @@ export async function createNeuralLightPass({
     }
   }
 
+  const pendingRetire = new Set();
+  const retireResource = (fn) => {
+    if (typeof device.queue?.onSubmittedWorkDone === 'function') {
+      const run = () => { if (!pendingRetire.delete(run)) return; fn(); };
+      pendingRetire.add(run);
+      device.queue.onSubmittedWorkDone().then(run, run);
+    } else {
+      fn();
+    }
+  };
+  const flushRetired = () => { for (const run of [...pendingRetire]) run(); };
+
   function resize(args) {
     const { width: w, height: h } = args;
     if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1) {
@@ -252,7 +264,8 @@ export async function createNeuralLightPass({
       wgX = Math.ceil(qw / 8);
       wgY = Math.ceil(qh / 8);
 
-      featBuf?.destroy();
+      const oldResources = [featBuf, guideTex[0], guideTex[1], lightTex[0], lightTex[1]].filter(Boolean);
+      if (oldResources.length) retireResource(() => { for (const r of oldResources) r.destroy(); });
       featBuf = device.createBuffer({
         label: 'neural stem features',
         size: Math.max(24, qw * qh * 24),
@@ -261,8 +274,6 @@ export async function createNeuralLightPass({
 
       const texUsage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
       for (let i = 0; i < 2; i++) {
-        guideTex[i]?.destroy();
-        lightTex[i]?.destroy();
         guideTex[i] = device.createTexture({
           label: `neural guide ${i}`,
           size: [qw, qh],
@@ -431,6 +442,7 @@ export async function createNeuralLightPass({
   }
 
   function destroy() {
+    flushRetired();
     featBuf?.destroy();
     featBuf = null;
     for (let i = 0; i < 2; i++) {

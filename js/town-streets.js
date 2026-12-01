@@ -51,58 +51,139 @@ export function unpackRouteHalfWidthSlope(raw) {
   const v = Math.round(raw - 16);
   return [(v & 511) * 0.01, ((v >>> 9) & 2047) * 0.001 - 0.5, (v >>> 20) !== 0];
 }
-// Walkable architectural top height of any stone quay or timber pier in `waterfront` at `(x, z)`, or -Infinity if none.
-export function waterfrontDeckYAt(x, z, waterfront) {
-  if (!waterfront?.length) return -Infinity;
-  let best = -Infinity;
+// Lazy 2D spatial grids for waterfront deck and bridge surface queries so high-frequency callers
+// (terrain.groundSample, terrain.isOnDeckAt, board-folk route sampling, herds, armies) run in O(1)
+// with fast global AABB rejection instead of scanning every quay/pier/bridge linearly on every probe.
+const DECK_GRID_CELL_M = 32;
+const BRIDGE_GRID_CELL_M = 48;
+const GRID_KEY_OFF = 33554432; // 2^25 (~1e9 m at 32 m cells; 2^26 * 2^26 = 2^52 < MAX_SAFE_INTEGER)
+const GRID_KEY_STRIDE = 67108864;
+const deckGridKey = (cx, cz) => (cx + GRID_KEY_OFF) * GRID_KEY_STRIDE + (cz + GRID_KEY_OFF);
+const waterfrontDeckCache = new WeakMap();
+function waterfrontDeckIndex(waterfront) {
+  let cached = waterfrontDeckCache.get(waterfront);
+  if (cached && cached.len === waterfront.length) return cached;
+  const cells = new Map();
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, count = 0;
   for (let i = 0; i < waterfront.length; i++) {
     const inst = waterfront[i];
     if (!inst || inst.deck == null) continue;
     const hw = (inst.width || 0) * 0.5 + 0.16;
     const hl = (inst.length || 0) * 0.5 + 0.18;
-    const dx = x - inst.x, dz = z - inst.z;
-    if (dx * dx + dz * dz > (hw + hl) * (hw + hl)) continue;
-    const c = Math.cos(inst.yaw ?? 0), s = Math.sin(inst.yaw ?? 0);
-    const lx = dx * c - dz * s, lz = dx * s + dz * c;
-    if (Math.abs(lx) <= hw && Math.abs(lz) <= hl) {
-      const top = (inst.y || 0) + inst.deck;
-      if (top > best) best = top;
+    const r = hw + hl;
+    const x = inst.x || 0, z = inst.z || 0;
+    const yaw = inst.yaw ?? 0;
+    const rec = { x, z, hw, hl, r2: r * r, c: Math.cos(yaw), s: Math.sin(yaw), top: (inst.y || 0) + inst.deck };
+    if (x - r < minX) minX = x - r;
+    if (x + r > maxX) maxX = x + r;
+    if (z - r < minZ) minZ = z - r;
+    if (z + r > maxZ) maxZ = z + r;
+    const x0 = Math.floor((x - r) / DECK_GRID_CELL_M), x1 = Math.floor((x + r) / DECK_GRID_CELL_M);
+    const z0 = Math.floor((z - r) / DECK_GRID_CELL_M), z1 = Math.floor((z + r) / DECK_GRID_CELL_M);
+    for (let cz = z0; cz <= z1; cz++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        const k = deckGridKey(cx, cz);
+        let bucket = cells.get(k);
+        if (!bucket) { bucket = []; cells.set(k, bucket); }
+        bucket.push(rec);
+      }
     }
+    count++;
+  }
+  cached = { len: waterfront.length, count, minX, maxX, minZ, maxZ, cells };
+  waterfrontDeckCache.set(waterfront, cached);
+  return cached;
+}
+// Walkable architectural top height of any stone quay or timber pier in `waterfront` at `(x, z)`, or -Infinity if none.
+export function waterfrontDeckYAt(x, z, waterfront) {
+  if (!waterfront?.length) return -Infinity;
+  const idx = waterfrontDeckIndex(waterfront);
+  if (!idx.count || x < idx.minX || x > idx.maxX || z < idx.minZ || z > idx.maxZ) return -Infinity;
+  const bucket = idx.cells.get(deckGridKey(Math.floor(x / DECK_GRID_CELL_M), Math.floor(z / DECK_GRID_CELL_M)));
+  if (!bucket) return -Infinity;
+  let best = -Infinity;
+  for (let i = 0; i < bucket.length; i++) {
+    const rec = bucket[i];
+    const dx = x - rec.x, dz = z - rec.z;
+    if (dx * dx + dz * dz > rec.r2) continue;
+    const lx = dx * rec.c - dz * rec.s, lz = dx * rec.s + dz * rec.c;
+    if (Math.abs(lx) <= rec.hw && Math.abs(lz) <= rec.hl && rec.top > best) best = rec.top;
   }
   return best;
+}
+const bridgeGridCache = new WeakMap();
+function bridgeGridIndex(bridges) {
+  let cached = bridgeGridCache.get(bridges);
+  if (cached && cached.len === bridges.length) return cached;
+  const cells = new Map();
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, count = 0;
+  for (let i = 0; i < bridges.length; i++) {
+    const b = bridges[i];
+    if (!b || !Number.isFinite(b.deckY)) continue;
+    const ux = b.ux || 0, uz = b.uz || 1;
+    const halfLen = (b.length || 12) * 0.5;
+    const maxRampRun = Math.max(b.ramps?.neg?.run || 0, b.ramps?.pos?.run || 0, 2.0);
+    const bound = halfLen + maxRampRun + 3.0;
+    const deckTopOff = b.isStone ? 0.10 : 0.06;
+    const railInset = b.isStone ? 0.42 : 0.24;
+    const deckHalfW = Math.max(0.85, (b.halfWidth || 1.6) - (b.isStone ? 0.05 : 0.08));
+    const rec = {
+      b, ux, uz, halfLen, bound, deckTopOff,
+      halfWidth: Math.max(0.45, (b.halfWidth || 1.6) - railInset),
+      deckHalfW,
+    };
+    const bx = b.x || 0, bz = b.z || 0;
+    if (bx - bound < minX) minX = bx - bound;
+    if (bx + bound > maxX) maxX = bx + bound;
+    if (bz - bound < minZ) minZ = bz - bound;
+    if (bz + bound > maxZ) maxZ = bz + bound;
+    const x0 = Math.floor((bx - bound) / BRIDGE_GRID_CELL_M), x1 = Math.floor((bx + bound) / BRIDGE_GRID_CELL_M);
+    const z0 = Math.floor((bz - bound) / BRIDGE_GRID_CELL_M), z1 = Math.floor((bz + bound) / BRIDGE_GRID_CELL_M);
+    for (let cz = z0; cz <= z1; cz++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        const k = deckGridKey(cx, cz);
+        let bucket = cells.get(k);
+        if (!bucket) { bucket = []; cells.set(k, bucket); }
+        bucket.push(rec);
+      }
+    }
+    count++;
+  }
+  cached = { len: bridges.length, count, minX, maxX, minZ, maxZ, cells };
+  bridgeGridCache.set(bridges, cached);
+  return cached;
 }
 // Physical deck & sloped approach-ramp surface query matching rendered 3D geometry in js/old-world-works.js
 // (WORKS_FOOTBRIDGE, WORKS_FOOTBRIDGE_RAMP, WORKS_STONE_BRIDGE, WORKS_STONE_BRIDGE_RAMP) 1:1.
 export function bridgeSurfaceAt(wx, wz, bridges) {
   if (!bridges || !bridges.length) return null;
+  const idx = bridgeGridIndex(bridges);
+  if (!idx.count || wx < idx.minX || wx > idx.maxX || wz < idx.minZ || wz > idx.maxZ) return null;
+  const bucket = idx.cells.get(deckGridKey(Math.floor(wx / BRIDGE_GRID_CELL_M), Math.floor(wz / BRIDGE_GRID_CELL_M)));
+  if (!bucket) return null;
   let best = null;
-  for (const b of bridges) {
-    if (!b || b.collapsed || !Number.isFinite(b.deckY)) continue;
-    const ux = b.ux || 0, uz = b.uz || 1;
-    const halfLen = (b.length || 12) * 0.5;
-    const maxRampRun = Math.max(b.ramps?.neg?.run || 0, b.ramps?.pos?.run || 0, 2.0);
+  for (let i = 0; i < bucket.length; i++) {
+    const rec = bucket[i];
+    const b = rec.b;
+    if (b.collapsed) continue;
     const dx = wx - b.x, dz = wz - b.z;
-    const bound = halfLen + maxRampRun + 3.0;
-    if (Math.abs(dx) > bound || Math.abs(dz) > bound) continue;
-    const signedAlong = dx * ux + dz * uz;
+    if (Math.abs(dx) > rec.bound || Math.abs(dz) > rec.bound) continue;
+    const signedAlong = dx * rec.ux + dz * rec.uz;
     const along = Math.abs(signedAlong);
-    const signedAcross = -dx * uz + dz * ux;
+    const signedAcross = -dx * rec.uz + dz * rec.ux;
     const across = Math.abs(signedAcross);
-    const deckTopOff = b.isStone ? 0.10 : 0.06;
-    const railInset = b.isStone ? 0.42 : 0.24;
-    const deckHalfW = Math.max(0.85, (b.halfWidth || 1.6) - (b.isStone ? 0.05 : 0.08));
-    if (across > deckHalfW + 0.28) continue;
+    if (across > rec.deckHalfW + 0.28) continue;
 
     let y = -Infinity;
     const endRamp = signedAlong >= 0 ? b.ramps?.pos : b.ramps?.neg;
-    const s = along - halfLen;
-    if (along <= halfLen) {
+    const s = along - rec.halfLen;
+    if (along <= rec.halfLen) {
       // Main span deck top (wooden planks +0.06 m, stone paving +0.10 m); small outer apron when no ramp overlaps.
-      y = (!b.isStone && !endRamp && along > halfLen - 1.05) ? (b.deckY - 0.02) : (b.deckY + deckTopOff);
+      y = (!b.isStone && !endRamp && along > rec.halfLen - 1.05) ? (b.deckY - 0.02) : (b.deckY + rec.deckTopOff);
     }
     if (endRamp && s >= -0.35 && s <= endRamp.run + 0.65) {
       const tRamp = Math.max(0, Math.min(1.06, (s + 0.25) / Math.max(0.5, endRamp.run)));
-      const rampY = b.deckY + deckTopOff - tRamp * endRamp.drop;
+      const rampY = b.deckY + rec.deckTopOff - tRamp * endRamp.drop;
       if (rampY > y) y = rampY;
     } else if (!endRamp && s > 0 && s <= 1.6) {
       // Short smooth threshold onto graded earthen embankment when no physical ramp was required.
@@ -113,8 +194,8 @@ export function bridgeSurfaceAt(wx, wz, bridges) {
       best = {
         y,
         bridge: b,
-        halfWidth: Math.max(0.45, (b.halfWidth || 1.6) - railInset),
-        deckHalfWidth: deckHalfW,
+        halfWidth: rec.halfWidth,
+        deckHalfWidth: rec.deckHalfW,
         signedAlong,
         signedAcross,
         across,
