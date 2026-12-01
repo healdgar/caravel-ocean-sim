@@ -913,22 +913,53 @@ export async function createLivestockHerds({
   let streetMounts = { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0 };
   // HerdConfig: count, a spare word, boardDay, daysPerSecond.
   const clock = new ArrayBuffer(16), clockU = new Uint32Array(clock), clockF = new Float32Array(clock);
+  let clockDirty = true, lastClockDay = NaN, lastClockRate = NaN;
+
+  const pendingRetire = new Set();
+  const retireResource = (fn, immediate = false) => {
+    if (!immediate && typeof device.queue?.onSubmittedWorkDone === 'function') {
+      const run = () => { if (!pendingRetire.delete(run)) return; fn(); };
+      pendingRetire.add(run);
+      device.queue.onSubmittedWorkDone().then(run, run);
+    } else {
+      fn();
+    }
+  };
+  const flushRetired = () => { for (const run of [...pendingRetire]) run(); };
+  const makeStepGroup = (cfg, seeds, animals, routes) => device.createBindGroup({
+    label: 'livestock step',
+    layout: pipelines.step.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: frameUBO } },
+      { binding: 1, resource: { buffer: landUniform } },
+      { binding: 2, resource: { buffer: nearDomain } },
+      { binding: 3, resource: elevation.createView() },
+      { binding: 4, resource: { buffer: cfg } },
+      { binding: 5, resource: { buffer: seeds } },
+      { binding: 6, resource: { buffer: animals.records } },
+      { binding: 7, resource: { buffer: animals.poses } },
+      { binding: 8, resource: { buffer: atlas.rig } },
+      { binding: 9, resource: { buffer: routes } },
+      { binding: 10, resource: { buffer: shotsBuf } },
+      { binding: 11, resource: { buffer: fatesBuf } },
+      // The ground the land draws, which a beast is drawn standing on (js/continuum-ground.js).
+      { binding: 12, resource: continuumGroundView(device) },
+      { binding: 13, resource: { buffer: avoidBuf } },
+      { binding: 14, resource: { buffer: worldBodies.buffer } },
+      { binding: 15, resource: { buffer: seenBuf } },
+    ],
+  });
 
   function releaseState(immediate = false) {
     if (!state) return;
     const old = state;
     state = null;
-    const drop = () => {
+    retireResource(() => {
       old.seeds.destroy();
       old.routes.destroy();
       old.cfg.destroy();
       old.animals.destroy();
-    };
-    if (!immediate && typeof device.queue?.onSubmittedWorkDone === 'function') {
-      device.queue.onSubmittedWorkDone().then(drop).catch(() => {});
-    } else {
-      drop();
-    }
+    }, immediate);
   }
 
   function rebuildGroups() {
@@ -994,7 +1025,6 @@ export async function createLivestockHerds({
     }
   }
   function install() {
-    releaseState();
     const herdData = pastureHerds;
     const rawCount = herdData?.length ? Math.floor(herdData.length / HERD_SEED_FLOATS) : 0;
     const caravanSeedCount = Math.floor(travellers.seeds.length / HERD_SEED_FLOATS);
@@ -1006,7 +1036,19 @@ export async function createLivestockHerds({
     const pastureCount = Math.min(rawPasture, Math.max(0, MAX_HERDS - travelCount));
     const count = pastureCount + travelCount;
     worldBodies.setHerdCount(count);
-    if (!count) return;
+    if (!count) {
+      if (state) {
+        state.count = 0;
+        state.pastureCount = 0;
+        state.caravanCount = 0;
+        state.mountCount = 0;
+        state.cpuSeeds = new Float32Array(0);
+        state.cpuRoutes = travellers.routes;
+        state.reach = null;
+        state.animals.setCount(0);
+      }
+      return;
+    }
 
     const baseRouteVec4s = Math.floor(travellers.routes.length / 4);
     let combinedRoutes = travellers.routes;
@@ -1027,37 +1069,60 @@ export async function createLivestockHerds({
       }
     }
 
-    const seeds = mkBuf('livestock seeds', sliceData, B.STORAGE);
-    const routes = mkBuf('caravan routes', combinedRoutes, B.STORAGE);
     clockU[0] = count;
+    // Reuse persistent GPU buffers & animal continuum scene whenever existing capacity fits, updating via writeBuffer
+    // instead of tearing down and recreating the scene on every townsfolk/street-mount refresh or caravan day turn.
+    if (state && count <= state.animalsCap) {
+      let rebindStep = false;
+      if (sliceData.byteLength <= state.seeds.size) {
+        device.queue.writeBuffer(state.seeds, 0, sliceData);
+      } else {
+        const oldSeeds = state.seeds;
+        const nextBytes = Math.max(16, state.animalsCap * HERD_SEED_FLOATS * 4);
+        const nextSeeds = device.createBuffer({ label: 'livestock seeds', size: nextBytes, usage: B.STORAGE | B.COPY_DST });
+        device.queue.writeBuffer(nextSeeds, 0, sliceData);
+        state.seeds = nextSeeds;
+        retireResource(() => oldSeeds.destroy());
+        rebindStep = true;
+      }
+      if (combinedRoutes.byteLength <= state.routes.size) {
+        if (combinedRoutes.byteLength) device.queue.writeBuffer(state.routes, 0, combinedRoutes);
+      } else {
+        const oldRoutes = state.routes;
+        const nextBytes = Math.max(16, Math.ceil(Math.max(combinedRoutes.byteLength, state.routes.size * 1.5) / 16) * 16);
+        const nextRoutes = device.createBuffer({ label: 'caravan routes', size: nextBytes, usage: B.STORAGE | B.COPY_DST });
+        device.queue.writeBuffer(nextRoutes, 0, combinedRoutes);
+        state.routes = nextRoutes;
+        retireResource(() => oldRoutes.destroy());
+        rebindStep = true;
+      }
+      device.queue.writeBuffer(state.cfg, 0, clock);
+      clockDirty = false;
+      state.animals.setCount(count);
+      state.count = count;
+      state.pastureCount = pastureCount;
+      state.caravanCount = caravanCount;
+      state.mountCount = mountCount;
+      state.cpuSeeds = sliceData;
+      state.cpuRoutes = combinedRoutes;
+      state.reach = null;
+      if (rebindStep) state.stepGroup = makeStepGroup(state.cfg, state.seeds, state.animals, state.routes);
+      return;
+    }
+
+    releaseState();
+    const animalsCap = Math.min(MAX_HERDS, Math.max(count, Math.ceil(count * 1.35) + 48));
+    const seedsBytes = Math.max(16, animalsCap * HERD_SEED_FLOATS * 4);
+    const seeds = device.createBuffer({ label: 'livestock seeds', size: seedsBytes, usage: B.STORAGE | B.COPY_DST });
+    device.queue.writeBuffer(seeds, 0, sliceData);
+    const routes = mkBuf('caravan routes', combinedRoutes, B.STORAGE);
     const cfg = mkBuf('livestock config', clock, B.UNIFORM);
+    clockDirty = false;
     // Every beast's record and joints, which the step writes and the one cut reads.
-    const animals = createAnimalScene({ device, atlas, programs: pipelines.programs, view: pipelines.view, count, types: herdTypes, frame: frameUBO, shadowUniform: landShadowUniform, samples, label: 'livestock', profile: 'animals' });
+    const animals = createAnimalScene({ device, atlas, programs: pipelines.programs, view: pipelines.view, count: animalsCap, types: herdTypes, frame: frameUBO, shadowUniform: landShadowUniform, samples, label: 'livestock', profile: 'animals' });
     animals.setCount(count);
 
-    const stepGroup = device.createBindGroup({
-      label: 'livestock step',
-      layout: pipelines.step.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: frameUBO } },
-        { binding: 1, resource: { buffer: landUniform } },
-        { binding: 2, resource: { buffer: nearDomain } },
-        { binding: 3, resource: elevation.createView() },
-        { binding: 4, resource: { buffer: cfg } },
-        { binding: 5, resource: { buffer: seeds } },
-        { binding: 6, resource: { buffer: animals.records } },
-        { binding: 7, resource: { buffer: animals.poses } },
-        { binding: 8, resource: { buffer: atlas.rig } },
-        { binding: 9, resource: { buffer: routes } },
-        { binding: 10, resource: { buffer: shotsBuf } },
-        { binding: 11, resource: { buffer: fatesBuf } },
-        // The ground the land draws, which a beast is drawn standing on (js/continuum-ground.js).
-        { binding: 12, resource: continuumGroundView(device) },
-        { binding: 13, resource: { buffer: avoidBuf } },
-        { binding: 14, resource: { buffer: worldBodies.buffer } },
-        { binding: 15, resource: { buffer: seenBuf } },
-      ],
-    });
+    const stepGroup = makeStepGroup(cfg, seeds, animals, routes);
     const seenGroup = device.createBindGroup({
       label: 'livestock seen',
       layout: pipelines.seen.getBindGroupLayout(0),
@@ -1071,6 +1136,7 @@ export async function createLivestockHerds({
 
     state = {
       count,
+      animalsCap,
       pastureCount,
       caravanCount,
       mountCount,
@@ -1080,6 +1146,7 @@ export async function createLivestockHerds({
       animals,
       cpuSeeds: sliceData,
       cpuRoutes: combinedRoutes,
+      reach: null,
       stepGroup,
       seenGroup,
       viewGroup: null,
@@ -1088,7 +1155,7 @@ export async function createLivestockHerds({
   }
 
   function watchShot(from, to, best, projectile = null, land = null) {
-    if (!state || !from || !to) return null;
+    if (!state || !state.count || !from || !to) return null;
     const maxFrac = best && Number.isFinite(best.fraction) ? Math.max(0, Math.min(1, best.fraction)) : 1;
     const end = [
       from[0] + (to[0] - from[0]) * maxFrac,
@@ -1168,8 +1235,14 @@ export async function createLivestockHerds({
       if (Number.isFinite(seconds)) simClockSec = seconds;
     },
     setBoardClock(day, daysPerSecond) {
-      clockF[2] = Number.isFinite(day) ? day : 0;
-      clockF[3] = Number.isFinite(daysPerSecond) ? Math.max(0, daysPerSecond) : 0;
+      const nextDay = Number.isFinite(day) ? day : 0;
+      const nextRate = Number.isFinite(daysPerSecond) ? Math.max(0, daysPerSecond) : 0;
+      if (nextDay === lastClockDay && nextRate === lastClockRate) return;
+      lastClockDay = nextDay;
+      lastClockRate = nextRate;
+      clockF[2] = nextDay;
+      clockF[3] = nextRate;
+      clockDirty = true;
     },
     rebind(nextResources) {
       activeResources = nextResources;
@@ -1178,9 +1251,10 @@ export async function createLivestockHerds({
     encode(pass, timeSeconds = null) {
       if (Number.isFinite(timeSeconds)) simClockSec = timeSeconds;
       if (astray.size) herdAstraySettle(astray, cpuFates, simClockSec);
-      if (!state) return;
-      if (travellers.seeds.length || streetMounts.seeds.length) {
+      if (!state || !state.count) return;
+      if ((travellers.seeds.length || streetMounts.seeds.length) && clockDirty) {
         device.queue.writeBuffer(state.cfg, 8, clock, 8, 8);
+        clockDirty = false;
       }
       const pendingCount = Math.min(HERD_SHOT_LIMIT, shotFlights.size);
       if (pendingCount > 0 || shotsSentLastFrame > 0) {
@@ -1217,22 +1291,23 @@ export async function createLivestockHerds({
     },
     // The view's four lists, one pipeline.
     draw(pass) {
-      if (!state) return;
+      if (!state || !state.count) return;
       state.animals.draw(pass, state.viewGroup, cloudGroup);
     },
     // The main pass's indirect draws for the continuum census (js/continuum-census.js).
-    continuumDraws() { return state ? state.animals.continuumDraws() : []; },
+    continuumDraws() { return state && state.count ? state.animals.continuumDraws() : []; },
     // The beasts' scene of the one cut: their records, joints and the lists the cut fills.
     get animals() { return state?.animals ?? null; },
     // The beasts' cut for the land's shadow map, by the one cut's shadow program.
     drawShadow(pass) {
-      if (!state) return;
+      if (!state || !state.count) return;
       state.animals.drawShadow(pass);
     },
     destroy() {
-      ACTIVE_HERDS_BY_DEVICE.delete(device);
+      if (ACTIVE_HERDS_BY_DEVICE.get(device) === api) ACTIVE_HERDS_BY_DEVICE.delete(device);
       worldBodies.setHerdCount(0);
       releaseState(true);
+      flushRetired();
       shotsBuf.destroy();
       fatesBuf.destroy();
       avoidBuf.destroy();

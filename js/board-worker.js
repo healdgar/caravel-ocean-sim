@@ -21,6 +21,12 @@ const BOARD_WORKER_PUMP = `
   const keeper=BOARD_MODEL.serve((message,transfer)=>self.postMessage(message,transfer));
   self.onmessage=async(event)=>{
     const data=event.data;
+    if(data&&data.shutdown){
+      try{if(keeper&&typeof keeper==='object')keeper.closed=true;}catch{}
+      try{if(typeof GPU_SIM==='object'&&GPU_SIM&&typeof GPU_SIM.destroy==='function')GPU_SIM.destroy();}catch{}
+      try{self.postMessage({shutdownAck:true});}catch{}
+      return;
+    }
     if(data&&data.protocol===1){keeper.receive(data);return;}
     const {id,hook,args}=data;
     try{
@@ -64,12 +70,24 @@ export async function openBoardWorker(request, { world = null, fetchImpl = fetch
   const program = await loadBoardProgram(fetchImpl);
   const url = URL.createObjectURL(new Blob([BOARD_WORKER_SHIM, boardPrefix(world ? { ...request, heights: null } : request, program.name), program.text, BOARD_WORKER_PUMP], { type: 'text/javascript' }));
   const worker = new Worker(url, { name: 'board' });
+  const CLOSE_TIMEOUT_MS = 150;
   const waiting = new Map(), asked = new Map(), on = { view: null, clock: null, session: null, progress: null, fault: null };
-  let next = 1, sequence = 0, closed = false;
+  let next = 1, sequence = 0, closed = false, terminated = false, closeTimer = null, resolveClose = null;
+  const closeDone = new Promise((resolve) => { resolveClose = resolve; });
+  const finishClose = () => {
+    if (terminated) return;
+    terminated = true;
+    if (closeTimer !== null) { clearTimeout(closeTimer); closeTimer = null; }
+    worker.terminate();
+    URL.revokeObjectURL(url);
+    resolveClose?.();
+  };
   const failAll = (error) => { for (const wait of [...waiting.values(), ...asked.values()]) wait.reject(error); waiting.clear(); asked.clear(); };
   const up = new Promise((resolve, reject) => {
     worker.onmessage = (event) => {
       const data = event.data;
+      if (data?.shutdownAck) { finishClose(); return; }
+      if (closed) return;
       if (data.ready) { resolve(data.version); return; }
       if (data.protocol === 1) {
         if (data.type) {
@@ -90,6 +108,7 @@ export async function openBoardWorker(request, { world = null, fetchImpl = fetch
       if (data.error) wait.reject(new Error(data.error)); else wait.resolve(data.result);
     };
     worker.onerror = (event) => {
+      if (closed) { finishClose(); return; }
       const error = new Error(`The board's model failed: ${event.message || 'unknown error'}`);
       reject(error); failAll(error);
     };
@@ -101,11 +120,14 @@ export async function openBoardWorker(request, { world = null, fetchImpl = fetch
     const id = ++sequence;
     return new Promise((resolve, reject) => { asked.set(id, { resolve, reject }); worker.postMessage({ protocol: 1, id, type, payload }, transfer); });
   }
-  const call = (hook, args) => up.then(() => new Promise((resolve, reject) => {
-    const id = next++;
-    waiting.set(id, { resolve, reject });
-    worker.postMessage({ id, hook, args });
-  }));
+  const call = (hook, args) => up.then(() => {
+    if (closed) return Promise.reject(new Error('closed'));
+    return new Promise((resolve, reject) => {
+      const id = next++;
+      waiting.set(id, { resolve, reject });
+      worker.postMessage({ id, hook, args });
+    });
+  });
   const ready = up.then(() => {
     const bytes = world ? (world instanceof Uint8Array ? world : new Uint8Array(world)) : null;
     return ask('init', { seed: request.seed, fate: request.fate, era: request.era, ...(bytes ? { world: bytes } : {}) }, bytes ? [bytes.buffer] : []);
@@ -115,6 +137,17 @@ export async function openBoardWorker(request, { world = null, fetchImpl = fetch
     ready, on, program: program.name,
     request: (type, payload) => ready.then(() => ask(type, payload)),
     hook: (name, ...args) => ready.then(() => call(name, args)),
-    close() { closed = true; worker.terminate(); URL.revokeObjectURL(url); failAll(new Error('closed')); },
+    close() {
+      if (closed) return closeDone;
+      closed = true;
+      failAll(new Error('closed'));
+      try {
+        worker.postMessage({ shutdown: true });
+        closeTimer = setTimeout(finishClose, CLOSE_TIMEOUT_MS);
+      } catch {
+        finishClose();
+      }
+      return closeDone;
+    },
   };
 }

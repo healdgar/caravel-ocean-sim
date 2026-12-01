@@ -3,7 +3,7 @@
 export const GPU_PASS_NAMES = [
   'Waves + effects', 'Sky + clouds',
   'Continuum land', 'Continuum scenery',
-  'Cut: boulders', 'Cut: city', 'Cut: forest', 'Cut: herds', 'Cut: meadow', 'Cut: trade vessels',
+  'Cut: boulders', 'Cut: vineyard', 'Cut: city', 'Cut: forest', 'Cut: herds', 'Cut: meadow', 'Cut: trade vessels',
   'Continuum people + props', 'Cut: people', 'Cut: props',
   'Reflections',
   'Solid shadows', 'Canvas shadows', 'Companion Solid shadows', 'Companion Canvas shadows',
@@ -41,7 +41,7 @@ export const PRIMARY_GPU_PASS_NAMES = Object.freeze([
 ]);
 const CONTINUUM_COMPUTE_PASSES = Object.freeze([
   'Continuum land', 'Continuum scenery',
-  'Cut: boulders', 'Cut: city', 'Cut: forest', 'Cut: herds', 'Cut: meadow', 'Cut: trade vessels',
+  'Cut: boulders', 'Cut: vineyard', 'Cut: city', 'Cut: forest', 'Cut: herds', 'Cut: meadow', 'Cut: trade vessels',
   'Continuum people + props', 'Cut: people', 'Cut: props',
 ]);
 const PRIMARY_GPU_PASSES = new Set(PRIMARY_GPU_PASS_NAMES);
@@ -93,7 +93,10 @@ export function createFrameStages() {
     begin(){last=performance.now();current.clear();},
     // Time since the previous mark belongs to this stage. A stage may recur within a frame.
     mark(name){const now=performance.now();current.set(name,(current.get(name)??0)+now-last);last=now;},
-    end(){for(const name of new Set([...smoothed.keys(),...current.keys()])){const ms=current.get(name)??0;smoothed.set(name,smoothed.has(name)?smoothed.get(name)*FRAME_STAGE_SMOOTHING+ms*(1-FRAME_STAGE_SMOOTHING):ms);}},
+    end(){
+      for(const [name,prev] of smoothed){const ms=current.get(name)??0;smoothed.set(name,prev*FRAME_STAGE_SMOOTHING+ms*(1-FRAME_STAGE_SMOOTHING));}
+      for(const [name,ms] of current){if(!smoothed.has(name))smoothed.set(name,ms);}
+    },
     snapshot(){return Object.fromEntries(smoothed);},
     text(){return [...smoothed].filter(([,ms])=>ms>=.05).sort((a,b)=>b[1]-a[1]).map(([name,ms])=>name+' '+ms.toFixed(1)).join(' · ');},
   };

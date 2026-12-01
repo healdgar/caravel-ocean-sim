@@ -227,6 +227,39 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     return Math.hypot(c.x - lastCameraX, c.z - lastCameraZ) <= PORT_OFFSHORE_CULL_M;
   };
   const linkedHerds = () => herds ?? getLivestockHerdsForDevice(device);
+  const pendingRetire = new Set();
+  const retireResource = (fn, immediate = false) => {
+    if (!immediate && typeof device.queue?.onSubmittedWorkDone === 'function') {
+      const run = () => { if (!pendingRetire.delete(run)) return; fn(); };
+      pendingRetire.add(run);
+      device.queue.onSubmittedWorkDone().then(run, run);
+    } else {
+      fn();
+    }
+  };
+  const flushRetired = () => { for (const run of [...pendingRetire]) run(); };
+  const makeWalkGroups = (walkers, route, placed, counts, uniform, shots, fates, intents) => ({
+    intentGroup: device.createBindGroup({
+      label: 'townsfolk intent', layout: intentPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: frameUBO } },
+        { binding: 1, resource: { buffer: walkers } },
+        { binding: 2, resource: { buffer: route } },
+        { binding: 4, resource: { buffer: counts } },
+        { binding: 7, resource: { buffer: fates } },
+        { binding: 10, resource: { buffer: intents } },
+        { binding: 11, resource: { buffer: worldBodies.buffer } },
+      ],
+    }),
+    walkGroup: device.createBindGroup({
+      label: 'townsfolk walk', layout: walkPipeline.getBindGroupLayout(0),
+      entries: [...[frameUBO, walkers, route, placed, counts, uniform, shots, fates, moisture].map((b, binding) => ({ binding, resource: { buffer: b } })),
+        // The ground the land draws, which they are drawn walking on (js/continuum-ground.js).
+        { binding: 9, resource: continuumGroundView(device) },
+        { binding: 10, resource: { buffer: intents } },
+        { binding: 11, resource: { buffer: worldBodies.buffer } }],
+    }),
+  });
   // What has befallen each town's people, kept while the town is out of reach so that the fallen are still lying there
   // on coming back. Each is a buffer on the GPU, so only the last few towns are remembered.
   const fatesOfTowns = new Map();
@@ -234,7 +267,12 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
   function fatesFor(port, people) {
     const key = townKeyOf(port);
     let record = fatesOfTowns.get(key);
-    if (record && record.people !== people) { record.buffer.destroy(); record = null; }
+    if (record && record.people !== people) {
+      const staleBuf = record.buffer;
+      if (staleBuf === crowd?.fates) retireResource(() => staleBuf.destroy(), false);
+      else staleBuf.destroy();
+      record = null;
+    }
     record ??= { buffer: device.createBuffer({ label: 'townsfolk fates', size: people * TOWN_FATE_WORDS * 4, usage: B.STORAGE | B.COPY_DST }), people, epochMs: null };
     // Most lately used last, and the oldest let go.
     fatesOfTowns.delete(key);
@@ -242,33 +280,38 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     for (const [old, stale] of fatesOfTowns) {
       if (fatesOfTowns.size <= TOWN_FATES_KEPT) break;
       fatesOfTowns.delete(old);
-      stale.buffer.destroy();
+      if (stale.buffer === crowd?.fates) retireResource(() => stale.buffer.destroy(), false);
+      else stale.buffer.destroy();
     }
     return record;
   }
-  function dispose() {
-    if (!crowd) return;
-    for (const b of [crowd.walkers, crowd.route, crowd.looks, crowd.placed, crowd.counts, crowd.joints, crowd.actors, crowd.uniform, crowd.shots, crowd.intents]) b.destroy();
-    for (const made of [...crowd.posers, ...crowd.batches]) made.destroy();
-    delete crowd.port.townsfolkWatch;
-    linkedHerds()?.setStreetMounts?.(null);
-    worldBodies.setWalkerCount(0);
+  function dispose(clearMounts = true, immediate = false) {
+    if (!crowd) {
+      if (clearMounts) linkedHerds()?.setStreetMounts?.(null);
+      return;
+    }
+    const old = crowd;
     crowd = null;
+    delete old.port.townsfolkWatch;
+    if (clearMounts) linkedHerds()?.setStreetMounts?.(null);
+    worldBodies.setWalkerCount(0);
+    retireResource(() => {
+      for (const b of [old.walkers, old.route, old.looks, old.placed, old.counts, old.joints, old.actors, old.uniform, old.shots, old.intents]) b.destroy();
+      for (const made of [...old.posers, ...old.batches]) made.destroy();
+    }, immediate);
   }
   function buildCrowd(port) {
-    dispose();
     const streets = port?.streets;
-    if (!streets?.people) return;
-    const folkCulture = portFolkCulture(port), indigenous = folkCulture != null;
+    if (!streets?.people) { dispose(true); return; }
+    const folkCulture = portFolkCulture(port), indigenous = folkCulture != null, cultureKey = cultureOf(port) ?? '';
     // Laid when its pair comes.
     const bodies = pairFor(cultureOf(port));
-    if (!bodies) return;
+    if (!bodies) { dispose(true); return; }
     const rigsOfTown = bodies.map((body) => rigOf(body.standIn.animator));
     const people = Math.max(1, Math.round(streets.people * (isMobile ? MOBILE_SHARE : 1)));
     worldBodies.setWalkerCount(people);
     const mountSeeds = assignStreetMountsToWalkers(streets, { indigenous, maxPeople: people });
     port.streetMounts = mountSeeds;
-    linkedHerds()?.setStreetMounts?.(indigenous ? null : mountSeeds);
     // How many wear each body, decoupled from the fixed visible-and-shadow posed pool so 100,000+ residents simulate
     // cleanly on the GPU in ~40 MB VRAM while keeping <= 4,096 simultaneously posed & shadowed bodies (2,048/body).
     const walkerFloats = streets.walkers.subarray(0, people * WALKER_WORDS);
@@ -277,8 +320,89 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     for (let i = 0; i < people; i++) capacity[walkerWords[i * WALKER_WORDS + 11] & 1]++;
     const maxActivePerBody = isMobile ? TOWNSFOLK_MAX_ACTIVE_MOBILE_PER_BODY : TOWNSFOLK_MAX_ACTIVE_PER_BODY;
     const activeCapacity = [Math.min(capacity[0], maxActivePerBody), Math.min(capacity[1], maxActivePerBody)];
-    const firsts = [0, Math.ceil(Math.max(1, activeCapacity[0]) / TOWN_SLOT_ALIGNMENT) * TOWN_SLOT_ALIGNMENT];
-    const slots = firsts[1] + Math.max(1, activeCapacity[1]);
+    const countWords = new Uint32Array(TOWNSFOLK_COUNT_WORDS);
+    for (let m = 0; m < MODELS; m++) countWords.set([0, 1, 1, 0], m * TOWNSFOLK_DISPATCH_WORDS);
+
+    // Reuse persistent GPU buffers, posed pool, batches, and posers in place whenever existing capacity fits,
+    // updating walker/route data via writeBuffer instead of tearing down ~40 MB VRAM on every 120 m move or day turn.
+    if (
+      crowd
+      && crowd.cultureKey === cultureKey
+      && activeCapacity[0] <= crowd.batchCap[0]
+      && activeCapacity[1] <= crowd.batchCap[1]
+    ) {
+      let rebind = false;
+      if (walkerFloats.byteLength <= crowd.walkers.size) {
+        device.queue.writeBuffer(crowd.walkers, 0, walkerFloats);
+      } else {
+        const oldWalkers = crowd.walkers;
+        const nextBytes = Math.max(16, Math.ceil(walkerFloats.byteLength * 1.25 / 16) * 16);
+        const nextWalkers = device.createBuffer({ label: 'townsfolk walkers', size: nextBytes, usage: B.STORAGE | B.COPY_DST });
+        device.queue.writeBuffer(nextWalkers, 0, walkerFloats);
+        crowd.walkers = nextWalkers;
+        retireResource(() => oldWalkers.destroy());
+        rebind = true;
+      }
+      if (streets.samples.byteLength <= crowd.route.size) {
+        device.queue.writeBuffer(crowd.route, 0, streets.samples);
+      } else {
+        const oldRoute = crowd.route;
+        const nextBytes = Math.max(16, Math.ceil(Math.max(streets.samples.byteLength, crowd.route.size * 1.5) / 16) * 16);
+        const nextRoute = device.createBuffer({ label: 'townsfolk routes', size: nextBytes, usage: B.STORAGE | B.COPY_DST });
+        device.queue.writeBuffer(nextRoute, 0, streets.samples);
+        crowd.route = nextRoute;
+        retireResource(() => oldRoute.destroy());
+        rebind = true;
+      }
+      const neededIntents = Math.max(48, people * TOWN_INTENT_WORDS * 4);
+      if (neededIntents > crowd.intents.size) {
+        const oldIntents = crowd.intents;
+        crowd.intents = device.createBuffer({ label: 'townsfolk intents', size: neededIntents, usage: B.STORAGE });
+        retireResource(() => oldIntents.destroy());
+        rebind = true;
+      }
+      const fateRecord = fatesFor(port, people);
+      if (fateRecord.buffer !== crowd.fates) {
+        crowd.fates = fateRecord.buffer;
+        rebind = true;
+      }
+      if (crowd.fateRecord !== fateRecord) {
+        crowd.fateRecord = fateRecord;
+        crowd.hours = NaN;
+      }
+      if (crowd.port !== port || crowd.indigenous !== indigenous || crowd.folkCulture !== folkCulture) {
+        let seed = 12345;
+        const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+        device.queue.writeBuffer(crowd.looks, 0, townLooks(random, indigenous, folkCulture, port));
+        if (crowd.port !== port) delete crowd.port.townsfolkWatch;
+      }
+      device.queue.writeBuffer(crowd.counts, 0, countWords);
+      crowd.crowdWords[28] = activeCapacity[0];
+      crowd.crowdWords[29] = activeCapacity[1];
+      crowd.crowdWords[30] = people;
+      device.queue.writeBuffer(crowd.uniform, 0, crowd.crowdWords);
+      crowd.shotLog = createTownShots(streets);
+      port.townsfolkWatch = crowd.shotLog.note;
+      crowd.port = port;
+      crowd.people = people;
+      crowd.capacity = capacity;
+      crowd.activeCapacity = activeCapacity;
+      crowd.indigenous = indigenous;
+      crowd.folkCulture = folkCulture;
+      if (rebind) {
+        const groups = makeWalkGroups(crowd.walkers, crowd.route, crowd.placed, crowd.counts, crowd.uniform, crowd.shots, crowd.fates, crowd.intents);
+        crowd.intentGroup = groups.intentGroup;
+        crowd.walkGroup = groups.walkGroup;
+      }
+      linkedHerds()?.setStreetMounts?.(indigenous ? null : mountSeeds);
+      return;
+    }
+
+    dispose(false);
+    linkedHerds()?.setStreetMounts?.(indigenous ? null : mountSeeds);
+    const batchCap = [Math.max(1, activeCapacity[0]), Math.max(1, activeCapacity[1])];
+    const firsts = [0, Math.ceil(batchCap[0] / TOWN_SLOT_ALIGNMENT) * TOWN_SLOT_ALIGNMENT];
+    const slots = firsts[1] + batchCap[1];
     let seed = 12345;
     const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
     const walkers = buffer('townsfolk walkers', walkerFloats, B.STORAGE);
@@ -289,8 +413,6 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const actors = device.createBuffer({ label: 'townsfolk actors', size: slots * TOWN_ACTOR_BYTES, usage: B.STORAGE });
     // Each body's indirect dispatch at words 0..7, followed by the 4096-bucket GPU spatial hash grid heads (cleared
     // every frame by TOWNSFOLK_RESET so zero extra storage buffers are bound).
-    const countWords = new Uint32Array(TOWNSFOLK_COUNT_WORDS);
-    for (let m = 0; m < MODELS; m++) countWords.set([0, 1, 1, 0], m * TOWNSFOLK_DISPATCH_WORDS);
     const counts = device.createBuffer({ label: 'townsfolk counts', size: TOWNSFOLK_COUNTS_BUFFER_WORDS * 4, usage: B.STORAGE | B.INDIRECT | B.COPY_DST });
     device.queue.writeBuffer(counts, 0, countWords);
     const crowdWords = new Uint32Array(CROWD_UNIFORM_WORDS);
@@ -305,34 +427,15 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const shotLog = createTownShots(streets), shotBytes = new ArrayBuffer(TOWN_SHOTS_WORDS * 4);
     port.townsfolkWatch = shotLog.note;
     const resetGroup = device.createBindGroup({ label: 'townsfolk reset', layout: resetPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: counts } }] });
-    const intentGroup = device.createBindGroup({
-      label: 'townsfolk intent', layout: intentPipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: frameUBO } },
-        { binding: 1, resource: { buffer: walkers } },
-        { binding: 2, resource: { buffer: route } },
-        { binding: 4, resource: { buffer: counts } },
-        { binding: 7, resource: { buffer: fates } },
-        { binding: 10, resource: { buffer: intents } },
-        { binding: 11, resource: { buffer: worldBodies.buffer } },
-      ],
-    });
-    const walkGroup = device.createBindGroup({
-      label: 'townsfolk walk', layout: walkPipeline.getBindGroupLayout(0),
-      entries: [...[frameUBO, walkers, route, placed, counts, uniform, shots, fates, moisture].map((b, binding) => ({ binding, resource: { buffer: b } })),
-        // The ground the land draws, which they are drawn walking on (js/continuum-ground.js).
-        { binding: 9, resource: continuumGroundView(device) },
-        { binding: 10, resource: { buffer: intents } },
-        { binding: 11, resource: { buffer: worldBodies.buffer } }],
-    });
+    const { intentGroup, walkGroup } = makeWalkGroups(walkers, route, placed, counts, uniform, shots, fates, intents);
     const countedOf = (m) => ({ buffer: counts, offset: m * TOWNSFOLK_DISPATCH_WORDS * 4 });
     const main = [{ buffer: frameUBO }, { buffer: hull }, { buffer: joints }, { buffer: actors }, transView, sampClamp, envCubeView, { buffer: sunVisBuf }, { buffer: moisture }, skyView, { binding: 13, resource: shared.captainTexView }, { binding: 14, resource: shared.captainSampler }];
     // One batch for each body, cut and drawn through the continuum from the slots its people were posed into. They are
     // ashore, on the ground the walk already set them on.
-    const batches = bodies.map((body, m) => createCrewContinuumBatch({ device, pipelines: continuum, body, capacity: Math.max(1, activeCapacity[m]), first: firsts[m], samples, frame: frameUBO, hull, bones: joints, actor: actors, main, shadows, counted: countedOf(m), sea: false }));
+    const batches = bodies.map((body, m) => createCrewContinuumBatch({ device, pipelines: continuum, body, capacity: batchCap[m], first: firsts[m], samples, frame: frameUBO, hull, bones: joints, actor: actors, main, shadows, counted: countedOf(m), sea: false }));
     const posers = rigsOfTown.map((rig, m) => createCrewContinuumPoser({ device, pipeline: posePipeline, placed, palettes: rig.palette, looks, rest: rig.rest, joints, actors, orders: batches[m].orders, first: firsts[m], counted: countedOf(m) }));
     crowd = {
-      port, people, capacity, activeCapacity, walkers, route, looks, placed, counts, joints, actors, uniform, crowdWords, crowdHours: new Float32Array(crowdWords.buffer), hours: NaN,
+      port, cultureKey, indigenous, folkCulture, people, capacity, activeCapacity, batchCap, walkers, route, looks, placed, counts, joints, actors, uniform, crowdWords, crowdHours: new Float32Array(crowdWords.buffer), hours: NaN,
       shots, fates, intents, fateRecord, shotLog, shotWords: new Uint32Array(shotBytes), shotFloats: new Float32Array(shotBytes), shotsSent: 0, resetGroup, intentGroup, walkGroup, batches, posers,
     };
   }
@@ -346,6 +449,11 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     // people as its model plans their day, js/board-folk.js).
     get port() { return activePort; },
     refresh(port) { if (port && port === activePort) buildCrowd(port); },
+    clear() {
+      activePort = null;
+      frameCount = 0;
+      dispose(true);
+    },
     // Whichever town with ways is nearest the eye, once in a while.
     // The share of each town's people that is drawn, for whoever must agree with the picture: their footsteps.
     share: isMobile ? MOBILE_SHARE : 1,
@@ -411,7 +519,8 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     // For the continuum census: each body's indirect draws.
     continuumDraws() { return withinPortReach() ? crowd.batches.flatMap((batch) => batch.continuumDraws()) : []; },
     destroy() {
-      dispose();
+      dispose(true, true);
+      flushRetired();
       // A pair that comes after this lays no town.
       activePort = null;
       for (const record of fatesOfTowns.values()) record.buffer.destroy();

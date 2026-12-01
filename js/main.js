@@ -1169,8 +1169,11 @@ async function main() {
       boardKept:BOARD_KEPT?{clock:boardKeepClock(),dateMs:gameDateMs()}:null,
     });
     if(!nextTerrain)return null;
+    if(terrain&&terrain!==nextTerrain)disposeTerrainLate(terrain);
     coastalOcean??=oceanVariant(await ensureCoastalOcean());
     terrain=nextTerrain;
+    if(terrain?.nearResources&&clouds)props?.attachCardLighting?.(terrain.nearResources,clouds);
+    continuumHiZ?.reset?.();
     peopleOfTheLand(terrain);
     // A founded port made landfall at wakes its model, if none is awake yet.
     try{wakeBoard();}catch{/* not yet at the game's own start */}
@@ -1183,6 +1186,17 @@ async function main() {
   }
   function disposeTerrainLate(oldTerrain){
     if(oldTerrain&&oldTerrain!==terrain){oldTerrain.dispose?.();return;}
+    props?.detachCardLighting?.();
+    props?.clear?.();
+    townsfolk?.clear?.();
+    portGunnery=null;
+    activePortRef=null;
+    if(boardArmies){boardArmies.setArmies({armies:[]});boardArmies.update(0);}
+    folkPlan.day=-1;folkPlan.at=-Infinity;folkPlan.x=NaN;folkPlan.z=NaN;folkPlan.kept.clear();folkPlan.keptFor=null;folkPlan.solids=null;
+    caravanPlan.seen=null;caravanPlan.day=-1;caravanPlan.at=-Infinity;
+    armyPlan.seen=null;armyPlan.day=-1;armyPlan.at=-Infinity;armyPlan.frames=0;
+    herdPlan.seen=null;herdPlan.day=-1;herdPlan.at=-Infinity;herdPlan.frames=0;
+    continuumHiZ?.reset?.();
     terrain?.dispose?.();
     terrain=null;
     coastalGroup=null;
@@ -1531,6 +1545,8 @@ async function main() {
   const atmoF = new Float32Array(4);
   const proj = new Float32Array(16), view = new Float32Array(16), viewProj = new Float32Array(16);
   const hiZCam = { pos: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], fwd: [0, 0, -1], projX: 1, projY: 1, near: 0.05 };
+  const hiZWorldOffsetScratch = { x: 0, z: 0 };
+  const hiZBeginFrameArgs = { camPos: hiZCam.pos, camFwd: hiZCam.fwd, worldOffset: null, projX: 1, projY: 1 };
   const LOOP = SIM_CLOCK_LOOP_S;  // s, spectrum time loop (frequencies quantised to it)
   let needSpectrum = true, envFull = true;
   // Chart Course voyage (covert time warp); created once the dock/UI exists.
@@ -2600,6 +2616,7 @@ async function main() {
     }
     return true;
   }
+  const oceanRoots = [];
   function selectAll() {
     maxOceanNodes = polygons.maxNodes(MAX_NODES);
     minOceanLod = polygons.scale < 0.2 ? 2 : polygons.scale < 0.45 ? 1 : 0;
@@ -2622,15 +2639,24 @@ async function main() {
     const ts = LEAF * Math.pow(2, top);
     const x0 = Math.floor((ccx - MAX_DIST) / ts), x1 = Math.floor((ccx + MAX_DIST) / ts);
     const z0 = Math.floor((ccz - MAX_DIST) / ts), z1 = Math.floor((ccz + MAX_DIST) / ts);
-    const roots = [];
+    let rootCount = 0;
     for (let zi = z0; zi <= z1; zi++) {
       for (let xi = x0; xi <= x1; xi++) {
         const rx = xi * ts, rz = zi * ts, dx = rx + ts * 0.5 - ccx, dz = rz + ts * 0.5 - ccz;
-        roots.push({ rx, rz, d2: dx * dx + dz * dz });
+        const d2 = dx * dx + dz * dz;
+        let slot = oceanRoots[rootCount];
+        if (!slot) { slot = { rx: 0, rz: 0, d2: 0 }; oceanRoots[rootCount] = slot; }
+        slot.rx = rx; slot.rz = rz; slot.d2 = d2;
+        rootCount++;
       }
     }
-    roots.sort((a, b) => a.d2 - b.d2);
-    for (const root of roots) selectNode(root.rx, root.rz, ts, top);
+    for (let i = 1; i < rootCount; i++) {
+      const cur = oceanRoots[i], d2 = cur.d2;
+      let j = i - 1;
+      while (j >= 0 && oceanRoots[j].d2 > d2) { oceanRoots[j + 1] = oceanRoots[j]; j--; }
+      oceanRoots[j + 1] = cur;
+    }
+    for (let i = 0; i < rootCount; i++) selectNode(oceanRoots[i].rx, oceanRoots[i].rz, ts, top);
   }
 
   // --------------------------------------------------------------------------------------
@@ -2662,16 +2688,23 @@ async function main() {
   function clearFireLights(f){for(const slot of FRAME_FIRE_SLOTS)f[slot]=0;}
   // The hulls near enough to the eye to brush a bank's trees as they pass (js/terrain.js pressTrees): the player's and
   // every vessel's afloat within 400 m, six at most.
+  const treeHullPool=Array.from({length:6},()=>({of:null,x:0,z:0,heading:0,length:0,beam:0,heave:0}));
+  const treeHullsOut=[];
+  function pushTreeHull(b,x,z){
+    if(!b||treeHullsOut.length>=6||!Number.isFinite(b.x)||!Number.isFinite(b.z)||Math.hypot(b.x-x,b.z-z)>400)return;
+    for(let i=0;i<treeHullsOut.length;i++)if(treeHullsOut[i].of===b)return;
+    const slot=treeHullPool[treeHullsOut.length];
+    slot.of=b;slot.x=b.x;slot.z=b.z;slot.heading=(b.heading||0)*D2R;slot.length=b.length;slot.beam=b.beam;slot.heave=b.heave;
+    treeHullsOut.push(slot);
+  }
   function treeHulls(x,z){
-    const near=[];
-    for(const b of [boat,...vessels.map(v=>v?.boat)]){
-      if(near.length>=6)break;
-      if(!b||!Number.isFinite(b.x)||!Number.isFinite(b.z)||Math.hypot(b.x-x,b.z-z)>400||near.some(h=>h.of===b))continue;
-      near.push({of:b,x:b.x,z:b.z,heading:(b.heading||0)*D2R,length:b.length,beam:b.beam,heave:b.heave});
-    }
-    return near;
+    treeHullsOut.length=0;
+    pushTreeHull(boat,x,z);
+    for(let i=0;i<vessels.length&&treeHullsOut.length<6;i++)pushTreeHull(vessels[i]?.boat,x,z);
+    return treeHullsOut;
   }
   const lastFiniteFrameState = { x: 0, y: 2.5, z: 0, yaw: 0, pitch: 0, fovY: 60 * D2R, waterH: 0 };
+  let lastOptics0 = NaN, lastOptics1 = NaN, lastOptics2 = NaN, lastOptics3 = NaN;
   function writeFrame(time) {
     if (Number.isFinite(cam.x) && Math.abs(cam.x) < 1e7) lastFiniteFrameState.x = cam.x; else cam.x = lastFiniteFrameState.x;
     if (Number.isFinite(cam.y) && Math.abs(cam.y) < 1e5) lastFiniteFrameState.y = cam.y; else cam.y = lastFiniteFrameState.y;
@@ -2756,9 +2789,12 @@ async function main() {
     clearFireLights(f);
     if (!Number.isFinite(f[68]) || !(f[68] > 0)) f[68] = 1.0;
     device.queue.writeBuffer(frameUBO, 0, f);
-    opticsData[0]=P.turbidity*(terrain?.turbidityScale??1);opticsData[1]=qs.get('waterOptics')==='0'?0:1;
-    opticsData[2]=waterH;opticsData[3]=1;
-    device.queue.writeBuffer(opticsUBO,0,opticsData);
+    const o0=P.turbidity*(terrain?.turbidityScale??1),o1=qs.get('waterOptics')==='0'?0:1,o2=waterH,o3=1;
+    if(o0!==lastOptics0||o1!==lastOptics1||o2!==lastOptics2||o3!==lastOptics3){
+      lastOptics0=o0;lastOptics1=o1;lastOptics2=o2;lastOptics3=o3;
+      opticsData[0]=o0;opticsData[1]=o1;opticsData[2]=o2;opticsData[3]=o3;
+      device.queue.writeBuffer(opticsUBO,0,opticsData);
+    }
   }
 
   // --------------------------------------------------------------------------------------
@@ -4613,7 +4649,16 @@ async function main() {
   const stormButton=document.createElement('button');stormButton.textContent='Thunderstorm';
   const dryButton=document.createElement('button');dryButton.textContent='Stop precipitation & lightning';
   const applyWeather=settings=>{Object.assign(P,settings);setSkyByHand(true);typeSelect.value=String(P.precipitation);for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}envFull=true;};
-  stormButton.onclick=()=>applyWeather(STORM_WEATHER);dryButton.onclick=()=>applyWeather({rain:0,thunder:0});
+  stormButton.onclick=()=>applyWeather(STORM_WEATHER);
+  dryButton.onclick=()=>applyWeather({
+    rain:0,thunder:0,
+    clouds:Math.min(P.clouds,0.35),
+    cloudBase:Math.max(P.cloudBase,1.5),
+    cloudDepth:Math.min(P.cloudDepth,2.2),
+    cloudDensity:Math.min(P.cloudDensity,1.0),
+    cloudAnvil:Math.min(P.cloudAnvil,0.15),
+    haze:Math.min(P.haze,1.4),
+  });
   // The career's own weather back, once the controls or the address have set the sky: it comes on as a front would.
   const worldWeatherButton=document.createElement('button');worldWeatherButton.textContent='Career weather';
   const syncWorldWeatherButton=()=>{
@@ -4811,7 +4856,7 @@ async function main() {
   let shooting = false;
   document.addEventListener('visibilitychange',()=>{last=performance.now();fpsN=0;fpsT=0;resolution.reset();polygons.reset();hullContactProbe?.reset();sceneAudio.visibility(document.hidden);});
 
-  function encodeSim(cp) {
+  function encodeSim(cp, shipDt = 1) {
     cp.setPipeline(rowsPipe);
     cp.setBindGroup(0, bgRows);
     cp.dispatchWorkgroups(N, 1, C);
@@ -4837,7 +4882,7 @@ async function main() {
     spindrift?.encode(cp);
     dolphins.encode(cp);marineLife.encode(cp);
     for(const v of vessels)if(!v.bakedWreck&&!v.dormantEncounter){
-      if(v.wetnessConnected)v.wetness.encode(cp,v.boat.showProw);
+      if(v.wetnessConnected&&shipDt>0)v.wetness.encode(cp,v.boat.showProw);
       if(v.bakingWreck){v.bakingWreck=false;v.bakedWreck=true;}
     }
     // foam clipmaps
@@ -4921,15 +4966,26 @@ async function main() {
   let boardLife=null,boardToldAt=-Infinity,missedQuayNews=[],wasInPortContact=true;
   let econTimeScale=1,econStepTargetDay=null,econLastFabricDay=-1,econFabricBusy=false,econDiagBusy=false,econLastDiagAt=-Infinity,econLastDiag=null;
 
+  const portDistOffScratch={x:0,z:0};
   function distToActivePortM(){
     const port=terrain?.port;
     if(!port)return Infinity;
-    const off=terrain.getWorldOffset?.()??{x:0,z:0};
+    const off=terrain.getWorldOffset?.(portDistOffScratch)??portDistOffScratch;
+    if(!terrain.getWorldOffset){off.x=0;off.z=0;}
     let best=Infinity;
     if(port.center&&Number.isFinite(port.center.x)&&Number.isFinite(port.center.z)){
       best=Math.hypot(port.center.x+off.x-boat.x,port.center.z+off.z-boat.z);
     }
-    for(const built of [...(port.waterfront??[]),...(port.works??[])]){
+    const wf=port.waterfront;
+    if(wf)for(let i=0;i<wf.length;i++){
+      const built=wf[i];
+      if(!built)continue;
+      const d=Math.hypot((built.x??0)+off.x-boat.x,(built.z??0)+off.z-boat.z);
+      if(d<best)best=d;
+    }
+    const wk=port.works;
+    if(wk)for(let i=0;i<wk.length;i++){
+      const built=wk[i];
       if(!built)continue;
       const d=Math.hypot((built.x??0)+off.x-boat.x,(built.z??0)+off.z-boat.z);
       if(d<best)best=d;
@@ -6056,6 +6112,35 @@ async function main() {
       });
     },
   };
+  // Pre-allocated per-frame scratch containers (zero hot-path rAF heap churn).
+  const frameWoScratch={x:0,z:0};
+  const vesselWindScratch=[0,0,0];
+  const avoidVesselsScratch=[];
+  const tvWindScratch=[0,0];
+  const tvStepOptsScratch={windVec:tvWindScratch,windSpeed:0,storm:false,avoidVessels:avoidVesselsScratch};
+  const swellDirScratch=[0,0];
+  const surfaceWavesOptsScratch={coastalWindow:null,swellDir:swellDirScratch,swellHs:0,swellLen:95,windSpeed:0};
+  const terrainCameraScratch={x:0,y:0,z:0,screenHeight:0,tanHalfFovY:0,forward:null,playerX:0,playerZ:0,onFoot:false,hulls:null};
+  const activeHullsScratch=[];
+  const debugCamPosScratch=[0,0,0];
+  const censusPeople=[],censusHair=[],censusGarments=[],censusShips=[],censusSources=[];
+  const censusPeopleEntry={name:'people',draws:censusPeople};
+  const censusHairEntry={name:'hair',draws:censusHair};
+  const censusGarmentsEntry={name:'garments',draws:censusGarments};
+  const censusShipsEntry={name:'ships',draws:censusShips};
+  const censusDolphinsEntry={name:'dolphins',draws:null};
+  const censusMarineEntry={name:'marine life',draws:null};
+  const censusAux={oceanSubmittedTris:0,oceanSurfaceTris:0,oceanNodes:0};
+  const pushCensusPeopleDraws=(list)=>{
+    if(!list)return;
+    for(let i=0;i<list.length;i++){
+      const d=list[i];
+      if(d.hair)censusHair.push(d);
+      else if(d.garment)censusGarments.push(d);
+      else censusPeople.push(d);
+    }
+  };
+  let lastCensusFrame=-999;
   function frame(now) {
     if (gpuDeviceLost) return;
     if (shooting) return;  // paused while a screenshot is read back
@@ -6191,7 +6276,7 @@ async function main() {
     if(voyageCtl?.active&&!voyageCtl.voyage?.passive&&(frameIndex&7)===0)syncAstronomySliders(true);
     followSnow();
     followWorldSky(dt,now/1000);
-    weather.step(dt,P,cam,frameF[33]);
+    weather.step(dt,P,cam,frameF[33],Math.max(1,(voyageCtl?.voyage?.rate??1)+Math.max(0,econTimeScale-1)));
     frameStages.mark('Sailing and voyage');
     writeFrame(simTime);
     if(weatherRenderer)weatherRenderer.update(weather,P,dt);
@@ -6208,7 +6293,7 @@ async function main() {
     });
     if (clouds.update(frameF,cloudFieldSky(P,cloudFieldSettings),dt)) envFull = true;
     frameStages.mark('Weather and sound');
-    for(const v of vessels.slice(1)){v.boat.showProw=!v.dormantEncounter&&followerEnabled;v.boat.crew=boat.crew;v.boat.effects=boat.effects;}
+    for(let vi=1;vi<vessels.length;vi++){const v=vessels[vi];v.boat.showProw=!v.dormantEncounter&&followerEnabled;v.boat.crew=boat.crew;v.boat.effects=boat.effects;}
     // The ship her guns are trained on is cut as finely as her own (js/vessel-continuum.js).
     const aimedVessel=findSpyglassTargetVessel();
     for(const [index,v] of vessels.entries()){
@@ -6260,7 +6345,10 @@ async function main() {
       // Paused frames keep the last pose, but a ship opened paused must still show its crew.
       if((!index||followerEnabled)&&vesselHasVisibleCrew(v)){
         frameStages.mark('Ship state');
-        if(shipDt>0||!v.crew?.posed){v.crew?.update(ship,shipDt,P.windSpeed,cam);v.wetness.updateCrew(v.crew?.state,ship);}
+        if(shipDt>0||!v.crew?.posed){
+          v.crew?.update(ship,shipDt,P.windSpeed,cam);
+          if(!v.wetnessCrewSent||(frameIndex&1)===0){v.wetness.updateCrew(v.crew?.state,ship);v.wetnessCrewSent=true;}
+        }
         else v.crew.refreshDraw(ship,cam);
         frameStages.mark('Crew');
       }
@@ -6271,9 +6359,10 @@ async function main() {
       if(!index||followerEnabled){
         v.pose.update(ship,simTime,settlingBake?0:P.windSpeed);
         // Her detail's compact state: the colours she wears, the wind, her anchor and, for the player's ship, her mooring.
+        vesselWindScratch[0]=Math.cos(P.windDir*D2R);vesselWindScratch[1]=Math.sin(P.windDir*D2R);vesselWindScratch[2]=settlingBake?0:P.windSpeed;
         v.pose.updateDetail(writeVesselDetailState(v.detailState??=new Float32Array(VESSEL_DETAIL_STATE_FLOATS),{boat:ship,
           code:getShipColorsInfo(ship.damage?.surrendered?'surrender':ship.colors??DEFAULT_SHIP_COLORS).code,surrendered:!!ship.damage?.surrendered,
-          wind:[Math.cos(P.windDir*D2R),Math.sin(P.windDir*D2R),settlingBake?0:P.windSpeed],anchor:v.anchor,mooring:index?null:mooringLinesState(dockingBoarding)}));
+          wind:vesselWindScratch,anchor:v.anchor,mooring:index?null:mooringLinesState(dockingBoarding)}));
       }
       if(ship.showProw&&!settlingBake){
         if(isWebKit&&v.anchor?.active&&v.anchorSplash===noAnchorSplash&&getShipParts(v.modelId).equipment.anchor!==null)ensureAnchorsDeferred();
@@ -6311,38 +6400,40 @@ async function main() {
     }
     tendMate(dt);
     townsfolk?.follow(terrain?.ports,cam);tendFolk(now);tendCaravans(now);tendArmies(now);tendHerds(now);
-    boardArmies?.update(dt,cam,terrain?.getWorldOffset?.());
+    boardArmies?.update(dt,cam,terrain?.getWorldOffset?.(frameWoScratch));
     props?.follow(terrain?.ports,cam);
     terrain?.updatePortDamage?.(simTime);
     const tvStorm=Boolean((weather?.intensity??0)>0.55||P.windSpeed>=15);
-    terrain?.tradeVessels?.stepSimulation?.(dt,simTime,{
-      windVec:[windVec[0],windVec[2]],
-      windSpeed:P.windSpeed,
-      storm:tvStorm,
-      avoidVessels:vessels.slice(0,followerEnabled?vessels.length:1).map(v=>v.boat).filter(Boolean),
-    },terrain);
+    avoidVesselsScratch.length=0;
+    const tvAvoidLim=followerEnabled?vessels.length:1;
+    for(let vi=0;vi<tvAvoidLim;vi++)if(vessels[vi]?.boat)avoidVesselsScratch.push(vessels[vi].boat);
+    tvWindScratch[0]=windVec[0];tvWindScratch[1]=windVec[2];
+    tvStepOptsScratch.windSpeed=P.windSpeed;
+    tvStepOptsScratch.storm=tvStorm;
+    terrain?.tradeVessels?.stepSimulation?.(dt,simTime,tvStepOptsScratch,terrain);
     if(dt>0||needSpectrum||frameIndex===0){
       const waveCenter=ashore.on||cameraMode==='free'?cam:boat;
       const tBridges=terrain?.bridges??[];
       const tReaches=terrain?.port?.country?.riverReaches??[];
       const tWaterfront=terrain?.port?.country?.waterfront??terrain?.port?.waterfront??[];
-      const tWo=terrain?.getWorldOffset?.()??{x:0,z:0};
+      const tWo=terrain?.getWorldOffset?.(frameWoScratch)??frameWoScratch;
+      if(!terrain?.getWorldOffset){tWo.x=0;tWo.z=0;}
       let collapsedMask=0;
       for(let bi=0;bi<tBridges.length&&bi<30;bi++)if(tBridges[bi]?.collapsed)collapsedMask|=(1<<bi);
       const sweKey=`${terrain?.region?.id??''}|${tBridges.length}|${collapsedMask}|${tReaches.length}|${tWaterfront.length}|${Math.round(tWo.x)}|${Math.round(tWo.z)}|${Boolean(terrain?.coastalField)}`;
       if(sweKey!==lastSweWorldKey){
         lastSweWorldKey=sweKey;
-        shallowWater.setWorld({bridges:tBridges,riverReaches:tReaches,waterfront:tWaterfront,coastalField:terrain?.coastalField??null,worldOffset:tWo});
+        shallowWater.setWorld({bridges:tBridges,riverReaches:tReaches,waterfront:tWaterfront,coastalField:terrain?.coastalField??null,worldOffset:{x:tWo.x,z:tWo.z}});
       }
       const wakeHulls=terrain?.tradeVessels?.getWakeSources?.(waveCenter)??[];
       surfaceWaves.setWakeHulls?.(wakeHulls);
       const swellAng=frameF[59],sdx=Math.abs(swellAng)>0.1?Math.cos(swellAng):frameF[56],sdz=Math.abs(swellAng)>0.1?Math.sin(swellAng):frameF[57];
       const swellHs=frameF[51]>1.0?frameF[50]:Math.max(0.25,0.14*P.windSpeed);
       const swellLen=frameF[51]>1.0?frameF[51]:95;
-      surfaceWaves.update(waveCenter,dt,false,undefined,{
-        coastalWindow:terrain?.coastalField?.window??null,
-        swellDir:[sdx,sdz],swellHs,swellLen,windSpeed:P.windSpeed,
-      });
+      swellDirScratch[0]=sdx;swellDirScratch[1]=sdz;
+      surfaceWavesOptsScratch.coastalWindow=terrain?.coastalField?.window??null;
+      surfaceWavesOptsScratch.swellHs=swellHs;surfaceWavesOptsScratch.swellLen=swellLen;surfaceWavesOptsScratch.windSpeed=P.windSpeed;
+      surfaceWaves.update(waveCenter,dt,false,undefined,surfaceWavesOptsScratch);
     }
     if(boardLife?.state==='alive'&&terrain?.tradeVessels&&(frameIndex%30)===0){
       boardLife.setMaritimeReport?.(terrain.tradeVessels.getMaritimeReport());
@@ -6405,9 +6496,13 @@ async function main() {
     if (nodeCount) device.queue.writeBuffer(instBuf, 0, instData, 0, nodeCount * 4);
 
     frameStages.mark('Effects');
-    const terrainCamera={x:frameF[16],y:frameF[17],z:frameF[18],screenHeight:H,
-      tanHalfFovY:Math.hypot(frameF[24],frameF[25],frameF[26]),forward:frameF.subarray(28,31),
-      playerX:ashore.on?cam.x:boat.x,playerZ:ashore.on?cam.z:boat.z,onFoot:ashore.on,hulls:treeHulls(frameF[16],frameF[18])};
+    const terrainCamera=terrainCameraScratch;
+    terrainCamera.x=frameF[16];terrainCamera.y=frameF[17];terrainCamera.z=frameF[18];
+    terrainCamera.screenHeight=H;
+    terrainCamera.tanHalfFovY=Math.hypot(frameF[24],frameF[25],frameF[26]);
+    terrainCamera.forward=frameF.subarray(28,31);
+    terrainCamera.playerX=ashore.on?cam.x:boat.x;terrainCamera.playerZ=ashore.on?cam.z:boat.z;
+    terrainCamera.onFoot=ashore.on;terrainCamera.hulls=treeHulls(frameF[16],frameF[18]);
     if(terrain){
       const camGroundY=terrain.groundSample(terrainCamera.x,terrainCamera.z);
       const camGroundDist=Math.max(0,terrainCamera.y-Math.max(0,Number.isFinite(camGroundY)?camGroundY:0));
@@ -6422,6 +6517,12 @@ async function main() {
     profiler.beginFrame(frameIndex);
     const prevFoamCur = foamCur, prevSkySun = skySun, prevSkyHaze = skyHaze, prevSkyHeight = skyHeight;
     const ranSpectrum = needSpectrum;
+    if (continuumHiZ?.beginFrame) {
+      hiZBeginFrameArgs.worldOffset = terrain?.getWorldOffset?.(hiZWorldOffsetScratch) ?? null;
+      hiZBeginFrameArgs.projX = hiZCam.projX;
+      hiZBeginFrameArgs.projY = hiZCam.projY;
+      continuumHiZ.beginFrame(hiZBeginFrameArgs);
+    }
     let cp = enc.beginComputePass({timestampWrites:profiler.writes('Waves + effects')});
     if (ranSpectrum) {
       cp.setPipeline(initPipe);
@@ -6440,7 +6541,7 @@ async function main() {
       cp.setBindGroup(0, bgMS);
       cp.dispatchWorkgroups(32 / 8, 32 / 8);
     }
-    encodeSim(cp);
+    encodeSim(cp, shipDt);
     for(const v of vessels){
       const ship=v.boat,p=v.probe;
       p.requested=!p.pending&&!v.bakedWreck&&(v.id==='player'?(ship.showProw||ship.enabled||(frameIndex&7)===0):followerEnabled);
@@ -6471,7 +6572,8 @@ async function main() {
     }:null;
     const worldBodies=worldBodiesForDevice(device);
     if(terrain){
-      const wbOff=terrain.getWorldOffset?.()??{x:0,z:0};
+      const wbOff=terrain.getWorldOffset?.(frameWoScratch)??frameWoScratch;
+      if(!terrain.getWorldOffset){wbOff.x=0;wbOff.z=0;}
       worldBodies.setStaticObstacles(terrain.port?.furniture,wbOff);
       const capSpd=ashore.on&&Number.isFinite(ashore.prevX)?Math.hypot(cam.x-ashore.prevX,cam.z-ashore.prevZ)/Math.max(dt,0.016):0;
       ashore.prevX=cam.x;ashore.prevZ=cam.z;
@@ -6568,7 +6670,7 @@ async function main() {
     const underwaterReady = Boolean(underwaterMedium && mediumCompPipe && bgCompUnderwater && bgCompUnderwaterNoBloom);
     if (isWebKit && cameraMediumBand && !underwaterReady) ensureUnderwaterDeferred();
     const activeMediumBand = cameraMediumBand && underwaterReady;
-    const shaftsActive = Boolean(volumetricShafts) && !activeMediumBand && P.clouds > 0.001 && frameF[33] > 0.025 && frameF[115] < 0.5;
+    const shaftsActive = Boolean(volumetricShafts) && !activeMediumBand && P.clouds > 0.001 && frameF[33] > 0.025 && frameF[115] < 0.5 && (weather?.intensity ?? 0) < 0.25;
     // The occlusion pyramid reads this pass's depth every frame it is on (js/continuum-hiz.js): it must be kept then.
     mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
     // One pass for the whole scene keeps its multisampled attachments in tile memory. Whole hulls
@@ -6582,7 +6684,12 @@ async function main() {
       filterPass.end();
     }
     const rp = enc.beginRenderPass(mainPass);
-    const hulls=!drawProw?[]:vessels.filter(v=>v.boat.showProw&&!(v.bakedWreck&&v.entirelySubmerged));
+    activeHullsScratch.length=0;
+    if(drawProw)for(let vi=0;vi<vessels.length;vi++){
+      const v=vessels[vi];
+      if(v.boat.showProw&&!(v.bakedWreck&&v.entirelySubmerged))activeHullsScratch.push(v);
+    }
+    const hulls=activeHullsScratch;
     lastTerrainCamera=terrainCamera;lastHulls=hulls;
     // Whole hulls through their cuts: clusters, far body and splat, each keeping its own samples of a pixel.
     for(const v of hulls)v.continuum.draw(rp,(pipeline,far)=>vesselOwnGroups(v,pipeline,far));
@@ -6663,12 +6770,19 @@ async function main() {
     });
 
     underwaterMedium?.encode(enc,activeMediumBand,activeMediumBand?profiler.writes('Underwater medium'):undefined);
+    // When submerged, underwaterMedium writes attenuated HDR to mediumView while neuralPass reads air hdrView;
+    // fade neural light to 0 underwater so air radiance/edges never leak into underwater composite, and damp
+    // neural detail sharpening during heavy precipitation so rain streaks stay free of post-process halos.
+    const submergedNeuralScale=activeMediumBand?Math.max(0,Math.min(1,(cam.y-(waterH+0.05))/0.5)):1;
+    const neuralStrength=P.neuralLight*submergedNeuralScale;
+    const runNeuralLight=useNeuralLight&&neuralStrength>0.001;
     let neuralEncoded=false;
-    if(useNeuralLight){
-      neuralPass.update({viewProj,camX:cam.x,camY:cam.y,camZ:cam.z,strength:P.neuralLight});
+    if(runNeuralLight){
+      const rainDamp=Math.max(0,Math.min(1,weather?.intensity??0));
+      neuralPass.update({viewProj,camX:cam.x,camY:cam.y,camZ:cam.z,strength:neuralStrength,detailGain:1.0-0.8*rainDamp});
       neuralEncoded=neuralPass.encode(enc,profiler.writes('Neural light pass'));
     }else if(neuralPass.active){
-      neuralPass.update({viewProj,camX:cam.x,camY:cam.y,camZ:cam.z,strength:0});
+      neuralPass.update({viewProj,camX:cam.x,camY:cam.y,camZ:cam.z,strength:0,resetHistory:true});
     }
     bloomCameraMediumBand=activeMediumBand;
     const bloomActive = P.bloom > 0.001 && bloomPasses.length > 0;
@@ -6715,18 +6829,37 @@ async function main() {
     const doAudio=Boolean(interaction)&&sceneAudio.enabled&&sceneAudio.ready&&!document.hidden&&!audioPending&&boat.showProw&&boat.effects!==false&&(frameIndex&7)===0;
     const audioRevision=boat.revision,audioEpoch=hullContactProbe?.epoch??0,audioRequestedAt=performance.now(),audioSimTime=simTime;
     if(doAudio){enc.copyBufferToBuffer(interaction.contacts,0,audioRead,0,72*64);hullContactProbe?.copy(enc,frameIndex);}
-    if(continuumCensus?.idle){
+    if(continuumCensus?.idle&&(!continuumCensus.latest||(frameIndex-lastCensusFrame)>=6)){
+      lastCensusFrame=frameIndex;
       // People, their strand hair and their winter garments across every company, the garrison, the mate, the town and the decks of passing vessels.
-      const allPeopleDraws=[...vessels.flatMap(v=>v.crew?.continuumDraws?.()??[]),...(fortSoldiers?.continuumDraws?.()??[]),...(mateSoldiers?.continuumDraws?.()??[]),...(boardArmies?.continuumDraws?.()??[]),...(townsfolk?.continuumDraws?.()??[]),...(terrain?.tradeVessels?.peopleDraws?.()??[])];
-      const people=allPeopleDraws.filter(d=>!d.hair&&!d.garment);
-      const hair=allPeopleDraws.filter(d=>d.hair);
-      // The winter garments worn over them, counted apart (js/crew-continuum-draw.js).
-      const garments=allPeopleDraws.filter(d=>d.garment);
-      // The sea's animals beside the land's (the herds, among terrain's sources).
-      const sea=[{name:'dolphins',draws:dolphins.continuumDraws()},{name:'marine life',draws:marineLife.continuumDraws()}].filter(s=>s.draws.length);
-      const ships=hulls.flatMap(v=>v.continuum.continuumDraws());
-      const oceanSubmittedTris=nodeCount*GRID*GRID*2*(OCEAN_DEPTH?2:1);
-      continuumCensus.encode(enc,[...(terrain?.continuumSources?.()??[]),...props.continuumSources(),...(people.length?[{name:'people',draws:people}]:[]),...(hair.length?[{name:'hair',draws:hair}]:[]),...(garments.length?[{name:'garments',draws:garments}]:[]),...(ships.length?[{name:'ships',draws:ships}]:[]),...sea],{oceanSubmittedTris,oceanSurfaceTris:nodeCount*GRID*GRID*2,oceanNodes:nodeCount});
+      censusPeople.length=0;censusHair.length=0;censusGarments.length=0;censusShips.length=0;censusSources.length=0;
+      for(let vi=0;vi<vessels.length;vi++)pushCensusPeopleDraws(vessels[vi].crew?.continuumDraws?.());
+      pushCensusPeopleDraws(fortSoldiers?.continuumDraws?.());
+      pushCensusPeopleDraws(mateSoldiers?.continuumDraws?.());
+      pushCensusPeopleDraws(boardArmies?.continuumDraws?.());
+      pushCensusPeopleDraws(townsfolk?.continuumDraws?.());
+      pushCensusPeopleDraws(terrain?.tradeVessels?.peopleDraws?.());
+      for(let hi=0;hi<hulls.length;hi++){
+        const draws=hulls[hi].continuum.continuumDraws();
+        for(let di=0;di<draws.length;di++)censusShips.push(draws[di]);
+      }
+      const terrainSrcs=terrain?.continuumSources?.();
+      if(terrainSrcs)for(let i=0;i<terrainSrcs.length;i++)censusSources.push(terrainSrcs[i]);
+      const propSrcs=props.continuumSources();
+      for(let i=0;i<propSrcs.length;i++)censusSources.push(propSrcs[i]);
+      if(censusPeople.length)censusSources.push(censusPeopleEntry);
+      if(censusHair.length)censusSources.push(censusHairEntry);
+      if(censusGarments.length)censusSources.push(censusGarmentsEntry);
+      if(censusShips.length)censusSources.push(censusShipsEntry);
+      const dolphinDraws=dolphins.continuumDraws();
+      if(dolphinDraws.length){censusDolphinsEntry.draws=dolphinDraws;censusSources.push(censusDolphinsEntry);}
+      const marineDraws=marineLife.continuumDraws();
+      if(marineDraws.length){censusMarineEntry.draws=marineDraws;censusSources.push(censusMarineEntry);}
+      const oceanSurfaceTris=nodeCount*GRID*GRID*2;
+      censusAux.oceanSubmittedTris=oceanSurfaceTris*(OCEAN_DEPTH?2:1);
+      censusAux.oceanSurfaceTris=oceanSurfaceTris;
+      censusAux.oceanNodes=nodeCount;
+      continuumCensus.encode(enc,censusSources,censusAux);
     }
     const doTs=profiler.resolve(enc);
     let readBuf = null;
@@ -6824,11 +6957,12 @@ async function main() {
     if (readBuf) saveShot(readBuf, Math.ceil(W * 4 / 256) * 256);
     syncBrowserUrlState(now);
     frameStages.mark('GPU commands');
+    debugCamPosScratch[0]=cam.x;debugCamPosScratch[1]=cam.y;debugCamPosScratch[2]=cam.z;
     worldDebugUI.update({
       dt:elapsed,
       frameMs:elapsed*1000,
       viewProj:frameF,
-      camPos:[cam.x,cam.y,cam.z],
+      camPos:debugCamPosScratch,
       boardDay:caravanPlan.lastDay,
       daysPerSecond:caravanPlan.rate,
       screenWidth:canvas.clientWidth,

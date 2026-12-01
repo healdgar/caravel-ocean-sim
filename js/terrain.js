@@ -26,6 +26,7 @@ import {CITY_TYPED_FLOATS,CITY_TYPES_WATERSIDE,compileCityBuildingType,cityTypeT
 import {cityContinuumMaterial} from './wgsl/city-continuum.js';
 import {requestCityContinuumAtlas,createCityContinuum} from './city-continuum-draw.js';
 import {requestContinuumPrograms,requestContinuumView,requestContinuumCapture} from './continuum-scene.js';
+import {continuumHiZReset} from './continuum-hiz.js';
 import {CONTINUUM_CARD_TINT_CITY} from './wgsl/continuum-cards.js';
 import {requestContinuumCardRenderer,createContinuumCardSceneBindings,bakeContinuumCardAtlas} from './continuum-cards.js';
 import {createCityTargets} from './city-targets.js';
@@ -1554,22 +1555,38 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // What presses into the trees as the frame begins (js/forest-scenery.js setPushers), in the roots' frame: the walker
   // ashore, brushing through low boughs from the knee to the head, and the hulls passing close to a bank, each from
   // its bow to its stern about its waterline. Passing shot is set with the projectiles (setBallisticProjectiles).
+  const pressWalkerScratch=[{a:[0,0,0],b:[0,0,0],radius:1.45,push:1150,power:1.6}],pressWalkerEmpty=[];
+  const pressHullPool=Array.from({length:6},()=>({a:[0,0,0],b:[0,0,0],radius:2,push:6000,power:1.2})),pressHullsScratch=[];
   function pressTrees(camera){
-    const walker=[];
     if(camera.onFoot&&Number.isFinite(camera.playerX)&&Number.isFinite(camera.playerZ)){
       const x=camera.playerX-worldOffset.x,z=camera.playerZ-worldOffset.z,y=groundSample(x,z);
-      if(Number.isFinite(y))walker.push({a:[x,y+.25,z],b:[x,y+1.85,z],radius:1.45,push:1150,power:1.6});
+      if(Number.isFinite(y)){
+        const w=pressWalkerScratch[0];
+        w.a[0]=x;w.a[1]=y+.25;w.a[2]=z;
+        w.b[0]=x;w.b[1]=y+1.85;w.b[2]=z;
+        forest.setPushers('walker',pressWalkerScratch);
+      }else{
+        forest.setPushers('walker',pressWalkerEmpty);
+      }
+    }else{
+      forest.setPushers('walker',pressWalkerEmpty);
     }
-    forest.setPushers('walker',walker);
-    const hulls=[];
-    for(const hull of camera.hulls??[]){
-      if(hulls.length>=6)break;
-      const x=hull.x-worldOffset.x,z=hull.z-worldOffset.z,half=Math.max(4,hull.length??20)*.42,h=hull.heading??0;
-      if(!Number.isFinite(x+z+half+h))continue;
-      const fx=Math.sin(h)*half,fz=-Math.cos(h)*half,y=(hull.heave??0)+1.2;
-      hulls.push({a:[x+fx,y,z+fz],b:[x-fx,y,z-fz],radius:Math.max(2,(hull.beam??6)*.5+1.5),push:6000,power:1.2});
+    pressHullsScratch.length=0;
+    const camHulls=camera.hulls;
+    if(camHulls){
+      for(let i=0;i<camHulls.length&&pressHullsScratch.length<6;i++){
+        const hull=camHulls[i];
+        const x=hull.x-worldOffset.x,z=hull.z-worldOffset.z,half=Math.max(4,hull.length??20)*.42,h=hull.heading??0;
+        if(!Number.isFinite(x+z+half+h))continue;
+        const fx=Math.sin(h)*half,fz=-Math.cos(h)*half,y=(hull.heave??0)+1.2;
+        const slot=pressHullPool[pressHullsScratch.length];
+        slot.a[0]=x+fx;slot.a[1]=y;slot.a[2]=z+fz;
+        slot.b[0]=x-fx;slot.b[1]=y;slot.b[2]=z-fz;
+        slot.radius=Math.max(2,(hull.beam??6)*.5+1.5);
+        pressHullsScratch.push(slot);
+      }
     }
-    forest.setPushers('hull',hulls);
+    forest.setPushers('hull',pressHullsScratch);
   }
   const LAND_BIND_IDS=new Set([0,1,2,3,4,5,6,7,8,9,12,13,14,15,16,17,19,20,21,22,23,24]);
   const CITY_BIND_IDS=new Set([0,1,2,3,4,5,6,8,13,17,18,19,20,21,22,23,24]);
@@ -1580,7 +1597,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // Every building of a city, cut and drawn through the one continuum from the atlas baked for every type
   // (js/city-continuum-draw.js). The atlas and the cut's programs are asked for once a coast has a city. Those
   // shot down stand as pieces (js/building-fracture.js) and are left out.
-  let cityContinuumMade=0,cityCardAtlas=null,cityCardKey='',cityCardRenderer=null,cityCardBindings=null;
+  let cityContinuumMade=0,cityCardAtlas=null,cityCardKey='',cityCardTypeSet=null,cityCardRenderer=null,cityCardBindings=null;
   // Which of a city's buildings stand on the land: all but its waterside works, by standsOnGround, and what hangs from a
   // building as that building does.
   const cityGrounded=city=>{
@@ -1598,7 +1615,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     const old=cityContinuum;cityContinuum=null;if(old)retireGPU(()=>old.destroy());
     const city=pack?.city;
     if(!city?.typedCount){
-      const oldCards=cityCardAtlas;cityCardAtlas=null;cityCardKey='';
+      const oldCards=cityCardAtlas;cityCardAtlas=null;cityCardKey='';cityCardTypeSet=null;
       if(oldCards)retireGPU(()=>oldCards.destroy());
       return;
     }
@@ -1609,17 +1626,18 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     for(const index of cityStruckIndices)cityContinuum.hide(index,1+(city.typedAttached?.[index]??0),true);
     for(const index of cityHitIndices)cityContinuum.strike(index,1+(city.typedAttached?.[index]??0),true);
     cityContinuum.setAim(cityAim);
-    // Bake relightable octahedral G-buffer cards for the unique building types placed in this city (reusing cached atlas if unchanged).
-    const counts=new Map();
-    for(let i=0;i<city.typedTypes.length;i++){const t=city.typedTypes[i];counts.set(t,(counts.get(t)??0)+1);}
-    const placedTypes=[...counts.entries()].sort((a,b)=>b[1]-a[1]).map(([t])=>t);
+    // Bake relightable octahedral G-buffer cards for the unique building types placed in this city (reusing cached atlas
+    // whenever the canonical type-ID set is unchanged or already covered, never busting on building count shifts).
+    const placedTypeSet=new Set();
+    for(let i=0;i<city.typedTypes.length;i++)placedTypeSet.add(city.typedTypes[i]);
+    const placedTypes=[...placedTypeSet].sort((a,b)=>a-b);
     const nextKey=placedTypes.join(',');
     const targetScene=cityContinuum;
-    if(cityCardAtlas&&cityCardKey===nextKey&&cityCardRenderer&&cityCardBindings){
+    if(cityCardAtlas&&cityCardRenderer&&cityCardBindings&&(cityCardKey===nextKey||(cityCardTypeSet&&placedTypes.every(t=>cityCardTypeSet.has(t))))){
       targetScene.setCards(cityCardAtlas,cityCardRenderer,cityCardBindings);
       return;
     }
-    const oldCards=cityCardAtlas;cityCardAtlas=null;cityCardKey='';
+    const oldCards=cityCardAtlas;cityCardAtlas=null;cityCardKey='';cityCardTypeSet=null;
     if(oldCards)retireGPU(()=>oldCards.destroy());
     Promise.all([cloudsResolvedPromise,requestContinuumCardRenderer({device,shader,format,samples,pages:atlas.pages.length})]).then(async([resolvedClouds,cardRenderer])=>{
       if(made!==cityContinuumMade||terrainDisposed||!resolvedClouds)return;
@@ -1642,7 +1660,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(!baked)return;
       if(made!==cityContinuumMade||terrainDisposed){baked.destroy();return;}
       const cardBindings=createContinuumCardSceneBindings({device,renderer:cardRenderer,resources,clouds:resolvedClouds});
-      cityCardAtlas=baked;cityCardKey=nextKey;cityCardRenderer=cardRenderer;cityCardBindings=cardBindings;
+      cityCardAtlas=baked;cityCardKey=nextKey;cityCardTypeSet=placedTypeSet;cityCardRenderer=cardRenderer;cityCardBindings=cardBindings;
       targetScene.setCards(baked,cardRenderer,cardBindings);
     }).catch(error=>console.error('City octahedral card bake failed:',error));
   };
@@ -2505,6 +2523,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     if(registeredBoard&&refreshBoardFabricFn){
       // A runtime-founded board arrived while the 1550 terrain upgrade was running: re-lay it on the new heights
       // instead of leaving pre-upgrade building elevations floating over the upgraded terrain.
+      portDamage?.capture(proceduralPack?.port);
       proceduralPack.board=null;
       proceduralPack.city=null;
       cityStruckIndices.clear();cityHitIndices.clear();
@@ -2717,6 +2736,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     if(!proceduralPack.surveyHeights)proceduralPack.surveyHeights=heights.slice();
     const country=refreshOldWorldBoardCountry(nextBoardJson,activeRegion,heights,portObj,proceduralPack.surveyHeights);
     if(!country)return false;
+    // Capture current building & prop damage before board fabric replacement mutates portObj.props or destroys fractures.
+    portDamage?.capture(portObj);
     device.queue.writeTexture({texture:elevation},heights,{bytesPerRow:activeRegion.size*4},[activeRegion.size,activeRegion.size]);
     if(portObj){
       portObj._resolvedCountry=country;
@@ -2777,11 +2798,13 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     for(const [,block] of groundResident){boulderContinuum?.clearSlots(block*groundBlock,groundBlock);groundFreeBlocks.push(block);}
     groundResident.clear();groundWanted=[];
     rebuildNeighborTreeInstances();
+    portDamage?.capture(portObj);
     cityStruckIndices.clear();cityHitIndices.clear();
     setCityBuildings(proceduralPack).catch(error=>console.warn('city continuum',error));
     activeCity=proceduralPack.city??null;cityTargets=cityTargetsFor(activeCity,portObj);
     portFractures?.destroy();
     portFractures=portFracturesFor(portObj,cityTargets);
+    portFractures?.restoreNow().catch((error)=>console.error('Port damage restore failed',error));
     meadowGrass?.sync?.({
       region:activeRegion,heights,biome,beaches:proceduralPack.beaches??null,port:portObj??null,
       city:proceduralPack.city??null,board:proceduralPack.board??null,inlandWater:proceduralPack.inlandWater??null,
@@ -3119,8 +3142,12 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       for(const sec of loadedSections.values())sec.meadowGrass?.setWorldOffset?.(nx,nz);
       landContinuum?.setWorldOffset(nx,nz);
       writeNearDomainUniform();
+      continuumHiZReset?.(device);
     },
-    getWorldOffset(){return {...worldOffset};},
+    getWorldOffset(out=null){
+      if(out){out.x=worldOffset.x;out.z=worldOffset.z;return out;}
+      return {...worldOffset};
+    },
     commitWorldOffset({boat=null,camera=null,vessels=null,marineLife=null,dolphins=null}={}){
       const dx=worldOffset.x,dz=worldOffset.z;
       if(Math.abs(dx)<0.05&&Math.abs(dz)<0.05)return {dx:0,dz:0};
@@ -3140,18 +3167,20 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       for(const sec of loadedSections.values())sec.meadowGrass?.setWorldOffset?.(0,0);
       landContinuum?.setWorldOffset(0,0);
       writeNearDomainUniform();
+      continuumHiZReset?.(device);
       lastCamera=null;
       return {dx,dz};
     },
     dispose(){
       // Real-terrain upgrades and streamed sections can still arrive after this.
       terrainDisposed=true;
+      continuumHiZReset?.(device);
       sectionEpoch++;sectionQueue.length=0;queuedSections.clear();plannedSections.clear();
+      // destroySectionRecord captures each streamed section's portDamage before tearing down its portFractures.
       for(const rec of loadedSections.values())destroySectionRecord(rec);
       loadedSections.clear();
       landContinuum?.destroy();landContinuum=null;landSpecs.clear();landDirty.clear();
       portDamage?.capture(proceduralPack?.port);
-      for(const sec of loadedSections.values())portDamage?.capture(sec.port);
       craters?.dispose();landBanks.destroy();
       portFractures?.destroy();
       uniform?.destroy?.();nearDomain?.destroy?.();nearElevation?.destroy?.();coastalField?.destroy();
@@ -3161,7 +3190,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       biomeTexture?.destroy?.();
       boulderContinuum?.destroy();boulderCardAtlas?.destroy();boulderCardAtlas=null;
       vineyardContinuum?.destroy();vineyardCardAtlas?.destroy();vineyardCardAtlas=null;
-      cityContinuumMade++;cityContinuum?.destroy();cityContinuum=null;cityCardAtlas?.destroy();cityCardAtlas=null;cityCardKey='';cityCardRenderer=null;cityCardBindings=null;
+      cityContinuumMade++;cityContinuum?.destroy();cityContinuum=null;cityCardAtlas?.destroy();cityCardAtlas=null;cityCardKey='';cityCardTypeSet=null;cityCardRenderer=null;cityCardBindings=null;
       inlandWater?.destroy?.();
       herds?.destroy?.();
       meadowGrass?.destroy?.();

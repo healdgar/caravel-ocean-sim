@@ -64,8 +64,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     if (destroyed || propCards || cardsBaking || !ready || !kit || !cardResources || !cardClouds) return;
     cardsBaking = true;
     requestContinuumCardRenderer({ device, shader, format, samples, pages: ready.atlas.pages.length }).then(async (cardRenderer) => {
-      if (destroyed) return;
-      const cardBindings = createContinuumCardSceneBindings({ device, renderer: cardRenderer, resources: cardResources, clouds: cardClouds });
+      if (destroyed) { cardsBaking = false; return; }
       const cardAtlas = await bakeContinuumCardAtlas({
         device, shader, renderer: cardRenderer, atlas: ready.atlas, words: ready.atlas.words,
         material: PROP_CONTINUUM_MATERIAL_SPEC,
@@ -74,10 +73,14 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
         cellSize: 64, batchSize: 2, tintMode: CONTINUUM_CARD_TINT_NONE, salt: PROP_CONTINUUM_MATERIAL_SPEC.salt,
         isCancelled: () => destroyed, label: 'prop cards',
       });
-      if (!cardAtlas) { cardsBaking = false; return; }
+      cardsBaking = false;
+      if (!cardAtlas) return;
       if (destroyed) { cardAtlas.destroy(); return; }
+      const cardBindings = (cardResources && cardClouds)
+        ? createContinuumCardSceneBindings({ device, renderer: cardRenderer, resources: cardResources, clouds: cardClouds })
+        : null;
       propCards = { atlas: cardAtlas, renderer: cardRenderer, bindings: cardBindings };
-      scene?.continuum.setCards(cardAtlas, cardRenderer, cardBindings);
+      if (cardBindings) scene?.continuum.setCards(cardAtlas, cardRenderer, cardBindings);
     }).catch((err) => { cardsBaking = false; console.warn('Prop octahedral card bake failed:', err); });
   }
 
@@ -131,12 +134,21 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     return kitLoading;
   }
 
-  function dispose() {
+  const pendingRetire = new Set();
+  const flushRetired = () => { for (const run of [...pendingRetire]) run(); };
+  function dispose(immediate = false) {
     if (!scene) return;
-    for (const item of scene.entries) if (item.prop.fracture?.onStruck === item.struck) item.prop.fracture.onStruck = null;
-    scene.continuum.destroy();
-    scene.records.destroy();
+    const old = scene;
     scene = null;
+    for (const item of old.entries) if (item.prop.fracture?.onStruck === item.struck) item.prop.fracture.onStruck = null;
+    const drop = () => { old.continuum.destroy(); old.records.destroy(); };
+    if (!immediate && typeof device.queue?.onSubmittedWorkDone === 'function') {
+      const run = () => { if (!pendingRetire.delete(run)) return; drop(); };
+      pendingRetire.add(run);
+      device.queue.onSubmittedWorkDone().then(run, run);
+    } else {
+      drop();
+    }
   }
 
   const ownerGone = (inst) => { const state = inst?.damageState?.state; return state === 'ruined' || state === 'breached'; };
@@ -192,7 +204,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     device.queue.writeBuffer(records, 0, recordData);
     continuum.send(0, placed.length);
     continuum.setCount(placed.length);
-    if (propCards) continuum.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
+    if (propCards?.bindings) continuum.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
   }
 
   function sendProp(item) { placeProp(item); scene.continuum.send(item.at, 1); }
@@ -287,6 +299,11 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     continuumSources() {
       return [['props', scene?.continuum], ['shot', shot]].map(([name, family]) => ({ name, draws: family?.continuumDraws() ?? [] })).filter((source) => source.draws.length);
     },
+    clear() {
+      activePort = null;
+      frameCount = 0;
+      dispose();
+    },
     // Optional late attachment of terrain finish resources + clouds so port props bake octahedral G-buffer cards.
     attachCardLighting(nextResources, nextClouds) {
       if (destroyed || !nextResources || !nextClouds) return;
@@ -299,6 +316,13 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
         maybeBakeCards();
       }
     },
-    destroy() { destroyed = true; dispose(); propCards?.atlas.destroy(); propCards = null; shot?.destroy(); shot = null; hull.destroy(); pigment.destroy(); },
+    // Detach terrain-owned lighting/uniform bind groups before terrain disposal prevents destroyed-resource UAF.
+    detachCardLighting() {
+      cardResources = null;
+      cardClouds = null;
+      if (propCards) propCards.bindings = null;
+      scene?.continuum.setCards(null, null, null);
+    },
+    destroy() { destroyed = true; dispose(true); flushRetired(); propCards?.atlas.destroy(); propCards = null; shot?.destroy(); shot = null; hull.destroy(); pigment.destroy(); },
   };
 }
