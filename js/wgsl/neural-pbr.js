@@ -459,9 +459,8 @@ export function withNeuralPbrTerrain(source, { group = 0, latentBinding = 22, we
   // and only allow subtle direct sun GGX micro-glint (specMask) on smooth dry crystals/glaze.
   out = neuralPbrReplaceRequired(
     out,
-    /let\s+smoothFilm\s*=\s*select\(\s*clamp\(\s*\(\s*0?\.46\s*-\s*effRough\s*\)\s*\/\s*0?\.34\s*,\s*0(?:\.0?)?\s*,\s*1(?:\.0?)?\s*\)\s*\*\s*effWet\s*,\s*1(?:\.0?)?\s*,\s*isMetal\s*\)\s*;/,
-    `let npbrDryGloss=clamp((0.52-effRough)/0.34,0.0,1.0)*landNpbrGloss;
-  let smoothFilm=select(clamp((0.46-effRough)/0.34,0.0,1.0)*effWet,1.0,isMetal);`,
+    /let\s+smoothFilm\s*=\s*select\(\s*clamp\(\s*\(\s*0?\.52\s*-\s*effRough\s*\)\s*\/\s*0?\.44\s*,\s*0(?:\.0?)?\s*,\s*1(?:\.0?)?\s*\)\s*\*\s*effWet\s*,\s*1(?:\.0?)?\s*,\s*isMetal\s*\)\s*;/,
+    match => `let npbrDryGloss=clamp((0.52-effRough)/0.34,0.0,1.0)*landNpbrGloss;\n  ${match}`,
     'terrain smoothFilm'
   );
 
@@ -560,9 +559,8 @@ function withNeuralPbrTerrainCommon(source, bindingAnchor, label, evalBlock, { g
   );
   out = neuralPbrReplaceRequired(
     out,
-    /let\s+smoothFilm\s*=\s*select\(\s*clamp\(\s*\(\s*0?\.46\s*-\s*effRough\s*\)\s*\/\s*0?\.34\s*,\s*0(?:\.0?)?\s*,\s*1(?:\.0?)?\s*\)\s*\*\s*effWet\s*,\s*1(?:\.0?)?\s*,\s*isMetal\s*\)\s*;/,
-    `let npbrDryGloss=clamp((0.52-effRough)/0.34,0.0,1.0)*landNpbrGloss;
-  let smoothFilm=select(clamp((0.46-effRough)/0.34,0.0,1.0)*effWet,1.0,isMetal);`,
+    /let\s+smoothFilm\s*=\s*select\(\s*clamp\(\s*\(\s*0?\.52\s*-\s*effRough\s*\)\s*\/\s*0?\.44\s*,\s*0(?:\.0?)?\s*,\s*1(?:\.0?)?\s*\)\s*\*\s*effWet\s*,\s*1(?:\.0?)?\s*,\s*isMetal\s*\)\s*;/,
+    match => `let npbrDryGloss=clamp((0.52-effRough)/0.34,0.0,1.0)*landNpbrGloss;\n  ${match}`,
     `${label} smoothFilm`
   );
   out = neuralPbrReplaceRequired(
