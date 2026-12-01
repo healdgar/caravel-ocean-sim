@@ -257,9 +257,9 @@ dutch:{
   },
   // Fixes, again (after the tongues, so the passages taken before keep their order).
   {
-    why: 'A port\'s wall was traced round a circle as wide as its farthest house. Where a bearing from the market met water at every radius, the sea up to the quay, no line could cross it, the search for the cheapest circuit failed, and the wall fell back to that circle: at Lisbon a circuit of 15.8 km, 2.5 km out on every side, where its houses stand 0.8 km out at the median. Such a bearing is marked as having no dry ground at all, so the next passages can let the line cross it. Declared at traceWall scope and bypassed from stock GPU_SIM.takeWallTrace because Waterworld adds coastal wetK, forts, wallRate, and hope.',
-    find: "const C=s.pos,raw=new Float32Array(WALLN),RS=6,rMin=40;\n  let demAt=null;\n  const gpuWall=typeof GPU_SIM!=='undefined'?GPU_SIM.takeWallTrace(s,margin,old):null;",
-    replace: 'const C=s.pos,raw=new Float32Array(WALLN),wetK=new Uint8Array(WALLN),RS=6,rMin=40;\n  let demAt=null;\n  const gpuWall=null;',
+    why: 'A port\'s wall was traced round a circle as wide as its farthest house. Where a bearing from the market met water at every radius, the sea up to the quay, no line could cross it, the search for the cheapest circuit failed, and the wall fell back to that circle: at Lisbon a circuit of 15.8 km, 2.5 km out on every side, where its houses stand 0.8 km out at the median. Such a bearing is marked as having no dry ground at all, so the next passages can let the line cross it. GPU_SIM.takeWallTrace executes coastal wetK, forts, wallRate, WALL_DITCH, and hope natively on GPU.',
+    find: "const C=s.pos,raw=new Float32Array(WALLN),RS=6,rMin=40;\n  let demAt=null;\n  const gpuWall=typeof GPU_SIM!=='undefined'?GPU_SIM.takeWallTrace(s,margin,old):null;\n  if(gpuWall){\n    raw.set(gpuWall.raw);",
+    replace: "const C=s.pos,raw=new Float32Array(WALLN),wetK=new Uint8Array(WALLN),RS=6,rMin=40;\n  let demAt=null;\n  const gpuWall=typeof GPU_SIM!=='undefined'?GPU_SIM.takeWallTrace(s,margin,old,hope):null;\n  if(gpuWall){\n    raw.set(gpuWall.raw);\n    if(gpuWall.wetK)wetK.set(gpuWall.wetK);",
   },
   {
     why: 'A bearing with no dry ground is guarded by its water: the line may cross it at any radius, and its water costs nothing to wall, unless a keep, a church or a castle\'s yard stands there.',
@@ -474,8 +474,8 @@ dutch:{
   },
   {
     why: "No house is built in a wall's ditch, as none is on a bastioned trace's glacis.",
-    find: "if(s.wallRad){const wd=wallSide(c.x,c.z);if(Math.abs(wd)<7)return false;if(s.bastions&&wd>0&&wd<70)return false;",
-    replace: "if(s.wallRad){const wd=wallSide(c.x,c.z);if(wd>-7&&wd<(s.bastions?70:WALL_DITCH))return false;",
+    find: "if(s.wallRad){const wd=wallSide(cx,cz);if(Math.abs(wd)<7)return false;if(s.bastions&&wd>0&&wd<70)return false;",
+    replace: "if(s.wallRad){const wd=wallSide(cx,cz);if(wd>-7&&wd<(s.bastions?70:WALL_DITCH))return false;",
   },
   {
     why: "What a town walls for beyond what stands: the buildings its next generation will add (in the generated past the era to come, live a quarter again of what stands) and what it and its lord can lay out on the wall (live, the murage in its chest, which the town's bid for a wall requires; in the generated past a generation's murage at tickRepairs' rate, as much again in a capital from its lord), never more than the wall is worth to them (wallStake).",
@@ -491,6 +491,11 @@ dutch:{
     why: "So is the circuit a town bids for (wallBid), out of the murage in its chest.",
     find: "traceWall(t,bast?20:14,s.wallRad);",
     replace: "traceWall(t,bast?20:14,s.wallRad,wallHope(true));",
+  },
+  {
+    why: "And wallSpec passes the town's hope to GPU_SIM.prepareWallPlans so the GPU wall DP solves the exact coastal+hope trace ahead of wallBid.",
+    find: "return{margin:bast?20:14,villageOut:first?(oldVil?true:s.villageOut):false,old:s.wallRad||null};},",
+    replace: "return{margin:bast?20:14,villageOut:first?(oldVil?true:s.villageOut):false,old:s.wallRad||null,hope:wallHope(true)};},",
   },
   {
     why: "What a wall is worth to the burghers, as their bid weighs it, is one reckoning (wallStake), shared by the bid and the trace's budget.",
@@ -562,8 +567,8 @@ function tickGrowthFabric(s){`,
   },
   {
     why: "In the living town a house is raised to three storeys where the rent of its ground pays for them (dearTier), as the layout builds, not within two-fifths of the town's reach of its middle.",
-    find: "const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,core=(s.extentR||s.radius||100)*0.4,ups=s.buildings.filter(",
-    replace: "const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,dear=dearReader(s),ups=s.buildings.filter(",
+    find: "const pending=globalThis.GROWTH_PENDING_SURVEY||(typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending),core=(s.extentR||s.radius||100)*0.4,ups=s.buildings.filter(",
+    replace: "const pending=globalThis.GROWTH_PENDING_SURVEY||(typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending),dear=dearReader(s),ups=s.buildings.filter(",
   },
   {
     why: 'Its cap.',
@@ -612,8 +617,8 @@ function tradesOf(s){`,
   },
   {
     why: "Its keeping.",
-    find: "if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,walls,fear,value});s._lvf=value;}return value;}",
-    replace: "if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,walls,fear,value});s._lvf=value;}if(SC)SC.set(s,{rev:W._folkRevision||0,pop:s.pop,n:s.buildings.length,y:year(),value});return value;}",
+    find: "if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,meta,walls,fear,value});s._lvf=value;if(gpuReady)GPU_SIM.recordLvFast(s,value);}return value;}",
+    replace: "if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,meta,walls,fear,value});s._lvf=value;if(gpuReady)GPU_SIM.recordLvFast(s,value);}if(SC)SC.set(s,{rev:W._folkRevision||0,pop:s.pop,n:s.buildings.length,y:year(),value});return value;}",
   },
   {
     why: "The households short of bread at a month's end, weighing a move.",
@@ -655,20 +660,11 @@ function tradesOf(s){`,
     find: "const own=B.length>0||exhausted;",
     replace: "const own=B.length>0||exhausted();",
   },
+  // (vacancyRefitters/vacancyRefitter superseded in furlong-kingdom-annals e9bf276 by hoisted sorted tradeHeads in tickGrowthVacancy.)
   {
-    why: "Each empty home looked for a head whose trade wants a building of its own among every household of the place, and sorted them by purse: in a capital, for each of its empty homes, each day. A vacancy pass commissions refits and repairs but pays, moves and trains no one, so those heads and their purses are found once a pass, and each home takes the first of the richest who can afford it.",
-    find: "function tickGrowthVacancy(s){",
-    replace: "function vacancyRefitters(s){return heads_(s,h=>TRADE_ARCH[h.tr]&&(!h.bh||h.bh.arch!==TRADE_ARCH[h.tr])).map(h=>[h,means(h)]);} // the heads whose trade wants a building of its own, and what each can spend\nfunction vacancyRefitter(b,R){if(b.arch==='court'||b.arch==='hospital'||b.arch==='toll')return undefined;const need=b.w*b.d*0.12*(W._pl||1);let best,top=0;for(const[h,m]of R)if(m>=need&&TRADE_ARCH[h.tr]!==b.arch&&housingEligible(b,h)&&(best===undefined||m>top)){best=h;top=m;}return best;} // the first of the richest that can refit it\nfunction tickGrowthVacancy(s){",
-  },
-  {
-    why: "Once a pass; and while it runs nothing is built or pulled down, so the town's land values are read once.",
+    why: "While tickGrowthVacancy runs nothing is built or pulled down, so the town's land values are read once.",
     find: "for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}",
-    replace: "const L0=LV_SCOPE;LV_SCOPE=new Map();try{let refitters=null;for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}",
-  },
-  {
-    why: "Its use.",
-    find: "const h=housingRefitAllowed(b)&&heads_(s,h=>housingEligible(b,h)&&TRADE_ARCH[h.tr]&&TRADE_ARCH[h.tr]!==b.arch&&(!h.bh||h.bh.arch!==TRADE_ARCH[h.tr])&&b.arch!=='court'&&b.arch!=='hospital'&&b.arch!=='toll'&&means(h)>=b.w*b.d*0.12*(W._pl||1)).sort((a,c)=>means(c)-means(a))[0];",
-    replace: "const h=housingRefitAllowed(b)&&vacancyRefitter(b,refitters||(refitters=vacancyRefitters(s)));",
+    replace: "const L0=LV_SCOPE;LV_SCOPE=new Map();try{for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}",
   },
   {
     why: "The pass's end.",
@@ -751,9 +747,9 @@ export const BOARD_UPSTREAM_PENDING = Object.freeze([
     runtimeHook: 'openingMarketListing',
     runtimeShim: 'ensureOpeningMarketListing',
     why: 'On opening day before the first daily market tick runs (while !s.storage), settlements hold genuine s.stores surplus (spareOf > 0) with zero seller lots listed on mkt(s, g), starving opening-day caravans, barges, and coasters. List real spare surplus under living local folk without minting goods.',
-    find: 'function avail(s,g,p){const L=mkt(s,g),R=s.rsv&&s.rsv[g];let a=0;for(const[w,v]of L.ownedEntries())if(!(R&&R.get(w)>p))a+=forSale(w,v,g);return a;}',
+    find: "function avail(s,g,p){if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&commodityActive(s)&&!BEASTS.includes(g)){const gv=GPU_SIM.liveAvail(s,g,p);if(gv>=0)return gv;}const L=mkt(s,g),R=s.rsv&&s.rsv[g];let a=0;for(const[w,v]of L.ownedEntries())if(!(R&&R.get(w)>p))a+=forSale(w,v,g);return a;}",
     replace:
-      'function avail(s,g,p){const L=mkt(s,g),R=s.rsv&&s.rsv[g];let a=0;for(const[w,v]of L.ownedEntries())if(!(R&&R.get(w)>p))a+=forSale(w,v,g);return a;}\n' +
+      "function avail(s,g,p){if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&commodityActive(s)&&!BEASTS.includes(g)){const gv=GPU_SIM.liveAvail(s,g,p);if(gv>=0)return gv;}const L=mkt(s,g),R=s.rsv&&s.rsv[g];let a=0;for(const[w,v]of L.ownedEntries())if(!(R&&R.get(w)>p))a+=forSale(w,v,g);return a;}\n" +
       'function openingMarketListing(s){ // list genuine opening-day s.stores surplus under living folk before the first daily market tick (zero goods minted)\n' +
       '  if(!s||s.storage||!s.stores)return;const now=day(),folk=Array.isArray(s.folk)?s.folk:[];\n' +
       '  const open=p=>p&&!p.dead&&!(p.away&&now<(p.away.until??0));\n' +

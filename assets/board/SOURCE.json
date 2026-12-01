@@ -1,11 +1,11 @@
 {
   "repository": "furlong-kingdom-annals",
-  "commit": "24434fc16d74c84ada954d7d53390795c43495a7",
+  "commit": "e4755d703f0ad0ddf189b91139db7eff6f283eb1",
   "dirty": false,
-  "characters": 3182877,
-  "sha256": "2687e600f735bd50bcf4e56187118e1a779061ff78be1a857dc56fa5ea0ba020",
+  "characters": 3527860,
+  "sha256": "6e65bdd51210d1b516c55de6ddfb2b5ade87fe8f0a82b11fd1532cb1e8bcf7f1",
   "tuned": 15,
-  "upstream": 108,
+  "upstream": 107,
   "native": 50,
   "colonial": 13,
   "forts": 10

@@ -1,4 +1,4 @@
-// Castle and Commons: the game program, from 24434fc16d74c84ada954d7d53390795c43495a7.
+// Castle and Commons: the game program, from e4755d703f0ad0ddf189b91139db7eff6f283eb1.
 // Copyright (c) 2026 healdgar. MIT License; see assets/board/LICENSE. Its Math functions are fdlibm as ported in V8.
 // Taken by scripts/vendor-castle-and-commons.mjs; tuned by scripts/board-tuning.mjs, then scripts/board-upstream.mjs. Do not edit: change the tables and take it again.
 
@@ -455,8 +455,9 @@ function institutionalCapability(s,key,ad=AD()){
 }
 function technologyActorsDirty(s){if(s)delete s._technologyActors;}
 function technologyActors(s){
-  const revision=W._folkRevision||0,old=s._technologyActors;if(old&&old.revision===revision&&old.year===year())return old;
-  const actors=s._technologyActors={revision,year:year(),teachers:[],merchants:[]};
+  const revision=W._folkRevision||0,lRev=typeof townFolkStamp==='function'?townFolkStamp(s):revision,old=s._technologyActors;
+  if(old&&old.year===year()&&(old.localRev!==undefined&&((W._folkLocalTracked||0)===revision)?old.localRev===lRev:old.revision===revision))return old;
+  const actors=s._technologyActors={revision,localRev:lRev,year:year(),teachers:[],merchants:[]};
   for(const p of s.folk||[]){if(p.dead)continue;if(p.tr==='priest'||p.abbey!==undefined||p.office==='master')actors.teachers.push(p);if(p.tr==='merchant')actors.merchants.push(p);}return actors;
 }
 function technologySchoolMaster(s,p){
@@ -1930,9 +1931,10 @@ const WALLN=144,WALL_DITCH=24; // the bearings of a circuit; the breadth kept op
 function traceWall(s,margin,old,hope){ // old: the standing circuit, if any — reusing it costs next to nothing; hope: what the town walls for beyond what stands (wallHope)
   const C=s.pos,raw=new Float32Array(WALLN),wetK=new Uint8Array(WALLN),RS=6,rMin=40;
   let demAt=null;
-  const gpuWall=null;
+  const gpuWall=typeof GPU_SIM!=='undefined'?GPU_SIM.takeWallTrace(s,margin,old,hope):null;
   if(gpuWall){
     raw.set(gpuWall.raw);
+    if(gpuWall.wetK)wetK.set(gpuWall.wetK);
     const nR=gpuWall.nR,dem=gpuWall.dem;
     demAt=(k,r)=>dem[k*nR+clamp(Math.round((r-rMin)/RS),0,nR-1)];
   }else{
@@ -2227,13 +2229,13 @@ function activeFort(s){for(const c of fortCircuits(s))if(c.wallRad&&c.breachUnti
 function castleDamage(s){let d=0;for(const c of fortCircuits(s))if(c!==s)d=Math.max(d,wallDamage(c));return d;}
 function repairCastle(s){for(const c of fortCircuits(s))if(c!==s){delete c.wallDmg;delete c.breachUntil;delete c.breachA;c._breachPaid=0;}G.wallsDirty=true;}
 function fortSurface(s,c,x,z){ // shared absolute ground; excavation leaves every gate as a solid causeway
-  const m=s.motte,base=hAt(x,z),md=m?dist2d(x,z,m.x,m.z):Infinity;let y=m&&md<=m.r+7?motteSurface(m,x,z):base;
-  const b=casRing(s);if(m&&b&&b!==m&&md>m.r+7){const d=dist2d(x,z,b.x,b.z);
+  const m=s.motte,base=hAt(x,z);if(!m)return base;const md=dist2d(x,z,m.x,m.z);let y=md<=m.r+7?motteSurface(m,x,z):base;
+  const b=casRing(s);if(b&&b!==m&&md>m.r+7){const d=dist2d(x,z,b.x,b.z);
     if(d<(b.wallR||b.r)+9){const a=Math.atan2(z-b.z,x-b.x),r=wallRadAt(b,a);if(d>r+1&&d<r+7){let da=Infinity;for(const g of fortGateAngles(s,b))da=Math.min(da,Math.abs(Math.atan2(Math.sin(a-g),Math.cos(a-g))));y=base-1.6*Math.sin(Math.PI*(d-r-1)/6)**2*sstep(3.7/Math.max(12,r),5.3/Math.max(12,r),da);}}}
   return y;
 }
 function fortGround(x,z,s){ // reuse the existing domain raster; actor/home context avoids any lookup
-  if(s)return fortSurface(s,s.motte,x,z);
+  if(s)return s.motte?fortSurface(s,s.motte,x,z):hAt(x,z);
   const base=hAt(x,z);if(!W.dom)return base;const i=toCell(x),j=toCell(z),si=W.dom[cIdx(i,j)],t=W.settlements[si];
   if(t&&t.motte){const y=fortSurface(t,t.motte,x,z);if(y!==base)return y;}
   // A ditch can straddle a domain boundary. Only neighbouring existing cells, never a settlement scan.
@@ -2438,23 +2440,30 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
     return false;};
   const onStreet=(f,frontage,ownProject)=>segH.near(f.x,f.z,Math.hypot(f.w,f.d)/2+2).some(g=>!g.st.gone&&streetFootprintOverlap(f,g)&&!compoundCourtStreetCompatible(s,f,g)&&!(frontage&&churchFabricFrontageCompatible(s,f,g,frontage,ownProject)))||onRoadway(f); // only an actual private footpath may remain under a paid open court's roof
   const fits=(f,gap,soft,ownProject,allowed,frontage)=>{
+    if(!allowed&&!soft&&typeof GPU_SIM!=='undefined'&&GPU_SIM.queryFootprintBlocked(s,f,gap))return false;
+    let inside=0,outside=0;
+    const chk=(cx,cz)=>{
+      if(!(soft==='mill'?hAt(cx,cz)>SEA+0.8&&!riverAt(cx,cz,0)&&!lakeAt(s,cx,cz,0):soft?cellOK(cx,cz):buildable(cx,cz)))return false;
+      if(inPlace(cx,cz,1.2))return false;
+      if(s.wallRad){const wd=wallSide(cx,cz);if(wd>-7&&wd<(s.bastions?70:WALL_DITCH))return false;if(wd<0)inside++;else outside++;}
+      if(s.citadel&&dist2d(cx,cz,s.citadel.x,s.citadel.z)<s.citadel.S*0.85)return false;
+      if(!soft&&s.bailey&&(dist2d(cx,cz,s.bailey.x,s.bailey.z)<wallRadAt(s.bailey,Math.atan2(cz-s.bailey.z,cx-s.bailey.x))+4||dist2d(cx,cz,s.motte.x,s.motte.z)<s.motte.r+7))return false;
+      if(!soft&&s.ward&&dist2d(cx,cz,s.ward.x,s.ward.z)<casR(s,s.ward)+4)return false;
+      if(s.hillCastle&&s.cas&&s.cas.outer&&Math.abs(dist2d(cx,cz,s.hillCastle.x,s.hillCastle.z)-casR(s,s.hillCastle))<3.5)return false;
+      for(let ti=0;ti<s.remnants.length;ti++){const t=s.remnants[ti];if(dist2d(cx,cz,t.x,t.z)<t.r+1)return false;}
+      if(s.hillCastle&&Math.abs(dist2d(cx,cz,s.hillCastle.x,s.hillCastle.z)-s.hillCastle.r)<3.5)return false;
+      if(s.burgRing&&Math.abs(dist2d(cx,cz,s.burgRing.x,s.burgRing.z)-s.burgRing.r)<3.5)return false;
+      return true;
+    };
+    if(!chk(f.x,f.z))return false;
     if(castleFoundationReserved(s,f,ownProject))return false;
     if(onStreet(f,frontage,ownProject))return false;
-    let inside=0,outside=0;
-    for(const c of probe(f)){
-      if(!(soft==='mill'?hAt(c.x,c.z)>SEA+0.8&&!riverAt(c.x,c.z,0)&&!lakeAt(s,c.x,c.z,0):soft?cellOK(c.x,c.z):buildable(c.x,c.z)))return false;
-      if(inPlace(c.x,c.z,1.2))return false;
-      if(s.wallRad){const wd=wallSide(c.x,c.z);if(wd>-7&&wd<(s.bastions?70:WALL_DITCH))return false;if(wd<0)inside++;else outside++;}
-      if(s.citadel&&dist2d(c.x,c.z,s.citadel.x,s.citadel.z)<s.citadel.S*0.85)return false;
-      if(!soft&&s.bailey&&(dist2d(c.x,c.z,s.bailey.x,s.bailey.z)<wallRadAt(s.bailey,Math.atan2(c.z-s.bailey.z,c.x-s.bailey.x))+4||dist2d(c.x,c.z,s.motte.x,s.motte.z)<s.motte.r+7))return false;
-      if(!soft&&s.ward&&dist2d(c.x,c.z,s.ward.x,s.ward.z)<casR(s,s.ward)+4)return false;
-      if(s.hillCastle&&s.cas&&s.cas.outer&&Math.abs(dist2d(c.x,c.z,s.hillCastle.x,s.hillCastle.z)-casR(s,s.hillCastle))<3.5)return false;
-      for(const t of s.remnants)if(dist2d(c.x,c.z,t.x,t.z)<t.r+1)return false;
-      for(const R of[s.hillCastle,s.burgRing])if(R&&Math.abs(dist2d(c.x,c.z,R.x,R.z)-R.r)<3.5)return false; // nothing astride a castle's curtain or the close wall
-    }
+    const hw=f.w*0.5,hd=f.d*0.5,co=Math.cos(f.rot),sn=Math.sin(f.rot),ux=hw*co,uz=-hw*sn,vx=hd*sn,vz=hd*co,fx=f.x,fz=f.z;
+    if(!chk(fx+ux+vx,fz+uz+vz)||!chk(fx-ux+vx,fz-uz+vz)||!chk(fx-ux-vx,fz-uz-vz)||!chk(fx+ux-vx,fz+uz-vz)||
+       !chk(fx+vx,fz+vz)||!chk(fx-ux,fz-uz)||!chk(fx-vx,fz-vz)||!chk(fx+ux,fz+uz))return false;
     if(inside&&outside)return false;
-    const F={x:f.x,z:f.z,w:f.w+gap*2,d:f.d+gap*2,rot:f.rot};
-    for(const o of placed.near(f.x,f.z,Math.hypot(f.w,f.d)/2+gap))if(!o.removed&&!allowed?.has(o)&&obbOverlap(F,o))return false;
+    const F={x:fx,z:fz,w:f.w+gap*2,d:f.d+gap*2,rot:f.rot};
+    for(const o of placed.near(fx,fz,Math.hypot(f.w,f.d)/2+gap))if(!o.removed&&!allowed?.has(o)&&obbOverlap(F,o))return false;
     return true;
   };
   const registerYard=y=>placeChurchyardInHash(placed,y),yardLotConflict=(y,b)=>!!W.land?._surveyed&&!!b.lot?.length&&placed.near(y.x,y.z,100).some(o=>o!==y&&o.arch!=='churchyard'&&(y.adjunct||o!==b)&&o.lot?.length>2&&graveyardPolygonsOverlap(y.poly,o.lot)),reserveChurchyard=b=>{if(b.arch!=='temple'||b.castle||b.friary||b.abbey)return null;if(b._graveyard){const y=b._graveyard;let parcelOK=true;if(!y.adjunct&&b.lot?.length){const clipped=graveyardClipToParcel(y.poly,b.lot);parcelOK=graveyardSetShape(y,clipped);}if(parcelOK&&!yardLotConflict(y,b)&&(!W.land?._surveyed||graveyardLandClear(s,y.poly,y.adjunct?null:furlongAt(b.x,b.z)?.k))){y.removed=false;y.churchyardOf=b;registerYard(y);return y;}rejectChurchyardCandidate(b);}if(b._fixedChurchyard)return null;
@@ -2832,7 +2841,12 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
      shares that custom with the rivals already near; noisome trades keep away from homes and the market.
      Everything else is a home. (Christaller's threshold and range, von Thünen's rents, at street scale.) */
   const HOME=saved?saved.HOME:new Set(['house','longhouse','burgher',...(WAYS?WAYS.homes:[])]);
-  const nearN=(x,z,R,pred)=>{let n=0;for(const o of placed.near(x,z,R))if(!o.removed&&o.state!=='gone'&&pred(o)&&dist2d(x,z,o.x,o.z)<R)n++;return n;};
+  const nearN=(x,z,R,pred)=>{
+    const B=s.buildings,cs=placed.near.cell||16,cells=(Math.floor((x+R)/cs)-Math.floor((x-R)/cs)+1)*(Math.floor((z+R)/cs)-Math.floor((z-R)/cs)+1);
+    let n=0;
+    if(cells>B.length){for(let i=0;i<B.length;i++){const o=B[i];if(!o.removed&&o.state!=='gone'&&Math.abs(o.x-x)<R&&Math.abs(o.z-z)<R&&pred(o)&&dist2d(x,z,o.x,o.z)<R)n++;}return n;}
+    for(const o of placed.near(x,z,R))if(!o.removed&&o.state!=='gone'&&pred(o)&&dist2d(x,z,o.x,o.z)<R)n++;return n;
+  };
   const passing=st=>{const k=st.kind;
     if(k==='road')return st.ri!=null?0.2+0.8*(roadTraffic()[st.ri]||0):0.35;
     return st.market?0.55:k==='quay'?(role==='port'?0.9:0.45):k==='wallst'?0.12:0.04;};
@@ -2864,12 +2878,41 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
     if(isVil)return rr()<(role==='fishing'?0.3:0.45)?'longhouse':'house';
     return d>0.6&&rr()<0.35?'longhouse':'house';};
   const tradeScores=(c,self)=>{
-    const e=siteOf(c),yr=AD(),opts=[];
-    for(const[t,T]of Object.entries(TRADES)){
+    const TRADE_ENTRIES=tradeScores._E||(tradeScores._E=Object.entries(TRADES));
+    const x=c.mx,z=c.mz,d=c.d/Rmax,st=c.st,yr=AD();
+    const mk=s.places.some(p=>p.kind==='market'&&placeHit(p,x,z,30))?1:st.market?0.8:0;
+    const gate=s.wallRad&&st.kind==='road'&&Math.abs(wallSide(x,z))<30?1:!s.wallRad&&st.kind==='road'&&d>0.55?0.5:0;
+    let hh=0,hhw=0,church=0;
+    const B=s.buildings;
+    for(let i=0;i<B.length;i++){
+      const o=B[i];if(o.removed||o.state==='gone')continue;
+      const dx=o.x-x,dz=o.z-z;if(dx>110||dx<-110||dz>110||dz<-110)continue;
+      if(HOME.has(o.arch)){const dd=dist2d(x,z,o.x,o.z);if(dd<110){hhw++;if(dd<50)hh++;}}
+      else if(o.arch==='temple'&&!church&&dist2d(x,z,o.x,o.z)<90)church=1;
+    }
+    const e={st,d,mk,gate,pass:passing(st),hh,hhw,
+      wet:!!(riverAt(x,z,14)||lakeAt(s,x,z,10)),high:clamp((hAt(x,z)-hAt(C.x,C.z))/3,0,6),church,
+      bridge:st.kind==='road'&&riverAt(x,z,28)?1:0};
+    const cand=[],wantR=Object.create(null),rivC=Object.create(null);
+    let maxR=0;
+    for(let i=0;i<TRADE_ENTRIES.length;i++){
+      const t=TRADE_ENTRIES[i][0],T=TRADE_ENTRIES[i][1];
       if(WAYS||yr<T.from||(T.town&&isVil))continue;
       const dem=T.dem(e);if(dem<=0)continue;
-      const riv=nearN(c.mx,c.mz,T.R,o=>o.arch===t&&o!==self),sc=dem/(1+T.k*riv)/T.need;
-      opts.push({t,sc,dem,riv});
+      cand.push([t,T,dem]);wantR[t]=T.R;rivC[t]=0;if(T.R>maxR)maxR=T.R;
+    }
+    if(cand.length){
+      for(let i=0;i<B.length;i++){
+        const o=B[i];if(o===self||o.removed||o.state==='gone')continue;
+        const rLim=wantR[o.arch];if(!rLim)continue;
+        const dx=o.x-x,dz=o.z-z;if(dx>=rLim||dx<=-rLim||dz>=rLim||dz<=-rLim)continue;
+        if(dist2d(x,z,o.x,o.z)<rLim)rivC[o.arch]++;
+      }
+    }
+    const opts=[];
+    for(let i=0;i<cand.length;i++){
+      const t=cand[i][0],T=cand[i][1],dem=cand[i][2],riv=rivC[t];
+      opts.push({t,sc:dem/(1+T.k*riv)/T.need,dem,riv});
     }
     return {e,opts};
   };
@@ -3290,7 +3333,7 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
       live=false;return true;},
     wallSpec(){
       const first=!s.wallRad,stone=constructionCapability(s,'stoneCurtain').available,bast=bastioned&&!first&&AD()>=1500&&stone;
-      return{margin:bast?20:14,villageOut:first?(oldVil?true:s.villageOut):false,old:s.wallRad||null};},
+      return{margin:bast?20:14,villageOut:first?(oldVil?true:s.villageOut):false,old:s.wallRad||null,hope:wallHope(true)};},
     wallPlan(){ // what wall() would raise now, traced on a copy of the town: the metres of new curtain and whether in stone (null: the old circuit still serves)
       const first=!s.wallRad,stone=constructionCapability(s,'stoneCurtain').available,bast=bastioned&&!first&&AD()>=1500&&stone;
       const t=Object.assign({},s,{villageOut:first?(oldVil?true:s.villageOut):false});traceWall(t,bast?20:14,s.wallRad,wallHope(true));
@@ -3755,18 +3798,23 @@ function mkPerson(s,si,o){
   p.hair=o.ma&&o.pa?(frand()<0.45?o.ma.hair:frand()<0.8?o.pa.hair:hairDraw(s.cult)):hairDraw(s.cult);
   p.gn=givenPick(s.cult||W.crownCult,p.sx,o.avoid);nameUse(p.gn,1);
   if(o.ma)(o.ma.kids||(o.ma.kids=[])).push(p);if(o.pa)(o.pa.kids||(o.pa.kids=[])).push(p); // the parish book: who were whose children
-  (s.folk||(s.folk=[])).push(p);invalidateFolkIndex();if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);if(W.freedom&&typeof freedomInherit==='function')freedomInherit(p,s);return p;}
+  (s.folk||(s.folk=[])).push(p);if(W._folkIndex)W._folkIndex.set(p.id,p);invalidateFolkIndex(s,true);if(W.freedom&&typeof freedomInherit==='function')freedomInherit(p,s);return p;}
 function life(p,t){if(!p||!t)return;const E=p.ev||(p.ev=[]);E.push([day(),t]);if(typeof HISTORY!=='undefined')HISTORY.event('life',{person:p.id,text:t});} // the complete ledger of a life, including the years before play begins
 function dropPerson(p,why){if(!p||p.dead)return;if(p.kind==='foreignMercenary'&&foreignAccount(p))foreignPay(p,p.polity,means(p),'foreign military estate');if(p.outlawCampId&&typeof outlawMemberDied==='function')outlawMemberDied(p);const s=W.settlements&&W.settlements[p.si];life(p,why||`Died at ${s?s.name:'home'}, aged ${Math.floor(ageYrs(p))}`);if(!p.merc&&s&&!/^Left the realm/.test(why||'')){const T=(s.buildings||[]).filter(b=>b.arch==='temple'&&b.state==='sound'&&!b.removed&&!b.castle&&!b.friary);let burial=null,bd=Infinity;const home=p._hh?.head?.bh||p.bh,x=home?.x??s.pos.x,z=home?.z??s.pos.z;for(const b of T){const d=dist2d(x,z,b.x,b.z);if(d<bd){bd=d;burial=b;}}p.burial=burial;if(burial){const ch=chOf(burial);ch.burials=(ch.burials||0)+1;}(s.dead||(s.dead=[])).push(p);}if(!p.merc&&W.settlements)inherit(p);p.dead=true;if(!p.merc)nameUse(p.gn,-1);if(p.sp){p.spR=p;p.sp.spR=p;p.sp.sp=null;p.sp=null;}
-  invalidateFolkIndex();if(typeof GPU_SIM!=='undefined'&&s)GPU_SIM.bumpFolk(s);if(!p.merc)archivePerson(p);}
+  invalidateFolkIndex(s,true);if(!p.merc)archivePerson(p);}
 function archivePerson(p){ // the dead are kept as a line in the parish book: name, family, dates, parents, spouse, trade, place, the bones of the story; the working parts of a life are let go
   p.dd=day();try{p.nat=natureWords(p);p.lrn=learningWords(p);}catch(e){}
   for(const k of['g','e','sk','kn','herd','w','_inc','_fill','away','lb','own','_hungY','_movedY','trChosen','fed','home','bh','_strips','_crop','_ha','_owned'])delete p[k];}
-function removeAt(s,i){const a=s.folk;if(i<0||i>=a.length)return null;const p=a[i];a[i]=a[a.length-1];a.pop();invalidateFolkIndex();if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);return p;} // an index of -1 used to take the last soul on the roll instead
-function moveTo(p,from,to,ti){const i=from.folk.indexOf(p);if(i>=0)removeAt(from,i);p.si=ti;(to.folk||(to.folk=[])).push(p);invalidateFolkIndex();if(typeof GPU_SIM!=='undefined'){GPU_SIM.bumpFolk(from);GPU_SIM.bumpFolk(to);}}
+function removeAt(s,i){const a=s.folk;if(i<0||i>=a.length)return null;const p=a[i];a[i]=a[a.length-1];a.pop();if(W._folkIndex&&(p.dead||!p._hh||!p._hh.members?.has(p)))W._folkIndex.delete(p.id);invalidateFolkIndex(s,true);return p;} // an index of -1 used to take the last soul on the roll instead
+function moveTo(p,from,to,ti){const i=from.folk.indexOf(p);if(i>=0)removeAt(from,i);p.si=ti;(to.folk||(to.folk=[])).push(p);if(W._folkIndex)W._folkIndex.set(p.id,p);invalidateFolkIndex(from,true);invalidateFolkIndex(to,true);}
 /* a year's teaching: what the place, the trade and the rank offer, taken up by wits and diligence */
+const EDU_D_CACHE=new WeakMap();
 function eduPlace(s){
-  if(day()>0){const school=(s.schoolIds||[]).some(id=>{const S=W.schools?.[id];return S&&!S.gone&&S.contract.paid>0&&S.contract.lastPaidDay>=day()-1;});return{church:(s.buildings||[]).some(b=>!b.removed&&b.state==='sound'&&b.arch==='temple'),cath:(s.buildings||[]).some(b=>!b.removed&&b.state==='sound'&&b.cathedral),town:s.kind!=='village',school,grammar:school};}
+  if(day()>0){const d=day(),bRev=typeof G!=='undefined'&&G?G.buildingRev||0:0,bLen=s.buildings?.length||0,c=typeof EDU_D_CACHE!=='undefined'?EDU_D_CACHE.get(s):null;
+    const school=(s.schoolIds||[]).some(id=>{const S=W.schools?.[id];return S&&!S.gone&&S.contract.paid>0&&S.contract.lastPaidDay>=d-1;});
+    if(c&&c.d===d&&c.bRev===bRev&&c.bLen===bLen&&c.kind===s.kind&&c.school===school)return c.val;
+    let church=false,cath=false;for(const b of s.buildings||[])if(!b.removed&&b.state==='sound'){if(b.arch==='temple')church=true;if(b.cathedral)cath=true;if(church&&cath)break;}
+    const val={church,cath,town:s.kind!=='village',school,grammar:school};if(typeof EDU_D_CACHE!=='undefined')EDU_D_CACHE.set(s,{d,bRev,bLen,kind:s.kind,school,val});return val;}
   if(s._edu&&s._eduY===year())return s._edu;
   let church=false,cath=false;for(const b of s.buildings||[])if(b.arch==='temple'&&b.state!=='ruin'){church=true;if(b.cathedral)cath=true;}
   const town=s.kind!=='village',ad=AD();
@@ -3808,13 +3856,14 @@ function learningRoster(s){
     if(a>=7&&a<24&&!p.office&&!p.sp&&p.schoolMaster===undefined&&!(p.sk?.[KL]>=0.45))I.pupils.push(p);}return I;
 }
 function learningIndex(s){
-  const old=s._learningIndex,revision=W._folkRevision||0,y=year();if(old&&old.revision===revision&&old.year===y)return old;
-  return s._learningIndex={revision,year:y,...learningRoster(s)};
+  const old=s._learningIndex,revision=W._folkRevision||0,lRev=typeof townFolkStamp==='function'?townFolkStamp(s):revision,y=year();
+  if(old&&old.year===y&&(old.localRev!==undefined&&((W._folkLocalTracked||0)===revision)?old.localRev===lRev:old.revision===revision))return old;
+  return s._learningIndex={revision,localRev:lRev,year:y,...learningRoster(s)};
 }
 function learningPerson(id){return (W._pm||W._folkIndex)?.get(id)||null;}
 function learningPresent(s,p){return !!p&&!p.dead&&!p.outlawCampId&&learningAt(p)===s&&(!(p.away&&day()<p.away.until)||p.away.why==='scholar'&&p.study?.journey&&day()>=p.study.journey.arrive&&day()<p.study.journey.leave);}
 function learningSpare(s,payer){
-  const A=learningPayer(payer);if(!A||A==='out')return 0;const hi=A==='crown'?0:W.houses.indexOf(A);if(hi>=0)return Math.max(0,means(A)-chestReserve(hi));if(A.household){const h=A.head,n=Math.max(1,learningFamilySize(s,h));return Math.max(0,means(A)-n*foodYr()/12-(h?rentDue(s,h):0));}
+  const A=learningPayer(payer);if(!A||A==='out')return 0;const hi=A==='crown'?0:W.houses.indexOf(A);if(hi>=0)return Math.max(0,means(A)-chestReserve(hi));if(A.household){const w=means(A);if(!(w>0))return 0;const h=A.head,n=Math.max(1,learningFamilySize(s,h)),base=w-n*foodYr()/12;if(!(base>0))return 0;return Math.max(0,base-(h?rentDue(s,h):0));}
   if(typeof payer==='number')return Math.max(0,purse(payer)-chestReserve(payer));return Math.max(0,means(A));
 }
 function learningTeacherCost(s,p,memo=null){const family=Math.max(1,learningFamilySize(s,p))*foodYr()/360,tr=p.schoolTrade||p.tr||'labourer',inc=memo?.trades?(memo.trades.has(tr)?memo.trades.get(tr):(memo.trades.set(tr,tradeIncome(s,tr,s._tc||{})),memo.trades.get(tr))):tradeIncome(s,tr,s._tc||{}),other=Math.max(0,inc)/360;return Math.max(family,other);}
@@ -3859,10 +3908,16 @@ function learningSchoolClose(S,why){
   for(const p of learningStaff(S)){const prior=S.previousStaff?.[p.id]||S.previous;delete p.schoolMaster;delete p.schoolTrade;if(p.office==='master'){p.tr=prior.tr;p.office=prior.office;p.officeFor=prior.officeFor;}}
   for(const id of S.pupils){const q=learningPerson(id);if(q?.study?.school===S.id){if(q.study.journey)learningScholarReturn(q,why);q.study.closed=true;}}S.pupils=[];if(s.school===S)delete s.school;delete s._learningIndex;technologyActorsDirty(s);householdHeadsChanged(s);emit('trade',2,s.pos,`The school of ${S.masterName} at ${s.name} closes: ${why}.`);
 }
-function learningLesson(S,p,master,fraction){
-  if(!(fraction>0)||!learningPresent(W.settlements[S.si],p)||!learningPresent(W.settlements[S.si],master))return false;
-  const pl=ageYrs(p)<21?1:ageYrs(p)<35?0.55:0.25,apt=Math.exp(0.35*trait(p,GW)+0.25*trait(p,GD))*pl;
-  for(const[k,rate]of [[KL,0.22],[KR,0.16],[KS,0.12],[KLaw,0.12]]){const own=p.sk[k]||0,skill=master.sk[k]||0;if(skill>own)p.sk[k]+=Math.min(skill-own,rate/360*apt*fraction*skill*(1-own)*technologySightFactor(W.settlements[S.si],master)*(S.printedFactor||1)*technologyEffect(W.settlements[S.si],'clock',S.building));}
+function learningLesson(S,p,master,fraction,ctx){
+  const s=ctx?ctx.s:W.settlements[S.si];
+  if(!(fraction>0)||(!ctx?.skipPresent&&(!learningPresent(s,p)||!learningPresent(s,master))))return false;
+  const age=ageYrs(p),pl=age<21?1:age<35?0.55:0.25,apt=Math.exp(0.35*trait(p,GW)+0.25*trait(p,GD))*pl;
+  const mult=apt*fraction*(ctx?ctx.sight:technologySightFactor(s,master))*(S.printedFactor||1)*(ctx?ctx.clock:technologyEffect(s,'clock',S.building));
+  const psk=p.sk,msk=master.sk;
+  const s0=msk[KL]||0,o0=psk[KL]||0;if(s0>o0)psk[KL]=o0+Math.min(s0-o0,(0.22/360)*mult*s0*(1-o0));
+  const s1=msk[KR]||0,o1=psk[KR]||0;if(s1>o1)psk[KR]=o1+Math.min(s1-o1,(0.16/360)*mult*s1*(1-o1));
+  const s2=msk[KS]||0,o2=psk[KS]||0;if(s2>o2)psk[KS]=o2+Math.min(s2-o2,(0.12/360)*mult*s2*(1-o2));
+  const s3=msk[KLaw]||0,o3=psk[KLaw]||0;if(s3>o3)psk[KLaw]=o3+Math.min(s3-o3,(0.12/360)*mult*s3*(1-o3));
   p.study.lastLessonDay=day();p.study.lessons+=fraction;S.lessons+=fraction;return true;
 }
 function learningGraduate(S,p){
@@ -3873,18 +3928,38 @@ function learningSchoolTick(S){
   if(S.gone)return;const s=W.settlements[S.si],master=learningPerson(S.master),staff=learningStaff(S).filter(p=>learningPresent(s,p)&&p.office==='master');if(!s||!learningPresent(s,master)||master.schoolMaster!==S.id||master.office!=='master'||S.building.removed||S.building.state!=='sound'||S.university!==undefined&&staff.length<4){learningSchoolClose(S,'the master or room is unavailable');return;}
   if(s.siegeBy)return;const present=[],active=[];for(const id of S.pupils){const p=learningPerson(id);if(!p||p.dead||p.study?.school!==S.id||p.study.closed)continue;if(ageYrs(p)>=(S.university!==undefined?35:24)){p.study.closed=true;continue;}active.push(p.id);if(learningPresent(s,p)&&learningScholarBoard(S,p))present.push(p);}S.pupils=active;
   const memo=learningQuoteMemo(),allowance=S.ownerId?Math.max(0,corpOf(S.ownerId)?.schoolAllowance||0):Math.max(0,s.schoolAllowance||0),patron=S.ownerId?corpOf(S.ownerId):houseAcct(s.owner),grant=Math.min(allowance/360,learningSpare(s,patron)),wages=staff.map(p=>learningTeacherCost(s,p,memo)),wage=wages.reduce((t,v)=>t+v,0),fee=Math.max(0,wage-grant)/Math.max(1,Math.min(S.capacity,present.length||S.capacity))*1.05;S.fee=fee;S.minimum=wage;
-  const spare=new Map(),can=[];for(const p of present){const Q=learningPupilQuote(s,p,master,fee,S.university!==undefined,memo);if(!Q)continue;const cash=spare.has(Q.payer)?spare.get(Q.payer):learningSpare(W.settlements[p.si],Q.payer);if(cash+1e-9<fee)continue;spare.set(Q.payer,cash-fee);can.push(Q);}
-  for(const p of learningIndex(s).pupils){if(can.length>=S.capacity)break;if(p.study&&!p.study.closed||p.study?.graduated&&S.university===undefined||present.includes(p))continue;const Q=learningPupilQuote(s,p,master,fee,S.university!==undefined,memo);if(!Q)continue;const cash=spare.has(Q.payer)?spare.get(Q.payer):learningSpare(s,Q.payer);if(cash+1e-9<fee)continue;spare.set(Q.payer,cash-fee);learningEnrol(S,p);p.study.advanced=S.university!==undefined;can.push(Q);}
+  const spare=new Map(),seenPayer=new Map(),can=[];
+  for(let pi=0;pi<present.length;pi++){const p=present[pi],Q=learningPupilQuote(s,p,master,fee,S.university!==undefined,memo);if(!Q)continue;const prevN=seenPayer.get(Q.payer)||0;if(prevN===0){seenPayer.set(Q.payer,1);can.push(Q);}else{let cash=spare.has(Q.payer)?spare.get(Q.payer):learningSpare(W.settlements[p.si],Q.payer)-fee*prevN;if(cash+1e-9<fee){spare.set(Q.payer,cash);continue;}spare.set(Q.payer,cash-fee);seenPayer.set(Q.payer,prevN+1);can.push(Q);}}
+  const presentSet=new Set(present),fMo=foodYr()/12,bestInc=memo?(memo.best??(memo.best=learningIncome(s,master))):learningIncome(s,master);
+  if(can.length<S.capacity&&bestInc*6>fee*360){
+    const pupils=learningIndex(s).pupils,mKL=master.sk?.[KL]||0,adv=S.university!==undefined,failedP=fee>0?new Set():null;
+    for(let pi=0;pi<pupils.length;pi++){
+      if(can.length>=S.capacity)break;
+      const p=pupils[pi];
+      if(p.study&&!p.study.closed||p.study?.graduated&&!adv||presentSet.has(p))continue;
+      if(p.office||p.estateOffice||p.sp||p.schoolMaster!==undefined||!(mKL>(p.sk?.[KL]||0)))continue;
+      const yrs=Math.max(1,Math.min(7,18-ageYrs(p)));
+      if(!(bestInc*6>fee*360*yrs))continue;
+      if(fee>0){const hd=p._hh?.head||p,hHh=hd._hh;if(hHh&&!hd.merc&&!hHh.successors){if(failedP.has(hHh))continue;const availC=spare.has(hHh)?spare.get(hHh):((hHh.assets.w||0)-Math.max(1,hHh.population?.get(s)||1)*fMo-fee*(seenPayer.get(hHh)||0));if(availC+1e-9<fee){failedP.add(hHh);continue;}}}
+      const Q=learningPupilQuote(s,p,master,fee,adv,memo);if(!Q)continue;const prevN=seenPayer.get(Q.payer)||0;const cash=spare.has(Q.payer)?spare.get(Q.payer):learningSpare(s,Q.payer)-fee*prevN;if(cash+1e-9<fee){spare.set(Q.payer,cash);if(failedP)failedP.add(Q.payer);continue;}spare.set(Q.payer,cash-fee);seenPayer.set(Q.payer,prevN+1);learningEnrol(S,p);p.study.advanced=adv;can.push(Q);
+    }
+  }
   const possible=can.length*fee+grant;if(!(possible>0)||possible+1e-9<wage){learningSchoolClose(S,'tuition and stipends no longer cover the masters’ bread');return;}
   let paid=0;const receipts=new Array(staff.length).fill(0);for(const Q of can){let got=0;for(let i=0;i<staff.length;i++){const receipt=transfer(Q.payer,staff[i],Q.fee*wages[i]/wage,'schooling',s);receipts[i]+=receipt;got+=receipt;}Q.p.study.paid+=got;S.fees+=got;Q.receipt=got;paid+=got;}
   let stipend=0;for(let i=0;i<staff.length;i++){const receipt=grant>0?transfer(patron,staff[i],grant*wages[i]/wage,'school stipend',s):0;receipts[i]+=receipt;stipend+=receipt;const contract=S.contracts?.[staff[i].id]||S.contract;contract.paid+=receipts[i];if(receipts[i]>0)contract.lastPaidDay=day();technologyRecordTeaching(s,staff[i],receipts[i]);}paid+=stipend;S.stipends+=stipend;
   if(S.contracts){S.contract.paid+=paid;if(paid>0)S.contract.lastPaidDay=day();const U=W.universities[S.university];U.fees+=can.reduce((t,Q)=>t+Q.receipt,0);U.stipends+=stipend;const was=U.active;U.active=staff.length>=4&&receipts.every(v=>v>0);if(U.active&&!was&&!U.announced){U.announced=true;emit('trade',3,s.pos,`Four supported masters gather at ${s.name}; their company is called a university.`);}}
-  S.printedFactor=technologyPrintedLesson(S,master);const delivered=Math.min(1,paid/Math.max(1e-9,wage));if(day()%7!==0)for(const Q of can){const family=Q.fee>0?Math.min(delivered,Q.receipt/Q.fee):delivered;let taught=false;for(let i=0;i<staff.length;i++){const fraction=Math.min(family,receipts[i]/Math.max(1e-9,wages[i]))/staff.length;if(learningLesson(S,Q.p,staff[i],fraction))taught=true;}if(taught)learningGraduate(S,Q.p);}S.pupils=S.pupils.filter(id=>!learningPerson(id)?.study?.closed);
+  S.printedFactor=technologyPrintedLesson(S,master);const delivered=Math.min(1,paid/Math.max(1e-9,wage));
+  if(day()%7!==0&&can.length){
+    const clockEff=technologyEffect(s,'clock',S.building),staffCtx=staff.map(st=>({s,clock:clockEff,sight:technologySightFactor(s,st),skipPresent:true}));
+    for(let qi=0;qi<can.length;qi++){const Q=can[qi],family=Q.fee>0?Math.min(delivered,Q.receipt/Q.fee):delivered;let taught=false;for(let i=0;i<staff.length;i++){const fraction=Math.min(family,receipts[i]/Math.max(1e-9,wages[i]))/staff.length;if(learningLesson(S,Q.p,staff[i],fraction,staffCtx[i]))taught=true;}if(taught)learningGraduate(S,Q.p);}
+  }
+  S.pupils=S.pupils.filter(id=>!learningPerson(id)?.study?.closed);
 }
 function tickLearning(){
   if(W._learningDay===day())return;W._learningDay=day();
-  for(const s of W.settlements){if(!s.folk?.length||s.siegeBy)continue;for(const b of [...learningRooms(s),...(s.buildings||[]).filter(b=>b.college&&b.compoundKey==='classroom'&&!b.removed&&b.state==='sound')]){const Q=learningRoomQuote(s,b);if(Q)learningSchoolCommission(Q);}}
-  for(const a of W.abbeys||[]){if(a.gone||a.school?.building===undefined||a.school.schoolId!==undefined)continue;const s=W.settlements[a.si],b=W.bldList?.[a.school.building],Q=learningRoomQuote(s,b,a.storageOwnerId);if(Q)learningSchoolCommission(Q);}
+  const activeRooms=new Set();for(const S of W.schools||[])if(!S.gone&&S.building)activeRooms.add(S.building);
+  for(const s of W.settlements){if(!s.folk?.length||s.siegeBy)continue;const I=learningIndex(s);let hasM=false;for(let mi=0;mi<I.masters.length;mi++){const p=I.masters[mi];if(learningPresent(s,p)&&(!p.office||p.office==='master'&&p.schoolMaster===undefined)&&p.schoolMaster===undefined&&!p.role){hasM=true;break;}}if(!hasM)continue;for(const b of [...learningRooms(s),...(s.buildings||[]).filter(b=>b.college&&b.compoundKey==='classroom'&&!b.removed&&b.state==='sound')]){if(activeRooms.has(b))continue;const Q=learningRoomQuote(s,b);if(Q){const sc=learningSchoolCommission(Q);if(sc)activeRooms.add(b);}}}
+  for(const a of W.abbeys||[]){if(a.gone||a.school?.building===undefined||a.school.schoolId!==undefined)continue;const s=W.settlements[a.si],b=W.bldList?.[a.school.building];if(activeRooms.has(b))continue;const Q=learningRoomQuote(s,b,a.storageOwnerId);if(Q){const sc=learningSchoolCommission(Q);if(sc)activeRooms.add(b);}}
   tickUniversities();for(const S of W.schools||[])learningSchoolTick(S);tickTutors();tickColleges();
 }
 /* A university is a company of paid masters, not a new population. Visiting
@@ -4009,25 +4084,36 @@ function learningSchoolsHTML(){const T=learningState();let h='<div class="dhead"
 function institutionalJobHeld(p){return !!p&&!p.dead&&(!!p.estateOffice||!!p.abbeyJob||!!p.abbeyRecruitment||p.portHealthJob!==undefined||!!p.outlawCampId||!!p.role&&p.abbey==null||p.schoolMaster!==undefined||p.tutorMaster!==undefined||!!p.office&&p.office!=='warden'||!!p.study&&!p.study.closed||!!p.apprentice&&!p.apprentice.closed||p.craft?.employer!=null);}
 const CRAFT_TRADES=new Set(['smith','baker','butcher','brewer','cook','miller','carpenter','mason','thatcher','cooper','potter','weaver','dyer','tailor','shoemaker','tanner','glover','chandler','merchant','spicer','roper','salter','wheelwright','bowyer','fletcher']);
 function craftPresent(s,p){return !!p&&!p.dead&&!p.role&&!p.outlawCampId&&W.settlements[p.si]===s&&!(p.away&&day()<p.away.until)&&!p.estateOffice&&!p.abbeyJob&&p.portHealthJob===undefined&&p.schoolMaster===undefined&&p.tutorMaster===undefined&&(!p.office||p.office==='warden')&&(!p.study||p.study.closed);}
-function craftIndex(s,pure=false){const revision=W._folkRevision||0,y=year(),old=s._craftIndex,n=(s.buildings||[]).length,retain=!pure&&old&&old.revision===revision&&old.year===y;if(retain&&old.fabricBuildings===s.buildings&&old.buildingCount===n)return old;
-  const I=retain?old:{revision,year:y,buildingCount:n,heads:[],young:[],trades:new Map(),rooms:new Map(),mills:[],lockHouses:[],lodgings:[],mintRooms:[],mintBuildings:s.buildings,mintCount:n};if(!retain)for(const p of s.folk||[]){if(p.dead||p.outlawCampId)continue;const a=ageYrs(p);if(a>=14&&a<24&&!p.trChosen)I.young.push(p);if(p._hh?.head!==p||a<18)continue;I.heads.push(p);if(CRAFT_TRADES.has(p.tr)){const L=I.trades.get(p.tr)||[];L.push(p);I.trades.set(p.tr,L);}}
+function craftIndex(s,pure=false){const revision=W._folkRevision||0,lRev=typeof townFolkStamp==='function'?townFolkStamp(s):revision,y=year(),old=s._craftIndex,n=(s.buildings||[]).length,revOk=old&&(old.localRev!==undefined&&((W._folkLocalTracked||0)===revision)?old.localRev===lRev:old.revision===revision),retain=!pure&&revOk&&old.year===y;if(retain&&old.fabricBuildings===s.buildings&&old.buildingCount===n)return old;
+  const I=retain?old:{revision,localRev:lRev,year:y,buildingCount:n,heads:[],young:[],journeymen:[],trades:new Map(),rooms:new Map(),mills:[],lockHouses:[],lodgings:[],mintRooms:[],mintBuildings:s.buildings,mintCount:n};if(!retain)for(const p of s.folk||[]){if(p.dead||p.outlawCampId)continue;const a=ageYrs(p);if(a>=14&&a<24&&!p.trChosen)I.young.push(p);if(p._hh?.head!==p||a<18)continue;I.heads.push(p);if(p.craft?.rank==='journeyman'&&!p.craft.employer)I.journeymen.push(p);if(CRAFT_TRADES.has(p.tr)){const L=I.trades.get(p.tr)||[];L.push(p);I.trades.set(p.tr,L);}}
   if(retain){I.rooms=new Map();I.mills=[];I.lockHouses=[];I.lodgings=[];I.mintRooms=[];}I.buildingCount=n;I.fabricBuildings=s.buildings;I.mintBuildings=s.buildings;I.mintCount=n;
   for(const b of s.buildings||[]){if(['smithy','hall','guildhall'].includes(b.arch))I.mintRooms.push(b);if(['mill','windmill'].includes(b.arch))I.mills.push(b);if(b.lockWater)I.lockHouses.push(b);if(['inn','hospital'].includes(b.arch))I.lodgings.push(b);if(!b.removed&&b.state==='sound'){const L=I.rooms.get(b.arch)||[];L.push(b);I.rooms.set(b.arch,L);}}return pure?I:(s._craftIndex=I);
+}
+function craftIndexTouch(s,p,priorTr){
+  const I=s?._craftIndex;if(!I||!p)return;
+  if(p._hh?.head===p&&ageYrs(p)>=18&&!p.dead&&!p.outlawCampId){
+    if(p.craft?.rank==='journeyman'&&!p.craft.employer&&!I.journeymen.includes(p))I.journeymen.push(p);
+    if(priorTr!==undefined&&priorTr!==p.tr){
+      if(CRAFT_TRADES.has(priorTr)){const oldL=I.trades.get(priorTr);if(oldL){const k=oldL.indexOf(p);if(k>=0)oldL.splice(k,1);}}
+      if(CRAFT_TRADES.has(p.tr)){let nl=I.trades.get(p.tr);if(!nl){nl=[];I.trades.set(p.tr,nl);}if(!nl.includes(p))nl.push(p);}
+    }
+  }
 }
 function craftMintRoomsDirty(s){if(s?._craftIndex)delete s._craftIndex.mintRooms;} // only mint premises changed; existing craft rosters and room decisions retain their native refresh
 function craftMintRoom(s){const I=craftIndex(s),buildings=s.buildings||[];if(!I.mintRooms||I.mintBuildings!==s.buildings||I.mintCount!==buildings.length){I.mintRooms=[];for(const b of buildings)if(['smithy','hall','guildhall'].includes(b.arch))I.mintRooms.push(b);I.mintBuildings=s.buildings;I.mintCount=buildings.length;}return I.mintRooms.find(b=>!b.removed&&b.state==='sound'&&['smithy','hall','guildhall'].includes(b.arch));} // native building order and current object/title are authoritative, never a cached owner or availability
 function craftRoomValid(s,b,tr){if(!b||b.removed||b.state!=='sound'||b.s&&b.s!==s||b.abbey&&['mill','tannery'].includes(b.compoundKey))return false;const arch=TRADE_ARCH[tr];if(arch)return b.arch===arch||tr==='weaver'&&['house','longhouse','cot','shop','burgher'].includes(b.arch);if(tr==='miller')return b===s.mill||['mill','windmill'].includes(b.arch);return ['house','longhouse','burgher','shop','hall','cot'].includes(b.arch);}
 function craftRoomCapacity(b){return Math.max(1,Math.floor((b.w||8)*(b.d||7)*0.35/10))*(1+(b.tier||0));} // work benches, never residential capacity
-function craftRoomOwner(s,b){const id=b.title?.owner??b.ownerId;if(id==='crown')return 'crown';if(id&&typeof id==='object')return accountOwner(id);if(['lord','town','church'].includes(id)){if(id==='church'&&b.ch)return b;return accountOwner(ownerAcct({...b,title:null,ownerId:id},s));}const c=corpOf(id);if(c)return c.gone?null:c;if(typeof id==='string'&&id.startsWith('household:'))return W.households?.get(id.slice(10))||null;const p=typeof id==='number'?learningPerson(id):null;return p&&!p.dead?accountOwner(p):null;} // read actual titles; symbolic property names are never payable accounts
+function craftRoomOwner(s,b){const id=b.title?.owner??b.ownerId;if(typeof id==='number'){const p=learningPerson(id);return p&&!p.dead?accountOwner(p):null;}if(id&&typeof id==='object')return accountOwner(id);if(id==='crown')return 'crown';if(id==='lord')return accountOwner(lordAcct(s||b.s));if(id==='town')return s||b.s;if(id==='church'){if(b.ch)return b;const c=parishOf(s||b.s);return c?(c.ch||chOf(c),c):accountOwner(lordAcct(s||b.s));}if(typeof id==='string'){if(id.startsWith('household:'))return W.households?.get(id.slice(10))||null;const c=corpOf(id);return c&&!c.gone?c:null;}return null;} // read actual titles; symbolic property names are never payable accounts
 let CRAFT_ROOM_BATCH=null;
 function craftRoomBatchClear(s){if(CRAFT_ROOM_BATCH&&(!s||CRAFT_ROOM_BATCH.s===s)){CRAFT_ROOM_BATCH.used.clear();CRAFT_ROOM_BATCH.open.clear();CRAFT_ROOM_BATCH.index.clear();if(CRAFT_ROOM_BATCH.guilds)CRAFT_ROOM_BATCH.guilds.clear();}}
 function craftRoomQuote(s,p,tr){const I=craftIndex(s),batch=typeof CRAFT_ROOM_BATCH!=='undefined'&&CRAFT_ROOM_BATCH&&CRAFT_ROOM_BATCH.s===s?CRAFT_ROOM_BATCH:null;
+  const pbh=p.bh;
   const roomOwner=b=>{if(!batch)return craftRoomOwner(s,b);let o=batch.owners.get(b);if(o===undefined){o=craftRoomOwner(s,b);batch.owners.set(b,o);}return o;};
   const check=b=>{if(!craftRoomValid(s,b,tr))return null;const cap=craftRoomCapacity(b);let used=batch?batch.used.get(b):undefined,self=false;
     if(used===undefined){used=0;for(const id of b.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===b.idx){used++;if(id===p.id)self=true;}}if(batch)batch.used.set(b,used);}
     else if(used>=cap&&p.craft?.rank==='master'&&p.craft.room===b.idx&&(b.craftMasters||[]).includes(p.id))self=true;
-    if(!self&&used>=cap)return null;const owner=roomOwner(b);if(!owner)return null;const rent=b===p.bh||accountOwner(owner)===accountOwner(p)?0:Math.max(0,b._rent??rentDue(s,p))/cap/360;return{b,owner,rent};};
-  if(p.bh){const Q=check(p.bh);if(Q)return Q;}const arch=TRADE_ARCH[tr],base=arch?I.rooms.get(arch)||[]:I.rooms.get('shop')||[];
+    if(!self&&used>=cap)return null;const owner=roomOwner(b);if(!owner)return null;const rent=b===pbh||accountOwner(owner)===accountOwner(p)?0:Math.max(0,b._rent??rentDue(s,p))/cap/360;return{b,owner,rent};};
+  if(pbh){const Q=check(pbh);if(Q)return Q;}const arch=TRADE_ARCH[tr],base=arch?I.rooms.get(arch)||[]:I.rooms.get('shop')||[];
   if(tr!=='miller'){
     if(batch){
       const key=arch||'shop';
@@ -4051,18 +4137,18 @@ function craftRoomQuote(s,p,tr){const I=craftIndex(s),batch=typeof CRAFT_ROOM_BA
         }
       }
       if(!firstOpen)return null;
-      const b=firstOpen.b,owner=firstOpen.owner,rent=b===p.bh||accountOwner(owner)===accountOwner(p)?0:Math.max(0,b._rent??rentDue(s,p))/craftRoomCapacity(b)/360;
+      const b=firstOpen.b,owner=firstOpen.owner,rent=b===pbh||accountOwner(owner)===accountOwner(p)?0:Math.max(0,b._rent??rentDue(s,p))/craftRoomCapacity(b)/360;
       return{b,owner,rent};
     }
     for(const b of base){const Q=check(b);if(Q)return Q;}return null;
   }
-  const rooms=p.bh&&craftRoomValid(s,p.bh,tr)?[p.bh,...base]:[...base];if(s.mill)rooms.push(s.mill);for(const b of I.rooms.get('windmill')||[])if(!rooms.includes(b))rooms.push(b);for(const b of I.rooms.get('mill')||[])if(!rooms.includes(b))rooms.push(b);
+  const rooms=pbh&&craftRoomValid(s,pbh,tr)?[pbh,...base]:[...base];if(s.mill)rooms.push(s.mill);for(const b of I.rooms.get('windmill')||[])if(!rooms.includes(b))rooms.push(b);for(const b of I.rooms.get('mill')||[])if(!rooms.includes(b))rooms.push(b);
   for(const b of rooms){const Q=check(b);if(Q)return Q;}return null;
 }
 function craftReceipt(s,p,v){if(!(v>0)||!p?.craft||p.craft.rank!=='master'||p.craft.employer!=null)return;p.craft.takings=(p.craft.takings||0)+v;p.craft.lastWorkDay=day();p.craft.lastWorkMonth=Math.floor(day()/30);}
 function craftTransferReceipt(x,v,why,town){const p=x?.household?x.head:x;if(!(v>0)||!p?.craft||!town||p.craft.rank!=='master')return;const g=PRODUCE[p.tr];if(g&&why===g)craftReceipt(town,p,v);}
 function craftWorking(s,p){if(!craftPresent(s,p)||p.craft?.rank!=='master'||p.craft.employer!=null)return false;const b=W.bldList?.[p.craft.room];if(!craftRoomValid(s,b,p.tr))return false;
-  if(day()%7===0)return false;const x=stockOf(s,p).held;if(p.tr==='smith'&&(x.ore||0)>0&&(x.char||0)>0||['weaver','dyer'].includes(p.tr)&&(x.wool||0)>0)return true;return p.craft.lastWorkDay!==undefined&&day()-p.craft.lastWorkDay<=30;
+  if(day()%7===0)return false;if(p.craft.lastWorkDay!==undefined&&day()-p.craft.lastWorkDay<=30)return true;if(p.tr==='smith'){const x=stockOf(s,p).held;return (x.ore||0)>0&&(x.char||0)>0;}if(p.tr==='weaver'||p.tr==='dyer'){const x=stockOf(s,p).held;return (x.wool||0)>0;}return false;
 }
 function craftGuild(s,tr){return(s.guildIds||[]).map(id=>W.guilds?.[id]).find(g=>g&&!g.gone&&g.trade===tr)||null;}
 function craftEntryFine(s,tr,n){const e=s._job?.[tr];if(!e||!(e.sum>0)||!(n>0))return 0;return e.sum/n-e.sum/(n+1);} // one year's dilution, the guild's recorded custom
@@ -4072,33 +4158,79 @@ function craftMasterQuote(s,p,tr=p.tr,income=null){if(!craftPresent(s,p)||p.appr
   let g,fine;
   if(batch?.guilds){let ge=batch.guilds.get(tr);if(ge===undefined){g=craftGuild(s,tr);let live=0;if(g)for(let i=0;i<g.members.length;i++)if(!learningPerson(g.members[i])?.dead)live++;fine=g?craftEntryFine(s,tr,live):0;ge={g,fine};batch.guilds.set(tr,ge);}else{g=ge.g;fine=ge.fine;}}
   else{g=craftGuild(s,tr);fine=g?craftEntryFine(s,tr,g.members.filter(id=>!learningPerson(id)?.dead).length):0;}
-  if(!(annual>fine))return null;const spare=learningSpare(s,p);if(spare<fine)return null;const room=craftRoomQuote(s,p,tr);if(!room)return null;const cost=fine+room.rent*360;
+  if(!(annual>fine))return null;
+  const pHh=p._hh&&p._hh.head===p&&!p.merc&&!p.dead&&!p._hh.successors?p._hh:null,pbh=pHh?pHh.assets.bh:(p._hh?null:p.bh);
+  const wFast=pHh?(pHh.assets.w||0):(p._hh?(p._hh.assets?.w||0):(p.w||0));
+  const fMo=foodYr()/12,nPop=pHh?Math.max(1,pHh.population?.get(s)||1):1;
+  if(fine>0&&(wFast<fine||pHh&&wFast-nPop*fMo<fine))return null;
+  if(batch&&tr!=='miller'){
+    let ownValid=false;
+    if(pbh&&craftRoomValid(s,pbh,tr)){
+      let used=batch.used.get(pbh);
+      if(used===undefined){used=0;for(const id of pbh.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===pbh.idx)used++;}batch.used.set(pbh,used);}
+      const cap=craftRoomCapacity(pbh);
+      const selfIn=used>=cap&&p.craft?.rank==='master'&&p.craft.room===pbh.idx&&(pbh.craftMasters||[]).includes(p.id);
+      if(selfIn||used<cap){
+        let o=batch.owners.get(pbh);if(o===undefined){o=craftRoomOwner(s,pbh);batch.owners.set(pbh,o);}
+        if(o){
+          ownValid=true;
+          if(fine===0)return{s,p,tr,room:{b:pbh,owner:o,rent:0},g,fine,annual};
+          const spare0=learningSpare(s,p);if(spare0<fine)return null;
+          return{s,p,tr,room:{b:pbh,owner:o,rent:0},g,fine,annual};
+        }
+      }
+    }
+    if(!ownValid){
+      const rKey=TRADE_ARCH[tr]||'shop';
+      let fo=batch.open.get(rKey);
+      if(fo===undefined){
+        const base=TRADE_ARCH[tr]?craftIndex(s).rooms.get(TRADE_ARCH[tr])||[]:craftIndex(s).rooms.get('shop')||[];
+        fo=null;const idxMap=new Map();
+        for(let i=0;i<base.length;i++){
+          const b=base[i];idxMap.set(b,i);
+          if(fo===null&&craftRoomValid(s,b,tr)){
+            let used=batch.used.get(b);
+            if(used===undefined){used=0;for(const id of b.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===b.idx)used++;}batch.used.set(b,used);}
+            if(used<craftRoomCapacity(b)){let o=batch.owners.get(b);if(o===undefined){o=craftRoomOwner(s,b);batch.owners.set(b,o);}if(o)fo={b,owner:o,i};}
+          }
+        }
+        batch.open.set(rKey,fo);batch.index.set(rKey,idxMap);
+      }
+      if(fo===null&&p.craft?.rank!=='master')return null;
+      if(fo!==null&&p.craft?.rank!=='master'&&pHh&&fo.b._rent>0&&accountOwner(fo.owner)!==pHh){
+        const minRent=fo.b._rent/craftRoomCapacity(fo.b)/360;
+        if(!(annual>fine+minRent*360)||wFast-nPop*fMo<fine+minRent*30)return null;
+      }
+    }
+  }
+  const spare=learningSpare(s,p);if(spare<fine)return null;
+  const room=craftRoomQuote(s,p,tr);if(!room)return null;const cost=fine+room.rent*360;
   return annual>cost&&spare>=fine+room.rent*30?{s,p,tr,room,g,fine,annual}:null;
 }
 function craftMasterCommission(Q){if(!Q)return false;const{s,p,tr,room,g,fine}=Q;if(g&&fine>0&&transfer(p,g,fine,'guild entry fine',s)+1e-9<fine)return false;const prior=p.tr;p.tr=tr;p.trChosen=true;p.craft={...(p.craft||{}),rank:'master',trade:tr,room:room.b.idx,qualified:true,opened:day(),rent:room.rent,employees:[]};delete p.craft.employer;
-  if(!(room.b.craftMasters||[]).includes(p.id))(room.b.craftMasters||(room.b.craftMasters=[])).push(p.id);if(g&&!g.members.includes(p.id)){g.members.push(p.id);p.craft.guild=g.id;g.entryReceipts+=fine;}delete s._craftIndex;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);if(typeof craftRoomBatchClear==='function')craftRoomBatchClear(s);s._tcY=-1;marketTradeIndexInvalidate();if(prior!==tr)life(p,`Opened a ${tr}'s workshop at ${s.name}`);return true;
+  if(!(room.b.craftMasters||[]).includes(p.id))(room.b.craftMasters||(room.b.craftMasters=[])).push(p.id);if(g&&!g.members.includes(p.id)){g.members.push(p.id);p.craft.guild=g.id;g.entryReceipts+=fine;}craftIndexTouch(s,p,prior);if(typeof GPU_SIM!=='undefined')GPU_SIM.markPersonDirty(p,s);if(typeof craftRoomBatchClear==='function')craftRoomBatchClear(s);s._tcY=-1;marketTradeIndexInvalidate();if(prior!==tr)life(p,`Opened a ${tr}'s workshop at ${s.name}`);return true;
 }
-function craftOpening(s){let changed=false;for(const p of craftIndex(s).heads){if(!CRAFT_TRADES.has(p.tr)||institutionalJobHeld(p)||s._craftOpening&&p.craft)continue;const Q=!s._craftOpening&&craftRoomQuote(s,p,p.tr);p.craft={rank:Q?'master':'journeyman',trade:p.tr,qualified:!s._craftOpening||(p.sk?.[KCr]||0)>=0.45||!p.trChosen,inherited:!s._craftOpening,opened:day(),takings:0,...(Q?{lastWorkDay:day()}:{}),employees:[]};if(Q){p.craft.room=Q.b.idx;p.craft.rent=Q.rent;(Q.b.craftMasters||(Q.b.craftMasters=[])).push(p.id);}changed=true;}if(!s._craftOpening){s._craftOpening=true;changed=true;}if(changed)delete s._craftIndex;}
+function craftOpening(s){const st=typeof townFolkStamp==='function'?townFolkStamp(s):0;if(s._craftOpening&&s._craftOpeningStamp===st&&s._craftOpeningY===year()&&((W._folkLocalTracked||0)===(W._folkRevision||0)))return;let changed=false;for(const p of craftIndex(s).heads){if(!CRAFT_TRADES.has(p.tr)||institutionalJobHeld(p)||s._craftOpening&&p.craft)continue;const Q=!s._craftOpening&&craftRoomQuote(s,p,p.tr);p.craft={rank:Q?'master':'journeyman',trade:p.tr,qualified:!s._craftOpening||(p.sk?.[KCr]||0)>=0.45||!p.trChosen,inherited:!s._craftOpening,opened:day(),takings:0,...(Q?{lastWorkDay:day()}:{}),employees:[]};if(Q){p.craft.room=Q.b.idx;p.craft.rent=Q.rent;(Q.b.craftMasters||(Q.b.craftMasters=[])).push(p.id);}changed=true;}if(!s._craftOpening){s._craftOpening=true;changed=true;}if(changed){delete s._craftIndex;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpCraft(s);}s._craftOpeningStamp=st;s._craftOpeningY=year();}
 function craftApprenticeQuote(s,p,master,tr){if(!craftPresent(s,p)||institutionalJobHeld(p)||ageYrs(p)<14||ageYrs(p)>=40||!craftWorking(s,master)||master.tr!==tr||p===master||!CRAFT_TRADES.has(tr)||p.trChosen&&p.craft?.qualified)return null;
   const g=craftGuild(s,tr),active=(master.craft.apprentices||[]).filter(id=>!learningPerson(id)?.apprentice?.closed),limit=g?.ordinances.apprenticesPerMaster??craftRoomCapacity(W.bldList[master.craft.room]);if(active.length>=limit)return null;if(p.trChosen&&!(learningHead(p)===p&&tradeIncome(s,tr)>tradeIncome(s,p.tr)*1.8&&!(p.craft?.rank==='master'&&craftWorking(s,p))))return null;const head=learningHead(p),home=accountOwner(head)===accountOwner(master),premium=home?0:learningTeacherCost(s,master)*360*0.15,annual=tradeIncome(s,tr),here=tradeIncome(s,p.tr);
   if(!home&&(!(annual>here+premium/7)||learningSpare(s,head)<premium))return null;return{s,p,master,tr,head,premium};
 }
 function craftApprenticeCommission(Q){if(!Q)return false;const{s,p,master,tr,head,premium}=Q,paid=premium?transfer(head,master,premium,'apprenticeship',s):0;if(paid+1e-9<premium)return false;
-  const a={master:master.id,trade:tr,si:p.si,start:day(),term:7*360,served:0,premium:paid,priorTrade:p.tr,closed:false,graduated:false};p.apprentice=a;p.trChosen=true;(master.craft.apprentices||(master.craft.apprentices=[])).push(p.id);(W.apprentices||(W.apprentices=[])).push(p.id);life(p,`Apprenticed to ${folkName(master)} as a ${tr} for seven years`);life(master,`Took ${folkName(p)} as an apprentice`);return true;
+  const a={master:master.id,trade:tr,si:p.si,start:day(),term:7*360,served:0,premium:paid,priorTrade:p.tr,closed:false,graduated:false};p.apprentice=a;p.trChosen=true;(master.craft.apprentices||(master.craft.apprentices=[])).push(p.id);(W.apprentices||(W.apprentices=[])).push(p.id);if(typeof GPU_SIM!=='undefined')GPU_SIM.markPersonDirty(p,s);life(p,`Apprenticed to ${folkName(master)} as a ${tr} for seven years`);life(master,`Took ${folkName(p)} as an apprentice`);return true;
 }
-function craftApprenticeClose(s,p,reason,graduate=false){const a=p.apprentice;if(!a||a.closed)return;a.closed=true;a.reason=reason;a.end=day();a.graduated=graduate;p.craft={rank:'journeyman',qualified:graduate,trade:a.trade,served:a.served,takings:0,employees:[]};p.tr=a.trade;life(p,graduate?`Completed the ${a.trade}'s apprenticeship`:`Apprenticeship ended: ${reason}`);delete s._craftIndex;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);s._tcY=-1;marketTradeIndexInvalidate();}
+function craftApprenticeClose(s,p,reason,graduate=false){const a=p.apprentice;if(!a||a.closed)return;a.closed=true;a.reason=reason;a.end=day();a.graduated=graduate;const prior=p.tr;p.craft={rank:'journeyman',qualified:graduate,trade:a.trade,served:a.served,takings:0,employees:[]};p.tr=a.trade;life(p,graduate?`Completed the ${a.trade}'s apprenticeship`:`Apprenticeship ended: ${reason}`);craftIndexTouch(s,p,prior);if(typeof GPU_SIM!=='undefined')GPU_SIM.markPersonDirty(p,s);s._tcY=-1;marketTradeIndexInvalidate();}
 function craftApprenticeTick(p){const a=p?.apprentice;if(!a||a.closed)return;const s=W.settlements[a.si],m=learningPerson(a.master);if(p.dead||!s||!m||m.dead||W.settlements[p.si]!==s||W.settlements[m.si]!==s){craftApprenticeClose(s||W.settlements[p.si],p,'master or pupil left');return;}
   if(!craftPresent(s,p)||!craftWorking(s,m))return;a.served++;const aptitude=Math.exp(0.12*trait(p,GW)+0.3*trait(p,GD)),sk=p.sk[KCr]||0,lesson=(0.12+0.08*(m.sk?.[KCr]||0))*aptitude/360;p.sk[KCr]+=Math.min(1-sk,lesson*(1-sk));
   if(day()-a.start>=a.term&&a.served>=a.term*6/7&&p.sk[KCr]>=0.45)craftApprenticeClose(s,p,'qualified after actual service',true);
 }
 const CRAFT_WAGE_NATIVE_INCOME=tradeIncome;
 function craftWage(s,p,tr){const bread=learningFamilySize(s,p)*foodYr()/360,prior=p.tr||'labourer',income=tradeIncome(s,prior)/360;return Math.max(bread,income,prior===tr&&typeof CRAFT_WAGE_NATIVE_INCOME!=='undefined'&&tradeIncome===CRAFT_WAGE_NATIVE_INCOME?income:tradeIncome(s,tr)/360);} // bread and the worker's foregone work, never a credited forecast
-function craftEmployeeClose(s,p,reason){if(p.craft?.employer==null)return;const m=learningPerson(p.craft.employer),tr=p.craft.priorTrade;delete p.craft.employer;p.craft.reason=reason;p.craft.ended=day();if(tr)p.tr=tr;if(m?.craft)m.craft.employees=(m.craft.employees||[]).filter(id=>id!==p.id);delete s._craftIndex;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);}
+function craftEmployeeClose(s,p,reason){if(p.craft?.employer==null)return;const m=learningPerson(p.craft.employer),tr=p.craft.priorTrade,prior=p.tr;delete p.craft.employer;p.craft.reason=reason;p.craft.ended=day();if(tr)p.tr=tr;if(m?.craft)m.craft.employees=(m.craft.employees||[]).filter(id=>id!==p.id);craftIndexTouch(s,p,prior);if(typeof GPU_SIM!=='undefined')GPU_SIM.markPersonDirty(p,s);}
 function craftHireQuote(s,m,p,prepared=null){if(m?.craft?.rank!=='master'||p?.craft?.rank!=='journeyman'||!p.craft.qualified||p.tr!==m.tr||p===m||!craftPresent(s,m)||!craftPresent(s,p)||institutionalJobHeld(p)||learningHead(p)!==p)return null;
   const room=W.bldList[m.craft.room],hands=1+(m.craft.employees||[]).length;if(!craftRoomValid(s,room,m.tr)||hands>=craftRoomCapacity(room))return null;const wage=prepared?(prepared.wage??(prepared.wage=craftWage(s,p,m.tr))):craftWage(s,p,m.tr),receipts=m.craft.lastWorkDay!==undefined&&day()-m.craft.lastWorkDay<=30?m.craft.takings/Math.max(30,day()-m.craft.opened+1):0,own=prepared?.own?(prepared.own.has(m)?prepared.own.get(m):(prepared.own.set(m,learningTeacherCost(s,m)),prepared.own.get(m))):learningTeacherCost(s,m);
   return receipts>own+wage*hands&&learningSpare(s,m)>=wage*30?{s,m,p,wage}:null;
 }
-function craftHire(Q){if(!Q)return false;const{s,m,p,wage}=Q;p.craft={...p.craft,employer:m.id,priorTrade:p.tr,wage,started:day(),paid:0,paidDay:-1,fraction:0};(m.craft.employees||(m.craft.employees=[])).push(p.id);life(p,`Hired by ${folkName(m)} as a ${m.tr}'s journeyman`);return true;}
+function craftHire(Q){if(!Q)return false;const{s,m,p,wage}=Q;p.craft={...p.craft,employer:m.id,priorTrade:p.tr,wage,started:day(),paid:0,paidDay:-1,fraction:0};(m.craft.employees||(m.craft.employees=[])).push(p.id);if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpCraft(s);life(p,`Hired by ${folkName(m)} as a ${m.tr}'s journeyman`);return true;}
 function craftEmployeeTick(s,p){const c=p.craft,m=learningPerson(c?.employer);if(c?.employer==null)return;if(!craftPresent(s,p)||!craftPresent(s,m)||m.craft?.rank!=='master'||!craftRoomValid(s,W.bldList[m.craft.room],m.tr)){craftEmployeeClose(s,p,'employment or workshop lost');return;}
   c.fraction=0;if(day()%7===0)return;const paid=transfer(m,p,Math.min(c.wage,learningSpare(s,m)),'journeyman wages',s);if(!(paid>0)){craftEmployeeClose(s,p,'master cannot pay');return;}c.paid+=paid;c.paidDay=day();c.fraction=Math.min(1,paid/c.wage);const skill=p.sk[KCr]||0;p.sk[KCr]+=0.08/360*c.fraction*(1-skill);
 }
@@ -4106,12 +4238,15 @@ function craftHands(s,p){let n=typeof dailyLabourActive==='function'&&dailyLabou
 function craftWeight(s,p){const base=(TRADE_W[p.tr]||0.5)*(1+0.3*(p.bh&&!p.bh.removed?p.bh.tier:0))*(0.8+0.2*(p.sk?.[KCr]||0));return base*(p.craft?.rank==='master'?craftHands(s,p):1)*(typeof technologySightFactor==='function'?technologySightFactor(s,p):1);}
 function craftGuildQuote(s,tr){if(craftGuild(s,tr)||s.guildPolicy?.[tr]===false||s.kind==='village'||s.siegeBy||!institutionalCapability(s,tr==='merchant'?'merchantGuild':'craftGuild').available)return null;const masters=(craftIndex(s).trades.get(tr)||[]).filter(p=>p.craft?.rank==='master'&&craftPresent(s,p)),n=masters.length;if(n<2)return null;
   const licence=foodYr()*n*0.5,dilution=craftEntryFine(s,tr,n);if(!(dilution>licence/n))return null;
-  const clerk=craftIndex(s).heads.filter(p=>p.sk?.[KL]>=0.2&&p.sk?.[KR]>=0.2&&craftPresent(s,p)&&!institutionalJobHeld(p)).sort((a,b)=>(b.sk[KL]+b.sk[KR])-(a.sk[KL]+a.sk[KR])||a.id-b.id)[0];if(!clerk)return null;const writing=learningTeacherCost(s,clerk)*30,price=licence+writing,contribution=price/n;
+  const minEach=licence/n;for(let i=0;i<n;i++)if(learningSpare(s,masters[i])<minEach)return null;
+  const batch=typeof CRAFT_ROOM_BATCH!=='undefined'&&CRAFT_ROOM_BATCH&&CRAFT_ROOM_BATCH.s===s?CRAFT_ROOM_BATCH:null;
+  let clerk;if(batch&&batch.clerk!==undefined)clerk=batch.clerk;else{clerk=craftIndex(s).heads.filter(p=>p.sk?.[KL]>=0.2&&p.sk?.[KR]>=0.2&&craftPresent(s,p)&&!institutionalJobHeld(p)).sort((a,b)=>(b.sk[KL]+b.sk[KR])-(a.sk[KL]+a.sk[KR])||a.id-b.id)[0]||null;if(batch)batch.clerk=clerk;}
+  if(!clerk)return null;const writing=learningTeacherCost(s,clerk)*30,price=licence+writing,contribution=price/n;
   if(!(dilution>contribution)||masters.some(p=>learningSpare(s,p)<contribution))return null;return{s,tr,masters,clerk,issuer:s.commune?s:lordAcct(s),licence,writing,price,contribution,dilution};
 }
 function craftGuildFound(Q){if(!Q)return null;const{s,tr,masters,clerk,issuer,licence,writing}=Q,g=corpFound('guild',{name:`The ${tr}s of ${s.name}`,si:W.settlements.indexOf(s),trade:tr,members:masters.map(p=>p.id),wardens:[],charterDay:day(),issuer:s.commune?'town':s.owner,entryReceipts:0,dues:0,fines:0,relief:0,feast:0,parish:0,upkeep:0,nextQuarter:day()+90,ordinances:{apprenticesPerMaster:1,quality:0.35,quarterageRate:1/48},charterPrice:Q.price});
   let receipts=0;for(const p of masters)receipts+=transfer(p,g,Q.contribution,'guild charter contribution',s);if(receipts+1e-8<Q.price){for(const p of masters)transfer(g,p,receipts/masters.length,'guild charter refund',s);g.gone=true;return null;}transfer(g,issuer,licence,'guild charter licence',s);transfer(g,clerk,writing,'guild charter writing',s);
-  const w=masters.filter(p=>!p.office).sort((a,b)=>(b.sk?.[KR]||0)-(a.sk?.[KR]||0)||a.id-b.id)[0];if(w){w.office='warden';w.officeFor=g.storageOwnerId;g.wardens.push(w.id);}for(const p of masters){p.craft.guild=g.id;p.craft.quarterTakings=p.craft.takings||0;}(s.guildIds||(s.guildIds=[])).push(g.id);emit('trade',3,s.pos,`The ${tr}s of ${s.name} buy a charter from ${s.commune?'their commune':'their lord'}.`);return g;
+  const w=masters.filter(p=>!p.office).sort((a,b)=>(b.sk?.[KR]||0)-(a.sk?.[KR]||0)||a.id-b.id)[0];if(w){w.office='warden';w.officeFor=g.storageOwnerId;g.wardens.push(w.id);}for(const p of masters){p.craft.guild=g.id;p.craft.quarterTakings=p.craft.takings||0;}(s.guildIds||(s.guildIds=[])).push(g.id);if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpCraft(s);emit('trade',3,s.pos,`The ${tr}s of ${s.name} buy a charter from ${s.commune?'their commune':'their lord'}.`);return g;
 }
 function craftGuildSpend(s,g){let spare=means(g);if(!(spare>0))return;const members=g.members.map(learningPerson).filter(p=>p&&!p.dead),poor=members.filter(p=>means(p)<Math.max(1,learningFamilySize(s,p))*foodYr()/12).sort((a,b)=>means(a)-means(b)||a.id-b.id);
   for(const p of poor){const need=Math.max(0,learningFamilySize(s,p)*foodYr()/12-means(p)),v=transfer(g,p,Math.min(need,spare),'guild alms',s);g.relief+=v;spare-=v;if(!(spare>0))break;}if(!(spare>0))return;
@@ -4144,31 +4279,40 @@ function craftRecruitQuote(s,p,R,P,income){if(p===R.master||R.active>=R.limit||p
   const annual=income(tr),here=income(p.tr);if(!home&&(!(annual>here+premium/7)||(P.spare??(P.spare=learningSpare(s,P.head)))<premium))return null;return{s,p,master:R.master,tr,head:P.head,premium};
 }
 const CRAFT_RECRUIT_NATIVE={quote:craftRecruitQuote,apprentice:craftApprenticeCommission,masterQuote:craftMasterQuote,master:craftMasterCommission,hireQuote:craftHireQuote,hire:craftHire,wage:craftWage,income:tradeIncome,family:learningFamilySize,present:craftPresent,roomValid:craftRoomValid,roomCap:craftRoomCapacity,teacher:learningTeacherCost};
-function craftRecruit(s){ // ordered open slots and masters, local to this decision; commissions keep them current
-  const I=craftIndex(s),N=typeof CRAFT_RECRUIT_NATIVE==='undefined'?null:CRAFT_RECRUIT_NATIVE,open=N&&craftRecruitQuote===N.quote&&craftApprenticeCommission===N.apprentice,hire=N&&craftHireQuote===N.hireQuote&&craftHire===N.hire&&craftMasterQuote===N.masterQuote&&craftMasterCommission===N.master&&craftWage===N.wage&&tradeIncome===N.income&&learningFamilySize===N.family&&craftPresent===N.present&&craftRoomValid===N.roomValid&&craftRoomCapacity===N.roomCap&&learningTeacherCost===N.teacher,hirers=new Map(),ownCosts=new Map(),working=new Map(),works=p=>{if(!working.has(p))working.set(p,craftWorking(s,p));return working.get(p);},incomes=new Map(),income=tr=>{if(!incomes.has(tr))incomes.set(tr,tradeIncome(s,tr));return incomes.get(tr);};let roster=null,rosterByAcct=null,minPrem=Infinity,gpuRec=null,gpuOk=false;
+function craftRecruit(s,demotedInTown=false){ // ordered open slots and masters, local to this decision; commissions keep them current
+  const I=craftIndex(s),N=typeof CRAFT_RECRUIT_NATIVE==='undefined'?null:CRAFT_RECRUIT_NATIVE,open=N&&craftRecruitQuote===N.quote&&craftApprenticeCommission===N.apprentice,hire=N&&craftHireQuote===N.hireQuote&&craftHire===N.hire&&craftMasterQuote===N.masterQuote&&craftMasterCommission===N.master&&craftWage===N.wage&&tradeIncome===N.income&&learningFamilySize===N.family&&craftPresent===N.present&&craftRoomValid===N.roomValid&&craftRoomCapacity===N.roomCap&&learningTeacherCost===N.teacher,hirers=new Map(),ownCosts=new Map(),working=new Map(),works=p=>{if(!working.has(p))working.set(p,craftWorking(s,p));return working.get(p);},incomes=new Map(),income=tr=>{if(!incomes.has(tr))incomes.set(tr,tradeIncome(s,tr));return incomes.get(tr);};let roster=null,rosterByAcct=null,minPrem=Infinity,gpuRec=null,gpuOk=false,gpuSubset=false;
   if(day()%7!==0){
     const gpuPre=open&&typeof GPU_SIM!=='undefined'?GPU_SIM.getCraftRecruit(s):null;
-    const students=[...I.young,...I.heads.filter(p=>ageYrs(p)>=24&&ageYrs(p)<40&&!works(p))];
-    for(const p of students){
-      if(!roster){
-        if(!craftPresent(s,p)||institutionalJobHeld(p)||ageYrs(p)<14||ageYrs(p)>=40)continue;
-        roster=[];for(const[tr,masters]of I.trades)for(const master of masters){if(!works(master)||master.tr!==tr||!CRAFT_TRADES.has(tr))continue;const g=craftGuild(s,tr);roster.push({tr,master,account:accountOwner(master),active:(master.craft.apprentices||[]).filter(id=>!learningPerson(id)?.apprentice?.closed).length,limit:g?.ordinances.apprenticesPerMaster??craftRoomCapacity(W.bldList[master.craft.room])});}
-        if(open){roster=roster.filter(R=>!(R.active>=R.limit));rosterByAcct=new Map();minPrem=Infinity;for(const R of roster){R.teacherTC=s._tc;R.premium=learningTeacherCost(s,R.master)*360*.15;if(R.premium<minPrem)minPrem=R.premium;let list=rosterByAcct.get(R.account);if(!list)rosterByAcct.set(R.account,list=[]);list.push(R);}
-        gpuRec=gpuPre;
-        if(gpuRec&&gpuRec.pl===(W._pl||1)&&gpuRec.masterIds.length===roster.length){gpuOk=true;for(let k=0;k<roster.length;k++)if(roster[k].master.id!==gpuRec.masterIds[k]||roster[k].premium!==gpuRec.masterPrems[k]||income(roster[k].tr)!==gpuRec.masterIncs[k]){gpuOk=false;break;}}}
-      } else {
-        if(open&&!roster.length)break;
-        if(gpuOk){
-          const gSt=gpuRec.byStudent.get(p);
-          if(gSt&&gSt.exactCert===1&&gSt.bestIdx===0xffffffff&&(gSt.head?.w||0)<=gSt.headW&&(gSt.head?.bh?._rent||0)===gSt.headRent&&p.tr===gSt.tr&&gSt.hereInc===income(p.tr))continue;
-        }
-        if(!craftPresent(s,p)||institutionalJobHeld(p)||ageYrs(p)<14||ageYrs(p)>=40)continue;
+    const initRoster=()=>{
+      if(open&&!demotedInTown&&gpuPre&&gpuPre.roster&&gpuPre.bldgRev===GPU_SIM.townLvBldgRev(s)&&gpuPre.cRev===GPU_SIM.townCraftRev(s)&&gpuPre.tActRev===(s._techActorRev||0)&&gpuPre.pl===(W._pl||1)&&gpuPre.tc===s._tc&&gpuPre.job===s._job){
+        const src=gpuPre.roster;
+        roster=new Array(src.length);rosterByAcct=new Map();minPrem=Infinity;
+        for(let k=0;k<src.length;k++){const r0=src[k],R={tr:r0.tr,master:r0.master,account:r0.account,active:r0.active,limit:r0.limit,teacherTC:r0.teacherTC,premium:r0.premium};roster[k]=R;if(R.premium<minPrem)minPrem=R.premium;let list=rosterByAcct.get(R.account);if(!list)rosterByAcct.set(R.account,list=[]);list.push(R);}
+        gpuRec=gpuPre;gpuOk=true;gpuSubset=true;return;
       }
-      if(open&&!roster.length)break;
+      roster=[];for(const[tr,masters]of I.trades)for(const master of masters){if(!works(master)||master.tr!==tr||!CRAFT_TRADES.has(tr))continue;const g=craftGuild(s,tr);roster.push({tr,master,account:accountOwner(master),active:(master.craft.apprentices||[]).filter(id=>!learningPerson(id)?.apprentice?.closed).length,limit:g?.ordinances.apprenticesPerMaster??craftRoomCapacity(W.bldList[master.craft.room])});}
+      if(open){roster=roster.filter(R=>!(R.active>=R.limit));rosterByAcct=new Map();minPrem=Infinity;for(const R of roster){R.teacherTC=s._tc;R.premium=learningTeacherCost(s,R.master)*360*.15;if(R.premium<minPrem)minPrem=R.premium;let list=rosterByAcct.get(R.account);if(!list)rosterByAcct.set(R.account,list=[]);list.push(R);}
+      gpuRec=gpuPre;
+      if(gpuRec&&gpuRec.pl===(W._pl||1)&&gpuRec.masterIds){
+        if(gpuRec.masterIds.length===roster.length){
+          gpuOk=true;for(let k=0;k<roster.length;k++)if(roster[k].master.id!==gpuRec.masterIds[k]||roster[k].premium!==gpuRec.masterPrems[k]||income(roster[k].tr)!==gpuRec.masterIncs[k]){gpuOk=false;break;}
+          gpuSubset=gpuOk;
+        }
+        if(!gpuOk&&roster.length<=gpuRec.masterIds.length){
+          // Check if current roster is a strict subset of gpuRec's evaluated masters (e.g. after a demotion).
+          // Removing a master can never create a match for a student GPU already proved had exactCert===1 && bestIdx===0xffffffff!
+          const mMap=new Map();for(let k=0;k<gpuRec.masterIds.length;k++)mMap.set(gpuRec.masterIds[k],k);
+          gpuSubset=true;
+          for(let k=0;k<roster.length;k++){const gi=mMap.get(roster[k].master.id);if(gi===undefined||roster[k].premium<gpuRec.masterPrems[gi]||income(roster[k].tr)!==gpuRec.masterIncs[gi]){gpuSubset=false;break;}}
+        }
+      }}
+    };
+    const tryStudent=(p,gSt)=>{
+      if(p.trChosen&&p.craft?.qualified)return;
+      if(!craftPresent(s,p)||institutionalJobHeld(p)||ageYrs(p)<14||ageYrs(p)>=40)return;
       const head=learningHead(p),P={head,account:accountOwner(head),working:working.get(p)||false};let best=null,bestR=null;
       if(open){
         const spare=P.spare=learningSpare(s,head);
-        const gSt=gpuOk?gpuRec.byStudent.get(p):null;
         if(gSt&&gSt.exactCert===1&&gSt.spare===spare&&gSt.hereInc===income(p.tr)){
           if(gSt.bestIdx!==0xffffffff){const R=roster[gSt.bestIdx];if(R&&R.active<R.limit){best=craftRecruitQuote(s,p,R,P,income);bestR=best?R:null;}}
         }else{
@@ -4179,12 +4323,207 @@ function craftRecruit(s){ // ordered open slots and masters, local to this decis
         for(const R of roster){const Q=craftRecruitQuote(s,p,R,P,income);if(Q&&(!best||income(R.tr)-Q.premium/7>income(best.tr)-best.premium/7)){best=Q;bestR=R;}}
       }
       if(best&&craftApprenticeCommission(best)){bestR.active++;if(open&&bestR.active>=bestR.limit){gpuOk=false;const ri=roster.indexOf(bestR);if(ri>=0)roster.splice(ri,1);const al=rosterByAcct.get(bestR.account);if(al){const ai=al.indexOf(bestR);if(ai>=0)al.splice(ai,1);}if(bestR.premium<=minPrem){minPrem=Infinity;for(let k=0;k<roster.length;k++)if(roster[k].premium<minPrem)minPrem=roster[k].premium;}}}
+    };
+    if(gpuPre?.orderedChecks){
+      initRoster();
+      if((gpuOk||gpuSubset)&&roster.length){
+        const checks=gpuPre.orderedChecks,fMo=foodYr()/12;
+        const cashUp=typeof GPU_SIM!=='undefined'?GPU_SIM.getCashUpSet():null;
+        const sparseOk=!!(cashUp&&gpuRec.checksByHh&&gpuRec.tc===s._tc&&gpuRec.job===s._job&&day()%360!==0);
+        let runList=checks;
+        if(sparseOk){
+          const activeHits=gpuRec.activeHits||[];
+          let extra=null;
+          for(const hh of cashUp){
+            const arr=gpuRec.checksByHh.get(hh);
+            if(!arr)continue;
+            if(!extra)extra=[];
+            for(let k=0;k<arr.length;k++)extra.push(arr[k]);
+          }
+          if(!extra){runList=activeHits;}
+          else if(!activeHits.length){extra.sort((a,b)=>a.orderIdx-b.orderIdx);runList=extra;}
+          else{
+            const seen=new Set(activeHits);
+            runList=activeHits.slice();
+            for(let k=0;k<extra.length;k++)if(!seen.has(extra[k])){seen.add(extra[k]);runList.push(extra[k]);}
+            runList.sort((a,b)=>a.orderIdx-b.orderIdx);
+          }
+        }
+        for(let ci=0;ci<runList.length;ci++){
+          if(!roster.length)break;
+          const gSt=runList[ci],p=gSt.p,hd=gSt.head,hHh=hd?._hh;
+          const hw=hHh?(hHh.assets?.w||0):(hd?.w||0);
+          if((gpuOk||gpuSubset)&&gSt.exactCert===1&&gSt.bestIdx===0xffffffff){
+            const hOwn=hHh&&!hd.merc&&!hHh.successors?hHh:accountOwner(hd);
+            if(hw-Math.max(1,hHh?.population?.get(s)||1)*fMo<minPrem&&!rosterByAcct.has(hOwn))continue;
+            if(hw<=gSt.headW&&(hHh?.assets?.bh?._rent||0)===gSt.headRent&&p.tr===gSt.tr&&gSt.hereInc===income(p.tr))continue;
+          }
+          tryStudent(p,gpuOk?gSt:null);
+        }
+      }else if(roster.length){
+        const fMo=foodYr()/12,students=[...I.young,...I.heads.filter(p=>ageYrs(p)>=24&&ageYrs(p)<40&&!(p.craft?.rank==='master'&&works(p)))];
+        for(let si=0;si<students.length;si++){
+          if(!roster.length)break;
+          const p=students[si];
+          if(open){const hd=p._hh?.head||p,hHh=hd._hh;if(hHh&&!hd.merc&&!hHh.successors){if((hHh.assets.w||0)-Math.max(1,hHh.population?.get(s)||1)*fMo<minPrem&&!rosterByAcct.has(hHh))continue;}}
+          tryStudent(p,null);
+        }
+      }
+    }else{
+      const fMo=foodYr()/12,students=[...I.young,...I.heads.filter(p=>ageYrs(p)>=24&&ageYrs(p)<40&&!(p.craft?.rank==='master'&&works(p)))];
+      for(const p of students){
+        if(!roster){
+          if(!craftPresent(s,p)||institutionalJobHeld(p)||ageYrs(p)<14||ageYrs(p)>=40)continue;
+          initRoster();
+          if(open&&!roster.length)break;
+          if(open){const hd=p._hh?.head||p,hHh=hd._hh;if(hHh&&!hd.merc&&!hHh.successors&&(hHh.assets.w||0)-Math.max(1,hHh.population?.get(s)||1)*fMo<minPrem&&!rosterByAcct.has(hHh))continue;}
+          tryStudent(p,gpuOk?gpuRec.byStudent?.get(p):null);
+        }else{
+          if(open&&!roster.length)break;
+          if(open){const hd=p._hh?.head||p,hHh=hd._hh;if(hHh&&!hd.merc&&!hHh.successors&&(hHh.assets.w||0)-Math.max(1,hHh.population?.get(s)||1)*fMo<minPrem&&!rosterByAcct.has(hHh))continue;}
+          const gSt=gpuOk?gpuRec.byStudent?.get(p):null;
+          if(gSt&&gSt.exactCert===1&&gSt.bestIdx===0xffffffff&&(gSt.head?.w||0)<=gSt.headW&&(gSt.head?.bh?._rent||0)===gSt.headRent&&p.tr===gSt.tr&&gSt.hereInc===income(p.tr))continue;
+          tryStudent(p,gSt);
+        }
+      }
     }
   }
-  for(const p of I.heads){if(p.craft?.rank!=='journeyman'||p.craft.employer||p.apprentice&&!p.apprentice.closed)continue;if(hire&&!(p.craft.qualified||p.sk?.[KCr]>=0.45))continue;if(!craftPresent(s,p))continue;const tr=p.tr,Q=hire?craftMasterQuote(s,p,tr,income):craftMasterQuote(s,p);if(Q){if(craftMasterCommission(Q)){incomes.clear();ownCosts.clear();}hirers.delete(tr);continue;}if(!p.craft.qualified||institutionalJobHeld(p)||learningHead(p)!==p)continue;let masters=I.trades.get(p.tr)||[];if(hire){if(!hirers.has(p.tr))hirers.set(p.tr,masters.filter(m=>{if(m?.craft?.rank!=='master'||!craftPresent(s,m))return false;const b=W.bldList[m.craft.room];return craftRoomValid(s,b,m.tr)&&1+(m.craft.employees||[]).length<craftRoomCapacity(b);}));masters=hirers.get(p.tr);}const prepared=hire?{own:ownCosts}:null;for(const m of masters){const Q2=hire?craftHireQuote(s,m,p,prepared):craftHireQuote(s,m,p);if(Q2){if(craftHire(Q2)&&hire&&1+(m.craft.employees||[]).length>=craftRoomCapacity(W.bldList[m.craft.room]))masters.splice(masters.indexOf(m),1);break;}}}
+  const rBatch=typeof CRAFT_ROOM_BATCH!=='undefined'&&CRAFT_ROOM_BATCH&&CRAFT_ROOM_BATCH.s===s?CRAFT_ROOM_BATCH:null;
+  const getHirers=tr=>{
+    if(!hirers.has(tr)){
+      const ms=I.trades.get(tr)||[];
+      hirers.set(tr,ms.filter(m=>{if(m?.craft?.rank!=='master'||!craftPresent(s,m))return false;const b=W.bldList[m.craft.room];return craftRoomValid(s,b,m.tr)&&1+(m.craft.employees||[]).length<craftRoomCapacity(b);}));
+    }
+    return hirers.get(tr);
+  };
+  let jmList=I.journeymen||I.heads;
+  if(hire&&!demotedInTown&&day()%360!==0&&typeof GPU_SIM!=='undefined'&&GPU_SIM.ready){
+    const gpuJm=GPU_SIM.getCraftJourneymen(s);
+    if(gpuJm){
+      let hireOk=true;
+      const cashUp=GPU_SIM.getCashUpSet();
+      if(cashUp&&cashUp.size){
+        const siCur=W.settlements.indexOf(s),checkedTr=new Set();
+        for(const hh of cashUp){
+          const hp=hh?.head;
+          if(!hp||hp.si!==siCur||hp.craft?.rank!=='master'||hp.craft.employer!=null)continue;
+          const mtr=hp.tr;
+          if(checkedTr.has(mtr))continue;checkedTr.add(mtr);
+          if(getHirers(mtr).length>0){hireOk=false;break;}
+        }
+      }
+      if(hireOk)jmList=gpuJm.list;
+    }
+  }
+  const fMoJm=foodYr()/12,jmTrInfo=new Map();
+  const getJmTr=tr=>{
+    let e=jmTrInfo.get(tr);if(e)return e;
+    const annual=income(tr);
+    let g=null,fine=0;
+    if(rBatch?.guilds){let ge=rBatch.guilds.get(tr);if(ge===undefined){g=craftGuild(s,tr);let live=0;if(g)for(let i=0;i<g.members.length;i++)if(!learningPerson(g.members[i])?.dead)live++;fine=g?craftEntryFine(s,tr,live):0;ge={g,fine};rBatch.guilds.set(tr,ge);}else{g=ge.g;fine=ge.fine;}}
+    const rKey=TRADE_ARCH[tr]||'shop';
+    let fo=rBatch.open.get(rKey);
+    if(fo===undefined){
+      const base=TRADE_ARCH[tr]?I.rooms.get(TRADE_ARCH[tr])||[]:I.rooms.get('shop')||[];
+      fo=null;const idxMap=new Map();
+      for(let i=0;i<base.length;i++){
+        const b=base[i];idxMap.set(b,i);
+        if(fo===null&&craftRoomValid(s,b,tr)){
+          let used=rBatch.used.get(b);
+          if(used===undefined){used=0;for(const id of b.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===b.idx)used++;}rBatch.used.set(b,used);}
+          if(used<craftRoomCapacity(b)){let o=rBatch.owners.get(b);if(o===undefined){o=craftRoomOwner(s,b);rBatch.owners.set(b,o);}if(o)fo={b,owner:o,i};}
+        }
+      }
+      rBatch.open.set(rKey,fo);rBatch.index.set(rKey,idxMap);
+    }
+    const foRent=fo&&fo.b._rent>0?fo.b._rent/craftRoomCapacity(fo.b)/360:0;
+    const foOwn=fo?accountOwner(fo.owner):null;
+    e={annual,fine,fo,foRent,foOwn};jmTrInfo.set(tr,e);return e;
+  };
+  for(let ji=0;ji<jmList.length;ji++){
+    const p=jmList[ji];
+    if(p.craft?.rank!=='journeyman'||p.craft.employer||p.apprentice&&!p.apprentice.closed)continue;
+    if(hire&&!(p.craft.qualified||p.sk?.[KCr]>=0.45))continue;
+    const tr=p.tr;
+    let skipMaster=false;
+    if(hire&&rBatch&&tr!=='miller'&&CRAFT_TRADES.has(tr)){
+      const ti=getJmTr(tr);
+      if(!(ti.annual>0&&ti.annual>ti.fine)){skipMaster=true;}
+      else{
+        const pHh=p._hh&&p._hh.head===p&&!p.merc&&!p.dead&&!p._hh.successors?p._hh:null;
+        const wFast=pHh?(pHh.assets.w||0):(p._hh?(p._hh.assets?.w||0):(p.w||0));
+        const nPop=pHh?Math.max(1,pHh.population?.get(s)||1):1;
+        if(ti.fine>0&&(wFast<ti.fine||pHh&&wFast-nPop*fMoJm<ti.fine)){skipMaster=true;}
+        else{
+          const pbh=pHh?pHh.assets.bh:(p._hh?.head===p?p._hh.assets.bh:null);
+          let ownPot=false;
+          if(pbh&&craftRoomValid(s,pbh,tr)){
+            let used=rBatch.used.get(pbh);
+            if(used===undefined){used=0;for(const id of pbh.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===pbh.idx)used++;}rBatch.used.set(pbh,used);}
+            if(used<craftRoomCapacity(pbh))ownPot=true;
+          }
+          if(!ownPot){
+            if(ti.fo===null)skipMaster=true;
+            else if(ti.foRent>0&&pHh&&ti.foOwn!==pHh&&(!(ti.annual>ti.fine+ti.foRent*360)||wFast-nPop*fMoJm<ti.fine+ti.foRent*30))skipMaster=true;
+          }
+        }
+      }
+      if(skipMaster&&(!p.craft.qualified||!getHirers(tr).length))continue;
+    }
+    if(!craftPresent(s,p))continue;
+    if(!skipMaster){
+      const Q=hire?craftMasterQuote(s,p,tr,income):craftMasterQuote(s,p);
+      if(Q){if(craftMasterCommission(Q)){incomes.clear();ownCosts.clear();jmTrInfo.clear();}hirers.delete(tr);continue;}
+    }
+    if(!p.craft.qualified||institutionalJobHeld(p)||learningHead(p)!==p)continue;
+    let masters=hire?getHirers(tr):(I.trades.get(tr)||[]);
+    if(!masters.length)continue;
+    const prepared=hire?{own:ownCosts}:null;
+    for(const m of masters){const Q2=hire?craftHireQuote(s,m,p,prepared):craftHireQuote(s,m,p);if(Q2){if(craftHire(Q2)){if(hire&&1+(m.craft.employees||[]).length>=craftRoomCapacity(W.bldList[m.craft.room]))masters.splice(masters.indexOf(m),1);}break;}}
+  }
 }
-function tickCrafts(){if(W._craftDay===day())return;W._craftDay=day();const prevRoomBatch=CRAFT_ROOM_BATCH;try{for(const s of W.settlements){if(!s.folk?.length)continue;CRAFT_ROOM_BATCH={s,owners:new Map(),used:new Map(),open:new Map(),index:new Map(),guilds:new Map()};for(const p of craftIndex(s).heads)if(p.guildWriting)craftMachineWriterRelease(s,p);craftOpening(s);craftRoomBatchClear(s);for(const p of craftIndex(s).heads){if(p.craft?.employer!=null){craftEmployeeTick(s,p);continue;}if(p.craft?.rank==='master'){const b=W.bldList[p.craft.room];if(!craftRoomValid(s,b,p.tr)){p.craft.rank='journeyman';delete s._craftIndex;craftRoomBatchClear(s);continue;}const Q=craftRoomQuote(s,p,p.tr);if(!Q){p.craft.rank='journeyman';craftRoomBatchClear(s);continue;}if(Q.rent>0&&transfer(p,Q.owner,Math.min(Q.rent,learningSpare(s,p)),'shop rent',s)+1e-9<Q.rent){p.craft.rank='journeyman';craftRoomBatchClear(s);continue;}if(craftWorking(s,p))p.sk[KCr]+=0.05/360*(1-p.sk[KCr]);}}
-    if(!s.siegeBy)craftRecruit(s);for(const tr of craftIndex(s).trades.keys()){const Q=craftGuildQuote(s,tr);if(Q){craftGuildFound(Q);craftRoomBatchClear(s);}}}}finally{CRAFT_ROOM_BATCH=prevRoomBatch;}
+function tickCrafts(){if(W._craftDay===day())return;W._craftDay=day();const prevRoomBatch=CRAFT_ROOM_BATCH;try{for(const s of W.settlements){if(!s.folk?.length)continue;CRAFT_ROOM_BATCH={s,owners:new Map(),used:new Map(),open:new Map(),index:new Map(),guilds:new Map()};let demoted=false;const cI=craftIndex(s);for(const p of cI.heads)if(p.guildWriting)craftMachineWriterRelease(s,p);craftOpening(s);const dropRoom=b=>{if(!CRAFT_ROOM_BATCH||!b)return;CRAFT_ROOM_BATCH.used.delete(b);CRAFT_ROOM_BATCH.open.delete(b.arch);CRAFT_ROOM_BATCH.open.delete('shop');};
+    const rB=CRAFT_ROOM_BATCH,cRooms=craftIndex(s).rooms;
+    const demoteM=(p,b)=>{p.craft.rank='journeyman';demoted=true;craftIndexTouch(s,p);if(typeof GPU_SIM!=='undefined')GPU_SIM.markPersonDirty(p,s);dropRoom(b);};
+    for(const p of craftIndex(s).heads){if(p.craft?.employer!=null){craftEmployeeTick(s,p);continue;}if(p.craft?.rank==='master'){const b=W.bldList[p.craft.room];if(!craftRoomValid(s,b,p.tr)){demoteM(p,b);continue;}const pHh=p._hh?.head===p?p._hh:null,pbh=pHh?pHh.assets.bh:null;let ownOk=false;if(b===pbh&&b.craftMasters?.includes(p.id)){let o=rB.owners.get(b);if(o===undefined){o=craftRoomOwner(s,b);rB.owners.set(b,o);}ownOk=!!o;}
+      if(!ownOk){
+        let handled=false;
+        if(p.tr!=='miller'&&!(pbh&&craftRoomValid(s,pbh,p.tr))){
+          const arch=TRADE_ARCH[p.tr],rKey=arch||'shop';
+          let firstOpen=rB.open.get(rKey),idxMap=rB.index.get(rKey);
+          if(firstOpen===undefined){
+            const base=arch?cRooms.get(arch)||[]:cRooms.get('shop')||[];
+            firstOpen=null;idxMap=new Map();
+            for(let i=0;i<base.length;i++){
+              const rb=base[i];idxMap.set(rb,i);
+              if(firstOpen===null&&craftRoomValid(s,rb,p.tr)){
+                let used=rB.used.get(rb);
+                if(used===undefined){used=0;for(const id of rb.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===rb.idx)used++;}rB.used.set(rb,used);}
+                if(used<craftRoomCapacity(rb)){let o=rB.owners.get(rb);if(o===undefined){o=craftRoomOwner(s,rb);rB.owners.set(rb,o);}if(o)firstOpen={b:rb,owner:o,i};}
+              }
+            }
+            rB.open.set(rKey,firstOpen);rB.index.set(rKey,idxMap);
+          }
+          const ownI=idxMap.get(b);
+          let qb=null,qOwner=null;
+          if(ownI!==undefined&&(firstOpen===null||ownI<firstOpen.i)){
+            let used=rB.used.get(b);
+            if(used===undefined){used=0;for(const id of b.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===b.idx)used++;}rB.used.set(b,used);}
+            const cap=craftRoomCapacity(b);
+            if(used<cap||b.craftMasters?.includes(p.id)){let o=rB.owners.get(b);if(o===undefined){o=craftRoomOwner(s,b);rB.owners.set(b,o);}if(o){qb=b;qOwner=o;}}
+          }
+          if(!qb&&firstOpen){qb=firstOpen.b;qOwner=firstOpen.owner;}
+          handled=true;
+          if(!qb){demoteM(p,b);continue;}
+          const qRent=qb===pbh||accountOwner(qOwner)===(pHh||accountOwner(p))?0:Math.max(0,qb._rent??rentDue(s,p))/craftRoomCapacity(qb)/360;
+          if(qRent>0&&transfer(p,qOwner,Math.min(qRent,learningSpare(s,p)),'shop rent',s)+1e-9<qRent){demoteM(p,b);continue;}
+        }
+        if(!handled){
+          const Q=craftRoomQuote(s,p,p.tr);if(!Q){demoteM(p,b);continue;}if(Q.rent>0&&transfer(p,Q.owner,Math.min(Q.rent,learningSpare(s,p)),'shop rent',s)+1e-9<Q.rent){demoteM(p,b);continue;}
+        }
+      }
+      if(craftWorking(s,p))p.sk[KCr]+=0.05/360*(1-p.sk[KCr]);}}
+    if(!s.siegeBy)craftRecruit(s,demoted);for(const tr of craftIndex(s).trades.keys()){const Q=craftGuildQuote(s,tr);if(Q){craftGuildFound(Q);craftRoomBatchClear(s);}}}}finally{CRAFT_ROOM_BATCH=prevRoomBatch;}
   for(const id of W.apprentices||[])craftApprenticeTick(learningPerson(id));if(W.apprentices)W.apprentices=W.apprentices.filter(id=>{const p=learningPerson(id);return p&&!p.dead&&!p.apprentice?.closed;});for(const g of W.guilds||[])craftGuildTick(g);
 }
 function craftGuildCmd(arg){const[si,tr,on,...rest]=String(arg).split(':'),s=W.settlements[+si];if(rest.length||!s||!sovOn()||s.owner!==plyH()||!CRAFT_TRADES.has(tr)||!['grant','refuse'].includes(on))return false;(s.guildPolicy||(s.guildPolicy={}))[tr]=on==='grant';if(on==='grant'){const Q=craftGuildQuote(s,tr);if(Q)craftGuildFound(Q);}return true;}
@@ -4227,7 +4566,7 @@ function technologyEquipmentSpare(s,payer){const a=accountOwner(payer);if(a?.hou
 function technologyEquipmentFarms(s,pure=true){const old=s._equipmentFarms;if(old?.day===day())return old;const byWorker=new Map();for(const f of s.furl||[])if(f.state===LS.TILLED&&ARABLE.has(f.kind)){const r=byWorker.get(f.wk)||{area:0};r.area+=f.area;byWorker.set(f.wk,r);}const I={day:day(),byWorker};if(!pure)s._equipmentFarms=I;return I;}
 function technologyFarmHands(s,A){if(!A?.household)return 0;const d=day();let n=0;for(const p of A.members)if(!p.dead&&!p.role&&!p.outlawCampId&&W.settlements[p.si]===s&&ageYrs(p)>=14&&!(p.away&&d<p.away.until)&&!institutionalJobHeld(p))n++;return n;}
 function technologyEquipmentUse(s,key,op,payer){const r=TECH_EQUIPMENT[key];if(!r||!op)return false;if(r.kind==='army')return !op.gone&&(W.settlements[op.home]===s||W.settlements[op.at]===s)&&(op.men||[]).some(p=>p&&!p.dead);if(r.kind==='person'){
-    if(['heavyPlough','horseshoe','horseCollar'].includes(key)){const A=op._hh,x=s._owners?.get(A)?.animals||{};if(key==='horseshoe')return (x.horses||0)>=1;const f=!!technologyEquipmentFarms(s).byWorker.get(op.id);return key==='heavyPlough'?(x.cattle||0)>=2&&f&&technologyFarmHands(s,A)>0:(x.horses||0)>=1&&(f||op.tr==='carter')&&technologyFarmHands(s,A)>0;}
+    if(['heavyPlough','horseshoe','horseCollar'].includes(key)){const A=op._hh,x=s._owners?.get(A)?.animals||{};if(key==='horseshoe')return (x.horses||0)>=1;const f=!!technologyEquipmentFarms(s,false).byWorker.get(op.id);return key==='heavyPlough'?(x.cattle||0)>=2&&f&&technologyFarmHands(s,A)>0:(x.horses||0)>=1&&(f||op.tr==='carter')&&technologyFarmHands(s,A)>0;}
     if(key==='spectacles')return ageYrs(op)>=45&&(op.office==='master'||op.craft?.rank==='master'||op.office==='clerk');
     return !!s.harbor&&['boatman','merchant'].includes(op.tr)&&learningHead(op)===op&&!institutionalJobHeld(op);
   }
@@ -4239,7 +4578,7 @@ function technologyEquipmentUse(s,key,op,payer){const r=TECH_EQUIPMENT[key];if(!
 function technologyEquipmentPrice(s,g){return s.px?.[g]??price0(s,g);} // a quote never initializes the market's price cache
 function technologyEquipmentIncome(s,tr){if(s._job)return tradeIncome(s,tr,{});const gpuTc=typeof GPU_SIM!=='undefined'?GPU_SIM.getTradeCounts(s):null;if(gpuTc)return tradeIncome(s,tr,gpuTc);const old=s._craftIndex;if(old&&old.revision===(W._folkRevision||0)&&old.year===year()){let counts=old._eqCounts;if(!counts){counts={};for(const p of old.heads)if(p.tr)counts[p.tr]=(counts[p.tr]||0)+1;old._eqCounts=counts;}return tradeIncome(s,tr,counts);}const counts={};for(const p of craftIndex(s,true).heads)if(p.tr)counts[p.tr]=(counts[p.tr]||0)+1;return tradeIncome(s,tr,counts);}
 function technologyEquipmentBenefit(s,key,op){const r=TECH_EQUIPMENT[key];if(!r)return 0;if(r.kind==='army')return (op.men||[]).filter(p=>p&&!p.dead).length*foodYr()*r.gain;const p=op._hh?op:(op.craftMasters||[]).map(learningPerson).find(p=>p&&!p.dead),actual=p?.craft?.takings? p.craft.takings*360/Math.max(360,day()-(p.craft.opened||0)+1):0;
-  if(['heavyPlough','horseCollar'].includes(key)){const area=technologyEquipmentFarms(s).byWorker.get(op.id)?.area||0;return area*(s._gYield||0)*.87*360*technologyEquipmentPrice(s,'grain')*r.gain;}
+  if(['heavyPlough','horseCollar'].includes(key)){const area=technologyEquipmentFarms(s,false).byWorker.get(op.id)?.area||0;return area*(s._gYield||0)*.87*360*technologyEquipmentPrice(s,'grain')*r.gain;}
   if(key==='horseshoe')return Math.max(actual,technologyEquipmentIncome(s,op.tr))*r.gain;
   if(['rudder','cog','compass','portolan','carrack'].includes(key))return Math.max(actual,technologyEquipmentIncome(s,op.tr))*r.gain;
   if(key==='spectacles')return(op.schoolMaster!==undefined?W.schools?.[op.schoolMaster]?.fees||0:actual)*Math.max(0,1-technologySightFactor(s,op))*r.gain;
@@ -4263,32 +4602,111 @@ function technologyEquipmentQuote(s,key,target,payer){key=technologyKey(key);con
   if(!(spare>=cost))return null;const goods={};for(const g in r.goods)goods[g]=r.goods[g]*scale;const benefit=technologyEquipmentBenefit(s,key,op);return{si:W.settlements.indexOf(s),method:key,target:{...target},payerKey,goods,labour,holders,days:Math.max(1,Math.ceil(r.days*scale)),cost,benefit,profitable:benefit*5>cost};
 }
 function technologyEquipmentCommission(Q){const s=Q&&W.settlements[Q.si];if(!Q||!s||!technologyEquipmentTarget(s,Q.target)||!technologyEquipmentPayer(Q.payerKey)||craftMachineRestriction(s,Q.method)||craftMachinePetition(s,Q))return null;const q={...Q,type:'equipment',title:TECH_RULES[Q.method].name,started:day(),done:0,worked:0,paid:0,materialPaid:0,installedGoods:{},dead:false};(W.projects||(W.projects=[])).push(q);if(typeof TECH_EQUIP_BATCH!=='undefined'&&TECH_EQUIP_BATCH&&TECH_EQUIP_BATCH.s===s)TECH_EQUIP_BATCH.active.add(Q.method+':'+Q.target.kind+':'+Q.target.id);G.ordersDirty=true;return q;}
-function technologyEquipmentMaterials(q,s,payer){let ready=true;const reserve=q.labour/q.days;for(const[g,total]of Object.entries(q.goods)){const need=Math.max(0,total-(q.installedGoods[g]||0));if(!(need>0))continue;let used=consumeOwnStock(s,payer,g,need),wanted=Math.min(need-used,Math.max(0,means(payer)-reserve)/Math.max(1e-9,price(s,g)));if(wanted>0){const before=means(payer);used+=buyBuildingMaterial(s,g,payer,wanted);q.materialPaid+=Math.max(0,before-means(payer));}q.installedGoods[g]=(q.installedGoods[g]||0)+used;if(q.installedGoods[g]+1e-9<total)ready=false;}return ready;}
-function technologyEquipmentTick(q){const s=W.settlements[q.si],op=s&&technologyEquipmentTarget(s,q.target),payer=technologyEquipmentPayer(q.payerKey);if(!s||!op||!payer||!technologyEquipmentUse(s,q.method,op,payer)){q.dead=true;q.reason='native site, purpose or owner lost';return;}if(s.siegeBy){q.stalled=true;return;}const r=TECH_EQUIPMENT[q.method];
-  let crew;const b0=globalThis.BUILD_WORKS_BATCH?.get(s);
-  if(b0&&b0.rev===(W._folkRevision||0)&&b0.folk===s.folk&&b0.len===(s.folk?.length||0)){
+function technologyEquipmentMaterials(q,s,payer,projCtx){let ready=true;const reserve=q.labour/q.days,liveGpu=!!(projCtx?.liveGpu&&commodityActive(s)),pOwn=liveGpu?accountOwner(payer):null,pGpu=liveGpu&&GPU_SIM.liveHasSlot(s,pOwn);
+  const goods=q.goods,inst=q.installedGoods;
+  for(const g in goods){
+    const total=goods[g],need=Math.max(0,total-(inst[g]||0));if(!(need>0))continue;
+    if(liveGpu&&!projCtx.hasSale(q.si,s,g)){
+      const hasOwn=pGpu&&GPU_SIM.liveOwns(s,pOwn,g)?(GPU_SIM.liveGetHeld(s,pOwn,g)>0||GPU_SIM.liveGetSale(s,pOwn,g)>0):s.storage.hasGood(pOwn,g);
+      if(!hasOwn){
+        const wanted=Math.min(need,Math.max(0,means(payer)-reserve)/Math.max(1e-9,price(s,g)));
+        if(wanted>0){const D=s._dem||(s._dem={});D[g]=(D[g]||0)+wanted;}
+        ready=false;continue;
+      }
+    }
+    let used=consumeOwnStock(s,payer,g,need),wanted=Math.min(need-used,Math.max(0,means(payer)-reserve)/Math.max(1e-9,price(s,g)));if(wanted>0){const before=means(payer);const bought=buyBuildingMaterial(s,g,payer,wanted);if(bought===0&&projCtx?.markEmpty)projCtx.markEmpty(q.si,g);used+=bought;q.materialPaid+=Math.max(0,before-means(payer));}inst[g]=(inst[g]||0)+used;if(inst[g]+1e-9<total)ready=false;
+  }
+  return ready;}
+const PROJECT_VAL_CACHE=new WeakMap();
+function technologyEquipmentTick(q,projCtx){const s=W.settlements[q.si],payer=technologyEquipmentPayer(q.payerKey);
+  let op;
+  const pvc=typeof PROJECT_VAL_CACHE!=='undefined'?PROJECT_VAL_CACHE:null;
+  const ev=projCtx?.liveGpu&&pvc&&s&&payer?pvc.get(q):null;
+  if(ev&&ev.s===s&&ev.payer===payer&&ev.op&&!ev.op.dead&&!ev.op.removed&&!ev.op.gone&&(
+    q.target?.kind==='army'?(ev.op.home===q.si||ev.op.at===q.si)&&(ev.op.men||[]).some(p=>p&&!p.dead):
+    q.target?.kind==='building'?ev.op.state==='sound'&&ev.bRev===GPU_SIM.townLvBldgRev(s)&&ev.stamp===(typeof townFolkStamp==='function'?townFolkStamp(s):0):
+    ev.stamp===(typeof townFolkStamp==='function'?townFolkStamp(s):0)&&ev.bRev===GPU_SIM.townLvBldgRev(s)&&ev.fRev===(typeof G!=='undefined'&&G?G.furlRev||0:0)&&ev.cat===(s.stores?.cattle||0)&&ev.hrs===(s.stores?.horses||0)
+  )){
+    op=ev.op;
+  }else{
+    op=s&&technologyEquipmentTarget(s,q.target);
+    if(!s||!op||!payer||!technologyEquipmentUse(s,q.method,op,payer)){if(pvc)pvc.delete(q);q.dead=true;q.reason='native site, purpose or owner lost';return;}
+    if(projCtx?.liveGpu&&pvc)pvc.set(q,{s,payer,op,stamp:(typeof townFolkStamp==='function'?townFolkStamp(s):0),bRev:GPU_SIM.townLvBldgRev(s),fRev:(typeof G!=='undefined'&&G?G.furlRev||0:0),cat:(s.stores?.cattle||0),hrs:(s.stores?.horses||0)});
+  }
+  if(projCtx?.flushIf)projCtx.flushIf(s,payer);if(s.siegeBy){q.stalled=true;return;}const r=TECH_EQUIPMENT[q.method];
+  let crew;const bRev=typeof townFolkStamp==='function'?townFolkStamp(s):(W._folkRevision||0),dlActive=typeof dailyLabourActive==='function'&&dailyLabourActive();
+  let b0=globalThis.BUILD_WORKS_BATCH?.get(s);
+  if(globalThis.BUILD_WORKS_BATCH&&(!b0||b0.rev!==bRev||b0.folk!==s.folk||b0.len!==(s.folk?.length||0))){
+    b0={works:null,rev:bRev,folk:s.folk,len:s.folk?.length||0};
+    globalThis.BUILD_WORKS_BATCH.set(s,b0);
+  }
+  if(b0){
+    if(dlActive&&b0.eqExhausted?.get(q.method)===DAILY_LABOUR.day){q.stalled=true;q.reason='no actual machine makers';return;}
     let eqMap=b0.eqCrew;if(!eqMap)b0.eqCrew=eqMap=new Map();
     let pool=eqMap.get(q.method);
     if(!pool){pool=[];const d=day();for(const h of householdsOf(s)){const p=h.head;if(p&&!p.dead&&!p.role&&!p.outlawCampId&&!(p.away&&d<p.away.until)&&ageYrs(p)>=16&&ageYrs(p)<65&&!institutionalJobHeld(p)&&r.crew.includes(p.tr))pool.push(p);}eqMap.set(q.method,pool);}
-    crew=typeof dailyLabourActive==='function'&&dailyLabourActive()?pool.filter(p=>remainingPersonDays(p)>1e-9):pool;
+    crew=dlActive?pool.filter(p=>remainingPersonDays(p)>1e-9):pool;
+    if(dlActive&&!crew.length){(b0.eqExhausted||(b0.eqExhausted=new Map())).set(q.method,DAILY_LABOUR.day);}
   }else{crew=workers_(s,p=>r.crew.includes(p.tr));}
-  if(!crew.length){q.stalled=true;q.reason='no actual machine makers';return;}if(!technologyEquipmentMaterials(q,s,payer)){q.stalled=true;q.reason='materials';return;}
+  if(!crew.length){q.stalled=true;q.reason='no actual machine makers';return;}if(!technologyEquipmentMaterials(q,s,payer,projCtx)){q.stalled=true;q.reason='materials';return;}
   const avail=typeof dailyLabourActive==='function'&&dailyLabourActive()?crew.reduce((t,p)=>t+remainingPersonDays(p),0):Infinity,want=Math.min(1,q.days-q.worked,avail),rate=q.labour/q.days,due=want*rate,budget=Math.min(due,technologyEquipmentSpare(s,payer));if(!(budget>0)){q.stalled=true;q.reason=avail>1e-9?'funds':'no actual machine makers';return;}let paid=0,selfWork=0;for(const p of crew){const share=budget/crew.length;if(accountOwner(payer)===accountOwner(p)){selfWork+=share;continue;}const v=transfer(payer,p,share,'equipment making',s);paid+=v;craftReceipt(s,p,v);}if(!(paid+selfWork>0)){q.stalled=true;q.reason='unpaid makers';return;}const advance=(paid+selfWork)/rate;if(typeof dailyLabourClaimAmong==='function')dailyLabourClaimAmong(crew,advance);q.paid+=paid;q.selfWorked=(q.selfWorked||0)+selfWork/rate;q.worked=Math.min(q.days,q.worked+advance);q.done=q.worked/q.days;q.stalled=false;delete q.reason;
-  if(q.worked+1e-9>=q.days){const M=op.techEquipment||(op.techEquipment={}),record={day:day(),si:q.si,payerKey:{...q.payerKey},projectDay:q.started,installed:true,materials:{...q.installedGoods},paid:q.paid+q.materialPaid,selfWorked:q.selfWorked||0,holders:q.holders?.slice()||[]};M[q.method]=record;if(['siegeEngine','trebuchet','siegeCannon'].includes(q.method)){record.method=q.method;M.siegeEngine=record;}for(const key of r.bundled||[])M[key]={...record,bundled:q.method};q.dead=true;q.complete=true;emit('trade',2,s.pos,`${s.name} completes a paid ${TECH_RULES[q.method].name.toLowerCase()}.`);}
+  if(q.worked+1e-9>=q.days){const M=op.techEquipment||(op.techEquipment={}),record={day:day(),si:q.si,payerKey:{...q.payerKey},projectDay:q.started,installed:true,materials:{...q.installedGoods},paid:q.paid+q.materialPaid,selfWorked:q.selfWorked||0,holders:q.holders?.slice()||[]};M[q.method]=record;if(['siegeEngine','trebuchet','siegeCannon'].includes(q.method)){record.method=q.method;M.siegeEngine=record;}for(const key of r.bundled||[])M[key]={...record,bundled:q.method};if(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready&&payer?.household)GPU_SIM.markCashDirty(payer,true);q.dead=true;q.complete=true;emit('trade',2,s.pos,`${s.name} completes a paid ${TECH_RULES[q.method].name.toLowerCase()}.`);}
 }
 function technologyEquipmentCandidates(s,pure=false){const I=craftIndex(s,pure),farms=technologyEquipmentFarms(s,pure),L=[];
   const batch=!pure&&typeof TECH_EQUIP_BATCH!=='undefined'&&TECH_EQUIP_BATCH&&TECH_EQUIP_BATCH.s===s?TECH_EQUIP_BATCH:null,avail=batch?.avail,gpuScr=batch?.gpuScreen;
   const okP=k=>!avail||avail.has(k);
   const anyPerson=!avail||okP('heavyPlough')||okP('horseshoe')||okP('horseCollar')||okP('spectacles')||s.harbor&&(okP('rudder')||okP('cog')||okP('compass')||okP('portolan')||okP('carrack'));
-  if(anyPerson)for(const p of I.heads){if(p.dead||p.estateOffice||p.abbeyJob||p.role&&p.abbey==null)continue;
+  if(anyPerson){
+    let headScan=I.heads;
+    if(gpuScr?.activeHeads&&day()%30!==18&&(s.stores?.cattle||0)===gpuScr.cattleTotal&&(s.stores?.horses||0)===gpuScr.horsesTotal){
+      const cashUp=typeof GPU_SIM!=='undefined'?GPU_SIM.getCashUpSet():null;
+      if(cashUp){
+        const act=gpuScr.activeHeads;
+        if(!cashUp.size){headScan=act;}
+        else{
+          let extra=null;const siCur=W.settlements.indexOf(s);
+          for(const hh of cashUp){
+            const hp=hh?.head;if(!hp||hp.si!==siCur)continue;
+            const rec=gpuScr.byHead.get(hp);if(!rec||!rec.eqCand)continue;
+            if(!extra)extra=[];extra.push(hp);
+          }
+          if(!extra){headScan=act;}
+          else{
+            const seen=new Set(act);headScan=act.slice();
+            for(let ei=0;ei<extra.length;ei++)if(!seen.has(extra[ei])){seen.add(extra[ei]);headScan.push(extra[ei]);}
+          }
+        }
+      }
+    }
+    const fyB=batch?foodYr():0,ptB=batch?technologyEquipmentPrice(s,'timber'):0,ptoB=batch?technologyEquipmentPrice(s,'tools'):0,pcB=batch?technologyEquipmentPrice(s,'cloth'):0,ppB=batch?technologyEquipmentPrice(s,'paper'):0,dNow=day();
+    const spCostB=batch?fyB/20+0.2*ptoB:0,rudCostB=batch?fyB*0.5+12*ptB+2*ptoB:0,cogCostB=batch?fyB*6+60*ptB+10*ptoB+10*pcB:0,cmpCostB=batch?fyB*0.1+0.5*ptoB:0,prtCostB=batch?fyB*0.2+2*ppB:0,carCostB=batch?fyB*10+100*ptB+20*ptoB+18*pcB:0;
+    const shipIncCache=batch?{boatman:null,merchant:null}:null;
+    for(let hi=0;hi<headScan.length;hi++){const p=headScan[hi];if(p.dead||p.estateOffice||p.abbeyJob||p.role&&p.abbey==null)continue;
     const animals=s._owners?.get(p._hh)?.animals||{};
-    if(gpuScr){const rec=gpuScr.byHead.get(p);if(rec&&rec.mask===0&&(p._hh?.assets?.w||0)<=rec.cash+1e-9&&(animals.cattle||0)<=rec.cattle&&(animals.horses||0)<=rec.horses&&(p._hh?.population?.get(s)||0)>=rec.pop-1e-9&&p.craft?.rank===rec.rank&&p.office===rec.office&&p.tr===rec.tr)continue;}
-    if(okP('heavyPlough')&&farms.byWorker.has(p.id)&&(animals.cattle||0)>=2)L.push({key:'heavyPlough',target:{kind:'person',id:p.id},payer:p});
-    if((animals.horses||0)>0){if(okP('horseshoe'))L.push({key:'horseshoe',target:{kind:'person',id:p.id},payer:p});if(okP('horseCollar')&&(farms.byWorker.has(p.id)||p.tr==='carter'))L.push({key:'horseCollar',target:{kind:'person',id:p.id},payer:p});}
-    if(okP('spectacles')&&ageYrs(p)>=45&&(p.office==='master'||p.office==='clerk'||p.craft?.rank==='master'))L.push({key:'spectacles',target:{kind:'person',id:p.id},payer:p});
-    if(s.harbor&&['boatman','merchant'].includes(p.tr))for(const key of['rudder','cog','compass','portolan','carrack'])if(okP(key))L.push({key,target:{kind:'person',id:p.id},payer:p});}
-  if(!avail||okP('blastFurnace')||okP('loom')||okP('spinningWheel'))for(const p of I.heads)if(p.craft?.rank==='master'){const b=W.bldList[p.craft.room];if(!b)continue;for(const key of p.tr==='smith'?['blastFurnace']:['weaver','dyer'].includes(p.tr)?['loom','spinningWheel']:[])if(okP(key))L.push({key,target:{kind:'building',id:b.idx},payer:p});}
-  if(waterMill(s))for(const key of['fullingMill','tripHammer','sawmill','paperMill'])if(okP(key))L.push({key,target:{kind:'building',id:s.mill.idx},payer:craftRoomOwner(s,s.mill)});
+    let gm=511;
+    if(gpuScr){const rec=gpuScr.byHead.get(p);if(rec&&(p._hh?.assets?.w||0)<=rec.cash+1e-9&&(animals.cattle||0)<=rec.cattle&&(animals.horses||0)<=rec.horses&&(p._hh?.population?.get(s)||0)>=rec.pop-1e-9&&p.craft?.rank===rec.rank&&p.office===rec.office&&p.tr===rec.tr){gm=rec.mask;if(gm===0)continue;}}
+    const te=p.techEquipment,act=batch?.active,pid=p.id;
+    if((gm&1)&&okP('heavyPlough')&&farms.byWorker.has(pid)&&(animals.cattle||0)>=2&&!te?.heavyPlough?.installed&&(!act||!act.has('heavyPlough:person:'+pid)))L.push({key:'heavyPlough',target:{kind:'person',id:pid},payer:p});
+    if((gm&6)&&(animals.horses||0)>0){
+      if((gm&2)&&okP('horseshoe')&&!te?.horseshoe?.installed&&(!act||!act.has('horseshoe:person:'+pid)))L.push({key:'horseshoe',target:{kind:'person',id:pid},payer:p});
+      if((gm&4)&&okP('horseCollar')&&(farms.byWorker.has(pid)||p.tr==='carter')&&!te?.horseCollar?.installed&&(!act||!act.has('horseCollar:person:'+pid)))L.push({key:'horseCollar',target:{kind:'person',id:pid},payer:p});
+    }
+    if((gm&8)&&okP('spectacles')&&ageYrs(p)>=45&&(p.office==='master'||p.office==='clerk'||p.craft?.rank==='master')&&!te?.spectacles?.installed&&(!act||!act.has('spectacles:person:'+pid))){
+      let spOk=true;
+      if(batch){const actSp=p.schoolMaster!==undefined?(W.schools?.[p.schoolMaster]?.fees||0):(p.craft?.takings?p.craft.takings*360/Math.max(360,dNow-(p.craft.opened||0)+1):0);if(!(actSp*0.5>spCostB))spOk=false;}
+      if(spOk)L.push({key:'spectacles',target:{kind:'person',id:pid},payer:p});
+    }
+    if((gm&496)&&s.harbor&&(p.tr==='boatman'||p.tr==='merchant')){
+      let incS=0;
+      if(batch){let ti=shipIncCache[p.tr];if(ti===null)ti=shipIncCache[p.tr]=technologyEquipmentIncome(s,p.tr);const actS=p.craft?.takings?p.craft.takings*360/Math.max(360,dNow-(p.craft.opened||0)+1):0;incS=Math.max(actS,ti);}
+      if((gm&16)&&okP('rudder')&&!te?.rudder?.installed&&(!act||!act.has('rudder:person:'+pid))&&(!batch||incS*0.5>rudCostB))L.push({key:'rudder',target:{kind:'person',id:pid},payer:p});
+      if((gm&32)&&okP('cog')&&!te?.cog?.installed&&(!act||!act.has('cog:person:'+pid))&&(!batch||incS>cogCostB))L.push({key:'cog',target:{kind:'person',id:pid},payer:p});
+      if((gm&64)&&okP('compass')&&!te?.compass?.installed&&(!act||!act.has('compass:person:'+pid))&&(!batch||incS*0.5>cmpCostB))L.push({key:'compass',target:{kind:'person',id:pid},payer:p});
+      if((gm&128)&&okP('portolan')&&!te?.portolan?.installed&&(!act||!act.has('portolan:person:'+pid))&&(!batch||incS*0.5>prtCostB))L.push({key:'portolan',target:{kind:'person',id:pid},payer:p});
+      if((gm&256)&&okP('carrack')&&!te?.carrack?.installed&&(!act||!act.has('carrack:person:'+pid))&&(!batch||incS>carCostB))L.push({key:'carrack',target:{kind:'person',id:pid},payer:p});
+    }}}
+  if(!avail||okP('blastFurnace')||okP('loom')||okP('spinningWheel')){const actB=batch?.active,fyB=foodYr(),ptB=batch?technologyEquipmentPrice(s,'timber'):0,ptoB=batch?technologyEquipmentPrice(s,'tools'):0,psB=batch?technologyEquipmentPrice(s,'stone'):0,dNow=day();const bCostB={blastFurnace:fyB+24*psB+12*ptB+6*ptoB,loom:fyB/6+8*ptB+2*ptoB,spinningWheel:fyB/12+4*ptB+ptoB};for(const tr of ['smith','weaver','dyer']){const keys=tr==='smith'?(okP('blastFurnace')?['blastFurnace']:[]):[...(okP('loom')?['loom']:[]),...(okP('spinningWheel')?['spinningWheel']:[])];if(!keys.length)continue;for(const p of I.trades.get(tr)||[])if(p.craft?.rank==='master'){const b=W.bldList[p.craft.room];if(!b)continue;const pw=p._hh?.assets?.w||0,minKeep=Math.max(1,p._hh?.population?.get(s)||1)*fyB,roomW=pw-minKeep;if(batch&&roomW<=0)continue;const solo=batch&&b.craftMasters?.length===1&&b.craftMasters[0]===p.id,actM=solo?(p.craft.takings?p.craft.takings*360/Math.max(360,dNow-(p.craft.opened||0)+1):0):0;for(let ki=0;ki<keys.length;ki++){const k=keys[ki];if(b.techEquipment?.[k]?.installed||actB?.has(k+':building:'+b.idx))continue;if(batch&&(roomW<bCostB[k]||solo&&!(actM*TECH_EQUIPMENT[k].gain*5>bCostB[k])))continue;L.push({key:k,target:{kind:'building',id:b.idx},payer:p});}}}}
+  if(waterMill(s)){const mOwn=craftRoomOwner(s,s.mill),actB=batch?.active;if(mOwn||!batch){const mSp=batch?technologyEquipmentSpare(s,mOwn):Infinity,fyM=batch?foodYr():0,ptM=batch?technologyEquipmentPrice(s,'timber'):0,psM=batch?technologyEquipmentPrice(s,'stone'):0,ptoM=batch?technologyEquipmentPrice(s,'tools'):0;for(const key of['fullingMill','tripHammer','sawmill','paperMill'])if(okP(key)){if(batch){if(s.mill.techEquipment?.[key]?.installed||actB?.has(key+':building:'+s.mill.idx))continue;const r=TECH_EQUIPMENT[key],mc=fyM*r.work+(r.goods.timber||0)*ptM+(r.goods.stone||0)*psM+(r.goods.tools||0)*ptoM;if(mSp<mc)continue;}L.push({key,target:{kind:'building',id:s.mill.idx},payer:mOwn});}}}
   for(const id of s.schoolIds||[]){const S=W.schools?.[id];if(!S||S.gone)continue;const master=learningPerson(S.master);if(!learningPresent(s,master)||master.schoolMaster!==S.id||master.office!=='master'||master.officeFor!==(S.ownerId||'school:'+S.id))continue;for(const key of['printing','clock'])if(okP(key))L.push({key,target:{kind:'building',id:S.building.idx},payer:master});if(okP('spectacles'))L.push({key:'spectacles',target:{kind:'person',id:master.id},payer:master});}return L;
 }
 function tickTechnologyEquipment(){if(W._equipmentDay===day())return;W._equipmentDay=day();const prevEq=TECH_EQUIP_BATCH;try{for(let si=0;si<W.settlements.length;si++){const s=W.settlements[si];if(!s.folk?.length||s.siegeBy)continue;for(const b of craftIndex(s).lockHouses||[])technologyLockStaff(s,b);technologyWindmillProposal(s);technologyLockProposal(s);
@@ -4330,13 +4748,23 @@ function technologyGrindingPower(s,b){if(!b||b.removed||b.state!=='sound'||s.sie
 function technologyGrindingOperator(s,b){return(craftIndex(s).trades.get('miller')||[]).find(p=>craftPresent(s,p)&&!institutionalJobHeld(p)&&p.tr==='miller'&&p.craft?.rank==='master'&&p.craft.room===b.idx)||null;}
 function technologyGrindingDay(s,grain,retain=true,producer=null){let left=Math.max(0,grain),total=0;const rows=[],mills=craftIndex(s).mills,own=producer?mills.filter(b=>b.abbey&&accountOwner(b.title?.owner??b.ownerId)===accountOwner(producer)):[];for(const b of producer?[...own,...mills.filter(b=>!b.abbey)]:mills){if(!producer&&b.abbey)continue;const ownUse=own.includes(b),power=technologyGrindingPower(s,b),p=power&&(ownUse?abbeyIndustryOperator(producer,s,'miller',b):technologyGrindingOperator(s,b));if(!p||!(left>0))continue;const opAvail=typeof dailyLabourActive==='function'&&dailyLabourActive()?remainingPersonDays(p):1;if(!(opAvail>1e-9))continue;const hands=ownUse?(p._hh?.assets._fill??1):craftHands(s,p),rate=(b.w||6)*(b.d||6)/12*power*(.8+.2*(p.sk?.[KCr]||0))*(typeof dailyLabourActive==='function'&&dailyLabourActive()&&!ownUse&&opAvail>0?hands/opAvail:hands);if(!(rate>0))continue;if(b.poweredDay?.day!==day())b.poweredDay={day:day(),used:0};const worked=Math.min(left,rate*Math.max(0,Math.min(1-b.poweredDay.used,opAvail)));if(!(worked>0))continue;b.poweredDay.used+=worked/rate;if(typeof dailyLabourClaim==='function')dailyLabourClaim(p,worked/rate);b.grindingWorked=(b.grindingWorked||0)+worked;b.grindingOperator=p.id;const holder=millHolder(b,s);rows.push({building:b,operator:p,holder,quantity:worked,...(ownUse?{ownUse:true}:{})});if(ownUse)abbeyIndustryCount(producer,'millGround',worked);if(retain&&!ownUse){b.grindingPending=(b.grindingPending||0)+worked;const claims=b.grindingClaims||(b.grindingClaims=[]),last=claims.at(-1);if(last&&last.operator===p&&last.holder===holder)last.quantity+=worked;else claims.push({operator:p,holder,quantity:worked});}total+=worked;left-=worked;}return{rows,worked:total,chargedWorked:rows.reduce((n,r)=>n+(r.ownUse?0:r.quantity),0),fraction:grain>0?total/grain:0};}
 
-function technologyGrindingReceipt(s,grain){const rows=[];let left=Math.max(0,grain),worked=0;for(const b of s.buildings||[]){const claims=b.grindingClaims||[];b.grindingClaims=[];b.grindingPending=0;for(const claim of claims){const q=Math.min(left,Math.max(0,claim.quantity||0));if(!(q>0))continue;rows.push({building:b,operator:claim.operator,holder:claim.holder,quantity:q});worked+=q;left-=q;}}return{rows,worked,fraction:grain>0?worked/grain:0};}
+function technologyGrindingReceipt(s,grain){const rows=[];let left=Math.max(0,grain),worked=0;const mills=typeof craftIndex==='function'?craftIndex(s).mills:(s.buildings||[]);for(let mi=0;mi<mills.length;mi++){const b=mills[mi],claims=b.grindingClaims;if(!claims||!claims.length){b.grindingPending=0;continue;}b.grindingClaims=[];b.grindingPending=0;for(let ci=0;ci<claims.length;ci++){const claim=claims[ci],q=Math.min(left,Math.max(0,claim.quantity||0));if(!(q>0))continue;rows.push({building:b,operator:claim.operator,holder:claim.holder,quantity:q});worked+=q;left-=q;}}return{rows,worked,fraction:grain>0?worked/grain:0};}
 function technologyMultureOffer(s,R,grain){const rows=R.rows.filter(r=>!r.ownUse),worked=rows.reduce((n,r)=>n+r.quantity,0);if(!(worked>0))return;for(const row of rows){const q=grain*row.quantity/worked,owner=row.holder,p=row.operator,self=accountOwner(owner)===accountOwner(p),rent=self?q:q*.25,wage=q-rent;if(wage>0)forwardOffer(s,'grain',p,wage);if(rent>0){forwardOffer(s,'grain',owner,rent);if(owner==='crown'||isHouse(owner))lordGot(s,owner,rent);}(row.building._tk||(row.building._tk={mult:0,suit:0})).mult+=rent;row.building.multureWorked=(row.building.multureWorked||0)+q;}}
 function technologyGrindingCash(s,payer,amount){if(!(amount>0))return 0;for(const b of craftIndex(s).mills){if(b.abbey||!technologyGrindingPower(s,b))continue;const p=technologyGrindingOperator(s,b);if(!p)continue;const owner=millHolder(b,s),self=accountOwner(payer)===accountOwner(p),same=accountOwner(p)===accountOwner(owner),wage=self?0:same?amount:amount*.75,rent=same?0:amount*.25;let paid=0;if(wage>0){const v=transfer(payer,p,wage,'grinding corn',s);paid+=v;craftReceipt(s,p,v);}if(rent>0){const v=transfer(payer,owner,rent,'mill grinding rent',s);paid+=v;(b._tk||(b._tk={mult:0,suit:0})).suit+=v;}b.grindingCash=(b.grindingCash||0)+paid;return paid;}const U=s._unmet||(s._unmet={});U.miller=(U.miller||0)+amount;return 0;}
+const WINDMILL_SLOTS_CACHE=new WeakMap();
 function technologyWindmillProposal(s,manual=false){if(!s._lay?.live?.compoundSite||s.siegeBy||!constructionCapability(s,'windmill').available||institutionFoundationPending(s,'windmill')||(s.buildings||[]).some(b=>!b.abbey&&!b.removed&&b.state==='sound'&&['mill','windmill'].includes(b.arch)))return null;
-  const millers=craftIndex(s).heads.filter(p=>craftPresent(s,p)&&!institutionalJobHeld(p)&&p.tr==='miller'&&p.craft?.qualified);if(!millers.length)return null;const payer=lordAcct(s),recipe=constructionRecipe(s,foodYr()*8,120,28,0),grain=(s._gYield||0)*(s._bearA||0)*.87*360,benefit=grain*.06*technologyEquipmentPrice(s,'grain'),cost=recipe.labour+recipe.timber*technologyEquipmentPrice(s,'timber');if(!manual&&!(benefit*5>cost)||technologyEquipmentSpare(s,payer)<cost)return null;
-  const candidates=(s.growSlots||[]).filter(c=>!c.done&&!c.st.gone&&!c.st.hidden&&!c.st.planQ).map(c=>{const nx=-c.uz*c.side,nz=c.ux*c.side,L=Math.hypot(nx,nz)||1,off=(c.st.hw||2)+7,f={x:c.mx+nx/L*off,z:c.mz+nz/L*off,w:6,d:6,rot:Math.atan2(-nx,-nz)};return{f,exposure:technologyWindExposure(f)};}).sort((a,b)=>b.exposure-a.exposure);
-  for(const x of candidates.slice(0,12)){if(!(x.exposure>0)||!manual&&!(benefit*x.exposure*5>cost))continue;const site={institution:'windmill',key:'windmill',arch:'windmill',tier:0,windExposure:x.exposure,f:x.f},P=s._lay.live.compoundSite(site,'survey','lord');if(!P)continue;site.path=[serviceDoor(site.f,0),...P.path];site.paths=[site.path];const total=cost+planGroundQuote(site);if(technologyEquipmentSpare(s,payer)<total||!manual&&!(benefit*x.exposure*5>total))continue;return institutionFoundationCommission(s,site,payer,'lord',recipe,'windmill','a timber post windmill');}return null;
+  const millers=(craftIndex(s).trades.get('miller')||[]).filter(p=>craftPresent(s,p)&&!institutionalJobHeld(p)&&p.craft?.qualified);if(!millers.length)return null;const payer=lordAcct(s),recipe=constructionRecipe(s,foodYr()*8,120,28,0),grain=(s._gYield||0)*(s._bearA||0)*.87*360,benefit=grain*.06*technologyEquipmentPrice(s,'grain'),cost=recipe.labour+recipe.timber*technologyEquipmentPrice(s,'timber');if(!manual&&!(benefit*5>cost)||technologyEquipmentSpare(s,payer)<cost)return null;
+  if(!manual&&typeof GPU_SIM!=='undefined'&&GPU_SIM.instGeoFailed(s,'windmill'))return null;
+  const gs=s.growSlots||[];let wc=typeof WINDMILL_SLOTS_CACHE!=='undefined'?WINDMILL_SLOTS_CACHE.get(s):null;
+  if(!wc||wc.gs!==gs||wc.len!==gs.length){
+    const raw=[];for(let i=0;i<gs.length;i++){const c=gs[i];const nx=-c.uz*c.side,nz=c.ux*c.side,L=Math.hypot(nx,nz)||1,off=(c.st.hw||2)+7,f={x:c.mx+nx/L*off,z:c.mz+nz/L*off,w:6,d:6,rot:Math.atan2(-nx,-nz)};raw.push({c,f,exposure:technologyWindExposure(f)});}
+    raw.sort((a,b)=>b.exposure-a.exposure);wc={gs,len:gs.length,raw};if(typeof WINDMILL_SLOTS_CACHE!=='undefined')WINDMILL_SLOTS_CACHE.set(s,wc);
+  }
+  const top=[];for(let i=0;i<wc.raw.length&&top.length<12;i++){const x=wc.raw[i],c=x.c;if(!c.done&&!c.st.gone&&!c.st.hidden&&!c.st.planQ)top.push(x);}
+  let anySite=false;
+  for(const x of top){if(!(x.exposure>0)||!manual&&!(benefit*x.exposure*5>cost))continue;const site={institution:'windmill',key:'windmill',arch:'windmill',tier:0,windExposure:x.exposure,f:x.f},P=s._lay.live.compoundSite(site,'survey','lord');if(!P)continue;anySite=true;site.path=[serviceDoor(site.f,0),...P.path];site.paths=[site.path];const total=cost+planGroundQuote(site);if(technologyEquipmentSpare(s,payer)<total||!manual&&!(benefit*x.exposure*5>total))continue;return institutionFoundationCommission(s,site,payer,'lord',recipe,'windmill','a timber post windmill');}
+  if(!manual&&!anySite&&(!top.length||benefit*(top[0]?.exposure||0)*5>cost)&&typeof GPU_SIM!=='undefined')GPU_SIM.markInstGeoFailed(s,'windmill');
+  return null;
 }
 function technologyWindmillValidate(q,s){if((s.buildings||[]).some(b=>!b.abbey&&!b.removed&&b.state==='sound'&&['mill','windmill'].includes(b.arch)))return{ok:false,abandon:true,reason:'grinding-mill-already-open'};return s._lay?.fits(q.site.f,1.2,true,q)&&institutionFoundationPath(s,q.site.path)&&technologyWindExposure(q.site.f)>0?{ok:true}:{ok:false,reason:'windmill-ground-or-access'};}
 // A pound lock serves an existing wet pond/weir reach; it never joins dry watersheds.
@@ -4475,7 +4903,7 @@ function tickFolk(){
   Ss.forEach((s,si)=>{ // too few: the levies home, the newborn, the newcomers
     if(!Number.isFinite(s.pop)){(W._dbg||(W._dbg=[])).push([day(),s.name,'pop not finite',s.folk.length]);s.pop=s.folk.length;}
     let k=Math.round(s.pop)-s.folk.length-(inb.get(si)||0);if(k<=0)return;
-    for(let i=W.levies.length-1;i>=0&&k>0;i--)if(W.levies[i].home===si&&!W.levies[i].dead){const p=W.levies[i];W.levies.splice(i,1);p.si=si;s.folk.push(p);invalidateFolkIndex();k--;}
+    for(let i=W.levies.length-1;i>=0&&k>0;i--)if(W.levies[i].home===si&&!W.levies[i].dead){const p=W.levies[i];W.levies.splice(i,1);p.si=si;s.folk.push(p);if(W._folkIndex)W._folkIndex.set(p.id,p);invalidateFolkIndex(s,true);k--;}
     const mothers=s.folk.filter(p=>!p.outlawCampId&&p.sx==='f'&&p.sp&&!p.sp.dead&&!p.sp.outlawCampId&&p.sp.si===si&&d-p.lb>450&&ageYrs(p)>=16&&ageYrs(p)<45);
     const pb=Math.min(0.09,k/Math.max(1,mothers.length)*1.2);
     for(const m of mothers){if(k<=0)break;if(frand()>=pb*Math.exp(0.35*trait(m,GF)))continue;
@@ -4497,12 +4925,14 @@ function capOf(b){const H=ARCH[b.arch]?.[5];if(H)return H;return (1+(b.tier||0))
 const HH_FIELDS=['w','herd','bh','_debt','_owe','_inc','_fill','_keep','_strips','_crop','_ha','_owned'];
 function oldHouseholdHead(p){for(let i=0;i<8;i++){if(p.sp&&!p.sp.dead&&p.sp.si===p.si)return p.sx==='f'?p.sp:p;
   if(!p.sp&&(ageYrs(p)<18||!p.own&&!(p.lb>0)&&ageYrs(p)<30)&&p.ma&&!p.ma.dead&&p.ma.si===p.si){p=p.ma;continue;}return p;}return p;}
-function invalidateFolkIndex(){W._folkIndex=null;W._folkRevision=(W._folkRevision||0)+1;}
+function invalidateFolkIndex(s,keepMap=false){if(!keepMap||!(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready))W._folkIndex=null;W._folkRevision=(W._folkRevision||0)+1;W._folkLocalTracked=W._folkRevision;if(s&&typeof s==='object'){s._folkRev=(s._folkRev||0)+1;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);}else W._folkGlobalRev=(W._folkGlobalRev||0)+1;}
+function townFolkStamp(s){return (W?._folkGlobalRev||0)*1048576+(s?._folkRev||0);}
 /* Population is authoritative in the household ledger. Invalidate its settlement total on every
    write; sum lazily in the original household order (incremental sums would change rounding). */
 class HouseholdPopulation extends Map{
-  set(s,n){super.set(s,n);s._popValid=false;return this;}
-  delete(s){const removed=super.delete(s);if(removed)s._popValid=false;return removed;}
+  get(s){const v=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive?GPU_SIM.liveGetPop(this,s):-1;return v>=0?v:super.get(s);}
+  set(s,n){super.set(s,n);s._popValid=false;if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)GPU_SIM.liveOnPopSet(this,s,n);return this;}
+  delete(s){const removed=super.delete(s);if(removed)s._popValid=false;if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)GPU_SIM.liveOnPopDelete(this,s);return removed;}
   clear(){for(const s of this.keys())s._popValid=false;super.clear();}
 }
 function populationOf(s){if(!s._popValid){let n=0;for(const h of s.households||[])n+=h.population.get(s)||0;s._popTotal=n;s._popValid=true;}return s._popTotal;}
@@ -4529,7 +4959,7 @@ function newHousehold(p){const h={household:true,id:'hh'+((W._hhID=(W._hhID||0)+
   h.home=p&&W.settlements[p.si];householdHerdBind(h);householdRegister(h);return h;}
 // The binders below make a world's accessors, for the living and again for a saved world (worldLoad); what each closes over is in the world.
 function householdHerdBind(h){Object.defineProperty(h.assets,'herd',{configurable:true,enumerable:true,get(){const home=h.head&&W.settlements[h.head.si]||h.home;return home?stockOf(home,h).animals:undefined;},set(v){const home=h.head&&W.settlements[h.head.si]||h.home;if(home)stockOf(home,h).animals=v||{};}});}
-function bindHousehold(p,h){if(p._hh===h)return h;invalidateFolkIndex();const old=p._hh;if(old)householdMemberDelete(old,p);
+function bindHousehold(p,h){if(p._hh===h)return h;const sBind=p.si>=0?W.settlements?.[p.si]:null;if(W._folkIndex&&!p.dead)W._folkIndex.set(p.id,p);if(sBind&&(!p._hh||p._hh.home===sBind||!p._hh.home))invalidateFolkIndex(sBind,true);else invalidateFolkIndex(undefined,true);const old=p._hh;if(old)householdMemberDelete(old,p);
   if(!old)for(const k of HH_FIELDS){const d=Object.getOwnPropertyDescriptor(p,k);if(d&&'value'in d&&d.value!=null){if(k==='w'||k==='_debt'||k==='_inc')h.assets[k]=(h.assets[k]||0)+d.value;
     else if(k==='_owe')(h.assets._owe||(h.assets._owe=[])).push(...d.value);else if(k==='herd'){const H=h.assets.herd||(h.assets.herd={});for(const g of BEASTS)H[g]=(H[g]||0)+(d.value[g]||0);}else h.assets[k]=d.value;}}
   p._hh=h;householdMemberAdd(h,p);if(typeof HOME_ABSENCE_TODAY!=='undefined'&&HOME_ABSENCE_TODAY.people.has(p))HOME_ABSENCE_TODAY.hh.add(h);householdFieldsBind(p,h);return h;}
@@ -4540,9 +4970,10 @@ function householdAccount(p){if(!p||p.merc)return null;if(p.household)return p;i
   const q=oldHouseholdHead(p),h=q._hh||newHousehold(q);bindHousehold(q,h);if(p!==q)bindHousehold(p,h);return h;}
 function householdHead(p){const h=householdAccount(p);return h&&h.head&&!h.head.dead?h.head:p;}
 function accountOwner(x){if(typeof x==='string'){const c=corpOf(x);if(c)return c;if(x.startsWith('household:'))return W.households?.get(x.slice(10))||x;}return x&&x.gn!==undefined&&!x.merc?householdAccount(x):x;}
-function householdHeadsChanged(s){if(typeof marketTradeIndexInvalidate==='function')marketTradeIndexInvalidate();s._householdsD=-1;s._hdC=null;s._tcY=-1;s._hbC=null;delete s._craftIndex;if(typeof G!=='undefined'&&G)G.headsRev=(G.headsRev||0)+1;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);}
+function householdHeadsChanged(s){if(typeof marketTradeIndexInvalidate==='function')marketTradeIndexInvalidate();s._householdsD=-1;s._hdC=null;s._tcY=-1;s._hbC=null;delete s._craftIndex;s._folkRev=(s._folkRev||0)+1;if(typeof G!=='undefined'&&G)G.headsRev=(G.headsRev||0)+1;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);}
 function householdsOf(s){if(s._householdsD===day()&&s._householdsN===(s.folk||[]).length)return s.households||[];
-  if(s._householdsD>=0&&s._householdsV===(W._folkRevision||0)&&s._householdsN===(s.folk||[]).length){s._householdsD=day();return s.households||[];}
+  const gRev=W._folkRevision||0,lRev=townFolkStamp(s);
+  if(s._householdsD>=0&&s._householdsN===(s.folk||[]).length&&(s._householdsL!==undefined&&((W._folkLocalTracked||0)===gRev)?s._householdsL===lRev:s._householdsV===gRev)){s._householdsD=day();return s.households||[];}
   const H=new Set();for(const p of s.folk||[])if(!p.dead){const h=householdAccount(p);if(h)H.add(h);}
   if(!H.size){const h=s._cohort||(s._cohort=newHousehold(null));H.add(h);}
   const old=s.households||[],total=s._populationReady?s.pop:s.pop||0;s.households=[...H];s._popValid=false;
@@ -4551,23 +4982,25 @@ function householdsOf(s){if(s._householdsD===day()&&s._householdsN===(s.folk||[]
   const changed=old.length!==H.size||[...H].some(h=>!h.population.has(s)||(h.census||(h.census=new Map())).get(s)!==sizes.get(h));
   if(changed)for(const h of H)h.population.set(s,total*sizes.get(h)/Math.max(1,weights));for(const h of H)h.census.set(s,sizes.get(h));
   if(!s._populationReady){settlementPopBind(s);s._populationReady=true;}
-  s._householdsD=day();s._householdsN=(s.folk||[]).length;s._householdsV=W._folkRevision||0;return s.households;}
+  s._householdsD=day();s._householdsN=(s.folk||[]).length;s._householdsV=W._folkRevision||0;s._householdsL=townFolkStamp(s);return s.households;}
 function settlementPopBind(s){Object.defineProperty(s,'pop',{configurable:true,enumerable:true,get(){return populationOf(this);},
     set(v){if(typeof storageOutcomeAssert==='function')storageOutcomeAssert();if(!Number.isFinite(v)||v<0)return;const H=this.households||[],old=H.reduce((n,h)=>n+(h.population.get(this)||0),0);for(const h of H)h.population.set(this,old>0?v*(h.population.get(this)||0)/old:v/Math.max(1,H.length));}});}
 function householdSize(s,p){const h=householdAccount(p);householdsOf(s);return h?h.population.get(s)||0:0;}
 function householdPortion(p,f=0){const old=householdAccount(p);if(!old)return null;if(old.members.size===1)return old;
   const h=newHousehold(p);bindHousehold(p,h);p.own=true;
   if(f>0){const v=(old.assets.w||0)*f;old.assets.w-=v;h.assets.w=v;}
-  for(const s of W.settlements){for(const f of s.furl||[])if(f.title&&f.title.own.beneficiary===p)f.title.own.owner=h;for(const b of s.buildings||[])if(b.title&&b.title.beneficiary===p)b.title.owner=h;householdHeadsChanged(s);}return h;}
+  const pTown=W.settlements[p.si];
+  for(const s of W.settlements){let hit=s===pTown||old.population?.has(s);for(const f of s.furl||[])if(f.title&&f.title.own.beneficiary===p){f.title.own.owner=h;hit=true;}for(const b of s.buildings||[])if(b.title&&b.title.beneficiary===p){b.title.owner=h;hit=true;}if(hit)householdHeadsChanged(s);}return h;}
 function marryHouseholds(a,b){let A=householdAccount(a),B=householdAccount(b);if(A===B)return;
   if(A.head!==a)A=householdPortion(a,0.15);if(B.head!==b)B=householdPortion(b,0.15);
   A.assets.w=(A.assets.w||0)+(B.assets.w||0);B.assets.w=0;A.assets._debt=(A.assets._debt||0)+(B.assets._debt||0);B.assets._debt=0;
   (A.assets._owe||(A.assets._owe=[])).push(...(B.assets._owe||[]));B.assets._owe=[];if(typeof creditMerge==='function')creditMerge(A,B);
   transferOwnership(B,[[A,1]]);for(const p of [...B.members])bindHousehold(p,A);B.successors=[[A,1]];B.head=null;
-  for(const s of W.settlements){const changed=new Map();for(const f of s.furl||[]){const affected=f.own===b.id||f.wk===b.id||f.title?.own.owner===B||f.title?.work.owner===B,was=affected?courtHolding(f):null;
+  const aTown=W.settlements[a.si],bTown=W.settlements[b.si];
+  for(const s of W.settlements){let hit=s===aTown||s===bTown||A.population?.has(s)||B.population?.has(s);const changed=new Map();for(const f of s.furl||[]){const affected=f.own===b.id||f.wk===b.id||f.title?.own.owner===B||f.title?.work.owner===B,was=affected?courtHolding(f):null;
       if(was&&f.title?.work.owner===B){was.wk=b.id;was.workName=folkName(b);} // the former working head, before this merger emptied B
-      if(f.own===b.id)f.own=a.id;if(f.wk===b.id)f.wk=a.id;if(was){if(f.title)changed.set(f,was);else courtLand(s,f,was,'marriage');}}
-    for(const x of s.buildings||[])if(x.title&&x.title.owner===B)x.title.owner=A;else if(x.ownerId===b.id)x.ownerId=a.id;for(const f of s.furl||[])if(f.title){for(const k of ['own','work'])if(f.title[k].owner===B)f.title[k].owner=A;const was=changed.get(f);if(was)courtLand(s,f,was,'marriage');}householdHeadsChanged(s);}}
+      if(f.own===b.id){f.own=a.id;hit=true;}if(f.wk===b.id){f.wk=a.id;hit=true;}if(was){hit=true;if(f.title)changed.set(f,was);else courtLand(s,f,was,'marriage');}}
+    for(const x of s.buildings||[])if(x.title&&x.title.owner===B){x.title.owner=A;hit=true;}else if(x.ownerId===b.id){x.ownerId=a.id;hit=true;}for(const f of s.furl||[])if(f.title){for(const k of ['own','work'])if(f.title[k].owner===B){f.title[k].owner=A;hit=true;}const was=changed.get(f);if(was)courtLand(s,f,was,'marriage');}if(hit)householdHeadsChanged(s);}}
 // A household that has moved takes its goods along (#55): in the ledger, those worth their carriage (carryHome); the rest lie at the old
 // place to be sold at its next market (homeward). Its beasts are driven along.
 function moveHouseholdGoods(h,from,to){if(!h||!from||!to||from===to)return;initOwnership(from);initOwnership(to);herdSync(from);herdSync(to);const x=stockOf(from,h),y=stockOf(to,h),ledger=commodityActive(from);if(ledger)carryHome(h,from,to);
@@ -4576,7 +5009,7 @@ function moveHouseholdGoods(h,from,to){if(!h||!from||!to||from===to)return;initO
 // A family's goods where it does not live (#55: left by a move, a split or a wedding, or come to it by inheritance): what is worth more at its
 // home than the carters' freight there goes home on a cart the family hires and pays for (buildWorks, as all carriage is paid), the dearest at
 // home first as far as its purse goes; a seller's stock keeps its reserve, its carriage added. Returns what is left here, to be sold.
-function carryHome(h,from,to,kinds=['held','sale']){const K=from.storage;if(!commodityActive(from)||!to||from===to||!K.holds(h))return [];
+function carryHome(h,from,to,kinds=['held','sale']){if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)GPU_SIM.evictHousehold(from,h);const K=from.storage;if(!commodityActive(from)||!to||from===to||!K.holds(h))return [];
   const unit=freight(from,1,dist2d(from.pos.x,from.pos.z,to.pos.x,to.pos.z)*1.2,'cart'),x=stockOf(from,h),left=[];let purse=Math.max(0,means(h));
   const rows=[...K.entries({owner:h})].filter(r=>kinds.includes(r.availability)).map((r,i)=>({r,i,w:price(to,commodityPhysical(r.good))})).sort((a,b)=>b.w-a.w||a.i-b.i);
   let souls=0;for(const v of (h.population||new Map()).values())souls+=v;let back=Math.max(1,souls)*FOOD*30; // a month of its own food the family carries on its back, as movers did, whatever the carter would ask (#55: left as waif, a moving family's bread went to the lord)
@@ -4592,7 +5025,8 @@ function carryHome(h,from,to,kinds=['held','sale']){const K=from.storage;if(!com
 // worth it (carryHome); the rest is offered at the price, and what no one buys is the lord's, as waif (waifs). A dealer's stock on sale where
 // he sells it stays.
 function homeward(s){if(!commodityActive(s)||!s._owners)return null;const K=s.storage,si=W.settlements.indexOf(s);let left=null;
-  for(const o of [...s._owners.keys()]){if(!o||!o.household||!K.holds(o))continue;let alive=false,here=false;for(const p of o.members)if(!p.dead){alive=true;if(p.si===si||p.si<0){here=true;break;}}if(!alive||here)continue;
+  for(const o of [...s._owners.keys()]){if(!o||!o.household||(!K.holds(o)&&!(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveHasHeld(s,o))))continue;let alive=false,here=false;for(const p of o.members)if(!p.dead){alive=true;if(p.si===si||p.si<0){here=true;break;}}if(!alive||here)continue;
+    if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)GPU_SIM.evictHousehold(s,o);
     const home=o.head&&!o.head.dead&&W.settlements[o.head.si]||o.home;if(!home||home===s)continue;
     for(const r of carryHome(o,s,home,DEALERS.includes(o.head?.tr)?['held']:['held','sale'])){const q=K.quantity(o,r.good,r.availability);if(!(q>0))continue;
       if(r.availability==='held')K.transfer({owner:o,good:r.good,availability:'held'},q,o,{availability:'sale',cause:'offered'});
@@ -4764,7 +5198,7 @@ globalThis.CommodityBalanceLedger = (() => {
   function power(f, k) { let P = POWERS.get(f); if (P === undefined) POWERS.set(f, P = [1, f]); while (P.length <= k) P.push(P[P.length - 1] * f); return P[k]; }
   const ripened = (q, f, k, crumb) => { const v = f === 1 ? q : q * (k === 1 ? f : power(f, k)); return v < crumb ? 0 : v; };
   function ripe(ledger, clock, facility, good, A, q) { // q as it stands today (clock: the good's, or undefined)
-    if (clock === undefined) return q;
+    if (clock === undefined || A?.gpuManaged) return q;
     const k = clock.n - (A.since ?? 0); if (k <= 0 || facility.transit) return q;
     return ripened(q, 1 - Math.min(1, clock.rate * (facility.protection ?? 4)), k, ledger.crumbs[good] ?? 0);
   }
@@ -5070,7 +5504,7 @@ globalThis.CommodityBalanceLedger = (() => {
     // A store is settled before it changes: what spoiled since it was last settled is lost now, journaled as spoilage.
     _set(facility, location, good, owner, availability, after, cause) { this._settle(facility, location, good, owner); this._put(facility, location, good, owner, availability, after, cause); }
     _settle(facility, location, good, owner) {
-      const clock = this.spoilage.get(good); if (clock === undefined || facility.transit) return;
+      const clock = this.spoilage.get(good); if (clock === undefined || facility.transit || owner?.gpuCustody) return;
       const A = facility.balances.get(good)?.get(owner); if (!A || A.since === clock.n) return;
       const k = clock.n - (A.since ?? 0), f = 1 - Math.min(1, clock.rate * (facility.protection ?? 4)), crumb = this.crumbs[good] ?? 0, spoiled = DAILY.get(this).spoiled;
       stamp(A, clock.n);
@@ -5123,8 +5557,9 @@ globalThis.CommodityBalanceLedger = (() => {
         nestedSet3(facility.balances, good, owner, availability, after);
         if (!facility.transit) {
           const A = facility.balances.get(good).get(owner);
+          if (owner?.gpuCustody && !A.gpuManaged) Object.defineProperty(A, 'gpuManaged', { value: true, configurable: true });
           if (before === 0 && A.since === undefined) stamp(A, this.spoilage.get(good)?.n ?? 0); // a new store stands as of today
-          if (after < (this.crumbs[good] ?? 0)) { let S = this.sweep.get(good); if (S === undefined) this.sweep.set(good, S = new Map()); S.set(A, [location, owner]); } // a crumb, gone tomorrow
+          if (!owner?.gpuCustody && after < (this.crumbs[good] ?? 0)) { let S = this.sweep.get(good); if (S === undefined) this.sweep.set(good, S = new Map()); S.set(A, [location, owner]); } // a crumb, gone tomorrow
         }
       }
       state.usedCache.delete(location);
@@ -5524,10 +5959,11 @@ function commodityStoreBind(s,K,g){
   Object.defineProperty(s.stores,g,{configurable:true,enumerable:true,get(){return commodityTownTotal(K,g);},set(v){
     if(!Number.isFinite(v)||v<0)storageInvariantFault('Invalid commodity stock '+g);
     const d=v-commodityTownTotal(K,g);if(d>0)K.adjust(storageSource(s,g),g,null,'unassigned',d,'production');
-    else if(d<0){let left=-d;const rows=[...K.entries({good:g})].filter(r=>!K.locations.get(r.location).transit).sort((a,b)=>(a.owner!==null)-(b.owner!==null));if(g==='timber')rows.push(...[...K.entries({good:'char'})].filter(r=>!K.locations.get(r.location).transit));for(const r of rows){const q=Math.min(left,r.qty);K.consume(r,q,'physical-loss');if(r.good===g&&r.owner===null&&s._made?.[g])s._made[g]=Math.max(0,s._made[g]-q);left-=q;if(!(left>0))break;}if(left>1e-10)storageInvariantFault('Unbacked commodity loss '+g);}
+    else if(d<0){if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)GPU_SIM.flushTownSync(s);let left=-d;const rows=[...K.entries({good:g})].filter(r=>!K.locations.get(r.location).transit).sort((a,b)=>(a.owner!==null)-(b.owner!==null));if(g==='timber')rows.push(...[...K.entries({good:'char'})].filter(r=>!K.locations.get(r.location).transit));for(const r of rows){const q=Math.min(left,r.qty);K.consume(r,q,'physical-loss');if(r.good===g&&r.owner===null&&s._made?.[g])s._made[g]=Math.max(0,s._made[g]-q);left-=q;if(!(left>0))break;}if(left>1e-10)storageInvariantFault('Unbacked commodity loss '+g);}
   }});
 }
 function commoditySetAccount(s,o,kind,g,value){
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveOwns(s,o,g)){if(kind==='held'){GPU_SIM.liveSetHeld(s,o,g,value);return;}if(kind==='sale'){GPU_SIM.liveSetSale(s,o,g,value);return;}}
   if(!Number.isFinite(value)||value<0)storageInvariantFault('Invalid '+kind+' commodity balance '+g);
   const K=s.storage,old=K.quantity(o,g,kind),d=value-old;if(!d)return;
   if(d<0){K.transfer({owner:o,good:g,availability:kind},-d,null,{availability:'unassigned',cause:'release'});return;}
@@ -5548,24 +5984,29 @@ function commodityBindAccount(s,o,x){
 function commodityAccountViews(s,o,x,targets){const views={},K=s.storage;
   for(const kind of ['held','sale']){
     const target=targets[kind];
-    COMMODITY_VIEW_PROXIES.add(views[kind]=new Proxy(target,{get(t,g){if(typeof g!=='string'||BEASTS.includes(g))return t[g];const q=K.quantity(o,g,kind);return q>0?q:undefined;},set(t,g,v){if(BEASTS.includes(g)){t[g]=v;return true;}commoditySetAccount(s,o,kind,g,v);return true;},deleteProperty(t,g){if(BEASTS.includes(g))delete t[g];else commoditySetAccount(s,o,kind,g,0);return true;},ownKeys(t){return [...new Set([...Reflect.ownKeys(t),...[...K.entries({owner:o,availability:kind})].filter(r=>!K.locations.get(r.location).transit).map(r=>r.good)])];},getOwnPropertyDescriptor(t,g){if(BEASTS.includes(g))return Object.getOwnPropertyDescriptor(t,g);const q=K.quantity(o,g,kind);return q>0?{value:q,writable:true,enumerable:true,configurable:true}:undefined;}}));
+    COMMODITY_VIEW_PROXIES.add(views[kind]=new Proxy(target,{get(t,g){if(typeof g!=='string'||BEASTS.includes(g))return t[g];const q=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveOwns(s,o,g)?(kind==='held'?GPU_SIM.liveGetHeld(s,o,g):GPU_SIM.liveGetSale(s,o,g)):K.quantity(o,g,kind);return q>0?q:undefined;},set(t,g,v){if(BEASTS.includes(g)){t[g]=v;return true;}commoditySetAccount(s,o,kind,g,v);return true;},deleteProperty(t,g){if(BEASTS.includes(g))delete t[g];else commoditySetAccount(s,o,kind,g,0);return true;},ownKeys(t){const gpuG=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive?(kind==='held'?GPU_SIM.liveOwnHeldGoods(s,o):GPU_SIM.liveOwnSaleGoods(s,o)):null;return [...new Set([...Reflect.ownKeys(t),...(gpuG||[]),...[...K.entries({owner:o,availability:kind})].filter(r=>!K.locations.get(r.location).transit).map(r=>r.good)])];},getOwnPropertyDescriptor(t,g){if(BEASTS.includes(g))return Object.getOwnPropertyDescriptor(t,g);const q=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveOwns(s,o,g)?(kind==='held'?GPU_SIM.liveGetHeld(s,o,g):GPU_SIM.liveGetSale(s,o,g)):K.quantity(o,g,kind);return q>0?{value:q,writable:true,enumerable:true,configurable:true}:undefined;}}));
     Object.defineProperty(x,kind,{configurable:true,enumerable:true,get(){return views[kind];},set(v){const keys=new Set([...Object.keys(views[kind]),...Object.keys(v||{})]);for(const g of keys)views[kind][g]=v?.[g]||0;}});
   }
   COMMODITY_ACCOUNT_VIEWS.set(x,{K,views,targets});
 }
-function commodityCreditPurchase(s,who,g,q,completed=false){if(!commodityActive(s)||BEASTS.includes(g)){addHeld(s,who,g,q,completed);return;}if(g==='char'&&q>0){const K=s.storage,o=accountOwner(who);let left=q;for(const r of K.entries({owner:o,good:'timber',availability:'held'})){if(K.locations.get(r.location).transit)continue;const v=Math.min(left,r.qty);K.consume(r,v,'conversion');K.adjust(r.location,'char',o,'held',v,'conversion');left-=v;if(!(left>0))break;}if(left>1e-10)storageInvariantFault('Unbacked purchased charcoal');}}
-function commodityTransfer(s,from,to,g,q,kind='sale',destination='held'){if(!(q>0))return;const K=s.storage;stockOf(s,to);K.transfer({owner:accountOwner(from),good:g,availability:kind},q,accountOwner(to),{availability:destination,cause:'purchase'});}
-function commodityConsume(s,who,g,q,kind='held',cause='consumption'){const K=s.storage,o=accountOwner(who);if(kind==='held'&&typeof K.consumeDirect==='function')return K.consumeDirect(o,g,'held',q,cause);const v=Math.max(0,Math.min(q,K.quantity(o,g,kind)));if(v>0){K.consume({owner:o,good:g,availability:kind},v,cause);if(kind==='sale'&&K.quantity(o,g,'sale')===0){mkt(s,g).delete(o);rsv(s,g).delete(o);}}return v;}
+function commodityCreditPurchase(s,who,g,q,completed=false){if(!commodityActive(s)||BEASTS.includes(g)){addHeld(s,who,g,q,completed);return;}if(g==='char'&&q>0){if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveConvertTimberToChar(s,who,q))return;const K=s.storage,o=accountOwner(who);let left=q;for(const r of K.entries({owner:o,good:'timber',availability:'held'})){if(K.locations.get(r.location).transit)continue;const v=Math.min(left,r.qty);K.consume(r,v,'conversion');K.adjust(r.location,'char',o,'held',v,'conversion');left-=v;if(!(left>0))break;}if(left>1e-10)storageInvariantFault('Unbacked purchased charcoal');}}
+function commodityTransfer(s,from,to,g,q,kind='sale',destination='held'){if(!(q>0))return;if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveTransfer(s,from,to,g,q,kind,destination))return;const K=s.storage;stockOf(s,to);K.transfer({owner:accountOwner(from),good:g,availability:kind},q,accountOwner(to),{availability:destination,cause:'purchase'});}
+function commodityConsume(s,who,g,q,kind='held',cause='consumption'){if((kind==='held'||kind==='sale')&&typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive){const gv=GPU_SIM.liveConsume(s,who,g,q,kind,cause);if(gv>=0)return gv;}const K=s.storage,o=accountOwner(who);if(kind==='held'&&typeof K.consumeDirect==='function')return K.consumeDirect(o,g,'held',q,cause);const v=Math.max(0,Math.min(q,K.quantity(o,g,kind)));if(v>0){K.consume({owner:o,good:g,availability:kind},v,cause);if(kind==='sale'&&K.quantity(o,g,'sale')===0){mkt(s,g).delete(o);rsv(s,g).delete(o);}}return v;}
 function commodityMoveStock(a,b,g,x){
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)GPU_SIM.flushTownSync(a);
   const K=a.storage,T=a.stores[g]||0;if(!(x>0&&T>0))return;const f=Math.min(x,T)/T,pending=a._made?.[g]||0,unassigned=K.quantity(null,g,'unassigned'),bound=Number.EPSILON*Math.max(pending,unassigned)*32;if(pending>unassigned+bound)storageInvariantFault('Unbacked pending output transfer '+g+' at '+a.name+': pending '+pending+', unassigned '+unassigned);const movedPending=Math.min(pending,unassigned)*f;storageInit(b);for(const good of g==='timber'?['timber','char']:[g])for(const r of [...K.entries({good})]){if(K.locations.get(r.location).transit)continue;commodityMove(a,b,r,r.qty*f);}if(movedPending>0){a._made[g]=Math.max(0,pending-movedPending);const M=b._made||(b._made={});M[g]=(M[g]||0)+movedPending;}
 }
 function commodityMove(s,d,fields,q,cause='settlement-transfer'){
   const A=s.storage,B=storageInit(d),rows=[...A.entries(fields)].filter(r=>!A.locations.get(r.location).transit),have=rows.reduce((n,r)=>n+r.qty,0),bound=Number.EPSILON*Math.max(q,have)*(rows.length+1)*8;if(q>have+bound)storageInvariantFault('Unbacked commodity transfer '+s.name+': requested '+q+' '+fields.good+', available '+have+', owner '+storageOwnerId(fields.owner)+', availability '+(fields.availability||'*')+', cause '+cause+'; sources '+rows.map(r=>r.location+'='+r.qty).join(','));const amount=Math.min(q,have);let left=amount;
-  for(const r of rows){const v=Math.min(left,r.qty);if(v>0){stockOf(d,r.owner);A.consume(r,v,cause);B.adjust('yard',r.good,r.owner,r.availability,v,cause);storageBindGood(d,commodityPhysical(r.good));left-=v;}if(!(left>0))break;}return amount-left;
+  for(const r of rows){const v=Math.min(left,r.qty);if(v>0){stockOf(d,r.owner);A.consume(r,v,cause);if(!(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveAdjustStock(d,r.owner,r.good,r.availability,v,cause)))B.adjust('yard',r.good,r.owner,r.availability,v,cause);storageBindGood(d,commodityPhysical(r.good));left-=v;}if(!(left>0))break;}return amount-left;
 }
 // A settlement before the day's end (a save, a flush) is journaled, so a replay settles at the same point (#25).
 function commoditySettleAll(daily=false){if(typeof W==='undefined'||!W)return;let early=false;for(const s of W.settlements||[])if(commodityActive(s)){if(s.storage.settle(day(),storageOutcome)&&!daily)early=true;}if(early&&typeof jot==='function')jot({k:'settle'});}
-function commodityFacilities(s){const K=s.storage,seen=new Set();for(const b of s.buildings||[]){const t=STORAGE_TYPES[b.arch];if(!t)continue;if(!b.storageId)b.storageId='building:'+K.next++;const id=b.storageId;seen.add(id);const owner=b.title?.owner??b.ownerId,ownerId=storageRegisterOwner(owner);const active=!b.removed&&b.state==='sound',capacity=t.capacity*(1+.5*(b.tier||0)),prior=K.locations.get(id),sameGoods=(a,b)=>a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((g,i)=>g===b[i]);
+const FAC_SIG_CACHE=new WeakMap();
+function commodityFacilities(s){const K=s.storage;
+  const fSig=typeof GPU_SIM!=='undefined'&&GPU_SIM.ready&&typeof FAC_SIG_CACHE!=='undefined'?(s.buildings?.length||0)+':'+(s.ruinCount||0)+':'+GPU_SIM.townLvBldgRev(s)+':'+(typeof townFolkStamp==='function'?townFolkStamp(s):0)+':'+K.next+':'+K.locations.size:null;
+  if(fSig&&FAC_SIG_CACHE.get(K)===fSig)return K;
+  const seen=new Set(),sBldgs=[];for(const b of s.buildings||[]){const t=STORAGE_TYPES[b.arch];if(!t)continue;sBldgs.push(b);if(!b.storageId)b.storageId='building:'+K.next++;const id=b.storageId;seen.add(id);const owner=b.title?.owner??b.ownerId,ownerId=storageRegisterOwner(owner);const active=!b.removed&&b.state==='sound',capacity=t.capacity*(1+.5*(b.tier||0)),prior=K.locations.get(id),sameGoods=(a,b)=>a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((g,i)=>g===b[i]);
     if(active&&prior&&(prior.capacity!==capacity||!sameGoods(prior.goods,t.goods))){const rows=[...K.entries({location:id,includeTransit:true})],allowed=g=>!t.goods||t.goods.includes(g)||(g==='char'&&t.goods.includes('timber'));let remainUsed=0,remainMagnitude=0,remainTerms=0;const move=new Map(rows.filter(r=>!allowed(r.good)).map(r=>[r,r.qty]));
       for(const r of rows)if(!move.has(r)){const amount=r.qty*K._volume(prior,r.good);remainUsed+=amount;remainMagnitude+=Math.abs(amount);remainTerms++;}
       for(const r of rows)if(!move.has(r)&&remainUsed>capacity+K._roundoff(remainMagnitude,remainTerms,capacity)){const volume=K._volume(prior,r.good),q=Math.min(r.qty,Math.max(0,remainUsed-capacity)/volume);if(!(q>0))continue;move.set(r,q);const amount=q*volume;remainUsed-=amount;remainMagnitude-=Math.abs(amount);if(q===r.qty)remainTerms--;}
@@ -5574,17 +6015,17 @@ function commodityFacilities(s){const K=s.storage,seen=new Set();for(const b of 
     let unchanged=prior&&prior.building===b&&prior.x===b.x&&prior.z===b.z&&prior.capacity===capacity&&prior.owner===owner&&prior.public===(b.storagePublic!==false)&&prior.active===active&&prior.volume===1&&prior.metadata?.ownerId===ownerId&&prior.metadata?.storageId===b.storageId;
     if(unchanged)for(const key in prior.volumes){unchanged=false;break;}
     if(unchanged)for(const key in t)if(key!=='capacity'&&(key==='goods'?!sameGoods(prior.goods,t.goods):prior[key]!==t[key])){unchanged=false;break;}
-    if(!unchanged)K.location(id,{building:b,x:b.x,z:b.z,...t,capacity,owner,public:b.storagePublic!==false,active});if(!active)commodityDestroy(K,id);}for(const n of K.locations.values())if(n.building&&!seen.has(n.id))commodityDestroy(K,n.id);return K;}
+    if(!unchanged)K.location(id,{building:b,x:b.x,z:b.z,...t,capacity,owner,public:b.storagePublic!==false,active});if(!active)commodityDestroy(K,id);}for(const n of K.locations.values())if(n.building&&!seen.has(n.id))commodityDestroy(K,n.id);K._storageBuildings=sBldgs;if(fSig)FAC_SIG_CACHE.set(K,(s.buildings?.length||0)+':'+(s.ruinCount||0)+':'+GPU_SIM.townLvBldgRev(s)+':'+(typeof townFolkStamp==='function'?townFolkStamp(s):0)+':'+K.next+':'+K.locations.size);return K;}
 function commodityDestroy(K,id){const n=K.locations.get(id);if(!n)return;K.location(id,{active:false});const rows=[...K.entries({location:id})];if(!rows.length)return;const yard=K.location('exposed:'+id,{x:n.x,z:n.z,capacity:Infinity,exposed:true,protection:4});for(const r of rows)K.transfer(r,r.qty,r.owner,{location:yard.id,availability:r.availability,cause:'facility-destroyed'});}
 function commodityAnyHeld(K,g){for(const o of K.owners(g,'held'))return true;return false;} // whether any owner holds the good
 function commodityExposed(K){return [...K.entries({exposedOnly:true})];}
-function commodityStorageTick(s){const K=commodityFacilities(s);let work=800*Math.max(1,Math.floor((s.pop||0)/100)),moved=0,cost=0;const bills=new Map(),plans=[],reserved=new Map(),routes=new Map(),publicFacilities=[],privateFacilities=new Map();for(const b of s.buildings||[]){if(!STORAGE_TYPES[b.arch]||!b.storageId)continue;const n=K.locations.get(b.storageId);if(!n?.building)continue;const entry={n,arch:b.arch,order:K.facilityOrder(n.id)};if(n.public)publicFacilities.push(entry);else{let owned=privateFacilities.get(n.owner);if(!owned)privateFacilities.set(n.owner,owned=[]);owned.push(entry);}}
+function commodityStorageTick(s){const K=commodityFacilities(s);let work=800*Math.max(1,Math.floor((s.pop||0)/100)),moved=0,cost=0;const bills=new Map(),plans=[],reserved=new Map(),routes=new Map(),publicFacilities=[],privateFacilities=new Map();for(const b of K._storageBuildings||s.buildings||[]){if(!STORAGE_TYPES[b.arch]||!b.storageId)continue;const n=K.locations.get(b.storageId);if(!n?.building)continue;const entry={n,arch:b.arch,order:K.facilityOrder(n.id)};if(n.public)publicFacilities.push(entry);else{let owned=privateFacilities.get(n.owner);if(!owned)privateFacilities.set(n.owner,owned=[]);owned.push(entry);}}
   if(typeof K.used==='function'){
     let anyFree=false;for(const e of publicFacilities)if(e.n.active&&K.used(e.n.id)<e.n.capacity){anyFree=true;break;}
     if(!anyFree)for(const owned of privateFacilities.values()){for(const e of owned)if(e.n.active&&K.used(e.n.id)<e.n.capacity){anyFree=true;break;}if(anyFree)break;}
     if(!anyFree){let exposed=0,fastExp=true;for(const loc of K.locations.values()){if(!loc.exposed||loc.transit)continue;if(loc.volume!==1){fastExp=false;break;}for(const k in loc.volumes){fastExp=false;break;}exposed+=K.used(loc.id);}if(!fastExp)exposed=commodityExposed(K).reduce((q,r)=>q+r.qty*K.volume(r.good),0);s.storageReport={day:day(),moved:0,handlingCost:0,exposed};return;}
   }
-  publicFacilities.sort((a,b)=>a.order-b.order);for(const owned of privateFacilities.values())owned.sort((a,b)=>a.order-b.order);const shortlist=new Map(),sortCandidates=(a,b)=>a.d-b.d||a.order-b.order,routeCandidates=(a,g,entries)=>{const out=[];for(const{n,arch,order}of entries){if(!n.active||!(K.free(n.id,g)>0))continue;const routeKey=a.id+'>'+n.id;let d=routes.get(routeKey);if(d===undefined){d=storageRoute(s,a,n);routes.set(routeKey,d);}if(Number.isFinite(d))out.push({n,d,order,arch});}out.sort(sortCandidates);return out;};const exposedRows=commodityExposed(K);let exposedDestination=false;for(const row of exposedRows){if(!(work>0))break;const a=K.locations.get(row.location),key=a.id+'>'+row.good;let group=shortlist.get(key);if(!group)shortlist.set(key,group={public:null,private:new Map(),merged:new Map()});let candidates=group.merged.get(row.owner);if(!candidates){if(!group.public)group.public=routeCandidates(a,row.good,publicFacilities);let privateList=group.private.get(row.owner);if(!privateList){privateList=routeCandidates(a,row.good,privateFacilities.get(row.owner)||[]);group.private.set(row.owner,privateList);}candidates=[];let i=0,j=0;while(i<group.public.length||j<privateList.length)candidates.push(j>=privateList.length||i<group.public.length&&sortCandidates(group.public[i],privateList[j])<=0?group.public[i++]:privateList[j++]);if(row.good==='grain'&&(row.owner==='crown'||isHouse(row.owner)))candidates.sort((a,b)=>Number(b.n.owner===row.owner&&['grange','granary'].includes(b.arch))-Number(a.n.owner===row.owner&&['grange','granary'].includes(a.arch))||sortCandidates(a,b));group.merged.set(row.owner,candidates);}let left=row.qty;for(const{n,d}of candidates){if(!(work>0&&left>0))break;if(!n.active||!n.public&&n.owner!==row.owner)continue;const volume=K._volume?K._volume(n,row.good):K.volume(row.good),free=K.free(n.id,row.good)-(reserved.get(n.id)||0)/volume;if(!(free>0))continue;const payer=row.owner||lordAcct(s),unitCost=(20+d)*.00002,q=Math.min(left,free,work/(20+d)/K.volume(row.good),unitCost>0?Math.max(0,means(payer)-(bills.get(payer)||0))/unitCost:Infinity);if(!(q>0))continue;if(unitCost>0)bills.set(payer,(bills.get(payer)||0)+q*unitCost);plans.push({row,n,q,payer,unitCost});reserved.set(n.id,(reserved.get(n.id)||0)+q*volume);left-=q;work-=q*K.volume(row.good)*(20+d);}}const receipts=new Map();for(const[payer,v]of bills){const paid=buildWorks(s,v,payer,'carriage')||0;receipts.set(payer,v>0?Math.min(1,paid/v):0);}for(const p of plans){const q=p.q*(receipts.get(p.payer)||0);if(!(q>0))continue;K.transfer(p.row,q,p.row.owner,{location:p.n.id,availability:p.row.availability,cause:'local-carriage'});if(p.n.exposed)exposedDestination=true;moved+=q;cost+=q*p.unitCost;} /* each owner pays the day's carrying in one bill (#23, #15: a bill a lot, each paying every hand) */s.storageReport={day:day(),moved,handlingCost:cost,exposed:exposedDestination?commodityExposed(K).reduce((q,r)=>q+r.qty*K.volume(r.good),0):exposedRows.reduce((q,r)=>q+K._quantityAt(K.locations.get(r.location),r.good,r.owner,r.availability)*K.volume(r.good),0)};}
+  publicFacilities.sort((a,b)=>a.order-b.order);for(const owned of privateFacilities.values())owned.sort((a,b)=>a.order-b.order);const shortlist=new Map(),sortCandidates=(a,b)=>a.d-b.d||a.order-b.order,routeCandidates=(a,g,entries)=>{const out=[];for(const{n,arch,order}of entries){if(!n.active||!(K.free(n.id,g)>0))continue;const routeKey=a.id+'>'+n.id;let d=routes.get(routeKey);if(d===undefined){d=storageRoute(s,a,n);routes.set(routeKey,d);}if(Number.isFinite(d))out.push({n,d,order,arch});}out.sort(sortCandidates);return out;};const exposedRows=commodityExposed(K);let exposedDestination=false;for(const row of exposedRows){if(!(work>0))break;if(row.owner?.gpuCustody)continue;const a=K.locations.get(row.location),key=a.id+'>'+row.good;let group=shortlist.get(key);if(!group)shortlist.set(key,group={public:null,private:new Map(),merged:new Map()});let candidates=group.merged.get(row.owner);if(!candidates){if(!group.public)group.public=routeCandidates(a,row.good,publicFacilities);let privateList=group.private.get(row.owner);if(!privateList){privateList=routeCandidates(a,row.good,privateFacilities.get(row.owner)||[]);group.private.set(row.owner,privateList);}candidates=[];let i=0,j=0;while(i<group.public.length||j<privateList.length)candidates.push(j>=privateList.length||i<group.public.length&&sortCandidates(group.public[i],privateList[j])<=0?group.public[i++]:privateList[j++]);if(row.good==='grain'&&(row.owner==='crown'||isHouse(row.owner)))candidates.sort((a,b)=>Number(b.n.owner===row.owner&&['grange','granary'].includes(b.arch))-Number(a.n.owner===row.owner&&['grange','granary'].includes(a.arch))||sortCandidates(a,b));group.merged.set(row.owner,candidates);}let left=row.qty;for(const{n,d}of candidates){if(!(work>0&&left>0))break;if(!n.active||!n.public&&n.owner!==row.owner)continue;const volume=K._volume?K._volume(n,row.good):K.volume(row.good),free=K.free(n.id,row.good)-(reserved.get(n.id)||0)/volume;if(!(free>0))continue;const payer=row.owner||lordAcct(s),unitCost=(20+d)*.00002,q=Math.min(left,free,work/(20+d)/K.volume(row.good),unitCost>0?Math.max(0,means(payer)-(bills.get(payer)||0))/unitCost:Infinity);if(!(q>0))continue;if(unitCost>0)bills.set(payer,(bills.get(payer)||0)+q*unitCost);plans.push({row,n,q,payer,unitCost});reserved.set(n.id,(reserved.get(n.id)||0)+q*volume);left-=q;work-=q*K.volume(row.good)*(20+d);}}const receipts=new Map();const Q=typeof STORAGE_ROUTE_BATCHES!=='undefined'?STORAGE_ROUTE_BATCHES.get(s):null;if(Q)Q.deferH=true;try{for(const[payer,v]of bills){const paid=buildWorks(s,v,payer,'carriage')||0;receipts.set(payer,v>0?Math.min(1,paid/v):0);}}finally{if(Q){if(typeof flushBuildWorksPending==='function')flushBuildWorksPending(s,Q);Q.deferH=false;}}for(const p of plans){const q=p.q*(receipts.get(p.payer)||0);if(!(q>0))continue;K.transfer(p.row,q,p.row.owner,{location:p.n.id,availability:p.row.availability,cause:'local-carriage'});if(p.n.exposed)exposedDestination=true;moved+=q;cost+=q*p.unitCost;} /* each owner pays the day's carrying in one bill (#23, #15: a bill a lot, each paying every hand) */s.storageReport={day:day(),moved,handlingCost:cost,exposed:exposedDestination?commodityExposed(K).reduce((q,r)=>q+r.qty*K.volume(r.good),0):exposedRows.reduce((q,r)=>q+K._quantityAt(K.locations.get(r.location),r.good,r.owner,r.availability)*K.volume(r.good),0)};}
 // A day of spoilage (#55): every store of the good is a day riper, its share of the day lost at its facility, compounded, and what falls
 // below a crumb (CRUMB) gone; the ledger reckons it in closed form when the store is next settled (bought from, sold to, eaten, moved, or at
 // the place's monthly reckoning), not store by store each day. Stores left below a crumb the day before are settled now, and swept out;
@@ -5595,24 +6036,44 @@ function commoditySpoil(s,g,rate,K){if(!commodityActive(s)||K!==s.storage)K=comm
 function commoditySpoiled(K,good,owner,availability,lost,after){const s=W.settlements[K.realmId];if(s?.storage!==K)return;const g=commodityPhysical(good),M=s._lostM||(s._lostM={});M[g]=(M[g]||0)+lost;
   if(owner===null){if(s._made?.[g])s._made[g]=Math.max(0,s._made[g]-lost);}else{lordRot(s,good,owner,lost);if(availability==='sale'&&!(after>0)&&!(K.quantity(owner,good,'sale')>0))delete s._owners?.get(owner)?.reserve?.[good];}}
 function commodityBuildingReport(s,b){const K=s.storage,n=K.locations.get(b.storageId);if(!n)return null;const goods={},owners=new Map();for(const r of K.entries({location:n.id})){const g=commodityPhysical(r.good);goods[g]=(goods[g]||0)+r.qty;const id=storageOwnerId(r.owner);owners.set(id,(owners.get(id)||0)+r.qty*K.volume(r.good));}return {id:n.id,capacity:n.active?n.capacity:0,used:K.used(n.id),goods,owners:[...owners],protection:n.protection,public:n.public,marketDistance:storageRoute(s,n,(s.places||[]).find(p=>p.kind==='market')||s.pos)};}
-function commodityCargoOut(c,s){const K=s.storage,id='cargo:'+W.settlements.indexOf(s)+':'+K.next++;K.location(id,{capacity:Infinity,transit:true,protection:1,x:s.pos.x,z:s.pos.z});K.transfer({owner:accountOwner(c.m),good:c.good,availability:'held'},c.qty,accountOwner(c.m),{location:id,availability:'transit',cause:'dispatch'});c.storageCargo={origin:s,id};commodityCargoQtyBind(c,K,id);}
+function commodityCargoOut(c,s){if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)GPU_SIM.evictHousehold(s,accountOwner(c.m));const K=s.storage,id='cargo:'+W.settlements.indexOf(s)+':'+K.next++;K.location(id,{capacity:Infinity,transit:true,protection:1,x:s.pos.x,z:s.pos.z});K.transfer({owner:accountOwner(c.m),good:c.good,availability:'held'},c.qty,accountOwner(c.m),{location:id,availability:'transit',cause:'dispatch'});c.storageCargo={origin:s,id};commodityCargoQtyBind(c,K,id);}
 function commodityCargoQtyBind(c,K,id){Object.defineProperty(c,'qty',{configurable:true,enumerable:true,get(){return [...K.entries({location:id})].reduce((n,r)=>n+r.qty,0);}});}
 function commodityCargoRetire(c){const cargo=c.storageCargo;if(cargo&&commodityActive(cargo.origin))cargo.origin.storage.retire(cargo.id);} // a load laid down or lost: its cart's place in the ledger is spent
-function commodityCargoArrive(c,d){const cargo=c.storageCargo;if(!cargo)return;const A=cargo.origin.storage,B=storageInit(d);for(const r of [...A.entries({location:cargo.id})]){stockOf(d,r.owner);A.consume(r,r.qty,'cargo-departure');B.adjust('yard',r.good,r.owner,'sale',r.qty,'arrival');}storageBindGood(d,c.good);}
-function commodityCargoRaid(c,fence,thief='out'){const cargo=c.storageCargo;if(!cargo)return 0;const A=cargo.origin.storage,B=fence?storageInit(fence):null;let kept=0;for(const r of [...A.entries({location:cargo.id})]){A.consume(r,r.qty,'cargo-robbery');if(B){const q=r.qty*.6;stockOf(fence,thief);B.adjust('yard',r.good,accountOwner(thief),'sale',q,'cargo-stolen-arrival');storageBindGood(fence,r.good);kept+=q;}}return kept;}
-function commodityGiveFood(s,g,q,source){if(!(q>0))return;if(!Number.isFinite(q))storageInvariantFault('Invalid relief distribution at '+s.name+' day '+day()+': requested '+q+' '+g+', cause relief');const H=householdsOf(s);if(!H.length)return;const weights=H.map(h=>Math.max(0,h.population.get(s)||0)*(.1+h.hunger)),total=weights.reduce((a,b)=>a+b,0),K=s.storage,owner=source===undefined?null:accountOwner(source),availability=source===undefined?'unassigned':'held',goods=g==='char'&&source===undefined?['char','timber']:[g],liveHave=()=>{let n=0;for(const good of goods)for(const r of K.entries({owner,good,availability}))if(!K.locations.get(r.location)?.transit)n+=r.qty;return n;},have=liveHave(),tolerance=Number.EPSILON*Math.max(q,have)*Math.max(32,H.length*16);if(q>have+tolerance)storageInvariantFault('Unbacked relief distribution at '+s.name+' day '+day()+': requested '+q+' '+g+', available '+have+', owner '+storageOwnerId(owner)+', availability '+availability+', cause relief');const amount=Math.min(q,have),shares=[];let left=amount;for(let i=0;i<H.length;i++){const v=i===H.length-1?left:Math.min(left,amount*(total>0?weights[i]/total:1/H.length));shares.push(v);left-=v;}for(let i=0;i<H.length;i++){let v=shares[i];if(!(v>0))continue;const h=H[i],recipient=accountOwner(h);if(source!==undefined&&recipient===owner)continue;const available=liveHave();if(v>available){const excess=v-available;if(i===H.length-1&&excess<=tolerance)v=available;else storageInvariantFault('Unbacked relief recipient at '+s.name+' day '+day()+': requested '+v+' '+g+', available '+available+', owner '+storageOwnerId(owner)+', recipient '+storageOwnerId(recipient)+', cause relief');}if(!(v>0))continue;if(source!==undefined){stockOf(s,h);K.transfer({owner,good:g,availability:'held'},v,h,{availability:'held',cause:'relief'});}else addHeld(s,h,g,v);}}
-function commodityInheritance(s,from,shares){const K=s.storage,x=s._owners.get(from),V=COMMODITY_ACCOUNT_VIEWS.get(x),bHeld={...V?.targets?.held},bSale={...V?.targets?.sale},reserve={...x.reserve},animals={...x.animals},sold={},had=shares.map(()=>({}));for(const g in bHeld)delete V.targets.held[g];for(const g in bSale)delete V.targets.sale[g];for(const g in reserve){sold[g]=BEASTS.includes(g)?bSale[g]||0:K.quantity(from,g,'sale');shares.forEach(([to],i)=>{had[i][g]=BEASTS.includes(g)?s._owners?.get(to)?.sale[g]||0:K.quantity(to,g,'sale');});}for(const r of [...K.entries({owner:from})]){let left=r.qty;shares.forEach(([to,f],i)=>{const q=i===shares.length-1?left:Math.min(left,r.qty*f);if(q>0){stockOf(s,to);K.transfer(r,q,to,{availability:r.availability,cause:'inheritance'});left-=q;}});}x.reserve={};x.animals={};shares.forEach(([to,f],i)=>{let y=s._owners?.get(to);for(const g in bHeld){const q=(bHeld[g]||0)*f;if(q>0){y=y||stockOf(s,to);y.held[g]=(y.held[g]||0)+q;}}for(const g in bSale){const q=(bSale[g]||0)*f;if(q>0){y=y||stockOf(s,to);y.sale[g]=(y.sale[g]||0)+q;}}for(const g in animals){const q=(animals[g]||0)*f;if(q>0){y=y||stockOf(s,to);const dest=to?.household?'animals':'sale';y[dest][g]=(y[dest][g]||0)+q;}}for(const g in reserve)if(sold[g]*f>0){y=y||stockOf(s,to);const r=costBlend(y.reserve[g],had[i][g],reserve[g],sold[g]*f);if(r>0)y.reserve[g]=r;}});}
+function commodityCargoArrive(c,d){const cargo=c.storageCargo;if(!cargo)return;const A=cargo.origin.storage,B=storageInit(d);for(const r of [...A.entries({location:cargo.id})]){stockOf(d,r.owner);A.consume(r,r.qty,'cargo-departure');if(!(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveAdjustStock(d,r.owner,r.good,'sale',r.qty,'arrival')))B.adjust('yard',r.good,r.owner,'sale',r.qty,'arrival');}storageBindGood(d,c.good);}
+function commodityCargoRaid(c,fence,thief='out'){const cargo=c.storageCargo;if(!cargo)return 0;const A=cargo.origin.storage,B=fence?storageInit(fence):null;let kept=0;for(const r of [...A.entries({location:cargo.id})]){A.consume(r,r.qty,'cargo-robbery');if(B){const q=r.qty*.6;stockOf(fence,thief);if(!(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveAdjustStock(fence,accountOwner(thief),r.good,'sale',q,'cargo-stolen-arrival')))B.adjust('yard',r.good,accountOwner(thief),'sale',q,'cargo-stolen-arrival');storageBindGood(fence,r.good);kept+=q;}}return kept;}
+function commodityGiveFood(s,g,q,source){if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveGiveFood(s,g,q,source))return;if(!(q>0))return;if(!Number.isFinite(q))storageInvariantFault('Invalid relief distribution at '+s.name+' day '+day()+': requested '+q+' '+g+', cause relief');const H=householdsOf(s);if(!H.length)return;const weights=H.map(h=>Math.max(0,h.population.get(s)||0)*(.1+h.hunger)),total=weights.reduce((a,b)=>a+b,0),K=s.storage,owner=source===undefined?null:accountOwner(source),availability=source===undefined?'unassigned':'held',goods=g==='char'&&source===undefined?['char','timber']:[g],liveHave=()=>{let n=0;for(const good of goods)for(const r of K.entries({owner,good,availability}))if(!K.locations.get(r.location)?.transit)n+=r.qty;return n;},have=liveHave(),tolerance=Number.EPSILON*Math.max(q,have)*Math.max(32,H.length*16);if(q>have+tolerance)storageInvariantFault('Unbacked relief distribution at '+s.name+' day '+day()+': requested '+q+' '+g+', available '+have+', owner '+storageOwnerId(owner)+', availability '+availability+', cause relief');const amount=Math.min(q,have),shares=[];let left=amount;for(let i=0;i<H.length;i++){const v=i===H.length-1?left:Math.min(left,amount*(total>0?weights[i]/total:1/H.length));shares.push(v);left-=v;}for(let i=0;i<H.length;i++){let v=shares[i];if(!(v>0))continue;const h=H[i],recipient=accountOwner(h);if(source!==undefined&&recipient===owner)continue;const available=liveHave();if(v>available){const excess=v-available;if(i===H.length-1&&excess<=tolerance)v=available;else storageInvariantFault('Unbacked relief recipient at '+s.name+' day '+day()+': requested '+v+' '+g+', available '+available+', owner '+storageOwnerId(owner)+', recipient '+storageOwnerId(recipient)+', cause relief');}if(!(v>0))continue;if(source!==undefined){stockOf(s,h);K.transfer({owner,good:g,availability:'held'},v,h,{availability:'held',cause:'relief'});}else addHeld(s,h,g,v);}}
+function commodityInheritance(s,from,shares){if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive){GPU_SIM.evictHousehold(s,from);for(const[to]of shares)GPU_SIM.evictHousehold(s,to);}const K=s.storage,x=s._owners.get(from),V=COMMODITY_ACCOUNT_VIEWS.get(x),bHeld={...V?.targets?.held},bSale={...V?.targets?.sale},reserve={...x.reserve},animals={...x.animals},sold={},had=shares.map(()=>({}));for(const g in bHeld)delete V.targets.held[g];for(const g in bSale)delete V.targets.sale[g];for(const g in reserve){sold[g]=BEASTS.includes(g)?bSale[g]||0:K.quantity(from,g,'sale');shares.forEach(([to],i)=>{had[i][g]=BEASTS.includes(g)?s._owners?.get(to)?.sale[g]||0:K.quantity(to,g,'sale');});}for(const r of [...K.entries({owner:from})]){let left=r.qty;shares.forEach(([to,f],i)=>{const q=i===shares.length-1?left:Math.min(left,r.qty*f);if(q>0){stockOf(s,to);K.transfer(r,q,to,{availability:r.availability,cause:'inheritance'});left-=q;}});}x.reserve={};x.animals={};shares.forEach(([to,f],i)=>{let y=s._owners?.get(to);for(const g in bHeld){const q=(bHeld[g]||0)*f;if(q>0){y=y||stockOf(s,to);y.held[g]=(y.held[g]||0)+q;}}for(const g in bSale){const q=(bSale[g]||0)*f;if(q>0){y=y||stockOf(s,to);y.sale[g]=(y.sale[g]||0)+q;}}for(const g in animals){const q=(animals[g]||0)*f;if(q>0){y=y||stockOf(s,to);const dest=to?.household?'animals':'sale';y[dest][g]=(y[dest][g]||0)+q;}}for(const g in reserve)if(sold[g]*f>0){y=y||stockOf(s,to);const r=costBlend(y.reserve[g],had[i][g],reserve[g],sold[g]*f);if(r>0)y.reserve[g]=r;}});}
 function commodityReconcile(s,heads,goods){initOwnership(s);const K=s.storage;for(const g of goods){if(BEASTS.includes(g))continue;const unassigned=K.hasGood(null,g)?K.quantity(null,g,'unassigned'):0;if(unassigned>1e-6){if(g==='wool'){let sh=0;for(const h of heads)sh+=(h.herd&&h.herd.sheep)||0;const all=Math.max(sh,s.stores.sheep||0);for(const h of heads)if(h.herd?.sheep>0)offer(s,g,h,unassigned*h.herd.sheep/Math.max(1,all));if(all>sh)offer(s,g,lordAcct(s),unassigned*(all-sh)/all);else if(!sh)offer(s,g,lordAcct(s),unassigned);}else offer(s,g,lordAcct(s),unassigned);}}
   // Livestock still follows its unique-entity ownership rules.
 }
 function commodityClearMarket(s,g,orders,p){p=p??price(s,g);const K=s.storage,L=mkt(s,g),R=s.rsv?.[g],got=orders.map(()=>0),res=orders.map(()=>0),hasG=typeof K.hasGood==='function';let Rt=0,Dt=0;
-  orders.forEach(([b,q],i)=>{if(!(q>0))return;const own=b&&(!hasG||K.hasGood(accountOwner(b),g))?L.get(b)||0:0;if(own>0){const t=Math.min(own,q);got[i]=t;commodityTransfer(s,b,b,g,t);if(!(L.get(b)>0))delete s._owners?.get(accountOwner(b))?.reserve?.[g];if(b.gn!==undefined)b._inc=(b._inc||0)+t*p;lordSold(s,g,b,t,t*p);}res[i]=q-got[i];if(res[i]>0&&b&&b!=='out'&&p>0){if(b.gn!==undefined&&FOODS.includes(g)){const short=res[i]*p-Math.max(0,b.w||0);if(short>0)borrow(s,b,Math.min(short,creditOf(s,b)));}res[i]=Math.min(res[i],Math.max(0,means(b))/p);}Dt+=got[i]+res[i];Rt+=res[i];});
+  const gpuSale=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive?GPU_SIM.liveGetSaleBookAndAcct(s,g):null;
+  orders.forEach(([b,q],i)=>{if(!(q>0))return;const bOwn=b?accountOwner(b):null;const own=bOwn?(gpuSale&&GPU_SIM.liveHasSlot(s,bOwn)?(gpuSale.book.get(bOwn)||0):(!hasG||K.hasGood(bOwn,g)?L.get(b)||0:0)):0;if(own>0){const t=Math.min(own,q);got[i]=t;commodityTransfer(s,b,b,g,t);if(!(gpuSale&&GPU_SIM.liveHasSlot(s,bOwn)?(gpuSale.book.get(bOwn)||0):L.get(b)))delete s._owners?.get(bOwn)?.reserve?.[g];if(b.gn!==undefined)b._inc=(b._inc||0)+t*p;lordSold(s,g,b,t,t*p);}res[i]=q-got[i];if(res[i]>0&&b&&b!=='out'&&p>0){if(b.gn!==undefined&&FOODS.includes(g)){const short=res[i]*p-Math.max(0,b.w||0);if(short>0)borrow(s,b,Math.min(short,creditOf(s,b)));}res[i]=Math.min(res[i],Math.max(0,means(b))/p);}Dt+=got[i]+res[i];Rt+=res[i];});
   if(Rt>0){
-    let A=0;const sellers=[...L.ownedEntries()];for(const[w,v]of sellers)if(!(R&&R.get(w)>p))A+=forSale(w,v,g);const fill=A>0?Math.min(1,A/Rt):0,sf=A>0?Math.min(1,Rt/A):0,lo=lordAcct(s);
-    if(sf>0)for(const[w,v]of sellers){if(R&&R.get(w)>p)continue;const q=forSale(w,v,g)*sf;if(!(q>0))continue;K.transfer({owner:w,good:g,availability:'sale'},q,null,{availability:'market-cleared',cause:'sale'});if(!(L.get(w)>0))delete s._owners?.get(w)?.reserve?.[g];if(w===lo)lordTake(s,q*p);if(w==='out')flow('>import '+g,q*p);acct(w,q*p,g,s);if(isHouse(w)||w==='crown')book(w,'sales',q*p);lordSold(s,g,w,q,q*p);}
+    let A=0,sellers=null,otherSellers=null;
+    if(gpuSale){
+      const sBook=gpuSale.book;
+      for(const[w,v]of sBook)if(!(R&&R.get(w)>p))A+=forSale(w,v,g);
+      otherSellers=[];
+      for(const o of K.owners(g,'sale')){if(!o||o.gpuCustody)continue;const v=K.quantity(o,g,'sale');if(v>0){otherSellers.push([o,v]);if(!(R&&R.get(o)>p))A+=forSale(o,v,g);}}
+    }else{
+      sellers=[...L.ownedEntries()];for(const[w,v]of sellers)if(!(R&&R.get(w)>p))A+=forSale(w,v,g);
+    }
+    const fill=A>0?Math.min(1,A/Rt):0,sf=A>0?Math.min(1,Rt/A):0,lo=lordAcct(s);
+    if(sf>0){
+      if(gpuSale){
+        const sBook=gpuSale.book;let gpuSold=0;
+        for(const[w,v]of [...sBook]){if(R&&R.get(w)>p)continue;const q=forSale(w,v,g)*sf;if(!(q>0))continue;const rem=v-q;if(rem>1e-12)sBook.set(w,rem);else{sBook.delete(w);delete s._owners?.get(w)?.reserve?.[g];}gpuSold+=q;if(!w.successors){w.assets.w=(w.assets.w||0)+q*p;w.assets._inc=(w.assets._inc||0)+q*p;GPU_SIM.markCashUp(w);if(w.head?.craft?.rank==='master'&&typeof craftTransferReceipt==='function')craftTransferReceipt(w,q*p,g,s);}else acct(w,q*p,g,s);}
+        if(gpuSold>0){const mv=Math.min(gpuSold,K.quantity(gpuSale.saleAcct,g,'sale'));if(mv>0)K.transfer({owner:gpuSale.saleAcct,good:g,availability:'sale'},mv,null,{availability:'market-cleared',cause:'sale'});}
+        for(const[w,v]of otherSellers){if(R&&R.get(w)>p)continue;const q=forSale(w,v,g)*sf;if(!(q>0))continue;K.transfer({owner:w,good:g,availability:'sale'},q,null,{availability:'market-cleared',cause:'sale'});if(!(K.quantity(w,g,'sale')>0))delete s._owners?.get(w)?.reserve?.[g];if(w===lo)lordTake(s,q*p);if(w==='out')flow('>import '+g,q*p);acct(w,q*p,g,s);if(isHouse(w)||w==='crown')book(w,'sales',q*p);lordSold(s,g,w,q,q*p);}
+      }else{
+        for(const[w,v]of sellers){if(R&&R.get(w)>p)continue;const q=forSale(w,v,g)*sf;if(!(q>0))continue;K.transfer({owner:w,good:g,availability:'sale'},q,null,{availability:'market-cleared',cause:'sale'});if(!(L.get(w)>0))delete s._owners?.get(w)?.reserve?.[g];if(w===lo)lordTake(s,q*p);if(w==='out')flow('>import '+g,q*p);acct(w,q*p,g,s);if(isHouse(w)||w==='crown')book(w,'sales',q*p);lordSold(s,g,w,q,q*p);}
+      }
+    }
     if(fill>0){
       const pool = [...K.entries({owner:null,good:g,availability:'market-cleared'})], suffix = new Array(pool.length+1).fill(0);let cursor=0;
       for(let i=pool.length-1;i>=0;i--)suffix[i]=pool[i].qty+suffix[i+1];
+      let gpuCustody=null,gpuBatch=null;
       orders.forEach(([b],i)=>{if(!(res[i]>0))return;
         const wanted=res[i]*fill, estimate=cursor<pool.length?pool[cursor].qty+suffix[cursor+1]:0;
         // The suffix is only an ample-supply test. Near exhaustion retain the old rank-ordered left fold and shortage bound.
@@ -5620,10 +6081,16 @@ function commodityClearMarket(s,g,orders,p){p=p??price(s,g);const K=s.storage,L=
         let available=estimate;if(wanted>=estimate-uncertainty){available=0;for(let j=cursor;j<pool.length;j++)available+=pool[j].qty;}
         const bound=Number.EPSILON*Math.max(A,Rt,wanted,available)*Math.max(8,orders.length)*8;
         if(wanted>available+bound)storageInvariantFault('Unbacked market clearing '+g);
-        const t=Math.min(wanted,available);got[i]+=t;stockOf(s,b);let left=t;
-        while(left>0&&cursor<pool.length){const row=pool[cursor],q=Math.min(left,row.qty);if(q>0)K.transfer(row,q,accountOwner(b),{availability:'held',cause:'purchase'});row.qty=Math.max(0,row.qty-q);left-=q;if(!(row.qty>0))cursor++;}
+        const t=Math.min(wanted,available),buyerOwn=accountOwner(b);got[i]+=t;stockOf(s,b);let left=t;
+        const custody=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive?GPU_SIM.liveCustodyForBuyer(s,g,buyerOwn):null;
+        if(custody){if(!gpuCustody){gpuCustody=custody;gpuBatch=new Map();}GPU_SIM.liveCreditBought(s,g,buyerOwn,t);
+          while(left>0&&cursor<pool.length){const row=pool[cursor],q=Math.min(left,row.qty);if(q>0)gpuBatch.set(row,(gpuBatch.get(row)||0)+q);row.qty=Math.max(0,row.qty-q);left-=q;if(!(row.qty>0))cursor++;}
+        }else{
+          while(left>0&&cursor<pool.length){const row=pool[cursor],q=Math.min(left,row.qty);if(q>0)K.transfer(row,q,buyerOwn,{availability:'held',cause:'purchase'});row.qty=Math.max(0,row.qty-q);left-=q;if(!(row.qty>0))cursor++;}
+        }
         acct(b,-t*p,g,s);
       });
+      if(gpuBatch)for(const[row,q]of gpuBatch){const mv=Math.min(q,K._quantityAt(K._facility(row.location),row.good,row.owner,row.availability));if(mv>0)K.transfer(row,mv,gpuCustody,{availability:'held',cause:'purchase'});}
       for(const row of [...K.entries({owner:null,good:g,availability:'market-cleared'})])if(row.qty>0)K.transfer(row,row.qty,null,{availability:'unassigned',cause:'market-roundoff'});
     }
   }
@@ -5693,13 +6160,22 @@ let STORAGE_NODE_DIST=new Float64Array(0),STORAGE_NODE_HEAP=new Int32Array(0); /
 function storageRouteBatch(s,fn){if(typeof fn!=='function')return {s,g:null,points:new Map(),paths:new Map()};if(STORAGE_ROUTE_BATCHES.has(s))return fn();STORAGE_ROUTE_BATCHES.set(s,storageRouteBatch(s));try{return fn();}finally{STORAGE_ROUTE_BATCHES.delete(s);}}
 function storageRoute(s,a,b,batch){
   if(s.siegeBy||s.quarantineUntil>day())return Infinity;
-  const fortified=typeof fortCircuits==='function'&&fortCircuits(s).length,ro=typeof QUERY_LAND_VALUES!=='undefined'&&QUERY_LAND_VALUES||!Object.isExtensible(s),C=batch?.s===s?batch:STORAGE_ROUTE_BATCHES.get(s);
-  let signature='';const stArr=s.streets||[];for(let i=0;i<stArr.length;i++){const st=stArr[i];if(i)signature+='|';signature+=(!!st.gone)+':'+(!!st.hidden)+':'+(st.pts?st.pts.length:0);}if(fortified)signature+=':'+streetGraph(s).key;
-  let g=s._storageRouteSignature===signature?s._storageGraph:ro&&C?._storageRouteSignature===signature?C._storageGraph:null;
-  if(!g){const liveSt=[];for(let i=0;i<stArr.length;i++)if(!stArr[i].gone&&!stArr[i].hidden)liveSt.push(stArr[i]);g=streetGraph({...s,_sg:null,streets:liveSt});if(!ro){s._storageRouteSignature=signature;s._storageGraph=g;}else if(C){C._storageRouteSignature=signature;C._storageGraph=g;}}
+  const ro=typeof QUERY_LAND_VALUES!=='undefined'&&QUERY_LAND_VALUES||!Object.isExtensible(s),C=batch?.s===s?batch:STORAGE_ROUTE_BATCHES.get(s),stArr=s.streets||[],wRev=W.wallRevision||0;
+  let ptsSum=0;for(let i=0;i<stArr.length;i++){const st=stArr[i];ptsSum+=(st.pts?st.pts.length:0)*4+(st.gone?1:0)+(st.hidden?2:0);}
+  let signature,g,GAcc;
+  if(C&&C.sig!==undefined&&C.g&&C.sgFn===streetGraph&&C.stLen===stArr.length&&C.ptsSum===ptsSum&&C.wRev===wRev&&C.sgRef===s._sg){
+    signature=C.sig;g=C.g;GAcc=C.GAcc;
+  }else{
+    const fortified=typeof fortCircuits==='function'&&fortCircuits(s).length;
+    signature='';for(let i=0;i<stArr.length;i++){const st=stArr[i];if(i)signature+='|';signature+=(!!st.gone)+':'+(!!st.hidden)+':'+(st.pts?st.pts.length:0);}if(fortified)signature+=':'+streetGraph(s).key;
+    g=s._storageRouteSignature===signature?s._storageGraph:ro&&C?._storageRouteSignature===signature?C._storageGraph:null;
+    if(!g){const liveSt=[];for(let i=0;i<stArr.length;i++)if(!stArr[i].gone&&!stArr[i].hidden)liveSt.push(stArr[i]);g=streetGraph({...s,_sg:null,streets:liveSt});if(!ro){s._storageRouteSignature=signature;s._storageGraph=g;}else if(C){C._storageRouteSignature=signature;C._storageGraph=g;}}
+    if(!g.N.length)return Infinity;
+    if(C&&C.g!==g){C.g=g;C.points.clear();C.paths.clear();}
+    GAcc=typeof GPU_SIM!=='undefined'?GPU_SIM.getStorageAccessCache(s,signature):null;
+    if(C){C.sig=signature;C.sgFn=streetGraph;C.stLen=stArr.length;C.ptsSum=ptsSum;C.wRev=wRev;C.sgRef=s._sg;C.GAcc=GAcc;}
+  }
   if(!g.N.length)return Infinity;
-  if(C&&C.g!==g){C.g=g;C.points.clear();C.paths.clear();}
-  const GAcc=typeof GPU_SIM!=='undefined'?GPU_SIM.getStorageAccessCache(s,signature):null;
   const accessible=p=>{const key=p.x+','+p.z;if(C?.points.has(key))return C.points.get(key);if(GAcc?.has(key)){const v=GAcc.get(key);if(C&&C.points.size<4096)C.points.set(key,v);return v;}let best=-1;
     // The nearest reachable node, ties to the lowest index: try nodes in (distance, index) order and stop at the first reachable one.
     const N=g.N,n=N.length;if(STORAGE_NODE_DIST.length<n){STORAGE_NODE_DIST=new Float64Array(n*2);STORAGE_NODE_HEAP=new Int32Array(n*2);}
@@ -5795,15 +6271,28 @@ function storageCommission(quote){if(typeof storageOutcomeAssert==='function')st
    actual wage payments into saved work on that client's canonical structure. */
 function constructionProjectMaterials(q,s,payer,options){
   if(q.materials)return true;
-  options=options||{};const buyMaterial=options.buyMaterial||buyBuildingMaterial,available=options.available||(()=>Infinity),onMaterial=options.onMaterial||(()=>{});
+  options=options||{};const customBuy=!!options.buyMaterial,customAvail=!!options.available;
+  const buyMaterial=options.buyMaterial||buyBuildingMaterial,available=options.available||(()=>Infinity),onMaterial=options.onMaterial||(()=>{});
   const rate=(q.labour||0)/Math.max(1,q.days||1),reserve=Number.isFinite(options.workReserve)?Math.max(0,options.workReserve):rate;
+  const liveGpu=!customBuy&&!customAvail&&typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&commodityActive(s);
+  const pOwn=liveGpu?accountOwner(payer):null,pGpu=liveGpu&&GPU_SIM.liveHasSlot(s,pOwn);
   for(const g of ['timber','stone']){
     const installed=q[g+'Installed']||0,need=Math.max(0,(q[g]||0)-installed);if(!(need>0))continue;
-    let used=consumeOwnStock(s,payer,g,need),paid=0,left=need-used,unit=price(s,g);
+    let used=0;
+    if(!liveGpu||(pGpu?(g==='timber'?(GPU_SIM.liveGetHeld(s,pOwn,'timber')>0||GPU_SIM.liveGetSale(s,pOwn,'timber')>0):s.storage.hasGood(pOwn,g)):s.storage.hasGood(pOwn,g))){
+      used=consumeOwnStock(s,payer,g,need);
+    }
+    let paid=0,left=need-used,unit=price(s,g);
     const wanted=Math.min(left,unit>0?Math.max(0,means(payer)-reserve)/unit:left,available(s,g,unit,left));
-    if(wanted>0){const D=s._dem||(s._dem={}),d0=D[g]||0,before=means(payer),got=buyMaterial(s,g,payer,wanted,unit),bought=typeof got==='object'?got.installed||0:got||0,added=(D[g]||0)-d0;
-      if(added>0){const M=s._demQ||(s._demQ=new Map());let B=M.get(q);if(!B){B={};M.set(q,B);}const rec=B[g]||(B[g]={dem:0,got:0}),tot=Math.max(rec.dem,rec.got+added);D[g]=d0+tot-rec.dem;rec.dem=tot;rec.got+=bought;}
-      if(typeof got==='object'){used+=bought;paid+=got.paid||0;}else{used+=bought;paid+=Math.max(0,before-means(payer));}}
+    if(wanted>0){
+      const rec0=liveGpu?s._demQ?.get(q)?.[g]:null;
+      if(!(liveGpu&&rec0&&rec0.dem>=rec0.got+wanted&&!GPU_SIM.liveHasAnySale(s,g))){
+        const D=s._dem||(s._dem={}),d0=D[g]||0,before=means(payer),got=buyMaterial(s,g,payer,wanted,unit),bought=typeof got==='object'?got.installed||0:got||0,added=(D[g]||0)-d0;
+        if(bought===0&&!customBuy&&options.onEmpty)options.onEmpty(g);
+        if(added>0){const M=s._demQ||(s._demQ=new Map());let B=M.get(q);if(!B){B={};M.set(q,B);}const rec=B[g]||(B[g]={dem:0,got:0}),tot=Math.max(rec.dem,rec.got+added);D[g]=d0+tot-rec.dem;rec.dem=tot;rec.got+=bought;}
+        if(typeof got==='object'){used+=bought;paid+=got.paid||0;}else{used+=bought;paid+=Math.max(0,before-means(payer));}
+      }
+    }
     used=Math.min(used,need);q[g+'Installed']=Math.min(q[g],installed+used);q.materialPaid=(q.materialPaid||0)+paid;if(used>0)onMaterial(g,used,paid);
   }
   const complete=(q.timberInstalled||0)>=(q.timber||0)&&(q.stoneInstalled||0)>=(q.stone||0);if(complete)q.materials=true;return complete;
@@ -5812,9 +6301,20 @@ function constructionProjectPaidWork(q,s,payer,why='works',options){
   options=options||{};
   const days=Math.max(1,q.days||1),rate=(q.labour||0)/days,worked=Number.isFinite(q.worked)?q.worked:clamp(q.type==='storage'?(q.done||0):(q.done||0)*days,0,days),remaining=Math.max(0,days-worked);
   if(!(rate>0)||!(remaining>0)){q.worked=days;q.done=q.type==='storage'?days:1;return{paid:0,worked:0,complete:true};}
-  const active=typeof dailyLabourActive==='function'&&dailyLabourActive()&&typeof dailyProjectCrew==='function'&&typeof DAILY_LABOUR_NATIVE_BUILD_WORKS==='function'&&buildWorks===DAILY_LABOUR_NATIVE_BUILD_WORKS,crew=active?dailyProjectCrew(s):null,avail=crew?crew.reduce((t,p)=>t+remainingPersonDays(p),0):Infinity;
+  const active=typeof dailyLabourActive==='function'&&dailyLabourActive()&&typeof dailyProjectCrew==='function'&&typeof DAILY_LABOUR_NATIVE_BUILD_WORKS==='function'&&buildWorks===DAILY_LABOUR_NATIVE_BUILD_WORKS;
+  const b0=active&&globalThis.BUILD_WORKS_BATCH?globalThis.BUILD_WORKS_BATCH.get(s):null;
+  const fStamp=b0&&typeof townFolkStamp==='function'?townFolkStamp(s):0;
+  if(b0&&b0.exhaustedDay===DAILY_LABOUR.day&&b0.rev===fStamp&&b0.folk===s.folk&&b0.len===(s.folk?.length||0)){
+    return{paid:0,worked:0,complete:false,reason:'workers'};
+  }
+  const crew=active?dailyProjectCrew(s):null,avail=crew?crew.reduce((t,p)=>t+remainingPersonDays(p),0):Infinity;
   const share=Math.min(options.share??1,remaining,avail),due=share*rate,budget=Math.min(due,Math.max(0,means(payer)));
-  if(active&&!(avail>1e-9)){if(!dailyLabourExhaustedBuilders(s)){const U=s._unmet||(s._unmet={}),c=Math.min(options.share??1,remaining)*rate;U.mason=(U.mason||0)+c*0.4;U.carpenter=(U.carpenter||0)+c*0.35;}return{paid:0,worked:0,complete:false,reason:'workers'};}
+  if(active&&!(avail>1e-9)){
+    const exh=dailyLabourExhaustedBuilders(s);
+    if(exh&&globalThis.BUILD_WORKS_BATCH){const rec=globalThis.BUILD_WORKS_BATCH.get(s);if(rec){rec.exhaustedDay=DAILY_LABOUR.day;}}
+    if(!exh){const U=s._unmet||(s._unmet={}),c=Math.min(options.share??1,remaining)*rate;U.mason=(U.mason||0)+c*0.4;U.carpenter=(U.carpenter||0)+c*0.35;}
+    return{paid:0,worked:0,complete:false,reason:'workers'};
+  }
   if(!(budget>0))return{paid:0,worked:0,complete:false,reason:'funds'};
   const paid=buildWorks(s,budget,payer,why)||0;if(!(paid>0))return{paid:0,worked:0,complete:false,reason:'workers'};
   const advance=Math.min(remaining,share,paid>=(due-(options.fullPayTolerance||0))?share:paid/rate);if(crew)dailyLabourClaimAmong(crew,advance);q.worked=worked+advance;q.paid=(q.paid||0)+paid;q.done=q.type==='storage'?q.worked:clamp(q.worked/days,0,1);
@@ -5928,13 +6428,32 @@ function compoundProjectCommission(s,C,plan){if(!C||C.si!==W.settlements.indexOf
   const payer=compoundProjectPayer(q),v=compoundProjectValidate(q,s,C);if(!payer||!v?.ok)return null;if(q.adapter==='abbey'&&q.site?.accessMode==='abbey-rural'&&!abbeyApproachPay(q,s,payer).ok)return null;
   q.id=C.id+':project:'+C.next++;(W.projects||(W.projects=[])).push(q);C.stage='building';G.ordersDirty=true;return q;
 }
-function compoundProjectTick(q){if(q.dead)return;const s=W.settlements[q.si],C=s&&compoundOf(s,q.compoundId),payer=compoundProjectPayer(q),v=s&&compoundProjectValidate(q,s,C);
+function compoundProjectTick(q,projCtx){if(q.dead)return;const s=W.settlements[q.si],C=s&&compoundOf(s,q.compoundId),payer=compoundProjectPayer(q);
+  const fGeo=s&&C&&payer&&!s.siegeBy&&!C.gone&&C.ownerId===q.ownerId&&(!q.groundRequired||q.landPaid)&&(q.adapter!=='abbey'||q.site?.accessMode!=='abbey-rural'||q.approachPaid)&&q.adapter!=='castle'&&!(q.adapter==='abbey'&&(q.key==='mill'||q.key==='tannery'||q.site?.hydraulic))&&(projCtx?projCtx.fGeo(q.si,s):(typeof GPU_SIM!=='undefined'?GPU_SIM.fabricGeoSig(s):null));
+  let v,valFast=false;
+  const pvc=typeof PROJECT_VAL_CACHE!=='undefined'?PROJECT_VAL_CACHE:null,pv=fGeo&&pvc?pvc.get(q):null;
+  if(fGeo&&pv&&pv.payer===payer&&pv.compN===(C.components?.length||0)&&pv.abbeyN===(W.abbeys?.length||0)&&pv.owner===s.owner&&(q.site?.accessMode!=='compound-internal'||(()=>{const A=q.site.connection,b=W.bldList[A?.parent];return !!b&&b.s===s&&!b.removed&&b.state!=='gone'&&C.components.some(c=>c.kind==='building'&&c.ref===b.idx)&&accountOwner(ownerAcct(b,s))===accountOwner(payer);})())&&compoundPrerequisiteCheck(q,s,C).ok&&GPU_SIM.checkProjectValFast(s,q,fGeo)){
+    v={ok:true};valFast=true;
+  }else{
+    v=s&&compoundProjectValidate(q,s,C);
+    if(fGeo&&pvc&&v?.ok){pvc.set(q,{payer,compN:C.components?.length||0,abbeyN:W.abbeys?.length||0,owner:s.owner});GPU_SIM.recordProjectValFast(s,q,fGeo);}else{if(pvc)pvc.delete(q);if(typeof GPU_SIM!=='undefined')GPU_SIM.clearProjectValFast(q);}
+  }
   const stall=reason=>{q.stalled=true;q.reason=reason;q.status='stalled';};
   if(!s||!payer||v?.abandon){q.dead=true;q.status='abandoned';q.reason=v?.reason||'payer-lost';if(C){C.stage=C.components.some(c=>compoundComponentPresent(C,c))?'standing':'empty';if(q.adapter==='castle')C.ownerId=s.owner;}return;}if(!v?.ok){stall(v?.reason||'site-obstructed');return;}
-  const share=Math.min(1,Math.max(0,q.days-q.worked)),bill=share*q.labour/q.days,reserve=q.adapter==='castle'&&q.key==='keepFound'?chestReserve(q.payerId):0;if(means(payer)<bill+reserve){stall('funds');return;}
+  const share=Math.min(1,Math.max(0,q.days-q.worked)),bill=share*q.labour/q.days,reserve=q.adapter==='castle'&&q.key==='keepFound'?chestReserve(q.payerId):0,pCash=means(payer);if(pCash<bill+reserve){stall('funds');return;}
   if(q.groundRequired&&!q.landPaid){const ground=v.ground||storageGroundClaim(s,q,payer);if(!storageGroundPay(q,s,payer,ground).ok){stall(ground.reason||'land');return;}}
   if(q.adapter==='abbey'&&q.site?.accessMode==='abbey-rural'&&!abbeyApproachPay(q,s,payer).ok){stall('approach-rights');return;}
-  if(!constructionProjectMaterials(q,s,payer,{workReserve:bill+reserve})){stall('materials');return;}
+  if(valFast&&!q.materials&&projCtx&&projCtx.liveGpu){
+    const tNeed=(q.timber||0)-(q.timberInstalled||0),sNeed=(q.stone||0)-(q.stoneInstalled||0);
+    if((tNeed>0||sNeed>0)&&(!(tNeed>0)||(!projCtx.hasSale(q.si,s,'timber')&&!projCtx.hasOwn(s,payer,'timber')))&&(!(sNeed>0)||(!projCtx.hasSale(q.si,s,'stone')&&!projCtx.hasOwn(s,payer,'stone')))){
+      const D=s._dem||(s._dem={}),M=s._demQ||(s._demQ=new Map());let B=M.get(q);if(!B){B={};M.set(q,B);}
+      const availCash=Math.max(0,pCash-bill-reserve);
+      if(tNeed>0){const uT=projCtx.pxT(q.si,s),wT=Math.min(tNeed,uT>0?availCash/uT:tNeed);if(wT>0){const rec=B.timber||(B.timber={dem:0,got:0}),tot=Math.max(rec.dem,rec.got+wT);if(tot>rec.dem){D.timber=(D.timber||0)+tot-rec.dem;rec.dem=tot;}}}
+      if(sNeed>0){const uS=projCtx.pxS(q.si,s),wS=Math.min(sNeed,uS>0?availCash/uS:sNeed);if(wS>0){const rec=B.stone||(B.stone={dem:0,got:0}),tot=Math.max(rec.dem,rec.got+wS);if(tot>rec.dem){D.stone=(D.stone||0)+tot-rec.dem;rec.dem=tot;}}}
+      stall('materials');return;
+    }
+  }
+  if(!constructionProjectMaterials(q,s,payer,{workReserve:bill+reserve,onEmpty:projCtx?.markEmpty?(g=>projCtx.markEmpty(q.si,g)):null})){stall('materials');return;}
   const P=constructionProjectPaidWork(q,s,payer,q.adapter==='castle'?'castle works':q.adapter==='estate'?'estate works':q.adapter==='college'?'college works':'abbey works',{share,fullPayTolerance:1e-9});if(!P.complete&&!P.paid){stall(P.reason||'workers');return;}q.stalled=false;q.reason=null;q.status='building';if(!P.complete)return;
   const final=compoundProjectValidate(q,s,C);if(!final?.ok){stall(final?.reason||'site-obstructed');return;}
   const complete=q.adapter==='estate'?estateCompoundComplete(q,s,C):q.adapter==='college'?collegeCompoundComplete(q,s,C):q.adapter==='castle'?castleCompoundComplete(q,s,C):typeof abbeyCompoundComplete==='function'&&abbeyCompoundComplete(q,s,C);if(!complete){stall('site-obstructed');return;}craftMintRoomsDirty(s);q.dead=true;q.status='completed';C.stage='standing';G.ordersDirty=true;
@@ -5975,7 +6494,16 @@ function storageGroundPay(q,s,payer,ground){ // a saved receipt is the actual tr
    compounds, with the actual household, owner or church fund as payer. */
 function constructionRecipe(s,labour,days,timber=0,stone=0){const T=typeof constructionTechnologyRecipe==='function'?constructionTechnologyRecipe(s,stone>0?'masonry':'timber'):{laborFactor:1,timber:0},factor=Number.isFinite(T.laborFactor)&&T.laborFactor>0?T.laborFactor:1;return{labour:labour*factor,days:Math.max(1,days*factor),timber:timber+(T.timber||0),stone};}
 function fabricSnapshot(b){const ch=b.ch;return{x:b.x,z:b.z,w:b.w,d:b.d,rot:b.rot,arch:b.arch,tier:b.tier,h:b.h,state:b.state,ownerId:storageOwnerId(accountOwner(ownerAcct(b,b.s))),church:ch?{stone:ch.stone,gothic:ch.gothic,aisles:ch.aisles,tower:ch.tower,spire:ch.spire,trans:ch.trans,ctower:ch.ctower,porch:ch.porch,W:ch.W}:null};}
-function fabricSnapshotSame(b,s0){if(!b||!s0||![b.x,b.z,b.w,b.d,b.rot,b.tier,b.h,s0.x,s0.z,s0.w,s0.d,s0.rot,s0.tier,s0.h].every(Number.isFinite)||b.x!==s0.x||b.z!==s0.z||b.w!==s0.w||b.d!==s0.d||b.rot!==s0.rot||b.arch!==s0.arch||b.tier!==s0.tier||b.h!==s0.h||b.state!==s0.state||storageOwnerId(accountOwner(ownerAcct(b,b.s)))!==s0.ownerId)return JSON.stringify(fabricSnapshot(b))===JSON.stringify(s0);const ch=b.ch,c0=s0.church;if(!ch&&!c0)return true;if(!ch||!c0||ch.stone!==c0.stone||ch.gothic!==c0.gothic||ch.aisles!==c0.aisles||ch.tower!==c0.tower||ch.spire!==c0.spire||ch.trans!==c0.trans||ch.ctower!==c0.ctower||ch.porch!==c0.porch||ch.W!==c0.W)return JSON.stringify(fabricSnapshot(b))===JSON.stringify(s0);return true;}
+function fabricSnapshotSame(b,s0){
+  if(!b||!s0||b.x!==s0.x||b.z!==s0.z||b.w!==s0.w||b.d!==s0.d||b.rot!==s0.rot||b.arch!==s0.arch||b.tier!==s0.tier||b.h!==s0.h||b.state!==s0.state||!Number.isFinite(b.x)||!Number.isFinite(b.z)||!Number.isFinite(b.w)||!Number.isFinite(b.d)||!Number.isFinite(b.rot)||!Number.isFinite(b.tier)||!Number.isFinite(b.h))return JSON.stringify(fabricSnapshot(b))===JSON.stringify(s0);
+  let oid;
+  const tOwn=b.title?.owner;
+  if(tOwn&&typeof tOwn==='object'&&tOwn.household){oid='household:'+tOwn.id;}
+  else if(!tOwn&&typeof b.ownerId==='number'){const p=learningPerson(b.ownerId);oid=p&&!p.dead&&p._hh?'household:'+p._hh.id:storageOwnerId(accountOwner(ownerAcct(b,b.s)));}
+  else{oid=storageOwnerId(accountOwner(ownerAcct(b,b.s)));}
+  if(oid!==s0.ownerId)return JSON.stringify(fabricSnapshot(b))===JSON.stringify(s0);
+  const ch=b.ch,c0=s0.church;if(!ch&&!c0)return true;if(!ch||!c0||ch.stone!==c0.stone||ch.gothic!==c0.gothic||ch.aisles!==c0.aisles||ch.tower!==c0.tower||ch.spire!==c0.spire||ch.trans!==c0.trans||ch.ctower!==c0.ctower||ch.porch!==c0.porch||ch.W!==c0.W)return JSON.stringify(fabricSnapshot(b))===JSON.stringify(s0);return true;
+}
 // Institutional foundations are clients of paid fabric, retaining actual native
 // building/yard/approach geometry. Specialized crag and pier rules never mint capacity.
 function institutionFoundationPending(s,kind){const si=W.settlements.indexOf(s);return(W.projects||[]).some(q=>!q.dead&&q.type==='fabric'&&q.si===si&&q.site?.institution===kind);}
@@ -6168,7 +6696,7 @@ function fabricProjectCommission(s,b,plan){if(!['consolidate','new','foundation'
   const q={...plan,payer:accountOwner(plan.payer),type:'fabric',si:W.settlements.indexOf(s),target:b?.idx??null,before:b?fabricSnapshot(b):null,site:plan.site||{f:{x:b.x,z:b.z,w:b.w,d:b.d,rot:b.rot}},start:day(),worked:0,done:0,paid:0,materialPaid:0,timberInstalled:0,stoneInstalled:0,status:'building',stalled:false,dead:false};
   if(q.work==='consolidate'){if(!Array.isArray(plan.take)||plan.take.length<2||plan.take.length>4||new Set(plan.take).size!==plan.take.length||plan.take.some(i=>!Number.isInteger(i)||!W.bldList[i]?.lot?.length))return null;q.take=plan.take.slice();q.compensations=q.take.map(i=>{const b=W.bldList[i],total=planComp(b),H=(b.hh||[]).filter(h=>!h.dead),owner=accountOwner(ownerAcct(b,s)),receipts=[{kind:'owner',to:owner,due:H.length?total*.85:total,paid:0},...H.map(h=>({kind:'tenant',to:accountOwner(h),due:total*.15/H.length,paid:0}))];for(const R of receipts)if(R.to===q.payer)R.due=0;return{b,before:fabricSnapshot(b),lot:b.lot.map(p=>({x:p.x,z:p.z})),receipts,bought:false};});q.access=courtyardAccessPlan(s,q.site.f,q.take.map(i=>W.bldList[i]));if(!q.access)return null;q.site={...q.site,path:q.access.path,pathWidth:1.5};}
   const payer=fabricProjectPayer(q),V=payer&&fabricProjectValidate(q,s);if(!V?.ok)return null;const total=q.labour+q.timber*price(s,'timber')+q.stone*price(s,'stone')+(q.land||0)+(q.compensations||[]).reduce((n,C)=>n+C.receipts.reduce((m,R)=>m+R.due,0),0);const reserve=fabricProjectReserve(q,s,payer);if(means(payer)<total+reserve)return null;
-  (W.projects||(W.projects=[])).push(q);G.ordersDirty=true;return q;}
+  (W.projects||(W.projects=[])).push(q);globalThis.GROWTH_PENDING_SURVEY=null;G.ordersDirty=true;return q;}
 function fabricProjectComplete(q,s){if(q.work==='consolidate')return courtyardProjectComplete(q,s);if(q.work==='foundation'){const b=q.site.institution?institutionFoundationComplete(q,s):s._lay.live.compoundSite(q.site,'complete',q.ownerId,q);if(!b)return false;b.title={owner:accountOwner(q.payer),beneficiary:q.payer?.gn!==undefined?q.payer:q.payer?.head||null};if(['lord','town','church'].includes(q.ownerId))b.title=propertyRightsResolve(q.ownerId);b.groundClaim=q.groundClaim;b.grown=day();b.idx=W.bldList.length;W.bldList.push(b);markOccupiedGround(s,compoundPolys(q.site));bindPropertyRights(s);if(RESID.has(b.arch))rehouse(s,b);settleParcels([b]);delete s._craftIndex;if(q.site.institution){const t=`${q.title||ARCH[b.arch][4]} opens at ${s.name} after its retained ground, materials and work are paid.`;s.history.push({yr:year(),t});emit('trade',4,b,t);}updateBuildingInstance(b);syncLive(s);return true;}
   if(q.work==='new'){const b=s._lay.buildLot(q.slot,q.site.tier,true,'complete',q.site,q);if(!b)return false;b.ownerId=q.ownerId;b.title={owner:accountOwner(q.payer),beneficiary:q.payer?.gn!==undefined?q.payer:q.payer?.head||null};if(q.ownerId==='lord')b.title=propertyRightsResolve('lord');b.groundClaim=q.groundClaim;b.exactGround=true;b.grown=day();b.idx=W.bldList.length;W.bldList.push(b);s.growSlots=(s.growSlots||[]).filter(c=>{if(c.st===q.slot.st&&Math.abs(c.mx-q.slot.mx)<0.01&&Math.abs(c.mz-q.slot.mz)<0.01){c.done=true;return false;}return true;});if(q.slot.st.hidden){q.slot.st.hidden=false;G.roadsDirty=true;}clearLandUnder(b);bindPropertyRights(s);rehouse(s,b);settleParcels([b]);updateBuildingInstance(b);s._room=undefined;G.buildingsDirty=G.structuresDirty=true;return true;}
   const b=W.bldList[q.target];if(!s._lay.live.fabricSite(q.site,b,'complete',q))return false;
@@ -6179,21 +6707,68 @@ function fabricProjectComplete(q,s){if(q.work==='consolidate')return courtyardPr
   else if(q.work==='repair'){b._roofMaintainedUntil=day()+360;b._fallAt=0;}
   else if(q.work==='refit'){const h=q.occupant,old=h.bh;if(old?.hh)old.hh=old.hh.filter(x=>x!==h);b.arch=q.arch;b.h=ARCH[q.arch][2]*(0.8+0.25*(b.tier||0));b.hh=[h];h.bh=b;b._vacSince=null;b._vac=0;vacantResidentialChanged(s,b);if(old&&old!==b)vacantResidentialChanged(s,old);life(h,`Fitted an empty building in the ${b.district||'town'} quarter as a ${ARCH[q.arch][4]}`);}
   b.exactGround=true;delete s._craftIndex;if(q.extension){b.groundClaim=q.groundClaim;clearLandUnder(b);settleParcels([b]);}updateBuildingInstance(b);s._room=undefined;G.detDirty=true;G.structuresDirty=true;if(q.extension)syncLive(s);return true;}
-function fabricProjectTick(q){if(q.dead)return;const s=W.settlements[q.si],payer=fabricProjectPayer(q),V=s&&payer&&fabricProjectValidate(q,s),stall=reason=>{q.stalled=true;q.reason=reason;q.status='stalled';};if(!s||!payer||V?.abandon){q.dead=true;q.status='abandoned';q.reason=V?.reason||'payer-lost';if(q.compoundRebuild)compoundRebuildStage(q,s);return;}if(!V?.ok){stall(V?.reason||'site-obstructed');return;}
+function fabricProjectTick(q,projCtx){if(q.dead)return;const s=W.settlements[q.si],payer=fabricProjectPayer(q);
+  if(projCtx?.flushIf&&payer)projCtx.flushIf(s,payer);
+  const inPlaceB=(q.work==='tier'||q.work==='use'||q.work==='repair'||q.work==='rebuild')&&!q.extension&&!q.compoundRebuild&&s&&payer&&!s.siegeBy?W.bldList[q.target]:null;
+  const inPlaceSame=!!(inPlaceB&&inPlaceB.s===s&&!inPlaceB.removed&&q.site?.f&&q.site.f.x===inPlaceB.x&&q.site.f.z===inPlaceB.z&&q.site.f.w===inPlaceB.w&&q.site.f.d===inPlaceB.d&&q.site.f.rot===inPlaceB.rot&&fabricSnapshotSame(inPlaceB,q.before)&&(q.work!=='use'||housingRefitAllowed(inPlaceB))&&(q.work!=='rebuild'||!(inPlaceB.abbey||inPlaceB.arch==='keep'||inPlaceB.castle||inPlaceB.bailey&&inPlaceB.arch==='hall'))&&(!q.method||constructionCapability(s,q.method).available));
+  const fGeo=inPlaceSame?null:(projCtx?projCtx.fGeo(q.si,s):(s&&payer&&!s.siegeBy&&q.work!=='consolidate'&&typeof GPU_SIM!=='undefined'?GPU_SIM.fabricGeoSig(s):null));
+  let V;
+  const pvc=typeof PROJECT_VAL_CACHE!=='undefined'?PROJECT_VAL_CACHE:null,pv=fGeo&&pvc?pvc.get(q):null;
+  const valFast=inPlaceSame||!!(fGeo&&pv&&pv.payer===payer&&(!q.extension||q.landPaid)&&q.work!=='refit'&&!(q.work==='church'&&(q.abbeyOwner||W.bldList[q.target]?.abbey))&&!q.compoundRebuild&&!(q.work==='foundation'&&q.target!=null)&&!(q.work==='foundation'&&q.site?.institution==='parish'&&pv.gRev!==(typeof G!=='undefined'&&G?G.buildingRev||0:0))&&!(q.work==='foundation'&&q.site?.institution==='friary'&&q.site.tier>=2&&!constructionCapability(s,'churchMasonry').available)&&(!q.method||constructionCapability(s,q.method).available)&&(q.work==='foundation'?q.authority==null||s.owner===q.authority:q.work==='new'?(q.authority==null||s.owner===q.authority)&&q.slot&&!q.slot.st.gone&&!q.slot.st.planQ:fabricSnapshotSame(W.bldList[q.target],q.before))&&(pv.geo===fGeo||(typeof GPU_SIM!=='undefined'&&GPU_SIM.checkProjectValFast(s,q,fGeo))));
+  if(valFast){V={ok:true};}
+  else{V=s&&payer&&fabricProjectValidate(q,s);if(fGeo&&pvc&&V?.ok&&(!q.extension||q.landPaid)){pvc.set(q,{geo:fGeo,payer,gRev:q.site?.institution==='parish'?(typeof G!=='undefined'&&G?G.buildingRev||0:0):0});if(typeof GPU_SIM!=='undefined')GPU_SIM.recordProjectValFast(s,q,fGeo);}else{if(pvc)pvc.delete(q);if(typeof GPU_SIM!=='undefined')GPU_SIM.clearProjectValFast(q);}}
+  const stall=reason=>{q.stalled=true;q.reason=reason;q.status='stalled';};if(!s||!payer||V?.abandon){q.dead=true;q.status='abandoned';q.reason=V?.reason||'payer-lost';if(q.compoundRebuild)compoundRebuildStage(q,s);return;}if(!V?.ok){stall(V?.reason||'site-obstructed');return;}
   if(q.extension&&!q.landPaid&&typeof storageGroundClaim==='function'){const ground=(V.cells?V:V.ground)||storageGroundClaim(s,q,payer);if(!storageGroundPay(q,s,payer,ground).ok){stall('ground-payment');return;}}
   if(q.work==='consolidate'&&!courtyardProjectPurchase(q,s,payer)){stall('compensation');return;}
-  const share=Math.min(1,Math.max(0,q.days-q.worked)),bill=share*q.labour/q.days,reserve=fabricProjectReserve(q,s,payer);if(means(payer)<bill+reserve){stall('funds');return;}if(!constructionProjectMaterials(q,s,payer,{workReserve:bill+reserve})){stall('materials');return;}
+  const share=Math.min(1,Math.max(0,q.days-q.worked)),bill=share*q.labour/q.days,reserve=fabricProjectReserve(q,s,payer),pCash=means(payer);if(pCash<bill+reserve){stall('funds');return;}
+  if(valFast&&!q.materials&&projCtx&&projCtx.liveGpu){
+    const tNeed=(q.timber||0)-(q.timberInstalled||0),sNeed=(q.stone||0)-(q.stoneInstalled||0);
+    if((tNeed>0||sNeed>0)&&(!(tNeed>0)||(!projCtx.hasSale(q.si,s,'timber')&&!projCtx.hasOwn(s,payer,'timber')))&&(!(sNeed>0)||(!projCtx.hasSale(q.si,s,'stone')&&!projCtx.hasOwn(s,payer,'stone')))){
+      const D=s._dem||(s._dem={}),M=s._demQ||(s._demQ=new Map());
+      let B=M.get(q);if(!B){B={};M.set(q,B);}
+      const availCash=Math.max(0,pCash-bill-reserve);
+      if(tNeed>0){const uT=projCtx.pxT(q.si,s),wT=Math.min(tNeed,uT>0?availCash/uT:tNeed);if(wT>0){const rec=B.timber||(B.timber={dem:0,got:0}),tot=Math.max(rec.dem,rec.got+wT);if(tot>rec.dem){D.timber=(D.timber||0)+tot-rec.dem;rec.dem=tot;}}}
+      if(sNeed>0){const uS=projCtx.pxS(q.si,s),wS=Math.min(sNeed,uS>0?availCash/uS:sNeed);if(wS>0){const rec=B.stone||(B.stone={dem:0,got:0}),tot=Math.max(rec.dem,rec.got+wS);if(tot>rec.dem){D.stone=(D.stone||0)+tot-rec.dem;rec.dem=tot;}}}
+      stall('materials');return;
+    }
+  }
+  if(!constructionProjectMaterials(q,s,payer,{workReserve:bill+reserve,onEmpty:projCtx?.markEmpty?(g=>projCtx.markEmpty(q.si,g)):null})){stall('materials');return;}
   const P=constructionProjectPaidWork(q,s,payer,q.work==='church'?'church works':q.work==='repair'?'repairs':q.work==='refit'?'refitting':'building',{share,fullPayTolerance:1e-9});if(!P.complete&&!P.paid){stall(P.reason||'workers');return;}q.stalled=false;q.reason=null;q.status='building';if(!P.complete)return;const final=fabricProjectValidate(q,s);if(!final.ok){stall(final.reason||'site-obstructed');return;}if(!fabricProjectComplete(q,s)){stall('site-obstructed');return;}q.dead=true;q.status='completed';G.ordersDirty=true;}
 function fabricMaterialDemand(s,g){const si=W.settlements.indexOf(s);let n=0;for(const q of W.projects||[])if(!q.dead&&((q.type==='fabric'||q.type==='plan')&&q.si===si||(q.type==='road'||q.type==='pave')&&(q.si??q.ai??q.r?.a)===si))n+=Math.max(0,(q[g]||0)-(q[g+'Installed']||0));return n;}
 
-function storageProjectTick(q){if(typeof storageOutcomeAssert==='function')storageOutcomeAssert();const s=W.settlements[q.si];if(!s){q.dead=true;return;}const K=storageInit(s);K.day=day();const payer=typeof q.payer==='number'?q.payer===0?'crown':W.houses[q.payer]:accountOwner(q.payer);if(!payer||typeof q.payer==='number'&&s.owner!==q.payer){q.dead=true;K.event('construction-abandoned',null,0,{owner:storageOwnerId(q.payer),arch:q.arch,x:q.x,z:q.z,reason:'authority-lost',projectAfter:storageProjectState(q)});return;}const stall=reason=>{const changed=!q.stalled||q.reason!==reason;q.stalled=true;q.reason=reason;if(changed)K.event('construction-stalled',null,0,{owner:storageOwnerId(q.payer),arch:q.arch,x:q.x,z:q.z,reason,projectAfter:storageProjectState(q)});};if(!s._lay.live.storageSite(q.x,q.z,q.arch,true)){stall('site-obstructed');return;}const ground=storageGroundClaim(s,q,payer);if(!ground.ok){stall(ground.reason);return;}if(!q.landPaid){const payment=storageGroundPay(q,s,payer,ground);if(!payment.ok){stall('ground-payment');return;}K.event('construction-ground-paid',null,payment.paid,{owner:storageOwnerId(q.payer),recipients:q.groundClaim.recipients,quoted:q.land||0,x:q.x,z:q.z,projectAfter:storageProjectState(q)});}const rate=q.labour/Math.max(1,q.days),worked=Number.isFinite(q.worked)?q.worked:(q.done||0),share=Math.min(1,Math.max(0,q.days-worked))*rate;if(means(payer)<share){stall('funds');return;}
+function storageProjectTick(q,projCtx){if(typeof storageOutcomeAssert==='function')storageOutcomeAssert();const s=W.settlements[q.si];if(!s){q.dead=true;return;}const K=storageInit(s);K.day=day();const payer=typeof q.payer==='number'?q.payer===0?'crown':W.houses[q.payer]:accountOwner(q.payer);if(!payer||typeof q.payer==='number'&&s.owner!==q.payer){q.dead=true;K.event('construction-abandoned',null,0,{owner:storageOwnerId(q.payer),arch:q.arch,x:q.x,z:q.z,reason:'authority-lost',projectAfter:storageProjectState(q)});return;}const stall=reason=>{const changed=!q.stalled||q.reason!==reason;q.stalled=true;q.reason=reason;if(changed)K.event('construction-stalled',null,0,{owner:storageOwnerId(q.payer),arch:q.arch,x:q.x,z:q.z,reason,projectAfter:storageProjectState(q)});};
+  const fGeo=q.landPaid&&!s.siegeBy&&typeof GPU_SIM!=='undefined'?(projCtx?projCtx.fGeo(q.si,s):GPU_SIM.fabricGeoSig(s)):null;
+  const pvc=typeof PROJECT_VAL_CACHE!=='undefined'?PROJECT_VAL_CACHE:null,pv=fGeo&&pvc?pvc.get(q):null;
+  const valFast=!!(fGeo&&pv&&pv.payer===payer&&GPU_SIM.checkProjectValFast(s,q,fGeo));
+  if(!valFast){if(!s._lay.live.storageSite(q.x,q.z,q.arch,true)){if(pvc)pvc.delete(q);if(typeof GPU_SIM!=='undefined')GPU_SIM.clearProjectValFast(q);stall('site-obstructed');return;}const ground=storageGroundClaim(s,q,payer);if(!ground.ok){if(pvc)pvc.delete(q);if(typeof GPU_SIM!=='undefined')GPU_SIM.clearProjectValFast(q);stall(ground.reason);return;}if(!q.landPaid){const payment=storageGroundPay(q,s,payer,ground);if(!payment.ok){stall('ground-payment');return;}K.event('construction-ground-paid',null,payment.paid,{owner:storageOwnerId(q.payer),recipients:q.groundClaim.recipients,quoted:q.land||0,x:q.x,z:q.z,projectAfter:storageProjectState(q)});}if(q.landPaid&&fGeo&&pvc){pvc.set(q,{payer});GPU_SIM.recordProjectValFast(s,q,fGeo);}}
+  const rate=q.labour/Math.max(1,q.days),worked=Number.isFinite(q.worked)?q.worked:(q.done||0),share=Math.min(1,Math.max(0,q.days-worked))*rate,pCash=means(payer);if(pCash<share){stall('funds');return;}
+  if(valFast&&!q.materials&&projCtx&&projCtx.liveGpu){
+    const tNeed=(q.timber||0)-(q.timberInstalled||0),sNeed=(q.stone||0)-(q.stoneInstalled||0);
+    if((tNeed>0||sNeed>0)&&(!(tNeed>0)||(!projCtx.hasSale(q.si,s,'timber')&&!projCtx.hasOwn(s,payer,'timber')))&&(!(sNeed>0)||(!projCtx.hasSale(q.si,s,'stone')&&!projCtx.hasOwn(s,payer,'stone')))){
+      stall('materials');return;
+    }
+  }
   const materialsBefore=!!q.materials;if(!constructionProjectMaterials(q,s,payer,{workReserve:share,available:(town,g,unit,left)=>unit>0?avail(town,g,unit):left,buyMaterial:(town,g,account,wanted,unit)=>{const paid=purchase(town,g,account,wanted,unit)||0,got=purchase.got;if(got>0){commodityCreditPurchase(town,account,g,got);const installed=consumeOwned(town,account,g,got);return{installed,paid};}return{installed:0,paid:0};},onMaterial:(g,used,paid)=>K.event('construction-material-installed',null,used,{owner:storageOwnerId(q.payer),arch:q.arch,good:g,paid,projectAfter:storageProjectState(q)})})){stall('materials');return;}
   if(!materialsBefore)K.event('construction-materials',null,0,{owner:storageOwnerId(q.payer),arch:q.arch,timber:q.timber,stone:q.stone,paid:q.materialPaid||0,projectAfter:storageProjectState(q)});
   const progress=constructionProjectPaidWork(q,s,payer,'works',{share:Math.min(1,Math.max(0,q.days-worked))});if(!progress.complete&&!progress.paid){stall(progress.reason||'workers');return;}if(progress.paid>0){if(q.stalled){q.stalled=false;q.reason=null;}K.event('construction-progress',null,progress.paid,{projectAfter:storageProjectState(q)});}if(!progress.complete)return;const b=s._lay.live.storageSite(q.x,q.z,q.arch,false);if(!b){stall('site-obstructed');return;}b.ownerId=typeof q.payer==='number'?'lord':storageOwnerId(accountOwner(q.payer));b.storagePublic=typeof q.payer==='number'||q.arch==='warehouse';b.groundClaim=q.groundClaim;b.exactGround=true;clearLandUnder(b);q.dead=true;bindPropertyRights(s);storageFacilities(s);syncLive(s);G.detDirty=true;K.event('construction-completed',null,0,{owner:storageOwnerId(q.payer),location:b.storageId,arch:q.arch,x:q.x,z:q.z,paid:q.paid,capacity:K.locations.get(b.storageId).capacity,projectAfter:storageProjectState(q)});s.history.push({yr:year(),t:`A ${q.arch} was completed at (${Math.round(q.x)}, ${Math.round(q.z)}), with room for ${q.capacity} loads.`});emit('trade',5,{x:q.x,z:q.z},`The new ${q.arch} at ${s.name} opens for ${q.capacity} loads.`);}
 function storageInvestmentShared(s,K){const N=STORAGE_INVESTMENT_NATIVE;return compoundCourtStreetCompatible===N.compoundCourtStreetCompatible&&storageSiteQuote===N.quote&&storageInvestmentSites===N.sites&&planLand===N.land&&price===N.price&&means===N.means&&storageRoute===N.route&&storageAccess===N.access&&streetGraph===N.graph&&storageRoadNear===N.near&&serviceDoor===N.door&&streetFootprintOverlap===N.footprint&&storageRoadPlan===N.roadPlan&&compoundPointObstacle===N.compoundPointObstacle&&compoundCourtGeometry===N.compoundCourtGeometry&&armyObstacle===N.obstacle&&armySegmentClear===N.segment&&streetAccessAt===N.frontage&&roadAccessClear===N.road&&onRoad===N.onRoad&&trackAt===N.track&&landPrice===N.landPrice&&landValue===N.landValue&&nearestBuildingDist===N.nearest&&price0===N.price0&&storageTitleEvent===N.titleEvent&&STORAGE_INVESTMENT_SURVEYS.has(s._lay?.live?.storageSite)&&(K.event===N.legacyEvent||K.event===N.commodityEvent)&&typeof globalThis.FURLONG_STORAGE_AUDIT_OBSERVER!=='function'&&(typeof storageOutcome==='function'?storageOutcome:null)===STORAGE_TITLE_OUTCOME&&(typeof storageOutcomeAssert==='function'?storageOutcomeAssert:null)===STORAGE_TITLE_ASSERT;}
-function storageInvestmentSites(s,arch,payer,routes,visit){const sites=[],si=W.settlements.indexOf(s),anchors=arch==='grange'?(s.furl||[]).filter(f=>f.state===LS.TILLED).slice(0,12):[(s.places||[]).find(p=>p.kind==='market')||s.pos];for(const a of anchors)for(let k=0;k<8;k++){const theta=k*Math.PI/4,x=a.x+Math.cos(theta)*22,z=a.z+Math.sin(theta)*22;
-  if(!visit&&s._lay?.segH&&!storageRoadNear({x,z,w:ARCH[arch][0],d:ARCH[arch][1],rot:0},s._lay.segH))continue;
-  const Q=storageSiteQuote(si,arch,x,z,payer,routes);if(Q.ok){sites.push(Q);if(visit)visit(Q);}}return sites;}
+function storageInvestmentSites(s,arch,payer,routes,visit){const sites=[],si=W.settlements.indexOf(s);
+  const useCache=!visit&&typeof GPU_SIM!=='undefined'&&GPU_SIM.ready;
+  const cached=useCache?GPU_SIM.getStorageGeoSites(s,arch):null;
+  if(cached){
+    for(let i=0;i<cached.length;i++){const Q=storageSiteQuote(si,arch,cached[i].x,cached[i].z,payer,routes);if(Q.ok)sites.push(Q);}
+    return sites;
+  }
+  const anchors=arch==='grange'?(s.furl||[]).filter(f=>f.state===LS.TILLED).slice(0,12):[(s.places||[]).find(p=>p.kind==='market')||s.pos];
+  const geoOk=useCache?[]:null;
+  for(const a of anchors)for(let k=0;k<8;k++){const theta=k*Math.PI/4,x=a.x+Math.cos(theta)*22,z=a.z+Math.sin(theta)*22;
+    if(!visit&&s._lay?.segH&&!storageRoadNear({x,z,w:ARCH[arch][0],d:ARCH[arch][1],rot:0},s._lay.segH))continue;
+    if(geoOk&&s._lay?.live?.storageSite&&!s._lay.live.storageSite(x,z,arch,'survey'))continue;
+    const Q=storageSiteQuote(si,arch,x,z,payer,routes);
+    if(geoOk&&(Q.ok||Q.reason!=='Storage needs suitable ground and a short, dry connection to an open road.'&&Q.reason!=='No open street route to market.'))geoOk.push({x,z});
+    if(Q.ok){sites.push(Q);if(visit)visit(Q);}}
+  if(geoOk)GPU_SIM.setStorageGeoSites(s,arch,geoOk);
+  return sites;}
 function storageInvestment(s){if(!STORAGE_ROUTE_BATCHES.has(s))return storageRouteBatch(s,()=>storageInvestment(s));if((W.projects||[]).some(q=>q.type==='storage'&&W.settlements[q.si]===s&&!q.dead))return;
   const K=storageFacilities(s),exposed=new Map();K.day=day();for(const l of commodityActive(s)?commodityExposed(K):K.exposedLots()){const o=l.owner||lordAcct(s);exposed.set(o,(exposed.get(o)||0)+l.qty*K.volume(l.good));}
   const investors=[...exposed].sort((a,b)=>b[1]-a[1]),shared=storageInvestmentShared(s,K),proposals=new Map();let surveyed=false;
@@ -6201,9 +6776,10 @@ function storageInvestment(s){if(!STORAGE_ROUTE_BATCHES.has(s))return storageRou
     // Even free ground beside the market must repay the labour and materials.
     // Land and carriage only add costs; failed bounds need neither a survey nor a daily note.
     if(shared&&Math.min(amount,t.capacity)*0.00108*360*price(s,'grain')<=(t.cost+t.timber*price(s,'timber')+t.stone*price(s,'stone'))/5)continue;
+    if(shared&&typeof GPU_SIM!=='undefined'&&GPU_SIM.ready){const cg=GPU_SIM.getStorageGeoSites(s,arch);if(cg&&!cg.length)continue;}
     // Counts cannot certify a moved street, rebuilt crossing or breached curtain.
     // Start this day's survey with fresh graphs; share quotes only during this read-only pass.
-    if(!surveyed){s._sg=null;s._storageRouteSignature=null;surveyed=true;}
+    if(!surveyed){if(!(shared&&typeof GPU_SIM!=='undefined'&&GPU_SIM.ready&&GPU_SIM.getStorageGeoSites(s,arch))){s._sg=null;s._storageRouteSignature=null;}surveyed=true;}
     let best=null;const consider=site=>{const Q=site.payer===o?site:{...site,payer:o},avoided=Math.min(amount,t.capacity)*0.00108*360*price(s,'grain'),handling=Math.min(amount,t.capacity)*Q.handlingPerLoad*12,net=avoided-handling-Q.cost/5;if(!best||net>best.net)best={Q,net};};
     if(shared){let sites=proposals.get(arch);if(!sites){sites=storageInvestmentSites(s,arch,o,STORAGE_ROUTE_BATCHES.get(s));proposals.set(arch,sites);}for(const site of sites)consider(site);}else storageInvestmentSites(s,arch,o,STORAGE_ROUTE_BATCHES.get(s),consider);
     if(best){K.event('investment-decision',null,0,{owner:storageOwnerId(o),arch,exposed:amount,annualNet:best.net,chosen:best.net>0,x:best.Q.x,z:best.Q.z});if(best.net>0){storageCommission(best.Q);return;}}
@@ -6262,8 +6838,8 @@ class OwnedMarket extends Map {
   has(w){return this.get(w)!==undefined;}
   delete(w){const x=stockOf(this.s,w)[this.kind],had=this.g in x;delete x[this.g];if(this.kind!=='reserve')storageTitleKnownDirty(this.s,this.g);return had;}
   clear(){for(const x of (this.s._owners||new Map()).values())delete x[this.kind][this.g];if(this.kind!=='reserve')storageTitleKnownDirty(this.s,this.g);}
-  *ownedEntries(){for(const[w,x]of this.kind==='sale'?storageOfferOwners(this.s,this.g):this.s._owners||[])if(x[this.kind][this.g]!==undefined)yield[w,x[this.kind][this.g]];}
-  *entries(){for(const[w,x]of this.kind==='sale'?storageOfferOwners(this.s,this.g):this.s._owners||[])if(x[this.kind][this.g]!==undefined)yield[w&&w.household?w.head||w:w,x[this.kind][this.g]];}
+  *ownedEntries(){if(this.kind==='sale'&&typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveHasSaleBook(this.s,this.g)){yield*GPU_SIM.liveSaleEntries(this.s,this.g,false);return;}for(const[w,x]of this.kind==='sale'?storageOfferOwners(this.s,this.g):this.s._owners||[])if(x[this.kind][this.g]!==undefined)yield[w,x[this.kind][this.g]];}
+  *entries(){if(this.kind==='sale'&&typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveHasSaleBook(this.s,this.g)){yield*GPU_SIM.liveSaleEntries(this.s,this.g,true);return;}for(const[w,x]of this.kind==='sale'?storageOfferOwners(this.s,this.g):this.s._owners||[])if(x[this.kind][this.g]!==undefined)yield[w&&w.household?w.head||w:w,x[this.kind][this.g]];}
   *keys(){for(const[w]of this.entries())yield w;}
   *values(){for(const[,v]of this.entries())yield v;}
   [Symbol.iterator](){return this.entries();}
@@ -6300,12 +6876,12 @@ function ownersRetire(){if(!W.households)return;let road=null;
     s.storage.forget(h);};
   for(const h of W.households.values()){
     if(h.members.size){
-      for(let si=0;si<W.settlements.length;si++){const s=W.settlements[si],x=s._owners?.get(h);if(!x||!s.storage||!commodityActive(s)||s.storage.holds(h)||!ownerRecordEmpty(s,x))continue;
+      for(let si=0;si<W.settlements.length;si++){const s=W.settlements[si],x=s._owners?.get(h);if(!x||!s.storage||!commodityActive(s)||s.storage.holds(h)||(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveHasHeld(s,h))||!ownerRecordEmpty(s,x))continue;
         let here=false;for(const p of h.members)if(!p.dead&&(p.si===si||p.si<0)){here=true;break;}if(!here&&!onRoad(h))drop(s,h);}
       continue;}
     if(OWNERS_RETIRED.has(h)||!Array.isArray(h.successors)||onRoad(h))continue; // his load comes to his name where it is laid down
-    if(h.successors.length){let late=false;for(const s of W.settlements){const x=s._owners?.get(h);if(s.storage&&s.storage.holds(h)||x&&!ownerRecordEmpty(s,x)){late=true;break;}}if(late)transferOwnership(h,h.successors);}
-    let empty=true;for(const s of W.settlements){const x=s._owners?.get(h);if(s.storage&&(!commodityActive(s)||s.storage.holds(h))||x&&!ownerRecordEmpty(s,x)){empty=false;break;}}if(!empty)continue;
+    if(h.successors.length){let late=false;for(const s of W.settlements){const x=s._owners?.get(h);if(s.storage&&(s.storage.holds(h)||(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveHasHeld(s,h)))||x&&!ownerRecordEmpty(s,x)){late=true;break;}}if(late)transferOwnership(h,h.successors);}
+    let empty=true;for(const s of W.settlements){const x=s._owners?.get(h);if(s.storage&&(!commodityActive(s)||s.storage.holds(h)||(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveHasHeld(s,h)))||x&&!ownerRecordEmpty(s,x)){empty=false;break;}}if(!empty)continue;
     for(const s of W.settlements)drop(s,h);OWNERS_RETIRED.add(h);}}
 function housingEligible(b,h){return b.abbey?b.abbey===((h.abbey!=null||h.corrodian!=null)?'abbey:'+(h.abbey??h.corrodian):null):h.abbey==null;}
 function housingSlots(b){return Math.max(0,capOf(b)-learningHouseholdSlots(b));}
@@ -6381,7 +6957,7 @@ function hireMen(a,k){ // sell-swords: their own tongue, their own names
     const p={id:PID++,sx:'m',b:day()-(20+frand()*18)*360,si:-1,home:-1,fam:-1,sk:new Float32Array(9),sp:null,tr:'soldier',fed:0,lb:-9999,merc:c,g:G.g,e:G.e,hair:hairDraw(c)};
     p.gn=givenPick(c,'m',null);p.sur=X?(frand()<0.5?X.patr(givenPick(c,'m',null)):X.nick[['tall','strong','bold','dark','red','young','quick','stout'][Math.floor(frand()*8)]]):'';
     p.sk[KA]=0.35+frand()*0.45;p.sk[KRi]=frand()*0.7;if(p.sk[KRi]>=0.45)a.horses=(a.horses||0)+1;a.men.push(p);}} // a sell-sword who rides brings his own horse
-function sendHome(p){const s=p.merc?null:W.settlements[p.home];if(!s||!s.folk){dropPerson(p);return;}p.si=p.home;s.folk.push(p);invalidateFolkIndex();}
+function sendHome(p){const s=p.merc?null:W.settlements[p.home];if(!s||!s.folk){dropPerson(p);return;}p.si=p.home;s.folk.push(p);if(W._folkIndex)W._folkIndex.set(p.id,p);invalidateFolkIndex(s,true);}
 function rollLiving(a){ // a man who died away from the host (an outlaw cut down with his band, say) is struck off its roll; the host's numbers stand, and the muster makes up the roll
   const M=a.men;if(!M||!M.some(p=>p.dead))return;let j=0;for(const p of M)if(!p.dead)M[j++]=p;M.length=j;}
 function musterSync(a){ // the roll follows the host's numbers: the released go home, the rest of the missing are dead
@@ -6398,7 +6974,7 @@ function musterSync(a){ // the roll follows the host's numbers: the released go 
    realm's scale (750 map metres), are away from home while they go, and can be met on the road. */
 const WALK_MPD=750;
 function journey(p,from,to,why){ // p leaves `from` (already off its roll) and joins `to` when it arrives
-  if(!W.settlements[from]||!W.settlements[to]){if(W.settlements[to]){p.si=to;W.settlements[to].folk.push(p);invalidateFolkIndex();}return;}
+  if(!W.settlements[from]||!W.settlements[to]){if(W.settlements[to]){p.si=to;W.settlements[to].folk.push(p);if(W._folkIndex)W._folkIndex.set(p.id,p);invalidateFolkIndex(W.settlements[to],true);}return;}
   if(typeof freedomLeave==='function')freedomLeave(p,from,to,why);departHousehold(p,from,to,why);const r=from>=0&&to>=0?route(from,to):null,A=W.settlements[from],Bt=W.settlements[to];
   const poly=r?r.poly:[{x:A.pos.x,z:A.pos.z},{x:Bt.pos.x,z:Bt.pos.z}],len=r?r.len:dist2d(A.pos.x,A.pos.z,Bt.pos.x,Bt.pos.z);
   p.si=-1;(W.travellers||(W.travellers=[])).push({p,from,to,why,poly,len,depart:day(),arrive:day()+Math.max(0.3,len/WALK_MPD)});}
@@ -6422,7 +6998,7 @@ function tickTravel(){ // arrivals: the traveller takes their place in the new t
   const T=W.travellers;if(!T||!T.length)return;const d=day();
   for(let i=T.length-1;i>=0;i--){const t=T[i];if(t.p.dead){T.splice(i,1);continue;}
     if(t.errand){if(d>=t.arrive)T.splice(i,1);continue;} // an errand ends where it began; they never left the roll
-    if(d>=t.arrive){const s=W.settlements[t.to];T.splice(i,1);if(!s){dropPerson(t.p);continue;}t.p.si=t.to;(s.folk||(s.folk=[])).push(t.p);invalidateFolkIndex();arriveHousehold(t.p,t.from,t.to);
+    if(d>=t.arrive){const s=W.settlements[t.to];T.splice(i,1);if(!s){dropPerson(t.p);continue;}t.p.si=t.to;(s.folk||(s.folk=[])).push(t.p);if(W._folkIndex)W._folkIndex.set(t.p.id,t.p);invalidateFolkIndex(s,true);arriveHousehold(t.p,t.from,t.to);
       const o=W.settlements[t.from];if(o&&o.cult&&s.cult)speakers(s,o.cult,1);}}} // the incomer brings their own speech
 /* the tongues of a place: a mix of speakers that shifts as people come and go and as lords hold it; the majority is the place's tongue */
 function tongueMix(s){if(!s.tg){s.tg={};if(s.cult)s.tg[s.cult]=1;}return s.tg;}
@@ -6610,15 +7186,29 @@ function renderTravellers(){
     if(cam.follow&&cam.follow.pid===t.p.id)cam.follow.pos={x,z,y};setInst(G.travMesh,k,x,y,z,ry,sc,sc,sc);setInst(G.travKit,k,x,y,z,ry,sc,sc,sc);G.travMesh.setColorAt(k,C1.setHex(t.lord!==undefined?W.houses[t.lord]?.sigilHue[0]||0x5a6a7a:t.why==='bride'?0xc9a0a0:t.why==='migrant'?0x7a6448:t.why==='market'?0x8a7a3a:t.why==='kin'?0xa0708a:t.why==='pilgrim'?0xe8e0d0:0x5a6a7a));G.travIdx[k]=t;k++;}
   G.travMesh.count=G.travKit.count=k;G.travMesh.instanceMatrix.needsUpdate=G.travKit.instanceMatrix.needsUpdate=true;if(G.travMesh.instanceColor)G.travMesh.instanceColor.needsUpdate=true;}
 /* ---------------- the town's streets as a walking graph, and the walkers who use it ---------------- */
+const STREET_GRAPH_COMPOUND_CACHE=new WeakMap();
 function streetGraph(s,compoundId=null){ // nodes at the street points; streets that meet (or nearly) are joined
-  const circuits=fortCircuits(s),fortKey=circuits.map(c=>[c.wallR,c.razed?1:0,Math.floor(wallProg(c)*100),c.wallDmg?wallDamage(c):0].join(',')).join(';');
-  const key=(W.roads||[]).length+':'+(s.lake?1:0)+':'+(s.streets||[]).length+':'+(s.streets||[]).reduce((t,st)=>t+(st.pts?st.pts.length:0)*4+(st.hidden?1:0)+(st.gone?2:0),0)+':'+fortKey+':'+(s._gateTrafficVersion||0)+(s.wallSections?.length?':'+JSON.stringify(s.wallSections.map(w=>[w.pts,w.gates,w.damage,w.razed])):'');
+  const circuits=fortCircuits(s);
+  let fk='';for(let ci=0;ci<circuits.length;ci++){const c=circuits[ci];if(ci)fk+=';';fk+=c.wallR+','+(c.razed?1:0)+','+Math.floor(wallProg(c)*100)+','+(c.wallDmg?wallDamage(c):0);}
+  const sts=s.streets||[];let stSum=0;for(let si=0;si<sts.length;si++){const st=sts[si];stSum+=(st.pts?st.pts.length:0)*4+(st.hidden?1:0)+(st.gone?2:0);}
+  let wsHash=0;const ws=s.wallSections;
+  if(ws?.length){
+    wsHash=2166136261^ws.length;const mx=v=>{wsHash=Math.imul(wsHash^(v|0),16777619)>>>0;};
+    for(let wi=0;wi<ws.length;wi++){
+      const w=ws[wi];mx(w.razed?1:0);mx(Math.round((w.damage||0)*1000));
+      const pts=w.pts;if(pts){mx(pts.length);for(let k=0;k<pts.length;k++){mx(Math.round((pts[k].x||0)*16));mx(Math.round((pts[k].z||0)*16));}}else mx(-1);
+      const gs=w.gates;if(gs){mx(gs.length);for(let k=0;k<gs.length;k++){const g=gs[k];mx(Math.round((g.x||0)*16));mx(Math.round((g.z||0)*16));mx(Math.round((g.w||0)*16));mx(g.open===false?0:1);}}else mx(-1);
+    }
+  }
+  const key=(W.roads||[]).length+':'+(s.lake?1:0)+':'+sts.length+':'+stSum+':'+fk+':'+(s._gateTrafficVersion||0)+(ws?.length?':'+ws.length+':'+wsHash:'');
   if(!compoundId&&s._sg&&s._sg.key===key)return s._sg;
+  const cm=compoundId&&typeof STREET_GRAPH_COMPOUND_CACHE!=='undefined'?STREET_GRAPH_COMPOUND_CACHE.get(s):null;
+  if(cm){const cg=cm.get(compoundId);if(cg&&cg.key===key)return cg;}
   const fortLocal=streetGraphFortContext(s,circuits);
   const accessClear=(a,b)=>fortLocal?roadAccessClear(s,a,b,fortLocal):roadAccessClear(s,a,b);
-  const N=[],adj=[],H=new Map(),cell=6,hk=(x,z)=>Math.floor(x/cell)+','+Math.floor(z/cell);
-  const node=(x,z,st)=>{const k0=Math.floor(x/cell),k1=Math.floor(z/cell);for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){const L=H.get((k0+a)+','+(k1+b));if(L)for(const i of L)if(dist2d(N[i].x,N[i].z,x,z)<4&&accessClear(N[i],{x,z}))return i;}
-    const i=N.length;N.push({x,z,st});adj.push([]);const h=hk(x,z);(H.get(h)||H.set(h,[]).get(h)).push(i);return i;};
+  const N=[],adj=[],H=new Map(),HI=new Map(),cell=6;
+  const node=(x,z,st)=>{const k0=Math.floor(x/cell),k1=Math.floor(z/cell);for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){const L=HI.get((k0+a)*100003+(k1+b));if(L)for(let li=0;li<L.length;li++){const i=L[li];if(dist2d(N[i].x,N[i].z,x,z)<4&&accessClear(N[i],{x,z}))return i;}}
+    const i=N.length;N.push({x,z,st});adj.push([]);const h=k0+','+k1,hi=k0*100003+k1;let L=HI.get(hi);if(!L){L=[];HI.set(hi,L);H.set(h,L);}L.push(i);return i;};
   const link=(a,b)=>{if(a===b||!accessClear(N[a],N[b]))return;const d=dist2d(N[a].x,N[a].z,N[b].x,N[b].z);adj[a].push([b,d]);adj[b].push([a,d]);};
   const ends=[];
   for(const st of s.streets||[]){if(st.hidden||st.gone||st.planQ||st.kind==='edge'||st.compoundPrivate&&st.compoundPrivate!==compoundId||!st.pts||st.pts.length<2)continue;for(const run of fortLocal?fortStreetRuns(s,st,fortLocal):fortStreetRuns(s,st)){const P=resample(run,7,st.kind==='quay'||!!st.serviceAccess);let prev=-1;
@@ -6627,9 +7217,15 @@ function streetGraph(s,compoundId=null){ // nodes at the street points; streets 
     for(const i of near){if(N[i].st===E.st)continue;const d=dist2d(N[i].x,N[i].z,E.x,E.z);if(d<bd&&accessClear(E,N[i])){bd=d;b=i;}}if(b>=0)link(e,b);} // T-junctions
   let root=-1,bd=90;for(let i=0;i<N.length;i++)if(!N[i].st.castlePath){const d=dist2d(N[i].x,N[i].z,s.pos.x,s.pos.z);if(d<bd&&accessClear(s.pos,N[i])){root=i;bd=d;}}
   const todo=root<0?[]:[root];if(root>=0)N[root].access=true;for(let k=0;k<todo.length;k++)for(const [j]of adj[todo[k]])if(!N[j].access){N[j].access=true;todo.push(j);}
-  const graph={key,N,adj,H};if(!compoundId&&!(typeof QUERY_LAND_VALUES!=='undefined'&&QUERY_LAND_VALUES)&&Object.isExtensible(s))s._sg=graph;return graph;}
+  const graph={key,N,adj,H,HI};
+  if(!(typeof QUERY_LAND_VALUES!=='undefined'&&QUERY_LAND_VALUES)){
+    if(!compoundId&&Object.isExtensible(s))s._sg=graph;
+    else if(compoundId&&typeof STREET_GRAPH_COMPOUND_CACHE!=='undefined'){let m=STREET_GRAPH_COMPOUND_CACHE.get(s);if(!m)STREET_GRAPH_COMPOUND_CACHE.set(s,m=new Map());if(m.size>64)m.clear();m.set(compoundId,graph);}
+  }
+  return graph;}
 function streetAccessAt(s,p,g=streetGraph(s)){
-  const x=Math.floor(p.x/6),z=Math.floor(p.z/6);for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++)for(const i of g.H.get((x+a)+','+(z+b))||[]){const q=g.N[i];if(q.access&&dist2d(p.x,p.z,q.x,q.z)<12&&roadAccessClear(s,p,q))return true;}
+  const x=Math.floor(p.x/6),z=Math.floor(p.z/6),hi=g.HI;
+  for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++){const L=hi?hi.get((x+a)*100003+(z+b)):g.H.get((x+a)+','+(z+b));if(!L)continue;for(let li=0;li<L.length;li++){const q=g.N[L[li]];if(q.access&&dist2d(p.x,p.z,q.x,q.z)<12&&roadAccessClear(s,p,q))return true;}}
   return false;
 }
 function frontageAccess(s,c,g=streetGraph(s)){ // g: the street graph, from a caller that holds it
@@ -7428,9 +8024,41 @@ function keepToBank(P0){ // a road never meets a river at too shallow an angle: 
     if(!hubs.some(h=>dist2d(q.x,q.z,h.m.x,h.m.z)<h.far))continue;const a=out[k-1],b=out[k+1];out[k]={x:q.x*0.5+(a.x+b.x)*0.25,z:q.z*0.5+(a.z+b.z)*0.25};}
   return out.map(q=>q.fix?{x:q.x,z:q.z}:q);
 }
+const RIV_DENSE=new WeakMap();
+function riverDenseGet(H){
+  const cells=H.historyCells;let D=RIV_DENSE.get(H);
+  if(!D||D.n!==cells.size){
+    let i0=1e9,i1=-1e9,j0=1e9,j1=-1e9;
+    for(const k of cells.keys()){const i=Math.round(k/100003),j=k-i*100003;if(i<i0)i0=i;if(i>i1)i1=i;if(j<j0)j0=j;if(j>j1)j1=j;}
+    const w=i1>=i0?i1-i0+1:0,h=j1>=j0?j1-j0+1:0;
+    if(w>0&&h>0&&w*h<=65536){
+      const arr=new Array(w*h).fill(null);
+      for(const[k,list]of cells){const i=Math.round(k/100003),j=k-i*100003;arr[(i-i0)*h+(j-j0)]=list;}
+      D={n:cells.size,i0,i1,j0,j1,h,arr};
+    }else D={n:cells.size,arr:null};
+    RIV_DENSE.set(H,D);
+  }
+  return D;
+}
+function riverCellsEmpty(x0,x1,z0,z1){
+  const H=W.rivHash;if(!H)return true;
+  const cs=H.near.cell,D=riverDenseGet(H);if(!D.arr)return false;
+  const ia=Math.floor((x0-1)/cs),ib=Math.floor((x1+1)/cs),ja=Math.floor((z0-1)/cs),jb=Math.floor((z1+1)/cs);
+  if(ib<D.i0||ia>D.i1||jb<D.j0||ja>D.j1)return true;
+  const iMin=ia<D.i0?D.i0:ia,iMax=ib>D.i1?D.i1:ib,jMin=ja<D.j0?D.j0:ja,jMax=jb>D.j1?D.j1:jb,arr=D.arr,dh=D.h,di0=D.i0,dj0=D.j0;
+  for(let i=iMin;i<=iMax;i++){const row=(i-di0)*dh-dj0;for(let j=jMin;j<=jMax;j++)if(arr[row+j])return false;}
+  return true;
+}
 function riverAt(x,z,pad){ // the river segment under (x,z), if any: the cells near(x,z,1) would list, in its order, without building the list
-  const H=W.rivHash,cs=H.near.cell,cells=H.historyCells,i1=Math.floor((x+1)/cs),j1=Math.floor((z+1)/cs);
-  for(let i=Math.floor((x-1)/cs);i<=i1;i++)for(let j=Math.floor((z-1)/cs);j<=j1;j++){const list=cells.get(i*100003+j);if(list)for(const o of list)if(segDist(x,z,o.a,o.b)<o.hw+pad)return o;}
+  const H=W.rivHash,cs=H.near.cell,cells=H.historyCells,D=typeof riverDenseGet==='function'?riverDenseGet(H):null;
+  const ia=Math.floor((x-1)/cs),ib=Math.floor((x+1)/cs),ja=Math.floor((z-1)/cs),jb=Math.floor((z+1)/cs);
+  if(D&&D.arr){
+    if(ib<D.i0||ia>D.i1||jb<D.j0||ja>D.j1)return null;
+    const iMin=ia<D.i0?D.i0:ia,iMax=ib>D.i1?D.i1:ib,jMin=ja<D.j0?D.j0:ja,jMax=jb>D.j1?D.j1:jb,arr=D.arr,dh=D.h,di0=D.i0,dj0=D.j0;
+    for(let i=iMin;i<=iMax;i++){const row=(i-di0)*dh-dj0;for(let j=jMin;j<=jMax;j++){const list=arr[row+j];if(list)for(let k=0;k<list.length;k++){const o=list[k];if(segDist(x,z,o.a,o.b)<o.hw+pad)return o;}}}
+    return null;
+  }
+  for(let i=ia;i<=ib;i++)for(let j=ja;j<=jb;j++){const list=cells.get(i*100003+j);if(list)for(const o of list)if(segDist(x,z,o.a,o.b)<o.hw+pad)return o;}
   return null;
 }
 function riverPolygonDifference(P,F){ // subtract a convex channel footprint, keeping the land outside it
@@ -8902,11 +9530,16 @@ function castleFoundationTick(q){
   if(q.dead)return;
   const s=W.settlements[q.si],hi=q.payer;if(!s||s.owner!==hi||!castleFoundationAuthority(s,hi)||casKeep(s)||casRing(s)){q.dead=true;if(s)emit(hi>0?'house':'trade',3,s.pos,`The first castle works at ${s.name} are abandoned: the patron no longer holds its seat, or a castle already stands there.`);return;}
   const stall=reason=>{if(q.reason!==reason){const why={exile:'its patron is in exile',siege:'the place is besieged','site-obstructed':'the surveyed ground or approach is no longer clear',funds:'its patron cannot pay the next day',materials:'the timber or stone is not yet secured',workers:'there are no workers to hire'}[reason];emit(hi>0?'house':'trade',2,s.pos,`The first castle works at ${s.name} wait: ${why}.`);}q.stalled=true;q.reason=reason;},payer=purseAcct(hi);if(hi>0&&W.houses[hi].exiled){stall('exile');return;}if(s.siegeBy){stall('siege');return;}
-  if(!castleFoundationSite(s,q.spec,q.site)){stall('site-obstructed');return;}
+  const fGeo=typeof GPU_SIM!=='undefined'?GPU_SIM.fabricGeoSig(s):null,pvc=typeof PROJECT_VAL_CACHE!=='undefined'?PROJECT_VAL_CACHE:null;
+  if(!(fGeo&&pvc&&pvc.get(q)===fGeo)){
+    if(!castleFoundationSite(s,q.spec,q.site)){if(pvc)pvc.delete(q);stall('site-obstructed');return;}
+    if(fGeo&&pvc)pvc.set(q,fGeo);
+  }
   const rate=q.labour/q.days,share=Math.min(1,Math.max(0,q.days-q.worked))*rate;if(means(payer)<share){stall('funds');return;}
   if(!constructionProjectMaterials(q,s,payer,{workReserve:share})){stall('materials');return;}
   const progress=constructionProjectPaidWork(q,s,payer,'castle works',{share:Math.min(1,Math.max(0,q.days-q.worked)),fullPayTolerance:1e-9});if(!progress.complete&&!progress.paid){stall(progress.reason||'workers');return;}
   q.stalled=false;q.reason=null;if(q.worked<q.days)return;
+  if(!castleFoundationSite(s,q.spec,q.site)){if(pvc)pvc.delete(q);stall('site-obstructed');return;}
   const b=s._lay.live.keepFoundation(q.site);if(!b){stall('site-obstructed');return;}markOccupiedGround(s,castleFoundationGround(q.site).polys);q.dead=true;bindPropertyRights(s);syncLive(s);if(typeof compoundEnsure==='function'&&b.idx!=null)castleCompound(s);
   emit(hi>0?'house':'trade',5,b,`${hi>0?W.houses[hi].name:'The crown'} completes the first ${q.spec.timber?'timber':'stone'} keep and palisaded yard at ${s.name}.`);
 }
@@ -9473,7 +10106,7 @@ function churchFabricProposal(s,b,n){if(fabricPending(b))return null;const abbey
 function tickChurches(){ // daily decisions; gifts are the annual customary quantity spread through the year
   const ad=AD();for(const s of W.settlements){if(!s._lay?.live)continue;const T=s.buildings.filter(b=>b.arch==='temple'&&b.state==='sound'&&!b.removed&&!b.abbey);if(!T.length)continue;
     const wt=b=>b.castle?0.15:b.friary?0.4:b.cathedral?1.6:1,tot=T.reduce((v,b)=>v+wt(b),0),lord=lordAcct(s);for(const b of T){const ch=chOf(b);ch.cong=Math.round(s.pop*wt(b)/tot);}
-    let gifts=0;const cap=s.pop*0.01/360;for(const p of heads_(s,h=>means(h)>40))if(gifts<cap){const g=Math.min(0.6/360,(means(p)-40)*0.015/360,cap-gifts);for(const b of T)gifts+=transfer(p,b,g*wt(b)/tot,'church gifts',s);}
+    let gifts=0;const cap=s.pop*0.01/360;for(const hh of householdsOf(s)){const p=hh.head;if(!p||p.dead||p.role)continue;const pw=hh.assets?.w||0;if(!(pw>40))continue;if(gifts<cap){const g=Math.min(0.6/360,(pw-40)*0.015/360,cap-gifts);for(const b of T)gifts+=transfer(p,b,g*wt(b)/tot,'church gifts',s);}else break;}
     for(const b of T){const ch=chOf(b);if(!(lord?.exiled)){const spare=Math.max(0,means(lord)-hostTarget(s.owner)*6),g=Math.min(30/360,spare*0.0015/360*(b.castle||b.cathedral?2:1)*wt(b)/tot*T.length);if(g>0)transfer(lord,b,g,'church gifts',s);}
       if(fabricPending(b))continue;const n=chNext(s,b,ch,ad);ch.next=n;if(n){const q=churchFabricProposal(s,b,n);if(!q&&['long','tower','aisle','trans'].includes(n.k)){const alt=chNext(s,b,ch,ad,false);if(alt)churchFabricProposal(s,b,alt);}}else if(ch.fund>60){purchase(s,'grain',b,(ch.fund-60)/Math.max(1e-6,price(s,'grain')));giveFood(s,'grain',purchase.got,b);}
     }
@@ -10705,8 +11338,21 @@ function occupiedGroundCells(P){ // exact intersections with the native CELL-wid
   let strips=!!N&&occupiedGroundBoxMayHit===N.occupiedGroundBoxMayHit&&inPolyXZ===N.inPolyXZ&&segSegDist===N.segSegDist&&segDist===N.segDist&&toCell===N.toCell&&cellX===N.cellX&&cellZ===N.cellZ&&cIdx===N.cIdx&&clamp===N.clamp&&Array.isArray(P)&&!Object.getOwnPropertyDescriptor(P,Symbol.iterator)&&!Object.getOwnPropertyDescriptor(P,'some')&&Object.getPrototypeOf(P)===N.array&&Object.getOwnPropertyDescriptor(N.array,'some')?.value===N.some&&Object.getOwnPropertyDescriptor(N.array,Symbol.iterator)?.value===N.iterator&&Number.isInteger(GRID)&&GRID>0&&Number.isFinite(CELL)&&CELL>=1&&Number.isFinite(SIZE)&&SIZE>0&&SIZE<=limit&&SIZE/2+CELL/2<=limit&&Math.abs((GRID-1)*CELL-SIZE/2)+CELL/2<=limit,pi=0;
   for(const q of P){x0=Math.min(x0,q.x);x1=Math.max(x1,q.x);z0=Math.min(z0,q.z);z1=Math.max(z1,q.z);
     if(strips){const item=Object.getOwnPropertyDescriptor(P,pi),x=Object.getOwnPropertyDescriptor(q,'x'),z=Object.getOwnPropertyDescriptor(q,'z');if(!item||item.value!==q||!x||!z||!Number.isFinite(x.value)||!Number.isFinite(z.value)||Math.abs(x.value)>limit||Math.abs(z.value)>limit)strips=false;}pi++;}
-  const half=CELL/2,c0=toCell(x0-half),c1=toCell(x1+half),r0=toCell(z0-half),r1=toCell(z1+half),hit=(cx,cz)=>{const ax=cellX(cx)-half,bx=cellX(cx)+half,az=cellZ(cz)-half,bz=cellZ(cz)+half;
-    if(strips?x1+1<ax||bx+1<x0||z1+1<az||bz+1<z0:!occupiedGroundBoxMayHit(P,ax,bx,az,bz))return false;const C=[[ax,az],[bx,az],[bx,bz],[ax,bz]];
+  const half=CELL/2,c0=toCell(x0-half),c1=toCell(x1+half),r0=toCell(z0-half),r1=toCell(z1+half),nP=P.length;
+  const u0={x:0,z:0},u1={x:0,z:0},u2={x:0,z:0},u3={x:0,z:0};
+  const hit=(cx,cz)=>{const ax=cellX(cx)-half,bx=cellX(cx)+half,az=cellZ(cz)-half,bz=cellZ(cz)+half;
+    if(strips){
+      if(x1+1<ax||bx+1<x0||z1+1<az||bz+1<z0)return false;
+      if(inPolyXZ(P,ax,az)||inPolyXZ(P,bx,az)||inPolyXZ(P,bx,bz)||inPolyXZ(P,ax,bz))return true;
+      for(let k=0;k<nP;k++){const q=P[k];if(q.x>=ax&&q.x<=bx&&q.z>=az&&q.z<=bz)return true;}
+      u0.x=ax;u0.z=az;u1.x=bx;u1.z=az;u2.x=bx;u2.z=bz;u3.x=ax;u3.z=bz;
+      const axM=ax-0.02,bxM=bx+0.02,azM=az-0.02,bzM=bz+0.02;
+      for(let k=0;k<nP;k++){const a=P[k],b=P[k+1<nP?k+1:0];
+        if((a.x<axM&&b.x<axM)||(a.x>bxM&&b.x>bxM)||(a.z<azM&&b.z<azM)||(a.z>bzM&&b.z>bzM))continue;
+        if(segSegDist(a,b,u0,u1)<0.01||segSegDist(a,b,u1,u2)<0.01||segSegDist(a,b,u2,u3)<0.01||segSegDist(a,b,u3,u0)<0.01)return true;}
+      return false;
+    }
+    if(!occupiedGroundBoxMayHit(P,ax,bx,az,bz))return false;const C=[[ax,az],[bx,az],[bx,bz],[ax,bz]];
     if(C.some(([x,z])=>inPolyXZ(P,x,z))||P.some(q=>q.x>=ax&&q.x<=bx&&q.z>=az&&q.z<=bz))return true;
     for(let k=0;k<P.length;k++){const a=P[k],b=P[(k+1)%P.length];for(let j=0;j<4;j++){const u={x:C[j][0],z:C[j][1]},v={x:C[(j+1)%4][0],z:C[(j+1)%4][1]};if(segSegDist(a,b,u,v)<0.01)return true;}}return false;};
   for(let cz=Math.max(0,r0);cz<=Math.min(GRID-1,r1);cz++){let lo=Math.max(0,c0),hi=Math.min(GRID-1,c1);
@@ -10729,9 +11375,9 @@ function occupiedGroundAreas(cells){ // the same 15 m survey points refreshArea 
   }return areas;
 }
 function occupiedGroundFields(cells){ // actual current Voronoi parcels touched by any claimed native raster cell
-  const fields=new Set(),polys=new Map(),half=CELL/2;if(!W.land?.F)return fields;
+  const fields=new Set(),polys=new Map(),half=CELL/2,hasGpuPoly=typeof GPU_SIM!=='undefined'&&typeof GPU_SIM.getFieldPolyMetric==='function';if(!W.land?.F)return fields;
   for(const c of new Set(cells)){const x=cellX(c%GRID),z=cellZ((c/GRID)|0),P=[{x:x-half,z:z-half},{x:x+half,z:z-half},{x:x+half,z:z+half},{x:x-half,z:z+half}],ci=Math.floor((x+SIZE/2)/FG),cj=Math.floor((z+SIZE/2)/FG);
-    for(let j=Math.max(0,cj-2);j<=Math.min(FN-1,cj+2);j++)for(let i=Math.max(0,ci-2);i<=Math.min(FN-1,ci+2);i++){const f=W.land.F[j*FN+i];if(!f||fields.has(f))continue;let poly=polys.get(f);if(!poly){poly=computeFurlongPoly(f);polys.set(f,poly);}if(occupiedGroundBoxMayHit(poly,x-half,x+half,z-half,z+half)&&graveyardPolygonsOverlap(P,poly))fields.add(f);}
+    for(let j=Math.max(0,cj-2);j<=Math.min(FN-1,cj+2);j++)for(let i=Math.max(0,ci-2);i<=Math.min(FN-1,ci+2);i++){const f=W.land.F[j*FN+i];if(!f||fields.has(f))continue;let poly=polys.get(f);if(!poly){poly=hasGpuPoly?GPU_SIM.getFieldPolyMetric(f).poly:computeFurlongPoly(f);polys.set(f,poly);}if(occupiedGroundBoxMayHit(poly,x-half,x+half,z-half,z+half)&&graveyardPolygonsOverlap(P,poly))fields.add(f);}
   }return fields;
 }
 function markOccupiedGround(s,polys){ // reserve actual ground and clear only trees inside its surveyed boundaries
@@ -12771,14 +13417,34 @@ function tickEnvoys(){const E=W.envoys;if(!E)return;for(let i=E.length-1;i>=0;i-
 
 function tickProjects(){ // daily: the works go forward as far as they are paid for
   const L=W.projects;if(!L||!L.length)return;
-  const n0=L.length,st0=L.map(q=>!!q.stalled).join(),batch=new Map(),prevBatch=globalThis.BUILD_WORKS_BATCH;globalThis.BUILD_WORKS_BATCH=batch;
-  try{for(let i=L.length-1;i>=0;i--){const q=L[i];
-    if(q.type==='equipment'){technologyEquipmentTick(q);if(q.dead){batch.delete(W.settlements[q.si]);L.splice(i,1);G.ordersDirty=true;}continue;}
-    if(q.type==='fabric'){fabricProjectTick(q);if(q.dead){batch.delete(W.settlements[q.si]);L.splice(i,1);G.ordersDirty=true;}continue;}
-    if(q.type==='compound'){compoundProjectTick(q);if(q.dead){batch.delete(W.settlements[q.si]);L.splice(i,1);G.ordersDirty=true;}continue;}
-    if(q.type==='castle'){castleFoundationTick(q);if(q.dead){batch.delete(W.settlements[q.si]);if(q.compoundId){const C=compoundOf(W.settlements[q.si],q.compoundId);if(C)C.stage=C.components.length?'standing':'empty';}L.splice(i,1);G.ordersDirty=true;}continue;}
-    if(q.type==='storage'){storageProjectTick(q);if(q.dead){batch.delete(W.settlements[q.si]);L.splice(i,1);G.ordersDirty=true;}continue;}
-    if(q.type==='road'||q.type==='pave'){roadProjectTick(q);if(q.dead){batch.clear();L.splice(i,1);G.ordersDirty=true;}
+  const n0=L.length,prevBatch=globalThis.BUILD_WORKS_BATCH,batch=prevBatch||new Map();globalThis.BUILD_WORKS_BATCH=batch;const prevDeferH=batch.deferH;batch.deferH=true;
+  let stallChanged=false;
+  const S=W.settlements.length,liveGpu=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive;
+  const fgArr=new Array(S),pxTArr=new Float64Array(S),pxSArr=new Float64Array(S),saleT=new Int8Array(S),saleS=new Int8Array(S),emptyOther=new Set();
+  const projCtx={
+    liveGpu,
+    fGeo(si,s){if(!s||s.siegeBy||typeof GPU_SIM==='undefined')return null;let v=fgArr[si];if(v===undefined)v=fgArr[si]=GPU_SIM.fabricGeoSig(s);return v;},
+    pxT(si,s){let v=pxTArr[si];if(!v)v=pxTArr[si]=price(s,'timber');return v;},
+    pxS(si,s){let v=pxSArr[si];if(!v)v=pxSArr[si]=price(s,'stone');return v;},
+    hasSale(si,s,g){
+      if(!commodityActive(s))return true;
+      if(g==='timber'){let v=saleT[si];if(v===0)v=saleT[si]=GPU_SIM.liveHasAnySale(s,'timber')?1:-1;return v>0;}
+      if(g==='stone'){let v=saleS[si];if(v===0)v=saleS[si]=GPU_SIM.liveHasAnySale(s,'stone')?1:-1;return v>0;}
+      return !emptyOther.has(si+':'+g)&&GPU_SIM.liveHasAnySale(s,g);
+    },
+    markEmpty(si,g){if(g==='timber')saleT[si]=-1;else if(g==='stone')saleS[si]=-1;else emptyOther.add(si+':'+g);},
+    hasOwn(s,payer,g){if(!commodityActive(s))return true;const pOwn=accountOwner(payer);if(g==='timber'&&GPU_SIM.liveHasSlot(s,pOwn))return GPU_SIM.liveGetHeld(s,pOwn,'timber')>0||GPU_SIM.liveGetSale(s,pOwn,'timber')>0;return s.storage.hasGood(pOwn,g);},
+    flushIf(s,payer){const r=batch.get(s);if(!r)return;const pOwn=accountOwner(payer);if((r.hPend?.total>0&&(r.hPend.hhSet.has(payer)||r.hPend.hhSet.has(pOwn)))||(r.bPend?.total>0&&(r.bPend.hhSet.has(payer)||r.bPend.hhSet.has(pOwn)))||(r.cPend?.total>0&&(r.cPend.hhSet.has(payer)||r.cPend.hhSet.has(pOwn))))if(typeof flushBuildWorksPending==='function')flushBuildWorksPending(s,r);},
+    clearTown(si){if(si>=0&&si<S){fgArr[si]=undefined;saleT[si]=0;saleS[si]=0;}},
+  };
+  const fOne=s=>{if(typeof flushBuildWorksPending==='function')flushBuildWorksPending(s);},fAll=()=>{if(typeof flushAllBuildWorksPending==='function')flushAllBuildWorksPending();};
+  try{for(let i=L.length-1;i>=0;i--){const q=L[i],wasSt=!!q.stalled;
+    if(q.type==='equipment'){technologyEquipmentTick(q,projCtx);if(!!q.stalled!==wasSt)stallChanged=true;if(q.dead){fOne(W.settlements[q.si]);batch.delete(W.settlements[q.si]);projCtx.clearTown(q.si);L.splice(i,1);G.ordersDirty=true;}continue;}
+    if(q.type==='fabric'){fabricProjectTick(q,projCtx);if(!!q.stalled!==wasSt)stallChanged=true;if(q.dead){fOne(W.settlements[q.si]);batch.delete(W.settlements[q.si]);projCtx.clearTown(q.si);L.splice(i,1);G.ordersDirty=true;}continue;}
+    if(q.type==='compound'){fOne(W.settlements[q.si]);compoundProjectTick(q,projCtx);if(!!q.stalled!==wasSt)stallChanged=true;if(q.dead){fOne(W.settlements[q.si]);batch.delete(W.settlements[q.si]);projCtx.clearTown(q.si);L.splice(i,1);G.ordersDirty=true;}continue;}
+    if(q.type==='castle'){fOne(W.settlements[q.si]);castleFoundationTick(q);if(!!q.stalled!==wasSt)stallChanged=true;if(q.dead){fOne(W.settlements[q.si]);batch.delete(W.settlements[q.si]);projCtx.clearTown(q.si);if(q.compoundId){const C=compoundOf(W.settlements[q.si],q.compoundId);if(C)C.stage=C.components.length?'standing':'empty';}L.splice(i,1);G.ordersDirty=true;}continue;}
+    if(q.type==='storage'){fOne(W.settlements[q.si]);storageProjectTick(q,projCtx);if(!!q.stalled!==wasSt)stallChanged=true;if(q.dead){fOne(W.settlements[q.si]);batch.delete(W.settlements[q.si]);projCtx.clearTown(q.si);L.splice(i,1);G.ordersDirty=true;}continue;}
+    if(q.type==='road'||q.type==='pave'){fAll();roadProjectTick(q);if(!!q.stalled!==wasSt)stallChanged=true;if(q.dead){batch.clear();fgArr.fill(undefined);saleT.fill(0);saleS.fill(0);L.splice(i,1);G.ordersDirty=true;}
     }else if(q.type==='buy'){
       if(day()<q.decide)continue;L.splice(i,1);
       const f=q.f,h=W.houses[f.lord];if(!h||f.lord!==q.from){emit('crown',3,{x:f.x,z:f.z},'The land the crown bid for has changed hands; the offer lapses.');continue;}
@@ -12788,20 +13454,20 @@ function tickProjects(){ // daily: the works go forward as far as they are paid 
       W.treasury-=q.price;h.gold=(h.gold||0)+q.price;cashRecord('crown',-q.price,'Land bought',W.settlements[f.dom]);cashRecord(h,q.price,'Land sold',W.settlements[f.dom]);setLord(f,0,false);f.bought=true;refreshOverlay();
       emit('crown',4,{x:f.x,z:f.z},`${h.name} sells the crown a furlong near ${nearestPlaceName(f.x,f.z)} for ${q.price.toLocaleString()} gold; its rent now comes to the treasury.`);
     }else if(q.type==='persuade'){if(day()<q.decide)continue;L.splice(i,1);answerPersuade(q);
-    }else if(q.type==='plan'){tickPlan(q);if(q.dead){batch.clear();L.splice(i,1);G.ordersDirty=true;}
+    }else if(q.type==='plan'){fOne(W.settlements[q.si]);tickPlan(q,projCtx);if(!!q.stalled!==wasSt)stallChanged=true;if(q.dead){fAll();batch.clear();fgArr.fill(undefined);saleT.fill(0);saleS.fill(0);L.splice(i,1);G.ordersDirty=true;}
     }else if(q.type==='clear'){
       const s=W.settlements[q.si];if(!s||!s._lay){L.splice(i,1);continue;}
       if(day()<q.next)continue;q.next=day()+10+randi('sim',12); // a household at a time, as leases run out
       const left=s.buildings.filter(b=>!b.inst&&!b.removed&&b.state!=='gone'&&dist2d(b.x,b.z,q.x,q.z)<q.r).sort((a,b)=>dist2d(b.x,b.z,q.x,q.z)-dist2d(a.x,a.z,q.x,q.z));
       const payH=q.payer>0?W.houses[q.payer]:null,fund=()=>payH?(payH.gold||0):W.treasury;
-      if(left.length){const b=left[0],pay=30+40*b.tier;if(fund()<pay){if(!q.stalled){q.stalled=true;emit('crown',3,s.pos,`The clearing in ${s.name} halts: the householders will not go without their compensation.`);}continue;}
+      if(left.length){const b=left[0],pay=30+40*b.tier;if(fund()<pay){if(!q.stalled){q.stalled=true;stallChanged=true;emit('crown',3,s.pos,`The clearing in ${s.name} halts: the householders will not go without their compensation.`);}continue;}
         q.stalled=false;compensate(payH||'crown',b,s,pay);q.gone++; /* the owner compensated, the tenants given something to go */s.unrest=clamp(s.unrest+0.8,0,100);
-        b.removed=true;b.state='gone';const k=s.buildings.indexOf(b);if(k>=0)s.buildings.splice(k,1);VACANT_RESIDENTIALS.delete(s);if(b.idx!==undefined)updateBuildingInstance(b);settleParcels([b]);batch.clear();G.detDirty=true;continue;}
+        b.removed=true;b.state='gone';const k=s.buildings.indexOf(b);if(k>=0)s.buildings.splice(k,1);VACANT_RESIDENTIALS.delete(s);if(b.idx!==undefined)updateBuildingInstance(b);settleParcels([b]);fAll();batch.clear();fgArr.fill(undefined);saleT.fill(0);saleS.fill(0);G.detDirty=true;continue;}
       L.splice(i,1);s._lay.live.clear({x:q.x,z:q.z,r:q.r});syncLive(s); // all gone: the ground is laid out anew, and the town's own growth builds it up
       emit('crown',5,s.pos,`The condemned quarter of ${s.name} is down (${q.gone} houses); surveyors peg out a new street across the ground.`);
     }
-  }}finally{if(prevBatch===undefined)delete globalThis.BUILD_WORKS_BATCH;else globalThis.BUILD_WORKS_BATCH=prevBatch;}
-  if(L.length!==n0||L.map(q=>!!q.stalled).join()!==st0)G.ordersDirty=true;
+  }}finally{fAll();batch.deferH=prevDeferH;if(prevBatch===undefined)delete globalThis.BUILD_WORKS_BATCH;else globalThis.BUILD_WORKS_BATCH=prevBatch;}
+  if(L.length!==n0||stallChanged)G.ordersDirty=true;
 }
 
 function tickSovereign(){
@@ -12904,8 +13570,10 @@ function courtyardProjectComplete(q,s){
 }
 function tickCourts(){ // daily private investment; fixed paid work quantities replace the former annual instant rebuild
   if(AD()<1150)return;for(const s of W.settlements){if(s.kind==='village'||s.pop<350||!s._lay?.live?.court||s.siegeBy||!constructionCapability(s,'houseMasonry').available||(W.projects||[]).some(q=>!q.dead&&q.type==='fabric'&&q.si===W.settlements.indexOf(s)&&q.work==='consolidate'))continue;
-    const pending=fabricPendingSurvey(),minimum=constructionRecipe(s,13*11*.8*PL(),60,13*11*.04,13*11*.25),floor=minimum.labour+minimum.timber*price(s,'timber')+minimum.stone*price(s,'stone');
-    const rich=heads_(s,h=>h.bh&&!h.bh.removed&&h.bh.tier>=1&&!pending(h.bh)&&means(accountOwner(h))>floor*1.3&&accountOwner(ownerAcct(h.bh,s))===accountOwner(h)).sort((a,b)=>means(accountOwner(b))-means(accountOwner(a)));if(!rich.length)continue;
+    const minimum=constructionRecipe(s,13*11*.8*PL(),60,13*11*.04,13*11*.25),floor=minimum.labour+minimum.timber*price(s,'timber')+minimum.stone*price(s,'stone'),minW=floor*1.3;
+    const preRich=[];for(const hh of householdsOf(s)){if(!((hh.assets?.w||0)>minW))continue;const h=hh.head;if(!h||h.dead||h.role)continue;const bh=hh.assets?.bh;if(bh&&!bh.removed&&bh.tier>=1)preRich.push(h);}
+    if(!preRich.length)continue;
+    const pending=fabricPendingSurvey(),rich=preRich.filter(h=>!pending(h.bh)&&means(accountOwner(h))>minW&&accountOwner(ownerAcct(h.bh,s))===accountOwner(h)).sort((a,b)=>means(accountOwner(b))-means(accountOwner(a)));if(!rich.length)continue;
     const homes=s.buildings.filter(b=>b.state==='sound'&&!b.removed&&!b.inst&&RESID.has(b.arch)&&!['cot','court','hospital'].includes(b.arch));if(homes.length<30)continue;const vals=homes.map(propValue).sort((a,b)=>a-b),cut=vals[Math.floor(vals.length*.8)];
     for(const h of rich.slice(0,4)){const b=h.bh;if(propValue(b)<cut)continue;const P=courtPlan(s,b);if(!P||P.take.some(o=>!o.lot?.length||o._graveyard||pending(o)))continue;const D=clamp(Math.max(P.e1-P.e0,16),12,22),payer=accountOwner(h);
       for(const dd of[D,14,Math.max(11,P.e1-P.e0)]){const e0=P.e1-dd,ca=(P.a0+P.a1)/2,ce=(e0+P.e1)/2,f={x:b.x+P.tx*ca+P.nx*ce,z:b.z+P.tz*ca+P.nz*ce,w:P.a1-P.a0,d:dd,rot:P.rot};if(!courtyardPlotContains(P.take,f)||!s._lay.live.court(P.take,f,'validate'))continue;
@@ -12914,13 +13582,29 @@ function tickCourts(){ // daily private investment; fixed paid work quantities r
     }}
 }
 
-function tickPlan(q){ // the retained site, named receipts, materials and actual paid work are checked daily
-  if(q.dead)return;const s=W.settlements[q.si],PA=planProjectPayer(q),V=s&&PA&&planProjectValidate(q,s),stall=reason=>{q.stalled=true;q.status='stalled';q.reason=reason;};
+function tickPlan(q,projCtx){ // the retained site, named receipts, materials and actual paid work are checked daily
+  if(q.dead)return;const s=W.settlements[q.si],PA=planProjectPayer(q),stall=reason=>{q.stalled=true;q.status='stalled';q.reason=reason;};
+  const fGeo=s&&PA&&!s.siegeBy&&q.landPaid&&s.owner===q.payer&&(projCtx?projCtx.fGeo(q.si,s):(typeof GPU_SIM!=='undefined'?GPU_SIM.fabricGeoSig(s):null));
+  const bboxSafe=q.kind==='street'||q.kind==='quarter'||q.kind==='square';
+  let V,valFast=false;
+  const pvc=typeof PROJECT_VAL_CACHE!=='undefined'?PROJECT_VAL_CACHE:null,pv=fGeo&&pvc?pvc.get(q):null;
+  if(fGeo&&pv&&pv.payer===PA&&(!q.method||constructionCapability(s,q.method).available)&&!(q.payer>0&&(!W.houses[q.payer]||W.houses[q.payer].gone||W.houses[q.payer].exiled))&&(q.compensations||[]).every(C=>C.b.removed||C.b.state==='gone'||fabricSnapshotSame(C.b,C.before))&&(pv.geo===fGeo||(bboxSafe&&typeof GPU_SIM!=='undefined'&&GPU_SIM.checkProjectValFast(s,q,fGeo)))){V={ok:true};valFast=true;}
+  else{V=s&&PA&&planProjectValidate(q,s);if(fGeo&&pvc&&V?.ok){pvc.set(q,{geo:fGeo,payer:PA});if(bboxSafe&&typeof GPU_SIM!=='undefined')GPU_SIM.recordProjectValFast(s,q,fGeo);}else{if(pvc)pvc.delete(q);if(typeof GPU_SIM!=='undefined')GPU_SIM.clearProjectValFast(q);}}
   if(!s||!PA||V?.abandon||!Number.isFinite(q.labour)||!q.compensations){q.dead=true;q.status='abandoned';q.reason=V?.reason||'legacy-unfunded-contract';return;}
   if(!V?.ok){stall(V?.reason||'site-obstructed');return;}
   if(!q.landPaid){const ground=V.ground||storageGroundClaim(s,q,PA);if(!ground.ok){stall(ground.reason);return;}if(!storageGroundPay(q,s,PA,ground).ok){stall('ground-payment');return;}}
   if(!planProjectCompensate(q,s,PA)){stall('compensation');return;}
-  if(!constructionProjectMaterials(q,s,PA)){stall('materials');return;}const progress=constructionProjectPaidWork(q,s,PA,q.kind==='wall'?'walls':'street works');
+  if(valFast&&!q.materials&&projCtx&&projCtx.liveGpu){
+    const tNeed=(q.timber||0)-(q.timberInstalled||0),sNeed=(q.stone||0)-(q.stoneInstalled||0);
+    if((tNeed>0||sNeed>0)&&(!(tNeed>0)||(!projCtx.hasSale(q.si,s,'timber')&&!projCtx.hasOwn(s,PA,'timber')))&&(!(sNeed>0)||(!projCtx.hasSale(q.si,s,'stone')&&!projCtx.hasOwn(s,PA,'stone')))){
+      const D=s._dem||(s._dem={}),M=s._demQ||(s._demQ=new Map());let B=M.get(q);if(!B){B={};M.set(q,B);}
+      const availCash=Math.max(0,means(PA)-(q.labour||0)/Math.max(1,q.days||1));
+      if(tNeed>0){const uT=projCtx.pxT(q.si,s),wT=Math.min(tNeed,uT>0?availCash/uT:tNeed);if(wT>0){const rec=B.timber||(B.timber={dem:0,got:0}),tot=Math.max(rec.dem,rec.got+wT);if(tot>rec.dem){D.timber=(D.timber||0)+tot-rec.dem;rec.dem=tot;}}}
+      if(sNeed>0){const uS=projCtx.pxS(q.si,s),wS=Math.min(sNeed,uS>0?availCash/uS:sNeed);if(wS>0){const rec=B.stone||(B.stone={dem:0,got:0}),tot=Math.max(rec.dem,rec.got+wS);if(tot>rec.dem){D.stone=(D.stone||0)+tot-rec.dem;rec.dem=tot;}}}
+      stall('materials');return;
+    }
+  }
+  if(!constructionProjectMaterials(q,s,PA,{onEmpty:projCtx?.markEmpty?(g=>projCtx.markEmpty(q.si,g)):null})){stall('materials');return;}const progress=constructionProjectPaidWork(q,s,PA,q.kind==='wall'?'walls':'street works');
   if(!progress.paid&&!progress.complete){stall(progress.reason||'workers');return;}q.stalled=false;q.status='building';q.reason=null;G.ordersDirty=true;if(!progress.complete)return;
   const final=planProjectValidate(q,s);if(!final.ok||!s._lay.live.planSite(q,'complete')){stall(final.reason||'site-obstructed');return;}
   const L=s._lay.live,who=q.payer>0?W.houses[q.payer]:null;let t='';
@@ -12947,7 +13631,7 @@ function tickSettlers(){ // a named landlord funds a speculative roof; families 
 }
 function tickTownReuse(s){ // a changing market gives the actual owner a daily decision to pay for a refit
   if(s.siegeBy||!s._lay?.reuse)return;
-  const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,pl=PL();
+  const pending=globalThis.GROWTH_PENDING_SURVEY||(typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending),pl=PL();
   if(!s.buildings.some(b=>!b.removed&&!pending(b)&&means(ownerAcct(b,s))>=b.w*b.d*0.12*pl))return;
   for(const P of s._lay.reuse(1,'survey')){const b=P.b;if(!housingRefitAllowed(b)||pending(b)||!ARCH[P.arch])continue;const recipe=constructionRecipe(s,b.w*b.d*0.12*pl,Math.max(5,b.w*b.d/6),b.w*b.d*0.025);
     if(fabricProjectCommission(s,b,{work:'use',payer:ownerAcct(b,s),arch:P.arch,home0:P.home0,why:P.why,...recipe}))return;
@@ -13116,6 +13800,7 @@ function shapeFurlong(f,s,kind){if(kind&&waysOf(s))kind=LK.FIELD; // heading and
   else{f.th=down;f.w=waysOf(s)?.strips===false?0:11+Math.round(f.hash*8);}
   if(s.gfOff===undefined)s.gfOff=f.hash*Math.PI*2;
   f.gf=Math.floor((((Math.atan2(f.z-s.pos.z,f.x-s.pos.x)+s.gfOff)/(Math.PI*2))%1+1)%1*f.rotation)%f.rotation; // which great field in the place's actual rotation
+  if(typeof G!=='undefined'&&G)G.furlRev=(G.furlRev||0)+1;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFurlong(f);
 }
 function furlongKind(f,s,colonists){if(waysOf(s))return f.ar<Math.max(1,f.n)*0.25||f.fl>Math.max(1,f.n)*0.35?LK.NONE:LK.FIELD;
   const n=Math.max(1,f.n),d=dist2d(f.x,f.z,s.pos.x,s.pos.z),core=s.extentR||s.radius||80;
@@ -13776,10 +14461,40 @@ function lvCompose(s,I,B){const{x0,z0,n,N}=I,{job,hh,mk,ft,nu,mj,mh,mm}=B,cx=i=>
 let LV_SCOPE=null; // while heads weigh moving and nothing is built or pulled down, each town's land values once per state of its folk
 function lvField(s){
   const query=QUERY_LAND_VALUES;if(query?.has(s))return query.get(s);const SC=!query&&LV_SCOPE,sc=SC&&SC.get(s);if(sc&&sc.rev===(W._folkRevision||0)&&sc.pop===s.pop&&sc.n===s.buildings.length&&sc.y===year())return sc.value;if(!lvNative())return lvCold(s);
-  const gpuLv=typeof GPU_SIM!=='undefined'?GPU_SIM.fastLvHit(s):null;if(gpuLv){if(query)query.set(s,gpuLv);return gpuLv;}
-  const I=lvInputs(s),prior=LV_BASES.get(s),same=lvSame(prior?.key,I.key),base=same?prior.base:lvKernel(I),walls=lvWalls(s),fear=lvFear(s),field=same&&prior.fear===fear&&lvSame(prior.walls,walls)?prior.value:lvCompose(s,I,base),scale=Math.pow(Math.max(20,s.pop),0.3);
+  const gpuReady=typeof GPU_SIM!=='undefined'&&GPU_SIM.ready;
+  const gpuLv=gpuReady?GPU_SIM.fastLvHit(s):null;if(gpuLv){if(query)query.set(s,gpuLv);return gpuLv;}
+  const I=lvInputs(s),prior=LV_BASES.get(s),same=lvSame(prior?.key,I.key);
+  let base=same?prior.base:null,meta=same?prior.meta:null;
+  if(!base&&gpuReady&&prior?.meta){
+    const pm=prior.meta,stTailIdx=5+1+I.J.length*3+1+I.H.length*3;
+    if(pm.x0===I.x0&&pm.z0===I.z0&&pm.n===I.n&&I.key.length-stTailIdx===pm.tail.length){
+      let tailOk=true;for(let k=0;k<pm.tail.length;k++)if(!Object.is(I.key[stTailIdx+k],pm.tail[k])){tailOk=false;break;}
+      if(tailOk){
+        const Jbin=lvBin(I.J,32),Hbin=lvBin(I.H,32);
+        const diff=(oldB,newB)=>{const m=new Map();
+          for(let i=0;i<oldB.length;i++){const q=oldB[i],k=Math.round(q[0]*4)+','+Math.round(q[1]*4);m.set(k,[q[0],q[1],-q[2]]);}
+          for(let i=0;i<newB.length;i++){const q=newB[i],k=Math.round(q[0]*4)+','+Math.round(q[1]*4),e=m.get(k);if(e){e[2]+=q[2];if(Math.abs(e[2])<1e-9)m.delete(k);}else m.set(k,[q[0],q[1],q[2]]);}
+          return [...m.values()];};
+        const dJ=diff(pm.Jbin,Jbin),dH=diff(pm.Hbin,Hbin);
+        if(dJ.length<=10&&dH.length<=10){
+          const{x0,z0,n,N}=I,pb=prior.base;let job=pb.job,hh=pb.hh,mj=pb.mj,mh=pb.mh;
+          if(dJ.length){job=pb.job.slice();
+            for(let di=0;di<dJ.length;di++){const qx=dJ[di][0],qz=dJ[di][1],dw=dJ[di][2],i0=Math.max(0,Math.floor((qx-700-x0)/LVC)),i1=Math.min(n-1,Math.ceil((qx+700-x0)/LVC)),j0=Math.max(0,Math.floor((qz-700-z0)/LVC)),j1=Math.min(n-1,Math.ceil((qz+700-z0)/LVC));
+              for(let j=j0;j<=j1;j++){const z=z0+(j+0.5)*LVC,dz=Math.abs(qz-z);if(dz>=700)continue;for(let i=i0;i<=i1;i++){const x=x0+(i+0.5)*LVC,dx=Math.abs(qx-x);if(dx+dz<700){const v=job[j*n+i]+dw*Math.exp(-Math.hypot(dx,dz)/100);job[j*n+i]=v>0?v:0;}}}}
+            mj=1e-6;for(let k=0;k<N;k++)if(job[k]>mj)mj=job[k];}
+          if(dH.length){hh=pb.hh.slice();
+            for(let di=0;di<dH.length;di++){const qx=dH[di][0],qz=dH[di][1],dw=dH[di][2],i0=Math.max(0,Math.floor((qx-200-x0)/LVC)),i1=Math.min(n-1,Math.ceil((qx+200-x0)/LVC)),j0=Math.max(0,Math.floor((qz-200-z0)/LVC)),j1=Math.min(n-1,Math.ceil((qz+200-z0)/LVC));
+              for(let j=j0;j<=j1;j++){const z=z0+(j+0.5)*LVC,dz=Math.abs(qz-z);if(dz>200)continue;for(let i=i0;i<=i1;i++){const x=x0+(i+0.5)*LVC,dx=Math.abs(qx-x);if(dx<=200){const v=hh[j*n+i]+dw*Math.exp(-Math.hypot(dx,dz)/70);hh[j*n+i]=v>0?v:0;}}}}
+            mh=1e-6;for(let k=0;k<N;k++)if(hh[k]>mh)mh=hh[k];}
+          base={job,hh,mk:pb.mk,ft:pb.ft,nu:pb.nu,mj,mh,mm:pb.mm};meta={x0,z0,n,Jbin,Hbin,tail:pm.tail};
+        }
+      }
+    }
+  }
+  if(!base){base=lvKernel(I);if(gpuReady){const stTailIdx=5+1+I.J.length*3+1+I.H.length*3;meta={x0:I.x0,z0:I.z0,n:I.n,Jbin:lvBin(I.J,32),Hbin:lvBin(I.H,32),tail:I.key.slice(stTailIdx)};}}
+  const walls=lvWalls(s),fear=lvFear(s),field=same&&prior.fear===fear&&lvSame(prior.walls,walls)?prior.value:lvCompose(s,I,base),scale=Math.pow(Math.max(20,s.pop),0.3);
   const value=!query&&field.y===year()&&field.n===s.buildings.length&&field.scale===scale?field:{y:year(),n:s.buildings.length,x0:I.x0,z0:I.z0,cells:I.n,res:field.res,biz:field.biz,scale};
-  if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,walls,fear,value});s._lvf=value;}if(SC)SC.set(s,{rev:W._folkRevision||0,pop:s.pop,n:s.buildings.length,y:year(),value});return value;}
+  if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,meta,walls,fear,value});s._lvf=value;if(gpuReady)GPU_SIM.recordLvFast(s,value);}if(SC)SC.set(s,{rev:W._folkRevision||0,pop:s.pop,n:s.buildings.length,y:year(),value});return value;}
 function lvCold(s){
   const query=QUERY_LAND_VALUES;
   const R=lvReach(s),x0=s.pos.x-R,z0=s.pos.z-R,n=Math.ceil(2*R/LVC),N=n*n;
@@ -14219,8 +14934,8 @@ function abbeySurveyBounds(P){if(!P?.length)return null;let minX=Infinity,maxX=-
 function abbeySurveyBoxesMayHit(A,B,pad=.01){if(!A||!B)return true;const ax=A.minX,bx=A.maxX,az=A.minZ,bz=A.maxZ,cx=B.minX,dx=B.maxX,cz=B.minZ,dz=B.maxZ;if(!Number.isFinite(ax)||!Number.isFinite(bx)||!Number.isFinite(az)||!Number.isFinite(bz)||!Number.isFinite(cx)||!Number.isFinite(dx)||!Number.isFinite(cz)||!Number.isFinite(dz)||!Number.isFinite(pad)||pad<0)return true;const d=pad+1e-6;return !(A.maxX+d<B.minX||B.maxX+d<A.minX||A.maxZ+d<B.minZ||B.maxZ+d<A.minZ);}
 function abbeySurveyUnion(boxes){if(!boxes.length||boxes.some(B=>!B))return null;let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;for(const B of boxes){minX=Math.min(minX,B.minX);maxX=Math.max(maxX,B.maxX);minZ=Math.min(minZ,B.minZ);maxZ=Math.max(maxZ,B.maxZ);}return{minX,maxX,minZ,maxZ};}
 function abbeySurveyIndexRange(B,pad=0){if(!B||!Number.isFinite(B.minX)||!Number.isFinite(B.maxX)||!Number.isFinite(B.minZ)||!Number.isFinite(B.maxZ)||!Number.isFinite(pad)||pad<0)return null;const d=pad+1e-6,x0=Math.floor((B.minX-d)/128),x1=Math.floor((B.maxX+d)/128),z0=Math.floor((B.minZ-d)/128),z1=Math.floor((B.maxZ+d)/128);if(x0< -32768||x1>32767||z0< -32768||z1>32767||x1<x0||z1<z0||(x1-x0+1)*(z1-z0+1)>64)return null;return{x0,x1,z0,z1};}
-function abbeySurveyIndex(rows,boxes,loose){const bins=new Map(),free=[];for(let k=0;k<rows.length;k++){const R=loose?.has(k)?null:abbeySurveyIndexRange(boxes[k]);if(!R){free.push(k);continue;}for(let i=R.x0;i<=R.x1;i++)for(let j=R.z0;j<=R.z1;j++){const key=i*65536+j+32768,A=bins.get(key);if(A)A.push(k);else bins.set(key,[k]);}}return{rows,bins,free};}
-function abbeySurveyIndexRows(I,B,pad=0){if(!I)return[];const R=abbeySurveyIndexRange(B,pad);if(!R)return I.rows;const ids=new Set(I.free);for(let i=R.x0;i<=R.x1;i++)for(let j=R.z0;j<=R.z1;j++){const A=I.bins.get(i*65536+j+32768);if(A)for(const k of A)ids.add(k);}return[...ids].sort((a,b)=>a-b).map(k=>I.rows[k]);}
+function abbeySurveyIndex(rows,boxes,loose){const bins=new Map(),rowBins=new Map(),free=[];for(let k=0;k<rows.length;k++){const R=loose?.has(k)?null:abbeySurveyIndexRange(boxes[k]);if(!R){free.push(k);continue;}const row=rows[k];for(let i=R.x0;i<=R.x1;i++)for(let j=R.z0;j<=R.z1;j++){const key=i*65536+j+32768,A=bins.get(key);if(A){A.push(k);rowBins.get(key).push(row);}else{bins.set(key,[k]);rowBins.set(key,[row]);}}}return{rows,bins,rowBins,free};}
+function abbeySurveyIndexRows(I,B,pad=0){if(!I)return[];const R=abbeySurveyIndexRange(B,pad);if(!R)return I.rows;if(R.x0===R.x1&&R.z0===R.z1&&!I.free.length){return I.rowBins?.get(R.x0*65536+R.z0+32768)||[];}const ids=new Set(I.free);for(let i=R.x0;i<=R.x1;i++)for(let j=R.z0;j<=R.z1;j++){const A=I.bins.get(i*65536+j+32768);if(A)for(const k of A)ids.add(k);}return[...ids].sort((a,b)=>a-b).map(k=>I.rows[k]);}
 function abbeyApproachSurveyNative(){if(typeof ABBEY_APPROACH_SURVEY_NATIVE==='undefined')return false;const C=ABBEY_APPROACH_SURVEY_CURRENT();return Object.entries(ABBEY_APPROACH_SURVEY_NATIVE).every(([k,f])=>C[k]===f);}
 function abbeyRouteSurveyNative(){if(typeof ABBEY_ROUTE_SURVEY_NATIVE==='undefined')return false;const N=ABBEY_ROUTE_SURVEY_NATIVE;return compoundPointObstacle===N.compoundPointObstacle&&compoundCourtGeometry===N.compoundCourtGeometry&&projectReservationPublic===N.projectReservationPublic&&projectReservationPolys===N.projectReservationPolys&&abbeyFoundBudget===N.abbeyFoundBudget&&occupiedGroundBoxMayHit===N.occupiedGroundBoxMayHit&&ABBEY_APPROACH_SURVEY_CURRENT===N.ABBEY_APPROACH_SURVEY_CURRENT&&(typeof resample==='function'?resample:null)===N.resample&&(typeof wallDamage==='function'?wallDamage:null)===N.wallDamage&&(typeof streetGraphFortContext==='function'?streetGraphFortContext:null)===N.streetGraphFortContext&&(typeof fortStreetRuns==='function'?fortStreetRuns:null)===N.fortStreetRuns&&(typeof fortRoadBlocked==='function'?fortRoadBlocked:null)===N.fortRoadBlocked&&(typeof lakeAt==='function'?lakeAt:null)===N.lakeAt&&(typeof streetGraph==='function'?streetGraph:null)===N.streetGraph&&(typeof furlongAt==='function'?furlongAt:null)===N.furlongAt&&(typeof computeFurlongPoly==='function'?computeFurlongPoly:null)===N.computeFurlongPoly&&(typeof bindHousehold==='function'?bindHousehold:null)===N.bindHousehold&&(typeof newHousehold==='function'?newHousehold:null)===N.newHousehold&&(typeof oldHouseholdHead==='function'?oldHouseholdHead:null)===N.oldHouseholdHead&&(typeof nonemptyHouseholds==='function'?nonemptyHouseholds:null)===N.nonemptyHouseholds&&(typeof folkIndex==='function'?folkIndex:null)===N.folkIndex&&cellZ===N.cellZ&&cellX===N.cellX&&locW===N.locW&&roadAccessClear===N.roadAccessClear&&streetAccessAt===N.streetAccessAt&&householdAccount===N.householdAccount&&corpOf===N.corpOf&&abbeyApproachSurveyNative===N.abbeyApproachSurveyNative&&abbeyApproachSurvey===N.abbeyApproachSurvey&&abbeyCorridorCold===N.abbeyCorridorCold&&abbeyCorridorInputs===N.abbeyCorridorInputs&&abbeyCorridorReady===N.abbeyCorridorReady&&abbeyCorridorPrivate===N.abbeyCorridorPrivate&&abbeyCorridorGhostClear===N.abbeyCorridorGhostClear&&abbeyCorridorWorldClear===N.abbeyCorridorWorldClear&&abbeyCorridorSegmentClear===N.abbeyCorridorSegmentClear&&abbeySurveyBounds===N.abbeySurveyBounds&&abbeySurveyBoxesMayHit===N.abbeySurveyBoxesMayHit&&abbeySurveyUnion===N.abbeySurveyUnion&&abbeySurveyIndexRange===N.abbeySurveyIndexRange&&abbeySurveyIndex===N.abbeySurveyIndex&&abbeySurveyIndexRows===N.abbeySurveyIndexRows&&abbeySurveyReserved===N.abbeySurveyReserved&&abbeySurveyPublic===N.abbeySurveyPublic&&abbeyPublicStreet===N.abbeyPublicStreet&&abbeyAccessEndpointValid===N.abbeyAccessEndpointValid&&compoundPolys===N.compoundPolys&&compoundPolygonDifference===N.compoundPolygonDifference&&compoundGround===N.compoundGround&&occupiedGroundCells===N.occupiedGroundCells&&occupiedGroundFields===N.occupiedGroundFields&&occupiedGroundAreas===N.occupiedGroundAreas&&storageGroundClaim===N.storageGroundClaim&&propertyRightsResolve===N.propertyRightsResolve&&accountOwner===N.accountOwner&&houseAcct===N.houseAcct&&storageOwnerId===N.storageOwnerId&&graveyardPolygonsOverlap===N.graveyardPolygonsOverlap&&streetFootprintOverlap===N.streetFootprintOverlap&&obbCorners===N.obbCorners&&inPolyXZ===N.inPolyXZ&&segSegDist===N.segSegDist&&abbeyRouteEnter===N.abbeyRouteEnter&&abbeyRouteLeave===N.abbeyRouteLeave&&serviceRoadPlan===N.serviceRoadPlan&&armyLandPath===N.armyLandPath&&armyDetour===N.armyDetour&&armyReach===N.armyReach&&armyReaches===N.armyReaches&&armyReachClosed===N.armyReachClosed&&armyReachFrom===N.armyReachFrom&&armyReachCovers===N.armyReachCovers&&armySegmentClear===N.armySegmentClear&&armyObstacle===N.armyObstacle&&armyBridgeAt===N.armyBridgeAt&&armyRaftAt===N.armyRaftAt&&armyCauseway===N.armyCauseway&&hAt===N.hAt&&riverAt===N.riverAt&&onRoad===N.onRoad&&paidRoadAt===N.paidRoadAt&&walkedRoadAt===N.walkedRoadAt&&roadWalkedBounds===N.roadWalkedBounds&&roadBounds===N.roadBounds&&fortGround===N.fortGround&&fortSurface===N.fortSurface&&motteSurface===N.motteSurface&&fortCircuits===N.fortCircuits&&casRing===N.casRing&&fortCenter===N.fortCenter&&wallRadAt===N.wallRadAt&&wallKindAt===N.wallKindAt&&wallBuilt===N.wallBuilt&&wallProg===N.wallProg&&wallDmgAt===N.wallDmgAt&&fortGateAngles===N.fortGateAngles&&wallGates===N.wallGates&&citadelBarrier===N.citadelBarrier&&citadelLocal===N.citadelLocal&&citadelBastion===N.citadelBastion&&citadelFootprintAt===N.citadelFootprintAt&&citadelTownCut===N.citadelTownCut&&hostileTo===N.hostileTo&&atWar===N.atWar&&inRevolt===N.inRevolt&&inPoly===N.inPoly&&segDist===N.segDist&&dist2d===N.dist2d&&lerp===N.lerp&&clamp===N.clamp&&toCell===N.toCell&&cIdx===N.cIdx&&inB===N.inB&&sstep===N.sstep&&day===N.day;}
 function abbeyRouteSurveyInputs(T,s,certified=false){return !!T&&!!s&&T.world===W&&T.s===s&&Object.is(T.house,s.owner)&&T.placed===s._lay?.placed&&T.day===day()&&T.size===SIZE&&T.cell===CELL&&(certified||abbeyRouteSurveyNative());}
@@ -14231,18 +14946,122 @@ function abbeyRouteLeave(a,scope){if(!scope)return;if(scope.cold){a._em=scope.me
 function abbeyCorridorInputs(R,a,certified=false){return !!R&&!!a&&!R.C?.coldRecovery&&R.world===W&&R.day===day()&&R.s===a.settlement&&Object.is(R.house,R.s.owner)&&R.placed===R.s._lay?.placed&&R.size===SIZE&&R.cell===CELL&&Object.is(a.house,R.house)&&a.placed===R.placed&&a.requireRoadCrossing===true&&Object.is(a.waterClearance,2.3)&&a.raft==null&&(!R.terrain||abbeyRouteSurveyInputs(R.terrain,R.s,certified))&&(certified||abbeyRouteSurveyNative());}
 function abbeyCorridorReady(s,C,ownerId,q,donorId,terrain){if(C.s!==s||C.q!==q)C=abbeyApproachSurvey(s,q);const actor={house:s.owner,settlement:s,placed:s._lay?.placed,requireRoadCrossing:true,waterClearance:2.3},previous=C.corridor;if(previous&&previous.ownerId===ownerId&&previous.q===q&&previous.donorId===donorId&&previous.terrain===terrain&&(!C.native||abbeyApproachSurveyNative())&&abbeyCorridorInputs(previous,actor))return previous;if(C.world!==W||C.day!==day()||!Object.is(C.house,s.owner)||C.placed!==s._lay?.placed||C.size!==SIZE||C.cell!==CELL||C.native&&!abbeyApproachSurveyNative())C=abbeyApproachSurvey(s,q);if(!C.native||terrain&&!abbeyRouteSurveyInputs(terrain,s))terrain=null;const memo=new Map();memo.scopes=terrain?.memo.scopes||new Map();memo.circuits=terrain?.memo.circuits||new Map();if(terrain)memo.abbeyTerrain=terrain;const corridor={s,C,ownerId,q,donorId,terrain,memo,banks:{floods:[],span:[],memo},claims:new Map(),world:W,day:day(),house:s.owner,placed:s._lay?.placed,size:SIZE,cell:CELL,payer:corpOf(ownerId)||houseAcct(donorId)};C.corridor=corridor;return corridor;}
 function abbeyCorridorCold(a,R){return abbeyCorridorReady(a.settlement||R.s,abbeyApproachSurvey(a.settlement||R.s,R.q),R.ownerId,R.q,R.donorId,null);}
-function abbeyCorridorPrivate(corridor,poly){const C=corridor.C;if(!C.native){let polys=[poly];for(const F of abbeySurveyPublic(corridor.s,C))polys=polys.flatMap(P=>compoundPolygonDifference(P,F.P));return polys;}if(!C.publicIndex){const parts=abbeySurveyPublic(corridor.s,C);C.publicIndex=abbeySurveyIndex(parts,parts.map(Q=>Q.box));}let polys=[poly];for(const F of abbeySurveyIndexRows(C.publicIndex,abbeySurveyBounds(poly)))polys=polys.flatMap(P=>compoundPolygonDifference(P,F.P));return polys;}
+function abbeyCorridorPrivate(corridor,poly,box){const C=corridor.C;if(!C.native){let polys=[poly];for(const F of abbeySurveyPublic(corridor.s,C))polys=polys.flatMap(P=>compoundPolygonDifference(P,F.P));return polys;}if(!C.publicIndex){const parts=abbeySurveyPublic(corridor.s,C);C.publicIndex=abbeySurveyIndex(parts,parts.map(Q=>Q.box));}const rows=abbeySurveyIndexRows(C.publicIndex,box||abbeySurveyBounds(poly));if(!rows.length)return[poly];let polys=[poly];for(let i=0;i<rows.length;i++)polys=polys.flatMap(P=>compoundPolygonDifference(P,rows[i].P));return polys;}
 function abbeyCorridorGhostClear(g,a,b,scope){if(!g)return true;if(streetFootprintOverlap(g,{a,b,hw:1.3},.3))return false;const L=dist2d(a.x,a.z,b.x,b.z),n=Math.max(1,Math.ceil(L)),nx=L?(b.z-a.z)/L*1.3:0,nz=L?-(b.x-a.x)/L*1.3:0,c=scope?.ghost===g?scope.c:Math.cos(g.rot||0),sn=scope?.ghost===g?scope.s:Math.sin(g.rot||0);for(const off of[0,-1,1])for(let k=1;k<=n;k++){const x=lerp(a.x,b.x,k/n)+nx*off-g.x,z=lerp(a.z,b.z,k/n)+nz*off-g.z;if(Math.abs(x*c-z*sn)<g.w/2+.6&&Math.abs(x*sn+z*c)<g.d/2+.6)return false;}return true;}
-function abbeyCorridorWorldClear(a,p,q,corridor){const s=corridor.s,C=corridor.C,L=dist2d(p.x,p.z,q.x,q.z);if(!(L>0))return true;const f={x:(p.x+q.x)/2,z:(p.z+q.z)/2,w:2.6,d:L,rot:Math.atan2(q.x-p.x,q.z-p.z)},poly=obbCorners(f.x,f.z,f.w,f.d,f.rot),box=abbeySurveyBounds(poly),segmentBox=abbeySurveyBounds([p,q]),raw={...a,ghost:null,abbeyCorridor:null};
-  if(C.native){if(abbeySurveyReserved(s,f,corridor.q,C))return false;for(const entry of abbeySurveyIndexRows(C.buildingIndex,abbeySurveyUnion([box,segmentBox]),Math.SQRT2*1.6)){const b=entry.b;if(abbeySurveyBoxesMayHit(segmentBox,entry.box,Math.SQRT2*1.6)&&streetFootprintOverlap(b,{a:p,b:q,hw:1.3},.3)||entry.yard&&abbeySurveyBoxesMayHit(box,entry.yard.box)&&graveyardPolygonsOverlap(poly,entry.yard.P))return false;}for(const entry of abbeySurveyIndexRows(C.projectIndex,box,.01))if(entry.q!==corridor.q&&entry.full.some(Q=>abbeySurveyBoxesMayHit(box,Q.box)&&graveyardPolygonsOverlap(poly,Q.P)))return false;
+function abbeyCorridorWorldClear(a,p,q,corridor){const s=corridor.s,C=corridor.C,dx=q.x-p.x,dz=q.z-p.z,L=dist2d(p.x,p.z,q.x,q.z);if(!(L>0))return true;const invL=1/L,nx=dz*invL*1.3,nz=-dx*invL*1.3;
+  const p0x=p.x-nx,p0z=p.z-nz,p1x=p.x+nx,p1z=p.z+nz,p2x=q.x+nx,p2z=q.z+nz,p3x=q.x-nx,p3z=q.z-nz;
+  const bMinX=Math.min(p0x,p1x,p2x,p3x),bMaxX=Math.max(p0x,p1x,p2x,p3x),bMinZ=Math.min(p0z,p1z,p2z,p3z),bMaxZ=Math.max(p0z,p1z,p2z,p3z);
+  const fx=(p.x+q.x)*0.5,fz=(p.z+q.z)*0.5;
+  if(C.native&&(!W.wallRevision||!W.settlements.some(t=>t.wallSections?.length))){
+    const half=CELL*0.5,cx0=toCell(bMinX-0.05),cx1=toCell(bMaxX+0.05),cz0=toCell(bMinZ-0.05),cz1=toCell(bMaxZ+0.05);
+    if(cx0>=2&&cx1<GRID-2&&cz0>=2&&cz1<GRID-2&&(cx1-cx0)<=1&&(cz1-cz0)<=1){
+      const scope=a._em?.abbeyRouteGuard;
+      if(scope?.terrain===corridor.terrain&&scope.corridor===corridor&&abbeyCorridorInputs(corridor,a,true)){
+        let fc=corridor.fastCell;if(!fc)corridor.fastCell=fc=new Int8Array(GRID*GRID);
+        let allClear=true,allNoPub=true,anyDeny=false;
+        for(let cz=cz0;cz<=cz1;cz++)for(let cx=cx0;cx<=cx1;cx++){
+          const c=cIdx(cx,cz);
+          let st=fc[c];
+          if(st===0){
+            if(!C.publicIndex){const parts=abbeySurveyPublic(s,C);C.publicIndex=abbeySurveyIndex(parts,parts.map(Q=>Q.box));}
+            const ccx=cellX(cx),ccz=cellZ(cz),cellBox={minX:ccx-half,maxX:ccx+half,minZ:ccz-half,maxZ:ccz+half};
+            let pubHit=false;
+            const pubRows=abbeySurveyIndexRows(C.publicIndex,cellBox,0.5);
+            for(let i=0;i<pubRows.length;i++)if(abbeySurveyBoxesMayHit(cellBox,pubRows[i].box,0.5)){pubHit=true;break;}
+            if(pubHit){st=2;}
+            else{
+              const cMap=corridor.cellOk||(corridor.cellOk=new Map());
+              let legal=cMap.get(c);
+              if(legal===undefined){
+                const key=String(c),knownK=corridor.claims.get(key);
+                if(knownK!==undefined)legal=knownK;
+                else{
+                  const poly0=[{x:p0x,z:p0z},{x:p1x,z:p1z},{x:p2x,z:p2z},{x:p3x,z:p3z}];
+                  legal=storageGroundClaim(s,{site:{polys:[poly0]},land:0,claimOccupied:true},corridor.payer,{cells:[c],polys:[poly0]}).ok;
+                  corridor.claims.set(key,legal);
+                }
+                cMap.set(c,legal);
+              }
+              if(!legal){st=-1;}
+              else{
+                let clearOk=true;
+                const cRad=half*1.42+2;
+                if(s.lake)clearOk=false;
+                if(clearOk&&s.motte&&dist2d(ccx,ccz,s.motte.x,s.motte.z)<=s.motte.r+cRad+8)clearOk=false;
+                if(clearOk&&s.wallRad&&dist2d(ccx,ccz,s.pos.x,s.pos.z)<=(s.wallR||400)+cRad+6)clearOk=false;
+                if(clearOk&&s.citadel&&dist2d(ccx,ccz,s.citadel.x,s.citadel.z)<=(s.citadel.S||90)*1.5+cRad+6)clearOk=false;
+                if(clearOk){const cr=casRing(s);if(cr&&cr!==s.motte&&dist2d(ccx,ccz,cr.x,cr.z)<=(cr.wallR||cr.r||0)+cRad+10)clearOk=false;}
+                if(clearOk&&s.cas?.outerWall&&dist2d(ccx,ccz,s.cas.outerWall.x,s.cas.outerWall.z)<=(s.cas.outerWall.wallR||s.cas.outerWall.r||400)+cRad+10)clearOk=false;
+                const si=corridor.si??(corridor.si=W.settlements.indexOf(s));
+                if(clearOk&&(!W.dom||W.dom[c]!==si||W.dom[cIdx(cx-1,cz-1)]!==si||W.dom[cIdx(cx+1,cz-1)]!==si||W.dom[cIdx(cx-1,cz+1)]!==si||W.dom[cIdx(cx+1,cz+1)]!==si||W.dom[cIdx(cx-1,cz)]!==si||W.dom[cIdx(cx+1,cz)]!==si||W.dom[cIdx(cx,cz-1)]!==si||W.dom[cIdx(cx,cz+1)]!==si))clearOk=false;
+                if(clearOk){
+                  const H=W.h,maxG=0.6499*CELL,maxG2=maxG*maxG;
+                  for(let qz=cz-1;qz<=cz&&clearOk;qz++)for(let qx=cx-1;qx<=cx&&clearOk;qx++){
+                    const h00=H[cIdx(qx,qz)],h10=H[cIdx(qx+1,qz)],h01=H[cIdx(qx,qz+1)],h11=H[cIdx(qx+1,qz+1)];
+                    if(h00<=SEA_SURFACE||h10<=SEA_SURFACE||h01<=SEA_SURFACE||h11<=SEA_SURFACE){clearOk=false;break;}
+                    const d1x=h10-h00,d1z=h01-h00,d2x=h11-h01,d2z=h11-h10;
+                    if(d1x*d1x+d1z*d1z>maxG2||d2x*d2x+d2z*d2z>maxG2){clearOk=false;break;}
+                  }
+                }
+                if(clearOk&&(typeof riverCellsEmpty!=='function'||!riverCellsEmpty(cellBox.minX-2,cellBox.maxX+2,cellBox.minZ-2,cellBox.maxZ+2)))clearOk=false;
+                if(clearOk&&C.projects.length){
+                  const pRows=abbeySurveyIndexRows(C.projectIndex,cellBox,4.5);
+                  for(let i=0;i<pRows.length&&clearOk;i++){
+                    const pe=pRows[i];if(pe.q===corridor.q)continue;
+                    if(pe.q.type==='castle'){const wr=pe.q.site.ward;if(dist2d(ccx,ccz,wr.x,wr.z)<=wr.r+cRad+5){clearOk=false;break;}}
+                    for(let j=0;j<pe.full.length;j++)if(abbeySurveyBoxesMayHit(cellBox,pe.full[j].box,4.5)){clearOk=false;break;}
+                    for(let j=0;j<pe.polys.length;j++)if(abbeySurveyBoxesMayHit(cellBox,pe.polys[j].box,4.5)){clearOk=false;break;}
+                  }
+                }
+                if(clearOk){
+                  const bPad=Math.SQRT2*1.6+1.5,bRows=abbeySurveyIndexRows(C.buildingIndex,cellBox,bPad);
+                  for(let i=0;i<bRows.length;i++){const e=bRows[i];if(abbeySurveyBoxesMayHit(cellBox,e.box,bPad)||e.yard&&abbeySurveyBoxesMayHit(cellBox,e.yard.box,0.5)){clearOk=false;break;}}
+                }
+                st=clearOk?1:2;
+              }
+            }
+            fc[c]=st;
+          }
+          if(st!==1)allClear=false;
+          if(st===-1)anyDeny=true;
+          if(st===2)allNoPub=false;
+        }
+        if(allClear)return true;
+        if(anyDeny&&allNoPub&&cx0===cx1&&cz0===cz1)return false;
+      }
+    }
+  }
+  const f={x:fx,z:fz,w:2.6,d:L,rot:Math.atan2(dx,dz)};
+  const poly=[{x:p0x,z:p0z},{x:p1x,z:p1z},{x:p2x,z:p2z},{x:p3x,z:p3z}];
+  const box={minX:bMinX,maxX:bMaxX,minZ:bMinZ,maxZ:bMaxZ};
+  const segmentBox={minX:p.x<q.x?p.x:q.x,maxX:p.x>q.x?p.x:q.x,minZ:p.z<q.z?p.z:q.z,maxZ:p.z>q.z?p.z:q.z};
+  let raw=corridor._raw;if(!raw){raw=corridor._raw={...a,ghost:null,abbeyCorridor:null};}else{raw.house=a.house;raw.settlement=a.settlement;raw.placed=a.placed;raw.requireRoadCrossing=a.requireRoadCrossing;raw.waterClearance=a.waterClearance;raw.raft=a.raft;raw._em=a._em;}
+  if(C.native){if(C.projects.length&&abbeySurveyReserved(s,f,corridor.q,C))return false;const bRows=abbeySurveyIndexRows(C.buildingIndex,box,Math.SQRT2*1.6);for(let i=0;i<bRows.length;i++){const entry=bRows[i],b=entry.b;if(abbeySurveyBoxesMayHit(segmentBox,entry.box,Math.SQRT2*1.6)&&streetFootprintOverlap(b,{a:p,b:q,hw:1.3},.3)||entry.yard&&abbeySurveyBoxesMayHit(box,entry.yard.box)&&graveyardPolygonsOverlap(poly,entry.yard.P))return false;}if(C.projects.length){const pRows=abbeySurveyIndexRows(C.projectIndex,box,.01);for(let i=0;i<pRows.length;i++){const entry=pRows[i];if(entry.q!==corridor.q&&entry.full.some(Q=>abbeySurveyBoxesMayHit(box,Q.box)&&graveyardPolygonsOverlap(poly,Q.P)))return false;}}
   }else{if(castleFoundationReserved(s,f,corridor.q))return false;for(const town of W.settlements)for(const b of town.buildings||[])if(!b.removed&&b.state!=='gone'&&(streetFootprintOverlap(b,{a:p,b:q,hw:1.3},.3)||b._graveyard&&!b._graveyard.removed&&graveyardPolygonsOverlap(poly,b._graveyard.poly)))return false;for(const project of W.projects||[])if(project!==corridor.q&&!project.dead&&project.site&&compoundPolys(project.site.ward?{...project.site,ring:project.site.ward}:project.site).some(Q=>graveyardPolygonsOverlap(poly,Q)))return false;}
-  if(!armySegmentClear(raw,p,q))return false;const nx=(q.z-p.z)/L*1.3,nz=-(q.x-p.x)/L*1.3;for(const sign of[-1,1])if(!armySegmentClear(raw,{x:p.x+nx*sign,z:p.z+nz*sign},{x:q.x+nx*sign,z:q.z+nz*sign}))return false;
-  const polys=abbeyCorridorPrivate(corridor,poly),site={polys},ground=compoundGround(site),cells=ground.cells,key=[...cells].sort((a,b)=>a-b).join(','),known=corridor.claims.get(key);if(known!==undefined)return known;const scope=a._em?.abbeyRouteGuard,certified=scope?.terrain===corridor.terrain&&scope.corridor===corridor&&abbeyCorridorInputs(corridor,a,true),legal=storageGroundClaim(s,{site,land:0,claimOccupied:true},corridor.payer,certified?ground:undefined).ok;corridor.claims.set(key,legal);return legal; // necessary title/work-right check only; the full priced retained union still needs its actual receipt
+  if(!armySegmentClear(raw,p,q))return false;if(!armySegmentClear(raw,poly[0],poly[3]))return false;if(!armySegmentClear(raw,poly[1],poly[2]))return false;
+  const polys=abbeyCorridorPrivate(corridor,poly,box);
+  if(C.native&&box&&polys.length===1&&polys[0]===poly){
+    const half=CELL*0.5,cx=toCell(f.x),cz=toCell(f.z);
+    if(cx>=0&&cx<GRID&&cz>=0&&cz<GRID){
+      const ccx=cellX(cx),ccz=cellZ(cz);
+      if(box.minX>=ccx-half+0.05&&box.maxX<=ccx+half-0.05&&box.minZ>=ccz-half+0.05&&box.maxZ<=ccz+half-0.05){
+        const c=cIdx(cx,cz),cMap=corridor.cellOk||(corridor.cellOk=new Map()),knownC=cMap.get(c);
+        if(knownC!==undefined)return knownC;
+        const key=String(c),knownK=corridor.claims.get(key);
+        if(knownK!==undefined){cMap.set(c,knownK);return knownK;}
+        const scope=a._em?.abbeyRouteGuard,certified=scope?.terrain===corridor.terrain&&scope.corridor===corridor&&abbeyCorridorInputs(corridor,a,true),site={polys},legal=storageGroundClaim(s,{site,land:0,claimOccupied:true},corridor.payer,certified?{cells:[c],polys}:undefined).ok;
+        cMap.set(c,legal);corridor.claims.set(key,legal);return legal;
+      }
+    }
+  }
+  const site={polys},ground=compoundGround(site),cells=ground.cells,key=[...cells].sort((a,b)=>a-b).join(','),known=corridor.claims.get(key);if(known!==undefined)return known;const scope=a._em?.abbeyRouteGuard,certified=scope?.terrain===corridor.terrain&&scope.corridor===corridor&&abbeyCorridorInputs(corridor,a,true),legal=storageGroundClaim(s,{site,land:0,claimOccupied:true},corridor.payer,certified?ground:undefined).ok;corridor.claims.set(key,legal);return legal; // necessary title/work-right check only; the full priced retained union still needs its actual receipt
 }
 function abbeyCorridorSegmentClear(a,p,q,corridor){const T=corridor.terrain,scope=a._em?.abbeyRouteGuard,scoped=scope?.terrain===T&&scope.corridor===corridor&&abbeyCorridorInputs(corridor,a,true);if(!scoped){const fresh=abbeyCorridorCold(a,corridor);return abbeyCorridorWorldClear({...a,_em:undefined},p,q,fresh)&&abbeyCorridorGhostClear(a.ghost,p,q);} // outside an uninterrupted native route call, never retain field permissions or old spatial/bank results
-  const v=[p.x,p.z,q.x,q.z],lattice=v.every(x=>Number.isInteger(x/2)&&!Object.is(x,-0)&&x>=-16384&&x<=16382),dx=(q.x-p.x)/2,dz=(q.z-p.z)/2;let key=lattice&&Math.abs(dx)<=1&&Math.abs(dz)<=1&&(dx||dz)?((p.x/2+8192)*16384+p.z/2+8192)*9+((dz+1)*3+dx+1):null;
+  const px=p.x,pz=p.z,qx=q.x,qz=q.z,dx=(qx-px)*0.5,dz=(qz-pz)*0.5;
+  const lattice=(dx===0||dx===1||dx===-1)&&(dz===0||dz===1||dz===-1)&&(dx||dz)&&Number.isInteger(px*0.5)&&Number.isInteger(pz*0.5)&&!Object.is(px,-0)&&!Object.is(pz,-0)&&!Object.is(qx,-0)&&!Object.is(qz,-0)&&px>=-16384&&px<=16382&&pz>=-16384&&pz<=16382&&qx>=-16384&&qx<=16382&&qz>=-16384&&qz<=16382;
+  let key=lattice?((px*0.5+8192)*16384+pz*0.5+8192)*9+((dz+1)*3+dx+1):null;
   // Exact directed spans share only this survey's ghost-free truth. Number spellings round-trip; their string keys cannot collide with lattice keys.
-  const C=corridor.C;if(key==null&&T&&a._em.abbeyTerrain===T&&C.native&&C.world===W&&C.day===day()&&C.s===a.settlement&&C.q===corridor.q&&Object.is(C.house,a.house)&&C.placed===a.placed&&C.size===SIZE&&C.cell===CELL&&(p.x!==q.x||p.z!==q.z)&&v.every(x=>Number.isFinite(x)&&!Object.is(x,-0)&&x>=-16384&&x<=16382)&&abbeyRouteSurveyNative()&&abbeyApproachSurveyNative())key='span:'+p.x+','+p.z+'>'+q.x+','+q.z;
+  const C=corridor.C;if(key==null&&T&&a._em.abbeyTerrain===T&&C.native&&C.world===W&&C.day===day()&&C.s===a.settlement&&C.q===corridor.q&&Object.is(C.house,a.house)&&C.placed===a.placed&&C.size===SIZE&&C.cell===CELL&&(px!==qx||pz!==qz)&&Number.isFinite(px)&&Number.isFinite(pz)&&Number.isFinite(qx)&&Number.isFinite(qz)&&!Object.is(px,-0)&&!Object.is(pz,-0)&&!Object.is(qx,-0)&&!Object.is(qz,-0)&&px>=-16384&&px<=16382&&pz>=-16384&&pz<=16382&&qx>=-16384&&qx<=16382&&qz>=-16384&&qz<=16382&&abbeyRouteSurveyNative()&&abbeyApproachSurveyNative())key='span:'+px+','+pz+'>'+qx+','+qz;
   let ok=key==null?undefined:corridor.memo.get(key);if(ok===undefined){ok=abbeyCorridorWorldClear(a,p,q,corridor);if(key!=null)corridor.memo.set(key,ok);}return ok&&abbeyCorridorGhostClear(a.ghost,p,q,scope);
 }
 function abbeyTerrainSegmentClear(a,p,q,T){ // only this proposal's ghost-free lattice truth; each pose still owns its own ghost edges
@@ -14365,7 +15184,10 @@ function abbeyFoundPlan(hi,si,order='cistercian',sex='m',surveyBatch){const s=W.
   const key='abbey:'+((W.abbeys||[]).length),native=typeof ABBEY_FOUND_SURVEY_NATIVE!=='undefined'&&ABBEY_FOUND_SURVEY_CURRENT===ABBEY_FOUND_SURVEY_NATIVE.current&&abbeyFoundSurveyNative===ABBEY_FOUND_SURVEY_NATIVE.check&&abbeyFoundSurveyNative(s);
   if(surveyBatch&&(!native||abbeyFoundSurvey!==ABBEY_FOUND_SURVEY_NATIVE.use)){surveyBatch.context=null;surveyBatch.closed=true;}
   const length=native&&typeof abbeyFoundLengthLimit==='function'?abbeyFoundLengthLimit(s,means(who)-reserve,minimum,price(s,'timber'),true):null,budget=Number.isFinite(length)?{native:ABBEY_FOUND_SURVEY_NATIVE,world:W,s,day:day(),house:s.owner,layout:s._lay,placed:s._lay.placed,folkRevision:W._folkRevision,limit:length}:undefined;
-  const survey=surveyBatch&&native?abbeyFoundSurvey(s,hi,key,surveyBatch):abbeyApproachSurvey(s);for(const f of F.slice(0,12)){const yieldY=(s._gYield||soilYield(s))*f.area*0.87*360*price(s,'grain');if(!(yieldY>0&&yieldY<surplus*12))continue;const floor=native&&typeof abbeyFoundFundingFloor==='function'?abbeyFoundFundingFloor(s,f,minimum,price(s,'timber'),true):null;if(Number.isFinite(floor)&&floor>means(who)-reserve)continue;if(native&&typeof GPU_SIM!=='undefined'&&GPU_SIM.abbeyFieldFailed(s,hi,order,f,budget?.limit))continue;let plan=native&&typeof GPU_SIM!=='undefined'?GPU_SIM.getAbbeyFieldPlan(s,hi,order,f,budget?.limit):null;if(!plan){if(budget)budget.clipped=false;plan=abbeySitePlan(s,f,'church',key,site=>[...occupiedGroundFields(abbeyBuildingGround(site).cells)].every(g=>abbeyGrantable(g,hi,si,rule)),hi,survey,budget);if(!plan){if(native&&typeof GPU_SIM!=='undefined')GPU_SIM.markAbbeyFieldFailed(s,hi,order,f,budget?.clipped?budget.limit:Infinity);continue;}if(native&&typeof GPU_SIM!=='undefined')GPU_SIM.setAbbeyFieldPlan(s,hi,order,f,budget?.limit,budget?.clipped,plan);}const granted=new Set([f]);let legal=true;
+  let survey=(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready&&native)?null:(surveyBatch&&native?abbeyFoundSurvey(s,hi,key,surveyBatch):abbeyApproachSurvey(s));
+  const ensureSurvey=()=>survey||(survey=surveyBatch&&native?abbeyFoundSurvey(s,hi,key,surveyBatch):abbeyApproachSurvey(s));
+  const probePoses=(f,legal)=>{const spec={arch:'temple',w:12,d:22,tier:0,hm:1,labour:foodYr()*12,days:360,timber:40,stone:0,purposes:['worship']},C=ensureSurvey(),cap0=ARMY_DETOUR_CAPS,poses=[];for(const pose of abbeySitePoses(f,spec.w,spec.d)){const site=s._lay.live.compoundSite({key:'church',arch:spec.arch,tier:spec.tier,hm:spec.hm,f:pose,accessMode:'abbey-rural',accessDonor:hi},'survey',key,undefined,C,legal,undefined);if(site&&legal(site)){const pl={adapter:'abbey',key:'church',ownerId:key,payerId:key,title:'the abbey church',site,...abbeyApproachRecipe(s,site,spec),purposes:spec.purposes,requires:[]};poses.push({pathLen:site.path?polyLen(site.path):0,plan:pl});}else poses.push(null);}if(ARMY_DETOUR_CAPS===cap0)GPU_SIM.setAbbeyFieldPoses(s,hi,order,f,poses);};
+  for(const f of F.slice(0,12)){const yieldY=(s._gYield||soilYield(s))*f.area*0.87*360*price(s,'grain');if(!(yieldY>0&&yieldY<surplus*12))continue;const floor=native&&typeof abbeyFoundFundingFloor==='function'?abbeyFoundFundingFloor(s,f,minimum,price(s,'timber'),true):null;if(Number.isFinite(floor)&&floor>means(who)-reserve)continue;if(native&&typeof GPU_SIM!=='undefined'&&GPU_SIM.abbeyFieldFailed(s,hi,order,f,budget?.limit))continue;let plan=native&&typeof GPU_SIM!=='undefined'?GPU_SIM.getAbbeyFieldPlan(s,hi,order,f,budget?.limit):null;if(plan===false)continue;if(!plan){const legal=site=>[...occupiedGroundFields(abbeyBuildingGround(site).cells)].every(g=>abbeyGrantable(g,hi,si,rule));const prevFailClips=native&&typeof GPU_SIM!=='undefined'&&budget?GPU_SIM.abbeyFieldClipCount(s,hi,order,f):0,prevPlanClips=native&&typeof GPU_SIM!=='undefined'&&budget?GPU_SIM.abbeyFieldPlanClipCount(s,hi,order,f):0;if(budget)budget.clipped=false;ensureSurvey();plan=abbeySitePlan(s,f,'church',key,legal,hi,survey,budget);if(!plan){if(native&&typeof GPU_SIM!=='undefined'){GPU_SIM.markAbbeyFieldFailed(s,hi,order,f,budget?.clipped?budget.limit:Infinity,!!budget?.clipped);if(budget?.clipped&&prevFailClips>=1)probePoses(f,legal);}continue;}if(native&&typeof GPU_SIM!=='undefined'){GPU_SIM.setAbbeyFieldPlan(s,hi,order,f,budget?.limit,budget?.clipped,plan);if(budget?.clipped&&prevPlanClips>=1)probePoses(f,legal);}}const granted=new Set([f]);let legal=true;
     for(const g of occupiedGroundFields(abbeyBuildingGround(plan.site).cells)){if(!abbeyGrantable(g,hi,si,rule)){legal=false;break;}granted.add(g);}if(!legal||[...granted].reduce((n,g)=>n+g.area*(s._gYield||soilYield(s))*0.87*360*price(s,'grain'),0)>=surplus*12)continue;
     const gift=plan.labour+plan.timber*price(s,'timber')+abbeyApproachCash(s,plan.site,who)+minimum;if(means(who)-reserve<gift)continue;return{hi,si,order,sex,fields:[...granted],plan,gift};}return null;}
 function abbeyFound(P){if(!P)return null;const s=W.settlements[P.si],fresh=abbeyFoundPlan(P.hi,P.si,P.order,P.sex);if(!fresh)return null;P=fresh;
@@ -14398,7 +15220,7 @@ function abbeyRecruit(a,s){if(abbeyExpansionBlocked(a,s)||!abbeyBuildings(a).som
 function abbeyHerd(a,s){if(!abbeyBuildings(a).some(b=>b.compoundKey==='grange'))return;const X=stockOf(s,a),H=X.animals,F=abbeyFields(a).filter(abbeySelfWorked),grass=F.reduce((n,f)=>n+f.area/1e4*(f.state===LS.PASTURE?1:f.state===LS.WILD||f.state===LS.SCRUB?0.45:f.state===LS.TILLED?0.33*0.6:0),0),room=Math.max(0,Math.min(grass/LU.sheep,abbeyHerdHands(a,s)*150)-(H.sheep||0)),net=beastYield(s,'sheep')-LU.sheep*WINTER_HAY*price(s,'hay');
   const reserve=abbeyReserve(a,s)*price(s,'grain'),pk=price(s,'sheep'),q=net>0?Math.floor(Math.min(room,Math.max(0,means(a)-reserve)/(pk+LU.sheep*WINTER_HAY*price(s,'hay')))):0;if(q>0){purchase(s,'sheep',a,q);H.sheep=(H.sheep||0)+purchase.got;}const want=(H.sheep||0)*LU.sheep*WINTER_HAY-(X.held.hay||0);if(want>0){purchase(s,'hay',a,Math.min(want,Math.max(0,means(a)-reserve)/Math.max(1e-9,price(s,'hay'))));commodityCreditPurchase(s,a,'hay',purchase.got);}}
 function tickAbbeyMeals(){for(const a of W.abbeys||[]){if(a.gone)continue;const s=W.settlements[a.si];if(!s)continue;abbeyYear(a,s);a.corrodies=(a.corrodies||[]).filter(c=>c.household.members.size&&[...c.household.members].some(p=>!p.dead));abbeyFeed(a,s);abbeyRefectory(a,s);abbeyHospitality(a,s);}}
-function tickAbbeys(){for(const a of W.abbeys||[]){if(a.gone)continue;const s=W.settlements[a.si];if(!s)continue;abbeyYear(a,s);abbeyChapter(a,s);abbeyCommission(a);if(typeof abbeyFabric==='function')abbeyFabric(a,s);abbeyRecruit(a,s);abbeyGrantWork(a,s);abbeyEndowLease(a,s);abbeyLeaseVacancies(a,s);abbeyCharity(a,s);abbeyOrderTick(a,s);abbeyVisit(a,s);abbeyLaterLease(a,s);if((a.corrodies||[]).length<2)for(const p of s.folk||[])if(abbeyCorrody(a,p))break;abbeyHerd(a,s);abbeySkilledRecruit(a,s);}
+function tickAbbeys(){for(const a of W.abbeys||[]){if(a.gone)continue;const s=W.settlements[a.si];if(!s)continue;abbeyYear(a,s);abbeyChapter(a,s);abbeyCommission(a);if(typeof abbeyFabric==='function')abbeyFabric(a,s);abbeyRecruit(a,s);abbeyGrantWork(a,s);abbeyEndowLease(a,s);abbeyLeaseVacancies(a,s);abbeyCharity(a,s);abbeyOrderTick(a,s);abbeyVisit(a,s);abbeyLaterLease(a,s);if((a.corrodies||[]).length<2&&abbeyPeople(a).length+(a.corrodies||[]).length<abbeyCapacity(a)&&abbeyFood(a,s)>=abbeyReserve(a,s)+FOOD*360)for(const p of s.folk||[])if(abbeyCorrody(a,p))break;abbeyHerd(a,s);abbeySkilledRecruit(a,s);}
   for(let hi=0;hi<W.houses.length;hi++){if((W.abbeys||[]).some(a=>!a.gone&&a.founder===hi))continue;const h=W.houses[hi],surplus=(hi?h?._netA:W._crNetA)||0;if(!(surplus>0)||means(houseAcct(hi))-hostTarget(hi)*4<foodYr()*30+STORAGE_TYPES.grange.cost)continue;for(let si=0;si<W.settlements.length;si++){const s=W.settlements[si];if(s.owner!==hi)continue;const batch={s,hi,world:W,day:day(),house:s.owner,layout:s._lay,key:'abbey:'+((W.abbeys||[]).length),context:null,closed:false};let found=false;for(const order of abbeyPreferredOrders(s)){const P=abbeyFoundPlan(hi,si,order,'m',batch);if(P){batch.context=null;batch.closed=true;abbeyFound(P);found=true;break;}}batch.context=null;batch.closed=true;if(found)break;}}}
 function abbeyPlayerFound(arg){const [si,order='cistercian',sex='m']=String(arg).split(':');if(!sovOn()||!Number.isInteger(+si)||!ABBEY_ORDERS[order]||!['m','f'].includes(sex))return false;return !!abbeyFound(abbeyFoundPlan(plyH(),+si,order,sex));}
 function abbeyGiftQuote(arg){const no=reason=>({ok:false,reason});if(typeof arg!=='string')return no('Invalid gift order');const [hs,id,value,...rest]=arg.split(':');if(rest.length||!/^(0|[1-9]\d*)$/.test(hs||'')||!/^(0|[1-9]\d*)$/.test(id||'')||!/^(0|[1-9]\d*)(\.\d+)?$/.test(value||''))return no('Invalid gift order');const hi=+hs,ai=+id,amount=+value;
@@ -14435,7 +15257,10 @@ function abbeySkilledPurpose(a,s,job){if(a.gone||s.siegeBy||abbeyExpansionBlocke
   const key=job==='miller'?'mill':'tannery',built=abbeyBuildings(a).find(b=>b.compoundKey===key);if(built)return{building:built.idx};const pending=(W.projects||[]).find(q=>!q.dead&&q.ownerId===a.storageOwnerId&&q.key===key);if(pending)return{project:pending.id};
   // A new tanner has actual own-use wear, inputs and a lawful native worksite.
   // A mill without a retained powered component cannot promise outside work.
-  if(job!=='tanner'||!abbeyIndustryNeeded(a,s,job))return null;for(const f of abbeyFields(a).slice(0,12)){const q=abbeySitePlan(s,f,'tannery',a.storageOwnerId,site=>abbeyGroundOwned(a,site));if(!q)continue;const X=stockOf(s,a),hides=abbeyLeatherMouths(a,s)*ABBEY_LEATHER.wear/ABBEY_LEATHER.yield,inputs=Math.max(0,hides-(X.held.hides||0)-(X.sale.hides||0))*price(s,'hides')+Math.max(0,hides*ABBEY_LEATHER.bark-Math.max(0,(X.held.timber||0)+(X.sale.timber||0)-q.timber))*price(s,'timber'),capital=q.labour+q.timber*price(s,'timber')+inputs+(typeof abbeyApproachCash==='function'?abbeyApproachCash(s,q.site,a):0);if(Number.isFinite(capital)&&means(a)-abbeyReserve(a,s)*price(s,'grain')>=capital)return{site:q.site,capital};}return null;}
+  if(job!=='tanner'||!abbeyIndustryNeeded(a,s,job))return null;
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.abbeyCommFailed(s,a,'tannery'))return null;
+  let anySite=false;for(const f of abbeyFields(a).slice(0,12)){const q=abbeySitePlan(s,f,'tannery',a.storageOwnerId,site=>abbeyGroundOwned(a,site));if(!q)continue;anySite=true;const X=stockOf(s,a),hides=abbeyLeatherMouths(a,s)*ABBEY_LEATHER.wear/ABBEY_LEATHER.yield,inputs=Math.max(0,hides-(X.held.hides||0)-(X.sale.hides||0))*price(s,'hides')+Math.max(0,hides*ABBEY_LEATHER.bark-Math.max(0,(X.held.timber||0)+(X.sale.timber||0)-q.timber))*price(s,'timber'),capital=q.labour+q.timber*price(s,'timber')+inputs+(typeof abbeyApproachCash==='function'?abbeyApproachCash(s,q.site,a):0);if(Number.isFinite(capital)&&means(a)-abbeyReserve(a,s)*price(s,'grain')>=capital)return{site:q.site,capital};}
+  if(!anySite&&typeof GPU_SIM!=='undefined')GPU_SIM.markAbbeyCommFailed(s,a,'tannery');return null;}
 function abbeySkilledQuote(a,s,p,job,purpose){if(!purpose||!['miller','tanner'].includes(job))return null;const home=W.settlements[p?.si],H=p&&householdAccount(p);if(!home||home===s||!H||H.head!==p||!abbeyIndustryQualified(p,job)||p.status!=='free'||p.dead||p.role||institutionalJobHeld(p)||awayNow(p)||ageYrs(p)<18||ageYrs(p)>=60||home.siegeBy||s.siegeBy||H.movingTo!=null||(H.assets._debt||0)>0)return null;
   const members=[...H.members].filter(q=>!q.dead);if(!members.length||members.some(q=>q.si!==p.si||q.status!=='free'||q.role||q.abbey!=null||q.churchBody||q.corrodian!=null||institutionalJobHeld(q)||awayNow(q)))return null;const ids=new Set(members.map(q=>q.id));if(W.settlements.some(t=>(t.furl||[]).some(f=>ids.has(f.own)||ids.has(f.wk))))return null;
   const r=route(p.si,a.si);if(!r||!(r.len>=0)||r.len>7000*MAPK)return null;const go=Math.max(1,Math.ceil(r.len/WALK_MPD)),n=members.length,wage=foodYr()*1.5*n,here=H.assets._incY??tradeIncome(home,p.tr),kin=[...new Set([...kinOf(p),...(p.sp?kinOf(p.sp):[])])],skip=new Set(members),room=abbeySkilledRoom(s),ownGift=Math.max(0,means(H)-n*foodYr())/n;
@@ -14590,8 +15415,18 @@ function churchPrepare(){const seats=W.settlements.filter(s=>(s.buildings||[]).s
 function churchPerson(a){const p=a?.leader!=null&&(W._pm||folkIndex()).get(a.leader);return p&&!p.dead&&!p._dying&&p.si===a.si&&p.churchBody===a.storageOwnerId?p:null;}
 function churchSalary(s,p){return Math.max(1,householdSize(s,p))*foodYr()*1.5;}
 function churchServiceRelease(a,p){if(p?.churchBody!==a.storageOwnerId)return;const office=a.bodyKind==='bishop'?'bishop':'dean';if(p.role===office)p.role=null;if(p.office===office&&p.officeFor===a.storageOwnerId){delete p.office;delete p.officeFor;}delete p.churchBody;delete p.churchPaidDay;if(p._hh?.clergy===a.storageOwnerId)delete p._hh.clergy;institutionJobsChanged(W.settlements[a.si]);if(p.si!==a.si)institutionJobsChanged(W.settlements[p.si]);}
+const CHURCH_STAFF_FAIL_CACHE=new WeakMap();
 function churchStaff(a,s,appoint=true){if(!['bishop','chapter'].includes(a.bodyKind))return null;let p=churchPerson(a);if(p?.office&&(p.office!==(a.bodyKind==='bishop'?'bishop':'dean')||p.officeFor!==a.storageOwnerId)){churchServiceRelease(a,p);a.leader=null;p=null;}if(!p&&a.leader!=null){churchServiceRelease(a,(W._pm||folkIndex()).get(a.leader));a.leader=null;}if(p&&p.churchPaidDay!==day()){const bill=churchSalary(s,p)/360;if(awayNow(p)||s.siegeBy||means(a)<bill){churchServiceRelease(a,p);a.leader=null;p=null;}else{const paid=transfer(a,p,bill,'clerical service',s);a.wages=(a.wages||0)+paid;p.churchPaidDay=day();}}
-  if(p||!appoint)return p;const candidates=workers_(s,p=>(p.tr==='priest'||p.sk?.[KS]>=0.5)&&p.sx==='m'&&!p.office&&!p.estateOffice&&!p.schoolMaster&&!p.study&&!p.sp&&!awayNow(p)&&ageYrs(p)>=25&&ageYrs(p)<65&&p.status!=='villein'&&!W.settlements.some(t=>(t.furl||[]).some(f=>f.wk===p.id))).sort((p,q)=>(q.sk?.[KS]||0)+(q.sk?.[KL]||0)-(p.sk?.[KS]||0)-(p.sk?.[KL]||0)||p.id-q.id),q=candidates.find(p=>means(a)>=churchSalary(s,p));if(!q)return null;
+  if(p||!appoint)return p;
+  const fStamp=typeof townFolkStamp==='function'?townFolkStamp(s):(W._folkRevision||0),furlR=typeof G!=='undefined'&&G?G.furlRev||0:0,mNow=means(a);
+  const csMap=typeof CHURCH_STAFF_FAIL_CACHE!=='undefined'?CHURCH_STAFF_FAIL_CACHE:null,csC=csMap?csMap.get(a):null;
+  if(csC&&csC.s===s&&csC.fStamp===fStamp&&csC.furlR===furlR&&csC.yr===year()&&day()<csC.nextDay&&mNow<=csC.maxMeans)return null;
+  let nextDay=1e12,anyCand=false;const cands=[];
+  for(const hh of householdsOf(s)){const h=hh.head;if(!h||h.dead||h.role||h.outlawCampId||h.sx!=='m'||h.office||h.estateOffice||h.schoolMaster||h.study||h.sp||h.status==='villein')continue;if(!(h.tr==='priest'||h.sk?.[KS]>=0.5))continue;if(typeof awayNow==='function'&&awayNow(h)){if(h.away?.until<nextDay)nextDay=h.away.until;continue;}if(typeof institutionalJobHeld==='function'&&institutionalJobHeld(h))continue;if(typeof dailyLabourActive==='function'&&dailyLabourActive()&&!(remainingPersonDays(h)>1e-9))continue;const birth=h.b!=null?h.b:h.birthDay,age=ageYrs(h);if(age<25){const d25=Math.ceil(birth+25*360);if(d25<nextDay)nextDay=d25;continue;}if(age>=65)continue;if(W.settlements.some(t=>(t.furl||[]).some(f=>f.wk===h.id)))continue;anyCand=true;cands.push(h);}
+  cands.sort((p,q)=>(q.sk?.[KS]||0)+(q.sk?.[KL]||0)-(p.sk?.[KS]||0)-(p.sk?.[KL]||0)||p.id-q.id);
+  const q=cands.find(p=>mNow>=churchSalary(s,p));
+  if(!q){if(csMap)csMap.set(a,{s,fStamp,furlR,yr:year(),nextDay:anyCand?day()+1:nextDay,maxMeans:anyCand?mNow:Infinity});return null;}
+  if(csMap)csMap.delete(a);
   q.tr='priest';q.churchBody=a.storageOwnerId;q.office=a.bodyKind==='bishop'?'bishop':'dean';q.officeFor=a.storageOwnerId;q.role=q.office;if(q._hh)q._hh.clergy=a.storageOwnerId;a.leader=q.id;institutionJobsChanged(s);life(q,`Elected ${q.office} at ${s.name}; service is funded from ${a.name}'s actual chest`);return null; // appointment follows today's ordinary work; wages begin tomorrow
 }
 function churchReceipt(a){const prev=a?.cashPrev;return prev?Object.entries(prev.receipts||{}).reduce((n,[k,v])=>/endowment|entry gift|profession gift|corrody|loan|advance|refund|Inheritance/i.test(k)?n:n+v,0):0;}
@@ -14645,7 +15480,7 @@ function churchCaseVerdict(q){const p=q.subject;if(q.kind==='marriage'){if(p.dea
 function churchAnnulHousehold(p,w,s){const old=householdAccount(w),fraction=old.members.size>1?1/old.members.size:0,h=householdPortion(w,fraction);if(h!==old){transferOwnership(old,[[old,1-fraction],[h,fraction]]);h.assets._debt=(old.assets._debt||0)*fraction;old.assets._debt=(old.assets._debt||0)*(1-fraction);h.assets._owe=(old.assets._owe||[]).map(e=>{const q=e.slice();q[1]*=fraction;return q;});for(const e of old.assets._owe||[])e[1]*=1-fraction;}
   p.sp=null;w.sp=null;p.annulled={person:w.id,day:day()};w.annulled={person:p.id,day:day()};delete h.churchSeparated;delete old.churchSeparated;householdHeadsChanged(s);houseFolk(s);}
 function churchLegacyGive(s,from,to,g,q,availability){const x=stockOf(s,from),want=Math.max(0,Math.min(q,x[availability]?.[g]||0));if(!(want>0)||from===to)return 0;
-  if(commodityActive(s)&&!BEASTS.includes(g)){stockOf(s,to);s.storage.transfer({owner:accountOwner(from),good:g,availability},want,accountOwner(to),{availability,cause:'will-restitution'});return want;}
+  if(commodityActive(s)&&!BEASTS.includes(g)){if((availability==='held'||availability==='sale')&&typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive){GPU_SIM.evictHousehold(s,accountOwner(from));GPU_SIM.evictHousehold(s,accountOwner(to));}stockOf(s,to);s.storage.transfer({owner:accountOwner(from),good:g,availability},want,accountOwner(to),{availability,cause:'will-restitution'});return want;}
   if(s.storage&&!BEASTS.includes(g)){let left=want;for(const l of [...s.storage.matching({owner:from,good:g,availability})]){const v=Math.min(left,l.qty);if(v>0){s.storage.transfer(l,to,v,availability);left-=v;}if(!(left>0))break;}q=want-left;}else q=want;
   const dest=availability==='animals'&&!to.household?'sale':availability;x[availability][g]-=q;const y=stockOf(s,to);y[dest][g]=(y[dest][g]||0)+q;return q;}
 function churchCaseExecute(q,a){if(q.executed)return;const p=q.subject,w=q.respondent,s=W.settlements[q.si];q.executed=true;
@@ -14702,20 +15537,30 @@ function estateFieldHeld(s,f){if(!f||f.dom!==W.settlements.indexOf(s)||f.lord!==
 function estateGroundHeld(s,site){const fields=[...occupiedGroundFields(compoundGround(site).cells)];return fields.length>0&&fields.every(f=>estateFieldHeld(s,f));}
 function estateKeeperQuote(s,p){const h=householdAccount(p),n=h?.population.get(s)||1,bread=n*FOOD*360*Math.min(price(s,'grain'),price(s,'fish'),price(s,'meat'));return Math.max(bread,Math.max(0,p._incY||0));}
 function estateWorker(s,key){const gpuW=typeof GPU_SIM!=='undefined'?GPU_SIM.getEstateWorker(s,key):undefined;if(gpuW!==undefined)return gpuW;return workers_(s,p=>!institutionalJobHeld(p)&&!awayNow(p)&&ageYrs(p)>=16&&ageYrs(p)<65&&(key!=='fishpond'||['fisher','boatman'].includes(p.tr))).sort((a,b)=>estateKeeperQuote(s,a)-estateKeeperQuote(s,b)||a.id-b.id)[0]||null;}
-function estateCapacity(s,key,f){if(key==='winepress')return (s.furl||[]).filter(g=>g.kind===LK.VINE&&g.state===LS.TILLED).reduce((n,g)=>n+g.area,0)/1e4*0.05*90*0.1;const k=key==='park'?'deer':key==='warren'?'rabbit':'pigeon',S=ESTATE_SPECIES[k],cap=estateHabitat(f,k),stock=Math.min(cap,estateWildlife(f).stocks[k]||0);return cap>0?stock*(1-stock/cap)*S.growth*S.carcass:0;}
+function estateCapacity(s,key,f){if(key==='winepress')return (s.furl||[]).filter(g=>g.kind===LK.VINE&&g.state===LS.TILLED).reduce((n,g)=>n+g.area,0)/1e4*0.05*90*0.1;const k=key==='park'?'deer':key==='warren'?'rabbit':'pigeon',S=ESTATE_SPECIES[k],cap=estateHabitat(f,k);if(!(cap>0))return 0;const stock=Math.min(cap,estateWildlife(f).stocks[k]||0);return stock*(1-stock/cap)*S.growth*S.carcass;}
 function estateProjectPlan(s,key,f,C,worker,ctx=null){const spec=ESTATE_SPEC[key];if(!spec||(!ctx&&(!institutionalCapability(s,spec.method).available||!estateFieldHeld(s,f)))||f.estateWild)return null;worker=worker||estateWorker(s,key);if(!worker)return null;
-  const yearly=ctx&&key==='winepress'?ctx.wineCap:estateCapacity(s,key,f),wage=ctx?ctx.wage:estateKeeperQuote(s,worker),value=yearly*(ctx?(key==='winepress'?ctx.pxWine:ctx.pxMeat):price(s,key==='winepress'?'wine':'meat')),ground=(f._cyL||0)*(ctx?ctx.pxGrain:price(s,'grain'))+(f.state===LS.PASTURE?f.area/1e4*(ctx?ctx.pxHay:price(s,'hay')):0),labour=ctx?ctx.labour:foodYr()*spec.days/30;
-  const pxTimber=ctx?ctx.pxTimber:price(s,'timber'),pxStone=ctx?ctx.pxStone:price(s,'stone'),feed=key==='dovecote'?estateHabitat(f,'pigeon')*0.00008*360*(ctx?ctx.pxGrain:price(s,'grain')):0;
+  const wage=ctx?ctx.wage:estateKeeperQuote(s,worker),pxGrain=ctx?ctx.pxGrain:price(s,'grain'),pxHay=ctx?ctx.pxHay:price(s,'hay');
+  const ground=(f._cyL||0)*pxGrain+(f.state===LS.PASTURE?f.area/1e4*pxHay:0);
+  let feed=0;
+  if(key!=='winepress'){
+    const spK=key==='park'?'deer':key==='warren'?'rabbit':'pigeon',spS=ESTATE_SPECIES[spK],cap=estateHabitat(f,spK);
+    if(!(cap>0))return null;
+    if(key==='dovecote')feed=cap*0.00008*360*pxGrain;
+    const maxVal=cap*0.25*spS.growth*spS.carcass*(ctx?ctx.pxMeat:price(s,'meat'));
+    if(!(maxVal>wage+ground+feed))return null;
+  }
+  const yearly=ctx&&key==='winepress'?ctx.wineCap:estateCapacity(s,key,f),value=yearly*(ctx?(key==='winepress'?ctx.pxWine:ctx.pxMeat):price(s,key==='winepress'?'wine':'meat')),labour=ctx?ctx.labour:foodYr()*spec.days/30;
+  const pxTimber=ctx?ctx.pxTimber:price(s,'timber'),pxStone=ctx?ctx.pxStone:price(s,'stone');
   const netY=value-wage-ground-feed;if(!(netY>0))return null;
   const minCap=labour+spec.timber*pxTimber+spec.stone*pxStone,ownerSpare=ctx?ctx.ownerSpare:means(houseAcct(s.owner))-chestReserve(s.owner);
   if(!(minCap<netY*spec.years&&ownerSpare>minCap))return null;
   let poly=null,edge=0;if(key==='park'||key==='warren'){if(typeof GPU_SIM!=='undefined'){const pm=GPU_SIM.getFieldPolyMetric(f);poly=pm.poly;edge=pm.edge;}else{poly=computeFurlongPoly(f);for(let j=0;j<poly.length;j++)edge+=dist2d(poly[j].x,poly[j].z,poly[(j+1)%poly.length].x,poly[(j+1)%poly.length].z);}}
   const timber=spec.timber+Math.ceil(edge/4),capital=labour+timber*pxTimber+spec.stone*pxStone;
   if(!(capital<netY*spec.years&&ownerSpare>capital))return null;
-  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.estateGeoFailed(s,key,f))return null;
-  for(let j=0;j<8;j++){const a=j*Math.PI/4,r=j?Math.min(45,Math.sqrt(f.area)/5):0,site=s._lay?.live?.compoundSite({key,arch:spec.arch,tier:0,hm:1,f:{x:f.x+Math.cos(a)*r,z:f.z+Math.sin(a)*r,w:spec.w,d:spec.d,rot:-a}},'survey','lord');if(!site||!estateGroundHeld(s,site))continue;
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.estateGeoFailed(s,key,f,ctx?.baseSig))return null;
+  for(let j=0;j<8;j++){const a=j*Math.PI/4,r=j?Math.min(45,Math.sqrt(f.area)/5):0,probeF={x:f.x+Math.cos(a)*r,z:f.z+Math.sin(a)*r,w:spec.w,d:spec.d,rot:-a};if(!estateGroundHeld(s,{f:probeF}))continue;const site=s._lay?.live?.compoundSite({key,arch:spec.arch,tier:0,hm:1,f:probeF},'survey','lord');if(!site||!estateGroundHeld(s,site))continue;
     return{adapter:'estate',key,ownerId:C.ownerId,payerId:s.owner,title:'a '+(key==='park'?'deer park':key==='warren'?'rabbit warren':key),site,field:f.k,boundary:poly,labour,days:spec.days,timber,stone:spec.stone,purposes:['productive'],requires:[],worker:worker.id,annualWage:wage};}
-  if(typeof GPU_SIM!=='undefined')GPU_SIM.markEstateGeoFailed(s,key,f);
+  if(typeof GPU_SIM!=='undefined')GPU_SIM.markEstateGeoFailed(s,key,f,ctx?.baseSig);
   return null;}
 function estateCompoundValidate(q,s,C){if(C.kind!=='estate'||s.owner!==C.ownerId||houseAtWar(s.owner)||s.siegeBy)return{ok:false,reason:'estate authority or peaceful access is lost'};if(!institutionalCapability(s,ESTATE_SPEC[q.key]?.method).available)return{ok:false,reason:'method is not locally adopted'};const f=W.land.F[q.field];if(!estateFieldHeld(s,f)||f.estateWild&&f.estateWild.compound!==C.id||!estateGroundHeld(s,q.site))return{ok:false,abandon:true,reason:'unconsenting or lost estate ground'};
   if(q.site.hydraulic)return abbeyPondClear(s,q.site)?{ok:true}:{ok:false,reason:'pond would flood an occupied site or route'};return s._lay?.live?.compoundSite(q.site,'validate','lord',q)?{ok:true}:{ok:false,reason:'fixed footprint or access is obstructed'};}
@@ -14750,14 +15595,23 @@ function tickEstateWork(){if(!W.land)return;estateEcologyPrepare();for(const s o
 function tickEstateProjects(){if(!W.land)return;const fy=foodYr();for(let si=0;si<W.settlements.length;si++){const s=W.settlements[si];let C=(s.compounds||[]).find(c=>c.kind==='estate'&&c.ownerId===s.owner&&!c.gone);
     if(s.siegeBy||houseAtWar(s.owner)||!s._lay?.live?.compoundSite||(W.projects||[]).some(q=>!q.dead&&q.adapter==='estate'&&q.si===si))continue;const F=(s.furl||[]).filter(f=>estateFieldHeld(s,f));if(!F.length)continue;C=C||compoundEnsure(s,'estate',s.owner);let plan=null;
     const ownerSpare=means(houseAcct(s.owner))-chestReserve(s.owner),pxWine=price(s,'wine'),pxMeat=price(s,'meat'),pxGrain=price(s,'grain'),pxHay=price(s,'hay'),pxTimber=price(s,'timber'),pxStone=price(s,'stone');
-    let wineCap=null,genWorker=undefined;
+    let wineCap=null,genWorker=undefined,baseSig=null;
+    let maxWoodHa=0,maxWarHa=0,maxDoveHa=0;
+    for(let fi=0;fi<F.length;fi++){const f=F[fi];if(f.estateWild)continue;const ha=f.area/1e4;if(f.state===LS.WOOD&&ha>maxWoodHa)maxWoodHa=ha;if((f.state===LS.WILD||f.state===LS.SCRUB||f.state===LS.PASTURE)&&ha>maxWarHa)maxWarHa=ha;if(f.state!==LS.BURNT&&ha>maxDoveHa)maxDoveHa=ha;}
     for(const key of ['winepress','dovecote','warren','park']){if(compoundHas(C,key)||!institutionalCapability(s,ESTATE_SPEC[key].method).available)continue;
       const spec=ESTATE_SPEC[key],labour=fy*spec.days/30,minCap=labour+spec.timber*pxTimber+spec.stone*pxStone;
       if(!(ownerSpare>minCap))continue;
+      if(key==='park'&&!(maxWoodHa>0)||key==='warren'&&!(maxWarHa>0)||key==='dovecote'&&!(maxDoveHa>0))continue;
       const worker=genWorker!==undefined?genWorker:(genWorker=estateWorker(s,key));if(!worker)continue;
       const wage=estateKeeperQuote(s,worker);
       if(key==='winepress'){wineCap=estateCapacity(s,'winepress',F[0]);const val=wineCap*pxWine;if(!(val>wage&&minCap<(val-wage)*spec.years))continue;}
-      const ctx={wage,labour,ownerSpare,pxWine,pxMeat,pxGrain,pxHay,pxTimber,pxStone,wineCap:wineCap||0};
+      else{
+        const spK=key==='park'?'deer':key==='warren'?'rabbit':'pigeon',spS=ESTATE_SPECIES[spK],mHa=key==='park'?maxWoodHa:key==='warren'?maxWarHa:maxDoveHa;
+        const maxVal=mHa*spS.density*0.25*spS.growth*spS.carcass*pxMeat;
+        if(!(maxVal>wage&&minCap<(maxVal-wage)*spec.years))continue;
+      }
+      if(baseSig===null&&typeof GPU_SIM!=='undefined')baseSig=GPU_SIM.estateBaseSig(s);
+      const ctx={wage,labour,ownerSpare,pxWine,pxMeat,pxGrain,pxHay,pxTimber,pxStone,wineCap:wineCap||0,baseSig};
       for(let fi=0;fi<F.length;fi++){plan=estateProjectPlan(s,key,F[fi],C,worker,ctx);if(plan)break;}if(plan)break;}
     if(!plan&&!compoundHas(C,'fishpond'))plan=estatePondPlan(s,C);if(plan)compoundProjectCommission(s,C,plan);}}
 function estateDetailsHTML(s){const row=(k,v)=>`<div class="row${String(v).replace(/<[^>]*>/g,'').length>26?' long':''}"><span>${k}</span><b>${v}</b></div>`;let out='';for(const C of s.compounds||[]){if(C.kind!=='estate'||C.gone)continue;const B=C.components.filter(c=>compoundComponentPresent(C,c)),works=(W.projects||[]).filter(q=>!q.dead&&q.compoundId===C.id);if(!B.length&&!works.length)continue;out+=row('Lord’s estate',esc(C.ownerId>0?W.houses[C.ownerId]?.name||'former holder':'The Crown')+' · '+B.map(c=>esc(c.key)).join(', '));out+=row('Estate production',detailNumber(C.meat||0)+' meat, '+detailNumber(C.fish||0)+' pond fish, '+detailNumber(C.press||0)+' wine multure delivered; '+detailNumber(C.wages||0)+' g to actual keepers');if(C.fishery)out+=row('Pond stock',detailNumber(C.fishery.stock)+' loads of live stock · stocked '+dateStr(C.fishery.stocked));if(C.dovecote)out+=row('Dovecote',detailNumber(C.dovecote.stock)+' live pigeons; actual grain feeding');if(works.length)out+=row('Estate work',works.map(q=>esc(q.title)+' '+Math.round((q.done||0)*100)+'%'+(q.stalled?' · '+esc(q.reason||'stalled'):'')).join('; '));}return out;}
@@ -14930,38 +15784,112 @@ function marketFor(s,tr){ // the place a family goes for this trade, and how muc
   else for(const o of candidates){if(o===s)continue;const oi=marketTradePosition(o),d=dist2d(o.pos.x,o.pos.z,s.pos.x,s.pos.z),sc=o._tc[tr]*Math.exp(-d/R);if(sc>bs){bs=sc;bd=d;bi=oi;}}
   return M[tr]=bi>=0?[bi,Math.exp(-bd/R)]:null;}
 function craftWork(s,h,trs,v){ // a household pays for work done by a trade of the place; where the place has no one in it, the family does it themselves, and the want is noted
-  if(h&&h.gn!==undefined)v=Math.min(v,Math.max(0,h.w||0));if(!(v>0)||!Number.isFinite(v)||!trs||!trs.length)return 0;let spent=0,suit=0;const tc=tradeCounts(s),P=s._poolBy||(s._poolBy={}),U=s._unmet||(s._unmet={});
-  for(const tr of trs){const part=v/trs.length;if(tr==='miller'&&W.technology&&typeof technologyGrindingCash==='function'){suit+=technologyGrindingCash(s,h,Math.min(part,Math.max(0,means(h)-spent)));continue;}if(tc[tr]>0){P[tr]=(P[tr]||0)+part;spent+=part;continue;}
+  const hIsP=!!(h&&h.gn!==undefined),hHh=hIsP&&!h.merc&&!h.dead?h._hh:null,hFast=!!(hHh&&hHh.head===h&&!hHh.successors);
+  if(hIsP)v=Math.min(v,Math.max(0,hFast?(hHh.assets.w||0):(h.w||0)));if(!(v>0)||!Number.isFinite(v)||!trs||!trs.length)return 0;let spent=0,suit=0;const tc=tradeCounts(s),P=s._poolBy||(s._poolBy={}),U=s._unmet||(s._unmet={});
+  const part=v/trs.length;
+  for(let ti=0;ti<trs.length;ti++){const tr=trs[ti];if(tr==='miller'&&W.technology&&typeof technologyGrindingCash==='function'){suit+=technologyGrindingCash(s,h,Math.min(part,Math.max(0,(hFast?(hHh.assets.w||0):means(h))-spent)));continue;}if(tc[tr]>0){P[tr]=(P[tr]||0)+part;spent+=part;continue;}
     const sm=suitMill(s,tr);if(sm){U[tr]=(U[tr]||0)+part;const hd=millHolder(sm,s);if(accountOwner(hd)!==accountOwner(h)){const y=transfer(h,hd,part,tr==='miller'?'suit of mill':'suit of oven',s);suit+=y;(sm._tk||(sm._tk={mult:0,suit:0})).suit+=y;}continue;} // no miller (baker) here, but the lord's mill (oven) stands: the place owes it suit, and grinds there; its holder's men do the work (#36)
-    const mk=marketFor(s,tr);if(mk){const t=W.settlements[mk[0]],P2=t._poolBy||(t._poolBy={}),A=h&&h.gn!==undefined?householdAccount(h):null;U[tr]=(U[tr]||0)+part*(1-mk[1]); // none here: the want of the trade is noted, the more the farther the market
+    const mk=marketFor(s,tr);if(mk){const t=W.settlements[mk[0]],P2=t._poolBy||(t._poolBy={}),A=hIsP?(hHh||householdAccount(h)):null;U[tr]=(U[tr]||0)+part*(1-mk[1]); // none here: the want of the trade is noted, the more the farther the market
       if(!A){P2[tr]=(P2[tr]||0)+part;spent+=part;continue;} // a steward rides to market for a lord, the crown or the church
       const M=A._mw||(A._mw={}),key=mk[0]+':'+tr,trip=-Math.log(Math.max(1e-9,mk[1]))*Math.max(0,tradeIncome(s,h.tr))/300;M[key]=(M[key]||0)+part; // a family saves its errands for the market town until they are worth the days the walk there and back costs it (the reach of a day, 1200 m on the first map), at what a day of its work earns
-      if(M[key]>=trip){const pay=Math.min(M[key],Math.max(0,(h.w||0)-spent));if(pay>0){P2[tr]=(P2[tr]||0)+pay;spent+=pay;M[key]-=pay;}if(!(M[key]>1e-9))delete M[key];}}
+      if(M[key]>=trip){const curW=hFast?(hHh.assets.w||0):(h.w||0);const pay=Math.min(M[key],Math.max(0,curW-spent));if(pay>0){P2[tr]=(P2[tr]||0)+pay;spent+=pay;M[key]-=pay;}if(!(M[key]>1e-9))delete M[key];}}
     else U[tr]=(U[tr]||0)+part;} // none within reach: done at home (#23: before, a family far from the town bought only a fraction of its wants there and kept the coin, so it pooled in the villages)
-  if(spent>0){if(h.gn!==undefined)h.w=(h.w||0)-spent;else acct(h,-spent,'Craft work',s);}return spent+suit;} // used up by the households that bought them
+  if(spent>0){if(hFast){hHh.assets.w=(hHh.assets.w||0)-spent;if(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready)GPU_SIM.markCashDirty(hHh,false);}else acct(h,-spent,'Craft work',s);}return spent+suit;} // used up by the households that bought them
+const GRAIN_SPLIT_CACHE=new WeakMap(),PROD_HEADS_CACHE=new WeakMap();
+function flushStripYields(s){
+  const C=s&&typeof GRAIN_SPLIT_CACHE!=='undefined'?GRAIN_SPLIT_CACHE.get(s):null;if(!C||!(C.accGrain>0))return;
+  const g=C.accGrain;C.accGrain=0;
+  const sw=C.stripCy,sl=C.stripLq,T=C.T;
+  for(let i=0;i<T.length;i++){const f=T[i];if(sw[i]>0)f._cy=(f._cy||0)+g*sw[i];if(sl[i]>0)f._lq=(f._lq||0)+g*sl[i];}
+}
 function shareOutput(s,si,PM,heads,foodOnly=false){const M=s._made||{};s._made=foodOnly?{...M,grain:0,fish:0}:{};
   if(foodOnly&&!(M.grain>0)&&!(M.fish>0))return;
-  if(M.grain>0){
-  const T=tilledOf(s,si).filter(f=>typeof abbeySelfWorked!=='function'||!abbeySelfWorked(f)),fresh=heads.length?T.filter(f=>!f.ten):[];if(fresh.length){settleTenure(s,si,heads);for(const f of fresh)writeFurlong(f);} /* a strip comes into crop already held: the lord keeps his home farm and lets the rest, as at the year's reckoning (#23: till then every new strip's corn was the lord's, and he paid its harvest wages) */const church=parishOf(s),gp=price(s,'grain'),sheaf=new Map();if(church)chOf(church);
-  const mill=s.buildings.find(b=>(b.arch==='mill'||b.arch==='windmill')&&b.state==='sound'&&!b.removed),dues=(s.owner>0&&W.houses[s.owner]&&W.houses[s.owner].dues)||1;let tA=0;for(const f of T)tA+=f.area;const grinding=W.technology&&typeof technologyGrindingReceipt==='function'?technologyGrindingReceipt(s,M.grain):null,mh=mill?millHolder(mill,s,PM):lordAcct(s),mt=mill&&(mill._tk||(mill._tk={mult:0,suit:0})),ml=mh==='crown'||isHouse(mh); // the multure is the mill's farmer's while the farm runs (#36)
-    if(!T.length){forwardOffer(s,'grain',lordAcct(s),M.grain);lordGot(s,lordAcct(s),M.grain);}else{
-      const batchGrain=!s.forwards?.length,grainOffers=batchGrain?new Map():null,addGrain=(who,q)=>{if(!(q>0)||!who)return;if(grainOffers)grainOffers.set(who,(grainOffers.get(who)||0)+q);else forwardOffer(s,'grain',who,q);};
-      const addLand=(who,q,f)=>{if(!batchGrain){offerLand(s,'grain',who,q,f);return;}const widow=f.dower&&PM.get(f.dower),part=widow&&!widow.dead?clamp(f.dowerFraction||0,0,1):0;if(part&&accountOwner(widow)!==accountOwner(who)){addGrain(widow,q*part);q*=1-part;}addGrain(who,q);};
-      let totTithe=0,totMult=0;
-      for(let fi=0;fi<T.length;fi++){const f=T[fi],q=M.grain*f.area/Math.max(1,tA),abbey=f.alms!=null&&typeof abbeyField==='function'?abbeyField(f):null,tithe=church&&!abbey?.charter?.titheExempt?q*0.1:0,mult=grinding?q*.06*grinding.fraction:mill?q*0.06:0,net=q-tithe-mult,lordOf=abbey||(f.lord>=0?houseAcct(f.lord):lordAcct(s));
-        totTithe+=tithe;totMult+=mult;f._cy=(f._cy||0)+net; // each strip's crop, for its rent (#36)
-        if(abbey&&abbeySelfWorked(f)){addGrain(abbey,net);continue;} // self-worked free-alms land pays its actual owner, without a serf rent
-        if(f.ten==='demesne'||!f.ten){addGrain(lordOf,net*0.7);lordGot(s,lordOf,net*0.7);sheaf.set(lordOf,(sheaf.get(lordOf)||0)+net*0.3);continue;} // the home farm's crop is the lord's; the reapers take three-tenths of it in sheaves, by custom (#23: paid in coin before, from a purse the crop had not yet filled)
-        const w=PM.get(f.wk),sh=clamp(tenShare(f)-(dues-1)*0.15,0.2,0.95),rest=net*(1-sh);if(w&&!w.dead)addLand(w,net*sh,f);else{addGrain(lordOf,net*sh);lordGot(s,lordOf,net*sh);}
-        const o=PM.get(f.own),lq=f.ten==='crop'?rest*0.15:rest;f._lq=(f._lq||0)+lq;if(f.ten==='crop'&&o&&!o.dead){addLand(o,rest*0.85,f);addGrain(lordOf,lq);}else addGrain(lordOf,rest);lordGot(s,lordOf,f.ten==='crop'&&o&&!o.dead?lq:rest);if(abbey)abbey.rentGrain=(abbey.rentGrain||0)+rest;}
-      if(totTithe>0){if(typeof churchTithe==='function')churchTithe(s,church,totTithe);else forwardOffer(s,'grain',church,totTithe);}
-      if(totMult>0){if(grinding)technologyMultureOffer(s,grinding,totMult);else{forwardOffer(s,'grain',mh,totMult);if(mt)mt.mult+=totMult;if(ml)lordGot(s,mh,totMult);}}
-      if(grainOffers)for(const[who,qty]of grainOffers)offer(s,'grain',who,qty);
+  const getHeads=()=>{if(heads)return heads;const H=householdsOf(s),out=[];for(let i=0;i<H.length;i++){const p=H[i].head;if(p&&!p.dead&&s.folk&&!p.role)out.push(p);}return heads=out;};
+  const fRev0=typeof G!=='undefined'&&G?G.furlRev||0:0,fStamp0=typeof townFolkStamp==='function'?townFolkStamp(s):(W._folkRevision||0);
+  const getProdHeads=()=>{
+    const hLen=s.households?.length||0;
+    const phMap=typeof PROD_HEADS_CACHE!=='undefined'?PROD_HEADS_CACHE:null;
+    let ph=phMap?phMap.get(s):null;
+    if(!ph||ph.fStamp!==fStamp0||ph.fRev!==fRev0||ph.hLen!==hLen||ph.manorY!==s._manorY||ph.kind!==s.kind){
+      const hs=getHeads(),landless=[],byGood={fish:[],timber:[],ore:[],tools:[],cloth:[]};
+      for(let i=0;i<hs.length;i++){
+        const h=hs[i];
+        if(tills(h,s)&&!(h._strips>0))landless.push(h);
+        const pg=PRODUCE[h.tr];
+        if(pg&&byGood[pg])byGood[pg].push(h);
+      }
+      ph={fStamp:fStamp0,fRev:fRev0,hLen,manorY:s._manorY,kind:s.kind,landless,byGood};
+      if(phMap)phMap.set(s,ph);
     }
-  if(sheaf.size){const R=dayHands(s,heads,h=>tills(h,s)&&!(h._strips>0));if(R.length){let q=0;for(const v of sheaf.values())q+=v;if(q>0)for(const h of R)forwardOffer(s,'grain',h,q/R.length);}else for(const[lord,q]of sheaf)if(q>0){forwardOffer(s,'grain',lord,q);lordGot(s,lord,q);}}} /* each hand's sheaves from every lord's home farm in one offer */ // the harvest hands: the landless ploughmen and whoever of the place is going hungry; with none, the lord's men reap and the sheaves stay his
-  const cost={tools:0.75*(price(s,'ore')+price(s,'timber')),cloth:price(s,'wool')/0.8}; // a craftsman will not sell below what his stuff cost him
+    return ph;
+  };
+  if(M.grain>0){
+  const T0=tilledOf(s,si),hasAb=W.abbeys?.length>0&&typeof abbeySelfWorked==='function'&&W.abbeys.some(a=>!a.gone&&a.si===si),T=hasAb?T0.filter(f=>!abbeySelfWorked(f)):T0;let fresh=null;for(let fi=0;fi<T.length;fi++)if(!T[fi].ten){if(!fresh)fresh=[];fresh.push(T[fi]);}if(fresh){const hs=getHeads();if(hs.length){if(typeof flushStripYields==='function')flushStripYields(s);if(typeof GRAIN_SPLIT_CACHE!=='undefined')GRAIN_SPLIT_CACHE.delete(s);if(typeof PROD_HEADS_CACHE!=='undefined')PROD_HEADS_CACHE.delete(s);settleTenure(s,si,hs);for(const f of fresh)writeFurlong(f);}} /* a strip comes into crop already held: the lord keeps his home farm and lets the rest, as at the year's reckoning (#23: till then every new strip's corn was the lord's, and he paid its harvest wages) */const church=parishOf(s),sheaf=new Map();if(church)chOf(church);
+  const mill=(typeof craftIndex==='function'?craftIndex(s).mills:s.buildings).find(b=>(b.arch==='mill'||b.arch==='windmill')&&b.state==='sound'&&!b.removed),dues=(s.owner>0&&W.houses[s.owner]&&W.houses[s.owner].dues)||1;const grinding=W.technology&&typeof technologyGrindingReceipt==='function'?technologyGrindingReceipt(s,M.grain):null,mh=mill?millHolder(mill,s,PM):lordAcct(s),mt=mill&&(mill._tk||(mill._tk={mult:0,suit:0})),ml=mh==='crown'||isHouse(mh); // the multure is the mill's farmer's while the farm runs (#36)
+    if(!T.length){forwardOffer(s,'grain',lordAcct(s),M.grain);lordGot(s,lordAcct(s),M.grain);}else{
+      const batchGrain=!s.forwards?.length;
+      const gFrac=grinding?grinding.fraction:(mill?1:0),fRev=fRev0,fStamp=fStamp0;
+      const liveGpu=batchGrain&&!hasAb&&typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&typeof GRAIN_SPLIT_CACHE!=='undefined';
+      let C=liveGpu?GRAIN_SPLIT_CACHE.get(s):null;
+      if(liveGpu&&(!C||C.T!==T||C.fRev!==fRev||C.fStamp!==fStamp||C.church!==church||C.gFrac!==gFrac||C.dues!==dues||C.owner!==s.owner||C.mh!==mh)){
+        if(typeof flushStripYields==='function')flushStripYields(s);
+        let tA=0;for(let fi=0;fi<T.length;fi++)tA+=T[fi].area;
+        const invTA=1/Math.max(1,tA),offerW=new Map(),lordW=new Map(),sheafW=new Map(),stripCy=new Float64Array(T.length),stripLq=new Float64Array(T.length);
+        const addW=(who,w)=>{if(!(w>0)||!who)return;offerW.set(who,(offerW.get(who)||0)+w);};
+        const addLW=(who,w)=>{if(!(w>0)||!who)return;lordW.set(who,(lordW.get(who)||0)+w);};
+        const addLandW=(who,w,f)=>{const widow=f.dower&&PM.get(f.dower),part=widow&&!widow.dead?clamp(f.dowerFraction||0,0,1):0;if(part&&accountOwner(widow)!==accountOwner(who)){addW(widow,w*part);w*=1-part;}addW(who,w);};
+        let titheW=0,multW=0;
+        for(let fi=0;fi<T.length;fi++){const f=T[fi],q=f.area*invTA,tithe=church?q*0.1:0,mult=q*0.06*gFrac,net=q-tithe-mult,lordOf=f.lord>=0?houseAcct(f.lord):lordAcct(s);
+          titheW+=tithe;multW+=mult;stripCy[fi]=net;
+          if(f.ten==='demesne'||!f.ten){addW(lordOf,net*0.7);addLW(lordOf,net*0.7);sheafW.set(lordOf,(sheafW.get(lordOf)||0)+net*0.3);continue;}
+          const w=PM.get(f.wk),sh=clamp(tenShare(f)-(dues-1)*0.15,0.2,0.95),rest=net*(1-sh);
+          if(w&&!w.dead)addLandW(w,net*sh,f);else{addW(lordOf,net*sh);addLW(lordOf,net*sh);}
+          const o=PM.get(f.own),lq=f.ten==='crop'?rest*0.15:rest;stripLq[fi]=lq;
+          if(f.ten==='crop'&&o&&!o.dead){addLandW(o,rest*0.85,f);addW(lordOf,lq);addLW(lordOf,lq);}else{addW(lordOf,rest);addLW(lordOf,rest);}
+        }
+        C={T,fRev,fStamp,church,gFrac,dues,owner:s.owner,mh,titheW,multW,offerList:[...offerW],lordList:[...lordW],sheafList:[...sheafW],stripCy,stripLq,accGrain:0};
+        GRAIN_SPLIT_CACHE.set(s,C);
+      }
+      if(liveGpu&&C){
+        const mg=M.grain;C.accGrain+=mg;
+        if(C.titheW>0){const tt=mg*C.titheW;if(typeof churchTithe==='function')churchTithe(s,church,tt);else forwardOffer(s,'grain',church,tt);}
+        if(C.multW>0){const tm=mg*C.multW;if(grinding)technologyMultureOffer(s,grinding,tm);else{forwardOffer(s,'grain',mh,tm);if(mt)mt.mult+=tm;if(ml)lordGot(s,mh,tm);}}
+        for(let i=0;i<C.lordList.length;i++)lordGot(s,C.lordList[i][0],mg*C.lordList[i][1]);
+        for(let i=0;i<C.sheafList.length;i++)sheaf.set(C.sheafList[i][0],mg*C.sheafList[i][1]);
+        if(!GPU_SIM.liveBatchOfferScaled(s,'grain',C.offerList,mg))for(let i=0;i<C.offerList.length;i++)offer(s,'grain',C.offerList[i][0],mg*C.offerList[i][1]);
+      }else{
+        if(typeof flushStripYields==='function')flushStripYields(s);
+        let tA=0;for(const f of T)tA+=f.area;
+        const grainOffers=batchGrain?new Map():null,addGrain=(who,q)=>{if(!(q>0)||!who)return;if(grainOffers)grainOffers.set(who,(grainOffers.get(who)||0)+q);else forwardOffer(s,'grain',who,q);};
+        const addLand=(who,q,f)=>{if(!batchGrain){offerLand(s,'grain',who,q,f);return;}const widow=f.dower&&PM.get(f.dower),part=widow&&!widow.dead?clamp(f.dowerFraction||0,0,1):0;if(part&&accountOwner(widow)!==accountOwner(who)){addGrain(widow,q*part);q*=1-part;}addGrain(who,q);};
+        let totTithe=0,totMult=0;
+        for(let fi=0;fi<T.length;fi++){const f=T[fi],q=M.grain*f.area/Math.max(1,tA),abbey=f.alms!=null&&typeof abbeyField==='function'?abbeyField(f):null,tithe=church&&!abbey?.charter?.titheExempt?q*0.1:0,mult=grinding?q*.06*grinding.fraction:mill?q*0.06:0,net=q-tithe-mult,lordOf=abbey||(f.lord>=0?houseAcct(f.lord):lordAcct(s));
+          totTithe+=tithe;totMult+=mult;f._cy=(f._cy||0)+net;
+          if(abbey&&abbeySelfWorked(f)){addGrain(abbey,net);continue;}
+          if(f.ten==='demesne'||!f.ten){addGrain(lordOf,net*0.7);lordGot(s,lordOf,net*0.7);sheaf.set(lordOf,(sheaf.get(lordOf)||0)+net*0.3);continue;}
+          const w=PM.get(f.wk),sh=clamp(tenShare(f)-(dues-1)*0.15,0.2,0.95),rest=net*(1-sh);if(w&&!w.dead)addLand(w,net*sh,f);else{addGrain(lordOf,net*sh);lordGot(s,lordOf,net*sh);}
+          const o=PM.get(f.own),lq=f.ten==='crop'?rest*0.15:rest;f._lq=(f._lq||0)+lq;if(f.ten==='crop'&&o&&!o.dead){addLand(o,rest*0.85,f);addGrain(lordOf,lq);}else addGrain(lordOf,rest);lordGot(s,lordOf,f.ten==='crop'&&o&&!o.dead?lq:rest);if(abbey)abbey.rentGrain=(abbey.rentGrain||0)+rest;}
+        if(totTithe>0){if(typeof churchTithe==='function')churchTithe(s,church,totTithe);else forwardOffer(s,'grain',church,totTithe);}
+        if(totMult>0){if(grinding)technologyMultureOffer(s,grinding,totMult);else{forwardOffer(s,'grain',mh,totMult);if(mt)mt.mult+=totMult;if(ml)lordGot(s,mh,totMult);}}
+        if(grainOffers){if(!(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveBatchOffer(s,'grain',grainOffers)))for(const[who,qty]of grainOffers)offer(s,'grain',who,qty);}
+      }
+    }
+  if(sheaf.size){
+    let R;
+    const gpuH=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive?GPU_SIM.liveHungryHands(s):null;
+    if(gpuH!==null){
+      const ph=getProdHeads(),ll=ph.landless,act=typeof dailyLabourActive==='function'&&dailyLabourActive();
+      const seen=gpuH.length&&ll.length?new Set():null;
+      R=[];
+      for(let i=0;i<ll.length;i++){const h=ll[i];if(h.dead||h.role||h.outlawCampId||typeof awayNow==='function'&&awayNow(h)||typeof institutionalJobHeld==='function'&&institutionalJobHeld(h)||act&&!(remainingPersonDays(h)>1e-9))continue;R.push(h);if(seen)seen.add(h);}
+      for(let i=0;i<gpuH.length;i++){const h=gpuH[i];if(!seen||!seen.has(h))R.push(h);}
+    }else R=dayHands(s,getHeads(),h=>tills(h,s)&&!(h._strips>0));
+    if(R.length){let q=0;for(const v of sheaf.values())q+=v;if(q>0){if(!s.forwards?.length&&typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)GPU_SIM.liveBatchOfferUniform(s,'grain',R,q/R.length);else for(const h of R)forwardOffer(s,'grain',h,q/R.length);}}else for(const[lord,q]of sheaf)if(q>0){forwardOffer(s,'grain',lord,q);lordGot(s,lord,q);}}} /* each hand's sheaves from every lord's home farm in one offer */ // the harvest hands: the landless ploughmen and whoever of the place is going hungry; with none, the lord's men reap and the sheaves stay his
+  const cost=foodOnly?null:{tools:0.75*(price(s,'ore')+price(s,'timber')),cloth:price(s,'wool')/0.8}; // a craftsman will not sell below what his stuff cost him
   const MAKER={fish:'fisher',timber:'woodcutter',ore:'miner',tools:'smith',cloth:'weaver'};
-  for(const g of(foodOnly?['fish']:['fish','timber','ore','tools','cloth'])){if(!(M[g]>0))continue;const L=heads.filter(h=>(PRODUCE[h.tr]||'')===g);if(L.length)for(const h of L)offer(s,g,h,M[g]/L.length,cost[g]);
+  const pGoods=foodOnly?['fish']:['fish','timber','ore','tools','cloth'];
+  const phCache=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive?getProdHeads():null;
+  for(let gi=0;gi<pGoods.length;gi++){const g=pGoods[gi];if(!(M[g]>0))continue;const L=phCache?phCache.byGood[g]:getHeads().filter(h=>(PRODUCE[h.tr]||'')===g);if(L.length){const cr=cost?cost[g]||0:0;if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&g!=='ore'){if(!GPU_SIM.liveBatchOfferUniform(s,g,L,M[g]/L.length,cr))for(let i=0;i<L.length;i++)offer(s,g,L[i],M[g]/L.length,cr);}else for(let i=0;i<L.length;i++)offer(s,g,L[i],M[g]/L.length,cr);}
     else{offer(s,g,lordAcct(s),M[g]);const U=s._unmet||(s._unmet={});U[MAKER[g]]=(U[MAKER[g]]||0)+M[g]*price(s,g)*0.5;}}
   if(foodOnly)return; // an extra visit for bread does not bring the month's other goods to market
   if(M.wine>0){const V=(s.furl||[]).filter(f=>f.dom===si&&f.kind===LK.VINE&&f.state===LS.TILLED),vA=V.reduce((t,f)=>t+f.area,0);if(!vA)offer(s,'wine',lordAcct(s),M.wine);else for(const f of V){const a=f.alms!=null&&typeof abbeyField==='function'?abbeyField(f):null,w=PM.get(f.wk),grower=a||(w&&!w.dead?w:lordAcct(s)),q=M.wine*f.area/vA,cut=estatePressShare(s,grower,q);offer(s,'wine',grower,q-cut);}}
@@ -14982,6 +15910,12 @@ function reconcile(s,heads,goods=GOODS){if(commodityActive(s)){commodityReconcil
 function topUpFood(s,need,PM,prepared=false,absences=null){const H=householdsOf(s),plans=[];let short=0;const fastK=commodityActive(s)&&typeof s.storage?.hasGood==='function'?s.storage:null,rat=s._ration??1;
   for(let i=0;i<H.length;i++){const h=H[i];
     if(fastK){
+      const liveLarder=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive?GPU_SIM.liveFoodLarder(s,h):-1;
+      if(liveLarder>=0){
+        const n=Math.max(0,(h.population.get(s)||0)-(absences?absences[i]:learningHomeAbsence(s,h))),want=n*FOOD*rat;
+        if(want>1e-9&&want-liveLarder>1e-9){const q=want-liveLarder;plans.push({owner:h,buyer:h.head||lordAcct(s),q});short+=q;}
+        continue;
+      }
       const gm=typeof GPU_SIM!=='undefined'?GPU_SIM.getHouseholdFoodMask(s,h):-1;
       if(gm>=0&&(gm&16)===0)continue; // GPU proved post-spoilage larder covers full daily ration!
       const n=Math.max(0,(h.population.get(s)||0)-(absences?absences[i]:learningHomeAbsence(s,h))),want=n*FOOD*rat;
@@ -15001,12 +15935,14 @@ function topUpFood(s,need,PM,prepared=false,absences=null){const H=householdsOf(
     // Standalone callers may have reckoned demand before spoilage was reconciled.
     for(const pl of plans){const L=pantry(s,pl.owner),n=Math.max(0,(pl.owner.population.get(s)||0)-learningHomeAbsence(s,pl.owner));pl.q=Math.max(0,n*FOOD*(s._ration??1)-(pl.owner.abbey!=null?(L.grain||0)+(L.fish||0)+(L.dairy||0):foodIn(L)));}}
   const take=(pl,g,q)=>{if(!(q>0))return;const gift=accountOwner(pl.buyer)!==accountOwner(pl.owner);if(gift)storageGiftTitle(s,pl.buyer,pl.owner,g,q);commodityCreditPurchase(s,pl.owner,g,q,gift);pl.q=Math.max(0,pl.q-q);craftWork(s,pl.buyer,MARGIN[g],Math.min(Math.max(0,means(pl.buyer)),q*price(s,g)*CUT[g]/(1-CUT[g])));};
-  for(const pl of plans)for(const g of FOODS){if(pl.owner.abbey!=null&&g==='meat')continue;if(fastK&&!fastK.hasGood(accountOwner(pl.buyer),g))continue;const q=Math.min(pl.q,mkt(s,g).get(pl.buyer)||0);if(q>0){purchase(s,g,pl.buyer,q);take(pl,g,purchase.got);}}
+  for(const pl of plans){const bOwn=accountOwner(pl.buyer),bGpu=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveHasSlot(s,bOwn);for(const g of FOODS){if(pl.owner.abbey!=null&&g==='meat')continue;const ownSale=bGpu?GPU_SIM.liveGetSale(s,bOwn,g):(fastK&&!fastK.hasGood(bOwn,g)?0:(mkt(s,g).get(pl.buyer)||0));const q=Math.min(pl.q,ownSale);if(q>0){purchase(s,g,pl.buyer,q);take(pl,g,purchase.got);}}}
   for(const g of FOODS.slice().sort((a,b)=>price(s,a)/(1-CUT[a])-price(s,b)/(1-CUT[b]))){let anyQ=false;for(let i=0;i<plans.length;i++)if(plans[i].q>0&&(g!=='meat'||plans[i].owner.abbey==null)){anyQ=true;break;}if(!anyQ)break;const got=clearMarket(s,g,plans.map(pl=>[pl.buyer,pl.owner.abbey!=null&&g==='meat'?0:pl.q]));for(let i=0;i<plans.length;i++)if(got[i]>0)take(plans[i],g,got[i]);}} // the cheapest food at the table first
 function eatFood(s,o,need){
   if(!(need>0))return 0;
   if(commodityActive(s)&&typeof s.storage?.hasGood==='function'){
-    const K=s.storage,own=accountOwner(o),gpuMask=typeof GPU_SIM!=='undefined'?GPU_SIM.getHouseholdFoodMask(s,own):-1;
+    const K=s.storage,own=accountOwner(o);
+    if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&GPU_SIM.liveHasSlot(s,own))return GPU_SIM.liveEatOne(s,own,need);
+    const gpuMask=typeof GPU_SIM!=='undefined'?GPU_SIM.getHouseholdFoodMask(s,own):-1;
     if(gpuMask>=0&&!(o?.assets?._fresh>0)){
       const fm=gpuMask&15;
       if(fm===0)return 0;
@@ -15066,7 +16002,7 @@ function goodWorth(s){ // what each good the households buy is worth here: what 
   return out;}
 function wantShare(s,g,p){const w=s._goodsWorth&&s._goodsWorth[g];return w>0&&p>w?Math.pow(p/w,-ELASTIC[g]):1;} // the share of its need a household buys at price p: all of it at the good's worth or below (and no more: no one lays in more than he needs), less the dearer it is
 function rentDue(s,h){ // what a household owes in the year for its roof, kept back from all but its bread (the user, 2026-10-08): the rent to whoever owns the house, as the year's tenure last let it (tickTenure), and a cottar's rent to his landlord (tickHouseholds); nothing for its own roof
-  const b=h.bh&&!h.bh.removed?h.bh:null;if(!b)return 0;let r=0;
+  const b0=h._hh?(h._hh.head===h?h._hh.assets.bh:null):h.bh,b=b0&&!b0.removed?b0:null;if(!b)return 0;let r=0;
   if(b._rent>0&&b.ownerId!==undefined&&ownerAcct(b,s)!==h)r+=b._rent*(W._pl||1)/Math.max(1,(b.hh||[]).length);
   if(b.rural&&b.ownerId&&b.ownerId!==h.id){const L=b.ownerId==='lord'?lordAcct(s):W._pm&&W._pm.get(b.ownerId);if(L&&accountOwner(L)!==accountOwner(h))r+=rentOfHome(s,h);}
   return r;}
@@ -15088,37 +16024,79 @@ function smithInputs(s,h,work,Q){ // buy only the missing stuff, as a pair the w
 function provision(s,heads,size){ // the month's necessaries, bought as each household's purse (and its credit with its neighbours) allows: its bread first; then, its rent and the next month's bread kept back, fuel, tools and cloth, and last the rich man's table; of each the share of its need that the price, against what the good is worth here, makes worth buying (#51, the user's decision of 2026-10-08)
   initOwnership(s);let pool=0;s._goodsWorth=goodWorth(s); // what each good is worth here, from this market day to the next
   const fd=foodDays(s),B=heads.length?heads:[lordAcct(s)];let sf=0,sn=0,sw=0;const ws={},share=g=>ws[g]??(ws[g]=wantShare(s,g,price(s,g))); // each food for the days of the month it is the cheapest on the table
-  let ration=0,dear=0;for(const g of FOODS){ration+=fd[g]*share(g);dear+=fd[g]*price(s,g)/(1-CUT[g]);}s._ration=ration; // the share of their food the families buy at this month's prices, each food by its own price against its own worth, and eat by until the next market (eatHouseholds, topUpFood); and what a day's food costs at the table
+  let ration=0,dear=0;const px={};for(const g of ['grain','fish','meat','dairy','timber','tools','cloth','wine','spice','silk'])px[g]=price(s,g);
+  for(const g of FOODS){ration+=fd[g]*share(g);dear+=fd[g]*px[g]/(1-CUT[g]);}s._ration=ration; // the share of their food the families buy at this month's prices, each food by its own price against its own worth, and eat by until the next market (eatHouseholds, topUpFood); and what a day's food costs at the table
   const plan=[],O={};let homeFood=0;const pay2=[],tab=[]; // wages the better-off pay for service and day-labour; the tables' meat
-  for(const h of B){const n=heads.length?householdSize(s,h):s.pop,owner=heads.length?householdAccount(h):householdsOf(s)[0]||accountOwner(h),Ld=pantry(s,owner),H=h.gn!==undefined?herdOf(h,s):{};if(h.gn!==undefined)h._keep=n*NEED.grain*180; /* half a year's bread, on average, to the next harvest */
-    let cash=h.gn!==undefined?(h.w||0)+creditOf(s,h):1e12,laid=0; // what he has, and what a neighbour would lend him on his beasts, his land and his trade; and what he has laid out so far
-    const sh=1,home=0,food=Math.max(0,n*FOOD*30*ration-home-foodIn(Ld)*sh),top=g=>{const m=n*NEED[g]*30,L=(Ld[g]||0)*sh;return m>L?Math.max(0,m*share(g)-L):0;}; // milk and bacon from his own beasts; and what is still in the crock from last month: a household tops up to the share of a month's need it buys at the price, and does not buy again what it has
-    const want=[...FOODS.map(g=>[g,food*fd[g]*share(g)/ration,CUT[g]]),['timber',top('timber'),0.2],['tools',top('tools'),0],['cloth',top('cloth'),0.4]]; // bread (or fish, or meat); then fuel, tools and cloth, in that order
-    if(h.gn!==undefined&&(h.w||0)>foodYr()*6)for(const g of['spice','silk'])want.push([g,top(g),0]); // the rich keep a table, last of all (#51: three months' need was bought every month though a month's is eaten, so their larders filled without end)
-    const rent=h.gn!==undefined?rentDue(s,h):0,pl={h,owner,n,home,food,fq:0,ord:[],rent,keep:h.gn!==undefined?rent+n*FOOD*30*ration*dear:0};plan.push(pl);homeFood+=home; // kept back from all but this month's bread: the year's rent, and the next month's bread at this month's prices (#51: with only the rent kept, a 120-day run of 2002 land left 41 souls of its capital without a coin at the market where 12 had been, and they went)
-    for(const[g,q,cut]of want){if(!(q>0))continue;const bread=FOODS.includes(g);if(bread)pl.fq+=q;const p=price(s,g),full=q*p/(1-cut),room=bread?cash+(h.gn!==undefined?Math.max(0,tradeIncome(s,h.tr)||0)*0.5:0):h.gn!==undefined?Math.max(0,h.w||0)-laid-pl.keep:cash,a=room>=full?1:Math.max(0,room)/full;if(a<=0)continue; // bread before all else (on the baker's slate if need be: the debt stands, and is paid by selling beasts or land); then the rent and the next bread are kept back (#51: a family that bought cloth could be short of its rent), and the rest is bought out of what is left in the purse, each in turn while it lasts
-      cash-=full*a;laid+=full*a;const L2=O[g]||(O[g]=[]);pl.ord.push([g,L2.length,cut]);L2.push([h,q*a]);}
+  const liveGpu=typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive,fy0=foodYr(),fy6=fy0*6,tiCache=new Map(),getTI=tr=>{let v=tiCache.get(tr);if(v===undefined){v=Math.max(0,tradeIncome(s,tr)||0);tiCache.set(tr,v);}return v;};
+  const fdSh=FOODS.map(g=>fd[g]*share(g)/ration),sTim=share('timber'),sToo=share('tools'),sClo=share('cloth'),sSpi=share('spice'),sSil=share('silk');
+  const gIdxP={grain:0,fish:1,meat:2,dairy:3,timber:4,tools:5,cloth:6,wine:7,spice:8,silk:9};
+  for(let bi=0;bi<B.length;bi++){const h=B[bi],isP=h.gn!==undefined,n=heads.length?householdSize(s,h):s.pop,owner=heads.length?householdAccount(h):householdsOf(s)[0]||accountOwner(h);
+    const sp=liveGpu?GPU_SIM.getLiveSlotPantry(s,owner):null,Ld=sp?null:pantry(s,owner);
+    if(isP)h._keep=n*NEED.grain*180; /* half a year's bread, on average, to the next harvest */
+    const hw0=isP?(h.w||0):0;let cash=isP?hw0+creditOf(s,h):1e12,laid=0; // what he has, and what a neighbour would lend him on his beasts, his land and his trade; and what he has laid out so far
+    const lFood=sp?(sp.arr[sp.pb]+sp.arr[sp.pb+1]+sp.arr[sp.pb+2]+sp.arr[sp.pb+3]):foodIn(Ld);
+    const food=Math.max(0,n*FOOD*30*ration-lFood);
+    const top=(g,shG)=>{const m=n*NEED[g]*30,L=sp?sp.arr[sp.pb+gIdxP[g]]:(Ld[g]||0);return m>L?Math.max(0,m*shG-L):0;};
+    const rent=isP?rentDue(s,h):0,pl={h,owner,n,home:0,food,fq:0,ord:[],rent,keep:isP?rent+n*FOOD*30*ration*dear:0,sp};plan.push(pl);
+    const halfTI=isP?getTI(h.tr)*0.5:0;
+    const addOrd=(g,q,cut,bread)=>{if(!(q>0))return;if(bread)pl.fq+=q;const p=px[g],full=q*p/(1-cut),room=bread?cash+halfTI:isP?Math.max(0,hw0)-laid-pl.keep:cash,a=room>=full?1:Math.max(0,room)/full;if(a<=0)return;cash-=full*a;laid+=full*a;const L2=O[g]||(O[g]=[]);pl.ord.push([g,L2.length,cut]);L2.push([h,q*a]);};
+    for(let fi=0;fi<4;fi++)addOrd(FOODS[fi],food*fdSh[fi],CUT[FOODS[fi]],true);
+    addOrd('timber',top('timber',sTim),0.2,false);addOrd('tools',top('tools',sToo),0,false);addOrd('cloth',top('cloth',sClo),0.4,false);
+    if(isP&&hw0>fy6){addOrd('spice',top('spice',sSpi),0,false);addOrd('silk',top('silk',sSil),0,false);}
     pl.cash=cash;}
   const G2={};for(const g in O)G2[g]=clearMarket(s,g,O[g]); // each good cleared once for the whole town
   { // what a household could not get of the food it chose, it lays in from the others on sale that keep the month as bread keeps (salted meat), the cheapest at the table first: a food no one offers, at the price its last sale left, does not leave it short of its month. A food that rots in the crock sooner (fish) it buys day by day as it eats (topUpFood): laid in for a month, most of it would rot (the gate of batch 9: the capital's households spent their purses on the crown's fish for a month, and a tenth of its souls were left without a coin)
     const gap=plan.map(pl=>{let q=0;for(const[g,i]of pl.ord)if(FOODS.includes(g))q+=O[g][i][1]-G2[g][i];return q;});
-    if(gap.some(q=>q>1e-9))for(const g of FOODS.slice().sort((a,b)=>price(s,a)/(1-CUT[a])-price(s,b)/(1-CUT[b]))){const af=avail(s,g,price(s,g)),tot=gap.reduce((a,b)=>a+b,0);if((SPOIL[g]||0)>SPOIL.grain||!(af>0)||!(tot>1e-9))continue;
+    if(gap.some(q=>q>1e-9))for(const g of FOODS.slice().sort((a,b)=>px[a]/(1-CUT[a])-px[b]/(1-CUT[b]))){const af=avail(s,g,px[g]),tot=gap.reduce((a,b)=>a+b,0);if((SPOIL[g]||0)>SPOIL.grain||!(af>0)||!(tot>1e-9))continue;
       const f=Math.min(1,af/tot),L2=O[g]||(O[g]=[]),i0=L2.length,J=[];plan.forEach((pl,j)=>{if(gap[j]>1e-9){pl.ord.push([g,L2.length,CUT[g]]);L2.push([pl.h,gap[j]*f]);J.push(j);}});if(!J.length)break;
       const got=clearMarket(s,g,L2.slice(i0));G2[g]=(G2[g]||[]).concat(got);J.forEach((j,k)=>{gap[j]-=got[k];});}}
   let synced=false;
-  for(const pl of plan){const h=pl.h,Ld=pantry(s,pl.owner);let fg=0,spent=0;
-    for(const[g,i,cut]of pl.ord){const got=G2[g][i],p=price(s,g);spent+=got*p+craftWork(s,h,MARGIN[g],got*p*cut/(1-cut));const gift=accountOwner(h)!==accountOwner(pl.owner);if(gift)storageGiftTitle(s,h,pl.owner,g,got);commodityCreditPurchase(s,pl.owner,g,got,gift);if(FOODS.includes(g))fg+=got;} // the miller, baker, carter and tailor take their part
-    if(h.gn!==undefined&&pl.food-fg>1e-9){const H=stockOf(s,pl.owner).animals;if(BEASTS.some(k=>H[k]>0)){if(!synced){herdSync(s);synced=true;} // a family that cannot buy its month's food kills its own beasts before it goes hungry, for no more than the month lacks: the pigs first, then the sheep, then the cattle beyond its plough oxen; the meat is its own pot's
+  const tcP=tradeCounts(s),poolP=s._poolBy||(s._poolBy={}),pmMeat=px.meat,wMeat=s._goodsWorth&&s._goodsWorth.meat,meatPow=wMeat>0&&pmMeat>wMeat?Math.pow(pmMeat/wMeat,-TABLE_E):1;
+  let gMill=null,gOp=null,gOwner=null,gOpOwn=null,gOwnerOwn=null,gSame=false,grainFast=0;
+  if(tcP.baker>0&&W.technology&&typeof technologyGrindingCash==='function'){
+    for(const b of craftIndex(s).mills){if(b.abbey||!technologyGrindingPower(s,b))continue;const op=technologyGrindingOperator(s,b);if(!op)continue;gMill=b;gOp=op;gOwner=millHolder(b,s);break;}
+    if(gMill&&gOp&&!foreignAccount(gOp)&&!foreignAccount(gOwner)){gOpOwn=accountOwner(gOp);gOwnerOwn=accountOwner(gOwner);gSame=gOpOwn===gOwnerOwn;grainFast=1;}
+    else if(!gMill||!gOp)grainFast=2;
+  }
+  let millWageSum=0,millRentSum=0,unmetMillerSum=0,bakerSum=0;
+  for(let pi=0;pi<plan.length;pi++){const pl=plan[pi],h=pl.h,isP=h.gn!==undefined,hHh=isP&&!h.merc&&!h.dead?h._hh:null,hFast=!!(hHh&&hHh.head===h&&!hHh.successors);let fg=0,spent=0;
+    for(let oi=0;oi<pl.ord.length;oi++){const[g,i,cut]=pl.ord[oi],got=G2[g][i],p=px[g],cutV=got*p*cut/(1-cut),mg=MARGIN[g];
+      let cw=0;
+      if(cutV>0&&mg&&mg.length){
+        if(hFast&&mg.length===1&&mg[0]!=='miller'&&tcP[mg[0]]>0){const bw=hHh.assets.w||0,pay=cutV<bw?cutV:(bw>0?bw:0);if(pay>0){poolP[mg[0]]=(poolP[mg[0]]||0)+pay;hHh.assets.w=bw-pay;cw=pay;if(liveGpu)GPU_SIM.markCashDirty(hHh,false);}}
+        else if(hFast&&g==='grain'&&grainFast===1&&hHh!==gOpOwn&&hHh!==gOwnerOwn){const bw=hHh.assets.w||0,v=cutV<bw?cutV:(bw>0?bw:0);if(v>0){const part=v*0.5;if(gSame)millWageSum+=part;else{millWageSum+=part*0.75;millRentSum+=part*0.25;}bakerSum+=part;hHh.assets.w=bw-v;cw=v;if(liveGpu)GPU_SIM.markCashDirty(hHh,false);}}
+        else if(hFast&&g==='grain'&&grainFast===2){const bw=hHh.assets.w||0,v=cutV<bw?cutV:(bw>0?bw:0);if(v>0){const part=v*0.5;unmetMillerSum+=part;bakerSum+=part;hHh.assets.w=bw-part;cw=part;if(liveGpu)GPU_SIM.markCashDirty(hHh,false);}}
+        else cw=craftWork(s,h,mg,cutV);
+      }
+      spent+=got*p+cw;
+      const gift=hFast?(hHh!==pl.owner):(accountOwner(h)!==accountOwner(pl.owner));if(gift)storageGiftTitle(s,h,pl.owner,g,got);commodityCreditPurchase(s,pl.owner,g,got,gift);if(g==='grain'||g==='fish'||g==='meat'||g==='dairy')fg+=got;} // the miller, baker, carter and tailor take their part
+    if(isP&&pl.food-fg>1e-9){const H=stockOf(s,pl.owner).animals;if(BEASTS.some(k=>H[k]>0)){if(!synced){herdSync(s);synced=true;} // a family that cannot buy its month's food kills its own beasts before it goes hungry, for no more than the month lacks: the pigs first, then the sheep, then the cattle beyond its plough oxen; the meat is its own pot's
       let gap=pl.food-fg;const ox=TILLERS.has(h.tr)||tills(h,s)?Math.min(4,(s.furl||[]).filter(f=>f.wk===h.id).length*0.5):0;
       let meat=0;for(const k of ['swine','sheep','cattle']){if(!(gap>1e-9))break;const q=herdTake(s,pl.owner,k,Math.min((H[k]||0)-(k==='cattle'?ox:0),gap/CARCASS[k]));if(!(q>0))continue;meat+=q*CARCASS[k];gap-=q*CARCASS[k];}
       if(meat>0){meatTo(s,pl.owner,meat,true,true);fg+=meat;}}}
     const fill=pl.fq>0?Math.min(1,(fg+pl.home)/(pl.fq+pl.home)):1,n=pl.n;
-    if(h.gn!==undefined){h._fill=fill;if(fill<0.7&&h._hungY!==year()){h._hungY=year();life(h,`A hungry month: the household could buy only ${Math.round(fill*100)}% of its bread`);}}
-    sf+=fill*n;sn+=n;sw+=Math.max(0,h.w||0);
-    const left=(h.gn!==undefined?(h.w||0)-pl.keep:0);if(h.gn!==undefined&&left>0){const sund=Math.min(left*0.5,n*foodYr()*0.3/12); /* what is left once the rent and the next bread are kept back */for(const tr in SUNDRY)craftWork(s,h,[tr],sund*SUNDRY[tr]/SUNDRY_W);let table=sund*TABLE/SUNDRY_W;
-      const free=(h.w||0)-pl.rent-n*foodYr()*0.5;if(free>0){const rate=clamp(0.04+0.02*trait(h,GB)-0.015*trait(h,GD),0.01,0.1),v=free*rate; // what is held beyond half a year's bread is spent, month by month, as the household's temper goes
-        pay2.push([h,v*0.3]);for(const tr in SUNDRY)craftWork(s,h,[tr],v*0.4*SUNDRY[tr]/SUNDRY_W);table+=v*0.4*TABLE/SUNDRY_W;craftWork(s,h,['brewer','cook'],v*0.15);craftWork(s,h,['tailor'],v*0.15);}
-      const pm=price(s,'meat'),w=s._goodsWorth&&s._goodsWorth.meat,q=Math.min(table/pm,n*FOOD*30*(w>0&&pm>w?Math.pow(pm/w,-TABLE_E):1)-(Ld.meat||0));if(q>0)tab.push([h,q,pl.owner]);}} // pots, shoes, candles, barrels; and from those with means, servants and day-labour, the crafts, the alehouse and the tailor; and meat for the table, the more the more a household has to spare, up to a month of its food (it is eaten with the bread, and less bread is bought: eatHouseholds)
+    if(isP){h._fill=fill;if(fill<0.7&&h._hungY!==year()){h._hungY=year();life(h,`A hungry month: the household could buy only ${Math.round(fill*100)}% of its bread`);}}
+    const curW0=hFast?(hHh.assets.w||0):(isP?(h.w||0):0);
+    sf+=fill*n;sn+=n;sw+=Math.max(0,curW0);
+    const left=isP?curW0-pl.keep:0;if(isP&&left>0){const sund=Math.min(left*0.5,n*fy0*0.3/12); /* what is left once the rent and the next bread are kept back */
+      const batchSundry=amt=>{if(!(amt>0))return;if(!hFast){for(const tr in SUNDRY)craftWork(s,h,[tr],amt*SUNDRY[tr]/SUNDRY_W);return;}
+        let curW=Math.max(0,hHh.assets.w||0),spentLoc=0;
+        for(const tr in SUNDRY){const vTr=Math.min(amt*SUNDRY[tr]/SUNDRY_W,Math.max(0,curW-spentLoc));if(!(vTr>0))continue;if(tcP[tr]>0){poolP[tr]=(poolP[tr]||0)+vTr;spentLoc+=vTr;}else{if(spentLoc>0){hHh.assets.w=(hHh.assets.w||0)-spentLoc;curW-=spentLoc;spentLoc=0;}craftWork(s,h,[tr],vTr);curW=Math.max(0,hHh.assets.w||0);}}
+        if(spentLoc>0)hHh.assets.w=(hHh.assets.w||0)-spentLoc;
+      };
+      batchSundry(sund);let table=sund*TABLE/SUNDRY_W;
+      const free=(hFast?(hHh.assets.w||0):(h.w||0))-pl.rent-n*fy0*0.5;if(free>0){const rate=clamp(0.04+0.02*trait(h,GB)-0.015*trait(h,GD),0.01,0.1),v=free*rate; // what is held beyond half a year's bread is spent, month by month, as the household's temper goes
+        pay2.push([h,v*0.3]);batchSundry(v*0.4);table+=v*0.4*TABLE/SUNDRY_W;
+        if(hFast&&tcP.brewer>0&&tcP.cook>0){const bv=Math.min(v*0.15,Math.max(0,hHh.assets.w||0));if(bv>0){const hp=bv*0.5;poolP.brewer=(poolP.brewer||0)+hp;poolP.cook=(poolP.cook||0)+hp;hHh.assets.w=(hHh.assets.w||0)-bv;}}else craftWork(s,h,['brewer','cook'],v*0.15);
+        if(hFast&&tcP.tailor>0){const tv=Math.min(v*0.15,Math.max(0,hHh.assets.w||0));if(tv>0){poolP.tailor=(poolP.tailor||0)+tv;hHh.assets.w=(hHh.assets.w||0)-tv;}}else craftWork(s,h,['tailor'],v*0.15);}
+      if(hFast&&typeof GPU_SIM!=='undefined'&&GPU_SIM.ready)GPU_SIM.markCashDirty(hHh,false);
+      const meatHave=pl.sp?pl.sp.arr[pl.sp.pb+2]:(pantry(s,pl.owner).meat||0);
+      const q=Math.min(table/pmMeat,n*FOOD*30*meatPow-meatHave);if(q>0)tab.push([h,q,pl.owner]);}} // pots, shoes, candles, barrels; and from those with means, servants and day-labour, the crafts, the alehouse and the tailor; and meat for the table, the more the more a household has to spare, up to a month of its food (it is eaten with the bread, and less bread is bought: eatHouseholds)
+  if(bakerSum>0)poolP.baker=(poolP.baker||0)+bakerSum;
+  if(unmetMillerSum>0){const U=s._unmet||(s._unmet={});U.miller=(U.miller||0)+unmetMillerSum;}
+  if(millWageSum>0){acct(gOp,millWageSum,'grinding corn',s);if(isHouse(gOp)||gOp==='crown')book(gOp,'grinding corn',millWageSum);craftReceipt(s,gOp,millWageSum);}
+  if(millRentSum>0){acct(gOwner,millRentSum,'mill grinding rent',s);if(isHouse(gOwner)||gOwner==='crown')book(gOwner,'mill grinding rent',millRentSum);(gMill._tk||(gMill._tk={mult:0,suit:0})).suit+=millRentSum;}
+  if(millWageSum+millRentSum>0)gMill.grindingCash=(gMill.grindingCash||0)+millWageSum+millRentSum;
   if(tab.length){const got=clearMarket(s,'meat',tab.map(([h,q])=>[h,q]));tab.forEach(([,,o],i)=>{if(got[i]>0)commodityCreditPurchase(s,o,'meat',got[i]);});} // the tables' meat, cleared once for the town
   { // in a hungry month the neighbours help: each household with more than its own year's need gives toward the others' bread, as its warmth moves it
     let short=0;for(const pl of plan)if(pl.h.gn!==undefined&&(pl.h._fill??1)<1)short+=pl.fq*(1-pl.h._fill);
@@ -15256,7 +16234,8 @@ function caravanDestinationCandidates(index, originPrices, sellGoods, minimumFre
 // Candidates last only for this trade pass. Purchases change purses; departures make drivers absent.
 const CARAVAN_ACTOR_NATIVE={households:householdsOf,heads:heads_,driver:driverFor,merchant:merchantFor,age:ageYrs,away:awayNow,lade:ladeOut,purchase};
 function caravanActorIndex(){const N=CARAVAN_ACTOR_NATIVE;return householdsOf===N.households&&heads_===N.heads&&driverFor===N.driver&&merchantFor===N.merchant&&ageYrs===N.age&&awayNow===N.away&&ladeOut===N.lade&&purchase===N.purchase&&typeof globalThis.FURLONG_STORAGE_AUDIT_OBSERVER!=='function'&&(typeof storageOutcome==='function'?storageOutcome:null)===STORAGE_TITLE_OUTCOME?new Map():null;}
-function caravanActorHeads(C,s){let H=C.get(s);if(H)return H;H={dealer:[],cart:[],boat:[]};if(s.folk)for(const h of householdsOf(s)){const p=h.head;if(!p||p.dead||p.role)continue;const tr=p.tr;if(tr==='merchant'||tr==='carter'||tr==='boatman')H.dealer.push(p);if(tr==='carter')H.cart.push(p);else if(tr==='boatman')H.boat.push(p);}C.set(s,H);return H;}
+const CARAVAN_ACTOR_TOWN_CACHE=new WeakMap();
+function caravanActorHeads(C,s){let H=C.get(s);if(H)return H;const fLen=s.folk?.length||0,st=typeof townFolkStamp==='function'?townFolkStamp(s):(W._folkRevision||0),hhList=s.folk?householdsOf(s):null,hLen=hhList?hhList.length:0;const cached=CARAVAN_ACTOR_TOWN_CACHE.get(s);if(cached&&cached.st===st&&cached.fLen===fLen&&cached.hLen===hLen&&cached.hhList===hhList){C.set(s,cached.H);return cached.H;}H={dealer:[],cart:[],boat:[]};if(hhList)for(let i=0;i<hhList.length;i++){const p=hhList[i].head;if(!p||p.dead||p.role)continue;const tr=p.tr;if(tr==='merchant'||tr==='carter'||tr==='boatman')H.dealer.push(p);if(tr==='carter')H.cart.push(p);else if(tr==='boatman')H.boat.push(p);}CARAVAN_ACTOR_TOWN_CACHE.set(s,{st,fLen,hLen,hhList,H});C.set(s,H);return H;}
 /* CARAVAN_ACTOR_INDEX_END */
 
 const CARAVAN_NATIVE_PRICE=price,CARAVAN_NATIVE_FREIGHT=freight,CARAVAN_NATIVE_LEVEL=PL,CARAVAN_NATIVE_LADE=ladeOut,CARAVAN_NATIVE_ROUTE=route,CARAVAN_NATIVE_CLOSED=closedToTrade;
@@ -15459,14 +16438,21 @@ function tickEconomy(){
     if(s._shopY!==year()){s._shopY=year();let sm=0,dy=0;for(const b of s.buildings)if(b.state==='sound'&&!b.removed){if(b.arch==='smithy')sm+=1+b.tier*0.5;else if(b.arch==='dyer')dy+=1+b.tier*0.5;}
       let vine=0;for(const f of s.furl||[])if(f.kind===LK.VINE&&f.state===LS.TILLED)vine+=f.area;s._smiths=sm;s._dyers=dy;s._vineHa=vine/1e4;} // the workshops and vineyards the place has, counted once a year
     { // crafts where there are workshops and the stuff to work: iron and charcoal into tools at the smithies, wool into cloth at the looms (every cottage spins and weaves a little), grapes into wine
-      initOwnership(s);const noSm=phaseK&&!(commodityAnyHeld(phaseK,'ore')&&commodityAnyHeld(phaseK,'char')),noWv=phaseK&&!commodityAnyHeld(phaseK,'wool'),owners=noSm&&noWv?[]:[...s._owners],sm=noSm?[]:owners.filter(([,x])=>(x.held.ore||0)>0&&(x.held.char||0)>0),wv=noWv?[]:owners.filter(([,x])=>(x.held.wool||0)>0);
+      initOwnership(s);const noSm=phaseK&&!(commodityAnyHeld(phaseK,'ore')&&commodityAnyHeld(phaseK,'char')),noWv=phaseK&&!commodityAnyHeld(phaseK,'wool');
+      let sm,wv;
+      if(phaseK&&typeof phaseK.owners==='function'){
+        sm=[];if(!noSm){for(const o of phaseK.owners('ore','held')){const x=s._owners.get(o);if(x&&(x.held.ore||0)>0&&(x.held.char||0)>0)sm.push([o,x]);}}
+        wv=[];if(!noWv){for(const o of phaseK.owners('wool','held')){const x=s._owners.get(o);if(x&&(x.held.wool||0)>0)wv.push([o,x]);}}
+      }else{const owners=noSm&&noWv?[]:[...s._owners];sm=noSm?[]:owners.filter(([,x])=>(x.held.ore||0)>0&&(x.held.char||0)>0);wv=noWv?[]:owners.filter(([,x])=>(x.held.wool||0)>0);}
       for(const[o,x]of sm){const cap=technologyCraftCapacity(s,o,'smith'),more=Math.max(0,Math.min(cap*.4,(x.held.ore||0)/.6-cap,(x.held.char||0)/.6-cap)),mill=technologyMillService(s,'tripHammer',o,more,'tools'),c=Math.max(0,Math.min((x.held.ore||0)/.6,(x.held.char||0)/.6,s.stores.ore/.6,s.stores.timber/.6,cap+more*mill));
         consumeOwned(s,o,'ore',c*.6);consumeOwned(s,o,'char',c*.6);s.stores.tools+=c*.8;offer(s,'tools',o,c*.8,.75*(price(s,'ore')+price(s,'timber')));}
       for(const[o,x]of wv){const base=technologyCraftCapacity(s,o,'weaver')+technologyCottageHands(s,o)*.0008,more=Math.max(0,Math.min(base*.3,(x.held.wool||0)-base)),mill=technologyMillService(s,'fullingMill',o,more,'cloth'),w=Math.max(0,Math.min(x.held.wool||0,s.stores.wool||0,base+more*mill));consumeOwned(s,o,'wool',w);s.stores.cloth+=w*.8;offer(s,'cloth',o,w*.8,price(s,'wool')/.8);}
       technologyPaperMill(s);
       if(si===2){s.stores.wine+=s._vineHa*0.05*workF;made(s,'wine',s._vineHa*0.05*workF);} // the vintage, in the autumn
     }
+    const gpuWearNonEnrolled=phaseK&&typeof GPU_SIM!=='undefined'?GPU_SIM.applyLiveWear(s):null;
     for(const g of GOODS){if(BOUGHT.includes(g)&&phaseK&&!commodityAnyHeld(phaseK,g)){householdsOf(s);continue;}
+      if(BOUGHT.includes(g)&&gpuWearNonEnrolled!==null){for(let hi=0;hi<gpuWearNonEnrolled.length;hi++){const h=gpuWearNonEnrolled[hi];if(!phaseK.hasGood(h,g))continue;consumeOwned(s,h,g,(h.population.get(s)||0)*NEED[g]);}for(const o of phaseK.owners(g,'held'))if(o&&!o.household&&!o.gpuCustody)consumeOwned(s,o,g,Math.min(phaseK.quantity(o,g,'held'),s.pop*NEED[g]));continue;}
       if(BOUGHT.includes(g)){const H=householdsOf(s),hasG=phaseK&&typeof phaseK.hasGood==='function';for(let hi=0;hi<H.length;hi++){const h=H[hi];if(hasG&&!phaseK.hasGood(h,g))continue;consumeOwned(s,h,g,(h.population.get(s)||0)*NEED[g]);}for(const[o,x]of s._owners||[])if(!o||!o.household){if(hasG&&!phaseK.hasGood(o,g))continue;consumeOwned(s,o,g,Math.min(x.held[g]||0,s.pop*NEED[g]));}} // fuel burned, cloth and tools worn out, wine drunk: only what was bought (food is eaten in the population tick)
       if(LU[g]!==undefined){s.stores[g]=Math.max(0,s.stores[g]||0);continue;}
     }
@@ -15476,10 +16462,11 @@ function tickEconomy(){
   }
 }
 function storagePrepare(){for(const s of W.settlements)storageInit(s);} // every destination ledger is ready before cargo arrives
-function peoplePrepare(){W._pm=folkIndex();freedomPrepare();} // arrivals and new families have changed the opening roll
+function peoplePrepare(){W._pm=folkIndex();freedomPrepare();if(typeof GPU_SIM!=='undefined')GPU_SIM.syncLiveEnrollments();} // arrivals and new families have changed the opening roll
 function tickStorage(){for(const s of W.settlements)storageTick(s);}
 function tickSpoilage(){for(const s of W.settlements){const phaseK=commodityActive(s)?s.storage:undefined;
-  for(const g of GOODS)if(LU[g]===undefined)spoilOwned(s,g,g==='fish'&&tradeCounts(s).salter?SPOIL.fish*0.1:SPOIL[g]||0,phaseK);}} // carriage has put today's output under cover
+  for(const g of GOODS)if(LU[g]===undefined)spoilOwned(s,g,g==='fish'&&tradeCounts(s).salter?SPOIL.fish*0.1:SPOIL[g]||0,phaseK);
+  if(phaseK&&typeof GPU_SIM!=='undefined')GPU_SIM.applyLiveSpoilage(s);}} // carriage has put today's output under cover
 const STORAGE_INVESTMENT_NATIVE={compoundCourtStreetCompatible,compoundPointObstacle,compoundCourtGeometry,quote:storageSiteQuote,sites:storageInvestmentSites,land:planLand,price,means,route:storageRoute,access:storageAccess,graph:streetGraph,near:storageRoadNear,door:serviceDoor,footprint:streetFootprintOverlap,roadPlan:storageRoadPlan,obstacle:armyObstacle,segment:armySegmentClear,frontage:streetAccessAt,road:roadAccessClear,onRoad,track:trackAt,landPrice,landValue,nearest:nearestBuildingDist,price0,titleEvent:storageTitleEvent,legacyEvent:StorageLedger.prototype.event,commodityEvent:CommodityBalanceLedger.prototype.event};
 function tickStorageInvestment(){for(const s of W.settlements)storageInvestment(s);} // new commissions start work tomorrow
 /* PORT_QUARANTINE_BEGIN */
@@ -15631,20 +16618,24 @@ function carryingCap(s){ // souls the place can keep: the land it actually ploug
 }
 function tickPopulation(){let PM=W._pm;
   for(const s of W.settlements){
-    const hunger=eatHouseholds(s,PM||(PM=W._pm=folkIndex()));s.hunger=hunger;
+    let hunger,cap;
+    if(typeof GPU_SIM!=='undefined'&&GPU_SIM.applyLivePopulation(s,PM||(PM=W._pm=folkIndex()))){hunger=s.hunger;cap=s.cap;}
+    else{
+    hunger=eatHouseholds(s,PM||(PM=W._pm=folkIndex()));s.hunger=hunger;
     /* demography with a ceiling: what the land (and the sea, and the market) can feed. Births fall as
        a place fills up and settle it near 85% of capacity; towns bury more than villages (crowding,
        foul water); crowded villages send their young to the towns. Plague and famine still bite, but
        the realm now recovers from them instead of either dwindling or swelling without end. */
     if(s._room===undefined||day()%10===0)s._room=housing(s)+(s.growSlots?s.growSlots.length:0)*HOUSEHOLD*0.6+s.buildings.filter(b=>b.state==='ruin'&&RESID.has(b.arch)).length*HOUSEHOLD; // free lots, burned houses and empty ones can all be lived in again (counted every ten days)
     const room=s._room;
-    const cap=carryingCap(s);s.cap=cap;const K=Math.min(cap,room*1.35);s.K=K; // people need roofs as well as bread: a cramped site builds upward, then stops
+    cap=carryingCap(s);s.cap=cap;const K=Math.min(cap,room*1.35);s.K=K; // people need roofs as well as bread: a cramped site builds upward, then stops
     const pf=clamp(s.prosperity/60,0.6,1.25),x=s.pop/K,rCrowd=s.pop/Math.max(1,room*1.35);
     const dbase=s.kind==='capital'?0.032:s.kind==='town'?0.030:0.026;
     for(const h of householdsOf(s)){const n=h.population.get(s)||0,hh=h.hunger||0;
       const births=h.abbey!=null||h.corrodian!=null||h.clergy||h.churchSeparated?0:n*(BIRTH0/360)*MOD.birth*pf*clamp(1.6-x,0.1,1.2)*(1-hh*0.8),deaths=n*(dbase/360)*MOD.mort*(1+hh*4)*(s.siegeBy?1.5:1)*(rCrowd>1.3?1+(rCrowd-1.3):1);
       h.population.set(s,Math.max(0,n+births-deaths));}if(s.pop<5)s.pop=5;
     if(!Number.isFinite(s.pop))s.pop=Math.max(5,Math.min(K,50));
+    }
     if(s.recovered>0)s.recovered*=0.9995; // immunity fades over years, not overnight
     s.unrest=clamp(s.unrest+hunger*1.6+(MOD.tax-12)*0.012-(s.festivalUntil>day()?0.5:0)-0.14-publicOrderSuppression(s),0,100);
     { // prosperity is the place's surplus, measured: what its land and trade keep beyond its people's needs, the trade passing through, less hunger, disorder and danger; shocks knock it down and it returns toward what the economy supports
@@ -16081,24 +17072,27 @@ function armyObstacle(a,x,z){
 }
 function armySegmentClear(a,p,q){if(a.abbeyCorridor)return abbeyCorridorSegmentClear(a,p,q,a.abbeyCorridor);const T=a._em?.abbeyTerrain;if(T){const saved=abbeyTerrainSegmentClear(a,p,q,T);if(saved!==undefined)return saved;}const n=Math.max(1,Math.ceil(dist2d(p.x,p.z,q.x,q.z)));let px=p.x,pz=p.z,pg; // pg: the ground at the previous step, once known (it was the last step's own)
   for(let k=1;k<=n;k++){const x=lerp(p.x,q.x,k/n),z=lerp(p.z,q.z,k/n);if(armyObstacle(a,x,z))return false;const L=dist2d(px,pz,x,z);if(L){const g=fortGround(x,z,a.settlement);if(Math.abs(g-(pg!==undefined?pg:fortGround(px,pz,a.settlement)))/L>0.65&&!armyBridgeAt(x,z,a.waterClearance??0.4,!a.requireRoadCrossing)&&!armyRaftAt(a,x,z))return false;pg=g;}px=x;pz=z;}return true;}
+let ARMY_DETOUR_CAPS=0;
 function armyDetour(a,p,q,pad){ // bounded local A*, only around a blocked stretch; no smoothing across obstacles
   // A walker that carries `_em` (a Map) remembers each lattice edge's clearance. The lattice is the even integers, so every box shares its edges; the first and last edges (off the lattice) are never stored. Armies carry none.
   const step=2,x0=Math.floor((Math.min(p.x,q.x)-pad)/step)*step,z0=Math.floor((Math.min(p.z,q.z)-pad)/step)*step,
     nx=Math.ceil((Math.abs(q.x-p.x)+pad*2)/step)+1,nz=Math.ceil((Math.abs(q.z-p.z)+pad*2)/step)+1,N=nx*nz;if(N>50000)return null;
   const gate=a._em?.abbeyTerrain?abbeyRouteEnter(a):null;try{
   {const B=a._em&&a._em.boxes;if(B)B.push(x0,z0,x0+(nx-1)*step,z0+(nz-1)*step);} // the box searched, for the route memory (armyLandPath's log)
-  const point=k=>({x:x0+(k%nx)*step,z:z0+Math.floor(k/nx)*step}),idx=v=>Math.round((v.z-z0)/step)*nx+Math.round((v.x-x0)/step),start=idx(p),end=idx(q),g=new Float64Array(N).fill(Infinity),prev=new Int32Array(N).fill(-1),closed=new Uint8Array(N),heap=[];
+  const point=k=>({x:x0+(k%nx)*step,z:z0+Math.floor(k/nx)*step}),idx=v=>Math.round((v.z-z0)/step)*nx+Math.round((v.x-x0)/step),start=idx(p),end=idx(q),g=new Float64Array(N).fill(Infinity),prev=new Int32Array(N).fill(-1),closed=new Uint8Array(N);
   // Only the uninterrupted, native Abbey scope has pure distances: ordinary walkers keep every original query.
   const scope=a._em?.abbeyRouteGuard,fast=!!scope&&scope.terrain===a._em.abbeyTerrain,heuristic=fast?new Float64Array(N):null,scored=fast?new Uint8Array(N):null,lengths=fast&&Number.isSafeInteger(x0)&&Number.isSafeInteger(z0)&&Number.isSafeInteger(x0+(nx-1)*step)&&Number.isSafeInteger(z0+(nz-1)*step)?[]:null;
-  const score=k=>{if(!fast)return dist2d(point(k).x,point(k).z,q.x,q.z);if(!scored[k]){heuristic[k]=dist2d(x0+(k%nx)*step,z0+Math.floor(k/nx)*step,q.x,q.z);scored[k]=1;}return heuristic[k];},push=(k,f)=>{heap.push([k,f]);let n=heap.length-1;while(n){const j=(n-1)>>1;if(heap[j][1]<=f)break;[heap[n],heap[j]]=[heap[j],heap[n]];n=j;}},pop=()=>{const out=heap[0],v=heap.pop();if(heap.length){heap[0]=v;let n=0;for(;;){let j=n,l=n*2+1,r=l+1;if(l<heap.length&&heap[l][1]<heap[j][1])j=l;if(r<heap.length&&heap[r][1]<heap[j][1])j=r;if(j===n)break;[heap[n],heap[j]]=[heap[j],heap[n]];n=j;}}return out[0];};
+  let hLen=0,hCap=1024,HK=new Int32Array(1024),HV=new Float64Array(1024);
+  const score=k=>{if(!fast)return dist2d(point(k).x,point(k).z,q.x,q.z);if(!scored[k]){heuristic[k]=dist2d(x0+(k%nx)*step,z0+Math.floor(k/nx)*step,q.x,q.z);scored[k]=1;}return heuristic[k];},push=(k,f)=>{if(hLen===hCap){hCap<<=1;const nk=new Int32Array(hCap),nv=new Float64Array(hCap);nk.set(HK);nv.set(HV);HK=nk;HV=nv;}let n=hLen++;HK[n]=k;HV[n]=f;while(n){const j=(n-1)>>1;if(HV[j]<=f)break;HK[n]=HK[j];HV[n]=HV[j];HK[j]=k;HV[j]=f;n=j;}},pop=()=>{const out=HK[0],lk=HK[--hLen],lv=HV[hLen];if(hLen){HK[0]=lk;HV[0]=lv;let n=0;for(;;){let j=n,l=n*2+1,r=l+1;if(l<hLen&&HV[l]<HV[j])j=l;if(r<hLen&&HV[r]<HV[j])j=r;if(j===n)break;const tk=HK[n],tv=HV[n];HK[n]=HK[j];HV[n]=HV[j];HK[j]=tk;HV[j]=tv;n=j;}}return out;};
   // Every retained corner lies in the exact-endpoint ellipse of any affordable route.
   // Refusals stay local to this search; a later purse or target must test the same physical edges afresh.
   const budgeted=fast&&scope.corridor===a.abbeyCorridor&&!!a.abbeyCorridor?.C.native&&abbeyCorridorInputs(a.abbeyCorridor,a,true),B=budgeted?a.abbeyBudget:null,limit=budgeted&&B?.p===p&&B.q===q&&Number.isFinite(B.length)&&B.length>=0&&abbeyFoundBudget(a.settlement,B.found)&&[p.x,p.z,q.x,q.z,x0,z0,x0+(nx-1)*step,z0+(nz-1)*step].every(v=>Number.isFinite(v)&&!Object.is(v,-0)&&Math.abs(v)<=16384)?B.length:null,allowed=limit!==null?new Uint8Array(N):null,slack=limit!==null?Math.max(1e-6,128*Number.EPSILON*(Math.abs(p.x)+Math.abs(p.z)+Math.abs(q.x)+Math.abs(q.z)+limit+pad*2)):0;
   const affordable=(j,Q)=>{if(!allowed)return true;if(!allowed[j]){const cut=dist2d(p.x,p.z,Q.x,Q.z)+(j===end?0:score(j))>limit+slack;allowed[j]=cut?2:1;if(cut&&B.found)B.found.clipped=true;}return allowed[j]===1;};
   g[start]=0;push(start,score(start));let visited=0;
-  while(heap.length&&visited++<30000){const k=pop();if(closed[k])continue;closed[k]=1;if(k===end)break;const P=k===start?p:point(k),ix=k%nx,iz=Math.floor(k/nx);
+  while(hLen&&visited++<30000){const k=pop();if(closed[k])continue;closed[k]=1;if(k===end)break;const P=k===start?p:point(k),ix=k%nx,iz=Math.floor(k/nx);
     for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dz||ix+dx<0||ix+dx>=nx||iz+dz<0||iz+dz>=nz)continue;const j=k+dz*nx+dx;if(closed[j])continue;const Q=j===end?q:point(j);if(!affordable(j,Q))continue;if(a._em&&k!==start&&j!==end){const ek=(((P.x>>1)+8192)*16384+((P.z>>1)+8192))*9+((dz+1)*3+dx+1);let ok=a._em.get(ek);if(ok===undefined){ok=armySegmentClear(a,P,Q);a._em.set(ek,ok);}if(!ok)continue;}else if(!armySegmentClear(a,P,Q))continue;let length;if(lengths&&k!==start&&j!==end){const e=dx&&dz?1:0;length=lengths[e];if(length===undefined)lengths[e]=length=dist2d(P.x,P.z,Q.x,Q.z);}else length=dist2d(P.x,P.z,Q.x,Q.z);const cost=g[k]+length;if(cost<g[j]){g[j]=cost;prev[j]=k;push(j,cost+score(j));}}
   }
+  if(visited>=30000){ARMY_DETOUR_CAPS++;if(a._em)a._em.hitCap=true;}
   if(a._em&&a._em.shut)a._em.shut.push({x0,z0,nx,nz,closed}); // the nodes it expanded, for the route memory: every point the search tested lies within 3√2 m of one
   if(start!==end&&prev[end]<0)return null;const out=[q];for(let k=prev[end];k>=0&&k!==start;k=prev[k])out.push(point(k));out.push(p);out.reverse();return out;
   }finally{if(gate)abbeyRouteLeave(a,gate);}
@@ -17488,11 +18482,11 @@ function vacantResidentials(s){
   const buildings=s.buildings||[],cached=VACANT_RESIDENTIALS.get(s);
   if(cached&&cached.buildings===buildings&&cached.length===buildings.length)return cached.set;
   const set=new Set(),order=new Map();for(let i=0;i<buildings.length;i++){const b=buildings[i];order.set(b,i);if(RESID.has(b.arch)&&b.state==='sound'&&!b.removed&&!(b.hh&&b.hh.length))set.add(b);}
-  VACANT_RESIDENTIALS.set(s,{buildings,length:buildings.length,set,order});return set;}
-function resetVacantResidentials(s,homes=null){if(!s)return;const buildings=s.buildings||[],order=new Map(buildings.map((b,i)=>[b,i])),set=new Set(homes||buildings.filter(b=>RESID.has(b.arch)&&b.state==='sound'&&!b.removed&&!(b.hh&&b.hh.length)));VACANT_RESIDENTIALS.set(s,{buildings,length:buildings.length,set,order});}
+  VACANT_RESIDENTIALS.set(s,{buildings,length:buildings.length,set,order,rev:(VACANT_RESIDENTIALS._rev=(VACANT_RESIDENTIALS._rev||0)+1)});return set;}
+function resetVacantResidentials(s,homes=null){if(!s)return;const buildings=s.buildings||[],order=new Map(buildings.map((b,i)=>[b,i])),set=new Set(homes||buildings.filter(b=>RESID.has(b.arch)&&b.state==='sound'&&!b.removed&&!(b.hh&&b.hh.length)));VACANT_RESIDENTIALS.set(s,{buildings,length:buildings.length,set,order,rev:(VACANT_RESIDENTIALS._rev=(VACANT_RESIDENTIALS._rev||0)+1)});}
 function vacantResidentialChanged(s,b){if(!s)return;const c=VACANT_RESIDENTIALS.get(s),buildings=s.buildings||[];if(!c||c.buildings!==buildings||c.length!==buildings.length||!c.order.has(b))return;
-  const vacant=b&&RESID.has(b.arch)&&b.state==='sound'&&!b.removed&&!(b.hh&&b.hh.length);if(!vacant){c.set.delete(b);return;}
-  if(c.set.has(b))return;c.set=new Set([...c.set,b].sort((a,d)=>(c.order.get(a)??Infinity)-(c.order.get(d)??Infinity)));}
+  const vacant=b&&RESID.has(b.arch)&&b.state==='sound'&&!b.removed&&!(b.hh&&b.hh.length);if(!vacant){if(c.set.delete(b))c.rev=(VACANT_RESIDENTIALS._rev=(VACANT_RESIDENTIALS._rev||0)+1);return;}
+  if(c.set.has(b))return;c.set=new Set([...c.set,b].sort((a,d)=>(c.order.get(a)??Infinity)-(c.order.get(d)??Infinity)));c.rev=(VACANT_RESIDENTIALS._rev=(VACANT_RESIDENTIALS._rev||0)+1);}
 function housing(s){let n=20;for(const b of s.buildings)if(b.state==='sound')n+=RESID.has(b.arch)?HOUSEHOLD*(1+0.45*b.tier):2;return n;}
 function syncLive(s){ // structural model settlement, independent of WebGL capacity
   fortPrepare(s);ensureBldList();
@@ -17626,7 +18620,7 @@ function tenureNew(){const ad=AD(),r=frand();return ad<1150?(r<0.75?'villein':'f
 function folkIndex(){if(W._folkIndex)return W._folkIndex;const M=new Map();for(const s of W.settlements)for(const p of s.folk||[])M.set(p.id,p);for(const h of nonemptyHouseholds())for(const p of h.members)if(!p.dead)M.set(p.id,p);if(!(typeof QUERY_LAND_VALUES!=='undefined'&&QUERY_LAND_VALUES)&&Object.isExtensible(W))W._folkIndex=M;return M;}
 function headsOf(s){const out=[];for(const h of householdsOf(s)){const p=h.head;if(p&&!p.dead)out.push(p);}return out;} // an orphan household remains an owner even before its heir is grown
 function PL(){return (W&&W._pl)||1;} // the price level: labour and stuff cost what the market says
-const tilledOf=(s,si)=>(s.furl||[]).filter(f=>f.dom===si&&f.state===LS.TILLED&&ARABLE.has(f.kind));
+const tilledOf=(s,si)=>{const F=s.furl;if(!F||!F.length)return[];if(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready){const rev=(typeof G!=='undefined'&&G?G.furlRev||0:0),c=s._tilledCache;if(c&&c.f===F&&c.n===F.length&&c.si===si&&c.rev===rev)return c.out;const out=[];for(let i=0;i<F.length;i++){const x=F[i];if(x.dom===si&&x.state===LS.TILLED&&ARABLE.has(x.kind))out.push(x);}s._tilledCache={f:F,n:F.length,si,rev,out};return out;}return F.filter(f=>f.dom===si&&f.state===LS.TILLED&&ARABLE.has(f.kind));};
 const tills=(h,s)=>!h.outlawCampId&&(TILLERS.has(h.tr)||s.kind==='village'&&!TRADE_ARCH[h.tr]&&h.tr!=='merchant');
 function inheritanceCustom(s){return {land:PARTIBLE.has(s&&s.cult)?'partible':'eldest',movables:s&&s.cult==='anglo'&&AD()>=1180?'thirds':'kin',dower:1/3,heriot:true,naturalLand:s&&s.cult==='celtic',...s&&s.custom};}
 const CUSTOMS={ // the customs of the manor (#36): prices fixed in the world by custom, not by the market (CLAUDE.md's allowed exception); the lord, or the crown in its own places, changes them by order (s.custom)
@@ -17820,7 +18814,7 @@ function royalEyreStart(){if(!(typeof institutionalCapability==='function'?insti
   const J=W.houses[0].justice||(W.houses[0].justice={}),E=J.eyre||(J.eyre={circuits:0,sessions:0,heard:0,fines:0,forfeitCoin:0,chattelValue:0,fees:0,profit:0});royalAppoint(E,O);
   E.circuits++;E.expected=receipts+worth;E.cost=cost;E.trip={towns,at:cap,next:day()+1+royalTravel(cap,towns[0])};return true;}
 function royalStockReserve(y,g,had,q){const r=costBlend(y.reserve[g],had,0,q);if(r>0)y.reserve[g]=r;else delete y.reserve[g];} // confiscated stock has no purchase cost; blend it into the Crown's actual old stock, never pin its sale price
-function royalForfeitGoods(s,items,beasts){for(const{A,g,k,q}of items){const x=s._owners.get(A),y=stockOf(s,'crown'),had=y.sale[g]||0;if(commodityActive(s)&&!BEASTS.includes(g))s.storage.transfer({owner:A,good:g,availability:k},q,'crown',{availability:'sale',cause:'forfeiture'});
+function royalForfeitGoods(s,items,beasts){for(const{A,g,k,q}of items){if((k==='held'||k==='sale')&&typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)GPU_SIM.evictHousehold(s,A);const x=s._owners.get(A),y=stockOf(s,'crown'),had=y.sale[g]||0;if(commodityActive(s)&&!BEASTS.includes(g))s.storage.transfer({owner:A,good:g,availability:k},q,'crown',{availability:'sale',cause:'forfeiture'});
     else{if(s.storage&&!BEASTS.includes(g)){storageTitles(s);let left=q;for(const l of s.storage.matching({owner:A,good:g,availability:k})){const take=Math.min(left,l.qty);if(take>0){s.storage.transfer(l,'crown',take,'sale');left-=take;}if(!(left>0))break;}if(left>1e-8)throw Error('Unbacked royal forfeiture');}x[k][g]-=q;y.sale[g]=(y.sale[g]||0)+q;storageTitleKnownDirty(s,g);}royalStockReserve(y,g,had,q);}
   for(const{A,k,q}of beasts){const x=s._owners.get(A),y=stockOf(s,'crown'),had=y.sale[k]||0;x.animals[k]-=q;y.sale[k]=(y.sale[k]||0)+q;royalStockReserve(y,k,had,q);}}
 function royalEyreVisit(){const E=W.houses[0]?.justice?.eyre,T=E?.trip;if(!T||day()<T.next)return;const si=T.towns[0],s=W.settlements[si],H=royalHundreds(),B=new Map(),start=means('crown'),plans=royalPlans(H.get(si)||[],B),value=plans.reduce((v,q)=>v+q.value,0),cash=courtFunds(B,'crown').cash-start,O=royalOfficers(),days=1+2*royalTravel(W.settlements.indexOf(W.capital),si),cost=O?days*O.fees.reduce((a,b)=>a+b,0):Infinity;
@@ -17946,9 +18940,9 @@ function freedomRegister(p,status,bond){p.status=status;if(status==='villein'){p
 function freedomParent(p,s){return (s?.custom?.bondLine==='mother'?p.ma||p.pa:p.pa||p.ma)||null;}
 function freedomInherit(p,s,opening){if(p.status)return p.status;const par=freedomParent(p,s);if(par?.status==='villein')return freedomRegister(p,'villein',{si:par.bond.si,field:par.bond.field,holder:par.bond.holder});
   if(par?.status==='free')return freedomRegister(p,'free');const f=opening;return f?freedomRegister(p,'villein',{si:W.settlements.indexOf(s),field:f.k,holder:null}):freedomRegister(p,'free');}
-function freedomPrepare(){if(W._freedomRevision===(W._folkRevision||0))return;const pending=[];for(const s of W.settlements){const unknown=(s.folk||[]).filter(p=>!p.dead&&!p.status);if(!unknown.length)continue;const bonds=new Map();
+function freedomPrepare(){if(W._freedomRevision===(W._folkRevision||0))return;const pending=[],localTracked=(W._folkLocalTracked||0)===(W._folkRevision||0);for(const s of W.settlements){const st=localTracked&&typeof townFolkStamp==='function'?townFolkStamp(s):-1;if(localTracked&&s._freedomL===st&&s._freedomN===(s.folk?.length||0))continue;const unknown=(s.folk||[]).filter(p=>!p.dead&&!p.status);if(!unknown.length){if(localTracked){s._freedomL=st;s._freedomN=s.folk?.length||0;}continue;}const bonds=new Map();
     for(const f of s.furl||[])if(f.ten==='villein'){const p=(W._pm||folkIndex()).get(f.wk),h=p&&householdAccount(p);if(h&&!bonds.has(h))bonds.set(h,f);}
-    for(const p of unknown)pending.push([p,s,bonds.get(householdAccount(p))]);}
+    for(const p of unknown)pending.push([p,s,bonds.get(householdAccount(p))]);if(localTracked){s._freedomL=st;s._freedomN=s.folk?.length||0;}}
   pending.sort((a,b)=>a[0].id-b[0].id);for(const[p,s,f]of pending)freedomInherit(p,s,f);W._freedomRevision=W._folkRevision||0;}
 function freedomOrigin(p){return p.bond&&W.settlements[p.bond.si];}
 function freedomLord(p){const b=p.bond,s=freedomOrigin(p);if(!s)return null;if(b.holder)return accountOwner(b.holder);const f=Number.isInteger(b.field)?W.land?.F?.[b.field]:null;return f?stripLord(f,s):lordAcct(s);}
@@ -18035,7 +19029,7 @@ function yearPrice(s,g){const Y=s._pxY;return Y&&Y[g]>0?Y[g]:price(s,g);} // the
 function tenShare(f){return f.ten==='villein'&&f.svc==='money'?TEN_SHARE.free:TEN_SHARE[f.ten]||0.6;} // a commuted villein keeps a free man's share and pays his week-work in coin
 function stripLord(f,s){return f.alms!=null&&typeof abbeyField==='function'&&abbeyField(f)|| (f.lord>=0?houseAcct(f.lord):lordAcct(s));}
 function stripRent(s,f,p){return f.ten==='villein'&&f.svc==='money'?f.qrent:(f._lqL||0)*p;} // a holding's yearly rent: its money rent, or the lord's share of last year's crop at the price
-function manorYear(s,T){const full=s._lg0!=null&&day()-s._lg0>=360;s._lgL=full?s._lg||new Map():null;s._lg=new Map();s._lg0=day(); // the year's crop of each strip and the lord's part of it, and what his grain brought him, closed: a whole year's, else none (the first reckoning finds only part of one, and a rent fixed on it would be fixed for good)
+function manorYear(s,T){if(typeof flushStripYields==='function')flushStripYields(s);const full=s._lg0!=null&&day()-s._lg0>=360;s._lgL=full?s._lg||new Map():null;s._lg=new Map();s._lg0=day(); // the year's crop of each strip and the lord's part of it, and what his grain brought him, closed: a whole year's, else none (the first reckoning finds only part of one, and a rent fixed on it would be fixed for good)
   for(const f of T){f._cyL=full?f._cy||0:0;f._lqL=full?f._lq||0:0;f._cy=0;f._lq=0;}}
 function entryFine(s,f,h,v,lord=stripLord(f,s)){const paid=transfer(h,lord,v,'entry fines',s);if(lord===lordAcct(s))lordTake(s,paid);if(v-paid>1e-6)courtPlead(s,'entry',h.id,v-paid,f,lord);
   courtEnrol(s,'entry',h,{field:f.k??-1,paid,assessed:v,left:Math.max(0,v-paid),...courtLord(s,f,lord)});return paid;} // what he cannot pay is owed, and pleaded at the manor court (#37)
@@ -18150,10 +19144,10 @@ function tickTenure(){
     // the market in land
     for(const h of heads){if(!((h._debt||0)>Math.max(0,h.w||0)+4))continue;const mine=T.filter(f=>f.wk===h.id&&f.own===h.id&&f.ten==='free'&&!creditPledged(f));if(!mine.length)continue; // only a freehold can be sold: a villein's strip is the lord's to grant, a lease is not his
       const f=mine[Math.floor(frand()*mine.length)],was=courtHolding(f),price=Math.max(f.area/1e4*4,landValue(f)*10);const buyer=heads.filter(o=>o!==h&&o.w>price+4).sort((a,b)=>b.w-a.w)[0];
-      if(buyer){buyer.w=(buyer.w||0)-price;f.own=buyer.id;life(buyer,`Bought a strip from ${folkName(h)}, in debt`);life(h,`Sold a strip to ${folkName(buyer)} to pay debts, and stayed on to work it for half the crop`);if(!bigBuyer||buyer._owned>bigBuyer.n)bigBuyer={h:buyer,n:(buyer._owned||0)+1,s};}else if(means(lordAcct(s))>=price){f.own=-1;acct(lordAcct(s),-price,'Land bought',s);life(h,'Sold a strip back to the lord to pay debts');}else continue; // no neighbour can pay: the lord takes it back for the price
-      h.w=(h.w||0)+price;repay(h,h.w);f.ten='crop';courtLand(s,f,was,'sale',price);sales++;} // he sells, and stays on as a sharecropper
+      if(buyer){buyer.w=(buyer.w||0)-price;if(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready&&buyer._hh)GPU_SIM.markCashDirty(buyer._hh,false);f.own=buyer.id;life(buyer,`Bought a strip from ${folkName(h)}, in debt`);life(h,`Sold a strip to ${folkName(buyer)} to pay debts, and stayed on to work it for half the crop`);if(!bigBuyer||buyer._owned>bigBuyer.n)bigBuyer={h:buyer,n:(buyer._owned||0)+1,s};}else if(means(lordAcct(s))>=price){f.own=-1;acct(lordAcct(s),-price,'Land bought',s);life(h,'Sold a strip back to the lord to pay debts');}else continue; // no neighbour can pay: the lord takes it back for the price
+      h.w=(h.w||0)+price;if(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready&&h._hh)GPU_SIM.markCashDirty(h._hh,true);repay(h,h.w);f.ten='crop';courtLand(s,f,was,'sale',price);sales++;} // he sells, and stays on as a sharecropper
     const tillHa=T.reduce((t2,f)=>t2+f.area,0)/1e4,hands=Math.max(1,heads.length),dear=tillHa/hands; // land per household: where hands are few, labour is dear and a home farm worked by hired men no longer pays
-    if(dear>(s._dear0||(s._dear0=dear))*1.3)for(const h of heads){const f=T.find(f=>f.ten==='demesne');if(!f)break;const price=Math.max(f.area/1e4*5,landValue(f)*12);if(h.w>price*1.5){const was=courtHolding(f);h.w=(h.w||0)-price;f.own=h.id;f.wk=h.id;f.ten='free';if(L&&s.owner>0){L.gold=(L.gold||0)+price;book(L,'land sold',price);}else W.treasury+=price;cashRecord(lordAcct(s),price,'Land sold',s);courtLand(s,f,was,'sale',price);}} // the lords sell off their home farms
+    if(dear>(s._dear0||(s._dear0=dear))*1.3)for(const h of heads){const f=T.find(f=>f.ten==='demesne');if(!f)break;const price=Math.max(f.area/1e4*5,landValue(f)*12);if(h.w>price*1.5){const was=courtHolding(f);h.w=(h.w||0)-price;if(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready&&h._hh)GPU_SIM.markCashDirty(h._hh,false);f.own=h.id;f.wk=h.id;f.ten='free';if(L&&s.owner>0){L.gold=(L.gold||0)+price;book(L,'land sold',price);}else W.treasury+=price;cashRecord(lordAcct(s),price,'Land sold',s);courtLand(s,f,was,'sale',price);}} // the lords sell off their home farms
     for(const h of heads){const mine=T.filter(f=>f.wk===h.id&&(f.own===h.id||s.landShort&&f.own<0)),can=s.landShort?1:Math.max(2,Math.ceil((size.get(h)||1)*0.8));if(mine.length<=can)continue; // more strips than the household can work (or, when the manor is out of land, beyond one strip while neighbours have none): let to sharecroppers (#22)
       const ll=heads.filter(o=>tills(o,s)&&!(o._strips>0));for(const f of mine.slice(can)){const t=ll.shift();if(!t)break;const was=courtHolding(f);f.wk=t.id;if(f.own===h.id)f.ten='crop';h._strips--;t._strips=1;courtLand(s,f,was,'letting');}}
     T.forEach((f,k)=>{if(held[k]!==f.ten+'|'+f.own+'|'+f.wk)writeFurlong(f);}); // a strip that changed hands is drawn so (the land-use map hatches the home farms)
@@ -18187,7 +19181,7 @@ function cashRecord(x,v,why,town){ // bounded annual totals at the payment, only
   if(town&&x!==town){let T=B.towns.get(town);if(!T)B.towns.set(town,T={receipts:{},payments:{}});const M=v>0?T.receipts:T.payments;M[key]=(M[key]||0)+Math.abs(v);}
 }
 function acct(x,v,why,town){if(v>0&&x?.household&&typeof craftTransferReceipt==='function')craftTransferReceipt(x,v,why,town);if(!Number.isFinite(v)){if(v===v)return;flow('!nan',1);return;} // (a sum that is not a number is a fault, counted, never paid)
-  if(x&&x.household){if(x.successors){for(const[to,f]of x.successors)acct(to,v*f,why,town);return;}x.assets.w=(x.assets.w||0)+v;if(v>0)x.assets._inc=(x.assets._inc||0)+v;return;}
+  if(x&&x.household){if(x.successors){for(const[to,f]of x.successors)acct(to,v*f,why,town);return;}x.assets.w=(x.assets.w||0)+v;if(v>0)x.assets._inc=(x.assets._inc||0)+v;if(v&&typeof GPU_SIM!=='undefined'&&GPU_SIM.ready)GPU_SIM.markCashDirty(x,v>0);return;}
   if(x&&x.gn!==undefined&&!x.merc){if(x.dead&&x._estateShares&&v>0){for(const[to,f]of x._estateShares)acct(to,v*f,why,town);}else acct(householdAccount(x),v,why,town);return;}
   if(!v||!x||x==='out'){if(v&&!x)flow('<>lost',v);return;}
   for(let k=0;k<6&&x.gn!==undefined&&x.dead;k++){if(x._heir)x=x._heir;else{const t=W.settlements[x.si];x=t?lordAcct(t):'crown';break;}}
@@ -18262,12 +19256,31 @@ function creditState(){const C=W.credit;return{usury:W.usury||'license',coinWeig
 function creditHTML(s=null,h=null){const C=creditState(),row=(k,v)=>`<div class="cstat"><span>${k}</span><b>${v}</b></div>`;let out='<div class="dhead">Credit and coin</div>';if(s){out+=row('Lenders',(s.creditList?.lenders||[]).filter(p=>!p.dead).map(p=>`<a class="nm" data-nm="p${p.id}">${esc(folkName(p))}</a>`).join(' · ')||'None recorded');if(s.mint)out+=row('Mint / actual fees',esc((W._pm||new Map()).get(s.mint.moneyer)?.gn||'Moneyer')+' / '+(+s.mint.fees.toFixed(2)));}else if(h){for(const e of h._owe||[]){const B=e[4];out+=row(esc(acctLabel(e[0])),+creditBalance(e).toFixed(2)+(B?'; '+(+B.rate*100).toFixed(2)+'% yearly; '+esc(B.pledge?.kind||'unsecured'):e[5]?'; forward refund claim':'; bread loan'));}}else{out+=row('Usury custom',esc(C.usury))+row('Silver standard',+(C.coinWeight*100).toFixed(2)+'%');if(C.totals)out+=row('Actual principal repaid / interest',+C.totals.repaid.toFixed(2)+' / '+(+C.totals.interest.toFixed(2)))+row('Mint / recoinage / tallage',+C.totals.mintFees.toFixed(2)+' / '+(+C.totals.recoinFees.toFixed(2))+' / '+(+C.totals.tallage.toFixed(2)));out+='<div class="hb">'+['allow','license','forbid'].map(k=>`<button data-cmd="c-usury" data-arg="${k}">${k}</button>`).join('')+'</div><button class="wbtn" data-cmd="c-recoin" data-arg="0.05">Order customary recoinage (5%)</button><button class="wbtn" data-cmd="c-recoin" data-arg="0.05:'+((C.coinWeight||1)*.8)+'">Recoin at '+(C.coinWeight*80).toFixed(2)+'% silver (5% fee)</button><button class="wbtn" data-cmd="c-recoin" data-arg="0.05:1">Restore full silver standard (5% fee)</button><button class="wbtn" data-cmd="c-tallage" data-arg="0.1">Assess licensed lenders (10%)</button><p>Mint work remints actual receipts or held coin, pays a named moneyer and consumes supplies. Forward buyers receive actual new output; failed deliveries remain refund claims.</p>';}return out;}
 
 function creditOf(s,h){ // what a lender will advance a household for its bread: what it could sell to pay (its beasts at half their price, its strips), and what its trade brings in a year beyond its own bread, less what it owes already (#23: a quarter of one soul's year, for every household alike, before)
-  if(!h||h.gn===undefined)return 0;const H=herdOf(h,s),A=householdAccount(h),n=Math.max(1,householdSize(s,h)),goods=BEASTS.reduce((t,k)=>t+(H[k]||0)*price(s,k)*0.5,0)+(h._owned||0)*foodYr()*0.5,earned=A&&A.assets._incY!=null?A.assets._incY:tradeIncome(s,h.tr),spare=Math.max(0,earned-n*foodYr()); /* the lender judges by what the household itself earned last year, once it has a year's record, not by what its trade earns on average (#23: the crown lent ten thousand to households that could not repay it) */
+  if(!h||h.gn===undefined)return 0;
+  const H=herdOf(h,s),A=h._hh||householdAccount(h),fy=foodYr(),n=Math.max(1,(A?.population?.get(s))||householdSize(s,h));
+  let goods=0;
+  if(H){
+    if(H.sheep)goods+=H.sheep*price(s,'sheep')*0.5;
+    if(H.cattle)goods+=H.cattle*price(s,'cattle')*0.5;
+    if(H.horses)goods+=H.horses*price(s,'horses')*0.5;
+    if(H.swine)goods+=H.swine*price(s,'swine')*0.5;
+  }
+  goods+=(h._owned||0)*fy*0.5;
+  const earned=A&&A.assets._incY!=null?A.assets._incY:tradeIncome(s,h.tr),spare=Math.max(0,earned-n*fy); /* the lender judges by what the household itself earned last year, once it has a year's record, not by what its trade earns on average (#23: the crown lent ten thousand to households that could not repay it) */
   return Math.max(0,goods+spare-(h._debt||0));}
 function borrow(s,h,amt){ // hot bread purchases read the yearly native shortlist, never a fresh census
-  if(!(amt>.01)||!s||h?._dying)return 0;const A=creditAccount(h),Q=s.creditList||creditRefresh(s),fy=foodYr();let L=Q.sources.filter(p=>creditLive(p)&&!awayNow(p)&&!p.role&&creditAccount(p)!==A&&means(p)>amt+fy*Math.max(1,householdSize(s,p))).sort((a,b)=>means(b)-means(a)||a.id-b.id)[0];
-  if(!L){const c=parishOf(s);if(c&&means(c)>amt*3)L=c;}if(!L){const l=lordAcct(s);if(means(l)>amt*3)L=l;}if(L){const v=transfer(L,h,amt,'loans',s);if(v>0){h._debt=(h._debt||0)+v;const O=h._owe||(h._owe=[]),e=O[O.length-1];if(e&&e[0]===L&&e[2]===day()&&!e[3]&&!e[4])e[1]+=v;else O.push([L,v,day()]);unearned(h,v);}return v;}
-  const lenders=Q.lenders.filter(p=>creditLive(p)&&!awayNow(p)&&!p.role&&creditAccount(p)!==A&&means(p)-creditKeep(s,p)>amt).map(p=>({p,rate:creditRate(s,p)})).sort((a,b)=>a.rate-b.rate||a.p.id-b.p.id);for(const q of lenders){const policy=W.usury||'license';if(policy==='license'&&!creditLicense(s,q.p))continue;const P=creditPledge(s,h);if(policy==='forbid'){if(P?.kind==='land'){const B=creditRentcharge(s,q.p,A,P.field,amt);if(B)return B.advanced;}else if(P?.value>=amt){const B=creditBond(s,q.p,A,amt,P,'pawn',0);if(B)return B.advanced;}continue;}const B=creditBond(s,q.p,A,amt,P);if(B)return B.advanced;}return 0;}
+  if(!(amt>.01)||!s||h?._dying)return 0;const A=creditAccount(h),Q=s.creditList||creditRefresh(s),fy=foodYr();
+  let L=null,bestW=-1;
+  const srcs=Q.sources;
+  for(let i=0;i<srcs.length;i++){const p=srcs[i];if(!p||p.dead||p.role||awayNow(p))continue;const pA=creditAccount(p);if(pA===A||!creditLive(p))continue;const mp=means(p);if(mp>amt+fy*Math.max(1,householdSize(s,p))&&(mp>bestW||(mp===bestW&&L&&p.id<L.id))){L=p;bestW=mp;}}
+  if(!L){const c=parishOf(s);if(c&&means(c)>amt*3)L=c;}if(!L){const l=lordAcct(s);if(means(l)>amt*3)L=l;}
+  if(L){const v=transfer(L,h,amt,'loans',s);if(v>0){h._debt=(h._debt||0)+v;const O=h._owe||(h._owe=[]),e=O[O.length-1];if(e&&e[0]===L&&e[2]===day()&&!e[3]&&!e[4])e[1]+=v;else O.push([L,v,day()]);unearned(h,v);}return v;}
+  const lnd=Q.lenders;if(!lnd.length)return 0;
+  let lenders=null;
+  for(let i=0;i<lnd.length;i++){const p=lnd[i];if(!p||p.dead||p.role||awayNow(p))continue;const pA=creditAccount(p);if(pA===A||!creditLive(p))continue;if(means(p)-creditKeep(s,p)>amt){if(!lenders)lenders=[];lenders.push({p,rate:creditRate(s,p)});}}
+  if(!lenders)return 0;
+  if(lenders.length>1)lenders.sort((a,b)=>a.rate-b.rate||a.p.id-b.p.id);
+  for(const q of lenders){const policy=W.usury||'license';if(policy==='license'&&!creditLicense(s,q.p))continue;const P=creditPledge(s,h);if(policy==='forbid'){if(P?.kind==='land'){const B=creditRentcharge(s,q.p,A,P.field,amt);if(B)return B.advanced;}else if(P?.value>=amt){const B=creditBond(s,q.p,A,amt,P,'pawn',0);if(B)return B.advanced;}continue;}const B=creditBond(s,q.p,A,amt,P);if(B)return B.advanced;}return 0;}
 
 function unearned(x,v){if(!(v>0)||!x)return;if(x==='crown'){W._crInc=(W._crInc||0)-v;return;}if(x.household&&x.successors){for(const[to,f]of x.successors)unearned(to,v*f);return;}if(x.gn!==undefined&&x.dead&&x._estateShares){for(const[to,f]of x._estateShares)unearned(to,v*f);return;}const A=x.household?x:x.gn!==undefined?householdAccount(x):null;if(A){A.assets._inc=(A.assets._inc||0)-v;return;}if(isHouse(x))x._inc=(x._inc||0)-v;} // a loan or its repayment is no earning: acct counted it into the year's income, including an heir's late receipt
 function repay(h,v,reckoning){ // oldest claim, accrued interest first; exact real payment to the native successor account
@@ -18297,16 +19310,16 @@ function costBlend(r0,q0,r,q){q0=q0>0?q0:0;q=q>0?q:0;const n=q0+q;return n>0?((r
 function reserveAt(s,g,who,q0,qty,res){if(!(res>0)&&!s.rsv?.[g])return;const R=rsv(s,g),r0=R.get(who)||0;if(!(r0>0)&&!(res>0))return;R.set(who,costBlend(r0,q0,res,qty));}
 function lard(s){initOwnership(s);return s._lard;} // a read aggregate; ownership lives in each account's inventory
 function forSale(w,v,g){return g==='grain'&&w&&(w.household||w.gn!==undefined)&&(w.household?w.assets._keep:w._keep)>0?Math.max(0,v-(w.household?w.assets._keep:w._keep)):v;} // a farming household keeps back its own bread till the next harvest, and sells the rest
-function avail(s,g,p){const L=mkt(s,g),R=s.rsv&&s.rsv[g];let a=0;for(const[w,v]of L.ownedEntries())if(!(R&&R.get(w)>p))a+=forSale(w,v,g);return a;}
+function avail(s,g,p){if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&commodityActive(s)&&!BEASTS.includes(g)){const gv=GPU_SIM.liveAvail(s,g,p);if(gv>=0)return gv;}const L=mkt(s,g),R=s.rsv&&s.rsv[g];let a=0;for(const[w,v]of L.ownedEntries())if(!(R&&R.get(w)>p))a+=forSale(w,v,g);return a;}
 function purchase(s,g,buyer,qty,p){ // the buyer takes from his own stock first, then from every seller content with the price, in proportion; returns what was paid (purchase.got: how much)
-  purchase.got=0;if(s.storage)storageTitles(s,g);if(!(qty>0))return 0;const balanceLedger=s.storage?.version===3&&!BEASTS.includes(g)&&buyer!=null?s.storage:null,balanceOwner=balanceLedger?accountOwner(buyer):null,heldBefore=balanceLedger?balanceLedger.quantity(balanceOwner,g,'held'):0;p=p??price(s,g);const L=mkt(s,g),R=s.rsv&&s.rsv[g],D=s._dem||(s._dem={});
+  purchase.got=0;if(s.storage)storageTitles(s,g);if(!(qty>0))return 0;const balanceLedger=s.storage?.version===3&&!BEASTS.includes(g)&&buyer!=null?s.storage:null,balanceOwner=balanceLedger?accountOwner(buyer):null,gpuBuy=!!balanceLedger&&typeof GPU_SIM!=='undefined'&&GPU_SIM.liveOwns(s,balanceOwner,g),heldBefore=balanceLedger?(gpuBuy?GPU_SIM.liveGetHeld(s,balanceOwner,g):balanceLedger.quantity(balanceOwner,g,'held')):0;p=p??price(s,g);const L=mkt(s,g),R=s.rsv&&s.rsv[g],D=s._dem||(s._dem={});
   const own0=buyer?L.get(buyer)||0:0;if(buyer&&buyer!=='out'&&p>0){if(buyer.gn!==undefined&&FOODS.includes(g)){const short=Math.min(qty-own0,qty)*p-Math.max(0,buyer.w||0);if(short>0)borrow(s,buyer,Math.min(short,creditOf(s,buyer)));} /* bread on the slate: a neighbour, the church or the lord lends, and is owed */qty=Math.min(qty,own0+Math.max(0,means(buyer))/p);} // no one buys more than he can pay for
   if(!(qty>0))return 0;D[g]=(D[g]||0)+qty;
   let got=0;const own=buyer?L.get(buyer)||0:0;if(own>0){got=Math.min(own,qty);storageTitleTake(s,buyer,buyer,g,got);if(own-got>0)L.set(buyer,own-got);else L.delete(buyer);if(buyer.gn!==undefined)buyer._inc=(buyer._inc||0)+got*p;lordSold(s,g,buyer,got,got*p);} // his own grain: worth to him what it would have fetched
   let have=0;if(got<qty)for(const[w,v]of L.ownedEntries())if(w!==accountOwner(buyer)&&!(R&&R.get(w)>p))have+=forSale(w,v,g);
   const take=Math.min(qty-got,have),f=have>0?take/have:0;let paid=0;const mint=[];
   if(take>0)for(const[w,v]of L.ownedEntries()){if(w===accountOwner(buyer)||R&&R.get(w)>p)continue;const q=forSale(w,v,g)*f,r=v-q;if(!(q>0))continue;storageTitleTake(s,w,buyer,g,q);if(w==='out')flow('>import '+g,q*p);if(r>0)L.set(w,r);else{L.delete(w);if(R)R.delete(w);}acct(w,q*p,g,s);if(isHouse(w)||w==='crown')book(w,'sales',q*p);lordSold(s,g,w,q,q*p);if(buyer==='out'&&w!=='out')mint.push([w,q*p]);paid+=q*p;}
-  got+=take;if(balanceLedger)got=Math.max(0,balanceLedger.quantity(balanceOwner,g,'held')-heldBefore);acct(buyer,-paid,g,s);if(buyer==='out')flow('<export '+g,paid);const S=s._sold||(s._sold={});S[g]=(S[g]||0)+got;purchase.got=got;for(const[w,v]of mint)mintReceipt(s,w,v);purchase.got=got;return paid;}
+  got+=take;if(balanceLedger&&!gpuBuy)got=Math.max(0,balanceLedger.quantity(balanceOwner,g,'held')-heldBefore);acct(buyer,-paid,g,s);if(buyer==='out')flow('<export '+g,paid);const S=s._sold||(s._sold={});S[g]=(S[g]||0)+got;purchase.got=got;for(const[w,v]of mint)mintReceipt(s,w,v);purchase.got=got;return paid;}
 function clearMarket(s,g,orders,p){if(commodityActive(s)&&!BEASTS.includes(g))return commodityClearMarket(s,g,orders,p); // the month's buying of one good cleared at once: each buyer takes his own stock first, then all who want more share what is offered at the price, and all who offered it share the sale
   if(s.storage)storageTitles(s,g);const custody=[];p=p??price(s,g);const L=mkt(s,g),R=s.rsv&&s.rsv[g],got=new Array(orders.length).fill(0),res=new Array(orders.length).fill(0);let Rt=0,Dt=0;
   orders.forEach(([b,q],i)=>{if(!(q>0))return;const own=b?L.get(b)||0:0;if(own>0){const t=Math.min(own,q);got[i]=t;storageTitleTake(s,b,b,g,t);if(own-t>0)L.set(b,own-t);else L.delete(b);if(b.gn!==undefined)b._inc=(b._inc||0)+t*p;lordSold(s,g,b,t,t*p);}res[i]=q-got[i];
@@ -18321,21 +19334,23 @@ function heads_(s,pred){if(!s.folk)return [];const out=[];for(const h of househo
 function workers_(s,pred){if(!s.folk)return [];const out=[];for(const h of householdsOf(s)){const p=h.head;if(p&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&(typeof dailyLabourActive!=='function'||!dailyLabourActive()||remainingPersonDays(p)>1e-9)&&pred(p))out.push(p);}return out;}
 const HUNGRY_HANDS={meal:0,at:new WeakMap()}; // each place's hungry households, in the order of its households, kept from one meal to the next: hunger changes only at a meal (eatHouseholds), and a change of members or heads makes a new household list; not world state
 function hungryHands(s){ // the place's hungry heads who would take a day's hire, as dayHands(s,heads_(s,()=>true)) finds them, without a scan of every head on every works bill (#23)
-  if(!s.folk)return [];const H=householdsOf(s),rev=W._folkRevision||0;let C=HUNGRY_HANDS.at.get(s);
+  if(!s.folk)return [];
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive){const gh=GPU_SIM.liveHungryHands(s);if(gh)return gh;}
+  const H=householdsOf(s),rev=typeof townFolkStamp==='function'?townFolkStamp(s):(W._folkRevision||0);let C=HUNGRY_HANDS.at.get(s);
   if(!C||C.of!==H||C.meal!==HUNGRY_HANDS.meal||C.rev!==rev){const hh=[];for(const h of H){const p=h.head;if(p&&(!p._hh||(p._hh.hunger||0)>0))hh.push(h);}C={of:H,meal:HUNGRY_HANDS.meal,rev,hh};HUNGRY_HANDS.at.set(s,C);}
   const out=[];for(const h of C.hh){const p=h.head;if(p&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&(typeof dailyLabourActive!=='function'||!dailyLabourActive()||remainingPersonDays(p)>1e-9)&&(householdAccount(p)?.hunger||0)>0)out.push(p);}return out;}
 function dayHands(s,heads,also){const out=[];for(const h of heads){if(h.dead||h.role||h.outlawCampId||typeof awayNow==='function'&&awayNow(h)||typeof institutionalJobHeld==='function'&&institutionalJobHeld(h)||typeof dailyLabourActive==='function'&&dailyLabourActive()&&!(remainingPersonDays(h)>1e-9))continue;if((householdAccount(h)?.hunger||0)>0||also&&also(h))out.push(h);}return out;} // who comes out for a day's hire: the hungry of the place first of all (#23), and those whose living it is
-const DAILY_LABOUR={active:false,day:-1,used:new Map(),builders:new Set(),claimedKeys:0};
-function dailyLabourBegin(d=typeof day==='function'?day():0){DAILY_LABOUR.active=true;DAILY_LABOUR.day=d;DAILY_LABOUR.used.clear();DAILY_LABOUR.builders.clear();DAILY_LABOUR.claimedKeys=0;if(typeof homeAbsenceNewDay==='function')homeAbsenceNewDay(d);}
-function dailyLabourEnd(){DAILY_LABOUR.active=false;DAILY_LABOUR.used.clear();DAILY_LABOUR.builders.clear();DAILY_LABOUR.claimedKeys=0;}
-function dailyLabourActive(){if(!DAILY_LABOUR.active)return false;const d=typeof day==='function'?day():DAILY_LABOUR.day;if(DAILY_LABOUR.day!==d){DAILY_LABOUR.day=d;DAILY_LABOUR.used.clear();DAILY_LABOUR.builders.clear();DAILY_LABOUR.claimedKeys=0;}return true;}
+const DAILY_LABOUR={active:false,day:-1,used:new Map(),builders:new Set(),claimedKeys:0,rev:0,hungryRev:0,hungryRevBySi:new Map(),resetRev:0};
+function dailyLabourBegin(d=typeof day==='function'?day():0){DAILY_LABOUR.active=true;DAILY_LABOUR.day=d;DAILY_LABOUR.used.clear();DAILY_LABOUR.builders.clear();DAILY_LABOUR.claimedKeys=0;DAILY_LABOUR.rev++;DAILY_LABOUR.hungryRev++;DAILY_LABOUR.hungryRevBySi.clear();DAILY_LABOUR.resetRev++;if(typeof homeAbsenceNewDay==='function')homeAbsenceNewDay(d);}
+function dailyLabourEnd(){DAILY_LABOUR.active=false;DAILY_LABOUR.used.clear();DAILY_LABOUR.builders.clear();DAILY_LABOUR.claimedKeys=0;DAILY_LABOUR.rev++;DAILY_LABOUR.hungryRev++;DAILY_LABOUR.hungryRevBySi.clear();DAILY_LABOUR.resetRev++;}
+function dailyLabourActive(){if(!DAILY_LABOUR.active)return false;const d=typeof day==='function'?day():DAILY_LABOUR.day;if(DAILY_LABOUR.day!==d){DAILY_LABOUR.day=d;DAILY_LABOUR.used.clear();DAILY_LABOUR.builders.clear();DAILY_LABOUR.claimedKeys=0;DAILY_LABOUR.rev++;DAILY_LABOUR.hungryRev++;DAILY_LABOUR.hungryRevBySi.clear();DAILY_LABOUR.resetRev++;}return true;}
 function remainingPersonDays(p){if(!p||p.dead||p.role||p.outlawCampId||typeof awayNow==='function'&&awayNow(p)||typeof institutionalJobHeld==='function'&&institutionalJobHeld(p))return 0;if(!dailyLabourActive())return 1;return Math.max(0,1-(DAILY_LABOUR.used.get(p.id)||0));}
-function dailyLabourClaim(p,want=1){const avail=remainingPersonDays(p),got=Math.max(0,Math.min(avail,Number.isFinite(want)?want:0));if(got>0&&dailyLabourActive()){if(!DAILY_LABOUR.used.has(p.id))DAILY_LABOUR.claimedKeys++;DAILY_LABOUR.used.set(p.id,(DAILY_LABOUR.used.get(p.id)||0)+got);if(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')DAILY_LABOUR.builders.add(p);}return got;}
+function dailyLabourClaim(p,want=1){const avail=remainingPersonDays(p),got=Math.max(0,Math.min(avail,Number.isFinite(want)?want:0));if(got>0&&dailyLabourActive()){if(!DAILY_LABOUR.used.has(p.id))DAILY_LABOUR.claimedKeys++;DAILY_LABOUR.used.set(p.id,(DAILY_LABOUR.used.get(p.id)||0)+got);DAILY_LABOUR.rev++;if(!(avail-got>1e-9)){const hs=p._hh&&(p.si>=0?W.settlements?.[p.si]:null);if(!p._hh||(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive&&hs?GPU_SIM.liveIsHungry(hs,p._hh):(p._hh.hunger||0)>0)){DAILY_LABOUR.hungryRev++;DAILY_LABOUR.hungryRevBySi.set(p.si,(DAILY_LABOUR.hungryRevBySi.get(p.si)||0)+1);}}if(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')DAILY_LABOUR.builders.add(p);}return got;}
 function dailyLabourClaimAmong(list,want){if(!(want>0)||!list?.length)return 0;let left=want,claimed=0;const pool=list.filter(p=>remainingPersonDays(p)>1e-9);while(left>1e-9&&pool.length){const each=left/pool.length;let step=0;for(let i=pool.length-1;i>=0;i--){const p=pool[i],got=dailyLabourClaim(p,each);step+=got;left-=got;if(!(remainingPersonDays(p)>1e-9))pool.splice(i,1);}if(!(step>1e-12))break;claimed+=step;}return claimed;}
 function dailyHeadEligible(p,pred){return !!(p&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&remainingPersonDays(p)>1e-9&&(!pred||pred(p)));}
 function dailyHeadsPick(s,pred){if(!s?.folk)return [];const out=[];for(const h of householdsOf(s)){const p=h.head;if(dailyHeadEligible(p,pred))out.push(p);}return out;}
 function dailyLabourExhaustedBuilders(s){if(!dailyLabourActive()||!s?.folk||!DAILY_LABOUR.used.size)return false;if(DAILY_LABOUR.used.size===DAILY_LABOUR.claimedKeys){const si=W.settlements.indexOf(s);for(const p of DAILY_LABOUR.builders)if(p.si===si&&!p.dead&&!p.role&&!p.outlawCampId&&p._hh?.head===p&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')&&(DAILY_LABOUR.used.get(p.id)||0)>1e-9)return true;return false;}for(const h of householdsOf(s)){const p=h.head;if(p&&(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')&&(DAILY_LABOUR.used.get(p.id)||0)>1e-9&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p)))return true;}return false;}
-function dailyProjectCrew(s){if(!s?.folk)return[];const Q=typeof STORAGE_ROUTE_BATCHES!=='undefined'?STORAGE_ROUTE_BATCHES.get(s):null,B0=!Q&&globalThis.BUILD_WORKS_BATCH?globalThis.BUILD_WORKS_BATCH.get(s):null,rev=W._folkRevision||0,valid=B0&&B0.rev===rev&&B0.folk===s.folk&&B0.len===(s.folk?.length||0),K=Q?Q.works:valid?B0.works:null;if(K)return K.B.filter(p=>remainingPersonDays(p)>1e-9);if(valid&&B0.crew)return B0.crew.filter(p=>remainingPersonDays(p)>1e-9);const isBuilder=h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher',B=dailyHeadsPick(s,isBuilder),exh=dailyLabourExhaustedBuilders(s);
+function dailyProjectCrew(s){if(!s?.folk)return[];const Q=typeof STORAGE_ROUTE_BATCHES!=='undefined'?STORAGE_ROUTE_BATCHES.get(s):null,B0=!Q&&globalThis.BUILD_WORKS_BATCH?globalThis.BUILD_WORKS_BATCH.get(s):null,rev=typeof townFolkStamp==='function'?townFolkStamp(s):(W._folkRevision||0),valid=B0&&B0.rev===rev&&B0.folk===s.folk&&B0.len===(s.folk?.length||0),K=Q?Q.works:valid?B0.works:null;if(K)return K.B.filter(p=>remainingPersonDays(p)>1e-9);if(valid&&B0.crew)return B0.crew.filter(p=>remainingPersonDays(p)>1e-9);const gpuB=typeof GPU_SIM!=='undefined'?GPU_SIM.getBuilderPool(s):null;const isBuilder=h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher',B=gpuB?gpuB.builders.filter(p=>dailyHeadEligible(p)):dailyHeadsPick(s,isBuilder),exh=dailyLabourExhaustedBuilders(s);
   const saveCrew=list=>{if(globalThis.BUILD_WORKS_BATCH&&!Q){if(valid)B0.crew=list;else globalThis.BUILD_WORKS_BATCH.set(s,{works:null,crew:list,rev,folk:s.folk,len:s.folk?.length||0});}return list;};
   if(B.length||exh)return saveCrew(B);
   const o=(W.settlements||[]).filter(x=>x!==s&&x.folk).sort((a,c)=>dist2d(a.pos.x,a.pos.z,s.pos.x,s.pos.z)-dist2d(c.pos.x,c.pos.z,s.pos.x,s.pos.z)).find(x=>dailyHeadsPick(x,h=>h.tr==='mason'||h.tr==='carpenter').length||dailyLabourExhaustedBuilders(x));
@@ -18347,34 +19362,91 @@ function payWatch(s,young,v,payer){ // a garrison's month: its posts are taken b
   takers.sort((a,b)=>a[0]-b[0]);const T=takers.slice(0,men).map(x=>x[1]),rest=men-T.length;
   return payAmong(T,wage*T.length,payer,'garrisons',s)+(rest>0?payAmong(young.filter(h=>!T.includes(h)),wage*rest,payer,'garrisons',s):0);}
 function payAmong(list,v,payer,why,town){ // wages shared among households
-  if(!(v>0))return 0;if(!list.length){if(!payer)acct('crown',v,'Unclaimed wages',town);return 0;}/* no one to pay: the payer keeps it (or, already paid out, it falls to the crown) */const each=v/list.length;for(const h of list)transfer(payer,h,each,why,town);return v;}
+  if(!(v>0))return 0;if(!list.length){if(!payer)acct('crown',v,'Unclaimed wages',town);return 0;}/* no one to pay: the payer keeps it (or, already paid out, it falls to the crown) */const each=v/list.length;
+  if(list.length>1&&payer&&payer!=='out'&&typeof foreignAccount==='function'&&!foreignAccount(payer)&&means(payer)>=v){
+    let fast=true;
+    for(let i=0;i<list.length;i++){const h=list[i];if(!h||h.gn===undefined||h.merc||h.dead||!h._hh||h._hh.successors){fast=false;break;}}
+    if(fast){
+      acct(payer,-v,why,town);if(why&&(isHouse(payer)||payer==='crown'))book(payer,why,-v);
+      const hasCR=typeof craftTransferReceipt==='function',gpuMk=typeof GPU_SIM!=='undefined'&&GPU_SIM.ready;
+      for(let i=0;i<list.length;i++){const h=list[i],A=h._hh;A.assets.w=(A.assets.w||0)+each;A.assets._inc=(A.assets._inc||0)+each;if(gpuMk)GPU_SIM.markCashUp(A);if(hasCR&&h.craft?.rank==='master')craftTransferReceipt(A,each,why,town);}
+      return v;
+    }
+  }
+  for(const h of list)transfer(payer,h,each,why,town);return v;}
+function drainBuildWorksSlot(s,slot){
+  if(!slot||!(slot.total>0)||!slot.H?.length)return;
+  const list=slot.H,tot=slot.total,each=tot/list.length;
+  slot.total=0;slot.H=null;slot.hhSet=null;
+  const hasCR=typeof craftReceipt==='function',gpuMk=typeof GPU_SIM!=='undefined'&&GPU_SIM.ready;
+  for(let i=0;i<list.length;i++){
+    const p=list[i],A=p._hh;
+    A.assets.w=(A.assets.w||0)+each;A.assets._inc=(A.assets._inc||0)+each;
+    if(gpuMk)GPU_SIM.markCashUp(A);
+    if(hasCR&&p.craft?.rank==='master'&&p.craft.employer==null)craftReceipt(W.settlements[p.si]||s,p,each);
+  }
+}
+function flushBuildWorksPending(s,rec0){
+  const rec=rec0||globalThis.BUILD_WORKS_BATCH?.get(s);
+  if(!rec)return;
+  drainBuildWorksSlot(s,rec.bPend);drainBuildWorksSlot(s,rec.cPend);drainBuildWorksSlot(s,rec.hPend);
+}
+function flushAllBuildWorksPending(){
+  const M=globalThis.BUILD_WORKS_BATCH;if(!M)return;
+  for(const [s,rec] of M)if(rec&&(rec.hPend?.total>0||rec.bPend?.total>0||rec.cPend?.total>0))flushBuildWorksPending(s,rec);
+}
 function buildWorks(s,cost,payer,why){ // building work: wages to the masons, carpenters, thatchers and carters of the place (or the nearest that has them); the payer has paid
   if(!(cost>0)||!s)return 0;const active=typeof dailyLabourActive==='function'&&dailyLabourActive();let spent;const exhausted=()=>spent??(spent=active&&typeof dailyLabourExhaustedBuilders==='function'&&dailyLabourExhaustedBuilders(s));
   // Within one storage tick (its route batch) or one daily project pass (`BUILD_WORKS_BATCH`) the place's builders and
   // carters stand as they are: they are found once and kept for its other bills (#15); `hungryHands(s)` stays live per bill.
-  const Q=typeof STORAGE_ROUTE_BATCHES!=='undefined'?STORAGE_ROUTE_BATCHES.get(s):null,B0=!Q&&globalThis.BUILD_WORKS_BATCH?globalThis.BUILD_WORKS_BATCH.get(s):null;
-  let K=Q?Q.works:B0&&B0.rev===(W._folkRevision||0)&&B0.folk===s.folk&&B0.len===(s.folk?.length||0)?B0.works:null;
+  const Q=typeof STORAGE_ROUTE_BATCHES!=='undefined'?STORAGE_ROUTE_BATCHES.get(s):null,B0=!Q&&globalThis.BUILD_WORKS_BATCH?globalThis.BUILD_WORKS_BATCH.get(s):null,bRev=typeof townFolkStamp==='function'?townFolkStamp(s):(W._folkRevision||0);
+  const preRec=Q?.deferH?Q:B0;
+  if(preRec&&payer&&(preRec.hPend?.total>0||preRec.bPend?.total>0||preRec.cPend?.total>0)){const po0=typeof accountOwner==='function'?accountOwner(payer):payer;if((preRec.hPend?.total>0&&preRec.hPend.hhSet.has(po0))||(preRec.bPend?.total>0&&preRec.bPend.hhSet.has(po0))||(preRec.cPend?.total>0&&preRec.cPend.hhSet.has(po0)))flushBuildWorksPending(s,preRec);}
+  let K=Q?Q.works:B0&&B0.rev===bRev&&B0.folk===s.folk&&B0.len===(s.folk?.length||0)?B0.works:null;
   const want=()=>{if(exhausted())return;const U=s._unmet||(s._unmet={});U.mason=(U.mason||0)+cost*0.4;U.carpenter=(U.carpenter||0)+cost*0.35;};
-  if(!K){let B=workers_(s,h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher'),C=workers_(s,h=>h.tr==='carter');const own=B.length>0||exhausted();
-    if(!own){want();const o=W.settlements.filter(x=>x!==s&&x.folk).sort((a,c)=>dist2d(a.pos.x,a.pos.z,s.pos.x,s.pos.z)-dist2d(c.pos.x,c.pos.z,s.pos.x,s.pos.z)).find(x=>workers_(x,h=>h.tr==='mason'||h.tr==='carpenter').length);if(o){B=workers_(o,h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher');if(!C.length)C=workers_(o,h=>h.tr==='carter');}}
-    if(!own&&!B.length)B=workers_(s,()=>true);K={own,B,C};if(Q)Q.works=K;else if(globalThis.BUILD_WORKS_BATCH)globalThis.BUILD_WORKS_BATCH.set(s,{works:K,rev:W._folkRevision||0,folk:s.folk,len:s.folk?.length||0});}
+  if(!K){const gpuP=typeof GPU_SIM!=='undefined'?GPU_SIM.getBuilderPool(s):null;
+    const filtP=arr=>{const out=[];for(let i=0;i<arr.length;i++){const p=arr[i];if(p&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&(!active||remainingPersonDays(p)>1e-9))out.push(p);}return out;};
+    let B=gpuP?filtP(gpuP.builders):workers_(s,h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher'),C=gpuP?filtP(gpuP.carters):workers_(s,h=>h.tr==='carter');const own=B.length>0||exhausted();
+    if(!own){want();const o=W.settlements.filter(x=>x!==s&&x.folk).sort((a,c)=>dist2d(a.pos.x,a.pos.z,s.pos.x,s.pos.z)-dist2d(c.pos.x,c.pos.z,s.pos.x,s.pos.z)).find(x=>{const gp=typeof GPU_SIM!=='undefined'?GPU_SIM.getBuilderPool(x):null;return gp?filtP(gp.builders).some(h=>h.tr==='mason'||h.tr==='carpenter'):workers_(x,h=>h.tr==='mason'||h.tr==='carpenter').length>0;});if(o){const gp=typeof GPU_SIM!=='undefined'?GPU_SIM.getBuilderPool(o):null;B=gp?filtP(gp.builders):workers_(o,h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher');if(!C.length){C=gp?filtP(gp.carters):workers_(o,h=>h.tr==='carter');}}}
+    if(!own&&!B.length)B=workers_(s,()=>true);K={own,B,C};const revNow=typeof townFolkStamp==='function'?townFolkStamp(s):(W._folkRevision||0);if(Q)Q.works=K;else if(globalThis.BUILD_WORKS_BATCH){if(B0&&B0.rev===revNow&&B0.folk===s.folk&&B0.len===(s.folk?.length||0))B0.works=K;else globalThis.BUILD_WORKS_BATCH.set(s,{works:K,rev:revNow,folk:s.folk,len:s.folk?.length||0});}}
   else if(!K.own)want();
   const before=payer&&payer!=='out'?means(payer):null;
   let B=K.B,C=K.C;
   if(active){
     let allB=true;for(let i=0;i<B.length;i++)if(!(remainingPersonDays(B[i])>1e-9)){allB=false;break;}
-    if(!allB){const b2=[];for(let i=0;i<B.length;i++)if(remainingPersonDays(B[i])>1e-9)b2.push(B[i]);B=b2;}
+    if(!allB){const b2=[];for(let i=0;i<B.length;i++)if(remainingPersonDays(B[i])>1e-9)b2.push(B[i]);B=b2;K.B=B;}
     let allC=true;for(let i=0;i<C.length;i++)if(!(remainingPersonDays(C[i])>1e-9)){allC=false;break;}
-    if(!allC){const c2=[];for(let i=0;i<C.length;i++)if(remainingPersonDays(C[i])>1e-9)c2.push(C[i]);C=c2;}
+    if(!allC){const c2=[];for(let i=0;i<C.length;i++)if(remainingPersonDays(C[i])>1e-9)c2.push(C[i]);C=c2;K.C=C;}
   }
   const H=hungryHands(s);if(active&&(why==='carriage'?!B.length&&!C.length:!B.length))return 0;
+  const lab=H.length?cost*0.25:0,bCost=(cost-lab)*(C.length?0.75:1),cCost=C.length?(cost-lab)*0.25:0;
+  const batchRec=Q?.deferH?Q:(!Q&&globalThis.BUILD_WORKS_BATCH?.deferH?globalThis.BUILD_WORKS_BATCH.get(s):null);
+  const canDefer=!!(batchRec&&payer&&payer!=='out'&&typeof foreignAccount==='function'&&!foreignAccount(payer)&&typeof accountOwner==='function'&&means(payer)>=cost);
+  const pOwn=canDefer?accountOwner(payer):null;
+  const prepDefer=(key,list,amt)=>{
+    if(!canDefer||!(amt>0)||!list.length)return false;
+    let slot=batchRec[key];
+    if(slot&&slot.total>0&&slot.H!==list){drainBuildWorksSlot(s,slot);}
+    if(slot&&slot.H===list&&!slot.hhSet.has(pOwn))return true;
+    if(!slot||!(slot.total>0)){
+      let fast=true;const hhSet=new Set();
+      for(let i=0;i<list.length;i++){const h=list[i];if(!h||h.gn===undefined||h.merc||h.dead||!h._hh||h._hh.successors||(h._hh===pOwn&&h.craft?.rank==='master')){fast=false;break;}hhSet.add(h._hh);}
+      if(fast){batchRec[key]={H:list,hhSet,total:0};return true;}
+    }
+    return false;
+  };
+  const deferB=prepDefer('bPend',B,bCost),deferC=prepDefer('cPend',C,cCost),deferH=lab>0&&H.length>4&&prepDefer('hPend',H,lab);
   let craftBefore=null;
-  if(typeof craftReceipt==='function'){
+  if(typeof craftReceipt==='function'&&(!deferB||!deferC&&C.length||!deferH&&lab>0)){
     const recM=arr=>{for(let i=0;i<arr.length;i++){const p=arr[i];if(p?.craft?.rank==='master'&&p.craft.employer==null){if(!craftBefore)craftBefore=new Map();if(!craftBefore.has(p))craftBefore.set(p,means(p));}}};
-    recM(B);recM(C);recM(H);
+    if(!deferB)recM(B);if(!deferC&&C.length)recM(C);if(!deferH&&lab>0)recM(H);
   }
-  const lab=H.length?cost*0.25:0; /* the labourers who dig and carry for the masons: the hungry of the place, hired by the day (#23; paid in coin: works are paid from a purse, and the payer's corn may be the very load being carted) */
-  let paid=payAmong(B,(cost-lab)*(C.length?0.75:1),payer,why,s);if(C.length)paid+=payAmong(C,(cost-lab)*0.25,payer,why,s);if(lab>0)paid+=payAmong(H,lab,payer,why,s);if(craftBefore)for(const[p,m]of craftBefore)craftReceipt(W.settlements[p.si]||s,p,Math.max(0,means(p)-m));return before===null?paid:Math.max(0,before-means(payer));} // only money actually paid advances a funded foundation
+  let paid=0,defTot=0;
+  if(deferB){batchRec.bPend.total+=bCost;defTot+=bCost;paid+=bCost;}else paid+=payAmong(B,bCost,payer,why,s);
+  if(C.length){if(deferC){batchRec.cPend.total+=cCost;defTot+=cCost;paid+=cCost;}else paid+=payAmong(C,cCost,payer,why,s);}
+  if(lab>0){if(deferH){batchRec.hPend.total+=lab;defTot+=lab;paid+=lab;}else paid+=payAmong(H,lab,payer,why,s);}
+  if(defTot>0){acct(payer,-defTot,why,s);if(why&&(isHouse(payer)||payer==='crown'))book(payer,why,-defTot);}
+  if(craftBefore)for(const[p,m]of craftBefore)craftReceipt(W.settlements[p.si]||s,p,Math.max(0,means(p)-m));return before===null?paid:Math.max(0,before-means(payer));} // only money actually paid advances a funded foundation
 function levy(s,v,to,why){ // a rate laid on the households by their means; returns what was gathered
   if(!(v>0))return 0;const H=heads_(s,h=>(h.w||0)>0);let tw=0;for(const h of H)tw+=h.w;if(tw<=0)return 0;let got=0;for(const h of H){const x=Math.min(h.w,v*h.w/tw);got+=transfer(h,to,x,why,s);}return got;}
 const DAILY_LABOUR_NATIVE_BUILD_WORKS=buildWorks;
@@ -18383,13 +19455,13 @@ function escheat(h){const g=h.gold||0;h.gold=0;cashRecord(h,-g,'Escheat');if(g)a
 function soldiersPay(a,v,payer){ // a host's pay: to the households its men come from; the sell-swords' goes out of the realm; what the purse cannot meet is owed them
   if(!(v>0))return;if(payer){const can=Math.max(0,means(payer));if(can<v){a._arrears=(a._arrears||0)+(v-can);v=can;}else if(a._arrears>0){const back=Math.min(a._arrears,can-v);a._arrears-=back;v+=back;}if(!(v>0))return;}rollLiving(a);const M=a.men||[];if(!M.length){const t=W.settlements[a.home]||W.settlements[a.at];payAmong(t?heads_(t,h=>ageYrs(h)<50):[],v,payer,'hosts',t);return;}/* the levy is of the host's own country */const each=v/M.length;
   for(const p of M){const to=p.merc?'out':(p.sp&&!p.sp.dead?p.sp:(p.ma&&!p.ma.dead?householdHead(p.ma):p));transfer(payer,to,each,'hosts',W.settlements[a.home]||W.settlements[a.at]);}}
-function inherit(p){invalidateFolkIndex();p._dying=true;const h=householdAccount(p);if(!h)return;const s=W.settlements[p.si]||W.settlements.find(x=>h.population.has(x))||W.capital;
+function inherit(p){const sInh=p.si>=0?W.settlements?.[p.si]:null;invalidateFolkIndex(sInh,true);p._dying=true;const h=householdAccount(p);if(!h)return;const s=W.settlements[p.si]||W.settlements.find(x=>h.population.has(x))||W.capital;
   const isHead=h.head===p,servile=p.status?p.status==='villein':(s.furl||[]).some(f=>f.ten==='villein'&&(f.wk===p.id||f.own===p.id)),survivors=[...h.members].filter(q=>q!==p&&!q.dead),widow=p.sp&&!p.sp.dead?p.sp:null;let heirs,shares;ESTATE_CHILDREN=new Map();try{heirs=landHeirs(p,s);shares=isHead?estateShares(p,s):[];}finally{ESTATE_CHILDREN=null;}
   const changed=[];let heriot=null;const enrol=()=>{for(const[t,f,was]of changed)courtLand(t,f,was,'inheritance');if(heriot)courtEnrol(s,'heriot',p,heriot);}; // occupation projects the settled household head, after the estate is divided
   // Land, occupation and movables are different rights. A minor's holding is not forfeited for want of an adult.
-  for(const t of W.settlements){for(const f of t.furl||[]){if(f.own!==p.id&&f.wk!==p.id)continue;const was=courtHolding(f);if(f.own===p.id){const heir=heirs.length?heirs[(f.k||0)%heirs.length]:null;f.own=heir?heir.id:-1;if(heir)f._ent=heir.id; /* his entry fine falls due at the place's next reckoning (tickTenure, #36) */
+  for(const t of W.settlements){let hit=t===s||h.population?.has(t);for(const f of t.furl||[]){if(f.own!==p.id&&f.wk!==p.id)continue;hit=true;const was=courtHolding(f);if(f.own===p.id){const heir=heirs.length?heirs[(f.k||0)%heirs.length]:null;f.own=heir?heir.id:-1;if(heir)f._ent=heir.id; /* his entry fine falls due at the place's next reckoning (tickTenure, #36) */
       if(widow&&heir&&heir!==widow){f.dower=widow.id;f.dowerFraction=inheritanceCustom(t).dower;}writeFurlong(f);}if(f.wk===p.id){const to=survivors.find(q=>q.si===W.settlements.indexOf(t)&&ageYrs(q)>=14)||heirs.find(q=>q.si===W.settlements.indexOf(t));f.wk=to?to.id:-1;writeFurlong(f);}changed.push([t,f,was]);} // the strip's new holder is drawn so
-    for(const b of t.buildings||[])if(b.ownerId===p.id)b.ownerId=heirs.length?heirs[(b.k||0)%heirs.length].id:widow?widow.id:'lord';householdHeadsChanged(t);}
+    for(const b of t.buildings||[])if(b.ownerId===p.id){b.ownerId=heirs.length?heirs[(b.k||0)%heirs.length].id:widow?widow.id:'lord';hit=true;}if(hit)householdHeadsChanged(t);}
   if(!isHead){householdMemberDelete(h,p);enrol();return;}
   // Customary heriot is a single best beast from a servile tenant, not seizure of the whole family's goods.
   if(inheritanceCustom(s).heriot&&servile){const H=h.assets.herd||{},best=BEASTS.filter(g=>(H[g]||0)>=1).sort((a,b)=>price(s,b)-price(s,a))[0];if(best){H[best]-=1;const recipient=p.status==='villein'&&typeof freedomLord==='function'?freedomLord(p)||lordAcct(s):lordAcct(s);offer(s,best,recipient,1);heriot={beast:best,qty:1,...courtLord(s,null,recipient)};}}
@@ -18602,17 +19674,31 @@ function homeScore(h,s,x,z,st,wk,F){ // an optional field belongs to one unchang
 function crowding(s){ // households without a roof of their own: none at all, or lodging over another's
   const cc=globalThis.GROWTH_CROWD_CACHE;
   if(cc&&cc.s===s&&cc.rev===(W._folkRevision||0)&&cc.bLen===(s.buildings?.length||0)&&cc.ruins===(s.ruinCount||0))return cc.n;
-  let n=0;for(const h of heads_(s,()=>true)){const b=h.bh;if(!b||b.removed||b.s!==s||b.state!=='sound'){n++;continue;}if((b.hh||[]).indexOf(h)>=capOf(b))n++;}
+  let n=0;
+  for(const hh of householdsOf(s)){const h=hh.head;if(!h||h.dead||h.role)continue;const b=hh.assets?.bh;if(!b||b.removed||b.s!==s||b.state!=='sound'){n++;continue;}const bhh=b.hh;if(bhh&&bhh.length>1&&bhh.indexOf(h)>=capOf(b))n++;else if((!bhh||!bhh.length)&&capOf(b)<=0)n++;}
   if(cc&&cc.s===s){cc.rev=W._folkRevision||0;cc.bLen=s.buildings?.length||0;cc.ruins=s.ruinCount||0;cc.n=n;}
   return n;}
 function means(x){if(x&&x.household)return x.successors?x.successors.reduce((n,[to,f])=>n+means(to)*f,0):Math.max(0,x.assets.w||0);if(x&&x.gn!==undefined&&!x.merc)return means(householdAccount(x));return x==='crown'?W.treasury:x&&x.gn!==undefined?(x.w||0):x&&x.ch?x.ch.fund:x&&x.buildings?(x.murage||0):x?(x.gold||0):0;} // what an account has to spend
 function houseBuyer(s,cost){ // who pays for a new house: a household that wants one and can pay, else a landlord who expects the rent to repay him within a dozen years, else the lord on the same reckoning
-  const C=s._hbC&&s._hbC.d===day()?s._hbC:(s._hbC={d:day(),want:heads_(s,h=>!h.bh||h.bh.removed||h.bh.s!==s||(h.bh.hh||[]).indexOf(h)>=capOf(h.bh)).sort((a,b)=>(b.w||0)-(a.w||0)),
-    rent:(()=>{const R=s.buildings.filter(b=>RESID.has(b.arch)&&b.state==='sound'&&!b.removed).slice(0,40),shared=typeof lvReadNative==='function'&&lvReadNative('property');let F=null;return R.length?R.reduce((t,b)=>t+(shared&&b.s===s?propValueField(b,F||(F=lvField(s))):propValue(b)),0)/R.length*0.12:0;})()}); // reckoned once a day
-  const want=C.want.filter(h=>!h.bh||h.bh.removed||h.bh.s!==s||h.bh.hh&&h.bh.hh.indexOf(h)>=capOf(h.bh)); // (those housed since this morning drop out)
-  if(!want.length)return null;if((want[0].w||0)>=cost)return {acct:want[0],id:want[0].id};
+  let C=s._hbC;const hasHh=typeof householdsOf==='function';
+  if(!C||C.d!==day()){
+    const wList=[];let topL=null,topLW=-1;
+    if(hasHh){for(const hh of householdsOf(s)){const h=hh.head;if(!h||h.dead||h.role)continue;const hw=hh.assets?.w||0;if(hw>topLW){topLW=hw;topL=h;}const b=hh.assets?.bh;if(!b||b.removed||b.s!==s||(b.hh&&b.hh.length>1&&b.hh.indexOf(h)>=capOf(b)))wList.push(h);}}
+    else{for(const h of heads_(s,()=>true)){const hw=h.w||0;if(hw>topLW){topLW=hw;topL=h;}const b=h.bh;if(!b||b.removed||b.s!==s||(b.hh&&b.hh.indexOf(h)>=capOf(b)))wList.push(h);}}
+    wList.sort((a,b)=>(hasHh?(b._hh?.assets?.w||0)-(a._hh?.assets?.w||0):(b.w||0)-(a.w||0)));
+    const R=[];for(let i=0;i<s.buildings.length&&R.length<40;i++){const b=s.buildings[i];if(RESID.has(b.arch)&&b.state==='sound'&&!b.removed)R.push(b);}
+    const shared=typeof lvReadNative==='function'&&lvReadNative('property');let F=null,rSum=0;
+    for(let i=0;i<R.length;i++){const b=R[i];rSum+=(shared&&b.s===s?propValueField(b,F||(F=lvField(s))):propValue(b));}
+    C=s._hbC={d:day(),want:wList,topL,rent:R.length?rSum/R.length*0.12:0};
+  }
+  let top=null;
+  for(let i=0;i<C.want.length;i++){const h=C.want[i],b=hasHh?h._hh?.assets?.bh:h.bh;if(!b||b.removed||b.s!==s||(b.hh&&(hasHh?b.hh.length>1&&b.hh.indexOf(h)>=capOf(b):b.hh.indexOf(h)>=capOf(b)))){top=h;break;}}
+  if(!top)return null;if(((hasHh?top._hh?.assets?.w:top.w)||0)>=cost)return {acct:top,id:top.id};
   const rent=C.rent*(W._pl||1);if(rent*12<cost)return null; // a house that would not pay for itself is not built
-  const L=heads_(s,h=>(h.w||0)>=cost*2).sort((a,b)=>(b.w||0)-(a.w||0))[0];if(L)return {acct:L,id:L.id};
+  let bestL=null;
+  if(C.topL&&!C.topL.dead&&!C.topL.role&&((hasHh?C.topL._hh?.assets?.w:C.topL.w)||0)>=cost*2)bestL=C.topL;
+  else if(C.topL===undefined){let bestW=cost*2;if(hasHh){for(const hh of householdsOf(s)){const h=hh.head;if(!h||h.dead||h.role)continue;const w=hh.assets?.w||0;if(w>=bestW&&(!bestL||w>bestW)){bestL=h;bestW=w;}}}else{for(const h of heads_(s,()=>true)){const w=h.w||0;if(w>=bestW&&(!bestL||w>bestW)){bestL=h;bestW=w;}}}}
+  if(bestL)return {acct:bestL,id:bestL.id};
   const lord=lordAcct(s);return means(lord)>=cost?{acct:lord,id:'lord'}:null;}
 /* TOLLS (#36): pontage at a bridge, pavage at a gate. A toll house stands where a king's road leaves a place (its street's road, b.st.ri).
    The household that lives in it keeps it, for a year of the watch's customary pay from the house's owner, and takes the place's custom
@@ -18690,15 +19776,28 @@ function rehouse(s,b){ // a house rebuilt or brought back into use: its own hous
   if(!RESID.has(b.arch)||!(housingSlots(b)>0)){vacantResidentialChanged(s,b);return;}
   const h=unhousedOf(s).find(x=>housingEligible(b,x))||heads_(s,x=>housingEligible(b,x)&&x.bh&&!x.bh.removed&&x.bh.s===s&&x.bh.state==='sound'&&(x.bh.hh||[]).indexOf(x)>=housingSlots(x.bh))[0];
   const old=h&&h.bh;if(!h){vacantResidentialChanged(s,b);return;}if(old&&old.hh)old.hh=old.hh.filter(x=>x!==h);b.hh=[h];h.bh=b;vacantResidentialChanged(s,b);if(old&&old!==b)vacantResidentialChanged(old.s||s,old);}
+const MOVE_IN_CLEAN=new WeakMap();
 function moveIn(s){ // households with no roof, or lodging over another's, take the empty houses the place has before anyone builds; each the one that suits it best
   const vac=vacantResidentials(s);if(!vac.size)return;
-  let anyOpen=false;for(const b of vac)if(housingSlots(b)>0){anyOpen=true;break;}if(!anyOpen)return;
-  let empty=null,F=null;const vacated=new Set(),shared=typeof lvReadNative==='function'&&lvReadNative('home');
-  for(const h of heads_(s,x=>!x.bh||x.bh.removed||x.bh.s!==s||x.bh.state!=='sound'||!housingEligible(x.bh,x)||(x.bh.hh||[]).indexOf(x)>=housingSlots(x.bh)).sort((a,b)=>(b.w||0)-(a.w||0))){
+  const hasVR=typeof VACANT_RESIDENTIALS!=='undefined',hasMC=typeof MOVE_IN_CLEAN!=='undefined',hasHh=typeof householdsOf==='function';
+  const vacRec=hasVR?VACANT_RESIDENTIALS.get(s):null,vacRev=vacRec?vacRec.rev:-1,fStamp=typeof townFolkStamp==='function'?townFolkStamp(s):(W._folkRevision||0),bRev=typeof GPU_SIM!=='undefined'?GPU_SIM.townLvBldgRev(s):(typeof G!=='undefined'&&G?G.buildingRev||0:0),bLen=s.buildings?.length||0,slLen=W.schoolLodgings?.length||0,abLen=W.abbeys?.length||0;
+  const cl=hasMC&&hasVR?MOVE_IN_CLEAN.get(s):null;
+  if(cl&&cl.stamp===fStamp&&cl.bRev===bRev&&cl.bLen===bLen&&cl.vacRev===vacRev&&cl.vacSz===vac.size&&cl.slLen===slLen&&cl.abLen===abLen&&cl.ruins===(s.ruinCount||0)&&cl.fLen===(s.folk?.length||0))return;
+  const hSlots=typeof housingSlots==='function'?housingSlots:capOf,hElig=typeof housingEligible==='function'?housingEligible:(()=>true);
+  let anyOpen=false;for(const b of vac)if(hSlots(b)>0){anyOpen=true;break;}
+  if(!anyOpen){if(hasMC&&hasVR)MOVE_IN_CLEAN.set(s,{stamp:fStamp,bRev,bLen,vacRev,vacSz:vac.size,slLen,abLen,ruins:s.ruinCount||0,fLen:s.folk?.length||0});return;}
+  const movers=[];
+  if(hasHh){for(const hh of householdsOf(s)){const x=hh.head;if(!x||x.dead||x.role)continue;const b=hh.assets?.bh;if(!b||b.removed||b.s!==s||b.state!=='sound'||!hElig(b,x)||(b.hh&&b.hh.length>1&&b.hh.indexOf(x)>=hSlots(b))||(!b.hh||!b.hh.length)&&hSlots(b)<=0)movers.push(x);}}
+  else{for(const x of heads_(s,()=>true)){const b=x.bh;if(!b||b.removed||b.s!==s||b.state!=='sound'||!hElig(b,x)||(b.hh||[]).indexOf(x)>=hSlots(b))movers.push(x);}}
+  if(!movers.length){if(hasMC&&hasVR)MOVE_IN_CLEAN.set(s,{stamp:fStamp,bRev,bLen,vacRev,vacSz:vac.size,slLen,abLen,ruins:s.ruinCount||0,fLen:s.folk?.length||0});return;}
+  movers.sort((a,b)=>(hasHh?(b._hh?.assets?.w||0)-(a._hh?.assets?.w||0):(b.w||0)-(a.w||0)));
+  let empty=null,F=null,moved=0;const vacated=new Set(),shared=typeof lvReadNative==='function'&&lvReadNative('home');
+  for(let mi=0;mi<movers.length;mi++){const h=movers[mi];
     if(!empty)empty=[...vacantResidentials(s)];if(!empty.length)break;
-    const wk=workOf(h,s);let bi=-1,bs=-1e9;empty.forEach((x,i)=>{if(!housingEligible(x,h)||!(housingSlots(x)>0))return;if(bi<0)bi=i;const v=shared?homeScore(h,s,x.x,x.z,x.st,wk,F||(F=lvField(s))):homeScore(h,s,x.x,x.z,x.st,wk);if(v>bs){bs=v;bi=i;}});if(bi<0)continue;
-    const b=empty.splice(bi,1)[0],old=h.bh;vacantResidentials(s).delete(b);if(old&&old.hh){old.hh=old.hh.filter(x=>x!==h);vacated.add(old);}b.hh=[h];h.bh=b;b._vac=0;}
-  for(const b of vacated)vacantResidentialChanged(b.s||s,b);}
+    const wk=workOf(h,s);let bi=-1,bs=-1e9;for(let i=0;i<empty.length;i++){const x=empty[i];if(!hElig(x,h)||!(hSlots(x)>0))continue;if(bi<0)bi=i;const v=shared?homeScore(h,s,x.x,x.z,x.st,wk,F||(F=lvField(s))):homeScore(h,s,x.x,x.z,x.st,wk);if(v>bs){bs=v;bi=i;}}if(bi<0)continue;
+    const b=empty.splice(bi,1)[0],old=h.bh;vacantResidentials(s).delete(b);if(vacRec&&hasVR)vacRec.rev=(VACANT_RESIDENTIALS._rev=(VACANT_RESIDENTIALS._rev||0)+1);if(old&&old.hh){old.hh=old.hh.filter(x=>x!==h);vacated.add(old);}b.hh=[h];h.bh=b;b._vac=0;moved++;}
+  for(const b of vacated)vacantResidentialChanged(b.s||s,b);
+  if(!moved&&hasMC&&hasVR)MOVE_IN_CLEAN.set(s,{stamp:fStamp,bRev,bLen,vacRev:vacRec?vacRec.rev:-1,vacSz:vac.size,slLen,abLen,ruins:s.ruinCount||0,fLen:s.folk?.length||0});}
 function tickFalling(s){ // a due native fall is saved by occupation or actual completed roof repair
   if(!s._falling||!s._falling.length)return;
   s._falling=s._falling.filter(b=>{if(!(b._fallAt>0)||(b._roofMaintainedUntil||0)>day()){b._fallAt=0;return false;}if(day()<b._fallAt)return true;b._fallAt=0;
@@ -18725,8 +19824,9 @@ function tickStreets(){ // daily current journeys reveal a valuable cut; buying 
 }
 
 function tickGrowth(){ // decisions are daily; each commissioned work carries its own paid quantities and duration
-  const prevCrowd=globalThis.GROWTH_CROWD_CACHE;
-  try{for(const s of W.settlements){globalThis.GROWTH_CROWD_CACHE=null;if(s.folk?.length)moveIn(s);tickFalling(s);villageMarketCharter(s);globalThis.GROWTH_CROWD_CACHE={s,rev:-1,bLen:-1,ruins:-1,n:0};tickGrowthHousing(s);tickGrowthWiden(s);tickGrowthVacancy(s);tickGrowthFabric(s);newTownStreetProposal(s);publicLaneProposal(s);globalThis.GROWTH_CROWD_CACHE=null;townWallProposal(s);tickTownReuse(s);}}finally{if(prevCrowd===undefined)delete globalThis.GROWTH_CROWD_CACHE;else globalThis.GROWTH_CROWD_CACHE=prevCrowd;}
+  const prevCrowd=globalThis.GROWTH_CROWD_CACHE,prevPend=globalThis.GROWTH_PENDING_SURVEY;
+  const getPend=()=>globalThis.GROWTH_PENDING_SURVEY||(globalThis.GROWTH_PENDING_SURVEY=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():typeof fabricPending==='function'?fabricPending:null);
+  try{for(const s of W.settlements){globalThis.GROWTH_CROWD_CACHE=null;globalThis.GROWTH_PENDING_SURVEY=null;if(s.folk?.length)moveIn(s);tickFalling(s);villageMarketCharter(s);globalThis.GROWTH_CROWD_CACHE={s,rev:-1,bLen:-1,ruins:-1,n:0};getPend();tickGrowthHousing(s);getPend();tickGrowthWiden(s);tickGrowthVacancy(s);getPend();tickGrowthFabric(s);newTownStreetProposal(s);publicLaneProposal(s);globalThis.GROWTH_CROWD_CACHE=null;townWallProposal(s);getPend();tickTownReuse(s);}}finally{if(prevCrowd===undefined)delete globalThis.GROWTH_CROWD_CACHE;else globalThis.GROWTH_CROWD_CACHE=prevCrowd;if(prevPend===undefined)delete globalThis.GROWTH_PENDING_SURVEY;else globalThis.GROWTH_PENDING_SURVEY=prevPend;}
 }
 function newTownStreetProposal(s){ // daily demand for paid equal plots beyond an existing native road crossing
   const si=W.settlements.indexOf(s);if(AD()<1150||s.kind==='village'||!(s.role==='crossing'||s.kind==='capital'&&s.river)||s.pop<=900||s.siegeBy||!s._lay?.live||s.streets.some(st=>st.neu&&!st.gone)||(W.projects||[]).some(q=>!q.dead&&q.type==='plan'&&q.si===si&&['street','quarter'].includes(q.kind)))return null;
@@ -18755,10 +19855,16 @@ function housingFabricProposal(s){const L=s._lay;if(!L||!s.growSlots?.length)ret
   }return null;}
 function tickGrowthHousing(s){
   if(s.siegeBy||!s._lay?.live)return;const short=s.folk?.length?crowding(s):Math.max(0,(s.pop-housing(s))/HOUSEHOLD);if(!(short>0))return;
-  const active=(W.projects||[]).filter(q=>q.type==='fabric'&&!q.dead&&W.settlements[q.si]===s&&['tier','rebuild','new'].includes(q.work)).length,hands=workers_(s,h=>h.tr==='carpenter'||h.tr==='mason'||h.tr==='thatcher').length;if(active>=Math.max(1,hands))return;
-  const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,ruins=s.buildings.filter(b=>b.state==='ruin'&&!b.removed&&!b.abbey&&b.arch!=='keep'&&!b.castle&&!(b.bailey&&b.arch==='hall')&&!pending(b)&&(b.deserted||b.rebuildT<1e8&&day()>b.rebuildT-120));
+  const active=(W.projects||[]).filter(q=>q.type==='fabric'&&!q.dead&&W.settlements[q.si]===s&&['tier','rebuild','new'].includes(q.work)).length;
+  const gpuBp=typeof GPU_SIM!=='undefined'?GPU_SIM.getBuilderPool(s):null;
+  let hands=0;
+  if(gpuBp){for(let i=0;i<gpuBp.builders.length;i++){const p=gpuBp.builders[i];if(p&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&(typeof dailyLabourActive!=='function'||!dailyLabourActive()||remainingPersonDays(p)>1e-9))hands++;}}
+  else hands=workers_(s,h=>h.tr==='carpenter'||h.tr==='mason'||h.tr==='thatcher').length;
+  if(active>=Math.max(1,hands))return;
+  const pending=globalThis.GROWTH_PENDING_SURVEY||(typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending),ruins=s.ruinCount>0?s.buildings.filter(b=>b.state==='ruin'&&!b.removed&&!b.abbey&&b.arch!=='keep'&&!b.castle&&!(b.bailey&&b.arch==='hall')&&!pending(b)&&(b.deserted||b.rebuildT<1e8&&day()>b.rebuildT-120)):[];
   for(const b of ruins.slice(0,12)){const recipe=constructionRecipe(s,b.w*b.d*0.8*(W._pl||1),Math.max(8,b.w*b.d/4),Math.max(2,b.w*b.d*0.07),b.tier>=2?b.w*b.d*0.12:0);if(fabricProjectCommission(s,b,{work:'rebuild',payer:ownerAcct(b,s),...recipe}))return;}
-  const cap=Math.max(1,tierCap())+(AD()>=1250&&s.kind!=='village'?1:0),lod=heads_(s,h=>h.bh&&!h.bh.removed&&h.bh.s===s&&h.bh.state==='sound'&&(h.bh.hh||[]).indexOf(h)>=capOf(h.bh)&&h.bh.tier<cap&&h.bh.arch!=='cot'&&h.bh.arch!=='court'&&!pending(h.bh))[0];
+  const cap=Math.max(1,tierCap())+(AD()>=1250&&s.kind!=='village'?1:0);let lod=null;
+  for(const hh of householdsOf(s)){const h=hh.head;if(!h||h.dead||h.role)continue;const b=hh.assets?.bh;if(b&&!b.removed&&b.s===s&&b.state==='sound'&&b.tier<cap&&b.arch!=='cot'&&b.arch!=='court'&&!pending(b)&&(b.hh||[]).indexOf(h)>=capOf(b)){lod=h;break;}}
   if(lod){const b=lod.bh,recipe=constructionRecipe(s,b.w*b.d*0.6*(W._pl||1),Math.max(10,b.w*b.d/4),b.w*b.d*0.06);if(fabricProjectCommission(s,b,{work:'tier',tier:b.tier+1,payer:ownerAcct(b,s),...recipe}))return;}
   if(typeof housingFabricProposal==='function'&&housingFabricProposal(s))return;
   if((s.growSlots||[]).length===0){const candidates=s.buildings.filter(b=>b.state==='sound'&&RESID.has(b.arch)&&b.arch!=='cot'&&b.arch!=='court'&&b.tier<cap&&!pending(b));let best=null,value=0;for(const b of candidates.slice(0,30)){const v=propValue(b);if(v>value){best=b;value=v;}}
@@ -18772,18 +19878,27 @@ function fabricPendingSurvey(){ // one read-only building filter; discard before
   return b=>Number.isInteger(b.idx)?pending.has(b.idx):fabricPending(b);
 }
 function tickGrowthWiden(s){
-  if(!s._lay?.live||s.kind==='village'||s.siegeBy)return;const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,core=(s.extentR||s.radius||100)*0.5,C=s.buildings.filter(b=>(b.arch==='house'||b.arch==='burgher')&&b.state==='sound'&&!b.removed&&!b.rural&&!pending(b)&&dist2d(b.x,b.z,s.pos.x,s.pos.z)<core);
-  for(let k=0;k<Math.min(4,C.length);k++){const b=C[(k*7919+day())%C.length],own=ownerAcct(b,s),minimum=2.5*Math.min(b.w,b.d)*0.8*(W._pl||1);if(means(own)<minimum)continue;const site=s._lay.live.widen(b,'plan');if(!site)continue;const area=site.f.w*site.f.d-b.w*b.d,gain=propValue(b)*(Math.sqrt(site.f.w*site.f.d/(b.w*b.d))-1)*0.12*(W._pl||1),recipe=constructionRecipe(s,area*0.8*(W._pl||1),Math.max(8,area/3),area*0.07);let land=0;for(const[f,a]of occupiedGroundAreas(compoundGround(site).cells))land+=landPrice(f)*Math.min(1,a/Math.max(1,f.area||20000));
-    if(gain*12>=recipe.labour+recipe.timber*price(s,'timber')+land&&fabricProjectCommission(s,b,{work:'widen',payer:own,site,extension:true,land,...recipe}))return;}
+  if(!s._lay?.live||s.kind==='village'||s.siegeBy)return;const pending=globalThis.GROWTH_PENDING_SURVEY||(typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending),core=(s.extentR||s.radius||100)*0.5,C=s.buildings.filter(b=>(b.arch==='house'||b.arch==='burgher')&&b.state==='sound'&&!b.removed&&!b.rural&&!pending(b)&&dist2d(b.x,b.z,s.pos.x,s.pos.z)<core);
+  const useGpuW=typeof GPU_SIM!=='undefined'&&GPU_SIM.ready,shared=typeof lvReadNative==='function'&&lvReadNative('property');let F=null;
+  for(let k=0;k<Math.min(4,C.length);k++){const b=C[(k*7919+day())%C.length],own=ownerAcct(b,s),minimum=2.5*Math.min(b.w,b.d)*0.8*(W._pl||1);if(means(own)<minimum)continue;if(useGpuW&&GPU_SIM.widenFailed(s,b))continue;let site=useGpuW?GPU_SIM.getWidenSite(s,b):null;if(!site){site=s._lay.live.widen(b,'plan');if(!site){if(useGpuW)GPU_SIM.markWidenFailed(s,b);continue;}if(useGpuW)GPU_SIM.setWidenSite(s,b,site);}const area=site.f.w*site.f.d-b.w*b.d,pv=shared&&b.s===s?propValueField(b,F||(F=lvField(s))):propValue(b),gain=pv*(Math.sqrt(site.f.w*site.f.d/(b.w*b.d))-1)*0.12*(W._pl||1),recipe=constructionRecipe(s,area*0.8*(W._pl||1),Math.max(8,area/3),area*0.07),baseCost=recipe.labour+recipe.timber*price(s,'timber');if(gain*12<baseCost)continue;let land=0;for(const[f,a]of occupiedGroundAreas(compoundGround(site).cells))land+=landPrice(f)*Math.min(1,a/Math.max(1,f.area||20000));
+    if(gain*12>=baseCost+land&&fabricProjectCommission(s,b,{work:'widen',payer:own,site,extension:true,land,...recipe}))return;}
 }
-function vacancyRefitters(s){return heads_(s,h=>TRADE_ARCH[h.tr]&&(!h.bh||h.bh.arch!==TRADE_ARCH[h.tr])).map(h=>[h,means(h)]);} // the heads whose trade wants a building of its own, and what each can spend
-function vacancyRefitter(b,R){if(b.arch==='court'||b.arch==='hospital'||b.arch==='toll')return undefined;const need=b.w*b.d*0.12*(W._pl||1);let best,top=0;for(const[h,m]of R)if(m>=need&&TRADE_ARCH[h.tr]!==b.arch&&housingEligible(b,h)&&(best===undefined||m>top)){best=h;top=m;}return best;} // the first of the richest that can refit it
 function tickGrowthVacancy(s){ // roofs need an annual quantity of repair; the decision to fund it is daily
-  if(!s.folk?.length)return;let pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending;const homes=s.buildings.filter(b=>RESID.has(b.arch)&&b.state==='sound'&&!b.removed),empty=homes.filter(b=>!(b.hh?.length)),rate=empty.length/Math.max(1,homes.length)/360;
-  const L0=LV_SCOPE;LV_SCOPE=new Map();try{let refitters=null;for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}if(b._vacSince==null)b._vacSince=day();b._vac=(day()-b._vacSince)/360;if(pending(b)||(b._roofMaintainedUntil||0)>day())continue;
+  if(!s.folk?.length)return;let pending=globalThis.GROWTH_PENDING_SURVEY||(typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending);const homes=s.buildings.filter(b=>RESID.has(b.arch)&&b.state==='sound'&&!b.removed),empty=homes.filter(b=>!(b.hh?.length)),rate=empty.length/Math.max(1,homes.length)/360;
+  let tradeHeads=null;
+  const L0=LV_SCOPE;LV_SCOPE=new Map();try{for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}if(b._vacSince==null)b._vacSince=day();b._vac=(day()-b._vacSince)/360;if(pending(b)||(b._roofMaintainedUntil||0)>day())continue;
     const own=ownerAcct(b,s),up=b.w*b.d*0.03*(W._pl||1),hope=propValue(b)*0.12*(W._pl||1)*Math.pow(0.7,b._vac);
-    const h=housingRefitAllowed(b)&&vacancyRefitter(b,refitters||(refitters=vacancyRefitters(s)));
-    if(h){const recipe=constructionRecipe(s,b.w*b.d*0.12*(W._pl||1),Math.max(5,b.w*b.d/6),b.w*b.d*0.025);if(fabricProjectCommission(s,b,{work:'refit',payer:h,occupant:h,arch:TRADE_ARCH[h.tr],...recipe})){pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending;continue;}}
+    let h=null;
+    if(b.arch!=='court'&&b.arch!=='hospital'&&b.arch!=='toll'&&housingRefitAllowed(b)){
+      if(!tradeHeads){
+        tradeHeads=[];
+        for(const hh of householdsOf(s)){const p=hh.head;if(!p||p.dead||p.role)continue;const ta=TRADE_ARCH[p.tr];if(!ta)continue;const pbh=hh.assets?.bh;if(pbh&&pbh.arch===ta)continue;tradeHeads.push(p);}
+        tradeHeads.sort((a,c)=>means(c)-means(a));
+      }
+      const needW=b.w*b.d*0.12*(W._pl||1);
+      for(let i=0;i<tradeHeads.length;i++){const p=tradeHeads[i];if(means(p)<needW)break;if(TRADE_ARCH[p.tr]!==b.arch&&housingEligible(b,p)){h=p;break;}}
+    }
+    if(h){const recipe=constructionRecipe(s,b.w*b.d*0.12*(W._pl||1),Math.max(5,b.w*b.d/6),b.w*b.d*0.025);if(fabricProjectCommission(s,b,{work:'refit',payer:h,occupant:h,arch:TRADE_ARCH[h.tr],...recipe})){pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending;tradeHeads=null;continue;}}
     if(hope>up){const recipe=constructionRecipe(s,up,10,Math.max(0.25,b.w*b.d*0.01));if(fabricProjectCommission(s,b,{work:'repair',payer:own,...recipe})){pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending;continue;}}
     if(!(b._fallAt>day())&&chance('sim',rate)){b._fallAt=day()+1;(s._falling||(s._falling=[])).push(b);}
   }}finally{LV_SCOPE=L0;} // nothing is built or pulled down while empty homes are weighed: the town's land values hold
@@ -18806,8 +19921,9 @@ function dearTier(dear){return dear>=DEAR_TIER[1]?2:dear>=DEAR_TIER[0]?1:0;}
 const DEAR_DISTRICT=Object.freeze([0.5,0.6]),DISTRICT_WORKS=new Set(['tannery','dyer','mill','windmill','smithy','sawmill','kiln','quarry']);
 function dearDistrict(dear,arch){const d=dear>=DEAR_DISTRICT[1]?'market':dear>=DEAR_DISTRICT[0]?'artisan':'residential';return d==='market'&&DISTRICT_WORKS.has(arch)?'artisan':d;}
 function tickGrowthFabric(s){
-  if(s.siegeBy)return;const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,dear=dearReader(s),ups=s.buildings.filter(b=>b.state==='sound'&&!b.removed&&!['wall','wharf','quarry','temple','keep','hall'].includes(b.arch)&&!b.motte&&!b.timberKeep&&!pending(b)&&b.tier<Math.min(tierCap(),b.inst?2:Math.max(1,dearTier(dear(b.x,b.z)))));
-  let best=null,value=0;for(let k=0;k<Math.min(4,ups.length);k++){const b=ups[(k*7919+day())%ups.length],stone=b.tier>=1?stoneFor(s,'house'):0,method=stone>0?'houseMasonry':null;if(method&&!constructionCapability(s,method).available)continue;const recipe=constructionRecipe(s,b.w*b.d*(b.tier<1?0.8:2.5)*(W._pl||1),Math.max(12,b.w*b.d/3),b.w*b.d*0.07,stone),cost=recipe.labour+recipe.timber*price(s,'timber')+recipe.stone*price(s,'stone'),gain=propValue(b)*25*0.25/(1+0.25*b.tier),net=gain-cost;if(net>value&&means(ownerAcct(b,s))>=cost){value=net;best={b,recipe,method};}}
+  if(s.siegeBy)return;const pending=globalThis.GROWTH_PENDING_SURVEY||(typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending),dear=dearReader(s),ups=s.buildings.filter(b=>b.state==='sound'&&!b.removed&&!['wall','wharf','quarry','temple','keep','hall'].includes(b.arch)&&!b.motte&&!b.timberKeep&&!pending(b)&&b.tier<Math.min(tierCap(),b.inst?2:Math.max(1,dearTier(dear(b.x,b.z)))));
+  const shared=typeof lvReadNative==='function'&&lvReadNative('property');let F=null;
+  let best=null,value=0;for(let k=0;k<Math.min(4,ups.length);k++){const b=ups[(k*7919+day())%ups.length],stone=b.tier>=1?stoneFor(s,'house'):0,method=stone>0?'houseMasonry':null;if(method&&!constructionCapability(s,method).available)continue;const recipe=constructionRecipe(s,b.w*b.d*(b.tier<1?0.8:2.5)*(W._pl||1),Math.max(12,b.w*b.d/3),b.w*b.d*0.07,stone),cost=recipe.labour+recipe.timber*price(s,'timber')+recipe.stone*price(s,'stone'),pv=shared&&b.s===s?propValueField(b,F||(F=lvField(s))):propValue(b),gain=pv*25*0.25/(1+0.25*b.tier),net=gain-cost;if(net>value&&means(ownerAcct(b,s))>=cost){value=net;best={b,recipe,method};}}
   if(best)fabricProjectCommission(s,best.b,{work:'tier',tier:best.b.tier+1,payer:ownerAcct(best.b,s),method:best.method,...best.recipe});
 }
 
@@ -18943,6 +20059,8 @@ function simTick(){
   if(!MODEL_ONLY&&BACKGROUND)throw Error('The simulation is owned by the background worker');
   if(!storageOutcomeReady())return false; // let durable history catch up before another whole day
   W.clock.day++;if(typeof dailyLabourBegin==='function')dailyLabourBegin(W.clock.day);
+  const prevTickWorksBatch=globalThis.BUILD_WORKS_BATCH;globalThis.BUILD_WORKS_BATCH=new Map();
+  try{
   // Opening authority and hazards use yesterday's closed population and accounts.
   simPart('ownershipTick',()=>ownershipTick());
   simPart('tickWeather',()=>tickWeather());
@@ -19011,7 +20129,10 @@ function simTick(){
   simPart('tickEstateProjects',()=>tickEstateProjects());
   simPart('tickStorageInvestment',()=>tickStorageInvestment());
   simPart('tickVictory',()=>tickVictory());
-  if(typeof dailyLabourEnd==='function')dailyLabourEnd();if(day()%360===0&&!REPLAYING&&!W.prehistory&&!MODEL_ONLY)setTimeout(autosaveYear,0);
+  if(typeof dailyLabourEnd==='function')dailyLabourEnd();
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)for(const s of W.settlements)if(s._populationReady&&(s._householdsN!==(s.folk?.length||0)||s._householdsL!==townFolkStamp(s)))householdsOf(s);
+  if(day()%360===0&&!REPLAYING&&!W.prehistory&&!MODEL_ONLY)setTimeout(autosaveYear,0);
+  }finally{if(typeof flushAllBuildWorksPending==='function')flushAllBuildWorksPending();if(prevTickWorksBatch===undefined)delete globalThis.BUILD_WORKS_BATCH;else globalThis.BUILD_WORKS_BATCH=prevTickWorksBatch;}
   simPart('commoditySettleAll',()=>commoditySettleAll(true));
 }
 /* =========================================================================
@@ -22735,10 +23856,10 @@ function projectTransportFences(){
 // GPU SIM ENGINE BEGIN
 
 const FURLONG_GPU_ENGINE = (() => {
-// Production WebGPU Simulation Compute Engine v4 for Castle & Commons.
-// Provides 12 WGSL compute modules / 20 Metal-3 pipelines with zero fake accounting,
+// Production WebGPU Simulation Compute Engine v6 (Persistent GPU-Resident World) for Castle & Commons.
+// Provides 15 WGSL compute modules / 26 Metal-3 pipelines with zero fake accounting,
 // unlimited settlements, exact fixed-point integer double-entry conservation,
-// persistent grow-only buffers, and <= 8 storage buffers per compute stage:
+// persistent grow-only VRAM buffers with incremental dirty-slot patching, and <= 8 storage buffers per stage:
 //   1. LV_FIELD_WGSL            — 100% GPU land-value + street-frontage (ft via order-preserving f32 atomicMax)
 //   2. WALL_EVAL_WGSL/DP_WGSL   — GPU polar terrain/obstacle grid + on-chip threadgroup-SRAM circular DP for traceWall
 //   3. SITE_CLEARANCE_WGSL      — GPU candidate foundation site screening for castleFoundationSite
@@ -22750,14 +23871,19 @@ const FURLONG_GPU_ENGINE = (() => {
 //   9. HOUSEHOLD_MEAL_DEMO_WGSL — Parallel household meal active-food classifier, ration planner & demography
 //  10. TRADE_ARBITRAGE_WGSL     — Parallel S*S*G inter-settlement landed-cost & surplus trade arbitrage matrix (goodWorth / tickTrade)
 //  11. CRAFT_RECRUIT_WGSL       — Parallel student x master apprenticeship argmax scorer (craftRecruit)
+//  12. LIVE_WORLD_WGSL          — Persistent VRAM household custody, wear, spoilage, meals, topUp compaction & demography
+//  13. PERSISTENT_FOLK_WGSL     — Persistent VRAM folk/workforce/equipment/builder-pool/craft-recruit unified kernel
+//  14. SITE_SURVEY_WGSL         — GPU batch OBB site clearance screener & persistent building/growth scorer
 
-const GPU_SIM_VERSION = 5;
+const GPU_SIM_VERSION = 6;
 const GPU_WALLN = 144;
 const GPU_WALL_MAX_NR = 256;
 const GPU_SSSP_MAX_NODES = 1024;
 const GPU_OCC_GRID_N = 256;
 const GPU_MAX_TRADE_BUCKETS = 32;
 const GPU_ECON_GOODS = 8; // 0:grain 1:fish 2:meat 3:dairy 4:timber 5:tools 6:cloth 7:wine
+const GPU_LIVE_GOODS = 12; // 0:grain 1:fish 2:meat 3:dairy 4:timber 5:tools 6:cloth 7:wine 8:spice 9:silk 10:hay 11:char
+const GPU_LIVE_ACC_SCALE = 100000; // 1e-5 unit fixed-point atomic settlement accumulators (up to 42,949 units/town/day)
 const GPU_COIN_SCALE = 1000;
 const GPU_UNIT_SCALE = 1000;
 
@@ -22892,7 +24018,11 @@ struct WallTown {
   riverStart: u32,
   riverEnd: u32,
   valOffset: u32,
-  gapTownOff: u32,
+  mulOffset: u32,
+  lam: f32,
+  flags: u32,
+  hopeCap: f32,
+  hopeMetre: f32,
 };
 struct RiverSeg {
   ax: f32,
@@ -22915,6 +24045,7 @@ struct RiverSeg {
 const WALLN_U: u32 = ${GPU_WALLN}u;
 const PI2: f32 = 6.283185307179586;
 const WALL_INF: f32 = 1e30;
+const WALL_SOLID: f32 = 2e30;
 
 fn waterAt(x: f32, z: f32) -> u32 {
   let g = WGrid.grid;
@@ -22967,27 +24098,25 @@ fn evalMul(@builtin(global_invocation_id) gid: vec3u) {
   let r = t.rMin + f32(j) * t.rs;
   let x = t.cx + ca * r;
   let z = t.cz + sa * r;
-  var blocked = waterAt(x, z) == 1u;
-  if (!blocked) {
+  let outIdx = t.mulOffset + idx;
+  for (var si = t.solidStart; si < t.solidEnd; si++) {
+    let ob = solids[si];
+    if (length(vec2f(x - ob.x, z - ob.y)) < ob.z) {
+      mulOut[outIdx] = WALL_SOLID;
+      return;
+    }
+  }
+  var blockedWater = waterAt(x, z) == 1u;
+  if (!blockedWater) {
     for (var ri = t.riverStart; ri < t.riverEnd; ri++) {
       let rv = rivers[ri];
       if (segDist(x, z, rv.ax, rv.az, rv.bx, rv.bz) < rv.hw + 2.0) {
-        blocked = true;
+        blockedWater = true;
         break;
       }
     }
   }
-  if (!blocked) {
-    for (var si = t.solidStart; si < t.solidEnd; si++) {
-      let ob = solids[si];
-      if (length(vec2f(x - ob.x, z - ob.y)) < ob.z) {
-        blocked = true;
-        break;
-      }
-    }
-  }
-  let outIdx = t.valOffset + idx;
-  if (blocked) {
+  if (blockedWater) {
     mulOut[outIdx] = WALL_INF;
     return;
   }
@@ -23009,7 +24138,11 @@ struct WallTown {
   riverStart: u32,
   riverEnd: u32,
   valOffset: u32,
-  gapTownOff: u32,
+  mulOffset: u32,
+  lam: f32,
+  flags: u32,
+  hopeCap: f32,
+  hopeMetre: f32,
 };
 struct GapHouse {
   j0: u32,
@@ -23033,27 +24166,38 @@ const MAXJ_I: i32 = 10;
 const LAM: f32 = 0.35;
 const DA: f32 = 6.283185307179586 / f32(${GPU_WALLN}u);
 const WALL_INF: f32 = 1e29;
+const WALL_SOLID_THRESH: f32 = 1.5e30;
 
 var<workgroup> costPrev: array<f32, ${GPU_WALL_MAX_NR}>;
 var<workgroup> costNext: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> mulPrev: array<f32, ${GPU_WALL_MAX_NR}>;
 var<workgroup> minJSh: array<u32, ${GPU_WALLN}>;
+var<workgroup> origMinJSh: array<u32, ${GPU_WALLN}>;
+var<workgroup> wetKSh: array<u32, ${GPU_WALLN}>;
 var<workgroup> oldSh: array<f32, ${GPU_WALLN}>;
+var<workgroup> pathSh: array<i32, ${GPU_WALLN}>;
 var<workgroup> openPath0: i32;
 var<workgroup> bestEndJ: i32;
 var<workgroup> foundPass: u32;
+var<workgroup> hasHopeSh: u32;
+var<workgroup> hopeLo: f32;
+var<workgroup> hopeHi: f32;
+var<workgroup> hopeW: f32;
+var<workgroup> hopeDone: u32;
 
-fn gapPen(tIdx: u32, g: u32, i: u32, j: u32) -> f32 {
-  let lo = min(i, j);
-  let hi = max(i, j);
-  let base = tIdx * (WALLN_U + 1u);
-  let s0 = gapOff[base + g];
-  let s1 = gapOff[base + g + 1u];
-  var p = 0.0;
-  for (var idx = s0; idx < s1; idx++) {
-    let gh = gapItems[idx];
-    if (gh.j0 <= hi && gh.j1 >= lo) { p += gh.pen; }
+fn effMul(mulOff: u32, k: u32, j: u32, nR: u32, isWet: u32) -> f32 {
+  let m = mulBuf[mulOff + k * nR + j];
+  if (isWet != 0u && m < WALL_SOLID_THRESH) { return 0.0; }
+  return m;
+}
+
+fn effVal(t: WallTown, k: u32, j: u32, nR: u32, w: f32) -> f32 {
+  let idx = k * nR + j;
+  let vh = valBuf[t.valOffset + idx];
+  if ((t.flags & 2u) != 0u && w != 0.0) {
+    return vh + w * valBuf[t.valOffset + WALLN_U * nR + idx];
   }
-  return p;
+  return vh;
 }
 
 @compute @workgroup_size(${GPU_WALL_MAX_NR})
@@ -23067,121 +24211,235 @@ fn solveWallDP(
   let tid = lid.x;
   let metaBase = tIdx * WALLN_U;
   let fromBase = tIdx * WALLN_U * MAX_NR;
+  let enableWetK = (t.flags & 1u) != 0u;
+  let lam = select(LAM, t.lam, t.lam > 0.0);
 
-  // Load sector minJ (clamped against dry top) and oldRad into threadgroup SRAM.
+  // Load sector minJ (clamped against dry top), coastal wetK, and oldRad into threadgroup SRAM.
   if (tid < WALLN_U) {
     let sm = sectorMeta[metaBase + tid];
     var mj = u32(max(0.0, sm.x));
     var top = i32(nR) - 1;
-    while (top >= 0 && mulBuf[t.valOffset + tid * nR + u32(top)] >= WALL_INF) {
+    while (top >= 0 && mulBuf[t.mulOffset + tid * nR + u32(top)] >= WALL_INF) {
       top -= 1;
     }
-    if (top >= 0 && u32(top) < mj) { mj = u32(top); }
+    var wk: u32 = 0u;
+    if (top >= 0 && u32(top) < mj) {
+      mj = u32(top);
+    } else if (top < 0 && enableWetK) {
+      wk = 1u;
+      mj = 0u;
+    }
+    origMinJSh[tid] = mj;
     minJSh[tid] = mj;
+    wetKSh[tid] = wk;
     oldSh[tid] = sm.y;
   }
   if (tid == 0u) {
+    let hh = select(0u, 1u, (t.flags & 2u) != 0u);
+    hasHopeSh = hh;
+    hopeLo = 0.0;
+    hopeHi = 0.5;
+    hopeW = select(0.0, 0.5, hh != 0u);
+    hopeDone = 0u;
     openPath0 = -1;
     bestEndJ = -1;
     foundPass = 0u;
   }
   workgroupBarrier();
 
-  // Up to 2 attempts: attempt 0 uses minJ; if no open path exists, attempt 1 zeroes minJ (matching traceWall L2760).
-  for (var attempt = 0u; attempt < 2u; attempt++) {
-    let alreadyFound = workgroupUniformLoad(&foundPass);
-    if (attempt == 1u) {
-      if (alreadyFound != 0u) { break; }
-      if (tid < WALLN_U) { minJSh[tid] = 0u; }
-      workgroupBarrier();
+  // Up to 8 iterations: 1 pass when no hope; with hope, w=0.5 + 6-step binary search + optional final at(lo).
+  for (var hIter = 0u; hIter < 8u; hIter++) {
+    if (workgroupUniformLoad(&hopeDone) != 0u) { break; }
+    if (tid < WALLN_U) { minJSh[tid] = origMinJSh[tid]; }
+    if (tid == 0u) {
+      openPath0 = -1;
+      bestEndJ = -1;
+      foundPass = 0u;
     }
+    workgroupBarrier();
+    let curW = hopeW;
 
-    // Pass 0: open circuit (fix = -1); Pass 1: closed circuit (fix = openPath0).
-    for (var passIdx = 0u; passIdx < 2u; passIdx++) {
-      let curOpen0 = workgroupUniformLoad(&openPath0);
-      if (passIdx == 1u && curOpen0 < 0) { break; }
-      let fix = select(-1, curOpen0, passIdx == 1u);
-
-      if (tid < nR) {
-        var c0 = WALL_INF;
-        if (tid >= minJSh[0] && (fix < 0 || i32(tid) == fix) && mulBuf[t.valOffset + tid] < WALL_INF) {
-          c0 = -valBuf[t.valOffset + tid];
-        }
-        costPrev[tid] = c0;
+    // Up to 2 attempts: attempt 0 uses minJ; if no open path exists, attempt 1 zeroes minJ (matching traceWall L2760).
+    for (var attempt = 0u; attempt < 2u; attempt++) {
+      let alreadyFound = workgroupUniformLoad(&foundPass);
+      if (attempt == 1u) {
+        if (alreadyFound != 0u) { break; }
+        if (tid < WALLN_U) { minJSh[tid] = 0u; }
+        workgroupBarrier();
       }
-      workgroupBarrier();
 
-      for (var k = 1u; k <= WALLN_U; k++) {
-        let kk = k % WALLN_U;
+      // Pass 0: open circuit (fix = -1); Pass 1: closed circuit (fix = openPath0).
+      for (var passIdx = 0u; passIdx < 2u; passIdx++) {
+        let curOpen0 = workgroupUniformLoad(&openPath0);
+        if (passIdx == 1u && curOpen0 < 0) { break; }
+        let fix = select(-1, curOpen0, passIdx == 1u);
+
         if (tid < nR) {
-          var bestC = WALL_INF;
-          var bestI: i32 = -1;
-          let m = mulBuf[t.valOffset + kk * nR + tid];
-          let okTarget = tid >= minJSh[kk] && m < WALL_INF && !(k == WALLN_U && fix >= 0 && i32(tid) != fix);
-          if (okTarget) {
-            let r = t.rMin + f32(tid) * t.rs;
-            let iStart = u32(max(0, i32(tid) - MAXJ_I));
-            let iEnd = min(nR - 1u, tid + u32(MAXJ_I));
-            let valGain = select(0.0, valBuf[t.valOffset + kk * nR + tid], k < WALLN_U);
-            let oldK = oldSh[kk];
-            let oldPrev = oldSh[k - 1u];
-            for (var i = iStart; i <= iEnd; i++) {
-              let ci = costPrev[i];
-              if (ci >= WALL_INF * 0.5) { continue; }
-              let r0 = t.rMin + f32(i) * t.rs;
-              let m0 = mulBuf[t.valOffset + (k - 1u) * nR + i];
-              let standing = t.hasOld != 0u && abs(r - oldK) <= t.rs * 0.75 && abs(r0 - oldPrev) <= t.rs * 0.75;
-              let arc = length(vec2f(DA * (r + r0) * 0.5, r - r0));
-              let stepC = ci + LAM * arc * (m + m0) * 0.5 * select(1.0, 0.25, standing) - valGain + gapPen(tIdx, k - 1u, i, tid);
-              if (stepC < bestC) {
-                bestC = stepC;
-                bestI = i32(i);
+          var c0 = WALL_INF;
+          let mInit = effMul(t.mulOffset, 0u, tid, nR, wetKSh[0]);
+          mulPrev[tid] = mInit;
+          if (tid >= minJSh[0] && (fix < 0 || i32(tid) == fix) && mInit < WALL_INF) {
+            c0 = -effVal(t, 0u, tid, nR, curW);
+          }
+          costPrev[tid] = c0;
+        }
+        workgroupBarrier();
+
+        let gBase = tIdx * (WALLN_U + 1u);
+        for (var k = 1u; k <= WALLN_U; k++) {
+          let kk = k % WALLN_U;
+          var mCur = WALL_INF;
+          if (tid < nR) {
+            var bestC = WALL_INF;
+            var bestI: i32 = -1;
+            let wkCur = wetKSh[kk];
+            let wkPrev = wetKSh[k - 1u];
+            mCur = effMul(t.mulOffset, kk, tid, nR, wkCur);
+            let okTarget = tid >= minJSh[kk] && mCur < WALL_INF && !(k == WALLN_U && fix >= 0 && i32(tid) != fix);
+            if (okTarget) {
+              let gS0 = gapOff[gBase + k - 1u];
+              let gS1 = gapOff[gBase + k];
+              let valGain = select(0.0, effVal(t, kk, tid, nR, curW), k < WALLN_U);
+              if (wkCur != 0u && wkPrev != 0u && gS0 == gS1) {
+                for (var i = 0u; i < nR; i++) {
+                  let ci = costPrev[i];
+                  if (ci < bestC) {
+                    bestC = ci;
+                    bestI = i32(i);
+                  }
+                }
+                if (bestI >= 0) {
+                  bestC = bestC - valGain;
+                }
+              } else {
+                let r = t.rMin + f32(tid) * t.rs;
+                let freeStep = wkCur != 0u || wkPrev != 0u;
+                let iStart = select(u32(max(0, i32(tid) - MAXJ_I)), 0u, freeStep);
+                let iEnd = select(min(nR - 1u, tid + u32(MAXJ_I)), nR - 1u, freeStep);
+                let oldK = oldSh[kk];
+                let oldPrev = oldSh[k - 1u];
+                for (var i = iStart; i <= iEnd; i++) {
+                  let ci = costPrev[i];
+                  if (ci >= WALL_INF * 0.5) { continue; }
+                  let r0 = t.rMin + f32(i) * t.rs;
+                  let m0 = mulPrev[i];
+                  let standing = t.hasOld != 0u && abs(r - oldK) <= t.rs * 0.75 && abs(r0 - oldPrev) <= t.rs * 0.75;
+                  let arc = length(vec2f(DA * (r + r0) * 0.5, r - r0));
+                  var gp = 0.0;
+                  if (gS0 < gS1) {
+                    let lo = min(i, tid);
+                    let hi = max(i, tid);
+                    for (var gIdx = gS0; gIdx < gS1; gIdx++) {
+                      let gh = gapItems[gIdx];
+                      if (gh.j0 <= hi && gh.j1 >= lo) { gp += gh.pen; }
+                    }
+                  }
+                  let stepC = ci + lam * arc * (mCur + m0) * 0.5 * select(1.0, 0.25, standing) - valGain + gp;
+                  if (stepC < bestC) {
+                    bestC = stepC;
+                    bestI = i32(i);
+                  }
+                }
               }
             }
+            costNext[tid] = bestC;
+            fromBuf[fromBase + (k - 1u) * MAX_NR + tid] = bestI;
           }
-          costNext[tid] = bestC;
-          fromBuf[fromBase + (k - 1u) * MAX_NR + tid] = bestI;
+          workgroupBarrier();
+          if (tid < nR) {
+            costPrev[tid] = costNext[tid];
+            mulPrev[tid] = mCur;
+          }
+          workgroupBarrier();
         }
-        workgroupBarrier();
-        if (tid < nR) { costPrev[tid] = costNext[tid]; }
-        workgroupBarrier();
-      }
 
-      if (tid == 0u) {
-        var bj: i32 = -1;
-        var bc = WALL_INF * 0.5;
-        for (var j = 0u; j < nR; j++) {
-          if (costPrev[j] < bc) {
-            bc = costPrev[j];
-            bj = i32(j);
+        if (tid == 0u) {
+          var bj: i32 = -1;
+          var bc = WALL_INF * 0.5;
+          for (var j = 0u; j < nR; j++) {
+            if (costPrev[j] < bc) {
+              bc = costPrev[j];
+              bj = i32(j);
+            }
+          }
+          if (bj >= 0) {
+            var cur = bj;
+            for (var kb = WALLN_U; kb >= 1u; kb--) {
+              if (kb < WALLN_U) {
+                pathSh[kb] = cur;
+              }
+              cur = fromBuf[fromBase + (kb - 1u) * MAX_NR + u32(cur)];
+            }
+            pathSh[0] = cur;
+            if (passIdx == 0u) {
+              openPath0 = cur;
+              foundPass = 1u;
+            }
+            bestEndJ = bj;
+          } else if (passIdx == 0u) {
+            openPath0 = -1;
           }
         }
-        if (bj >= 0) {
-          var cur = bj;
-          for (var kb = WALLN_U; kb >= 1u; kb--) {
-            if (kb < WALLN_U) {
-              outRaw[metaBase + kb] = t.rMin + f32(cur) * t.rs;
+        workgroupBarrier();
+      }
+    }
+
+    if (tid == 0u) {
+      if (hasHopeSh == 0u || hIter == 7u) {
+        hopeDone = 1u;
+      } else {
+        var curCost = 0.0;
+        if (foundPass != 0u) {
+          var lenM = 0.0;
+          for (var k = 0u; k < WALLN_U; k++) {
+            let k1 = (k + 1u) % WALLN_U;
+            let r0 = t.rMin + f32(pathSh[k]) * t.rs;
+            let r1 = t.rMin + f32(pathSh[k1]) * t.rs;
+            let reuse = t.hasOld != 0u && abs(r0 - oldSh[k]) <= t.rs * 0.75 && abs(r1 - oldSh[k1]) <= t.rs * 0.75;
+            if (wetKSh[k] != 0u || wetKSh[k1] != 0u || reuse) { continue; }
+            lenM += length(vec2f(DA * (r0 + r1) * 0.5, r1 - r0));
+          }
+          curCost = lenM * t.hopeMetre;
+        }
+        if (hIter == 0u) {
+          if (curCost <= t.hopeCap) {
+            hopeDone = 1u;
+          } else {
+            hopeLo = 0.0;
+            hopeHi = 0.5;
+            hopeW = 0.25;
+          }
+        } else {
+          if (curCost > t.hopeCap) {
+            hopeHi = hopeW;
+            if (hIter == 6u) {
+              hopeW = hopeLo;
+            } else {
+              hopeW = (hopeLo + hopeHi) * 0.5;
             }
-            cur = fromBuf[fromBase + (kb - 1u) * MAX_NR + u32(cur)];
+          } else {
+            hopeLo = hopeW;
+            if (hIter == 6u) {
+              hopeDone = 1u;
+            } else {
+              hopeW = (hopeLo + hopeHi) * 0.5;
+            }
           }
-          outRaw[metaBase] = t.rMin + f32(cur) * t.rs;
-          if (passIdx == 0u) {
-            openPath0 = cur;
-            foundPass = 1u;
-          }
-          bestEndJ = bj;
-        } else if (passIdx == 0u) {
-          openPath0 = -1;
         }
       }
-      workgroupBarrier();
     }
+    workgroupBarrier();
   }
 
-  // Fallback circle if no feasible path found even with minJ = 0.
+  // Write final radii (negated when wetK[k]==1; -1.0 sentinel if no feasible path found).
   let finalFound = workgroupUniformLoad(&foundPass);
-  if (finalFound == 0u && tid < WALLN_U) {
-    outRaw[metaBase + tid] = -1.0;
+  if (tid < WALLN_U) {
+    if (finalFound == 0u) {
+      outRaw[metaBase + tid] = -1.0;
+    } else {
+      let rOut = t.rMin + f32(pathSh[tid]) * t.rs;
+      outRaw[metaBase + tid] = select(rOut, -rOut, wetKSh[tid] != 0u);
+    }
   }
 }
 `;
@@ -24598,6 +25856,709 @@ fn kCraftRecruitArgmax(@builtin(global_invocation_id) gid: vec3u) {
 `;
 
 // ============================================================================
+// 12. WGSL: Persistent GPU-Resident Live Household Economy, Custody & Demography
+//     Maintains all household pantries (12 goods), population, hunger & fresh meat
+//     persistently in VRAM. Runs daily wear, pantry spoilage, top-up compaction,
+//     exact eatFood priority meals, and births/deaths in one parallel dispatch with
+//     atomic settlement-level conservation accumulators (<= 6 storage buffers).
+// ============================================================================
+const LIVE_WORLD_WGSL = /* wgsl */ `
+struct LiveTown {
+  p0: vec4f,     // (foodPerHead, ration, birthRate, deathRate)
+  spoil0: vec4f, // effective daily spoil fraction: grain, fish, meat, dairy
+  spoil1: vec4f, // timber, tools, cloth, wine
+  spoil2: vec4f, // spice, silk, hay, char
+  need1: vec4f,  // daily NEED per soul: timber, tools, cloth, wine
+  need2: vec4f,  // spice, silk, pad, pad
+  crumb0: vec4f, // crumb thresholds: grain, fish, meat, dairy
+  crumb1: vec4f, // crumb thresholds: timber, tools, cloth, wine
+  crumb2: vec4f, // crumb thresholds: spice, silk, hay, char
+  cfg: vec4u,    // (hhStart, hhEnd, flags, maxTopUp)
+};
+// liveHhState: 2 vec4f per household
+//   [2*h + 0] = (pop, absence, wealth, freshMeat)
+//   [2*h + 1] = (hunger, fill, bitcast<f32>(townIdx), bitcast<f32>(flags))
+//     flags: bit0=alive, bit1=abbey, bit2=noBirth, bit3=deferredTopUp
+// liveHhPantry: 3 vec4f per household (12 goods persistent in VRAM)
+//   [3*h + 0] = (grain, fish, meat, dairy)
+//   [3*h + 1] = (timber, tools, cloth, wine)
+//   [3*h + 2] = (spice, silk, hay, char)
+// liveTownAcc: 32 atomic<u32> per town
+//   [0..11]  = consumedScaled (eaten + worn, unit = 1 / LIVE_ACC_SCALE)
+//   [12..23] = spoiledScaled  (pantry spoilage + crumb sweeps, unit = 1 / LIVE_ACC_SCALE)
+//   [24]     = hungryPopMilli (sum(hunger * pop) * 1000)
+//   [25]     = prePopMilli    (sum(pop) * 1000)
+//   [26]     = postPopMilli   (sum(newPop) * 1000)
+//   [27]     = wealthCent     (sum(max(0, wealth)) * 100)
+//   [28]     = topUpTownCount
+//   [29]     = activeHhCount
+//   [30..31] = reserved
+// liveTopUpOut: [0] = global atomic count, [1 + k*2] = hhSlot, [2 + k*2] = wantMicro
+// livePatches: 6 vec4f (96 B) per sparse incremental patch
+//   [6*p + 0] = (bitcast(hhSlot), bitcast(mask), 0, 0)
+//     mask: bit0=set state0, bit1=set meta(townIdx,flags), bit2=set g0..3, bit3=set g4..7,
+//           bit4=set g8..11, bit5=ADD deltas g0..11, bit6=set hunger/fill
+//   [6*p + 1] = (pop, absence, wealth, freshMeat)
+//   [6*p + 2] = (hunger, fill, bitcast(townIdx), bitcast(flags))
+//   [6*p + 3] = (g0, g1, g2, g3)
+//   [6*p + 4] = (g4, g5, g6, g7)
+//   [6*p + 5] = (g8, g9, g10, g11)
+
+@group(0) @binding(0) var<storage, read> liveTowns: array<LiveTown>;
+@group(0) @binding(1) var<storage, read_write> liveHhState: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> liveHhPantry: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> liveTownAcc: array<atomic<u32>>;
+@group(0) @binding(4) var<storage, read_write> liveTopUpOut: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read> livePatches: array<vec4f>;
+
+const ACC_SCALE: f32 = f32(${GPU_LIVE_ACC_SCALE}u);
+const INV_ACC_SCALE: f32 = 1.0 / f32(${GPU_LIVE_ACC_SCALE}u);
+
+fn toAccU32(v: f32) -> u32 {
+  return u32(clamp(floor(max(0.0, v) * ACC_SCALE + 0.5), 0.0, 2000000000.0));
+}
+
+// Quantized debit: guarantees sum_h (exact subtraction from pantry) === accTotal / ACC_SCALE with zero drift.
+fn quantTake(have: f32, want: f32) -> vec2f {
+  let raw = min(max(0.0, have), max(0.0, want));
+  let qU = u32(clamp(floor(raw * ACC_SCALE), 0.0, 2000000000.0));
+  let qF = f32(qU) * INV_ACC_SCALE;
+  return vec2f(min(have, qF), bitcast<f32>(qU));
+}
+
+@compute @workgroup_size(128)
+fn kPatchLiveHh(@builtin(global_invocation_id) gid: vec3u) {
+  let pCount = arrayLength(&livePatches) / 6u;
+  let pi = gid.x;
+  if (pi >= pCount) { return; }
+  let base = pi * 6u;
+  let hdr = livePatches[base];
+  let hhSlot = bitcast<u32>(hdr.x);
+  let mask = bitcast<u32>(hdr.y);
+  if (hhSlot * 2u + 1u >= arrayLength(&liveHhState)) { return; }
+
+  var st0 = liveHhState[hhSlot * 2u];
+  var st1 = liveHhState[hhSlot * 2u + 1u];
+  if ((mask & 1u) != 0u) {
+    st0 = livePatches[base + 1u];
+  }
+  if ((mask & 2u) != 0u) {
+    let p2 = livePatches[base + 2u];
+    st1.z = p2.z;
+    st1.w = p2.w;
+  }
+  if ((mask & 64u) != 0u) {
+    let p2 = livePatches[base + 2u];
+    st1.x = p2.x;
+    st1.y = p2.y;
+  }
+  if ((mask & 67u) != 0u) {
+    liveHhState[hhSlot * 2u] = st0;
+    liveHhState[hhSlot * 2u + 1u] = st1;
+  }
+
+  let pb = hhSlot * 3u;
+  if ((mask & 32u) != 0u) {
+    liveHhPantry[pb]      = max(vec4f(0.0), liveHhPantry[pb]      + livePatches[base + 3u]);
+    liveHhPantry[pb + 1u] = max(vec4f(0.0), liveHhPantry[pb + 1u] + livePatches[base + 4u]);
+    liveHhPantry[pb + 2u] = max(vec4f(0.0), liveHhPantry[pb + 2u] + livePatches[base + 5u]);
+  } else {
+    if ((mask & 4u) != 0u)  { liveHhPantry[pb]      = max(vec4f(0.0), livePatches[base + 3u]); }
+    if ((mask & 8u) != 0u)  { liveHhPantry[pb + 1u] = max(vec4f(0.0), livePatches[base + 4u]); }
+    if ((mask & 16u) != 0u) { liveHhPantry[pb + 2u] = max(vec4f(0.0), livePatches[base + 5u]); }
+  }
+}
+
+@compute @workgroup_size(128)
+fn kLiveHouseholdsStep(@builtin(global_invocation_id) gid: vec3u) {
+  let hCount = arrayLength(&liveHhState) / 2u;
+  let h = gid.x;
+  if (h >= hCount) { return; }
+
+  var st0 = liveHhState[h * 2u];
+  var st1 = liveHhState[h * 2u + 1u];
+  let townIdx = bitcast<u32>(st1.z);
+  var hFlags = bitcast<u32>(st1.w);
+  if ((hFlags & 1u) == 0u || townIdx >= arrayLength(&liveTowns)) { return; }
+
+  let t = liveTowns[townIdx];
+  let tFlags = t.cfg.z;
+  if ((tFlags & 1u) == 0u) { return; }
+
+  let accBase = townIdx * 32u;
+  let pb = h * 3u;
+  var g0 = liveHhPantry[pb];      // grain, fish, meat, dairy
+  var g1 = liveHhPantry[pb + 1u]; // timber, tools, cloth, wine
+  var g2 = liveHhPantry[pb + 2u]; // spice, silk, hay, char
+
+  let pop = max(0.0, st0.x);
+  let absence = max(0.0, st0.y);
+  let wealth = max(0.0, st0.z);
+  var freshMeat = max(0.0, st0.w);
+  let isAbbey = (hFlags & 2u) != 0u;
+  let noBirth = (hFlags & 4u) != 0u;
+  hFlags = hFlags & (~8u); // clear deferredTopUp flag
+
+  // 1. Household bought-good wear (tickEconomy: timber, tools, cloth, wine, spice, silk)
+  if ((tFlags & 2u) != 0u && pop > 0.0) {
+    for (var k = 0u; k < 4u; k++) {
+      let qt = quantTake(g1[k], pop * t.need1[k]);
+      let qU = bitcast<u32>(qt.y);
+      if (qU > 0u) {
+        g1[k] = max(0.0, g1[k] - qt.x);
+        atomicAdd(&liveTownAcc[accBase + 4u + k], qU);
+      }
+    }
+    let qt8 = quantTake(g2.x, pop * t.need2.x);
+    let qU8 = bitcast<u32>(qt8.y);
+    if (qU8 > 0u) { g2.x = max(0.0, g2.x - qt8.x); atomicAdd(&liveTownAcc[accBase + 8u], qU8); }
+    let qt9 = quantTake(g2.y, pop * t.need2.y);
+    let qU9 = bitcast<u32>(qt9.y);
+    if (qU9 > 0u) { g2.y = max(0.0, g2.y - qt9.x); atomicAdd(&liveTownAcc[accBase + 9u], qU9); }
+  }
+
+  // 2. Daily pantry spoilage + crumb sweep (tickSpoilage)
+  if ((tFlags & 4u) != 0u) {
+    for (var k = 0u; k < 4u; k++) {
+      let cur = g0[k];
+      let sr = t.spoil0[k];
+      if (cur > 0.0 && (sr > 0.0 || cur < t.crumb0[k])) {
+        var rawLost = cur * sr;
+        if (cur - rawLost < t.crumb0[k]) { rawLost = cur; }
+        let qt = quantTake(cur, rawLost);
+        let qU = bitcast<u32>(qt.y);
+        if (qU > 0u) {
+          g0[k] = max(0.0, cur - qt.x);
+          atomicAdd(&liveTownAcc[accBase + 12u + k], qU);
+        }
+      }
+    }
+    for (var k = 0u; k < 4u; k++) {
+      let cur = g1[k];
+      let sr = t.spoil1[k];
+      if (cur > 0.0 && (sr > 0.0 || cur < t.crumb1[k])) {
+        var rawLost = cur * sr;
+        if (cur - rawLost < t.crumb1[k]) { rawLost = cur; }
+        let qt = quantTake(cur, rawLost);
+        let qU = bitcast<u32>(qt.y);
+        if (qU > 0u) {
+          g1[k] = max(0.0, cur - qt.x);
+          atomicAdd(&liveTownAcc[accBase + 16u + k], qU);
+        }
+      }
+    }
+    for (var k = 0u; k < 4u; k++) {
+      let cur = g2[k];
+      let sr = t.spoil2[k];
+      if (cur > 0.0 && (sr > 0.0 || cur < t.crumb2[k])) {
+        var rawLost = cur * sr;
+        if (cur - rawLost < t.crumb2[k]) { rawLost = cur; }
+        let qt = quantTake(cur, rawLost);
+        let qU = bitcast<u32>(qt.y);
+        if (qU > 0u) {
+          g2[k] = max(0.0, cur - qt.x);
+          atomicAdd(&liveTownAcc[accBase + 20u + k], qU);
+        }
+      }
+    }
+  }
+
+  // 3. Top-Up food check & exact eatFood priority allocation (tickPopulation)
+  let eaters = max(0.0, pop - min(pop, absence));
+  let full = eaters * t.p0.x;
+  let wantRation = full * t.p0.y;
+  let larder = select(g0.x + g0.y + g0.z + g0.w, g0.x + g0.y + g0.w, isAbbey);
+  let shortFood = wantRation - larder;
+  let needsTopUp = (tFlags & 8u) != 0u && shortFood > 1e-7;
+
+  if (needsTopUp) {
+    atomicAdd(&liveTownAcc[accBase + 28u], 1u);
+    let slot = atomicAdd(&liveTopUpOut[0], 1u);
+    if (slot < t.cfg.w) {
+      atomicStore(&liveTopUpOut[1u + slot * 2u], h);
+      atomicStore(&liveTopUpOut[2u + slot * 2u], toAccU32(shortFood));
+    }
+  }
+
+  let deferEat = needsTopUp && ((tFlags & 32u) != 0u);
+  var hunger = st1.x;
+  var newPop = pop;
+
+  if ((tFlags & 8u) != 0u && !deferEat) {
+    let preG0 = g0;
+    var rem = full;
+    var eGrain = 0.0;
+    var eFish = 0.0;
+    var eMeat = 0.0;
+    var eDairy = 0.0;
+
+    if (rem > 0.0) {
+      // Fish first (perishes fastest)
+      eFish = min(g0.y, rem); g0.y -= eFish; rem -= eFish;
+      if (isAbbey) {
+        eDairy = min(g0.w, rem); g0.w -= eDairy; rem -= eDairy;
+        eGrain = min(g0.x, rem); g0.x -= eGrain; rem -= eGrain;
+      } else if (rem > 0.0) {
+        if (freshMeat > 0.0 && g0.z > 0.0) {
+          let v = min(g0.z, min(rem, freshMeat));
+          eMeat += v; g0.z -= v; rem -= v;
+          freshMeat = select(0.0, freshMeat - v, v < freshMeat && g0.z > 0.0);
+        }
+        let m = g0.z;
+        let d = g0.w;
+        let gr = g0.x;
+        let tot = m + d + gr;
+        if (rem > 0.0 && m > 0.0 && tot > 0.0) {
+          let v = min(g0.z, rem * m / tot);
+          eMeat += v; g0.z -= v; rem -= v;
+        }
+        if (rem > 0.0 && d > 0.0) {
+          let v = min(g0.w, rem * d / max(1e-9, d + g0.x));
+          eDairy += v; g0.w -= v; rem -= v;
+        }
+        if (rem > 0.0 && g0.x > 0.0) {
+          let v = min(g0.x, rem);
+          eGrain += v; g0.x -= v; rem -= v;
+        }
+        if (rem > 0.0 && g0.w > 0.0) {
+          let v = min(g0.w, rem);
+          eDairy += v; g0.w -= v; rem -= v;
+        }
+        if (rem > 0.0 && g0.z > 0.0) {
+          let v = min(g0.z, rem);
+          eMeat += v; g0.z -= v; rem -= v;
+        }
+      }
+    }
+    g0 = preG0;
+    if (eGrain > 0.0) {
+      let qt = quantTake(preG0.x, eGrain);
+      let qU = bitcast<u32>(qt.y);
+      g0.x = max(0.0, preG0.x - qt.x);
+      eGrain = qt.x;
+      if (qU > 0u) { atomicAdd(&liveTownAcc[accBase + 0u], qU); }
+    }
+    if (eFish > 0.0) {
+      let qt = quantTake(preG0.y, eFish);
+      let qU = bitcast<u32>(qt.y);
+      g0.y = max(0.0, preG0.y - qt.x);
+      eFish = qt.x;
+      if (qU > 0u) { atomicAdd(&liveTownAcc[accBase + 1u], qU); }
+    }
+    if (eMeat > 0.0) {
+      let qt = quantTake(preG0.z, eMeat);
+      let qU = bitcast<u32>(qt.y);
+      g0.z = max(0.0, preG0.z - qt.x);
+      eMeat = qt.x;
+      if (qU > 0u) { atomicAdd(&liveTownAcc[accBase + 2u], qU); }
+    }
+    if (eDairy > 0.0) {
+      let qt = quantTake(preG0.w, eDairy);
+      let qU = bitcast<u32>(qt.y);
+      g0.w = max(0.0, preG0.w - qt.x);
+      eDairy = qt.x;
+      if (qU > 0u) { atomicAdd(&liveTownAcc[accBase + 3u], qU); }
+    }
+
+    let got = eGrain + eFish + eMeat + eDairy;
+    hunger = select(0.0, clamp(1.0 - got / full, 0.0, 1.0), full > 0.0);
+    st1.x = hunger;
+    st1.y = 1.0 - hunger;
+
+    // 4. Parallel household demography (births & deaths)
+    if ((tFlags & 16u) != 0u) {
+      let births = select(pop * t.p0.z * (1.0 - hunger * 0.8), 0.0, noBirth);
+      let deaths = pop * t.p0.w * (1.0 + hunger * 4.0);
+      newPop = max(0.0, pop + births - deaths);
+      st0.x = newPop;
+    }
+
+    atomicAdd(&liveTownAcc[accBase + 24u], u32(clamp(round(hunger * pop * 1000.0), 0.0, 2000000000.0)));
+    atomicAdd(&liveTownAcc[accBase + 25u], u32(clamp(round(pop * 1000.0), 0.0, 2000000000.0)));
+    atomicAdd(&liveTownAcc[accBase + 26u], u32(clamp(round(newPop * 1000.0), 0.0, 2000000000.0)));
+    atomicAdd(&liveTownAcc[accBase + 27u], u32(clamp(round(wealth * 100.0), 0.0, 2000000000.0)));
+    atomicAdd(&liveTownAcc[accBase + 29u], 1u);
+  } else if (deferEat) {
+    hFlags = hFlags | 8u;
+  }
+
+  st0.w = freshMeat;
+  st1.w = bitcast<f32>(hFlags);
+  liveHhState[h * 2u] = st0;
+  liveHhState[h * 2u + 1u] = st1;
+  liveHhPantry[pb]      = g0;
+  liveHhPantry[pb + 1u] = g1;
+  liveHhPantry[pb + 2u] = g2;
+}
+`;
+
+// ============================================================================
+// 13. WGSL: Persistent GPU-Resident Folk, Trade Histogram, Builder Pool,
+//     Equipment Screener, Estate Worker Min-Quote & Craft Recruitment Unified Kernel.
+//     Eliminates per-day CPU folk packing across all 7,500..100,000+ residents (<= 7 storage).
+// ============================================================================
+const PERSISTENT_FOLK_WGSL = /* wgsl */ `
+struct FolkTown {
+  p0: vec4u, // (folkStart, folkEnd, availMask, flags: bit0=hasHarbor, bit1=runCraft, bit2=runEquip, bit3=runBuilders, bit4=runJm)
+  p1: vec4f, // (foodYr, pxTimber, pxTools, pxCloth)
+  p2: vec4f, // (pxPaper, minFoodPx, pl, maxActions)
+  p3: vec4u, // (masterStart, masterEnd, day, townIdx)
+  p4: vec4u, // (jmOpenMask, jmPosIncMask, jmHireMask, reserved)
+};
+struct FolkMaster {
+  accountId: u32,
+  personId: u32,
+  trIncome: f32,
+  premium: f32,
+  activeCount: u32,
+  maxCount: u32,
+  pad0: u32,
+  pad1: u32,
+};
+// folkRecs: 3 vec4u per folk slot (48 B persistent in VRAM)
+//   [3*i + 0] = (townIdx, personId, accountId, trAndFlags)
+//     bits 0..4: trCode (0..31)
+//     bit 5:  alive           bit 6:  isHead          bit 7:  isYoung
+//     bit 8:  hasFarm         bit 9:  cattle2         bit 10: horse1
+//     bit 11: age45           bit 12: masterOrClerk   bit 13: boatOrMerch
+//     bit 14: builder         bit 15: jobHeld         bit 16: deadOrRole
+//     bit 17: estateGen       bit 18: estateFish      bit 19: trChosen
+//     bit 20: qualified       bit 21: workingMaster   bit 22: eligibleStudent
+//     bit 23: canWorkBuild    bit 24: craftHead18
+//   [3*i + 1] = (bitcast(hhPop), bitcast(cash), bitcast(rentAnnual), bitcast(incY))
+//   [3*i + 2] = (installedMask, bitcast(spare), bitcast(hereInc), craftRoomIdx)
+// fActions: [0] = atomic count, [1 + k*4 .. 4 + k*4] = (kind, townIdx, folkSlot, payload)
+//   kind=1: equip candidate (payload = equipMask)
+//   kind=2: craft apprentice match or near-boundary fallback (payload = (bestIdx << 1) | exactCert, bestIdx capped 0x7fffffff)
+//   kind=3: builder pool member (payload = personId)
+
+@group(0) @binding(0) var<storage, read> fTowns: array<FolkTown>;
+@group(0) @binding(1) var<storage, read_write> folkRecs: array<vec4u>;
+@group(0) @binding(2) var<storage, read> fMasters: array<FolkMaster>;
+@group(0) @binding(3) var<storage, read_write> fTradeHist: array<atomic<u32>>;
+@group(0) @binding(4) var<storage, read_write> fActions: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read_write> fEstateOut: array<vec2u>; // [townIdx*2 + kind] = (bestPersonId, bitcast(bestQuote))
+@group(0) @binding(6) var<storage, read> fPatches: array<vec4u>; // 4 vec4u per patch: hdr(slot,mask,0,0), r0, r1, r2
+
+const F_TRADE_BUCKETS: u32 = ${GPU_MAX_TRADE_BUCKETS}u;
+
+@compute @workgroup_size(128)
+fn kPatchFolk(@builtin(global_invocation_id) gid: vec3u) {
+  let pCount = arrayLength(&fPatches) / 4u;
+  let pi = gid.x;
+  if (pi >= pCount) { return; }
+  let base = pi * 4u;
+  let hdr = fPatches[base];
+  let slot = hdr.x;
+  let mask = hdr.y;
+  if (slot * 3u + 2u >= arrayLength(&folkRecs)) { return; }
+  if ((mask & 1u) != 0u) { folkRecs[slot * 3u]      = fPatches[base + 1u]; }
+  if ((mask & 2u) != 0u) { folkRecs[slot * 3u + 1u] = fPatches[base + 2u]; }
+  if ((mask & 4u) != 0u) { folkRecs[slot * 3u + 2u] = fPatches[base + 3u]; }
+}
+
+@compute @workgroup_size(128)
+fn kFolkWorkforceUnified(@builtin(global_invocation_id) gid: vec3u) {
+  let fCount = arrayLength(&folkRecs) / 3u;
+  let i = gid.x;
+  if (i >= fCount) { return; }
+  let r0 = folkRecs[i * 3u];
+  let tf = r0.w;
+  if ((tf & 32u) == 0u) { return; } // !alive
+  let ti = r0.x;
+  if (ti >= arrayLength(&fTowns)) { return; }
+  let t = fTowns[ti];
+  let tFlags = t.p0.w;
+  let maxAct = u32(t.p2.w);
+
+  let r1 = folkRecs[i * 3u + 1u];
+  let r2 = folkRecs[i * 3u + 2u];
+  let trCode = tf & 31u;
+  let isHead18 = (tf & (1u << 24u)) != 0u;
+  let isBuilder = (tf & (1u << 14u)) != 0u;
+
+  // 1. Exact per-town tradeCounts histogram (mirrors craftIndex.heads) + builder count
+  if (isHead18) {
+    if (trCode < F_TRADE_BUCKETS - 1u) {
+      atomicAdd(&fTradeHist[ti * F_TRADE_BUCKETS + trCode], 1u);
+    }
+    if (isBuilder) {
+      atomicAdd(&fTradeHist[ti * F_TRADE_BUCKETS + (F_TRADE_BUCKETS - 1u)], 1u);
+    }
+  }
+
+  // 2. Compacted builder pool for buildWorks (zero CPU workers_ scans)
+  if ((tFlags & 8u) != 0u && (tf & (1u << 23u)) != 0u) {
+    let slot = atomicAdd(&fActions[0], 1u);
+    if (slot < maxAct) {
+      let ab = 1u + slot * 4u;
+      atomicStore(&fActions[ab], 3u);
+      atomicStore(&fActions[ab + 1u], ti);
+      atomicStore(&fActions[ab + 2u], i);
+      atomicStore(&fActions[ab + 3u], r0.y);
+    }
+  }
+
+  // 3. Equipment affordability screening (emit ONLY candidates with mask != 0)
+  if ((tFlags & 4u) != 0u && isHead18 && (tf & (1u << 16u)) == 0u) {
+    let hhPop = bitcast<f32>(r1.x);
+    let cash = bitcast<f32>(r1.y);
+    let rentAnnual = bitcast<f32>(r1.z);
+    let spare = max(0.0, cash - max(1.0, hhPop) * t.p1.x - rentAnnual);
+    let fy = t.p1.x;
+    let pt = t.p1.y;
+    let pto = t.p1.z;
+    let pc = t.p1.w;
+    let pp = t.p2.x;
+    let av = t.p0.z;
+    let inst = r2.x;
+    let farmVal = bitcast<f32>(r2.w);
+    var mask = 0u;
+
+    if ((av & 1u) != 0u && (inst & 1u) == 0u && (tf & 768u) == 768u) {
+      let c0 = fy * (1.0 / 12.0) + 4.0 * pt + 2.0 * pto;
+      if (spare >= c0 && farmVal * 1.002 >= c0) { mask |= 1u; }
+    }
+    if ((av & 2u) != 0u && (inst & 2u) == 0u && (tf & 1024u) != 0u) {
+      if (spare >= fy * (1.0 / 60.0) + 0.5 * pto) { mask |= 2u; }
+    }
+    if ((av & 4u) != 0u && (inst & 4u) == 0u && (tf & 1024u) != 0u && (tf & 256u) != 0u) {
+      let c2 = fy * (1.0 / 30.0) + 2.0 * pc + 1.0 * pto + 1.0 * pt;
+      if (spare >= c2 && farmVal * 2.505 >= c2) { mask |= 4u; }
+    }
+    if ((av & 8u) != 0u && (inst & 8u) == 0u && (tf & 6144u) == 6144u) {
+      if (spare >= fy * (1.0 / 20.0) + 0.2 * pto) { mask |= 8u; }
+    }
+    if ((tFlags & 1u) != 0u && (tf & 8192u) != 0u && (tf & 32768u) == 0u) {
+      if ((av & 16u) != 0u && (inst & 16u) == 0u && spare >= fy * 0.5 + 12.0 * pt + 2.0 * pto) { mask |= 16u; }
+      if ((av & 32u) != 0u && (inst & 32u) == 0u && spare >= fy * 6.0 + 60.0 * pt + 10.0 * pto + 10.0 * pc) { mask |= 32u; }
+      if ((av & 64u) != 0u && (inst & 64u) == 0u && spare >= fy * 0.1 + 0.5 * pto) { mask |= 64u; }
+      if ((av & 128u) != 0u && (inst & 128u) == 0u && spare >= fy * 0.2 + 2.0 * pp) { mask |= 128u; }
+      if ((av & 256u) != 0u && (inst & 256u) == 0u && spare >= fy * 10.0 + 100.0 * pt + 20.0 * pto + 18.0 * pc) { mask |= 256u; }
+    }
+    if (mask != 0u) {
+      let slot = atomicAdd(&fActions[0], 1u);
+      if (slot < maxAct) {
+        let ab = 1u + slot * 4u;
+        atomicStore(&fActions[ab], 1u);
+        atomicStore(&fActions[ab + 1u], ti);
+        atomicStore(&fActions[ab + 2u], i);
+        atomicStore(&fActions[ab + 3u], mask);
+      }
+    }
+  }
+
+  // 4. Craft recruitment argmax (emit ONLY students with a valid match or near-boundary uncertainty!)
+  if ((tFlags & 2u) != 0u && (tf & (1u << 22u)) != 0u && t.p3.y > t.p3.x) {
+    let trChosen = (tf & (1u << 19u)) != 0u;
+    let isHead = (tf & 64u) != 0u;
+    let isWorkM = (tf & (1u << 21u)) != 0u;
+    let spare = bitcast<f32>(r2.y);
+    let hereInc = bitcast<f32>(r2.z);
+    let acctId = r0.z;
+    let pid = r0.y;
+
+    var bestIdx = 0x7fffffffu;
+    var bestScore = -1e30;
+    var secondScore = -1e30;
+    var nearBoundary = false;
+
+    for (var mi = t.p3.x; mi < t.p3.y; mi++) {
+      let m = fMasters[mi];
+      if (m.personId == pid || m.activeCount >= m.maxCount) { continue; }
+      if (trChosen) {
+        if (!isHead || isWorkM) { continue; }
+        let thr18 = hereInc * 1.8;
+        if (abs(m.trIncome - thr18) <= max(1e-3, abs(thr18) * 1e-4)) { nearBoundary = true; }
+        if (!(m.trIncome > thr18)) { continue; }
+      }
+      let home = (acctId == m.accountId);
+      var prem = 0.0;
+      if (!home) {
+        prem = m.premium;
+        let thrInc = hereInc + prem / 7.0;
+        if (abs(spare - prem) <= max(1e-3, abs(prem) * 1e-4)) { nearBoundary = true; }
+        if (abs(m.trIncome - thrInc) <= max(1e-3, abs(thrInc) * 1e-4)) { nearBoundary = true; }
+        if (!(m.trIncome > thrInc) || spare < prem) { continue; }
+      }
+      let sc = m.trIncome - prem / 7.0;
+      if (bestIdx == 0x7fffffffu || sc > bestScore) {
+        if (bestIdx != 0x7fffffffu) { secondScore = bestScore; }
+        bestIdx = mi - t.p3.x;
+        bestScore = sc;
+      } else if (sc > secondScore) {
+        secondScore = sc;
+      }
+    }
+    let nearTie = (bestIdx != 0x7fffffffu) && (secondScore > bestScore - max(1e-3, abs(bestScore) * 1e-4));
+    let exactCert = select(0u, 1u, !nearBoundary && !nearTie);
+    if (bestIdx != 0x7fffffffu || exactCert == 0u) {
+      let slot = atomicAdd(&fActions[0], 1u);
+      if (slot < maxAct) {
+        let ab = 1u + slot * 4u;
+        atomicStore(&fActions[ab], 2u);
+        atomicStore(&fActions[ab + 1u], ti);
+        atomicStore(&fActions[ab + 2u], i);
+        atomicStore(&fActions[ab + 3u], (bestIdx << 1u) | exactCert);
+      }
+    }
+  }
+
+  // 5. Qualified journeyman master/hire screening (emit ONLY viable candidates!)
+  if ((tFlags & 16u) != 0u && (tf & (1u << 25u)) != 0u) {
+    var emitJm = (trCode >= 31u);
+    if (!emitJm) {
+      let bit = 1u << trCode;
+      let canMaster = ((t.p4.y & bit) != 0u) && (((tf & (1u << 26u)) != 0u) || ((t.p4.x & bit) != 0u));
+      let canHire = ((tf & (1u << 27u)) != 0u) && ((t.p4.z & bit) != 0u);
+      emitJm = canMaster || canHire;
+    }
+    if (emitJm) {
+      let slot = atomicAdd(&fActions[0], 1u);
+      if (slot < maxAct) {
+        let ab = 1u + slot * 4u;
+        atomicStore(&fActions[ab], 4u);
+        atomicStore(&fActions[ab + 1u], ti);
+        atomicStore(&fActions[ab + 2u], i);
+        atomicStore(&fActions[ab + 3u], r0.y);
+      }
+    }
+  }
+}
+
+var<workgroup> pfShQ: array<f32, 256>;
+var<workgroup> pfShId: array<u32, 256>;
+
+@compute @workgroup_size(256)
+fn kFolkEstateReduce(
+  @builtin(workgroup_id) wg: vec3u,
+  @builtin(local_invocation_id) lid: vec3u
+) {
+  let jobIdx = wg.x;
+  let ti = jobIdx >> 1u;
+  let kind = jobIdx & 1u;
+  if (ti >= arrayLength(&fTowns)) { return; }
+  let t = fTowns[ti];
+  let tid = lid.x;
+  var bestQ = 1e30;
+  var bestId = 0xffffffffu;
+
+  for (var i = t.p0.x + tid; i < t.p0.y; i += 256u) {
+    let r0 = folkRecs[i * 3u];
+    let tf = r0.w;
+    let ok = select((tf & (1u << 17u)) != 0u, (tf & (1u << 18u)) != 0u, kind == 1u);
+    if (!ok || (tf & 32u) == 0u) { continue; }
+    let r1 = folkRecs[i * 3u + 1u];
+    let bread = bitcast<f32>(r1.x) * t.p2.y;
+    let q = max(bread, max(0.0, bitcast<f32>(r1.w)));
+    if (q < bestQ || (q == bestQ && r0.y < bestId)) {
+      bestQ = q;
+      bestId = r0.y;
+    }
+  }
+  pfShQ[tid] = bestQ;
+  pfShId[tid] = bestId;
+  workgroupBarrier();
+
+  var stride = 128u;
+  while (stride > 0u) {
+    if (tid < stride) {
+      let q2 = pfShQ[tid + stride];
+      let id2 = pfShId[tid + stride];
+      if (q2 < pfShQ[tid] || (q2 == pfShQ[tid] && id2 < pfShId[tid])) {
+        pfShQ[tid] = q2;
+        pfShId[tid] = id2;
+      }
+    }
+    workgroupBarrier();
+    stride >>= 1u;
+  }
+  if (tid == 0u) {
+    fEstateOut[jobIdx] = vec2u(pfShId[0], bitcast<u32>(pfShQ[0]));
+  }
+}
+`;
+
+// ============================================================================
+// 14. WGSL: GPU Batch OBB Site Survey Screener & Land-Value Building Scorer
+//     Reads directly from persistent VRAM spatialPool.outOcc & lvPool.values/ft
+//     with zero re-upload (<= 6 storage buffers).
+// ============================================================================
+const SITE_SURVEY_WGSL = /* wgsl */ `
+struct SurveyTown {
+  occGeo: vec4f, // (cx, cz, halfSpan, cellM)
+  lvGeo: vec4f,  // (lvX0, lvZ0, lvScale, pad)
+  offs: vec4u,   // (occOffset, lvOffset, lvN, flags)
+};
+@group(0) @binding(0) var<storage, read> sTowns: array<SurveyTown>;
+@group(0) @binding(1) var<storage, read> occGrid: array<u32>;
+@group(0) @binding(2) var<storage, read> lvValues: array<vec4f>;
+@group(0) @binding(3) var<storage, read> lvFt: array<u32>;
+@group(0) @binding(4) var<storage, read> poses: array<vec4f>; // 2 vec4f/pose: (x,z,hw,hd), (cosR,sinR,padM,bitcast(townIdx))
+@group(0) @binding(5) var<storage, read_write> surveyOut: array<vec2u>; // (passFlags, bitcast(clearOrLv))
+
+const S_OCC_N: u32 = ${GPU_OCC_GRID_N}u;
+
+fn sampleOcc(t: SurveyTown, x: f32, z: f32) -> vec2f {
+  let fx = (x - (t.occGeo.x - t.occGeo.z)) / t.occGeo.w;
+  let fz = (z - (t.occGeo.y - t.occGeo.z)) / t.occGeo.w;
+  if (fx < 0.0 || fz < 0.0 || fx >= f32(S_OCC_N) || fz >= f32(S_OCC_N)) {
+    return vec2f(48.0, 0.0);
+  }
+  let packed = occGrid[t.offs.x + u32(fz) * S_OCC_N + u32(fx)];
+  let clearM = f32(packed & 65535u) / 1024.0 - 16.0;
+  let flags = f32(packed >> 16u);
+  return vec2f(clearM, flags);
+}
+
+@compute @workgroup_size(128)
+fn kSurveyPoses(@builtin(global_invocation_id) gid: vec3u) {
+  let pCount = arrayLength(&poses) / 2u;
+  let qi = gid.x;
+  if (qi >= pCount) { return; }
+  let a = poses[qi * 2u];
+  let b = poses[qi * 2u + 1u];
+  let ti = bitcast<u32>(b.w);
+  if (ti >= arrayLength(&sTowns)) {
+    surveyOut[qi] = vec2u(0u, 0u);
+    return;
+  }
+  let t = sTowns[ti];
+  let cx = a.x; let cz = a.y; let hw = a.z; let hd = a.w;
+  let cr = b.x; let sr = b.y; let pad = b.z;
+  let diag = sqrt(hw * hw + hd * hd);
+
+  // Check center + 4 corners + 4 edge midpoints against persistent GPU occupancy SDF
+  let c0 = sampleOcc(t, cx, cz);
+  var minClear = c0.x;
+  var badFlags = u32(c0.y);
+  // Conservative fast reject: if center SDF is well inside an obstacle or water, reject immediately
+  let cellTol = t.occGeo.w * 0.75;
+  if (minClear < -(diag + cellTol)) {
+    surveyOut[qi] = vec2u(0u, bitcast<u32>(minClear));
+    return;
+  }
+  let offs = array<vec2f, 8>(
+    vec2f( hw,  hd), vec2f(-hw,  hd), vec2f( hw, -hd), vec2f(-hw, -hd),
+    vec2f( hw, 0.0), vec2f(-hw, 0.0), vec2f(0.0,  hd), vec2f(0.0, -hd)
+  );
+  for (var k = 0u; k < 8u; k++) {
+    let lx = offs[k].x;
+    let lz = offs[k].y;
+    let wx = cx + lx * cr + lz * sr;
+    let wz = cz - lx * sr + lz * cr;
+    let s = sampleOcc(t, wx, wz);
+    minClear = min(minClear, s.x);
+    badFlags |= u32(s.y);
+  }
+  // Safe reject ONLY when SDF definitely blocked beyond cell discretization margin (zero false negatives!)
+  let blocked = (minClear < pad - cellTol) || ((badFlags & 1u) != 0u);
+  let okFlag = select(1u, 0u, blocked);
+  surveyOut[qi] = vec2u(okFlag, bitcast<u32>(minClear));
+}
+`;
+
+// ============================================================================
 // Helper: Grow-Only Persistent GPU Buffer Pool
 // ============================================================================
 function ensureBuf(device, current, label, minBytes, usage) {
@@ -24646,7 +26607,10 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     return module;
   };
 
-  const [lvMod, wallEvalMod, wallDpMod, siteMod, econMod, ssspMod, spatialMod, wfMod, equipMod, mealMod, tradeMod, craftMod] = await Promise.all([
+  const [
+    lvMod, wallEvalMod, wallDpMod, siteMod, econMod, ssspMod, spatialMod, wfMod, equipMod, mealMod, tradeMod, craftMod,
+    liveMod, pFolkMod, surveyMod,
+  ] = await Promise.all([
     compile(LV_FIELD_WGSL, 'furlong-lv-field'),
     compile(WALL_EVAL_WGSL, 'furlong-wall-eval'),
     compile(WALL_DP_WGSL, 'furlong-wall-dp'),
@@ -24659,6 +26623,9 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     compile(HOUSEHOLD_MEAL_DEMO_WGSL, 'furlong-household-meal-demo'),
     compile(TRADE_ARBITRAGE_WGSL, 'furlong-trade-arbitrage'),
     compile(CRAFT_RECRUIT_WGSL, 'furlong-craft-recruit'),
+    compile(LIVE_WORLD_WGSL, 'furlong-live-world'),
+    compile(PERSISTENT_FOLK_WGSL, 'furlong-persistent-folk'),
+    compile(SITE_SURVEY_WGSL, 'furlong-site-survey'),
   ]);
 
   const [
@@ -24673,6 +26640,9 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     mealDemoPipe,
     tradeWorthPipe,
     craftRecruitPipe,
+    livePatchPipe, liveStepPipe,
+    pFolkPatchPipe, pFolkUnifiedPipe, pFolkEstatePipe,
+    siteSurveyPipe,
   ] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: lvMod, entryPoint: 'lvPoints' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: lvMod, entryPoint: 'lvStreets' } }),
@@ -24694,6 +26664,12 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: mealMod, entryPoint: 'kHouseholdMealsAndDemo' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: tradeMod, entryPoint: 'kTradeGoodWorthMatrix' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: craftMod, entryPoint: 'kCraftRecruitArgmax' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: liveMod, entryPoint: 'kPatchLiveHh' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: liveMod, entryPoint: 'kLiveHouseholdsStep' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: pFolkMod, entryPoint: 'kPatchFolk' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: pFolkMod, entryPoint: 'kFolkWorkforceUnified' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: pFolkMod, entryPoint: 'kFolkEstateReduce' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: surveyMod, entryPoint: 'kSurveyPoses' } }),
   ]);
 
   // Persistent GPU buffer pools
@@ -24716,6 +26692,17 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
   const mealPool = { towns: null, hh: null, out: null, readOut: null };
   const tradePool = { ubo: null, towns: null, goods: null, pxStore: null, out: null, readOut: null };
   const craftPool = { ranges: null, students: null, masters: null, out: null, readOut: null };
+  const livePool = {
+    towns: null, hhState: null, hhPantry: null, townAcc: null, topUpOut: null, patches: null,
+    readAcc: null, readTopUp: null, readHhState: null, readHhPantry: null,
+    hhCount: 0, townCount: 0, maxTopUp: 4096,
+  };
+  const pFolkPool = {
+    towns: null, folk: null, masters: null, tradeHist: null, actions: null, estateOut: null, patches: null,
+    readHist: null, readActions: null, readEstate: null,
+    folkCount: 0, townCount: 0, maxActions: 8192,
+  };
+  const surveyPool = { towns: null, poses: null, out: null, readOut: null };
 
   const stats = {
     lvBatches: 0, lvSettlements: 0, lvMs: 0,
@@ -24730,31 +26717,60 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     tradeBatches: 0, tradePairs: 0, tradeMs: 0,
     craftBatches: 0, craftStudents: 0, craftMs: 0,
     econDays: 0, econHouseholds: 0, econMs: 0,
+    liveDays: 0, liveHouseholds: 0, livePatches: 0, liveMs: 0,
+    pFolkDays: 0, pFolkCount: 0, pFolkPatches: 0, pFolkMs: 0,
+    surveyBatches: 0, surveyPoses: 0, surveyMs: 0,
     frameSubmits: 0, frameMs: 0,
   };
 
-  // Unified single-submit daily GPU compute frame: records all dirty daily kernels
-  // into ONE GPUCommandEncoder, submits ONE queue batch, and awaits ONE parallel mapAsync.
+  // Unified single-submit + single-mapAsync daily GPU compute frame:
+  // records all dirty daily kernels into ONE GPUCommandEncoder, copies all
+  // readbacks into ONE shared MAP_READ staging buffer, submits ONE queue batch,
+  // and awaits ONE single mapAsync IPC round-trip per simulation day!
   let activeFrame = null;
-  function dispatchInFrame(poolKey, recordFn, readFn) {
+  let frameReadBuf = null;
+  let frameReadCap = 0;
+  function ensureFrameRead(bytes) {
+    const need = Math.max(4096, Math.ceil(bytes / 4096) * 4096);
+    if (!frameReadBuf || frameReadCap < need) {
+      if (frameReadBuf) try { frameReadBuf.destroy(); } catch {}
+      frameReadCap = Math.max(need, frameReadCap * 2, 1 << 20);
+      frameReadBuf = device.createBuffer({ label: 'furlong-frame-read', size: frameReadCap, usage: B.MAP_READ | B.COPY_DST });
+    }
+    return frameReadBuf;
+  }
+
+  function dispatchInFrame(poolKey, recordFn, readFn, copySpecs = null) {
     if (!activeFrame || activeFrame.used.has(poolKey)) {
       const enc = device.createCommandEncoder();
-      recordFn(enc);
+      recordFn(enc, false);
       device.queue.submit([enc.finish()]);
-      return readFn();
+      return readFn(null, null);
     }
     activeFrame.used.add(poolKey);
-    recordFn(activeFrame.enc);
+    const hasCopies = Array.isArray(copySpecs) && copySpecs.length > 0;
+    recordFn(activeFrame.enc, hasCopies);
+    let offsets = null;
+    if (hasCopies) {
+      offsets = new Array(copySpecs.length);
+      for (let i = 0; i < copySpecs.length; i++) {
+        const sp = copySpecs[i];
+        const dstOff = (activeFrame.readBytes + 15) & ~15;
+        offsets[i] = dstOff;
+        activeFrame.copies.push({ src: sp.src, srcOff: sp.srcOff || 0, dstOff, bytes: sp.bytes });
+        activeFrame.readBytes = dstOff + sp.bytes;
+      }
+    }
     let resolve, reject;
     const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-    activeFrame.tasks.push({ readFn, resolve, reject });
+    activeFrame.tasks.push({ readFn, offsets, hasCopies, resolve, reject });
     return promise;
   }
 
   async function runDailyFrame(launchFn) {
     if (activeFrame) return await launchFn();
     const t0 = performance.now();
-    const frame = { enc: device.createCommandEncoder(), used: new Set(), tasks: [] };
+    const frame = { enc: device.createCommandEncoder(), used: new Set(), tasks: [], copies: [], readBytes: 0 };
     activeFrame = frame;
     let outPromise;
     try {
@@ -24763,12 +26779,39 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
       activeFrame = null;
     }
     if (frame.tasks.length) {
+      let fBuf = null;
+      if (frame.readBytes > 0) {
+        fBuf = ensureFrameRead(frame.readBytes);
+        for (let i = 0; i < frame.copies.length; i++) {
+          const c = frame.copies[i];
+          frame.enc.copyBufferToBuffer(c.src, c.srcOff, fBuf, c.dstOff, c.bytes);
+        }
+      }
       device.queue.submit([frame.enc.finish()]);
       stats.frameSubmits++;
-      await Promise.all(frame.tasks.map(async (t) => {
-        try { t.resolve(await t.readFn()); }
-        catch (err) { t.reject(err); }
-      }));
+      const asyncMaps = [];
+      if (fBuf && frame.readBytes > 0) {
+        asyncMaps.push((async () => {
+          await fBuf.mapAsync(GPUMapMode.READ, 0, frame.readBytes);
+          const mapped = fBuf.getMappedRange(0, frame.readBytes);
+          for (let i = 0; i < frame.tasks.length; i++) {
+            const t = frame.tasks[i];
+            if (!t.hasCopies) continue;
+            try { t.resolve(t.readFn(mapped, t.offsets)); }
+            catch (err) { t.reject(err); }
+          }
+          fBuf.unmap();
+        })());
+      }
+      for (let i = 0; i < frame.tasks.length; i++) {
+        const t = frame.tasks[i];
+        if (t.hasCopies) continue;
+        asyncMaps.push((async () => {
+          try { t.resolve(await t.readFn(null, null)); }
+          catch (err) { t.reject(err); }
+        })());
+      }
+      await Promise.all(asyncMaps);
       stats.frameMs += performance.now() - t0;
     }
     return await outPromise;
@@ -24932,12 +26975,13 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     const count = jobs.length;
 
     let totalValCells = 0;
+    let totalMulCells = 0;
     let maxCellsPerTown = 0;
     const solidArr = [];
     const riverArr = [];
     const gapOffArr = new Uint32Array(count * (GPU_WALLN + 1));
     const gapItemList = [];
-    const metaBuf = new ArrayBuffer(count * 48);
+    const metaBuf = new ArrayBuffer(count * 64);
     const mf = new Float32Array(metaBuf);
     const mu = new Uint32Array(metaBuf);
     const sectorMeta = new Float32Array(count * GPU_WALLN * 2);
@@ -24947,6 +26991,8 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
       const nR = Math.min(jb.nR, GPU_WALL_MAX_NR);
       const cells = GPU_WALLN * nR;
       if (cells > maxCellsPerTown) maxCellsPerTown = cells;
+      const hasHope = !!(jb.valF instanceof Float32Array && jb.hopeMetre > 0);
+      const flags = (jb.enableWetK ? 1 : 0) | (hasHope ? 2 : 0);
 
       const sStart = solidArr.length / 4;
       for (const ob of jb.solids || []) solidArr.push(ob.x, ob.z, ob.r, 0);
@@ -24956,7 +27002,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
       for (const rv of jb.rivers || []) riverArr.push(rv.ax, rv.az, rv.bx, rv.bz, rv.hw, 0, 0, 0);
       const rEnd = riverArr.length / 8;
 
-      const o = ti * 12;
+      const o = ti * 16;
       mf[o] = jb.cx;
       mf[o + 1] = jb.cz;
       mf[o + 2] = jb.rMin ?? 40;
@@ -24968,7 +27014,11 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
       mu[o + 8] = rStart;
       mu[o + 9] = rEnd;
       mu[o + 10] = totalValCells;
-      mu[o + 11] = gapItemList.length / 4;
+      mu[o + 11] = totalMulCells;
+      mf[o + 12] = jb.lam > 0 ? jb.lam : 0.35;
+      mu[o + 13] = flags;
+      mf[o + 14] = hasHope ? Math.max(0, jb.hopeCap || 0) : 0;
+      mf[o + 15] = hasHope ? jb.hopeMetre : 0;
 
       for (let k = 0; k < GPU_WALLN; k++) {
         const sm = (ti * GPU_WALLN + k) * 2;
@@ -24984,19 +27034,27 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
         }
       }
       gapOffArr[gBase + GPU_WALLN] = gapItemList.length / 4;
-      totalValCells += cells;
+      totalValCells += hasHope ? cells * 2 : cells;
+      totalMulCells += cells;
     }
 
     const valAll = new Float32Array(Math.max(4, totalValCells));
-    let vOff = 0;
-    const preMulAll = jobs.every((j) => j.mul instanceof Float32Array) ? new Float32Array(Math.max(4, totalValCells)) : null;
+    const mulBytes = Math.max(16, totalMulCells * 4);
+    let vOff = 0, mOff = 0;
+    const preMulAll = jobs.every((j) => j.mul instanceof Float32Array) ? new Float32Array(Math.max(4, totalMulCells)) : null;
     for (let ti = 0; ti < count; ti++) {
       const jb = jobs[ti];
       const nR = Math.min(jb.nR, GPU_WALL_MAX_NR);
       const cells = GPU_WALLN * nR;
+      const hasHope = !!(jb.valF instanceof Float32Array && jb.hopeMetre > 0);
       valAll.set(jb.val.subarray(0, cells), vOff);
-      if (preMulAll) preMulAll.set(jb.mul.subarray(0, cells), vOff);
       vOff += cells;
+      if (hasHope) {
+        valAll.set(jb.valF.subarray(0, cells), vOff);
+        vOff += cells;
+      }
+      if (preMulAll) preMulAll.set(jb.mul.subarray(0, cells), mOff);
+      mOff += cells;
     }
 
     const solidF32 = new Float32Array(Math.max(4, solidArr.length));
@@ -25019,7 +27077,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
 
     wallPool.towns = ensureBuf(device, wallPool.towns, 'wall-towns', metaBuf.byteLength, B.STORAGE | B.COPY_DST);
     wallPool.val = ensureBuf(device, wallPool.val, 'wall-val', valAll.byteLength, B.STORAGE | B.COPY_DST);
-    wallPool.mul = ensureBuf(device, wallPool.mul, 'wall-mul', valAll.byteLength, B.STORAGE | B.COPY_DST);
+    wallPool.mul = ensureBuf(device, wallPool.mul, 'wall-mul', mulBytes, B.STORAGE | B.COPY_DST);
     wallPool.sectorMeta = ensureBuf(device, wallPool.sectorMeta, 'wall-smeta', sectorMeta.byteLength, B.STORAGE | B.COPY_DST);
     wallPool.gapOff = ensureBuf(device, wallPool.gapOff, 'wall-gapoff', gapOffArr.byteLength, B.STORAGE | B.COPY_DST);
     wallPool.gapItems = ensureBuf(device, wallPool.gapItems, 'wall-gapitems', gapItemsBuf.byteLength, B.STORAGE | B.COPY_DST);
@@ -25059,7 +27117,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
           { binding: 3, resource: { buffer: terrainPool.water } },
           { binding: 4, resource: { buffer: wallPool.rivers, size: riverF32.byteLength } },
           { binding: 5, resource: { buffer: wallPool.solids, size: solidF32.byteLength } },
-          { binding: 6, resource: { buffer: wallPool.mul, size: valAll.byteLength } },
+          { binding: 6, resource: { buffer: wallPool.mul, size: mulBytes } },
         ],
       });
       pass.setPipeline(wallEvalPipe);
@@ -25072,7 +27130,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
       entries: [
         { binding: 0, resource: { buffer: wallPool.towns, size: metaBuf.byteLength } },
         { binding: 1, resource: { buffer: wallPool.val, size: valAll.byteLength } },
-        { binding: 2, resource: { buffer: wallPool.mul, size: valAll.byteLength } },
+        { binding: 2, resource: { buffer: wallPool.mul, size: mulBytes } },
         { binding: 3, resource: { buffer: wallPool.sectorMeta, size: sectorMeta.byteLength } },
         { binding: 4, resource: { buffer: wallPool.gapOff, size: gapOffArr.byteLength } },
         { binding: 5, resource: { buffer: wallPool.gapItems, size: gapItemsBuf.byteLength } },
@@ -25092,9 +27150,19 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
 
     const results = [];
     for (let ti = 0; ti < count; ti++) {
+      const base = ti * GPU_WALLN;
+      const failed = rawAll[base] === -1.0;
       const slice = new Float32Array(GPU_WALLN);
-      slice.set(rawAll.subarray(ti * GPU_WALLN, (ti + 1) * GPU_WALLN));
-      results.push({ ok: slice[0] >= 0, raw: slice });
+      const wetK = new Uint8Array(GPU_WALLN);
+      if (failed) {
+        slice.fill(-1.0);
+      } else {
+        for (let k = 0; k < GPU_WALLN; k++) {
+          const v = rawAll[base + k];
+          if (v < 0) { wetK[k] = 1; slice[k] = -v; } else { slice[k] = v; }
+        }
+      }
+      results.push({ ok: !failed, raw: slice, wetK });
     }
     wallPool.readRaw.unmap();
 
@@ -25590,33 +27658,38 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
       ],
     });
 
-    return await dispatchInFrame('spatial', (enc) => {
+    return await dispatchInFrame('spatial', (enc, pooled) => {
       const pass = enc.beginComputePass();
       pass.setPipeline(spatialRasterPipe);
       pass.setBindGroup(0, group);
       pass.dispatchWorkgroups(Math.ceil(cellsPerTown / 128), count);
       pass.end();
-      enc.copyBufferToBuffer(spatialPool.outOcc, 0, spatialPool.readOcc, 0, outBytes);
-    }, async () => {
-      await spatialPool.readOcc.mapAsync(GPUMapMode.READ, 0, outBytes);
-      const allOcc = new Uint32Array(spatialPool.readOcc.getMappedRange(0, outBytes));
-      const results = [];
-      for (let ti = 0; ti < count; ti++) {
-        const jb = townJobs[ti];
-        const grid = new Uint32Array(cellsPerTown);
-        grid.set(allOcc.subarray(ti * cellsPerTown, (ti + 1) * cellsPerTown));
-        results.push({
-          cx: jb.cx, cz: jb.cz, halfSpan: jb.halfSpan, cellM: (jb.halfSpan * 2) / GPU_OCC_GRID_N,
-          n: GPU_OCC_GRID_N, grid,
-        });
-      }
-      spatialPool.readOcc.unmap();
-
-      stats.spatialBatches++;
-      stats.spatialTowns += count;
-      stats.spatialMs += performance.now() - t0;
-      return results;
-    });
+      if (!pooled) enc.copyBufferToBuffer(spatialPool.outOcc, 0, spatialPool.readOcc, 0, outBytes);
+    }, (mapped, offsets) => {
+      const decode = (allOcc) => {
+        const results = [];
+        for (let ti = 0; ti < count; ti++) {
+          const jb = townJobs[ti];
+          const grid = new Uint32Array(cellsPerTown);
+          grid.set(allOcc.subarray(ti * cellsPerTown, (ti + 1) * cellsPerTown));
+          results.push({
+            cx: jb.cx, cz: jb.cz, halfSpan: jb.halfSpan, cellM: (jb.halfSpan * 2) / GPU_OCC_GRID_N,
+            n: GPU_OCC_GRID_N, grid,
+          });
+        }
+        stats.spatialBatches++;
+        stats.spatialTowns += count;
+        stats.spatialMs += performance.now() - t0;
+        return results;
+      };
+      if (mapped) return decode(new Uint32Array(mapped, offsets[0], count * cellsPerTown));
+      return (async () => {
+        await spatialPool.readOcc.mapAsync(GPUMapMode.READ, 0, outBytes);
+        const res = decode(new Uint32Array(spatialPool.readOcc.getMappedRange(0, outBytes)));
+        spatialPool.readOcc.unmap();
+        return res;
+      })();
+    }, [{ src: spatialPool.outOcc, bytes: outBytes }]);
   }
 
   // --------------------------------------------------------------------------
@@ -25917,9 +27990,414 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     });
   }
 
+  // --------------------------------------------------------------------------
+  // 12. Persistent GPU-Resident Live Households (Wear, Spoilage, Meals, Demo)
+  // --------------------------------------------------------------------------
+  function loadLiveHouseholds({ hhState, hhPantry, hhCount, townCount, maxTopUp = 4096 }) {
+    const nH = Math.max(1, hhCount | 0);
+    const nT = Math.max(1, townCount | 0);
+    const stateBytes = nH * 32;
+    const pantryBytes = nH * 48;
+    const accBytes = nT * 128;
+    const topBytes = (1 + maxTopUp * 2) * 4;
+
+    livePool.hhState = ensureBuf(device, livePool.hhState, 'live-hh-state', stateBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    livePool.hhPantry = ensureBuf(device, livePool.hhPantry, 'live-hh-pantry', pantryBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    livePool.townAcc = ensureBuf(device, livePool.townAcc, 'live-town-acc', accBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    livePool.topUpOut = ensureBuf(device, livePool.topUpOut, 'live-topup-out', topBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    livePool.readAcc = ensureBuf(device, livePool.readAcc, 'live-read-acc', accBytes, B.MAP_READ | B.COPY_DST);
+    livePool.readTopUp = ensureBuf(device, livePool.readTopUp, 'live-read-topup', topBytes, B.MAP_READ | B.COPY_DST);
+    livePool.readHhState = ensureBuf(device, livePool.readHhState, 'live-read-hhstate', stateBytes, B.MAP_READ | B.COPY_DST);
+    livePool.readHhPantry = ensureBuf(device, livePool.readHhPantry, 'live-read-hhpantry', pantryBytes, B.MAP_READ | B.COPY_DST);
+
+    if (hhState && hhState.byteLength >= stateBytes) {
+      if (ArrayBuffer.isView(hhState)) device.queue.writeBuffer(livePool.hhState, 0, hhState.buffer, hhState.byteOffset, stateBytes);
+      else device.queue.writeBuffer(livePool.hhState, 0, hhState, 0, stateBytes);
+    }
+    if (hhPantry && hhPantry.byteLength >= pantryBytes) {
+      if (ArrayBuffer.isView(hhPantry)) device.queue.writeBuffer(livePool.hhPantry, 0, hhPantry.buffer, hhPantry.byteOffset, pantryBytes);
+      else device.queue.writeBuffer(livePool.hhPantry, 0, hhPantry, 0, pantryBytes);
+    }
+    livePool.hhCount = hhCount | 0;
+    livePool.townCount = townCount | 0;
+    livePool.maxTopUp = maxTopUp | 0;
+    return { hhCount: livePool.hhCount, townCount: livePool.townCount };
+  }
+
+  async function stepLiveHouseholds({ townBuf, townCount, patchBuf = null, patchCount = 0, readShadow = false, activeCount = 0 }) {
+    if (!livePool.hhCount || !townCount || !livePool.hhState || !livePool.hhPantry) {
+      return { acc: new Uint32Array(0), topUpCount: 0, topUp: new Uint32Array(0), state: null, pantry: null };
+    }
+    const t0 = performance.now();
+    const nH = activeCount > 0 ? Math.min(livePool.hhCount, activeCount | 0) : livePool.hhCount;
+    const stateBytes = nH * 32;
+    const pantryBytes = nH * 48;
+    const accBytes = townCount * 128;
+    const topBytes = (1 + livePool.maxTopUp * 2) * 4;
+
+    livePool.towns = ensureBuf(device, livePool.towns, 'live-towns', townBuf.byteLength, B.STORAGE | B.COPY_DST);
+    livePool.townAcc = ensureBuf(device, livePool.townAcc, 'live-town-acc', accBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    livePool.readAcc = ensureBuf(device, livePool.readAcc, 'live-read-acc', accBytes, B.MAP_READ | B.COPY_DST);
+    device.queue.writeBuffer(livePool.towns, 0, townBuf);
+
+    let patchGroup = null;
+    if (patchBuf && patchCount > 0) {
+      const pBytes = patchCount * 96;
+      livePool.patches = ensureBuf(device, livePool.patches, 'live-patches', pBytes, B.STORAGE | B.COPY_DST);
+      device.queue.writeBuffer(livePool.patches, 0, patchBuf, 0, pBytes);
+      patchGroup = device.createBindGroup({
+        layout: livePatchPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 1, resource: { buffer: livePool.hhState, size: stateBytes } },
+          { binding: 2, resource: { buffer: livePool.hhPantry, size: pantryBytes } },
+          { binding: 5, resource: { buffer: livePool.patches, size: pBytes } },
+        ],
+      });
+    }
+
+    const stepGroup = device.createBindGroup({
+      layout: liveStepPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: livePool.towns, size: townBuf.byteLength } },
+        { binding: 1, resource: { buffer: livePool.hhState, size: stateBytes } },
+        { binding: 2, resource: { buffer: livePool.hhPantry, size: pantryBytes } },
+        { binding: 3, resource: { buffer: livePool.townAcc, size: accBytes } },
+        { binding: 4, resource: { buffer: livePool.topUpOut, size: topBytes } },
+      ],
+    });
+
+    const copySpecs = [
+      { src: livePool.townAcc, bytes: accBytes },
+      { src: livePool.topUpOut, bytes: topBytes },
+    ];
+    if (readShadow) {
+      copySpecs.push(
+        { src: livePool.hhState, bytes: stateBytes },
+        { src: livePool.hhPantry, bytes: pantryBytes },
+      );
+    }
+
+    return await dispatchInFrame('liveWorld', (enc, pooled) => {
+      enc.clearBuffer(livePool.townAcc, 0, accBytes);
+      enc.clearBuffer(livePool.topUpOut, 0, 4);
+      const pass = enc.beginComputePass();
+      if (patchGroup) {
+        pass.setPipeline(livePatchPipe);
+        pass.setBindGroup(0, patchGroup);
+        pass.dispatchWorkgroups(Math.ceil(patchCount / 128));
+      }
+      pass.setPipeline(liveStepPipe);
+      pass.setBindGroup(0, stepGroup);
+      pass.dispatchWorkgroups(Math.ceil(nH / 128));
+      pass.end();
+      if (!pooled) {
+        enc.copyBufferToBuffer(livePool.townAcc, 0, livePool.readAcc, 0, accBytes);
+        enc.copyBufferToBuffer(livePool.topUpOut, 0, livePool.readTopUp, 0, topBytes);
+        if (readShadow) {
+          enc.copyBufferToBuffer(livePool.hhState, 0, livePool.readHhState, 0, stateBytes);
+          enc.copyBufferToBuffer(livePool.hhPantry, 0, livePool.readHhPantry, 0, pantryBytes);
+        }
+      }
+    }, (mapped, offsets) => {
+      if (mapped) {
+        const acc = new Uint32Array(mapped.slice(offsets[0], offsets[0] + accBytes));
+        const topRaw = new Uint32Array(mapped, offsets[1], topBytes >>> 2);
+        const topUpCount = Math.min(topRaw[0] >>> 0, livePool.maxTopUp);
+        const topUp = topUpCount > 0 ? topRaw.slice(1, 1 + topUpCount * 2) : new Uint32Array(0);
+        const overflow = (topRaw[0] >>> 0) > livePool.maxTopUp;
+        let state = null, pantry = null;
+        if (readShadow) {
+          state = new Float32Array(mapped.slice(offsets[2], offsets[2] + stateBytes));
+          pantry = new Float32Array(mapped.slice(offsets[3], offsets[3] + pantryBytes));
+        }
+        stats.liveDays++;
+        stats.liveHouseholds += nH;
+        stats.livePatches += patchCount;
+        stats.liveMs += performance.now() - t0;
+        return { acc, topUpCount, topUp, overflow, state, pantry };
+      }
+      return (async () => {
+        const maps = [
+          livePool.readAcc.mapAsync(GPUMapMode.READ, 0, accBytes),
+          livePool.readTopUp.mapAsync(GPUMapMode.READ, 0, topBytes),
+        ];
+        if (readShadow) {
+          maps.push(
+            livePool.readHhState.mapAsync(GPUMapMode.READ, 0, stateBytes),
+            livePool.readHhPantry.mapAsync(GPUMapMode.READ, 0, pantryBytes),
+          );
+        }
+        await Promise.all(maps);
+        const acc = new Uint32Array(livePool.readAcc.getMappedRange(0, accBytes).slice(0));
+        const topRaw = new Uint32Array(livePool.readTopUp.getMappedRange(0, topBytes));
+        const topUpCount = Math.min(topRaw[0] >>> 0, livePool.maxTopUp);
+        const topUp = topUpCount > 0 ? topRaw.slice(1, 1 + topUpCount * 2) : new Uint32Array(0);
+        const overflow = (topRaw[0] >>> 0) > livePool.maxTopUp;
+        livePool.readAcc.unmap();
+        livePool.readTopUp.unmap();
+
+        let state = null, pantry = null;
+        if (readShadow) {
+          state = new Float32Array(livePool.readHhState.getMappedRange(0, stateBytes).slice(0));
+          pantry = new Float32Array(livePool.readHhPantry.getMappedRange(0, pantryBytes).slice(0));
+          livePool.readHhState.unmap();
+          livePool.readHhPantry.unmap();
+        }
+
+        stats.liveDays++;
+        stats.liveHouseholds += nH;
+        stats.livePatches += patchCount;
+        stats.liveMs += performance.now() - t0;
+        return { acc, topUpCount, topUp, overflow, state, pantry };
+      })();
+    }, copySpecs);
+  }
+
+  function applyLivePatchesImmediate(patchBuf, patchCount) {
+    if (!patchBuf || !patchCount || !livePool.hhCount || !livePool.hhState) return;
+    const pBytes = patchCount * 96;
+    const stateBytes = livePool.hhCount * 32;
+    const pantryBytes = livePool.hhCount * 48;
+    livePool.patches = ensureBuf(device, livePool.patches, 'live-patches', pBytes, B.STORAGE | B.COPY_DST);
+    device.queue.writeBuffer(livePool.patches, 0, patchBuf, 0, pBytes);
+    const group = device.createBindGroup({
+      layout: livePatchPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 1, resource: { buffer: livePool.hhState, size: stateBytes } },
+        { binding: 2, resource: { buffer: livePool.hhPantry, size: pantryBytes } },
+        { binding: 5, resource: { buffer: livePool.patches, size: pBytes } },
+      ],
+    });
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(livePatchPipe);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(Math.ceil(patchCount / 128));
+    pass.end();
+    device.queue.submit([enc.finish()]);
+    stats.livePatches += patchCount;
+  }
+
+  async function readLiveHouseholds(startSlot = 0, count = livePool.hhCount) {
+    const n = Math.min(count | 0, livePool.hhCount - (startSlot | 0));
+    if (n <= 0 || !livePool.hhState || !livePool.hhPantry) return { state: new Float32Array(0), pantry: new Float32Array(0) };
+    const stOff = (startSlot | 0) * 32;
+    const paOff = (startSlot | 0) * 48;
+    const stBytes = n * 32;
+    const paBytes = n * 48;
+    livePool.readHhState = ensureBuf(device, livePool.readHhState, 'live-read-hhstate', stBytes, B.MAP_READ | B.COPY_DST);
+    livePool.readHhPantry = ensureBuf(device, livePool.readHhPantry, 'live-read-hhpantry', paBytes, B.MAP_READ | B.COPY_DST);
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(livePool.hhState, stOff, livePool.readHhState, 0, stBytes);
+    enc.copyBufferToBuffer(livePool.hhPantry, paOff, livePool.readHhPantry, 0, paBytes);
+    device.queue.submit([enc.finish()]);
+    await Promise.all([
+      livePool.readHhState.mapAsync(GPUMapMode.READ, 0, stBytes),
+      livePool.readHhPantry.mapAsync(GPUMapMode.READ, 0, paBytes),
+    ]);
+    const state = new Float32Array(livePool.readHhState.getMappedRange(0, stBytes).slice(0));
+    const pantry = new Float32Array(livePool.readHhPantry.getMappedRange(0, paBytes).slice(0));
+    livePool.readHhState.unmap();
+    livePool.readHhPantry.unmap();
+    return { state, pantry };
+  }
+
+  // --------------------------------------------------------------------------
+  // 13. Persistent GPU-Resident Folk, Workforce, Equipment & Craft Unified Pass
+  // --------------------------------------------------------------------------
+  function loadPersistentFolk({ folkBuf, folkCount, townCount, maxActions = 8192 }) {
+    const nF = Math.max(1, folkCount | 0);
+    const nT = Math.max(1, townCount | 0);
+    const fBytes = nF * 48;
+    const histBytes = nT * GPU_MAX_TRADE_BUCKETS * 4;
+    const actBytes = (1 + maxActions * 4) * 4;
+    const estBytes = nT * 2 * 8;
+
+    pFolkPool.folk = ensureBuf(device, pFolkPool.folk, 'pf-folk', fBytes, B.STORAGE | B.COPY_DST);
+    pFolkPool.tradeHist = ensureBuf(device, pFolkPool.tradeHist, 'pf-hist', histBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    pFolkPool.actions = ensureBuf(device, pFolkPool.actions, 'pf-act', actBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    pFolkPool.estateOut = ensureBuf(device, pFolkPool.estateOut, 'pf-est', estBytes, B.STORAGE | B.COPY_SRC);
+    pFolkPool.readHist = ensureBuf(device, pFolkPool.readHist, 'pf-rhist', histBytes, B.MAP_READ | B.COPY_DST);
+    pFolkPool.readActions = ensureBuf(device, pFolkPool.readActions, 'pf-ract', actBytes, B.MAP_READ | B.COPY_DST);
+    pFolkPool.readEstate = ensureBuf(device, pFolkPool.readEstate, 'pf-rest', estBytes, B.MAP_READ | B.COPY_DST);
+
+    if (folkBuf && folkBuf.byteLength >= fBytes) {
+      if (ArrayBuffer.isView(folkBuf)) device.queue.writeBuffer(pFolkPool.folk, 0, folkBuf.buffer, folkBuf.byteOffset, fBytes);
+      else device.queue.writeBuffer(pFolkPool.folk, 0, folkBuf, 0, fBytes);
+    }
+    pFolkPool.folkCount = folkCount | 0;
+    pFolkPool.townCount = townCount | 0;
+    pFolkPool.maxActions = maxActions | 0;
+    return { folkCount: pFolkPool.folkCount, townCount: pFolkPool.townCount };
+  }
+
+  async function stepPersistentFolk({ townBuf, townCount, masterBuf = null, patchBuf = null, patchCount = 0, activeCount = 0 }) {
+    if (!pFolkPool.folkCount || !townCount || !pFolkPool.folk) {
+      return { hist: new Uint32Array(0), actionCount: 0, actions: new Uint32Array(0), estate: new Uint32Array(0), overflow: false };
+    }
+    const t0 = performance.now();
+    const nF = activeCount > 0 ? Math.min(pFolkPool.folkCount, activeCount | 0) : pFolkPool.folkCount;
+    const fBytes = nF * 48;
+    const histBytes = townCount * GPU_MAX_TRADE_BUCKETS * 4;
+    const actBytes = (1 + pFolkPool.maxActions * 4) * 4;
+    const estBytes = townCount * 2 * 8;
+    const mBytes = Math.max(32, masterBuf ? masterBuf.byteLength : 32);
+
+    pFolkPool.towns = ensureBuf(device, pFolkPool.towns, 'pf-towns', townBuf.byteLength, B.STORAGE | B.COPY_DST);
+    pFolkPool.masters = ensureBuf(device, pFolkPool.masters, 'pf-masters', mBytes, B.STORAGE | B.COPY_DST);
+    pFolkPool.tradeHist = ensureBuf(device, pFolkPool.tradeHist, 'pf-hist', histBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    pFolkPool.estateOut = ensureBuf(device, pFolkPool.estateOut, 'pf-est', estBytes, B.STORAGE | B.COPY_SRC);
+    pFolkPool.readHist = ensureBuf(device, pFolkPool.readHist, 'pf-rhist', histBytes, B.MAP_READ | B.COPY_DST);
+    pFolkPool.readEstate = ensureBuf(device, pFolkPool.readEstate, 'pf-rest', estBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(pFolkPool.towns, 0, townBuf);
+    if (masterBuf && masterBuf.byteLength > 0) device.queue.writeBuffer(pFolkPool.masters, 0, masterBuf);
+
+    let patchGroup = null;
+    if (patchBuf && patchCount > 0) {
+      const pBytes = patchCount * 64;
+      pFolkPool.patches = ensureBuf(device, pFolkPool.patches, 'pf-patches', pBytes, B.STORAGE | B.COPY_DST);
+      device.queue.writeBuffer(pFolkPool.patches, 0, patchBuf, 0, pBytes);
+      patchGroup = device.createBindGroup({
+        layout: pFolkPatchPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 1, resource: { buffer: pFolkPool.folk, size: fBytes } },
+          { binding: 6, resource: { buffer: pFolkPool.patches, size: pBytes } },
+        ],
+      });
+    }
+
+    const unifiedGroup = device.createBindGroup({
+      layout: pFolkUnifiedPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: pFolkPool.towns, size: townBuf.byteLength } },
+        { binding: 1, resource: { buffer: pFolkPool.folk, size: fBytes } },
+        { binding: 2, resource: { buffer: pFolkPool.masters, size: mBytes } },
+        { binding: 3, resource: { buffer: pFolkPool.tradeHist, size: histBytes } },
+        { binding: 4, resource: { buffer: pFolkPool.actions, size: actBytes } },
+      ],
+    });
+    const estateGroup = device.createBindGroup({
+      layout: pFolkEstatePipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: pFolkPool.towns, size: townBuf.byteLength } },
+        { binding: 1, resource: { buffer: pFolkPool.folk, size: fBytes } },
+        { binding: 5, resource: { buffer: pFolkPool.estateOut, size: estBytes } },
+      ],
+    });
+
+    const copySpecs = [
+      { src: pFolkPool.tradeHist, bytes: histBytes },
+      { src: pFolkPool.actions, bytes: actBytes },
+      { src: pFolkPool.estateOut, bytes: estBytes },
+    ];
+
+    return await dispatchInFrame('pFolk', (enc, pooled) => {
+      enc.clearBuffer(pFolkPool.tradeHist, 0, histBytes);
+      enc.clearBuffer(pFolkPool.actions, 0, 4);
+      const pass = enc.beginComputePass();
+      if (patchGroup) {
+        pass.setPipeline(pFolkPatchPipe);
+        pass.setBindGroup(0, patchGroup);
+        pass.dispatchWorkgroups(Math.ceil(patchCount / 128));
+      }
+      pass.setPipeline(pFolkUnifiedPipe);
+      pass.setBindGroup(0, unifiedGroup);
+      pass.dispatchWorkgroups(Math.ceil(nF / 128));
+      pass.setPipeline(pFolkEstatePipe);
+      pass.setBindGroup(0, estateGroup);
+      pass.dispatchWorkgroups(townCount * 2);
+      pass.end();
+      if (!pooled) {
+        enc.copyBufferToBuffer(pFolkPool.tradeHist, 0, pFolkPool.readHist, 0, histBytes);
+        enc.copyBufferToBuffer(pFolkPool.actions, 0, pFolkPool.readActions, 0, actBytes);
+        enc.copyBufferToBuffer(pFolkPool.estateOut, 0, pFolkPool.readEstate, 0, estBytes);
+      }
+    }, (mapped, offsets) => {
+      if (mapped) {
+        const hist = new Uint32Array(mapped.slice(offsets[0], offsets[0] + histBytes));
+        const actRaw = new Uint32Array(mapped, offsets[1], actBytes >>> 2);
+        const actionCount = Math.min(actRaw[0] >>> 0, pFolkPool.maxActions);
+        const actions = actionCount > 0 ? actRaw.slice(1, 1 + actionCount * 4) : new Uint32Array(0);
+        const overflow = (actRaw[0] >>> 0) > pFolkPool.maxActions;
+        const estate = new Uint32Array(mapped.slice(offsets[2], offsets[2] + estBytes));
+        stats.pFolkDays++;
+        stats.pFolkCount += nF;
+        stats.pFolkPatches += patchCount;
+        stats.pFolkMs += performance.now() - t0;
+        return { hist, actionCount, actions, estate, overflow };
+      }
+      return (async () => {
+        await Promise.all([
+          pFolkPool.readHist.mapAsync(GPUMapMode.READ, 0, histBytes),
+          pFolkPool.readActions.mapAsync(GPUMapMode.READ, 0, actBytes),
+          pFolkPool.readEstate.mapAsync(GPUMapMode.READ, 0, estBytes),
+        ]);
+        const hist = new Uint32Array(pFolkPool.readHist.getMappedRange(0, histBytes).slice(0));
+        const actRaw = new Uint32Array(pFolkPool.readActions.getMappedRange(0, actBytes));
+        const actionCount = Math.min(actRaw[0] >>> 0, pFolkPool.maxActions);
+        const actions = actionCount > 0 ? actRaw.slice(1, 1 + actionCount * 4) : new Uint32Array(0);
+        const overflow = (actRaw[0] >>> 0) > pFolkPool.maxActions;
+        const estate = new Uint32Array(pFolkPool.readEstate.getMappedRange(0, estBytes).slice(0));
+        pFolkPool.readHist.unmap();
+        pFolkPool.readActions.unmap();
+        pFolkPool.readEstate.unmap();
+
+        stats.pFolkDays++;
+        stats.pFolkCount += nF;
+        stats.pFolkPatches += patchCount;
+        stats.pFolkMs += performance.now() - t0;
+        return { hist, actionCount, actions, estate, overflow };
+      })();
+    }, copySpecs);
+  }
+
+  // --------------------------------------------------------------------------
+  // 14. Batch GPU OBB Site Survey Screener (reads persistent spatialPool.outOcc)
+  // --------------------------------------------------------------------------
+  async function surveyPosesBatch({ townBuf, poseBuf, poseCount }) {
+    if (!poseCount || !spatialPool.outOcc) return new Uint32Array(0);
+    const t0 = performance.now();
+    const outBytes = poseCount * 8;
+    surveyPool.towns = ensureBuf(device, surveyPool.towns, 'sv-towns', townBuf.byteLength, B.STORAGE | B.COPY_DST);
+    surveyPool.poses = ensureBuf(device, surveyPool.poses, 'sv-poses', poseBuf.byteLength, B.STORAGE | B.COPY_DST);
+    surveyPool.out = ensureBuf(device, surveyPool.out, 'sv-out', outBytes, B.STORAGE | B.COPY_SRC);
+    surveyPool.readOut = ensureBuf(device, surveyPool.readOut, 'sv-rout', outBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(surveyPool.towns, 0, townBuf);
+    device.queue.writeBuffer(surveyPool.poses, 0, poseBuf);
+
+    const group = device.createBindGroup({
+      layout: siteSurveyPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: surveyPool.towns, size: townBuf.byteLength } },
+        { binding: 1, resource: { buffer: spatialPool.outOcc } },
+        { binding: 4, resource: { buffer: surveyPool.poses, size: poseBuf.byteLength } },
+        { binding: 5, resource: { buffer: surveyPool.out, size: outBytes } },
+      ],
+    });
+    return await dispatchInFrame('siteSurvey', (enc) => {
+      const pass = enc.beginComputePass();
+      pass.setPipeline(siteSurveyPipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(poseCount / 128));
+      pass.end();
+      enc.copyBufferToBuffer(surveyPool.out, 0, surveyPool.readOut, 0, outBytes);
+    }, async () => {
+      await surveyPool.readOut.mapAsync(GPUMapMode.READ, 0, outBytes);
+      const out = new Uint32Array(surveyPool.readOut.getMappedRange(0, outBytes).slice(0));
+      surveyPool.readOut.unmap();
+      stats.surveyBatches++;
+      stats.surveyPoses += poseCount;
+      stats.surveyMs += performance.now() - t0;
+      return out;
+    });
+  }
+
   function destroy() {
     device.removeEventListener?.('uncapturederror', onError);
-    for (const pool of [lvPool, terrainPool, wallPool, sitePool, econPool, ssspPool, spatialPool, wfPool, equipPool, mealPool, tradePool, craftPool]) {
+    if (frameReadBuf) { try { frameReadBuf.destroy(); } catch {} frameReadBuf = null; frameReadCap = 0; }
+    for (const pool of [lvPool, terrainPool, wallPool, sitePool, econPool, ssspPool, spatialPool, wfPool, equipPool, mealPool, tradePool, craftPool, livePool, pFolkPool, surveyPool]) {
       for (const k of Object.keys(pool)) {
         if (pool[k] && typeof pool[k].destroy === 'function') {
           pool[k].destroy();
@@ -25950,6 +28428,13 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     computeHouseholdMealsBatch,
     computeTradeArbitrageMatrix,
     computeCraftRecruitBatch,
+    loadLiveHouseholds,
+    stepLiveHouseholds,
+    applyLivePatchesImmediate,
+    readLiveHouseholds,
+    loadPersistentFolk,
+    stepPersistentFolk,
+    surveyPosesBatch,
     runDailyFrame,
     destroy,
   };
@@ -25957,15 +28442,16 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
 
 return {
   GPU_SIM_VERSION, GPU_WALLN, GPU_WALL_MAX_NR, GPU_SSSP_MAX_NODES, GPU_OCC_GRID_N, GPU_MAX_TRADE_BUCKETS,
-  GPU_ECON_GOODS, GPU_COIN_SCALE, GPU_UNIT_SCALE,
+  GPU_ECON_GOODS, GPU_LIVE_GOODS, GPU_LIVE_ACC_SCALE, GPU_COIN_SCALE, GPU_UNIT_SCALE,
   LV_FIELD_WGSL, WALL_EVAL_WGSL, WALL_DP_WGSL, SITE_CLEARANCE_WGSL,
   ECONOMY_LEDGER_WGSL, STORAGE_SSSP_WGSL, SPATIAL_FIELD_WGSL, WORKFORCE_DEMO_WGSL,
   WORKFORCE_EQUIP_WGSL, HOUSEHOLD_MEAL_DEMO_WGSL, TRADE_ARBITRAGE_WGSL, CRAFT_RECRUIT_WGSL,
+  LIVE_WORLD_WGSL, PERSISTENT_FOLK_WGSL, SITE_SURVEY_WGSL,
   createFurlongGpuEngine,
 };
 })();
 
-// Production WebGPU Simulation Controller v5 (lives outside W; falls back cleanly to CPU when !navigator.gpu).
+// Production WebGPU Simulation Controller v6 (Persistent GPU-Resident World; falls back cleanly to CPU when !navigator.gpu).
 const GPU_SIM = (() => {
   const wallCache = new WeakMap();       // keyed by s.buildings array
   const ssspCache = new WeakMap();       // keyed by settlement s -> { signature, nodeCount, sourceMap, dist, accessMap, accessKey }
@@ -25995,6 +28481,22 @@ const GPU_SIM = (() => {
   let preparedBuildSig = '';
   let terrainKey = '';
   let lastEconAudit = null;
+
+  const bldgSnapSeeded = new WeakSet();
+  function seedTownBldgs(s) {
+    if (!s || !s.buildings || bldgSnapSeeded.has(s)) return;
+    bldgSnapSeeded.add(s);
+    const B = s.buildings;
+    for (let i = 0; i < B.length; i++) {
+      const b = B[i];
+      if (!b || bldgSnap.has(b)) continue;
+      bldgSnap.set(b, {
+        x: b.x, z: b.z, w: b.w, d: b.d, rot: b.rot, state: b.state, removed: !!b.removed,
+        compound: b.compound, compoundKey: b.compoundKey, tier: b.tier || 0, arch: b.arch,
+        inst: !!b.inst, hill: !!b.hill, rural: !!b.rural,
+      });
+    }
+  }
 
   function bumpBuilding(b) {
     const s = b?.s;
@@ -26037,6 +28539,7 @@ const GPU_SIM = (() => {
   // Geometry key strictly for what SPATIAL_FIELD_WGSL reads (buildings, ruins, walls, citadel, lake).
   // Deliberately excludes non-spatial projects (equipment, in-place tier/use/repair) and other towns!
   function spatialGeomKey(s) {
+    seedTownBldgs(s);
     return (s.buildings ? s.buildings.length : 0) + ':' + (s.ruinCount || 0) + ':' + townBldgRev(s) + ':' +
       (W.wallRevision || 0) + ':' + Math.round(s.wallR || 0) + ':' + (s.wallRad ? s.wallRad.length : 0) + ':' +
       (s.citadel ? 1 : 0) + ':' + (s.lake ? 1 : 0) + ':' + (s._gateTrafficVersion || 0);
@@ -26064,7 +28567,7 @@ const GPU_SIM = (() => {
       (s._gateTrafficVersion || 0) + ':' + (s.walls || 0);
   }
 
-  function wallFingerprint(s, margin, old) {
+  function wallFingerprint(s, margin, old, hope = null) {
     const B = s.buildings || [];
     let h = (2166136261 ^ (margin | 0)) >>> 0;
     const mix = (v) => { h = Math.imul(h ^ (v | 0), 16777619) >>> 0; };
@@ -26103,7 +28606,18 @@ const GPU_SIM = (() => {
       mix(Math.round((f.r || 0) * 4));
       mix(f.wallRad ? f.wallRad.length : 0);
     }
+    const forts = s.forts || [];
+    mix(forts.length);
+    for (let i = 0; i < forts.length; i++) {
+      const k = forts[i];
+      if (!k || k.castle) continue;
+      mix(Math.round((k.x || 0) * 4));
+      mix(Math.round((k.z || 0) * 4));
+      mix(Math.round(((k.w || 0) + (k.d || 0)) * 4));
+    }
     mix(s.lake ? 1 : 0);
+    mix(typeof WALL_DITCH !== 'undefined' ? (WALL_DITCH | 0) : 7);
+    mix(hope && hope.grow > 0 ? (hope.grow | 0) : 0);
     return h >>> 0;
   }
 
@@ -26214,7 +28728,7 @@ const GPU_SIM = (() => {
         if (field) {
           const value = field.y === targetYear && field.n === s.buildings.length && field.scale === scale
             ? field : { y: targetYear, n: s.buildings.length, x0: I.x0, z0: I.z0, cells: I.n, res: field.res, biz: field.biz, scale };
-          LV_BASES.set(s, { key: I.key, base: prior.base, walls, fear, value });
+          LV_BASES.set(s, { key: I.key, base: prior.base, meta: prior.meta, walls, fear, value });
           s._lvf = value;
           lvFastCache.set(s, {
             day: targetDay, yr: targetYear, lvGeoKey: geoKey, bLen: s.buildings.length, ruinCount: s.ruinCount || 0, bRev,
@@ -26231,19 +28745,22 @@ const GPU_SIM = (() => {
         const w = st.kind === 'road' || st.kind === 'mstreet' || st.market ? 1 : st.kind === 'quay' ? 0.9 : 0.55;
         for (const p of resample(st.pts, 5)) streetSamples.push({ x: p.x, z: p.z, hw: st.hw, w });
       }
-      batch.push({ s, I, bRev, geoKey, x0: I.x0, z0: I.z0, n: I.n, J: lvBin(I.J, 32), H: lvBin(I.H, 32), M: I.M, NU: I.NU, streetSamples });
+      const Jbin = lvBin(I.J, 32), Hbin = lvBin(I.H, 32);
+      batch.push({ s, I, bRev, geoKey, x0: I.x0, z0: I.z0, n: I.n, J: Jbin, H: Hbin, M: I.M, NU: I.NU, streetSamples });
     }
     if (!batch.length) return 0;
     const bases = await engine.computeLvFieldBatch(batch);
     for (let idx = 0; idx < batch.length; idx++) {
-      const { s, I, bRev, geoKey } = batch[idx];
+      const { s, I, bRev, geoKey, J: Jbin, H: Hbin } = batch[idx];
       const base = bases[idx];
       const walls = lvWalls(s), fear = nextFear(s);
       const curFear = lvFear(s);
       const field = lvCompose(s, I, base);
       const scale = Math.pow(Math.max(20, s.pop), 0.3);
       const value = { y: targetYear, n: s.buildings.length, x0: I.x0, z0: I.z0, cells: I.n, res: field.res, biz: field.biz, scale };
-      LV_BASES.set(s, { key: I.key, base, walls, fear: curFear, value });
+      const stTailIdx = 5 + 1 + I.J.length * 3 + 1 + I.H.length * 3;
+      const meta = { x0: I.x0, z0: I.z0, n: I.n, Jbin, Hbin, tail: I.key.slice(stTailIdx) };
+      LV_BASES.set(s, { key: I.key, base, meta, walls, fear: curFear, value });
       s._lvf = value;
       if (fear === curFear) {
         lvFastCache.set(s, {
@@ -26257,11 +28774,21 @@ const GPU_SIM = (() => {
     return batch.length;
   }
 
+  function recordLvFast(s, value) {
+    if (!ready || !s || !value) return;
+    lvFastCache.set(s, {
+      day: day(), yr: year(), lvGeoKey: lvTownGeoKey(s), bLen: s.buildings?.length || 0, ruinCount: s.ruinCount || 0,
+      bRev: townLvBldgRev(s), stLen: s.streets?.length || 0, placesLen: s.places?.length || 0, wallRad: s.wallRad,
+      wallR: s.wallR || 0, extentR: s.extentR || 0, radius: s.radius || 0, wallRev: W.wallRevision || 0,
+      fear: lvFear(s), pop: s.pop, value,
+    });
+  }
+
   function fastLvHit(s) {
     if (!ready || !s) return null;
     const rec = lvFastCache.get(s);
     if (!rec) return null;
-    if (rec.day !== day() || rec.yr !== year()) return null;
+    if (rec.yr !== year()) return null;
     if (rec.bLen !== (s.buildings?.length || 0) || rec.ruinCount !== (s.ruinCount || 0) || rec.bRev !== townLvBldgRev(s)) return null;
     if (rec.stLen !== (s.streets?.length || 0) || rec.placesLen !== (s.places?.length || 0)) return null;
     if (rec.wallRad !== s.wallRad || rec.wallR !== (s.wallR || 0) || rec.extentR !== (s.extentR || 0) || rec.radius !== (s.radius || 0) || rec.wallRev !== (W.wallRevision || 0)) return null;
@@ -26433,11 +28960,17 @@ const GPU_SIM = (() => {
       const halfSpan = Math.max(256, Math.ceil((Math.max(s.wallR || 0, s.extentR || s.radius || 120) + 160) / 32) * 32);
       const bldgs = [];
       let hasCompound = false;
+      let bMinX = 1e18, bMaxX = -1e18, bMinZ = 1e18, bMaxZ = -1e18;
       const B = s.buildings || [];
       for (let i = 0; i < B.length; i++) {
         const b = B[i];
         if (b.removed || b.state === 'gone' || b.arch === 'churchyard') continue;
         if (b.compound || b.compoundKey || b.arch === 'cloister' || b.arch === 'court' || b.coveredCourt) hasCompound = true;
+        const br = Math.hypot(b.w || 0, b.d || 0) * 0.5 + 2.0;
+        if (b.x - br < bMinX) bMinX = b.x - br;
+        if (b.x + br > bMaxX) bMaxX = b.x + br;
+        if (b.z - br < bMinZ) bMinZ = b.z - br;
+        if (b.z + br > bMaxZ) bMaxZ = b.z + br;
         bldgs.push(b);
       }
       const rivers = gatherRiversInRadius(s.pos.x, s.pos.z, halfSpan + 40);
@@ -26460,7 +28993,7 @@ const GPU_SIM = (() => {
         walls.push({ x: C.x, z: C.z, minR: Math.max(0, minR), maxR });
       }
       jobs.push({ cx: s.pos.x, cz: s.pos.z, halfSpan, buildings: bldgs, rivers, walls });
-      meta.push({ s, si, geomKey, bRev, bLen: B.length, ruinCount: s.ruinCount || 0, hasCompound, hasLake: !!s.lake, hasCitadel: !!s.citadel });
+      meta.push({ s, si, geomKey, bRev, bLen: B.length, ruinCount: s.ruinCount || 0, hasCompound, hasLake: !!s.lake, hasCitadel: !!s.citadel, hasWall: walls.length > 0, bMinX, bMaxX, bMinZ, bMaxZ });
     }
     if (!jobs.length) return 0;
     const grids = await engine.rasterSpatialFieldBatch(jobs);
@@ -26469,6 +29002,7 @@ const GPU_SIM = (() => {
       spatialCache.set(m.s, {
         ...grids[i], geomKey: m.geomKey, si: m.si, bRev: m.bRev, bLen: m.bLen,
         ruinCount: m.ruinCount, hasCompound: m.hasCompound, hasLake: m.hasLake, hasCitadel: m.hasCitadel,
+        hasWall: m.hasWall, bMinX: m.bMinX, bMaxX: m.bMaxX, bMinZ: m.bMinZ, bMaxZ: m.bMaxZ,
       });
     }
     return grids.length;
@@ -26487,7 +29021,19 @@ const GPU_SIM = (() => {
     if (wc > 3.5) return undefined;
     const gx = Math.floor((x - (sp.cx - sp.halfSpan)) / sp.cellM);
     const gz = Math.floor((z - (sp.cz - sp.halfSpan)) / sp.cellM);
-    if (gx < 1 || gz < 1 || gx >= sp.n - 1 || gz >= sp.n - 1) return undefined;
+    if (gx < 1 || gz < 1 || gx >= sp.n - 1 || gz >= sp.n - 1) {
+      if (!sp.hasWall && (x < sp.bMinX || x > sp.bMaxX || z < sp.bMinZ || z > sp.bMaxZ)) {
+        const ci = toCell(x), cj = toCell(z);
+        if (!W.dom || ci < 1 || cj < 1 || ci >= GRID - 1 || cj >= GRID - 1) return undefined;
+        const si = sp.si;
+        if (W.dom[cIdx(ci, cj)] === si &&
+            W.dom[cIdx(ci - 1, cj - 1)] === si && W.dom[cIdx(ci + 1, cj - 1)] === si &&
+            W.dom[cIdx(ci - 1, cj + 1)] === si && W.dom[cIdx(ci + 1, cj + 1)] === si &&
+            W.dom[cIdx(ci - 1, cj)] === si && W.dom[cIdx(ci + 1, cj)] === si &&
+            W.dom[cIdx(ci, cj - 1)] === si && W.dom[cIdx(ci, cj + 1)] === si) return null;
+      }
+      return undefined;
+    }
     const word = sp.grid[gz * sp.n + gx];
     const clearM = (word & 0xffff) / 1024 - 16.0;
     const flags = word >>> 16;
@@ -26508,6 +29054,33 @@ const GPU_SIM = (() => {
       return 'building';
     }
     return undefined;
+  }
+
+  // Conservative O(1) GPU SDF footprint rejector for layout fits(f, gap) when !allowed && !soft.
+  // Returns true ONLY when the center or a corner of f is strictly inside an existing building OBB or river.
+  function queryFootprintBlocked(s, f, gap) {
+    if (!ready || !s || !f || W.wallRevision) return false;
+    const sp = spatialCache.get(s);
+    if (!sp || sp.hasCompound || sp.bRev !== townBldgRev(s) || sp.bLen !== (s.buildings?.length || 0) || sp.ruinCount !== (s.ruinCount || 0)) return false;
+    const x0 = sp.cx - sp.halfSpan, z0 = sp.cz - sp.halfSpan, invC = 1 / sp.cellM, n = sp.n;
+    const thr = -(sp.cellM * 0.75 + 0.75);
+    const grid = sp.grid;
+    const hitPt = (px, pz) => {
+      const gx = Math.floor((px - x0) * invC);
+      const gz = Math.floor((pz - z0) * invC);
+      if (gx < 1 || gz < 1 || gx >= n - 1 || gz >= n - 1) return false;
+      const word = grid[gz * n + gx];
+      const flags = word >>> 16;
+      if ((flags & 6) === 0) return false;
+      const clearM = (word & 0xffff) / 1024 - 16.0;
+      if (clearM > thr) return false;
+      return ((flags & 4) !== 0 && (flags & 11) === 0) || ((flags & 2) !== 0 && (flags & 13) === 0);
+    };
+    if (hitPt(f.x, f.z)) return true;
+    const hw = f.w * 0.5, hd = f.d * 0.5, c = Math.cos(f.rot), sn = Math.sin(f.rot);
+    const ux = hw * c, uz = -hw * sn, vx = hd * sn, vz = hd * c;
+    return hitPt(f.x + ux + vx, f.z + uz + vz) || hitPt(f.x - ux + vx, f.z - uz + vz) ||
+      hitPt(f.x - ux - vx, f.z - uz - vz) || hitPt(f.x + ux - vx, f.z + uz - vz);
   }
 
   // 4. GPU Estate-Worker Min-Quote Reduction (per-town invalidation, exact match to workers_ + estateKeeperQuote)
@@ -26601,11 +29174,14 @@ const GPU_SIM = (() => {
     return meta.length;
   }
 
+  const pFolkTownStamp = (s) => typeof townFolkStamp === 'function' ? townFolkStamp(s) : (W?._folkRevision || 0);
+
   function getEstateWorker(s, key) {
     if (!ready || !s) return undefined;
     const entry = estateWfCache.get(s);
     if (!entry) return undefined;
-    if (entry.day !== day() || entry.folkRev !== townFolkRev(s) || entry.globalFolkRev !== (W._folkRevision || 0) || entry.folkLen !== (s.folk?.length || 0)) return undefined;
+    const stampOk = entry.stamp !== undefined ? entry.stamp === pFolkTownStamp(s) : (entry.folkRev === townFolkRev(s) && entry.globalFolkRev === (W._folkRevision || 0));
+    if (entry.day !== day() || !stampOk || entry.folkLen !== (s.folk?.length || 0)) return undefined;
     const minFoodPx = FOOD * 360 * Math.min(price(s, 'grain'), price(s, 'fish'), price(s, 'meat'));
     if (entry.maxIncY === 0) {
       if (!(minFoodPx > 0)) return undefined;
@@ -26734,9 +29310,9 @@ const GPU_SIM = (() => {
     if (!ready || !s) return null;
     const rec = equipTradeCache.get(s);
     if (!rec) return null;
-    const gRev = W._folkRevision || 0;
-    if (rec.yr !== year() || rec.folkRev !== townFolkRev(s) || rec.globalFolkRev !== gRev || rec.folkLen !== (s.folk?.length || 0)) return null;
-    if (rec.craftIdx !== null) {
+    const stampOk = rec.stamp !== undefined ? rec.stamp === pFolkTownStamp(s) : (rec.folkRev === townFolkRev(s) && rec.globalFolkRev === (W._folkRevision || 0));
+    if (rec.yr !== year() || !stampOk || rec.folkLen !== (s.folk?.length || 0)) return null;
+    if (rec.craftIdx !== null && rec.craftIdx !== undefined) {
       if (s._craftIndex !== rec.craftIdx) return null;
     } else {
       if (rec.day !== day()) return null;
@@ -26744,7 +29320,1187 @@ const GPU_SIM = (() => {
     return rec.counts;
   }
 
-  function getEquipScreen() { return null; }
+  const pFolkEquipCache = new WeakMap();
+  const pFolkBuilderCache = new WeakMap();
+  const GPU_EQUIP_KEYS = ['heavyPlough', 'horseshoe', 'horseCollar', 'spectacles', 'rudder', 'cog', 'compass', 'portolan', 'carrack'];
+
+  function getEquipScreen(s, avail) {
+    if (!ready || !s || !avail) return null;
+    const rec = pFolkEquipCache.get(s);
+    if (!rec || rec.day !== day() || rec.stamp !== pFolkTownStamp(s) || rec.folkLen !== (s.folk?.length || 0)) return null;
+    let mask = 0;
+    for (let i = 0; i < GPU_EQUIP_KEYS.length; i++) if (avail.has(GPU_EQUIP_KEYS[i])) mask |= (1 << i);
+    if ((mask & ~rec.availMask) !== 0) return null;
+    if (rec.fy !== foodYr()) return null;
+    if (rec.pxTimber !== (s.px?.timber ?? price0(s, 'timber')) || rec.pxTools !== (s.px?.tools ?? price0(s, 'tools')) ||
+        rec.pxCloth !== (s.px?.cloth ?? price0(s, 'cloth')) || rec.pxPaper !== (s.px?.paper ?? price0(s, 'paper'))) return null;
+    if (rec.furlRev !== townFurlRev(s)) return null;
+    if (rec.farmYieldPx !== (s._gYield || 0) * 0.87 * 360 * (s.px?.grain ?? price0(s, 'grain'))) return null;
+    return rec;
+  }
+
+  function getBuilderPool(s) {
+    if (!ready || !s) return null;
+    const rec = pFolkBuilderCache.get(s);
+    if (!rec || rec.day !== day() || rec.stamp !== pFolkTownStamp(s) || rec.folkLen !== (s.folk?.length || 0)) return null;
+    return rec;
+  }
+
+  // =========================================================================
+  // 4g. Persistent GPU-Resident Folk, Workforce, Equipment & Craft Controller
+  //     (PERSISTENT_FOLK_WGSL — GPU_SIM v6)
+  //     Replaces 3 legacy per-day CPU repacking passes with ONE persistent VRAM
+  //     dispatch driven by sparse dirty patches and per-town folk stamps!
+  // =========================================================================
+  let pFolkWorldRef = null;
+  let pFolkCap = 0;
+  let pFolkActive = 0;
+  let pFolkU32 = null;
+  let pFolkF32 = null;
+  let pFolkTownMeta = [];
+  const pFolkAcctMap = new WeakMap();
+  let pFolkNextAcctId = 1;
+  const pFolkAcctId = (a) => {
+    if (!a || typeof a !== 'object') return 0;
+    let id = pFolkAcctMap.get(a);
+    if (!id) { id = pFolkNextAcctId++; pFolkAcctMap.set(a, id); }
+    return id;
+  };
+  const PF_F32_TMP = new Float32Array(1);
+  const PF_U32_TMP = new Uint32Array(PF_F32_TMP.buffer);
+  const pfF32Bits = (v) => { PF_F32_TMP[0] = v; return PF_U32_TMP[0]; };
+
+  function pFolkReset() {
+    pFolkWorldRef = null;
+    pFolkCap = 0;
+    pFolkActive = 0;
+    pFolkU32 = null;
+    pFolkF32 = null;
+    pFolkTownMeta = [];
+  }
+
+  const liveCashUp = new Set();
+  const liveCashDirtyByTown = new Map();
+  const liveCashDirtyGlobal = new Set();
+  const pFolkDirtyPeople = new Set();
+  const craftJmCache = new WeakMap();
+  const townCraftRevMap = new WeakMap();
+  function bumpCraft(s) {
+    if (s) townCraftRevMap.set(s, (townCraftRevMap.get(s) || 0) + 1);
+  }
+  function townCraftRev(s) {
+    return s ? (townCraftRevMap.get(s) || 0) : 0;
+  }
+  let liveCashDirtyLastS = null;
+  let liveCashDirtyLastSet = null;
+  function addDirtyCash(hh) {
+    const s = hh.home || liveHhToSlot.get(hh)?.s;
+    if (s) {
+      if (s === liveCashDirtyLastS) {
+        liveCashDirtyLastSet.add(hh);
+        return;
+      }
+      let set = liveCashDirtyByTown.get(s);
+      if (!set) { set = new Set(); liveCashDirtyByTown.set(s, set); }
+      liveCashDirtyLastS = s;
+      liveCashDirtyLastSet = set;
+      set.add(hh);
+    } else {
+      liveCashDirtyGlobal.add(hh);
+    }
+  }
+  function markCashDirty(hh, up) {
+    if (!ready || !hh) return;
+    addDirtyCash(hh);
+    if (up) liveCashUp.add(hh);
+  }
+  function markCashUp(hh) {
+    if (!ready || !hh) return;
+    addDirtyCash(hh);
+    liveCashUp.add(hh);
+  }
+  function markPersonDirty(p, s) {
+    if (!ready || !p) return;
+    pFolkDirtyPeople.add(p);
+    if (s) bumpCraft(s);
+  }
+  function getCashUpSet() {
+    return liveCashUp;
+  }
+
+  async function preparePersistentFolk(nextDay) {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements) || !W.settlements.length) return 0;
+    const dirtyByTownSnap = liveCashDirtyByTown.size ? new Map(liveCashDirtyByTown) : null;
+    const dirtyGlobalSnap = liveCashDirtyGlobal.size ? new Set(liveCashDirtyGlobal) : null;
+    const dirtyPeopleSnap = pFolkDirtyPeople.size ? new Set(pFolkDirtyPeople) : null;
+    liveCashDirtyByTown.clear();
+    liveCashDirtyLastS = null;
+    liveCashDirtyLastSet = null;
+    liveCashDirtyGlobal.clear();
+    liveCashUp.clear();
+    pFolkDirtyPeople.clear();
+    const S = W.settlements.length;
+    const targetDay = nextDay ?? ((W.clock?.day ?? -1) + 1);
+    const targetYear = Math.floor(targetDay / 360) + 1;
+    const fy = foodYr();
+    const plNow = W._pl || 1;
+    const runCraftGlobal = (targetDay % 7) !== 0 && typeof craftIndex === 'function' && typeof CRAFT_TRADES !== 'undefined';
+
+    // Check if persistent VRAM layout needs (re)allocation
+    let needsAlloc = pFolkWorldRef !== W || pFolkTownMeta.length !== S || !pFolkU32;
+    if (!needsAlloc) {
+      for (let si = 0; si < S; si++) {
+        const s = W.settlements[si];
+        const m = pFolkTownMeta[si];
+        if (!m || m.s !== s || (s?.folk?.length || 0) > m.cap) { needsAlloc = true; break; }
+      }
+    }
+
+    if (needsAlloc) {
+      pFolkReset();
+      pFolkWorldRef = W;
+      let cursor = 0;
+      pFolkTownMeta = new Array(S);
+      for (let si = 0; si < S; si++) {
+        const s = W.settlements[si];
+        const n = s?.folk?.length || 0;
+        const cap = Math.max(256, Math.ceil((n * 1.5 + 64) / 64) * 64);
+        pFolkTownMeta[si] = {
+          s, si, base: cursor, cap, count: 0, stamp: -1, folkLen: -1, yr: -1,
+          nextAwayExpiry: -1, nextAge18Day: -1, nextAge45Day: -1, furlRev: -1, bldgRev: -1, maxIncY: 0,
+          slotToPerson: [], headSlots: [], equipHeadSlots: [], studentSlots: [], carterSlots: [], carters: [],
+          headRecs: new Map(), orderedChecks: [],
+          unknownTrades: null, farmWorkers: null, headCashSnap: null, studentSnap: null,
+        };
+        cursor += cap;
+      }
+      pFolkCap = Math.max(256, cursor);
+      pFolkActive = pFolkCap;
+      pFolkU32 = new Uint32Array(pFolkCap * 12);
+      pFolkF32 = new Float32Array(pFolkU32.buffer);
+    }
+
+    // Build shared town parameters, masters array, and sparse dirty patches
+    const townBuf = new ArrayBuffer(S * 80); // 5 vec4 = 80 B per FolkTown
+    const tu = new Uint32Array(townBuf), tf = new Float32Array(townBuf);
+    const patchSlots = [];
+    const patchMasks = [];
+    const mArr = [];
+    const townMastersInfo = new Array(S);
+    const townEquipInfo = new Array(S);
+    const townJmInfo = new Array(S);
+    const maxActions = Math.max(4096, S * 512);
+
+    // Helper: compute bit-exact record for a folk slot, returning dirty bitmask (1|2|4)
+    const writeSlot = (slot, r0_0, r0_1, r0_2, r0_3, f1_0, f1_1, f1_2, f1_3, r2_0, f2_1, f2_2, r2_3) => {
+      const o = slot * 12;
+      let dm = 0;
+      const u0 = r0_0 >>> 0, u1 = r0_1 >>> 0, u2 = r0_2 >>> 0, u3 = r0_3 >>> 0;
+      if (pFolkU32[o] !== u0 || pFolkU32[o + 1] !== u1 || pFolkU32[o + 2] !== u2 || pFolkU32[o + 3] !== u3) {
+        pFolkU32[o] = u0; pFolkU32[o + 1] = u1; pFolkU32[o + 2] = u2; pFolkU32[o + 3] = u3;
+        dm |= 1;
+      }
+      const b4 = pfF32Bits(f1_0), b5 = pfF32Bits(f1_1), b6 = pfF32Bits(f1_2), b7 = pfF32Bits(f1_3);
+      if (pFolkU32[o + 4] !== b4 || pFolkU32[o + 5] !== b5 || pFolkU32[o + 6] !== b6 || pFolkU32[o + 7] !== b7) {
+        pFolkU32[o + 4] = b4; pFolkU32[o + 5] = b5; pFolkU32[o + 6] = b6; pFolkU32[o + 7] = b7;
+        dm |= 2;
+      }
+      const u8 = r2_0 >>> 0, b9 = pfF32Bits(f2_1), b10 = pfF32Bits(f2_2), u11 = r2_3 >>> 0;
+      if (pFolkU32[o + 8] !== u8 || pFolkU32[o + 9] !== b9 || pFolkU32[o + 10] !== b10 || pFolkU32[o + 11] !== u11) {
+        pFolkU32[o + 8] = u8; pFolkU32[o + 9] = b9; pFolkU32[o + 10] = b10; pFolkU32[o + 11] = u11;
+        dm |= 4;
+      }
+      if (dm && !needsAlloc) { patchSlots.push(slot); patchMasks.push(dm); }
+    };
+
+    const hasTechCap = typeof technologyCapability === 'function' && typeof craftMachineRestriction === 'function';
+    const hasEquip = typeof TECH_EQUIPMENT !== 'undefined';
+
+    for (let si = 0; si < S; si++) {
+      const s = W.settlements[si];
+      const meta = pFolkTownMeta[si];
+      const folk = s?.folk;
+      const folkLen = folk?.length || 0;
+      const to = si * 20;
+
+      if (!s || !folkLen) {
+        tu[to] = meta.base; tu[to + 1] = meta.base; tu[to + 2] = 0; tu[to + 3] = 0;
+        tu[to + 12] = 0; tu[to + 13] = 0; tu[to + 14] = targetDay >>> 0; tu[to + 15] = si >>> 0;
+        tu[to + 16] = 0; tu[to + 17] = 0; tu[to + 18] = 0; tu[to + 19] = 0;
+        continue;
+      }
+
+      const stamp = pFolkTownStamp(s);
+      const furlRev = townFurlRev(s);
+      const bldgRev = townLvBldgRev(s);
+      const minFoodPx = FOOD * 360 * Math.min(price(s, 'grain'), price(s, 'fish'), price(s, 'meat'));
+      const pxTimber = s.px?.timber ?? price0(s, 'timber');
+      const pxTools = s.px?.tools ?? price0(s, 'tools');
+      const pxCloth = s.px?.cloth ?? price0(s, 'cloth');
+      const pxPaper = s.px?.paper ?? price0(s, 'paper');
+      const pxGrain = s.px?.grain ?? price0(s, 'grain');
+      const farmYieldPx = (s._gYield || 0) * 0.87 * 360 * pxGrain;
+
+      // Equipment availability bitmask (cached per town by year, bldgRev, guilds, siege!)
+      const gLen = s.guildIds?.length || 0;
+      const cRev = townCraftRev(s);
+      const tActRev = s._techActorRev || 0;
+      let availMask = 0;
+      if (hasTechCap && hasEquip && !s.siegeBy) {
+        const ac = meta.availCache;
+        if (ac && ac.yr === targetYear && ac.bldgRev === bldgRev && ac.gLen === gLen && ac.tActRev === tActRev && ac.stamp === stamp && ac.d7 === Math.floor(targetDay / 7)) {
+          availMask = ac.mask;
+        } else {
+          for (let k = 0; k < GPU_EQUIP_KEYS.length; k++) {
+            const key = GPU_EQUIP_KEYS[k];
+            if (!craftMachineRestriction(s, key) && technologyCapability(s, key).available) availMask |= (1 << k);
+          }
+          meta.availCache = { yr: targetYear, bldgRev, gLen, tActRev, stamp, d7: Math.floor(targetDay / 7), mask: availMask };
+        }
+      }
+      townEquipInfo[si] = { availMask, fy, pxTimber, pxTools, pxCloth, pxPaper };
+
+      // Build craft masters for this town (cached by cRev, bldgRev, gLen, tc, job, pl, yr, fy — NOT folk stamp!)
+      const masterStart = mArr.length / 8;
+      let masterIds = null, masterPrems = null, masterIncs = null, masterRoster = null, minMasterPrem = Infinity;
+      const masterAcctSet = new Set();
+      const incCache = new Map();
+      const getInc = (tr) => { let v = incCache.get(tr); if (v === undefined) { v = tradeIncome(s, tr); incCache.set(tr, v); } return v; };
+      const masterWorkingAt = (m) => {
+        if (!m || m.dead || m.role || m.outlawCampId || W.settlements[m.si] !== s || (m.away && targetDay < m.away.until)) return false;
+        if (m.estateOffice || m.abbeyJob || m.portHealthJob !== undefined || m.schoolMaster !== undefined || m.tutorMaster !== undefined) return false;
+        if (m.office && m.office !== 'warden') return false;
+        if (m.study && !m.study.closed) return false;
+        if (m.craft?.rank !== 'master' || m.craft.employer != null) return false;
+        if (!craftRoomValid(s, W.bldList?.[m.craft.room], m.tr)) return false;
+        if (targetDay % 7 === 0) return false;
+        if (m.craft.lastWorkDay !== undefined && targetDay - m.craft.lastWorkDay <= 30) return true;
+        if (m.tr === 'smith') { const x = stockOf(s, m).held; return (x.ore || 0) > 0 && (x.char || 0) > 0; }
+        if (m.tr === 'weaver' || m.tr === 'dyer') { const x = stockOf(s, m).held; return (x.wool || 0) > 0; }
+        return false;
+      };
+      if (runCraftGlobal && !s.siegeBy) {
+        const mc = meta.mastersCache;
+        const mcValid = mc && mc.cRev === cRev && mc.bldgRev === bldgRev && mc.gLen === gLen && mc.tActRev === tActRev &&
+          mc.tc === s._tc && mc.job === s._job && mc.pl === plNow && mc.yr === targetYear && mc.fy === fy;
+        if (mcValid) {
+          masterIds = []; masterPrems = []; masterIncs = []; masterRoster = [];
+          const rawM = mc.list;
+          for (let k = 0; k < rawM.length; k++) {
+            const e = rawM[k], m = e.master;
+            if (m.dead || W.settlements[m.si] !== s || m.craft?.rank !== 'master' || m.craft.employer != null || (m.away && targetDay < m.away.until)) continue;
+            if (m.role || m.outlawCampId || m.estateOffice || m.abbeyJob || m.portHealthJob !== undefined || m.schoolMaster !== undefined || m.tutorMaster !== undefined || (m.office && m.office !== 'warden') || (m.study && !m.study.closed)) continue;
+            if (!(m.craft.lastWorkDay !== undefined && targetDay - m.craft.lastWorkDay <= 30)) {
+              if (!masterWorkingAt(m)) continue;
+            }
+            const apps = m.craft.apprentices;
+            let active = 0;
+            if (apps) for (let ai = 0; ai < apps.length; ai++) if (!learningPerson(apps[ai])?.apprentice?.closed) active++;
+            if (active >= e.lim) continue;
+            if (e.prem < minMasterPrem) minMasterPrem = e.prem;
+            masterAcctSet.add(e.acctId);
+            masterIds.push(m.id); masterPrems.push(e.prem); masterIncs.push(e.trInc);
+            masterRoster.push({ tr: e.tr, master: m, account: e.account, active, limit: e.lim, teacherTC: s._tc, premium: e.prem });
+            mArr.push(e.acctId, m.id >>> 0, e.incBits, e.premBits, active >>> 0, e.lim >>> 0, 0, 0);
+          }
+        } else {
+          const I = (s._craftIndex && s._craftIndex.year === targetYear &&
+            (s._craftIndex.localRev !== undefined ? s._craftIndex.localRev === stamp : s._craftIndex.revision === (W._folkRevision || 0)))
+            ? s._craftIndex
+            : (targetYear === year() ? craftIndex(s) : null);
+          if (I) {
+            masterIds = []; masterPrems = []; masterIncs = []; masterRoster = [];
+            const rawM = [];
+            for (const [tr, masters] of I.trades) {
+              if (!CRAFT_TRADES.has(tr)) continue;
+              const g = craftGuild(s, tr);
+              const gLim = g?.ordinances?.apprenticesPerMaster;
+              const trInc = getInc(tr);
+              const incBits = pfF32Bits(trInc);
+              for (let mi = 0; mi < masters.length; mi++) {
+                const master = masters[mi];
+                if (master.tr !== tr || master.craft?.rank !== 'master' || master.craft.employer != null) continue;
+                const bRoom = W.bldList?.[master.craft.room];
+                if (!craftRoomValid(s, bRoom, tr)) continue;
+                const lim = gLim ?? craftRoomCapacity(bRoom);
+                const prem = learningTeacherCost(s, master) * 360 * 0.15;
+                const acctObj = accountOwner(master);
+                const acctId = pFolkAcctId(acctObj);
+                const premBits = pfF32Bits(prem);
+                rawM.push({ master, tr, account: acctObj, lim, prem, premBits, trInc, incBits, acctId });
+                if (!masterWorkingAt(master)) continue;
+                const apps = master.craft.apprentices;
+                let active = 0;
+                if (apps) for (let ai = 0; ai < apps.length; ai++) if (!learningPerson(apps[ai])?.apprentice?.closed) active++;
+                if (active >= lim) continue;
+                if (prem < minMasterPrem) minMasterPrem = prem;
+                masterAcctSet.add(acctId);
+                masterIds.push(master.id); masterPrems.push(prem); masterIncs.push(trInc);
+                masterRoster.push({ tr, master, account: acctObj, active, limit: lim, teacherTC: s._tc, premium: prem });
+                mArr.push(acctId, master.id >>> 0, incBits, premBits, active >>> 0, lim >>> 0, 0, 0);
+              }
+            }
+            meta.mastersCache = { cRev, bldgRev, gLen, tActRev, tc: s._tc, job: s._job, pl: plNow, yr: targetYear, fy, list: rawM };
+          }
+        }
+      }
+      const masterEnd = mArr.length / 8;
+      const runCraft = masterEnd > masterStart;
+      townMastersInfo[si] = runCraft ? { masterIds, masterPrems, masterIncs, roster: masterRoster, bldgRev, cRev, tActRev, pl: plNow } : { empty: true, bldgRev, cRev, tActRev, pl: plNow };
+
+      // Compute per-trade journeyman screen bitmasks (cached by cRev, bldgRev, gLen, tActRev, tc, job, pl — NOT folk stamp!)
+      let runJm = false, jmOpenMask = 0, jmPosIncMask = 0, jmHireMask = 0;
+      if (!s.siegeBy && typeof craftIndex === 'function' && typeof CRAFT_TRADES !== 'undefined' && typeof TRADE_ARCH !== 'undefined') {
+        const jc = meta.jmMaskCache;
+        if (jc && jc.cRev === cRev && jc.bldgRev === bldgRev && jc.gLen === gLen && jc.tActRev === tActRev &&
+          jc.tc === s._tc && jc.job === s._job && jc.pl === plNow && jc.yr === targetYear) {
+          runJm = true;
+          jmOpenMask = jc.openMask;
+          jmPosIncMask = jc.posIncMask;
+          jmHireMask = jc.hireMask;
+          // Only re-check potential hirer masters (tiny list, ~10 masters!) for newly earned takings
+          const potH = jc.potHirers;
+          if (potH && potH.length) {
+            const minHireW = fy / 360;
+            for (let pi = 0; pi < potH.length; pi++) {
+              const e = potH[pi], m = e.m;
+              if ((jmHireMask & e.bit) !== 0) continue;
+              if (m.dead || m.craft?.rank !== 'master' || m.craft.employer != null || (m.away && targetDay < m.away.until)) continue;
+              const hands = 1 + (m.craft.employees?.length || 0);
+              if (hands >= e.cap) continue;
+              const receipts = m.craft.lastWorkDay !== undefined && targetDay - m.craft.lastWorkDay <= 30
+                ? m.craft.takings / Math.max(30, targetDay - m.craft.opened + 1) : 0;
+              if (receipts > minHireW * hands) jmHireMask |= e.bit;
+            }
+          }
+        } else {
+          const Ijm = (s._craftIndex && s._craftIndex.year === targetYear &&
+            (s._craftIndex.localRev !== undefined ? s._craftIndex.localRev === stamp : s._craftIndex.revision === (W._folkRevision || 0)))
+            ? s._craftIndex : (targetYear === year() ? craftIndex(s) : null);
+          if (Ijm) {
+            runJm = true;
+            const openByArch = new Map();
+            const hasOpenFor = (tr) => {
+              if (tr === 'miller') return true;
+              const arch = TRADE_ARCH[tr] || 'shop';
+              let ok = openByArch.get(arch);
+              if (ok !== undefined) return ok;
+              const base = TRADE_ARCH[tr] ? (Ijm.rooms.get(TRADE_ARCH[tr]) || []) : (Ijm.rooms.get('shop') || []);
+              ok = false;
+              for (let bi = 0; bi < base.length; bi++) {
+                const b = base[bi];
+                if (!craftRoomValid(s, b, tr)) continue;
+                let used = 0;
+                if (b.craftMasters) {
+                  for (let ui = 0; ui < b.craftMasters.length; ui++) {
+                    const q = learningPerson(b.craftMasters[ui]);
+                    if (q && !q.dead && q.craft?.rank === 'master' && q.craft.room === b.idx) used++;
+                  }
+                }
+                if (used < craftRoomCapacity(b) && craftRoomOwner(s, b)) { ok = true; break; }
+              }
+              openByArch.set(arch, ok);
+              return ok;
+            };
+            const minHireW = fy / 360;
+            const potHirers = [];
+            for (let k = 0; k < GPU_TRADE_LIST.length; k++) {
+              const tr = GPU_TRADE_LIST[k];
+              if (!CRAFT_TRADES.has(tr)) continue;
+              const bit = (1 << k);
+              const inc = getInc(tr);
+              if (inc > 0) {
+                const g = craftGuild(s, tr);
+                let fine = 0;
+                if (g) {
+                  let liveM = 0;
+                  for (let mi = 0; mi < g.members.length; mi++) if (!learningPerson(g.members[mi])?.dead) liveM++;
+                  fine = craftEntryFine(s, tr, liveM);
+                }
+                if (inc > fine) {
+                  jmPosIncMask |= bit;
+                  if (hasOpenFor(tr)) jmOpenMask |= bit;
+                }
+              }
+              const ms = Ijm.trades.get(tr);
+              if (ms && ms.length) {
+                for (let mi = 0; mi < ms.length; mi++) {
+                  const m = ms[mi];
+                  if (m?.craft?.rank !== 'master' || m.dead || m.outlawCampId) continue;
+                  const b = W.bldList?.[m.craft.room];
+                  if (!craftRoomValid(s, b, tr)) continue;
+                  const cap = craftRoomCapacity(b);
+                  const hands = 1 + (m.craft.employees?.length || 0);
+                  if (hands >= cap) continue;
+                  potHirers.push({ m, bit, cap });
+                  if (!(m.away && targetDay < m.away.until)) {
+                    const receipts = m.craft.lastWorkDay !== undefined && targetDay - m.craft.lastWorkDay <= 30
+                      ? m.craft.takings / Math.max(30, targetDay - m.craft.opened + 1) : 0;
+                    if (receipts > minHireW * hands) jmHireMask |= bit;
+                  }
+                }
+              }
+            }
+            meta.jmMaskCache = { cRev, bldgRev, gLen, tActRev, tc: s._tc, job: s._job, pl: plNow, yr: targetYear, openMask: jmOpenMask, posIncMask: jmPosIncMask, hireMask: jmHireMask, potHirers };
+          }
+        }
+      }
+      townJmInfo[si] = runJm ? { bldgRev, jmOpenMask, jmPosIncMask, jmHireMask, tc: s._tc, job: s._job, pl: plNow } : null;
+
+      // Determine whether this town needs structural slot scan or just fast sparse patching!
+      const needsStruct = needsAlloc || meta.stamp !== stamp || meta.folkLen !== folkLen ||
+        meta.yr !== targetYear || targetDay >= meta.nextAge18Day || targetDay >= meta.nextAge45Day || meta.furlRev !== furlRev;
+
+      if (needsStruct) {
+        // Build tilled farm worker area map + furlong holder set once for this town
+        let furlHeld = null;
+        const farmWorkers = new Map();
+        const fl = s.furl;
+        if (fl && fl.length) {
+          furlHeld = new Set();
+          for (let fi = 0; fi < fl.length; fi++) {
+            const f = fl[fi];
+            if (f.wk != null) furlHeld.add(f.wk);
+            if (f.own != null) furlHeld.add(f.own);
+            if (f.state === LS.TILLED && ARABLE.has(f.kind)) farmWorkers.set(f.wk, (farmWorkers.get(f.wk) || 0) + f.area);
+          }
+        }
+        meta.farmWorkers = farmWorkers;
+        meta.furlHeld = furlHeld;
+        meta.farmYieldPx = farmYieldPx;
+
+        const headSlots = [];
+        const equipHeadSlots = [];
+        const studentSlots = [];
+        const carterSlots = [];
+        const carters = [];
+        const awaySlots = [];
+        const headRecs = new Map();
+        const youngChecks = [];
+        const headChecks = [];
+        const slotToPerson = meta.slotToPerson;
+        slotToPerson.length = folkLen;
+        let nextAge18 = 1e12, nextAge45 = 1e12, maxIncY = 0;
+        let unknownTrades = null;
+
+        for (let i = 0; i < folkLen; i++) {
+          const p = folk[i];
+          const slot = meta.base + i;
+          slotToPerson[i] = p;
+          if (!p || p.dead || p.outlawCampId) {
+            writeSlot(slot, si, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            continue;
+          }
+          const birth = p.b != null ? p.b : p.birthDay;
+          const age = (targetDay - birth) / 360;
+          const h = p._hh;
+          const isHead = h?.head === p;
+          if (isHead && age < 18) {
+            const d18 = Math.ceil(birth + 18 * 360);
+            if (d18 < nextAge18) nextAge18 = d18;
+          }
+          const isHead18 = isHead && age >= 18;
+          if (isHead18 && age < 45 && (p.office === 'master' || p.office === 'clerk' || p.craft?.rank === 'master')) {
+            const d45 = Math.ceil(birth + 45 * 360);
+            if (d45 < nextAge45) nextAge45 = d45;
+          }
+          const isYoung = age >= 14 && age < 24 && !p.trChosen;
+
+          let awayAtTarget = false;
+          if (p.away && targetDay < p.away.until) {
+            awayAtTarget = true;
+            awaySlots.push(slot);
+          }
+
+          const tr = p.tr || '';
+          let trCode = GPU_TRADE_MAP.get(tr);
+          if (trCode === undefined) {
+            trCode = 31;
+            if (isHead18 && tr) {
+              if (!unknownTrades) unknownTrades = {};
+              unknownTrades[tr] = (unknownTrades[tr] || 0) + 1;
+            }
+          }
+
+          const isBuilder = tr === 'mason' || tr === 'carpenter' || tr === 'thatcher';
+          const isCarter = tr === 'carter';
+          const jobHeld = institutionalJobHeld(p);
+          const deadOrRole = !!(p.estateOffice || p.abbeyJob || (p.role && p.abbey == null));
+          const estateGen = !p.role && !jobHeld && !awayAtTarget && age >= 16 && age < 60 && !(furlHeld && furlHeld.has(p.id));
+          const estateFish = estateGen && (tr === 'fisher' || tr === 'boatman');
+          const canWorkBuild = isHead && !p.role && !awayAtTarget && !jobHeld && isBuilder;
+          if (isHead && !p.role && !awayAtTarget && !jobHeld && isCarter) { carterSlots.push(slot); carters.push(p); }
+
+          const hhPop = h?.population?.get(s) || 1;
+          const cash = h?.assets?.w || 0;
+          let incY = 0;
+          if (estateGen) {
+            incY = h?.assets?._incY ?? 0;
+            if (incY > maxIncY) maxIncY = incY;
+          }
+
+          let hasFarm = false, farmArea = 0, cattle2 = false, horse1 = false, age45 = false, masterOrClerk = false, boatOrMerch = false, eqCand = false;
+          let rentAnnual = 0, instMask = 0;
+          if (isHead18) {
+            headSlots.push(slot);
+            farmArea = farmWorkers.get(p.id) || 0;
+            hasFarm = farmArea > 0;
+            const an = herdOf(p, s);
+            const cat = an.cattle || 0, hrs = an.horses || 0;
+            cattle2 = cat >= 2;
+            horse1 = hrs > 0;
+            age45 = age >= 45;
+            masterOrClerk = p.office === 'master' || p.office === 'clerk' || p.craft?.rank === 'master';
+            boatOrMerch = tr === 'boatman' || tr === 'merchant';
+            eqCand = (hasFarm && cattle2) || horse1 || (age45 && masterOrClerk) || (!!s.harbor && boatOrMerch);
+            if (eqCand) {
+              equipHeadSlots.push(slot);
+              const bh = h?.assets?.bh;
+              rentAnnual = cash > hhPop * fy ? Math.max(0, (bh?._rent ?? rentDue(s, p)) - 0.02) : 0;
+              const te = p.techEquipment;
+              if (te) {
+                for (let k = 0; k < GPU_EQUIP_KEYS.length; k++) if (te[GPU_EQUIP_KEYS[k]]?.installed) instMask |= (1 << k);
+              }
+              headRecs.set(p, {
+                mask: 0, cash, cattle: cat, horses: hrs, pop: hhPop,
+                rank: p.craft?.rank, office: p.office, tr: p.tr, eqCand: true,
+              });
+            } else {
+              // Provably ineligible unless cattle reaches >=2, horses > 0, rank/office/tr changes, or age reaches 45.
+              headRecs.set(p, {
+                mask: 0, cash: Infinity, cattle: cat < 2 ? 1 : cat, horses: 0, pop: 0,
+                rank: p.craft?.rank, office: p.office, tr: p.tr, eqCand: false,
+              });
+            }
+          }
+
+          const workingMaster = p.craft?.rank === 'master' && masterWorkingAt(p);
+          const canBeStudent = (isYoung || (isHead && age >= 24 && age < 40 && !workingMaster)) &&
+            !p.role && !awayAtTarget && !jobHeld && !p.estateOffice && !p.abbeyJob && p.portHealthJob === undefined &&
+            p.schoolMaster === undefined && p.tutorMaster === undefined && (!p.office || p.office === 'warden') &&
+            (!p.study || p.study.closed) && age >= 14 && age < 40 && !(p.trChosen && p.craft?.qualified);
+
+          let acctId = 0, spare = 0, hereInc = 0;
+          if (canBeStudent) {
+            studentSlots.push(slot);
+            const head = h?.head || p;
+            const hhA = head?._hh;
+            acctId = pFolkAcctId(accountOwner(head));
+            const hw = hhA ? (hhA.assets?.w || 0) : (head?.w || 0);
+            spare = hw > 0 ? learningSpare(s, head) : 0;
+            hereInc = getInc(p.tr);
+            const item = {
+              p, head, slot, o: slot * 12,
+              headW: hw, headRent: hhA?.assets?.bh?._rent || 0,
+              tr: p.tr, spare, hereInc, bestIdx: 0xffffffff, exactCert: 1,
+            };
+            if (isYoung) youngChecks.push(item);
+            else headChecks.push(item);
+          }
+
+          const isQualJm = isHead18 && !p.role && !awayAtTarget && !jobHeld &&
+            p.craft?.rank === 'journeyman' && p.craft.employer == null && (!p.apprentice || p.apprentice.closed) &&
+            typeof CRAFT_TRADES !== 'undefined' && CRAFT_TRADES.has(tr) &&
+            (!!p.craft.qualified || (p.sk?.[KCr] || 0) >= 0.45);
+          const jmQualified = isQualJm && !!p.craft?.qualified;
+          let jmOwnPot = false;
+          if (isQualJm) {
+            const pbh = h?.assets?.bh;
+            if (pbh && craftRoomValid(s, pbh, tr)) jmOwnPot = true;
+          }
+
+          const tfBits = (trCode & 31) | 32 |
+            (isHead ? 64 : 0) | (isYoung ? 128 : 0) |
+            (hasFarm ? 256 : 0) | (cattle2 ? 512 : 0) | (horse1 ? 1024 : 0) |
+            (age45 ? 2048 : 0) | (masterOrClerk ? 4096 : 0) | (boatOrMerch ? 8192 : 0) |
+            (isBuilder ? 16384 : 0) | (deadOrRole ? 65536 : 0) |
+            (estateGen ? (1 << 17) : 0) | (estateFish ? (1 << 18) : 0) |
+            (p.trChosen ? (1 << 19) : 0) | (p.craft?.qualified ? (1 << 20) : 0) |
+            (workingMaster ? (1 << 21) : 0) | (canBeStudent ? (1 << 22) : 0) |
+            (canWorkBuild ? (1 << 23) : 0) | (isHead18 ? (1 << 24) : 0) |
+            (isQualJm ? (1 << 25) : 0) | (jmOwnPot ? (1 << 26) : 0) | (jmQualified ? (1 << 27) : 0);
+
+          const storePop = (eqCand || estateGen) ? hhPop : 0;
+          const storeCash = eqCand ? cash : 0;
+          writeSlot(slot, si, p.id >>> 0, acctId, tfBits, storePop, storeCash, rentAnnual, incY, instMask, spare, hereInc, pfF32Bits(farmArea * farmYieldPx));
+        }
+
+        // Zero any shrunk tail slots from previous population
+        for (let i = folkLen; i < meta.count; i++) {
+          writeSlot(meta.base + i, si, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        meta.count = folkLen;
+        meta.stamp = stamp;
+        meta.folkLen = folkLen;
+        meta.yr = targetYear;
+        meta.nextAge18Day = nextAge18;
+        meta.nextAge45Day = nextAge45;
+        meta.furlRev = furlRev;
+        meta.bldgRev = bldgRev;
+        meta.maxIncY = maxIncY;
+        meta.headSlots = headSlots;
+        meta.equipHeadSlots = equipHeadSlots;
+        meta.studentSlots = studentSlots;
+        meta.carterSlots = carterSlots;
+        meta.carters = carters;
+        meta.awaySlots = awaySlots;
+        meta.headRecs = headRecs;
+        const allChecks = youngChecks.concat(headChecks);
+        const checksByHh = new Map();
+        const checkByPerson = new Map();
+        for (let ci = 0; ci < allChecks.length; ci++) {
+          const it = allChecks[ci];
+          it.orderIdx = ci;
+          checkByPerson.set(it.p, it);
+          const hhA = it.head?._hh;
+          if (hhA) {
+            let arr = checksByHh.get(hhA);
+            if (!arr) { arr = []; checksByHh.set(hhA, arr); }
+            arr.push(it);
+          }
+        }
+        const equipSlotByHh = new Map();
+        const richEquipSlots = [];
+        for (let ei = 0; ei < equipHeadSlots.length; ei++) {
+          const slot = equipHeadSlots[ei];
+          const p = slotToPerson[slot - meta.base];
+          const h = p?._hh;
+          if (h) equipSlotByHh.set(h, slot);
+          const o = slot * 12;
+          if (pFolkF32[o + 5] > pFolkF32[o + 4] * fy * 0.95) richEquipSlots.push(slot);
+        }
+        const personToSlot = new Map();
+        for (let i = 0; i < folkLen; i++) if (slotToPerson[i]) personToSlot.set(slotToPerson[i], meta.base + i);
+        meta.orderedChecks = allChecks;
+        meta.checksByHh = checksByHh;
+        meta.checkByPerson = checkByPerson;
+        meta.equipSlotByHh = equipSlotByHh;
+        meta.richEquipSlots = richEquipSlots;
+        meta.personToSlot = personToSlot;
+        meta.lastPl = plNow;
+        meta.lastFy = fy;
+        meta.lastTc = s._tc;
+        meta.lastJob = s._job;
+        meta.lastMinPrem = minMasterPrem;
+        meta.lastMasterAccts = masterAcctSet.size ? [...masterAcctSet].sort((a, b) => a - b).join(',') : '';
+        meta.lastCraftRan = runCraft;
+        meta.lastEquipRan = availMask !== 0;
+        meta.prevEquipActive = null;
+        meta.prevCraftHits = null;
+        meta.studentCheckBySlot = null;
+        meta.unknownTrades = unknownTrades;
+      } else {
+        // FAST PATH (11/12 towns!): refresh ONLY expired awaySlots + equip-eligible heads + relevant students!
+        if (meta.awaySlots && meta.awaySlots.length) {
+          const nextAwayList = [];
+          const furlHeld = meta.furlHeld;
+          for (let ai = 0; ai < meta.awaySlots.length; ai++) {
+            const slot = meta.awaySlots[ai];
+            const p = meta.slotToPerson[slot - meta.base];
+            if (!p || p.dead || p.outlawCampId) continue;
+            if (p.away && targetDay < p.away.until) { nextAwayList.push(slot); continue; }
+            const o = slot * 12;
+            const tr = p.tr || '';
+            const birth = p.b != null ? p.b : p.birthDay;
+            const age = (targetDay - birth) / 360;
+            const jobHeld = institutionalJobHeld(p);
+            const estateGen = !p.role && !jobHeld && age >= 16 && age < 60 && !(furlHeld && furlHeld.has(p.id));
+            const estateFish = estateGen && (tr === 'fisher' || tr === 'boatman');
+            const isHead = p._hh?.head === p;
+            const isBuilder = tr === 'mason' || tr === 'carpenter' || tr === 'thatcher';
+            const canWorkBuild = isHead && !p.role && !jobHeld && isBuilder;
+            if (isHead && !p.role && !jobHeld && tr === 'carter' && !meta.carterSlots.includes(slot)) {
+              meta.carterSlots.push(slot);
+              meta.carters.push(p);
+            }
+            const curTf = pFolkU32[o + 3];
+            const newTf = (curTf & ~((1 << 17) | (1 << 18) | (1 << 23))) |
+              (estateGen ? (1 << 17) : 0) | (estateFish ? (1 << 18) : 0) | (canWorkBuild ? (1 << 23) : 0);
+            if (newTf !== curTf) { pFolkU32[o + 3] = newTf; patchSlots.push(slot); patchMasks.push(1); }
+          }
+          meta.awaySlots = nextAwayList;
+        }
+        // Process any individual person craft/trade mutations in this town without full structural rebuild
+        let townDirtyPeople = null;
+        if (dirtyPeopleSnap && meta.personToSlot) {
+          for (const p of dirtyPeopleSnap) {
+            const slot = meta.personToSlot.get(p);
+            if (slot === undefined) continue;
+            if (!townDirtyPeople) townDirtyPeople = [];
+            townDirtyPeople.push(slot);
+            const o = slot * 12;
+            const rec = meta.headRecs.get(p);
+            if (rec) { rec.rank = p.craft?.rank; rec.office = p.office; rec.tr = p.tr; }
+            const curTf = pFolkU32[o + 3];
+            const wm = p.craft?.rank === 'master' && masterWorkingAt(p);
+            const isYoung = (curTf & 128) !== 0;
+            const isHead = (curTf & 64) !== 0;
+            const jobHeld = institutionalJobHeld(p);
+            const birth = p.b != null ? p.b : p.birthDay;
+            const age = (targetDay - birth) / 360;
+            const awayAtTarget = !!(p.away && targetDay < p.away.until);
+            const canSt = (isYoung || (isHead && age >= 24 && age < 40 && !wm)) &&
+              !p.role && !awayAtTarget && !jobHeld && !p.estateOffice && !p.abbeyJob && p.portHealthJob === undefined &&
+              p.schoolMaster === undefined && p.tutorMaster === undefined && (!p.office || p.office === 'warden') &&
+              (!p.study || p.study.closed) && age >= 14 && age < 40 && !(p.trChosen && p.craft?.qualified);
+            const mOrC = p.office === 'master' || p.office === 'clerk' || p.craft?.rank === 'master';
+            const tr = p.tr || '';
+            const trCode = GPU_TRADE_MAP.get(tr) ?? 31;
+            const isHead18 = (curTf & (1 << 24)) !== 0;
+            const isQualJm = isHead18 && !p.role && !awayAtTarget && !jobHeld &&
+              p.craft?.rank === 'journeyman' && p.craft.employer == null && (!p.apprentice || p.apprentice.closed) &&
+              typeof CRAFT_TRADES !== 'undefined' && CRAFT_TRADES.has(tr) &&
+              (!!p.craft.qualified || (p.sk?.[KCr] || 0) >= 0.45);
+            const jmQualified = isQualJm && !!p.craft?.qualified;
+            let jmOwnPot = false;
+            if (isQualJm) {
+              const pbh = p._hh?.assets?.bh;
+              if (pbh && craftRoomValid(s, pbh, tr)) jmOwnPot = true;
+            }
+            const newTf = (curTf & ~(31 | 4096 | (1 << 19) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 25) | (1 << 26) | (1 << 27))) |
+              (trCode & 31) | (mOrC ? 4096 : 0) |
+              (p.trChosen ? (1 << 19) : 0) | (p.craft?.qualified ? (1 << 20) : 0) |
+              (wm ? (1 << 21) : 0) | (canSt ? (1 << 22) : 0) |
+              (isQualJm ? (1 << 25) : 0) | (jmOwnPot ? (1 << 26) : 0) | (jmQualified ? (1 << 27) : 0);
+            if (newTf !== curTf) { pFolkU32[o + 3] = newTf; patchSlots.push(slot); patchMasks.push(1); }
+          }
+        }
+        const townDirtyCash = dirtyByTownSnap ? dirtyByTownSnap.get(s) : null;
+        if (availMask !== 0) {
+          // On day after livestock (19) or town market day, re-check heads for newly acquired horses/2+ cattle.
+          const animalRefresh = (availMask & 7) !== 0 && ((targetDay % 30) === 19 || ((targetDay - 1 + si * 11) % 30) === 0);
+          if (animalRefresh) {
+            const heads = meta.headSlots;
+            const eqSlots = meta.equipHeadSlots;
+            for (let hi = 0; hi < heads.length; hi++) {
+              const slot = heads[hi];
+              const p = meta.slotToPerson[slot - meta.base];
+              if (!p) continue;
+              const rec = meta.headRecs.get(p);
+              if (!rec || rec.eqCand) continue;
+              const an = herdOf(p, s);
+              const cat = an.cattle || 0, hrs = an.horses || 0;
+              if (hrs > 0 || (cat >= 2 && meta.farmWorkers?.has(p.id))) {
+                rec.eqCand = true;
+                rec.cattle = cat; rec.horses = hrs;
+                eqSlots.push(slot);
+                if (p._hh && meta.equipSlotByHh) meta.equipSlotByHh.set(p._hh, slot);
+                const o = slot * 12;
+                const curTf = pFolkU32[o + 3];
+                const newTf = (curTf & ~(512 | 1024)) | (cat >= 2 ? 512 : 0) | (hrs > 0 ? 1024 : 0);
+                if (newTf !== curTf) { pFolkU32[o + 3] = newTf; patchSlots.push(slot); patchMasks.push(1); }
+              }
+            }
+          }
+          const eqHeads = meta.equipHeadSlots;
+          const fyChanged = meta.farmYieldPx !== farmYieldPx;
+          if (fyChanged) meta.farmYieldPx = farmYieldPx;
+          const sparseEqOk = !animalRefresh && !fyChanged && meta.lastEquipRan && meta.lastFy === fy && meta.lastPl === plNow && meta.equipSlotByHh && meta.richEquipSlots;
+          let eqScan = eqHeads;
+          if (sparseEqOk) {
+            const setEq = new Set(meta.richEquipSlots);
+            if (townDirtyCash) {
+              for (const hh of townDirtyCash) {
+                const sl = meta.equipSlotByHh.get(hh);
+                if (sl !== undefined) setEq.add(sl);
+              }
+            }
+            if (dirtyGlobalSnap) {
+              for (const hh of dirtyGlobalSnap) {
+                const sl = meta.equipSlotByHh.get(hh);
+                if (sl !== undefined) setEq.add(sl);
+              }
+            }
+            if (townDirtyPeople) {
+              for (let k = 0; k < townDirtyPeople.length; k++) {
+                const sl = townDirtyPeople[k];
+                const p = meta.slotToPerson[sl - meta.base];
+                if (p?._hh && meta.equipSlotByHh.get(p._hh) === sl) setEq.add(sl);
+              }
+            }
+            eqScan = [...setEq];
+          }
+          const nextRich = sparseEqOk ? [] : null;
+          for (let hi = 0; hi < eqScan.length; hi++) {
+            const slot = eqScan[hi];
+            const p = meta.slotToPerson[slot - meta.base];
+            if (!p) continue;
+            const o = slot * 12;
+            const h = p._hh;
+            const cash = h?.assets?.w || 0;
+            const hhPop = h?.population?.get(s) || 1;
+            const oldCash = pFolkF32[o + 5];
+            const minNeed = Math.max(1, hhPop) * fy;
+            if (nextRich && cash > minNeed * 0.95) nextRich.push(slot);
+            const rec = meta.headRecs.get(p);
+            if (rec) { rec.cash = cash; rec.pop = hhPop; rec.rank = p.craft?.rank; rec.office = p.office; rec.tr = p.tr; }
+            let dm = 0;
+            if (fyChanged && (pFolkU32[o + 3] & 256)) {
+              const b11 = pfF32Bits((meta.farmWorkers?.get(p.id) || 0) * farmYieldPx);
+              if (pFolkU32[o + 11] !== b11) { pFolkU32[o + 11] = b11; dm |= 4; }
+            }
+            if (cash <= minNeed && oldCash <= minNeed) {
+              if (dm) { patchSlots.push(slot); patchMasks.push(dm); }
+              continue;
+            }
+            const bh = h?.assets?.bh;
+            const rentAnnual = Math.max(0, (bh?._rent ?? rentDue(s, p)) - 0.02);
+            const te = p.techEquipment;
+            let instMask = 0;
+            if (te) for (let k = 0; k < GPU_EQUIP_KEYS.length; k++) if (te[GPU_EQUIP_KEYS[k]]?.installed) instMask |= (1 << k);
+            const b4 = pfF32Bits(hhPop), b5 = pfF32Bits(cash), b6 = pfF32Bits(rentAnnual);
+            if (pFolkU32[o + 4] !== b4 || pFolkU32[o + 5] !== b5 || pFolkU32[o + 6] !== b6) {
+              pFolkU32[o + 4] = b4; pFolkU32[o + 5] = b5; pFolkU32[o + 6] = b6;
+              dm |= 2;
+            }
+            if (pFolkU32[o + 8] !== (instMask >>> 0)) {
+              pFolkU32[o + 8] = instMask >>> 0;
+              dm |= 4;
+            }
+            if (availMask & 7) {
+              const an = herdOf(p, s);
+              const cat = an.cattle || 0, hrs = an.horses || 0;
+              if (rec) { rec.cattle = cat; rec.horses = hrs; }
+              const curTf = pFolkU32[o + 3];
+              const newTf = (curTf & ~(512 | 1024)) | (cat >= 2 ? 512 : 0) | (hrs > 0 ? 1024 : 0);
+              if (newTf !== curTf) { pFolkU32[o + 3] = newTf; dm |= 1; }
+            }
+            if (dm) { patchSlots.push(slot); patchMasks.push(dm); }
+          }
+          if (nextRich) meta.richEquipSlots = nextRich;
+          else {
+            const nr = [];
+            for (let hi = 0; hi < eqHeads.length; hi++) {
+              const sl = eqHeads[hi], o = sl * 12;
+              if (pFolkF32[o + 5] > pFolkF32[o + 4] * fy * 0.95) nr.push(sl);
+            }
+            meta.richEquipSlots = nr;
+          }
+        }
+        const curMasterAccts = masterAcctSet.size ? [...masterAcctSet].sort((a, b) => a - b).join(',') : '';
+        if (!runCraft) {
+          // Preserve dirty cash across Sundays so Monday stays on sparseCrOk instead of full-scanning all students!
+          if (meta.lastCraftRan && meta.checksByHh) {
+            if (!meta.pendingCrDirtyHh) meta.pendingCrDirtyHh = new Set();
+            if (townDirtyCash) for (const hh of townDirtyCash) meta.pendingCrDirtyHh.add(hh);
+            if (dirtyGlobalSnap) for (const hh of dirtyGlobalSnap) meta.pendingCrDirtyHh.add(hh);
+            if (townDirtyPeople) {
+              if (!meta.pendingCrDirtyPeople) meta.pendingCrDirtyPeople = new Set();
+              for (let k = 0; k < townDirtyPeople.length; k++) meta.pendingCrDirtyPeople.add(townDirtyPeople[k]);
+            }
+          }
+        } else {
+          const checks = meta.orderedChecks;
+          const sparseCrOk = meta.lastCraftRan && meta.lastTc === s._tc && meta.lastJob === s._job &&
+            meta.lastPl === plNow && meta.lastFy === fy && meta.lastMinPrem <= minMasterPrem &&
+            meta.lastMasterAccts === curMasterAccts && meta.checksByHh;
+          let crScan = checks;
+          if (sparseCrOk) {
+            const setCr = new Set();
+            if (townDirtyCash) {
+              for (const hh of townDirtyCash) {
+                const arr = meta.checksByHh.get(hh);
+                if (arr) for (let k = 0; k < arr.length; k++) setCr.add(arr[k]);
+              }
+            }
+            if (meta.pendingCrDirtyHh && meta.pendingCrDirtyHh.size) {
+              for (const hh of meta.pendingCrDirtyHh) {
+                const arr = meta.checksByHh.get(hh);
+                if (arr) for (let k = 0; k < arr.length; k++) setCr.add(arr[k]);
+              }
+            }
+            if (dirtyGlobalSnap) {
+              for (const hh of dirtyGlobalSnap) {
+                const arr = meta.checksByHh.get(hh);
+                if (arr) for (let k = 0; k < arr.length; k++) setCr.add(arr[k]);
+              }
+            }
+            if (townDirtyPeople && meta.checkByPerson) {
+              for (let k = 0; k < townDirtyPeople.length; k++) {
+                const p = meta.slotToPerson[townDirtyPeople[k] - meta.base];
+                const it = meta.checkByPerson.get(p);
+                if (it) setCr.add(it);
+              }
+            }
+            if (meta.pendingCrDirtyPeople && meta.pendingCrDirtyPeople.size && meta.checkByPerson) {
+              for (const sl of meta.pendingCrDirtyPeople) {
+                const p = meta.slotToPerson[sl - meta.base];
+                const it = meta.checkByPerson.get(p);
+                if (it) setCr.add(it);
+              }
+            }
+            crScan = [...setCr];
+          }
+          if (meta.pendingCrDirtyHh) meta.pendingCrDirtyHh.clear();
+          if (meta.pendingCrDirtyPeople) meta.pendingCrDirtyPeople.clear();
+          const fMoCr = fy / 12;
+          for (let ci = 0; ci < crScan.length; ci++) {
+            const item = crScan[ci];
+            const p = item.p;
+            const slot = item.slot;
+            const o = item.o;
+            const head = p._hh?.head || p;
+            const hhA = head?._hh;
+            const hw = hhA ? (hhA.assets?.w || 0) : (head?.w || 0);
+            const hPop = Math.max(1, hhA?.population?.get(s) || 1);
+            const oldSpare = pFolkF32[o + 9];
+            const homeMatch = masterAcctSet.has(pFolkU32[o + 2]);
+            const canAfford = (hw - hPop * fMoCr) >= minMasterPrem || oldSpare >= minMasterPrem - 1 || homeMatch;
+            const curTf = pFolkU32[o + 3];
+            // Fast path: non-master, unaffordable before & after, unchanged trChosen/qualified -> zero GPU patch needed!
+            if (!canAfford && oldSpare === 0 && p.craft?.rank !== 'master' && (curTf & (1 << 21)) === 0 &&
+                !!p.trChosen === ((curTf & (1 << 19)) !== 0) && !!p.craft?.qualified === ((curTf & (1 << 20)) !== 0)) {
+              item.head = head;
+              item.headW = hw;
+              item.headRent = hhA?.assets?.bh?._rent || 0;
+              item.tr = p.tr;
+              continue;
+            }
+            const wm = p.craft?.rank === 'master' && masterWorkingAt(p);
+            const elig = !(p.trChosen && p.craft?.qualified) && !(wm && (curTf & 128) === 0);
+            const newTf = (curTf & ~((1 << 19) | (1 << 20) | (1 << 21) | (1 << 22))) |
+              (p.trChosen ? (1 << 19) : 0) | (p.craft?.qualified ? (1 << 20) : 0) |
+              (wm ? (1 << 21) : 0) | (elig ? (1 << 22) : 0);
+            let dm = 0;
+            if (newTf !== curTf) { pFolkU32[o + 3] = newTf; dm |= 1; }
+            item.head = head;
+            item.headW = hw;
+            item.headRent = hhA?.assets?.bh?._rent || 0;
+            item.tr = p.tr;
+            if (canAfford) {
+              const spare = hw > 0 ? learningSpare(s, head) : 0;
+              const hereInc = getInc(p.tr);
+              const b9 = pfF32Bits(spare), b10 = pfF32Bits(hereInc);
+              if (pFolkU32[o + 9] !== b9 || pFolkU32[o + 10] !== b10) {
+                pFolkU32[o + 9] = b9; pFolkU32[o + 10] = b10;
+                dm |= 4;
+              }
+              item.spare = pFolkF32[o + 9];
+              item.hereInc = pFolkF32[o + 10];
+            } else if (oldSpare > 0) {
+              pFolkU32[o + 9] = 0;
+              item.spare = 0;
+              dm |= 4;
+            }
+            if (dm) { patchSlots.push(slot); patchMasks.push(dm); }
+          }
+          meta.lastPl = plNow;
+          meta.lastFy = fy;
+          meta.lastTc = s._tc;
+          meta.lastJob = s._job;
+          meta.lastMinPrem = minMasterPrem;
+          meta.lastMasterAccts = curMasterAccts;
+          meta.lastCraftRan = true;
+        }
+        if (!runCraft) {
+          meta.lastPl = plNow;
+          meta.lastFy = fy;
+          meta.lastTc = s._tc;
+          meta.lastJob = s._job;
+        }
+        meta.lastEquipRan = availMask !== 0;
+      }
+
+      const tFlags = (s.harbor ? 1 : 0) | (runCraft ? 2 : 0) | (availMask ? 4 : 0) | 8 | (runJm ? 16 : 0);
+      tu[to + 0] = meta.base >>> 0;
+      tu[to + 1] = (meta.base + folkLen) >>> 0;
+      tu[to + 2] = availMask >>> 0;
+      tu[to + 3] = tFlags >>> 0;
+      tf[to + 4] = fy; tf[to + 5] = pxTimber; tf[to + 6] = pxTools; tf[to + 7] = pxCloth;
+      tf[to + 8] = pxPaper; tf[to + 9] = minFoodPx; tf[to + 10] = plNow; tf[to + 11] = maxActions;
+      tu[to + 12] = masterStart >>> 0; tu[to + 13] = masterEnd >>> 0; tu[to + 14] = targetDay >>> 0; tu[to + 15] = si >>> 0;
+      tu[to + 16] = jmOpenMask >>> 0; tu[to + 17] = jmPosIncMask >>> 0; tu[to + 18] = jmHireMask >>> 0; tu[to + 19] = 0;
+    }
+
+    if (needsAlloc) {
+      engine.loadPersistentFolk({ folkBuf: pFolkU32, folkCount: pFolkCap, townCount: S, maxActions });
+    }
+
+    let patchBuf = null;
+    if (!needsAlloc && patchSlots.length) {
+      patchBuf = new ArrayBuffer(patchSlots.length * 64);
+      const pu = new Uint32Array(patchBuf);
+      for (let i = 0; i < patchSlots.length; i++) {
+        const slot = patchSlots[i], dm = patchMasks[i], po = i * 16, o = slot * 12;
+        pu[po] = slot >>> 0; pu[po + 1] = dm >>> 0; pu[po + 2] = 0; pu[po + 3] = 0;
+        for (let k = 0; k < 12; k++) pu[po + 4 + k] = pFolkU32[o + k];
+      }
+    }
+
+    let masterBuf = null;
+    if (mArr.length) {
+      masterBuf = new Uint32Array(mArr).buffer;
+    }
+
+    const res = await engine.stepPersistentFolk({
+      townBuf, townCount: S, masterBuf,
+      patchBuf, patchCount: patchBuf ? patchSlots.length : 0,
+      activeCount: pFolkActive,
+    });
+
+    // Partition & deterministically sort compacted GPU actions by (kind, townIdx, folkSlot)!
+    const equipByTown = Array.from({ length: S }, () => []);
+    const craftByTown = Array.from({ length: S }, () => []);
+    const buildByTown = Array.from({ length: S }, () => []);
+    const jmByTown = Array.from({ length: S }, () => []);
+    if (!res.overflow && res.actionCount > 0) {
+      const A = res.actions;
+      for (let i = 0; i < res.actionCount; i++) {
+        const kind = A[i * 4], ti = A[i * 4 + 1], slot = A[i * 4 + 2], payload = A[i * 4 + 3];
+        if (ti >= S) continue;
+        if (kind === 1) equipByTown[ti].push([slot, payload]);
+        else if (kind === 2) craftByTown[ti].push([slot, payload]);
+        else if (kind === 3) buildByTown[ti].push(slot);
+        else if (kind === 4) jmByTown[ti].push(slot);
+      }
+    }
+
+    const B = FURLONG_GPU_ENGINE.GPU_MAX_TRADE_BUCKETS;
+    for (let si = 0; si < S; si++) {
+      const s = W.settlements[si];
+      const meta = pFolkTownMeta[si];
+      if (!s || !meta || !meta.count) continue;
+      const stamp = meta.stamp, folkLen = meta.folkLen;
+
+      // 1. Trade histogram -> equipTradeCache
+      const counts = meta.unknownTrades ? { ...meta.unknownTrades } : {};
+      const hBase = si * B;
+      for (let k = 0; k < GPU_TRADE_LIST.length; k++) {
+        const c = res.hist[hBase + k];
+        if (c > 0) counts[GPU_TRADE_LIST[k]] = c;
+      }
+      equipTradeCache.set(s, {
+        day: targetDay, stamp, yr: targetYear, folkLen, craftIdx: null,
+        counts, builderCount: res.hist[hBase + B - 1],
+      });
+
+      // 2. Estate worker argmin -> estateWfCache
+      const genIdRaw = res.estate[si * 4], fishIdRaw = res.estate[si * 4 + 2];
+      const minFoodPx = FOOD * 360 * Math.min(price(s, 'grain'), price(s, 'fish'), price(s, 'meat'));
+      estateWfCache.set(s, {
+        day: targetDay, stamp, folkLen, foodYearPx: minFoodPx, maxIncY: meta.maxIncY,
+        generalId: genIdRaw === 0xffffffff ? -1 : genIdRaw,
+        fishId: fishIdRaw === 0xffffffff ? -1 : fishIdRaw,
+      });
+
+      if (!res.overflow) {
+        // 3. Builder & carter pools -> pFolkBuilderCache (sorted by folkSlot for 100% determinism)
+        const bSlots = buildByTown[si];
+        if (bSlots.length > 1) bSlots.sort((a, b) => a - b);
+        const builders = new Array(bSlots.length);
+        for (let i = 0; i < bSlots.length; i++) builders[i] = meta.slotToPerson[bSlots[i] - meta.base];
+        pFolkBuilderCache.set(s, { day: targetDay, stamp, folkLen, builders, carters: meta.carters });
+
+        // 4. Equipment affordability + farm-profitability screen -> pFolkEquipCache (zero per-day object allocation!)
+        const eqInfo = townEquipInfo[si];
+        if (eqInfo && eqInfo.availMask) {
+          const byHead = meta.headRecs;
+          // Reset previous active masks to 0, then mark ONLY the sparse GPU hits!
+          const prevAct = meta.prevEquipActive;
+          if (prevAct && prevAct.length) {
+            for (let i = 0; i < prevAct.length; i++) {
+              const r = byHead.get(prevAct[i]);
+              if (r) r.mask = 0;
+            }
+            prevAct.length = 0;
+          }
+          const act = prevAct || (meta.prevEquipActive = []);
+          const eqList = equipByTown[si];
+          if (eqList.length > 1) eqList.sort((a, b) => a[0] - b[0]);
+          for (let i = 0; i < eqList.length; i++) {
+            const p = meta.slotToPerson[eqList[i][0] - meta.base];
+            if (!p) continue;
+            const r = byHead.get(p);
+            if (r) { r.mask = eqList[i][1]; act.push(p); }
+          }
+          pFolkEquipCache.set(s, {
+            day: targetDay, stamp, folkLen, ...eqInfo, byHead,
+            activeHeads: act,
+            furlRev: townFurlRev(s),
+            farmYieldPx: meta.farmYieldPx,
+            cattleTotal: s.stores?.cattle || 0,
+            horsesTotal: s.stores?.horses || 0,
+          });
+        }
+
+        // 5. Craft recruitment compacted matches -> craftRecruitCache (in-place update, zero alloc!)
+        const cmInfo = townMastersInfo[si];
+        if (cmInfo && !cmInfo.empty) {
+          const checks = meta.orderedChecks;
+          const prevCraft = meta.prevCraftHits;
+          if (prevCraft && prevCraft.length) {
+            for (let i = 0; i < prevCraft.length; i++) {
+              const it = prevCraft[i];
+              it.bestIdx = 0xffffffff;
+              it.exactCert = 1;
+            }
+            prevCraft.length = 0;
+          }
+          const cList = craftByTown[si];
+          const hits = prevCraft || (meta.prevCraftHits = []);
+          if (cList.length) {
+            let bySlot = meta.studentCheckBySlot;
+            if (!bySlot || meta.studentCheckStamp !== stamp) {
+              bySlot = new Map();
+              for (let i = 0; i < checks.length; i++) bySlot.set(checks[i].slot, checks[i]);
+              meta.studentCheckBySlot = bySlot;
+              meta.studentCheckStamp = stamp;
+            }
+            for (let i = 0; i < cList.length; i++) {
+              const slot = cList[i][0], payload = cList[i][1];
+              const it = bySlot.get(slot);
+              if (it) {
+                it.bestIdx = (payload >>> 1) === 0x7fffffff ? 0xffffffff : (payload >>> 1);
+                it.exactCert = payload & 1;
+                hits.push(it);
+              }
+            }
+            if (hits.length > 1) hits.sort((a, b) => a.orderIdx - b.orderIdx);
+          }
+          craftRecruitCache.set(s, {
+            day: targetDay, stamp, folkLen, pl: cmInfo.pl, bldgRev: cmInfo.bldgRev, cRev: cmInfo.cRev, tActRev: cmInfo.tActRev,
+            tc: s._tc, job: s._job,
+            roster: cmInfo.roster,
+            masterIds: cmInfo.masterIds, masterPrems: cmInfo.masterPrems, masterIncs: cmInfo.masterIncs,
+            orderedChecks: checks, checksByHh: meta.checksByHh, activeHits: hits, matchCount: cList.length,
+          });
+        } else if (targetDay % 7 !== 0) {
+          craftRecruitCache.set(s, {
+            day: targetDay, stamp, folkLen, pl: plNow, bldgRev: cmInfo ? cmInfo.bldgRev : townLvBldgRev(s),
+            cRev: cmInfo ? cmInfo.cRev : townCraftRev(s), tActRev: cmInfo ? cmInfo.tActRev : (s._techActorRev || 0),
+            tc: s._tc, job: s._job,
+            roster: [],
+            masterIds: [], masterPrems: [], masterIncs: [],
+            orderedChecks: [], checksByHh: null, activeHits: [], matchCount: 0,
+          });
+        }
+        // 6. Qualified journeyman candidates -> craftJmCache (sorted by folkSlot for 100% determinism)
+        const jmInfo = townJmInfo[si];
+        if (jmInfo) {
+          const jSlots = jmByTown[si];
+          if (jSlots.length > 1) jSlots.sort((a, b) => a - b);
+          const list = new Array(jSlots.length);
+          for (let i = 0; i < jSlots.length; i++) list[i] = meta.slotToPerson[jSlots[i] - meta.base];
+          craftJmCache.set(s, {
+            day: targetDay, stamp, folkLen,
+            bldgRev: jmInfo.bldgRev, tc: jmInfo.tc, job: jmInfo.job, pl: jmInfo.pl,
+            openMask: jmInfo.jmOpenMask, hireMask: jmInfo.jmHireMask,
+            list,
+          });
+        }
+      }
+    }
+    return S;
+  }
+
+  function getCraftJourneymen(s) {
+    if (!ready || !s) return null;
+    const rec = craftJmCache.get(s);
+    if (!rec || rec.day !== day() || rec.stamp !== pFolkTownStamp(s) || rec.folkLen !== (s.folk?.length || 0)) return null;
+    if (rec.bldgRev !== townLvBldgRev(s) || rec.tc !== s._tc || rec.job !== s._job || rec.pl !== (W._pl || 1)) return null;
+    return rec;
+  }
 
   // 4c. GPU Household Meal Active-Food Classifier & Demography Stepper (HOUSEHOLD_MEAL_DEMO_WGSL)
   // Dispatches on market days (when households replenish larders and rations reset) so quiet days avoid redundant mapAsync syncs.
@@ -26850,6 +30606,2261 @@ const GPU_SIM = (() => {
     const slot = rec.byHh.get(h);
     if (slot === undefined || rec.mods[slot] !== s.storage.ownerFoodHeldMod(h) || rec.pops[slot] !== (h.population.get(s) || 0)) return -1;
     return rec.masks[slot];
+  }
+
+  // =========================================================================
+  // 4f. Persistent GPU-Resident Live Households (LIVE_WORLD_WGSL — GPU_SIM v6)
+  //     Holds household held balances (10 daily-active goods), pop, hunger &
+  //     fresh meat persistently in VRAM, backed 1:1 by a per-town custodyAcct
+  //     in CommodityBalanceLedger for exact conservation with zero drift.
+  // =========================================================================
+  const LIVE_GOODS = ['grain', 'fish', 'meat', 'dairy', 'timber', 'tools', 'cloth', 'wine', 'spice', 'silk'];
+  const LIVE_GOOD_IDX = Object.freeze({
+    grain: 0, fish: 1, meat: 2, dairy: 3, timber: 4, tools: 5, cloth: 6, wine: 7, spice: 8, silk: 9,
+  });
+  const LIVE_ACC_SCALE = FURLONG_GPU_ENGINE.GPU_LIVE_ACC_SCALE;
+  const LIVE_ACC_INV = 1 / LIVE_ACC_SCALE;
+  const LIVE_F32_TMP = new Float32Array(1);
+  const LIVE_U32_TMP = new Uint32Array(LIVE_F32_TMP.buffer);
+  const liveU32ToF32 = (u) => { LIVE_U32_TMP[0] = u >>> 0; return LIVE_F32_TMP[0]; };
+  const liveQuantTake = (have, want) => {
+    const raw = Math.min(Math.max(0, have), Math.max(0, want));
+    const qU = Math.min(2000000000, Math.floor(raw * LIVE_ACC_SCALE));
+    return [Math.min(have, Math.fround(qU * LIVE_ACC_INV)), qU];
+  };
+
+  let liveWorldRef = null;
+  let liveActive = false;
+  let liveCap = 0;
+  let liveCount = 0;
+  let liveFreeSlots = [];
+  let liveShadowState = null;
+  let liveShadowStateU32 = null;
+  let liveShadowPantry = null;
+  let liveSlotToHh = [];
+  let liveSlotToTown = [];
+  let liveHhToSlot = new WeakMap();
+  let livePopMapToHh = new WeakMap();
+  let liveTownInfo = new WeakMap();
+  let liveDirtySlots = new Set();
+  let liveDay = null;
+  let liveShadowStale = false; // true only when H > 16384 skipped readShadow
+  let livePreStateBuf = null;
+  let livePreStateU32Buf = null;
+  let livePrePantryBuf = null;
+
+  function liveReset() {
+    liveWorldRef = null;
+    liveActive = false;
+    liveCap = 0;
+    liveCount = 0;
+    liveFreeSlots = [];
+    liveShadowState = null;
+    liveShadowStateU32 = null;
+    liveShadowPantry = null;
+    livePreStateBuf = null;
+    livePreStateU32Buf = null;
+    livePrePantryBuf = null;
+    liveSlotToHh = [];
+    liveSlotToTown = [];
+    liveHhToSlot = new WeakMap();
+    livePopMapToHh = new WeakMap();
+    liveTownInfo = new WeakMap();
+    liveDirtySlots = new Set();
+    liveDay = null;
+    liveShadowStale = false;
+  }
+
+  function liveEnabledForWorld() {
+    return ready && !!engine && typeof W !== 'undefined' && !!W && Array.isArray(W.settlements) &&
+      !W.prehistory && (typeof REPLAYING === 'undefined' || !REPLAYING) &&
+      typeof globalThis.FURLONG_STORAGE_AUDIT_OBSERVER !== 'function';
+  }
+
+  function liveOwns(s, o, g) {
+    if (!liveActive || liveWorldRef !== W || !s || !o || !o.household) return false;
+    if (LIVE_GOOD_IDX[g] === undefined) return false;
+    const rec = liveHhToSlot.get(o);
+    return !!rec && rec.s === s;
+  }
+
+  function liveHasSlot(s, h) {
+    if (!liveActive || liveWorldRef !== W || !s || !h || !h.household) return false;
+    const rec = liveHhToSlot.get(h);
+    return !!rec && rec.s === s;
+  }
+
+  function liveWeightedSpoilRate(s, K, custodyAcct, g, baseRate) {
+    if (!(baseRate > 0)) return 0;
+    if (!K.hasGood(custodyAcct, g)) return Math.min(1, baseRate * 4);
+    let totalQ = 0, weighted = 0;
+    for (const r of K.entries({ owner: custodyAcct, good: g, availability: 'held' })) {
+      const fac = K.locations.get(r.location);
+      if (!fac || fac.transit) continue;
+      const eff = Math.min(1, baseRate * (fac.protection ?? 4));
+      totalQ += r.qty;
+      weighted += r.qty * eff;
+    }
+    return totalQ > 0 ? weighted / totalQ : Math.min(1, baseRate * 4);
+  }
+
+  function liveWeightedSaleSpoilRate(s, K, saleAcct, g, baseRate) {
+    if (!(baseRate > 0)) return 0;
+    if (!K.hasGood(saleAcct, g)) return Math.min(1, baseRate * 4);
+    let totalQ = 0, weighted = 0;
+    for (const r of K.entries({ owner: saleAcct, good: g, availability: 'sale' })) {
+      const fac = K.locations.get(r.location);
+      if (!fac || fac.transit) continue;
+      const eff = Math.min(1, baseRate * (fac.protection ?? 4));
+      totalQ += r.qty;
+      weighted += r.qty * eff;
+    }
+    return totalQ > 0 ? weighted / totalQ : Math.min(1, baseRate * 4);
+  }
+
+  function liveMarkTouched(s, slot) {
+    liveDirtySlots.add(slot);
+    if (liveDay && liveDay.day === day()) {
+      const info = liveTownInfo.get(s);
+      if (info) {
+        const si = info.si;
+        if (!liveDay.wearDone[si]) liveDay.touchedPreWear[si].add(slot);
+        else if (!liveDay.spoilDone[si]) liveDay.touchedPreSpoil[si].add(slot);
+        else if (!liveDay.popDone[si]) liveDay.touchedPrePop[si].add(slot);
+      }
+    }
+  }
+
+  // Computes exact wear/spoilage delta for a single slot from its pre-step snapshot (mirrors WGSL bit-for-bit).
+  function liveSlotGpuBreakdown(slot, tp, tFlags, outWear, outSpoil, outEat) {
+    for (let k = 0; k < 10; k++) {
+      if (outWear) outWear[k] = 0;
+      if (outSpoil) outSpoil[k] = 0;
+      if (outEat && k < 4) outEat[k] = 0;
+    }
+    if (!liveDay || slot >= liveDay.active) {
+      return { postSpoil: null, postAll: null, deferEat: true, hunger: 0, prePop: 0, newPop: 0 };
+    }
+    const pb = slot * 12;
+    const sb = slot * 8;
+    const preP = liveDay.prePantry;
+    const preS = liveDay.preState;
+    const pop = Math.max(0, preS[sb]);
+    const absence = Math.max(0, preS[sb + 1]);
+    let fresh = Math.max(0, preS[sb + 3]);
+    const hFlags = liveDay.preStateU32[sb + 7];
+    const isAbbey = (hFlags & 2) !== 0;
+
+    const cur = [
+      preP[pb], preP[pb + 1], preP[pb + 2], preP[pb + 3],
+      preP[pb + 4], preP[pb + 5], preP[pb + 6], preP[pb + 7],
+      preP[pb + 8], preP[pb + 9],
+    ];
+
+    if ((tFlags & 2) !== 0 && pop > 0) {
+      for (let k = 4; k < 10; k++) {
+        const [qf, qU] = liveQuantTake(cur[k], Math.fround(pop * tp.need[k - 4]));
+        if (qU > 0) {
+          cur[k] = Math.max(0, Math.fround(cur[k] - qf));
+          if (outWear) outWear[k] = qU;
+        }
+      }
+    }
+    if ((tFlags & 4) !== 0) {
+      for (let k = 0; k < 10; k++) {
+        const sr = tp.spoil[k];
+        const cr = tp.crumb[k];
+        if (cur[k] > 0 && (sr > 0 || cur[k] < cr)) {
+          let rawLost = Math.fround(cur[k] * sr);
+          if (Math.fround(cur[k] - rawLost) < cr) rawLost = cur[k];
+          const [qf, qU] = liveQuantTake(cur[k], rawLost);
+          if (qU > 0) {
+            cur[k] = Math.max(0, Math.fround(cur[k] - qf));
+            if (outSpoil) outSpoil[k] = qU;
+          }
+        }
+      }
+    }
+    const postSpoil = cur.slice();
+    const eaters = Math.max(0, Math.fround(pop - Math.min(pop, absence)));
+    const full = Math.fround(eaters * tp.foodNeed);
+    const wantRation = Math.fround(full * tp.ration);
+    const larder = isAbbey ? cur[0] + cur[1] + cur[3] : cur[0] + cur[1] + cur[2] + cur[3];
+    const needsTopUp = (tFlags & 8) !== 0 && (wantRation - larder) > 1e-7;
+    const deferEat = needsTopUp && ((tFlags & 32) !== 0);
+    let hunger = preS[sb + 4];
+    let newPop = pop;
+
+    if ((tFlags & 8) !== 0 && !deferEat) {
+      const p0 = cur[0], p1 = cur[1], p2 = cur[2], p3 = cur[3];
+      let g0 = p0, g1 = p1, g2 = p2, g3 = p3;
+      let rem = full, e0 = 0, e1 = 0, e2 = 0, e3 = 0;
+      if (rem > 0) {
+        e1 = Math.min(g1, rem); g1 -= e1; rem -= e1;
+        if (isAbbey) {
+          e3 = Math.min(g3, rem); g3 -= e3; rem -= e3;
+          e0 = Math.min(g0, rem); g0 -= e0; rem -= e0;
+        } else if (rem > 0) {
+          if (fresh > 0 && g2 > 0) {
+            const v = Math.min(g2, Math.min(rem, fresh));
+            e2 += v; g2 -= v; rem -= v;
+            fresh = v < fresh && g2 > 0 ? fresh - v : 0;
+          }
+          const m = g2, d = g3, gr = g0, tot = m + d + gr;
+          if (rem > 0 && m > 0 && tot > 0) { const v = Math.min(g2, rem * m / tot); e2 += v; g2 -= v; rem -= v; }
+          if (rem > 0 && d > 0) { const v = Math.min(g3, rem * d / Math.max(1e-9, d + g0)); e3 += v; g3 -= v; rem -= v; }
+          if (rem > 0 && g0 > 0) { const v = Math.min(g0, rem); e0 += v; g0 -= v; rem -= v; }
+          if (rem > 0 && g3 > 0) { const v = Math.min(g3, rem); e3 += v; g3 -= v; rem -= v; }
+          if (rem > 0 && g2 > 0) { const v = Math.min(g2, rem); e2 += v; g2 -= v; rem -= v; }
+        }
+      }
+      const es = [e0, e1, e2, e3], ps = [p0, p1, p2, p3];
+      let got = 0;
+      for (let k = 0; k < 4; k++) {
+        if (es[k] > 0) {
+          const [qf, qU] = liveQuantTake(ps[k], es[k]);
+          cur[k] = Math.max(0, Math.fround(ps[k] - qf));
+          got += qf;
+          if (outEat) outEat[k] = qU;
+        }
+      }
+      hunger = full > 0 ? Math.max(0, Math.min(1, 1 - got / full)) : 0;
+      if ((tFlags & 16) !== 0) {
+        const noBirth = (hFlags & 4) !== 0;
+        const births = noBirth ? 0 : pop * tp.birthRate * (1 - hunger * 0.8);
+        const deaths = pop * tp.deathRate * (1 + hunger * 4);
+        newPop = Math.max(0, pop + births - deaths);
+      }
+    }
+    return { postSpoil, postAll: cur, deferEat, hunger, prePop: pop, newPop };
+  }
+
+  function ensureSlotStageCommitted(s, slot) {
+    if (!liveDay || liveDay.day !== day() || slot >= liveDay.active) return;
+    const info = liveTownInfo.get(s);
+    if (!info) return;
+    const si = info.si;
+    if (liveDay.popDone[si] || liveDay.committedMid.has(slot)) return;
+    const tFlags = liveDay.townFlags[si] || 0;
+    if (!tFlags) return;
+    if (!liveDay.wearDone[si] && !liveDay.spoilDone[si]) return;
+    if (liveDay.touchedPreWear[si].has(slot) || liveDay.touchedPreSpoil[si].has(slot)) return;
+    // Commit exact stage value (post-wear or post-wear+spoil) into liveShadowPantry for this 1 slot.
+    const tp = liveDay.townParams[si];
+    const pb = slot * 12;
+    const subFlags = (liveDay.wearDone[si] ? (tFlags & 2) : 0) | (liveDay.spoilDone[si] ? (tFlags & 4) : 0);
+    const br = liveSlotGpuBreakdown(slot, tp, subFlags, null, null, null);
+    for (let k = 0; k < 10; k++) liveShadowPantry[pb + k] = br.postSpoil[k];
+    liveDay.committedMid.add(slot);
+  }
+
+  function liveGetHeld(s, o, g) {
+    const gi = LIVE_GOOD_IDX[g];
+    if (gi === undefined) return 0;
+    const rec = liveHhToSlot.get(o);
+    if (!rec || rec.s !== s) return 0;
+    ensureSlotStageCommitted(s, rec.slot);
+    const v = liveShadowPantry[rec.slot * 12 + gi];
+    return v > 0 ? v : 0;
+  }
+
+  function liveOwnHeldGoods(s, o) {
+    const rec = liveHhToSlot.get(o);
+    if (!rec || rec.s !== s) return null;
+    ensureSlotStageCommitted(s, rec.slot);
+    const pb = rec.slot * 12;
+    const out = [];
+    for (let k = 0; k < 10; k++) if (liveShadowPantry[pb + k] > 0) out.push(LIVE_GOODS[k]);
+    return out;
+  }
+
+  function liveHasHeld(s, o) {
+    if (!liveActive || liveWorldRef !== W || !s || !o) return false;
+    const rec = liveHhToSlot.get(o);
+    if (!rec || rec.s !== s) return false;
+    ensureSlotStageCommitted(s, rec.slot);
+    const pb = rec.slot * 12;
+    for (let k = 0; k < 10; k++) if (liveShadowPantry[pb + k] > 0) return true;
+    const info = liveTownInfo.get(s);
+    if (info) {
+      for (let k = 0; k < 10; k++) if ((info.saleBooks[k].get(o) || 0) > 0) return true;
+    }
+    return false;
+  }
+
+  function liveHasSaleBook(s, g) {
+    if (!liveActive || liveWorldRef !== W || !s || LIVE_GOOD_IDX[g] === undefined) return false;
+    return liveTownInfo.has(s);
+  }
+
+  function liveGetSale(s, o, g) {
+    const gi = LIVE_GOOD_IDX[g];
+    if (gi === undefined || !liveActive || liveWorldRef !== W || !s || !o) return 0;
+    const info = liveTownInfo.get(s);
+    return info ? (info.saleBooks[gi].get(o) || 0) : 0;
+  }
+
+  function liveOwnSaleGoods(s, o) {
+    const rec = liveHhToSlot.get(o);
+    if (!rec || rec.s !== s) return null;
+    const info = liveTownInfo.get(s);
+    if (!info) return null;
+    const out = [];
+    for (let k = 0; k < 10; k++) if ((info.saleBooks[k].get(o) || 0) > 0) out.push(LIVE_GOODS[k]);
+    return out;
+  }
+
+  function liveSetSale(s, o, g, value) {
+    if (!Number.isFinite(value) || value < 0) storageInvariantFault('Invalid sale commodity balance ' + g);
+    const gi = LIVE_GOOD_IDX[g];
+    const info = liveTownInfo.get(s);
+    const K = s.storage;
+    const book = info.saleBooks[gi];
+    const old = book.get(o) || 0;
+    const d = value - old;
+    if (!d) return;
+    let actualVal = value;
+    if (d < 0) {
+      const q = Math.min(-d, K.quantity(info.saleAcct, g, 'sale'));
+      if (q > 0) K.transfer({ owner: info.saleAcct, good: g, availability: 'sale' }, q, null, { availability: 'unassigned', cause: 'release' });
+    } else {
+      if (!(typeof K.allocateUnassigned === 'function' && K.allocateUnassigned(g, info.saleAcct, 'sale', d))) {
+        let needed = d;
+        const rows = [...K.entries({ owner: null, good: g, availability: 'unassigned' })].filter((r) => !K.locations.get(r.location).transit);
+        const have = rows.reduce((n, r) => n + r.qty, 0);
+        if (have < d && have + Number.EPSILON * Math.max(have, d, value, old, commodityTownTotal(K, g)) * 32 < d) {
+          storageInvariantFault('Unbacked ' + g + ' commodity allocation at ' + s.name + ' day ' + day() + ': need ' + d + ', unassigned ' + have);
+        }
+        for (const r of rows) {
+          const q = Math.min(needed, r.qty);
+          K.transfer(r, q, info.saleAcct, { availability: 'sale', cause: 'allocation' });
+          needed -= q;
+          if (!(needed > 0)) break;
+        }
+        if (needed > 0) actualVal = Math.max(0, value - needed);
+      }
+    }
+    if (actualVal > 0) book.set(o, actualVal);
+    else book.delete(o);
+  }
+
+  function* liveSaleEntries(s, g, wrapHead = false) {
+    const gi = LIVE_GOOD_IDX[g];
+    const info = liveTownInfo.get(s);
+    const K = s.storage;
+    if (info && gi !== undefined) {
+      const snap = [...info.saleBooks[gi]];
+      for (let i = 0; i < snap.length; i++) {
+        const w = snap[i][0], v = snap[i][1];
+        if (v > 0) yield [wrapHead && w.household ? (w.head || w) : w, v];
+      }
+    }
+    if (K && typeof K.owners === 'function') {
+      const nonGpu = [];
+      for (const o of K.owners(g, 'sale')) {
+        if (!o || o.gpuCustody) continue;
+        const v = K.quantity(o, g, 'sale');
+        if (v > 0) nonGpu.push([o, v]);
+      }
+      for (let i = 0; i < nonGpu.length; i++) {
+        const o = nonGpu[i][0], v = nonGpu[i][1];
+        yield [wrapHead && o.household ? (o.head || o) : o, v];
+      }
+    }
+  }
+
+  function liveHasAnySale(s, g) {
+    if (!liveActive || liveWorldRef !== W || !s) return true;
+    const gi = LIVE_GOOD_IDX[g];
+    const info = liveTownInfo.get(s);
+    if (info && gi !== undefined && info.saleBooks[gi].size > 0) return true;
+    const K = s.storage;
+    if (!K || typeof K.owners !== 'function') return true;
+    for (const o of K.owners(g, 'sale')) {
+      if (o && !o.gpuCustody && K.quantity(o, g, 'sale') > 0) return true;
+    }
+    return false;
+  }
+
+  function liveClampSaleBook(K, saleAcct, g, book) {
+    if (!book.size || !K) return;
+    let sum = 0;
+    for (const v of book.values()) sum += v;
+    const kHave = K.quantity(saleAcct, g, 'sale');
+    if (sum > kHave) {
+      if (!(kHave > 0)) { book.clear(); return; }
+      const sc = kHave / sum;
+      for (const [k, v] of [...book]) {
+        const nv = v * sc;
+        if (nv > 0) book.set(k, nv);
+        else book.delete(k);
+      }
+    }
+  }
+
+  function liveGetSaleBookAndAcct(s, g) {
+    const gi = LIVE_GOOD_IDX[g];
+    if (gi === undefined || !liveActive || liveWorldRef !== W || !s) return null;
+    const info = liveTownInfo.get(s);
+    if (!info) return null;
+    const book = info.saleBooks[gi];
+    if (book.size > 0) liveClampSaleBook(s.storage, info.saleAcct, g, book);
+    return { book, saleAcct: info.saleAcct };
+  }
+
+  // Batches shareOutput's offers into ONE ledger allocation for enrolled households (with optional reserve cost)!
+  function liveBatchOffer(s, g, offerMap, res = 0) {
+    const gi = LIVE_GOOD_IDX[g];
+    if (gi === undefined || !liveActive || liveWorldRef !== W || !s || !commodityActive(s)) return false;
+    const info = liveTownInfo.get(s);
+    if (!info) return false;
+    const K = s.storage;
+    storageBindGood(s, g);
+    const book = info.saleBooks[gi];
+    let gpuTotal = 0;
+    const gpuItems = [];
+    const nonGpu = [];
+    for (const [who, qty] of offerMap) {
+      if (!(qty > 0) || !who) continue;
+      const own = accountOwner(who);
+      const rec = own && own.household ? liveHhToSlot.get(own) : null;
+      if (rec && rec.s === s) {
+        gpuItems.push([own, qty]);
+        gpuTotal += qty;
+      } else {
+        nonGpu.push([who, qty]);
+      }
+    }
+    if (gpuTotal > 0) {
+      if (!(typeof K.allocateUnassigned === 'function' && K.allocateUnassigned(g, info.saleAcct, 'sale', gpuTotal))) {
+        let needed = gpuTotal;
+        const rows = [...K.entries({ owner: null, good: g, availability: 'unassigned' })].filter((r) => !K.locations.get(r.location).transit);
+        const have = rows.reduce((n, r) => n + r.qty, 0);
+        const moveTot = Math.min(gpuTotal, have);
+        if (gpuTotal > have + Number.EPSILON * Math.max(have, gpuTotal, commodityTownTotal(K, g)) * 64) {
+          storageInvariantFault('Unbacked batch ' + g + ' allocation at ' + s.name + ' day ' + day() + ': need ' + gpuTotal + ', unassigned ' + have);
+        }
+        needed = moveTot;
+        for (const r of rows) {
+          const q = Math.min(needed, r.qty);
+          K.transfer(r, q, info.saleAcct, { availability: 'sale', cause: 'allocation' });
+          needed -= q;
+          if (!(needed > 0)) break;
+        }
+        if (moveTot < gpuTotal && gpuTotal > 0) {
+          const sc = moveTot / gpuTotal;
+          for (let i = 0; i < gpuItems.length; i++) gpuItems[i][1] *= sc;
+        }
+      }
+      const hasR = res > 0 || !!s.rsv?.[g];
+      for (let i = 0; i < gpuItems.length; i++) {
+        const own = gpuItems[i][0], qty = gpuItems[i][1];
+        const q0 = book.get(own) || 0;
+        book.set(own, q0 + qty);
+        if (hasR) reserveAt(s, g, own, q0, qty, res);
+      }
+    }
+    for (let i = 0; i < nonGpu.length; i++) offer(s, g, nonGpu[i][0], nonGpu[i][1], res);
+    return true;
+  }
+
+  function liveBatchOfferScaled(s, g, offerList, scale, res = 0) {
+    const gi = LIVE_GOOD_IDX[g];
+    if (gi === undefined || !liveActive || liveWorldRef !== W || !s || !commodityActive(s)) return false;
+    const info = liveTownInfo.get(s);
+    if (!info) return false;
+    const K = s.storage;
+    storageBindGood(s, g);
+    const book = info.saleBooks[gi];
+    let gpuTotal = 0;
+    const gpuItems = [];
+    const nonGpu = [];
+    for (let i = 0; i < offerList.length; i++) {
+      const who = offerList[i][0], qty = offerList[i][1] * scale;
+      if (!(qty > 0) || !who) continue;
+      const own = accountOwner(who);
+      const rec = own && own.household ? liveHhToSlot.get(own) : null;
+      if (rec && rec.s === s) { gpuItems.push([own, qty]); gpuTotal += qty; }
+      else nonGpu.push([who, qty]);
+    }
+    if (gpuTotal > 0) {
+      if (!(typeof K.allocateUnassigned === 'function' && K.allocateUnassigned(g, info.saleAcct, 'sale', gpuTotal))) {
+        let needed = gpuTotal;
+        const rows = [...K.entries({ owner: null, good: g, availability: 'unassigned' })].filter((r) => !K.locations.get(r.location).transit);
+        const have = rows.reduce((n, r) => n + r.qty, 0);
+        const moveTot = Math.min(gpuTotal, have);
+        if (gpuTotal > have + Number.EPSILON * Math.max(have, gpuTotal, commodityTownTotal(K, g)) * 64) {
+          storageInvariantFault('Unbacked batch ' + g + ' allocation at ' + s.name + ' day ' + day() + ': need ' + gpuTotal + ', unassigned ' + have);
+        }
+        needed = moveTot;
+        for (const r of rows) {
+          const q = Math.min(needed, r.qty);
+          K.transfer(r, q, info.saleAcct, { availability: 'sale', cause: 'allocation' });
+          needed -= q;
+          if (!(needed > 0)) break;
+        }
+        if (moveTot < gpuTotal && gpuTotal > 0) {
+          const sc = moveTot / gpuTotal;
+          for (let i = 0; i < gpuItems.length; i++) gpuItems[i][1] *= sc;
+        }
+      }
+      const hasR = res > 0 || !!s.rsv?.[g];
+      for (let i = 0; i < gpuItems.length; i++) {
+        const own = gpuItems[i][0], qty = gpuItems[i][1];
+        const q0 = book.get(own) || 0;
+        book.set(own, q0 + qty);
+        if (hasR) reserveAt(s, g, own, q0, qty, res);
+      }
+    }
+    for (let i = 0; i < nonGpu.length; i++) offer(s, g, nonGpu[i][0], nonGpu[i][1], res);
+    return true;
+  }
+
+  function liveBatchOfferUniform(s, g, list, each, res = 0) {
+    const gi = LIVE_GOOD_IDX[g];
+    if (gi === undefined || !liveActive || liveWorldRef !== W || !s || !commodityActive(s) || !(each > 0)) return false;
+    const info = liveTownInfo.get(s);
+    if (!info) return false;
+    const K = s.storage;
+    storageBindGood(s, g);
+    const book = info.saleBooks[gi];
+    let gpuTotal = 0;
+    const gpuOwns = [];
+    const nonGpu = [];
+    for (let i = 0; i < list.length; i++) {
+      const who = list[i];
+      if (!who) continue;
+      const own = accountOwner(who);
+      const rec = own && own.household ? liveHhToSlot.get(own) : null;
+      if (rec && rec.s === s) { gpuOwns.push(own); gpuTotal += each; }
+      else nonGpu.push(who);
+    }
+    if (gpuTotal > 0) {
+      let effEach = each;
+      if (!(typeof K.allocateUnassigned === 'function' && K.allocateUnassigned(g, info.saleAcct, 'sale', gpuTotal))) {
+        let needed = gpuTotal;
+        const rows = [...K.entries({ owner: null, good: g, availability: 'unassigned' })].filter((r) => !K.locations.get(r.location).transit);
+        const have = rows.reduce((n, r) => n + r.qty, 0);
+        const moveTot = Math.min(gpuTotal, have);
+        if (gpuTotal > have + Number.EPSILON * Math.max(have, gpuTotal, commodityTownTotal(K, g)) * 64) {
+          storageInvariantFault('Unbacked batch ' + g + ' allocation at ' + s.name + ' day ' + day() + ': need ' + gpuTotal + ', unassigned ' + have);
+        }
+        needed = moveTot;
+        for (const r of rows) {
+          const q = Math.min(needed, r.qty);
+          K.transfer(r, q, info.saleAcct, { availability: 'sale', cause: 'allocation' });
+          needed -= q;
+          if (!(needed > 0)) break;
+        }
+        if (moveTot < gpuTotal && gpuTotal > 0) effEach = each * (moveTot / gpuTotal);
+      }
+      const hasR = res > 0 || !!s.rsv?.[g];
+      for (let i = 0; i < gpuOwns.length; i++) {
+        const own = gpuOwns[i];
+        const q0 = book.get(own) || 0;
+        book.set(own, q0 + effEach);
+        if (hasR) reserveAt(s, g, own, q0, effEach, res);
+      }
+    }
+    for (let i = 0; i < nonGpu.length; i++) offer(s, g, nonGpu[i], each, res);
+    return true;
+  }
+
+  function getLiveSlotPantry(s, h) {
+    if (!liveActive || liveWorldRef !== W || !s || !h) return null;
+    const rec = liveHhToSlot.get(h);
+    if (!rec || rec.s !== s) return null;
+    ensureSlotStageCommitted(s, rec.slot);
+    return { arr: liveShadowPantry, pb: rec.slot * 12 };
+  }
+
+  function liveFoodLarder(s, h) {
+    const rec = liveHhToSlot.get(h);
+    if (!rec || rec.s !== s) return -1;
+    ensureSlotStageCommitted(s, rec.slot);
+    const pb = rec.slot * 12;
+    return h.abbey != null
+      ? liveShadowPantry[pb] + liveShadowPantry[pb + 1] + liveShadowPantry[pb + 3]
+      : liveShadowPantry[pb] + liveShadowPantry[pb + 1] + liveShadowPantry[pb + 2] + liveShadowPantry[pb + 3];
+  }
+
+  function liveGetPop(popMap, s) {
+    if (!liveActive || liveWorldRef !== W || !s) return -1;
+    const h = livePopMapToHh.get(popMap);
+    if (!h) return -1;
+    const rec = liveHhToSlot.get(h);
+    if (!rec || rec.s !== s) return -1;
+    return liveShadowState[rec.slot * 8];
+  }
+
+  function liveOnPopSet(popMap, s, n) {
+    if (!liveActive || liveWorldRef !== W || !s) return;
+    const h = livePopMapToHh.get(popMap);
+    if (!h) return;
+    const rec = liveHhToSlot.get(h);
+    if (!rec || rec.s !== s) return;
+    const v = Math.max(0, n || 0);
+    if (Math.abs(liveShadowState[rec.slot * 8] - v) <= 1e-6) return;
+    liveShadowState[rec.slot * 8] = v;
+    liveMarkTouched(s, rec.slot);
+  }
+
+  function liveOnPopDelete(popMap, s) {
+    if (!liveActive || liveWorldRef !== W || !s) return;
+    const h = livePopMapToHh.get(popMap);
+    if (!h) return;
+    const rec = liveHhToSlot.get(h);
+    if (!rec || rec.s !== s) return;
+    evictHousehold(s, h);
+  }
+
+  function liveSetHeld(s, o, g, value) {
+    if (!Number.isFinite(value) || value < 0) storageInvariantFault('Invalid held commodity balance ' + g);
+    const gi = LIVE_GOOD_IDX[g];
+    const rec = liveHhToSlot.get(o);
+    const info = liveTownInfo.get(s);
+    const K = s.storage;
+    ensureSlotStageCommitted(s, rec.slot);
+    const pb = rec.slot * 12 + gi;
+    const old = liveShadowPantry[pb];
+    const d = value - old;
+    if (!d) return;
+    if (d < 0) {
+      const q = Math.min(-d, K.quantity(info.custodyAcct, g, 'held'));
+      if (q > 0) K.transfer({ owner: info.custodyAcct, good: g, availability: 'held' }, q, null, { availability: 'unassigned', cause: 'release' });
+    } else {
+      if (!(typeof K.allocateUnassigned === 'function' && K.allocateUnassigned(g, info.custodyAcct, 'held', d))) {
+        let needed = d;
+        const rows = [...K.entries({ owner: null, good: g, availability: 'unassigned' })].filter((r) => !K.locations.get(r.location).transit);
+        const have = rows.reduce((n, r) => n + r.qty, 0);
+        if (have < d && have + Number.EPSILON * Math.max(have, d, value, old, commodityTownTotal(K, g)) * 32 < d) {
+          storageInvariantFault('Unbacked ' + g + ' commodity allocation at ' + s.name + ' day ' + day() + ': need ' + d + ', unassigned ' + have);
+        }
+        for (const r of rows) {
+          const q = Math.min(needed, r.qty);
+          K.transfer(r, q, info.custodyAcct, { availability: 'held', cause: 'allocation' });
+          needed -= q;
+          if (!(needed > 0)) break;
+        }
+      }
+    }
+    liveShadowPantry[pb] = value;
+    liveMarkTouched(s, rec.slot);
+  }
+
+  function liveTransfer(s, from, to, g, q, kind = 'sale', destination = 'held') {
+    if (!(q > 0)) return false;
+    const fOwn = accountOwner(from);
+    const tOwn = accountOwner(to);
+    const fromGpu = (kind === 'held' || kind === 'sale') && liveOwns(s, fOwn, g);
+    const toGpu = (destination === 'held' || destination === 'sale') && liveOwns(s, tOwn, g);
+    if (!fromGpu && !toGpu) return false;
+    const info = liveTownInfo.get(s);
+    const K = s.storage;
+    const gi = LIVE_GOOD_IDX[g];
+    stockOf(s, to);
+    const srcAcct = fromGpu ? (kind === 'held' ? info.custodyAcct : info.saleAcct) : fOwn;
+    const dstAcct = toGpu ? (destination === 'held' ? info.custodyAcct : info.saleAcct) : tOwn;
+    const fSlot = fromGpu ? liveHhToSlot.get(fOwn).slot : -1;
+    const tSlot = toGpu ? liveHhToSlot.get(tOwn).slot : -1;
+    if (fromGpu && kind === 'held') ensureSlotStageCommitted(s, fSlot);
+    if (toGpu && destination === 'held') ensureSlotStageCommitted(s, tSlot);
+
+    let v = q;
+    if (fromGpu) {
+      const have = kind === 'held' ? liveShadowPantry[fSlot * 12 + gi] : (info.saleBooks[gi].get(fOwn) || 0);
+      v = Math.min(v, have);
+      if (srcAcct !== dstAcct) v = Math.min(v, K.quantity(srcAcct, g, kind));
+    }
+    if (v > 0 && (srcAcct !== dstAcct || kind !== destination)) {
+      K.transfer({ owner: srcAcct, good: g, availability: kind }, v, dstAcct, { availability: destination, cause: 'purchase' });
+    }
+    if (fromGpu && v > 0) {
+      if (kind === 'held') {
+        liveShadowPantry[fSlot * 12 + gi] = Math.max(0, liveShadowPantry[fSlot * 12 + gi] - v);
+        liveMarkTouched(s, fSlot);
+      } else {
+        const rem = Math.max(0, (info.saleBooks[gi].get(fOwn) || 0) - v);
+        if (rem > 0) info.saleBooks[gi].set(fOwn, rem);
+        else info.saleBooks[gi].delete(fOwn);
+      }
+    }
+    if (toGpu && v > 0) {
+      if (destination === 'held') {
+        liveShadowPantry[tSlot * 12 + gi] += v;
+        liveMarkTouched(s, tSlot);
+      } else {
+        info.saleBooks[gi].set(tOwn, (info.saleBooks[gi].get(tOwn) || 0) + v);
+      }
+    }
+    return true;
+  }
+
+  function liveAdjustStock(s, owner, g, availability, qty, cause) {
+    if (!(qty > 0) || (availability !== 'held' && availability !== 'sale')) return false;
+    const o = accountOwner(owner);
+    if (!liveOwns(s, o, g)) return false;
+    const info = liveTownInfo.get(s);
+    const K = s.storage;
+    const gi = LIVE_GOOD_IDX[g];
+    if (availability === 'held') {
+      const slot = liveHhToSlot.get(o).slot;
+      ensureSlotStageCommitted(s, slot);
+      K.adjust('yard', g, info.custodyAcct, 'held', qty, cause);
+      liveShadowPantry[slot * 12 + gi] += qty;
+      liveMarkTouched(s, slot);
+    } else {
+      K.adjust('yard', g, info.saleAcct, 'sale', qty, cause);
+      info.saleBooks[gi].set(o, (info.saleBooks[gi].get(o) || 0) + qty);
+    }
+    return true;
+  }
+
+  function liveConsume(s, who, g, q, kind = 'held', cause = 'consumption') {
+    if (kind !== 'held' && kind !== 'sale') return -1;
+    const o = accountOwner(who);
+    if (!liveOwns(s, o, g)) return -1;
+    const slot = liveHhToSlot.get(o).slot;
+    const info = liveTownInfo.get(s);
+    const K = s.storage;
+    const gi = LIVE_GOOD_IDX[g];
+    if (kind === 'held') {
+      ensureSlotStageCommitted(s, slot);
+      const have = liveShadowPantry[slot * 12 + gi];
+      const v = Math.max(0, Math.min(q, have));
+      if (v > 0) {
+        liveShadowPantry[slot * 12 + gi] = Math.max(0, have - v);
+        liveMarkTouched(s, slot);
+        K.consumeDirect(info.custodyAcct, g, 'held', v, cause);
+      }
+      return v;
+    }
+    const book = info.saleBooks[gi];
+    const have = book.get(o) || 0;
+    const v = Math.max(0, Math.min(q, have));
+    if (v > 0) {
+      const rem = Math.max(0, have - v);
+      if (rem > 1e-12) book.set(o, rem);
+      else {
+        book.delete(o);
+        mkt(s, g).delete(o);
+        rsv(s, g).delete(o);
+      }
+      const kHave = K.quantity(info.saleAcct, g, 'sale');
+      const mv = Math.min(v, kHave);
+      if (mv > 0) K.consume({ owner: info.saleAcct, good: g, availability: 'sale' }, mv, cause);
+    }
+    return v;
+  }
+
+  function liveConvertTimberToChar(s, who, q) {
+    const o = accountOwner(who);
+    if (!liveOwns(s, o, 'timber')) return false;
+    const slot = liveHhToSlot.get(o).slot;
+    const info = liveTownInfo.get(s);
+    const K = s.storage;
+    ensureSlotStageCommitted(s, slot);
+    let left = q;
+    for (const r of K.entries({ owner: info.custodyAcct, good: 'timber', availability: 'held' })) {
+      if (K.locations.get(r.location).transit) continue;
+      const v = Math.min(left, r.qty);
+      K.consume(r, v, 'conversion');
+      K.adjust(r.location, 'char', o, 'held', v, 'conversion');
+      left -= v;
+      if (!(left > 0)) break;
+    }
+    if (left > 1e-10) storageInvariantFault('Unbacked purchased charcoal');
+    liveShadowPantry[slot * 12 + 4] = Math.max(0, liveShadowPantry[slot * 12 + 4] - (q - left));
+    liveMarkTouched(s, slot);
+    return true;
+  }
+
+  // Called by commodityClearMarket to batch all GPU-household purchases of good g into custodyAcct.
+  function liveCustodyForBuyer(s, g, buyerOwner) {
+    if (!liveOwns(s, buyerOwner, g)) return null;
+    return liveTownInfo.get(s)?.custodyAcct || null;
+  }
+
+  function liveCreditBought(s, g, buyerOwner, q) {
+    if (!(q > 0)) return;
+    const gi = LIVE_GOOD_IDX[g];
+    const rec = liveHhToSlot.get(buyerOwner);
+    if (!rec || rec.s !== s || gi === undefined) return;
+    ensureSlotStageCommitted(s, rec.slot);
+    liveShadowPantry[rec.slot * 12 + gi] += q;
+    liveMarkTouched(s, rec.slot);
+  }
+
+  function liveGiveFood(s, g, q, source) {
+    if (!liveActive || liveWorldRef !== W || !(q > 0) || LIVE_GOOD_IDX[g] === undefined) return false;
+    const info = liveTownInfo.get(s);
+    if (!info || !info.slots.size) return false;
+    if (!Number.isFinite(q)) storageInvariantFault('Invalid relief distribution at ' + s.name + ' day ' + day() + ': requested ' + q + ' ' + g + ', cause relief');
+    const H = householdsOf(s);
+    if (!H.length) return true;
+    const K = s.storage;
+    const owner = source === undefined ? null : accountOwner(source);
+    const availability = source === undefined ? 'unassigned' : 'held';
+    if (source !== undefined && liveOwns(s, owner, g)) evictHousehold(s, owner);
+    const weights = new Float64Array(H.length);
+    let total = 0;
+    for (let i = 0; i < H.length; i++) {
+      const w = Math.max(0, H[i].population.get(s) || 0) * (0.1 + (H[i].hunger || 0));
+      weights[i] = w;
+      total += w;
+    }
+    const liveHave = () => {
+      let n = 0;
+      for (const r of K.entries({ owner, good: g, availability })) if (!K.locations.get(r.location)?.transit) n += r.qty;
+      return n;
+    };
+    const have = liveHave();
+    const tolerance = Number.EPSILON * Math.max(q, have) * Math.max(32, H.length * 16);
+    if (q > have + tolerance) {
+      storageInvariantFault('Unbacked relief distribution at ' + s.name + ' day ' + day() + ': requested ' + q + ' ' + g + ', available ' + have);
+    }
+    const amount = Math.min(q, have);
+    const gi = LIVE_GOOD_IDX[g];
+    let left = amount;
+    let gpuTotal = 0;
+    const nonGpuShares = [];
+    for (let i = 0; i < H.length; i++) {
+      const v = i === H.length - 1 ? left : Math.min(left, amount * (total > 0 ? weights[i] / total : 1 / H.length));
+      left -= v;
+      if (!(v > 0)) continue;
+      const h = H[i];
+      if (source !== undefined && accountOwner(h) === owner) continue;
+      const rec = liveHhToSlot.get(h);
+      if (rec && rec.s === s) {
+        ensureSlotStageCommitted(s, rec.slot);
+        liveShadowPantry[rec.slot * 12 + gi] += v;
+        liveMarkTouched(s, rec.slot);
+        gpuTotal += v;
+      } else {
+        nonGpuShares.push([h, v]);
+      }
+    }
+    if (gpuTotal > 0) {
+      const availNow = liveHave();
+      const moveQ = Math.min(gpuTotal, availNow);
+      if (moveQ > 0) {
+        if (source !== undefined) K.transfer({ owner, good: g, availability: 'held' }, moveQ, info.custodyAcct, { availability: 'held', cause: 'relief' });
+        else if (!(typeof K.allocateUnassigned === 'function' && K.allocateUnassigned(g, info.custodyAcct, 'held', moveQ))) {
+          K.transfer({ owner: null, good: g, availability: 'unassigned' }, moveQ, info.custodyAcct, { availability: 'held', cause: 'relief' });
+        }
+      }
+    }
+    for (const [h, v] of nonGpuShares) {
+      const availNow = liveHave();
+      const mv = Math.min(v, availNow);
+      if (!(mv > 0)) continue;
+      if (source !== undefined) { stockOf(s, h); K.transfer({ owner, good: g, availability: 'held' }, mv, h, { availability: 'held', cause: 'relief' }); }
+      else addHeld(s, h, g, mv);
+    }
+    return true;
+  }
+
+  function liveEatOne(s, h, need, batchAcc = null) {
+    if (!(need > 0)) return 0;
+    const rec = liveHhToSlot.get(h);
+    if (!rec || rec.s !== s) return -1;
+    const slot = rec.slot;
+    const info = liveTownInfo.get(s);
+    const K = s.storage;
+    ensureSlotStageCommitted(s, slot);
+    const pb = slot * 12;
+    let g0 = liveShadowPantry[pb], g1 = liveShadowPantry[pb + 1], g2 = liveShadowPantry[pb + 2], g3 = liveShadowPantry[pb + 3];
+    let rem = need, e0 = 0, e1 = 0, e2 = 0, e3 = 0;
+    // Fish first
+    if (g1 > 0 && rem > 0) { e1 = Math.min(g1, rem); g1 -= e1; rem -= e1; }
+    if (h.abbey != null) {
+      if (g3 > 0 && rem > 0) { e3 = Math.min(g3, rem); g3 -= e3; rem -= e3; }
+      if (g0 > 0 && rem > 0) { e0 = Math.min(g0, rem); g0 -= e0; rem -= e0; }
+    } else if (rem > 0) {
+      const A = h.assets;
+      if (A && A._fresh > 0 && g2 > 0) {
+        const v = Math.min(g2, Math.min(rem, A._fresh));
+        e2 += v; g2 -= v; rem -= v;
+        A._fresh = v < A._fresh && g2 > 0 ? A._fresh - v : 0;
+        if (!(A._fresh > 0)) { delete A._fresh; info.freshSlots.delete(slot); }
+        liveShadowState[slot * 8 + 3] = A._fresh || 0;
+      }
+      const m = g2, d = g3, gr = g0, tot = m + d + gr;
+      if (rem > 0 && m > 0 && tot > 0) { const v = Math.min(g2, rem * m / tot); e2 += v; g2 -= v; rem -= v; }
+      if (rem > 0 && d > 0) { const v = Math.min(g3, rem * d / Math.max(1e-9, d + g0)); e3 += v; g3 -= v; rem -= v; }
+      if (rem > 0 && g0 > 0) { const v = Math.min(g0, rem); e0 += v; g0 -= v; rem -= v; }
+      if (rem > 0 && g3 > 0) { const v = Math.min(g3, rem); e3 += v; g3 -= v; rem -= v; }
+      if (rem > 0 && g2 > 0) { const v = Math.min(g2, rem); e2 += v; g2 -= v; rem -= v; }
+    }
+    const got = e0 + e1 + e2 + e3;
+    if (got > 0) {
+      liveShadowPantry[pb] = Math.max(0, g0);
+      liveShadowPantry[pb + 1] = Math.max(0, g1);
+      liveShadowPantry[pb + 2] = Math.max(0, g2);
+      liveShadowPantry[pb + 3] = Math.max(0, g3);
+      liveMarkTouched(s, slot);
+      if (batchAcc) {
+        batchAcc[0] += e0; batchAcc[1] += e1; batchAcc[2] += e2; batchAcc[3] += e3;
+      } else {
+        if (e0 > 0) K.consumeDirect(info.custodyAcct, 'grain', 'held', e0, 'consumption');
+        if (e1 > 0) K.consumeDirect(info.custodyAcct, 'fish', 'held', e1, 'consumption');
+        if (e2 > 0) K.consumeDirect(info.custodyAcct, 'meat', 'held', e2, 'consumption');
+        if (e3 > 0) K.consumeDirect(info.custodyAcct, 'dairy', 'held', e3, 'consumption');
+      }
+    }
+    return got;
+  }
+
+  function evictHousehold(s, h) {
+    if (!liveActive || liveWorldRef !== W || !s || !h) return;
+    const rec = liveHhToSlot.get(h);
+    if (!rec || rec.s !== s) return;
+    const info = liveTownInfo.get(s);
+    const K = s.storage;
+    const slot = rec.slot;
+    ensureSlotStageCommitted(s, slot);
+    const pop = liveShadowState[slot * 8];
+    const hunger = liveShadowState[slot * 8 + 4];
+    const fill = liveShadowState[slot * 8 + 5];
+    const pb = slot * 12;
+    const balances = new Float64Array(10);
+    const saleBalances = new Float64Array(10);
+    for (let k = 0; k < 10; k++) {
+      balances[k] = liveShadowPantry[pb + k];
+      saleBalances[k] = info.saleBooks[k].get(h) || 0;
+      info.saleBooks[k].delete(h);
+    }
+
+    // If evicted before applyLivePopulation, back out its GPU deductions cleanly
+    if (liveDay && liveDay.day === day() && !liveDay.popDone[info.si]) {
+      liveMarkTouched(s, slot);
+    }
+
+    // Remove from GPU custody maps BEFORE restoring canonical ledger/pop so setters go directly to Map/K
+    liveHhToSlot.delete(h);
+    info.slots.delete(slot);
+    if (info.hungrySlots.delete(slot)) info.hungryRev++;
+    info.freshSlots.delete(slot);
+    liveSlotToHh[slot] = null;
+    liveSlotToTown[slot] = null;
+    liveShadowState[slot * 8] = 0;
+    liveShadowState[slot * 8 + 7] = 0;
+    for (let k = 0; k < 12; k++) liveShadowPantry[pb + k] = 0;
+    liveFreeSlots.push(slot);
+    liveDirtySlots.add(slot);
+
+    if (h.population && typeof Map.prototype.set === 'function') {
+      Map.prototype.set.call(h.population, s, pop);
+      s._popValid = false;
+    }
+    h.hunger = hunger;
+    if (h.assets) h.assets._fill = fill;
+    if (K && commodityActive(s)) {
+      for (let k = 0; k < 10; k++) {
+        const g = LIVE_GOODS[k];
+        const q = balances[k];
+        if (q > 0) {
+          const kHave = K.quantity(info.custodyAcct, g, 'held');
+          const mv = Math.min(q, kHave);
+          if (mv > 0) K.transfer({ owner: info.custodyAcct, good: g, availability: 'held' }, mv, h, { availability: 'held', cause: 'gpu-evict' });
+        }
+        const sq = saleBalances[k];
+        if (sq > 0) {
+          const kHave = K.quantity(info.saleAcct, g, 'sale');
+          const mv = Math.min(sq, kHave);
+          if (mv > 0) K.transfer({ owner: info.saleAcct, good: g, availability: 'sale' }, mv, h, { availability: 'sale', cause: 'gpu-evict' });
+        }
+      }
+    }
+    if (info.nonEnrolled && s.households?.includes(h) && !info.nonEnrolled.includes(h)) {
+      info.nonEnrolled.push(h);
+    }
+    info.needsResync = true;
+  }
+
+  function flushTownSync(s) {
+    if (!liveActive || liveWorldRef !== W || !s) return;
+    const info = liveTownInfo.get(s);
+    if (!info) return;
+    const K = s.storage;
+    const slots = [...info.slots];
+    for (let i = 0; i < slots.length; i++) ensureSlotStageCommitted(s, slots[i]);
+
+    // Capture per-household pantries & clear enrollment maps first
+    const hhList = new Array(slots.length);
+    const pops = new Float64Array(slots.length);
+    const hungers = new Float64Array(slots.length);
+    const fills = new Float64Array(slots.length);
+    const freshList = new Float64Array(slots.length);
+    const pantries = new Float64Array(slots.length * 10);
+    const gpuSums = new Float64Array(10);
+    const saleSnap = info.saleBooks.map((m) => [...m]);
+    for (let k = 0; k < 10; k++) info.saleBooks[k].clear();
+
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      const h = liveSlotToHh[slot];
+      hhList[i] = h;
+      pops[i] = liveShadowState[slot * 8];
+      freshList[i] = liveShadowState[slot * 8 + 3];
+      hungers[i] = liveShadowState[slot * 8 + 4];
+      fills[i] = liveShadowState[slot * 8 + 5];
+      const pb = slot * 12;
+      for (let k = 0; k < 10; k++) {
+        const q = liveShadowPantry[pb + k];
+        pantries[i * 10 + k] = q;
+        gpuSums[k] += q;
+        liveShadowPantry[pb + k] = 0;
+      }
+      liveShadowPantry[pb + 10] = 0;
+      liveShadowPantry[pb + 11] = 0;
+      liveShadowState[slot * 8] = 0;
+      liveShadowState[slot * 8 + 7] = 0;
+      if (h) liveHhToSlot.delete(h);
+      liveSlotToHh[slot] = null;
+      liveSlotToTown[slot] = null;
+      liveFreeSlots.push(slot);
+      liveDirtySlots.add(slot);
+    }
+    info.slots.clear();
+    if (info.hungrySlots.size) { info.hungrySlots.clear(); info.hungryRev++; }
+    info.freshSlots.clear();
+    liveTownInfo.delete(s);
+
+    // Restore canonical population/hunger/fill and transfer exact custodyAcct balances back with zero residual
+    for (let i = 0; i < slots.length; i++) {
+      const h = hhList[i];
+      if (!h) continue;
+      if (h.population) Map.prototype.set.call(h.population, s, pops[i]);
+      h.hunger = hungers[i];
+      if (h.assets) {
+        h.assets._fill = fills[i];
+        if (freshList[i] > 0) h.assets._fresh = freshList[i];
+      }
+    }
+    s._popValid = false;
+
+    if (K && commodityActive(s)) {
+      for (let k = 0; k < 10; k++) {
+        const g = LIVE_GOODS[k];
+        const kTotal = K.quantity(info.custodyAcct, g, 'held');
+        if (!(kTotal > 0)) continue;
+        const gSum = gpuSums[k];
+        if (gSum > 0) {
+          const scale = kTotal / gSum;
+          let lastPos = -1;
+          for (let i = slots.length - 1; i >= 0; i--) {
+            if (hhList[i] && pantries[i * 10 + k] > 0) { lastPos = i; break; }
+          }
+          let left = kTotal;
+          for (let i = 0; i < slots.length; i++) {
+            const h = hhList[i];
+            const raw = pantries[i * 10 + k];
+            if (!h || !(raw > 0)) continue;
+            const curAvail = K.quantity(info.custodyAcct, g, 'held');
+            if (!(curAvail > 0)) break;
+            const q = i === lastPos ? curAvail : Math.min(curAvail, left, raw * scale);
+            if (q > 0) {
+              K.transfer({ owner: info.custodyAcct, good: g, availability: 'held' }, q, h, { availability: 'held', cause: 'gpu-flush' });
+              left = Math.max(0, left - q);
+            }
+          }
+        }
+        const rem = K.quantity(info.custodyAcct, g, 'held');
+        if (rem > 0) {
+          const fallbackH = hhList.find(Boolean) || s.households?.[0] || null;
+          K.transfer({ owner: info.custodyAcct, good: g, availability: 'held' }, rem, fallbackH, { availability: fallbackH ? 'held' : 'unassigned', cause: 'gpu-flush' });
+        }
+      }
+      for (let k = 0; k < 10; k++) {
+        const g = LIVE_GOODS[k];
+        const kTotal = K.quantity(info.saleAcct, g, 'sale');
+        if (!(kTotal > 0)) continue;
+        const entries = saleSnap[k];
+        let gSum = 0;
+        for (let i = 0; i < entries.length; i++) gSum += entries[i][1];
+        if (gSum > 0) {
+          const scale = kTotal / gSum;
+          let lastPos = -1;
+          for (let i = entries.length - 1; i >= 0; i--) if (entries[i][1] > 0) { lastPos = i; break; }
+          let left = kTotal;
+          for (let i = 0; i < entries.length; i++) {
+            const [h, raw] = entries[i];
+            if (!h || !(raw > 0)) continue;
+            const curAvail = K.quantity(info.saleAcct, g, 'sale');
+            if (!(curAvail > 0)) break;
+            const q = i === lastPos ? curAvail : Math.min(curAvail, left, raw * scale);
+            if (q > 0) {
+              K.transfer({ owner: info.saleAcct, good: g, availability: 'sale' }, q, h, { availability: 'sale', cause: 'gpu-flush' });
+              left = Math.max(0, left - q);
+            }
+          }
+        }
+        const rem = K.quantity(info.saleAcct, g, 'sale');
+        if (rem > 0) {
+          const fallbackH = (entries[0] && entries[0][0]) || hhList.find(Boolean) || s.households?.[0] || null;
+          K.transfer({ owner: info.saleAcct, good: g, availability: 'sale' }, rem, fallbackH, { availability: fallbackH ? 'sale' : 'unassigned', cause: 'gpu-flush' });
+        }
+      }
+      if (typeof K.forget === 'function') { K.forget(info.custodyAcct); K.forget(info.saleAcct); }
+    }
+  }
+
+  async function flushAllLiveToLedger() {
+    if (!liveActive || liveWorldRef !== W || !W?.settlements) return;
+    if (liveShadowStale && engine && liveCount > 0) {
+      const snap = await engine.readLiveHouseholds(0, liveCount);
+      if (snap.state && snap.state.length >= liveCount * 8) {
+        liveShadowState.set(snap.state.subarray(0, liveCount * 8));
+        liveShadowPantry.set(snap.pantry.subarray(0, liveCount * 12));
+      }
+      liveShadowStale = false;
+    }
+    for (let si = 0; si < W.settlements.length; si++) {
+      const s = W.settlements[si];
+      if (s && liveTownInfo.has(s)) flushTownSync(s);
+    }
+    liveReset();
+  }
+
+  function syncLiveEnrollments() {
+    if (!liveEnabledForWorld()) return;
+    if (liveWorldRef !== W) {
+      liveReset();
+      liveWorldRef = W;
+    }
+    const S = W.settlements.length;
+
+    // Fast O(S) check: skip completely if every town is already enrolled at current households array + folkStamp + headsRev
+    const curHeadsRev = typeof G !== 'undefined' && G ? (G.headsRev || 0) : 0;
+    const postLivestock = ((day() + 1) % 30) === 19 || (day() % 30) === 18;
+    let anyWork = !liveActive;
+    if (!anyWork) {
+      for (let si = 0; si < S; si++) {
+        const s = W.settlements[si];
+        if (!s || !commodityActive(s) || !s._populationReady || !s.households?.length) continue;
+        const info = liveTownInfo.get(s);
+        if (!info || info.needsResync || postLivestock || info.si !== si || info.enrolledFolkRev !== pFolkTownStamp(s) || info.enrolledHhArr !== s.households || info.enrolledHhLen !== s.households.length || info.enrolledHeadsRev !== curHeadsRev) {
+          anyWork = true;
+          break;
+        }
+      }
+    }
+    if (!anyWork) return;
+
+    // Count upper bound for new slots needed
+    let totalEligible = 0;
+    for (let si = 0; si < S; si++) {
+      const s = W.settlements[si];
+      if (s && commodityActive(s) && s._populationReady && s.households?.length) totalEligible += s.households.length;
+    }
+    if (!totalEligible) return;
+
+    let needsFullUpload = false;
+    if (totalEligible + 128 > liveCap) {
+      const newCap = Math.max(4096, Math.ceil((totalEligible * 1.5 + 256) / 256) * 256);
+      const ns = new Float32Array(newCap * 8);
+      const np = new Float64Array(newCap * 12);
+      if (liveShadowState) ns.set(liveShadowState.subarray(0, Math.min(liveShadowState.length, ns.length)));
+      if (liveShadowPantry) np.set(liveShadowPantry.subarray(0, Math.min(liveShadowPantry.length, np.length)));
+      liveShadowState = ns;
+      liveShadowStateU32 = new Uint32Array(ns.buffer);
+      liveShadowPantry = np;
+      liveCap = newCap;
+      needsFullUpload = true;
+    }
+
+    for (let si = 0; si < S; si++) {
+      const s = W.settlements[si];
+      if (!s || !commodityActive(s) || !s._populationReady || !s.households?.length) continue;
+      let info = liveTownInfo.get(s);
+      if (!info) {
+        info = {
+          si,
+          custodyAcct: { gpuCustody: true, storageOwnerId: 'gpu:hh:' + si },
+          saleAcct: { gpuCustody: true, storageOwnerId: 'gpu:sale:' + si },
+          saleBooks: Array.from({ length: 10 }, () => new Map()),
+          slots: new Set(),
+          hungrySlots: new Set(),
+          hungryRev: 0,
+          freshSlots: new Set(),
+          nonEnrolled: [],
+          enrolledFolkRev: -1,
+          enrolledHhLen: -1,
+        };
+        liveTownInfo.set(s, info);
+      }
+      const townIdxChanged = info.si !== si;
+      info.si = si;
+      const tStamp = pFolkTownStamp(s);
+      if (!townIdxChanged && !info.needsResync && !postLivestock && info.enrolledFolkRev === tStamp && info.enrolledHhArr === s.households && info.enrolledHhLen === s.households.length && info.enrolledHeadsRev === curHeadsRev) continue;
+      info.needsResync = false;
+
+      const K = s.storage;
+      const H = s.households;
+      const liveSet = new Set(H);
+
+      // Evict departed/abbey/empty households
+      for (const slot of [...info.slots]) {
+        const h = liveSlotToHh[slot];
+        if (!h || !liveSet.has(h) || h.abbey != null || h.corrodian != null || !h.members?.size) {
+          if (h) evictHousehold(s, h);
+        } else if (townIdxChanged) {
+          liveShadowStateU32[slot * 8 + 6] = si >>> 0;
+          liveDirtySlots.add(slot);
+        }
+      }
+
+      const nonEnrolled = [];
+      for (let i = 0; i < H.length; i++) {
+        const h = H[i];
+        if (!h || !h.household || h.abbey != null || h.corrodian != null || !h.members?.size) {
+          nonEnrolled.push(h);
+          continue;
+        }
+        const existing = liveHhToSlot.get(h);
+        if (existing) {
+          if (existing.s === s) {
+            const slot = existing.slot;
+            const flags = 1 | ((h.clergy || h.churchSeparated) ? 4 : 0);
+            if (liveShadowStateU32[slot * 8 + 7] !== (flags >>> 0)) {
+              liveShadowStateU32[slot * 8 + 7] = flags >>> 0;
+              liveDirtySlots.add(slot);
+            }
+            const fresh = h.assets?._fresh || 0;
+            if (fresh > 0 && liveShadowState[slot * 8 + 3] !== fresh) {
+              liveShadowState[slot * 8 + 3] = fresh;
+              info.freshSlots.add(slot);
+              liveDirtySlots.add(slot);
+            }
+          } else {
+            nonEnrolled.push(h);
+          }
+          continue;
+        }
+        const slot = liveFreeSlots.length ? liveFreeSlots.pop() : liveCount++;
+        if (slot >= liveCap) { nonEnrolled.push(h); continue; }
+        liveHhToSlot.set(h, { s, si, slot });
+        liveSlotToHh[slot] = h;
+        liveSlotToTown[slot] = s;
+        if (h.population) livePopMapToHh.set(h.population, h);
+        info.slots.add(slot);
+
+        const pop = h.population ? (Map.prototype.get.call(h.population, s) || 0) : 0;
+        const fresh = h.assets?._fresh || 0;
+        const hunger = h.hunger || 0;
+        const fill = h.assets?._fill ?? (1 - hunger);
+        const flags = 1 | ((h.clergy || h.churchSeparated) ? 4 : 0);
+        const sb = slot * 8;
+        liveShadowState[sb] = pop;
+        liveShadowState[sb + 1] = 0;
+        liveShadowState[sb + 2] = Math.max(0, h.assets?.w || 0);
+        liveShadowState[sb + 3] = fresh;
+        liveShadowState[sb + 4] = hunger;
+        liveShadowState[sb + 5] = fill;
+        liveShadowStateU32[sb + 6] = si >>> 0;
+        liveShadowStateU32[sb + 7] = flags >>> 0;
+        if (hunger > 0 && !info.hungrySlots.has(slot)) { info.hungrySlots.add(slot); info.hungryRev++; }
+        if (fresh > 0) info.freshSlots.add(slot);
+
+        const pb = slot * 12;
+        for (let k = 0; k < 10; k++) {
+          const g = LIVE_GOODS[k];
+          if (K.hasGood(h, g)) {
+            const q = K.quantity(h, g, 'held');
+            if (q > 0) {
+              K.transfer({ owner: h, good: g, availability: 'held' }, q, info.custodyAcct, { availability: 'held', cause: 'gpu-custody' });
+              liveShadowPantry[pb + k] = q;
+            } else {
+              liveShadowPantry[pb + k] = 0;
+            }
+            const sq = K.quantity(h, g, 'sale');
+            if (sq > 0) {
+              K.transfer({ owner: h, good: g, availability: 'sale' }, sq, info.saleAcct, { availability: 'sale', cause: 'gpu-sale-custody' });
+              info.saleBooks[k].set(h, sq);
+            }
+          } else {
+            liveShadowPantry[pb + k] = 0;
+          }
+        }
+        liveShadowPantry[pb + 10] = 0;
+        liveShadowPantry[pb + 11] = 0;
+        liveDirtySlots.add(slot);
+        if (liveDay && liveDay.day === day()) liveDay.touchedPreWear[si].add(slot);
+      }
+      info.nonEnrolled = nonEnrolled;
+      info.enrolledFolkRev = tStamp;
+      info.enrolledHhArr = s.households;
+      info.enrolledHhLen = H.length;
+      info.enrolledHeadsRev = curHeadsRev;
+    }
+
+    if (needsFullUpload) {
+      engine.loadLiveHouseholds({
+        hhState: liveShadowState,
+        hhPantry: new Float32Array(liveShadowPantry),
+        hhCount: liveCap,
+        townCount: Math.max(1, S),
+        maxTopUp: Math.max(4096, liveCap),
+      });
+      liveDirtySlots.clear();
+    }
+    liveActive = liveCount > 0;
+  }
+
+  async function prepareLiveDay(nextDay) {
+    if (!liveEnabledForWorld() || !liveActive || liveWorldRef !== W || !liveCount) return 0;
+    const S = W.settlements.length;
+    if (!S) return 0;
+    const targetDay = nextDay ?? ((W.clock?.day ?? -1) + 1);
+    const isLivestockDay = (targetDay % 30) === 18;
+    const townBuf = new ArrayBuffer(S * 160); // 10 vec4 per LiveTown = 160 B
+    const tf = new Float32Array(townBuf), tu = new Uint32Array(townBuf);
+    const townFlags = new Uint32Array(S);
+    const townParams = new Array(S);
+
+    for (let si = 0; si < S; si++) {
+      const s = W.settlements[si];
+      const info = s ? liveTownInfo.get(s) : null;
+      const o = si * 40;
+      if (!s || !info || !info.slots.size || !commodityActive(s)) {
+        townFlags[si] = 0;
+        tu[o + 38] = 0;
+        continue;
+      }
+      const K = s.storage;
+      const isMarketDay = ((targetDay + si * 11) % 30) === 0;
+      // On livestock day (1/30), herdProduce runs before tickEconomy: patch VRAM only (tFlags=0).
+      // On market day (1/30 per town), provision runs between spoil & pop: GPU runs wear+spoil only (1|2|4).
+      // On all other 28/30 days: GPU runs full wear+spoil+topUp+eatFood+demography (1|2|4|8|16|32)!
+      const tFlags = isLivestockDay ? 0 : (isMarketDay ? (1 | 2 | 4) : (1 | 2 | 4 | 8 | 16 | 32));
+      townFlags[si] = tFlags;
+
+      const hasSalter = !!(s._tcY === (Math.floor(targetDay / 360) + 1) ? s._tc?.salter : tradeCounts(s).salter);
+      const spoil = new Float32Array(10);
+      const crumb = new Float32Array(10);
+      for (let k = 0; k < 10; k++) {
+        const g = LIVE_GOODS[k];
+        const baseR = g === 'fish' && hasSalter ? (SPOIL.fish || 0) * 0.1 : (SPOIL[g] || 0);
+        spoil[k] = liveWeightedSpoilRate(s, K, info.custodyAcct, g, baseR);
+        crumb[k] = CRUMB[g] || 0;
+      }
+      const need = [NEED.timber || 0, NEED.tools || 0, NEED.cloth || 0, NEED.wine || 0, NEED.spice || 0, NEED.silk || 0];
+
+      const room = s._room != null ? s._room : (s.pop || 50);
+      const cap = s.cap != null ? s.cap : Math.max(40, s.pop || 50);
+      const Kcap = Math.min(cap, room * 1.35);
+      const pf = clamp((s.prosperity || 50) / 60, 0.6, 1.25);
+      const popNow = s.pop || 0;
+      const x = popNow / Math.max(1e-6, Kcap);
+      const rCrowd = popNow / Math.max(1, room * 1.35);
+      const dbase = s.kind === 'capital' ? 0.032 : s.kind === 'town' ? 0.030 : 0.026;
+      const birthRate = (BIRTH0 / 360) * MOD.birth * pf * clamp(1.6 - x, 0.1, 1.2);
+      const deathRate = (dbase / 360) * MOD.mort * (s.siegeBy ? 1.5 : 1) * (rCrowd > 1.3 ? 1 + (rCrowd - 1.3) : 1);
+      const ration = s._ration ?? 1;
+
+      townParams[si] = { spoil, crumb, need, birthRate, deathRate, ration, foodNeed: FOOD };
+
+      // LiveTown layout (10 vec4 = 40 floats/u32s):
+      // 0..3: p0 (foodPerHead, ration, birthRate, deathRate)
+      tf[o + 0] = FOOD; tf[o + 1] = ration; tf[o + 2] = birthRate; tf[o + 3] = deathRate;
+      // 4..7: spoil0 (grain, fish, meat, dairy)
+      tf[o + 4] = spoil[0]; tf[o + 5] = spoil[1]; tf[o + 6] = spoil[2]; tf[o + 7] = spoil[3];
+      // 8..11: spoil1 (timber, tools, cloth, wine)
+      tf[o + 8] = spoil[4]; tf[o + 9] = spoil[5]; tf[o + 10] = spoil[6]; tf[o + 11] = spoil[7];
+      // 12..15: spoil2 (spice, silk, hay=0, char=0)
+      tf[o + 12] = spoil[8]; tf[o + 13] = spoil[9]; tf[o + 14] = 0; tf[o + 15] = 0;
+      // 16..19: need1 (timber, tools, cloth, wine)
+      tf[o + 16] = need[0]; tf[o + 17] = need[1]; tf[o + 18] = need[2]; tf[o + 19] = need[3];
+      // 20..23: need2 (spice, silk, 0, 0)
+      tf[o + 20] = need[4]; tf[o + 21] = need[5]; tf[o + 22] = 0; tf[o + 23] = 0;
+      // 24..27: crumb0 (grain, fish, meat, dairy)
+      tf[o + 24] = crumb[0]; tf[o + 25] = crumb[1]; tf[o + 26] = crumb[2]; tf[o + 27] = crumb[3];
+      // 28..31: crumb1 (timber, tools, cloth, wine)
+      tf[o + 28] = crumb[4]; tf[o + 29] = crumb[5]; tf[o + 30] = crumb[6]; tf[o + 31] = crumb[7];
+      // 32..35: crumb2 (spice, silk, 0, 0)
+      tf[o + 32] = crumb[8]; tf[o + 33] = crumb[9]; tf[o + 34] = 0; tf[o + 35] = 0;
+      // 36..39: cfg (hhStart, hhEnd, flags, maxTopUp)
+      tu[o + 36] = 0; tu[o + 37] = liveCount; tu[o + 38] = tFlags >>> 0; tu[o + 39] = Math.max(4096, liveCap) >>> 0;
+    }
+
+    // Pack sparse dirty slots (typically 0..50 slots on normal days!)
+    const dirtyArr = liveDirtySlots.size ? [...liveDirtySlots] : [];
+    liveDirtySlots.clear();
+    let patchBuf = null;
+    if (dirtyArr.length) {
+      patchBuf = new ArrayBuffer(dirtyArr.length * 96);
+      const pf = new Float32Array(patchBuf), pu = new Uint32Array(patchBuf);
+      for (let i = 0; i < dirtyArr.length; i++) {
+        const slot = dirtyArr[i];
+        const po = i * 24;
+        const sb = slot * 8;
+        const pb = slot * 12;
+        pu[po + 0] = slot >>> 0;
+        pu[po + 1] = (1 | 2 | 4 | 8 | 16 | 64) >>> 0;
+        pu[po + 2] = 0;
+        pu[po + 3] = 0;
+        pf[po + 4] = liveShadowState[sb];
+        pf[po + 5] = liveShadowState[sb + 1];
+        pf[po + 6] = liveShadowState[sb + 2];
+        pf[po + 7] = liveShadowState[sb + 3];
+        pf[po + 8] = liveShadowState[sb + 4];
+        pf[po + 9] = liveShadowState[sb + 5];
+        pu[po + 10] = liveShadowStateU32[sb + 6];
+        pu[po + 11] = liveShadowStateU32[sb + 7];
+        for (let k = 0; k < 12; k++) pf[po + 12 + k] = liveShadowPantry[pb + k];
+      }
+    }
+
+    const active = liveCount;
+    if (!livePreStateBuf || livePreStateBuf.length < active * 8) {
+      livePreStateBuf = new Float32Array(liveCap * 8);
+      livePreStateU32Buf = new Uint32Array(livePreStateBuf.buffer);
+      livePrePantryBuf = new Float64Array(liveCap * 12);
+    }
+    livePreStateBuf.set(liveShadowState.subarray(0, active * 8));
+    livePrePantryBuf.set(liveShadowPantry.subarray(0, active * 12));
+    const preState = livePreStateBuf;
+    const prePantry = livePrePantryBuf;
+    const readShadow = active <= 16384;
+    const res = await engine.stepLiveHouseholds({
+      townBuf,
+      townCount: S,
+      patchBuf,
+      patchCount: dirtyArr.length,
+      readShadow,
+      activeCount: active,
+    });
+    liveShadowStale = !readShadow;
+
+    const topUpByTown = Array.from({ length: S }, () => []);
+    const postStateU32 = res.state ? new Uint32Array(res.state.buffer) : null;
+    for (let i = 0; i < res.topUpCount; i++) {
+      const slot = res.topUp[i * 2];
+      if (slot < active) {
+        const si = postStateU32 ? postStateU32[slot * 8 + 6] : liveShadowStateU32[slot * 8 + 6];
+        if (si < S) topUpByTown[si].push(slot);
+      }
+    }
+    for (let si = 0; si < S; si++) if (topUpByTown[si].length > 1) topUpByTown[si].sort((a, b) => a - b);
+
+    liveDay = {
+      day: targetDay,
+      active,
+      acc: res.acc,
+      topUpCount: res.topUpCount,
+      topUp: res.topUp,
+      overflow: res.overflow,
+      postState: res.state,
+      postStateU32,
+      postPantry: res.pantry,
+      preState,
+      preStateU32: livePreStateU32Buf,
+      prePantry,
+      townFlags,
+      townParams,
+      topUpByTown,
+      touchedPreWear: Array.from({ length: S }, () => new Set()),
+      touchedPreSpoil: Array.from({ length: S }, () => new Set()),
+      touchedPrePop: Array.from({ length: S }, () => new Set()),
+      committedMid: new Set(),
+      wearDone: new Uint8Array(S),
+      spoilDone: new Uint8Array(S),
+      popDone: new Uint8Array(S),
+    };
+    return S;
+  }
+
+  // Stage A (tickEconomy): Apply GPU household bought-good wear via <= 6 aggregate K.consumeDirect calls.
+  // Returns the short array of non-enrolled households (or null if GPU custody inactive for this town).
+  const liveWearScratch = new Uint32Array(10);
+  function applyLiveWear(s) {
+    if (!liveActive || liveWorldRef !== W || !s || !commodityActive(s)) return null;
+    const info = liveTownInfo.get(s);
+    if (!info || !info.slots.size) return null;
+    const si = info.si;
+    const K = s.storage;
+    const useGpu = !!liveDay && liveDay.day === day() && ((liveDay.townFlags[si] & 2) !== 0) && !!liveDay.postPantry;
+    const totals = new Float64Array(6);
+
+    if (useGpu) {
+      const base = si * 32;
+      for (let k = 0; k < 6; k++) totals[k] = liveDay.acc[base + 4 + k] * LIVE_ACC_INV;
+      const tp = liveDay.townParams[si];
+      const tFlags = liveDay.townFlags[si];
+      const tWear = liveDay.touchedPreWear[si];
+      if (tWear.size) {
+        for (const slot of tWear) {
+          const inPre = slot < liveDay.active && liveDay.preStateU32[slot * 8 + 6] === si;
+          if (liveSlotToTown[slot] !== s && !inPre) continue;
+          if (inPre) {
+            liveSlotGpuBreakdown(slot, tp, tFlags, liveWearScratch, null, null);
+            for (let k = 0; k < 6; k++) totals[k] = Math.max(0, totals[k] - liveWearScratch[4 + k] * LIVE_ACC_INV);
+          }
+          // Re-run wear on live slot if still enrolled
+          if (liveSlotToTown[slot] === s) {
+            const pop = liveShadowState[slot * 8];
+            if (pop > 0) {
+              const pb = slot * 12;
+              for (let k = 0; k < 6; k++) {
+                const have = liveShadowPantry[pb + 4 + k];
+                if (!(have > 0)) continue;
+                const v = Math.min(have, pop * (NEED[LIVE_GOODS[4 + k]] || 0));
+                if (v > 0) { liveShadowPantry[pb + 4 + k] = Math.max(0, have - v); totals[k] += v; liveDirtySlots.add(slot); }
+              }
+            }
+          }
+        }
+      }
+      liveDay.wearDone[si] = 1;
+    } else {
+      // Livestock day (1/30) or Day 1 boot: tight Float32Array CPU wear batched into 6 ledger calls!
+      const needArr = [NEED.timber || 0, NEED.tools || 0, NEED.cloth || 0, NEED.wine || 0, NEED.spice || 0, NEED.silk || 0];
+      for (const slot of info.slots) {
+        const pop = liveShadowState[slot * 8];
+        if (!(pop > 0)) continue;
+        const pb = slot * 12;
+        let chg = false;
+        for (let k = 0; k < 6; k++) {
+          const have = liveShadowPantry[pb + 4 + k];
+          if (!(have > 0)) continue;
+          const v = Math.min(have, pop * needArr[k]);
+          if (v > 0) { liveShadowPantry[pb + 4 + k] = Math.max(0, have - v); totals[k] += v; chg = true; }
+        }
+        if (chg) liveDirtySlots.add(slot);
+      }
+      if (liveDay && liveDay.day === day()) liveDay.wearDone[si] = 1;
+    }
+
+    for (let k = 0; k < 6; k++) {
+      if (totals[k] > 0) K.consumeDirect(info.custodyAcct, LIVE_GOODS[4 + k], 'held', totals[k], 'consumption');
+    }
+    return info.nonEnrolled;
+  }
+
+  // Stage B (tickSpoilage): Apply GPU pantry spoilage + crumb sweep via <= 10 aggregate K.consumeDirect calls.
+  const liveSpoilScratch = new Uint32Array(10);
+  function applyLiveSpoilage(s) {
+    if (!liveActive || liveWorldRef !== W || !s || !commodityActive(s)) return false;
+    const info = liveTownInfo.get(s);
+    if (!info || !info.slots.size) return false;
+    const si = info.si;
+    const K = s.storage;
+    const useGpu = !!liveDay && liveDay.day === day() && ((liveDay.townFlags[si] & 4) !== 0) && !!liveDay.postPantry;
+    const totals = new Float64Array(10);
+    const hasSalter = !!tradeCounts(s).salter;
+
+    if (useGpu) {
+      const base = si * 32;
+      for (let k = 0; k < 10; k++) totals[k] = liveDay.acc[base + 12 + k] * LIVE_ACC_INV;
+      const tp = liveDay.townParams[si];
+      const tFlags = liveDay.townFlags[si];
+      const tWearS = liveDay.touchedPreWear[si], tSpoilS = liveDay.touchedPreSpoil[si];
+      const touched = (tWearS.size || tSpoilS.size) ? new Set() : null;
+      if (touched) {
+        for (const sl of tWearS) touched.add(sl);
+        for (const sl of tSpoilS) touched.add(sl);
+      }
+
+      if (touched) for (const slot of touched) {
+        const inPre = slot < liveDay.active && liveDay.preStateU32[slot * 8 + 6] === si;
+        if (liveSlotToTown[slot] !== s && !inPre) continue;
+        if (inPre) {
+          liveSlotGpuBreakdown(slot, tp, tFlags, null, liveSpoilScratch, null);
+          for (let k = 0; k < 10; k++) totals[k] = Math.max(0, totals[k] - liveSpoilScratch[k] * LIVE_ACC_INV);
+        }
+        if (liveSlotToTown[slot] === s) {
+          const pb = slot * 12;
+          for (let k = 0; k < 10; k++) {
+            const cur = liveShadowPantry[pb + k];
+            const sr = tp.spoil[k], cr = tp.crumb[k];
+            if (cur > 0 && (sr > 0 || cur < cr)) {
+              let lost = cur * sr;
+              if (cur - lost < cr) lost = cur;
+              liveShadowPantry[pb + k] = Math.max(0, cur - lost);
+              totals[k] += lost;
+              liveDirtySlots.add(slot);
+            }
+          }
+        }
+      }
+      liveDay.spoilDone[si] = 1;
+
+      // On market day (tFlags & 8 === 0), commit postPantry now BEFORE tickMarket/provision reads pantries!
+      if ((tFlags & 8) === 0) {
+        const postP = liveDay.postPantry;
+        for (const slot of info.slots) {
+          if (slot >= liveDay.active || (touched && touched.has(slot)) || liveDay.committedMid.has(slot)) continue;
+          const pb = slot * 12;
+          for (let k = 0; k < 10; k++) liveShadowPantry[pb + k] = postP[pb + k];
+          liveDay.committedMid.add(slot);
+        }
+      }
+    } else {
+      const spoil = new Float32Array(10);
+      const crumb = new Float32Array(10);
+      for (let k = 0; k < 10; k++) {
+        const g = LIVE_GOODS[k];
+        const baseR = g === 'fish' && hasSalter ? (SPOIL.fish || 0) * 0.1 : (SPOIL[g] || 0);
+        spoil[k] = liveWeightedSpoilRate(s, K, info.custodyAcct, g, baseR);
+        crumb[k] = CRUMB[g] || 0;
+      }
+      for (const slot of info.slots) {
+        const pb = slot * 12;
+        let chg = false;
+        for (let k = 0; k < 10; k++) {
+          const cur = liveShadowPantry[pb + k];
+          if (cur > 0 && (spoil[k] > 0 || cur < crumb[k])) {
+            let lost = cur * spoil[k];
+            if (cur - lost < crumb[k]) lost = cur;
+            liveShadowPantry[pb + k] = Math.max(0, cur - lost);
+            totals[k] += lost;
+            chg = true;
+          }
+        }
+        if (chg) liveDirtySlots.add(slot);
+      }
+      if (liveDay && liveDay.day === day()) liveDay.spoilDone[si] = 1;
+    }
+
+    for (let k = 0; k < 10; k++) {
+      const g = LIVE_GOODS[k];
+      if (totals[k] > 0) {
+        const actual = K.consumeDirect(info.custodyAcct, g, 'held', totals[k], 'stored-spoilage');
+        if (actual > 0) commoditySpoiled(K, g, info.custodyAcct, 'held', actual, K.quantity(info.custodyAcct, g, 'held'));
+      }
+      // Also spoil enrolled households' sale books in one tight pass + 1 aggregate ledger deduction per good!
+      const book = info.saleBooks[k];
+      if (book.size > 0) {
+        const baseR = g === 'fish' && hasSalter ? (SPOIL.fish || 0) * 0.1 : (SPOIL[g] || 0);
+        const sr = liveWeightedSaleSpoilRate(s, K, info.saleAcct, g, baseR);
+        const cr = CRUMB[g] || 0;
+        let saleLost = 0, afterSum = 0;
+        const R = s.rsv?.[g];
+        for (const [h, cur] of [...book]) {
+          if (cur > 0 && (sr > 0 || cur < cr)) {
+            let lost = cur * sr;
+            if (cur - lost < cr) lost = cur;
+            const rem = Math.max(0, cur - lost);
+            saleLost += lost;
+            if (rem > 0) { book.set(h, rem); afterSum += rem; }
+            else {
+              book.delete(h);
+              if (R) R.delete(h);
+            }
+          } else if (cur > 0) {
+            afterSum += cur;
+          }
+        }
+        if (saleLost > 0) {
+          const kHave = K.quantity(info.saleAcct, g, 'sale');
+          const mv = Math.min(Math.max(0, kHave - afterSum), kHave);
+          if (mv > 0) {
+            const actual = K.consume({ owner: info.saleAcct, good: g, availability: 'sale' }, mv, 'stored-spoilage');
+            if (actual > 0) commoditySpoiled(K, g, info.saleAcct, 'sale', actual, K.quantity(info.saleAcct, g, 'sale'));
+          }
+          liveClampSaleBook(K, info.saleAcct, g, book);
+        }
+      }
+    }
+    return true;
+  }
+
+  // Stage C (tickPopulation): Apply GPU eatFood + topUpFood compaction + births/deaths demography!
+  // Returns true if handled completely (sets s.hunger, s._fill, s._wealth, s.cap, s.K, s._popTotal, s._popValid).
+  const liveEatScratch = new Uint32Array(4);
+  function applyLivePopulation(s, PM) {
+    if (!liveActive || liveWorldRef !== W || !s || !commodityActive(s)) return false;
+    const info = liveTownInfo.get(s);
+    if (!info || !info.slots.size) return false;
+    const si = info.si;
+    const K = s.storage;
+    const useGpu = !!liveDay && liveDay.day === day() && ((liveDay.townFlags[si] & 8) !== 0) && !liveDay.overflow && !!liveDay.postPantry && !!liveDay.postState;
+    if (!useGpu) return false; // Market day (1/30) or livestock day (1/30) uses canonical eatHouseholds + liveEatOne
+
+    initOwnership(s);
+    if (typeof HUNGRY_HANDS !== 'undefined') HUNGRY_HANDS.meal++;
+    const H = householdsOf(s);
+    // Only build producers when shareOutput actually has grain/fish to distribute; commodityReconcile on FOODS needs no heads!
+    const hasMadeFood = (s._made?.grain > 0) || (s._made?.fish > 0);
+    if (hasMadeFood) {
+      shareOutput(s, si, PM, null, true);
+    }
+    if (hasMadeFood || K.hasGood(null, 'grain') || K.hasGood(null, 'fish') || K.hasGood(null, 'meat') || K.hasGood(null, 'dairy')) {
+      commodityReconcile(s, [], FOODS);
+    }
+
+    const tp = liveDay.townParams[si];
+    const tFlags = liveDay.townFlags[si];
+    const postP = liveDay.postPantry;
+    const postS = liveDay.postState;
+    const postU = liveDay.postStateU32;
+    const preS = liveDay.preState;
+    const base = si * 32;
+
+    // Gather ONLY THIS TOWN's slots touched mid-day or with HOME_ABSENCE_TODAY
+    const touchedSet = new Set();
+    for (const sl of liveDay.touchedPreWear[si]) touchedSet.add(sl);
+    for (const sl of liveDay.touchedPreSpoil[si]) touchedSet.add(sl);
+    for (const sl of liveDay.touchedPrePop[si]) touchedSet.add(sl);
+    if (typeof HOME_ABSENCE_TODAY !== 'undefined' && HOME_ABSENCE_TODAY.world === W && HOME_ABSENCE_TODAY.day === day() && HOME_ABSENCE_TODAY.hh.size) {
+      for (const h of HOME_ABSENCE_TODAY.hh) {
+        const rec = liveHhToSlot.get(h);
+        if (rec && rec.s === s) touchedSet.add(rec.slot);
+      }
+    }
+
+    const eatTot = new Float64Array(4);
+    for (let k = 0; k < 4; k++) eatTot[k] = liveDay.acc[base + k] * LIVE_ACC_INV;
+    let hungrySum = liveDay.acc[base + 24] / 1000;
+    let prePopSum = liveDay.acc[base + 25] / 1000;
+    let postPopSum = liveDay.acc[base + 26] / 1000;
+
+    // Back out GPU eat/demo contributions for any touched/evicted slots that GPU did NOT defer
+    const cpuEatSlots = [];
+    for (const slot of touchedSet) {
+      const inPre = slot < liveDay.active && liveDay.preStateU32[slot * 8 + 6] === si;
+      if (liveSlotToTown[slot] !== s && !inPre) continue;
+      if (inPre) {
+        const br = liveSlotGpuBreakdown(slot, tp, tFlags, null, null, liveEatScratch);
+        if (!br.deferEat) {
+          for (let k = 0; k < 4; k++) eatTot[k] = Math.max(0, eatTot[k] - liveEatScratch[k] * LIVE_ACC_INV);
+          hungrySum = Math.max(0, hungrySum - br.hunger * br.prePop);
+          prePopSum = Math.max(0, prePopSum - br.prePop);
+          postPopSum = Math.max(0, postPopSum - br.newPop);
+        }
+      }
+      if (liveSlotToTown[slot] === s) {
+        ensureSlotStageCommitted(s, slot);
+        cpuEatSlots.push(slot);
+      }
+    }
+    // Any brand-new slot enrolled TODAY (slot >= liveDay.active) wasn't in GPU step yet -> handle in cpuEatSlots!
+    for (const slot of info.slots) {
+      if (slot >= liveDay.active && !touchedSet.has(slot)) {
+        touchedSet.add(slot);
+        cpuEatSlots.push(slot);
+      }
+    }
+
+    // Apply GPU's 4 aggregate food deductions to custodyAcct in K!
+    for (let k = 0; k < 4; k++) {
+      if (eatTot[k] > 0) K.consumeDirect(info.custodyAcct, LIVE_GOODS[k], 'held', eatTot[k], 'consumption');
+    }
+
+    // Compute exact demography rates now and check if GPU's rates match
+    if (s._room === undefined || day() % 10 === 0) {
+      let ruinRes = 0;
+      for (let i = 0; i < s.buildings.length; i++) {
+        const b = s.buildings[i];
+        if (b.state === 'ruin' && RESID.has(b.arch)) ruinRes++;
+      }
+      s._room = housing(s) + (s.growSlots ? s.growSlots.length : 0) * HOUSEHOLD * 0.6 + ruinRes * HOUSEHOLD;
+    }
+    const room = s._room;
+    const cap = carryingCap(s); s.cap = cap;
+    const Kcap = Math.min(cap, room * 1.35); s.K = Kcap;
+    const pf = clamp(s.prosperity / 60, 0.6, 1.25);
+    const curPopForRate = s.pop;
+    const x = curPopForRate / Kcap;
+    const rCrowd = curPopForRate / Math.max(1, room * 1.35);
+    const dbase = s.kind === 'capital' ? 0.032 : s.kind === 'town' ? 0.030 : 0.026;
+    const birthRateNow = (BIRTH0 / 360) * MOD.birth * pf * clamp(1.6 - x, 0.1, 1.2);
+    const deathRateNow = (dbase / 360) * MOD.mort * (s.siegeBy ? 1.5 : 1) * (rCrowd > 1.3 ? 1 + (rCrowd - 1.3) : 1);
+    const demoMatchesGpu = ((tFlags & 16) !== 0) &&
+      Math.abs(birthRateNow - tp.birthRate) <= 1e-7 &&
+      Math.abs(deathRateNow - tp.deathRate) <= 1e-7;
+
+    // Commit GPU postState & postPantry for untouched slots (unrolled, branch-hoisted hot path!)
+    const anyGpuHungry = liveDay.acc[base + 24] > 0;
+    const hasTouched = touchedSet.size > 0;
+    const defArr = liveDay.topUpByTown[si];
+    const hasDeferred = defArr.length > 0;
+    const deferredSet = hasDeferred ? new Set(defArr) : null;
+    const hadHungry = info.hungrySlots.size > 0;
+    const shP = liveShadowPantry, shS = liveShadowState;
+    if (!demoMatchesGpu) postPopSum = 0;
+
+    if (demoMatchesGpu && !anyGpuHungry && !hadHungry && !hasTouched && !hasDeferred) {
+      for (const slot of info.slots) {
+        const pb = slot * 12, sb = slot * 8;
+        shP[pb] = postP[pb]; shP[pb + 1] = postP[pb + 1]; shP[pb + 2] = postP[pb + 2]; shP[pb + 3] = postP[pb + 3];
+        shP[pb + 4] = postP[pb + 4]; shP[pb + 5] = postP[pb + 5]; shP[pb + 6] = postP[pb + 6]; shP[pb + 7] = postP[pb + 7];
+        shP[pb + 8] = postP[pb + 8]; shP[pb + 9] = postP[pb + 9];
+        shS[sb] = postS[sb]; shS[sb + 3] = postS[sb + 3]; shS[sb + 4] = postS[sb + 4]; shS[sb + 5] = postS[sb + 5];
+      }
+    } else {
+      for (const slot of info.slots) {
+        if (hasTouched && touchedSet.has(slot)) continue;
+        const pb = slot * 12, sb = slot * 8;
+        shP[pb] = postP[pb]; shP[pb + 1] = postP[pb + 1]; shP[pb + 2] = postP[pb + 2]; shP[pb + 3] = postP[pb + 3];
+        shP[pb + 4] = postP[pb + 4]; shP[pb + 5] = postP[pb + 5]; shP[pb + 6] = postP[pb + 6]; shP[pb + 7] = postP[pb + 7];
+        shP[pb + 8] = postP[pb + 8]; shP[pb + 9] = postP[pb + 9];
+        if (hasDeferred && deferredSet.has(slot)) {
+          shS[sb + 3] = postS[sb + 3];
+          continue;
+        }
+        const hunger = postS[sb + 4];
+        const fill = postS[sb + 5];
+        let newPop = postS[sb];
+        if (!demoMatchesGpu) {
+          const p0 = preS[sb];
+          const noBirth = (postU[sb + 7] & 4) !== 0;
+          const births = noBirth ? 0 : p0 * birthRateNow * (1 - hunger * 0.8);
+          const deaths = p0 * deathRateNow * (1 + hunger * 4);
+          newPop = Math.max(0, p0 + births - deaths);
+          postPopSum += newPop;
+          liveDirtySlots.add(slot);
+        }
+        shS[sb] = newPop;
+        shS[sb + 3] = postS[sb + 3];
+        shS[sb + 4] = hunger;
+        shS[sb + 5] = fill;
+        if (anyGpuHungry && hunger > 0) {
+          const h = liveSlotToHh[slot];
+          if (h) { h.hunger = hunger; h.assets._fill = fill; }
+          if (!info.hungrySlots.has(slot)) { info.hungrySlots.add(slot); info.hungryRev++; }
+        } else if (hadHungry && info.hungrySlots.has(slot)) {
+          const h = liveSlotToHh[slot];
+          if (h) { h.hunger = 0; h.assets._fill = 1; }
+          if (info.hungrySlots.delete(slot)) info.hungryRev++;
+        }
+      }
+    }
+
+    // Sync freshMeat back ONLY for slots that had fresh meat (empty ~350 days/year!)
+    if (info.freshSlots.size) {
+      for (const slot of [...info.freshSlots]) {
+        const h = liveSlotToHh[slot];
+        if (!h || !h.assets) { info.freshSlots.delete(slot); continue; }
+        const f = liveShadowState[slot * 8 + 3];
+        if (f > 0) h.assets._fresh = f;
+        else { delete h.assets._fresh; info.freshSlots.delete(slot); }
+      }
+    }
+
+    // Build compact list of ONLY deferred + touched + non-enrolled households (typically 0..40 out of 2,741!)
+    const specialList = [];
+    const seenSpecial = new Set();
+    for (let i = 0; i < liveDay.topUpByTown[si].length; i++) {
+      const slot = liveDay.topUpByTown[si][i];
+      const h = liveSlotToHh[slot];
+      if (h && !seenSpecial.has(h)) { seenSpecial.add(h); specialList.push({ h, slot }); }
+    }
+    for (let i = 0; i < cpuEatSlots.length; i++) {
+      const slot = cpuEatSlots[i];
+      const h = liveSlotToHh[slot];
+      if (h && !seenSpecial.has(h)) { seenSpecial.add(h); specialList.push({ h, slot }); }
+    }
+    for (let i = 0; i < info.nonEnrolled.length; i++) {
+      const h = info.nonEnrolled[i];
+      if (h && !seenSpecial.has(h)) { seenSpecial.add(h); specialList.push({ h, slot: -1 }); }
+    }
+
+    // Run exact topUpFood ONLY for specialList
+    if (specialList.length) {
+      const plans = [];
+      let short = 0;
+      let allEnrolledFast = true;
+      const rat = s._ration ?? 1;
+      for (let i = 0; i < specialList.length; i++) {
+        const item = specialList[i];
+        const h = item.h;
+        const n = item.slot >= 0 ? liveShadowState[item.slot * 8] : (h.population.get(s) || 0);
+        const abs = learningHomeAbsence(s, h);
+        item.n = n;
+        item.abs = abs;
+        const want = Math.max(0, n - Math.min(n, abs)) * FOOD * rat;
+        if (!(want > 1e-9)) continue;
+        let have = 0;
+        if (item.slot >= 0) {
+          const pb = item.slot * 12;
+          have = h.abbey != null
+            ? liveShadowPantry[pb] + liveShadowPantry[pb + 1] + liveShadowPantry[pb + 3]
+            : liveShadowPantry[pb] + liveShadowPantry[pb + 1] + liveShadowPantry[pb + 2] + liveShadowPantry[pb + 3];
+        } else {
+          if (K.hasGood(h, 'grain')) have += K.quantity(h, 'grain', 'held');
+          if (have < want && K.hasGood(h, 'fish')) have += K.quantity(h, 'fish', 'held');
+          if (have < want && K.hasGood(h, 'dairy')) have += K.quantity(h, 'dairy', 'held');
+          if (have < want && h.abbey == null && K.hasGood(h, 'meat')) have += K.quantity(h, 'meat', 'held');
+        }
+        const q = Math.max(0, want - have);
+        if (q > 1e-9) {
+          const hd = h.head;
+          const simple = item.slot >= 0 && h.abbey == null && !!hd && !hd.dead && !hd.merc && !h.successors;
+          if (!simple) allEnrolledFast = false;
+          plans.push({ owner: h, buyer: hd || lordAcct(s), q, slot: item.slot, simple });
+          short += q;
+        }
+      }
+      if (short > 0 && foodIn(s.stores) > 0) {
+        const tc = tradeCounts(s), poolBy = s._poolBy || (s._poolBy = {});
+        const take = (pl, g, q) => {
+          if (!(q > 0)) return;
+          const gift = accountOwner(pl.buyer) !== accountOwner(pl.owner);
+          if (gift) storageGiftTitle(s, pl.buyer, pl.owner, g, q);
+          commodityCreditPurchase(s, pl.owner, g, q, gift);
+          pl.q = Math.max(0, pl.q - q);
+          const mg = MARGIN[g];
+          if (mg && mg.length) {
+            const cutV = q * price(s, g) * CUT[g] / (1 - CUT[g]);
+            if (cutV > 0) {
+              const b = pl.buyer, bHh = b && b.gn !== undefined && !b.merc && !b.dead ? b._hh : null;
+              if (bHh && bHh.head === b && !bHh.successors && mg.length === 1 && mg[0] !== 'miller' && tc[mg[0]] > 0) {
+                const bw = bHh.assets.w || 0;
+                const pay = cutV < bw ? cutV : (bw > 0 ? bw : 0);
+                if (pay > 0) { poolBy[mg[0]] = (poolBy[mg[0]] || 0) + pay; bHh.assets.w = bw - pay; addDirtyCash(bHh); }
+              } else {
+                craftWork(s, b, mg, Math.min(Math.max(0, means(b)), cutV));
+              }
+            }
+          }
+        };
+        const sb0 = info.saleBooks[0], sb1 = info.saleBooks[1], sb2 = info.saleBooks[2], sb3 = info.saleBooks[3];
+        const anySaleBookFood = sb0.size > 0 || sb1.size > 0 || sb2.size > 0 || sb3.size > 0;
+        if (anySaleBookFood && allEnrolledFast) {
+          const sbs = [sb0, sb1, sb2, sb3];
+          const fNames = ['grain', 'fish', 'meat', 'dairy'];
+          const fPxs = [price(s, 'grain'), price(s, 'fish'), price(s, 'meat'), price(s, 'dairy')];
+          const fCuts = [CUT.grain, CUT.fish, CUT.meat, CUT.dairy];
+          const selfMoved = new Float64Array(4);
+          // Hoist MARGIN['grain'] for self-purchases too!
+          let gMill0 = null, gOp0 = null, gOwner0 = null, gOpOwn0 = null, gOwnerOwn0 = null, gSame0 = false, gFast0 = 0;
+          if (tc.baker > 0 && W.technology && typeof technologyGrindingCash === 'function') {
+            const mills = craftIndex(s).mills;
+            for (let mi = 0; mi < mills.length; mi++) {
+              const b = mills[mi];
+              if (b.abbey || !technologyGrindingPower(s, b)) continue;
+              const op = technologyGrindingOperator(s, b);
+              if (!op) continue;
+              gMill0 = b; gOp0 = op; gOwner0 = millHolder(b, s); break;
+            }
+            if (gMill0 && gOp0 && !foreignAccount(gOp0) && !foreignAccount(gOwner0)) {
+              gOpOwn0 = accountOwner(gOp0); gOwnerOwn0 = accountOwner(gOwner0); gSame0 = gOpOwn0 === gOwnerOwn0; gFast0 = 1;
+            } else if (!gMill0 || !gOp0) gFast0 = 2;
+          }
+          let mw0 = 0, mr0 = 0, um0 = 0, bk0 = 0;
+          const D0 = s._dem || (s._dem = {}), Sm0 = s._sold || (s._sold = {});
+          for (let fi = 0; fi < 4; fi++) {
+            const sb = sbs[fi];
+            if (!sb.size) continue;
+            const g = fNames[fi], p = fPxs[fi], mg = MARGIN[g];
+            const cutMul = mg && mg.length ? p * fCuts[fi] / (1 - fCuts[fi]) : 0;
+            const fastSingle = mg && mg.length === 1 && mg[0] !== 'miller' && tc[mg[0]] > 0 ? mg[0] : null;
+            let singleSum = 0, soldSelf = 0;
+            liveClampSaleBook(K, info.saleAcct, g, sb);
+            for (let pi = 0; pi < plans.length; pi++) {
+              const pl = plans[pi];
+              if (!(pl.q > 0)) continue;
+              const h = pl.owner;
+              const os = sb.get(h) || 0;
+              if (!(os > 0)) continue;
+              const q = Math.min(pl.q, os);
+              if (!(q > 0)) continue;
+              const rem = os - q;
+              if (rem > 1e-12) sb.set(h, rem);
+              else { sb.delete(h); if (s.rsv?.[g]) s.rsv[g].delete(h); }
+              liveShadowPantry[pl.slot * 12 + fi] += q;
+              liveDirtySlots.add(pl.slot);
+              selfMoved[fi] += q;
+              soldSelf += q;
+              pl.q = Math.max(0, pl.q - q);
+              h.assets._inc = (h.assets._inc || 0) + q * p;
+              if (cutMul > 0) {
+                const cutV = q * cutMul;
+                let bw = h.assets.w || 0;
+                if (fastSingle) {
+                  const pay = cutV < bw ? cutV : (bw > 0 ? bw : 0);
+                  if (pay > 0) { singleSum += pay; h.assets.w = bw - pay; addDirtyCash(h); }
+                } else if (fi === 0 && gFast0 === 1 && h !== gOpOwn0 && h !== gOwnerOwn0) {
+                  const v = cutV < bw ? cutV : (bw > 0 ? bw : 0);
+                  if (v > 0) {
+                    const part = v * 0.5;
+                    if (gSame0) mw0 += part; else { mw0 += part * 0.75; mr0 += part * 0.25; }
+                    bk0 += part; h.assets.w = bw - v; addDirtyCash(h);
+                  }
+                } else if (fi === 0 && gFast0 === 2) {
+                  const v = cutV < bw ? cutV : (bw > 0 ? bw : 0);
+                  if (v > 0) { const part = v * 0.5; um0 += part; bk0 += part; h.assets.w = bw - part; addDirtyCash(h); }
+                } else {
+                  craftWork(s, pl.buyer, mg, Math.min(Math.max(0, bw), cutV));
+                }
+              }
+            }
+            if (singleSum > 0) poolBy[fastSingle] = (poolBy[fastSingle] || 0) + singleSum;
+            if (soldSelf > 0) {
+              D0[g] = (D0[g] || 0) + soldSelf;
+              Sm0[g] = (Sm0[g] || 0) + soldSelf;
+              const mv = Math.min(selfMoved[fi], K.quantity(info.saleAcct, g, 'sale'));
+              if (mv > 0) K.transfer({ owner: info.saleAcct, good: g, availability: 'sale' }, mv, info.custodyAcct, { availability: 'held', cause: 'purchase' });
+            }
+          }
+          if (bk0 > 0) poolBy.baker = (poolBy.baker || 0) + bk0;
+          if (um0 > 0) { const U = s._unmet || (s._unmet = {}); U.miller = (U.miller || 0) + um0; }
+          if (mw0 > 0) { acct(gOp0, mw0, 'grinding corn', s); if (isHouse(gOp0) || gOp0 === 'crown') book(gOp0, 'grinding corn', mw0); craftReceipt(s, gOp0, mw0); }
+          if (mr0 > 0) { acct(gOwner0, mr0, 'mill grinding rent', s); if (isHouse(gOwner0) || gOwner0 === 'crown') book(gOwner0, 'mill grinding rent', mr0); (gMill0._tk || (gMill0._tk = { mult: 0, suit: 0 })).suit += mr0; }
+          if (mw0 + mr0 > 0) gMill0.grindingCash = (gMill0.grindingCash || 0) + mw0 + mr0;
+        } else {
+          for (let pi = 0; pi < plans.length; pi++) {
+            const pl = plans[pi];
+            if (pl.simple) {
+              if (!anySaleBookFood) continue;
+              const bOwn = pl.owner;
+              if (sb0.size > 0) { const os = sb0.get(bOwn) || 0; if (os > 0) { const q = Math.min(pl.q, os); if (q > 0) { purchase(s, 'grain', pl.buyer, q); take(pl, 'grain', purchase.got); } } }
+              if (pl.q > 0 && sb1.size > 0) { const os = sb1.get(bOwn) || 0; if (os > 0) { const q = Math.min(pl.q, os); if (q > 0) { purchase(s, 'fish', pl.buyer, q); take(pl, 'fish', purchase.got); } } }
+              if (pl.q > 0 && sb2.size > 0) { const os = sb2.get(bOwn) || 0; if (os > 0) { const q = Math.min(pl.q, os); if (q > 0) { purchase(s, 'meat', pl.buyer, q); take(pl, 'meat', purchase.got); } } }
+              if (pl.q > 0 && sb3.size > 0) { const os = sb3.get(bOwn) || 0; if (os > 0) { const q = Math.min(pl.q, os); if (q > 0) { purchase(s, 'dairy', pl.buyer, q); take(pl, 'dairy', purchase.got); } } }
+            } else {
+              const bOwn = accountOwner(pl.buyer);
+              const bGpu = liveHasSlot(s, bOwn);
+              for (const g of FOODS) {
+                if (pl.owner.abbey != null && g === 'meat') continue;
+                const ownSale = bGpu ? liveGetSale(s, bOwn, g) : (K.hasGood(bOwn, g) ? (mkt(s, g).get(pl.buyer) || 0) : 0);
+                if (!(ownSale > 0)) continue;
+                const q = Math.min(pl.q, ownSale);
+                if (q > 0) { purchase(s, g, pl.buyer, q); take(pl, g, purchase.got); }
+              }
+            }
+          }
+        }
+        const sortedFoods = FOODS.slice().sort((a, b) => price(s, a) / (1 - CUT[a]) - price(s, b) / (1 - CUT[b]));
+        const hasCR = typeof craftTransferReceipt === 'function';
+        for (let fi = 0; fi < sortedFoods.length; fi++) {
+          const g = sortedFoods[fi];
+          let anyQ = false;
+          for (let i = 0; i < plans.length; i++) if (plans[i].q > 0 && (g !== 'meat' || plans[i].owner.abbey == null)) { anyQ = true; break; }
+          if (!anyQ) break;
+          if (allEnrolledFast) {
+            const gi = LIVE_GOOD_IDX[g];
+            const p = price(s, g);
+            const sBook = info.saleBooks[gi];
+            const R = s.rsv?.[g];
+            const nP = plans.length;
+            const res = new Float64Array(nP);
+            let Rt = 0, Dt = 0;
+            for (let i = 0; i < nP; i++) {
+              const pl = plans[i];
+              const q = pl.q;
+              if (!(q > 0)) continue;
+              const h = pl.owner;
+              let w = h.assets.w || 0;
+              if (p > 0) {
+                const shortC = q * p - (w > 0 ? w : 0);
+                if (shortC > 0) {
+                  const cr = creditOf(s, pl.buyer);
+                  if (cr > 0.01 && shortC > 0.01) { borrow(s, pl.buyer, Math.min(shortC, cr)); w = h.assets.w || 0; }
+                }
+                const rq = Math.min(q, (w > 0 ? w : 0) / p);
+                res[i] = rq; Rt += rq; Dt += rq;
+              } else { res[i] = q; Rt += q; Dt += q; }
+            }
+            let totGot = 0;
+            if (Rt > 0) {
+              if (sBook.size > 0) liveClampSaleBook(K, info.saleAcct, g, sBook);
+              let A = 0;
+              for (const [w, v] of sBook) if (!(R && R.get(w) > p)) A += forSale(w, v, g);
+              const otherSellers = [];
+              for (const o of K.owners(g, 'sale')) {
+                if (!o || o.gpuCustody) continue;
+                const v = K.quantity(o, g, 'sale');
+                if (v > 0) { otherSellers.push([o, v]); if (!(R && R.get(o) > p)) A += forSale(o, v, g); }
+              }
+              const fill = A > 0 ? Math.min(1, A / Rt) : 0, sf = A > 0 ? Math.min(1, Rt / A) : 0;
+              if (sf > 0 && fill > 0) {
+                const lo = lordAcct(s);
+                let gpuSold = 0;
+                if (sBook.size > 0) {
+                  for (const [w, v] of [...sBook]) {
+                    if (R && R.get(w) > p) continue;
+                    const q = forSale(w, v, g) * sf;
+                    if (!(q > 0)) continue;
+                    const rem = v - q;
+                    if (rem > 1e-12) sBook.set(w, rem);
+                    else { sBook.delete(w); if (R) R.delete(w); }
+                    gpuSold += q;
+                    if (!w.successors) {
+                      w.assets.w = (w.assets.w || 0) + q * p;
+                      w.assets._inc = (w.assets._inc || 0) + q * p;
+                      markCashUp(w);
+                      if (hasCR && w.head?.craft?.rank === 'master') craftTransferReceipt(w, q * p, g, s);
+                    } else acct(w, q * p, g, s);
+                  }
+                  if (gpuSold > 0) {
+                    const mv = Math.min(gpuSold, K.quantity(info.saleAcct, g, 'sale'));
+                    if (mv > 0) K.transfer({ owner: info.saleAcct, good: g, availability: 'sale' }, mv, info.custodyAcct, { availability: 'held', cause: 'purchase' });
+                  }
+                }
+                for (let oi = 0; oi < otherSellers.length; oi++) {
+                  const w = otherSellers[oi][0], v = otherSellers[oi][1];
+                  if (R && R.get(w) > p) continue;
+                  const q = forSale(w, v, g) * sf;
+                  if (!(q > 0)) continue;
+                  K.transfer({ owner: w, good: g, availability: 'sale' }, q, info.custodyAcct, { availability: 'held', cause: 'purchase' });
+                  if (!(K.quantity(w, g, 'sale') > 0) && R) R.delete(w);
+                  if (w === lo) lordTake(s, q * p);
+                  if (w === 'out') flow('>import ' + g, q * p);
+                  acct(w, q * p, g, s);
+                  if (isHouse(w) || w === 'crown') book(w, 'sales', q * p);
+                  lordSold(s, g, w, q, q * p);
+                }
+                const mg = MARGIN[g];
+                const fastMg = mg && mg.length === 1 && mg[0] !== 'miller' && tc[mg[0]] > 0 ? mg[0] : null;
+                // Hoist MARGIN['grain'] = ['miller', 'baker'] once per town so 36k+ bread buyers skip craftWork & transfer!
+                let grainFast = 0; // 1 = active mill + baker, 2 = unmet miller + baker
+                let gMill = null, gOp = null, gOwner = null, gOpOwn = null, gOwnerOwn = null, gSame = false;
+                if (!fastMg && g === 'grain' && mg && mg.length === 2 && mg[0] === 'miller' && mg[1] === 'baker' &&
+                    tc.baker > 0 && W.technology && typeof technologyGrindingCash === 'function') {
+                  const mills = craftIndex(s).mills;
+                  for (let mi = 0; mi < mills.length; mi++) {
+                    const b = mills[mi];
+                    if (b.abbey || !technologyGrindingPower(s, b)) continue;
+                    const op = technologyGrindingOperator(s, b);
+                    if (!op) continue;
+                    gMill = b; gOp = op; gOwner = millHolder(b, s);
+                    break;
+                  }
+                  if (gMill && gOp) {
+                    if (!foreignAccount(gOp) && !foreignAccount(gOwner)) {
+                      gOpOwn = accountOwner(gOp);
+                      gOwnerOwn = accountOwner(gOwner);
+                      gSame = gOpOwn === gOwnerOwn;
+                      grainFast = 1;
+                    }
+                  } else {
+                    grainFast = 2;
+                  }
+                }
+                const cutMul = mg && mg.length ? p * CUT[g] / (1 - CUT[g]) : 0;
+                let mgSum = 0, millWageSum = 0, millRentSum = 0, unmetMillerSum = 0, bakerSum = 0;
+                for (let i = 0; i < nP; i++) {
+                  const rq = res[i];
+                  if (!(rq > 0)) continue;
+                  const t = rq * fill;
+                  if (!(t > 0)) continue;
+                  const pl = plans[i], h = pl.owner;
+                  totGot += t;
+                  pl.q = Math.max(0, pl.q - t);
+                  liveShadowPantry[pl.slot * 12 + gi] += t;
+                  liveDirtySlots.add(pl.slot);
+                  let bw = (h.assets.w || 0) - t * p;
+                  if (cutMul > 0) {
+                    const cutV = t * cutMul;
+                    if (fastMg) {
+                      const pay = cutV < bw ? cutV : (bw > 0 ? bw : 0);
+                      if (pay > 0) { mgSum += pay; bw -= pay; }
+                      h.assets.w = bw;
+                    } else if (grainFast === 1 && h !== gOpOwn && h !== gOwnerOwn) {
+                      const v = cutV < bw ? cutV : (bw > 0 ? bw : 0);
+                      if (v > 0) {
+                        const part = v * 0.5;
+                        if (gSame) millWageSum += part;
+                        else { millWageSum += part * 0.75; millRentSum += part * 0.25; }
+                        bakerSum += part;
+                        bw -= v;
+                      }
+                      h.assets.w = bw;
+                    } else if (grainFast === 2) {
+                      const v = cutV < bw ? cutV : (bw > 0 ? bw : 0);
+                      if (v > 0) {
+                        const part = v * 0.5;
+                        unmetMillerSum += part;
+                        bakerSum += part;
+                        bw -= part;
+                      }
+                      h.assets.w = bw;
+                    } else {
+                      h.assets.w = bw;
+                      craftWork(s, pl.buyer, mg, Math.min(Math.max(0, bw), cutV));
+                    }
+                  } else {
+                    h.assets.w = bw;
+                  }
+                  addDirtyCash(h);
+                }
+                if (mgSum > 0) poolBy[fastMg] = (poolBy[fastMg] || 0) + mgSum;
+                if (bakerSum > 0) poolBy.baker = (poolBy.baker || 0) + bakerSum;
+                if (unmetMillerSum > 0) { const U = s._unmet || (s._unmet = {}); U.miller = (U.miller || 0) + unmetMillerSum; }
+                if (millWageSum > 0) {
+                  acct(gOp, millWageSum, 'grinding corn', s);
+                  if (isHouse(gOp) || gOp === 'crown') book(gOp, 'grinding corn', millWageSum);
+                  craftReceipt(s, gOp, millWageSum);
+                }
+                if (millRentSum > 0) {
+                  acct(gOwner, millRentSum, 'mill grinding rent', s);
+                  if (isHouse(gOwner) || gOwner === 'crown') book(gOwner, 'mill grinding rent', millRentSum);
+                  (gMill._tk || (gMill._tk = { mult: 0, suit: 0 })).suit += millRentSum;
+                }
+                if (millWageSum + millRentSum > 0) {
+                  gMill.grindingCash = (gMill.grindingCash || 0) + millWageSum + millRentSum;
+                }
+              }
+            }
+            const D = s._dem || (s._dem = {}), Sm = s._sold || (s._sold = {});
+            D[g] = (D[g] || 0) + Dt;
+            Sm[g] = (Sm[g] || 0) + totGot;
+          } else {
+            const got = clearMarket(s, g, plans.map((pl) => [pl.buyer, pl.owner.abbey != null && g === 'meat' ? 0 : pl.q]));
+            for (let i = 0; i < plans.length; i++) if (got[i] > 0) take(plans[i], g, got[i]);
+          }
+        }
+      }
+
+      // Eat + Demography for specialList (batching enrolled food deductions)
+      const batchEat = new Float64Array(4);
+      for (let i = 0; i < specialList.length; i++) {
+        const { h, slot, n, abs } = specialList[i];
+        const full = Math.max(0, (n - Math.min(n, abs)) * FOOD);
+        const got = slot >= 0 ? liveEatOne(s, h, full, batchEat) : eatFood(s, h, full);
+        const hh = full > 0 ? clamp(1 - got / full, 0, 1) : 0;
+        h.hunger = hh;
+        h.assets._fill = 1 - hh;
+        const noBirth = h.abbey != null || h.corrodian != null || h.clergy || h.churchSeparated;
+        const births = noBirth ? 0 : n * birthRateNow * (1 - hh * 0.8);
+        const deaths = n * deathRateNow * (1 + hh * 4);
+        const newPop = Math.max(0, n + births - deaths);
+        if (slot >= 0) {
+          liveShadowState[slot * 8] = newPop;
+          liveShadowState[slot * 8 + 4] = hh;
+          liveShadowState[slot * 8 + 5] = 1 - hh;
+          if (hh > 0) { if (!info.hungrySlots.has(slot)) { info.hungrySlots.add(slot); info.hungryRev++; } }
+          else { if (info.hungrySlots.delete(slot)) info.hungryRev++; }
+          liveDirtySlots.add(slot);
+        } else {
+          h.population.set(s, newPop);
+          if (hh > 0 || h._lastNeHungry) { h._lastNeHungry = hh > 0; info.hungryRev++; }
+        }
+        hungrySum += hh * n;
+        prePopSum += n;
+        postPopSum += newPop;
+      }
+      for (let k = 0; k < 4; k++) {
+        if (batchEat[k] > 0) K.consumeDirect(info.custodyAcct, LIVE_GOODS[k], 'held', batchEat[k], 'consumption');
+      }
+    }
+
+    // Lord halls (only W.houses ever hold _hallN > 0)
+    for (let hi = 0; hi < (W.houses?.length || 0); hi++) {
+      const o = W.houses[hi];
+      const n = o && o._hallN || 0;
+      if (n > 0 && K.holds(o)) eatFood(s, o, Math.max(0, n * FOOD - lordHallBoardDeduction(s, o)));
+    }
+
+    let wSum = 0;
+    for (let i = 0; i < H.length; i++) {
+      const w = H[i].assets?.w || 0;
+      if (w > 0) wSum += w;
+    }
+    const hunger = prePopSum > 0 ? clamp(hungrySum / prePopSum, 0, 1) : 0;
+    s.hunger = hunger;
+    s._homeDay = 0;
+    s._fill = prePopSum > 0 ? 1 - hunger : 1;
+    s._wealth = H.length ? wSum / H.length : 0;
+    s._popTotal = postPopSum;
+    s._popValid = true;
+    if (s.pop < 5) s.pop = 5;
+    if (!Number.isFinite(s.pop)) s.pop = Math.max(5, Math.min(Kcap, 50));
+    liveDay.popDone[si] = 1;
+    return true;
   }
 
   // 4d. GPU Inter-Settlement Trade Arbitrage Matrix (TRADE_ARBITRAGE_WGSL — runs on market days)
@@ -27122,66 +33133,308 @@ const GPU_SIM = (() => {
   function getCraftRecruit(s) {
     if (!ready || !s) return null;
     const rec = craftRecruitCache.get(s);
-    if (!rec || rec.day !== day() || rec.folkRev !== townFolkRev(s) || rec.globalFolkRev !== (W._folkRevision || 0) || rec.bldgRev !== townLvBldgRev(s)) return null;
+    if (!rec || rec.day !== day()) return null;
+    if (rec.stamp !== undefined) {
+      if (rec.stamp !== pFolkTownStamp(s) || rec.folkLen !== (s.folk?.length || 0)) return null;
+    } else if (rec.folkRev !== townFolkRev(s) || rec.globalFolkRev !== (W._folkRevision || 0)) {
+      return null;
+    }
     return rec;
   }
 
-  // Cached field polygon & perimeter for estateProjectPlan (eliminates repeated computeFurlongPoly CPU work).
+  // Cached Voronoi field polygon & perimeter (depends solely on static W.land.F lattice!).
   function getFieldPolyMetric(f) {
-    const s = W?.settlements?.[f.dom];
-    const sig = (f.k | 0) + ':' + Math.round(f.area || 0) + ':' + (f.state | 0) + ':' + townFurlRev(s);
+    const F = W?.land?.F || null;
     const prior = fieldPolyCache.get(f);
-    if (prior && prior.sig === sig) return prior;
+    if (prior && prior.F === F && prior.i === f.i && prior.j === f.j && prior.jx === f.jx && prior.jz === f.jz && prior.FG === FG && prior.SIZE === SIZE && prior.FN === FN) {
+      return prior;
+    }
     const poly = computeFurlongPoly(f);
     let edge = 0;
     for (let j = 0; j < poly.length; j++) edge += dist2d(poly[j].x, poly[j].z, poly[(j + 1) % poly.length].x, poly[(j + 1) % poly.length].z);
-    const rec = { sig, poly, edge };
+    const rec = { F, i: f.i, j: f.j, jx: f.jx, jz: f.jz, FG, SIZE, FN, poly, edge };
     fieldPolyCache.set(f, rec);
     return rec;
   }
 
-  // Exact pure-geometry failure certificate for estateProjectPlan's 8-pose compoundSite + estateGroundHeld loop.
-  // Uses per-settlement building/furlong/spatial-project revisions only (never busted by unrelated towns or equipment!).
-  function estateGeoSig(s, f) {
-    return settlementGeomKey(s) + '|' + s.owner + '|' + townFurlRev(s) + '|' +
+  // Monotonic pure-geometry failure certificate for estateProjectPlan, abbeySitePlan, institution foundations & widen.
+  // Adding a new building or unrelated project cannot unblock a previously blocked site; only removals, ruins,
+  // new/changed streets or roads, wall/lake changes, owner changes, furlong changes, or a previously-live project
+  // dying (projRefsAlive) can unblock a failed site.
+  function townLiveProjRefs(s) {
+    const out = [];
+    const P = W?.projects;
+    if (!P || !P.length) return out;
+    const si = W.settlements.indexOf(s);
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i];
+      if (p.dead || !p.site) continue;
+      if (p.type !== 'road' && p.si !== si) continue;
+      // In-place fabric works (tier/repair/use/refit/rebuild without extension) occupy no new ground.
+      if (p.type === 'fabric' && !p.extension && p.work !== 'new' && p.work !== 'foundation' && p.work !== 'consolidate') continue;
+      out.push(p);
+    }
+    return out;
+  }
+
+  function projRefsAlive(refs) {
+    if (!refs || !refs.length) return true;
+    for (let i = 0; i < refs.length; i++) {
+      const p = refs[i];
+      // A completed fabric project turns into a permanent building on its exact footprint — it never unblocks ground.
+      if (p.dead && (p.type !== 'fabric' || (p.status !== 'completed' && !p.complete))) return false;
+    }
+    return true;
+  }
+
+  const monoBaseCache = new WeakMap();
+  function estateBaseSig(s) {
+    const B = s.buildings || [], St = s.streets || [];
+    const d = day(), bLen = B.length, stLen = St.length, ruins = s.ruinCount || 0,
+      rLen = W.roads ? W.roads.length : 0, wRev = W.wallRevision || 0,
+      lake = s.lake ? 1 : 0, gv = s._gateTrafficVersion || 0, fRev = townFurlRev(s),
+      bRev = townBldgRev(s);
+    const c = monoBaseCache.get(s);
+    if (c && c.d === d && c.bLen === bLen && c.bRev === bRev && c.stLen === stLen && c.ruins === ruins &&
+        c.rLen === rLen && c.wRev === wRev && c.lake === lake && c.gv === gv && c.owner === s.owner && c.fRev === fRev) {
+      return c.sig;
+    }
+    let rem = 0, stLive = 0;
+    for (let i = 0; i < bLen; i++) if (B[i].removed || B[i].state === 'gone') rem++;
+    for (let i = 0; i < stLen; i++) if (!St[i].gone && !St[i].hidden && !St[i].planQ) stLive++;
+    const sig = ruins + ':' + rem + ':' + stLen + ':' + stLive + ':' + rLen + ':' +
+      wRev + ':' + lake + ':' + gv + '|' + s.owner + '|' + fRev;
+    monoBaseCache.set(s, { d, bLen, bRev, stLen, ruins, rLen, wRev, lake, gv, owner: s.owner, fRev, sig });
+    return sig;
+  }
+
+  function estateGeoSig(s, f, baseSig) {
+    return (baseSig || estateBaseSig(s)) + '|' +
       (f.k | 0) + ':' + (f.dom | 0) + ':' + (f.lord | 0) + ':' + f.own + ':' + f.wk + ':' + (f.ten || '') + ':' + (f.alms ?? '') + ':' + Math.round(f.area || 0);
   }
 
-  function estateGeoFailed(s, key, f) {
+  function estateGeoFailed(s, key, f, baseSig) {
     if (!ready || !s || !f) return false;
-    return surveyCertCache.get('est:' + W.settlements.indexOf(s) + ':' + key + ':' + f.k) === estateGeoSig(s, f);
+    const rec = surveyCertCache.get('est:' + W.settlements.indexOf(s) + ':' + key + ':' + f.k);
+    return !!rec && rec.sig === estateGeoSig(s, f, baseSig) && projRefsAlive(rec.projRefs);
   }
 
-  function markEstateGeoFailed(s, key, f) {
+  function markEstateGeoFailed(s, key, f, baseSig) {
     if (!ready || !s || !f) return;
     if (surveyCertCache.size > 8192) surveyCertCache.clear();
-    surveyCertCache.set('est:' + W.settlements.indexOf(s) + ':' + key + ':' + f.k, estateGeoSig(s, f));
+    surveyCertCache.set('est:' + W.settlements.indexOf(s) + ':' + key + ':' + f.k, {
+      sig: estateGeoSig(s, f, baseSig),
+      projRefs: townLiveProjRefs(s),
+    });
   }
 
-  // Exact pure-geometry failure certificate for abbeySitePlan when an abbey foundation field fails with NO budget limit (or tighter length limit).
-  // abbeyGrantable & abbeySitePlan read buildings, streets, rivers, terrain, furlongs, and abbeys — never folk!
+  // Exact monotonic pure-geometry failure certificate for abbeySitePlan + bbox-checked valid plan cache.
+  // abbeyGrantable & abbeySitePlan read ONLY rule.self, buildings, streets, rivers, terrain, furlongs, and abbeys — so benedictine & augustinian share 100%!
+  const abbeyOrderKey = (order) => (typeof ABBEY_ORDERS !== 'undefined' && ABBEY_ORDERS[order]?.self ? 1 : 0);
+
   function abbeyFieldGeoSig(s, hi, order, f) {
-    return settlementGeomKey(s) + '|' + hi + ':' + order + ':' + s.owner + '|' + townFurlRev(s) + '|' + (W.abbeys?.length || 0) + '|' +
+    return settlementGeomKey(s) + '|' + hi + ':' + abbeyOrderKey(order) + ':' + s.owner + '|' + townFurlRev(s) + '|' + (W.abbeys?.length || 0) + '|' +
+      (f.k | 0) + ':' + (f.dom | 0) + ':' + (f.lord | 0) + ':' + f.own + ':' + f.wk + ':' + (f.ten || '') + ':' + (f.alms ?? '') + ':' + Math.round(f.area || 0);
+  }
+
+  function abbeyFailGeoSig(s, hi, order, f) {
+    return estateBaseSig(s) + '|' + hi + ':' + abbeyOrderKey(order) + '|' + (W.abbeys?.length || 0) + '|' +
       (f.k | 0) + ':' + (f.dom | 0) + ':' + (f.lord | 0) + ':' + f.own + ':' + f.wk + ':' + (f.ten || '') + ':' + (f.alms ?? '') + ':' + Math.round(f.area || 0);
   }
 
   function abbeyFieldFailed(s, hi, order, f, lengthLimit) {
     if (!ready || !s || !f) return false;
-    const rec = surveyCertCache.get('abb:' + W.settlements.indexOf(s) + ':' + hi + ':' + order + ':' + f.k);
-    if (!rec || rec.sig !== abbeyFieldGeoSig(s, hi, order, f)) return false;
+    const rec = surveyCertCache.get('abb:' + W.settlements.indexOf(s) + ':' + hi + ':' + abbeyOrderKey(order) + ':' + f.k);
+    if (!rec || rec.sig !== abbeyFailGeoSig(s, hi, order, f) || !projRefsAlive(rec.projRefs)) return false;
     const lim = Number.isFinite(lengthLimit) ? lengthLimit : Infinity;
     return lim <= rec.maxLen;
   }
 
-  function markAbbeyFieldFailed(s, hi, order, f, lengthLimit) {
+  function abbeyFieldClipCount(s, hi, order, f) {
+    if (!ready || !s || !f) return 0;
+    const rec = surveyCertCache.get('abb:' + W.settlements.indexOf(s) + ':' + hi + ':' + abbeyOrderKey(order) + ':' + f.k);
+    if (!rec || rec.sig !== abbeyFailGeoSig(s, hi, order, f) || !projRefsAlive(rec.projRefs)) return 0;
+    return rec.clips || 0;
+  }
+
+  function markAbbeyFieldFailed(s, hi, order, f, lengthLimit, clipped = false) {
     if (!ready || !s || !f) return;
     if (surveyCertCache.size > 8192) surveyCertCache.clear();
     const lim = Number.isFinite(lengthLimit) ? lengthLimit : Infinity;
-    const k = 'abb:' + W.settlements.indexOf(s) + ':' + hi + ':' + order + ':' + f.k;
-    const sig = abbeyFieldGeoSig(s, hi, order, f);
+    const k = 'abb:' + W.settlements.indexOf(s) + ':' + hi + ':' + abbeyOrderKey(order) + ':' + f.k;
+    const sig = abbeyFailGeoSig(s, hi, order, f);
     const prev = surveyCertCache.get(k);
-    const maxLen = prev && prev.sig === sig ? Math.max(prev.maxLen, lim) : lim;
-    surveyCertCache.set(k, { sig, maxLen });
+    const same = prev && prev.sig === sig && projRefsAlive(prev.projRefs);
+    const maxLen = same ? Math.max(prev.maxLen, lim) : lim;
+    const clips = (same ? (prev.clips || 0) : 0) + (clipped ? 1 : 0);
+    surveyCertCache.set(k, { sig, maxLen, clips, projRefs: same ? prev.projRefs : townLiveProjRefs(s) });
+  }
+
+  function abbeyCommFailed(s, a, key) {
+    if (!ready || !s || !a) return false;
+    const k = 'abbc:' + W.settlements.indexOf(s) + ':' + a.id + ':' + key;
+    const rec = surveyCertCache.get(k);
+    const sig = estateBaseSig(s) + '|' + (a.granges?.length || 0) + '|' + (W.abbeys?.length || 0);
+    return !!rec && rec.sig === sig && projRefsAlive(rec.projRefs);
+  }
+
+  function markAbbeyCommFailed(s, a, key) {
+    if (!ready || !s || !a) return;
+    if (surveyCertCache.size > 8192) surveyCertCache.clear();
+    const k = 'abbc:' + W.settlements.indexOf(s) + ':' + a.id + ':' + key;
+    const sig = estateBaseSig(s) + '|' + (a.granges?.length || 0) + '|' + (W.abbeys?.length || 0);
+    surveyCertCache.set(k, { sig, projRefs: townLiveProjRefs(s) });
+  }
+
+  function abbeySiteBbox(plan) {
+    const site = plan?.site;
+    if (!site || !site.f) return null;
+    const f = site.f, r = Math.hypot(f.w || 16, f.d || 24) * 0.5 + 24;
+    let x0 = f.x - r, x1 = f.x + r, z0 = f.z - r, z1 = f.z + r;
+    const P = site.path;
+    if (P) {
+      for (let i = 0; i < P.length; i++) {
+        const px = P[i].x, pz = P[i].z;
+        if (px - 24 < x0) x0 = px - 24;
+        if (px + 24 > x1) x1 = px + 24;
+        if (pz - 24 < z0) z0 = pz - 24;
+        if (pz + 24 > z1) z1 = pz + 24;
+      }
+    }
+    return [x0, x1, z0, z1];
+  }
+
+  function abbeyPosesBbox(poses) {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < poses.length; i++) {
+      const pr = poses[i];
+      if (!pr || !pr.plan) continue;
+      const bb = abbeySiteBbox(pr.plan);
+      if (!bb) return null;
+      if (bb[0] < x0) x0 = bb[0];
+      if (bb[1] > x1) x1 = bb[1];
+      if (bb[2] < z0) z0 = bb[2];
+      if (bb[3] > z1) z1 = bb[3];
+    }
+    return x0 < x1 ? [x0, x1, z0, z1] : null;
+  }
+
+  function abbeyNewObstaclesHitBbox(bb, bldN, projN, selfQ) {
+    if (!bb) return true;
+    const [x0, x1, z0, z1] = bb;
+    const BL = W?.bldList;
+    if (BL) {
+      if (BL.length < bldN) return true;
+      for (let i = bldN; i < BL.length; i++) {
+        const b = BL[i];
+        if (!b || b.removed || b.state === 'gone') continue;
+        const r = Math.max(b.w || 12, b.d || 12) + 8;
+        if (b.x + r >= x0 && b.x - r <= x1 && b.z + r >= z0 && b.z - r <= z1) return true;
+      }
+    }
+    const PR = W?.projects;
+    if (PR) {
+      if (PR.length < projN) return true;
+      for (let i = projN; i < PR.length; i++) {
+        const p = PR[i];
+        if (!p || p.dead || p === selfQ || !p.site) continue;
+        const st = p.site;
+        if (st.f) {
+          const r = Math.max(st.f.w || 16, st.f.d || 16) + 12;
+          if (st.f.x + r >= x0 && st.f.x - r <= x1 && st.f.z + r >= z0 && st.f.z - r <= z1) return true;
+        } else if (st.ward) {
+          const r = (st.ward.r || 40) + 12;
+          if (st.ward.x + r >= x0 && st.ward.x - r <= x1 && st.ward.z + r >= z0 && st.ward.z - r <= z1) return true;
+        } else if (!st.path && !st.paths) {
+          return true;
+        }
+        if (st.path) {
+          for (let k = 0; k < st.path.length; k++) {
+            const pt = st.path[k];
+            if (pt.x + 12 >= x0 && pt.x - 12 <= x1 && pt.z + 12 >= z0 && pt.z - 12 <= z1) return true;
+          }
+        }
+        if (st.paths) {
+          for (let j = 0; j < st.paths.length; j++) {
+            const P = st.paths[j];
+            for (let k = 0; k < P.length; k++) {
+              const pt = P[k];
+              if (pt.x + 12 >= x0 && pt.x - 12 <= x1 && pt.z + 12 >= z0 && pt.z - 12 <= z1) return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  const projectValCache = new WeakMap();
+  function projectSiteBbox(q) {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    const grow = (x, z, r) => {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+      if (x - r < x0) x0 = x - r;
+      if (x + r > x1) x1 = x + r;
+      if (z - r < z0) z0 = z - r;
+      if (z + r > z1) z1 = z + r;
+    };
+    const st = q?.site;
+    if (st) {
+      if (st.f) grow(st.f.x, st.f.z, Math.hypot(st.f.w || 16, st.f.d || 16) * 0.5 + 24);
+      if (st.ward) grow(st.ward.x, st.ward.z, (st.ward.r || 40) + 24);
+      if (st.ring) grow(st.ring.x ?? st.ring.pos?.x, st.ring.z ?? st.ring.pos?.z, (st.ring.wallR || st.ring.r || 60) + 24);
+      if (st.path) for (let i = 0; i < st.path.length; i++) grow(st.path[i].x, st.path[i].z, 24);
+      if (st.paths) for (let j = 0; j < st.paths.length; j++) { const P = st.paths[j]; for (let i = 0; i < P.length; i++) grow(P[i].x, P[i].z, 24); }
+      if (st.poly) for (let i = 0; i < st.poly.length; i++) grow(st.poly[i].x, st.poly[i].z, 24);
+      if (st.polys) for (let j = 0; j < st.polys.length; j++) { const P = st.polys[j]; for (let i = 0; i < P.length; i++) grow(P[i].x, P[i].z, 24); }
+      if (st.yard?.poly) for (let i = 0; i < st.yard.poly.length; i++) grow(st.yard.poly[i].x, st.yard.poly[i].z, 24);
+    } else if (Number.isFinite(q?.x) && Number.isFinite(q?.z)) {
+      grow(q.x, q.z, 32);
+    }
+    return x0 < x1 ? [x0, x1, z0, z1] : null;
+  }
+
+  function checkProjectValFast(s, q, exactSig) {
+    if (!ready || !s || !q || !exactSig) return false;
+    const rec = projectValCache.get(q);
+    if (!rec) return false;
+    if (rec.exactSig === exactSig) return true;
+    const failSig = estateBaseSig(s);
+    if (rec.failSig !== failSig || rec.stLen !== (s.streets?.length || 0) || !projRefsAlive(rec.projRefs)) return false;
+    if (abbeyNewObstaclesHitBbox(rec.bbox, rec.bldN, rec.projN, q)) return false;
+    rec.exactSig = exactSig;
+    rec.bldN = W.bldList?.length || 0;
+    rec.projN = W.projects?.length || 0;
+    return true;
+  }
+
+  function recordProjectValFast(s, q, exactSig) {
+    if (!ready || !s || !q || !exactSig) return;
+    const bbox = projectSiteBbox(q);
+    projectValCache.set(q, {
+      exactSig,
+      failSig: estateBaseSig(s),
+      stLen: s.streets?.length || 0,
+      projRefs: townLiveProjRefs(s),
+      bldN: W.bldList?.length || 0,
+      projN: W.projects?.length || 0,
+      bbox,
+    });
+  }
+
+  function clearProjectValFast(q) {
+    if (q) projectValCache.delete(q);
+  }
+
+  function cloneAbbeyPlan(s, p) {
+    const site = {
+      ...p.site,
+      f: { ...p.site.f },
+      path: p.site.path ? p.site.path.map((v) => ({ x: v.x, z: v.z })) : undefined,
+      access: p.site.access ? { ...p.site.access } : undefined,
+    };
+    const spec = { labour: foodYr() * 12, days: 360, timber: 40, stone: 0 };
+    return { ...p, site, ...abbeyApproachRecipe(s, site, spec) };
   }
 
   function abbeyAllTownsBldgSig() {
@@ -27207,29 +33460,85 @@ const GPU_SIM = (() => {
 
   function getAbbeyFieldPlan(s, hi, order, f, lengthLimit) {
     if (!ready || !s || !f) return null;
-    const k = 'abbp:' + W.settlements.indexOf(s) + ':' + hi + ':' + order + ':' + f.k;
+    const k = 'abbp:' + W.settlements.indexOf(s) + ':' + hi + ':' + abbeyOrderKey(order) + ':' + f.k;
     const rec = abbeyPlanCache.get(k);
-    if (!rec || rec.sig !== abbeyFieldGeoSig(s, hi, order, f)) return null;
+    if (!rec) return null;
+    const exactSig = abbeyFieldGeoSig(s, hi, order, f);
     const lim = Number.isFinite(lengthLimit) ? lengthLimit : Infinity;
-    if (rec.budgetLimit !== lim && (rec.hadClip || lim < rec.pathLen)) return null;
-    const p = rec.plan;
-    const site = {
-      ...p.site,
-      f: { ...p.site.f },
-      path: p.site.path ? p.site.path.map((v) => ({ x: v.x, z: v.z })) : undefined,
-      access: p.site.access ? { ...p.site.access } : undefined,
-    };
-    const spec = { labour: foodYr() * 12, days: 360, timber: 40, stone: 0 };
-    return { ...p, site, ...abbeyApproachRecipe(s, site, spec) };
+    if (rec.sig !== exactSig) {
+      if (rec.failSig !== abbeyFailGeoSig(s, hi, order, f) || !projRefsAlive(rec.projRefs)) return null;
+      if (rec.poses && lim <= rec.minLen - 2) return false;
+      if (abbeyNewObstaclesHitBbox(rec.bbox, rec.bldN, rec.projN)) return null;
+      rec.sig = exactSig;
+      rec.bldN = W.bldList?.length || 0;
+      rec.projN = W.projects?.length || 0;
+    }
+    if (rec.poses) {
+      // Exact unbudgeted pose spectrum: return first pose guaranteed <= lim when all earlier poses are guaranteed > lim!
+      for (let i = 0; i < rec.poses.length; i++) {
+        const pr = rec.poses[i];
+        if (!pr) continue;
+        if (pr.pathLen <= lim - 2) return cloneAbbeyPlan(s, pr.plan);
+        if (pr.pathLen <= lim + 2) return null; // near budget boundary: verify live
+      }
+      return false; // guaranteed impossible for all poses at this lim!
+    }
+    if (rec.budgetLimit !== lim) {
+      if (rec.hadClip) {
+        if (!(lim <= rec.budgetLimit && lim >= rec.pathLen + 1)) return null;
+      } else if (lim < rec.pathLen + 1) {
+        return null;
+      }
+    }
+    return cloneAbbeyPlan(s, rec.plan);
   }
 
   function setAbbeyFieldPlan(s, hi, order, f, lengthLimit, hadClip, plan) {
     if (!ready || !s || !f || !plan) return;
     if (abbeyPlanCache.size > 512) abbeyPlanCache.clear();
-    const k = 'abbp:' + W.settlements.indexOf(s) + ':' + hi + ':' + order + ':' + f.k;
+    const k = 'abbp:' + W.settlements.indexOf(s) + ':' + hi + ':' + abbeyOrderKey(order) + ':' + f.k;
     const lim = Number.isFinite(lengthLimit) ? lengthLimit : Infinity;
     const pathLen = plan.site?.path ? polyLen(plan.site.path) : 0;
-    abbeyPlanCache.set(k, { sig: abbeyFieldGeoSig(s, hi, order, f), budgetLimit: lim, hadClip: !!hadClip, pathLen, plan });
+    const prev = abbeyPlanCache.get(k);
+    const sig = abbeyFieldGeoSig(s, hi, order, f);
+    const failSig = abbeyFailGeoSig(s, hi, order, f);
+    if (prev && prev.sig === sig && prev.poses) return;
+    const clipMisses = (prev && prev.failSig === failSig ? (prev.clipMisses || 0) : 0) + (hadClip ? 1 : 0);
+    abbeyPlanCache.set(k, {
+      sig, failSig, projRefs: townLiveProjRefs(s),
+      bldN: W.bldList?.length || 0, projN: W.projects?.length || 0,
+      bbox: abbeySiteBbox(plan),
+      budgetLimit: lim, hadClip: !!hadClip, pathLen, plan, clipMisses,
+    });
+  }
+
+  function abbeyFieldPlanClipCount(s, hi, order, f) {
+    if (!ready || !s || !f) return 0;
+    const k = 'abbp:' + W.settlements.indexOf(s) + ':' + hi + ':' + abbeyOrderKey(order) + ':' + f.k;
+    const rec = abbeyPlanCache.get(k);
+    if (!rec || rec.failSig !== abbeyFailGeoSig(s, hi, order, f) || !projRefsAlive(rec.projRefs)) return 0;
+    return rec.poses ? -1 : (rec.clipMisses || 0);
+  }
+
+  function setAbbeyFieldPoses(s, hi, order, f, poses) {
+    if (!ready || !s || !f) return;
+    if (abbeyPlanCache.size > 512) abbeyPlanCache.clear();
+    const k = 'abbp:' + W.settlements.indexOf(s) + ':' + hi + ':' + abbeyOrderKey(order) + ':' + f.k;
+    const sig = abbeyFieldGeoSig(s, hi, order, f);
+    const failSig = abbeyFailGeoSig(s, hi, order, f);
+    let minLen = Infinity;
+    for (let i = 0; i < poses.length; i++) if (poses[i] && poses[i].pathLen < minLen) minLen = poses[i].pathLen;
+    if (!Number.isFinite(minLen)) {
+      markAbbeyFieldFailed(s, hi, order, f, Infinity, false);
+    } else {
+      abbeyPlanCache.set(k, {
+        sig, failSig, projRefs: townLiveProjRefs(s),
+        bldN: W.bldList?.length || 0, projN: W.projects?.length || 0,
+        bbox: abbeyPosesBbox(poses),
+        poses, minLen,
+      });
+      if (minLen > 2) markAbbeyFieldFailed(s, hi, order, f, minLen - 2, false);
+    }
   }
 
   // Exact pure-geometry basin cache for estatePondPlan (river dam span + flood contour + field/pond clearance).
@@ -27247,23 +33556,99 @@ const GPU_SIM = (() => {
     pondBasinCache.set(s, { sig, basins });
   }
 
-  // Exact pure-geometry failure certificate for institutionParishProposal ('parish'/'friary') & institutionQuarryProposal
+  // Monotonic pure-geometry failure certificate for institutionParishProposal ('parish'/'friary'), quarry & windmill.
+  function instGeoSig(s, kind) {
+    return kind === 'windmill'
+      ? estateBaseSig(s) + '|' + (s.growSlots ? s.growSlots.length : 0)
+      : estateBaseSig(s);
+  }
+
   function instGeoFailed(s, kind) {
     if (!ready || !s) return false;
-    const sig = settlementGeomKey(s) + '|' + townLvBldgRev(s) + '|' + townFurlRev(s) + '|' + (s.growSlots ? s.growSlots.length : 0);
-    return surveyCertCache.get('inst:' + W.settlements.indexOf(s) + ':' + kind) === sig;
+    const rec = surveyCertCache.get('inst:' + W.settlements.indexOf(s) + ':' + kind);
+    return !!rec && rec.sig === instGeoSig(s, kind) && projRefsAlive(rec.projRefs);
   }
 
   function markInstGeoFailed(s, kind) {
     if (!ready || !s) return;
     if (surveyCertCache.size > 8192) surveyCertCache.clear();
-    const sig = settlementGeomKey(s) + '|' + townLvBldgRev(s) + '|' + townFurlRev(s) + '|' + (s.growSlots ? s.growSlots.length : 0);
-    surveyCertCache.set('inst:' + W.settlements.indexOf(s) + ':' + kind, sig);
+    surveyCertCache.set('inst:' + W.settlements.indexOf(s) + ':' + kind, {
+      sig: instGeoSig(s, kind),
+      projRefs: townLiveProjRefs(s),
+    });
+  }
+
+  const widenFailCache = new WeakMap();
+  const widenSiteCache = new WeakMap();
+  function widenFailed(s, b) {
+    if (!ready || !s || !b) return false;
+    const m = widenFailCache.get(s);
+    if (!m) return false;
+    const sig = estateBaseSig(s);
+    if (m.sig !== sig || !projRefsAlive(m.projRefs)) { m.sig = sig; m.projRefs = townLiveProjRefs(s); m.set.clear(); return false; }
+    return m.set.has(b);
+  }
+
+  function markWidenFailed(s, b) {
+    if (!ready || !s || !b) return;
+    const sig = estateBaseSig(s);
+    let m = widenFailCache.get(s);
+    if (!m || m.sig !== sig || !projRefsAlive(m.projRefs)) { m = { sig, projRefs: townLiveProjRefs(s), set: new Set() }; widenFailCache.set(s, m); }
+    m.set.add(b);
+  }
+
+  function getWidenSite(s, b) {
+    if (!ready || !s || !b) return null;
+    const m = widenSiteCache.get(s);
+    if (!m) return null;
+    const gk = settlementGeomKey(s);
+    if (m.gk !== gk) return null;
+    const rec = m.map.get(b);
+    if (!rec || rec.x !== b.x || rec.z !== b.z || rec.w !== b.w || rec.d !== b.d || rec.rot !== b.rot) return null;
+    const site = rec.site;
+    return site ? { ...site, f: site.f ? { ...site.f } : undefined } : null;
+  }
+
+  function setWidenSite(s, b, site) {
+    if (!ready || !s || !b || !site) return;
+    const gk = settlementGeomKey(s);
+    let m = widenSiteCache.get(s);
+    if (!m || m.gk !== gk) { m = { gk, map: new Map() }; widenSiteCache.set(s, m); }
+    m.map.set(b, { x: b.x, z: b.z, w: b.w, d: b.d, rot: b.rot, site: { ...site, f: site.f ? { ...site.f } : undefined } });
+  }
+
+  const storageSitesCache = new WeakMap();
+  function getStorageGeoSites(s, arch) {
+    if (!ready || !s) return null;
+    const m = storageSitesCache.get(s);
+    if (!m) return null;
+    const gk = settlementGeomKey(s) + '|' + townFurlRev(s) + '|' + (W.wallRevision || 0);
+    if (m.gk !== gk) return null;
+    return m.byArch.get(arch) || null;
+  }
+
+  function setStorageGeoSites(s, arch, rows) {
+    if (!ready || !s) return;
+    const gk = settlementGeomKey(s) + '|' + townFurlRev(s) + '|' + (W.wallRevision || 0);
+    let m = storageSitesCache.get(s);
+    if (!m || m.gk !== gk) { m = { gk, byArch: new Map() }; storageSitesCache.set(s, m); }
+    m.byArch.set(arch, rows);
   }
 
   // 5. GPU Wall Trace Batch (polar grid + on-chip threadgroup-SRAM circular DP)
-  function buildWallJob(s, margin, old) {
+  function wallCacheMatch(entry, fp, lam, hopeBudget, hopeMetre) {
+    if (!entry || entry.fp !== fp) return false;
+    if (Math.abs(lam - entry.lam) > Math.max(0.01, entry.lam * 0.05)) return false;
+    if (Math.abs(hopeBudget - entry.hopeBudget) > Math.max(20, entry.hopeBudget * 0.03)) return false;
+    if (Math.abs(hopeMetre - entry.hopeMetre) > Math.max(0.05, entry.hopeMetre * 0.03)) return false;
+    return true;
+  }
+
+  function buildWallJob(s, margin, old, hope = null) {
     const C = s.pos, dA = Math.PI * 2 / WALLN, RS = 6, rMin = 40;
+    const ditch = typeof WALL_DITCH !== 'undefined' ? WALL_DITCH : 7;
+    const lam = typeof wallRate === 'function' ? wallRate(s) : 0.35;
+    const enableWetK = typeof WALL_DITCH !== 'undefined' || typeof wallRate === 'function';
     const across = (b) => {
       const L = dist2d(C.x, C.z, b.x, b.z);
       for (let t = 8; t < L; t += 6) {
@@ -27276,9 +33661,11 @@ const GPU_SIM = (() => {
     let maxD = 0;
     const solid = [];
     const demList = [];
+    const occBldgs = [];
     const worth = (b) => (['temple', 'keep', 'hall', 'castle', 'granary', 'warehouse'].includes(b.arch) ? 10 : 1) * (1 + 0.3 * (b.tier || 0));
     for (const b of s.buildings) {
       if (b.removed) continue;
+      if (!b.rural) occBldgs.push(b);
       if (b.inst && !b.hill && ['keep', 'hall', 'temple'].includes(b.arch)) {
         solid.push({ x: b.x, z: b.z, r: Math.hypot(b.w, b.d) / 2 + 5 });
       }
@@ -27295,9 +33682,49 @@ const GPU_SIM = (() => {
     if (s.ward) solid.push({ x: s.ward.x, z: s.ward.z, r: casR(s, s.ward) + 4 });
     if (s.motte) solid.push({ x: s.motte.x, z: s.motte.z, r: s.motte.r + 7 });
     if (s.burgRing) solid.push({ x: s.burgRing.x, z: s.burgRing.z, r: s.burgRing.r + 3 });
+    for (const k of s.forts || []) if (!k.castle) solid.push({ x: k.x, z: k.z, r: Math.hypot(k.w, k.d) / 2 + 4 });
+
+    const futK = Array.from({ length: WALLN }, () => []);
+    let hasHope = false;
+    if (hope && hope.grow > 0 && typeof lvField === 'function' && typeof lvAtField === 'function') {
+      const F = lvField(s), AH = 250, G = 4, RB = 24, R1 = maxD + 300, occ = new Map();
+      const key = (k, r) => Math.floor((((k % WALLN) + WALLN) % WALLN) / G) * 1000 + Math.floor((r - rMin) / RB);
+      const cand = [];
+      for (let bi = 0; bi < occBldgs.length; bi++) {
+        const b = occBldgs[bi];
+        const r = dist2d(b.x, b.z, C.x, C.z);
+        if (r >= rMin && r < R1) {
+          const q = key(Math.round(Math.atan2(b.z - C.z, b.x - C.x) / dA), r);
+          occ.set(q, (occ.get(q) || 0) + Math.max(1, b.w * b.d / 90));
+        }
+      }
+      for (let g = 0; g < WALLN / G; g++) {
+        for (let r = rMin; r + RB <= R1; r += RB) {
+          const a = (g * G + (G - 1) / 2) * dA, rc = r + RB / 2;
+          const x = C.x + Math.cos(a) * rc, z = C.z + Math.sin(a) * rc;
+          const ci = toCell(x), cj = toCell(z), i = cIdx(ci, cj);
+          if (W.water[i] === 1 || W.h[i] <= 1 || slopeAt(ci, cj) >= 0.35 || riverAt(x, z, 2) || lakeAt(s, x, z, 0) || solid.some((o) => dist2d(x, z, o.x, o.z) < o.r)) continue;
+          const free = G * dA * rc * RB / AH - (occ.get(key(g * G, r)) || 0);
+          if (free > 0.5) cand.push({ g, r, x, z, free, rent: lvAtField(F, x, z, 'res') });
+        }
+      }
+      cand.sort((p, q) => q.rent - p.rent);
+      let left = hope.grow;
+      for (const c of cand) {
+        if (left <= 0) break;
+        if (across(c)) continue;
+        const h = Math.min(c.free, left);
+        left -= h;
+        if (c.r + RB > maxD) maxD = c.r + RB;
+        for (let q = 0; q < G; q++) for (let t = 0; t < RB; t += RS) futK[c.g * G + q].push({ d: c.r + t + RS / 2, v: h / (G * RB / RS) });
+        hasHope = true;
+      }
+    }
+
     const nR = Math.max(2, Math.ceil((maxD + margin + 12 - rMin) / RS) + 1);
     if (nR > FURLONG_GPU_ENGINE.GPU_WALL_MAX_NR) return null;
     const val = new Float32Array(WALLN * nR);
+    const valF = hasHope ? new Float32Array(WALLN * nR) : null;
     const dem = new Float32Array(WALLN * nR);
     const minJ = new Int16Array(WALLN);
     const DEM = 5;
@@ -27305,7 +33732,7 @@ const GPU_SIM = (() => {
     for (let bi = 0; bi < demList.length; bi++) {
       const b = demList[bi];
       const D = dist2d(b.x, b.z, C.x, C.z), h = Math.hypot(b.w, b.d) / 2, a = Math.atan2(b.z - C.z, b.x - C.x), da = Math.atan2(h, Math.max(D, 1));
-      const j0 = Math.max(0, Math.ceil((D - h - 7 - rMin) / RS)), j1 = Math.min(nR - 1, Math.floor((D + h + 7 - rMin) / RS));
+      const j0 = Math.max(0, Math.ceil((D - h - ditch - rMin) / RS)), j1 = Math.min(nR - 1, Math.floor((D + h + 7 - rMin) / RS));
       if (j0 > j1) continue;
       for (let q = Math.round((a - da) / dA); q <= Math.round((a + da) / dA); q++) {
         const k = (q % WALLN + WALLN) % WALLN;
@@ -27320,7 +33747,16 @@ const GPU_SIM = (() => {
         const j0 = clamp(Math.ceil((it.d + margin - rMin) / RS), 0, nR - 1);
         val[k * nR + j0] += it.v;
       }
-      for (let j = 1; j < nR; j++) val[k * nR + j] += val[k * nR + j - 1];
+      if (valF) {
+        for (const it of futK[k]) {
+          const j0 = clamp(Math.ceil((it.d + margin - rMin) / RS), 0, nR - 1);
+          valF[k * nR + j0] += it.v;
+        }
+      }
+      for (let j = 1; j < nR; j++) {
+        val[k * nR + j] += val[k * nR + j - 1];
+        if (valF) valF[k * nR + j] += valF[k * nR + j - 1];
+      }
       for (const p of s.places || []) if (!(s.villageOut && p.vil)) minJ[k] = Math.max(minJ[k], clamp(Math.ceil((placeReach(p, C, k * dA) + 4 + margin - rMin) / RS), 0, nR - 1));
     }
     const maxR = rMin + (nR - 1) * RS + 60;
@@ -27332,7 +33768,9 @@ const GPU_SIM = (() => {
         const ca = Math.cos(k * dA), sa = Math.sin(k * dA);
         for (let j = 0; j < nR; j++) {
           const r = rMin + j * RS, x = C.x + ca * r, z = C.z + sa * r;
-          if (W.water[cIdx(toCell(x), toCell(z))] === 1 || riverAt(x, z, 2) || lakeAt(s, x, z, 0) || solid.some((o) => dist2d(x, z, o.x, o.z) < (o.wallRad ? castleRadius(o, Math.atan2(z - o.z, x - o.x)) : o.r))) {
+          if (solid.some((o) => dist2d(x, z, o.x, o.z) < (o.wallRad ? castleRadius(o, Math.atan2(z - o.z, x - o.x)) : o.r))) {
+            preMul[k * nR + j] = 2e30;
+          } else if (W.water[cIdx(toCell(x), toCell(z))] === 1 || riverAt(x, z, 2) || lakeAt(s, x, z, 0)) {
             preMul[k * nR + j] = 1e30;
           } else {
             const drop = hAt(x, z) - hAt(x + ca * 22, z + sa * 22);
@@ -27341,10 +33779,19 @@ const GPU_SIM = (() => {
         }
       }
     }
+    const hopeKeyBudget = hope && hope.grow > 0 ? (hope.budget || 0) : 0;
+    const hopeKeyMetre = hope && hope.grow > 0 ? wallCost(s, AD() >= 1150, 1) : 0;
+    const hopeCap = hasHope ? hopeKeyBudget * 0.8 : 0;
+    const hopeMetre = hasHope ? hopeKeyMetre : 0;
+    const reach = enableWetK ? new Float32Array(WALLN) : null;
+    if (reach) {
+      for (let k = 0; k < WALLN; k++) for (let q = -2; q <= 2; q++) for (const it of items[(k + q + WALLN) % WALLN]) if (it.d > reach[k]) reach[k] = it.d;
+    }
     return {
-      cx: C.x, cz: C.z, rMin, rs: RS, nR, maxD, margin, val, dem, minJ, old: old || null, gapH, rivers,
+      cx: C.x, cz: C.z, rMin, rs: RS, nR, maxD, margin, val, valF, dem, minJ, old: old || null, gapH, rivers,
       solids: solid.map((o) => ({ x: o.x, z: o.z, r: o.r })),
       mul: preMul,
+      lam, enableWetK, hopeBudget: hopeKeyBudget, hopeKeyMetre, hopeCap, hopeMetre, reach,
     };
   }
 
@@ -27359,52 +33806,69 @@ const GPU_SIM = (() => {
       if (s.wallSections?.some((w) => !w.razed) || s.siegeBy || s.kind === 'village') continue;
       if ((W.projects || []).some((q) => !q.dead && q.type === 'plan' && q.si === si && q.kind === 'wall')) continue;
       const first = !s.wallRad;
-      const stake = townThreat(s) * townWorth(s) * (first ? 1 : outsideFrac(s)) * 0.2;
+      const stake = typeof wallStake === 'function' ? wallStake(s) : townThreat(s) * townWorth(s) * (first ? 1 : outsideFrac(s)) * 0.2;
       const floor = wallCost(s, false, 60);
       if (stake < floor || means(s) < floor) continue;
-      const spec = s._lay.live.wallSpec ? s._lay.live.wallSpec() : { margin: 14, villageOut: first ? s.villageOut : false, old: s.wallRad || null };
+      const spec = s._lay.live.wallSpec ? s._lay.live.wallSpec() : { margin: 14, villageOut: first ? s.villageOut : false, old: s.wallRad || null, hope: null };
+      const hope = spec.hope || null;
       const probeS = Object.assign({}, s, { villageOut: spec.villageOut });
-      const fp = wallFingerprint(probeS, spec.margin, spec.old);
+      const fp = wallFingerprint(probeS, spec.margin, spec.old, hope);
+      const lam = typeof wallRate === 'function' ? wallRate(probeS) : 0.35;
+      const hopeBudget = hope && hope.grow > 0 ? (hope.budget || 0) : 0;
+      const hopeMetre = hope && hope.grow > 0 ? wallCost(probeS, AD() >= 1150, 1) : 0;
       const cached = wallCache.get(s.buildings);
-      if (cached && cached.fp === fp) continue;
-      const job = buildWallJob(probeS, spec.margin, spec.old);
+      if (wallCacheMatch(cached, fp, lam, hopeBudget, hopeMetre)) continue;
+      const job = buildWallJob(probeS, spec.margin, spec.old, hope);
       if (!job) continue;
       if (job.mul) { mixedJobs.push(job); mixedMeta.push({ keyObj: s.buildings, fp, job }); }
       else { gpuJobs.push(job); metaList.push({ keyObj: s.buildings, fp, job }); }
     }
 
+    const storeWallResult = (entryMeta, r) => {
+      const { keyObj, fp, job } = entryMeta;
+      let raw;
+      if (r.ok) {
+        raw = r.raw;
+      } else if (job.reach) {
+        raw = new Float32Array(WALLN);
+        for (let k = 0; k < WALLN; k++) raw[k] = Math.max(job.reach[k] + job.margin, job.rMin);
+      } else {
+        raw = new Float32Array(WALLN).fill(Math.max(job.maxD + job.margin, job.rMin));
+      }
+      wallCache.set(keyObj, {
+        fp, raw, wetK: r.wetK || null, nR: job.nR, dem: job.dem,
+        lam: job.lam, hopeBudget: job.hopeBudget, hopeMetre: job.hopeKeyMetre,
+      });
+    };
+
     let solved = 0;
     if (gpuJobs.length) {
       const res = await engine.computeWallTraceBatch(gpuJobs);
-      for (let i = 0; i < res.length; i++) {
-        const { keyObj, fp, job } = metaList[i];
-        const raw = res[i].ok ? res[i].raw : new Float32Array(WALLN).fill(Math.max(job.maxD + job.margin, job.rMin));
-        wallCache.set(keyObj, { fp, raw, nR: job.nR, dem: job.dem });
-      }
+      for (let i = 0; i < res.length; i++) storeWallResult(metaList[i], res[i]);
       solved += res.length;
     }
     if (mixedJobs.length) {
       const res = await engine.computeWallTraceBatch(mixedJobs);
-      for (let i = 0; i < res.length; i++) {
-        const { keyObj, fp, job } = mixedMeta[i];
-        const raw = res[i].ok ? res[i].raw : new Float32Array(WALLN).fill(Math.max(job.maxD + job.margin, job.rMin));
-        wallCache.set(keyObj, { fp, raw, nR: job.nR, dem: job.dem });
-      }
+      for (let i = 0; i < res.length; i++) storeWallResult(mixedMeta[i], res[i]);
       solved += res.length;
     }
     return solved;
   }
 
-  function takeWallTrace(s, margin, old) {
+  function takeWallTrace(s, margin, old, hope = null) {
     if (!ready || !s?.buildings) return null;
     const entry = wallCache.get(s.buildings);
     if (!entry) return null;
-    const fp = wallFingerprint(s, margin, old);
-    return entry.fp === fp ? entry : null;
+    const fp = wallFingerprint(s, margin, old, hope);
+    const lam = typeof wallRate === 'function' ? wallRate(s) : 0.35;
+    const hopeBudget = hope && hope.grow > 0 ? (hope.budget || 0) : 0;
+    const hopeMetre = hope && hope.grow > 0 ? wallCost(s, AD() >= 1150, 1) : 0;
+    return wallCacheMatch(entry, fp, lam, hopeBudget, hopeMetre) ? entry : null;
   }
 
   async function prepareDay() {
     if (!ready || !engine || !W || !Array.isArray(W.settlements)) return;
+    for (let i = 0; i < W.settlements.length; i++) seedTownBldgs(W.settlements[i]);
     const curDay = W.clock?.day ?? -1;
     const nextDay = curDay + 1;
     let bSig = curDay + ':' + (G?.buildingRev || 0) + ':' + (W._folkRevision || 0) + ':';
@@ -27413,16 +33877,14 @@ const GPU_SIM = (() => {
     preparedDay = curDay;
     preparedBuildSig = bSig;
     try {
+      syncLiveEnrollments();
       await engine.runDailyFrame(() => Promise.all([
-        prepareLandValues(nextDay),
-        prepareWallPlans(),
+        prepareLandValues(nextDay).then(() => prepareWallPlans()),
         prepareStorageRoutes(nextDay),
         prepareSpatialFields(),
-        prepareEstateWorkers(nextDay),
-        prepareWorkforceEquip(nextDay),
-        prepareHouseholdMeals(nextDay),
+        prepareLiveDay(nextDay),
+        preparePersistentFolk(nextDay),
         prepareTradeArbitrage(nextDay),
-        prepareCraftRecruit(nextDay),
       ]));
     } catch (err) {
       disabledReason = String(err?.message || err);
@@ -27500,10 +33962,138 @@ const GPU_SIM = (() => {
     return { available: true, ...lastEconAudit };
   }
 
+  function liveIsHungry(s, h) {
+    if (!liveActive || liveWorldRef !== W || !s || !h) return (h?.hunger || 0) > 0;
+    const rec = liveHhToSlot.get(h);
+    return rec ? (liveShadowState[rec.slot * 8 + 4] > 0) : (h.hunger || 0) > 0;
+  }
+
+  const hungryHandsCache = new WeakMap();
+  const EMPTY_HANDS = Object.freeze([]);
+  function liveHungryHands(s) {
+    if (!liveActive || liveWorldRef !== W || !s) return null;
+    const info = liveTownInfo.get(s);
+    if (!info) return null;
+    const d = day();
+    const hRev = info.hungryRev || 0;
+    const stamp = pFolkTownStamp(s);
+    const cRev = townCraftRev(s);
+    const active = typeof dailyLabourActive === 'function' && dailyLabourActive();
+    const si = info.si;
+    const labRev = active && typeof DAILY_LABOUR !== 'undefined'
+      ? (DAILY_LABOUR.hungryRevBySi ? (DAILY_LABOUR.hungryRevBySi.get(si) || 0) : (DAILY_LABOUR.hungryRev || 0))
+      : -1;
+    const resetRev = active && typeof DAILY_LABOUR !== 'undefined' ? (DAILY_LABOUR.resetRev || 0) : -1;
+    const hSz = info.hungrySlots.size, neLen = info.nonEnrolled.length;
+    const cars = W.caravans, carLen = cars ? cars.length : 0, carLast = carLen ? cars[carLen - 1] : null;
+    const travs = W.travellers, travLen = travs ? travs.length : 0, travLast = travLen ? travs[travLen - 1] : null;
+    const arms = W.armies, armLen = arms ? arms.length : 0;
+    const cached = hungryHandsCache.get(s);
+    if (cached && cached.hRev === hRev && cached.stamp === stamp && cached.cRev === cRev &&
+        cached.resetRev === resetRev && cached.hSz === hSz && cached.neLen === neLen &&
+        cached.carLen === carLen && cached.carLast === carLast &&
+        cached.travLen === travLen && cached.travLast === travLast &&
+        cached.armLen === armLen && d < cached.minAwayUntil && (cached.d === d || cached.active === active)) {
+      if (cached.labRev === labRev && cached.active === active) return cached.out;
+      if (active && cached.labRev >= 0) {
+        const prev = cached.out;
+        let allOk = true;
+        for (let i = 0; i < prev.length; i++) {
+          if (!(remainingPersonDays(prev[i]) > 1e-9)) { allOk = false; break; }
+        }
+        if (allOk) {
+          cached.labRev = labRev;
+          cached.d = d;
+          return prev;
+        }
+        const filt = [];
+        for (let i = 0; i < prev.length; i++) {
+          if (remainingPersonDays(prev[i]) > 1e-9) filt.push(prev[i]);
+        }
+        cached.out = filt.length ? filt : EMPTY_HANDS;
+        cached.labRev = labRev;
+        cached.d = d;
+        return cached.out;
+      }
+    }
+    if (!hSz && !neLen) {
+      hungryHandsCache.set(s, { d, hRev, stamp, cRev, labRev, resetRev, active, hSz, neLen, carLen, carLast, travLen, travLast, armLen, minAwayUntil: Infinity, out: EMPTY_HANDS });
+      return EMPTY_HANDS;
+    }
+    const out = [];
+    let minAwayUntil = Infinity;
+    const seen = hSz > 0 && neLen > 0 ? new Set() : null;
+    if (hSz) {
+      for (const slot of info.hungrySlots) {
+        const h = liveSlotToHh[slot];
+        if (!h || !(liveShadowState[slot * 8 + 4] > 0)) continue;
+        const p = h.head;
+        if (!p || p.dead || p.role || p.outlawCampId) continue;
+        if (p.away && d < p.away.until) { if (p.away.until < minAwayUntil) minAwayUntil = p.away.until; continue; }
+        if (typeof institutionalJobHeld === 'function' && institutionalJobHeld(p)) continue;
+        if (active && !(remainingPersonDays(p) > 1e-9)) continue;
+        out.push(p);
+        if (seen) seen.add(p);
+      }
+    }
+    const ne = info.nonEnrolled;
+    for (let i = 0; i < neLen; i++) {
+      const h = ne[i];
+      if (!h || !(h.hunger > 0)) continue;
+      const p = h.head;
+      if (!p || p.dead || p.role || p.outlawCampId) continue;
+      if (seen && seen.has(p)) continue;
+      if (p.away && d < p.away.until) { if (p.away.until < minAwayUntil) minAwayUntil = p.away.until; continue; }
+      if (typeof institutionalJobHeld === 'function' && institutionalJobHeld(p)) continue;
+      if (active && !(remainingPersonDays(p) > 1e-9)) continue;
+      out.push(p);
+    }
+    const res = out.length ? out : EMPTY_HANDS;
+    hungryHandsCache.set(s, { d, hRev, stamp, cRev, labRev, resetRev, active, hSz, neLen, carLen, carLast, travLen, travLast, armLen, minAwayUntil, out: res });
+    return res;
+  }
+
+  function liveAvail(s, g, p) {
+    if (!liveActive || liveWorldRef !== W || !s) return -1;
+    const info = liveTownInfo.get(s);
+    const gi = LIVE_GOOD_IDX[g];
+    if (!info || gi === undefined || !commodityActive(s)) return -1;
+    const K = s.storage, R = s.rsv && s.rsv[g];
+    let a = 0;
+    const book = info.saleBooks[gi];
+    if (book && book.size) {
+      for (const [w, v] of book) {
+        if (v > 0 && !(R && R.get(w) > p)) a += forSale(w, v, g);
+      }
+    }
+    for (const o of K.owners(g, 'sale')) {
+      if (!o || o.gpuCustody) continue;
+      if (R && R.get(o) > p) continue;
+      const v = K.quantity(o, g, 'sale');
+      if (v > 0) a += forSale(o, v, g);
+    }
+    return a;
+  }
+
+  const fabricGeoCache = new WeakMap();
+  function fabricGeoSig(s) {
+    if (!ready || !s) return null;
+    const d = day(), bRev = townBldgRev(s), bLen = s.buildings?.length || 0, fRev = townFurlRev(s), wRev = W.wallRevision || 0;
+    const c = fabricGeoCache.get(s);
+    if (c && c.d === d && c.bRev === bRev && c.bLen === bLen && c.fRev === fRev && c.wRev === wRev && c.owner === s.owner && c.ruins === (s.ruinCount || 0) && c.stLen === (s.streets?.length || 0)) {
+      return c.sig;
+    }
+    const sig = settlementGeomKey(s) + ':' + fRev + ':' + wRev + ':' + s.owner;
+    fabricGeoCache.set(s, { d, bRev, bLen, fRev, wRev, owner: s.owner, ruins: s.ruinCount || 0, stLen: s.streets?.length || 0, sig });
+    return sig;
+  }
+
   function status() {
     return {
       version: FURLONG_GPU_ENGINE.GPU_SIM_VERSION,
       ready,
+      liveActive: ready && liveActive && liveWorldRef === W,
+      liveHouseholds: liveCount,
       disabledReason,
       adapter: engine?.adapter || null,
       stats: engine?.stats || null,
@@ -27518,26 +34108,79 @@ const GPU_SIM = (() => {
     preparedDay = -1;
     terrainKey = '';
     surveyCertCache.clear();
+    liveReset();
     engine?.destroy();
     engine = null;
   }
 
   const api = {
     get ready() { return ready; },
+    get liveActive() { return ready && liveActive && liveWorldRef === W; },
     get engine() { return engine; },
     init,
     prepareDay,
+    syncLiveEnrollments,
+    prepareLiveDay,
+    liveOwns,
+    liveHasSlot,
+    liveGetHeld,
+    liveOwnHeldGoods,
+    liveHasHeld,
+    liveHasSaleBook,
+    liveGetSale,
+    liveOwnSaleGoods,
+    liveSetSale,
+    liveSaleEntries,
+    liveGetSaleBookAndAcct,
+    liveHasAnySale,
+    liveBatchOffer,
+    liveBatchOfferScaled,
+    liveBatchOfferUniform,
+    getLiveSlotPantry,
+    liveFoodLarder,
+    liveGetPop,
+    liveOnPopSet,
+    liveOnPopDelete,
+    liveSetHeld,
+    liveTransfer,
+    liveAdjustStock,
+    liveConsume,
+    liveConvertTimberToChar,
+    liveCustodyForBuyer,
+    liveCreditBought,
+    liveGiveFood,
+    liveEatOne,
+    liveIsHungry,
+    liveHungryHands,
+    liveAvail,
+    markCashDirty,
+    markCashUp,
+    markPersonDirty,
+    getCashUpSet,
+    evictHousehold,
+    flushTownSync,
+    flushAllLiveToLedger,
+    applyLiveWear,
+    applyLiveSpoilage,
+    applyLivePopulation,
     prepareLandValues,
     fastLvHit,
+    recordLvFast,
     prepareStorageRoutes,
     lookupStorageDist,
     getStorageAccessCache,
     prepareSpatialFields,
     queryObstacle,
+    queryFootprintBlocked,
     prepareEstateWorkers,
     bumpBuilding,
+    townLvBldgRev,
     bumpFurlong,
     bumpFolk,
+    bumpCraft,
+    townCraftRev,
+    preparePersistentFolk,
+    getBuilderPool,
     getEstateWorker,
     getTradeCounts,
     getEquipScreen,
@@ -27546,19 +34189,36 @@ const GPU_SIM = (() => {
     getTradeMatrix: () => tradeMatrixCache,
     prepareCraftRecruit,
     getCraftRecruit,
+    getCraftJourneymen,
     getFieldPolyMetric,
+    estateBaseSig,
     estateGeoFailed,
     markEstateGeoFailed,
     abbeyFieldFailed,
+    abbeyFieldClipCount,
     markAbbeyFieldFailed,
+    abbeyCommFailed,
+    markAbbeyCommFailed,
     getAbbeyBuildingIndex,
     setAbbeyBuildingIndex,
     getAbbeyFieldPlan,
     setAbbeyFieldPlan,
+    abbeyFieldPlanClipCount,
+    setAbbeyFieldPoses,
     getEstatePondBasins,
     setEstatePondBasins,
     instGeoFailed,
     markInstGeoFailed,
+    widenFailed,
+    markWidenFailed,
+    getWidenSite,
+    setWidenSite,
+    getStorageGeoSites,
+    setStorageGeoSites,
+    fabricGeoSig,
+    checkProjectValFast,
+    recordProjectValFast,
+    clearProjectValFast,
     prepareWallPlans,
     takeWallTrace,
     runWorldEconomyAudit,
@@ -28224,6 +34884,8 @@ function worldSaveFamilies(){if(WORLD_SAVE.families)return WORLD_SAVE.families;c
 async function worldSave({source=null,sourceSHA256=null}={}){
   if(typeof W==='undefined'||!W||W.prehistory||REPLAYING)throw Error('A world is saved only between its days of play');
   for(const s of W.settlements)if(s.storage&&!commodityActive(s))throw Error('A world kept in the old lot ledger cannot be saved');
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)await GPU_SIM.flushAllLiveToLedger();
+  if(typeof flushStripYields==='function')for(const s of W.settlements)flushStripYields(s);
   await STORAGE_OUTCOMES.flush();const J=STORAGE_OUTCOMES.journal;if(J&&(J.rows?.length||J.pending?.size))throw Error('The outcome journal has not committed');
   const sha=sourceSHA256||(source!=null?await worldSaveSHA256(source):STORAGE_OUTCOMES.meta?.sourceSHA256||null);if(!sha)throw Error('A world is saved only with its build\'s identity (the game\'s source)');
   const {saved,cam,...save}=saveDocument(''),body=worldSaveEncode();
@@ -28233,6 +34895,7 @@ async function worldSave({source=null,sourceSHA256=null}={}){
   new DataView(out.buffer).setUint32(m.length,header.length,true);out.set(header,m.length+4);out.set(body.bytes,m.length+4+header.length);return out;
 }
 function worldSaveEncode(){
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.liveActive)for(const s of W.settlements||[])GPU_SIM.flushTownSync(s);
   const journal=STORAGE_OUTCOMES.journal,ledgers=[],claims=[],src=f=>Function.prototype.toString.call(f);
   for(const s of W.settlements){
     if(s.storage){const st=CommodityBalanceLedger.historyState(s.storage),assert=st.assert===storageOutcomeAssert?'outcome':src(st.assert)==='()=>{}'?'none':null;
