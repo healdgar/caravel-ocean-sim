@@ -76,9 +76,14 @@ test('rain films a dry surface in a minute or two, pools it once wet, and sun an
   for(let t=0;t<600;t+=.1)rainLeaves(ground,1,.1,{sun:.2,clouds:.95,wind:6});
   assert.ok(ground.pool>.9,`ten minutes of downpour brims them (${ground.pool})`);
   const wet={...ground};
+  for(let t=0;t<45;t+=.1)rainLeaves(ground,0,.1,{sun:.8,clouds:.2,wind:8});
+  assert.ok(ground.film<wet.film*.6&&ground.film>.1,`sun and wind dry the film over minutes, not at once (${ground.film})`);
+  assert.ok(ground.pool>ground.film,'standing water outlasts the film');
+  for(let t=0;t<255;t+=.1)rainLeaves(ground,0,.1,{sun:.8,clouds:.2,wind:8});
+  assert.ok(ground.film<.01&&ground.pool<.1,`five minutes of sun and wind visibly dry film (${ground.film}) and pools (${ground.pool})`);
   for(let t=0;t<600;t+=.1)rainLeaves(ground,0,.1,{sun:.8,clouds:.2,wind:8});
-  assert.ok(ground.film<wet.film*.6&&ground.film>.05,`sun and wind dry the film over minutes, not at once (${ground.film})`);
-  assert.ok(ground.pool>ground.film*.5,'standing water outlasts the film');
+  assert.equal(ground.film,0,'long clear weather dries film cleanly to zero');
+  assert.equal(ground.pool,0,'long clear weather dries pools cleanly to zero');
   const shower={film:0,pool:0};
   for(let t=0;t<90;t+=.1)rainLeaves(shower,.2,.1);
   assert.ok(shower.film<wet.film,'a shower wets more slowly than a downpour');
