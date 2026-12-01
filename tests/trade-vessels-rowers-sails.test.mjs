@@ -5,6 +5,7 @@ import { loadCrewGLB } from '../js/gltf.js';
 import { CREW_JOINT_COUNT } from '../js/crew-skeleton.js';
 import {
   TRADE_VESSEL_ARCHETYPES,
+  TRADE_VESSEL_HANDLING,
   MAX_TRADE_VESSELS,
   getTradeVesselArchetype,
   inspectTradeVesselArchetypes,
@@ -12,6 +13,7 @@ import {
   bakeDeckCrewClips,
   buildTradeVesselRoutes,
   sampleTradeVesselState,
+  computeSailingPolar,
   createVesselAutopilotState,
   assignHarborBerthsAndQueue,
   stepTradeVesselAutopilot,
@@ -590,4 +592,67 @@ test('Trade ship hull textures use metric strakes (never unorm16-clamped in.uv.x
   }
   assert.ok(trailAi.speed < 0.8, `trailing vessel brakes sharply behind dead-ahead blocker (speed=${trailAi.speed.toFixed(2)})`);
   assert.ok(Math.hypot(trailAi.x, trailAi.z) > 12, 'trailing vessel does not plow through the stationary blocker');
+});
+
+test('Trade ships obey displacement yaw inertia, realistic archetype turn rates, true wind polars, rotationally invariant heel, and GPU sail wind response', () => {
+  // 1. Archetype handling ordering: Carrack (2) turns slower & has longer yaw/surge inertia than Cog (0) < Caravel (5) < Barque (6)
+  const cogH = TRADE_VESSEL_HANDLING[0];
+  const carrackH = TRADE_VESSEL_HANDLING[2];
+  const caravelH = TRADE_VESSEL_HANDLING[5];
+  const barqueH = TRADE_VESSEL_HANDLING[6];
+  assert.ok(carrackH.maxTurnRate < cogH.maxTurnRate && cogH.maxTurnRate < caravelH.maxTurnRate && caravelH.maxTurnRate < barqueH.maxTurnRate, 'turn rate scales inversely with vessel displacement/size');
+  assert.ok(carrackH.tauYaw > cogH.tauYaw && cogH.tauYaw > caravelH.tauYaw && caravelH.tauYaw > barqueH.tauYaw, 'yaw inertia scales with vessel mass/length');
+  assert.ok(carrackH.tauAccel > cogH.tauAccel && cogH.tauAccel > caravelH.tauAccel && caravelH.tauAccel > barqueH.tauAccel, 'surge inertia scales with vessel mass');
+  assert.ok(carrackH.maxTurnRate <= 0.06, `heavy carrack turn rate capped realistically (${(carrackH.maxTurnRate * 180 / Math.PI).toFixed(2)} deg/s)`);
+
+  // 2. Dead calm & head-to-wind produce zero fake motoring; lateen points closer than square-rigged carrack
+  const calm = computeSailingPolar(0, [0, 0], 2);
+  assert.ok(calm.targetSpeed < 0.01, `dead calm target speed is ~0 (got ${calm.targetSpeed})`);
+  // Bow facing North (0, -1); wind blowing South (0, +8) means wind comes FROM North (dead in irons).
+  const inIrons = computeSailingPolar(0, [0, 8], 2);
+  assert.equal(inIrons.targetSpeed, 0, 'head-to-wind ship has zero upwind engine thrust');
+  assert.ok(inIrons.inNoGoZone, 'head-to-wind lies in no-go zone');
+  const caravel55 = computeSailingPolar(55 * Math.PI / 180, [0, 8], 5);
+  const carrack55 = computeSailingPolar(55 * Math.PI / 180, [0, 8], 2);
+  assert.ok(!caravel55.inNoGoZone && carrack55.inNoGoZone, 'lateen caravel points at 55 deg off wind while square carrack cannot');
+  assert.ok(caravel55.targetSpeed > carrack55.targetSpeed * 1.4, 'lateen caravel outperforms square carrack close-hauled');
+
+  // 3. Rotationally invariant leeward heel sign at all 4 cardinal headings under starboard beam wind
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    // Starboard unit vector is (cos(yaw), sin(yaw)); wind FROM starboard blows TOWARD (-cos(yaw), -sin(yaw)).
+    const windFromStbd = [-Math.cos(yaw) * 9, -Math.sin(yaw) * 9];
+    const p = computeSailingPolar(yaw, windFromStbd, 2);
+    assert.ok(p.heel > 0.04, `yaw=${(yaw * 180 / Math.PI).toFixed(0)} deg: starboard beam wind always heels ship to port (+roll=${p.heel.toFixed(4)})`);
+    const windFromPort = [Math.cos(yaw) * 9, Math.sin(yaw) * 9];
+    const q = computeSailingPolar(yaw, windFromPort, 2);
+    assert.ok(q.heel < -0.04, `yaw=${(yaw * 180 / Math.PI).toFixed(0)} deg: port beam wind always heels ship to starboard (-roll=${q.heel.toFixed(4)})`);
+  }
+
+  // 4. Hard 90-degree turn for a Carrack builds angular rate gradually (rudder + yaw inertia) and never snaps
+  const turnRoute = {
+    id: 'ship:turn-test',
+    mode: 'sea',
+    phase: 'in',
+    pts: [{ x: 0, y: 0, z: 0, acc: 0 }, { x: 400, y: 0, z: 0, acc: 400 }],
+    totalLen: 400,
+    phaseOffset: 0.25,
+  };
+  const ai = createVesselAutopilotState(turnRoute, 2, { x: 0, y: 0, z: 0, yaw: 0, speed: 3.5, motion: 1, dist: 0 }, 0);
+  ai.wpIndex = 1;
+  let maxObsYawRate = 0;
+  let firstStepDelta = 0;
+  for (let step = 0; step < 40; step++) {
+    const prevYaw = ai.yaw;
+    stepTradeVesselAutopilot(ai, turnRoute, 2, { dt: 0.25, elapsedSec: step * 0.25, windVec: [0, -9], length: 23.6, beam: 7.9 });
+    const d = Math.abs(ai.yaw - prevYaw) / 0.25;
+    if (step === 0) firstStepDelta = d;
+    if (d > maxObsYawRate) maxObsYawRate = d;
+  }
+  assert.ok(firstStepDelta < 0.015, `carrack begins turning smoothly from zero rudder/yawRate (first-step=${firstStepDelta.toFixed(4)} rad/s)`);
+  assert.ok(maxObsYawRate <= carrackH.maxTurnRate + 0.005, `carrack peak turn rate stays physically bounded (${maxObsYawRate.toFixed(4)} <= ${carrackH.maxTurnRate})`);
+  assert.ok(ai.yaw > 0.20, `carrack steadily carves onto new course over 10 s (yaw=${(ai.yaw * 180 / Math.PI).toFixed(1)} deg)`);
+
+  // 5. GPU DRAPED pose includes wind-driven sail billowing/luffing & wind-aligned ensigns
+  assert.match(TRADE_VESSEL_VIEW, /fn\s+shipDrapedSailWind\(/);
+  assert.match(TRADE_VESSEL_VIEW, /F\.windP\[0\]/);
 });

@@ -600,7 +600,7 @@ async function main() {
   // subsystems are deferred until after frame 0 renders and brought online in small staggered waves.
   const sceneShadows=createSceneShadows(device,fleetCount,SHADOW_RES),wakePool=createFleetWakePool(device,fleetCount);
   const fleetHullUBO=mkBuf(96*fleetCount,GU.UNIFORM|GU.STORAGE|GU.COPY_DST,'scene hull masks'),fleetHullData=new Float32Array(24*fleetCount);
-  const seaShadowsPromise=createSeaShadows({device,computePipe,sceneShadows,count:fleetCount});
+  const seaShadowsPromise=createSeaShadows({device,computePipe,sceneShadows,count:fleetCount,landShadows});
   const dolphinsPromise=isWebKit?null:Promise.all([surfaceWavesPromise,waterOpticsPromise]).then(([surfaceWaves,waterOptics])=>createDolphins({waterOptics,surfaceWaves,device,frameUBO,transView,skyView,sampler:sampClamp,envView:envCubeView,sunVis:sunVisBuf,seaView:fullArr(dispTex),seaSampler:samplerSim,shadows:landShadows,shader,format:HDR,samples:MSAA}));
   const gunEffectsPromise=isWebKit?null:surfaceWavesPromise.then(surfaceWaves=>createGunneryEffects({surfaceWaves,hulls:fleetHullUBO,hullCount:fleetCount,device,frameUBO,transView,skyView,sampler:sampClamp,envView:envCubeView,sunVis:sunVisBuf,seaView:fullArr(dispTex),seaSampler:samplerSim,shader,format:HDR,samples:MSAA,depthSamples:MSAA}));
   const gunSeaPromise=isWebKit?null:surfaceWavesPromise.then(surfaceWaves=>createGunnerySeaProbe({surfaceWaves,device,frameUBO,seaView:fullArr(dispTex),seaSampler:samplerSim,shader,computePipe}));
@@ -913,7 +913,7 @@ async function main() {
     fullArr(foamW[i]),{buffer:sunVisBuf},{buffer:fleetHullUBO},{buffer:wakePool.uniform},wakePool.views[w&1],wakeSampler,
     null,null,{buffer:surfaceWaves.uniform},surfaceWaves.views[w>>1],{buffer:clouds.uniform},{buffer:clouds.shadowGrid}];
   // Automatic layouts tie bind groups to one pipeline, so each variant of the ocean keeps its own.
-  const oceanVariant=([pipe,depthPipe])=>({pipe,depthPipe,shadows:sceneShadows.bindSea(pipe,seaShadows.view),optics:null,
+  const oceanVariant=([pipe,depthPipe])=>({pipe,depthPipe,shadows:sceneShadows.bindSea(pipe,seaShadows.view,landShadows),optics:null,
     groups:[0,1].map(i=>wakeIndices.map(w=>device.createBindGroup({label:'ocean'+i,layout:pipe.getBindGroupLayout(0),
       entries:oceanResources(i,w).map((resource,binding)=>({binding,resource})).filter(e=>e.resource!==null&&(!OCEAN_DEPTH||e.binding!==12))}))),
     depthGroups:OCEAN_DEPTH?wakeIndices.map(w=>device.createBindGroup({label:'ocean visibility',layout:depthPipe.getBindGroupLayout(0),
@@ -6408,6 +6408,13 @@ async function main() {
     const terrainCamera={x:frameF[16],y:frameF[17],z:frameF[18],screenHeight:H,
       tanHalfFovY:Math.hypot(frameF[24],frameF[25],frameF[26]),forward:frameF.subarray(28,31),
       playerX:ashore.on?cam.x:boat.x,playerZ:ashore.on?cam.z:boat.z,onFoot:ashore.on,hulls:treeHulls(frameF[16],frameF[18])};
+    if(terrain){
+      const camGroundY=terrain.groundSample(terrainCamera.x,terrainCamera.z);
+      const camGroundDist=Math.max(0,terrainCamera.y-Math.max(0,Number.isFinite(camGroundY)?camGroundY:0));
+      const landShadowRadius=Math.min(340,165+camGroundDist*0.9);
+      const landShadowSun=frameF.subarray(frameF[115]>0.5?96:32,frameF[115]>0.5?99:35);
+      landShadows.update(terrainCamera,camGroundY,landShadowSun,landShadowRadius,qs.get('shadows')!=='0',terrain.groundSample);
+    }
     terrain?.prepare(terrainCamera,frameF);
     const enc = device.createCommandEncoder();
     if(celestial.update())envFull=true;celestial.encode(enc);
@@ -6516,11 +6523,6 @@ async function main() {
     seaShadows.encode(enc,i=>{const v=vessels[i];return (!v.bakedWreck||skyChanged)&&!v.dormantEncounter&&v.shadows.data[19]>0;});
     frameStages.mark('GPU commands');
     if(terrain){
-      const camGroundY=terrain.groundSample(terrainCamera.x,terrainCamera.z);
-      const camGroundDist=Math.max(0,terrainCamera.y-Math.max(0,Number.isFinite(camGroundY)?camGroundY:0));
-      const landShadowRadius=Math.min(340,165+camGroundDist*0.9);
-      const landShadowSun=frameF.subarray(frameF[115]>0.5?96:32,frameF[115]>0.5?99:35);
-      landShadows.update(terrainCamera,camGroundY,landShadowSun,landShadowRadius,qs.get('shadows')!=='0',terrain.groundSample);
       landShadows.encode(enc,profiler,pass=>{
         terrain.drawShadow(pass,terrainCamera,frameF);
         props?.drawShadow?.(pass);
@@ -6529,6 +6531,7 @@ async function main() {
         // A dolphin's leap or a whale's breach shades what it rises beside.
         dolphins.drawShadow(pass);marineLife.drawShadow(pass);
       },terrain.clothShadow());
+      seaShadows.encodeLand(enc,Boolean(landShadows.data[19]));
     }
     frameStages.mark('Scenery');
     submergedPass.timestampWrites=profiler.writes('Submerged geometry');

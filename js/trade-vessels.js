@@ -3432,15 +3432,35 @@ function wrapAnglePi(a) {
   return r;
 }
 
+// Physical handling & sailing polar parameters per trade vessel archetype (matching ARCHETYPE_SPECS displacement,
+// length/beam, rig geometry, and js/boat.js stepBoatSteering rudder-lag / yaw-inertia laws).
+export const TRADE_VESSEL_HANDLING = Object.freeze([
+  // 0: Underway Cog (18.6 x 5.7 m, 3-mast square + mizzen lateen)
+  Object.freeze({ hullMax: 4.15, betaDeg: 64, maxTurnRate: 0.072, tauYaw: 3.2, rudderRate: 0.72, tauAccel: 14.0, tauDecel: 9.0, heelCoeff: 0.085, leewayCoeff: 1.12, lateen: false }),
+  // 1: Anchored Cog
+  Object.freeze({ hullMax: 4.15, betaDeg: 64, maxTurnRate: 0.072, tauYaw: 3.2, rudderRate: 0.72, tauAccel: 14.0, tauDecel: 9.0, heelCoeff: 0.085, leewayCoeff: 1.12, lateen: false }),
+  // 2: Underway Carrack (23.6 x 7.9 m, heavy deep-sea freighter with tall castles)
+  Object.freeze({ hullMax: 4.55, betaDeg: 68, maxTurnRate: 0.052, tauYaw: 4.6, rudderRate: 0.58, tauAccel: 20.0, tauDecel: 12.0, heelCoeff: 0.100, leewayCoeff: 1.25, lateen: false }),
+  // 3: Anchored Carrack
+  Object.freeze({ hullMax: 4.55, betaDeg: 68, maxTurnRate: 0.052, tauYaw: 4.6, rudderRate: 0.58, tauAccel: 20.0, tauDecel: 12.0, heelCoeff: 0.100, leewayCoeff: 1.25, lateen: false }),
+  // 4: River Trade Barge (13.0 x 3.0 m, 8 oars + stern sweep)
+  Object.freeze({ hullMax: 1.35, betaDeg: 0, maxTurnRate: 0.28, tauYaw: 1.6, rudderRate: 1.10, tauAccel: 4.5, tauDecel: 3.5, heelCoeff: 0.0, leewayCoeff: 0.0, lateen: false }),
+  // 5: Lateen Caravel (16.2 x 4.9 m, sleek 3-mast caravela latina)
+  Object.freeze({ hullMax: 5.05, betaDeg: 47, maxTurnRate: 0.095, tauYaw: 2.4, rudderRate: 0.85, tauAccel: 10.0, tauDecel: 7.5, heelCoeff: 0.095, leewayCoeff: 0.78, lateen: true }),
+  // 6: Harbor Barque (10.6 x 3.3 m, nimble single-mast lateen)
+  Object.freeze({ hullMax: 3.85, betaDeg: 45, maxTurnRate: 0.120, tauYaw: 1.7, rudderRate: 0.95, tauAccel: 7.0, tauDecel: 5.5, heelCoeff: 0.105, leewayCoeff: 0.72, lateen: true }),
+]);
+
 /**
  * Computes physical point-of-sail performance for a hull at `bowYaw` under horizontal `windVec`
  * (direction wind blows TOWARD, matching frameWind). Returns beat limits, polar target speed,
- * storm reefing sailSet, heel, and leeway angle.
+ * storm reefing sailSet, rotationally invariant leeward heel, and abeam leeway vector.
  */
-export function computeSailingPolar(bowYaw, windVec = [8, 0], archIndex = 0, { storm = false } = {}) {
+export function computeSailingPolar(bowYaw, windVec = [8, 0], archIndex = 0, { storm = false, sailSet = 1.0 } = {}) {
   const wx = windVec?.[0] ?? 0;
   const wz = windVec?.[1] ?? 0;
   const windSpeed = Math.hypot(wx, wz);
+  const spec = TRADE_VESSEL_HANDLING[Math.max(0, Math.min(TRADE_VESSEL_HANDLING.length - 1, archIndex | 0))] ?? TRADE_VESSEL_HANDLING[0];
   if (archIndex === 4) {
     return {
       windSpeed,
@@ -3448,27 +3468,32 @@ export function computeSailingPolar(bowYaw, windVec = [8, 0], archIndex = 0, { s
       beta: 0,
       upwindAngle: 0,
       inNoGoZone: false,
-      targetSpeed: 1.30,
+      targetSpeed: spec.hullMax,
       targetSailSet: 0,
       heel: 0,
       leewayRad: 0,
+      leewayDir: [0, 0],
     };
   }
-  const lateen = archIndex === 5 || archIndex === 6;
-  const hullMax = archIndex === 2 || archIndex === 3 ? 4.9 : archIndex === 5 ? 5.2 : archIndex === 6 ? 3.9 : 4.25;
-  const beta = (lateen ? 46 : 62) * (Math.PI / 180);
+  const lateen = spec.lateen;
+  const hullMax = spec.hullMax;
+  const beta = spec.betaDeg * (Math.PI / 180);
 
-  if (windSpeed < 0.25) {
+  if (windSpeed < 0.35) {
+    // Dead calm: sails hang slack and a sailing ship has no engine (gentle wind-fade to 0).
+    const calmFrac = Math.max(0, (windSpeed - 0.12) / 0.23);
     return {
       windSpeed,
       offWindRad: Math.PI * 0.5,
       beta,
       upwindAngle: 0,
       inNoGoZone: false,
-      targetSpeed: 0.75,
+      targetSpeed: hullMax * 0.04 * calmFrac * calmFrac,
       targetSailSet: 1.0,
       heel: 0,
       leewayRad: 0,
+      leewayDir: [0, 0],
+      windTo: [0, 0],
     };
   }
 
@@ -3477,37 +3502,56 @@ export function computeSailingPolar(bowYaw, windVec = [8, 0], archIndex = 0, { s
   const upX = -wx * invW;
   const upZ = -wz * invW;
   const upwindAngle = Math.atan2(upX, -upZ);
+  // Bow unit vector (local -Z rotated by yaw) and starboard unit vector (local +X rotated by yaw).
   const bx = Math.sin(bowYaw);
   const bz = -Math.cos(bowYaw);
+  const stbdX = -bz; // cos(bowYaw)
+  const stbdZ = bx;  // sin(bowYaw)
   const cosOff = Math.max(-1, Math.min(1, bx * upX + bz * upZ));
   const offWindRad = Math.acos(cosOff);
-  const sideCross = bx * (-upZ) - bz * upX;
+  // Rotationally invariant projection of upwind onto starboard beam:
+  // > 0 when wind strikes the starboard side -> pushes ship to port (positive roll in shipContinuumTurn).
+  const upwindOnStbd = stbdX * upX + stbdZ * upZ;
 
   const heavyWind = storm || windSpeed > 14;
-  const effWind = Math.min(1.25, Math.max(0.28, (windSpeed / 8.5) * (heavyWind ? 0.78 : 1.0)));
+  // True wind-speed curve: gentle linear/sqrt build from 0.35 m/s up to hull speed around 9-10 m/s, reefed in gales.
+  const windNorm = Math.min(1.30, Math.pow(windSpeed / 9.0, 0.85));
+  const effWind = windNorm * (heavyWind ? 0.80 : 1.0);
   const targetSailSet = heavyWind ? 0.45 : 1.0;
+  const effSail = Math.max(0.08, Math.min(1.0, sailSet));
 
+  // Point-of-sail polar: zero thrust dead in irons (< 0.55 rad), smooth climb into close-hauled beat,
+  // peak speed on a beam-to-broad reach, slight dip on a dead run (stronger dip for lateen sails).
+  const ironsLim = 0.55;
   let polarGain;
-  if (offWindRad < 0.65) {
-    polarGain = 0.08 * (offWindRad / 0.65); // In irons: minimal momentum only
+  if (offWindRad <= ironsLim) {
+    polarGain = 0.0;
   } else if (offWindRad < beta) {
-    const t = (offWindRad - 0.65) / Math.max(0.05, beta - 0.65);
-    polarGain = 0.08 + t * (lateen ? 0.66 : 0.52);
+    const t = (offWindRad - ironsLim) / Math.max(0.05, beta - ironsLim);
+    const s = t * t * (3 - 2 * t);
+    polarGain = s * (lateen ? 0.68 : 0.52);
   } else if (offWindRad < 1.57) {
     const t = (offWindRad - beta) / Math.max(0.05, 1.57 - beta);
-    polarGain = (lateen ? 0.74 : 0.60) + t * ((lateen ? 1.08 : 0.96) - (lateen ? 0.74 : 0.60));
+    const low = lateen ? 0.68 : 0.52;
+    const beamPeak = lateen ? 1.04 : 0.92;
+    polarGain = low + t * (beamPeak - low);
   } else if (offWindRad < 2.35) {
     const t = (offWindRad - 1.57) / (2.35 - 1.57);
-    polarGain = (lateen ? 1.08 : 0.96) + Math.sin(t * Math.PI) * 0.14 + t * (lateen ? 0.06 : 0.14);
+    const beamPeak = lateen ? 1.04 : 0.92;
+    polarGain = beamPeak + Math.sin(t * Math.PI) * 0.12 + t * (lateen ? 0.04 : 0.14);
   } else {
     const t = (offWindRad - 2.35) / Math.max(0.05, Math.PI - 2.35);
-    polarGain = (lateen ? 1.14 : 1.10) - t * (lateen ? 0.24 : 0.12);
+    polarGain = (lateen ? 1.08 : 1.06) - t * (lateen ? 0.26 : 0.10);
   }
 
-  const targetSpeed = Math.max(0.25, hullMax * effWind * polarGain);
-  const heelScale = Math.sin(offWindRad) * Math.min(1.3, windSpeed / 9.5) * (heavyWind ? 0.11 : 0.075);
-  const heel = Math.sign(sideCross || 1) * heelScale * (lateen ? 0.9 : 1.0);
-  const leewayRad = Math.sin(offWindRad) * (heavyWind ? 0.09 : 0.045) * (lateen ? 0.75 : 1.15);
+  const targetSpeed = Math.max(0, hullMax * effWind * polarGain * (0.18 + 0.82 * effSail));
+  // Leeward heel proportional to beam wind pressure, active canvas, and archetype stiffness (tall castles heel more).
+  const windPressure = Math.min(1.45, (windSpeed * windSpeed) / 81.0);
+  const heelMag = Math.abs(upwindOnStbd) * windPressure * spec.heelCoeff * (0.25 + 0.75 * effSail) * (heavyWind ? 1.25 : 1.0);
+  const heel = Math.sign(upwindOnStbd || 0) * Math.min(0.26, heelMag);
+  // True hydrodynamic leeway acts abeam toward leeward, strongest when close-hauled or beam-reaching.
+  const leeSign = upwindOnStbd >= 0 ? -1 : 1; // wind from starboard pushes hull toward port (-stbd)
+  const leewayRad = Math.abs(upwindOnStbd) * Math.sin(offWindRad) * (heavyWind ? 0.085 : 0.045) * spec.leewayCoeff;
 
   return {
     windSpeed,
@@ -3519,6 +3563,7 @@ export function computeSailingPolar(bowYaw, windVec = [8, 0], archIndex = 0, { s
     targetSailSet,
     heel,
     leewayRad,
+    leewayDir: [stbdX * leeSign, stbdZ * leeSign],
     windTo: [wx * invW, wz * invW],
   };
 }
@@ -3598,6 +3643,8 @@ export function createVesselAutopilotState(route, archIndex, seedState, simTime 
     channelHw: 0,
     crossTrackM: 0,
     yaw: seedState?.yaw ?? (route.berth?.rot ?? 0),
+    yawRate: 0,
+    rudder: 0,
     speed: state === 'docked' || state === 'anchored' ? 0 : (seedState?.speed ?? 2.5),
     motion: state === 'docked' || state === 'anchored' ? 0 : (seedState?.motion ?? 1.0),
     pitch: seedState?.pitch ?? 0,
@@ -3832,8 +3879,11 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
   const stepSlice = (h) => {
     const pts = route.pts;
     const isBarge = archIndex === 4 || route.mode === 'river';
+    const handling = TRADE_VESSEL_HANDLING[Math.max(0, Math.min(TRADE_VESSEL_HANDLING.length - 1, archIndex | 0))] ?? TRADE_VESSEL_HANDLING[0];
     const berth = ai.dockTarget || route.berth || route.portBerths?.[0] || null;
     const activeStorm = Boolean(storm || Math.hypot(windVec?.[0] ?? 0, windVec?.[1] ?? 0) >= 14.5);
+    if (!Number.isFinite(ai.yawRate)) ai.yawRate = 0;
+    if (!Number.isFinite(ai.rudder)) ai.rudder = 0;
 
     if (ai.state === 'sunk') {
       ai.speed = 0;
@@ -4022,12 +4072,13 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
       ai.vx = h > 1e-4 ? (ai.x - prevX) / h : next.tx * nextSign * ai.speed;
       ai.vz = h > 1e-4 ? (ai.z - prevZ) / h : next.tz * nextSign * ai.speed;
 
-      // Steer hull yaw smoothly along actual track direction (faster turn rate on turnarounds so bow never crabs sideways)
-      const look2 = sampleAtS(ai.routeS + nextSign * Math.min(8.0, totalLen * 0.12));
+      // Steer hull yaw smoothly with real river-sweep angular inertia (never snap-spinning like a top).
+      const look2 = sampleAtS(ai.routeS + nextSign * Math.min(14.0, totalLen * 0.16));
       const desiredYaw = Math.atan2(look2.tx * nextSign, -(look2.tz * nextSign));
       const dYaw = wrapAnglePi(desiredYaw - ai.yaw);
-      const maxTurn = (Math.abs(dYaw) > 1.2 ? 1.85 : 1.15) * h;
-      ai.yaw = wrapAnglePi(ai.yaw + Math.max(-maxTurn, Math.min(maxTurn, dYaw)));
+      const targetBargeYawRate = Math.max(-handling.maxTurnRate, Math.min(handling.maxTurnRate, (dYaw - ai.yawRate * 0.55) * 0.85));
+      ai.yawRate += (targetBargeYawRate - ai.yawRate) * (1 - Math.exp(-h / handling.tauYaw));
+      ai.yaw = wrapAnglePi(ai.yaw + ai.yawRate * h);
 
       // Oars ONLY row when the barge is genuinely making headway; if stopped/braking, oars immediately rest feathered!
       ai.motion = (speedMul <= 0.04 || realSpd < 0.10)
@@ -4107,22 +4158,28 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
       sailTarget = 0.06;
       ai.etaDays = 0;
       if (distBerth <= 4.5) {
-        // Align alongside berth cleanly without snap
+        // Warp gently alongside berth with realistic heavy-hull turn rate and angular damping (never snap-pivoting).
         const desiredDockYaw = distBerth < 2.2 ? brot : Math.atan2(targetX - ai.x, -(targetZ - ai.z));
         const dYaw = wrapAnglePi(desiredDockYaw - ai.yaw);
-        ai.yaw = wrapAnglePi(ai.yaw + Math.max(-0.45 * h, Math.min(0.45 * h, dYaw)));
-        const stepX = (targetX - ai.x) * Math.min(1, h * 1.4);
-        const stepZ = (targetZ - ai.z) * Math.min(1, h * 1.4);
+        const dockTurnCap = handling.maxTurnRate * 1.15;
+        const targetDockRate = Math.max(-dockTurnCap, Math.min(dockTurnCap, (dYaw - ai.yawRate * 0.8) * 0.65));
+        ai.yawRate += (targetDockRate - ai.yawRate) * (1 - Math.exp(-h / Math.max(1.2, handling.tauYaw * 0.7)));
+        ai.yaw = wrapAnglePi(ai.yaw + ai.yawRate * h);
+        const pull = 1 - Math.exp(-h * 0.55);
+        const stepX = (targetX - ai.x) * pull;
+        const stepZ = (targetZ - ai.z) * pull;
         ai.x += stepX;
         ai.z += stepZ;
         ai.vx = h > 1e-4 ? stepX / h : 0;
         ai.vz = h > 1e-4 ? stepZ / h : 0;
-        ai.speed = Math.min(ai.speed, distBerth * 0.5);
+        ai.speed = Math.min(ai.speed, distBerth * 0.4);
         if (distBerth <= 2.0 && Math.abs(wrapAnglePi(brot - ai.yaw)) < 0.22) {
           ai.state = 'docked';
+          ai.yawRate = 0;
+          ai.rudder = 0;
           ai.dirtySync = true;
         }
-        ai.sailSet += (sailTarget - ai.sailSet) * (1 - Math.exp(-h * 1.8));
+        ai.sailSet += (sailTarget - ai.sailSet) * (1 - Math.exp(-h * 0.65));
         ai.y = dest.y ?? 0;
         return;
       }
@@ -4142,7 +4199,8 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
     } else if (pts && pts.length >= 2) {
       let wp = pts[Math.max(0, Math.min(pts.length - 1, ai.wpIndex))];
       let distWp = Math.hypot(wp.x - ai.x, wp.z - ai.z);
-      if (distWp < 36) {
+      const advanceR = Math.max(42, length * 2.4);
+      if (distWp < advanceR) {
         if (ai.dirSign > 0) {
           if (ai.wpIndex < pts.length - 1) {
             ai.wpIndex++;
@@ -4168,8 +4226,20 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
         wp = pts[Math.max(0, Math.min(pts.length - 1, ai.wpIndex))];
         distWp = Math.hypot(wp.x - ai.x, wp.z - ai.z);
       }
-      targetX = wp.x;
-      targetZ = wp.z;
+      // Smooth pure-pursuit lookahead past the upcoming vertex so heavy ships anticipate bends and carve wide arcs.
+      const nextIdx = ai.wpIndex + (ai.dirSign >= 0 ? 1 : -1);
+      const lookAheadM = Math.max(55, length * 3.2);
+      if (nextIdx >= 0 && nextIdx < pts.length && distWp < lookAheadM) {
+        const nextWp = pts[nextIdx];
+        const segDx = nextWp.x - wp.x, segDz = nextWp.z - wp.z;
+        const segL = Math.hypot(segDx, segDz) || 1;
+        const lead = Math.min(segL, lookAheadM - distWp);
+        targetX = wp.x + (segDx / segL) * lead;
+        targetZ = wp.z + (segDz / segL) * lead;
+      } else {
+        targetX = wp.x;
+        targetZ = wp.z;
+      }
 
       // Also transition early if close to harbor mouth on inbound leg (requires a reserved dockTarget to approach).
       if (ai.state === 'inbound' && ai.wpIndex >= pts.length - 1 && distWp < 88) {
@@ -4188,13 +4258,14 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
     const desiredCourse = distT > 0.5 ? Math.atan2(dxT, -dzT) : ai.yaw;
 
     // Windward polar & autonomous headwind tacking (clamped to actual safe lateral channel width)
-    const polarDesired = computeSailingPolar(desiredCourse, windVec, archIndex, { storm: activeStorm });
+    const polarDesired = computeSailingPolar(desiredCourse, windVec, archIndex, { storm: activeStorm, sailSet: ai.sailSet });
     let steerYaw = desiredCourse;
+    let narrowHeadwindWarp = false;
     ai.tackTimer += h;
     const allowTack = ai.state === 'inbound' || ai.state === 'outbound' || ai.state === 'caravan' || ai.state === 'shuttle';
     if (allowTack && polarDesired.inNoGoZone && polarDesired.windSpeed >= 0.8) {
       let xtrack = 0;
-      let maxTackCorridor = 85;
+      let maxTackCorridor = 95;
       if (pts && pts.length >= 2) {
         const aIdx = Math.max(0, Math.min(pts.length - 1, ai.wpIndex - ai.dirSign));
         const bIdx = Math.max(0, Math.min(pts.length - 1, ai.wpIndex));
@@ -4206,24 +4277,27 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
         if (bedAt) {
           const reqBed = (Number.isFinite(ai.waterY) ? ai.waterY : 0) - (draft + 0.65);
           let freeNeg = 0, freePos = 0;
-          for (let d = 10; d <= 95; d += 10) {
+          for (let d = 10; d <= 105; d += 10) {
             if (bedAt(ai.x + worldOffsetX - nx * d, ai.z + worldOffsetZ - nz * d) <= reqBed) freeNeg = d;
             else break;
           }
-          for (let d = 10; d <= 95; d += 10) {
+          for (let d = 10; d <= 105; d += 10) {
             if (bedAt(ai.x + worldOffsetX + nx * d, ai.z + worldOffsetZ + nz * d) <= reqBed) freePos = d;
             else break;
           }
-          const safeHalf = Math.max(0, Math.min(freeNeg, freePos) - Math.max(7, length * 0.48));
-          maxTackCorridor = Math.min(85, safeHalf);
+          const safeHalf = Math.max(0, Math.min(freeNeg, freePos) - Math.max(8, length * 0.52));
+          maxTackCorridor = Math.min(95, safeHalf);
         }
       }
-      if (maxTackCorridor < 14) {
-        // Channel too narrow to tack safely: hold channel centerline so hull never tacks onto riverbanks.
+      if (maxTackCorridor < 22) {
+        // Channel too narrow to tack under sail: shorten canvas and warp/tow slowly along channel centerline.
         ai.tacking = false;
+        narrowHeadwindWarp = true;
         steerYaw = desiredCourse;
+        sailTarget = Math.min(sailTarget, 0.25);
+        targetSpeedCap = Math.min(targetSpeedCap, 0.85);
       } else {
-        if ((Math.abs(xtrack) > maxTackCorridor && ai.tackTimer > 3.5) || ai.tackTimer > 30) {
+        if ((Math.abs(xtrack) > maxTackCorridor && ai.tackTimer > 14.0) || ai.tackTimer > 42.0) {
           ai.tackSide = -ai.tackSide;
           ai.tackTimer = 0;
         }
@@ -4309,29 +4383,50 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
       }
     }
 
+    // Physical rudder lag, speed-dependent steerageway, and displacement yaw inertia (matching js/boat.js).
     const desiredTurn = wrapAnglePi(steerYaw - ai.yaw) + avoidTurn;
-    const turnRate = (ai.state === 'docking' || ai.state === 'departing' ? 0.36 : 0.22) * (16 / Math.max(10, length));
-    const maxTurn = turnRate * h;
-    ai.yaw = wrapAnglePi(ai.yaw + Math.max(-maxTurn, Math.min(maxTurn, desiredTurn)));
+    const dampedErr = desiredTurn - ai.yawRate * (handling.tauYaw * 0.65);
+    const cmdRudder = Math.max(-1, Math.min(1, dampedErr / 0.55));
+    const maxRudderStep = handling.rudderRate * h;
+    ai.rudder += Math.max(-maxRudderStep, Math.min(maxRudderStep, cmdRudder - ai.rudder));
+    const harborWarp = ai.state === 'docking' || ai.state === 'departing' || ai.state === 'approaching' || narrowHeadwindWarp;
+    const steerageMin = harborWarp ? 0.34 : 0.14;
+    const steerageFlow = Math.max(steerageMin, Math.min(1.0, ai.speed / Math.max(1.2, handling.hullMax * 0.52)));
+    const lenScale = Math.max(0.75, Math.min(1.20, (ARCHETYPE_SPECS[archIndex]?.length ?? 18) / Math.max(8, length)));
+    const maxTurnRate = handling.maxTurnRate * lenScale;
+    const targetYawRate = Math.max(-maxTurnRate, Math.min(maxTurnRate, ai.rudder * maxTurnRate * steerageFlow));
+    ai.yawRate += (targetYawRate - ai.yawRate) * (1 - Math.exp(-h / handling.tauYaw));
+    ai.yaw = wrapAnglePi(ai.yaw + ai.yawRate * h);
 
-    const actualPolar = computeSailingPolar(ai.yaw, windVec, archIndex, { storm: activeStorm });
-    const desSpeed = Math.min(targetSpeedCap, actualPolar.targetSpeed);
-    ai.speed += (desSpeed - ai.speed) * (1 - Math.exp(-h * 1.45));
+    const actualPolar = computeSailingPolar(ai.yaw, windVec, archIndex, { storm: activeStorm, sailSet: ai.sailSet });
+    const turnDrag = 1.0 - 0.18 * ai.rudder * ai.rudder;
+    const rawTargetSpeed = narrowHeadwindWarp
+      ? Math.max(actualPolar.targetSpeed, 0.65)
+      : actualPolar.targetSpeed;
+    const desSpeed = Math.min(targetSpeedCap, rawTargetSpeed * turnDrag);
+    const emergencyBrake = targetSpeedCap <= 0.05;
+    const surgeTau = emergencyBrake
+      ? 1.5
+      : (desSpeed >= ai.speed ? handling.tauAccel : handling.tauDecel);
+    ai.speed += (desSpeed - ai.speed) * (1 - Math.exp(-h / Math.max(0.25, surgeTau)));
     const finalSail = Math.min(sailTarget, actualPolar.targetSailSet);
-    ai.sailSet += (finalSail - ai.sailSet) * (1 - Math.exp(-h * 1.65));
+    ai.sailSet += (finalSail - ai.sailSet) * (1 - Math.exp(-h * 0.55));
 
     const bowX = Math.sin(ai.yaw), bowZ = -Math.cos(ai.yaw);
-    const windTo = actualPolar.windTo || [0, 0];
+    const leeDir = actualPolar.leewayDir || [0, 0];
     const leeMag = ai.speed * actualPolar.leewayRad;
-    const gvx = bowX * ai.speed + windTo[0] * leeMag;
-    const gvz = bowZ * ai.speed + windTo[1] * leeMag;
+    const gvx = bowX * ai.speed + leeDir[0] * leeMag;
+    const gvz = bowZ * ai.speed + leeDir[1] * leeMag;
     ai.x += gvx * h;
     ai.z += gvz * h;
     ai.vx = gvx;
     ai.vz = gvz;
     ai.y = 0;
-    ai.pitch += (0 - ai.pitch) * Math.min(1, h * 3);
-    ai.roll += (actualPolar.heel - ai.roll) * Math.min(1, h * 2.2);
+    ai.pitch += (0 - ai.pitch) * Math.min(1, h * 2.2);
+    // Combine windward sail heel with subtle outward centrifugal heel in turns.
+    const turnHeel = -ai.yawRate * ai.speed * 0.08;
+    const targetRoll = Math.max(-0.28, Math.min(0.28, actualPolar.heel + turnHeel));
+    ai.roll += (targetRoll - ai.roll) * (1 - Math.exp(-h * 1.4));
     ai.motion = Math.min(1.6, ai.speed / 2.25);
     ai.heldByWeather = Boolean(activeStorm && (ai.tacking || actualPolar.targetSpeed < 1.8));
 
@@ -4647,20 +4742,34 @@ fn tradeVesselContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVa
 
 // The land's map at a point of her: what the solid casters leave of the sun, coloured by any canvas between, hers or
 // another's (LAND_CLOTH_SHADOW). slack: how far off her surface her own shadow's caster may stand (her varying).
+// Uses facing-corrected slope bias scaled to the land map's texel footprint and 4-tap PCF so neither curved sails
+// nor hull strakes suffer coarse-texel acne or backlit self-shadowing.
 fn tradeShadowVis(world: vec3f, normal: vec3f, slack: f32) -> vec3f {
   if (landSH.origin.w < 0.5) { return vec3f(1.0); }
-  let p = landSH.lightView * vec4f(world - landSH.origin.xyz + normal * 0.04 + landSH.sun.xyz * 0.03, 1.0);
+  let nl = dot(normal, landSH.sun.xyz);
+  let facing = select(-1.0, 1.0, nl >= 0.0);
+  let nSun = normal * facing;
+  let sinA = sqrt(max(1.0 - min(abs(nl), 1.0) * min(abs(nl), 1.0), 0.0));
+  let texelM = max(landSH.texel.x, landSH.texel.y);
+  let offset = nSun * (0.04 + texelM * 0.42 * sinA) + landSH.sun.xyz * (0.04 + texelM * 0.22);
+  let p = landSH.lightView * vec4f(world - landSH.origin.xyz + offset, 1.0);
   let at = p.xy * vec2f(0.5, -0.5) + 0.5;
   let edge = min(min(at.x, 1.0 - at.x), min(at.y, 1.0 - at.y));
   let fade = smoothstep(0.0, 0.06, edge) * step(0.0, p.z) * step(p.z, 1.0);
   let uv = clamp(at, vec2f(0.001), vec2f(0.999));
   let depth = max(landSH.sun.w, 1.0);
-  let refZ = min(p.z - (0.08 + slack) / depth, 0.99999);
-  let s = textureSampleCompareLevel(landSolidShadow, landShadowCompare, uv, refZ);
+  let refZ = min(p.z - (0.08 + slack + texelM * 0.30) / depth, 0.99999);
+  let dim = vec2f(textureDimensions(landSolidShadow));
+  let stepUV = 0.65 / max(dim, vec2f(1.0));
+  var s = 0.0;
+  s += textureSampleCompareLevel(landSolidShadow, landShadowCompare, uv + vec2f(-stepUV.x, -stepUV.y), refZ) * 0.25;
+  s += textureSampleCompareLevel(landSolidShadow, landShadowCompare, uv + vec2f(stepUV.x, -stepUV.y), refZ) * 0.25;
+  s += textureSampleCompareLevel(landSolidShadow, landShadowCompare, uv + vec2f(-stepUV.x, stepUV.y), refZ) * 0.25;
+  s += textureSampleCompareLevel(landSolidShadow, landShadowCompare, uv + vec2f(stepUV.x, stepUV.y), refZ) * 0.25;
   // The canvas map's texels are twice the solid map's, and a sail weighed against its own canvas there would shade
-  // itself in blocks of them; so canvas is weighed at least a texel and a half of it nearer the sun. A sail takes no
+  // itself in blocks of them; so canvas is weighed at least two cloth texels nearer the sun. A sail takes no
   // shadow of its own, and the deck and hull under it, metres off, take its colour whole.
-  let clothZ = min(p.z - (0.08 + max(slack, 3.0 * max(landSH.texel.x, landSH.texel.y))) / depth, 0.99999);
+  let clothZ = min(p.z - (0.12 + max(slack, 4.0 * texelM)) / depth, 0.99999);
   return mix(vec3f(1.0), s * landClothShadow(uv, clothZ), fade);
 }
 
@@ -5112,10 +5221,13 @@ const TRADE_VESSEL_CONTINUUM_SHADOW = Object.freeze({
   wgsl: () => /* wgsl */`
 fn tradeVesselContinuumShadowVarying(s:ContinuumSurface,v:ptr<function,ContinuumShadowVarying>) {
   (*v).uv=vec2f(0.5);(*v).material=0u;
+  if(s.what!=CONTINUUM_CLUSTER_ENTRY){
+    if(s.what==CONTINUUM_FAR_ENTRY&&(s.word>>24u)==1u){(*v).material=9u;}
+    return;
+  }
   if(s.vertex==CONTINUUM_NO_VERTEX||(shipRiderWord(s.vertex)&SHIP_RIDER_LINE)!=0u){return;}
-  let rides=shipRiderVertex(s.vertex);
-  (*v).material=u32(max(bitcast<f32>(continuumPointAt(s.model,rides).word),0.0));
-  (*v).uv=continuumUV(rides);
+  (*v).material=u32(max(bitcast<f32>(s.word),0.0));
+  (*v).uv=continuumUV(s.vertex);
 }
 fn tradeVesselContinuumShadowCanvas(v:ContinuumShadowVarying)->bool { return v.material==9u||v.material==13u; }
 fn tradeVesselContinuumShadowTransmit(v:ContinuumShadowVarying)->vec3f {
@@ -7368,7 +7480,8 @@ export async function createTradeVessels({
         while (dyaw < -Math.PI) dyaw += 2 * Math.PI;
         v._gpuVx = Math.max(-16, Math.min(16, (ai.x - prevAiX) / stepDt));
         v._gpuVz = Math.max(-16, Math.min(16, (ai.z - prevAiZ) / stepDt));
-        v._gpuYawRate = Math.max(-0.8, Math.min(0.8, dyaw / stepDt));
+        const smoothYawRate = Number.isFinite(ai.yawRate) ? ai.yawRate : (dyaw / stepDt);
+        v._gpuYawRate = Math.max(-0.35, Math.min(0.35, smoothYawRate));
       } else {
         v._gpuVx = 0;
         v._gpuVz = 0;

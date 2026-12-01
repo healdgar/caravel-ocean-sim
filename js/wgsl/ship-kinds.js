@@ -126,14 +126,57 @@ fn shipDrapedBrail(data:u32,p:vec3f,n:vec3f,material:f32,uv:vec2f,furl:f32)->arr
   }
   return array<vec3f,2>(q,o);
 }
+// Wind-driven canvas camber & luffing: relaxes baked belly toward the yard in dead calm or head-to-wind,
+// adds realistic luffing ripple when pinched in irons, and presses billowing cloth leeward under beam winds.
+fn shipDrapedSailWind(data:u32,p:vec3f,n:vec3f,material:f32,uv:vec2f,furl:f32,wLocal:vec3f,windSpd:f32,phase:f32)->array<vec3f,2> {
+  let m=u32(max(0.0,floor(material)));
+  if(furl>0.94||(m!=9u&&m!=13u&&m!=19u)){return array<vec3f,2>(p,n);}
+  let sail=min(15u,u32(max(0.0,round(fract(material)*64.0))));
+  let a=continuumPoses[data+2u+sail];
+  if(a.x< -0.5){return array<vec3f,2>(p,n);}
+  let u=clamp(uv.x,0.0,1.0);let v=clamp(uv.y,0.0,1.0);
+  let clothMask=(1.0-furl)*smoothstep(0.02,0.18,v);
+  let windForce=smoothstep(0.4,5.5,windSpd);
+  // Vessel bow is -Z, stern +Z. Wind blowing FROM ahead gives wLocal.z > 0 (headwind / in irons).
+  let headCos=wLocal.z/max(windSpd,0.25);
+  let beamFrac=clamp(wLocal.x/max(windSpd,0.25),-1.0,1.0);
+  var q=p;var o=n;
+  if(a.x>0.5){
+    // Lateen sail: points closer to the wind (~47 deg); luffs when dead in irons, breathes with wind gusts.
+    let drive=1.0-smoothstep(0.62,0.86,headCos);
+    let fill=windForce*drive;
+    let luff=(1.0-drive)*windForce*smoothstep(0.12,0.85,v)*sin(F.camPos.w*8.2+u*10.5+v*6.0+phase)*0.11;
+    let tack=continuumPoses[data+${2 + SHIP_DRAPED_SAILS}u+sail].yzw;
+    let yardX=mix(a.y,tack.x,clamp(u+v*0.25,0.0,1.0));
+    let belly=q.x-yardX;
+    let slackBelly=belly*(0.28+0.78*fill)+beamFrac*0.18*sin(v*3.14159265)*(1.0-u)*fill;
+    q.x=mix(q.x,yardX+slackBelly+luff,clothMask);
+    o=normalize(o+vec3f(0.0,0.0,-luff*1.4));
+  }else{
+    // Square sail: baked belly pushes -Z forward; relax toward yard Z in calm/headwind and sheet leeward in beam wind.
+    let drive=1.0-smoothstep(0.38,0.72,headCos);
+    let fill=windForce*drive;
+    let gust=1.0+0.07*sin(F.camPos.w*2.1+phase+u*3.14159)*fill;
+    let luff=(1.0-drive)*windForce*sin(F.camPos.w*7.8+u*12.0+v*5.5+phase)*0.12;
+    let bellyZ=q.z-a.z;
+    q.z=mix(q.z,a.z+bellyZ*(0.16+0.84*fill)*gust+luff,clothMask);
+    q.x+=beamFrac*0.22*sin(v*3.14159265)*fill*clothMask;
+    o=normalize(o+vec3f(beamFrac*0.16*fill,0.0,-luff*1.2));
+  }
+  return array<vec3f,2>(q,o);
+}
 // Her colours flown: her bunting's rest sheet (in its hoist's plane, streaming aft, u along the fly and v down the
-// hoist) beaten across itself by a wave running from the hoist to the fly, as the stations pass flies a ship's own
-// (js/wgsl/vessel-detail.js). \`beat\` is the wave's phase at the hoist (js/trade-vessels.js poseTradeVesselPoint mirrors it).
-fn shipDrapedColours(p:vec3f,n:vec3f,uv:vec2f,beat:f32,scale:vec3f)->array<vec3f,2> {
+// hoist) weathervanes smoothly toward the actual local downwind direction and beats with wind strength.
+fn shipDrapedColours(p:vec3f,n:vec3f,uv:vec2f,beat:f32,scale:vec3f,wLocal:vec3f,windSpd:f32)->array<vec3f,2> {
   let u=clamp(uv.x,0.0,1.0);let v=clamp(uv.y,0.0,1.0);
   let wave=beat-u*6.8+v*0.9;
-  let flutter=(sin(wave)+0.38*sin(wave*2.3+1.1))*(0.06+0.16*u*u)*max(0.85,scale.x)/scale.x;
-  return array<vec3f,2>(p+vec3f(flutter,0.0,0.0),normalize(vec3f(1.0,0.12,-cos(wave)*0.272*u))*select(-1.0,1.0,n.x>=0.0));
+  let windAmp=smoothstep(0.3,4.5,windSpd);
+  let flutter=(sin(wave)+0.38*sin(wave*2.3+1.1))*(0.025+0.15*u*u)*(0.20+0.80*windAmp)*max(0.85,scale.x)/scale.x;
+  let wLen=length(wLocal.xz);
+  let wDir=select(vec2f(0.0,1.0),wLocal.xz/max(wLen,1e-4),wLen>0.35);
+  let sideStream=wDir.x*u*0.42*windAmp/max(scale.x,0.25);
+  let droop=(1.0-windAmp)*u*0.22/max(scale.y,0.25);
+  return array<vec3f,2>(p+vec3f(flutter+sideStream,-droop,0.0),normalize(vec3f(1.0,0.12,-cos(wave)*0.272*u))*select(-1.0,1.0,n.x>=0.0));
 }
 fn continuumDrapedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:ContinuumPosed)->ContinuumPosed {
   var out=p;
@@ -143,6 +186,9 @@ fn continuumDrapedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Con
   let material=bitcast<f32>(continuumPointAt(continuumTypeOf(record),rides).word);
   let m=u32(max(0.0,floor(material)));
   var q=p.position/scale;var n=normalize(p.normal*scale);
+  let windSpd=max(F.windP[0].z,0.0);
+  let windWorld=vec3f(F.windP[0].x,0.0,F.windP[0].y)*windSpd;
+  let wLocal=continuumQuat(vec4f(-record.turn.xyz,record.turn.w),windWorld);
   let code=round((material-16.0)*64.0);
   if((moves&${SHIP_DRAPED_OARED}u)!=0u&&m==16u&&code>=1.0){
     let oar=shipDrapedOar(data,min(23u,u32(code)-1u),q,n,phase,motion,scale);q=oar[0];n=oar[1];
@@ -150,11 +196,13 @@ fn continuumDrapedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Con
     q.x+=sin(F.camPos.w*1.45+phase)*0.075*min(motion,1.4);
   }
   if((moves&${SHIP_DRAPED_CANVAS}u)!=0u){
-    let brailed=shipDrapedBrail(data,q,n,material,continuumUV(rides),furl);q=brailed[0];n=brailed[1];
+    let uv=continuumUV(rides);
+    let windSailed=shipDrapedSailWind(data,q,n,material,uv,furl,wLocal,windSpd,phase);q=windSailed[0];n=windSailed[1];
+    let brailed=shipDrapedBrail(data,q,n,material,uv,furl);q=brailed[0];n=brailed[1];
   }
   if(m==29u||m==30u){
-    let beat=F.camPos.w*(3.2+0.38*clamp(F.windP[0].z,1.5,22.0))+f32(record.tag.z&1023u)*0.37;
-    let flown=shipDrapedColours(q,n,continuumUV(rides),beat,scale);q=flown[0];n=flown[1];
+    let beat=F.camPos.w*(3.2+0.38*clamp(windSpd,1.5,22.0))+f32(record.tag.z&1023u)*0.37;
+    let flown=shipDrapedColours(q,n,continuumUV(rides),beat,scale,wLocal,windSpd);q=flown[0];n=flown[1];
   }
   out.position=q*scale;
   out.normal=normalize(n/scale);

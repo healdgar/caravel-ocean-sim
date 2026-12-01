@@ -1106,8 +1106,9 @@ fn forestContinuumShadowCoverage(v:ContinuumShadowVarying)->u32{
    +textureSampleLevel(forestNativeNormal2,forestNativeRepeatSampler,m,0,0.).x+textureSampleLevel(forestNativeNormal3,forestNativeRepeatSampler,m,0,0.).x);
  }
  if(v.layer==FOREST_UNTEXTURED){return 0xffffffffu;}
- if(v.layer==FOREST_SEASON_THINNED){return forestLeafSampleMask(v.uv.x,v.seed,v.position.xy,1u);}
- return forestLeafSampleMask(forestNativeAlbedoOnly(forestNativeMaterials[v.layer],v.uv,ux,uy).a*v.kept,v.seed,v.position.xy,1u);
+ let cell=continuumShadowPixel(v.shadowCell);
+ if(v.layer==FOREST_SEASON_THINNED){return forestLeafSampleMask(v.uv.x,v.seed,cell,1u);}
+ return forestLeafSampleMask(forestNativeAlbedoOnly(forestNativeMaterials[v.layer],v.uv,ux,uy).a*v.kept,v.seed,cell,1u);
 }
 `;
   },

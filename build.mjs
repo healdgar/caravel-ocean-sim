@@ -23,6 +23,7 @@ import { CLOTHING_CONTINUUM_ASSETS } from './js/clothing-continuum.js';
 import { CITY_CONTINUUM_ASSETS } from './js/city-continuum.js';
 import { PROP_CONTINUUM_ASSETS } from './js/prop-continuum.js';
 import { BOULDER_CONTINUUM_ASSETS } from './js/boulder-continuum.js';
+import { VINEYARD_CONTINUUM_ASSETS } from './js/vineyard-continuum.js';
 import { SHIP_CONTINUUM_ASSETS } from './js/ship-continuum.js';
 import { ANIMAL_CONTINUUM_ASSETS, LIVESTOCK_TEXTURE_ASSETS } from './js/animal-continuum.js';
 import { CONTINUUM_BAKE_ASSETS } from './js/continuum-bake-client.js';
@@ -107,7 +108,7 @@ order.splice(order.indexOf('js/trade-vessels.js'),0,'js/ship-continuum.js');
 // The fleet's own ships in the same continuum (js/vessel-continuum.js), drawn by main.js.
 order.splice(order.indexOf('js/main.js'),0,'js/vessel-continuum.js');
 // A city's buildings as the guns meet them: after the fracture code it hands them to, ahead of the land it is drawn with.
-order.splice(order.indexOf('js/terrain.js'),0,'js/city-targets.js','js/boulder-continuum.js','js/wgsl/boulder-continuum.js','js/continuum-scene.js','js/continuum-cards.js','js/city-continuum-draw.js');
+order.splice(order.indexOf('js/terrain.js'),0,'js/city-targets.js','js/boulder-continuum.js','js/wgsl/boulder-continuum.js','js/vineyard-continuum.js','js/wgsl/vineyard-continuum.js','js/continuum-scene.js','js/continuum-cards.js','js/city-continuum-draw.js');
 // The land's continuum: its programs ahead of the land shader its drawing is appended to, its bake and cut ahead of the land.
 order.splice(order.indexOf('js/wgsl/terrain.js'),0,'js/wgsl/land-banks.js','js/wgsl/land-continuum.js');
 wgslModules.push('js/wgsl/land-banks.js','js/wgsl/land-continuum.js');
@@ -204,6 +205,7 @@ for(const file of Object.values(PROP_CONTINUUM_ASSETS))runtimeAssetTypes.set(fil
 // The boulder continuum's atlas (scripts/prepare-boulder-continuum.mjs), kept in git: ground-cover rocks are drawn
 // from nothing else.
 for(const file of Object.values(BOULDER_CONTINUUM_ASSETS))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
+for(const file of Object.values(VINEYARD_CONTINUUM_ASSETS))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
 // The animal continuum's atlas (scripts/prepare-animal-continuum.mjs) and Tripo H3.1 livestock basecolor textures.
 for(const file of Object.values(ANIMAL_CONTINUUM_ASSETS))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
 for(const file of LIVESTOCK_TEXTURE_ASSETS)runtimeAssetTypes.set(file,'image/jpeg');
@@ -315,7 +317,7 @@ write('ocean.html', page.replace(SCRIPT_TAG, () => `${buildBootstrap}\n<script t
 // WGSL has no string literals, so comments and whitespace can be removed safely. Spaces are
 // kept around + - / so that e.g. "a - -b" or "x / *p" never fuse into other tokens.
 const TIGHT_WGSL_RELS = new Set([
-  'js/trade-vessels.js', 'js/meadow-grass.js', 'js/wgsl/meadow-continuum.js', 'js/wgsl/meadow-blades.js', 'js/wgsl/boulder-continuum.js',
+  'js/trade-vessels.js', 'js/meadow-grass.js', 'js/wgsl/meadow-continuum.js', 'js/wgsl/meadow-blades.js', 'js/wgsl/boulder-continuum.js', 'js/wgsl/vineyard-continuum.js',
   'js/wgsl/herds.js', 'js/wgsl/townsfolk.js', 'js/wgsl/gunnery.js',
   'js/wgsl/crew-solve.js', 'js/wgsl/inland-water.js', 'js/wgsl/shallow-water.js', 'js/wgsl/surf-spray.js', 'js/wgsl/hull-flood.js',
   'js/wgsl/land-craters.js', 'js/wgsl/part-assembly.js',

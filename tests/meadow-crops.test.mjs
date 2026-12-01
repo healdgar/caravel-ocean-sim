@@ -2,6 +2,7 @@
 // What grows on worked ground and lies under trees (js/meadow-crops.js): each furlong's crop set out to its own
 // figure, the litter under each tree by its kind, and the crops and litter following the year.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import {
   MEADOW_GROUND, MEADOW_LITTER, MEADOW_GROUND_EDGE_STEP, MEADOW_SHAPE, bakeMeadowGroundFields, layMeadowLitter, meadowCropMixes,
@@ -28,12 +29,20 @@ test('a furlong\'s crop is set out to its figure, how far inside it each point l
   assert.ok(Math.abs(map[at(0, 0) + 2] / 255 - 0.25) < 0.01, 'its strips run its way');
   // On a hot coast, a vineyard is a garden.
   assert.equal(bakeMeadowGroundFields({ region, board, size, tropical: true })[at(0, 0)] & 15, MEADOW_GROUND.GARDEN);
-  // A wood-cleared corner of the index is not sown.
+  // A wood-cleared corner of the index is not sown, and edge distance tapers toward its boundary.
   const cleared = { ...board, index: board.index.slice() };
   cleared.index[16 * 32 + 16] = 0;
   const left = bakeMeadowGroundFields({ region, board: cleared, size });
   assert.equal(left[at(4, 4)] & 15, MEADOW_GROUND.NONE);
   assert.equal(left[at(-4, -4)] & 15, MEADOW_GROUND.VINES);
+  assert.ok(left[at(-1, 4) + 1] * MEADOW_GROUND_EDGE_STEP < 2.0, 'edge tapers smoothly toward a wood-cleared cell');
+});
+
+test('every meadow shader crop lookup gates on meadowCropCode so nearest-texel stairs never leak into far or near sward', () => {
+  const wgsl = fs.readFileSync(new URL('../js/wgsl/meadow-blades.js', import.meta.url), 'utf8');
+  assert.match(wgsl, /fn meadowCropCode\(ground: MeadowGround\) -> u32/, 'shared smooth-edge crop helper exists');
+  const outsideHelper = wgsl.replace(/fn meadowCropCode\(ground: MeadowGround\)[\s\S]*?\n\}/, '');
+  assert.doesNotMatch(outsideHelper, /\b(?:ground|lies)\.code\b/, 'no raw nearest-texel .code read bypasses meadowCropCode');
 });
 
 test('litter lies under each tree as wide as its crown, of its kind, and the kind holds a step past where it fades', () => {

@@ -130,19 +130,23 @@ function meadowOliveFloorMix(day) {
   };
 }
 
-// A vineyard's head-trained vines in their rows: bare canes through the winter, leafing in April, a bush of leaves on
-// their shoots through the summer, the grapes black by September, turning in the autumn; the ground between the rows
-// hoed bare.
+// A vineyard's floor under the physical 3D trellised vine rows (js/vineyard-continuum.js, spaced 2.35 m apart at
+// across = k * 2.35): hoed bare sandy earth directly beneath the vine trunks and wheel-tracks, with a narrow,
+// sun-dappled low grass-and-clover strip running down the centre of each alley (across = (k + 0.5) * 2.35).
 function meadowVineMix(day) {
-  const leaf = meadowSmooth(95, 135, day) * (1 - meadowSmooth(318, 340, day)), turn = meadowSmooth(280, 315, day);
-  const species = [
-    meadowSpecies(meadowLerp(1, 0.25, leaf), 0.45, 0.018, [0.040, 0.028, 0.018], [0.075, 0.052, 0.030], 0.2, 18, { vary: 0.3 }),
-  ];
-  if (leaf > 0.01) {
-    species.push(meadowSpecies(0.75 * leaf, 0.72 * meadowLerp(0.5, 1, leaf), 0.13 * meadowLerp(0.5, 1, leaf), meadowLerp3([0.035, 0.095, 0.022], [0.18, 0.07, 0.03], turn),
-      meadowLerp3([0.065, 0.165, 0.038], [0.36, 0.16, 0.04], turn), 0.45, 8, { shape: MEADOW_SHAPE.LEAF, curl: 0.3, vary: 0.5, stalk: 0.72, head: 0.12 * meadowSmooth(220, 250, day) * (1 - meadowSmooth(270, 285, day)), headColour: [0.05, 0.025, 0.05], headLength: 0.12 }));
-  }
-  return { density: meadowLerp(0.22, 1, leaf), rows: [1.8, 0.45, 0, 0], plants: [1.2, 0.55], species: meadowWhole(species) };
+  const dryness = meadowSmooth(145, 195, day) * (1 - meadowSmooth(290, 325, day));
+  const foot = meadowLerp3([0.044, 0.082, 0.020], [0.118, 0.094, 0.042], dryness);
+  const tip = meadowLerp3([0.088, 0.152, 0.036], [0.228, 0.184, 0.082], dryness);
+  return {
+    density: 0.42,
+    rows: [2.35, 0.38, 0, 0],
+    plants: [0, 1],
+    species: meadowWhole([
+      meadowSpecies(0.65, 0.13, 0.0035, foot, tip, 0.55, 7, { dry: 0.28 + 0.36 * dryness, vary: 0.40 }),
+      meadowSpecies(0.22, 0.07, 0.0085, foot, tip, 0.65, 5, { flower: 0.03 * (1 - dryness), vary: 0.28 }),
+      meadowSpecies(0.13, 0.20, 0.004, ...MEADOW_WEED_DRY, 0.35, 9, { head: 0.16, headColour: [0.24, 0.19, 0.10], headLength: 0.05, vary: 0.35 }),
+    ]),
+  };
 }
 
 // A garden's beds of kale, onions and greens, the paths between them bare.
@@ -324,6 +328,24 @@ export function bakeMeadowGroundFields({ region, board, size, tropical = false }
           if (d2 < best) best = d2;
         }
         if (!inside) continue;
+        // Where a neighbouring index cell inside this furlong was cleared for wood, taper edge distance to its boundary too.
+        if (bIndex && ci >= 0 && cj >= 0 && ci < bSize && cj < bSize) {
+          for (let dj = -1; dj <= 1; dj++) {
+            const nj = cj + dj;
+            if (nj < 0 || nj >= bSize) continue;
+            for (let di = -1; di <= 1; di++) {
+              if (di === 0 && dj === 0) continue;
+              const ni = ci + di;
+              if (ni < 0 || ni >= bSize || bIndex[nj * bSize + ni] !== 0) continue;
+              const cx = bx0 + (ni + 0.5) * bCell, cz = bz0 + (nj + 0.5) * bCell;
+              if (!meadowInsideFigure(fig, cx, cz)) continue;
+              const dx = Math.max(bx0 + ni * bCell - wx, 0, wx - (bx0 + (ni + 1) * bCell));
+              const dz = Math.max(bz0 + nj * bCell - wz, 0, wz - (bz0 + (nj + 1) * bCell));
+              const d2 = dx * dx + dz * dz;
+              if (d2 < best) best = d2;
+            }
+          }
+        }
         const o = (j * size + i) * 4;
         map[o] = code;
         map[o + 1] = Math.min(255, Math.round(Math.min(Math.sqrt(best), steps) / MEADOW_GROUND_EDGE_STEP));

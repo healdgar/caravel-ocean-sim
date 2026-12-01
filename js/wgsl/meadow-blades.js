@@ -196,17 +196,27 @@ fn meadowGroundAt(at: vec2f) -> MeadowGround {
   let r = u32(round(nearest.r * 255.0));
   return MeadowGround(r & 15u, r >> 4u, soft.g * 255.0 * MEADOW_GROUND_EDGE_STEP, nearest.b * 3.14159265, soft.a);
 }
+// A furlong's crop code is read at the nearest texel, which stairs along a diagonal side; its distance inside the
+// furlong (edge) is read smoothly. Beyond half a texel diagonal plus the headland width, the nearest texel is always
+// inside the furlong, so the crop starts cleanly on the smooth edge line and never on the texel grid.
+fn meadowCropHeadland() -> f32 {
+  let texel = cfg.domain.z / f32(textureDimensions(meadowGround).x);
+  return 0.71 * texel + 0.6;
+}
+fn meadowCropCode(ground: MeadowGround) -> u32 {
+  return select(0u, ground.code, ground.code != 0u && ground.edge >= meadowCropHeadland());
+}
 // What grows at a point: the mix a blade there is of (picked by its two hashes) and how much of the fullest sward
 // grows there in all. Litter lies over whatever grows. A furlong's crop grows where the cover lets the ground be
-// sown (not on the roads and yards carved from it), the margin's grasses on its headland, a ploughed strip's furrow
-// bare, between its rows and plants its 'between'; elsewhere the meadow's mixes by the cover's role.
+// sown (not on the roads and yards carved from it) inside its smooth headland, a ploughed strip's furrow bare, between
+// its rows and plants its 'between'; elsewhere the meadow's mixes by the cover's role.
 struct MeadowChoice {
   mix: u32,
   amount: f32
 };
 // How much of the fullest sward grows at a point, before its rows and furrows.
 fn meadowBladeAmount(cover: vec4f, ground: MeadowGround) -> f32 {
-  let open = select(smoothstep(0.06, 0.55, cover.r), smoothstep(0.02, 0.2, cover.r), ground.code != 0u);
+  let open = select(smoothstep(0.06, 0.55, cover.r), smoothstep(0.02, 0.2, cover.r), meadowCropCode(ground) != 0u);
   return min(1.0, open * (1.0 - 0.7 * ground.litter) + ground.litter);
 }
 // A row crop's plant (a vine at its stake, a stalk of maize) stands about the middle of its place along its row, a
@@ -237,23 +247,24 @@ fn meadowPlantSeen(p: vec2f, lean: vec2f, span: f32, m: MeadowMix) -> f32 {
   return seen;
 }
 fn meadowBladeChoose(at: vec2f, cover: vec4f, ground: MeadowGround, pickLitter: f32, pickMix: f32) -> MeadowChoice {
-  let worked = ground.code != 0u;
+  let crop = meadowCropCode(ground);
   let amount = meadowBladeAmount(cover, ground);
   if (amount <= 0.0) { return MeadowChoice(0u, 0.0); }
   if (pickLitter * amount < ground.litter) { return MeadowChoice(MEADOW_LITTER_MIX + ground.slot, amount); }
-  if (!worked) {
+  if (crop == 0u) {
     let w = meadowMixWeights(cover.g, at);
     return MeadowChoice(select(select(2u, 1u, (pickMix < w.x + w.y)), 0u, (pickMix < w.x)), amount);
   }
-  let texel = cfg.domain.z / f32(textureDimensions(meadowGround).x);
-  if (ground.edge < 0.71 * texel + 0.6) { return MeadowChoice(2u, amount); }
-  var mixAt = MEADOW_GROUND_MIX + ground.code;
+  var mixAt = MEADOW_GROUND_MIX + crop;
   let m = sward.mixes[mixAt];
   let along = vec2f(cos(ground.heading), sin(ground.heading));
   let across = dot(at, vec2f(-along.y, along.x));
   if (m.rows.z > 0.0 && fract(across / m.rows.z) * m.rows.z < m.rows.w) { return MeadowChoice(0u, 0.0); }
   if (m.rows.x > 0.0) {
-    var planted = abs(fract(across / m.rows.x) - 0.5) * 2.0 < m.rows.y;
+    // Soft organic wheel-rut / hoed-earth wobble on continuous grass-strip edges (such as vineyard alleys) so
+    // bare soil meets alley grass naturally instead of a ruler-straight border.
+    let edgeNoise = (meadowBladeNoise(at * 0.55) - 0.5) * 0.24 + (meadowBladeNoise(at * 1.9 + vec2f(7.3, 13.1)) - 0.5) * 0.14;
+    var planted = abs(fract(across / m.rows.x) - 0.5) * 2.0 < m.rows.y + select(0.0, edgeNoise, m.plants.x <= 0.0);
     if (m.plants.x > 0.0) { planted = meadowPlantSeen(vec2f(across, dot(at, along)), vec2f(0.0), 0.0, m) >= 0.5; }
     if (!planted) {
       if (m.span.z == MEADOW_NO_MIX) { return MeadowChoice(0u, 0.0); }
@@ -439,9 +450,11 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   var drawnWidth = max(max(widthPx, least), splat - lenPx);
   // A splat is drawn as broad as it is long, a speck of the sward; its colour is the sward's under each of its pixels.
   // It and every short blade are drawn broader, and fewer laid, only when the far list was full: they too show the
-  // sward's colour, not their own.
+  // sward's colour, not their own. Even when the scene budget scales splat above the middle-list threshold, collapsed
+  // splats (lenPx <= splat) stay in the 1-segment far list so budget pressure reduces rather than triples triangles.
+  let isFarBlade = lenPx <= splat || drawnLen <= ${MEADOW_BLADE_LIST_PIXELS[1].toFixed(1)};
   drawnWidth = max(drawnWidth, splat * MEADOW_BLADE_SPLAT_WIDE * clamp(1.0 - lenPx / splat, 0.0, 1.0));
-  if (drawnLen <= ${MEADOW_BLADE_LIST_PIXELS[1].toFixed(1)}) { drawnWidth *= clamp(bitcast<f32>(bladeCellsRead[4]), 1.0, MEADOW_BLADE_SPLAT_BROADEST); }
+  if (isFarBlade) { drawnWidth *= clamp(bitcast<f32>(bladeCellsRead[4]), 1.0, MEADOW_BLADE_SPLAT_BROADEST); }
   // The blades a pixel's ground holds, the ground seen at a slant, and the depth they lay drawn so.
   let slant = max(groundSeen, 0.03);
   let perPixel = MEADOW_BLADE_DENSITY * grows / (perMetre * perMetre * slant);
@@ -529,7 +542,7 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
       reach += along * (wantLen - acrossLen);
     }
   }
-  let list = select(select(2u, 1u, drawnLen > ${MEADOW_BLADE_LIST_PIXELS[1].toFixed(1)}), 0u, drawnLen > ${MEADOW_BLADE_LIST_PIXELS[0].toFixed(1)});
+  let list = select(select(1u, 0u, drawnLen > ${MEADOW_BLADE_LIST_PIXELS[0].toFixed(1)}), 2u, isFarBlade);
   let inflate = clamp((drawnWidth * drawnLen) / max(widthPx * max(lenPx, 0.05), 1e-4), 1.0, 60000.0);
   // A flat piece drawn near as large as it is lies flat on the ground, as broad as it is; drawn larger, it turns to
   // the eye as a blade does.
@@ -809,10 +822,9 @@ fn meadowBandShare(x: f32, period: f32, width: f32, span: f32) -> f32 {
 // gets there, so a gap is seen narrower by the crop's height times the line's lean across it, and not at all when
 // looked at low across.
 fn meadowBladeRowShare(at: vec2f, ground: MeadowGround, foot: f32, up: f32, toward: vec2f, lift: f32) -> f32 {
-  if (ground.code == 0u) { return 1.0; }
-  let texel = cfg.domain.z / f32(textureDimensions(meadowGround).x);
-  if (ground.edge < 0.71 * texel + 0.6) { return 1.0; }
-  let m = sward.mixes[MEADOW_GROUND_MIX + ground.code];
+  let crop = meadowCropCode(ground);
+  if (crop == 0u) { return 1.0; }
+  let m = sward.mixes[MEADOW_GROUND_MIX + crop];
   let along = vec2f(cos(ground.heading), sin(ground.heading));
   let side = vec2f(-along.y, along.x);
   let across = dot(at, side);
@@ -832,8 +844,10 @@ fn meadowBladeRowShare(at: vec2f, ground: MeadowGround, foot: f32, up: f32, towa
   if (m.rows.x > 0.0 && m.span.z == MEADOW_NO_MIX) {
     // A row is planted about the middle of its spacing, a plant about the middle of its place along the row; each
     // hides as much more of the ground beyond it as the line of sight leans past it there.
-    let row = m.rows.y * m.rows.x;
-    let rows = meadowBandShare(across - (0.5 - 0.5 * m.rows.y) * m.rows.x + max(leanAcross, 0.0), m.rows.x, min(row + abs(leanAcross), m.rows.x), spanAcross);
+    let edgeJitter = select(0.0, (meadowBladeNoise(at * 0.55) - 0.5) * 0.24, m.plants.x <= 0.0);
+    let rowFrac = clamp(m.rows.y + edgeJitter, 0.05, 0.95);
+    let row = rowFrac * m.rows.x;
+    let rows = meadowBandShare(across - (0.5 - 0.5 * rowFrac) * m.rows.x + max(leanAcross, 0.0), m.rows.x, min(row + abs(leanAcross), m.rows.x), spanAcross);
     if (m.plants.x <= 0.0) {
       share *= rows;
     } else {
@@ -914,12 +928,13 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, 
   let p = at - lean;
   let cover = meadowCoverAt(at + meadowBladeWarp(at));
   let lies = meadowGroundAt(at);
+  let crop = meadowCropCode(lies);
   let amount = meadowBladeAmount(cover, lies);
   let drift = meadowBladeDrift(p);
   // The many: the meadow's mixes by the cover's role, or the furlong's crop, and the litter under them.
   var weights = meadowMixWeights(cover.g, at);
   var first = 0u;
-  if (lies.code != 0u) { weights = vec3f(1.0, 0.0, 0.0); first = MEADOW_GROUND_MIX + lies.code; }
+  if (crop != 0u) { weights = vec3f(1.0, 0.0, 0.0); first = MEADOW_GROUND_MIX + crop; }
   var footMean = vec3f(0.0); var tipMean = vec3f(0.0); var headMean = vec4f(0.0); var shares = vec3f(0.0);
   var standing = 0.0; var flat = 0.0;
   for (var k = 0u; k < 3u; k++) {

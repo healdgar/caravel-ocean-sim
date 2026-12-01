@@ -54,6 +54,7 @@ export function createSceneShadows(device,count=2,resolution=2048){
   const T=GPUTextureUsage,B=GPUBufferUsage;
   const textures=['depth32float','depth32float','rgba16float'].map((format,i)=>device.createTexture({label:'fleet shadow '+i,size:[resolution,resolution,count],format,usage:T.RENDER_ATTACHMENT|T.TEXTURE_BINDING}));
   const uniform=device.createBuffer({label:'fleet shadow frames',size:112*count,usage:B.UNIFORM|B.COPY_DST});
+  const noLandShadow=device.createBuffer({label:'no land sea shadow frame',size:112,usage:B.UNIFORM|B.COPY_DST});
   const frames=new Float32Array(28*count),compare=device.createSampler({compare:'less-equal',minFilter:'linear',magFilter:'linear'}),linear=device.createSampler({minFilter:'linear',magFilter:'linear',mipmapFilter:'linear'});
   return {resolution,
     sources:{uniform:{buffer:uniform},solid:textures[0].createView({dimension:'2d-array'}),compare,canvas:textures[1].createView({dimension:'2d-array'}),filter:textures[2].createView({dimension:'2d-array'}),linear},
@@ -61,8 +62,8 @@ export function createSceneShadows(device,count=2,resolution=2048){
     update(vessels){if(vessels.length!==count)throw new Error('Shadow roster changed without rebuilding resources');for(let i=0;i<count;i++)frames.set(vessels[i].shadows.data,i*28);device.queue.writeBuffer(uniform,0,frames);},
     bind(pipe){return device.createBindGroup({layout:pipe.getBindGroupLayout(1),entries:[{buffer:uniform},textures[0].createView({dimension:'2d-array'}),compare,textures[1].createView({dimension:'2d-array'}),textures[2].createView({dimension:'2d-array'}),linear].map((resource,binding)=>({binding,resource}))});},
     // The sea reads only its baked shadows, which keeps it inside the fragment stage's texture limit.
-    bindSea(pipe,seaShadow){return device.createBindGroup({layout:pipe.getBindGroupLayout(1),entries:[{binding:0,resource:{buffer:uniform}},{binding:5,resource:linear},{binding:6,resource:seaShadow}]});},
-    destroy(){uniform.destroy();for(const t of textures)t.destroy();},
+    bindSea(pipe,seaShadow,landShadows=null){return device.createBindGroup({layout:pipe.getBindGroupLayout(1),entries:[{binding:0,resource:{buffer:uniform}},{binding:5,resource:linear},{binding:6,resource:seaShadow},{binding:7,resource:{buffer:landShadows?.uniform??noLandShadow}}]});},
+    destroy(){uniform.destroy();noLandShadow.destroy();for(const t of textures)t.destroy();},
   };
 }
 
@@ -133,17 +134,30 @@ function landShadowCentre(camera, radius) {
   const lead = Math.min(115, radius * 0.45);
   return [(camera?.x ?? 0) + (camera?.forward?.[0] ?? 0) * lead, (camera?.z ?? 0) + (camera?.forward?.[2] ?? 0) * lead];
 }
-// The lowest and highest ground in the box's disc, read at its centre and around two rings.
+// The lowest and highest ground across both the box's disc and the camera's 360° swept ring, so turning the camera in
+// place already covers surrounding hills and never bumps the vertical relief span mid-turn.
 export function landShadowRelief(groundAt, camera, radius) {
   const [x, z] = landShadowCentre(camera, radius);
+  const camX = camera?.x ?? 0, camZ = camera?.z ?? 0;
+  const sweep = radius + Math.min(115, radius * 0.45);
   let low = Infinity, high = -Infinity;
   const read = (px, pz) => { const y = groundAt(px, pz); if (Number.isFinite(y)) { low = Math.min(low, y); high = Math.max(high, y); } };
   read(x, z);
+  read(camX, camZ);
   for (let i = 0; i < 16; i++) {
     const angle = i * Math.PI / 8, reach = radius * (i & 1 ? 0.55 : 1);
     read(x + Math.cos(angle) * reach, z + Math.sin(angle) * reach);
+    if ((i & 1) === 0) read(camX + Math.cos(angle) * sweep, camZ + Math.sin(angle) * sweep);
   }
   return low <= high ? [low, high] : [NaN, NaN];
+}
+// Vertical relief spans the land shadow box may take. Stepping the span with hysteresis keeps
+// `height` (`ty`) and `depth` constant as the camera turns or pans across hilly coastal terrain,
+// preventing shadow-map texel grid resizes and vertical swimming.
+export const LAND_SHADOW_RELIEF_SPANS = Object.freeze([96, 160, 240, 360, 512]);
+export function landShadowReliefStep(needed, held = 0) {
+  const fit = LAND_SHADOW_RELIEF_SPANS.find((span) => span >= needed) ?? LAND_SHADOW_RELIEF_SPANS.at(-1);
+  return fit > held || needed < fit * 0.80 ? fit : held;
 }
 // Casters are taken this far above the highest ground in the box: crowns, roofs and masts ashore.
 const LAND_SHADOW_CASTER_RISE = 48;
@@ -154,7 +168,7 @@ const LAND_SHADOW_HEIGHT_STEP = 16;
 // disc looks from the sun, so a low sun spends its rows on ground and not on empty air, and as deep
 // as the relief needs, so no height inside the disc falls out of it. Its centre moves in whole texels
 // measured from the world's origin, so the texels stay on the same ground wherever the camera goes.
-export function fitLandShadow(out, camera, groundY, sun, resolution = LAND_SHADOW_RESOLUTION, radius = 72, enabled = true, low = groundY, high = groundY) {
+export function fitLandShadow(out, camera, groundY, sun, resolution = LAND_SHADOW_RESOLUTION, radius = 72, enabled = true, low = groundY, high = groundY, reliefSpan = 0) {
   const [sx, sy, sz] = sun;
   const horizontal = Math.hypot(sx, sz);
   const rx = horizontal > 1e-5 ? sz / horizontal : 1;
@@ -164,6 +178,10 @@ export function fitLandShadow(out, camera, groundY, sun, resolution = LAND_SHADO
   const cyWorld = Number.isFinite(groundY) ? Math.max(0, groundY) : 0;
   const floor = Math.floor(Math.min(cyWorld, Number.isFinite(low) ? Math.max(0, low) : cyWorld) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP - 2;
   const top = Math.ceil((Math.max(cyWorld, Number.isFinite(high) ? high : cyWorld) + LAND_SHADOW_CASTER_RISE) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP;
+  const span = Math.max(top - floor, reliefSpan > 0 ? reliefSpan : 0);
+  const midY = (floor + top) * 0.5;
+  const boxFloor = midY - span * 0.5;
+  const boxTop = midY + span * 0.5;
   // The uniform holds positions from a nearby origin, which keeps them exact in 32-bit floats.
   const originX = Math.round(cxWorld / 64) * 64;
   const originY = Math.round(cyWorld / 16) * 16;
@@ -171,7 +189,7 @@ export function fitLandShadow(out, camera, groundY, sun, resolution = LAND_SHADO
   // The disc and its heights as the light sees them: across, up its own rows, and along its rays.
   const up = Math.hypot(ux, uz), along = Math.max(0, uy);
   const width = Math.ceil(radius * 2);
-  const rowLow = -radius * up + Math.min(floor * along, top * along), rowHigh = radius * up + Math.max(floor * along, top * along);
+  const rowLow = -radius * up + Math.min(boxFloor * along, boxTop * along), rowHigh = radius * up + Math.max(boxFloor * along, boxTop * along);
   const height = Math.max(Math.ceil(rowHigh - rowLow), 1);
   const tx = width / resolution;
   const ty = height / resolution;
@@ -182,8 +200,8 @@ export function fitLandShadow(out, camera, groundY, sun, resolution = LAND_SHADO
   const cy = py - (ux * originX + uy * originY + uz * originZ);
   const pz0 = -sx * (cxWorld - originX) + sy * originY - sz * (czWorld - originZ);
   const reach = radius * horizontal + 24;
-  const zmin = pz0 - reach - sy * top;
-  const zmax = pz0 + reach - sy * floor;
+  const zmin = pz0 - reach - sy * boxTop;
+  const zmax = pz0 + reach - sy * boxFloor;
   const depth = zmax - zmin;
   out.fill(0);
   out[0] = (rx * 2) / width; out[8] = (rz * 2) / width; out[12] = (-cx * 2) / width;
@@ -224,7 +242,7 @@ const LAND_CLOTH_PACK_WGSL = /* wgsl */ `
 export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
   const B = GPUBufferUsage, T = GPUTextureUsage;
   const data = new Float32Array(28);
-  let heldRadius = 0, clothHeld = false;
+  let heldRadius = 0, heldReliefSpan = 0, clothHeld = false;
   const uniform = device.createBuffer({ label: 'land shadow frame', size: 112, usage: B.UNIFORM | B.COPY_DST });
   const clothResolution = Math.max(1, resolution >> 1);
   const depth = (label, size) => device.createTexture({ label, size: [size, size], format: LAND_SHADOW_FORMAT, usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING });
@@ -283,7 +301,10 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
     uniform,
     data,
     solidView,
+    canvasView,
+    transmissionView,
     compare,
+    linear,
     terrainResources: [
       [19, { buffer: uniform }],
       [20, solidView],
@@ -294,7 +315,11 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
     update(camera, groundY, sun, radius = 72, enabled = true, groundAt = null) {
       heldRadius = landShadowRadiusStep(radius, heldRadius);
       const [low, high] = groundAt ? landShadowRelief(groundAt, camera, heldRadius) : [groundY, groundY];
-      fitLandShadow(data, camera, groundY, sun, resolution, heldRadius, enabled, low, high);
+      const cyWorld = Number.isFinite(groundY) ? Math.max(0, groundY) : 0;
+      const rawFloor = Math.floor(Math.min(cyWorld, Number.isFinite(low) ? Math.max(0, low) : cyWorld) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP - 2;
+      const rawTop = Math.ceil((Math.max(cyWorld, Number.isFinite(high) ? high : cyWorld) + LAND_SHADOW_CASTER_RISE) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP;
+      heldReliefSpan = landShadowReliefStep(rawTop - rawFloor, heldReliefSpan);
+      fitLandShadow(data, camera, groundY, sun, resolution, heldRadius, enabled, low, high, heldReliefSpan);
       device.queue.writeBuffer(uniform, 0, data);
     },
     // `drawCasters(pass)` casts into the solid map; `drawCloth(pass)`, given while anything with canvas is shown, casts

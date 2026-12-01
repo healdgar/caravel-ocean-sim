@@ -677,7 +677,11 @@ fn continuumTry(slot:u32,i:u32)->u32 {
             if(abs(light.x)<=1.0+r.x&&abs(light.y)<=1.0+r.y&&light.z>= -r.z&&light.z<=1.0+r.z){
               let shadowFloor=select(continuumView.limits.z,0.0,continuumFlagged(record,CONTINUUM_EXACT));
               let lightPerspective=continuumErrorScale(record,normalize(SH.sun.xyz+vec3f(0.0,1e-5,0.0)));
-              let allowed=max(max(CONTINUUM_SHADOW_TEXELS*SH.texel.x/lightPerspective,shadowFloor),CONTINUUM_SHADOW_COARSER*pixels*away/focal)/scale;
+              // Land shadow maps (SH.texel.z > 0.5) already have coarse world texels (~0.18-0.33 m). Keep their
+              // geometry cut purely light-space so turning/panning the camera or view-budget swings never pop
+              // tree or building shadows on the ground. Per-vessel fine maps keep view-distance coarsening.
+              let viewShadowErr=select(CONTINUUM_SHADOW_COARSER*pixels*away/focal,0.0,SH.texel.z>0.5);
+              let allowed=max(max(CONTINUUM_SHADOW_TEXELS*SH.texel.x/lightPerspective,shadowFloor),viewShadowErr)/scale;
               if(!alone){shadowShare=u32(round(continuumHandoff(allowed,farError)*255.0));}
               // Every level is asked for the plan, and the finest the plan leaves it that fits is listed.
               if(shadowShare>0u){
@@ -1139,13 +1143,19 @@ fn continuumVertex(vertex:u32,listed:ContinuumEntry,coarse:bool)->ContinuumVaryi
 }
 
 // The shadow map's programs: the coarse cut's corners from the light, each fragment keeping its share of the handoff
-// between the far body and the clusters (a map holds one sample, so the share is a hash's dither of texels) and, as
-// the material says, what its surface covers; a 'canvas' shadow writes what its cloth lets through.
+// between the far body and the clusters (a map holds one sample, so the share is a world-anchored light-space hash
+// that stays frozen as the camera moves, pans or turns) and, as the material says, what its surface covers; a 'canvas'
+// shadow writes what its cloth lets through. Solid/canvas partitioning runs in the fragment sample mask (zero discard,
+// zero per-vertex CONTINUUM_HIDDEN tearing on mixed far-body triangles).
 function continuumShadowWGSL(material, part) {
   const hook = material?.shadow ?? null, name = material?.name;
   if (part !== 'whole' && !hook?.canvas) throw Error(`The ${name ?? 'kernel'} shadow has no ${part} part`);
-  const sides = part === 'solid' ? `if(${name}ShadowCanvas(out)){out.position=CONTINUUM_HIDDEN;}\n` : part === 'canvas' ? `if(!${name}ShadowCanvas(out)){out.position=CONTINUUM_HIDDEN;}\n` : '';
-  const mask = `continuumMask(v.coverage,v.position.xy,${material?.salt ?? 0}u)${hook?.coverage ? `&${name}ShadowCoverage(v)` : ''}`;
+  const baseMask = `continuumMask(v.coverage,continuumShadowPixel(v.shadowCell),${material?.salt ?? 0}u)${hook?.coverage ? `&${name}ShadowCoverage(v)` : ''}`;
+  const mask = part === 'solid'
+    ? `select(${baseMask},0u,${name}ShadowCanvas(v))`
+    : part === 'canvas'
+      ? `select(0u,${baseMask},${name}ShadowCanvas(v))`
+      : baseMask;
   return /* wgsl */`
 @group(0) @binding(0) var<uniform> SH:ShadowFrame;
 @group(0) @binding(1) var<uniform> F:Frame;
@@ -1154,8 +1164,13 @@ struct ContinuumShadowVarying {
   @builtin(position) position:vec4f,
   @location(0) @interpolate(flat) coverage:vec4u,  // x the entry, y the far body's share of the map, z the record's seed, w 1
   @location(1) normal:vec3f,
-${hook ? continuumVaryingFields(hook.varyings, 2) : ''}
+  @location(2) shadowCell:vec2f,                   // world-origin-anchored light-space texel coordinates (camera-invariant)
+${hook ? continuumVaryingFields(hook.varyings, 3) : ''}
 };
+fn continuumShadowPixel(cell:vec2f)->vec2f {
+  let c=vec2i(floor(cell));
+  return vec2f(f32(u32(c.x)&65535u),f32(u32(c.y)&65535u));
+}
 ${hook ? hook.wgsl() : ''}
 @vertex fn continuumShadowVS(@builtin(vertex_index) vertex:u32,listed:ContinuumEntry)->ContinuumShadowVarying {
   let touched=continuumBindings();
@@ -1169,8 +1184,14 @@ ${hook ? hook.wgsl() : ''}
   if(!continuumSurfaceOf(&s,record,what,item,vertex,state.y>>16u,0.0,continuumLift(state,false))){out.position=CONTINUUM_HIDDEN;return out;}
   out.position=SH.lightView*vec4f(s.world-SH.origin.xyz+vec3f(touched),1.0);
   out.normal=s.normal;
+  let shRight=vec3f(SH.lightView[0].x,SH.lightView[1].x,SH.lightView[2].x);
+  let shUp=vec3f(SH.lightView[0].y,SH.lightView[1].y,SH.lightView[2].y);
+  let shRUnit=shRight/max(length(shRight),1e-6);
+  let shUUnit=shUp/max(length(shUp),1e-6);
+  let shWorld=s.world+continuumShift();
+  out.shadowCell=vec2f(dot(shWorld,shRUnit)/max(SH.texel.x,1e-4),dot(shWorld,shUUnit)/max(SH.texel.y,1e-4));
   out.coverage=vec4u(what,select(continuumShadowShare(instance),0u,what==CONTINUUM_CLUSTER_ENTRY&&continuumDetailCluster(s.model,item)),record.tag.z,1u);
-  ${hook ? `${name}ShadowVarying(s,&out);\n  ${sides}` : ''}return out;
+  ${hook ? `${name}ShadowVarying(s,&out);\n  ` : ''}return out;
 }
 ${part === 'canvas' ? /* wgsl */`
 struct ContinuumShadowCloth { @location(0) colour:vec4f, @builtin(sample_mask) mask:u32 };

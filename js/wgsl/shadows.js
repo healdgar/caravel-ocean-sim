@@ -218,16 +218,15 @@ export function createSceneShadowSample(count=2){
   .replaceAll('shadowCompare,q,depth','shadowCompare,q,layer,depth')
   .replaceAll('canvasFilter,shadowLinear,q,0.0','canvasFilter,shadowLinear,q,layer,0.0')
   + /* wgsl */ `
-// The sea reads what sea-shadows.js baked: each ship's shadow on the sea, blurred level by level.
+// The sea reads what sea-shadows.js baked: each ship's shadow on the sea, blurred level by level, plus an optional
+// trailing layer baked from the land shadow map (trade vessels, bridges, quays, boulders, and shoreline trees).
 @group(1) @binding(6) var seaShadow:texture_2d_array<f32>;
+@group(1) @binding(7) var<uniform> landSeaSH:ShadowFrame;
 // Metres across one texel of the baked shadow.
 fn seaShadowTexelMetres(SH:ShadowFrame)->f32 {return SH.texel.x*${SEA_SHADOW_REDUCTION}.0;}
 fn seaShadowUV(clip:vec2f)->vec2f {return clip*vec2f(0.5,-0.5)+0.5;}
 fn seaShadowOutside(uv:vec2f)->bool {return any(uv<vec2f(0))||any(uv>vec2f(1));}
-// Sun glitter on the surface. The sun is a disc, so a shadow softens with height above the water:
-// a blurred level gives the height of whatever is overhead, and that picks the blur to read.
-fn seaSurfaceLayerShadow(world:vec3f,layer:i32)->vec3f {
-  let SH=shadowFrames[layer];
+fn seaSurfaceShadowFrom(SH:ShadowFrame,world:vec3f,layer:i32,borderFade:bool)->vec3f {
   if(SH.origin.w<0.5){return vec3f(1);}
   let uv=seaShadowUV((SH.lightView*vec4f(world-SH.origin.xyz,1.0)).xy);
   if(seaShadowOutside(uv)){return vec3f(1);}
@@ -235,12 +234,18 @@ fn seaSurfaceLayerShadow(world:vec3f,layer:i32)->vec3f {
   let blocked=1.0-dot(around.rgb,vec3f(0.33333));
   if(blocked<=0.002){return vec3f(1);}
   let height=around.a/max(blocked,0.02)*${SEA_SHADOW_HEIGHT_RANGE_M}.0;
-  return textureSampleLevel(seaShadow,shadowLinear,uv,layer,log2(max(height*0.00935/seaShadowTexelMetres(SH),1.0))).rgb;
+  let mip=max(log2(max(height*0.00935/seaShadowTexelMetres(SH),1.0)),select(0.0,0.75,borderFade));
+  let shd=textureSampleLevel(seaShadow,shadowLinear,uv,layer,mip).rgb;
+  if(!borderFade){return shd;}
+  let edge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
+  return mix(vec3f(1.0),shd,smoothstep(0.0,0.06,edge));
 }
-// Sunlight inside the water, around a refracted view ray. Each sample lies further along that ray
-// and reads a blurrier level, which is the widening cone the exact integral above adds up point by point.
-fn seaBodyLayerShadow(world:vec3f,normal:vec3f,view:vec3f,variance:f32,layer:i32)->vec3f {
-  let SH=shadowFrames[layer];
+// Sun glitter on the surface. The sun is a disc, so a shadow softens with height above the water:
+// a blurred level gives the height of whatever is overhead, and that picks the blur to read.
+fn seaSurfaceLayerShadow(world:vec3f,layer:i32)->vec3f {
+  return seaSurfaceShadowFrom(shadowFrames[layer],world,layer,false);
+}
+fn seaBodyShadowFrom(SH:ShadowFrame,world:vec3f,normal:vec3f,view:vec3f,variance:f32,layer:i32,borderFade:bool)->vec3f {
   if(SH.origin.w<0.5){return vec3f(1);}
   let n=normalize(mix(vec3f(0,1,0),normal,0.8));
   let eyeRay=refract(-view,n,0.75);
@@ -256,18 +261,37 @@ fn seaBodyLayerShadow(world:vec3f,normal:vec3f,view:vec3f,variance:f32,layer:i32
   for(var i=0;i<4;i++){
     let uv=seaShadowUV(p+shift*paths[i]);
     if(seaShadowOutside(uv)){result+=vec3f(1);continue;}
-    result+=textureSampleLevel(seaShadow,shadowLinear,uv,layer,log2(max(1.5*(0.16+paths[i]*spread)/texel,1.0))).rgb;
+    let s=textureSampleLevel(seaShadow,shadowLinear,uv,layer,log2(max(1.5*(0.16+paths[i]*spread)/texel,1.0))).rgb;
+    if(borderFade){
+      let edge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
+      result+=mix(vec3f(1.0),s,smoothstep(0.0,0.06,edge));
+    }else{
+      result+=s;
+    }
   }
   return result*0.25;
+}
+// Sunlight inside the water, around a refracted view ray. Each sample lies further along that ray
+// and reads a blurrier level, which is the widening cone the exact integral above adds up point by point.
+fn seaBodyLayerShadow(world:vec3f,normal:vec3f,view:vec3f,variance:f32,layer:i32)->vec3f {
+  return seaBodyShadowFrom(shadowFrames[layer],world,normal,view,variance,layer,false);
+}
+fn seaSurfaceLandShadow(world:vec3f)->vec3f {
+  if(textureNumLayers(seaShadow)<=${count}u){return vec3f(1.0);}
+  return seaSurfaceShadowFrom(landSeaSH,world,${count},true);
+}
+fn seaBodyLandShadow(world:vec3f,normal:vec3f,view:vec3f,variance:f32)->vec3f {
+  if(textureNumLayers(seaShadow)<=${count}u){return vec3f(1.0);}
+  return seaBodyShadowFrom(landSeaSH,world,normal,view,variance,${count},true);
 }
 fn vesselShadow(world:vec3f,normal:vec3f)->vec3f {
   return ${layers.map(i=>'vesselLayerShadow(world,normal,'+i+')').join('*')};
 }
 fn waterSurfaceShadow(world:vec3f)->vec3f {
-  return ${layers.map(i=>'seaSurfaceLayerShadow(world,'+i+')').join('*')};
+  return ${layers.map(i=>'seaSurfaceLayerShadow(world,'+i+')').join('*')}*seaSurfaceLandShadow(world);
 }
 fn waterVesselShadow(world:vec3f,normal:vec3f,view:vec3f,variance:f32)->vec3f {
-  return ${layers.map(i=>'seaBodyLayerShadow(world,normal,view,variance,'+i+')').join('*')};
+  return ${layers.map(i=>'seaBodyLayerShadow(world,normal,view,variance,'+i+')').join('*')}*seaBodyLandShadow(world,normal,view,variance);
 }
 `;
 }
@@ -277,6 +301,60 @@ export function withSceneShadowCount(source,count){
   if(source.split(SCENE_SHADOW_SAMPLE).length!==2)throw new Error('Ambiguous scene shadow sampler');
   return source.replace(SCENE_SHADOW_SAMPLE,createSceneShadowSample(count));
 }
+
+// The land shadow map (trade vessels, bridges, quays, trees) baked onto the sea plane with 2x2 sub-texel filtering
+// and smooth border fade so trade ships and coastal structures cast soft, translucent-canvas shadows onto harbor water.
+export const LAND_SEA_SHADOW_BAKE = SHADOW_FRAME + /* wgsl */ `
+@group(0) @binding(0) var<uniform> SH:ShadowFrame;
+@group(0) @binding(1) var solidShadow:texture_depth_2d;
+@group(0) @binding(2) var shadowCompare:sampler_comparison;
+@group(0) @binding(3) var canvasShadow:texture_depth_2d;
+@group(0) @binding(4) var canvasFilter:texture_2d<f32>;
+@group(0) @binding(5) var shadowLinear:sampler;
+@group(0) @binding(6) var seaOut:texture_storage_2d<rgba8unorm,write>;
+const SEA_LEVEL=-0.05;
+@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id:vec3u){
+  let size=textureDimensions(seaOut);
+  if(any(id.xy>=size)){return;}
+  if(SH.origin.w<0.5){textureStore(seaOut,id.xy,vec4f(1.0,1.0,1.0,0.0));return;}
+  let L=SH.lightView;
+  let uv=(vec2f(id.xy)+0.5)/vec2f(size);
+  let edge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
+  let fade=smoothstep(0.0,0.06,edge);
+  if(fade<=0.0){textureStore(seaOut,id.xy,vec4f(1.0,1.0,1.0,0.0));return;}
+  let clip=(uv-0.5)*vec2f(2.0,-2.0);
+  let dy=SEA_LEVEL-SH.origin.y;
+  let rhs=clip-vec2f(L[1].x,L[1].y)*dy-vec2f(L[3].x,L[3].y);
+  let det=L[0].x*L[2].y-L[2].x*L[0].y;
+  var z=0.99999;
+  if(abs(det)>0.000000001){
+    let dx=(L[2].y*rhs.x-L[2].x*rhs.y)/det;let dz=(L[0].x*rhs.y-L[0].y*rhs.x)/det;
+    z=L[0].z*dx+L[1].z*dy+L[2].z*dz+L[3].z;
+  }
+  // Slightly larger bias than per-vessel maps so underwater keel/bed triangles never self-shadow at sea level.
+  let reference=clamp(z-0.12/max(SH.sun.w,1.0),0.0,0.99999);
+  let sub=0.25/vec2f(size);
+  var accum=vec3f(0.0);
+  for(var oy=-1;oy<=1;oy+=2){
+    for(var ox=-1;ox<=1;ox+=2){
+      let q=clamp(uv+vec2f(f32(ox),f32(oy))*sub,vec2f(0.001),vec2f(0.999));
+      let solid=textureSampleCompareLevel(solidShadow,shadowCompare,q,reference);
+      let cloth=textureSampleCompareLevel(canvasShadow,shadowCompare,q,reference);
+      let through=textureSampleLevel(canvasFilter,shadowLinear,q,0.0);
+      let transmission=select(vec3f(1.0),clamp(through.rgb/max(through.a,0.000001),vec3f(0.0),vec3f(1.0)),through.a>0.000001);
+      accum+=solid*mix(transmission,vec3f(1.0),cloth);
+    }
+  }
+  let rgb=mix(vec3f(1.0),accum*0.25,fade);
+  let solidDim=vec2i(textureDimensions(solidShadow));
+  let clothDim=vec2i(textureDimensions(canvasShadow));
+  let atS=clamp(vec2i(uv*vec2f(solidDim)),vec2i(0),solidDim-1);
+  let atC=clamp(vec2i(uv*vec2f(clothDim)),vec2i(0),clothDim-1);
+  let nearest=min(textureLoad(solidShadow,atS,0),textureLoad(canvasShadow,atC,0));
+  let height=max(reference-nearest,0.0)*SH.sun.w*fade;
+  textureStore(seaOut,id.xy,vec4f(rgb,clamp(height/${SEA_SHADOW_HEIGHT_RANGE_M}.0,0.0,1.0)));
+}
+`;
 
 // One ship's shadow on the sea: colour through her canvas, and the height of whatever casts it.
 export const SEA_SHADOW_BAKE = (count)=>SHADOW_FRAME + /* wgsl */ `

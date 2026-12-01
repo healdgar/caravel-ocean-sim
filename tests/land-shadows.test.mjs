@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { fitLandShadow, landShadowRadiusStep, landShadowRelief, LAND_SHADOW_RADII, LAND_SHADOW_RESOLUTION } from '../js/shadows.js';
-import { SHADOW_SAMPLE } from '../js/wgsl/shadows.js';
+import { fitLandShadow, landShadowRadiusStep, landShadowRelief, landShadowReliefStep, LAND_SHADOW_RADII, LAND_SHADOW_RELIEF_SPANS, LAND_SHADOW_RESOLUTION } from '../js/shadows.js';
+import { SHADOW_SAMPLE, SCENE_SHADOW_SAMPLE, LAND_SEA_SHADOW_BAKE } from '../js/wgsl/shadows.js';
 import { TERRAIN_LAND, TERRAIN_CITY } from '../js/wgsl/terrain.js';
-import { forestContinuumStandWGSL } from '../js/wgsl/forest-continuum.js';
+import { forestContinuumStandWGSL, forestContinuumMaterial } from '../js/wgsl/forest-continuum.js';
+import { continuumModuleWGSL } from '../js/wgsl/continuum-cut.js';
+import { TRADE_VESSEL_CONTINUUM_MATERIAL } from '../js/trade-vessels.js';
 
 const RESOLUTION = LAND_SHADOW_RESOLUTION;
 const sunAt = (elevation, azimuth = 0.7) => {
@@ -111,20 +113,79 @@ test('forest shadow casters are stood from every tree against the light box, not
   // The forest's stand (js/wgsl/forest-continuum.js) lists each tree for the one cut, which casts every record in the
   // light box whether it is seen or not (js/wgsl/continuum-cut.js continuumSelect).
   const stand = forestContinuumStandWGSL();
-  const roots = stand.slice(stand.indexOf('fn forestStandRoots('), stand.indexOf('let slot=atomicAdd(&forestStood[3],1u);'));
+  const roots = stand.slice(stand.indexOf('fn forestStandRoots('), stand.indexOf('fn forestStandBlockBuild('));
   assert.ok(roots.length > 200);
-  assert.match(roots, /if\(i>=forestStand\.counts\.x\)\{return;\}/, 'it walks every root');
-  assert.match(roots, /forestStandOutside\([^;]*\)&&!\(forestStand\.counts\.z!=0u&&forestStandShadowed\(/, 'a tree out of the camera\'s view still stands while it lies in the light box');
-  const light = stand.slice(stand.indexOf('fn forestStandShadowed('), stand.indexOf('@compute', stand.indexOf('fn forestStandShadowed(')));
+  assert.match(roots, /if\(i<forestStand\.counts\.x\)\{/, 'it walks every visible/shadowed block root');
+  assert.match(roots, /inView\|\|inShadow/, 'a tree out of the camera\'s view still stands while it lies in the light box');
+  assert.match(roots, /!forestStandOutside\([^;]*\)\|\|\(forestStand\.counts\.z!=0u&&forestStandShadowed\(/, 'a tree out of the camera\'s view is kept while it lies in the light box');
+  const light = stand.slice(stand.indexOf('fn forestStandShadowed('), stand.indexOf('fn forestStandReach(', stand.indexOf('fn forestStandShadowed(')));
   assert.match(light, /SH\.lightView/);
   assert.ok(!/F\.viewProj/.test(light), 'the light box test must not depend on what the camera can see');
 });
 
-test('the land shadow map is 2048 square on every device: 16 MiB, not 64; its canvas map half as fine', () => {
+test('the land shadow map is 2048 square on desktop (1024 on mobile): 16 MiB, not 64; its canvas map half as fine', () => {
   assert.equal(LAND_SHADOW_RESOLUTION, 2048);
   assert.equal(LAND_SHADOW_RESOLUTION ** 2 * 4 / 2 ** 20, 16);
   // Canvas depth (4 bytes), what it lets through (8) and both packed for the land's receivers (8), a quarter the texels.
   assert.equal((LAND_SHADOW_RESOLUTION / 2) ** 2 * (4 + 8 + 8) / 2 ** 20, 20);
   const main = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
-  assert.match(main, /createLandShadows\(device\)/, 'the game asks for the default size, with no larger map for desktops');
+  assert.match(main, /const SHADOW_RES = isMobile \? 1024 : 2048;/);
+  assert.match(main, /createLandShadows\(device,\s*SHADOW_RES\)/, 'the game uses the bounded SHADOW_RES');
+});
+
+test('hilly camera panning keeps texel grid, height, and depth locked via relief-span hysteresis', () => {
+  const sun = sunAt(34, 0.9);
+  const hilly = (x, z) => Math.max(0, 58 + 52 * Math.sin(x * 0.011) * Math.cos(z * 0.009));
+  let heldSpan = 0;
+  const point = [120.4, 38.2, -84.7];
+  const frames = [];
+  for (let step = 0; step < 36; step++) {
+    const yaw = step * (Math.PI * 2 / 36);
+    const cam = camera(100, -100, yaw);
+    const groundY = hilly(cam.x, cam.z);
+    const [low, high] = landShadowRelief(hilly, cam, 185);
+    const floor = Math.floor(Math.min(groundY, low) / 16) * 16 - 2;
+    const top = Math.ceil((Math.max(groundY, high) + 48) / 16) * 16;
+    heldSpan = landShadowReliefStep(top - floor, heldSpan);
+    frames.push(fitLandShadow(new Float32Array(28), cam, groundY, sun, RESOLUTION, 185, true, low, high, heldSpan));
+  }
+  // After initial settle on step 0..1, spinning 360° over hills must keep tx, ty, depth and sub-texel phase locked.
+  const ref = frames[2];
+  const refPhase = texelOf(ref, point).map((v) => v - Math.floor(v));
+  for (let i = 3; i < frames.length; i++) {
+    assert.equal(frames[i][24], ref[24], `tx stayed constant on yaw step ${i}`);
+    assert.equal(frames[i][25], ref[25], `ty stayed constant on yaw step ${i}`);
+    assert.ok(Math.abs(frames[i][23] - ref[23]) < 1e-3, `depth stayed constant on yaw step ${i}`);
+    const ph = texelOf(frames[i], point).map((v) => v - Math.floor(v));
+    for (const axis of [0, 1]) {
+      const drift = Math.abs(ph[axis] - refPhase[axis]);
+      assert.ok(Math.min(drift, 1 - drift) < 0.02, `fixed world point drifted ${drift.toFixed(4)} texels on yaw step ${i}`);
+    }
+  }
+  assert.ok(LAND_SHADOW_RELIEF_SPANS.length >= 4);
+});
+
+test('continuum shadow masks hash world-anchored light texels (never v.position.xy), decouple land shadow cuts from camera turns, and avoid mixed-triangle canvas spikes', () => {
+  const selectCode = continuumModuleWGSL({ pass: 'select' });
+  assert.match(selectCode, /let viewShadowErr=select\(CONTINUUM_SHADOW_COARSER\*pixels\*away\/focal,0\.0,SH\.texel\.z>0\.5\);/);
+
+  const forestShadow = continuumModuleWGSL({ pass: 'shadow', material: forestContinuumMaterial('') });
+  assert.match(forestShadow, /@location\(2\) shadowCell:vec2f/);
+  assert.match(forestShadow, /continuumMask\(v\.coverage,continuumShadowPixel\(v\.shadowCell\)/);
+  assert.match(forestShadow, /let cell=continuumShadowPixel\(v\.shadowCell\);/);
+  assert.doesNotMatch(forestShadow, /forestLeafSampleMask\([^)]*v\.position\.xy/, 'leaf shadow coverage must not hash camera-moving shadow-map pixel coords');
+  assert.doesNotMatch(forestShadow, /continuumMask\([^)]*v\.position\.xy/, 'shadow handoff must not hash camera-moving shadow-map pixel coords');
+
+  for (const part of ['solid', 'canvas']) {
+    const shipShadow = continuumModuleWGSL({ pass: 'shadow', material: TRADE_VESSEL_CONTINUUM_MATERIAL, part });
+    assert.doesNotMatch(shipShadow, /ShadowCanvas\(out\)\)\{out\.position=CONTINUUM_HIDDEN/, `${part} shadow pass must not tear mixed triangles via per-vertex CONTINUUM_HIDDEN`);
+    assert.match(shipShadow, /tradeVesselContinuumShadowCanvas\(v\)/, `${part} shadow pass partitions solid/canvas in fragment sample_mask`);
+  }
+
+  const shipView = continuumModuleWGSL({ pass: 'view', material: TRADE_VESSEL_CONTINUUM_MATERIAL });
+  assert.match(shipView, /let facing = select\(-1\.0, 1\.0, nl >= 0\.0\);/, 'tradeShadowVis offsets backlit sails toward the sun');
+  assert.match(shipView, /stepUV\.x,\s*-stepUV\.y/, 'tradeShadowVis uses 4-tap PCF');
+  assert.match(SCENE_SHADOW_SAMPLE, /seaSurfaceLandShadow\(world\)/, 'ocean surface receives baked land/trade-vessel shadows');
+  assert.match(SCENE_SHADOW_SAMPLE, /seaBodyLandShadow\(world,normal,view,variance\)/, 'ocean body receives baked land/trade-vessel shadows');
+  assert.match(LAND_SEA_SHADOW_BAKE, /textureDimensions\(canvasShadow\)/, 'land sea shadow bake indexes half-res canvasShadow with its own dimensions');
 });

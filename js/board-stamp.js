@@ -128,14 +128,14 @@ const BOARD_USE_TINT = [
   [150, 134, 110, 0], // city: laid by the town's own ground
   [84, 104, 52, 0.85], // watered gardens
   [128, 122, 82, 0.8], // olives over dry grass
-  [112, 122, 66, 0.8], // vines over pale earth
+  [176, 150, 100, 0.88], // warm golden-ochre sandy vineyard earth beneath 3D vine hedgerows
   [182, 158, 98, 0.88], // ripe corn and stubble
   [136, 104, 74, 0.85], // ploughed fallow
   [154, 142, 92, 0.6], // summer pasture
   [88, 94, 58, 0.5], // scrub
   [40, 70, 34, 0], // wood
 ];
-const BOARD_STRIP_M = [0, 9, 0, 7, 14, 14, 0, 0, 0];
+const BOARD_STRIP_M = [0, 9, 0, 0, 14, 14, 0, 0, 0];
 const BOARD_ROAD_TINT = [182, 166, 134, 0.94], BOARD_LANE_TINT = [162, 148, 122, 0.78], BOARD_STREET_TINT = [164, 152, 130, 0.95], BOARD_QUAY_TINT = [174, 164, 148, 0.96], BOARD_SQUARE_TINT = [174, 164, 142, 0.96], BOARD_BRIDGE_TINT = [178, 168, 150, 0.98];
 const BOARD_WATER_TINT = [46, 54, 48, 0.82], BOARD_BANK_TINT = [70, 84, 58, 0.5], BOARD_ROOF_TINT = [158, 94, 66, 0.9], BOARD_THATCH_TINT = [164, 142, 92, 0.88];
 export const BOARD_WAY_FLOATS = 12;

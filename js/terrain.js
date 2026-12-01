@@ -39,6 +39,8 @@ import {withNeuralPbrLand,withNeuralPbrCity} from './wgsl/neural-pbr.js';
 import {createLandShadows} from './shadows.js';
 import {createBoulderContinuum,requestBoulderContinuumAtlas} from './boulder-continuum.js';
 import {BOULDER_CONTINUUM_MATERIAL_SPEC} from './wgsl/boulder-continuum.js';
+import {createVineyardContinuum,requestVineyardContinuumAtlas,buildVineyardInstancesFromBoard} from './vineyard-continuum.js';
+import {VINEYARD_CONTINUUM_MATERIAL_SPEC} from './wgsl/vineyard-continuum.js';
 
 import {
   buildCityTypeGeometry,
@@ -1105,6 +1107,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // The ground cover's rocks, through the one continuum: fractured coastal & hillside boulders (js/wgsl/boulder-continuum.js).
   const boulderViewPromise=requestContinuumView({device,shader,material:BOULDER_CONTINUUM_MATERIAL_SPEC,format,samples});
   boulderViewPromise.catch(()=>{});
+  // Physical 3D trellised vineyards through the one continuum (js/vineyard-continuum.js).
+  const vineyardViewPromise=requestContinuumView({device,shader,material:VINEYARD_CONTINUUM_MATERIAL_SPEC,format,samples});
+  vineyardViewPromise.catch(()=>{});
   const terrainPipesPromise=Promise.all([
     computePipe(TERRAIN_LIGHT,'island sunlight'),
     cityViewPromise,
@@ -1778,7 +1783,20 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   landCentre(proceduralPack?.port?.riverCut);
   const lightGroup=bind(lightPipe,[[0,{buffer:frameUBO}],[4,elevation.createView()],[5,lighting.createView()],[6,{buffer:uniform}],[7,{buffer:nearDomain}],[8,{buffer:nearElevation}]]);
   // Build fractured boulders, inland water, herds, and trade vessels in parallel.
-  let boulderCardAtlas=null;
+  let boulderCardAtlas=null,vineyardCardAtlas=null,vineyardContinuum=null;
+  const populateVineyards=(boardObj,cityObj=null,portObj=null)=>{
+    if(!vineyardContinuum)return;
+    if(!boardObj||tropicalSward){vineyardContinuum.setInstances([]);return;}
+    const list=buildVineyardInstancesFromBoard({
+      board:boardObj,
+      region:activeRegion,
+      city:cityObj??proceduralPack?.city??null,
+      port:portObj??proceduralPack?.port??null,
+      groundAt:(x,z)=>baseGroundSample(x,z),
+      tropical:tropicalSward,
+    });
+    vineyardContinuum.setInstances(list);
+  };
   let herds=null;
   const startHerds=()=>proceduralPack?createLivestockHerds({device,shader,format,samples,frameUBO,landUniform:uniform,nearDomain,elevation,landShadowUniform:activeLandShadows.uniform,resources:nearResources,clouds,initialHerds:proceduralPack.herds??null,initialBridges:proceduralPack.port?.country?.bridges??null,isMobile}).then(h=>{
     if(terrainDisposed){h?.destroy?.();return null;}
@@ -1830,6 +1848,34 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   ]);
   boulderContinuum=boulderRes;
   let inlandWater=inlandWaterRes;
+  // Physical 3D vineyards load asynchronously alongside meadow grass so startup latency stays unchanged.
+  Promise.all([requestVineyardContinuumAtlas(device),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}),vineyardViewPromise])
+    .then(([atlas,programs,view])=>{
+      if(terrainDisposed)return null;
+      const made=createVineyardContinuum({
+        device,atlas,programs,view,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,samples,
+      });
+      made.setWorldOffset(worldOffset.x,worldOffset.z);
+      made.setCalendar(meadowDateMs,meadowClimate?.latitude??activeRegion?.latitude??39);
+      vineyardContinuum=made;
+      populateVineyards(proceduralPack?.board??null);
+      Promise.all([cloudsResolvedPromise,requestContinuumCardRenderer({device,shader,format,samples,pages:atlas.pages.length})]).then(async([resolvedClouds,cardRenderer])=>{
+        if(terrainDisposed||!resolvedClouds)return;
+        const typeIds=Array.from({length:atlas.types.length},(_,i)=>i);
+        const baked=await bakeContinuumCardAtlas({
+          device,shader,renderer:cardRenderer,atlas,material:view.material,
+          typeIds,bakeGroup0Entries:[],
+          cellSize:isMobile?32:64,gridSize:6,tintMode:0,salt:view.material.salt??11,
+          batchSize:8,isCancelled:()=>terrainDisposed,label:'vineyard cards',
+        });
+        if(!baked)return;
+        if(terrainDisposed){baked.destroy();return;}
+        const cardBindings=createContinuumCardSceneBindings({device,renderer:cardRenderer,resources,clouds:resolvedClouds});
+        vineyardCardAtlas=baked;
+        made.setCards(baked,cardRenderer,cardBindings);
+      }).catch(error=>console.error('Vineyard octahedral card bake failed:',error));
+      return made;
+    }).catch(error=>{console.error('vineyard continuum',error);return null;});
   let meadowGrass=null,loadedMeadowPack=null;
   const meadowGrassStats={loaded:false,error:meadowFailure};
   const attachSectionMeadow=(rec)=>{
@@ -2092,6 +2138,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     citySubmergedGroup=citySubmerged?.bindGroup(cityEntries(nearResources).map(([binding,resource])=>({binding,resource})));
     landContinuum?.rebind('0,0',bind(landPipe,landEntries(nearResources)),submergedGroup??null);
     boulderContinuum?.rebind(nearResources);
+    vineyardContinuum?.rebind(nearResources);
     inlandWater?.rebind(nearResources);
     herds?.rebind(nearResources);
     meadowGrass?.rebind(nearResources);
@@ -2447,6 +2494,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     herds?.setBridges?.(upgradedPack.port?.country?.bridges??null);
     herds?.setHerds(upgradedPack.herds??null);
     meadowGrass?.sync({region:activeRegion,heights,biome,beaches:proceduralPack.beaches??null,port:proceduralPack.port??null,city:upgradedPack.city??proceduralPack.city??null,board:upgradedPack.board??proceduralPack.board??null,inlandWater:upgradedPack.inlandWater??proceduralPack.inlandWater??null});
+    populateVineyards(upgradedPack.board??proceduralPack.board??null,upgradedPack.city??proceduralPack.city??null,proceduralPack.port??null);
     if(upgradedPack.port?.country?.board){
       tradeVessels?.setTraffic(null,activeRegion,upgradedPack.port.country.riverReaches??[],upgradedPack.port.country.places??[],{heights,region:activeRegion,port:upgradedPack.port,bridges:upgradedPack.port.country.bridges??[],inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx,wz):null});
     }
@@ -2738,6 +2786,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       region:activeRegion,heights,biome,beaches:proceduralPack.beaches??null,port:portObj??null,
       city:proceduralPack.city??null,board:proceduralPack.board??null,inlandWater:proceduralPack.inlandWater??null,
     });
+    populateVineyards(proceduralPack.board??null);
     return true;
   }
   refreshBoardFabricFn=refreshBoardFabric;
@@ -2759,6 +2808,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       return [
         ['forest',forest?.continuumDraws?.()],
         ['boulders',boulderContinuum?.continuumDraws?.()],
+        ['vineyard',vineyardContinuum?.continuumDraws?.()],
         ['meadow',meadowDraws],
         ['herds',herds?.continuumDraws?.()],
         ['trade vessels',tradeVessels?.continuumDraws?.()],
@@ -2895,6 +2945,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(!Number.isFinite(ms))return;
       meadowDateMs=ms;meadowClimate=climate;
       meadowGrass?.setCalendar?.(ms,climate);
+      vineyardContinuum?.setCalendar?.(ms,climate?.latitude??activeRegion?.latitude??39);
       for(const sec of loadedSections.values())sec.meadowGrass?.setCalendar?.(ms,climate);
       forest?.setSeason?.(ms,climate,climate?.latitude??activeRegion?.latitude??40);
     },
@@ -2980,6 +3031,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       return out;
     },
     get boulderContinuum(){return boulderContinuum;},
+    get vineyardContinuum(){return vineyardContinuum;},
     get nearResources(){return nearResources;},
     sweepBoulderSegment(from,to,radius,options){return boulderContinuum?boulderContinuum.sweepBoulderSegment(from,to,radius,options):null;},
     strikeBoulder(event){
@@ -3063,7 +3115,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(Math.abs(nx-worldOffset.x)<0.05&&Math.abs(nz-worldOffset.z)<0.05)return;
       worldOffset.x=nx;worldOffset.z=nz;
       cityContinuum?.setWorldOffset(nx,nz);forest?.setWorldOffset(nx,nz);
-      boulderContinuum?.setWorldOffset(nx,nz);meadowGrass?.setWorldOffset(nx,nz);
+      boulderContinuum?.setWorldOffset(nx,nz);vineyardContinuum?.setWorldOffset(nx,nz);meadowGrass?.setWorldOffset(nx,nz);
       for(const sec of loadedSections.values())sec.meadowGrass?.setWorldOffset?.(nx,nz);
       landContinuum?.setWorldOffset(nx,nz);
       writeNearDomainUniform();
@@ -3084,7 +3136,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       (dolphins?.state??dolphins)?.shift?.(-dx,-dz);
       worldOffset.x=0;worldOffset.z=0;
       cityContinuum?.setWorldOffset(0,0);forest?.setWorldOffset(0,0);
-      boulderContinuum?.setWorldOffset(0,0);meadowGrass?.setWorldOffset(0,0);
+      boulderContinuum?.setWorldOffset(0,0);vineyardContinuum?.setWorldOffset(0,0);meadowGrass?.setWorldOffset(0,0);
       for(const sec of loadedSections.values())sec.meadowGrass?.setWorldOffset?.(0,0);
       landContinuum?.setWorldOffset(0,0);
       writeNearDomainUniform();
@@ -3108,6 +3160,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(nearAlbedo&&nearAlbedo!==albedo)nearAlbedo?.destroy?.();
       biomeTexture?.destroy?.();
       boulderContinuum?.destroy();boulderCardAtlas?.destroy();boulderCardAtlas=null;
+      vineyardContinuum?.destroy();vineyardCardAtlas?.destroy();vineyardCardAtlas=null;
       cityContinuumMade++;cityContinuum?.destroy();cityContinuum=null;cityCardAtlas?.destroy();cityCardAtlas=null;cityCardKey='';cityCardRenderer=null;cityCardBindings=null;
       inlandWater?.destroy?.();
       herds?.destroy?.();
@@ -3204,6 +3257,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         }
       }
       if(boulderContinuum){split('Cut: boulders');boulderContinuum.encode(p);}
+      if(vineyardContinuum){split('Cut: vineyard');vineyardContinuum.encode(p);}
       // The city's cut reads the scene's one pixel error itself (js/continuum-scene.js).
       if(cityContinuum){split('Cut: city');cityContinuum.encode(p);}
       if(forest){split('Cut: forest');forest.encode(p);}
@@ -3229,6 +3283,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       }else if(which==='forest')forest?.draw(pass);
       else if(which==='other'){
         if(boulderContinuum&&isSectionVisible(activeRegion,camera,viewProjection,8500))boulderContinuum.draw(pass);
+        if(vineyardContinuum&&isSectionVisible(activeRegion,camera,viewProjection,9000))vineyardContinuum.draw(pass);
         if(herds&&isSectionVisible(activeRegion,camera,viewProjection,4500))herds.draw(pass);
         if(tradeVessels&&isSectionVisible(activeRegion,camera,viewProjection,18000))tradeVessels.draw(pass);
       }
@@ -3262,6 +3317,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         if(sec.portFractures&&isSectionVisible(sec.region,camera,viewProjection,6500))sec.portFractures.draw(pass,sec.cityGroup,cityClouds);
       }
       if(boulderContinuum&&isSectionVisible(activeRegion,camera,viewProjection,8500))boulderContinuum.draw(pass);
+      if(vineyardContinuum&&isSectionVisible(activeRegion,camera,viewProjection,9000))vineyardContinuum.draw(pass);
     },
     drawOpaqueLand(pass,camera={x:0,y:6,z:0},viewProjection=null){
       // Drawn after the ocean depth prepass so hardware early-Z skips 100% of submerged seabed fragments beneath water.
@@ -3293,6 +3349,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       }
       cityContinuum?.drawShadow(pass);
       if(boulderContinuum&&isSectionVisible(activeRegion,camera,null,750))boulderContinuum.drawShadow(pass);
+      if(vineyardContinuum&&isSectionVisible(activeRegion,camera,null,750))vineyardContinuum.drawShadow(pass);
       forest?.drawShadow?.(pass);
       herds?.drawShadow?.(pass);
       meadowGrass?.drawShadow(pass);
