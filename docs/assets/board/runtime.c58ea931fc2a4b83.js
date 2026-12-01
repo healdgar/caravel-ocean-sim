@@ -1286,12 +1286,17 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         c.oarsmen = oarsmen;
       }
     };
+    let folkById = null;
     const findFolkById = (pid) => {
       if (pid == null) return null;
-      for (const s of S) {
-        for (const p of s?.folk || []) if (p && p.id === pid && !p.dead) return p;
+      if (!folkById) {
+        folkById = new Map();
+        for (const s of S) {
+          for (const p of s?.folk || []) if (p && !p.dead && !folkById.has(p.id)) folkById.set(p.id, p);
+        }
       }
-      return null;
+      const p = folkById.get(pid);
+      return p && !p.dead ? p : null;
     };
 
     const caravanActors = new Map(); // this pass's dealers and drivers of each place, as the model's own trade pass keeps them (ladeOut's index): no one's trade, office or household changes meanwhile
@@ -2333,14 +2338,15 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     const stand = [], form = [], kinds = [], quarter = [], standing = new Map(), state = [], wheels = [], yards = [];
     // Its name and its keeper's, each an index into `names` (-1 none), and its keeper's id in the model (-1 none).
     // What it is worked at, an index into `trades` (-1 none): what a shop's sign shows.
-    const named = buildingNamer(), names = [], told = new Map(), name = [], keeper = [], keeperId = [], tradeNames = [], trade = [];
+    const named = buildingNamer(), names = [], told = new Map(), name = [], keeper = [], keeperId = [], tradeNames = [], tradeMap = new Map(), trade = [];
     const tell = (word) => { let k = told.get(word); if (k === undefined) { k = names.length; names.push(word); told.set(word, k); } return k; };
+    const tellTrade = (word) => { let k = tradeMap.get(word); if (k === undefined) { k = tradeNames.length; tradeNames.push(word); tradeMap.set(word, k); } return k; };
     W.settlements.forEach((s, at) => {
       const workedAt = buildingTrades(s);
       for (const b of s.buildings) {
         if (b.removed || b.state === 'gone') continue;
         const own = named(b), head = buildingKeeper(b), tr = workedAt(b);
-        trade.push(tr ? (tradeNames.includes(tr) ? tradeNames.indexOf(tr) : tradeNames.push(tr) - 1) : -1);
+        trade.push(tr ? tellTrade(tr) : -1);
         name.push(own ? tell(own) : -1);
         keeper.push(head ? tell(folkName(head)) : -1);
         keeperId.push(head ? head.id : -1);
@@ -2416,13 +2422,14 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     // is still written against the house it left until the model finds it one). Names and trades are told once and
     // pointed to.
     const given = [], families = [], trades = [], souls = [], notables = [];
-    const point = (table, word) => { let k = table.indexOf(word); if (k < 0) { k = table.length; table.push(word); } return k; };
+    const givenMap = new Map(), familiesMap = new Map(), tradesMap = new Map();
+    const point = (table, indexMap, word) => { let k = indexMap.get(word); if (k === undefined) { k = table.length; table.push(word); indexMap.set(word, k); } return k; };
     W.settlements.forEach((s, at) => {
       for (const p of s.folk || []) {
         if (p.dead) continue;
         const home = householdHead(p)?.bh || null, roof = home && standing.has(home) ? standing.get(home) : -1;
-        souls.push(at, point(given, p.gn || ''), point(families, W.fams?.[p.fam]?.n || ''), (p.sx === 'f' ? 1000 : 0) + Math.max(0, Math.min(999, Math.floor(ageYrs(p)))),
-          point(trades, p.tr || ''), roof >= 0 && kinds[roof * 6] === at ? roof : -1);
+        souls.push(at, point(given, givenMap, p.gn || ''), point(families, familiesMap, W.fams?.[p.fam]?.n || ''), (p.sx === 'f' ? 1000 : 0) + Math.max(0, Math.min(999, Math.floor(ageYrs(p)))),
+          point(trades, tradesMap, p.tr || ''), roof >= 0 && kinds[roof * 6] === at ? roof : -1);
       }
       for (const n of residentNotablesOf(at)) {
         const res = typeof notableResidence === 'function' ? notableResidence(n) : null;
@@ -2431,7 +2438,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         const hName = n.house === 0 ? (W?.houses?.[0]?.name || 'Royal House') : (W?.houses?.[n.house]?.name || 'Noble House');
         const gName = String(n.name || 'Noble');
         const nAge = Math.max(0, Math.min(999, Math.floor(Number(n.age) || 32)));
-        souls.push(at, point(given, gName), point(families, hName), (n.sex === 'f' ? 1000 : 0) + nAge, point(trades, role), resBld);
+        souls.push(at, point(given, givenMap, gName), point(families, familiesMap, hName), (n.sex === 'f' ? 1000 : 0) + nAge, point(trades, tradesMap, role), resBld);
         notables.push({
           id: NOTABLE_PERSON_BASE + n.id,
           notableId: n.id,
@@ -2468,7 +2475,8 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         fences: (() => {
           const rawSegs = workerFenceSegments();
           if (!rawSegs.length) return [];
-          const roadSegs = [];
+          const ROAD_CELL = 32;
+          const roadGrid = new Map();
           for (const rd of W.roads || []) {
             const pts = rd?.drawn || rd?.path;
             if (!Array.isArray(pts)) continue;
@@ -2476,16 +2484,26 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
               const ax = pts[i - 1].x, az = pts[i - 1].z, bx = pts[i].x, bz = pts[i].z;
               const rl = Math.hypot(bx - ax, bz - az);
               if (rl < 0.5) continue;
-              roadSegs.push([
-                ax, az, bx, bz, (bx - ax) / rl, (bz - az) / rl, rl,
-                Math.min(ax, bx) - 4.5, Math.max(ax, bx) + 4.5,
-                Math.min(az, bz) - 4.5, Math.max(az, bz) + 4.5,
-              ]);
+              const minX = Math.min(ax, bx) - 4.5, maxX = Math.max(ax, bx) + 4.5;
+              const minZ = Math.min(az, bz) - 4.5, maxZ = Math.max(az, bz) + 4.5;
+              const seg = [ax, az, bx, bz, (bx - ax) / rl, (bz - az) / rl, rl, minX, maxX, minZ, maxZ];
+              const x0 = Math.floor(minX / ROAD_CELL), x1 = Math.floor(maxX / ROAD_CELL);
+              const z0 = Math.floor(minZ / ROAD_CELL), z1 = Math.floor(maxZ / ROAD_CELL);
+              for (let cz = z0; cz <= z1; cz++) {
+                for (let cx = x0; cx <= x1; cx++) {
+                  const key = (cx + 32768) * 65536 + (cz + 32768);
+                  let cell = roadGrid.get(key);
+                  if (!cell) { cell = []; roadGrid.set(key, cell); }
+                  cell.push(seg);
+                }
+              }
             }
           }
           const nearPrimaryRoad = (mx, mz, ux, uz) => {
-            for (let i = 0; i < roadSegs.length; i++) {
-              const s = roadSegs[i];
+            const cell = roadGrid.get((Math.floor(mx / ROAD_CELL) + 32768) * 65536 + (Math.floor(mz / ROAD_CELL) + 32768));
+            if (!cell) return false;
+            for (let i = 0; i < cell.length; i++) {
+              const s = cell[i];
               if (mx < s[7] || mx > s[8] || mz < s[9] || mz > s[10]) continue;
               if (Math.abs(ux * s[4] + uz * s[5]) < 0.7) continue;
               const t = Math.max(0, Math.min(s[6], (mx - s[0]) * s[4] + (mz - s[1]) * s[5]));
