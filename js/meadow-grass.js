@@ -691,7 +691,7 @@ export function buildMeadowCoverMap({
 // state memory compiling them at once).
 const MEADOW_BLADE_PASSES = Object.freeze({
   reset: Object.freeze([7, 8]),
-  cells: Object.freeze([0, 1, 2, 3, 8, 14]),
+  cells: Object.freeze([0, 1, 2, 3, 8, 13, 14]),
   args: Object.freeze([7, 8, 14]),
   sow: Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]),
   finish: Object.freeze([7, 14]),
