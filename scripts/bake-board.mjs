@@ -11,8 +11,10 @@
 // the seat, walls and neighbours the record gives it, and a planted town by its crown's manner, in its colony's year.
 // --lived founds the realm in 850 and lets it live every day to the year: its cities are then grown by their own
 // history. That is hours or days of one core for a great city; the progress is written as the years pass.
+// --lived n founds it n years before the year, with that age's technologies, and lives those years: a seat settles
+// its trades and people before play begins. --lived 0 founds it in the year asked and lives none.
 // The model founds another country for every seed; a home port is baked with the one whose seat best matches the record.
-// Baked again, a port keeps the seed of the record it has, unless --seed asks for another.
+// Baked again, a port keeps the seed and the lived span of the record it has, unless --seed or --lived asks for another.
 // --ground keeps the land read from the game in a file and reads it from there the next time, for trying the
 // tuning without loading the game each time.
 // CHROMIUM_PATH names a browser other than Playwright's; WEBGPU_BACKEND=metal a real GPU on a Mac.
@@ -83,7 +85,7 @@ const number = (name, fallback) => Number(option(name, fallback));
 const exactBoardAsset = bakedBoardAsset(port, year, { exact: true });
 const keptRecord = exactBoardAsset && existsSync(resolve(root, exactBoardAsset)) ? JSON.parse(readFileSync(resolve(root, exactBoardAsset), 'utf8')).request : null;
 const livedIndex = args.indexOf('--lived');
-const livedArg = livedIndex >= 0 ? (args[livedIndex + 1] && !args[livedIndex + 1].startsWith('--') && Number.isFinite(Number(args[livedIndex + 1])) ? Number(args[livedIndex + 1]) : true) : false;
+const livedArg = livedIndex >= 0 ? (args[livedIndex + 1] && !args[livedIndex + 1].startsWith('--') && Number.isFinite(Number(args[livedIndex + 1])) ? Number(args[livedIndex + 1]) : true) : (keptRecord?.lived ?? false);
 // The request is the game's own (js/old-world.js boardRequestFor): the town this ground holds, founded at its site
 // with the seat, walls, neighbours and works its record gives it, as a board founded in play is asked for. Only what
 // is the bake's to say is said here: the year, the seed, a seat, a lived realm and the fitting of the rivers; and an

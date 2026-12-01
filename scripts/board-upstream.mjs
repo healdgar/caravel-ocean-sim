@@ -724,6 +724,36 @@ function tradesOf(s){`,
     find: "const have=rows.reduce((n,r)=>n+r.qty,0);if(have<d&&have+Number.EPSILON*Math.max(have,d,value,old,commodityTownTotal(K,source))*32<d)",
     replace: "const have=rows.reduce((n,r)=>n+r.qty,0);if(have<d&&have+Number.EPSILON*Math.max(have,d,value,old,commodityTownTotal(K,source))*Math.max(4,commodityTownTerms(K,source)+1)*8<d)",
   },
+  {
+    why: "A building was as many openings as it has callings (a burgher house five: merchant, tailor, weaver, shoemaker and glover; a shop five), and a town's general callings (its carpenters, masons, coopers, carters, thatchers) one opening each whatever its size. A family founded in a town heard almost only of a burgher's or a shopkeeper's callings: Angra's 630 buildings offered 485 openings to a merchant and one to a carpenter, Lisbon's 5,011 offered 3,774 and one. Lisbon was founded with 1,490 merchants, 992 weavers and three masons, its few carpenters, thatchers, millers and cooks earning ten to forty times a weaver's living, and in its first year Angra lost nearly half its people to its villages and Lisbon a fifth. A building is one opening, its callings taking it in turn; and every village's worth of a town's homes (48, the houses a village is founded with) keeps a round of the general callings, as a village keeps its own. Its tillers and its cook stay as many as its fields and its inns keep.",
+    find: 'function locFeature(s){',
+    replace: `const TOWN_HOMES=new Set(['house','longhouse','burgher','cot']),TOWN_HOMES_ROUND=48; // a town's homes, and how many of them keep a round of its general callings
+const TOWN_CALLINGS=['carpenter','mason','cooper','potter','weaver','butcher','carter','thatcher','roper','bowyer','fletcher','salter','wheelwright','hunter']; // the general callings a town's homes keep, round by round
+function locFeature(s){`,
+  },
+  {
+    why: 'A building is one opening (the entry above).',
+    find: "for(const b of s.buildings||[])if(b.state!=='ruin'){const x=ARCH_TRADE[b.arch];if(x)t.push(...x);}",
+    replace: "const turn={};let homes=0;for(const b of s.buildings||[])if(b.state!=='ruin'){const x=ARCH_TRADE[b.arch];if(x){const k=turn[b.arch]=(turn[b.arch]||0)+1;t.push(x[k%x.length]);}if(TOWN_HOMES.has(b.arch))homes++;} // a building is one opening, its callings taking it in turn",
+  },
+  {
+    why: "A round of a town's general callings for every village's worth of its homes (the entry above).",
+    find: ":['carpenter','mason','cooper','potter','weaver','butcher','carter','thatcher','roper','bowyer','fletcher','salter','wheelwright','hunter','cook','ploughman','ploughman','herdsman']));",
+    replace: ":['carpenter','mason','cooper','potter','weaver','butcher','carter','thatcher','roper','bowyer','fletcher','salter','wheelwright','hunter','cook','ploughman','ploughman','herdsman']));if(!waysOf(s)&&s.kind!=='village')for(let k=Math.round(homes/TOWN_HOMES_ROUND)-1;k>0;k--)t.push(...TOWN_CALLINGS);",
+  },
+  {
+    why: "What a calling earns in a place is reckoned once a year, its earnings and unmet custom shared among the households that followed it then; a household that moved in afterwards was not counted among them till the next reckoning, nor one that left no longer counted. All year every broke weaver of a seat read the same 54 a head in a market town whose unmet custom would keep two of them, and went: a year after Angra was founded and lived, its seat still lost a household every other day, 1,798 people falling to 1,353. A household that takes its calling elsewhere shares the openings it read from the day it goes, and those it left share what it earned no longer.",
+    find: 'function familyMove(s,si,h,Ss){',
+    replace: `function jobMoved(s,o,tr,inc){ // a household takes its calling from s to o: counted among o's, and no longer among s's with what it earned, till the year's reckoning counts them again
+  if(!tr)return;const a=s._job&&s._job[tr];if(a&&a.n>0){a.n--;a.sum=Math.max(0,a.sum-Math.max(0,inc||0));}
+  if(o._job){const b=o._job[tr]||(o._job[tr]={sum:0,n:0,fill:1});b.n++;}}
+function familyMove(s,si,h,Ss){`,
+  },
+  {
+    why: 'Counted where it goes from the day it goes (the entry above).',
+    find: 'h._movedY=year();householdAccount(h).movingTo=best;',
+    replace: 'h._movedY=year();householdAccount(h).movingTo=best;jobMoved(s,o,h.tr,A&&A.assets._incY);',
+  },
 ]);
 
 // Staged upstream simulation changes ready to copy back into Castle and Commons' index.html and to promote into

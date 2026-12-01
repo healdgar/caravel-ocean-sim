@@ -3694,15 +3694,17 @@ function waterWork(s){const head=NEED.grain*GOODBASE.grain+NEED.fish*GOODBASE.fi
   return {share:clamp(all/Math.max(1,s.pop||0),0,0.6),boat:all>0?(fed/3+freight)/all:0};}
 function tradesOf(s){
   if(s._trades&&s._tradeT>day())return s._trades;const t=[];
-  for(const b of s.buildings||[])if(b.state!=='ruin'){const x=ARCH_TRADE[b.arch];if(x)t.push(...x);}
+  const turn={};let homes=0;for(const b of s.buildings||[])if(b.state!=='ruin'){const x=ARCH_TRADE[b.arch];if(x){const k=turn[b.arch]=(turn[b.arch]||0)+1;t.push(x[k%x.length]);}if(TOWN_HOMES.has(b.arch))homes++;} // a building is one opening, its callings taking it in turn
   for(let k=Math.round((s.res&&s.res.forest||0)/14);k>0;k--)t.push('woodcutter'); // the wood about the place wants axes
   if(s.quarry)t.push('quarryman','quarryman','mason'); // an open quarry wants hewers
   const role={fishing:['fisher','boatman'],port:['boatman','roper','fisher'],timber:['forester','carpenter','woodcutter'],mining:['miner','smith'],crossing:['carter','boatman']}[s.role];if(role&&!waysOf(s))t.push(...role,...role);
   if(waysOf(s))t.push(...waysOf(s).trades);else t.push(...(s.kind==='village'?['ploughman','ploughman','ploughman','ploughman','ploughman','herdsman','shepherd','thatcher','carpenter']
-    :['carpenter','mason','cooper','potter','weaver','butcher','carter','thatcher','roper','bowyer','fletcher','salter','wheelwright','hunter','cook','ploughman','ploughman','herdsman']));
+    :['carpenter','mason','cooper','potter','weaver','butcher','carter','thatcher','roper','bowyer','fletcher','salter','wheelwright','hunter','cook','ploughman','ploughman','herdsman']));if(!waysOf(s)&&s.kind!=='village')for(let k=Math.round(homes/TOWN_HOMES_ROUND)-1;k>0;k--)t.push(...TOWN_CALLINGS);
   if(!waysOf(s)){const w=waterWork(s); // the water about the place wants hands: heard of by a family weighing its openings as often as the water keeps folk here
     if(w.share>0){const p=1-Math.pow(1-w.share,1/OPENINGS_HEARD),n=Math.round(t.length*p/(1-p)),nb=Math.round(n*w.boat);for(let k=0;k<n;k++)t.push(k<nb?'boatman':'fisher');}}
   s._trades=t;s._tradeT=day()+360;return t;}
+const TOWN_HOMES=new Set(['house','longhouse','burgher','cot']),TOWN_HOMES_ROUND=48; // a town's homes, and how many of them keep a round of its general callings
+const TOWN_CALLINGS=['carpenter','mason','cooper','potter','weaver','butcher','carter','thatcher','roper','bowyer','fletcher','salter','wheelwright','hunter']; // the general callings a town's homes keep, round by round
 function locFeature(s){ // the lie of the land the family's first house stood in
   if(!s._locF){const m={ford:'ford',bridge:'bridge',harbor:'shore',mouth:'shore',fish:'shore',wood:'wood',clearing:'grove',hill:'hill',castle:'hill',marsh:'marsh',mine:'stone',valley:'stone',river:'brook',dam:'mill',field:'field',farm:'field'};
     let k=[];try{k=siteKeys(s,siteFeatures(s.pos.x,s.pos.z)).map(x=>m[x]).filter(Boolean);}catch(e){}
@@ -13685,7 +13687,7 @@ function tickStone(){ // closing demand: what remains to be built, for departing
 } // a road to be paved wants its setts
 const BEYOND_GOODS=['grain','wool','timber']; // what the country's estates yield their lords: the corn of its plains, the fleeces of its flocks, the timber of its forests
 function tickCountry(){ // the country beyond the board: the seat stands for a capital as many times the source's as the board's seat says, and the land laid out round it feeds and works for one; the rest of its country lies beyond the board's edge, and its estates' rents come to the seat's lord in kind, by the roads and rivers, as the seat's market wants them: enough that it holds half a year of what it buys (reprice: no glut, no dearth), never more in a day than the country's share of a week's want. The lord sells them there and spends what they fetch with the seat's crafts and servants (tickUpkeep, the houses' month): the capital lives on the country's rents, and no coin leaves the realm for its bread
-  const k=globalThis.FURLONG_OPTIONS?.board?.seat??1,s=W.capital;if(!(k>1)||W.prehistory||!s||!(s.pop>0)||s.siegeBy||closedToTrade(s))return;const lord=lordAcct(s),share=1-1/k;
+  const k=globalThis.FURLONG_OPTIONS?.board?.seat??1,s=W.capital;if(!(k>1)||!s||!(s.pop>0)||s.siegeBy||closedToTrade(s))return;const lord=lordAcct(s),share=1-1/k; // in the years a realm lives before play as in play: the seat is as large then, and as fed
   for(const g of BEYOND_GOODS){const E=s._dAvg&&s._dAvg[g]>0?s._dAvg[g]:s.pop*(g==='grain'?FOOD:NEED[g]||0)*30;if(!(E>0))continue;
     const q=Math.min(E*6-avail(s,g,price(s,g)),E*share*7/30);if(!(q>0))continue;
     s.stores[g]=(s.stores[g]||0)+q;offer(s,g,lord,q);if(g==='grain')lordGot(s,lord,q);}}
@@ -18131,6 +18133,9 @@ function tickHouseholds(){
       if((h.w||0)<cost)continue;const b=placeRural(s,site.x,site.z,site.kind==='farm'?'longhouse':'cot',h.id);if(!b)continue;buildWorks(s,cost,h,'farmstead');moveHome(b);life(h,site.kind==='farm'?'Built a farmstead out among the family fields, and moved there':site.kind==='wood'?'Built a hut at the edge of the wood':'Built a hut by the water');
       if(!s._farmNote&&!W.prehistory){s._farmNote=1;emit('trade',2,{x:b.x,z:b.z},`${folkName(h)} of ${s.name} builds ${site.kind==='farm'?'a farmstead out among his fields':site.kind==='wood'?'a hut at the edge of the wood':'a hut by the water'}, and moves his household there.`);}}
     s._poolLast=pool;s._poolCash=(s._poolCash||0)+pool;});} // what was spent with the crafts is theirs, paid out with the year's account
+function jobMoved(s,o,tr,inc){ // a household takes its calling from s to o: counted among o's, and no longer among s's with what it earned, till the year's reckoning counts them again
+  if(!tr)return;const a=s._job&&s._job[tr];if(a&&a.n>0){a.n--;a.sum=Math.max(0,a.sum-Math.max(0,inc||0));}
+  if(o._job){const b=o._job[tr]||(o._job[tr]={sum:0,n:0,fill:1});b.n++;}}
 function familyMove(s,si,h,Ss){ // a family goes where it would do better, if the road is worth it: its own year's earnings here (the trade's, until it has a record) against its trade's living there (#23: the trade's average here, so a family earning nothing in a busy trade never thought of leaving)
   if(h.role||h.outlawCampId||institutionalJobHeld(h)||(h._movedY||-99)>year()-5||s.siegeBy)return false;const mem=hhMembers(s,h);if(!mem.length||mem.some(p=>p.outlawCampId))return false;
       const kin=[...new Set([...kinOf(h),...(h.sp?kinOf(h.sp):[])])],skip=new Set(mem);
@@ -18139,7 +18144,7 @@ function familyMove(s,si,h,Ss){ // a family goes where it would do better, if th
         if(roots===undefined)roots=foodYr()*((s.furl||[]).filter(f=>f.own===h.id).length*0.8+(h.herd?BEASTS.reduce((t2,k)=>t2+(h.herd[k]||0)*LU[k],0):0)*0.4+(h.bh&&h.bh.ownerId===h.id?2:0)+0.5); // the family's roots are the same for every destination it considers
         const there=tradeIncome(o,h.tr)+amenity(o,h,mem)+living(o)+kinNear(o,kin,skip)-lotRentAt(o,o.pos.x,o.pos.z)*2-(o.hunger||0)*foodYr()*4,cost=(d/1000*0.4+2)*mem.length/5*foodYr()*0.3+roots/5,g2=there-here-cost; // its trade there, the rent of a modest house, against the road and the cost of setting up anew
         if(g2>bg){bg=g2;best=j;}}
-      if(!(best>=0&&frand()<clamp(bg/Math.max(1,Math.abs(here))*0.25,0,0.25)))return false;{const o=Ss[best];h._movedY=year();householdAccount(h).movingTo=best;
+      if(!(best>=0&&frand()<clamp(bg/Math.max(1,Math.abs(here))*0.25,0,0.25)))return false;{const o=Ss[best];h._movedY=year();householdAccount(h).movingTo=best;jobMoved(s,o,h.tr,A&&A.assets._incY);
         for(const p of mem){const i=s.folk.indexOf(p);if(i>=0)removeAt(s,i);journey(p,si,best,'migrant');life(p,`Moved with the household from ${s.name} to ${o.name}`);}
         s.pop=Math.max(5,s.pop-mem.length);o.pop+=mem.length;s.migOut=(s.migOut||0)+mem.length;o.migIn=(o.migIn||0)+mem.length;
         if(!W.prehistory&&frand()<0.08)emit('trade',2,s.pos,`The ${famName(h)||folkName(h)} household leaves ${s.name} for ${o.name}, where a ${h.tr||'labouring man'} can do better.`);}return true;}

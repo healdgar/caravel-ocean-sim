@@ -109,7 +109,7 @@ export const BOARD_TUNING = Object.freeze([
     find: 'function tickShips(){',
     replace: `const BEYOND_GOODS=['grain','wool','timber']; // what the country's estates yield their lords: the corn of its plains, the fleeces of its flocks, the timber of its forests
 function tickCountry(){ // the country beyond the board: the seat stands for a capital as many times the source's as the board's seat says, and the land laid out round it feeds and works for one; the rest of its country lies beyond the board's edge, and its estates' rents come to the seat's lord in kind, by the roads and rivers, as the seat's market wants them: enough that it holds half a year of what it buys (reprice: no glut, no dearth), never more in a day than the country's share of a week's want. The lord sells them there and spends what they fetch with the seat's crafts and servants (tickUpkeep, the houses' month): the capital lives on the country's rents, and no coin leaves the realm for its bread
-  const k=${BOARD}?.seat??1,s=W.capital;if(!(k>1)||W.prehistory||!s||!(s.pop>0)||s.siegeBy||closedToTrade(s))return;const lord=lordAcct(s),share=1-1/k;
+  const k=${BOARD}?.seat??1,s=W.capital;if(!(k>1)||!s||!(s.pop>0)||s.siegeBy||closedToTrade(s))return;const lord=lordAcct(s),share=1-1/k; // in the years a realm lives before play as in play: the seat is as large then, and as fed
   for(const g of BEYOND_GOODS){const E=s._dAvg&&s._dAvg[g]>0?s._dAvg[g]:s.pop*(g==='grain'?FOOD:NEED[g]||0)*30;if(!(E>0))continue;
     const q=Math.min(E*6-avail(s,g,price(s,g)),E*share*7/30);if(!(q>0))continue;
     s.stores[g]=(s.stores[g]||0)+q;offer(s,g,lord,q);if(g==='grain')lordGot(s,lord,q);}}

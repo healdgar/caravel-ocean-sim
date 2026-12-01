@@ -413,7 +413,8 @@ test('Lisbon\'s whole founded world is frozen beside its board, by the program t
   // Its seat's watch is in the record by name: more men than the port has posts.
   const kept = baked.board.places[0].watch;
   assert.ok(kept.garrison > 500 && kept.men.length === 96 && new Set(kept.men.map((one) => one.id)).size === 96, `a watch of ${kept.garrison}, ${kept.men.length} named`);
-  assert.equal(holds.buildings, baked.board.buildings.count);
+  // Every building the board stands, and in a lived world those its years pulled down, which the board leaves out.
+  assert.ok(holds.buildings >= baked.board.buildings.count && holds.buildings <= baked.board.buildings.count * 1.05, `${holds.buildings} kept, ${baked.board.buildings.count} standing`);
   assert.ok(holds.houses >= 4 && holds.fields > 1500 && holds.roads >= 4 && holds.trees > 1000, JSON.stringify(holds));
   for (const key of ['armies', 'ships', 'caravans', 'abbeys', 'churchBodies', 'projects', 'tracks', 'fences']) assert.ok(Number.isInteger(holds[key]), `it counts its ${key}`);
   // And the page is given the world and the program that lives it, fetched when wanted and never embedded.
