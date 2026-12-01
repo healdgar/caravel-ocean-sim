@@ -3,6 +3,7 @@
 // built from the canonical boat-part system (ship-mesh, ship-part-taxonomy, part-assembly, ship-fracture,
 // ship-collider) with real oak/canvas PBR optics and full cannon destructibility.
 import { FRAME_WGSL, ATMO_CORE_WGSL, CASCADES, HULL_HOLE_LIMIT, HULL_CRATER_LIMIT } from './wgsl/common.js';
+import { RAIN_WEATHER_STUB } from './wgsl/celestial.js';
 import { SKY_RENDER_FUNCS } from './wgsl/sky.js';
 import { RAIN_SURFACE_WGSL } from './wgsl/rain-surface.js';
 import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './wgsl/shadows.js';
@@ -182,6 +183,360 @@ function tradeVesselSeparationAsks(vessels, sepBlend) {
     }
   }
   return s;
+}
+
+// Zero-allocation 2D spatial hash grid for O(N) COLREG & river-channel peer avoidance in stepTradeVesselAutopilot.
+// Cell size 128 m guarantees the 3x3 neighborhood covers max COLREG safeR (~125 m for two 32 m carracks) and river spacing (48 m).
+const TV_PEER_CELL_M = 128;
+const tvPeerGridScratch = {
+  capacity: 0, slots: 0, count: 0, cell: TV_PEER_CELL_M,
+  items: null, next: null,
+  slotX: null, slotZ: null, slotHead: null,
+};
+
+function tvPeerReserve(count) {
+  const g = tvPeerGridScratch;
+  if (g.slotHead && count <= g.capacity) return g;
+  const capacity = Math.max(MAX_TRADE_VESSELS + 16, count * 2);
+  let slots = 256;
+  while (slots < capacity * 3) slots *= 2;
+  g.capacity = capacity;
+  g.slots = slots;
+  g.next = new Int32Array(capacity);
+  g.slotX = new Int32Array(slots);
+  g.slotZ = new Int32Array(slots);
+  g.slotHead = new Int32Array(slots);
+  return g;
+}
+
+function tvPeerSlot(g, cx, cz, claim) {
+  const mask = g.slots - 1, head = g.slotHead, sx = g.slotX, sz = g.slotZ;
+  let at = (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & mask;
+  while (head[at] !== -2) {
+    if (sx[at] === cx && sz[at] === cz) return at;
+    at = (at + 1) & mask;
+  }
+  if (!claim) return -1;
+  sx[at] = cx;
+  sz[at] = cz;
+  head[at] = -1;
+  return at;
+}
+
+function buildPeerSpatialGrid(peerTargets) {
+  const n = peerTargets.length;
+  const g = tvPeerReserve(n);
+  g.items = peerTargets;
+  g.count = n;
+  g.slotHead.fill(-2);
+  const invCell = 1 / g.cell;
+  for (let i = n - 1; i >= 0; i--) {
+    const other = peerTargets[i];
+    if (!other || other.damage?.sunk) continue;
+    const ox = other.x, oz = other.z;
+    if (!Number.isFinite(ox) || !Number.isFinite(oz)) continue;
+    const cx = Math.floor(ox * invCell) | 0;
+    const cz = Math.floor(oz * invCell) | 0;
+    const at = tvPeerSlot(g, cx, cz, true);
+    g.next[i] = g.slotHead[at];
+    g.slotHead[at] = i;
+  }
+  return g;
+}
+
+// Reusable scratch containers for assignHarborBerthsAndQueue & stepTradeVesselAutopilot (zero per-frame GC churn).
+const tvBerthScratch = {
+  berthByKey: new Map(),
+  berthList: [],
+  occupiedKeys: new Map(),
+  berthHolders: [],
+  displacedHolders: [],
+  waiting: [],
+};
+const tvBargeCurScratch = { segIdx: 1, u: 0, segLen: 1, cx: 0, cz: 0, tx: 0, tz: -1, snx: 1, snz: 0, hw: 3.5, wy: 0, vx: 0, vz: 0, seaMouth: false, estuaryT: 0, dyAlong: 0 };
+const tvBargeLookScratch = { segIdx: 1, u: 0, segLen: 1, cx: 0, cz: 0, tx: 0, tz: -1, snx: 1, snz: 0, hw: 3.5, wy: 0, vx: 0, vz: 0, seaMouth: false, estuaryT: 0, dyAlong: 0 };
+const tvRiverFlowScratch = { wy: 0, hw: 3.5, depth: 1.2, vx: 0, vz: 0, estuaryT: 0, dist: 0 };
+const tvPolarScratch = {
+  windSpeed: 0, offWindRad: Math.PI * 0.5, beta: 0, upwindAngle: 0,
+  inNoGoZone: false, targetSpeed: 0, targetSailSet: 1, heel: 0, leewayRad: 0,
+  leewayDir: [0, 0], windTo: [0, 0],
+};
+const tvPolarOptsScratch = { storm: false, sailSet: 1.0, out: tvPolarScratch };
+const tvAvoidScratch = { avoidTurn: 0, targetSpeedCap: Infinity, passingUrgency: 0, speedMul: 1.0 };
+
+function tvApplyRiverPeerAvoid(other, routeId, aiX, aiZ, worldOffsetX, worldOffsetZ, tx, tz, length, localHalfWidth, minFollowM, stopDistM, acc) {
+  if (!other || other.id === routeId) return;
+  const oxOther = (other.x ?? 0) - worldOffsetX;
+  const ozOther = (other.z ?? 0) - worldOffsetZ;
+  const dxO = oxOther - aiX, dzO = ozOther - aiZ;
+  const sepSq = dxO * dxO + dzO * dzO;
+  if (sepSq > 48 * 48 || sepSq < 1e-6) return;
+  const sep = Math.sqrt(sepSq);
+  const fwd = dxO * tx + dzO * tz;
+  const lat = Math.abs(-dxO * tz + dzO * tx);
+  if (lat > Math.max(7.5, localHalfWidth * 1.15)) return;
+  const obx = Math.sin(other.yaw ?? 0), obz = -Math.cos(other.yaw ?? 0);
+  const sameHeading = tx * obx + tz * obz;
+  if (sameHeading > 0.35) {
+    if (fwd > 0.5 && sep < stopDistM + 20.0) {
+      acc.speedMul = Math.min(acc.speedMul, sep <= stopDistM ? 0.0 : Math.max(0.0, (sep - stopDistM) / 20.0));
+    } else if (fwd < -1.5 && sep < minFollowM * 0.85) {
+      acc.speedMul = Math.max(acc.speedMul, 1.18);
+    }
+  } else if (fwd > -length) {
+    acc.passingUrgency = Math.max(acc.passingUrgency, 1 - sep / 48);
+  }
+}
+
+function tvApplySeaColregAvoid(other, routeId, aiX, aiZ, worldOffsetX, worldOffsetZ, bx, bz, rx, rz, myVx, myVz, length, beam, avoidGain, acc) {
+  if (!other || other.id === routeId || other.damage?.sunk) return;
+  const ox = (other.x ?? 0) - worldOffsetX;
+  const oz = (other.z ?? 0) - worldOffsetZ;
+  const dx = ox - aiX, dz = oz - aiZ;
+  const otherLen = other.length ?? 16;
+  const safeR = Math.max(48, (length + otherLen) * 1.95);
+  const sepSq = dx * dx + dz * dz;
+  if (sepSq >= safeR * safeR || sepSq <= 0.0625) return;
+  const sep = Math.sqrt(sepSq);
+  const otherBeam = other.beam ?? 4.8;
+  const stopR = Math.max(24, (length + otherLen) * 0.92);
+  const hardR = Math.max(18, (length + otherLen) * 0.65);
+  const fwd = dx * bx + dz * bz;
+  const stbd = dx * rx + dz * rz;
+  const oSpd = Number.isFinite(other.speed) ? other.speed : 0;
+  const ovx = Number.isFinite(other.vx) ? other.vx : Math.sin(other.yaw ?? 0) * oSpd;
+  const ovz = Number.isFinite(other.vz) ? other.vz : -Math.cos(other.yaw ?? 0) * oSpd;
+  const rvx = myVx - ovx, rvz = myVz - ovz;
+  const rv2 = rvx * rvx + rvz * rvz;
+  const tCpa = rv2 > 1e-4 ? Math.max(0, Math.min(14, (dx * rvx + dz * rvz) / rv2)) : 0;
+  const cpaSep = Math.hypot(dx - rvx * tCpa, dz - rvz * tCpa);
+  const closing = (dx * rvx + dz * rvz) > 0.15;
+  if (fwd > -length * 0.45 || sep < hardR) {
+    const urgency = Math.max(1 - sep / safeR, closing ? Math.max(0, 1 - cpaSep / (safeR * 0.7)) : 0);
+    // COLREG starboard-passing rule: head-on or starboard-bow conflict turns to starboard (+),
+    // port-bow obstacle turns starboard (+) unless closely abeam to starboard where port clears faster.
+    let turnDir;
+    if (Math.abs(stbd) < (beam + otherBeam) * 0.9) {
+      turnDir = 1; // head-on: both alter course to starboard (pass port-to-port)
+    } else {
+      turnDir = stbd > 0 ? -1 : 1; // steer away from occupied side
+    }
+    acc.avoidTurn += turnDir * (0.92 * urgency * avoidGain);
+    if (fwd > 0 && Math.abs(stbd) < (beam + otherBeam) * 1.65) {
+      if (sep <= stopR) {
+        acc.targetSpeedCap = 0;
+      } else if (sep < stopR + 24) {
+        acc.targetSpeedCap = Math.min(acc.targetSpeedCap, ((sep - stopR) / 24) * 1.6);
+      }
+    } else if (sep < hardR && fwd > -length * 0.2) {
+      acc.targetSpeedCap = Math.min(acc.targetSpeedCap, 0.35);
+    }
+  }
+}
+
+/**
+ * Spatial-grid-indexed river reach channel sampler (`CELL = 64 m`, flat open-addressing hash table).
+ * Matches exact closest-ratio segment semantics in O(1) cell lookups with zero per-query allocations when `out` is passed.
+ */
+export function buildReachChannelSampler(reaches) {
+  const valid = Array.isArray(reaches)
+    ? reaches.filter((r) => Array.isArray(r?.points) && r.points.length >= 2)
+    : [];
+  if (!valid.length) return null;
+
+  let segCount = 0;
+  for (let ri = 0; ri < valid.length; ri++) segCount += valid[ri].points.length - 1;
+  if (segCount <= 0) return null;
+
+  const ax = new Float64Array(segCount);
+  const az = new Float64Array(segCount);
+  const dxArr = new Float64Array(segCount);
+  const dzArr = new Float64Array(segCount);
+  const lenSqArr = new Float64Array(segCount);
+  const hwA = new Float32Array(segCount);
+  const dHw = new Float32Array(segCount);
+  const wyA = new Float32Array(segCount);
+  const dWy = new Float32Array(segCount);
+  const depthA = new Float32Array(segCount);
+  const dDepth = new Float32Array(segCount);
+  const vxA = new Float32Array(segCount);
+  const dVx = new Float32Array(segCount);
+  const vzA = new Float32Array(segCount);
+  const dVz = new Float32Array(segCount);
+  const estA = new Float32Array(segCount);
+  const dEst = new Float32Array(segCount);
+
+  const CELL = 64;
+  const INV_CELL = 1 / CELL;
+  const cellMap = new Map();
+  const globalSegs = [];
+  let si = 0;
+
+  for (let ri = 0; ri < valid.length; ri++) {
+    const pts = valid[ri].points;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      const x0 = a[0], z0 = a[1], x1 = b[0], z1 = b[1];
+      const ddx = x1 - x0, ddz = z1 - z0;
+      const h0 = a[2] ?? 3.5, h1 = b[2] ?? 3.5;
+      const y0 = a[3] ?? 0, y1 = b[3] ?? 0;
+      const dp0 = a[4] ?? 1.2, dp1 = b[4] ?? 1.2;
+      const vx0 = a[5] ?? 0, vx1 = b[5] ?? 0;
+      const vz0 = a[6] ?? 0, vz1 = b[6] ?? 0;
+      const hasEst = Number.isFinite(a[8]) && Number.isFinite(b[8]);
+      const e0 = hasEst ? a[8] : 0, e1 = hasEst ? b[8] : 0;
+
+      ax[si] = x0;
+      az[si] = z0;
+      dxArr[si] = ddx;
+      dzArr[si] = ddz;
+      lenSqArr[si] = ddx * ddx + ddz * ddz;
+      hwA[si] = h0;
+      dHw[si] = h1 - h0;
+      wyA[si] = y0;
+      dWy[si] = y1 - y0;
+      depthA[si] = dp0;
+      dDepth[si] = dp1 - dp0;
+      vxA[si] = vx0;
+      dVx[si] = vx1 - vx0;
+      vzA[si] = vz0;
+      dVz[si] = vz1 - vz0;
+      estA[si] = e0;
+      dEst[si] = e1 - e0;
+
+      const maxHw = Math.max(0.5, h0, h1);
+      const pad = maxHw * 0.92 + 0.05;
+      const cx0 = Math.floor((Math.min(x0, x1) - pad) * INV_CELL) | 0;
+      const cx1 = Math.floor((Math.max(x0, x1) + pad) * INV_CELL) | 0;
+      const cz0 = Math.floor((Math.min(z0, z1) - pad) * INV_CELL) | 0;
+      const cz1 = Math.floor((Math.max(z0, z1) + pad) * INV_CELL) | 0;
+      const spanCells = (cx1 - cx0 + 1) * (cz1 - cz0 + 1);
+      if (spanCells > 1024 || !Number.isFinite(spanCells)) {
+        globalSegs.push(si);
+      } else {
+        for (let cz = cz0; cz <= cz1; cz++) {
+          for (let cx = cx0; cx <= cx1; cx++) {
+            const key = `${cx},${cz}`;
+            let bucket = cellMap.get(key);
+            if (!bucket) {
+              bucket = { cx, cz, segs: [] };
+              cellMap.set(key, bucket);
+            }
+            bucket.segs.push(si);
+          }
+        }
+      }
+      si++;
+    }
+  }
+
+  let tableSize = 64;
+  while (tableSize < cellMap.size * 2 + 8) tableSize *= 2;
+  const tableMask = tableSize - 1;
+  const tableX = new Int32Array(tableSize);
+  const tableZ = new Int32Array(tableSize);
+  const tableStart = new Int32Array(tableSize);
+  const tableEnd = new Int32Array(tableSize);
+  tableStart.fill(-1);
+
+  let totalEntries = 0;
+  for (const bucket of cellMap.values()) totalEntries += bucket.segs.length;
+  const cellSegs = new Int32Array(totalEntries);
+  let cursor = 0;
+  for (const bucket of cellMap.values()) {
+    const cx = bucket.cx | 0, cz = bucket.cz | 0;
+    let at = (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & tableMask;
+    while (tableStart[at] !== -1) at = (at + 1) & tableMask;
+    tableX[at] = cx;
+    tableZ[at] = cz;
+    tableStart[at] = cursor;
+    const segs = bucket.segs;
+    for (let k = 0; k < segs.length; k++) cellSegs[cursor++] = segs[k];
+    tableEnd[at] = cursor;
+  }
+  const globalSegArr = globalSegs.length ? Int32Array.from(globalSegs) : null;
+
+  const sampler = (wx, wz, out = null) => {
+    const cx = Math.floor(wx * INV_CELL) | 0;
+    const cz = Math.floor(wz * INV_CELL) | 0;
+    let at = (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & tableMask;
+    let start = -1, end = -1;
+    while (tableStart[at] !== -1) {
+      if (tableX[at] === cx && tableZ[at] === cz) {
+        start = tableStart[at];
+        end = tableEnd[at];
+        break;
+      }
+      at = (at + 1) & tableMask;
+    }
+    if (start < 0 && !globalSegArr) return null;
+
+    let bestRatio = Infinity;
+    let bestSeg = -1;
+    let bestU = 0;
+    let bestHw = 3.5;
+    let bestDist = 0;
+
+    for (let k = start; k < end; k++) {
+      const s = cellSegs[k];
+      const x0 = ax[s], z0 = az[s], ddx = dxArr[s], ddz = dzArr[s], lsq = lenSqArr[s];
+      let u = lsq > 1e-6 ? ((wx - x0) * ddx + (wz - z0) * ddz) / lsq : 0;
+      if (u < 0) u = 0; else if (u > 1) u = 1;
+      const px = x0 + ddx * u, pz = z0 + ddz * u;
+      const dist = Math.hypot(wx - px, wz - pz);
+      const hw = Math.max(0.5, hwA[s] + dHw[s] * u);
+      if (dist > hw * 0.92) continue;
+      const ratio = dist / hw;
+      if (ratio < bestRatio) {
+        bestRatio = ratio;
+        bestSeg = s;
+        bestU = u;
+        bestHw = hw;
+        bestDist = dist;
+      }
+    }
+
+    if (globalSegArr) {
+      for (let k = 0; k < globalSegArr.length; k++) {
+        const s = globalSegArr[k];
+        const x0 = ax[s], z0 = az[s], ddx = dxArr[s], ddz = dzArr[s], lsq = lenSqArr[s];
+        let u = lsq > 1e-6 ? ((wx - x0) * ddx + (wz - z0) * ddz) / lsq : 0;
+        if (u < 0) u = 0; else if (u > 1) u = 1;
+        const px = x0 + ddx * u, pz = z0 + ddz * u;
+        const dist = Math.hypot(wx - px, wz - pz);
+        const hw = Math.max(0.5, hwA[s] + dHw[s] * u);
+        if (dist > hw * 0.92) continue;
+        const ratio = dist / hw;
+        if (ratio < bestRatio) {
+          bestRatio = ratio;
+          bestSeg = s;
+          bestU = u;
+          bestHw = hw;
+          bestDist = dist;
+        }
+      }
+    }
+
+    if (bestSeg < 0) return null;
+    const wy = wyA[bestSeg] + dWy[bestSeg] * bestU;
+    const depth = Math.max(0.45, depthA[bestSeg] + dDepth[bestSeg] * bestU);
+    const vx = vxA[bestSeg] + dVx[bestSeg] * bestU;
+    const vz = vzA[bestSeg] + dVz[bestSeg] * bestU;
+    const estuaryT = estA[bestSeg] + dEst[bestSeg] * bestU;
+    if (out) {
+      out.wy = wy;
+      out.hw = bestHw;
+      out.depth = depth;
+      out.vx = vx;
+      out.vz = vz;
+      out.estuaryT = estuaryT;
+      out.dist = bestDist;
+      return out;
+    }
+    return { wy, hw: bestHw, depth, vx, vz, estuaryT, dist: bestDist };
+  };
+  sampler._acceptsOut = true;
+  return sampler;
 }
 
 const TV_HULL_FLOOD_WORDS = 4 * (2 + 2 * HULL_HOLE_LIMIT);
@@ -613,7 +968,7 @@ function probeDeckPlankY(verts, targetX, targetZ, radX, radZ, fallbackY, maxY = 
     const rx = radX * mul, rz = radZ * mul;
     for (let i = 0; i < verts.length; i += 9) {
       if (Math.floor(verts[i + 6]) !== 0) continue;
-      if (verts[i + 4] < 0.72) continue;
+      if (Math.abs(verts[i + 4]) < 0.72) continue;
       const x = verts[i], y = verts[i + 1], z = verts[i + 2];
       if (y > maxY) continue;
       if (Math.abs(x - targetX) <= rx && Math.abs(z - targetZ) <= rz && y > best) {
@@ -623,6 +978,45 @@ function probeDeckPlankY(verts, targetX, targetZ, radX, radZ, fallbackY, maxY = 
     if (Number.isFinite(best)) return best;
   }
   return fallbackY;
+}
+
+// Exact vertical barycentric raycast onto horizontal deck plank triangles (mat === 0, |ny| >= 0.72) at (targetX, targetZ).
+// Accepts both +Y and inverted -Y plank normals (e.g. Niña's `deck.quarter.planks`) and never snags adjacent higher decks.
+function raycastDeckPlankY(verts, inds, targetX, targetZ, fallbackY, maxY = Infinity) {
+  if (!inds || inds.length < 3) {
+    return probeDeckPlankY(verts, targetX, targetZ, 0.35, 0.45, fallbackY, maxY);
+  }
+  let best = -Infinity;
+  for (let t = 0; t + 2 < inds.length; t += 3) {
+    const i0 = inds[t] * 9, i1 = inds[t + 1] * 9, i2 = inds[t + 2] * 9;
+    if (Math.floor(verts[i0 + 6]) !== 0) continue;
+    const nyAvg = (verts[i0 + 4] + verts[i1 + 4] + verts[i2 + 4]) / 3;
+    if (Math.abs(nyAvg) < 0.72) continue;
+    const ax = verts[i0], ay = verts[i0 + 1], az = verts[i0 + 2];
+    const bx = verts[i1], by = verts[i1 + 1], bz = verts[i1 + 2];
+    const cx = verts[i2], cy = verts[i2 + 1], cz = verts[i2 + 2];
+    if (ax < targetX && bx < targetX && cx < targetX) continue;
+    if (ax > targetX && bx > targetX && cx > targetX) continue;
+    if (az < targetZ && bz < targetZ && cz < targetZ) continue;
+    if (az > targetZ && bz > targetZ && cz > targetZ) continue;
+    const v0x = cx - ax, v0z = cz - az;
+    const v1x = bx - ax, v1z = bz - az;
+    const denom = v0x * v0x * (v1x * v1x + v1z * v1z) + v0z * v0z * (v1x * v1x + v1z * v1z) - (v0x * v1x + v0z * v1z) * (v0x * v1x + v0z * v1z);
+    if (Math.abs(denom) < 1e-10) continue;
+    const d00 = v0x * v0x + v0z * v0z;
+    const d01 = v0x * v1x + v0z * v1z;
+    const d11 = v1x * v1x + v1z * v1z;
+    const v2x = targetX - ax, v2z = targetZ - az;
+    const d20 = v2x * v0x + v2z * v0z;
+    const d21 = v2x * v1x + v2z * v1z;
+    const u = (d11 * d20 - d01 * d21) / denom;
+    const w = (d00 * d21 - d01 * d20) / denom;
+    if (u >= -1e-4 && w >= -1e-4 && u + w <= 1.0001) {
+      const hy = (1 - u - w) * ay + w * by + u * cy;
+      if (hy <= maxY && hy > best) best = hy;
+    }
+  }
+  return Number.isFinite(best) ? best : probeDeckPlankY(verts, targetX, targetZ, 0.35, 0.45, fallbackY, maxY);
 }
 
 function appendDeckStowedCargo9(verts, inds, origin, designScale, countScale = 1) {
@@ -691,16 +1085,16 @@ function appendDeckFixtures(verts, inds, groups, spec, scaleSpec, model) {
   const isBarque = spec.index === 6;
   const waistMaxY = waistDeckY + 0.30;
 
-  const cargoX = isBarque ? -0.24 : isCaravel ? 0.20 : 0.22;
-  const cargoZ = isBarque ? -0.35 : isCaravel ? 0.42 : -1.72;
-  const cargoY = probeDeckPlankY(verts, cargoX, cargoZ, 0.55, 0.65, waistDeckY, waistMaxY);
+  const cargoX = isBarque ? -0.58 : isCaravel ? 0.20 : 0.22;
+  const cargoZ = isBarque ? 0.85 : isCaravel ? 0.42 : -1.72;
+  const cargoY = raycastDeckPlankY(verts, inds, cargoX, cargoZ, waistDeckY, waistMaxY);
   addGroup('cargo.deck', 'hull', () => {
     appendDeckStowedCargo9(verts, inds, [cargoX, cargoY, cargoZ], designScale, isLarge || isMedium ? 2 : 1);
   });
 }
 
 // Pure deck-crew station metadata (zero mesh triangles) driving both GPU-skinned crew-skeleton humans and locate() inspection.
-export function buildTradeDeckStations(verts, spec, scaleSpec, model) {
+export function buildTradeDeckStations(verts, spec, scaleSpec, model, inds = null) {
   const designScale = archetypeDesignScale(spec, model);
   const deckStations = [];
   const recordStation = (station, role, poseKind, originDesign, yaw, oarPhaseOffset = 0, extra = null) => {
@@ -771,17 +1165,17 @@ export function buildTradeDeckStations(verts, spec, scaleSpec, model) {
   let foreDeckY = 0.95, bestForeY = -Infinity, foreZ = -2.3;
   let waistDeckY = 0.72, bestWaistY = -Infinity;
   for (let i = 0; i < verts.length; i += 9) {
-    if (Math.floor(verts[i + 6]) !== 0 || verts[i + 4] < 0.72) continue;
+    if (Math.floor(verts[i + 6]) !== 0 || Math.abs(verts[i + 4]) < 0.72) continue;
     const x = verts[i], y = verts[i + 1], z = verts[i + 2];
-    if (Math.abs(x) < 0.75 && z > 1.8 && z < 4.35 && y > bestSternY) {
+    if (Math.abs(x) < 0.75 && z > 2.4 && z < 4.5 && y > bestSternY) {
       bestSternY = y;
       sternDeckY = y;
       deckMaxZ = z;
     }
-    if (Math.abs(x) < 0.6 && z < -1.0 && z > -4.6 && y > bestForeY) {
+    if (Math.abs(x) < 0.6 && z < -1.0 && z > -4.8 && y > bestForeY) {
       bestForeY = y;
       foreDeckY = y;
-      foreZ = Math.max(-4.35, Math.min(-2.1, z + 0.35));
+      foreZ = Math.max(-4.65, Math.min(-2.1, z + 0.35));
     }
     if (Math.abs(x) < 1.05 && z > -2.2 && z < 1.1 && y < 1.16 && y > bestWaistY) {
       bestWaistY = y;
@@ -792,47 +1186,67 @@ export function buildTradeDeckStations(verts, spec, scaleSpec, model) {
   const isMedium = spec.index === 0 || spec.index === 1;
   const isCaravel = spec.index === 5;
   const isBarque = spec.index === 6;
-  const waistMaxY = waistDeckY + 0.30;
-  const sternMaxY = sternDeckY + 0.25;
-  const helmZ = Math.min(4.2, Math.max(2.4, deckMaxZ - 0.35));
-  const helmX = -0.22;
+  const deckYAt = (x, z, fallback, maxY = Infinity) => raycastDeckPlankY(verts, inds, x, z, fallback, maxY);
 
   if (isBarque) {
-    const captOrig = [helmX, probeDeckPlankY(verts, helmX, helmZ, 0.45, 0.55, sternDeckY, sternMaxY), helmZ];
-    recordStation('captain', 'captain', 'helm', captOrig, Math.PI - 0.14, 0);
-  } else {
-    const captX = 0.34;
-    const captZ = Math.max(2.35, Math.min(3.35, helmZ - 0.55));
-    const captY = probeDeckPlankY(verts, captX, captZ, 0.5, 0.6, sternDeckY, sternMaxY);
-    recordStation('captain', 'captain', 'brace', [captX, captY, captZ], 2.82, 0);
+    // Harbor Barque (10.6 x 3.3 m): captain stands atop open quarterdeck (never buried under deck.quarter.planks),
+    // merchant on port fore-waist clear of midships mast/cargo/lateen sail, and bow hand clear of hatch & bitts.
+    const captX = -0.22, captZ = 3.85;
+    recordStation('captain', 'captain', 'helm', [captX, deckYAt(captX, captZ, sternDeckY), captZ], Math.PI - 0.14, 0);
 
-    const helmY = probeDeckPlankY(verts, helmX, helmZ, 0.45, 0.55, sternDeckY, sternMaxY);
-    recordStation('crew:0', 'pilot', 'helm', [helmX, helmY, helmZ], Math.PI - 0.12, 0);
+    const merchX = -0.55, merchZ = -1.25;
+    recordStation('merchant', 'merchant', 'merchant', [merchX, deckYAt(merchX, merchZ, waistDeckY, waistDeckY + 0.30), merchZ], 2.35, 0);
+
+    const lookX = -0.26, lookZ = -4.12;
+    recordStation('crew:0', 'crew', 'idle', [lookX, deckYAt(lookX, lookZ, foreDeckY, foreDeckY + 0.30), lookZ], Math.PI - 0.08, 0);
+    return deckStations;
   }
 
-  const merchX = isBarque ? 0.28 : isCaravel ? 0.38 : 0.44;
-  const merchZ = isBarque ? 0.45 : isCaravel ? 1.12 : -1.04;
-  const merchY = probeDeckPlankY(verts, merchX, merchZ, 0.55, 0.65, waistDeckY, waistMaxY);
-  recordStation('merchant', 'merchant', 'merchant', [merchX, merchY, merchZ], 2.35, 0);
+  if (isCaravel) {
+    // Lateen Caravel (16.2 x 4.9 m): captain & pilot stand atop open quarterdeck (clear of mizzen mast & +X sails),
+    // merchant on port waist clear of starboard stairs & cargo, bow lookout clear of hatch & fore bitts.
+    const captX = -0.45, captZ = 3.45;
+    recordStation('captain', 'captain', 'brace', [captX, deckYAt(captX, captZ, sternDeckY), captZ], 2.82, 0);
 
-  const lookX = 0.22;
-  const lookY = probeDeckPlankY(verts, lookX, foreZ, 0.5, 0.6, foreDeckY, foreDeckY + 0.30);
-  recordStation(isBarque ? 'crew:0' : 'crew:1', 'crew', 'idle', [lookX, lookY, foreZ], Math.PI - 0.08, 0);
+    const helmX = -0.48, helmZ = 4.18;
+    recordStation('crew:0', 'pilot', 'helm', [helmX, deckYAt(helmX, helmZ, sternDeckY), helmZ], Math.PI - 0.12, 0);
+
+    const merchX = -0.62, merchZ = 0.85;
+    recordStation('merchant', 'merchant', 'merchant', [merchX, deckYAt(merchX, merchZ, waistDeckY, waistDeckY + 0.30), merchZ], 2.35, 0);
+
+    const lookX = -0.36, lookZ = -4.15;
+    recordStation('crew:1', 'crew', 'idle', [lookX, deckYAt(lookX, lookZ, foreDeckY, foreDeckY + 0.30), lookZ], Math.PI - 0.08, 0);
+    return deckStations;
+  }
+
+  // Cog (pinta: Arch 0, 1) & Carrack (santa-maria: Arch 2, 3): every station raycasted onto its exact open deck,
+  // stepped cleanly outboard of hatches/coamings, forecastle/quarterdeck bulkheads, stairs, and masts.
+  const captX = 0.42, captZ = isLarge ? 3.05 : 3.35;
+  recordStation('captain', 'captain', 'brace', [captX, deckYAt(captX, captZ, sternDeckY), captZ], 2.82, 0);
+
+  const helmX = isLarge ? -0.35 : -0.28, helmZ = isLarge ? 3.92 : 4.25;
+  recordStation('crew:0', 'pilot', 'helm', [helmX, deckYAt(helmX, helmZ, sternDeckY), helmZ], Math.PI - 0.12, 0);
+
+  const merchX = isLarge ? 0.92 : 0.88;
+  const merchZ = isLarge ? -1.10 : -1.15;
+  recordStation('merchant', 'merchant', 'merchant', [merchX, deckYAt(merchX, merchZ, waistDeckY, waistDeckY + 0.30), merchZ], 2.35, 0);
+
+  const lookX = isLarge ? 0.36 : 0.39, lookZ = isLarge ? -4.55 : -4.40;
+  recordStation('crew:1', 'crew', 'idle', [lookX, deckYAt(lookX, lookZ, foreDeckY), lookZ], Math.PI - 0.08, 0);
 
   if (isMedium || isLarge) {
-    const bosunX = -0.46, bosunZ = -2.15;
-    const bosunY = probeDeckPlankY(verts, bosunX, bosunZ, 0.55, 0.65, waistDeckY, waistMaxY);
-    recordStation('crew:2', 'crew', 'brace', [bosunX, bosunY, bosunZ], 0.78, 0);
+    const bosunX = isLarge ? -0.95 : -0.92;
+    const bosunZ = isLarge ? -1.90 : -1.95;
+    recordStation('crew:2', 'crew', 'brace', [bosunX, deckYAt(bosunX, bosunZ, waistDeckY, waistDeckY + 0.30), bosunZ], 0.78, 0);
   }
 
   if (isLarge) {
-    const aftWaistX = -0.62, aftWaistZ = 0.72;
-    const aftWaistY = probeDeckPlankY(verts, aftWaistX, aftWaistZ, 0.55, 0.65, waistDeckY, waistMaxY);
-    recordStation('crew:3', 'crew', 'brace', [aftWaistX, aftWaistY, aftWaistZ], 2.55, 0);
+    const aftWaistX = -0.78, aftWaistZ = 0.72;
+    recordStation('crew:3', 'crew', 'brace', [aftWaistX, deckYAt(aftWaistX, aftWaistZ, waistDeckY, waistDeckY + 0.30), aftWaistZ], 2.55, 0);
 
-    const poopHandX = -0.48, poopHandZ = Math.min(4.1, helmZ + 0.28);
-    const poopHandY = probeDeckPlankY(verts, poopHandX, poopHandZ, 0.5, 0.55, sternDeckY, sternMaxY);
-    recordStation('crew:4', 'crew', 'idle', [poopHandX, poopHandY, poopHandZ], Math.PI - 0.25, 0);
+    // Poop deck hand stands squarely atop `deck.poop.planks` (z in [4.59, 6.00]), clear of poop stairs and mizzen mast.
+    const poopHandX = -0.52, poopHandZ = 5.15;
+    recordStation('crew:4', 'crew', 'idle', [poopHandX, deckYAt(poopHandX, poopHandZ, sternDeckY), poopHandZ], Math.PI - 0.25, 0);
   }
   return deckStations;
 }
@@ -1281,7 +1695,7 @@ function measureYardEndpoints(verts, inds, yg) {
   };
 }
 
-function poseArchetypeSailsAndRig(warpedVerts, strippedInds, strippedGroups, spec) {
+function poseArchetypeSailsAndRig(warpedVerts, strippedInds, strippedGroups, spec, scaleSpec = null) {
   const vCount = Math.floor(warpedVerts.length / 9);
   const mastCenterZ = (mastId) => {
     const mg = strippedGroups.find((g) => g.id === `mast.${mastId}`);
@@ -1290,19 +1704,42 @@ function poseArchetypeSailsAndRig(warpedVerts, strippedInds, strippedGroups, spe
     return Number.isFinite(mb.min[2]) ? (mb.min[2] + mb.max[2]) * 0.5 : 0;
   };
 
-  // Harbor Barque (Arch 6): step single mainmast + lateen spar & sail forward by dZ = -1.55 toward midships balance.
+  // Harbor Barque (Arch 6): undo double vertical compression (`archetypeDesignScale` already applies `hullYRatio`,
+  // while `part-assembly` applied `rigHeightScale=0.633` a second time on top of Niña's smaller middle mast),
+  // step single mainmast forward to midships balance, and restore authentic single-mast lateen proportions (~8 m mast, ~35 m² sail).
   if (spec.index === 6) {
-    const barqueShiftGroups = new Set([
-      'mast.main', 'mast.main.cut', 'yard.main', 'sail.main.canvas', 'sail.main.edge',
-    ]);
-    const shiftVerts = new Set();
+    const zMastOrig = mastCenterZ('main') || 1.95;
+    const deckRefY = scaleSpec?.deckRefY ?? 0.82;
+    const dZ = -2.10;
+    const mastScaleY = 1.98;
+    const sailScaleY = 2.08;
+    const sailScaleZ = 1.58;
+    const sailFootRefY = 1.38;
+
+    const mastVerts = new Set();
     for (const g of strippedGroups) {
-      if (barqueShiftGroups.has(g.id)) {
-        for (const vi of collectGroupUniqueVerts(strippedInds, g)) shiftVerts.add(vi);
+      if (g.id === 'mast.main' || g.id === 'mast.main.cut') {
+        for (const vi of collectGroupUniqueVerts(strippedInds, g)) mastVerts.add(vi);
       }
     }
-    for (const vi of shiftVerts) {
-      warpedVerts[vi * 9 + 2] -= 1.55;
+    for (const vi of mastVerts) {
+      const o = vi * 9;
+      if (warpedVerts[o + 1] > deckRefY) {
+        warpedVerts[o + 1] = deckRefY + (warpedVerts[o + 1] - deckRefY) * mastScaleY;
+      }
+      warpedVerts[o + 2] += dZ;
+    }
+
+    const sailRigVerts = new Set();
+    for (const g of strippedGroups) {
+      if (g.id === 'yard.main' || g.id === 'sail.main.canvas' || g.id === 'sail.main.edge') {
+        for (const vi of collectGroupUniqueVerts(strippedInds, g)) sailRigVerts.add(vi);
+      }
+    }
+    for (const vi of sailRigVerts) {
+      const o = vi * 9;
+      warpedVerts[o + 1] = sailFootRefY + (warpedVerts[o + 1] - sailFootRefY) * sailScaleY;
+      warpedVerts[o + 2] = (zMastOrig + dZ) + (warpedVerts[o + 2] - zMastOrig) * sailScaleZ;
     }
   }
 
@@ -1668,8 +2105,9 @@ function buildArchetypeData(index) {
   } else if (spec.furlSails) {
     dropRegex = /^(?:sail\.(?!furled\.)|rig\.running(?:\.|$))/i;
   } else if (spec.index === 6) {
-    // Harbor Barque: prune 3-mast caravel bowsprit overhang (z < -4.2), detached stay-attachments, and 3-mast ropes
-    dropRegex = /^(?:rig\.stay-attachments|tackle\.|rope\.)/i;
+    // Harbor Barque: prune 3-mast caravel bowsprit overhang (z < -4.2), detached stay-attachments, 3-mast ropes,
+    // and foremast crow's nest / masthead pennant (small single-mast coastal barques carry no fighting top).
+    dropRegex = /^(?:rig\.stay-attachments|tackle\.|rope\.|lookout\.|rig\.pennant)/i;
     const bowGrp = groupsArr.find((g) => g.id === 'bow.structure');
     if (bowGrp) {
       const end = Math.min(indsArr.length, bowGrp.firstVertex + bowGrp.vertexCount);
@@ -1809,13 +2247,13 @@ function buildArchetypeData(index) {
       warpedVerts[i + 1] += BARGE_Y_LIFT;
     }
   } else {
-    poseArchetypeSailsAndRig(warpedVerts, stripped.indices, stripped.groups, spec);
+    poseArchetypeSailsAndRig(warpedVerts, stripped.indices, stripped.groups, spec, scaleSpec);
   }
 
   let preCompactVerts = warpedVerts;
   let preCompactInds = stripped.indices;
   let preCompactGroups = stripped.groups;
-  const deckStations = buildTradeDeckStations(warpedVerts, spec, scaleSpec, model);
+  const deckStations = buildTradeDeckStations(warpedVerts, spec, scaleSpec, model, stripped.indices);
   {
     const fixVerts = Array.from(warpedVerts);
     const fixInds = Array.from(stripped.indices);
@@ -3456,12 +3894,26 @@ export const TRADE_VESSEL_HANDLING = Object.freeze([
  * (direction wind blows TOWARD, matching frameWind). Returns beat limits, polar target speed,
  * storm reefing sailSet, rotationally invariant leeward heel, and abeam leeway vector.
  */
-export function computeSailingPolar(bowYaw, windVec = [8, 0], archIndex = 0, { storm = false, sailSet = 1.0 } = {}) {
+export function computeSailingPolar(bowYaw, windVec = [8, 0], archIndex = 0, { storm = false, sailSet = 1.0, out = null } = {}) {
   const wx = windVec?.[0] ?? 0;
   const wz = windVec?.[1] ?? 0;
   const windSpeed = Math.hypot(wx, wz);
   const spec = TRADE_VESSEL_HANDLING[Math.max(0, Math.min(TRADE_VESSEL_HANDLING.length - 1, archIndex | 0))] ?? TRADE_VESSEL_HANDLING[0];
   if (archIndex === 4) {
+    if (out) {
+      out.windSpeed = windSpeed;
+      out.offWindRad = Math.PI * 0.5;
+      out.beta = 0;
+      out.upwindAngle = 0;
+      out.inNoGoZone = false;
+      out.targetSpeed = spec.hullMax;
+      out.targetSailSet = 0;
+      out.heel = 0;
+      out.leewayRad = 0;
+      out.leewayDir[0] = 0; out.leewayDir[1] = 0;
+      out.windTo[0] = 0; out.windTo[1] = 0;
+      return out;
+    }
     return {
       windSpeed,
       offWindRad: Math.PI * 0.5,
@@ -3482,13 +3934,28 @@ export function computeSailingPolar(bowYaw, windVec = [8, 0], archIndex = 0, { s
   if (windSpeed < 0.35) {
     // Dead calm: sails hang slack and a sailing ship has no engine (gentle wind-fade to 0).
     const calmFrac = Math.max(0, (windSpeed - 0.12) / 0.23);
+    const calmSpd = hullMax * 0.04 * calmFrac * calmFrac;
+    if (out) {
+      out.windSpeed = windSpeed;
+      out.offWindRad = Math.PI * 0.5;
+      out.beta = beta;
+      out.upwindAngle = 0;
+      out.inNoGoZone = false;
+      out.targetSpeed = calmSpd;
+      out.targetSailSet = 1.0;
+      out.heel = 0;
+      out.leewayRad = 0;
+      out.leewayDir[0] = 0; out.leewayDir[1] = 0;
+      out.windTo[0] = 0; out.windTo[1] = 0;
+      return out;
+    }
     return {
       windSpeed,
       offWindRad: Math.PI * 0.5,
       beta,
       upwindAngle: 0,
       inNoGoZone: false,
-      targetSpeed: hullMax * 0.04 * calmFrac * calmFrac,
+      targetSpeed: calmSpd,
       targetSailSet: 1.0,
       heel: 0,
       leewayRad: 0,
@@ -3552,6 +4019,23 @@ export function computeSailingPolar(bowYaw, windVec = [8, 0], archIndex = 0, { s
   // True hydrodynamic leeway acts abeam toward leeward, strongest when close-hauled or beam-reaching.
   const leeSign = upwindOnStbd >= 0 ? -1 : 1; // wind from starboard pushes hull toward port (-stbd)
   const leewayRad = Math.abs(upwindOnStbd) * Math.sin(offWindRad) * (heavyWind ? 0.085 : 0.045) * spec.leewayCoeff;
+
+  if (out) {
+    out.windSpeed = windSpeed;
+    out.offWindRad = offWindRad;
+    out.beta = beta;
+    out.upwindAngle = upwindAngle;
+    out.inNoGoZone = offWindRad < beta * 0.96;
+    out.targetSpeed = targetSpeed;
+    out.targetSailSet = targetSailSet;
+    out.heel = heel;
+    out.leewayRad = leewayRad;
+    out.leewayDir[0] = stbdX * leeSign;
+    out.leewayDir[1] = stbdZ * leeSign;
+    out.windTo[0] = wx * invW;
+    out.windTo[1] = wz * invW;
+    return out;
+  }
 
   return {
     windSpeed,
@@ -3684,84 +4168,132 @@ export function assignHarborBerthsAndQueue(vessels, {
 } = {}) {
   if (!Array.isArray(vessels) || !vessels.length) return;
   const BERTH_CLAIM_RADIUS = 38;
+  const BERTH_CLAIM_R2 = BERTH_CLAIM_RADIUS * BERTH_CLAIM_RADIUS;
   const BERTH_CLEAR_RADIUS = 46;
+  const BERTH_CLEAR_R2 = BERTH_CLEAR_RADIUS * BERTH_CLEAR_RADIUS;
+  const BERTH_DEDUP_R2 = 28 * 28;
 
-  // 1. Collect deduplicated pool of harbor berths across all active sea routes.
-  const berthByKey = new Map();
-  const berthList = [];
+  // 1. Collect deduplicated pool of harbor berths across all active sea routes (reusing module scratch).
+  const { berthByKey, berthList, occupiedKeys, berthHolders, displacedHolders, waiting } = tvBerthScratch;
+  berthByKey.clear();
+  berthList.length = 0;
+  occupiedKeys.clear();
+  berthHolders.length = 0;
+  displacedHolders.length = 0;
+  waiting.length = 0;
+
   const registerBerth = (b) => {
     if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.z)) return null;
-    for (const existing of berthList) {
-      if (Math.hypot(existing.x - b.x, existing.z - b.z) < 28) return existing;
+    if (b.key) {
+      const byKey = berthByKey.get(b.key);
+      if (byKey) return byKey;
     }
-    const key = b.key || `berth:${Math.round(b.x)}:${Math.round(b.z)}`;
-    const rec = { ...b, key };
+    const bx = b.x, bz = b.z;
+    for (let i = 0; i < berthList.length; i++) {
+      const existing = berthList[i];
+      const dx = existing.x - bx, dz = existing.z - bz;
+      if (dx * dx + dz * dz < BERTH_DEDUP_R2) {
+        if (b.key && !berthByKey.has(b.key)) berthByKey.set(b.key, existing);
+        return existing;
+      }
+    }
+    const key = b.key || `berth:${Math.round(bx)}:${Math.round(bz)}`;
+    const rec = b.key ? b : { x: bx, y: b.y ?? 0, z: bz, rot: b.rot || 0, shore: Boolean(b.shore), key };
     berthByKey.set(key, rec);
     berthList.push(rec);
     return rec;
   };
-  for (const v of vessels) {
+  for (let vi = 0; vi < vessels.length; vi++) {
+    const v = vessels[vi];
     if (!v?.route || v.route.mode === 'river') continue;
-    if (Array.isArray(v.route.portBerths)) {
-      for (const b of v.route.portBerths) registerBerth(b);
+    const pbs = v.route.portBerths;
+    if (Array.isArray(pbs)) {
+      for (let bi = 0; bi < pbs.length; bi++) registerBerth(pbs[bi]);
     }
-    if (v.route.berth && !String(v.route.id || '').startsWith('roadstead:')) {
+    const rid = v.route.id;
+    const isRoadstead = typeof rid === 'string' && rid.startsWith('roadstead:');
+    if (v.route.berth && !isRoadstead) {
       registerBerth(v.route.berth);
     }
-    if (v.ai?.dockTarget && !String(v.route.id || '').startsWith('roadstead:')) {
+    if (v.ai?.dockTarget && !isRoadstead) {
       registerBerth(v.ai.dockTarget);
     }
   }
   if (!berthList.length) return;
 
+  const hasAvoid = Array.isArray(avoidVessels) && avoidVessels.length > 0;
   const berthBlockedByExternal = (b) => {
-    if (!Array.isArray(avoidVessels)) return false;
-    for (const ext of avoidVessels) {
+    if (!hasAvoid) return false;
+    const bx = b.x, bz = b.z;
+    for (let i = 0; i < avoidVessels.length; i++) {
+      const ext = avoidVessels[i];
       if (!ext || !Number.isFinite(ext.x) || !Number.isFinite(ext.z)) continue;
-      const ex = ext.x - worldOffsetX;
-      const ez = ext.z - worldOffsetZ;
-      if (Math.hypot(ex - b.x, ez - b.z) < BERTH_CLAIM_RADIUS) return true;
+      const dx = (ext.x - worldOffsetX) - bx;
+      const dz = (ext.z - worldOffsetZ) - bz;
+      if (dx * dx + dz * dz < BERTH_CLAIM_R2) return true;
     }
     return false;
   };
 
+  const assignDockTarget = (ai, target) => {
+    const cur = ai.dockTarget;
+    if (cur && cur.key === target.key && cur.x === target.x && cur.z === target.z && (cur.rot || 0) === (target.rot || 0)) {
+      ai.berthKey = target.key;
+      return;
+    }
+    ai.dockTarget = { x: target.x, y: target.y ?? 0, z: target.z, rot: target.rot || 0, shore: Boolean(target.shore), key: target.key };
+    ai.berthKey = target.key;
+  };
+
   // 2. Claim berths already held by docked / docking / approaching / departing trade vessels
   // (prioritizing already-docked > docking > approaching > departing, resolving any duplicate claims).
-  const occupiedKeys = new Map(); // key -> vessel
   const stateRank = (st) => (st === 'docked' ? 0 : st === 'docking' ? 1 : st === 'approaching' ? 2 : st === 'departing' ? 3 : 4);
-  const berthHolders = vessels
-    .filter((v) => {
-      if (!v?.ai || !v.route || v.route.mode === 'river') return false;
-      if (v.boat?.damage?.sunk || v.ai.state === 'sunk' || v.ai.state === 'anchored') return false;
-      return v.ai.state === 'docked' || v.ai.state === 'docking' || v.ai.state === 'approaching' || v.ai.state === 'departing';
-    })
-    .sort((a, b) => stateRank(a.ai.state) - stateRank(b.ai.state));
+  for (let vi = 0; vi < vessels.length; vi++) {
+    const v = vessels[vi];
+    if (!v?.ai || !v.route || v.route.mode === 'river') continue;
+    if (v.boat?.damage?.sunk) continue;
+    const st = v.ai.state;
+    if (st === 'docked' || st === 'docking' || st === 'approaching' || st === 'departing') {
+      berthHolders.push(v);
+    }
+  }
+  if (berthHolders.length > 1) {
+    berthHolders.sort((a, b) => stateRank(a.ai.state) - stateRank(b.ai.state));
+  }
 
   const findNearestFreeBerth = (v) => {
-    const candidates = (Array.isArray(v.route?.portBerths) && v.route.portBerths.length)
-      ? v.route.portBerths.map((b) => registerBerth(b)).filter(Boolean)
-      : berthList;
+    const pbs = v.route?.portBerths;
+    const hasPortBerths = Array.isArray(pbs) && pbs.length > 0;
+    const list = hasPortBerths ? pbs : berthList;
     let best = null;
-    let bestDist = Infinity;
-    for (const b of candidates) {
-      if (occupiedKeys.has(b.key) || berthBlockedByExternal(b)) continue;
-      const d = Math.hypot(b.x - v.ai.x, b.z - v.ai.z);
-      if (d < bestDist) { bestDist = d; best = b; }
+    let bestDistSq = Infinity;
+    const ax = v.ai.x, az = v.ai.z;
+    for (let i = 0; i < list.length; i++) {
+      const b = hasPortBerths ? registerBerth(list[i]) : list[i];
+      if (!b || occupiedKeys.has(b.key) || berthBlockedByExternal(b)) continue;
+      const dx = b.x - ax, dz = b.z - az;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDistSq) { bestDistSq = d2; best = b; }
     }
     return best;
   };
 
-  const displacedHolders = [];
   // Pass 2a: First lock in every existing valid reservation so a displaced ship cannot steal another ship's active dock.
-  for (const v of berthHolders) {
+  for (let hi = 0; hi < berthHolders.length; hi++) {
+    const v = berthHolders[hi];
     const ai = v.ai;
     if (ai.state === 'docked') {
       ai.dockDwellSec = (ai.dockDwellSec || 0) + Math.max(0, dt);
     }
     const target = ai.dockTarget ? registerBerth(ai.dockTarget) : (ai.berthKey ? berthByKey.get(ai.berthKey) : null);
     if (ai.state === 'departing') {
-      if (target && Math.hypot(ai.x - target.x, ai.z - target.z) < BERTH_CLEAR_RADIUS) {
-        if (!occupiedKeys.has(target.key)) occupiedKeys.set(target.key, v);
+      if (target) {
+        const dx = ai.x - target.x, dz = ai.z - target.z;
+        if (dx * dx + dz * dz < BERTH_CLEAR_R2) {
+          if (!occupiedKeys.has(target.key)) occupiedKeys.set(target.key, v);
+        } else {
+          ai.berthKey = null;
+        }
       } else {
         ai.berthKey = null;
       }
@@ -3770,21 +4302,21 @@ export function assignHarborBerthsAndQueue(vessels, {
     const usable = target && !occupiedKeys.has(target.key) && !berthBlockedByExternal(target);
     if (usable) {
       occupiedKeys.set(target.key, v);
-      ai.dockTarget = { ...target };
-      ai.berthKey = target.key;
+      assignDockTarget(ai, target);
     } else {
       displacedHolders.push(v);
     }
   }
   // Pass 2b: Re-route displaced vessels (duplicate berth or player moored here) to a genuinely free dock, or enqueue them.
-  for (const v of displacedHolders) {
+  for (let di = 0; di < displacedHolders.length; di++) {
+    const v = displacedHolders[di];
     const ai = v.ai;
     const alt = findNearestFreeBerth(v);
     if (alt && !storm) {
       occupiedKeys.set(alt.key, v);
-      ai.dockTarget = { ...alt };
-      ai.berthKey = alt.key;
-      if (ai.state === 'docked' && Math.hypot(ai.x - alt.x, ai.z - alt.z) > 12) {
+      assignDockTarget(ai, alt);
+      const dx = ai.x - alt.x, dz = ai.z - alt.z;
+      if (ai.state === 'docked' && dx * dx + dz * dz > 144) {
         ai.state = 'approaching';
         ai.dirtySync = true;
       }
@@ -3798,20 +4330,21 @@ export function assignHarborBerthsAndQueue(vessels, {
   }
 
   // 3. Check inbound vessels nearing the harbor mouth: assign a free berth or enqueue them in FIFO order.
-  for (const v of vessels) {
+  for (let vi = 0; vi < vessels.length; vi++) {
+    const v = vessels[vi];
     if (!v?.ai || !v.route || v.route.mode === 'river') continue;
     const ai = v.ai;
     if (v.boat?.damage?.sunk || ai.state !== 'inbound') continue;
     const pts = v.route.pts;
     if (!pts || pts.length < 2) continue;
+    if (ai.wpIndex < Math.max(0, pts.length - 2)) continue;
     const last = pts[pts.length - 1];
-    const distMouth = Math.hypot(last.x - ai.x, last.z - ai.z);
-    if (distMouth < 135 && ai.wpIndex >= Math.max(0, pts.length - 2)) {
+    const dx = last.x - ai.x, dz = last.z - ai.z;
+    if (dx * dx + dz * dz < 135 * 135) {
       const freeB = (!storm && (v.route.waited || 0) === 0) ? findNearestFreeBerth(v) : null;
       if (freeB) {
         occupiedKeys.set(freeB.key, v);
-        ai.dockTarget = { ...freeB };
-        ai.berthKey = freeB.key;
+        assignDockTarget(ai, freeB);
         ai.state = 'approaching';
         ai.queueEnteredAt = -1;
         ai.dirtySync = true;
@@ -3826,25 +4359,33 @@ export function assignHarborBerthsAndQueue(vessels, {
   }
 
   // 4. Maintain FIFO waiting queue and promote front-of-queue ships into newly available docks.
-  const waiting = vessels
-    .filter((v) => v?.ai && !v.boat?.damage?.sunk && v.route?.mode !== 'river' && v.ai.state === 'waiting_berth')
-    .sort((a, b) => {
+  for (let vi = 0; vi < vessels.length; vi++) {
+    const v = vessels[vi];
+    if (v?.ai && !v.boat?.damage?.sunk && v.route?.mode !== 'river' && v.ai.state === 'waiting_berth') {
+      waiting.push(v);
+    }
+  }
+  if (waiting.length > 1) {
+    waiting.sort((a, b) => {
       const ta = a.ai.queueEnteredAt >= 0 ? a.ai.queueEnteredAt : 1e9;
       const tb = b.ai.queueEnteredAt >= 0 ? b.ai.queueEnteredAt : 1e9;
       if (ta !== tb) return ta - tb;
-      return String(a.route.id || '').localeCompare(String(b.route.id || ''));
+      const ia = String(a.route.id || '');
+      const ib = String(b.route.id || '');
+      return ia < ib ? -1 : ia > ib ? 1 : 0;
     });
+  }
 
   let rank = 0;
-  for (const v of waiting) {
+  for (let wi = 0; wi < waiting.length; wi++) {
+    const v = waiting[wi];
     const ai = v.ai;
     if (ai.queueEnteredAt < 0) ai.queueEnteredAt = elapsedSec;
     if (!storm) {
       const freeB = findNearestFreeBerth(v);
       if (freeB) {
         occupiedKeys.set(freeB.key, v);
-        ai.dockTarget = { ...freeB };
-        ai.berthKey = freeB.key;
+        assignDockTarget(ai, freeB);
         ai.state = 'approaching';
         ai.queueRank = 0;
         ai.queueEnteredAt = -1;
@@ -3871,17 +4412,29 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
   bedAt = null,
   riverFlowAt = null,
   avoidTargets = null,
+  peerGrid = null,
   length = 17.5,
   beam = archIndex === 4 ? 2.4 : 4.8,
   draft = 1.6,
 } = {}) {
   const safeDt = Math.max(0, Math.min(8, dt));
-  const stepSlice = (h) => {
-    const pts = route.pts;
-    const isBarge = archIndex === 4 || route.mode === 'river';
-    const handling = TRADE_VESSEL_HANDLING[Math.max(0, Math.min(TRADE_VESSEL_HANDLING.length - 1, archIndex | 0))] ?? TRADE_VESSEL_HANDLING[0];
+  const pts = route.pts;
+  const isBarge = archIndex === 4 || route.mode === 'river';
+  const handling = TRADE_VESSEL_HANDLING[Math.max(0, Math.min(TRADE_VESSEL_HANDLING.length - 1, archIndex | 0))] ?? TRADE_VESSEL_HANDLING[0];
+  const activeStorm = Boolean(storm || Math.hypot(windVec?.[0] ?? 0, windVec?.[1] ?? 0) >= 14.5);
+  const usePeerGrid = Boolean(peerGrid && peerGrid.count > 0);
+  const hasAvoidList = !usePeerGrid && Boolean(avoidTargets && avoidTargets.length > 0);
+  const riverOutCapable = Boolean(riverFlowAt && riverFlowAt._acceptsOut);
+  const routeId = route.id;
+
+  let rem = safeDt;
+  let steps = 0;
+  do {
+    const h = rem > 0.25 ? Math.min(0.25, rem) : rem;
+    rem -= h;
+    steps++;
+
     const berth = ai.dockTarget || route.berth || route.portBerths?.[0] || null;
-    const activeStorm = Boolean(storm || Math.hypot(windVec?.[0] ?? 0, windVec?.[1] ?? 0) >= 14.5);
     if (!Number.isFinite(ai.yawRate)) ai.yawRate = 0;
     if (!Number.isFinite(ai.rudder)) ai.rudder = 0;
 
@@ -3892,7 +4445,7 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
       ai.motion = 0;
       ai.heldByWeather = false;
       ai.etaDays = 0;
-      return;
+      continue;
     }
 
     if (ai.state === 'anchored') {
@@ -3911,7 +4464,7 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
       ai.heldByWeather = false;
       ai.etaDays = 0;
       ai.progress = 1;
-      return;
+      continue;
     }
 
     if (ai.state === 'docked') {
@@ -3933,7 +4486,7 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
       ai.heldByWeather = activeStorm;
       ai.etaDays = 0;
       ai.progress = 1;
-      return;
+      continue;
     }
 
     // River barges: monotonic 1D arc-length centerline progression (`ai.routeS`) with smooth starboard-hand lane keeping,
@@ -3954,8 +4507,8 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
         ai.routeS = Math.max(0, Math.min(totalLen, bestS));
       }
 
-      // Helper: sample exact centerline geometry, half-width, water Y, and flow at arc-length `s`
-      const sampleAtS = (sRaw) => {
+      // Helper: sample exact centerline geometry, half-width, water Y, and flow at arc-length `s` into reusable scratch
+      const sampleAtS = (sRaw, out) => {
         const s = Math.max(0, Math.min(totalLen, sRaw));
         let lo = 0, hi = pts.length - 2;
         while (lo < hi) {
@@ -3967,31 +4520,38 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
         const segLen = Math.max(1e-4, (b.acc ?? 0) - (a.acc ?? 0) || Math.hypot(b.x - a.x, b.z - a.z));
         const u = Math.max(0, Math.min(1, (s - (a.acc ?? 0)) / segLen));
         const dx = b.x - a.x, dz = b.z - a.z, dl = Math.hypot(dx, dz) || 1;
-        return {
-          segIdx: lo + 1, u, segLen,
-          cx: a.x + dx * u, cz: a.z + dz * u,
-          tx: dx / dl, tz: dz / dl,
-          snx: -dz / dl, snz: dx / dl,
-          hw: (Number.isFinite(a.hw) && Number.isFinite(b.hw)) ? (a.hw + (b.hw - a.hw) * u) : (b.hw ?? a.hw ?? 3.5),
-          wy: (Number.isFinite(a.y) && Number.isFinite(b.y)) ? (a.y + (b.y - a.y) * u) : (b.y ?? a.y ?? 0),
-          vx: (Number.isFinite(a.vx) && Number.isFinite(b.vx)) ? (a.vx + (b.vx - a.vx) * u) : ((dx / dl) * 0.9),
-          vz: (Number.isFinite(a.vz) && Number.isFinite(b.vz)) ? (a.vz + (b.vz - a.vz) * u) : ((dz / dl) * 0.9),
-          seaMouth: Boolean(a.seaMouth || b.seaMouth),
-          estuaryT: (Number.isFinite(a.estuaryT) && Number.isFinite(b.estuaryT)) ? (a.estuaryT + (b.estuaryT - a.estuaryT) * u) : ((a.seaMouth || b.seaMouth) ? 1 : 0),
-          dyAlong: (b.y ?? 0) - (a.y ?? 0),
-        };
+        const invDl = 1 / dl;
+        out.segIdx = lo + 1;
+        out.u = u;
+        out.segLen = segLen;
+        out.cx = a.x + dx * u;
+        out.cz = a.z + dz * u;
+        out.tx = dx * invDl;
+        out.tz = dz * invDl;
+        out.snx = -dz * invDl;
+        out.snz = dx * invDl;
+        out.hw = (Number.isFinite(a.hw) && Number.isFinite(b.hw)) ? (a.hw + (b.hw - a.hw) * u) : (b.hw ?? a.hw ?? 3.5);
+        out.wy = (Number.isFinite(a.y) && Number.isFinite(b.y)) ? (a.y + (b.y - a.y) * u) : (b.y ?? a.y ?? 0);
+        out.vx = (Number.isFinite(a.vx) && Number.isFinite(b.vx)) ? (a.vx + (b.vx - a.vx) * u) : (out.tx * 0.9);
+        out.vz = (Number.isFinite(a.vz) && Number.isFinite(b.vz)) ? (a.vz + (b.vz - a.vz) * u) : (out.tz * 0.9);
+        out.seaMouth = Boolean(a.seaMouth || b.seaMouth);
+        out.estuaryT = (Number.isFinite(a.estuaryT) && Number.isFinite(b.estuaryT)) ? (a.estuaryT + (b.estuaryT - a.estuaryT) * u) : (out.seaMouth ? 1 : 0);
+        out.dyAlong = (b.y ?? 0) - (a.y ?? 0);
+        return out;
       };
 
-      const cur = sampleAtS(ai.routeS);
+      const cur = sampleAtS(ai.routeS, tvBargeCurScratch);
       const slopeSign = ai.dirSign >= 0 ? 1 : -1;
       // Look 8 m ahead along the river centerline for smooth natural helm turning
-      const look = sampleAtS(ai.routeS + slopeSign * Math.min(9.0, totalLen * 0.15));
+      const look = sampleAtS(ai.routeS + slopeSign * Math.min(9.0, totalLen * 0.15), tvBargeLookScratch);
       const tx = look.tx * slopeSign, tz = look.tz * slopeSign;
       const localHalfWidth = cur.hw;
 
       let cvx = cur.vx, cvz = cur.vz;
       if (riverFlowAt) {
-        const candIw = riverFlowAt(cur.cx + worldOffsetX, cur.cz + worldOffsetZ);
+        const candIw = riverOutCapable
+          ? riverFlowAt(cur.cx + worldOffsetX, cur.cz + worldOffsetZ, tvRiverFlowScratch)
+          : riverFlowAt(cur.cx + worldOffsetX, cur.cz + worldOffsetZ);
         if (candIw && Number.isFinite(candIw.vx) && Number.isFinite(candIw.vz)) {
           cvx = candIw.vx;
           cvz = candIw.vz;
@@ -4000,45 +4560,42 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
       const flowTrackAlong = cvx * tx + cvz * tz;
       const upstream = flowTrackAlong < -0.15;
       // Oarsmen pull harder upstream to make steady 1.0–1.5 m/s ground headway, and glide briskly downstream with the current
-      let targetGroundSpeed = upstream
+      const targetGroundSpeed = upstream
         ? Math.max(1.05, Math.min(1.75, 1.35 - Math.abs(flowTrackAlong) * 0.12))
         : Math.max(1.35, Math.min(2.65, 1.15 + Math.max(0, flowTrackAlong) * 0.72));
 
       // Longitudinal river-channel spacing & speed modulation so barges on the same leg never drive through each other
-      let passingUrgency = 0;
-      let speedMul = 1.0;
-      if (avoidTargets && avoidTargets.length > 0) {
+      tvAvoidScratch.passingUrgency = 0;
+      tvAvoidScratch.speedMul = 1.0;
+      if (usePeerGrid || hasAvoidList) {
         const minFollowM = Math.max(19.0, length * 1.48);
         const stopDistM = Math.max(16.0, minFollowM * 0.85);
-        for (let k = 0; k < avoidTargets.length; k++) {
-          const other = avoidTargets[k];
-          if (!other || other.id === route.id) continue;
-          const oxOther = (other.x ?? 0) - worldOffsetX;
-          const ozOther = (other.z ?? 0) - worldOffsetZ;
-          const dxO = oxOther - ai.x, dzO = ozOther - ai.z;
-          const sep = Math.hypot(dxO, dzO);
-          if (sep > 48 || sep < 1e-3) continue;
-          const fwd = dxO * tx + dzO * tz;
-          const lat = Math.abs(-dxO * tz + dzO * tx);
-          if (lat > Math.max(7.5, localHalfWidth * 1.15)) continue;
-          const obx = Math.sin(other.yaw ?? 0), obz = -Math.cos(other.yaw ?? 0);
-          const sameHeading = tx * obx + tz * obz;
-          if (sameHeading > 0.35) {
-            if (fwd > 0.5 && sep < stopDistM + 20.0) {
-              speedMul = Math.min(speedMul, sep <= stopDistM ? 0.0 : Math.max(0.0, (sep - stopDistM) / 20.0));
-            } else if (fwd < -1.5 && sep < minFollowM * 0.85) {
-              speedMul = Math.max(speedMul, 1.18);
+        if (usePeerGrid) {
+          const invCell = 1 / peerGrid.cell;
+          const bcx = Math.floor((ai.x + worldOffsetX) * invCell) | 0;
+          const bcz = Math.floor((ai.z + worldOffsetZ) * invCell) | 0;
+          const items = peerGrid.items, head = peerGrid.slotHead, nextArr = peerGrid.next;
+          for (let dzc = -1; dzc <= 1; dzc++) {
+            for (let dxc = -1; dxc <= 1; dxc++) {
+              const at = tvPeerSlot(peerGrid, bcx + dxc, bcz + dzc, false);
+              if (at < 0) continue;
+              for (let idx = head[at]; idx >= 0; idx = nextArr[idx]) {
+                tvApplyRiverPeerAvoid(items[idx], routeId, ai.x, ai.z, worldOffsetX, worldOffsetZ, tx, tz, length, localHalfWidth, minFollowM, stopDistM, tvAvoidScratch);
+              }
             }
-          } else if (fwd > -length) {
-            passingUrgency = Math.max(passingUrgency, 1 - sep / 48);
+          }
+        } else {
+          for (let k = 0; k < avoidTargets.length; k++) {
+            tvApplyRiverPeerAvoid(avoidTargets[k], routeId, ai.x, ai.z, worldOffsetX, worldOffsetZ, tx, tz, length, localHalfWidth, minFollowM, stopDistM, tvAvoidScratch);
           }
         }
       }
+      const passingUrgency = tvAvoidScratch.passingUrgency;
+      const speedMul = tvAvoidScratch.speedMul;
 
       const desiredGroundSpeed = targetGroundSpeed * speedMul;
       ai.speed += (desiredGroundSpeed - ai.speed) * (1 - Math.exp(-h * 2.4));
       const actualAdvance = Math.max(0, ai.speed) * h;
-      const prevS = ai.routeS;
       ai.routeS += slopeSign * actualAdvance;
       // Clean turnaround at route endpoints (leave 1.5 m clearance from terminal node so hull never pins)
       const endMargin = Math.min(2.5, totalLen * 0.05);
@@ -4050,7 +4607,7 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
         ai.dirSign = 1;
       }
 
-      const next = sampleAtS(ai.routeS);
+      const next = sampleAtS(ai.routeS, tvBargeCurScratch);
       const nextSign = ai.dirSign >= 0 ? 1 : -1;
       ai.wpIndex = Math.max(0, Math.min(pts.length - 1, next.segIdx));
 
@@ -4073,7 +4630,7 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
       ai.vz = h > 1e-4 ? (ai.z - prevZ) / h : next.tz * nextSign * ai.speed;
 
       // Steer hull yaw smoothly with real river-sweep angular inertia (never snap-spinning like a top).
-      const look2 = sampleAtS(ai.routeS + nextSign * Math.min(14.0, totalLen * 0.16));
+      const look2 = sampleAtS(ai.routeS + nextSign * Math.min(14.0, totalLen * 0.16), tvBargeLookScratch);
       const desiredYaw = Math.atan2(look2.tx * nextSign, -(look2.tz * nextSign));
       const dYaw = wrapAnglePi(desiredYaw - ai.yaw);
       const targetBargeYawRate = Math.max(-handling.maxTurnRate, Math.min(handling.maxTurnRate, (dYaw - ai.yawRate * 0.55) * 0.85));
@@ -4091,7 +4648,9 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
 
       let stWy = next.wy;
       if (riverFlowAt) {
-        const iwCenter = riverFlowAt(next.cx + worldOffsetX, next.cz + worldOffsetZ);
+        const iwCenter = riverOutCapable
+          ? riverFlowAt(next.cx + worldOffsetX, next.cz + worldOffsetZ, tvRiverFlowScratch)
+          : riverFlowAt(next.cx + worldOffsetX, next.cz + worldOffsetZ);
         if (iwCenter && Number.isFinite(iwCenter.wy) && (!Number.isFinite(iwCenter.dist) || !Number.isFinite(iwCenter.hw) || iwCenter.dist <= iwCenter.hw * 0.92)) {
           stWy = iwCenter.wy;
         }
@@ -4110,7 +4669,7 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
       ai.progress = Math.max(0, Math.min(1, 1 - remSegs / totalLen));
       const dPerSec = Math.max(daysPerSecond || 0, 1 / 180);
       ai.etaDays = (remSegs / Math.max(0.35, ai.speed)) * dPerSec;
-      return;
+      continue;
     }
 
     // Sea sailing vessel autopilot
@@ -4119,27 +4678,27 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
     let sailTarget = activeStorm ? 0.45 : 1.0;
 
     if (ai.state === 'waiting_berth') {
-      const last = pts?.[pts.length - 1] || berth || { x: ai.x, z: ai.z };
+      const last = pts?.[pts.length - 1] || berth;
       const prev = pts?.[Math.max(0, pts.length - 2)] || last;
-      const inDx = prev.x - last.x, inDz = prev.z - last.z;
+      const lx = last ? last.x : ai.x, lz = last ? last.z : ai.z;
+      const px0 = prev ? prev.x : lx, pz0 = prev ? prev.z : lz;
+      const inDx = px0 - lx, inDz = pz0 - lz;
       const inL = Math.hypot(inDx, inDz) || 1;
       const ax = inDx / inL, az = inDz / inL;
       const px = -az, pz = ax;
       const qRank = Math.max(0, ai.queueRank | 0);
       const standoff = 115 + qRank * 58;
       const latSlot = qRank === 0 ? 0 : ((qRank & 1) ? 1 : -1) * Math.ceil(qRank / 2) * 46;
-      const holdX = last.x + ax * standoff + px * latSlot + Math.sin(elapsedSec * 0.14 + ai.phaseRad) * 18;
-      const holdZ = last.z + az * standoff + pz * latSlot + Math.cos(elapsedSec * 0.14 + ai.phaseRad) * 18;
-      targetX = holdX;
-      targetZ = holdZ;
+      targetX = lx + ax * standoff + px * latSlot + Math.sin(elapsedSec * 0.14 + ai.phaseRad) * 18;
+      targetZ = lz + az * standoff + pz * latSlot + Math.cos(elapsedSec * 0.14 + ai.phaseRad) * 18;
       targetSpeedCap = 1.05;
       sailTarget = 0.22;
       ai.heldByWeather = activeStorm;
       ai.etaDays = 0.15 + qRank * 0.08;
     } else if (ai.state === 'approaching') {
-      const dest = berth || pts?.[pts.length - 1] || { x: ai.x, z: ai.z };
-      targetX = dest.x;
-      targetZ = dest.z;
+      const dest = berth || pts?.[pts.length - 1] || null;
+      targetX = dest ? dest.x : ai.x;
+      targetZ = dest ? dest.z : ai.z;
       const distBerth = Math.hypot(targetX - ai.x, targetZ - ai.z);
       targetSpeedCap = distBerth < 75 ? 1.8 : 2.9;
       sailTarget = activeStorm ? 0.30 : 0.42;
@@ -4149,11 +4708,10 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
         ai.dirtySync = true;
       }
     } else if (ai.state === 'docking') {
-      const dest = berth || { x: ai.x, z: ai.z, rot: ai.yaw };
-      targetX = dest.x;
-      targetZ = dest.z;
+      targetX = berth ? berth.x : ai.x;
+      targetZ = berth ? berth.z : ai.z;
       const distBerth = Math.hypot(targetX - ai.x, targetZ - ai.z);
-      const brot = dest.rot || ai.yaw;
+      const brot = (berth && berth.rot) || ai.yaw;
       targetSpeedCap = Math.max(0.45, Math.min(1.4, distBerth * 0.12));
       sailTarget = 0.06;
       ai.etaDays = 0;
@@ -4180,14 +4738,14 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
           ai.dirtySync = true;
         }
         ai.sailSet += (sailTarget - ai.sailSet) * (1 - Math.exp(-h * 0.65));
-        ai.y = dest.y ?? 0;
-        return;
+        ai.y = berth?.y ?? 0;
+        continue;
       }
     } else if (ai.state === 'departing') {
       const mouthIdx = pts && pts.length >= 2 ? Math.max(0, pts.length - 2) : 0;
-      const wp = pts?.[mouthIdx] || { x: ai.x - Math.sin(ai.yaw) * 90, z: ai.z + Math.cos(ai.yaw) * 90 };
-      targetX = wp.x;
-      targetZ = wp.z;
+      const wp = pts?.[mouthIdx] || null;
+      targetX = wp ? wp.x : (ai.x - Math.sin(ai.yaw) * 90);
+      targetZ = wp ? wp.z : (ai.z + Math.cos(ai.yaw) * 90);
       targetSpeedCap = 2.6;
       sailTarget = activeStorm ? 0.38 : 0.60;
       const distOut = berth ? Math.hypot(ai.x - berth.x, ai.z - berth.z) : Math.hypot(targetX - ai.x, targetZ - ai.z);
@@ -4258,7 +4816,9 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
     const desiredCourse = distT > 0.5 ? Math.atan2(dxT, -dzT) : ai.yaw;
 
     // Windward polar & autonomous headwind tacking (clamped to actual safe lateral channel width)
-    const polarDesired = computeSailingPolar(desiredCourse, windVec, archIndex, { storm: activeStorm, sailSet: ai.sailSet });
+    tvPolarOptsScratch.storm = activeStorm;
+    tvPolarOptsScratch.sailSet = ai.sailSet;
+    const polarDesired = computeSailingPolar(desiredCourse, windVec, archIndex, tvPolarOptsScratch);
     let steerYaw = desiredCourse;
     let narrowHeadwindWarp = false;
     ai.tackTimer += h;
@@ -4328,59 +4888,36 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
       }
     }
 
-    // Traffic & player vessel COLREG-style avoidance with CPA lookahead and progressive braking to zero
-    if (avoidTargets && avoidTargets.length > 0) {
+    // Traffic & player vessel COLREG-style avoidance with CPA lookahead and progressive braking to zero (O(1) spatial grid)
+    if (usePeerGrid || hasAvoidList) {
       const bx = Math.sin(ai.yaw), bz = -Math.cos(ai.yaw);
       const rx = -bz, rz = bx; // starboard vector
       const avoidGain = ai.state === 'docking' ? 0.55 : ai.state === 'departing' ? 0.80 : 1.0;
       const myVx = Number.isFinite(ai.vx) ? ai.vx : bx * ai.speed;
       const myVz = Number.isFinite(ai.vz) ? ai.vz : bz * ai.speed;
-      for (let k = 0; k < avoidTargets.length; k++) {
-        const other = avoidTargets[k];
-        if (!other || other.id === route.id || other.damage?.sunk) continue;
-        const ox = (other.x ?? 0) - worldOffsetX;
-        const oz = (other.z ?? 0) - worldOffsetZ;
-        const dx = ox - ai.x, dz = oz - ai.z;
-        const sep = Math.hypot(dx, dz);
-        const otherLen = other.length ?? 16;
-        const otherBeam = other.beam ?? 4.8;
-        const safeR = Math.max(48, (length + otherLen) * 1.95);
-        const stopR = Math.max(24, (length + otherLen) * 0.92);
-        const hardR = Math.max(18, (length + otherLen) * 0.65);
-        if (sep < safeR && sep > 0.25) {
-          const fwd = dx * bx + dz * bz;
-          const stbd = dx * rx + dz * rz;
-          const oSpd = Number.isFinite(other.speed) ? other.speed : 0;
-          const ovx = Number.isFinite(other.vx) ? other.vx : Math.sin(other.yaw ?? 0) * oSpd;
-          const ovz = Number.isFinite(other.vz) ? other.vz : -Math.cos(other.yaw ?? 0) * oSpd;
-          const rvx = myVx - ovx, rvz = myVz - ovz;
-          const rv2 = rvx * rvx + rvz * rvz;
-          const tCpa = rv2 > 1e-4 ? Math.max(0, Math.min(14, (dx * rvx + dz * rvz) / rv2)) : 0;
-          const cpaSep = Math.hypot(dx - rvx * tCpa, dz - rvz * tCpa);
-          const closing = (dx * rvx + dz * rvz) > 0.15;
-          if (fwd > -length * 0.45 || sep < hardR) {
-            const urgency = Math.max(1 - sep / safeR, closing ? Math.max(0, 1 - cpaSep / (safeR * 0.7)) : 0);
-            // COLREG starboard-passing rule: head-on or starboard-bow conflict turns to starboard (+),
-            // port-bow obstacle turns starboard (+) unless closely abeam to starboard where port clears faster.
-            let turnDir;
-            if (Math.abs(stbd) < (beam + otherBeam) * 0.9) {
-              turnDir = 1; // head-on: both alter course to starboard (pass port-to-port)
-            } else {
-              turnDir = stbd > 0 ? -1 : 1; // steer away from occupied side
-            }
-            avoidTurn += turnDir * (0.92 * urgency * avoidGain);
-            if (fwd > 0 && Math.abs(stbd) < (beam + otherBeam) * 1.65) {
-              if (sep <= stopR) {
-                targetSpeedCap = 0;
-              } else if (sep < stopR + 24) {
-                targetSpeedCap = Math.min(targetSpeedCap, ((sep - stopR) / 24) * 1.6);
-              }
-            } else if (sep < hardR && fwd > -length * 0.2) {
-              targetSpeedCap = Math.min(targetSpeedCap, 0.35);
+      tvAvoidScratch.avoidTurn = avoidTurn;
+      tvAvoidScratch.targetSpeedCap = targetSpeedCap;
+      if (usePeerGrid) {
+        const invCell = 1 / peerGrid.cell;
+        const scx = Math.floor((ai.x + worldOffsetX) * invCell) | 0;
+        const scz = Math.floor((ai.z + worldOffsetZ) * invCell) | 0;
+        const items = peerGrid.items, head = peerGrid.slotHead, nextArr = peerGrid.next;
+        for (let dzc = -1; dzc <= 1; dzc++) {
+          for (let dxc = -1; dxc <= 1; dxc++) {
+            const at = tvPeerSlot(peerGrid, scx + dxc, scz + dzc, false);
+            if (at < 0) continue;
+            for (let idx = head[at]; idx >= 0; idx = nextArr[idx]) {
+              tvApplySeaColregAvoid(items[idx], routeId, ai.x, ai.z, worldOffsetX, worldOffsetZ, bx, bz, rx, rz, myVx, myVz, length, beam, avoidGain, tvAvoidScratch);
             }
           }
         }
+      } else {
+        for (let k = 0; k < avoidTargets.length; k++) {
+          tvApplySeaColregAvoid(avoidTargets[k], routeId, ai.x, ai.z, worldOffsetX, worldOffsetZ, bx, bz, rx, rz, myVx, myVz, length, beam, avoidGain, tvAvoidScratch);
+        }
       }
+      avoidTurn = tvAvoidScratch.avoidTurn;
+      targetSpeedCap = tvAvoidScratch.targetSpeedCap;
     }
 
     // Physical rudder lag, speed-dependent steerageway, and displacement yaw inertia (matching js/boat.js).
@@ -4398,7 +4935,9 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
     ai.yawRate += (targetYawRate - ai.yawRate) * (1 - Math.exp(-h / handling.tauYaw));
     ai.yaw = wrapAnglePi(ai.yaw + ai.yawRate * h);
 
-    const actualPolar = computeSailingPolar(ai.yaw, windVec, archIndex, { storm: activeStorm, sailSet: ai.sailSet });
+    tvPolarOptsScratch.storm = activeStorm;
+    tvPolarOptsScratch.sailSet = ai.sailSet;
+    const actualPolar = computeSailingPolar(ai.yaw, windVec, archIndex, tvPolarOptsScratch);
     const turnDrag = 1.0 - 0.18 * ai.rudder * ai.rudder;
     const rawTargetSpeed = narrowHeadwindWarp
       ? Math.max(actualPolar.targetSpeed, 0.65)
@@ -4413,7 +4952,7 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
     ai.sailSet += (finalSail - ai.sailSet) * (1 - Math.exp(-h * 0.55));
 
     const bowX = Math.sin(ai.yaw), bowZ = -Math.cos(ai.yaw);
-    const leeDir = actualPolar.leewayDir || [0, 0];
+    const leeDir = actualPolar.leewayDir;
     const leeMag = ai.speed * actualPolar.leewayRad;
     const gvx = bowX * ai.speed + leeDir[0] * leeMag;
     const gvz = bowZ * ai.speed + leeDir[1] * leeMag;
@@ -4443,15 +4982,6 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
     const vmg = Math.max(0.28, (bowX * (distT > 0.5 ? dxT / distT : bowX) + bowZ * (distT > 0.5 ? dzT / distT : bowZ)) * ai.speed);
     const dPerSec = Math.max(daysPerSecond || 0, 1 / 180);
     ai.etaDays = ai.state === 'docking' || ai.state === 'approaching' ? 0 : (remDist / vmg) * dPerSec;
-  };
-
-  let rem = safeDt;
-  let steps = 0;
-  do {
-    const h = rem > 0.25 ? Math.min(0.25, rem) : rem;
-    stepSlice(h);
-    rem -= h;
-    steps++;
   } while (rem > 1e-6 && steps < 32);
 
   return ai;
@@ -5815,7 +6345,7 @@ export function bakeDeckCrewClips(a) {
 }
 
 // The pass that places every deck hand, and the one that empties its counts before it. One module, two entry points.
-export const DECK_CREW_PLACE_WGSL = FRAME_WGSL + SHADOW_FRAME + TRADE_SHARED_TYPES_WGSL + CREW_CONTINUUM_PLACED_WGSL + /* wgsl */ `
+export const DECK_CREW_PLACE_WGSL = FRAME_WGSL + RAIN_WEATHER_STUB + '\n' + SHADOW_FRAME + TRADE_SHARED_TYPES_WGSL + CREW_CONTINUUM_PLACED_WGSL + /* wgsl */ `
 struct DeckCrewConfig {
   ctrl: vec4u,                                    // vessels, stations a vessel, bodies, looks
   runs: array<vec4u, ${DECK_CREW_BODY_LIMIT}>,    // each body's first slot, room, and work clip's first frame and length
@@ -5851,9 +6381,10 @@ fn rotateDeckShip(v: vec3f, heading: f32, pitch: f32, roll: f32) -> vec3f {
 }
 
 @compute @workgroup_size(64) fn deckCrewPlace(@builtin(global_invocation_id) id: vec3u) {
-  // Rain and sleet wet them, as they do the townsfolk; nothing else the frame carries does.
+  // Drive deck-crew moisture from persistent rain surface film (F.weather.x via rainWeather().x)
+  // so hands dry smoothly after rain stops instead of snapping dry when precipitation ceases.
   if (id.x == 0u) {
-    let rain = clamp(F.reserved.x, 0.0, 1.0) * select(0.0, 1.0, F.reserved.y < 0.5 || (F.reserved.y > 1.5 && F.reserved.y < 2.5));
+    let rain = clamp(rainWeather().x, 0.0, 1.0);
     for (var i = 0u; i < ${DECK_CREW_MOISTURE_SLOTS}u; i++) { moisture[i] = vec2f(rain * 0.65, rain * 0.75); }
   }
   let vesselSlot = id.x / max(deckCfg.ctrl.y, 1u);
@@ -6782,6 +7313,37 @@ export async function createTradeVessels({
   }));
   const wakeCandActive = [];
   const wakeOutScratch = [];
+  // Pre-allocated scratch buffers & caches for zero-GC sparse steps, spatial avoidance, and hot getters.
+  const peerTargetsScratch = [];
+  const targetVesselsScratch = [];
+  const worldFiresScratch = [];
+  const makeColScratch = () => ({
+    bedY: -12, iw: null, hasInland: false, waterY: 0, waterDepth: 12,
+    iwScratch: { wy: 0, hw: 3.5, depth: 1.2, vx: 0, vz: 0, estuaryT: 0, dist: 0 },
+  });
+  const colMidScratch = makeColScratch();
+  const colBowScratch = makeColScratch();
+  const colSternScratch = makeColScratch();
+  const colTmpAScratch = makeColScratch();
+  const colTmpBScratch = makeColScratch();
+  const colTmpCScratch = makeColScratch();
+  const berthOptsScratch = { dt: 0, elapsedSec: 0, storm: false, avoidVessels: null, worldOffsetX: 0, worldOffsetZ: 0 };
+  const autopilotOptsScratch = {
+    dt: 0, elapsedSec: 0, windVec: null, storm: false, daysPerSecond: 0,
+    worldOffsetX: 0, worldOffsetZ: 0, bedAt: null, riverFlowAt: null,
+    avoidTargets: null, peerGrid: null, length: 17.5, beam: 4.8, draft: 1.6,
+  };
+  let berthQueueDirty = true;
+  let lastBerthStorm = false;
+  let lastBerthAvoidCount = 0;
+  let lastBerthAvoidX = NaN;
+  let lastBerthAvoidZ = NaN;
+  let wasAvoidNearBerths = false;
+  let hasHarborBerths = false;
+  let berthMinX = Infinity, berthMaxX = -Infinity, berthMinZ = Infinity, berthMaxZ = -Infinity;
+  let cachedBedTerrain = null, cachedBedMethod = null, cachedBedHeights = null, cachedBedFn = null;
+  let cachedRiverSource = null, cachedRiverMethod = null, cachedRiverFn = null;
+  let cachedShelterTerrain = null, cachedShelterMethod = null, cachedShelterFn = null;
 
   if (sharedCrew) {
     await installSharedCrew(sharedCrew);
@@ -7200,17 +7762,64 @@ export async function createTradeVessels({
     });
     for (const oldV of extraDamaged) nextVessels.push(oldV);
     vessels = nextVessels;
+    // Refresh harbor berth bounding box once per traffic rebuild for O(1) event-driven berth-queue gating.
+    berthMinX = Infinity; berthMaxX = -Infinity; berthMinZ = Infinity; berthMaxZ = -Infinity;
+    for (let vi = 0; vi < vessels.length; vi++) {
+      const r = vessels[vi]?.route;
+      if (!r || r.mode === 'river') continue;
+      const pbs = r.portBerths;
+      if (Array.isArray(pbs)) {
+        for (let bi = 0; bi < pbs.length; bi++) {
+          const b = pbs[bi];
+          if (b && Number.isFinite(b.x) && Number.isFinite(b.z)) {
+            if (b.x < berthMinX) berthMinX = b.x;
+            if (b.x > berthMaxX) berthMaxX = b.x;
+            if (b.z < berthMinZ) berthMinZ = b.z;
+            if (b.z > berthMaxZ) berthMaxZ = b.z;
+          }
+        }
+      }
+      const rid = r.id;
+      const isRoadstead = typeof rid === 'string' && rid.startsWith('roadstead:');
+      if (!isRoadstead && r.berth && Number.isFinite(r.berth.x) && Number.isFinite(r.berth.z)) {
+        if (r.berth.x < berthMinX) berthMinX = r.berth.x;
+        if (r.berth.x > berthMaxX) berthMaxX = r.berth.x;
+        if (r.berth.z < berthMinZ) berthMinZ = r.berth.z;
+        if (r.berth.z > berthMaxZ) berthMaxZ = r.berth.z;
+      }
+    }
+    hasHarborBerths = berthMinX <= berthMaxX && berthMinZ <= berthMaxZ;
+    berthQueueDirty = true;
     crewStationsDirty = true;
     updateAllVessels(0, simElapsedSec, lastContext?.terrain ?? null, true, lastEnv);
   }
 
   function makeBedSampler(terrain) {
-    if (typeof terrain?.height === 'function') return (wx, wz) => terrain.height(wx, wz);
-    if (typeof terrain?.groundSample === 'function') return (wx, wz) => terrain.groundSample(wx, wz);
+    if (typeof terrain?.height === 'function') {
+      if (cachedBedTerrain === terrain && cachedBedMethod === terrain.height) return cachedBedFn;
+      cachedBedTerrain = terrain;
+      cachedBedMethod = terrain.height;
+      cachedBedHeights = null;
+      cachedBedFn = (wx, wz) => terrain.height(wx, wz);
+      return cachedBedFn;
+    }
+    if (typeof terrain?.groundSample === 'function') {
+      if (cachedBedTerrain === terrain && cachedBedMethod === terrain.groundSample) return cachedBedFn;
+      cachedBedTerrain = terrain;
+      cachedBedMethod = terrain.groundSample;
+      cachedBedHeights = null;
+      cachedBedFn = (wx, wz) => terrain.groundSample(wx, wz);
+      return cachedBedFn;
+    }
     if (lastContext?.heights && lastContext?.region) {
+      if (cachedBedTerrain === null && cachedBedMethod === null && cachedBedHeights === lastContext.heights) return cachedBedFn;
       const reg = lastContext.region.size ? lastContext.region : { ...lastContext.region, size: Math.round(Math.sqrt(lastContext.heights.length)) };
       const h = lastContext.heights;
-      return (wx, wz) => terrainSurfaceSample(h, wx - worldOffsetX, wz - worldOffsetZ, reg);
+      cachedBedTerrain = null;
+      cachedBedMethod = null;
+      cachedBedHeights = h;
+      cachedBedFn = (wx, wz) => terrainSurfaceSample(h, wx - worldOffsetX, wz - worldOffsetZ, reg);
+      return cachedBedFn;
     }
     return null;
   }
@@ -7315,29 +7924,54 @@ export async function createTradeVessels({
     lastOrderTime = elapsedSec;
 
     const bedAt = makeBedSampler(terrain);
-    const riverFlowAt = typeof terrain?.inlandWaterAt === 'function'
-      ? (wx, wz) => terrain.inlandWaterAt(wx, wz)
-      : (typeof lastContext?.inlandWaterAt === 'function'
-          ? (wx, wz) => lastContext.inlandWaterAt(wx, wz)
-          : contextRiverAt);
+    let riverFlowAt = contextRiverAt;
+    if (typeof terrain?.inlandWaterAt === 'function') {
+      if (cachedRiverSource === terrain && cachedRiverMethod === terrain.inlandWaterAt) {
+        riverFlowAt = cachedRiverFn;
+      } else {
+        cachedRiverSource = terrain;
+        cachedRiverMethod = terrain.inlandWaterAt;
+        cachedRiverFn = (wx, wz) => terrain.inlandWaterAt(wx, wz);
+        riverFlowAt = cachedRiverFn;
+      }
+    } else if (typeof lastContext?.inlandWaterAt === 'function') {
+      if (cachedRiverSource === lastContext && cachedRiverMethod === lastContext.inlandWaterAt) {
+        riverFlowAt = cachedRiverFn;
+      } else {
+        cachedRiverSource = lastContext;
+        cachedRiverMethod = lastContext.inlandWaterAt;
+        cachedRiverFn = (wx, wz) => lastContext.inlandWaterAt(wx, wz);
+        riverFlowAt = cachedRiverFn;
+      }
+    }
+    const riverFlowAcceptsOut = Boolean(riverFlowAt && riverFlowAt._acceptsOut);
     const hasTerrainProbe = Boolean(bedAt || riverFlowAt);
     const waveProbeFn = terrain?.waveProbe ?? oceanBridge?.waveProbe ?? terrain?.sampleWave ?? null;
-    const waveShelterFn = typeof terrain?.waveShelter === 'function' ? terrain.waveShelter.bind(terrain) : null;
+    let waveShelterFn = null;
+    if (typeof terrain?.waveShelter === 'function') {
+      if (cachedShelterTerrain === terrain && cachedShelterMethod === terrain.waveShelter) {
+        waveShelterFn = cachedShelterFn;
+      } else {
+        cachedShelterTerrain = terrain;
+        cachedShelterMethod = terrain.waveShelter;
+        cachedShelterFn = terrain.waveShelter.bind(terrain);
+        waveShelterFn = cachedShelterFn;
+      }
+    }
     const activeBridges = terrain?.bridges ?? lastContext?.bridges ?? null;
 
     const nearReg = terrain?.region ?? lastContext?.region ?? null;
     const nearHalfSpan = Number.isFinite(nearReg?.span) ? nearReg.span * 0.485 : Infinity;
     const nearCx = Number(nearReg?.x ?? 0) + worldOffsetX;
     const nearCz = Number(nearReg?.z ?? 0) + worldOffsetZ;
-    const isPointInNearWaterDomain = (qx, qz) => (
-      !nearReg || (Math.abs(qx - nearCx) <= nearHalfSpan && Math.abs(qz - nearCz) <= nearHalfSpan)
-    );
 
-    const sampleColumn = (qx, qz, riverFallbackY = null, minRiverDepth = 0) => {
+    const sampleColumnInto = (out, qx, qz, riverFallbackY, minRiverDepth) => {
       const rawBed = bedAt ? bedAt(qx, qz) : -12;
       const bY = Number.isFinite(rawBed) ? rawBed : -12;
-      const inNear = isPointInNearWaterDomain(qx, qz);
-      const iw = (inNear && riverFlowAt) ? riverFlowAt(qx, qz) : null;
+      const inNear = !nearReg || (Math.abs(qx - nearCx) <= nearHalfSpan && Math.abs(qz - nearCz) <= nearHalfSpan);
+      const iw = (inNear && riverFlowAt)
+        ? (riverFlowAcceptsOut ? riverFlowAt(qx, qz, out.iwScratch) : riverFlowAt(qx, qz))
+        : null;
       const iwDepth = Number.isFinite(iw?.depth) ? iw.depth : 0;
       const hasInland = Boolean(
         iw
@@ -7349,72 +7983,138 @@ export async function createTradeVessels({
         if (hasInland) {
           const carvedBed = iwDepth > 0.04 ? (iw.wy - iwDepth) : (iw.wy - Math.max(0.45, minRiverDepth * 0.55));
           const effBed = Math.min(bY, carvedBed);
-          return {
-            bedY: effBed,
-            iw,
-            hasInland: true,
-            waterY: iw.wy,
-            waterDepth: iw.wy - effBed,
-          };
+          out.bedY = effBed;
+          out.iw = iw;
+          out.hasInland = true;
+          out.waterY = iw.wy;
+          out.waterDepth = iw.wy - effBed;
+          return out;
         }
         if (bY < 0.25) {
           const effBed = Math.min(bY, -Math.max(0.55, minRiverDepth * 0.6));
-          return {
-            bedY: effBed,
-            iw: null,
-            hasInland: false,
-            waterY: 0,
-            waterDepth: -effBed,
-          };
+          out.bedY = effBed;
+          out.iw = null;
+          out.hasInland = false;
+          out.waterY = 0;
+          out.waterDepth = -effBed;
+          return out;
         }
         if (!riverFlowAt) {
           const wY = Number.isFinite(riverFallbackY) ? riverFallbackY : 0;
           const effBed = bedAt ? bY : (wY - Math.max(0.8, minRiverDepth));
-          return {
-            bedY: effBed,
-            iw: null,
-            hasInland: true,
-            waterY: wY,
-            waterDepth: wY - effBed,
-          };
+          out.bedY = effBed;
+          out.iw = null;
+          out.hasInland = true;
+          out.waterY = wY;
+          out.waterDepth = wY - effBed;
+          return out;
         }
-        return {
-          bedY: bY,
-          iw: null,
-          hasInland: false,
-          waterY: -999,
-          waterDepth: -999 - bY,
-        };
+        out.bedY = bY;
+        out.iw = null;
+        out.hasInland = false;
+        out.waterY = -999;
+        out.waterDepth = -999 - bY;
+        return out;
       }
       const wY = hasInland ? iw.wy : (bY < 0.2 ? 0 : -999);
       const effBed = hasInland ? Math.min(bY, iw.wy - Math.max(0.05, iwDepth)) : bY;
-      return {
-        bedY: effBed,
-        iw,
-        hasInland,
-        waterY: wY,
-        waterDepth: wY - effBed,
-      };
+      out.bedY = effBed;
+      out.iw = iw;
+      out.hasInland = hasInland;
+      out.waterY = wY;
+      out.waterDepth = wY - effBed;
+      return out;
     };
 
-    const peerTargets = [];
-    if (Array.isArray(env?.avoidVessels)) {
-      for (const b of env.avoidVessels) if (b) peerTargets.push(b);
+    const avoidList = Array.isArray(env?.avoidVessels) ? env.avoidVessels : null;
+    peerTargetsScratch.length = 0;
+    if (avoidList) {
+      for (let i = 0; i < avoidList.length; i++) {
+        const b = avoidList[i];
+        if (b) peerTargetsScratch.push(b);
+      }
     }
-    for (const u of vessels) peerTargets.push(u.boat);
+    for (let i = 0; i < vessels.length; i++) peerTargetsScratch.push(vessels[i].boat);
 
     totalIntact = 0;
     const swellDirRad = Math.atan2(windVec?.[1] ?? 0, windVec?.[0] ?? 8);
 
-    // Coordinate live harbor dock reservations & FIFO waiting queue before stepping autopilots.
-    assignHarborBerthsAndQueue(vessels, {
-      dt: simDt,
-      elapsedSec,
-      storm: stormFlag,
-      avoidVessels: env?.avoidVessels ?? null,
-      worldOffsetX,
-      worldOffsetZ,
-    });
+    // Event-driven harbor dock reservation & FIFO queue assignment: only runs on arrival/departure/state/storm/berth-proximity changes.
+    let needBerthAssign = berthQueueDirty || stormFlag !== lastBerthStorm;
+    const avoidCount = avoidList ? avoidList.length : 0;
+    let avoidNearBerthsNow = false;
+    let avoidLeadX = NaN, avoidLeadZ = NaN;
+    if (hasHarborBerths && avoidCount > 0) {
+      for (let i = 0; i < avoidCount; i++) {
+        const ext = avoidList[i];
+        if (!ext || !Number.isFinite(ext.x) || !Number.isFinite(ext.z)) continue;
+        const lx = ext.x - worldOffsetX, lz = ext.z - worldOffsetZ;
+        if (!Number.isFinite(avoidLeadX)) { avoidLeadX = lx; avoidLeadZ = lz; }
+        if (lx >= berthMinX - 50 && lx <= berthMaxX + 50 && lz >= berthMinZ - 50 && lz <= berthMaxZ + 50) {
+          avoidNearBerthsNow = true;
+          break;
+        }
+      }
+    }
+    if (!needBerthAssign && hasHarborBerths) {
+      if (avoidCount !== lastBerthAvoidCount) {
+        needBerthAssign = true;
+      } else if (avoidNearBerthsNow || wasAvoidNearBerths) {
+        const movedSq = Number.isFinite(avoidLeadX) && Number.isFinite(lastBerthAvoidX)
+          ? ((avoidLeadX - lastBerthAvoidX) * (avoidLeadX - lastBerthAvoidX) + (avoidLeadZ - lastBerthAvoidZ) * (avoidLeadZ - lastBerthAvoidZ))
+          : Infinity;
+        if (movedSq >= 16 || avoidNearBerthsNow !== wasAvoidNearBerths) needBerthAssign = true;
+      }
+    }
+    if (!needBerthAssign && hasHarborBerths) {
+      for (let vi = 0; vi < vessels.length; vi++) {
+        const v = vessels[vi];
+        const ai = v?.ai;
+        if (!ai || !v.route || v.route.mode === 'river') continue;
+        const st = ai.state;
+        if (st !== v._lastBerthState) { needBerthAssign = true; break; }
+        if (v.boat?.damage?.sunk) continue;
+        if (st === 'inbound') {
+          const pts = v.route.pts;
+          if (pts && pts.length >= 2 && ai.wpIndex >= Math.max(0, pts.length - 2)) {
+            const last = pts[pts.length - 1];
+            const dx = last.x - ai.x, dz = last.z - ai.z;
+            if (dx * dx + dz * dz < 145 * 145) { needBerthAssign = true; break; }
+          }
+        } else if (st === 'departing' && ai.berthKey) {
+          const bt = ai.dockTarget;
+          if (!bt) { needBerthAssign = true; break; }
+          const dx = ai.x - bt.x, dz = ai.z - bt.z;
+          if (dx * dx + dz * dz >= 46 * 46) { needBerthAssign = true; break; }
+        }
+      }
+    }
+    if (needBerthAssign) {
+      berthOptsScratch.dt = simDt;
+      berthOptsScratch.elapsedSec = elapsedSec;
+      berthOptsScratch.storm = stormFlag;
+      berthOptsScratch.avoidVessels = avoidList;
+      berthOptsScratch.worldOffsetX = worldOffsetX;
+      berthOptsScratch.worldOffsetZ = worldOffsetZ;
+      assignHarborBerthsAndQueue(vessels, berthOptsScratch);
+      berthQueueDirty = false;
+      lastBerthStorm = stormFlag;
+      lastBerthAvoidCount = avoidCount;
+      lastBerthAvoidX = avoidLeadX;
+      lastBerthAvoidZ = avoidLeadZ;
+      wasAvoidNearBerths = avoidNearBerthsNow;
+      for (let vi = 0; vi < vessels.length; vi++) {
+        const v = vessels[vi];
+        if (v?.ai) v._lastBerthState = v.ai.state;
+      }
+    } else if (simDt > 0) {
+      for (let vi = 0; vi < vessels.length; vi++) {
+        const v = vessels[vi];
+        if (v?.ai && v.ai.state === 'docked' && !v.boat?.damage?.sunk && v.route?.mode !== 'river') {
+          v.ai.dockDwellSec = (v.ai.dockDwellSec || 0) + simDt;
+        }
+      }
+    }
 
     // Water-safe hull separation between live sea vessels, as a motion and never a jump: every overlap asks each free
     // hull to give way, the asks on a hull are summed, and she is moved by their sum no faster than a hull drifts
@@ -7441,16 +8141,32 @@ export async function createTradeVessels({
       }
     }
 
-    for (const v of vessels) {
+    // Build 2D spatial hash grid once per sparse step after separation so all autopilots perform O(1) peer avoidance.
+    const peerGrid = buildPeerSpatialGrid(peerTargetsScratch);
+    autopilotOptsScratch.elapsedSec = elapsedSec;
+    autopilotOptsScratch.windVec = windVec;
+    autopilotOptsScratch.storm = stormFlag;
+    autopilotOptsScratch.daysPerSecond = daysPerSecond;
+    autopilotOptsScratch.worldOffsetX = worldOffsetX;
+    autopilotOptsScratch.worldOffsetZ = worldOffsetZ;
+    autopilotOptsScratch.bedAt = bedAt;
+    autopilotOptsScratch.riverFlowAt = riverFlowAt;
+    autopilotOptsScratch.avoidTargets = peerTargetsScratch;
+    autopilotOptsScratch.peerGrid = peerGrid;
+
+    for (let vi = 0; vi < vessels.length; vi++) {
+      const v = vessels[vi];
       const dmg = v.boat.damage;
       const ai = v.ai;
       v.intactSlot = 0xFFFFFFFF >>> 0;
       if (dmg.sunk && ai.state !== 'sunk') {
         ai.state = 'sunk';
+        berthQueueDirty = true;
         dirtySyncFlag = true;
         crewStationsDirty = true;
       }
 
+      const prevAiState = ai.state;
       const prevAiX = ai.x;
       const prevAiZ = ai.z;
       const prevAiYaw = ai.yaw;
@@ -7459,21 +8175,12 @@ export async function createTradeVessels({
       const rigFactor = dmg.hits > 0 ? Math.max(0.06, dmg.rigIntegrity ?? 1) : 1;
       const sinkFrac = Math.min(1, (dmg.floodingSinkage ?? 0) / Math.max(0.4, v.boat.freeboard));
       const stepDt = (dmg.sunk || v.boat.aground) ? 0 : simDt;
-      stepTradeVesselAutopilot(ai, v.route, v.archIndex, {
-        dt: stepDt,
-        elapsedSec,
-        windVec,
-        storm: stormFlag,
-        daysPerSecond,
-        worldOffsetX,
-        worldOffsetZ,
-        bedAt,
-        riverFlowAt,
-        avoidTargets: peerTargets,
-        length: v.boat.length,
-        beam: v.boat.beam,
-        draft: v.boat.draft,
-      });
+      autopilotOptsScratch.dt = stepDt;
+      autopilotOptsScratch.length = v.boat.length;
+      autopilotOptsScratch.beam = v.boat.beam;
+      autopilotOptsScratch.draft = v.boat.draft;
+      stepTradeVesselAutopilot(ai, v.route, v.archIndex, autopilotOptsScratch);
+      if (ai.state !== prevAiState) berthQueueDirty = true;
       if (stepDt > 1e-4 && !dmg.sunk && !v.boat.aground && !v.damaged?.ready && ai.state !== 'docked' && ai.state !== 'anchored') {
         let dyaw = ai.yaw - prevAiYaw;
         while (dyaw > Math.PI) dyaw -= 2 * Math.PI;
@@ -7504,14 +8211,25 @@ export async function createTradeVessels({
       const riverFallbackY = isRiverRoute ? ai.y : null;
       const minRiverChannelDepth = isRiverRoute ? Math.max(v.boat.draft * 1.8, 0.55) : 0;
       const probeHalfL = isRiverRoute ? v.boat.length * 0.18 : halfL;
-      const sampleVesselCol = (qx, qz) => sampleColumn(qx, qz, riverFallbackY, minRiverChannelDepth);
 
       let wx = ai.x + worldOffsetX;
       let wz = ai.z + worldOffsetZ;
 
-      let colMid = hasTerrainProbe ? sampleVesselCol(wx, wz) : { bedY: -12, iw: null, hasInland: false, waterY: ai.y, waterDepth: ai.y + 12 };
-      let colBow = hasTerrainProbe ? sampleVesselCol(wx + bowX * probeHalfL, wz + bowZ * probeHalfL) : colMid;
-      let colStern = hasTerrainProbe ? sampleVesselCol(wx - bowX * probeHalfL, wz - bowZ * probeHalfL) : colMid;
+      let colMid, colBow, colStern;
+      if (hasTerrainProbe) {
+        colMid = sampleColumnInto(colMidScratch, wx, wz, riverFallbackY, minRiverChannelDepth);
+        colBow = sampleColumnInto(colBowScratch, wx + bowX * probeHalfL, wz + bowZ * probeHalfL, riverFallbackY, minRiverChannelDepth);
+        colStern = sampleColumnInto(colSternScratch, wx - bowX * probeHalfL, wz - bowZ * probeHalfL, riverFallbackY, minRiverChannelDepth);
+      } else {
+        colMidScratch.bedY = -12;
+        colMidScratch.iw = null;
+        colMidScratch.hasInland = false;
+        colMidScratch.waterY = ai.y;
+        colMidScratch.waterDepth = ai.y + 12;
+        colMid = colMidScratch;
+        colBow = colMidScratch;
+        colStern = colMidScratch;
+      }
       if (isRiverRoute && colMid.waterY > -500) {
         ai.y = colMid.waterY;
         ai.waterY = colMid.waterY;
@@ -7605,9 +8323,11 @@ export async function createTradeVessels({
               });
               dmg.floodingTonnes = (dmg.floodingTonnes ?? 0) + Math.max(0.25, impactSpeed * 0.55);
             }
-            colMid = hasTerrainProbe ? sampleVesselCol(wx, wz) : colMid;
-            colBow = hasTerrainProbe ? sampleVesselCol(wx + bowX * probeHalfL, wz + bowZ * probeHalfL) : colMid;
-            colStern = hasTerrainProbe ? sampleVesselCol(wx - bowX * probeHalfL, wz - bowZ * probeHalfL) : colMid;
+            if (hasTerrainProbe) {
+              colMid = sampleColumnInto(colMidScratch, wx, wz, riverFallbackY, minRiverChannelDepth);
+              colBow = sampleColumnInto(colBowScratch, wx + bowX * probeHalfL, wz + bowZ * probeHalfL, riverFallbackY, minRiverChannelDepth);
+              colStern = sampleColumnInto(colSternScratch, wx - bowX * probeHalfL, wz - bowZ * probeHalfL, riverFallbackY, minRiverChannelDepth);
+            }
           }
         }
       }
@@ -7625,16 +8345,16 @@ export async function createTradeVessels({
         // Clamp back to shoal contact boundary along step vector so vessel never plows inland
         const movedDist = Math.hypot(ai.x - prevAiX, ai.z - prevAiZ);
         if (movedDist > 1e-4) {
-          const prevWCol = sampleVesselCol(prevAiX + worldOffsetX, prevAiZ + worldOffsetZ);
+          const prevWCol = sampleColumnInto(colTmpAScratch, prevAiX + worldOffsetX, prevAiZ + worldOffsetZ, riverFallbackY, minRiverChannelDepth);
           if (prevWCol.waterDepth >= groundThreshold) {
             let lo = 0, hi = 1;
             for (let it = 0; it < 6; it++) {
               const mid = (lo + hi) * 0.5;
               const tx = prevAiX + (ai.x - prevAiX) * mid + worldOffsetX;
               const tz = prevAiZ + (ai.z - prevAiZ) * mid + worldOffsetZ;
-              const cM = sampleVesselCol(tx, tz);
-              const cB = sampleVesselCol(tx + bowX * probeHalfL, tz + bowZ * probeHalfL);
-              const cS = sampleVesselCol(tx - bowX * probeHalfL, tz - bowZ * probeHalfL);
+              const cM = sampleColumnInto(colTmpAScratch, tx, tz, riverFallbackY, minRiverChannelDepth);
+              const cB = sampleColumnInto(colTmpBScratch, tx + bowX * probeHalfL, tz + bowZ * probeHalfL, riverFallbackY, minRiverChannelDepth);
+              const cS = sampleColumnInto(colTmpCScratch, tx - bowX * probeHalfL, tz - bowZ * probeHalfL, riverFallbackY, minRiverChannelDepth);
               const dTest = isRiverRoute ? cM.waterDepth : Math.min(cM.waterDepth, cB.waterDepth, cS.waterDepth);
               if (dTest >= groundThreshold) lo = mid;
               else hi = mid;
@@ -7653,13 +8373,13 @@ export async function createTradeVessels({
         }
 
         // If placed on dry land (`waterY <= -500` or `waterDepth <= 0.05`), push sea ships outward down bed gradient to wet shoreline edge
-        colMid = sampleVesselCol(wx, wz);
+        colMid = sampleColumnInto(colMidScratch, wx, wz, riverFallbackY, minRiverChannelDepth);
         if (!isRiverRoute && colMid.waterDepth <= 0.05) {
           for (let step = 0; step < 6 && colMid.waterDepth <= 0.08; step++) {
-            const bE = sampleVesselCol(wx + 4, wz).bedY;
-            const bW = sampleVesselCol(wx - 4, wz).bedY;
-            const bN = sampleVesselCol(wx, wz + 4).bedY;
-            const bS = sampleVesselCol(wx, wz - 4).bedY;
+            const bE = sampleColumnInto(colTmpAScratch, wx + 4, wz, riverFallbackY, minRiverChannelDepth).bedY;
+            const bW = sampleColumnInto(colTmpAScratch, wx - 4, wz, riverFallbackY, minRiverChannelDepth).bedY;
+            const bN = sampleColumnInto(colTmpAScratch, wx, wz + 4, riverFallbackY, minRiverChannelDepth).bedY;
+            const bS = sampleColumnInto(colTmpAScratch, wx, wz - 4, riverFallbackY, minRiverChannelDepth).bedY;
             const gx = bE - bW, gz = bN - bS;
             const gl = Math.hypot(gx, gz);
             if (gl < 1e-4) break;
@@ -7667,11 +8387,11 @@ export async function createTradeVessels({
             ai.z -= (gz / gl) * 3.5;
             wx = ai.x + worldOffsetX;
             wz = ai.z + worldOffsetZ;
-            colMid = sampleVesselCol(wx, wz);
+            colMid = sampleColumnInto(colMidScratch, wx, wz, riverFallbackY, minRiverChannelDepth);
           }
         }
-        colBow = sampleVesselCol(wx + bowX * probeHalfL, wz + bowZ * probeHalfL);
-        colStern = sampleVesselCol(wx - bowX * probeHalfL, wz - bowZ * probeHalfL);
+        colBow = sampleColumnInto(colBowScratch, wx + bowX * probeHalfL, wz + bowZ * probeHalfL, riverFallbackY, minRiverChannelDepth);
+        colStern = sampleColumnInto(colSternScratch, wx - bowX * probeHalfL, wz - bowZ * probeHalfL, riverFallbackY, minRiverChannelDepth);
 
         ai.speed = 0;
         ai.vx = 0;
@@ -7680,8 +8400,8 @@ export async function createTradeVessels({
         v.boat.aground = true;
         if (!v.boat.groundingContact) v.boat.groundingContact = { substrate: 'shoal' };
 
-        const colPort = sampleVesselCol(wx - stbdX * halfB, wz - stbdZ * halfB);
-        const colStbd = sampleVesselCol(wx + stbdX * halfB, wz + stbdZ * halfB);
+        const colPort = sampleColumnInto(colTmpAScratch, wx - stbdX * halfB, wz - stbdZ * halfB, riverFallbackY, minRiverChannelDepth);
+        const colStbd = sampleColumnInto(colTmpBScratch, wx + stbdX * halfB, wz + stbdZ * halfB, riverFallbackY, minRiverChannelDepth);
         const shoalSeverity = Math.max(0.18, Math.min(1.0, (v.boat.draft - Math.max(0, colMid.waterDepth)) / Math.max(0.35, v.boat.draft)));
         const rawSlopeRoll = Math.atan2(colStbd.bedY - colPort.bedY, Math.max(1.8, halfB * 2));
         const bilgeHeel = Math.abs(rawSlopeRoll) < 0.05 ? (ai.tackSide || 1) * 0.16 * shoalSeverity : 0;
@@ -8085,43 +8805,6 @@ export async function createTradeVessels({
     }
   }
 
-  function buildReachChannelSampler(reaches) {
-    const valid = Array.isArray(reaches)
-      ? reaches.filter((r) => Array.isArray(r?.points) && r.points.length >= 2)
-      : [];
-    if (!valid.length) return null;
-    return (wx, wz) => {
-      let bestRatio = Infinity;
-      let bestHit = null;
-      for (let ri = 0; ri < valid.length; ri++) {
-        const pts = valid[ri].points;
-        for (let i = 1; i < pts.length; i++) {
-          const a = pts[i - 1], b = pts[i];
-          const dx = b[0] - a[0], dz = b[1] - a[1];
-          const lenSq = dx * dx + dz * dz;
-          const u = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((wx - a[0]) * dx + (wz - a[1]) * dz) / lenSq)) : 0;
-          const px = a[0] + dx * u, pz = a[1] + dz * u;
-          const dist = Math.hypot(wx - px, wz - pz);
-          const hw = Math.max(0.5, (a[2] ?? 3.5) + ((b[2] ?? 3.5) - (a[2] ?? 3.5)) * u);
-          if (dist > hw * 0.92) continue;
-          const ratio = dist / hw;
-          if (ratio < bestRatio) {
-            bestRatio = ratio;
-            const wy = (a[3] ?? 0) + ((b[3] ?? 0) - (a[3] ?? 0)) * u;
-            const depth = Math.max(0.45, (a[4] ?? 1.2) + ((b[4] ?? 1.2) - (a[4] ?? 1.2)) * u);
-            const vx = (a[5] ?? 0) + ((b[5] ?? 0) - (a[5] ?? 0)) * u;
-            const vz = (a[6] ?? 0) + ((b[6] ?? 0) - (a[6] ?? 0)) * u;
-            const estuaryT = (Number.isFinite(a[8]) && Number.isFinite(b[8]))
-              ? (a[8] + (b[8] - a[8]) * u)
-              : 0;
-            bestHit = { wy, hw, depth, vx, vz, estuaryT, dist };
-          }
-        }
-      }
-      return bestHit;
-    };
-  }
-
   return {
     get count() { return routes.length; },
     get deckCrewCount() { return activeDeckSoulCount; },
@@ -8362,23 +9045,24 @@ export async function createTradeVessels({
       };
     },
     getTargetVessels() {
-      const out = [];
-      for (const v of vessels) {
+      targetVesselsScratch.length = 0;
+      for (let i = 0; i < vessels.length; i++) {
+        const v = vessels[i];
         const dmg = v.boat.damage;
         if (dmg.settledWreck && v.boat.heave < (v.boat.target?.heave ?? 0) - 12) continue;
-        out.push(v.boat);
+        targetVesselsScratch.push(v.boat);
       }
-      return out;
+      return targetVesselsScratch;
     },
     getWorldFires() {
-      const fires = [];
-      for (const v of vessels) {
-        const wf = v.boat.damage?.worldFires;
+      worldFiresScratch.length = 0;
+      for (let i = 0; i < vessels.length; i++) {
+        const wf = vessels[i].boat.damage?.worldFires;
         if (wf?.length) {
-          for (const f of wf) fires.push(f);
+          for (let j = 0; j < wf.length; j++) worldFiresScratch.push(wf[j]);
         }
       }
-      return fires;
+      return worldFiresScratch;
     },
     setBoardClock(day, rate, elapsedSec = NaN) {
       if (Number.isFinite(day)) boardDay = day;

@@ -11,17 +11,17 @@
   "shards": 239,
   "key": "4552ebb08a3fd992c4ded0c959bcfc468123612babb2d92e3710a3785eff3891",
   "surface": {
-   "area": 261.3551892807457,
+   "area": 261.3551892902569,
    "centroid": [
-    0.01868808480249105,
-    1.8290840472385255,
-    0.46899874258614344
+    0.018688084833089622,
+    1.8290434742746464,
+    0.4689987425015608
    ],
    "materials": {
     "0": 44.79136800773824,
-    "1": 42.68333381718293,
+    "1": 42.683333785052355,
     "2": 12.037656772154248,
-    "3": 6.1149959017676245,
+    "3": 6.114995943409332,
     "4": 2.2592264314455845,
     "6": 0.4744029603058664,
     "7": 0.32036304236871266,
@@ -76,7 +76,7 @@
     "count": 1,
     "dropped": 0,
     "genus": -1,
-    "surfaceTriangles": 730044
+    "surfaceTriangles": 730040
    },
    {
     "kind": "canvas",
@@ -96,12 +96,12 @@
   "baseVertices": 4014,
   "baseError": 0.1941,
   "baseGeometric": 0.0253,
-  "steps": 4006,
+  "steps": 4009,
   "coreTriangles": 4,
-  "depth": 11,
+  "depth": 10,
   "errorRange": [
    0.1941,
-   12.6146
+   10.9461
   ],
   "inflateMax": 0.8708,
   "euler": 14,
@@ -114,12 +114,12 @@
    1.3027
   ],
   "ry": 9.2076,
-  "rxSide": 4.196,
-  "rxEnd": 1.7654,
+  "rxSide": 4.2053,
+  "rxEnd": 1.765,
   "colour": [
-   0.36798,
-   0.28431,
-   0.20834
+   0.36696,
+   0.28399,
+   0.20865
   ]
  },
  "bound": {
@@ -133,21 +133,21 @@
  "poses": 13,
  "files": {
   "body.bin": {
-   "bytes": 2905908,
-   "sha256": "610825f78d2d0a727a37fef6808e4cec6911b742e9a9da1412376d242d16e062",
+   "bytes": 2905956,
+   "sha256": "613240a67acd71024b1a21906131da8db03ffca0d0416e6f32c667585d475b25",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 979793,
-    "sha256": "ba909dc2810b740ecc246d04f0676cec9121ee5abeadba4fc09f97a03321ac81"
+    "bytes": 979848,
+    "sha256": "2bcdbba36d3fa8caf9567144b7302e1e259e7f2607b59046b20c2faea5b4dda8"
    }
   },
   "vertices.bin": {
    "bytes": 2217852,
-   "sha256": "9746e859d209aa69852c53979303c99d797cba26cf6a8bf0eb5e1bf8a6ec6de2",
+   "sha256": "655f0bff1526283d86fdb0ff3547570aaed8ac2b9604a23fe271ce09eb6df61e",
    "gzip": {
     "file": "vertices.bin.gz",
-    "bytes": 653763,
-    "sha256": "6d6df87e9326d3668b18246592694aa10ea6cca16a15e2a46600eca3382a9d66"
+    "bytes": 653764,
+    "sha256": "6d45134ef5e9b9ca646bb312b9739d26db7c1b114582bc12ee73ea307efe36a7"
    }
   },
   "shards.bin": {

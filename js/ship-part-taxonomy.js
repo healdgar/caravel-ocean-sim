@@ -385,6 +385,10 @@ function inferSailTierFromName(name = '') {
 }
 
 function inferMastGroupFromName(modelId, rawId = '', nodeId = '') {
+  const rawLow = String(rawId).toLowerCase();
+  if (modelId === 'nina' && (rawLow === 'lookout.crows-nest' || rawLow === 'rig.pennant')) {
+    return 'fore';
+  }
   const combined = `${rawId} ${nodeId}`.toLowerCase();
   if (combined.includes('fore') && !combined.includes('forecastle')) {
     if (combined.includes('staysail') || combined.includes('jib') || combined.includes('spritsail')) {
@@ -1034,6 +1038,10 @@ export function computeArchetypeScaleSpec(boatOrSpec = {}) {
 export function evaluatePartScaleActivity(partTaxonomy, scaleSpec) {
   if (!partTaxonomy || !scaleSpec || scaleSpec.isDefaultScale) {
     return { active: true, sealPortLid: false };
+  }
+  // Compact single-mast craft (sloops, cutters, fishing & harbor barques) never carry a fighting top or crow's nest.
+  if (partTaxonomy.taxonomyId === 'rig.lookout' && (scaleSpec.activeMasts.length <= 1 || scaleSpec.lengthScale < 0.62)) {
+    return { active: false, sealPortLid: false };
   }
   if (partTaxonomy.mastGroup && !scaleSpec.activeMastSet.has(partTaxonomy.mastGroup)) {
     return { active: false, sealPortLid: false };

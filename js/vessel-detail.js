@@ -104,8 +104,20 @@ export function appendVesselStations(model, raw, groups) {
   };
   const WOOD = 1, IRON = 3, GILT = 25;
   const cn = crowsNestDesignStation(boat), stern = sternEnsignDesignStation(boat);
+  // Resolve the actual mast carrying the crow's nest & pennant (e.g. `mast.fore` on Niña's lateen rig, `mast.main` on
+  // square-riggers) so taxonomy mast pruning and fracture shards never detach them into mid-air.
+  const cnMastNode = (() => {
+    const candidates = ['mast.fore', 'mast.main', 'mast.mizzen'].filter((id) => model.nodes?.[id]);
+    let best = 'mast.main', bestD = Infinity;
+    for (const id of candidates) {
+      const p = resolveShipNode(boat, id, { space: 'design' });
+      const d = Math.abs((p?.[2] ?? 0) - (cn.z ?? 0));
+      if (d < bestD) { bestD = d; best = id; }
+    }
+    return best;
+  })();
 
-  // The crow's nest (cesto de gavia) on the mainmast at the lookout's station: an iron collar on the mast, oak floor
+  // The crow's nest (cesto de gavia) on her lookout mast at the lookout's station: an iron collar on the mast, oak floor
   // and breast rings, an iron hoop, staves, floor planks and the knees that carry it.
   let from = out.length;
   if (cn.showBasket) {
@@ -122,7 +134,7 @@ export function appendVesselStations(model, raw, groups) {
       tube(ring(0.068, -0.22, a0), ring(bottom, 0, a0), 0.032, 0.026, 5, WOOD);
     }
   }
-  group('lookout.crows-nest', 'mast.main', from);
+  group('lookout.crows-nest', cnMastNode, from);
 
   // Her stern flagstaff on its outlicker bracket, run back into the transom, with a gilt truck; then her ensign.
   from = out.length;
@@ -144,13 +156,13 @@ export function appendVesselStations(model, raw, groups) {
   }
   group('flag.colours', 'hull', from);
 
-  // Her masthead pennant above the mainmast.
+  // Her masthead pennant above her tallest/lookout mast.
   from = out.length;
   if (cn.showPennant) {
     const top = cn.y + cn.pennantLift - 0.03, z = cn.headZ ?? cn.z, fly = (2.85 * Math.max(0.85, scale[0])) / scale[2];
     cloth(10, 2, VESSEL_PENNANT_MATERIAL, (u, v) => [cn.x, top - v * 0.24 * (1 - 0.72 * u) - u * (1 - 0.35 * u) * 0.14, z + u * fly]);
   }
-  group('rig.pennant', 'mast.main', from);
+  group('rig.pennant', cnMastNode, from);
 
   // Her working anchor at the port cathead, hung by its eye below the fairlead, with the fairlead's iron ring. In
   // metres, to her design units.
