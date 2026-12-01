@@ -3174,6 +3174,16 @@
     "bytes": 120303,
     "sha256": "18286b367ad3caddc6e08e553b7ba863225c0e550068dfd5ecda899cbbd1a9da"
   },
+  "assets/vineyard-continuum/manifest.json": {
+    "url": "assets/vineyard-continuum/manifest.e456e188576af6ef.json",
+    "bytes": 10367,
+    "sha256": "e456e188576af6ef760f04e2d058fc219c9196baf774c5768e389067ed695b7a"
+  },
+  "assets/vineyard-continuum/atlas.bin.gz": {
+    "url": "assets/vineyard-continuum/atlas.bin.43598e2222c4babd.gz",
+    "bytes": 1332818,
+    "sha256": "43598e2222c4babd6cfe5e9d151ae85ecf2b8fc397a7cf3317c3bd002873b423"
+  },
   "assets/world/saba/manifest.json": {
     "url": "assets/world/saba/manifest.2697c31e9c5d8c95.json",
     "bytes": 4754,
