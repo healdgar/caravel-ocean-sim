@@ -1890,6 +1890,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
   async function live(days) {
     for (let i = 0; i < days; i++) {
       await STORAGE_OUTCOMES.wait();
+      if (typeof GPU_SIM !== 'undefined' && GPU_SIM.ready) await GPU_SIM.prepareDay();
       applyMaritimePilotBeforeTick();
       const snowpackBefore = W?.snowpack ?? 0;
       if (simTick() === false) throw new Error('The model would not take a day');
@@ -1942,6 +1943,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       return res;
     };
     model.init = async (payload, progress) => {
+      if (typeof GPU_SIM !== 'undefined' && payload?.gpu !== false) await GPU_SIM.init(payload);
       if (payload.world) await thaw(payload.world);
       else if (!W) await found(payload, progress);
       WORKER_PRESENTATION.started = true;

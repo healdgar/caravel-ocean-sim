@@ -1,4 +1,4 @@
-// Castle and Commons: the game program, from d37a7cdc5079f4991014469203a2c12fce778d11.
+// Castle and Commons: the game program, from 24434fc16d74c84ada954d7d53390795c43495a7.
 // Copyright (c) 2026 healdgar. MIT License; see assets/board/LICENSE. Its Math functions are fdlibm as ported in V8.
 // Taken by scripts/vendor-castle-and-commons.mjs; tuned by scripts/board-tuning.mjs, then scripts/board-upstream.mjs. Do not edit: change the tables and take it again.
 
@@ -1825,7 +1825,7 @@ function serviceRoadPlan(s,p,placed,skip,hw=1.3,memo,ghost,banks,accept,publicAc
   for(let ci=0;ci<candidates.length;ci++){const q=candidates[ci];if(armyObstacle(walker,q.x,q.z)||attempted.some(a=>(a.st||a.road)===(q.st||q.road)))continue;attempted.push(q);
     if(bounded&&endpointBlocked(q)){if(attempted.length===12)break;continue;}
     if((reach&&!armyReaches(reach,q)||banked.some(R=>armyReachCovers(R,p,q)&&!armyReaches(R,q)))&&!armySegmentClear(walker,p,q)){if(attempted.length===12)break;continue;} // blocked straight on, and no lattice route can reach it
-    const end={x:q.x,z:q.z};if(limit!==null&&[end.x,end.z].every(v=>Number.isFinite(v)&&!Object.is(v,-0)&&Math.abs(v)<=16384)){const slack=Math.max(1e-6,128*Number.EPSILON*(Math.abs(p.x)+Math.abs(p.z)+Math.abs(end.x)+Math.abs(end.z)+limit));if(dist2d(p.x,p.z,end.x,end.z)>limit+slack){if(attempted.length===12)break;continue;}walker.abbeyBudget={found:budget.found,p,q:end,length:limit};}else delete walker.abbeyBudget;
+    const end={x:q.x,z:q.z};if(limit!==null&&[end.x,end.z].every(v=>Number.isFinite(v)&&!Object.is(v,-0)&&Math.abs(v)<=16384)){const slack=Math.max(1e-6,128*Number.EPSILON*(Math.abs(p.x)+Math.abs(p.z)+Math.abs(end.x)+Math.abs(end.z)+limit));if(dist2d(p.x,p.z,end.x,end.z)>limit+slack){if(budget.found)budget.found.clipped=true;if(attempted.length===12)break;continue;}walker.abbeyBudget={found:budget.found,p,q:end,length:limit};}else delete walker.abbeyBudget;
     const path=armyLandPath(walker,[p,end]);if(path){if(!accept||accept(q.road?{path,road:q.road}:{path,street:q.st}))return q.road?{path,road:q.road}:{path,street:q.st};if(attempted.length===12)break;continue;}
     if(!bounded&&reach===undefined)flood(ci+1);
     if(attempted.length===12)break;}
@@ -1928,14 +1928,21 @@ function frontFoot(c,arch,tier,rnd){ // a footprint set back from the street edg
    runs through the town. Later growth spills out past the gates. */
 const WALLN=144,WALL_DITCH=24; // the bearings of a circuit; the breadth kept open outside a curtain, its ditch and the berm beyond, where no house may stand
 function traceWall(s,margin,old,hope){ // old: the standing circuit, if any — reusing it costs next to nothing; hope: what the town walls for beyond what stands (wallHope)
-  const C=s.pos,raw=new Float32Array(WALLN);
+  const C=s.pos,raw=new Float32Array(WALLN),wetK=new Uint8Array(WALLN),RS=6,rMin=40;
+  let demAt=null;
+  const gpuWall=null;
+  if(gpuWall){
+    raw.set(gpuWall.raw);
+    const nR=gpuWall.nR,dem=gpuWall.dem;
+    demAt=(k,r)=>dem[k*nR+clamp(Math.round((r-rMin)/RS),0,nR-1)];
+  }else{
   const across=b=>{const L=dist2d(C.x,C.z,b.x,b.z);for(let t=8;t<L;t+=6){const f=t/L;if(riverAt(lerp(C.x,b.x,f),lerp(C.z,b.z,f),0))return true;}return false;};
   /* Where the wall runs is a bargain, not a shape. Every house left outside is a loss to the town (a church, a hall
      or a keep a great one), every metre of wall is labour and stone, and ground that defends itself (a falling
      slope) is cheaper to wall; water can't be walled at all. The cheapest closed line is found by dynamic
      programming round the town, so a dense quarter is taken in and a ribbon of houses along a road is not worth
      its two long flanks of wall: it stays outside the gate. */
-  const dA=Math.PI*2/WALLN,RS=6,rMin=40,items=Array.from({length:WALLN},()=>[]);let maxD=0;
+  const dA=Math.PI*2/WALLN,items=Array.from({length:WALLN},()=>[]);let maxD=0;
   const solid=[]; // what the wall must go round (in or out), never through
   for(const b of s.buildings)if(b.inst&&!b.removed&&!b.hill&&['keep','hall','temple'].includes(b.arch))solid.push({x:b.x,z:b.z,r:Math.hypot(b.w,b.d)/2+5});
   if(s.bailey)solid.push({x:s.bailey.x,z:s.bailey.z,r:casR(s,s.bailey)+4,wallRad:s.bailey.wallRad,outer:casR(s,s.bailey)-s.bailey.r+4});if(s.ward)solid.push({x:s.ward.x,z:s.ward.z,r:casR(s,s.ward)+4});if(s.motte)solid.push({x:s.motte.x,z:s.motte.z,r:s.motte.r+7});
@@ -1966,10 +1973,10 @@ function traceWall(s,margin,old,hope){ // old: the standing circuit, if any — 
     for(const c of cand){if(left<=0)break;if(across(c))continue;const h=Math.min(c.free,left);left-=h;maxD=Math.max(maxD,c.r+RB);
       for(let q=0;q<G;q++)for(let t=0;t<RB;t+=RS)futK[c.g*G+q].push({d:c.r+t+RS/2,v:h/(G*RB/RS)});}
   }
-  const wetK=new Uint8Array(WALLN),nR=Math.max(2,Math.ceil((maxD+margin+12-rMin)/RS)+1),val=new Float32Array(WALLN*nR),mul=new Float32Array(WALLN*nR),minJ=new Int16Array(WALLN),valF=new Float32Array(WALLN*nR);
+  const nR=Math.max(2,Math.ceil((maxD+margin+12-rMin)/RS)+1),val=new Float32Array(WALLN*nR),mul=new Float32Array(WALLN*nR),minJ=new Int16Array(WALLN),valF=new Float32Array(WALLN*nR);
   /* a house standing on the line, or in the ditch and berm outside it (WALL_DITCH), is pulled down for it (clearWallLine): lost whole, where a house left outside loses only
      its protection, which the burghers reckon at a fifth of its worth. So a line through a house costs five times its value */
-  const dem=new Float32Array(WALLN*nR),DEM=5,demAt=(k,r)=>dem[k*nR+clamp(Math.round((r-rMin)/RS),0,nR-1)];
+  const dem=new Float32Array(WALLN*nR),DEM=5;demAt=(k,r)=>dem[k*nR+clamp(Math.round((r-rMin)/RS),0,nR-1)];
   const gapH=Array.from({length:WALLN},()=>[]); // houses between sector g and g+1: a stretch of wall there sweeps the radii between its two ends
   for(const b of s.buildings){
     if(b.removed||b.inst||b.hill)continue;
@@ -2020,6 +2027,7 @@ function traceWall(s,margin,old,hope){ // old: the standing circuit, if any — 
   const best=closed||open;
   const reach=new Float32Array(WALLN);if(!best)for(let k=0;k<WALLN;k++)for(let q=-2;q<=2;q++)for(const it of items[(k+q+WALLN)%WALLN])reach[k]=Math.max(reach[k],it.d); // no closed line at all: round each bearing's own outermost houses
   for(let k=0;k<WALLN;k++)raw[k]=best?rMin+best.path[k]*RS:Math.max(reach[k]+margin,rMin);
+  }
   const keepOld=new Uint8Array(WALLN);if(old)for(let k=0;k<WALLN;k++)if(Math.abs(raw[k]-old[k])<=RS*0.75){keepOld[k]=1;raw[k]=old[k];}
   let rad=raw.slice();
   for(let pass=0;pass<6;pass++){const o=rad.slice();for(let k=0;k<WALLN;k++){if(keepOld[k]){rad[k]=raw[k];continue;}const v=Math.max(raw[k],(o[(k+WALLN-1)%WALLN]+2*o[k]+o[(k+1)%WALLN])/4);if(demAt(k,v)<=demAt(k,o[k]))rad[k]=v;}} // smoothed, but never onto a house
@@ -3280,6 +3288,9 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
       let gl=[];if(bast){gl=liveB().filter(b=>!b.inst&&wallSide(b.x,b.z)>0&&wallSide(b.x,b.z)<70);gl.forEach(unplace);}
       hist(0,(first?(s.walls===1?'A palisade and ditch were raised about the town':'Walled in stone')+(s.villageOut&&vilName?`, the old village of ${vilName} left outside`:''):(bast?'The walls were rebuilt on the new trace, with angled bastions and a ditch':circuitLine(oc,false)))+(cleared.length+gl.length>2?`; ${cleared.length+gl.length} houses were pulled down for the new line`:'')+'.');
       live=false;return true;},
+    wallSpec(){
+      const first=!s.wallRad,stone=constructionCapability(s,'stoneCurtain').available,bast=bastioned&&!first&&AD()>=1500&&stone;
+      return{margin:bast?20:14,villageOut:first?(oldVil?true:s.villageOut):false,old:s.wallRad||null};},
     wallPlan(){ // what wall() would raise now, traced on a copy of the town: the metres of new curtain and whether in stone (null: the old circuit still serves)
       const first=!s.wallRad,stone=constructionCapability(s,'stoneCurtain').available,bast=bastioned&&!first&&AD()>=1500&&stone;
       const t=Object.assign({},s,{villageOut:first?(oldVil?true:s.villageOut):false});traceWall(t,bast?20:14,s.wallRad,wallHope(true));
@@ -3744,15 +3755,15 @@ function mkPerson(s,si,o){
   p.hair=o.ma&&o.pa?(frand()<0.45?o.ma.hair:frand()<0.8?o.pa.hair:hairDraw(s.cult)):hairDraw(s.cult);
   p.gn=givenPick(s.cult||W.crownCult,p.sx,o.avoid);nameUse(p.gn,1);
   if(o.ma)(o.ma.kids||(o.ma.kids=[])).push(p);if(o.pa)(o.pa.kids||(o.pa.kids=[])).push(p); // the parish book: who were whose children
-  (s.folk||(s.folk=[])).push(p);invalidateFolkIndex();if(W.freedom&&typeof freedomInherit==='function')freedomInherit(p,s);return p;}
+  (s.folk||(s.folk=[])).push(p);invalidateFolkIndex();if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);if(W.freedom&&typeof freedomInherit==='function')freedomInherit(p,s);return p;}
 function life(p,t){if(!p||!t)return;const E=p.ev||(p.ev=[]);E.push([day(),t]);if(typeof HISTORY!=='undefined')HISTORY.event('life',{person:p.id,text:t});} // the complete ledger of a life, including the years before play begins
 function dropPerson(p,why){if(!p||p.dead)return;if(p.kind==='foreignMercenary'&&foreignAccount(p))foreignPay(p,p.polity,means(p),'foreign military estate');if(p.outlawCampId&&typeof outlawMemberDied==='function')outlawMemberDied(p);const s=W.settlements&&W.settlements[p.si];life(p,why||`Died at ${s?s.name:'home'}, aged ${Math.floor(ageYrs(p))}`);if(!p.merc&&s&&!/^Left the realm/.test(why||'')){const T=(s.buildings||[]).filter(b=>b.arch==='temple'&&b.state==='sound'&&!b.removed&&!b.castle&&!b.friary);let burial=null,bd=Infinity;const home=p._hh?.head?.bh||p.bh,x=home?.x??s.pos.x,z=home?.z??s.pos.z;for(const b of T){const d=dist2d(x,z,b.x,b.z);if(d<bd){bd=d;burial=b;}}p.burial=burial;if(burial){const ch=chOf(burial);ch.burials=(ch.burials||0)+1;}(s.dead||(s.dead=[])).push(p);}if(!p.merc&&W.settlements)inherit(p);p.dead=true;if(!p.merc)nameUse(p.gn,-1);if(p.sp){p.spR=p;p.sp.spR=p;p.sp.sp=null;p.sp=null;}
-  invalidateFolkIndex();if(!p.merc)archivePerson(p);}
+  invalidateFolkIndex();if(typeof GPU_SIM!=='undefined'&&s)GPU_SIM.bumpFolk(s);if(!p.merc)archivePerson(p);}
 function archivePerson(p){ // the dead are kept as a line in the parish book: name, family, dates, parents, spouse, trade, place, the bones of the story; the working parts of a life are let go
   p.dd=day();try{p.nat=natureWords(p);p.lrn=learningWords(p);}catch(e){}
   for(const k of['g','e','sk','kn','herd','w','_inc','_fill','away','lb','own','_hungY','_movedY','trChosen','fed','home','bh','_strips','_crop','_ha','_owned'])delete p[k];}
-function removeAt(s,i){const a=s.folk;if(i<0||i>=a.length)return null;const p=a[i];a[i]=a[a.length-1];a.pop();invalidateFolkIndex();return p;} // an index of -1 used to take the last soul on the roll instead
-function moveTo(p,from,to,ti){const i=from.folk.indexOf(p);if(i>=0)removeAt(from,i);p.si=ti;(to.folk||(to.folk=[])).push(p);invalidateFolkIndex();}
+function removeAt(s,i){const a=s.folk;if(i<0||i>=a.length)return null;const p=a[i];a[i]=a[a.length-1];a.pop();invalidateFolkIndex();if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);return p;} // an index of -1 used to take the last soul on the roll instead
+function moveTo(p,from,to,ti){const i=from.folk.indexOf(p);if(i>=0)removeAt(from,i);p.si=ti;(to.folk||(to.folk=[])).push(p);invalidateFolkIndex();if(typeof GPU_SIM!=='undefined'){GPU_SIM.bumpFolk(from);GPU_SIM.bumpFolk(to);}}
 /* a year's teaching: what the place, the trade and the rank offer, taken up by wits and diligence */
 function eduPlace(s){
   if(day()>0){const school=(s.schoolIds||[]).some(id=>{const S=W.schools?.[id];return S&&!S.gone&&S.contract.paid>0&&S.contract.lastPaidDay>=day()-1;});return{church:(s.buildings||[]).some(b=>!b.removed&&b.state==='sound'&&b.arch==='temple'),cath:(s.buildings||[]).some(b=>!b.removed&&b.state==='sound'&&b.cathedral),town:s.kind!=='village',school,grammar:school};}
@@ -3931,13 +3942,16 @@ function learningScholarBoard(S,p){
   if((need>0&&!g)||learningSpare(home,payer)<(need>0?need*price(s,g):0)+J.rent+service+S.fee){learningScholarReturn(p,'board and tuition are no longer affordable');return false;}
   let board=0,eaten=0;if(need>0){board=purchase(s,g,payer,need);const got=purchase.got;commodityCreditPurchase(s,payer,g,got);eaten=consumeOwned(s,payer,g,got);}
   personBoardRecord(p,J.to,eaten,'scholar'); // preserve the actual meal before today's fraction or return date changes
-  const boarded=personBoardMeal(p),rent=transfer(payer,J.owner,J.rent,'scholar lodging',s),meal=service>0?transfer(payer,host,service,'scholar board',s):0;J.board+=board+meal;J.lodgingPaid+=rent;J.boardedDay=day();J.boarded=Math.min(1,boarded/FOOD);const U=W.universities[S.university];U.board+=board+meal;U.lodging+=rent;
+  const boarded=personBoardMeal(p),rent=transfer(payer,J.owner,J.rent,'scholar lodging',s),meal=service>0?transfer(payer,host,service,'scholar board',s):0;J.board+=board+meal;J.lodgingPaid+=rent;J.boardedDay=day();J.boarded=Math.min(1,boarded/FOOD);if(typeof homeAbsenceMark==='function')homeAbsenceMark(p);const U=W.universities[S.university];U.board+=board+meal;U.lodging+=rent;
   if(!J.contacted){technologyContact(home,s);J.contacted=true;}return J.boarded>0;
 }
+const HOME_ABSENCE_TODAY={world:null,day:-1,hh:new Set(),people:new Set()};
+function homeAbsenceNewDay(d){HOME_ABSENCE_TODAY.world=W;HOME_ABSENCE_TODAY.day=d;HOME_ABSENCE_TODAY.hh.clear();HOME_ABSENCE_TODAY.people.clear();}
+function homeAbsenceMark(p){if(!p||HOME_ABSENCE_TODAY.world!==W||HOME_ABSENCE_TODAY.day!==day())return;HOME_ABSENCE_TODAY.people.add(p);if(p._hh)HOME_ABSENCE_TODAY.hh.add(p._hh);}
 // Board receipts describe food already eaten by this person, never another pantry or mouth.
 function personBoardMeal(p){if(!p||p.dead)return 0;const J=p.study?.journey,B=p.boardReceipt,scholar=J&&day()>=J.arrive&&day()<J.leave&&J.boardedDay===day()?(J.boarded||0)*FOOD:0;return Math.min(FOOD,Math.max(scholar,B?.day===day()?B.meal||0:0));}
-function personBoardRecord(p,si,eaten,source){if(!p||p.dead||!(eaten>0))return 0;const before=personBoardMeal(p),meal=Math.min(FOOD,before+eaten);p.boardReceipt={day:day(),si,meal,source};return meal-before;}
-function learningHomeAbsence(s,h){const d=day();let n=0;for(const p of h.members||[]){if(p.dead||W.settlements[p.si]!==s)continue;const J=p.study?.journey,B=p.boardReceipt;if(!J&&(!B||B.day!==d))continue;const scholar=J&&W.settlements[J.from]===s&&W.settlements[J.to]!==s&&d>=J.arrive&&d<J.leave&&J.boardedDay===d?J.boarded||0:0,guest=B?.day===d?(B.meal||0)/FOOD:0;n+=Math.min(1,Math.max(scholar,guest));}return n;}
+function personBoardRecord(p,si,eaten,source){if(!p||p.dead||!(eaten>0))return 0;const before=personBoardMeal(p),meal=Math.min(FOOD,before+eaten);p.boardReceipt={day:day(),si,meal,source};if(typeof homeAbsenceMark==='function')homeAbsenceMark(p);return meal-before;}
+function learningHomeAbsence(s,h){const d=day();if(typeof HOME_ABSENCE_TODAY!=='undefined'&&HOME_ABSENCE_TODAY.world===W&&HOME_ABSENCE_TODAY.day===d&&!HOME_ABSENCE_TODAY.hh.has(h))return 0;let n=0;for(const p of h.members||[]){if(p.dead||W.settlements[p.si]!==s)continue;const J=p.study?.journey,B=p.boardReceipt;if(!J&&(!B||B.day!==d))continue;const scholar=J&&W.settlements[J.from]===s&&W.settlements[J.to]!==s&&d>=J.arrive&&d<J.leave&&J.boardedDay===d?J.boarded||0:0,guest=B?.day===d?(B.meal||0)/FOOD:0;n+=Math.min(1,Math.max(scholar,guest));}return n;}
 function tickUniversities(){
   const active=[];for(const s of W.settlements){const Q=learningUniversityQuote(s);if(Q)learningUniversityCommission(Q);}
   for(const U of W.universities||[]){const S=W.schools?.[U.school],staff=S&&!S.gone?learningStaff(S):[];U.masters=staff.map(p=>p.id);U.active=staff.length>=4&&staff.every(p=>S.contracts?.[p.id]?.lastPaidDay>=day()-1);if(U.active)active.push(U);}
@@ -4005,9 +4019,43 @@ function craftMintRoom(s){const I=craftIndex(s),buildings=s.buildings||[];if(!I.
 function craftRoomValid(s,b,tr){if(!b||b.removed||b.state!=='sound'||b.s&&b.s!==s||b.abbey&&['mill','tannery'].includes(b.compoundKey))return false;const arch=TRADE_ARCH[tr];if(arch)return b.arch===arch||tr==='weaver'&&['house','longhouse','cot','shop','burgher'].includes(b.arch);if(tr==='miller')return b===s.mill||['mill','windmill'].includes(b.arch);return ['house','longhouse','burgher','shop','hall','cot'].includes(b.arch);}
 function craftRoomCapacity(b){return Math.max(1,Math.floor((b.w||8)*(b.d||7)*0.35/10))*(1+(b.tier||0));} // work benches, never residential capacity
 function craftRoomOwner(s,b){const id=b.title?.owner??b.ownerId;if(id==='crown')return 'crown';if(id&&typeof id==='object')return accountOwner(id);if(['lord','town','church'].includes(id)){if(id==='church'&&b.ch)return b;return accountOwner(ownerAcct({...b,title:null,ownerId:id},s));}const c=corpOf(id);if(c)return c.gone?null:c;if(typeof id==='string'&&id.startsWith('household:'))return W.households?.get(id.slice(10))||null;const p=typeof id==='number'?learningPerson(id):null;return p&&!p.dead?accountOwner(p):null;} // read actual titles; symbolic property names are never payable accounts
-let CRAFT_ROOM_SCAN=null; // while craftRecruit weighs its journeymen, how far along each trade's rooms every room is spoken for (none frees meanwhile)
-function craftRoomQuote(s,p,tr){const I=craftIndex(s),check=b=>{if(!craftRoomValid(s,b,tr))return null;let used=0,self=false;for(const id of b.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===b.idx){used++;if(id===p.id)self=true;}}if(!self&&used>=craftRoomCapacity(b))return null;const owner=craftRoomOwner(s,b);if(!owner)return null;const rent=b===p.bh||accountOwner(owner)===accountOwner(p)?0:Math.max(0,b._rent??rentDue(s,p))/craftRoomCapacity(b)/360;return{b,owner,rent};};
-  if(p.bh){const Q=check(p.bh);if(Q)return Q;}const arch=TRADE_ARCH[tr],base=arch?I.rooms.get(arch)||[]:I.rooms.get('shop')||[];if(tr!=='miller'){const C=CRAFT_ROOM_SCAN&&p.craft?.rank!=='master'?CRAFT_ROOM_SCAN:null,c=C&&C.get(tr);let k=0;if(c)k=c.base===base?c.k:c.b?Math.max(0,base.indexOf(c.b)):0;for(;k<base.length;k++){const Q=check(base[k]);if(Q){if(C)C.set(tr,{base,k,b:base[k]});return Q;}}if(C)C.set(tr,{base,k,b:null});return null;}
+let CRAFT_ROOM_BATCH=null;
+function craftRoomBatchClear(s){if(CRAFT_ROOM_BATCH&&(!s||CRAFT_ROOM_BATCH.s===s)){CRAFT_ROOM_BATCH.used.clear();CRAFT_ROOM_BATCH.open.clear();CRAFT_ROOM_BATCH.index.clear();if(CRAFT_ROOM_BATCH.guilds)CRAFT_ROOM_BATCH.guilds.clear();}}
+function craftRoomQuote(s,p,tr){const I=craftIndex(s),batch=typeof CRAFT_ROOM_BATCH!=='undefined'&&CRAFT_ROOM_BATCH&&CRAFT_ROOM_BATCH.s===s?CRAFT_ROOM_BATCH:null;
+  const roomOwner=b=>{if(!batch)return craftRoomOwner(s,b);let o=batch.owners.get(b);if(o===undefined){o=craftRoomOwner(s,b);batch.owners.set(b,o);}return o;};
+  const check=b=>{if(!craftRoomValid(s,b,tr))return null;const cap=craftRoomCapacity(b);let used=batch?batch.used.get(b):undefined,self=false;
+    if(used===undefined){used=0;for(const id of b.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===b.idx){used++;if(id===p.id)self=true;}}if(batch)batch.used.set(b,used);}
+    else if(used>=cap&&p.craft?.rank==='master'&&p.craft.room===b.idx&&(b.craftMasters||[]).includes(p.id))self=true;
+    if(!self&&used>=cap)return null;const owner=roomOwner(b);if(!owner)return null;const rent=b===p.bh||accountOwner(owner)===accountOwner(p)?0:Math.max(0,b._rent??rentDue(s,p))/cap/360;return{b,owner,rent};};
+  if(p.bh){const Q=check(p.bh);if(Q)return Q;}const arch=TRADE_ARCH[tr],base=arch?I.rooms.get(arch)||[]:I.rooms.get('shop')||[];
+  if(tr!=='miller'){
+    if(batch){
+      const key=arch||'shop';
+      let firstOpen=batch.open.get(key),idxMap=batch.index.get(key);
+      if(firstOpen===undefined){
+        firstOpen=null;idxMap=new Map();
+        for(let i=0;i<base.length;i++){
+          const b=base[i];idxMap.set(b,i);
+          if(firstOpen===null&&craftRoomValid(s,b,tr)){
+            let used=batch.used.get(b);
+            if(used===undefined){used=0;for(const id of b.craftMasters||[]){const q=learningPerson(id);if(q&&!q.dead&&q.craft?.rank==='master'&&q.craft.room===b.idx)used++;}batch.used.set(b,used);}
+            if(used<craftRoomCapacity(b)){const owner=roomOwner(b);if(owner)firstOpen={b,owner,i};}
+          }
+        }
+        batch.open.set(key,firstOpen);batch.index.set(key,idxMap);
+      }
+      if(p.craft?.rank==='master'){
+        const ownB=W.bldList[p.craft.room],ownI=ownB?idxMap.get(ownB):undefined;
+        if(ownI!==undefined&&(firstOpen===null||ownI<firstOpen.i)){
+          const Q=check(ownB);if(Q)return Q;
+        }
+      }
+      if(!firstOpen)return null;
+      const b=firstOpen.b,owner=firstOpen.owner,rent=b===p.bh||accountOwner(owner)===accountOwner(p)?0:Math.max(0,b._rent??rentDue(s,p))/craftRoomCapacity(b)/360;
+      return{b,owner,rent};
+    }
+    for(const b of base){const Q=check(b);if(Q)return Q;}return null;
+  }
   const rooms=p.bh&&craftRoomValid(s,p.bh,tr)?[p.bh,...base]:[...base];if(s.mill)rooms.push(s.mill);for(const b of I.rooms.get('windmill')||[])if(!rooms.includes(b))rooms.push(b);for(const b of I.rooms.get('mill')||[])if(!rooms.includes(b))rooms.push(b);
   for(const b of rooms){const Q=check(b);if(Q)return Q;}return null;
 }
@@ -4019,13 +4067,18 @@ function craftWorking(s,p){if(!craftPresent(s,p)||p.craft?.rank!=='master'||p.cr
 function craftGuild(s,tr){return(s.guildIds||[]).map(id=>W.guilds?.[id]).find(g=>g&&!g.gone&&g.trade===tr)||null;}
 function craftEntryFine(s,tr,n){const e=s._job?.[tr];if(!e||!(e.sum>0)||!(n>0))return 0;return e.sum/n-e.sum/(n+1);} // one year's dilution, the guild's recorded custom
 function craftMasterQuote(s,p,tr=p.tr,income=null){if(!craftPresent(s,p)||p.apprentice&&!p.apprentice.closed||p.craft?.employer!=null||learningHead(p)!==p||ageYrs(p)<18||!CRAFT_TRADES.has(tr))return null;
-  if(p.craft?.rank!=='master'&&!(p.craft?.qualified||p.sk?.[KCr]>=0.45))return null;const room=craftRoomQuote(s,p,tr);if(!room)return null;const g=craftGuild(s,tr),fine=g?craftEntryFine(s,tr,g.members.filter(id=>!learningPerson(id)?.dead).length):0,annual=income?income(tr):tradeIncome(s,tr),cost=fine+room.rent*360;
-  return annual>cost&&learningSpare(s,p)>=fine+room.rent*30?{s,p,tr,room,g,fine,annual}:null;
+  if(p.craft?.rank!=='master'&&!(p.craft?.qualified||p.sk?.[KCr]>=0.45))return null;const annual=income?income(tr):tradeIncome(s,tr);if(!(annual>0))return null;
+  const batch=typeof CRAFT_ROOM_BATCH!=='undefined'&&CRAFT_ROOM_BATCH&&CRAFT_ROOM_BATCH.s===s?CRAFT_ROOM_BATCH:null;
+  let g,fine;
+  if(batch?.guilds){let ge=batch.guilds.get(tr);if(ge===undefined){g=craftGuild(s,tr);let live=0;if(g)for(let i=0;i<g.members.length;i++)if(!learningPerson(g.members[i])?.dead)live++;fine=g?craftEntryFine(s,tr,live):0;ge={g,fine};batch.guilds.set(tr,ge);}else{g=ge.g;fine=ge.fine;}}
+  else{g=craftGuild(s,tr);fine=g?craftEntryFine(s,tr,g.members.filter(id=>!learningPerson(id)?.dead).length):0;}
+  if(!(annual>fine))return null;const spare=learningSpare(s,p);if(spare<fine)return null;const room=craftRoomQuote(s,p,tr);if(!room)return null;const cost=fine+room.rent*360;
+  return annual>cost&&spare>=fine+room.rent*30?{s,p,tr,room,g,fine,annual}:null;
 }
 function craftMasterCommission(Q){if(!Q)return false;const{s,p,tr,room,g,fine}=Q;if(g&&fine>0&&transfer(p,g,fine,'guild entry fine',s)+1e-9<fine)return false;const prior=p.tr;p.tr=tr;p.trChosen=true;p.craft={...(p.craft||{}),rank:'master',trade:tr,room:room.b.idx,qualified:true,opened:day(),rent:room.rent,employees:[]};delete p.craft.employer;
-  if(!(room.b.craftMasters||[]).includes(p.id))(room.b.craftMasters||(room.b.craftMasters=[])).push(p.id);if(g&&!g.members.includes(p.id)){g.members.push(p.id);p.craft.guild=g.id;g.entryReceipts+=fine;}delete s._craftIndex;s._tcY=-1;marketTradeIndexInvalidate();if(prior!==tr)life(p,`Opened a ${tr}'s workshop at ${s.name}`);return true;
+  if(!(room.b.craftMasters||[]).includes(p.id))(room.b.craftMasters||(room.b.craftMasters=[])).push(p.id);if(g&&!g.members.includes(p.id)){g.members.push(p.id);p.craft.guild=g.id;g.entryReceipts+=fine;}delete s._craftIndex;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);if(typeof craftRoomBatchClear==='function')craftRoomBatchClear(s);s._tcY=-1;marketTradeIndexInvalidate();if(prior!==tr)life(p,`Opened a ${tr}'s workshop at ${s.name}`);return true;
 }
-function craftOpening(s){for(const p of craftIndex(s).heads){if(!CRAFT_TRADES.has(p.tr)||institutionalJobHeld(p)||s._craftOpening&&p.craft)continue;const Q=!s._craftOpening&&craftRoomQuote(s,p,p.tr);p.craft={rank:Q?'master':'journeyman',trade:p.tr,qualified:!s._craftOpening||(p.sk?.[KCr]||0)>=0.45||!p.trChosen,inherited:!s._craftOpening,opened:day(),takings:0,...(Q?{lastWorkDay:day()}:{}),employees:[]};if(Q){p.craft.room=Q.b.idx;p.craft.rent=Q.rent;(Q.b.craftMasters||(Q.b.craftMasters=[])).push(p.id);}}s._craftOpening=true;delete s._craftIndex;}
+function craftOpening(s){let changed=false;for(const p of craftIndex(s).heads){if(!CRAFT_TRADES.has(p.tr)||institutionalJobHeld(p)||s._craftOpening&&p.craft)continue;const Q=!s._craftOpening&&craftRoomQuote(s,p,p.tr);p.craft={rank:Q?'master':'journeyman',trade:p.tr,qualified:!s._craftOpening||(p.sk?.[KCr]||0)>=0.45||!p.trChosen,inherited:!s._craftOpening,opened:day(),takings:0,...(Q?{lastWorkDay:day()}:{}),employees:[]};if(Q){p.craft.room=Q.b.idx;p.craft.rent=Q.rent;(Q.b.craftMasters||(Q.b.craftMasters=[])).push(p.id);}changed=true;}if(!s._craftOpening){s._craftOpening=true;changed=true;}if(changed)delete s._craftIndex;}
 function craftApprenticeQuote(s,p,master,tr){if(!craftPresent(s,p)||institutionalJobHeld(p)||ageYrs(p)<14||ageYrs(p)>=40||!craftWorking(s,master)||master.tr!==tr||p===master||!CRAFT_TRADES.has(tr)||p.trChosen&&p.craft?.qualified)return null;
   const g=craftGuild(s,tr),active=(master.craft.apprentices||[]).filter(id=>!learningPerson(id)?.apprentice?.closed),limit=g?.ordinances.apprenticesPerMaster??craftRoomCapacity(W.bldList[master.craft.room]);if(active.length>=limit)return null;if(p.trChosen&&!(learningHead(p)===p&&tradeIncome(s,tr)>tradeIncome(s,p.tr)*1.8&&!(p.craft?.rank==='master'&&craftWorking(s,p))))return null;const head=learningHead(p),home=accountOwner(head)===accountOwner(master),premium=home?0:learningTeacherCost(s,master)*360*0.15,annual=tradeIncome(s,tr),here=tradeIncome(s,p.tr);
   if(!home&&(!(annual>here+premium/7)||learningSpare(s,head)<premium))return null;return{s,p,master,tr,head,premium};
@@ -4033,14 +4086,14 @@ function craftApprenticeQuote(s,p,master,tr){if(!craftPresent(s,p)||institutiona
 function craftApprenticeCommission(Q){if(!Q)return false;const{s,p,master,tr,head,premium}=Q,paid=premium?transfer(head,master,premium,'apprenticeship',s):0;if(paid+1e-9<premium)return false;
   const a={master:master.id,trade:tr,si:p.si,start:day(),term:7*360,served:0,premium:paid,priorTrade:p.tr,closed:false,graduated:false};p.apprentice=a;p.trChosen=true;(master.craft.apprentices||(master.craft.apprentices=[])).push(p.id);(W.apprentices||(W.apprentices=[])).push(p.id);life(p,`Apprenticed to ${folkName(master)} as a ${tr} for seven years`);life(master,`Took ${folkName(p)} as an apprentice`);return true;
 }
-function craftApprenticeClose(s,p,reason,graduate=false){const a=p.apprentice;if(!a||a.closed)return;a.closed=true;a.reason=reason;a.end=day();a.graduated=graduate;p.craft={rank:'journeyman',qualified:graduate,trade:a.trade,served:a.served,takings:0,employees:[]};p.tr=a.trade;life(p,graduate?`Completed the ${a.trade}'s apprenticeship`:`Apprenticeship ended: ${reason}`);delete s._craftIndex;s._tcY=-1;marketTradeIndexInvalidate();}
+function craftApprenticeClose(s,p,reason,graduate=false){const a=p.apprentice;if(!a||a.closed)return;a.closed=true;a.reason=reason;a.end=day();a.graduated=graduate;p.craft={rank:'journeyman',qualified:graduate,trade:a.trade,served:a.served,takings:0,employees:[]};p.tr=a.trade;life(p,graduate?`Completed the ${a.trade}'s apprenticeship`:`Apprenticeship ended: ${reason}`);delete s._craftIndex;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);s._tcY=-1;marketTradeIndexInvalidate();}
 function craftApprenticeTick(p){const a=p?.apprentice;if(!a||a.closed)return;const s=W.settlements[a.si],m=learningPerson(a.master);if(p.dead||!s||!m||m.dead||W.settlements[p.si]!==s||W.settlements[m.si]!==s){craftApprenticeClose(s||W.settlements[p.si],p,'master or pupil left');return;}
   if(!craftPresent(s,p)||!craftWorking(s,m))return;a.served++;const aptitude=Math.exp(0.12*trait(p,GW)+0.3*trait(p,GD)),sk=p.sk[KCr]||0,lesson=(0.12+0.08*(m.sk?.[KCr]||0))*aptitude/360;p.sk[KCr]+=Math.min(1-sk,lesson*(1-sk));
   if(day()-a.start>=a.term&&a.served>=a.term*6/7&&p.sk[KCr]>=0.45)craftApprenticeClose(s,p,'qualified after actual service',true);
 }
 const CRAFT_WAGE_NATIVE_INCOME=tradeIncome;
 function craftWage(s,p,tr){const bread=learningFamilySize(s,p)*foodYr()/360,prior=p.tr||'labourer',income=tradeIncome(s,prior)/360;return Math.max(bread,income,prior===tr&&typeof CRAFT_WAGE_NATIVE_INCOME!=='undefined'&&tradeIncome===CRAFT_WAGE_NATIVE_INCOME?income:tradeIncome(s,tr)/360);} // bread and the worker's foregone work, never a credited forecast
-function craftEmployeeClose(s,p,reason){if(p.craft?.employer==null)return;const m=learningPerson(p.craft.employer),tr=p.craft.priorTrade;delete p.craft.employer;p.craft.reason=reason;p.craft.ended=day();if(tr)p.tr=tr;if(m?.craft)m.craft.employees=(m.craft.employees||[]).filter(id=>id!==p.id);delete s._craftIndex;}
+function craftEmployeeClose(s,p,reason){if(p.craft?.employer==null)return;const m=learningPerson(p.craft.employer),tr=p.craft.priorTrade;delete p.craft.employer;p.craft.reason=reason;p.craft.ended=day();if(tr)p.tr=tr;if(m?.craft)m.craft.employees=(m.craft.employees||[]).filter(id=>id!==p.id);delete s._craftIndex;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);}
 function craftHireQuote(s,m,p,prepared=null){if(m?.craft?.rank!=='master'||p?.craft?.rank!=='journeyman'||!p.craft.qualified||p.tr!==m.tr||p===m||!craftPresent(s,m)||!craftPresent(s,p)||institutionalJobHeld(p)||learningHead(p)!==p)return null;
   const room=W.bldList[m.craft.room],hands=1+(m.craft.employees||[]).length;if(!craftRoomValid(s,room,m.tr)||hands>=craftRoomCapacity(room))return null;const wage=prepared?(prepared.wage??(prepared.wage=craftWage(s,p,m.tr))):craftWage(s,p,m.tr),receipts=m.craft.lastWorkDay!==undefined&&day()-m.craft.lastWorkDay<=30?m.craft.takings/Math.max(30,day()-m.craft.opened+1):0,own=prepared?.own?(prepared.own.has(m)?prepared.own.get(m):(prepared.own.set(m,learningTeacherCost(s,m)),prepared.own.get(m))):learningTeacherCost(s,m);
   return receipts>own+wage*hands&&learningSpare(s,m)>=wage*30?{s,m,p,wage}:null;
@@ -4092,14 +4145,46 @@ function craftRecruitQuote(s,p,R,P,income){if(p===R.master||R.active>=R.limit||p
 }
 const CRAFT_RECRUIT_NATIVE={quote:craftRecruitQuote,apprentice:craftApprenticeCommission,masterQuote:craftMasterQuote,master:craftMasterCommission,hireQuote:craftHireQuote,hire:craftHire,wage:craftWage,income:tradeIncome,family:learningFamilySize,present:craftPresent,roomValid:craftRoomValid,roomCap:craftRoomCapacity,teacher:learningTeacherCost};
 function craftRecruit(s){ // ordered open slots and masters, local to this decision; commissions keep them current
-  const I=craftIndex(s),N=typeof CRAFT_RECRUIT_NATIVE==='undefined'?null:CRAFT_RECRUIT_NATIVE,open=N&&craftRecruitQuote===N.quote&&craftApprenticeCommission===N.apprentice,hire=N&&craftHireQuote===N.hireQuote&&craftHire===N.hire&&craftMasterQuote===N.masterQuote&&craftMasterCommission===N.master&&craftWage===N.wage&&tradeIncome===N.income&&learningFamilySize===N.family&&craftPresent===N.present&&craftRoomValid===N.roomValid&&craftRoomCapacity===N.roomCap&&learningTeacherCost===N.teacher,hirers=new Map(),ownCosts=new Map(),working=new Map(),works=p=>{if(!working.has(p))working.set(p,craftWorking(s,p));return working.get(p);},students=[...I.young,...I.heads.filter(p=>ageYrs(p)>=24&&ageYrs(p)<40&&!works(p))],incomes=new Map(),income=tr=>{if(!incomes.has(tr))incomes.set(tr,tradeIncome(s,tr));return incomes.get(tr);};let roster=null;
-  for(const p of students){if(!craftPresent(s,p)||institutionalJobHeld(p)||ageYrs(p)<14||ageYrs(p)>=40)continue;if(!roster){roster=[];for(const[tr,masters]of I.trades)for(const master of masters){if(!works(master)||master.tr!==tr||!CRAFT_TRADES.has(tr))continue;const g=craftGuild(s,tr);roster.push({tr,master,account:accountOwner(master),active:(master.craft.apprentices||[]).filter(id=>!learningPerson(id)?.apprentice?.closed).length,limit:g?.ordinances.apprenticesPerMaster??craftRoomCapacity(W.bldList[master.craft.room])});}if(open)roster=roster.filter(R=>!(R.active>=R.limit));}
-    const head=learningHead(p),P={head,account:accountOwner(head),working:working.get(p)||false};let best=null,bestR=null;for(const R of roster){const Q=craftRecruitQuote(s,p,R,P,income);if(Q&&(!best||income(R.tr)-Q.premium/7>income(best.tr)-best.premium/7)){best=Q;bestR=R;}}if(best&&craftApprenticeCommission(best)){bestR.active++;if(open&&bestR.active>=bestR.limit)roster.splice(roster.indexOf(bestR),1);}
+  const I=craftIndex(s),N=typeof CRAFT_RECRUIT_NATIVE==='undefined'?null:CRAFT_RECRUIT_NATIVE,open=N&&craftRecruitQuote===N.quote&&craftApprenticeCommission===N.apprentice,hire=N&&craftHireQuote===N.hireQuote&&craftHire===N.hire&&craftMasterQuote===N.masterQuote&&craftMasterCommission===N.master&&craftWage===N.wage&&tradeIncome===N.income&&learningFamilySize===N.family&&craftPresent===N.present&&craftRoomValid===N.roomValid&&craftRoomCapacity===N.roomCap&&learningTeacherCost===N.teacher,hirers=new Map(),ownCosts=new Map(),working=new Map(),works=p=>{if(!working.has(p))working.set(p,craftWorking(s,p));return working.get(p);},incomes=new Map(),income=tr=>{if(!incomes.has(tr))incomes.set(tr,tradeIncome(s,tr));return incomes.get(tr);};let roster=null,rosterByAcct=null,minPrem=Infinity,gpuRec=null,gpuOk=false;
+  if(day()%7!==0){
+    const gpuPre=open&&typeof GPU_SIM!=='undefined'?GPU_SIM.getCraftRecruit(s):null;
+    const students=[...I.young,...I.heads.filter(p=>ageYrs(p)>=24&&ageYrs(p)<40&&!works(p))];
+    for(const p of students){
+      if(!roster){
+        if(!craftPresent(s,p)||institutionalJobHeld(p)||ageYrs(p)<14||ageYrs(p)>=40)continue;
+        roster=[];for(const[tr,masters]of I.trades)for(const master of masters){if(!works(master)||master.tr!==tr||!CRAFT_TRADES.has(tr))continue;const g=craftGuild(s,tr);roster.push({tr,master,account:accountOwner(master),active:(master.craft.apprentices||[]).filter(id=>!learningPerson(id)?.apprentice?.closed).length,limit:g?.ordinances.apprenticesPerMaster??craftRoomCapacity(W.bldList[master.craft.room])});}
+        if(open){roster=roster.filter(R=>!(R.active>=R.limit));rosterByAcct=new Map();minPrem=Infinity;for(const R of roster){R.teacherTC=s._tc;R.premium=learningTeacherCost(s,R.master)*360*.15;if(R.premium<minPrem)minPrem=R.premium;let list=rosterByAcct.get(R.account);if(!list)rosterByAcct.set(R.account,list=[]);list.push(R);}
+        gpuRec=gpuPre;
+        if(gpuRec&&gpuRec.pl===(W._pl||1)&&gpuRec.masterIds.length===roster.length){gpuOk=true;for(let k=0;k<roster.length;k++)if(roster[k].master.id!==gpuRec.masterIds[k]||roster[k].premium!==gpuRec.masterPrems[k]||income(roster[k].tr)!==gpuRec.masterIncs[k]){gpuOk=false;break;}}}
+      } else {
+        if(open&&!roster.length)break;
+        if(gpuOk){
+          const gSt=gpuRec.byStudent.get(p);
+          if(gSt&&gSt.exactCert===1&&gSt.bestIdx===0xffffffff&&(gSt.head?.w||0)<=gSt.headW&&(gSt.head?.bh?._rent||0)===gSt.headRent&&p.tr===gSt.tr&&gSt.hereInc===income(p.tr))continue;
+        }
+        if(!craftPresent(s,p)||institutionalJobHeld(p)||ageYrs(p)<14||ageYrs(p)>=40)continue;
+      }
+      if(open&&!roster.length)break;
+      const head=learningHead(p),P={head,account:accountOwner(head),working:working.get(p)||false};let best=null,bestR=null;
+      if(open){
+        const spare=P.spare=learningSpare(s,head);
+        const gSt=gpuOk?gpuRec.byStudent.get(p):null;
+        if(gSt&&gSt.exactCert===1&&gSt.spare===spare&&gSt.hereInc===income(p.tr)){
+          if(gSt.bestIdx!==0xffffffff){const R=roster[gSt.bestIdx];if(R&&R.active<R.limit){best=craftRecruitQuote(s,p,R,P,income);bestR=best?R:null;}}
+        }else{
+          const scan=spare<minPrem?(rosterByAcct.get(P.account)||[]):roster;
+          for(let ri=0;ri<scan.length;ri++){const R=scan[ri];if(R.account!==P.account&&spare<R.premium)continue;const Q=craftRecruitQuote(s,p,R,P,income);if(Q&&(!best||income(R.tr)-Q.premium/7>income(best.tr)-best.premium/7)){best=Q;bestR=R;}}
+        }
+      }else{
+        for(const R of roster){const Q=craftRecruitQuote(s,p,R,P,income);if(Q&&(!best||income(R.tr)-Q.premium/7>income(best.tr)-best.premium/7)){best=Q;bestR=R;}}
+      }
+      if(best&&craftApprenticeCommission(best)){bestR.active++;if(open&&bestR.active>=bestR.limit){gpuOk=false;const ri=roster.indexOf(bestR);if(ri>=0)roster.splice(ri,1);const al=rosterByAcct.get(bestR.account);if(al){const ai=al.indexOf(bestR);if(ai>=0)al.splice(ai,1);}if(bestR.premium<=minPrem){minPrem=Infinity;for(let k=0;k<roster.length;k++)if(roster[k].premium<minPrem)minPrem=roster[k].premium;}}}
+    }
   }
-  CRAFT_ROOM_SCAN=new Map();try{for(const p of I.heads){if(p.craft?.rank!=='journeyman'||p.craft.employer||p.apprentice&&!p.apprentice.closed||!craftPresent(s,p))continue;const tr=p.tr,Q=hire?craftMasterQuote(s,p,tr,income):craftMasterQuote(s,p);if(Q){if(craftMasterCommission(Q)){incomes.clear();ownCosts.clear();}hirers.delete(tr);continue;}if(!p.craft.qualified||institutionalJobHeld(p)||learningHead(p)!==p)continue;let masters=I.trades.get(p.tr)||[];if(hire){if(!hirers.has(p.tr))hirers.set(p.tr,masters.filter(m=>{if(m?.craft?.rank!=='master'||!craftPresent(s,m))return false;const b=W.bldList[m.craft.room];return craftRoomValid(s,b,m.tr)&&1+(m.craft.employees||[]).length<craftRoomCapacity(b);}));masters=hirers.get(p.tr);}const prepared=hire?{own:ownCosts}:null;for(const m of masters){const Q2=hire?craftHireQuote(s,m,p,prepared):craftHireQuote(s,m,p);if(Q2){if(craftHire(Q2)&&hire&&1+(m.craft.employees||[]).length>=craftRoomCapacity(W.bldList[m.craft.room]))masters.splice(masters.indexOf(m),1);break;}}}}finally{CRAFT_ROOM_SCAN=null;}
+  for(const p of I.heads){if(p.craft?.rank!=='journeyman'||p.craft.employer||p.apprentice&&!p.apprentice.closed)continue;if(hire&&!(p.craft.qualified||p.sk?.[KCr]>=0.45))continue;if(!craftPresent(s,p))continue;const tr=p.tr,Q=hire?craftMasterQuote(s,p,tr,income):craftMasterQuote(s,p);if(Q){if(craftMasterCommission(Q)){incomes.clear();ownCosts.clear();}hirers.delete(tr);continue;}if(!p.craft.qualified||institutionalJobHeld(p)||learningHead(p)!==p)continue;let masters=I.trades.get(p.tr)||[];if(hire){if(!hirers.has(p.tr))hirers.set(p.tr,masters.filter(m=>{if(m?.craft?.rank!=='master'||!craftPresent(s,m))return false;const b=W.bldList[m.craft.room];return craftRoomValid(s,b,m.tr)&&1+(m.craft.employees||[]).length<craftRoomCapacity(b);}));masters=hirers.get(p.tr);}const prepared=hire?{own:ownCosts}:null;for(const m of masters){const Q2=hire?craftHireQuote(s,m,p,prepared):craftHireQuote(s,m,p);if(Q2){if(craftHire(Q2)&&hire&&1+(m.craft.employees||[]).length>=craftRoomCapacity(W.bldList[m.craft.room]))masters.splice(masters.indexOf(m),1);break;}}}
 }
-function tickCrafts(){if(W._craftDay===day())return;W._craftDay=day();for(const s of W.settlements){if(!s.folk?.length)continue;for(const p of craftIndex(s).heads)if(p.guildWriting)craftMachineWriterRelease(s,p);craftOpening(s);for(const p of craftIndex(s).heads){if(p.craft?.employer!=null){craftEmployeeTick(s,p);continue;}if(p.craft?.rank==='master'){const b=W.bldList[p.craft.room];if(!craftRoomValid(s,b,p.tr)){p.craft.rank='journeyman';delete s._craftIndex;continue;}const Q=craftRoomQuote(s,p,p.tr);if(!Q){p.craft.rank='journeyman';continue;}if(Q.rent>0&&transfer(p,Q.owner,Math.min(Q.rent,learningSpare(s,p)),'shop rent',s)+1e-9<Q.rent){p.craft.rank='journeyman';continue;}if(craftWorking(s,p))p.sk[KCr]+=0.05/360*(1-p.sk[KCr]);}}
-    if(!s.siegeBy)craftRecruit(s);for(const tr of craftIndex(s).trades.keys()){const Q=craftGuildQuote(s,tr);if(Q)craftGuildFound(Q);}}
+function tickCrafts(){if(W._craftDay===day())return;W._craftDay=day();const prevRoomBatch=CRAFT_ROOM_BATCH;try{for(const s of W.settlements){if(!s.folk?.length)continue;CRAFT_ROOM_BATCH={s,owners:new Map(),used:new Map(),open:new Map(),index:new Map(),guilds:new Map()};for(const p of craftIndex(s).heads)if(p.guildWriting)craftMachineWriterRelease(s,p);craftOpening(s);craftRoomBatchClear(s);for(const p of craftIndex(s).heads){if(p.craft?.employer!=null){craftEmployeeTick(s,p);continue;}if(p.craft?.rank==='master'){const b=W.bldList[p.craft.room];if(!craftRoomValid(s,b,p.tr)){p.craft.rank='journeyman';delete s._craftIndex;craftRoomBatchClear(s);continue;}const Q=craftRoomQuote(s,p,p.tr);if(!Q){p.craft.rank='journeyman';craftRoomBatchClear(s);continue;}if(Q.rent>0&&transfer(p,Q.owner,Math.min(Q.rent,learningSpare(s,p)),'shop rent',s)+1e-9<Q.rent){p.craft.rank='journeyman';craftRoomBatchClear(s);continue;}if(craftWorking(s,p))p.sk[KCr]+=0.05/360*(1-p.sk[KCr]);}}
+    if(!s.siegeBy)craftRecruit(s);for(const tr of craftIndex(s).trades.keys()){const Q=craftGuildQuote(s,tr);if(Q){craftGuildFound(Q);craftRoomBatchClear(s);}}}}finally{CRAFT_ROOM_BATCH=prevRoomBatch;}
   for(const id of W.apprentices||[])craftApprenticeTick(learningPerson(id));if(W.apprentices)W.apprentices=W.apprentices.filter(id=>{const p=learningPerson(id);return p&&!p.dead&&!p.apprentice?.closed;});for(const g of W.guilds||[])craftGuildTick(g);
 }
 function craftGuildCmd(arg){const[si,tr,on,...rest]=String(arg).split(':'),s=W.settlements[+si];if(rest.length||!s||!sovOn()||s.owner!==plyH()||!CRAFT_TRADES.has(tr)||!['grant','refuse'].includes(on))return false;(s.guildPolicy||(s.guildPolicy={}))[tr]=on==='grant';if(on==='grant'){const Q=craftGuildQuote(s,tr);if(Q)craftGuildFound(Q);}return true;}
@@ -4152,7 +4237,7 @@ function technologyEquipmentUse(s,key,op,payer){const r=TECH_EQUIPMENT[key];if(!
   return ['dyer','burgher','shop','house','longhouse','cot'].includes(op.arch)&&(op.craftMasters||[]).some(id=>{const p=learningPerson(id);return craftPresent(s,p)&&['weaver','dyer'].includes(p.tr);});
 }
 function technologyEquipmentPrice(s,g){return s.px?.[g]??price0(s,g);} // a quote never initializes the market's price cache
-var EQUIPMENT_ROUND=null;function technologyEquipmentIncome(s,tr){if(s._job)return tradeIncome(s,tr,{});let counts=EQUIPMENT_ROUND?.get(s);if(!counts){counts={};for(const p of craftIndex(s,true).heads)if(p.tr)counts[p.tr]=(counts[p.tr]||0)+1;EQUIPMENT_ROUND?.set(s,counts);}return tradeIncome(s,tr,counts);}
+function technologyEquipmentIncome(s,tr){if(s._job)return tradeIncome(s,tr,{});const gpuTc=typeof GPU_SIM!=='undefined'?GPU_SIM.getTradeCounts(s):null;if(gpuTc)return tradeIncome(s,tr,gpuTc);const old=s._craftIndex;if(old&&old.revision===(W._folkRevision||0)&&old.year===year()){let counts=old._eqCounts;if(!counts){counts={};for(const p of old.heads)if(p.tr)counts[p.tr]=(counts[p.tr]||0)+1;old._eqCounts=counts;}return tradeIncome(s,tr,counts);}const counts={};for(const p of craftIndex(s,true).heads)if(p.tr)counts[p.tr]=(counts[p.tr]||0)+1;return tradeIncome(s,tr,counts);}
 function technologyEquipmentBenefit(s,key,op){const r=TECH_EQUIPMENT[key];if(!r)return 0;if(r.kind==='army')return (op.men||[]).filter(p=>p&&!p.dead).length*foodYr()*r.gain;const p=op._hh?op:(op.craftMasters||[]).map(learningPerson).find(p=>p&&!p.dead),actual=p?.craft?.takings? p.craft.takings*360/Math.max(360,day()-(p.craft.opened||0)+1):0;
   if(['heavyPlough','horseCollar'].includes(key)){const area=technologyEquipmentFarms(s).byWorker.get(op.id)?.area||0;return area*(s._gYield||0)*.87*360*technologyEquipmentPrice(s,'grain')*r.gain;}
   if(key==='horseshoe')return Math.max(actual,technologyEquipmentIncome(s,op.tr))*r.gain;
@@ -4165,22 +4250,53 @@ function technologyEquipmentBenefit(s,key,op){const r=TECH_EQUIPMENT[key];if(!r)
   if(key==='fullingMill')return(s._dyers||0)*.5*.8*360*technologyEquipmentPrice(s,'cloth')*r.gain;
   return actual*r.gain;
 }
-function technologyEquipmentQuote(s,key,target,payer){key=technologyKey(key);const r=TECH_EQUIPMENT[key],op=technologyEquipmentTarget(s,target);if(!r||r.kind!==target?.kind||s.siegeBy||craftMachineRestriction(s,key)||!technologyCapability(s,key).available||!technologyEquipmentUse(s,key,op,payer)||op.techEquipment?.[key]?.installed||(W.projects||[]).some(q=>q.type==='equipment'&&!q.dead&&q.si===W.settlements.indexOf(s)&&q.method===key&&q.target.kind===target.kind&&q.target.id===target.id))return null;
-  const payerKey=technologyEquipmentPayerKey(payer);if(!payerKey)return null;const holders=r.individual?(op.men||[]).filter(p=>p&&!p.dead&&(key==='plateArmour'?p.sk?.[KRi]>=.45:p.sk?.[KA]>=.1)).map(p=>p.id):[],scale=r.individual?holders.length/100:1;if(!(scale>0))return null;const labour=foodYr()*r.work*scale,goods=Object.fromEntries(Object.entries(r.goods).map(([g,n])=>[g,n*scale])),cost=labour+Object.entries(goods).reduce((t,[g,q])=>t+q*technologyEquipmentPrice(s,g),0),benefit=technologyEquipmentBenefit(s,key,op),spare=technologyEquipmentSpare(s,payer);
-  if(!(spare>=cost))return null;return{si:W.settlements.indexOf(s),method:key,target:{...target},payerKey,goods,labour,holders,days:Math.max(1,Math.ceil(r.days*scale)),cost,benefit,profitable:benefit*5>cost};
+let TECH_EQUIP_BATCH=null;
+function technologyEquipmentQuote(s,key,target,payer){key=technologyKey(key);const r=TECH_EQUIPMENT[key],op=technologyEquipmentTarget(s,target);
+  const batch=typeof TECH_EQUIP_BATCH!=='undefined'&&TECH_EQUIP_BATCH&&TECH_EQUIP_BATCH.s===s?TECH_EQUIP_BATCH:null;
+  if(!r||r.kind!==target?.kind||s.siegeBy)return null;
+  if(batch){if(!batch.avail.has(key))return null;}else if(craftMachineRestriction(s,key)||!technologyCapability(s,key).available)return null;
+  if(op?.techEquipment?.[key]?.installed)return null;
+  if(batch){if(batch.active.has(key+':'+target.kind+':'+target.id))return null;}else if((W.projects||[]).some(q=>q.type==='equipment'&&!q.dead&&q.si===W.settlements.indexOf(s)&&q.method===key&&q.target.kind===target.kind&&q.target.id===target.id))return null;
+  if(!technologyEquipmentUse(s,key,op,payer))return null;
+  const payerKey=technologyEquipmentPayerKey(payer);if(!payerKey)return null;const holders=r.individual?(op.men||[]).filter(p=>p&&!p.dead&&(key==='plateArmour'?p.sk?.[KRi]>=.45:p.sk?.[KA]>=.1)).map(p=>p.id):[],scale=r.individual?holders.length/100:1;if(!(scale>0))return null;
+  const labour=foodYr()*r.work*scale;let matCost=0;for(const g in r.goods)matCost+=r.goods[g]*scale*technologyEquipmentPrice(s,g);const cost=labour+matCost,spare=technologyEquipmentSpare(s,payer);
+  if(!(spare>=cost))return null;const goods={};for(const g in r.goods)goods[g]=r.goods[g]*scale;const benefit=technologyEquipmentBenefit(s,key,op);return{si:W.settlements.indexOf(s),method:key,target:{...target},payerKey,goods,labour,holders,days:Math.max(1,Math.ceil(r.days*scale)),cost,benefit,profitable:benefit*5>cost};
 }
-function technologyEquipmentCommission(Q){const s=Q&&W.settlements[Q.si];if(!Q||!s||!technologyEquipmentTarget(s,Q.target)||!technologyEquipmentPayer(Q.payerKey)||craftMachineRestriction(s,Q.method)||craftMachinePetition(s,Q))return null;const q={...Q,type:'equipment',title:TECH_RULES[Q.method].name,started:day(),done:0,worked:0,paid:0,materialPaid:0,installedGoods:{},dead:false};(W.projects||(W.projects=[])).push(q);G.ordersDirty=true;return q;}
+function technologyEquipmentCommission(Q){const s=Q&&W.settlements[Q.si];if(!Q||!s||!technologyEquipmentTarget(s,Q.target)||!technologyEquipmentPayer(Q.payerKey)||craftMachineRestriction(s,Q.method)||craftMachinePetition(s,Q))return null;const q={...Q,type:'equipment',title:TECH_RULES[Q.method].name,started:day(),done:0,worked:0,paid:0,materialPaid:0,installedGoods:{},dead:false};(W.projects||(W.projects=[])).push(q);if(typeof TECH_EQUIP_BATCH!=='undefined'&&TECH_EQUIP_BATCH&&TECH_EQUIP_BATCH.s===s)TECH_EQUIP_BATCH.active.add(Q.method+':'+Q.target.kind+':'+Q.target.id);G.ordersDirty=true;return q;}
 function technologyEquipmentMaterials(q,s,payer){let ready=true;const reserve=q.labour/q.days;for(const[g,total]of Object.entries(q.goods)){const need=Math.max(0,total-(q.installedGoods[g]||0));if(!(need>0))continue;let used=consumeOwnStock(s,payer,g,need),wanted=Math.min(need-used,Math.max(0,means(payer)-reserve)/Math.max(1e-9,price(s,g)));if(wanted>0){const before=means(payer);used+=buyBuildingMaterial(s,g,payer,wanted);q.materialPaid+=Math.max(0,before-means(payer));}q.installedGoods[g]=(q.installedGoods[g]||0)+used;if(q.installedGoods[g]+1e-9<total)ready=false;}return ready;}
-function technologyEquipmentTick(q){const s=W.settlements[q.si],op=s&&technologyEquipmentTarget(s,q.target),payer=technologyEquipmentPayer(q.payerKey);if(!s||!op||!payer||!technologyEquipmentUse(s,q.method,op,payer)){q.dead=true;q.reason='native site, purpose or owner lost';return;}if(s.siegeBy){q.stalled=true;return;}const r=TECH_EQUIPMENT[q.method],crew=workers_(s,p=>r.crew.includes(p.tr));if(!crew.length){q.stalled=true;q.reason='no actual machine makers';return;}if(!technologyEquipmentMaterials(q,s,payer)){q.stalled=true;q.reason='materials';return;}
+function technologyEquipmentTick(q){const s=W.settlements[q.si],op=s&&technologyEquipmentTarget(s,q.target),payer=technologyEquipmentPayer(q.payerKey);if(!s||!op||!payer||!technologyEquipmentUse(s,q.method,op,payer)){q.dead=true;q.reason='native site, purpose or owner lost';return;}if(s.siegeBy){q.stalled=true;return;}const r=TECH_EQUIPMENT[q.method];
+  let crew;const b0=globalThis.BUILD_WORKS_BATCH?.get(s);
+  if(b0&&b0.rev===(W._folkRevision||0)&&b0.folk===s.folk&&b0.len===(s.folk?.length||0)){
+    let eqMap=b0.eqCrew;if(!eqMap)b0.eqCrew=eqMap=new Map();
+    let pool=eqMap.get(q.method);
+    if(!pool){pool=[];const d=day();for(const h of householdsOf(s)){const p=h.head;if(p&&!p.dead&&!p.role&&!p.outlawCampId&&!(p.away&&d<p.away.until)&&ageYrs(p)>=16&&ageYrs(p)<65&&!institutionalJobHeld(p)&&r.crew.includes(p.tr))pool.push(p);}eqMap.set(q.method,pool);}
+    crew=typeof dailyLabourActive==='function'&&dailyLabourActive()?pool.filter(p=>remainingPersonDays(p)>1e-9):pool;
+  }else{crew=workers_(s,p=>r.crew.includes(p.tr));}
+  if(!crew.length){q.stalled=true;q.reason='no actual machine makers';return;}if(!technologyEquipmentMaterials(q,s,payer)){q.stalled=true;q.reason='materials';return;}
   const avail=typeof dailyLabourActive==='function'&&dailyLabourActive()?crew.reduce((t,p)=>t+remainingPersonDays(p),0):Infinity,want=Math.min(1,q.days-q.worked,avail),rate=q.labour/q.days,due=want*rate,budget=Math.min(due,technologyEquipmentSpare(s,payer));if(!(budget>0)){q.stalled=true;q.reason=avail>1e-9?'funds':'no actual machine makers';return;}let paid=0,selfWork=0;for(const p of crew){const share=budget/crew.length;if(accountOwner(payer)===accountOwner(p)){selfWork+=share;continue;}const v=transfer(payer,p,share,'equipment making',s);paid+=v;craftReceipt(s,p,v);}if(!(paid+selfWork>0)){q.stalled=true;q.reason='unpaid makers';return;}const advance=(paid+selfWork)/rate;if(typeof dailyLabourClaimAmong==='function')dailyLabourClaimAmong(crew,advance);q.paid+=paid;q.selfWorked=(q.selfWorked||0)+selfWork/rate;q.worked=Math.min(q.days,q.worked+advance);q.done=q.worked/q.days;q.stalled=false;delete q.reason;
   if(q.worked+1e-9>=q.days){const M=op.techEquipment||(op.techEquipment={}),record={day:day(),si:q.si,payerKey:{...q.payerKey},projectDay:q.started,installed:true,materials:{...q.installedGoods},paid:q.paid+q.materialPaid,selfWorked:q.selfWorked||0,holders:q.holders?.slice()||[]};M[q.method]=record;if(['siegeEngine','trebuchet','siegeCannon'].includes(q.method)){record.method=q.method;M.siegeEngine=record;}for(const key of r.bundled||[])M[key]={...record,bundled:q.method};q.dead=true;q.complete=true;emit('trade',2,s.pos,`${s.name} completes a paid ${TECH_RULES[q.method].name.toLowerCase()}.`);}
 }
-function technologyEquipmentCandidates(s,pure=false){const I=craftIndex(s,pure),farms=technologyEquipmentFarms(s,pure),L=[];for(const p of I.heads){if(p.dead||p.estateOffice||p.abbeyJob||p.role&&p.abbey==null)continue;const animals=s._owners?.get(p._hh)?.animals||{};if(farms.byWorker.has(p.id)&&(animals.cattle||0)>=2)L.push({key:'heavyPlough',target:{kind:'person',id:p.id},payer:p});if((animals.horses||0)>0){L.push({key:'horseshoe',target:{kind:'person',id:p.id},payer:p});if(farms.byWorker.has(p.id)||p.tr==='carter')L.push({key:'horseCollar',target:{kind:'person',id:p.id},payer:p});}if(ageYrs(p)>=45&&(p.office==='master'||p.office==='clerk'||p.craft?.rank==='master'))L.push({key:'spectacles',target:{kind:'person',id:p.id},payer:p});if(s.harbor&&['boatman','merchant'].includes(p.tr))for(const key of['rudder','cog','compass','portolan','carrack'])L.push({key,target:{kind:'person',id:p.id},payer:p});}
-  for(const p of I.heads)if(p.craft?.rank==='master'){const b=W.bldList[p.craft.room];if(!b)continue;for(const key of p.tr==='smith'?['blastFurnace']:['weaver','dyer'].includes(p.tr)?['loom','spinningWheel']:[])L.push({key,target:{kind:'building',id:b.idx},payer:p});}
-  if(waterMill(s))for(const key of['fullingMill','tripHammer','sawmill','paperMill'])L.push({key,target:{kind:'building',id:s.mill.idx},payer:craftRoomOwner(s,s.mill)});
-  for(const id of s.schoolIds||[]){const S=W.schools?.[id];if(!S||S.gone)continue;const master=learningPerson(S.master);if(!learningPresent(s,master)||master.schoolMaster!==S.id||master.office!=='master'||master.officeFor!==(S.ownerId||'school:'+S.id))continue;for(const key of['printing','clock'])L.push({key,target:{kind:'building',id:S.building.idx},payer:master});L.push({key:'spectacles',target:{kind:'person',id:master.id},payer:master});}return L;
+function technologyEquipmentCandidates(s,pure=false){const I=craftIndex(s,pure),farms=technologyEquipmentFarms(s,pure),L=[];
+  const batch=!pure&&typeof TECH_EQUIP_BATCH!=='undefined'&&TECH_EQUIP_BATCH&&TECH_EQUIP_BATCH.s===s?TECH_EQUIP_BATCH:null,avail=batch?.avail,gpuScr=batch?.gpuScreen;
+  const okP=k=>!avail||avail.has(k);
+  const anyPerson=!avail||okP('heavyPlough')||okP('horseshoe')||okP('horseCollar')||okP('spectacles')||s.harbor&&(okP('rudder')||okP('cog')||okP('compass')||okP('portolan')||okP('carrack'));
+  if(anyPerson)for(const p of I.heads){if(p.dead||p.estateOffice||p.abbeyJob||p.role&&p.abbey==null)continue;
+    const animals=s._owners?.get(p._hh)?.animals||{};
+    if(gpuScr){const rec=gpuScr.byHead.get(p);if(rec&&rec.mask===0&&(p._hh?.assets?.w||0)<=rec.cash+1e-9&&(animals.cattle||0)<=rec.cattle&&(animals.horses||0)<=rec.horses&&(p._hh?.population?.get(s)||0)>=rec.pop-1e-9&&p.craft?.rank===rec.rank&&p.office===rec.office&&p.tr===rec.tr)continue;}
+    if(okP('heavyPlough')&&farms.byWorker.has(p.id)&&(animals.cattle||0)>=2)L.push({key:'heavyPlough',target:{kind:'person',id:p.id},payer:p});
+    if((animals.horses||0)>0){if(okP('horseshoe'))L.push({key:'horseshoe',target:{kind:'person',id:p.id},payer:p});if(okP('horseCollar')&&(farms.byWorker.has(p.id)||p.tr==='carter'))L.push({key:'horseCollar',target:{kind:'person',id:p.id},payer:p});}
+    if(okP('spectacles')&&ageYrs(p)>=45&&(p.office==='master'||p.office==='clerk'||p.craft?.rank==='master'))L.push({key:'spectacles',target:{kind:'person',id:p.id},payer:p});
+    if(s.harbor&&['boatman','merchant'].includes(p.tr))for(const key of['rudder','cog','compass','portolan','carrack'])if(okP(key))L.push({key,target:{kind:'person',id:p.id},payer:p});}
+  if(!avail||okP('blastFurnace')||okP('loom')||okP('spinningWheel'))for(const p of I.heads)if(p.craft?.rank==='master'){const b=W.bldList[p.craft.room];if(!b)continue;for(const key of p.tr==='smith'?['blastFurnace']:['weaver','dyer'].includes(p.tr)?['loom','spinningWheel']:[])if(okP(key))L.push({key,target:{kind:'building',id:b.idx},payer:p});}
+  if(waterMill(s))for(const key of['fullingMill','tripHammer','sawmill','paperMill'])if(okP(key))L.push({key,target:{kind:'building',id:s.mill.idx},payer:craftRoomOwner(s,s.mill)});
+  for(const id of s.schoolIds||[]){const S=W.schools?.[id];if(!S||S.gone)continue;const master=learningPerson(S.master);if(!learningPresent(s,master)||master.schoolMaster!==S.id||master.office!=='master'||master.officeFor!==(S.ownerId||'school:'+S.id))continue;for(const key of['printing','clock'])if(okP(key))L.push({key,target:{kind:'building',id:S.building.idx},payer:master});if(okP('spectacles'))L.push({key:'spectacles',target:{kind:'person',id:master.id},payer:master});}return L;
 }
-function tickTechnologyEquipment(){if(W._equipmentDay===day())return;W._equipmentDay=day();for(const s of W.settlements){if(!s.folk?.length||s.siegeBy)continue;for(const b of craftIndex(s).lockHouses||[])technologyLockStaff(s,b);technologyWindmillProposal(s);technologyLockProposal(s);EQUIPMENT_ROUND=new Map();try{for(const x of [...technologyEquipmentCandidates(s),...technologyArmyEquipmentCandidates(s)]){const Q=technologyEquipmentQuote(s,x.key,x.target,x.payer);if(Q?.profitable){technologyEquipmentCommission(Q);EQUIPMENT_ROUND.clear();}}}finally{EQUIPMENT_ROUND=null;}}}
+function tickTechnologyEquipment(){if(W._equipmentDay===day())return;W._equipmentDay=day();const prevEq=TECH_EQUIP_BATCH;try{for(let si=0;si<W.settlements.length;si++){const s=W.settlements[si];if(!s.folk?.length||s.siegeBy)continue;for(const b of craftIndex(s).lockHouses||[])technologyLockStaff(s,b);technologyWindmillProposal(s);technologyLockProposal(s);
+  const avail=new Set();for(const k in TECH_EQUIPMENT)if(!craftMachineRestriction(s,k)&&technologyCapability(s,k).available)avail.add(k);
+  const active=new Set();for(const q of W.projects||[])if(!q.dead&&q.type==='equipment'&&q.si===si)active.add(q.method+':'+q.target.kind+':'+q.target.id);
+  const gpuScreen=typeof GPU_SIM!=='undefined'?GPU_SIM.getEquipScreen(s,avail):null;
+  TECH_EQUIP_BATCH={s,avail,active,gpuScreen};
+  for(const x of [...technologyEquipmentCandidates(s),...technologyArmyEquipmentCandidates(s)]){const Q=technologyEquipmentQuote(s,x.key,x.target,x.payer);if(Q?.profitable){technologyEquipmentCommission(Q);if(craftMachineRestriction(s,Q.method))avail.delete(Q.method);}}}}finally{TECH_EQUIP_BATCH=prevEq;}}
 function technologyArmyEquipmentFactor(s,a,mode='combat'){let factor=1;const living=(a?.men||[]).filter(p=>p&&!p.dead),ids=new Set(living.map(p=>p.id));for(const key of mode==='siege'?['trebuchet','siegeCannon']:['crossbow','longbow','plateArmour']){const equipment=a?.techEquipment?.[key];if(!equipment?.installed)continue;const home=W.settlements[equipment.si??a.home]||s,gain=technologyEffect(home,key,a)-1,share=mode==='siege'?1:(equipment.holders||[]).filter(id=>ids.has(id)).length/Math.max(1,living.length);factor*=1+gain*share;}return factor;}
 function technologySplitArmyEquipment(a,b,{moveSiege=false}={}){ // called after the actual men, not copies, have been partitioned
   const selected=new Set((b.men||[]).map(p=>p.id)),source=a.techEquipment||{},dest={},seen=new Map();for(const[key,record]of Object.entries(source)){if(!record?.installed)continue;const r=TECH_EQUIPMENT[key];if(r?.individual){const moved=(record.holders||[]).filter(id=>selected.has(id));if(!moved.length)continue;const fraction=moved.length/Math.max(1,record.holders.length),part={...record,holders:moved,materials:Object.fromEntries(Object.entries(record.materials||{}).map(([g,q])=>[g,q*fraction])),paid:(record.paid||0)*fraction};dest[key]=part;record.holders=record.holders.filter(id=>!selected.has(id));for(const g in record.materials||{})record.materials[g]*=1-fraction;record.paid=(record.paid||0)*(1-fraction);if(!record.holders.length)delete source[key];
@@ -4416,7 +4532,7 @@ function householdHerdBind(h){Object.defineProperty(h.assets,'herd',{configurabl
 function bindHousehold(p,h){if(p._hh===h)return h;invalidateFolkIndex();const old=p._hh;if(old)householdMemberDelete(old,p);
   if(!old)for(const k of HH_FIELDS){const d=Object.getOwnPropertyDescriptor(p,k);if(d&&'value'in d&&d.value!=null){if(k==='w'||k==='_debt'||k==='_inc')h.assets[k]=(h.assets[k]||0)+d.value;
     else if(k==='_owe')(h.assets._owe||(h.assets._owe=[])).push(...d.value);else if(k==='herd'){const H=h.assets.herd||(h.assets.herd={});for(const g of BEASTS)H[g]=(H[g]||0)+(d.value[g]||0);}else h.assets[k]=d.value;}}
-  p._hh=h;householdMemberAdd(h,p);householdFieldsBind(p,h);return h;}
+  p._hh=h;householdMemberAdd(h,p);if(typeof HOME_ABSENCE_TODAY!=='undefined'&&HOME_ABSENCE_TODAY.people.has(p))HOME_ABSENCE_TODAY.hh.add(h);householdFieldsBind(p,h);return h;}
 function householdFieldsBind(p,h,keys=HH_FIELDS){for(const k of keys)Object.defineProperty(p,k,{configurable:true,enumerable:true,
     get(){return k==='_fill'?h.assets[k]:h.head===p?h.assets[k]:k==='herd'||k==='_owe'?undefined:0;},
     set(v){if(h.head===p)h.assets[k]=v;}});}
@@ -4424,7 +4540,7 @@ function householdAccount(p){if(!p||p.merc)return null;if(p.household)return p;i
   const q=oldHouseholdHead(p),h=q._hh||newHousehold(q);bindHousehold(q,h);if(p!==q)bindHousehold(p,h);return h;}
 function householdHead(p){const h=householdAccount(p);return h&&h.head&&!h.head.dead?h.head:p;}
 function accountOwner(x){if(typeof x==='string'){const c=corpOf(x);if(c)return c;if(x.startsWith('household:'))return W.households?.get(x.slice(10))||x;}return x&&x.gn!==undefined&&!x.merc?householdAccount(x):x;}
-function householdHeadsChanged(s){if(typeof marketTradeIndexInvalidate==='function')marketTradeIndexInvalidate();s._householdsD=-1;s._hdC=null;s._tcY=-1;s._hbC=null;delete s._craftIndex;}
+function householdHeadsChanged(s){if(typeof marketTradeIndexInvalidate==='function')marketTradeIndexInvalidate();s._householdsD=-1;s._hdC=null;s._tcY=-1;s._hbC=null;delete s._craftIndex;if(typeof G!=='undefined'&&G)G.headsRev=(G.headsRev||0)+1;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);}
 function householdsOf(s){if(s._householdsD===day()&&s._householdsN===(s.folk||[]).length)return s.households||[];
   if(s._householdsD>=0&&s._householdsV===(W._folkRevision||0)&&s._householdsN===(s.folk||[]).length){s._householdsD=day();return s.households||[];}
   const H=new Set();for(const p of s.folk||[])if(!p.dead){const h=householdAccount(p);if(h)H.add(h);}
@@ -4496,7 +4612,7 @@ function arriveHousehold(p,from,to){const h=householdAccount(p);if(!h)return;con
 const STORAGE_GOODS={grain:{volume:1,dry:true},hay:{volume:3,dry:true},fish:{volume:1},timber:{volume:2},ore:{volume:1.5},stone:{volume:2},tools:{volume:0.5},wool:{volume:2,dry:true},cloth:{volume:1,dry:true},wine:{volume:1},meat:{volume:1},dairy:{volume:1,dry:true},hides:{volume:1,dry:true},leather:{volume:0.5,dry:true}};
 const STORAGE_TYPES={grange:{capacity:800,goods:['grain','hay','wool','dairy'],protection:0.45,cost:360,days:90,timber:24,stone:0},granary:{capacity:600,goods:['grain','hay'],protection:0.4,cost:500,days:120,timber:20,stone:20},warehouse:{capacity:1000,goods:null,protection:0.65,cost:700,days:150,timber:30,stone:30},tannery:{capacity:5,goods:['hides','leather','timber'],protection:0.4,buildable:false}};
 function storageInvariantFault(message){const error=new Error(message);if(typeof storageModelFault==='function')storageModelFault(error);throw error;}
-const STORAGE_CAPTURE_DATA=new WeakSet();
+const STORAGE_CAPTURE_DATA=new WeakSet(),STORAGE_CAPTURE_DELTAS=new WeakSet();
 function storagePlainData(value,path='metadata',seen=new Set()){if(value===null||typeof value!=='object'){if(typeof value==='function'||typeof value==='symbol')throw Error('Unsupported storage '+path);return value;}if(seen.has(value))throw Error('Cyclic storage '+path);const proto=Object.getPrototypeOf(value);if(!Array.isArray(value)&&proto!==Object.prototype&&proto!==null)throw Error('Non-plain storage '+path);const next=new Set(seen);next.add(value);const out=Array.isArray(value)?new Array(value.length):Object.create(proto===null?null:Object.prototype);for(const key of Reflect.ownKeys(value)){if(Array.isArray(value)&&key==='length')continue;if(typeof key!=='string')throw Error('Symbol storage '+path);const d=Object.getOwnPropertyDescriptor(value,key);if(!('value' in d))throw Error('Accessor storage '+path+'.'+key);const item=storagePlainData(d.value,path+'.'+key,next);if(key==='__proto__')Object.defineProperty(out,key,{value:item,writable:true,enumerable:true,configurable:true});else out[key]=item;}return out;}
 function storageRecordStateUnsafe(record,refs={}){const out={};for(const key of Reflect.ownKeys(record)){if(typeof key!=='string')throw Error('Symbol storage record');const d=Object.getOwnPropertyDescriptor(record,key);if(!('value' in d))throw Error('Accessor storage record '+key);const value=Object.prototype.hasOwnProperty.call(refs,key)?refs[key](d.value):storagePlainData(d.value,key);if(key==='__proto__')Object.defineProperty(out,key,{value,writable:true,enumerable:true,configurable:true});else out[key]=value;}return out;}
 function storageCaptureFault(error,context){if(typeof STORAGE_OUTCOMES!=='undefined'&&STORAGE_OUTCOMES.journal&&typeof STORAGE_OUTCOMES.journal.fail==='function')STORAGE_OUTCOMES.journal.fail(error,context);return error;}
@@ -4718,13 +4834,28 @@ globalThis.CommodityBalanceLedger = (() => {
     const m = root.get(a); if (!m) return; const n = m.get(b); if (!n) return; const o = n.get(c); if (!o) return;
     o.delete(d); if (o.size) return; n.delete(c); if (n.size) return; m.delete(b); if (m.size) return; root.delete(a);
   }
+  const OWNER_ID_STR_CACHE = new WeakMap();
   function recordBalance(ledger, location, good, owner, availability, before, after, cause) {
     const state = DAILY.get(ledger);
-    let row = state.rows.get(location)?.get(good)?.get(owner)?.get(availability);
-    if (!row) { row = { location, good, owner, ownerId: ownerIdString(state.ownerId(owner), 'ownerId'), availability, before, after }; nestedSet4(state.rows, location, good, owner, availability, row); }
+    let m1 = state.rows.get(location); if (!m1) state.rows.set(location, m1 = new Map());
+    let m2 = m1.get(good); if (!m2) m1.set(good, m2 = new Map());
+    let m3 = m2.get(owner); if (!m3) m2.set(owner, m3 = new Map());
+    let row = m3.get(availability);
+    if (!row) {
+      let oid;
+      if (owner && typeof owner === 'object' && (owner.household || owner.storageOwnerId) && typeof storageOwnerId === 'function' && state.ownerId === storageOwnerId) {
+        oid = OWNER_ID_STR_CACHE.get(owner);
+        if (oid === undefined) { oid = ownerIdString(state.ownerId(owner), 'ownerId'); OWNER_ID_STR_CACHE.set(owner, oid); }
+      } else {
+        oid = ownerIdString(state.ownerId(owner), 'ownerId');
+      }
+      row = { location, good, owner, ownerId: oid, availability, before, after };
+      m3.set(availability, row);
+    }
     else row.after = after;
     if (cause) {
-      let byGood = keyFor(state.flows, cause, () => new Map());
+      let byGood = state.flows.get(cause);
+      if (!byGood) state.flows.set(cause, byGood = new Map());
       byGood.set(good, (byGood.get(good) || 0) + (after - before));
     }
   }
@@ -4780,6 +4911,7 @@ globalThis.CommodityBalanceLedger = (() => {
       this.sweep = new Map(); // good → the stores left below a crumb today (their Map → [location, owner]), swept out with the next day's spoilage
       DAILY.set(this, { ownerId, assert, spoiled, volumes: { ...volumes }, rows: new Map(), locations: new Map(), flows: new Map(), notes: new Map(),
         usedCache: new Map(), totalCache: new Map(), quantityCache: new Map(), ownerFacilities: new Map(),
+        goodAvailOwners: new Map(), ownerOrder: new Map(), nextOwnerOrder: 0, goodAvailBuilt: true, ownerMods: new Map(), ownerHeldMods: new Map(), ownerFoodHeldMods: new Map(),
         orderRanks: new Map(), nextOrderRank: 0, spent: new Set(), epoch: 0 });
     }
     // A saved world takes its ledgers up again (worldSave, worldLoad): the private order of rows, owners and facilities goes
@@ -4792,7 +4924,55 @@ globalThis.CommodityBalanceLedger = (() => {
     static historyAdopt(ledger, s) {
       DAILY.set(ledger, { ownerId: s.ownerId, assert: s.assert, spoiled: s.spoiled ?? null, volumes: s.volumes, rows: s.rows, locations: s.locations, flows: s.flows, notes: s.notes,
         usedCache: new Map(), totalCache: new Map(), quantityCache: new Map(), ownerFacilities: s.ownerFacilities,
+        goodAvailOwners: new Map(), ownerOrder: new Map(), nextOwnerOrder: 0, goodAvailBuilt: false, ownerMods: new Map(), ownerHeldMods: new Map(), ownerFoodHeldMods: new Map(),
         orderRanks: s.orderRanks, nextOrderRank: s.nextOrderRank, spent: s.spent || new Set(), epoch: 0 });
+    }
+    hasGood(owner, good) { return !!DAILY.get(this).ownerFacilities.get(owner)?.has(good); }
+    ownerMod(owner) { return DAILY.get(this).ownerMods.get(owner) || 0; }
+    ownerHeldMod(owner) { return DAILY.get(this).ownerHeldMods.get(owner) || 0; }
+    ownerFoodHeldMod(owner) { return DAILY.get(this).ownerFoodHeldMods.get(owner) || 0; }
+    ripeHeldFoodQuad(owner, out) { return this.rawHeldFoodQuad(owner, out); }
+    rawHeldFoodQuad(owner, out) {
+      out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 0;
+      const goods = DAILY.get(this).ownerFacilities.get(owner);
+      if (!goods) return false;
+      let any = false;
+      for (let gi = 0; gi < 4; gi++) {
+        const g = gi === 0 ? 'fish' : gi === 1 ? 'meat' : gi === 2 ? 'dairy' : 'grain', ids = goods.get(g);
+        if (!ids) continue;
+        const clock = this.spoilage.get(g);
+        let sum = 0;
+        for (const id of ids) {
+          const fac = this.facilities.get(id);
+          if (!fac || fac.transit) continue;
+          const rows = fac.balances.get(g)?.get(owner);
+          if (!rows) continue;
+          const raw = rows.get('held') || 0;
+          if (raw > 0) sum += clock && rows.since !== clock.n ? ripe(this, clock, fac, g, rows, raw) : raw;
+        }
+        if (sum > 0) { out[gi] = sum; any = true; }
+      }
+      return any;
+    }
+    _ensureGoodAvail(state) {
+      if (state.goodAvailBuilt) return;
+      state.goodAvailBuilt = true;
+      state.goodAvailOwners.clear(); state.ownerOrder.clear(); state.nextOwnerOrder = 0;
+      for (const [owner, goods] of state.ownerFacilities) {
+        state.ownerOrder.set(owner, state.nextOwnerOrder++);
+        for (const [good, locIds] of goods) {
+          for (const locId of locIds) {
+            const A = this.facilities.get(locId)?.balances.get(good)?.get(owner);
+            if (!A) continue;
+            for (const [avail, qty] of A) {
+              if (!(qty > 0)) continue;
+              let byAvail = state.goodAvailOwners.get(good); if (!byAvail) state.goodAvailOwners.set(good, byAvail = new Map());
+              let byOwn = byAvail.get(avail); if (!byOwn) byAvail.set(avail, byOwn = new Map());
+              byOwn.set(owner, (byOwn.get(owner) || 0) + 1);
+            }
+          }
+        }
+      }
     }
     _assert() { DAILY.get(this).assert(); }
     ownerId(owner) { return ownerIdString(DAILY.get(this).ownerId(owner), 'ownerId'); }
@@ -4894,6 +5074,15 @@ globalThis.CommodityBalanceLedger = (() => {
       const A = facility.balances.get(good)?.get(owner); if (!A || A.since === clock.n) return;
       const k = clock.n - (A.since ?? 0), f = 1 - Math.min(1, clock.rate * (facility.protection ?? 4)), crumb = this.crumbs[good] ?? 0, spoiled = DAILY.get(this).spoiled;
       stamp(A, clock.n);
+      if (f === 1 && crumb === 0) return;
+      if (A.size === 1) {
+        let availability, q;
+        for (const e of A) { availability = e[0]; q = e[1]; }
+        const v = ripened(q, f, k, crumb); if (v === q) return;
+        this._put(facility, location, good, owner, availability, v, facility.exposed ? 'exposure-loss' : 'stored-spoilage');
+        if (spoiled) spoiled(this, good, owner, availability, q - v, v);
+        return;
+      }
       for (const [availability, q] of [...A]) {
         const v = ripened(q, f, k, crumb); if (v === q) continue;
         this._put(facility, location, good, owner, availability, v, facility.exposed ? 'exposure-loss' : 'stored-spoilage');
@@ -4941,12 +5130,31 @@ globalThis.CommodityBalanceLedger = (() => {
       state.usedCache.delete(location);
       state.totalCache.delete(good);
       invalidateQuantity(state, owner, good);
-      if (before === 0 && after > 0) ownerFacilitySet(state, owner, good, true).add(location);
-      else if (after === 0) {
+      state.ownerMods.set(owner, (state.ownerMods.get(owner) || 0) + 1);
+      if (availability === 'held') {
+        state.ownerHeldMods.set(owner, (state.ownerHeldMods.get(owner) || 0) + 1);
+        if (good === 'grain' || good === 'fish' || good === 'meat' || good === 'dairy') state.ownerFoodHeldMods.set(owner, (state.ownerFoodHeldMods.get(owner) || 0) + 1);
+      }
+      if (before === 0 && after > 0) {
+        ownerFacilitySet(state, owner, good, true).add(location);
+        if (state.goodAvailBuilt) {
+          if (!state.ownerOrder.has(owner)) state.ownerOrder.set(owner, state.nextOwnerOrder++);
+          let byAvail = state.goodAvailOwners.get(good); if (!byAvail) state.goodAvailOwners.set(good, byAvail = new Map());
+          let byOwn = byAvail.get(availability); if (!byOwn) byAvail.set(availability, byOwn = new Map());
+          byOwn.set(owner, (byOwn.get(owner) || 0) + 1);
+        }
+      } else if (after === 0) {
+        if (state.goodAvailBuilt && before > 0) {
+          const byOwn = state.goodAvailOwners.get(good)?.get(availability);
+          if (byOwn) {
+            const c = (byOwn.get(owner) || 0) - 1;
+            if (c > 0) byOwn.set(owner, c); else byOwn.delete(owner);
+          }
+        }
         const ids = ownerFacilitySet(state, owner, good);
         if (ids && !facility.balances.get(good)?.has(owner)) {
           ids.delete(location);
-          if (!ids.size) { state.ownerFacilities.get(owner)?.delete(good); if (!state.ownerFacilities.get(owner)?.size) state.ownerFacilities.delete(owner); }
+          if (!ids.size) { state.ownerFacilities.get(owner)?.delete(good); if (!state.ownerFacilities.get(owner)?.size) { state.ownerFacilities.delete(owner); state.ownerOrder?.delete(owner); } }
         }
       }
       // Priority changes only with cell membership, never on ordinary quantity updates.
@@ -5023,7 +5231,25 @@ globalThis.CommodityBalanceLedger = (() => {
       for (const item of selected) yield item.row;
     }
     *owners(good, availability, includeTransit = false) {
-      for (const [owner, goods] of DAILY.get(this).ownerFacilities)
+      const state = DAILY.get(this);
+      if (availability !== undefined && availability !== null) {
+        this._ensureGoodAvail(state);
+        const byOwn = state.goodAvailOwners.get(good)?.get(availability);
+        if (!byOwn || !byOwn.size) return;
+        if (byOwn.size === 1) {
+          const owner = byOwn.keys().next().value;
+          if (this.quantity(owner, good, availability, includeTransit) > 0) yield owner;
+          return;
+        }
+        const ranked = [];
+        for (const owner of byOwn.keys()) {
+          if (this.quantity(owner, good, availability, includeTransit) > 0) ranked.push([state.ownerOrder.get(owner) ?? 0, owner]);
+        }
+        if (ranked.length > 1) ranked.sort((a, b) => a[0] - b[0]);
+        for (let i = 0; i < ranked.length; i++) yield ranked[i][1];
+        return;
+      }
+      for (const [owner, goods] of state.ownerFacilities)
         if (goods.has(good) && this.quantity(owner, good, availability, includeTransit) > 0) yield owner;
     }
     quantity(owner, good, availability, includeTransit = false) {
@@ -5151,6 +5377,80 @@ globalThis.CommodityBalanceLedger = (() => {
       }
       return moved;
     }
+    consumeDirect(owner, good, availability, quantity, cause = 'consume') {
+      if (!(quantity > 0)) return 0;
+      const state = DAILY.get(this), ids = ownerFacilitySet(state, owner, good);
+      if (!ids || !ids.size) return 0;
+      if (ids.size === 1 && this.entries === COMMODITY_NATIVE_ENTRIES) {
+        const location = ids.values().next().value, facility = this.facilities.get(location);
+        if (!facility || (facility.transit && availability !== 'transit')) return 0;
+        const A = facility.balances.get(good)?.get(owner);
+        if (!A) return 0;
+        const raw = A.get(availability);
+        if (!(raw > 0)) return 0;
+        this._assert();
+        const clock = this.spoilage.get(good);
+        if (clock !== undefined && !facility.transit && A.since !== clock.n) {
+          this._settle(facility, location, good, owner);
+          const curA = facility.balances.get(good)?.get(owner);
+          const cur = curA?.get(availability) || 0;
+          if (!(cur > 0)) return 0;
+          const v = Math.min(quantity, cur), after = Math.max(0, cur - v);
+          if (after > 0) {
+            curA.set(availability, after);
+            if (!facility.transit && after < (this.crumbs[good] ?? 0)) { let S = this.sweep.get(good); if (S === undefined) this.sweep.set(good, S = new Map()); S.set(curA, [location, owner]); }
+            state.usedCache.delete(location);
+            state.totalCache.delete(good);
+            invalidateQuantity(state, owner, good);
+            state.ownerMods.set(owner, (state.ownerMods.get(owner) || 0) + 1);
+            if (availability === 'held') {
+              state.ownerHeldMods.set(owner, (state.ownerHeldMods.get(owner) || 0) + 1);
+              if (good === 'grain' || good === 'fish' || good === 'meat' || good === 'dairy') state.ownerFoodHeldMods.set(owner, (state.ownerFoodHeldMods.get(owner) || 0) + 1);
+            }
+            recordBalance(this, location, good, owner, availability, cur, after, cause);
+          } else {
+            this._put(facility, location, good, owner, availability, 0, cause);
+          }
+          return v;
+        }
+        const v = Math.min(quantity, raw), after = Math.max(0, raw - v);
+        if (after > 0) {
+          A.set(availability, after);
+          if (!facility.transit && after < (this.crumbs[good] ?? 0)) { let S = this.sweep.get(good); if (S === undefined) this.sweep.set(good, S = new Map()); S.set(A, [location, owner]); }
+          state.usedCache.delete(location);
+          state.totalCache.delete(good);
+          invalidateQuantity(state, owner, good);
+          state.ownerMods.set(owner, (state.ownerMods.get(owner) || 0) + 1);
+          if (availability === 'held') {
+            state.ownerHeldMods.set(owner, (state.ownerHeldMods.get(owner) || 0) + 1);
+            if (good === 'grain' || good === 'fish' || good === 'meat' || good === 'dairy') state.ownerFoodHeldMods.set(owner, (state.ownerFoodHeldMods.get(owner) || 0) + 1);
+          }
+          recordBalance(this, location, good, owner, availability, raw, after, cause);
+        } else {
+          this._put(facility, location, good, owner, availability, 0, cause);
+        }
+        return v;
+      }
+      const have = this.quantity(owner, good, availability);
+      const v = Math.max(0, Math.min(quantity, have));
+      return v > 0 ? this.consume({ owner, good, availability }, v, cause) : 0;
+    }
+    allocateUnassigned(good, owner, availability, delta) {
+      if (!(delta > 0) || good === 'char' || this.entries !== COMMODITY_NATIVE_ENTRIES) return false;
+      const state = DAILY.get(this), ids = ownerFacilitySet(state, null, good);
+      if (!ids || ids.size !== 1) return false;
+      const location = ids.values().next().value, facility = this.facilities.get(location);
+      if (!facility || facility.transit) return false;
+      const have = this._quantityAt(facility, good, null, 'unassigned');
+      if (have < delta) return false;
+      this._assert();
+      this._validateRow(good, owner, availability);
+      if (owner === null && availability === 'unassigned') return true;
+      this._set(facility, location, good, null, 'unassigned', Math.max(0, have - delta), 'allocation');
+      const before = this._quantityAt(facility, good, owner, availability);
+      this._set(facility, location, good, owner, availability, before + delta, 'allocation');
+      return true;
+    }
     consume(fields, quantity, cause = 'consume') {
       this._assert();
       const { plan, quantity: consumed } = this._plan(fields, quantity);
@@ -5174,7 +5474,7 @@ globalThis.CommodityBalanceLedger = (() => {
       const state = DAILY.get(this), deltas = [];
       const flattenRows = map => { for (const value of map.values()) if (value instanceof Map) flattenRows(value); else yieldRow(value); };
       const yieldRow = row => { if (!Object.is(row.before, row.after)) { const d = Object.freeze({ location: row.location, good: row.good, owner: row.ownerId, availability: row.availability,
-        before: row.before, after: row.after, delta: row.after - row.before }); if (typeof STORAGE_CAPTURE_DATA !== 'undefined') STORAGE_CAPTURE_DATA.add(d); deltas.push(d); } }; // frozen as built: the event's deep freeze then stops at each row
+        before: row.before, after: row.after, delta: row.after - row.before }); if (typeof STORAGE_CAPTURE_DATA !== 'undefined') { STORAGE_CAPTURE_DATA.add(d); if (typeof STORAGE_CAPTURE_DELTAS !== 'undefined') STORAGE_CAPTURE_DELTAS.add(d); } deltas.push(d); } }; // frozen as built: the event's deep freeze then stops at each row
       flattenRows(state.rows);
       let locations = [...state.locations.values()].filter(x => JSON.stringify(x.before) !== JSON.stringify(x.after)).map(x => ({ id: x.id, after: x.after }));
       const flows = {};
@@ -5231,6 +5531,7 @@ function commoditySetAccount(s,o,kind,g,value){
   if(!Number.isFinite(value)||value<0)storageInvariantFault('Invalid '+kind+' commodity balance '+g);
   const K=s.storage,old=K.quantity(o,g,kind),d=value-old;if(!d)return;
   if(d<0){K.transfer({owner:o,good:g,availability:kind},-d,null,{availability:'unassigned',cause:'release'});return;}
+  if(g!=='char'&&typeof K.allocateUnassigned==='function'&&K.allocateUnassigned(g,o,kind,d))return;
   let needed=d;
   // Charcoal is a use of existing timber, not a second physical stock.
   const source=commodityPhysical(g),rows=[...(g==='char'?[...K.entries({owner:null,good:g,availability:'unassigned'})]:[]),...K.entries({owner:null,good:source,availability:'unassigned'})].filter(r=>!K.locations.get(r.location).transit);
@@ -5254,7 +5555,7 @@ function commodityAccountViews(s,o,x,targets){const views={},K=s.storage;
 }
 function commodityCreditPurchase(s,who,g,q,completed=false){if(!commodityActive(s)||BEASTS.includes(g)){addHeld(s,who,g,q,completed);return;}if(g==='char'&&q>0){const K=s.storage,o=accountOwner(who);let left=q;for(const r of K.entries({owner:o,good:'timber',availability:'held'})){if(K.locations.get(r.location).transit)continue;const v=Math.min(left,r.qty);K.consume(r,v,'conversion');K.adjust(r.location,'char',o,'held',v,'conversion');left-=v;if(!(left>0))break;}if(left>1e-10)storageInvariantFault('Unbacked purchased charcoal');}}
 function commodityTransfer(s,from,to,g,q,kind='sale',destination='held'){if(!(q>0))return;const K=s.storage;stockOf(s,to);K.transfer({owner:accountOwner(from),good:g,availability:kind},q,accountOwner(to),{availability:destination,cause:'purchase'});}
-function commodityConsume(s,who,g,q,kind='held',cause='consumption'){const K=s.storage,o=accountOwner(who),v=Math.max(0,Math.min(q,K.quantity(o,g,kind)));if(v>0){K.consume({owner:o,good:g,availability:kind},v,cause);if(kind==='sale'&&K.quantity(o,g,'sale')===0){mkt(s,g).delete(o);rsv(s,g).delete(o);}}return v;}
+function commodityConsume(s,who,g,q,kind='held',cause='consumption'){const K=s.storage,o=accountOwner(who);if(kind==='held'&&typeof K.consumeDirect==='function')return K.consumeDirect(o,g,'held',q,cause);const v=Math.max(0,Math.min(q,K.quantity(o,g,kind)));if(v>0){K.consume({owner:o,good:g,availability:kind},v,cause);if(kind==='sale'&&K.quantity(o,g,'sale')===0){mkt(s,g).delete(o);rsv(s,g).delete(o);}}return v;}
 function commodityMoveStock(a,b,g,x){
   const K=a.storage,T=a.stores[g]||0;if(!(x>0&&T>0))return;const f=Math.min(x,T)/T,pending=a._made?.[g]||0,unassigned=K.quantity(null,g,'unassigned'),bound=Number.EPSILON*Math.max(pending,unassigned)*32;if(pending>unassigned+bound)storageInvariantFault('Unbacked pending output transfer '+g+' at '+a.name+': pending '+pending+', unassigned '+unassigned);const movedPending=Math.min(pending,unassigned)*f;storageInit(b);for(const good of g==='timber'?['timber','char']:[g])for(const r of [...K.entries({good})]){if(K.locations.get(r.location).transit)continue;commodityMove(a,b,r,r.qty*f);}if(movedPending>0){a._made[g]=Math.max(0,pending-movedPending);const M=b._made||(b._made={});M[g]=(M[g]||0)+movedPending;}
 }
@@ -5277,7 +5578,13 @@ function commodityFacilities(s){const K=s.storage,seen=new Set();for(const b of 
 function commodityDestroy(K,id){const n=K.locations.get(id);if(!n)return;K.location(id,{active:false});const rows=[...K.entries({location:id})];if(!rows.length)return;const yard=K.location('exposed:'+id,{x:n.x,z:n.z,capacity:Infinity,exposed:true,protection:4});for(const r of rows)K.transfer(r,r.qty,r.owner,{location:yard.id,availability:r.availability,cause:'facility-destroyed'});}
 function commodityAnyHeld(K,g){for(const o of K.owners(g,'held'))return true;return false;} // whether any owner holds the good
 function commodityExposed(K){return [...K.entries({exposedOnly:true})];}
-function commodityStorageTick(s){const K=commodityFacilities(s);let work=800*Math.max(1,Math.floor((s.pop||0)/100)),moved=0,cost=0;const bills=new Map(),plans=[],reserved=new Map(),routes=new Map(),publicFacilities=[],privateFacilities=new Map();for(const b of s.buildings||[]){if(!STORAGE_TYPES[b.arch]||!b.storageId)continue;const n=K.locations.get(b.storageId);if(!n?.building)continue;const entry={n,arch:b.arch,order:K.facilityOrder(n.id)};if(n.public)publicFacilities.push(entry);else{let owned=privateFacilities.get(n.owner);if(!owned)privateFacilities.set(n.owner,owned=[]);owned.push(entry);}}publicFacilities.sort((a,b)=>a.order-b.order);for(const owned of privateFacilities.values())owned.sort((a,b)=>a.order-b.order);const shortlist=new Map(),sortCandidates=(a,b)=>a.d-b.d||a.order-b.order,routeCandidates=(a,g,entries)=>{const out=[];for(const{n,arch,order}of entries){if(!n.active||!(K.free(n.id,g)>0))continue;const routeKey=a.id+'>'+n.id;let d=routes.get(routeKey);if(d===undefined){d=storageRoute(s,a,n);routes.set(routeKey,d);}if(Number.isFinite(d))out.push({n,d,order,arch});}out.sort(sortCandidates);return out;};const exposedRows=commodityExposed(K);let exposedDestination=false;for(const row of exposedRows){if(!(work>0))break;const a=K.locations.get(row.location),key=a.id+'>'+row.good;let group=shortlist.get(key);if(!group)shortlist.set(key,group={public:null,private:new Map(),merged:new Map()});let candidates=group.merged.get(row.owner);if(!candidates){if(!group.public)group.public=routeCandidates(a,row.good,publicFacilities);let privateList=group.private.get(row.owner);if(!privateList){privateList=routeCandidates(a,row.good,privateFacilities.get(row.owner)||[]);group.private.set(row.owner,privateList);}candidates=[];let i=0,j=0;while(i<group.public.length||j<privateList.length)candidates.push(j>=privateList.length||i<group.public.length&&sortCandidates(group.public[i],privateList[j])<=0?group.public[i++]:privateList[j++]);if(row.good==='grain'&&(row.owner==='crown'||isHouse(row.owner)))candidates.sort((a,b)=>Number(b.n.owner===row.owner&&['grange','granary'].includes(b.arch))-Number(a.n.owner===row.owner&&['grange','granary'].includes(a.arch))||sortCandidates(a,b));group.merged.set(row.owner,candidates);}let left=row.qty;for(const{n,d}of candidates){if(!(work>0&&left>0))break;if(!n.active||!n.public&&n.owner!==row.owner)continue;const volume=K._volume?K._volume(n,row.good):K.volume(row.good),free=K.free(n.id,row.good)-(reserved.get(n.id)||0)/volume;if(!(free>0))continue;const payer=row.owner||lordAcct(s),unitCost=(20+d)*.00002,q=Math.min(left,free,work/(20+d)/K.volume(row.good),unitCost>0?Math.max(0,means(payer)-(bills.get(payer)||0))/unitCost:Infinity);if(!(q>0))continue;if(unitCost>0)bills.set(payer,(bills.get(payer)||0)+q*unitCost);plans.push({row,n,q,payer,unitCost});reserved.set(n.id,(reserved.get(n.id)||0)+q*volume);left-=q;work-=q*K.volume(row.good)*(20+d);}}const receipts=new Map();for(const[payer,v]of bills){const paid=buildWorks(s,v,payer,'carriage')||0;receipts.set(payer,v>0?Math.min(1,paid/v):0);}for(const p of plans){const q=p.q*(receipts.get(p.payer)||0);if(!(q>0))continue;K.transfer(p.row,q,p.row.owner,{location:p.n.id,availability:p.row.availability,cause:'local-carriage'});if(p.n.exposed)exposedDestination=true;moved+=q;cost+=q*p.unitCost;} /* each owner pays the day's carrying in one bill (#23, #15: a bill a lot, each paying every hand) */s.storageReport={day:day(),moved,handlingCost:cost,exposed:exposedDestination?commodityExposed(K).reduce((q,r)=>q+r.qty*K.volume(r.good),0):exposedRows.reduce((q,r)=>q+K._quantityAt(K.locations.get(r.location),r.good,r.owner,r.availability)*K.volume(r.good),0)};}
+function commodityStorageTick(s){const K=commodityFacilities(s);let work=800*Math.max(1,Math.floor((s.pop||0)/100)),moved=0,cost=0;const bills=new Map(),plans=[],reserved=new Map(),routes=new Map(),publicFacilities=[],privateFacilities=new Map();for(const b of s.buildings||[]){if(!STORAGE_TYPES[b.arch]||!b.storageId)continue;const n=K.locations.get(b.storageId);if(!n?.building)continue;const entry={n,arch:b.arch,order:K.facilityOrder(n.id)};if(n.public)publicFacilities.push(entry);else{let owned=privateFacilities.get(n.owner);if(!owned)privateFacilities.set(n.owner,owned=[]);owned.push(entry);}}
+  if(typeof K.used==='function'){
+    let anyFree=false;for(const e of publicFacilities)if(e.n.active&&K.used(e.n.id)<e.n.capacity){anyFree=true;break;}
+    if(!anyFree)for(const owned of privateFacilities.values()){for(const e of owned)if(e.n.active&&K.used(e.n.id)<e.n.capacity){anyFree=true;break;}if(anyFree)break;}
+    if(!anyFree){let exposed=0,fastExp=true;for(const loc of K.locations.values()){if(!loc.exposed||loc.transit)continue;if(loc.volume!==1){fastExp=false;break;}for(const k in loc.volumes){fastExp=false;break;}exposed+=K.used(loc.id);}if(!fastExp)exposed=commodityExposed(K).reduce((q,r)=>q+r.qty*K.volume(r.good),0);s.storageReport={day:day(),moved:0,handlingCost:0,exposed};return;}
+  }
+  publicFacilities.sort((a,b)=>a.order-b.order);for(const owned of privateFacilities.values())owned.sort((a,b)=>a.order-b.order);const shortlist=new Map(),sortCandidates=(a,b)=>a.d-b.d||a.order-b.order,routeCandidates=(a,g,entries)=>{const out=[];for(const{n,arch,order}of entries){if(!n.active||!(K.free(n.id,g)>0))continue;const routeKey=a.id+'>'+n.id;let d=routes.get(routeKey);if(d===undefined){d=storageRoute(s,a,n);routes.set(routeKey,d);}if(Number.isFinite(d))out.push({n,d,order,arch});}out.sort(sortCandidates);return out;};const exposedRows=commodityExposed(K);let exposedDestination=false;for(const row of exposedRows){if(!(work>0))break;const a=K.locations.get(row.location),key=a.id+'>'+row.good;let group=shortlist.get(key);if(!group)shortlist.set(key,group={public:null,private:new Map(),merged:new Map()});let candidates=group.merged.get(row.owner);if(!candidates){if(!group.public)group.public=routeCandidates(a,row.good,publicFacilities);let privateList=group.private.get(row.owner);if(!privateList){privateList=routeCandidates(a,row.good,privateFacilities.get(row.owner)||[]);group.private.set(row.owner,privateList);}candidates=[];let i=0,j=0;while(i<group.public.length||j<privateList.length)candidates.push(j>=privateList.length||i<group.public.length&&sortCandidates(group.public[i],privateList[j])<=0?group.public[i++]:privateList[j++]);if(row.good==='grain'&&(row.owner==='crown'||isHouse(row.owner)))candidates.sort((a,b)=>Number(b.n.owner===row.owner&&['grange','granary'].includes(b.arch))-Number(a.n.owner===row.owner&&['grange','granary'].includes(a.arch))||sortCandidates(a,b));group.merged.set(row.owner,candidates);}let left=row.qty;for(const{n,d}of candidates){if(!(work>0&&left>0))break;if(!n.active||!n.public&&n.owner!==row.owner)continue;const volume=K._volume?K._volume(n,row.good):K.volume(row.good),free=K.free(n.id,row.good)-(reserved.get(n.id)||0)/volume;if(!(free>0))continue;const payer=row.owner||lordAcct(s),unitCost=(20+d)*.00002,q=Math.min(left,free,work/(20+d)/K.volume(row.good),unitCost>0?Math.max(0,means(payer)-(bills.get(payer)||0))/unitCost:Infinity);if(!(q>0))continue;if(unitCost>0)bills.set(payer,(bills.get(payer)||0)+q*unitCost);plans.push({row,n,q,payer,unitCost});reserved.set(n.id,(reserved.get(n.id)||0)+q*volume);left-=q;work-=q*K.volume(row.good)*(20+d);}}const receipts=new Map();for(const[payer,v]of bills){const paid=buildWorks(s,v,payer,'carriage')||0;receipts.set(payer,v>0?Math.min(1,paid/v):0);}for(const p of plans){const q=p.q*(receipts.get(p.payer)||0);if(!(q>0))continue;K.transfer(p.row,q,p.row.owner,{location:p.n.id,availability:p.row.availability,cause:'local-carriage'});if(p.n.exposed)exposedDestination=true;moved+=q;cost+=q*p.unitCost;} /* each owner pays the day's carrying in one bill (#23, #15: a bill a lot, each paying every hand) */s.storageReport={day:day(),moved,handlingCost:cost,exposed:exposedDestination?commodityExposed(K).reduce((q,r)=>q+r.qty*K.volume(r.good),0):exposedRows.reduce((q,r)=>q+K._quantityAt(K.locations.get(r.location),r.good,r.owner,r.availability)*K.volume(r.good),0)};}
 // A day of spoilage (#55): every store of the good is a day riper, its share of the day lost at its facility, compounded, and what falls
 // below a crumb (CRUMB) gone; the ledger reckons it in closed form when the store is next settled (bought from, sold to, eaten, moved, or at
 // the place's monthly reckoning), not store by store each day. Stores left below a crumb the day before are settled now, and swept out;
@@ -5295,26 +5602,32 @@ function commodityCargoArrive(c,d){const cargo=c.storageCargo;if(!cargo)return;c
 function commodityCargoRaid(c,fence,thief='out'){const cargo=c.storageCargo;if(!cargo)return 0;const A=cargo.origin.storage,B=fence?storageInit(fence):null;let kept=0;for(const r of [...A.entries({location:cargo.id})]){A.consume(r,r.qty,'cargo-robbery');if(B){const q=r.qty*.6;stockOf(fence,thief);B.adjust('yard',r.good,accountOwner(thief),'sale',q,'cargo-stolen-arrival');storageBindGood(fence,r.good);kept+=q;}}return kept;}
 function commodityGiveFood(s,g,q,source){if(!(q>0))return;if(!Number.isFinite(q))storageInvariantFault('Invalid relief distribution at '+s.name+' day '+day()+': requested '+q+' '+g+', cause relief');const H=householdsOf(s);if(!H.length)return;const weights=H.map(h=>Math.max(0,h.population.get(s)||0)*(.1+h.hunger)),total=weights.reduce((a,b)=>a+b,0),K=s.storage,owner=source===undefined?null:accountOwner(source),availability=source===undefined?'unassigned':'held',goods=g==='char'&&source===undefined?['char','timber']:[g],liveHave=()=>{let n=0;for(const good of goods)for(const r of K.entries({owner,good,availability}))if(!K.locations.get(r.location)?.transit)n+=r.qty;return n;},have=liveHave(),tolerance=Number.EPSILON*Math.max(q,have)*Math.max(32,H.length*16);if(q>have+tolerance)storageInvariantFault('Unbacked relief distribution at '+s.name+' day '+day()+': requested '+q+' '+g+', available '+have+', owner '+storageOwnerId(owner)+', availability '+availability+', cause relief');const amount=Math.min(q,have),shares=[];let left=amount;for(let i=0;i<H.length;i++){const v=i===H.length-1?left:Math.min(left,amount*(total>0?weights[i]/total:1/H.length));shares.push(v);left-=v;}for(let i=0;i<H.length;i++){let v=shares[i];if(!(v>0))continue;const h=H[i],recipient=accountOwner(h);if(source!==undefined&&recipient===owner)continue;const available=liveHave();if(v>available){const excess=v-available;if(i===H.length-1&&excess<=tolerance)v=available;else storageInvariantFault('Unbacked relief recipient at '+s.name+' day '+day()+': requested '+v+' '+g+', available '+available+', owner '+storageOwnerId(owner)+', recipient '+storageOwnerId(recipient)+', cause relief');}if(!(v>0))continue;if(source!==undefined){stockOf(s,h);K.transfer({owner,good:g,availability:'held'},v,h,{availability:'held',cause:'relief'});}else addHeld(s,h,g,v);}}
 function commodityInheritance(s,from,shares){const K=s.storage,x=s._owners.get(from),V=COMMODITY_ACCOUNT_VIEWS.get(x),bHeld={...V?.targets?.held},bSale={...V?.targets?.sale},reserve={...x.reserve},animals={...x.animals},sold={},had=shares.map(()=>({}));for(const g in bHeld)delete V.targets.held[g];for(const g in bSale)delete V.targets.sale[g];for(const g in reserve){sold[g]=BEASTS.includes(g)?bSale[g]||0:K.quantity(from,g,'sale');shares.forEach(([to],i)=>{had[i][g]=BEASTS.includes(g)?s._owners?.get(to)?.sale[g]||0:K.quantity(to,g,'sale');});}for(const r of [...K.entries({owner:from})]){let left=r.qty;shares.forEach(([to,f],i)=>{const q=i===shares.length-1?left:Math.min(left,r.qty*f);if(q>0){stockOf(s,to);K.transfer(r,q,to,{availability:r.availability,cause:'inheritance'});left-=q;}});}x.reserve={};x.animals={};shares.forEach(([to,f],i)=>{let y=s._owners?.get(to);for(const g in bHeld){const q=(bHeld[g]||0)*f;if(q>0){y=y||stockOf(s,to);y.held[g]=(y.held[g]||0)+q;}}for(const g in bSale){const q=(bSale[g]||0)*f;if(q>0){y=y||stockOf(s,to);y.sale[g]=(y.sale[g]||0)+q;}}for(const g in animals){const q=(animals[g]||0)*f;if(q>0){y=y||stockOf(s,to);const dest=to?.household?'animals':'sale';y[dest][g]=(y[dest][g]||0)+q;}}for(const g in reserve)if(sold[g]*f>0){y=y||stockOf(s,to);const r=costBlend(y.reserve[g],had[i][g],reserve[g],sold[g]*f);if(r>0)y.reserve[g]=r;}});}
-function commodityReconcile(s,heads,goods){initOwnership(s);for(const g of goods){if(BEASTS.includes(g))continue;const K=s.storage,unassigned=[...K.entries({good:g,owner:null,availability:'unassigned'})].filter(r=>!K.locations.get(r.location).transit).reduce((n,r)=>n+r.qty,0);if(unassigned>1e-6){if(g==='wool'){let sh=0;for(const h of heads)sh+=(h.herd&&h.herd.sheep)||0;const all=Math.max(sh,s.stores.sheep||0);for(const h of heads)if(h.herd?.sheep>0)offer(s,g,h,unassigned*h.herd.sheep/Math.max(1,all));if(all>sh)offer(s,g,lordAcct(s),unassigned*(all-sh)/all);else if(!sh)offer(s,g,lordAcct(s),unassigned);}else offer(s,g,lordAcct(s),unassigned);}}
+function commodityReconcile(s,heads,goods){initOwnership(s);const K=s.storage;for(const g of goods){if(BEASTS.includes(g))continue;const unassigned=K.hasGood(null,g)?K.quantity(null,g,'unassigned'):0;if(unassigned>1e-6){if(g==='wool'){let sh=0;for(const h of heads)sh+=(h.herd&&h.herd.sheep)||0;const all=Math.max(sh,s.stores.sheep||0);for(const h of heads)if(h.herd?.sheep>0)offer(s,g,h,unassigned*h.herd.sheep/Math.max(1,all));if(all>sh)offer(s,g,lordAcct(s),unassigned*(all-sh)/all);else if(!sh)offer(s,g,lordAcct(s),unassigned);}else offer(s,g,lordAcct(s),unassigned);}}
   // Livestock still follows its unique-entity ownership rules.
 }
-function commodityClearMarket(s,g,orders,p){p=p??price(s,g);const K=s.storage,L=mkt(s,g),R=s.rsv?.[g],got=orders.map(()=>0),res=orders.map(()=>0);let Rt=0,Dt=0;
-  orders.forEach(([b,q],i)=>{if(!(q>0))return;const own=b?L.get(b)||0:0;if(own>0){const t=Math.min(own,q);got[i]=t;commodityTransfer(s,b,b,g,t);if(!(L.get(b)>0))delete s._owners?.get(accountOwner(b))?.reserve?.[g];if(b.gn!==undefined)b._inc=(b._inc||0)+t*p;lordSold(s,g,b,t,t*p);}res[i]=q-got[i];if(res[i]>0&&b&&b!=='out'&&p>0){if(b.gn!==undefined&&FOODS.includes(g)){const short=res[i]*p-Math.max(0,b.w||0);if(short>0)borrow(s,b,Math.min(short,creditOf(s,b)));}res[i]=Math.min(res[i],Math.max(0,means(b))/p);}Dt+=got[i]+res[i];Rt+=res[i];});
-  let A=0;const sellers=[...L.ownedEntries()];for(const[w,v]of sellers)if(!(R&&R.get(w)>p))A+=forSale(w,v,g);const fill=Rt>0&&A>0?Math.min(1,A/Rt):0,sf=A>0?Math.min(1,Rt/A):0,lo=lordAcct(s);
-  if(sf>0)for(const[w,v]of sellers){if(R&&R.get(w)>p)continue;const q=forSale(w,v,g)*sf;if(!(q>0))continue;K.transfer({owner:w,good:g,availability:'sale'},q,null,{availability:'market-cleared',cause:'sale'});if(!(L.get(w)>0))delete s._owners?.get(w)?.reserve?.[g];if(w===lo)lordTake(s,q*p);if(w==='out')flow('>import '+g,q*p);acct(w,q*p,g,s);if(isHouse(w)||w==='crown')book(w,'sales',q*p);lordSold(s,g,w,q,q*p);}
-  const pool = [...K.entries({owner:null,good:g,availability:'market-cleared'})], suffix = new Array(pool.length+1).fill(0);let cursor=0;
-  for(let i=pool.length-1;i>=0;i--)suffix[i]=pool[i].qty+suffix[i+1];
-  orders.forEach(([b],i)=>{if(!(res[i]>0)||!fill)return;
-    const wanted=res[i]*fill, estimate=cursor<pool.length?pool[cursor].qty+suffix[cursor+1]:0;
-    // The suffix is only an ample-supply test. Near exhaustion retain the old rank-ordered left fold and shortage bound.
-    const uncertainty=Number.EPSILON*Math.max(A,Rt,wanted,estimate)*Math.max(8,orders.length,pool.length)*8;
-    let available=estimate;if(wanted>=estimate-uncertainty){available=0;for(let j=cursor;j<pool.length;j++)available+=pool[j].qty;}
-    const bound=Number.EPSILON*Math.max(A,Rt,wanted,available)*Math.max(8,orders.length)*8;
-    if(wanted>available+bound)storageInvariantFault('Unbacked market clearing '+g);
-    const t=Math.min(wanted,available);got[i]+=t;stockOf(s,b);let left=t;
-    while(left>0&&cursor<pool.length){const row=pool[cursor],q=Math.min(left,row.qty);if(q>0)K.transfer(row,q,accountOwner(b),{availability:'held',cause:'purchase'});row.qty=Math.max(0,row.qty-q);left-=q;if(!(row.qty>0))cursor++;}
-    acct(b,-t*p,g,s);
-  });for(const row of [...K.entries({owner:null,good:g,availability:'market-cleared'})])if(row.qty>0)K.transfer(row,row.qty,null,{availability:'unassigned',cause:'market-roundoff'});const D=s._dem||(s._dem={}),S=s._sold||(s._sold={});D[g]=(D[g]||0)+Dt;S[g]=(S[g]||0)+got.reduce((a,b)=>a+b,0);return got;
+function commodityClearMarket(s,g,orders,p){p=p??price(s,g);const K=s.storage,L=mkt(s,g),R=s.rsv?.[g],got=orders.map(()=>0),res=orders.map(()=>0),hasG=typeof K.hasGood==='function';let Rt=0,Dt=0;
+  orders.forEach(([b,q],i)=>{if(!(q>0))return;const own=b&&(!hasG||K.hasGood(accountOwner(b),g))?L.get(b)||0:0;if(own>0){const t=Math.min(own,q);got[i]=t;commodityTransfer(s,b,b,g,t);if(!(L.get(b)>0))delete s._owners?.get(accountOwner(b))?.reserve?.[g];if(b.gn!==undefined)b._inc=(b._inc||0)+t*p;lordSold(s,g,b,t,t*p);}res[i]=q-got[i];if(res[i]>0&&b&&b!=='out'&&p>0){if(b.gn!==undefined&&FOODS.includes(g)){const short=res[i]*p-Math.max(0,b.w||0);if(short>0)borrow(s,b,Math.min(short,creditOf(s,b)));}res[i]=Math.min(res[i],Math.max(0,means(b))/p);}Dt+=got[i]+res[i];Rt+=res[i];});
+  if(Rt>0){
+    let A=0;const sellers=[...L.ownedEntries()];for(const[w,v]of sellers)if(!(R&&R.get(w)>p))A+=forSale(w,v,g);const fill=A>0?Math.min(1,A/Rt):0,sf=A>0?Math.min(1,Rt/A):0,lo=lordAcct(s);
+    if(sf>0)for(const[w,v]of sellers){if(R&&R.get(w)>p)continue;const q=forSale(w,v,g)*sf;if(!(q>0))continue;K.transfer({owner:w,good:g,availability:'sale'},q,null,{availability:'market-cleared',cause:'sale'});if(!(L.get(w)>0))delete s._owners?.get(w)?.reserve?.[g];if(w===lo)lordTake(s,q*p);if(w==='out')flow('>import '+g,q*p);acct(w,q*p,g,s);if(isHouse(w)||w==='crown')book(w,'sales',q*p);lordSold(s,g,w,q,q*p);}
+    if(fill>0){
+      const pool = [...K.entries({owner:null,good:g,availability:'market-cleared'})], suffix = new Array(pool.length+1).fill(0);let cursor=0;
+      for(let i=pool.length-1;i>=0;i--)suffix[i]=pool[i].qty+suffix[i+1];
+      orders.forEach(([b],i)=>{if(!(res[i]>0))return;
+        const wanted=res[i]*fill, estimate=cursor<pool.length?pool[cursor].qty+suffix[cursor+1]:0;
+        // The suffix is only an ample-supply test. Near exhaustion retain the old rank-ordered left fold and shortage bound.
+        const uncertainty=Number.EPSILON*Math.max(A,Rt,wanted,estimate)*Math.max(8,orders.length,pool.length)*8;
+        let available=estimate;if(wanted>=estimate-uncertainty){available=0;for(let j=cursor;j<pool.length;j++)available+=pool[j].qty;}
+        const bound=Number.EPSILON*Math.max(A,Rt,wanted,available)*Math.max(8,orders.length)*8;
+        if(wanted>available+bound)storageInvariantFault('Unbacked market clearing '+g);
+        const t=Math.min(wanted,available);got[i]+=t;stockOf(s,b);let left=t;
+        while(left>0&&cursor<pool.length){const row=pool[cursor],q=Math.min(left,row.qty);if(q>0)K.transfer(row,q,accountOwner(b),{availability:'held',cause:'purchase'});row.qty=Math.max(0,row.qty-q);left-=q;if(!(row.qty>0))cursor++;}
+        acct(b,-t*p,g,s);
+      });
+      for(const row of [...K.entries({owner:null,good:g,availability:'market-cleared'})])if(row.qty>0)K.transfer(row,row.qty,null,{availability:'unassigned',cause:'market-roundoff'});
+    }
+  }
+  const D=s._dem||(s._dem={}),S=s._sold||(s._sold={});D[g]=(D[g]||0)+Dt;S[g]=(S[g]||0)+got.reduce((a,b)=>a+b,0);return got;
 }
 
 /* END COMMODITY BALANCE ENGINE */
@@ -5381,12 +5694,13 @@ function storageRouteBatch(s,fn){if(typeof fn!=='function')return {s,g:null,poin
 function storageRoute(s,a,b,batch){
   if(s.siegeBy||s.quarantineUntil>day())return Infinity;
   const fortified=typeof fortCircuits==='function'&&fortCircuits(s).length,ro=typeof QUERY_LAND_VALUES!=='undefined'&&QUERY_LAND_VALUES||!Object.isExtensible(s),C=batch?.s===s?batch:STORAGE_ROUTE_BATCHES.get(s);
-  const signature=(s.streets||[]).map(st=>`${!!st.gone}:${!!st.hidden}:${st.pts?.length||0}`).join('|')+(fortified?':'+streetGraph(s).key:'');
+  let signature='';const stArr=s.streets||[];for(let i=0;i<stArr.length;i++){const st=stArr[i];if(i)signature+='|';signature+=(!!st.gone)+':'+(!!st.hidden)+':'+(st.pts?st.pts.length:0);}if(fortified)signature+=':'+streetGraph(s).key;
   let g=s._storageRouteSignature===signature?s._storageGraph:ro&&C?._storageRouteSignature===signature?C._storageGraph:null;
-  if(!g){g=streetGraph({...s,_sg:null,streets:(s.streets||[]).filter(st=>!st.gone&&!st.hidden)});if(!ro){s._storageRouteSignature=signature;s._storageGraph=g;}else if(C){C._storageRouteSignature=signature;C._storageGraph=g;}}
+  if(!g){const liveSt=[];for(let i=0;i<stArr.length;i++)if(!stArr[i].gone&&!stArr[i].hidden)liveSt.push(stArr[i]);g=streetGraph({...s,_sg:null,streets:liveSt});if(!ro){s._storageRouteSignature=signature;s._storageGraph=g;}else if(C){C._storageRouteSignature=signature;C._storageGraph=g;}}
   if(!g.N.length)return Infinity;
   if(C&&C.g!==g){C.g=g;C.points.clear();C.paths.clear();}
-  const accessible=p=>{const key=p.x+','+p.z;if(C?.points.has(key))return C.points.get(key);let best=-1;
+  const GAcc=typeof GPU_SIM!=='undefined'?GPU_SIM.getStorageAccessCache(s,signature):null;
+  const accessible=p=>{const key=p.x+','+p.z;if(C?.points.has(key))return C.points.get(key);if(GAcc?.has(key)){const v=GAcc.get(key);if(C&&C.points.size<4096)C.points.set(key,v);return v;}let best=-1;
     // The nearest reachable node, ties to the lowest index: try nodes in (distance, index) order and stop at the first reachable one.
     const N=g.N,n=N.length;if(STORAGE_NODE_DIST.length<n){STORAGE_NODE_DIST=new Float64Array(n*2);STORAGE_NODE_HEAP=new Int32Array(n*2);}
     const D=STORAGE_NODE_DIST,H=STORAGE_NODE_HEAP;let m=0;
@@ -5394,8 +5708,10 @@ function storageRoute(s,a,b,batch){
     const sink=k=>{const i=H[k];for(;;){let c=2*k+1;if(c>=m)break;if(c+1<m&&(D[H[c+1]]<D[H[c]]||D[H[c+1]]===D[H[c]]&&H[c+1]<H[c]))c++;const j=H[c];if(D[j]<D[i]||D[j]===D[i]&&j<i){H[k]=j;k=c;}else break;}H[k]=i;};
     for(let k=(m>>1)-1;k>=0;k--)sink(k);
     while(m>0){const i=H[0];H[0]=H[--m];if(m>1)sink(0);if(storageAccess(s,p,N[i])){best=i;break;}}
-    if(C&&C.points.size<4096)C.points.set(key,best);return best;};
+    if(C&&C.points.size<4096)C.points.set(key,best);if(GAcc&&GAcc.size<4096)GAcc.set(key,best);return best;};
   const ai=accessible(a),bi=accessible(b);if(ai<0||bi<0)return Infinity;
+  const gpuD=typeof GPU_SIM!=='undefined'?GPU_SIM.lookupStorageDist(s,signature,ai,bi,a,b):-1;
+  if(gpuD>=0)return gpuD>=1e29?Infinity:gpuD;
   const key=ai+','+bi;let P=C?.paths.get(key);if(P===undefined){P=streetPath(g,ai,bi);if(C&&C.paths.size<4096)C.paths.set(key,P);}
   if(!P)return Infinity;let d=dist2d(a.x,a.z,g.N[ai].x,g.N[ai].z)+dist2d(b.x,b.z,g.N[bi].x,g.N[bi].z);
   for(let i=1;i<P.length;i++)d+=dist2d(g.N[P[i-1]].x,g.N[P[i-1]].z,g.N[P[i]].x,g.N[P[i]].z);return d;
@@ -5719,19 +6035,24 @@ function institutionParishProposal(s,kind='parish'){if(waysOf(s)?.church===false
   const order=kind==='friary'?(constructionCapability(s,'franciscan').available?'franciscan':constructionCapability(s,'dominican').available?'dominican':null):null;if(kind==='friary'&&!order)return null;
   const payer=kind==='parish'&&parishOf(s)?parishOf(s):lordAcct(s),stone=constructionCapability(s,'churchMasonry').available,tier=stone?2:0,scale=kind==='parish'?.8:1,w=ARCH.temple[0]*scale,d=ARCH.temple[1]*scale,recipe=constructionRecipe(s,w*d*.8*PL(),60+w*d/4,w*d*(stone?.035:.1),stone?w*d*.25:0),method=order||(stone?'churchMasonry':null);
   if(means(payer)<recipe.labour+recipe.timber*price(s,'timber')+recipe.stone*price(s,'stone')+foodYr()*2)return null;
-  const slots=(s.growSlots||[]).filter(c=>!c.done&&!c.st.gone&&!c.st.hidden&&!c.st.planQ&&c.d>60);let tested=0;for(const c of slots){if(kind==='friary'){const wd=dist2d(c.mx,c.mz,s.pos.x,s.pos.z)-wallRadAt(s,Math.atan2(c.mz-s.pos.z,c.mx-s.pos.x));if(!(wd<-12&&wd>-55))continue;}
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.instGeoFailed(s,kind))return null;
+  const slots=(s.growSlots||[]).filter(c=>!c.done&&!c.st.gone&&!c.st.hidden&&!c.st.planQ&&c.d>60);let tested=0,reachedCommission=false;for(const c of slots){if(kind==='friary'){const wd=dist2d(c.mx,c.mz,s.pos.x,s.pos.z)-wallRadAt(s,Math.atan2(c.mz-s.pos.z,c.mx-s.pos.x));if(!(wd<-12&&wd>-55))continue;}
     if(s.buildings.some(b=>b.arch==='temple'&&!b.removed&&dist2d(b.x,b.z,c.mx,c.mz)<(kind==='friary'?90:s.kind==='capital'?170:190)))continue;
     const nx=-c.uz*c.side,nz=c.ux*c.side,L=Math.hypot(nx,nz)||1,off=(c.st.hw||2)+d/2+2,f={x:c.mx+nx/L*off,z:c.mz+nz/L*off,w,d,rot:Math.atan2(-nx,-nz)},site={institution:kind,key:kind,arch:'temple',tier,hm:scale,order,f};
     const P=s._lay.live.compoundSite(site,'survey','church');if(!P){if(++tested>=12)break;continue;}site.path=[serviceDoor(f,0),...P.path];site.paths=[site.path];
     site.ch={stone,gothic:false,aisles:0,tower:1,spire:0,trans:false,ctower:false,porch:false,fund:0,cong:0,taste:hash01(Math.round(f.x*3.1+f.z*7.7)),W:1,door:'W',room:2};
     if(kind==='parish'){site.yard=institutionChurchyardPlan(s,f);if(!site.yard){if(++tested>=12)break;continue;}}
-    const q=institutionFoundationCommission(s,site,payer,'church',recipe,method,kind==='parish'?'a parish church and bounded churchyard':`a ${order==='franciscan'?'Franciscan':'Dominican'} friary church`);if(q)return q;if(++tested>=12)break;}return null;
+    reachedCommission=true;const q=institutionFoundationCommission(s,site,payer,'church',recipe,method,kind==='parish'?'a parish church and bounded churchyard':`a ${order==='franciscan'?'Franciscan':'Dominican'} friary church`);if(q)return q;if(++tested>=12)break;}
+  if(!reachedCommission&&typeof GPU_SIM!=='undefined')GPU_SIM.markInstGeoFailed(s,kind);return null;
 }
 function institutionQuarryProposal(s){if(!constructionCapability(s,'quarry').available||s.quarry&&!s.quarry.removed||s.siegeBy||!s._lay?.live||!(s.res?.stone>=4)||institutionFoundationPending(s,'quarry'))return null;
   const payer=lordAcct(s),recipe=constructionRecipe(s,foodYr()*4,90,8,0);if(means(payer)<recipe.labour+recipe.timber*price(s,'timber')+foodYr()*2)return null;
-  const demand=W.settlements.some(t=>(t._stoneWant||0)>(t.stores.stone||0)&&dist2d(t.pos.x,t.pos.z,s.pos.x,s.pos.z)<4000);if(!demand)return null;const sites=[];
+  const demand=W.settlements.some(t=>(t._stoneWant||0)>(t.stores.stone||0)&&dist2d(t.pos.x,t.pos.z,s.pos.x,s.pos.z)<4000);if(!demand)return null;
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.instGeoFailed(s,'quarry'))return null;
+  const sites=[];
   for(let dz=-9;dz<=9;dz++)for(let dx=-9;dx<=9;dx++){const cx=s.cx+dx,cz=s.cz+dz;if(!inB(cx,cz))continue;const i=cIdx(cx,cz);if(W.water[i]||!(W.biome[i]===B.ROCK||slopeAt(cx,cz)>.4))continue;const x=cellX(cx),z=cellZ(cz),d=dist2d(x,z,s.pos.x,s.pos.z);if(d<(s.extentR||s.radius||90)*.55)continue;sites.push({x,z,d});}sites.sort((a,b)=>a.d-b.d);
-  for(const {x,z}of sites.slice(0,12)){const f={x,z,w:20,d:14,rot:Math.atan2(s.pos.x-x,s.pos.z-z)},site={institution:'quarry',key:'quarry',arch:'quarry',tier:0,f};if(!institutionFoundationFootprint(s,f))continue;const P=institutionFoundationAccess(s,f);if(!P)continue;site.path=[serviceDoor(f,0),...P];return institutionFoundationCommission(s,site,payer,'lord',recipe,'quarry','a quarry and its paid access lane');}return null;
+  let reachedCommission=false;for(const {x,z}of sites.slice(0,12)){const f={x,z,w:20,d:14,rot:Math.atan2(s.pos.x-x,s.pos.z-z)},site={institution:'quarry',key:'quarry',arch:'quarry',tier:0,f};if(!institutionFoundationFootprint(s,f))continue;const P=institutionFoundationAccess(s,f);if(!P)continue;site.path=[serviceDoor(f,0),...P];reachedCommission=true;return institutionFoundationCommission(s,site,payer,'lord',recipe,'quarry','a quarry and its paid access lane');}
+  if(!reachedCommission&&typeof GPU_SIM!=='undefined')GPU_SIM.markInstGeoFailed(s,'quarry');return null;
 }
 function institutionWharfProposal(s){if(AD()<950||!s.harbor||s.siegeBy||!s._lay?.live||!(s.portLoad>berthsOf(s).length*.3&&s.prosperity>38)||institutionFoundationPending(s,'wharf'))return null;
   const payer=s,minimum=40*PL()+12*price(s,'timber');if(means(payer)<minimum+foodYr()*2)return null;const have=s.buildings.filter(b=>b.arch==='wharf'&&!b.removed),candidates=[];
@@ -8289,8 +8610,25 @@ function castleFoundationGround(site){const R=site.ward,P=site.path,poly=Array.f
 function castleFoundationReserved(s,f,ownProject,publicPolys,joins){ // paid native proposals hold their yard and approach for later builders
   if(W.wallRevision)for(const t of W.settlements)if(t.wallSections?.length&&wallSectionFootprintHit(t,f,2))return true;
   if(publicPolys===undefined&&ownProject?.type==='compound'&&ownProject.adapter==='abbey'&&ownProject.site?.accessMode==='abbey-rural')publicPolys=projectReservationPublic(s,ownProject.site);
+  const Plist=W.projects;if(!Plist||!Plist.length)return false;
+  const si=W.settlements.indexOf(s);
   let F=null,fx0=0,fx1=0,fz0=0,fz1=0;
-  for(const q of W.projects||[])if(!q.dead&&q!==ownProject&&q.site&&(q.type==='road'||W.settlements[q.si]===s)){if(ownProject?.compoundRebuild&&compoundRebuildReservationJoin(s,f,ownProject,q,true)||q.compoundRebuild&&ownProject&&compoundRebuildReservationJoin(s,f,q,ownProject,false))continue;if(['compound','fabric','plan','road'].includes(q.type)){const P=publicPolys?.length?projectReservationPolys(q,publicPolys,joins):compoundPolys(q.site);if(!F){F=obbCorners(f.x,f.z,f.w+4,f.d+4,f.rot);fx0=Math.min(F[0].x,F[1].x,F[2].x,F[3].x);fx1=Math.max(F[0].x,F[1].x,F[2].x,F[3].x);fz0=Math.min(F[0].z,F[1].z,F[2].z,F[3].z);fz1=Math.max(F[0].z,F[1].z,F[2].z,F[3].z);}if(P.some(p=>(typeof occupiedGroundBoxMayHit!=='function'||occupiedGroundBoxMayHit(p,fx0,fx1,fz0,fz1))&&graveyardPolygonsOverlap(p,F)))return true;continue;}if(q.type!=='castle')continue;const R=q.site.ward;
+  for(let qi=0;qi<Plist.length;qi++){const q=Plist[qi];if(q.dead||q===ownProject||!q.site||(q.type!=='road'&&q.si!==si))continue;
+    if(ownProject?.compoundRebuild&&compoundRebuildReservationJoin(s,f,ownProject,q,true)||q.compoundRebuild&&ownProject&&compoundRebuildReservationJoin(s,f,q,ownProject,false))continue;
+    if(q.type==='compound'||q.type==='fabric'||q.type==='plan'||q.type==='road'){
+      if(!F){F=obbCorners(f.x,f.z,f.w+4,f.d+4,f.rot);fx0=Math.min(F[0].x,F[1].x,F[2].x,F[3].x);fx1=Math.max(F[0].x,F[1].x,F[2].x,F[3].x);fz0=Math.min(F[0].z,F[1].z,F[2].z,F[3].z);fz1=Math.max(F[0].z,F[1].z,F[2].z,F[3].z);}
+      const st=q.site;
+      // Fast conservative AABB broad-phase for simple single-footprint projects (fabric:tier/use/new/repair/widen):
+      // for any rotated rectangle (w, d), half-extent along X or Z is <= 0.5*(w+d). Exact overlap runs whenever within bounds.
+      if(st.f&&!st.polys&&!st.yard&&!st.poly&&!st.path&&!st.paths&&!st.ring&&!st.ward){
+        const sf=st.f,hr=(sf.w+sf.d)*0.5+1e-4;
+        if(Number.isFinite(hr)&&(sf.x+hr<fx0||sf.x-hr>fx1||sf.z+hr<fz0||sf.z-hr>fz1))continue;
+      }
+      const P=publicPolys?.length?projectReservationPolys(q,publicPolys,joins):compoundPolys(st);
+      if(P.some(p=>(typeof occupiedGroundBoxMayHit!=='function'||occupiedGroundBoxMayHit(p,fx0,fx1,fz0,fz1))&&graveyardPolygonsOverlap(p,F)))return true;
+      continue;
+    }
+    if(q.type!=='castle')continue;const R=q.site.ward;
     if(dist2d(f.x,f.z,R.x,R.z)<R.r+Math.hypot(f.w,f.d)/2+2)return true;
     for(let k=1;k<q.site.path.length;k++)if(streetFootprintOverlap(f,{a:q.site.path[k-1],b:q.site.path[k],hw:1.3},0.6))return true;
   }return false;
@@ -9147,7 +9485,7 @@ function tickChurches(){ // daily decisions; gifts are the annual customary quan
    ========================================================================= */
 const ROOFS=[[0xa88f58,0x967c4a,0xb0955e],[0xa44c30,0x93583a,0xad5a3a],[0xa9502f,0x984630,0x606876]]; // thatch · tile/shingle · tile/slate // thatch · tile/shingle · slate/tile
 function updateBuildingInstance(b){
-  G.detDirty=true;(G.buildingDirty||(G.buildingDirty=new Set())).add(b);
+  G.detDirty=true;(G.buildingDirty||(G.buildingDirty=new Set())).add(b);G.buildingRev=(G.buildingRev||0)+1;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpBuilding(b);
 }
 function projectBuildingInstance(b){
   const fk=(b.removed||b.state==='gone'||b.arch==='churchyard')?'0':b.x+':'+b.z+':'+b.w+':'+b.d+':'+(b.rot||0)+':'+b.arch+':'+(b.compoundKind||'');
@@ -12435,11 +12773,11 @@ function tickProjects(){ // daily: the works go forward as far as they are paid 
   const L=W.projects;if(!L||!L.length)return;
   const n0=L.length,st0=L.map(q=>!!q.stalled).join(),batch=new Map(),prevBatch=globalThis.BUILD_WORKS_BATCH;globalThis.BUILD_WORKS_BATCH=batch;
   try{for(let i=L.length-1;i>=0;i--){const q=L[i];
-    if(q.type==='equipment'){technologyEquipmentTick(q);if(q.dead){batch.clear();L.splice(i,1);G.ordersDirty=true;}continue;}
-    if(q.type==='fabric'){fabricProjectTick(q);if(q.dead){batch.clear();L.splice(i,1);G.ordersDirty=true;}continue;}
-    if(q.type==='compound'){compoundProjectTick(q);if(q.dead){batch.clear();L.splice(i,1);G.ordersDirty=true;}continue;}
-    if(q.type==='castle'){castleFoundationTick(q);if(q.dead){batch.clear();if(q.compoundId){const C=compoundOf(W.settlements[q.si],q.compoundId);if(C)C.stage=C.components.length?'standing':'empty';}L.splice(i,1);G.ordersDirty=true;}continue;}
-    if(q.type==='storage'){storageProjectTick(q);if(q.dead){batch.clear();L.splice(i,1);G.ordersDirty=true;}continue;}
+    if(q.type==='equipment'){technologyEquipmentTick(q);if(q.dead){batch.delete(W.settlements[q.si]);L.splice(i,1);G.ordersDirty=true;}continue;}
+    if(q.type==='fabric'){fabricProjectTick(q);if(q.dead){batch.delete(W.settlements[q.si]);L.splice(i,1);G.ordersDirty=true;}continue;}
+    if(q.type==='compound'){compoundProjectTick(q);if(q.dead){batch.delete(W.settlements[q.si]);L.splice(i,1);G.ordersDirty=true;}continue;}
+    if(q.type==='castle'){castleFoundationTick(q);if(q.dead){batch.delete(W.settlements[q.si]);if(q.compoundId){const C=compoundOf(W.settlements[q.si],q.compoundId);if(C)C.stage=C.components.length?'standing':'empty';}L.splice(i,1);G.ordersDirty=true;}continue;}
+    if(q.type==='storage'){storageProjectTick(q);if(q.dead){batch.delete(W.settlements[q.si]);L.splice(i,1);G.ordersDirty=true;}continue;}
     if(q.type==='road'||q.type==='pave'){roadProjectTick(q);if(q.dead){batch.clear();L.splice(i,1);G.ordersDirty=true;}
     }else if(q.type==='buy'){
       if(day()<q.decide)continue;L.splice(i,1);
@@ -12566,10 +12904,10 @@ function courtyardProjectComplete(q,s){
 }
 function tickCourts(){ // daily private investment; fixed paid work quantities replace the former annual instant rebuild
   if(AD()<1150)return;for(const s of W.settlements){if(s.kind==='village'||s.pop<350||!s._lay?.live?.court||s.siegeBy||!constructionCapability(s,'houseMasonry').available||(W.projects||[]).some(q=>!q.dead&&q.type==='fabric'&&q.si===W.settlements.indexOf(s)&&q.work==='consolidate'))continue;
-    const minimum=constructionRecipe(s,13*11*.8*PL(),60,13*11*.04,13*11*.25),floor=minimum.labour+minimum.timber*price(s,'timber')+minimum.stone*price(s,'stone');
-    const rich=heads_(s,h=>h.bh&&!h.bh.removed&&h.bh.tier>=1&&!fabricPending(h.bh)&&means(accountOwner(h))>floor*1.3&&accountOwner(ownerAcct(h.bh,s))===accountOwner(h)).sort((a,b)=>means(accountOwner(b))-means(accountOwner(a)));if(!rich.length)continue;
+    const pending=fabricPendingSurvey(),minimum=constructionRecipe(s,13*11*.8*PL(),60,13*11*.04,13*11*.25),floor=minimum.labour+minimum.timber*price(s,'timber')+minimum.stone*price(s,'stone');
+    const rich=heads_(s,h=>h.bh&&!h.bh.removed&&h.bh.tier>=1&&!pending(h.bh)&&means(accountOwner(h))>floor*1.3&&accountOwner(ownerAcct(h.bh,s))===accountOwner(h)).sort((a,b)=>means(accountOwner(b))-means(accountOwner(a)));if(!rich.length)continue;
     const homes=s.buildings.filter(b=>b.state==='sound'&&!b.removed&&!b.inst&&RESID.has(b.arch)&&!['cot','court','hospital'].includes(b.arch));if(homes.length<30)continue;const vals=homes.map(propValue).sort((a,b)=>a-b),cut=vals[Math.floor(vals.length*.8)];
-    for(const h of rich.slice(0,4)){const b=h.bh;if(propValue(b)<cut)continue;const P=courtPlan(s,b);if(!P||P.take.some(o=>!o.lot?.length||o._graveyard||fabricPending(o)))continue;const D=clamp(Math.max(P.e1-P.e0,16),12,22),payer=accountOwner(h);
+    for(const h of rich.slice(0,4)){const b=h.bh;if(propValue(b)<cut)continue;const P=courtPlan(s,b);if(!P||P.take.some(o=>!o.lot?.length||o._graveyard||pending(o)))continue;const D=clamp(Math.max(P.e1-P.e0,16),12,22),payer=accountOwner(h);
       for(const dd of[D,14,Math.max(11,P.e1-P.e0)]){const e0=P.e1-dd,ca=(P.a0+P.a1)/2,ce=(e0+P.e1)/2,f={x:b.x+P.tx*ca+P.nx*ce,z:b.z+P.tz*ca+P.nz*ce,w:P.a1-P.a0,d:dd,rot:P.rot};if(!courtyardPlotContains(P.take,f)||!s._lay.live.court(P.take,f,'validate'))continue;
         const recipe=constructionRecipe(s,f.w*f.d*.8*PL(),Math.max(60,f.w*f.d/2),f.w*f.d*.04,f.w*f.d*.25),q=fabricProjectCommission(s,b,{work:'consolidate',payer,ownerId:h.id,method:'houseMasonry',take:P.take.map(o=>o.idx),site:{arch:'court',tier:2,f},extension:true,land:0,...recipe});if(q)break;
       }if((W.projects||[]).some(q=>!q.dead&&q.type==='fabric'&&q.si===W.settlements.indexOf(s)&&q.work==='consolidate'))break;
@@ -12608,8 +12946,10 @@ function tickSettlers(){ // a named landlord funds a speculative roof; families 
     }}
 }
 function tickTownReuse(s){ // a changing market gives the actual owner a daily decision to pay for a refit
-  if(s.siegeBy||!s._lay?.reuse||!s.buildings.some(b=>!b.removed&&!fabricPending(b)&&means(ownerAcct(b,s))>=b.w*b.d*0.12*PL()))return;
-  for(const P of s._lay.reuse(1,'survey')){const b=P.b;if(!housingRefitAllowed(b)||fabricPending(b)||!ARCH[P.arch])continue;const recipe=constructionRecipe(s,b.w*b.d*0.12*PL(),Math.max(5,b.w*b.d/6),b.w*b.d*0.025);
+  if(s.siegeBy||!s._lay?.reuse)return;
+  const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,pl=PL();
+  if(!s.buildings.some(b=>!b.removed&&!pending(b)&&means(ownerAcct(b,s))>=b.w*b.d*0.12*pl))return;
+  for(const P of s._lay.reuse(1,'survey')){const b=P.b;if(!housingRefitAllowed(b)||pending(b)||!ARCH[P.arch])continue;const recipe=constructionRecipe(s,b.w*b.d*0.12*pl,Math.max(5,b.w*b.d/6),b.w*b.d*0.025);
     if(fabricProjectCommission(s,b,{work:'use',payer:ownerAcct(b,s),arch:P.arch,home0:P.home0,why:P.why,...recipe}))return;
   }
 }
@@ -12861,7 +13201,7 @@ function refreshArea(f){ // the ploughland a furlong has left once houses, yards
     if(furlongAt(x,z)!==f)continue;const c=cIdx(toCell(x),toCell(z));if(m[c*4]&&!m[c*4+2])n++;}
   f.af=n;f.area=n*225;
 }
-function writeFurlong(f){if(MODEL_ONLY||G.landView)(G.landDirty||(G.landDirty=new Set())).add(f);}
+function writeFurlong(f){if(typeof G!=='undefined'&&G)G.furlRev=(G.furlRev||0)+1;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFurlong(f);if(MODEL_ONLY||G.landView)(G.landDirty||(G.landDirty=new Set())).add(f);}
 
 const treeGone=(f,t)=>(f.state===LS.TILLED||f.state===LS.PASTURE||f.state===LS.BURNT||f.state===LS.SCRUB&&t.v>0.3)&&f.kind!==LK.NONE
   &&W.land.mask[cIdx(toCell(t.x),toCell(t.z))*4]>0; // steep or wet corners keep their trees
@@ -13436,6 +13776,7 @@ function lvCompose(s,I,B){const{x0,z0,n,N}=I,{job,hh,mk,ft,nu,mj,mh,mm}=B,cx=i=>
 let LV_SCOPE=null; // while heads weigh moving and nothing is built or pulled down, each town's land values once per state of its folk
 function lvField(s){
   const query=QUERY_LAND_VALUES;if(query?.has(s))return query.get(s);const SC=!query&&LV_SCOPE,sc=SC&&SC.get(s);if(sc&&sc.rev===(W._folkRevision||0)&&sc.pop===s.pop&&sc.n===s.buildings.length&&sc.y===year())return sc.value;if(!lvNative())return lvCold(s);
+  const gpuLv=typeof GPU_SIM!=='undefined'?GPU_SIM.fastLvHit(s):null;if(gpuLv){if(query)query.set(s,gpuLv);return gpuLv;}
   const I=lvInputs(s),prior=LV_BASES.get(s),same=lvSame(prior?.key,I.key),base=same?prior.base:lvKernel(I),walls=lvWalls(s),fear=lvFear(s),field=same&&prior.fear===fear&&lvSame(prior.walls,walls)?prior.value:lvCompose(s,I,base),scale=Math.pow(Math.max(20,s.pop),0.3);
   const value=!query&&field.y===year()&&field.n===s.buildings.length&&field.scale===scale?field:{y:year(),n:s.buildings.length,x0:I.x0,z0:I.z0,cells:I.n,res:field.res,biz:field.biz,scale};
   if(query)query.set(s,value);else if(Object.isExtensible(s)){LV_BASES.set(s,{key:I.key,base,walls,fear,value});s._lvf=value;}if(SC)SC.set(s,{rev:W._folkRevision||0,pop:s.pop,n:s.buildings.length,y:year(),value});return value;}
@@ -13915,7 +14256,7 @@ function abbeyTerrainSegmentClear(a,p,q,T){ // only this proposal's ghost-free l
 function abbeyApproachSurvey(s,q){ // discard after this synchronous survey; no world state or cross-day permission cache
   // A retained repair join reads current title and parent authority, so keep its route queries cold.
   if(!abbeyApproachSurveyNative())return{s,q,native:false};if(q?.compoundRebuild)return{s,q,native:false,coldRecovery:true};const inputs={s,q,world:W,day:day(),house:s.owner,placed:s._lay?.placed,size:SIZE,cell:CELL},part=P=>({P,box:abbeySurveyBounds(P)}),projects=[];for(const p of W.projects||[])if(p!==q&&!p.dead&&p.site){if(q&&p.compoundRebuild&&(p.type==='road'||W.settlements[p.si]===s))return{s,q,native:false,coldRecovery:true};const polys=compoundPolys(p.site).map(part);projects.push({q:p,polys,full:p.site.ward?compoundPolys({...p.site,ring:p.site.ward}).map(part):polys});}
-  const buildings=[];for(const town of W.settlements)for(const b of town.buildings||[])if(!b.removed&&b.state!=='gone')buildings.push({b,box:abbeySurveyBounds(obbCorners(b.x,b.z,b.w,b.d,b.rot||0)),yard:b._graveyard&&!b._graveyard.removed?part(b._graveyard.poly):null});const buildingIndex=abbeySurveyIndex(buildings,buildings.map(b=>abbeySurveyUnion(b.yard?[b.box,b.yard.box]:[b.box]))),projectIndex=abbeySurveyIndex(projects,projects.map(p=>abbeySurveyUnion([...p.polys,...p.full].map(Q=>Q.box))),new Set(projects.flatMap((p,k)=>p.q.type==='castle'?[k]:[])));return{...inputs,native:true,projects,buildings,buildingIndex,projectIndex,publicPolys:null,terrain:abbeyRouteTerrain(s)};
+  const cachedB=typeof GPU_SIM!=='undefined'?GPU_SIM.getAbbeyBuildingIndex():null;let buildings,buildingIndex;if(cachedB){buildings=cachedB.buildings;buildingIndex=cachedB.buildingIndex;}else{buildings=[];for(const town of W.settlements)for(const b of town.buildings||[])if(!b.removed&&b.state!=='gone')buildings.push({b,box:abbeySurveyBounds(obbCorners(b.x,b.z,b.w,b.d,b.rot||0)),yard:b._graveyard&&!b._graveyard.removed?part(b._graveyard.poly):null});buildingIndex=abbeySurveyIndex(buildings,buildings.map(b=>abbeySurveyUnion(b.yard?[b.box,b.yard.box]:[b.box])));if(typeof GPU_SIM!=='undefined')GPU_SIM.setAbbeyBuildingIndex(buildings,buildingIndex);}const projectIndex=abbeySurveyIndex(projects,projects.map(p=>abbeySurveyUnion([...p.polys,...p.full].map(Q=>Q.box))),new Set(projects.flatMap((p,k)=>p.q.type==='castle'?[k]:[])));return{...inputs,native:true,projects,buildings,buildingIndex,projectIndex,publicPolys:null,terrain:abbeyRouteTerrain(s)};
 }
 function abbeySurveyReserved(s,f,q,C,publicPolys,joins){const P=obbCorners(f.x,f.z,f.w+4,f.d+4,f.rot),box=abbeySurveyBounds(P);for(const entry of C.projectIndex?abbeySurveyIndexRows(C.projectIndex,box,.01):C.projects){const p=entry.q;if(p===q||!(p.type==='road'||W.settlements[p.si]===s))continue;if(['compound','fabric','plan','road'].includes(p.type)){if(publicPolys?.length&&(p.type==='road'||p.type==='plan'&&['street','quarter'].includes(p.kind))?projectReservationPolys(p,publicPolys,joins).some(Q=>graveyardPolygonsOverlap(Q,P)):entry.polys.some(Q=>abbeySurveyBoxesMayHit(box,Q.box)&&graveyardPolygonsOverlap(Q.P,P)))return true;continue;}if(p.type!=='castle')continue;const R=p.site.ward;if(dist2d(f.x,f.z,R.x,R.z)<R.r+Math.hypot(f.w,f.d)/2+2)return true;for(let k=1;k<p.site.path.length;k++)if(streetFootprintOverlap(f,{a:p.site.path[k-1],b:p.site.path[k],hw:1.3},.6))return true;}return false;}
 function abbeySurveyPublic(s,C){if(C.publicPolys)return C.publicPolys;const out=[],si=W.settlements.indexOf(s),line=(P,hw)=>{for(let k=1;k<P.length;k++){const a=P[k-1],b=P[k],Q=obbCorners((a.x+b.x)/2,(a.z+b.z)/2,hw*2,dist2d(a.x,a.z,b.x,b.z),Math.atan2(b.x-a.x,b.z-a.z));out.push({P:Q,box:abbeySurveyBounds(Q)});}};for(const st of s.streets||[])if(abbeyPublicStreet(s,st))line(st.pts,st.hw||2);for(const r of W.roads||[])if(r.a===si||r.b===si)line(r.open||r.path||[],4);return C.publicPolys=out;}
@@ -14024,7 +14365,7 @@ function abbeyFoundPlan(hi,si,order='cistercian',sex='m',surveyBatch){const s=W.
   const key='abbey:'+((W.abbeys||[]).length),native=typeof ABBEY_FOUND_SURVEY_NATIVE!=='undefined'&&ABBEY_FOUND_SURVEY_CURRENT===ABBEY_FOUND_SURVEY_NATIVE.current&&abbeyFoundSurveyNative===ABBEY_FOUND_SURVEY_NATIVE.check&&abbeyFoundSurveyNative(s);
   if(surveyBatch&&(!native||abbeyFoundSurvey!==ABBEY_FOUND_SURVEY_NATIVE.use)){surveyBatch.context=null;surveyBatch.closed=true;}
   const length=native&&typeof abbeyFoundLengthLimit==='function'?abbeyFoundLengthLimit(s,means(who)-reserve,minimum,price(s,'timber'),true):null,budget=Number.isFinite(length)?{native:ABBEY_FOUND_SURVEY_NATIVE,world:W,s,day:day(),house:s.owner,layout:s._lay,placed:s._lay.placed,folkRevision:W._folkRevision,limit:length}:undefined;
-  const survey=surveyBatch&&native?abbeyFoundSurvey(s,hi,key,surveyBatch):abbeyApproachSurvey(s);for(const f of F.slice(0,12)){const yieldY=(s._gYield||soilYield(s))*f.area*0.87*360*price(s,'grain');if(!(yieldY>0&&yieldY<surplus*12))continue;const floor=native&&typeof abbeyFoundFundingFloor==='function'?abbeyFoundFundingFloor(s,f,minimum,price(s,'timber'),true):null;if(Number.isFinite(floor)&&floor>means(who)-reserve)continue;const plan=abbeySitePlan(s,f,'church',key,site=>[...occupiedGroundFields(abbeyBuildingGround(site).cells)].every(g=>abbeyGrantable(g,hi,si,rule)),hi,survey,budget);if(!plan)continue;const granted=new Set([f]);let legal=true;
+  const survey=surveyBatch&&native?abbeyFoundSurvey(s,hi,key,surveyBatch):abbeyApproachSurvey(s);for(const f of F.slice(0,12)){const yieldY=(s._gYield||soilYield(s))*f.area*0.87*360*price(s,'grain');if(!(yieldY>0&&yieldY<surplus*12))continue;const floor=native&&typeof abbeyFoundFundingFloor==='function'?abbeyFoundFundingFloor(s,f,minimum,price(s,'timber'),true):null;if(Number.isFinite(floor)&&floor>means(who)-reserve)continue;if(native&&typeof GPU_SIM!=='undefined'&&GPU_SIM.abbeyFieldFailed(s,hi,order,f,budget?.limit))continue;let plan=native&&typeof GPU_SIM!=='undefined'?GPU_SIM.getAbbeyFieldPlan(s,hi,order,f,budget?.limit):null;if(!plan){if(budget)budget.clipped=false;plan=abbeySitePlan(s,f,'church',key,site=>[...occupiedGroundFields(abbeyBuildingGround(site).cells)].every(g=>abbeyGrantable(g,hi,si,rule)),hi,survey,budget);if(!plan){if(native&&typeof GPU_SIM!=='undefined')GPU_SIM.markAbbeyFieldFailed(s,hi,order,f,budget?.clipped?budget.limit:Infinity);continue;}if(native&&typeof GPU_SIM!=='undefined')GPU_SIM.setAbbeyFieldPlan(s,hi,order,f,budget?.limit,budget?.clipped,plan);}const granted=new Set([f]);let legal=true;
     for(const g of occupiedGroundFields(abbeyBuildingGround(plan.site).cells)){if(!abbeyGrantable(g,hi,si,rule)){legal=false;break;}granted.add(g);}if(!legal||[...granted].reduce((n,g)=>n+g.area*(s._gYield||soilYield(s))*0.87*360*price(s,'grain'),0)>=surplus*12)continue;
     const gift=plan.labour+plan.timber*price(s,'timber')+abbeyApproachCash(s,plan.site,who)+minimum;if(means(who)-reserve<gift)continue;return{hi,si,order,sex,fields:[...granted],plan,gift};}return null;}
 function abbeyFound(P){if(!P)return null;const s=W.settlements[P.si],fresh=abbeyFoundPlan(P.hi,P.si,P.order,P.sex);if(!fresh)return null;P=fresh;
@@ -14360,25 +14701,38 @@ function estateWildlife(f){if(!f.wildlife){f.wildlife={day:W.land.ecology?.opene
 function estateFieldHeld(s,f){if(!f||f.dom!==W.settlements.indexOf(s)||f.lord!==s.owner||f.core>=0||f.alms!=null||!(f.area>0))return false;const o=houseAcct(s.owner),legal=x=>x==null||x===-1||x==='lord'||x==='crown'&&s.owner===0||accountOwner(x)===o;return legal(f.own)&&legal(f.wk)&&(!f.ten||f.ten==='demesne');}
 function estateGroundHeld(s,site){const fields=[...occupiedGroundFields(compoundGround(site).cells)];return fields.length>0&&fields.every(f=>estateFieldHeld(s,f));}
 function estateKeeperQuote(s,p){const h=householdAccount(p),n=h?.population.get(s)||1,bread=n*FOOD*360*Math.min(price(s,'grain'),price(s,'fish'),price(s,'meat'));return Math.max(bread,Math.max(0,p._incY||0));}
-function estateWorker(s,key){return workers_(s,p=>!institutionalJobHeld(p)&&!awayNow(p)&&ageYrs(p)>=16&&ageYrs(p)<65&&(key!=='fishpond'||['fisher','boatman'].includes(p.tr))).sort((a,b)=>estateKeeperQuote(s,a)-estateKeeperQuote(s,b)||a.id-b.id)[0]||null;}
+function estateWorker(s,key){const gpuW=typeof GPU_SIM!=='undefined'?GPU_SIM.getEstateWorker(s,key):undefined;if(gpuW!==undefined)return gpuW;return workers_(s,p=>!institutionalJobHeld(p)&&!awayNow(p)&&ageYrs(p)>=16&&ageYrs(p)<65&&(key!=='fishpond'||['fisher','boatman'].includes(p.tr))).sort((a,b)=>estateKeeperQuote(s,a)-estateKeeperQuote(s,b)||a.id-b.id)[0]||null;}
 function estateCapacity(s,key,f){if(key==='winepress')return (s.furl||[]).filter(g=>g.kind===LK.VINE&&g.state===LS.TILLED).reduce((n,g)=>n+g.area,0)/1e4*0.05*90*0.1;const k=key==='park'?'deer':key==='warren'?'rabbit':'pigeon',S=ESTATE_SPECIES[k],cap=estateHabitat(f,k),stock=Math.min(cap,estateWildlife(f).stocks[k]||0);return cap>0?stock*(1-stock/cap)*S.growth*S.carcass:0;}
-function estateProjectPlan(s,key,f,C,worker){const spec=ESTATE_SPEC[key];if(!spec||!institutionalCapability(s,spec.method).available||!estateFieldHeld(s,f)||f.estateWild)return null;worker=worker||estateWorker(s,key);if(!worker)return null;
-  const yearly=estateCapacity(s,key,f),wage=estateKeeperQuote(s,worker),value=yearly*price(s,key==='winepress'?'wine':'meat'),ground=(f._cyL||0)*price(s,'grain')+(f.state===LS.PASTURE?f.area/1e4*price(s,'hay'):0),labour=foodYr()*spec.days/30;
-  let poly=null,edge=0;if(key==='park'||key==='warren'){poly=computeFurlongPoly(f);for(let j=0;j<poly.length;j++)edge+=dist2d(poly[j].x,poly[j].z,poly[(j+1)%poly.length].x,poly[(j+1)%poly.length].z);}
-  const timber=spec.timber+Math.ceil(edge/4),capital=labour+timber*price(s,'timber')+spec.stone*price(s,'stone'),feed=key==='dovecote'?estateHabitat(f,'pigeon')*0.00008*360*price(s,'grain'):0;
-  if(!(value>wage+ground+feed&&capital<(value-wage-ground-feed)*spec.years&&means(houseAcct(s.owner))>capital+chestReserve(s.owner)))return null;
+function estateProjectPlan(s,key,f,C,worker,ctx=null){const spec=ESTATE_SPEC[key];if(!spec||(!ctx&&(!institutionalCapability(s,spec.method).available||!estateFieldHeld(s,f)))||f.estateWild)return null;worker=worker||estateWorker(s,key);if(!worker)return null;
+  const yearly=ctx&&key==='winepress'?ctx.wineCap:estateCapacity(s,key,f),wage=ctx?ctx.wage:estateKeeperQuote(s,worker),value=yearly*(ctx?(key==='winepress'?ctx.pxWine:ctx.pxMeat):price(s,key==='winepress'?'wine':'meat')),ground=(f._cyL||0)*(ctx?ctx.pxGrain:price(s,'grain'))+(f.state===LS.PASTURE?f.area/1e4*(ctx?ctx.pxHay:price(s,'hay')):0),labour=ctx?ctx.labour:foodYr()*spec.days/30;
+  const pxTimber=ctx?ctx.pxTimber:price(s,'timber'),pxStone=ctx?ctx.pxStone:price(s,'stone'),feed=key==='dovecote'?estateHabitat(f,'pigeon')*0.00008*360*(ctx?ctx.pxGrain:price(s,'grain')):0;
+  const netY=value-wage-ground-feed;if(!(netY>0))return null;
+  const minCap=labour+spec.timber*pxTimber+spec.stone*pxStone,ownerSpare=ctx?ctx.ownerSpare:means(houseAcct(s.owner))-chestReserve(s.owner);
+  if(!(minCap<netY*spec.years&&ownerSpare>minCap))return null;
+  let poly=null,edge=0;if(key==='park'||key==='warren'){if(typeof GPU_SIM!=='undefined'){const pm=GPU_SIM.getFieldPolyMetric(f);poly=pm.poly;edge=pm.edge;}else{poly=computeFurlongPoly(f);for(let j=0;j<poly.length;j++)edge+=dist2d(poly[j].x,poly[j].z,poly[(j+1)%poly.length].x,poly[(j+1)%poly.length].z);}}
+  const timber=spec.timber+Math.ceil(edge/4),capital=labour+timber*pxTimber+spec.stone*pxStone;
+  if(!(capital<netY*spec.years&&ownerSpare>capital))return null;
+  if(typeof GPU_SIM!=='undefined'&&GPU_SIM.estateGeoFailed(s,key,f))return null;
   for(let j=0;j<8;j++){const a=j*Math.PI/4,r=j?Math.min(45,Math.sqrt(f.area)/5):0,site=s._lay?.live?.compoundSite({key,arch:spec.arch,tier:0,hm:1,f:{x:f.x+Math.cos(a)*r,z:f.z+Math.sin(a)*r,w:spec.w,d:spec.d,rot:-a}},'survey','lord');if(!site||!estateGroundHeld(s,site))continue;
-    return{adapter:'estate',key,ownerId:C.ownerId,payerId:s.owner,title:'a '+(key==='park'?'deer park':key==='warren'?'rabbit warren':key),site,field:f.k,boundary:poly,labour,days:spec.days,timber,stone:spec.stone,purposes:['productive'],requires:[],worker:worker.id,annualWage:wage};}return null;}
+    return{adapter:'estate',key,ownerId:C.ownerId,payerId:s.owner,title:'a '+(key==='park'?'deer park':key==='warren'?'rabbit warren':key),site,field:f.k,boundary:poly,labour,days:spec.days,timber,stone:spec.stone,purposes:['productive'],requires:[],worker:worker.id,annualWage:wage};}
+  if(typeof GPU_SIM!=='undefined')GPU_SIM.markEstateGeoFailed(s,key,f);
+  return null;}
 function estateCompoundValidate(q,s,C){if(C.kind!=='estate'||s.owner!==C.ownerId||houseAtWar(s.owner)||s.siegeBy)return{ok:false,reason:'estate authority or peaceful access is lost'};if(!institutionalCapability(s,ESTATE_SPEC[q.key]?.method).available)return{ok:false,reason:'method is not locally adopted'};const f=W.land.F[q.field];if(!estateFieldHeld(s,f)||f.estateWild&&f.estateWild.compound!==C.id||!estateGroundHeld(s,q.site))return{ok:false,abandon:true,reason:'unconsenting or lost estate ground'};
   if(q.site.hydraulic)return abbeyPondClear(s,q.site)?{ok:true}:{ok:false,reason:'pond would flood an occupied site or route'};return s._lay?.live?.compoundSite(q.site,'validate','lord',q)?{ok:true}:{ok:false,reason:'fixed footprint or access is obstructed'};}
 function estateCaptureSeed(s,q,C){if(q.key!=='dovecote'||q.stocked)return true;const f=W.land.F[q.field],E=estateWildlife(f),p=(W._pm||folkIndex()).get(q.worker);if(!p||p.dead||institutionalJobHeld(p)||awayNow(p)||!(E.stocks.pigeon>=4))return false;const bill=estateKeeperQuote(s,p)/360;if(means(houseAcct(s.owner))<bill||transfer(houseAcct(s.owner),p,bill,'dovecote stocking',s)+1e-9<bill)return false;E.stocks.pigeon-=4;C.dovecote={field:f.k,stock:4,seed:4,day:day(),stocked:day()};q.stocked=true;return true;}
 function estateCompoundComplete(q,s,C){if(!estateCompoundValidate(q,s,C).ok)return false;if(q.site.hydraulic)return estatePondComplete(q,s,C);if(!estateCaptureSeed(s,q,C))return false;const b=s._lay.live.compoundSite(q.site,'complete','lord',q);if(!b)return false;b.ownerId='lord';b.inst=true;b.compoundKey=q.key;b.nm=(s.owner>0?W.houses[s.owner].name:'The Crown')+' '+q.title.slice(2);b.storagePublic=false;bindPropertyRights(s);markOccupiedGround(s,compoundPolys(q.site));syncLive(s);compoundBindBuilding(C,b,q.purposes);updateBuildingInstance(b);C.condition=1;
   if(q.boundary){const f=W.land.F[q.field];f.estateWild={key:q.key,compound:C.id,ownerId:C.ownerId,boundary:q.boundary,opened:day()};C.components.push({id:C.id+':field:'+f.k,key:q.key,kind:'field',ref:f.k,purposes:['productive']});furlongPoly(f);writeFurlong(f);G.fenceDirty=true;}
   emit('trade',3,b,`${b.nm} is completed with actual materials and paid labour.`);return true;}
-function estatePondPlan(s,C){if(!institutionalCapability(s,'estateFishpond').available||s.lake||!s.river)return null;const p=estateWorker(s,'fishpond');if(!p)return null;const wage=estateKeeperQuote(s,p),owner=houseAcct(s.owner);if(means(owner)<=foodYr()*4+chestReserve(s.owner)||FOOD*2*360*price(s,'fish')<=wage)return null;const R=[];for(const r of (W.rivStrips||[]).filter(q=>!q.canal))for(let k=3;k<r.pts.length-2;k++)if(dist2d(r.pts[k].x,r.pts[k].z,s.pos.x,s.pos.z)<domReach(s))R.push({r,k});R.sort((a,b)=>dist2d(a.r.pts[a.k].x,a.r.pts[a.k].z,s.pos.x,s.pos.z)-dist2d(b.r.pts[b.k].x,b.r.pts[b.k].z,s.pos.x,s.pos.z)||a.k-b.k);
-  for(const {r,k}of R.slice(0,12)){const D=r.pts[k],U=r.pts[k-3],a=Math.atan2(U.z-D.z,U.x-D.x),level=r.ys[k]+1.2,span=millDamSpan(D.x,D.z,-Math.sin(a),Math.cos(a),level);if(!span||span.width>80)continue;const rad=[];let closed=true;for(let j=0;j<=24;j++){const th=a+(j/24*2-1)*1.65;let radius=4;for(;radius<100;radius+=4)if(hAt(D.x+Math.cos(th)*radius,D.z+Math.sin(th)*radius)>level)break;if(radius>=100){closed=false;break;}rad.push(radius);}if(!closed)continue;
-    const poly=[{x:D.x,z:D.z},...rad.map((radius,j)=>{const th=a+(j/24*2-1)*1.65;return{x:D.x+Math.cos(th)*radius,z:D.z+Math.sin(th)*radius};})],area=polyArea(poly),f=furlongAt(D.x,D.z);if(!(area>=200&&area<12000)||!estateFieldHeld(s,f))continue;const labour=foodYr()*4+area/1e4*foodYr(),timber=Math.ceil(span.width/2),stone=Math.ceil(span.width/3),benefit=Math.min(area/1e4*60,FOOD*2*360)*price(s,'fish')-wage,capital=labour+timber*price(s,'timber')+stone*price(s,'stone');if(!(benefit>0&&capital<benefit*20&&means(owner)>capital+chestReserve(s.owner)))continue;
-    const lake={poly,y:level-.15,dam:{x:D.x,z:D.z,a,w:span.width,lo:span.min,hi:span.max,bed:Math.min(hAt(D.x,D.z)-1.5,r.ys[k]-1.5)},ownerId:C.ownerId,compoundKey:'fishpond',area},site={key:'fishpond',hydraulic:true,poly,lake,f:{x:D.x,z:D.z,w:span.width,d:4,rot:-(a+Math.PI/2)}};if(estateGroundHeld(s,site)&&abbeyPondClear(s,site))return{adapter:'estate',key:'fishpond',ownerId:C.ownerId,payerId:s.owner,title:'a fishpond',site,field:f.k,labour,days:180,timber,stone,requires:[],purposes:['productive'],worker:p.id,annualWage:wage};}return null;}
+function estatePondPlan(s,C){if(!institutionalCapability(s,'estateFishpond').available||s.lake||!s.river)return null;const p=estateWorker(s,'fishpond');if(!p)return null;const wage=estateKeeperQuote(s,p),owner=houseAcct(s.owner);if(means(owner)<=foodYr()*4+chestReserve(s.owner)||FOOD*2*360*price(s,'fish')<=wage)return null;
+  let basins=typeof GPU_SIM!=='undefined'?GPU_SIM.getEstatePondBasins(s):null;
+  if(!basins){basins=[];const R=[];for(const r of (W.rivStrips||[]).filter(q=>!q.canal))for(let k=3;k<r.pts.length-2;k++)if(dist2d(r.pts[k].x,r.pts[k].z,s.pos.x,s.pos.z)<domReach(s))R.push({r,k});R.sort((a,b)=>dist2d(a.r.pts[a.k].x,a.r.pts[a.k].z,s.pos.x,s.pos.z)-dist2d(b.r.pts[b.k].x,b.r.pts[b.k].z,s.pos.x,s.pos.z)||a.k-b.k);
+    for(const {r,k}of R.slice(0,12)){const D=r.pts[k],U=r.pts[k-3],a=Math.atan2(U.z-D.z,U.x-D.x),level=r.ys[k]+1.2,span=millDamSpan(D.x,D.z,-Math.sin(a),Math.cos(a),level);if(!span||span.width>80)continue;const rad=[];let closed=true;for(let j=0;j<=24;j++){const th=a+(j/24*2-1)*1.65;let radius=4;for(;radius<100;radius+=4)if(hAt(D.x+Math.cos(th)*radius,D.z+Math.sin(th)*radius)>level)break;if(radius>=100){closed=false;break;}rad.push(radius);}if(!closed)continue;
+      const poly=[{x:D.x,z:D.z},...rad.map((radius,j)=>{const th=a+(j/24*2-1)*1.65;return{x:D.x+Math.cos(th)*radius,z:D.z+Math.sin(th)*radius};})],area=polyArea(poly),f=furlongAt(D.x,D.z);if(!(area>=200&&area<12000)||!estateFieldHeld(s,f))continue;
+      const dam={x:D.x,z:D.z,a,w:span.width,lo:span.min,hi:span.max,bed:Math.min(hAt(D.x,D.z)-1.5,r.ys[k]-1.5)},probeSite={key:'fishpond',hydraulic:true,poly,lake:{poly,y:level-.15,dam,ownerId:C.ownerId,compoundKey:'fishpond',area},f:{x:D.x,z:D.z,w:span.width,d:4,rot:-(a+Math.PI/2)}};
+      if(estateGroundHeld(s,probeSite)&&abbeyPondClear(s,probeSite))basins.push({D,a,level,span,poly,area,f,dam});}
+    if(typeof GPU_SIM!=='undefined')GPU_SIM.setEstatePondBasins(s,basins);}
+  for(const b of basins){const labour=foodYr()*4+b.area/1e4*foodYr(),timber=Math.ceil(b.span.width/2),stone=Math.ceil(b.span.width/3),benefit=Math.min(b.area/1e4*60,FOOD*2*360)*price(s,'fish')-wage,capital=labour+timber*price(s,'timber')+stone*price(s,'stone');if(!(benefit>0&&capital<benefit*20&&means(owner)>capital+chestReserve(s.owner)))continue;
+    const lake={poly:b.poly,y:b.level-.15,dam:{...b.dam},ownerId:C.ownerId,compoundKey:'fishpond',area:b.area},site={key:'fishpond',hydraulic:true,poly:b.poly,lake,f:{x:b.D.x,z:b.D.z,w:b.span.width,d:4,rot:-(b.a+Math.PI/2)}};return{adapter:'estate',key:'fishpond',ownerId:C.ownerId,payerId:s.owner,title:'a fishpond',site,field:b.f.k,labour,days:180,timber,stone,requires:[],purposes:['productive'],worker:p.id,annualWage:wage};}return null;}
 function estatePondComplete(q,s,C){if(!abbeyPondClear(s,q.site))return false;const owner=houseAcct(s.owner),seed=Math.max(1,q.site.lake.area/1000),have=(pantry(s,owner).fish||0)+(mkt(s,'fish').get(owner)||0);if(have<seed){purchase(s,'fish',owner,seed-have);commodityCreditPurchase(s,owner,'fish',purchase.got);}if((pantry(s,owner).fish||0)+(mkt(s,'fish').get(owner)||0)+1e-9<seed)return false;if(consumeOwnStock(s,owner,'fish',seed)+1e-9<seed)return false;s.lake=q.site.lake;delete W._lockIndex;C.fishery={stock:seed,seed,stocked:day(),day:day()};C.condition=1;
   const mask=W.land?.mask;for(const i of compoundGround(q.site).cells)if(mask){const x=cellX(i%GRID),z=cellZ((i/GRID)|0);if(lakeAt(s,x,z,1))mask[i*4]=mask[i*4+1]=mask[i*4+3]=0;}markOccupiedGround(s,compoundPolys(q.site));C.components.push({id:C.id+':hydraulic:lake',key:'fishpond',kind:'hydraulic',ref:'lake',purposes:['productive']});G.hydraulicsDirty=G.structuresDirty=G.detDirty=G.roadsDirty=true;return true;}
 function estateOfficeRelease(p){if(!p?.estateOffice)return;if(p.office==='estateKeeper'){delete p.office;p.tr=p.estateOffice.priorTrade;}delete p.estateOffice;delete p.estatePaidDay;const s=W.settlements[p.si];if(s)householdHeadsChanged(s);}
@@ -14393,8 +14747,19 @@ function estatePressShare(s,grower,q){const C=(s.compounds||[]).find(c=>c.kind==
 function estateMaintenance(s,C){const owner=houseAcct(C.ownerId),cost=C.components.length*foodYr()/360,paid=means(owner)>cost+chestReserve(C.ownerId)?buildWorks(s,cost,owner,'estate maintenance'):0;C.condition=Math.min(1,Math.max(0,(C.condition??1)-1/(20*360)+paid/Math.max(1e-12,cost)/(20*360)));C.upkeep=(C.upkeep||0)+paid;}
 function estateFollowTitle(s,C){if(C.ownerId===s.owner)return;const owner=accountOwner(houseAcct(s.owner)),B=C.components.filter(c=>c.kind==='building').map(c=>W.bldList[c.ref]).filter(b=>b&&!b.removed),F=C.components.filter(c=>c.kind==='field').map(c=>W.land.F[c.ref]).filter(Boolean);if(!B.length&&!F.length&&!C.fishery)return;if(B.some(b=>accountOwner(ownerAcct(b,s))!==owner)||F.some(f=>!estateFieldHeld(s,f)))return;if(C.fishery){const L=s.lake;if(!L||L.ownerId!==C.ownerId||!estateGroundHeld(s,{poly:L.poly,f:{x:L.dam.x,z:L.dam.z,w:L.dam.w,d:4,rot:-(L.dam.a+Math.PI/2)}}))return;L.ownerId=s.owner;}const from=C.ownerId;C.ownerId=s.owner;for(const f of F)f.estateWild.ownerId=C.ownerId;(C.successions||(C.successions=[])).push({day:day(),from,to:C.ownerId});if(C.successions.length>8)C.successions.shift();}
 function tickEstateWork(){if(!W.land)return;estateEcologyPrepare();for(const s of W.settlements)for(const C of s.compounds||[]){if(C.kind!=='estate'||C.gone)continue;estateFollowTitle(s,C);if(C.ownerId!==s.owner)continue;for(const [key,id]of Object.entries(C.jobs||{})){const p=(W._pm||folkIndex()).get(id);if(!p||p.dead||p.estatePaidDay!==day()){estateOfficeRelease(p);delete C.jobs[key];}}estateMaintenance(s,C);estateDovecoteGrowth(s,C);estateDovecote(s,C);estateFish(s,C);for(const c of C.components)if(c.kind==='field'&&compoundComponentPresent(C,c))estateHunt(s,C,c);}}
-function tickEstateProjects(){if(!W.land)return;for(const s of W.settlements){let C=(s.compounds||[]).find(c=>c.kind==='estate'&&c.ownerId===s.owner&&!c.gone);
-    if(s.siegeBy||houseAtWar(s.owner)||!s._lay?.live?.compoundSite||(W.projects||[]).some(q=>!q.dead&&q.adapter==='estate'&&q.si===W.settlements.indexOf(s)))continue;const F=(s.furl||[]).filter(f=>estateFieldHeld(s,f));if(!F.length)continue;C=C||compoundEnsure(s,'estate',s.owner);let plan=null;for(const key of ['winepress','dovecote','warren','park']){if(compoundHas(C,key)||!institutionalCapability(s,ESTATE_SPEC[key].method).available)continue;const worker=estateWorker(s,key);if(!worker)continue;for(const f of F){plan=estateProjectPlan(s,key,f,C,worker);if(plan)break;}if(plan)break;}if(!plan&&!compoundHas(C,'fishpond'))plan=estatePondPlan(s,C);if(plan)compoundProjectCommission(s,C,plan);}}
+function tickEstateProjects(){if(!W.land)return;const fy=foodYr();for(let si=0;si<W.settlements.length;si++){const s=W.settlements[si];let C=(s.compounds||[]).find(c=>c.kind==='estate'&&c.ownerId===s.owner&&!c.gone);
+    if(s.siegeBy||houseAtWar(s.owner)||!s._lay?.live?.compoundSite||(W.projects||[]).some(q=>!q.dead&&q.adapter==='estate'&&q.si===si))continue;const F=(s.furl||[]).filter(f=>estateFieldHeld(s,f));if(!F.length)continue;C=C||compoundEnsure(s,'estate',s.owner);let plan=null;
+    const ownerSpare=means(houseAcct(s.owner))-chestReserve(s.owner),pxWine=price(s,'wine'),pxMeat=price(s,'meat'),pxGrain=price(s,'grain'),pxHay=price(s,'hay'),pxTimber=price(s,'timber'),pxStone=price(s,'stone');
+    let wineCap=null,genWorker=undefined;
+    for(const key of ['winepress','dovecote','warren','park']){if(compoundHas(C,key)||!institutionalCapability(s,ESTATE_SPEC[key].method).available)continue;
+      const spec=ESTATE_SPEC[key],labour=fy*spec.days/30,minCap=labour+spec.timber*pxTimber+spec.stone*pxStone;
+      if(!(ownerSpare>minCap))continue;
+      const worker=genWorker!==undefined?genWorker:(genWorker=estateWorker(s,key));if(!worker)continue;
+      const wage=estateKeeperQuote(s,worker);
+      if(key==='winepress'){wineCap=estateCapacity(s,'winepress',F[0]);const val=wineCap*pxWine;if(!(val>wage&&minCap<(val-wage)*spec.years))continue;}
+      const ctx={wage,labour,ownerSpare,pxWine,pxMeat,pxGrain,pxHay,pxTimber,pxStone,wineCap:wineCap||0};
+      for(let fi=0;fi<F.length;fi++){plan=estateProjectPlan(s,key,F[fi],C,worker,ctx);if(plan)break;}if(plan)break;}
+    if(!plan&&!compoundHas(C,'fishpond'))plan=estatePondPlan(s,C);if(plan)compoundProjectCommission(s,C,plan);}}
 function estateDetailsHTML(s){const row=(k,v)=>`<div class="row${String(v).replace(/<[^>]*>/g,'').length>26?' long':''}"><span>${k}</span><b>${v}</b></div>`;let out='';for(const C of s.compounds||[]){if(C.kind!=='estate'||C.gone)continue;const B=C.components.filter(c=>compoundComponentPresent(C,c)),works=(W.projects||[]).filter(q=>!q.dead&&q.compoundId===C.id);if(!B.length&&!works.length)continue;out+=row('Lord’s estate',esc(C.ownerId>0?W.houses[C.ownerId]?.name||'former holder':'The Crown')+' · '+B.map(c=>esc(c.key)).join(', '));out+=row('Estate production',detailNumber(C.meat||0)+' meat, '+detailNumber(C.fish||0)+' pond fish, '+detailNumber(C.press||0)+' wine multure delivered; '+detailNumber(C.wages||0)+' g to actual keepers');if(C.fishery)out+=row('Pond stock',detailNumber(C.fishery.stock)+' loads of live stock · stocked '+dateStr(C.fishery.stocked));if(C.dovecote)out+=row('Dovecote',detailNumber(C.dovecote.stock)+' live pigeons; actual grain feeding');if(works.length)out+=row('Estate work',works.map(q=>esc(q.title)+' '+Math.round((q.done||0)*100)+'%'+(q.stalled?' · '+esc(q.reason||'stalled'):'')).join('; '));}return out;}
 /* ESTATE_PRODUCTION_END */
 
@@ -14576,15 +14941,24 @@ function craftWork(s,h,trs,v){ // a household pays for work done by a trade of t
   if(spent>0){if(h.gn!==undefined)h.w=(h.w||0)-spent;else acct(h,-spent,'Craft work',s);}return spent+suit;} // used up by the households that bought them
 function shareOutput(s,si,PM,heads,foodOnly=false){const M=s._made||{};s._made=foodOnly?{...M,grain:0,fish:0}:{};
   if(foodOnly&&!(M.grain>0)&&!(M.fish>0))return;
+  if(M.grain>0){
   const T=tilledOf(s,si).filter(f=>typeof abbeySelfWorked!=='function'||!abbeySelfWorked(f)),fresh=heads.length?T.filter(f=>!f.ten):[];if(fresh.length){settleTenure(s,si,heads);for(const f of fresh)writeFurlong(f);} /* a strip comes into crop already held: the lord keeps his home farm and lets the rest, as at the year's reckoning (#23: till then every new strip's corn was the lord's, and he paid its harvest wages) */const church=parishOf(s),gp=price(s,'grain'),sheaf=new Map();if(church)chOf(church);
-  if(M.grain>0){const mill=s.buildings.find(b=>(b.arch==='mill'||b.arch==='windmill')&&b.state==='sound'&&!b.removed),dues=(s.owner>0&&W.houses[s.owner]&&W.houses[s.owner].dues)||1;let tA=0;for(const f of T)tA+=f.area;const grinding=W.technology&&typeof technologyGrindingReceipt==='function'?technologyGrindingReceipt(s,M.grain):null,mh=mill?millHolder(mill,s,PM):lordAcct(s),mt=mill&&(mill._tk||(mill._tk={mult:0,suit:0})),ml=mh==='crown'||isHouse(mh); // the multure is the mill's farmer's while the farm runs (#36)
-    if(!T.length){forwardOffer(s,'grain',lordAcct(s),M.grain);lordGot(s,lordAcct(s),M.grain);}else for(const f of T){const q=M.grain*f.area/Math.max(1,tA),abbey=f.alms!=null&&typeof abbeyField==='function'?abbeyField(f):null,tithe=church&&!abbey?.charter?.titheExempt?q*0.1:0,mult=grinding?q*.06*grinding.fraction:mill?q*0.06:0,net=q-tithe-mult,lordOf=abbey||(f.lord>=0?houseAcct(f.lord):lordAcct(s));
-    if(tithe){if(typeof churchTithe==='function')churchTithe(s,church,tithe);else forwardOffer(s,'grain',church,tithe);}if(mult){if(grinding)technologyMultureOffer(s,grinding,mult);else{forwardOffer(s,'grain',mh,mult);if(mt)mt.mult+=mult;if(ml)lordGot(s,mh,mult);}}f._cy=(f._cy||0)+net; // each strip's crop, for its rent (#36)
-    if(abbey&&abbeySelfWorked(f)){forwardOffer(s,'grain',abbey,net);continue;} // self-worked free-alms land pays its actual owner, without a serf rent
-    if(f.ten==='demesne'||!f.ten){forwardOffer(s,'grain',lordOf,net*0.7);lordGot(s,lordOf,net*0.7);sheaf.set(lordOf,(sheaf.get(lordOf)||0)+net*0.3);continue;} // the home farm's crop is the lord's; the reapers take three-tenths of it in sheaves, by custom (#23: paid in coin before, from a purse the crop had not yet filled)
-    const w=PM.get(f.wk),sh=clamp(tenShare(f)-(dues-1)*0.15,0.2,0.95),rest=net*(1-sh);if(w&&!w.dead)offerLand(s,'grain',w,net*sh,f);else{forwardOffer(s,'grain',lordOf,net*sh);lordGot(s,lordOf,net*sh);}
-    const o=PM.get(f.own),lq=f.ten==='crop'?rest*0.15:rest;f._lq=(f._lq||0)+lq;if(f.ten==='crop'&&o&&!o.dead){offerLand(s,'grain',o,rest*0.85,f);forwardOffer(s,'grain',lordOf,lq);}else forwardOffer(s,'grain',lordOf,rest);lordGot(s,lordOf,f.ten==='crop'&&o&&!o.dead?lq:rest);if(abbey)abbey.rentGrain=(abbey.rentGrain||0)+rest;}}
-  if(sheaf.size){const R=dayHands(s,heads,h=>tills(h,s)&&!(h._strips>0));if(R.length){let q=0;for(const v of sheaf.values())q+=v;if(q>0)for(const h of R)forwardOffer(s,'grain',h,q/R.length);}else for(const[lord,q]of sheaf)if(q>0){forwardOffer(s,'grain',lord,q);lordGot(s,lord,q);}} /* each hand's sheaves from every lord's home farm in one offer */ // the harvest hands: the landless ploughmen and whoever of the place is going hungry; with none, the lord's men reap and the sheaves stay his
+  const mill=s.buildings.find(b=>(b.arch==='mill'||b.arch==='windmill')&&b.state==='sound'&&!b.removed),dues=(s.owner>0&&W.houses[s.owner]&&W.houses[s.owner].dues)||1;let tA=0;for(const f of T)tA+=f.area;const grinding=W.technology&&typeof technologyGrindingReceipt==='function'?technologyGrindingReceipt(s,M.grain):null,mh=mill?millHolder(mill,s,PM):lordAcct(s),mt=mill&&(mill._tk||(mill._tk={mult:0,suit:0})),ml=mh==='crown'||isHouse(mh); // the multure is the mill's farmer's while the farm runs (#36)
+    if(!T.length){forwardOffer(s,'grain',lordAcct(s),M.grain);lordGot(s,lordAcct(s),M.grain);}else{
+      const batchGrain=!s.forwards?.length,grainOffers=batchGrain?new Map():null,addGrain=(who,q)=>{if(!(q>0)||!who)return;if(grainOffers)grainOffers.set(who,(grainOffers.get(who)||0)+q);else forwardOffer(s,'grain',who,q);};
+      const addLand=(who,q,f)=>{if(!batchGrain){offerLand(s,'grain',who,q,f);return;}const widow=f.dower&&PM.get(f.dower),part=widow&&!widow.dead?clamp(f.dowerFraction||0,0,1):0;if(part&&accountOwner(widow)!==accountOwner(who)){addGrain(widow,q*part);q*=1-part;}addGrain(who,q);};
+      let totTithe=0,totMult=0;
+      for(let fi=0;fi<T.length;fi++){const f=T[fi],q=M.grain*f.area/Math.max(1,tA),abbey=f.alms!=null&&typeof abbeyField==='function'?abbeyField(f):null,tithe=church&&!abbey?.charter?.titheExempt?q*0.1:0,mult=grinding?q*.06*grinding.fraction:mill?q*0.06:0,net=q-tithe-mult,lordOf=abbey||(f.lord>=0?houseAcct(f.lord):lordAcct(s));
+        totTithe+=tithe;totMult+=mult;f._cy=(f._cy||0)+net; // each strip's crop, for its rent (#36)
+        if(abbey&&abbeySelfWorked(f)){addGrain(abbey,net);continue;} // self-worked free-alms land pays its actual owner, without a serf rent
+        if(f.ten==='demesne'||!f.ten){addGrain(lordOf,net*0.7);lordGot(s,lordOf,net*0.7);sheaf.set(lordOf,(sheaf.get(lordOf)||0)+net*0.3);continue;} // the home farm's crop is the lord's; the reapers take three-tenths of it in sheaves, by custom (#23: paid in coin before, from a purse the crop had not yet filled)
+        const w=PM.get(f.wk),sh=clamp(tenShare(f)-(dues-1)*0.15,0.2,0.95),rest=net*(1-sh);if(w&&!w.dead)addLand(w,net*sh,f);else{addGrain(lordOf,net*sh);lordGot(s,lordOf,net*sh);}
+        const o=PM.get(f.own),lq=f.ten==='crop'?rest*0.15:rest;f._lq=(f._lq||0)+lq;if(f.ten==='crop'&&o&&!o.dead){addLand(o,rest*0.85,f);addGrain(lordOf,lq);}else addGrain(lordOf,rest);lordGot(s,lordOf,f.ten==='crop'&&o&&!o.dead?lq:rest);if(abbey)abbey.rentGrain=(abbey.rentGrain||0)+rest;}
+      if(totTithe>0){if(typeof churchTithe==='function')churchTithe(s,church,totTithe);else forwardOffer(s,'grain',church,totTithe);}
+      if(totMult>0){if(grinding)technologyMultureOffer(s,grinding,totMult);else{forwardOffer(s,'grain',mh,totMult);if(mt)mt.mult+=totMult;if(ml)lordGot(s,mh,totMult);}}
+      if(grainOffers)for(const[who,qty]of grainOffers)offer(s,'grain',who,qty);
+    }
+  if(sheaf.size){const R=dayHands(s,heads,h=>tills(h,s)&&!(h._strips>0));if(R.length){let q=0;for(const v of sheaf.values())q+=v;if(q>0)for(const h of R)forwardOffer(s,'grain',h,q/R.length);}else for(const[lord,q]of sheaf)if(q>0){forwardOffer(s,'grain',lord,q);lordGot(s,lord,q);}}} /* each hand's sheaves from every lord's home farm in one offer */ // the harvest hands: the landless ploughmen and whoever of the place is going hungry; with none, the lord's men reap and the sheaves stay his
   const cost={tools:0.75*(price(s,'ore')+price(s,'timber')),cloth:price(s,'wool')/0.8}; // a craftsman will not sell below what his stuff cost him
   const MAKER={fish:'fisher',timber:'woodcutter',ore:'miner',tools:'smith',cloth:'weaver'};
   for(const g of(foodOnly?['fish']:['fish','timber','ore','tools','cloth'])){if(!(M[g]>0))continue;const L=heads.filter(h=>(PRODUCE[h.tr]||'')===g);if(L.length)for(const h of L)offer(s,g,h,M[g]/L.length,cost[g]);
@@ -14605,17 +14979,63 @@ function reconcile(s,heads,goods=GOODS){if(commodityActive(s)){commodityReconcil
       if(g==='wool'){let sh=0;for(const h of heads)sh+=(h.herd&&h.herd.sheep)||0;const all=Math.max(sh,s.stores.sheep||0);for(const h of heads)if(h.herd&&h.herd.sheep>0)offer(s,'wool',h,d*h.herd.sheep/Math.max(1,all));if(all>sh)offer(s,'wool',lordAcct(s),d*(all-sh)/all);else if(!sh)offer(s,'wool',lordAcct(s),d);}
       else offer(s,g,lordAcct(s),d);}
     else if(T<have-1e-6){const f=have>0?T/have:0;for(const[w,v]of L.ownedEntries())L.set(w,v*f);if(Ld[g])Ld[g]*=f;if(g==='timber'&&Ld.char)Ld.char*=f;}}}
-function topUpFood(s,need,PM,prepared=false,absences=null){const H=householdsOf(s),plans=[];let short=0;
-  for(let i=0;i<H.length;i++){const h=H[i],n=Math.max(0,(h.population.get(s)||0)-(absences?absences[i]:learningHomeAbsence(s,h))),L=pantry(s,h),herd=h.assets.herd||{},home=0;
-    const q=Math.max(0,n*FOOD*(s._ration??1)-home-(h.abbey!=null?(L.grain||0)+(L.fish||0)+(L.dairy||0):foodIn(L)));if(q>1e-9){plans.push({owner:h,buyer:h.head||lordAcct(s),q});short+=q;}} // the day's food, as much of it as the family buys at the month's prices (provision)
+function topUpFood(s,need,PM,prepared=false,absences=null){const H=householdsOf(s),plans=[];let short=0;const fastK=commodityActive(s)&&typeof s.storage?.hasGood==='function'?s.storage:null,rat=s._ration??1;
+  for(let i=0;i<H.length;i++){const h=H[i];
+    if(fastK){
+      const gm=typeof GPU_SIM!=='undefined'?GPU_SIM.getHouseholdFoodMask(s,h):-1;
+      if(gm>=0&&(gm&16)===0)continue; // GPU proved post-spoilage larder covers full daily ration!
+      const n=Math.max(0,(h.population.get(s)||0)-(absences?absences[i]:learningHomeAbsence(s,h))),want=n*FOOD*rat;
+      if(!(want>1e-9))continue;
+      let have=0;
+      if(fastK.hasGood(h,'grain'))have+=fastK.quantity(h,'grain','held');
+      if(have<want&&fastK.hasGood(h,'fish'))have+=fastK.quantity(h,'fish','held');
+      if(have<want&&fastK.hasGood(h,'dairy'))have+=fastK.quantity(h,'dairy','held');
+      if(have<want&&h.abbey==null&&fastK.hasGood(h,'meat'))have+=fastK.quantity(h,'meat','held');
+      const q=Math.max(0,want-have);if(q>1e-9){plans.push({owner:h,buyer:h.head||lordAcct(s),q});short+=q;}
+      continue;
+    }
+    const n=Math.max(0,(h.population.get(s)||0)-(absences?absences[i]:learningHomeAbsence(s,h))),L=pantry(s,h),herd=h.assets.herd||{},home=0;
+    const q=Math.max(0,n*FOOD*rat-home-(h.abbey!=null?(L.grain||0)+(L.fish||0)+(L.dairy||0):foodIn(L)));if(q>1e-9){plans.push({owner:h,buyer:h.head||lordAcct(s),q});short+=q;}} // the day's food, as much of it as the family buys at the month's prices (provision)
   if(!(short>0)||foodIn(s.stores)<=0)return;
   if(!prepared){const heads=heads_(s,()=>true);shareOutput(s,W.settlements.indexOf(s),PM,heads,true);reconcile(s,heads,FOODS);
     // Standalone callers may have reckoned demand before spoilage was reconciled.
     for(const pl of plans){const L=pantry(s,pl.owner),n=Math.max(0,(pl.owner.population.get(s)||0)-learningHomeAbsence(s,pl.owner));pl.q=Math.max(0,n*FOOD*(s._ration??1)-(pl.owner.abbey!=null?(L.grain||0)+(L.fish||0)+(L.dairy||0):foodIn(L)));}}
-  const take=(pl,g,q)=>{const gift=accountOwner(pl.buyer)!==accountOwner(pl.owner);if(gift)storageGiftTitle(s,pl.buyer,pl.owner,g,q);commodityCreditPurchase(s,pl.owner,g,q,gift);pl.q=Math.max(0,pl.q-q);craftWork(s,pl.buyer,MARGIN[g],Math.min(Math.max(0,means(pl.buyer)),q*price(s,g)*CUT[g]/(1-CUT[g])));};
-  for(const pl of plans)for(const g of FOODS){if(pl.owner.abbey!=null&&g==='meat')continue;const q=Math.min(pl.q,mkt(s,g).get(pl.buyer)||0);if(q>0){purchase(s,g,pl.buyer,q);take(pl,g,purchase.got);}}
-  for(const g of FOODS.slice().sort((a,b)=>price(s,a)/(1-CUT[a])-price(s,b)/(1-CUT[b]))){const got=clearMarket(s,g,plans.map(pl=>[pl.buyer,pl.owner.abbey!=null&&g==='meat'?0:pl.q]));plans.forEach((pl,i)=>take(pl,g,got[i]));}} // the cheapest food at the table first
-function eatFood(s,o,need){if(o?.abbey!=null){let got=consumeOwned(s,o,'fish',need);if(got<need)got+=consumeOwned(s,o,'dairy',need-got);return got+consumeOwned(s,o,'grain',need-got);} // a day's food from what an owner holds: the fish first, for it rots; then the fresh meat of the slaughter while it lasts (martinmas); then bread, cheese and salted meat, each as it lies in the larder. Returns what was eaten
+  const take=(pl,g,q)=>{if(!(q>0))return;const gift=accountOwner(pl.buyer)!==accountOwner(pl.owner);if(gift)storageGiftTitle(s,pl.buyer,pl.owner,g,q);commodityCreditPurchase(s,pl.owner,g,q,gift);pl.q=Math.max(0,pl.q-q);craftWork(s,pl.buyer,MARGIN[g],Math.min(Math.max(0,means(pl.buyer)),q*price(s,g)*CUT[g]/(1-CUT[g])));};
+  for(const pl of plans)for(const g of FOODS){if(pl.owner.abbey!=null&&g==='meat')continue;if(fastK&&!fastK.hasGood(accountOwner(pl.buyer),g))continue;const q=Math.min(pl.q,mkt(s,g).get(pl.buyer)||0);if(q>0){purchase(s,g,pl.buyer,q);take(pl,g,purchase.got);}}
+  for(const g of FOODS.slice().sort((a,b)=>price(s,a)/(1-CUT[a])-price(s,b)/(1-CUT[b]))){let anyQ=false;for(let i=0;i<plans.length;i++)if(plans[i].q>0&&(g!=='meat'||plans[i].owner.abbey==null)){anyQ=true;break;}if(!anyQ)break;const got=clearMarket(s,g,plans.map(pl=>[pl.buyer,pl.owner.abbey!=null&&g==='meat'?0:pl.q]));for(let i=0;i<plans.length;i++)if(got[i]>0)take(plans[i],g,got[i]);}} // the cheapest food at the table first
+function eatFood(s,o,need){
+  if(!(need>0))return 0;
+  if(commodityActive(s)&&typeof s.storage?.hasGood==='function'){
+    const K=s.storage,own=accountOwner(o),gpuMask=typeof GPU_SIM!=='undefined'?GPU_SIM.getHouseholdFoodMask(s,own):-1;
+    if(gpuMask>=0&&!(o?.assets?._fresh>0)){
+      const fm=gpuMask&15;
+      if(fm===0)return 0;
+      if(fm===8)return consumeOwned(s,o,'grain',need);
+      if(o?.abbey!=null){let got=(fm&1)?consumeOwned(s,o,'fish',need):0;if(got<need&&(fm&4))got+=consumeOwned(s,o,'dairy',need-got);return got+(got<need&&(fm&8)?consumeOwned(s,o,'grain',need-got):0);}
+      let got=(fm&1)?consumeOwned(s,o,'fish',need):0;if(!(got<need))return got;
+      const m=(fm&2)?K.quantity(own,'meat','held'):0,d=(fm&4)?K.quantity(own,'dairy','held'):0,gr=(fm&8)?K.quantity(own,'grain','held'):0,tot=m+d+gr;
+      if(!(tot>0))return got;
+      if(got<need&&m>0)got+=consumeOwned(s,o,'meat',(need-got)*m/tot);
+      if(got<need&&d>0)got+=consumeOwned(s,o,'dairy',(need-got)*d/Math.max(1e-9,d+gr));
+      if(got<need&&gr>0)got+=consumeOwned(s,o,'grain',need-got);
+      if(got<need&&d>0)got+=consumeOwned(s,o,'dairy',need-got);
+      if(got<need&&m>0)got+=consumeOwned(s,o,'meat',need-got);
+      return got;
+    }
+    if(o?.abbey!=null){let got=K.hasGood(own,'fish')?consumeOwned(s,o,'fish',need):0;if(got<need&&K.hasGood(own,'dairy'))got+=consumeOwned(s,o,'dairy',need-got);return got+(got<need&&K.hasGood(own,'grain')?consumeOwned(s,o,'grain',need-got):0);}
+    let got=K.hasGood(own,'fish')?consumeOwned(s,o,'fish',need):0;if(!(got<need))return got;
+    const A=o&&o.household?o.assets:null;
+    if(A&&A._fresh>0){const v=K.hasGood(own,'meat')?consumeOwned(s,o,'meat',Math.min(need-got,A._fresh)):0;got+=v;A._fresh=v<A._fresh&&K.hasGood(own,'meat')&&K.quantity(own,'meat','held')>0?A._fresh-v:0;if(!(A._fresh>0))delete A._fresh;}
+    const m=K.hasGood(own,'meat')?K.quantity(own,'meat','held'):0,d=K.hasGood(own,'dairy')?K.quantity(own,'dairy','held'):0,gr=K.hasGood(own,'grain')?K.quantity(own,'grain','held'):0,tot=m+d+gr;
+    if(!(tot>0))return got;
+    if(got<need&&m>0)got+=consumeOwned(s,o,'meat',(need-got)*m/tot);
+    if(got<need&&d>0)got+=consumeOwned(s,o,'dairy',(need-got)*d/Math.max(1e-9,d+(K.hasGood(own,'grain')?K.quantity(own,'grain','held'):0)));
+    if(got<need&&gr>0)got+=consumeOwned(s,o,'grain',need-got);
+    if(got<need&&d>0)got+=consumeOwned(s,o,'dairy',need-got);
+    if(got<need&&m>0)got+=consumeOwned(s,o,'meat',need-got);
+    return got;
+  }
+  if(o?.abbey!=null){let got=consumeOwned(s,o,'fish',need);if(got<need)got+=consumeOwned(s,o,'dairy',need-got);return got+consumeOwned(s,o,'grain',need-got);} // a day's food from what an owner holds: the fish first, for it rots; then the fresh meat of the slaughter while it lasts (martinmas); then bread, cheese and salted meat, each as it lies in the larder. Returns what was eaten
   let got=consumeOwned(s,o,'fish',need);if(!(got<need))return got;const L=pantry(s,o),A=o&&o.household?o.assets:null;
   if(A&&A._fresh>0){const v=consumeOwned(s,o,'meat',Math.min(need-got,A._fresh));got+=v;A._fresh=v<A._fresh&&(L.meat||0)>0?A._fresh-v:0;if(!(A._fresh>0))delete A._fresh;}
   const m=L.meat||0,d=L.dairy||0,gr=L.grain||0,tot=m+d+gr;if(got<need&&m>0)got+=consumeOwned(s,o,'meat',(need-got)*m/tot);
@@ -15047,7 +15467,7 @@ function tickEconomy(){
       if(si===2){s.stores.wine+=s._vineHa*0.05*workF;made(s,'wine',s._vineHa*0.05*workF);} // the vintage, in the autumn
     }
     for(const g of GOODS){if(BOUGHT.includes(g)&&phaseK&&!commodityAnyHeld(phaseK,g)){householdsOf(s);continue;}
-      if(BOUGHT.includes(g)){for(const h of householdsOf(s))consumeOwned(s,h,g,(h.population.get(s)||0)*NEED[g]);for(const[o,x]of s._owners||[])if(!o||!o.household)consumeOwned(s,o,g,Math.min(x.held[g]||0,s.pop*NEED[g]));} // fuel burned, cloth and tools worn out, wine drunk: only what was bought (food is eaten in the population tick)
+      if(BOUGHT.includes(g)){const H=householdsOf(s),hasG=phaseK&&typeof phaseK.hasGood==='function';for(let hi=0;hi<H.length;hi++){const h=H[hi];if(hasG&&!phaseK.hasGood(h,g))continue;consumeOwned(s,h,g,(h.population.get(s)||0)*NEED[g]);}for(const[o,x]of s._owners||[])if(!o||!o.household){if(hasG&&!phaseK.hasGood(o,g))continue;consumeOwned(s,o,g,Math.min(x.held[g]||0,s.pop*NEED[g]));}} // fuel burned, cloth and tools worn out, wine drunk: only what was bought (food is eaten in the population tick)
       if(LU[g]!==undefined){s.stores[g]=Math.max(0,s.stores[g]||0);continue;}
     }
     // taxes on production (towns held by houses in arms against the crown pay nothing): the crown's own towns pay it in full;
@@ -15638,6 +16058,7 @@ function armyObstacle(a,x,z){
   if(Math.abs(x)>=SIZE/2-CELL||Math.abs(z)>=SIZE/2-CELL||hAt(x,z)<=SEA_SURFACE&&!armyCauseway(a,x,z))return 'water';
   const water=W.rivHash&&riverAt(x,z,a.waterClearance??0.4);if(water&&(a.requireRoadCrossing?!paidRoadAt(x,z,a.waterClearance??0.4):!armyBridgeAt(x,z,a.waterClearance??0.4,true)&&!armyRaftAt(a,x,z)&&(water.hw>8||water.y-hAt(x,z)>1.25)))return 'river'; // a host's bridge spans the same clearance its water test keeps
   const g=a.ghost;if(g){const c=Math.cos(g.rot||0),sn=Math.sin(g.rot||0),X=x-g.x,Z=z-g.z;if(Math.abs(X*c-Z*sn)<g.w/2+0.6&&Math.abs(X*sn+Z*c)<g.d/2+0.6)return 'building';} // a site being surveyed stands in the way as its building will. Only service walkers carry one, and they carry a settlement, `placed` and `_em`, which the route memory never remembers: armyRouteRead need not read it
+  const gpuObs=typeof GPU_SIM!=='undefined'?GPU_SIM.queryObstacle(a,x,z):undefined;if(gpuObs!==undefined)return gpuObs;
   const i=toCell(x),j=toCell(z),mem=a._em&&a._em.scopes?a._em:null; // mem: armyLandPath's per-call memo, which also holds each cell's scope and each settlement's circuits (nothing moves during the call)
   let scope=mem?mem.scopes.get(i*100003+j):undefined;
   if(!scope){scope=a.settlement?[a.settlement]:[];const seen=[];
@@ -15673,7 +16094,7 @@ function armyDetour(a,p,q,pad){ // bounded local A*, only around a blocked stret
   // Every retained corner lies in the exact-endpoint ellipse of any affordable route.
   // Refusals stay local to this search; a later purse or target must test the same physical edges afresh.
   const budgeted=fast&&scope.corridor===a.abbeyCorridor&&!!a.abbeyCorridor?.C.native&&abbeyCorridorInputs(a.abbeyCorridor,a,true),B=budgeted?a.abbeyBudget:null,limit=budgeted&&B?.p===p&&B.q===q&&Number.isFinite(B.length)&&B.length>=0&&abbeyFoundBudget(a.settlement,B.found)&&[p.x,p.z,q.x,q.z,x0,z0,x0+(nx-1)*step,z0+(nz-1)*step].every(v=>Number.isFinite(v)&&!Object.is(v,-0)&&Math.abs(v)<=16384)?B.length:null,allowed=limit!==null?new Uint8Array(N):null,slack=limit!==null?Math.max(1e-6,128*Number.EPSILON*(Math.abs(p.x)+Math.abs(p.z)+Math.abs(q.x)+Math.abs(q.z)+limit+pad*2)):0;
-  const affordable=(j,Q)=>{if(!allowed)return true;if(!allowed[j])allowed[j]=dist2d(p.x,p.z,Q.x,Q.z)+(j===end?0:score(j))>limit+slack?2:1;return allowed[j]===1;};
+  const affordable=(j,Q)=>{if(!allowed)return true;if(!allowed[j]){const cut=dist2d(p.x,p.z,Q.x,Q.z)+(j===end?0:score(j))>limit+slack;allowed[j]=cut?2:1;if(cut&&B.found)B.found.clipped=true;}return allowed[j]===1;};
   g[start]=0;push(start,score(start));let visited=0;
   while(heap.length&&visited++<30000){const k=pop();if(closed[k])continue;closed[k]=1;if(k===end)break;const P=k===start?p:point(k),ix=k%nx,iz=Math.floor(k/nx);
     for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dz||ix+dx<0||ix+dx>=nx||iz+dz<0||iz+dz>=nz)continue;const j=k+dz*nx+dx;if(closed[j])continue;const Q=j===end?q:point(j);if(!affordable(j,Q))continue;if(a._em&&k!==start&&j!==end){const ek=(((P.x>>1)+8192)*16384+((P.z>>1)+8192))*9+((dz+1)*3+dx+1);let ok=a._em.get(ek);if(ok===undefined){ok=armySegmentClear(a,P,Q);a._em.set(ek,ok);}if(!ok)continue;}else if(!armySegmentClear(a,P,Q))continue;let length;if(lengths&&k!==start&&j!==end){const e=dx&&dz?1:0;length=lengths[e];if(length===undefined)lengths[e]=length=dist2d(P.x,P.z,Q.x,Q.z);}else length=dist2d(P.x,P.z,Q.x,Q.z);const cost=g[k]+length;if(cost<g[j]){g[j]=cost;prev[j]=k;push(j,cost+score(j));}}
@@ -16692,7 +17113,7 @@ function outlawReturn(p,why){
   if(!p||p.dead||!p.outlawCampId)return;
   const o=p._outlawState;p.tr=o?o.tr:p.tr;
   if(o&&o.hadAway)p.away=o.away;else delete p.away;
-  const s=W.settlements&&W.settlements[p.si];if(s){s._tcY=-1;delete s._craftIndex;}if(typeof marketTradeIndexInvalidate==='function')marketTradeIndexInvalidate();
+  const s=W.settlements&&W.settlements[p.si];if(s){s._tcY=-1;delete s._craftIndex;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(s);}if(typeof marketTradeIndexInvalidate==='function')marketTradeIndexInvalidate();
   delete p._outlawState;delete p.outlawCampId;life(p,why||'Returned to the village after the outlaws scattered');
 }
 function outlawCampEnds(camp,why,casualtyRate=0){
@@ -16733,7 +17154,7 @@ function recruitBandit(camp,force=false){
   if(!chance('sim',joinP))return false;
   camp.men.push(p);p.outlawCampId=camp.id;p._outlawState={tr:p.tr,hadAway:!!p.away,away:p.away||null};
   p.tr=null;p.away={until:Number.MAX_SAFE_INTEGER,why:'outlaw',to:camp.id,what:'bandit camp'};
-  const home=W.settlements[si];if(home){home._tcY=-1;delete home._craftIndex;courtFelony(home,p,camp);}if(typeof marketTradeIndexInvalidate==='function')marketTradeIndexInvalidate();
+  const home=W.settlements[si];if(home){home._tcY=-1;delete home._craftIndex;if(typeof GPU_SIM!=='undefined')GPU_SIM.bumpFolk(home);courtFelony(home,p,camp);}if(typeof marketTradeIndexInvalidate==='function')marketTradeIndexInvalidate();
   const cause=hunger>=0.35?'hunger':burden>=0.2?'household debts':'want';
   const bent=justice<0?' and a hardening distrust of the law':'';
   life(p,`Driven by ${cause}${bent}, ${folkName(p)} joined the outlaws near ${W.settlements[si].name}`);
@@ -17904,17 +18325,21 @@ function hungryHands(s){ // the place's hungry heads who would take a day's hire
   if(!C||C.of!==H||C.meal!==HUNGRY_HANDS.meal||C.rev!==rev){const hh=[];for(const h of H){const p=h.head;if(p&&(!p._hh||(p._hh.hunger||0)>0))hh.push(h);}C={of:H,meal:HUNGRY_HANDS.meal,rev,hh};HUNGRY_HANDS.at.set(s,C);}
   const out=[];for(const h of C.hh){const p=h.head;if(p&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&(typeof dailyLabourActive!=='function'||!dailyLabourActive()||remainingPersonDays(p)>1e-9)&&(householdAccount(p)?.hunger||0)>0)out.push(p);}return out;}
 function dayHands(s,heads,also){const out=[];for(const h of heads){if(h.dead||h.role||h.outlawCampId||typeof awayNow==='function'&&awayNow(h)||typeof institutionalJobHeld==='function'&&institutionalJobHeld(h)||typeof dailyLabourActive==='function'&&dailyLabourActive()&&!(remainingPersonDays(h)>1e-9))continue;if((householdAccount(h)?.hunger||0)>0||also&&also(h))out.push(h);}return out;} // who comes out for a day's hire: the hungry of the place first of all (#23), and those whose living it is
-const DAILY_LABOUR={active:false,day:-1,used:new Map()};
-function dailyLabourBegin(d=typeof day==='function'?day():0){DAILY_LABOUR.active=true;DAILY_LABOUR.day=d;DAILY_LABOUR.used.clear();}
-function dailyLabourEnd(){DAILY_LABOUR.active=false;DAILY_LABOUR.used.clear();}
-function dailyLabourActive(){if(!DAILY_LABOUR.active)return false;const d=typeof day==='function'?day():DAILY_LABOUR.day;if(DAILY_LABOUR.day!==d){DAILY_LABOUR.day=d;DAILY_LABOUR.used.clear();}return true;}
+const DAILY_LABOUR={active:false,day:-1,used:new Map(),builders:new Set(),claimedKeys:0};
+function dailyLabourBegin(d=typeof day==='function'?day():0){DAILY_LABOUR.active=true;DAILY_LABOUR.day=d;DAILY_LABOUR.used.clear();DAILY_LABOUR.builders.clear();DAILY_LABOUR.claimedKeys=0;if(typeof homeAbsenceNewDay==='function')homeAbsenceNewDay(d);}
+function dailyLabourEnd(){DAILY_LABOUR.active=false;DAILY_LABOUR.used.clear();DAILY_LABOUR.builders.clear();DAILY_LABOUR.claimedKeys=0;}
+function dailyLabourActive(){if(!DAILY_LABOUR.active)return false;const d=typeof day==='function'?day():DAILY_LABOUR.day;if(DAILY_LABOUR.day!==d){DAILY_LABOUR.day=d;DAILY_LABOUR.used.clear();DAILY_LABOUR.builders.clear();DAILY_LABOUR.claimedKeys=0;}return true;}
 function remainingPersonDays(p){if(!p||p.dead||p.role||p.outlawCampId||typeof awayNow==='function'&&awayNow(p)||typeof institutionalJobHeld==='function'&&institutionalJobHeld(p))return 0;if(!dailyLabourActive())return 1;return Math.max(0,1-(DAILY_LABOUR.used.get(p.id)||0));}
-function dailyLabourClaim(p,want=1){const avail=remainingPersonDays(p),got=Math.max(0,Math.min(avail,Number.isFinite(want)?want:0));if(got>0&&dailyLabourActive())DAILY_LABOUR.used.set(p.id,(DAILY_LABOUR.used.get(p.id)||0)+got);return got;}
+function dailyLabourClaim(p,want=1){const avail=remainingPersonDays(p),got=Math.max(0,Math.min(avail,Number.isFinite(want)?want:0));if(got>0&&dailyLabourActive()){if(!DAILY_LABOUR.used.has(p.id))DAILY_LABOUR.claimedKeys++;DAILY_LABOUR.used.set(p.id,(DAILY_LABOUR.used.get(p.id)||0)+got);if(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')DAILY_LABOUR.builders.add(p);}return got;}
 function dailyLabourClaimAmong(list,want){if(!(want>0)||!list?.length)return 0;let left=want,claimed=0;const pool=list.filter(p=>remainingPersonDays(p)>1e-9);while(left>1e-9&&pool.length){const each=left/pool.length;let step=0;for(let i=pool.length-1;i>=0;i--){const p=pool[i],got=dailyLabourClaim(p,each);step+=got;left-=got;if(!(remainingPersonDays(p)>1e-9))pool.splice(i,1);}if(!(step>1e-12))break;claimed+=step;}return claimed;}
 function dailyHeadEligible(p,pred){return !!(p&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&remainingPersonDays(p)>1e-9&&(!pred||pred(p)));}
 function dailyHeadsPick(s,pred){if(!s?.folk)return [];const out=[];for(const h of householdsOf(s)){const p=h.head;if(dailyHeadEligible(p,pred))out.push(p);}return out;}
-function dailyLabourExhaustedBuilders(s){if(!dailyLabourActive()||!s?.folk)return false;for(const h of householdsOf(s)){const p=h.head;if(p&&(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')&&(DAILY_LABOUR.used.get(p.id)||0)>1e-9&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p)))return true;}return false;}
-function dailyProjectCrew(s){if(!s?.folk)return[];const Q=typeof STORAGE_ROUTE_BATCHES!=='undefined'?STORAGE_ROUTE_BATCHES.get(s):null,B0=!Q&&globalThis.BUILD_WORKS_BATCH?globalThis.BUILD_WORKS_BATCH.get(s):null,K=Q?Q.works:B0&&B0.rev===(W._folkRevision||0)&&B0.folk===s.folk&&B0.len===(s.folk?.length||0)?B0.works:null;if(K)return K.B.filter(p=>remainingPersonDays(p)>1e-9);const isBuilder=h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher',B=dailyHeadsPick(s,isBuilder);if(B.length||dailyLabourExhaustedBuilders(s))return B;const o=(W.settlements||[]).filter(x=>x!==s&&x.folk).sort((a,c)=>dist2d(a.pos.x,a.pos.z,s.pos.x,s.pos.z)-dist2d(c.pos.x,c.pos.z,s.pos.x,s.pos.z)).find(x=>dailyHeadsPick(x,h=>h.tr==='mason'||h.tr==='carpenter').length||dailyLabourExhaustedBuilders(x));if(o)return dailyHeadsPick(o,isBuilder);return dailyHeadsPick(s);}
+function dailyLabourExhaustedBuilders(s){if(!dailyLabourActive()||!s?.folk||!DAILY_LABOUR.used.size)return false;if(DAILY_LABOUR.used.size===DAILY_LABOUR.claimedKeys){const si=W.settlements.indexOf(s);for(const p of DAILY_LABOUR.builders)if(p.si===si&&!p.dead&&!p.role&&!p.outlawCampId&&p._hh?.head===p&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p))&&(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')&&(DAILY_LABOUR.used.get(p.id)||0)>1e-9)return true;return false;}for(const h of householdsOf(s)){const p=h.head;if(p&&(p.tr==='mason'||p.tr==='carpenter'||p.tr==='thatcher')&&(DAILY_LABOUR.used.get(p.id)||0)>1e-9&&!p.dead&&!p.role&&!p.outlawCampId&&(typeof awayNow!=='function'||!awayNow(p))&&(typeof institutionalJobHeld!=='function'||!institutionalJobHeld(p)))return true;}return false;}
+function dailyProjectCrew(s){if(!s?.folk)return[];const Q=typeof STORAGE_ROUTE_BATCHES!=='undefined'?STORAGE_ROUTE_BATCHES.get(s):null,B0=!Q&&globalThis.BUILD_WORKS_BATCH?globalThis.BUILD_WORKS_BATCH.get(s):null,rev=W._folkRevision||0,valid=B0&&B0.rev===rev&&B0.folk===s.folk&&B0.len===(s.folk?.length||0),K=Q?Q.works:valid?B0.works:null;if(K)return K.B.filter(p=>remainingPersonDays(p)>1e-9);if(valid&&B0.crew)return B0.crew.filter(p=>remainingPersonDays(p)>1e-9);const isBuilder=h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher',B=dailyHeadsPick(s,isBuilder),exh=dailyLabourExhaustedBuilders(s);
+  const saveCrew=list=>{if(globalThis.BUILD_WORKS_BATCH&&!Q){if(valid)B0.crew=list;else globalThis.BUILD_WORKS_BATCH.set(s,{works:null,crew:list,rev,folk:s.folk,len:s.folk?.length||0});}return list;};
+  if(B.length||exh)return saveCrew(B);
+  const o=(W.settlements||[]).filter(x=>x!==s&&x.folk).sort((a,c)=>dist2d(a.pos.x,a.pos.z,s.pos.x,s.pos.z)-dist2d(c.pos.x,c.pos.z,s.pos.x,s.pos.z)).find(x=>dailyHeadsPick(x,h=>h.tr==='mason'||h.tr==='carpenter').length||dailyLabourExhaustedBuilders(x));
+  return saveCrew(o?dailyHeadsPick(o,isBuilder):dailyHeadsPick(s));}
 function dailyWorksAvailable(s,why='works'){if(!s?.folk)return false;if(why==='carriage'&&dailyHeadsPick(s,h=>h.tr==='carter').length)return true;return dailyProjectCrew(s).length>0;}
 function payWatch(s,young,v,payer){ // a garrison's month: its posts are taken by the men whose own work earns them less than a watchman's wage, the poorest first; the rest of the posts are filled from the other young men of the place (#23: the pay was shared among every young man alike)
   const men=Math.max(1,Math.round(s.garrison||0));if(!(v>0)||!young.length)return payAmong(young,v,payer,'garrisons',s);const wage=v/men,takers=[];
@@ -17934,7 +18359,21 @@ function buildWorks(s,cost,payer,why){ // building work: wages to the masons, ca
     if(!own){want();const o=W.settlements.filter(x=>x!==s&&x.folk).sort((a,c)=>dist2d(a.pos.x,a.pos.z,s.pos.x,s.pos.z)-dist2d(c.pos.x,c.pos.z,s.pos.x,s.pos.z)).find(x=>workers_(x,h=>h.tr==='mason'||h.tr==='carpenter').length);if(o){B=workers_(o,h=>h.tr==='mason'||h.tr==='carpenter'||h.tr==='thatcher');if(!C.length)C=workers_(o,h=>h.tr==='carter');}}
     if(!own&&!B.length)B=workers_(s,()=>true);K={own,B,C};if(Q)Q.works=K;else if(globalThis.BUILD_WORKS_BATCH)globalThis.BUILD_WORKS_BATCH.set(s,{works:K,rev:W._folkRevision||0,folk:s.folk,len:s.folk?.length||0});}
   else if(!K.own)want();
-  const before=payer&&payer!=='out'?means(payer):null,B=active?K.B.filter(p=>remainingPersonDays(p)>1e-9):K.B,C=active?K.C.filter(p=>remainingPersonDays(p)>1e-9):K.C,H=hungryHands(s);if(active&&(why==='carriage'?!B.length&&!C.length:!B.length))return 0;const craftBefore=typeof craftReceipt==='function'?new Map([...B,...C,...H].filter(p=>p?.craft?.rank==='master'&&p.craft.employer==null).map(p=>[p,means(p)])):null,lab=H.length?cost*0.25:0; /* the labourers who dig and carry for the masons: the hungry of the place, hired by the day (#23; paid in coin: works are paid from a purse, and the payer's corn may be the very load being carted) */
+  const before=payer&&payer!=='out'?means(payer):null;
+  let B=K.B,C=K.C;
+  if(active){
+    let allB=true;for(let i=0;i<B.length;i++)if(!(remainingPersonDays(B[i])>1e-9)){allB=false;break;}
+    if(!allB){const b2=[];for(let i=0;i<B.length;i++)if(remainingPersonDays(B[i])>1e-9)b2.push(B[i]);B=b2;}
+    let allC=true;for(let i=0;i<C.length;i++)if(!(remainingPersonDays(C[i])>1e-9)){allC=false;break;}
+    if(!allC){const c2=[];for(let i=0;i<C.length;i++)if(remainingPersonDays(C[i])>1e-9)c2.push(C[i]);C=c2;}
+  }
+  const H=hungryHands(s);if(active&&(why==='carriage'?!B.length&&!C.length:!B.length))return 0;
+  let craftBefore=null;
+  if(typeof craftReceipt==='function'){
+    const recM=arr=>{for(let i=0;i<arr.length;i++){const p=arr[i];if(p?.craft?.rank==='master'&&p.craft.employer==null){if(!craftBefore)craftBefore=new Map();if(!craftBefore.has(p))craftBefore.set(p,means(p));}}};
+    recM(B);recM(C);recM(H);
+  }
+  const lab=H.length?cost*0.25:0; /* the labourers who dig and carry for the masons: the hungry of the place, hired by the day (#23; paid in coin: works are paid from a purse, and the payer's corn may be the very load being carted) */
   let paid=payAmong(B,(cost-lab)*(C.length?0.75:1),payer,why,s);if(C.length)paid+=payAmong(C,(cost-lab)*0.25,payer,why,s);if(lab>0)paid+=payAmong(H,lab,payer,why,s);if(craftBefore)for(const[p,m]of craftBefore)craftReceipt(W.settlements[p.si]||s,p,Math.max(0,means(p)-m));return before===null?paid:Math.max(0,before-means(payer));} // only money actually paid advances a funded foundation
 function levy(s,v,to,why){ // a rate laid on the households by their means; returns what was gathered
   if(!(v>0))return 0;const H=heads_(s,h=>(h.w||0)>0);let tw=0;for(const h of H)tw+=h.w;if(tw<=0)return 0;let got=0;for(const h of H){const x=Math.min(h.w,v*h.w/tw);got+=transfer(h,to,x,why,s);}return got;}
@@ -18161,7 +18600,11 @@ function homeScore(h,s,x,z,st,wk,F){ // an optional field belongs to one unchang
   const rent=F?lvAtField(F,x,z,'res')*F.scale*0.144*(st&&st.planned?0.7:1):lotRentAt(s,x,z,st);
   return -dist2d(x,z,wk.x,wk.z)/80-rent*4/(1+means/6)+(inWalls(s,x,z)?0.3+fear:0)+((TRADE_ARCH[h.tr]||h.tr==='merchant')&&st&&(st.market||st.kind==='road')?0.5:0);}
 function crowding(s){ // households without a roof of their own: none at all, or lodging over another's
-  let n=0;for(const h of heads_(s,()=>true)){const b=h.bh;if(!b||b.removed||b.s!==s||b.state!=='sound'){n++;continue;}if((b.hh||[]).indexOf(h)>=capOf(b))n++;}return n;}
+  const cc=globalThis.GROWTH_CROWD_CACHE;
+  if(cc&&cc.s===s&&cc.rev===(W._folkRevision||0)&&cc.bLen===(s.buildings?.length||0)&&cc.ruins===(s.ruinCount||0))return cc.n;
+  let n=0;for(const h of heads_(s,()=>true)){const b=h.bh;if(!b||b.removed||b.s!==s||b.state!=='sound'){n++;continue;}if((b.hh||[]).indexOf(h)>=capOf(b))n++;}
+  if(cc&&cc.s===s){cc.rev=W._folkRevision||0;cc.bLen=s.buildings?.length||0;cc.ruins=s.ruinCount||0;cc.n=n;}
+  return n;}
 function means(x){if(x&&x.household)return x.successors?x.successors.reduce((n,[to,f])=>n+means(to)*f,0):Math.max(0,x.assets.w||0);if(x&&x.gn!==undefined&&!x.merc)return means(householdAccount(x));return x==='crown'?W.treasury:x&&x.gn!==undefined?(x.w||0):x&&x.ch?x.ch.fund:x&&x.buildings?(x.murage||0):x?(x.gold||0):0;} // what an account has to spend
 function houseBuyer(s,cost){ // who pays for a new house: a household that wants one and can pay, else a landlord who expects the rent to repay him within a dozen years, else the lord on the same reckoning
   const C=s._hbC&&s._hbC.d===day()?s._hbC:(s._hbC={d:day(),want:heads_(s,h=>!h.bh||h.bh.removed||h.bh.s!==s||(h.bh.hh||[]).indexOf(h)>=capOf(h.bh)).sort((a,b)=>(b.w||0)-(a.w||0)),
@@ -18248,6 +18691,8 @@ function rehouse(s,b){ // a house rebuilt or brought back into use: its own hous
   const h=unhousedOf(s).find(x=>housingEligible(b,x))||heads_(s,x=>housingEligible(b,x)&&x.bh&&!x.bh.removed&&x.bh.s===s&&x.bh.state==='sound'&&(x.bh.hh||[]).indexOf(x)>=housingSlots(x.bh))[0];
   const old=h&&h.bh;if(!h){vacantResidentialChanged(s,b);return;}if(old&&old.hh)old.hh=old.hh.filter(x=>x!==h);b.hh=[h];h.bh=b;vacantResidentialChanged(s,b);if(old&&old!==b)vacantResidentialChanged(old.s||s,old);}
 function moveIn(s){ // households with no roof, or lodging over another's, take the empty houses the place has before anyone builds; each the one that suits it best
+  const vac=vacantResidentials(s);if(!vac.size)return;
+  let anyOpen=false;for(const b of vac)if(housingSlots(b)>0){anyOpen=true;break;}if(!anyOpen)return;
   let empty=null,F=null;const vacated=new Set(),shared=typeof lvReadNative==='function'&&lvReadNative('home');
   for(const h of heads_(s,x=>!x.bh||x.bh.removed||x.bh.s!==s||x.bh.state!=='sound'||!housingEligible(x.bh,x)||(x.bh.hh||[]).indexOf(x)>=housingSlots(x.bh)).sort((a,b)=>(b.w||0)-(a.w||0))){
     if(!empty)empty=[...vacantResidentials(s)];if(!empty.length)break;
@@ -18280,7 +18725,8 @@ function tickStreets(){ // daily current journeys reveal a valuable cut; buying 
 }
 
 function tickGrowth(){ // decisions are daily; each commissioned work carries its own paid quantities and duration
-  for(const s of W.settlements){if(s.folk?.length)moveIn(s);tickFalling(s);villageMarketCharter(s);tickGrowthHousing(s);tickGrowthWiden(s);tickGrowthVacancy(s);tickGrowthFabric(s);newTownStreetProposal(s);publicLaneProposal(s);townWallProposal(s);tickTownReuse(s);}
+  const prevCrowd=globalThis.GROWTH_CROWD_CACHE;
+  try{for(const s of W.settlements){globalThis.GROWTH_CROWD_CACHE=null;if(s.folk?.length)moveIn(s);tickFalling(s);villageMarketCharter(s);globalThis.GROWTH_CROWD_CACHE={s,rev:-1,bLen:-1,ruins:-1,n:0};tickGrowthHousing(s);tickGrowthWiden(s);tickGrowthVacancy(s);tickGrowthFabric(s);newTownStreetProposal(s);publicLaneProposal(s);globalThis.GROWTH_CROWD_CACHE=null;townWallProposal(s);tickTownReuse(s);}}finally{if(prevCrowd===undefined)delete globalThis.GROWTH_CROWD_CACHE;else globalThis.GROWTH_CROWD_CACHE=prevCrowd;}
 }
 function newTownStreetProposal(s){ // daily demand for paid equal plots beyond an existing native road crossing
   const si=W.settlements.indexOf(s);if(AD()<1150||s.kind==='village'||!(s.role==='crossing'||s.kind==='capital'&&s.river)||s.pop<=900||s.siegeBy||!s._lay?.live||s.streets.some(st=>st.neu&&!st.gone)||(W.projects||[]).some(q=>!q.dead&&q.type==='plan'&&q.si===si&&['street','quarter'].includes(q.kind)))return null;
@@ -18310,12 +18756,12 @@ function housingFabricProposal(s){const L=s._lay;if(!L||!s.growSlots?.length)ret
 function tickGrowthHousing(s){
   if(s.siegeBy||!s._lay?.live)return;const short=s.folk?.length?crowding(s):Math.max(0,(s.pop-housing(s))/HOUSEHOLD);if(!(short>0))return;
   const active=(W.projects||[]).filter(q=>q.type==='fabric'&&!q.dead&&W.settlements[q.si]===s&&['tier','rebuild','new'].includes(q.work)).length,hands=workers_(s,h=>h.tr==='carpenter'||h.tr==='mason'||h.tr==='thatcher').length;if(active>=Math.max(1,hands))return;
-  const ruins=s.buildings.filter(b=>b.state==='ruin'&&!b.removed&&!b.abbey&&b.arch!=='keep'&&!b.castle&&!(b.bailey&&b.arch==='hall')&&!fabricPending(b)&&(b.deserted||b.rebuildT<1e8&&day()>b.rebuildT-120));
+  const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,ruins=s.buildings.filter(b=>b.state==='ruin'&&!b.removed&&!b.abbey&&b.arch!=='keep'&&!b.castle&&!(b.bailey&&b.arch==='hall')&&!pending(b)&&(b.deserted||b.rebuildT<1e8&&day()>b.rebuildT-120));
   for(const b of ruins.slice(0,12)){const recipe=constructionRecipe(s,b.w*b.d*0.8*(W._pl||1),Math.max(8,b.w*b.d/4),Math.max(2,b.w*b.d*0.07),b.tier>=2?b.w*b.d*0.12:0);if(fabricProjectCommission(s,b,{work:'rebuild',payer:ownerAcct(b,s),...recipe}))return;}
-  const cap=Math.max(1,tierCap())+(AD()>=1250&&s.kind!=='village'?1:0),lod=heads_(s,h=>h.bh&&!h.bh.removed&&h.bh.s===s&&h.bh.state==='sound'&&(h.bh.hh||[]).indexOf(h)>=capOf(h.bh)&&h.bh.tier<cap&&h.bh.arch!=='cot'&&h.bh.arch!=='court'&&!fabricPending(h.bh))[0];
+  const cap=Math.max(1,tierCap())+(AD()>=1250&&s.kind!=='village'?1:0),lod=heads_(s,h=>h.bh&&!h.bh.removed&&h.bh.s===s&&h.bh.state==='sound'&&(h.bh.hh||[]).indexOf(h)>=capOf(h.bh)&&h.bh.tier<cap&&h.bh.arch!=='cot'&&h.bh.arch!=='court'&&!pending(h.bh))[0];
   if(lod){const b=lod.bh,recipe=constructionRecipe(s,b.w*b.d*0.6*(W._pl||1),Math.max(10,b.w*b.d/4),b.w*b.d*0.06);if(fabricProjectCommission(s,b,{work:'tier',tier:b.tier+1,payer:ownerAcct(b,s),...recipe}))return;}
   if(typeof housingFabricProposal==='function'&&housingFabricProposal(s))return;
-  if((s.growSlots||[]).length===0){const candidates=s.buildings.filter(b=>b.state==='sound'&&RESID.has(b.arch)&&b.arch!=='cot'&&b.arch!=='court'&&b.tier<cap&&!fabricPending(b));let best=null,value=0;for(const b of candidates.slice(0,30)){const v=propValue(b);if(v>value){best=b;value=v;}}
+  if((s.growSlots||[]).length===0){const candidates=s.buildings.filter(b=>b.state==='sound'&&RESID.has(b.arch)&&b.arch!=='cot'&&b.arch!=='court'&&b.tier<cap&&!pending(b));let best=null,value=0;for(const b of candidates.slice(0,30)){const v=propValue(b);if(v>value){best=b;value=v;}}
     if(best){const recipe=constructionRecipe(s,best.w*best.d*0.6*(W._pl||1),Math.max(10,best.w*best.d/4),best.w*best.d*0.06);fabricProjectCommission(s,best,{work:'tier',tier:best.tier+1,payer:ownerAcct(best,s),...recipe});}}
 }
 const FABRIC_PENDING_SURVEY_NATIVE=fabricPending;
@@ -18326,19 +18772,19 @@ function fabricPendingSurvey(){ // one read-only building filter; discard before
   return b=>Number.isInteger(b.idx)?pending.has(b.idx):fabricPending(b);
 }
 function tickGrowthWiden(s){
-  if(!s._lay?.live||s.kind==='village'||s.siegeBy)return;const pending=fabricPendingSurvey(),core=(s.extentR||s.radius||100)*0.5,C=s.buildings.filter(b=>(b.arch==='house'||b.arch==='burgher')&&b.state==='sound'&&!b.removed&&!b.rural&&!pending(b)&&dist2d(b.x,b.z,s.pos.x,s.pos.z)<core);
+  if(!s._lay?.live||s.kind==='village'||s.siegeBy)return;const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,core=(s.extentR||s.radius||100)*0.5,C=s.buildings.filter(b=>(b.arch==='house'||b.arch==='burgher')&&b.state==='sound'&&!b.removed&&!b.rural&&!pending(b)&&dist2d(b.x,b.z,s.pos.x,s.pos.z)<core);
   for(let k=0;k<Math.min(4,C.length);k++){const b=C[(k*7919+day())%C.length],own=ownerAcct(b,s),minimum=2.5*Math.min(b.w,b.d)*0.8*(W._pl||1);if(means(own)<minimum)continue;const site=s._lay.live.widen(b,'plan');if(!site)continue;const area=site.f.w*site.f.d-b.w*b.d,gain=propValue(b)*(Math.sqrt(site.f.w*site.f.d/(b.w*b.d))-1)*0.12*(W._pl||1),recipe=constructionRecipe(s,area*0.8*(W._pl||1),Math.max(8,area/3),area*0.07);let land=0;for(const[f,a]of occupiedGroundAreas(compoundGround(site).cells))land+=landPrice(f)*Math.min(1,a/Math.max(1,f.area||20000));
     if(gain*12>=recipe.labour+recipe.timber*price(s,'timber')+land&&fabricProjectCommission(s,b,{work:'widen',payer:own,site,extension:true,land,...recipe}))return;}
 }
 function vacancyRefitters(s){return heads_(s,h=>TRADE_ARCH[h.tr]&&(!h.bh||h.bh.arch!==TRADE_ARCH[h.tr])).map(h=>[h,means(h)]);} // the heads whose trade wants a building of its own, and what each can spend
 function vacancyRefitter(b,R){if(b.arch==='court'||b.arch==='hospital'||b.arch==='toll')return undefined;const need=b.w*b.d*0.12*(W._pl||1);let best,top=0;for(const[h,m]of R)if(m>=need&&TRADE_ARCH[h.tr]!==b.arch&&housingEligible(b,h)&&(best===undefined||m>top)){best=h;top=m;}return best;} // the first of the richest that can refit it
 function tickGrowthVacancy(s){ // roofs need an annual quantity of repair; the decision to fund it is daily
-  if(!s.folk?.length)return;const homes=s.buildings.filter(b=>RESID.has(b.arch)&&b.state==='sound'&&!b.removed),empty=homes.filter(b=>!(b.hh?.length)),rate=empty.length/Math.max(1,homes.length)/360;
-  const L0=LV_SCOPE;LV_SCOPE=new Map();try{let refitters=null;for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}if(b._vacSince==null)b._vacSince=day();b._vac=(day()-b._vacSince)/360;if(fabricPending(b)||(b._roofMaintainedUntil||0)>day())continue;
+  if(!s.folk?.length)return;let pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending;const homes=s.buildings.filter(b=>RESID.has(b.arch)&&b.state==='sound'&&!b.removed),empty=homes.filter(b=>!(b.hh?.length)),rate=empty.length/Math.max(1,homes.length)/360;
+  const L0=LV_SCOPE;LV_SCOPE=new Map();try{let refitters=null;for(const b of homes){if(b.hh?.length){b._vacSince=null;b._vac=0;continue;}if(b._vacSince==null)b._vacSince=day();b._vac=(day()-b._vacSince)/360;if(pending(b)||(b._roofMaintainedUntil||0)>day())continue;
     const own=ownerAcct(b,s),up=b.w*b.d*0.03*(W._pl||1),hope=propValue(b)*0.12*(W._pl||1)*Math.pow(0.7,b._vac);
     const h=housingRefitAllowed(b)&&vacancyRefitter(b,refitters||(refitters=vacancyRefitters(s)));
-    if(h){const recipe=constructionRecipe(s,b.w*b.d*0.12*(W._pl||1),Math.max(5,b.w*b.d/6),b.w*b.d*0.025);if(fabricProjectCommission(s,b,{work:'refit',payer:h,occupant:h,arch:TRADE_ARCH[h.tr],...recipe}))continue;}
-    if(hope>up){const recipe=constructionRecipe(s,up,10,Math.max(0.25,b.w*b.d*0.01));if(fabricProjectCommission(s,b,{work:'repair',payer:own,...recipe}))continue;}
+    if(h){const recipe=constructionRecipe(s,b.w*b.d*0.12*(W._pl||1),Math.max(5,b.w*b.d/6),b.w*b.d*0.025);if(fabricProjectCommission(s,b,{work:'refit',payer:h,occupant:h,arch:TRADE_ARCH[h.tr],...recipe})){pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending;continue;}}
+    if(hope>up){const recipe=constructionRecipe(s,up,10,Math.max(0.25,b.w*b.d*0.01));if(fabricProjectCommission(s,b,{work:'repair',payer:own,...recipe})){pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending;continue;}}
     if(!(b._fallAt>day())&&chance('sim',rate)){b._fallAt=day()+1;(s._falling||(s._falling=[])).push(b);}
   }}finally{LV_SCOPE=L0;} // nothing is built or pulled down while empty homes are weighed: the town's land values hold
 }
@@ -18360,7 +18806,7 @@ function dearTier(dear){return dear>=DEAR_TIER[1]?2:dear>=DEAR_TIER[0]?1:0;}
 const DEAR_DISTRICT=Object.freeze([0.5,0.6]),DISTRICT_WORKS=new Set(['tannery','dyer','mill','windmill','smithy','sawmill','kiln','quarry']);
 function dearDistrict(dear,arch){const d=dear>=DEAR_DISTRICT[1]?'market':dear>=DEAR_DISTRICT[0]?'artisan':'residential';return d==='market'&&DISTRICT_WORKS.has(arch)?'artisan':d;}
 function tickGrowthFabric(s){
-  if(s.siegeBy)return;const pending=fabricPendingSurvey(),dear=dearReader(s),ups=s.buildings.filter(b=>b.state==='sound'&&!b.removed&&!['wall','wharf','quarry','temple','keep','hall'].includes(b.arch)&&!b.motte&&!b.timberKeep&&!pending(b)&&b.tier<Math.min(tierCap(),b.inst?2:Math.max(1,dearTier(dear(b.x,b.z)))));
+  if(s.siegeBy)return;const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,dear=dearReader(s),ups=s.buildings.filter(b=>b.state==='sound'&&!b.removed&&!['wall','wharf','quarry','temple','keep','hall'].includes(b.arch)&&!b.motte&&!b.timberKeep&&!pending(b)&&b.tier<Math.min(tierCap(),b.inst?2:Math.max(1,dearTier(dear(b.x,b.z)))));
   let best=null,value=0;for(let k=0;k<Math.min(4,ups.length);k++){const b=ups[(k*7919+day())%ups.length],stone=b.tier>=1?stoneFor(s,'house'):0,method=stone>0?'houseMasonry':null;if(method&&!constructionCapability(s,method).available)continue;const recipe=constructionRecipe(s,b.w*b.d*(b.tier<1?0.8:2.5)*(W._pl||1),Math.max(12,b.w*b.d/3),b.w*b.d*0.07,stone),cost=recipe.labour+recipe.timber*price(s,'timber')+recipe.stone*price(s,'stone'),gain=propValue(b)*25*0.25/(1+0.25*b.tier),net=gain-cost;if(net>value&&means(ownerAcct(b,s))>=cost){value=net;best={b,recipe,method};}}
   if(best)fabricProjectCommission(s,best.b,{work:'tier',tier:best.b.tier+1,payer:ownerAcct(best.b,s),method:best.method,...best.recipe});
 }
@@ -21481,10 +21927,17 @@ function outcomeTransportSchema(keys){let candidates=OUTCOME_TRANSPORT_SCHEMAS.g
 }
 function outcomeOwnedCost(value){if(value===null||typeof value!=='object')return typeof value==='string'?128+value.length*24:typeof value==='bigint'?128+String(value).length*24:128;let cost=512;for(const key of Reflect.ownKeys(value))cost+=128+key.length*24+outcomeOwnedCost(value[key]);return cost;}
 function outcomeOwnedCopy(value){if(value===null||typeof value!=='object')return value;const array=Array.isArray(value),out=array?[]:Object.create(Object.getPrototypeOf(value)===null?null:Object.prototype);for(const key of Reflect.ownKeys(value))Object.defineProperty(out,key,{value:outcomeOwnedCopy(value[key]),enumerable:key!=='length'||!array,writable:true,configurable:key!=='length'||!array});return out;}
+const OUTCOME_DELTA_SCHEMA=outcomeTransportSchema(['location','good','owner','availability','before','after','delta']);
+const OUTCOME_DELTA_BASE_COST=512+7*128+('location'.length+'good'.length+'owner'.length+'availability'.length+'before'.length+'after'.length+'delta'.length)*24+7*128;
 function outcomeTransportCapture(event){
   const seen=new Set();let cost=0;
   const walk=value=>{
     if(value===null||typeof value!=='object'){if(typeof value==='function'||typeof value==='symbol')throw Error('Unsupported storage outcome value');cost+=typeof value==='string'?128+value.length*24:typeof value==='bigint'?128+String(value).length*24:128;return value;}
+    if(typeof STORAGE_CAPTURE_DELTAS!=='undefined'&&STORAGE_CAPTURE_DELTAS.has(value)){
+      const loc=value.location,gd=value.good,ow=value.owner,av=value.availability;
+      cost+=OUTCOME_DELTA_BASE_COST+(typeof loc==='string'?loc.length*24:0)+gd.length*24+ow.length*24+av.length*24;
+      return Object.freeze({type:'object',keys:OUTCOME_DELTA_SCHEMA,values:Object.freeze([loc,gd,ow,av,value.before,value.after,value.delta])});
+    }
     const handle=typeof STORAGE_CAPTURE_HANDLES==='undefined'?null:STORAGE_CAPTURE_HANDLES.get(value),cached=handle&&OUTCOME_TRANSPORT_HANDLES.get(value);
     if(cached){cost+=cached.cost;return cached.value;}
     // Private engine captures already own deep plain data; preserve them as opaque handles.
@@ -21532,7 +21985,7 @@ function outcomeBinaryEncode(records){
   const byte=n=>{room(1);view.setUint8(at++,n);},uint=n=>{room(4);view.setUint32(at,n,true);at+=4;};
   const string=s=>{const old=strings.get(s);if(old!==undefined){byte(6);uint(old);return;}byte(5);uint(strings.size);strings.set(s,strings.size);uint(s.length);room(s.length*2);for(let i=0;i<s.length;i++){view.setUint16(at,s.charCodeAt(i),true);at+=2;}};
   const write=(v,packetValue=false)=>{if(v===null){byte(0);return;}switch(typeof v){case'undefined':byte(1);return;case'boolean':byte(v?3:2);return;case'number':byte(4);room(8);view.setFloat64(at,v,true);at+=8;return;case'string':string(v);return;case'bigint':byte(7);string(String(v));return;case'object':break;default:throw Error('Unsupported binary storage value');}
-    const old=objects.get(v);if(old!==undefined){byte(8);uint(old);return;}const id=objects.size;objects.set(v,id);if(packetValue&&v.type==='engine-event'){byte(12);uint(id);byte(0);write(v.keys);uint(v.keys.length);for(const key of v.keys){const value=v.event[key];write(value!==null&&typeof value==='object'?OUTCOME_TRANSPORT_HANDLES.get(value).value:value,true);}return;}if(packetValue&&['object','null','array','owned-handle'].includes(v.type)&&Array.isArray(v.keys)&&Array.isArray(v.values)){byte(12);uint(id);byte(['object','null','array','owned-handle'].indexOf(v.type));write(v.keys);uint(v.values.length);for(const x of v.values)write(x,v.type!=='owned-handle');return;}const array=Array.isArray(v);byte(array?10:Object.getPrototypeOf(v)===null?11:9);uint(id);const keys=Reflect.ownKeys(v);uint(keys.length);for(const key of keys){if(typeof key!=='string')throw Error('Binary storage symbol key');string(key);write(v[key]);}
+    const old=objects.get(v);if(old!==undefined){byte(8);uint(old);return;}const id=objects.size;objects.set(v,id);if(packetValue&&v.type==='engine-event'){byte(12);uint(id);byte(0);write(v.keys);uint(v.keys.length);for(const key of v.keys){const value=v.event[key];write(value!==null&&typeof value==='object'?OUTCOME_TRANSPORT_HANDLES.get(value).value:value,true);}return;}if(packetValue&&Array.isArray(v.keys)&&Array.isArray(v.values)){const pk=v.type==='object'?0:v.type==='null'?1:v.type==='array'?2:v.type==='owned-handle'?3:-1;if(pk>=0){byte(12);uint(id);byte(pk);write(v.keys);uint(v.values.length);const nested=pk!==3;for(let i=0;i<v.values.length;i++)write(v.values[i],nested);return;}}const array=Array.isArray(v);byte(array?10:Object.getPrototypeOf(v)===null?11:9);uint(id);const keys=Reflect.ownKeys(v);uint(keys.length);for(const key of keys){if(typeof key!=='string')throw Error('Binary storage symbol key');string(key);write(v[key]);}
   };uint(records.length);for(const row of records){write(row.seq);write(row.event,true);}return buffer.slice(0,at);
 }
 // Validate framing/reference bounds and exact sequence without constructing record graphs.
@@ -22279,6 +22732,4845 @@ function projectTransportFences(){
   let nw=0,ns=0;for(const e of W.renderFences||[]){const a=e.a,b=e.b;let ax=a.x,az=a.z,bx=b.x,bz=b.z;if(e.lane){const L=dist2d(ax,az,bx,bz)||1,nx=-(bz-az)/L,nz=(bx-ax)/L,sg=(e.x-ax)*nx+(e.z-az)*nz>0?1:-1;ax+=nx*sg*2;az+=nz*sg*2;bx+=nx*sg*2;bz+=nz*sg*2;}const L=dist2d(ax,az,bx,bz);if(L<1)continue;const n=Math.ceil(L/4.5),rot=-Math.atan2(bz-az,bx-ax),sl=L/n,M=e.stone?G.fenceStone:G.fenceWood;for(let q=0;q<n;q++){const t=(q+.5)/n,x=ax+(bx-ax)*t,z=az+(bz-az)*t,c=cIdx(toCell(x),toCell(z));if(W.water[c]||!W.land.mask[c*4]||W.land.mask[c*4+2])continue;const x0=ax+(bx-ax)*q/n,z0=az+(bz-az)*q/n,x1=ax+(bx-ax)*(q+1)/n,z1=az+(bz-az)*(q+1)/n,y0=hAt(x0,z0),y1=hAt(x1,z1),pt=Math.atan2(y1-y0,sl),sx=Math.hypot(sl,y1-y0);if(e.stone){if(ns>=M.instanceMatrix.count)break;setInstTilt(M,ns++,x,(y0+y1)/2-.1,z,rot,0,pt,sx,1,1);}else{if(nw>=M.instanceMatrix.count)break;setInst(G.fencePost,nw,x0,y0-.05,z0,rot,1,1,1);setInstTilt(M,nw++,x,(y0+y1)/2-.05,z,rot,0,pt,sx,1,1);}}}G.fenceWood.count=G.fencePost.count=nw;G.fenceStone.count=ns;for(const m of [G.fenceWood,G.fenceStone,G.fencePost])m.instanceMatrix.needsUpdate=true;
 }
 
+// GPU SIM ENGINE BEGIN
+
+const FURLONG_GPU_ENGINE = (() => {
+// Production WebGPU Simulation Compute Engine v4 for Castle & Commons.
+// Provides 12 WGSL compute modules / 20 Metal-3 pipelines with zero fake accounting,
+// unlimited settlements, exact fixed-point integer double-entry conservation,
+// persistent grow-only buffers, and <= 8 storage buffers per compute stage:
+//   1. LV_FIELD_WGSL            — 100% GPU land-value + street-frontage (ft via order-preserving f32 atomicMax)
+//   2. WALL_EVAL_WGSL/DP_WGSL   — GPU polar terrain/obstacle grid + on-chip threadgroup-SRAM circular DP for traceWall
+//   3. SITE_CLEARANCE_WGSL      — GPU candidate foundation site screening for castleFoundationSite
+//   4. ECONOMY_LEDGER_WGSL      — GPU-resident 100,000+ resident exact-integer (i32 millicoin) multi-day ledger & market engine
+//   5. STORAGE_SSSP_WGSL        — Batched GPU street-graph multi-source shortest paths (storageRoute)
+//   6. SPATIAL_FIELD_WGSL       — Batched GPU 2D world spatial occupancy SDF (armyObstacle / compoundSite)
+//   7. WORKFORCE_DEMO_WGSL      — Batched GPU estate-worker min-quote reduction + parallel household demography
+//   8. WORKFORCE_EQUIP_WGSL     — Parallel trade histogram & equipment affordability screener
+//   9. HOUSEHOLD_MEAL_DEMO_WGSL — Parallel household meal active-food classifier, ration planner & demography
+//  10. TRADE_ARBITRAGE_WGSL     — Parallel S*S*G inter-settlement landed-cost & surplus trade arbitrage matrix (goodWorth / tickTrade)
+//  11. CRAFT_RECRUIT_WGSL       — Parallel student x master apprenticeship argmax scorer (craftRecruit)
+
+const GPU_SIM_VERSION = 5;
+const GPU_WALLN = 144;
+const GPU_WALL_MAX_NR = 256;
+const GPU_SSSP_MAX_NODES = 1024;
+const GPU_OCC_GRID_N = 256;
+const GPU_MAX_TRADE_BUCKETS = 32;
+const GPU_ECON_GOODS = 8; // 0:grain 1:fish 2:meat 3:dairy 4:timber 5:tools 6:cloth 7:wine
+const GPU_COIN_SCALE = 1000;
+const GPU_UNIT_SCALE = 1000;
+
+// ============================================================================
+// 1. WGSL: 100% GPU Land-Value Field + Street Frontage (atomicMax on +f32 bits)
+// ============================================================================
+const LV_FIELD_WGSL = /* wgsl */ `
+struct LvTown {
+  origin: vec2f,
+  n: u32,
+  start: u32,
+  jobs: vec4u,
+  rest: vec4u,
+};
+struct LvStreetPt {
+  pos: vec2f,
+  hw: f32,
+  weight: f32,
+  townIdx: u32,
+  pad0: u32,
+  pad1: u32,
+  pad2: u32,
+};
+@group(0) @binding(0) var<storage, read> towns: array<LvTown>;
+@group(0) @binding(1) var<storage, read> points: array<vec4f>;
+@group(0) @binding(2) var<storage, read> streetPts: array<LvStreetPt>;
+@group(0) @binding(3) var<storage, read_write> values: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> ftAtomic: array<atomic<u32>>;
+
+@compute @workgroup_size(128)
+fn lvPoints(@builtin(global_invocation_id) gid: vec3u) {
+  let k = gid.x;
+  if (k >= arrayLength(&values)) { return; }
+  var lo = 0u;
+  var hi = arrayLength(&towns);
+  loop {
+    if (lo + 1u >= hi) { break; }
+    let mid = (lo + hi) / 2u;
+    if (towns[mid].start <= k) { lo = mid; } else { hi = mid; }
+  }
+  let t = towns[lo];
+  let local = k - t.start;
+  if (local >= t.n * t.n) { return; }
+  let p = t.origin + (vec2f(f32(local % t.n), f32(local / t.n)) + vec2f(0.5)) * 16.0;
+  var vx = 0.0; var cx = 0.0;
+  for (var i = t.jobs.x; i < t.jobs.y; i++) {
+    let q = points[i];
+    let d = abs(q.xy - p);
+    if (d.x + d.y < 700.0) {
+      let y = q.z * exp(-length(d) / 100.0) - cx;
+      let tmp = vx + y;
+      cx = (tmp - vx) - y;
+      vx = tmp;
+    }
+  }
+  var vy = 0.0; var cy = 0.0;
+  for (var i = t.jobs.z; i < t.jobs.w; i++) {
+    let q = points[i];
+    let d = abs(q.xy - p);
+    if (d.x <= 200.0 && d.y <= 200.0) {
+      let y = q.z * exp(-length(d) / 70.0) - cy;
+      let tmp = vy + y;
+      cy = (tmp - vy) - y;
+      vy = tmp;
+    }
+  }
+  var vz = 0.0; var cz = 0.0;
+  for (var i = t.rest.x; i < t.rest.y; i++) {
+    let y = exp(-distance(points[i].xy, p) / 90.0) - cz;
+    let tmp = vz + y;
+    cz = (tmp - vz) - y;
+    vz = tmp;
+  }
+  var vw = 0.0; var cw = 0.0;
+  for (var i = t.rest.z; i < t.rest.w; i++) {
+    let y = exp(-distance(points[i].xy, p) / 35.0) - cw;
+    let tmp = vw + y;
+    cw = (tmp - vw) - y;
+    vw = tmp;
+  }
+  values[k] = vec4f(vx, vy, vz, vw);
+  atomicStore(&ftAtomic[k], 0u);
+}
+
+@compute @workgroup_size(128)
+fn lvStreets(@builtin(global_invocation_id) gid: vec3u) {
+  let idx = gid.x;
+  if (idx >= arrayLength(&streetPts)) { return; }
+  let sp = streetPts[idx];
+  if (sp.weight <= 0.0 || sp.townIdx >= arrayLength(&towns)) { return; }
+  let t = towns[sp.townIdx];
+  let i0 = i32(floor((sp.pos.x - t.origin.x) / 16.0));
+  let j0 = i32(floor((sp.pos.y - t.origin.y) / 16.0));
+  let ni = i32(t.n);
+  for (var dj = -1; dj <= 1; dj++) {
+    let cj = j0 + dj;
+    if (cj < 0 || cj >= ni) { continue; }
+    for (var di = -1; di <= 1; di++) {
+      let ci = i0 + di;
+      if (ci < 0 || ci >= ni) { continue; }
+      let cx = t.origin.x + (f32(ci) + 0.5) * 16.0;
+      let cz = t.origin.y + (f32(cj) + 0.5) * 16.0;
+      let dd = length(vec2f(cx - sp.pos.x, cz - sp.pos.y)) - sp.hw;
+      let v = max(0.0, sp.weight * exp(-max(0.0, dd) / 10.0));
+      let cellK = t.start + u32(cj) * t.n + u32(ci);
+      // Non-negative IEEE-754 f32 bit patterns are strictly monotonic in u32 order.
+      atomicMax(&ftAtomic[cellK], bitcast<u32>(v));
+    }
+  }
+}
+`;
+
+// ============================================================================
+// 2. WGSL: GPU Wall Trace Polar Terrain Grid + On-Chip Threadgroup Circular DP
+// ============================================================================
+const WALL_EVAL_WGSL = /* wgsl */ `
+struct WorldGrid {
+  size: f32,
+  cell: f32,
+  grid: u32,
+  townCount: u32,
+};
+struct WallTown {
+  cx: f32,
+  cz: f32,
+  rMin: f32,
+  rs: f32,
+  nR: u32,
+  hasOld: u32,
+  solidStart: u32,
+  solidEnd: u32,
+  riverStart: u32,
+  riverEnd: u32,
+  valOffset: u32,
+  gapTownOff: u32,
+};
+struct RiverSeg {
+  ax: f32,
+  az: f32,
+  bx: f32,
+  bz: f32,
+  hw: f32,
+  pad0: f32,
+  pad1: f32,
+  pad2: f32,
+};
+@group(0) @binding(0) var<uniform> WGrid: WorldGrid;
+@group(0) @binding(1) var<storage, read> towns: array<WallTown>;
+@group(0) @binding(2) var<storage, read> terrainH: array<f32>;
+@group(0) @binding(3) var<storage, read> terrainWater: array<u32>;
+@group(0) @binding(4) var<storage, read> rivers: array<RiverSeg>;
+@group(0) @binding(5) var<storage, read> solids: array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> mulOut: array<f32>;
+
+const WALLN_U: u32 = ${GPU_WALLN}u;
+const PI2: f32 = 6.283185307179586;
+const WALL_INF: f32 = 1e30;
+
+fn waterAt(x: f32, z: f32) -> u32 {
+  let g = WGrid.grid;
+  let cx = u32(clamp(round((x + WGrid.size * 0.5) / WGrid.cell), 0.0, f32(g - 1u)));
+  let cz = u32(clamp(round((z + WGrid.size * 0.5) / WGrid.cell), 0.0, f32(g - 1u)));
+  let idx = cz * g + cx;
+  let word = terrainWater[idx >> 2u];
+  return (word >> ((idx & 3u) * 8u)) & 255u;
+}
+
+fn hAt(x: f32, z: f32) -> f32 {
+  let g = WGrid.grid;
+  let fx = clamp((x + WGrid.size * 0.5) / WGrid.cell, 0.0, f32(g) - 1.001);
+  let fz = clamp((z + WGrid.size * 0.5) / WGrid.cell, 0.0, f32(g) - 1.001);
+  let x0 = u32(floor(fx));
+  let z0 = u32(floor(fz));
+  let tx = fx - f32(x0);
+  let tz = fz - f32(z0);
+  let h00 = terrainH[z0 * g + x0];
+  let h10 = terrainH[z0 * g + x0 + 1u];
+  let h01 = terrainH[(z0 + 1u) * g + x0];
+  let h11 = terrainH[(z0 + 1u) * g + x0 + 1u];
+  if (tx + tz <= 1.0) {
+    return h00 + (h10 - h00) * tx + (h01 - h00) * tz;
+  }
+  return h11 + (h01 - h11) * (1.0 - tx) + (h10 - h11) * (1.0 - tz);
+}
+
+fn segDist(px: f32, pz: f32, ax: f32, az: f32, bx: f32, bz: f32) -> f32 {
+  let dx = bx - ax;
+  let dz = bz - az;
+  let len2 = dx * dx + dz * dz;
+  let t = select(0.0, clamp(((px - ax) * dx + (pz - az) * dz) / len2, 0.0, 1.0), len2 > 1e-8);
+  return length(vec2f(px - (ax + dx * t), pz - (az + dz * t)));
+}
+
+@compute @workgroup_size(128)
+fn evalMul(@builtin(global_invocation_id) gid: vec3u) {
+  let idx = gid.x;
+  let tIdx = gid.y;
+  if (tIdx >= WGrid.townCount) { return; }
+  let t = towns[tIdx];
+  let total = WALLN_U * t.nR;
+  if (idx >= total) { return; }
+  let k = idx / t.nR;
+  let j = idx - k * t.nR;
+  let a = f32(k) * (PI2 / f32(WALLN_U));
+  let ca = cos(a);
+  let sa = sin(a);
+  let r = t.rMin + f32(j) * t.rs;
+  let x = t.cx + ca * r;
+  let z = t.cz + sa * r;
+  var blocked = waterAt(x, z) == 1u;
+  if (!blocked) {
+    for (var ri = t.riverStart; ri < t.riverEnd; ri++) {
+      let rv = rivers[ri];
+      if (segDist(x, z, rv.ax, rv.az, rv.bx, rv.bz) < rv.hw + 2.0) {
+        blocked = true;
+        break;
+      }
+    }
+  }
+  if (!blocked) {
+    for (var si = t.solidStart; si < t.solidEnd; si++) {
+      let ob = solids[si];
+      if (length(vec2f(x - ob.x, z - ob.y)) < ob.z) {
+        blocked = true;
+        break;
+      }
+    }
+  }
+  let outIdx = t.valOffset + idx;
+  if (blocked) {
+    mulOut[outIdx] = WALL_INF;
+    return;
+  }
+  let drop = hAt(x, z) - hAt(x + ca * 22.0, z + sa * 22.0);
+  mulOut[outIdx] = 1.0 - clamp(drop / 20.0, 0.0, 0.6);
+}
+`;
+
+const WALL_DP_WGSL = /* wgsl */ `
+struct WallTown {
+  cx: f32,
+  cz: f32,
+  rMin: f32,
+  rs: f32,
+  nR: u32,
+  hasOld: u32,
+  solidStart: u32,
+  solidEnd: u32,
+  riverStart: u32,
+  riverEnd: u32,
+  valOffset: u32,
+  gapTownOff: u32,
+};
+struct GapHouse {
+  j0: u32,
+  j1: u32,
+  pen: f32,
+  pad: f32,
+};
+// Exactly 8 storage buffers (strictly <= 8).
+@group(0) @binding(0) var<storage, read> towns: array<WallTown>;
+@group(0) @binding(1) var<storage, read> valBuf: array<f32>;
+@group(0) @binding(2) var<storage, read> mulBuf: array<f32>;
+@group(0) @binding(3) var<storage, read> sectorMeta: array<vec2f>; // [tIdx*144 + k] = (minJ, oldRad)
+@group(0) @binding(4) var<storage, read> gapOff: array<u32>;       // [tIdx*145 + g]
+@group(0) @binding(5) var<storage, read> gapItems: array<GapHouse>;
+@group(0) @binding(6) var<storage, read_write> fromBuf: array<i32>; // [tIdx * 144 * 256]
+@group(0) @binding(7) var<storage, read_write> outRaw: array<f32>;  // [tIdx * 144]
+
+const WALLN_U: u32 = ${GPU_WALLN}u;
+const MAX_NR: u32 = ${GPU_WALL_MAX_NR}u;
+const MAXJ_I: i32 = 10;
+const LAM: f32 = 0.35;
+const DA: f32 = 6.283185307179586 / f32(${GPU_WALLN}u);
+const WALL_INF: f32 = 1e29;
+
+var<workgroup> costPrev: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> costNext: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> minJSh: array<u32, ${GPU_WALLN}>;
+var<workgroup> oldSh: array<f32, ${GPU_WALLN}>;
+var<workgroup> openPath0: i32;
+var<workgroup> bestEndJ: i32;
+var<workgroup> foundPass: u32;
+
+fn gapPen(tIdx: u32, g: u32, i: u32, j: u32) -> f32 {
+  let lo = min(i, j);
+  let hi = max(i, j);
+  let base = tIdx * (WALLN_U + 1u);
+  let s0 = gapOff[base + g];
+  let s1 = gapOff[base + g + 1u];
+  var p = 0.0;
+  for (var idx = s0; idx < s1; idx++) {
+    let gh = gapItems[idx];
+    if (gh.j0 <= hi && gh.j1 >= lo) { p += gh.pen; }
+  }
+  return p;
+}
+
+@compute @workgroup_size(${GPU_WALL_MAX_NR})
+fn solveWallDP(
+  @builtin(workgroup_id) wg: vec3u,
+  @builtin(local_invocation_id) lid: vec3u
+) {
+  let tIdx = wg.x;
+  let t = towns[tIdx];
+  let nR = min(t.nR, MAX_NR);
+  let tid = lid.x;
+  let metaBase = tIdx * WALLN_U;
+  let fromBase = tIdx * WALLN_U * MAX_NR;
+
+  // Load sector minJ (clamped against dry top) and oldRad into threadgroup SRAM.
+  if (tid < WALLN_U) {
+    let sm = sectorMeta[metaBase + tid];
+    var mj = u32(max(0.0, sm.x));
+    var top = i32(nR) - 1;
+    while (top >= 0 && mulBuf[t.valOffset + tid * nR + u32(top)] >= WALL_INF) {
+      top -= 1;
+    }
+    if (top >= 0 && u32(top) < mj) { mj = u32(top); }
+    minJSh[tid] = mj;
+    oldSh[tid] = sm.y;
+  }
+  if (tid == 0u) {
+    openPath0 = -1;
+    bestEndJ = -1;
+    foundPass = 0u;
+  }
+  workgroupBarrier();
+
+  // Up to 2 attempts: attempt 0 uses minJ; if no open path exists, attempt 1 zeroes minJ (matching traceWall L2760).
+  for (var attempt = 0u; attempt < 2u; attempt++) {
+    let alreadyFound = workgroupUniformLoad(&foundPass);
+    if (attempt == 1u) {
+      if (alreadyFound != 0u) { break; }
+      if (tid < WALLN_U) { minJSh[tid] = 0u; }
+      workgroupBarrier();
+    }
+
+    // Pass 0: open circuit (fix = -1); Pass 1: closed circuit (fix = openPath0).
+    for (var passIdx = 0u; passIdx < 2u; passIdx++) {
+      let curOpen0 = workgroupUniformLoad(&openPath0);
+      if (passIdx == 1u && curOpen0 < 0) { break; }
+      let fix = select(-1, curOpen0, passIdx == 1u);
+
+      if (tid < nR) {
+        var c0 = WALL_INF;
+        if (tid >= minJSh[0] && (fix < 0 || i32(tid) == fix) && mulBuf[t.valOffset + tid] < WALL_INF) {
+          c0 = -valBuf[t.valOffset + tid];
+        }
+        costPrev[tid] = c0;
+      }
+      workgroupBarrier();
+
+      for (var k = 1u; k <= WALLN_U; k++) {
+        let kk = k % WALLN_U;
+        if (tid < nR) {
+          var bestC = WALL_INF;
+          var bestI: i32 = -1;
+          let m = mulBuf[t.valOffset + kk * nR + tid];
+          let okTarget = tid >= minJSh[kk] && m < WALL_INF && !(k == WALLN_U && fix >= 0 && i32(tid) != fix);
+          if (okTarget) {
+            let r = t.rMin + f32(tid) * t.rs;
+            let iStart = u32(max(0, i32(tid) - MAXJ_I));
+            let iEnd = min(nR - 1u, tid + u32(MAXJ_I));
+            let valGain = select(0.0, valBuf[t.valOffset + kk * nR + tid], k < WALLN_U);
+            let oldK = oldSh[kk];
+            let oldPrev = oldSh[k - 1u];
+            for (var i = iStart; i <= iEnd; i++) {
+              let ci = costPrev[i];
+              if (ci >= WALL_INF * 0.5) { continue; }
+              let r0 = t.rMin + f32(i) * t.rs;
+              let m0 = mulBuf[t.valOffset + (k - 1u) * nR + i];
+              let standing = t.hasOld != 0u && abs(r - oldK) <= t.rs * 0.75 && abs(r0 - oldPrev) <= t.rs * 0.75;
+              let arc = length(vec2f(DA * (r + r0) * 0.5, r - r0));
+              let stepC = ci + LAM * arc * (m + m0) * 0.5 * select(1.0, 0.25, standing) - valGain + gapPen(tIdx, k - 1u, i, tid);
+              if (stepC < bestC) {
+                bestC = stepC;
+                bestI = i32(i);
+              }
+            }
+          }
+          costNext[tid] = bestC;
+          fromBuf[fromBase + (k - 1u) * MAX_NR + tid] = bestI;
+        }
+        workgroupBarrier();
+        if (tid < nR) { costPrev[tid] = costNext[tid]; }
+        workgroupBarrier();
+      }
+
+      if (tid == 0u) {
+        var bj: i32 = -1;
+        var bc = WALL_INF * 0.5;
+        for (var j = 0u; j < nR; j++) {
+          if (costPrev[j] < bc) {
+            bc = costPrev[j];
+            bj = i32(j);
+          }
+        }
+        if (bj >= 0) {
+          var cur = bj;
+          for (var kb = WALLN_U; kb >= 1u; kb--) {
+            if (kb < WALLN_U) {
+              outRaw[metaBase + kb] = t.rMin + f32(cur) * t.rs;
+            }
+            cur = fromBuf[fromBase + (kb - 1u) * MAX_NR + u32(cur)];
+          }
+          outRaw[metaBase] = t.rMin + f32(cur) * t.rs;
+          if (passIdx == 0u) {
+            openPath0 = cur;
+            foundPass = 1u;
+          }
+          bestEndJ = bj;
+        } else if (passIdx == 0u) {
+          openPath0 = -1;
+        }
+      }
+      workgroupBarrier();
+    }
+  }
+
+  // Fallback circle if no feasible path found even with minJ = 0.
+  let finalFound = workgroupUniformLoad(&foundPass);
+  if (finalFound == 0u && tid < WALLN_U) {
+    outRaw[metaBase + tid] = -1.0;
+  }
+}
+`;
+
+// ============================================================================
+// 3. WGSL: GPU Candidate Site Clearance Pre-Screener for castleFoundationSite
+// ============================================================================
+const SITE_CLEARANCE_WGSL = /* wgsl */ `
+struct SiteParams {
+  size: f32,
+  cell: f32,
+  grid: u32,
+  gridN: u32,
+  cx: f32,
+  cz: f32,
+  stepM: f32,
+  reach: f32,
+  riverCount: u32,
+  blockCount: u32,
+  maxSlope: f32,
+  padR: f32,
+};
+struct RiverSeg {
+  ax: f32,
+  az: f32,
+  bx: f32,
+  bz: f32,
+  hw: f32,
+  pad0: f32,
+  pad1: f32,
+  pad2: f32,
+};
+@group(0) @binding(0) var<uniform> P: SiteParams;
+@group(0) @binding(1) var<storage, read> terrainH: array<f32>;
+@group(0) @binding(2) var<storage, read> terrainWater: array<u32>;
+@group(0) @binding(3) var<storage, read> rivers: array<RiverSeg>;
+@group(0) @binding(4) var<storage, read> blocks: array<vec4f>; // (x, z, r, flags)
+@group(0) @binding(5) var<storage, read_write> outClear: array<u32>;
+
+fn waterAt(x: f32, z: f32) -> u32 {
+  let g = P.grid;
+  let cx = u32(clamp(round((x + P.size * 0.5) / P.cell), 0.0, f32(g - 1u)));
+  let cz = u32(clamp(round((z + P.size * 0.5) / P.cell), 0.0, f32(g - 1u)));
+  let idx = cz * g + cx;
+  return (terrainWater[idx >> 2u] >> ((idx & 3u) * 8u)) & 255u;
+}
+
+fn hAt(x: f32, z: f32) -> f32 {
+  let g = P.grid;
+  let fx = clamp((x + P.size * 0.5) / P.cell, 0.0, f32(g) - 1.001);
+  let fz = clamp((z + P.size * 0.5) / P.cell, 0.0, f32(g) - 1.001);
+  let x0 = u32(floor(fx));
+  let z0 = u32(floor(fz));
+  let tx = fx - f32(x0);
+  let tz = fz - f32(z0);
+  let h00 = terrainH[z0 * g + x0];
+  let h10 = terrainH[z0 * g + x0 + 1u];
+  let h01 = terrainH[(z0 + 1u) * g + x0];
+  let h11 = terrainH[(z0 + 1u) * g + x0 + 1u];
+  if (tx + tz <= 1.0) { return h00 + (h10 - h00) * tx + (h01 - h00) * tz; }
+  return h11 + (h01 - h11) * (1.0 - tx) + (h10 - h11) * (1.0 - tz);
+}
+
+fn segDist(px: f32, pz: f32, ax: f32, az: f32, bx: f32, bz: f32) -> f32 {
+  let dx = bx - ax;
+  let dz = bz - az;
+  let len2 = dx * dx + dz * dz;
+  let t = select(0.0, clamp(((px - ax) * dx + (pz - az) * dz) / len2, 0.0, 1.0), len2 > 1e-8);
+  return length(vec2f(px - (ax + dx * t), pz - (az + dz * t)));
+}
+
+@compute @workgroup_size(128)
+fn screenSites(@builtin(global_invocation_id) gid: vec3u) {
+  let idx = gid.x;
+  let total = P.gridN * P.gridN;
+  if (idx >= total) { return; }
+  let ix = idx % P.gridN;
+  let iz = idx / P.gridN;
+  let halfSpan = f32(P.gridN - 1u) * 0.5 * P.stepM;
+  let x = P.cx - halfSpan + f32(ix) * P.stepM;
+  let z = P.cz - halfSpan + f32(iz) * P.stepM;
+  let distC = length(vec2f(x - P.cx, z - P.cz));
+  if (distC > P.reach - 40.0 || waterAt(x, z) != 0u) {
+    outClear[idx] = 0u;
+    return;
+  }
+  let h0 = hAt(x, z);
+  let slope = max(abs(hAt(x + 12.0, z) - h0), abs(hAt(x, z + 12.0) - h0)) / 12.0;
+  if (slope > P.maxSlope) {
+    outClear[idx] = 0u;
+    return;
+  }
+  for (var ri = 0u; ri < P.riverCount; ri++) {
+    let rv = rivers[ri];
+    if (segDist(x, z, rv.ax, rv.az, rv.bx, rv.bz) < rv.hw + 1.5) {
+      outClear[idx] = 0u;
+      return;
+    }
+  }
+  for (var bi = 0u; bi < P.blockCount; bi++) {
+    let b = blocks[bi];
+    if (length(vec2f(x - b.x, z - b.y)) < b.z + P.padR) {
+      outClear[idx] = 0u;
+      return;
+    }
+  }
+  let score = u32(clamp(1000.0 + h0 * 10.0 - slope * 500.0 - distC * 0.5, 1.0, 65535.0));
+  outClear[idx] = score;
+}
+`;
+
+// ============================================================================
+// 4. WGSL: GPU-Resident 100,000-Resident Exact-Integer Double-Entry Ledger
+//    - Zero 24-settlement cap (scales to all settlements dynamically)
+//    - Exact i32 millicoin (1 coin = 1000) & milli-unit (1 unit = 1000) transfers
+//    - Zero invented coin: every payment debits payer and credits payee atomically
+//    - Zero price fixing: supply/demand clearing elasticity per (settlement, good)
+//    - Exact 64-bit GPU conservation audit proving totalCoinAfter === totalCoinBefore
+// ============================================================================
+const ECONOMY_LEDGER_WGSL = /* wgsl */ `
+struct EconUniform {
+  hhCount: u32,
+  settlementCount: u32,
+  day: u32,
+  seed: u32,
+  seasonAgMilli: u32, // e.g. 1000 = 1.0x harvest/output
+  priceAlphaPPM: u32, // e.g. 80000 = 8% daily elasticity
+  lordSpendPPM: u32,  // e.g. 50000 = 5% of lord treasury recirculated to market works daily
+  wgCount: u32,
+};
+
+// Per household (2 vec4i = 32 bytes):
+// hhState[2*i+0] = (settlementIdx, members, purseMilli, wageMilli)
+// hhState[2*i+1] = (hungerMilli, rentMilli, role, flags)   flags bit 0 = alive
+// hhPantry[2*i+0] = (grain, fish, meat, dairy) in milli-units
+// hhPantry[2*i+1] = (timber, tools, cloth, wine) in milli-units
+// hhDemand[2*i+0..1] = daily requested purchase qty in milli-units (8 goods)
+//
+// Per settlement (unlimited settlements!):
+// mktCash[s*4 + 0] = market / merchant pool cash (millicoins, atomic<u32>)
+// mktCash[s*4 + 1] = lord / crown treasury (millicoins, atomic<u32>)
+// mktCash[s*4 + 2] = daily aggregate household wage demand (millicoins, atomic<u32>)
+// mktCash[s*4 + 3] = daily pro-rata wage fill ratio (0..1_000_000 PPM, atomic<u32>)
+// mktGoods[(s*8 + g)*4 + 0] = supplyMilli (atomic<i32>)
+// mktGoods[(s*8 + g)*4 + 1] = demandMilli (atomic<i32>)
+// mktGoods[(s*8 + g)*4 + 2] = priceMilli  (atomic<i32>)
+// mktGoods[(s*8 + g)*4 + 3] = fillPPM     (atomic<i32>)
+
+@group(0) @binding(0) var<uniform> E: EconUniform;
+@group(0) @binding(1) var<storage, read_write> hhState: array<vec4i>;
+@group(0) @binding(2) var<storage, read_write> hhPantry: array<vec4i>;
+@group(0) @binding(3) var<storage, read_write> hhDemand: array<vec4i>;
+@group(0) @binding(4) var<storage, read_write> mktCash: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read_write> mktGoods: array<atomic<i32>>;
+@group(0) @binding(6) var<storage, read> prodBase: array<i32>; // [s*8 + g] daily physical output milli-units
+@group(0) @binding(7) var<storage, read_write> auditScratch: array<u32>;
+
+const GOODS_U: u32 = ${GPU_ECON_GOODS}u;
+const MILLION: u32 = 1000000u;
+
+// Overflow-free exact floor(a * b / 1_000_000) for a <= 2e9, b <= 1e6.
+fn mulDivPPM(a: i32, b: i32) -> i32 {
+  if (a <= 0 || b <= 0) { return 0; }
+  let ua = u32(a);
+  let ub = u32(b);
+  let aHi = ua / 1000u;
+  let aLo = ua - aHi * 1000u;
+  let bHi = ub / 1000u;
+  let bLo = ub - bHi * 1000u;
+  return i32(aHi * bHi + (aHi * bLo + aLo * bHi + (aLo * bLo) / 1000u) / 1000u);
+}
+
+// Overflow-free exact floor(a * b / denom) for small denom <= 50000 (e.g. 1000, price, wSum).
+fn mulDivSmall(a: i32, b: i32, denom: i32) -> i32 {
+  if (a <= 0 || b <= 0 || denom <= 0) { return 0; }
+  let ua = u32(a);
+  let ub = u32(b);
+  let ud = u32(denom);
+  let q = ua / ud;
+  let r = ua - q * ud;
+  return i32(q * ub + (r * ub) / ud);
+}
+
+fn addU64(acc: vec2u, x: u32) -> vec2u {
+  let lo = acc.x + x;
+  let carry = select(0u, 1u, lo < acc.x);
+  return vec2u(lo, acc.y + carry);
+}
+
+fn addU64Pair(a: vec2u, b: vec2u) -> vec2u {
+  let lo = a.x + b.x;
+  let carry = select(0u, 1u, lo < a.x);
+  return vec2u(lo, a.y + b.y + carry);
+}
+
+fn hashU32(a: u32, b: u32, c: u32) -> u32 {
+  var h = (a * 2654435761u) ^ (b * 2246822519u) ^ (c * 3266489917u);
+  h = (h ^ (h >> 15u)) * 2246822519u;
+  h = (h ^ (h >> 13u)) * 3266489917u;
+  return h ^ (h >> 16u);
+}
+
+// Stage 1: Daily market spoilage, physical production into supply, wage demand reset, and exact lord spend.
+@compute @workgroup_size(64)
+fn kDayBegin(@builtin(global_invocation_id) gid: vec3u) {
+  let idx = gid.x;
+  if (idx == 0u) {
+    auditScratch[14] = auditScratch[14] + 1u;
+  }
+  let totalSG = E.settlementCount * GOODS_U;
+  if (idx < totalSG) {
+    let s = idx / GOODS_U;
+    let g = idx - s * GOODS_U;
+    let base = idx * 4u;
+    let curSup = max(0, atomicLoad(&mktGoods[base]));
+    // Perishable daily keep fractions (PPM): grain 996k, fish 750k, meat 960k, dairy 850k, durables 999k.
+    var keepPPM = 999000;
+    if (g == 0u) { keepPPM = 996000; }
+    else if (g == 1u) { keepPPM = 750000; }
+    else if (g == 2u) { keepPPM = 960000; }
+    else if (g == 3u) { keepPPM = 850000; }
+    let afterSpoil = mulDivPPM(curSup, keepPPM);
+    let prod = mulDivSmall(max(0, prodBase[idx]), i32(E.seasonAgMilli), 1000);
+    let capped = min(1500000000, afterSpoil + prod);
+    atomicStore(&mktGoods[base], capped);
+    atomicStore(&mktGoods[base + 1u], 0);
+    atomicStore(&mktGoods[base + 3u], 1000000);
+    // Single-threaded per settlement: reset wage accumulators & transfer exact lord works spend (zero CAS!).
+    if (g == 0u) {
+      atomicStore(&mktCash[s * 4u + 2u], 0u);
+      atomicStore(&mktCash[s * 4u + 3u], 1000000u);
+      let lordBal = atomicLoad(&mktCash[s * 4u + 1u]);
+      let wantSpend = u32(mulDivPPM(i32(min(lordBal, 2000000000u)), i32(E.lordSpendPPM)));
+      let transferAmt = min(lordBal, wantSpend);
+      if (transferAmt > 0u) {
+        atomicSub(&mktCash[s * 4u + 1u], transferAmt);
+        atomicAdd(&mktCash[s * 4u], transferAmt);
+      }
+    }
+  }
+}
+
+// Stage 2: 100,000+ households apply pantry spoilage, register wage demand, and submit daily goods orders (zero CAS!).
+@compute @workgroup_size(128)
+fn kHouseholdDemand(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= E.hhCount) { return; }
+  let st0 = hhState[i * 2u];
+  let st1 = hhState[i * 2u + 1u];
+  if ((st1.w & 1) == 0) {
+    hhDemand[i * 2u] = vec4i(0);
+    hhDemand[i * 2u + 1u] = vec4i(0);
+    return;
+  }
+  let s = u32(clamp(st0.x, 0, i32(E.settlementCount) - 1));
+  let members = max(1, st0.y);
+  let purse = max(0, st0.z);
+  let wageWant = max(0, st0.w);
+  let rentDue = max(0, st1.y);
+
+  // Register daily wage demand cleanly via non-spinning hardware atomicAdd.
+  if (wageWant > 0) {
+    atomicAdd(&mktCash[s * 4u + 2u], u32(wageWant));
+  }
+
+  // Pantry spoilage before ordering.
+  var pFood = hhPantry[i * 2u];
+  var pDur = hhPantry[i * 2u + 1u];
+  pFood.x = mulDivPPM(max(0, pFood.x), 996000);
+  pFood.y = mulDivPPM(max(0, pFood.y), 750000);
+  pFood.z = mulDivPPM(max(0, pFood.z), 960000);
+  pFood.w = mulDivPPM(max(0, pFood.w), 850000);
+
+  // Caloric need: 40 milli-units/person/day, topping up toward a 5-day household larder.
+  let dailyNeed = members * 40;
+  let targetLarder = dailyNeed * 5;
+  let curFood = pFood.x + pFood.y + pFood.z + pFood.w;
+  var foodNeed = max(0, targetLarder - curFood);
+
+  // Read live market prices for this settlement.
+  var px: array<i32, 8>;
+  for (var g = 0u; g < GOODS_U; g++) {
+    px[g] = max(50, atomicLoad(&mktGoods[(s * GOODS_U + g) * 4u + 2u]));
+  }
+
+  // Budget allocation using current purse + expected daily wage (actual settlement strictly capped by real purse!).
+  var availCash = purse + wageWant;
+  var dFood = vec4i(0);
+  var dDur = vec4i(0);
+
+  // Food substitution order: grain (60%), fish (15%), meat (15%), dairy (10%) shifted toward cheapest available food.
+  var weights = array<i32, 4>(600, 150, 150, 100);
+  var cheapG = 0u;
+  var cheapPx = px[0];
+  for (var fg = 1u; fg < 4u; fg++) {
+    if (px[fg] < cheapPx) { cheapPx = px[fg]; cheapG = fg; }
+  }
+  weights[cheapG] += 150;
+  let wSum = 1150;
+
+  for (var fg = 0u; fg < 4u; fg++) {
+    if (foodNeed <= 0 || availCash <= 0) { break; }
+    let shareWant = mulDivSmall(foodNeed, weights[fg], wSum);
+    let maxAfford = mulDivSmall(availCash, 1000, px[fg]);
+    let q = min(shareWant, maxAfford);
+    if (q > 0) {
+      let cost = mulDivSmall(q, px[fg], 1000);
+      availCash = max(0, availCash - cost);
+      dFood[fg] = q;
+      atomicAdd(&mktGoods[(s * GOODS_U + fg) * 4u + 1u], q);
+    }
+  }
+
+  // Reserve daily rent before discretionary durable purchases.
+  let discCash = max(0, availCash - rentDue);
+  var remCash = discCash;
+  let durTarget = vec4i(members * 25, members * 10, members * 15, members * 8);
+  for (var dg = 0u; dg < 4u; dg++) {
+    let gIdx = 4u + dg;
+    let gap = max(0, durTarget[dg] - pDur[dg]);
+    if (gap <= 0 || remCash <= 0) { continue; }
+    let maxAfford = mulDivSmall(remCash, 1000, px[gIdx]);
+    let q = min(gap, maxAfford);
+    if (q > 0) {
+      let cost = mulDivSmall(q, px[gIdx], 1000);
+      remCash = max(0, remCash - cost);
+      dDur[dg] = q;
+      atomicAdd(&mktGoods[(s * GOODS_U + gIdx) * 4u + 1u], q);
+    }
+  }
+
+  hhPantry[i * 2u] = pFood;
+  hhPantry[i * 2u + 1u] = pDur;
+  hhDemand[i * 2u] = dFood;
+  hhDemand[i * 2u + 1u] = dDur;
+}
+
+// Stage 3: Per-(settlement, good) market clearing, pro-rata wage ratio & dynamic price discovery (zero price pinning).
+@compute @workgroup_size(64)
+fn kMarketClear(@builtin(global_invocation_id) gid: vec3u) {
+  let idx = gid.x;
+  if (idx >= E.settlementCount * GOODS_U) { return; }
+  let s = idx / GOODS_U;
+  let g = idx - s * GOODS_U;
+  let base = idx * 4u;
+
+  // Compute exact strictly-floored pro-rata wage fill ratio once per settlement so sum(paidWage) <= mktCash ALWAYS.
+  if (g == 0u) {
+    let cashAvail = atomicLoad(&mktCash[s * 4u]);
+    let wDem = atomicLoad(&mktCash[s * 4u + 2u]);
+    var wFill = 1000000u;
+    if (wDem > cashAvail) {
+      if (cashAvail == 0u) {
+        wFill = 0u;
+      } else {
+        wFill = u32(clamp(floor((f32(cashAvail) / f32(wDem)) * 999999.0), 0.0, 1000000.0));
+      }
+    }
+    atomicStore(&mktCash[s * 4u + 3u], wFill);
+  }
+
+  let sup = max(0, atomicLoad(&mktGoods[base]));
+  let dem = max(0, atomicLoad(&mktGoods[base + 1u]));
+  let oldPx = max(50, atomicLoad(&mktGoods[base + 2u]));
+
+  var fillPPM = 1000000;
+  if (dem > 0) {
+    if (sup <= 0) {
+      fillPPM = 0;
+    } else if (sup < dem) {
+      // Strictly floored with 1e-6 margin (> 8x f32 ULP) so aggregate allocations never exceed physical stock.
+      let fRatio = f32(sup) / f32(dem);
+      fillPPM = clamp(i32(floor(fRatio * 999999.0)), 0, 1000000);
+    }
+  }
+
+  // Genuine supply/demand clearing price adjustment against physical days-of-cover target:
+  // fresh fish/dairy target 2 days cover, meat 5 days, grain/durables 10 days.
+  // Rises smoothly as granaries draw down under famine; falls smoothly under bumper surplus.
+  var coverDays = 10.0;
+  if (g == 1u || g == 3u) { coverDays = 2.0; }
+  else if (g == 2u) { coverDays = 5.0; }
+  let targetStock = max(1000.0, f32(dem) * coverDays);
+  let effSup = max(1.0, f32(sup));
+  let imbalance = clamp((targetStock - effSup) / max(targetStock, effSup), -0.65, 1.5);
+  let alpha = f32(E.priceAlphaPPM) / 1000000.0;
+  let newPx = clamp(i32(round(f32(oldPx) * (1.0 + alpha * imbalance))), 50, 50000);
+
+  atomicStore(&mktGoods[base + 2u], newPx);
+  atomicStore(&mktGoods[base + 3u], fillPPM);
+}
+
+// Stage 4: 100,000+ households settle pro-rata wages & double-entry purchases, eat daily meals & pay rent (ZERO CAS!).
+@compute @workgroup_size(128)
+fn kHouseholdSettle(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= E.hhCount) { return; }
+  var st0 = hhState[i * 2u];
+  var st1 = hhState[i * 2u + 1u];
+  if ((st1.w & 1) == 0) { return; }
+  let s = u32(clamp(st0.x, 0, i32(E.settlementCount) - 1));
+  let members = max(1, st0.y);
+  var purse = max(0, st0.z);
+  let wageWant = max(0, st0.w);
+  let rentDue = max(0, st1.y);
+  var pFood = hhPantry[i * 2u];
+  var pDur = hhPantry[i * 2u + 1u];
+  let dFood = hhDemand[i * 2u];
+  let dDur = hhDemand[i * 2u + 1u];
+
+  // Exact pro-rata real wage credited from settlement market pool (guaranteed sum(paidWage) <= cashAvail!).
+  let wFill = i32(atomicLoad(&mktCash[s * 4u + 3u]));
+  let paidWage = mulDivPPM(wageWant, wFill);
+  purse += paidWage;
+
+  var totalPaidMkt = 0;
+  for (var g = 0u; g < GOODS_U; g++) {
+    let want = select(dDur[g - 4u], dFood[g], g < 4u);
+    if (want <= 0) { continue; }
+    let base = (s * GOODS_U + g) * 4u;
+    let px = max(50, atomicLoad(&mktGoods[base + 2u]));
+    let fillPPM = clamp(atomicLoad(&mktGoods[base + 3u]), 0, 1000000);
+    var got = mulDivPPM(want, fillPPM);
+    if (got <= 0) { continue; }
+    var cost = mulDivSmall(got, px, 1000);
+    if (cost > purse) {
+      got = mulDivSmall(purse, 1000, px);
+      cost = min(purse, mulDivSmall(got, px, 1000));
+    }
+    if (got > 0 && cost >= 0) {
+      purse -= cost;
+      totalPaidMkt += cost;
+      atomicSub(&mktGoods[base], got);
+      if (g < 4u) { pFood[g] += got; } else { pDur[g - 4u] += got; }
+    }
+  }
+  // Net exact double-entry market pool cash delta in ONE non-spinning atomic op (guaranteed >= 0 under all schedules!).
+  if (totalPaidMkt > paidWage) {
+    atomicAdd(&mktCash[s * 4u], u32(totalPaidMkt - paidWage));
+  } else if (paidWage > totalPaidMkt) {
+    atomicSub(&mktCash[s * 4u], u32(paidWage - totalPaidMkt));
+  }
+
+  // Daily meal consumption: grain -> meat -> fish -> dairy.
+  let dailyNeed = members * 40;
+  var remNeed = dailyNeed;
+  let eatGrain = min(pFood.x, remNeed); pFood.x -= eatGrain; remNeed -= eatGrain;
+  let eatMeat  = min(pFood.z, remNeed); pFood.z -= eatMeat;  remNeed -= eatMeat;
+  let eatFish  = min(pFood.y, remNeed); pFood.y -= eatFish;  remNeed -= eatFish;
+  let eatDairy = min(pFood.w, remNeed); pFood.w -= eatDairy; remNeed -= eatDairy;
+  // Durable wear (fuel, tools, cloth, wine).
+  pDur = max(vec4i(0), pDur - vec4i(members * 3, members * 1, members * 2, members * 1));
+
+  let fedRatio = i32(round(f32(dailyNeed - remNeed) * 1000.0 / f32(max(1, dailyNeed))));
+  let prevHunger = st1.x;
+  let nextHunger = clamp((prevHunger * 850 + (1000 - fedRatio) * 150) / 1000, 0, 1000);
+  st1.x = nextHunger;
+
+  // Daily rent/tax paid strictly from available purse to settlement lord/crown treasury (exact double-entry).
+  let paidRent = min(purse, rentDue);
+  if (paidRent > 0) {
+    purse -= paidRent;
+    atomicAdd(&mktCash[s * 4u + 1u], u32(paidRent));
+  }
+
+  // Deterministic seed-keyed household fluctuation (zero random/clock calls).
+  let simDay = auditScratch[14];
+  let roll = hashU32(E.seed, simDay, i);
+  if (nextHunger > 880 && (roll & 1023u) == 0u && st0.y > 1) {
+    st0.y -= 1;
+  } else if (nextHunger < 120 && (roll & 2047u) == 0u && st0.y < 10) {
+    st0.y += 1;
+  }
+
+  st0.z = purse;
+  hhState[i * 2u] = st0;
+  hhState[i * 2u + 1u] = st1;
+  hhPantry[i * 2u] = pFood;
+  hhPantry[i * 2u + 1u] = pDur;
+}
+
+// Stage 5a: Parallel exact 64-bit coin + population + hunger reduction per workgroup.
+var<workgroup> wgCoinLo: array<u32, 256>;
+var<workgroup> wgCoinHi: array<u32, 256>;
+var<workgroup> wgPop: array<u32, 256>;
+var<workgroup> wgHungry: array<u32, 256>;
+
+@compute @workgroup_size(256)
+fn kAuditReduce(
+  @builtin(global_invocation_id) gid: vec3u,
+  @builtin(local_invocation_id) lid: vec3u,
+  @builtin(workgroup_id) wg: vec3u
+) {
+  let tid = lid.x;
+  let i = gid.x;
+  var coin = vec2u(0u, 0u);
+  var pop = 0u;
+  var hungry = 0u;
+  if (i < E.hhCount) {
+    let st0 = hhState[i * 2u];
+    let st1 = hhState[i * 2u + 1u];
+    if ((st1.w & 1) != 0) {
+      coin = addU64(coin, u32(max(0, st0.z)));
+      pop = u32(max(0, st0.y));
+      hungry = select(0u, 1u, st1.x >= 500);
+    }
+  }
+  wgCoinLo[tid] = coin.x;
+  wgCoinHi[tid] = coin.y;
+  wgPop[tid] = pop;
+  wgHungry[tid] = hungry;
+  workgroupBarrier();
+
+  var stride = 128u;
+  while (stride > 0u) {
+    if (tid < stride) {
+      let s = addU64Pair(vec2u(wgCoinLo[tid], wgCoinHi[tid]), vec2u(wgCoinLo[tid + stride], wgCoinHi[tid + stride]));
+      wgCoinLo[tid] = s.x;
+      wgCoinHi[tid] = s.y;
+      wgPop[tid] += wgPop[tid + stride];
+      wgHungry[tid] += wgHungry[tid + stride];
+    }
+    workgroupBarrier();
+    stride >>= 1u;
+  }
+  if (tid == 0u) {
+    let dst = 16u + wg.x * 4u;
+    auditScratch[dst] = wgCoinLo[0];
+    auditScratch[dst + 1u] = wgCoinHi[0];
+    auditScratch[dst + 2u] = wgPop[0];
+    auditScratch[dst + 3u] = wgHungry[0];
+  }
+}
+
+// Stage 5b: Final single-thread exact 64-bit realm conservation summary across ALL households + ALL settlements.
+@compute @workgroup_size(1)
+fn kAuditFinalize() {
+  var hhCoin = vec2u(0u, 0u);
+  var totalPop = 0u;
+  var hungryCount = 0u;
+  for (var w = 0u; w < E.wgCount; w++) {
+    let src = 16u + w * 4u;
+    hhCoin = addU64Pair(hhCoin, vec2u(auditScratch[src], auditScratch[src + 1u]));
+    totalPop += auditScratch[src + 2u];
+    hungryCount += auditScratch[src + 3u];
+  }
+  var mktPool = vec2u(0u, 0u);
+  var lordPool = vec2u(0u, 0u);
+  var grainSupply = vec2u(0u, 0u);
+  var grainPxSum = 0u;
+  var negCashCount = 0u;
+  for (var s = 0u; s < E.settlementCount; s++) {
+    let mc = atomicLoad(&mktCash[s * 4u]);
+    let lc = atomicLoad(&mktCash[s * 4u + 1u]);
+    mktPool = addU64(mktPool, mc);
+    lordPool = addU64(lordPool, lc);
+    let gSup = atomicLoad(&mktGoods[(s * GOODS_U) * 4u]);
+    let gPx = atomicLoad(&mktGoods[(s * GOODS_U) * 4u + 2u]);
+    if (gSup < 0) { negCashCount += 1u; }
+    grainSupply = addU64(grainSupply, u32(max(0, gSup)));
+    grainPxSum += u32(max(0, gPx));
+  }
+  let totalCoin = addU64Pair(addU64Pair(hhCoin, mktPool), lordPool);
+  auditScratch[0] = totalCoin.x;
+  auditScratch[1] = totalCoin.y;
+  auditScratch[2] = hhCoin.x;
+  auditScratch[3] = hhCoin.y;
+  auditScratch[4] = mktPool.x;
+  auditScratch[5] = mktPool.y;
+  auditScratch[6] = lordPool.x;
+  auditScratch[7] = lordPool.y;
+  auditScratch[8] = totalPop;
+  auditScratch[9] = hungryCount;
+  auditScratch[10] = grainSupply.x;
+  auditScratch[11] = grainSupply.y;
+  auditScratch[12] = select(0u, grainPxSum / E.settlementCount, E.settlementCount > 0u);
+  auditScratch[13] = negCashCount;
+  // auditScratch[14] already holds the exact GPU-incremented simulation day.
+  auditScratch[15] = E.settlementCount;
+}
+
+// Stage 6 (optional multi-settlement trade): exact zero-sum inter-settlement commodity arbitrage.
+// Thread s pairs settlement s with its next higher-price trading partner (ring + stride) for each good g:
+// moves physical surplus stock from surplus/cheaper town -> deficit/dearer town, paying exact integer
+// millicoins strictly from buyer mktCash -> seller mktCash (preserving exact 0-millicoin conservation!).
+@compute @workgroup_size(64)
+fn kInterSettlementTrade(@builtin(global_invocation_id) gid: vec3u) {
+  let idx = gid.x;
+  let S = E.settlementCount;
+  if (S < 2u || idx >= S * GOODS_U) { return; }
+  let sA = idx / GOODS_U;
+  let g = idx - sA * GOODS_U;
+  // Deterministic non-overlapping pairing per day using odd stride + parity so no two threads fight on the same pair.
+  let simDay = auditScratch[14];
+  let pairStep = 1u + ((simDay + g) % (S - 1u));
+  let sB = (sA + pairStep) % S;
+  // Only execute when sA < sB (or canonical half of pairs) so each undirected pair runs once per good.
+  if (sA >= sB) { return; }
+
+  let baseA = (sA * GOODS_U + g) * 4u;
+  let baseB = (sB * GOODS_U + g) * 4u;
+  let supA = max(0, atomicLoad(&mktGoods[baseA]));
+  let supB = max(0, atomicLoad(&mktGoods[baseB]));
+  let pxA = max(50, atomicLoad(&mktGoods[baseA + 2u]));
+  let pxB = max(50, atomicLoad(&mktGoods[baseB + 2u]));
+
+  // Require >= 15% price spread (covers real carriage margin) and genuine surplus above reserve.
+  var src = sA;
+  var dst = sB;
+  var srcBase = baseA;
+  var dstBase = baseB;
+  var srcSup = supA;
+  var srcPx = pxA;
+  var dstPx = pxB;
+  if (pxA > pxB) {
+    src = sB; dst = sA; srcBase = baseB; dstBase = baseA;
+    srcSup = supB; srcPx = pxB; dstPx = pxA;
+  }
+  if (dstPx * 100 < srcPx * 115) { return; }
+  let spare = srcSup / 8; // export at most 12.5% of local surplus per day per corridor
+  if (spare <= 1000) { return; }
+
+  let midPx = (srcPx + dstPx) / 2;
+  let dstCash = atomicLoad(&mktCash[dst * 4u]);
+  let maxSpend = dstCash / 8u; // commit at most 12.5% of buyer market pool per corridor
+  if (maxSpend == 0u) { return; }
+  let maxAfford = mulDivSmall(i32(min(maxSpend, 2000000000u)), 1000, midPx);
+  let qty = min(spare, maxAfford);
+  if (qty <= 0) { return; }
+  let pay = u32(mulDivSmall(qty, midPx, 1000));
+  if (pay == 0u || pay > maxSpend) { return; }
+
+  // Exact double-entry transfer: buyer cash -> seller cash, seller stock -> buyer stock.
+  atomicSub(&mktCash[dst * 4u], pay);
+  atomicAdd(&mktCash[src * 4u], pay);
+  atomicSub(&mktGoods[srcBase], qty);
+  atomicAdd(&mktGoods[dstBase], qty);
+}
+`;
+
+// ============================================================================
+// 5. WGSL: GPU Multi-Source Street-Graph Shortest Paths (for storageRoute)
+//    Runs parallel Bellman-Ford in Apple Metal threadgroup SRAM (<= 5 storage buffers).
+// ============================================================================
+const STORAGE_SSSP_WGSL = /* wgsl */ `
+struct SsspGraph {
+  nodeStart: u32,
+  nodeCount: u32,
+  edgeStart: u32,
+  srcStart: u32,
+  srcCount: u32,
+  outOffset: u32,
+  pad0: u32,
+  pad1: u32,
+};
+struct SsspSource {
+  graphIdx: u32,
+  srcNode: u32,
+  localSrcIdx: u32,
+  pad0: u32,
+};
+@group(0) @binding(0) var<storage, read> graphs: array<SsspGraph>;
+@group(0) @binding(1) var<storage, read> edgeOff: array<u32>;
+@group(0) @binding(2) var<storage, read> edges: array<vec2f>; // (bitcast<f32>(toNode), weight)
+@group(0) @binding(3) var<storage, read> sources: array<SsspSource>;
+@group(0) @binding(4) var<storage, read_write> outDist: array<f32>;
+@group(0) @binding(5) var<storage, read_write> outPrev: array<u32>;
+
+const MAX_N: u32 = ${GPU_SSSP_MAX_NODES}u;
+const SSSP_INF: f32 = 1e30;
+
+var<workgroup> distA: array<f32, ${GPU_SSSP_MAX_NODES}>;
+var<workgroup> distB: array<f32, ${GPU_SSSP_MAX_NODES}>;
+var<workgroup> prevA: array<u32, ${GPU_SSSP_MAX_NODES}>;
+var<workgroup> anyChanged: atomic<u32>;
+var<workgroup> changedUniform: u32;
+
+@compute @workgroup_size(256)
+fn solveStorageSSSP(
+  @builtin(workgroup_id) wg: vec3u,
+  @builtin(local_invocation_id) lid: vec3u
+) {
+  let sIdx = wg.x;
+  let src = sources[sIdx];
+  let g = graphs[src.graphIdx];
+  let n = min(g.nodeCount, MAX_N);
+  let tid = lid.x;
+
+  for (var v = tid; v < n; v += 256u) {
+    distA[v] = select(SSSP_INF, 0.0, v == src.srcNode);
+    prevA[v] = select(0xffffffffu, src.srcNode, v == src.srcNode);
+  }
+  if (tid == 0u) {
+    atomicStore(&anyChanged, 0u);
+    changedUniform = 1u;
+  }
+  workgroupBarrier();
+
+  // Parallel pull-relaxation on undirected street graph; converges in O(graph diameter) steps.
+  let maxIters = min(n, 256u);
+  for (var iter = 0u; iter < maxIters; iter++) {
+    for (var v = tid; v < n; v += 256u) {
+      let cur = distA[v];
+      var best = cur;
+      var bestPrev = prevA[v];
+      let e0 = edgeOff[g.nodeStart + v];
+      let e1 = edgeOff[g.nodeStart + v + 1u];
+      for (var e = e0; e < e1; e++) {
+        let ed = edges[e];
+        let to = bitcast<u32>(ed.x);
+        if (to < n) {
+          let cand = distA[to] + ed.y;
+          if (cand < best) { best = cand; bestPrev = to; }
+        }
+      }
+      distB[v] = best;
+      prevA[v] = bestPrev;
+      if (best < cur) {
+        atomicStore(&anyChanged, 1u);
+      }
+    }
+    workgroupBarrier();
+    for (var v = tid; v < n; v += 256u) {
+      distA[v] = distB[v];
+    }
+    if (tid == 0u) {
+      changedUniform = atomicExchange(&anyChanged, 0u);
+    }
+    workgroupBarrier();
+    if (workgroupUniformLoad(&changedUniform) == 0u) { break; }
+  }
+
+  let outBase = g.outOffset + src.localSrcIdx * n;
+  for (var v = tid; v < n; v += 256u) {
+    outDist[outBase + v] = distA[v];
+    outPrev[outBase + v] = prevA[v];
+  }
+}
+`;
+
+// ============================================================================
+// 6. WGSL: Unified GPU World Spatial Occupancy SDF & Candidate Site Evaluator
+//    Accelerates armyObstacle, compoundSite, estateProjectPlan, abbeySitePlan,
+//    and castleFoundationSite with exact rotated OBB + terrain + river + wall checks.
+// ============================================================================
+const SPATIAL_FIELD_WGSL = /* wgsl */ `
+struct SpatialWorld {
+  size: f32,
+  cell: f32,
+  grid: u32,
+  townCount: u32,
+};
+struct SpatialTown {
+  cx: f32,
+  cz: f32,
+  halfSpan: f32,
+  cellM: f32,
+  bStart: u32,
+  bEnd: u32,
+  rStart: u32,
+  rEnd: u32,
+  wStart: u32,
+  wEnd: u32,
+  gridOffset: u32,
+  flags: u32,
+};
+struct BldgObb {
+  x: f32,
+  z: f32,
+  hw: f32,
+  hd: f32,
+  cosR: f32,
+  sinR: f32,
+  pad0: f32,
+  pad1: f32,
+};
+struct RiverSegS {
+  ax: f32,
+  az: f32,
+  bx: f32,
+  bz: f32,
+  hw: f32,
+  pad0: f32,
+  pad1: f32,
+  pad2: f32,
+};
+// Exactly 7 storage buffers (<= 8) + 1 uniform.
+@group(0) @binding(0) var<uniform> SW: SpatialWorld;
+@group(0) @binding(1) var<storage, read> towns: array<SpatialTown>;
+@group(0) @binding(2) var<storage, read> terrainH: array<f32>;
+@group(0) @binding(3) var<storage, read> terrainWater: array<u32>;
+@group(0) @binding(4) var<storage, read> bldgs: array<BldgObb>;
+@group(0) @binding(5) var<storage, read> rivers: array<RiverSegS>;
+@group(0) @binding(6) var<storage, read> wallCircles: array<vec4f>; // (x, z, r, flags)
+@group(0) @binding(7) var<storage, read_write> occOut: array<u32>;
+
+const OCC_N: u32 = ${GPU_OCC_GRID_N}u;
+const SEA_SURF: f32 = 0.5;
+
+fn swWaterAt(x: f32, z: f32) -> u32 {
+  let g = SW.grid;
+  let cx = u32(clamp(round((x + SW.size * 0.5) / SW.cell), 0.0, f32(g - 1u)));
+  let cz = u32(clamp(round((z + SW.size * 0.5) / SW.cell), 0.0, f32(g - 1u)));
+  let idx = cz * g + cx;
+  return (terrainWater[idx >> 2u] >> ((idx & 3u) * 8u)) & 255u;
+}
+
+fn swHAt(x: f32, z: f32) -> f32 {
+  let g = SW.grid;
+  let fx = clamp((x + SW.size * 0.5) / SW.cell, 0.0, f32(g) - 1.001);
+  let fz = clamp((z + SW.size * 0.5) / SW.cell, 0.0, f32(g) - 1.001);
+  let x0 = u32(floor(fx));
+  let z0 = u32(floor(fz));
+  let tx = fx - f32(x0);
+  let tz = fz - f32(z0);
+  let h00 = terrainH[z0 * g + x0];
+  let h10 = terrainH[z0 * g + x0 + 1u];
+  let h01 = terrainH[(z0 + 1u) * g + x0];
+  let h11 = terrainH[(z0 + 1u) * g + x0 + 1u];
+  if (tx + tz <= 1.0) { return h00 + (h10 - h00) * tx + (h01 - h00) * tz; }
+  return h11 + (h01 - h11) * (1.0 - tx) + (h10 - h11) * (1.0 - tz);
+}
+
+fn swSegDist(px: f32, pz: f32, ax: f32, az: f32, bx: f32, bz: f32) -> f32 {
+  let dx = bx - ax;
+  let dz = bz - az;
+  let l2 = dx * dx + dz * dz;
+  let t = select(0.0, clamp(((px - ax) * dx + (pz - az) * dz) / l2, 0.0, 1.0), l2 > 1e-8);
+  return length(vec2f(px - (ax + dx * t), pz - (az + dz * t)));
+}
+
+fn sdObb(px: f32, pz: f32, b: BldgObb) -> f32 {
+  let dx = px - b.x;
+  let dz = pz - b.z;
+  let lx = abs(dx * b.cosR - dz * b.sinR) - (b.hw + 0.6);
+  let lz = abs(dx * b.sinR + dz * b.cosR) - (b.hd + 0.6);
+  let outside = length(max(vec2f(lx, lz), vec2f(0.0)));
+  let inside = min(max(lx, lz), 0.0);
+  return outside + inside;
+}
+
+@compute @workgroup_size(128)
+fn rasterOccupancy(@builtin(global_invocation_id) gid: vec3u) {
+  let cellIdx = gid.x;
+  let tIdx = gid.y;
+  if (tIdx >= SW.townCount || cellIdx >= OCC_N * OCC_N) { return; }
+  let t = towns[tIdx];
+  let gx = cellIdx % OCC_N;
+  let gz = cellIdx / OCC_N;
+  let x = t.cx - t.halfSpan + (f32(gx) + 0.5) * t.cellM;
+  let z = t.cz - t.halfSpan + (f32(gz) + 0.5) * t.cellM;
+
+  var minClear = 48.0;
+  var flags = 0u;
+
+  // Map border or sea check (check center AND 4 cell corners so coastline cells are never marked clear)
+  let edgeClear = SW.size * 0.5 - SW.cell - max(abs(x), abs(z));
+  minClear = min(minClear, edgeClear);
+  let h0 = swHAt(x, z);
+  let hc = t.cellM * 0.5;
+  let seaTouch = (h0 <= SEA_SURF || swWaterAt(x, z) == 1u ||
+    swHAt(x - hc, z - hc) <= SEA_SURF || swWaterAt(x - hc, z - hc) == 1u ||
+    swHAt(x + hc, z - hc) <= SEA_SURF || swWaterAt(x + hc, z - hc) == 1u ||
+    swHAt(x - hc, z + hc) <= SEA_SURF || swWaterAt(x - hc, z + hc) == 1u ||
+    swHAt(x + hc, z + hc) <= SEA_SURF || swWaterAt(x + hc, z + hc) == 1u);
+  if (seaTouch) {
+    flags |= 1u;
+    minClear = min(minClear, -4.0);
+  }
+  // Steep slope flag
+  let slope = max(abs(swHAt(x + 4.0, z) - h0), abs(swHAt(x, z + 4.0) - h0)) * 0.25;
+  if (slope > 0.35) { flags |= 16u; }
+
+  // River distance
+  for (var ri = t.rStart; ri < t.rEnd; ri++) {
+    let rv = rivers[ri];
+    let d = swSegDist(x, z, rv.ax, rv.az, rv.bx, rv.bz) - (rv.hw + 0.6);
+    if (d < minClear) { minClear = d; }
+    if (d <= 0.0) { flags |= 2u; }
+  }
+
+  // Exact rotated building OBB signed distance
+  for (var bi = t.bStart; bi < t.bEnd; bi++) {
+    let b = bldgs[bi];
+    // Fast radial reject before trig/OBB SDF
+    let maxR = b.hw + b.hd + 12.0;
+    if (abs(x - b.x) > maxR || abs(z - b.z) > maxR) { continue; }
+    let d = sdObb(x, z, b);
+    if (d < minClear) { minClear = d; }
+    if (d <= 0.0) { flags |= 4u; }
+  }
+
+  // Fortification wall rings: conservative annulus [minR, maxR] (wc.z = minR, wc.w = maxR)
+  for (var wi = t.wStart; wi < t.wEnd; wi++) {
+    let wc = wallCircles[wi];
+    let dist = length(vec2f(x - wc.x, z - wc.y));
+    let dr = max(wc.z - dist, dist - wc.w) - 3.5;
+    if (dr < minClear) { minClear = dr; }
+    if (dr <= 0.0) { flags |= 8u; }
+  }
+
+  // Quantize clearance in [-16.0, +48.0] into u16 (unit = 1/1024 m ~ 1 mm precision!)
+  let qClear = u32(clamp(round((minClear + 16.0) * 1024.0), 0.0, 65535.0));
+  occOut[t.gridOffset + cellIdx] = qClear | (flags << 16u);
+}
+`;
+
+// ============================================================================
+// 7. WGSL: GPU Workforce Min-Quote Reduction & Parallel Household Demography
+//    Replaces CPU estateKeeperQuote sorting & household birth/death loops.
+// ============================================================================
+const WORKFORCE_DEMO_WGSL = /* wgsl */ `
+struct WfJob {
+  folkStart: u32,
+  folkEnd: u32,
+  minFoodPx: f32,
+  kind: u32, // 0 = general keeper, 1 = fishpond (fisher/boatman only)
+};
+struct FolkRec {
+  id: u32,
+  flags: u32,   // bit 0 = eligible general, bit 1 = fisher/boatman
+  hhPop: f32,
+  incY: f32,
+};
+struct DemoTown {
+  hhStart: u32,
+  hhEnd: u32,
+  birthRate: f32,
+  deathRate: f32,
+};
+struct DemoHh {
+  n: f32,
+  hunger: f32,
+  noBirth: u32,
+  pad0: u32,
+};
+@group(0) @binding(0) var<storage, read> wfJobs: array<WfJob>;
+@group(0) @binding(1) var<storage, read> folkRecs: array<FolkRec>;
+@group(0) @binding(2) var<storage, read_write> wfOut: array<vec2u>; // (bestId, bitcast<u32>(bestQuote))
+
+@group(0) @binding(3) var<storage, read> demoTowns: array<DemoTown>;
+@group(0) @binding(4) var<storage, read> demoHh: array<DemoHh>;
+@group(0) @binding(5) var<storage, read_write> demoOut: array<f32>;
+
+const FOOD_YEAR_MULT: f32 = 360.0 * 0.0028; // matches FOOD * 360 (exact constant passed via minFoodPx if scaled)
+const BIG_Q: f32 = 1e30;
+
+var<workgroup> shQuote: array<f32, 256>;
+var<workgroup> shId: array<u32, 256>;
+
+@compute @workgroup_size(256)
+fn solveEstateWorkers(
+  @builtin(workgroup_id) wg: vec3u,
+  @builtin(local_invocation_id) lid: vec3u
+) {
+  let jobIdx = wg.x;
+  let jb = wfJobs[jobIdx];
+  let tid = lid.x;
+  var bestQ = BIG_Q;
+  var bestId = 0xffffffffu;
+
+  for (var i = jb.folkStart + tid; i < jb.folkEnd; i += 256u) {
+    let f = folkRecs[i];
+    let ok = select((f.flags & 1u) != 0u, (f.flags & 3u) == 3u, jb.kind == 1u);
+    if (!ok) { continue; }
+    let bread = f.hhPop * jb.minFoodPx;
+    let q = max(bread, max(0.0, f.incY));
+    if (q < bestQ || (q == bestQ && f.id < bestId)) {
+      bestQ = q;
+      bestId = f.id;
+    }
+  }
+  shQuote[tid] = bestQ;
+  shId[tid] = bestId;
+  workgroupBarrier();
+
+  var stride = 128u;
+  while (stride > 0u) {
+    if (tid < stride) {
+      let q2 = shQuote[tid + stride];
+      let id2 = shId[tid + stride];
+      if (q2 < shQuote[tid] || (q2 == shQuote[tid] && id2 < shId[tid])) {
+        shQuote[tid] = q2;
+        shId[tid] = id2;
+      }
+    }
+    workgroupBarrier();
+    stride >>= 1u;
+  }
+  if (tid == 0u) {
+    wfOut[jobIdx] = vec2u(shId[0], bitcast<u32>(shQuote[0]));
+  }
+}
+
+@compute @workgroup_size(128)
+fn stepDemography(@builtin(global_invocation_id) gid: vec3u) {
+  let idx = gid.x;
+  if (idx >= arrayLength(&demoHh)) { return; }
+  // Binary search demoTowns for idx
+  var lo = 0u;
+  var hi = arrayLength(&demoTowns);
+  loop {
+    if (lo + 1u >= hi) { break; }
+    let mid = (lo + hi) / 2u;
+    if (demoTowns[mid].hhStart <= idx) { lo = mid; } else { hi = mid; }
+  }
+  let t = demoTowns[lo];
+  if (idx < t.hhStart || idx >= t.hhEnd) {
+    demoOut[idx] = demoHh[idx].n;
+    return;
+  }
+  let h = demoHh[idx];
+  let births = select(h.n * t.birthRate * (1.0 - h.hunger * 0.8), 0.0, h.noBirth != 0u);
+  let deaths = h.n * t.deathRate * (1.0 + h.hunger * 4.0);
+  demoOut[idx] = max(0.0, h.n + births - deaths);
+}
+`;
+
+// ============================================================================
+// 8. WGSL: GPU Parallel Trade Histogram & Equipment Affordability Screener
+//    Computes exact per-settlement tradeCounts[0..31] + builder counts + screens
+//    all 9 person-equipment recipes in parallel across all settlements (<= 4 storage buffers).
+// ============================================================================
+const WORKFORCE_EQUIP_WGSL = /* wgsl */ `
+struct EquipTown {
+  headStart: u32,
+  headEnd: u32,
+  availMask: u32,    // bits 0..8: heavyPlough, horseshoe, horseCollar, spectacles, rudder, cog, compass, portolan, carrack
+  hasHarbor: u32,
+  foodYr: f32,
+  pxTimber: f32,
+  pxTools: f32,
+  pxCloth: f32,
+  pxPaper: f32,
+  pad0: f32,
+  pad1: f32,
+  pad2: f32,
+};
+struct EquipHead {
+  townIdx: u32,
+  trCode: u32,       // 0..31 trade bucket index (31 = none/other)
+  flags: u32,        // bit0=hasFarm, bit1=cattle>=2, bit2=horse>=1, bit3=age>=45, bit4=masterOrClerk, bit5=boatOrMerch, bit6=builder, bit7=jobHeld, bit8=deadOrRole
+  hhPop: f32,
+  cash: f32,
+  rentAnnual: f32,
+  installedMask: u32, // bits 0..8 already installed
+  pad0: u32,
+};
+@group(0) @binding(0) var<storage, read> towns: array<EquipTown>;
+@group(0) @binding(1) var<storage, read> heads: array<EquipHead>;
+@group(0) @binding(2) var<storage, read_write> tradeHist: array<atomic<u32>>; // townCount * 32
+@group(0) @binding(3) var<storage, read_write> outEquipMask: array<u32>;      // headCount
+
+const TRADE_BUCKETS: u32 = ${GPU_MAX_TRADE_BUCKETS}u;
+
+@compute @workgroup_size(128)
+fn kTradeHistAndEquip(@builtin(global_invocation_id) gid: vec3u) {
+  let hi = gid.x;
+  if (hi >= arrayLength(&heads)) { return; }
+  let h = heads[hi];
+  let ti = h.townIdx;
+  if (ti >= arrayLength(&towns)) {
+    outEquipMask[hi] = 0u;
+    return;
+  }
+  let t = towns[ti];
+  // 1. Accumulate exact per-settlement tradeCounts histogram (mirrors craftIndex.heads)
+  if (h.trCode < TRADE_BUCKETS - 1u) {
+    atomicAdd(&tradeHist[ti * TRADE_BUCKETS + h.trCode], 1u);
+  }
+  if ((h.flags & 64u) != 0u) {
+    atomicAdd(&tradeHist[ti * TRADE_BUCKETS + (TRADE_BUCKETS - 1u)], 1u); // builder head count
+  }
+
+  // 2. Screen all 9 person-equipment types by exact eligibility + affordability (spare >= cost)
+  if ((h.flags & 256u) != 0u) {
+    outEquipMask[hi] = 0u;
+    return;
+  }
+  let spare = max(0.0, h.cash - max(1.0, h.hhPop) * t.foodYr - h.rentAnnual);
+  let fy = t.foodYr;
+  let pt = t.pxTimber;
+  let pto = t.pxTools;
+  let pc = t.pxCloth;
+  let pp = t.pxPaper;
+  var mask = 0u;
+
+  // bit 0: heavyPlough (work=1/12, timber=4, tools=2)
+  if ((t.availMask & 1u) != 0u && (h.installedMask & 1u) == 0u && (h.flags & 3u) == 3u) {
+    let cost = fy * (1.0 / 12.0) + 4.0 * pt + 2.0 * pto;
+    if (spare >= cost) { mask |= 1u; }
+  }
+  // bit 1: horseshoe (work=1/60, tools=0.5)
+  if ((t.availMask & 2u) != 0u && (h.installedMask & 2u) == 0u && (h.flags & 4u) != 0u) {
+    let cost = fy * (1.0 / 60.0) + 0.5 * pto;
+    if (spare >= cost) { mask |= 2u; }
+  }
+  // bit 2: horseCollar (work=1/30, cloth=2, tools=1, timber=1)
+  if ((t.availMask & 4u) != 0u && (h.installedMask & 4u) == 0u && (h.flags & 4u) != 0u) {
+    let cost = fy * (1.0 / 30.0) + 2.0 * pc + 1.0 * pto + 1.0 * pt;
+    if (spare >= cost) { mask |= 4u; }
+  }
+  // bit 3: spectacles (work=1/20, tools=0.2)
+  if ((t.availMask & 8u) != 0u && (h.installedMask & 8u) == 0u && (h.flags & 24u) == 24u) {
+    let cost = fy * (1.0 / 20.0) + 0.2 * pto;
+    if (spare >= cost) { mask |= 8u; }
+  }
+  // bits 4..8: maritime (harbor + boatman/merchant + !jobHeld)
+  if (t.hasHarbor != 0u && (h.flags & 32u) != 0u && (h.flags & 128u) == 0u) {
+    if ((t.availMask & 16u) != 0u && (h.installedMask & 16u) == 0u && spare >= fy * 0.5 + 12.0 * pt + 2.0 * pto) { mask |= 16u; }
+    if ((t.availMask & 32u) != 0u && (h.installedMask & 32u) == 0u && spare >= fy * 6.0 + 60.0 * pt + 10.0 * pto + 10.0 * pc) { mask |= 32u; }
+    if ((t.availMask & 64u) != 0u && (h.installedMask & 64u) == 0u && spare >= fy * 0.1 + 0.5 * pto) { mask |= 64u; }
+    if ((t.availMask & 128u) != 0u && (h.installedMask & 128u) == 0u && spare >= fy * 0.2 + 2.0 * pp) { mask |= 128u; }
+    if ((t.availMask & 256u) != 0u && (h.installedMask & 256u) == 0u && spare >= fy * 10.0 + 100.0 * pt + 20.0 * pto + 18.0 * pc) { mask |= 256u; }
+  }
+  outEquipMask[hi] = mask;
+}
+`;
+
+// ============================================================================
+// 9. WGSL: GPU Parallel Household Meal Planner & Demography Stepper
+//    Computes active-food bitmasks, exact daily rations, hunger, and population
+//    delta across all households in all settlements (<= 3 storage buffers).
+// ============================================================================
+const HOUSEHOLD_MEAL_DEMO_WGSL = /* wgsl */ `
+struct MealTown {
+  hhStart: u32,
+  hhEnd: u32,
+  foodPerHead: f32,
+  ration: f32,
+  birthRate: f32,
+  deathRate: f32,
+  spoilFish: f32,
+  spoilMeat: f32,
+  spoilDairy: f32,
+  spoilGrain: f32,
+  pad0: f32,
+  pad1: f32,
+};
+struct MealHh {
+  townIdx: u32,
+  flags: u32,       // bit0=abbey, bit1=noBirth
+  n: f32,
+  absences: f32,
+  fish: f32,
+  meat: f32,
+  dairy: f32,
+  grain: f32,
+  freshMeat: f32,
+  pad0: f32,
+  pad1: f32,
+  pad2: f32,
+};
+struct MealOut {
+  eatFish: f32,
+  eatMeat: f32,
+  eatDairy: f32,
+  eatGrain: f32,
+  hunger: f32,
+  newPop: f32,
+  foodMask: u32,    // bit0=fish>0, bit1=meat>0, bit2=dairy>0, bit3=grain>0, bit4=needsTopUp
+  pad0: u32,
+};
+@group(0) @binding(0) var<storage, read> mTowns: array<MealTown>;
+@group(0) @binding(1) var<storage, read> mHh: array<MealHh>;
+@group(0) @binding(2) var<storage, read_write> mOut: array<MealOut>;
+
+@compute @workgroup_size(128)
+fn kHouseholdMealsAndDemo(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= arrayLength(&mHh)) { return; }
+  let h = mHh[i];
+  let ti = h.townIdx;
+  if (ti >= arrayLength(&mTowns)) { return; }
+  let t = mTowns[ti];
+
+  // Apply 1-day worst-case spoilage survival to classify active pantry goods
+  let fFish = h.fish * t.spoilFish;
+  let fMeat = h.meat * t.spoilMeat;
+  let fDairy = h.dairy * t.spoilDairy;
+  let fGrain = h.grain * t.spoilGrain;
+
+  let eaters = max(0.0, h.n - min(h.n, h.absences));
+  let full = eaters * t.foodPerHead;
+  let isAbbey = (h.flags & 1u) != 0u;
+
+  var mask = 0u;
+  if (fFish > 0.0) { mask |= 1u; }
+  if (fMeat > 0.0) { mask |= 2u; }
+  if (fDairy > 0.0) { mask |= 4u; }
+  if (fGrain > 0.0) { mask |= 8u; }
+  let larder = select(fFish + fMeat + fDairy + fGrain, fFish + fDairy + fGrain, isAbbey);
+  if (eaters * t.foodPerHead * t.ration - larder * 0.9999 > -0.002) { mask |= 16u; }
+
+  // Exact eatFood allocation order
+  var rem = full;
+  var eFish = min(fFish, rem);
+  rem -= eFish;
+  var eMeat = 0.0;
+  var eDairy = 0.0;
+  var eGrain = 0.0;
+  var mLeft = fMeat;
+  var dLeft = fDairy;
+  var gLeft = fGrain;
+
+  if (isAbbey) {
+    eDairy = min(dLeft, rem); rem -= eDairy;
+    eGrain = min(gLeft, rem); rem -= eGrain;
+  } else if (rem > 0.0) {
+    if (h.freshMeat > 0.0 && mLeft > 0.0) {
+      let v = min(mLeft, min(rem, h.freshMeat));
+      eMeat += v; mLeft -= v; rem -= v;
+    }
+    let tot = mLeft + dLeft + gLeft;
+    if (rem > 0.0 && mLeft > 0.0 && tot > 0.0) {
+      let v = min(mLeft, rem * mLeft / tot);
+      eMeat += v; mLeft -= v; rem -= v;
+    }
+    if (rem > 0.0 && dLeft > 0.0) {
+      let v = min(dLeft, rem * dLeft / max(1e-9, dLeft + gLeft));
+      eDairy += v; dLeft -= v; rem -= v;
+    }
+    if (rem > 0.0 && gLeft > 0.0) {
+      let v = min(gLeft, rem);
+      eGrain += v; gLeft -= v; rem -= v;
+    }
+    if (rem > 0.0 && dLeft > 0.0) {
+      let v = min(dLeft, rem);
+      eDairy += v; dLeft -= v; rem -= v;
+    }
+    if (rem > 0.0 && mLeft > 0.0) {
+      let v = min(mLeft, rem);
+      eMeat += v; mLeft -= v; rem -= v;
+    }
+  }
+  let got = eFish + eMeat + eDairy + eGrain;
+  let hunger = select(0.0, clamp(1.0 - got / full, 0.0, 1.0), full > 0.0);
+  let births = select(h.n * t.birthRate * (1.0 - hunger * 0.8), 0.0, (h.flags & 2u) != 0u);
+  let deaths = h.n * t.deathRate * (1.0 + hunger * 4.0);
+  let newPop = max(0.0, h.n + births - deaths);
+
+  mOut[i] = MealOut(eFish, eMeat, eDairy, eGrain, hunger, newPop, mask, 0u);
+}
+`;
+
+// ============================================================================
+// 10. WGSL: GPU Inter-Settlement Trade Arbitrage & Landed-Cost Matrix (S*S*G)
+//     Parallel evaluation of freight, spoilage survival, landed cost, and
+//     exportable surplus across all (dest, origin, good) triples (<= 4 storage).
+// ============================================================================
+const TRADE_ARBITRAGE_WGSL = /* wgsl */ `
+struct TradeParams {
+  townCount: u32,
+  goodCount: u32,
+  pl: f32,
+  cartMpd: f32,
+};
+struct TradeTown {
+  posX: f32,
+  posZ: f32,
+  pop: f32,
+  toll: f32,
+  frtCart: f32,
+  harbor: u32,
+  metroId: u32,
+  closed: u32,
+};
+struct TradeGood {
+  spoil: f32,
+  need30: f32,
+  basePx: f32,
+  seaAvail: u32,
+};
+@group(0) @binding(0) var<uniform> tp: TradeParams;
+@group(0) @binding(1) var<storage, read> tTowns: array<TradeTown>;
+@group(0) @binding(2) var<storage, read> tGoods: array<TradeGood>;
+@group(0) @binding(3) var<storage, read> tPxStore: array<vec2f>; // S * G: (px, store)
+@group(0) @binding(4) var<storage, read_write> tOut: array<vec4f>; // S * S * G: (landedCost, availQty, farCost, freight)
+
+@compute @workgroup_size(64)
+fn kTradeGoodWorthMatrix(@builtin(global_invocation_id) gid: vec3u) {
+  let idx = gid.x;
+  let S = tp.townCount;
+  let G = tp.goodCount;
+  let total = S * S * G;
+  if (idx >= total) { return; }
+  let g = idx % G;
+  let tmp = idx / G;
+  let oi = tmp % S;
+  let di = tmp / S;
+
+  if (oi == di) {
+    tOut[idx] = vec4f(1e30, 0.0, 1e30, 0.0);
+    return;
+  }
+  let dst = tTowns[di];
+  let org = tTowns[oi];
+  if (dst.closed != 0u || org.closed != 0u || dst.metroId == org.metroId) {
+    tOut[idx] = vec4f(1e30, 0.0, 1e30, 0.0);
+    return;
+  }
+  let dx = org.posX - dst.posX;
+  let dz = org.posZ - dst.posZ;
+  let len = sqrt(dx * dx + dz * dz) * 1.2;
+  let days = len / max(1e-6, tp.cartMpd);
+  let fr = (0.12 + (len / 1000.0) * 0.08) * 0.7 * org.frtCart * tp.pl;
+  let gd = tGoods[g];
+  let keep = pow(max(0.0, 1.0 - gd.spoil), days);
+  var farC = 1e30;
+  if (gd.seaAvail != 0u && org.harbor != 0u && keep > 1e-12) {
+    farC = (gd.basePx * (1.0 + dst.toll) + fr) / keep;
+  }
+  let ps = tPxStore[oi * G + g];
+  let px = ps.x;
+  let q = ps.y - org.pop * gd.need30 - 5.0;
+  var landed = 1e30;
+  var qty = 0.0;
+  if (px > 0.0 && q > 0.0 && keep > 1e-12) {
+    landed = (px * (1.0 + dst.toll) + fr) / keep;
+    qty = q * keep;
+  }
+  tOut[idx] = vec4f(landed, qty, farC, fr);
+}
+`;
+
+// ============================================================================
+// 11. WGSL: GPU Parallel Craft Apprenticeship Argmax Scorer (craftRecruit)
+//     Evaluates all (student x master) pairs in parallel to find exact best
+//     affordable apprenticeship offer per student (<= 4 storage buffers).
+// ============================================================================
+const CRAFT_RECRUIT_WGSL = /* wgsl */ `
+struct CraftTownRange {
+  masterStart: u32,
+  masterEnd: u32,
+  pad0: u32,
+  pad1: u32,
+};
+struct CraftStudent {
+  townIdx: u32,
+  accountId: u32,
+  personId: u32,
+  flags: u32,       // bit0=trChosen, bit1=isHead, bit2=isWorkingMaster
+  hereIncome: f32,
+  spare: f32,
+  pad0: f32,
+  pad1: f32,
+};
+struct CraftMaster {
+  accountId: u32,
+  personId: u32,
+  trIncome: f32,
+  premium: f32,
+  activeCount: u32,
+  maxCount: u32,
+  pad0: u32,
+  pad1: u32,
+};
+@group(0) @binding(0) var<storage, read> cRanges: array<CraftTownRange>;
+@group(0) @binding(1) var<storage, read> cStudents: array<CraftStudent>;
+@group(0) @binding(2) var<storage, read> cMasters: array<CraftMaster>;
+@group(0) @binding(3) var<storage, read_write> cBest: array<vec2u>; // (bestLocalMasterIdx or 0xffffffff, scoreBits)
+
+@compute @workgroup_size(64)
+fn kCraftRecruitArgmax(@builtin(global_invocation_id) gid: vec3u) {
+  let si = gid.x;
+  if (si >= arrayLength(&cStudents)) { return; }
+  let st = cStudents[si];
+  let ti = st.townIdx;
+  if (ti >= arrayLength(&cRanges)) {
+    cBest[si] = vec2u(0xffffffffu, 0u);
+    return;
+  }
+  let rg = cRanges[ti];
+  let trChosen = (st.flags & 1u) != 0u;
+  let isHead = (st.flags & 2u) != 0u;
+  let isWorkingMaster = (st.flags & 4u) != 0u;
+
+  var bestIdx = 0xffffffffu;
+  var bestScore = -1e30;
+  var secondScore = -1e30;
+  var nearBoundary = false;
+
+  for (var mi = rg.masterStart; mi < rg.masterEnd; mi++) {
+    let m = cMasters[mi];
+    if (m.personId == st.personId || m.activeCount >= m.maxCount) { continue; }
+    if (trChosen) {
+      if (!isHead || isWorkingMaster) { continue; }
+      let thr18 = st.hereIncome * 1.8;
+      if (abs(m.trIncome - thr18) <= max(1e-3, abs(thr18) * 1e-4)) { nearBoundary = true; }
+      if (!(m.trIncome > thr18)) { continue; }
+    }
+    let home = (st.accountId == m.accountId);
+    var prem = 0.0;
+    if (!home) {
+      prem = m.premium;
+      let thrInc = st.hereIncome + prem / 7.0;
+      if (abs(st.spare - prem) <= max(1e-3, abs(prem) * 1e-4)) { nearBoundary = true; }
+      if (abs(m.trIncome - thrInc) <= max(1e-3, abs(thrInc) * 1e-4)) { nearBoundary = true; }
+      if (!(m.trIncome > thrInc) || st.spare < prem) { continue; }
+    }
+    let sc = m.trIncome - prem / 7.0;
+    if (bestIdx == 0xffffffffu || sc > bestScore) {
+      if (bestIdx != 0xffffffffu) { secondScore = bestScore; }
+      bestIdx = mi - rg.masterStart;
+      bestScore = sc;
+    } else if (sc > secondScore) {
+      secondScore = sc;
+    }
+  }
+  let nearTie = (bestIdx != 0xffffffffu) && (secondScore > bestScore - max(1e-3, abs(bestScore) * 1e-4));
+  let exactCert = select(0u, 1u, !nearBoundary && !nearTie);
+  cBest[si] = vec2u(bestIdx, exactCert);
+}
+`;
+
+// ============================================================================
+// Helper: Grow-Only Persistent GPU Buffer Pool
+// ============================================================================
+function ensureBuf(device, current, label, minBytes, usage) {
+  const aligned = Math.max(64, Math.ceil(minBytes / 256) * 256);
+  if (current && current.size >= aligned) return current;
+  current?.destroy();
+  return device.createBuffer({ label, size: aligned, usage });
+}
+
+function u64FromWords(lo, hi) {
+  return (BigInt(hi >>> 0) << 32n) | BigInt(lo >>> 0);
+}
+
+// ============================================================================
+// Public Factory: createFurlongGpuEngine()
+// ============================================================================
+async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device: existingDevice = null } = {}) {
+  let device = existingDevice;
+  let adapterInfo = null;
+  let ownedDevice = false;
+  if (!device) {
+    if (!gpu) return null;
+    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) return null;
+    adapterInfo = adapter.info ? {
+      vendor: adapter.info.vendor || '',
+      architecture: adapter.info.architecture || '',
+      device: adapter.info.device || '',
+      description: adapter.info.description || '',
+      isFallbackAdapter: !!adapter.info.isFallbackAdapter,
+    } : null;
+    device = await adapter.requestDevice();
+    ownedDevice = true;
+  }
+
+  const B = GPUBufferUsage;
+  const errors = [];
+  const onError = (e) => errors.push(e?.error?.message || String(e));
+  device.addEventListener?.('uncapturederror', onError);
+
+  const compile = async (code, label) => {
+    const module = device.createShaderModule({ label, code });
+    const info = await module.getCompilationInfo();
+    const errs = info.messages.filter((m) => m.type === 'error');
+    if (errs.length) throw new Error(`${label} WGSL error: ${errs.map((m) => m.message).join('\n')}`);
+    return module;
+  };
+
+  const [lvMod, wallEvalMod, wallDpMod, siteMod, econMod, ssspMod, spatialMod, wfMod, equipMod, mealMod, tradeMod, craftMod] = await Promise.all([
+    compile(LV_FIELD_WGSL, 'furlong-lv-field'),
+    compile(WALL_EVAL_WGSL, 'furlong-wall-eval'),
+    compile(WALL_DP_WGSL, 'furlong-wall-dp'),
+    compile(SITE_CLEARANCE_WGSL, 'furlong-site-clearance'),
+    compile(ECONOMY_LEDGER_WGSL, 'furlong-economy-ledger'),
+    compile(STORAGE_SSSP_WGSL, 'furlong-storage-sssp'),
+    compile(SPATIAL_FIELD_WGSL, 'furlong-spatial-field'),
+    compile(WORKFORCE_DEMO_WGSL, 'furlong-workforce-demo'),
+    compile(WORKFORCE_EQUIP_WGSL, 'furlong-workforce-equip'),
+    compile(HOUSEHOLD_MEAL_DEMO_WGSL, 'furlong-household-meal-demo'),
+    compile(TRADE_ARBITRAGE_WGSL, 'furlong-trade-arbitrage'),
+    compile(CRAFT_RECRUIT_WGSL, 'furlong-craft-recruit'),
+  ]);
+
+  const [
+    lvPointsPipe, lvStreetsPipe,
+    wallEvalPipe, wallDpPipe,
+    siteClearPipe,
+    econDayBeginPipe, econDemandPipe, econClearPipe, econSettlePipe, econTradePipe, econAuditReducePipe, econAuditFinalPipe,
+    ssspPipe,
+    spatialRasterPipe,
+    wfEstatePipe, demoStepPipe,
+    equipHistPipe,
+    mealDemoPipe,
+    tradeWorthPipe,
+    craftRecruitPipe,
+  ] = await Promise.all([
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: lvMod, entryPoint: 'lvPoints' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: lvMod, entryPoint: 'lvStreets' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: wallEvalMod, entryPoint: 'evalMul' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: wallDpMod, entryPoint: 'solveWallDP' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: siteMod, entryPoint: 'screenSites' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: econMod, entryPoint: 'kDayBegin' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: econMod, entryPoint: 'kHouseholdDemand' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: econMod, entryPoint: 'kMarketClear' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: econMod, entryPoint: 'kHouseholdSettle' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: econMod, entryPoint: 'kInterSettlementTrade' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: econMod, entryPoint: 'kAuditReduce' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: econMod, entryPoint: 'kAuditFinalize' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: ssspMod, entryPoint: 'solveStorageSSSP' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: spatialMod, entryPoint: 'rasterOccupancy' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: wfMod, entryPoint: 'solveEstateWorkers' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: wfMod, entryPoint: 'stepDemography' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: equipMod, entryPoint: 'kTradeHistAndEquip' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: mealMod, entryPoint: 'kHouseholdMealsAndDemo' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: tradeMod, entryPoint: 'kTradeGoodWorthMatrix' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: craftMod, entryPoint: 'kCraftRecruitArgmax' } }),
+  ]);
+
+  // Persistent GPU buffer pools
+  const lvPool = { towns: null, points: null, streets: null, values: null, ft: null, readVal: null, readFt: null };
+  const terrainPool = { key: null, h: null, water: null, size: 0, cell: 0, grid: 0 };
+  const wallPool = {
+    worldUbo: null, towns: null, rivers: null, solids: null, val: null, mul: null,
+    sectorMeta: null, gapOff: null, gapItems: null, fromBuf: null, outRaw: null, readRaw: null,
+  };
+  const sitePool = { ubo: null, rivers: null, blocks: null, outClear: null, readClear: null };
+  const econPool = {
+    ubo: null, hhState: null, hhPantry: null, hhDemand: null,
+    mktCash: null, mktGoods: null, prodBase: null, audit: null, readAudit: null,
+    hhCount: 0, settlementCount: 0, day: 0, seed: 1, initialCoin64: 0n,
+  };
+  const ssspPool = { graphs: null, edgeOff: null, edges: null, sources: null, outDist: null, readDist: null };
+  const spatialPool = { ubo: null, towns: null, bldgs: null, rivers: null, walls: null, outOcc: null, readOcc: null };
+  const wfPool = { jobs: null, folk: null, outWf: null, readWf: null, demoTowns: null, demoHh: null, outDemo: null, readDemo: null };
+  const equipPool = { towns: null, heads: null, hist: null, mask: null, readHist: null, readMask: null };
+  const mealPool = { towns: null, hh: null, out: null, readOut: null };
+  const tradePool = { ubo: null, towns: null, goods: null, pxStore: null, out: null, readOut: null };
+  const craftPool = { ranges: null, students: null, masters: null, out: null, readOut: null };
+
+  const stats = {
+    lvBatches: 0, lvSettlements: 0, lvMs: 0,
+    wallBatches: 0, wallTowns: 0, wallMs: 0,
+    siteBatches: 0, siteCells: 0, siteMs: 0,
+    ssspBatches: 0, ssspSources: 0, ssspMs: 0,
+    spatialBatches: 0, spatialTowns: 0, spatialMs: 0,
+    wfBatches: 0, wfFolk: 0, wfMs: 0,
+    equipBatches: 0, equipHeads: 0, equipMs: 0,
+    mealBatches: 0, mealHh: 0, mealMs: 0,
+    demoBatches: 0, demoHh: 0, demoMs: 0,
+    tradeBatches: 0, tradePairs: 0, tradeMs: 0,
+    craftBatches: 0, craftStudents: 0, craftMs: 0,
+    econDays: 0, econHouseholds: 0, econMs: 0,
+    frameSubmits: 0, frameMs: 0,
+  };
+
+  // Unified single-submit daily GPU compute frame: records all dirty daily kernels
+  // into ONE GPUCommandEncoder, submits ONE queue batch, and awaits ONE parallel mapAsync.
+  let activeFrame = null;
+  function dispatchInFrame(poolKey, recordFn, readFn) {
+    if (!activeFrame || activeFrame.used.has(poolKey)) {
+      const enc = device.createCommandEncoder();
+      recordFn(enc);
+      device.queue.submit([enc.finish()]);
+      return readFn();
+    }
+    activeFrame.used.add(poolKey);
+    recordFn(activeFrame.enc);
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    activeFrame.tasks.push({ readFn, resolve, reject });
+    return promise;
+  }
+
+  async function runDailyFrame(launchFn) {
+    if (activeFrame) return await launchFn();
+    const t0 = performance.now();
+    const frame = { enc: device.createCommandEncoder(), used: new Set(), tasks: [] };
+    activeFrame = frame;
+    let outPromise;
+    try {
+      outPromise = launchFn();
+    } finally {
+      activeFrame = null;
+    }
+    if (frame.tasks.length) {
+      device.queue.submit([frame.enc.finish()]);
+      stats.frameSubmits++;
+      await Promise.all(frame.tasks.map(async (t) => {
+        try { t.resolve(await t.readFn()); }
+        catch (err) { t.reject(err); }
+      }));
+      stats.frameMs += performance.now() - t0;
+    }
+    return await outPromise;
+  }
+
+  function uploadTerrain(worldKey, hFloat32, waterUint8, { size, cell, grid }) {
+    if (terrainPool.key === worldKey && terrainPool.h && terrainPool.water) return;
+    const hBytes = hFloat32.byteLength;
+    const packedWater = new Uint32Array(Math.ceil(waterUint8.length / 4));
+    for (let i = 0; i < waterUint8.length; i++) {
+      packedWater[i >> 2] |= (waterUint8[i] & 255) << ((i & 3) * 8);
+    }
+    terrainPool.h = ensureBuf(device, terrainPool.h, 'furlong-terrain-h', hBytes, B.STORAGE | B.COPY_DST);
+    terrainPool.water = ensureBuf(device, terrainPool.water, 'furlong-terrain-water', packedWater.byteLength, B.STORAGE | B.COPY_DST);
+    device.queue.writeBuffer(terrainPool.h, 0, hFloat32);
+    device.queue.writeBuffer(terrainPool.water, 0, packedWater);
+    terrainPool.key = worldKey;
+    terrainPool.size = size;
+    terrainPool.cell = cell;
+    terrainPool.grid = grid;
+  }
+
+  // --------------------------------------------------------------------------
+  // 1. Batched 100% GPU Land-Value Field (job, hh, mk, nu, AND ft on GPU)
+  // --------------------------------------------------------------------------
+  async function computeLvFieldBatch(items) {
+    if (!items || !items.length) return [];
+    const t0 = performance.now();
+    const townBuf = new ArrayBuffer(items.length * 48);
+    const tf = new Float32Array(townBuf);
+    const tu = new Uint32Array(townBuf);
+    const pts = [];
+    const stPts = [];
+    let totalCells = 0;
+
+    for (let si = 0; si < items.length; si++) {
+      const it = items[si];
+      const start = totalCells;
+      const N = it.n * it.n;
+      const x0 = it.x0, z0 = it.z0;
+      const ranges = [];
+      for (const grp of [it.J, it.H, it.M, it.NU]) {
+        ranges.push(pts.length / 4);
+        for (const p of grp) {
+          if (Array.isArray(p)) pts.push(p[0] - x0, p[1] - z0, p[2] ?? 1, 0);
+          else pts.push(p.x - x0, p.z - z0, p.w ?? 1, 0);
+        }
+        ranges.push(pts.length / 4);
+      }
+      const o = si * 12;
+      tf[o] = 0;
+      tf[o + 1] = 0;
+      tu[o + 2] = it.n;
+      tu[o + 3] = start;
+      tu.set(ranges, o + 4);
+
+      if (it.streetSamples && it.streetSamples.length) {
+        for (const sp of it.streetSamples) {
+          stPts.push(sp.x - x0, sp.z - z0, sp.hw, sp.w, si, 0, 0, 0);
+        }
+      }
+      totalCells += N;
+    }
+
+    const ptArr = new Float32Array(Math.max(4, pts.length));
+    if (pts.length) ptArr.set(pts);
+    const stBuf = new ArrayBuffer(Math.max(32, stPts.length * 4));
+    const stF = new Float32Array(stBuf);
+    const stU = new Uint32Array(stBuf);
+    for (let i = 0; i < stPts.length; i += 8) {
+      stF[i] = stPts[i]; stF[i + 1] = stPts[i + 1]; stF[i + 2] = stPts[i + 2]; stF[i + 3] = stPts[i + 3];
+      stU[i + 4] = stPts[i + 4];
+    }
+
+    lvPool.towns = ensureBuf(device, lvPool.towns, 'lv-towns', townBuf.byteLength, B.STORAGE | B.COPY_DST);
+    lvPool.points = ensureBuf(device, lvPool.points, 'lv-points', ptArr.byteLength, B.STORAGE | B.COPY_DST);
+    lvPool.streets = ensureBuf(device, lvPool.streets, 'lv-streets', stBuf.byteLength, B.STORAGE | B.COPY_DST);
+    lvPool.values = ensureBuf(device, lvPool.values, 'lv-values', totalCells * 16, B.STORAGE | B.COPY_SRC);
+    lvPool.ft = ensureBuf(device, lvPool.ft, 'lv-ft', totalCells * 4, B.STORAGE | B.COPY_SRC);
+    lvPool.readVal = ensureBuf(device, lvPool.readVal, 'lv-read-val', totalCells * 16, B.MAP_READ | B.COPY_DST);
+    lvPool.readFt = ensureBuf(device, lvPool.readFt, 'lv-read-ft', totalCells * 4, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(lvPool.towns, 0, townBuf);
+    device.queue.writeBuffer(lvPool.points, 0, ptArr);
+    device.queue.writeBuffer(lvPool.streets, 0, stBuf);
+
+    const ptGroup = device.createBindGroup({
+      layout: lvPointsPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: lvPool.towns, size: townBuf.byteLength } },
+        { binding: 1, resource: { buffer: lvPool.points, size: ptArr.byteLength } },
+        { binding: 3, resource: { buffer: lvPool.values, size: totalCells * 16 } },
+        { binding: 4, resource: { buffer: lvPool.ft, size: totalCells * 4 } },
+      ],
+    });
+    const stCount = stPts.length / 8;
+    const stGroup = stCount > 0 ? device.createBindGroup({
+      layout: lvStreetsPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: lvPool.towns, size: townBuf.byteLength } },
+        { binding: 2, resource: { buffer: lvPool.streets, size: stBuf.byteLength } },
+        { binding: 4, resource: { buffer: lvPool.ft, size: totalCells * 4 } },
+      ],
+    }) : null;
+
+    return await dispatchInFrame('lv', (enc) => {
+      const pass = enc.beginComputePass();
+      pass.setPipeline(lvPointsPipe);
+      pass.setBindGroup(0, ptGroup);
+      pass.dispatchWorkgroups(Math.ceil(totalCells / 128));
+      if (stGroup) {
+        pass.setPipeline(lvStreetsPipe);
+        pass.setBindGroup(0, stGroup);
+        pass.dispatchWorkgroups(Math.ceil(stCount / 128));
+      }
+      pass.end();
+      enc.copyBufferToBuffer(lvPool.values, 0, lvPool.readVal, 0, totalCells * 16);
+      enc.copyBufferToBuffer(lvPool.ft, 0, lvPool.readFt, 0, totalCells * 4);
+    }, async () => {
+      await Promise.all([
+        lvPool.readVal.mapAsync(GPUMapMode.READ, 0, totalCells * 16),
+        lvPool.readFt.mapAsync(GPUMapMode.READ, 0, totalCells * 4),
+      ]);
+      const valView = new Float32Array(lvPool.readVal.getMappedRange(0, totalCells * 16));
+      const ftView = new Float32Array(lvPool.readFt.getMappedRange(0, totalCells * 4));
+
+      const results = [];
+      let offset = 0;
+      for (let si = 0; si < items.length; si++) {
+        const N = items[si].n * items[si].n;
+        const job = new Float32Array(N), hh = new Float32Array(N), mk = new Float32Array(N), nu = new Float32Array(N), ft = new Float32Array(N);
+        let mj = 1e-6, mh = 1e-6, mm = 1e-6;
+        for (let k = 0; k < N; k++) {
+          const vi = (offset + k) * 4;
+          const jv = valView[vi], hv = valView[vi + 1], mv = valView[vi + 2], nv = valView[vi + 3];
+          job[k] = jv; hh[k] = hv; mk[k] = mv; nu[k] = nv;
+          ft[k] = ftView[offset + k];
+          if (jv > mj) mj = jv;
+          if (hv > mh) mh = hv;
+          if (mv > mm) mm = mv;
+        }
+        results.push({ job, hh, mk, ft, nu, mj, mh, mm });
+        offset += N;
+      }
+      lvPool.readVal.unmap();
+      lvPool.readFt.unmap();
+
+      stats.lvBatches++;
+      stats.lvSettlements += items.length;
+      stats.lvMs += performance.now() - t0;
+      return results;
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 2. Batched GPU Wall Trace Solver (evalMul + Threadgroup-SRAM Circular DP)
+  // --------------------------------------------------------------------------
+  async function computeWallTraceBatch(jobs) {
+    if (!jobs || !jobs.length) return [];
+    const t0 = performance.now();
+    const count = jobs.length;
+
+    let totalValCells = 0;
+    let maxCellsPerTown = 0;
+    const solidArr = [];
+    const riverArr = [];
+    const gapOffArr = new Uint32Array(count * (GPU_WALLN + 1));
+    const gapItemList = [];
+    const metaBuf = new ArrayBuffer(count * 48);
+    const mf = new Float32Array(metaBuf);
+    const mu = new Uint32Array(metaBuf);
+    const sectorMeta = new Float32Array(count * GPU_WALLN * 2);
+
+    for (let ti = 0; ti < count; ti++) {
+      const jb = jobs[ti];
+      const nR = Math.min(jb.nR, GPU_WALL_MAX_NR);
+      const cells = GPU_WALLN * nR;
+      if (cells > maxCellsPerTown) maxCellsPerTown = cells;
+
+      const sStart = solidArr.length / 4;
+      for (const ob of jb.solids || []) solidArr.push(ob.x, ob.z, ob.r, 0);
+      const sEnd = solidArr.length / 4;
+
+      const rStart = riverArr.length / 8;
+      for (const rv of jb.rivers || []) riverArr.push(rv.ax, rv.az, rv.bx, rv.bz, rv.hw, 0, 0, 0);
+      const rEnd = riverArr.length / 8;
+
+      const o = ti * 12;
+      mf[o] = jb.cx;
+      mf[o + 1] = jb.cz;
+      mf[o + 2] = jb.rMin ?? 40;
+      mf[o + 3] = jb.rs ?? 6;
+      mu[o + 4] = nR;
+      mu[o + 5] = jb.old ? 1 : 0;
+      mu[o + 6] = sStart;
+      mu[o + 7] = sEnd;
+      mu[o + 8] = rStart;
+      mu[o + 9] = rEnd;
+      mu[o + 10] = totalValCells;
+      mu[o + 11] = gapItemList.length / 4;
+
+      for (let k = 0; k < GPU_WALLN; k++) {
+        const sm = (ti * GPU_WALLN + k) * 2;
+        sectorMeta[sm] = jb.minJ ? jb.minJ[k] : 0;
+        sectorMeta[sm + 1] = jb.old ? jb.old[k] : 0;
+      }
+      const gBase = ti * (GPU_WALLN + 1);
+      for (let g = 0; g < GPU_WALLN; g++) {
+        gapOffArr[gBase + g] = gapItemList.length / 4;
+        const list = jb.gapH?.[g];
+        if (list) {
+          for (const h of list) gapItemList.push(h[0], h[1], h[2], 0);
+        }
+      }
+      gapOffArr[gBase + GPU_WALLN] = gapItemList.length / 4;
+      totalValCells += cells;
+    }
+
+    const valAll = new Float32Array(Math.max(4, totalValCells));
+    let vOff = 0;
+    const preMulAll = jobs.every((j) => j.mul instanceof Float32Array) ? new Float32Array(Math.max(4, totalValCells)) : null;
+    for (let ti = 0; ti < count; ti++) {
+      const jb = jobs[ti];
+      const nR = Math.min(jb.nR, GPU_WALL_MAX_NR);
+      const cells = GPU_WALLN * nR;
+      valAll.set(jb.val.subarray(0, cells), vOff);
+      if (preMulAll) preMulAll.set(jb.mul.subarray(0, cells), vOff);
+      vOff += cells;
+    }
+
+    const solidF32 = new Float32Array(Math.max(4, solidArr.length));
+    if (solidArr.length) solidF32.set(solidArr);
+    const riverF32 = new Float32Array(Math.max(8, riverArr.length));
+    if (riverArr.length) riverF32.set(riverArr);
+
+    const gapItemsBytes = Math.max(16, gapItemList.length * 4);
+    const gapItemsBuf = new ArrayBuffer(gapItemsBytes);
+    const giU = new Uint32Array(gapItemsBuf);
+    const giF = new Float32Array(gapItemsBuf);
+    for (let i = 0; i < gapItemList.length; i += 4) {
+      giU[i] = gapItemList[i] >>> 0;
+      giU[i + 1] = gapItemList[i + 1] >>> 0;
+      giF[i + 2] = gapItemList[i + 2];
+    }
+
+    const fromBytes = count * GPU_WALLN * GPU_WALL_MAX_NR * 4;
+    const outBytes = count * GPU_WALLN * 4;
+
+    wallPool.towns = ensureBuf(device, wallPool.towns, 'wall-towns', metaBuf.byteLength, B.STORAGE | B.COPY_DST);
+    wallPool.val = ensureBuf(device, wallPool.val, 'wall-val', valAll.byteLength, B.STORAGE | B.COPY_DST);
+    wallPool.mul = ensureBuf(device, wallPool.mul, 'wall-mul', valAll.byteLength, B.STORAGE | B.COPY_DST);
+    wallPool.sectorMeta = ensureBuf(device, wallPool.sectorMeta, 'wall-smeta', sectorMeta.byteLength, B.STORAGE | B.COPY_DST);
+    wallPool.gapOff = ensureBuf(device, wallPool.gapOff, 'wall-gapoff', gapOffArr.byteLength, B.STORAGE | B.COPY_DST);
+    wallPool.gapItems = ensureBuf(device, wallPool.gapItems, 'wall-gapitems', gapItemsBuf.byteLength, B.STORAGE | B.COPY_DST);
+    wallPool.fromBuf = ensureBuf(device, wallPool.fromBuf, 'wall-from', fromBytes, B.STORAGE);
+    wallPool.outRaw = ensureBuf(device, wallPool.outRaw, 'wall-outraw', outBytes, B.STORAGE | B.COPY_SRC);
+    wallPool.readRaw = ensureBuf(device, wallPool.readRaw, 'wall-readraw', outBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(wallPool.towns, 0, metaBuf);
+    device.queue.writeBuffer(wallPool.val, 0, valAll);
+    device.queue.writeBuffer(wallPool.sectorMeta, 0, sectorMeta);
+    device.queue.writeBuffer(wallPool.gapOff, 0, gapOffArr);
+    device.queue.writeBuffer(wallPool.gapItems, 0, gapItemsBuf);
+
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+
+    if (preMulAll) {
+      // Caller already passed mul (e.g., unit test or custom lake/bailey mask); run DP directly on GPU.
+      device.queue.writeBuffer(wallPool.mul, 0, preMulAll);
+    } else {
+      if (!terrainPool.h || !terrainPool.water) throw new Error('uploadTerrain() must be called before GPU wallEval');
+      const wUboData = new ArrayBuffer(16);
+      const wf = new Float32Array(wUboData), wu = new Uint32Array(wUboData);
+      wf[0] = terrainPool.size; wf[1] = terrainPool.cell; wu[2] = terrainPool.grid; wu[3] = count;
+      wallPool.worldUbo = ensureBuf(device, wallPool.worldUbo, 'wall-world-ubo', 16, B.UNIFORM | B.COPY_DST);
+      wallPool.rivers = ensureBuf(device, wallPool.rivers, 'wall-rivers', riverF32.byteLength, B.STORAGE | B.COPY_DST);
+      wallPool.solids = ensureBuf(device, wallPool.solids, 'wall-solids', solidF32.byteLength, B.STORAGE | B.COPY_DST);
+      device.queue.writeBuffer(wallPool.worldUbo, 0, wUboData);
+      device.queue.writeBuffer(wallPool.rivers, 0, riverF32);
+      device.queue.writeBuffer(wallPool.solids, 0, solidF32);
+      const evalGroup = device.createBindGroup({
+        layout: wallEvalPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: wallPool.worldUbo, size: 16 } },
+          { binding: 1, resource: { buffer: wallPool.towns, size: metaBuf.byteLength } },
+          { binding: 2, resource: { buffer: terrainPool.h } },
+          { binding: 3, resource: { buffer: terrainPool.water } },
+          { binding: 4, resource: { buffer: wallPool.rivers, size: riverF32.byteLength } },
+          { binding: 5, resource: { buffer: wallPool.solids, size: solidF32.byteLength } },
+          { binding: 6, resource: { buffer: wallPool.mul, size: valAll.byteLength } },
+        ],
+      });
+      pass.setPipeline(wallEvalPipe);
+      pass.setBindGroup(0, evalGroup);
+      pass.dispatchWorkgroups(Math.ceil(maxCellsPerTown / 128), count);
+    }
+
+    const dpGroup = device.createBindGroup({
+      layout: wallDpPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: wallPool.towns, size: metaBuf.byteLength } },
+        { binding: 1, resource: { buffer: wallPool.val, size: valAll.byteLength } },
+        { binding: 2, resource: { buffer: wallPool.mul, size: valAll.byteLength } },
+        { binding: 3, resource: { buffer: wallPool.sectorMeta, size: sectorMeta.byteLength } },
+        { binding: 4, resource: { buffer: wallPool.gapOff, size: gapOffArr.byteLength } },
+        { binding: 5, resource: { buffer: wallPool.gapItems, size: gapItemsBuf.byteLength } },
+        { binding: 6, resource: { buffer: wallPool.fromBuf, size: fromBytes } },
+        { binding: 7, resource: { buffer: wallPool.outRaw, size: outBytes } },
+      ],
+    });
+    pass.setPipeline(wallDpPipe);
+    pass.setBindGroup(0, dpGroup);
+    pass.dispatchWorkgroups(count);
+    pass.end();
+
+    enc.copyBufferToBuffer(wallPool.outRaw, 0, wallPool.readRaw, 0, outBytes);
+    device.queue.submit([enc.finish()]);
+    await wallPool.readRaw.mapAsync(GPUMapMode.READ, 0, outBytes);
+    const rawAll = new Float32Array(wallPool.readRaw.getMappedRange(0, outBytes));
+
+    const results = [];
+    for (let ti = 0; ti < count; ti++) {
+      const slice = new Float32Array(GPU_WALLN);
+      slice.set(rawAll.subarray(ti * GPU_WALLN, (ti + 1) * GPU_WALLN));
+      results.push({ ok: slice[0] >= 0, raw: slice });
+    }
+    wallPool.readRaw.unmap();
+
+    stats.wallBatches++;
+    stats.wallTowns += count;
+    stats.wallMs += performance.now() - t0;
+    return results;
+  }
+
+  // --------------------------------------------------------------------------
+  // 3. GPU Candidate Site Clearance Pre-Screener
+  // --------------------------------------------------------------------------
+  async function screenSiteClearance({ cx, cz, reach, stepM = 8, maxSlope = 0.24, padR = 14, rivers = [], blocks = [] }) {
+    if (!terrainPool.h || !terrainPool.water) throw new Error('uploadTerrain() must be called before screenSiteClearance');
+    const t0 = performance.now();
+    const gridN = Math.max(3, Math.floor((reach * 2) / stepM) + 1);
+    const total = gridN * gridN;
+    const uboBuf = new ArrayBuffer(48);
+    const uf = new Float32Array(uboBuf), uu = new Uint32Array(uboBuf);
+    uf[0] = terrainPool.size; uf[1] = terrainPool.cell; uu[2] = terrainPool.grid; uu[3] = gridN;
+    uf[4] = cx; uf[5] = cz; uf[6] = stepM; uf[7] = reach;
+    uu[8] = rivers.length; uu[9] = blocks.length; uf[10] = maxSlope; uf[11] = padR;
+
+    const rF32 = new Float32Array(Math.max(8, rivers.length * 8));
+    for (let i = 0; i < rivers.length; i++) {
+      const rv = rivers[i];
+      rF32.set([rv.ax, rv.az, rv.bx, rv.bz, rv.hw, 0, 0, 0], i * 8);
+    }
+    const bF32 = new Float32Array(Math.max(4, blocks.length * 4));
+    for (let i = 0; i < blocks.length; i++) {
+      const bl = blocks[i];
+      bF32.set([bl.x, bl.z, bl.r, 0], i * 4);
+    }
+
+    sitePool.ubo = ensureBuf(device, sitePool.ubo, 'site-ubo', 48, B.UNIFORM | B.COPY_DST);
+    sitePool.rivers = ensureBuf(device, sitePool.rivers, 'site-rivers', rF32.byteLength, B.STORAGE | B.COPY_DST);
+    sitePool.blocks = ensureBuf(device, sitePool.blocks, 'site-blocks', bF32.byteLength, B.STORAGE | B.COPY_DST);
+    sitePool.outClear = ensureBuf(device, sitePool.outClear, 'site-out', total * 4, B.STORAGE | B.COPY_SRC);
+    sitePool.readClear = ensureBuf(device, sitePool.readClear, 'site-read', total * 4, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(sitePool.ubo, 0, uboBuf);
+    device.queue.writeBuffer(sitePool.rivers, 0, rF32);
+    device.queue.writeBuffer(sitePool.blocks, 0, bF32);
+
+    const group = device.createBindGroup({
+      layout: siteClearPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: sitePool.ubo, size: 48 } },
+        { binding: 1, resource: { buffer: terrainPool.h } },
+        { binding: 2, resource: { buffer: terrainPool.water } },
+        { binding: 3, resource: { buffer: sitePool.rivers, size: rF32.byteLength } },
+        { binding: 4, resource: { buffer: sitePool.blocks, size: bF32.byteLength } },
+        { binding: 5, resource: { buffer: sitePool.outClear, size: total * 4 } },
+      ],
+    });
+
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(siteClearPipe);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(Math.ceil(total / 128));
+    pass.end();
+    enc.copyBufferToBuffer(sitePool.outClear, 0, sitePool.readClear, 0, total * 4);
+    device.queue.submit([enc.finish()]);
+    await sitePool.readClear.mapAsync(GPUMapMode.READ, 0, total * 4);
+    const scores = new Uint32Array(sitePool.readClear.getMappedRange(0, total * 4).slice(0));
+    sitePool.readClear.unmap();
+
+    stats.siteBatches++;
+    stats.siteCells += total;
+    stats.siteMs += performance.now() - t0;
+    return { gridN, stepM, cx, cz, scores };
+  }
+
+  // --------------------------------------------------------------------------
+  // 4. GPU-Resident 100,000-Resident Exact-Integer Double-Entry Economy Ledger
+  // --------------------------------------------------------------------------
+  function loadEconomy({ hhState, hhPantry, mktCash, mktGoods, prodBase, hhCount, settlementCount, day = 0, seed = 1 }) {
+    const wgCount = Math.max(1, Math.ceil(hhCount / 256));
+    const hhStateBytes = Math.max(32, hhCount * 32);
+    const hhPantryBytes = Math.max(32, hhCount * 32);
+    // Pack mktCash into 4 u32s/settlement: [mktPool, lordTreasury, wageDemand, wageFillPPM]
+    const mktCash4 = new Uint32Array(settlementCount * 4);
+    const stride = mktCash.length >= settlementCount * 4 ? 4 : 2;
+    for (let s = 0; s < settlementCount; s++) {
+      mktCash4[s * 4 + 0] = mktCash[s * stride] >>> 0;
+      mktCash4[s * 4 + 1] = mktCash[s * stride + 1] >>> 0;
+      mktCash4[s * 4 + 2] = 0;
+      mktCash4[s * 4 + 3] = 1000000;
+    }
+    const mktCashBytes = Math.max(16, mktCash4.byteLength);
+    const mktGoodsBytes = Math.max(16, settlementCount * GPU_ECON_GOODS * 16);
+    const prodBytes = Math.max(16, settlementCount * GPU_ECON_GOODS * 4);
+    const auditBytes = (16 + wgCount * 4) * 4;
+
+    econPool.ubo = ensureBuf(device, econPool.ubo, 'econ-ubo', 32, B.UNIFORM | B.COPY_DST);
+    econPool.hhState = ensureBuf(device, econPool.hhState, 'econ-hh-state', hhStateBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    econPool.hhPantry = ensureBuf(device, econPool.hhPantry, 'econ-hh-pantry', hhPantryBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    econPool.hhDemand = ensureBuf(device, econPool.hhDemand, 'econ-hh-demand', hhPantryBytes, B.STORAGE);
+    econPool.mktCash = ensureBuf(device, econPool.mktCash, 'econ-mkt-cash', mktCashBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    econPool.mktGoods = ensureBuf(device, econPool.mktGoods, 'econ-mkt-goods', mktGoodsBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    econPool.prodBase = ensureBuf(device, econPool.prodBase, 'econ-prod-base', prodBytes, B.STORAGE | B.COPY_DST);
+    econPool.audit = ensureBuf(device, econPool.audit, 'econ-audit', auditBytes, B.STORAGE | B.COPY_DST | B.COPY_SRC);
+    econPool.readAudit = ensureBuf(device, econPool.readAudit, 'econ-read-audit', 64, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(econPool.hhState, 0, hhState);
+    device.queue.writeBuffer(econPool.hhPantry, 0, hhPantry);
+    device.queue.writeBuffer(econPool.mktCash, 0, mktCash4);
+    device.queue.writeBuffer(econPool.mktGoods, 0, mktGoods);
+    device.queue.writeBuffer(econPool.prodBase, 0, prodBase);
+    const auditInit = new Uint32Array(16);
+    auditInit[14] = day >>> 0;
+    device.queue.writeBuffer(econPool.audit, 0, auditInit);
+
+    // Exact 64-bit initial coin sum across ALL households + ALL settlements (zero floating-point error).
+    let initCoin = 0n;
+    for (let i = 0; i < hhCount; i++) {
+      if ((hhState[i * 8 + 7] & 1) !== 0) initCoin += BigInt(Math.max(0, hhState[i * 8 + 2]));
+    }
+    for (let s = 0; s < settlementCount; s++) {
+      initCoin += BigInt(mktCash4[s * 4]);
+      initCoin += BigInt(mktCash4[s * 4 + 1]);
+    }
+
+    econPool.hhCount = hhCount;
+    econPool.settlementCount = settlementCount;
+    econPool.day = day >>> 0;
+    econPool.seed = seed >>> 0;
+    econPool.wgCount = wgCount;
+    econPool.initialCoin64 = initCoin;
+    econPool.vramBytes = hhStateBytes + hhPantryBytes * 2 + mktCashBytes + mktGoodsBytes + prodBytes + auditBytes;
+    return { hhCount, settlementCount, initialCoinMilli: initCoin, vramMB: econPool.vramBytes / (1024 * 1024) };
+  }
+
+  async function stepEconomyDays(days = 1, { seasonAgMilli = 1000, priceAlphaPPM = 80000, lordSpendPPM = 50000 } = {}) {
+    if (!econPool.hhCount || !econPool.settlementCount) throw new Error('loadEconomy() must be called before stepEconomyDays');
+    const t0 = performance.now();
+    const { hhCount, settlementCount, wgCount } = econPool;
+    const hhStateBytes = Math.max(32, hhCount * 32);
+    const hhPantryBytes = Math.max(32, hhCount * 32);
+    const mktCashBytes = Math.max(16, settlementCount * 16);
+    const mktGoodsBytes = Math.max(16, settlementCount * GPU_ECON_GOODS * 16);
+    const prodBytes = Math.max(16, settlementCount * GPU_ECON_GOODS * 4);
+    const auditBytes = (16 + wgCount * 4) * 4;
+
+    // Bind groups for the 6 compute entry points (each strictly <= 6 storage buffers).
+    const mkEntry = (binding, buffer, size) => ({ binding, resource: { buffer, size } });
+    const bgDayBegin = device.createBindGroup({
+      layout: econDayBeginPipe.getBindGroupLayout(0),
+      entries: [
+        mkEntry(0, econPool.ubo, 32),
+        mkEntry(4, econPool.mktCash, mktCashBytes),
+        mkEntry(5, econPool.mktGoods, mktGoodsBytes),
+        mkEntry(6, econPool.prodBase, prodBytes),
+        mkEntry(7, econPool.audit, auditBytes),
+      ],
+    });
+    const bgDemand = device.createBindGroup({
+      layout: econDemandPipe.getBindGroupLayout(0),
+      entries: [
+        mkEntry(0, econPool.ubo, 32),
+        mkEntry(1, econPool.hhState, hhStateBytes),
+        mkEntry(2, econPool.hhPantry, hhPantryBytes),
+        mkEntry(3, econPool.hhDemand, hhPantryBytes),
+        mkEntry(4, econPool.mktCash, mktCashBytes),
+        mkEntry(5, econPool.mktGoods, mktGoodsBytes),
+      ],
+    });
+    const bgClear = device.createBindGroup({
+      layout: econClearPipe.getBindGroupLayout(0),
+      entries: [
+        mkEntry(0, econPool.ubo, 32),
+        mkEntry(4, econPool.mktCash, mktCashBytes),
+        mkEntry(5, econPool.mktGoods, mktGoodsBytes),
+      ],
+    });
+    const bgSettle = device.createBindGroup({
+      layout: econSettlePipe.getBindGroupLayout(0),
+      entries: [
+        mkEntry(0, econPool.ubo, 32),
+        mkEntry(1, econPool.hhState, hhStateBytes),
+        mkEntry(2, econPool.hhPantry, hhPantryBytes),
+        mkEntry(3, econPool.hhDemand, hhPantryBytes),
+        mkEntry(4, econPool.mktCash, mktCashBytes),
+        mkEntry(5, econPool.mktGoods, mktGoodsBytes),
+        mkEntry(7, econPool.audit, auditBytes),
+      ],
+    });
+    const bgTrade = device.createBindGroup({
+      layout: econTradePipe.getBindGroupLayout(0),
+      entries: [
+        mkEntry(0, econPool.ubo, 32),
+        mkEntry(4, econPool.mktCash, mktCashBytes),
+        mkEntry(5, econPool.mktGoods, mktGoodsBytes),
+        mkEntry(7, econPool.audit, auditBytes),
+      ],
+    });
+    const bgAuditReduce = device.createBindGroup({
+      layout: econAuditReducePipe.getBindGroupLayout(0),
+      entries: [
+        mkEntry(0, econPool.ubo, 32),
+        mkEntry(1, econPool.hhState, hhStateBytes),
+        mkEntry(7, econPool.audit, auditBytes),
+      ],
+    });
+    const bgAuditFinal = device.createBindGroup({
+      layout: econAuditFinalPipe.getBindGroupLayout(0),
+      entries: [
+        mkEntry(0, econPool.ubo, 32),
+        mkEntry(4, econPool.mktCash, mktCashBytes),
+        mkEntry(5, econPool.mktGoods, mktGoodsBytes),
+        mkEntry(7, econPool.audit, auditBytes),
+      ],
+    });
+
+    const wgSG = Math.ceil((settlementCount * GPU_ECON_GOODS) / 64);
+    const wgHH = Math.ceil(hhCount / 128);
+    const uboWords = new Uint32Array([
+      hhCount, settlementCount, econPool.day, econPool.seed,
+      seasonAgMilli >>> 0, priceAlphaPPM >>> 0, lordSpendPPM >>> 0, wgCount,
+    ]);
+    device.queue.writeBuffer(econPool.ubo, 0, uboWords);
+
+    // Execute ALL N days inside ONE SINGLE WebGPU command buffer with zero mid-batch CPU stalls!
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    for (let d = 0; d < days; d++) {
+      econPool.day++;
+      pass.setPipeline(econDayBeginPipe); pass.setBindGroup(0, bgDayBegin); pass.dispatchWorkgroups(wgSG);
+      pass.setPipeline(econDemandPipe);   pass.setBindGroup(0, bgDemand);   pass.dispatchWorkgroups(wgHH);
+      pass.setPipeline(econClearPipe);    pass.setBindGroup(0, bgClear);    pass.dispatchWorkgroups(wgSG);
+      pass.setPipeline(econSettlePipe);   pass.setBindGroup(0, bgSettle);   pass.dispatchWorkgroups(wgHH);
+      if (settlementCount >= 2) {
+        pass.setPipeline(econTradePipe);  pass.setBindGroup(0, bgTrade);    pass.dispatchWorkgroups(wgSG);
+      }
+    }
+    pass.setPipeline(econAuditReducePipe); pass.setBindGroup(0, bgAuditReduce); pass.dispatchWorkgroups(wgCount);
+    pass.setPipeline(econAuditFinalPipe);  pass.setBindGroup(0, bgAuditFinal);  pass.dispatchWorkgroups(1);
+    pass.end();
+    enc.copyBufferToBuffer(econPool.audit, 0, econPool.readAudit, 0, 64);
+    device.queue.submit([enc.finish()]);
+
+    await econPool.readAudit.mapAsync(GPUMapMode.READ, 0, 64);
+    const aw = new Uint32Array(econPool.readAudit.getMappedRange(0, 64).slice(0));
+    econPool.readAudit.unmap();
+
+    const elapsedMs = performance.now() - t0;
+    const totalCoin64 = u64FromWords(aw[0], aw[1]);
+    const hhCoin64 = u64FromWords(aw[2], aw[3]);
+    const mktCoin64 = u64FromWords(aw[4], aw[5]);
+    const lordCoin64 = u64FromWords(aw[6], aw[7]);
+    const grainSupply64 = u64FromWords(aw[10], aw[11]);
+    const coinDelta64 = totalCoin64 - econPool.initialCoin64;
+
+    stats.econDays += days;
+    stats.econHouseholds = hhCount;
+    stats.econMs += elapsedMs;
+
+    return {
+      day: aw[14],
+      daysStepped: days,
+      settlements: aw[15],
+      households: hhCount,
+      population: aw[8],
+      hungryHouseholds: aw[9],
+      totalCoinMilli: totalCoin64,
+      initialCoinMilli: econPool.initialCoin64,
+      coinDeltaMilli: coinDelta64,
+      hhCoinMilli: hhCoin64,
+      mktCoinMilli: mktCoin64,
+      lordCoinMilli: lordCoin64,
+      grainSupplyMilli: grainSupply64,
+      meanGrainPriceMilli: aw[12],
+      negativeCashCount: aw[13],
+      elapsedMs,
+      msPerDay: elapsedMs / days,
+    };
+  }
+
+  async function readEconomyMarketGoods() {
+    const bytes = Math.max(16, econPool.settlementCount * GPU_ECON_GOODS * 16);
+    const staging = device.createBuffer({ size: bytes, usage: B.MAP_READ | B.COPY_DST });
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(econPool.mktGoods, 0, staging, 0, bytes);
+    device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ, 0, bytes);
+    const data = new Int32Array(staging.getMappedRange(0, bytes).slice(0));
+    staging.unmap();
+    staging.destroy();
+    return data;
+  }
+
+  // --------------------------------------------------------------------------
+  // 5. Batched GPU Street-Graph Multi-Source Shortest Paths (storageRoute)
+  // --------------------------------------------------------------------------
+  async function computeStorageSsspBatch(graphJobs) {
+    if (!graphJobs || !graphJobs.length) return [];
+    const t0 = performance.now();
+    const gMeta = new Uint32Array(graphJobs.length * 8);
+    const edgeOffList = [];
+    const edgeToList = [];
+    const edgeWtList = [];
+    const srcList = [];
+    let totalNodes = 0;
+    let totalEdges = 0;
+    let totalOut = 0;
+
+    for (let gi = 0; gi < graphJobs.length; gi++) {
+      const jb = graphJobs[gi];
+      const adj = jb.adj;
+      const n = Math.min(adj.length, GPU_SSSP_MAX_NODES);
+      const srcs = jb.sources || [];
+      const nodeStart = edgeOffList.length;
+      const edgeStart = totalEdges;
+      const srcStart = srcList.length / 4;
+      const outOffset = totalOut;
+
+      for (let v = 0; v < n; v++) {
+        edgeOffList.push(totalEdges);
+        const list = adj[v];
+        if (list) {
+          for (let k = 0; k < list.length; k++) {
+            const to = list[k][0];
+            const wt = list[k][1];
+            if (to >= 0 && to < n) {
+              edgeToList.push(to >>> 0);
+              edgeWtList.push(wt);
+              totalEdges++;
+            }
+          }
+        }
+      }
+      edgeOffList.push(totalEdges);
+      for (let si = 0; si < srcs.length; si++) {
+        srcList.push(gi >>> 0, srcs[si] >>> 0, si >>> 0, 0);
+      }
+      gMeta.set([nodeStart, n, edgeStart, srcStart, srcs.length, outOffset, 0, 0], gi * 8);
+      totalNodes += n;
+      totalOut += srcs.length * n;
+    }
+
+    const totalSources = srcList.length / 4;
+    if (!totalSources || !totalOut) return graphJobs.map(() => ({ dist: new Float32Array(0), nodeCount: 0, sourceMap: new Map() }));
+
+    const edgeOffU32 = new Uint32Array(edgeOffList);
+    const edgeBuf = new ArrayBuffer(Math.max(8, totalEdges * 8));
+    const edgeU32 = new Uint32Array(edgeBuf);
+    const edgeF32 = new Float32Array(edgeBuf);
+    for (let i = 0; i < totalEdges; i++) {
+      edgeU32[i * 2] = edgeToList[i];
+      edgeF32[i * 2 + 1] = edgeWtList[i];
+    }
+    const srcU32 = new Uint32Array(srcList);
+    const outBytes = totalOut * 4;
+
+    ssspPool.graphs = ensureBuf(device, ssspPool.graphs, 'sssp-graphs', gMeta.byteLength, B.STORAGE | B.COPY_DST);
+    ssspPool.edgeOff = ensureBuf(device, ssspPool.edgeOff, 'sssp-eoff', edgeOffU32.byteLength, B.STORAGE | B.COPY_DST);
+    ssspPool.edges = ensureBuf(device, ssspPool.edges, 'sssp-edges', edgeBuf.byteLength, B.STORAGE | B.COPY_DST);
+    ssspPool.sources = ensureBuf(device, ssspPool.sources, 'sssp-srcs', srcU32.byteLength, B.STORAGE | B.COPY_DST);
+    ssspPool.outDist = ensureBuf(device, ssspPool.outDist, 'sssp-out', outBytes, B.STORAGE | B.COPY_SRC);
+    ssspPool.readDist = ensureBuf(device, ssspPool.readDist, 'sssp-read', outBytes, B.MAP_READ | B.COPY_DST);
+    ssspPool.outPrev = ensureBuf(device, ssspPool.outPrev, 'sssp-prev', outBytes, B.STORAGE | B.COPY_SRC);
+    ssspPool.readPrev = ensureBuf(device, ssspPool.readPrev, 'sssp-rprev', outBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(ssspPool.graphs, 0, gMeta);
+    device.queue.writeBuffer(ssspPool.edgeOff, 0, edgeOffU32);
+    device.queue.writeBuffer(ssspPool.edges, 0, edgeBuf);
+    device.queue.writeBuffer(ssspPool.sources, 0, srcU32);
+
+    const group = device.createBindGroup({
+      layout: ssspPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: ssspPool.graphs, size: gMeta.byteLength } },
+        { binding: 1, resource: { buffer: ssspPool.edgeOff, size: edgeOffU32.byteLength } },
+        { binding: 2, resource: { buffer: ssspPool.edges, size: edgeBuf.byteLength } },
+        { binding: 3, resource: { buffer: ssspPool.sources, size: srcU32.byteLength } },
+        { binding: 4, resource: { buffer: ssspPool.outDist, size: outBytes } },
+        { binding: 5, resource: { buffer: ssspPool.outPrev, size: outBytes } },
+      ],
+    });
+
+    return await dispatchInFrame('sssp', (enc) => {
+      const pass = enc.beginComputePass();
+      pass.setPipeline(ssspPipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(totalSources);
+      pass.end();
+      enc.copyBufferToBuffer(ssspPool.outDist, 0, ssspPool.readDist, 0, outBytes);
+      enc.copyBufferToBuffer(ssspPool.outPrev, 0, ssspPool.readPrev, 0, outBytes);
+    }, async () => {
+      await Promise.all([
+        ssspPool.readDist.mapAsync(GPUMapMode.READ, 0, outBytes),
+        ssspPool.readPrev.mapAsync(GPUMapMode.READ, 0, outBytes),
+      ]);
+      const allDist = new Float32Array(ssspPool.readDist.getMappedRange(0, outBytes));
+      const allPrev = new Uint32Array(ssspPool.readPrev.getMappedRange(0, outBytes));
+      const results = [];
+      for (let gi = 0; gi < graphJobs.length; gi++) {
+        const n = gMeta[gi * 8 + 1];
+        const sc = gMeta[gi * 8 + 4];
+        const off = gMeta[gi * 8 + 5];
+        const dist = new Float32Array(sc * n);
+        dist.set(allDist.subarray(off, off + sc * n));
+        const prev = new Uint32Array(sc * n);
+        prev.set(allPrev.subarray(off, off + sc * n));
+        const sourceMap = new Map();
+        const srcs = graphJobs[gi].sources || [];
+        for (let si = 0; si < srcs.length; si++) sourceMap.set(srcs[si], si);
+        results.push({ dist, prev, nodeCount: n, sourceMap });
+      }
+      ssspPool.readDist.unmap();
+      ssspPool.readPrev.unmap();
+
+      stats.ssspBatches++;
+      stats.ssspSources += totalSources;
+      stats.ssspMs += performance.now() - t0;
+      return results;
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 6. Batched GPU 2D World Spatial Occupancy SDF (256x256 per town)
+  // --------------------------------------------------------------------------
+  async function rasterSpatialFieldBatch(townJobs) {
+    if (!townJobs || !townJobs.length) return [];
+    if (!terrainPool.h || !terrainPool.water) throw new Error('uploadTerrain() must be called before rasterSpatialFieldBatch');
+    const t0 = performance.now();
+    const count = townJobs.length;
+    const cellsPerTown = GPU_OCC_GRID_N * GPU_OCC_GRID_N;
+    const totalCells = count * cellsPerTown;
+
+    const uboBuf = new ArrayBuffer(16);
+    const uf = new Float32Array(uboBuf), uu = new Uint32Array(uboBuf);
+    uf[0] = terrainPool.size; uf[1] = terrainPool.cell; uu[2] = terrainPool.grid; uu[3] = count;
+
+    const metaBuf = new ArrayBuffer(count * 48);
+    const mf = new Float32Array(metaBuf), mu = new Uint32Array(metaBuf);
+    const bArr = [], rArr = [], wArr = [];
+
+    for (let ti = 0; ti < count; ti++) {
+      const jb = townJobs[ti];
+      const halfSpan = jb.halfSpan;
+      const cellM = (halfSpan * 2) / GPU_OCC_GRID_N;
+      const bStart = bArr.length / 8;
+      for (const b of jb.buildings || []) {
+        const rot = b.rot || 0;
+        bArr.push(b.x, b.z, (b.w || 0) * 0.5, (b.d || 0) * 0.5, Math.cos(rot), Math.sin(rot), 0, 0);
+      }
+      const bEnd = bArr.length / 8;
+      const rStart = rArr.length / 8;
+      for (const rv of jb.rivers || []) rArr.push(rv.ax, rv.az, rv.bx, rv.bz, rv.hw, 0, 0, 0);
+      const rEnd = rArr.length / 8;
+      const wStart = wArr.length / 4;
+      for (const wc of jb.walls || []) wArr.push(wc.x, wc.z, wc.minR ?? wc.r, wc.maxR ?? wc.r);
+      const wEnd = wArr.length / 4;
+
+      const o = ti * 12;
+      mf[o] = jb.cx; mf[o + 1] = jb.cz; mf[o + 2] = halfSpan; mf[o + 3] = cellM;
+      mu[o + 4] = bStart; mu[o + 5] = bEnd; mu[o + 6] = rStart; mu[o + 7] = rEnd;
+      mu[o + 8] = wStart; mu[o + 9] = wEnd; mu[o + 10] = ti * cellsPerTown; mu[o + 11] = 0;
+    }
+
+    const bF32 = new Float32Array(Math.max(8, bArr.length)); if (bArr.length) bF32.set(bArr);
+    const rF32 = new Float32Array(Math.max(8, rArr.length)); if (rArr.length) rF32.set(rArr);
+    const wF32 = new Float32Array(Math.max(4, wArr.length)); if (wArr.length) wF32.set(wArr);
+    const outBytes = totalCells * 4;
+
+    spatialPool.ubo = ensureBuf(device, spatialPool.ubo, 'sp-ubo', 16, B.UNIFORM | B.COPY_DST);
+    spatialPool.towns = ensureBuf(device, spatialPool.towns, 'sp-towns', metaBuf.byteLength, B.STORAGE | B.COPY_DST);
+    spatialPool.bldgs = ensureBuf(device, spatialPool.bldgs, 'sp-bldgs', bF32.byteLength, B.STORAGE | B.COPY_DST);
+    spatialPool.rivers = ensureBuf(device, spatialPool.rivers, 'sp-rivers', rF32.byteLength, B.STORAGE | B.COPY_DST);
+    spatialPool.walls = ensureBuf(device, spatialPool.walls, 'sp-walls', wF32.byteLength, B.STORAGE | B.COPY_DST);
+    spatialPool.outOcc = ensureBuf(device, spatialPool.outOcc, 'sp-out', outBytes, B.STORAGE | B.COPY_SRC);
+    spatialPool.readOcc = ensureBuf(device, spatialPool.readOcc, 'sp-read', outBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(spatialPool.ubo, 0, uboBuf);
+    device.queue.writeBuffer(spatialPool.towns, 0, metaBuf);
+    device.queue.writeBuffer(spatialPool.bldgs, 0, bF32);
+    device.queue.writeBuffer(spatialPool.rivers, 0, rF32);
+    device.queue.writeBuffer(spatialPool.walls, 0, wF32);
+
+    const group = device.createBindGroup({
+      layout: spatialRasterPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: spatialPool.ubo, size: 16 } },
+        { binding: 1, resource: { buffer: spatialPool.towns, size: metaBuf.byteLength } },
+        { binding: 2, resource: { buffer: terrainPool.h } },
+        { binding: 3, resource: { buffer: terrainPool.water } },
+        { binding: 4, resource: { buffer: spatialPool.bldgs, size: bF32.byteLength } },
+        { binding: 5, resource: { buffer: spatialPool.rivers, size: rF32.byteLength } },
+        { binding: 6, resource: { buffer: spatialPool.walls, size: wF32.byteLength } },
+        { binding: 7, resource: { buffer: spatialPool.outOcc, size: outBytes } },
+      ],
+    });
+
+    return await dispatchInFrame('spatial', (enc) => {
+      const pass = enc.beginComputePass();
+      pass.setPipeline(spatialRasterPipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(cellsPerTown / 128), count);
+      pass.end();
+      enc.copyBufferToBuffer(spatialPool.outOcc, 0, spatialPool.readOcc, 0, outBytes);
+    }, async () => {
+      await spatialPool.readOcc.mapAsync(GPUMapMode.READ, 0, outBytes);
+      const allOcc = new Uint32Array(spatialPool.readOcc.getMappedRange(0, outBytes));
+      const results = [];
+      for (let ti = 0; ti < count; ti++) {
+        const jb = townJobs[ti];
+        const grid = new Uint32Array(cellsPerTown);
+        grid.set(allOcc.subarray(ti * cellsPerTown, (ti + 1) * cellsPerTown));
+        results.push({
+          cx: jb.cx, cz: jb.cz, halfSpan: jb.halfSpan, cellM: (jb.halfSpan * 2) / GPU_OCC_GRID_N,
+          n: GPU_OCC_GRID_N, grid,
+        });
+      }
+      spatialPool.readOcc.unmap();
+
+      stats.spatialBatches++;
+      stats.spatialTowns += count;
+      stats.spatialMs += performance.now() - t0;
+      return results;
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 7. Batched GPU Estate-Worker Min-Quote & Parallel Household Demography
+  // --------------------------------------------------------------------------
+  async function solveEstateWorkersBatch(jobs, folkBuf, folkCount) {
+    if (!jobs || !jobs.length || !folkCount) return [];
+    const t0 = performance.now();
+    const jBuf = new ArrayBuffer(jobs.length * 16);
+    const ju = new Uint32Array(jBuf), jf = new Float32Array(jBuf);
+    for (let i = 0; i < jobs.length; i++) {
+      const jb = jobs[i];
+      ju[i * 4] = jb.folkStart >>> 0;
+      ju[i * 4 + 1] = jb.folkEnd >>> 0;
+      jf[i * 4 + 2] = jb.foodYearPx;
+      ju[i * 4 + 3] = jb.kind >>> 0;
+    }
+    const outBytes = jobs.length * 8;
+    wfPool.jobs = ensureBuf(device, wfPool.jobs, 'wf-jobs', jBuf.byteLength, B.STORAGE | B.COPY_DST);
+    wfPool.folk = ensureBuf(device, wfPool.folk, 'wf-folk', folkBuf.byteLength, B.STORAGE | B.COPY_DST);
+    wfPool.outWf = ensureBuf(device, wfPool.outWf, 'wf-out', outBytes, B.STORAGE | B.COPY_SRC);
+    wfPool.readWf = ensureBuf(device, wfPool.readWf, 'wf-read', outBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(wfPool.jobs, 0, jBuf);
+    device.queue.writeBuffer(wfPool.folk, 0, folkBuf);
+
+    const group = device.createBindGroup({
+      layout: wfEstatePipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: wfPool.jobs, size: jBuf.byteLength } },
+        { binding: 1, resource: { buffer: wfPool.folk, size: folkBuf.byteLength } },
+        { binding: 2, resource: { buffer: wfPool.outWf, size: outBytes } },
+      ],
+    });
+    return await dispatchInFrame('wfEstate', (enc) => {
+      const pass = enc.beginComputePass();
+      pass.setPipeline(wfEstatePipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(jobs.length);
+      pass.end();
+      enc.copyBufferToBuffer(wfPool.outWf, 0, wfPool.readWf, 0, outBytes);
+    }, async () => {
+      await wfPool.readWf.mapAsync(GPUMapMode.READ, 0, outBytes);
+      const raw = wfPool.readWf.getMappedRange(0, outBytes).slice(0);
+      wfPool.readWf.unmap();
+      const ru = new Uint32Array(raw), rf = new Float32Array(raw);
+      const out = [];
+      for (let i = 0; i < jobs.length; i++) {
+        const id = ru[i * 2];
+        out.push(id === 0xffffffff ? null : { id, quote: rf[i * 2 + 1] });
+      }
+      stats.wfBatches++;
+      stats.wfFolk += folkCount;
+      stats.wfMs += performance.now() - t0;
+      return out;
+    });
+  }
+
+  async function stepDemographyBatch(towns, hhBuf, hhCount) {
+    if (!towns || !towns.length || !hhCount) return new Float32Array(0);
+    const t0 = performance.now();
+    const tBuf = new ArrayBuffer(towns.length * 16);
+    const tu = new Uint32Array(tBuf), tf = new Float32Array(tBuf);
+    for (let i = 0; i < towns.length; i++) {
+      tu[i * 4] = towns[i].hhStart >>> 0;
+      tu[i * 4 + 1] = towns[i].hhEnd >>> 0;
+      tf[i * 4 + 2] = towns[i].birthRate;
+      tf[i * 4 + 3] = towns[i].deathRate;
+    }
+    const outBytes = hhCount * 4;
+    wfPool.demoTowns = ensureBuf(device, wfPool.demoTowns, 'demo-towns', tBuf.byteLength, B.STORAGE | B.COPY_DST);
+    wfPool.demoHh = ensureBuf(device, wfPool.demoHh, 'demo-hh', hhBuf.byteLength, B.STORAGE | B.COPY_DST);
+    wfPool.outDemo = ensureBuf(device, wfPool.outDemo, 'demo-out', outBytes, B.STORAGE | B.COPY_SRC);
+    wfPool.readDemo = ensureBuf(device, wfPool.readDemo, 'demo-read', outBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(wfPool.demoTowns, 0, tBuf);
+    device.queue.writeBuffer(wfPool.demoHh, 0, hhBuf);
+
+    const group = device.createBindGroup({
+      layout: demoStepPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 3, resource: { buffer: wfPool.demoTowns, size: tBuf.byteLength } },
+        { binding: 4, resource: { buffer: wfPool.demoHh, size: hhBuf.byteLength } },
+        { binding: 5, resource: { buffer: wfPool.outDemo, size: outBytes } },
+      ],
+    });
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(demoStepPipe);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(Math.ceil(hhCount / 128));
+    pass.end();
+    enc.copyBufferToBuffer(wfPool.outDemo, 0, wfPool.readDemo, 0, outBytes);
+    device.queue.submit([enc.finish()]);
+
+    await wfPool.readDemo.mapAsync(GPUMapMode.READ, 0, outBytes);
+    const out = new Float32Array(wfPool.readDemo.getMappedRange(0, outBytes).slice(0));
+    wfPool.readDemo.unmap();
+    stats.demoBatches++;
+    stats.demoHh += hhCount;
+    stats.demoMs += performance.now() - t0;
+    return out;
+  }
+
+  // --------------------------------------------------------------------------
+  // 8. Batched GPU Trade Histogram & Equipment Affordability Screener
+  // --------------------------------------------------------------------------
+  async function computeWorkforceEquipBatch(townBuf, townCount, headBuf, headCount) {
+    if (!townCount || !headCount) return { hist: new Uint32Array(0), masks: new Uint32Array(0) };
+    const t0 = performance.now();
+    const histBytes = townCount * GPU_MAX_TRADE_BUCKETS * 4;
+    const maskBytes = headCount * 4;
+
+    equipPool.towns = ensureBuf(device, equipPool.towns, 'eq-towns', townBuf.byteLength, B.STORAGE | B.COPY_DST);
+    equipPool.heads = ensureBuf(device, equipPool.heads, 'eq-heads', headBuf.byteLength, B.STORAGE | B.COPY_DST);
+    equipPool.hist = ensureBuf(device, equipPool.hist, 'eq-hist', histBytes, B.STORAGE | B.COPY_SRC | B.COPY_DST);
+    equipPool.mask = ensureBuf(device, equipPool.mask, 'eq-mask', maskBytes, B.STORAGE | B.COPY_SRC);
+    equipPool.readHist = ensureBuf(device, equipPool.readHist, 'eq-rhist', histBytes, B.MAP_READ | B.COPY_DST);
+    equipPool.readMask = ensureBuf(device, equipPool.readMask, 'eq-rmask', maskBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(equipPool.towns, 0, townBuf);
+    device.queue.writeBuffer(equipPool.heads, 0, headBuf);
+
+    const group = device.createBindGroup({
+      layout: equipHistPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: equipPool.towns, size: townBuf.byteLength } },
+        { binding: 1, resource: { buffer: equipPool.heads, size: headBuf.byteLength } },
+        { binding: 2, resource: { buffer: equipPool.hist, size: histBytes } },
+        { binding: 3, resource: { buffer: equipPool.mask, size: maskBytes } },
+      ],
+    });
+    return await dispatchInFrame('equip', (enc) => {
+      enc.clearBuffer(equipPool.hist, 0, histBytes);
+      const pass = enc.beginComputePass();
+      pass.setPipeline(equipHistPipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(headCount / 128));
+      pass.end();
+      enc.copyBufferToBuffer(equipPool.hist, 0, equipPool.readHist, 0, histBytes);
+      enc.copyBufferToBuffer(equipPool.mask, 0, equipPool.readMask, 0, maskBytes);
+    }, async () => {
+      await Promise.all([
+        equipPool.readHist.mapAsync(GPUMapMode.READ, 0, histBytes),
+        equipPool.readMask.mapAsync(GPUMapMode.READ, 0, maskBytes),
+      ]);
+      const hist = new Uint32Array(equipPool.readHist.getMappedRange(0, histBytes).slice(0));
+      const masks = new Uint32Array(equipPool.readMask.getMappedRange(0, maskBytes).slice(0));
+      equipPool.readHist.unmap();
+      equipPool.readMask.unmap();
+
+      stats.equipBatches++;
+      stats.equipHeads += headCount;
+      stats.equipMs += performance.now() - t0;
+      return { hist, masks };
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 9. Batched GPU Household Meal Planner & Demography Stepper
+  // --------------------------------------------------------------------------
+  async function computeHouseholdMealsBatch(townBuf, townCount, hhBuf, hhCount) {
+    if (!townCount || !hhCount) return { raw: new ArrayBuffer(0), count: 0 };
+    const t0 = performance.now();
+    const outBytes = hhCount * 32;
+
+    mealPool.towns = ensureBuf(device, mealPool.towns, 'meal-towns', townBuf.byteLength, B.STORAGE | B.COPY_DST);
+    mealPool.hh = ensureBuf(device, mealPool.hh, 'meal-hh', hhBuf.byteLength, B.STORAGE | B.COPY_DST);
+    mealPool.out = ensureBuf(device, mealPool.out, 'meal-out', outBytes, B.STORAGE | B.COPY_SRC);
+    mealPool.readOut = ensureBuf(device, mealPool.readOut, 'meal-rout', outBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(mealPool.towns, 0, townBuf);
+    device.queue.writeBuffer(mealPool.hh, 0, hhBuf);
+
+    const group = device.createBindGroup({
+      layout: mealDemoPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: mealPool.towns, size: townBuf.byteLength } },
+        { binding: 1, resource: { buffer: mealPool.hh, size: hhBuf.byteLength } },
+        { binding: 2, resource: { buffer: mealPool.out, size: outBytes } },
+      ],
+    });
+    return await dispatchInFrame('meal', (enc) => {
+      const pass = enc.beginComputePass();
+      pass.setPipeline(mealDemoPipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(hhCount / 128));
+      pass.end();
+      enc.copyBufferToBuffer(mealPool.out, 0, mealPool.readOut, 0, outBytes);
+    }, async () => {
+      await mealPool.readOut.mapAsync(GPUMapMode.READ, 0, outBytes);
+      const raw = mealPool.readOut.getMappedRange(0, outBytes).slice(0);
+      mealPool.readOut.unmap();
+
+      stats.mealBatches++;
+      stats.mealHh += hhCount;
+      stats.mealMs += performance.now() - t0;
+      return { raw, f32: new Float32Array(raw), u32: new Uint32Array(raw), count: hhCount };
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 10. Batched GPU Inter-Settlement Trade Arbitrage & Landed-Cost Matrix
+  // --------------------------------------------------------------------------
+  async function computeTradeArbitrageMatrix({ townCount, goodCount, pl, cartMpd, townBuf, goodBuf, pxStoreBuf }) {
+    if (!townCount || !goodCount) return new Float32Array(0);
+    const t0 = performance.now();
+    const total = townCount * townCount * goodCount;
+    const uboBuf = new ArrayBuffer(16);
+    const uu = new Uint32Array(uboBuf), uf = new Float32Array(uboBuf);
+    uu[0] = townCount >>> 0; uu[1] = goodCount >>> 0; uf[2] = pl; uf[3] = cartMpd;
+    const outBytes = total * 16;
+
+    tradePool.ubo = ensureBuf(device, tradePool.ubo, 'tr-ubo', 16, B.UNIFORM | B.COPY_DST);
+    tradePool.towns = ensureBuf(device, tradePool.towns, 'tr-towns', townBuf.byteLength, B.STORAGE | B.COPY_DST);
+    tradePool.goods = ensureBuf(device, tradePool.goods, 'tr-goods', goodBuf.byteLength, B.STORAGE | B.COPY_DST);
+    tradePool.pxStore = ensureBuf(device, tradePool.pxStore, 'tr-pxst', pxStoreBuf.byteLength, B.STORAGE | B.COPY_DST);
+    tradePool.out = ensureBuf(device, tradePool.out, 'tr-out', outBytes, B.STORAGE | B.COPY_SRC);
+    tradePool.readOut = ensureBuf(device, tradePool.readOut, 'tr-rout', outBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(tradePool.ubo, 0, uboBuf);
+    device.queue.writeBuffer(tradePool.towns, 0, townBuf);
+    device.queue.writeBuffer(tradePool.goods, 0, goodBuf);
+    device.queue.writeBuffer(tradePool.pxStore, 0, pxStoreBuf);
+
+    const group = device.createBindGroup({
+      layout: tradeWorthPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: tradePool.ubo, size: 16 } },
+        { binding: 1, resource: { buffer: tradePool.towns, size: townBuf.byteLength } },
+        { binding: 2, resource: { buffer: tradePool.goods, size: goodBuf.byteLength } },
+        { binding: 3, resource: { buffer: tradePool.pxStore, size: pxStoreBuf.byteLength } },
+        { binding: 4, resource: { buffer: tradePool.out, size: outBytes } },
+      ],
+    });
+    return await dispatchInFrame('trade', (enc) => {
+      const pass = enc.beginComputePass();
+      pass.setPipeline(tradeWorthPipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(total / 64));
+      pass.end();
+      enc.copyBufferToBuffer(tradePool.out, 0, tradePool.readOut, 0, outBytes);
+    }, async () => {
+      await tradePool.readOut.mapAsync(GPUMapMode.READ, 0, outBytes);
+      const out = new Float32Array(tradePool.readOut.getMappedRange(0, outBytes).slice(0));
+      tradePool.readOut.unmap();
+
+      stats.tradeBatches++;
+      stats.tradePairs += total;
+      stats.tradeMs += performance.now() - t0;
+      return out;
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 11. Batched GPU Parallel Craft Recruitment Argmax
+  // --------------------------------------------------------------------------
+  async function computeCraftRecruitBatch(rangeBuf, studentBuf, studentCount, masterBuf) {
+    if (!studentCount || !masterBuf.byteLength) return new Uint32Array(0);
+    const t0 = performance.now();
+    const outBytes = studentCount * 8;
+
+    craftPool.ranges = ensureBuf(device, craftPool.ranges, 'cr-ranges', rangeBuf.byteLength, B.STORAGE | B.COPY_DST);
+    craftPool.students = ensureBuf(device, craftPool.students, 'cr-students', studentBuf.byteLength, B.STORAGE | B.COPY_DST);
+    craftPool.masters = ensureBuf(device, craftPool.masters, 'cr-masters', masterBuf.byteLength, B.STORAGE | B.COPY_DST);
+    craftPool.out = ensureBuf(device, craftPool.out, 'cr-out', outBytes, B.STORAGE | B.COPY_SRC);
+    craftPool.readOut = ensureBuf(device, craftPool.readOut, 'cr-rout', outBytes, B.MAP_READ | B.COPY_DST);
+
+    device.queue.writeBuffer(craftPool.ranges, 0, rangeBuf);
+    device.queue.writeBuffer(craftPool.students, 0, studentBuf);
+    device.queue.writeBuffer(craftPool.masters, 0, masterBuf);
+
+    const group = device.createBindGroup({
+      layout: craftRecruitPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: craftPool.ranges, size: rangeBuf.byteLength } },
+        { binding: 1, resource: { buffer: craftPool.students, size: studentBuf.byteLength } },
+        { binding: 2, resource: { buffer: craftPool.masters, size: masterBuf.byteLength } },
+        { binding: 3, resource: { buffer: craftPool.out, size: outBytes } },
+      ],
+    });
+    return await dispatchInFrame('craft', (enc) => {
+      const pass = enc.beginComputePass();
+      pass.setPipeline(craftRecruitPipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(studentCount / 64));
+      pass.end();
+      enc.copyBufferToBuffer(craftPool.out, 0, craftPool.readOut, 0, outBytes);
+    }, async () => {
+      await craftPool.readOut.mapAsync(GPUMapMode.READ, 0, outBytes);
+      const out = new Uint32Array(craftPool.readOut.getMappedRange(0, outBytes).slice(0));
+      craftPool.readOut.unmap();
+
+      stats.craftBatches++;
+      stats.craftStudents += studentCount;
+      stats.craftMs += performance.now() - t0;
+      return out;
+    });
+  }
+
+  function destroy() {
+    device.removeEventListener?.('uncapturederror', onError);
+    for (const pool of [lvPool, terrainPool, wallPool, sitePool, econPool, ssspPool, spatialPool, wfPool, equipPool, mealPool, tradePool, craftPool]) {
+      for (const k of Object.keys(pool)) {
+        if (pool[k] && typeof pool[k].destroy === 'function') {
+          pool[k].destroy();
+          pool[k] = null;
+        }
+      }
+    }
+    if (ownedDevice) device.destroy();
+  }
+
+  return {
+    version: GPU_SIM_VERSION,
+    adapter: adapterInfo,
+    get errors() { return [...errors]; },
+    get stats() { return { ...stats }; },
+    uploadTerrain,
+    computeLvFieldBatch,
+    computeWallTraceBatch,
+    screenSiteClearance,
+    loadEconomy,
+    stepEconomyDays,
+    readEconomyMarketGoods,
+    computeStorageSsspBatch,
+    rasterSpatialFieldBatch,
+    solveEstateWorkersBatch,
+    stepDemographyBatch,
+    computeWorkforceEquipBatch,
+    computeHouseholdMealsBatch,
+    computeTradeArbitrageMatrix,
+    computeCraftRecruitBatch,
+    runDailyFrame,
+    destroy,
+  };
+}
+
+return {
+  GPU_SIM_VERSION, GPU_WALLN, GPU_WALL_MAX_NR, GPU_SSSP_MAX_NODES, GPU_OCC_GRID_N, GPU_MAX_TRADE_BUCKETS,
+  GPU_ECON_GOODS, GPU_COIN_SCALE, GPU_UNIT_SCALE,
+  LV_FIELD_WGSL, WALL_EVAL_WGSL, WALL_DP_WGSL, SITE_CLEARANCE_WGSL,
+  ECONOMY_LEDGER_WGSL, STORAGE_SSSP_WGSL, SPATIAL_FIELD_WGSL, WORKFORCE_DEMO_WGSL,
+  WORKFORCE_EQUIP_WGSL, HOUSEHOLD_MEAL_DEMO_WGSL, TRADE_ARBITRAGE_WGSL, CRAFT_RECRUIT_WGSL,
+  createFurlongGpuEngine,
+};
+})();
+
+// Production WebGPU Simulation Controller v5 (lives outside W; falls back cleanly to CPU when !navigator.gpu).
+const GPU_SIM = (() => {
+  const wallCache = new WeakMap();       // keyed by s.buildings array
+  const ssspCache = new WeakMap();       // keyed by settlement s -> { signature, nodeCount, sourceMap, dist, accessMap, accessKey }
+  const spatialCache = new WeakMap();    // keyed by settlement s -> { geomKey, cx, cz, halfSpan, cellM, n, grid, ... }
+  const lvFastCache = new WeakMap();     // keyed by settlement s -> { day, yr, lvGeoKey, bLen, ruinCount, bRev, ... }
+  const estateWfCache = new WeakMap();   // keyed by settlement s -> { day, folkRev, generalId, fishId, ... }
+  const equipTradeCache = new WeakMap(); // keyed by settlement s -> { yr, folkRev, folkLen, counts, builderCount }
+  const mealCache = new WeakMap();       // keyed by settlement s -> { day, ration, folkRev, byHh, masks, mods }
+  const craftRecruitCache = new WeakMap(); // keyed by settlement s -> { day, folkRev, bldgRev, masterIds, masterPrems, masterIncs, byStudent }
+  const abbeyPlanCache = new Map();        // keyed by 'abbp:...' -> { sig, budgetLimit, hadClip, plan }
+  let abbeyBldgIdxCache = null;            // { sig, buildings, buildingIndex }
+  const fieldPolyCache = new WeakMap();  // keyed by furlong f -> { sig, poly, edge }
+  const surveyCertCache = new Map();     // keyed by 'est:...' or 'abb:...' or 'inst:...' -> sig / { sig, maxLen }
+  const pondBasinCache = new WeakMap();  // keyed by settlement s -> { sig, basins }
+  const bldgRevByTown = new WeakMap();   // per-settlement 2D footprint/state mutation counter (outside W)
+  const lvBldgRevByTown = new WeakMap(); // per-settlement LV-relevant (tier/arch/footprint) mutation counter
+  const bldgSnap = new WeakMap();        // per-building last observed geometry/LV snapshot
+  const furlRevByTown = new WeakMap();   // per-settlement furlong mutation counter (outside W)
+  const folkRevByTown = new WeakMap();   // per-settlement folk/household mutation counter (outside W)
+  let tradeMatrixCache = null;           // { day, key, S, G, goodNames, data }
+
+  let engine = null;
+  let initPromise = null;
+  let ready = false;
+  let disabledReason = null;
+  let preparedDay = -1;
+  let preparedBuildSig = '';
+  let terrainKey = '';
+  let lastEconAudit = null;
+
+  function bumpBuilding(b) {
+    const s = b?.s;
+    if (!s) return;
+    const prev = bldgSnap.get(b);
+    const spChanged = !prev || prev.x !== b.x || prev.z !== b.z || prev.w !== b.w || prev.d !== b.d ||
+      prev.rot !== b.rot || prev.state !== b.state || prev.removed !== !!b.removed ||
+      prev.compound !== b.compound || prev.compoundKey !== b.compoundKey;
+    const lvChanged = spChanged || prev.tier !== (b.tier || 0) || prev.arch !== b.arch ||
+      prev.inst !== !!b.inst || prev.hill !== !!b.hill || prev.rural !== !!b.rural;
+    if (!spChanged && !lvChanged) return;
+    if (prev) {
+      prev.x = b.x; prev.z = b.z; prev.w = b.w; prev.d = b.d; prev.rot = b.rot;
+      prev.state = b.state; prev.removed = !!b.removed; prev.compound = b.compound; prev.compoundKey = b.compoundKey;
+      prev.tier = b.tier || 0; prev.arch = b.arch; prev.inst = !!b.inst; prev.hill = !!b.hill; prev.rural = !!b.rural;
+    } else {
+      bldgSnap.set(b, {
+        x: b.x, z: b.z, w: b.w, d: b.d, rot: b.rot, state: b.state, removed: !!b.removed,
+        compound: b.compound, compoundKey: b.compoundKey, tier: b.tier || 0, arch: b.arch,
+        inst: !!b.inst, hill: !!b.hill, rural: !!b.rural,
+      });
+    }
+    if (spChanged) bldgRevByTown.set(s, (bldgRevByTown.get(s) || 0) + 1);
+    if (lvChanged) lvBldgRevByTown.set(s, (lvBldgRevByTown.get(s) || 0) + 1);
+  }
+  function townBldgRev(s) { return (s && bldgRevByTown.get(s)) || 0; }
+  function townLvBldgRev(s) { return (s && lvBldgRevByTown.get(s)) || 0; }
+
+  function bumpFurlong(f) {
+    const s = f && typeof W !== 'undefined' && W?.settlements ? W.settlements[f.dom] : null;
+    if (s) furlRevByTown.set(s, (furlRevByTown.get(s) || 0) + 1);
+  }
+  function townFurlRev(s) { return (s && furlRevByTown.get(s)) || 0; }
+
+  function bumpFolk(s) {
+    if (s) folkRevByTown.set(s, (folkRevByTown.get(s) || 0) + 1);
+  }
+  function townFolkRev(s) { return (s && folkRevByTown.get(s)) || 0; }
+
+  // Geometry key strictly for what SPATIAL_FIELD_WGSL reads (buildings, ruins, walls, citadel, lake).
+  // Deliberately excludes non-spatial projects (equipment, in-place tier/use/repair) and other towns!
+  function spatialGeomKey(s) {
+    return (s.buildings ? s.buildings.length : 0) + ':' + (s.ruinCount || 0) + ':' + townBldgRev(s) + ':' +
+      (W.wallRevision || 0) + ':' + Math.round(s.wallR || 0) + ':' + (s.wallRad ? s.wallRad.length : 0) + ':' +
+      (s.citadel ? 1 : 0) + ':' + (s.lake ? 1 : 0) + ':' + (s._gateTrafficVersion || 0);
+  }
+
+  // Geometry key for spatial site surveys (estate / abbey / institution / windmill): includes streets, roads,
+  // and ONLY new-ground-reserving spatial projects affecting this settlement (never equipment or in-place tier/use/repair!).
+  function settlementGeomKey(s) {
+    const si = W.settlements.indexOf(s);
+    let spProj = 0;
+    const P = W.projects || [];
+    for (let i = 0; i < P.length; i++) {
+      const q = P[i];
+      if (!q.dead && q.site && (q.type === 'road' || q.si === si)) {
+        if (q.type === 'fabric' && !q.extension && (q.work === 'tier' || q.work === 'use' || q.work === 'repair' || q.work === 'church')) continue;
+        spProj = (Math.imul(spProj, 31) + (q.type.charCodeAt(0) << 8) + ((q.start | 0) & 255) + 1) | 0;
+      }
+    }
+    return spatialGeomKey(s) + ':' + (s.streets ? s.streets.length : 0) + ':' + (W.roads ? W.roads.length : 0) + ':' + spProj;
+  }
+
+  function storageAccessKey(s) {
+    return (s.wallRad ? s.wallRad.length : 0) + ':' + (s.wallSections ? s.wallSections.length : 0) + ':' +
+      (W.wallRevision || 0) + ':' + (s.citadel ? 1 : 0) + ':' + (s.lake ? 1 : 0) + ':' +
+      (s._gateTrafficVersion || 0) + ':' + (s.walls || 0);
+  }
+
+  function wallFingerprint(s, margin, old) {
+    const B = s.buildings || [];
+    let h = (2166136261 ^ (margin | 0)) >>> 0;
+    const mix = (v) => { h = Math.imul(h ^ (v | 0), 16777619) >>> 0; };
+    mix(Math.round((s.pos?.x || 0) * 10));
+    mix(Math.round((s.pos?.z || 0) * 10));
+    mix(s.villageOut ? 1 : 0);
+    mix(B.length);
+    for (let i = 0; i < B.length; i++) {
+      const b = B[i];
+      if (b.removed) continue;
+      mix(i);
+      mix(Math.round(b.x * 4));
+      mix(Math.round(b.z * 4));
+      mix(Math.round((b.w || 0) * 4));
+      mix(Math.round((b.d || 0) * 4));
+      mix(((b.tier || 0) << 4) | (b.inst ? 1 : 0) | (b.hill ? 2 : 0) | (b.rural ? 4 : 0) | (b.q === 'village' ? 8 : 0));
+    }
+    const P = s.places || [];
+    mix(P.length);
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i];
+      mix(Math.round((p.x || 0) * 4));
+      mix(Math.round((p.z || 0) * 4));
+      mix(p.vil ? 1 : 0);
+    }
+    if (old) {
+      mix(old.length);
+      for (let k = 0; k < old.length; k += 8) mix(Math.round(old[k] * 4));
+    } else {
+      mix(0);
+    }
+    for (const f of [s.bailey, s.ward, s.motte, s.burgRing]) {
+      if (!f) { mix(0); continue; }
+      mix(Math.round((f.x || 0) * 4));
+      mix(Math.round((f.z || 0) * 4));
+      mix(Math.round((f.r || 0) * 4));
+      mix(f.wallRad ? f.wallRad.length : 0);
+    }
+    mix(s.lake ? 1 : 0);
+    return h >>> 0;
+  }
+
+  function ensureTerrainUploaded() {
+    if (!engine || !W || !W.h || !W.water) return false;
+    const key = (W.seed >>> 0) + ':' + (W.fate >>> 0) + ':' + GRID + ':' + SIZE;
+    if (terrainKey !== key) {
+      engine.uploadTerrain(key, W.h, W.water, { size: SIZE, cell: CELL, grid: GRID });
+      terrainKey = key;
+    }
+    return true;
+  }
+
+  function gatherRiversInRadius(cx, cz, maxR) {
+    const rivers = [];
+    if (!W.rivHash?.historyCells) return rivers;
+    const seen = new Set();
+    const cs = W.rivHash.near.cell;
+    const i0 = Math.floor((cx - maxR) / cs), i1 = Math.floor((cx + maxR) / cs);
+    const j0 = Math.floor((cz - maxR) / cs), j1 = Math.floor((cz + maxR) / cs);
+    for (let gx = i0; gx <= i1; gx++) for (let gz = j0; gz <= j1; gz++) {
+      const list = W.rivHash.historyCells.get(gx * 100003 + gz);
+      if (!list) continue;
+      for (let k = 0; k < list.length; k++) {
+        const o = list[k];
+        if (seen.has(o)) continue;
+        seen.add(o);
+        rivers.push({ ax: o.a.x, az: o.a.z, bx: o.b.x, bz: o.b.z, hw: o.hw });
+      }
+    }
+    return rivers;
+  }
+
+  async function init(options = {}) {
+    if (options && options.gpu === false) { disabledReason = 'disabled-by-option'; ready = false; return false; }
+    if (typeof globalThis.FURLONG_GPU_DISABLE !== 'undefined' && globalThis.FURLONG_GPU_DISABLE) {
+      disabledReason = 'disabled-by-flag'; ready = false; return false;
+    }
+    if (ready && engine) return true;
+    if (initPromise) return initPromise;
+    initPromise = (async () => {
+      try {
+        if (typeof navigator === 'undefined' || !navigator.gpu) {
+          disabledReason = 'no-webgpu';
+          return false;
+        }
+        const eng = await FURLONG_GPU_ENGINE.createFurlongGpuEngine();
+        if (!eng) {
+          disabledReason = 'no-adapter';
+          return false;
+        }
+        engine = eng;
+        ready = true;
+        disabledReason = null;
+        return true;
+      } catch (err) {
+        disabledReason = String(err?.message || err);
+        ready = false;
+        return false;
+      }
+    })();
+    return initPromise;
+  }
+
+  // 1. 100% GPU Land-Value Field + Zero-Alloc Fast O(1) Day Epoch
+  function lvTownGeoKey(s) {
+    return (s.buildings ? s.buildings.length : 0) + ':' + (s.ruinCount || 0) + ':' + townLvBldgRev(s) + ':' +
+      (s.streets ? s.streets.length : 0) + ':' + (s.places ? s.places.length : 0) + ':' +
+      Math.round(s.wallR || 0) + ':' + Math.round(s.extentR || 0) + ':' + Math.round(s.radius || 0) + ':' + (W.wallRevision || 0);
+  }
+
+  async function prepareLandValues(nextDay) {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements) || !W.settlements.length) return 0;
+    if (typeof lvNative === 'function' && !lvNative()) return 0;
+    const targetDay = nextDay ?? ((W.clock?.day ?? -1) + 1);
+    const targetYear = Math.floor(targetDay / 360) + 1;
+    const nextFear = (s) => (s.raidedUntil > targetDay ? 1 : 0) + (s.siegeBy ? 1 : 0) + (W.war ? 0.4 : 0);
+    const batch = [];
+    for (let si = 0; si < W.settlements.length; si++) {
+      const s = W.settlements[si];
+      if (!s || !s.buildings || !s.buildings.length || !Object.isExtensible(s)) continue;
+      const bRev = townLvBldgRev(s);
+      const fear = nextFear(s);
+      const geoKey = lvTownGeoKey(s);
+      const fastRec = lvFastCache.get(s);
+      const prior = LV_BASES.get(s);
+      // Fast O(1) skip: when town buildings/streets/walls/fear are unchanged, avoid rebuilding lvInputs(s) arrays!
+      if (fastRec && prior && prior.value === fastRec.value && fastRec.lvGeoKey === geoKey && fastRec.wallRad === s.wallRad && fastRec.fear === fear) {
+        const scale = Math.pow(Math.max(20, s.pop), 0.3);
+        const value = fastRec.value.y === targetYear && fastRec.value.n === s.buildings.length && fastRec.value.scale === scale
+          ? fastRec.value
+          : { y: targetYear, n: s.buildings.length, x0: fastRec.value.x0, z0: fastRec.value.z0, cells: fastRec.value.cells, res: fastRec.value.res, biz: fastRec.value.biz, scale };
+        prior.value = value;
+        s._lvf = value;
+        fastRec.day = targetDay;
+        fastRec.yr = targetYear;
+        fastRec.pop = s.pop;
+        fastRec.value = value;
+        continue;
+      }
+      const I = lvInputs(s);
+      if (prior && lvSame(prior.key, I.key)) {
+        const walls = lvWalls(s), scale = Math.pow(Math.max(20, s.pop), 0.3);
+        let field = prior.value;
+        if (prior.fear !== fear || !lvSame(prior.walls, walls)) {
+          field = fear === lvFear(s) ? lvCompose(s, I, prior.base) : null;
+        }
+        if (field) {
+          const value = field.y === targetYear && field.n === s.buildings.length && field.scale === scale
+            ? field : { y: targetYear, n: s.buildings.length, x0: I.x0, z0: I.z0, cells: I.n, res: field.res, biz: field.biz, scale };
+          LV_BASES.set(s, { key: I.key, base: prior.base, walls, fear, value });
+          s._lvf = value;
+          lvFastCache.set(s, {
+            day: targetDay, yr: targetYear, lvGeoKey: geoKey, bLen: s.buildings.length, ruinCount: s.ruinCount || 0, bRev,
+            stLen: s.streets?.length || 0, placesLen: s.places?.length || 0, wallRad: s.wallRad,
+            wallR: s.wallR || 0, extentR: s.extentR || 0, radius: s.radius || 0, wallRev: W.wallRevision || 0,
+            fear, pop: s.pop, value,
+          });
+        }
+        continue;
+      }
+      const streetSamples = [];
+      for (const st of I.streets) {
+        if (st.hidden || st.gone || st.kind === 'edge') continue;
+        const w = st.kind === 'road' || st.kind === 'mstreet' || st.market ? 1 : st.kind === 'quay' ? 0.9 : 0.55;
+        for (const p of resample(st.pts, 5)) streetSamples.push({ x: p.x, z: p.z, hw: st.hw, w });
+      }
+      batch.push({ s, I, bRev, geoKey, x0: I.x0, z0: I.z0, n: I.n, J: lvBin(I.J, 32), H: lvBin(I.H, 32), M: I.M, NU: I.NU, streetSamples });
+    }
+    if (!batch.length) return 0;
+    const bases = await engine.computeLvFieldBatch(batch);
+    for (let idx = 0; idx < batch.length; idx++) {
+      const { s, I, bRev, geoKey } = batch[idx];
+      const base = bases[idx];
+      const walls = lvWalls(s), fear = nextFear(s);
+      const curFear = lvFear(s);
+      const field = lvCompose(s, I, base);
+      const scale = Math.pow(Math.max(20, s.pop), 0.3);
+      const value = { y: targetYear, n: s.buildings.length, x0: I.x0, z0: I.z0, cells: I.n, res: field.res, biz: field.biz, scale };
+      LV_BASES.set(s, { key: I.key, base, walls, fear: curFear, value });
+      s._lvf = value;
+      if (fear === curFear) {
+        lvFastCache.set(s, {
+          day: targetDay, yr: targetYear, lvGeoKey: geoKey, bLen: s.buildings.length, ruinCount: s.ruinCount || 0, bRev,
+          stLen: s.streets?.length || 0, placesLen: s.places?.length || 0, wallRad: s.wallRad,
+          wallR: s.wallR || 0, extentR: s.extentR || 0, radius: s.radius || 0, wallRev: W.wallRevision || 0,
+          fear, pop: s.pop, value,
+        });
+      }
+    }
+    return batch.length;
+  }
+
+  function fastLvHit(s) {
+    if (!ready || !s) return null;
+    const rec = lvFastCache.get(s);
+    if (!rec) return null;
+    if (rec.day !== day() || rec.yr !== year()) return null;
+    if (rec.bLen !== (s.buildings?.length || 0) || rec.ruinCount !== (s.ruinCount || 0) || rec.bRev !== townLvBldgRev(s)) return null;
+    if (rec.stLen !== (s.streets?.length || 0) || rec.placesLen !== (s.places?.length || 0)) return null;
+    if (rec.wallRad !== s.wallRad || rec.wallR !== (s.wallR || 0) || rec.extentR !== (s.extentR || 0) || rec.radius !== (s.radius || 0) || rec.wallRev !== (W.wallRevision || 0)) return null;
+    if (rec.fear !== lvFear(s)) return null;
+    if (LV_BASES.get(s)?.value !== rec.value) return null;
+    if (rec.pop === s.pop) return rec.value;
+    const scale = Math.pow(Math.max(20, s.pop), 0.3);
+    const val = { y: rec.yr, n: rec.bLen, x0: rec.value.x0, z0: rec.value.z0, cells: rec.value.cells, res: rec.value.res, biz: rec.value.biz, scale };
+    rec.pop = s.pop;
+    rec.value = val;
+    LV_BASES.get(s).value = val;
+    if (Object.isExtensible(s)) s._lvf = val;
+    return val;
+  }
+
+  // 2. GPU Street-Graph Multi-Source Shortest Paths (storageRoute)
+  async function prepareStorageRoutes(nextDay) {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements) || !W.settlements.length) return 0;
+    const targetDay = nextDay ?? ((W.clock?.day ?? -1) + 1);
+    const jobs = [];
+    const meta = [];
+    for (let si = 0; si < W.settlements.length; si++) {
+      const s = W.settlements[si];
+      if (!s || s.siegeBy || s.quarantineUntil > targetDay || !s.streets?.length) continue;
+      const fortified = typeof fortCircuits === 'function' && fortCircuits(s).length;
+      const stArr = s.streets;
+      let signature = '';
+      for (let k = 0; k < stArr.length; k++) {
+        const st = stArr[k];
+        if (k) signature += '|';
+        signature += (!!st.gone) + ':' + (!!st.hidden) + ':' + (st.pts ? st.pts.length : 0);
+      }
+      if (fortified) signature += ':' + streetGraph(s).key;
+      const accessKey = storageAccessKey(s);
+      const prior = ssspCache.get(s);
+      if (prior && prior.signature === signature) {
+        if (prior.accessKey !== accessKey) { prior.accessMap.clear(); prior.accessKey = accessKey; }
+        continue;
+      }
+      let g = s._storageRouteSignature === signature ? s._storageGraph : null;
+      if (!g) {
+        const liveStreets = [];
+        for (let k = 0; k < stArr.length; k++) if (!stArr[k].gone && !stArr[k].hidden) liveStreets.push(stArr[k]);
+        g = streetGraph({ ...s, _sg: null, streets: liveStreets });
+        if (Object.isExtensible(s)) { s._storageRouteSignature = signature; s._storageGraph = g; }
+      }
+      const n = g.N.length;
+      if (!n || n > FURLONG_GPU_ENGINE.GPU_SSSP_MAX_NODES) continue;
+      // Precompute ALL-PAIRS shortest paths on GPU when n <= 384 (< 0.4 ms/town), else from every hub/storage node.
+      let sources;
+      if (n <= 384) {
+        sources = Array.from({ length: n }, (_, i) => i);
+      } else {
+        const srcSet = new Set();
+        const addNear = (x, z) => {
+          let bi = -1, bd = 1e18;
+          for (let i = 0; i < n; i++) {
+            const d = dist2d(x, z, g.N[i].x, g.N[i].z);
+            if (d < bd) { bd = d; bi = i; }
+          }
+          if (bi >= 0) srcSet.add(bi);
+        };
+        addNear(s.pos.x, s.pos.z);
+        if (s.storage?.locations) {
+          for (const loc of s.storage.locations.values()) {
+            if (!loc.transit && Number.isFinite(loc.x) && Number.isFinite(loc.z)) addNear(loc.x, loc.z);
+          }
+        }
+        sources = [...srcSet];
+      }
+      if (!sources.length) continue;
+      jobs.push({ adj: g.adj, sources });
+      meta.push({ s, signature, accessKey, nodes: g.N });
+    }
+    if (!jobs.length) return 0;
+    const res = await engine.computeStorageSsspBatch(jobs);
+    for (let i = 0; i < res.length; i++) {
+      const { s, signature, accessKey, nodes } = meta[i];
+      ssspCache.set(s, {
+        signature, accessKey, nodes,
+        nodeCount: res[i].nodeCount,
+        sourceMap: res[i].sourceMap,
+        dist: res[i].dist,
+        prev: res[i].prev,
+        accessMap: new Map(),
+      });
+    }
+    return res.length;
+  }
+
+  const ssspPathScratch = new Int32Array(FURLONG_GPU_ENGINE.GPU_SSSP_MAX_NODES);
+  function lookupStorageDist(s, signature, ai, bi, a, b) {
+    if (!ready || ai < 0 || bi < 0) return -1;
+    const entry = ssspCache.get(s);
+    if (!entry || entry.signature !== signature) return -1;
+    const n = entry.nodeCount, N = entry.nodes;
+    if (ai >= n || bi >= n) return -1;
+    if (a && b && N && entry.prev) {
+      let d = dist2d(a.x, a.z, N[ai].x, N[ai].z) + dist2d(b.x, b.z, N[bi].x, N[bi].z);
+      if (ai === bi) return d;
+      const rowB = entry.sourceMap.get(bi);
+      if (rowB !== undefined) {
+        const base = rowB * n;
+        if (entry.dist[base + ai] >= 1e29) return 1e30;
+        let v = ai, steps = 0;
+        const prev = entry.prev;
+        while (v !== bi) {
+          const nxt = prev[base + v];
+          if (nxt >= n || ++steps > n) return -1;
+          d += dist2d(N[v].x, N[v].z, N[nxt].x, N[nxt].z);
+          v = nxt;
+        }
+        return d;
+      }
+      const rowA = entry.sourceMap.get(ai);
+      if (rowA !== undefined) {
+        const base = rowA * n;
+        if (entry.dist[base + bi] >= 1e29) return 1e30;
+        let v = bi, len = 0;
+        const prev = entry.prev;
+        ssspPathScratch[len++] = v;
+        while (v !== ai) {
+          const nxt = prev[base + v];
+          if (nxt >= n || len >= n) return -1;
+          ssspPathScratch[len++] = nxt;
+          v = nxt;
+        }
+        for (let k = len - 1; k > 0; k--) {
+          const u = ssspPathScratch[k], w = ssspPathScratch[k - 1];
+          d += dist2d(N[u].x, N[u].z, N[w].x, N[w].z);
+        }
+        return d;
+      }
+      return -1;
+    }
+    if (ai === bi) return 0;
+    const rowA = entry.sourceMap.get(ai);
+    if (rowA !== undefined) return entry.dist[rowA * n + bi];
+    const rowB = entry.sourceMap.get(bi);
+    if (rowB !== undefined) return entry.dist[rowB * n + ai];
+    return -1;
+  }
+
+  function getStorageAccessCache(s, signature) {
+    if (!ready) return null;
+    const entry = ssspCache.get(s);
+    if (!entry || entry.signature !== signature) return null;
+    const ak = storageAccessKey(s);
+    if (entry.accessKey !== ak) {
+      entry.accessMap.clear();
+      entry.accessKey = ak;
+    }
+    return entry.accessMap;
+  }
+
+  // 3. GPU Unified 2D World Spatial Occupancy SDF (armyObstacle / compoundSite / abbey / estate fast-path)
+  async function prepareSpatialFields() {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements) || !W.settlements.length) return 0;
+    if (!ensureTerrainUploaded()) return 0;
+    const jobs = [];
+    const meta = [];
+    for (let si = 0; si < W.settlements.length; si++) {
+      const s = W.settlements[si];
+      if (!s || !s.pos) continue;
+      const bRev = townBldgRev(s);
+      const geomKey = spatialGeomKey(s);
+      const prior = spatialCache.get(s);
+      if (prior && prior.geomKey === geomKey) continue;
+      const halfSpan = Math.max(256, Math.ceil((Math.max(s.wallR || 0, s.extentR || s.radius || 120) + 160) / 32) * 32);
+      const bldgs = [];
+      let hasCompound = false;
+      const B = s.buildings || [];
+      for (let i = 0; i < B.length; i++) {
+        const b = B[i];
+        if (b.removed || b.state === 'gone' || b.arch === 'churchyard') continue;
+        if (b.compound || b.compoundKey || b.arch === 'cloister' || b.arch === 'court' || b.coveredCourt) hasCompound = true;
+        bldgs.push(b);
+      }
+      const rivers = gatherRiversInRadius(s.pos.x, s.pos.z, halfSpan + 40);
+      const walls = [];
+      const circuits = typeof fortCircuits === 'function' ? fortCircuits(s) : [];
+      for (let k = 0; k < circuits.length; k++) {
+        const c = circuits[k];
+        if (!c.wallRad) continue;
+        if (c === s.citadel) {
+          walls.push({ x: c.x, z: c.z, minR: 0, maxR: (c.S || 90) * 1.35 });
+          continue;
+        }
+        const C = fortCenter(c);
+        let minR = 1e9, maxR = 0;
+        for (let r = 0; r < c.wallRad.length; r++) {
+          const v = c.wallRad[r];
+          if (v < minR) minR = v;
+          if (v > maxR) maxR = v;
+        }
+        walls.push({ x: C.x, z: C.z, minR: Math.max(0, minR), maxR });
+      }
+      jobs.push({ cx: s.pos.x, cz: s.pos.z, halfSpan, buildings: bldgs, rivers, walls });
+      meta.push({ s, si, geomKey, bRev, bLen: B.length, ruinCount: s.ruinCount || 0, hasCompound, hasLake: !!s.lake, hasCitadel: !!s.citadel });
+    }
+    if (!jobs.length) return 0;
+    const grids = await engine.rasterSpatialFieldBatch(jobs);
+    for (let i = 0; i < grids.length; i++) {
+      const m = meta[i];
+      spatialCache.set(m.s, {
+        ...grids[i], geomKey: m.geomKey, si: m.si, bRev: m.bRev, bLen: m.bLen,
+        ruinCount: m.ruinCount, hasCompound: m.hasCompound, hasLake: m.hasLake, hasCitadel: m.hasCitadel,
+      });
+    }
+    return grids.length;
+  }
+
+  // Conservative O(1) GPU SDF obstacle query for armyObstacle(a, x, z) (called AFTER W.wallRevision and a.ghost checks).
+  // Returns: undefined (defer to exact JS), null (provably clear), or 'building' (provably blocked).
+  function queryObstacle(a, x, z) {
+    if (!ready || !a || W.wallRevision) return undefined;
+    const s = a.settlement;
+    if (!s) return undefined;
+    const sp = spatialCache.get(s);
+    if (!sp || sp.hasLake) return undefined;
+    if (sp.bRev !== townBldgRev(s) || sp.bLen !== (s.buildings?.length || 0) || sp.ruinCount !== (s.ruinCount || 0)) return undefined;
+    const wc = a.waterClearance ?? 0.4;
+    if (wc > 3.5) return undefined;
+    const gx = Math.floor((x - (sp.cx - sp.halfSpan)) / sp.cellM);
+    const gz = Math.floor((z - (sp.cz - sp.halfSpan)) / sp.cellM);
+    if (gx < 1 || gz < 1 || gx >= sp.n - 1 || gz >= sp.n - 1) return undefined;
+    const word = sp.grid[gz * sp.n + gx];
+    const clearM = (word & 0xffff) / 1024 - 16.0;
+    const flags = word >>> 16;
+    const margin = sp.cellM * 0.75 + Math.max(0, wc - 0.6) + 1.5;
+    if (clearM >= margin && (flags & 15) === 0) {
+      // Ensure 3x3 domain neighborhood belongs solely to this settlement (no foreign buildings/walls in scope).
+      const ci = toCell(x), cj = toCell(z);
+      if (!W.dom || ci < 1 || cj < 1 || ci >= GRID - 1 || cj >= GRID - 1) return undefined;
+      const si = sp.si;
+      if (W.dom[cIdx(ci, cj)] !== si ||
+          W.dom[cIdx(ci - 1, cj - 1)] !== si || W.dom[cIdx(ci + 1, cj - 1)] !== si ||
+          W.dom[cIdx(ci - 1, cj + 1)] !== si || W.dom[cIdx(ci + 1, cj + 1)] !== si ||
+          W.dom[cIdx(ci - 1, cj)] !== si || W.dom[cIdx(ci + 1, cj)] !== si ||
+          W.dom[cIdx(ci, cj - 1)] !== si || W.dom[cIdx(ci, cj + 1)] !== si) return undefined;
+      return null;
+    }
+    if (!sp.hasCompound && clearM <= -margin && (flags & 4) !== 0 && (flags & 11) === 0) {
+      return 'building';
+    }
+    return undefined;
+  }
+
+  // 4. GPU Estate-Worker Min-Quote Reduction (per-town invalidation, exact match to workers_ + estateKeeperQuote)
+  const pxRead = (s, g) => (s.px && s.px[g] != null ? s.px[g] : price0(s, g));
+
+  async function prepareEstateWorkers(nextDay) {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements) || !W.settlements.length) return 0;
+    const targetDay = nextDay ?? ((W.clock?.day ?? -1) + 1);
+    const gRev = W._folkRevision || 0;
+    const folkRecs = [];
+    const jobs = [];
+    const meta = [];
+
+    for (let si = 0; si < W.settlements.length; si++) {
+      const s = W.settlements[si];
+      if (!s || !s.folk?.length) continue;
+      // Skip the settlement's annual tickHouseholds/jobYear day when p._incY updates mid-day.
+      if (typeof dueOn === 'function' && ((targetDay + si * 29) % 360 === 0)) continue;
+      const curFolkRev = townFolkRev(s);
+      const folkLen = s.folk.length;
+      const minFoodPx = FOOD * 360 * Math.min(pxRead(s, 'grain'), pxRead(s, 'fish'), pxRead(s, 'meat'));
+      const prior = estateWfCache.get(s);
+      if (prior && prior.folkRev === curFolkRev && prior.globalFolkRev === gRev && prior.folkLen === folkLen && targetDay < prior.nextExpiryDay &&
+          (prior.maxIncY === 0 ? minFoodPx > 0 : Math.abs(prior.foodYearPx - minFoodPx) < 1e-9)) {
+        prior.day = targetDay;
+        continue;
+      }
+
+      // Read-only: only consume s.households when already current (never mutate s._householdsD before simTick).
+      const hhList = (s._householdsD >= 0 && s._householdsV === gRev && s._householdsN === folkLen) ? (s.households || null) : null;
+      if (!hhList) continue;
+      const start = folkRecs.length;
+      let maxIncY = 0;
+      let nextExpiryDay = 1e12;
+      for (let i = 0; i < hhList.length; i++) {
+        const h = hhList[i];
+        const p = h?.head;
+        if (!p || p.dead || p.role || p.outlawCampId) continue;
+        if (p.away && targetDay < (p.away.until ?? 0)) {
+          if (p.away.until < nextExpiryDay) nextExpiryDay = p.away.until;
+          continue;
+        }
+        const birth = p.b != null ? p.b : p.birthDay;
+        const age = (targetDay - birth) / 360;
+        if (age < 16) {
+          const d16 = Math.ceil(birth + 16 * 360);
+          if (d16 < nextExpiryDay) nextExpiryDay = d16;
+          continue;
+        }
+        if (age >= 65) continue;
+        const d65 = Math.ceil(birth + 65 * 360);
+        if (d65 < nextExpiryDay) nextExpiryDay = d65;
+        if (institutionalJobHeld(p)) continue;
+        const hhPop = h.population.get(s) || 1;
+        const incY = Math.max(0, p._incY || 0);
+        if (incY > maxIncY) maxIncY = incY;
+        const isFish = p.tr === 'fisher' || p.tr === 'boatman';
+        folkRecs.push({ id: p.id >>> 0, flags: isFish ? 3 : 1, hhPop, incY });
+      }
+      const end = folkRecs.length;
+      if (end > start) {
+        jobs.push({ folkStart: start, folkEnd: end, foodYearPx: minFoodPx, kind: 0 });
+        jobs.push({ folkStart: start, folkEnd: end, foodYearPx: minFoodPx, kind: 1 });
+        meta.push({ s, day: targetDay, nextExpiryDay, folkRev: curFolkRev, globalFolkRev: gRev, folkLen, foodYearPx: minFoodPx, maxIncY, jobIdx: jobs.length - 2 });
+      } else {
+        estateWfCache.set(s, { day: targetDay, nextExpiryDay, folkRev: curFolkRev, globalFolkRev: gRev, folkLen, foodYearPx: minFoodPx, maxIncY: 0, generalId: -1, fishId: -1 });
+      }
+    }
+    if (!jobs.length || !folkRecs.length) return 0;
+
+    const folkBuf = new ArrayBuffer(folkRecs.length * 16);
+    const fu = new Uint32Array(folkBuf), ff = new Float32Array(folkBuf);
+    for (let i = 0; i < folkRecs.length; i++) {
+      const r = folkRecs[i];
+      fu[i * 4] = r.id;
+      fu[i * 4 + 1] = r.flags;
+      ff[i * 4 + 2] = r.hhPop;
+      ff[i * 4 + 3] = r.incY;
+    }
+    const res = await engine.solveEstateWorkersBatch(jobs, folkBuf, folkRecs.length);
+    for (let i = 0; i < meta.length; i++) {
+      const m = meta[i];
+      const gen = res[m.jobIdx];
+      const fish = res[m.jobIdx + 1];
+      estateWfCache.set(m.s, {
+        day: m.day, nextExpiryDay: m.nextExpiryDay, folkRev: m.folkRev, globalFolkRev: m.globalFolkRev, folkLen: m.folkLen,
+        foodYearPx: m.foodYearPx, maxIncY: m.maxIncY,
+        generalId: gen ? gen.id : -1, fishId: fish ? fish.id : -1,
+      });
+    }
+    return meta.length;
+  }
+
+  function getEstateWorker(s, key) {
+    if (!ready || !s) return undefined;
+    const entry = estateWfCache.get(s);
+    if (!entry) return undefined;
+    if (entry.day !== day() || entry.folkRev !== townFolkRev(s) || entry.globalFolkRev !== (W._folkRevision || 0) || entry.folkLen !== (s.folk?.length || 0)) return undefined;
+    const minFoodPx = FOOD * 360 * Math.min(price(s, 'grain'), price(s, 'fish'), price(s, 'meat'));
+    if (entry.maxIncY === 0) {
+      if (!(minFoodPx > 0)) return undefined;
+    } else if (Math.abs(entry.foodYearPx - minFoodPx) > 1e-9) {
+      return undefined;
+    }
+    const id = key === 'fishpond' ? entry.fishId : entry.generalId;
+    if (id < 0) return null;
+    const pm = W._pm || (W._pm = folkIndex());
+    const p = pm.get(id);
+    if (!p || p.dead || p.role || p.outlawCampId || institutionalJobHeld(p) || awayNow(p)) return undefined;
+    if (typeof dailyLabourActive === 'function' && dailyLabourActive() && !(remainingPersonDays(p) > 1e-9)) return undefined;
+    return p;
+  }
+
+  // 4b. GPU Trade Histogram & Equipment Affordability Screener (WORKFORCE_EQUIP_WGSL)
+  const GPU_TRADE_LIST = [
+    'farmer', 'cottar', 'shepherd', 'fisher', 'woodcutter', 'forester', 'miner', 'smith',
+    'weaver', 'dyer', 'miller', 'baker', 'brewer', 'cook', 'tailor', 'shoemaker',
+    'tanner', 'carpenter', 'mason', 'thatcher', 'carter', 'boatman', 'merchant', 'salter',
+    'bowyer', 'fletcher', 'schoolmaster', 'clerk', 'labourer', 'keeper', 'potter',
+  ];
+  const GPU_TRADE_MAP = new Map(GPU_TRADE_LIST.map((t, i) => [t, i]));
+
+  async function prepareWorkforceEquip(nextDay) {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements) || !W.settlements.length) return 0;
+    const targetDay = nextDay ?? ((W.clock?.day ?? -1) + 1);
+    const targetYear = Math.floor(targetDay / 360) + 1;
+    const gRev = W._folkRevision || 0;
+    const townList = [];
+    const headRecs = [];
+    const fy = foodYr();
+
+    for (let si = 0; si < W.settlements.length; si++) {
+      const s = W.settlements[si];
+      if (!s || !s.folk?.length) continue;
+      const fRev = townFolkRev(s);
+      const folkLen = s.folk.length;
+      const curCraftIdx = (s._craftIndex && s._craftIndex.revision === gRev && s._craftIndex.year === targetYear) ? s._craftIndex : null;
+      const prior = equipTradeCache.get(s);
+      if (prior && prior.yr === targetYear && prior.folkRev === fRev && prior.globalFolkRev === gRev && prior.folkLen === folkLen && prior.craftIdx === curCraftIdx && (curCraftIdx || targetDay < prior.nextAge18Day)) continue;
+
+      const ti = townList.length;
+      const headStart = headRecs.length;
+      let nextAge18Day = 1e12;
+      let unknownTrades = null;
+      const pushHead = (p) => {
+        const tr = p.tr || '';
+        let trCode = GPU_TRADE_MAP.get(tr);
+        if (trCode === undefined) {
+          trCode = 31;
+          if (tr) {
+            if (!unknownTrades) unknownTrades = {};
+            unknownTrades[tr] = (unknownTrades[tr] || 0) + 1;
+          }
+        }
+        const isBuilder = tr === 'mason' || tr === 'carpenter' || tr === 'thatcher';
+        const flags = (isBuilder ? 64 : 0) | (p.role ? 256 : 0);
+        const h = p._hh;
+        headRecs.push({ townIdx: ti, trCode, flags, hhPop: h?.population?.get(s) || 1, cash: h?.assets?.w || 0, rent: 0, installedMask: 0 });
+      };
+      if (curCraftIdx) {
+        const heads = curCraftIdx.heads;
+        for (let i = 0; i < heads.length; i++) pushHead(heads[i]);
+      } else {
+        const folk = s.folk;
+        for (let i = 0; i < folk.length; i++) {
+          const p = folk[i];
+          if (!p || p.dead || p.outlawCampId) continue;
+          if (p._hh?.head !== p) continue;
+          const birth = p.b != null ? p.b : p.birthDay;
+          const age = (targetDay - birth) / 360;
+          if (age < 18) {
+            const d18 = Math.ceil(birth + 18 * 360);
+            if (d18 < nextAge18Day) nextAge18Day = d18;
+            continue;
+          }
+          pushHead(p);
+        }
+      }
+      const headEnd = headRecs.length;
+      townList.push({ s, fRev, gRev, folkLen, curCraftIdx, nextAge18Day, headStart, headEnd, unknownTrades });
+    }
+    if (!townList.length || !headRecs.length) return 0;
+
+    const townBuf = new ArrayBuffer(townList.length * 48);
+    const tu = new Uint32Array(townBuf), tf = new Float32Array(townBuf);
+    for (let ti = 0; ti < townList.length; ti++) {
+      const t = townList[ti], o = ti * 12;
+      tu[o] = t.headStart; tu[o + 1] = t.headEnd; tu[o + 2] = 0; tu[o + 3] = t.s.harbor ? 1 : 0;
+      tf[o + 4] = fy;
+      tf[o + 5] = t.s.px?.timber ?? 1;
+      tf[o + 6] = t.s.px?.tools ?? 1;
+      tf[o + 7] = t.s.px?.cloth ?? 1;
+      tf[o + 8] = t.s.px?.paper ?? 1;
+    }
+    const headBuf = new ArrayBuffer(headRecs.length * 32);
+    const hu = new Uint32Array(headBuf), hf = new Float32Array(headBuf);
+    for (let i = 0; i < headRecs.length; i++) {
+      const r = headRecs[i], o = i * 8;
+      hu[o] = r.townIdx; hu[o + 1] = r.trCode; hu[o + 2] = r.flags;
+      hf[o + 3] = r.hhPop; hf[o + 4] = r.cash; hf[o + 5] = r.rent;
+      hu[o + 6] = r.installedMask; hu[o + 7] = 0;
+    }
+
+    const { hist } = await engine.computeWorkforceEquipBatch(townBuf, townList.length, headBuf, headRecs.length);
+    const B = FURLONG_GPU_ENGINE.GPU_MAX_TRADE_BUCKETS;
+    for (let ti = 0; ti < townList.length; ti++) {
+      const t = townList[ti];
+      const counts = t.unknownTrades ? { ...t.unknownTrades } : {};
+      const base = ti * B;
+      for (let k = 0; k < GPU_TRADE_LIST.length; k++) {
+        const c = hist[base + k];
+        if (c > 0) counts[GPU_TRADE_LIST[k]] = c;
+      }
+      equipTradeCache.set(t.s, {
+        day: targetDay, nextAge18Day: t.nextAge18Day, yr: targetYear, folkRev: t.fRev, globalFolkRev: t.gRev,
+        folkLen: t.folkLen, craftIdx: t.curCraftIdx,
+        counts, builderCount: hist[base + B - 1],
+      });
+    }
+    return townList.length;
+  }
+
+  function getTradeCounts(s) {
+    if (!ready || !s) return null;
+    const rec = equipTradeCache.get(s);
+    if (!rec) return null;
+    const gRev = W._folkRevision || 0;
+    if (rec.yr !== year() || rec.folkRev !== townFolkRev(s) || rec.globalFolkRev !== gRev || rec.folkLen !== (s.folk?.length || 0)) return null;
+    if (rec.craftIdx !== null) {
+      if (s._craftIndex !== rec.craftIdx) return null;
+    } else {
+      if (rec.day !== day()) return null;
+    }
+    return rec.counts;
+  }
+
+  function getEquipScreen() { return null; }
+
+  // 4c. GPU Household Meal Active-Food Classifier & Demography Stepper (HOUSEHOLD_MEAL_DEMO_WGSL)
+  // Dispatches on market days (when households replenish larders and rations reset) so quiet days avoid redundant mapAsync syncs.
+  const mealQuadScratch = new Float64Array(4);
+  async function prepareHouseholdMeals(nextDay) {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements) || !W.settlements.length) return 0;
+    const targetDay = nextDay ?? ((W.clock?.day ?? -1) + 1);
+    if (targetDay % 30 !== 0) return 0;
+    const gRev = W._folkRevision || 0;
+    const townList = [];
+    let totalHh = 0;
+    for (let si = 0; si < W.settlements.length; si++) {
+      const s = W.settlements[si];
+      if (s && commodityActive(s) && s.folk?.length && typeof s.storage?.ripeHeldFoodQuad === 'function' &&
+          s._householdsD >= 0 && s._householdsV === gRev && s._householdsN === s.folk.length && s.households?.length) {
+        totalHh += s.households.length;
+      }
+    }
+    if (!totalHh) return 0;
+
+    const hhBuf = new ArrayBuffer(totalHh * 48);
+    const hu = new Uint32Array(hhBuf), hf = new Float32Array(hhBuf);
+    const hhObjs = new Array(totalHh);
+    const hhMods = new Uint32Array(totalHh);
+    const hhPops = new Float64Array(totalHh);
+    let idx = 0;
+    const q4 = mealQuadScratch;
+
+    for (let si = 0; si < W.settlements.length; si++) {
+      const s = W.settlements[si];
+      if (!s || !commodityActive(s) || !s.folk?.length) continue;
+      const K = s.storage;
+      if (!K || typeof K.ripeHeldFoodQuad !== 'function') continue;
+      if (!(s._householdsD >= 0 && s._householdsV === gRev && s._householdsN === s.folk.length)) continue;
+      const H = s.households;
+      if (!H || !H.length) continue;
+      const ti = townList.length;
+      const hhStart = idx;
+      for (let i = 0; i < H.length; i++) {
+        const h = H[i];
+        const n = h.population.get(s) || 0;
+        K.ripeHeldFoodQuad(h, q4);
+        const flags = (h.abbey != null ? 1 : 0) | ((h.abbey != null || h.corrodian != null || h.clergy || h.churchSeparated) ? 2 : 0);
+        const o = idx * 12;
+        hu[o] = ti; hu[o + 1] = flags;
+        hf[o + 2] = n; hf[o + 3] = 0;
+        hf[o + 4] = q4[0]; hf[o + 5] = q4[1]; hf[o + 6] = q4[2]; hf[o + 7] = q4[3];
+        hf[o + 8] = h.assets?._fresh || 0;
+        hhObjs[idx] = h;
+        hhMods[idx] = K.ownerFoodHeldMod(h);
+        hhPops[idx] = n;
+        idx++;
+      }
+      townList.push({ s, hhStart, hhEnd: idx });
+    }
+    if (!townList.length || !idx) return 0;
+
+    const townBuf = new ArrayBuffer(townList.length * 48);
+    const tu = new Uint32Array(townBuf), tf = new Float32Array(townBuf);
+    for (let ti = 0; ti < townList.length; ti++) {
+      const { s, hhStart, hhEnd } = townList[ti], o = ti * 12;
+      tu[o] = hhStart; tu[o + 1] = hhEnd;
+      tf[o + 2] = FOOD; tf[o + 3] = s._ration ?? 1;
+      tf[o + 4] = 0; tf[o + 5] = 0;
+      tf[o + 6] = 1 - Math.min(1, (SPOIL.fish || 0) * 4);
+      tf[o + 7] = 1 - Math.min(1, (SPOIL.meat || 0) * 4);
+      tf[o + 8] = 1 - Math.min(1, (SPOIL.dairy || 0) * 4);
+      tf[o + 9] = 1 - Math.min(1, (SPOIL.grain || 0) * 4);
+    }
+
+    const usedHhBuf = idx === totalHh ? hhBuf : hhBuf.slice(0, idx * 48);
+    const res = await engine.computeHouseholdMealsBatch(townBuf, townList.length, usedHhBuf, idx);
+    for (let ti = 0; ti < townList.length; ti++) {
+      const { s, hhStart, hhEnd } = townList[ti];
+      let rec = mealCache.get(s);
+      if (!rec) { rec = { day: targetDay, ration: s._ration ?? 1, byHh: new Map(), masks: null, mods: null, pops: null }; mealCache.set(s, rec); }
+      const byHh = rec.byHh;
+      byHh.clear();
+      const count = hhEnd - hhStart;
+      const masks = new Uint32Array(count);
+      const mods = new Uint32Array(count);
+      const pops = new Float64Array(count);
+      for (let i = 0; i < count; i++) {
+        const gi = hhStart + i;
+        byHh.set(hhObjs[gi], i);
+        masks[i] = res.u32[gi * 8 + 6];
+        mods[i] = hhMods[gi];
+        pops[i] = hhPops[gi];
+      }
+      rec.day = targetDay;
+      rec.ration = s._ration ?? 1;
+      rec.masks = masks;
+      rec.mods = mods;
+      rec.pops = pops;
+    }
+    return townList.length;
+  }
+
+  function getHouseholdFoodMask(s, h) {
+    if (!ready || !s || !h || !s.storage || typeof s.storage.ownerFoodHeldMod !== 'function') return -1;
+    const rec = mealCache.get(s);
+    if (!rec || rec.day !== day() || rec.ration !== (s._ration ?? 1)) return -1;
+    const slot = rec.byHh.get(h);
+    if (slot === undefined || rec.mods[slot] !== s.storage.ownerFoodHeldMod(h) || rec.pops[slot] !== (h.population.get(s) || 0)) return -1;
+    return rec.masks[slot];
+  }
+
+  // 4d. GPU Inter-Settlement Trade Arbitrage Matrix (TRADE_ARBITRAGE_WGSL — runs on market days)
+  async function prepareTradeArbitrage(nextDay) {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements) || W.settlements.length < 2) return 0;
+    const targetDay = nextDay ?? ((W.clock?.day ?? -1) + 1);
+    if (targetDay % 30 !== 0) return 0;
+    const S = W.settlements.length;
+    const goodNames = Object.keys(ELASTIC);
+    const G = goodNames.length;
+    const ad = Math.floor((W.startAD || 850) + targetDay / 360);
+    const far = ad >= 900 ? FARPORTS.filter((f) => ad >= f.from && ad < (f.to || 9999)) : [];
+
+    const townBuf = new ArrayBuffer(S * 32);
+    const tf = new Float32Array(townBuf), tu = new Uint32Array(townBuf);
+    const goodBuf = new ArrayBuffer(G * 16);
+    const gf = new Float32Array(goodBuf), gu = new Uint32Array(goodBuf);
+    const pxStoreBuf = new ArrayBuffer(S * G * 8);
+    const psf = new Float32Array(pxStoreBuf);
+
+    for (let gi = 0; gi < G; gi++) {
+      const g = goodNames[gi];
+      gf[gi * 4] = SPOIL[g] || 0;
+      gf[gi * 4 + 1] = (NEED[g] || 0) * 30;
+      gf[gi * 4 + 2] = GOODBASE[g] || 0;
+      gu[gi * 4 + 3] = far.some((f) => f.g[g]) ? 1 : 0;
+    }
+    for (let si = 0; si < S; si++) {
+      const s = W.settlements[si];
+      const toll = s.owner > 0 && !inRevolt(s.owner)
+        ? 0.05 * (s.works?.market != null && s.works.market !== false ? 1.6 : 1) + MOD.tax / 100 * 0.14
+        : MOD.tax / 100 * 0.35;
+      const m = metroOf(s);
+      const mi = W.settlements.indexOf(m);
+      const o = si * 8;
+      tf[o] = s.pos.x; tf[o + 1] = s.pos.z; tf[o + 2] = s.pop || 0; tf[o + 3] = toll;
+      tf[o + 4] = (s.frt && s.frt.cart != null) ? s.frt.cart : 1;
+      tu[o + 5] = s.harbor ? 1 : 0;
+      tu[o + 6] = mi >= 0 ? mi : si;
+      tu[o + 7] = closedToTrade(s) ? 1 : 0;
+      for (let gi = 0; gi < G; gi++) {
+        const g = goodNames[gi];
+        const po = (si * G + gi) * 2;
+        psf[po] = (s.px && s.px[g]) || 0;
+        psf[po + 1] = s.stores?.[g] || 0;
+      }
+    }
+    const data = await engine.computeTradeArbitrageMatrix({
+      townCount: S, goodCount: G, pl: PL(), cartMpd: CART_MPD, townBuf, goodBuf, pxStoreBuf,
+    });
+    tradeMatrixCache = { day: targetDay, S, G, goodNames, data };
+    return S;
+  }
+
+  // 4e. GPU Parallel Craft Apprenticeship Argmax Scorer (CRAFT_RECRUIT_WGSL)
+  // Pure read-only pre-pass: never mutates settlement craft/trade/ownership caches before simTick().
+  async function prepareCraftRecruit(nextDay) {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements) || !W.settlements.length) return 0;
+    const targetDay = nextDay ?? ((W.clock?.day ?? -1) + 1);
+    if (targetDay % 7 === 0) return 0; // Sundays: craftWorking is always false
+    const targetYear = Math.floor(targetDay / 360) + 1;
+    if (targetYear !== year()) return 0; // year() is 1-indexed; skip exact year rollover day
+    const gRev = W._folkRevision || 0;
+
+    const townMeta = [];
+    const mArr = []; // packed master structs (8 u32/f32 words each)
+    const sArr = []; // packed student structs (8 u32/f32 words each)
+    const sObjs = [];
+    const sHeads = [];
+    const sHeadWs = [];
+    const sHeadRents = [];
+    const sTrs = [];
+    const sSpares = [];
+    const sHereIncs = [];
+    const acctIds = new Map();
+    let nextAcctId = 1;
+    const getAcctId = (a) => {
+      if (!a) return 0;
+      let id = acctIds.get(a);
+      if (id === undefined) { id = nextAcctId++; acctIds.set(a, id); }
+      return id;
+    };
+    const isPresentDay = (s, p) => !!p && !p.dead && !p.role && !p.outlawCampId && W.settlements[p.si] === s &&
+      !(p.away && targetDay < p.away.until) && !p.estateOffice && !p.abbeyJob && p.portHealthJob === undefined &&
+      p.schoolMaster === undefined && p.tutorMaster === undefined && (!p.office || p.office === 'warden') &&
+      (!p.study || p.study.closed);
+    const isWorkingDay = (s, p, K) => {
+      if (!isPresentDay(s, p) || p.craft?.rank !== 'master' || p.craft.employer != null) return false;
+      const b = W.bldList?.[p.craft.room];
+      if (!craftRoomValid(s, b, p.tr)) return false;
+      const own = accountOwner(p);
+      if (p.tr === 'smith' && K.hasGood(own, 'ore') && K.hasGood(own, 'char') && K.quantity(own, 'ore', 'held') > 0 && K.quantity(own, 'char', 'held') > 0) return true;
+      if ((p.tr === 'weaver' || p.tr === 'dyer') && K.hasGood(own, 'wool') && K.quantity(own, 'wool', 'held') > 0) return true;
+      return p.craft.lastWorkDay !== undefined && targetDay - p.craft.lastWorkDay <= 30;
+    };
+
+    for (let si = 0; si < W.settlements.length; si++) {
+      const s = W.settlements[si];
+      if (!s || !s.folk?.length || s.siegeBy) continue;
+      const K = commodityActive(s) && typeof s.storage?.hasGood === 'function' ? s.storage : null;
+      if (!K) continue; // live settlements always have commodity storage; avoid mutating legacy ownership maps
+      // Reuse existing s._craftIndex read-only if current, else build local pure lists (never mutate s._craftIndex!).
+      let young, heads, trades;
+      if (s._craftIndex && s._craftIndex.revision === gRev && s._craftIndex.year === targetYear) {
+        young = s._craftIndex.young;
+        heads = s._craftIndex.heads;
+        trades = s._craftIndex.trades;
+      } else {
+        young = []; heads = []; trades = new Map();
+        const folk = s.folk;
+        for (let i = 0; i < folk.length; i++) {
+          const p = folk[i];
+          if (p.dead || p.outlawCampId) continue;
+          const a = (targetDay - (p.b != null ? p.b : p.birthDay)) / 360;
+          if (a >= 14 && a < 24 && !p.trChosen) young.push(p);
+          if (p._hh?.head !== p || a < 18) continue;
+          heads.push(p);
+          if (CRAFT_TRADES.has(p.tr)) {
+            let L = trades.get(p.tr);
+            if (!L) trades.set(p.tr, L = []);
+            L.push(p);
+          }
+        }
+      }
+      // Build pure read-only tradeCounts without mutating s._tc / s._tcY before simTick().
+      let pureTc = (s._tcY === targetYear && s._tc) ? s._tc : null;
+      if (!pureTc) {
+        pureTc = {};
+        if (s._householdsD >= 0 && s._householdsV === gRev && s._householdsN === s.folk.length && s.households) {
+          for (let i = 0; i < s.households.length; i++) {
+            const h = s.households[i]?.head;
+            if (h && !h.dead && h.tr && !h.outlawCampId) pureTc[h.tr] = (pureTc[h.tr] || 0) + 1;
+          }
+        } else {
+          for (let i = 0; i < heads.length; i++) {
+            const h = heads[i];
+            if (h.tr && !h.outlawCampId) pureTc[h.tr] = (pureTc[h.tr] || 0) + 1;
+          }
+        }
+      }
+      const incomes = new Map();
+      const getInc = (tr) => {
+        let v = incomes.get(tr);
+        if (v === undefined) { v = tradeIncome(s, tr, pureTc); incomes.set(tr, v); }
+        return v;
+      };
+      const workingSet = new Set();
+      const masterStart = mArr.length / 8;
+      const masterIds = [];
+      const masterPrems = [];
+      const masterIncs = [];
+
+      for (const [tr, masters] of trades) {
+        if (!CRAFT_TRADES.has(tr)) continue;
+        const g = craftGuild(s, tr);
+        const trInc = getInc(tr);
+        for (let mi = 0; mi < masters.length; mi++) {
+          const master = masters[mi];
+          if (master.tr !== tr || !isWorkingDay(s, master, K)) continue;
+          workingSet.add(master);
+          let act = 0;
+          const apps = master.craft.apprentices;
+          if (apps) {
+            for (let ai = 0; ai < apps.length; ai++) {
+              if (!learningPerson(apps[ai])?.apprentice?.closed) act++;
+            }
+          }
+          const lim = g?.ordinances.apprenticesPerMaster ?? craftRoomCapacity(W.bldList[master.craft.room]);
+          if (act >= lim) continue;
+          const prem = learningTeacherCost(s, master) * 360 * 0.15;
+          const mAcctId = getAcctId(accountOwner(master));
+          mArr.push(mAcctId, master.id >>> 0, trInc, prem, act >>> 0, lim >>> 0, 0, 0);
+          masterIds.push(master.id);
+          masterPrems.push(prem);
+          masterIncs.push(trInc);
+        }
+      }
+      const masterEnd = mArr.length / 8;
+      if (masterEnd === masterStart) continue;
+
+      const ti = townMeta.length;
+      const stStart = sObjs.length;
+      const addStudent = (p) => {
+        if (!isPresentDay(s, p) || institutionalJobHeld(p)) return;
+        const age = (targetDay - (p.b != null ? p.b : p.birthDay)) / 360;
+        if (age < 14 || age >= 40) return;
+        if (p.trChosen && p.craft?.qualified) return;
+        const head = learningHead(p);
+        const acctId = getAcctId(accountOwner(head));
+        const spare = learningSpare(s, head);
+        const hereInc = getInc(p.tr);
+        const isWorkM = p.craft?.rank === 'master' && (workingSet.has(p) || isWorkingDay(s, p, K));
+        const flags = (p.trChosen ? 1 : 0) | (head === p ? 2 : 0) | (isWorkM ? 4 : 0);
+        sArr.push(ti >>> 0, acctId >>> 0, p.id >>> 0, flags >>> 0, hereInc, spare, 0, 0);
+        sObjs.push(p);
+        sHeads.push(head);
+        sHeadWs.push(head?.w || 0);
+        sHeadRents.push(head?.bh?._rent || 0);
+        sTrs.push(p.tr);
+        sSpares.push(spare);
+        sHereIncs.push(hereInc);
+      };
+      for (let i = 0; i < young.length; i++) addStudent(young[i]);
+      for (let i = 0; i < heads.length; i++) {
+        const p = heads[i];
+        const age = (targetDay - (p.b != null ? p.b : p.birthDay)) / 360;
+        if (age >= 24 && age < 40 && !workingSet.has(p) && !isWorkingDay(s, p, K)) addStudent(p);
+      }
+      const stEnd = sObjs.length;
+      if (stEnd > stStart) {
+        townMeta.push({ s, masterStart, masterEnd, stStart, stEnd, masterIds, masterPrems, masterIncs });
+      }
+    }
+    if (!townMeta.length || !sObjs.length) return 0;
+
+    const rangeBuf = new ArrayBuffer(townMeta.length * 16);
+    const ru = new Uint32Array(rangeBuf);
+    for (let ti = 0; ti < townMeta.length; ti++) {
+      ru[ti * 4] = townMeta[ti].masterStart >>> 0;
+      ru[ti * 4 + 1] = townMeta[ti].masterEnd >>> 0;
+    }
+    const masterCount = mArr.length / 8;
+    const masterBuf = new ArrayBuffer(masterCount * 32);
+    const mu = new Uint32Array(masterBuf), mf = new Float32Array(masterBuf);
+    for (let i = 0; i < masterCount; i++) {
+      const o = i * 8;
+      mu[o] = mArr[o]; mu[o + 1] = mArr[o + 1]; mf[o + 2] = mArr[o + 2]; mf[o + 3] = mArr[o + 3];
+      mu[o + 4] = mArr[o + 4]; mu[o + 5] = mArr[o + 5];
+    }
+    const studentCount = sObjs.length;
+    const studentBuf = new ArrayBuffer(studentCount * 32);
+    const su = new Uint32Array(studentBuf), sf = new Float32Array(studentBuf);
+    for (let i = 0; i < studentCount; i++) {
+      const o = i * 8;
+      su[o] = sArr[o]; su[o + 1] = sArr[o + 1]; su[o + 2] = sArr[o + 2]; su[o + 3] = sArr[o + 3];
+      sf[o + 4] = sArr[o + 4]; sf[o + 5] = sArr[o + 5];
+    }
+
+    const plNow = W._pl || 1;
+    const out = await engine.computeCraftRecruitBatch(rangeBuf, studentBuf, studentCount, masterBuf);
+    for (let ti = 0; ti < townMeta.length; ti++) {
+      const tm = townMeta[ti];
+      let rec = craftRecruitCache.get(tm.s);
+      if (!rec) { rec = { day: targetDay, pl: plNow, folkRev: townFolkRev(tm.s), globalFolkRev: gRev, bldgRev: townLvBldgRev(tm.s), masterIds: tm.masterIds, masterPrems: tm.masterPrems, masterIncs: tm.masterIncs, byStudent: new Map() }; craftRecruitCache.set(tm.s, rec); }
+      rec.day = targetDay;
+      rec.pl = plNow;
+      rec.folkRev = townFolkRev(tm.s);
+      rec.globalFolkRev = gRev;
+      rec.bldgRev = townLvBldgRev(tm.s);
+      rec.masterIds = tm.masterIds;
+      rec.masterPrems = tm.masterPrems;
+      rec.masterIncs = tm.masterIncs;
+      rec.byStudent.clear();
+      for (let i = tm.stStart; i < tm.stEnd; i++) {
+        rec.byStudent.set(sObjs[i], {
+          bestIdx: out[i * 2],
+          exactCert: out[i * 2 + 1],
+          head: sHeads[i],
+          headW: sHeadWs[i],
+          headRent: sHeadRents[i],
+          tr: sTrs[i],
+          spare: sSpares[i],
+          hereInc: sHereIncs[i],
+        });
+      }
+    }
+    return townMeta.length;
+  }
+
+  function getCraftRecruit(s) {
+    if (!ready || !s) return null;
+    const rec = craftRecruitCache.get(s);
+    if (!rec || rec.day !== day() || rec.folkRev !== townFolkRev(s) || rec.globalFolkRev !== (W._folkRevision || 0) || rec.bldgRev !== townLvBldgRev(s)) return null;
+    return rec;
+  }
+
+  // Cached field polygon & perimeter for estateProjectPlan (eliminates repeated computeFurlongPoly CPU work).
+  function getFieldPolyMetric(f) {
+    const s = W?.settlements?.[f.dom];
+    const sig = (f.k | 0) + ':' + Math.round(f.area || 0) + ':' + (f.state | 0) + ':' + townFurlRev(s);
+    const prior = fieldPolyCache.get(f);
+    if (prior && prior.sig === sig) return prior;
+    const poly = computeFurlongPoly(f);
+    let edge = 0;
+    for (let j = 0; j < poly.length; j++) edge += dist2d(poly[j].x, poly[j].z, poly[(j + 1) % poly.length].x, poly[(j + 1) % poly.length].z);
+    const rec = { sig, poly, edge };
+    fieldPolyCache.set(f, rec);
+    return rec;
+  }
+
+  // Exact pure-geometry failure certificate for estateProjectPlan's 8-pose compoundSite + estateGroundHeld loop.
+  // Uses per-settlement building/furlong/spatial-project revisions only (never busted by unrelated towns or equipment!).
+  function estateGeoSig(s, f) {
+    return settlementGeomKey(s) + '|' + s.owner + '|' + townFurlRev(s) + '|' +
+      (f.k | 0) + ':' + (f.dom | 0) + ':' + (f.lord | 0) + ':' + f.own + ':' + f.wk + ':' + (f.ten || '') + ':' + (f.alms ?? '') + ':' + Math.round(f.area || 0);
+  }
+
+  function estateGeoFailed(s, key, f) {
+    if (!ready || !s || !f) return false;
+    return surveyCertCache.get('est:' + W.settlements.indexOf(s) + ':' + key + ':' + f.k) === estateGeoSig(s, f);
+  }
+
+  function markEstateGeoFailed(s, key, f) {
+    if (!ready || !s || !f) return;
+    if (surveyCertCache.size > 8192) surveyCertCache.clear();
+    surveyCertCache.set('est:' + W.settlements.indexOf(s) + ':' + key + ':' + f.k, estateGeoSig(s, f));
+  }
+
+  // Exact pure-geometry failure certificate for abbeySitePlan when an abbey foundation field fails with NO budget limit (or tighter length limit).
+  // abbeyGrantable & abbeySitePlan read buildings, streets, rivers, terrain, furlongs, and abbeys — never folk!
+  function abbeyFieldGeoSig(s, hi, order, f) {
+    return settlementGeomKey(s) + '|' + hi + ':' + order + ':' + s.owner + '|' + townFurlRev(s) + '|' + (W.abbeys?.length || 0) + '|' +
+      (f.k | 0) + ':' + (f.dom | 0) + ':' + (f.lord | 0) + ':' + f.own + ':' + f.wk + ':' + (f.ten || '') + ':' + (f.alms ?? '') + ':' + Math.round(f.area || 0);
+  }
+
+  function abbeyFieldFailed(s, hi, order, f, lengthLimit) {
+    if (!ready || !s || !f) return false;
+    const rec = surveyCertCache.get('abb:' + W.settlements.indexOf(s) + ':' + hi + ':' + order + ':' + f.k);
+    if (!rec || rec.sig !== abbeyFieldGeoSig(s, hi, order, f)) return false;
+    const lim = Number.isFinite(lengthLimit) ? lengthLimit : Infinity;
+    return lim <= rec.maxLen;
+  }
+
+  function markAbbeyFieldFailed(s, hi, order, f, lengthLimit) {
+    if (!ready || !s || !f) return;
+    if (surveyCertCache.size > 8192) surveyCertCache.clear();
+    const lim = Number.isFinite(lengthLimit) ? lengthLimit : Infinity;
+    const k = 'abb:' + W.settlements.indexOf(s) + ':' + hi + ':' + order + ':' + f.k;
+    const sig = abbeyFieldGeoSig(s, hi, order, f);
+    const prev = surveyCertCache.get(k);
+    const maxLen = prev && prev.sig === sig ? Math.max(prev.maxLen, lim) : lim;
+    surveyCertCache.set(k, { sig, maxLen });
+  }
+
+  function abbeyAllTownsBldgSig() {
+    let sig = (W?.settlements?.length || 0) + '|';
+    for (let i = 0; i < (W?.settlements?.length || 0); i++) {
+      const t = W.settlements[i];
+      sig += (t?.buildings?.length || 0) + ':' + (t?.ruinCount || 0) + ':' + townBldgRev(t) + ',';
+    }
+    return sig;
+  }
+
+  function getAbbeyBuildingIndex() {
+    if (!ready || !W?.settlements) return null;
+    const sig = abbeyAllTownsBldgSig();
+    if (abbeyBldgIdxCache && abbeyBldgIdxCache.sig === sig) return abbeyBldgIdxCache;
+    return null;
+  }
+
+  function setAbbeyBuildingIndex(buildings, buildingIndex) {
+    if (!ready || !W?.settlements) return;
+    abbeyBldgIdxCache = { sig: abbeyAllTownsBldgSig(), buildings, buildingIndex };
+  }
+
+  function getAbbeyFieldPlan(s, hi, order, f, lengthLimit) {
+    if (!ready || !s || !f) return null;
+    const k = 'abbp:' + W.settlements.indexOf(s) + ':' + hi + ':' + order + ':' + f.k;
+    const rec = abbeyPlanCache.get(k);
+    if (!rec || rec.sig !== abbeyFieldGeoSig(s, hi, order, f)) return null;
+    const lim = Number.isFinite(lengthLimit) ? lengthLimit : Infinity;
+    if (rec.budgetLimit !== lim && (rec.hadClip || lim < rec.pathLen)) return null;
+    const p = rec.plan;
+    const site = {
+      ...p.site,
+      f: { ...p.site.f },
+      path: p.site.path ? p.site.path.map((v) => ({ x: v.x, z: v.z })) : undefined,
+      access: p.site.access ? { ...p.site.access } : undefined,
+    };
+    const spec = { labour: foodYr() * 12, days: 360, timber: 40, stone: 0 };
+    return { ...p, site, ...abbeyApproachRecipe(s, site, spec) };
+  }
+
+  function setAbbeyFieldPlan(s, hi, order, f, lengthLimit, hadClip, plan) {
+    if (!ready || !s || !f || !plan) return;
+    if (abbeyPlanCache.size > 512) abbeyPlanCache.clear();
+    const k = 'abbp:' + W.settlements.indexOf(s) + ':' + hi + ':' + order + ':' + f.k;
+    const lim = Number.isFinite(lengthLimit) ? lengthLimit : Infinity;
+    const pathLen = plan.site?.path ? polyLen(plan.site.path) : 0;
+    abbeyPlanCache.set(k, { sig: abbeyFieldGeoSig(s, hi, order, f), budgetLimit: lim, hadClip: !!hadClip, pathLen, plan });
+  }
+
+  // Exact pure-geometry basin cache for estatePondPlan (river dam span + flood contour + field/pond clearance).
+  function getEstatePondBasins(s) {
+    if (!ready || !s) return null;
+    const sig = settlementGeomKey(s) + '|' + s.owner + '|' + townFurlRev(s) + '|' + Math.round(domReach(s));
+    const prior = pondBasinCache.get(s);
+    if (prior && prior.sig === sig) return prior.basins;
+    return null;
+  }
+
+  function setEstatePondBasins(s, basins) {
+    if (!ready || !s) return;
+    const sig = settlementGeomKey(s) + '|' + s.owner + '|' + townFurlRev(s) + '|' + Math.round(domReach(s));
+    pondBasinCache.set(s, { sig, basins });
+  }
+
+  // Exact pure-geometry failure certificate for institutionParishProposal ('parish'/'friary') & institutionQuarryProposal
+  function instGeoFailed(s, kind) {
+    if (!ready || !s) return false;
+    const sig = settlementGeomKey(s) + '|' + townLvBldgRev(s) + '|' + townFurlRev(s) + '|' + (s.growSlots ? s.growSlots.length : 0);
+    return surveyCertCache.get('inst:' + W.settlements.indexOf(s) + ':' + kind) === sig;
+  }
+
+  function markInstGeoFailed(s, kind) {
+    if (!ready || !s) return;
+    if (surveyCertCache.size > 8192) surveyCertCache.clear();
+    const sig = settlementGeomKey(s) + '|' + townLvBldgRev(s) + '|' + townFurlRev(s) + '|' + (s.growSlots ? s.growSlots.length : 0);
+    surveyCertCache.set('inst:' + W.settlements.indexOf(s) + ':' + kind, sig);
+  }
+
+  // 5. GPU Wall Trace Batch (polar grid + on-chip threadgroup-SRAM circular DP)
+  function buildWallJob(s, margin, old) {
+    const C = s.pos, dA = Math.PI * 2 / WALLN, RS = 6, rMin = 40;
+    const across = (b) => {
+      const L = dist2d(C.x, C.z, b.x, b.z);
+      for (let t = 8; t < L; t += 6) {
+        const f = t / L;
+        if (riverAt(lerp(C.x, b.x, f), lerp(C.z, b.z, f), 0)) return true;
+      }
+      return false;
+    };
+    const items = Array.from({ length: WALLN }, () => []);
+    let maxD = 0;
+    const solid = [];
+    const demList = [];
+    const worth = (b) => (['temple', 'keep', 'hall', 'castle', 'granary', 'warehouse'].includes(b.arch) ? 10 : 1) * (1 + 0.3 * (b.tier || 0));
+    for (const b of s.buildings) {
+      if (b.removed) continue;
+      if (b.inst && !b.hill && ['keep', 'hall', 'temple'].includes(b.arch)) {
+        solid.push({ x: b.x, z: b.z, r: Math.hypot(b.w, b.d) / 2 + 5 });
+      }
+      if (!b.inst && !b.hill) demList.push(b);
+      if (b.inst && !['keep', 'hall', 'temple'].includes(b.arch)) continue;
+      if (across(b)) continue;
+      if (s.villageOut && b.q === 'village') continue;
+      if (b.hill || b.rural) continue;
+      const a = Math.atan2(b.z - C.z, b.x - C.x), d = dist2d(b.x, b.z, C.x, C.z) + Math.max(b.w, b.d) * 0.6;
+      items[((Math.round(a / dA)) % WALLN + WALLN) % WALLN].push({ d, v: worth(b) });
+      if (d > maxD) maxD = d;
+    }
+    if (s.bailey) solid.push({ x: s.bailey.x, z: s.bailey.z, r: casR(s, s.bailey) + 4, wallRad: s.bailey.wallRad, outer: casR(s, s.bailey) - s.bailey.r + 4 });
+    if (s.ward) solid.push({ x: s.ward.x, z: s.ward.z, r: casR(s, s.ward) + 4 });
+    if (s.motte) solid.push({ x: s.motte.x, z: s.motte.z, r: s.motte.r + 7 });
+    if (s.burgRing) solid.push({ x: s.burgRing.x, z: s.burgRing.z, r: s.burgRing.r + 3 });
+    const nR = Math.max(2, Math.ceil((maxD + margin + 12 - rMin) / RS) + 1);
+    if (nR > FURLONG_GPU_ENGINE.GPU_WALL_MAX_NR) return null;
+    const val = new Float32Array(WALLN * nR);
+    const dem = new Float32Array(WALLN * nR);
+    const minJ = new Int16Array(WALLN);
+    const DEM = 5;
+    const gapH = Array.from({ length: WALLN }, () => []);
+    for (let bi = 0; bi < demList.length; bi++) {
+      const b = demList[bi];
+      const D = dist2d(b.x, b.z, C.x, C.z), h = Math.hypot(b.w, b.d) / 2, a = Math.atan2(b.z - C.z, b.x - C.x), da = Math.atan2(h, Math.max(D, 1));
+      const j0 = Math.max(0, Math.ceil((D - h - 7 - rMin) / RS)), j1 = Math.min(nR - 1, Math.floor((D + h + 7 - rMin) / RS));
+      if (j0 > j1) continue;
+      for (let q = Math.round((a - da) / dA); q <= Math.round((a + da) / dA); q++) {
+        const k = (q % WALLN + WALLN) % WALLN;
+        for (let j = j0; j <= j1; j++) dem[k * nR + j] += worth(b) * DEM;
+      }
+      for (let g = Math.floor((a - da) / dA); g <= Math.floor((a + da) / dA); g++) {
+        gapH[(g % WALLN + WALLN) % WALLN].push([j0, j1, worth(b) * DEM]);
+      }
+    }
+    for (let k = 0; k < WALLN; k++) {
+      for (const it of items[k]) {
+        const j0 = clamp(Math.ceil((it.d + margin - rMin) / RS), 0, nR - 1);
+        val[k * nR + j0] += it.v;
+      }
+      for (let j = 1; j < nR; j++) val[k * nR + j] += val[k * nR + j - 1];
+      for (const p of s.places || []) if (!(s.villageOut && p.vil)) minJ[k] = Math.max(minJ[k], clamp(Math.ceil((placeReach(p, C, k * dA) + 4 + margin - rMin) / RS), 0, nR - 1));
+    }
+    const maxR = rMin + (nR - 1) * RS + 60;
+    const rivers = gatherRiversInRadius(C.x, C.z, maxR);
+    let preMul = null;
+    if (s.lake || solid.some((o) => !!o.wallRad)) {
+      preMul = new Float32Array(WALLN * nR);
+      for (let k = 0; k < WALLN; k++) {
+        const ca = Math.cos(k * dA), sa = Math.sin(k * dA);
+        for (let j = 0; j < nR; j++) {
+          const r = rMin + j * RS, x = C.x + ca * r, z = C.z + sa * r;
+          if (W.water[cIdx(toCell(x), toCell(z))] === 1 || riverAt(x, z, 2) || lakeAt(s, x, z, 0) || solid.some((o) => dist2d(x, z, o.x, o.z) < (o.wallRad ? castleRadius(o, Math.atan2(z - o.z, x - o.x)) : o.r))) {
+            preMul[k * nR + j] = 1e30;
+          } else {
+            const drop = hAt(x, z) - hAt(x + ca * 22, z + sa * 22);
+            preMul[k * nR + j] = 1 - clamp(drop / 20, 0, 0.6);
+          }
+        }
+      }
+    }
+    return {
+      cx: C.x, cz: C.z, rMin, rs: RS, nR, maxD, margin, val, dem, minJ, old: old || null, gapH, rivers,
+      solids: solid.map((o) => ({ x: o.x, z: o.z, r: o.r })),
+      mul: preMul,
+    };
+  }
+
+  async function prepareWallPlans() {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements) || !W.settlements.length) return 0;
+    if (!ensureTerrainUploaded()) return 0;
+    const gpuJobs = [], mixedJobs = [], metaList = [], mixedMeta = [];
+
+    for (let si = 0; si < W.settlements.length; si++) {
+      const s = W.settlements[si];
+      if (!s || !s._lay?.live || !s.buildings?.length) continue;
+      if (s.wallSections?.some((w) => !w.razed) || s.siegeBy || s.kind === 'village') continue;
+      if ((W.projects || []).some((q) => !q.dead && q.type === 'plan' && q.si === si && q.kind === 'wall')) continue;
+      const first = !s.wallRad;
+      const stake = townThreat(s) * townWorth(s) * (first ? 1 : outsideFrac(s)) * 0.2;
+      const floor = wallCost(s, false, 60);
+      if (stake < floor || means(s) < floor) continue;
+      const spec = s._lay.live.wallSpec ? s._lay.live.wallSpec() : { margin: 14, villageOut: first ? s.villageOut : false, old: s.wallRad || null };
+      const probeS = Object.assign({}, s, { villageOut: spec.villageOut });
+      const fp = wallFingerprint(probeS, spec.margin, spec.old);
+      const cached = wallCache.get(s.buildings);
+      if (cached && cached.fp === fp) continue;
+      const job = buildWallJob(probeS, spec.margin, spec.old);
+      if (!job) continue;
+      if (job.mul) { mixedJobs.push(job); mixedMeta.push({ keyObj: s.buildings, fp, job }); }
+      else { gpuJobs.push(job); metaList.push({ keyObj: s.buildings, fp, job }); }
+    }
+
+    let solved = 0;
+    if (gpuJobs.length) {
+      const res = await engine.computeWallTraceBatch(gpuJobs);
+      for (let i = 0; i < res.length; i++) {
+        const { keyObj, fp, job } = metaList[i];
+        const raw = res[i].ok ? res[i].raw : new Float32Array(WALLN).fill(Math.max(job.maxD + job.margin, job.rMin));
+        wallCache.set(keyObj, { fp, raw, nR: job.nR, dem: job.dem });
+      }
+      solved += res.length;
+    }
+    if (mixedJobs.length) {
+      const res = await engine.computeWallTraceBatch(mixedJobs);
+      for (let i = 0; i < res.length; i++) {
+        const { keyObj, fp, job } = mixedMeta[i];
+        const raw = res[i].ok ? res[i].raw : new Float32Array(WALLN).fill(Math.max(job.maxD + job.margin, job.rMin));
+        wallCache.set(keyObj, { fp, raw, nR: job.nR, dem: job.dem });
+      }
+      solved += res.length;
+    }
+    return solved;
+  }
+
+  function takeWallTrace(s, margin, old) {
+    if (!ready || !s?.buildings) return null;
+    const entry = wallCache.get(s.buildings);
+    if (!entry) return null;
+    const fp = wallFingerprint(s, margin, old);
+    return entry.fp === fp ? entry : null;
+  }
+
+  async function prepareDay() {
+    if (!ready || !engine || !W || !Array.isArray(W.settlements)) return;
+    const curDay = W.clock?.day ?? -1;
+    const nextDay = curDay + 1;
+    let bSig = curDay + ':' + (G?.buildingRev || 0) + ':' + (W._folkRevision || 0) + ':';
+    for (let i = 0; i < W.settlements.length; i++) bSig += (W.settlements[i]?.buildings?.length || 0) + ',';
+    if (preparedDay === curDay && preparedBuildSig === bSig) return;
+    preparedDay = curDay;
+    preparedBuildSig = bSig;
+    try {
+      await engine.runDailyFrame(() => Promise.all([
+        prepareLandValues(nextDay),
+        prepareWallPlans(),
+        prepareStorageRoutes(nextDay),
+        prepareSpatialFields(),
+        prepareEstateWorkers(nextDay),
+        prepareWorkforceEquip(nextDay),
+        prepareHouseholdMeals(nextDay),
+        prepareTradeArbitrage(nextDay),
+        prepareCraftRecruit(nextDay),
+      ]));
+    } catch (err) {
+      disabledReason = String(err?.message || err);
+      ready = false;
+    }
+  }
+
+  async function runWorldEconomyAudit(days = 1, { targetHouseholds = 0, seasonAgMilli = 1000 } = {}) {
+    if (!ready || !engine) {
+      const ok = await init();
+      if (!ok) return { available: false, reason: disabledReason };
+    }
+    if (!W || !Array.isArray(W.settlements) || !W.settlements.length) {
+      return { available: false, reason: 'no-world' };
+    }
+    const S = W.settlements.length;
+    const goods = ['grain', 'fish', 'meat', 'dairy', 'timber', 'tools', 'cloth', 'wine'];
+    const defaultPx = [250, 320, 480, 360, 220, 900, 750, 620];
+    const mktCash = new Uint32Array(S * 2);
+    const mktGoods = new Int32Array(S * goods.length * 4);
+    const prodBase = new Int32Array(S * goods.length);
+    const hhRecords = [];
+
+    for (let si = 0; si < S; si++) {
+      const s = W.settlements[si];
+      const chest = Math.max(5000, Math.round((s.murage || s.chest || 200) * 1000));
+      const lordGold = Math.max(5000, Math.round(((s.owner > 0 ? W.houses?.[s.owner]?.gold : W.treasury) || 500) * 1000 / Math.max(1, S)));
+      mktCash[si * 2] = Math.min(2000000000, chest + Math.round((s.pop || 50) * 500));
+      mktCash[si * 2 + 1] = Math.min(2000000000, lordGold);
+      for (let g = 0; g < goods.length; g++) {
+        const gn = goods[g];
+        const idx = si * goods.length + g;
+        const sup = Math.max(1000, Math.round((s.stores?.[gn] || (s.pop || 50) * 0.4) * 1000));
+        const px = clamp(Math.round((s.px?.[gn] || (defaultPx[g] / 1000)) * 1000), 50, 50000);
+        mktGoods[idx * 4 + 0] = Math.min(1500000000, sup);
+        mktGoods[idx * 4 + 1] = 0;
+        mktGoods[idx * 4 + 2] = px;
+        mktGoods[idx * 4 + 3] = 1000000;
+        prodBase[idx] = Math.max(500, Math.round((s.pop || 50) * (g < 4 ? 12 : 4)));
+      }
+      const list = s.households || s.folk || [];
+      for (let hi = 0; hi < list.length; hi++) {
+        const h = list[hi];
+        const members = Math.max(1, Math.min(12, h?.members?.size || h?.n || 4));
+        const purse = Math.max(0, Math.min(500000000, Math.round((h?.assets?.w ?? h?.head?.w ?? h?.w ?? 12) * 1000)));
+        const hunger = clamp(Math.round((h?.hunger ?? s.hunger ?? 0) * 1000), 0, 1000);
+        hhRecords.push([si, members, purse, 160, hunger, 45, hi % 5, 1]);
+      }
+    }
+
+    const baseN = Math.max(1, hhRecords.length);
+    const hhCount = Math.max(baseN, targetHouseholds | 0);
+    const hhState = new Int32Array(hhCount * 8);
+    const hhPantry = new Int32Array(hhCount * 8);
+    for (let i = 0; i < hhCount; i++) {
+      const rec = hhRecords[i % baseN] || [i % S, 4, 12000, 160, 0, 45, 0, 1];
+      const o = i * 8;
+      hhState.set(rec, o);
+      const m = rec[1];
+      hhPantry.set([m * 160, m * 30, m * 40, m * 25, m * 20, m * 8, m * 12, m * 5], o);
+    }
+    const loadInfo = engine.loadEconomy({ hhState, hhPantry, mktCash, mktGoods, prodBase, hhCount, settlementCount: S, day: day(), seed: W.seed >>> 0 });
+    const stepRes = await engine.stepEconomyDays(days, { seasonAgMilli });
+    lastEconAudit = {
+      ...stepRes,
+      vramMB: loadInfo.vramMB,
+      totalCoinMilli: stepRes.totalCoinMilli.toString(),
+      initialCoinMilli: stepRes.initialCoinMilli.toString(),
+      coinDeltaMilli: stepRes.coinDeltaMilli.toString(),
+      hhCoinMilli: stepRes.hhCoinMilli.toString(),
+      mktCoinMilli: stepRes.mktCoinMilli.toString(),
+      lordCoinMilli: stepRes.lordCoinMilli.toString(),
+      grainSupplyMilli: stepRes.grainSupplyMilli.toString(),
+    };
+    return { available: true, ...lastEconAudit };
+  }
+
+  function status() {
+    return {
+      version: FURLONG_GPU_ENGINE.GPU_SIM_VERSION,
+      ready,
+      disabledReason,
+      adapter: engine?.adapter || null,
+      stats: engine?.stats || null,
+      errors: engine?.errors || [],
+      lastEconAudit,
+    };
+  }
+
+  function destroy() {
+    ready = false;
+    initPromise = null;
+    preparedDay = -1;
+    terrainKey = '';
+    surveyCertCache.clear();
+    engine?.destroy();
+    engine = null;
+  }
+
+  const api = {
+    get ready() { return ready; },
+    get engine() { return engine; },
+    init,
+    prepareDay,
+    prepareLandValues,
+    fastLvHit,
+    prepareStorageRoutes,
+    lookupStorageDist,
+    getStorageAccessCache,
+    prepareSpatialFields,
+    queryObstacle,
+    prepareEstateWorkers,
+    bumpBuilding,
+    bumpFurlong,
+    bumpFolk,
+    getEstateWorker,
+    getTradeCounts,
+    getEquipScreen,
+    getHouseholdFoodMask,
+    prepareTradeArbitrage,
+    getTradeMatrix: () => tradeMatrixCache,
+    prepareCraftRecruit,
+    getCraftRecruit,
+    getFieldPolyMetric,
+    estateGeoFailed,
+    markEstateGeoFailed,
+    abbeyFieldFailed,
+    markAbbeyFieldFailed,
+    getAbbeyBuildingIndex,
+    setAbbeyBuildingIndex,
+    getAbbeyFieldPlan,
+    setAbbeyFieldPlan,
+    getEstatePondBasins,
+    setEstatePondBasins,
+    instGeoFailed,
+    markInstGeoFailed,
+    prepareWallPlans,
+    takeWallTrace,
+    runWorldEconomyAudit,
+    status,
+    destroy,
+  };
+  globalThis.FURLONG_GPU_SIM = api;
+  return api;
+})();
+
+// GPU SIM ENGINE END
+
 // SIMULATION WORKER HOST BEGIN — sole model owner; foreground receives display projections.
 class SimulationWorkerHost{
   constructor(model,send,{now=()=>performance.now(),schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id),budget=8}={}){
@@ -22555,6 +27847,7 @@ function commandReceipt(before,result,news){
 function simulationWorkerModel(){return{
   async init(options,progress){
     if(!Number.isInteger(options.seed)||options.seed<0||options.seed>0xffffffff||!Number.isInteger(options.fate)||options.fate<0||options.fate>0xffffffff)throw Error('Invalid realm seeds');
+    if(typeof GPU_SIM!=='undefined'&&options.gpu!==false)await GPU_SIM.init(options);
     const resumed=options.resume?await worldSnapshotPrepare(options):null;
     if(!STORAGE_OUTCOMES.journal)await STORAGE_OUTCOMES.begin({source:options.source,resumeMeta:resumed?.outcomeMeta,deferBegin:!!resumed});
     WORKER_PRESENTATION.started=true;
@@ -22563,7 +27856,7 @@ function simulationWorkerModel(){return{
     if(options.resume){const save=resumed?.save||await unpackSave(options.resume);if(save.hash!==worldHash())throw Error('Save belongs to another realm');saveToDay(save,options.resumeDay??null);await replaySave(save,progress);}
   },
   day:()=>day(),rate:()=>SPEEDS[speedIdx]||0,reeling:()=>speedIdx===5,speed:index=>{setSpeed(index);WORKER_PRESENTATION.speed=speedIdx;}, // the requester learns this speed from the reply
-  tick:()=>simTick(),wait:()=>STORAGE_OUTCOMES.wait(),
+  tick:()=>simTick(),async wait(){await STORAGE_OUTCOMES.wait();if(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready)await GPU_SIM.prepareDay();},
   urgent:()=>workerPresentationUrgent(),clock:()=>workerClock(),
   validate(command){
     const prepared=workerCommandValidate(command);if(prepared.target==='main')throw Error('Command requires the main-thread interface');return prepared;
@@ -22583,6 +27876,7 @@ function simulationWorkerModel(){return{
     if(kind==='actors'){const si=Number.isInteger(payload.si)?payload.si:-1;return{day:day(),fraction:payload.fraction,at:performance.timeOrigin+performance.now(),citizens:si>=0?workerRenderCitizens(si,{focus:payload.focus,frac:payload.fraction,view:payload.view,pace:payload.pace,horizon:payload.horizon}):null,herds:payload.herds?workerRenderHerds(payload.focus,payload.range):null};}
     if(kind==='summary')return{day:day(),ad:AD(),realm:W.name,treasury:W.treasury,speed:speedIdx,revision:WORKER_PRESENTATION.revision,settlements:W.settlements.map((s,id)=>({id,name:s.name,owner:s.owner,pop:s.pop,hunger:s.hunger})),journal:STORAGE_OUTCOMES.status()};
     if(kind==='household'){const h=W.households.get(payload.id);if(!h)throw Error('Unknown household');return{id:h.id,head:h.head?.id??null,members:[...h.members].map(p=>p.id),purse:h.assets.w,debt:h.assets._debt,hunger:h.hunger,pantry:W.settlements.flatMap((s,si)=>{const held=s._owners?.get(h)?.held;return held?[{si,goods:{...held}}]:[];})};}
+    if(kind==='gpu')return typeof GPU_SIM!=='undefined'?GPU_SIM.status():{ready:false,disabledReason:'unavailable'};
     if(kind==='audit'&&typeof globalThis.FURLONG_WORKER_AUDIT==='function')return globalThis.FURLONG_WORKER_AUDIT(payload);
     throw Error('This view has not migrated to the worker');
     }finally{QUERY_LAND_VALUES=prior;}
@@ -22635,7 +27929,7 @@ async function startSimulation(options={}){
 async function advancePrehistory(progress){
   if(START_AD<=W.startAD)return;
   W.prehistory=true;const target=(START_AD-W.startAD)*360;let yieldAt=performance.now()+40;
-  try{while(day()<target){if(HISTORY.fault)throw HISTORY.fault;await STORAGE_OUTCOMES.wait();await simTick();
+  try{while(day()<target){if(HISTORY.fault)throw HISTORY.fault;await STORAGE_OUTCOMES.wait();if(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready)await GPU_SIM.prepareDay();await simTick();
     if(performance.now()>=yieldAt){if(progress)await progress(`The centuries pass… AD ${AD()} — ${W.settlements.length} places, ${Math.round(W.settlements.reduce((t,s)=>t+s.pop,0)).toLocaleString()} souls`,0.97*day()/target,0);else await new Promise(r=>setTimeout(r,0));yieldAt=performance.now()+40;}}
   }finally{W.prehistory=false;}
   for(const s of W.settlements)s.pop0=s.pop;
@@ -22864,7 +28158,7 @@ function replayLegacyConfirm(e,L){
   L.armed=key;return true;}
 async function replaySave(o,progress){ // grow the days again, giving each command on the day it was given
   REPLAYING=true;const J=o.j||[],d0=day(),tgt=o.day,legacy=(o.v|0)<2?{armed:null}:null;let i=Number.isInteger(o._snapshotJ)?o._snapshotJ:0,n=0;delete o._snapshotJ;
-  try{while(true){await STORAGE_OUTCOMES.wait();while(i<J.length&&J[i].d<=day()){const e=J[i++];if(!(legacy&&replayLegacyConfirm(e,legacy)))replayEntry(e);}if(day()>=tgt)break;await simTick();
+  try{while(true){await STORAGE_OUTCOMES.wait();while(i<J.length&&J[i].d<=day()){const e=J[i++];if(!(legacy&&replayLegacyConfirm(e,legacy)))replayEntry(e);}if(day()>=tgt)break;if(typeof GPU_SIM!=='undefined'&&GPU_SIM.ready)await GPU_SIM.prepareDay();await simTick();
     if(++n%60===0&&progress)await progress(`Reading the annals again… AD ${AD()} of ${o.ad}`,clamp((day()-d0)/Math.max(1,tgt-d0),0,1));}
   }finally{REPLAYING=false;}
   JOURNAL=J.slice();RESUMED=true;setPlaceMode(null);

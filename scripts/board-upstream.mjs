@@ -63,16 +63,7 @@ export const BOARD_UPSTREAM = Object.freeze([
     find: 'const N=GRID*GRID,cost=new Float32Array(N).fill(Infinity),dom=new Int16Array(N).fill(-1),heap=[];',
     replace: 'const N=GRID*GRID,cost=new Float64Array(N).fill(Infinity),dom=new Int16Array(N).fill(-1),heap=[];',
   },
-  {
-    why: 'Each day every household that might buy a plough, a shoe or a rudder is quoted for it, and each quote counted the heads of every household in the place afresh: nothing in a capital of two thousand, most of the day in a port of twenty. The heads are counted once for a place in a round of quotes, and again after any commission, so every quote is the figure it was.',
-    find: 'function technologyEquipmentIncome(s,tr){if(s._job)return tradeIncome(s,tr,{});const counts={};for(const p of craftIndex(s,true).heads)if(p.tr)counts[p.tr]=(counts[p.tr]||0)+1;return tradeIncome(s,tr,counts);}',
-    replace: 'var EQUIPMENT_ROUND=null;function technologyEquipmentIncome(s,tr){if(s._job)return tradeIncome(s,tr,{});let counts=EQUIPMENT_ROUND?.get(s);if(!counts){counts={};for(const p of craftIndex(s,true).heads)if(p.tr)counts[p.tr]=(counts[p.tr]||0)+1;EQUIPMENT_ROUND?.set(s,counts);}return tradeIncome(s,tr,counts);}',
-  },
-  {
-    why: 'The round of quotes that count is kept for: one place, one day.',
-    find: 'for(const x of [...technologyEquipmentCandidates(s),...technologyArmyEquipmentCandidates(s)]){const Q=technologyEquipmentQuote(s,x.key,x.target,x.payer);if(Q?.profitable)technologyEquipmentCommission(Q);}}}',
-    replace: 'EQUIPMENT_ROUND=new Map();try{for(const x of [...technologyEquipmentCandidates(s),...technologyArmyEquipmentCandidates(s)]){const Q=technologyEquipmentQuote(s,x.key,x.target,x.payer);if(Q?.profitable){technologyEquipmentCommission(Q);EQUIPMENT_ROUND.clear();}}}finally{EQUIPMENT_ROUND=null;}}}',
-  },
+  // (EQUIPMENT_ROUND passages superseded in furlong-kingdom-annals 24434fc by GPU_SIM.getTradeCounts + TECH_EQUIP_BATCH.)
   {
     why: 'A place with a lord\'s estate could not be read: its card asked for a helper only its caller has. It is given its own, as the caller makes it.',
     find: "function estateDetailsHTML(s){let out='';",
@@ -266,9 +257,9 @@ dutch:{
   },
   // Fixes, again (after the tongues, so the passages taken before keep their order).
   {
-    why: 'A port\'s wall was traced round a circle as wide as its farthest house. Where a bearing from the market met water at every radius, the sea up to the quay, no line could cross it, the search for the cheapest circuit failed, and the wall fell back to that circle: at Lisbon a circuit of 15.8 km, 2.5 km out on every side, where its houses stand 0.8 km out at the median. Such a bearing is marked as having no dry ground at all, so the next passages can let the line cross it.',
-    find: 'const nR=Math.max(2,Math.ceil((maxD+margin+12-rMin)/RS)+1),val=new Float32Array(WALLN*nR)',
-    replace: 'const wetK=new Uint8Array(WALLN),nR=Math.max(2,Math.ceil((maxD+margin+12-rMin)/RS)+1),val=new Float32Array(WALLN*nR)',
+    why: 'A port\'s wall was traced round a circle as wide as its farthest house. Where a bearing from the market met water at every radius, the sea up to the quay, no line could cross it, the search for the cheapest circuit failed, and the wall fell back to that circle: at Lisbon a circuit of 15.8 km, 2.5 km out on every side, where its houses stand 0.8 km out at the median. Such a bearing is marked as having no dry ground at all, so the next passages can let the line cross it. Declared at traceWall scope and bypassed from stock GPU_SIM.takeWallTrace because Waterworld adds coastal wetK, forts, wallRate, and hope.',
+    find: "const C=s.pos,raw=new Float32Array(WALLN),RS=6,rMin=40;\n  let demAt=null;\n  const gpuWall=typeof GPU_SIM!=='undefined'?GPU_SIM.takeWallTrace(s,margin,old):null;",
+    replace: 'const C=s.pos,raw=new Float32Array(WALLN),wetK=new Uint8Array(WALLN),RS=6,rMin=40;\n  let demAt=null;\n  const gpuWall=null;',
   },
   {
     why: 'A bearing with no dry ground is guarded by its water: the line may cross it at any radius, and its water costs nothing to wall, unless a keep, a church or a castle\'s yard stands there.',
@@ -571,8 +562,8 @@ function tickGrowthFabric(s){`,
   },
   {
     why: "In the living town a house is raised to three storeys where the rent of its ground pays for them (dearTier), as the layout builds, not within two-fifths of the town's reach of its middle.",
-    find: 'const pending=fabricPendingSurvey(),core=(s.extentR||s.radius||100)*0.4,ups=s.buildings.filter(',
-    replace: 'const pending=fabricPendingSurvey(),dear=dearReader(s),ups=s.buildings.filter(',
+    find: "const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,core=(s.extentR||s.radius||100)*0.4,ups=s.buildings.filter(",
+    replace: "const pending=typeof fabricPendingSurvey==='function'?fabricPendingSurvey():fabricPending,dear=dearReader(s),ups=s.buildings.filter(",
   },
   {
     why: 'Its cap.',
@@ -603,26 +594,7 @@ function tradesOf(s){`,
     replace: 'for(let k=1;k<OPENINGS_HEARD;k++){const t=TL[Math.floor(frand()*TL.length)]',
   },
   // Speed: passes whose cost grew with the square of a great place, each leaving every result as it was.
-  {
-    why: "A journeyman weighing whether to set up as a master looked along every room of his trade in the place from the first, and so did every journeyman after him: in a capital of twenty thousand most of the day went to it. While a place's journeymen are weighed no room frees (masters are made, never unmade), so how far along each trade's rooms every room is spoken for is kept for the round, and each looks on from there.",
-    find: "if(tr!=='miller'){for(const b of base){const Q=check(b);if(Q)return Q;}return null;}",
-    replace: "if(tr!=='miller'){const C=CRAFT_ROOM_SCAN&&p.craft?.rank!=='master'?CRAFT_ROOM_SCAN:null,c=C&&C.get(tr);let k=0;if(c)k=c.base===base?c.k:c.b?Math.max(0,base.indexOf(c.b)):0;for(;k<base.length;k++){const Q=check(base[k]);if(Q){if(C)C.set(tr,{base,k,b:base[k]});return Q;}}if(C)C.set(tr,{base,k,b:null});return null;}",
-  },
-  {
-    why: "The round that is kept for.",
-    find: "function craftRoomQuote(s,p,tr){",
-    replace: "let CRAFT_ROOM_SCAN=null; // while craftRecruit weighs its journeymen, how far along each trade's rooms every room is spoken for (none frees meanwhile)\nfunction craftRoomQuote(s,p,tr){",
-  },
-  {
-    why: "Its round: one place's journeymen, one day.",
-    find: "  for(const p of I.heads){if(p.craft?.rank!=='journeyman'||p.craft.employer||p.apprentice&&!p.apprentice.closed||!craftPresent(s,p))continue;",
-    replace: "  CRAFT_ROOM_SCAN=new Map();try{for(const p of I.heads){if(p.craft?.rank!=='journeyman'||p.craft.employer||p.apprentice&&!p.apprentice.closed||!craftPresent(s,p))continue;",
-  },
-  {
-    why: "Its round's end.",
-    find: "if(craftHire(Q2)&&hire&&1+(m.craft.employees||[]).length>=craftRoomCapacity(W.bldList[m.craft.room]))masters.splice(masters.indexOf(m),1);break;}}}\n}",
-    replace: "if(craftHire(Q2)&&hire&&1+(m.craft.employees||[]).length>=craftRoomCapacity(W.bldList[m.craft.room]))masters.splice(masters.indexOf(m),1);break;}}}}finally{CRAFT_ROOM_SCAN=null;}\n}",
-  },
+  // (CRAFT_ROOM_SCAN passages superseded in furlong-kingdom-annals 24434fc by CRAFT_ROOM_BATCH + GPU_SIM.getCraftRecruit.)
   {
     why: "A household weighing a move counted its members among every soul of its place, once for each household: most of a month's end in a capital. While households weigh moving, a place's households are drawn up once, and again only when someone has moved.",
     find: "function hhMembers(s,h){return (s.folk||[]).filter(p=>!p.dead&&householdHead(p)===h);}",

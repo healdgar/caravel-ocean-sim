@@ -24,8 +24,10 @@ const PEOPLE=96,LENGTH=200,STEP=1.25,WALK_SPEED=1.25,INDOORS=10,HALF_WIDTH=1.5;
 
 // Runs in the page. `town(options)` builds a crowd, and `run(town,seconds,shots)` is one frame at that time.
 async function setUp(){
-  const {TOWNSFOLK_WALK,TOWNSFOLK_RESET,TOWNSFOLK_COUNT_WORDS:COUNT_WORDS,TOWNSFOLK_DISPATCH_WORDS:DISPATCH,TOWNSFOLK_MOISTURE_SLOTS,TOWN_FATE_WORDS,TOWN_SHOT_WORDS:SW,TOWN_SHOT_LIMIT:SL}=await import('/js/wgsl/townsfolk.js');
+  const {TOWNSFOLK_WALK,TOWNSFOLK_RESET,TOWNSFOLK_COUNT_WORDS:COUNT_WORDS,TOWNSFOLK_DISPATCH_WORDS:DISPATCH,TOWNSFOLK_MOISTURE_SLOTS,TOWN_FATE_WORDS,TOWN_INTENT_WORDS,TOWN_SHOT_WORDS:SW,TOWN_SHOT_LIMIT:SL}=await import('/js/wgsl/townsfolk.js');
   const {CREW_CONTINUUM_PLACED_WORDS:PLACED,crewContinuumPoseWGSL}=await import('/js/wgsl/crew-continuum.js');
+  const {continuumGroundView}=await import('/js/continuum-ground.js');
+  const {worldBodiesForDevice}=await import('/js/world-bodies.js');
   const device=await(await navigator.gpu.requestAdapter()).requestDevice(),B=GPUBufferUsage,errors=[];
   device.onuncapturederror=e=>errors.push(e.error.message);
   const compiled=async code=>{
@@ -56,14 +58,15 @@ async function setUp(){
     });
     // The second body's people are placed from this slot on.
     const span=people.length;
-    const clips=new Uint32Array(28),calendar=new Float32Array(clips.buffer);
+    const clips=new Uint32Array(32),calendar=new Float32Array(clips.buffer);
     // idle 0+10, walk 10+10, run 20+10, cower 30+5, face 35+6, back 41+6, the same for both.
     for(const m of [0,1])clips.set([0,10,10,10,20,10,30,5,35,6,41,6],m*12);
-    clips[24]=span;clips[25]=LOOKS;
+    clips[24]=span;clips[25]=LOOKS;clips[28]=span;clips[29]=span;clips[30]=people.length;
     const frame=device.createBuffer({size:512,usage:B.UNIFORM|B.COPY_DST}),frameData=new Float32Array(128);
     // A diagonal "projection" with everything in view, close enough for the nearest detail.
     frameData[0]=frameData[5]=frameData[10]=1/4000;frameData[15]=1;
     frameData[25]=1;frameData[30]=1;frameData[33]=sun;frameData[37]=1000;
+    const worldBodies=worldBodiesForDevice(device);
     const parts={
       frame,walkers:made(new Uint8Array(walkers),B.STORAGE),route:made(new Float32Array(samples),B.STORAGE),
       placed:device.createBuffer({size:2*span*PLACED*4,usage:B.STORAGE|B.COPY_SRC}),
@@ -71,8 +74,14 @@ async function setUp(){
       crowd:made(clips,B.UNIFORM),shots:device.createBuffer({size:(4+SL*SW)*4,usage:B.UNIFORM|B.COPY_DST}),
       fates:device.createBuffer({size:people.length*TOWN_FATE_WORDS*4,usage:B.STORAGE|B.COPY_SRC}),
       moisture:device.createBuffer({size:TOWNSFOLK_MOISTURE_SLOTS*8,usage:B.STORAGE|B.COPY_SRC}),
+      intents:device.createBuffer({size:Math.max(48,people.length*TOWN_INTENT_WORDS*4),usage:B.STORAGE}),
     };
-    const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:['frame','walkers','route','placed','counts','crowd','shots','fates','moisture'].map((name,binding)=>({binding,resource:{buffer:parts[name]}}))});
+    const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
+      ...['frame','walkers','route','placed','counts','crowd','shots','fates','moisture'].map((name,binding)=>({binding,resource:{buffer:parts[name]}})),
+      {binding:9,resource:continuumGroundView(device)},
+      {binding:10,resource:{buffer:parts.intents}},
+      {binding:11,resource:{buffer:worldBodies.buffer}},
+    ]});
     return {parts,group,frameData,clips,calendar,people:people.length,span};
   };
   // `hours` is the game's date as the pass is told it, and stays as it was last given.

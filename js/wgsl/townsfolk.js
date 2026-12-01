@@ -15,9 +15,20 @@ import { worldBodiesWGSL } from '../world-bodies.js';
 // The two bodies of a town: walker flags bit 0 says which a person wears, a man's or a woman's.
 export const TOWNSFOLK_MODELS = 2;
 export const TOWNSFOLK_LOOKS = 48;
+// Active visible-and-shadow pool cap per body: decouples total simulated population (100,000+ compact walkers) from
+// posed skeleton / actor VRAM (~39 MB total at 100k residents vs >620 MB unbounded).
+export const TOWNSFOLK_MAX_ACTIVE_PER_BODY = 2048;
+export const TOWNSFOLK_MAX_ACTIVE_MOBILE_PER_BODY = 1024;
 // What the pass counts, for each body: an indirect dispatch (kept, 1, 1, unused) that sizes the pose and the cut.
 export const TOWNSFOLK_DISPATCH_WORDS = 4;
 export const TOWNSFOLK_COUNT_WORDS = TOWNSFOLK_MODELS * TOWNSFOLK_DISPATCH_WORDS;
+// O(1) GPU spatial hash grid stored inside the existing `counts` buffer (keeping storage buffer bindings strictly <= 8).
+export const TOWN_GRID_BUCKETS = 4096;
+export const TOWN_GRID_CELL_M = 4.5;
+export const TOWN_GRID_MAX_VISITS = 24;
+export const TOWN_GRID_HEADS_OFFSET = TOWNSFOLK_COUNT_WORDS;
+export const TOWNSFOLK_COUNTS_BUFFER_WORDS = TOWN_GRID_HEADS_OFFSET + TOWN_GRID_BUCKETS;
+export const TOWN_INTENT_WORDS = 12;
 // The moisture slots their drawing reads (four each): dry but for the rain, and in the sea.
 export const TOWNSFOLK_MOISTURE_SLOTS = 8;
 export const TOWNSFOLK_SEA_MOISTURE = 4;
@@ -56,14 +67,16 @@ const SHADOW_MARGIN_M = 18;
 
 export const TOWNSFOLK_WALK = FRAME_WGSL + CREW_CONTINUUM_PLACED_WGSL + HUMAN_MORPH_WGSL + /* wgsl */ `
 struct Walker {first:u32,count:u32,phase:f32,speed:f32,side:f32,pauseAt:f32,pauseFor:f32,indoors:f32,length:f32,abroad:f32,look:u32,flags:u32};
-// second: the first slot of the second body's people; ride: each body's frames of the ride clip, 16 bits each.
-struct TownCrowd {clips:array<vec4u,6>,second:u32,looks:u32,hours:f32,ride:u32};
+// second: the first slot of the second body's people; ride: each body's frames of the ride clip, 16 bits each;
+// caps: (activeCapBody0, activeCapBody1, totalPeople, 0). hours stays at word 26 of the block.
+struct TownCrowd {clips:array<vec4u,6>,second:u32,looks:u32,hours:f32,ride:u32,caps:vec4u};
 struct TownShot {start:vec3f,strike:f32,end:vec3f,blast:f32,reach:f32,seed:f32,padding:vec2f};
 struct TownShots {count:u32,list:array<TownShot,${TOWN_SHOT_LIMIT}>};
 // lane: how far aside of their way's centreline they are, in metres toward its right hand going out along it. It is
 // metres in every mode (about, afraid, falling, down), so where they are does not jump as their mode changes.
 struct TownFate {mode:u32,since:f32,until:f32,runFor:f32,along:f32,going:f32,lane:f32,heading:f32,clock:f32,speed:f32,look:f32,how:u32};
-struct TownIntent {pos:vec4f,state:vec4f};
+// grid.x = next walker index in the spatial hash bucket linked list (0xffffffffu = end); grid.y = bucket; grid.zw = cell.
+struct TownIntent {pos:vec4f,state:vec4f,grid:vec4u};
 struct TownSpot {position:vec3f,forward:vec2f,centerXZ:vec2f,halfWidth:f32,onDeck:f32};
 @group(0) @binding(0) var<uniform> F:Frame;
 @group(0) @binding(1) var<storage,read> walkers:array<Walker>;
@@ -78,6 +91,14 @@ struct TownSpot {position:vec3f,forward:vec2f,centerXZ:vec2f,halfWidth:f32,onDec
 @group(0) @binding(10) var<storage,read_write> intents:array<TownIntent>;
 ` + worldBodiesWGSL(0, 11, 'read_write') + /* wgsl */ `
 const ABOUT=${TOWN_ABOUT}u;const AFRAID=${TOWN_AFRAID}u;const FALLING=${TOWN_FALLING}u;const DOWN=${TOWN_DOWN}u;
+const TOWN_GRID_BUCKETS=${TOWN_GRID_BUCKETS}u;
+const TOWN_GRID_MASK=${TOWN_GRID_BUCKETS - 1}u;
+const TOWN_GRID_HEADS_OFFSET=${TOWN_GRID_HEADS_OFFSET}u;
+const TOWN_GRID_EMPTY=0xffffffffu;
+const TOWN_GRID_CELL_M=${TOWN_GRID_CELL_M.toFixed(2)};
+const TOWN_GRID_MAX_VISITS=${TOWN_GRID_MAX_VISITS}u;
+fn townGridCell(posXZ:vec2f)->vec2i {return vec2i(floor(posXZ/TOWN_GRID_CELL_M));}
+fn townGridBucket(cell:vec2i)->u32 {return ((bitcast<u32>(cell.x)*73856093u)^(bitcast<u32>(cell.y)*19349663u))&TOWN_GRID_MASK;}
 fn inFrustum(relative:vec3f,radius:f32)->bool {
   let clip=F.viewProj*vec4f(relative,1);
   let rowW=vec3f(F.viewProj[0].w,F.viewProj[1].w,F.viewProj[2].w);
@@ -169,12 +190,12 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let isMounted=(w.flags&16u)!=0u;
   if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
   if(fate.mode!=ABOUT){
-    intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0));
+    intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
     return;
   }
   let time=F.camPos.w;
   if(w.abroad>.1+.9*smoothstep(-.1,.14,F.sunDir.y)){
-    intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0));
+    intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
     return;
   }
   let walking=w.length/w.speed;
@@ -185,7 +206,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let inLeg=turn-select(0.0,leg,back);
   let arrived=inLeg>=walking+w.pauseFor;
   if(arrived&&((w.flags>>select(2u,1u,back))&1u)==0u){
-    intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0));
+    intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
     return;
   }
   let stopAt=walking*w.pauseAt;
@@ -198,7 +219,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     if(mp.dir.w>0.5){
       let mStopped=mp.dir.z>0.5;
       let how=2u|4u|select(0u,8u,mStopped);
-      intents[id.x]=TownIntent(vec4f(mp.pos.xyz,0.9),vec4f(mp.pos.w,select(w.speed*mp.dir.y,0.0,mStopped),going,f32(how)));
+      intents[id.x]=TownIntent(vec4f(mp.pos.xyz,0.9),vec4f(mp.pos.w,select(w.speed*mp.dir.y,0.0,mStopped),going,f32(how)),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
       return;
     }
   }
@@ -209,7 +230,14 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let facing=spot.forward*going;
   let yaw=select(atan2(facing.x,facing.y),fate.heading,init&&!isMounted);
   let how=2u|select(0u,4u,isMounted)|select(0u,8u,stopped);
-  intents[id.x]=TownIntent(vec4f(spot.position,spot.halfWidth),vec4f(yaw,select(w.speed,0.0,stopped),going,f32(how)));
+  let cell=townGridCell(spot.position.xz);
+  var nextIdx=TOWN_GRID_EMPTY;
+  var bkt=0u;
+  if(!isMounted&&arrayLength(&counts)>=TOWN_GRID_HEADS_OFFSET+TOWN_GRID_BUCKETS){
+    bkt=townGridBucket(cell);
+    nextIdx=atomicExchange(&counts[TOWN_GRID_HEADS_OFFSET+bkt],id.x);
+  }
+  intents[id.x]=TownIntent(vec4f(spot.position,spot.halfWidth),vec4f(yaw,select(w.speed,0.0,stopped),going,f32(how)),vec4u(nextIdx,bkt,bitcast<u32>(cell.x),bitcast<u32>(cell.y)));
   if(!isMounted&&id.x<WB_WALKER_MAX){
     let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|select(0u,WB_FLAG_STOPPED,stopped);
     worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(spot.position,0.36),vec4f(yaw,0.0,select(w.speed,0.0,stopped),f32(bFlags)));
@@ -316,63 +344,80 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       var hardBlocked=false;
       var minCloseGap=9.0;
       var closeSide=0.0;
-      // 1. Pedestrian-to-pedestrian physical collision, lateral passing & shoulder-squeeze.
-      let totalW=arrayLength(&walkers);
-      for(var j=0u;j<totalW;j++){
-        if(j==id.x){continue;}
-        let oi=intents[j];
-        let oHow=u32(oi.state.w+0.5);
-        if((oHow&2u)==0u||(oHow&4u)!=0u){continue;} // mounted horses are handled with full capsules in worldBodies below
-        let dXZ=vec2f(oi.pos.x-baseSpot.position.x,oi.pos.z-baseSpot.position.z);
-        if(abs(dXZ.x)>4.2||abs(dXZ.y)>4.2||abs(oi.pos.y-baseSpot.position.y)>1.6){continue;}
-        let dist=length(dXZ);
-        if(dist>4.2){continue;}
-        let fwd=dot(dXZ,facing0);
-        let lat=dot(dXZ,right0);
-        let rOther=0.38;
-        let rSum=rSelf+rOther;
-        let gap=dist-rSum;
-        if(gap<minCloseGap&&fwd>-0.45&&fwd<1.35){minCloseGap=gap;closeSide=select(-1.0,1.0,lat>=0.0);}
-        let oDir=vec2f(sin(oi.state.x),cos(oi.state.x));
-        let sameDir=dot(facing0,oDir);
-        let oStopped=(oHow&8u)!=0u||oi.state.y<0.05;
-        let oGoing=oi.state.z;
-        let oRightPos=curRightM+lat;
-        let roomRight=halfW-oRightPos;
-        let roomLeft=oRightPos+halfW;
-        if(fwd>-0.45&&fwd<3.8&&abs(lat)<rSum*1.65&&halfW>0.26){
-          let prox=1.0-clamp(max(fwd,0.0)/3.8,0.0,1.0);
-          var passDir=select(-1.0,1.0,roomRight>=roomLeft);
-          if(sameDir<-0.25&&roomRight>=rSum*0.80){passDir=1.0;}
-          else if(sameDir>=-0.25&&roomLeft>=rSum*0.85&&oi.state.y<w.speed*0.95){passDir=-1.0;}
-          let needClear=max(0.0,rSum*1.20-abs(lat));
-          steerRightM+=passDir*(0.42+needClear)*prox;
-        }
-        if(!stopped&&fwd>0.02&&fwd<rSum+0.72&&abs(lat)<rSum*0.94){
-          let canPassSide=max(roomLeft,roomRight)>=rSum*0.92;
-          if(sameDir>=-0.25){
-            if(!canPassSide&&!oStopped){
-              let qCap=clamp((fwd-rSum*0.98)/0.72,0.0,1.0);
-              let matchAhead=select(0.0,clamp(oi.state.y/max(w.speed,0.15),0.0,1.0),fwd>rSum*1.00);
-              moveFrac=min(moveFrac,max(qCap,matchAhead*clamp((fwd-rSum*0.94)/0.35,0.0,1.0)));
-            }else if(abs(lat)<rSum*0.72){
-              moveFrac=min(moveFrac,select(0.42,0.34,oStopped));
-            }
-          }else if(!canPassSide&&abs(lat)<rSum*0.78){
-            let yieldToOther=(going>0.0&&oGoing<0.0)||((going*oGoing>0.0)&&(facing0.x<oDir.x));
-            if(yieldToOther){
-              moveFrac=min(moveFrac,clamp((fwd-rSum*0.92)/0.65,0.08,0.58));
+      // 1. Pedestrian-to-pedestrian physical collision, lateral passing & shoulder-squeeze via O(1) GPU spatial hash grid.
+      let hasGrid=arrayLength(&counts)>=TOWN_GRID_HEADS_OFFSET+TOWN_GRID_BUCKETS;
+      if(hasGrid){
+        let myCell=townGridCell(baseSpot.position.xz);
+        for(var gdy=-1;gdy<=1;gdy++){
+          for(var gdx=-1;gdx<=1;gdx++){
+            let bkt=townGridBucket(myCell+vec2i(gdx,gdy));
+            var j=atomicLoad(&counts[TOWN_GRID_HEADS_OFFSET+bkt]);
+            var visits=0u;
+            while(j!=TOWN_GRID_EMPTY&&visits<TOWN_GRID_MAX_VISITS){
+              visits+=1u;
+              let oi=intents[j];
+              let nextJ=oi.grid.x;
+              if(j!=id.x){
+                let oHow=u32(oi.state.w+0.5);
+                if((oHow&2u)!=0u&&(oHow&4u)==0u){
+                  let dXZ=vec2f(oi.pos.x-baseSpot.position.x,oi.pos.z-baseSpot.position.z);
+                  if(abs(dXZ.x)<=4.2&&abs(dXZ.y)<=4.2&&abs(oi.pos.y-baseSpot.position.y)<=1.6){
+                    let dist=length(dXZ);
+                    if(dist<=4.2){
+                      let fwd=dot(dXZ,facing0);
+                      let lat=dot(dXZ,right0);
+                      let rOther=0.38;
+                      let rSum=rSelf+rOther;
+                      let gap=dist-rSum;
+                      if(gap<minCloseGap&&fwd>-0.45&&fwd<1.35){minCloseGap=gap;closeSide=select(-1.0,1.0,lat>=0.0);}
+                      let oDir=vec2f(sin(oi.state.x),cos(oi.state.x));
+                      let sameDir=dot(facing0,oDir);
+                      let oStopped=(oHow&8u)!=0u||oi.state.y<0.05;
+                      let oGoing=oi.state.z;
+                      let oRightPos=curRightM+lat;
+                      let roomRight=halfW-oRightPos;
+                      let roomLeft=oRightPos+halfW;
+                      if(fwd>-0.45&&fwd<3.8&&abs(lat)<rSum*1.65&&halfW>0.26){
+                        let prox=1.0-clamp(max(fwd,0.0)/3.8,0.0,1.0);
+                        var passDir=select(-1.0,1.0,roomRight>=roomLeft);
+                        if(sameDir<-0.25&&roomRight>=rSum*0.80){passDir=1.0;}
+                        else if(sameDir>=-0.25&&roomLeft>=rSum*0.85&&oi.state.y<w.speed*0.95){passDir=-1.0;}
+                        let needClear=max(0.0,rSum*1.20-abs(lat));
+                        steerRightM+=passDir*(0.42+needClear)*prox;
+                      }
+                      if(!stopped&&fwd>0.02&&fwd<rSum+0.72&&abs(lat)<rSum*0.94){
+                        let canPassSide=max(roomLeft,roomRight)>=rSum*0.92;
+                        if(sameDir>=-0.25){
+                          if(!canPassSide&&!oStopped){
+                            let qCap=clamp((fwd-rSum*0.98)/0.72,0.0,1.0);
+                            let matchAhead=select(0.0,clamp(oi.state.y/max(w.speed,0.15),0.0,1.0),fwd>rSum*1.00);
+                            moveFrac=min(moveFrac,max(qCap,matchAhead*clamp((fwd-rSum*0.94)/0.35,0.0,1.0)));
+                          }else if(abs(lat)<rSum*0.72){
+                            moveFrac=min(moveFrac,select(0.42,0.34,oStopped));
+                          }
+                        }else if(!canPassSide&&abs(lat)<rSum*0.78){
+                          let yieldToOther=(going>0.0&&oGoing<0.0)||((going*oGoing>0.0)&&(facing0.x<oDir.x));
+                          if(yieldToOther){
+                            moveFrac=min(moveFrac,clamp((fwd-rSum*0.92)/0.65,0.08,0.58));
+                          }
+                        }
+                      }
+                      // Hard non-penetration projection so people occupy physical space and cannot walk through each other.
+                      if(dist<rSum){
+                        let pen=rSum-dist;
+                        let latSign=select(select(-1.0,1.0,lat<0.0),select(-1.0,1.0,id.x>j),abs(lat)<0.05);
+                        pushRightM+=latSign*(pen+0.02)*0.92;
+                        let edgeBlocked=(latSign>0.0&&curRightM>halfW-0.14)||(latSign<0.0&&curRightM<-halfW+0.14)||halfW<0.34;
+                        if(edgeBlocked&&fwd>=0.0){pushFwdM-=pen*0.72;moveFrac=min(moveFrac,0.08);}
+                        else if(fwd>0.0&&dist<rSum*0.78){pushFwdM-=pen*0.45;}
+                      }
+                    }
+                  }
+                }
+              }
+              j=nextJ;
             }
           }
-        }
-        // Hard non-penetration projection so people occupy physical space and cannot walk through each other.
-        if(dist<rSum){
-          let pen=rSum-dist;
-          let latSign=select(select(-1.0,1.0,lat<0.0),select(-1.0,1.0,id.x>j),abs(lat)<0.05);
-          pushRightM+=latSign*(pen+0.02)*0.92;
-          let edgeBlocked=(latSign>0.0&&curRightM>halfW-0.14)||(latSign<0.0&&curRightM<-halfW+0.14)||halfW<0.34;
-          if(edgeBlocked&&fwd>=0.0){pushFwdM-=pen*0.72;moveFrac=min(moveFrac,0.08);}
-          else if(fwd>0.0&&dist<rSum*0.78){pushFwdM-=pen*0.45;}
         }
       }
       // 2. Cross-family GPU physical bodies: ashore captain, static square monuments/wells/stalls, horses, livestock & wagons.
@@ -704,7 +749,29 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let dmgCode=select(select(0u,u32(max(0.0,fate.look)),fate.mode==AFRAID&&(fate.runFor>0.0||fate.how==1u)),fate.how>>1u,fate.mode>=FALLING);
   let blend=select(fract(frame),0.0,fate.mode==DOWN);
   // Kept, in the run of their body's people: everyone kept is posed, and the cut decides who is drawn and how.
-  let kept=atomicAdd(&counts[model*${TOWNSFOLK_DISPATCH_WORDS}u],1u);
+  // When total simulated residents exceed the active posed pool (e.g. 100,000-resident Lisbon), prioritize near,
+  // mounted, and fallen people with deterministic distance thinning beyond 95 m and a race-free atomic CAS cap.
+  let bodyCap=select(crowd.caps.x,crowd.caps.y,model==1u);
+  let totalCap=crowd.caps.x+crowd.caps.y;
+  let isDense=bodyCap>0u&&crowd.caps.z>totalCap;
+  let distCam=length(relative);
+  let isPriority=distCam<95.0||isMounted||fate.mode>=FALLING||dmgCode>0u;
+  if(isDense&&!isPriority){
+    let capRatio=f32(totalCap)/max(f32(crowd.caps.z),1.0);
+    let farFade=1.0-smoothstep(95.0,220.0,distCam);
+    let distScale=220.0/max(distCam,220.0);
+    let farProb=clamp(capRatio*distScale*distScale*1.6,0.012,0.40);
+    let keepProb=mix(farProb,1.0,farFade);
+    if(townRoll(id.x,31.0)>keepProb){return;}
+  }
+  let slotLimit=select(0xffffffffu,select(max(1u,(bodyCap*3u)/4u),bodyCap,isPriority||!isDense),bodyCap>0u);
+  var kept=0u;
+  loop{
+    let cur=atomicLoad(&counts[model*${TOWNSFOLK_DISPATCH_WORDS}u]);
+    if(cur>=slotLimit){return;}
+    let res=atomicCompareExchangeWeak(&counts[model*${TOWNSFOLK_DISPATCH_WORDS}u],cur,cur+1u);
+    if(res.exchanged){kept=cur;break;}
+  }
   let c=cos(heading)*bodyScale;let s=sin(heading)*bodyScale;
   // Turned by their heading about the vertical and scaled by their base height (children 0.64..0.82, adults 0.92..1.09).
   let transform=mat4x4f(vec4f(c,0.0,-s,0.0),vec4f(0.0,bodyScale,0.0,0.0),vec4f(s,0.0,c,0.0),vec4f(position,1.0));
@@ -716,7 +783,11 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
 `;
 export const TOWNSFOLK_RESET = /* wgsl */ `
 @group(0) @binding(0) var<storage,read_write> counts:array<u32>;
-@compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id:vec3u){
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3u){
   if(id.x<${TOWNSFOLK_MODELS}u){counts[id.x*${TOWNSFOLK_DISPATCH_WORDS}u]=0u;}
+  let total=arrayLength(&counts);
+  for(var i=${TOWN_GRID_HEADS_OFFSET}u+id.x;i<total;i+=64u){
+    counts[i]=0xffffffffu;
+  }
 }
 `;
