@@ -372,7 +372,13 @@ export async function createGunneryEffects({device,frameUBO,transView,skyView,sa
     resolveDepth(encoder,source,width,height){
       if(!sorted)return false;
       if(!depthTexture||width!==depthWidth||height!==depthHeight){
-        depthTexture?.destroy();depthWidth=width;depthHeight=height;
+        const oldDepth=depthTexture;
+        if(oldDepth){
+          const done=device.queue?.onSubmittedWorkDone?.();
+          if(done?.then)done.then(()=>{try{oldDepth.destroy();}catch{}},()=>{try{oldDepth.destroy();}catch{}});
+          else oldDepth.destroy();
+        }
+        depthWidth=width;depthHeight=height;
         depthTexture=device.createTexture({label:'cannon smoke opaque depth',size:[width,height],format:'r32float',usage:T.STORAGE_BINDING|T.TEXTURE_BINDING});
         depthSource=null;
         volumeGroup=device.createBindGroup({layout:pipelines[VOLUME].getBindGroupLayout(0),entries:volumeEntries()});

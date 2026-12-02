@@ -35,7 +35,7 @@ export const BOARD_KEEP_DAYS = 10;
 // which case the board stands as it was founded and nothing else is lost. `kept()` answers the world as it was last
 // kept for this port (js/board-keep.js), which is then taken up in place of the founding one; `keep(record)` keeps
 // it, and is given the world as it stands every BOARD_KEEP_DAYS days it lives and whenever `life.keep()` is asked.
-export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWorker, onNews = null, onNewsAll = null, onState = null, onFounded = null, stride = null, kept = null, keep = null, keepEvery = BOARD_KEEP_DAYS, climate = null }) {
+export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWorker, onNews = null, onNewsAll = null, onState = null, onFounded = null, stride = null, kept = null, keep = null, keepDirect = null, keepEvery = BOARD_KEEP_DAYS, climate = null }) {
   let world = baked?.world ?? null;
   const asset = world ? bakedWorldAsset(baked.port, baked.year) : null;
   const runtime = Boolean(baked?.runtime && baked?.request);
@@ -144,7 +144,7 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
         life.day = settledDay; told = settledDay; life.keptDay = settledDay; life.wanted = Math.max(life.wanted, settledDay);
         life.status = await model.request('view', { kind: 'ui', panel: 'advisor-state' });
         state('alive');
-        if (life.resumed == null && keep) keepNow();
+        if (life.resumed == null && (keep || keepDirect)) keepNow();
       } else {
         let bytes = left?.world && left.program === world.program && left.port === baked.port && left.year === baked.year ? new Uint8Array(left.world) : null;
         if (bytes) life.resumed = left.day;
@@ -191,17 +191,29 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
         if (life.news.length > BOARD_NEWS_KEPT) life.news.splice(0, life.news.length - BOARD_NEWS_KEPT);
         try { onNews?.(lines); onNewsAll?.(lines); } catch (fault) { console.error(fault); }
       }
-      if (keep && life.day - life.keptDay >= keepEvery) keepNow();
+      if ((keep || keepDirect) && life.day - life.keptDay >= keepEvery) keepNow();
     }).catch((error) => { if (life.state === 'alive') state('failed', String(error?.message || error)); }).finally(() => { busy = false; });
   }
 
   // Keep the world as it stands: its board as this game lays it, and the model's own save of everything, both of
-  // the one day (asked for together, so that no day is lived between them). One keeping at a time; resolves true
-  // when kept.
+  // the one day (asked for together, so that no day is lived between them). When `keepDirect` is provided and the
+  // worker supports `keepInWorker`, IndexedDB persistence happens directly inside the board worker so the ~15 MB
+  // frozen blob never crosses `postMessage` or blocks the main thread; falls back cleanly to `keep(...)` if needed.
   function keepNow() {
     if (keeping) return keeping;
-    if (life.state !== 'alive' || !keep) return Promise.resolve(false);
+    if (life.state !== 'alive' || (!keep && !keepDirect)) return Promise.resolve(false);
     keeping = (async () => {
+      if (keepDirect && typeof model?.keepInWorker === 'function') {
+        const spec = await keepDirect({ port: baked.port, year: baked.year, program: world.program });
+        if (!spec) return false;
+        const direct = await model.keepInWorker(spec).catch(() => ({ ok: false, fallback: true }));
+        if (direct?.ok) {
+          if (Number.isFinite(direct.day)) life.keptDay = direct.day;
+          return true;
+        }
+        if (!direct?.fallback || !keep) return false;
+      }
+      if (!keep) return false;
       const [board, frozen] = await Promise.all([model.hook('board'), model.hook('freeze')]);
       const done = await keep({ port: baked.port, year: baked.year, program: world.program, day: board.day, board, world: frozen });
       if (done) life.keptDay = board.day;

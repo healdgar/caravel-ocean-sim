@@ -115,7 +115,7 @@ import { createCrew, createFortSoldiers, requestCrewPipelines, CAPTAIN_ORDERS, r
 import { createTownsfolk, requestTownsfolkPipelines } from './townsfolk.js';
 import { createBoardArmies } from './board-armies.js';
 import { createBoardLife } from './board-life.js';
-import { BOARD_KEEP_CAREER, forgetKeptBoards, keepBoard, keptBoard } from './board-keep.js';
+import { BOARD_KEEP_CAREER, boardKeepDescriptor, forgetKeptBoards, keepBoard, keptBoard } from './board-keep.js';
 import { resolveBakedBoardYear } from './board-model.js';
 import { boardFolkStreets, boardFolkStreetsAsync, folkDoing, watchDoing } from './board-folk.js';
 import { createFolkCard, folkCardFacts, folkSoulOfTitle } from './folk-card.js';
@@ -5042,7 +5042,7 @@ async function main() {
     });
   }
   function isEconFastForward(){
-    return econTimeScale>1||econStepTargetDay!==null||Boolean(boardLife&&Number.isFinite(boardLife.wanted)&&Number.isFinite(boardLife.day)&&boardLife.wanted>boardLife.day);
+    return econTimeScale>1||econStepTargetDay!==null;
   }
   function refreshBoardFabricIfReady(){
     if(!boardLife||boardLife.state!=='alive'||econFabricBusy||!terrain?.refreshBoardFabric)return Promise.resolve(false);
@@ -5151,6 +5151,7 @@ async function main() {
     boardLife=createBoardLife({baked,
       kept:()=>BOARD_KEPT?(runtimeFounded?keptBoard(baked.port,baked.year,{clock:boardKeepClock()}):baked.lived?keptBoard(baked.port,baked.year,{clock:boardKeepClock()}).then(left=>left?.day===baked.lived.day?left:null):null):null,
       keep:record=>BOARD_KEPT?keepBoard({...record,clock:boardKeepClock()}):false,
+      keepDirect:({port,year,program})=>BOARD_KEPT?boardKeepDescriptor({port,year,program,clock:boardKeepClock()}):null,
       // The port's climate, which the realm's rain, snow and snowpack follow (staged passage 'climate-weather-day').
       climate:()=>activeTerrain?.discovery?.climate??(Number.isFinite(baked.region?.latitude)?estimateLocalClimateProfile(baked.region.latitude,baked.region.longitude,baked.region):null),
       onFounded:async nextBoard=>{

@@ -56,13 +56,31 @@ export async function createVolumetricClouds({ device, frameUBO, transView, skyV
   let windX=0,windZ=0,previousWindX=0,previousWindZ=0;
   let lastCoverage=NaN,lastThickness=NaN,lastStorm=NaN,lastBase=NaN,lastDensity=NaN,lastHaze=NaN;
   let sunX=NaN,sunY=NaN,sunZ=NaN,skyPipeline;
+  const pendingRetire=new Set();
+  const retireTextures=(list)=>{
+    const live=list.filter(Boolean);
+    if(!live.length)return;
+    let done=false;
+    const run=()=>{
+      if(done)return;
+      done=true;
+      pendingRetire.delete(run);
+      for(const t of live)t.destroy();
+    };
+    if(typeof device.queue?.onSubmittedWorkDone==='function'){
+      pendingRetire.add(run);
+      const p=device.queue.onSubmittedWorkDone();
+      if(p&&typeof p.then==='function')p.then(run,run);
+      else run();
+    }else run();
+  };
 
   function resize(w,h,quality) {
     const scale=Math.min(Math.max(0.25,Math.min(1,quality)),1280/w,720/h);
     const nw=Math.max(1,Math.ceil(w*scale)),nh=Math.max(1,Math.ceil(h*scale));
     if(nw===width && nh===height)return;
     width=nw;height=nh;valid=false;
-    for(const t of [raw,...colors,...depths])t?.destroy();
+    retireTextures([raw,...colors,...depths]);
     const target=(label,format)=>device.createTexture({label,size:[width,height],format,
       usage:U.TEXTURE_BINDING|U.STORAGE_BINDING|U.COPY_SRC});
     raw=target('cloud raw','rgba16float');
@@ -132,7 +150,7 @@ export async function createVolumetricClouds({ device, frameUBO, transView, skyV
     get shadowMap(){return shadowMap;},
     get shadowSampler(){return shadowSampler;},
     get historyValid(){return data[27]===1;},
-    destroy(){for(const t of [density,lighting,shadowMap,raw,...colors,...depths])t?.destroy();uniform.destroy();bakeUniform.destroy();shadowGrid.destroy();},
+    destroy(){for(const run of [...pendingRetire])run();for(const t of [density,lighting,shadowMap,raw,...colors,...depths])t?.destroy();uniform.destroy();bakeUniform.destroy();shadowGrid.destroy();},
   };
 }
 
@@ -162,12 +180,29 @@ export async function createVolumetricShafts({ device, frameUBO, transView, skyV
   });
   const bgCloud = clouds.bindVolume(marchPipe, 'shadow');
   let sw = 0, sh = 0, shaftTex = null, bgMarch = null, bgComp = null, lastDepthView = null;
+  const pendingRetire = new Set();
+  const retireTexture = (tex) => {
+    if (!tex) return;
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
+      pendingRetire.delete(run);
+      tex.destroy();
+    };
+    if (typeof device.queue?.onSubmittedWorkDone === 'function') {
+      pendingRetire.add(run);
+      const p = device.queue.onSubmittedWorkDone();
+      if (p && typeof p.then === 'function') p.then(run, run);
+      else run();
+    } else run();
+  };
   function resize(w, h, depthView) {
     const nw = Math.max(1, Math.ceil(w * 0.5)), nh = Math.max(1, Math.ceil(h * 0.5));
     if (nw === sw && nh === sh && depthView === lastDepthView && shaftTex) return;
     lastDepthView = depthView;
     if (nw !== sw || nh !== sh || !shaftTex) {
-      shaftTex?.destroy();
+      retireTexture(shaftTex);
       sw = nw; sh = nh;
       shaftTex = device.createTexture({
         label: 'volumetric shafts half', size: [sw, sh], format: 'rgba16float',
@@ -218,6 +253,6 @@ export async function createVolumetricShafts({ device, frameUBO, transView, skyV
   }
   return {
     resize, encode,
-    destroy() { shaftTex?.destroy(); shaftTex = null; },
+    destroy() { for (const run of [...pendingRetire]) run(); shaftTex?.destroy(); shaftTex = null; },
   };
 }

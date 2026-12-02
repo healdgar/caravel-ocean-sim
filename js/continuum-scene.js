@@ -292,7 +292,21 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
   const further = atlas.pages.slice(1);
   const dataAt = (first, pagesAt = first + data.length) => [...data.map((buffer, i) => [first + i, buffer]), ...further.map((buffer, p) => [pagesAt + p, buffer])];
   if (dataAt(0).length !== continuumDataBindings(paging)) throw Error('A continuum scene binds the wrong data');
-  const dataGroupFor = (pipeline, material) => group(pipeline.getBindGroupLayout(material.data.group), dataAt(material.data.binding));
+  // All buffers in `data` and `further` are immutable for the lifetime of this scene, so cache bind groups per
+  // `(pipeline, group, binding)` to eliminate per-frame `createBindGroup` allocations (e.g. `terrain.drawSubmerged`).
+  const dataGroups = new WeakMap();
+  const dataGroupFor = (pipeline, material) => {
+    const groupIdx = material.data.group, binding = material.data.binding;
+    let byKey = dataGroups.get(pipeline);
+    if (!byKey) { byKey = new Map(); dataGroups.set(pipeline, byKey); }
+    const key = `${groupIdx}:${binding}`;
+    let cached = byKey.get(key);
+    if (!cached) {
+      cached = group(pipeline.getBindGroupLayout(groupIdx), dataAt(binding));
+      byKey.set(key, cached);
+    }
+    return cached;
+  };
   const cut = device.createBindGroup({
     layout: P.computeLayout,
     entries: [...[[0, frame], [1, shadowUniform], ...dataAt(2, CONTINUUM_SELECT_PAGES_AT), [7, draws]].map(([binding, buffer]) => ({ binding, resource: { buffer } })),

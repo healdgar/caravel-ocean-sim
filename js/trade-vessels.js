@@ -2913,9 +2913,22 @@ export function nearestSafeWater(
 // only where every station is at least this wide, so none it sends is lost here for want of water.
 export const RIVER_BARGE_MIN_HALF_WIDTH = 2.2;
 
+const RIVER_GRAPH_CELL_SIZE = 64;
+const RIVER_ROUTE_CACHE_LIMIT = 512;
+
+function bridgesSignature(normBridges) {
+  if (!normBridges.length) return '';
+  let sig = `${normBridges.length}`;
+  for (let i = 0; i < normBridges.length; i++) {
+    const b = normBridges[i];
+    sig += `|${Math.round((b.x || 0) * 10)},${Math.round((b.z || 0) * 10)},${Math.round((b.deckY ?? -999) * 10)},${Math.round((b.soffitY ?? -999) * 10)},${Math.round((b.length || 0) * 10)},${Math.round((b.halfWidth || 0) * 10)},${Math.round((b.archSpan ?? -1) * 10)},${Math.round((b.ux ?? 0) * 1000)},${Math.round((b.uz ?? 0) * 1000)},${Math.round((b.yaw ?? 0) * 1000)},${b.collapsed ? 1 : 0}`;
+  }
+  return sig;
+}
+
 const parsedReachChainsCache = new WeakMap();
 function getParsedReachChains(effectiveReaches, ox, oz, offX, offZ, seaLevel, reachStationsFn) {
-  if (!effectiveReaches.length) return { chains: [], bounds: [] };
+  if (!effectiveReaches.length) return { chains: [], bounds: [], riverGraphsByWater: null, riverGraphsNoWater: null };
   let cached = parsedReachChainsCache.get(effectiveReaches);
   if (
     cached
@@ -2941,7 +2954,11 @@ function getParsedReachChains(effectiveReaches, ox, oz, offX, offZ, seaLevel, re
     const pad = maxHw * 0.95 + 1;
     return { minX: minX - pad, maxX: maxX + pad, minZ: minZ - pad, maxZ: maxZ + pad };
   });
-  cached = { len: effectiveReaches.length, ox, oz, offX, offZ, seaLevel, chains, bounds };
+  cached = {
+    len: effectiveReaches.length, ox, oz, offX, offZ, seaLevel, chains, bounds,
+    riverGraphsByWater: new WeakMap(),
+    riverGraphsNoWater: new Map(),
+  };
   parsedReachChainsCache.set(effectiveReaches, cached);
   return cached;
 }
@@ -3079,9 +3096,10 @@ export function buildTradeVesselRoutes(
     }
     return [];
   };
-  const { chains: parsedReachChains, bounds: parsedReachBounds } = getParsedReachChains(
+  const parsedReachEntry = getParsedReachChains(
     effectiveReaches, ox, oz, offX, offZ, seaLevel, reachStations,
   );
+  const { chains: parsedReachChains, bounds: parsedReachBounds } = parsedReachEntry;
   const riverSampleAt = (lx, lz) => {
     if (effInlandWaterAt) {
       const iw = effInlandWaterAt(lx + offX, lz + offZ);
@@ -3329,16 +3347,15 @@ export function buildTradeVesselRoutes(
     return runs[0];
   };
 
-  // Build topological graph of rendered `riverReaches` stations (pruning reaches narrower than
-  // RIVER_BARGE_MIN_HALF_WIDTH or shallower than `depth < 0.55 m`, and subdividing to dense `<= 3.2 m` station spacing).
+  // Build (or reuse cached) topological graph of rendered `riverReaches` stations (pruning reaches narrower than
+  // RIVER_BARGE_MIN_HALF_WIDTH or shallower than `depth < 0.55 m`, subdividing to dense `<= 3.2 m` spacing, and
+  // indexing each component in a 64 m spatial cell grid for O(1) nearest-node lookup + memoized path routing).
   const MIN_RIVER_HW = RIVER_BARGE_MIN_HALF_WIDTH;
   const MIN_RIVER_DEPTH = 0.55;
   const DENSE_RIVER_STEP = 3.2;
   const minNavScale = 0.62;
   const minNavAir = archAirDraft(4, minNavScale);
   const minNavHalfBeam = archHalfBeam(4, minNavScale);
-  const navSubChains = [];
-  const riverGraphNodes = [];
 
   const interpReachStation = (a, b, u) => {
     const estuaryT = a.estuaryT + (b.estuaryT - a.estuaryT) * u;
@@ -3361,120 +3378,173 @@ export function buildTradeVesselRoutes(
     };
   };
 
-  for (let ci = 0; ci < parsedReachChains.length; ci++) {
-    const rawSts = parsedReachChains[ci];
-    const dense = [];
-    for (let i = 0; i < rawSts.length; i++) {
-      if (i === 0) {
-        dense.push(rawSts[0]);
-        continue;
+  let riverGraph = null;
+  if (parsedReachChains.length > 0) {
+    const bridgeSig = bridgesSignature(normBridges);
+    const waterKey = (typeof inlandWaterAt === 'function' ? inlandWaterAt : (terrain ?? null));
+    let byBridge = null;
+    if (waterKey && (typeof waterKey === 'object' || typeof waterKey === 'function') && parsedReachEntry.riverGraphsByWater) {
+      byBridge = parsedReachEntry.riverGraphsByWater.get(waterKey);
+      if (!byBridge) {
+        byBridge = new Map();
+        parsedReachEntry.riverGraphsByWater.set(waterKey, byBridge);
       }
-      const a = rawSts[i - 1], b = rawSts[i];
-      const segD = Math.hypot(b.wx - a.wx, b.wz - a.wz);
-      const nSteps = Math.max(1, Math.ceil(segD / DENSE_RIVER_STEP));
-      for (let k = 1; k <= nSteps; k++) {
-        dense.push(k === nSteps ? b : interpReachStation(a, b, k / nSteps));
-      }
+    } else if (parsedReachEntry.riverGraphsNoWater) {
+      byBridge = parsedReachEntry.riverGraphsNoWater;
     }
-    let curSeg = [];
-    const flushSub = () => {
-      if (curSeg.length >= 3) {
-        let len = 0, minHw = Infinity;
-        for (let i = 0; i < curSeg.length; i++) {
-          minHw = Math.min(minHw, curSeg[i].hw);
-          if (i > 0) len += Math.hypot(curSeg[i].wx - curSeg[i - 1].wx, curSeg[i].wz - curSeg[i - 1].wz);
-        }
-        if (len >= 65) {
-          const subIdx = navSubChains.length;
-          const nodeIds = [];
-          for (let i = 0; i < curSeg.length; i++) {
-            const nid = riverGraphNodes.length;
-            riverGraphNodes.push({
-              id: nid,
-              subIdx,
-              ...curSeg[i],
-              adj: [],
-              comp: -1,
-            });
-            nodeIds.push(nid);
-            if (i > 0) {
-              const prevId = nodeIds[i - 1];
-              const w = Math.hypot(curSeg[i].wx - curSeg[i - 1].wx, curSeg[i].wz - curSeg[i - 1].wz);
-              riverGraphNodes[prevId].adj.push({ to: nid, w });
-              riverGraphNodes[nid].adj.push({ to: prevId, w });
-            }
+    riverGraph = byBridge?.get(bridgeSig) ?? null;
+    if (!riverGraph) {
+      const navSubChains = [];
+      const riverGraphNodes = [];
+      for (let ci = 0; ci < parsedReachChains.length; ci++) {
+        const rawSts = parsedReachChains[ci];
+        const dense = [];
+        for (let i = 0; i < rawSts.length; i++) {
+          if (i === 0) {
+            dense.push(rawSts[0]);
+            continue;
           }
-          navSubChains.push({ stations: curSeg.slice(), nodeIds, length: len, minHw });
-        }
-      }
-      curSeg = [];
-    };
-    for (let i = 0; i < dense.length; i++) {
-      const s = dense[i];
-      const prev = curSeg.length > 0 ? curSeg[curSeg.length - 1] : s;
-      const midWy = Math.max(prev.wy, s.wy);
-      const navOk = s.hw >= MIN_RIVER_HW
-        && s.depth >= MIN_RIVER_DEPTH
-        && !blockedByLowBridge(prev.wx, prev.wz, s.wx, s.wz, midWy, minNavAir, minNavHalfBeam, normBridges);
-      if (navOk) curSeg.push(s);
-      else flushSub();
-    }
-    flushSub();
-  }
-
-  // Link river confluences & junctions strictly where water ribbons overlap without crossing dry banks.
-  for (let si = 0; si < navSubChains.length; si++) {
-    const cA = navSubChains[si];
-    const endCandidates = [cA.nodeIds[0], cA.nodeIds[cA.nodeIds.length - 1]];
-    for (const aId of endCandidates) {
-      const a = riverGraphNodes[aId];
-      let bestId = -1, bestD = Infinity;
-      for (let sj = 0; sj < navSubChains.length; sj++) {
-        if (sj === si) continue;
-        const cB = navSubChains[sj];
-        for (let k = 0; k < cB.nodeIds.length; k++) {
-          const bId = cB.nodeIds[k];
-          const b = riverGraphNodes[bId];
-          const d = Math.hypot(b.wx - a.wx, b.wz - a.wz);
-          const maxJoin = Math.min(18, (a.hw + b.hw) * 0.95);
-          if (d < bestD && d <= maxJoin && Math.abs(b.wy - a.wy) <= 1.2) {
-            const mx = (a.wx + b.wx) * 0.5, mz = (a.wz + b.wz) * 0.5;
-            if ((d <= 3.6 || riverSampleAt(mx, mz))
-                && !blockedByLowBridge(a.wx, a.wz, b.wx, b.wz, Math.max(a.wy, b.wy), minNavAir, minNavHalfBeam, normBridges)) {
-              bestD = d;
-              bestId = bId;
-            }
+          const a = rawSts[i - 1], b = rawSts[i];
+          const segD = Math.hypot(b.wx - a.wx, b.wz - a.wz);
+          const nSteps = Math.max(1, Math.ceil(segD / DENSE_RIVER_STEP));
+          for (let k = 1; k <= nSteps; k++) {
+            dense.push(k === nSteps ? b : interpReachStation(a, b, k / nSteps));
           }
         }
+        let curSeg = [];
+        const flushSub = () => {
+          if (curSeg.length >= 3) {
+            let len = 0, minHw = Infinity;
+            for (let i = 0; i < curSeg.length; i++) {
+              minHw = Math.min(minHw, curSeg[i].hw);
+              if (i > 0) len += Math.hypot(curSeg[i].wx - curSeg[i - 1].wx, curSeg[i].wz - curSeg[i - 1].wz);
+            }
+            if (len >= 65) {
+              const subIdx = navSubChains.length;
+              const nodeIds = [];
+              for (let i = 0; i < curSeg.length; i++) {
+                const nid = riverGraphNodes.length;
+                riverGraphNodes.push({
+                  id: nid,
+                  subIdx,
+                  ...curSeg[i],
+                  adj: [],
+                  comp: -1,
+                });
+                nodeIds.push(nid);
+                if (i > 0) {
+                  const prevId = nodeIds[i - 1];
+                  const w = Math.hypot(curSeg[i].wx - curSeg[i - 1].wx, curSeg[i].wz - curSeg[i - 1].wz);
+                  riverGraphNodes[prevId].adj.push({ to: nid, w });
+                  riverGraphNodes[nid].adj.push({ to: prevId, w });
+                }
+              }
+              navSubChains.push({ stations: curSeg.slice(), nodeIds, length: len, minHw });
+            }
+          }
+          curSeg = [];
+        };
+        for (let i = 0; i < dense.length; i++) {
+          const s = dense[i];
+          const prev = curSeg.length > 0 ? curSeg[curSeg.length - 1] : s;
+          const midWy = Math.max(prev.wy, s.wy);
+          const navOk = s.hw >= MIN_RIVER_HW
+            && s.depth >= MIN_RIVER_DEPTH
+            && !blockedByLowBridge(prev.wx, prev.wz, s.wx, s.wz, midWy, minNavAir, minNavHalfBeam, normBridges);
+          if (navOk) curSeg.push(s);
+          else flushSub();
+        }
+        flushSub();
       }
-      if (bestId >= 0) {
-        a.adj.push({ to: bestId, w: Math.max(0.1, bestD) });
-        riverGraphNodes[bestId].adj.push({ to: aId, w: Math.max(0.1, bestD) });
-      }
-    }
-  }
 
-  const riverGraphComponents = [];
-  for (let i = 0; i < riverGraphNodes.length; i++) {
-    if (riverGraphNodes[i].comp >= 0) continue;
-    const compId = riverGraphComponents.length;
-    const queue = [i];
-    riverGraphNodes[i].comp = compId;
-    const members = [];
-    let edgeSum = 0;
-    for (let q = 0; q < queue.length; q++) {
-      const u = queue[q];
-      members.push(u);
-      for (const e of riverGraphNodes[u].adj) {
-        edgeSum += e.w;
-        if (riverGraphNodes[e.to].comp < 0) {
-          riverGraphNodes[e.to].comp = compId;
-          queue.push(e.to);
+      // Link river confluences & junctions strictly where water ribbons overlap without crossing dry banks.
+      for (let si = 0; si < navSubChains.length; si++) {
+        const cA = navSubChains[si];
+        const endCandidates = [cA.nodeIds[0], cA.nodeIds[cA.nodeIds.length - 1]];
+        for (const aId of endCandidates) {
+          const a = riverGraphNodes[aId];
+          let bestId = -1, bestD = Infinity;
+          for (let sj = 0; sj < navSubChains.length; sj++) {
+            if (sj === si) continue;
+            const cB = navSubChains[sj];
+            for (let k = 0; k < cB.nodeIds.length; k++) {
+              const bId = cB.nodeIds[k];
+              const b = riverGraphNodes[bId];
+              const d = Math.hypot(b.wx - a.wx, b.wz - a.wz);
+              const maxJoin = Math.min(18, (a.hw + b.hw) * 0.95);
+              if (d < bestD && d <= maxJoin && Math.abs(b.wy - a.wy) <= 1.2) {
+                const mx = (a.wx + b.wx) * 0.5, mz = (a.wz + b.wz) * 0.5;
+                if ((d <= 3.6 || riverSampleAt(mx, mz))
+                    && !blockedByLowBridge(a.wx, a.wz, b.wx, b.wz, Math.max(a.wy, b.wy), minNavAir, minNavHalfBeam, normBridges)) {
+                  bestD = d;
+                  bestId = bId;
+                }
+              }
+            }
+          }
+          if (bestId >= 0) {
+            a.adj.push({ to: bestId, w: Math.max(0.1, bestD) });
+            riverGraphNodes[bestId].adj.push({ to: aId, w: Math.max(0.1, bestD) });
+          }
         }
       }
+
+      const riverGraphComponents = [];
+      for (let i = 0; i < riverGraphNodes.length; i++) {
+        if (riverGraphNodes[i].comp >= 0) continue;
+        const compId = riverGraphComponents.length;
+        const queue = [i];
+        riverGraphNodes[i].comp = compId;
+        const members = [];
+        let edgeSum = 0;
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (let q = 0; q < queue.length; q++) {
+          const u = queue[q];
+          members.push(u);
+          const nu = riverGraphNodes[u];
+          if (nu.wx < minX) minX = nu.wx;
+          if (nu.wx > maxX) maxX = nu.wx;
+          if (nu.wz < minZ) minZ = nu.wz;
+          if (nu.wz > maxZ) maxZ = nu.wz;
+          for (const e of nu.adj) {
+            edgeSum += e.w;
+            if (riverGraphNodes[e.to].comp < 0) {
+              riverGraphNodes[e.to].comp = compId;
+              queue.push(e.to);
+            }
+          }
+        }
+        const approxLen = edgeSum * 0.5;
+        let cells = null;
+        if (approxLen >= 65) {
+          cells = new Map();
+          for (let mi = 0; mi < members.length; mi++) {
+            const nid = members[mi];
+            const n = riverGraphNodes[nid];
+            const cx = Math.floor(n.wx / RIVER_GRAPH_CELL_SIZE);
+            const cz = Math.floor(n.wz / RIVER_GRAPH_CELL_SIZE);
+            const cellKey = (cx + 32768) * 65536 + (cz + 32768);
+            let bucket = cells.get(cellKey);
+            if (!bucket) {
+              bucket = [];
+              cells.set(cellKey, bucket);
+            }
+            bucket.push(nid);
+          }
+        }
+        riverGraphComponents.push({ id: compId, nodes: members, approxLen, minX, maxX, minZ, maxZ, cells });
+      }
+
+      riverGraph = { navSubChains, riverGraphNodes, riverGraphComponents, routeCache: new Map() };
+      if (byBridge) {
+        if (byBridge.size >= 8) byBridge.delete(byBridge.keys().next().value);
+        byBridge.set(bridgeSig, riverGraph);
+      }
     }
-    riverGraphComponents.push({ id: compId, nodes: members, approxLen: edgeSum * 0.5 });
   }
+  const riverGraphNodes = riverGraph?.riverGraphNodes ?? [];
+  const riverGraphComponents = riverGraph?.riverGraphComponents ?? [];
+  const riverRouteCache = riverGraph?.routeCache ?? null;
 
   const dijkstraRiverFrom = (startId) => {
     const N = riverGraphNodes.length;
@@ -3602,19 +3672,64 @@ export function buildTradeVesselRoutes(
 
   const routeOnRiverGraph = (rawPairs, desiredScale = 0.96) => {
     if (!riverGraphNodes.length || !Array.isArray(rawPairs) || rawPairs.length < 2) return null;
+    let routeKey = null;
+    if (riverRouteCache) {
+      const keyParts = [Math.round(desiredScale * 1e4), rawPairs.length];
+      for (let i = 0; i < rawPairs.length; i++) {
+        keyParts.push(Math.round(rawPairs[i].x * 10), Math.round(rawPairs[i].z * 10));
+      }
+      routeKey = keyParts.join(',');
+      if (riverRouteCache.has(routeKey)) return riverRouteCache.get(routeKey);
+    }
+    const memo = (result) => {
+      if (riverRouteCache && routeKey !== null) {
+        if (riverRouteCache.size >= RIVER_ROUTE_CACHE_LIMIT) {
+          riverRouteCache.delete(riverRouteCache.keys().next().value);
+        }
+        riverRouteCache.set(routeKey, result);
+      }
+      return result;
+    };
     const worldPairs = rawPairs.map((p) => ({ x: ox + p.x, z: oz + p.z }));
     const sx = worldPairs[0].x, sz = worldPairs[0].z;
     const ex = worldPairs[worldPairs.length - 1].x, ez = worldPairs[worldPairs.length - 1].z;
 
-    // Project a world point onto its closest node in `comp.nodes`.
-    const closestInComp = (comp, wx, wz) => {
-      let bestId = -1, bestD = Infinity;
-      for (const nid of comp.nodes) {
-        const n = riverGraphNodes[nid];
-        const d = Math.hypot(n.wx - wx, n.wz - wz);
-        if (d < bestD) { bestD = d; bestId = nid; }
+    // Project a world point onto its closest node in `comp` within `maxR` using the 64 m spatial cell grid (O(1)).
+    const closestInComp = (comp, wx, wz, maxR = 360) => {
+      if (!comp.nodes.length || !comp.cells) return { nid: -1, d: Infinity };
+      const dxBox = wx < comp.minX ? comp.minX - wx : (wx > comp.maxX ? wx - comp.maxX : 0);
+      const dzBox = wz < comp.minZ ? comp.minZ - wz : (wz > comp.maxZ ? wz - comp.maxZ : 0);
+      if (dxBox * dxBox + dzBox * dzBox > maxR * maxR) return { nid: -1, d: Infinity };
+      const cx0 = Math.floor(wx / RIVER_GRAPH_CELL_SIZE);
+      const cz0 = Math.floor(wz / RIVER_GRAPH_CELL_SIZE);
+      const maxRing = Math.ceil(maxR / RIVER_GRAPH_CELL_SIZE) + 1;
+      let bestId = -1;
+      let bestDistSq = (maxR + 1e-6) * (maxR + 1e-6);
+      const cells = comp.cells;
+      for (let r = 0; r <= maxRing; r++) {
+        for (let dz = -r; dz <= r; dz++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (r > 0 && Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+            const bucket = cells.get(((cx0 + dx + 32768) * 65536) + (cz0 + dz + 32768));
+            if (!bucket) continue;
+            for (let bi = 0; bi < bucket.length; bi++) {
+              const nid = bucket[bi];
+              const n = riverGraphNodes[nid];
+              const ddx = n.wx - wx, ddz = n.wz - wz;
+              const dSq = ddx * ddx + ddz * ddz;
+              if (dSq < bestDistSq || (dSq === bestDistSq && (bestId < 0 || nid < bestId))) {
+                bestDistSq = dSq;
+                bestId = nid;
+              }
+            }
+          }
+        }
+        if (bestId >= 0) {
+          const minOuter = r * RIVER_GRAPH_CELL_SIZE;
+          if (bestDistSq <= minOuter * minOuter) break;
+        }
       }
-      return { nid: bestId, d: bestD };
+      return bestId >= 0 ? { nid: bestId, d: Math.sqrt(bestDistSq) } : { nid: -1, d: Infinity };
     };
 
     // Keep snapped endpoints strictly bounded within the boat's `[pairs[0], pairs[last]]` corridor
@@ -3624,8 +3739,8 @@ export function buildTradeVesselRoutes(
     for (let ci = 0; ci < riverGraphComponents.length; ci++) {
       const comp = riverGraphComponents[ci];
       if (comp.approxLen < 65) continue;
-      const sHit = closestInComp(comp, sx, sz);
-      const eHit = closestInComp(comp, ex, ez);
+      const sHit = closestInComp(comp, sx, sz, 360);
+      const eHit = closestInComp(comp, ex, ez, 360);
       let sNode = sHit.nid, sD = sHit.d;
       let eNode = eHit.nid, eD = eHit.d;
       // If a narrow/bridged end of the sim polyline lies slightly outside the navigable sub-reach,
@@ -3634,13 +3749,13 @@ export function buildTradeVesselRoutes(
         const step = Math.max(1, Math.floor(worldPairs.length / 48));
         let firstIn = null, lastIn = null;
         for (let k = 0; k < worldPairs.length; k += step) {
-          const hit = closestInComp(comp, worldPairs[k].x, worldPairs[k].z);
+          const hit = closestInComp(comp, worldPairs[k].x, worldPairs[k].z, 220);
           if (hit.d <= 220) {
             if (!firstIn) firstIn = hit;
             lastIn = hit;
           }
         }
-        const tailHit = closestInComp(comp, ex, ez);
+        const tailHit = closestInComp(comp, ex, ez, 220);
         if (tailHit.d <= 220) {
           if (!firstIn) firstIn = tailHit;
           lastIn = tailHit;
@@ -3657,11 +3772,11 @@ export function buildTradeVesselRoutes(
         bestComp = { comp, compIdx: ci, sNode, eNode, sD, eD };
       }
     }
-    if (!bestComp) return null;
+    if (!bestComp) return memo(null);
 
     const { dist, prev } = dijkstraRiverFrom(bestComp.sNode);
     const targetNode = bestComp.eNode;
-    if (!Number.isFinite(dist[targetNode]) || dist[targetNode] < 65) return null;
+    if (!Number.isFinite(dist[targetNode]) || dist[targetNode] < 65) return memo(null);
 
     const nodePath = [];
     const subIndices = new Set();
@@ -3670,11 +3785,11 @@ export function buildTradeVesselRoutes(
       if (Number.isInteger(riverGraphNodes[cur]?.subIdx)) subIndices.add(riverGraphNodes[cur].subIdx);
       if (cur === bestComp.sNode) break;
     }
-    if (nodePath[nodePath.length - 1] !== bestComp.sNode) return null;
+    if (nodePath[nodePath.length - 1] !== bestComp.sNode) return memo(null);
     nodePath.reverse();
     const built = buildDenseRouteFromNodePath(nodePath, desiredScale);
-    if (!built) return null;
-    return { ...built, compIdx: bestComp.compIdx, subIndices };
+    if (!built) return memo(null);
+    return memo({ ...built, compIdx: bestComp.compIdx, subIndices });
   };
 
   const harborBySlot = new Map();
@@ -7463,7 +7578,7 @@ export async function createTradeVessels({
       device.createComputePipelineAsync({ label: 'trade deck crew place', layout: 'auto', compute: { module, entryPoint: 'deckCrewPlace' } }),
       device.createComputePipelineAsync({ label: 'trade deck crew reset', layout: 'auto', compute: { module, entryPoint: 'deckCrewReset' } }),
       requestCrewContinuumPose({ device, shader }),
-      requestCrewContinuumPipelines({ device, shader, format, samples, waterOptics: deckWaterOptics }),
+      requestCrewContinuumPipelines({ device, shader, format, samples, waterOptics: deckWaterOptics, fetchAsset }),
     ]);
     return { place, reset, pose, continuum };
   });
@@ -7472,7 +7587,7 @@ export async function createTradeVessels({
     if (!deckPrograms?.continuum) return null;
     if (!deckBodies.has(id)) {
       deckBodies.set(id, null);
-      loadCrewContinuumBody(device, id).then((body) => {
+      loadCrewContinuumBody(device, id, { fetchAsset }).then((body) => {
         if (destroyed) return;
         deckBodies.set(id, body);
         crewStationsDirty = true;
@@ -7632,29 +7747,83 @@ export async function createTradeVessels({
     activeCrewVessels = slot;
     activeDeckSoulCount = souls.length;
 
-    // Each body's run of slots, in order of its first wearer, and the rig its clips are baked from: the continuum
-    // body's own. Until it has come, its people are not drawn.
-    const runs = [];
-    const runOf = new Map();
-    let slots = 0;
+    // Monotonic high-water persistent deck crew company: allocate each body's slot run with 1.5x headroom
+    // (min 128 slots, aligned to DECK_CREW_SLOT_ALIGNMENT) and NEVER shrink. Whenever active counts fit inside
+    // the existing `deckCompany`, update `crewConfigBuffer`/`crewStationsBuffer`/`crewLooksBuffer` in place via
+    // `writeBuffer` with zero GPU teardown; any growth teardown is deferred via `onSubmittedWorkDone()`.
+    const DECK_CREW_MIN_CAPACITY = 128;
+    const nextDeckCapacity = (people, prevCap = 0) => Math.max(
+      prevCap,
+      DECK_CREW_MIN_CAPACITY,
+      Math.ceil((people * 1.5) / DECK_CREW_SLOT_ALIGNMENT) * DECK_CREW_SLOT_ALIGNMENT,
+    );
     const drawn = Boolean(deckDrawing && deckPrograms && (deckDrawing.shared ?? deckShared)?.captainTexView);
-    for (const soul of souls) {
-      if (!drawn) break;
-      if (!runOf.has(soul.body)) {
-        if (runs.length >= DECK_CREW_BODY_LIMIT) { runOf.set(soul.body, null); continue; }
-        const body = deckBodyOf(soul.body);
-        const animator = body?.standIn?.animator ?? null;
-        const run = animator ? { id: soul.body, index: runs.length, body, rig: deckRigOf(animator), people: 0 } : null;
-        runOf.set(soul.body, run);
-        if (run) runs.push(run);
+    const neededByBody = new Map();
+    if (drawn) {
+      for (const soul of souls) {
+        neededByBody.set(soul.body, (neededByBody.get(soul.body) ?? 0) + 1);
       }
-      const run = runOf.get(soul.body);
-      if (run) run.people++;
+      for (const bodyId of neededByBody.keys()) deckBodyOf(bodyId);
     }
-    for (const run of runs) {
-      run.first = slots;
-      run.capacity = Math.ceil(run.people / DECK_CREW_SLOT_ALIGNMENT) * DECK_CREW_SLOT_ALIGNMENT;
-      slots += run.capacity;
+
+    let canReuse = Boolean(drawn && deckCompany && deckCompany.drawing === deckDrawing && deckCompany.runs.length > 0);
+    if (canReuse) {
+      for (const [bodyId, people] of neededByBody) {
+        const existing = deckCompany.runById.get(bodyId);
+        if (existing) {
+          if (people > existing.capacity) { canReuse = false; break; }
+        } else {
+          const loaded = deckBodyOf(bodyId);
+          if (loaded?.standIn?.animator && deckCompany.runs.length < DECK_CREW_BODY_LIMIT) {
+            canReuse = false;
+            break;
+          }
+        }
+      }
+    }
+
+    let runs;
+    let runOf;
+    let slots = 0;
+    if (canReuse) {
+      runs = deckCompany.runs;
+      runOf = deckCompany.runById;
+      for (const run of runs) run.people = neededByBody.get(run.id) ?? 0;
+    } else {
+      runs = [];
+      runOf = new Map();
+      if (drawn) {
+        // Keep every previously allocated body run (monotonic high-water capacity) so a body whose count
+        // temporarily drops to 0 does not force buffer teardown/rebuild when the next ship arrives.
+        for (const prevRun of deckCompany?.runs ?? []) {
+          const run = {
+            id: prevRun.id,
+            index: runs.length,
+            body: prevRun.body,
+            rig: prevRun.rig,
+            people: neededByBody.get(prevRun.id) ?? 0,
+            prevCap: prevRun.capacity,
+          };
+          runOf.set(run.id, run);
+          runs.push(run);
+        }
+        for (const [bodyId, people] of neededByBody) {
+          if (runOf.has(bodyId)) continue;
+          if (runs.length >= DECK_CREW_BODY_LIMIT) { runOf.set(bodyId, null); continue; }
+          const body = deckBodyOf(bodyId);
+          const animator = body?.standIn?.animator ?? null;
+          const run = animator ? { id: bodyId, index: runs.length, body, rig: deckRigOf(animator), people, prevCap: 0 } : null;
+          runOf.set(bodyId, run);
+          if (run) runs.push(run);
+        }
+        for (let i = 0; i < runs.length; i++) {
+          const run = runs[i];
+          run.index = i;
+          run.first = slots;
+          run.capacity = nextDeckCapacity(run.people, run.prevCap ?? 0);
+          slots += run.capacity;
+        }
+      }
     }
 
     let looks = 0;
@@ -7694,21 +7863,47 @@ export async function createTradeVessels({
     }
     if (looks) device.queue.writeBuffer(crewLooksBuffer, 0, crewLooksF32, 0, looks * DECK_CREW_LOOK_WORDS);
 
-    const key = runs.map((run) => `${run.id}:${run.capacity}`).join('|');
-    if (!runs.length) disposeDeckCompany();
-    else if (deckCompany?.key !== key) buildDeckCompany(runs, slots, key);
+    if (!canReuse && runs.length > 0) {
+      const key = runs.map((run) => `${run.id}:${run.capacity}`).join('|');
+      buildDeckCompany(runs, slots, key);
+    }
   }
 
-  function disposeDeckCompany() {
+  const pendingRetires = new Set();
+  function flushRetired() {
+    for (const run of [...pendingRetires]) run();
+  }
+  function retire(release, immediate = false) {
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
+      pendingRetires.delete(run);
+      release();
+    };
+    if (immediate || typeof device.queue?.onSubmittedWorkDone !== 'function') {
+      run();
+      return;
+    }
+    pendingRetires.add(run);
+    const p = device.queue.onSubmittedWorkDone();
+    if (p && typeof p.then === 'function') p.then(run, run);
+    else run();
+  }
+
+  function disposeDeckCompany(immediate = false) {
     if (!deckCompany) return;
-    for (const b of [deckCompany.placed, deckCompany.joints, deckCompany.actors]) b.destroy();
-    for (const made of [...deckCompany.posers, ...deckCompany.batches]) made?.destroy?.();
+    const old = deckCompany;
     deckCompany = null;
+    retire(() => {
+      for (const b of [old.placed, old.joints, old.actors]) b.destroy();
+      for (const made of [...old.posers, ...old.batches]) made?.destroy?.();
+    }, immediate);
   }
 
   // The company's buffers and passes: one continuum batch a body, posed, cut and drawn on the GPU.
   function buildDeckCompany(runs, slots, key) {
-    disposeDeckCompany();
+    disposeDeckCompany(false);
     const d = deckDrawing;
     const shared = d.shared ?? deckShared;
     const P = deckPrograms;
@@ -7734,7 +7929,7 @@ export async function createTradeVessels({
       orders: batches[b].orders, first: run.first, counted: countedOf(b),
     }));
     deckCompany = {
-      key, runs, placed, joints, actors, batches, posers,
+      key, drawing: d, runs, runById: new Map(runs.map((run) => [run.id, run])), placed, joints, actors, batches, posers,
       resetGroup: device.createBindGroup({ label: 'trade deck crew reset', layout: P.reset.getBindGroupLayout(0), entries: [{ binding: 6, resource: { buffer: crewCountsBuffer } }] }),
       placeGroup: null,
     };
@@ -7810,11 +8005,6 @@ export async function createTradeVessels({
     retire(() => old.destroy());
     regroup();
     waveBindGroups = makeWaveBindGroups(resources);
-  }
-  function retire(release) {
-    const done = device.queue.onSubmittedWorkDone?.();
-    if (done) done.then(release, release);
-    else release();
   }
   // The pose buffer grown to hold at least `need` slots (doubling, to the fleet's capacity): every run copied across
   // in order behind whatever the queue already holds for it, the scene laid again over it, and each damaged vessel's
@@ -9553,10 +9743,11 @@ export async function createTradeVessels({
     },
     setTraffic(snapshot, origin, riverReaches = [], places = [], context = null) {
       if (context) lastContext = context;
+      const sameArrRef = (a, b) => a === b || ((!a || a.length === 0) && (!b || b.length === 0));
       const effReaches = (Array.isArray(riverReaches) && riverReaches.length > 0)
         ? riverReaches
         : (Array.isArray(lastContext?.port?.country?.riverReaches) ? lastContext.port.country.riverReaches : []);
-      const reachesChanged = !contextRiverAt || effReaches !== cachedReachesRef || effReaches.length !== cachedReachesLen;
+      const reachesChanged = cachedReachesLen < 0 || !sameArrRef(effReaches, cachedReachesRef) || effReaches.length !== cachedReachesLen;
       if (reachesChanged) {
         contextRiverAt = buildReachChannelSampler(effReaches);
         cachedReachesRef = effReaches;
@@ -9564,9 +9755,10 @@ export async function createTradeVessels({
       }
       const ox = origin?.x ?? 0, oz = origin?.z ?? 0;
       const wOffX = lastContext?.worldOffset?.x ?? 0, wOffZ = lastContext?.worldOffset?.z ?? 0;
+      // Intentionally omit `snapshot.day` from `fpParts`: route geometry does not depend on the board day, so
+      // unchanged day turns hit this cache in O(1) and only update `boardDay`.
       const fpParts = [
         snapshot ? 1 : 0,
-        Number.isFinite(snapshot?.day) ? snapshot.day : -1,
         Math.round(ox * 10), Math.round(oz * 10),
         Math.round(wOffX * 10), Math.round(wOffZ * 10),
         effReaches.length, places?.length ?? 0,
@@ -9624,10 +9816,10 @@ export async function createTradeVessels({
       }
       const nextFp = fpParts.join('|');
       const sameRefs = !reachesChanged
-        && places === cachedPlacesRef
+        && sameArrRef(places, cachedPlacesRef)
         && (lastContext?.port ?? null) === cachedPortRef
         && (lastContext?.region ?? null) === cachedRegionRef
-        && (lastContext?.bridges ?? null) === cachedBridgesRef
+        && sameArrRef(lastContext?.bridges ?? null, cachedBridgesRef)
         && (lastContext?.heights ?? null) === cachedHeightsRef;
       if (nextFp === lastTrafficFingerprint && sameRefs && routes.length > 0 && vessels.length > 0) {
         if (Number.isFinite(snapshot?.day)) boardDay = snapshot.day;
@@ -9948,7 +10140,7 @@ export async function createTradeVessels({
       // people posed, then each body's cut, as many workgroups as the placing pass kept.
       if (deckCompany?.placeGroup && activeDeckSoulCount > 0) {
         const c = deckCompany;
-        c.batches.forEach((batch, b) => batch?.update(c.runs[b].capacity));
+        c.batches.forEach((batch, b) => batch?.update(c.runs[b].people));
         pass.setPipeline(deckPrograms.reset);
         pass.setBindGroup(0, c.resetGroup);
         pass.dispatchWorkgroups(1);
@@ -10017,7 +10209,8 @@ export async function createTradeVessels({
       for (const v of vessels) destroyVesselDamaged(v);
       for (const assets of fractureAssetsByArch.values()) releaseShipFractureAssets(assets);
       fractureAssetsByArch.clear();
-      disposeDeckCompany();
+      disposeDeckCompany(true);
+      flushRetired();
       for (const b of deckOwned) b?.destroy?.();
       deckOwned.length = 0;
       deckHull?.destroy?.();

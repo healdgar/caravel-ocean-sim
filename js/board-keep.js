@@ -12,7 +12,7 @@
 import { BOARD_KEEP_DAYS, boardDayOf, boardEpochYear } from './board-life.js';
 import { resolveBakedBoardYear } from './board-model.js';
 
-const BOARD_KEEP_DB = 'waterworld-boards', BOARD_KEEP_STORE = 'kept';
+export const BOARD_KEEP_DB = 'waterworld-boards', BOARD_KEEP_STORE = 'kept';
 export const BOARD_KEEP_CAREER = 'career';
 
 export const boardKeepCareerKey = (port) => `${port}:career`;
@@ -20,6 +20,20 @@ export const boardKeepKey = (port, year, clock = BOARD_KEEP_CAREER) => {
   const keepYear = resolveBakedBoardYear(port, year) ?? year;
   return `${port}:${keepYear}:${clock === BOARD_KEEP_CAREER ? 'career' : 'visit'}`;
 };
+export function boardKeepDescriptor({ port, year, program, clock = BOARD_KEEP_CAREER }) {
+  const epochYear = resolveBakedBoardYear(port, year);
+  const keepYear = epochYear ?? year;
+  return {
+    db: BOARD_KEEP_DB,
+    store: BOARD_KEEP_STORE,
+    port,
+    year: keepYear,
+    program,
+    clock,
+    key: `${port}:${keepYear}:${clock === BOARD_KEEP_CAREER ? 'career' : 'visit'}`,
+    careerKey: clock === BOARD_KEEP_CAREER && epochYear == null ? boardKeepCareerKey(port) : null,
+  };
+}
 // What makes a kept board one this game can still lay: the parts of its record, by name.
 export const boardShape = (board) => board ? `${board.version}:${Object.keys(board).sort().join(',')}:${Object.keys(board.buildings ?? {}).sort().join(',')}:${Object.keys(board.works ?? {}).sort().join(',')}` : '';
 
@@ -61,13 +75,12 @@ const boardKeepStore = (idb) => idb ?? (typeof indexedDB === 'undefined' ? null 
 export async function keepBoard(record, idb = null) {
   const store = boardKeepStore(idb);
   if (!store || !record?.board || !record.world) return false;
-  const clock = record.clock ?? BOARD_KEEP_CAREER;
-  const epochYear = resolveBakedBoardYear(record.port, record.year);
-  const entry = { ...record, year: epochYear ?? record.year, clock, shape: boardShape(record.board), keptAt: Date.now() };
+  const spec = boardKeepDescriptor({ port: record.port, year: record.year, program: record.program, clock: record.clock ?? BOARD_KEEP_CAREER });
+  const entry = { ...record, year: spec.year, clock: spec.clock, shape: boardShape(record.board), keptAt: Date.now() };
   try {
     await boardKeepDo(store, 'readwrite', (kept) => {
-      const req = kept.put(entry, boardKeepKey(entry.port, entry.year, clock));
-      if (clock === BOARD_KEEP_CAREER && epochYear == null) kept.put(entry, boardKeepCareerKey(entry.port));
+      const req = kept.put(entry, spec.key);
+      if (spec.careerKey) kept.put(entry, spec.careerKey);
       return req;
     });
     return true;

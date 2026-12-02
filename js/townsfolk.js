@@ -373,7 +373,8 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
       const neededIntents = Math.max(48, people * TOWN_INTENT_WORDS * 4);
       if (neededIntents > crowd.intents.size) {
         const oldIntents = crowd.intents;
-        crowd.intents = device.createBuffer({ label: 'townsfolk intents', size: neededIntents, usage: B.STORAGE });
+        const nextBytes = Math.max(48, Math.ceil(Math.max(neededIntents, crowd.intents.size * 1.25) / 16) * 16);
+        crowd.intents = device.createBuffer({ label: 'townsfolk intents', size: nextBytes, usage: B.STORAGE });
         retireResource(() => oldIntents.destroy());
         rebind = true;
       }
@@ -414,21 +415,30 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
       return;
     }
 
+    // Capture previous high-water capacities BEFORE deferred disposal so neither body ever shrinks on growth.
+    const prevBatchCap = crowd && crowd.cultureKey === cultureKey ? crowd.batchCap : null;
     dispose(false);
     linkedHerds()?.setStreetMounts?.(indigenous ? null : mountSeeds);
-    // Give real live ports 1.35x batch headroom so dynamic multi-settlement folk & caravan merges stay on the
-    // zero-teardown writeBuffer fast path instead of rebuilding continuum batches/posers on every +/-20 walker change.
+    // Give real live ports 1.35x monotonic high-water batch headroom so dynamic multi-settlement folk & caravan merges
+    // stay on the zero-teardown writeBuffer fast path instead of rebuilding ~40 MB VRAM on +/- walker count shifts.
     const headroom = (activeCapacity[0] + activeCapacity[1]) >= 120 ? 1.35 : 1;
     const batchCap = [
-      Math.min(maxActivePerBody, Math.max(1, Math.ceil(activeCapacity[0] * headroom))),
-      Math.min(maxActivePerBody, Math.max(1, Math.ceil(activeCapacity[1] * headroom))),
+      Math.min(maxActivePerBody, Math.max(prevBatchCap?.[0] ?? 0, 1, Math.ceil(activeCapacity[0] * headroom))),
+      Math.min(maxActivePerBody, Math.max(prevBatchCap?.[1] ?? 0, 1, Math.ceil(activeCapacity[1] * headroom))),
     ];
     const firsts = [0, Math.ceil(batchCap[0] / TOWN_SLOT_ALIGNMENT) * TOWN_SLOT_ALIGNMENT];
     const slots = firsts[1] + batchCap[1];
     let seed = 12345;
     const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-    const walkers = buffer('townsfolk walkers', walkerFloats, B.STORAGE);
-    const route = buffer('townsfolk routes', streets.samples, B.STORAGE);
+    const sizedBuffer = (label, data, usage, mul) => {
+      if (!(mul > 1)) return buffer(label, data, usage);
+      const size = Math.max(16, Math.ceil((data.byteLength * mul) / 16) * 16);
+      const b = device.createBuffer({ label, size, usage: usage | B.COPY_DST });
+      device.queue.writeBuffer(b, 0, data);
+      return b;
+    };
+    const walkers = sizedBuffer('townsfolk walkers', walkerFloats, B.STORAGE, headroom > 1 ? 1.25 : 1);
+    const route = sizedBuffer('townsfolk routes', streets.samples, B.STORAGE, headroom > 1 ? 1.5 : 1);
     const looks = buffer('townsfolk looks', townLooks(random, indigenous, folkCulture, port), B.STORAGE);
     const placed = device.createBuffer({ label: 'townsfolk placed', size: slots * TOWN_PLACED_BYTES, usage: B.STORAGE });
     const joints = device.createBuffer({ label: 'townsfolk joints', size: slots * TOWN_JOINT_BYTES, usage: B.STORAGE });
@@ -445,7 +455,9 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const uniform = buffer('townsfolk crowd', crowdWords, B.UNIFORM);
     const shots = device.createBuffer({ label: 'townsfolk shots', size: TOWN_SHOTS_WORDS * 4, usage: B.UNIFORM | B.COPY_DST });
     const fateRecord = fatesFor(port, people), fates = fateRecord.buffer;
-    const intents = device.createBuffer({ label: 'townsfolk intents', size: Math.max(48, people * TOWN_INTENT_WORDS * 4), usage: B.STORAGE });
+    const rawIntentsBytes = Math.max(48, people * TOWN_INTENT_WORDS * 4);
+    const intentsBytes = headroom > 1 ? Math.ceil((rawIntentsBytes * 1.25) / 16) * 16 : rawIntentsBytes;
+    const intents = device.createBuffer({ label: 'townsfolk intents', size: intentsBytes, usage: B.STORAGE });
     const shotLog = createTownShots(streets), shotBytes = new ArrayBuffer(TOWN_SHOTS_WORDS * 4);
     port.townsfolkWatch = shotLog.note;
     const resetGroup = device.createBindGroup({ label: 'townsfolk reset', layout: resetPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: counts } }] });

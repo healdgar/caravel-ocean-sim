@@ -19,12 +19,42 @@ const BOARD_WORKER_SHIM = "if(typeof requestAnimationFrame==='undefined')globalT
 const BOARD_WORKER_PUMP = `
 {
   const keeper=BOARD_MODEL.serve((message,transfer)=>self.postMessage(message,transfer));
+  const keepInIDB=async(spec)=>{
+    const idb=typeof indexedDB!=='undefined'?indexedDB:null;
+    if(!idb||!spec||!spec.key)return {ok:false,fallback:true};
+    const [board,world]=await Promise.all([BOARD_MODEL.board(),BOARD_MODEL.freeze()]);
+    if(!board||!world)return {ok:false,fallback:false};
+    const shape=board.version+':'+Object.keys(board).sort().join(',')+':'+Object.keys(board.buildings??{}).sort().join(',')+':'+Object.keys(board.works??{}).sort().join(',');
+    const entry={port:spec.port,year:spec.year,program:spec.program,day:board.day,board,world,clock:spec.clock,shape,keptAt:Date.now()};
+    const db=await new Promise((resolve,reject)=>{
+      const asked=idb.open(spec.db||'waterworld-boards',1);
+      asked.onupgradeneeded=()=>{if(!asked.result.objectStoreNames.contains(spec.store||'kept'))asked.result.createObjectStore(spec.store||'kept');};
+      asked.onsuccess=()=>resolve(asked.result);
+      asked.onerror=()=>reject(asked.error);
+      asked.onblocked=()=>reject(new Error('The kept boards are held open elsewhere'));
+    });
+    try{
+      await new Promise((resolve,reject)=>{
+        const tx=db.transaction(spec.store||'kept','readwrite'),rows=tx.objectStore(spec.store||'kept');
+        rows.put(entry,spec.key);
+        if(spec.careerKey)rows.put(entry,spec.careerKey);
+        tx.oncomplete=()=>resolve(true);
+        tx.onerror=tx.onabort=()=>reject(tx.error||new Error('The kept board could not be reached'));
+      });
+    }finally{db.close();}
+    return {ok:true,day:board.day};
+  };
   self.onmessage=async(event)=>{
     const data=event.data;
     if(data&&data.shutdown){
       try{if(keeper&&typeof keeper==='object')keeper.closed=true;}catch{}
       try{if(typeof GPU_SIM==='object'&&GPU_SIM&&typeof GPU_SIM.destroy==='function')GPU_SIM.destroy();}catch{}
       try{self.postMessage({shutdownAck:true});}catch{}
+      return;
+    }
+    if(data&&data.keepDirect){
+      try{self.postMessage({id:data.id,result:await keepInIDB(data.spec)});}
+      catch(error){self.postMessage({id:data.id,result:{ok:false,fallback:true,error:String(error&&error.message||error)}});}
       return;
     }
     if(data&&data.protocol===1){keeper.receive(data);return;}
@@ -65,8 +95,11 @@ export function loadBoardProgram(fetchImpl = fetch) {
 // `ready` resolves to the model's own summary once the realm stands; `request(type, payload)` asks its keeper
 // anything (view, command, watch, advance, speed, pause, save, flush); `on.view`, `on.clock`, `on.session`,
 // `on.progress` and `on.fault` hear what it sends unasked; `hook(name, ...args)` calls this game's hand on it
-// (board, live, freeze); `close()` ends the worker.
-export async function openBoardWorker(request, { world = null, fetchImpl = fetch } = {}) {
+// (board, live, freeze); `keepInWorker(spec)` persists the frozen board+world directly to IndexedDB inside the
+// worker without shipping the blob over postMessage; `close()` ends the worker.
+// By default `gpu: false` keeps the background Castle & Commons economy worker off the main 3D WebGPU/Metal queue
+// so board day-ticks never contend with the 3D swapchain (`IOSurfaceImageBacking::WaitForCommandsToBeScheduled`).
+export async function openBoardWorker(request, { world = null, fetchImpl = fetch, gpu = false } = {}) {
   const program = await loadBoardProgram(fetchImpl);
   const url = URL.createObjectURL(new Blob([BOARD_WORKER_SHIM, boardPrefix(world ? { ...request, heights: null } : request, program.name), program.text, BOARD_WORKER_PUMP], { type: 'text/javascript' }));
   const worker = new Worker(url, { name: 'board' });
@@ -130,13 +163,21 @@ export async function openBoardWorker(request, { world = null, fetchImpl = fetch
   });
   const ready = up.then(() => {
     const bytes = world ? (world instanceof Uint8Array ? world : new Uint8Array(world)) : null;
-    return ask('init', { seed: request.seed, fate: request.fate, era: request.era, ...(bytes ? { world: bytes } : {}) }, bytes ? [bytes.buffer] : []);
+    return ask('init', { seed: request.seed, fate: request.fate, era: request.era, gpu: Boolean(gpu), ...(bytes ? { world: bytes } : {}) }, bytes ? [bytes.buffer] : []);
   });
   ready.catch(() => {});
   return {
     ready, on, program: program.name,
     request: (type, payload) => ready.then(() => ask(type, payload)),
     hook: (name, ...args) => ready.then(() => call(name, args)),
+    keepInWorker: (spec) => ready.then(() => {
+      if (closed) return Promise.reject(new Error('closed'));
+      return new Promise((resolve, reject) => {
+        const id = next++;
+        waiting.set(id, { resolve, reject });
+        worker.postMessage({ id, keepDirect: true, spec });
+      });
+    }),
     close() {
       if (closed) return closeDone;
       closed = true;
