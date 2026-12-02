@@ -570,7 +570,8 @@ export function* prepareBuildingFractureSteps({ vertices, indices, catalog, inst
         if (staysBecauseLow(face.min, face.max, isBridgePart)) { stay(face); continue; }
         const n = faceNormal(face), horizontal = Math.abs(n[1]) > 0.7;
         if (fortified && !horizontal && platform && face.v.length === 4 && SCARP_WALL.test(partKey)) geometry[0].cores.push({ face, part });
-        const longest = Math.max(face.max[0] - face.min[0], face.max[1] - face.min[1], face.max[2] - face.min[2]);
+        const [fx0, fx1, fz0, fz1] = faceSpan(face);
+        const longest = Math.max(fx1 - fx0, face.max[1] - face.min[1], fz1 - fz0);
         // A paved floor at ground level stays, and the flat of a fort's rampart is cut into heavy slabs.
         if (horizontal && !ROOF_KINDS.has(face.kind) && !surface.timber && !isBridgePart
           && (fortified ? (RAMPART_BODY.test(partKey) || face.kind === 16) && face.max[1] <= rampartTop : (face.kind === 16 || STAYING_PLATE.test(partKey) || platform) && face.max[1] <= islandGround + 1.6)) {

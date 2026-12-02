@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { SOUND_ASSETS } from '../js/audio-assets.js';
@@ -23,6 +24,8 @@ import { garrisonSoldierFalls } from '../js/crew.js';
 import { crewThrowFromMast } from '../js/crew-aloft.js';
 import { crewAdvanceWalk, CREW_WALK_CYCLE_METRES } from '../js/crew-motion.js';
 import { createTownShots } from '../js/town-shots.js';
+import { BAKED_BOARDS } from '../js/board-model.js';
+import { registerBakedBoard } from '../js/old-world.js';
 import { generateProceduralCoastalPack } from '../js/coastal-world.js';
 import { WALKER_WORDS } from '../js/town-streets.js';
 
@@ -50,7 +53,23 @@ const portPacks = new Map();
 function generatedPort(spec) {
   const key = typeof spec === 'string' ? spec : spec.id;
   if (!portPacks.has(key)) {
-    portPacks.set(key, generateProceduralCoastalPack(spec, { size: 257, biomeSize: 64, albedoSize: 64, vegetationCandidates: 400 }).port);
+    const boardPath = typeof spec === 'string' ? BAKED_BOARDS[`${spec}:1550`] : null;
+    if (boardPath) {
+      const baked = JSON.parse(readFileSync(new URL('../' + boardPath, import.meta.url), 'utf8'));
+      registerBakedBoard(baked);
+      const sN = Math.round(Math.sqrt(baked.survey.length)), n = 257, heights = new Float32Array(n * n);
+      for (let j = 0; j < n; j++) {
+        const sy = (j / (n - 1)) * (sN - 1), y0 = Math.min(sN - 2, Math.floor(sy)), ty = sy - y0;
+        for (let i = 0; i < n; i++) {
+          const sx = (i / (n - 1)) * (sN - 1), x0 = Math.min(sN - 2, Math.floor(sx)), tx = sx - x0;
+          const a = baked.survey[y0 * sN + x0], b = baked.survey[y0 * sN + x0 + 1], c = baked.survey[(y0 + 1) * sN + x0], d = baked.survey[(y0 + 1) * sN + x0 + 1];
+          heights[j * n + i] = (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+        }
+      }
+      portPacks.set(key, generateProceduralCoastalPack({ ...baked.region, size: n, biomeSize: 64, albedoSize: 64, vegetationCandidates: 400, year: 1550 }, {}, heights).port);
+    } else {
+      portPacks.set(key, generateProceduralCoastalPack(spec, { size: 257, biomeSize: 64, albedoSize: 64, vegetationCandidates: 400 }).port);
+    }
   }
   return portPacks.get(key);
 }

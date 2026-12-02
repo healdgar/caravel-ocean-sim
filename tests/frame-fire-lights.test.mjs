@@ -128,13 +128,15 @@ test('in the game the GPU chooses the fire lights: JavaScript uploads the block 
   assert.doesNotMatch(main, /packFrameFireLights\(/, 'the packer stays the measure of the lights, not work the frame loop does');
   assert.equal(main.match(/writeBuffer\(frameUBO, ?0, ?f(rameF)?\)/g)?.length, 1, 'one whole upload a frame');
   assert.doesNotMatch(main, /writeBuffer\(frameUBO,\s*FRAME_FIRE_PATCH_FIRST/, 'and no second upload for the lights');
-  // writeFrame gives the fire slots no value of its own: it sends them dark, as the last thing before the upload.
+  // writeFrame gives the fire slots no value of its own: it sends them dark, cleared before the upload.
   const writeFrame = main.slice(main.indexOf('function writeFrame(time)'), main.indexOf('device.queue.writeBuffer(frameUBO, 0, f);'));
   for (const slot of FRAME_FIRE_SLOTS) assert.doesNotMatch(writeFrame, new RegExp(`f\\[${slot}\\]\\s*=`), `writeFrame leaves float ${slot} to the GPU`);
-  assert.match(writeFrame, /clearFireLights\(f\);\s*$/);
+  assert.match(writeFrame, /clearFireLights\(f\);/);
+  const afterClear = writeFrame.slice(writeFrame.lastIndexOf('clearFireLights(f);'));
+  for (const slot of FRAME_FIRE_SLOTS) assert.doesNotMatch(afterClear, new RegExp(`f\\[${slot}\\]\\s*=`), `nothing writes fire slot ${slot} after clearFireLights`);
   assert.match(main, /function clearFireLights\(f\)\{for\(const slot of FRAME_FIRE_SLOTS\)f\[slot\]=0;\}/);
   // The fires are gathered, their records kept on the GPU, and a compute pass there writes the lights into the block.
-  const gathered = main.indexOf('activeFires.length=activeFireHulls.length=0;'), kept = main.indexOf('gunEffects.update(dt,{wind:windVec,time:simTime,fires:activeFires,fireHulls:activeFireHulls});');
+  const gathered = main.indexOf('activeFires.length=activeFireHulls.length=0;'), kept = main.indexOf('gunEffects?.update(dt,{wind:windVec,time:simTime,fires:activeFires,fireHulls:activeFireHulls});');
   const chosen = main.indexOf('gunEffects.encodeLights(enc,{frame:frameUBO,hull:vesselHullUBO});');
   assert.ok(gathered > 0 && kept > gathered && chosen > kept, 'gathered, then kept, then chosen');
   const effects = readFileSync(new URL('../js/gunnery-effects.js', import.meta.url), 'utf8');

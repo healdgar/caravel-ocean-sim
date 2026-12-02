@@ -57,7 +57,7 @@ function resetSymmetricTorso(a) {
   a.update();
 }
 
-export const HORSE_SADDLE_SEAT_TOP_Y = 1.230;
+export const HORSE_SADDLE_SEAT_TOP_Y = 1.243;
 export const HORSE_POMMEL_TOP_Y = 1.375;
 export const HORSE_BARREL_MAX_RX = 0.2506;
 export const HORSE_STIRRUP_BAR_TOP_Y = 0.790;
@@ -75,7 +75,7 @@ export function bakeRideClip(a, frames = TOWN_RIDE_FRAMES, keep = null) {
   const neck = a.nodeIndex('neck_01');
   const head = a.nodeIndex('head');
   const pelvisAboveSeat = a.seatContact?.pelvisAboveSeat ?? 0.278;
-  const stirrupX = Math.min(0.315, Math.max(0.295, HORSE_BARREL_MAX_RX + 0.055));
+  const stirrupX = Math.max(0.388, HORSE_BARREL_MAX_RX + 0.138);
 
   for (let frame = 0; frame < frames; frame++) {
     const phase = (frame / frames) * Math.PI * 2;
@@ -85,7 +85,7 @@ export function bakeRideClip(a, frames = TOWN_RIDE_FRAMES, keep = null) {
     const pelPitch = 0.040 + 0.028 * Math.cos(beat2);
     const chestCounter = 0.032 - 0.022 * Math.cos(beat2);
     const headSteady = -0.025 + 0.012 * Math.sin(phase);
-    const pelvisY = HORSE_SADDLE_SEAT_TOP_Y + pelvisAboveSeat - 0.038 + bobY;
+    const pelvisY = HORSE_SADDLE_SEAT_TOP_Y + pelvisAboveSeat + 0.028 + bobY;
 
     a.sample('Idle', 0);
     resetSymmetricTorso(a);
@@ -98,19 +98,19 @@ export function bakeRideClip(a, frames = TOWN_RIDE_FRAMES, keep = null) {
     if (neck >= 0) turnBone(a, neck, [0, 1, 0], [0, Math.cos(headSteady), Math.sin(headSteady)]);
     if (head >= 0) turnBone(a, head, [0, 0, 1], [0.025 * Math.sin(phase), 0, 1]);
 
-    // Natural equestrian leg wrap: thighs angle forward along the saddle flaps hugging the 0.251 m barrel cleanly.
+    // Natural equestrian leg wrap: thighs clear the 0.251 m barrel cleanly and soles plant on the iron stirrups.
     for (const [side, sign] of LEFT_THEN_RIGHT) {
       const ankleAboveSole = a.footContacts?.[side]?.ankleAboveSole ?? 0.11;
       const stirrupBounce = 0.006 * Math.sin(beat2 + (sign > 0 ? 0.25 : -0.25));
       const stirrupFoot = [sign * stirrupX, HORSE_STIRRUP_BAR_TOP_Y + ankleAboveSole + stirrupBounce, HORSE_STIRRUP_Z];
-      const kneePole = [sign * 0.32, pelvisY - 0.16, 0.90];
+      const kneePole = [sign * 1.22, pelvisY - 0.04, 0.12];
       solveCrewLimb(a, ['thigh_' + side, 'calf_' + side, 'foot_' + side], stirrupFoot, kneePole);
       keepSoleFlat(a, side);
     }
 
     // Left hand holds the gathered reins above the pommel; right hand steadies the hip / courier alforja pouch.
     const reinFollow = 0.014 * Math.sin(beat2 - 0.35);
-    const reinHand = [0.02, HORSE_POMMEL_TOP_Y + 0.065 + bobY * 0.5 + reinFollow * 0.5, 0.26 + reinFollow];
+    const reinHand = [0.02, HORSE_POMMEL_TOP_Y + 0.065 + bobY * 0.5 + reinFollow * 0.5, 0.28 + reinFollow];
     const hipHand = [-0.22, pelvisY + 0.02, 0.02];
     solveCrewLimb(a, ['upperarm_l', 'lowerarm_l', 'hand_l'], reinHand, [0.48, pelvisY + 0.06, -0.04]);
     solveCrewLimb(a, ['upperarm_r', 'lowerarm_r', 'hand_r'], hipHand, [-0.52, pelvisY + 0.10, -0.18]);

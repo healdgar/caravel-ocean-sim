@@ -3234,6 +3234,15 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   // uncarved survey earlier in this pass. Re-seat every non-waterside building (and its attached street fronts)
   // whose ground fell so no house or longhouse is left hovering over a carved channel or pond rim.
   if (heights && uncarved) {
+    const groundTriAt = (x, z) => {
+      const sn = region.size, sc = (sn - 1) / region.span;
+      const u = (x - region.x + region.span / 2) * sc, v = (z - region.z + region.span / 2) * sc;
+      if (u < 0 || v < 0 || u >= sn - 1 || v >= sn - 1) return heightAt(x, z);
+      const ci = Math.floor(u), cj = Math.floor(v), a = u - ci, b = v - cj, ck = cj * sn + ci;
+      return a + b <= 1
+        ? heights[ck] + a * (heights[ck + 1] - heights[ck]) + b * (heights[ck + sn] - heights[ck])
+        : heights[ck + sn + 1] + (1 - a) * (heights[ck + sn] - heights[ck + sn + 1]) + (1 - b) * (heights[ck + 1] - heights[ck + sn + 1]);
+    };
     for (let i = 0; i < typedTypes.length;) {
       const span = 1 + (attached.get(i) ?? 0);
       const firstBlock = typedBlocks[i * 2], ownBlocks = typedBlocks[i * 2 + 1];
@@ -3242,7 +3251,9 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         const tx = typed[at], ty = typed[at + 1], tz = typed[at + 2];
         const carvedDrop = origAt(tx, tz) - heightAt(tx, tz);
         if (carvedDrop > 0.05) {
-          const nextY = Math.max(BOARD_DRY_M, ty - carvedDrop);
+          const groundAfter = Math.min(heightAt(tx, tz), groundTriAt(tx, tz));
+          const maxClear = Math.min(1.5, (CITY_BUILDING_TYPES[typedTypes[i]]?.foundationDepth ?? 2) * 0.5);
+          const nextY = Math.max(BOARD_DRY_M, Math.min(ty - carvedDrop, groundAfter + maxClear));
           const dy = nextY - ty;
           if (Math.abs(dy) > 1e-4) {
             for (let s = 0; s < span && i + s < typedTypes.length; s++) {

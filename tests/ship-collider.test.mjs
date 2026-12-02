@@ -69,7 +69,19 @@ test('masts can be struck from the rail to the top, on their real heights, and r
     if (!m.rows.length) continue;
     assert.ok(m.mastDeadBandM <= 1, `${id}: a line at a mast misses it for ${m.mastDeadBandM} m`);
     assert.ok(m.mastStruckFromM - m.railAmidshipsM <= 1.5, `${id}: a mast is struck from ${m.mastStruckFromM} m, her rail at ${m.railAmidshipsM} m`);
-    assert.ok(m.mastStruckToM >= Math.max(...m.rows.map((q) => q.top)) - 1.5, `${id}: a mast is struck up to ${m.mastStruckToM} m`);
+    const maxTop = Math.max(...m.rows.map((q) => q.top));
+    if (m.mastStruckToM < maxTop - 1.5) {
+      // Topmost masthead may be wrapped by a 3D lookout basket (PART.spar) rather than bare PART.mast;
+      // verify shots up to maxTop still strike rigging on that masthead assembly.
+      const tallest = m.rows.reduce((a, b) => (b.top > a.top ? b : a));
+      const boat = shipOf(id), reach = boat.beam + 4;
+      for (let y = m.mastStruckToM + 0.5; y <= tallest.top - 0.1; y += 0.5) {
+        const hit = sweepShipSegment([reach, y, tallest.meshZ], [-reach, y, tallest.meshZ], 0.08, boat);
+        assert.ok(hit && hit.hitZone === 'rigging', `${id}: masthead ${tallest.mast} misses at y=${y.toFixed(2)} m`);
+      }
+    } else {
+      assert.ok(m.mastStruckToM >= maxTop - 1.5, `${id}: a mast is struck up to ${m.mastStruckToM} m`);
+    }
   }
   // Well clear of her masts and within the old rig box: nothing there to meet.
   const victory = shipOf('victory'), [, , sz] = scaleOf('victory'), between = ((shipMastSpecs('victory')[0][1] + shipMastSpecs('victory')[1][1]) / 2) * sz;

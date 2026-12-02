@@ -60,7 +60,9 @@ test('boardPrefix defines placeEdge, runtime contains zero sine-wave or explorer
   const monarchWalker = folk0.people.find((p) => p.monarch === true);
   assert.ok(monarchWalker, 'expected reigning Monarch walking in Lisbon folk(0)');
   assert.match(monarchWalker.lodging || '', /Paço da Ribeira.*Alcáçova/i);
-  assert.ok(Array.isArray(monarchWalker.route) && monarchWalker.route.length >= 6, 'monarch must have a street walk route between Paço da Ribeira and Alcáçova');
+  assert.ok(Array.isArray(monarchWalker.route) && monarchWalker.route.length >= 4 && monarchWalker.route.length % 2 === 0, 'monarch must have a street walk route between Paço da Ribeira and Alcáçova');
+  const monarchSpan = Math.hypot(monarchWalker.route[monarchWalker.route.length - 2] - monarchWalker.route[0], monarchWalker.route[monarchWalker.route.length - 1] - monarchWalker.route[1]);
+  assert.ok(monarchSpan >= 100, `monarch route must span between Paço da Ribeira and Alcáçova, got ${monarchSpan.toFixed(1)} m`);
   const mountedWalkers = folk0.people.filter((p) => p.mounted === true);
   assert.ok(mountedWalkers.length >= 1, 'expected mounted messengers/bailiffs/courtiers in Lisbon folk(0)');
 

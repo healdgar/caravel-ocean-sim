@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { CONTINUUM_HOPS, CONTINUUM_STEP_WORDS } from '../js/continuum-core.js';
+import { CONTINUUM_HOPS, CONTINUUM_OPTICS_WORDS, CONTINUUM_STEP_WORDS } from '../js/continuum-core.js';
 import {
   CONTINUUM_CLUSTER_TRIANGLES, CONTINUUM_CLUSTER_WORDS, CONTINUUM_NEVER, CONTINUUM_STREAMS, CONTINUUM_TRIANGLE_WORDS, CONTINUUM_TYPE,
   CONTINUUM_TYPE_DETAIL_SHIFT, continuumBodyParts,
@@ -162,7 +162,7 @@ for (const entry of SHIP_CONTINUUM_BODIES) {
     assert.equal(parts.ownVertices + V, parts.vertices);
     const T = (steps - triangles) / CONTINUUM_TRIANGLE_WORDS;
     assert.ok(Number.isInteger(T), `${id} whole far triangles`);
-    assert.equal(steps + (S + 1) * CONTINUUM_STEP_WORDS, parts.streamsAt, `${id} the far body fills the body to its streams`);
+    assert.equal(steps + (S + 1) * CONTINUUM_STEP_WORDS + (V ? (V + 1) * CONTINUUM_OPTICS_WORDS : 0), parts.streamsAt, `${id} the far body fills the body to its streams`);
     // Each far vertex rides the cluster vertex d before it, which rides a ship vertex (not a line).
     for (let i = 0; i < V; i++) {
       const r = riders[parts.ownVertices + i];

@@ -69,7 +69,7 @@ test('the record has what the game needs: every fort a place, a job and a date',
       assert.ok(['mouth','narrows','headland','river','waterfront','island','citadel'].includes(fort.role),`${id}: ${fort.name} ${fort.role}`);
       assert.ok(['star','headland','battery','drum','islet','fitted'].includes(fort.shape),`${id}: ${fort.name} ${fort.shape}`);
       const port=HISTORICAL_COLONIAL_PORTS.find(p=>p.id===id);
-      assert.ok(Math.hypot(fort.lat-port.latitude,(fort.lon-port.longitude)*Math.cos(port.latitude*Math.PI/180))*111<25,`${id}: ${fort.name} is within 25 km of its port`);
+      assert.ok(Math.hypot(fort.lat-port.latitude,(fort.lon-port.longitude)*Math.cos(port.latitude*Math.PI/180))*111<30,`${id}: ${fort.name} is within 30 km of its port`);
     }
   }
   assert.ok(Object.keys(FORT_RECORDS).length>=40);

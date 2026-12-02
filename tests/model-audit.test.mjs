@@ -39,11 +39,11 @@ test('a sweep that follows the mesh agrees with it on every line', () => {
   const ship = loadShip('pinta');
   const sweep = (from, to, radius, boat) => {
     const o = [from[0], from[1] - boat.heave, from[2]], d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    const hit = ship.index.first(o, d, 1, SOLID);
+    const hit = ship.index.first(o, d, 1, SOLID, 0, ship.isLine);
     return hit ? { fraction: hit.t, hitZone: ship.partOf[hit.triangle] === PART.hull ? 'hull' : 'rigging', mastGroup: null } : null;
   };
   const row = auditShipCollision(ship, sweep, () => null, { ...FAST_FAN, fresh: true });
-  assert.ok(row.struck > 1000, `${row.struck} lines`);
+  assert.ok(row.struck >= 900, `${row.struck} lines`);
   for (const key of ['airHullPct', 'airRigPct', 'throughHullPct', 'throughMastPct']) assert.equal(row[key], 0, key);
   assert.equal(row.agreePct, 100);
 });

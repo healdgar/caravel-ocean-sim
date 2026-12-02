@@ -6,21 +6,20 @@
  "model": "taino-canoe",
  "label": "Taíno-style thirty-person dugout · c. 1492",
  "source": {
-  "vertices": 27323,
-  "indices": 83562,
+  "vertices": 26697,
+  "indices": 82170,
   "shards": 40,
-  "key": "fe39063646848f6a5349d2e0d14f654327d0de648fbf937072849b0dd94c07cc",
+  "key": "1f17473a93afe8ad10bb31cf038f3ae1ddccb43ae8217070408803a664ccb176",
   "surface": {
-   "area": 146.4491433452266,
+   "area": 145.4182095181461,
    "centroid": [
-    0.0054298265501264405,
-    0.03370284279466442,
-    -0.031390620050113144
+    0.005468320985481225,
+    0.033075120673355954,
+    -0.021426461167859727
    ],
    "materials": {
     "0": 24.82039945960601,
-    "1": 61.080140162245044,
-    "2": 0.3339556402594043,
+    "1": 60.38316197542443,
     "3": 0.5520507475435615,
     "15": 45.69042938603818,
     "16": 13.338108104824144,
@@ -40,14 +39,14 @@
   "rode": 0
  },
  "clusters": {
-  "count": 1013,
-  "triangles": 53911,
-  "levels": 7,
-  "roots": 218,
-  "groups": 101,
+  "count": 699,
+  "triangles": 49180,
+  "levels": 8,
+  "roots": 206,
+  "groups": 190,
   "parts": 149,
-  "rootError": 2.9881,
-  "rootTriangles": 6341
+  "rootError": 7.4683,
+  "rootTriangles": 6534
  },
  "far": {
   "voxel": 0.0389,
@@ -72,14 +71,14 @@
   "baseGeometric": 0,
   "steps": 3998,
   "coreTriangles": 4,
-  "depth": 9,
+  "depth": 10,
   "errorRange": [
    0.0796,
-   2.9107
+   4.6942
   ],
   "inflateMax": 0.4547,
   "euler": 2,
-  "farFirst": 830
+  "farFirst": 733
  },
  "splat": {
   "centre": [
@@ -89,11 +88,11 @@
   ],
   "ry": 1.1051,
   "rxSide": 5.803,
-  "rxEnd": 0.8572,
+  "rxEnd": 0.8602,
   "colour": [
-   0.32373,
-   0.23373,
-   0.14838
+   0.32349,
+   0.23349,
+   0.14821
   ]
  },
  "bound": {
@@ -102,26 +101,26 @@
    0.3694,
    0
   ],
-  "radius": 13.8604
+  "radius": 13.7702
  },
  "poses": 1,
  "files": {
   "body.bin": {
-   "bytes": 1787424,
-   "sha256": "d6f859c78b69201c8e76d35506e7ae566ab0e7a4a15312869ef82d6ce13b9a40",
+   "bytes": 1695532,
+   "sha256": "0c2f26f841c9b5bf63d99caf34a3bf2a5f3481626abe61e72aa477c17522ae07",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 670789,
-    "sha256": "76f0ce67979d48121564bd009ff6d6b755678b3829bdb29ced86046c40072285"
+    "bytes": 637394,
+    "sha256": "56fd7769a615e336f3cd39fd5ef4fe72c87da344e3394ac07d55895a82772227"
    }
   },
   "corners.bin": {
-   "bytes": 334248,
-   "sha256": "e931a4d213caa8fc0d836738dca393fa56655b4aacac78e1898fb6779a1beaae",
+   "bytes": 328680,
+   "sha256": "85d8934f2ee6f62c197e93d02d3fdb70e5b6f9dce00adf03c9e0d97669707fa6",
    "gzip": {
     "file": "corners.bin.gz",
-    "bytes": 90740,
-    "sha256": "f8873887f559c6b9e60ec6b44c0a170a2d7ca0c85ebe1eabe210b9b653e365b9"
+    "bytes": 89087,
+    "sha256": "c72a6105e13fa546711328879200a641ed6d21497f5d70bf31d8fe124b26005a"
    }
   }
  }

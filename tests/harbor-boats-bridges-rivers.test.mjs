@@ -876,6 +876,7 @@ test('Lisbon 1550 riverboats lock strictly inside rendered riverReaches at exact
   let submergedDraws = 0;
   // The water's optics as js/water-optics.js gives them: a capture composed whole from the material's view.
   const mockWaterOptics = {
+    device: mockDevice,
     capture() { throw Error('the trade vessels compose their capture whole'); },
     captureDirective: WATER_CAPTURE_DIRECTIVE,
     captureTail: (options) => waterCaptureWGSL({ ...options, surfaceWaves: false }),

@@ -103,9 +103,16 @@ test('tapered own-mast barriers and privately prepared moving spars retain exact
   for(const yaw of [0,.43,-.51]){
     const state={set:[1,.7,0],groupYaw:[yaw,-yaw,0],windSide:yaw<0?-8:5,windForward:4,rig:[{fill:.9},{fill:.4},{}]};
     const {fast,reference}=supportFastCompare(context,state,[[.5,.5],[.2,.3],[.5,.5+.0005]]);
-    assert.ok(Object.isFrozen(fast._surfaceActiveSupports),'only private complete prepared live arrays are immutable');
-    assert.equal(Object.isFrozen(reference._surfaceActiveSupports),false,'uncached moving views retain the independent array path');
+    assert.notEqual(fast._surfaceActiveSupports,context._surfaceCollisionSupports,'live pose view builds its own active support array');
+    assert.equal(fast._surfaceActiveSupports.length,reference._surfaceActiveSupports.length);
     for(const t of [0,.23,.65,1])assert.deepEqual(supportFastBytes(surfaceRopePoint(context.lines[0],t,{...fast,time:2,wind:9})),supportFastBytes(surfaceRopePoint(context.lines[0],t,{...reference,time:2,wind:9})));
+    // Private prepared data lives in the WeakMap snapshot (zero per-frame Object.freeze); mutating the exposed live array
+    // leaves fast's private snapshot intact while reference's independent uncached path validates the mutated entry.
+    const fastBefore=supportFastBytes(surfaceClothPoint(main,.5,.5,fast.poses.get(1),fast));
+    fast._surfaceActiveSupports.find(s=>s.kind==='spar').a[0]=NaN;
+    assert.deepEqual(supportFastBytes(surfaceClothPoint(main,.5,.5,fast.poses.get(1),fast)),fastBefore,'prepared live view reads its private immutable snapshot');
+    reference._surfaceActiveSupports.find(s=>s.kind==='spar').a[0]=NaN;
+    assert.throws(()=>surfaceClothPoint(main,.5,.5,reference.poses.get(1),reference),/Invalid rig support descriptor/,'uncached moving views retain the independent array path');
   }
 });
 

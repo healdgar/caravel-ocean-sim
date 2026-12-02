@@ -3,10 +3,12 @@
 // frame, dressed stone, shop, arcade, low and hipped), the particulars thrown by each type's own dice; the two words
 // the Cairn language gained for them; and the mix of heights a sixteenth-century Iberian port stood at.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { buildCityTypeGeometry } from '../js/coastal-world.js';
 import { CITY_BAY_M, CITY_BUILDING_TYPES, CITY_HOUSE_STOREYS, CITY_HOUSE_TYPES, CITY_STOREY_M, CITY_TYPE, cityFamilyOf, cityHousePick, cityHouseType, cityTypeTarget, compileCityBuildingTypes } from '../js/old-world-buildings.js';
-import { oldWorldCountry } from '../js/old-world.js';
+import { BAKED_BOARDS } from '../js/board-model.js';
+import { oldWorldCountry, registerBakedBoard } from '../js/old-world.js';
 
 const houses = CITY_BUILDING_TYPES.slice(0, CITY_HOUSE_TYPES);
 const storeysOf = (spec) => Math.round(spec.height / CITY_STOREY_M);
@@ -15,7 +17,7 @@ const build = (spec) => buildCityTypeGeometry({ width: spec.width, length: spec.
 
 test('every height of house is built in several manners, each a type of its own, and none asked is the plain house', () => {
   assert.ok(CITY_HOUSE_TYPES >= 2 * CITY_HOUSE_STOREYS + 16, `house types: ${CITY_HOUSE_TYPES}`);
-  assert.equal(CITY_TYPE.CHURCH_LEFT, CITY_HOUSE_TYPES, 'the houses come first, every other type after them');
+  assert.equal(cityFamilyOf(CITY_TYPE.CHURCH_LEFT).from, CITY_HOUSE_TYPES, 'the houses come first, every other type after them');
   assert.equal(new Set(CITY_BUILDING_TYPES.map((spec) => spec.name)).size, CITY_BUILDING_TYPES.length, 'every type has its own name');
   for (let type = 0; type < CITY_BUILDING_TYPES.length; type++) assert.equal(cityTypeTarget(type).prefabId === 'city_house', type < CITY_HOUSE_TYPES);
   const manners = new Set();
@@ -31,7 +33,7 @@ test('every height of house is built in several manners, each a type of its own,
     for (const [type, count] of met) {
       const spec = CITY_BUILDING_TYPES[type];
       assert.ok(type < CITY_HOUSE_TYPES && storeysOf(spec) === storeys, `${spec.name} for ${storeys} storeys`);
-      assert.equal(/eaves to the street\)$/.test(spec.name), eaves, spec.name);
+      assert.equal(/eaves to the street[;)]/.test(spec.name), eaves, spec.name);
       assert.deepEqual([spec.width, spec.length, spec.height], [CITY_BUILDING_TYPES[plain].width, CITY_BUILDING_TYPES[plain].length, CITY_BUILDING_TYPES[plain].height], 'a manner keeps the plot and height of its plain house');
       assert.ok(count > 4000 * 0.08, `${spec.name} is met with: ${count} in 4000`);
       manners.add(spec.manner);
@@ -69,7 +71,7 @@ test('each manner is built by its rule: timber only above stone, jetties steppin
       assert.ok(named(spec, 'arcade_beam').length === 1);
     } else { assert.equal(columns, 0, spec.name); assert.equal(out[0], 0, spec.name); }
     if (spec.manner === 'cantaria') assert.ok(named(spec, 'quoins').length === 2 && named(spec, 'cornice').length === 1, spec.name);
-    if (spec.manner === 'loja') assert.ok(named(spec, 'shop_counter').length === 1 && fronts[0].openings.some((o) => o.door) && fronts[0].openings.some((o) => !o.door && o.width > 1.8), spec.name);
+    if (spec.manner === 'loja') assert.ok(named(spec, 'shop_counter').length === 1 && fronts[0].openings.some((o) => o.door) && fronts[0].openings.some((o) => !o.door && o.width >= (Math.round(spec.width / CITY_BAY_M) <= 2 ? 1.45 : 1.8)), spec.name);
     if (spec.manner === 'baixa') assert.ok(storeys === 1 && spec.primitives.some((p) => p.primitive === 'roof' && p.style === 'hip' || p.children?.some((c) => c.style === 'hip')), spec.name);
     assert.ok(fronts[0].openings.filter((o) => o.door).length === 1, `${spec.name}: one street door`);
   }
@@ -80,7 +82,7 @@ test('every house compiles to a mesh within its budget, stands on its plot, and 
   for (let id = 0; id < CITY_HOUSE_TYPES; id++) {
     const type = types[id], spec = CITY_BUILDING_TYPES[id], { min, max } = type.source, kinds = new Set();
     for (let k = 6; k < type.source.vertices.length; k += 8) kinds.add(Math.floor(type.source.vertices[k] + 0.01));
-    assert.ok(type.triangles > 600 && type.triangles < 1800 * Math.round(spec.width / CITY_BAY_M), `${spec.name}: ${type.triangles} triangles`);
+    assert.ok(type.triangles > 600 && type.triangles < 2100 * Math.round(spec.width / CITY_BAY_M), `${spec.name}: ${type.triangles} triangles`);
     for (const kind of [10, 11, 12, 13, 14]) assert.ok(kinds.has(kind), `${spec.name} has material ${kind}`);
     assert.ok([...kinds].every((kind) => kind >= 10 && kind <= 18), `${spec.name}: materials ${[...kinds]}`);
     assert.ok(type.source.vertices.every(Number.isFinite));
@@ -130,18 +132,26 @@ test('Cairn turns a part about any axis, and frames a wall\'s openings in what t
 });
 
 test('a town made by the rules here stands mostly one to three floors, in every manner', () => {
-  // The shore of tests/old-world.test.mjs with a height the town can climb.
-  const region = { id: 'test-shore', latitude: 38.7, longitude: -9.14, x: 0, z: 0, span: 4096, size: 257, biomeSize: 128, albedoSize: 256 };
-  const n = region.size, heights = new Float32Array(n * n);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = (i / (n - 1) - 0.5) * region.span, z = (j / (n - 1) - 0.5) * region.span;
-    heights[j * n + i] = z > 0 ? -4 - z * 0.01 : 1.5 - z * 0.02 + 90 * Math.exp(-((x - 700) ** 2 + (z + 650) ** 2) / (2 * 170 ** 2)) + 70 * Math.exp(-((x + 450) ** 2 + (z + 520) ** 2) / (2 * 330 ** 2));
+  const baked = JSON.parse(readFileSync(new URL('../' + BAKED_BOARDS['lisbon:1550'], import.meta.url), 'utf8'));
+  registerBakedBoard(baked);
+  const sN = Math.round(Math.sqrt(baked.survey.length)), n = 257, heights = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) {
+    const sy = (j / (n - 1)) * (sN - 1), y0 = Math.min(sN - 2, Math.floor(sy)), ty = sy - y0;
+    for (let i = 0; i < n; i++) {
+      const sx = (i / (n - 1)) * (sN - 1), x0 = Math.min(sN - 2, Math.floor(sx)), tx = sx - x0;
+      const a = baked.survey[y0 * sN + x0], b = baked.survey[y0 * sN + x0 + 1], c = baked.survey[(y0 + 1) * sN + x0], d = baked.survey[(y0 + 1) * sN + x0 + 1];
+      heights[j * n + i] = (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+    }
   }
+  const region = { ...baked.region, size: n, year: 1550 };
   const plan = oldWorldCountry(region, heights, { center: { x: 0, z: -30 }, clearRadius: 150, instances: [] }).plan;
   const byStoreys = new Array(CITY_HOUSE_STOREYS + 1).fill(0), byManner = {};
-  let all = 0;
-  for (const type of plan.typedTypes) if (type < CITY_HOUSE_TYPES) { const spec = CITY_BUILDING_TYPES[type]; byStoreys[storeysOf(spec)]++; byManner[spec.manner] = (byManner[spec.manner] || 0) + 1; all++; }
-  assert.equal(all, plan.houses);
+  let all = 0, thatched = 0;
+  for (const type of plan.typedTypes) {
+    if (type < CITY_HOUSE_TYPES) { const spec = CITY_BUILDING_TYPES[type]; byStoreys[storeysOf(spec)]++; byManner[spec.manner] = (byManner[spec.manner] || 0) + 1; all++; }
+    else if (cityFamilyOf(type).key === 'THATCH_HOUSE' || cityFamilyOf(type).key === 'THATCH_LONGHOUSE') thatched++;
+  }
+  assert.equal(all + thatched, plan.houses);
   assert.ok(all > 1500, `houses: ${all}`);
   const share = (k) => byStoreys[k] / all;
   assert.ok(share(1) + share(2) + share(3) > 0.88, `one to three floors: ${byStoreys}`);

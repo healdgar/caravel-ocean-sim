@@ -250,7 +250,7 @@ test('6. requestWebGPUAdapter rejects under-limit (< 8 storage buffers) adapters
   const dev1 = await requestWebGPUDevice(hiLimAdapter, ['timestamp-query', 'texture-compression-bc']);
   assert.equal(dev1.ok, true);
   assert.deepEqual(seenDescriptors[0].requiredLimits, {
-    maxStorageBuffersPerShaderStage: 8,
+    maxStorageBuffersPerShaderStage: 16,
     maxStorageBuffersInVertexStage: 8,
     maxBufferSize: 1024 * 1024 * 1024,
     maxStorageBufferBindingSize: 512 * 1024 * 1024,
@@ -315,7 +315,7 @@ test('7. #err HUD banner, post-startup device.lost recovery, swapchain/init-flag
   assert.ok(swapTryIdx > 0 && clearFlagsIdx > swapTryIdx && submitIdx > swapTryIdx, 'one-shot flags must clear only after getCurrentTexture() succeeds');
 
   // Verify probe readback finite + < 1e4 check and writeFrame exposure/camera guard
-  assert.match(mainSrc, /!heights\.every\(\(val\) => Number\.isFinite\(val\) && Math\.abs\(val\) < 1e4\)/);
+  assert.match(mainSrc, /if \(!Number\.isFinite\(val\) \|\| Math\.abs\(val\) >= 1e4\) return;/);
   assert.match(mainSrc, /Number\.isFinite\(exposure\) && exposure > 0 \? exposure : 1\.0/);
 
   // Boulders compile no pipelines of their own: they are records of the one cut, whose programs and views are made

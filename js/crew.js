@@ -1875,6 +1875,8 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
     };
 
     // 1. Gunners beside each embrasure cannon, clear of every carriage footprint and trail.
+    const gunnerSpecs = [], salientSpecs = [], rampartSpecs = [], gateSpecs = [];
+    const pushSpec = (bucket, spec) => { specs.push(spec); bucket.push(spec); };
     (trace.guns ?? []).forEach((gun, gunIndex) => {
       const ly = gun.y + yGround;
       const gunDeck = decks ? (decks.find((d) => d.piece === gun.on) ?? nearestWorkDeck(trace, gun.x, gun.z)?.deck ?? null) : null;
@@ -1893,7 +1895,7 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
         const lz = gun.z - gun.nz * back - gun.nx * beside;
         if (!free(lx, lz, ly)) continue;
         if (gunDeck && (!deckContainsPoint(gunDeck, lx, lz, 0) || !surfaceMatches(gunDeck, lx, lz))) continue;
-        specs.push({ lx, ly, lz, routeZ: [lz, lz], localYaw: Math.atan2(gun.nx, gun.nz), role: 'Artillero', stationKind: 'embrasure', gunIndex });
+        pushSpec(gunnerSpecs, { lx, ly, lz, routeZ: [lz, lz], localYaw: Math.atan2(gun.nx, gun.nz), role: 'Artillero', stationKind: 'embrasure', gunIndex });
         break;
       }
     });
@@ -1910,7 +1912,7 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
         if (!spot) continue;
         const ly = near.deck.y + yGround;
         const routeZ = safePatrolRouteZ(spot[0], spot[1], 1.2, near.deck, ly);
-        specs.push({ lx: spot[0], ly, lz: spot[1], routeZ, localYaw: Math.atan2(corner[0], corner[1]), role: 'Vigía de Garita', stationKind: 'bastion' });
+        pushSpec(salientSpecs, { lx: spot[0], ly, lz: spot[1], routeZ, localYaw: Math.atan2(corner[0], corner[1]), role: 'Vigía de Garita', stationKind: 'bastion' });
       }
     } else {
       for (const at of uniqueSalients) {
@@ -1920,7 +1922,7 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
         if (!spot) continue;
         const [lx, lz, ly] = spot;
         const routeZ = safePatrolRouteZ(lx, lz, 1.2, null, ly);
-        specs.push({ lx, ly, lz, routeZ, localYaw: Math.atan2(lx, lz), role: 'Vigía de Garita', stationKind: 'bastion' });
+        pushSpec(salientSpecs, { lx, ly, lz, routeZ, localYaw: Math.atan2(lx, lz), role: 'Vigía de Garita', stationKind: 'bastion' });
       }
     }
 
@@ -1948,7 +1950,7 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
           const run = Math.abs(dc) > 0.85 ? Math.min(6, (deck.z1 - deck.z0) * 0.4) : 0;
           const routeZ = safePatrolRouteZ(cx, cz, run, deck, ly);
           const localYaw = routeZ[1] - routeZ[0] > 0.1 ? (beat % 2 ? Math.PI : 0) : Math.atan2(-dc, ds);
-          specs.push({ lx: cx, ly, lz: cz, routeZ, localYaw, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
+          pushSpec(rampartSpecs, { lx: cx, ly, lz: cz, routeZ, localYaw, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
         });
       } else {
         const platforms = decks.filter((d) => d.kind === 'platform');
@@ -1962,7 +1964,7 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
             const spot = findClearOnDeck(deck, tx, tz);
             if (!spot) continue;
             const routeZ = safePatrolRouteZ(spot[0], spot[1], Math.min(6, zSpan * 0.38), deck, ly);
-            specs.push({ lx: spot[0], ly, lz: spot[1], routeZ, localYaw: beat % 2 ? Math.PI : 0, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
+            pushSpec(rampartSpecs, { lx: spot[0], ly, lz: spot[1], routeZ, localYaw: beat % 2 ? Math.PI : 0, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
             beat++;
           }
         }
@@ -1978,7 +1980,7 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
         const [lx, lz, ly] = spot;
         const run = Math.abs(wall.uz) > 0.85 ? Math.min(6, wall.length * 0.3) : 1.2;
         const routeZ = safePatrolRouteZ(lx, lz, run, null, ly);
-        specs.push({ lx, ly, lz, routeZ, localYaw: beat % 2 ? Math.PI : 0, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
+        pushSpec(rampartSpecs, { lx, ly, lz, routeZ, localYaw: beat % 2 ? Math.PI : 0, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
       });
     }
 
@@ -1993,13 +1995,13 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
           for (const hand of [-1, 1]) {
             const [tx, tz] = deckFromLocal(gateRoof, halfSpan * hand, zMid);
             const spot = findClearOnDeck(gateRoof, tx, tz);
-            if (spot) specs.push({ lx: spot[0], ly: gateRoof.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'gate-roof' });
+            if (spot) pushSpec(gateSpecs, { lx: spot[0], ly: gateRoof.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'gate-roof' });
           }
         } else if (gatePortal) {
           for (const hand of [-1, 1]) {
             const [tx, tz] = deckFromLocal(gatePortal, 2.4 * hand, 0);
             const spot = findClearOnDeck(gatePortal, tx, tz);
-            if (spot) specs.push({ lx: spot[0], ly: gatePortal.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'gate-portal' });
+            if (spot) pushSpec(gateSpecs, { lx: spot[0], ly: gatePortal.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'gate-portal' });
           }
         } else {
           for (const hand of [-1, 1]) {
@@ -2007,7 +2009,7 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
             const near = nearestWorkDeck(trace, gateX, gateZ, ['platform', 'tower', 'bastion']);
             if (!near || near.dist > 3.5) continue;
             const spot = findClearOnDeck(near.deck, gateX, gateZ);
-            if (spot) specs.push({ lx: spot[0], ly: near.deck.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
+            if (spot) pushSpec(gateSpecs, { lx: spot[0], ly: near.deck.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
           }
         }
       } else {
@@ -2016,9 +2018,22 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
           const spot = findClearInOutline(gateX, gateZ, 'gate');
           if (!spot) continue;
           const [lx, lz, ly] = spot;
-          specs.push({ lx, ly, lz, routeZ: [lz, lz], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
+          pushSpec(gateSpecs, { lx, ly, lz, routeZ: [lz, lz], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
         }
       }
+    }
+
+    // Order watch posts in balanced rounds (2 gunners, 1 patrolling rampart sentry, 1 salient lookout, 1 gate guard)
+    // so a finite garrison watch roll staffs every function of a castle rather than spending every man on guns alone.
+    const patrolFirst = (list) => [...list].sort((a, b) => Math.abs(b.routeZ[1] - b.routeZ[0]) - Math.abs(a.routeZ[1] - a.routeZ[0]));
+    const qGun = [...gunnerSpecs], qRamp = patrolFirst(rampartSpecs), qSal = patrolFirst(salientSpecs), qGate = [...gateSpecs];
+    specs.length = 0;
+    while (qGun.length || qRamp.length || qSal.length || qGate.length) {
+      if (qGun.length) specs.push(qGun.shift());
+      if (qGun.length) specs.push(qGun.shift());
+      if (qRamp.length) specs.push(qRamp.shift());
+      if (qSal.length) specs.push(qSal.shift());
+      if (qGate.length) specs.push(qGate.shift());
     }
   }
 

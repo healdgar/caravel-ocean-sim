@@ -5,7 +5,7 @@ import {proceduralRigContext} from './additional-rig.js';
 import {ADDITIONAL_DESIGNS,additionalDesign} from './models/additional.js';
 import {LATER_SAIL_DESIGNS,laterSailDesign} from './models/later-sail.js';
 import {ROWING_DESIGNS,rowingDesign} from './models/rowing.js';
-import {rigSurfacePose,surfaceControlIndex,surfaceRopePoint,withRigPoseContext} from './rig-surface.js';
+import {rigSurfacePose,surfaceControlIndex,surfaceRestPoint,surfaceRopePoint,withRigPoseContext} from './rig-surface.js';
 import {resolveVesselRopeChain} from './rope-wave.js';
 import {rowingStationPose,rowingSteeringPose} from './rowing.js';
 
@@ -149,7 +149,13 @@ export function createRigGPUData(asset){
   for(let i=0;i<count;i++){
     const at=i*9,meta=i*12,material=source[at+6],kind=Math.floor(material),code=Math.round((material-kind)*64),index=indices.get(code);
     if((kind===9||kind===13)&&index!==undefined)vertices.set([1,index,source[at+7],source[at+8]],meta);
-    else if(kind===10&&index!==undefined)vertices.set([2,index,0,0],meta);
+    else if(kind===19&&index!==undefined){
+      const sObj=surfaces[index],u=source[at+7],v=source[at+8],e=.0005,r0=surfaceRestPoint(sObj,u,v);
+      const du=rigGPUSub(surfaceRestPoint(sObj,u+e,v),surfaceRestPoint(sObj,u-e,v)),dv=rigGPUSub(surfaceRestPoint(sObj,u,v+e),surfaceRestPoint(sObj,u,v-e));
+      const n=rigGPUUnit(rigGPUCross(du,dv)),t=rigGPUUnit(du),b=rigGPUUnit(rigGPUCross(n,t));
+      const off=[source[at]-r0[0],source[at+1]-r0[1],source[at+2]-r0[2]],normal=Array.from(source.subarray(at+3,at+6));
+      vertices.set([8,index,u,v,rigGPUDot(off,t),rigGPUDot(off,b),rigGPUDot(off,n),0,rigGPUDot(normal,t),rigGPUDot(normal,b),rigGPUDot(normal,n),0],meta);
+    }else if(kind===10&&index!==undefined)vertices.set([2,index,0,0],meta);
     else if(kind===12&&source[at+7]>=100){
       const lineIndex=Math.round(source[at+7]-100),line=context.lines[lineIndex],t=source[at+8];
       if(!line||line.static)throw Error('Invalid GPU running-rig vertex');

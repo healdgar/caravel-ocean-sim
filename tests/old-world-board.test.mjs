@@ -10,7 +10,7 @@ import { BAKED_BOARDS, BAKED_WORLDS, BOARD_RIVERS, BOARD_SURVEY_SIZE, BOARD_VERS
 import { BOARD_WAY_FLOATS, boardStampTables } from '../js/board-stamp.js';
 import { BOARD_INDEX_SIZE, BOARD_STREETFRONT, BOARD_THATCHED, BOARD_WORKS, alignWaterfrontWharves, boardRoadCrossings } from '../js/old-world-board.js';
 import { CITY_BLOCK_FLOATS, CITY_TREES } from '../js/old-world-city.js';
-import { CITY_BUILDING_TYPES, CITY_FAMILIES, CITY_THATCH_ROOF, CITY_TYPE, CITY_TYPE_SLIGHT_FROM, CITY_TYPED_FLOATS, CITY_TYPES_OVERHEAD, CITY_TYPES_SLIGHT, cityFamilyOf } from '../js/old-world-buildings.js';
+import { CITY_BUILDING_TYPES, CITY_FAMILIES, CITY_THATCH_ROOF, CITY_TYPE, CITY_TYPE_SLIGHT_FROM, CITY_TYPED_FLOATS, CITY_TYPES_OVERHEAD, CITY_TYPES_SLIGHT, CITY_TYPES_WATERSIDE, cityFamilyOf } from '../js/old-world-buildings.js';
 import { WORKS_FENCE, WORKS_WHEEL } from '../js/old-world-works.js';
 import { cityContinuumMaterial } from '../js/wgsl/city-continuum.js';
 import { continuumModuleWGSL } from '../js/wgsl/continuum-cut.js';
@@ -159,7 +159,9 @@ test('a founded board stands in the game as its own buildings, land and woods, a
   for (let i = 0; i < plan.typedCount; i++) {
     const at = plan.typed.subarray(i * CITY_TYPED_FLOATS, (i + 1) * CITY_TYPED_FLOATS);
     assert.ok(at.every(Number.isFinite) && plan.typedTypes[i] < CITY_BUILDING_TYPES.length, `building ${i}`);
-    if (!['WHARF', 'FOOTBRIDGE', 'STONE_BRIDGE', 'STONE_BRIDGE_SPAN'].includes(keyOf(plan.typedTypes[i]))) assert.ok(bayHeight(at[0], at[2]) > 0.5, `building ${i} stands in the water at ${at[0]}, ${at[2]}`);
+    const key = keyOf(plan.typedTypes[i]);
+    if (['SLIPWAY', 'CAREENING_SHED'].includes(key)) assert.ok(bayHeight(at[0], at[2]) > 0, `foreshore work ${i} (${key}) stands on the shore at ${at[0]}, ${at[2]}`);
+    else if (!CITY_TYPES_WATERSIDE.has(plan.typedTypes[i])) assert.ok(bayHeight(at[0], at[2]) > 0.5, `building ${i} (${key}) stands in the water at ${at[0]}, ${at[2]}`);
   }
   assert.ok(stats.milliseconds < 2000, `laid in ${stats.milliseconds} ms`);
 
@@ -261,7 +263,7 @@ test('a founded board stands in the game as its own buildings, land and woods, a
     if (land.kind === OLD_WORLD_LAND.CITY) { town++; assert.ok(trees === OLD_WORLD_NO_TREES || trees.spacing >= 8, 'a town tree is a planted one'); }
     if (land.kind === OLD_WORLD_LAND.WOOD) {
       woods++;
-      assert.ok(land.vegetation > 0.9, `standing wood is dense forest: ${land.vegetation}`);
+      if (country.beyondTown(x, z) > 40) assert.ok(land.vegetation > 0.9, `standing wood beyond town skirt is dense forest: ${land.vegetation}`);
       assert.ok(trees === null || trees === OLD_WORLD_NO_TREES, 'a wood keeps the forest\'s rules');
       if (trees === null) forest++;
     }
@@ -508,7 +510,6 @@ test('waterfront wharves chain continuously along shoreline contours and roadsid
   // The city's records are its types at their own size: its material reads no stretch; and the horizon's sections are
   // thinned through the shared core's area-preserving hash, not a copy of it.
   const CITY_RENDER = continuumModuleWGSL({ pass: 'view', material: cityContinuumMaterial(TERRAIN_CITY) }), CITY_SELECT = continuumModuleWGSL({ pass: 'select' });
-  assert.doesNotMatch(cityContinuumMaterial(TERRAIN_CITY).wgsl(), /continuumStretch/);
-  assert.match(CITY_SELECT, /splatScale=continuumThin\(span,/);
-  assert.doesNotMatch(CITY_SELECT + CITY_RENDER, /keepProb/);
+  assert.doesNotMatch(cityContinuumMaterial(TERRAIN_CITY).wgsl(), /continuumStretch|keepProb|continuumThin|continuumProfileThin/);
+  assert.match(CITY_SELECT, /splatScale=continuumProfileThin\(span,/);
 });

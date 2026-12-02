@@ -203,8 +203,8 @@ export function createRowingShipMesh(modelId,{groups,parts}={}){
     for(const zStrap of [c.z-L*.6,c.z+L*.6])box([-w-.008/sx,base,zStrap-.018/sz],[w+.008/sx,y+h+.008/sy,zStrap+.018/sz],3);
   }
   const bailerY=rowingDeck(modelId,2.8);box([.22,bailerY,2.7],[.35,bailerY+.09,2.9],1);
-  // Twin fore-and-aft mooring bitts, heavy athwartship mast partner & coiled painter hawser.
-  for(const bz of [-4.65,4.65]){
+  // Twin fore-and-aft mooring bitts & coiled painter hawser on anchored European hulls (not dugout canoes).
+  if(d.equipment.anchor)for(const bz of [-4.65,4.65]){
     const bDeck=rowingDeck(modelId,bz),bw=Math.min(.22,rowingHullWidth(modelId,bz,bDeck+p.deck*.4)*.55);
     if(bw>.08){
       for(const bx of [-bw,bw])tube([bx,bDeck,bz],[bx,bDeck+.24/sy,bz],.028/sx,1,.025/sx,8);
@@ -226,9 +226,13 @@ export function createRowingShipMesh(modelId,{groups,parts}={}){
   }
   for(const m of context.masts){
     const start=out.length;tube(m.foot,m.head,m.radius,10,.018,12);
-    // Mast-partner oak thwart beam & iron mast collars / hound band.
-    const mw=Math.max(.18,rowingHullWidth(modelId,m.foot[2],p.deck)-d.shellThicknessMetres/sx);
-    box([-mw,p.deck-.05/sy,m.foot[2]-.06/sz],[mw,p.deck+.01/sy,m.foot[2]+.06/sz],1);
+    group('mast.'+m.id,'mast.'+m.id,start);
+    // Centerline oak mast-partner block (kjerringa) on the floorboards, clear of seated rowers.
+    const partnerStart=out.length,pw=m.radius*1.9;
+    box([-pw,m.foot[1],m.foot[2]-pw],[pw,m.foot[1]+.12/sy,m.foot[2]+pw],1);
+    group('hull.mast-partner.'+m.id,'hull',partnerStart);
+    // Iron mast collars / hound bands in their own rigging group so mast.<id> stays pure spar timber.
+    const bandStart=out.length;
     for(const yf of [.38,.72,.92]){
       const y=m.foot[1]+(m.head[1]-m.foot[1])*yf,mr=m.radius*(1-yf*.6)+.006/sx;
       for(let k=0;k<12;k++){
@@ -236,7 +240,7 @@ export function createRowingShipMesh(modelId,{groups,parts}={}){
         tube([mr*Math.cos(a0),y,zOff+mr*Math.sin(a0)],[mr*Math.cos(a1),y,zOff+mr*Math.sin(a1)],.008/sx,3,.008/sx,4,undefined,true);
       }
     }
-    group('mast.'+m.id,'mast.'+m.id,start);
+    group('rig.mast-bands.'+m.id,'mast.'+m.id,bandStart);
   }
   for(const s of context.surfaces){
     const start=out.length,n=20;

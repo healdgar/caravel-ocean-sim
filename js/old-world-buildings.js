@@ -394,7 +394,7 @@ function gunParapet(line, inner, base, at, closed = false, material = 'ashlar') 
       if (c - embrasure / 2 - t > 0.2) piece('parapet_merlon', t, c - embrasure / 2, base + sill, base + rise);
       t = c + embrasure / 2;
       const [gx, gz] = O(c);
-      guns.push({ x: gx + (p + 0.8) * s.vx, y: base, z: gz + (p + 0.8) * s.vz, nx: -s.vx, nz: -s.vz });
+      guns.push({ x: gx + (p + 0.8) * s.vx, y: base, z: gz + (p + 0.8) * s.vz, nx: -s.vx || 0, nz: -s.vz || 0 });
     }
     if (s.L - t > 0.2) piece('parapet_merlon', t, s.L, base + sill, base + rise);
   });

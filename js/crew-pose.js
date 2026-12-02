@@ -252,7 +252,7 @@ function poseGroundedGunBody(a,s,boat,requestedLean,hands=null,{floorAt=null,sto
     const x=stanceX*s.scale[0],z=f.ankle[2]*s.scale[2],X=s.position[0]+c*x+sn*z;
     let Z=s.position[2]-sn*x+c*z;
     const extent=[];
-    for(const u of [f.min[0],f.max[0]])for(const v of [f.min[2],f.max[2]])extent.push(-sn*u*s.scale[0]+c*v*s.scale[2]);
+    for(const u of [f.min[0]-f.ankle[0],f.max[0]-f.ankle[0]])for(const v of [f.min[2]-f.ankle[2],f.max[2]-f.ankle[2]])extent.push(-sn*u*s.scale[0]+c*v*s.scale[2]);
     Z=Math.max(platformMin-Math.min(...extent)+.025,Math.min(platformMax-Math.max(...extent)-.025,Z));
     const step=.05,n=poseUnit([-(floor(X+step,Z)-floor(X-step,Z))/(2*step),1,-(floor(X,Z+step)-floor(X,Z-step))/(2*step)]);
     const sole=[X,floor(X,Z)+.002,Z],ankle=sole.map((v,i)=>v+n[i]*f.ankleAboveSole*s.scale[1]);
@@ -263,7 +263,7 @@ function poseGroundedGunBody(a,s,boat,requestedLean,hands=null,{floorAt=null,sto
     // the two limits that come from what gun this is. How far he bends for it is found where his joints are.
     const lift=feet.reduce((sum,p)=>sum+p.target[1]-a.footContacts[p.side].ankle[1],0)/2,victoryGun=boat.modelId==='victory'?s.job?.gun:null;
     const mode=hands&&stoop?1:hands&&requestedLean>0?2:requestedLean>0?3:0,held=hands?hands.map(p=>actorLocal(p,s)):[[0,0,0],[0,0,0]];
-    const dropLimit=victoryGun?.stage==='prime'?.12:victoryGun?.kind==='carronade'?.18:.36,forwardLimit=boat.modelId==='victory'&&hands&&requestedLean>0?(s.job?.gun?.stage==='prime'?.30:.46):0;
+    const dropLimit=victoryGun?.stage==='prime'?.12:victoryGun?.kind==='carronade'?.18:.36,forwardLimit=boat.modelId==='victory'&&hands&&requestedLean>0?(victoryGun?.stage==='prime'?.30:victoryGun?.kind==='carronade'?.42:.38):0;
     const normals=feet.map(p=>poseUnit([c*p.normal[0]-sn*p.normal[2],p.normal[1],sn*p.normal[0]+c*p.normal[2]]));
     a.put(CREW_SOLVE_OP.gunBody,mode,requestedLean,lift,dropLimit,forwardLimit,0,0,...held[0],0,...held[1],0,...feet[0].target,0,...feet[1].target,0,...normals[0],0,...normals[1],0);
     for(const p of feet)(s.grips??={})['foot_'+p.side]=p.target;
@@ -325,7 +325,7 @@ function poseGroundedGunBody(a,s,boat,requestedLean,hands=null,{floorAt=null,sto
       const across=(target[0]-shoulder[0])**2+(target[1]-shoulder[1])**2;
       workspaceForward=Math.max(workspaceForward,target[2]-shoulder[2]-Math.sqrt(Math.max(0,reach*reach-across)));
     }
-    workspaceForward=Math.max(0,Math.min((s.job?.gun?.stage==='prime'?.30:.46)-.04*fraction,workspaceForward));
+    workspaceForward=Math.max(0,Math.min((s.job?.gun?.stage==='prime'?.30:s.job?.gun?.kind==='carronade'?.42:.38)-.04*fraction,workspaceForward));
     if(workspaceForward){const p=posePosition(a.world[pelvis]);p[2]+=workspaceForward;poseMoveBone(a,pelvis,p);}
   }
   // As in the rowing stance, lower the pelvis only as much as the genuine leg

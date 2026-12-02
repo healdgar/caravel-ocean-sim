@@ -270,17 +270,20 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
       const y=windowLow+sheerEnd,Y=windowHigh+sheerEnd;
       box([x-half-.022,y-.022,end-.012],[x+half+.022,Y+.022,end+.008],1);
       quad([x-half,y,z+.004],[x+half,y,z+.004],[x+half,Y,z+.004],[x-half,Y,z+.004],11);
-      for(const X of [x-half,x,x+half])tube([X,y,z+.012],[X,Y,z+.012],.009,17,.009,4);
-      tube([x-half,(y+Y)*.5,z+.012],[x+half,(y+Y)*.5,z+.012],.009,17,.009,4);
+      for(const X of [x-half,x,x+half])tube([X,y,z+.010],[X,Y,z+.010],.009,17,.009,4);
+      tube([x-half,(y+Y)*.5,z+.010],[x+half,(y+Y)*.5,z+.010],.009,17,.009,4);
     }
+  }
+  group('stern.windows','hull',sternStart);
+  if(windowHigh>windowLow){
     // Brass poop-stern taffrail lantern on wrought-iron gooseneck bracket.
-    const taffY=additionalDeck(modelId,end)+design.barrier+.06;
+    const lanternStart=out.length,taffY=additionalDeck(modelId,end)+design.barrier+.06;
     tube([0,taffY-.12,end-.02],[0,taffY+.16,end+.16],.014,3,.011,6);
     tube([0,taffY+.16,end+.16],[0,taffY+.28,end+.16],.045,25,.058,8);
     tube([0,taffY+.19,end+.16],[0,taffY+.26,end+.16],.048,11,.048,8);
     tube([0,taffY+.28,end+.16],[0,taffY+.36,end+.16],.056,25,.012,8);
+    group('stern.lantern','hull',lanternStart);
   }
-  group('stern.windows','hull',sternStart);
   const frameStart=out.length;
   for(let i=3;i<zs.length-3;i+=5)for(const side of [-1,1]){
     const station=zs[i],base=additionalDeck(modelId,station)-hullLoftSheer(profile,station),samples=[profile.levels[0]+.025,...profile.levels.filter(y=>y>profile.levels[0]+.025&&y<base),base];
@@ -305,9 +308,9 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
   box([-.035,rudderBottom,stock[2]-.035],[.035,rudderTop,stock[2]+.055],14);
   for(const side of [-1,1])quad(...blade.map(([y,z])=>[side*.035,y,z]),14);
   for(let i=0;i<blade.length;i++){const a=blade[i],b=blade[(i+1)%blade.length];quad([-.035,...a],[.035,...a],[.035,...b],[-.035,...b],14);}
-  // Wrought-iron pintle/gudgeon straps across rudder cheeks.
+  // Pintle/gudgeon straps across rudder cheeks (material 14 so they turn with the rudder on CPU & GPU).
   for(const strapY of [rudderBottom+.18,(rudderBottom+.38)*.5,.32]){
-    box([-.040,strapY-.016,stock[2]-.040],[.040,strapY+.016,stock[2]+.28],3);
+    box([-.040,strapY-.016,stock[2]-.040],[.040,strapY+.016,stock[2]+.28],14);
   }
   group('helm.rudder','helm.rudder',rudderStart,{type:'rudder'});
   const tillerStart=out.length,handle=design.steering.handle;
@@ -361,27 +364,27 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
   group('hatch.coaming','hatch.main',coamingStart);
   const hatchStart=out.length,h=design.hatch,hinge=[h.centre[0],h.centre[1],h.centre[2]-h.size[2]/2];
   box([h.centre[0]-h.size[0]/2,h.centre[1],hinge[2]],[h.centre[0]+h.size[0]/2,h.centre[1]+h.size[1],hinge[2]+h.size[2]],18);
-  // Carved border battens, cross-cleats and wrought-iron hinges/lifting rings on hatch leaf.
+  // Carved border battens, cross-cleats and hinges/lifting rings on hatch leaf (material 18 so the leaf pivots whole).
   for(const z of [hinge[2]+.10,hinge[2]+h.size[2]-.10]){
-    box([h.centre[0]-h.size[0]/2,h.centre[1]+h.size[1],z-.025],[h.centre[0]+h.size[0]/2,h.centre[1]+h.size[1]+.025,z+.025],17);
+    box([h.centre[0]-h.size[0]/2,h.centre[1]+h.size[1],z-.025],[h.centre[0]+h.size[0]/2,h.centre[1]+h.size[1]+.022,z+.025],18);
   }
   for(const x of [h.centre[0]-h.size[0]*.34,h.centre[0]+h.size[0]*.34]){
-    box([x-.018,h.centre[1]+h.size[1]-.002,hinge[2]+.02],[x+.018,h.centre[1]+h.size[1]+.018,hinge[2]+.30],3);
-    ring([x,h.centre[1]+h.size[1]+.024,hinge[2]+h.size[2]-.14],.032,.008,3,'y',10);
+    box([x-.018,h.centre[1]+h.size[1]-.002,hinge[2]+.02],[x+.018,h.centre[1]+h.size[1]+.016,hinge[2]+.30],18);
+    ring([x,h.centre[1]+h.size[1]+.016,hinge[2]+h.size[2]-.14],.032,.006,18,'y',10);
   }
   group('hatch.main','hatch.main',hatchStart,{type:'hatch',pivot:hinge});
   // Working deck furniture clear of crew lanes: windlass, main capstan & helmsman's binnacle.
   const fitStart=out.length;
-  const wZ=hatchFore-.34,wY=additionalDeck(modelId,wZ);
-  for(const wx of [-.46,.46])box([wx-.04,wY,wZ-.045],[wx+.04,wY+.30,wZ+.045],17);
-  tube([-.50,wY+.21,wZ],[.50,wY+.21,wZ],.085,1,.085,12);
+  const wZ=modelId==='santa-maria'?-3.35:hatchFore-.34,wY=additionalDeck(modelId,wZ),wHalf=modelId==='santa-maria'?.40:.46;
+  for(const wx of [-wHalf,wHalf])box([wx-.04,wY,wZ-.045],[wx+.04,wY+.30,wZ+.045],17);
+  tube([-wHalf-.04,wY+.21,wZ],[wHalf+.04,wY+.21,wZ],.085,1,.085,12);
   for(const rx of [-.24,0,.24])ring([rx,wY+.21,wZ],.090,.012,3,'z',12);
   const cZ=modelId==='santa-maria'?.92:1.38,cY=additionalDeck(modelId,cZ);
   tube([0,cY,cZ],[0,cY+.44,cZ],.15,1,.12,12);
   tube([0,cY+.42,cZ],[0,cY+.54,cZ],.17,17,.17,12);
   ring([0,cY+.48,cZ],.176,.012,3,'y',14);
   for(let k=0;k<4;k++){const a=k*Math.PI/2+.4;tube([0,cY+.48,cZ],[.24*Math.cos(a),cY+.48,cZ+.24*Math.sin(a)],.016,17,.014,6);}
-  const binZ=modelId==='santa-maria'?3.55:3.25,binY=additionalDeck(modelId,binZ);
+  const binZ=modelId==='santa-maria'?3.55:4.35,binY=additionalDeck(modelId,binZ);
   box([-.18,binY,binZ-.12],[.18,binY+.48,binZ+.12],1);
   box([-.20,binY+.48,binZ-.14],[.20,binY+.52,binZ+.14],17);
   tube([-.08,binY+.52,binZ],[ -.08,binY+.62,binZ],.042,25,.028,8);

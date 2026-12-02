@@ -99,7 +99,7 @@ test('each walker is a valid place on a route and the layout does not change bet
     assert.ok(words[at+10]<=0xffff);
   }
   // Laid again and paved with the board's own streets, as the pack does.
-  const again=paveCityStreets(layTownStreets(port,(x,z)=>terrainSurfaceSample(heights,x,z,r)),streets.cityWays);
+  const again=paveCityStreets(layTownStreets(port,(x,z)=>terrainSurfaceSample(heights,x,z,r),{suppressSyntheticCountryRoads:true}),streets.cityWays);
   assert.deepEqual(again.stats.wayMetres,streets.stats.wayMetres);
   assert.deepEqual(Buffer.from(again.field.buffer),Buffer.from(streets.field.buffer));
   assert.deepEqual(Buffer.from(again.walkers.buffer),Buffer.from(streets.walkers.buffer));

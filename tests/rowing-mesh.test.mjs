@@ -23,7 +23,9 @@ test('each craft has its own closed open-top shell, seats, complete propulsors a
     assert.equal(ids.has('hull.keel'),!!d.keel);assert.equal(ids.has('hull.clinker-laps'),d.construction==='clinker-oak');
     assert.equal(asset.groups.filter(g=>g.id.startsWith('rowing.port.')).length,d.id==='oseberg'?30:0,'only the Oseberg interpretation has the thirty excavated-pattern hull oar ports');
     assert.equal(asset.groups.filter(g=>g.motion?.type==='rowing-blade').length,d.stations.length);
-    assert.equal(asset.groups.filter(g=>g.id.startsWith('sail.')).length,d.surfaces.length);assert.equal(asset.groups.filter(g=>g.id.startsWith('mast.')).length,d.masts.length);
+    assert.equal(asset.groups.filter(g=>g.id.startsWith('sail.')&&!g.id.endsWith('.edge')).length,d.surfaces.length);
+    assert.equal(asset.groups.filter(g=>g.id.startsWith('sail.')&&g.id.endsWith('.edge')).length,d.surfaces.length);
+    assert.equal(asset.groups.filter(g=>g.id.startsWith('mast.')).length,d.masts.length);
     for(const station of d.stations)assert.ok(ids.has('rowing.propulsor.'+station.id));
     for(const group of asset.groups){assert.equal(group.firstVertex%3,0);assert.equal(group.vertexCount%3,0);assert.ok(group.firstVertex+group.vertexCount<=asset.raw.length/9);}
   }
@@ -48,7 +50,7 @@ test('posed blade vertices follow the exact force/hand frame while static hull r
       assert.equal(pose(boat,1.8,7,target),true);const live=d.stations.map(s=>rowingStationPose(boat,s.id));live.push(rowingSteeringPose(boat));
       const bits=new Uint32Array(target.buffer);
       for(let i=0;i<sourceBits.length;i+=9){
-        const kind=Math.floor(asset.vertices[i+6]),dynamic=[9,10,12,16,17].includes(kind);
+        const kind=Math.floor(asset.vertices[i+6]),dynamic=[9,10,12,16,17,19].includes(kind);
         for(let j=0;j<9;j++)if(!dynamic||j>=6)assert.equal(bits[i+j],sourceBits[i+j]);
         rowingMeshTestNear(Math.hypot(target[i+3],target[i+4],target[i+5]),1,1e-5);
         if((kind===16||kind===17)&&i%63===0){

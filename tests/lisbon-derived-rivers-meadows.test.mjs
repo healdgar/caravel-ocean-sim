@@ -62,8 +62,8 @@ test('every trade vessel is a ship continuum body and rowed boats carry 3D pilot
   assert.match(tradeVesselView, /tradeVesselContinuumMask\(/);
   assert.doesNotMatch(tradeVesselView, /\bdiscard\b/);
 
-  // Arch 4 (river barge) & Arch 6 (harbor skiff) must carry zero peg-man hull geometry (mat 27 / >=29 banned),
-  // real 3D wooden sweep/tiller (mat 28), and real 65-joint rigged human deckStations (stern pilot + oarsmen)
+  // Arch 4 (river barge) & Arch 6 (harbor barque, built on nina) must carry zero peg-man hull geometry (mat 27 / >=31 banned),
+  // real 3D wooden sweep/tiller (mat 28 on barge; real rudder/helm on barque), and real rigged human deckStations
   for (const idx of [4, 6]) {
     const a = archetypes[idx];
     const mats = new Set();
@@ -71,7 +71,11 @@ test('every trade vessel is a ship continuum body and rowed boats carry 3D pilot
     assert.ok(!mats.has(27), `archetype ${idx} must not bake hex peg-man pilot (mat 27)`);
     // 29 and 30 are her colours' bunting (ensign and pennant); the old peg-man oarsmen were the codes past them.
     assert.ok(![...mats].some((m) => m >= 31), `archetype ${idx} must not bake hex peg-man oarsmen (mat >= 31)`);
-    assert.ok(mats.has(28), `archetype ${idx} missing 3D sweep/tiller (mat 28)`);
+    if (idx === 4) {
+      assert.ok(mats.has(28), `archetype ${idx} missing 3D sweep/tiller (mat 28)`);
+    } else {
+      assert.ok(a.modelId === 'nina' && mats.has(10), `archetype ${idx} built on physical hull with timber rudder/spars`);
+    }
     assert.ok(Array.isArray(a.deckStations) && a.deckStations.some((s) => s.station === 'pilot' || s.poseKind === 'helm'),
       `archetype ${idx} missing rigged human stern pilot/helm station`);
     if (idx === 4) {
@@ -142,11 +146,21 @@ test('Lisbon waterfront is procedurally derived with zero isLisbonRoyalDock and 
   }
   assert.deepEqual(portHits, [], `port buildings inside river channels: ${portHits.join(', ')}`);
 
-  // Zero city building blocks inside river channels
+  // Zero non-waterside city building blocks inside river channels (waterside types like QUAY_ARCH & WATERMILL belong on rivers)
+  const watersideBlocks = new Set();
+  const typedBlocks = pack.city?.typedBlocks;
+  if (typedBlocks?.length) {
+    for (let i = 0; i < typedTypes.length; i++) {
+      if (!CITY_TYPES_WATERSIDE.has(typedTypes[i])) continue;
+      const first = typedBlocks[i * 2], count = typedBlocks[i * 2 + 1];
+      for (let b = first; b < first + count; b++) watersideBlocks.add(b);
+    }
+  }
   const cityHits = [];
   const blocks = pack.city?.blocks;
   if (blocks?.length) {
-    for (let i = 0; i + CITY_BLOCK_FLOATS <= blocks.length; i += CITY_BLOCK_FLOATS) {
+    for (let b = 0, i = 0; i + CITY_BLOCK_FLOATS <= blocks.length; b++, i += CITY_BLOCK_FLOATS) {
+      if (watersideBlocks.has(b)) continue;
       const bx = blocks[i], bz = blocks[i + 2];
       if (riverWater(bx, bz)) cityHits.push(`(${bx.toFixed(1)},${bz.toFixed(1)})`);
     }

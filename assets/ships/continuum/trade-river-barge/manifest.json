@@ -6,20 +6,20 @@
  "archetype": 4,
  "label": "River Trade Barge",
  "source": {
-  "vertices": 31248,
-  "indices": 93942,
+  "vertices": 31272,
+  "indices": 93978,
   "shards": 52,
-  "key": "19d5ea6809a361d7e0eb0e79489334c96918cfc5d513135a483099a38f4bd8d8",
+  "key": "8628c079f8787ffdecb82423f4f2202aa48fcea19c5b3f9120537f6618245753",
   "surface": {
-   "area": 180.44916738086093,
+   "area": 180.64216387047688,
    "centroid": [
-    0.0023706290194329682,
-    0.12486004727098302,
-    0.029497186787954446
+    0.0023680962603631625,
+    0.12481929984363499,
+    0.029330330135783993
    ],
    "materials": {
     "0": 32.67531281369901,
-    "1": 53.70312860226783,
+    "1": 53.89612509188381,
     "2": 0.14152047381029204,
     "3": 1.794817412656508,
     "9": 2.648097241365943,
@@ -46,14 +46,14 @@
   "rode": 0
  },
  "clusters": {
-  "count": 785,
-  "triangles": 54226,
+  "count": 786,
+  "triangles": 54238,
   "levels": 12,
-  "roots": 261,
+  "roots": 262,
   "groups": 214,
-  "parts": 195,
+  "parts": 196,
   "rootError": 0.9534,
-  "rootTriangles": 9288
+  "rootTriangles": 9300
  },
  "far": {
   "voxel": 0.0362,
@@ -126,30 +126,30 @@
  "poses": 11,
  "files": {
   "body.bin": {
-   "bytes": 1835452,
-   "sha256": "43998e084669a52aba78c6332e48b0d381707e6cb479e146970d77b562b9560c",
+   "bytes": 1836236,
+   "sha256": "da7728cbcaff0751a61653d94bdcc56bbf1689210d1026b70b02d9a4285d5b77",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 684810,
-    "sha256": "84dd2bf5399e8bc6d43f740ae1453b48a73c31e3427da55c253b115f547d8671"
+    "bytes": 685041,
+    "sha256": "2d8708a025c9cfa38e5a88a8ef34b7f7bbb7b997156f228e1dc61ce6dc8a635f"
    }
   },
   "vertices.bin": {
-   "bytes": 1124928,
-   "sha256": "8a36a94ebef1ceda956b9c8d2b75e2d7c5f2bd9b99beddad665831c0064a2366",
+   "bytes": 1125792,
+   "sha256": "22399b701cdfb20aa239efb436c824407494cb394248fce888e548a20bdd1cc3",
    "gzip": {
     "file": "vertices.bin.gz",
-    "bytes": 397707,
-    "sha256": "e85acd8df916608b80c3f88755995a130493f27571fc0fc944d4eea4bb934acc"
+    "bytes": 397855,
+    "sha256": "8af86489f187b2d8b15d30b07d7af5f09055e1d0376bb074560972c152445230"
    }
   },
   "shards.bin": {
-   "bytes": 124992,
-   "sha256": "d9a35dcb738d416ed319d23c3a49cd721d86e96a30567996b287c8858022a423",
+   "bytes": 125088,
+   "sha256": "98ee123470d826733b5ecb9c1b3afa225f16d3ea99a6cf666f6900461418e200",
    "gzip": {
     "file": "shards.bin.gz",
-    "bytes": 2026,
-    "sha256": "0ab0be0c3438eacef552cd528aa9d7e2c6ea220a97edd18af9ba9cefc16aa047"
+    "bytes": 2027,
+    "sha256": "215feb04a46f4242a2fad513f6126a0a3557ab30907abe9dfce89607cc7b0ef1"
    }
   }
  }

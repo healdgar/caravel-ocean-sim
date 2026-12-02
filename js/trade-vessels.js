@@ -7100,19 +7100,16 @@ export function bakeDeckCrewClips(a) {
       const hands = side < 0 ? [innerGrip, outerGrip] : [outerGrip, innerGrip];
       const strokeFwd = -Math.sin(ang);
       const recovDip = Math.max(0, -Math.cos(ang));
-      const lean = 0.11 + 0.23 * strokeFwd + 0.06 * recovDip;
+      const lean = 0.13 + 0.21 * strokeFwd;
+      const seatZ = 0.10 + 0.145 * strokeFwd;
+      const seatX = side * 0.04 * Math.max(0, strokeFwd);
       a.sample('Idle', 0);
       poseSeatedCrew(a, dummySeated, {
-        seat: [0, seatY, 0.095 * strokeFwd],
+        seat: [seatX, seatY, seatZ],
         feet: [[0.13, 0.0, 0.46], [-0.13, 0.0, 0.46]],
-        hands: [[0.18, 0.92, 0.18], [-0.18, 0.92, 0.18]],
+        hands: [[seatX + 0.16, seatY + 0.48, seatZ + 0.18], [seatX - 0.16, seatY + 0.48, seatZ + 0.18]],
         body: { lean },
       });
-      const spFlex = 0.02 + 0.045 * recovDip;
-      for (const spName of ['spine_01', 'spine_02', 'spine_03']) {
-        const spNode = a.nodeIndex ? a.nodeIndex(spName) : -1;
-        if (spNode >= 0) turnBone(a, spNode, [0, 1, 0], [0, Math.cos(spFlex), Math.sin(spFlex)]);
-      }
       solveCrewLimb(a, ['upperarm_l', 'lowerarm_l', 'hand_l'], hands[0], [0.46, seatY + 0.30, -0.34]);
       solveCrewLimb(a, ['upperarm_r', 'lowerarm_r', 'hand_r'], hands[1], [-0.46, seatY + 0.30, -0.34]);
       poseCrewFingers(a, dummySeated, 0.92, 0.92);

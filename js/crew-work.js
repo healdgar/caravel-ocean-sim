@@ -596,15 +596,16 @@ export function crewGunStation(gun,role,boat){
       x=['swab','load','ram'].includes(gun.stage)?muzzle[0]+direction[0]*(.18+stroke):gun.stage==='runout'?(muzzle[0]+direction[0]*.18)*(1-progress)+breech[0]*progress:gun.breechDesign[0]*sx;
       // Stand beside the actual truck envelope, following the real work along
       // the bore as the gun runs out. The feet never enter its recoil corridor.
-      const z=gun.station[2]+.126+.31/sz,edge=modelDeckWidth(boat,z)-.301/sx;
+      const aftRoom=VICTORY_DESIGN.decks.poop.start-(gun.station[2]+.126);
+      const z=aftRoom<.58/sz?gun.station[2]-.126-.39/sz:gun.station[2]+.126+.39/sz,edge=modelDeckWidth(boat,z)-.301/sx;
       return[gun.kind==='carronade'?x/sx:Math.max(-edge,Math.min(edge,x/sx)),modelDeck(boat,z),z];
     }
-    x=(gun.breechDesign[0]-sign*.10)*sx-sign*(gun.recoilLength+.34);
+    x=(gun.breechDesign[0]-sign*.10)*sx-sign*(gun.recoilLength+.52);
     const z=gun.station[2]+(Math.abs(gun.station[2]-1.98)<.05?.06:-.13);return[x/sx,modelDeck(boat,z),z];
   }
   if(role==='loader'){
     const x=gun.breechDesign[0]-sign*.15/sx;
-    const records=crewNavigationObstacles(boat).filter(o=>o.gunId===gun.id),z=(Math.max(...records.map(o=>o.max[2]))+.32)/sz;
+    const records=crewNavigationObstacles(boat).filter(o=>o.gunId===gun.id),z=(Math.max(...records.map(o=>o.max[2]))+(ADDITIONAL_DESIGNS[boat.modelId]?.41:.35))/sz;
     const edge=modelDeckWidth(boat,z)-.34/sx;
     return [Math.max(-edge,Math.min(edge,x)),modelDeck(boat,z),z];
   }
@@ -845,15 +846,17 @@ export function crewGunneryTool(s,boat){
       return {kind:'chamber',a:along(-.12,breech),b:along(.12,breech),hands:[breech.map((v,i)=>v+(i===2?.09:0)),breech.map((v,i)=>v-(i===2?.09:0))]};
     }
     const handBase=gun.kind==='carronade'?muzzle:[s.position[0]-direction[0]*.18,muzzle[1],muzzle[2]];
-    const stroke=Math.sin((gun.progress??0)*Math.PI*4)*.10,grip=along(.10+stroke,handBase);
-    return {kind:stage==='swab'?'sponge':'rammer',a:along(.72+stroke),b:along(-.6+stroke),hands:[grip,along(.26+stroke,handBase)]};
+    const stroke=Math.sin((gun.progress??0)*Math.PI*4)*.10,grip=along(.10+stroke,handBase),farGrip=along(.26+stroke,handBase);
+    const sign=gun.sideSign??Math.sign(gun.directionDesign[0]),zDir=s.position[2]<muzzle[2]?-1:1;
+    return {kind:stage==='swab'?'sponge':'rammer',a:along(.72+stroke),b:along(-.6+stroke),hands:sign*zDir<0?[farGrip,grip]:[grip,farGrip]};
   }
   if(j.gunRole==='loader'&&stage==='prime'){
     const breech=gun.breechDesign.map((v,i)=>v*scale[i]-direction[i]*gun.offset);breech[1]+=.10;
     // Victory's loader stands beside the truck, so he primes from the breech's
     // near shoulder; reaching its far side folds his legs through the carriage.
-    if(boat.modelId==='victory')breech[2]+=.12;
-    return {kind:'prime',hands:[breech,breech.map((v,i)=>v+(i===2?.12:0))]};
+    const zDir=boat.modelId==='victory'&&s.position[2]<breech[2]?-1:1;
+    if(boat.modelId==='victory')breech[2]+=zDir*.20;
+    return {kind:'prime',hands:[breech,breech.map((v,i)=>v+(i===2?zDir*.12:0))]};
   }
   if(j.gunRole==='tackle'&&['swab','load','ram','runout'].includes(stage)){
     const sign=gun.sideSign??Math.sign(gun.directionDesign[0]),pull=stage==='runout'?Math.sin((gun.progress??0)*Math.PI*6)*.07:0;

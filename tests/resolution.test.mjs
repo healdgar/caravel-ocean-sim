@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {CONTINUUM_BASE_PIXEL_ERROR} from '../js/continuum-core.js';
 import {createAdaptiveResolution,createAdaptivePolygons} from '../js/resolution.js';
 
 function run(control, seconds, frameSeconds, workMs = null) {
@@ -108,11 +109,12 @@ test('manual modes ignore cadence and a CPU-bound automatic workload respects it
 });
 
 test('adaptive polygon controller scales LOD pixel error and ocean node budgets across device power tiers',()=>{
+  const base=CONTINUUM_BASE_PIXEL_ERROR;
   for(const [input,mode,scale] of [['auto','auto',1],['native','native',1],['high','native',1],['0.75','0.75',.75],['medium','0.75',.75],['0.5','0.5',.5],['low','0.5',.5],['0.25','0.25',.25],['mobile','0.25',.25],['fixed','fixed',1]]){
     const polygons=createAdaptivePolygons(input);
     assert.equal(polygons.mode,mode);
     assert.equal(polygons.scale,scale);
-    assert.ok(Math.abs(polygons.pixelError-3/Math.sqrt(scale))<1e-9);
+    assert.ok(Math.abs(polygons.pixelError-base/Math.sqrt(scale))<1e-9);
     assert.ok(Math.abs(polygons.oceanRangeScale-Math.sqrt(scale))<1e-9);
     assert.equal(polygons.maxNodes(8192),Math.round(8192*scale));
   }
@@ -121,7 +123,7 @@ test('adaptive polygon controller scales LOD pixel error and ocean node budgets 
   const changes=run(auto,60,cadence,scale=>cost(scale)*1000);
   assert.ok(changes.length>0&&changes.length<16);
   assert.ok(auto.scale<1&&auto.scale>=auto.minimum);
-  assert.ok(auto.pixelError>3);
+  assert.ok(auto.pixelError>base);
   assert.ok(auto.oceanRangeScale<1);
   const restored=run(auto,500,1/60,8);
   assert.ok(restored.length>0);
@@ -161,38 +163,39 @@ test('one budget holds still while the other is trying more detail',()=>{
 });
 
 test('a floor on the governor does not override a polygon budget that was chosen', () => {
+  const base=CONTINUUM_BASE_PIXEL_ERROR;
   const chosen=createAdaptivePolygons('0.25',{minimum:.35});
   assert.equal(chosen.scale,.25);
-  assert.ok(Math.abs(chosen.pixelError-3/Math.sqrt(.25))<1e-9,'a quarter budget draws a quarter, whatever the governor may lower to');
+  assert.ok(Math.abs(chosen.pixelError-base/Math.sqrt(.25))<1e-9,'a quarter budget draws a quarter, whatever the governor may lower to');
   assert.equal(chosen.maxNodes(8192),Math.round(8192*.25));
   const governed=createAdaptivePolygons('auto',{minimum:.35});
   for(let i=0;i<400;i++)governed.sample(.2,true,200);
   assert.equal(governed.scale,.35,'left to itself the governor stops at its floor');
-  assert.ok(Math.abs(governed.pixelError-3/Math.sqrt(.35))<1e-9);
+  assert.ok(Math.abs(governed.pixelError-base/Math.sqrt(.35))<1e-9);
   governed.setMode('0.1');
   assert.ok(Math.abs(governed.oceanRangeScale-Math.sqrt(.1))<1e-9,'and a later choice below the floor is honoured');
 });
 
 test('the scene triangle budget aims the one pixel error at the budget in bounded steps, and gives it back', () => {
-  const budget=3_000_000,polygons=createAdaptivePolygons('auto',{minimum:.35});
+  const base=CONTINUUM_BASE_PIXEL_ERROR,budget=3_000_000,polygons=createAdaptivePolygons('auto',{minimum:.35});
   // Triangles go as the scale granted: a scene of 12M at full scale, each count taken at the error then aimed at.
-  const submitted=()=>12_000_000*Math.min(1,(3/polygons.pixelError)**2);
+  const submitted=()=>12_000_000*Math.min(1,(base/polygons.pixelError)**2);
   const steps=[];
   for(let i=0;i<40;i++){const before=polygons.pixelError;polygons.observeTriangles(submitted(),budget,before);steps.push(polygons.pixelError/before);}
   assert.ok(steps.every(r=>r<=1/Math.sqrt(.5)+2e-3),'never more than one bounded step a count, to the scale\'s rounding');
   assert.ok(Math.abs(submitted()-budget)/budget<.03,`the scene settles on its budget (${submitted()})`);
-  assert.ok(polygons.pixelError>3*1.9,'four times over budget doubles the pixel error');
+  assert.ok(polygons.pixelError>base*1.9,'four times over budget doubles the pixel error');
   assert.equal(polygons.scale,1,'the frame-time scale is untouched; the budget is its own limit');
   // A lighter scene gives the detail back.
-  for(let i=0;i<60;i++)polygons.observeTriangles(1_000_000*(3/polygons.pixelError)**2,budget,polygons.pixelError);
+  for(let i=0;i<60;i++)polygons.observeTriangles(1_000_000*(base/polygons.pixelError)**2,budget,polygons.pixelError);
   // A count taken while the scalar still glides is judged at the error it was taken at, not the one aimed at.
   const gliding=createAdaptivePolygons('auto',{minimum:.35});
-  gliding.observeTriangles(6_000_000,budget,3);
+  gliding.observeTriangles(6_000_000,budget,base);
   const aimed=gliding.pixelError;
-  gliding.observeTriangles(6_000_000,budget,3);
+  gliding.observeTriangles(6_000_000,budget,base);
   assert.equal(gliding.pixelError,aimed,'a second count at the same error aims at the same place, not further');
-  assert.equal(polygons.budgetScale,1);assert.equal(polygons.pixelError,3);
+  assert.equal(polygons.budgetScale,1);assert.equal(polygons.pixelError,base);
   const fixed=createAdaptivePolygons('fixed');
   assert.equal(fixed.observeTriangles(30_000_000,budget),false,'a fixed budget is never moved');
-  assert.equal(fixed.pixelError,3);
+  assert.equal(fixed.pixelError,base);
 });

@@ -159,7 +159,7 @@ test('Deliverable 3 & Terrain Interface Hooks: Forest Modeler visual parity, Por
   const forestWGSL = forestContinuumMaterial('').wgsl();
   // 1. Native textured bark & leaves ignore baked vertex colour (`v[10:13]`)
   assert.ok(
-    forestWGSL.includes('(*v).colour=select(word.rgb*word.rgb,vec3f(1.0),textured)*tint;'),
+    forestWGSL.includes('(*v).colour=select(word.rgb*word.rgb,vec3f(1.0),textured)*select(forestWoodTint(tint),tint,leaf==1u&&s.thinned<=0.);'),
     'the forest\'s material ignores baked vertex colour where a surface is textured'
   );
 

@@ -4,8 +4,13 @@
 // plants it over its own heights. This holds that the land which results is the same to the last number as when the
 // first pass did everything, and that a first pass left as ground can still be dressed if the second never comes.
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
+import {BAKED_BOARDS} from '../js/board-model.js';
 import {build1550HistoricalTerritoryPack,completeProceduralCoastalPack,generateProceduralCoastalPack,upgradeProceduralPackWithRealDEM} from '../js/coastal-world.js';
+import {registerBakedBoard} from '../js/old-world.js';
+
+for(const key of ['lisbon:1550','cartagena:1550'])registerBakedBoard(JSON.parse(readFileSync(new URL('../'+BAKED_BOARDS[key],import.meta.url),'utf8')));
 
 const GRID={size:257,biomeSize:256,albedoSize:512,vegetationCandidates:12000,deferSynthesis:true};
 // How long a pass took and when the coast was found are the only things allowed to differ.

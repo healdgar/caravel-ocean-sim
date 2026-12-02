@@ -9,17 +9,17 @@
   "vertices": 33451,
   "indices": 100932,
   "shards": 59,
-  "key": "1cd0a0723b434290d9ae1479d670b058e25c7c5b4ab81f0153ccb09153717bb9",
+  "key": "7c975bb775fa7ee8da513d6bc7d4a78260aa1839b0a1252616d4106a5ca04f88",
   "surface": {
-   "area": 187.583940896522,
+   "area": 186.9362422356188,
    "centroid": [
-    0.0005882855066105954,
-    0.5136568890177573,
-    0.17351563093049666
+    0.0005903238044296998,
+    0.5139256266450248,
+    0.17457880444536744
    ],
    "materials": {
     "0": 30.41180693930037,
-    "1": 64.53361401085816,
+    "1": 63.88591534995498,
     "2": 1.9870576979556271,
     "3": 0.8454715154591664,
     "9": 17.14285835500749,
@@ -48,13 +48,13 @@
  },
  "clusters": {
   "count": 937,
-  "triangles": 60259,
+  "triangles": 60231,
   "levels": 12,
-  "roots": 247,
+  "roots": 248,
   "groups": 316,
-  "parts": 198,
+  "parts": 199,
   "rootError": 7.1709,
-  "rootTriangles": 7660
+  "rootTriangles": 7656
  },
  "far": {
   "voxel": 0.062,
@@ -70,7 +70,7 @@
     "count": 1,
     "dropped": 0,
     "genus": 6,
-    "surfaceTriangles": 549828
+    "surfaceTriangles": 550228
    },
    {
     "kind": "canvas",
@@ -90,16 +90,16 @@
   "baseVertices": 3996,
   "baseError": 0.1405,
   "baseGeometric": 0.0471,
-  "steps": 3980,
+  "steps": 3979,
   "coreTriangles": 4,
-  "depth": 11,
+  "depth": 10,
   "errorRange": [
    0.1405,
-   6.2279
+   10.0758
   ],
   "inflateMax": 0.7055,
   "euler": -4,
-  "farFirst": 170
+  "farFirst": 172
  },
  "splat": {
   "centre": [
@@ -108,12 +108,12 @@
    2.1312
   ],
   "ry": 4.9478,
-  "rxSide": 2.093,
-  "rxEnd": 1.8544,
+  "rxSide": 2.0897,
+  "rxEnd": 1.8572,
   "colour": [
-   0.31199,
-   0.22659,
-   0.14917
+   0.41373,
+   0.31948,
+   0.24397
   ]
  },
  "bound": {
@@ -127,12 +127,12 @@
  "poses": 1,
  "files": {
   "body.bin": {
-   "bytes": 2066768,
-   "sha256": "a0e9f20563a5801199a48ebea04ae1cc0bebebc5406256ec4d4e5b5d27bf5f0d",
+   "bytes": 2066416,
+   "sha256": "606880bb32b29823dd52efdafab6d4a4d1099f0a14e1b8bc16238e78a20bd812",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 740364,
-    "sha256": "83ab023f063583774a61ed53608e5af0bdd5d964f643d1a8779b2ea954dcd2f2"
+    "bytes": 740036,
+    "sha256": "1ff1d00b8a0082cceb674e21cc773163e3a20d18bf6a93b103580bffe0e1f9c0"
    }
   },
   "corners.bin": {

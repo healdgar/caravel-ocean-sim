@@ -414,9 +414,12 @@ export function auditBuildingCollision(type, lib, fan = {}) {
     const cos = Math.cos(yaw), sin = Math.sin(yaw), vertices = new Float32Array(parts.vertices), count = vertices.length / 8, positions = new Float64Array(count * 3);
     for (let v = 0; v < count; v++) {
       const px = parts.vertices[v * 8], py = parts.vertices[v * 8 + 1], pz = parts.vertices[v * 8 + 2];
+      const nx = parts.vertices[v * 8 + 3], nz = parts.vertices[v * 8 + 5];
       vertices[v * 8] = ox + px * cos + pz * sin;
       vertices[v * 8 + 1] = py + ground;
       vertices[v * 8 + 2] = oz - px * sin + pz * cos;
+      vertices[v * 8 + 3] = nx * cos + nz * sin;
+      vertices[v * 8 + 5] = -nx * sin + nz * cos;
       positions[v * 3] = vertices[v * 8]; positions[v * 3 + 1] = vertices[v * 8 + 1]; positions[v * 3 + 2] = vertices[v * 8 + 2];
     }
     return { vertices, index: createMeshIndex(positions, parts.indices), yaw };

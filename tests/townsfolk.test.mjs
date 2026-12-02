@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTownsfolk, townsfolkBodiesFor } from '../js/townsfolk.js';
 import { TOWN_FATE_WORDS, TOWNSFOLK_COUNT_WORDS, TOWNSFOLK_DISPATCH_WORDS, TOWNSFOLK_MODELS, TOWNSFOLK_WALK } from '../js/wgsl/townsfolk.js';
+import { CONTINUUM_BATCH, CONTINUUM_PLAN_GROUPS } from '../js/wgsl/continuum-cut.js';
 import { CREW_CONTINUUM_ASSETS } from '../js/crew-continuum.js';
-import { CONTINUUM_LISTS, CONTINUUM_VIEW_LISTS } from '../js/continuum-format.js';
+import { CONTINUUM_SHADOW_LISTS, CONTINUUM_VIEW_LISTS } from '../js/continuum-format.js';
 import { CREW_JOINT_COUNT } from '../js/crew-skeleton.js';
 import { WALKER_WORDS } from '../js/town-streets.js';
 import { crewContinuumBaked, crewContinuumDevice, crewContinuumGlobals, fetchCrewContinuumAsset } from './helpers/crew-continuum-fixture.mjs';
@@ -147,10 +148,17 @@ test('the pass is told the date in hours from when the record began, and only wh
     { pipeline: 'townsfolk reset', workgroups: 1 }, { pipeline: 'townsfolk intent', workgroups: 1 }, { pipeline: 'townsfolk walk', workgroups: 1 },
     ...Array.from({ length: TOWNSFOLK_MODELS }, (_, m) => ({ pipeline: 'crew continuum pose', counted: 'townsfolk counts', offset: m * TOWNSFOLK_DISPATCH_WORDS * 4 })),
   ]);
-  // Every walker here wears the man's body, so the woman's batch has no one to stand: its cut only empties its lists.
+  // Every walker here wears the man's body, so the woman's batch has no one to stand: its body and hair cuts only
+  // empty their lists. The man's body and paired hair stand and cut in CONTINUUM_BATCH-instance workgroups.
   assert.deepEqual(dispatches.slice(3 + TOWNSFOLK_MODELS), [
-    { pipeline: 'crew continuum stand', workgroups: 60 }, { pipeline: 'continuum reset', workgroups: 1 }, { pipeline: 'continuum cut', workgroups: 60 },
-    { pipeline: 'continuum reset', workgroups: 1 },
+    { pipeline: 'crew continuum stand', workgroups: 60 },
+    { pipeline: 'crew continuum hair stand', workgroups: Math.ceil(60 / 64) },
+    { pipeline: 'continuum reset', workgroups: CONTINUUM_PLAN_GROUPS },
+    { pipeline: 'continuum cut', workgroups: Math.ceil(60 / CONTINUUM_BATCH) },
+    { pipeline: 'continuum reset', workgroups: CONTINUUM_PLAN_GROUPS },
+    { pipeline: 'continuum cut', workgroups: Math.ceil((60 * 2) / CONTINUUM_BATCH) },
+    { pipeline: 'continuum reset', workgroups: CONTINUUM_PLAN_GROUPS },
+    { pipeline: 'continuum reset', workgroups: CONTINUUM_PLAN_GROUPS },
   ]);
   folk.destroy();
 });
@@ -182,13 +190,26 @@ test('a town\'s people are cut and drawn through the continuum, one batch a body
   folk.draw(pass());
   folk.drawShadow(pass());
   assert.deepEqual(draws.filter((d) => d.indexed), [], 'no old body is drawn');
+  const viewLists = Array.from({ length: CONTINUUM_VIEW_LISTS }, (_, i) => i);
   for (const id of [man, woman]) {
     const own = draws.filter((d) => d.buffer.label === `crew ${id} continuum draws`);
-    assert.deepEqual(own.map((d) => d.offset / 16), [0, 1, 2, 3, 4, 5], `${id}: the one cut's four lists in its view, then its two in the shadow`);
-    assert.deepEqual(own.map((d) => d.pipeline), [...Array(CONTINUUM_VIEW_LISTS).fill('crewContinuum view'), 'continuum shadow', 'continuum shadow']);
+    assert.deepEqual(own.map((d) => d.offset / 16), [...viewLists, ...viewLists, ...CONTINUUM_SHADOW_LISTS], `${id}: visibility prepass, view lists, then shadow lists`);
+    assert.deepEqual(own.map((d) => d.pipeline), [
+      ...Array(CONTINUUM_VIEW_LISTS).fill('continuum visibility'),
+      ...Array(CONTINUUM_VIEW_LISTS).fill('crewContinuum view'),
+      ...Array(CONTINUUM_SHADOW_LISTS.length).fill('continuum shadow'),
+    ]);
     for (const d of own) assert.equal(d.list.label, `crew ${id} continuum lists`, 'each from its own scene\'s lists');
+    const hair = draws.filter((d) => d.buffer.label === `hair ${id} continuum draws`);
+    assert.deepEqual(hair.map((d) => d.offset / 16), [...viewLists, ...CONTINUUM_SHADOW_LISTS], `${id} hair: view lists, then shadow lists`);
+    assert.deepEqual(hair.map((d) => d.pipeline), [
+      ...Array(CONTINUUM_VIEW_LISTS).fill('hairContinuum view'),
+      ...Array(CONTINUUM_SHADOW_LISTS.length).fill('continuum shadow'),
+    ]);
+    for (const d of hair) assert.equal(d.list.label, `hair ${id} continuum lists`, 'each hair draw from its own scene\'s lists');
   }
-  assert.equal(draws.length, TOWNSFOLK_MODELS * CONTINUUM_LISTS.length);
+  const expectedPerBody = (CONTINUUM_VIEW_LISTS * 2 + CONTINUUM_SHADOW_LISTS.length) + (CONTINUUM_VIEW_LISTS + CONTINUUM_SHADOW_LISTS.length);
+  assert.equal(draws.length, TOWNSFOLK_MODELS * expectedPerBody);
   folk.destroy();
 });
 

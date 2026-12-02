@@ -275,7 +275,7 @@ export function createShipCollider({ model, vertices, indices, groups, fracture,
     if (kind === VESSEL_ENSIGN_MATERIAL || kind === VESSEL_PENNANT_MATERIAL) continue;
     // Running rope is moved line by line on the GPU, and a ball parts it only by luck. Standing rope stays put.
     if (kind === 12 && vertices[at + 7] >= SHIP_COLLIDER_RUNNING_ROPE_UV && !/shroud|stay/.test(id)) continue;
-    const mastPart = /^mast\./.test(id);
+    const mastPart = /^(mast|lookout)\./.test(id);
     // Some standing lines are drawn in fitting material, but the fracture table knows them for rope.
     if (SHIP_COLLIDER_ROPE.has(kind) || (!mastPart && shard?.kind === SHARD_KINDS.line)) {
       // Cable and netting with no mast to answer for are no part of her rig.

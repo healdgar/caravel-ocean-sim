@@ -6909,7 +6909,7 @@ export function build1550HistoricalTerritoryPack(basePack, options = {}) {
   let reclaimedCellsCarved = 0;
 
   if (!heights1550) {
-    const rawBaseHeights = basePack.heights;
+    const rawBaseHeights = basePack.surveyHeights ?? basePack.heights;
     let baseHeights = rawBaseHeights;
     if (rawBaseHeights && Math.abs(region.span - baseRegion.span) > 1.0) {
       baseHeights = new Float32Array(n * n);

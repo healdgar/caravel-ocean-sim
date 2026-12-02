@@ -160,7 +160,7 @@ test('asset allowlist and redirect checks prevent credential leakage and unexpec
 test('offline inspector recognizes existing rigs and rejects raw unrigged sources for runtime use',async t=>{
   const dir=await temp(t);
   for(const sex of ['male','female']){
-    const result=await inspectCrew(path.join(ROOT,'assets/crew',sex==='male'?'sailor.glb':'sailor-female.glb'));
+    const result=await inspectCrew(path.join(ROOT,'assets/crew',sex==='male'?'sailor-classic.glb':'sailor-female-classic.glb'));
     assert.equal(result.structuralMatch,true);assert.deepEqual(result.matchingRigTemplates,[sex]);
     assert.equal(result.visualReviewRequired,true);
   }

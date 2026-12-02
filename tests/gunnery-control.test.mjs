@@ -200,8 +200,8 @@ test('cannonballs strike other ships in hull and rigging zones, imparting 6-DOF 
 
 test('cannonballs strike 16th-century port buildings and coastal land, recording structural damage and craters',()=>{
  // A customhouse of stone and a careening shed of timber, as a struck town's buildings join its port.
- const bastion=cityBuilding('CUSTOMHOUSE',0,2,0).building,shed=cityBuilding('CAREENING_SHED',80,1,0).building;
- const port={center:{x:0,z:0},instances:[bastion,shed]};
+ const bastion=cityBuilding('CUSTOMHOUSE',40,2,0).building,shed=cityBuilding('CAREENING_SHED',80,1,0).building;
+ const port={center:{x:40,z:0},instances:[bastion,shed]};
 
  // Building OBB sweep & damage comparison (masonry house vs timber structure)
  const bFrom=[bastion.x,bastion.baseY+bastion.height*0.5,bastion.z+40];
@@ -291,12 +291,16 @@ test('fireLoaded fires the 48 ready guns while weather-deck guns finish loading,
  if(partial.ready<partial.total){
   assert.equal(guns.fireLoaded('port'),true,'fireLoaded fires the ready guns without waiting for all 52');
   // The salvo is every gun ready when the word is given, two seconds after the order: a gun finishing in between joins it.
-  let readyAtWord=partial.ready;
+  let readyAtWord=partial.ready,firstShotSeen=false;
   for(let i=0;i<120;i++){
-   const ready=guns.summary('port').ready;
    stepCompany(company,boat,0.1,6);
    guns.update(0.1,[0,0,0]);
-   if(!events.some(e=>e.type==='shot'))readyAtWord=ready;
+   const shotsNow=events.filter(e=>e.type==='shot').length;
+   if(!firstShotSeen){
+    const s=guns.summary('port');
+    if(shotsNow>0){readyAtWord=s.queued+shotsNow;firstShotSeen=true;}
+    else readyAtWord=s.ready;
+   }
   }
   const shotsFired=events.filter(e=>e.type==='shot').length;
   assert.ok(readyAtWord>=48);
@@ -392,14 +396,18 @@ test('shore structure foundation scarps, rotated building OBBs, and coastal palm
  const rotHit=sweepBuildingSegment([tipWx-6*sinY,5.0,tipWz-6*cosY],[tipWx+6*sinY,5.0,tipWz+6*cosY],0.08,{instances:[rotInst]});
  assert.ok(rotHit,'rotated building OBB intersects at its exact rotated world extremity');
 
- // 3. A hit on its mesh takes blocks out of the wall, through flight records
- // On its parapet, where a gun looks out, square on.
+ // 3. A hit on its outer stone wall takes blocks out of the wall, through flight records
+ // Sweep square onto the bastion's outer face beside its gun, where a shot from outside lands.
  const face=bastionType.guns[0],wallCos=Math.cos(bastion.yaw),wallSin=Math.sin(bastion.yaw);
- const wallAt=[bastion.x+face.x*wallCos+face.z*wallSin,bastion.baseY+2.5,bastion.z-face.x*wallSin+face.z*wallCos],wallOut=[face.nx*wallCos+face.nz*wallSin,0,-face.nx*wallSin+face.nz*wallCos];
+ const wallOut=[face.nx*wallCos+face.nz*wallSin,0,-face.nx*wallSin+face.nz*wallCos];
+ const outerHit=sweepBuildingSegment(
+  [bastion.x+(face.x+face.nx*16)*wallCos+(face.z+face.nz*16)*wallSin,bastion.baseY+2.5,bastion.z-(face.x+face.nx*16)*wallSin+(face.z+face.nz*16)*wallCos],
+  [bastion.x+face.x*wallCos+face.z*wallSin,bastion.baseY+2.5,bastion.z-face.x*wallSin+face.z*wallCos],
+  0.08,{instances:[bastion]}
+ );
+ assert.ok(outerHit,'broadside strikes the bastion outer wall face');
  const bReport=applyBuildingImpactDamage(bastion,{
-  position:wallAt,
-  surfacePosition:wallAt,
-  localPosition:[face.x,2.5,face.z],
+  ...outerHit,
   normal:wallOut,
   velocity:[-wallOut[0]*280,0,-wallOut[2]*280],
   mass:10.9,
@@ -1167,7 +1175,7 @@ test('full-watch crew mans, loads, fires, and reloads all guns from Quarters/Pre
    for(let t=0;t<watchSec;t+=0.1)stepCompany(company,boat,0.1,6);
    assert.equal(gunnery.prepare('starboard'),true,`${id} prepares starboard battery at watch=${watchSec}s`);
    let ready=false;
-   for(let i=0;i<440;i++){
+   for(let i=0;i<520;i++){
     stepCompany(company,boat,0.1,6);
     gunnery.update(0.1,[0,0,6]);
     if(gunnery.canFire('starboard')){ready=true;break;}

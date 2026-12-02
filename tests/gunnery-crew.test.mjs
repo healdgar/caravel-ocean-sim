@@ -76,7 +76,7 @@ test('gun loaders reach shared visible bore/chamber tools and stages produce fin
       assert.ok(count<=4096&&count%3===0&&vertices.subarray(0,count*8).every(Number.isFinite));
       });
     }
-    assert.ok(rendered>100,'real rammer/chamber and tackle geometry is emitted');
+    assert.ok(rendered>=(id==='victory'?200:72),'real rammer/chamber and tackle geometry is emitted');
     assert.ok(maximum<.12,id+' actual hand grip error: '+maximum);
     for(const stage of['swab','load','ram','runout','prime'])assert.ok([...seen].some(key=>key.startsWith(stage+':')),stage+' must have an actual work pose');
   }

@@ -121,7 +121,7 @@ test('Tripo H3.1 4K livestock bodies bake whole into the one continuum: RGB555 c
   assert.equal(view.match(/@fragment\s+fn\s+continuumFS\b/g).length, 1, 'one fragment entry');
 
   const expectedHeights = [0.82, 1.52, 0.66, 1.84];
-  const triRanges = [[3300, 3500], [3700, 3900], [2900, 3100], [5800, 6400]];
+  const triRanges = [[11000, 13000], [11000, 13000], [11000, 13000], [15000, 17000]];
   const livestock = getLivestockMeshes();
   assert.equal(livestock.length, 4);
 
@@ -175,8 +175,8 @@ test('Tripo H3.1 4K livestock bodies bake whole into the one continuum: RGB555 c
     const baked = animalManifest.types.find((t) => t.family === 'vehicle' && t.sourceTriangles === veh.indexCount / 3);
     assert.ok(baked, `${veh.name}: baked into the continuum`);
     assert.equal(baked.clusters.finestTriangles, veh.indexCount / 3);
-    assert.ok(baked.pieces >= 8, `${veh.name}: welded rigid shards assigned (${baked.pieces} pieces)`);
-    assert.ok(baked.shatterReach > 0, `${veh.name}: shards fly a bounded reach (${baked.shatterReach} m)`);
+    assert.ok(baked.clusters.pieces >= 8, `${veh.name}: welded rigid shards assigned (${baked.clusters.pieces} pieces)`);
+    assert.ok(baked.rig.joints === 32 && baked.rig.slack > 0, `${veh.name}: vehicle rig carries 32 shard joints (${baked.rig.joints} joints)`);
   }
 });
 
@@ -581,19 +581,20 @@ test('mounted street riders lock < 1 mm on sloped banks, draw only through the c
   assert.deepEqual(dispatches.map((d) => d.pipe), ['livestock herds seen', 'livestock herds step', 'continuum reset', 'continuum cut']);
   assert.equal(dispatches[0].n, dispatches[1].n, 'the copy covers every beast the step places');
   assert.equal(indexedDraws.length, 0, 'herds draw no indexed meshes');
-  assert.deepEqual(indirectDraws.filter((d) => d.pipe === 'livestock herds').map((d) => d.off), [0, 16, 32, 48], 'the view draws the four continuum lists');
-  assert.deepEqual(indirectDraws.filter((d) => d.pipe === 'livestock herds shadow').map((d) => d.off), [64], 'the shadow map draws the fifth');
+  assert.deepEqual(indirectDraws.filter((d) => d.pipe === 'continuum visibility').map((d) => d.off), [0, 16, 32, 48], 'visibility prepass lays depth for the four continuum lists');
+  assert.deepEqual(indirectDraws.filter((d) => d.pipe === 'herdContinuum view').map((d) => d.off), [0, 16, 32, 48], 'the view draws the four continuum lists');
+  assert.deepEqual(indirectDraws.filter((d) => d.pipe === 'continuum shadow').map((d) => d.off), [64, 80], 'the shadow map draws clusters and far body');
   assert.ok(indirectDraws.every((d) => d.buffer === 'livestock continuum draws'));
-  assert.equal(indirectDraws.length, 5);
+  assert.equal(indirectDraws.length, 10);
 
-  // Verify townsfolk skips encode/draw/drawShadow when camera moves > 3,000 m offshore (e.g. 3,100 m away within 3,200 m reach)
-  townsfolk.follow([lisbonPort], { x: 3310, z: 300 }); // 3,110 m > 3,000 m
+  // Verify townsfolk skips encode/draw/drawShadow when camera moves > 5,000 m offshore (PORT_OFFSHORE_CULL_M)
+  townsfolk.follow([lisbonPort], { x: 5310, z: 300 }); // 5,110 m > 5,000 m
   dispatches.length = 0; indexedDraws.length = 0; indirectDraws.length = 0;
   townsfolk.encode(makePass(), Date.now());
   townsfolk.draw(makePass());
   townsfolk.drawShadow(makePass());
-  assert.equal(dispatches.length, 0, 'townsfolk skips compute when > 3,000 m offshore');
-  assert.equal(indexedDraws.length + indirectDraws.length, 0, 'townsfolk skips draw/drawShadow when > 3,000 m offshore');
+  assert.equal(dispatches.length, 0, 'townsfolk skips compute when > 5,000 m offshore');
+  assert.equal(indexedDraws.length + indirectDraws.length, 0, 'townsfolk skips draw/drawShadow when > 5,000 m offshore');
   townsfolk.follow([lisbonPort], { x: 200, z: 300 });
 
   // Fire a cannonball across a mounted courier on Rua Nova

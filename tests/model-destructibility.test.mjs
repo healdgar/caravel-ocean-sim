@@ -348,7 +348,8 @@ test('all 7 livestock & caravan vehicle species (0..6) are physically destructib
   for (let s = 0; s < allMeshes.length; s++) {
     const mesh = allMeshes[s], fingerprint = createHash('sha256');
     const rig = Float32Array.from([...mesh.neckPivot, ANIMAL_CONTINUUM_GRAZE_PITCH[s], mesh.legY, mesh.frontZ, mesh.backZ, mesh.height]);
-    for (const typed of [mesh.vertices, mesh.indices, rig]) fingerprint.update(new Uint8Array(typed.buffer, typed.byteOffset, typed.byteLength));
+    const parts = [mesh.vertices, ...(s < 4 && mesh.uvs ? [mesh.uvs] : []), mesh.indices, rig];
+    for (const typed of parts) fingerprint.update(new Uint8Array(typed.buffer, typed.byteOffset, typed.byteLength));
     assert.equal(animalManifest.types[s].fingerprint, fingerprint.digest('hex'), `${mesh.name}: the continuum is baked from the physical mesh`);
     assert.equal(animalManifest.types[s].sourceTriangles, mesh.indices.length / 3, `${mesh.name}: every source triangle is in the continuum`);
   }

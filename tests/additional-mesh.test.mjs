@@ -118,7 +118,8 @@ test('each separately rigged sail retains exact corners, real UVs and its own ya
       for(const [u,v] of corners)assert.ok(Array.from({length:sail.length/9},(_,i)=>i*9).some(i=>sail[i+7]===u&&sail[i+8]===v),'all corners survive tessellation');
       for(let i=6;i<yard.length;i+=9)assert.equal(yard[i],10+s.id/64);
     }
-    assert.equal(a.groups.filter(g=>g.id.startsWith('sail.')).length,d.surfaces.length);
+    assert.equal(a.groups.filter(g=>g.id.startsWith('sail.')&&!g.id.endsWith('.edge')).length,d.surfaces.length);
+    assert.equal(a.groups.filter(g=>g.id.startsWith('sail.')&&g.id.endsWith('.edge')).length,d.surfaces.length);
   }
 });
 
@@ -164,7 +165,7 @@ test('posing changes only dynamic records and preserves existing gun recoil and 
     pose({modelId:d.id,sailState:{set:[1,1,1],squareYaw:.3,rig:[{fill:1},{fill:1},{fill:1,side:1,opening:.6,pressure:1}]},rudder:-25,hatchesClosed:0},1.2,8,target);
     const bits=new Uint32Array(target.buffer);let changed=0;
     for(let i=0;i<asset.vertices.length;i+=9){
-      const kind=Math.floor(asset.vertices[i+6]),dynamic=[7,9,10,13,14,18].includes(kind)||(kind===12&&asset.vertices[i+7]>=100);
+      const kind=Math.floor(asset.vertices[i+6]),dynamic=[7,9,10,13,14,18,19].includes(kind)||(kind===12&&asset.vertices[i+7]>=100);
       for(let j=0;j<9;j++){
         if(!dynamic||j>=6)assert.equal(bits[i+j],before[i+j]);
         if(bits[i+j]!==before[i+j])changed++;

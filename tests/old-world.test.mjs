@@ -59,40 +59,57 @@ test('every building type is written in Cairn and compiles to a mesh of the size
   assert.equal(at,CITY_BUILDING_TYPES.length);
   const order=CITY_FAMILIES.map(f=>f.key);
   assert.equal(cityFamilyOf(CITY_TYPE.CHURCH_LEFT).from,CITY_HOUSE_TYPES);
-  assert.deepEqual(order.slice(order.indexOf('CHURCH_LEFT'),order.indexOf('WINDMILL')+1),['CHURCH_LEFT','CHURCH_RIGHT','CHURCH_GREAT','WALL_TOWER','KEEP','GATE','CURTAIN','HALL','PENTICE','SIGN','ALE_STAKE','STALL','MARKET_CROSS','WELL','WINDMILL']);
+  assert.deepEqual(order.slice(order.indexOf('CHURCH_LEFT'),order.indexOf('WINDMILL')+1),[
+    'CHURCH_LEFT','CHURCH_RIGHT','CHURCH_GREAT','WALL_TOWER','KEEP','GATE','CURTAIN',
+    'BASTION','CORNER_BASTION','GUN_TOWER_ROUND','GUN_TOWER_SQUARE','BATTERY','EARTH_BATTERY','EARTH_BULWARK','WATCHTOWER',
+    'HALL','PENTICE','SIGN','SIGN_PICTURE','ALE_STAKE','STALL','MARKET_CROSS','WELL',
+    'QUAY','QUAY_ARCH','QUAY_TURN','PIER','SLIPWAY','CAREENING_SHED','CUSTOMHOUSE','ARSENAL','WAREHOUSE','LONJA','JERONIMOS','TORRE_BELEM','AQUEDUCT','WINDMILL',
+  ]);
   assert.equal(CITY_TYPE_SLIGHT_FROM,cityFamilyOf(CITY_TYPE.FENCE_RAIL).from);assert.ok(CITY_HOUSE_TYPES>2*CITY_HOUSE_STOREYS);
   for(const key of Object.keys(CITY_TYPE))if(!key.startsWith('HOUSE_'))assert.equal(cityFamilyOf(CITY_TYPE[key]).canonical,CITY_TYPE[key],key);
   assert.equal(new Set(Object.values(CITY_TYPE)).size,Object.keys(CITY_TYPE).length,'every type has its own number');
   for(const spec of CITY_BUILDING_TYPES){
     // Plain data: a spec survives a round trip through JSON unchanged.
     assert.deepEqual(JSON.parse(JSON.stringify(spec)),spec,spec.name);
-    assert.ok(spec.primitives.some(p=>p.partGroup==='foundation_plinth'),`${spec.name} stands on its own footing`);
+    if(spec.primitives)assert.ok(spec.primitives.some(p=>p.partGroup==='foundation_plinth'),`${spec.name} stands on its own footing`);
+    else assert.ok(typeof spec.builder==='string'&&spec.builder.length>0,`${spec.name} names a procedural builder`);
   }
   const types=compileCityBuildingTypes(buildCityTypeGeometry);
   assert.equal(types.length,CITY_BUILDING_TYPES.length);
   types.forEach((type,id)=>{
     assert.equal(type.vertices.length,type.count*8);assert.equal(type.count%3,0);
-    // A length of wall is a slab and its merlons; everything else has doors, windows or arrow slits to show.
-    const key=cityFamilyOf(id).key,curtain=key==='CURTAIN',street=['PENTICE','SIGN','ALE_STAKE','STALL','MARKET_CROSS','WELL'].includes(key)||id>=CITY_TYPE_SLIGHT_FROM;
-    assert.ok(type.triangles>(curtain||street?40:300)&&type.triangles<(street?600:12000),`${type.name}: ${type.triangles} triangles`);
+    // A length of wall or quay turn wedge is simple masonry; sculpted signs, bridges and landmarks carry richer detail.
+    const spec=CITY_BUILDING_TYPES[id],key=cityFamilyOf(id).key,curtain=key==='CURTAIN',quayTurn=key==='QUAY_TURN';
+    const bridge=['FOOTBRIDGE','STONE_BRIDGE','STONE_BRIDGE_SPAN','FOOTBRIDGE_RAMP','STONE_BRIDGE_RAMP'].includes(key);
+    const street=['PENTICE','SIGN','SIGN_PICTURE','ALE_STAKE','STALL','MARKET_CROSS','WELL'].includes(key)||id>=CITY_TYPE_SLIGHT_FROM;
+    const minTris=quayTurn||key==='FENCE_POST'?20:(curtain||street?40:300);
+    const maxTris=key==='JERONIMOS'?24000:(bridge?3000:(key==='SIGN_PICTURE'?1600:(key==='PALISADE'?1000:(street?600:12000))));
+    assert.ok(type.triangles>=minTris&&type.triangles<maxTris,`${type.name}: ${type.triangles} triangles`);
     const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity],kinds=new Set();
     for(let k=0;k<type.vertices.length;k+=8){
       for(let a=0;a<3;a++){const v=type.vertices[k+a];assert.ok(Number.isFinite(v));lo[a]=Math.min(lo[a],v);hi[a]=Math.max(hi[a],v);}
       assert.ok(Math.abs(Math.hypot(type.vertices[k+3],type.vertices[k+4],type.vertices[k+5])-1)<.02,'a unit normal');
       kinds.add(Math.floor(type.vertices[k+6]+.01));
     }
-    for(const kind of kinds)assert.ok([10,11,12,13,14,15,16,18].includes(kind),`${type.name} is built of known materials: ${kind}`);
-    // A thing of the street is written from where it stands or hangs, and is as large as it is written: no more is asked of it.
-    if(street){assert.ok(hi[0]-lo[0]<=type.width+.01&&hi[2]-lo[2]<=type.length+.01&&hi[1]-lo[1]<=type.height+1.5,`${type.name} is ${hi[0]-lo[0]} by ${hi[2]-lo[2]} by ${hi[1]-lo[1]}`);return;}
-    // Its footing runs below the floor, its walls stand on the plot it claims, give or take eaves and towers.
-    assert.ok(lo[1]<-6&&lo[1]>-7,`${type.name} footing ${lo[1]}`);
+    for(const kind of kinds)assert.ok([10,11,12,13,14,15,16,17,18].includes(kind),`${type.name} is built of known materials: ${kind}`);
+    // A thing of the street, fence or bridge is written from where it stands or hangs, with footings/approaches allowed.
+    if(street){
+      const wx=bridge?.6:.01,wz=key.endsWith('_RAMP')?1.5:(bridge?.1:.02),wy=key.endsWith('_RAMP')?3.8:(key==='FENCE_RAIL'?1.6:1.5);
+      assert.ok(hi[0]-lo[0]<=type.width+wx&&hi[2]-lo[2]<=type.length+wz&&hi[1]-lo[1]<=type.height+wy,`${type.name} is ${hi[0]-lo[0]} by ${hi[2]-lo[2]} by ${hi[1]-lo[1]}`);
+      return;
+    }
+    // Its footing runs below the floor according to its authored foundationDepth (6.5 m default for town buildings).
+    const fd=spec.foundationDepth??6.5;
+    assert.ok(lo[1]<=-Math.min(2,fd-1.1)&&lo[1]>=-fd-.5,`${type.name} footing ${lo[1]} (fd ${fd})`);
     const church=key.startsWith('CHURCH_'),spread=church?(key==='CHURCH_GREAT'?CITY_CHURCH.great:CITY_CHURCH.parish.find(P=>P.width===type.width)).tower:0;
-    // A watermill's wheel turns outside its wall, under the launder that comes from behind it; a windmill's sails sweep wider than its tower.
+    // A watermill's wheel turns outside its wall; builders, piers and indigenous porches/posts extend slightly past the core footprint.
     const mill=key==='WATERMILL',sails=key==='WINDMILL'?.1:0;
-    assert.ok(hi[0]<=type.width/2+spread+.7+(mill?1.2:0)&&lo[0]>=-type.width/2-spread-.7-sails,`${type.name} across ${lo[0]}..${hi[0]}`);
-    // A house may stand out over its street as far as a jetty, a balcony or a pentice, and its eaves over that.
-    assert.ok(hi[2]<=type.length/2+.7+(mill?3:0)&&lo[2]>=-type.length/2-(id<CITY_HOUSE_TYPES?1.75:.7),`${type.name} along ${lo[2]}..${hi[2]}`);
-    assert.ok(hi[1]>=type.height&&hi[1]<type.height+(church?CITY_CHURCH.towerRise+CITY_CHURCH.spire+.5:7.5),`${type.name} up ${hi[1]} of ${type.height}`);
+    const xPad=key==='PIER'?1.8:(spec.builder?1.5:(key==='CHARNEL_HOUSE'?.85:.7));
+    const zPadHi=spec.builder?1.5:.7,zPadLo=id<CITY_HOUSE_TYPES?1.75:(key==='QUAY'?2.1:(spec.builder?1.5:(key==='CANEY'||key==='SWEAT_LODGE'?1.0:.7)));
+    assert.ok(hi[0]<=type.width/2+spread+xPad+(mill?1.2:0)&&lo[0]>=-type.width/2-spread-xPad-sails,`${type.name} across ${lo[0]}..${hi[0]}`);
+    assert.ok(hi[2]<=type.length/2+zPadHi+(mill?3:0)&&lo[2]>=-type.length/2-zPadLo,`${type.name} along ${lo[2]}..${hi[2]}`);
+    const minHi=key==='RUIN'?type.height-.7:(key==='CANOE_LANDING'?1.2:(key==='AQUEDUCT'?type.height-.15:type.height-1e-4));
+    assert.ok(hi[1]>=minHi&&hi[1]<type.height+(church?CITY_CHURCH.towerRise+CITY_CHURCH.spire+.5:7.5),`${type.name} up ${hi[1]} of ${type.height}`);
     // A house has windows and a tiled roof, and so has the castle's hall; a tower, a gate and the wall are stone.
     if(id<CITY_HOUSE_TYPES||key==='HALL')assert.ok(kinds.has(14)&&kinds.has(13)&&kinds.has(12));
     if(['WALL_TOWER','KEEP','GATE','CURTAIN'].includes(key))assert.ok(kinds.has(11)&&!kinds.has(12)&&!kinds.has(13));

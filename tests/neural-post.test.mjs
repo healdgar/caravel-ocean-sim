@@ -405,8 +405,8 @@ test('live scene keeps TBDR depth discard in fast mode, measures neural pass alo
       };
     });
 
-    // Place camera high above water (view=free, cam=0,35,60) so cameraMediumBand is false -> isolates neuralPass depthStoreOp behavior!
-    await page.goto(neuralOrigin + '/docs/index.html?ocean=1&boat=0&cam=0,35,60,0,-18&crew=0&follower=0&clouds=0&neural=0.75&w=640&h=400');
+    // Place camera high above water (view=free, cam=0,35,60) with Hi-Z disabled (hiz=0) so neither cameraMediumBand nor continuumHiZ forces depthStoreOp = 'store' -> isolates neuralPass depthStoreOp behavior!
+    await page.goto(neuralOrigin + '/docs/index.html?ocean=1&boat=0&cam=0,35,60,0,-18&crew=0&follower=0&clouds=0&hiz=0&neural=0.75&w=640&h=400');
     await page.waitForFunction(() => window.oceanStartup?.state === 'ready' || window.oceanStartup?.state === 'failed', undefined, { timeout: 120000 });
     assert.equal(await page.evaluate(() => window.oceanStartup.state), 'ready');
 

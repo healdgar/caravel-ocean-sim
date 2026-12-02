@@ -343,6 +343,15 @@ fn surfaceGpuVertex(vertex:u32,position:vec3f,normal:vec3f)->VesselPoseVertex {
   }else if(kind==7u){
     let pivot=surfaceGpuModel[u32(surfaceGpuModel[1].w)].xyz;let q=position-pivot;let c=cos(surfaceGpuLive[0].w);let s=sin(surfaceGpuLive[0].w);
     p=vec3f(position.x,pivot.y+c*q.y+s*q.z,pivot.z-s*q.y+c*q.z);n=surfaceGpuUnit(vec3f(unitN.x,c*unitN.y+s*unitN.z,-s*unitN.y+c*unitN.z))*dmgScale;
+  }else if(kind==8u){
+    if(nLen>1.05){return VesselPoseVertex(vec4f(position,0),vec4f(normal,0));}
+    let uv=vertexMetadata.zw;let e=.0005;
+    let relU=surfaceGpuClothDelta(index,uv,vec2f(e,0));
+    let du=relU.offset-surfaceGpuClothDelta(index,uv,vec2f(-e,0)).offset;
+    let dv=surfaceGpuClothDelta(index,uv,vec2f(0,e)).offset-surfaceGpuClothDelta(index,uv,vec2f(0,-e)).offset;
+    let fn_=surfaceGpuUnit(cross(du,dv));let ft=surfaceGpuUnit(du);let fb=surfaceGpuUnit(cross(fn_,ft));
+    p=relU.origin+ft*data.x+fb*data.y+fn_*data.z;
+    n=surfaceGpuUnit(ft*auxiliary.x+fb*auxiliary.y+fn_*auxiliary.z)*dmgScale;
   }
   return VesselPoseVertex(vec4f(p,0),vec4f(n,0));
 }

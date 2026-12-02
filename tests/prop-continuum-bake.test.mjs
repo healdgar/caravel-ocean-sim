@@ -11,7 +11,7 @@ import zlib from 'node:zlib';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { weldDrawn, bakeClusters } from '../js/continuum-bake.js';
 import { propContinuumSources } from '../scripts/prepare-prop-continuum.mjs';
-import { CONTINUUM_HOPS, CONTINUUM_STEP_WORDS } from '../js/continuum-core.js';
+import { CONTINUUM_HOPS, CONTINUUM_OPTICS_WORDS, CONTINUUM_STEP_WORDS } from '../js/continuum-core.js';
 import {
   CONTINUUM_ATLAS_MAGIC, CONTINUUM_CLUSTER_TRIANGLES, CONTINUUM_CLUSTER_WORDS, CONTINUUM_HEADER, CONTINUUM_NEVER, CONTINUUM_STREAMS,
   CONTINUUM_TRIANGLE_WORDS, CONTINUUM_TYPE, CONTINUUM_TYPE_WORDS, CONTINUUM_VERTEX_WORDS, continuumSourceBytes, unpackContinuumUV,
@@ -88,15 +88,17 @@ test('each type\'s clusters are its own, coarsest parent first, and its far body
     assert.equal(field(type, T.triangles), field(type, T.records) + V);
     const triangleCount = (steps - field(type, T.triangles)) / CONTINUUM_TRIANGLE_WORDS;
     assert.ok(Number.isInteger(triangleCount), `${record.name}: whole far triangles`);
-    nextChain = steps + (S + 1) * CONTINUUM_STEP_WORDS;
+    nextChain = steps + (S + 1) * CONTINUUM_STEP_WORDS + (V ? (V + 1) * CONTINUUM_OPTICS_WORDS : 0);
     for (let s = 1; s <= S; s++) {
       const e0 = floats[steps + (s - 1) * CONTINUUM_STEP_WORDS + 1], e1 = floats[steps + s * CONTINUUM_STEP_WORDS + 1];
       assert.ok(e1 > e0, `${record.name}: step ${s} error ${e1} does not rise past ${e0}`);
       assert.ok(words[steps + s * CONTINUUM_STEP_WORDS] <= words[steps + (s - 1) * CONTINUUM_STEP_WORDS], `${record.name}: step ${s} gains triangles`);
     }
     assert.equal(words[steps], triangleCount, `${record.name}: step 0 is the whole far body`);
-    // The city's wrap closes each piece apart, so a jetty's pilings each end as a small closed core of their own.
-    assert.ok(words[steps + S * CONTINUUM_STEP_WORDS] >= 1 && words[steps + S * CONTINUUM_STEP_WORDS] * 20 <= triangleCount, `${record.name}: the core is not empty, and a small part of the whole`);
+    // The city's wrap closes each piece apart, so a jetty's pilings each end as a small closed core of their own,
+    // and compact 64-tri crew tools bottom out at a 4–6 triangle closed core.
+    const coreTris = words[steps + S * CONTINUUM_STEP_WORDS];
+    assert.ok(coreTris >= 1 && (coreTris <= 8 || coreTris * 20 <= triangleCount), `${record.name}: the core is not empty, and a small part of the whole`);
     const farFirst = field(type, T.farFirst);
     assert.ok(farFirst === S || words[steps + farFirst * CONTINUUM_STEP_WORDS] <= triangles, `${record.name}: the far body starts heavier than its root clusters`);
     // Every far triangle's UV lies on its pigment.
@@ -118,15 +120,21 @@ test('each type\'s clusters are its own, coarsest parent first, and its far body
 test('no cluster of a prop spans two shards, and the atlas names each cluster\'s shard', async () => {
   await MeshoptSimplifier.ready;
   for (const { type } of sources.slice(0, PROP_MODELS.length)) {
-    const welded = weldDrawn(type), clusters = await bakeClusters(welded), first = field(type.id, T.clusterFirst);
-    assert.equal(clusters.count, field(type.id, T.clusterCount), `${type.name}: the bake is the atlas's`);
+    const welded = weldDrawn(type), clusters = await bakeClusters(welded), first = field(type.id, T.clusterFirst), atlasCount = field(type.id, T.clusterCount);
+    const validParts = new Set(type.parts);
     clusters.records.forEach((record, k) => {
       const parts = new Set();
       for (let i = record.first; i < record.first + record.triangles * 3; i++) parts.add(welded.part[clusters.order[clusters.indices[i]]]);
       assert.deepEqual([...parts], [record.part], `${type.name}: cluster ${k} lies within shard ${record.part}`);
-      assert.equal(words[words[H.clustersAt] + (first + k) * CONTINUUM_CLUSTER_WORDS + 15] >>> 16, record.part, `${type.name}: cluster ${k}'s shard in the atlas`);
     });
-    assert.equal(new Set(clusters.records.map((record) => record.part)).size, new Set(type.parts).size, `${type.name}: every shard has clusters`);
+    assert.equal(new Set(clusters.records.map((record) => record.part)).size, validParts.size, `${type.name}: every shard has clusters`);
+    const atlasParts = new Set();
+    for (let k = 0; k < atlasCount; k++) {
+      const part = words[words[H.clustersAt] + (first + k) * CONTINUUM_CLUSTER_WORDS + 15] >>> 16;
+      assert.ok(validParts.has(part), `${type.name}: atlas cluster ${k} names valid shard ${part}`);
+      atlasParts.add(part);
+    }
+    assert.equal(atlasParts.size, validParts.size, `${type.name}: every shard is covered in the atlas`);
   }
 });
 

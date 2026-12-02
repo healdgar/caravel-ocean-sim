@@ -66,7 +66,8 @@ export function crewNavigationObstacles(boat){
       }
     }else{
       const additional=Object.hasOwn(ADDITIONAL_DESIGNS,id),x=additional?gun.centre[0]:gun.muzzleDesign[0]-side*.49;
-      const r=additional?.033:.065,a=gun.breechDesign,b=gun.muzzleDesign;
+      const r=additional?.040:.065,dir=gun.directionDesign,dirLen=Math.hypot(...dir)||1;
+      const a=additional?gun.breechDesign.map((v,i)=>v-dir[i]/dirLen*.05):gun.breechDesign,b=gun.muzzleDesign;
       swept(gun,'barrel',a.map((v,i)=>Math.min(v,b[i])-r),a.map((v,i)=>Math.max(v,b[i])+r));
       const tail=additional?[a[0]-side*.16,a[1]-.025,a[2]]:[x-side*.52,y-.10,z];
       swept(gun,'handle',a.map((v,i)=>Math.min(v,tail[i])-.018),a.map((v,i)=>Math.max(v,tail[i])+.018));
@@ -98,6 +99,12 @@ export function crewNavigationObstacles(boat){
     }else if(Object.hasOwn(ADDITIONAL_DESIGNS,id)){
       const h=ADDITIONAL_DESIGNS[id].hatch,x=h.centre[0],z=h.centre[2],y=modelDeck(boat,z);
       box('hatch.main','hatch',[x-h.size[0]/2-.025,y-.32,z-h.size[2]/2-.025],[x+h.size[0]/2+.025,Math.max(y+.12,h.centre[1]+h.size[1]+.025),z+h.size[2]/2+.025],{reservation:'fixed'});
+      const wZ=id==='santa-maria'?-3.35:z-h.size[2]/2-.34,wY=modelDeck(boat,wZ),wHalf=id==='santa-maria'?.40:.46;
+      box('windlass','bitt',[-wHalf-.04,wY,wZ-.09],[wHalf+.04,wY+.30,wZ+.09],{reservation:'fixed',meshGroup:'deck.fittings'});
+      const cZ=id==='santa-maria'?.92:1.38,cY=modelDeck(boat,cZ);
+      box('capstan','capstan',[-.24,cY,cZ-.24],[.24,cY+.54,cZ+.24],{reservation:'fixed',meshGroup:'deck.fittings'});
+      const binZ=id==='santa-maria'?3.55:4.35,binY=modelDeck(boat,binZ);
+      box('binnacle','binnacle',[-.20,binY,binZ-.14],[.20,binY+.62,binZ+.14],{reservation:'fixed',meshGroup:'deck.fittings'});
     }else{
       const hatchExtra={reservation:'fixed',meshGroup:'hatch.frame'};
       for(const x of[-.48,.48])beam('hatch.side.'+x,'hatch',[x,modelDeck(boat,-3)+.03,-2.65],[x,modelDeck(boat,-3.6)+.03,-3.65],.075,.09,hatchExtra);

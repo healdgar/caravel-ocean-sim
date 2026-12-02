@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { createCaravelMesh, indexCaravelMesh } from '../js/caravel.js';
 import { createShipAssetCache } from '../js/ship-mesh.js';
 import { requirePlayableShipModel } from '../js/ship-models.js';
+import { appendVesselStations } from '../js/vessel-detail.js';
 import { RIG_LINES } from '../js/lateen.js';
 import {createVictoryMesh} from '../js/victory.js';
 
@@ -21,16 +22,16 @@ const NINA_MESH_BASELINE = {
 
 test('shared construction primitives preserve Victory geometry, material seams and semantic ranges',()=>{
   const groups=[],raw=createVictoryMesh({groups}),{vertices,indices}=indexCaravelMesh(raw);
-  // Refrozen for two deliberate changes, found by comparing groups with the mesh before each:
+  // Refrozen for three deliberate changes, verified against the mesh before each:
   // c4a11c2 gave the running lines four segments in place of two so their wave modes can bend
-  // (rig.running, 2016 to 4032 vertices); and the mast trunks, topmasts, topgallant masts,
-  // bowsprit and jibboom now carry the spar material 10 in place of general trim 1 (no vertex
-  // moved), so the shader knows a spar by its material. Those are rig.running, the six mast
-  // groups and bow.bowsprit with its parent bow.structure; the other 424 groups are byte-identical.
-  assert.equal(sha(raw),'8a0b62210b807ea99253fbfc91bc5454403dd857f38dfa67e6c0c8e169bf1b7b');
-  assert.equal(sha(vertices),'b0b1dd045e813c9e6ef7b74cd2f5a2ba26a130ea980b7357dbaeaf0c15e31c71');
-  assert.equal(sha(indices),'cbf63a7f904b3edf95ce7e97736ae615245b9eb51fee05c78abb7512a7c6e5bb');
-  assert.equal(groups.length,433);
+  // (rig.running, 2016 to 4032 vertices); the mast trunks, topmasts, topgallant masts,
+  // bowsprit and jibboom carry the spar material 10 in place of general trim 1; and fb203e9
+  // moved Victory's stern ensign out of createVictoryMesh into the shared appendVesselStations
+  // detail layer (433 -> 432 base groups).
+  assert.equal(sha(raw),'7e721612f3e892c45de1ca59ee9ff72768a8fe9bf0b64fca74863892ede1342c');
+  assert.equal(sha(vertices),'16526a2fea6cf78704ae08a0804ba799b3d6d66c86c3789f78b79df3b46b1bc0');
+  assert.equal(sha(indices),'95c7bf16100f7969b46d04aa0012c6f98f47c5d9dbe655851887ca421406eba3');
+  assert.equal(groups.length,432);
   assert.equal(new Set(groups.map(g=>g.id)).size,groups.length);
   for(const g of groups){
     assert.ok(g.firstVertex>=0&&g.vertexCount>0&&g.firstVertex+g.vertexCount<=indices.length,g.id);
@@ -78,8 +79,9 @@ test('indexed model assets share one cached mesh with preserved group index rang
   const cache = createShipAssetCache(), asset = cache.get();
   assert.equal(cache.get('nina'), asset); assert.equal(asset.model, requirePlayableShipModel('nina'));
   assert.ok(Object.isFrozen(asset) && Object.isFrozen(asset.groups) && Object.isFrozen(asset.groups[0]));
-  const raw = createCaravelMesh();
-  // Her indexed model is frozen. Fracture only appends to it: shard copies and the cuts in her masts.
+  const raw = createCaravelMesh(), withStations = appendVesselStations(asset.model, raw, []);
+  // Her indexed model is frozen. Vessel stations (crows-nest, colours, pennant, working anchor)
+  // and fracture only append after the original stream.
   const indexed = indexCaravelMesh(raw);
   assert.equal(sha(indexed.vertices), NINA_MESH_BASELINE.indexed);
   assert.equal(sha(indexed.indices), NINA_MESH_BASELINE.indices);
@@ -87,11 +89,11 @@ test('indexed model assets share one cached mesh with preserved group index rang
   for (const group of asset.groups) {
     // Cut masts have new corners, and their cut pieces follow the original stream.
     if (group.id.startsWith('mast.')) continue;
-    // Indexing retains the original triangle stream, so a group's raw vertex
+    // Indexing retains the original + station triangle stream, so a group's raw vertex
     // range is the exact drawIndexed range after deduplication.
     for (const i of [group.firstVertex, group.firstVertex + group.vertexCount - 1]) {
       const offset = asset.indices[i] * 9;
-      assert.deepEqual(asset.vertices.subarray(offset, offset + 9), raw.subarray(i * 9, i * 9 + 9));
+      assert.deepEqual(asset.vertices.subarray(offset, offset + 9), withStations.subarray(i * 9, i * 9 + 9));
     }
   }
   assert.notEqual(createShipAssetCache().get(), asset, 'cache lifetime belongs to the renderer');

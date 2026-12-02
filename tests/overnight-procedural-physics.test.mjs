@@ -106,9 +106,11 @@ test('attendance parks an unoccupied propulsor and substep velocity reaches rela
 test('seated oar torso follows the loom toward catch and finish instead of leaning away',()=>{
   for(const id of ['oseberg','lusoria']){
     const b=overnightPhysicsBoat(id);b.rowingState={phase:.08,rate:.45,effortPort:1,effortStarboard:1};
-    for(const phase of [.08,.40]){
-      const pose=rowingStationPose(b,0,{phase}),handZ=(pose.hands[0][2]+pose.hands[1][2])*.5;
-      assert.equal(Math.sign(pose.body.lean),Math.sign(handZ-pose.seat[2]),'yaw-zero oar torso leans toward its actual fore/aft hand target');
+    const atCatch=rowingStationPose(b,0,{phase:.08}),atFinish=rowingStationPose(b,0,{phase:.40});
+    const catchZ=(atCatch.hands[0][2]+atCatch.hands[1][2])*.5,finishZ=(atFinish.hands[0][2]+atFinish.hands[1][2])*.5,midZ=(catchZ+finishZ)*.5;
+    assert.ok(catchZ>finishZ,'oar loom pulls aft from catch to finish while staying clear of the rower chest');
+    for(const [pose,handZ] of [[atCatch,catchZ],[atFinish,finishZ]]){
+      assert.equal(Math.sign(pose.body.lean),Math.sign(handZ-midZ),'yaw-zero oar torso leans forward at catch and back at finish along the stroke');
       assert.ok(Math.abs(pose.body.lean)<=proceduralDesign(id).propulsion.torsoLeanRadians,'catch/finish retain the authored torso range');
       assert.ok(proceduralDesign(id).propulsion.torsoLeanRadians<=Math.PI/6,'oar torso range remains within a normal thirty-degree lean');
     }

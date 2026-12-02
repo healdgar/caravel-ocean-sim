@@ -232,8 +232,8 @@ export function createLaterSailShipMesh(id,{groups,parts}={}){
   for(let i=0;i<r.outline.length;i++){const a=r.outline[i],b=r.outline[(i+1)%r.outline.length];quad([-r.thickness/2,...a],[r.thickness/2,...a],[r.thickness/2,...b],[-r.thickness/2,...b],14);}
   const stockTop=d.steering.wheel?laterSailDeck(id,stock[2])+.04/sy:d.steering.handle[1];
   tube(stock,[stock[0],stockTop,stock[2]],.035/sx,14,.035/sx,8);
-  // Wrought-iron rudder pintle straps (clipper) or bronze heel fitting (yacht).
-  for(const yP of [stock[1]-.45/sy,stock[1]+.15/sy])box([-r.thickness*.6,yP-.015/sy,stock[2]-.03/sz],[r.thickness*.6,yP+.015/sy,stock[2]+.16/sz],cloud?3:25);
+  // Rudder pintle straps / heel fitting (material 14 so they turn with the rudder on CPU & GPU).
+  for(const yP of [stock[1]-.45/sy,stock[1]+.15/sy])box([-r.thickness*.6,yP-.015/sy,stock[2]-.03/sz],[r.thickness*.6,yP+.015/sy,stock[2]+.16/sz],14);
   group('helm.rudder','helm.rudder',rudderStart,{type:'rudder'});
   if(d.steering.wheel){
     const start=out.length,w=d.steering.wheel,material=tag(8,1);
@@ -241,9 +241,9 @@ export function createLaterSailShipMesh(id,{groups,parts}={}){
     for(let i=0;i<8;i++){const a=i*Math.PI/4;tube(w.centre,laterMeshAdd(w.centre,[Math.cos(a)*w.radius*1.14,Math.sin(a)*w.radius*1.14,0]),.025/sx,material,.025/sx,6);}
     tube(laterMeshAdd(w.centre,[0,0,-.08]),laterMeshAdd(w.centre,[0,0,.08]),.065/sx,material,.065/sx,8);
     group('helm.wheel','helm.tiller',start,{type:'wheel'});
-    const pedestalStart=out.length,base=laterSailDeck(id,w.centre[2]);box([-.08,base,w.centre[2]+.03],[.08,w.centre[1]+.02/sy,w.centre[2]+.14],1);
-    // Brass compass binnacle pedestal just forward of the steering wheel.
-    const bz=w.centre[2]-.28/sz,bFloor=laterSailDeck(id,bz);
+    const pedestalStart=out.length,base=laterSailDeck(id,w.centre[2]);box([-.06,base,w.centre[2]+.03],[.06,w.centre[1]+.02/sy,w.centre[2]+.14],1);
+    // Brass compass binnacle pedestal forward of the steering wheel, clear of the helmsman.
+    const bz=w.centre[2]-.42/sz,bFloor=laterSailDeck(id,bz);
     tube([0,bFloor,bz],[0,w.centre[1]+.02/sy,bz],.055/sx,1,.045/sx,10);
     tube([0,w.centre[1]+.02/sy,bz],[0,w.centre[1]+.13/sy,bz],.065/sx,25,.050/sx,10);
     tube([0,w.centre[1]+.04/sy,bz],[0,w.centre[1]+.10/sy,bz],.067/sx,11,.067/sx,10);
@@ -282,10 +282,10 @@ export function createLaterSailShipMesh(id,{groups,parts}={}){
   group('hatch.coaming','hull',coamingStart);
   const hatchStart=out.length;
   box([hatch.x0,h.centre[1],hatch.z0],[hatch.x1,h.centre[1]+h.size[1],hatch.z1],18);
-  for(const bz of [hatch.z0+.06/sz,hatch.z1-.06/sz])box([hatch.x0,h.centre[1]+h.size[1],bz-.022/sz],[hatch.x1,h.centre[1]+h.size[1]+.02/sy,bz+.022/sz],17);
+  for(const bz of [hatch.z0+.06/sz,hatch.z1-.06/sz])box([hatch.x0,h.centre[1]+h.size[1],bz-.022/sz],[hatch.x1,h.centre[1]+h.size[1]+.02/sy,bz+.022/sz],18);
   for(const bx of [hatch.x0+(hatch.x1-hatch.x0)*.22,hatch.x1-(hatch.x1-hatch.x0)*.22]){
-    box([bx-.018/sx,h.centre[1]+h.size[1]-.002/sy,hatch.z0+.02/sz],[bx+.018/sx,h.centre[1]+h.size[1]+.016/sy,hatch.z0+.22/sz],cloud?3:25);
-    ring([bx,h.centre[1]+h.size[1]+.022/sy,hatch.z1-.08/sz],.028/sx,.007/sx,cloud?3:25,'y',10);
+    box([bx-.018/sx,h.centre[1]+h.size[1]-.002/sy,hatch.z0+.02/sz],[bx+.018/sx,h.centre[1]+h.size[1]+.016/sy,hatch.z0+.22/sz],18);
+    ring([bx,h.centre[1]+h.size[1]+.016/sy,hatch.z1-.08/sz],.028/sx,.006/sx,18,'y',10);
   }
   group('hatch.main','hatch.main',hatchStart,{type:'hatch',pivot:[h.centre[0],h.centre[1],hatch.z0]});
   if(cloud){
@@ -309,8 +309,8 @@ export function createLaterSailShipMesh(id,{groups,parts}={}){
         const platform=context.mastPoint(index,m.foot[1]+(m.height-m.foot[1])*hf),radius=hf>.6?.24:.38,rimH=hf>.6?.16:.24;
         for(let j=0;j<16;j++){
           const a=j*Math.PI/8,b=(j+1)*Math.PI/8,A=laterMeshAdd(platform,[radius*Math.cos(a),0,radius*Math.sin(a)]),B=laterMeshAdd(platform,[radius*Math.cos(b),0,radius*Math.sin(b)]);
-          tri(platform,A,B,1);tube(A,B,.024/sx,17,.024/sx,6,undefined,true);
-          tube(laterMeshAdd(A,[0,rimH/sy,0]),laterMeshAdd(B,[0,rimH/sy,0]),.018/sx,17,.018/sx,6,undefined,true);
+          tri(platform,A,B,1);tube(A,B,.024/sx,1,.024/sx,6,undefined,true);
+          tube(laterMeshAdd(A,[0,rimH/sy,0]),laterMeshAdd(B,[0,rimH/sy,0]),.018/sx,1,.018/sx,6,undefined,true);
           if(j%2===0)tube(A,laterMeshAdd(A,[0,rimH/sy,0]),.014/sx,1,.014/sx,5);
           if(j%4===0)tube(context.mastPoint(index,platform[1]-.35/sy),A,.018/sx,2,.014/sx,5);
         }

@@ -3,8 +3,10 @@
 // Shot must still strike them, break them up as it does a port's own buildings, and leave a record of it.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {buildCityTypeGeometry} from '../js/coastal-world.js';
-import {oldWorldCountry} from '../js/old-world.js';
+import {BAKED_BOARDS} from '../js/board-model.js';
+import {oldWorldCountry,registerBakedBoard} from '../js/old-world.js';
 import {CITY_BLOCK_FLOATS} from '../js/old-world-city.js';
 import {CITY_BUILDING_TYPES,CITY_HOUSE_TYPES,CITY_TYPE,CITY_TYPED_FLOATS,CITY_TYPED_ROOF,cityFamilyOf,cityHouseType,cityTypeTarget,compileCityBuildingTypes} from '../js/old-world-buildings.js';
 import {createCityTargets,standCityBuildingMesh} from '../js/city-targets.js';
@@ -13,15 +15,20 @@ import {applyBuildingImpactDamage,buildingStruckFabric,classifyBuildingMaterial,
 import {NATIVE_WORKS_TARGETS} from '../js/native-works.js';
 import {createPortDamageStore} from '../js/port-damage.js';
 
-// The shore the plan's own tests use: sea to the south, ground rising inland, a height the town can climb.
+// Lisboa's founded board of 1550, standing on the survey ground it was baked on.
 function shore(){
-  const region={id:'test-shore',latitude:38.7,longitude:-9.14,x:0,z:0,span:4096,size:257,biomeSize:128,albedoSize:256};
-  const n=region.size,heights=new Float32Array(n*n);
-  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
-    const x=(i/(n-1)-.5)*region.span,z=(j/(n-1)-.5)*region.span;
-    const hill=90*Math.exp(-((x-700)**2+(z+650)**2)/(2*170**2)),height=70*Math.exp(-((x+450)**2+(z+520)**2)/(2*330**2));
-    heights[j*n+i]=z>0?-4-z*.01:1.5-z*.02+hill+height;
+  const baked=JSON.parse(readFileSync(new URL('../'+BAKED_BOARDS['lisbon:1550'],import.meta.url),'utf8'));
+  registerBakedBoard(baked);
+  const sN=Math.round(Math.sqrt(baked.survey.length)),n=257,heights=new Float32Array(n*n);
+  for(let j=0;j<n;j++){
+    const sy=(j/(n-1))*(sN-1),y0=Math.min(sN-2,Math.floor(sy)),ty=sy-y0;
+    for(let i=0;i<n;i++){
+      const sx=(i/(n-1))*(sN-1),x0=Math.min(sN-2,Math.floor(sx)),tx=sx-x0;
+      const a=baked.survey[y0*sN+x0],b=baked.survey[y0*sN+x0+1],c=baked.survey[(y0+1)*sN+x0],d=baked.survey[(y0+1)*sN+x0+1];
+      heights[j*n+i]=(a*(1-tx)+b*tx)*(1-ty)+(c*(1-tx)+d*tx)*ty;
+    }
   }
+  const region={...baked.region,size:n,biomeSize:128,albedoSize:256,year:1550};
   return {region,heights,port:{id:'test-port',center:{x:0,z:-30},clearRadius:150,instances:[]}};
 }
 const types=compileCityBuildingTypes(buildCityTypeGeometry),typeOf=id=>types[id];
@@ -37,7 +44,7 @@ test('every block of the plan belongs to one typed building, and each type keeps
   const owner=new Int32Array(plan.count).fill(-1);
   for(let i=0;i<plan.typedCount;i++){
     const first=plan.typedBlocks[i*2],own=plan.typedBlocks[i*2+1],t=record(i),source=types[plan.typedTypes[i]].source;
-    assert.ok(own>=1&&first+own<=plan.count);
+    assert.ok(own>=0&&first+own<=plan.count);
     const reach=Math.hypot(Math.max(-source.min[0],source.max[0]),Math.max(-source.min[2],source.max[2]))+1.5;
     for(let b=first;b<first+own;b++){
       assert.equal(owner[b],-1,'a block has one owner');owner[b]=i;
@@ -52,7 +59,7 @@ test('every block of the plan belongs to one typed building, and each type keeps
     assert.equal(vertices.length%8,0);assert.equal(indices.length%3,0);
     assert.equal(partAssembly.trianglePartIds.length,indices.length/3);
     // A building stands on its footing; a thing of the street (a pentice, a sign, a stall, a well) has none.
-    if(type.id<cityFamilyOf(CITY_TYPE.PENTICE).from)assert.ok(min[1]<-6&&max[1]>=type.height&&min[0]<0&&max[0]>0&&min[2]<0&&max[2]>0);
+    if(type.id<cityFamilyOf(CITY_TYPE.PENTICE).from)assert.ok(min[1]<-6&&max[1]>=type.height-1e-4&&min[0]<0&&max[0]>0&&min[2]<0&&max[2]>0);
     else assert.ok(min.every(Number.isFinite)&&max.every(Number.isFinite)&&max[1]>min[1]);
   }
   // The wall and its towers are fortified stone to the guns; houses and churches are masonry.
@@ -105,7 +112,7 @@ test('shot meets a city building, which only then becomes a building of the port
   // A ball strikes its roof, not the ground under it.
   const hit=targets.sweep(from,to,.08,null,sweepBuildingSegment),t=record(house);
   assert.equal(hit.building,aimed.building);
-  assert.equal(hit.building.id,`city_${house}`);assert.equal(hit.prefabId,'city_house');assert.equal(hit.buildingName,'Town house');
+  assert.equal(hit.building.id,`city_${house}`);assert.equal(hit.prefabId,'city_house');assert.equal(hit.buildingName,plan.typedNames?.[house]||'Town house');
   const struckY=from[1]+(to[1]-from[1])*hit.fraction;
   assert.ok(struckY>t[1]+2&&struckY<from[1]-39,`struck at ${struckY}, floor ${t[1]}`);
   assert.deepEqual(port.instances.slice(1),[hit.building]);
@@ -177,8 +184,9 @@ test('a struck city building breaks up as a port building does, and is put back 
 test('whoever walks the city is told where its buildings stand: within their walls, not in the street beside',()=>{
   const targets=createCityTargets({city:plan,types:typeOf,port:freshPort()});
   let asked=0,streets=0;
-  for(let i=0;i<plan.typedCount&&asked<40;i+=Math.max(1,Math.floor(plan.typedCount/40))){
-    const t=record(i),source=types[plan.typedTypes[i]].source;asked++;
+  const solid=[];for(let i=0;i<plan.typedCount;i++)if(plan.typedBlocks[i*2+1]>0)solid.push(i);
+  for(let k=0;k<solid.length&&asked<40;k+=Math.max(1,Math.floor(solid.length/40))){
+    const i=solid[k],t=record(i),source=types[plan.typedTypes[i]].source;asked++;
     // The middle of its floor is within it, however it is turned.
     const c=Math.cos(t[3]),s=Math.sin(t[3]),mx=(source.min[0]+source.max[0])*.5,mz=(source.min[2]+source.max[2])*.5;
     assert.ok(targets.inside(t[0]+mx*c+mz*s,t[2]-mx*s+mz*c),`the middle of building ${i} is within it`);

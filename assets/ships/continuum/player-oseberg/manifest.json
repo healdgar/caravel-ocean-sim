@@ -9,17 +9,17 @@
   "vertices": 73816,
   "indices": 176040,
   "shards": 103,
-  "key": "b43d464f58ae9346021e3b9064844c3b3fb62c04cd2bd35435918f74865c6fc8",
+  "key": "1dd5131f07c4f4260f1bbc5b8efac8957710939d2b40fc87440e2bbc81355956",
   "surface": {
-   "area": 193.744129097882,
+   "area": 193.2146126071219,
    "centroid": [
-    -0.00017531733459614395,
-    0.7806734292677378,
-    0.24666372948564844
+    -0.00017579780249933266,
+    0.7809989580997576,
+    0.2473397265578814
    ],
    "materials": {
     "0": 21.99355291519109,
-    "1": 74.90868709775715,
+    "1": 74.37917060699694,
     "2": 1.8315729181405638,
     "3": 0.7152878814933379,
     "9": 27.87907033821594,
@@ -48,11 +48,11 @@
  },
  "clusters": {
   "count": 1624,
-  "triangles": 94798,
+  "triangles": 94774,
   "levels": 10,
-  "roots": 699,
+  "roots": 700,
   "groups": 511,
-  "parts": 430,
+  "parts": 431,
   "rootError": 9.6051,
   "rootTriangles": 26860
  },
@@ -70,7 +70,7 @@
     "count": 1,
     "dropped": 0,
     "genus": 59,
-    "surfaceTriangles": 608664
+    "surfaceTriangles": 606860
    },
    {
     "kind": "canvas",
@@ -88,14 +88,14 @@
   ],
   "baseTriangles": 8000,
   "baseVertices": 3890,
-  "baseError": 0.1989,
+  "baseError": 0.1988,
   "baseGeometric": 0.0699,
-  "steps": 3865,
+  "steps": 3856,
   "coreTriangles": 4,
   "depth": 10,
   "errorRange": [
-   0.1989,
-   13.2005
+   0.1988,
+   10.6593
   ],
   "inflateMax": 0.8752,
   "euler": -110,
@@ -108,12 +108,12 @@
    2.7623
   ],
   "ry": 5.8499,
-  "rxSide": 3.6546,
-  "rxEnd": 4.712,
+  "rxSide": 3.6673,
+  "rxEnd": 4.7269,
   "colour": [
-   0.31465,
-   0.22755,
-   0.14927
+   0.40058,
+   0.30603,
+   0.22938
   ]
  },
  "bound": {
@@ -127,12 +127,12 @@
  "poses": 1,
  "files": {
   "body.bin": {
-   "bytes": 3487036,
-   "sha256": "d1ab5bd75ff46a4da693e71c3ce7cb0d928f30d1f9d47a40610a47fae581f4a0",
+   "bytes": 3486604,
+   "sha256": "00f04f9151fc44af731728ea0b139ce5189eba95e15fddd21773ac97f1d0b7bc",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 1254661,
-    "sha256": "21a3fccd4e719dbbf96f5d18121919f9e20ba0ba0a27478f4a049a496f490340"
+    "bytes": 1254764,
+    "sha256": "dda24cc4a4fc482cfcfd7ee03248ebba738be34d021b8ae8a9465fb229661857"
    }
   },
   "corners.bin": {
