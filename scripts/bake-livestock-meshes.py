@@ -352,18 +352,52 @@ def classify_quadruped_part(p, rig):
         if is_front:
             return 3.0 if is_right else 2.0
         return 5.0 if is_right else 4.0
-    # 3. Weighted neck & head grazing/alarm pivot
+    # 3. Weighted neck & head grazing/alarm pivot: ramp smoothly across the neck and keep the
+    # rigid skull/horns/muzzle at uniform 1.98 so grazing & head turns never shear the head.
     if p.z > neck_z and p.y > base_y_neck:
-        w = max(
-            0.02,
-            min(
-                0.98,
-                (p.z - neck_z) / max(0.15, neck_max_span) * 0.68
-                + max(0.0, p.y - base_y_neck) / max(0.20, 0.35 * height) * 0.32,
-            ),
-        )
+        neck_span = max(0.12, min(neck_max_span * 0.45, 0.24 * height))
+        z_frac = max(0.0, min(1.0, (p.z - neck_z) / neck_span))
+        y_fade = max(0.0, min(1.0, (p.y - base_y_neck) / max(0.08, 0.08 * height)))
+        y_fade = y_fade * y_fade * (3.0 - 2.0 * y_fade)
+        w = max(0.02, min(0.98, z_frac * y_fade))
         return 1.0 + w
     return 0.0
+
+
+def straighten_cattle_neck(bm):
+    """Un-bends the Tripo H3.1 cattle rest neck (~35 deg left turn) smoothly from the shoulders
+    so the rigid skull, horns, and muzzle face straight ahead (+Z, 0 deg yaw) at rest."""
+    pts = [v.co for v in bm.verts]
+    torso_xs = [p.x for p in pts if -0.35 <= p.z <= 0.45 and 0.55 <= p.y <= 1.35]
+    px = 0.5 * (float(np.percentile(torso_xs, 10)) + float(np.percentile(torso_xs, 90))) if torso_xs else 0.0
+    left_tips = [p for p in pts if p.y > 1.46 and p.x > 0.15]
+    right_tips = [p for p in pts if p.y > 1.46 and p.x <= 0.15]
+    if not left_tips or not right_tips:
+        return
+    lt = max(left_tips, key=lambda p: p.y)
+    rt = max(right_tips, key=lambda p: p.y)
+    yaw_rad = math.atan2(-(lt.z - rt.z), lt.x - rt.x)
+    if abs(math.degrees(yaw_rad)) < 2.0:
+        return
+    fwd_x, fwd_z = math.sin(yaw_rad), math.cos(yaw_rad)
+    mid_x, mid_z = 0.5 * (lt.x + rt.x), 0.5 * (lt.z + rt.z)
+    pz = mid_z - (mid_x - px) / math.tan(yaw_rad)
+    for v in bm.verts:
+        x, y, z = v.co.x, v.co.y, v.co.z
+        dx, dz = x - px, z - pz
+        d0 = z - 0.45
+        d1 = 0.22 - (dx * fwd_x + dz * fwd_z)
+        f = 0.0 if d0 <= 0.0 else (1.0 if d1 <= 0.0 else d0 / (d0 + d1))
+        yt = max(0.0, min(1.0, (y - 0.48) / 0.14))
+        wy = yt * yt * (3.0 - 2.0 * yt)
+        w = (0.5 * f + 0.5 * f * f * (3.0 - 2.0 * f)) * wy
+        if w <= 0.0:
+            continue
+        ang = -yaw_rad * w
+        c, s = math.cos(ang), math.sin(ang)
+        v.co.x = px + dx * c + dz * s
+        v.co.z = pz - dx * s + dz * c
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
 
 
 def find_tripo_glb(tripo_dir, species_name):
@@ -1204,6 +1238,7 @@ def build_cattle(tripo_dir):
     if glb:
         print(f"[tripo] Importing cached cattle GLB: {glb}")
         bm, vert_rgb = import_tripo_quadruped(glb, meta)
+        straighten_cattle_neck(bm)
     else:
         clear_scene()
         bm = bmesh.new()

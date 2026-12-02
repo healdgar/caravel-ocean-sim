@@ -68,7 +68,9 @@ const clamp01 = (x) => Math.max(0, Math.min(1, x));
 function livestockJoints(rig, { walkPhase = 0, walkAmp = 0, aside = 0, reach = null, graze = 0, tail = 0, tack = true, felled = false, hitAge = 0, hitAngle = 0 }) {
   const { neck, legs } = rig, fall = smooth(0, 0.38, hitAge), nibble = 0.055 * Math.sin(tail * 3.4) * Math.max(0, graze);
   const bob = 0.014 * Math.abs(Math.sin(walkPhase)) * walkAmp;
-  const neckJoint = about(neck.slice(0, 3), then(rotY(felled ? 0 : 0.14 * Math.sin(tail * 0.73) * graze), rotX(felled ? 0.26 : graze * neck[3] + nibble)));
+  const neckYaw = felled ? 0 : 0.14 * Math.sin(tail * 0.73) * Math.max(graze, 0.22);
+  const neckPitch = felled ? 0.26 : graze * neck[3] + nibble + 0.035 * walkAmp * Math.sin(walkPhase);
+  const neckJoint = about(neck.slice(0, 3), then(rotY(neckYaw), rotX(neckPitch)));
   const joints = [identity(), neckJoint];
   const feet = [];
   for (let leg = 2; leg <= 5; leg++) {
@@ -274,7 +276,7 @@ function herdType(id, mesh) {
   } else {
     // The walk through twelve points of its turn, and where each leg is set down and lifted (the ends of its sweep).
     const lifted = 2 * Math.PI * (ANIMAL_GAIT.duty - ANIMAL_GAIT.dutyGain);
-    for (let k = 0; k < 12; k++) for (const graze of [0, -0.28]) poses.push({ walkPhase: (k * Math.PI) / 6, walkAmp: 1, graze, tail: 0 });
+    for (let k = 0; k < 12; k++) for (const graze of [0, -0.28]) poses.push({ walkPhase: (k * Math.PI) / 6, walkAmp: 1, graze, tail: k % 2 ? 2.15 : -2.15 });
     for (const beat of ANIMAL_GAIT_BEATS) poses.push({ walkPhase: lifted - beat, walkAmp: 1, graze: 0, tail: 0 });
     // Going sidelong, its legs swept as far off its heading as they go, either way.
     for (const aside of [-ANIMAL_GAIT.aside, ANIMAL_GAIT.aside]) {

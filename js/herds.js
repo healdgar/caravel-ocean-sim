@@ -10,9 +10,9 @@ import { ANIMAL_CONTINUUM_TYPES } from './animal-continuum.js';
 import { requestAnimalContinuumAtlas, requestLivestockTextures, createAnimalScene } from './animal-scene.js';
 import { requestContinuumPrograms, requestContinuumView } from './continuum-scene.js';
 import { LAND_SHADOW_FORMAT } from './shadows.js';
-import { ROUTE_STEP_M, WALKER_WORDS, bridgeSurfaceAt, bridgeDeckYAt, unpackRouteHalfWidthSlope } from './town-streets.js';
+import { ROUTE_STEP_M, WALKER_WORDS, bridgeSurfaceAt, bridgeDeckYAt, packRouteHalfWidthSlope, unpackRouteHalfWidthSlope } from './town-streets.js';
 import { continuumGroundView } from './continuum-ground.js';
-import { worldBodiesForDevice } from './world-bodies.js';
+import { MAX_MOUNT_POSES, worldBodiesForDevice } from './world-bodies.js';
 import {
   HERD_AVOID_BEYOND_ROAM_M,
   HERD_AVOID_LEAST_M,
@@ -33,6 +33,7 @@ import {
 export const MAX_HERDS = 1536;
 export const CARAVAN_YOKE_AHEAD_M = 4.05;
 export const STREET_MOUNT_FLAG = 16;
+export const CARAVAN_POSE_FLAG = 32;
 
 const ACTIVE_HERDS_BY_DEVICE = new WeakMap();
 export function getLivestockHerdsForDevice(device) {
@@ -67,7 +68,7 @@ function segmentNearBridge(ax, az, bx, bz, bridges) {
   const minZ = Math.min(az, bz), maxZ = Math.max(az, bz);
   for (const b of bridges) {
     if (!b || b.collapsed) continue;
-    const reach = (b.length || 12) * 0.65 + 12;
+    const reach = (b.length || 12) * 0.65 + Math.max(b.ramps?.neg?.run || 0, b.ramps?.pos?.run || 0, 2) + 12;
     if (b.x >= minX - reach && b.x <= maxX + reach && b.z >= minZ - reach && b.z <= maxZ + reach) return true;
   }
   return false;
@@ -81,6 +82,276 @@ function pointOnCollapsedBridge(wx, wz, bridges) {
     if (Math.hypot(wx - b.x, wz - b.z) <= reach) return true;
   }
   return false;
+}
+
+function bridgeAxis(b) {
+  const ux = Number.isFinite(b?.ux) ? b.ux : 0;
+  const uz = Number.isFinite(b?.uz) ? b.uz : 0;
+  const len = Math.hypot(ux, uz);
+  return len > 1e-6 ? [ux / len, uz / len] : [0, 1];
+}
+
+function evalBridgeDeckAt(b, ux, uz, wx, wz, extraAcross = 0) {
+  const dx = wx - (b.x || 0), dz = wz - (b.z || 0);
+  const halfLen = (b.length || 12) * 0.5;
+  const maxRampRun = Math.max(b.ramps?.neg?.run || 0, b.ramps?.pos?.run || 0, 2.0);
+  const signedAlong = dx * ux + dz * uz;
+  const along = Math.abs(signedAlong);
+  if (along > halfLen + maxRampRun + 1.8) return null;
+  const signedAcross = -dx * uz + dz * ux;
+  const across = Math.abs(signedAcross);
+  const deckTopOff = b.isStone ? 0.10 : 0.06;
+  const railInset = b.isStone ? 0.42 : 0.24;
+  const deckHalfW = Math.max(0.85, (b.halfWidth || 1.6) - (b.isStone ? 0.05 : 0.08));
+  if (across > deckHalfW + extraAcross) return null;
+  let y = -Infinity;
+  const endRamp = signedAlong >= 0 ? b.ramps?.pos : b.ramps?.neg;
+  const s = along - halfLen;
+  if (along <= halfLen) {
+    y = (!b.isStone && !endRamp && along > halfLen - 1.05) ? (b.deckY - 0.02) : (b.deckY + deckTopOff);
+  }
+  if (endRamp && s >= -0.35 && s <= endRamp.run + 0.65) {
+    const tRamp = Math.max(0, Math.min(1.06, (s + 0.25) / Math.max(0.5, endRamp.run)));
+    const rampY = b.deckY + deckTopOff - tRamp * endRamp.drop;
+    if (rampY > y) y = rampY;
+  } else if (!endRamp && s > 0 && s <= 1.6) {
+    const sillY = b.deckY + (b.isStone ? 0.10 : -0.02) - 0.26 * (s / 1.6);
+    if (sillY > y) y = sillY;
+  }
+  if (!(y > 0.25)) return null;
+  return {
+    y,
+    bridge: b,
+    halfWidth: Math.max(0.45, (b.halfWidth || 1.6) - railInset),
+    deckHalfWidth: deckHalfW,
+    signedAlong,
+    signedAcross,
+    across,
+    onRamp: s > 0 && Boolean(endRamp),
+  };
+}
+
+// Query bridge deck/ramp surface with a widened capture corridor (`extraAcross` m past deckHalfW) so road polylines
+// slightly offset from bridge centerlines snap cleanly onto the bridge planks inside handrails instead of dropping
+// into elevated riverbeds beneath the bridge beams.
+function bridgeCorridorAt(wx, wz, bridges, bridgeAt = null, extraAcross = 2.4) {
+  if (bridges?.length) {
+    let best = null, bestAcross = Infinity;
+    for (let i = 0; i < bridges.length; i++) {
+      const b = bridges[i];
+      if (!b || b.collapsed || !Number.isFinite(b.deckY)) continue;
+      const [ux, uz] = bridgeAxis(b);
+      const hit = evalBridgeDeckAt(b, ux, uz, wx, wz, extraAcross);
+      if (hit && hit.across < bestAcross) {
+        bestAcross = hit.across;
+        best = hit;
+      }
+    }
+    if (best) return best;
+  }
+  const direct = typeof bridgeAt === 'function' ? bridgeAt(wx, wz) : null;
+  if (direct && !direct.bridge?.collapsed && Number.isFinite(direct.y) && direct.y > 0.25) {
+    if (direct.bridge) {
+      const [ux, uz] = bridgeAxis(direct.bridge);
+      const dx = wx - (direct.bridge.x || 0), dz = wz - (direct.bridge.z || 0);
+      const signedAlong = dx * ux + dz * uz;
+      const signedAcross = -dx * uz + dz * ux;
+      return { ...direct, signedAlong, signedAcross, across: Math.abs(signedAcross) };
+    }
+    return direct;
+  }
+  return null;
+}
+
+// Snap a bridge point cleanly inside handrails (`marginFromRail` clear of handrail posts so wheels/oxen/horses fit).
+function snapBridgePoint(wx, wz, br, marginFromRail = 0.95) {
+  const b = br?.bridge;
+  if (!b) return [wx, wz, 0];
+  const [ux, uz] = bridgeAxis(b);
+  const safeAcross = Math.max(0, (br.halfWidth ?? 1.2) - marginFromRail);
+  const across = Math.abs(br.signedAcross ?? 0);
+  if (across <= safeAcross) return [wx, wz, across];
+  const clamped = safeAcross > 0 ? Math.sign(br.signedAcross || 1) * safeAcross : 0;
+  return [b.x + ux * br.signedAlong - uz * clamped, b.z + uz * br.signedAlong + ux * clamped, Math.abs(clamped)];
+}
+
+function isOffBridgeWet(wx, wz, heightAt, inlandWaterAt) {
+  const y0 = typeof heightAt === 'function' ? heightAt(wx, wz) : NaN;
+  if (Number.isFinite(y0) && y0 < 0.25) return true;
+  if (typeof inlandWaterAt === 'function') {
+    const iw = inlandWaterAt(wx, wz);
+    if (iw && Number.isFinite(iw.wy)) {
+      if (!Number.isFinite(y0) || y0 < iw.wy - 0.15) return true;
+    }
+  }
+  return false;
+}
+
+// Sanitize a caravan polyline: subdivide finely near bridges and rivers, truncate at collapsed bridges, snap bridge
+// waypoints cleanly onto the bridge centerline inside handrails, insert exact bridge entry/exit boundary samples
+// (preventing 0 <-> deckY ramp sweeping beneath planks), and reject unbridged off-bridge wet/elevated-river runs.
+function buildSanitizedCaravanRoute(points, origin, bridges, { heightAt = null, inlandWaterAt = null, bridgeAt = null, marginFromRail = 0.95 } = {}) {
+  const hasBridges = Boolean(bridges?.length) || typeof bridgeAt === 'function';
+  const checkWater = typeof heightAt === 'function' || typeof inlandWaterAt === 'function';
+  const n = Math.floor((points?.length ?? 0) / 2);
+  if (n < 2) return null;
+
+  const raw = [];
+  for (let k = 0; k < n; k++) {
+    const x = origin.x + points[k * 2], z = origin.z + points[k * 2 + 1];
+    if (bridges?.length && pointOnCollapsedBridge(x, z, bridges)) break;
+    if (raw.length) {
+      const p = raw[raw.length - 1];
+      const step = Math.hypot(x - p[0], z - p[1]);
+      if (step < 0.05) continue;
+      const nearBr = bridges?.length ? segmentNearBridge(p[0], p[1], x, z, bridges) : false;
+      const subStep = nearBr ? 1.5 : (checkWater && step > 4.0 ? 3.5 : 0);
+      if (subStep > 0 && step > subStep * 1.15) {
+        const steps = Math.ceil(step / subStep);
+        let truncated = false;
+        for (let s = 1; s < steps; s++) {
+          const u = s / steps;
+          const ix = p[0] + (x - p[0]) * u;
+          const iz = p[1] + (z - p[1]) * u;
+          if (bridges?.length && pointOnCollapsedBridge(ix, iz, bridges)) { truncated = true; break; }
+          raw.push([ix, iz]);
+        }
+        if (truncated) break;
+      }
+    }
+    raw.push([x, z]);
+  }
+  if (raw.length < 2) return null;
+
+  const evalPoint = (wx, wz) => {
+    const br = hasBridges ? bridgeCorridorAt(wx, wz, bridges, bridgeAt) : null;
+    if (br && Number.isFinite(br.y) && br.y > 0.25) {
+      const [sx, sz, snappedAcross] = snapBridgePoint(wx, wz, br, marginFromRail);
+      return { rx: wx, rz: wz, x: sx, z: sz, deckY: br.y, onBridge: true, wet: false, halfWidth: br.halfWidth ?? 1.2, across: snappedAcross };
+    }
+    const wet = checkWater ? isOffBridgeWet(wx, wz, heightAt, inlandWaterAt) : false;
+    return { rx: wx, rz: wz, x: wx, z: wz, deckY: 0, onBridge: false, wet, halfWidth: 1.5, across: 0 };
+  };
+
+  // Evaluate points and insert exact (~5 cm) bridge entry/exit transition pairs wherever onBridge flips.
+  const evaluated = [];
+  for (let i = 0; i < raw.length; i++) {
+    const cur = evalPoint(raw[i][0], raw[i][1]);
+    if (i > 0 && hasBridges) {
+      const prev = evaluated[evaluated.length - 1];
+      if (prev.onBridge !== cur.onBridge) {
+        let lo = 0, hi = 1;
+        let loEv = prev, hiEv = cur;
+        for (let it = 0; it < 5; it++) {
+          const mid = 0.5 * (lo + hi);
+          const mx = prev.rx + (cur.rx - prev.rx) * mid;
+          const mz = prev.rz + (cur.rz - prev.rz) * mid;
+          const ev = evalPoint(mx, mz);
+          if (ev.onBridge === prev.onBridge) { lo = mid; loEv = ev; }
+          else { hi = mid; hiEv = ev; }
+        }
+        if (lo > 0.04 && lo < 0.96) evaluated.push(loEv);
+        if (hi > 0.04 && hi < 0.96 && Math.hypot(hiEv.x - loEv.x, hiEv.z - loEv.z) >= 0.02) evaluated.push(hiEv);
+      }
+    }
+    evaluated.push(cur);
+  }
+
+  // Keep the longest contiguous dry/bridged run if off-bridge water points were encountered.
+  let bestFrom = 0, bestTo = evaluated.length - 1;
+  if (checkWater) {
+    let run = 0;
+    bestFrom = 0; bestTo = -1;
+    for (let i = 0; i < evaluated.length; i++) {
+      if (evaluated[i].wet) {
+        run = i + 1;
+      } else if (i - run > bestTo - bestFrom) {
+        bestFrom = run;
+        bestTo = i;
+      }
+    }
+    if (bestTo - bestFrom < 1) return null;
+  }
+
+  const pts = [];
+  let along = 0;
+  for (let i = bestFrom; i <= bestTo; i++) {
+    const e = evaluated[i];
+    if (pts.length) {
+      const p = pts[pts.length - 1];
+      const step = Math.hypot(e.x - p.x, e.z - p.z);
+      if (step < 0.02) {
+        // Keep elevated deckY if coinciding at a snapped bridge threshold.
+        if (e.deckY > p.deckY) { p.deckY = e.deckY; p.onBridge = e.onBridge; p.halfWidth = e.halfWidth; p.across = e.across; }
+        continue;
+      }
+      along += step;
+    }
+    pts.push({ x: e.x, z: e.z, along, deckY: e.deckY, onBridge: e.onBridge, halfWidth: e.halfWidth, across: e.across });
+  }
+  if (pts.length < 2 || along < 1) return null;
+  return { pts, totalLen: along };
+}
+
+const CARAVAN_FIRST_NAMES = Object.freeze([
+  'Afonso', 'Diogo', 'Fernão', 'Gaspar', 'Gonçalo', 'Henrique', 'João', 'Lourenço',
+  'Manuel', 'Martim', 'Nuno', 'Pedro', 'Rui', 'Simão', 'Tomé', 'Vasco',
+]);
+const CARAVAN_SURNAMES = Object.freeze([
+  'Alves', 'Borges', 'Cardoso', 'Dias', 'Esteves', 'Ferreira', 'Gomes', 'Lopes',
+  'Martins', 'Mendes', 'Nunes', 'Pereira', 'Pires', 'Ribeiro', 'Rodrigues', 'Sousa',
+]);
+
+function caravanPersonName(key, salt) {
+  const fIdx = Math.floor(caravanHash(key, salt * 13 + 3) * CARAVAN_FIRST_NAMES.length) % CARAVAN_FIRST_NAMES.length;
+  const sIdx = Math.floor(caravanHash(key, salt * 13 + 7) * CARAVAN_SURNAMES.length) % CARAVAN_SURNAMES.length;
+  return { name: CARAVAN_FIRST_NAMES[fIdx], surname: CARAVAN_SURNAMES[sIdx] };
+}
+
+function caravanKeyHash(keyStr) {
+  return [...String(keyStr ?? 'road')].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) | 0, 7);
+}
+
+function resampleCaravanWaySamples(sanitized, { heightAt = null, defaultHalfWidth = 0.65 } = {}) {
+  const { pts, totalLen } = sanitized;
+  const count = Math.floor(totalLen / ROUTE_STEP_M) + 1;
+  if (count < 2) return null;
+  const groundFn = typeof heightAt === 'function' ? heightAt : () => 2.0;
+  const samples = [];
+  let segIdx = 0;
+  for (let s = 0; s < count; s++) {
+    const d = Math.min(totalLen, s * ROUTE_STEP_M);
+    while (segIdx + 1 < pts.length - 1 && d > pts[segIdx + 1].along) segIdx++;
+    const a = pts[segIdx], b = pts[segIdx + 1];
+    const span = Math.max(1e-4, b.along - a.along);
+    const t = Math.max(0, Math.min(1, (d - a.along) / span));
+    const x = a.x + (b.x - a.x) * t;
+    const z = a.z + (b.z - a.z) * t;
+    const aOn = a.deckY > 0.25, bOn = b.deckY > 0.25;
+    let deckY = 0;
+    if (aOn && bOn) deckY = a.deckY + (b.deckY - a.deckY) * t;
+    else if (aOn) deckY = t < 0.5 ? a.deckY : 0;
+    else if (bOn) deckY = t >= 0.5 ? b.deckY : 0;
+    const gy = groundFn(x, z);
+    const onDeck = deckY > 0.25 && deckY >= gy - 0.12;
+    const y = onDeck ? Math.max(gy, deckY) : gy;
+    let hw = defaultHalfWidth;
+    let slope = 0;
+    if (onDeck) {
+      const refBr = t < 0.5 ? (aOn ? a : b) : (bOn ? b : a);
+      hw = Math.max(0.28, Math.min(1.8, (refBr.halfWidth ?? 1.2) - (refBr.across ?? 0) - 0.18));
+    } else if (typeof heightAt === 'function') {
+      const dx = b.x - a.x, dz = b.z - a.z, dl = Math.hypot(dx, dz) || 1;
+      const rx = dz / dl, rz = -dx / dl;
+      const yPos = groundFn(x + rx * hw, z + rz * hw);
+      const yNeg = groundFn(x - rx * hw, z - rz * hw);
+      if (Number.isFinite(yPos) && Number.isFinite(yNeg) && yPos > 0.15 && yNeg > 0.15) {
+        slope = (yPos - yNeg) / (2 * hw);
+      }
+    }
+    samples.push(x, y, z, packRouteHalfWidthSlope(hw, slope, onDeck));
+  }
+  return { samples, count, lengthM: (count - 1) * ROUTE_STEP_M };
 }
 
 function chooseRoadVehicleArchetype(good, key, cartIndex) {
@@ -99,42 +370,38 @@ function chooseRoadVehicleArchetype(good, key, cartIndex) {
 // `c.mounted === true`) spawn saddled Lusitano horses (`species = 3`, `traits.x = 10 + coatSeed`); every other road
 // consignment spawns a physical 1550 vehicle (`species = 4` wain, `5` coach, or `6` ox-cart) atomically coupled to
 // its paired draft beasts (`species = 1` oxen or `species = 3` horses) via shared `behind` progress.
-export function caravanHerdSeeds(list, origin, bridges = null) {
-  const routes = [], seeds = [];
-  const hasBridges = Boolean(bridges && bridges.length);
-  for (const c of list ?? []) {
+// Backward-compatible optional 4th arg `{ heightAt, inlandWaterAt, bridgeAt }` (or 3rd arg object `{ bridges, ... }`)
+// snaps bridge crossings onto bridge centerlines inside handrails and rejects unbridged elevated-river segments.
+export function caravanHerdSeeds(list, origin, bridges = null, options = null) {
+  let brList = bridges;
+  let opts = options;
+  if (bridges && !Array.isArray(bridges) && typeof bridges === 'object') {
+    opts = bridges;
+    brList = bridges.bridges ?? null;
+  }
+  const heightAt = typeof opts?.heightAt === 'function' ? opts.heightAt : null;
+  const inlandWaterAt = typeof opts?.inlandWaterAt === 'function' ? opts.inlandWaterAt : null;
+  const bridgeAt = typeof opts?.bridgeAt === 'function' ? opts.bridgeAt : null;
+
+  const routes = [], seeds = [], linkSlots = new Map();
+  const items = list ?? [];
+  for (let ci = 0; ci < items.length; ci++) {
+    const c = items[ci];
     const isRider = c?.mode === 'rider' || c?.mounted === true;
     if ((c?.mode !== 'cart' && !isRider) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
-    const header = routes.length / 4, n = c.points.length / 2;
-    let along = 0;
-    const pts = [];
-    for (let k = 0; k < n; k++) {
-      const x = origin.x + c.points[k * 2], z = origin.z + c.points[k * 2 + 1];
-      if (hasBridges && pointOnCollapsedBridge(x, z, bridges)) break;
-      if (pts.length) {
-        const p = pts[pts.length - 1];
-        const step = Math.hypot(x - p[0], z - p[1]);
-        if (step < 0.05) continue;
-        if (hasBridges && step > 4.5 && segmentNearBridge(p[0], p[1], x, z, bridges)) {
-          const steps = Math.ceil(step / 4.0);
-          let truncated = false;
-          for (let s = 1; s < steps; s++) {
-            const u = s / steps;
-            const ix = p[0] + (x - p[0]) * u;
-            const iz = p[1] + (z - p[1]) * u;
-            if (pointOnCollapsedBridge(ix, iz, bridges)) { truncated = true; break; }
-            pts.push([ix, iz, along + step * u, bridgeDeckYAt(ix, iz, bridges)]);
-          }
-          if (truncated) break;
-        }
-        along += step;
-      }
-      pts.push([x, z, along, hasBridges ? bridgeDeckYAt(x, z, bridges) : 0]);
-    }
-    if (pts.length < 2 || along < 1) continue;
-    routes.push(c.depart, c.arrive, pts.length, along);
-    for (const p of pts) routes.push(p[0], p[1], p[2], p[3]);
-    const key = [...String(c.key ?? 'road')].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) | 0, 7);
+    const sanitized = buildSanitizedCaravanRoute(c.points, origin, brList, {
+      heightAt,
+      inlandWaterAt,
+      bridgeAt,
+      marginFromRail: isRider ? 0.55 : 1.05,
+    });
+    if (!sanitized) continue;
+    const { pts, totalLen } = sanitized;
+    const header = routes.length / 4;
+    routes.push(c.depart, c.arrive, pts.length, totalLen);
+    for (const p of pts) routes.push(p.x, p.z, p.along, p.deckY);
+    const key = caravanKeyHash(c.key ?? 'road');
+    const baseLinkKey = `${c.key ?? 'road'}@${ci}`;
     const rawPhase = Number(c.phaseOffset);
     const phaseOffset = Number.isFinite(rawPhase) ? (((rawPhase % 1) + 1) % 1) : 0;
     const roamSentinel = -1 - phaseOffset * 0.9999;
@@ -146,6 +413,7 @@ export function caravanHerdSeeds(list, origin, bridges = null) {
         const coatSeed = 0.02 + caravanHash(key, k + 41) * 0.96;
         const scale = 0.98 + caravanHash(key, k + 53) * 0.06;
         const lateral = riderCount > 1 ? ((k % 2 === 0 ? -1 : 1) * 0.62) : 0;
+        linkSlots.set(`${baseLinkKey}:r${k}`, seeds.length / HERD_SEED_FLOATS);
         seeds.push(header, behind, roamSentinel, caravanHash(key, k + 17), 10 + coatSeed, scale, 3, lateral);
       }
       continue;
@@ -157,6 +425,7 @@ export function caravanHerdSeeds(list, origin, bridges = null) {
       const head = Math.max(6, Math.min(CARAVAN_DROVE_MOST, Math.round(c.qty || 6)));
       for (let k = 0; k < head; k++) {
         const u = caravanHash(key, k * 3 + 1), w = caravanHash(key, k * 3 + 2);
+        if (k === 0) linkSlots.set(`${baseLinkKey}:d0`, seeds.length / HERD_SEED_FLOATS);
         seeds.push(header, 1.2 + k * 1.5 + u * 1.2, roamSentinel, caravanHash(key, k * 3 + 3), 1 + w, 0.9 + u * 0.2, drove, (w - 0.5) * 4.2);
       }
       continue;
@@ -169,6 +438,7 @@ export function caravanHerdSeeds(list, origin, bridges = null) {
       const behind = k * CARAVAN_CART_GAP_M + caravanHash(key, k) * 3;
       // Vehicle seed and both paired draft beasts share identical `behind` (`anchor.y`) so `HERDS_STEP_WGSL`
       // advances and culls the entire hitch atomically (`yokeRolled = anchorRolled + CARAVAN_YOKE_AHEAD_M`).
+      linkSlots.set(`${baseLinkKey}:v${k}`, seeds.length / HERD_SEED_FLOATS);
       seeds.push(header, behind, roamSentinel, caravanHash(key, k + 40), tint, 1, vehicleSpecies, 0);
       for (const side of [-1, 1]) {
         seeds.push(
@@ -184,14 +454,16 @@ export function caravanHerdSeeds(list, origin, bridges = null) {
       }
     }
   }
-  return { routes: new Float32Array(routes.length ? routes : [0, 1, 0, 0]), seeds: new Float32Array(seeds), header: HERD_ROUTE_HEADER };
+  return { routes: new Float32Array(routes.length ? routes : [0, 1, 0, 0]), seeds: new Float32Array(seeds), header: HERD_ROUTE_HEADER, linkSlots };
 }
 
-// Build 1:1 GPU street-mount seeds & route slices matching every walker in `streets` flagged with `STREET_MOUNT_FLAG` (`16`).
-// Strictly emits ZERO horses when `indigenous === true` (pre-contact Americas).
+// Build 1:1 GPU street-mount seeds & route slices matching every urban walker in `streets` flagged with
+// `STREET_MOUNT_FLAG` (`16`), and extract `caravanLinks` for every walker flagged with `CARAVAN_POSE_FLAG` (`32`)
+// so ox-cart/wagon/coach drivers, drovers, and mounted road riders lock 1:1 to `HERDS_STEP_WGSL` without spawning
+// duplicate horses. Strictly emits ZERO horses when `indigenous === true` (pre-contact Americas).
 export function buildStreetMountSeeds(streets, { originOffset = { x: 0, z: 0 }, indigenous = false, maxPeople = Infinity } = {}) {
   if (indigenous || !streets?.walkers?.length || !streets?.samples?.length) {
-    return { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0, walkerIndices: [] };
+    return { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0, walkerIndices: [], caravanLinks: [] };
   }
   const f = streets.walkers instanceof Float32Array
     ? streets.walkers
@@ -199,12 +471,17 @@ export function buildStreetMountSeeds(streets, { originOffset = { x: 0, z: 0 }, 
   const w = new Uint32Array(f.buffer, f.byteOffset, f.length);
   const totalWalkers = Math.min(streets.people ?? Math.floor(f.length / WALKER_WORDS), Math.floor(f.length / WALKER_WORDS), maxPeople);
   const samples = streets.samples;
-  const routes = [], seeds = [], walkerIndices = [];
+  const routes = [], seeds = [], walkerIndices = [], caravanLinks = [];
   const ox = originOffset?.x ?? 0, oz = originOffset?.z ?? 0;
 
   for (let i = 0; i < totalWalkers; i++) {
     const at = i * WALKER_WORDS;
     const flags = w[at + 11];
+    if ((flags & CARAVAN_POSE_FLAG) !== 0) {
+      const linkKey = streets.caravanLinkKeys?.[i] ?? streets.souls?.[i]?.caravanLinkKey ?? null;
+      if (linkKey && i < MAX_MOUNT_POSES) caravanLinks.push({ linkKey, walkerIdx: i });
+      continue;
+    }
     if ((flags & STREET_MOUNT_FLAG) === 0) continue;
     const first = w[at], count = w[at + 1];
     if (count < 2 || (first + count) * 4 > samples.length) continue;
@@ -228,98 +505,326 @@ export function buildStreetMountSeeds(streets, { originOffset = { x: 0, z: 0 }, 
     seeds: new Float32Array(seeds),
     count: walkerIndices.length,
     walkerIndices,
+    caravanLinks,
   };
 }
 
-// Build coupled townsfolk way samples + walkers (`CLIP_RIDE`) + matching `herds` saddled horse seeds for mounted road envoys/travellers.
-export function caravanRiderWaySeeds(list, origin, bridges = null, { heightAt = null, indigenous = false } = {}) {
+// Build standalone coupled townsfolk way samples + walkers (`CLIP_RIDE`) + matching street-mount horse seeds for mounted
+// road envoys/travellers, snapping bridges cleanly inside handrails, packing `onDeck` properly via
+// `packRouteHalfWidthSlope`, and rejecting unbridged elevated-river points when `inlandWaterAt` is provided.
+export function caravanRiderWaySeeds(list, origin, bridges = null, { heightAt = null, inlandWaterAt = null, bridgeAt = null, indigenous = false } = {}) {
   if (indigenous) {
     return {
       samples: new Float32Array(0),
       walkers: new Float32Array(0),
       people: 0,
       souls: [],
-      mountSeeds: { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0, walkerIndices: [] },
+      mountSeeds: { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0, walkerIndices: [], caravanLinks: [] },
     };
   }
   const sampleArr = [], walkerBuf = [], souls = [];
-  const groundFn = typeof heightAt === 'function' ? heightAt : () => 2.0;
   for (const c of list ?? []) {
     const isRider = c?.mode === 'rider' || c?.mounted === true;
     if (!isRider || !(c.points?.length >= 4)) continue;
-    const rawPts = [];
-    for (let k = 0; k + 1 < c.points.length; k += 2) {
-      const wx = origin.x + c.points[k], wz = origin.z + c.points[k + 1];
-      if (bridges?.length && pointOnCollapsedBridge(wx, wz, bridges)) break;
-      rawPts.push([wx, wz]);
-    }
-    if (rawPts.length < 2) continue;
-    let totalLen = 0;
-    const segLens = [];
-    for (let k = 1; k < rawPts.length; k++) {
-      const sl = Math.hypot(rawPts[k][0] - rawPts[k - 1][0], rawPts[k][1] - rawPts[k - 1][1]);
-      segLens.push(sl);
-      totalLen += sl;
-    }
-    const count = Math.floor(totalLen / ROUTE_STEP_M) + 1;
-    if (count < 3) continue;
+    const sanitized = buildSanitizedCaravanRoute(c.points, origin, bridges, {
+      heightAt,
+      inlandWaterAt,
+      bridgeAt,
+      marginFromRail: 0.55,
+    });
+    if (!sanitized) continue;
+    const resampled = resampleCaravanWaySamples(sanitized, { heightAt, defaultHalfWidth: 0.65 });
+    if (!resampled || resampled.count < 3) continue;
     const first = sampleArr.length / 4;
-    let segIdx = 0, before = 0;
-    for (let s = 0; s < count; s++) {
-      const d = s * ROUTE_STEP_M;
-      while (segIdx + 1 < segLens.length && d > before + segLens[segIdx]) {
-        before += segLens[segIdx];
-        segIdx++;
-      }
-      const span = segLens[segIdx] || 1;
-      const t = Math.max(0, Math.min(1, (d - before) / span));
-      const x = rawPts[segIdx][0] + (rawPts[segIdx + 1][0] - rawPts[segIdx][0]) * t;
-      const z = rawPts[segIdx][1] + (rawPts[segIdx + 1][1] - rawPts[segIdx][1]) * t;
-      const gy = groundFn(x, z);
-      const dy = bridges?.length ? bridgeDeckYAt(x, z, bridges) : 0;
-      sampleArr.push(x, Math.max(gy, dy), z, 0.35);
-    }
-    const key = [...String(c.key ?? 'envoy')].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) | 0, 7);
+    for (let i = 0; i < resampled.samples.length; i++) sampleArr.push(resampled.samples[i]);
+    const key = caravanKeyHash(c.key ?? 'envoy');
     const riderCount = Math.max(1, Math.min(8, Math.round(c.riders || c.qty || 1)));
     for (let r = 0; r < riderCount; r++) {
       const one = new ArrayBuffer(WALKER_WORDS * 4);
       const wf = new Float32Array(one), wu = new Uint32Array(one);
       wu[0] = first;
-      wu[1] = count;
+      wu[1] = resampled.count;
       wf[2] = (((Number(c.phaseOffset) || caravanHash(key, r + 3)) + r * 0.03) % 1 + 1) % 1;
       wf[3] = 2.85;
       wf[4] = riderCount > 1 ? (r % 2 === 0 ? 0.65 : -0.65) : 0.35;
       wf[5] = 0;
       wf[6] = 0;
       wf[7] = 0;
-      wf[8] = (count - 1) * ROUTE_STEP_M;
+      wf[8] = resampled.lengthM;
       wf[9] = 0.96;
       wu[10] = Math.floor(caravanHash(key, r + 19) * 0xffff);
       const sexBit = c.sex === 'f' ? 1 : 0;
-      wu[11] = sexBit | 2 | 4 | STREET_MOUNT_FLAG;
-      walkerBuf.push(wf);
+      const ageByte = Math.max(1, Math.min(99, Math.round(c.age ?? 31))) & 0xff;
+      wu[11] = sexBit | 2 | 4 | STREET_MOUNT_FLAG | (ageByte << 8);
+      walkerBuf.push(wu);
       souls.push({
-        id: c.id ?? (900000 + Math.abs(key % 90000) + r),
-        name: c.name ?? 'Correio Real',
+        id: c.person?.id ?? c.id ?? (900000 + Math.abs(key % 90000) + r),
+        name: c.person?.name ?? c.name ?? 'Correio Real',
         surname: c.surname ?? '',
         sex: c.sex ?? 'm',
         age: c.age ?? 31,
-        role: c.role ?? 'envoy',
+        role: c.role ?? c.person?.role ?? 'envoy',
         goal: 'work',
-        there: 'riding royal post',
+        there: c.about ? `riding (${c.about})` : 'riding royal post',
         via: 'the king\'s highway',
         mounted: true,
         planned: true,
       });
     }
   }
-  const walkers = new Float32Array(walkerBuf.length * WALKER_WORDS);
-  walkerBuf.forEach((wf, idx) => walkers.set(wf, idx * WALKER_WORDS));
+  const walkerWords = new Uint32Array(walkerBuf.length * WALKER_WORDS);
+  walkerBuf.forEach((wu, idx) => walkerWords.set(wu, idx * WALKER_WORDS));
+  const walkers = new Float32Array(walkerWords.buffer);
   const samples = new Float32Array(sampleArr);
   const streetsObj = { samples, walkers, people: walkerBuf.length, souls };
   return {
     ...streetsObj,
     mountSeeds: buildStreetMountSeeds(streetsObj, { indigenous: false }),
+  };
+}
+
+// Build 100% GPU-phase-locked townsfolk walkers for EVERY active road caravan in `list`:
+//   - Every ox-cart (`carro de bois`), covered wain (`carreta`), and merchant coach (`coche`) gets a real human
+//     driver (`CARAVAN_POSE_FLAG = 32`, walking beside the draft pole/ox-yoke with `TOWN_CLIP_WALK`/`IDLE`).
+//   - Every genuine livestock drove gets a walking drover (`CARAVAN_POSE_FLAG = 32`).
+//   - Every mounted road courier/envoy/lord (`mode === 'rider' || mounted === true`) gets their seated rider
+//     (`STREET_MOUNT_FLAG | CARAVAN_POSE_FLAG`, `CLIP_RIDE`), locked 1:1 to their single horse in `caravanHerdSeeds`
+//     (zero duplicate horses!).
+// Merge into `port.streets` with `mergeStreetPeople(port.streetsTown, caravanPeople)` before `townsfolk.refresh(port)`.
+export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt = null, inlandWaterAt = null, bridgeAt = null, indigenous = false } = {}) {
+  if (indigenous) {
+    return {
+      samples: new Float32Array(0),
+      walkers: new Float32Array(0),
+      people: 0,
+      drivers: 0,
+      riders: 0,
+      souls: [],
+      caravanLinkKeys: [],
+    };
+  }
+  const sampleArr = [], walkerBuf = [], souls = [], caravanLinkKeys = [];
+  let drivers = 0, riders = 0;
+  const items = list ?? [];
+  for (let ci = 0; ci < items.length; ci++) {
+    const c = items[ci];
+    const isRider = c?.mode === 'rider' || c?.mounted === true;
+    if ((c?.mode !== 'cart' && !isRider) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
+    const sanitized = buildSanitizedCaravanRoute(c.points, origin, bridges, {
+      heightAt,
+      inlandWaterAt,
+      bridgeAt,
+      marginFromRail: isRider ? 0.55 : 1.05,
+    });
+    if (!sanitized) continue;
+    const resampled = resampleCaravanWaySamples(sanitized, { heightAt, defaultHalfWidth: 0.65 });
+    if (!resampled || resampled.count < 2) continue;
+    const first = sampleArr.length / 4;
+    for (let i = 0; i < resampled.samples.length; i++) sampleArr.push(resampled.samples[i]);
+
+    const key = caravanKeyHash(c.key ?? 'road');
+    const baseLinkKey = `${c.key ?? 'road'}@${ci}`;
+    const pushWalker = ({ speed, mounted, lookSalt, age, sex, linkKey, soul }) => {
+      const one = new ArrayBuffer(WALKER_WORDS * 4);
+      const wf = new Float32Array(one), wu = new Uint32Array(one);
+      wu[0] = first;
+      wu[1] = resampled.count;
+      wf[2] = (((Number(c.phaseOffset) || caravanHash(key, lookSalt + 3)) % 1) + 1) % 1;
+      wf[3] = speed;
+      wf[4] = 0;
+      wf[5] = 0;
+      wf[6] = 0;
+      wf[7] = 0;
+      wf[8] = resampled.lengthM;
+      wf[9] = 0; // Always abroad whenever the GPU caravan vehicle/mount is active on the road
+      wu[10] = Math.floor(caravanHash(key, lookSalt + 19) * 0xffff);
+      const sexBit = sex === 'f' ? 1 : 0;
+      const ageByte = Math.max(16, Math.min(72, Math.round(age))) & 0xff;
+      wu[11] = sexBit | 2 | 4 | CARAVAN_POSE_FLAG | (mounted ? STREET_MOUNT_FLAG : 0) | (ageByte << 8);
+      walkerBuf.push(wu);
+      souls.push({ ...soul, caravanLinkKey: linkKey, caravanKey: c.key ?? null });
+      caravanLinkKeys.push(linkKey);
+    };
+
+    if (isRider) {
+      const riderCount = Math.max(1, Math.min(8, Math.round(c.riders || c.qty || 1)));
+      for (let r = 0; r < riderCount; r++) {
+        const fallback = caravanPersonName(key, r + 101);
+        const age = c.age ?? (24 + Math.floor(caravanHash(key, r + 71) * 24));
+        const sex = c.sex ?? 'm';
+        const linkKey = `${baseLinkKey}:r${r}`;
+        pushWalker({
+          speed: 2.85,
+          mounted: true,
+          lookSalt: r * 7 + 1,
+          age,
+          sex,
+          linkKey,
+          soul: {
+            id: c.person?.id ?? c.id ?? (1_880_000 + Math.abs(key % 90_000) + r),
+            name: c.person?.name ?? c.name ?? `${fallback.name} ${fallback.surname}`,
+            surname: c.person?.name || c.name ? (c.surname ?? '') : fallback.surname,
+            sex,
+            age,
+            role: c.role ?? c.person?.role ?? 'envoy',
+            goal: 'work',
+            there: c.about ? `riding (${c.about})` : 'riding royal post',
+            via: 'the king\'s highway',
+            mounted: true,
+            planned: true,
+          },
+        });
+        riders++;
+      }
+      continue;
+    }
+
+    const drove = CARAVAN_DROVE_SPECIES[c.good];
+    const isGenuineDrove = drove !== undefined && (c.drove === true || (c.drove !== false && (c.qty ?? 0) >= 6 && !c.carts));
+    if (isGenuineDrove) {
+      const person = caravanPersonName(key, 37);
+      const age = 22 + Math.floor(caravanHash(key, 43) * 32);
+      const goodName = String(c.good ?? 'livestock');
+      pushWalker({
+        speed: 0.92,
+        mounted: false,
+        lookSalt: 31,
+        age,
+        sex: 'm',
+        linkKey: `${baseLinkKey}:d0`,
+        soul: {
+          id: 1_920_000 + Math.abs(key % 70_000),
+          name: person.name,
+          surname: person.surname,
+          sex: 'm',
+          age,
+          role: 'drover',
+          goal: 'work',
+          there: `driving a drove of ${goodName}`,
+          via: 'the king\'s highway',
+          planned: true,
+        },
+      });
+      drivers++;
+      continue;
+    }
+
+    const goodName = String(c.good ?? 'goods');
+    const vehicleCount = Math.max(1, c.carts | 0);
+    for (let k = 0; k < vehicleCount; k++) {
+      const { vehicleSpecies } = chooseRoadVehicleArchetype(goodName, key, k);
+      const person = caravanPersonName(key, k * 11 + 5);
+      const age = 24 + Math.floor(caravanHash(key, k * 17 + 29) * 30);
+      const role = vehicleSpecies === 5 ? 'coachman' : (vehicleSpecies === 6 ? 'carter' : 'wagoner');
+      const there = vehicleSpecies === 5
+        ? `driving a merchant coach`
+        : (vehicleSpecies === 6 ? `driving an ox-cart of ${goodName}` : `driving a covered wain of ${goodName}`);
+      pushWalker({
+        speed: 0.92,
+        mounted: false,
+        lookSalt: k * 13 + 3,
+        age,
+        sex: 'm',
+        linkKey: `${baseLinkKey}:v${k}`,
+        soul: {
+          id: 1_900_000 + Math.abs(key % 80_000) + k,
+          name: person.name,
+          surname: person.surname,
+          sex: 'm',
+          age,
+          role,
+          goal: 'work',
+          there,
+          via: 'the king\'s highway',
+          vehicleSpecies,
+          planned: true,
+        },
+      });
+      drivers++;
+    }
+  }
+
+  const walkerWords = new Uint32Array(walkerBuf.length * WALKER_WORDS);
+  walkerBuf.forEach((wu, idx) => walkerWords.set(wu, idx * WALKER_WORDS));
+  return {
+    samples: new Float32Array(sampleArr),
+    walkers: new Float32Array(walkerWords.buffer),
+    people: walkerBuf.length,
+    drivers,
+    riders,
+    souls,
+    caravanLinkKeys,
+  };
+}
+
+// Merge `extra` walkers (e.g. `caravanPeopleWaySeeds`) cleanly into a `streets` object without mutating inputs.
+// Defaults to `prepend: true` so caravan drivers & riders occupy indices `0 .. extra.people - 1` (guaranteed
+// `< WB_MOUNT_POSE_MAX (1024)` and never truncated by mobile crowd caps). Copies walker words via Uint32Array
+// to preserve exact packed flag & look bits.
+export function mergeStreetPeople(streets, extra, { prepend = true } = {}) {
+  const extraCount = extra?.people ?? 0;
+  if (!extraCount || !extra?.walkers?.length || !extra?.samples?.length) return streets;
+  const baseCount = streets?.people ?? 0;
+  const baseSamples = streets?.samples?.length ? streets.samples : new Float32Array(0);
+  const extraSamples = extra.samples;
+  const baseSampleCount = Math.floor(baseSamples.length / 4);
+  const extraSampleCount = Math.floor(extraSamples.length / 4);
+
+  const totalPeople = baseCount + extraCount;
+  const mergedSamples = new Float32Array((baseSampleCount + extraSampleCount) * 4);
+  const mergedBuf = new ArrayBuffer(totalPeople * WALKER_WORDS * 4);
+  const mergedU32 = new Uint32Array(mergedBuf);
+  const mergedF32 = new Float32Array(mergedBuf);
+
+  const extraU32 = new Uint32Array(extra.walkers.buffer, extra.walkers.byteOffset, extraCount * WALKER_WORDS);
+  const baseU32 = baseCount > 0 && streets?.walkers
+    ? new Uint32Array(streets.walkers.buffer, streets.walkers.byteOffset, baseCount * WALKER_WORDS)
+    : new Uint32Array(0);
+  const baseSouls = Array.isArray(streets?.souls)
+    ? streets.souls.slice(0, baseCount)
+    : new Array(baseCount).fill(null);
+  const extraSouls = Array.isArray(extra.souls)
+    ? extra.souls.slice(0, extraCount)
+    : new Array(extraCount).fill(null);
+  const baseLinkKeys = Array.isArray(streets?.caravanLinkKeys)
+    ? streets.caravanLinkKeys.slice(0, baseCount)
+    : new Array(baseCount).fill(null);
+  const extraLinkKeys = Array.isArray(extra.caravanLinkKeys)
+    ? extra.caravanLinkKeys.slice(0, extraCount)
+    : extraSouls.map((s) => s?.caravanLinkKey ?? null);
+
+  let souls, caravanLinkKeys;
+  if (prepend) {
+    mergedSamples.set(extraSamples, 0);
+    if (baseSamples.length) mergedSamples.set(baseSamples, extraSampleCount * 4);
+    mergedU32.set(extraU32, 0);
+    if (baseCount > 0) {
+      mergedU32.set(baseU32, extraCount * WALKER_WORDS);
+      for (let i = 0; i < baseCount; i++) {
+        mergedU32[(extraCount + i) * WALKER_WORDS] += extraSampleCount;
+      }
+    }
+    souls = [...extraSouls, ...baseSouls];
+    caravanLinkKeys = [...extraLinkKeys, ...baseLinkKeys];
+  } else {
+    if (baseSamples.length) mergedSamples.set(baseSamples, 0);
+    mergedSamples.set(extraSamples, baseSampleCount * 4);
+    if (baseCount > 0) mergedU32.set(baseU32, 0);
+    mergedU32.set(extraU32, baseCount * WALKER_WORDS);
+    for (let i = 0; i < extraCount; i++) {
+      mergedU32[(baseCount + i) * WALKER_WORDS] += baseSampleCount;
+    }
+    souls = [...baseSouls, ...extraSouls];
+    caravanLinkKeys = [...baseLinkKeys, ...extraLinkKeys];
+  }
+
+  return {
+    ...(streets ?? {}),
+    samples: mergedSamples,
+    walkers: mergedF32,
+    people: totalPeople,
+    souls,
+    caravanLinkKeys,
   };
 }
 
@@ -340,12 +845,18 @@ function sampleRouteCPU(routes, header, s) {
   const t = Math.max(0, Math.min(1, (d - routes[ao + 2]) / span));
   const dx = routes[bo] - routes[ao], dz = routes[bo + 1] - routes[ao + 1];
   const dl = Math.hypot(dx, dz);
+  const aDeck = routes[ao + 3], bDeck = routes[bo + 3];
+  const aOn = aDeck > 0.25, bOn = bDeck > 0.25;
+  let deckY = 0;
+  if (aOn && bOn) deckY = aDeck + (bDeck - aDeck) * t;
+  else if (aOn) deckY = t < 0.5 ? aDeck : 0;
+  else if (bOn) deckY = t >= 0.5 ? bDeck : 0;
   return {
     x: routes[ao] + dx * t,
     z: routes[ao + 1] + dz * t,
     dirX: dl > 1e-4 ? dx / dl : 0,
     dirZ: dl > 1e-4 ? dz / dl : 1,
-    deckY: routes[ao + 3] + (routes[bo + 3] - routes[ao + 3]) * t,
+    deckY,
   };
 }
 
@@ -393,7 +904,7 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
   const elev = typeof elevationFn === 'function' ? elevationFn : () => 2.0;
 
   const so = idx * HERD_SEED_FLOATS;
-  const anchorX = seeds[so], anchorY = seeds[so + 1], roamR = seeds[so + 2], phase = seeds[so + 3];
+  const anchorX = seeds[so], anchorY = seeds[so + 1], roamR = seeds[so + 2];
   const rawTraitX = seeds[so + 4], scale = seeds[so + 5] || 1;
   const species = Math.min(HERD_SPECIES - 1, Math.max(0, Math.round(seeds[so + 6] || 0)));
   const traitW = seeds[so + 7] || 0;
@@ -401,6 +912,9 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
   const hasTack = species === 3 && rawTraitX >= 10;
   const isStreetMount = roamR <= -10;
   const travelling = roamR < 0 && !isStreetMount;
+  const rawPhase = seeds[so + 3];
+  const caravanWalkerCode = travelling ? Math.floor(Math.max(rawPhase, 0) * 0.5) : 0;
+  const phase = caravanWalkerCode > 0 ? rawPhase - caravanWalkerCode * 2 : rawPhase;
   const isDraftBeast = travelling && !isVehicle && rawTraitX < 1;
   const isHitch = travelling && (isVehicle || isDraftBeast);
 
@@ -493,7 +1007,8 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
     const yokeS = sampleRouteCPU(routes, header, yokeRolled);
     const at = isDraftBeast ? yokeS : atVeh;
     routeDeckY = at.deckY;
-    const lateral = traitW + wander * 1.1 * Math.sin(t * 0.13 + phase * 7);
+    let lateral = traitW + wander * 1.1 * Math.sin(t * 0.13 + phase * 7);
+    if (routeDeckY > 0.25) lateral = Math.max(-0.78, Math.min(0.78, lateral));
     worldX = at.x + at.dirZ * lateral;
     worldZ = at.z - at.dirX * lateral;
     walkYaw = Math.atan2(at.dirX, at.dirZ) + wander * 0.25 * Math.sin(t * 0.21 + phase * 5);
@@ -909,8 +1424,8 @@ export async function createLivestockHerds({
   let pastureHerds = initialHerds;
   let activeBridges = initialBridges;
   let lastCaravans = null;
-  let travellers = { routes: new Float32Array([0, 1, 0, 0]), seeds: new Float32Array(0) };
-  let streetMounts = { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0 };
+  let travellers = { routes: new Float32Array([0, 1, 0, 0]), seeds: new Float32Array(0), linkSlots: new Map() };
+  let streetMounts = { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0, caravanLinks: [] };
   // HerdConfig: count, a spare word, boardDay, daysPerSecond.
   const clock = new ArrayBuffer(16), clockU = new Uint32Array(clock), clockF = new Float32Array(clock);
   let clockDirty = true, lastClockDay = NaN, lastClockRate = NaN;
@@ -994,10 +1509,16 @@ export async function createLivestockHerds({
     resetFatesRange(0, MAX_HERDS);
     install();
   }
-  function setCaravans(list, origin, bridges = activeBridges) {
-    lastCaravans = list ? { list, origin } : null;
-    if (bridges !== undefined && bridges !== null) activeBridges = bridges;
-    travellers = caravanHerdSeeds(list, origin, activeBridges);
+  function setCaravans(list, origin, bridges = activeBridges, options = null) {
+    let brArg = bridges;
+    let optArg = options;
+    if (bridges && !Array.isArray(bridges) && typeof bridges === 'object') {
+      optArg = bridges;
+      brArg = bridges.bridges !== undefined ? bridges.bridges : activeBridges;
+    }
+    if (brArg !== undefined && brArg !== null) activeBridges = brArg;
+    lastCaravans = list ? { list, origin, options: optArg || null } : null;
+    travellers = caravanHerdSeeds(list, origin, activeBridges, optArg);
     if (state) resetFatesRange(state.pastureCount, MAX_HERDS);
     install();
   }
@@ -1005,14 +1526,24 @@ export async function createLivestockHerds({
     let next;
     if (mountData instanceof Float32Array) {
       next = mountData.length
-        ? { seeds: mountData, routes: maybeRoutes instanceof Float32Array ? maybeRoutes : new Float32Array(0), count: Math.floor(mountData.length / HERD_SEED_FLOATS) }
-        : { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0 };
-    } else if (mountData?.seeds?.length) {
-      next = { ...mountData, count: mountData.count ?? Math.floor(mountData.seeds.length / HERD_SEED_FLOATS) };
+        ? { seeds: mountData, routes: maybeRoutes instanceof Float32Array ? maybeRoutes : new Float32Array(0), count: Math.floor(mountData.length / HERD_SEED_FLOATS), caravanLinks: [] }
+        : { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0, caravanLinks: [] };
+    } else if (mountData?.seeds?.length || mountData?.caravanLinks?.length) {
+      const seedsArr = mountData.seeds instanceof Float32Array ? mountData.seeds : new Float32Array(0);
+      const routesArr = mountData.routes instanceof Float32Array ? mountData.routes : new Float32Array(0);
+      next = {
+        ...mountData,
+        seeds: seedsArr,
+        routes: routesArr,
+        count: mountData.count ?? Math.floor(seedsArr.length / HERD_SEED_FLOATS),
+        caravanLinks: Array.isArray(mountData.caravanLinks) ? mountData.caravanLinks : [],
+      };
     } else {
-      next = { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0 };
+      next = { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0, caravanLinks: [] };
     }
-    if (next.seeds.length === 0 && streetMounts.seeds.length === 0) return;
+    const hadLinks = (streetMounts.caravanLinks?.length ?? 0) > 0;
+    const hasLinks = (next.caravanLinks?.length ?? 0) > 0;
+    if (next.seeds.length === 0 && streetMounts.seeds.length === 0 && !hadLinks && !hasLinks) return;
     streetMounts = next;
     if (state) resetFatesRange(state.pastureCount + state.caravanCount, MAX_HERDS);
     install();
@@ -1020,7 +1551,7 @@ export async function createLivestockHerds({
   function setBridges(bridges) {
     activeBridges = bridges || null;
     if (lastCaravans) {
-      travellers = caravanHerdSeeds(lastCaravans.list, lastCaravans.origin, activeBridges);
+      travellers = caravanHerdSeeds(lastCaravans.list, lastCaravans.origin, activeBridges, lastCaravans.options);
       install();
     }
   }
@@ -1060,7 +1591,23 @@ export async function createLivestockHerds({
 
     const sliceData = new Float32Array(count * HERD_SEED_FLOATS);
     if (pastureCount) sliceData.set(herdData.subarray(0, pastureCount * HERD_SEED_FLOATS), 0);
-    if (caravanCount) sliceData.set(travellers.seeds.subarray(0, caravanCount * HERD_SEED_FLOATS), pastureCount * HERD_SEED_FLOATS);
+    if (caravanCount) {
+      sliceData.set(travellers.seeds.subarray(0, caravanCount * HERD_SEED_FLOATS), pastureCount * HERD_SEED_FLOATS);
+      // Stamp linked townsfolk walkerIdx (from `caravanPeopleWaySeeds` via `buildStreetMountSeeds`) into anchor.w
+      // so `HERDS_STEP_WGSL` publishes 1:1 GPU-phase-locked driver/drover/rider poses into WB_MOUNT_POSE_BASE.
+      if (streetMounts.caravanLinks?.length && travellers.linkSlots?.size) {
+        for (let i = 0; i < streetMounts.caravanLinks.length; i++) {
+          const { linkKey, walkerIdx } = streetMounts.caravanLinks[i];
+          if (!(walkerIdx >= 0 && walkerIdx < MAX_MOUNT_POSES)) continue;
+          const slot = travellers.linkSlots.get(linkKey);
+          if (slot === undefined || slot >= caravanCount) continue;
+          const o = (pastureCount + slot) * HERD_SEED_FLOATS;
+          const rawP = sliceData[o + 3];
+          const basePhase = rawP - Math.floor(rawP);
+          sliceData[o + 3] = (walkerIdx + 1) * 2 + basePhase;
+        }
+      }
+    }
     if (mountCount) {
       const dstBase = (pastureCount + caravanCount) * HERD_SEED_FLOATS;
       sliceData.set(streetMounts.seeds.subarray(0, mountCount * HERD_SEED_FLOATS), dstBase);

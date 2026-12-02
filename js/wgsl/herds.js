@@ -166,7 +166,9 @@ fn herdWriteJoints(at: u32, species: u32, flags: u32, walk: vec4f, feet: array<v
     whole = skinnedThen(skinnedTranslate(vec3f(0.0, -(barrelY - flank) * fall + hop, 0.0)), skinnedAbout(vec3f(0.0, barrelY, 0.0), skinnedRotZ(roll)));
   }
   let nibble = 0.055 * sin(tail * 3.4) * max(0.0, graze);
-  let neckM = skinnedAbout(neck.xyz, skinnedThen(skinnedRotY(select(0.14 * sin(tail * 0.73) * graze, 0.0, felled)), skinnedRotX(select(graze * neck.w + nibble, 0.26, felled))));
+  let neckYaw = select(0.14 * sin(tail * 0.73) * max(graze, 0.22), 0.0, felled);
+  let neckPitch = select(graze * neck.w + nibble + 0.035 * walkAmp * sin(walkPhase), 0.26, felled);
+  let neckM = skinnedAbout(neck.xyz, skinnedThen(skinnedRotY(neckYaw), skinnedRotX(neckPitch)));
   skinnedWriteJoint(at, count, 0u, whole, herdJointBound(species, 0u), slack, false);
   skinnedWriteJoint(at, count, 1u, skinnedThen(whole, neckM), herdJointBound(species, 1u), slack, false);
   for (var leg = 0u; leg < 4u; leg++) {
@@ -311,7 +313,19 @@ fn herdRouteAt(header: u32, s: f32) -> HerdRouteSample {
   let t = clamp((d - a.z) / span, 0.0, 1.0);
   let dir = b.xy - a.xy;
   let nDir = select(vec2f(0.0, 1.0), dir / max(length(dir), 1e-4), length(dir) > 1e-4);
-  return HerdRouteSample(mix(a.xy, b.xy, t), nDir, mix(a.w, b.w, t));
+  // Never interpolate bridge deckY across a 0 (terrain) <-> elevated-deck boundary:
+  // only blend when both endpoints sit on deck/ramp (> 0.25); otherwise step cleanly at the boundary.
+  let aOn = a.w > 0.25;
+  let bOn = b.w > 0.25;
+  var deckY = 0.0;
+  if (aOn && bOn) {
+    deckY = mix(a.w, b.w, t);
+  } else if (aOn) {
+    deckY = select(0.0, a.w, t < 0.5);
+  } else if (bOn) {
+    deckY = select(0.0, b.w, t >= 0.5);
+  }
+  return HerdRouteSample(mix(a.xy, b.xy, t), nDir, deckY);
 }
 
 fn herdGroundY(p: vec2f) -> f32 {
@@ -375,11 +389,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let hasTack = species == 3u && seed.traits.x >= 10.0;
   let coatSeed = select(seed.traits.x, fract(seed.traits.x), hasTack);
   let roamR = seed.anchor.z;
-  let phase = seed.anchor.w;
   let flockHeading = seed.traits.w;
   let t = F.camPos.w;
   let isStreetMount = roamR <= -10.0;
   let travelling = roamR < 0.0 && !isStreetMount;
+  let rawPhase = seed.anchor.w;
+  let caravanWalkerCode = select(0u, u32(floor(max(rawPhase, 0.0) * 0.5)), travelling);
+  let phase = select(rawPhase, rawPhase - f32(caravanWalkerCode) * 2.0, caravanWalkerCode > 0u);
   let isDraftBeast = travelling && !isVehicle && seed.traits.x < 1.0;
   let isHitch = travelling && (isVehicle || isDraftBeast);
 
@@ -396,6 +412,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   var anchorRolled = 0.0;
   var routeDeckY = 0.0;
   var routeHeader = 0u;
+  var routeCenterXZ = vec2f(0.0);
+  var routeFwd = vec2f(0.0, 1.0);
+  var nearRouteBridge = false;
+  var caravanWalkerIdx = 0xffffffffu;
   var yokeSample = HerdRouteSample(vec2f(0.0), vec2f(0.0, 1.0), 0.0);
   var wayGroundY = -1000.0;
   var streetMountOnDeck = false;
@@ -466,7 +486,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let w1 = select(vec2f(f32(v1 & 511u) * 0.01, f32((v1 >> 9u) & 2047u) * 0.001 - 0.5), vec2f(s1.w, 0.0), s1.w < 16.0);
       streetMountOnDeck = ((s0.w >= 16.0 && (v0 >> 20u) != 0u) || (s1.w >= 16.0 && (v1 >> 20u) != 0u));
       let ws = mix(w0, w1, sFrac);
-      streetMountHalfW = max(ws.x, 0.45);
+      streetMountHalfW = max(ws.x, select(0.45, 0.25, streetMountOnDeck));
       streetMountCrossSlope = ws.y;
       streetMountCenterY = hereXYZ.y;
       streetMountCenterXZ = hereXYZ.xz;
@@ -492,6 +512,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       wayGroundY = herdGroundY(vec2f(fate.motion.z, fate.motion.y));
     }
   } else if (travelling) {
+    if (caravanWalkerCode > 0u && (caravanWalkerCode - 1u) < WB_MOUNT_POSE_MAX) {
+      caravanWalkerIdx = caravanWalkerCode - 1u;
+      worldBodies[WB_MOUNT_POSE_BASE + caravanWalkerIdx] = WorldBody(vec4f(0.0), vec4f(0.0));
+    }
     routeHeader = u32(seed.anchor.x);
     let head = routes[routeHeader];
     let days = max(head.y - head.x, 1e-3);
@@ -518,8 +542,18 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     var at = atVeh;
     if (isDraftBeast) { at = yokeSample; }
     routeDeckY = at.deckY;
+    routeCenterXZ = at.pos;
+    routeFwd = at.dir;
+    let bridgeAhead = herdRouteAt(routeHeader, min(head.w, rolled + 3.5)).deckY > 0.25;
+    let bridgeBehind = herdRouteAt(routeHeader, max(0.0, rolled - 3.5)).deckY > 0.25;
+    nearRouteBridge = routeDeckY > 0.25 || bridgeAhead || bridgeBehind;
 
-    let lateral = seed.traits.w + wander * 1.1 * sin(t * 0.13 + phase * 7.0);
+    var lateral = seed.traits.w + wander * 1.1 * sin(t * 0.13 + phase * 7.0);
+    if (routeDeckY > 0.25) {
+      lateral = clamp(lateral, -0.78, 0.78);
+    } else if (nearRouteBridge) {
+      lateral = clamp(lateral, -0.95, 0.95);
+    }
     worldXZ = at.pos + vec2f(at.dir.y, -at.dir.x) * lateral;
     walkYaw = atan2(at.dir.x, at.dir.y) + wander * 0.25 * sin(t * 0.21 + phase * 5.0);
 
@@ -736,15 +770,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         }
       }
 
-      let maxLat = max(streetMountHalfW, select(0.55, ${HERD_MOUNT_AVOID_ASIDE_M.toFixed(1)}, sawStatic));
+      let maxLat = select(
+        max(streetMountHalfW, select(0.55, ${HERD_MOUNT_AVOID_ASIDE_M.toFixed(1)}, sawStatic)),
+        max(0.22, streetMountHalfW - 0.08),
+        streetMountOnDeck
+      );
       let wantRightM = clamp(prefRightM + clamp(steerRightM, -maxLat * 1.4, maxLat * 1.4), -maxLat, maxLat);
       let latRate = select(1.85, 3.6, sawStatic || abs(pushRightM) > 0.05);
       let maxLatStep = dt * latRate;
       // Eased toward where it would be, never stepped past it: the way aside a body asks depends on where the mount
       // already is, more than one for one, so a full step each dispatch would overshoot and flick it back and forth.
       let smoothRightM = curRightM + clamp((wantRightM - curRightM) * (1.0 - exp(-dt * 6.0)), -maxLatStep, maxLatStep);
-      // Back within the way at the pace it steers by, never snapped there when what drew it out is passed.
-      let latBound = max(maxLat, abs(curRightM) - maxLatStep);
+      // Back within the way at the pace it steers by, never snapped there when what drew it out is passed;
+      // on bridges/decks clamp strictly inside the handrails so mounts never step off into the river.
+      let latBound = select(max(maxLat, abs(curRightM) - maxLatStep), maxLat, streetMountOnDeck);
       let finalRightM = clamp(smoothRightM + clamp(pushRightM, -1.6, 1.6), -latBound, latBound);
       let newLat = finalRightM * streetMountGoing;
       let latVel = select(0.0, (finalRightM - curRightM) / max(dt, 0.016), dt > 1e-4);
@@ -773,7 +812,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let selfW = curXZ + shiftXZ;
       let selfDir = vec2f(sin(walkYaw), cos(walkYaw));
       let selfRight = vec2f(selfDir.y, -selfDir.x);
-      let selfY = herdGroundY(curXZ);
+      let selfY = select(herdGroundY(curXZ), max(herdGroundY(curXZ), routeDeckY), travelling && routeDeckY > 0.25);
 
       var steerXZ = vec2f(0.0);
       var pushXZ = vec2f(0.0);
@@ -821,15 +860,25 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         }
       }
 
-      let decay = exp(-dt * 0.45);
+      let onOrNearBridge = travelling && nearRouteBridge;
+      let decay = exp(-dt * select(0.45, 2.5, onOrNearBridge));
       let stepVec = clamp(steerXZ, vec2f(-2.0), vec2f(2.0)) * dt * 1.35 + clamp(pushXZ, vec2f(-0.75), vec2f(0.75));
-      let candOff = curOff * decay + stepVec;
+      var candOff = curOff * decay + stepVec;
       let maxOff = max(abs(roamR) + ${HERD_AVOID_BEYOND_ROAM_M.toFixed(1)}, ${HERD_AVOID_LEAST_M.toFixed(1)});
       let candLen = length(candOff);
-      let clampedOff = select(candOff, candOff * (maxOff / candLen), candLen > maxOff);
+      var clampedOff = select(candOff, candOff * (maxOff / candLen), candLen > maxOff);
+      if (onOrNearBridge) {
+        // Strictly bound lateral drift inside bridge handrails so road horses & droves never wander off a bridge deck.
+        let rRight = vec2f(routeFwd.y, -routeFwd.x);
+        let relCand = (nomXZ + clampedOff) - routeCenterXZ;
+        let bridgeMaxLat = select(0.95, 0.78, routeDeckY > 0.25);
+        let latClamped = clamp(dot(relCand, rRight), -bridgeMaxLat, bridgeMaxLat);
+        let alongClamped = clamp(dot(relCand, routeFwd), -1.2, 1.2);
+        clampedOff = (routeCenterXZ + rRight * latClamped + routeFwd * alongClamped) - nomXZ;
+      }
       let candXZ = nomXZ + clampedOff;
       let drySafe = herdGroundY(candXZ) >= 0.40 || (travelling && routeDeckY > 0.25);
-      let finalOff = select(curOff, clampedOff, drySafe);
+      let finalOff = select(select(curOff, clampedOff, drySafe), clampedOff, onOrNearBridge);
       worldXZ = nomXZ + finalOff;
       let dispVel = select(vec2f(0.0), (finalOff - curOff) / max(dt, 0.016), dt > 1e-4);
       let baseSpd = select(0.65, 1.25, species == 3u) * moveAmt * moveFrac;
@@ -908,7 +957,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let kbDist = (0.8 + 1.0 * fract(phase * 13.7 + 0.31)) * (1.0 - exp(-hitAge * 5.5));
     let kbPos = vec2f(fate.motion.z, fate.motion.y) + vec2f(fate.status.z, fate.status.w) * kbDist;
     let kbGround = herdGroundY(kbPos);
-    worldXZ = select(vec2f(fate.motion.z, fate.motion.y), kbPos, kbGround >= 0.35 || onBridge || isStreetMount);
+    var felledXZ = select(vec2f(fate.motion.z, fate.motion.y), kbPos, kbGround >= 0.35 || onBridge || isStreetMount);
+    if (onBridge) {
+      let rRight = vec2f(routeFwd.y, -routeFwd.x);
+      let relF = felledXZ - routeCenterXZ;
+      felledXZ = routeCenterXZ + rRight * clamp(dot(relF, rRight), -0.82, 0.82) + routeFwd * clamp(dot(relF, routeFwd), -2.2, 2.2);
+    }
+    worldXZ = felledXZ;
     walkYaw = fate.motion.w;
     moveAmt = 0.0;
     groundY = herdGroundY(worldXZ);
@@ -921,7 +976,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // a deck or a street raised over it; street mounts mirror TOWNSFOLK_WALK's dry-land ground lift so horse & rider stay flush.
   if (isStreetMount) {
     if (wy > -0.02 && !streetMountOnDeck) { wy += continuumGroundLift(worldXZ + shiftXZ); }
-  } else if (wy <= herdGroundY(worldXZ) + 0.01) {
+  } else if (!onBridge && wy <= herdGroundY(worldXZ) + 0.01) {
     wy += continuumGroundLift(worldXZ + shiftXZ);
   }
 
@@ -1068,6 +1123,59 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       vec4f(outWorldPos, walkYaw),
       vec4f(rolled, moveAmt, select(0.0, 1.0, streetMountStopped || moveAmt < 0.05), 1.0)
     );
+  } else if (travelling && caravanWalkerIdx < WB_MOUNT_POSE_MAX) {
+    if (hasTack && fate.status.x < 1.5) {
+      // Mounted road caravan rider (royal envoy / noble / courier) locked 1:1 to their saddled horse.
+      worldBodies[WB_MOUNT_POSE_BASE + caravanWalkerIdx] = WorldBody(
+        vec4f(outWorldPos, walkYaw),
+        vec4f(rolled, moveAmt, select(0.0, 1.0, moveAmt < 0.05), 1.0)
+      );
+    } else if (isVehicle && (flags & 4u) == 0u) {
+      // Ox-cart / wain / coach driver walking beside the oak draft pole & yoke, smoothly tucking inside bridge rails.
+      let rTotal = routes[routeHeader].w;
+      let driverRolled = clamp(anchorRolled + 2.35, 0.0, rTotal);
+      let drvAt = herdRouteAt(routeHeader, driverRolled);
+      let drvOnBridge = drvAt.deckY > 0.25;
+      let b0 = select(0.0, 1.0, herdRouteAt(routeHeader, max(0.0, driverRolled - 3.5)).deckY > 0.25);
+      let b1 = select(0.0, 1.0, drvOnBridge);
+      let b2 = select(0.0, 1.0, herdRouteAt(routeHeader, min(rTotal, driverRolled + 3.5)).deckY > 0.25);
+      let bridgeTuck = clamp((b0 + b1 * 2.0 + b2) * 0.25, 0.0, 1.0);
+      let drvLat = -mix(1.15, 0.72, bridgeTuck);
+      let drvXZ = drvAt.pos + vec2f(drvAt.dir.y, -drvAt.dir.x) * drvLat;
+      var drvY = herdSurfaceY(drvXZ, drvAt.deckY);
+      if (!drvOnBridge && drvY <= herdGroundY(drvXZ) + 0.01) {
+        drvY += continuumGroundLift(drvXZ + shiftXZ);
+      }
+      let drvYaw = atan2(drvAt.dir.x, drvAt.dir.y);
+      let drvWorld = vec3f(drvXZ.x + shiftXZ.x, drvY, drvXZ.y + shiftXZ.y);
+      let drvStopped = (flags & 8u) != 0u || moveAmt < 0.05;
+      worldBodies[WB_MOUNT_POSE_BASE + caravanWalkerIdx] = WorldBody(
+        vec4f(drvWorld, drvYaw),
+        vec4f(driverRolled, moveAmt, select(0.0, 1.0, drvStopped), 1.0)
+      );
+    } else if (!isVehicle && !isHitch && !hasTack && fate.status.x < 1.5) {
+      // Drover / herdsman walking cleanly beside the head of a genuine road livestock drove.
+      let rTotal = routes[routeHeader].w;
+      let droverRolled = clamp(rolled + 1.15, 0.0, rTotal);
+      let drvAt = herdRouteAt(routeHeader, droverRolled);
+      let drvOnBridge = drvAt.deckY > 0.25;
+      let b0 = select(0.0, 1.0, herdRouteAt(routeHeader, max(0.0, droverRolled - 3.5)).deckY > 0.25);
+      let b1 = select(0.0, 1.0, drvOnBridge);
+      let b2 = select(0.0, 1.0, herdRouteAt(routeHeader, min(rTotal, droverRolled + 3.5)).deckY > 0.25);
+      let bridgeTuck = clamp((b0 + b1 * 2.0 + b2) * 0.25, 0.0, 1.0);
+      let drvLat = -mix(1.10, 0.68, bridgeTuck);
+      let drvXZ = drvAt.pos + vec2f(drvAt.dir.y, -drvAt.dir.x) * drvLat;
+      var drvY = herdSurfaceY(drvXZ, drvAt.deckY);
+      if (!drvOnBridge && drvY <= herdGroundY(drvXZ) + 0.01) {
+        drvY += continuumGroundLift(drvXZ + shiftXZ);
+      }
+      let drvYaw = atan2(drvAt.dir.x, drvAt.dir.y);
+      let drvWorld = vec3f(drvXZ.x + shiftXZ.x, drvY, drvXZ.y + shiftXZ.y);
+      worldBodies[WB_MOUNT_POSE_BASE + caravanWalkerIdx] = WorldBody(
+        vec4f(drvWorld, drvYaw),
+        vec4f(droverRolled, moveAmt, select(0.0, 1.0, moveAmt < 0.05), 1.0)
+      );
+    }
   }
   herdStand(idx, species, outWorldPos, walkYaw, slopePitch, scale, continuumFlags, thinSeed, flags,
     vec4f(walkPhase, moveAmt, select(grazeAmt, tongueYaw, isVehicle), select(tailPhase, tonguePitch, isVehicle)), feet,
