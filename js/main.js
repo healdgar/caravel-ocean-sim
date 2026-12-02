@@ -124,7 +124,8 @@ import { createStoryteller, mateShortlist, storytellerScene } from './storytelle
 import { createMateFigure, mateDoing, stepMateFigure } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
-import { WALKER_WORDS, townSolids } from './town-streets.js';
+import { WALKER_WORDS, bridgeSurfaceAt, townSolids } from './town-streets.js';
+import { caravanPeopleWaySeeds, mergeStreetPeople } from './herds.js';
 import { worldBodiesForDevice } from './world-bodies.js';
 import { bakedBoardFor, runtimeBoardFor } from './old-world.js';
 import { coastalRegionId, resolveColonialEra, estimateLocalClimateProfile, resolveIndigenousCultureRegion } from './coastal-world.js';
@@ -5155,6 +5156,7 @@ async function main() {
       onFounded:async nextBoard=>{
         if(!nextBoard||terrain!==activeTerrain)return;
         if(!window.oceanLand?.pack?.board)await activeTerrain.refreshBoardFabric?.(nextBoard);
+        if(activeTerrain?.port){activeTerrain.port.caravanPeople=null;activeTerrain.port.streetsTown=null;}
         activePortRef=null;
         folkPlan.at=-Infinity;folkPlan.day=-1;
         caravanPlan.at=-Infinity;
@@ -5207,13 +5209,22 @@ async function main() {
       }
     }).catch(()=>{});
   }
-  // Whoever is about a founded port is one of its model's people. The model plans the day of those who live
-  // nearest the eye: who they are, where each is bound and the way they take along its streets. js/board-folk.js
-  // makes that plan the walkers the GPU already walks, laid once when a plan arrives and never by the frame. It is
-  // asked again when the model's day has turned or the eye has moved on. Anyone in sight can be asked after: the
-  // pointer over them names them, a click opens what the model keeps of them, and window.oceanFolk is the same door.
-  const FOLK_MOST=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)?200:480,FOLK_EYE_MOVED_M=120,FOLK_DAY_WAIT_MS=30000,FOLK_EYE_WAIT_MS=8000,FOLK_CHECK_FRAMES=30;
-  const folkPlan={asking:false,day:-1,x:NaN,z:NaN,at:-Infinity,frames:0,laidMs:0,laid:0,kept:new Map(),keptFor:null,solids:null};
+  // Whoever is about a founded port (across Lisboa, Cacilhas, and every settlement on the board) is one of its model's
+  // people. The model allocates residents dynamically across all settlements prioritizing camera proximity so every town
+  // stays alive and flying into any secondary settlement fills its streets immediately. js/board-folk.js makes that plan
+  // the walkers the GPU already walks, laid asynchronously in bounded 2.5 ms slices and never by the frame, then merges
+  // GPU-phase-locked road caravan drivers & riders cleanly ahead of town walkers.
+  const FOLK_MOST=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)?240:640,FOLK_EYE_MOVED_M=120,FOLK_SETTLEMENT_JUMP_M=450,FOLK_DAY_WAIT_MS=30000,FOLK_EYE_WAIT_MS=8000,FOLK_JUMP_WAIT_MS=1500,FOLK_CHECK_FRAMES=30;
+  const folkPlan={asking:false,day:-1,x:NaN,z:NaN,at:-Infinity,frames:0,laidMs:0,laid:0,kept:new Map(),keptFor:null,solids:null,settlements:[]};
+  function applyPortStreets(port){
+    if(!port)return;
+    const townStreets=port.streetsTown??port.streetsOwn??port.streets;
+    if(!townStreets)return;
+    port.streets=port.caravanPeople?.people>0&&typeof mergeStreetPeople==='function'
+      ?mergeStreetPeople(townStreets,port.caravanPeople,{prepend:true})
+      :townStreets;
+    townsfolk?.refresh?.(port);
+  }
   function tendFolk(now){
     const fastEcon=isEconFastForward();
     const checkEvery=fastEcon?8:FOLK_CHECK_FRAMES;
@@ -5224,25 +5235,37 @@ async function main() {
     const base=port.streetsOwn??=port.streets;
     if(!base?.window)return;
     const region=terrain.baseRegion,offset=terrain.getWorldOffset(),x=frameF[16]-offset.x-region.x,z=frameF[18]-offset.z-region.z,since=now-folkPlan.at;
-    if(port.streets?.folk){
-      const turned=boardLife.day!==folkPlan.day&&since>dayWaitMs,moved=Math.hypot(x-folkPlan.x,z-folkPlan.z)>FOLK_EYE_MOVED_M&&since>(fastEcon?350:FOLK_EYE_WAIT_MS);
+    if(port.streetsTown?.folk||port.streets?.folk){
+      const eyeDist=Math.hypot(x-folkPlan.x,z-folkPlan.z);
+      const turned=boardLife.day!==folkPlan.day&&since>dayWaitMs;
+      const moved=eyeDist>FOLK_SETTLEMENT_JUMP_M
+        ?since>(fastEcon?350:FOLK_JUMP_WAIT_MS)
+        :eyeDist>FOLK_EYE_MOVED_M&&since>(fastEcon?350:FOLK_EYE_WAIT_MS);
       if(!turned&&!moved)return;
     }else if(since<(fastEcon?350:FOLK_EYE_WAIT_MS))return;
     folkPlan.asking=true;
-    boardLife.folk(0,{focus:{x,z},most:FOLK_MOST,others:base.people}).then(async plan=>{
+    boardLife.folk('all',{focus:{x,z},most:FOLK_MOST,others:base.people}).then(async plan=>{
       if(terrain?.port!==port||townsfolk.port!==port)return;
       const began=performance.now();
       if(folkPlan.keptFor!==base){folkPlan.keptFor=base;folkPlan.kept.clear();folkPlan.solids=townSolids(port);}
       // Whoever stands a post of the port's forts today walks no street.
       const garrison=port.garrison,posted=garrison?.watch?garrison.posted??=new Set(garrison.soldiers.map(s=>s.soul?.id).filter(id=>id!=null)):null,away=firstMate?new Set([...(posted??[]),firstMate.id]):posted;
+      const bridges=terrain.bridges??[];
       const nextStreets=await boardFolkStreetsAsync(
-        {plan,origin:region,heightAt:(px,pz)=>terrain.groundSample(px+offset.x,pz+offset.z),onDeckAt:(px,pz)=>terrain.isOnDeckAt?.(px+offset.x,pz+offset.z)??false,bridgeAt:(px,pz)=>terrain.bridgeSurfaceAt?.(px+offset.x,pz+offset.z)??null,base,kept:folkPlan.kept,blocked:folkPlan.solids,away},
+        {
+          plan,origin:region,
+          heightAt:(px,pz)=>terrain.groundSample(px+offset.x,pz+offset.z),
+          onDeckAt:(px,pz)=>terrain.isOnDeckAt?.(px+offset.x,pz+offset.z)??false,
+          bridgeAt:(px,pz)=>bridgeSurfaceAt(px,pz,bridges,{captureMargin:1.8}),
+          inlandWaterAt:(px,pz)=>terrain.inlandWaterAt?.(px+offset.x,pz+offset.z)??null,
+          base,kept:folkPlan.kept,blocked:folkPlan.solids,away,
+        },
         {budgetMs:2.5,isCancelled:()=>terrain?.port!==port||townsfolk.port!==port},
       );
       if(!nextStreets||terrain?.port!==port||townsfolk.port!==port)return;
-      port.streets=nextStreets;
-      townsfolk.refresh(port);
-      Object.assign(folkPlan,{day:plan.day,x,z,at:performance.now(),laidMs:performance.now()-began,laid:folkPlan.laid+1});
+      port.streetsTown=nextStreets;
+      applyPortStreets(port);
+      Object.assign(folkPlan,{day:plan.day,x,z,at:performance.now(),laidMs:performance.now()-began,laid:folkPlan.laid+1,settlements:plan.settlements??[]});
     }).catch(error=>{console.warn('The board\'s townsfolk:',error);folkPlan.at=performance.now();}).finally(()=>{folkPlan.asking=false;});
   }
   // The model's caravans on its roads: carts behind their oxen, and droves of beasts, each where the model's own closed
@@ -5266,12 +5289,29 @@ async function main() {
     boardLife.caravans().then(answer=>{
       if(terrain?.herds!==herds)return;
       const region=terrain.baseRegion;
+      const offset=terrain.getWorldOffset?.()??{x:0,z:0};
+      const bridges=terrain.bridges??[];
+      const heightAt=(px,pz)=>terrain.groundSample(px+offset.x,pz+offset.z);
+      const inlandWaterAt=(px,pz)=>terrain.inlandWaterAt?.(px+offset.x,pz+offset.z)??null;
+      const bridgeAt=(px,pz)=>bridgeSurfaceAt(px,pz,bridges,{captureMargin:1.8});
       const list=answer?.list??[];
       const riders=answer?.riders??[];
       const combinedRoad=[...list,...riders];
       const origin={x:region.x,z:region.z};
-      herds.setCaravans(combinedRoad,origin);
-      terrain?.tradeVessels?.setTraffic(answer,origin,terrain?.port?.country?.riverReaches??[],terrain?.port?.country?.places??[],{heights:window.oceanLand?.pack?.heights,region,port:terrain?.port,terrain,bridges:terrain?.bridges??[]});
+      herds.setCaravans(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt});
+      const port=terrain?.port;
+      if(port){
+        if(!port.streetsOwn&&port.streets)port.streetsOwn=port.streets;
+        const indigenous=portFolkCulture(port)!=null;
+        const caravanPeople=typeof caravanPeopleWaySeeds==='function'
+          ?caravanPeopleWaySeeds(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,indigenous})
+          :null;
+        const nextCaravanPeople=caravanPeople?.people>0?caravanPeople:null;
+        const hadCaravanPeople=Boolean(port.caravanPeople?.people>0);
+        port.caravanPeople=nextCaravanPeople;
+        if(nextCaravanPeople||hadCaravanPeople)applyPortStreets(port);
+      }
+      terrain?.tradeVessels?.setTraffic(answer,origin,terrain?.port?.country?.riverReaches??[],terrain?.port?.country?.places??[],{heights:window.oceanLand?.pack?.heights,region,port:terrain?.port,terrain,bridges});
       Object.assign(caravanPlan,{day:answer?.day??boardLife.day,count:combinedRoad.length,seen:herds,at:performance.now(),lastList:combinedRoad,lastAnswer:answer,origin});
       syncBoardMarket();
     }).catch(error=>{console.warn('The board\'s caravans:',error);caravanPlan.at=performance.now();}).finally(()=>{caravanPlan.asking=false;});

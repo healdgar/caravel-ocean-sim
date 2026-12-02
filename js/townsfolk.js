@@ -132,7 +132,8 @@ export function assignStreetMountsToWalkers(streets, { indigenous = false, maxPe
 
   let existing = 0;
   for (let i = 0; i < people; i++) {
-    if ((w[i * WALKER_WORDS + 11] & STREET_MOUNT_FLAG) !== 0) existing++;
+    const fl = w[i * WALKER_WORDS + 11];
+    if ((fl & STREET_MOUNT_FLAG) !== 0 && (fl & 32) === 0) existing++;
   }
   if (existing === 0 && people >= 16 && !streets.folk && streets.samples?.length >= 12) {
     for (let i = 0; i < people; i++) {
@@ -141,7 +142,7 @@ export function assignStreetMountsToWalkers(streets, { indigenous = false, maxPe
       const count = w[at + 1];
       const flags = w[at + 11];
       const lengthM = f[at + 8];
-      if (count < 12 || lengthM < 35 || (flags & 8) !== 0) continue;
+      if (count < 12 || lengthM < 35 || (flags & (8 | 32)) !== 0) continue;
       w[at + 11] = flags | STREET_MOUNT_FLAG;
       f[at + 3] = 2.45 + 0.35 * ((i % 5) / 4);
       f[at + 5] = 0;
@@ -220,11 +221,25 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
   };
 
   let activePort = null, crowd = null, frameCount = 0, lastCameraX = NaN, lastCameraZ = NaN;
+  const portDistanceTo = (port, x, z) => {
+    const c = port?.center;
+    let best = c && Number.isFinite(c.x) && Number.isFinite(c.z) ? Math.hypot(c.x - x, c.z - z) : Infinity;
+    const places = port?.country?.places;
+    if (Array.isArray(places)) {
+      for (let i = 0; i < places.length; i++) {
+        const p = places[i];
+        if (p && Number.isFinite(p.x) && Number.isFinite(p.z)) {
+          const d = Math.hypot(p.x - x, p.z - z);
+          if (d < best) best = d;
+        }
+      }
+    }
+    return best;
+  };
   const withinPortReach = () => {
     if (!crowd) return false;
-    const c = crowd.port?.center;
-    if (!c || !Number.isFinite(lastCameraX) || !Number.isFinite(lastCameraZ)) return true;
-    return Math.hypot(c.x - lastCameraX, c.z - lastCameraZ) <= PORT_OFFSHORE_CULL_M;
+    if (!Number.isFinite(lastCameraX) || !Number.isFinite(lastCameraZ)) return true;
+    return portDistanceTo(crowd.port, lastCameraX, lastCameraZ) <= PORT_OFFSHORE_CULL_M;
   };
   const linkedHerds = () => herds ?? getLivestockHerdsForDevice(device);
   const pendingRetire = new Set();
@@ -308,7 +323,8 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const bodies = pairFor(cultureOf(port));
     if (!bodies) { dispose(true); return; }
     const rigsOfTown = bodies.map((body) => rigOf(body.standIn.animator));
-    const people = Math.max(1, Math.round(streets.people * (isMobile ? MOBILE_SHARE : 1)));
+    const caravanKeep = Math.min(streets.people, streets.caravanLinkKeys?.length ?? 0);
+    const people = Math.max(1, caravanKeep, Math.round(streets.people * (isMobile ? MOBILE_SHARE : 1)));
     worldBodies.setWalkerCount(people);
     const mountSeeds = assignStreetMountsToWalkers(streets, { indigenous, maxPeople: people });
     port.streetMounts = mountSeeds;
@@ -400,7 +416,13 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
 
     dispose(false);
     linkedHerds()?.setStreetMounts?.(indigenous ? null : mountSeeds);
-    const batchCap = [Math.max(1, activeCapacity[0]), Math.max(1, activeCapacity[1])];
+    // Give real live ports 1.35x batch headroom so dynamic multi-settlement folk & caravan merges stay on the
+    // zero-teardown writeBuffer fast path instead of rebuilding continuum batches/posers on every +/-20 walker change.
+    const headroom = (activeCapacity[0] + activeCapacity[1]) >= 120 ? 1.35 : 1;
+    const batchCap = [
+      Math.min(maxActivePerBody, Math.max(1, Math.ceil(activeCapacity[0] * headroom))),
+      Math.min(maxActivePerBody, Math.max(1, Math.ceil(activeCapacity[1] * headroom))),
+    ];
     const firsts = [0, Math.ceil(batchCap[0] / TOWN_SLOT_ALIGNMENT) * TOWN_SLOT_ALIGNMENT];
     const slots = firsts[1] + batchCap[1];
     let seed = 12345;
@@ -466,7 +488,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
       let best = null, bestDistance = PORT_REACH_M;
       for (const port of ports ?? []) {
         if (!port?.streets?.people) continue;
-        const d = Math.hypot(port.center.x - camera.x, port.center.z - camera.z);
+        const d = portDistanceTo(port, camera.x, camera.z);
         if (d < bestDistance) { bestDistance = d; best = port; }
       }
       if (best !== activePort) { activePort = best; buildCrowd(best); }

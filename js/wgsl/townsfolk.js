@@ -185,12 +185,32 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
 // separation with zero read/write races on fates[]. Mounted riders follow pure closed-form time so they remain 1:1 locked
 // to their street mounts in js/wgsl/herds.js while still advertising their presence so pedestrians step aside.
 @compute @workgroup_size(64) fn intent(@builtin(global_invocation_id) id:vec3u){
-  if(id.x>=arrayLength(&walkers)){return;}
+  let totalP=select(arrayLength(&walkers),min(arrayLength(&walkers),crowd.caps.z),crowd.caps.z>0u);
+  if(id.x>=totalP){return;}
   let w=walkers[id.x];
   let fate=fates[id.x];
   let isMounted=(w.flags&16u)!=0u;
+  let isCaravanPose=(w.flags&32u)!=0u;
   if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
   if(fate.mode!=ABOUT){
+    intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
+    return;
+  }
+  if(isCaravanPose){
+    if(id.x<WB_MOUNT_POSE_MAX){
+      let mp=worldBodies[WB_MOUNT_POSE_BASE+id.x];
+      if(mp.dir.w>0.5){
+        let mStopped=mp.dir.z>0.5;
+        let mSpd=select(w.speed*max(mp.dir.y,0.0),0.0,mStopped);
+        let how=2u|select(0u,4u,isMounted)|select(0u,8u,mStopped);
+        intents[id.x]=TownIntent(vec4f(mp.pos.xyz,select(0.45,0.9,isMounted)),vec4f(mp.pos.w,mSpd,1.0,f32(how)),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
+        if(!isMounted&&id.x<WB_WALKER_MAX){
+          let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|select(0u,WB_FLAG_STOPPED,mStopped);
+          worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(mp.pos.xyz,0.36),vec4f(mp.pos.w,0.0,mSpd,f32(bFlags)));
+        }
+        return;
+      }
+    }
     intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
     return;
   }
@@ -256,7 +276,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     let dry=vec2f(soak*0.65,soak*0.75);
     for(var i=0u;i<4u;i++){moisture[i]=dry;moisture[${TOWNSFOLK_SEA_MOISTURE}u+i]=max(dry,vec2f(0.92));}
   }
-  if(id.x>=arrayLength(&walkers)){return;}
+  let totalP=select(arrayLength(&walkers),min(arrayLength(&walkers),crowd.caps.z),crowd.caps.z>0u);
+  if(id.x>=totalP){return;}
   let w=walkers[id.x];
   var fate=fates[id.x];
   let time=F.camPos.w;
@@ -279,11 +300,37 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     fates[id.x]=fate;
   }
   let isMounted=(w.flags&16u)!=0u;
+  let isCaravanPose=(w.flags&32u)!=0u;
   // latM: where they are aside of their way, as fate.lane keeps it (metres toward the way's right hand).
   var metres=fate.along;var going=fate.going;var latM=fate.lane;var walked=0.0;var ran=0.0;var stopped=false;var hidden=false;
   var mountPosApplied=false;var bodyHeading=0.0;var useBodyHeading=false;
   var spot:TownSpot;
   if(fate.mode==ABOUT){
+    if(isCaravanPose){
+      if(id.x>=WB_MOUNT_POSE_MAX){
+        if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
+        return;
+      }
+      let mp=worldBodies[WB_MOUNT_POSE_BASE+id.x];
+      if(mp.dir.w<=0.5){
+        if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
+        return;
+      }
+      let mFwd=vec2f(sin(mp.pos.w),cos(mp.pos.w));
+      spot=TownSpot(mp.pos.xyz,mFwd,mp.pos.xz,0.45,1.0);
+      walked=mp.dir.x;
+      stopped=mp.dir.z>0.5;
+      bodyHeading=mp.pos.w;
+      useBodyHeading=true;
+      mountPosApplied=true;
+      metres=clamp(mp.dir.x,0.0,w.length);
+      going=1.0;
+      latM=0.0;
+      if(!isMounted&&id.x<WB_WALKER_MAX){
+        let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|select(0u,WB_FLAG_STOPPED,stopped);
+        worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(mp.pos.xyz,0.36),vec4f(mp.pos.w,0.0,select(w.speed*max(mp.dir.y,0.0),0.0,stopped),f32(bFlags)));
+      }
+    }else{
     // After dark most are home.
     if(w.abroad>.1+.9*smoothstep(-.1,.14,F.sunDir.y)){
       if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
@@ -485,13 +532,15 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       let escape=select(smoothstep(3.2,4.8,stallS),0.0,hardBlocked);
       moveFrac=max(moveFrac,escape);
       let effPushFwd=select(pushFwdM*(1.0-escape),pushFwdM,hardBlocked);
-      let maxLat=max(halfW,select(halfW,5.0,sawStatic));
+      let onRigidDeck=baseCenter.onDeck>0.5;
+      let maxLat=select(max(halfW,select(halfW,5.0,sawStatic)),halfW,onRigidDeck);
       let wantRightM=clamp(prefRightM+clamp(steerRightM,-maxLat*1.35,maxLat*1.35),-maxLat,maxLat);
       let maxStep=dt*select(1.85,2.8,sawStatic||hardBlocked);
       // Eased toward where it would be, never stepped past it (js/wgsl/herds.js: the street mounts' lane, alike).
       let smoothRightM=curRightM+clamp((wantRightM-curRightM)*(1.0-exp(-dt*6.0)),-maxStep,maxStep);
-      // Back within the way at the pace it steers by, never snapped there when what drew it out is passed.
-      let latBound=max(maxLat,abs(curRightM)-maxStep);
+      // Back within the way at the pace it steers by, never snapped there when what drew it out is passed;
+      // on bridge decks and piers, strictly clamp inside handrails so no walker can step off into water.
+      let latBound=select(max(maxLat,abs(curRightM)-maxStep),halfW,onRigidDeck);
       let finalRightM=clamp(smoothRightM+clamp(pushRightM,-1.15,1.15),-latBound,latBound);
       let finalLatM=finalRightM*going;
       let latVel=select(0.0,(finalRightM-curRightM)/max(dt,0.016),dt>1e-4);
@@ -526,6 +575,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
         let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|select(0u,WB_FLAG_STOPPED,stopped);
         worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(spot.position,0.36),vec4f(bodyHeading,0.0,select(w.speed*moveFrac,0.0,stopped),f32(bFlags)));
       }
+    }
     }
   }else if(fate.mode==AFRAID){
     ran=clamp(age-${TOWN_STARTLE_S.toFixed(2)},0.0,fate.runFor);
@@ -618,7 +668,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       fate.clock=crowd.hours;
       heading=fate.heading;age=0.0;
       fates[id.x]=fate;
-    }else if(!isMounted&&fear>0.0&&townRoll(id.x,fearSeed+1.0)<min(1.0,fear*${TOWN_REACT_GAIN.toFixed(2)})){
+    }else if(!isMounted&&!isCaravanPose&&fear>0.0&&townRoll(id.x,fearSeed+1.0)<min(1.0,fear*${TOWN_REACT_GAIN.toFixed(2)})){
       let settle=${TOWN_SETTLE_S[0].toFixed(1)}+fear*${TOWN_SETTLE_S[1].toFixed(1)}+townRoll(id.x,fearSeed+2.0)*${TOWN_SETTLE_S[2].toFixed(1)};
       if(fate.mode==AFRAID&&(age<1.0||hidden||(fate.how&1u)==1u)){
         // Already going, or already down in a doorway: it only takes them longer to get over it.
@@ -700,7 +750,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   // architectural decks (stone quays, timber piers, or masonry bridges) nor in the sea.
   let dry=position.y>-0.02;
   let onArchDeck=mountPosApplied||spot.onDeck>0.5||((w.flags&8u)!=0u&&position.y>1.75&&position.y<3.25&&spot.halfWidth<1.40);
-  if(dry&&!onArchDeck){position.y+=continuumGroundLift(position.xz);}
+  if(dry&&!onArchDeck){position.y+=max(continuumGroundLift(position.xz),-0.55);}
   let centerY=select(${(BODY_HEIGHT_M * 0.5).toFixed(3)},1.40,isMounted&&fate.mode==ABOUT);
   let relative=position+vec3f(0.0,centerY,0.0)-F.camPos.xyz;
   // Those out of sight are kept only for the shadow they may cast into it, and are never drawn themselves.
@@ -760,7 +810,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let totalCap=crowd.caps.x+crowd.caps.y;
   let isDense=bodyCap>0u&&crowd.caps.z>totalCap;
   let distCam=length(relative);
-  let isPriority=distCam<95.0||isMounted||fate.mode>=FALLING||dmgCode>0u;
+  let isPriority=distCam<95.0||isMounted||isCaravanPose||fate.mode>=FALLING||dmgCode>0u;
   if(isDense&&!isPriority){
     let capRatio=f32(totalCap)/max(f32(crowd.caps.z),1.0);
     let farFade=1.0-smoothstep(95.0,220.0,distCam);

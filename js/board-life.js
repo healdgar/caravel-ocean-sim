@@ -67,9 +67,9 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
     record: () => life.view('bootstrap'),
     // The people of a place as they walk it now.
     people: (place, payload = {}) => life.view('actors', { si: place, ...payload }),
-    // Who is about in a place today and the way each takes, by the model's own plan of its townsfolk: the `most`
-    // who live nearest `focus` (metres on the board), and `others` more of its grown people by name.
-    folk: (place, options = {}) => need().then(() => model.hook('folk', place, options)),
+    // Who is about in a place (or `'all'` settlements on the board) today and the way each takes, by the model's own
+    // plan of its townsfolk: the `most` who live nearest `focus` (metres on the board), and `others` more of its grown people by name.
+    folk: (place = 'all', options = {}) => need().then(() => model.hook('folk', place, options)),
     // The soldiers of a place by the model's own rolls: whoever holds it, the hosts sheltering in it and the first
     // `most` of its watch, by name.
     watch: (place, options = {}) => need().then(() => model.hook('watch', place, options)),

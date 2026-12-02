@@ -722,8 +722,12 @@ fn continuumTry(slot:u32,i:u32)->u32 {
               // Keep both 1-triangle horizon splats and cellSize x cellSize octahedral cards within Nyquist texel
               // density even when the budget governor raises livePixelError (cluster DAG cuts absorb mid-range budget
               // pressure so foreground/mid-range buildings and walls never magnify 64x64 cards across 180+ screen px).
+              // For carded scenes, floor projected span against the card's actual framing sphere (reach) so descending
+              // structures whose geometry lies mostly below y=0 (bridge ramps, piers, short bridges) never hand off to
+              // magnified 64x64 cards at 25-45 m where thin timber piles and handrails would disappear.
+              let cardSpan=select(span,max(span,2.0*reach*0.28*focal/away),hasCards);
               let splatErr=min(basePixels,CONTINUUM_BASE_PIXEL_ERROR*1.5);
-              splatShare=u32(round(continuumProfileSplatShare(span,splatErr,effCurve)*255.0));
+              splatShare=u32(round(continuumProfileSplatShare(cardSpan,splatErr,effCurve)*255.0));
               // A scene with relightable octahedral G-buffer cards (continuumView.scene.w > 0.5) hands off from its
               // clusters straight into the card (list 3) across the sample-mask band (rule 3, item 4); the rest morph
               // down their far body to the splat. Struck instances keep their clusters, so a felled or broken shape holds.

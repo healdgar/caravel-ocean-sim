@@ -678,7 +678,11 @@ export function computeContinuumTightSpherePair(words, clipBelowY = -2.2) {
     const cz = lz + 0.5 * (minZ + maxZ) * q;
     const r = Math.min(rawR, Math.max(0.5 * q * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ), 1e-3));
     tightSpheres[ty * 4] = cx; tightSpheres[ty * 4 + 1] = cy; tightSpheres[ty * 4 + 2] = cz; tightSpheres[ty * 4 + 3] = r;
-    if (needClip && aMaxX >= 0) {
+    // Only clip buried footings on upright structures standing above y=0 (maxWorldY >= 2.0 m); descending structures
+    // whose origin sits at deck height (bridges, bridge ramps, piers, quays) keep their full vertical sphere so cards
+    // never chop off lower ramps or timber piles.
+    const maxWorldY = ly + maxY * q;
+    if (needClip && aMaxX >= 0 && maxWorldY >= 2.0) {
       const acx = lx + 0.5 * (aMinX + aMaxX) * q;
       const acy = ly + 0.5 * (aMinY + aMaxY) * q;
       const acz = lz + 0.5 * (aMinZ + aMaxZ) * q;

@@ -120,10 +120,12 @@ function bridgeGridIndex(bridges) {
   for (let i = 0; i < bridges.length; i++) {
     const b = bridges[i];
     if (!b || !Number.isFinite(b.deckY)) continue;
-    const ux = b.ux || 0, uz = b.uz || 1;
+    const rawUx = Number.isFinite(b.ux) ? b.ux : 0, rawUz = Number.isFinite(b.uz) ? b.uz : 1;
+    const uLen = Math.hypot(rawUx, rawUz);
+    const ux = uLen > 1e-6 ? rawUx / uLen : 0, uz = uLen > 1e-6 ? rawUz / uLen : 1;
     const halfLen = (b.length || 12) * 0.5;
     const maxRampRun = Math.max(b.ramps?.neg?.run || 0, b.ramps?.pos?.run || 0, 2.0);
-    const bound = halfLen + maxRampRun + 3.0;
+    const bound = halfLen + maxRampRun + 5.0;
     const deckTopOff = b.isStone ? 0.10 : 0.06;
     const railInset = b.isStone ? 0.42 : 0.24;
     const deckHalfW = Math.max(0.85, (b.halfWidth || 1.6) - (b.isStone ? 0.05 : 0.08));
@@ -155,10 +157,12 @@ function bridgeGridIndex(bridges) {
 }
 // Physical deck & sloped approach-ramp surface query matching rendered 3D geometry in js/old-world-works.js
 // (WORKS_FOOTBRIDGE, WORKS_FOOTBRIDGE_RAMP, WORKS_STONE_BRIDGE, WORKS_STONE_BRIDGE_RAMP) 1:1.
-export function bridgeSurfaceAt(wx, wz, bridges) {
+export function bridgeSurfaceAt(wx, wz, bridges, options = null) {
   if (!bridges || !bridges.length) return null;
   const idx = bridgeGridIndex(bridges);
-  if (!idx.count || wx < idx.minX || wx > idx.maxX || wz < idx.minZ || wz > idx.maxZ) return null;
+  const captureMargin = Number.isFinite(options?.captureMargin) ? Math.max(0, options.captureMargin) : 0.28;
+  const pad = Math.max(0, captureMargin - 0.28);
+  if (!idx.count || wx < idx.minX - pad || wx > idx.maxX + pad || wz < idx.minZ - pad || wz > idx.maxZ + pad) return null;
   const bucket = idx.cells.get(deckGridKey(Math.floor(wx / BRIDGE_GRID_CELL_M), Math.floor(wz / BRIDGE_GRID_CELL_M)));
   if (!bucket) return null;
   let best = null;
@@ -167,12 +171,12 @@ export function bridgeSurfaceAt(wx, wz, bridges) {
     const b = rec.b;
     if (b.collapsed) continue;
     const dx = wx - b.x, dz = wz - b.z;
-    if (Math.abs(dx) > rec.bound || Math.abs(dz) > rec.bound) continue;
+    if (Math.abs(dx) > rec.bound + pad || Math.abs(dz) > rec.bound + pad) continue;
     const signedAlong = dx * rec.ux + dz * rec.uz;
     const along = Math.abs(signedAlong);
     const signedAcross = -dx * rec.uz + dz * rec.ux;
     const across = Math.abs(signedAcross);
-    if (across > rec.deckHalfW + 0.28) continue;
+    if (across > rec.deckHalfW + captureMargin) continue;
 
     let y = -Infinity;
     const endRamp = signedAlong >= 0 ? b.ramps?.pos : b.ramps?.neg;

@@ -56,13 +56,29 @@ export function isMountedSoul(person, { indigenous = false, crowdCount = 0, rout
 const LATERAL_PROBE_STRIDE = 4; // 4 * 1.25 m = 5.0 m between full cross-street probes (endpoints & deck/bridge transitions exact)
 const LATERAL_DISTS = Object.freeze([0.75, 1.20, 1.65, 2.10, 2.50]);
 
-function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = null) {
+function isWaterBlockedPoint(wx, wz, wy, inlandWaterAt) {
+  if (!Number.isFinite(wy) || wy < 0.25) return true;
+  if (inlandWaterAt) {
+    const iw = inlandWaterAt(wx, wz);
+    if (iw && Number.isFinite(iw.wy)) {
+      if (wy < iw.wy - 0.15) return true;
+      // Real river/canal/pond samplers only return non-null inside the water channel (`dist <= hw + margin`),
+      // where fine carved banks sit at or below `iw.wy` even if a coarse heightmap smears slightly above it.
+      if ((iw.kind === 'river' || iw.kind === 'canal' || iw.kind === 'pond') && wy < iw.wy + 2.0) return true;
+    }
+  }
+  return false;
+}
+
+function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = null, inlandWaterAt = null) {
   const samples = [];
   let length = 0;
   for (let k = 2; k < route.length; k += 2) length += Math.hypot(route[k] - route[k - 2], route[k + 1] - route[k - 1]);
   const walked = Math.min(length, FOLK_WAY_MOST_M), count = Math.floor(walked / ROUTE_STEP_M) + 1;
   if (count < 3) return { route, samples, fromDoor: true, whole: length <= FOLK_WAY_MOST_M, cut: false };
   const points = new Float64Array(count * 2);
+  const rawYs = new Float64Array(count);
+  const rawDecks = new Uint8Array(count);
   let bridgesAt = null;
   let leg = 2, before = 0, span = Math.hypot(route[2] - route[0], route[3] - route[1]), from = 0, to = -1, run = 0;
   for (let i = 0; i < count; i++) {
@@ -78,7 +94,9 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
       let across = br.across;
       if (across > safeAcross) {
         const b = br.bridge;
-        const ux = b.ux || 0, uz = b.uz || 1;
+        const rawUx = Number.isFinite(b.ux) ? b.ux : 0, rawUz = Number.isFinite(b.uz) ? b.uz : 1;
+        const uLen = Math.hypot(rawUx, rawUz);
+        const ux = uLen > 1e-6 ? rawUx / uLen : 0, uz = uLen > 1e-6 ? rawUz / uLen : 1;
         const clamped = Math.sign(br.signedAcross || 1) * safeAcross;
         x = b.x + ux * br.signedAlong - uz * clamped;
         z = b.z + uz * br.signedAlong + ux * clamped;
@@ -89,7 +107,24 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     }
     points[i * 2] = x;
     points[i * 2 + 1] = z;
-    if (blocked?.(x, z)) run = i + 1; else if (i - run > to - from) { from = run; to = i; }
+    let ptBlocked = Boolean(blocked?.(x, z));
+    let y0 = NaN;
+    let dFlag = 0;
+    if (!ptBlocked) {
+      y0 = heightAt(x, z);
+      if (br) {
+        if (!Number.isFinite(y0) || br.y > y0) y0 = br.y;
+        if (br.y >= y0 - 0.12) dFlag = 2;
+      } else if (onDeckAt?.(x, z)) {
+        dFlag = 1;
+        if (!Number.isFinite(y0) || y0 < 0.25) ptBlocked = true;
+      } else if (isWaterBlockedPoint(x, z, y0, inlandWaterAt)) {
+        ptBlocked = true;
+      }
+    }
+    rawYs[i] = y0;
+    rawDecks[i] = dFlag;
+    if (ptBlocked) run = i + 1; else if (i - run > to - from) { from = run; to = i; }
   }
   if (to - from < 2) return { route, samples, fromDoor: false, whole: false, cut: true };
   const nWalk = to - from + 1;
@@ -97,15 +132,10 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
   const deckFlags = onDeckAt || bridgesAt ? new Uint8Array(nWalk) : null;
   for (let k = 0; k < nWalk; k++) {
     const idx = from + k;
-    const x = points[idx * 2], z = points[idx * 2 + 1], y0 = heightAt(x, z);
-    ys[k] = y0;
-    if (deckFlags) {
-      const br = bridgesAt ? bridgesAt[idx] : null;
-      if (br && br.y >= y0 - 0.12) deckFlags[k] = 2;
-      else if (onDeckAt?.(x, z)) deckFlags[k] = 1;
-    }
+    ys[k] = rawYs[idx];
+    if (deckFlags) deckFlags[k] = rawDecks[idx];
   }
-  const hasBlocked = typeof blocked === 'function';
+  const hasBlocked = typeof blocked === 'function' || typeof inlandWaterAt === 'function';
   // Measure real walkable lateral half-width AND cross-street terrain slope so villagers & street mounts
   // stand flush on sloped hillside cobblestones even when offset laterally from the street centerline.
   const measureLateral = (k) => {
@@ -113,7 +143,7 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     const dFlag = deckFlags ? deckFlags[k] : 0;
     if (dFlag === 2) {
       const br = bridgesAt[idx];
-      return { hw: Math.max(0.32, Math.min(2.25, br.halfWidth - br.across - 0.12)), slope: 0, onDeck: true };
+      return { hw: Math.max(0.18, Math.min(2.25, br.halfWidth - br.across - 0.12)), slope: 0, onDeck: true };
     }
     const onDeck = dFlag === 1;
     if (!hasBlocked) return { hw: FOLK_LANE_M, slope: 0, onDeck };
@@ -123,28 +153,40 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     const len = Math.hypot(dx, dz) || 1;
     const rx = dz / len, rz = -dx / len;
     const probeSide = (sign) => {
-      let clear = FOLK_LANE_M, sampleD = 0, sampleY = y0;
+      let clear = FOLK_LANE_M, sampleD = 0, sampleY = y0, waterNear = false;
       for (let d = 0; d < LATERAL_DISTS.length; d++) {
         const dist = LATERAL_DISTS[d];
         const px = x + rx * sign * dist, pz = z + rz * sign * dist;
-        if (blocked(px, pz)) break;
+        if (blocked?.(px, pz)) break;
         const py = heightAt(px, pz);
-        if (!Number.isFinite(py) || py < 0.20 || Math.abs(py - y0) > 0.75) break;
+        if (!onDeck && isWaterBlockedPoint(px, pz, py, inlandWaterAt)) {
+          if (d === 0) waterNear = true;
+          break;
+        }
+        if (!Number.isFinite(py) || py < 0.25 || Math.abs(py - y0) > 0.75) {
+          if (d === 0 && (!Number.isFinite(py) || py < 0.25)) waterNear = true;
+          break;
+        }
         clear = dist - 0.25;
         sampleD = dist;
         sampleY = py;
       }
+      if (waterNear && sampleD === 0) clear = 0.15;
       return { clear, sampleD, sampleY };
     };
     const pos = probeSide(1), neg = probeSide(-1);
-    const hw = Math.max(FOLK_LANE_M, Math.min(2.25, Math.min(pos.clear, neg.clear)));
+    const hw = Math.max(0.15, Math.min(2.25, Math.min(pos.clear, neg.clear)));
     // Rigid stone quays, piers, and bridges are flat architectural decks (zero cross-slope, zero terrain ground-lift).
-    if (onDeck) return { hw, slope: 0, onDeck: true };
+    if (onDeck) return { hw: Math.max(FOLK_LANE_M, hw), slope: 0, onDeck: true };
     // Measure cross-street slope right at the walker's actual walkable half-width so curbs/terraces beyond hw never skew footing.
     const probeD = Math.min(hw, 1.65);
-    const yPos = heightAt(x + rx * probeD, z + rz * probeD);
-    const yNeg = heightAt(x - rx * probeD, z - rz * probeD);
-    const slope = Number.isFinite(yPos) && Number.isFinite(yNeg) && yPos > 0.15 && yNeg > 0.15
+    const pxPos = x + rx * probeD, pzPos = z + rz * probeD;
+    const pxNeg = x - rx * probeD, pzNeg = z - rz * probeD;
+    const yPos = heightAt(pxPos, pzPos);
+    const yNeg = heightAt(pxNeg, pzNeg);
+    const posOk = !isWaterBlockedPoint(pxPos, pzPos, yPos, inlandWaterAt);
+    const negOk = !isWaterBlockedPoint(pxNeg, pzNeg, yNeg, inlandWaterAt);
+    const slope = posOk && negOk
       ? (yPos - yNeg) / (2 * probeD)
       : (pos.sampleD + neg.sampleD > 0.2 ? (pos.sampleY - neg.sampleY) / (pos.sampleD + neg.sampleD) : 0);
     return { hw, slope, onDeck: false };
@@ -207,14 +249,14 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
 }
 const sameWay = (a, b) => a.length === b.length && a.every((v, k) => v === b[k]);
 
-function prepareFolkState({ plan: asked, origin, heightAt, base = null, kept = null, blocked = null, away = null, indigenous = null, onDeckAt = null, bridgeAt = null }) {
+function prepareFolkState({ plan: asked, origin, heightAt, base = null, kept = null, blocked = null, away = null, indigenous = null, onDeckAt = null, bridgeAt = null, inlandWaterAt = null }) {
   const isIndigenous = Boolean(indigenous ?? base?.indigenous ?? asked?.indigenous);
   const about = (list) => away?.size ? list.filter((person) => !away.has(person.id)) : list;
   const plan = { ...asked, people: about(asked.people), others: about(asked.others) };
   const own = base?.people > 0 && base.walkers && base.samples ? Math.min(base.people, Math.floor(base.walkers.length / WALKER_WORDS), plan.others.length) : 0;
   const ownSamples = own ? base.samples.length / 4 : 0;
   return {
-    isIndigenous, plan, origin, heightAt, base, kept, blocked, onDeckAt, bridgeAt,
+    isIndigenous, plan, origin, heightAt, base, kept, blocked, onDeckAt, bridgeAt, inlandWaterAt,
     own, ownSamples, samples: [], ways: [], taken: kept ? new Map() : null, cut: 0,
   };
 }
@@ -223,7 +265,7 @@ function stepFolkPerson(state, person) {
   const before = state.kept?.get(person.id);
   const way = before && sameWay(before.route, person.route)
     ? before
-    : folkWay(person.route, state.origin, state.heightAt, state.blocked, state.onDeckAt, state.bridgeAt);
+    : folkWay(person.route, state.origin, state.heightAt, state.blocked, state.onDeckAt, state.bridgeAt, state.inlandWaterAt);
   state.taken?.set(person.id, way);
   const first = state.ownSamples + state.samples.length / 4, count = way.samples.length / 4;
   if (way.cut) state.cut++;
@@ -273,6 +315,8 @@ function finalizeFolkStreets(state) {
       id, name: person.name, surname: person.surname, sex: person.sex, age: person.age, role: person.role,
       goal: person.goal, there: person.there, via: person.via,
       home: here(person.home), to: here([person.route[last], person.route[last + 1]]), planned: true,
+      ...(person.settlement ? { settlement: person.settlement } : {}),
+      ...(Number.isInteger(person.si) ? { si: person.si } : {}),
     };
     if (mounted) {
       soulRec.mounted = true;

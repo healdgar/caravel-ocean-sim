@@ -147,8 +147,9 @@ export function boardRoadCrossings(roads, rivers, places = null) {
   for (const place of places ?? []) {
     for (const st of place?.streets ?? []) {
       if (!st?.points || st.points.length < 4) continue;
-      if (st.kind !== 'road' && st.kind !== 'street' && st.kind !== 'lane') continue;
-      candidates.push({ points: st.points, stone: st.kind !== 'lane', rank: st.kind === 'road' ? 1 : st.kind === 'street' ? 2 : 3 });
+      if (st.kind !== 'road' && st.kind !== 'street' && st.kind !== 'lane' && st.kind !== 'grid' && st.kind !== 'wallst' && st.kind !== 'alley') continue;
+      const rank = st.kind === 'road' ? 1 : st.kind === 'street' ? 2 : st.kind === 'lane' ? 3 : (st.kind === 'grid' || st.kind === 'wallst') ? 4 : 5;
+      candidates.push({ points: st.points, stone: st.kind === 'road' || st.kind === 'street', rank });
     }
   }
   candidates.sort((a, b) => a.rank - b.rank);
@@ -415,15 +416,21 @@ function fillBoardFigure(index, size, points, value) {
  * `distanceTo` the lattice's own readers (js/old-world.js).
  */
 export function buildHerdsFromBoardPlaces({
-  places, fields, uses, town, grid, ox, oz, heightAt, edgeOf, inside, nearPad, streetEdge, LAND, fieldAt, herdsByPlace = null,
+  places, fields, uses, town, grid, ox, oz, heightAt, edgeOf, inside, nearPad, streetEdge, LAND, fieldAt, herdsByPlace = null, inlandWaterAt = null,
 }) {
+  const isWetInland = (wx, wz, wy) => {
+    if (!inlandWaterAt) return false;
+    const iw = inlandWaterAt(wx, wz);
+    return Boolean(iw && (!Number.isFinite(iw.wy) || wy < iw.wy + 0.35));
+  };
   const pastureByPlace = Array.from({ length: places.length }, () => []);
   const stubbleByPlace = Array.from({ length: places.length }, () => []);
   const woodByPlace = Array.from({ length: places.length }, () => []);
   const wildPastures = [];
   fields.forEach((field, id) => {
     const fx = ox + field.x, fz = oz + field.z;
-    if (!inside(fx, fz, 28) || heightAt(fx, fz) < 1.35) return;
+    const fy = heightAt(fx, fz);
+    if (!inside(fx, fz, 28) || fy < 1.35 || isWetInland(fx, fz, fy)) return;
     if (fieldAt(town.urban, grid, fx, fz) > 0.2 || fieldAt(town.inland, grid, fx, fz) < 6) return;
     const clearEdge = edgeOf(id, fx, fz);
     if (clearEdge < 7) return;
@@ -488,7 +495,8 @@ export function buildHerdsFromBoardPlaces({
         const ang = boardHashUnit(hSeed, 3) * 2 * Math.PI;
         const rad = Math.sqrt(boardHashUnit(hSeed, 7)) * spreadR;
         const ax = cx + Math.cos(ang) * rad, az = cz + Math.sin(ang) * rad;
-        if (!inside(ax, az, 16) || heightAt(ax, az) < 1.1 || nearPad(ax, az) || streetEdge(ax, az, 4) < 1.8) continue;
+        const ay = heightAt(ax, az);
+        if (!inside(ax, az, 16) || ay < 1.1 || nearPad(ax, az) || streetEdge(ax, az, 4) < 1.8 || isWetInland(ax, az, ay)) continue;
         const roamR = Math.max(2.2, Math.min(11.5, pick.r * 0.34));
         const phase = boardHashUnit(hSeed, 13) * 2 * Math.PI;
         const coatSeed = boardHashUnit(hSeed, 19);
@@ -565,6 +573,54 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const seat = places[0];
   const dropped = { wet: 0, port: 0, steep: 0, edge: 0 };
 
+  // Register every river channel corridor early so unbridged street paving can clip at riverbanks and plots/buildings stay dry.
+  for (const river of rivers) {
+    const pts = river?.points;
+    if (!pts || pts.length < 6) continue;
+    for (let k = 0; k + 5 < pts.length; k += 3) {
+      const ax = ox + pts[k], az = oz + pts[k + 1], bx = ox + pts[k + 3], bz = oz + pts[k + 4];
+      const channel = Math.max(0.75, (pts[k + 2] + pts[k + 5]) * 0.5), hw = Math.max(2.8, channel) + 2.8;
+      const g = { ax, az, bx, bz, hw, channel, river: true };
+      riverSegs.add(g, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
+    }
+  }
+  const roadCrossings = boardRoadCrossings(board.roads, rivers, board.places);
+  const crossingHintPts = roadCrossings.map((q) => [ox + q.x, oz + q.z]);
+  const rawTrackSpans = board.works?.trackBridges ?? [];
+  for (let k = 0; k + 5 < rawTrackSpans.length; k += 6) crossingHintPts.push([ox + rawTrackSpans[k], oz + rawTrackSpans[k + 1]]);
+  const nearPlannedBridge = (px, pz, rad = 24) => {
+    for (let i = 0; i < crossingHintPts.length; i++) {
+      if (Math.hypot(crossingHintPts[i][0] - px, crossingHintPts[i][1] - pz) <= rad) return true;
+    }
+    return false;
+  };
+  const inUnbridgedChannel = (px, pz) => {
+    if (nearPlannedBridge(px, pz, 24)) return false;
+    return riverSegs.some(px, pz, 18, (g) => segDist(px, pz, g.ax, g.az, g.bx, g.bz) < g.channel - 0.35);
+  };
+  const pushDryPavingRuns = (pts, width, paved) => {
+    let run = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [px, pz] = pts[i];
+      if (!inside(px, pz, 4) || inUnbridgedChannel(px, pz)) {
+        if (run.length >= 2) paving.push({ points: run });
+        run = [];
+        continue;
+      }
+      if (run.length > 0) {
+        const prev = run[run.length - 1];
+        const mx = 0.5 * (prev[0] + px), mz = 0.5 * (prev[1] + pz);
+        if (inUnbridgedChannel(mx, mz)) {
+          if (run.length >= 2) paving.push({ points: run });
+          run = [[px, pz, width, paved]];
+          continue;
+        }
+      }
+      run.push([px, pz, width, paved]);
+    }
+    if (run.length >= 2) paving.push({ points: run });
+  };
+
   /* ---- streets and squares: every settlement stamps its own ways; trimmed roads and lanes feed the paving field too ---- */
   const streets = [], squares = [], paving = [];
   const placeSegs = places.map(() => []);
@@ -586,7 +642,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         segs.add(seg, Math.min(ax, bx) - st.hw, Math.min(az, bz) - st.hw, Math.max(ax, bx) + st.hw, Math.max(az, bz) + st.hw);
         placeSegs[at].push(seg);
       }
-      if (pts.length > 1) paving.push({ points: pts.filter(([x, z]) => inside(x, z, 4)).map(([x, z]) => [x, z, st.hw * 2, st.paved]) });
+      if (pts.length > 1) pushDryPavingRuns(pts, st.hw * 2, st.paved);
     }
     placeStreetR[at] = maxR > 0 ? Math.max(18, maxR) : 0;
     for (const sq of place.squares) {
@@ -687,17 +743,6 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     if (inside(ax, az, 4) || inside(bx, bz, 4)) paving.push({ points: [[ax, az, 3.0, 0.35], [bx, bz, 3.0, 0.35]] });
   }
   for (let k = paving.length - 1; k >= 0; k--) if (paving[k].points.length < 2) paving.splice(k, 1);
-  // Register every river channel corridor with bank safety clearance so streets, plots, and blocks never stand in flowing water.
-  for (const river of rivers) {
-    const pts = river?.points;
-    if (!pts || pts.length < 6) continue;
-    for (let k = 0; k + 5 < pts.length; k += 3) {
-      const ax = ox + pts[k], az = oz + pts[k + 1], bx = ox + pts[k + 3], bz = oz + pts[k + 4];
-      const channel = Math.max(0.75, (pts[k + 2] + pts[k + 5]) * 0.5), hw = Math.max(2.8, channel) + 2.8;
-      const g = { ax, az, bx, bz, hw, channel, river: true };
-      riverSegs.add(g, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
-    }
-  }
   const squareRadius = (p, x, z) => {
     const n = p.rad.length, a = Math.atan2(z - p.z, x - p.x) / (2 * Math.PI) * n, i = Math.floor(a), f = a - i;
     return p.rad[((i % n) + n) % n] * (1 - f) + p.rad[(((i + 1) % n) + n) % n] * f;
@@ -1526,7 +1571,6 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   // A run of fence from one point to another, a section at a time, each on its own ground; none where a building
   // stands or a street runs through.
   const spans = works.trackBridges ?? [];
-  const roadCrossings = boardRoadCrossings(board.roads, rivers, board.places);
   const measureRiverCrossingAt = (bx, bz, ux, uz) => {
     const lx = bx - ox, lz = bz - oz;
     let bestD = 32, best = null;
@@ -1791,8 +1835,9 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       const hNear = heightAt(ex + outX * 2.5, ez + outZ * 2.5);
       const hMid = heightAt(ex + outX * 6.5, ez + outZ * 6.5);
       const hFar = heightAt(ex + outX * 10.5, ez + outZ * 10.5);
-      const dropEst = Math.max(deck - hNear, deck - (hMid * 0.65 + hFar * 0.35));
-      if (dropEst > 0.24) {
+      const dropEst = Math.max(deck - hNear, deck - hMid, deck - hFar);
+      const endInBank = hitsRiverCorridor(footprint(ex + outX * 1.5, ez + outZ * 1.5, width, 3.0, Math.atan2(outX, outZ)), 1.5);
+      if (dropEst > 0.15 || (endInBank && dropEst > 0.08)) {
         const rampDrop = WORKS_BRIDGE.rampDrops.find((d) => d >= dropEst - 0.12) ?? WORKS_BRIDGE.rampDrops[WORKS_BRIDGE.rampDrops.length - 1];
         const rampType = cityVariant(stone ? CITY_TYPE.STONE_BRIDGE_RAMP : CITY_TYPE.FOOTBRIDGE_RAMP, stone ? width : null, null, +(rampDrop + 1.2).toFixed(2));
         const rampRun = CITY_BUILDING_TYPES[rampType].length;
@@ -2557,8 +2602,11 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         const hNear = fieldAt(heights, grid, ex + outX * 2.5, ez + outZ * 2.5);
         const drop = Math.max(0, deckTop - Math.min(hNear, hFar));
         if (drop < 0.10 && !physRamp) continue;
-        const rampLen = physRamp ? Math.max(physRamp.run + 4.5, 9.0) : Math.max(9.0, Math.min(26.0, 5.5 + drop * 4.6));
-        const shoulderW = Math.max(5.0, drop * 2.5 + grid.step * 0.75);
+        const sillHold = physRamp ? physRamp.run + Math.max(4.5, grid.step * 0.55) : 1.0;
+        const rampLen = physRamp
+          ? Math.max(sillHold + Math.max(6.5, grid.step * 0.65), 14.0)
+          : Math.max(9.0, Math.min(26.0, 5.5 + drop * 4.6));
+        const shoulderW = Math.max(6.0, drop * 2.8 + grid.step * 0.95);
         const pad = rampLen + shoulderW + grid.step;
         const i0 = Math.max(1, Math.floor((ex - pad - grid.x0) / grid.step));
         const i1 = Math.min(n - 2, Math.ceil((ex + pad - grid.x0) / grid.step));
@@ -2576,21 +2624,22 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
             if (wet[k] && s < 0.6) continue;
             const lat = Math.abs(-(gx - ex) * outZ + (gz - ez) * outX);
             if (lat > roadHalfW + shoulderW) continue;
-            // When a physical timber/stone approach ramp is attached, follow its exact sloped plane minus 0.16 m
-            // so earthen embankment seats flush at the bottom sill without poking dirt up through wooden planks.
+            // When a physical timber/stone approach ramp is attached, follow its exact sloped plane minus 0.18 m
+            // underneath the planks and hold a flush earthen sill pad past physRamp.run so coarse heightfield cells
+            // seat solidly under the stone sill with zero vertical step or floating gap.
             let targetH = deckTop;
             if (physRamp) {
               const tRamp = Math.max(0, Math.min(1.0, (s + 0.25) / Math.max(0.5, physRamp.run)));
               const rampDeckY = deckSurfTop - tRamp * physRamp.drop;
-              targetH = rampDeckY - (s < physRamp.run - 0.65 ? 0.18 : 0.04);
+              targetH = rampDeckY - (s < physRamp.run - 0.65 ? 0.18 : 0.02);
               // Also clamp pre-existing hillside terrain strictly below the wooden/stone ramp planks so dirt never clips through!
               if (s >= -0.5 && s <= physRamp.run - 0.45 && lat <= (b.halfWidth || 1.6) + 0.45 && heights[k] > rampDeckY - 0.14) {
                 heights[k] = rampDeckY - 0.14;
               }
             }
-            // Smooth S-curve along the ramp from bridge abutment/sill down to natural ground at s=rampLen
+            // Smooth S-curve from the held bridge sill pad down to natural ground at s=rampLen
             const uLong = physRamp
-              ? Math.max(0, Math.min(1, (s - Math.max(0.5, physRamp.run - 0.5)) / Math.max(1.5, rampLen - physRamp.run + 0.5)))
+              ? Math.max(0, Math.min(1, (s - sillHold) / Math.max(1.5, rampLen - sillHold)))
               : Math.max(0, Math.min(1, (s - 1.0) / Math.max(1.0, rampLen - 1.0)));
             const wLong = 1 - uLong * uLong * (3 - 2 * uLong);
             const uLat = lat <= roadHalfW ? 0 : Math.min(1, (lat - roadHalfW) / Math.max(1.0, shoulderW));
@@ -2743,6 +2792,31 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         }
         if (surfOrBedY < clampedY) clampedY = surfOrBedY;
         if (subShare > clampedWet) clampedWet = subShare;
+      }
+    }
+    // Seat dry upper riverbank vertices flush underneath bridge approach sills so fine riverCut banks never drop away under a ramp sill.
+    if (clampedWet < 0.52 && bridges.length > 0) {
+      for (let bi = 0; bi < bridges.length; bi++) {
+        const b = bridges[bi];
+        if (!b || !Number.isFinite(b.deckY)) continue;
+        const halfLen = (b.length || 12) * 0.5;
+        const dx = vx - b.x, dz = vz - b.z;
+        const signedAlong = dx * b.ux + dz * b.uz;
+        const dir = signedAlong >= 0 ? 1 : -1;
+        const s = Math.abs(signedAlong) - halfLen;
+        const physRamp = b.ramps?.[dir < 0 ? 'neg' : 'pos'] ?? null;
+        if (!physRamp) continue;
+        if (s < physRamp.run - 1.6 || s > physRamp.run + 3.8) continue;
+        const lat = Math.abs(-dx * b.uz + dz * b.ux);
+        const halfW = (b.halfWidth || 1.6) + 2.4;
+        if (lat > halfW) continue;
+        const sillY = b.deckY + (b.isStone ? 0.10 : 0.06) - physRamp.drop - 0.06;
+        if (sillY > clampedY) {
+          const wLat = 1 - Math.min(1, Math.max(0, lat - (b.halfWidth || 1.6)) / 2.4);
+          const wS = s < physRamp.run ? Math.max(0, (s - (physRamp.run - 1.6)) / 1.6) : Math.max(0, 1 - (s - physRamp.run) / 3.8);
+          const w = wLat * wLat * (3 - 2 * wLat) * wS * (1 - clampedWet / 0.52);
+          clampedY += (sillY - clampedY) * w;
+        }
       }
     }
     return pushBankVert(vx, clampedY, vz, nx, ny, nz, clampedWet);
@@ -3254,8 +3328,31 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   /* ---- roads between places are already trimmed and registered before building placement above ---- */
 
   /* ---- standing livestock herds on pastures, rough commons and oak woods ---- */
+  // Fast O(1) inland water check using the carved river segment grid & ponds so pasture herds never spawn in elevated rivers.
+  const boardInlandWaterAt = (reachSegGrid.size > 0 || ponds.length > 0) ? (wx, wz) => {
+    const bucket = reachSegGrid.get(`${Math.floor(wx / SEG_CELL)},${Math.floor(wz / SEG_CELL)}`);
+    if (bucket) {
+      for (let k = 0; k < bucket.length; k++) {
+        const { a, b, abx, abz, ab2 } = bucket[k];
+        const t = Math.max(0, Math.min(1, ((wx - a.wx) * abx + (wz - a.wz) * abz) / ab2));
+        const cx = a.wx + abx * t, cz = a.wz + abz * t;
+        const hw = (a.hw ?? 2) + ((b.hw ?? 2) - (a.hw ?? 2)) * t;
+        if (Math.hypot(wx - cx, wz - cz) <= hw + 2.2) {
+          return { wy: (a.wy ?? 0) + ((b.wy ?? 0) - (a.wy ?? 0)) * t, hw, kind: 'river' };
+        }
+      }
+    }
+    for (let pi = 0; pi < ponds.length; pi++) {
+      const p = ponds[pi];
+      const rx = (p?.rx ?? p?.radius ?? 0) + 1.8, rz = (p?.rz ?? p?.radius ?? 0) + 1.8;
+      if (!(rx > 0) || !(rz > 0)) continue;
+      const dx = wx - (p.wx ?? p.cx ?? 0), dz = wz - (p.wz ?? p.cz ?? 0);
+      if ((dx / rx) ** 2 + (dz / rz) ** 2 <= 1) return { wy: p.wy ?? 0.2, hw: Math.min(rx, rz), kind: 'pond' };
+    }
+    return null;
+  } : null;
   const rebuildHerds = (herdsByPlace = null) => buildHerdsFromBoardPlaces({
-    places, fields, uses, town, grid, ox, oz, heightAt, edgeOf, inside, nearPad, streetEdge, LAND, fieldAt, herdsByPlace,
+    places, fields, uses, town, grid, ox, oz, heightAt, edgeOf, inside, nearPad, streetEdge, LAND, fieldAt, herdsByPlace, inlandWaterAt: boardInlandWaterAt,
   });
   const herds = rebuildHerds();
   built.herds = herds ? herds.length / 8 : 0;
