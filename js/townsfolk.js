@@ -261,6 +261,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
         { binding: 1, resource: { buffer: walkers } },
         { binding: 2, resource: { buffer: route } },
         { binding: 4, resource: { buffer: counts } },
+        { binding: 5, resource: { buffer: uniform } },
         { binding: 7, resource: { buffer: fates } },
         { binding: 10, resource: { buffer: intents } },
         { binding: 11, resource: { buffer: worldBodies.buffer } },
