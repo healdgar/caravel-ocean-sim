@@ -1,9 +1,9 @@
 {
   "repository": "furlong-kingdom-annals",
-  "commit": "e4755d703f0ad0ddf189b91139db7eff6f283eb1",
+  "commit": "d3371bdb04c672b550da6bfc46c6082eab576875",
   "dirty": false,
-  "characters": 3527860,
-  "sha256": "6e65bdd51210d1b516c55de6ddfb2b5ade87fe8f0a82b11fd1532cb1e8bcf7f1",
+  "characters": 3536837,
+  "sha256": "c4d5ba3aa540f74bbca229ef657ea2690d74e474a5bbe0b2600e7056bd405cb2",
   "tuned": 15,
   "upstream": 107,
   "native": 50,

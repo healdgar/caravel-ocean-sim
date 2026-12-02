@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // Focused regression tests for all 6 periodic graphic hitch fixes:
-//   1. Board worker defaults to gpu:false (no WebGPU/Metal queue contention) & passive catch-up is not fast-forward.
+//   1. Board worker defaults to gpu:true (runs GPU_SIM on WebGPU) & passive catch-up is not fast-forward.
 //   2. trade-vessels setTraffic fpParts ignores day turns, caches river graph + spatial grid + routes, and keeps
 //      deckCompany at monotonic high-water capacity with deferred onSubmittedWorkDone teardown.
 //   3. townsfolk batchCap stays strictly monotonic high-water (never shrinks) with deferred teardown.
@@ -144,9 +144,9 @@ function controllableWorkDone() {
 }
 
 // ---------------------------------------------------------------------------
-// Fix #1 & Fix #4: Board worker gpu:false default, worker-side IDB keep, and main.js passive catch-up
+// Fix #1 & Fix #4: Board worker gpu:true default, worker-side IDB keep, and main.js passive catch-up
 // ---------------------------------------------------------------------------
-test('Fix #1 & #4: openBoardWorker defaults gpu:false and executes worker-side IndexedDB keep without shipping blobs', async (t) => {
+test('Fix #1 & #4: openBoardWorker defaults gpu:true and executes worker-side IndexedDB keep without shipping blobs', async (t) => {
   const origWorker = globalThis.Worker;
   const origCreateURL = URL.createObjectURL;
   const origRevokeURL = URL.revokeObjectURL;
@@ -230,17 +230,17 @@ test('Fix #1 & #4: openBoardWorker defaults gpu:false and executes worker-side I
   const fetchImpl = async () => ({ ok: true, status: 200, text: async () => '// stub' });
   const req = boardRequest({ heights: new Float32Array(16), span: 4096, site: { name: 'Lisboa', culture: 'iberian', x: 0, z: 0 }, seed: 7, era: 1550 });
 
-  // 1a. Default gpu: false
+  // 1a. Default gpu: true (Castle & Commons stays on GPU)
   const worker = await openBoardWorker(req, { fetchImpl });
   await worker.ready;
   assert.equal(initPayloads.length, 1);
-  assert.equal(initPayloads[0].gpu, false, 'board worker must default to gpu: false to avoid Metal queue contention');
+  assert.equal(initPayloads[0].gpu, true, 'board worker must default to gpu: true so Castle & Commons executes on WebGPU');
 
-  // 1b. Explicit gpu: true still honored
-  const workerGpu = await openBoardWorker(req, { fetchImpl, gpu: true });
-  await workerGpu.ready;
-  assert.equal(initPayloads[1].gpu, true, 'explicit gpu: true option is preserved');
-  await workerGpu.close();
+  // 1b. Explicit gpu: false opt-out still honored
+  const workerCpu = await openBoardWorker(req, { fetchImpl, gpu: false });
+  await workerCpu.ready;
+  assert.equal(initPayloads[1].gpu, false, 'explicit gpu: false option is preserved');
+  await workerCpu.close();
 
   // 4a. Direct worker-side IDB keep writes the exact board-keep schema without shipping board/world over postMessage
   const spec = boardKeepDescriptor({ port: 'lisbon', year: 1550, program: worker.program });

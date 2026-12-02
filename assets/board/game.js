@@ -1,4 +1,4 @@
-// Castle and Commons: the game program, from e4755d703f0ad0ddf189b91139db7eff6f283eb1.
+// Castle and Commons: the game program, from d3371bdb04c672b550da6bfc46c6082eab576875.
 // Copyright (c) 2026 healdgar. MIT License; see assets/board/LICENSE. Its Math functions are fdlibm as ported in V8.
 // Taken by scripts/vendor-castle-and-commons.mjs; tuned by scripts/board-tuning.mjs, then scripts/board-upstream.mjs. Do not edit: change the tables and take it again.
 
@@ -1987,7 +1987,11 @@ function traceWall(s,margin,old,hope){ // old: the standing circuit, if any — 
     for(let q=Math.round((a-da)/dA);q<=Math.round((a+da)/dA);q++){const k=(q%WALLN+WALLN)%WALLN;for(let j=j0;j<=j1;j++)dem[k*nR+j]+=worth(b)*DEM;}
     for(let g=Math.floor((a-da)/dA);g<=Math.floor((a+da)/dA);g++)gapH[(g%WALLN+WALLN)%WALLN].push([j0,j1,worth(b)*DEM]);
   }
-  const gapPen=(g,i,j)=>{let p=0;const lo=Math.min(i,j),hi=Math.max(i,j);for(const H of gapH[g])if(H[0]<=hi&&H[1]>=lo)p+=H[2];return p;};
+  const gapTot=new Float64Array(WALLN),gapPref=new Float64Array(WALLN*nR),gapSuff=new Float64Array(WALLN*nR);
+  for(let g=0;g<WALLN;g++){const list=gapH[g];if(!list.length)continue;const off=g*nR;let tot=0;
+    for(let q=0;q<list.length;q++){const H=list[q],j0=H[0],j1=H[1],p=H[2];tot+=p;if(j1+1<nR)gapPref[off+j1+1]+=p;if(j0>0)gapSuff[off+j0-1]+=p;}
+    gapTot[g]=tot;for(let r=1;r<nR;r++)gapPref[off+r]+=gapPref[off+r-1];for(let r=nR-2;r>=0;r--)gapSuff[off+r]+=gapSuff[off+r+1];}
+  const gapPen=(g,i,j)=>{const tot=gapTot[g];if(!tot)return 0;const off=g*nR,lo=i<j?i:j,hi=i<j?j:i,p=tot-gapPref[off+lo]-gapSuff[off+hi];return p>0?p:0;};
   for(let k=0;k<WALLN;k++){
     for(const it of items[k]){const j0=clamp(Math.ceil((it.d+margin-rMin)/RS),0,nR-1);val[k*nR+j0]+=it.v;}
     for(const it of futK[k]){const j0=clamp(Math.ceil((it.d+margin-rMin)/RS),0,nR-1);valF[k*nR+j0]+=it.v;} // the ground it hopes to build on
@@ -14406,7 +14410,7 @@ function tickLand(){ // monthly: the countryside follows the people
 }
 let QUERY_LAND_VALUES=null; // disposable memo for one read request; model valuation remains simulation-owned
 const LVC=16;
-const LV_BASES=new WeakMap(); // input-certified geometry, rebuilt after load; never part of W
+const LV_BASES=(()=>{const m=new WeakMap(),k=s=>(s&&typeof s.buildings==='object'&&s.buildings)||s;return{get:s=>s?m.get(k(s)):undefined,set:(s,v)=>s?m.set(k(s),v):m,has:s=>!!s&&m.has(k(s)),delete:s=>!!s&&m.delete(k(s))};})(); // input-certified geometry, rebuilt after load; never part of W
 function lvBin(P,sz){const M=new Map();for(const q of P){const k=Math.floor(q[0]/sz)+','+Math.floor(q[1]/sz),o=M.get(k);if(o){o[0]+=q[0]*q[2];o[1]+=q[1]*q[2];o[2]+=q[2];}else M.set(k,[q[0]*q[2],q[1]*q[2],q[2]]);}return [...M.values()].map(o=>[o[0]/o[2],o[1]/o[2],o[2]]);} // nearby places of work, or homes, taken together
 function lvJobs(s){ // where the town's work is, and how many hands each place employs
   const J=[];
@@ -24023,6 +24027,10 @@ struct WallTown {
   flags: u32,
   hopeCap: f32,
   hopeMetre: f32,
+  hopeBaseW: f32,
+  hopeStepW: f32,
+  slotsPerTown: u32,
+  dpFlags: u32,
 };
 struct RiverSeg {
   ax: f32,
@@ -24143,47 +24151,46 @@ struct WallTown {
   flags: u32,
   hopeCap: f32,
   hopeMetre: f32,
+  hopeBaseW: f32,
+  hopeStepW: f32,
+  slotsPerTown: u32,
+  dpFlags: u32,
 };
-struct GapHouse {
-  j0: u32,
-  j1: u32,
-  pen: f32,
-  pad: f32,
-};
-// Exactly 8 storage buffers (strictly <= 8).
+// Exactly 8 storage buffers (strictly <= 8): O(1) prefix/suffix gapPen + 2-stage parallel hope + ping-pong SRAM.
 @group(0) @binding(0) var<storage, read> towns: array<WallTown>;
 @group(0) @binding(1) var<storage, read> valBuf: array<f32>;
 @group(0) @binding(2) var<storage, read> mulBuf: array<f32>;
 @group(0) @binding(3) var<storage, read> sectorMeta: array<vec2f>; // [tIdx*144 + k] = (minJ, oldRad)
-@group(0) @binding(4) var<storage, read> gapOff: array<u32>;       // [tIdx*145 + g]
-@group(0) @binding(5) var<storage, read> gapItems: array<GapHouse>;
-@group(0) @binding(6) var<storage, read_write> fromBuf: array<i32>; // [tIdx * 144 * 256]
-@group(0) @binding(7) var<storage, read_write> outRaw: array<f32>;  // [tIdx * 144]
+@group(0) @binding(4) var<storage, read> gapPS: array<vec2f>;      // [t.mulOffset + g*nR + r] = (prefEnd, suffStart)
+@group(0) @binding(5) var<storage, read> gapTotal: array<f32>;     // [tIdx*144 + g] = sum of gap house penalties
+@group(0) @binding(6) var<storage, read_write> fromBuf: array<i32>; // [slotIdx * 144 * 256]
+@group(0) @binding(7) var<storage, read_write> outRaw: array<f32>;  // [slotIdx * 146] = (144 radii, curCost, found)
 
 const WALLN_U: u32 = ${GPU_WALLN}u;
 const MAX_NR: u32 = ${GPU_WALL_MAX_NR}u;
+const OUT_STRIDE: u32 = ${GPU_WALLN}u + 2u;
 const MAXJ_I: i32 = 10;
 const LAM: f32 = 0.35;
 const DA: f32 = 6.283185307179586 / f32(${GPU_WALLN}u);
 const WALL_INF: f32 = 1e29;
 const WALL_SOLID_THRESH: f32 = 1.5e30;
 
-var<workgroup> costPrev: array<f32, ${GPU_WALL_MAX_NR}>;
-var<workgroup> costNext: array<f32, ${GPU_WALL_MAX_NR}>;
-var<workgroup> mulPrev: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> costA: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> costB: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> mulA: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> mulB: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> prefA: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> prefB: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> suffA: array<f32, ${GPU_WALL_MAX_NR}>;
+var<workgroup> suffB: array<f32, ${GPU_WALL_MAX_NR}>;
 var<workgroup> minJSh: array<u32, ${GPU_WALLN}>;
-var<workgroup> origMinJSh: array<u32, ${GPU_WALLN}>;
 var<workgroup> wetKSh: array<u32, ${GPU_WALLN}>;
 var<workgroup> oldSh: array<f32, ${GPU_WALLN}>;
 var<workgroup> pathSh: array<i32, ${GPU_WALLN}>;
+var<workgroup> activeSlotSh: u32;
 var<workgroup> openPath0: i32;
 var<workgroup> bestEndJ: i32;
 var<workgroup> foundPass: u32;
-var<workgroup> hasHopeSh: u32;
-var<workgroup> hopeLo: f32;
-var<workgroup> hopeHi: f32;
-var<workgroup> hopeW: f32;
-var<workgroup> hopeDone: u32;
 
 fn effMul(mulOff: u32, k: u32, j: u32, nR: u32, isWet: u32) -> f32 {
   let m = mulBuf[mulOff + k * nR + j];
@@ -24206,13 +24213,26 @@ fn solveWallDP(
   @builtin(local_invocation_id) lid: vec3u
 ) {
   let tIdx = wg.x;
-  let t = towns[tIdx];
-  let nR = min(t.nR, MAX_NR);
+  let wIdx = wg.y;
   let tid = lid.x;
+  let t = towns[tIdx];
+  let hasHope = (t.flags & 2u) != 0u;
+
+  if (tid == 0u) {
+    let isSlotOn = (t.dpFlags & 1u) != 0u && (hasHope || wIdx == 0u);
+    activeSlotSh = select(0u, 1u, isSlotOn);
+  }
+  workgroupBarrier();
+  if (workgroupUniformLoad(&activeSlotSh) == 0u) { return; }
+
+  let nR = min(t.nR, MAX_NR);
   let metaBase = tIdx * WALLN_U;
-  let fromBase = tIdx * WALLN_U * MAX_NR;
+  let slotIdx = tIdx * t.slotsPerTown + wIdx;
+  let fromBase = slotIdx * WALLN_U * MAX_NR;
   let enableWetK = (t.flags & 1u) != 0u;
   let lam = select(LAM, t.lam, t.lam > 0.0);
+  let stepOff = (t.dpFlags >> 1u) & 1u;
+  let curW = select(0.0, t.hopeBaseW + f32(wIdx + stepOff) * t.hopeStepW, hasHope);
 
   // Load sector minJ (clamped against dry top), coastal wetK, and oldRad into threadgroup SRAM.
   if (tid < WALLN_U) {
@@ -24229,110 +24249,129 @@ fn solveWallDP(
       wk = 1u;
       mj = 0u;
     }
-    origMinJSh[tid] = mj;
     minJSh[tid] = mj;
     wetKSh[tid] = wk;
     oldSh[tid] = sm.y;
   }
   if (tid == 0u) {
-    let hh = select(0u, 1u, (t.flags & 2u) != 0u);
-    hasHopeSh = hh;
-    hopeLo = 0.0;
-    hopeHi = 0.5;
-    hopeW = select(0.0, 0.5, hh != 0u);
-    hopeDone = 0u;
     openPath0 = -1;
     bestEndJ = -1;
     foundPass = 0u;
   }
   workgroupBarrier();
 
-  // Up to 8 iterations: 1 pass when no hope; with hope, w=0.5 + 6-step binary search + optional final at(lo).
-  for (var hIter = 0u; hIter < 8u; hIter++) {
-    if (workgroupUniformLoad(&hopeDone) != 0u) { break; }
-    if (tid < WALLN_U) { minJSh[tid] = origMinJSh[tid]; }
-    if (tid == 0u) {
-      openPath0 = -1;
-      bestEndJ = -1;
-      foundPass = 0u;
+  let gBase = tIdx * WALLN_U;
+  let gTot0 = gapTotal[gBase];
+
+  // Up to 2 attempts: attempt 0 uses minJ; if no open path exists, attempt 1 zeroes minJ (matching traceWall).
+  for (var attempt = 0u; attempt < 2u; attempt++) {
+    let alreadyFound = workgroupUniformLoad(&foundPass);
+    if (attempt == 1u) {
+      if (alreadyFound != 0u) { break; }
+      if (tid < WALLN_U) { minJSh[tid] = 0u; }
+      workgroupBarrier();
     }
-    workgroupBarrier();
-    let curW = hopeW;
 
-    // Up to 2 attempts: attempt 0 uses minJ; if no open path exists, attempt 1 zeroes minJ (matching traceWall L2760).
-    for (var attempt = 0u; attempt < 2u; attempt++) {
-      let alreadyFound = workgroupUniformLoad(&foundPass);
-      if (attempt == 1u) {
-        if (alreadyFound != 0u) { break; }
-        if (tid < WALLN_U) { minJSh[tid] = 0u; }
-        workgroupBarrier();
-      }
+    // Pass 0: open circuit (fix = -1); Pass 1: closed circuit (fix = openPath0).
+    for (var passIdx = 0u; passIdx < 2u; passIdx++) {
+      let curOpen0 = workgroupUniformLoad(&openPath0);
+      if (passIdx == 1u && curOpen0 < 0) { break; }
+      let fix = select(-1, curOpen0, passIdx == 1u);
 
-      // Pass 0: open circuit (fix = -1); Pass 1: closed circuit (fix = openPath0).
-      for (var passIdx = 0u; passIdx < 2u; passIdx++) {
-        let curOpen0 = workgroupUniformLoad(&openPath0);
-        if (passIdx == 1u && curOpen0 < 0) { break; }
-        let fix = select(-1, curOpen0, passIdx == 1u);
-
-        if (tid < nR) {
-          var c0 = WALL_INF;
-          let mInit = effMul(t.mulOffset, 0u, tid, nR, wetKSh[0]);
-          mulPrev[tid] = mInit;
-          if (tid >= minJSh[0] && (fix < 0 || i32(tid) == fix) && mInit < WALL_INF) {
-            c0 = -effVal(t, 0u, tid, nR, curW);
-          }
-          costPrev[tid] = c0;
+      if (tid < nR) {
+        var c0 = WALL_INF;
+        let mInit = effMul(t.mulOffset, 0u, tid, nR, wetKSh[0]);
+        mulA[tid] = mInit;
+        if (tid >= minJSh[0] && (fix < 0 || i32(tid) == fix) && mInit < WALL_INF) {
+          c0 = -effVal(t, 0u, tid, nR, curW);
         }
-        workgroupBarrier();
+        costA[tid] = c0;
+        if (gTot0 > 0.0) {
+          let ps0 = gapPS[t.mulOffset + tid];
+          prefA[tid] = ps0.x;
+          suffA[tid] = ps0.y;
+        }
+      }
+      workgroupBarrier();
 
-        let gBase = tIdx * (WALLN_U + 1u);
-        for (var k = 1u; k <= WALLN_U; k++) {
-          let kk = k % WALLN_U;
-          var mCur = WALL_INF;
-          if (tid < nR) {
-            var bestC = WALL_INF;
-            var bestI: i32 = -1;
-            let wkCur = wetKSh[kk];
-            let wkPrev = wetKSh[k - 1u];
-            mCur = effMul(t.mulOffset, kk, tid, nR, wkCur);
-            let okTarget = tid >= minJSh[kk] && mCur < WALL_INF && !(k == WALLN_U && fix >= 0 && i32(tid) != fix);
-            if (okTarget) {
-              let gS0 = gapOff[gBase + k - 1u];
-              let gS1 = gapOff[gBase + k];
-              let valGain = select(0.0, effVal(t, kk, tid, nR, curW), k < WALLN_U);
-              if (wkCur != 0u && wkPrev != 0u && gS0 == gS1) {
+      // Ping-pong double-buffered forward DP: exactly 1 workgroupBarrier() per sector.
+      for (var k = 1u; k <= WALLN_U; k++) {
+        let kk = k % WALLN_U;
+        let readA = (k & 1u) != 0u;
+        if (tid < nR) {
+          var bestC = WALL_INF;
+          var bestI: i32 = -1;
+          let wkCur = wetKSh[kk];
+          let wkPrev = wetKSh[k - 1u];
+          let mCur = effMul(t.mulOffset, kk, tid, nR, wkCur);
+          let okTarget = tid >= minJSh[kk] && mCur < WALL_INF && !(k == WALLN_U && fix >= 0 && i32(tid) != fix);
+          if (okTarget) {
+            let gTot = gapTotal[gBase + k - 1u];
+            let valGain = select(0.0, effVal(t, kk, tid, nR, curW), k < WALLN_U);
+            if (wkCur != 0u && wkPrev != 0u && gTot <= 0.0) {
+              if (readA) {
                 for (var i = 0u; i < nR; i++) {
-                  let ci = costPrev[i];
+                  let ci = costA[i];
                   if (ci < bestC) {
                     bestC = ci;
                     bestI = i32(i);
                   }
                 }
-                if (bestI >= 0) {
-                  bestC = bestC - valGain;
-                }
               } else {
-                let r = t.rMin + f32(tid) * t.rs;
-                let freeStep = wkCur != 0u || wkPrev != 0u;
-                let iStart = select(u32(max(0, i32(tid) - MAXJ_I)), 0u, freeStep);
-                let iEnd = select(min(nR - 1u, tid + u32(MAXJ_I)), nR - 1u, freeStep);
-                let oldK = oldSh[kk];
-                let oldPrev = oldSh[k - 1u];
+                for (var i = 0u; i < nR; i++) {
+                  let ci = costB[i];
+                  if (ci < bestC) {
+                    bestC = ci;
+                    bestI = i32(i);
+                  }
+                }
+              }
+              if (bestI >= 0) {
+                bestC = bestC - valGain;
+              }
+            } else {
+              let r = t.rMin + f32(tid) * t.rs;
+              let freeStep = wkCur != 0u || wkPrev != 0u;
+              let iStart = select(u32(max(0, i32(tid) - MAXJ_I)), 0u, freeStep);
+              let iEnd = select(min(nR - 1u, tid + u32(MAXJ_I)), nR - 1u, freeStep);
+              let oldK = oldSh[kk];
+              let oldPrev = oldSh[k - 1u];
+              let hasGap = gTot > 0.0;
+              if (readA) {
+                let myPref = select(0.0, prefA[tid], hasGap);
+                let mySuff = select(0.0, suffA[tid], hasGap);
                 for (var i = iStart; i <= iEnd; i++) {
-                  let ci = costPrev[i];
+                  let ci = costA[i];
                   if (ci >= WALL_INF * 0.5) { continue; }
                   let r0 = t.rMin + f32(i) * t.rs;
-                  let m0 = mulPrev[i];
+                  let m0 = mulA[i];
                   let standing = t.hasOld != 0u && abs(r - oldK) <= t.rs * 0.75 && abs(r0 - oldPrev) <= t.rs * 0.75;
                   let arc = length(vec2f(DA * (r + r0) * 0.5, r - r0));
                   var gp = 0.0;
-                  if (gS0 < gS1) {
-                    let lo = min(i, tid);
-                    let hi = max(i, tid);
-                    for (var gIdx = gS0; gIdx < gS1; gIdx++) {
-                      let gh = gapItems[gIdx];
-                      if (gh.j0 <= hi && gh.j1 >= lo) { gp += gh.pen; }
-                    }
+                  if (hasGap) {
+                    let excl = select(prefA[i] + mySuff, myPref + suffA[i], i > tid);
+                    gp = max(0.0, gTot - excl);
+                  }
+                  let stepC = ci + lam * arc * (mCur + m0) * 0.5 * select(1.0, 0.25, standing) - valGain + gp;
+                  if (stepC < bestC) {
+                    bestC = stepC;
+                    bestI = i32(i);
+                  }
+                }
+              } else {
+                let myPref = select(0.0, prefB[tid], hasGap);
+                let mySuff = select(0.0, suffB[tid], hasGap);
+                for (var i = iStart; i <= iEnd; i++) {
+                  let ci = costB[i];
+                  if (ci >= WALL_INF * 0.5) { continue; }
+                  let r0 = t.rMin + f32(i) * t.rs;
+                  let m0 = mulB[i];
+                  let standing = t.hasOld != 0u && abs(r - oldK) <= t.rs * 0.75 && abs(r0 - oldPrev) <= t.rs * 0.75;
+                  let arc = length(vec2f(DA * (r + r0) * 0.5, r - r0));
+                  var gp = 0.0;
+                  if (hasGap) {
+                    let excl = select(prefB[i] + mySuff, myPref + suffB[i], i > tid);
+                    gp = max(0.0, gTot - excl);
                   }
                   let stepC = ci + lam * arc * (mCur + m0) * 0.5 * select(1.0, 0.25, standing) - valGain + gp;
                   if (stepC < bestC) {
@@ -24342,104 +24381,88 @@ fn solveWallDP(
                 }
               }
             }
-            costNext[tid] = bestC;
-            fromBuf[fromBase + (k - 1u) * MAX_NR + tid] = bestI;
           }
-          workgroupBarrier();
-          if (tid < nR) {
-            costPrev[tid] = costNext[tid];
-            mulPrev[tid] = mCur;
-          }
-          workgroupBarrier();
-        }
-
-        if (tid == 0u) {
-          var bj: i32 = -1;
-          var bc = WALL_INF * 0.5;
-          for (var j = 0u; j < nR; j++) {
-            if (costPrev[j] < bc) {
-              bc = costPrev[j];
-              bj = i32(j);
+          if (readA) {
+            costB[tid] = bestC;
+            mulB[tid] = mCur;
+            if (k < WALLN_U && gapTotal[gBase + k] > 0.0) {
+              let psNext = gapPS[t.mulOffset + k * nR + tid];
+              prefB[tid] = psNext.x;
+              suffB[tid] = psNext.y;
+            }
+          } else {
+            costA[tid] = bestC;
+            mulA[tid] = mCur;
+            if (k < WALLN_U && gapTotal[gBase + k] > 0.0) {
+              let psNext = gapPS[t.mulOffset + k * nR + tid];
+              prefA[tid] = psNext.x;
+              suffA[tid] = psNext.y;
             }
           }
-          if (bj >= 0) {
-            var cur = bj;
-            for (var kb = WALLN_U; kb >= 1u; kb--) {
-              if (kb < WALLN_U) {
-                pathSh[kb] = cur;
-              }
-              cur = fromBuf[fromBase + (kb - 1u) * MAX_NR + u32(cur)];
-            }
-            pathSh[0] = cur;
-            if (passIdx == 0u) {
-              openPath0 = cur;
-              foundPass = 1u;
-            }
-            bestEndJ = bj;
-          } else if (passIdx == 0u) {
-            openPath0 = -1;
-          }
+          fromBuf[fromBase + (k - 1u) * MAX_NR + tid] = bestI;
         }
         workgroupBarrier();
       }
-    }
 
-    if (tid == 0u) {
-      if (hasHopeSh == 0u || hIter == 7u) {
-        hopeDone = 1u;
-      } else {
-        var curCost = 0.0;
-        if (foundPass != 0u) {
-          var lenM = 0.0;
-          for (var k = 0u; k < WALLN_U; k++) {
-            let k1 = (k + 1u) % WALLN_U;
-            let r0 = t.rMin + f32(pathSh[k]) * t.rs;
-            let r1 = t.rMin + f32(pathSh[k1]) * t.rs;
-            let reuse = t.hasOld != 0u && abs(r0 - oldSh[k]) <= t.rs * 0.75 && abs(r1 - oldSh[k1]) <= t.rs * 0.75;
-            if (wetKSh[k] != 0u || wetKSh[k1] != 0u || reuse) { continue; }
-            lenM += length(vec2f(DA * (r0 + r1) * 0.5, r1 - r0));
+      if (tid == 0u) {
+        var bj: i32 = -1;
+        var bc = WALL_INF * 0.5;
+        for (var j = 0u; j < nR; j++) {
+          let cj = select(costA[j], costB[j], (WALLN_U & 1u) != 0u);
+          if (cj < bc) {
+            bc = cj;
+            bj = i32(j);
           }
-          curCost = lenM * t.hopeMetre;
         }
-        if (hIter == 0u) {
-          if (curCost <= t.hopeCap) {
-            hopeDone = 1u;
-          } else {
-            hopeLo = 0.0;
-            hopeHi = 0.5;
-            hopeW = 0.25;
-          }
-        } else {
-          if (curCost > t.hopeCap) {
-            hopeHi = hopeW;
-            if (hIter == 6u) {
-              hopeW = hopeLo;
-            } else {
-              hopeW = (hopeLo + hopeHi) * 0.5;
+        if (bj >= 0) {
+          var cur = bj;
+          for (var kb = WALLN_U; kb >= 1u; kb--) {
+            if (kb < WALLN_U) {
+              pathSh[kb] = cur;
             }
-          } else {
-            hopeLo = hopeW;
-            if (hIter == 6u) {
-              hopeDone = 1u;
-            } else {
-              hopeW = (hopeLo + hopeHi) * 0.5;
-            }
+            cur = fromBuf[fromBase + (kb - 1u) * MAX_NR + u32(cur)];
           }
+          pathSh[0] = cur;
+          if (passIdx == 0u) {
+            openPath0 = cur;
+            foundPass = 1u;
+          }
+          bestEndJ = bj;
+        } else if (passIdx == 0u) {
+          openPath0 = -1;
         }
       }
+      workgroupBarrier();
     }
-    workgroupBarrier();
   }
 
-  // Write final radii (negated when wetK[k]==1; -1.0 sentinel if no feasible path found).
+  // Write final radii (negated when wetK[k]==1; -1.0 sentinel if no feasible path found) + curCost + found.
   let finalFound = workgroupUniformLoad(&foundPass);
+  let outBase = slotIdx * OUT_STRIDE;
   if (tid < WALLN_U) {
     if (finalFound == 0u) {
-      outRaw[metaBase + tid] = -1.0;
+      outRaw[outBase + tid] = -1.0;
     } else {
       let rOut = t.rMin + f32(pathSh[tid]) * t.rs;
-      outRaw[metaBase + tid] = select(rOut, -rOut, wetKSh[tid] != 0u);
+      outRaw[outBase + tid] = select(rOut, -rOut, wetKSh[tid] != 0u);
     }
+  }
+  if (tid == 0u) {
+    var curCost = 0.0;
+    if (finalFound != 0u && hasHope) {
+      var lenM = 0.0;
+      for (var k = 0u; k < WALLN_U; k++) {
+        let k1 = (k + 1u) % WALLN_U;
+        let r0 = t.rMin + f32(pathSh[k]) * t.rs;
+        let r1 = t.rMin + f32(pathSh[k1]) * t.rs;
+        let reuse = t.hasOld != 0u && abs(r0 - oldSh[k]) <= t.rs * 0.75 && abs(r1 - oldSh[k1]) <= t.rs * 0.75;
+        if (wetKSh[k] != 0u || wetKSh[k1] != 0u || reuse) { continue; }
+        lenM += length(vec2f(DA * (r0 + r1) * 0.5, r1 - r0));
+      }
+      curCost = lenM * t.hopeMetre;
+    }
+    outRaw[outBase + WALLN_U] = curCost;
+    outRaw[outBase + WALLN_U + 1u] = f32(finalFound);
   }
 }
 `;
@@ -25226,7 +25249,7 @@ struct RiverSegS {
   pad1: f32,
   pad2: f32,
 };
-// Exactly 7 storage buffers (<= 8) + 1 uniform.
+// Exactly 8 storage buffers (<= 8) + 1 uniform, with 16x16 spatial tile binning for buildings.
 @group(0) @binding(0) var<uniform> SW: SpatialWorld;
 @group(0) @binding(1) var<storage, read> towns: array<SpatialTown>;
 @group(0) @binding(2) var<storage, read> terrainH: array<f32>;
@@ -25235,6 +25258,7 @@ struct RiverSegS {
 @group(0) @binding(5) var<storage, read> rivers: array<RiverSegS>;
 @group(0) @binding(6) var<storage, read> wallCircles: array<vec4f>; // (x, z, r, flags)
 @group(0) @binding(7) var<storage, read_write> occOut: array<u32>;
+@group(0) @binding(8) var<storage, read> tileRanges: array<vec2u>; // [tIdx*256 + tz*16 + tx] = (bStart, bEnd)
 
 const OCC_N: u32 = ${GPU_OCC_GRID_N}u;
 const SEA_SURF: f32 = 0.5;
@@ -25321,8 +25345,11 @@ fn rasterOccupancy(@builtin(global_invocation_id) gid: vec3u) {
     if (d <= 0.0) { flags |= 2u; }
   }
 
-  // Exact rotated building OBB signed distance
-  for (var bi = t.bStart; bi < t.bEnd; bi++) {
+  // Exact rotated building OBB signed distance (16x16 spatial tile lookup)
+  let tx = gx >> 4u;
+  let tz = gz >> 4u;
+  let tr = tileRanges[tIdx * 256u + tz * 16u + tx];
+  for (var bi = tr.x; bi < tr.y; bi++) {
     let b = bldgs[bi];
     // Fast radial reject before trig/OBB SDF
     let maxR = b.hw + b.hd + 12.0;
@@ -26677,7 +26704,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
   const terrainPool = { key: null, h: null, water: null, size: 0, cell: 0, grid: 0 };
   const wallPool = {
     worldUbo: null, towns: null, rivers: null, solids: null, val: null, mul: null,
-    sectorMeta: null, gapOff: null, gapItems: null, fromBuf: null, outRaw: null, readRaw: null,
+    sectorMeta: null, gapPS: null, gapTotal: null, fromBuf: null, outRaw: null, readRaw: null,
   };
   const sitePool = { ubo: null, rivers: null, blocks: null, outClear: null, readClear: null };
   const econPool = {
@@ -26686,7 +26713,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     hhCount: 0, settlementCount: 0, day: 0, seed: 1, initialCoin64: 0n,
   };
   const ssspPool = { graphs: null, edgeOff: null, edges: null, sources: null, outDist: null, readDist: null };
-  const spatialPool = { ubo: null, towns: null, bldgs: null, rivers: null, walls: null, outOcc: null, readOcc: null };
+  const spatialPool = { ubo: null, towns: null, bldgs: null, rivers: null, walls: null, tileRanges: null, outOcc: null, readOcc: null };
   const wfPool = { jobs: null, folk: null, outWf: null, readWf: null, demoTowns: null, demoHh: null, outDemo: null, readDemo: null };
   const equipPool = { towns: null, heads: null, hist: null, mask: null, readHist: null, readMask: null };
   const mealPool = { towns: null, hh: null, out: null, readOut: null };
@@ -26967,7 +26994,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
   }
 
   // --------------------------------------------------------------------------
-  // 2. Batched GPU Wall Trace Solver (evalMul + Threadgroup-SRAM Circular DP)
+  // 2. Batched GPU Wall Trace Solver (O(1) Prefix/Suffix gapPen + 2-Stage Parallel Hope)
   // --------------------------------------------------------------------------
   async function computeWallTraceBatch(jobs) {
     if (!jobs || !jobs.length) return [];
@@ -26977,21 +27004,31 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     let totalValCells = 0;
     let totalMulCells = 0;
     let maxCellsPerTown = 0;
+    const hasHopeFlags = new Array(count);
+    let anyHope = false;
+    for (let ti = 0; ti < count; ti++) {
+      const jb = jobs[ti];
+      const hasHope = !!(jb.valF instanceof Float32Array && jb.hopeMetre > 0);
+      hasHopeFlags[ti] = hasHope;
+      if (hasHope) anyHope = true;
+    }
+    const stage1Slots = anyHope ? 9 : 1;
+    const outStride = GPU_WALLN + 2;
+
     const solidArr = [];
     const riverArr = [];
-    const gapOffArr = new Uint32Array(count * (GPU_WALLN + 1));
-    const gapItemList = [];
-    const metaBuf = new ArrayBuffer(count * 64);
+    const metaBuf = new ArrayBuffer(count * 80);
     const mf = new Float32Array(metaBuf);
     const mu = new Uint32Array(metaBuf);
     const sectorMeta = new Float32Array(count * GPU_WALLN * 2);
+    const gapTotalArr = new Float32Array(count * GPU_WALLN);
 
     for (let ti = 0; ti < count; ti++) {
       const jb = jobs[ti];
       const nR = Math.min(jb.nR, GPU_WALL_MAX_NR);
       const cells = GPU_WALLN * nR;
       if (cells > maxCellsPerTown) maxCellsPerTown = cells;
-      const hasHope = !!(jb.valF instanceof Float32Array && jb.hopeMetre > 0);
+      const hasHope = hasHopeFlags[ti];
       const flags = (jb.enableWetK ? 1 : 0) | (hasHope ? 2 : 0);
 
       const sStart = solidArr.length / 4;
@@ -27002,7 +27039,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
       for (const rv of jb.rivers || []) riverArr.push(rv.ax, rv.az, rv.bx, rv.bz, rv.hw, 0, 0, 0);
       const rEnd = riverArr.length / 8;
 
-      const o = ti * 16;
+      const o = ti * 20;
       mf[o] = jb.cx;
       mf[o + 1] = jb.cz;
       mf[o + 2] = jb.rMin ?? 40;
@@ -27019,34 +27056,32 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
       mu[o + 13] = flags;
       mf[o + 14] = hasHope ? Math.max(0, jb.hopeCap || 0) : 0;
       mf[o + 15] = hasHope ? jb.hopeMetre : 0;
+      mf[o + 16] = 0.0;
+      mf[o + 17] = hasHope ? 0.0625 : 0.0;
+      mu[o + 18] = stage1Slots;
+      mu[o + 19] = 1; // active, +0 step offset
 
       for (let k = 0; k < GPU_WALLN; k++) {
         const sm = (ti * GPU_WALLN + k) * 2;
         sectorMeta[sm] = jb.minJ ? jb.minJ[k] : 0;
         sectorMeta[sm + 1] = jb.old ? jb.old[k] : 0;
       }
-      const gBase = ti * (GPU_WALLN + 1);
-      for (let g = 0; g < GPU_WALLN; g++) {
-        gapOffArr[gBase + g] = gapItemList.length / 4;
-        const list = jb.gapH?.[g];
-        if (list) {
-          for (const h of list) gapItemList.push(h[0], h[1], h[2], 0);
-        }
-      }
-      gapOffArr[gBase + GPU_WALLN] = gapItemList.length / 4;
       totalValCells += hasHope ? cells * 2 : cells;
       totalMulCells += cells;
     }
 
     const valAll = new Float32Array(Math.max(4, totalValCells));
     const mulBytes = Math.max(16, totalMulCells * 4);
+    const gapPSArr = new Float32Array(Math.max(8, totalMulCells * 2));
+    const prefScratch = new Float64Array(GPU_WALL_MAX_NR);
+    const suffScratch = new Float64Array(GPU_WALL_MAX_NR);
     let vOff = 0, mOff = 0;
     const preMulAll = jobs.every((j) => j.mul instanceof Float32Array) ? new Float32Array(Math.max(4, totalMulCells)) : null;
     for (let ti = 0; ti < count; ti++) {
       const jb = jobs[ti];
       const nR = Math.min(jb.nR, GPU_WALL_MAX_NR);
       const cells = GPU_WALLN * nR;
-      const hasHope = !!(jb.valF instanceof Float32Array && jb.hopeMetre > 0);
+      const hasHope = hasHopeFlags[ti];
       valAll.set(jb.val.subarray(0, cells), vOff);
       vOff += cells;
       if (hasHope) {
@@ -27054,6 +27089,34 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
         vOff += cells;
       }
       if (preMulAll) preMulAll.set(jb.mul.subarray(0, cells), mOff);
+
+      // Build O(1) interval-overlap prefix/suffix sums per sector gap (accumulated in f64).
+      for (let g = 0; g < GPU_WALLN; g++) {
+        const list = jb.gapH?.[g];
+        if (!list || !list.length) continue;
+        prefScratch.fill(0, 0, nR);
+        suffScratch.fill(0, 0, nR);
+        let tot = 0;
+        for (let q = 0; q < list.length; q++) {
+          const h = list[q];
+          const j0 = Math.max(0, h[0] | 0);
+          const j1 = Math.min(nR - 1, h[1] | 0);
+          if (j0 > j1) continue;
+          const pen = h[2];
+          tot += pen;
+          if (j1 + 1 < nR) prefScratch[j1 + 1] += pen;
+          if (j0 > 0) suffScratch[j0 - 1] += pen;
+        }
+        if (tot <= 0) continue;
+        gapTotalArr[ti * GPU_WALLN + g] = tot;
+        for (let r = 1; r < nR; r++) prefScratch[r] += prefScratch[r - 1];
+        for (let r = nR - 2; r >= 0; r--) suffScratch[r] += suffScratch[r + 1];
+        const base2 = (mOff + g * nR) * 2;
+        for (let r = 0; r < nR; r++) {
+          gapPSArr[base2 + r * 2] = prefScratch[r];
+          gapPSArr[base2 + r * 2 + 1] = suffScratch[r];
+        }
+      }
       mOff += cells;
     }
 
@@ -27062,25 +27125,15 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     const riverF32 = new Float32Array(Math.max(8, riverArr.length));
     if (riverArr.length) riverF32.set(riverArr);
 
-    const gapItemsBytes = Math.max(16, gapItemList.length * 4);
-    const gapItemsBuf = new ArrayBuffer(gapItemsBytes);
-    const giU = new Uint32Array(gapItemsBuf);
-    const giF = new Float32Array(gapItemsBuf);
-    for (let i = 0; i < gapItemList.length; i += 4) {
-      giU[i] = gapItemList[i] >>> 0;
-      giU[i + 1] = gapItemList[i + 1] >>> 0;
-      giF[i + 2] = gapItemList[i + 2];
-    }
-
-    const fromBytes = count * GPU_WALLN * GPU_WALL_MAX_NR * 4;
-    const outBytes = count * GPU_WALLN * 4;
+    const fromBytes = count * stage1Slots * GPU_WALLN * GPU_WALL_MAX_NR * 4;
+    const outBytes = count * stage1Slots * outStride * 4;
 
     wallPool.towns = ensureBuf(device, wallPool.towns, 'wall-towns', metaBuf.byteLength, B.STORAGE | B.COPY_DST);
     wallPool.val = ensureBuf(device, wallPool.val, 'wall-val', valAll.byteLength, B.STORAGE | B.COPY_DST);
     wallPool.mul = ensureBuf(device, wallPool.mul, 'wall-mul', mulBytes, B.STORAGE | B.COPY_DST);
     wallPool.sectorMeta = ensureBuf(device, wallPool.sectorMeta, 'wall-smeta', sectorMeta.byteLength, B.STORAGE | B.COPY_DST);
-    wallPool.gapOff = ensureBuf(device, wallPool.gapOff, 'wall-gapoff', gapOffArr.byteLength, B.STORAGE | B.COPY_DST);
-    wallPool.gapItems = ensureBuf(device, wallPool.gapItems, 'wall-gapitems', gapItemsBuf.byteLength, B.STORAGE | B.COPY_DST);
+    wallPool.gapPS = ensureBuf(device, wallPool.gapPS, 'wall-gapps', gapPSArr.byteLength, B.STORAGE | B.COPY_DST);
+    wallPool.gapTotal = ensureBuf(device, wallPool.gapTotal, 'wall-gaptot', gapTotalArr.byteLength, B.STORAGE | B.COPY_DST);
     wallPool.fromBuf = ensureBuf(device, wallPool.fromBuf, 'wall-from', fromBytes, B.STORAGE);
     wallPool.outRaw = ensureBuf(device, wallPool.outRaw, 'wall-outraw', outBytes, B.STORAGE | B.COPY_SRC);
     wallPool.readRaw = ensureBuf(device, wallPool.readRaw, 'wall-readraw', outBytes, B.MAP_READ | B.COPY_DST);
@@ -27088,8 +27141,8 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     device.queue.writeBuffer(wallPool.towns, 0, metaBuf);
     device.queue.writeBuffer(wallPool.val, 0, valAll);
     device.queue.writeBuffer(wallPool.sectorMeta, 0, sectorMeta);
-    device.queue.writeBuffer(wallPool.gapOff, 0, gapOffArr);
-    device.queue.writeBuffer(wallPool.gapItems, 0, gapItemsBuf);
+    device.queue.writeBuffer(wallPool.gapPS, 0, gapPSArr);
+    device.queue.writeBuffer(wallPool.gapTotal, 0, gapTotalArr);
 
     const enc = device.createCommandEncoder();
     const pass = enc.beginComputePass();
@@ -27132,39 +27185,102 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
         { binding: 1, resource: { buffer: wallPool.val, size: valAll.byteLength } },
         { binding: 2, resource: { buffer: wallPool.mul, size: mulBytes } },
         { binding: 3, resource: { buffer: wallPool.sectorMeta, size: sectorMeta.byteLength } },
-        { binding: 4, resource: { buffer: wallPool.gapOff, size: gapOffArr.byteLength } },
-        { binding: 5, resource: { buffer: wallPool.gapItems, size: gapItemsBuf.byteLength } },
+        { binding: 4, resource: { buffer: wallPool.gapPS, size: gapPSArr.byteLength } },
+        { binding: 5, resource: { buffer: wallPool.gapTotal, size: gapTotalArr.byteLength } },
         { binding: 6, resource: { buffer: wallPool.fromBuf, size: fromBytes } },
         { binding: 7, resource: { buffer: wallPool.outRaw, size: outBytes } },
       ],
     });
     pass.setPipeline(wallDpPipe);
     pass.setBindGroup(0, dpGroup);
-    pass.dispatchWorkgroups(count);
+    pass.dispatchWorkgroups(count, stage1Slots);
     pass.end();
 
     enc.copyBufferToBuffer(wallPool.outRaw, 0, wallPool.readRaw, 0, outBytes);
     device.queue.submit([enc.finish()]);
     await wallPool.readRaw.mapAsync(GPUMapMode.READ, 0, outBytes);
-    const rawAll = new Float32Array(wallPool.readRaw.getMappedRange(0, outBytes));
+    const raw1 = new Float32Array(wallPool.readRaw.getMappedRange(0, outBytes));
 
-    const results = [];
-    for (let ti = 0; ti < count; ti++) {
-      const base = ti * GPU_WALLN;
-      const failed = rawAll[base] === -1.0;
+    const extractSlot = (arr, slotIdx) => {
+      const base = slotIdx * outStride;
+      const failed = arr[base + GPU_WALLN + 1] < 0.5 || arr[base] === -1.0;
       const slice = new Float32Array(GPU_WALLN);
       const wetK = new Uint8Array(GPU_WALLN);
       if (failed) {
         slice.fill(-1.0);
       } else {
         for (let k = 0; k < GPU_WALLN; k++) {
-          const v = rawAll[base + k];
+          const v = arr[base + k];
           if (v < 0) { wetK[k] = 1; slice[k] = -v; } else { slice[k] = v; }
         }
       }
-      results.push({ ok: !failed, raw: slice, wetK });
+      return { ok: !failed, raw: slice, wetK };
+    };
+
+    const results = new Array(count);
+    const stage1Best = new Array(count);
+    const stage2Need = [];
+    for (let ti = 0; ti < count; ti++) {
+      if (!hasHopeFlags[ti]) {
+        results[ti] = extractSlot(raw1, ti * stage1Slots);
+      } else {
+        const cap = Math.max(0, jobs[ti].hopeCap || 0);
+        const slot8 = ti * stage1Slots + 8;
+        const cost8 = raw1[slot8 * outStride + GPU_WALLN];
+        if (cost8 <= cap) {
+          results[ti] = extractSlot(raw1, slot8);
+        } else {
+          // Exact 3-step bisection over Stage 1 grid (k/16 for k=0..8) matching sequential 6-step halving.
+          let lo = 0, hi = 8;
+          for (let step = 0; step < 3; step++) {
+            const m = (lo + hi) >> 1;
+            const cm = raw1[(ti * stage1Slots + m) * outStride + GPU_WALLN];
+            if (cm > cap) hi = m; else lo = m;
+          }
+          stage1Best[ti] = extractSlot(raw1, ti * stage1Slots + lo);
+          stage2Need.push({ ti, bestK: lo, cap });
+        }
+      }
     }
     wallPool.readRaw.unmap();
+
+    if (stage2Need.length > 0) {
+      const stage2Slots = 7;
+      for (let ti = 0; ti < count; ti++) mu[ti * 20 + 19] = 0;
+      for (let i = 0; i < stage2Need.length; i++) {
+        const { ti, bestK } = stage2Need[i];
+        const o = ti * 20;
+        mf[o + 16] = bestK / 16;
+        mf[o + 17] = 1 / 128;
+        mu[o + 18] = stage2Slots;
+        mu[o + 19] = 3; // active + 1-step offset (evaluates bestK/16 + 1/128 .. 7/128)
+      }
+      device.queue.writeBuffer(wallPool.towns, 0, metaBuf);
+      const s2OutBytes = count * stage2Slots * outStride * 4;
+      const enc2 = device.createCommandEncoder();
+      const pass2 = enc2.beginComputePass();
+      pass2.setPipeline(wallDpPipe);
+      pass2.setBindGroup(0, dpGroup);
+      pass2.dispatchWorkgroups(count, stage2Slots);
+      pass2.end();
+      enc2.copyBufferToBuffer(wallPool.outRaw, 0, wallPool.readRaw, 0, s2OutBytes);
+      device.queue.submit([enc2.finish()]);
+      await wallPool.readRaw.mapAsync(GPUMapMode.READ, 0, s2OutBytes);
+      const raw2 = new Float32Array(wallPool.readRaw.getMappedRange(0, s2OutBytes));
+
+      for (let i = 0; i < stage2Need.length; i++) {
+        const { ti, cap } = stage2Need[i];
+        // Exact remaining 3 bisection steps over [bestK/16, (bestK+1)/16] in 1/128 increments.
+        let sLo = 0, sHi = 8;
+        for (let step = 0; step < 3; step++) {
+          const m = (sLo + sHi) >> 1;
+          const cm = raw2[(ti * stage2Slots + (m - 1)) * outStride + GPU_WALLN];
+          if (cm > cap) sHi = m; else sLo = m;
+        }
+        results[ti] = sLo === 0 ? stage1Best[ti] : extractSlot(raw2, ti * stage2Slots + (sLo - 1));
+      }
+      wallPool.readRaw.unmap();
+    }
 
     stats.wallBatches++;
     stats.wallTowns += count;
@@ -27584,7 +27700,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
   }
 
   // --------------------------------------------------------------------------
-  // 6. Batched GPU 2D World Spatial Occupancy SDF (256x256 per town)
+  // 6. Batched GPU 2D World Spatial Occupancy SDF (256x256 per town, 16x16 tiled)
   // --------------------------------------------------------------------------
   async function rasterSpatialFieldBatch(townJobs) {
     if (!townJobs || !townJobs.length) return [];
@@ -27593,6 +27709,8 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     const count = townJobs.length;
     const cellsPerTown = GPU_OCC_GRID_N * GPU_OCC_GRID_N;
     const totalCells = count * cellsPerTown;
+    const TILE_N = 16;
+    const TILES_PER_TOWN = TILE_N * TILE_N;
 
     const uboBuf = new ArrayBuffer(16);
     const uf = new Float32Array(uboBuf), uu = new Uint32Array(uboBuf);
@@ -27600,16 +27718,60 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
 
     const metaBuf = new ArrayBuffer(count * 48);
     const mf = new Float32Array(metaBuf), mu = new Uint32Array(metaBuf);
+    const tileRanges = new Uint32Array(count * TILES_PER_TOWN * 2);
     const bArr = [], rArr = [], wArr = [];
 
     for (let ti = 0; ti < count; ti++) {
       const jb = townJobs[ti];
       const halfSpan = jb.halfSpan;
       const cellM = (halfSpan * 2) / GPU_OCC_GRID_N;
+      const tileM = (halfSpan * 2) / TILE_N;
+      const invTileM = tileM > 0 ? 1 / tileM : 0;
+      const x0 = jb.cx - halfSpan;
+      const z0 = jb.cz - halfSpan;
+
+      // Bin each building conservatively into all 16x16 tiles overlapping [x - maxR, x + maxR].
       const bStart = bArr.length / 8;
-      for (const b of jb.buildings || []) {
-        const rot = b.rot || 0;
-        bArr.push(b.x, b.z, (b.w || 0) * 0.5, (b.d || 0) * 0.5, Math.cos(rot), Math.sin(rot), 0, 0);
+      const bList = jb.buildings || [];
+      const nB = bList.length;
+      const tileBase = ti * TILES_PER_TOWN * 2;
+      if (nB > 0 && invTileM > 0) {
+        const packed = new Float32Array(nB * 6);
+        const buckets = Array.from({ length: TILES_PER_TOWN }, () => []);
+        for (let bi = 0; bi < nB; bi++) {
+          const b = bList[bi];
+          const rot = b.rot || 0;
+          const hw = (b.w || 0) * 0.5;
+          const hd = (b.d || 0) * 0.5;
+          const p = bi * 6;
+          packed[p] = b.x;
+          packed[p + 1] = b.z;
+          packed[p + 2] = hw;
+          packed[p + 3] = hd;
+          packed[p + 4] = Math.cos(rot);
+          packed[p + 5] = Math.sin(rot);
+          const maxR = hw + hd + 12.001;
+          const tx0 = Math.max(0, Math.floor((b.x - maxR - x0) * invTileM));
+          const tx1 = Math.min(TILE_N - 1, Math.floor((b.x + maxR - x0) * invTileM));
+          if (tx0 > tx1) continue;
+          const tz0 = Math.max(0, Math.floor((b.z - maxR - z0) * invTileM));
+          const tz1 = Math.min(TILE_N - 1, Math.floor((b.z + maxR - z0) * invTileM));
+          if (tz0 > tz1) continue;
+          for (let tz = tz0; tz <= tz1; tz++) {
+            const row = tz * TILE_N;
+            for (let tx = tx0; tx <= tx1; tx++) buckets[row + tx].push(bi);
+          }
+        }
+        for (let t = 0; t < TILES_PER_TOWN; t++) {
+          const sIdx = bArr.length / 8;
+          const bk = buckets[t];
+          for (let k = 0; k < bk.length; k++) {
+            const p = bk[k] * 6;
+            bArr.push(packed[p], packed[p + 1], packed[p + 2], packed[p + 3], packed[p + 4], packed[p + 5], 0, 0);
+          }
+          tileRanges[tileBase + t * 2] = sIdx;
+          tileRanges[tileBase + t * 2 + 1] = bArr.length / 8;
+        }
       }
       const bEnd = bArr.length / 8;
       const rStart = rArr.length / 8;
@@ -27635,6 +27797,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     spatialPool.bldgs = ensureBuf(device, spatialPool.bldgs, 'sp-bldgs', bF32.byteLength, B.STORAGE | B.COPY_DST);
     spatialPool.rivers = ensureBuf(device, spatialPool.rivers, 'sp-rivers', rF32.byteLength, B.STORAGE | B.COPY_DST);
     spatialPool.walls = ensureBuf(device, spatialPool.walls, 'sp-walls', wF32.byteLength, B.STORAGE | B.COPY_DST);
+    spatialPool.tileRanges = ensureBuf(device, spatialPool.tileRanges, 'sp-tiles', tileRanges.byteLength, B.STORAGE | B.COPY_DST);
     spatialPool.outOcc = ensureBuf(device, spatialPool.outOcc, 'sp-out', outBytes, B.STORAGE | B.COPY_SRC);
     spatialPool.readOcc = ensureBuf(device, spatialPool.readOcc, 'sp-read', outBytes, B.MAP_READ | B.COPY_DST);
 
@@ -27643,6 +27806,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
     device.queue.writeBuffer(spatialPool.bldgs, 0, bF32);
     device.queue.writeBuffer(spatialPool.rivers, 0, rF32);
     device.queue.writeBuffer(spatialPool.walls, 0, wF32);
+    device.queue.writeBuffer(spatialPool.tileRanges, 0, tileRanges);
 
     const group = device.createBindGroup({
       layout: spatialRasterPipe.getBindGroupLayout(0),
@@ -27655,6 +27819,7 @@ async function createFurlongGpuEngine({ gpu = globalThis.navigator?.gpu, device:
         { binding: 5, resource: { buffer: spatialPool.rivers, size: rF32.byteLength } },
         { binding: 6, resource: { buffer: spatialPool.walls, size: wF32.byteLength } },
         { binding: 7, resource: { buffer: spatialPool.outOcc, size: outBytes } },
+        { binding: 8, resource: { buffer: spatialPool.tileRanges, size: tileRanges.byteLength } },
       ],
     });
 
@@ -28482,10 +28647,12 @@ const GPU_SIM = (() => {
   let terrainKey = '';
   let lastEconAudit = null;
 
+  const townKey = (s) => (s && typeof s.buildings === 'object' && s.buildings !== null) ? s.buildings : (s && typeof s === 'object' ? s : null);
   const bldgSnapSeeded = new WeakSet();
   function seedTownBldgs(s) {
-    if (!s || !s.buildings || bldgSnapSeeded.has(s)) return;
-    bldgSnapSeeded.add(s);
+    const tk = townKey(s);
+    if (!tk || !s.buildings || bldgSnapSeeded.has(tk)) return;
+    bldgSnapSeeded.add(tk);
     const B = s.buildings;
     for (let i = 0; i < B.length; i++) {
       const b = B[i];
@@ -28500,7 +28667,8 @@ const GPU_SIM = (() => {
 
   function bumpBuilding(b) {
     const s = b?.s;
-    if (!s) return;
+    const tk = townKey(s);
+    if (!tk) return;
     const prev = bldgSnap.get(b);
     const spChanged = !prev || prev.x !== b.x || prev.z !== b.z || prev.w !== b.w || prev.d !== b.d ||
       prev.rot !== b.rot || prev.state !== b.state || prev.removed !== !!b.removed ||
@@ -28519,11 +28687,11 @@ const GPU_SIM = (() => {
         inst: !!b.inst, hill: !!b.hill, rural: !!b.rural,
       });
     }
-    if (spChanged) bldgRevByTown.set(s, (bldgRevByTown.get(s) || 0) + 1);
-    if (lvChanged) lvBldgRevByTown.set(s, (lvBldgRevByTown.get(s) || 0) + 1);
+    if (spChanged) bldgRevByTown.set(tk, (bldgRevByTown.get(tk) || 0) + 1);
+    if (lvChanged) lvBldgRevByTown.set(tk, (lvBldgRevByTown.get(tk) || 0) + 1);
   }
-  function townBldgRev(s) { return (s && bldgRevByTown.get(s)) || 0; }
-  function townLvBldgRev(s) { return (s && lvBldgRevByTown.get(s)) || 0; }
+  function townBldgRev(s) { const tk = townKey(s); return (tk && bldgRevByTown.get(tk)) || 0; }
+  function townLvBldgRev(s) { const tk = townKey(s); return (tk && lvBldgRevByTown.get(tk)) || 0; }
 
   function bumpFurlong(f) {
     const s = f && typeof W !== 'undefined' && W?.settlements ? W.settlements[f.dom] : null;
@@ -28699,10 +28867,11 @@ const GPU_SIM = (() => {
     for (let si = 0; si < W.settlements.length; si++) {
       const s = W.settlements[si];
       if (!s || !s.buildings || !s.buildings.length || !Object.isExtensible(s)) continue;
+      const tk = townKey(s);
       const bRev = townLvBldgRev(s);
       const fear = nextFear(s);
       const geoKey = lvTownGeoKey(s);
-      const fastRec = lvFastCache.get(s);
+      const fastRec = tk ? lvFastCache.get(tk) : undefined;
       const prior = LV_BASES.get(s);
       // Fast O(1) skip: when town buildings/streets/walls/fear are unchanged, avoid rebuilding lvInputs(s) arrays!
       if (fastRec && prior && prior.value === fastRec.value && fastRec.lvGeoKey === geoKey && fastRec.wallRad === s.wallRad && fastRec.fear === fear) {
@@ -28730,7 +28899,7 @@ const GPU_SIM = (() => {
             ? field : { y: targetYear, n: s.buildings.length, x0: I.x0, z0: I.z0, cells: I.n, res: field.res, biz: field.biz, scale };
           LV_BASES.set(s, { key: I.key, base: prior.base, meta: prior.meta, walls, fear, value });
           s._lvf = value;
-          lvFastCache.set(s, {
+          if (tk) lvFastCache.set(tk, {
             day: targetDay, yr: targetYear, lvGeoKey: geoKey, bLen: s.buildings.length, ruinCount: s.ruinCount || 0, bRev,
             stLen: s.streets?.length || 0, placesLen: s.places?.length || 0, wallRad: s.wallRad,
             wallR: s.wallR || 0, extentR: s.extentR || 0, radius: s.radius || 0, wallRev: W.wallRevision || 0,
@@ -28762,8 +28931,9 @@ const GPU_SIM = (() => {
       const meta = { x0: I.x0, z0: I.z0, n: I.n, Jbin, Hbin, tail: I.key.slice(stTailIdx) };
       LV_BASES.set(s, { key: I.key, base, meta, walls, fear: curFear, value });
       s._lvf = value;
-      if (fear === curFear) {
-        lvFastCache.set(s, {
+      const tk = townKey(s);
+      if (fear === curFear && tk) {
+        lvFastCache.set(tk, {
           day: targetDay, yr: targetYear, lvGeoKey: geoKey, bLen: s.buildings.length, ruinCount: s.ruinCount || 0, bRev,
           stLen: s.streets?.length || 0, placesLen: s.places?.length || 0, wallRad: s.wallRad,
           wallR: s.wallR || 0, extentR: s.extentR || 0, radius: s.radius || 0, wallRev: W.wallRevision || 0,
@@ -28775,8 +28945,9 @@ const GPU_SIM = (() => {
   }
 
   function recordLvFast(s, value) {
-    if (!ready || !s || !value) return;
-    lvFastCache.set(s, {
+    const tk = townKey(s);
+    if (!ready || !tk || !value) return;
+    lvFastCache.set(tk, {
       day: day(), yr: year(), lvGeoKey: lvTownGeoKey(s), bLen: s.buildings?.length || 0, ruinCount: s.ruinCount || 0,
       bRev: townLvBldgRev(s), stLen: s.streets?.length || 0, placesLen: s.places?.length || 0, wallRad: s.wallRad,
       wallR: s.wallR || 0, extentR: s.extentR || 0, radius: s.radius || 0, wallRev: W.wallRevision || 0,
@@ -28785,8 +28956,9 @@ const GPU_SIM = (() => {
   }
 
   function fastLvHit(s) {
-    if (!ready || !s) return null;
-    const rec = lvFastCache.get(s);
+    const tk = townKey(s);
+    if (!ready || !tk) return null;
+    const rec = lvFastCache.get(tk);
     if (!rec) return null;
     if (rec.yr !== year()) return null;
     if (rec.bLen !== (s.buildings?.length || 0) || rec.ruinCount !== (s.ruinCount || 0) || rec.bRev !== townLvBldgRev(s)) return null;
@@ -28813,8 +28985,9 @@ const GPU_SIM = (() => {
     for (let si = 0; si < W.settlements.length; si++) {
       const s = W.settlements[si];
       if (!s || s.siegeBy || s.quarantineUntil > targetDay || !s.streets?.length) continue;
-      const fortified = typeof fortCircuits === 'function' && fortCircuits(s).length;
       const stArr = s.streets;
+      if (stArr.length > FURLONG_GPU_ENGINE.GPU_SSSP_MAX_NODES) continue;
+      const fortified = typeof fortCircuits === 'function' && fortCircuits(s).length;
       let signature = '';
       for (let k = 0; k < stArr.length; k++) {
         const st = stArr[k];

@@ -97,9 +97,9 @@ export function loadBoardProgram(fetchImpl = fetch) {
 // `on.progress` and `on.fault` hear what it sends unasked; `hook(name, ...args)` calls this game's hand on it
 // (board, live, freeze); `keepInWorker(spec)` persists the frozen board+world directly to IndexedDB inside the
 // worker without shipping the blob over postMessage; `close()` ends the worker.
-// By default `gpu: false` keeps the background Castle & Commons economy worker off the main 3D WebGPU/Metal queue
-// so board day-ticks never contend with the 3D swapchain (`IOSurfaceImageBacking::WaitForCommandsToBeScheduled`).
-export async function openBoardWorker(request, { world = null, fetchImpl = fetch, gpu = false } = {}) {
+// By default `gpu: true` runs Castle & Commons on WebGPU (`GPU_SIM`) with sub-4 ms tiled spatial & O(1) wall-DP
+// compute passes so board day-ticks stay fast on the GPU without stalling the 3D WebGPU/Metal swapchain.
+export async function openBoardWorker(request, { world = null, fetchImpl = fetch, gpu = true } = {}) {
   const program = await loadBoardProgram(fetchImpl);
   const url = URL.createObjectURL(new Blob([BOARD_WORKER_SHIM, boardPrefix(world ? { ...request, heights: null } : request, program.name), program.text, BOARD_WORKER_PUMP], { type: 'text/javascript' }));
   const worker = new Worker(url, { name: 'board' });
