@@ -555,10 +555,28 @@ write('ocean.min.html', minifyPage(minJs));
 const assetIndex = Object.fromEntries([...pagesAssets.values()].map((r) => [r.sha256.slice(0, 16), r.bytes]));
 const pagesBootstrap = `<script>window.__WATERWORLD_ASSET_INDEX__=${JSON.stringify(assetIndex)};const siteURL=new URL(location.href);window.oceanOpenedBare=!siteURL.search;if(!siteURL.searchParams.has("boat")){siteURL.searchParams.set("boat","1");history.replaceState(null,"",siteURL);}</script>`;
 fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+const activeDocsAssets = new Set();
 for(const [file,record]of pagesAssets){
   const destination=path.join(root,'docs',record.url);
+  activeDocsAssets.add(destination);
   fs.mkdirSync(path.dirname(destination),{recursive:true});
   fs.writeFileSync(destination,runtimeAssetBytes.get(file));
+}
+// Prune superseded 16-hex content-hashed copies under docs/assets/ so stale builds never accumulate.
+const docsAssetsRoot = path.join(root, 'docs', 'assets');
+if (fs.existsSync(docsAssetsRoot)) {
+  const pruneStale = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        pruneStale(full);
+        if (fs.readdirSync(full).length === 0) fs.rmdirSync(full);
+      } else if (/\.[0-9a-f]{16}\.[^./]+$/.test(entry.name) && !activeDocsAssets.has(full)) {
+        fs.unlinkSync(full);
+      }
+    }
+  };
+  pruneStale(docsAssetsRoot);
 }
 fs.writeFileSync(path.join(root,'docs','assets-manifest.json'),JSON.stringify(Object.fromEntries(pagesAssets),null,2)+'\n');
 fs.writeFileSync(path.join(root,'docs','build-info.json'),JSON.stringify(buildInfo,null,2)+'\n');
