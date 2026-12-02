@@ -62,24 +62,141 @@ const caravanHash = (a, b) => {
 
 export { bridgeSurfaceAt, bridgeDeckYAt };
 
-function segmentNearBridge(ax, az, bx, bz, bridges) {
-  if (!bridges || !bridges.length) return false;
-  const minX = Math.min(ax, bx), maxX = Math.max(ax, bx);
-  const minZ = Math.min(az, bz), maxZ = Math.max(az, bz);
-  for (const b of bridges) {
-    if (!b || b.collapsed) continue;
-    const reach = (b.length || 12) * 0.65 + Math.max(b.ramps?.neg?.run || 0, b.ramps?.pos?.run || 0, 2) + 12;
-    if (b.x >= minX - reach && b.x <= maxX + reach && b.z >= minZ - reach && b.z <= maxZ + reach) return true;
+let nextCacheObjId = 1;
+const CACHE_OBJ_IDS = new WeakMap();
+function cacheObjId(obj) {
+  if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return 0;
+  let id = CACHE_OBJ_IDS.get(obj);
+  if (!id) {
+    id = nextCacheObjId++;
+    CACHE_OBJ_IDS.set(obj, id);
+  }
+  return id;
+}
+
+const BRIDGES_PREP_CACHE = new WeakMap();
+const BRIDGE_CORRIDOR_BASE_EXTRA = 3.0;
+const COARSE_WATER_PROBE_M = 8.0;
+
+function prepareBridges(bridges) {
+  if (!Array.isArray(bridges) || !bridges.length) return null;
+  let prep = BRIDGES_PREP_CACHE.get(bridges);
+  if (prep && prep.len === bridges.length) return prep;
+  const items = [];
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  let nearMinX = Infinity, nearMaxX = -Infinity, nearMinZ = Infinity, nearMaxZ = -Infinity;
+  for (let i = 0; i < bridges.length; i++) {
+    const b = bridges[i];
+    if (!b) continue;
+    const x = b.x || 0, z = b.z || 0;
+    const rawUx = Number.isFinite(b.ux) ? b.ux : 0;
+    const rawUz = Number.isFinite(b.uz) ? b.uz : 0;
+    const uLen = Math.hypot(rawUx, rawUz);
+    const ux = uLen > 1e-6 ? rawUx / uLen : 0;
+    const uz = uLen > 1e-6 ? rawUz / uLen : 1;
+    const length = b.length || 12;
+    const halfLen = length * 0.5;
+    const negRamp = b.ramps?.neg || null;
+    const posRamp = b.ramps?.pos || null;
+    const maxRampRun = Math.max(negRamp?.run || 0, posRamp?.run || 0, 2.0);
+    const maxAlong = halfLen + maxRampRun + 1.8;
+    const isStone = Boolean(b.isStone);
+    const deckTopOff = isStone ? 0.10 : 0.06;
+    const railInset = isStone ? 0.42 : 0.24;
+    const deckHalfW = Math.max(0.85, (b.halfWidth || 1.6) - (isStone ? 0.05 : 0.08));
+    const safeHalfW = Math.max(0.45, (b.halfWidth || 1.6) - railInset);
+    const extX = Math.abs(ux) * maxAlong + Math.abs(uz) * (deckHalfW + BRIDGE_CORRIDOR_BASE_EXTRA);
+    const extZ = Math.abs(uz) * maxAlong + Math.abs(ux) * (deckHalfW + BRIDGE_CORRIDOR_BASE_EXTRA);
+    const nearReach = length * 0.65 + maxRampRun + 12;
+    const collapseReach = Math.max(7, length * 0.48);
+    const rec = {
+      idx: i,
+      b,
+      x,
+      z,
+      ux,
+      uz,
+      halfLen,
+      maxAlong,
+      isStone,
+      deckTopOff,
+      deckHalfW,
+      safeHalfW,
+      hasDeckY: Number.isFinite(b.deckY),
+      deckY: b.deckY,
+      negRamp,
+      posRamp,
+      minX: x - extX,
+      maxX: x + extX,
+      minZ: z - extZ,
+      maxZ: z + extZ,
+      nearReach,
+      collapseReachSq: collapseReach * collapseReach,
+    };
+    items.push(rec);
+    if (rec.minX < minX) minX = rec.minX;
+    if (rec.maxX > maxX) maxX = rec.maxX;
+    if (rec.minZ < minZ) minZ = rec.minZ;
+    if (rec.maxZ > maxZ) maxZ = rec.maxZ;
+    if (x - nearReach < nearMinX) nearMinX = x - nearReach;
+    if (x + nearReach > nearMaxX) nearMaxX = x + nearReach;
+    if (z - nearReach < nearMinZ) nearMinZ = z - nearReach;
+    if (z + nearReach > nearMaxZ) nearMaxZ = z + nearReach;
+  }
+  prep = {
+    id: cacheObjId(bridges),
+    len: bridges.length,
+    items,
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+    nearMinX,
+    nearMaxX,
+    nearMinZ,
+    nearMaxZ,
+  };
+  BRIDGES_PREP_CACHE.set(bridges, prep);
+  return prep;
+}
+
+function bridgesCollapseState(prep) {
+  if (!prep || !prep.items.length) return { sig: '', collapsed: null };
+  let collapsed = null;
+  let sig = '';
+  for (let i = 0; i < prep.items.length; i++) {
+    const pb = prep.items[i];
+    if (pb.b.collapsed) {
+      if (!collapsed) collapsed = [];
+      collapsed.push(pb);
+      sig += sig ? `,${pb.idx}` : `${pb.idx}`;
+    }
+  }
+  return { sig, collapsed };
+}
+
+function segmentNearBridgePrepared(ax, az, bx, bz, prep) {
+  if (!prep || !prep.items.length) return false;
+  const minX = ax < bx ? ax : bx;
+  const maxX = ax > bx ? ax : bx;
+  const minZ = az < bz ? az : bz;
+  const maxZ = az > bz ? az : bz;
+  if (maxX < prep.nearMinX || minX > prep.nearMaxX || maxZ < prep.nearMinZ || minZ > prep.nearMaxZ) return false;
+  const items = prep.items;
+  for (let i = 0; i < items.length; i++) {
+    const pb = items[i];
+    const r = pb.nearReach;
+    if (pb.x >= minX - r && pb.x <= maxX + r && pb.z >= minZ - r && pb.z <= maxZ + r) return true;
   }
   return false;
 }
 
-function pointOnCollapsedBridge(wx, wz, bridges) {
-  if (!bridges || !bridges.length) return false;
-  for (const b of bridges) {
-    if (!b?.collapsed) continue;
-    const reach = Math.max(7, (b.length || 12) * 0.48);
-    if (Math.hypot(wx - b.x, wz - b.z) <= reach) return true;
+function pointOnCollapsedBridgePrepared(wx, wz, collapsed) {
+  if (!collapsed) return false;
+  for (let i = 0; i < collapsed.length; i++) {
+    const pb = collapsed[i];
+    const dx = wx - pb.x, dz = wz - pb.z;
+    if (dx * dx + dz * dz <= pb.collapseReachSq) return true;
   }
   return false;
 }
@@ -91,39 +208,36 @@ function bridgeAxis(b) {
   return len > 1e-6 ? [ux / len, uz / len] : [0, 1];
 }
 
-function evalBridgeDeckAt(b, ux, uz, wx, wz, extraAcross = 0) {
-  const dx = wx - (b.x || 0), dz = wz - (b.z || 0);
-  const halfLen = (b.length || 12) * 0.5;
-  const maxRampRun = Math.max(b.ramps?.neg?.run || 0, b.ramps?.pos?.run || 0, 2.0);
-  const signedAlong = dx * ux + dz * uz;
+function evalPreparedBridgeDeckAt(pb, wx, wz, extraAcross = 0) {
+  const dx = wx - pb.x, dz = wz - pb.z;
+  const signedAlong = dx * pb.ux + dz * pb.uz;
   const along = Math.abs(signedAlong);
-  if (along > halfLen + maxRampRun + 1.8) return null;
-  const signedAcross = -dx * uz + dz * ux;
+  if (along > pb.maxAlong) return null;
+  const signedAcross = -dx * pb.uz + dz * pb.ux;
   const across = Math.abs(signedAcross);
-  const deckTopOff = b.isStone ? 0.10 : 0.06;
-  const railInset = b.isStone ? 0.42 : 0.24;
-  const deckHalfW = Math.max(0.85, (b.halfWidth || 1.6) - (b.isStone ? 0.05 : 0.08));
-  if (across > deckHalfW + extraAcross) return null;
+  if (across > pb.deckHalfW + extraAcross) return null;
   let y = -Infinity;
-  const endRamp = signedAlong >= 0 ? b.ramps?.pos : b.ramps?.neg;
-  const s = along - halfLen;
-  if (along <= halfLen) {
-    y = (!b.isStone && !endRamp && along > halfLen - 1.05) ? (b.deckY - 0.02) : (b.deckY + deckTopOff);
+  const endRamp = signedAlong >= 0 ? pb.posRamp : pb.negRamp;
+  const s = along - pb.halfLen;
+  if (along <= pb.halfLen) {
+    y = (!pb.isStone && !endRamp && along > pb.halfLen - 1.05) ? (pb.deckY - 0.02) : (pb.deckY + pb.deckTopOff);
   }
   if (endRamp && s >= -0.35 && s <= endRamp.run + 0.65) {
     const tRamp = Math.max(0, Math.min(1.06, (s + 0.25) / Math.max(0.5, endRamp.run)));
-    const rampY = b.deckY + deckTopOff - tRamp * endRamp.drop;
+    const rampY = pb.deckY + pb.deckTopOff - tRamp * endRamp.drop;
     if (rampY > y) y = rampY;
   } else if (!endRamp && s > 0 && s <= 1.6) {
-    const sillY = b.deckY + (b.isStone ? 0.10 : -0.02) - 0.26 * (s / 1.6);
+    const sillY = pb.deckY + (pb.isStone ? 0.10 : -0.02) - 0.26 * (s / 1.6);
     if (sillY > y) y = sillY;
   }
   if (!(y > 0.25)) return null;
   return {
     y,
-    bridge: b,
-    halfWidth: Math.max(0.45, (b.halfWidth || 1.6) - railInset),
-    deckHalfWidth: deckHalfW,
+    bridge: pb.b,
+    ux: pb.ux,
+    uz: pb.uz,
+    halfWidth: pb.safeHalfW,
+    deckHalfWidth: pb.deckHalfW,
     signedAlong,
     signedAcross,
     across,
@@ -134,20 +248,24 @@ function evalBridgeDeckAt(b, ux, uz, wx, wz, extraAcross = 0) {
 // Query bridge deck/ramp surface with a widened capture corridor (`extraAcross` m past deckHalfW) so road polylines
 // slightly offset from bridge centerlines snap cleanly onto the bridge planks inside handrails instead of dropping
 // into elevated riverbeds beneath the bridge beams.
-function bridgeCorridorAt(wx, wz, bridges, bridgeAt = null, extraAcross = 2.4) {
-  if (bridges?.length) {
-    let best = null, bestAcross = Infinity;
-    for (let i = 0; i < bridges.length; i++) {
-      const b = bridges[i];
-      if (!b || b.collapsed || !Number.isFinite(b.deckY)) continue;
-      const [ux, uz] = bridgeAxis(b);
-      const hit = evalBridgeDeckAt(b, ux, uz, wx, wz, extraAcross);
-      if (hit && hit.across < bestAcross) {
-        bestAcross = hit.across;
-        best = hit;
+function bridgeCorridorAt(wx, wz, prep, bridgeAt = null, extraAcross = 2.4) {
+  if (prep?.items.length) {
+    const extraPad = extraAcross > BRIDGE_CORRIDOR_BASE_EXTRA ? (extraAcross - BRIDGE_CORRIDOR_BASE_EXTRA) : 0;
+    if (wx >= prep.minX - extraPad && wx <= prep.maxX + extraPad && wz >= prep.minZ - extraPad && wz <= prep.maxZ + extraPad) {
+      let best = null, bestAcross = Infinity;
+      const items = prep.items;
+      for (let i = 0; i < items.length; i++) {
+        const pb = items[i];
+        if (pb.b.collapsed || !pb.hasDeckY) continue;
+        if (wx < pb.minX - extraPad || wx > pb.maxX + extraPad || wz < pb.minZ - extraPad || wz > pb.maxZ + extraPad) continue;
+        const hit = evalPreparedBridgeDeckAt(pb, wx, wz, extraAcross);
+        if (hit && hit.across < bestAcross) {
+          bestAcross = hit.across;
+          best = hit;
+        }
       }
+      if (best) return best;
     }
-    if (best) return best;
   }
   const direct = typeof bridgeAt === 'function' ? bridgeAt(wx, wz) : null;
   if (direct && !direct.bridge?.collapsed && Number.isFinite(direct.y) && direct.y > 0.25) {
@@ -156,7 +274,7 @@ function bridgeCorridorAt(wx, wz, bridges, bridgeAt = null, extraAcross = 2.4) {
       const dx = wx - (direct.bridge.x || 0), dz = wz - (direct.bridge.z || 0);
       const signedAlong = dx * ux + dz * uz;
       const signedAcross = -dx * uz + dz * ux;
-      return { ...direct, signedAlong, signedAcross, across: Math.abs(signedAcross) };
+      return { ...direct, ux, uz, signedAlong, signedAcross, across: Math.abs(signedAcross) };
     }
     return direct;
   }
@@ -167,7 +285,10 @@ function bridgeCorridorAt(wx, wz, bridges, bridgeAt = null, extraAcross = 2.4) {
 function snapBridgePoint(wx, wz, br, marginFromRail = 0.95) {
   const b = br?.bridge;
   if (!b) return [wx, wz, 0];
-  const [ux, uz] = bridgeAxis(b);
+  let ux = br.ux, uz = br.uz;
+  if (!Number.isFinite(ux) || !Number.isFinite(uz)) {
+    [ux, uz] = bridgeAxis(b);
+  }
   const safeAcross = Math.max(0, (br.halfWidth ?? 1.2) - marginFromRail);
   const across = Math.abs(br.signedAcross ?? 0);
   if (across <= safeAcross) return [wx, wz, across];
@@ -187,44 +308,201 @@ function isOffBridgeWet(wx, wz, heightAt, inlandWaterAt) {
   return false;
 }
 
+const POINTS_FP_CACHE = new WeakMap();
+function pointsGeometryHash(points) {
+  const len = points?.length ?? 0;
+  if (len < 4) return null;
+  const p0 = points[0], p1 = points[1], pe0 = points[len - 2], pe1 = points[len - 1];
+  const cached = POINTS_FP_CACHE.get(points);
+  if (cached && cached.len === len && cached.p0 === p0 && cached.p1 === p1 && cached.pe0 === pe0 && cached.pe1 === pe1) {
+    return cached;
+  }
+  let h1 = 2166136261 >>> 0;
+  let h2 = 0x9e3779b9 >>> 0;
+  for (let i = 0; i < len; i++) {
+    const v = points[i] * 1000;
+    const q = (v + (v >= 0 ? 0.5 : -0.5)) | 0;
+    h1 = Math.imul(h1 ^ q, 16777619);
+    h2 = Math.imul(h2 ^ (q + Math.imul(i + 1, 0x27d4eb2d)), 0x85ebca6b);
+  }
+  h1 = (h1 ^ (h1 >>> 16)) >>> 0;
+  h2 = (h2 ^ (h2 >>> 15)) >>> 0;
+  const mid = (len >> 1) & ~1;
+  const rec = { len, p0, p1, pe0, pe1, pm0: points[mid], pm1: points[mid + 1], h1, h2, sig: '' };
+  if (typeof points === 'object') {
+    POINTS_FP_CACHE.set(points, rec);
+  }
+  return rec;
+}
+function pointsGeometryFingerprint(points) {
+  const rec = pointsGeometryHash(points);
+  if (!rec) return '';
+  if (!rec.sig) {
+    rec.sig = `${rec.len}:${rec.h1.toString(36)}:${rec.h2.toString(36)}:${Math.round(rec.p0 * 100)},${Math.round(rec.p1 * 100)},${Math.round(rec.pm0 * 100)},${Math.round(rec.pm1 * 100)},${Math.round(rec.pe0 * 100)},${Math.round(rec.pe1 * 100)}`;
+  }
+  return rec.sig;
+}
+
+const SANITIZED_ROUTE_CACHE = new Map();
+const SANITIZED_ROUTE_CACHE_MAX = 256;
+let nextSanitizedRouteId = 1;
+
+function getSanitizedCaravanRoute(points, origin, bridges, {
+  heightAt = null,
+  inlandWaterAt = null,
+  bridgeAt = null,
+  marginFromRail = 0.95,
+  prep = null,
+  collapseState = null,
+} = {}) {
+  const n = Math.floor((points?.length ?? 0) / 2);
+  if (n < 2) return null;
+  const effPrep = prep !== null ? prep : prepareBridges(bridges);
+  const effCollapse = collapseState !== null ? collapseState : bridgesCollapseState(effPrep);
+  const ptsFp = pointsGeometryFingerprint(points);
+  const ox = origin?.x ?? 0, oz = origin?.z ?? 0;
+  const cacheKey = `${ptsFp}|${Math.round(ox * 100)},${Math.round(oz * 100)}|${Math.round(marginFromRail * 100)}|b${effPrep ? `${effPrep.id}:${effPrep.len}:${effCollapse.sig}` : '0'}|h${cacheObjId(heightAt)}|w${cacheObjId(inlandWaterAt)}|a${cacheObjId(bridgeAt)}`;
+  if (SANITIZED_ROUTE_CACHE.has(cacheKey)) {
+    const hit = SANITIZED_ROUTE_CACHE.get(cacheKey);
+    // Refresh LRU order
+    SANITIZED_ROUTE_CACHE.delete(cacheKey);
+    SANITIZED_ROUTE_CACHE.set(cacheKey, hit);
+    return hit;
+  }
+  const built = buildSanitizedCaravanRoute(points, origin, bridges, {
+    heightAt,
+    inlandWaterAt,
+    bridgeAt,
+    marginFromRail,
+    prep: effPrep,
+    collapseState: effCollapse,
+  });
+  if (SANITIZED_ROUTE_CACHE.size >= SANITIZED_ROUTE_CACHE_MAX) {
+    SANITIZED_ROUTE_CACHE.delete(SANITIZED_ROUTE_CACHE.keys().next().value);
+  }
+  SANITIZED_ROUTE_CACHE.set(cacheKey, built);
+  return built;
+}
+
 // Sanitize a caravan polyline: subdivide finely near bridges and rivers, truncate at collapsed bridges, snap bridge
 // waypoints cleanly onto the bridge centerline inside handrails, insert exact bridge entry/exit boundary samples
 // (preventing 0 <-> deckY ramp sweeping beneath planks), and reject unbridged off-bridge wet/elevated-river runs.
-function buildSanitizedCaravanRoute(points, origin, bridges, { heightAt = null, inlandWaterAt = null, bridgeAt = null, marginFromRail = 0.95 } = {}) {
-  const hasBridges = Boolean(bridges?.length) || typeof bridgeAt === 'function';
+function buildSanitizedCaravanRoute(points, origin, bridges, {
+  heightAt = null,
+  inlandWaterAt = null,
+  bridgeAt = null,
+  marginFromRail = 0.95,
+  prep = null,
+  collapseState = null,
+} = {}) {
+  const effPrep = prep !== null ? prep : prepareBridges(bridges);
+  const effCollapse = collapseState !== null ? collapseState : bridgesCollapseState(effPrep);
+  const collapsedBridges = effCollapse.collapsed;
+  const hasPreparedBridges = Boolean(effPrep?.items.length);
+  const hasCustomBridgeAt = typeof bridgeAt === 'function';
+  const hasBridges = hasPreparedBridges || hasCustomBridgeAt;
   const checkWater = typeof heightAt === 'function' || typeof inlandWaterAt === 'function';
   const n = Math.floor((points?.length ?? 0) / 2);
   if (n < 2) return null;
 
+  // Each raw entry is [wx, wz, knownWet]: knownWet === -1 means evaluate bridge + water; 0/1 means dry/wet away from bridges.
   const raw = [];
+  let prevEndWet = -1;
+  const ox = origin?.x ?? 0, oz = origin?.z ?? 0;
   for (let k = 0; k < n; k++) {
-    const x = origin.x + points[k * 2], z = origin.z + points[k * 2 + 1];
-    if (bridges?.length && pointOnCollapsedBridge(x, z, bridges)) break;
+    const x = ox + points[k * 2], z = oz + points[k * 2 + 1];
+    if (collapsedBridges && pointOnCollapsedBridgePrepared(x, z, collapsedBridges)) break;
     if (raw.length) {
       const p = raw[raw.length - 1];
-      const step = Math.hypot(x - p[0], z - p[1]);
+      const dx = x - p[0], dz = z - p[1];
+      const step = Math.hypot(dx, dz);
       if (step < 0.05) continue;
-      const nearBr = bridges?.length ? segmentNearBridge(p[0], p[1], x, z, bridges) : false;
-      const subStep = nearBr ? 1.5 : (checkWater && step > 4.0 ? 3.5 : 0);
-      if (subStep > 0 && step > subStep * 1.15) {
-        const steps = Math.ceil(step / subStep);
-        let truncated = false;
-        for (let s = 1; s < steps; s++) {
-          const u = s / steps;
-          const ix = p[0] + (x - p[0]) * u;
-          const iz = p[1] + (z - p[1]) * u;
-          if (bridges?.length && pointOnCollapsedBridge(ix, iz, bridges)) { truncated = true; break; }
-          raw.push([ix, iz]);
+      const nearBr = hasPreparedBridges ? segmentNearBridgePrepared(p[0], p[1], x, z, effPrep) : false;
+      if (nearBr) {
+        if (step > 1.5 * 1.15) {
+          const steps = Math.ceil(step / 1.5);
+          let truncated = false;
+          for (let s = 1; s < steps; s++) {
+            const u = s / steps;
+            const ix = p[0] + dx * u;
+            const iz = p[1] + dz * u;
+            if (collapsedBridges && pointOnCollapsedBridgePrepared(ix, iz, collapsedBridges)) { truncated = true; break; }
+            raw.push([ix, iz, -1]);
+          }
+          if (truncated) break;
         }
-        if (truncated) break;
+        prevEndWet = -1;
+        raw.push([x, z, -1]);
+        continue;
+      }
+      if (checkWater) {
+        if (!hasPreparedBridges && hasCustomBridgeAt) {
+          if (step > 4.0) {
+            const steps = Math.ceil(step / 3.5);
+            for (let s = 1; s < steps; s++) {
+              const u = s / steps;
+              raw.push([p[0] + dx * u, p[1] + dz * u, -1]);
+            }
+          }
+          prevEndWet = -1;
+          raw.push([x, z, -1]);
+          continue;
+        }
+        // Away from all bridges: only probe dry countryside coarsely (8 m on long segments, endpoints on <= 10 m segments)
+        // and only finely subdivide (3.5 m) sub-intervals that touch water!
+        const startWet = prevEndWet >= 0 ? prevEndWet : (isOffBridgeWet(p[0], p[1], heightAt, inlandWaterAt) ? 1 : 0);
+        if (p[2] < 0 && !hasBridges) p[2] = startWet;
+        const endWet = isOffBridgeWet(x, z, heightAt, inlandWaterAt) ? 1 : 0;
+        if (step <= 10.0) {
+          if (startWet || endWet) {
+            if (step > 3.5 * 1.15) {
+              const steps = Math.ceil(step / 3.5);
+              for (let s = 1; s < steps; s++) {
+                const u = s / steps;
+                const ix = p[0] + dx * u, iz = p[1] + dz * u;
+                raw.push([ix, iz, isOffBridgeWet(ix, iz, heightAt, inlandWaterAt) ? 1 : 0]);
+              }
+            }
+          }
+        } else {
+          const coarseSteps = Math.ceil(step / COARSE_WATER_PROBE_M);
+          let segX0 = p[0], segZ0 = p[1], segW0 = startWet;
+          for (let c = 1; c <= coarseSteps; c++) {
+            const isLast = c === coarseSteps;
+            const segX1 = isLast ? x : p[0] + dx * (c / coarseSteps);
+            const segZ1 = isLast ? z : p[1] + dz * (c / coarseSteps);
+            const segW1 = isLast ? endWet : (isOffBridgeWet(segX1, segZ1, heightAt, inlandWaterAt) ? 1 : 0);
+            if (segW0 || segW1) {
+              const subLen = step / coarseSteps;
+              if (subLen > 3.5 * 1.15) {
+                const fineSteps = Math.ceil(subLen / 3.5);
+                for (let f = 1; f < fineSteps; f++) {
+                  const fu = f / fineSteps;
+                  const fx = segX0 + (segX1 - segX0) * fu;
+                  const fz = segZ0 + (segZ1 - segZ0) * fu;
+                  raw.push([fx, fz, isOffBridgeWet(fx, fz, heightAt, inlandWaterAt) ? 1 : 0]);
+                }
+              }
+              if (!isLast) raw.push([segX1, segZ1, segW1]);
+            }
+            segX0 = segX1; segZ0 = segZ1; segW0 = segW1;
+          }
+        }
+        prevEndWet = endWet;
+        raw.push([x, z, endWet]);
+        continue;
       }
     }
-    raw.push([x, z]);
+    prevEndWet = -1;
+    raw.push([x, z, -1]);
   }
   if (raw.length < 2) return null;
 
-  const evalPoint = (wx, wz) => {
-    const br = hasBridges ? bridgeCorridorAt(wx, wz, bridges, bridgeAt) : null;
+  const evalPoint = (wx, wz, knownWet = -1) => {
+    if (knownWet >= 0) {
+      return { rx: wx, rz: wz, x: wx, z: wz, deckY: 0, onBridge: false, wet: knownWet === 1, halfWidth: 1.5, across: 0 };
+    }
+    const br = hasBridges ? bridgeCorridorAt(wx, wz, effPrep, bridgeAt) : null;
     if (br && Number.isFinite(br.y) && br.y > 0.25) {
       const [sx, sz, snappedAcross] = snapBridgePoint(wx, wz, br, marginFromRail);
       return { rx: wx, rz: wz, x: sx, z: sz, deckY: br.y, onBridge: true, wet: false, halfWidth: br.halfWidth ?? 1.2, across: snappedAcross };
@@ -236,7 +514,8 @@ function buildSanitizedCaravanRoute(points, origin, bridges, { heightAt = null, 
   // Evaluate points and insert exact (~5 cm) bridge entry/exit transition pairs wherever onBridge flips.
   const evaluated = [];
   for (let i = 0; i < raw.length; i++) {
-    const cur = evalPoint(raw[i][0], raw[i][1]);
+    const r = raw[i];
+    const cur = evalPoint(r[0], r[1], r[2]);
     if (i > 0 && hasBridges) {
       const prev = evaluated[evaluated.length - 1];
       if (prev.onBridge !== cur.onBridge) {
@@ -246,7 +525,7 @@ function buildSanitizedCaravanRoute(points, origin, bridges, { heightAt = null, 
           const mid = 0.5 * (lo + hi);
           const mx = prev.rx + (cur.rx - prev.rx) * mid;
           const mz = prev.rz + (cur.rz - prev.rz) * mid;
-          const ev = evalPoint(mx, mz);
+          const ev = evalPoint(mx, mz, -1);
           if (ev.onBridge === prev.onBridge) { lo = mid; loEv = ev; }
           else { hi = mid; hiEv = ev; }
         }
@@ -290,7 +569,15 @@ function buildSanitizedCaravanRoute(points, origin, bridges, { heightAt = null, 
     pts.push({ x: e.x, z: e.z, along, deckY: e.deckY, onBridge: e.onBridge, halfWidth: e.halfWidth, across: e.across });
   }
   if (pts.length < 2 || along < 1) return null;
-  return { pts, totalLen: along };
+  const packedPts = new Float32Array(pts.length * 4);
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], o = i * 4;
+    packedPts[o] = p.x;
+    packedPts[o + 1] = p.z;
+    packedPts[o + 2] = p.along;
+    packedPts[o + 3] = p.deckY;
+  }
+  return { id: nextSanitizedRouteId++, pts, totalLen: along, packedPts, anchorHeightFn: undefined, anchorSamples: null };
 }
 
 const CARAVAN_FIRST_NAMES = Object.freeze([
@@ -309,7 +596,46 @@ function caravanPersonName(key, salt) {
 }
 
 function caravanKeyHash(keyStr) {
-  return [...String(keyStr ?? 'road')].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) | 0, 7);
+  const s = String(keyStr ?? 'road');
+  let h = 7;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
+  return h;
+}
+
+// Compact 2-point valid route anchors (`count = 2 >= 2` for `TOWNSFOLK_WALK`) for `CARAVAN_POSE_FLAG` walkers
+// whose live poses come 100% from `worldBodies[WB_MOUNT_POSE_BASE + walkerIdx]` in `HERDS_STEP_WGSL`.
+// Cached per `(sanitized, heightAt)` so `caravanPeopleWaySeeds` performs at most 2 ground queries per unique road.
+function getCaravanAnchorSamples(sanitized, heightAt = null, defaultHalfWidth = 0.65) {
+  const hKey = typeof heightAt === 'function' ? heightAt : null;
+  if (sanitized.anchorSamples && sanitized.anchorHeightFn === hKey) {
+    return sanitized.anchorSamples;
+  }
+  const { pts } = sanitized;
+  const p0 = pts[0];
+  let p1 = pts[pts.length - 1];
+  if (pts.length > 2 && Math.hypot(p1.x - p0.x, p1.z - p0.z) < 0.1) {
+    p1 = pts[pts.length >> 1];
+  }
+  const groundFn = hKey || (() => 2.0);
+  const out = new Float32Array(8);
+  const anchors = [p0, p1];
+  for (let i = 0; i < 2; i++) {
+    const p = anchors[i];
+    const gy = groundFn(p.x, p.z);
+    const onDeck = p.deckY > 0.25 && p.deckY >= gy - 0.12;
+    const y = onDeck ? Math.max(gy, p.deckY) : gy;
+    const hw = onDeck
+      ? Math.max(0.28, Math.min(1.8, (p.halfWidth ?? 1.2) - (p.across ?? 0) - 0.18))
+      : defaultHalfWidth;
+    const o = i * 4;
+    out[o] = p.x;
+    out[o + 1] = y;
+    out[o + 2] = p.z;
+    out[o + 3] = packRouteHalfWidthSlope(hw, 0, onDeck);
+  }
+  sanitized.anchorHeightFn = hKey;
+  sanitized.anchorSamples = out;
+  return out;
 }
 
 function resampleCaravanWaySamples(sanitized, { heightAt = null, defaultHalfWidth = 0.65 } = {}) {
@@ -382,24 +708,35 @@ export function caravanHerdSeeds(list, origin, bridges = null, options = null) {
   const heightAt = typeof opts?.heightAt === 'function' ? opts.heightAt : null;
   const inlandWaterAt = typeof opts?.inlandWaterAt === 'function' ? opts.inlandWaterAt : null;
   const bridgeAt = typeof opts?.bridgeAt === 'function' ? opts.bridgeAt : null;
+  const prep = prepareBridges(brList);
+  const collapseState = bridgesCollapseState(prep);
 
-  const routes = [], seeds = [], linkSlots = new Map();
+  const emittedRoutes = [];
+  const routeHeaderByKey = new Map();
+  let routeFloats = 0;
+  const seeds = [], linkSlots = new Map();
   const items = list ?? [];
   for (let ci = 0; ci < items.length; ci++) {
     const c = items[ci];
     const isRider = c?.mode === 'rider' || c?.mounted === true;
     if ((c?.mode !== 'cart' && !isRider) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
-    const sanitized = buildSanitizedCaravanRoute(c.points, origin, brList, {
+    const sanitized = getSanitizedCaravanRoute(c.points, origin, brList, {
       heightAt,
       inlandWaterAt,
       bridgeAt,
       marginFromRail: isRider ? 0.55 : 1.05,
+      prep,
+      collapseState,
     });
     if (!sanitized) continue;
-    const { pts, totalLen } = sanitized;
-    const header = routes.length / 4;
-    routes.push(c.depart, c.arrive, pts.length, totalLen);
-    for (const p of pts) routes.push(p.x, p.z, p.along, p.deckY);
+    const headerKey = `${sanitized.id}|${c.depart}|${c.arrive}`;
+    let header = routeHeaderByKey.get(headerKey);
+    if (header === undefined) {
+      header = routeFloats / 4;
+      routeHeaderByKey.set(headerKey, header);
+      emittedRoutes.push({ depart: c.depart, arrive: c.arrive, sanitized });
+      routeFloats += 4 + sanitized.packedPts.length;
+    }
     const key = caravanKeyHash(c.key ?? 'road');
     const baseLinkKey = `${c.key ?? 'road'}@${ci}`;
     const rawPhase = Number(c.phaseOffset);
@@ -454,7 +791,22 @@ export function caravanHerdSeeds(list, origin, bridges = null, options = null) {
       }
     }
   }
-  return { routes: new Float32Array(routes.length ? routes : [0, 1, 0, 0]), seeds: new Float32Array(seeds), header: HERD_ROUTE_HEADER, linkSlots };
+  const routes = new Float32Array(routeFloats || 4);
+  if (!routeFloats) {
+    routes[1] = 1;
+  } else {
+    let off = 0;
+    for (let i = 0; i < emittedRoutes.length; i++) {
+      const { depart, arrive, sanitized } = emittedRoutes[i];
+      routes[off] = depart;
+      routes[off + 1] = arrive;
+      routes[off + 2] = sanitized.pts.length;
+      routes[off + 3] = sanitized.totalLen;
+      routes.set(sanitized.packedPts, off + 4);
+      off += 4 + sanitized.packedPts.length;
+    }
+  }
+  return { routes, seeds: new Float32Array(seeds), header: HERD_ROUTE_HEADER, linkSlots };
 }
 
 // Build 1:1 GPU street-mount seeds & route slices matching every urban walker in `streets` flagged with
@@ -522,15 +874,19 @@ export function caravanRiderWaySeeds(list, origin, bridges = null, { heightAt = 
       mountSeeds: { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0, walkerIndices: [], caravanLinks: [] },
     };
   }
+  const prep = prepareBridges(bridges);
+  const collapseState = bridgesCollapseState(prep);
   const sampleArr = [], walkerBuf = [], souls = [];
   for (const c of list ?? []) {
     const isRider = c?.mode === 'rider' || c?.mounted === true;
     if (!isRider || !(c.points?.length >= 4)) continue;
-    const sanitized = buildSanitizedCaravanRoute(c.points, origin, bridges, {
+    const sanitized = getSanitizedCaravanRoute(c.points, origin, bridges, {
       heightAt,
       inlandWaterAt,
       bridgeAt,
       marginFromRail: 0.55,
+      prep,
+      collapseState,
     });
     if (!sanitized) continue;
     const resampled = resampleCaravanWaySamples(sanitized, { heightAt, defaultHalfWidth: 0.65 });
@@ -590,6 +946,9 @@ export function caravanRiderWaySeeds(list, origin, bridges = null, { heightAt = 
 //   - Every mounted road courier/envoy/lord (`mode === 'rider' || mounted === true`) gets their seated rider
 //     (`STREET_MOUNT_FLAG | CARAVAN_POSE_FLAG`, `CLIP_RIDE`), locked 1:1 to their single horse in `caravanHerdSeeds`
 //     (zero duplicate horses!).
+// Because every emitted walker carries `CARAVAN_POSE_FLAG` and is 100% GPU-posed by `worldBodies[WB_MOUNT_POSE_BASE + walkerIdx]`,
+// we share cached sanitized routes with `caravanHerdSeeds` and emit compact 2-point start/end anchor samples (`count = 2 >= 2`)
+// per unique road instead of running dense 1.25 m ground-height sweeps.
 // Merge into `port.streets` with `mergeStreetPeople(port.streetsTown, caravanPeople)` before `townsfolk.refresh(port)`.
 export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt = null, inlandWaterAt = null, bridgeAt = null, indigenous = false } = {}) {
   if (indigenous) {
@@ -603,45 +962,47 @@ export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt =
       caravanLinkKeys: [],
     };
   }
-  const sampleArr = [], walkerBuf = [], souls = [], caravanLinkKeys = [];
+  const prep = prepareBridges(bridges);
+  const collapseState = bridgesCollapseState(prep);
+  const sampleChunks = [];
+  const sampleFirstByRoute = new Map();
+  let totalSampleFloats = 0;
+  const walkerRecs = [];
+  const souls = [], caravanLinkKeys = [];
   let drivers = 0, riders = 0;
   const items = list ?? [];
   for (let ci = 0; ci < items.length; ci++) {
     const c = items[ci];
     const isRider = c?.mode === 'rider' || c?.mounted === true;
     if ((c?.mode !== 'cart' && !isRider) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
-    const sanitized = buildSanitizedCaravanRoute(c.points, origin, bridges, {
+    const sanitized = getSanitizedCaravanRoute(c.points, origin, bridges, {
       heightAt,
       inlandWaterAt,
       bridgeAt,
       marginFromRail: isRider ? 0.55 : 1.05,
+      prep,
+      collapseState,
     });
     if (!sanitized) continue;
-    const resampled = resampleCaravanWaySamples(sanitized, { heightAt, defaultHalfWidth: 0.65 });
-    if (!resampled || resampled.count < 2) continue;
-    const first = sampleArr.length / 4;
-    for (let i = 0; i < resampled.samples.length; i++) sampleArr.push(resampled.samples[i]);
-
+    let first = sampleFirstByRoute.get(sanitized.id);
+    if (first === undefined) {
+      first = totalSampleFloats / 4;
+      const anchors = getCaravanAnchorSamples(sanitized, heightAt, 0.65);
+      sampleFirstByRoute.set(sanitized.id, first);
+      sampleChunks.push(anchors);
+      totalSampleFloats += anchors.length;
+    }
+    const routeLenM = Math.max(ROUTE_STEP_M, sanitized.totalLen);
     const key = caravanKeyHash(c.key ?? 'road');
     const baseLinkKey = `${c.key ?? 'road'}@${ci}`;
+    const rawPhaseOffset = Number(c.phaseOffset);
     const pushWalker = ({ speed, mounted, lookSalt, age, sex, linkKey, soul }) => {
-      const one = new ArrayBuffer(WALKER_WORDS * 4);
-      const wf = new Float32Array(one), wu = new Uint32Array(one);
-      wu[0] = first;
-      wu[1] = resampled.count;
-      wf[2] = (((Number(c.phaseOffset) || caravanHash(key, lookSalt + 3)) % 1) + 1) % 1;
-      wf[3] = speed;
-      wf[4] = 0;
-      wf[5] = 0;
-      wf[6] = 0;
-      wf[7] = 0;
-      wf[8] = resampled.lengthM;
-      wf[9] = 0; // Always abroad whenever the GPU caravan vehicle/mount is active on the road
-      wu[10] = Math.floor(caravanHash(key, lookSalt + 19) * 0xffff);
+      const phase = (((rawPhaseOffset || caravanHash(key, lookSalt + 3)) % 1) + 1) % 1;
+      const look = Math.floor(caravanHash(key, lookSalt + 19) * 0xffff);
       const sexBit = sex === 'f' ? 1 : 0;
       const ageByte = Math.max(16, Math.min(72, Math.round(age))) & 0xff;
-      wu[11] = sexBit | 2 | 4 | CARAVAN_POSE_FLAG | (mounted ? STREET_MOUNT_FLAG : 0) | (ageByte << 8);
-      walkerBuf.push(wu);
+      const flags = sexBit | 2 | 4 | CARAVAN_POSE_FLAG | (mounted ? STREET_MOUNT_FLAG : 0) | (ageByte << 8);
+      walkerRecs.push({ first, count: 2, phase, speed, lengthM: routeLenM, look, flags });
       souls.push({ ...soul, caravanLinkKey: linkKey, caravanKey: c.key ?? null });
       caravanLinkKeys.push(linkKey);
     };
@@ -744,17 +1105,96 @@ export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt =
     }
   }
 
-  const walkerWords = new Uint32Array(walkerBuf.length * WALKER_WORDS);
-  walkerBuf.forEach((wu, idx) => walkerWords.set(wu, idx * WALKER_WORDS));
+  const samples = new Float32Array(totalSampleFloats);
+  let sOff = 0;
+  for (let i = 0; i < sampleChunks.length; i++) {
+    samples.set(sampleChunks[i], sOff);
+    sOff += sampleChunks[i].length;
+  }
+  const people = walkerRecs.length;
+  const walkerBuf = new ArrayBuffer(people * WALKER_WORDS * 4);
+  const wf = new Float32Array(walkerBuf);
+  const wu = new Uint32Array(walkerBuf);
+  for (let i = 0; i < people; i++) {
+    const r = walkerRecs[i];
+    const at = i * WALKER_WORDS;
+    wu[at] = r.first;
+    wu[at + 1] = r.count;
+    wf[at + 2] = r.phase;
+    wf[at + 3] = r.speed;
+    wf[at + 4] = 0;
+    wf[at + 5] = 0;
+    wf[at + 6] = 0;
+    wf[at + 7] = 0;
+    wf[at + 8] = r.lengthM;
+    wf[at + 9] = 0; // Always abroad whenever the GPU caravan vehicle/mount is active on the road
+    wu[at + 10] = r.look;
+    wu[at + 11] = r.flags;
+  }
   return {
-    samples: new Float32Array(sampleArr),
-    walkers: new Float32Array(walkerWords.buffer),
-    people: walkerBuf.length,
+    samples,
+    walkers: wf,
+    people,
     drivers,
     riders,
     souls,
     caravanLinkKeys,
   };
+}
+
+// Compact fingerprint of road-relevant caravan inputs (`cart` + `rider` entries, origin, world offset,
+// indigenous flag, and live bridge-collapse state) so `tendCaravans` skips redundant `herds.setCaravans`,
+// `caravanPeopleWaySeeds`, and `applyPortStreets` rebuilds whenever the road roster did not change.
+export function roadCaravanFingerprint(list, origin, bridges = null, { indigenous = false, offsetX = 0, offsetZ = 0 } = {}) {
+  const prep = prepareBridges(bridges);
+  const collapse = bridgesCollapseState(prep);
+  const ox = origin?.x ?? 0, oz = origin?.z ?? 0;
+  let h1 = 2166136261 >>> 0;
+  let h2 = 0x9e3779b9 >>> 0;
+  const mixInt = (v) => {
+    const q = v | 0;
+    h1 = Math.imul(h1 ^ q, 16777619);
+    h2 = Math.imul(h2 ^ (q + 0x27d4eb2d), 0x85ebca6b);
+  };
+  const mixNum = (v) => {
+    const n = Number(v);
+    mixInt(Number.isFinite(n) ? Math.round(n * 1000) : -0x7fffffff);
+  };
+  const mixStr = (s) => {
+    const str = String(s ?? '');
+    mixInt(str.length);
+    for (let k = 0; k < str.length; k++) mixInt(str.charCodeAt(k));
+  };
+  const items = list ?? [];
+  let roadCount = 0;
+  for (let i = 0; i < items.length; i++) {
+    const c = items[i];
+    const isRider = c?.mode === 'rider' || c?.mounted === true;
+    if ((c?.mode !== 'cart' && !isRider) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
+    roadCount++;
+    mixStr(c.key ?? i);
+    mixInt(isRider ? 1 : 0);
+    mixStr(c.good ?? '');
+    mixInt(c.drove === true ? 1 : (c.drove === false ? 0 : 2));
+    mixNum(c.qty ?? 0);
+    mixInt(c.carts | 0);
+    mixInt(c.riders | 0);
+    mixNum(c.depart);
+    mixNum(c.arrive);
+    mixNum(c.phaseOffset ?? -999);
+    mixStr(c.person?.id ?? c.id ?? '');
+    mixStr(c.sex ?? '');
+    mixNum(c.age ?? -1);
+    const gh = pointsGeometryHash(c.points);
+    if (gh) {
+      mixInt(gh.len);
+      mixInt(gh.h1);
+      mixInt(gh.h2);
+    }
+  }
+  h1 = (h1 ^ (h1 >>> 16)) >>> 0;
+  h2 = (h2 ^ (h2 >>> 15)) >>> 0;
+  return `${Math.round(ox * 100)},${Math.round(oz * 100)}|${Math.round((offsetX || 0) * 100)},${Math.round((offsetZ || 0) * 100)}|${indigenous ? 1 : 0}|${prep ? `${prep.id}:${prep.len}:${collapse.sig}` : '0'}|${roadCount}:${h1.toString(36)}:${h2.toString(36)}`;
 }
 
 // Merge `extra` walkers (e.g. `caravanPeopleWaySeeds`) cleanly into a `streets` object without mutating inputs.

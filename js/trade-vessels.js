@@ -289,31 +289,43 @@ const tvAvoidScratch = {
   targetSpeedCap: Infinity,
   passingUrgency: 0,
   speedMul: 1.0,
+  brakeMul: 1.0,
+  boostMul: 1.0,
   bestThreatUrgency: 0,
   bestThreatTurn: 0,
 };
 
 function tvApplyRiverPeerAvoid(other, routeId, aiX, aiZ, worldOffsetX, worldOffsetZ, tx, tz, length, localHalfWidth, minFollowM, stopDistM, acc) {
-  if (!other || other.id === routeId) return;
+  if (!other || other.id === routeId || other.damage?.sunk) return;
   const oxOther = (other.x ?? 0) - worldOffsetX;
   const ozOther = (other.z ?? 0) - worldOffsetZ;
   const dxO = oxOther - aiX, dzO = ozOther - aiZ;
   const sepSq = dxO * dxO + dzO * dzO;
-  if (sepSq > 48 * 48 || sepSq < 1e-6) return;
+  if (sepSq > 56 * 56) return;
+  const obx = Math.sin(other.yaw ?? 0), obz = -Math.cos(other.yaw ?? 0);
+  const sameHeading = tx * obx + tz * obz;
+  // Deterministic tie-breaker if two barges ever coincide (`sepSq < 1e-4`): leader pulls ahead, follower holds.
+  if (sepSq < 1e-4) {
+    if (String(routeId ?? '') > String(other.id ?? '')) acc.brakeMul = 0.0;
+    else acc.boostMul = Math.max(acc.boostMul, 1.25);
+    return;
+  }
   const sep = Math.sqrt(sepSq);
   const fwd = dxO * tx + dzO * tz;
   const lat = Math.abs(-dxO * tz + dzO * tx);
   if (lat > Math.max(7.5, localHalfWidth * 1.15)) return;
-  const obx = Math.sin(other.yaw ?? 0), obz = -Math.cos(other.yaw ?? 0);
-  const sameHeading = tx * obx + tz * obz;
   if (sameHeading > 0.35) {
-    if (fwd > 0.5 && sep < stopDistM + 20.0) {
-      acc.speedMul = Math.min(acc.speedMul, sep <= stopDistM ? 0.0 : Math.max(0.0, (sep - stopDistM) / 20.0));
-    } else if (fwd < -1.5 && sep < minFollowM * 0.85) {
-      acc.speedMul = Math.max(acc.speedMul, 1.18);
+    if (fwd > 0.05 && sep < stopDistM + 22.0) {
+      const m = sep <= stopDistM ? 0.0 : Math.max(0.0, (sep - stopDistM) / 22.0);
+      if (m < acc.brakeMul) acc.brakeMul = m;
+    } else if (Math.abs(fwd) <= 0.05 && sep < stopDistM) {
+      if (String(routeId ?? '') > String(other.id ?? '')) acc.brakeMul = 0.0;
+      else acc.boostMul = Math.max(acc.boostMul, 1.22);
+    } else if (fwd < -0.05 && sep < minFollowM) {
+      acc.boostMul = Math.max(acc.boostMul, 1.18);
     }
   } else if (fwd > -length) {
-    acc.passingUrgency = Math.max(acc.passingUrgency, 1 - sep / 48);
+    acc.passingUrgency = Math.max(acc.passingUrgency, 1 - sep / 56);
   }
 }
 
@@ -4137,7 +4149,7 @@ export function buildTradeVesselRoutes(
   }
 
   const coveredRiverSubIndices = new Set();
-  const coveredRiverComps = new Map(); // compIdx -> count of board river boats on this component
+  const coveredRiverComps = new Map(); // compKey -> count of board river boats on this component/channel
 
   for (const c of snapshot?.list ?? []) {
     if (routes.length >= MAX_TRADE_VESSELS) break;
@@ -4169,13 +4181,16 @@ export function buildTradeVesselRoutes(
     }
     if (!poly) continue;
     let phaseOffset = Number.isFinite(c.phaseOffset) ? c.phaseOffset : (hashU32(stableKeyHash, 53) % 1000) / 1000;
+    let convoyGroup = null;
+    let convoySlot = -1;
     if (isRiver) {
       if (poly.subIndices) for (const si of poly.subIndices) coveredRiverSubIndices.add(si);
-      if (Number.isInteger(poly.compIdx)) {
-        const slotOnComp = coveredRiverComps.get(poly.compIdx) ?? 0;
-        coveredRiverComps.set(poly.compIdx, slotOnComp + 1);
-        phaseOffset = (phaseOffset + slotOnComp * 0.381966) % 1.0;
-      }
+      convoyGroup = Number.isInteger(poly.compIdx)
+        ? `comp:${poly.compIdx}`
+        : `poly:${Math.round(poly.pts[0].x / 25)},${Math.round(poly.pts[0].z / 25)}:${Math.round(poly.pts[poly.pts.length - 1].x / 25)},${Math.round(poly.pts[poly.pts.length - 1].z / 25)}`;
+      convoySlot = coveredRiverComps.get(convoyGroup) ?? 0;
+      coveredRiverComps.set(convoyGroup, convoySlot + 1);
+      phaseOffset = (phaseOffset + convoySlot * 0.381966) % 1.0;
     }
     routes.push({
       id: `caravan:${c.key ?? c.index}`, caravanKey: c.key ?? null, mode: c.mode, phase: 'caravan',
@@ -4194,6 +4209,8 @@ export function buildTradeVesselRoutes(
       oarsmen: Number.isFinite(c.oarsmen) ? c.oarsmen : 0,
       pts: poly.pts, totalLen: poly.totalLen,
       phaseOffset,
+      convoyGroup,
+      convoySlot,
     });
   }
 
@@ -4221,11 +4238,12 @@ export function buildTradeVesselRoutes(
       ? rb.phaseOffset
       : ((hashU32((rb.id ?? ri) + 3, 61) % 1000) / 1000);
     if (poly.subIndices) for (const si of poly.subIndices) coveredRiverSubIndices.add(si);
-    if (Number.isInteger(poly.compIdx)) {
-      const slotOnComp = coveredRiverComps.get(poly.compIdx) ?? 0;
-      coveredRiverComps.set(poly.compIdx, slotOnComp + 1);
-      phaseOffset = (phaseOffset + slotOnComp * 0.381966) % 1.0;
-    }
+    const convoyGroup = Number.isInteger(poly.compIdx)
+      ? `comp:${poly.compIdx}`
+      : `poly:${Math.round(poly.pts[0].x / 25)},${Math.round(poly.pts[0].z / 25)}:${Math.round(poly.pts[poly.pts.length - 1].x / 25)},${Math.round(poly.pts[poly.pts.length - 1].z / 25)}`;
+    const convoySlot = coveredRiverComps.get(convoyGroup) ?? 0;
+    coveredRiverComps.set(convoyGroup, convoySlot + 1);
+    phaseOffset = (phaseOffset + convoySlot * 0.381966) % 1.0;
     const rbCargo = rb.cargo && typeof rb.cargo === 'object'
       ? { ...rb.cargo }
       : (rb.good ? { [rb.good]: rb.qty || 2 } : {});
@@ -4254,7 +4272,16 @@ export function buildTradeVesselRoutes(
       pts: poly.pts,
       totalLen: poly.totalLen,
       phaseOffset,
+      convoyGroup,
+      convoySlot,
     });
+  }
+  // Stamp per-component river convoy counts so `sampleTradeVesselState` spaces same-reach barges smoothly in single file.
+  for (let i = 0; i < routes.length; i++) {
+    const r = routes[i];
+    if (r.mode === 'river' && r.convoyGroup != null) {
+      r.convoyCount = coveredRiverComps.get(r.convoyGroup) ?? 1;
+    }
   }
   // The board's boats go only where a barge has water (RIVER_BARGE_MIN_HALF_WIDTH); one that finds no way here is
   // stopped by a bridge too low for her, or the model and the drawn rivers disagree.
@@ -4315,9 +4342,39 @@ export function sampleTradeVesselState(route, boardDay, daysPerSecond, elapsedSe
     signedDist = (route.phaseOffset * L + minSpeed * elapsedSec);
   } else if (route.phase === 'caravan') {
     const rawShare = (boardDay - route.depart) / days;
-    const share = (rawShare >= 0 && rawShare <= 1) ? rawShare : ((route.phaseOffset || 0) * 1.65);
+    const inWindow = rawShare >= 0 && rawShare <= 1;
+    const po = Number.isFinite(route.phaseOffset) ? (((route.phaseOffset % 1) + 1) % 1) : 0;
     const vFloor = calSpeed < minSpeed ? Math.max(0, minSpeed - calSpeed) : 0;
-    signedDist = share * L + vFloor * elapsedSec;
+    if (route.mode === 'river') {
+      // Preserve per-barge longitudinal convoy stagger even when rawShare is in [0, 1] so same-route
+      // same-day barges cruise cleanly in spaced single file instead of stacking at identical signedDist.
+      const hullLen = (ARCHETYPE_SPECS[route.archetype]?.length ?? 13.0) * (route.scale || 1);
+      const margin = Math.min(3.0, L * 0.05);
+      const spanSafe = Math.max(1, L - margin * 2);
+      const baseFrac = inWindow ? rawShare : 0;
+      let baseDist;
+      if (Number.isInteger(route.convoySlot) && route.convoySlot >= 0) {
+        const minGapM = Math.max(32.0, hullLen * 2.2);
+        const count = Math.max(1, route.convoyCount || (route.convoySlot + 1));
+        const slotStepM = (count * minGapM <= spanSafe)
+          ? Math.max(minGapM, Math.min(96.0, spanSafe / count))
+          : (spanSafe / count);
+        const offsetM = route.convoySlot * slotStepM;
+        const folded = (((baseFrac * spanSafe + offsetM) % spanSafe) + spanSafe) % spanSafe;
+        baseDist = L > 6 ? (margin + folded) : Math.max(0, Math.min(L, baseFrac * L));
+      } else {
+        const share = inWindow
+          ? (po > 0 ? ((rawShare + po) % 1) : rawShare)
+          : (po * 1.65);
+        baseDist = L > 6 ? (margin + (((share % 1) + 1) % 1) * spanSafe) : (share * L);
+      }
+      signedDist = baseDist + vFloor * elapsedSec;
+    } else {
+      const share = inWindow
+        ? (po > 0 ? ((rawShare + po) % 1) : rawShare)
+        : (po * 1.65);
+      signedDist = share * L + vFloor * elapsedSec;
+    }
   } else {
     const share = Math.max(0, Math.min(1, (boardDay - route.depart) / days));
     const baseDist = (route.phase === 'out' ? 1 - share : share) * L;
@@ -4593,11 +4650,18 @@ export function createVesselAutopilotState(route, archIndex, seedState, simTime 
     }
   } else if (route.phase === 'caravan') {
     state = 'caravan';
-    dirSign = 1;
+    const lenSafe = Math.max(1, route.totalLen || 1);
+    const span = lenSafe * 2;
+    const rawD = (((seedState?.dist ?? 0) % span) + span) % span;
+    dirSign = rawD <= lenSafe ? 1 : -1;
+    const d = dirSign > 0 ? rawD : span - rawD;
     if (pts && pts.length >= 2) {
-      for (let i = 1; i < pts.length; i++) {
-        wpIndex = i;
-        if (pts[i].acc >= (seedState?.dist ?? 0)) break;
+      if (dirSign > 0) {
+        wpIndex = 1;
+        for (let i = 1; i < pts.length; i++) { wpIndex = i; if (pts[i].acc >= d) break; }
+      } else {
+        wpIndex = pts.length - 2;
+        for (let i = pts.length - 2; i >= 0; i--) { wpIndex = i; if (pts[i].acc <= d) break; }
       }
     }
   } else if (route.phase === 'shuttle') {
@@ -5098,10 +5162,11 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
 
       // Longitudinal river-channel spacing & speed modulation so barges on the same leg never drive through each other
       tvAvoidScratch.passingUrgency = 0;
-      tvAvoidScratch.speedMul = 1.0;
+      tvAvoidScratch.brakeMul = 1.0;
+      tvAvoidScratch.boostMul = 1.0;
       if (usePeerGrid || hasAvoidList) {
-        const minFollowM = Math.max(19.0, length * 1.48);
-        const stopDistM = Math.max(16.0, minFollowM * 0.85);
+        const minFollowM = Math.max(28.0, length * 2.15);
+        const stopDistM = Math.max(25.0, minFollowM * 0.90);
         if (usePeerGrid) {
           const invCell = 1 / peerGrid.cell;
           const bcx = Math.floor((ai.x + worldOffsetX) * invCell) | 0;
@@ -5123,7 +5188,7 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
         }
       }
       const passingUrgency = tvAvoidScratch.passingUrgency;
-      const speedMul = tvAvoidScratch.speedMul;
+      const speedMul = tvAvoidScratch.brakeMul < 1.0 ? tvAvoidScratch.brakeMul : tvAvoidScratch.boostMul;
 
       const desiredGroundSpeed = targetGroundSpeed * speedMul;
       ai.speed += (desiredGroundSpeed - ai.speed) * (1 - Math.exp(-h * 2.4));
@@ -8448,6 +8513,15 @@ export async function createTradeVessels({
       worldOffsetX,
       worldOffsetZ,
     );
+    const minSepToTaken = (x, z) => {
+      let best = Infinity;
+      for (let i = 0; i < takenSpawns.length; i++) {
+        const o = takenSpawns[i];
+        const d = Math.hypot(x - o.x, z - o.z);
+        if (d < best) best = d;
+      }
+      return best;
+    };
     const isSpawnClear = (x, z, len, isRiver) => {
       if (!isRiver && spawnWfGrid && spawnWfGrid.count > 0) {
         if (queryWaterfrontObstacle(spawnWfGrid, x, z, Math.max(4.5, len * 0.28), tvWaterfrontScratch).hit) {
@@ -8457,7 +8531,7 @@ export async function createTradeVessels({
       for (let i = 0; i < takenSpawns.length; i++) {
         const o = takenSpawns[i];
         const minSep = isRiver
-          ? Math.max(20, (len + o.length) * 1.1)
+          ? Math.max(26, (len + o.length) * 1.15)
           : Math.max(40, (len + o.length) * 1.15);
         if (Math.hypot(x - o.x, z - o.z) < minSep) return false;
       }
@@ -8547,23 +8621,56 @@ export async function createTradeVessels({
         }
         // 2. Route-following ship: stagger along the route polyline until clear of all existing ships.
         if (!resolved && Array.isArray(route.pts) && route.pts.length >= 2 && route.totalLen > 20) {
-          const baseDist = Number.isFinite(fresh.lastState?.dist) ? fresh.lastState.dist : 0;
-          const stepM = isRiver ? Math.max(24, len * 1.45) : Math.max(52, len * 2.4);
-          const maxTries = Math.min(18, Math.ceil(route.totalLen / stepM) + 2);
+          const totalLen = route.totalLen;
+          const margin = isRiver ? Math.min(3.0, totalLen * 0.05) : 0;
+          const spanSafe = Math.max(1, totalLen - margin * 2);
+          const rawBaseDist = Number.isFinite(fresh.lastState?.dist) ? fresh.lastState.dist : 0;
+          const baseDist = Math.max(margin, Math.min(totalLen - margin, ((rawBaseDist % totalLen) + totalLen) % totalLen));
+          const stepM = isRiver ? Math.max(32, len * 2.3) : Math.max(52, len * 2.4);
+          const maxTries = isRiver
+            ? Math.max(24, Math.ceil(spanSafe / stepM) + 2)
+            : Math.min(18, Math.ceil(totalLen / stepM) + 2);
+          let bestFallback = null;
+          let bestFallbackSep = -1;
           for (let k = 1; k <= maxTries && !resolved; k++) {
             for (const dir of [-1, 1]) {
-              const candDist = Math.max(0, Math.min(route.totalLen, baseDist + dir * k * stepM));
+              const candDist = isRiver
+                ? (margin + ((((baseDist - margin) + dir * k * stepM) % spanSafe) + spanSafe) % spanSafe)
+                : Math.max(0, Math.min(totalLen, baseDist + dir * k * stepM));
               const sCand = sampleTradeVesselState(route, boardDay, daysPerSecond, 0, candDist);
               if (isSpawnClear(sCand.x, sCand.z, len, isRiver)) {
                 fresh.ai.x = sCand.x;
                 fresh.ai.y = sCand.y;
                 fresh.ai.z = sCand.z;
                 fresh.ai.yaw = sCand.yaw;
+                if (isRiver) {
+                  fresh.ai.routeS = candDist;
+                  fresh.ai.dirSign = 1;
+                }
                 fresh.lastState = sCand;
                 resolved = true;
                 break;
               }
+              if (isRiver) {
+                const sep = minSepToTaken(sCand.x, sCand.z);
+                if (sep > bestFallbackSep) {
+                  bestFallbackSep = sep;
+                  bestFallback = { sCand, candDist };
+                }
+              }
             }
+          }
+          // Even on a heavily saturated short reach, pick the maximally-separated slot instead of stacking at 0.00 m.
+          if (!resolved && isRiver && bestFallback && bestFallbackSep > minSepToTaken(fresh.ai.x, fresh.ai.z)) {
+            const { sCand, candDist } = bestFallback;
+            fresh.ai.x = sCand.x;
+            fresh.ai.y = sCand.y;
+            fresh.ai.z = sCand.z;
+            fresh.ai.yaw = sCand.yaw;
+            fresh.ai.routeS = candDist;
+            fresh.ai.dirSign = 1;
+            fresh.lastState = sCand;
+            resolved = true;
           }
         }
         // 3. Fallback: radial deep-water offset clear of every other ship and waterfront masonry.

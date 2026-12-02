@@ -10,6 +10,7 @@ import {
   createTradeVessels,
   createVesselAutopilotState,
   queryWaterfrontObstacle,
+  sampleTradeVesselState,
   stepTradeVesselAutopilot,
   tradeVesselSeparationAsks,
 } from '../js/trade-vessels.js';
@@ -419,4 +420,87 @@ test('createTradeVessels syncs live boat.vx/vz/speed every step for CPA and init
   assert.ok(loc202.speed >= 0.8, `displaced waiting_berth ship spawns underway with real headway (speed=${loc202.speed.toFixed(2)})`);
   assert.ok(loc202.sailSet >= 0.20, `displaced waiting_berth ship spawns with working canvas (sailSet=${loc202.sailSet.toFixed(2)})`);
   assert.ok(Math.hypot(loc202.x, loc202.z + 20) >= 40, 'displaced ship clears player hull at spawn');
+});
+
+test('same-route same-day phase:"caravan" river barges preserve convoy stagger, never stack at 0.00 m, and maintain >= 25 m separation', async (t) => {
+  // 1. Long river reach with 10 same-route, same-day (`rawShare` in [0, 1]) cargo barges.
+  const riverReaches = [{
+    seaConnected: true,
+    stations: Array.from({ length: 120 }, (_, i) => ({
+      wx: i * 10, wz: 0, hw: 14, wy: 0.5, depth: 2.4, vx: 0.6, vz: 0,
+    })),
+  }];
+  const sharedPoints = [20, 0, 300, 0, 600, 0, 900, 0, 1140, 0];
+  const caravanList = Array.from({ length: 10 }, (_, k) => ({
+    key: `cargo:5:${758 + k}`,
+    mode: 'river',
+    good: 'grain',
+    qty: 6,
+    depart: 356,
+    arrive: 362,
+    phaseOffset: 0.25, // identical input phaseOffset + identical depart/arrive (worst-case stacking trigger!)
+    points: sharedPoints,
+  }));
+
+  // sampleTradeVesselState at boardDay = 359 (rawShare = 0.5 inside [0, 1]) MUST preserve longitudinal convoy stagger!
+  const routes = buildTradeVesselRoutes({ day: 359, list: caravanList }, { x: 0, z: 0 }, { riverReaches, bridges: [] });
+  assert.equal(routes.length, 10, 'all 10 same-route river cargo caravans routed');
+  const sampled = routes.map((r) => sampleTradeVesselState(r, 359, 0, 0));
+  for (let i = 0; i < sampled.length; i++) {
+    for (let j = i + 1; j < sampled.length; j++) {
+      const d = Math.hypot(sampled[i].x - sampled[j].x, sampled[i].z - sampled[j].z);
+      assert.ok(d >= 25, `sampled convoy pair (${routes[i].id}, ${routes[j].id}) maintains >= 25 m separation (got ${d.toFixed(2)} m)`);
+    }
+  }
+
+  // 2. Live createTradeVessels + setTraffic + 40 underway autopilot steps: zero 0.00 m stacks and >= 25 m separation!
+  const env = createMockTradeEnv();
+  const tv = await createTradeVessels({
+    device: env.mockDevice,
+    shader: async () => ({}),
+    computePipe: async () => ({ getBindGroupLayout: () => ({}) }),
+    resources: env.mockResources,
+    fetchAsset: env.fetchAsset,
+  });
+  t.after(() => tv.destroy());
+
+  tv.setTraffic({ day: 359, list: caravanList }, { x: 0, z: 0 }, riverReaches, [], { bridges: [] });
+  const checkSeparation = (label) => {
+    const boats = tv.getTargetVessels().filter((b) => b.archetype === 4);
+    assert.equal(boats.length, 10);
+    for (let i = 0; i < boats.length; i++) {
+      for (let j = i + 1; j < boats.length; j++) {
+        const d = Math.hypot(boats[i].x - boats[j].x, boats[i].z - boats[j].z);
+        assert.ok(d >= 25, `${label}: river barges (${boats[i].id}, ${boats[j].id}) must stay >= 25 m apart (got ${d.toFixed(2)} m)`);
+      }
+    }
+  };
+  checkSeparation('spawn');
+  for (let s = 1; s <= 40; s++) {
+    tv.stepSimulation(0.25, s * 0.25, { windVec: [8, 0], storm: false }, null);
+  }
+  checkSeparation('underway 10 s');
+
+  // 3. Even if two same-reach barges are forcibly initialized at exact d = 0.00 m, stepTradeVesselAutopilot's
+  // deterministic river headway tie-breaker separates them cleanly into single file >= 25 m apart.
+  const pts = [
+    { x: 0, y: 1, z: 0, hw: 10, depth: 2.2, vx: 0.5, vz: 0, acc: 0 },
+    { x: 400, y: 1, z: 0, hw: 10, depth: 2.2, vx: 0.5, vz: 0, acc: 400 },
+  ];
+  const rA = { id: 'caravan:cargo:8:601', mode: 'river', phase: 'caravan', archetype: 4, scale: 1, pts, totalLen: 400, phaseOffset: 0 };
+  const rB = { id: 'caravan:cargo:8:602', mode: 'river', phase: 'caravan', archetype: 4, scale: 1, pts, totalLen: 400, phaseOffset: 0 };
+  const aiA = createVesselAutopilotState(rA, 4, { x: 40, y: 1, z: 0, yaw: Math.PI * 0.5, speed: 1.4, motion: 1, dist: 40 }, 0);
+  const aiB = createVesselAutopilotState(rB, 4, { x: 40, y: 1, z: 0, yaw: Math.PI * 0.5, speed: 1.4, motion: 1, dist: 40 }, 0);
+  aiA.routeS = 40;
+  aiB.routeS = 40;
+  for (let step = 0; step < 120; step++) {
+    const targets = [
+      { id: rA.id, x: aiA.x, z: aiA.z, yaw: aiA.yaw, speed: aiA.speed, length: 13, beam: 3.0 },
+      { id: rB.id, x: aiB.x, z: aiB.z, yaw: aiB.yaw, speed: aiB.speed, length: 13, beam: 3.0 },
+    ];
+    stepTradeVesselAutopilot(aiA, rA, 4, { dt: 0.25, elapsedSec: step * 0.25, avoidTargets: targets, length: 13, beam: 3.0 });
+    stepTradeVesselAutopilot(aiB, rB, 4, { dt: 0.25, elapsedSec: step * 0.25, avoidTargets: targets, length: 13, beam: 3.0 });
+  }
+  const finalSep = Math.hypot(aiA.x - aiB.x, aiA.z - aiB.z);
+  assert.ok(finalSep >= 25, `forcibly coincided barges break 0.00 m stack and open >= 25 m headway (got ${finalSep.toFixed(2)} m)`);
 });

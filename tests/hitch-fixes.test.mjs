@@ -11,13 +11,15 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { boardKeepDescriptor, boardShape, keepBoard, keptBoard } from '../js/board-keep.js';
 import { createBoardLife } from '../js/board-life.js';
-import { boardRequest } from '../js/board-model.js';
+import { BAKED_BOARDS, boardRequest } from '../js/board-model.js';
 import { openBoardWorker } from '../js/board-worker.js';
 import { createVolumetricClouds, createVolumetricShafts } from '../js/clouds.js';
+import { generateProceduralCoastalPack } from '../js/coastal-world.js';
 import { CONTINUUM_HOPS } from '../js/continuum-core.js';
 import {
   CONTINUUM_ATLAS_MAGIC, CONTINUUM_ATLAS_VERSION, CONTINUUM_CHUNK_TRIANGLES,
@@ -25,9 +27,13 @@ import {
 } from '../js/continuum-format.js';
 import { createContinuumScene, requestContinuumPrograms, uploadContinuumAtlas } from '../js/continuum-scene.js';
 import { CREW_JOINT_COUNT } from '../js/crew-skeleton.js';
-import { WALKER_WORDS } from '../js/town-streets.js';
+import { caravanHerdSeeds, caravanPeopleWaySeeds, roadCaravanFingerprint } from '../js/herds.js';
+import { registerBakedBoard } from '../js/old-world.js';
+import { terrainSurfaceSample } from '../js/terrain-model.js';
+import { bridgeSurfaceAt, WALKER_WORDS } from '../js/town-streets.js';
 import { createTownsfolk } from '../js/townsfolk.js';
 import { buildTradeVesselRoutes, createTradeVessels } from '../js/trade-vessels.js';
+import { openBoard } from '../scripts/board-host.mjs';
 import { crewContinuumDevice, crewContinuumGlobals } from './helpers/crew-continuum-fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -698,4 +704,129 @@ test('Fix #6: volumetric clouds and shafts defer texture destruction on resize u
   shafts.destroy();
   assert.equal(shaft2.destroyed, true, 'destroy() flushes pending retired shaft textures');
   clouds.destroy();
+});
+
+// ---------------------------------------------------------------------------
+// Fix #7 & #8: Shared caravan route cache (< 15 ms on Lisbon) & tendCaravans fingerprint skip
+// ---------------------------------------------------------------------------
+test('Fix #7: caravanHerdSeeds & caravanPeopleWaySeeds share cached sanitized routes and run < 15 ms on Lisbon full road caravan list', async (t) => {
+  const baked = JSON.parse(await fs.readFile(path.join(ROOT, BAKED_BOARDS['lisbon:1550']), 'utf8'));
+  const worldBytes = new Uint8Array(await fs.readFile(path.join(ROOT, 'assets/boards/lisbon-1550.world')));
+  const region = { ...baked.region, size: 513, biomeSize: 128, albedoSize: 256, year: 1550 };
+  const sN = Math.round(Math.sqrt(baked.survey.length));
+  const heights = new Float32Array(513 * 513);
+  for (let j = 0; j < 513; j++) for (let i = 0; i < 513; i++) {
+    const sx = (i / 512) * (sN - 1), sy = (j / 512) * (sN - 1);
+    const x0 = Math.min(sN - 2, Math.floor(sx)), y0 = Math.min(sN - 2, Math.floor(sy));
+    const tx = sx - x0, ty = sy - y0;
+    heights[j * 513 + i] = (baked.survey[y0 * sN + x0] * (1 - tx) + baked.survey[y0 * sN + x0 + 1] * tx) * (1 - ty)
+      + (baked.survey[(y0 + 1) * sN + x0] * (1 - tx) + baked.survey[(y0 + 1) * sN + x0 + 1] * tx) * ty;
+  }
+  registerBakedBoard(baked);
+  const pack = generateProceduralCoastalPack(region, {}, heights);
+  const bridges = pack.port.country.bridges;
+  const origin = { x: region.x, z: region.z };
+
+  const model = await openBoard(baked.request, { world: worldBytes });
+  t.after(() => model.close());
+  const answer = await model.hook('caravans');
+  const combinedRoad = [...(answer.list ?? []), ...(answer.riders ?? [])];
+  assert.ok(combinedRoad.length >= 400, `Lisbon full caravan roster loaded (${combinedRoad.length})`);
+
+  let heightCalls = 0;
+  let waterCalls = 0;
+  const heightAt = (px, pz) => { heightCalls++; return terrainSurfaceSample(pack.heights, px, pz, region); };
+  const inlandWaterAt = () => { waterCalls++; return null; };
+  const bridgeAt = (px, pz) => bridgeSurfaceAt(px, pz, bridges, { captureMargin: 1.8 });
+
+  // Cold build: caravanHerdSeeds sanitizes unique roads once, caravanPeopleWaySeeds hits 100% cache
+  // and emits compact 2-anchor samples instead of dense 1.25 m ground sweeps.
+  const tCold0 = performance.now();
+  const herdsCold = caravanHerdSeeds(combinedRoad, origin, bridges, { heightAt, inlandWaterAt, bridgeAt });
+  const heightAfterHerd = heightCalls;
+  const waterAfterHerd = waterCalls;
+  const peopleCold = caravanPeopleWaySeeds(combinedRoad, origin, bridges, { heightAt, inlandWaterAt, bridgeAt, indigenous: false });
+  const coldMs = performance.now() - tCold0;
+
+  assert.ok(herdsCold.seeds.length > 0 && peopleCold.people > 0);
+  assert.equal(waterCalls - waterAfterHerd, 0, 'caravanPeopleWaySeeds must hit shared sanitized route cache (0 inlandWaterAt calls)');
+  assert.ok(
+    heightCalls - heightAfterHerd <= 100,
+    `caravanPeopleWaySeeds must skip dense 1.25 m ground sweeps (extra heightAt=${heightCalls - heightAfterHerd})`,
+  );
+  assert.ok(
+    peopleCold.samples.length / 4 <= 100,
+    `CARAVAN_POSE_FLAG walkers use compact 2-anchor samples (got ${peopleCold.samples.length / 4} samples for ${peopleCold.people} people)`,
+  );
+  for (let i = 0; i < peopleCold.people; i++) {
+    assert.ok(herdsCold.linkSlots.has(peopleCold.caravanLinkKeys[i]), `1:1 link bijection for walker ${i}`);
+  }
+
+  // Warm repeat on a freshly cloned postMessage payload (different array objects, identical geometries):
+  // 0 heightAt / inlandWaterAt calls and strictly < 15 ms total!
+  const clonedRoad = structuredClone(combinedRoad);
+  heightCalls = 0;
+  waterCalls = 0;
+  const tWarm0 = performance.now();
+  const herdsWarm = caravanHerdSeeds(clonedRoad, origin, bridges, { heightAt, inlandWaterAt, bridgeAt });
+  const peopleWarm = caravanPeopleWaySeeds(clonedRoad, origin, bridges, { heightAt, inlandWaterAt, bridgeAt, indigenous: false });
+  const warmMs = performance.now() - tWarm0;
+
+  assert.equal(heightCalls, 0, 'warm repeat tick hits shared route + anchor caches with 0 heightAt calls');
+  assert.equal(waterCalls, 0, 'warm repeat tick hits shared route cache with 0 inlandWaterAt calls');
+  assert.equal(herdsWarm.seeds.length, herdsCold.seeds.length);
+  assert.equal(peopleWarm.people, peopleCold.people);
+  assert.ok(warmMs < 15, `warm Lisbon caravanHerdSeeds + caravanPeopleWaySeeds must complete in < 15 ms (got ${warmMs.toFixed(2)} ms)`);
+  assert.ok(coldMs < 60, `cold Lisbon caravanHerdSeeds + caravanPeopleWaySeeds stays fast (got ${coldMs.toFixed(2)} ms)`);
+});
+
+test('Fix #8: tendCaravans roadCaravanFingerprint skips unchanged rosters and invalidates on bridge collapse or changes', async () => {
+  const origin = { x: 100, z: -200 };
+  const bridges = [
+    { x: 150, z: -200, ux: 1, uz: 0, length: 24, halfWidth: 2.0, deckY: 8.5, isStone: false, collapsed: false },
+  ];
+  const baseRoad = [
+    { key: 'cargo:1', mode: 'cart', good: 'wine', qty: 4, carts: 2, depart: 360, arrive: 364, phaseOffset: 0.2, points: [0, 0, 120, 0, 240, 20] },
+    { key: 'envoy:1', mode: 'rider', riders: 1, depart: 360, arrive: 363, phaseOffset: 0.5, points: [0, 10, 140, 10] },
+  ];
+  const fpA = roadCaravanFingerprint(baseRoad, origin, bridges, { indigenous: false, offsetX: 0, offsetZ: 0 });
+  // Fresh structuredClone + unrelated river/sea entries must produce the EXACT same road fingerprint.
+  const withRiver = [
+    ...structuredClone(baseRoad),
+    { key: 'river:99', mode: 'river', good: 'grain', qty: 8, depart: 360, arrive: 365, points: [10, 20, 90, 80] },
+  ];
+  const fpSame = roadCaravanFingerprint(withRiver, origin, bridges, { indigenous: false, offsetX: 0, offsetZ: 0 });
+  assert.equal(fpSame, fpA, 'unchanged road list + unrelated river traffic keeps identical fingerprint');
+
+  // Mutating bridge collapse state in place must invalidate fingerprint immediately.
+  bridges[0].collapsed = true;
+  const fpCollapsed = roadCaravanFingerprint(baseRoad, origin, bridges, { indigenous: false, offsetX: 0, offsetZ: 0 });
+  assert.notEqual(fpCollapsed, fpA, 'bridge collapse invalidates roadCaravanFingerprint');
+  bridges[0].collapsed = false;
+
+  // Adding a road caravan or changing origin/indigenous invalidates fingerprint.
+  const fpAdded = roadCaravanFingerprint(
+    [...baseRoad, { key: 'cargo:2', mode: 'cart', good: 'salt', qty: 3, carts: 1, depart: 361, arrive: 365, points: [0, 0, 120, 0] }],
+    origin,
+    bridges,
+    { indigenous: false, offsetX: 0, offsetZ: 0 },
+  );
+  assert.notEqual(fpAdded, fpA, 'added road caravan invalidates fingerprint');
+  assert.notEqual(
+    roadCaravanFingerprint(baseRoad, { x: 101, z: -200 }, bridges, { indigenous: false, offsetX: 0, offsetZ: 0 }),
+    fpA,
+    'origin change invalidates fingerprint',
+  );
+  assert.notEqual(
+    roadCaravanFingerprint(baseRoad, origin, bridges, { indigenous: true, offsetX: 0, offsetZ: 0 }),
+    fpA,
+    'indigenous toggle invalidates fingerprint',
+  );
+
+  // Verify js/main.js tendCaravans skips herds.setCaravans + caravanPeopleWaySeeds + applyPortStreets when roadFp is unchanged
+  // and reuses stable sampler closures so herds.js sanitized-route caches persist across day ticks.
+  const mainSrc = await fs.readFile(path.join(ROOT, 'js/main.js'), 'utf8');
+  assert.match(mainSrc, /const roadFp=roadCaravanFingerprint\(combinedRoad,origin,bridges/);
+  assert.match(mainSrc, /const roadChanged=caravanPlan\.seen!==herds\|\|caravanPlan\.roadPort!==port\|\|caravanPlan\.roadFp!==roadFp;/);
+  assert.match(mainSrc, /if\(roadChanged\)\{[\s\S]*herds\.setCaravans\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt\}\)[\s\S]*caravanPeopleWaySeeds\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt,indigenous\}\)[\s\S]*applyPortStreets\(port\)[\s\S]*caravanPlan\.roadFp=roadFp;/);
 });

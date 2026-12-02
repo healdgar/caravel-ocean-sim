@@ -285,3 +285,43 @@ test('caravanPeopleWaySeeds + mergeStreetPeople + buildStreetMountSeeds couple e
   assert.equal(ind.drivers, 0);
   assert.equal(ind.riders, 0);
 });
+
+test('shared caravan route cache reuses sanitized bridge routes across herd & people seeds and invalidates on bridge collapse', () => {
+  const bridge = {
+    x: 0, z: 0, ux: 1, uz: 0, length: 24, halfWidth: 1.8, deckY: 9.2, isStone: false, collapsed: false,
+    ramps: { neg: { run: 2.5, drop: 0.4 }, pos: { run: 2.5, drop: 0.4 } },
+  };
+  const bridges = [bridge];
+  let heightCalls = 0, waterCalls = 0;
+  const heightAt = (x) => { heightCalls++; return Math.abs(x) < 11 ? 5.0 : 8.9; };
+  const inlandWaterAt = (x) => { waterCalls++; return Math.abs(x) < 10 ? { wy: 6.6, depth: 1.6 } : null; };
+  const road = [
+    { key: 'cache-cart-1', mode: 'cart', good: 'wine', qty: 4, carts: 1, depart: 0, arrive: 4, points: [-60, 0.4, 60, 0.4] },
+    { key: 'cache-cart-2', mode: 'cart', good: 'grain', qty: 4, carts: 1, depart: 0, arrive: 4, points: [-60, 0.4, 60, 0.4] },
+  ];
+
+  const h1 = caravanHerdSeeds(road, { x: 0, z: 0 }, bridges, { heightAt, inlandWaterAt });
+  const hWater = waterCalls;
+  const hHeight = heightCalls;
+  assert.ok(h1.routes[3] > 110, `intact bridge crosses full 120 m road (${h1.routes[3].toFixed(1)} m)`);
+
+  // Second call via caravanPeopleWaySeeds reuses sanitized route (0 inlandWaterAt calls) and emits compact 2-anchor samples.
+  const p1 = caravanPeopleWaySeeds(road, { x: 0, z: 0 }, bridges, { heightAt, inlandWaterAt, indigenous: false });
+  assert.equal(p1.people, 2);
+  assert.equal(waterCalls, hWater, 'caravanPeopleWaySeeds hits sanitized route cache with 0 extra inlandWaterAt calls');
+  assert.equal(heightCalls - hHeight, 2, 'caravanPeopleWaySeeds samples only 2 compact route anchors per unique road');
+  assert.equal(p1.samples.length / 4, 2, 'shared unique road emits exactly 2 valid route samples');
+  const pU32 = new Uint32Array(p1.walkers.buffer, p1.walkers.byteOffset, p1.walkers.length);
+  for (let i = 0; i < p1.people; i++) {
+    assert.equal(pU32[i * WALKER_WORDS], 0, `walker ${i} references shared anchor offset 0`);
+    assert.equal(pU32[i * WALKER_WORDS + 1], 2, `walker ${i} satisfies TOWNSFOLK_WALK count >= 2 invariant`);
+  }
+
+  // Collapsing the bridge in place invalidates the shared cache and truncates both herd & people routes before the broken span!
+  bridge.collapsed = true;
+  const hCollapsed = caravanHerdSeeds(road, { x: 0, z: 0 }, bridges, { heightAt, inlandWaterAt });
+  const pCollapsed = caravanPeopleWaySeeds(road, { x: 0, z: 0 }, bridges, { heightAt, inlandWaterAt, indigenous: false });
+  assert.ok(hCollapsed.routes[3] < 60, `collapsed bridge invalidates cache and truncates route (${hCollapsed.routes[3].toFixed(1)} m)`);
+  assert.equal(pCollapsed.people, 2);
+  assert.ok(pCollapsed.walkers[8] < 60, `people walker route length reflects truncated bridge (${pCollapsed.walkers[8].toFixed(1)} m)`);
+});

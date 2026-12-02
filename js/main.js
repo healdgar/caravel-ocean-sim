@@ -125,7 +125,7 @@ import { createMateFigure, mateDoing, stepMateFigure } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
 import { WALKER_WORDS, bridgeSurfaceAt, townSolids } from './town-streets.js';
-import { caravanPeopleWaySeeds, mergeStreetPeople } from './herds.js';
+import { caravanPeopleWaySeeds, mergeStreetPeople, roadCaravanFingerprint } from './herds.js';
 import { worldBodiesForDevice } from './world-bodies.js';
 import { bakedBoardFor, runtimeBoardFor } from './old-world.js';
 import { coastalRegionId, resolveColonialEra, estimateLocalClimateProfile, resolveIndigenousCultureRegion } from './coastal-world.js';
@@ -1194,7 +1194,7 @@ async function main() {
     activePortRef=null;
     if(boardArmies){boardArmies.setArmies({armies:[]});boardArmies.update(0);}
     folkPlan.day=-1;folkPlan.at=-Infinity;folkPlan.x=NaN;folkPlan.z=NaN;folkPlan.kept.clear();folkPlan.keptFor=null;folkPlan.solids=null;
-    caravanPlan.seen=null;caravanPlan.day=-1;caravanPlan.at=-Infinity;
+    caravanPlan.seen=null;caravanPlan.day=-1;caravanPlan.at=-Infinity;caravanPlan.roadFp='';caravanPlan.roadPort=null;caravanPlan.samplerTerrain=null;
     armyPlan.seen=null;armyPlan.day=-1;armyPlan.at=-Infinity;armyPlan.frames=0;
     herdPlan.seen=null;herdPlan.day=-1;herdPlan.at=-Infinity;herdPlan.frames=0;
     continuumHiZ?.reset?.();
@@ -5273,7 +5273,7 @@ async function main() {
   // form puts it (the share of its road its days have run). They are asked again when the model's day turns and laid as
   // seeds of the herds' GPU pass; the frame only tells that pass the day, with its fraction, and how fast days pass.
   const CARAVAN_CHECK_FRAMES=45,CARAVAN_WAIT_MS=4000;
-  const caravanPlan={asking:false,day:-1,at:-Infinity,frames:0,count:0,seen:null,lastMs:NaN,lastDay:NaN,rate:0,lastList:[],origin:{x:0,z:0}};
+  const caravanPlan={asking:false,day:-1,at:-Infinity,frames:0,count:0,seen:null,lastMs:NaN,lastDay:NaN,rate:0,lastList:[],origin:{x:0,z:0},roadFp:'',roadPort:null,samplerTerrain:null,samplerBridges:null,samplerOffX:NaN,samplerOffZ:NaN,heightAt:null,inlandWaterAt:null,bridgeAt:null};
   function tendCaravans(now){
     const fastEcon=isEconFastForward();
     const urgentMaritime=Boolean(terrain?.tradeVessels?.consumeDirtySync?.());
@@ -5292,25 +5292,39 @@ async function main() {
       const region=terrain.baseRegion;
       const offset=terrain.getWorldOffset?.()??{x:0,z:0};
       const bridges=terrain.bridges??[];
-      const heightAt=(px,pz)=>terrain.groundSample(px+offset.x,pz+offset.z);
-      const inlandWaterAt=(px,pz)=>terrain.inlandWaterAt?.(px+offset.x,pz+offset.z)??null;
-      const bridgeAt=(px,pz)=>bridgeSurfaceAt(px,pz,bridges,{captureMargin:1.8});
       const list=answer?.list??[];
       const riders=answer?.riders??[];
       const combinedRoad=[...list,...riders];
       const origin={x:region.x,z:region.z};
-      herds.setCaravans(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt});
       const port=terrain?.port;
-      if(port){
-        if(!port.streetsOwn&&port.streets)port.streetsOwn=port.streets;
-        const indigenous=portFolkCulture(port)!=null;
-        const caravanPeople=typeof caravanPeopleWaySeeds==='function'
-          ?caravanPeopleWaySeeds(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,indigenous})
-          :null;
-        const nextCaravanPeople=caravanPeople?.people>0?caravanPeople:null;
-        const hadCaravanPeople=Boolean(port.caravanPeople?.people>0);
-        port.caravanPeople=nextCaravanPeople;
-        if(nextCaravanPeople||hadCaravanPeople)applyPortStreets(port);
+      const indigenous=port?portFolkCulture(port)!=null:false;
+      const roadFp=roadCaravanFingerprint(combinedRoad,origin,bridges,{indigenous,offsetX:offset.x,offsetZ:offset.z});
+      const roadChanged=caravanPlan.seen!==herds||caravanPlan.roadPort!==port||caravanPlan.roadFp!==roadFp;
+      if(roadChanged){
+        if(caravanPlan.samplerTerrain!==terrain||caravanPlan.samplerBridges!==bridges||caravanPlan.samplerOffX!==offset.x||caravanPlan.samplerOffZ!==offset.z){
+          caravanPlan.samplerTerrain=terrain;
+          caravanPlan.samplerBridges=bridges;
+          caravanPlan.samplerOffX=offset.x;
+          caravanPlan.samplerOffZ=offset.z;
+          const offX=offset.x,offZ=offset.z,tRef=terrain;
+          caravanPlan.heightAt=(px,pz)=>tRef.groundSample(px+offX,pz+offZ);
+          caravanPlan.inlandWaterAt=(px,pz)=>tRef.inlandWaterAt?.(px+offX,pz+offZ)??null;
+          caravanPlan.bridgeAt=(px,pz)=>bridgeSurfaceAt(px,pz,bridges,{captureMargin:1.8});
+        }
+        const {heightAt,inlandWaterAt,bridgeAt}=caravanPlan;
+        herds.setCaravans(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt});
+        if(port){
+          if(!port.streetsOwn&&port.streets)port.streetsOwn=port.streets;
+          const caravanPeople=typeof caravanPeopleWaySeeds==='function'
+            ?caravanPeopleWaySeeds(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,indigenous})
+            :null;
+          const nextCaravanPeople=caravanPeople?.people>0?caravanPeople:null;
+          const hadCaravanPeople=Boolean(port.caravanPeople?.people>0);
+          port.caravanPeople=nextCaravanPeople;
+          if(nextCaravanPeople||hadCaravanPeople)applyPortStreets(port);
+        }
+        caravanPlan.roadFp=roadFp;
+        caravanPlan.roadPort=port;
       }
       terrain?.tradeVessels?.setTraffic(answer,origin,terrain?.port?.country?.riverReaches??[],terrain?.port?.country?.places??[],{heights:window.oceanLand?.pack?.heights,region,port:terrain?.port,terrain,bridges});
       Object.assign(caravanPlan,{day:answer?.day??boardLife.day,count:combinedRoad.length,seen:herds,at:performance.now(),lastList:combinedRoad,lastAnswer:answer,origin});
