@@ -5024,7 +5024,10 @@ async function main() {
   function worldSkyNow(){
     const v=voyageCtl?.voyage;
     if(skyByHand||!v||!careerStore.owned())return null;
-    const day=boardLife?.state==='alive'&&distToActivePortM()<WORLD_SKY_BOARD_REACH_M?boardLife.status?.weather:null;
+    const catchingUp=boardLife?.state==='alive'&&Number.isFinite(boardLife.wanted)&&boardLife.day<boardLife.wanted;
+    const rawDay=boardLife?.state==='alive'&&distToActivePortM()<WORLD_SKY_BOARD_REACH_M?boardLife.status?.weather:null;
+    // Never flash transient past days' weather onto today's sky while a fresh board is catching up to the opening day.
+    const day=catchingUp&&!continuedCareer&&boardLife?.resumed==null?'clear':rawDay;
     const region=terrain?.region;
     if(day&&region){
       const sky=boardSky(day,snowCover.airC??10,worldSkyTarget);
@@ -5152,6 +5155,8 @@ async function main() {
       kept:()=>BOARD_KEPT?(runtimeFounded?keptBoard(baked.port,baked.year,{clock:boardKeepClock()}):baked.lived?keptBoard(baked.port,baked.year,{clock:boardKeepClock()}).then(left=>left?.day===baked.lived.day?left:null):null):null,
       keep:record=>BOARD_KEPT?keepBoard({...record,clock:boardKeepClock()}):false,
       keepDirect:({port,year,program})=>BOARD_KEPT?boardKeepDescriptor({port,year,program,clock:boardKeepClock()}):null,
+      // Fresh careers open on a sunny fair-weather morning; saved/continued careers keep their living world's weather.
+      openingWeather:continuedCareer?null:'clear',
       // The port's climate, which the realm's rain, snow and snowpack follow (staged passage 'climate-weather-day').
       climate:()=>activeTerrain?.discovery?.climate??(Number.isFinite(baked.region?.latitude)?estimateLocalClimateProfile(baked.region.latitude,baked.region.longitude,baked.region):null),
       onFounded:async nextBoard=>{

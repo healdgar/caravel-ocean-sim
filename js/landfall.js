@@ -28,8 +28,9 @@ export function coastalSeaForRegion(regionSpec,stage='coast'){
     :regionSpec;
   if(!region||region.id==='saba')return base;
   if(region.id==='lisbon'||region.portType==='royal-arsenal-dock'){
-    // Fair Portuguese Nortada / Tagus land-breeze (from NE ~42°, propagation θ = 132°) carrying ships down the Tagus Gorge.
-    return Object.freeze({...base,swellDir:stage==='dock'?162:265,windDir:132});
+    // Fair Portuguese Nortada / Tagus land-breeze (from NE ~42°, propagation θ = 132°, +147° broad reach on dockHeading 255°)
+    // carrying ships smoothly down the Tagus Gorge with a brisk favorable opening breeze (~12.6 kn).
+    return Object.freeze({...base,swellDir:stage==='dock'?162:265,windDir:132,windSpeed:stage==='dock'?6.5:Math.max(base.windSpeed,6.2)});
   }
   const shoreBearing=Number.isFinite(region.shoreBearing)?region.shoreBearing:112;
   const swellDir=((Math.round(shoreBearing-90)%360)+360)%360;

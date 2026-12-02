@@ -1891,6 +1891,16 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     else delete W.climate;
     return W.climate ?? null;
   }
+  // Set the realm's active weather spell (e.g. 'clear' on a fresh career's opening morning) without disturbing the
+  // PRNG stream; once its `days` expire, Castle & Commons' tickWeather() rolls subsequent spells normally.
+  function setWeather(state, days = 2) {
+    if (typeof W === 'undefined' || !W?.weather) return null;
+    if (state !== 'clear' && state !== 'overcast' && state !== 'rain' && state !== 'storm' && state !== 'snow') return null;
+    W.weather.state = state;
+    W.weather.t = Math.max(1, Math.round(Number(days) || 2));
+    if (state === 'clear' && (BOARD_STAGED.climateDayC() ?? 10) > 1.5) W.snowpack = 0;
+    return { state: W.weather.state, t: W.weather.t };
+  }
 
   async function live(days) {
     for (let i = 0; i < days; i++) {
@@ -3896,5 +3906,5 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     };
   }
 
-  return { VERSION, found, live, board, building, freeze, thaw, serve, folk, watch, embark, disembark, caravans, riverBoats, ferries, ships, herds, armies, market, trade, pilotMaritime, diagnostics, setClimate };
+  return { VERSION, found, live, board, building, freeze, thaw, serve, folk, watch, embark, disembark, caravans, riverBoats, ferries, ships, herds, armies, market, trade, pilotMaritime, diagnostics, setClimate, setWeather };
 })();

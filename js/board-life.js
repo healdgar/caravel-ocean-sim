@@ -35,12 +35,12 @@ export const BOARD_KEEP_DAYS = 10;
 // which case the board stands as it was founded and nothing else is lost. `kept()` answers the world as it was last
 // kept for this port (js/board-keep.js), which is then taken up in place of the founding one; `keep(record)` keeps
 // it, and is given the world as it stands every BOARD_KEEP_DAYS days it lives and whenever `life.keep()` is asked.
-export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWorker, onNews = null, onNewsAll = null, onState = null, onFounded = null, stride = null, kept = null, keep = null, keepDirect = null, keepEvery = BOARD_KEEP_DAYS, climate = null }) {
+export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWorker, onNews = null, onNewsAll = null, onState = null, onFounded = null, stride = null, kept = null, keep = null, keepDirect = null, keepEvery = BOARD_KEEP_DAYS, climate = null, openingWeather = null }) {
   let world = baked?.world ?? null;
   const asset = world ? bakedWorldAsset(baked.port, baked.year) : null;
   const runtime = Boolean(baked?.runtime && baked?.request);
   let model = null, busy = false, told = world?.day ?? 0, keeping = null;
-  let pendingMaritime = null;
+  let pendingMaritime = null, openingWeatherSettled = false;
   const life = {
     state: 'asleep', error: null, port: baked?.port ?? null, year: baked?.year ?? null,
     // The model's day now, the day the game's calendar asks for, and how many days it has lived here.
@@ -142,6 +142,7 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
         const foundedBoard = (life.resumed != null && left?.board) ? left.board : await model.hook('board');
         if (foundedBoard) await onFounded?.(foundedBoard);
         life.day = settledDay; told = settledDay; life.keptDay = settledDay; life.wanted = Math.max(life.wanted, settledDay);
+        if (life.resumed == null && openingWeather) await model.hook('setWeather', openingWeather, 2).catch(() => {});
         life.status = await model.request('view', { kind: 'ui', panel: 'advisor-state' });
         state('alive');
         if (life.resumed == null && (keep || keepDirect)) keepNow();
@@ -162,6 +163,7 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
         const settledDay = Number.isFinite(summary?.day) ? summary.day : (world.day ?? 0);
         world = { ...world, day: settledDay, year: summary?.year ?? world.year };
         life.day = settledDay; told = settledDay; life.keptDay = settledDay; life.wanted = Math.max(life.wanted, settledDay);
+        if (life.resumed == null && openingWeather) await model.hook('setWeather', openingWeather, 2).catch(() => {});
         life.status = await model.request('view', { kind: 'ui', panel: 'advisor-state' });
         state('alive');
       }
@@ -183,6 +185,12 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
     const batchStride = Number.isFinite(stride) && stride > 0 ? stride : (life.lived === 0 ? 1 : (life.wanted - life.day > 6 ? 4 : 2));
     model.request('advance', { days: Math.min(batchStride, life.wanted - life.day) }).then(async (reply) => {
       life.lived += reply.day - life.day; life.day = reply.day;
+      // On a fresh (non-resumed) opening world, once initial catch-up reaches the opening calendar day, begin that
+      // opening day on the requested clear spell so frozen founding storms don't carry onto Day 1; subsequent days roll normally.
+      if (life.resumed == null && openingWeather && !openingWeatherSettled && life.day >= life.wanted) {
+        openingWeatherSettled = true;
+        await model.hook('setWeather', openingWeather, 2).catch(() => {});
+      }
       const lines = await model.request('view', { kind: 'ui', panel: 'advisor-annals', from: told + 1, n: 400 });
       told = life.day;
       life.status = await model.request('view', { kind: 'ui', panel: 'advisor-state' });
