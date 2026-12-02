@@ -2038,7 +2038,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
   // back for the next, and the place is left with whatever it had, so the world is to the byte what it was.
   const STREET_GRAPHS = new WeakMap();
   const WATERSIDE = new Set(['boatman', 'fisher', 'merchant', 'carter', 'shipwright', 'roper', 'salter', 'cooper', 'spicer', 'chandler']);
-  function folk(si, options = {}) {
+  function folkSingle(si, options = {}) {
     const s = W.settlements?.[si];
     if (!s || !Array.isArray(s.folk)) return { si, day: day(), date: dateStr(day()), sunday: false, people: [], others: [] };
     const graphed = Object.hasOwn(s, '_sg'), theirs = s._sg;
@@ -2048,7 +2048,109 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       if (graphed) s._sg = theirs; else delete s._sg;
     }
   }
-  function folkOf(s, si, { focus = null, most = 160, others = 0 }) {
+  function folkAll(options = {}) {
+    const settlements = Array.isArray(W.settlements) ? W.settlements : [];
+    const today = day(), date = dateStr(today), sunday = today % 7 === 0;
+    const totalBudget = Math.max(1, Math.min(4000, (options?.most ?? 480) | 0));
+    const wantOthers = Math.max(0, (options?.others ?? 0) | 0);
+    const seatPos = settlements[0]?.pos || { x: 0, z: 0 };
+    const fx = Number.isFinite(options?.focus?.x) ? options.focus.x : seatPos.x;
+    const fz = Number.isFinite(options?.focus?.z) ? options.focus.z : seatPos.z;
+    const entries = [];
+    for (let si = 0; si < settlements.length; si++) {
+      const s = settlements[si];
+      if (!s || !Array.isArray(s.folk)) continue;
+      let eligible = 0;
+      for (let k = 0; k < s.folk.length; k++) {
+        const p = s.folk[k];
+        if (p && !p.dead && ageYrs(p) >= 6 && !awayNow(p)) eligible++;
+      }
+      if (eligible <= 0 && residentNotablesOf(si).length === 0) continue;
+      const sx = s.pos?.x ?? 0, sz = s.pos?.z ?? 0;
+      entries.push({ s, si, eligible: Math.max(1, eligible), dist: Math.hypot(sx - fx, sz - fz), quota: 0, weight: 0, headroom: 0 });
+    }
+    if (!entries.length) return { si: 'all', day: today, date, sunday, people: [], others: [], settlements: [] };
+    if (entries.length === 1) {
+      const only = folkSingle(entries[0].si, { ...options, most: totalBudget, others: wantOthers });
+      return { ...only, si: 'all', settlements: [{ si: entries[0].si, name: entries[0].s.name || '', count: only.people.length }] };
+    }
+    // Guarantee every settlement on the board a live floor of villagers, then allocate remaining capacity
+    // by camera proximity & square-root population so flying into any secondary town (e.g. Cacilhas, Almada,
+    // Marvila) immediately gives that town rich street life while every other settlement stays populated too.
+    const baseFloor = Math.max(6, Math.min(18, Math.floor((totalBudget * 0.28) / entries.length)));
+    let used = 0;
+    for (const e of entries) {
+      e.quota = Math.min(e.eligible, baseFloor);
+      used += e.quota;
+    }
+    if (used > totalBudget) {
+      const scale = totalBudget / used;
+      used = 0;
+      for (const e of entries) {
+        e.quota = Math.max(1, Math.floor(e.quota * scale));
+        used += e.quota;
+      }
+    }
+    let rem = Math.max(0, totalBudget - used);
+    for (let pass = 0; pass < 3 && rem > 0; pass++) {
+      let wSum = 0;
+      for (const e of entries) {
+        e.headroom = Math.max(0, e.eligible - e.quota);
+        if (e.headroom <= 0) { e.weight = 0; continue; }
+        const prox = 1 / (1 + Math.pow(e.dist / 420, 2.2));
+        e.weight = Math.sqrt(e.eligible) * prox;
+        wSum += e.weight;
+      }
+      if (!(wSum > 0)) break;
+      const ranked = entries.filter((e) => e.weight > 0).sort((a, b) => b.weight - a.weight || a.si - b.si);
+      let given = 0;
+      for (const e of ranked) {
+        const add = Math.min(e.headroom, Math.floor((rem * e.weight) / wSum));
+        e.quota += add;
+        given += add;
+      }
+      rem -= given;
+      if (given === 0) {
+        for (const e of ranked) {
+          if (rem <= 0) break;
+          if (e.eligible > e.quota) { e.quota++; rem--; given++; }
+        }
+        if (given === 0) break;
+      }
+    }
+    // Closest settlement first so active-camera townsfolk sit first in the GPU walker buffer.
+    entries.sort((a, b) => a.dist - b.dist || a.si - b.si);
+    const othersHolderSi = entries.some((e) => e.si === 0) ? 0 : entries[0].si;
+    const people = [], seenIds = new Set(), summary = [];
+    let others = [];
+    for (const e of entries) {
+      if (e.quota <= 0) continue;
+      const localFocus = e.dist <= 950 ? { x: fx, z: fz } : { x: e.s.pos?.x ?? fx, z: e.s.pos?.z ?? fz };
+      const maxNotables = e.si === 0 || e.dist <= 950 ? 8 : Math.max(1, Math.min(3, Math.floor(e.quota / 5)));
+      const sub = folkSingle(e.si, {
+        focus: localFocus,
+        most: e.quota,
+        others: e.si === othersHolderSi ? wantOthers : 0,
+        maxNotables,
+      });
+      let added = 0;
+      for (const person of sub.people) {
+        if (!person || seenIds.has(person.id)) continue;
+        seenIds.add(person.id);
+        people.push(person);
+        added++;
+      }
+      if (e.si === othersHolderSi && sub.others?.length) others = sub.others;
+      summary.push({ si: e.si, name: e.s.name || '', count: added });
+    }
+    summary.sort((a, b) => a.si - b.si);
+    return { si: 'all', day: today, date, sunday, people, others, settlements: summary };
+  }
+  function folk(si, options = {}) {
+    if (si === 'all' || si == null || si < 0 || options?.all === true) return folkAll(options);
+    return folkSingle(si, options);
+  }
+  function folkOf(s, si, { focus = null, most = 160, others = 0, maxNotables = 8 }) {
     const options = globalThis.FURLONG_OPTIONS.board, eye = cam.cur.focus, colour = Object.getOwnPropertyDescriptor(globalThis, 'THREE');
     class PlanColour { constructor(hex = 0xffffff) { this.hex = hex >>> 0; this.gain = 1; } multiplyScalar(v) { this.gain *= Number.isFinite(v) ? v : 1; return this; } }
     let plan;
@@ -2086,7 +2188,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       const marketNode = snapStreet((s.places || [])[0] || { x: s.pos.x, z: s.pos.z });
       const houseSurname = (n) => (n.house === 0 ? (W?.houses?.[0]?.name || 'de Avis') : (W?.houses?.[n.house]?.name || ''));
 
-      residentNotables.slice(0, 8).forEach((n, idx) => {
+      residentNotables.slice(0, Math.max(0, maxNotables | 0)).forEach((n, idx) => {
         const pid = NOTABLE_PERSON_BASE + n.id;
         const isMonarch = W?.monarch?.id === n.id;
         const isRoyal = n.house === 0;
@@ -2117,6 +2219,8 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
           planned.add(pid);
           people.push({
             id: pid,
+            si,
+            settlement: s.name || '',
             notableId: n.id,
             notable: true,
             royal: isRoyal,
@@ -2194,9 +2298,35 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       for (const q of walker.route) route.push(r1(q.x), r1(q.z));
       // Out of doors the work is a beat: up the furrow and back, from tree to tree, about the lane at play.
       if (goal !== 'church' && goal !== 'errand' && c.fw && !sInfo.mounted) route.push(r1(c.fw.B.x), r1(c.fw.B.z));
+      // Small secondary villages/hamlets may have sparse street graphs or home-bound tasks whose route collapses < 4.5 m:
+      // give those residents a natural village stroll so every settlement keeps live walking folk.
+      let routeLen = 0;
+      for (let rk = 2; rk < route.length; rk += 2) routeLen += Math.hypot(route[rk] - route[rk - 2], route[rk + 1] - route[rk - 1]);
+      if (routeLen < 4.5 && s.pos) {
+        const ang = (((p.id * 2654435761) >>> 0) / 4294967296) * Math.PI * 2;
+        const fallbackTo = (churchBld && Math.hypot(churchBld.x - c.home.x, churchBld.z - c.home.z) >= 8)
+          ? { x: churchBld.x, z: churchBld.z }
+          : (Math.hypot(s.pos.x - c.home.x, s.pos.z - c.home.z) >= 8
+            ? { x: s.pos.x, z: s.pos.z }
+            : { x: c.home.x + Math.cos(ang) * 18, z: c.home.z + Math.sin(ang) * 18 });
+        const fbWalker = { ...c, x: c.home.x, z: c.home.z };
+        planWalk(fbWalker, fallbackTo, 'errand');
+        route.length = 0;
+        for (const q of fbWalker.route || []) route.push(r1(q.x), r1(q.z));
+        let fbLen = 0;
+        for (let rk = 2; rk < route.length; rk += 2) fbLen += Math.hypot(route[rk] - route[rk - 2], route[rk + 1] - route[rk - 1]);
+        if (route.length < 4 || fbLen < 4.5) {
+          route.length = 0;
+          route.push(r1(c.home.x), r1(c.home.z), r1(fallbackTo.x), r1(fallbackTo.z));
+        }
+        goal = 'errand';
+        open = true;
+      }
       planned.add(p.id);
       people.push({
         ...sInfo,
+        si,
+        settlement: s.name || '',
         goal,
         there,
         via: walker.via || '',
