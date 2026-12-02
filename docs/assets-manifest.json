@@ -660,244 +660,244 @@
     "sha256": "4344e90cc2e74b28999205c83d8982ea82772670183b5f32f2db70243d183ead"
   },
   "assets/boards/lisbon-1550.world": {
-    "url": "assets/boards/lisbon-1550.2bb2ba3c83d3c1d3.world",
-    "bytes": 15870687,
-    "sha256": "2bb2ba3c83d3c1d346017fa5d222835ece7b9d20df475f716db47cdb737ae351"
+    "url": "assets/boards/lisbon-1550.a744f284c9b892b8.world",
+    "bytes": 15870685,
+    "sha256": "a744f284c9b892b8d8bf062244ba3abdd0602b7c524c1a015abd5e5179475f1d"
   },
   "assets/boards/lisbon-1650.world": {
-    "url": "assets/boards/lisbon-1650.202de0fbac36e7d4.world",
-    "bytes": 15191498,
-    "sha256": "202de0fbac36e7d4abe0e3216777bafebe08ce2cd60db49cae8a982f8b3d9de8"
+    "url": "assets/boards/lisbon-1650.bb6a9212eda4dd6c.world",
+    "bytes": 15191493,
+    "sha256": "bb6a9212eda4dd6c2d2aaaaf50b5216ca5c67fac05d9d34bd2bc040aa00d75dd"
   },
   "assets/boards/cadiz-1550.world": {
-    "url": "assets/boards/cadiz-1550.d6e9d0489e0823fd.world",
+    "url": "assets/boards/cadiz-1550.644aa65b3c187f5e.world",
     "bytes": 4149359,
-    "sha256": "d6e9d0489e0823fd60fe1314843f235e6c3bf6c3a034bbe41bed4d2398c08b38"
+    "sha256": "644aa65b3c187f5e37de185d824165d8c64bb338ea44b1dcb4ea78e7d813b239"
   },
   "assets/boards/sanlucar-1550.world": {
-    "url": "assets/boards/sanlucar-1550.fee3545f36802b59.world",
-    "bytes": 6882659,
-    "sha256": "fee3545f36802b591e52384800fa51201523bd3f5e457a682ce3ed8dc04f531e"
+    "url": "assets/boards/sanlucar-1550.697d69c52011d7ad.world",
+    "bytes": 6882655,
+    "sha256": "697d69c52011d7adfea92ff950fc8fdeb61c4778b132287b1376517682da0d81"
   },
   "assets/boards/palos-huelva-1550.world": {
-    "url": "assets/boards/palos-huelva-1550.7e3d9f3c8e64b3e8.world",
-    "bytes": 6376329,
-    "sha256": "7e3d9f3c8e64b3e85ed1cfac788ae527a22e263c548bbea5f26e5bacea6875d7"
+    "url": "assets/boards/palos-huelva-1550.89ea9946a5bf9e9c.world",
+    "bytes": 6376328,
+    "sha256": "89ea9946a5bf9e9ca4bf66d6be42881f9e3c351e9ec6b0d016f5e779f3c98992"
   },
   "assets/boards/huelva-1550.world": {
-    "url": "assets/boards/huelva-1550.0e24ed42adada823.world",
-    "bytes": 5585993,
-    "sha256": "0e24ed42adada823b3aeb4e859431114b14db7f376b69a2c41790210b8b6cd47"
+    "url": "assets/boards/huelva-1550.df2d8ccc77f4669a.world",
+    "bytes": 5585992,
+    "sha256": "df2d8ccc77f4669a30a8aa78f1223afc01bc2001dca985fa6ccd7220436a1f5c"
   },
   "assets/boards/la-coruna-1550.world": {
-    "url": "assets/boards/la-coruna-1550.2b992bd5eee36106.world",
-    "bytes": 5387694,
-    "sha256": "2b992bd5eee361064c13df305e28f461866774489c36d30fba8b47867cbf080e"
+    "url": "assets/boards/la-coruna-1550.6aa4eb03541635c7.world",
+    "bytes": 5387709,
+    "sha256": "6aa4eb03541635c71158695230b3fb76a8520467689c3e42d1daac2f3e802835"
   },
   "assets/boards/setubal-1550.world": {
-    "url": "assets/boards/setubal-1550.24a239d42e75bda4.world",
-    "bytes": 6608239,
-    "sha256": "24a239d42e75bda48ec5b3ba5017aed8a6508d34b2a40e8dc42bce1e7f0114d4"
+    "url": "assets/boards/setubal-1550.9549c24335c7003c.world",
+    "bytes": 6608232,
+    "sha256": "9549c24335c7003ced67b042b858c2ef4c60175a38937311761b40b56612518c"
   },
   "assets/boards/seville-1550.world": {
-    "url": "assets/boards/seville-1550.cf724276d87f09d8.world",
-    "bytes": 14510106,
-    "sha256": "cf724276d87f09d82b3625f457853e8201613a34b6d11dad3886808529fad70c"
+    "url": "assets/boards/seville-1550.85c50f36a7f4ff0d.world",
+    "bytes": 14510097,
+    "sha256": "85c50f36a7f4ff0d3681a1e09004b1f18b4a6817d2910f66e402f95d86383210"
   },
   "assets/boards/porto-1550.world": {
-    "url": "assets/boards/porto-1550.b2955508e2c0ee3b.world",
-    "bytes": 6347757,
-    "sha256": "b2955508e2c0ee3be1c3c9202c05c35d820b8588cab5479512beb364a72f63a0"
+    "url": "assets/boards/porto-1550.4d270f3df1084f27.world",
+    "bytes": 6347762,
+    "sha256": "4d270f3df1084f27ceb397b97c2a8c42d6df8701eb159cb3ee0b4f4e1afe8830"
   },
   "assets/boards/cadiz-sanlucar-1550.world": {
-    "url": "assets/boards/cadiz-sanlucar-1550.be070526a7da7741.world",
+    "url": "assets/boards/cadiz-sanlucar-1550.05ad3edecf90715d.world",
     "bytes": 4081465,
-    "sha256": "be070526a7da77411711eabde658b7954e04e2c1c386dd3c2a7a5385480b87e8"
+    "sha256": "05ad3edecf90715dbd582c928dca34b1c2ee7e2418731961602ed05cd0cebc0c"
   },
   "assets/boards/quebec-1550.world": {
-    "url": "assets/boards/quebec-1550.e71f4b621086dba4.world",
+    "url": "assets/boards/quebec-1550.534565b534bd05a7.world",
     "bytes": 4441233,
-    "sha256": "e71f4b621086dba44a463ee3e3b6ccf4fc8a44e96b7a048d4fc5887fbfdd03db"
+    "sha256": "534565b534bd05a773c8d40e9fcbfe7cb4b6ce9360f9acbe7ff7df1cd3170d3a"
   },
   "assets/boards/boston-1550.world": {
-    "url": "assets/boards/boston-1550.4c67ef98d3e6ba34.world",
-    "bytes": 4851959,
-    "sha256": "4c67ef98d3e6ba346b841b2b643d0a6077248a169a4282d9bc3014103ec9dc2e"
+    "url": "assets/boards/boston-1550.83e02e816e0bfaf1.world",
+    "bytes": 4851957,
+    "sha256": "83e02e816e0bfaf11345a094a4d218918f1e8b106e6f8dc97a0b12eea8d3db33"
   },
   "assets/boards/plymouth-colony-1550.world": {
-    "url": "assets/boards/plymouth-colony-1550.6e0f777d62a03c7e.world",
-    "bytes": 4776109,
-    "sha256": "6e0f777d62a03c7e821d6c6f3638da34f3ba117b739aa7595abe20c6c4266f8b"
+    "url": "assets/boards/plymouth-colony-1550.5c694e22847324ff.world",
+    "bytes": 4776118,
+    "sha256": "5c694e22847324ff804f1d6bc7367122c8b256d31f22f83b8b5597c3dc0106dd"
   },
   "assets/boards/new-amsterdam-1550.world": {
-    "url": "assets/boards/new-amsterdam-1550.ba3ee0fe52b8205b.world",
+    "url": "assets/boards/new-amsterdam-1550.33c8555d7c1132cb.world",
     "bytes": 4467227,
-    "sha256": "ba3ee0fe52b8205bab8d6ba0e97e4fbe431de5eb15dc3698eb74a140d8533561"
+    "sha256": "33c8555d7c1132cb168c1115d76177d29b69497b12aa6e99dff763b9f9a32481"
   },
   "assets/boards/philadelphia-1550.world": {
-    "url": "assets/boards/philadelphia-1550.14ca29b5cda255ed.world",
-    "bytes": 4847771,
-    "sha256": "14ca29b5cda255ed004e1e5ff9cb118cc022c1abaf3b3964692c5761029f107c"
+    "url": "assets/boards/philadelphia-1550.407e8ea84ff08a2e.world",
+    "bytes": 4847758,
+    "sha256": "407e8ea84ff08a2ef26cdaa7fc6ab07548de5f678191703328d15e8867858b83"
   },
   "assets/boards/jamestown-1550.world": {
-    "url": "assets/boards/jamestown-1550.32302bc725c2f10f.world",
-    "bytes": 4225957,
-    "sha256": "32302bc725c2f10fb681e8dc020eab19e40f49b6a16cc5b90dd74c3a77f0e00e"
+    "url": "assets/boards/jamestown-1550.3f7ca981cc0eb426.world",
+    "bytes": 4225964,
+    "sha256": "3f7ca981cc0eb42640511d49e8a51a7463c820c36292e987a6de27af5dc0336d"
   },
   "assets/boards/jamestown-1607.world": {
-    "url": "assets/boards/jamestown-1607.9c744555f702f976.world",
-    "bytes": 3159964,
-    "sha256": "9c744555f702f97667d4dcab8637cd5d153a0f4eefac84d97ad033f472d42cea"
+    "url": "assets/boards/jamestown-1607.fb5af37600f04d97.world",
+    "bytes": 3159966,
+    "sha256": "fb5af37600f04d97eeccfb94e97332043f5849b42ec4af3dcab5d80d0b167eb3"
   },
   "assets/boards/rio-de-janeiro-1550.world": {
-    "url": "assets/boards/rio-de-janeiro-1550.a90c95fd33085522.world",
-    "bytes": 4683940,
-    "sha256": "a90c95fd33085522848ddde12d4fca4530de024c380381296337c843f3fb0bb4"
+    "url": "assets/boards/rio-de-janeiro-1550.46b24abd407942f8.world",
+    "bytes": 4683939,
+    "sha256": "46b24abd407942f893f9954f41631d73c00e99c681a2c25ca34d1ac95ebc509f"
   },
   "assets/boards/santo-domingo-1550.world": {
-    "url": "assets/boards/santo-domingo-1550.2ab032e1a07f31ef.world",
-    "bytes": 5218769,
-    "sha256": "2ab032e1a07f31efaa642c0fccb29539a30477373a06c529cb339e9df688f75c"
+    "url": "assets/boards/santo-domingo-1550.54b58b326beedb3c.world",
+    "bytes": 5218768,
+    "sha256": "54b58b326beedb3c52eea3029754e3b0ac21a265a495d364b2dade64e259d1c3"
   },
   "assets/boards/havana-1550.world": {
-    "url": "assets/boards/havana-1550.af2d949d2e204d60.world",
-    "bytes": 3857078,
-    "sha256": "af2d949d2e204d602cb8c6957664c7b213a58fd17818c5c40f5e07c6e49fd649"
+    "url": "assets/boards/havana-1550.fcd53380fe93e6e9.world",
+    "bytes": 3857073,
+    "sha256": "fcd53380fe93e6e9541fb6fbfd8bd865e4ab42d69706d775dd76761c5c2f5908"
   },
   "assets/boards/havana-1600.world": {
-    "url": "assets/boards/havana-1600.615ed4f2ceec24f4.world",
-    "bytes": 3844477,
-    "sha256": "615ed4f2ceec24f4684c27c0ff7747388dde518b28ca2b9849585db0b3dade40"
+    "url": "assets/boards/havana-1600.ca8001d5bbf47851.world",
+    "bytes": 3844476,
+    "sha256": "ca8001d5bbf478512b9517f3505e5b7beee2c2ad900013e3e26fd179c7fe07e8"
   },
   "assets/boards/san-juan-1550.world": {
-    "url": "assets/boards/san-juan-1550.14d88d58371aee53.world",
-    "bytes": 3534191,
-    "sha256": "14d88d58371aee534f3891e4fabcb45f01230ef106c95e26b7fc820a2f39684b"
+    "url": "assets/boards/san-juan-1550.ef815dab092d085a.world",
+    "bytes": 3534185,
+    "sha256": "ef815dab092d085afbb6686db0f1e8c16c59caffdcf9a54b6e421cba05af7f31"
   },
   "assets/boards/cartagena-1550.world": {
-    "url": "assets/boards/cartagena-1550.c38af98b84caf329.world",
+    "url": "assets/boards/cartagena-1550.41c4443eb933d27a.world",
     "bytes": 3671371,
-    "sha256": "c38af98b84caf329ce0dce0905c35d3652b137f47457520178609a917acdb049"
+    "sha256": "41c4443eb933d27a6c8c1729e8fdafa79723c66d331bebc9d1038d4cfc148c1c"
   },
   "assets/boards/nombre-de-dios-1550.world": {
-    "url": "assets/boards/nombre-de-dios-1550.3d00507b872e2892.world",
+    "url": "assets/boards/nombre-de-dios-1550.7c2509214102c5a7.world",
     "bytes": 3823920,
-    "sha256": "3d00507b872e2892aef514a3a1dde676cf08fd08fa5afa994848c125549f750d"
+    "sha256": "7c2509214102c5a707fcdcc57a608c4d064d75372d9013687743c495be83032a"
   },
   "assets/boards/veracruz-1550.world": {
-    "url": "assets/boards/veracruz-1550.e43b78f8796484e4.world",
-    "bytes": 3399776,
-    "sha256": "e43b78f8796484e4b2ce30034d4ab4988dd9e45b8e71a163052871f4c1921d77"
+    "url": "assets/boards/veracruz-1550.94a487ad801ca18c.world",
+    "bytes": 3399769,
+    "sha256": "94a487ad801ca18ca9cedc418e8592e6e340fe7e24f3da2c8da49f2bfdeb85e1"
   },
   "assets/boards/campeche-1550.world": {
-    "url": "assets/boards/campeche-1550.3282a3ee7586e1d7.world",
-    "bytes": 3566116,
-    "sha256": "3282a3ee7586e1d7008921ee1ca223dfd7ed4759279dabc41691a78bc1fe174f"
+    "url": "assets/boards/campeche-1550.db01c569f581d1af.world",
+    "bytes": 3566118,
+    "sha256": "db01c569f581d1af315a5e0c93f7475276d614300fba83b6f706b9fd79de0959"
   },
   "assets/boards/santa-marta-1550.world": {
-    "url": "assets/boards/santa-marta-1550.300ce1d55a045467.world",
-    "bytes": 3516903,
-    "sha256": "300ce1d55a045467b39fc9c7fb860e0014108d93704db750b91851862998ff6a"
+    "url": "assets/boards/santa-marta-1550.388f4052a2a46d81.world",
+    "bytes": 3516914,
+    "sha256": "388f4052a2a46d8160bb07c87d691d1960d370416535d45ba6b58235ad8d6dff"
   },
   "assets/boards/cumana-1550.world": {
-    "url": "assets/boards/cumana-1550.0cb4f3dee9b69a70.world",
+    "url": "assets/boards/cumana-1550.bd2544777fb57b46.world",
     "bytes": 3280523,
-    "sha256": "0cb4f3dee9b69a70c3626493cd831087cca57d21f4b37d11d12d0d83a2df6c9d"
+    "sha256": "bd2544777fb57b46824199538ef31ef85a7db5dabd3d897c6934e68cab2c22dd"
   },
   "assets/boards/coro-1550.world": {
-    "url": "assets/boards/coro-1550.6505203df6962a60.world",
-    "bytes": 3763433,
-    "sha256": "6505203df6962a601e89ce3a9953a8f8c3f7310392d21009164288b167419393"
+    "url": "assets/boards/coro-1550.bf94f485c0481cbc.world",
+    "bytes": 3763436,
+    "sha256": "bf94f485c0481cbc606693343eaa5a44719d42e8ecfbbfb9eb832d0722470cda"
   },
   "assets/boards/panama-viejo-1550.world": {
-    "url": "assets/boards/panama-viejo-1550.68b14f18842cf928.world",
-    "bytes": 4820472,
-    "sha256": "68b14f18842cf92806149471c78975b75741cacc7af6573dfbead3875e775077"
+    "url": "assets/boards/panama-viejo-1550.13ddbec65648eee4.world",
+    "bytes": 4820481,
+    "sha256": "13ddbec65648eee4bd303da8861aa5c8da8fe7838cb9b3858d39e634a7683886"
   },
   "assets/boards/acapulco-1550.world": {
-    "url": "assets/boards/acapulco-1550.e7b0b38020489a20.world",
-    "bytes": 3697264,
-    "sha256": "e7b0b38020489a208f33c37414a8d7f3565f6b9be038b484769ee700d8ee5262"
+    "url": "assets/boards/acapulco-1550.bfb2d7062bac6733.world",
+    "bytes": 3697265,
+    "sha256": "bfb2d7062bac6733b481694724407080565a10d479892618508615d22c1f2cf9"
   },
   "assets/boards/santiago-de-cuba-1550.world": {
-    "url": "assets/boards/santiago-de-cuba-1550.5fd946f2c57de03c.world",
-    "bytes": 4156159,
-    "sha256": "5fd946f2c57de03c8ac2d0ba2570e763ac8f69cdf4b42635ae2079fdb968c4f6"
+    "url": "assets/boards/santiago-de-cuba-1550.d809dbc9a8236194.world",
+    "bytes": 4156158,
+    "sha256": "d809dbc9a8236194a1fdadd0162b5f9d487ed773ffed9205778e21137fad2ab9"
   },
   "assets/boards/trujillo-1550.world": {
-    "url": "assets/boards/trujillo-1550.1c019d36ac53f779.world",
+    "url": "assets/boards/trujillo-1550.c1028613b660dce9.world",
     "bytes": 3964018,
-    "sha256": "1c019d36ac53f7798bb1d9cb54112f8f5b377d38c519625922342e9a09bbf1b7"
+    "sha256": "c1028613b660dce94cbfe4f9d4b1da57693179df83d3870fb8fd297ba09a4caf"
   },
   "assets/boards/callao-1550.world": {
-    "url": "assets/boards/callao-1550.987f03d5c6893013.world",
-    "bytes": 3467085,
-    "sha256": "987f03d5c68930138fd2a03004dca3580fd33b4359b6c20b0243b3cc7bef5c0c"
+    "url": "assets/boards/callao-1550.aae15344d8452a94.world",
+    "bytes": 3467088,
+    "sha256": "aae15344d8452a947447d141389d29b71bdbff4d8a32dda0429f7b82f8d85df1"
   },
   "assets/boards/las-palmas-1550.world": {
-    "url": "assets/boards/las-palmas-1550.45184a7e72d3afad.world",
-    "bytes": 5535074,
-    "sha256": "45184a7e72d3afadbeeafb16b79dab94ab39fa5aa9f14c5a46e388bd5fd6353e"
+    "url": "assets/boards/las-palmas-1550.8ccffc3fda8d5023.world",
+    "bytes": 5535073,
+    "sha256": "8ccffc3fda8d50234578df55c4f0c8a282c97cac37f7d716f0d0c4da97903bb1"
   },
   "assets/boards/tenerife-1550.world": {
-    "url": "assets/boards/tenerife-1550.647fdd215b455f59.world",
-    "bytes": 5217425,
-    "sha256": "647fdd215b455f59aa2bed5b8d0ff6f1e4f3a1bfa87556294d8d9bafd965c456"
+    "url": "assets/boards/tenerife-1550.5a880ffa90177dcd.world",
+    "bytes": 5217426,
+    "sha256": "5a880ffa90177dcd09e89617096bf126d4d1c18f3e0798bca04ef5077950f612"
   },
   "assets/boards/funchal-1550.world": {
-    "url": "assets/boards/funchal-1550.916bf43bad844f20.world",
+    "url": "assets/boards/funchal-1550.fee4aa3d2c9823be.world",
     "bytes": 6999232,
-    "sha256": "916bf43bad844f20a58da31363ab6ac533d4be095de54ca85320bc77bd8f2299"
+    "sha256": "fee4aa3d2c9823beacc4aa993235232640c274d7cd2c6dec8d0d9269448c58c0"
   },
   "assets/boards/angra-1550.world": {
-    "url": "assets/boards/angra-1550.90a7204ad2c0d142.world",
-    "bytes": 6242099,
-    "sha256": "90a7204ad2c0d142564d1fbf191a7ff6d10c33b553478f3ac9fd6dacfc664cc2"
+    "url": "assets/boards/angra-1550.af32faadf4514219.world",
+    "bytes": 6242098,
+    "sha256": "af32faadf45142197da5fba94cd4601290c4baa354f5e65937c9785047092a0f"
   },
   "assets/boards/ribeira-grande-1550.world": {
-    "url": "assets/boards/ribeira-grande-1550.7a421fec7f21af98.world",
-    "bytes": 4629138,
-    "sha256": "7a421fec7f21af98d130512b5c9ad2937ae6c5b0eb0bab23b7a4cc837b71f861"
+    "url": "assets/boards/ribeira-grande-1550.5f70f94ef37aebcb.world",
+    "bytes": 4629142,
+    "sha256": "5f70f94ef37aebcb62772cd08f262127ce403b793425ffc0a31979ec16618c38"
   },
   "assets/boards/salvador-da-bahia-1550.world": {
-    "url": "assets/boards/salvador-da-bahia-1550.3b376e88d6b42655.world",
-    "bytes": 3610302,
-    "sha256": "3b376e88d6b42655203d743e6e72b4d8ea0fd96e903faba9c26f3e96f678fbb4"
+    "url": "assets/boards/salvador-da-bahia-1550.fafd33e24c72a48c.world",
+    "bytes": 3610301,
+    "sha256": "fafd33e24c72a48ce073bbacc2a86fb9896f936150ac9ce18e4b539a91385110"
   },
   "assets/boards/sao-vicente-1550.world": {
-    "url": "assets/boards/sao-vicente-1550.ae29724b006cd37c.world",
+    "url": "assets/boards/sao-vicente-1550.56dd53591dd0dfb5.world",
     "bytes": 3881241,
-    "sha256": "ae29724b006cd37c778379b677f0118206a58921fde719d492a5d989f6722757"
+    "sha256": "56dd53591dd0dfb5c6eb565886732c64ad0aa6488a64d4300998eb89f42f73d9"
   },
   "assets/boards/olinda-1550.world": {
-    "url": "assets/boards/olinda-1550.5137c9879f3b7b9c.world",
-    "bytes": 4281597,
-    "sha256": "5137c9879f3b7b9cfd06b5c3c0f7b9285ccf8dda289f5713f87cbe98f4771ec9"
+    "url": "assets/boards/olinda-1550.7790ea99deffc00a.world",
+    "bytes": 4281603,
+    "sha256": "7790ea99deffc00a1df798c3dc45708bfe10f206f329b0117ed0de963491511e"
   },
   "assets/boards/goa-1550.world": {
-    "url": "assets/boards/goa-1550.f67e1e5aa858182b.world",
-    "bytes": 5292241,
-    "sha256": "f67e1e5aa858182b845c19de29c33df06714ae419ca72621269a30facb99e0bb"
+    "url": "assets/boards/goa-1550.c32c05204c7bba42.world",
+    "bytes": 5292255,
+    "sha256": "c32c05204c7bba42e076529f1075a4a7a3c87c75f82c273037207e225e207464"
   },
   "assets/boards/malacca-1550.world": {
-    "url": "assets/boards/malacca-1550.af55ab58f8a2987d.world",
-    "bytes": 5681938,
-    "sha256": "af55ab58f8a2987d0becec27b1326ddfaf338434d197ca3ad357eceb60d23c44"
+    "url": "assets/boards/malacca-1550.89d7b998da650d03.world",
+    "bytes": 5681937,
+    "sha256": "89d7b998da650d03ef4d5e7d80be0f3511cd92b7438d2b2c16cc3ef8fb8beb22"
   },
   "assets/boards/malacca-1600.world": {
-    "url": "assets/boards/malacca-1600.567957e17183f4d2.world",
-    "bytes": 5771795,
-    "sha256": "567957e17183f4d24bfbe14c5a3aae63aae8f0ead5242157a76d1eaf2542a54b"
+    "url": "assets/boards/malacca-1600.43cede063ecc1c31.world",
+    "bytes": 5771794,
+    "sha256": "43cede063ecc1c31af89dc3b4872491962ba07fdb71cde09f030fb8cf4f21392"
   },
   "assets/boards/nagasaki-1550.world": {
-    "url": "assets/boards/nagasaki-1550.e51671da91c5f33f.world",
-    "bytes": 5157331,
-    "sha256": "e51671da91c5f33f0ad5251dbc12baa3af892e67959e39bf877f21d018580880"
+    "url": "assets/boards/nagasaki-1550.7a7f9a23d45f42b8.world",
+    "bytes": 5157340,
+    "sha256": "7a7f9a23d45f42b8e1ce5042cfc8bf92996039e58500264d93d9818aa7b01690"
   },
   "assets/board/game.js": {
-    "url": "assets/board/game.c79595fddf73228f.js",
-    "bytes": 3601172,
-    "sha256": "c79595fddf73228fa4dec68865b4b04b9e898c4a0a4231d73c4808a4a1339e10"
+    "url": "assets/board/game.18db2ca9eb8b1763.js",
+    "bytes": 3610149,
+    "sha256": "18db2ca9eb8b1763acd5e89d42780271874e6431435f158f6e2c74cc577dc635"
   },
   "assets/board/runtime.js": {
     "url": "assets/board/runtime.c1ecb38a56802942.js",
@@ -1230,239 +1230,239 @@
     "sha256": "c8015f5c74ddbd435cae3b08157e35cbcc79aac46bdc2d30c28f9f5ad984fb28"
   },
   "assets/boards/lisbon-1550.json": {
-    "url": "assets/boards/lisbon-1550.641e4aa9c3292a06.json",
-    "bytes": 1864339,
-    "sha256": "641e4aa9c3292a06d3f966009293b1800c10b055baca4fa66c106f83a3f0c907"
+    "url": "assets/boards/lisbon-1550.cc27a9c0579b397f.json",
+    "bytes": 1864338,
+    "sha256": "cc27a9c0579b397f6147a266b2191e1163530618322e903fb4a540971e800f13"
   },
   "assets/boards/lisbon-1650.json": {
-    "url": "assets/boards/lisbon-1650.73f179a08e7818fd.json",
-    "bytes": 1904488,
-    "sha256": "73f179a08e7818fdb0d4dc022fdfe1da6b3f7d9be54f28ec46214c46447b3b47"
+    "url": "assets/boards/lisbon-1650.8a8c3687ac91a913.json",
+    "bytes": 1904487,
+    "sha256": "8a8c3687ac91a9133f9034d447a7616fdb1ac9478f3fa64a7e49d86a714604c5"
   },
   "assets/boards/cadiz-1550.json": {
-    "url": "assets/boards/cadiz-1550.500170b2a9b74b42.json",
-    "bytes": 762471,
-    "sha256": "500170b2a9b74b429c766de6d2074bb73d329289983fd8be1f8b2eb9f3dc5b19"
+    "url": "assets/boards/cadiz-1550.68baa7c64bdaf456.json",
+    "bytes": 762470,
+    "sha256": "68baa7c64bdaf4560d73ab121e51ce02796de74d836f9899bc8600b35a0c5732"
   },
   "assets/boards/sanlucar-1550.json": {
-    "url": "assets/boards/sanlucar-1550.57bb7e1b9651e03d.json",
-    "bytes": 1046605,
-    "sha256": "57bb7e1b9651e03dece11a7ccfb884677a593dbdd3667e36741e8400aabe4baa"
+    "url": "assets/boards/sanlucar-1550.0fa55623a47e6dc5.json",
+    "bytes": 1046604,
+    "sha256": "0fa55623a47e6dc55f3a54edc540bbe61ac80d3d86762b656ef005067162903a"
   },
   "assets/boards/palos-huelva-1550.json": {
-    "url": "assets/boards/palos-huelva-1550.1be1f7e62607a39c.json",
-    "bytes": 1034010,
-    "sha256": "1be1f7e62607a39c3e78a3f61800cece7f1d607d81f903b0d40cd0980fad0444"
+    "url": "assets/boards/palos-huelva-1550.1f92a310398f3c8f.json",
+    "bytes": 1034009,
+    "sha256": "1f92a310398f3c8fa2ac8627b86f2460f0c5efee5ad83972fe9a3e7312490299"
   },
   "assets/boards/huelva-1550.json": {
-    "url": "assets/boards/huelva-1550.5f1cd6e91a70c67c.json",
-    "bytes": 927488,
-    "sha256": "5f1cd6e91a70c67c2c29247ef915f6bb4d231b6c8d326c69bb8feab2eb66ef85"
+    "url": "assets/boards/huelva-1550.70d875fdd61855c5.json",
+    "bytes": 927487,
+    "sha256": "70d875fdd61855c5f35fa37c7c247873e19255842f5e559c3c6cfa35dbfe0b86"
   },
   "assets/boards/la-coruna-1550.json": {
-    "url": "assets/boards/la-coruna-1550.55a9006e7e2f6161.json",
-    "bytes": 894126,
-    "sha256": "55a9006e7e2f61617da72b0ea34faaf3605fabc6aa3d08d35d0a9851884d3520"
+    "url": "assets/boards/la-coruna-1550.d99161ba32d96c0c.json",
+    "bytes": 894125,
+    "sha256": "d99161ba32d96c0cb333e74d3bf591b9c1dbd9fb0adf1ed248a09c4a8c08ae57"
   },
   "assets/boards/setubal-1550.json": {
-    "url": "assets/boards/setubal-1550.4566bc332a88e0d3.json",
-    "bytes": 1065566,
-    "sha256": "4566bc332a88e0d378e4f32f076f66363ceddf7ef55aa175ae0d3725c920dd59"
+    "url": "assets/boards/setubal-1550.8263e64bc6d26cd6.json",
+    "bytes": 1065565,
+    "sha256": "8263e64bc6d26cd661473450cedc5103e9d38399222599c3d7bf9af16335fdb1"
   },
   "assets/boards/seville-1550.json": {
-    "url": "assets/boards/seville-1550.b65fda620ea25d3d.json",
-    "bytes": 1934545,
-    "sha256": "b65fda620ea25d3db55b7ded063700a00ca416af16b8328e6c3a72509cd701da"
+    "url": "assets/boards/seville-1550.b5d17c1b3c83e808.json",
+    "bytes": 1934544,
+    "sha256": "b5d17c1b3c83e8087ae6c22aedf48560f29dd91de655258691d514b48ff85127"
   },
   "assets/boards/porto-1550.json": {
-    "url": "assets/boards/porto-1550.a04d4d02ec630017.json",
-    "bytes": 1000914,
-    "sha256": "a04d4d02ec630017f3b7e3a10a1b6ada5b80249f6c29853cc278229fc785ca2e"
+    "url": "assets/boards/porto-1550.46c3254ac4af7dd0.json",
+    "bytes": 1000913,
+    "sha256": "46c3254ac4af7dd00c2165f66624bdde0432b561b2974baeeb22e1d52116de2e"
   },
   "assets/boards/cadiz-sanlucar-1550.json": {
-    "url": "assets/boards/cadiz-sanlucar-1550.772319b8ed375997.json",
-    "bytes": 760561,
-    "sha256": "772319b8ed375997d8c1a011a437cedd400dd8b3bacf64d7885cde63269e4797"
+    "url": "assets/boards/cadiz-sanlucar-1550.734ae92b551969ba.json",
+    "bytes": 760560,
+    "sha256": "734ae92b551969ba380ef26728013ea5b8ef30492cfecaafc9c04db6a87f376d"
   },
   "assets/boards/quebec-1550.json": {
-    "url": "assets/boards/quebec-1550.8f57085c7c7adb39.json",
-    "bytes": 727253,
-    "sha256": "8f57085c7c7adb397f99376d815a203934f4910bdb0e9a6bd66c8edcfbed7b05"
+    "url": "assets/boards/quebec-1550.88ec52d7761c0af1.json",
+    "bytes": 727252,
+    "sha256": "88ec52d7761c0af10db19d8d6ce1349b6875b0048a0e9bfc4456a9e9fe7bc019"
   },
   "assets/boards/boston-1550.json": {
-    "url": "assets/boards/boston-1550.61125110e0f4df24.json",
-    "bytes": 794923,
-    "sha256": "61125110e0f4df249a7ab4dfd9fdc559efa49ab72d65baacf23b10eaf702ae45"
+    "url": "assets/boards/boston-1550.9b6169dbc81f63a9.json",
+    "bytes": 794922,
+    "sha256": "9b6169dbc81f63a9c3b3409244dc3a2cd320e3d91b44cb6fe414a7a94227624f"
   },
   "assets/boards/plymouth-colony-1550.json": {
-    "url": "assets/boards/plymouth-colony-1550.a19377ca00f13d6a.json",
-    "bytes": 817275,
-    "sha256": "a19377ca00f13d6a20e9a25eef33b4be285bb0caa3f0f2032154d65b9a58ebf9"
+    "url": "assets/boards/plymouth-colony-1550.c1dda101d7e960b5.json",
+    "bytes": 817274,
+    "sha256": "c1dda101d7e960b5a5550dfd7ef3a818171da5a9aa9facbeda07429bd1ba230f"
   },
   "assets/boards/new-amsterdam-1550.json": {
-    "url": "assets/boards/new-amsterdam-1550.8398a898abe87638.json",
-    "bytes": 741933,
-    "sha256": "8398a898abe8763846097111c1533d6204ee5e1f2d425fdc7bf96954951158ed"
+    "url": "assets/boards/new-amsterdam-1550.1530f0bcdbe4aacb.json",
+    "bytes": 741932,
+    "sha256": "1530f0bcdbe4aacb4dd34aa02f2ac7f6dad346ad751e130db8447aa37063d208"
   },
   "assets/boards/philadelphia-1550.json": {
-    "url": "assets/boards/philadelphia-1550.67fe6c5eaa8b86bb.json",
-    "bytes": 793490,
-    "sha256": "67fe6c5eaa8b86bb4df254efbed08aa7e55dca1caa25aada3b3900f1ab5ed180"
+    "url": "assets/boards/philadelphia-1550.23de518e28e5dec3.json",
+    "bytes": 793489,
+    "sha256": "23de518e28e5dec3109d78cf3779f51fe40b16228079d6cc4303ac4e92f7d120"
   },
   "assets/boards/jamestown-1550.json": {
-    "url": "assets/boards/jamestown-1550.7af5c7f997a1a85e.json",
-    "bytes": 714866,
-    "sha256": "7af5c7f997a1a85ea390d2ea0f40f651b980c968ce7eac6e75f75204b897e691"
+    "url": "assets/boards/jamestown-1550.eb76e35d18c43850.json",
+    "bytes": 714865,
+    "sha256": "eb76e35d18c438504f75ad45e55758a9120021c734fdb102a662104b19630a20"
   },
   "assets/boards/jamestown-1607.json": {
-    "url": "assets/boards/jamestown-1607.582caafa006bd0f0.json",
-    "bytes": 595156,
-    "sha256": "582caafa006bd0f023825783365e0784b1e2a3a9f0a8a1a65f7294b93e0e9ca9"
+    "url": "assets/boards/jamestown-1607.380d298632366803.json",
+    "bytes": 595155,
+    "sha256": "380d2986323668035e0505e88edf059ff0b8e05fa81bd6cdcee72844dab22b33"
   },
   "assets/boards/rio-de-janeiro-1550.json": {
-    "url": "assets/boards/rio-de-janeiro-1550.2f5df0f48f5fd473.json",
-    "bytes": 751902,
-    "sha256": "2f5df0f48f5fd47339faa40c41a4f8abdbd6d36b28f929f11da8e80dee36a8d6"
+    "url": "assets/boards/rio-de-janeiro-1550.284d78b8d582a9e3.json",
+    "bytes": 751901,
+    "sha256": "284d78b8d582a9e3a30c225dbfead32f1c720dc3045f8dfc8ce8e444b337be91"
   },
   "assets/boards/santo-domingo-1550.json": {
-    "url": "assets/boards/santo-domingo-1550.bd6c15f869be8c41.json",
-    "bytes": 893520,
-    "sha256": "bd6c15f869be8c410534ed9d9de54851162611463d898b71ee40203722fda9f0"
+    "url": "assets/boards/santo-domingo-1550.5a54f71b07abc1e5.json",
+    "bytes": 893519,
+    "sha256": "5a54f71b07abc1e5d3dca98dff87f4cdb7669500594326715d012851a656d619"
   },
   "assets/boards/havana-1550.json": {
-    "url": "assets/boards/havana-1550.a6180fe14aa2add6.json",
-    "bytes": 778483,
-    "sha256": "a6180fe14aa2add6518d9063a8c190c446ebff1e4224e8a533a6b90b918925cc"
+    "url": "assets/boards/havana-1550.639dead895b45fb8.json",
+    "bytes": 778482,
+    "sha256": "639dead895b45fb8739b64ebbb0e6153da146a2934826dd07fd6b79702feeb09"
   },
   "assets/boards/havana-1600.json": {
-    "url": "assets/boards/havana-1600.da61f3e01ea706d6.json",
-    "bytes": 762666,
-    "sha256": "da61f3e01ea706d69f99c5884f2a1802715de6a130fe9f012a3da2d84ba0dfb7"
+    "url": "assets/boards/havana-1600.8f800685fe2d71c4.json",
+    "bytes": 762665,
+    "sha256": "8f800685fe2d71c4c914ba0cbb76c808bc6d3fd21a8486425d94b31f740e6757"
   },
   "assets/boards/san-juan-1550.json": {
-    "url": "assets/boards/san-juan-1550.f4e5b05c92b0d5e1.json",
-    "bytes": 638748,
-    "sha256": "f4e5b05c92b0d5e1b258b49308700d6161594ca93e159ec608887ef524e5ad0e"
+    "url": "assets/boards/san-juan-1550.42f6da33ec6bbc00.json",
+    "bytes": 638747,
+    "sha256": "42f6da33ec6bbc00ac82f8030b1dad57cc6fcd86fd9a6aad262818faa8d1dff6"
   },
   "assets/boards/cartagena-1550.json": {
-    "url": "assets/boards/cartagena-1550.b9e63b3eea86adfa.json",
-    "bytes": 680635,
-    "sha256": "b9e63b3eea86adfaeb5f16ff0badffa1b38a028c6515bb85a975b86cfa207949"
+    "url": "assets/boards/cartagena-1550.e870a8563920c9d3.json",
+    "bytes": 680634,
+    "sha256": "e870a8563920c9d3e51811ea21d859a53db75ccc1dc6b7135fb88d69c21f1515"
   },
   "assets/boards/nombre-de-dios-1550.json": {
-    "url": "assets/boards/nombre-de-dios-1550.33b511389ef68f54.json",
-    "bytes": 642204,
-    "sha256": "33b511389ef68f54c6d904ed2449e70268f3afe40bc412ee79a51c03b1651f73"
+    "url": "assets/boards/nombre-de-dios-1550.ebe8e536fe8dc00d.json",
+    "bytes": 642203,
+    "sha256": "ebe8e536fe8dc00df1d482d5a8bafceeea59cc8562f78b7a35f78d29fbff8880"
   },
   "assets/boards/veracruz-1550.json": {
-    "url": "assets/boards/veracruz-1550.17f4136c74e80207.json",
-    "bytes": 644989,
-    "sha256": "17f4136c74e802077425f8a1e1a665e22b4f1e78aaf1e2283cf963b6127a72ab"
+    "url": "assets/boards/veracruz-1550.fdab0e2dfc39ee64.json",
+    "bytes": 644988,
+    "sha256": "fdab0e2dfc39ee6411237c22af35b941919bff6cf25fcee347a0853098c99fc8"
   },
   "assets/boards/campeche-1550.json": {
-    "url": "assets/boards/campeche-1550.1a220690735e6d87.json",
-    "bytes": 652502,
-    "sha256": "1a220690735e6d876e477970094077d3440687064a023b2da238f5cb11426bb2"
+    "url": "assets/boards/campeche-1550.a19ec0a46e3fe8a9.json",
+    "bytes": 652501,
+    "sha256": "a19ec0a46e3fe8a9342bd221f6e72291a62cb63255579ea1f0284e12b8eb5f7e"
   },
   "assets/boards/santa-marta-1550.json": {
-    "url": "assets/boards/santa-marta-1550.f2ab1d4208bd3c22.json",
-    "bytes": 650756,
-    "sha256": "f2ab1d4208bd3c22420c2ab1737b701cbb3eb0cc05b694b91b6cd9e34c1303a9"
+    "url": "assets/boards/santa-marta-1550.f2152f9850ab04d8.json",
+    "bytes": 650755,
+    "sha256": "f2152f9850ab04d8090d9727ffbc533190a8c8c56694a131f69058cc2a24ad31"
   },
   "assets/boards/cumana-1550.json": {
-    "url": "assets/boards/cumana-1550.ec69e110b99aa4fa.json",
-    "bytes": 641589,
-    "sha256": "ec69e110b99aa4fabb87168d03dd586541fbd5c7bbd6ce1eefc659c812357139"
+    "url": "assets/boards/cumana-1550.d64e74b953d64f27.json",
+    "bytes": 641588,
+    "sha256": "d64e74b953d64f272dcff595f37346de6a5fb489f356ac1c9a0491cceda3ca90"
   },
   "assets/boards/coro-1550.json": {
-    "url": "assets/boards/coro-1550.c35c28324f8a81f1.json",
-    "bytes": 712609,
-    "sha256": "c35c28324f8a81f1aa60bd6b53e32d80c1d875e480c2fce74e90c69c9602d36b"
+    "url": "assets/boards/coro-1550.486a59385d0dd94e.json",
+    "bytes": 712608,
+    "sha256": "486a59385d0dd94e43182b685af03fa0eb997fc91fddfbd817c26ea3fbb2afef"
   },
   "assets/boards/panama-viejo-1550.json": {
-    "url": "assets/boards/panama-viejo-1550.e01b0f75d5b8b5f6.json",
-    "bytes": 847583,
-    "sha256": "e01b0f75d5b8b5f63273a001ad95c24b2fc9aed9a5024f3cb29580bf823d9e58"
+    "url": "assets/boards/panama-viejo-1550.9881854fa7b4284a.json",
+    "bytes": 847582,
+    "sha256": "9881854fa7b4284ae0464a33ffb677b718a8d7fd90ac963914496230b47579a5"
   },
   "assets/boards/acapulco-1550.json": {
-    "url": "assets/boards/acapulco-1550.9d092045a08f6860.json",
-    "bytes": 634884,
-    "sha256": "9d092045a08f6860bd11c64332181c3727f2fa5fcfbd5ec80ab4048aee9b61a3"
+    "url": "assets/boards/acapulco-1550.b63aa8e2ef022a52.json",
+    "bytes": 634883,
+    "sha256": "b63aa8e2ef022a5249f60c18bc20499a6ce6e9e607873ab59dc75d56794f73e8"
   },
   "assets/boards/santiago-de-cuba-1550.json": {
-    "url": "assets/boards/santiago-de-cuba-1550.3aaa6070542734bf.json",
-    "bytes": 797209,
-    "sha256": "3aaa6070542734bf4d94fdbc2168ae5be8ed7297a8cf9aad20e70deb7f9e267e"
+    "url": "assets/boards/santiago-de-cuba-1550.432a34985aebcac9.json",
+    "bytes": 797208,
+    "sha256": "432a34985aebcac969d3e997379db5854ad60fd2f8a7ba7a98729429a4253043"
   },
   "assets/boards/trujillo-1550.json": {
-    "url": "assets/boards/trujillo-1550.fa81870c2c8cafaa.json",
-    "bytes": 645396,
-    "sha256": "fa81870c2c8cafaae8acb2e7db7e6f81f691d613eeaa9a33fc9cd0efde5ecb51"
+    "url": "assets/boards/trujillo-1550.22e0d59d8e54ad4f.json",
+    "bytes": 645395,
+    "sha256": "22e0d59d8e54ad4f1965a271b37a0db1571cb6eadfe2322a4f1ae2e979696ff7"
   },
   "assets/boards/callao-1550.json": {
-    "url": "assets/boards/callao-1550.29c68a3114d05316.json",
-    "bytes": 680922,
-    "sha256": "29c68a3114d053165df0630b85a88cfc53f11198c9f1ac8585ff789874a13423"
+    "url": "assets/boards/callao-1550.98ab116b43e51e3e.json",
+    "bytes": 680921,
+    "sha256": "98ab116b43e51e3e65cba1f8235b5491c7e891e39280aff3cd22f26c09fa0bd2"
   },
   "assets/boards/las-palmas-1550.json": {
-    "url": "assets/boards/las-palmas-1550.499dc0cb71e44470.json",
-    "bytes": 921833,
-    "sha256": "499dc0cb71e44470fad3bf538ca51f63c607e735e6c7b5635b29af9cfb6b15eb"
+    "url": "assets/boards/las-palmas-1550.a299ce21f04a58fe.json",
+    "bytes": 921832,
+    "sha256": "a299ce21f04a58fe5bbf33e717b0069d66e5a2fa8c3d9f3f04b2986d307bb887"
   },
   "assets/boards/tenerife-1550.json": {
-    "url": "assets/boards/tenerife-1550.f0486c686c40ad63.json",
-    "bytes": 794134,
-    "sha256": "f0486c686c40ad632161bc3c627f37f1cbe56cc60eeaa279b7e7a436419a7d25"
+    "url": "assets/boards/tenerife-1550.4b8c9f1fbd0ac01b.json",
+    "bytes": 794133,
+    "sha256": "4b8c9f1fbd0ac01be7f03578a21820a928af9d5fd874c6023cf02232ec148e5f"
   },
   "assets/boards/funchal-1550.json": {
-    "url": "assets/boards/funchal-1550.563b9ae313645f2f.json",
-    "bytes": 971932,
-    "sha256": "563b9ae313645f2f20be6a47baf0af870896af554ae7e064da87564d0b0ac312"
+    "url": "assets/boards/funchal-1550.25651be6274cd01b.json",
+    "bytes": 971931,
+    "sha256": "25651be6274cd01b5d6d71e4a8779922d0da964ab5b15f990b96672da969c1d8"
   },
   "assets/boards/angra-1550.json": {
-    "url": "assets/boards/angra-1550.93d293d97ed58fcd.json",
-    "bytes": 934773,
-    "sha256": "93d293d97ed58fcd3e7b87ee18c92e0c6a4c9f886f3e556eb77fc52968448daf"
+    "url": "assets/boards/angra-1550.9f0d755dd373d9db.json",
+    "bytes": 934772,
+    "sha256": "9f0d755dd373d9db0ac3659b6a8db81309d0fc3c1a0991434ca69e411802f7a8"
   },
   "assets/boards/ribeira-grande-1550.json": {
-    "url": "assets/boards/ribeira-grande-1550.abfe18d5ab527bf9.json",
-    "bytes": 831697,
-    "sha256": "abfe18d5ab527bf9c082afb36b96a52f0a113c7bf2e3ba093ecfd2af585ab6c3"
+    "url": "assets/boards/ribeira-grande-1550.4a5be9f3b82e6669.json",
+    "bytes": 831696,
+    "sha256": "4a5be9f3b82e666935d7e75123fc50de9e8c29f9b25e8985552d1eda64c89128"
   },
   "assets/boards/salvador-da-bahia-1550.json": {
-    "url": "assets/boards/salvador-da-bahia-1550.fad19f1425d1ef77.json",
-    "bytes": 682685,
-    "sha256": "fad19f1425d1ef77bfc9a50023562efb8926cd34382f21bdf9cf3c7194696d44"
+    "url": "assets/boards/salvador-da-bahia-1550.c53cb66693959467.json",
+    "bytes": 682684,
+    "sha256": "c53cb66693959467fee0f79caa18711443aab0c01e9d528fde8012d19aa50f7a"
   },
   "assets/boards/sao-vicente-1550.json": {
-    "url": "assets/boards/sao-vicente-1550.2800c09118559b0b.json",
-    "bytes": 764957,
-    "sha256": "2800c09118559b0b671b91925985b7b8eeff60aca1a98628f47bc9340eaeb0a9"
+    "url": "assets/boards/sao-vicente-1550.02ee1fd590c84686.json",
+    "bytes": 764956,
+    "sha256": "02ee1fd590c8468641e7f269c003c7c65e7ac83a8b7bc2466d6c54df1e8957ee"
   },
   "assets/boards/olinda-1550.json": {
-    "url": "assets/boards/olinda-1550.b24acd7d51ba6275.json",
-    "bytes": 770493,
-    "sha256": "b24acd7d51ba62754bee6e27ae2f6dac22d9cac7986b3f79f86930fc145190e7"
+    "url": "assets/boards/olinda-1550.202bb401a4705163.json",
+    "bytes": 770492,
+    "sha256": "202bb401a4705163cc60bd72344b3920ad2d815e9ac3e4f262cafdc9dbb8dd2a"
   },
   "assets/boards/goa-1550.json": {
-    "url": "assets/boards/goa-1550.33ebeaf80d64d8ab.json",
-    "bytes": 916346,
-    "sha256": "33ebeaf80d64d8abe56a0679e521676a1d357352d760991ce23afc7f0c8067dc"
+    "url": "assets/boards/goa-1550.1ddacdb77d9feab4.json",
+    "bytes": 916345,
+    "sha256": "1ddacdb77d9feab47817401a66b98cf452cd6658a3b50aebde20e9265eed9098"
   },
   "assets/boards/malacca-1550.json": {
-    "url": "assets/boards/malacca-1550.7433a1949b1e06ef.json",
-    "bytes": 929821,
-    "sha256": "7433a1949b1e06ef23302bf64d5db28fd7d008237b99a2e0e0c047d0064a9e50"
+    "url": "assets/boards/malacca-1550.91baaf08c841457b.json",
+    "bytes": 929820,
+    "sha256": "91baaf08c841457b04a9b4409b33662f3a30b4ffaa388c62f5e1d0884d30b812"
   },
   "assets/boards/malacca-1600.json": {
-    "url": "assets/boards/malacca-1600.7a7249bc803df0fd.json",
-    "bytes": 936711,
-    "sha256": "7a7249bc803df0fdf7384f9fd5ac775cb22f3e80dba9151b8697cdad087414a3"
+    "url": "assets/boards/malacca-1600.e596bccb272f2809.json",
+    "bytes": 936710,
+    "sha256": "e596bccb272f28098ab750fd1e53347464655d250df54c39ecbeddcb9b751178"
   },
   "assets/boards/nagasaki-1550.json": {
-    "url": "assets/boards/nagasaki-1550.93fe74ee333db735.json",
-    "bytes": 869499,
-    "sha256": "93fe74ee333db735e76650c5a8b42c58124bb86a4cdbe5ab525d786178773b82"
+    "url": "assets/boards/nagasaki-1550.1e7da67fcf48d2d3.json",
+    "bytes": 869498,
+    "sha256": "1e7da67fcf48d2d322c420df1d819516e5ef69b5a9fb5edea8290fb307111f46"
   },
   "assets/world/land.json": {
     "url": "assets/world/land.171586c7917a28dc.json",
