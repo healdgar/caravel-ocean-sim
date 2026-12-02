@@ -35,7 +35,7 @@ import { MEADOW_GROUND_MIX, MEADOW_LITTER_MIX, MEADOW_LITTERS, MEADOW_GROUND_EDG
 
 // Levels of the blades' hierarchy, blades a cell, the side of a finest cell (metres), and how many cells across each
 // level's square about the eye.
-export const MEADOW_BLADE_LEVELS = 10;
+export const MEADOW_BLADE_LEVELS = 12;
 export const MEADOW_BLADE_CELL_BLADES = 64;
 export const MEADOW_BLADE_CELL0 = 0.1875;
 export const MEADOW_BLADE_GRID = 192;
@@ -152,6 +152,10 @@ struct MeadowBladeFrame {
   more: vec4u    // 1 when the shot and craters are worth reading, 0, 0, 0
 };
 fn meadowBladeShift() -> vec3f { return vec3f(nearTerrain.grid.y, 0.0, nearTerrain.grid.z); }
+// The height of the drawn continuum ground at a local (unshifted) point (js/continuum-ground.js).
+fn meadowBladeDrawnGround(localXZ: vec2f) -> f32 {
+  return meadowGroundY(localXZ, cfg.domain, elevation) + continuumGroundLift(localXZ + meadowBladeShift().xz);
+}
 fn meadowBladeFocal() -> f32 { return F.screen.y / max(2.0 * length(F.camUp.xyz), 1e-4); }
 fn meadowBladeUnit(h: u32) -> f32 { return f32(h >> 8u) * (1.0 / 16777216.0); }
 // Smooth noise over the lattice (0 to 1), at a point already scaled.
@@ -347,7 +351,7 @@ fn meadowBladeInView(centre: vec3f, radius: f32) -> bool {
   let most = bladeFrame.scene.x;
   if (most > 0.0 && length(off) > most) { return; }
   let mid = (lo + hi) * 0.5;
-  let ground = meadowGroundY(mid, cfg.domain, elevation) + continuumGroundLift(mid + meadowBladeShift().xz);
+  let ground = meadowBladeDrawnGround(mid);
   let centre = earthCurve(vec3f(mid.x, ground + 0.6, mid.y) + meadowBladeShift() - F.camPos.xyz, F.camPos.y);
   if (!meadowBladeInView(centre, side * 1.25 + 3.0)) { return; }
   let slot = atomicAdd(&bladeCells[0], 1u);
@@ -405,7 +409,7 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   let sp = sward.species[species];
   let shape = meadowShapeOf(sp);
   let lying = shape >= MEADOW_SHAPE_OVAL;
-  var ground = meadowGroundY(at, cfg.domain, elevation) + continuumGroundLift(at + meadowBladeShift().xz);
+  var ground = meadowBladeDrawnGround(at);
   if (ground < cfg.domain.w) { return; }
   h = continuumHash(h + 0x4c8a5f13u); let tall = meadowBladeUnit(h);
   h = continuumHash(h + 0x93d1e8b7u); let broad = meadowBladeUnit(h);
@@ -431,9 +435,9 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   if (snowGroundDepth(root) > select(0.92 * height, 0.01, lying)) { return; }
   let toMid = root + restStem * 0.5 - F.camPos.xyz;
   let dist = max(length(toMid), CONTINUUM_NEAREST);
-  if (!meadowBladeInView(earthCurve(toMid, F.camPos.y), height * 0.75 + 0.1)) { return; }
-  let view = toMid / dist;
   let perMetre = meadowBladeFocal() / dist;
+  if (!meadowBladeInView(earthCurve(toMid, F.camPos.y), max(height * 0.75 + 0.1, bladeFrame.sizes.y / max(perMetre, 1e-4)))) { return; }
+  let view = toMid / dist;
   let lenPx = length(restStem - view * dot(restStem, view)) * perMetre;
   // How squarely the eye sees the ground here: the ground's own slope, not flat ground's. A hillside facing the eye
   // shows it many more square metres of sward to a pixel than flat ground seen as low would.
@@ -456,8 +460,18 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   drawnWidth = max(drawnWidth, splat * MEADOW_BLADE_SPLAT_WIDE * clamp(1.0 - lenPx / splat, 0.0, 1.0));
   if (isFarBlade) { drawnWidth *= clamp(bitcast<f32>(bladeCellsRead[4]), 1.0, MEADOW_BLADE_SPLAT_BROADEST); }
   // The blades a pixel's ground holds, the ground seen at a slant, and the depth they lay drawn so.
+  // A row crop or stripped furlong only sows blades on its planted share (meadowBladeChoose), so scale ground density
+  // by that share; far splats still carve furrows and alleys pixel by pixel via meadowBladeRowShare.
+  var rowCover = 1.0;
+  if (mixAt >= MEADOW_GROUND_MIX && mixAt < MEADOW_LITTER_MIX) {
+    if (mixOf.rows.z > 0.0) { rowCover *= clamp(1.0 - mixOf.rows.w / mixOf.rows.z, 0.1, 1.0); }
+    if (mixOf.rows.x > 0.0 && mixOf.span.z == MEADOW_NO_MIX) {
+      rowCover *= clamp(mixOf.rows.y, 0.1, 1.0);
+      if (mixOf.plants.x > 0.0) { rowCover *= clamp(mixOf.plants.y, 0.1, 1.0); }
+    }
+  }
   let slant = max(groundSeen, 0.03);
-  let perPixel = MEADOW_BLADE_DENSITY * grows / (perMetre * perMetre * slant);
+  let perPixel = MEADOW_BLADE_DENSITY * grows * rowCover / (perMetre * perMetre * slant);
   // A broad leaf on its stalk hides the ground only with its leaf.
   let leafy = select(0.55, 0.62 * (1.0 - sp.form.w) + 0.08 * sp.form.w, shape == MEADOW_SHAPE_LEAF);
   let laid = perPixel * drawnLen * drawnWidth * leafy;
@@ -598,7 +612,7 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
 
 // ------------------------------------------------------------------------------------------------- draw
 export function meadowBladesDrawWGSL() {
-  return FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFACE_WGSL + SHADOW_FRAME + SKY_RENDER_FUNCS + CLOUD_SHADOW_BINDINGS + CONTINUUM_CORE_WGSL + MEADOW_COMMON_WGSL + /* wgsl */ `
+  return FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFACE_WGSL + SHADOW_FRAME + SKY_RENDER_FUNCS + CLOUD_SHADOW_BINDINGS + CONTINUUM_CORE_WGSL + continuumGroundWGSL(0, 14) + MEADOW_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var transLUT: texture_2d<f32>;
 @group(0) @binding(2) var skyLUT: texture_2d<f32>;
@@ -638,7 +652,7 @@ struct MeadowBladeVarying {
   @location(6) @interpolate(flat) look: vec4u,  // its species, its flags (1 head, 2 flower, 4 dry, 8 flat), its seed, its shape
   @location(7) @interpolate(flat) top: vec4f,   // drawn larger than it is: the sward's top about it, a plane (its normal, and
                                                 // its offset from the eye along it)
-  @location(8) @interpolate(flat) lift: vec2f   // x: how high the sward top stands over ground, y: continuumGroundLift at root
+  @location(8) @interpolate(flat) lift: f32     // and how high that top stands over the ground
 };
 struct MeadowBladeOut {
   @location(0) colour: vec4f,
@@ -721,11 +735,21 @@ fn meadowShadowVis(world: vec3f, normal: vec3f) -> vec3f {
   let curl = sp.form.z;
   var p = vec3f(0.0);
   var tangent = vec3f(0.0, 1.0, 0.0);
+  var splatPad = 1.0;
   if (lying) {
     // Lying on the ground, arched a little along it, its tip curling up as it dries.
     let len = length(reach);
     p = foot + reach * t + vec3f(0.0, curl * len * (0.10 * t * t + 0.05 * sin(3.14159265 * t)), 0.0);
     tangent = reach + vec3f(0.0, curl * len * (0.2 * t + 0.05 * 3.14159265 * cos(3.14159265 * t)), 0.0);
+  } else if (S == 1u) {
+    // A 1-segment far splat is a straight carrier triangle along reach (never curved by a vertical Bezier control
+    // point, which collapses wind-leaned splats to slivers). When magnified into a field splat (drawn.x > 1.8), centre
+    // and pad the carrier around foot at zero extra triangles so Poisson gaps stay closed while meadowBladeFieldFS
+    // reprojects depth, edges and crests pixel by pixel.
+    let fieldVS = smoothstep(1.8, 5.0, drawn.x);
+    splatPad = mix(1.0, 1.45, fieldVS);
+    p = foot + reach * mix(t, (t - 0.33) * splatPad, fieldVS);
+    tangent = reach;
   } else {
     // Its stem: rising, then arching over toward its tip.
     let tipAt = foot + reach;
@@ -751,7 +775,7 @@ fn meadowShadowVis(world: vec3f, normal: vec3f) -> vec3f {
     if ((flags & 1u) != 0u) { shape *= 1.0 + 0.45 * smoothstep(1.0 - sp.head.w - 0.04, 1.0 - sp.head.w, t); }
     if ((flags & 2u) != 0u && S >= 6u) { shape *= 1.0 + 4.5 * smoothstep(0.7, 0.86, t); }
   }
-  var at = p + sideways * (across * 0.5 * width * shape);
+  var at = p + sideways * (across * 0.5 * width * splatPad * shape);
   // The leaf's own facing: turned the way its seed turns it, square to its stem, cupped across. A leaf on the ground
   // faces up, its edges curled up as it dries; a needle or a twig is lit as the ground it lies on.
   var n = normalize(facing - tangent * dot(facing, tangent) + sideways * (across * 0.35));
@@ -776,33 +800,25 @@ fn meadowShadowVis(world: vec3f, normal: vec3f) -> vec3f {
   // (meadowBladeFS): the plane over the ground's slope there, as high as its mix stands.
   var top = vec4f(0.0, 1.0, 0.0, 0.0);
   var lift = 0.0;
-  var groundLift = 0.0;
-  let here = foot - meadowBladeShift();
-  let rawGroundHere = meadowGroundY(here.xz, cfg.domain, elevation);
+  let shift = meadowBladeShift();
   if (drawn.x > 1.8) {
+    let here = foot - shift;
     let rise = meadowGroundSlope(here.xz, cfg.domain, elevation);
     let up = normalize(vec3f(-rise.x, 1.0, -rise.y));
     lift = sp.extra.z * select(1.0, 0.62 + 0.55 * meadowCoverAt(here.xz).b, sp.extra.w > 0.5);
-    let distFoot = max(length(foot - F.camPos.xyz), CONTINUUM_NEAREST);
-    let splatEst = clamp(1.0 - (lift * 0.85 * meadowBladeFocal() / distFoot) / max(bladeFrame.sizes.y, 0.1), 0.0, 1.0);
-    // Recover continuumGroundLift already baked into root.y (foot.y = rawGround + groundLift + 0.85 * splatShare * rise)
-    // so distant sward reprojection and depth stay seated on the drawn continuum terrain mesh.
-    groundLift = foot.y - (rawGroundHere + select(0.75 * lift * splatEst, 0.0, lying));
-    let crown = vec3f(foot.x, rawGroundHere + groundLift + lift, foot.z);
+    let crown = vec3f(foot.x, meadowBladeDrawnGround(here.xz) + lift, foot.z);
     top = vec4f(up, dot(up, crown - F.camPos.xyz));
-  } else {
-    groundLift = foot.y - rawGroundHere;
   }
   // How high it stands over the ground, for the snow lying about it (js/wgsl/snow-surface.js snowOn): looked up only
   // while snow lies.
   var stand = 0.0;
   let snowNow = snowLying();
   if (max(max(snowNow.x, snowNow.y), max(snowNow.z, snowNow.w)) > 0.0005) {
-    stand = max(at.y - (meadowGroundY((at - meadowBladeShift()).xz, cfg.domain, elevation) + groundLift), 0.0);
+    stand = max(at.y - meadowBladeDrawnGround((at - shift).xz), 0.0);
   }
   var out: MeadowBladeVarying;
   out.top = top;
-  out.lift = vec2f(lift, groundLift);
+  out.lift = lift;
   out.position = F.viewProj * vec4f(earthCurve(at - F.camPos.xyz, F.camPos.y), 1.0);
   out.world = at;
   out.blade = vec3f(t, across, stand);
@@ -1048,16 +1064,17 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     reach = select(length(along), reach, meets);
     // A step from the plane onto the sward's top over the drawn continuum ground, at most halfway again.
     let first = F.camPos.xyz + ray * reach;
-    let over = first.y - (meadowGroundY(first.xz - shift.xz, cfg.domain, elevation) + v.lift.y + v.lift.x);
+    let over = first.y - (meadowBladeDrawnGround(first.xz - shift.xz) + v.lift);
     let climb = dot(ray, rise);
     reach += clamp(-over / select(climb, -1e-6, abs(climb) < 1e-6), -0.5 * reach, 0.5 * reach);
     world = F.camPos.xyz + ray * reach;
     let pixel = reach * 2.0 * length(F.camUp.xyz) / max(F.screen.y, 1.0);
-    let above = world.y - (meadowGroundY(world.xz - shift.xz, cfg.domain, elevation) + v.lift.y + v.lift.x);
+    let worldGround = meadowBladeDrawnGround(world.xz - shift.xz);
+    let above = world.y - (worldGround + v.lift);
     meets = meets && (above <= 1.5 * pixel + 0.05);
     let toward = select(vec2f(0.0, 1.0), normalize(ray.xz), dot(ray.xz, ray.xz) > 1e-8);
-    let ground = vec3f(world.x, meadowGroundY(world.xz - shift.xz, cfg.domain, elevation) + v.lift.y, world.z);
-    top = meadowBladeFieldTop(world.xz - shift.xz, pixel, max(abs(meet), 0.03), toward, v.lift.x, snowCured(ground));
+    let ground = vec3f(world.x, worldGround, world.z);
+    top = meadowBladeFieldTop(world.xz - shift.xz, pixel, max(abs(meet), 0.03), toward, v.lift, snowCured(ground));
     share = mix(1.0, select(0.0, top.hides, meets), field);
     world = mix(v.world, world, field);
   }
@@ -1183,7 +1200,7 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     fieldColour = fieldColour * fieldRain.albedo.x + meadowBladeFilm(manyFace, view, halfway, fieldRain.wet, direct) * mix(top.manyDeep.y, 1.0, top.lying);
     // Snow: a sward lower than the snow lying there is under it, lit as the ground's snow is; a taller one holds a
     // little of what is fresh on its tops.
-    let fieldSnow = snowOn(upFace, world, rainPixelFoot(world), 1.0, 0.0, v.lift.x, 0.3);
+    let fieldSnow = snowOn(upFace, world, rainPixelFoot(world), 1.0, 0.0, v.lift, 0.3);
     if (fieldSnow.cover > 0.0) {
       let snowSky = textureSampleLevel(envCube, sampC, vec3f(0.0, 1.0, 0.0), 6.0).rgb;
       let snowLit = fieldSnow.albedo * (direct * max(L.y, 0.0) / PI + snowSky)

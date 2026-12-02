@@ -698,7 +698,7 @@ const MEADOW_BLADE_PASSES = Object.freeze({
 });
 const MEADOW_BLADE_ENTRY_POINTS = Object.freeze({ reset: 'meadowBladeReset', cells: 'meadowBladeCells', args: 'meadowBladeArgs', sow: 'meadowBladeSow', finish: 'meadowBladeFinish' });
 // What the draws bind in group 0, beside the land's own (the frame, the sky's light, the land's light and shadow map).
-const MEADOW_BLADE_VIEW_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 15, 16, 17, 18, 19, 20, 21, 24]);
+const MEADOW_BLADE_VIEW_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24]);
 export function requestMeadowBladePrograms(device, shader, format, samples) {
   return requestOnce(device, `meadow blades ${format} ${samples}`, async () => {
     const C = GPUShaderStage.COMPUTE, VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
@@ -725,7 +725,7 @@ export function requestMeadowBladePrograms(device, shader, format, samples) {
     const view = device.createBindGroupLayout({ label: 'meadow blades view', entries: [
       buffer(0, 'uniform', VF), texture(1, 'float', '2d', VF), texture(2, 'float', '2d', VF), sampler(3, 'filtering', VF), texture(4, 'float', 'cube', VF),
       buffer(5, 'uniform', VF), buffer(6, 'uniform', VF), buffer(7, 'uniform', VF), buffer(8, 'read-only-storage', VF), buffer(9, 'uniform', VF),
-      texture(13, 'unfilterable-float', '2d', VF), texture(15, 'float', '2d', VF), texture(16, 'float', '2d', VF), texture(17, 'float', '2d', VF), sampler(18, 'filtering', VF), buffer(19, 'uniform', VF),
+      texture(13, 'unfilterable-float', '2d', VF), texture(14, 'unfilterable-float', '2d-array', VF), texture(15, 'float', '2d', VF), texture(16, 'float', '2d', VF), texture(17, 'float', '2d', VF), sampler(18, 'filtering', VF), buffer(19, 'uniform', VF),
       texture(20, 'depth', '2d', VF), sampler(21, 'comparison', VF), buffer(24, 'read-only-storage', VF),
     ] });
     const clouds = device.createBindGroupLayout({ label: 'meadow blades clouds', entries: [
@@ -924,7 +924,7 @@ export async function createMeadowGrass({
     viewGroups = lists.map((list, k) => {
       const own = new Map([
         [5, { buffer: cfgBuf }], [6, { buffer: swardBuf }], [7, { buffer: frameBuf }], [8, { buffer: list }], [9, { buffer: nearDomain }],
-        [13, elevationView], [15, land.get(5)], [16, coverView], [17, groundView], [18, land.get(8)],
+        [13, elevationView], [14, continuumGroundView(device)], [15, land.get(5)], [16, coverView], [17, groundView], [18, land.get(8)],
       ]);
       return device.createBindGroup({
         label: `${label} blades view ${MEADOW_BLADE_SEGMENTS[k]}`, layout: programs.view,
