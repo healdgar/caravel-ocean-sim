@@ -530,7 +530,12 @@ if (esbuild) {
       return new TextDecoder().decode(res.outputFiles[0].contents);
     };
     minJs = await bundleWithAssets(true);
+    pagesAssets.clear();
     pagesJs = await bundleWithAssets(false);
+    // Drop assets from tree-shaken dead exports so docs/assets-manifest.json only ships assets actually referenced in docs/index.html.
+    for (const [file, record] of [...pagesAssets]) {
+      if (!pagesJs.includes(record.url)) pagesAssets.delete(file);
+    }
   } else {
     minJs = esbuild.transformSync(minJs, { minify: true, format: 'esm', target: 'es2022', legalComments: 'none' }).code;
     pagesJs = esbuild.transformSync(pagesJs, { minify: true, format: 'esm', target: 'es2022', legalComments: 'none' }).code;
