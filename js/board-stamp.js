@@ -5,6 +5,8 @@
 // the towns; then every way and roof and watercourse as a line of its own width. JavaScript only sets the tables out
 // once. When the model's life changes a field, the same tables are written again and the pass run again.
 import { requestOnce } from './gpu-program-cache.js';
+import { OLD_WORLD_LAND } from './old-world.js';
+import { CROFT_SUBPLOT_WGSL } from './croft-layout.js';
 
 export const BOARD_STAMP_WGSL = /* wgsl */`
 struct Stamp {
@@ -17,7 +19,7 @@ struct Stamp {
 };
 struct Parcel {
   tint: vec4f,     // its ground's colour, and how strongly it covers the geography under it
-  lie: vec4f,      // cos and sin of the way its strips run, their width in metres, 1 where a hedge bounds it
+  lie: vec4f,      // cos and sin of the way its strips run, strip width in m (>0) or garden croft flag (<0), 1 where a hedge bounds it
 };
 @group(0) @binding(0) var<uniform> stamp: Stamp;
 @group(0) @binding(1) var furlongs: texture_2d<u32>;
@@ -28,6 +30,15 @@ struct Parcel {
 const TOWN_GROUND = vec3f(0.588, 0.525, 0.431);
 const HEDGE = vec3f(0.227, 0.298, 0.173);
 const BAULK = vec3f(0.56, 0.52, 0.42);
+const CROFT_TINT_APPLE = vec3f(0.455, 0.505, 0.285);
+const CROFT_TINT_FIG = vec3f(0.485, 0.500, 0.295);
+const CROFT_TINT_BEDS_SOIL = vec3f(0.435, 0.355, 0.250);
+const CROFT_TINT_BEDS_HERB = vec3f(0.395, 0.455, 0.235);
+const CROFT_TINT_PADDOCK = vec3f(0.515, 0.535, 0.310);
+const CROFT_TINT_VINE = vec3f(0.675, 0.575, 0.385);
+const CROFT_TINT_OLIVE = vec3f(0.502, 0.478, 0.322);
+const CROFT_TINT_PATH = vec3f(0.565, 0.505, 0.395);
+` + CROFT_SUBPLOT_WGSL + /* wgsl */`
 
 @vertex fn fieldVS(@builtin(vertex_index) k: u32) -> @builtin(position) vec4f {
   return vec4f(f32((k << 1u) & 2u) * 2.0 - 1.0, f32(k & 2u) * 2.0 - 1.0, 0.0, 1.0);
@@ -35,6 +46,34 @@ const BAULK = vec3f(0.56, 0.52, 0.42);
 
 fn furlongAt(cell: vec2i) -> u32 {
   return textureLoad(furlongs, clamp(cell, vec2i(0), vec2i(i32(stamp.cells) - 1)), 0).r;
+}
+
+fn croftGroundTint(parcelId: u32, lieCS: vec2f, world: vec2f, baseTint: vec3f, tropical: bool, texel: f32) -> vec3f {
+  let sub = croftSubplotEval(parcelId, lieCS, world, tropical);
+  var col = CROFT_TINT_PADDOCK;
+  if (sub.kind == CROFT_KIND_APPLE) {
+    col = CROFT_TINT_APPLE;
+  } else if (sub.kind == CROFT_KIND_FIG) {
+    col = CROFT_TINT_FIG;
+  } else if (sub.kind == CROFT_KIND_BEDS) {
+    // Rich loamy kitchen-garden earth with subtle segmented bed breaks (attenuated cleanly before Nyquist).
+    let flip = ((bitcast<u32>(sub.subI) + bitcast<u32>(sub.subJ)) & 1u) != 0u;
+    let bedAlong = select(sub.localU, sub.localV, flip);
+    let bedFade = smoothstep(3.2, 1.0, texel);
+    let inBed = smoothstep(0.46, 0.34, abs(fract(bedAlong / 6.4) - 0.5));
+    col = mix(CROFT_TINT_BEDS_SOIL, CROFT_TINT_BEDS_HERB, mix(0.24, 0.38 * inBed, bedFade));
+  } else if (sub.kind == CROFT_KIND_VINE) {
+    col = CROFT_TINT_VINE;
+  } else if (sub.kind == CROFT_KIND_OLIVE) {
+    col = CROFT_TINT_OLIVE;
+  }
+  let parcelTone = clamp(baseTint.g / (128.0 / 255.0), 0.86, 1.14);
+  let subTone = 0.93 + 0.14 * croftUnit(sub.seed ^ 0x517cc1b7u);
+  col *= parcelTone * subTone;
+  let pathHalf = max(CROFT_PATH_HALF, 0.55 * texel);
+  let pathEdge = smoothstep(pathHalf + 0.6 * texel + 0.35, max(0.0, pathHalf - 0.35 * texel), sub.pathDist);
+  let pathAlpha = clamp(CROFT_PATH_HALF / pathHalf, 0.36, 1.0) * 0.78 * pathEdge;
+  return mix(col, CROFT_TINT_PATH * parcelTone, pathAlpha);
 }
 
 @fragment fn fieldFS(@builtin(position) position: vec4f) -> @location(0) vec4f {
@@ -48,6 +87,8 @@ fn furlongAt(cell: vec2i) -> u32 {
   var cover = 0.0;
   var weight = 0.0;
   var other = 0.0;
+  var cachedCroftId = 0u;
+  var cachedCroftTint = vec3f(0.0);
   // The furlongs of the cells round the point, each by how near it is: a bound between two is a soft band a
   // cell and a half wide, not a stair.
   for (var j = -1; j <= 2; j++) {
@@ -65,6 +106,13 @@ fn furlongAt(cell: vec2i) -> u32 {
         // Ploughed and planted in strips, along the furlong's own lie.
         let across = dot(world, vec2f(-parcel.lie.y, parcel.lie.x));
         tint *= 1.0 + 0.07 * sin(across * 6.2832 / max(parcel.lie.z, 3.0 * stamp.texel));
+      } else if (parcel.lie.z < 0.0) {
+        // Village croft enclosure patchwork (matching js/croft-layout.js).
+        if (id != cachedCroftId) {
+          cachedCroftId = id;
+          cachedCroftTint = croftGroundTint(id - 1u, parcel.lie.xy, world, parcel.tint.rgb, parcel.lie.z < -1.5, stamp.texel);
+        }
+        tint = cachedCroftTint;
       }
       colour += tint * parcel.tint.a * w;
       cover += parcel.tint.a * w;
@@ -126,7 +174,7 @@ struct Way {
 // is left to the forest's own colours, and ground no one holds to the country's.
 const BOARD_USE_TINT = [
   [150, 134, 110, 0], // city: laid by the town's own ground
-  [84, 104, 52, 0.85], // watered gardens
+  [118, 128, 72, 0.82], // village crofts & kitchen gardens (per-subplot tinted in fieldFS)
   [128, 122, 82, 0.8], // olives over dry grass
   [176, 150, 100, 0.88], // warm golden-ochre sandy vineyard earth beneath 3D vine hedgerows
   [182, 158, 98, 0.88], // ripe corn and stubble
@@ -135,7 +183,7 @@ const BOARD_USE_TINT = [
   [88, 94, 58, 0.5], // scrub
   [40, 70, 34, 0], // wood
 ];
-const BOARD_STRIP_M = [0, 9, 0, 0, 14, 14, 0, 0, 0];
+const BOARD_STRIP_M = [0, 0, 0, 0, 14, 14, 0, 0, 0];
 const BOARD_ROAD_TINT = [182, 166, 134, 0.94], BOARD_LANE_TINT = [162, 148, 122, 0.78], BOARD_STREET_TINT = [164, 152, 130, 0.95], BOARD_QUAY_TINT = [174, 164, 148, 0.96], BOARD_SQUARE_TINT = [174, 164, 142, 0.96], BOARD_BRIDGE_TINT = [178, 168, 150, 0.98];
 const BOARD_WATER_TINT = [46, 54, 48, 0.82], BOARD_BANK_TINT = [70, 84, 58, 0.5], BOARD_ROOF_TINT = [158, 94, 66, 0.9], BOARD_THATCH_TINT = [164, 142, 92, 0.88];
 export const BOARD_WAY_FLOATS = 12;
@@ -143,11 +191,13 @@ export const BOARD_WAY_FLOATS = 12;
 // The tables the passes read, set out once from what the adapter made (its `stamp`).
 export function boardStampTables(board) {
   const parcels = new Float32Array((board.uses.length + 1) * 8);
+  const gardenFlag = board.tropical ? -2 : -1;
   board.uses.forEach((use, k) => {
-    const tint = BOARD_USE_TINT[use.kind], at = (k + 1) * 8, tone = (0.89 + 0.22 * use.shade) / 255;
+    const tint = BOARD_USE_TINT[use.kind], at = (k + 1) * 8, tone = (0.89 + 0.22 * (use.shade ?? 0.5)) / 255;
     const cover = use.wild ? 0 : tint[3];
+    const stripOrMode = cover > 0 ? (use.kind === OLD_WORLD_LAND.GARDEN ? gardenFlag : BOARD_STRIP_M[use.kind]) : 0;
     parcels.set([tint[0] * tone, tint[1] * tone, tint[2] * tone, cover,
-      Math.cos(use.heading || 0), Math.sin(use.heading || 0), cover > 0 ? BOARD_STRIP_M[use.kind] : 0, use.hedged ? 1 : 0], at);
+      Math.cos(use.heading || 0), Math.sin(use.heading || 0), stripOrMode, use.hedged ? 1 : 0], at);
   });
   const ways = [];
   const way = (ax, az, bx, bz, half, c) => ways.push(ax, az, bx, bz, half, 0, 0, 0, c[0] / 255, c[1] / 255, c[2] / 255, c[3]);

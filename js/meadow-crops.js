@@ -9,6 +9,7 @@
 // furlong a point lies (MEADOW_GROUND_EDGE_STEP metres a step), read smoothly, so that a crop ends where its furlong
 // does and not at the map's texels; b the way its strips run (0 to pi); a how thick the litter lies, read smoothly.
 import { OLD_WORLD_LAND } from './old-world.js';
+import { CROFT_PATH_HALF, CROFT_SUBPLOT, croftSubplotAt } from './croft-layout.js';
 
 // A species of a sward: its share of its mix, height and width (m), colour at the foot and tip (linear), how far it
 // droops at rest and how stiff it stands; the shares bearing a head (its colour and length along the blade), dry and
@@ -149,15 +150,21 @@ function meadowVineMix(day) {
   };
 }
 
-// A garden's beds of kale, onions and greens, the paths between them bare.
+// A kitchen garden's segmented beds of emerald chard, sage brassica, spring lettuce and flowering herbs,
+// broken into ~5.4 m beds by bare loamy walking alleys and cross-paths (plants.x < 0 in js/wgsl/meadow-blades.js).
 function meadowGardenMix(day) {
   const summer = meadowSmooth(120, 160, day) * (1 - meadowSmooth(260, 300, day));
   return {
-    density: 0.82, rows: [1.6, 0.72, 0, 0],
+    density: 0.78, rows: [1.85, 0.68, 0, 0], plants: [-6.4, 0.84],
     species: meadowWhole([
-      meadowSpecies(0.45, meadowLerp(0.55, 0.42, summer), 0.16, [0.035, 0.075, 0.050], [0.072, 0.135, 0.092], 0.4, 9, { shape: MEADOW_SHAPE.LEAF, curl: 0.45, vary: 0.35, stalk: 0.15 }),
-      meadowSpecies(0.30, 0.42, 0.009, [0.050, 0.090, 0.060], [0.090, 0.150, 0.100], 0.15, 12, { vary: 0.15, head: 0.25 * summer, headColour: [0.30, 0.28, 0.24], headLength: 0.08 }),
-      meadowSpecies(0.25, 0.18, 0.10, [0.050, 0.120, 0.030], [0.100, 0.220, 0.050], 0.6, 6, { shape: MEADOW_SHAPE.LEAF, curl: 0.5, vary: 0.25, stalk: 0.1 }),
+      // Warm deep emerald leafy chard, spinach & kitchen herbs.
+      meadowSpecies(0.36, meadowLerp(0.46, 0.38, summer), 0.13, [0.024, 0.074, 0.015], [0.052, 0.145, 0.024], 0.42, 9, { shape: MEADOW_SHAPE.LEAF, curl: 0.42, vary: 0.34, stalk: 0.18 }),
+      // Muted warm sage-green cabbage & culinary brassica (zero cyan cast).
+      meadowSpecies(0.24, meadowLerp(0.42, 0.34, summer), 0.15, [0.036, 0.076, 0.024], [0.076, 0.134, 0.042], 0.48, 8, { shape: MEADOW_SHAPE.LEAF, curl: 0.48, vary: 0.30, stalk: 0.12 }),
+      // Bright spring-green lettuces and low salad greens.
+      meadowSpecies(0.22, 0.18, 0.11, [0.044, 0.115, 0.018], [0.095, 0.215, 0.032], 0.58, 6, { shape: MEADOW_SHAPE.LEAF, curl: 0.50, vary: 0.26, stalk: 0.08, flower: 0.04 * summer }),
+      // Upright leeks, shallots & flowering summer herbs (warm yellow-cream umbels in summer).
+      meadowSpecies(0.18, 0.40, 0.011, [0.034, 0.086, 0.020], [0.068, 0.152, 0.032], 0.18, 12, { vary: 0.22, head: 0.34 * summer, headColour: [0.42, 0.36, 0.12], headLength: 0.12 }),
     ]),
   };
 }
@@ -296,8 +303,9 @@ export function bakeMeadowGroundFields({ region, board, size, tropical = false }
   const bx0 = (board.origin?.x ?? region.x) - bSpan * 0.5, bz0 = (board.origin?.z ?? region.z) - bSpan * 0.5, bCell = bSpan / bSize;
   const steps = 255 * MEADOW_GROUND_EDGE_STEP;
   board.uses.forEach((use, id) => {
+    const isGarden = !use.wild && use.kind === OLD_WORLD_LAND.GARDEN;
     const code = meadowGroundCodeOf(use, id, tropical), fig = board.figures[id];
-    if (!code || !fig || fig.length < 6) return;
+    if ((!code && !isGarden) || !fig || fig.length < 6) return;
     const m = fig.length / 2;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let k = 0; k < m; k++) {
@@ -307,7 +315,8 @@ export function bakeMeadowGroundFields({ region, board, size, tropical = false }
     const i0 = Math.max(0, Math.floor((minX - x0) * inv)), i1 = Math.min(size - 1, Math.floor((maxX - x0) * inv));
     const j0 = Math.max(0, Math.floor((minZ - z0) * inv)), j1 = Math.min(size - 1, Math.floor((maxZ - z0) * inv));
     if (i0 > i1 || j0 > j1) return;
-    const lie = ((((use.heading || 0) % Math.PI) + Math.PI) % Math.PI) / Math.PI;
+    const heading = use.heading || 0;
+    const lie = (((heading % Math.PI) + Math.PI) % Math.PI) / Math.PI;
     const lieByte = Math.min(255, Math.round(lie * 255));
     for (let j = j0; j <= j1; j++) {
       const wz = z0 + (j + 0.5) * step;
@@ -347,6 +356,34 @@ export function bakeMeadowGroundFields({ region, board, size, tropical = false }
           }
         }
         const o = (j * size + i) * 4;
+        if (isGarden) {
+          const sub = croftSubplotAt(id, heading, wx, wz, tropical);
+          if (sub.onPath) {
+            map[o] = MEADOW_GROUND.NONE;
+            map[o + 1] = 0;
+            map[o + 2] = 0;
+            continue;
+          }
+          let subCode = MEADOW_GROUND.NONE;
+          if (sub.kind === CROFT_SUBPLOT.KITCHEN_BEDS) subCode = MEADOW_GROUND.GARDEN;
+          else if (sub.kind === CROFT_SUBPLOT.VINE_CLOSE) subCode = MEADOW_GROUND.VINES;
+          else if (
+            sub.kind === CROFT_SUBPLOT.ORCHARD_APPLE ||
+            sub.kind === CROFT_SUBPLOT.ORCHARD_FIG ||
+            sub.kind === CROFT_SUBPLOT.OLIVE_CLOSE
+          ) subCode = MEADOW_GROUND.OLIVES;
+          if (!subCode) {
+            map[o] = MEADOW_GROUND.NONE;
+            map[o + 1] = 0;
+            map[o + 2] = 0;
+            continue;
+          }
+          const edge = Math.min(Math.sqrt(best), Math.max(0, sub.pathDist - CROFT_PATH_HALF));
+          map[o] = subCode;
+          map[o + 1] = Math.min(255, Math.round(Math.min(edge, steps) / MEADOW_GROUND_EDGE_STEP));
+          map[o + 2] = Math.min(255, Math.round((sub.plotHeading / Math.PI) * 255));
+          continue;
+        }
         map[o] = code;
         map[o + 1] = Math.min(255, Math.round(Math.min(Math.sqrt(best), steps) / MEADOW_GROUND_EDGE_STEP));
         map[o + 2] = lieByte;

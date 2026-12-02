@@ -530,11 +530,17 @@ function makeCountry(region, heights, port, explicitBaked = null) {
   const marked = () => { const w = new Uint8Array(heights.length); for (let k = 0; k < w.length; k++) w[k] = heights[k] <= 0.25 ? 1 : 0; return w; };
   const stood = layBoardCountry({ baked, region, grid, heights, heightAt, port, wet: marked(), LAND: OLD_WORLD_LAND, fieldAt, distanceTo });
   const { town, roads, plan, parcelAt } = stood, inland = town.inland;
+  // Matches js/coastal-world.js's subtropical/tropical forest threshold (|lat| < 28.5): temperate coasts draw
+  // cultivated apple, fig and olive trees through the vineyard/croft continuum (js/croft-layout.js), keeping wild
+  // forest trees out of garden beds and olive groves while preserving hedgerows, roadsides, and tropical shade trees.
+  const isTropical = region.climate === 'tropical'
+    || (Number.isFinite(region.latitude) && Math.abs(region.latitude) < 28.5);
+  if (stood.stamp) stood.stamp.tropical = isTropical;
   const beyondTown = (x, z) => fieldAt(town.beyond, grid, x, z);
   const roadNear = roads.length ? indexRoads(roads, region) : null;
   // Trees line a road near the town and by stretches beyond it.
   const roadLined = (way, x, z) => beyondTown(x, z) < 600 || unit(oldWorldHash(way.id, Math.floor(way.arc / 260), 0x2ffd72db)) < 0.5;
-  const VEGETATION = [0, 0.24, 0.28, 0, 0, 0, 0, 0, 0.96];
+  const VEGETATION = isTropical ? [0, 0.24, 0.28, 0, 0, 0, 0, 0, 0.96] : [0, 0, 0, 0, 0, 0, 0, 0, 0.96];
   const SOME_TREES = 0.19;
 
   // What stands at a point of dry ground: its use, and how much of it bears trees (as the vegetation mask counts it).
@@ -574,8 +580,8 @@ function makeCountry(region, heights, port, explicitBaked = null) {
   // tree's shape at an orchard tree's size. `scale` is the same for a pack of young trees: a share of the
   // prototype, least and range.
   const NO_TREES = OLD_WORLD_NO_TREES;
-  const GARDEN_TREES = { spacing: 12, height: [7.2, 4.2], scale: [0.55, 0.25], species: ['oak', 'chestnut', 'maple', 'birch'], cohort: 'veteran', tint: [0.94, 0.98, 0.92] };
-  const OLIVE_TREES = { spacing: 10.5, height: [10.0, 3.8], scale: [0.58, 0.22], species: ['oak'], cohort: 'veteran', tint: [0.86, 0.94, 0.9] };
+  const TROPICAL_GARDEN_TREES = { spacing: 12, height: [7.2, 4.2], scale: [0.55, 0.25], species: ['oak', 'chestnut', 'maple', 'birch'], cohort: 'veteran', tint: [0.94, 0.98, 0.92] };
+  const TROPICAL_OLIVE_TREES = { spacing: 10.5, height: [10.0, 3.8], scale: [0.58, 0.22], species: ['oak'], cohort: 'veteran', tint: [0.86, 0.94, 0.9] };
   const WOOD_EDGE = { spacing: 6.2, height: [10.2, 6.0], scale: [0.56, 0.32], species: ['birch', 'oak', 'maple', 'chestnut'], cohort: 'veteran', tint: [0.94, 0.99, 0.9], wild: true };
   const HEDGEROW = { spacing: 10, height: [11.5, 6.0], scale: [0.7, 0.35], species: ['elm', 'chestnut', 'maple'], cohort: 'veteran', tint: [0.96, 1, 0.92], wild: true };
   const ROADSIDE = { spacing: 11, height: [14.0, 8.0], scale: [0.85, 0.38], species: ['elm', 'maple', 'oak'], cohort: 'veteran', tint: [0.96, 1, 0.92], wild: true };
@@ -596,7 +602,10 @@ function makeCountry(region, heights, port, explicitBaked = null) {
     if (way && way.distance < 8.5 && roadLined(way, x, z)) return ROADSIDE;
     if (use.hedged && hold.edge < 3.2) return HEDGEROW;
     if (hold.woodEdge > 0 && (use.kind === OLD_WORLD_LAND.PASTURE || use.kind === OLD_WORLD_LAND.SCRUB || use.kind === OLD_WORLD_LAND.FALLOW)) return WOOD_EDGE;
-    return use.kind === OLD_WORLD_LAND.GARDEN ? GARDEN_TREES : use.kind === OLD_WORLD_LAND.OLIVES ? OLIVE_TREES : NO_TREES;
+    if (isTropical) {
+      return use.kind === OLD_WORLD_LAND.GARDEN ? TROPICAL_GARDEN_TREES : use.kind === OLD_WORLD_LAND.OLIVES ? TROPICAL_OLIVE_TREES : NO_TREES;
+    }
+    return NO_TREES;
   };
 
   return { city, people, year, town, roads, plan, grid, inland, landAt, treesAt, beyondTown, board: stood.stamp, places: stood.places, watch: stood.watch, works: stood.works, circuits: stood.circuits ?? [], waterfront: stood.waterfront, furniture: stood.furniture ?? [], landmarks: stood.landmarks, inlandWater: stood.inlandWater, ponds: stood.ponds, herds: stood.herds, rebuildHerds: stood.rebuildHerds, loneTrees: stood.loneTrees, bridges: stood.bridges, riverCut: stood.riverCut, riverReaches: stood.riverReaches };

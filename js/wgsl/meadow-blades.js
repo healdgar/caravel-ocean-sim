@@ -268,8 +268,16 @@ fn meadowBladeChoose(at: vec2f, cover: vec4f, ground: MeadowGround, pickLitter: 
     // Soft organic wheel-rut / hoed-earth wobble on continuous grass-strip edges (such as vineyard alleys) so
     // bare soil meets alley grass naturally instead of a ruler-straight border.
     let edgeNoise = (meadowBladeNoise(at * 0.55) - 0.5) * 0.24 + (meadowBladeNoise(at * 1.9 + vec2f(7.3, 13.1)) - 0.5) * 0.14;
-    var planted = abs(fract(across / m.rows.x) - 0.5) * 2.0 < m.rows.y + select(0.0, edgeNoise, m.plants.x <= 0.0);
-    if (m.plants.x > 0.0) { planted = meadowPlantSeen(vec2f(across, dot(at, along)), vec2f(0.0), 0.0, m) >= 0.5; }
+    let acrossJitter = select(select(0.0, edgeNoise * 0.32, m.plants.x < 0.0), edgeNoise, m.plants.x == 0.0);
+    var planted = abs(fract(across / m.rows.x) - 0.5) * 2.0 < m.rows.y + acrossJitter;
+    if (m.plants.x > 0.0) {
+      planted = meadowPlantSeen(vec2f(across, dot(at, along)), vec2f(0.0), 0.0, m) >= 0.5;
+    } else if (m.plants.x < 0.0) {
+      // Segmented rectangular kitchen-garden beds broken along the row by bare loamy cross-paths.
+      let bedPeriod = -m.plants.x;
+      let bedJitter = (meadowBladeNoise(at * 0.85 + vec2f(11.3, 5.7)) - 0.5) * 0.06;
+      planted = planted && (abs(fract(dot(at, along) / bedPeriod) - 0.5) * 2.0 < m.plants.y + bedJitter);
+    }
     if (!planted) {
       if (m.span.z == MEADOW_NO_MIX) { return MeadowChoice(0u, 0.0); }
       mixAt = MEADOW_GROUND_MIX + m.span.z;
@@ -467,7 +475,7 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
     if (mixOf.rows.z > 0.0) { rowCover *= clamp(1.0 - mixOf.rows.w / mixOf.rows.z, 0.1, 1.0); }
     if (mixOf.rows.x > 0.0 && mixOf.span.z == MEADOW_NO_MIX) {
       rowCover *= clamp(mixOf.rows.y, 0.1, 1.0);
-      if (mixOf.plants.x > 0.0) { rowCover *= clamp(mixOf.plants.y, 0.1, 1.0); }
+      if (mixOf.plants.x != 0.0) { rowCover *= clamp(mixOf.plants.y, 0.1, 1.0); }
     }
   }
   let slant = max(groundSeen, 0.03);
@@ -869,12 +877,17 @@ fn meadowBladeRowShare(at: vec2f, ground: MeadowGround, foot: f32, up: f32, towa
   if (m.rows.x > 0.0 && m.span.z == MEADOW_NO_MIX) {
     // A row is planted about the middle of its spacing, a plant about the middle of its place along the row; each
     // hides as much more of the ground beyond it as the line of sight leans past it there.
-    let edgeJitter = select(0.0, (meadowBladeNoise(at * 0.55) - 0.5) * 0.24, m.plants.x <= 0.0);
+    let edgeJitter = select(0.0, (meadowBladeNoise(at * 0.55) - 0.5) * 0.24, m.plants.x == 0.0);
     let rowFrac = clamp(m.rows.y + edgeJitter, 0.05, 0.95);
     let row = rowFrac * m.rows.x;
     let rows = meadowBandShare(across - (0.5 - 0.5 * rowFrac) * m.rows.x + max(leanAcross, 0.0), m.rows.x, min(row + abs(leanAcross), m.rows.x), spanAcross);
-    if (m.plants.x <= 0.0) {
+    if (m.plants.x == 0.0) {
       share *= rows;
+    } else if (m.plants.x < 0.0) {
+      // Segmented rectangular kitchen-garden beds broken along the row by bare loamy cross-paths.
+      let bedPeriod = -m.plants.x;
+      let bed = m.plants.y * bedPeriod;
+      share *= rows * meadowBandShare(dot(at, along) - (0.5 - 0.5 * m.plants.y) * bedPeriod + max(leanAlong, 0.0), bedPeriod, min(bed + abs(leanAlong), bedPeriod), spanAlong);
     } else {
       // A pixel that spans its plants, or looks so low that the crop's lean runs past them, sees them by their share
       // of the ground; one finer than a plant, looking down through the crop, sees each plant's own oval (meadowPlantSeen).
