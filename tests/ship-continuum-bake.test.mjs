@@ -20,6 +20,9 @@ import { SHIP_RIDER_FAR, SHIP_RIDER_LINE } from '../js/wgsl/ship-kinds.js';
 import { TRADE_VESSEL_ARCHETYPES, getTradeVesselArchetype } from '../js/trade-vessels.js';
 import { SHIP_MODELS } from '../js/ship-models.js';
 import { createShipAssetCache } from '../js/ship-mesh.js';
+import { RIG_LINES, lateenRopePoint } from '../js/lateen.js';
+import { standingRopePoint } from '../js/rigging.js';
+import { VESSEL_ENSIGN_MATERIAL, VESSEL_PENNANT_MATERIAL } from '../js/wgsl/ship-colours.js';
 
 const at = (file) => new URL(`../${file}`, import.meta.url);
 const manifestOf = (id) => JSON.parse(fs.readFileSync(at(SHIP_CONTINUUM_ASSETS[id]['manifest.json']), 'utf8'));
@@ -210,3 +213,103 @@ for (const entry of SHIP_CONTINUUM_BODIES) {
     assert.ok(far.coreTriangles < far.baseTriangles / 50, `${id} core is a few triangles (${far.coreTriangles})`);
   });
 }
+
+// Regression: every rigged player ship must be baked across multiple real poses so non-linearly deforming ropes,
+// bolt-ropes, sails, and fluttering flags never receive tiny rest-pose errors that collapse into webbing sheets at
+// normal Ship orbit range (scripts/prepare-ship-continuum.mjs).
+const RIGGED_PLAYER_IDS = [
+  'player-nina', 'player-pinta', 'player-santa-maria', 'player-victory',
+  'player-flying-cloud', 'player-gipsy-moth-iv', 'player-oseberg', 'player-lusoria',
+];
+
+test('every rigged player ship is baked across multiple real poses without near-range collapsed webbing triangles', () => {
+  const lateenStanding = new Set(['shroud', 'runner', 'stay', 'fall', 'forestay']);
+  const lateenBent = new Set(['shroud', 'runner', 'stay', 'fall', 'sheet', 'tack']);
+  for (const id of RIGGED_PLAYER_IDS) {
+    const entry = SHIP_CONTINUUM_BODIES.find((b) => b.id === id);
+    const manifest = manifestOf(id), arch = assemblyOf(entry);
+    assert.ok(manifest.poses > 1, `${id} must bake across >1 pose (got ${manifest.poses})`);
+    assert.ok(manifest.clusters.triangles <= (arch.indices.length / 3) * 2.5, `${id} hierarchy triangle budget stays lean (${manifest.clusters.triangles})`);
+    const { u, f, parts, riders } = bodyOf(id, manifest);
+    const corners = words(stream(id, 'corners.bin', manifest));
+    const built = new Uint32Array(manifest.source.vertices);
+    for (let i = 0; i < corners.length; i++) built[corners[i]] = arch.indices[i];
+    const V = arch.vertices;
+    const D = manifest.detail.clusters;
+
+    let lowFlag = 0, lowSail = 0, lowBentNinaRope = 0, lowVictoryRope = 0;
+    for (let c = D; c < parts.clusters; c++) {
+      const o = parts.clustersAt + c * CONTINUUM_CLUSTER_WORDS;
+      const err = f[o + 12], first = u[o + 14], tris = u[o + 15] & 255, level = (u[o + 15] >>> 8) & 255;
+      if (level === 0) continue;
+      let hasFlag = false, hasSail = false, hasBentNina = false, hasVictoryRope = false, maxDt = 0;
+      for (let t = 0; t < tris; t++) {
+        const r0 = riders[u[parts.indicesAt + first + t * 3]];
+        const r1 = riders[u[parts.indicesAt + first + t * 3 + 1]];
+        const r2 = riders[u[parts.indicesAt + first + t * 3 + 2]];
+        if ((r0 | r1 | r2) & (SHIP_RIDER_LINE | SHIP_RIDER_FAR)) continue;
+        const v0 = built[r0], v1 = built[r1], v2 = built[r2];
+        const m = Math.floor(V[v0 * 9 + 6]);
+        if (m === VESSEL_ENSIGN_MATERIAL || m === VESSEL_PENNANT_MATERIAL) hasFlag = true;
+        else if (m === 9 || m === 13) hasSail = true;
+        else if (m === 12 && V[v0 * 9 + 7] >= 100) {
+          maxDt = Math.max(maxDt, Math.abs(V[v0 * 9 + 8] - V[v1 * 9 + 8]), Math.abs(V[v1 * 9 + 8] - V[v2 * 9 + 8]), Math.abs(V[v2 * 9 + 8] - V[v0 * 9 + 8]));
+          if (id === 'player-nina') {
+            const line = RIG_LINES[Math.round(V[v0 * 9 + 7] - 100)];
+            if (line && lateenBent.has(line.kind)) hasBentNina = true;
+          } else if (id === 'player-victory') {
+            hasVictoryRope = true;
+          }
+        }
+      }
+      if (hasFlag && err < 0.05) lowFlag++;
+      if (hasSail && err < 0.01) lowSail++;
+      if (hasBentNina && maxDt > 0.35 && err < 0.05) lowBentNinaRope++;
+      if (hasVictoryRope && maxDt > 0.35 && err < 0.05) lowVictoryRope++;
+    }
+    assert.equal(lowFlag, 0, `${id} has no near-range (<0.05 m) coarse fluttering flag clusters`);
+    assert.equal(lowSail, 0, `${id} has no near-range (<0.01 m) coarse billowing sail clusters`);
+    if (id === 'player-nina') {
+      assert.equal(lowBentNinaRope, 0, 'player-nina has zero coarse bent-rope clusters with err < 0.05 m and maxDt > 0.35');
+      // Verify posed triangle area of every rope cluster selected at near Ship orbit cut (~24 m, err <= 0.06 m)
+      // stays bounded under both broad-reach tacks (pre-fix peaked at 12.5 m² across 164 webbing triangles).
+      const scale = manifest.source.designScale;
+      let maxRopeArea = 0;
+      for (const side of [-1, 1]) {
+        const rig = [0, 1, 2].map(() => ({ side, opening: 1.15, dip: 0, deployed: 1, fill: 0.9, pressure: 1 }));
+        for (let c = D; c < parts.clusters; c++) {
+          const o = parts.clustersAt + c * CONTINUUM_CLUSTER_WORDS;
+          const err = f[o + 12], pErr = f[o + 13], first = u[o + 14], tris = u[o + 15] & 255, level = (u[o + 15] >>> 8) & 255;
+          if (level === 0 || !(err <= 0.06 && pErr > 0.06)) continue;
+          for (let t = 0; t < tris; t++) {
+            const r0 = riders[u[parts.indicesAt + first + t * 3]];
+            const r1 = riders[u[parts.indicesAt + first + t * 3 + 1]];
+            const r2 = riders[u[parts.indicesAt + first + t * 3 + 2]];
+            if ((r0 | r1 | r2) & (SHIP_RIDER_LINE | SHIP_RIDER_FAR)) continue;
+            const v0 = built[r0], v1 = built[r1], v2 = built[r2];
+            if (Math.floor(V[v0 * 9 + 6]) !== 12 || V[v0 * 9 + 7] < 100) continue;
+            const lineIdx = Math.round(V[v0 * 9 + 7] - 100), line = RIG_LINES[lineIdx];
+            const evalP = (v) => {
+              const tau = V[v * 9 + 8];
+              const p = lateenStanding.has(line.kind)
+                ? standingRopePoint(line, tau, rig[line.mast], null, 0, 10, lineIdx)
+                : lateenRopePoint(line, tau, rig, 0, 10, null, lineIdx);
+              return [p[0] * scale[0], p[1] * scale[1], p[2] * scale[2]];
+            };
+            const a = evalP(v0), b = evalP(v1), d = evalP(v2);
+            const area = 0.5 * Math.hypot(
+              (b[1] - a[1]) * (d[2] - a[2]) - (b[2] - a[2]) * (d[1] - a[1]),
+              (b[2] - a[2]) * (d[0] - a[0]) - (b[0] - a[0]) * (d[2] - a[2]),
+              (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]),
+            );
+            if (area > maxRopeArea) maxRopeArea = area;
+          }
+        }
+      }
+      assert.ok(maxRopeArea < 0.05, `player-nina near-range posed coarse rope triangle area stays < 0.05 m² (got ${maxRopeArea.toFixed(4)} m²)`);
+    }
+    if (id === 'player-victory') {
+      assert.equal(lowVictoryRope, 0, 'player-victory has zero coarse running-rope clusters with err < 0.05 m and maxDt > 0.35');
+    }
+  }
+});

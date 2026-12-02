@@ -4,9 +4,10 @@
 //   node scripts/prepare-ship-continuum.mjs [--only=trade-cog-underway] [--out=assets/ships/continuum] [--cells=360]
 //                                           [--close=0.3] [--close-canvas=0.14] [--chain=8000]
 // Each body is the ship's own assembly, as the game builds it: a trade vessel's (js/trade-vessels.js
-// getTradeVesselArchetype) or a ship the player sails (js/ship-mesh.js createShipAssetCache). A player's ship is posed
-// on the GPU alone (js/vessel-pose.js: its canvas, yards, oars, helm, guns and parts), so its spheres are not measured
-// in poses but grown by how far each of its points can move (playerSlack); every one still holds its points.
+// getTradeVesselArchetype) or a ship the player sails (js/ship-mesh.js createShipAssetCache). Both trade and rigged
+// player ships are evaluated across representative poses so cluster simplification measures real posed chord error
+// across bending ropes, billowing/furled sails, bolt-ropes, oars, and fluttering colours, while playerSlack keeps
+// cluster bounds enclosing every extreme rig and anchor excursion.
 // For each body:
 //   clusters   a cluster hierarchy the GPU cuts by projected error. Each part (a group of the assembly) and each
 //              fracture shard is clustered apart, its boundary a seam both sides coarsen together, so no simplified
@@ -35,6 +36,17 @@ import { getTradeVesselArchetype, poseTradeVesselPoint, tradeMaterialLinearColor
 import { createShipAssetCache } from '../js/ship-mesh.js';
 import { vesselHull } from '../js/hull.js';
 import { anchorEquipment } from '../js/anchor-state.js';
+import { crowsNestDesignStation, sternEnsignDesignStation } from '../js/boat.js';
+import { SAIL_PLAN, RIG_LINES, lateenRestPoint, lateenYardPoint, lateenClothPoint, lateenRopePoint, rotateAxis } from '../js/lateen.js';
+import { standingRopePoint } from '../js/rigging.js';
+import { evaluateRopeWaveDisplacement, stepVesselRopeChain } from '../js/rope-wave.js';
+import { createAdditionalAssetPose } from '../js/additional-ships.js';
+import { createLaterSailAssetPose } from '../js/later-sail-ships.js';
+import { createRowingAssetPose } from '../js/rowing-ships.js';
+import { ADDITIONAL_DESIGNS } from '../js/models/additional.js';
+import { LATER_SAIL_DESIGNS } from '../js/models/later-sail.js';
+import { ROWING_DESIGNS } from '../js/models/rowing.js';
+import { VICTORY_SAILS, VICTORY_RUNNING_LINES, VICTORY_STANDING_LINES } from '../js/models/victory.js';
 import { VESSEL_ENSIGN_MATERIAL, VESSEL_PENNANT_MATERIAL } from '../js/wgsl/ship-colours.js';
 import { CONTINUUM_STEP_WORDS, CONTINUUM_HOPS } from '../js/continuum-core.js';
 import { CONTINUUM_CLUSTER_TRIANGLES } from '../js/continuum-format.js';
@@ -211,11 +223,15 @@ function posedGroupError(body, posed) {
     return Math.max(worst, error);
   };
 }
-// The radius about `centre` that holds `vertices` in every pose.
+// The radius about `centre` that holds `vertices` in every pose. `slack` pads only the rest pose (p = 0) so real
+// posed displacements are not double-counted on top of the conservative rest-pose rig envelope.
 function posedReach(posed, vertices, centre) {
   let r = 0;
   const slack = posed.slack;
-  for (const X of posed) for (const v of vertices) r = Math.max(r, Math.hypot(X[v * 3] - centre[0], X[v * 3 + 1] - centre[1], X[v * 3 + 2] - centre[2]) + (slack ? slack[v] : 0));
+  for (let p = 0; p < posed.length; p++) {
+    const X = posed[p], pad = p === 0 && slack ? slack : null;
+    for (const v of vertices) r = Math.max(r, Math.hypot(X[v * 3] - centre[0], X[v * 3 + 1] - centre[1], X[v * 3 + 2] - centre[2]) + (pad ? pad[v] : 0));
+  }
   return r;
 }
 
@@ -347,7 +363,19 @@ function bakeFar(arch, body, poses, lap) {
   }
   const baseMaterial = Float32Array.from(rides, (v) => body.material[v]), baseUV = new Float32Array(V * 2);
   rides.forEach((v, i) => { baseUV[i * 2] = body.uv[v * 2]; baseUV[i * 2 + 1] = body.uv[v * 2 + 1]; });
-  const chainPosed = posePoints(archIndex, s, poses, { count: V, design, designNormal, material: baseMaterial, uv: baseUV, rest: position });
+  // For player ships (RIDER kind, js/wgsl/ship-kinds.js), each far vertex rides its nearest assembly vertex by
+  // translation (p + posed(rides[i]) - rest(rides[i])); trade ships (DRAPED kind) evaluate poseTradeVesselPoint.
+  const chainPosed = archIndex < 0
+    ? body.posed.map((X, p) => {
+      if (p === 0) return position;
+      const out = new Float32Array(V * 3);
+      for (let i = 0; i < V; i++) {
+        const r = rides[i] * 3;
+        for (let k = 0; k < 3; k++) out[i * 3 + k] = position[i * 3 + k] + (X[r + k] - body.position[r + k]);
+      }
+      return out;
+    })
+    : posePoints(archIndex, s, poses, { count: V, design, designNormal, material: baseMaterial, uv: baseUV, rest: position });
   lap('rides');
 
   // The base's own error against the ship, posed: each ship point of a kind (not cordage) matched at rest to its
@@ -502,7 +530,7 @@ function playerAssembly(modelId) {
   const letGo = new Uint8Array(asset.vertices.length / 9);
   for (const g of asset.groups) if (g.id === 'anchor.port.iron') for (let i = g.firstVertex; i < g.firstVertex + g.vertexCount; i++) letGo[asset.indices[i]] = 1;
   return {
-    letGo, rode: anchorEquipment({ modelId })?.maxRode ?? 0, lineVertexCount: asset.detail?.lineVertexCount ?? 0,
+    modelId, asset, model, letGo, rode: anchorEquipment({ modelId })?.maxRode ?? 0, lineVertexCount: asset.detail?.lineVertexCount ?? 0,
     index: -1, label: model.name, length: model.runtime.length,
     designScale: Float32Array.of(model.runtime.beam / frame.beam, frame.verticalScale, model.runtime.length / frame.length),
     vertices: asset.vertices, indices: asset.indices, groups: asset.groups, fracture: asset.fracture,
@@ -519,16 +547,351 @@ function playerSlack(arch, body) {
   return slack;
 }
 
+// ------------------------------------------------------------------------------------------------ player multi-pose evaluation
+const pClamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
+const pSmooth = (a, b, x) => { const t = pClamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const pSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const pAdd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const pDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const pCross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const pUnit = (v, fb = [0, 1, 0]) => { const l = Math.hypot(v[0], v[1], v[2]); return l > 1e-12 ? [v[0] / l, v[1] / l, v[2] / l] : fb; };
+function pRopeFrame(v, oldAxis, newAxis) {
+  const axis = pCross(oldAxis, newAxis), av = pCross(axis, v), aav = pCross(axis, av);
+  const denom = Math.max(1e-5, 1 + pDot(oldAxis, newAxis));
+  return [v[0] + av[0] + aav[0] / denom, v[1] + av[1] + aav[1] / denom, v[2] + av[2] + aav[2] / denom];
+}
+
+// Mirrors VESSEL_DETAIL_STATIONS (js/wgsl/vessel-detail.js) in ship-local metres so fluttering ensigns (mat 29) and
+// pennants (mat 30) carry their true travelling-wave curvature during cluster error measurement.
+function applyPlayerFlagPose(out, body, arch, time, windSpeed, windDir) {
+  const boat = { modelId: arch.modelId, length: arch.model.runtime.length, beam: arch.model.runtime.beam };
+  const cn = crowsNestDesignStation(boat), stern = sternEnsignDesignStation(boat), s = arch.designScale;
+  const wLen = Math.hypot(windDir[0], windDir[1]) || 1, wx = windDir[0] / wLen, wz = windDir[1] / wLen;
+  const speed = pClamp(windSpeed, 1.5, 22), reach = Math.max(0.85, s[0]);
+  const lee = wx >= 0 ? 1 : -1;
+  const ensignRight = wz < 0.42 ? lee * Math.max(Math.abs(wx), 0.52) : wx;
+  const ensignStream = pUnit([ensignRight, -0.06, Math.max(0.42, wz)], [0, 0, 1]);
+  const ensignSide = pUnit([-ensignStream[2], 0, ensignStream[0]], [1, 0, 0]);
+  const pennantStream = pUnit([wx, -0.06, wz], [0, 0, 1]);
+  const pennantSide = pUnit([-pennantStream[2], 0, pennantStream[0]], [1, 0, 0]);
+  const ensignBase = [stern.x, stern.y, stern.z];
+  const pennantBase = [cn.x, cn.y + cn.pennantLift, cn.headZ ?? cn.z];
+  for (let v = 0; v < body.count; v++) {
+    const m = Math.floor(body.material[v]);
+    if (m !== VESSEL_ENSIGN_MATERIAL && m !== VESSEL_PENNANT_MATERIAL) continue;
+    const pennant = m === VESSEL_PENNANT_MATERIAL;
+    const u = pClamp(body.uv[v * 2], 0, 1), w = pClamp(body.uv[v * 2 + 1], 0, 1);
+    const base = pennant ? pennantBase : ensignBase;
+    const hoistTop = base[1] + (pennant ? -0.03 : 2.35);
+    const hoistY = hoistTop - w * (pennant ? 0.24 * (1 - 0.72 * u) : 1.28);
+    const hoistZ = pennant ? base[2] : base[2] + (hoistY - base[1]) * 0.58;
+    const stream = pennant ? pennantStream : ensignStream, side = pennant ? pennantSide : ensignSide;
+    const phase = time * (3.2 + 0.38 * speed) - u * 6.8 + w * 0.9;
+    const flutter = (Math.sin(phase) + 0.38 * Math.sin(phase * 2.3 + 1.1)) * (0.06 + 0.16 * u * u);
+    const sag = u * (1 - 0.35 * u) * 0.14;
+    const span = u * (pennant ? 2.85 : 2.25) * reach;
+    const faceSign = body.designNormal[v * 3] < 0 ? -1 : 1;
+    const n = pUnit([side[0] - stream[0] * Math.cos(phase) * 0.85 * u * 0.32, side[1] - stream[1] * Math.cos(phase) * 0.85 * u * 0.32 + 0.12, side[2] - stream[2] * Math.cos(phase) * 0.85 * u * 0.32]);
+    out[v * 3] = base[0] * s[0] + stream[0] * span + side[0] * flutter * reach + n[0] * faceSign * 0.0015;
+    out[v * 3 + 1] = hoistY * s[1] + stream[1] * span + side[1] * flutter * reach - sag * s[1] + n[1] * faceSign * 0.0015;
+    out[v * 3 + 2] = hoistZ * s[2] + stream[2] * span + side[2] * flutter * reach + n[2] * faceSign * 0.0015;
+  }
+}
+
+const LATEEN_STANDING_KINDS = new Set(['shroud', 'runner', 'stay', 'fall', 'forestay']);
+function lateenClothRotation(mast, d, pose) {
+  const [a, b] = SAIL_PLAN[mast].corners;
+  const opened = rotateAxis(d, pUnit(pSub(b, a)), -pose.side * pose.opening);
+  const dipAngle = -Math.atan2(a[2] - b[2], a[1] - b[1]) * pose.dip;
+  return rotateAxis(opened, [1, 0, 0], dipAngle);
+}
+
+// Representative poses for lateen3 (player-nina): covers eased leeward shrouds/stays/falls (L-bend),
+// broad-reach lazy-sheet kinks at t=0.72, mast/shroud contact pressure, yard transfer dipping, reefing/furling,
+// rope-wave modes, and travelling flag flutter.
+function poseLateen3Player(arch, body) {
+  const s = arch.designScale, src = arch.vertices, V0 = arch.vertexCount;
+  const mk = (side, opening, dip, deployed, fill, pressure = 1) => [0, 1, 2].map(() => ({ side, opening, dip, deployed, fill, pressure }));
+  const specs = [
+    { rig: mk(-1, 1.15, 0, 1, 0.9, 1), time: 0.1, wind: 10, chain: { active: 1, swayX: 0.35, swayZ: -0.25 }, fWind: [-0.8, 0.6] },
+    { rig: mk(1, 1.15, 0, 1, 0.9, 1), time: 1.35, wind: 10, chain: { active: 1, swayX: -0.35, swayZ: 0.25 }, fWind: [0.8, 0.6] },
+    { rig: mk(-1, 0.35, 0, 1, 0.55, -0.85), time: 2.6, wind: 9, chain: { active: 1, swayX: 0.25, swayZ: 0.3 }, fWind: [0.6, -0.8] },
+    { rig: mk(0.2, 0, 0.7, 0.15, 0, 1), time: 3.85, wind: 8, chain: { active: 1, swayX: -0.25, swayZ: -0.3 }, fWind: [-0.6, -0.8] },
+    { rig: mk(-1, 0.85, 0, 0.5, 0.7, 1), time: 5.1, wind: 9, chain: { active: 1, swayX: 0.2, swayZ: 0.15 }, fWind: [0.95, 0.3] },
+    { rig: mk(1, 0.3, 0, 0.05, 0, 1), time: 6.35, wind: 8, chain: { active: 1, swayX: -0.2, swayZ: 0.1 }, fWind: [-0.95, 0.3] },
+    { rig: mk(1, 0.75, 0, 1, 0.1, 1), time: 0.72, wind: 11, chain: { active: 1, swayX: 0.3, swayZ: 0.25 }, fWind: [0.3, 0.95] },
+  ];
+  const oldAxes = RIG_LINES.map((l) => pUnit(pSub(l.b, l.a)));
+  const outPoses = [body.position];
+  const tmpArch = new Float32Array(V0 * 3);
+  for (const spec of specs) {
+    const { rig, time, wind, chain, fWind } = spec;
+    const ropeCache = new Map(), clothCache = new Map();
+    const evalRope = (lineIndex, t) => {
+      const key = `${lineIndex}/${t}`;
+      let entry = ropeCache.get(key);
+      if (!entry) {
+        const line = RIG_LINES[lineIndex];
+        const pt = (tau) => LATEEN_STANDING_KINDS.has(line.kind)
+          ? standingRopePoint(line, tau, rig[line.mast], chain, time, wind, lineIndex)
+          : lateenRopePoint(line, tau, rig, time, wind, chain, lineIndex);
+        const r0 = pt(t), rPlus = pt(Math.min(1, t + 0.001)), rMinus = pt(Math.max(0, t - 0.001));
+        entry = { r0, newAxis: pUnit(pSub(rPlus, rMinus)), oldAxis: oldAxes[lineIndex], line };
+        ropeCache.set(key, entry);
+      }
+      return entry;
+    };
+    const evalCloth = (mast, u, v) => {
+      const key = `${mast}/${u}/${v}`;
+      let p = clothCache.get(key);
+      if (!p) { p = lateenClothPoint(mast, u, v, rig[mast], time, wind, true, rig); clothCache.set(key, p); }
+      return p;
+    };
+    for (let i = 0; i < V0; i++) {
+      const at = i * 9, mat = src[at + 6], base = Math.floor(mat), u = src[at + 7], v = src[at + 8];
+      let px = src[at], py = src[at + 1], pz = src[at + 2];
+      const tag = Math.round((mat - base) * 16), id = tag & 7;
+      if (base === 12 && u >= 100) {
+        const lineIndex = Math.round(u - 100);
+        if (lineIndex >= 0 && lineIndex < RIG_LINES.length) {
+          const { r0, newAxis, oldAxis, line } = evalRope(lineIndex, v);
+          const rest = [line.a[0] + (line.b[0] - line.a[0]) * v, line.a[1] + (line.b[1] - line.a[1]) * v, line.a[2] + (line.b[2] - line.a[2]) * v];
+          const p = pAdd(r0, pRopeFrame([px - rest[0], py - rest[1], pz - rest[2]], oldAxis, newAxis));
+          px = p[0]; py = p[1]; pz = p[2];
+        }
+      } else if (id > 0 && id <= 3) {
+        const mast = id - 1, pose = rig[mast];
+        if (base === 9 || base === 13) {
+          const p = evalCloth(mast, u, v);
+          px = p[0]; py = p[1]; pz = p[2];
+        } else if (base === 19) {
+          const rest0 = lateenRestPoint(mast, u, v), c0 = evalCloth(mast, u, v);
+          const d = lateenClothRotation(mast, [px - rest0[0], py - rest0[1], pz - rest0[2]], pose);
+          px = c0[0] + d[0]; py = c0[1] + d[1]; pz = c0[2] + d[2];
+        } else if (base === 10) {
+          const p = lateenYardPoint(mast, [px, py, pz], pose);
+          px = p[0]; py = p[1]; pz = p[2];
+        }
+      }
+      tmpArch[i * 3] = px * s[0]; tmpArch[i * 3 + 1] = py * s[1]; tmpArch[i * 3 + 2] = pz * s[2];
+    }
+    const posed = new Float32Array(body.count * 3);
+    for (let v = 0; v < body.count; v++) {
+      const o = body.source[v] * 3;
+      posed[v * 3] = tmpArch[o]; posed[v * 3 + 1] = tmpArch[o + 1]; posed[v * 3 + 2] = tmpArch[o + 2];
+    }
+    applyPlayerFlagPose(posed, body, arch, time, wind, fWind);
+    outPoses.push(posed);
+  }
+  return outPoses;
+}
+
+// Mirrors js/wgsl/victory.js + js/wgsl/vessel.js:70-104 for square1805 (player-victory).
+const VICTORY_SUPPORTS = VICTORY_STANDING_LINES.filter((l) => l.kind !== 'forestay');
+function victorySailRestCPU(s, u, v) {
+  const [a, b, c, d = c] = s.corners;
+  if (s.kind === 'headsail') return [0, 1, 2].map((k) => a[k] * (1 - u - v) + b[k] * u + c[k] * v);
+  const p = [0, 1, 2].map((k) => (a[k] + (b[k] - a[k]) * u) * (1 - v) + (d[k] + (c[k] - d[k]) * u) * v);
+  p[1] += (s.footRise ?? 0) * 4 * u * (1 - u) * v;
+  return p;
+}
+function victorySailYawCPU(s, cfg) {
+  if (s.kind === 'spanker') return pClamp(cfg.trimY, -0.5, 0.5);
+  return s.kind === 'square' ? pClamp(cfg.trimX, -0.4, 0.4) : cfg.trimY;
+}
+function victorySailRotateCPU(s, p, yaw) {
+  if (s.kind === 'headsail') return rotateAxis(p, pUnit(pSub(s.corners[0], s.corners[1])), yaw);
+  const c = Math.cos(yaw), sn = Math.sin(yaw);
+  return [c * p[0] + sn * p[2], p[1], -sn * p[0] + c * p[2]];
+}
+function victorySailYardCPU(s, p, yaw) {
+  return pAdd(s.pivot, victorySailRotateCPU(s, pSub(p, s.pivot), yaw));
+}
+function victoryContactCPU(point, mast, lateral, clothV) {
+  const p = [point[0], point[1], point[2]], end = Math.min(VICTORY_SUPPORTS.length, (mast + 1) * 26);
+  for (let i = mast * 26; i < end; i++) {
+    const line = VICTORY_SUPPORTS[i], t = (p[1] - line.a[1]) / (line.b[1] - line.a[1]);
+    if (t <= 0 || t >= 1) continue;
+    const q = [0, 1, 2].map((k) => line.a[k] + (line.b[k] - line.a[k]) * t);
+    const d = lateral ? Math.abs(p[2] - q[2]) : Math.abs(p[0] - q[0]);
+    const weight = (1 - pSmooth(0.28, 0.6, d)) * pSmooth(0, 0.06, clothV);
+    if (lateral) {
+      if (p[0] * q[0] > 0 && Math.abs(p[0]) > Math.abs(q[0]) - 0.055) {
+        p[0] += (Math.sign(p[0]) * Math.max(0, Math.abs(q[0]) - 0.055) - p[0]) * weight;
+      }
+    } else if (p[2] > q[2] - 0.055) {
+      p[2] += (q[2] - 0.055 - p[2]) * weight;
+    }
+  }
+  return p;
+}
+function victorySailClothCPU(s, u, v, cfg) {
+  const m = s.mast, square = s.kind === 'square', quad = s.kind !== 'headsail';
+  const rest = victorySailRestCPU(s, u, v);
+  const top = victorySailRestCPU(s, quad ? u : u + v * 0.5, 0);
+  const deployed = cfg.set[m], fill = cfg.fill[m], yaw = victorySailYawCPU(s, cfg);
+  const normal = victorySailRotateCPU(s, square ? [0, 0, 1] : [1, 0, 0], yaw);
+  const pressure = pClamp((cfg.windX * normal[0] + cfg.windY * normal[2]) / 1.5, -1, 1);
+  const f = 0.012 + 0.988 * deployed;
+  const p = [top[0] + (rest[0] - top[0]) * f, top[1] + (rest[1] - top[1]) * f, top[2] + (rest[2] - top[2]) * f];
+  const envelope = quad ? 4 * u * (1 - u) * Math.sin(Math.PI * v) : 27 * u * v * Math.max(0, 1 - u - v);
+  const slack = 1 - pClamp((fill - 0.2) / 0.65, 0, 1);
+  const ripple = Math.min(cfg.windSpeed / 4, 1) * 0.035 * slack * slack * Math.sin(cfg.time * 6 + u * 17 + v * 13);
+  const camber = s.belly * envelope * deployed * pressure * (0.15 + 0.85 * fill) + ripple * envelope * deployed;
+  if (square) p[2] += camber; else p[0] += camber;
+  const posed = victorySailYardCPU(s, p, yaw);
+  return square || s.kind === 'spanker' ? victoryContactCPU(posed, m, s.kind === 'spanker', v) : posed;
+}
+function poseVictoryPlayer(arch, body) {
+  const s = arch.designScale, src = arch.vertices, V0 = arch.vertexCount;
+  const oldAxes = VICTORY_RUNNING_LINES.map((l) => pUnit(pSub(l.b, l.a)));
+  const specs = [
+    { set: [1, 1, 1], fill: [0.9, 0.9, 0.9], trimX: -0.38, trimY: -0.45, windX: 4, windY: -4, windSpeed: 10, time: 0.15, swayX: 0.35, swayZ: -0.25, fWind: [-0.8, 0.6] },
+    { set: [1, 1, 1], fill: [0.9, 0.9, 0.9], trimX: 0.38, trimY: 0.45, windX: -4, windY: -4, windSpeed: 10, time: 1.4, swayX: -0.35, swayZ: 0.25, fWind: [0.8, 0.6] },
+    { set: [1, 1, 1], fill: [0.55, 0.55, 0.55], trimX: 0.25, trimY: -0.35, windX: 3, windY: 5, windSpeed: 9, time: 2.65, swayX: 0.25, swayZ: 0.3, fWind: [0.6, -0.8] },
+    { set: [0.5, 0.5, 0.5], fill: [0.65, 0.65, 0.65], trimX: -0.25, trimY: 0.3, windX: 3, windY: -3, windSpeed: 9, time: 3.9, swayX: -0.25, swayZ: -0.2, fWind: [-0.6, -0.8] },
+    { set: [0.05, 0.05, 0.05], fill: [0, 0, 0], trimX: 0.1, trimY: -0.1, windX: 1, windY: -1, windSpeed: 8, time: 5.15, swayX: 0.2, swayZ: 0.15, fWind: [0.95, 0.3] },
+    { set: [1, 1, 1], fill: [0.05, 0.05, 0.05], trimX: -0.15, trimY: 0.45, windX: -3, windY: -2, windSpeed: 11, time: 0.78, swayX: -0.3, swayZ: 0.25, fWind: [-0.95, 0.3] },
+  ];
+  const outPoses = [body.position];
+  const tmpArch = new Float32Array(V0 * 3);
+  for (const cfg of specs) {
+    const clothCache = new Map(), ropeCache = new Map();
+    const evalCloth = (id, u, v) => {
+      const key = `${id}/${u}/${v}`;
+      let p = clothCache.get(key);
+      if (!p) { p = victorySailClothCPU(VICTORY_SAILS[id - 1], u, v, cfg); clothCache.set(key, p); }
+      return p;
+    };
+    const ropeEnd = (index) => {
+      const line = VICTORY_RUNNING_LINES[index], sail = VICTORY_SAILS[line.sail - 1];
+      const a = line.kind === 'sheet'
+        ? evalCloth(line.sail, line.uv?.[0] ?? 0, line.uv?.[1] ?? 0)
+        : victorySailYardCPU(sail, line.a, victorySailYawCPU(sail, cfg));
+      const b = line.bSail > 0
+        ? victorySailYardCPU(VICTORY_SAILS[line.bSail - 1], line.b, victorySailYawCPU(VICTORY_SAILS[line.bSail - 1], cfg))
+        : line.b;
+      const compliance = line.kind === 'sheet' ? 0.062 * (1.35 - 0.45 * cfg.fill[sail.mast]) : 0.036;
+      return { a, b, compliance, line };
+    };
+    const ends = VICTORY_RUNNING_LINES.map((_, idx) => ropeEnd(idx));
+    const evalRope = (index, t) => {
+      const key = `${index}/${t}`;
+      let entry = ropeCache.get(key);
+      if (!entry) {
+        const { a, b, compliance, line } = ends[index];
+        const pt = (tau) => {
+          const w = evaluateRopeWaveDisplacement(a, b, tau, index, compliance, cfg.swayX, cfg.swayZ, cfg.time, cfg.windSpeed);
+          return [a[0] + (b[0] - a[0]) * tau + w[0], a[1] + (b[1] - a[1]) * tau + w[1], a[2] + (b[2] - a[2]) * tau + w[2]];
+        };
+        const r0 = pt(t), rPlus = pt(Math.min(1, t + 0.001)), rMinus = pt(Math.max(0, t - 0.001));
+        entry = { r0, newAxis: pUnit(pSub(rPlus, rMinus)), oldAxis: oldAxes[index], line };
+        ropeCache.set(key, entry);
+      }
+      return entry;
+    };
+    for (let i = 0; i < V0; i++) {
+      const at = i * 9, mat = src[at + 6], base = Math.floor(mat), id = Math.round((mat - base) * 64), u = src[at + 7], v = src[at + 8];
+      let px = src[at], py = src[at + 1], pz = src[at + 2];
+      if (id > 0 && id <= VICTORY_SAILS.length) {
+        const sail = VICTORY_SAILS[id - 1], yaw = victorySailYawCPU(sail, cfg);
+        if (base === 9 || base === 13) {
+          const p = evalCloth(id, u, v);
+          px = p[0]; py = p[1]; pz = p[2];
+        } else if (base === 19) {
+          const c0 = evalCloth(id, u, v), rest0 = victorySailRestCPU(sail, u, v);
+          const d = victorySailRotateCPU(sail, [px - rest0[0], py - rest0[1], pz - rest0[2]], yaw);
+          px = c0[0] + d[0]; py = c0[1] + d[1]; pz = c0[2] + d[2];
+        } else if (base === 10) {
+          const p = victorySailYardCPU(sail, [px, py, pz], yaw);
+          px = p[0]; py = p[1]; pz = p[2];
+        }
+      } else if (base === 12 && u >= 100) {
+        const index = Math.round(u - 100);
+        if (index >= 0 && index < VICTORY_RUNNING_LINES.length) {
+          const { r0, newAxis, oldAxis, line } = evalRope(index, v);
+          const rest = [line.a[0] + (line.b[0] - line.a[0]) * v, line.a[1] + (line.b[1] - line.a[1]) * v, line.a[2] + (line.b[2] - line.a[2]) * v];
+          const p = pAdd(r0, pRopeFrame([px - rest[0], py - rest[1], pz - rest[2]], oldAxis, newAxis));
+          px = p[0]; py = p[1]; pz = p[2];
+        }
+      }
+      tmpArch[i * 3] = px * s[0]; tmpArch[i * 3 + 1] = py * s[1]; tmpArch[i * 3 + 2] = pz * s[2];
+    }
+    const posed = new Float32Array(body.count * 3);
+    for (let v = 0; v < body.count; v++) {
+      const o = body.source[v] * 3;
+      posed[v * 3] = tmpArch[o]; posed[v * 3 + 1] = tmpArch[o + 1]; posed[v * 3 + 2] = tmpArch[o + 2];
+    }
+    applyPlayerFlagPose(posed, body, arch, cfg.time, cfg.windSpeed, cfg.fWind);
+    outPoses.push(posed);
+  }
+  return outPoses;
+}
+
+// Reuses the canonical CPU posers (js/additional-ships.js, js/later-sail-ships.js, js/rowing-ships.js) for all
+// surfaces-v1 player ships across full port/starboard tacks, lazy-sheet kinks, mast contact, reefing/furling,
+// rowing strokes, rope waves, and travelling flag flutter.
+function poseSurfacesV1Player(arch, body) {
+  const id = arch.modelId, s = arch.designScale, rowing = Object.hasOwn(ROWING_DESIGNS, id);
+  const poser = Object.hasOwn(ADDITIONAL_DESIGNS, id)
+    ? createAdditionalAssetPose(arch.asset)
+    : Object.hasOwn(LATER_SAIL_DESIGNS, id)
+      ? createLaterSailAssetPose(arch.asset)
+      : createRowingAssetPose(arch.asset);
+  const mkRig = (side, opening, dip, deployed, fill, pressure = 1) => [0, 1, 2].map(() => ({ side, opening, dip, deployed, fill, pressure }));
+  const specs = [
+    { set: [1, 1, 1], sqYaw: -0.55, latYaw: -0.85, tack: 1, wSide: 6, wFwd: -6, rig: mkRig(-1, 1.15, 0, 1, 0.9, 1), time: 0.15, wind: 10, roll: 0.18, pitch: -0.1, phase: 0.0, fWind: [-0.8, 0.6] },
+    { set: [1, 1, 1], sqYaw: 0.55, latYaw: 0.85, tack: -1, wSide: -6, wFwd: -6, rig: mkRig(1, 1.15, 0, 1, 0.9, 1), time: 1.4, wind: 10, roll: -0.18, pitch: 0.1, phase: 0.25, fWind: [0.8, 0.6] },
+    { set: [1, 1, 1], sqYaw: 0.35, latYaw: -0.45, tack: 1, wSide: 4, wFwd: 6, rig: mkRig(-1, 0.35, 0, 1, 0.55, -0.85), time: 2.65, wind: 9, roll: 0.12, pitch: 0.14, phase: 0.5, fWind: [0.6, -0.8] },
+    { set: [0.5, 0.5, 0.5], sqYaw: -0.35, latYaw: 0.55, tack: -1, wSide: -4, wFwd: -4, rig: mkRig(1, 0.8, 0, 0.5, 0.65, 1), time: 3.9, wind: 9, roll: -0.12, pitch: -0.12, phase: 0.75, fWind: [-0.6, -0.8] },
+    { set: [0.05, 0.05, 0.05], sqYaw: 0.1, latYaw: 0.1, tack: 1, wSide: 1, wFwd: -1, rig: mkRig(-1, 0.2, 0.6, 0.05, 0, 1), time: 5.15, wind: 8, roll: 0.08, pitch: 0.08, phase: 0.12, fWind: [0.95, 0.3] },
+    { set: [1, 1, 1], sqYaw: -0.2, latYaw: 0.7, tack: -1, wSide: -5, wFwd: -3, rig: mkRig(1, 0.75, 0, 1, 0.08, 1), time: 0.78, wind: 11, roll: -0.15, pitch: 0.12, phase: 0.62, fWind: [-0.95, 0.3] },
+  ];
+  const outPoses = [body.position];
+  const target = new Float32Array(arch.vertices.length);
+  for (const spec of specs) {
+    target.set(arch.vertices);
+    const boat = {
+      modelId: id, length: arch.model.runtime.length, beam: arch.model.runtime.beam,
+      roll: spec.roll, pitch: spec.pitch, rollVelocity: 0, pitchVelocity: 0, rudder: 0, hatchesClosed: 1,
+      sailState: { set: spec.set, squareYaw: spec.sqYaw, lateenYaw: spec.latYaw, tack: spec.tack, windSide: spec.wSide, windForward: spec.wFwd, rig: spec.rig },
+      ...(rowing ? { rowingState: { phase: spec.phase, rate: 0.45, effortPort: 1, effortStarboard: 1 } } : {}),
+    };
+    stepVesselRopeChain(boat, 0);
+    poser(boat, spec.time, spec.wind, target);
+    const posed = new Float32Array(body.count * 3);
+    for (let v = 0; v < body.count; v++) {
+      const o = body.source[v] * 9;
+      posed[v * 3] = target[o] * s[0]; posed[v * 3 + 1] = target[o + 1] * s[1]; posed[v * 3 + 2] = target[o + 2] * s[2];
+    }
+    applyPlayerFlagPose(posed, body, arch, spec.time, spec.wind, spec.fWind);
+    outPoses.push(posed);
+  }
+  return outPoses;
+}
+
+function posePlayerPoints(arch, body) {
+  if (arch.modelId === 'taino-canoe') return [body.position];
+  const backend = arch.model.rig?.backend;
+  if (backend === 'lateen3') return poseLateen3Player(arch, body);
+  if (backend === 'square1805') return poseVictoryPlayer(arch, body);
+  if (backend === 'surfaces-v1') return poseSurfacesV1Player(arch, body);
+  return [body.position];
+}
+
 
 async function bake(entry) {
   const started = Date.now(), lap = (label) => console.log(`  ${((Date.now() - started) / 1000).toFixed(1).padStart(6)} s  ${label}`);
   const player = entry.family === 'player';
   const arch = player ? playerAssembly(entry.model) : getTradeVesselArchetype(entry.archetype);
   console.log(`${entry.id}: ${arch.label}, ${arch.vertexCount} vertices, ${arch.triangleCount} triangles`);
-  const body = splitParts(arch), poses = player ? [{ time: 0, phase: 0, motion: 0, furl: 0 }] : posesFor(arch.index);
-  body.posed = posePoints(arch.index, arch.designScale, poses, { count: body.count, design: body.design, designNormal: body.designNormal, material: body.material, uv: body.uv, rest: body.position });
+  const body = splitParts(arch), poses = player ? null : posesFor(arch.index);
+  body.posed = player
+    ? posePlayerPoints(arch, body)
+    : posePoints(arch.index, arch.designScale, poses, { count: body.count, design: body.design, designNormal: body.designNormal, material: body.material, uv: body.uv, rest: body.position });
+  const poseCount = body.posed.length;
   if (player) body.posed.slack = playerSlack(arch, body);
-  lap(`${body.parts} parts, ${body.copies} seam copies, ${poses.length} poses`);
+  lap(`${body.parts} parts, ${body.copies} seam copies, ${poseCount} poses`);
   // Her working anchor's iron is her detail layer, not her hierarchy: once let go it lies as far off as her rode runs.
   const T = body.index.length / 3, iron = [], kept = [];
   for (let t = 0; t < T; t++) (arch.letGo?.[body.source[body.index[t * 3]]] ? iron : kept).push(t);
@@ -598,7 +961,7 @@ async function bake(entry) {
     clusters: { count: packed.length, triangles: clusters.triangles, levels: clusters.levels, roots: clusters.roots, groups: clusters.groupCount, parts: body.parts, rootError: +clusters.rootError.toFixed(4), rootTriangles: clusters.rootTriangles },
     far: { ...far.stats, farFirst }, splat: far.splat,
     bound: { centre: centre.map((v) => +v.toFixed(4)), radius: +radius.toFixed(4) },
-    poses: poses.length, files,
+    poses: poseCount, files,
   };
   validateShipContinuumManifest(manifest);
   fs.writeFileSync(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 1)}\n`);

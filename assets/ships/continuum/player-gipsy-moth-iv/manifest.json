@@ -56,7 +56,7 @@
   "roots": 195,
   "groups": 301,
   "parts": 160,
-  "rootError": 7.4009,
+  "rootError": 11.8838,
   "rootTriangles": 7289
  },
  "far": {
@@ -98,7 +98,7 @@
   "depth": 10,
   "errorRange": [
    0.1569,
-   13.1428
+   42.6167
   ],
   "inflateMax": 0.6461,
   "euler": 6,
@@ -121,21 +121,21 @@
  },
  "bound": {
   "centre": [
-   0,
+   -0.0126,
    6.0254,
    2.054
   ],
   "radius": 20.4889
  },
- "poses": 1,
+ "poses": 7,
  "files": {
   "body.bin": {
    "bytes": 1724204,
-   "sha256": "4c03ca034636b7db386e5c31516421c2e524112fdf904b3479ae8c4e4d6aa200",
+   "sha256": "01f625ed1941e3843a11aa56e6dfcd8aaa4851d90ed5059d6b71356db22d5cc5",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 602375,
-    "sha256": "66f873a914c3c3420f7e7f093ce38731ed383350f71fa70d99a0ec9af3f93849"
+    "bytes": 600082,
+    "sha256": "7da30034acaf3fe5b4f25d2638b3e60993013a04b5c519945b47ea4f9caa00c5"
    }
   },
   "corners.bin": {

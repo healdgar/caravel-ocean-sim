@@ -96,14 +96,14 @@
   ],
   "baseTriangles": 8000,
   "baseVertices": 4000,
-  "baseError": 0.2629,
-  "baseGeometric": 0.0886,
+  "baseError": 0.6397,
+  "baseGeometric": 0.6397,
   "steps": 3993,
   "coreTriangles": 4,
   "depth": 11,
   "errorRange": [
-   0.2629,
-   18.195
+   0.6397,
+   44.956
   ],
   "inflateMax": 0.9594,
   "euler": 0,
@@ -127,20 +127,20 @@
  "bound": {
   "centre": [
    0,
-   9.4661,
+   11.0304,
    1.3838
   ],
-  "radius": 28.4124
+  "radius": 29.0567
  },
- "poses": 1,
+ "poses": 8,
  "files": {
   "body.bin": {
    "bytes": 4262772,
-   "sha256": "21d86c216893e8faceb7c67084d822d0f2294e8aa121878dee6421df675e811c",
+   "sha256": "8375783966a8a053550077fcda8224031345d3c5436a3546a5a7695b5f2fcbed",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 1342451,
-    "sha256": "e7434ee1e0b14b01497d34c6687fae91c0ab472192e9fcbaff7116112f781764"
+    "bytes": 1332767,
+    "sha256": "49caacffb1ce90c1d489f62b7f97cb7bd3c9f13f92464add86097ea547203cb5"
    }
   },
   "corners.bin": {
