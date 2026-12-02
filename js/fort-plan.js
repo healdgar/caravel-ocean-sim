@@ -60,6 +60,99 @@ export function traceWalls(trace) {
   });
 }
 
+// Deck-local <-> work-local helpers for walkable fortification surfaces (`trace.decks`).
+export function deckToLocal(deck, lx, lz) {
+  const c = Math.cos(deck.yaw ?? 0), s = Math.sin(deck.yaw ?? 0);
+  const dx = lx - (deck.x ?? 0), dz = lz - (deck.z ?? 0);
+  return [dx * c - dz * s, dx * s + dz * c];
+}
+export function deckFromLocal(deck, px, pz) {
+  const c = Math.cos(deck.yaw ?? 0), s = Math.sin(deck.yaw ?? 0);
+  return [(deck.x ?? 0) + px * c + pz * s, (deck.z ?? 0) - px * s + pz * c];
+}
+export function deckCenterPoint(deck) {
+  if (deck.shape === 'rect') return deckFromLocal(deck, (deck.x0 + deck.x1) * 0.5, (deck.z0 + deck.z1) * 0.5);
+  if (deck.shape === 'poly' && deck.points?.length) {
+    let sx = 0, sz = 0;
+    for (const [px, pz] of deck.points) { sx += px; sz += pz; }
+    return deckFromLocal(deck, sx / deck.points.length, sz / deck.points.length);
+  }
+  return [deck.x ?? 0, deck.z ?? 0];
+}
+export function deckContainsPoint(deck, lx, lz, pad = 0) {
+  const [px, pz] = deckToLocal(deck, lx, lz);
+  if (deck.shape === 'rect') {
+    const x0 = deck.x0 + pad, x1 = deck.x1 - pad, z0 = deck.z0 + pad, z1 = deck.z1 - pad;
+    return px >= Math.min(x0, x1) - 1e-6 && px <= Math.max(x0, x1) + 1e-6 && pz >= Math.min(z0, z1) - 1e-6 && pz <= Math.max(z0, z1) + 1e-6;
+  }
+  if (deck.shape === 'disk') return Math.hypot(px, pz) <= Math.max(0, (deck.r ?? 0) - pad) + 1e-6;
+  if (deck.shape === 'poly' && deck.points?.length >= 3) return depthInOutline(deck.points, px, pz) >= pad - 1e-6;
+  return false;
+}
+export function deckClampPoint(deck, lx, lz, pad = 0) {
+  const [px, pz] = deckToLocal(deck, lx, lz);
+  if (deck.shape === 'rect') {
+    const cx = deck.x0 + pad <= deck.x1 - pad ? Math.max(deck.x0 + pad, Math.min(deck.x1 - pad, px)) : (deck.x0 + deck.x1) * 0.5;
+    const cz = deck.z0 + pad <= deck.z1 - pad ? Math.max(deck.z0 + pad, Math.min(deck.z1 - pad, pz)) : (deck.z0 + deck.z1) * 0.5;
+    return deckFromLocal(deck, cx, cz);
+  }
+  if (deck.shape === 'disk') {
+    const maxR = Math.max(0, (deck.r ?? 0) - pad), r = Math.hypot(px, pz);
+    if (r <= maxR || r < 1e-9) return deckFromLocal(deck, px, pz);
+    return deckFromLocal(deck, (px / r) * maxR, (pz / r) * maxR);
+  }
+  if (deck.shape === 'poly' && deck.points?.length >= 3) {
+    if (depthInOutline(deck.points, px, pz) >= pad) return [lx, lz];
+    let cx = 0, cz = 0;
+    for (const [qx, qz] of deck.points) { cx += qx; cz += qz; }
+    cx /= deck.points.length; cz /= deck.points.length;
+    let lo = 0, hi = 1;
+    for (let it = 0; it < 14; it++) {
+      const mid = (lo + hi) * 0.5;
+      if (depthInOutline(deck.points, cx + (px - cx) * mid, cz + (pz - cz) * mid) >= pad) lo = mid;
+      else hi = mid;
+    }
+    return deckFromLocal(deck, cx + (px - cx) * lo, cz + (pz - cz) * lo);
+  }
+  return [deck.x ?? 0, deck.z ?? 0];
+}
+export function nearestWorkDeck(trace, lx, lz, kinds = null) {
+  const decks = trace?.decks;
+  if (!decks?.length) return null;
+  let best = null;
+  for (const deck of decks) {
+    if (kinds && !kinds.includes(deck.kind)) continue;
+    const point = deckClampPoint(deck, lx, lz, 0);
+    const dist = Math.hypot(point[0] - lx, point[1] - lz);
+    if (!best || dist < best.dist - 1e-4 || (Math.abs(dist - best.dist) <= 1e-4 && deck.y > best.deck.y)) {
+      best = { deck, point, dist };
+    }
+  }
+  return best;
+}
+// Local terreplein deck elevation (work-local Y above inst.y) at `(lx, lz)`: exact containing masonry deck when
+// available, else nearest gun's platform Y (never averaging mismatched tiers).
+export function workDeckAt(trace, lx, lz, { includePortal = false } = {}) {
+  if (trace?.decks?.length) {
+    let best = null;
+    for (const deck of trace.decks) {
+      if (!includePortal && deck.kind === 'gate-portal') continue;
+      if (!deckContainsPoint(deck, lx, lz, 0)) continue;
+      if (!best || deck.y > best.y) best = deck;
+    }
+    return best ? { y: best.y, deck: best } : { y: null, deck: null };
+  }
+  if (trace?.guns?.length) {
+    let bestGun = trace.guns[0], bestD = Infinity;
+    for (const gun of trace.guns) {
+      const d = Math.hypot(gun.x - lx, gun.z - lz);
+      if (d < bestD) { bestD = d; bestGun = gun; }
+    }
+    return { y: bestGun.y, deck: null };
+  }
+  return { y: Number.isFinite(trace?.deckHeight) ? trace.deckHeight : null, deck: null };
+}
+
 // The works a port's board stands (js/old-world-board.js; port.works) as the buildings its guns and its garrison know:
 // each in its own frame (x across its front, -z out to the water), its line, guns, salients and gate as a trace is
 // written. Made once for the works the port has, and kept with it, so that each work is one building throughout.
@@ -77,9 +170,14 @@ export function portWorkBuildings(port) {
     const toLocal = ([wx, wz]) => { const dx = wx - work.x, dz = wz - work.z; return [dx * c - dz * s, dx * s + dz * c]; };
     const outline = work.outline.map(toLocal), kinds = outline.map(() => 'curtain');
     const nearest = ([px, pz]) => outline.reduce((best, q, i) => (Math.hypot(q[0] - px, q[1] - pz) < Math.hypot(outline[best][0] - px, outline[best][1] - pz) ? i : best), 0);
+    const defaultTrail = (work.bore?.breech ?? 1.2) > 1.05 ? 3.2 : 1.6;
     const guns = work.guns.map((gun) => {
       const [x, z] = toLocal([gun.x, gun.z]);
-      return { x, z, nx: gun.nx * c - gun.nz * s, nz: gun.nx * s + gun.nz * c, wall: gun.wall, y: gun.y - y, on: gun.on, piece: gun.piece, bore: work.bore };
+      return { x, z, nx: gun.nx * c - gun.nz * s, nz: gun.nx * s + gun.nz * c, wall: gun.wall, y: gun.y - y, on: gun.on, piece: gun.piece, bore: work.bore, trail: gun.trail ?? defaultTrail };
+    });
+    const decks = (work.decks ?? []).map((d) => {
+      const [x, z] = toLocal([d.x, d.z]);
+      return { ...d, x, z, y: d.y - y, yaw: (d.yaw ?? 0) - (work.turn ?? 0) };
     });
     const walls = traceWalls({ outline, kinds });
     // Its gate in the wall nearest it, or, where it has none (a battery's open gorge), the wall that faces most landward.
@@ -89,8 +187,8 @@ export function portWorkBuildings(port) {
       : walls.reduce((best, w) => (w.nz > best.nz ? w : best));
     const deck = guns.reduce((sum, gun) => sum + gun.y, 0) / guns.length;
     const trace = {
-      outline, kinds, guns,
-      salients: work.salients?.length ? work.salients.map(nearest) : outline.map((_, i) => i),
+      outline, kinds, guns, decks, deckHeight: deck, deckIsHeight: true,
+      salients: work.salients?.length ? work.salients.map((p) => nearest(toLocal(p))) : outline.map((_, i) => i),
       gate: { wall: wallTo.index, x: gateAt ? gateAt[0] : (wallTo.ax + wallTo.bx) / 2, z: gateAt ? gateAt[1] : (wallTo.az + wallTo.bz) / 2, nx: wallTo.nx, nz: wallTo.nz, ux: wallTo.ux, uz: wallTo.uz, halfWidth: TRACE_GATE_HALF_WIDTH_M },
     };
     return {

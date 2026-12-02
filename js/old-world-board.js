@@ -911,6 +911,38 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   // them in the order stood, its guns among them) and its guns' bore (`bore`: the gun type's).
   const workRecords = [], workKey = (x, z) => `${Math.round(x)},${Math.round(z)}`, workAt = new Set();
   const workGun = cityGunType(region.year ?? board.year ?? 1550);
+  const workGunType = CITY_BUILDING_TYPES[workGun];
+  const workGunTrail = (workGunType.bore?.breech ?? 1.2) > 1.05 ? 3.2 : 1.6;
+  const workFam = (key) => cityFamilyOf(CITY_TYPE[key]);
+  const WORK_FAM = {
+    BATTERY: workFam('BATTERY'),
+    EARTH_BATTERY: workFam('EARTH_BATTERY'),
+    TORRE_BELEM: workFam('TORRE_BELEM'),
+    GUN_TOWER_ROUND: workFam('GUN_TOWER_ROUND'),
+    GUN_TOWER_SQUARE: workFam('GUN_TOWER_SQUARE'),
+    WALL_TOWER: workFam('WALL_TOWER'),
+    EARTH_BULWARK: workFam('EARTH_BULWARK'),
+    CORNER_BASTION: workFam('CORNER_BASTION'),
+    CURTAIN: workFam('CURTAIN'),
+    GATE: workFam('GATE'),
+  };
+  const cornerBastionPlans = CITY_CORNER_BASTION.faces.map((bays) => cityCornerBastionPlan(bays));
+  const cornerBastionWalkPoly = (width) => {
+    let plan = cornerBastionPlans[0];
+    for (const p of cornerBastionPlans) {
+      if (Math.abs(2 * p.s - width) < Math.abs(2 * plan.s - width)) plan = p;
+    }
+    const { F, s } = plan, t = CITY_CURTAIN.thick / 2, p = CITY_BATTERY.parapet + 0.45, g = 0.4;
+    const dx = -s - F, dz = -s + F, L = Math.hypot(dx, dz) || 1, ux = dx / L, uz = dz / L;
+    const mx = (F - s) * 0.5, mz = (-F - s) * 0.5;
+    const toward = (-mx * -uz + -mz * ux) >= 0 ? 1 : -1;
+    const vx = -uz * toward, vz = ux * toward;
+    const lam = -p * (1 + vx) / (ux || -1);
+    const zShoulder = -F + p * vz + lam * uz;
+    const mu = (2 * F + p * (vx - vz)) / ((uz - ux) || 1);
+    const sInset = -(F + p * vx + mu * ux);
+    return [[t - g, t - g], [F - p, t - g], [F - p, zShoulder], [-sInset, -sInset], [zShoulder, F - p], [t - g, F - p]];
+  };
   const standWorkOf = (place, work) => {
     const rec = FORT_RECORD_BY_NAME.get(work.name) ?? null;
     const landmark = work.landmark ?? rec?.landmark ?? null;
@@ -926,7 +958,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     // gun's place and look turned with it, on its platform `floor` up. The type is the last stood.
     const arm = (list, px, floor, pz, turn) => {
       const tc = Math.cos(turn), ts = Math.sin(turn), on = typedTypes.length - 1;
-      for (const g of list) guns.push({ x: px + g.x * tc + g.z * ts, y: floor + g.y, z: pz - g.x * ts + g.z * tc, nx: g.nx * tc + g.nz * ts, nz: -g.nx * ts + g.nz * tc, wall: 0, on, piece: -1 });
+      for (const g of list) guns.push({ x: px + g.x * tc + g.z * ts, y: floor + g.y, z: pz - g.x * ts + g.z * tc, nx: g.nx * tc + g.nz * ts, nz: -g.nx * ts + g.nz * tc, wall: 0, on, piece: -1, rise: g.y, trail: workGunTrail });
     };
     const stand = (id, px, pz, turn = yaw, wall = CITY_WALL.ASHLAR) => {
       const T = CITY_BUILDING_TYPES[id], f = footprint(px, pz, T.width, T.length, turn);
@@ -938,6 +970,49 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     };
     const box = (hw, z0, z1) => { for (const [lx, lz] of [[-hw, z0], [hw, z0], [hw, z1], [-hw, z1]]) outline.push(at(lx, lz)); };
     const finish = () => {
+      // Walkable masonry and timber decks of every piece stood for this work, before gun carriages are appended.
+      const decks = [], beforeGuns = typedTypes.length;
+      for (let i = first; i < beforeGuns; i++) {
+        const id = typedTypes[i], f = cityFamilyOf(id), T = CITY_BUILDING_TYPES[id], o = i * CITY_TYPED_FLOATS;
+        const px = typed[o], floor = typed[o + 1], pz = typed[o + 2], pyaw = typed[o + 3];
+        if (f === WORK_FAM.BATTERY) {
+          const rise = CITY_BATTERY.height, hw = T.width * 0.5, hd = T.length * 0.5;
+          decks.push({ piece: i, rise, y: floor + rise, x: px, z: pz, yaw: pyaw, kind: 'platform', shape: 'rect', x0: -hw + CITY_BATTERY.flank + 0.5, x1: hw - CITY_BATTERY.flank - 0.5, z0: -hd + CITY_BATTERY.parapet + 0.5, z1: hd - 0.65 });
+        } else if (f === WORK_FAM.EARTH_BATTERY) {
+          const rise = T.guns?.[0]?.y ?? (T.height - CITY_BATTERY.rise), hw = T.width * 0.5, hd = T.length * 0.5, inset = 0.7 + CITY_BATTERY.parapet + 0.45;
+          decks.push({ piece: i, rise, y: floor + rise, x: px, z: pz, yaw: pyaw, kind: 'platform', shape: 'rect', x0: -hw + inset, x1: hw - inset, z0: -hd + inset, z1: hd - 0.95 });
+        } else if (f === WORK_FAM.TORRE_BELEM) {
+          const rise = T.guns?.[0]?.y ?? 6.4;
+          decks.push({ piece: i, rise, y: floor + rise, x: px, z: pz, yaw: pyaw, kind: 'platform', shape: 'rect', x0: -6.0, x1: 6.0, z0: -8.0, z1: 1.4 });
+        } else if (f === WORK_FAM.GUN_TOWER_ROUND) {
+          const rise = T.guns?.[0]?.y ?? (T.height - CITY_BATTERY.rise);
+          const r = Math.max(1.0, (T.width - 2 * CITY_ARTILLERY_TOWER.batter) * 0.5 - CITY_BATTERY.parapet - 0.45);
+          decks.push({ piece: i, rise, y: floor + rise, x: px, z: pz, yaw: pyaw, kind: 'tower', shape: 'disk', r });
+        } else if (f === WORK_FAM.GUN_TOWER_SQUARE) {
+          const rise = T.guns?.[0]?.y ?? (T.height - CITY_BATTERY.rise);
+          const h = Math.max(1.0, (T.width - 2 * CITY_ARTILLERY_TOWER.batter) * 0.5 - CITY_BATTERY.parapet - 0.45);
+          decks.push({ piece: i, rise, y: floor + rise, x: px, z: pz, yaw: pyaw, kind: 'tower', shape: 'rect', x0: -h, x1: h, z0: -h, z1: h });
+        } else if (f === WORK_FAM.WALL_TOWER) {
+          const rise = T.height - 0.9, h = Math.max(0.8, T.width * 0.5 - 0.5 - 0.45);
+          decks.push({ piece: i, rise, y: floor + rise, x: px, z: pz, yaw: pyaw, kind: 'tower', shape: 'rect', x0: -h, x1: h, z0: -h, z1: h });
+        } else if (f === WORK_FAM.EARTH_BULWARK) {
+          const rise = T.guns?.[0]?.y ?? (T.height - CITY_BATTERY.rise);
+          const r = Math.max(1.2, (T.width - 2 * 0.65) * 0.5 - CITY_BATTERY.parapet - 0.45);
+          decks.push({ piece: i, rise, y: floor + rise, x: px, z: pz, yaw: pyaw, kind: 'bastion', shape: 'disk', r });
+        } else if (f === WORK_FAM.CORNER_BASTION) {
+          const rise = T.guns?.[0]?.y ?? (T.height - CITY_BATTERY.rise);
+          decks.push({ piece: i, rise, y: floor + rise, x: px, z: pz, yaw: pyaw, kind: 'bastion', shape: 'poly', points: cornerBastionWalkPoly(T.width) });
+        } else if (f === WORK_FAM.CURTAIN) {
+          const rise = T.height, hl = Math.max(0.5, T.length * 0.5 - 0.25);
+          decks.push({ piece: i, rise, y: floor + rise, x: px, z: pz, yaw: pyaw, kind: 'curtain', shape: 'rect', x0: -0.05, x1: 0.85, z0: -hl, z1: hl });
+        } else if (f === WORK_FAM.GATE) {
+          const rise = T.height - 0.9, hw = Math.max(1.0, T.width * 0.5 - 0.9), hd = Math.max(0.35, T.length * 0.5 - 0.85);
+          decks.push({ piece: i, rise, y: floor + rise, x: px, z: pz, yaw: pyaw, kind: 'gate-roof', shape: 'rect', x0: -hw, x1: hw, z0: -hd, z1: hd });
+        }
+      }
+      if (form === 'enclosed' && isEarth && gateAt) {
+        decks.push({ piece: -1, rise: 0, y: heightAt(gateAt.x, gateAt.z), x: gateAt.x, z: gateAt.z, yaw: Math.atan2(gateAt.nx, gateAt.nz), kind: 'gate-portal', shape: 'rect', x0: -3.2, x1: 3.2, z0: -1.2, z1: 1.2 });
+      }
       // Each gun looks out of the side of the outline nearest it; and stands on its carriage there.
       const n = outline.length;
       for (const g of guns) {
@@ -953,8 +1028,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       keep(footprint(x, z, work.w, work.d, yaw));
       return {
         kind: work.kind, form, name: work.name, place: place.name, role: work.role || '', side: work.side || '',
-        x, y: heightAt(x, z), z, turn: yaw, w: work.w, d: work.d, outline, guns, salients, gate: gateAt,
-        types: [first, typedTypes.length], bore: CITY_BUILDING_TYPES[workGun].bore,
+        x, y: heightAt(x, z), z, turn: yaw, w: work.w, d: work.d, outline, guns, decks, salients, gate: gateAt,
+        types: [first, typedTypes.length], bore: workGunType.bore,
         ...(work.indigenous ? { indigenous: true, cultureId: work.cultureId ?? null } : {}),
       };
     };
@@ -3382,8 +3457,25 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   for (const work of workRecords) if (work?.name && work.types) for (let i = work.types[0]; i < work.types[1]; i++) typedNames[i] ??= work.name;
   for (const mark of landmarks) if (mark?.name && mark.piece >= 0) typedNames[mark.piece] = mark.name;
 
-  // Each post of the seat's walls at the height its stone was last seated at.
+  // Each post of the seat's walls and each gun/deck of its works at the height its stone was last seated at
+  // (including any bankside re-seating after river and pond carving above).
   for (const { posts } of circuits) for (const post of posts) post.y = typed[post.piece * CITY_TYPED_FLOATS + 1] + post.rise;
+  for (const work of workRecords) {
+    work.y = heightAt(work.x, work.z);
+    for (const gun of work.guns ?? []) {
+      if (gun.on >= 0 && Number.isFinite(gun.rise)) {
+        gun.y = typed[gun.on * CITY_TYPED_FLOATS + 1] + gun.rise;
+        if (gun.piece >= 0) typed[gun.piece * CITY_TYPED_FLOATS + 1] = gun.y;
+      }
+    }
+    for (const deck of work.decks ?? []) {
+      if (deck.piece >= 0 && Number.isFinite(deck.rise)) {
+        deck.y = typed[deck.piece * CITY_TYPED_FLOATS + 1] + deck.rise;
+      } else if (deck.kind === 'gate-portal') {
+        deck.y = heightAt(deck.x, deck.z);
+      }
+    }
+  }
   const blockCount = blocks.length / CITY_BLOCK_FLOATS;
   const plan = {
     blocks: new Float32Array(blocks), count: blockCount, houses, streets, places: squares, gates, churches, lots, paving, standing,

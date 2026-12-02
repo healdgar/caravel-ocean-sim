@@ -1,5 +1,5 @@
 import { footingUnder, restingHeightUnder } from './building-fracture.js';
-import { CIRCUIT_PREFAB_IDS, WORK_GUNNER_BACK_M, WORK_GUNNER_BESIDE_M, insetOutline, portPostBuildings, portWorkBuildings, traceWalls, workPieceUnder } from './fort-plan.js';
+import { CIRCUIT_PREFAB_IDS, WORK_GUNNER_BACK_M, WORK_GUNNER_BESIDE_M, deckCenterPoint, deckClampPoint, deckContainsPoint, deckFromLocal, depthInOutline, insetOutline, nearestWorkDeck, portPostBuildings, portWorkBuildings, traceWalls, workDeckAt, workPieceUnder } from './fort-plan.js';
 import { DRESS_MASK_SCALE, DRESS_PIECES, indigenousDress } from './indigenous-dress.js';
 import { gltfTRS, readGLB, gltfAccessor } from './gltf.js';
 import { hullDeck, vesselDeck, HULL_VERTICAL_SCALE, modelDeck, modelHullDeck, modelDeckWidth, vesselVerticalScale } from './hull.js';
@@ -1753,6 +1753,11 @@ const GARRISON_TROUSERS = Object.freeze([
 // The posts of a circuit (js/old-world-board.js): each where its stone has it, in the order its watch keeps them.
 const CIRCUIT_POST_ROLES = Object.freeze({ crown: 'Vigía de Torreón', bastion: 'Vigía de Baluarte', 'gate-roof': 'Vigía de Puerta', 'gate-portal': 'Guardia de Puerta' });
 
+// Minimum horizontal clearance from any fort gun carriage origin and between adjacent garrison posts.
+const FORT_GUN_CLEARANCE_M = 1.65;
+const FORT_SOLDIER_CLEARANCE_M = 1.6;
+const FORT_SEARCH_ANGLES = Object.freeze(Array.from({ length: 12 }, (_, k) => (k / 12) * Math.PI * 2));
+
 export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
   if (!(inst?.trace || inst?.work?.posts) || !FORTIFICATION_PREFAB_IDS.includes(inst.prefabId)) return [];
   const yGround = inst.y ?? 0;
@@ -1769,31 +1774,251 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
     }
   } else {
     // A work's garrison (js/fort-plan.js portWorkBuildings): a gunner beside each gun, sentries on its salients, on its
-    // longest walls and at its gate.
-    const yDeck = yTop - 0.85, trace = inst.trace;
+    // curtain walks or battery flanks, and at its gate — every post flush on its local terreplein deck and clear of every
+    // gun carriage footprint and trail.
+    const trace = inst.trace;
+    const decks = trace.decks?.length ? trace.decks : null;
+    const isWalkingDeck = Boolean(trace.deckIsHeight || decks || Number.isFinite(inst.deckY) || Number.isFinite(inst.deckHeight) || inst.work);
     const inward = insetOutline(trace.outline, 2.6);
-    // Nobody shares a post, at a sharp corner or where a beat crosses a gun.
-    const free = (lx, lz) => specs.every((spec) => Math.hypot(spec.lx - lx, spec.lz - lz) > 1.6);
-    trace.guns.forEach((gun, gunIndex) => {
-      const lx = gun.x - gun.nx * WORK_GUNNER_BACK_M + gun.nz * WORK_GUNNER_BESIDE_M, lz = gun.z - gun.nz * WORK_GUNNER_BACK_M - gun.nx * WORK_GUNNER_BESIDE_M;
-      if (free(lx, lz)) specs.push({ lx, ly: gun.y + yGround, lz, routeZ: [lz, lz], localYaw: Math.atan2(gun.nx, gun.nz), role: 'Artillero', stationKind: 'embrasure', gunIndex });
+
+    const specDist = (spec, lx, lz) => {
+      const z0 = Math.min(spec.routeZ[0], spec.routeZ[1]), z1 = Math.max(spec.routeZ[0], spec.routeZ[1]);
+      const cz = Math.max(z0, Math.min(z1, lz));
+      return Math.hypot(spec.lx - lx, cz - lz);
+    };
+    const clearOfGuns = (lx, lz, ly = null) => (trace.guns ?? []).every((gun) => {
+      const dx = lx - gun.x, dz = lz - gun.z;
+      if (Math.hypot(dx, dz) < FORT_GUN_CLEARANCE_M) return false;
+      if (ly !== null && Math.abs((gun.y + yGround) - ly) >= 2.2) return true;
+      const nx = gun.nx ?? 0, nz = gun.nz ?? 0;
+      if (Math.hypot(nx, nz) < 1e-4) return true;
+      const back = -(dx * nx + dz * nz);
+      const side = Math.abs(dx * nz - dz * nx);
+      const trailBack = gun.trail ?? ((gun.bore?.breech ?? 1.2) > 1.05 ? 3.2 : 1.6);
+      return !(back > -1.35 && back < trailBack + 0.25 && side < 0.95);
     });
-    trace.salients.slice(0, 5).forEach((at) => {
-      const [lx, lz] = inward[at];
-      if (free(lx, lz)) specs.push({ lx, ly: yDeck, lz, routeZ: [lz - 1.2, lz + 1.2], localYaw: Math.atan2(lx, lz), role: 'Vigía de Garita', stationKind: 'bastion' });
+    const free = (lx, lz, ly = null, minSpecDist = FORT_SOLDIER_CLEARANCE_M) =>
+      clearOfGuns(lx, lz, ly) && specs.every((spec) => specDist(spec, lx, lz) > minSpecDist);
+    const surfaceMatches = (deck, lx, lz) => {
+      const top = workDeckAt(trace, lx, lz, { includePortal: deck.kind === 'gate-portal' });
+      return top.deck === deck || (top.y !== null && Math.abs(top.y - deck.y) < 0.08);
+    };
+    const localDeckY = (lx, lz, roleKind) => {
+      if (Number.isFinite(inst.deckY)) return inst.deckY;
+      if (isWalkingDeck) {
+        const { y } = workDeckAt(trace, lx, lz);
+        if (y !== null) return yGround + y;
+        return yGround + (inst.deckHeight ?? inst.height ?? 8);
+      }
+      return roleKind === 'rampart' ? yTop - 0.16 : yTop - 0.85;
+    };
+    const findClearOnDeck = (deck, tx, tz) => {
+      const ly = deck.y + yGround;
+      const [bx, bz] = deckClampPoint(deck, tx, tz, 0);
+      if (deckContainsPoint(deck, bx, bz, 0) && surfaceMatches(deck, bx, bz) && free(bx, bz, ly)) return [bx, bz];
+      const [cx, cz] = deckCenterPoint(deck);
+      let best = null, bestD = Infinity;
+      const consider = (px, pz) => {
+        if (!deckContainsPoint(deck, px, pz, 0) || !surfaceMatches(deck, px, pz) || !free(px, pz, ly)) return;
+        const d = Math.hypot(px - bx, pz - bz);
+        if (d < bestD) { bestD = d; best = [px, pz]; }
+      };
+      for (const r of [1.2, 1.8, 2.5, 3.2, 4.0, 4.8, 5.6, 6.4]) {
+        for (const ang of FORT_SEARCH_ANGLES) consider(bx + Math.cos(ang) * r, bz + Math.sin(ang) * r);
+        if (best) return best;
+      }
+      for (const t of [0.2, 0.4, 0.6, 0.8, 1.0]) consider(bx + (cx - bx) * t, bz + (cz - bz) * t);
+      return best;
+    };
+    const findClearInOutline = (tx, tz, roleKind) => {
+      const ly0 = localDeckY(tx, tz, roleKind);
+      if (depthInOutline(trace.outline, tx, tz) >= 1.0 && free(tx, tz, ly0)) return [tx, tz, ly0];
+      let best = null, bestD = Infinity;
+      const consider = (px, pz) => {
+        if (depthInOutline(trace.outline, px, pz) < 1.2) return;
+        const ly = localDeckY(px, pz, roleKind);
+        if (!free(px, pz, ly)) return;
+        const d = Math.hypot(px - tx, pz - tz);
+        if (d < bestD) { bestD = d; best = [px, pz, ly]; }
+      };
+      for (const r of [1.2, 1.8, 2.5, 3.2, 4.2, 5.2]) {
+        for (const ang of FORT_SEARCH_ANGLES) consider(tx + Math.cos(ang) * r, tz + Math.sin(ang) * r);
+        if (best) return best;
+      }
+      for (const t of [0.25, 0.5, 0.75, 1.0]) consider(tx * (1 - t), tz * (1 - t));
+      return best;
+    };
+    const safePatrolRouteZ = (lx, lz, desiredRun, deck, ly) => {
+      if (!(desiredRun > 0.15)) return [lz, lz];
+      const ok = (z) => {
+        if (deck) {
+          if (!deckContainsPoint(deck, lx, z, 0) || !surfaceMatches(deck, lx, z)) return false;
+        } else {
+          if (depthInOutline(trace.outline, lx, z) < 1.2) return false;
+          if (isWalkingDeck && Math.abs(localDeckY(lx, z, 'rampart') - ly) > 0.05) return false;
+        }
+        return clearOfGuns(lx, z, ly) && specs.every((spec) => specDist(spec, lx, z) > 1.35);
+      };
+      const step = 0.25;
+      let zLo = lz, zHi = lz;
+      for (let d = step; d <= desiredRun + 1e-6; d += step) {
+        const z = lz - Math.min(d, desiredRun);
+        if (!ok(z)) break;
+        zLo = z;
+      }
+      for (let d = step; d <= desiredRun + 1e-6; d += step) {
+        const z = lz + Math.min(d, desiredRun);
+        if (!ok(z)) break;
+        zHi = z;
+      }
+      return zHi - zLo >= 0.4 ? [zLo, zHi] : [lz, lz];
+    };
+
+    // 1. Gunners beside each embrasure cannon, clear of every carriage footprint and trail.
+    (trace.guns ?? []).forEach((gun, gunIndex) => {
+      const ly = gun.y + yGround;
+      const gunDeck = decks ? (decks.find((d) => d.piece === gun.on) ?? nearestWorkDeck(trace, gun.x, gun.z)?.deck ?? null) : null;
+      const trailClearBack = Math.max(1.85, (gun.trail ?? 1.6) + 0.35);
+      const offsets = [
+        [WORK_GUNNER_BACK_M, WORK_GUNNER_BESIDE_M],
+        [WORK_GUNNER_BACK_M, -WORK_GUNNER_BESIDE_M],
+        [1.65, WORK_GUNNER_BESIDE_M],
+        [1.65, -WORK_GUNNER_BESIDE_M],
+        [1.0, 1.4],
+        [1.0, -1.4],
+        [trailClearBack, 0],
+      ];
+      for (const [back, beside] of offsets) {
+        const lx = gun.x - gun.nx * back + gun.nz * beside;
+        const lz = gun.z - gun.nz * back - gun.nx * beside;
+        if (!free(lx, lz, ly)) continue;
+        if (gunDeck && (!deckContainsPoint(gunDeck, lx, lz, 0) || !surfaceMatches(gunDeck, lx, lz))) continue;
+        specs.push({ lx, ly, lz, routeZ: [lz, lz], localYaw: Math.atan2(gun.nx, gun.nz), role: 'Artillero', stationKind: 'embrasure', gunIndex });
+        break;
+      }
     });
-    // Sentries walk the longest walls with no guns on them. A beat runs along z, so one on a wall set across it is short.
-    const gunWalls = new Set(trace.guns.map((gun) => gun.wall));
-    const beats = traceWalls(trace).filter((wall) => wall.index !== trace.gate.wall && wall.length >= 8).sort((a, b) => Number(gunWalls.has(a.index)) - Number(gunWalls.has(b.index)) || b.length - a.length).slice(0, 8);
-    beats.forEach((wall, beat) => {
-      const lx = (wall.ax + wall.bx) * 0.5 - wall.nx * 3.2, lz = (wall.az + wall.bz) * 0.5 - wall.nz * 3.2;
-      const run = Math.abs(wall.uz) > 0.85 ? Math.min(6, wall.length * 0.3) : 1.2;
-      if (free(lx, lz)) specs.push({ lx, ly: yTop - 0.16, lz, routeZ: [lz - run, lz + run], localYaw: beat % 2 ? Math.PI : 0, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
-    });
+
+    // 2. Salient / corner lookouts on their own local bastion, tower, or platform deck.
+    const uniqueSalients = [...new Set(trace.salients ?? [])].slice(0, 5);
+    if (decks) {
+      for (const at of uniqueSalients) {
+        const corner = trace.outline[at], target = inward[at];
+        if (!corner || !target) continue;
+        const near = nearestWorkDeck(trace, corner[0], corner[1], ['platform', 'bastion', 'tower']);
+        if (!near) continue;
+        const spot = findClearOnDeck(near.deck, target[0], target[1]);
+        if (!spot) continue;
+        const ly = near.deck.y + yGround;
+        const routeZ = safePatrolRouteZ(spot[0], spot[1], 1.2, near.deck, ly);
+        specs.push({ lx: spot[0], ly, lz: spot[1], routeZ, localYaw: Math.atan2(corner[0], corner[1]), role: 'Vigía de Garita', stationKind: 'bastion' });
+      }
+    } else {
+      for (const at of uniqueSalients) {
+        const target = inward[at];
+        if (!target) continue;
+        const spot = findClearInOutline(target[0], target[1], 'bastion');
+        if (!spot) continue;
+        const [lx, lz, ly] = spot;
+        const routeZ = safePatrolRouteZ(lx, lz, 1.2, null, ly);
+        specs.push({ lx, ly, lz, routeZ, localYaw: Math.atan2(lx, lz), role: 'Vigía de Garita', stationKind: 'bastion' });
+      }
+    }
+
+    // 3. Rampart sentries on stone curtain walks, or along the clear flanks of a solid platform battery.
+    if (decks) {
+      const curtains = decks.filter((d) => d.kind === 'curtain');
+      if (curtains.length) {
+        const remaining = [...curtains];
+        const chosen = [];
+        while (remaining.length && chosen.length < 8) {
+          let bestIdx = 0, bestScore = -1;
+          for (let i = 0; i < remaining.length; i++) {
+            const d = remaining[i], [cx, cz] = deckCenterPoint(d);
+            const spread = chosen.length ? chosen.reduce((m, q) => Math.min(m, Math.hypot(cx - q.cx, cz - q.cz)), Infinity) : (d.z1 - d.z0);
+            if (spread > bestScore) { bestScore = spread; bestIdx = i; }
+          }
+          const d = remaining.splice(bestIdx, 1)[0];
+          const [cx, cz] = deckCenterPoint(d);
+          chosen.push({ deck: d, cx, cz });
+        }
+        chosen.forEach(({ deck, cx, cz }, beat) => {
+          const ly = deck.y + yGround;
+          if (!surfaceMatches(deck, cx, cz) || !free(cx, cz, ly)) return;
+          const dc = Math.cos(deck.yaw ?? 0), ds = Math.sin(deck.yaw ?? 0);
+          const run = Math.abs(dc) > 0.85 ? Math.min(6, (deck.z1 - deck.z0) * 0.4) : 0;
+          const routeZ = safePatrolRouteZ(cx, cz, run, deck, ly);
+          const localYaw = routeZ[1] - routeZ[0] > 0.1 ? (beat % 2 ? Math.PI : 0) : Math.atan2(-dc, ds);
+          specs.push({ lx: cx, ly, lz: cz, routeZ, localYaw, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
+        });
+      } else {
+        const platforms = decks.filter((d) => d.kind === 'platform');
+        let beat = 0;
+        for (const deck of platforms) {
+          const zMid = (deck.z0 + deck.z1) * 0.5, zSpan = deck.z1 - deck.z0;
+          if (zSpan < 4) continue;
+          const ly = deck.y + yGround;
+          for (const px of [deck.x1 - 1.2, deck.x0 + 1.2]) {
+            const [tx, tz] = deckFromLocal(deck, px, zMid);
+            const spot = findClearOnDeck(deck, tx, tz);
+            if (!spot) continue;
+            const routeZ = safePatrolRouteZ(spot[0], spot[1], Math.min(6, zSpan * 0.38), deck, ly);
+            specs.push({ lx: spot[0], ly, lz: spot[1], routeZ, localYaw: beat % 2 ? Math.PI : 0, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
+            beat++;
+          }
+        }
+      }
+    } else {
+      // Synthetic / legacy trace without explicit piece decks: walk the longest non-gun walls on their local deck.
+      const gunWalls = new Set((trace.guns ?? []).map((gun) => gun.wall));
+      const beats = traceWalls(trace).filter((wall) => wall.index !== trace.gate.wall && wall.length >= 8).sort((a, b) => Number(gunWalls.has(a.index)) - Number(gunWalls.has(b.index)) || b.length - a.length).slice(0, 8);
+      beats.forEach((wall, beat) => {
+        const tx = (wall.ax + wall.bx) * 0.5 - wall.nx * 3.2, tz = (wall.az + wall.bz) * 0.5 - wall.nz * 3.2;
+        const spot = findClearInOutline(tx, tz, 'rampart');
+        if (!spot) return;
+        const [lx, lz, ly] = spot;
+        const run = Math.abs(wall.uz) > 0.85 ? Math.min(6, wall.length * 0.3) : 1.2;
+        const routeZ = safePatrolRouteZ(lx, lz, run, null, ly);
+        specs.push({ lx, ly, lz, routeZ, localYaw: beat % 2 ? Math.PI : 0, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
+      });
+    }
+
+    // 4. Gate guards on the gatehouse roof, timber gate portal ground, or rear gorge of an open battery.
     const gate = trace.gate;
-    for (const hand of [-1, 1]) {
-      const gateX = gate.x - gate.nx * 3.2 + gate.ux * 2.6 * hand, gateZ = gate.z - gate.nz * 3.2 + gate.uz * 2.6 * hand;
-      if (free(gateX, gateZ)) specs.push({ lx: gateX, ly: yDeck, lz: gateZ, routeZ: [gateZ, gateZ], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
+    if (gate) {
+      if (decks) {
+        const gateRoof = decks.find((d) => d.kind === 'gate-roof');
+        const gatePortal = decks.find((d) => d.kind === 'gate-portal');
+        if (gateRoof) {
+          const halfSpan = Math.min(2.0, (gateRoof.x1 - gateRoof.x0) * 0.35), zMid = (gateRoof.z0 + gateRoof.z1) * 0.5;
+          for (const hand of [-1, 1]) {
+            const [tx, tz] = deckFromLocal(gateRoof, halfSpan * hand, zMid);
+            const spot = findClearOnDeck(gateRoof, tx, tz);
+            if (spot) specs.push({ lx: spot[0], ly: gateRoof.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'gate-roof' });
+          }
+        } else if (gatePortal) {
+          for (const hand of [-1, 1]) {
+            const [tx, tz] = deckFromLocal(gatePortal, 2.4 * hand, 0);
+            const spot = findClearOnDeck(gatePortal, tx, tz);
+            if (spot) specs.push({ lx: spot[0], ly: gatePortal.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'gate-portal' });
+          }
+        } else {
+          for (const hand of [-1, 1]) {
+            const gateX = gate.x - gate.nx * 3.2 + gate.ux * 2.6 * hand, gateZ = gate.z - gate.nz * 3.2 + gate.uz * 2.6 * hand;
+            const near = nearestWorkDeck(trace, gateX, gateZ, ['platform', 'tower', 'bastion']);
+            if (!near || near.dist > 3.5) continue;
+            const spot = findClearOnDeck(near.deck, gateX, gateZ);
+            if (spot) specs.push({ lx: spot[0], ly: near.deck.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
+          }
+        }
+      } else {
+        for (const hand of [-1, 1]) {
+          const gateX = gate.x - gate.nx * 3.2 + gate.ux * 2.6 * hand, gateZ = gate.z - gate.nz * 3.2 + gate.uz * 2.6 * hand;
+          const spot = findClearInOutline(gateX, gateZ, 'gate');
+          if (!spot) continue;
+          const [lx, lz, ly] = spot;
+          specs.push({ lx, ly, lz, routeZ: [lz, lz], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
+        }
+      }
     }
   }
 
