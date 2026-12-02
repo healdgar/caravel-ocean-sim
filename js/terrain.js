@@ -27,7 +27,7 @@ import {cityContinuumMaterial} from './wgsl/city-continuum.js';
 import {requestCityContinuumAtlas,createCityContinuum} from './city-continuum-draw.js';
 import {requestContinuumPrograms,requestContinuumView,requestContinuumCapture} from './continuum-scene.js';
 import {continuumHiZReset} from './continuum-hiz.js';
-import {CONTINUUM_CARD_TINT_CITY} from './wgsl/continuum-cards.js';
+import {CONTINUUM_CARD_TINT_CITY,CONTINUUM_CARD_TINT_FOREST} from './wgsl/continuum-cards.js';
 import {requestContinuumCardRenderer,createContinuumCardSceneBindings,bakeContinuumCardAtlas} from './continuum-cards.js';
 import {createCityTargets} from './city-targets.js';
 import {createLandCraterLedger,createLandCraters,requestLandCraterPipelines,landCraterSize,landCraterMark} from './land-craters.js';
@@ -40,7 +40,7 @@ import {withNeuralPbrLand,withNeuralPbrCity} from './wgsl/neural-pbr.js';
 import {createLandShadows} from './shadows.js';
 import {createBoulderContinuum,requestBoulderContinuumAtlas} from './boulder-continuum.js';
 import {BOULDER_CONTINUUM_MATERIAL_SPEC} from './wgsl/boulder-continuum.js';
-import {createVineyardContinuum,requestVineyardContinuumAtlas,buildVineyardInstancesFromBoard} from './vineyard-continuum.js';
+import {createVineyardContinuum,requestVineyardContinuumAtlas,requestVineyardWindPrograms,buildVineyardInstancesFromBoard,VINEYARD_BARE_TYPE_IDS} from './vineyard-continuum.js';
 import {VINEYARD_CONTINUUM_MATERIAL_SPEC} from './wgsl/vineyard-continuum.js';
 
 import {
@@ -1108,9 +1108,11 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // The ground cover's rocks, through the one continuum: fractured coastal & hillside boulders (js/wgsl/boulder-continuum.js).
   const boulderViewPromise=requestContinuumView({device,shader,material:BOULDER_CONTINUUM_MATERIAL_SPEC,format,samples});
   boulderViewPromise.catch(()=>{});
-  // Physical 3D trellised vineyards through the one continuum (js/vineyard-continuum.js).
-  const vineyardViewPromise=requestContinuumView({device,shader,material:VINEYARD_CONTINUUM_MATERIAL_SPEC,format,samples});
+  // Physical 3D cultivated botanicals (vineyards, apple/fig orchards, olive groves) through CONTINUUM_KIND.WIND.
+  const vineyardViewPromise=requestContinuumView({device,shader,material:VINEYARD_CONTINUUM_MATERIAL_SPEC,format,samples,shadowFormat:activeLandShadows.format});
   vineyardViewPromise.catch(()=>{});
+  const vineyardWindPromise=requestVineyardWindPrograms({device,shader});
+  vineyardWindPromise.catch(()=>{});
   const terrainPipesPromise=Promise.all([
     computePipe(TERRAIN_LIGHT,'island sunlight'),
     cityViewPromise,
@@ -1866,15 +1868,15 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   ]);
   boulderContinuum=boulderRes;
   let inlandWater=inlandWaterRes;
-  // Physical 3D vineyards load asynchronously alongside meadow grass so startup latency stays unchanged.
-  Promise.all([requestVineyardContinuumAtlas(device),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}),vineyardViewPromise])
-    .then(([atlas,programs,view])=>{
+  // Physical 3D cultivated botanicals (vineyards, apple/fig orchards, olive groves) load asynchronously alongside meadow grass.
+  Promise.all([requestVineyardContinuumAtlas(device),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}),vineyardViewPromise,vineyardWindPromise])
+    .then(([atlas,programs,view,windPrograms])=>{
       if(terrainDisposed)return null;
       const made=createVineyardContinuum({
-        device,atlas,programs,view,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,samples,
+        device,atlas,programs,view,windPrograms,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,samples,
       });
       made.setWorldOffset(worldOffset.x,worldOffset.z);
-      made.setCalendar(meadowDateMs,meadowClimate?.latitude??activeRegion?.latitude??39);
+      made.setCalendar(meadowDateMs,meadowClimate?.latitude??activeRegion?.latitude??39,meadowClimate);
       vineyardContinuum=made;
       populateVineyards(proceduralPack?.board??null);
       Promise.all([cloudsResolvedPromise,requestContinuumCardRenderer({device,shader,format,samples,pages:atlas.pages.length})]).then(async([resolvedClouds,cardRenderer])=>{
@@ -1883,8 +1885,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         const baked=await bakeContinuumCardAtlas({
           device,shader,renderer:cardRenderer,atlas,material:view.material,
           typeIds,bakeGroup0Entries:[],
-          cellSize:isMobile?32:64,gridSize:6,tintMode:0,salt:view.material.salt??11,
-          batchSize:8,isCancelled:()=>terrainDisposed,label:'vineyard cards',
+          cellSize:isMobile?64:128,gridSize:6,tintMode:CONTINUUM_CARD_TINT_FOREST,neutralSpareX:0x00808080,salt:view.material.salt??11,
+          bareTypes:VINEYARD_BARE_TYPE_IDS,
+          batchSize:4,isCancelled:()=>terrainDisposed,label:'vineyard cards',
         });
         if(!baked)return;
         if(terrainDisposed){baked.destroy();return;}
@@ -2968,7 +2971,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(!Number.isFinite(ms))return;
       meadowDateMs=ms;meadowClimate=climate;
       meadowGrass?.setCalendar?.(ms,climate);
-      vineyardContinuum?.setCalendar?.(ms,climate?.latitude??activeRegion?.latitude??39);
+      vineyardContinuum?.setCalendar?.(ms,climate?.latitude??activeRegion?.latitude??39,climate);
       for(const sec of loadedSections.values())sec.meadowGrass?.setCalendar?.(ms,climate);
       forest?.setSeason?.(ms,climate,climate?.latitude??activeRegion?.latitude??40);
     },
@@ -3346,7 +3349,6 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         if(sec.portFractures&&isSectionVisible(sec.region,camera,viewProjection,6500))sec.portFractures.draw(pass,sec.cityGroup,cityClouds);
       }
       if(boulderContinuum&&isSectionVisible(activeRegion,camera,viewProjection,8500))boulderContinuum.draw(pass);
-      if(vineyardContinuum&&isSectionVisible(activeRegion,camera,viewProjection,9000))vineyardContinuum.draw(pass);
     },
     drawOpaqueLand(pass,camera={x:0,y:6,z:0},viewProjection=null){
       // Drawn after the ocean depth prepass so hardware early-Z skips 100% of submerged seabed fragments beneath water.
@@ -3357,6 +3359,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     drawFoliage(pass){
       // Sample-mask feedback foliage draws strictly after all opaque surfaces (AGENTS.md rule 2 TBDR discipline).
       forest?.draw(pass);
+      if(vineyardContinuum&&(!lastCamera||isSectionVisible(activeRegion,lastCamera,lastView,9000)))vineyardContinuum.draw(pass);
       meadowGrass?.draw(pass);
       for(const sec of loadedSections.values())if(sec.meadowGrass&&(!lastCamera||isSectionVisible(sec.region,lastCamera,lastView,9500)))sec.meadowGrass.draw(pass);
     },

@@ -216,7 +216,7 @@ fn continuumWindBones(record:ContinuumRecord,data:u32,word:u32,p:ContinuumPosed)
     let own=continuumWindSkin(u32(bones.y),word,rest);
     carried=ContinuumWindCarried(mix(carried.position,own.position,bones.z),mix(carried.normal,own.normal,bones.z));
   }
-  let pin=select(smoothstep(0.22,1.05,p.position.y),1.0,leaf);
+  let pin=select(smoothstep(0.08,0.38,p.position.y),1.0,leaf);
   out.position=mix(rest.position,carried.position,pin);
   out.normal=normalize(mix(rest.normal,carried.normal,pin));
   return out;

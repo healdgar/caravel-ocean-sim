@@ -11,90 +11,214 @@ import {
   VINEYARD_ROW_SPACING_M,
   VINEYARD_BAY_LENGTH_M,
   VINEYARD_TYPES,
+  VINEYARD_SPECIES,
+  VINEYARD_TYPE_SPECIES,
+  VINEYARD_BARE_TYPE_IDS,
   VINEYARD_MAT,
   VINEYARD_CONTINUUM_BINDINGS,
-  buildVineyardBayMesh,
+  VINEYARD_WIND_BONE_FLOATS,
+  VINEYARD_WIND_SEASON_ROWS,
   validateVineyardContinuumManifest,
+  vineyardSpeciesSeason,
   vineyardSeasonParams,
+  vineyardSeasonTable,
   buildVineyardInstancesFromBoard,
 } from '../js/vineyard-continuum.js';
-import { VINEYARD_CONTINUUM_MATERIAL_SPEC } from '../js/wgsl/vineyard-continuum.js';
+import { VINEYARD_CONTINUUM_MATERIAL_SPEC, vineyardWindComputeWGSL } from '../js/wgsl/vineyard-continuum.js';
+import { CONTINUUM_WIND_BONES } from '../js/wgsl/continuum-wind.js';
 import { continuumModuleWGSL } from '../js/wgsl/continuum-cut.js';
-import { OLD_WORLD_LAND } from '../js/old-world.js';
+import {
+  CONTINUUM_HEADER,
+  CONTINUUM_TYPE,
+  CONTINUUM_TYPE_WORDS,
+  CONTINUUM_VERTEX_WORDS,
+  checkContinuumAtlas,
+} from '../js/continuum-format.js';
+import { OLD_WORLD_LAND, oldWorldCountry, registerBakedBoard } from '../js/old-world.js';
+import { BAKED_BOARDS, BOARD_SURVEY_SIZE } from '../js/board-model.js';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
-test('baked vineyard continuum manifest and atlas.bin.gz are valid and hash-verified', async () => {
+function countStorageBindings(src) {
+  return (src.match(/\bvar<storage\b/g) || []).length;
+}
+
+function assertBalancedBraces(label, src) {
+  let depth = 0;
+  for (const ch of src) {
+    if (ch === '{') depth++;
+    else if (ch === '}') depth--;
+    assert.ok(depth >= 0, `${label} WGSL unbalanced closing brace`);
+  }
+  assert.equal(depth, 0, `${label} WGSL unbalanced braces`);
+}
+
+test('baked vineyard WIND continuum manifest, atlas.bin.gz, and 32-bone skeletons are valid and hash-verified', async () => {
   const dir = path.join(ROOT, 'assets', 'vineyard-continuum');
   const manifest = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8'));
   assert.equal(manifest.format, VINEYARD_CONTINUUM_FORMAT);
   assert.equal(manifest.version, VINEYARD_CONTINUUM_VERSION);
   validateVineyardContinuumManifest(manifest);
   assert.equal(manifest.types.length, VINEYARD_TYPES.length);
+  assert.equal(VINEYARD_TYPES.length, 9);
+  assert.ok((manifest.layout.streams & 8) !== 0, 'atlas must carry CONTINUUM_KIND.WIND side stream (bit 8)');
 
   const gz = await fs.readFile(path.join(dir, 'atlas.bin.gz'));
+  assert.ok(gz.byteLength >= 500_000 && gz.byteLength <= 18_000_000, `gzipped atlas size out of budget: ${gz.byteLength} bytes`);
   const raw = zlib.gunzipSync(gz);
   const sha = crypto.createHash('sha256').update(raw).digest('hex');
   assert.equal(raw.byteLength, manifest.atlas.bytes);
   assert.equal(sha, manifest.atlas.sha256);
 
-  for (const t of manifest.types) {
-    assert.ok(t.clusters.count >= 4, `${t.name} must have baked clusters`);
-    assert.ok(t.sourceTriangles >= 1500, `${t.name} must have rich 3D vine geometry (got ${t.sourceTriangles})`);
+  const words = checkContinuumAtlas(new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4), 'vineyard');
+  assert.equal(words[CONTINUUM_HEADER.typeCount], VINEYARD_TYPES.length);
+  assert.ok((words[CONTINUUM_HEADER.streams] & 8) !== 0, 'binary header missing wind stream bit');
+  assert.ok(words[CONTINUUM_HEADER.wind] > 0, 'binary header missing wind stream offset');
+
+  for (let id = 0; id < manifest.types.length; id++) {
+    const t = manifest.types[id];
+    const sp = VINEYARD_TYPE_SPECIES[id];
+    assert.equal(t.species, sp);
+    assert.ok(t.clusters.count >= 40, `${t.name} must have rich baked cluster DAG (got ${t.clusters.count})`);
+    assert.ok(t.sourceTriangles >= 15000, `${t.name} must have rich forestmodeler 3D geometry (got ${t.sourceTriangles})`);
+    assert.ok(t.woodTriangles > 0 && t.leafTriangles > 0 && t.fruitTriangles > 0, `${t.name} must contain wood, leaf, and fruit meshes`);
     assert.ok(t.chain.coreTriangles >= 4 && t.chain.coreTriangles <= 24, `${t.name} far core triangles out of range: ${t.chain.coreTriangles}`);
-  }
-});
+    assert.ok(t.chain.steps >= 50, `${t.name} far chain must have smooth morph steps`);
 
-test('buildVineyardBayMesh constructs real 3D trunks, stakes, canes, elevated grape leaves, and grape clusters', () => {
-  for (let v = 0; v < VINEYARD_TYPES.length; v++) {
-    const mesh = buildVineyardBayMesh(v);
-    assert.ok(mesh.triangles >= 1500, `variant ${v} should have dense 3D geometry (got ${mesh.triangles})`);
-    assert.equal(mesh.vertices.length, mesh.triangles * 24);
-    assert.equal(mesh.parts.length, mesh.triangles);
+    // Physical dimensions per species
+    if (sp === 'grapevine') {
+      assert.ok(t.heightMetres >= 1.15 && t.heightMetres <= 1.75, `${t.name} height ${t.heightMetres} m out of trellis range`);
+      assert.ok(t.crownRadiusMetres >= 1.7 && t.crownRadiusMetres <= 2.3, `${t.name} bay reach ${t.crownRadiusMetres} m should fit 3.6 m bay`);
+    } else if (sp === 'apple') {
+      assert.ok(t.heightMetres >= 4.4 && t.heightMetres <= 6.4, `${t.name} height ${t.heightMetres} m out of apple range`);
+    } else if (sp === 'olive') {
+      assert.ok(t.heightMetres >= 4.6 && t.heightMetres <= 6.8, `${t.name} height ${t.heightMetres} m out of olive range`);
+    } else if (sp === 'fig') {
+      assert.ok(t.heightMetres >= 3.8 && t.heightMetres <= 5.8, `${t.name} height ${t.heightMetres} m out of fig range`);
+    }
 
-    const matCounts = new Int32Array(5);
-    let minLeafY = Infinity, maxLeafY = -Infinity;
-    let minBarkY = Infinity, maxStakeY = -Infinity;
-    for (let i = 0; i < mesh.vertices.length; i += 8) {
-      const y = mesh.vertices[i + 1];
-      const mat = Math.round(mesh.vertices[i + 6]);
-      if (mat >= 0 && mat < 5) matCounts[mat]++;
-      if (mat === VINEYARD_MAT.LEAF) {
-        if (y < minLeafY) minLeafY = y;
-        if (y > maxLeafY) maxLeafY = y;
-      } else if (mat === VINEYARD_MAT.BARK) {
-        if (y < minBarkY) minBarkY = y;
-      } else if (mat === VINEYARD_MAT.STAKE) {
-        if (y > maxStakeY) maxStakeY = y;
+    // 32-bone damped-spring rest skeleton validation
+    const bones = t.wind.bones;
+    assert.equal(bones.length, CONTINUUM_WIND_BONES * VINEYARD_WIND_BONE_FLOATS);
+    assert.ok(bones.every(Number.isFinite), `${t.name} bone rest contains non-finite value`);
+
+    let activeBones = 0;
+    for (let b = 0; b < CONTINUUM_WIND_BONES; b++) {
+      const off = b * VINEYARD_WIND_BONE_FLOATS;
+      const flags = Math.round(bones[off + 3]);
+      const active = (flags >> 8) & 1;
+      if (!active) continue;
+      activeBones++;
+      const parent = (flags & 63) - 1;
+      assert.ok(parent < b, `${t.name} bone ${b} parent ${parent} must precede child`);
+      const axisLen = Math.hypot(bones[off + 4], bones[off + 5], bones[off + 6]);
+      assert.ok(Math.abs(axisLen - 1) < 0.05, `${t.name} bone ${b} axis not unit length (${axisLen})`);
+      const stiffness = bones[off + 12];
+      const omega = bones[off + 13];
+      const damping = bones[off + 14];
+      const maxBend = bones[off + 15];
+      assert.ok(stiffness > 0 && omega > 0 && damping > 0, `${t.name} bone ${b} invalid spring constants`);
+      if (sp === 'grapevine' && b === 0) {
+        assert.equal(maxBend, 0, `${t.name} bone 0 (trellis stake + trunk) must be rigid-pinned (maxBend === 0)`);
+        assert.ok(stiffness >= 1e8, `${t.name} bone 0 must be stiff-pinned`);
+      } else {
+        assert.ok(maxBend > 0 && maxBend < 1.0, `${t.name} bone ${b} maxBend ${maxBend} out of range`);
       }
     }
-    assert.ok(matCounts[VINEYARD_MAT.BARK] > 0, `variant ${v} missing bark`);
-    assert.ok(matCounts[VINEYARD_MAT.STAKE] > 0, `variant ${v} missing stakes`);
-    assert.ok(matCounts[VINEYARD_MAT.CANE] > 0, `variant ${v} missing canes`);
-    assert.ok(matCounts[VINEYARD_MAT.LEAF] > 1500, `variant ${v} needs lush 3D grape leaves`);
-    assert.ok(matCounts[VINEYARD_MAT.GRAPE] > 0, `variant ${v} missing grape clusters`);
-    assert.ok(minBarkY <= 0.01, `variant ${v} trunks should root into the ground`);
-    assert.ok(minLeafY >= 0.30, `variant ${v} leaves (${minLeafY.toFixed(2)} m) should sit above exposed woody trunks`);
-    assert.ok(maxLeafY >= 1.25 && maxLeafY <= 1.85, `variant ${v} canopy top (${maxLeafY.toFixed(2)} m) should match real trellised vines`);
-    assert.ok(maxStakeY >= 1.15, `variant ${v} trellis stake should rise through the canopy`);
+    assert.ok(activeBones >= 20, `${t.name} should have a rich active skeleton (got ${activeBones} active bones)`);
+    assert.ok(t.wind.frequencyHz >= 0.25 && t.wind.frequencyHz <= 2.0, `${t.name} natural frequency ${t.wind.frequencyHz} Hz out of range`);
   }
 });
 
-test('buildVineyardInstancesFromBoard aligns rows to VINEYARD_ROW_SPACING_M, places end-posts, and honours exclusions', () => {
+test('packed binary WIND stream carries bone-0 pinned stakes, fluttering leaf along/phase, and non-fluttering fruits', async () => {
+  const dir = path.join(ROOT, 'assets', 'vineyard-continuum');
+  const raw = zlib.gunzipSync(await fs.readFile(path.join(dir, 'atlas.bin.gz')));
+  const words = new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+  const typesAt = words[CONTINUUM_HEADER.typesAt];
+  const vertsAt = words[CONTINUUM_HEADER.verticesAt];
+  const windAt = words[CONTINUUM_HEADER.wind];
+  const vertCount = words[CONTINUUM_HEADER.vertexCount];
+
+  let stakeVerts = 0, stakePinned = 0;
+  let leafVerts = 0, leafWithFlutter = 0, leafWithAlong = 0;
+  let fruitVerts = 0, fruitWithFlutter = 0;
+  const speciesSeen = new Set();
+
+  // Scan cluster vertices of all 9 types (skipping far chain vertices after each type's cluster vertex run).
+  for (let id = 0; id < VINEYARD_TYPES.length; id++) {
+    const tBase = typesAt + id * CONTINUUM_TYPE_WORDS;
+    const farStart = words[tBase + CONTINUUM_TYPE.chainVertices];
+    const nextStart = id + 1 < VINEYARD_TYPES.length
+      ? words[typesAt + (id + 1) * CONTINUUM_TYPE_WORDS + CONTINUUM_TYPE.chainVertices] - words[typesAt + (id + 1) * CONTINUUM_TYPE_WORDS + CONTINUUM_TYPE.chainVertexCount]
+      : vertCount;
+    // Start of type id's cluster vertices is previous type's end (or 0 for id === 0).
+    const clusterStart = id === 0
+      ? 0
+      : words[typesAt + (id - 1) * CONTINUUM_TYPE_WORDS + CONTINUUM_TYPE.chainVertices]
+        + words[typesAt + (id - 1) * CONTINUUM_TYPE_WORDS + CONTINUUM_TYPE.chainVertexCount];
+    assert.ok(farStart > clusterStart && nextStart >= farStart);
+
+    for (let v = clusterStart; v < farStart; v++) {
+      const vw = vertsAt + v * CONTINUUM_VERTEX_WORDS;
+      const high = words[vw + 1] >>> 16;
+      const word = words[vw + 3];
+      const mat = word & 255;
+      const species = high & 15;
+      const isLeaf = (high & 16) !== 0;
+      const isFruit = (high & 32) !== 0;
+      speciesSeen.add(species);
+
+      const ww = words[windAt + v];
+      const bone0 = ww & 31;
+      const bone1 = (ww >>> 5) & 31;
+      const alongBits = (ww >>> 24) & 127;
+      const leafBit = (ww >>> 31) & 1;
+
+      if (mat === VINEYARD_MAT.STAKE) {
+        stakeVerts++;
+        if (bone0 === 0 && bone1 === 0 && leafBit === 0) stakePinned++;
+      } else if (isLeaf) {
+        leafVerts++;
+        if (leafBit === 1) leafWithFlutter++;
+        if (alongBits > 10) leafWithAlong++;
+      } else if (isFruit) {
+        fruitVerts++;
+        if (leafBit === 1) fruitWithFlutter++;
+      }
+    }
+  }
+
+  assert.equal(speciesSeen.size, 4, 'all 4 botanical species (grapevine, apple, olive, fig) must be packed');
+  assert.ok(stakeVerts > 100 && stakePinned === stakeVerts, `all trellis stake verts (${stakePinned}/${stakeVerts}) must pin rigidly to bone 0`);
+  assert.ok(leafVerts > 50000 && leafWithFlutter === leafVerts, `all leaf verts (${leafWithFlutter}/${leafVerts}) must carry leaf flutter bit`);
+  assert.ok(leafWithAlong > leafVerts * 0.4, `leaves must carry non-zero petiole->tip along gradient (${leafWithAlong}/${leafVerts})`);
+  assert.ok(fruitVerts > 10000 && fruitWithFlutter === 0, `fruits (${fruitVerts}) must sway with branches without papery leaf flutter (got ${fruitWithFlutter})`);
+});
+
+test('buildVineyardInstancesFromBoard places trellised vineyards, croft orchards (apple/fig/olive/vine), and olive groves', () => {
   const heading = 0.42;
   const lie = ((((heading % Math.PI) + Math.PI) % Math.PI) / Math.PI);
   const qHeading = (Math.min(255, Math.round(lie * 255)) / 255) * Math.PI;
   const acrossX = -Math.sin(qHeading), acrossZ = Math.cos(qHeading);
 
-  // 40 m x 36 m synthetic vineyard furlong plus a road cutting near z = 0
-  const fig = new Float32Array([-20, -18, 20, -18, 20, 18, -20, 18]);
+  // Synthetic board with 3 distinct furlongs:
+  //   0: VINES (40x36 m with a road cutting z = 0, a square, and a house lot)
+  //   1: GARDEN (120x120 m village croft patchwork -> domestic VINE_CLOSE + ORCHARD apple/fig/olive!)
+  //   2: OLIVES (60x60 m Mediterranean olive grove)
+  const vineFig = new Float32Array([-20, -18, 20, -18, 20, 18, -20, 18]);
+  const gardenFig = new Float32Array([40, -120, 280, -120, 280, 120, 40, 120]);
+  const oliveFig = new Float32Array([-120, -30, -60, -30, -60, 30, -120, 30]);
   const board = {
     origin: { x: 0, z: 0 },
-    span: 200,
+    span: 640,
     size: 40,
     index: new Uint16Array(40 * 40).fill(1),
-    uses: [{ kind: OLD_WORLD_LAND.VINES, wild: false, heading }],
-    figures: [fig],
+    uses: [
+      { kind: OLD_WORLD_LAND.VINES, wild: false, heading },
+      { kind: OLD_WORLD_LAND.GARDEN, wild: false, heading: 0.15 },
+      { kind: OLD_WORLD_LAND.OLIVES, wild: false, heading: 0.3 },
+    ],
+    figures: [vineFig, gardenFig, oliveFig],
     roads: [[[-25, 0], [25, 0]]],
     lanes: [],
     rivers: [],
@@ -103,66 +227,164 @@ test('buildVineyardInstancesFromBoard aligns rows to VINEYARD_ROW_SPACING_M, pla
   };
   const instances = buildVineyardInstancesFromBoard({
     board,
-    region: { x: 0, z: 0, span: 200 },
-    groundAt: (x, z) => 12 + 0.04 * x - 0.02 * z,
+    region: { x: 0, z: 0, span: 640 },
+    groundAt: (x, z) => 12 + 0.02 * x - 0.01 * z,
     tropical: false,
   });
-  assert.ok(instances.length >= 20, `expected rich vineyard rows, got ${instances.length}`);
-  let endPosts = 0;
-  for (const inst of instances) {
-    const [x, y, z] = inst.position;
-    assert.ok(Number.isFinite(y) && y > 10);
-    // Every instance centre lies on across = k * VINEYARD_ROW_SPACING_M (bare sandy earth strip).
-    const across = x * acrossX + z * acrossZ;
-    const mod = Math.abs(across / VINEYARD_ROW_SPACING_M - Math.round(across / VINEYARD_ROW_SPACING_M));
-    assert.ok(mod < 1e-4, `row centre drifted from 2.35 m grid by ${mod}`);
-    // Road, square, and house-lot exclusions keep paths, plazas, and buildings clear.
-    assert.ok(Math.abs(z) >= 5.5, `vine bay intruded onto road at z=${z.toFixed(2)}`);
-    assert.ok(Math.hypot(x - 10, z - 10) >= 6.9, `vine bay intruded onto square at (${x.toFixed(1)}, ${z.toFixed(1)})`);
-    assert.ok(!(Math.abs(x + 10) < 5.3 && Math.abs(z - 10) < 5.3), `vine bay intruded onto house lot at (${x.toFixed(1)}, ${z.toFixed(1)})`);
-    if (inst.type >= 6) endPosts++;
-  }
-  assert.ok(endPosts > 0, 'rows should have braced timber end-posts (types 6..7)');
 
-  // Tropical climates should not plant Mediterranean trellised vineyards.
+  const bySpecies = { grapevine: 0, apple: 0, olive: 0, fig: 0 };
+  let vineFurlongBays = 0, endPosts = 0;
+
+  for (const inst of instances) {
+    assert.ok(inst.type >= 0 && inst.type < VINEYARD_TYPES.length);
+    const sp = VINEYARD_TYPE_SPECIES[inst.type];
+    bySpecies[sp]++;
+    const [x, y, z] = inst.position;
+    assert.ok(Number.isFinite(y) && y > 6);
+    const qLen = Math.hypot(...inst.turn);
+    assert.ok(Math.abs(qLen - 1) < 1e-4, 'instance turn must be a unit quaternion');
+
+    // Inside the VINES furlong: verify exact 2.35 m row alignment, end-posts (type 2), and exclusions.
+    if (x >= -20 && x <= 20 && z >= -18 && z <= 18) {
+      vineFurlongBays++;
+      const across = x * acrossX + z * acrossZ;
+      const mod = Math.abs(across / VINEYARD_ROW_SPACING_M - Math.round(across / VINEYARD_ROW_SPACING_M));
+      assert.ok(mod < 1e-4, `row centre drifted from 2.35 m grid by ${mod}`);
+      assert.ok(Math.abs(z) >= 5.5, `vine bay intruded onto road at z=${z.toFixed(2)}`);
+      assert.ok(Math.hypot(x - 10, z - 10) >= 6.9, `vine bay intruded onto square`);
+      assert.ok(!(Math.abs(x + 10) < 5.3 && Math.abs(z - 10) < 5.3), `vine bay intruded onto house lot`);
+      if (inst.type === 2) endPosts++;
+    }
+  }
+
+  assert.ok(vineFurlongBays >= 20, `expected rich vineyard rows, got ${vineFurlongBays}`);
+  assert.ok(endPosts > 0, 'vineyard rows should have braced timber end-posts (type 2)');
+  assert.ok(bySpecies.grapevine > vineFurlongBays, 'village croft VINE_CLOSE subplots should add domestic vine bays');
+  assert.ok(bySpecies.apple > 0, 'village croft orchards should place apple trees');
+  assert.ok(bySpecies.olive > 0, 'olive groves & crofts should place olive trees');
+  assert.ok(bySpecies.fig > 0, 'village croft orchards should place fig trees');
+
+  // Tropical climates should not plant Mediterranean vineyards or temperate croft orchards.
   const tropicalInst = buildVineyardInstancesFromBoard({
     board,
-    region: { x: 0, z: 0, span: 200 },
+    region: { x: 0, z: 0, span: 400 },
     groundAt: () => 10,
     tropical: true,
   });
   assert.equal(tropicalInst.length, 0);
 });
 
-test('vineyardSeasonParams tracks Iberian/Mediterranean leafiness, veraison, and autumn gold', () => {
-  const summer = vineyardSeasonParams(Date.UTC(1550, 6, 15), 38.7); // July
-  const harvest = vineyardSeasonParams(Date.UTC(1550, 8, 25), 38.7); // late September
-  const autumn = vineyardSeasonParams(Date.UTC(1550, 9, 25), 38.7); // late October
-  const winter = vineyardSeasonParams(Date.UTC(1550, 0, 15), 38.7); // January
-  assert.ok(summer[0] > 0.9 && summer[1] < 0.05);
-  assert.ok(harvest[2] > 0.85, 'grapes should ripen by late September');
-  assert.ok(autumn[1] > 0.5, 'leaves should turn autumn gold/russet in late October');
-  assert.ok(winter[0] < 0.1, 'vines should be dormant in January');
+test('buildVineyardInstancesFromBoard populates all 4 cultivated botanical species on baked Lisbon 1550 board', async () => {
+  const lisbonPath = path.join(ROOT, BAKED_BOARDS['lisbon:1550']);
+  let raw;
+  try { raw = await fs.readFile(lisbonPath, 'utf8'); } catch { return; }
+  const baked = JSON.parse(raw);
+  const sN = BOARD_SURVEY_SIZE, tN = 129, heights = new Float32Array(tN * tN);
+  for (let j = 0; j < tN; j++) {
+    const sy = (j / (tN - 1)) * (sN - 1), y0 = Math.min(sN - 2, Math.floor(sy)), ty = sy - y0;
+    for (let i = 0; i < tN; i++) {
+      const sx = (i / (tN - 1)) * (sN - 1), x0 = Math.min(sN - 2, Math.floor(sx)), tx = sx - x0;
+      heights[j * tN + i] = (baked.survey[y0 * sN + x0] * (1 - tx) + baked.survey[y0 * sN + x0 + 1] * tx) * (1 - ty)
+        + (baked.survey[(y0 + 1) * sN + x0] * (1 - tx) + baked.survey[(y0 + 1) * sN + x0 + 1] * tx) * ty;
+    }
+  }
+  registerBakedBoard(baked);
+  const reg = { ...baked.region, size: tN, biomeSize: 128, albedoSize: 256, year: baked.year };
+  const country = oldWorldCountry(reg, heights, { center: { x: reg.x, z: reg.z }, clearRadius: 120, instances: [] });
+  const groundAt = (x, z) => {
+    const u = ((x - reg.x) / reg.span + 0.5) * (tN - 1);
+    const v = ((z - reg.z) / reg.span + 0.5) * (tN - 1);
+    const i0 = Math.max(0, Math.min(tN - 2, Math.floor(u)));
+    const j0 = Math.max(0, Math.min(tN - 2, Math.floor(v)));
+    const fx = Math.max(0, Math.min(1, u - i0)), fz = Math.max(0, Math.min(1, v - j0));
+    return (heights[j0 * tN + i0] * (1 - fx) + heights[j0 * tN + i0 + 1] * fx) * (1 - fz)
+      + (heights[(j0 + 1) * tN + i0] * (1 - fx) + heights[(j0 + 1) * tN + i0 + 1] * fx) * fz;
+  };
+  const instances = buildVineyardInstancesFromBoard({
+    board: country.board,
+    region: reg,
+    groundAt,
+    tropical: country.board.tropical,
+  });
+  const counts = { grapevine: 0, apple: 0, olive: 0, fig: 0 };
+  for (const inst of instances) counts[VINEYARD_TYPE_SPECIES[inst.type]]++;
+  assert.ok(counts.grapevine > 50, `Lisbon should have vineyard rows (got ${counts.grapevine})`);
+  assert.ok(counts.apple > 10, `Lisbon crofts should have apple trees (got ${counts.apple})`);
+  assert.ok(counts.olive > 10, `Lisbon should have olive groves & croft olives (got ${counts.olive})`);
+  assert.ok(counts.fig > 10, `Lisbon crofts should have fig trees (got ${counts.fig})`);
 });
 
-test('vineyard continuum WGSL modules stay discard-free and obey TBDR binding limits', () => {
+test('seasonal phenology handles deciduous vines/apples/figs, evergreen olives, fruit ripening, and hemisphere flip', () => {
+  const janN = vineyardSeasonParams(Date.UTC(1550, 0, 15), 38.7);   // winter N
+  const julN = vineyardSeasonParams(Date.UTC(1550, 6, 15), 38.7);   // midsummer N
+  const sepN = vineyardSeasonParams(Date.UTC(1550, 8, 25), 38.7);   // late September harvest N
+  const octN = vineyardSeasonParams(Date.UTC(1550, 9, 28), 38.7);   // late October autumn N
+  const novN = vineyardSeasonParams(Date.UTC(1550, 10, 20), 38.7);  // November olive harvest N
+
+  assert.equal(janN.length, 16);
+  // Layout per species: [fruitSize, ripeness, leafiness, autumnTurn]
+  // Deciduous grapevine (0..3), apple (4..7), fig (12..15): bare & fruitless in January, lush in July, autumn in late Oct.
+  for (const off of [0, 4, 12]) {
+    assert.ok(janN[off + 2] < 0.05 && janN[off] === 0, `deciduous offset ${off} must be bare and fruitless in January`);
+    assert.ok(julN[off + 2] > 0.9 && julN[off + 3] < 0.05, `deciduous offset ${off} must be in full green leaf in July`);
+    assert.ok(sepN[off + 1] > 0.75, `deciduous offset ${off} fruit must ripen by late September`);
+    assert.ok(octN[off + 3] > 0.40, `deciduous offset ${off} leaves must turn autumn colour by late October`);
+  }
+  // Evergreen olive (8..11): stays in full silvery leaf in January, zero autumn turn, ripens in November!
+  assert.equal(janN[8 + 2], 1.0, 'evergreen olive must stay in full leaf in January');
+  assert.equal(janN[8 + 3], 0.0, 'evergreen olive must never turn autumn deciduous colour');
+  assert.ok(novN[8 + 1] > 0.70 && novN[8] > 0.30, 'olives should ripen into black drupes by November');
+
+  // Southern hemisphere inversion: January is midsummer, July is dormant winter.
+  const janS = vineyardSeasonParams(Date.UTC(1550, 0, 15), -34.0);
+  const julS = vineyardSeasonParams(Date.UTC(1550, 6, 15), -34.0);
+  assert.ok(janS[2] > 0.9 && julS[2] < 0.05, 'Southern hemisphere seasons must invert cleanly');
+
+  // GPU seasonal table (vineyardSeasonTable): evergreen olives (types 5 & 6) are all zero -> spare.y == 0u on GPU!
+  const table = vineyardSeasonTable(null, 38.7);
+  for (const id of [5, 6]) {
+    const at = id * VINEYARD_WIND_SEASON_ROWS * 4;
+    for (let k = 0; k < 12; k++) {
+      assert.equal(table[at + k], 0, `evergreen olive type ${id} season table row must be zero`);
+    }
+  }
+  for (const id of VINEYARD_BARE_TYPE_IDS) {
+    const at = id * VINEYARD_WIND_SEASON_ROWS * 4;
+    assert.ok(table[at + 2] > 0 && table[at + 7] > 0, `deciduous type ${id} must have active spring & autumn spans`);
+    assert.equal(table[at + 11], 0, `temperate deciduous type ${id} floor should be 0`);
+  }
+  assert.deepEqual(Array.from(VINEYARD_BARE_TYPE_IDS), [0, 1, 2, 3, 4, 7, 8]);
+  assert.equal(vineyardSpeciesSeason('olive', 15, 38.7)[2], 1.0);
+  assert.equal(VINEYARD_SPECIES.OLIVE, 2);
+});
+
+test('vineyard WIND continuum WGSL modules (view, shadow, cardBake, wind) obey TBDR limits and WIND pose rules', () => {
   const viewWGSL = continuumModuleWGSL({ pass: 'view', material: VINEYARD_CONTINUUM_MATERIAL_SPEC });
+  const shadowWGSL = continuumModuleWGSL({ pass: 'shadow', material: VINEYARD_CONTINUUM_MATERIAL_SPEC });
   const cardBakeWGSL = continuumModuleWGSL({ pass: 'cardBake', material: VINEYARD_CONTINUUM_MATERIAL_SPEC });
-  for (const [label, src] of [['view', viewWGSL], ['cardBake', cardBakeWGSL]]) {
+  const windWGSL = vineyardWindComputeWGSL();
+
+  for (const [label, src] of [['view', viewWGSL], ['shadow', shadowWGSL], ['cardBake', cardBakeWGSL], ['wind', windWGSL]]) {
     assert.ok(src.length > 500, `${label} WGSL should be non-empty`);
     assert.ok(!/\bdiscard\b/.test(src), `${label} WGSL must have zero discard (AGENTS.md rule 2)`);
-    let depth = 0;
-    for (const ch of src) {
-      if (ch === '{') depth++;
-      else if (ch === '}') depth--;
-      assert.ok(depth >= 0, `${label} WGSL unbalanced closing brace`);
-    }
-    assert.equal(depth, 0, `${label} WGSL unbalanced braces`);
+    assertBalancedBraces(label, src);
+    const storageCount = countStorageBindings(src);
+    assert.ok(storageCount <= 8, `${label} WGSL exceeds TBDR storage buffer limit (${storageCount} > 8)`);
   }
-  assert.equal(VINEYARD_CONTINUUM_MATERIAL_SPEC.visibility, true);
-  // Every binding in VINEYARD_CONTINUUM_BINDINGS must be declared at @group(0) in the view shader.
+
+  assert.equal(VINEYARD_CONTINUUM_MATERIAL_SPEC.coverage, true);
+  assert.equal(VINEYARD_CONTINUUM_MATERIAL_SPEC.visibility, false);
+
   for (const b of VINEYARD_CONTINUUM_BINDINGS) {
     assert.ok(new RegExp(`@group\\(0\\)\\s*@binding\\(${b}\\)`).test(viewWGSL), `missing @group(0) @binding(${b}) in view WGSL`);
   }
+  for (const fn of ['continuumWindPose', 'continuumWindBones', 'continuumWindFlutter', 'continuumLeafSeason']) {
+    assert.ok(viewWGSL.includes(fn), `view WGSL missing WIND function ${fn}`);
+    assert.ok(shadowWGSL.includes(fn), `shadow WGSL missing WIND function ${fn}`);
+  }
+  for (const ep of ['fn vineyardWindHead', 'fn vineyardWindLanes', 'fn vineyardPoseSync']) {
+    assert.ok(windWGSL.includes(ep), `wind compute WGSL missing entry point ${ep}`);
+  }
+  assert.ok(viewWGSL.includes('smoothstep(0.08,0.38,p.position.y)'), 'continuum-wind.js must use 0.08-0.38 m root-pin ramp for vine canes');
   assert.ok(VINEYARD_BAY_LENGTH_M > 3.0 && VINEYARD_ROW_SPACING_M > 2.0);
 });
