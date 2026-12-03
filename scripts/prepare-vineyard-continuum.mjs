@@ -4,6 +4,7 @@
 // courtyard figs) with real 32-bone damped-spring WIND skeletons into the One Continuum WIND atlas (AGENTS.md rule 3).
 //   node scripts/prepare-vineyard-continuum.mjs [--in=/tmp/waterworld-cultivated-botanicals] [--out=assets/vineyard-continuum] [--check]
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,7 +24,9 @@ import {
 } from '../js/vineyard-continuum.js';
 
 const CBOT_MAGIC = 0x43424F54;
-const CBOT_VERSION = 1;
+const CBOT_VERSION = 2;
+const LEAF_MASK_SIZE = 64;
+const LEAF_SPECIES_LAYER = { grapevine: 0, apple: 1, olive: 2, fig: 3 };
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
@@ -43,8 +46,32 @@ const unit3 = (x, y, z, fallback = [0, 1, 0]) => {
 const REF_PRESSURE = 0.6125 * 10 * 10;
 const LEAF_AREAL_DENSITY = 0.6;
 const LEAF_OPTICAL_DEPTH = 0.4;
-const LEAF_ERROR_SHARE = 0.175;
+const LEAF_ERROR_SHARE = 0.55;
 const SPECIES_WOOD_DENSITY = { grapevine: 680, apple: 720, olive: 860, fig: 620 };
+
+// Loads per-species 64x64 binary alpha masks & mean coverage directly from assets/vineyard-continuum/leaf-albedo.png
+// (4 stacked 256x256 slices: 0=grapevine, 1=apple, 2=olive, 3=fig) so coarser leaf clusters preserve exact silhouette cover.
+const leafMasksCache = new Map();
+function leafMaskFor(speciesName) {
+  if (leafMasksCache.has(speciesName)) return leafMasksCache.get(speciesName);
+  const layer = LEAF_SPECIES_LAYER[speciesName] ?? 0;
+  const stripPath = path.join(OUT, 'leaf-albedo.png');
+  if (!fs.existsSync(stripPath)) {
+    throw Error(`Missing ${stripPath}. Run scripts/pack-vineyard-textures.py first.`);
+  }
+  const tmp = path.join(os.tmpdir(), `vineyard-leaf-mask-${process.pid}-${layer}.bin`);
+  execFileSync('python3', [
+    '-I', '-c',
+    `import sys;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGBA');w=im.width;layer=int(sys.argv[2]);crop=im.crop((0,layer*w,w,(layer+1)*w)).split()[3].resize((${LEAF_MASK_SIZE},${LEAF_MASK_SIZE}));open(sys.argv[3],'wb').write(bytes(1 if v>127 else 0 for v in crop.tobytes()))`,
+    stripPath, String(layer), tmp,
+  ]);
+  const bits = new Uint8Array(fs.readFileSync(tmp));
+  fs.rmSync(tmp);
+  const cover = bits.reduce((n, b) => n + b, 0) / Math.max(1, bits.length);
+  const entry = { mask: { size: LEAF_MASK_SIZE, bits }, cover: Math.max(0.10, cover) };
+  leafMasksCache.set(speciesName, entry);
+  return entry;
+}
 
 // Tightens each cluster group's LOD & culling spheres to the actual packed vertices (matches prepare-forest-continuum.mjs).
 function tightenClusterSpheres(clusters, position, nests) {
@@ -162,6 +189,7 @@ function readSpecimenBin(filePath) {
   const wood = {
     count: woodVerts, tris: woodTris,
     posNorm: takeF32(woodVerts * 6),
+    uv: takeF32(woodVerts * 2),
     attr: takeF32(woodVerts * 4),
     meta: takeU32(woodVerts * 2),
     idx: takeU32(woodTris * 3),
@@ -169,6 +197,7 @@ function readSpecimenBin(filePath) {
   const leaf = {
     count: leafVerts, tris: leafTris,
     posNorm: takeF32(leafVerts * 6),
+    uv: takeF32(leafVerts * 2),
     attr: takeF32(leafVerts * 4),
     meta: takeU32(leafVerts * 3),
     idx: takeU32(leafTris * 3),
@@ -176,6 +205,7 @@ function readSpecimenBin(filePath) {
   const fruit = {
     count: fruitVerts, tris: fruitTris,
     posNorm: takeF32(fruitVerts * 6),
+    uv: takeF32(fruitVerts * 2),
     attr: takeF32(fruitVerts * 4),
     meta: takeU32(fruitVerts * 2),
     idx: takeU32(fruitTris * 3),
@@ -658,6 +688,7 @@ async function bakeOnePrototype(variant, spec, meta) {
   const srcAO = new Float32Array(totalVerts);
   const srcTone = new Float32Array(totalVerts);
   const srcExp = new Float32Array(totalVerts);
+  const srcUV = new Float32Array(totalVerts * 2);
   const srcLeafFlag = new Uint8Array(totalVerts);
   const srcFruitFlag = new Uint8Array(totalVerts);
   const srcWind = new Uint32Array(totalVerts);
@@ -674,6 +705,8 @@ async function bakeOnePrototype(variant, spec, meta) {
     srcAO[v] = spec.wood.attr[v * 4];
     srcTone[v] = spec.wood.attr[v * 4 + 1];
     srcExp[v] = spec.wood.attr[v * 4 + 2];
+    srcUV[v * 2] = spec.wood.uv[v * 2];
+    srcUV[v * 2 + 1] = spec.wood.uv[v * 2 + 1];
     const skin = (mat === VINEYARD_MAT.STAKE || (spec.isBay && y < 0.44))
       ? { bone0: 0, bone1: 0, weight0: 1 }
       : skinOfNode(nid, x, y, z, false);
@@ -692,7 +725,8 @@ async function bakeOnePrototype(variant, spec, meta) {
     const x = spec.leaf.posNorm[v * 6], y = spec.leaf.posNorm[v * 6 + 1], z = spec.leaf.posNorm[v * 6 + 2];
     leafPos[v * 3] = x; leafPos[v * 3 + 1] = y; leafPos[v * 3 + 2] = z;
     leafNrm[v * 3] = spec.leaf.posNorm[v * 6 + 3]; leafNrm[v * 3 + 1] = spec.leaf.posNorm[v * 6 + 4]; leafNrm[v * 3 + 2] = spec.leaf.posNorm[v * 6 + 5];
-    leafUV[v * 2] = spec.leaf.attr[v * 4]; leafUV[v * 2 + 1] = spec.leaf.attr[v * 4 + 1];
+    leafUV[v * 2] = spec.leaf.uv[v * 2]; leafUV[v * 2 + 1] = spec.leaf.uv[v * 2 + 1];
+    srcUV[dst * 2] = spec.leaf.uv[v * 2]; srcUV[dst * 2 + 1] = spec.leaf.uv[v * 2 + 1];
     srcMat[dst] = mat;
     srcAO[dst] = spec.leaf.attr[v * 4];
     srcTone[dst] = spec.leaf.attr[v * 4 + 1];
@@ -714,6 +748,8 @@ async function bakeOnePrototype(variant, spec, meta) {
     srcAO[dst] = spec.fruit.attr[v * 4];
     srcTone[dst] = spec.fruit.attr[v * 4 + 1];
     srcExp[dst] = spec.fruit.attr[v * 4 + 2];
+    srcUV[dst * 2] = spec.fruit.uv[v * 2];
+    srcUV[dst * 2 + 1] = spec.fruit.uv[v * 2 + 1];
     srcFruitFlag[dst] = 1;
     let skin = skinOfNode(nid, x, y, z, false);
     if (spec.isBay && skin.bone0 === 0 && skin.bone1 === 0 && y > 0.42) {
@@ -777,6 +813,7 @@ async function bakeOnePrototype(variant, spec, meta) {
     closed: false,
     snap: false,
   };
+  const { mask: speciesLeafMask, cover: leafCover } = leafMaskFor(speciesName);
   const wholeBody = {
     id: variant,
     name: VINEYARD_TYPES[variant],
@@ -787,24 +824,24 @@ async function bakeOnePrototype(variant, spec, meta) {
     closed: false,
     snap: false,
     optics: {
-      cover: (t) => (allParts[t] === 1 ? 0.72 : 1.0),
+      cover: (t) => (allParts[t] === 1 ? leafCover : 1.0),
       albedo: (t) => meanAlbedoForMat(triMat[t]),
     },
   };
 
-  // Bake wood + fruit through meshoptimizer cluster DAG and folded 3D leaves through the forest area-preserving leaf
-  // growth DAG (third_party/threejs-nanites/dag/leaves.ts) so canopies stay lush across every distance until cards!
+  // Bake wood + fruit through meshoptimizer cluster DAG and arched anatomical leaf cutout cards through the forest
+  // coverage-calibrated leaf growth DAG (third_party/threejs-nanites/dag/leaves.ts + 64x64 alpha mask).
   await MeshoptSimplifier.ready;
   const weldedWF = weldDrawn(woodFruitBody);
   const wfUV = new Float32Array(weldedWF.count * 2);
   for (let v = 0; v < weldedWF.count; v++) {
     const gv = weldedWF.corner[v];
-    wfUV[v * 2] = srcAO[gv];
-    wfUV[v * 2 + 1] = srcTone[gv];
+    wfUV[v * 2] = srcUV[gv * 2];
+    wfUV[v * 2 + 1] = srcUV[gv * 2 + 1];
   }
   const clusters = await bakeClusters(weldedWF, {
     uv: wfUV,
-    leaves: L > 0 ? { pos: leafPos, nrm: leafNrm, uv: leafUV, vpl: spec.leafVpl, mask: null, error: LEAF_ERROR_SHARE, part: 1 } : null,
+    leaves: L > 0 ? { pos: leafPos, nrm: leafNrm, uv: leafUV, vpl: spec.leafVpl, mask: speciesLeafMask, error: LEAF_ERROR_SHARE, part: 1 } : null,
   });
 
   const LV = clusters.leafVertices;
@@ -838,6 +875,14 @@ async function bakeOnePrototype(variant, spec, meta) {
   };
 
   const sourceOf = (v) => (v < WCount ? weldedWF.corner[v] : W + LV.source[v - WCount]);
+  const uvOf = (v) => (v < WCount ? [wfUV[v * 2], wfUV[v * 2 + 1]] : [LV.uv[(v - WCount) * 2], LV.uv[(v - WCount) * 2 + 1]]);
+  const uvLow = [Infinity, Infinity], uvHigh = [-Infinity, -Infinity];
+  for (const v of clusters.order) {
+    const uv = uvOf(v);
+    for (let k = 0; k < 2; k++) { uvLow[k] = Math.min(uvLow[k], uv[k]); uvHigh[k] = Math.max(uvHigh[k], uv[k]); }
+  }
+  if (!Number.isFinite(uvLow[0])) { uvLow[0] = 0; uvLow[1] = 0; uvHigh[0] = 1; uvHigh[1] = 1; }
+  const uvRange = [uvLow[0], uvLow[1], Math.max(uvHigh[0] - uvLow[0], 1e-3), Math.max(uvHigh[1] - uvLow[1], 1e-3)];
   const packed = packVineyardContinuumBody({
     triangles: totalTris,
     variant,
@@ -856,6 +901,8 @@ async function bakeOnePrototype(variant, spec, meta) {
       });
     },
     farWord: (t) => unpackFarKindWord(far.kinds[t * 2], far.kinds[t * 2 + 1], speciesId),
+    uv: uvOf,
+    uvRange,
     wind: (v) => srcWind[sourceOf(v)],
     farWind,
   }, { welded: { position, normal }, clusters, far });
@@ -908,6 +955,9 @@ function check() {
     throw Error('Vineyard continuum atlas does not match manifest SHA-256');
   }
   const words = checkContinuumAtlas(new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4), 'vineyard');
+  if (!((words[CONTINUUM_HEADER.streams] & 2))) {
+    throw Error('Vineyard continuum atlas is missing UV stream bit');
+  }
   if (!((words[CONTINUUM_HEADER.streams] & 8))) {
     throw Error('Vineyard continuum atlas is missing WIND stream bit');
   }

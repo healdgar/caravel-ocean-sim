@@ -29,7 +29,7 @@ from typing import Any
 import numpy as np
 
 MAGIC = 0x43424F54  # 'CBOT'
-VERSION = 1
+VERSION = 2
 
 # Must match VINEYARD_SPECIES and VINEYARD_MAT in js/vineyard-continuum.js
 SPECIES_ID = {
@@ -73,17 +73,17 @@ VINEYARD_BAY_LENGTH_M = 3.60
 PROTOTYPE_SPECS = (
     {'id': 0, 'name': 'vine-a', 'species': 'grapevine', 'bay': True, 'end': False,
      'seeds': (101, 202, 303), 'age': 11, 'target_height': (1.25, 1.46),
-     'target_leaves_per_plant': 560, 'max_leaf_boost': 1.45, 'blades_per_organ': 1,
+     'target_leaves_per_plant': 680, 'max_leaf_boost': 1.45, 'blades_per_organ': 1,
      'target_fruits_per_plant': 7, 'fruit_scale': 1.0, 'wood_budget': 4800,
      'trunk_clear_y': 0.0, 'canopy_floor_y': 0.08},
     {'id': 1, 'name': 'vine-b', 'species': 'grapevine', 'bay': True, 'end': False,
      'seeds': (404, 505, 606), 'age': 11, 'target_height': (1.25, 1.46),
-     'target_leaves_per_plant': 560, 'max_leaf_boost': 1.45, 'blades_per_organ': 1,
+     'target_leaves_per_plant': 680, 'max_leaf_boost': 1.45, 'blades_per_organ': 1,
      'target_fruits_per_plant': 7, 'fruit_scale': 1.0, 'wood_budget': 4800,
      'trunk_clear_y': 0.0, 'canopy_floor_y': 0.08},
     {'id': 2, 'name': 'vine-end', 'species': 'grapevine', 'bay': True, 'end': True,
      'seeds': (707, 808, 909), 'age': 11, 'target_height': (1.25, 1.46),
-     'target_leaves_per_plant': 520, 'max_leaf_boost': 1.45, 'blades_per_organ': 1,
+     'target_leaves_per_plant': 640, 'max_leaf_boost': 1.45, 'blades_per_organ': 1,
      'target_fruits_per_plant': 6, 'fruit_scale': 1.0, 'wood_budget': 4600,
      'trunk_clear_y': 0.0, 'canopy_floor_y': 0.08},
     {'id': 3, 'name': 'apple-a', 'species': 'apple', 'bay': False, 'end': False,
@@ -98,22 +98,22 @@ PROTOTYPE_SPECS = (
      'trunk_clear_y': 1.30, 'canopy_floor_y': 0.95},
     {'id': 5, 'name': 'olive-a', 'species': 'olive', 'bay': False, 'end': False,
      'seeds': (101,), 'age': 31, 'target_height': (5.4, 6.7),
-     'target_leaves_per_plant': 7350, 'max_leaf_boost': 2.30, 'blades_per_organ': 3,
+     'target_leaves_per_plant': 3800, 'max_leaf_boost': 2.30, 'blades_per_organ': 3,
      'target_fruits_per_plant': 105, 'fruit_scale': 1.15, 'wood_budget': 14000,
      'trunk_clear_y': 1.25, 'canopy_floor_y': 0.92},
     {'id': 6, 'name': 'olive-b', 'species': 'olive', 'bay': False, 'end': False,
      'seeds': (211,), 'age': 32, 'target_height': (5.4, 6.7),
-     'target_leaves_per_plant': 7350, 'max_leaf_boost': 2.30, 'blades_per_organ': 3,
+     'target_leaves_per_plant': 3800, 'max_leaf_boost': 2.30, 'blades_per_organ': 3,
      'target_fruits_per_plant': 105, 'fruit_scale': 1.15, 'wood_budget': 14000,
      'trunk_clear_y': 1.25, 'canopy_floor_y': 0.92},
     {'id': 7, 'name': 'fig-a', 'species': 'fig', 'bay': False, 'end': False,
      'seeds': (101,), 'age': 19, 'target_height': (4.3, 5.4),
-     'target_leaves_per_plant': 3200, 'max_leaf_boost': 1.50, 'blades_per_organ': 1,
+     'target_leaves_per_plant': 3800, 'max_leaf_boost': 1.50, 'blades_per_organ': 1,
      'target_fruits_per_plant': 108, 'fruit_scale': 1.18, 'wood_budget': 12500,
      'trunk_clear_y': 0.72, 'canopy_floor_y': 0.68},
     {'id': 8, 'name': 'fig-b', 'species': 'fig', 'bay': False, 'end': False,
      'seeds': (219,), 'age': 20, 'target_height': (4.3, 5.4),
-     'target_leaves_per_plant': 3200, 'max_leaf_boost': 1.50, 'blades_per_organ': 1,
+     'target_leaves_per_plant': 3800, 'max_leaf_boost': 1.50, 'blades_per_organ': 1,
      'target_fruits_per_plant': 108, 'fruit_scale': 1.18, 'wood_budget': 12500,
      'trunk_clear_y': 0.72, 'canopy_floor_y': 0.68},
 )
@@ -164,155 +164,106 @@ def _quad_faces(n_quads: int) -> np.ndarray:
     return np.asarray(faces, dtype=np.int32)
 
 
-def _build_leaf_template(arch, species: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Constructs a crisp, species-true cupped/folded 3D quad-structured leaf template from forestmodeler's leaf_outline.
+def _load_cutout_aspects(source_dir: pathlib.Path) -> dict[str, float]:
+    """Reads MaterialCraft cutoutAspectRatio per species from forestmodeler's genome provenance manifest."""
+    defaults = {'grapevine': 1.1196, 'apple': 1.8643, 'olive': 4.0946, 'fig': 1.2304}
+    prov_path = source_dir / 'assets' / 'materials' / 'genome_texture_provenance.json'
+    if prov_path.is_file():
+        try:
+            data = json.loads(prov_path.read_text())
+            for sp in defaults:
+                v = data.get(sp, {}).get('cutoutAspectRatio')
+                if isinstance(v, (int, float)) and v > 0.2:
+                    defaults[sp] = float(v)
+        except Exception:
+            pass
+    return defaults
 
-    Every leaf emits `vpl = 4 * n_quads` unshared quad vertices matching `buildLeaves` in
-    `third_party/threejs-nanites/dag/leaves.ts` so Waterworld's One Continuum leaf cluster DAG grows surviving leaves
-    proportionally across LOD levels with zero canopy thinning.
 
-    Local space: +X along midrib from petiole foot (0) to apex (~arch.length),
-                 +Y sideways across blade, +Z upward adaxial face normal.
-    Returns (verts (vpl,3), norms (vpl,3), along (vpl,), faces (2*n_quads,3)).
+def _rot_xyz(yaw_deg: float, pitch_deg: float, roll_deg: float) -> np.ndarray:
+    cy, sy = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
+    cp, sp = math.cos(math.radians(pitch_deg)), math.sin(math.radians(pitch_deg))
+    cr, sr = math.cos(math.radians(roll_deg)), math.sin(math.radians(roll_deg))
+    rz = np.array([[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]])
+    ry = np.array([[cp, 0.0, -sp], [0.0, 1.0, 0.0], [sp, 0.0, cp]])
+    rx = np.array([[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]])
+    return rz @ ry @ rx
+
+
+def _build_leaf_template(arch, species: str, cutout_aspect: float) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """Constructs species-true arched 2-quad (vpl=8, 4 tris) anatomical leaf cutout cards matching
+    MaterialCraft's whole-leaf RGBA cutouts and `third_party/threejs-nanites/dag/leaves.ts`.
+
+    Every returned blade is an independent vpl=8 card with:
+      - quad 0: [0,1,2,3] = petiole (u=0) -> mid-blade (u=0.5)
+      - quad 1: [4,5,6,7] = mid-blade (u=0.5) -> apex (u=1.0)
+      - wide = P[1] - P[0], long = P[7] - P[0] (exact match for leaves.ts rounder + alpha-mask Coverage!)
+      - UV spans [0,1]x[0,1] with petiole at (0, 0.5) and apex at (1, 0.5), framed to exact `cutout_aspect`.
+
+    For olive (Olea europaea opposite-decussate twiglet), returns 3 fanning individual vpl=8 lanceolate cards
+    per sprig node so every single leaf is its own crisp anatomical cutout.
+    Returns list of (verts (8,3), norms (8,3), uvs (8,2), along (8,), faces (4,3)).
     """
-    from gardenplans.organs import leaf_outline
+    # MaterialCraft cutouts frame the specimen across u in [0.025, 0.975] (~95% of card width).
+    card_l = float(arch.length) / 0.95
+    if species == 'olive':
+        card_l *= 1.12  # Slight botanical fullness on delicate 6 cm lanceolate sprigs
+    aspect = max(float(cutout_aspect), 0.5)
+    half_w = 0.5 * card_l / aspect
 
-    length = float(arch.length)
-    half_w = length / max(2.0 * float(arch.aspect_ratio), 1e-4)
+    cup = half_w * (0.12 if species == 'olive' else 0.16)
+    arch_z = card_l * (0.08 if species == 'olive' else 0.11)
+    droop_z = card_l * (0.05 if species == 'olive' else 0.08)
 
-    if getattr(arch, 'palmate', False) or species in ('grapevine', 'fig'):
-        # 3-quad (vpl=12, 6 triangles) 5-lobed cupped palmate leaf derived from forestmodeler's real polar outline.
-        prof = leaf_outline(arch, 65)
-        r = np.hypot(prof[:, 0], prof[:, 1])
-        # Extract apex, upper shoulder/sinus, lateral lobe tip, and basal lobe directly from forestmodeler's profile.
-        apex_xy = prof[0]
-        i_sh = int(round(len(prof) * 0.20))
-        sh_xy = prof[i_sh]
-        # Lateral lobe peak in the middle third of the polar sweep.
-        lat_lo, lat_hi = int(round(len(prof) * 0.34)), int(round(len(prof) * 0.64))
-        lat_xy = prof[lat_lo + int(np.argmax(r[lat_lo:lat_hi + 1]))]
-        # Basal lobe peak in the outer third of the polar sweep.
-        bas_lo, bas_hi = int(round(len(prof) * 0.72)), len(prof) - 1
-        bas_xy = prof[bas_lo + int(np.argmax(r[bas_lo:bas_hi + 1]))]
-        # Distinct sinus between central and lateral lobes (deeper on fig).
-        sin_scale = 0.68 if species == 'fig' else 0.80
-        sin_xy = np.array([max(sh_xy[0] * sin_scale, 0.24 * length), max(sh_xy[1] * sin_scale, 0.14 * half_w)])
+    # Canonical 2-quad length-split arched cutout card facing +Z adaxial skyward.
+    # Petiole base center sits at (0, 0, cup) = midpoint(v0, v1).
+    base_v = np.asarray([
+        [0.0,           +half_w, +cup],
+        [0.0,           -half_w, +cup],
+        [0.5 * card_l,  -half_w, +arch_z + cup],
+        [0.5 * card_l,  +half_w, +arch_z + cup],
+        [0.5 * card_l,  +half_w, +arch_z + cup],
+        [0.5 * card_l,  -half_w, +arch_z + cup],
+        [card_l,        -half_w, -droop_z + cup],
+        [card_l,        +half_w, -droop_z + cup],
+    ], dtype=np.float64)
+    base_n = unit_vecs(np.asarray([
+        [-0.14, +0.24, 0.96],
+        [-0.14, -0.24, 0.96],
+        [+0.04, -0.22, 0.97],
+        [+0.04, +0.22, 0.97],
+        [+0.04, +0.22, 0.97],
+        [+0.04, -0.22, 0.97],
+        [+0.28, -0.20, 0.94],
+        [+0.28, +0.20, 0.94],
+    ], dtype=np.float64), (0.0, 0.0, 1.0))
+    base_uv = np.asarray([
+        [0.0, 0.0],
+        [0.0, 1.0],
+        [0.5, 1.0],
+        [0.5, 0.0],
+        [0.5, 0.0],
+        [0.5, 1.0],
+        [1.0, 1.0],
+        [1.0, 0.0],
+    ], dtype=np.float32)
+    base_along = np.asarray([0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 1.0, 1.0], dtype=np.float32)
+    faces = _quad_faces(2)
 
-        cup = length * 0.16
-        hub = [0.0, 0.0, -cup * 0.14]
-        p_apex = [float(apex_xy[0]), 0.0, -cup * 0.34]
-        p_sh_r = [float(sh_xy[0]), -float(sh_xy[1]), cup * 0.28]
-        p_sh_l = [float(sh_xy[0]), +float(sh_xy[1]), cup * 0.28]
-        p_sin_r = [float(sin_xy[0]), -float(sin_xy[1]), cup * 0.16]
-        p_sin_l = [float(sin_xy[0]), +float(sin_xy[1]), cup * 0.16]
-        p_lat_r = [float(lat_xy[0]), -float(lat_xy[1]), cup * 0.54]
-        p_lat_l = [float(lat_xy[0]), +float(lat_xy[1]), cup * 0.54]
-        p_bas_r = [float(bas_xy[0]), -float(bas_xy[1]), cup * 0.42]
-        p_bas_l = [float(bas_xy[0]), +float(bas_xy[1]), cup * 0.42]
-
-        verts = np.asarray([
-            # Quad 0: central V-folded lobe
-            hub, p_sh_r, p_apex, p_sh_l,
-            # Quad 1: right lateral + basal lobes (cupped upward)
-            hub, p_bas_r, p_lat_r, p_sin_r,
-            # Quad 2: left lateral + basal lobes (mirror of Quad 1)
-            hub, p_sin_l, p_lat_l, p_bas_l,
-        ], dtype=np.float64)
-        norms = np.zeros_like(verts)
-        for j in range(len(verts)):
-            dx = verts[j, 0] / max(length, 1e-4)
-            dy = verts[j, 1] / max(half_w, 1e-4)
-            norms[j] = [0.22 * dx - 0.04, 0.36 * dy, 0.90]
-        norms = unit_vecs(norms, (0.0, 0.0, 1.0))
-        dist = np.linalg.norm(verts - np.asarray(hub)[None, :], axis=1)
-        along = np.clip(dist / max(float(dist.max()), 1e-4), 0.0, 1.0)
-        return verts, norms, along, _quad_faces(3)
-
-    if float(arch.aspect_ratio) >= 3.0 or species == 'olive':
-        # 3-quad (vpl=12, 6 triangles) crossed 3-leaf Mediterranean olive sprig (Olea europaea opposite-decussate twiglet):
-        # 3 slender cupped lanceolate blades fanning from one twig node at 0 deg / -48 deg / +48 deg with 3D pitch & roll
-        # so the crown reads lush, opaque, and silvery-shimmering from every angle while conserving full botanical LAI.
-        prof = leaf_outline(arch, 17)
-        i_mid = int(np.argmax(prof[:, 1]))
-        x_mid, w_mid = float(prof[i_mid, 0]), float(prof[i_mid, 1]) * 1.30
-        x_tip = float(prof[-1, 0])
-        fold_z = max(w_mid * 0.42, length * 0.04)
-        arch_z = length * 0.09
-
-        # Base diamond-lanceolate blade (outward +Z adaxial normal):
-        # v0=petiole, v1=right mid-belly, v2=pointed apex, v3=left mid-belly.
-        # Note |v7 - v0| ~= |v1 - v0| so leaves.ts `rounder` keeps the 3D sprig undistorted across LOD levels.
-        base_v = np.asarray([
-            [0.0, 0.0, 0.0],
-            [x_mid, -w_mid, arch_z + fold_z],
-            [x_tip, 0.0, -arch_z * 0.45],
-            [x_mid, +w_mid, arch_z + fold_z],
-        ], dtype=np.float64)
-        base_n = unit_vecs(np.asarray([
-            [-0.10, 0.0, 0.99],
-            [0.02, -0.36, 0.93],
-            [0.26, 0.0, 0.96],
-            [0.02, +0.36, 0.93],
-        ], dtype=np.float64), (0.0, 0.0, 1.0))
-
-        def _rot_xyz(yaw_deg: float, pitch_deg: float, roll_deg: float) -> np.ndarray:
-            cy, sy = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
-            cp, sp = math.cos(math.radians(pitch_deg)), math.sin(math.radians(pitch_deg))
-            cr, sr = math.cos(math.radians(roll_deg)), math.sin(math.radians(roll_deg))
-            rz = np.array([[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]])
-            ry = np.array([[cp, 0.0, -sp], [0.0, 1.0, 0.0], [sp, 0.0, cp]])
-            rx = np.array([[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]])
-            return rz @ ry @ rx
-
-        sprig_v, sprig_n = [], []
+    if species == 'olive':
+        blades = []
         for yaw_d, pitch_d, roll_d, x_off in (
             (0.0, 8.0, 0.0, 0.0),
-            (-48.0, 18.0, 26.0, 0.05 * length),
-            (+48.0, 14.0, -26.0, 0.05 * length),
+            (-48.0, 18.0, 26.0, 0.04 * card_l),
+            (+48.0, 14.0, -26.0, 0.04 * card_l),
         ):
             r = _rot_xyz(yaw_d, pitch_d, roll_d)
             v = (base_v @ r.T) + np.array([x_off, 0.0, 0.0])
             n = unit_vecs(base_n @ r.T, (0.0, 0.0, 1.0))
-            sprig_v.append(v)
-            sprig_n.append(n)
-        verts = np.vstack(sprig_v)
-        norms = np.vstack(sprig_n)
-        dist = np.linalg.norm(verts, axis=1)
-        along = np.clip(dist / max(float(dist.max()), 1e-4), 0.0, 1.0)
-        return verts, norms, along, _quad_faces(3)
+            blades.append((v, n, base_uv.copy(), base_along.copy(), faces))
+        return blades
 
-    # 2-quad (vpl=8, 4 triangles) V-folded cupped ovate blade (apple) from forestmodeler's leaf_outline.
-    prof = leaf_outline(arch, 25)
-    x_tip = float(prof[-1, 0])
-    p1 = prof[int(round(len(prof) * 0.34))]
-    p2 = prof[int(round(len(prof) * 0.68))]
-    fold1 = float(p1[1]) * 0.34
-    fold2 = float(p2[1]) * 0.28
-    arch_z = length * 0.12
-    verts = np.asarray([
-        # Quad 0: right V-folded half
-        [0.0, 0.0, 0.0],                             # 0: petiole
-        [p1[0], -p1[1], arch_z * 0.30 + fold1],      # 1: right belly
-        [p2[0], -p2[1], arch_z * 0.22 + fold2],      # 2: right upper margin
-        [x_tip, 0.0, -arch_z * 0.55],                # 3: drooping apex
-        # Quad 1: left V-folded half
-        [0.0, 0.0, 0.0],                             # 4: petiole
-        [x_tip, 0.0, -arch_z * 0.55],                # 5: drooping apex
-        [p2[0], +p2[1], arch_z * 0.22 + fold2],      # 6: left upper margin
-        [p1[0], +p1[1], arch_z * 0.30 + fold1],      # 7: left belly
-    ], dtype=np.float64)
-    norms = unit_vecs(np.asarray([
-        [-0.10, 0.0, 0.99],
-        [-0.06, -0.36, 0.93],
-        [0.12, -0.32, 0.94],
-        [0.32, 0.0, 0.95],
-        [-0.10, 0.0, 0.99],
-        [0.32, 0.0, 0.95],
-        [0.12, +0.32, 0.94],
-        [-0.06, +0.36, 0.93],
-    ], dtype=np.float64), (0.0, 0.0, 1.0))
-    along = np.clip(verts[:, 0] / max(x_tip, 1e-4), 0.0, 1.0)
-    return verts, norms, along, _quad_faces(2)
+    return [(base_v, base_n, base_uv, base_along, faces)]
 
 
 def _stratified_thin_organs(organs, target: int, seed: int, max_boost: float = 1.65, blades_per_organ: int = 1):
@@ -418,12 +369,16 @@ def _nearest_node_ids(pts: np.ndarray, node_pos: np.ndarray) -> np.ndarray:
 
 
 def _build_tube_mesh(pts: list[list[float]], radii: list[float], sides: int,
-                     mat_id: int, tone: float, cap_end: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Builds a closed physical 3D tapered tube in Waterworld Y-up space for chestnut trellis stakes & wires."""
+                     mat_id: int, tone: float, cap_end: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Builds a closed physical 3D tapered tube in Waterworld Y-up space with seamless cylindrical UVs (u=0..1, v along arc)."""
     n_seg = len(pts) - 1
     rings = []
     ring_norms = []
+    arc_v = [0.0]
+    for s in range(1, n_seg + 1):
+        arc_v.append(arc_v[-1] + float(np.linalg.norm(np.asarray(pts[s]) - np.asarray(pts[s - 1]))))
     prev_u = None
+    cols = sides + 1  # Duplicate seam column (k == sides -> u = 1.0) so bark wraps with zero seam smear.
     for s in range(n_seg + 1):
         p = np.asarray(pts[s], dtype=np.float64)
         p_prev = np.asarray(pts[max(0, s - 1)], dtype=np.float64)
@@ -441,28 +396,30 @@ def _build_tube_mesh(pts: list[list[float]], radii: list[float], sides: int,
         v = np.cross(tan, u)
         r = float(radii[s])
         ring, norms = [], []
-        for k in range(sides):
-            ang = (k / float(sides)) * 2.0 * math.pi
+        for k in range(cols):
+            ang = ((k % sides) / float(sides)) * 2.0 * math.pi
             n = u * math.cos(ang) + v * math.sin(ang)
             ring.append(p + n * r)
             norms.append(n)
         rings.append(ring)
         ring_norms.append(norms)
 
-    verts, norms, attrs, faces = [], [], [], []
+    verts, norms, uvs, attrs, faces = [], [], [], [], []
+    v_scale = 2.2
     for s in range(n_seg + 1):
         ao = max(0.32, min(0.95, 0.44 + 0.46 * max(pts[s][1], 0.0) * 0.38))
-        for k in range(sides):
+        vv = arc_v[s] * v_scale
+        for k in range(cols):
             verts.append(rings[s][k])
             norms.append(ring_norms[s][k])
+            uvs.append([k / float(sides), vv])
             attrs.append([ao, tone, 0.5, radii[s]])
     for s in range(n_seg):
-        b0 = s * sides
-        b1 = (s + 1) * sides
+        b0 = s * cols
+        b1 = (s + 1) * cols
         for k in range(sides):
-            kn = (k + 1) % sides
-            faces.append([b0 + k, b0 + kn, b1 + kn])
-            faces.append([b0 + k, b1 + kn, b1 + k])
+            faces.append([b0 + k, b0 + k + 1, b1 + k + 1])
+            faces.append([b0 + k, b1 + k + 1, b1 + k])
     if cap_end:
         tip = np.asarray(pts[n_seg], dtype=np.float64)
         tan = tip - np.asarray(pts[n_seg - 1], dtype=np.float64)
@@ -470,20 +427,59 @@ def _build_tube_mesh(pts: list[list[float]], radii: list[float], sides: int,
         tip_idx = len(verts)
         verts.append(tip)
         norms.append(tan)
+        uvs.append([0.5, arc_v[n_seg] * v_scale + 0.08])
         attrs.append([0.82, tone, 0.7, radii[n_seg]])
-        b_end = n_seg * sides
+        b_end = n_seg * cols
         for k in range(sides):
-            kn = (k + 1) % sides
-            faces.append([b_end + k, b_end + kn, tip_idx])
+            faces.append([b_end + k, b_end + k + 1, tip_idx])
 
     v_arr = np.asarray(verts, dtype=np.float64)
     n_arr = np.asarray(norms, dtype=np.float64)
+    uv_arr = np.asarray(uvs, dtype=np.float32)
     a_arr = np.asarray(attrs, dtype=np.float32)
     meta = np.zeros((len(v_arr), 2), dtype=np.uint32)
     meta[:, 0] = mat_id
     meta[:, 1] = 0  # Trellis stakes & wires anchor to skeleton node 0 (rigid bone 0!)
     f_arr = np.asarray(faces, dtype=np.uint32)
-    return v_arr, n_arr, a_arr, meta, f_arr
+    return v_arr, n_arr, uv_arr, a_arr, meta, f_arr
+
+
+def _fix_uv_wrap_seam(pos: np.ndarray, nrm: np.ndarray, uv: np.ndarray, idx: np.ndarray,
+                      node_raw: np.ndarray | None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
+    """Duplicates wrap-seam vertices (u < 0.25 -> u + 1.0) on spherical fruit triangles that straddle the u=1/0 seam."""
+    if len(idx) == 0 or len(uv) == 0:
+        return pos, nrm, uv, idx, node_raw
+    tri_u = uv[idx, 0]
+    seam_tris = np.flatnonzero((tri_u.max(axis=1) - tri_u.min(axis=1)) > 0.5)
+    if len(seam_tris) == 0:
+        return pos, nrm, uv, idx, node_raw
+    idx_out = idx.copy()
+    dup_map: dict[int, int] = {}
+    extra_pos, extra_nrm, extra_uv, extra_node = [], [], [], []
+    base = len(pos)
+    for t in seam_tris:
+        for k in range(3):
+            v = int(idx_out[t, k])
+            if uv[v, 0] < 0.25:
+                nv = dup_map.get(v)
+                if nv is None:
+                    nv = base + len(extra_pos)
+                    dup_map[v] = nv
+                    extra_pos.append(pos[v])
+                    extra_nrm.append(nrm[v])
+                    extra_uv.append([uv[v, 0] + 1.0, uv[v, 1]])
+                    if node_raw is not None:
+                        extra_node.append(node_raw[v])
+                idx_out[t, k] = nv
+    if not extra_pos:
+        return pos, nrm, uv, idx_out, node_raw
+    return (
+        np.vstack([pos, np.asarray(extra_pos, dtype=pos.dtype)]),
+        np.vstack([nrm, np.asarray(extra_nrm, dtype=nrm.dtype)]),
+        np.vstack([uv, np.asarray(extra_uv, dtype=uv.dtype)]),
+        idx_out,
+        None if node_raw is None else np.concatenate([node_raw, np.asarray(extra_node, dtype=node_raw.dtype)]),
+    )
 
 
 def _build_trellis_hardware(variant: int, is_end: bool):
@@ -517,11 +513,12 @@ def _build_trellis_hardware(variant: int, is_end: bool):
             [[-half_bay, ry, 0.0], [0.0, ry + 0.008, 0.0], [rail_end, ry, 0.0]],
             [0.008, 0.0075, 0.008], 3, MAT['STAKE'], stake_tone * 0.72, cap_end=False,
         ))
-    vs, ns, ats, ms, fs = [], [], [], [], []
+    vs, ns, uvs, ats, ms, fs = [], [], [], [], [], []
     v_off = 0
-    for v, n, a, m, f in parts:
+    for v, n, uv, a, m, f in parts:
         vs.append(v)
         ns.append(n)
+        uvs.append(uv)
         ats.append(a)
         ms.append(m)
         fs.append(f + v_off)
@@ -529,6 +526,7 @@ def _build_trellis_hardware(variant: int, is_end: bool):
     return (
         np.vstack(vs),
         np.vstack(ns),
+        np.vstack(uvs),
         np.vstack(ats),
         np.vstack(ms),
         np.vstack(fs),
@@ -625,7 +623,12 @@ def _grow_single_specimen(source_str: str, species: str, seed: int, age: int,
     # 1. Real forestmodeler wood mesh built on the orchard-pruned skeleton mask.
     # Straighten straight internode runs first (preserving every outer twig tip!), falling back to gentle radius
     # pruning only if straightening alone still exceeds wood_budget.
-    tess = Tessellation(radial_base=7, radial_falloff=0.72, radial_min=4, radial_error=0.008, radial_max=14)
+    uv_u_scale = 2.8 if species == 'grapevine' else 1.6
+    uv_v_scale = 2.6 if species == 'grapevine' else 1.4
+    tess = Tessellation(
+        radial_base=7, radial_falloff=0.72, radial_min=4, radial_error=0.008, radial_max=14,
+        u_scale=uv_u_scale, v_scale=uv_v_scale,
+    )
     root_got = getattr(grower, 'roots_at', {}).get(age_f)
     if root_got is None and getattr(grower, 'roots', None) is not None:
         root_got = (grower.roots, grower.root_radius, grower.root_cloud)
@@ -668,6 +671,7 @@ def _grow_single_specimen(source_str: str, species: str, seed: int, age: int,
     bark_mat, leaf_mat, fruit_mat = SPECIES_MAT[species]
     wood_pos = fm_to_ww(wood_mesh.vertices)
     wood_nrm = unit_vecs(fm_to_ww(wood_mesh.normals))
+    wood_uv = np.asarray(wood_mesh.uvs, dtype=np.float32) if getattr(wood_mesh, 'uvs', None) is not None and len(wood_mesh.uvs) == len(wood_pos) else np.zeros((len(wood_pos), 2), dtype=np.float32)
     wood_idx = np.asarray(wood_mesh.faces, dtype=np.uint32)
     if is_orchard and len(wood_pos):
         # Keep root collar cleanly seated near y = 0 (at most -0.04 m on flared collar foot only).
@@ -755,10 +759,12 @@ def _grow_single_specimen(source_str: str, species: str, seed: int, age: int,
         seated_over = np.zeros(0, dtype=bool)
 
     n_leaves = len(leaves_org)
-    templates = [_build_leaf_template(arch, species) for arch in plan.leaves]
-    leaf_vpl = int(templates[0][0].shape[0]) if templates else 8
+    cutout_aspects = _load_cutout_aspects(pathlib.Path(source_str))
+    cutout_aspect = cutout_aspects.get(species, float(plan.leaves[0].aspect_ratio))
+    templates = [_build_leaf_template(arch, species, cutout_aspect) for arch in plan.leaves]
+    leaf_vpl = 8
 
-    leaf_pos_list, leaf_nrm_list, leaf_attr_list, leaf_meta_list, leaf_idx_list = [], [], [], [], []
+    leaf_pos_list, leaf_nrm_list, leaf_uv_list, leaf_attr_list, leaf_meta_list, leaf_idx_list = [], [], [], [], [], []
     leaf_v_off = 0
     leaf_id_cur = 0
     crown_center_ww = fm_to_ww(leaves_org.position).mean(axis=0) if n_leaves > 0 else np.array([0.0, h * 0.6, 0.0])
@@ -776,90 +782,92 @@ def _grow_single_specimen(source_str: str, species: str, seed: int, age: int,
     min_leaf_vert_y = (canopy_floor_y - 0.14) if is_orchard else 0.02
     kept_leaf_count = 0
 
-    for a_id, (tv, tn, ta, tf_faces) in enumerate(templates):
-        sel = np.flatnonzero(leaves_org.archetype == a_id)
-        if len(sel) == 0:
+    for a_id, blade_list in enumerate(templates):
+        sel_base = np.flatnonzero(leaves_org.archetype == a_id)
+        if len(sel_base) == 0:
             continue
-        f_fm = leaves_org.normal[sel].astype(np.float64)
-        f_fm = unit_vecs(f_fm, (1.0, 0.0, 0.0))
-        b_fm = leaves_org.binormal[sel].astype(np.float64)
-        n_fm = np.cross(f_fm, b_fm)
-        n_fm = unit_vecs(n_fm, (0.0, 0.0, 1.0))
+        f_base = unit_vecs(leaves_org.normal[sel_base].astype(np.float64), (1.0, 0.0, 0.0))
+        b_base = leaves_org.binormal[sel_base].astype(np.float64)
+        n_base = unit_vecs(np.cross(f_base, b_base), (0.0, 0.0, 1.0))
         # Present adaxial leaf face skyward (matches forestmodeler build_leaf_mesh).
-        n_fm[n_fm[:, 2] < 0.0] *= -1.0
-        b_fm = unit_vecs(np.cross(n_fm, f_fm), (0.0, 1.0, 0.0))
+        n_base[n_base[:, 2] < 0.0] *= -1.0
+        b_base = unit_vecs(np.cross(n_base, f_base), (0.0, 1.0, 0.0))
+        sc_base = leaves_org.scale[sel_base].astype(np.float64)[:, None, None]
+        pos_base = leaves_org.position[sel_base].astype(np.float64)[:, None, :]
 
-        sc = leaves_org.scale[sel].astype(np.float64)[:, None, None]
-        pos_fm = leaves_org.position[sel].astype(np.float64)[:, None, :]
+        for b_idx, (tv, tn, tuv, ta, tf_faces) in enumerate(blade_list):
+            sel = sel_base
+            local = tv[None, :, :] * sc_base
+            world_fm = (local[:, :, 0:1] * f_base[:, None, :]
+                        + local[:, :, 1:2] * b_base[:, None, :]
+                        + local[:, :, 2:3] * n_base[:, None, :]) + pos_base
+            wnorm_fm = (tn[None, :, 0:1] * f_base[:, None, :]
+                        + tn[None, :, 1:2] * b_base[:, None, :]
+                        + tn[None, :, 2:3] * n_base[:, None, :])
 
-        local = tv[None, :, :] * sc
-        world_fm = (local[:, :, 0:1] * f_fm[:, None, :]
-                    + local[:, :, 1:2] * b_fm[:, None, :]
-                    + local[:, :, 2:3] * n_fm[:, None, :]) + pos_fm
-        wnorm_fm = (tn[None, :, 0:1] * f_fm[:, None, :]
-                    + tn[None, :, 1:2] * b_fm[:, None, :]
-                    + tn[None, :, 2:3] * n_fm[:, None, :])
+            # Drop any individual leaf whose lowest blade vertex dips below clearance floor.
+            world_ww_3d = fm_to_ww(world_fm)
+            vert_ok = world_ww_3d[:, :, 1].min(axis=1) >= min_leaf_vert_y
+            if not np.all(vert_ok):
+                sel = sel[vert_ok]
+                world_ww_3d = world_ww_3d[vert_ok]
+                wnorm_fm = wnorm_fm[vert_ok]
+                if len(sel) == 0:
+                    continue
 
-        # Drop any individual leaf whose lowest blade vertex dips below clearance floor.
-        world_ww_3d = fm_to_ww(world_fm)
-        vert_ok = world_ww_3d[:, :, 1].min(axis=1) >= min_leaf_vert_y
-        if not np.all(vert_ok):
-            sel = sel[vert_ok]
-            world_ww_3d = world_ww_3d[vert_ok]
-            wnorm_fm = wnorm_fm[vert_ok]
-            if len(sel) == 0:
-                continue
+            m, nv = world_ww_3d.shape[0], world_ww_3d.shape[1]
+            kept_leaf_count += m
+            wpos_ww = world_ww_3d.reshape(-1, 3)
+            wnrm_ww = unit_vecs(fm_to_ww(wnorm_fm.reshape(-1, 3)))
+            wuv = np.tile(tuv, (m, 1)).astype(np.float32)
 
-        m, nv = world_ww_3d.shape[0], world_ww_3d.shape[1]
-        kept_leaf_count += m
-        wpos_ww = world_ww_3d.reshape(-1, 3)
-        wnrm_ww = unit_vecs(fm_to_ww(wnorm_fm.reshape(-1, 3)))
+            orig_nodes = leaves_org.node_index[sel]
+            mapped_nodes = np.where((orig_nodes >= 0) & (orig_nodes < len(old_to_new)),
+                                    old_to_new[np.clip(orig_nodes, 0, len(old_to_new) - 1)], -1)
+            if len(seated_wood_nodes) == n_leaves:
+                over_sel = seated_over[sel]
+                mapped_nodes[over_sel] = seated_wood_nodes[sel[over_sel]].astype(np.int32)
+            bad = mapped_nodes < 0
+            if np.any(bad):
+                mapped_nodes[bad] = _nearest_node_ids(fm_to_ww(leaves_org.position[sel][bad]), node_pos_ww)
+            node_rep = np.repeat(mapped_nodes.astype(np.uint32), nv)
+            leaf_ids = np.arange(leaf_id_cur, leaf_id_cur + m, dtype=np.uint32)
+            leaf_id_cur += m
+            leaf_id_rep = np.repeat(leaf_ids, nv)
+            mat_rep = np.full(m * nv, leaf_mat, dtype=np.uint32)
 
-        orig_nodes = leaves_org.node_index[sel]
-        mapped_nodes = np.where((orig_nodes >= 0) & (orig_nodes < len(old_to_new)),
-                                old_to_new[np.clip(orig_nodes, 0, len(old_to_new) - 1)], -1)
-        if len(seated_wood_nodes) == n_leaves:
-            # Lock seated leaves directly to the exact branch node of the wood vertex they touch!
-            over_sel = seated_over[sel]
-            mapped_nodes[over_sel] = seated_wood_nodes[sel[over_sel]].astype(np.int32)
-        bad = mapped_nodes < 0
-        if np.any(bad):
-            mapped_nodes[bad] = _nearest_node_ids(fm_to_ww(leaves_org.position[sel][bad]), node_pos_ww)
-        node_rep = np.repeat(mapped_nodes.astype(np.uint32), nv)
-        leaf_ids = np.arange(leaf_id_cur, leaf_id_cur + m, dtype=np.uint32)
-        leaf_id_cur += m
-        leaf_id_rep = np.repeat(leaf_ids, nv)
-        mat_rep = np.full(m * nv, leaf_mat, dtype=np.uint32)
+            # Compute rich botanical AO & tone combining forestmodeler light + radial crown depth.
+            cent_ww = fm_to_ww(leaves_org.position[sel])
+            radial = np.clip(np.linalg.norm(cent_ww - crown_center_ww[None, :], axis=1) / crown_rad, 0.0, 1.0)
+            h_frac = np.clip((cent_ww[:, 1] - max(0.0, node_pos_ww[:, 1].min())) / max(h, 0.5), 0.0, 1.0)
+            l_exp = lit_vals[sel]
+            rnd = (hash_u32((sel.astype(np.uint32) * np.uint32(3) + np.uint32(b_idx)) ^ np.uint32(seed * 31 + 7)) & np.uint32(65535)).astype(np.float32) / 65535.0
+            ao_leaf = np.clip(0.24 + 0.44 * radial + 0.32 * l_exp, 0.16, 1.0)
+            tone_leaf = np.clip(0.14 + 0.42 * h_frac + 0.24 * l_exp + 0.24 * rnd, 0.0, 1.0)
+            ao_rep = np.repeat(ao_leaf, nv) * np.tile(0.88 + 0.14 * ta, m)
+            tone_rep = np.repeat(tone_leaf, nv)
+            exp_rep = np.repeat(l_exp, nv)
+            along_rep = np.tile(ta.astype(np.float32), m)
 
-        # Compute rich botanical AO & tone combining forestmodeler light + radial crown depth.
-        cent_ww = fm_to_ww(leaves_org.position[sel])
-        radial = np.clip(np.linalg.norm(cent_ww - crown_center_ww[None, :], axis=1) / crown_rad, 0.0, 1.0)
-        h_frac = np.clip((cent_ww[:, 1] - max(0.0, node_pos_ww[:, 1].min())) / max(h, 0.5), 0.0, 1.0)
-        l_exp = lit_vals[sel]
-        rnd = (hash_u32(sel.astype(np.uint32) ^ np.uint32(seed * 31 + 7)) & np.uint32(65535)).astype(np.float32) / 65535.0
-        ao_leaf = np.clip(0.20 + 0.45 * radial + 0.35 * l_exp, 0.14, 1.0)
-        tone_leaf = np.clip(0.14 + 0.42 * h_frac + 0.24 * l_exp + 0.24 * rnd, 0.0, 1.0)
-        ao_rep = np.repeat(ao_leaf, nv) * np.tile(0.86 + 0.16 * ta, m)
-        tone_rep = np.repeat(tone_leaf, nv)
-        exp_rep = np.repeat(l_exp, nv)
-        along_rep = np.tile(ta.astype(np.float32), m)
-
-        leaf_pos_list.append(wpos_ww)
-        leaf_nrm_list.append(wnrm_ww)
-        leaf_attr_list.append(np.column_stack([np.clip(ao_rep, 0.1, 1.0), tone_rep, exp_rep, along_rep]).astype(np.float32))
-        leaf_meta_list.append(np.column_stack([mat_rep, node_rep, leaf_id_rep]).astype(np.uint32))
-        leaf_idx_list.append((tf_faces[None, :, :] + (np.arange(m, dtype=np.uint32) * nv)[:, None, None]).reshape(-1, 3) + leaf_v_off)
-        leaf_v_off += m * nv
+            leaf_pos_list.append(wpos_ww)
+            leaf_nrm_list.append(wnrm_ww)
+            leaf_uv_list.append(wuv)
+            leaf_attr_list.append(np.column_stack([np.clip(ao_rep, 0.1, 1.0), tone_rep, exp_rep, along_rep]).astype(np.float32))
+            leaf_meta_list.append(np.column_stack([mat_rep, node_rep, leaf_id_rep]).astype(np.uint32))
+            leaf_idx_list.append((tf_faces[None, :, :] + (np.arange(m, dtype=np.uint32) * nv)[:, None, None]).reshape(-1, 3) + leaf_v_off)
+            leaf_v_off += m * nv
 
     if leaf_pos_list:
         leaf_pos = np.vstack(leaf_pos_list)
         leaf_nrm = np.vstack(leaf_nrm_list)
+        leaf_uv = np.vstack(leaf_uv_list).astype(np.float32)
         leaf_attr = np.vstack(leaf_attr_list)
         leaf_meta = np.vstack(leaf_meta_list)
         leaf_idx = np.vstack(leaf_idx_list).astype(np.uint32)
     else:
         leaf_pos = np.zeros((0, 3), dtype=np.float64)
         leaf_nrm = np.zeros((0, 3), dtype=np.float64)
+        leaf_uv = np.zeros((0, 2), dtype=np.float32)
         leaf_attr = np.zeros((0, 4), dtype=np.float32)
         leaf_meta = np.zeros((0, 3), dtype=np.uint32)
         leaf_idx = np.zeros((0, 3), dtype=np.uint32)
@@ -867,6 +875,7 @@ def _grow_single_specimen(source_str: str, species: str, seed: int, age: int,
     # 3. Real 3D hanging fruits from forestmodeler place_fruits + build_fruit_mesh!
     fruit_pos = np.zeros((0, 3), dtype=np.float64)
     fruit_nrm = np.zeros((0, 3), dtype=np.float64)
+    fruit_uv = np.zeros((0, 2), dtype=np.float32)
     fruit_attr = np.zeros((0, 4), dtype=np.float32)
     fruit_meta = np.zeros((0, 2), dtype=np.uint32)
     fruit_idx = np.zeros((0, 3), dtype=np.uint32)
@@ -927,6 +936,9 @@ def _grow_single_specimen(source_str: str, species: str, seed: int, age: int,
                     fruit_pos = fm_to_ww(f_mesh.vertices)
                     fruit_nrm = unit_vecs(fm_to_ww(f_mesh.normals))
                     fruit_idx = np.asarray(f_mesh.faces, dtype=np.uint32)
+                    raw_f_uv = (np.asarray(f_mesh.uvs, dtype=np.float32)
+                                if getattr(f_mesh, 'uvs', None) is not None and len(f_mesh.uvs) == len(fruit_pos)
+                                else np.zeros((len(fruit_pos), 2), dtype=np.float32))
                     f_node_raw = getattr(f_mesh, 'node_index', None)
                     if f_node_raw is None:
                         try:
@@ -934,6 +946,12 @@ def _grow_single_specimen(source_str: str, species: str, seed: int, age: int,
                             f_node_raw = fruit_node_indices(f_mesh)
                         except Exception:
                             f_node_raw = None
+                    if f_node_raw is not None and len(f_node_raw) != len(fruit_pos):
+                        f_node_raw = None
+                    fruit_pos, fruit_nrm, fruit_uv, fruit_idx, f_node_raw = _fix_uv_wrap_seam(
+                        fruit_pos, fruit_nrm, raw_f_uv, fruit_idx,
+                        None if f_node_raw is None else np.asarray(f_node_raw, dtype=np.int32),
+                    )
                     if f_node_raw is not None and len(f_node_raw) == len(fruit_pos):
                         fn_arr = np.asarray(f_node_raw, dtype=np.int32)
                         mapped = np.where((fn_arr >= 0) & (fn_arr < len(old_to_new)),
@@ -972,9 +990,9 @@ def _grow_single_specimen(source_str: str, species: str, seed: int, age: int,
         'leaf_boost': round(float(leaf_boost), 3),
         'raw_fruits': int(n_fruits_raw),
         'kept_fruits': int(n_fruits_kept),
-        'wood': (wood_pos, wood_nrm, wood_attr, wood_meta, wood_idx),
-        'leaf': (leaf_pos, leaf_nrm, leaf_attr, leaf_meta, leaf_idx),
-        'fruit': (fruit_pos, fruit_nrm, fruit_attr, fruit_meta, fruit_idx),
+        'wood': (wood_pos, wood_nrm, wood_uv, wood_attr, wood_meta, wood_idx),
+        'leaf': (leaf_pos, leaf_nrm, leaf_uv, leaf_attr, leaf_meta, leaf_idx),
+        'fruit': (fruit_pos, fruit_nrm, fruit_uv, fruit_attr, fruit_meta, fruit_idx),
         'nodes': (node_pos_ww, node_rad, node_parent, node_order),
     }
 
@@ -995,15 +1013,15 @@ def _assemble_vine_bay(spec: dict[str, Any], plants: list[dict[str, Any]]) -> di
     node_offset = 1
 
     # Start wood with the real chestnut trellis stakes & horizontal wires (anchored to node 0).
-    t_pos, t_nrm, t_attr, t_meta, t_idx = _build_trellis_hardware(spec['id'], is_end)
-    w_pos_list, w_nrm_list, w_attr_list, w_meta_list, w_idx_list = [t_pos], [t_nrm], [t_attr], [t_meta], [t_idx]
+    t_pos, t_nrm, t_uv, t_attr, t_meta, t_idx = _build_trellis_hardware(spec['id'], is_end)
+    w_pos_list, w_nrm_list, w_uv_list, w_attr_list, w_meta_list, w_idx_list = [t_pos], [t_nrm], [t_uv], [t_attr], [t_meta], [t_idx]
     w_v_off = len(t_pos)
 
-    l_pos_list, l_nrm_list, l_attr_list, l_meta_list, l_idx_list = [], [], [], [], []
+    l_pos_list, l_nrm_list, l_uv_list, l_attr_list, l_meta_list, l_idx_list = [], [], [], [], [], []
     l_v_off = 0
     leaf_id_off = 0
 
-    f_pos_list, f_nrm_list, f_attr_list, f_meta_list, f_idx_list = [], [], [], [], []
+    f_pos_list, f_nrm_list, f_uv_list, f_attr_list, f_meta_list, f_idx_list = [], [], [], [], [], []
     f_v_off = 0
 
     for vi, (plant, mx) in enumerate(zip(plants, mount_xs)):
@@ -1049,10 +1067,11 @@ def _assemble_vine_bay(spec: dict[str, Any], plants: list[dict[str, Any]]) -> di
             out[:, 2] = nrm[:, 0] * sin_a + nrm[:, 2] * cos_a
             return unit_vecs(out)
 
-        wp, wn, wa, wm, wi = plant['wood']
+        wp, wn, wuv, wa, wm, wi = plant['wood']
         if len(wp):
             w_pos_list.append(_trellis_train_points(wp, cos_a, sin_a, scale, mx, x_clip_min, x_clip_max))
             w_nrm_list.append(rot_normals(wn))
+            w_uv_list.append(wuv)
             w_attr_list.append(wa)
             wm2 = wm.copy()
             wm2[:, 1] += node_offset
@@ -1060,10 +1079,11 @@ def _assemble_vine_bay(spec: dict[str, Any], plants: list[dict[str, Any]]) -> di
             w_idx_list.append(wi + w_v_off)
             w_v_off += len(wp)
 
-        lp, ln, la, lm, li = plant['leaf']
+        lp, ln, luv, la, lm, li = plant['leaf']
         if len(lp):
             l_pos_list.append(_trellis_train_points(lp, cos_a, sin_a, scale, mx, x_clip_min, x_clip_max))
             l_nrm_list.append(rot_normals(ln))
+            l_uv_list.append(luv)
             l_attr_list.append(la)
             lm2 = lm.copy()
             lm2[:, 1] += node_offset
@@ -1073,10 +1093,11 @@ def _assemble_vine_bay(spec: dict[str, Any], plants: list[dict[str, Any]]) -> di
             l_v_off += len(lp)
             leaf_id_off += int(lm[:, 2].max()) + 1
 
-        fp, fn, fa, fm_m, fi = plant['fruit']
+        fp, fn, fuv, fa, fm_m, fi = plant['fruit']
         if len(fp):
             f_pos_list.append(_trellis_train_points(fp, cos_a, sin_a, scale, mx, x_clip_min, x_clip_max))
             f_nrm_list.append(rot_normals(fn))
+            f_uv_list.append(fuv)
             f_attr_list.append(fa)
             fm2 = fm_m.copy()
             fm2[:, 1] += node_offset
@@ -1112,10 +1133,11 @@ def _assemble_vine_bay(spec: dict[str, Any], plants: list[dict[str, Any]]) -> di
         'leafVpl': plants[0]['leaf_vpl'],
         'rawFruits': sum(p['raw_fruits'] for p in plants),
         'keptFruits': sum(p['kept_fruits'] for p in plants),
-        'wood': (w_pos, np.vstack(w_nrm_list), np.vstack(w_attr_list), np.vstack(w_meta_list), np.vstack(w_idx_list).astype(np.uint32)),
+        'wood': (w_pos, np.vstack(w_nrm_list), np.vstack(w_uv_list).astype(np.float32), np.vstack(w_attr_list), np.vstack(w_meta_list), np.vstack(w_idx_list).astype(np.uint32)),
         'leaf': (
             l_pos,
             np.vstack(l_nrm_list) if l_nrm_list else np.zeros((0, 3), dtype=np.float64),
+            np.vstack(l_uv_list).astype(np.float32) if l_uv_list else np.zeros((0, 2), dtype=np.float32),
             np.vstack(l_attr_list) if l_attr_list else np.zeros((0, 4), dtype=np.float32),
             np.vstack(l_meta_list) if l_meta_list else np.zeros((0, 3), dtype=np.uint32),
             np.vstack(l_idx_list).astype(np.uint32) if l_idx_list else np.zeros((0, 3), dtype=np.uint32),
@@ -1123,6 +1145,7 @@ def _assemble_vine_bay(spec: dict[str, Any], plants: list[dict[str, Any]]) -> di
         'fruit': (
             f_pos,
             np.vstack(f_nrm_list) if f_nrm_list else np.zeros((0, 3), dtype=np.float64),
+            np.vstack(f_uv_list).astype(np.float32) if f_uv_list else np.zeros((0, 2), dtype=np.float32),
             np.vstack(f_attr_list) if f_attr_list else np.zeros((0, 4), dtype=np.float32),
             np.vstack(f_meta_list) if f_meta_list else np.zeros((0, 2), dtype=np.uint32),
             np.vstack(f_idx_list).astype(np.uint32) if f_idx_list else np.zeros((0, 3), dtype=np.uint32),
@@ -1134,9 +1157,9 @@ def _assemble_vine_bay(spec: dict[str, Any], plants: list[dict[str, Any]]) -> di
 def _assemble_tree(spec: dict[str, Any], plant: dict[str, Any]) -> dict[str, Any]:
     """Finalizes one standalone orchard tree (apple, olive, fig) in Waterworld Y-up space."""
     npos, nrad, nparent, norder = plant['nodes']
-    wp, wn, wa, wm, wi = plant['wood']
-    lp, ln, la, lm, li = plant['leaf']
-    fp, fn, fa, fm_m, fi = plant['fruit']
+    wp, wn, wuv, wa, wm, wi = plant['wood']
+    lp, ln, luv, la, lm, li = plant['leaf']
+    fp, fn, fuv, fa, fm_m, fi = plant['fruit']
     all_pts = np.vstack([p for p in (wp, lp, fp) if len(p)])
     raw_h = max(float(all_pts[:, 1].max()), 0.5)
     h_lo, h_hi = spec['target_height']
@@ -1174,25 +1197,26 @@ def _assemble_tree(spec: dict[str, Any], plant: dict[str, Any]) -> dict[str, Any
         'leafVpl': plant['leaf_vpl'],
         'rawFruits': plant['raw_fruits'],
         'keptFruits': plant['kept_fruits'],
-        'wood': (wp, wn, wa, wm, wi),
-        'leaf': (lp, ln, la, lm, li),
-        'fruit': (fp, fn, fa, fm_m, fi),
+        'wood': (wp, wn, wuv, wa, wm, wi),
+        'leaf': (lp, ln, luv, la, lm, li),
+        'fruit': (fp, fn, fuv, fa, fm_m, fi),
         'nodes': (npos, nrad, node_info),
     }
 
 
 def _audit_prototype_geometry(proto: dict[str, Any]) -> dict[str, Any]:
     """Measures & asserts botanical clearance and zero-detached-leaf physical attachment on the final prototype."""
-    wp, _, _, wm, _ = proto['wood']
-    lp, _, _, _, _ = proto['leaf']
-    fp, _, _, _, _ = proto['fruit']
+    wp, _, _, _, wm, _ = proto['wood']
+    lp, _, _, _, _, _ = proto['leaf']
+    fp, _, _, _, _, _ = proto['fruit']
     leaf_vpl = int(proto.get('leafVpl', 8))
     species = proto['species']
     name = proto['name']
 
     # Exclude trellis stakes/wires when measuring botanical wood attachment on vine bays.
     bio_wood = wp[wm[:, 0] != MAT['STAKE']] if len(wp) else wp
-    petioles = lp[0::leaf_vpl] if len(lp) else np.zeros((0, 3), dtype=np.float64)
+    # Petiole base sits at midpoint(v0, v1) on every canonical vpl=8 cutout card.
+    petioles = 0.5 * (lp[0::leaf_vpl] + lp[1::leaf_vpl]) if len(lp) else np.zeros((0, 3), dtype=np.float64)
     dists, _ = _nearest_wood_with_dist(petioles, bio_wood) if (len(petioles) and len(bio_wood)) else (np.zeros(0), None)
     max_leaf_dist = float(dists.max()) if len(dists) else 0.0
     beyond_18cm = int(np.count_nonzero(dists > 0.18)) if len(dists) else 0
@@ -1231,9 +1255,9 @@ def _audit_prototype_geometry(proto: dict[str, Any]) -> dict[str, Any]:
 
 def _write_specimen_bin(path: pathlib.Path, proto: dict[str, Any]) -> dict[str, Any]:
     audit = _audit_prototype_geometry(proto)
-    wp, wn, wa, wm, wi = proto['wood']
-    lp, ln, la, lm, li = proto['leaf']
-    fp, fn, fa, fm_m, fi = proto['fruit']
+    wp, wn, wuv, wa, wm, wi = proto['wood']
+    lp, ln, luv, la, lm, li = proto['leaf']
+    fp, fn, fuv, fa, fm_m, fi = proto['fruit']
     npos, nrad, ninfo = proto['nodes']
 
     header = struct.pack(
@@ -1250,18 +1274,21 @@ def _write_specimen_bin(path: pathlib.Path, proto: dict[str, Any]) -> dict[str, 
     chunks = [header]
     if len(wp):
         chunks.append(np.hstack([wp, wn]).astype('<f4').tobytes())
+        chunks.append(wuv.astype('<f4').tobytes())
         chunks.append(wa.astype('<f4').tobytes())
         chunks.append(wm.astype('<u4').tobytes())
     if len(wi):
         chunks.append(wi.astype('<u4').tobytes())
     if len(lp):
         chunks.append(np.hstack([lp, ln]).astype('<f4').tobytes())
+        chunks.append(luv.astype('<f4').tobytes())
         chunks.append(la.astype('<f4').tobytes())
         chunks.append(lm.astype('<u4').tobytes())
     if len(li):
         chunks.append(li.astype('<u4').tobytes())
     if len(fp):
         chunks.append(np.hstack([fp, fn]).astype('<f4').tobytes())
+        chunks.append(fuv.astype('<f4').tobytes())
         chunks.append(fa.astype('<f4').tobytes())
         chunks.append(fm_m.astype('<u4').tobytes())
     if len(fi):
@@ -1350,8 +1377,8 @@ def main():
             print(
                 f'  grown {plant["species"]:9s} seed={plant["seed"]:3d} age={plant["age"]:2d}  '
                 f'H={plant["height"]:5.2f}m  cr={plant["crown_radius"]:4.2f}m  dbh={plant["dbh_cm"]:4.1f}cm  '
-                f'wood={len(plant["wood"][4]):5d}t  leaves={plant["kept_leaves"]:4d}/{plant["raw_leaves"]:6d} (x{plant["leaf_boost"]:.2f})  '
-                f'fruits={plant["kept_fruits"]:3d}/{plant["raw_fruits"]:4d} ({len(plant["fruit"][4]):4d}t)  ({plant["grow_s"]:.1f}s)',
+                f'wood={len(plant["wood"][5]):5d}t  leaves={plant["kept_leaves"]:4d}/{plant["raw_leaves"]:6d} (x{plant["leaf_boost"]:.2f})  '
+                f'fruits={plant["kept_fruits"]:3d}/{plant["raw_fruits"]:4d} ({len(plant["fruit"][5]):4d}t)  ({plant["grow_s"]:.1f}s)',
                 flush=True,
             )
 

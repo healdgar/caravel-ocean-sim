@@ -281,17 +281,18 @@ fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisib
   let sunGroundBounce=direct*max(F.sunDir.y,0.0)*(1.0-max(n.y,0.0))*0.068*vec3f(0.84,0.74,0.58)*effAmbVis;
   let diffuseTerm=direct*diffuse*(0.30+0.70*archShadow)/PI+ambient*effAmbVis+sunGroundBounce;
   var col=albedo*diffuseTerm;
+  let shifted=world+continuumShift();
   // A wet far face mirrors the sky as its near clusters' film does (js/wgsl/rain-surface.js).
   if(wet>0.001){
-    let eye=normalize(F.camPos.xyz-world);
+    let eye=normalize(F.camPos.xyz-shifted);
     col+=textureSampleLevel(envCube,sampC,reflect(-eye,n),4.0).rgb*rainFilmMirror(n,eye,wet)*(0.26+0.74*effAmbVis);
   }
   if(F.sunDir.y<=0.05){
-    let v=normalize(F.camPos.xyz-world);
+    let v=normalize(F.camPos.xyz-shifted);
     let cloudMoon=lunarShadowVisibility(vec3f(cloudShadowAt(world*0.001,lunarDirection()))).x;
     col+=lunarSurface(n,v,albedo,roughness,vec3f(0.04),vec3f(mix(1.0,bakedLight.g,inPrimaryDomain)*cloudMoon)*lunarShadowVisibility(shadowVis));
   }
-  col=surfaceAir(col,world);
+  col=surfaceAir(col,shifted);
   let cloudBaseM=CF.shape.x*1000.0;
   let mountainVeil=smoothstep(max(320.0,cloudBaseM-260.0),max(580.0,cloudBaseM+320.0),world.y)*step(0.5,CF.screen.w);
   if(mountainVeil>0.001){
@@ -569,7 +570,8 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   else if(tintMode==${CONTINUUM_CARD_TINT_VESSEL}u){rainDrinks=mix(0.55,0.85,clamp(matFlag,0.0,1.0));}
   // Snow as on the near clusters: a tree's leaves and boughs hold what is fresh, roofs and decks take it as ground.
   let cardTree=tintMode==${CONTINUUM_CARD_TINT_FOREST}u;
-  let rained=rainWetStanding(albedo,roughness,nWorld,worldPos,rainPixelFoot(worldPos),rainDrinks,1.0,0.0,0.0,select(-1.0,1e4,cardTree),select(1.0,mix(0.35,0.55,clamp(matFlag,0.0,1.0)),cardTree));
+  let shiftedPos=worldPos+continuumShift();
+  let rained=rainWetStanding(albedo,roughness,nWorld,worldPos,rainPixelFoot(shiftedPos),rainDrinks,1.0,0.0,0.0,select(-1.0,1e4,cardTree),select(1.0,mix(0.35,0.55,clamp(matFlag,0.0,1.0)),cardTree));
   let finished=continuumCardFinish(worldPos,nWorld,rained.albedo,diffuse,ambient,rained.roughness,shadowVis,rained.wet);
   // Keep multi-page Group 2 atlas bindings alive in fragment stage so continuumCardVS stays <= 6 vertex storage buffers even on 4-page atlases.
   return ContinuumCardOut(vec4f(finished.rgb+vec3f(continuumBindings()),finished.a),finalMask);

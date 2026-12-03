@@ -33,6 +33,15 @@ const VINEYARD_SEASON_STRUCT_WGSL = /* wgsl */`
 struct VineyardSeason { grape:vec4f, apple:vec4f, olive:vec4f, fig:vec4f };
 `;
 
+const vineyardSurfaceBindingsWGSL = (group, base) => /* wgsl */`
+@group(${group}) @binding(${base}) var vineBarkAlbedo:texture_2d_array<f32>;
+@group(${group}) @binding(${base + 1}) var vineBarkDetail:texture_2d_array<f32>;
+@group(${group}) @binding(${base + 2}) var vineLeafAlbedo:texture_2d_array<f32>;
+@group(${group}) @binding(${base + 3}) var vineLeafDetail:texture_2d_array<f32>;
+@group(${group}) @binding(${base + 4}) var vineRepeatSampler:sampler;
+@group(${group}) @binding(${base + 5}) var vineClampSampler:sampler;
+`;
+
 const vineyardContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + SHADOW_FRAME + RAIN_SURFACE_WGSL + VINEYARD_SEASON_STRUCT_WGSL + /* wgsl */`
 struct VineyardLand { domain:vec4f };
 @group(0) @binding(0) var<uniform> F:Frame;
@@ -48,39 +57,29 @@ struct VineyardLand { domain:vec4f };
 @group(0) @binding(20) var landSolidShadow:texture_depth_2d;
 @group(0) @binding(21) var landShadowCompare:sampler_comparison;
 @group(1) @binding(0) var<uniform> vineSeason:VineyardSeason;
-` + LAND_CLOTH_SHADOW + SKY_RENDER_FUNCS;
+` + vineyardSurfaceBindingsWGSL(1, 1) + LAND_CLOTH_SHADOW + SKY_RENDER_FUNCS;
 
-// Shared botanical PBR material function used by both live 3D clusters and octahedral G-buffer card baking
-// so near 3D canopies and distant 1-triangle cards match seamlessly across all four cultivated species.
+// Shared MaterialCraft PBR botanical texture sampling + normal mapping used by both live 3D clusters and octahedral
+// G-buffer card baking so near 3D canopies and distant 1-triangle cards match seamlessly across all 4 cultivated species.
 function vineyardBotanyWGSL() {
   const M = VINEYARD_MAT;
   const S = VINEYARD_SPECIES;
   return /* wgsl */`
-fn vineHash3(p:vec3f)->f32 {
-  let w=p-256.0*floor(p*(1.0/256.0));
-  var q=fract(w*vec3f(0.1031,0.1030,0.0973));
-  q+=vec3f(dot(q,q.yxz+vec3f(33.33)));
-  return fract((q.x+q.y)*q.z);
-}
-fn vineNoise3(p:vec3f)->f32 {
-  let i=floor(p);let f=fract(p);let u=f*f*(3.0-2.0*f);
-  let n000=vineHash3(i+vec3f(0.0,0.0,0.0));let n100=vineHash3(i+vec3f(1.0,0.0,0.0));
-  let n010=vineHash3(i+vec3f(0.0,1.0,0.0));let n110=vineHash3(i+vec3f(1.0,1.0,0.0));
-  let n001=vineHash3(i+vec3f(0.0,0.0,1.0));let n101=vineHash3(i+vec3f(1.0,0.0,1.0));
-  let n011=vineHash3(i+vec3f(0.0,1.0,1.0));let n111=vineHash3(i+vec3f(1.0,1.0,1.0));
-  return mix(mix(mix(n000,n100,u.x),mix(n010,n110,u.x),u.y),mix(mix(n001,n101,u.x),mix(n011,n111,u.x),u.y),u.z);
-}
+const VINE_THINNEST_COV:f32=1.0/32.0;
 fn vineIsLeafMat(matId:u32)->bool {
   return matId==${M.LEAF_VINE}u||matId==${M.LEAF_APPLE}u||matId==${M.LEAF_OLIVE}u||matId==${M.LEAF_FIG}u;
 }
 fn vineIsFruitMat(matId:u32)->bool {
   return matId==${M.GRAPE}u||matId==${M.APPLE}u||matId==${M.OLIVE}u||matId==${M.FIG}u;
 }
-fn vineSpeciesSeason(species:u32,season:VineyardSeason)->vec4f {
-  if(species==${S.APPLE}u){return season.apple;}
-  if(species==${S.OLIVE}u){return season.olive;}
-  if(species==${S.FIG}u){return season.fig;}
-  return season.grape;
+fn vineBarkLayer(matId:u32)->i32 {
+  if(matId<=${M.BARK_FIG}u){return i32(matId);}
+  if(matId>=${M.GRAPE}u&&matId<=${M.FIG}u){return i32(matId-${M.GRAPE}u+6u);}
+  return 0;
+}
+fn vineLeafLayer(matId:u32)->i32 {
+  if(matId>=${M.LEAF_VINE}u&&matId<=${M.LEAF_FIG}u){return i32(matId-${M.LEAF_VINE}u);}
+  return 0;
 }
 fn vineFruitState(matId:u32,season:VineyardSeason)->vec2f {
   if(matId==${M.APPLE}u){return season.apple.xy;}
@@ -95,132 +94,154 @@ fn vineTwigAlbedo(species:u32)->vec3f {
   if(species==${S.FIG}u){return vec3f(0.110,0.105,0.096);}
   return vec3f(0.082,0.058,0.036);
 }
-struct VineyardBotany { albedo:vec3f, roughness:f32, translucency:f32, matFlag:f32 };
-fn vineBotanicalMaterial(matId:u32,ao:f32,tone:f32,exposure:f32,p:vec3f,season:VineyardSeason,seed:f32,front:bool)->VineyardBotany {
-  var out:VineyardBotany;
-  out.roughness=0.82;out.translucency=0.0;out.matFlag=0.0;
-  let grain=vineNoise3(p*vec3f(14.0,3.8,14.0));
-  let fine=vineNoise3(p*36.0+vec3f(seed*17.3,4.1,9.7));
-  if(matId==${M.BARK}u){
-    // Deep gnarled reddish-brown Mediterranean grapevine trunk & cordon bark with vertical shreds.
-    let shred=0.72+0.52*grain;
-    let base=mix(vec3f(0.030,0.020,0.014),vec3f(0.060,0.041,0.026),tone)*shred;
-    out.albedo=base*(0.42+0.58*ao);
-    out.roughness=0.92;
-  }else if(matId==${M.STAKE}u){
-    // Weathered split chestnut/oak trellis stake & slender rails.
-    let fibre=0.78+0.38*grain;
-    let base=mix(vec3f(0.064,0.049,0.035),vec3f(0.114,0.090,0.064),tone)*fibre;
-    out.albedo=base*(0.48+0.52*ao);
-    out.roughness=0.88;
-  }else if(matId==${M.CANE}u){
-    // Warm olive-tan lignified vine canes greening subtly along living shoots in growing season.
-    let winterCane=mix(vec3f(0.072,0.048,0.026),vec3f(0.112,0.078,0.040),tone);
-    let greenShoot=mix(vec3f(0.032,0.076,0.014),vec3f(0.065,0.132,0.022),tone);
-    out.albedo=mix(winterCane,greenShoot,clamp(season.grape.z,0.0,1.0)*0.68)*(0.42+0.58*ao);
-    out.roughness=0.76;
-  }else if(matId==${M.BARK_APPLE}u){
-    // Heritage orchard apple: warm scaly grey-brown furrowed bark with subtle pale lichen flecks.
-    let furrow=0.76+0.44*grain;
-    let base=mix(vec3f(0.042,0.035,0.028),vec3f(0.078,0.065,0.050),tone)*furrow;
-    let lichen=smoothstep(0.72,0.92,fine)*0.18;
-    out.albedo=mix(base,vec3f(0.088,0.096,0.072),lichen)*(0.42+0.58*ao);
-    out.roughness=0.90;
-  }else if(matId==${M.BARK_OLIVE}u){
-    // Ancient Mediterranean olive: pale twisted silvery-ash furrowed trunk.
-    let twist=0.74+0.48*vineNoise3(p*vec3f(11.0,4.5,11.0)+vec3f(p.y*1.6,0.0,-p.y*1.4));
-    let base=mix(vec3f(0.062,0.058,0.051),vec3f(0.114,0.106,0.094),tone)*twist;
-    out.albedo=base*(0.38+0.62*ao);
-    out.roughness=0.93;
-  }else if(matId==${M.BARK_FIG}u){
-    // Portuguese courtyard fig (figueira): smooth pale silver-grey bark with fine horizontal lenticels.
-    let smoothGrain=0.86+0.26*vineNoise3(p*vec3f(6.0,18.0,6.0));
-    let base=mix(vec3f(0.082,0.079,0.073),vec3f(0.138,0.132,0.120),tone)*smoothGrain;
-    out.albedo=base*(0.46+0.54*ao);
-    out.roughness=0.82;
-  }else if(matId==${M.GRAPE}u){
-    // Hanging 3D wine-grape clusters: pale green veraison -> dusty purple-indigo with waxy pruinose bloom.
-    let ripe=clamp(season.grape.y,0.0,1.0);
-    let unripe=vec3f(0.070,0.116,0.022);
-    let ripeCol=mix(vec3f(0.016,0.008,0.032),vec3f(0.042,0.020,0.068),0.45*fine+0.55*exposure);
-    out.albedo=mix(unripe,ripeCol,ripe)*(0.40+0.60*ao);
-    out.roughness=mix(0.46,0.30,ripe);
-  }else if(matId==${M.APPLE}u){
-    // Hanging 3D Reineta orchard pomes: crisp unripe green -> golden-yellow base with vivid crimson sunward cheek.
-    let ripe=clamp(season.apple.y,0.0,1.0);
-    let unripe=vec3f(0.068,0.145,0.020);
-    let cheek=smoothstep(0.22,0.82,exposure*0.72+tone*0.36+0.12*fine);
-    let ripeCol=mix(vec3f(0.28,0.19,0.032),vec3f(0.42,0.028,0.018),cheek);
-    out.albedo=mix(unripe,ripeCol,ripe)*(0.50+0.50*ao);
-    out.roughness=mix(0.40,0.22,ripe);
-  }else if(matId==${M.OLIVE}u){
-    // Hanging 3D olive drupes: bright olive-green -> turning plum-violet -> glossy deep violet-black.
-    let ripe=clamp(season.olive.y,0.0,1.0);
-    let unripe=vec3f(0.082,0.122,0.024);
-    let turning=vec3f(0.048,0.022,0.036);
-    let blackCol=vec3f(0.012,0.010,0.018);
-    let ripeCol=select(mix(unripe,turning,ripe*2.0),mix(turning,blackCol,(ripe-0.5)*2.0),ripe>0.5);
-    out.albedo=ripeCol*(0.44+0.56*ao);
-    out.roughness=mix(0.40,0.20,ripe);
-  }else if(matId==${M.FIG}u){
-    // Hanging 3D courtyard figs: green -> luminous bronze-plum with warm tawny-amber shoulder so figs read cleanly under broad leaves.
-    let ripe=clamp(season.fig.y,0.0,1.0);
-    let unripe=vec3f(0.068,0.132,0.022);
-    let ripeCol=mix(vec3f(0.125,0.042,0.088),vec3f(0.245,0.108,0.056),smoothstep(0.20,0.82,exposure*0.65+tone*0.35));
-    out.albedo=mix(unripe,ripeCol,ripe)*(0.52+0.48*ao);
-    out.roughness=mix(0.48,0.34,ripe);
-  }else if(matId==${M.LEAF_OLIVE}u){
-    // Evergreen Olea europaea lanceolate leaves: muted silvery olive-green upper face, bright silver-sage underside!
-    let deepOl=vec3f(0.022,0.044,0.015);
-    let midOl=vec3f(0.044,0.074,0.027);
-    let sunOl=vec3f(0.068,0.098,0.040);
-    var col=mix(mix(deepOl,midOl,clamp(tone*1.3,0.0,1.0)),sunOl,smoothstep(0.62,1.0,tone));
-    if(!front){
-      // Iconic bright pubescent silvery-white abaxial underside that flashes silver when wind turns the branches.
-      col=mix(vec3f(0.095,0.114,0.080),vec3f(0.155,0.172,0.132),0.45+0.55*exposure);
+fn vineOwnColour(pigment:vec4f)->vec3f {
+  return min(pigment.rgb/max(pigment.a,VINE_THINNEST_COV),vec3f(1.0));
+}
+fn vineDetailSigned(d:vec4f)->vec4f {
+  return vec4f(d.xyz*(255.0/127.0)-vec3f(128.0/127.0),d.a);
+}
+fn vineMappedNormal(geometric:vec3f,detail:vec3f,dx:vec3f,dy:vec3f,ux:vec2f,uy:vec2f)->vec3f {
+  let det=ux.x*uy.y-ux.y*uy.x;
+  let dir=select(-1.0,1.0,det>=0.0);
+  let tangent=dx*uy.y-dy*ux.y;
+  let bitangent=dy*ux.x-dx*uy.x;
+  var n=geometric;
+  if(abs(det)>1e-12&&dot(tangent,tangent)>1e-16&&dot(bitangent,bitangent)>1e-16&&dot(detail,detail)>1e-16){
+    let tRaw=tangent-geometric*dot(tangent,geometric);
+    let bRaw=bitangent-geometric*dot(bitangent,geometric);
+    if(dot(tRaw,tRaw)>1e-16&&dot(bRaw,bRaw)>1e-16){
+      let t=normalize(tRaw)*dir;
+      let b=normalize(bRaw)*dir;
+      let s=normalize(vec3f(detail.xy,max(detail.z,0.28)));
+      n=normalize(t*s.x-b*s.y+geometric*s.z);
     }
-    let vein=0.88+0.24*fine;
-    out.albedo=col*vein*(0.24+0.76*ao);
-    out.roughness=select(0.62,0.46,front);
-    out.translucency=0.16;
-    out.matFlag=1.0;
-  }else if(matId==${M.LEAF_APPLE}u){
-    // Orchard Malus domestica serrate ovate leaves: rich deep orchard green, matte pale sage underside.
-    let deepAp=vec3f(0.013,0.042,0.006);
-    let midAp=vec3f(0.032,0.092,0.013);
-    let sunAp=vec3f(0.066,0.140,0.022);
-    var col=mix(mix(deepAp,midAp,clamp(tone*1.32,0.0,1.0)),sunAp,smoothstep(0.64,1.0,tone));
-    if(!front){col=mix(col,col*vec3f(1.22,1.24,1.12)+vec3f(0.018,0.026,0.012),0.46);}
-    let vein=0.86+0.28*fine;
-    out.albedo=col*vein*(0.18+0.82*ao*ao);
-    out.roughness=select(0.62,0.44,front);
-    out.translucency=0.28;
-    out.matFlag=1.0;
-  }else if(matId==${M.LEAF_FIG}u){
-    // Courtyard Ficus carica broad 5-lobed leaves: deep Mediterranean emerald, warm velvety underside.
-    let deepFg=vec3f(0.010,0.036,0.006);
-    let midFg=vec3f(0.026,0.082,0.012);
-    let sunFg=vec3f(0.056,0.128,0.019);
-    var col=mix(mix(deepFg,midFg,clamp(tone*1.32,0.0,1.0)),sunFg,smoothstep(0.66,1.0,tone));
-    if(!front){col=mix(col,col*vec3f(1.18,1.22,1.06)+vec3f(0.018,0.028,0.010),0.45);}
-    let vein=0.84+0.30*fine;
-    out.albedo=col*vein*(0.16+0.84*ao*ao);
-    out.roughness=select(0.66,0.54,front);
-    out.translucency=0.26;
-    out.matFlag=1.0;
-  }else{
-    // Mediterranean Vitis vinifera palmate grape leaves: deep emerald core, lush green body, warm tips, pubescent underside.
-    let deepLeaf=vec3f(0.011,0.039,0.005);
-    let lushLeaf=vec3f(0.029,0.095,0.012);
-    let freshTip=vec3f(0.074,0.165,0.020);
-    var col=mix(mix(deepLeaf,lushLeaf,clamp(tone*1.32,0.0,1.0)),freshTip,smoothstep(0.64,1.0,tone));
-    if(!front){col=mix(col,col*vec3f(1.16,1.18,1.05)+vec3f(0.014,0.022,0.008),0.42);}
-    let vein=0.84+0.30*fine;
-    out.albedo=col*vein*(0.16+0.84*ao*ao);
-    out.roughness=select(0.62,0.50,front);
-    out.translucency=0.34;
-    out.matFlag=1.0;
   }
+  return n;
+}
+fn vineLeafSharpenAlpha(viewDist:f32,rawAlpha:f32,ux:vec2f,uy:vec2f)->f32 {
+  let texels=max(length(ux),length(uy))*256.0;
+  let near=1.0-smoothstep(5.5,18.0,viewDist);
+  let mag=1.0-smoothstep(0.45,1.25,texels);
+  let w=near*mag;
+  let halfBand=mix(0.42,0.09,w);
+  return mix(rawAlpha,smoothstep(0.5-halfBand,0.5+halfBand,rawAlpha),w);
+}
+struct VineyardBotany { albedo:vec3f, normal:vec3f, roughness:f32, alpha:f32, translucency:f32, matFlag:f32 };
+fn vineSampleBotany(
+  matId:u32,ao:f32,tone:f32,exposure:f32,uv:vec2f,ux:vec2f,uy:vec2f,dx:vec3f,dy:vec3f,
+  geomN:vec3f,season:VineyardSeason,front:bool,hasCached:bool,cachedPigment:vec4f,farMean:bool,
+)->VineyardBotany {
+  var out:VineyardBotany;
+  out.normal=geomN*select(-1.0,1.0,front);
+  out.roughness=0.84;out.alpha=1.0;out.translucency=0.0;out.matFlag=0.0;
+  let leaf=vineIsLeafMat(matId);
+  let fruit=vineIsFruitMat(matId);
+
+  if(leaf){
+    let layer=vineLeafLayer(matId);
+    var pigment:vec4f;
+    var detail:vec4f;
+    if(farMean){
+      let maxMip=f32(textureNumLevels(vineLeafAlbedo)-1u);
+      pigment=textureSampleLevel(vineLeafAlbedo,vineClampSampler,vec2f(0.5),layer,maxMip);
+      detail=vec4f(0.0,0.0,1.0,0.55*pigment.a);
+    }else{
+      pigment=select(textureSampleGrad(vineLeafAlbedo,vineClampSampler,uv,layer,ux,uy),cachedPigment,hasCached);
+      detail=vineDetailSigned(textureSampleGrad(vineLeafDetail,vineClampSampler,uv,layer,ux,uy));
+    }
+    var own=vineOwnColour(pigment);
+    let rawRough=detail.a/max(pigment.a,VINE_THINNEST_COV);
+    if(!farMean){
+      out.normal=vineMappedNormal(geomN,vec3f(detail.xy*0.95,max(detail.z,0.34)),dx,dy,ux,uy)*select(-1.0,1.0,front);
+    }
+    // Natural leaf-to-leaf tone variation while keeping MaterialCraft's photorealistic venation & chlorophyll hues.
+    let toneMod=0.84+0.34*tone;
+    if(matId==${M.LEAF_OLIVE}u){
+      // Olea europaea: rich dusty olive-green adaxial face, iconic bright silvery-sage abaxial underside flashing in wind.
+      if(front){
+        own=own*vec3f(0.54,0.68,0.44)*toneMod;
+      }else{
+        own=own*vec3f(1.06,1.10,0.96)+vec3f(0.014,0.018,0.011);
+      }
+      out.roughness=clamp(select(rawRough+0.12,rawRough,front),0.34,0.88);
+      out.translucency=0.18;
+    }else{
+      if(matId==${M.LEAF_VINE}u){
+        // Deepen bright spring-cutout grape lamina slightly to match rich Mediterranean vineyard chlorophyll & cards.
+        own=own*vec3f(0.74,0.80,0.68)*toneMod;
+      }else{
+        own=own*toneMod;
+      }
+      if(!front){
+        own=mix(own,own*vec3f(1.12,1.15,1.02)+vec3f(0.008,0.012,0.006),0.36);
+      }
+      out.roughness=clamp(select(rawRough+0.12,rawRough,front),0.26,0.88);
+      out.translucency=select(select(0.28,0.26,matId==${M.LEAF_FIG}u),0.30,matId==${M.LEAF_VINE}u);
+    }
+    out.albedo=own*(0.24+0.76*ao);
+    out.alpha=pigment.a;
+    out.matFlag=1.0;
+    return out;
+  }
+
+  let layer=vineBarkLayer(matId);
+  var pigment:vec4f;
+  var detail:vec4f;
+  if(farMean){
+    let maxMip=f32(textureNumLevels(vineBarkAlbedo)-1u);
+    pigment=textureSampleLevel(vineBarkAlbedo,vineRepeatSampler,vec2f(0.5),layer,maxMip);
+    detail=vec4f(0.0,0.0,1.0,0.86);
+  }else{
+    pigment=textureSampleGrad(vineBarkAlbedo,vineRepeatSampler,uv,layer,ux,uy);
+    detail=vineDetailSigned(textureSampleGrad(vineBarkDetail,vineRepeatSampler,uv,layer,ux,uy));
+  }
+  var own=vineOwnColour(pigment);
+  let rawRough=detail.a/max(pigment.a,VINE_THINNEST_COV);
+  if(!farMean){
+    let nGain=select(0.95,0.80,fruit);
+    out.normal=vineMappedNormal(geomN,vec3f(detail.xy*nGain,max(detail.z,0.34)),dx,dy,ux,uy)*select(-1.0,1.0,front);
+  }
+
+  if(fruit){
+    let fState=vineFruitState(matId,season);
+    let ripe=clamp(fState.y,0.0,1.0);
+    let texLuma=dot(own,vec3f(0.2126,0.7152,0.0722));
+    let texDetail=0.72+0.28*clamp(texLuma*3.5,0.0,1.3);
+    if(matId==${M.GRAPE}u){
+      // Wine-grape berry skin: unripe green -> deep violet-indigo with frosty bluish-lavender waxy bloom.
+      let unripe=vec3f(0.068,0.118,0.022)*texDetail;
+      let ripeCol=own*vec3f(0.58,0.50,0.72)*(0.72+0.42*exposure);
+      out.albedo=mix(unripe,ripeCol,ripe)*(0.44+0.56*ao);
+      out.roughness=clamp(mix(0.46,rawRough,ripe),0.26,0.72);
+    }else if(matId==${M.APPLE}u){
+      // Heirloom Reineta apple: crisp green -> golden-yellow & crimson-streaked skin with lenticel speckles.
+      let unripe=vec3f(0.068,0.145,0.020)*texDetail;
+      let sunWarm=mix(vec3f(0.86,0.98,0.78),vec3f(1.14,0.82,0.74),smoothstep(0.25,0.85,exposure*0.7+tone*0.3));
+      out.albedo=mix(unripe,own*sunWarm,ripe)*(0.52+0.48*ao);
+      out.roughness=clamp(mix(0.42,rawRough,ripe),0.20,0.68);
+    }else if(matId==${M.OLIVE}u){
+      // Mediterranean olive drupe: bright green -> ripening green/aubergine mottled lenticel skin -> dark violet-black.
+      let unripe=vec3f(0.078,0.122,0.024)*texDetail;
+      let ripeCol=select(mix(unripe,own,ripe*1.4),mix(own,own*vec3f(0.32,0.26,0.44),(ripe-0.7)/0.3),ripe>0.7);
+      out.albedo=ripeCol*(0.46+0.54*ao);
+      out.roughness=clamp(mix(0.40,rawRough,ripe),0.20,0.66);
+    }else{
+      // Courtyard bronze-plum fig: green -> ribbed bronze-violet & tawny-amber skin.
+      let unripe=vec3f(0.068,0.132,0.022)*texDetail;
+      out.albedo=mix(unripe,own*(0.88+0.26*exposure),ripe)*(0.52+0.48*ao);
+      out.roughness=clamp(mix(0.52,rawRough,ripe),0.34,0.88);
+    }
+    return out;
+  }
+
+  // Bark, split chestnut trellis stakes, and lignified vine canes.
+  if(matId==${M.CANE}u){
+    // Young woody grapevine canes take a subtle living sage-green flush during active growing season.
+    let summerShoot=own*vec3f(0.74,1.12,0.52);
+    own=mix(own,summerShoot,clamp(season.grape.z,0.0,1.0)*0.40);
+  }
+  out.albedo=own*(0.84+0.32*tone)*(0.44+0.56*ao);
+  out.roughness=clamp(rawRough,0.68,0.97);
   return out;
 }
 `;
@@ -228,7 +249,12 @@ fn vineBotanicalMaterial(matId:u32,ao:f32,tone:f32,exposure:f32,p:vec3f,season:V
 
 function vineyardContinuumMaterialWGSL() {
   const M = VINEYARD_MAT;
+  const MT = VINEYARD_CONTINUUM_MATERIAL;
   return vineyardBotanyWGSL() + /* wgsl */`
+var<private> vineLastMask:u32=0xffffffffu;
+var<private> vineLastHasPigment:bool=false;
+var<private> vineLastPigment:vec4f=vec4f(1.0);
+
 fn vineyardSampleMask(alpha:f32,seed:u32,pixel:vec2f,samples:u32)->u32 {
   let n=clamp(samples,1u,8u);let p=vec2u(pixel);
   let r=continuumHash(seed^continuumHash(p.x)^continuumHash(p.y*0x9e3779b9u));
@@ -239,7 +265,7 @@ fn vineyardSampleMask(alpha:f32,seed:u32,pixel:vec2f,samples:u32)->u32 {
 }
 
 fn vineyardContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
-  let splatWord=continuumType(s.model,${VINEYARD_CONTINUUM_MATERIAL.splat}u);
+  let splatWord=continuumType(s.model,${MT.splat}u);
   let rawWord=select(s.word,splatWord,s.what==CONTINUUM_SPLAT_ENTRY);
   let packed=unpack4x8unorm(rawWord);
   let matId=u32(round(packed.x*255.0));
@@ -253,6 +279,12 @@ fn vineyardContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>)
   let instTint=select(rawTint,vec3f(1.0),s.record.spare.x==0u);
 
   (*v).local=s.local;
+  (*v).uv=vec2f(0.5);
+  if(s.what==CONTINUUM_CLUSTER_ENTRY){
+    let uvLow=vec2f(continuumTypeF(s.model,${MT.uvLow}u),continuumTypeF(s.model,${MT.uvLow + 1}u));
+    let uvScale=vec2f(continuumTypeF(s.model,${MT.uvScale}u),continuumTypeF(s.model,${MT.uvScale + 1}u));
+    (*v).uv=uvLow+continuumUV(s.vertex)*uvScale;
+  }
   (*v).botany=vec4f(f32(matId),ao,tone,exposure);
   (*v).tint=instTint;
   (*v).seed=continuumHash(s.vertex^(s.record.tag.z*0x9e3779b9u));
@@ -294,11 +326,40 @@ fn vineyardContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>)
   }
 }
 
+// Anatomical whole-leaf cutout MSAA sample-mask coverage (TBDR compliant; caches pigment for shade).
 fn vineyardContinuumCoverage(v:ContinuumVarying,front:bool)->u32 {
-  if(v.season.w< -1e-4){
-    return vineyardSampleMask(-v.season.w,v.seed,v.position.xy,v.coverage.w);
+  let ux=dpdx(v.uv);
+  let uy=dpdy(v.uv);
+  vineLastHasPigment=false;
+  let matId=u32(round(v.botany.x));
+  if(v.coverage.x!=CONTINUUM_CLUSTER_ENTRY){
+    if(v.season.w<0.0){
+      let m=vineyardSampleMask(-v.season.w,v.seed,v.position.xy,v.coverage.w);
+      vineLastMask=m;
+      return m;
+    }
+    vineLastMask=0xffffffffu;
+    return 0xffffffffu;
   }
-  return 0xffffffffu;
+  if(!vineIsLeafMat(matId)){
+    vineLastMask=0xffffffffu;
+    return 0xffffffffu;
+  }
+  let viewDist=length(continuumEye()-v.world);
+  let near=mix(0.70,1.0,smoothstep(14.0,55.0,viewDist));
+  let layer=vineLeafLayer(matId);
+  let pigment=textureSampleGrad(vineLeafAlbedo,vineClampSampler,v.uv,layer,ux*near,uy*near);
+  vineLastPigment=pigment;
+  vineLastHasPigment=true;
+  var crisp=pigment.a;
+  if(viewDist<18.0){
+    crisp=vineLeafSharpenAlpha(viewDist,pigment.a,ux*near,uy*near);
+  }
+  let kept=select(1.0,-v.season.w,v.season.w<0.0);
+  let closing=mix(1.0,1.85,smoothstep(18.0,120.0,viewDist));
+  let m=vineyardSampleMask(clamp(crisp*kept*closing,0.0,1.0),v.seed,v.position.xy,v.coverage.w);
+  vineLastMask=m;
+  return m;
 }
 
 fn vineyardLandShadow(world:vec3f,normal:vec3f)->vec3f {
@@ -323,22 +384,28 @@ fn vineyardLandShadow(world:vec3f,normal:vec3f)->vec3f {
 }
 
 fn vineyardContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
+  let across=dpdx(v.world);
+  let down=dpdy(v.world);
+  let ux=dpdx(v.uv);
+  let uy=dpdy(v.uv);
+  // Skip all shading & shadow taps on zero-coverage cutout air pixels.
+  if(vineLastMask==0u){return vec4f(0.0);}
+
   let eye=continuumEye();
   let world=v.world;
-  let across=dpdx(world);
-  let down=dpdy(world);
   let worldFoot=max(length(across),length(down));
   let matId=u32(round(v.botany.x));
   let ao=clamp(v.botany.y,0.0,1.0);
   let tone=clamp(v.botany.z,0.0,1.0);
   let exposure=clamp(v.botany.w,0.0,1.0);
+  let isFar=v.coverage.x!=CONTINUUM_CLUSTER_ENTRY;
   let isSplat=v.coverage.x==CONTINUUM_SPLAT_ENTRY;
   let isLeaf=vineIsLeafMat(matId);
-  let isTwigSub=v.season.w< -1e-4;
-  let seedF=f32(v.seed&65535u)/65535.0;
+  let isTwigSub=v.season.w<0.0;
 
-  let n=normalize(v.normal+vec3f(0.0,1e-6,0.0))*select(select(-1.0,1.0,front),1.0,isSplat);
+  let geomN=normalize(v.normal+vec3f(0.0,1e-6,0.0));
   let woodTint=vec3f(dot(v.tint,vec3f(0.2126,0.7152,0.0722)));
+  var n=geomN*select(select(-1.0,1.0,front),1.0,isSplat);
   var albedo=vec3f(0.08);
   var rough=0.84;
   var translucency=0.0;
@@ -348,7 +415,11 @@ fn vineyardContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
     albedo=v.season.rgb*woodTint*(0.52+0.48*ao);
     rough=0.88;
   }else{
-    let bot=vineBotanicalMaterial(matId,ao,tone,exposure,v.local,vineSeason,seedF,front||isSplat);
+    let bot=vineSampleBotany(
+      matId,ao,tone,exposure,v.uv,ux,uy,across,down,geomN,vineSeason,front||isSplat,
+      vineLastHasPigment,vineLastPigment,isFar,
+    );
+    n=bot.normal;
     albedo=bot.albedo*select(woodTint,v.tint,isLeaf||isSplat);
     if((isLeaf||isSplat)&&v.season.w>0.0){
       albedo=continuumLeafInSeason(albedo,v.season);
@@ -375,14 +446,16 @@ fn vineyardContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   // Warm backlit translucency when sunlight shines through the opposite face of a living leaf.
   let backLit=max(-nl,0.0)*translucency;
   let transCol=albedo*vec3f(1.38,1.62,0.68);
-  let direct=(albedo/PI)*sunE*nDotL+transCol*(sunE/PI)*backLit;
+  let directGain=select(1.0,0.84,isLeaf&&!isTwigSub);
+  let direct=((albedo/PI)*sunE*nDotL+transCol*(sunE/PI)*backLit)*directGain;
 
   let valleyAO=clamp(1.0+sunlight.b*0.40,0.72,1.12);
   let skyDir=normalize(vec3f(n.x*0.65,max(n.y,0.14),n.z*0.65));
   let skyIrr=textureSampleLevel(envCube,sampC,skyDir,6.0).rgb;
   let groundBounce=soil*(0.38+0.62*max(sunDir.y,0.0))*0.24;
   let hemi=mix(groundBounce,skyIrr,clamp(0.5+0.5*n.y,0.0,1.0));
-  let ambient=albedo*hemi*(0.42+0.58*ao)*valleyAO;
+  let ambGain=select(0.42+0.58*ao,0.26+0.52*ao,isLeaf&&!isTwigSub);
+  let ambient=albedo*hemi*ambGain*valleyAO;
 
   // Waxy leaf & glossy fruit specular highlight catching the sun.
   var spec=vec3f(0.0);
@@ -404,16 +477,19 @@ fn vineyardContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
 }
 
 // Shadow program hook: hides out-of-season 3D fruits in continuumShadowVS (zero ghost fruit shadows in winter) and
-// sample-masks bare winter twig-substitute leaves & shedding far crowns with zero discard.
+// sample-masks real anatomical leaf cutouts, winter twig-substitute leaves, and shedding far crowns with zero discard.
 const VINEYARD_CONTINUUM_SHADOW = Object.freeze({
   prelude: () => VINEYARD_SEASON_STRUCT_WGSL + /* wgsl */`
 @group(2) @binding(0) var<uniform> vineSeason:VineyardSeason;
+@group(2) @binding(1) var vineShadowLeafAlbedo:texture_2d_array<f32>;
+@group(2) @binding(2) var vineShadowClampSampler:sampler;
 `,
   own: true,
   coverage: true,
-  varyings: [['kept', 'f32'], ['seed', 'u32', true]],
+  varyings: [['uv', 'vec2f'], ['kept', 'f32'], ['leafLayer', 'i32', true], ['seed', 'u32', true]],
   wgsl: () => {
     const M = VINEYARD_MAT;
+    const MT = VINEYARD_CONTINUUM_MATERIAL;
     return /* wgsl */`
 fn vineyardShadowFruitSize(matId:u32)->f32 {
   if(matId==${M.APPLE}u){return vineSeason.apple.x;}
@@ -430,12 +506,21 @@ fn vineyardShadowSampleMask(alpha:f32,seed:u32,pixel:vec2f)->u32 {
 fn vineyardContinuumShadowVarying(s:ContinuumSurface,v:ptr<function,ContinuumShadowVarying>) {
   (*v).seed=continuumHash(s.vertex^(s.record.tag.z*0x9e3779b9u));
   (*v).kept=select(1.0,s.thinned,s.thinned>0.0);
+  (*v).uv=vec2f(0.5);
+  (*v).leafLayer=-1;
   let packed=unpack4x8unorm(s.word);
   let matId=u32(round(packed.x*255.0));
   if(s.what==CONTINUUM_CLUSTER_ENTRY){
     let isFruit=((s.high>>5u)&1u)!=0u||matId==${M.GRAPE}u||matId==${M.APPLE}u||matId==${M.OLIVE}u||matId==${M.FIG}u;
     if(isFruit&&vineyardShadowFruitSize(matId)<=0.04){
       (*v).position=CONTINUUM_HIDDEN;
+      return;
+    }
+    if(matId>=${M.LEAF_VINE}u&&matId<=${M.LEAF_FIG}u){
+      let uvLow=vec2f(continuumTypeF(s.model,${MT.uvLow}u),continuumTypeF(s.model,${MT.uvLow + 1}u));
+      let uvScale=vec2f(continuumTypeF(s.model,${MT.uvScale}u),continuumTypeF(s.model,${MT.uvScale + 1}u));
+      (*v).uv=uvLow+continuumUV(s.vertex)*uvScale;
+      (*v).leafLayer=i32(matId-${M.LEAF_VINE}u);
     }
     return;
   }
@@ -444,6 +529,12 @@ fn vineyardContinuumShadowVarying(s:ContinuumSurface,v:ptr<function,ContinuumSha
   if(on<0.999){(*v).kept=mix(${CONTINUUM_CROWN_BARE},1.0,on);}
 }
 fn vineyardContinuumShadowCoverage(v:ContinuumShadowVarying)->u32 {
+  let ux=dpdx(v.uv);
+  let uy=dpdy(v.uv);
+  if(v.leafLayer>=0){
+    let alpha=textureSampleGrad(vineShadowLeafAlbedo,vineShadowClampSampler,v.uv,v.leafLayer,ux,uy).a*v.kept;
+    return vineyardShadowSampleMask(alpha,v.seed,continuumShadowPixel(v.shadowCell));
+  }
   if(v.kept>=0.999){return 0xffffffffu;}
   return vineyardShadowSampleMask(v.kept,v.seed,continuumShadowPixel(v.shadowCell));
 }
@@ -452,12 +543,14 @@ fn vineyardContinuumShadowCoverage(v:ContinuumShadowVarying)->u32 {
 });
 
 // Relightable depth-aware octahedral G-buffer card baker hook (js/continuum-cards.js).
-// Supports both leafy summer tiles (spare.w == 0) and bare winter tiles (spare.w == CONTINUUM_CARD_BARE) so deciduous
-// vines, apples, and figs shed seamlessly on distant 1-triangle cards while evergreen olives stay in silvery leaf!
+// Samples the exact same MaterialCraft bark, fruit, and anatomical whole-leaf cutout texture arrays (@group(0) 0..5)
+// for both leafy summer tiles (spare.w == 0) and bare winter tiles (spare.w == CONTINUUM_CARD_BARE)!
 const VINEYARD_CONTINUUM_CARD_BAKE = Object.freeze({
-  prelude: () => VINEYARD_SEASON_STRUCT_WGSL + vineyardBotanyWGSL(),
-  varyings: [['botany', 'vec4f'], ['cardFlags', 'vec2f', true]], // cardFlags: x=species, y=bareAlpha (<0 hide, >0 keep)
-  wgsl: () => /* wgsl */`
+  prelude: () => VINEYARD_SEASON_STRUCT_WGSL + vineyardSurfaceBindingsWGSL(0, 0) + vineyardBotanyWGSL(),
+  varyings: [['uv', 'vec2f'], ['botany', 'vec4f'], ['cardFlags', 'vec2f', true]], // cardFlags: x=species, y=bareAlpha (<0 twig, >0 keep)
+  wgsl: () => {
+    const MT = VINEYARD_CONTINUUM_MATERIAL;
+    return /* wgsl */`
 fn vineyardContinuumCardBakeVarying(s:ContinuumSurface,v:ptr<function,ContinuumCardBakeVarying>) {
   let packed=unpack4x8unorm(s.word);
   let matId=u32(round(packed.x*255.0));
@@ -466,6 +559,9 @@ fn vineyardContinuumCardBakeVarying(s:ContinuumSurface,v:ptr<function,ContinuumC
   let isFruit=((s.high>>5u)&1u)!=0u||vineIsFruitMat(matId);
   let exposure=f32((s.high>>6u)&255u)/255.0;
   let bare=s.record.spare.w==${CONTINUUM_CARD_BARE}u;
+  let uvLow=vec2f(continuumTypeF(s.model,${MT.uvLow}u),continuumTypeF(s.model,${MT.uvLow + 1}u));
+  let uvScale=vec2f(continuumTypeF(s.model,${MT.uvScale}u),continuumTypeF(s.model,${MT.uvScale + 1}u));
+  (*v).uv=uvLow+continuumUV(s.vertex)*uvScale;
   (*v).botany=vec4f(f32(matId),packed.y,packed.z,exposure);
   var alpha=1.0;
   if(bare){
@@ -479,19 +575,26 @@ fn vineyardContinuumCardBakeVarying(s:ContinuumSurface,v:ptr<function,ContinuumC
   (*v).cardFlags=vec2f(f32(species),select(alpha,-alpha,bare&&isLeaf&&alpha>0.0));
 }
 fn vineyardContinuumCardBake(v:ContinuumCardBakeVarying,front:bool)->ContinuumCardSample {
+  let dx=dpdx(v.local);
+  let dy=dpdy(v.local);
+  let ux=dpdx(v.uv);
+  let uy=dpdy(v.uv);
   let matId=u32(round(v.botany.x));
   let ao=clamp(v.botany.y,0.0,1.0);
   let tone=clamp(v.botany.z,0.0,1.0);
   let exposure=clamp(v.botany.w,0.0,1.0);
   let species=u32(round(v.cardFlags.x));
-  let n=normalize(v.normal+vec3f(0.0,1e-6,0.0))*select(-1.0,1.0,front);
-  if(v.cardFlags.y< -1e-4){
-    // Bare orchard tree twig haze baked into bare card tile.
-    return ContinuumCardSample(vineTwigAlbedo(species)*(0.52+0.48*ao),-v.cardFlags.y,n,0.0);
+  let geomN=normalize(v.normal+vec3f(0.0,1e-6,0.0));
+  if(v.cardFlags.y<0.0){
+    // Bare orchard tree twig haze baked into bare card tile using leaf cutout footprint.
+    let layer=vineLeafLayer(matId);
+    let leafA=textureSampleGrad(vineLeafAlbedo,vineClampSampler,v.uv,layer,ux,uy).a;
+    let alpha=clamp(leafA*2.05,0.0,1.0)*(-v.cardFlags.y);
+    return ContinuumCardSample(vineTwigAlbedo(species)*(0.52+0.48*ao),alpha,geomN*select(-1.0,1.0,front),0.0);
   }
-  let alpha=clamp(v.cardFlags.y,0.0,1.0);
-  if(alpha<=0.01){
-    return ContinuumCardSample(vec3f(0.0),0.0,n,0.0);
+  let keepAlpha=clamp(v.cardFlags.y,0.0,1.0);
+  if(keepAlpha<=0.01){
+    return ContinuumCardSample(vec3f(0.0),0.0,geomN*select(-1.0,1.0,front),0.0);
   }
   // Bake summer-peak leafy cards with ripe-veraison fruit accents; runtime CONTINUUM_CARD_SEASONAL tints autumn & bare!
   let peakSeason=VineyardSeason(
@@ -500,10 +603,15 @@ fn vineyardContinuumCardBake(v:ContinuumCardBakeVarying,front:bool)->ContinuumCa
     vec4f(1.0,0.60,1.0,0.0),
     vec4f(1.0,0.78,1.0,0.0)
   );
-  let bot=vineBotanicalMaterial(matId,ao,tone,exposure,v.local,peakSeason,0.37,front);
-  return ContinuumCardSample(bot.albedo,alpha,n,bot.matFlag);
+  let bot=vineSampleBotany(
+    matId,ao,tone,exposure,v.uv,ux,uy,dx,dy,geomN,peakSeason,front,false,vec4f(1.0),false,
+  );
+  let isLeaf=vineIsLeafMat(matId);
+  let cardAlpha=select(1.0,clamp(bot.alpha*2.05,0.0,1.0),isLeaf)*keepAlpha;
+  return ContinuumCardSample(bot.albedo,cardAlpha,bot.normal,bot.matFlag);
 }
-`,
+`;
+  },
 });
 
 export const VINEYARD_CONTINUUM_MATERIAL_SPEC = Object.freeze({
@@ -513,13 +621,14 @@ export const VINEYARD_CONTINUUM_MATERIAL_SPEC = Object.freeze({
   data: Object.freeze({ group: 2, binding: 0 }),
   varyings: [
     ['local', 'vec3f'],
+    ['uv', 'vec2f'],
     ['botany', 'vec4f'],
     ['season', 'vec4f'],
     ['tint', 'vec3f', true],
     ['seed', 'u32', true],
   ],
   wgsl: () => vineyardContinuumMaterialWGSL(),
-  salt: 11,
+  salt: 13,
   // 3D botanical leaves are two-sided with distinct adaxial/abaxial undersides.
   cullMode: 'none',
   air: true,

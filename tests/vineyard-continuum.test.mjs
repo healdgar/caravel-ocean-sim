@@ -61,7 +61,12 @@ test('baked vineyard WIND continuum manifest, atlas.bin.gz, and 32-bone skeleton
   validateVineyardContinuumManifest(manifest);
   assert.equal(manifest.types.length, VINEYARD_TYPES.length);
   assert.equal(VINEYARD_TYPES.length, 9);
+  assert.ok((manifest.layout.streams & 2) !== 0, 'atlas must carry UV side stream (bit 2)');
   assert.ok((manifest.layout.streams & 8) !== 0, 'atlas must carry CONTINUUM_KIND.WIND side stream (bit 8)');
+  for (const tex of ['bark-albedo.webp', 'bark-detail.webp', 'leaf-albedo.png', 'leaf-detail.png']) {
+    const stat = await fs.stat(path.join(dir, tex));
+    assert.ok(stat.size > 10_000, `missing or empty MaterialCraft texture strip ${tex}`);
+  }
 
   const gz = await fs.readFile(path.join(dir, 'atlas.bin.gz'));
   assert.ok(gz.byteLength >= 500_000 && gz.byteLength <= 18_000_000, `gzipped atlas size out of budget: ${gz.byteLength} bytes`);
@@ -72,6 +77,8 @@ test('baked vineyard WIND continuum manifest, atlas.bin.gz, and 32-bone skeleton
 
   const words = checkContinuumAtlas(new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4), 'vineyard');
   assert.equal(words[CONTINUUM_HEADER.typeCount], VINEYARD_TYPES.length);
+  assert.ok((words[CONTINUUM_HEADER.streams] & 2) !== 0, 'binary header missing uv stream bit');
+  assert.ok(words[CONTINUUM_HEADER.uv] > 0, 'binary header missing uv stream offset');
   assert.ok((words[CONTINUUM_HEADER.streams] & 8) !== 0, 'binary header missing wind stream bit');
   assert.ok(words[CONTINUUM_HEADER.wind] > 0, 'binary header missing wind stream offset');
 
@@ -421,6 +428,8 @@ test('vineyard WIND continuum WGSL modules (view, shadow, cardBake, wind) obey T
     assertBalancedBraces(label, src);
     const storageCount = countStorageBindings(src);
     assert.ok(storageCount <= 8, `${label} WGSL exceeds TBDR storage buffer limit (${storageCount} > 8)`);
+    const texCount = (src.match(/\btexture_(2d|2d_array|cube|depth_2d)\b/g) || []).length;
+    assert.ok(texCount <= 16, `${label} WGSL exceeds TBDR sampled texture limit (${texCount} > 16)`);
   }
 
   assert.equal(VINEYARD_CONTINUUM_MATERIAL_SPEC.coverage, true);
@@ -437,5 +446,7 @@ test('vineyard WIND continuum WGSL modules (view, shadow, cardBake, wind) obey T
     assert.ok(windWGSL.includes(ep), `wind compute WGSL missing entry point ${ep}`);
   }
   assert.ok(viewWGSL.includes('smoothstep(0.08,0.38,p.position.y)'), 'continuum-wind.js must use 0.08-0.38 m root-pin ramp for vine canes');
+  assert.ok(viewWGSL.includes('if(twigs<=1e-4){out.hidden=true;return out;}'), 'continuum-wind.js must hide sub-1e-4 winter twig slivers cleanly');
+  assert.ok(!viewWGSL.includes('v.season.w< -1e-4'), 'vineyard-continuum.js must test v.season.w<0.0 to avoid winter dead-zone leaf pop-in');
   assert.ok(VINEYARD_BAY_LENGTH_M > 3.0 && VINEYARD_ROW_SPACING_M > 2.0);
 });

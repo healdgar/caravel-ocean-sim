@@ -40,7 +40,7 @@ import {withNeuralPbrLand,withNeuralPbrCity} from './wgsl/neural-pbr.js';
 import {createLandShadows} from './shadows.js';
 import {createBoulderContinuum,requestBoulderContinuumAtlas} from './boulder-continuum.js';
 import {BOULDER_CONTINUUM_MATERIAL_SPEC} from './wgsl/boulder-continuum.js';
-import {createVineyardContinuum,requestVineyardContinuumAtlas,requestVineyardWindPrograms,buildVineyardInstancesFromBoard,VINEYARD_BARE_TYPE_IDS} from './vineyard-continuum.js';
+import {createVineyardContinuum,requestVineyardContinuumAtlas,requestVineyardSurfaces,requestVineyardWindPrograms,buildVineyardInstancesFromBoard,VINEYARD_BARE_TYPE_IDS} from './vineyard-continuum.js';
 import {VINEYARD_CONTINUUM_MATERIAL_SPEC} from './wgsl/vineyard-continuum.js';
 
 import {
@@ -1869,11 +1869,11 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   boulderContinuum=boulderRes;
   let inlandWater=inlandWaterRes;
   // Physical 3D cultivated botanicals (vineyards, apple/fig orchards, olive groves) load asynchronously alongside meadow grass.
-  Promise.all([requestVineyardContinuumAtlas(device),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}),vineyardViewPromise,vineyardWindPromise])
-    .then(([atlas,programs,view,windPrograms])=>{
+  Promise.all([requestVineyardContinuumAtlas(device),requestVineyardSurfaces({device,shader}),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}),vineyardViewPromise,vineyardWindPromise])
+    .then(([atlas,surfaces,programs,view,windPrograms])=>{
       if(terrainDisposed)return null;
       const made=createVineyardContinuum({
-        device,atlas,programs,view,windPrograms,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,samples,
+        device,atlas,programs,view,windPrograms,surfaces,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,samples,
       });
       made.setWorldOffset(worldOffset.x,worldOffset.z);
       made.setCalendar(meadowDateMs,meadowClimate?.latitude??activeRegion?.latitude??39,meadowClimate);
@@ -1884,8 +1884,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         const typeIds=Array.from({length:atlas.types.length},(_,i)=>i);
         const baked=await bakeContinuumCardAtlas({
           device,shader,renderer:cardRenderer,atlas,material:view.material,
-          typeIds,bakeGroup0Entries:[],
-          cellSize:isMobile?64:128,gridSize:6,tintMode:CONTINUUM_CARD_TINT_FOREST,neutralSpareX:0x00808080,salt:view.material.salt??11,
+          typeIds,bakeGroup0Entries:surfaces.cardBakeEntries(),
+          cellSize:isMobile?64:128,gridSize:6,tintMode:CONTINUUM_CARD_TINT_FOREST,neutralSpareX:0x00808080,salt:view.material.salt??12,
           bareTypes:VINEYARD_BARE_TYPE_IDS,
           batchSize:4,isCancelled:()=>terrainDisposed,label:'vineyard cards',
         });

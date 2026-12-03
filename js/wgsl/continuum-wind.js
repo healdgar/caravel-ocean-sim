@@ -299,7 +299,7 @@ fn continuumWindPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Conti
     if(!continuumLeafSeason(record,continuumLeafLot(record,word)).on){
       // Where the cut has dropped the twigs it hung on, it stands for them, as thin a cover as they keep.
       let twigs=continuumCrownTwigs(record);
-      if(twigs<=0.0){out.hidden=true;return out;}
+      if(twigs<=1e-4){out.hidden=true;return out;}
       out.thinned=twigs;
     }
   }

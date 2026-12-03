@@ -11,7 +11,7 @@ import { CITY_BLOCK_FLOATS, CITY_GROUND } from './old-world-city.js';
 import { CROFT_SUBPLOT, croftSubplotAt, croftVineCloseFilter, croftOrchardGridPoints } from './croft-layout.js';
 import {
   CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER, CONTINUUM_HEADER_WORDS, CONTINUUM_KIND, CONTINUUM_NEVER, CONTINUUM_TYPE,
-  continuumFloatWord, continuumRoom, loadContinuumAtlas, packContinuumBody,
+  continuumFloatWord, continuumRoom, loadContinuumAtlas, packContinuumBody, packContinuumUV,
 } from './continuum-format.js';
 import { createContinuumScene, requestContinuumAtlas } from './continuum-scene.js';
 import { CONTINUUM_GROUNDED } from './continuum-ground.js';
@@ -97,19 +97,31 @@ export const VINEYARD_WIND_UNIFORM_BYTES = 32 + VINEYARD_WIND_MAX_TYPES * VINEYA
 export const vineyardWindSkeletons = (types) => types * VINEYARD_WIND_LANES;
 export const vineyardWindStateBytes = (types) => (2 + vineyardWindSkeletons(types) * CONTINUUM_WIND_BONES * 2) * 16;
 
-// Type material block (CONTINUUM_TYPE.material): variant tag (f32) and packed splat look (leafMat | ao | tone | species<<24).
+// Type material block (CONTINUUM_TYPE.material, 6 words):
+//   +0 variant tag (f32), +1 packed splat look (leafMat | ao<<8 | tone<<16 | species<<24),
+//   +2..+3 uvLow (vec2f), +4..+5 uvScale (vec2f) matching js/forest-continuum.js.
 export const VINEYARD_CONTINUUM_MATERIAL = Object.freeze({
   variant: CONTINUUM_TYPE.material,
   splat: CONTINUUM_TYPE.material + 1,
+  uvLow: CONTINUUM_TYPE.material + 2,
+  uvScale: CONTINUUM_TYPE.material + 4,
 });
+
+// Texture array dimensions matching scripts/pack-vineyard-textures.py.
+export const VINEYARD_BARK_LAYERS = 10; // 0..5 barks (vine, stake, cane, apple, olive, fig), 6..9 fruits (grape, apple, olive, fig)
+export const VINEYARD_LEAF_LAYERS = 4;  // 0..3 anatomical leaf cutouts (vine, apple, olive, fig)
 
 // Land resources read by the vineyard fragment shader (exact slice of terrain.js nearResources statically used).
 export const VINEYARD_CONTINUUM_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 19, 20, 21, 24]);
 
-// Quoted verbatim so build.mjs discovers, versions, and publishes both files automatically.
+// Quoted verbatim so build.mjs discovers, versions, and publishes all files automatically.
 export const VINEYARD_CONTINUUM_ASSETS = Object.freeze({
   'manifest.json': 'assets/vineyard-continuum/manifest.json',
   'atlas.bin.gz': 'assets/vineyard-continuum/atlas.bin.gz',
+  'bark-albedo.webp': 'assets/vineyard-continuum/bark-albedo.webp',
+  'bark-detail.webp': 'assets/vineyard-continuum/bark-detail.webp',
+  'leaf-albedo.png': 'assets/vineyard-continuum/leaf-albedo.png',
+  'leaf-detail.png': 'assets/vineyard-continuum/leaf-detail.png',
 });
 
 // Cultivated species leaf + fruit calendars calibrated to the Harvard Forest (42.5°N) reference in js/forest-phenology.js
@@ -200,14 +212,32 @@ export function packVineyardSplatWord(speciesName) {
   return (leafMat | (180 << 8) | (145 << 16) | (spId << 24)) >>> 0;
 }
 
-// Packs one baked cultivated botanical prototype into the canonical WIND Continuum body layout (with wind + farWind streams).
-export function packVineyardContinuumBody({ triangles, variant, speciesName, vertex, farWord, wind, farWind }, baked) {
+// Packs one baked cultivated botanical prototype into the canonical WIND + UV Continuum body layout.
+export function packVineyardContinuumBody({
+  triangles, variant, speciesName, vertex, farWord, uv = () => [0, 0], uvRange = [0, 0, 1, 1], wind, farWind,
+}, baked) {
+  const [lowU, lowV, rawSpanU, rawSpanV] = uvRange;
+  const spanU = Math.max(rawSpanU, 1e-3);
+  const spanV = Math.max(rawSpanV, 1e-3);
   return packContinuumBody({
     triangles,
-    material: [continuumFloatWord((variant + 0.5) / VINEYARD_TYPES.length), packVineyardSplatWord(speciesName)],
+    material: [
+      continuumFloatWord((variant + 0.5) / VINEYARD_TYPES.length),
+      packVineyardSplatWord(speciesName),
+      continuumFloatWord(lowU),
+      continuumFloatWord(lowV),
+      continuumFloatWord(spanU),
+      continuumFloatWord(spanV),
+    ],
     vertex,
     farWord,
-    streams: { wind: (v) => [wind(v)] },
+    streams: {
+      uv: (v) => {
+        const [u, w] = uv(v);
+        return [packContinuumUV([Math.max(0, Math.min(1, (u - lowU) / spanU)), Math.max(0, Math.min(1, (w - lowV) / spanV))])];
+      },
+      wind: (v) => [wind(v)],
+    },
     farStreams: { wind: (i) => [farWind(i)] },
   }, baked);
 }
@@ -219,6 +249,9 @@ export function validateVineyardContinuumManifest(manifest) {
   const { types, atlas, layout } = manifest;
   if (!Array.isArray(types) || types.length !== VINEYARD_TYPES.length) {
     throw Error(`The vineyard continuum holds ${types?.length ?? 0} types, expected ${VINEYARD_TYPES.length}`);
+  }
+  if (!((layout?.streams ?? 0) & 2)) {
+    throw Error('The vineyard continuum atlas is missing the UV side stream: rebake it');
   }
   if (!((layout?.streams ?? 0) & 8)) {
     throw Error('The vineyard continuum atlas is missing the WIND side stream: rebake it');
@@ -802,6 +835,189 @@ export function buildVineyardInstancesFromBoard({
   return instances;
 }
 
+// GPU coverage-weighted linear mipmap generator for cultivated botanical texture arrays (matching FOREST_SURFACE_MIPS_WGSL
+// in js/forest-scenery.js): converts sRGB albedo to linear premultiplied RGB*alpha and packs signed normals + roughness
+// weighted by alpha coverage so subpixel leaf cutouts stay lush with zero dark edge halos across every mip level.
+const VINEYARD_SURFACE_MIPS_WGSL = /* wgsl */`
+@group(0) @binding(0) var vineMipAlbedo:texture_2d_array<f32>;
+@group(0) @binding(1) var vineMipDetail:texture_2d_array<f32>;
+@group(0) @binding(2) var vineMipColourOut:texture_storage_2d_array<rgba16float,write>;
+@group(0) @binding(3) var vineMipDetailOut:texture_storage_2d_array<rgba16float,write>;
+fn vineMipLinear(c:vec3f)->vec3f {
+  return select(pow((c+vec3f(0.055))/1.055,vec3f(2.4)),c/12.92,c<=vec3f(0.04045));
+}
+@compute @workgroup_size(8,8,1) fn vineSurfaceInit(@builtin(global_invocation_id) id:vec3u) {
+  let size=textureDimensions(vineMipColourOut);
+  if(any(id.xy>=size)||id.z>=textureNumLayers(vineMipColourOut)){return;}
+  let p=vec2i(id.xy);let layer=i32(id.z);
+  let c=textureLoad(vineMipAlbedo,p,layer,0);
+  let d=textureLoad(vineMipDetail,p,layer,0);
+  let n=normalize(d.xyz*2.0-1.0);
+  textureStore(vineMipColourOut,p,layer,vec4f(vineMipLinear(c.rgb)*c.a,c.a));
+  textureStore(vineMipDetailOut,p,layer,vec4f((n*c.a*127.0+vec3f(128.0))/255.0,d.a*c.a));
+}
+@compute @workgroup_size(8,8,1) fn vineSurfaceMips(@builtin(global_invocation_id) id:vec3u) {
+  let size=textureDimensions(vineMipColourOut);
+  if(any(id.xy>=size)||id.z>=textureNumLayers(vineMipColourOut)){return;}
+  let edge=vec2i(textureDimensions(vineMipAlbedo))-1;
+  let p=vec2i(id.xy)*2;let layer=i32(id.z);
+  var col=vec4f(0.0);var det=vec4f(0.0);
+  for(var y=0;y<2;y++){for(var x=0;x<2;x++){
+    let q=min(p+vec2i(x,y),edge);
+    col+=textureLoad(vineMipAlbedo,q,layer,0);
+    det+=textureLoad(vineMipDetail,q,layer,0);
+  }}
+  textureStore(vineMipColourOut,vec2i(id.xy),layer,col*0.25);
+  textureStore(vineMipDetailOut,vec2i(id.xy),layer,det*0.25);
+}
+`;
+
+// Decodes and uploads the 4 MaterialCraft cultivated botanical texture-array strips (6 barks + 4 fruits + 4 anatomical
+// whole-leaf cutouts) with GPU coverage-weighted linear mipmaps, cached once per GPUDevice.
+export function requestVineyardSurfaces({ device, shader, fetchAsset = fetch }) {
+  return requestOnce(device, 'vineyard surfaces', async () => {
+    const keys = ['bark-albedo.webp', 'bark-detail.webp', 'leaf-albedo.png', 'leaf-detail.png'];
+    const bitmaps = [];
+    const temporary = [];
+    const owned = [];
+    let submitted = false;
+    try {
+      const [pipelines, blobs] = await Promise.all([
+        shader(VINEYARD_SURFACE_MIPS_WGSL, 'vineyard botanical surface mipmaps').then((module) => Promise.all([
+          device.createComputePipelineAsync({ label: 'vineyard surface init', layout: 'auto', compute: { module, entryPoint: 'vineSurfaceInit' } }),
+          device.createComputePipelineAsync({ label: 'vineyard surface mips', layout: 'auto', compute: { module, entryPoint: 'vineSurfaceMips' } }),
+        ])),
+        Promise.all(keys.map(async (k) => {
+          const url = VINEYARD_CONTINUUM_ASSETS[k];
+          const res = await fetchAsset(url);
+          if (!res.ok) throw Error(`Failed to fetch vineyard surface ${url}: ${res.status}`);
+          return res.blob();
+        })),
+      ]);
+      const decoded = await Promise.all(blobs.map(async (blob) => {
+        const img = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        bitmaps.push(img);
+        return img;
+      }));
+      const [barkAlbBmp, barkDetBmp, leafAlbBmp, leafDetBmp] = decoded;
+      const [initPipe, mipPipe] = pipelines;
+      const T = GPUTextureUsage;
+      const encoder = device.createCommandEncoder({ label: 'vineyard botanical surface mips' });
+      const pass = encoder.beginComputePass();
+      const mipView = (tex, level) => tex.createView({ dimension: '2d-array', baseMipLevel: level, mipLevelCount: 1 });
+
+      const buildPair = (label, albBmp, detBmp, expectedLayers) => {
+        const size = albBmp.width;
+        if (size < 16 || (size & (size - 1)) !== 0 || albBmp.height !== size * expectedLayers
+            || detBmp.width !== size || detBmp.height !== albBmp.height) {
+          throw Error(`Invalid vineyard surface strip ${label}: ${albBmp.width}x${albBmp.height} (expected ${expectedLayers} square layers)`);
+        }
+        const levels = 1 + Math.floor(Math.log2(size));
+        const rawAlb = device.createTexture({ label: `${label} raw albedo`, size: [size, size, expectedLayers], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+        const rawDet = device.createTexture({ label: `${label} raw detail`, size: [size, size, expectedLayers], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+        temporary.push(rawAlb, rawDet);
+        for (let layer = 0; layer < expectedLayers; layer++) {
+          device.queue.copyExternalImageToTexture({ source: albBmp, origin: [0, layer * size] }, { texture: rawAlb, origin: [0, 0, layer] }, [size, size]);
+          device.queue.copyExternalImageToTexture({ source: detBmp, origin: [0, layer * size] }, { texture: rawDet, origin: [0, 0, layer] }, [size, size]);
+        }
+        const outAlb = device.createTexture({ label: `${label} albedo`, size: [size, size, expectedLayers], format: 'rgba16float', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
+        const outDet = device.createTexture({ label: `${label} detail`, size: [size, size, expectedLayers], format: 'rgba16float', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
+        owned.push(outAlb, outDet);
+        for (let level = 0; level < levels; level++) {
+          const pipe = level ? mipPipe : initPipe;
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: level ? mipView(outAlb, level - 1) : mipView(rawAlb, 0) },
+              { binding: 1, resource: level ? mipView(outDet, level - 1) : mipView(rawDet, 0) },
+              { binding: 2, resource: mipView(outAlb, level) },
+              { binding: 3, resource: mipView(outDet, level) },
+            ],
+          }));
+          const w = Math.max(1, size >> level);
+          pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(w / 8), expectedLayers);
+        }
+        return {
+          albedoView: outAlb.createView({ dimension: '2d-array' }),
+          detailView: outDet.createView({ dimension: '2d-array' }),
+        };
+      };
+
+      const bark = buildPair('vineyard bark/fruit', barkAlbBmp, barkDetBmp, VINEYARD_BARK_LAYERS);
+      const leaf = buildPair('vineyard leaf cutouts', leafAlbBmp, leafDetBmp, VINEYARD_LEAF_LAYERS);
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+      submitted = true;
+      const cleanup = () => { for (const t of temporary) t.destroy(); };
+      device.queue.onSubmittedWorkDone().then(cleanup, cleanup);
+
+      const repeatSampler = device.createSampler({
+        label: 'vineyard bark repeat sampler',
+        addressModeU: 'repeat',
+        addressModeV: 'repeat',
+        magFilter: 'linear',
+        minFilter: 'linear',
+        mipmapFilter: 'linear',
+        maxAnisotropy: 4,
+      });
+      const clampSampler = device.createSampler({
+        label: 'vineyard leaf cutout sampler',
+        addressModeU: 'clamp-to-edge',
+        addressModeV: 'clamp-to-edge',
+        magFilter: 'linear',
+        minFilter: 'linear',
+        mipmapFilter: 'linear',
+        maxAnisotropy: 4,
+      });
+
+      return {
+        barkAlbedoView: bark.albedoView,
+        barkDetailView: bark.detailView,
+        leafAlbedoView: leaf.albedoView,
+        leafDetailView: leaf.detailView,
+        repeatSampler,
+        clampSampler,
+        viewEntries(seasonBuffer) {
+          return [
+            { binding: 0, resource: { buffer: seasonBuffer } },
+            { binding: 1, resource: bark.albedoView },
+            { binding: 2, resource: bark.detailView },
+            { binding: 3, resource: leaf.albedoView },
+            { binding: 4, resource: leaf.detailView },
+            { binding: 5, resource: repeatSampler },
+            { binding: 6, resource: clampSampler },
+          ];
+        },
+        shadowEntries(seasonBuffer) {
+          return [
+            { binding: 0, resource: { buffer: seasonBuffer } },
+            { binding: 1, resource: leaf.albedoView },
+            { binding: 2, resource: clampSampler },
+          ];
+        },
+        cardBakeEntries() {
+          return [
+            { binding: 0, resource: bark.albedoView },
+            { binding: 1, resource: bark.detailView },
+            { binding: 2, resource: leaf.albedoView },
+            { binding: 3, resource: leaf.detailView },
+            { binding: 4, resource: repeatSampler },
+            { binding: 5, resource: clampSampler },
+          ];
+        },
+        destroy() { for (const t of owned) t.destroy(); },
+      };
+    } catch (error) {
+      for (const t of owned) t.destroy();
+      if (!submitted) for (const t of temporary) t.destroy();
+      throw error;
+    } finally {
+      for (const img of bitmaps) img.close();
+    }
+  });
+}
+
 // Compiled GPU wind compute pipelines (cached once per device) for vineyardWindHead, vineyardWindLanes, vineyardPoseSync.
 export function requestVineyardWindPrograms({ device, shader }) {
   return requestOnce(device, 'vineyard wind compute', async () => {
@@ -837,6 +1053,7 @@ export function createVineyardContinuum({
   programs,
   view,
   windPrograms,
+  surfaces,
   frame,
   shadowUniform,
   resources,
@@ -941,12 +1158,16 @@ export function createVineyardContinuum({
   });
   device.queue.writeBuffer(seasonBuffer, 0, seasonData);
 
-  const shadowOwn = [{ binding: 0, resource: { buffer: seasonBuffer } }];
+  const shadowOwn = surfaces
+    ? surfaces.shadowEntries(seasonBuffer)
+    : [{ binding: 0, resource: { buffer: seasonBuffer } }];
 
   const group1 = device.createBindGroup({
-    label: 'vineyard season group',
+    label: 'vineyard botanical surfaces group',
     layout: view.pipeline.getBindGroupLayout(1),
-    entries: [{ binding: 0, resource: { buffer: seasonBuffer } }],
+    entries: surfaces
+      ? surfaces.viewEntries(seasonBuffer)
+      : [{ binding: 0, resource: { buffer: seasonBuffer } }],
   });
   let group0 = null;
   const rebind = (next) => {
