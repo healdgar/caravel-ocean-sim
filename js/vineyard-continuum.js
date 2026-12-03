@@ -19,6 +19,19 @@ import { CONTINUUM_WIND_BONES, CONTINUUM_WIND_POSE, CONTINUUM_WIND_SKELETON } fr
 import { requestOnce } from './gpu-program-cache.js';
 import { meadowGrowthDay } from './meadow-crops.js';
 import { forestYearPhase, forestHemisphereDays } from './forest-phenology.js';
+import {
+  FOREST_FALL_HEIGHT_STEPS,
+  FOREST_FALL_BEARINGS,
+  FOREST_FALL_REST_MIN_DEG,
+  FOREST_WOUND_BEARINGS,
+  FOREST_FALL_SECONDS,
+  FOREST_LONG_FALLEN,
+  TREE_STRIKE_REACH_M,
+  forestStrikeKey,
+  forestStrikesToSave,
+  forestStrikesFromSave,
+} from './forest-trunks.js';
+import { createTaskYieldBudget } from './task-yield.js';
 import { climateDayTempC } from './weather-state.js';
 import { vineyardWindComputeWGSL } from './wgsl/vineyard-continuum.js';
 
@@ -29,6 +42,7 @@ export const VINEYARD_BAY_LENGTH_M = 3.60;
 export const VINEYARD_HEADLAND_M = 2.40;
 export const VINEYARD_OLIVE_SPACING_M = 10.2;
 export const VINEYARD_MAX_INSTANCES = 96000;
+export const VINEYARD_MOBILE_MAX_INSTANCES = 20000;
 
 export const VINEYARD_TYPES = Object.freeze([
   'vine-a', 'vine-b', 'vine-end',
@@ -107,9 +121,11 @@ export const VINEYARD_CONTINUUM_MATERIAL = Object.freeze({
   uvScale: CONTINUUM_TYPE.material + 4,
 });
 
-// Texture array dimensions matching scripts/pack-vineyard-textures.py.
+// Texture array dimensions matching scripts/pack-vineyard-textures.py (2D tile grids <= 2048 px on every axis).
 export const VINEYARD_BARK_LAYERS = 10; // 0..5 barks (vine, stake, cane, apple, olive, fig), 6..9 fruits (grape, apple, olive, fig)
+export const VINEYARD_BARK_GRID = Object.freeze([4, 3]); // 4x3 grid of 512x512 tiles = 2048x1536
 export const VINEYARD_LEAF_LAYERS = 4;  // 0..3 anatomical leaf cutouts (vine, apple, olive, fig)
+export const VINEYARD_LEAF_GRID = Object.freeze([2, 2]); // 2x2 grid of 256x256 tiles = 512x512
 
 // Land resources read by the vineyard fragment shader (exact slice of terrain.js nearResources statically used).
 export const VINEYARD_CONTINUUM_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 19, 20, 21, 24]);
@@ -122,6 +138,12 @@ export const VINEYARD_CONTINUUM_ASSETS = Object.freeze({
   'bark-detail.webp': 'assets/vineyard-continuum/bark-detail.webp',
   'leaf-albedo.png': 'assets/vineyard-continuum/leaf-albedo.png',
   'leaf-detail.png': 'assets/vineyard-continuum/leaf-detail.png',
+});
+// Compact mobile continuum pack (scripts/prepare-mobile-continuum.mjs): same 9 physical prototypes, UV/WIND streams,
+// and far-body morphs with sub-centimetre finest levels pruned to fit cleanly inside iOS Safari's Jetsam ceiling.
+export const VINEYARD_CONTINUUM_MOBILE_ASSETS = Object.freeze({
+  'manifest.json': 'assets/mobile-continuum/vineyard/manifest.json',
+  'atlas.bin.gz': 'assets/mobile-continuum/vineyard/atlas.bin.gz',
 });
 
 // Cultivated species leaf + fruit calendars calibrated to the Harvard Forest (42.5°N) reference in js/forest-phenology.js
@@ -274,12 +296,15 @@ export function validateVineyardContinuumManifest(manifest) {
   return manifest;
 }
 
-export function loadVineyardContinuum({ fetchAsset = fetch } = {}) {
-  return loadContinuumAtlas({ assets: VINEYARD_CONTINUUM_ASSETS, validate: validateVineyardContinuumManifest, label: 'vineyard', fetchAsset });
+export function loadVineyardContinuum({ fetchAsset = fetch, mobile = false } = {}) {
+  const assets = mobile ? VINEYARD_CONTINUUM_MOBILE_ASSETS : VINEYARD_CONTINUUM_ASSETS;
+  return loadContinuumAtlas({ assets, validate: validateVineyardContinuumManifest, label: mobile ? 'vineyard mobile' : 'vineyard', fetchAsset });
 }
 
-export function requestVineyardContinuumAtlas(device, fetchAsset = fetch) {
-  return requestContinuumAtlas(device, 'vineyard', () => loadVineyardContinuum({ fetchAsset }));
+export function requestVineyardContinuumAtlas(device, opts = {}) {
+  const fetchAsset = typeof opts === 'function' ? opts : (opts?.fetchAsset ?? fetch);
+  const mobile = Boolean(typeof opts === 'object' && opts?.mobile);
+  return requestContinuumAtlas(device, mobile ? 'vineyard mobile' : 'vineyard', () => loadVineyardContinuum({ fetchAsset, mobile }));
 }
 
 // Shared climate-warmth shift against the Harvard Forest reference (matching js/forest-phenology.js).
@@ -452,8 +477,14 @@ export function buildVineyardInstancesFromBoard({
   maxInstances = VINEYARD_MAX_INSTANCES,
   croftLayout = null,
   orchardPoints = null,
+  focus = null,
+  bounds = null,
 } = {}) {
-  if (!board?.figures || !board?.uses || tropical) return [];
+  if (!board?.figures || !board?.uses || tropical) {
+    const empty = [];
+    empty.clipped = false;
+    return empty;
+  }
   const ox = board.origin?.x ?? region?.x ?? 0;
   const oz = board.origin?.z ?? region?.z ?? 0;
   const bSize = board.size || 0;
@@ -566,9 +597,18 @@ export function buildVineyardInstancesFromBoard({
   };
 
   const instances = [];
+  let clipped = false;
   const headlandSq = VINEYARD_HEADLAND_M * VINEYARD_HEADLAND_M;
   const regHalf = region?.span ? region.span * 0.495 : Infinity;
   const regX = region?.x ?? 0, regZ = region?.z ?? 0;
+  const minBoundX = Number.isFinite(bounds?.minX) ? bounds.minX : (regX - regHalf);
+  const maxBoundX = Number.isFinite(bounds?.maxX) ? bounds.maxX : (regX + regHalf);
+  const minBoundZ = Number.isFinite(bounds?.minZ) ? bounds.minZ : (regZ - regHalf);
+  const maxBoundZ = Number.isFinite(bounds?.maxZ) ? bounds.maxZ : (regZ + regHalf);
+  const insideBounds = (x, z) => x >= minBoundX && x <= maxBoundX && z >= minBoundZ && z <= maxBoundZ;
+  const focusX = Number.isFinite(focus?.x) ? focus.x : (Number.isFinite(port?.x) ? port.x : regX);
+  const focusZ = Number.isFinite(focus?.z) ? focus.z : (Number.isFinite(port?.z) ? port.z : regZ);
+  const prioritizeByFocus = maxInstances < VINEYARD_MAX_INSTANCES || Boolean(focus && Number.isFinite(focus.x) && Number.isFinite(focus.z));
 
   const filterLocalExclusions = (minX, maxX, minZ, maxZ) => {
     const pad = 12;
@@ -629,26 +669,36 @@ export function buildVineyardInstancesFromBoard({
   const hasOrchardSource = Boolean(Array.isArray(orchardPoints) || typeof orchardGridFn === 'function');
 
   // 1. Place village croft orchards (apple, fig, olive) & Mediterranean olive groves FIRST so large hillside vineyards
-  //    can never starve domestic orchards out of the instance cap on giant maps like Lisbon.
-  const treePoints = Array.isArray(orchardPoints)
+  //    can never starve domestic orchards out of the instance cap on giant maps like Lisbon. When capped or focused,
+  //    sort trees nearest `focus` (camera/port) and reserve at least half the cap for nearby vineyards too.
+  const treePointsRaw = Array.isArray(orchardPoints)
     ? orchardPoints
     : typeof orchardGridFn === 'function'
       ? orchardGridFn(board, {
         isBlocked: (x, z) => blockedByBuilt(x, z),
         heightAt: groundAt,
         tropical,
-        region,
-        maxPoints: maxInstances,
+        region: bounds ? null : region,
+        maxPoints: Math.max(maxInstances, VINEYARD_MAX_INSTANCES),
       })
       : [];
 
+  let treePoints = treePointsRaw;
+  if (prioritizeByFocus && treePointsRaw.length > 1) {
+    treePoints = treePointsRaw
+      .map((pt, idx) => ({ pt, idx, d2: pt && Number.isFinite(pt.x) && Number.isFinite(pt.z) ? (pt.x - focusX) ** 2 + (pt.z - focusZ) ** 2 : Infinity }))
+      .sort((a, b) => a.d2 - b.d2)
+      .map((entry) => entry.pt);
+  }
+  const treeBudget = maxInstances < VINEYARD_MAX_INSTANCES ? Math.max(256, Math.floor(maxInstances * 0.55)) : maxInstances;
+
   for (let i = 0; i < treePoints.length; i++) {
-    if (instances.length >= maxInstances) break;
     const pt = treePoints[i];
     if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) continue;
     const candidates = VINEYARD_SPECIES_TYPES[pt.species];
     if (!candidates || !candidates.length || pt.species === 'grapevine' || pt.species === 'vine') continue;
-    if (Math.abs(pt.x - regX) > regHalf || Math.abs(pt.z - regZ) > regHalf) continue;
+    if (!insideBounds(pt.x, pt.z)) continue;
+    if (instances.length >= treeBudget) { clipped = true; break; }
     if (blockedByBuilt(pt.x, pt.z)) continue;
     const gy = groundAt(pt.x, pt.z);
     if (!Number.isFinite(gy) || gy < 0.85) continue;
@@ -678,8 +728,9 @@ export function buildVineyardInstancesFromBoard({
   }
 
   // 2. Trellised vineyard rows on OLD_WORLD_LAND.VINES furlongs + domestic VINE_CLOSE garden subplots via croft-layout.js.
+  //    When capped or focused, sort furlongs nearest `focus` (camera/port) so nearby hillsides always populate first.
+  const furlongIds = [];
   for (let id = 0; id < board.uses.length; id++) {
-    if (instances.length >= maxInstances) break;
     const use = board.uses[id];
     const fig = board.figures[id];
     if (!use || use.wild || !fig || fig.length < 6) continue;
@@ -687,6 +738,27 @@ export function buildVineyardInstancesFromBoard({
     const isGardenVineClose = Boolean((vineCloseFilterFn || (subplotAtFn && vineCloseKind !== null)) && use.kind === OLD_WORLD_LAND.GARDEN);
     const isFallbackOlive = !hasOrchardSource && use.kind === OLD_WORLD_LAND.OLIVES;
     if (!isVines && !isGardenVineClose && !isFallbackOlive) continue;
+    if (prioritizeByFocus) {
+      let sx = 0, sz = 0;
+      const m = fig.length >> 1;
+      for (let k = 0; k < m; k++) { sx += fig[2 * k]; sz += fig[2 * k + 1]; }
+      const dx = sx / m - focusX, dz = sz / m - focusZ;
+      furlongIds.push({ id, d2: dx * dx + dz * dz });
+    } else {
+      furlongIds.push({ id, d2: 0 });
+    }
+  }
+  if (prioritizeByFocus && furlongIds.length > 1) {
+    furlongIds.sort((a, b) => a.d2 - b.d2);
+  }
+  for (let fi = 0; fi < furlongIds.length; fi++) {
+    if (instances.length >= maxInstances) { clipped = true; break; }
+    const id = furlongIds[fi].id;
+    const use = board.uses[id];
+    const fig = board.figures[id];
+    const isVines = use.kind === OLD_WORLD_LAND.VINES;
+    const isGardenVineClose = Boolean((vineCloseFilterFn || (subplotAtFn && vineCloseKind !== null)) && use.kind === OLD_WORLD_LAND.GARDEN);
+    const isFallbackOlive = !hasOrchardSource && use.kind === OLD_WORLD_LAND.OLIVES;
 
     // Match the exact quantized heading written into meadowGround (js/meadow-crops.js) so 3D rows align
     // to the centimetre with the bare sandy soil bands between grassy vineyard alleys.
@@ -749,7 +821,7 @@ export function buildVineyardInstancesFromBoard({
             const vJit = v + (h1 - 0.5) * 2.2;
             const cx = alongX * uJit + acrossX * vJit;
             const cz = alongZ * uJit + acrossZ * vJit;
-            if (Math.abs(cx - regX) > regHalf || Math.abs(cz - regZ) > regHalf) continue;
+            if (!insideBounds(cx, cz)) continue;
             if (!vineyardInsidePolygon2D(fig, cx, cz)) continue;
             if (vineyardMinEdgeDistSq2D(fig, cx, cz) < oliveHeadlandSq * 0.6) continue;
             if (clearedWoodAt(fig, cx, cz) || blockedByBuilt(cx, cz, localSegs, localSquares, localOBBs)) continue;
@@ -803,11 +875,11 @@ export function buildVineyardInstancesFromBoard({
         const bayStep = segLen / bayCount;
 
         for (let bi = 0; bi < bayCount; bi++) {
-          if (instances.length >= maxInstances) break;
+          if (instances.length >= maxInstances) { clipped = true; break; }
           const uMid = u0 + (bi + 0.5) * bayStep;
           const cx = alongX * uMid + acrossX * v;
           const cz = alongZ * uMid + acrossZ * v;
-          if (Math.abs(cx - regX) > regHalf || Math.abs(cz - regZ) > regHalf) continue;
+          if (!insideBounds(cx, cz)) continue;
           if (!vineyardInsidePolygon2D(fig, cx, cz)) continue;
           if (vineyardMinEdgeDistSq2D(fig, cx, cz) < headlandSq * 0.55) continue;
           if (clearedWoodAt(fig, cx, cz) || blockedByBuilt(cx, cz, localSegs, localSquares, localOBBs)) continue;
@@ -832,30 +904,129 @@ export function buildVineyardInstancesFromBoard({
     }
   }
 
+  instances.clipped = clipped;
   return instances;
 }
 
-// GPU coverage-weighted linear mipmap generator for cultivated botanical texture arrays (matching FOREST_SURFACE_MIPS_WGSL
-// in js/forest-scenery.js): converts sRGB albedo to linear premultiplied RGB*alpha and packs signed normals + roughness
-// weighted by alpha coverage so subpixel leaf cutouts stay lush with zero dark edge halos across every mip level.
-const VINEYARD_SURFACE_MIPS_WGSL = /* wgsl */`
-@group(0) @binding(0) var vineMipAlbedo:texture_2d_array<f32>;
-@group(0) @binding(1) var vineMipDetail:texture_2d_array<f32>;
-@group(0) @binding(2) var vineMipColourOut:texture_storage_2d_array<rgba16float,write>;
-@group(0) @binding(3) var vineMipDetailOut:texture_storage_2d_array<rgba16float,write>;
+// Populates cultivated botanicals across the active coastal region plus any streamed neighbor sections carrying boards,
+// expanding placement bounds across all loaded sections and prioritizing instances nearest `focus` under mobile caps.
+export function buildVineyardInstancesFromSections({
+  sections = [],
+  groundAt = () => 0,
+  tropical = false,
+  maxInstances = VINEYARD_MAX_INSTANCES,
+  focus = null,
+  bounds = null,
+  croftLayout = null,
+} = {}) {
+  const valid = (sections ?? []).filter((s) => s?.board?.figures && s?.board?.uses);
+  if (!valid.length || tropical) {
+    const empty = [];
+    empty.clipped = false;
+    return empty;
+  }
+  if (valid.length === 1) {
+    const s = valid[0];
+    return buildVineyardInstancesFromBoard({
+      board: s.board,
+      region: s.region ?? null,
+      city: s.city ?? null,
+      port: s.port ?? null,
+      groundAt,
+      tropical,
+      maxInstances,
+      focus,
+      bounds,
+      croftLayout,
+    });
+  }
+  const fx = Number.isFinite(focus?.x) ? focus.x : (valid[0].port?.x ?? valid[0].region?.x ?? 0);
+  const fz = Number.isFinite(focus?.z) ? focus.z : (valid[0].port?.z ?? valid[0].region?.z ?? 0);
+  const ordered = [...valid].sort((a, b) => {
+    const ax = (a.region?.x ?? a.board.origin?.x ?? 0) - fx;
+    const az = (a.region?.z ?? a.board.origin?.z ?? 0) - fz;
+    const bx = (b.region?.x ?? b.board.origin?.x ?? 0) - fx;
+    const bz = (b.region?.z ?? b.board.origin?.z ?? 0) - fz;
+    return (ax * ax + az * az) - (bx * bx + bz * bz);
+  });
+  const out = [];
+  const seen = new Set();
+  let clipped = false;
+  for (const s of ordered) {
+    const rem = maxInstances - out.length;
+    if (rem <= 0) { clipped = true; break; }
+    const part = buildVineyardInstancesFromBoard({
+      board: s.board,
+      region: s.region ?? null,
+      city: s.city ?? null,
+      port: s.port ?? null,
+      groundAt,
+      tropical,
+      maxInstances: rem,
+      focus: { x: fx, z: fz },
+      bounds: bounds ?? null,
+      croftLayout,
+    });
+    if (part.clipped) clipped = true;
+    for (const inst of part) {
+      const k = forestStrikeKey(inst.position[0], inst.position[2]);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(inst);
+      if (out.length >= maxInstances) { clipped = true; break; }
+    }
+  }
+  out.clipped = clipped;
+  return out;
+}
+
+// GPU 2D-grid slicer + coverage-weighted linear mipmap generator for cultivated botanical texture arrays
+// (matching FOREST_SURFACE_MIPS_WGSL in js/forest-scenery.js): slices <=2048 px 2D tile grids with a single
+// zero-origin copyExternalImageToTexture upload (WebKit/iOS-safe), converts sRGB albedo to linear premultiplied
+// RGB*alpha (rgba16float) and packs coverage-weighted normals + roughness into rgba8unorm (halving detail VRAM
+// with zero precision loss), with native 2x2 GPU downsampling on mobile to keep peak/steady VRAM minimal.
+const VINEYARD_SURFACE_INIT_WGSL = /* wgsl */`
+@group(0) @binding(0) var vineInitAlbedo:texture_2d<f32>;
+@group(0) @binding(1) var vineInitDetail:texture_2d<f32>;
+@group(0) @binding(2) var vineInitColourOut:texture_storage_2d_array<rgba16float,write>;
+@group(0) @binding(3) var vineInitDetailOut:texture_storage_2d_array<rgba8unorm,write>;
+@group(0) @binding(4) var<uniform> vineInitParams:vec4u;
 fn vineMipLinear(c:vec3f)->vec3f {
   return select(pow((c+vec3f(0.055))/1.055,vec3f(2.4)),c/12.92,c<=vec3f(0.04045));
 }
 @compute @workgroup_size(8,8,1) fn vineSurfaceInit(@builtin(global_invocation_id) id:vec3u) {
-  let size=textureDimensions(vineMipColourOut);
-  if(any(id.xy>=size)||id.z>=textureNumLayers(vineMipColourOut)){return;}
-  let p=vec2i(id.xy);let layer=i32(id.z);
-  let c=textureLoad(vineMipAlbedo,p,layer,0);
-  let d=textureLoad(vineMipDetail,p,layer,0);
-  let n=normalize(d.xyz*2.0-1.0);
-  textureStore(vineMipColourOut,p,layer,vec4f(vineMipLinear(c.rgb)*c.a,c.a));
-  textureStore(vineMipDetailOut,p,layer,vec4f((n*c.a*127.0+vec3f(128.0))/255.0,d.a*c.a));
+  let size=textureDimensions(vineInitColourOut);
+  if(any(id.xy>=size)||id.z>=vineInitParams.w){return;}
+  let cols=max(vineInitParams.x,1u);
+  let tile=i32(vineInitParams.y);
+  let step=max(i32(vineInitParams.z),1);
+  let layer=i32(id.z);
+  let origin=vec2i((layer%i32(cols))*tile,(layer/i32(cols))*tile);
+  let base=origin+vec2i(id.xy)*step;
+  let hi=origin+vec2i(tile-1);
+  var colSum=vec4f(0.0);
+  var detSum=vec4f(0.0);
+  for(var dy=0;dy<step;dy++){
+    for(var dx=0;dx<step;dx++){
+      let q=min(base+vec2i(dx,dy),hi);
+      let c=textureLoad(vineInitAlbedo,q,0);
+      let d=textureLoad(vineInitDetail,q,0);
+      let n=normalize(d.xyz*2.0-1.0);
+      colSum+=vec4f(vineMipLinear(c.rgb)*c.a,c.a);
+      detSum+=vec4f((n*c.a*127.0+vec3f(128.0))/255.0,d.a*c.a);
+    }
+  }
+  let inv=1.0/f32(step*step);
+  textureStore(vineInitColourOut,vec2i(id.xy),layer,colSum*inv);
+  textureStore(vineInitDetailOut,vec2i(id.xy),layer,detSum*inv);
 }
+`;
+
+const VINEYARD_SURFACE_MIPS_WGSL = /* wgsl */`
+@group(0) @binding(0) var vineMipAlbedo:texture_2d_array<f32>;
+@group(0) @binding(1) var vineMipDetail:texture_2d_array<f32>;
+@group(0) @binding(2) var vineMipColourOut:texture_storage_2d_array<rgba16float,write>;
+@group(0) @binding(3) var vineMipDetailOut:texture_storage_2d_array<rgba8unorm,write>;
 @compute @workgroup_size(8,8,1) fn vineSurfaceMips(@builtin(global_invocation_id) id:vec3u) {
   let size=textureDimensions(vineMipColourOut);
   if(any(id.xy>=size)||id.z>=textureNumLayers(vineMipColourOut)){return;}
@@ -872,85 +1043,123 @@ fn vineMipLinear(c:vec3f)->vec3f {
 }
 `;
 
-// Decodes and uploads the 4 MaterialCraft cultivated botanical texture-array strips (6 barks + 4 fruits + 4 anatomical
-// whole-leaf cutouts) with GPU coverage-weighted linear mipmaps, cached once per GPUDevice.
-export function requestVineyardSurfaces({ device, shader, fetchAsset = fetch }) {
-  return requestOnce(device, 'vineyard surfaces', async () => {
-    const keys = ['bark-albedo.webp', 'bark-detail.webp', 'leaf-albedo.png', 'leaf-detail.png'];
-    const bitmaps = [];
-    const temporary = [];
+// Decodes and uploads the 4 MaterialCraft cultivated botanical 2D tile-grid atlases (6 barks + 4 fruits + 4 anatomical
+// whole-leaf cutouts) sequentially one pair at a time with GPU coverage-weighted linear mipmaps, cached once per GPUDevice.
+// On mobile (isMobile=true), downsamples 2x2 on the GPU (256x256x10 bark + 128x128x4 leaf) and frees each pair's staging
+// bitmaps and textures before decoding the next pair so peak memory stays well below iOS Safari's Jetsam ceiling.
+export function requestVineyardSurfaces({ device, shader, isMobile = false, fetchAsset = fetch }) {
+  return requestOnce(device, isMobile ? 'vineyard surfaces mobile' : 'vineyard surfaces', async () => {
     const owned = [];
-    let submitted = false;
+    const decodeBitmap = async (blob) => {
+      try {
+        return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+      } catch {
+        return await createImageBitmap(blob);
+      }
+    };
+    const fetchBlob = async (key) => {
+      const url = VINEYARD_CONTINUUM_ASSETS[key];
+      const res = await fetchAsset(url);
+      if (!res.ok) throw Error(`Failed to fetch vineyard surface ${url}: ${res.status}`);
+      return res.blob();
+    };
     try {
-      const [pipelines, blobs] = await Promise.all([
-        shader(VINEYARD_SURFACE_MIPS_WGSL, 'vineyard botanical surface mipmaps').then((module) => Promise.all([
-          device.createComputePipelineAsync({ label: 'vineyard surface init', layout: 'auto', compute: { module, entryPoint: 'vineSurfaceInit' } }),
-          device.createComputePipelineAsync({ label: 'vineyard surface mips', layout: 'auto', compute: { module, entryPoint: 'vineSurfaceMips' } }),
-        ])),
-        Promise.all(keys.map(async (k) => {
-          const url = VINEYARD_CONTINUUM_ASSETS[k];
-          const res = await fetchAsset(url);
-          if (!res.ok) throw Error(`Failed to fetch vineyard surface ${url}: ${res.status}`);
-          return res.blob();
-        })),
+      const [initPipe, mipPipe] = await Promise.all([
+        shader(VINEYARD_SURFACE_INIT_WGSL, 'vineyard botanical surface init').then((module) => (
+          device.createComputePipelineAsync({ label: 'vineyard surface init', layout: 'auto', compute: { module, entryPoint: 'vineSurfaceInit' } })
+        )),
+        shader(VINEYARD_SURFACE_MIPS_WGSL, 'vineyard botanical surface mipmaps').then((module) => (
+          device.createComputePipelineAsync({ label: 'vineyard surface mips', layout: 'auto', compute: { module, entryPoint: 'vineSurfaceMips' } })
+        )),
       ]);
-      const decoded = await Promise.all(blobs.map(async (blob) => {
-        const img = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-        bitmaps.push(img);
-        return img;
-      }));
-      const [barkAlbBmp, barkDetBmp, leafAlbBmp, leafDetBmp] = decoded;
-      const [initPipe, mipPipe] = pipelines;
       const T = GPUTextureUsage;
-      const encoder = device.createCommandEncoder({ label: 'vineyard botanical surface mips' });
-      const pass = encoder.beginComputePass();
+      const B = GPUBufferUsage;
       const mipView = (tex, level) => tex.createView({ dimension: '2d-array', baseMipLevel: level, mipLevelCount: 1 });
 
-      const buildPair = (label, albBmp, detBmp, expectedLayers) => {
-        const size = albBmp.width;
-        if (size < 16 || (size & (size - 1)) !== 0 || albBmp.height !== size * expectedLayers
-            || detBmp.width !== size || detBmp.height !== albBmp.height) {
-          throw Error(`Invalid vineyard surface strip ${label}: ${albBmp.width}x${albBmp.height} (expected ${expectedLayers} square layers)`);
-        }
-        const levels = 1 + Math.floor(Math.log2(size));
-        const rawAlb = device.createTexture({ label: `${label} raw albedo`, size: [size, size, expectedLayers], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
-        const rawDet = device.createTexture({ label: `${label} raw detail`, size: [size, size, expectedLayers], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
-        temporary.push(rawAlb, rawDet);
-        for (let layer = 0; layer < expectedLayers; layer++) {
-          device.queue.copyExternalImageToTexture({ source: albBmp, origin: [0, layer * size] }, { texture: rawAlb, origin: [0, 0, layer] }, [size, size]);
-          device.queue.copyExternalImageToTexture({ source: detBmp, origin: [0, layer * size] }, { texture: rawDet, origin: [0, 0, layer] }, [size, size]);
-        }
-        const outAlb = device.createTexture({ label: `${label} albedo`, size: [size, size, expectedLayers], format: 'rgba16float', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
-        const outDet = device.createTexture({ label: `${label} detail`, size: [size, size, expectedLayers], format: 'rgba16float', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
-        owned.push(outAlb, outDet);
-        for (let level = 0; level < levels; level++) {
-          const pipe = level ? mipPipe : initPipe;
-          pass.setPipeline(pipe);
+      const buildPair = async (label, albKey, detKey, expectedLayers, grid) => {
+        const [cols, rows] = grid;
+        const [albBlob, detBlob] = await Promise.all([fetchBlob(albKey), fetchBlob(detKey)]);
+        let albBmp = null, detBmp = null;
+        let rawAlb = null, rawDet = null, paramsBuf = null;
+        let submitted = false;
+        try {
+          [albBmp, detBmp] = await Promise.all([decodeBitmap(albBlob), decodeBitmap(detBlob)]);
+          const tileSize = Math.floor(albBmp.width / cols);
+          if (tileSize < 16 || (tileSize & (tileSize - 1)) !== 0
+              || albBmp.width !== cols * tileSize || albBmp.height !== rows * tileSize
+              || detBmp.width !== albBmp.width || detBmp.height !== albBmp.height) {
+            throw Error(`Invalid vineyard surface grid ${label}: ${albBmp.width}x${albBmp.height} (expected ${cols}x${rows} square tiles)`);
+          }
+          const step = isMobile && tileSize >= 256 ? 2 : 1;
+          const outSize = tileSize / step;
+          const levels = 1 + Math.floor(Math.log2(outSize));
+          rawAlb = device.createTexture({ label: `${label} raw albedo`, size: [albBmp.width, albBmp.height], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+          rawDet = device.createTexture({ label: `${label} raw detail`, size: [detBmp.width, detBmp.height], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+          device.queue.copyExternalImageToTexture({ source: albBmp }, { texture: rawAlb }, [albBmp.width, albBmp.height]);
+          device.queue.copyExternalImageToTexture({ source: detBmp }, { texture: rawDet }, [detBmp.width, detBmp.height]);
+          albBmp.close(); albBmp = null;
+          detBmp.close(); detBmp = null;
+
+          paramsBuf = device.createBuffer({ label: `${label} init params`, size: 16, usage: B.UNIFORM | B.COPY_DST });
+          device.queue.writeBuffer(paramsBuf, 0, new Uint32Array([cols, tileSize, step, expectedLayers]));
+
+          const outAlb = device.createTexture({ label: `${label} albedo`, size: [outSize, outSize, expectedLayers], format: 'rgba16float', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
+          const outDet = device.createTexture({ label: `${label} detail`, size: [outSize, outSize, expectedLayers], format: 'rgba8unorm', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
+          owned.push(outAlb, outDet);
+
+          const encoder = device.createCommandEncoder({ label: `${label} surface mips` });
+          const pass = encoder.beginComputePass();
+          pass.setPipeline(initPipe);
           pass.setBindGroup(0, device.createBindGroup({
-            layout: pipe.getBindGroupLayout(0),
+            layout: initPipe.getBindGroupLayout(0),
             entries: [
-              { binding: 0, resource: level ? mipView(outAlb, level - 1) : mipView(rawAlb, 0) },
-              { binding: 1, resource: level ? mipView(outDet, level - 1) : mipView(rawDet, 0) },
-              { binding: 2, resource: mipView(outAlb, level) },
-              { binding: 3, resource: mipView(outDet, level) },
+              { binding: 0, resource: rawAlb.createView() },
+              { binding: 1, resource: rawDet.createView() },
+              { binding: 2, resource: mipView(outAlb, 0) },
+              { binding: 3, resource: mipView(outDet, 0) },
+              { binding: 4, resource: { buffer: paramsBuf } },
             ],
           }));
-          const w = Math.max(1, size >> level);
-          pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(w / 8), expectedLayers);
+          pass.dispatchWorkgroups(Math.ceil(outSize / 8), Math.ceil(outSize / 8), expectedLayers);
+
+          pass.setPipeline(mipPipe);
+          for (let level = 1; level < levels; level++) {
+            pass.setBindGroup(0, device.createBindGroup({
+              layout: mipPipe.getBindGroupLayout(0),
+              entries: [
+                { binding: 0, resource: mipView(outAlb, level - 1) },
+                { binding: 1, resource: mipView(outDet, level - 1) },
+                { binding: 2, resource: mipView(outAlb, level) },
+                { binding: 3, resource: mipView(outDet, level) },
+              ],
+            }));
+            const w = Math.max(1, outSize >> level);
+            pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(w / 8), expectedLayers);
+          }
+          pass.end();
+          device.queue.submit([encoder.finish()]);
+          submitted = true;
+          const cleanup = () => { rawAlb?.destroy(); rawDet?.destroy(); paramsBuf?.destroy(); rawAlb = rawDet = paramsBuf = null; };
+          if (typeof device.queue.onSubmittedWorkDone === 'function') {
+            await device.queue.onSubmittedWorkDone();
+            cleanup();
+          } else {
+            cleanup();
+          }
+          return {
+            albedoView: outAlb.createView({ dimension: '2d-array' }),
+            detailView: outDet.createView({ dimension: '2d-array' }),
+          };
+        } finally {
+          albBmp?.close();
+          detBmp?.close();
+          if (!submitted) { rawAlb?.destroy(); rawDet?.destroy(); paramsBuf?.destroy(); }
         }
-        return {
-          albedoView: outAlb.createView({ dimension: '2d-array' }),
-          detailView: outDet.createView({ dimension: '2d-array' }),
-        };
       };
 
-      const bark = buildPair('vineyard bark/fruit', barkAlbBmp, barkDetBmp, VINEYARD_BARK_LAYERS);
-      const leaf = buildPair('vineyard leaf cutouts', leafAlbBmp, leafDetBmp, VINEYARD_LEAF_LAYERS);
-      pass.end();
-      device.queue.submit([encoder.finish()]);
-      submitted = true;
-      const cleanup = () => { for (const t of temporary) t.destroy(); };
-      device.queue.onSubmittedWorkDone().then(cleanup, cleanup);
+      // Upload one pair at a time (bark/fruit first, free temp RAM/VRAM, then leaf cutouts) to avoid mobile peak spikes.
+      const bark = await buildPair('vineyard bark/fruit', 'bark-albedo.webp', 'bark-detail.webp', VINEYARD_BARK_LAYERS, VINEYARD_BARK_GRID);
+      const leaf = await buildPair('vineyard leaf cutouts', 'leaf-albedo.png', 'leaf-detail.png', VINEYARD_LEAF_LAYERS, VINEYARD_LEAF_GRID);
 
       const repeatSampler = device.createSampler({
         label: 'vineyard bark repeat sampler',
@@ -959,7 +1168,7 @@ export function requestVineyardSurfaces({ device, shader, fetchAsset = fetch }) 
         magFilter: 'linear',
         minFilter: 'linear',
         mipmapFilter: 'linear',
-        maxAnisotropy: 4,
+        maxAnisotropy: 8,
       });
       const clampSampler = device.createSampler({
         label: 'vineyard leaf cutout sampler',
@@ -968,7 +1177,7 @@ export function requestVineyardSurfaces({ device, shader, fetchAsset = fetch }) 
         magFilter: 'linear',
         minFilter: 'linear',
         mipmapFilter: 'linear',
-        maxAnisotropy: 4,
+        maxAnisotropy: 8,
       });
 
       return {
@@ -1010,12 +1219,584 @@ export function requestVineyardSurfaces({ device, shader, fetchAsset = fetch }) 
       };
     } catch (error) {
       for (const t of owned) t.destroy();
-      if (!submitted) for (const t of temporary) t.destroy();
       throw error;
-    } finally {
-      for (const img of bitmaps) img.close();
     }
   });
+}
+
+// ----------------------------------------------------------------------------- PHYSICAL WOOD BALLISTICS & FELLING
+// Every cultivated botanical carries exact wood-only collision capsules derived directly from its rendered prototype
+// geometry (split-chestnut trellis stakes, diagonal end-braces, gnarled vine trunks, and 32-bone orchard tree trunks &
+// primary scaffold boughs — leaves and shoots thinner than a ball pass shot cleanly through, AGENTS.md rule 1).
+const VINE_TRUNK_CELL_M = 16;
+const VINE_TRUNK_BOX_LEAF = 4;
+const VINE_TRUNK_INST_FLOATS = 11; // x, y, z, scale, qx, qy, qz, qw, reach, minY, maxY
+const VINE_TRUNK_STEP_BATCH = 2048;
+const VINE_TRUNK_BREAK_J_PER_M2 = 8000000;
+const VINE_STRIKE_LIMB_SHARE = 0.25;
+const VINE_STRIKE_BLAST_DAMAGE = 1 / 3;
+const VINE_STRIKE_CHAR = 0.6;
+const VINE_STRIKE_MATCH_M = 0.04;
+
+const VINE_ORCHARD_RADII = Object.freeze({
+  apple: Object.freeze({ baseR: 0.16, topR: 0.08, boughR: 0.062, boughLen: 1.35, trunkRadius: 0.145 }),
+  olive: Object.freeze({ baseR: 0.22, topR: 0.11, boughR: 0.078, boughLen: 1.45, trunkRadius: 0.195 }),
+  fig: Object.freeze({ baseR: 0.18, topR: 0.09, boughR: 0.068, boughLen: 1.30, trunkRadius: 0.155 }),
+});
+
+function vineTrunkBoxOf(capsules, order, first, count) {
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let i = first; i < first + count; i++) {
+    const at = order[i] * 8;
+    for (let end = 0; end < 2; end++) {
+      const r = capsules[at + end * 4 + 3];
+      for (let k = 0; k < 3; k++) {
+        const v = capsules[at + end * 4 + k];
+        if (v - r < box[k]) box[k] = v - r;
+        if (v + r > box[k + 3]) box[k + 3] = v + r;
+      }
+    }
+  }
+  return box;
+}
+
+function compileVineyardTrunkShape(species, rawCapsules, rawOnTrunk, trunkRadius) {
+  const count = rawOnTrunk.length;
+  const source = Float32Array.from(rawCapsules);
+  const order = new Uint32Array(count);
+  for (let i = 0; i < count; i++) order[i] = i;
+  const nodes = [];
+  const build = (first, n) => {
+    const box = vineTrunkBoxOf(source, order, first, n);
+    const at = nodes.length;
+    nodes.push(...box, first, n);
+    if (n <= VINE_TRUNK_BOX_LEAF) return;
+    const sx = box[3] - box[0], sy = box[4] - box[1], sz = box[5] - box[2];
+    const axis = sx >= sy && sx >= sz ? 0 : sy >= sz ? 1 : 2;
+    const mid = (idx) => source[idx * 8 + axis] + source[idx * 8 + 4 + axis];
+    order.set(Array.from(order.subarray(first, first + n)).sort((a, b) => mid(a) - mid(b)), first);
+    build(first, n >> 1);
+    build(first + (n >> 1), n - (n >> 1));
+    nodes[at + 6] = nodes.length / 8;
+    nodes[at + 7] = 0;
+  };
+  if (count) build(0, count);
+  const capsules = new Float32Array(count * 8);
+  const onTrunk = new Uint8Array(count);
+  let reach = 0, top = -Infinity, bottom = Infinity, trunkTop = 0;
+  for (let i = 0; i < count; i++) {
+    const from = order[i];
+    capsules.set(source.subarray(from * 8, from * 8 + 8), i * 8);
+    onTrunk[i] = rawOnTrunk[from] ? 1 : 0;
+    for (let end = 0; end < 2; end++) {
+      const x = source[from * 8 + end * 4];
+      const y = source[from * 8 + end * 4 + 1];
+      const z = source[from * 8 + end * 4 + 2];
+      const r = source[from * 8 + end * 4 + 3];
+      reach = Math.max(reach, Math.hypot(x, y, z) + r);
+      top = Math.max(top, y + r);
+      bottom = Math.min(bottom, y - r);
+      if (onTrunk[i]) trunkTop = Math.max(trunkTop, y);
+    }
+  }
+  return {
+    species,
+    capsules,
+    onTrunk,
+    nodes: Float32Array.from(nodes),
+    count,
+    reach: Math.max(reach, 0.5),
+    top: Number.isFinite(top) ? top : 1.5,
+    bottom: Number.isFinite(bottom) ? bottom : -0.2,
+    trunkTop: trunkTop || 1.2,
+    trunkRadius,
+  };
+}
+
+// Builds exact per-prototype wood collision BVHs from the baked manifest (stakes + gnarled vine trunks for bays 0..2;
+// exact 32-bone trunk + primary scaffold bough chains for apple/olive/fig orchard trees 3..8).
+export function buildVineyardTrunkShapes(manifest = null) {
+  const manifestTypes = manifest?.types ?? [];
+  const shapes = [];
+  for (let id = 0; id < VINEYARD_TYPES.length; id++) {
+    const species = VINEYARD_TYPE_SPECIES[id] ?? 'grapevine';
+    const caps = [];
+    const onTrunk = [];
+    const pushCap = (ax, ay, az, ar, bx, by, bz, br, trunk) => {
+      caps.push(ax, ay, az, ar, bx, by, bz, br);
+      onTrunk.push(trunk ? 1 : 0);
+    };
+    if (species === 'grapevine') {
+      if (id === 2) {
+        // vine-end: braced end-post stake at x=+1.78, diagonal raking brace, 3 gnarled vine trunks, and cordon wood.
+        pushCap(1.78, -0.20, 0.0, 0.058, 1.78, 1.46, 0.0, 0.052, true);
+        pushCap(0.90, -0.10, 0.0, 0.046, 1.76, 1.12, 0.0, 0.042, true);
+        for (const vx of [-1.05, 0.0, 1.05]) pushCap(vx, 0.0, 0.0, 0.050, vx, 0.66, 0.0, 0.042, true);
+        pushCap(-1.50, 0.58, 0.0, 0.036, 1.50, 0.58, 0.0, 0.036, false);
+      } else {
+        // vine-a / vine-b: vertical split-chestnut trellis stake at x=-1.76, 3 gnarled vine trunks, and cordon wood.
+        pushCap(-1.76, -0.15, 0.0, 0.052, -1.76, 1.36, 0.0, 0.046, true);
+        for (const vx of [-1.15, 0.0, 1.15]) pushCap(vx, 0.0, 0.0, 0.052, vx, 0.66, 0.0, 0.044, true);
+        pushCap(-1.65, 0.58, 0.0, 0.036, 1.65, 0.58, 0.0, 0.036, false);
+      }
+      shapes.push(compileVineyardTrunkShape(species, caps, onTrunk, 0.068));
+      continue;
+    }
+
+    const spec = VINE_ORCHARD_RADII[species] ?? VINE_ORCHARD_RADII.apple;
+    const bones = manifestTypes[id]?.wind?.bones;
+    if (Array.isArray(bones) && bones.length === CONTINUUM_WIND_BONES * VINEYARD_WIND_BONE_FLOATS) {
+      const active = [];
+      for (let b = 0; b < CONTINUUM_WIND_BONES; b++) {
+        const o = b * VINEYARD_WIND_BONE_FLOATS;
+        const flags = Math.round(bones[o + 3]);
+        if (!((flags >> 8) & 1)) continue;
+        active.push({
+          b,
+          parent: (flags & 63) - 1,
+          grp: (flags >> 6) & 3,
+          px: bones[o], py: bones[o + 1], pz: bones[o + 2],
+          ax: bones[o + 4], ay: bones[o + 5], az: bones[o + 6],
+          along: bones[o + 7],
+        });
+      }
+      const byIdx = new Map(active.map((x) => [x.b, x]));
+      const trunkBones = active.filter((x) => x.grp === 0);
+      for (let i = 0; i < trunkBones.length; i++) {
+        const cur = trunkBones[i];
+        const par = cur.parent >= 0 ? byIdx.get(cur.parent) : null;
+        if (par) {
+          const r0 = spec.baseR + (spec.topR - spec.baseR) * Math.min(1, par.along);
+          const r1 = spec.baseR + (spec.topR - spec.baseR) * Math.min(1, cur.along);
+          pushCap(par.px, par.py, par.pz, r0, cur.px, cur.py, cur.pz, r1, true);
+        }
+        if (i === trunkBones.length - 1) {
+          const len = 0.72;
+          pushCap(cur.px, cur.py, cur.pz, spec.topR, cur.px + cur.ax * len, cur.py + cur.ay * len, cur.pz + cur.az * len, spec.topR * 0.65, true);
+        }
+      }
+      for (const limb of active) {
+        if (limb.grp !== 1) continue;
+        const len = spec.boughLen;
+        pushCap(limb.px, limb.py, limb.pz, spec.boughR, limb.px + limb.ax * len, limb.py + limb.ay * len, limb.pz + limb.az * len, spec.boughR * 0.55, false);
+      }
+    }
+    if (!caps.length) {
+      pushCap(0, 0, 0, spec.baseR, 0, 2.8, 0, spec.topR, true);
+    }
+    shapes.push(compileVineyardTrunkShape(species, caps, onTrunk, spec.trunkRadius));
+  }
+  return shapes;
+}
+
+const vineTrunkHash = (cx, cz, mask) => (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & mask;
+
+function vineSphereEntry(ox, oy, oz, dx, dy, dz, dd, rr) {
+  const b = dx * ox + dy * oy + dz * oz;
+  const c = ox * ox + oy * oy + oz * oz - rr;
+  const h = b * b - dd * c;
+  if (h < 0 || dd <= 0) return -1;
+  const root = Math.sqrt(h);
+  const t = (-b - root) / dd;
+  if (t > 1) return -1;
+  if (t >= 0) return t;
+  return (-b + root) / dd >= 0 ? 0 : -1;
+}
+
+function vineCapsuleEntry(ox, oy, oz, dx, dy, dz, dd, ax, ay, az, bx, by, bz, r) {
+  const bax = bx - ax, bay = by - ay, baz = bz - az;
+  const oax = ox - ax, oay = oy - ay, oaz = oz - az;
+  const baba = bax * bax + bay * bay + baz * baz;
+  const bard = bax * dx + bay * dy + baz * dz;
+  const baoa = bax * oax + bay * oay + baz * oaz;
+  const rdoa = dx * oax + dy * oay + dz * oaz;
+  const oaoa = oax * oax + oay * oay + oaz * oaz;
+  const rr = r * r;
+  const a = baba * dd - bard * bard;
+  const b = baba * rdoa - baoa * bard;
+  const c = baba * oaoa - baoa * baoa - rr * baba;
+  if (a > 1e-12) {
+    const h = b * b - a * c;
+    if (h < 0) return -1;
+    const root = Math.sqrt(h);
+    const t = (-b - root) / a;
+    if (t > 1) return -1;
+    const along = baoa + t * bard;
+    if (along > 0 && along < baba) {
+      if (t >= 0) return t;
+      return (-b + root) / a >= 0 ? 0 : -1;
+    }
+  }
+  const toA = vineSphereEntry(oax, oay, oaz, dx, dy, dz, dd, rr);
+  const toB = vineSphereEntry(ox - bx, oy - by, oz - bz, dx, dy, dz, dd, rr);
+  if (toA < 0) return toB;
+  if (toB < 0) return toA;
+  return Math.min(toA, toB);
+}
+
+export function* prepareVineyardTrunkGridSteps(instances, shapes, damageData = null) {
+  const count = Array.isArray(instances) ? instances.length : 0;
+  const instArr = new Float32Array(count * VINE_TRUNK_INST_FLOATS);
+  const instOf = new Uint32Array(count);
+  const shapeOf = new Uint8Array(count);
+  const cells = new Int32Array(count * 2);
+  let n = 0, minY = Infinity, maxY = -Infinity, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, widest = 0;
+  for (let i = 0; i < count; i++) {
+    const inst = instances[i];
+    const scale = inst?.scale ?? 0;
+    const typeId = inst?.type | 0;
+    const shape = shapes[typeId];
+    if (!(scale > 0) || !shape) continue;
+    const x = inst.position[0], y = inst.position[1], z = inst.position[2];
+    const turn = inst.turn ?? [0, 0, 0, 1];
+    const reach = shape.reach * scale;
+    const t = n * VINE_TRUNK_INST_FLOATS;
+    instArr[t] = x; instArr[t + 1] = y; instArr[t + 2] = z; instArr[t + 3] = scale;
+    instArr[t + 4] = turn[0]; instArr[t + 5] = turn[1]; instArr[t + 6] = turn[2]; instArr[t + 7] = turn[3];
+    instArr[t + 8] = reach;
+    instArr[t + 9] = y - reach;
+    instArr[t + 10] = y + reach;
+    instOf[n] = i;
+    shapeOf[n] = typeId;
+    cells[n * 2] = Math.floor(x / VINE_TRUNK_CELL_M);
+    cells[n * 2 + 1] = Math.floor(z / VINE_TRUNK_CELL_M);
+    if (instArr[t + 9] < minY) minY = instArr[t + 9];
+    if (instArr[t + 10] > maxY) maxY = instArr[t + 10];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+    if (reach > widest) widest = reach;
+    n++;
+    if ((i & (VINE_TRUNK_STEP_BATCH - 1)) === 0) yield;
+  }
+  let size = 64;
+  while (size < n * 2) size *= 2;
+  const mask = size - 1;
+  const keyX = new Int32Array(size), keyZ = new Int32Array(size), filled = new Uint8Array(size), counts = new Uint32Array(size);
+  const slotOf = (cx, cz) => {
+    let h = vineTrunkHash(cx, cz, mask);
+    while (filled[h] && (keyX[h] !== cx || keyZ[h] !== cz)) h = (h + 1) & mask;
+    return h;
+  };
+  for (let i = 0; i < n; i++) {
+    const h = slotOf(cells[i * 2], cells[i * 2 + 1]);
+    filled[h] = 1; keyX[h] = cells[i * 2]; keyZ[h] = cells[i * 2 + 1]; counts[h]++;
+    if ((i & (VINE_TRUNK_STEP_BATCH - 1)) === 0) yield;
+  }
+  const starts = new Uint32Array(size);
+  for (let h = 0, total = 0; h < size; h++) { starts[h] = total; total += counts[h]; }
+  yield;
+  const placed = new Uint32Array(size);
+  const sorted = new Float32Array(n * VINE_TRUNK_INST_FLOATS);
+  const sortedInst = new Uint32Array(n);
+  const sortedShape = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const h = slotOf(cells[i * 2], cells[i * 2 + 1]);
+    const to = starts[h] + placed[h]++;
+    sorted.set(instArr.subarray(i * VINE_TRUNK_INST_FLOATS, (i + 1) * VINE_TRUNK_INST_FLOATS), to * VINE_TRUNK_INST_FLOATS);
+    sortedInst[to] = instOf[i];
+    sortedShape[to] = shapeOf[i];
+    if ((i & (VINE_TRUNK_STEP_BATCH - 1)) === 0) yield;
+  }
+  return {
+    trees: n,
+    shapes,
+    damageData,
+    tree: sorted,
+    instOf: sortedInst,
+    shapeOf: sortedShape,
+    mask,
+    keyX,
+    keyZ,
+    filled,
+    counts,
+    starts,
+    widest,
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+    minY,
+    maxY,
+  };
+}
+
+export function buildVineyardTrunkGrid(instances, shapes, damageData = null) {
+  const steps = prepareVineyardTrunkGridSteps(instances, shapes, damageData);
+  let next;
+  do { next = steps.next(); } while (!next.done);
+  return next.value;
+}
+
+export async function buildVineyardTrunkGridAsync(instances, shapes, damageData = null, { isCancelled = () => false } = {}) {
+  const steps = prepareVineyardTrunkGridSteps(instances, shapes, damageData);
+  const pause = createTaskYieldBudget();
+  for (;;) {
+    if (isCancelled()) return null;
+    const next = steps.next();
+    if (next.done) return next.value;
+    const waiting = pause();
+    if (waiting) await waiting;
+  }
+}
+
+// Sweeps a cannonball segment [from -> to] with ball radius against pitched 3D vineyard stakes & orchard trunks
+// using exact unit-quaternion inverse rotation into prototype local space (zero allocations on miss).
+export function sweepVineyardTrunks(grid, from, to, radius = 0.08) {
+  if (!grid?.trees) return null;
+  const ax = from[0], ay = from[1], az = from[2], bx = to[0], by = to[1], bz = to[2];
+  const lowY = (ay < by ? ay : by) - radius, highY = (ay > by ? ay : by) + radius;
+  if (highY < grid.minY || lowY > grid.maxY) return null;
+  const lowX = (ax < bx ? ax : bx) - radius, highX = (ax > bx ? ax : bx) + radius;
+  const lowZ = (az < bz ? az : bz) - radius, highZ = (az > bz ? az : bz) + radius;
+  const widest = grid.widest;
+  if (highX + widest < grid.minX || lowX - widest > grid.maxX || highZ + widest < grid.minZ || lowZ - widest > grid.maxZ) return null;
+  const { tree, instOf, shapeOf, shapes, mask, keyX, keyZ, filled, counts, starts, damageData } = grid;
+  const cx0 = Math.floor((lowX - widest) / VINE_TRUNK_CELL_M), cx1 = Math.floor((highX + widest) / VINE_TRUNK_CELL_M);
+  const cz0 = Math.floor((lowZ - widest) / VINE_TRUNK_CELL_M), cz1 = Math.floor((highZ + widest) / VINE_TRUNK_CELL_M);
+  const lineX = bx - ax, lineY = by - ay, lineZ = bz - az;
+  let best = 1.0000001, bestIdx = -1, bestSection = -1;
+  for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
+    let h = vineTrunkHash(cx, cz, mask);
+    while (filled[h] && (keyX[h] !== cx || keyZ[h] !== cz)) h = (h + 1) & mask;
+    if (!filled[h]) continue;
+    const start = starts[h], end = start + counts[h];
+    for (let i = start; i < end; i++) {
+      const t = i * VINE_TRUNK_INST_FLOATS;
+      const x = tree[t], y = tree[t + 1], z = tree[t + 2], reach = tree[t + 8] + radius;
+      if (x + reach < lowX || x - reach > highX || z + reach < lowZ || z - reach > highZ || tree[t + 10] < lowY || tree[t + 9] > highY) continue;
+      const instIndex = instOf[i];
+      const stump = damageData && damageData[instIndex * 4] < 0
+        ? ((damageData[instIndex * 4 + 1] | 0) & 2047) / FOREST_FALL_HEIGHT_STEPS
+        : Infinity;
+      if (stump <= 0) continue;
+      const scale = tree[t + 3], invScale = 1 / scale;
+      // Inverse quaternion (-qx, -qy, -qz, qw) rotates world ray into exact pitched prototype space.
+      const iqx = -tree[t + 4], iqy = -tree[t + 5], iqz = -tree[t + 6], iqw = tree[t + 7];
+      const fx = ax - x, fy = ay - y, fz = az - z;
+      const t0x = 2 * (iqy * fz - iqz * fy), t0y = 2 * (iqz * fx - iqx * fz), t0z = 2 * (iqx * fy - iqy * fx);
+      const ox = (fx + iqw * t0x + (iqy * t0z - iqz * t0y)) * invScale;
+      const oy = (fy + iqw * t0y + (iqz * t0x - iqx * t0z)) * invScale;
+      const oz = (fz + iqw * t0z + (iqx * t0y - iqy * t0x)) * invScale;
+      const t1x = 2 * (iqy * lineZ - iqz * lineY), t1y = 2 * (iqz * lineX - iqx * lineZ), t1z = 2 * (iqx * lineY - iqy * lineX);
+      const dx = (lineX + iqw * t1x + (iqy * t1z - iqz * t1y)) * invScale;
+      const dy = (lineY + iqw * t1y + (iqz * t1x - iqx * t1z)) * invScale;
+      const dz = (lineZ + iqw * t1z + (iqx * t1y - iqy * t1x)) * invScale;
+      const dd = dx * dx + dy * dy + dz * dz;
+      const ballR = radius * invScale;
+      const shape = shapes[shapeOf[i]], nodes = shape.nodes, capsules = shape.capsules;
+      const ex = ox + dx, ey = oy + dy, ez = oz + dz;
+      const boxLowX = (ox < ex ? ox : ex) - ballR, boxHighX = (ox > ex ? ox : ex) + ballR;
+      const boxLowY = (oy < ey ? oy : ey) - ballR, boxHighY = (oy > ey ? oy : ey) + ballR;
+      const boxLowZ = (oz < ez ? oz : ez) - ballR, boxHighZ = (oz > ez ? oz : ez) + ballR;
+      for (let n = 0, total = nodes.length; n < total;) {
+        const holds = nodes[n + 7];
+        if (nodes[n] > boxHighX || nodes[n + 1] > boxHighY || nodes[n + 2] > boxHighZ
+            || nodes[n + 3] < boxLowX || nodes[n + 4] < boxLowY || nodes[n + 5] < boxLowZ || nodes[n + 1] > stump) {
+          n = holds > 0 ? n + 8 : nodes[n + 6] * 8;
+          continue;
+        }
+        if (holds > 0) {
+          const first = nodes[n + 6], last = first + holds;
+          for (let k = first; k < last; k++) {
+            const at = k * 8;
+            let cax = capsules[at], cay = capsules[at + 1], caz = capsules[at + 2], ra = capsules[at + 3];
+            let cbx = capsules[at + 4], cby = capsules[at + 5], cbz = capsules[at + 6], rb = capsules[at + 7];
+            if (cay > stump && cby > stump) continue;
+            if (stump < Infinity) {
+              if (cby > stump && cby > cay) {
+                const f = (stump - cay) / (cby - cay);
+                cbx = cax + (cbx - cax) * f; cby = stump; cbz = caz + (cbz - caz) * f;
+                rb = ra + (rb - ra) * f;
+              } else if (cay > stump && cay > cby) {
+                const f = (stump - cby) / (cay - cby);
+                cax = cbx + (cax - cbx) * f; cay = stump; caz = cbz + (caz - cbz) * f;
+                ra = rb + (ra - rb) * f;
+              }
+            }
+            const entry = vineCapsuleEntry(
+              ox, oy, oz, dx, dy, dz, dd,
+              cax, cay, caz,
+              cbx, cby, cbz,
+              (ra > rb ? ra : rb) + ballR,
+            );
+            if (entry >= 0 && entry < best) { best = entry; bestIdx = i; bestSection = k; }
+          }
+        }
+        n += 8;
+      }
+    }
+  }
+  if (bestIdx < 0) return null;
+  const t = bestIdx * VINE_TRUNK_INST_FLOATS;
+  const x = tree[t], y = tree[t + 1], z = tree[t + 2], scale = tree[t + 3], invScale = 1 / scale;
+  const qx = tree[t + 4], qy = tree[t + 5], qz = tree[t + 6], qw = tree[t + 7];
+  const hx = ax + lineX * best, hy = ay + lineY * best, hz = az + lineZ * best;
+  const fx = hx - x, fy = hy - y, fz = hz - z;
+  const iqx = -qx, iqy = -qy, iqz = -qz;
+  const t0x = 2 * (iqy * fz - iqz * fy), t0y = 2 * (iqz * fx - iqx * fz), t0z = 2 * (iqx * fy - iqy * fx);
+  const px = (fx + qw * t0x + (iqy * t0z - iqz * t0y)) * invScale;
+  const py = (fy + qw * t0y + (iqz * t0x - iqx * t0z)) * invScale;
+  const pz = (fz + qw * t0z + (iqx * t0y - iqy * t0x)) * invScale;
+  const shape = shapes[shapeOf[bestIdx]], cap = shape.capsules, at = bestSection * 8;
+  const cax = cap[at], cay = cap[at + 1], caz = cap[at + 2];
+  const bax = cap[at + 4] - cax, bay = cap[at + 5] - cay, baz = cap[at + 6] - caz;
+  const len2 = bax * bax + bay * bay + baz * baz || 1;
+  const along = Math.max(0, Math.min(1, ((px - cax) * bax + (py - cay) * bay + (pz - caz) * baz) / len2));
+  const lnx = px - cax - bax * along, lny = py - cay - bay * along, lnz = pz - caz - baz * along;
+  const ln = Math.hypot(lnx, lny, lnz) || 1;
+  const ux = lnx / ln, uy = lny / ln, uz = lnz / ln;
+  const wtx = 2 * (qy * uz - qz * uy), wty = 2 * (qz * ux - qx * uz), wtz = 2 * (qx * uy - qy * ux);
+  const wnx = ux + qw * wtx + (qy * wtz - qz * wty);
+  const wny = uy + qw * wty + (qz * wtx - qx * wtz);
+  const wnz = uz + qw * wtz + (qx * wty - qy * wtx);
+  const instIndex = instOf[bestIdx];
+  return {
+    fraction: best,
+    kind: 'scenery',
+    sceneryType: shape.species === 'grapevine' ? 'vineyard' : 'orchard',
+    treeIndex: instIndex,
+    sceneryPos: [x, y, z],
+    normal: [wnx, wny, wnz],
+    vineyardTree: {
+      grid,
+      instIndex,
+      x,
+      z,
+      species: shape.species,
+      onTrunk: shape.onTrunk[bestSection] === 1,
+      height: Math.max(0.12, cay + bay * along),
+    },
+  };
+}
+
+const encodeVineyardFall = (height, bearing, restDegrees) => {
+  const turn = ((bearing / (Math.PI * 2)) % 1 + 1) % 1;
+  return (Math.max(0, Math.min(2047, Math.round(height * FOREST_FALL_HEIGHT_STEPS))))
+    | ((Math.round(turn * FOREST_FALL_BEARINGS) % FOREST_FALL_BEARINGS) << 11)
+    | (Math.max(0, Math.min(63, Math.round(restDegrees - FOREST_FALL_REST_MIN_DEG))) << 18);
+};
+const encodeVineyardWound = (height, bearing, severity) => {
+  const turn = ((bearing / (Math.PI * 2)) % 1 + 1) % 1;
+  return Math.max(1, Math.min(2047, Math.round(height * FOREST_FALL_HEIGHT_STEPS)))
+    | ((Math.round(turn * FOREST_WOUND_BEARINGS) % FOREST_WOUND_BEARINGS) << 11)
+    | (Math.max(0, Math.min(127, Math.round(severity * 127))) << 17);
+};
+
+const vineyardHingeCap = (species) => (
+  species === 'grapevine' ? 0 : species === 'fig' ? 0.60 : species === 'olive' ? 1.15 : 1.15
+);
+
+function vineyardRestingDegrees(inst, record, shape, groundAt) {
+  if (!groundAt || !shape) return 90;
+  const scale = inst.scale || 1;
+  let probeX = Math.cos(record.bearing);
+  let probeZ = Math.sin(record.bearing);
+  if (shape.species === 'grapevine') {
+    // Match GPU sideways tip-over (local ±Z across the 3.6 m trellis row) into the adjacent alley.
+    const turn = inst.turn ?? [0, 0, 0, 1];
+    const qx = turn[0], qy = turn[1], qz = turn[2], qw = turn[3];
+    // World-space local +Z axis = quat * (0, 0, 1).
+    const zx = 2 * (qx * qz + qw * qy);
+    const zz = 1 - 2 * (qx * qx + qy * qy);
+    const zLen = Math.hypot(zx, zz) || 1;
+    const nx = zx / zLen, nz = zz / zLen;
+    const sign = (probeX * nx + probeZ * nz) < 0 ? -1 : 1;
+    probeX = nx * sign;
+    probeZ = nz * sign;
+  }
+  const hinge = inst.position[1] + record.height * scale;
+  const reach = Math.max(0.55, (shape.top - record.height) * scale);
+  const ground = groundAt(inst.position[0] + probeX * reach, inst.position[2] + probeZ * reach);
+  if (!Number.isFinite(ground)) return 90;
+  const raw = 90 + Math.atan2(hinge - ground, reach) * 180 / Math.PI;
+  return shape.species === 'grapevine'
+    ? Math.max(78, Math.min(108, raw))
+    : Math.max(60, Math.min(120, raw));
+}
+
+function writeVineyardDamageSlot(damageData, index, inst, shape, record, { falling = false, now = 0 } = {}) {
+  const o = index * 4;
+  const charGain = Math.pow(VINE_STRIKE_CHAR, record.chars || 0);
+  const reachM = (shape?.reach ?? 2.5) * (inst?.scale ?? 1) * 1.25;
+  if (record.damage >= 1) {
+    damageData[o] = falling ? -Math.max(now, 1e-3) : FOREST_LONG_FALLEN;
+    damageData[o + 1] = encodeVineyardFall(record.height, record.bearing, record.rest ?? 90);
+    damageData[o + 2] = charGain;
+    damageData[o + 3] = reachM;
+  } else if (record.wounded) {
+    damageData[o] = encodeVineyardWound(record.height, record.bearing, Math.min(1, record.damage + 0.25));
+    damageData[o + 1] = 0;
+    damageData[o + 2] = charGain;
+    damageData[o + 3] = 0;
+  } else {
+    damageData[o] = 0;
+    damageData[o + 1] = 0;
+    damageData[o + 2] = charGain;
+    damageData[o + 3] = 0;
+  }
+}
+
+function ensureVineyardStrikeRecord(strikes, x, z) {
+  const key = forestStrikeKey(x, z);
+  let record = strikes.get(key);
+  if (!record) {
+    record = { x, z, hits: 0, damage: 0, height: 0.45, bearing: 0, wounded: false, rest: 90, chars: 0 };
+    strikes.set(key, record);
+  }
+  return record;
+}
+
+// Applies a direct cannonball strike to one vineyard bay or orchard tree (matches js/forest-trunks.js physics).
+export function strikeVineyardInstance(instances, damageData, index, shape, { energy, bearing, height, onTrunk = true, hot = false, now = 0, groundAt = null }, strikes) {
+  const inst = instances[index];
+  if (!inst || damageData[index * 4] < 0) return null;
+  const x = inst.position[0], z = inst.position[2], scale = inst.scale || 1;
+  const record = ensureVineyardStrikeRecord(strikes, x, z);
+  const radius = Math.min(0.42, (shape?.trunkRadius || 0.12) * scale);
+  const resisted = VINE_TRUNK_BREAK_J_PER_M2 * Math.PI * radius * radius;
+  record.hits++;
+  record.damage = Math.min(1, record.damage + (energy / resisted) * (onTrunk ? 1 : VINE_STRIKE_LIMB_SHARE));
+  if (onTrunk || !record.wounded) {
+    record.height = onTrunk ? Math.max(0.12, height) : Math.max(0.25, Math.min(height, (shape?.trunkTop ?? 1.2) * 0.5));
+    record.bearing = bearing;
+    record.wounded = true;
+  }
+  if (hot) record.chars++;
+  const felled = record.damage >= 1;
+  if (felled) {
+    const cap = vineyardHingeCap(shape?.species);
+    record.height = cap <= 0 ? 0 : Math.min(record.height, cap);
+    record.rest = vineyardRestingDegrees(inst, record, shape, groundAt);
+  }
+  writeVineyardDamageSlot(damageData, index, inst, shape, record, { falling: felled, now });
+  return { record, felled };
+}
+
+// Applies blast damage to the nearest standing vineyard bay or orchard tree within TREE_STRIKE_REACH_M.
+export function blastVineyardInstance(instances, damageData, index, shape, x, z, strikes, { now = 0, groundAt = null } = {}) {
+  const inst = instances[index];
+  if (!inst || damageData[index * 4] < 0) return null;
+  const record = ensureVineyardStrikeRecord(strikes, inst.position[0], inst.position[2]);
+  record.hits++;
+  record.chars++;
+  // Slender vine stakes snap on a close blast faster than stout orchard trunks.
+  const blastStep = shape?.species === 'grapevine' ? 0.55 : VINE_STRIKE_BLAST_DAMAGE;
+  record.damage = Math.min(1, record.damage + blastStep + 1e-9);
+  const felled = record.damage >= 1;
+  if (felled) {
+    const cap = vineyardHingeCap(shape?.species);
+    if (!record.wounded) {
+      record.height = cap <= 0 ? 0 : Math.min(0.65, cap);
+      record.bearing = Math.atan2(inst.position[2] - z, inst.position[0] - x);
+    } else {
+      record.height = cap <= 0 ? 0 : Math.min(record.height, cap);
+    }
+    record.rest = vineyardRestingDegrees(inst, record, shape, groundAt);
+  }
+  writeVineyardDamageSlot(damageData, index, inst, shape, record, { falling: felled, now });
+  return { record, felled };
 }
 
 // Compiled GPU wind compute pipelines (cached once per device) for vineyardWindHead, vineyardWindLanes, vineyardPoseSync.
@@ -1032,6 +1813,7 @@ export function requestVineyardWindPrograms({ device, shader }) {
         { binding: 3, visibility: C, buffer: { type: 'storage' } },
         { binding: 4, visibility: C, buffer: { type: 'storage' } },
         { binding: 5, visibility: C, buffer: { type: 'storage' } },
+        { binding: 6, visibility: C, buffer: { type: 'read-only-storage' } },
       ],
     });
     const pipelineLayout = device.createPipelineLayout({ label: 'vineyard wind', bindGroupLayouts: [layout] });
@@ -1046,7 +1828,8 @@ export function requestVineyardWindPrograms({ device, shader }) {
 
 // GPU Continuum WIND scene for cultivated botanicals (vineyards, apple orchards, olive groves, courtyard figs):
 // real damped-spring skeletons stepped on the GPU, leaf flutter + per-leaf seasonal phenology via CONTINUUM_KIND.WIND,
-// shadow-cast into landShadows with seasonal fruit hiding, and 1-triangle relightable octahedral G-buffer cards.
+// exact wood-only cannonball collision + GPU wounding/felling (AGENTS.md rules 1-3), shadow-cast into landShadows with
+// seasonal fruit hiding, and 1-triangle relightable octahedral G-buffer cards.
 export function createVineyardContinuum({
   device,
   atlas,
@@ -1059,11 +1842,15 @@ export function createVineyardContinuum({
   resources,
   capacity = VINEYARD_MAX_INSTANCES,
   samples = 4,
+  savedStrikes = null,
+  strikeOrigin = { x: 0, z: 0 },
+  onStrikesChanged = null,
 }) {
   const typeCount = atlas.types.length;
   const skeletons = vineyardWindSkeletons(typeCount);
   const poseHead = skeletons * CONTINUUM_WIND_SKELETON;
   const poseRoom = poseHead + Math.max(1, capacity) * CONTINUUM_WIND_POSE;
+  const trunkShapes = buildVineyardTrunkShapes(atlas.manifest);
 
   const heaviest = {
     clusters: Math.max(...atlas.types.map((t) => t.clusters)),
@@ -1121,6 +1908,13 @@ export function createVineyardContinuum({
     usage: B.STORAGE | B.COPY_DST,
   });
 
+  const damageData = new Float32Array(Math.max(1, capacity) * 4);
+  const damageBuf = device.createBuffer({
+    label: 'vineyard damage state',
+    size: Math.max(64, damageData.byteLength),
+    usage: B.STORAGE | B.COPY_DST,
+  });
+
   const windUniformBuf = new ArrayBuffer(VINEYARD_WIND_UNIFORM_BYTES);
   const windUniformU32 = new Uint32Array(windUniformBuf);
   const windUniformF32 = new Float32Array(windUniformBuf);
@@ -1146,6 +1940,7 @@ export function createVineyardContinuum({
         { binding: 3, resource: { buffer: windStateBuf } },
         { binding: 4, resource: { buffer: scene.poses } },
         { binding: 5, resource: { buffer: scene.records } },
+        { binding: 6, resource: { buffer: damageBuf } },
       ],
     })
     : null;
@@ -1182,7 +1977,80 @@ export function createVineyardContinuum({
   rebind(resources);
 
   let activeCount = 0;
+  let activeInstances = [];
+  let trunkGrid = null;
+  let gridEpoch = 0;
   let destroyed = false;
+  const strikes = forestStrikesFromSave(savedStrikes, strikeOrigin);
+  const falling = [];
+
+  const saveStrikes = () => { onStrikesChanged?.(forestStrikesToSave(strikes, strikeOrigin)); };
+
+  const placeInstance = (i, inst, charGain = 1.0) => {
+    const baseTint = inst.tint ?? [1, 1, 1];
+    const tint = charGain < 0.999 ? [baseTint[0] * charGain, baseTint[1] * charGain, baseTint[2] * charGain] : baseTint;
+    scene.place(i, {
+      position: inst.position,
+      turn: inst.turn,
+      scale: inst.scale,
+      type: inst.type,
+      kind: CONTINUUM_KIND.WIND,
+      flags: CONTINUUM_GROUNDED,
+      pose: poseHead + i * CONTINUUM_WIND_POSE,
+      seed: inst.seed,
+      reach: 0,
+      spareWords: [packVineyardTint(tint), 0, 0, 0],
+    });
+  };
+
+  const writeDamageIndex = (i) => {
+    device.queue.writeBuffer(damageBuf, i * 16, damageData.subarray(i * 4, i * 4 + 4));
+  };
+
+  const reapplyStrikesToActive = (n) => {
+    if (!strikes.size || n <= 0) return;
+    const cellKey = (x, z) => Math.floor(x) * 1e6 + Math.floor(z);
+    const cells = new Map();
+    for (const record of strikes.values()) {
+      for (const dx of [-VINE_STRIKE_MATCH_M, VINE_STRIKE_MATCH_M]) {
+        for (const dz of [-VINE_STRIKE_MATCH_M, VINE_STRIKE_MATCH_M]) {
+          const k = cellKey(record.x + dx, record.z + dz);
+          let list = cells.get(k);
+          if (!list) cells.set(k, list = []);
+          if (!list.includes(record)) list.push(record);
+        }
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      const inst = activeInstances[i];
+      const x = inst.position[0], z = inst.position[2];
+      const list = cells.get(cellKey(x, z));
+      if (!list) continue;
+      const record = list.find((r) => Math.abs(r.x - x) <= VINE_STRIKE_MATCH_M && Math.abs(r.z - z) <= VINE_STRIKE_MATCH_M);
+      if (!record) continue;
+      strikes.delete(forestStrikeKey(record.x, record.z));
+      record.x = x;
+      record.z = z;
+      strikes.set(forestStrikeKey(x, z), record);
+      const shape = trunkShapes[inst.type | 0];
+      writeVineyardDamageSlot(damageData, i, inst, shape, record);
+      if (record.chars > 0) placeInstance(i, inst, Math.pow(VINE_STRIKE_CHAR, record.chars));
+    }
+  };
+
+  const resolveLiveIndex = (hit) => {
+    if (hit && Number.isInteger(hit.instIndex) && hit.instIndex >= 0 && hit.instIndex < activeCount) {
+      const cand = activeInstances[hit.instIndex];
+      if (cand && Math.abs(cand.position[0] - hit.x) <= VINE_STRIKE_MATCH_M && Math.abs(cand.position[2] - hit.z) <= VINE_STRIKE_MATCH_M) {
+        return hit.instIndex;
+      }
+    }
+    for (let i = 0; i < activeCount; i++) {
+      const p = activeInstances[i].position;
+      if (Math.abs(p[0] - hit.x) <= VINE_STRIKE_MATCH_M && Math.abs(p[2] - hit.z) <= VINE_STRIKE_MATCH_M) return i;
+    }
+    return -1;
+  };
 
   const writeWindUniform = () => {
     if (!windUniformDirty) return;
@@ -1208,6 +2076,9 @@ export function createVineyardContinuum({
   return {
     capacity,
     get activeCount() { return activeCount; },
+    get trunks() { return trunkGrid; },
+    get trunkShapes() { return trunkShapes; },
+    get strikeCount() { return strikes.size; },
     rebind,
     setCalendar(dateMs, latitude = 39, climate = null) {
       if (destroyed) return;
@@ -1237,25 +2108,91 @@ export function createVineyardContinuum({
     setInstances(instances) {
       if (destroyed) return;
       const n = Math.min(capacity, Array.isArray(instances) ? instances.length : 0);
+      activeInstances = n > 0 ? instances.slice(0, n) : [];
+      damageData.fill(0, 0, Math.max(n, activeCount) * 4);
       for (let i = 0; i < n; i++) {
-        const inst = instances[i];
-        scene.place(i, {
-          position: inst.position,
-          turn: inst.turn,
-          scale: inst.scale,
-          type: inst.type,
-          kind: CONTINUUM_KIND.WIND,
-          flags: CONTINUUM_GROUNDED,
-          pose: poseHead + i * CONTINUUM_WIND_POSE,
-          seed: inst.seed,
-          reach: 0,
-          spareWords: [packVineyardTint(inst.tint ?? [1, 1, 1]), 0, 0, 0],
-        });
+        placeInstance(i, activeInstances[i], 1.0);
       }
+      reapplyStrikesToActive(n);
       activeCount = n;
       windUniformDirty = true;
-      if (n > 0) scene.send(0, n);
+      if (n > 0) {
+        scene.send(0, n);
+        device.queue.writeBuffer(damageBuf, 0, damageData.subarray(0, n * 4));
+      }
       scene.setCount(n);
+      const epoch = ++gridEpoch;
+      if (n === 0) {
+        trunkGrid = null;
+      } else {
+        buildVineyardTrunkGridAsync(activeInstances, trunkShapes, damageData, { isCancelled: () => destroyed || epoch !== gridEpoch })
+          .then((built) => { if (!destroyed && epoch === gridEpoch) trunkGrid = built; })
+          .catch(() => {});
+      }
+    },
+    // Direct cannonball impact on a stake or orchard trunk/bough.
+    strikeTree(hit, impact, now = 0, groundAt = null) {
+      if (destroyed || !hit) return null;
+      const idx = resolveLiveIndex(hit);
+      if (idx < 0) return null;
+      const inst = activeInstances[idx];
+      const shape = trunkShapes[inst.type | 0];
+      const result = strikeVineyardInstance(
+        activeInstances, damageData, idx, shape,
+        { ...impact, height: hit.height, onTrunk: hit.onTrunk, now, groundAt },
+        strikes,
+      );
+      if (!result) return null;
+      writeDamageIndex(idx);
+      if (impact?.hot) {
+        placeInstance(idx, inst, Math.pow(VINE_STRIKE_CHAR, result.record.chars));
+        scene.send(idx, 1);
+      }
+      if (result.felled) {
+        falling.push({ index: idx, x: inst.position[0], z: inst.position[2], now });
+      }
+      saveStrikes();
+      return result;
+    },
+    // Nearby blast (crater / shell detonation): chars & fells standing vine bays or orchard trees within TREE_STRIKE_REACH_M.
+    strike(x, z, now = 0, groundAt = null) {
+      if (destroyed || activeCount <= 0) return -1;
+      let best = -1, bestDist = TREE_STRIKE_REACH_M;
+      for (let i = 0; i < activeCount; i++) {
+        if (damageData[i * 4] < 0) continue;
+        const p = activeInstances[i].position;
+        const d = Math.hypot(p[0] - x, p[2] - z);
+        if (d < bestDist) { bestDist = d; best = i; }
+      }
+      if (best < 0) return -1;
+      const inst = activeInstances[best];
+      const shape = trunkShapes[inst.type | 0];
+      const result = blastVineyardInstance(activeInstances, damageData, best, shape, x, z, strikes, { now, groundAt });
+      if (!result) return -1;
+      writeDamageIndex(best);
+      placeInstance(best, inst, Math.pow(VINE_STRIKE_CHAR, result.record.chars));
+      scene.send(best, 1);
+      if (result.felled) {
+        falling.push({ index: best, x: inst.position[0], z: inst.position[2], now });
+      }
+      saveStrikes();
+      return best;
+    },
+    // Settles completed falls onto FOREST_LONG_FALLEN so clock wraps never re-animate fallen trees/stakes.
+    settleFalls(now) {
+      if (destroyed || !falling.length) return;
+      for (let f = falling.length - 1; f >= 0; f--) {
+        const item = falling[f];
+        const age = now - item.now;
+        if (age >= 0 && age < FOREST_FALL_SECONDS + 0.1) continue;
+        falling.splice(f, 1);
+        const idx = item.index;
+        if (idx >= activeCount) continue;
+        const p = activeInstances[idx].position;
+        if (Math.abs(p[0] - item.x) > VINE_STRIKE_MATCH_M || Math.abs(p[2] - item.z) > VINE_STRIKE_MATCH_M) continue;
+        damageData[idx * 4] = FOREST_LONG_FALLEN;
+        writeDamageIndex(idx);
+      }
     },
     setWorldOffset(x = 0, z = 0) { scene.setWorldOffset(Number.isFinite(x) ? x : 0, Number.isFinite(z) ? z : 0); },
     setAim(fall) { scene.setAim(fall); },
@@ -1272,9 +2209,13 @@ export function createVineyardContinuum({
     continuumDraws() { return (!destroyed && activeCount > 0) ? scene.continuumDraws() : []; },
     destroy() {
       destroyed = true;
+      gridEpoch++;
+      trunkGrid = null;
+      activeInstances = [];
       seasonBuffer.destroy();
       windRestBuf.destroy();
       windStateBuf.destroy();
+      damageBuf.destroy();
       windUniform.destroy();
       scene.destroy();
     },

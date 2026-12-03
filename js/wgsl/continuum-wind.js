@@ -304,7 +304,7 @@ fn continuumWindPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Conti
     }
   }
   if(form==${F.FELLED}u){
-    if(p.position.y>held.x){let hinge=vec3f(0.0,held.x,0.0);out.position=hinge+continuumWindFall(p.position-hinge,held.y,held.z);out.normal=continuumWindFall(p.normal,held.y,held.z);}
+    if(held.x<=0.0||p.position.y>held.x){let hinge=vec3f(0.0,max(held.x,0.0),0.0);out.position=hinge+continuumWindFall(p.position-hinge,held.y,held.z);out.normal=continuumWindFall(p.normal,held.y,held.z);}
     return out;
   }
   if(form==${F.WOUNDED}u){out.position-=p.normal*continuumWindWound(data,p.position,p.normal)*(0.03+0.09*held.z);}
@@ -323,8 +323,8 @@ fn continuumWindSphere(record:ContinuumRecord,data:u32,part:u32,sphere:vec4f)->v
     if(part!=CONTINUUM_WHOLE){
       // The whole of a felled body is its type's sphere and its record's reach; a part above the hinge falls with it,
       // and one across it lies between where it stood and where it fell.
-      let hinge=vec3f(0.0,held.x,0.0);let fallen=hinge+continuumWindFall(s.xyz-hinge,held.y,held.z);
-      if(s.y-s.w>held.x){s=vec4f(fallen,s.w);}
+      let hinge=vec3f(0.0,max(held.x,0.0),0.0);let fallen=hinge+continuumWindFall(s.xyz-hinge,held.y,held.z);
+      if(held.x<=0.0||s.y-s.w>held.x){s=vec4f(fallen,s.w);}
       else if(s.y+s.w>held.x){s=vec4f((s.xyz+fallen)*0.5,s.w+0.5*length(fallen-s.xyz));}
     }
     return s;

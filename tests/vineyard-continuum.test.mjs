@@ -16,6 +16,10 @@ import {
   VINEYARD_BARE_TYPE_IDS,
   VINEYARD_MAT,
   VINEYARD_CONTINUUM_BINDINGS,
+  VINEYARD_CONTINUUM_ASSETS,
+  VINEYARD_CONTINUUM_MOBILE_ASSETS,
+  VINEYARD_BARK_GRID,
+  VINEYARD_LEAF_GRID,
   VINEYARD_WIND_BONE_FLOATS,
   VINEYARD_WIND_SEASON_ROWS,
   validateVineyardContinuumManifest,
@@ -23,7 +27,14 @@ import {
   vineyardSeasonParams,
   vineyardSeasonTable,
   buildVineyardInstancesFromBoard,
+  buildVineyardInstancesFromSections,
+  buildVineyardTrunkShapes,
+  buildVineyardTrunkGrid,
+  sweepVineyardTrunks,
+  strikeVineyardInstance,
+  blastVineyardInstance,
 } from '../js/vineyard-continuum.js';
+import { forestStrikesToSave, forestStrikesFromSave } from '../js/forest-trunks.js';
 import { VINEYARD_CONTINUUM_MATERIAL_SPEC, vineyardWindComputeWGSL } from '../js/wgsl/vineyard-continuum.js';
 import { CONTINUUM_WIND_BONES } from '../js/wgsl/continuum-wind.js';
 import { continuumModuleWGSL } from '../js/wgsl/continuum-cut.js';
@@ -416,7 +427,7 @@ test('seasonal phenology handles deciduous vines/apples/figs, evergreen olives, 
   assert.equal(VINEYARD_SPECIES.OLIVE, 2);
 });
 
-test('vineyard WIND continuum WGSL modules (view, shadow, cardBake, wind) obey TBDR limits and WIND pose rules', () => {
+test('vineyard WIND continuum WGSL modules (view, shadow, cardBake, wind) obey TBDR limits and WIND pose rules', async () => {
   const viewWGSL = continuumModuleWGSL({ pass: 'view', material: VINEYARD_CONTINUUM_MATERIAL_SPEC });
   const shadowWGSL = continuumModuleWGSL({ pass: 'shadow', material: VINEYARD_CONTINUUM_MATERIAL_SPEC });
   const cardBakeWGSL = continuumModuleWGSL({ pass: 'cardBake', material: VINEYARD_CONTINUUM_MATERIAL_SPEC });
@@ -445,8 +456,179 @@ test('vineyard WIND continuum WGSL modules (view, shadow, cardBake, wind) obey T
   for (const ep of ['fn vineyardWindHead', 'fn vineyardWindLanes', 'fn vineyardPoseSync']) {
     assert.ok(windWGSL.includes(ep), `wind compute WGSL missing entry point ${ep}`);
   }
+  assert.ok(windWGSL.includes('vineyardDamage'), 'wind compute WGSL must read per-instance vineyardDamage buffer');
+  assert.ok(windWGSL.includes('CONTINUUM_STRUCK'), 'wind compute WGSL must flag struck instances with CONTINUUM_STRUCK');
+  assert.ok(windWGSL.includes('1.5707963'), 'wind compute WGSL must tip 3.6 m grapevine bays rigidly sideways across the row');
+  assert.ok(viewWGSL.includes('held.x<=0.0||p.position.y>held.x'), 'continuum-wind.js must support rigid full-body fall when hinge height <= 0');
+  const vcSrc = await fs.readFile(path.join(ROOT, 'js/vineyard-continuum.js'), 'utf8');
+  assert.doesNotMatch(vcSrc, /scene\.send\([^,]+,\s*[^)]*\+\s*1\)/, 'single-instance scene.send must pass count=1, never end index');
+  assert.ok(viewWGSL.includes('continuumWindWound'), 'view WGSL must expose raw splintered heartwood on wounded stakes/trunks');
   assert.ok(viewWGSL.includes('smoothstep(0.08,0.38,p.position.y)'), 'continuum-wind.js must use 0.08-0.38 m root-pin ramp for vine canes');
   assert.ok(viewWGSL.includes('if(twigs<=1e-4){out.hidden=true;return out;}'), 'continuum-wind.js must hide sub-1e-4 winter twig slivers cleanly');
   assert.ok(!viewWGSL.includes('v.season.w< -1e-4'), 'vineyard-continuum.js must test v.season.w<0.0 to avoid winter dead-zone leaf pop-in');
+  assert.ok(!/,\s*\)/.test(viewWGSL), 'view WGSL must have zero trailing commas in parameter lists or calls (WebKit Safari safety)');
+  assert.ok(!/,\s*\)/.test(cardBakeWGSL), 'cardBake WGSL must have zero trailing commas in parameter lists or calls (WebKit Safari safety)');
+  assert.ok(!shadowWGSL.includes('leafLayer:i32'), 'shadow WGSL must use u32 for flat leafLayer varying');
+  assert.ok(viewWGSL.includes('if(hasCached){'), 'vineSampleBotany must skip redundant textureSampleGrad when pigment is cached');
   assert.ok(VINEYARD_BAY_LENGTH_M > 3.0 && VINEYARD_ROW_SPACING_M > 2.0);
+});
+
+test('mobile vineyard continuum atlas and <=2048px 2D botanical texture grids stay within iOS Safari limits', async () => {
+  const mobManifest = JSON.parse(await fs.readFile(path.join(ROOT, VINEYARD_CONTINUUM_MOBILE_ASSETS['manifest.json']), 'utf8'));
+  validateVineyardContinuumManifest(mobManifest);
+  assert.ok(mobManifest.atlas.bytes < 12 * 1024 * 1024, `mobile vineyard atlas too large for iOS Jetsam: ${mobManifest.atlas.bytes} bytes`);
+  const gz = await fs.readFile(path.join(ROOT, VINEYARD_CONTINUUM_MOBILE_ASSETS['atlas.bin.gz']));
+  assert.equal(gz.length, mobManifest.atlas.gzip.bytes);
+  const raw = zlib.gunzipSync(gz);
+  assert.equal(raw.length, mobManifest.atlas.bytes);
+  assert.equal(crypto.createHash('sha256').update(raw).digest('hex'), mobManifest.atlas.sha256);
+  const words = new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+  checkContinuumAtlas(words, 'vineyard mobile');
+
+  const pngDims = (buf) => [buf.readUInt32BE(16), buf.readUInt32BE(20)];
+  const webpDims = (buf) => {
+    const tag = buf.toString('ascii', 12, 16);
+    if (tag === 'VP8X') return [1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16)), 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16))];
+    if (tag === 'VP8L') { const bits = buf.readUInt32LE(21); return [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1]; }
+    if (tag === 'VP8 ') return [buf.readUInt16LE(26) & 0x3fff, buf.readUInt16LE(28) & 0x3fff];
+    throw Error(`Unsupported WebP chunk: ${tag}`);
+  };
+  for (const [key, grid, expectedTile] of [
+    ['bark-albedo.webp', VINEYARD_BARK_GRID, 512],
+    ['bark-detail.webp', VINEYARD_BARK_GRID, 512],
+    ['leaf-albedo.png', VINEYARD_LEAF_GRID, 256],
+    ['leaf-detail.png', VINEYARD_LEAF_GRID, 256],
+  ]) {
+    const buf = await fs.readFile(path.join(ROOT, VINEYARD_CONTINUUM_ASSETS[key]));
+    const [w, h] = key.endsWith('.png') ? pngDims(buf) : webpDims(buf);
+    assert.equal(w, grid[0] * expectedTile, `${key} width must match ${grid[0]}x${expectedTile}`);
+    assert.equal(h, grid[1] * expectedTile, `${key} height must match ${grid[1]}x${expectedTile}`);
+    assert.ok(w <= 2048 && h <= 2048, `${key} (${w}x${h}) must stay <= 2048px on every axis for iOS Safari`);
+  }
+});
+
+test('vineyard and orchard wood-only ballistics hit pitched stakes & trunks, pass through leaves, wound/fell, and persist across streams', async () => {
+  const manifest = JSON.parse(await fs.readFile(path.join(ROOT, 'assets/vineyard-continuum/manifest.json'), 'utf8'));
+  const shapes = buildVineyardTrunkShapes(manifest);
+  assert.equal(shapes.length, VINEYARD_TYPES.length);
+  for (let i = 0; i < shapes.length; i++) {
+    assert.ok(shapes[i].count >= 4, `prototype ${i} (${VINEYARD_TYPES[i]}) must have wood collision capsules`);
+  }
+
+  // Instance 0: hillside vine-a pitched slightly along +X; Instance 1: stout olive-a tree at (20, 10, 0).
+  const instances = [
+    { position: [0, 10, 0], turn: [0, 0, Math.sin(0.1), Math.cos(0.1)], scale: 1.0, type: 0, species: 'grapevine', seed: 1, tint: [1, 1, 1] },
+    { position: [20, 10, 0], turn: [0, 0, 0, 1], scale: 1.0, type: 5, species: 'olive', seed: 2, tint: [1, 1, 1] },
+  ];
+  const damageData = new Float32Array(instances.length * 4);
+  const grid = buildVineyardTrunkGrid(instances, shapes, damageData);
+
+  // 1. Shot passing high through upper grape leaves (y=1.18 at x=0, away from stake at x=-1.76) must pass cleanly through!
+  const leafMiss = sweepVineyardTrunks(grid, [0, 11.18, -3], [0, 11.18, 3], 0.06);
+  assert.equal(leafMiss, null, 'shot through airy grape leaves above wood must not stop on foliage');
+
+  // 2. Shot striking the pitched chestnut stake near local x=-1.76, y=0.6 -> hits cleanly and snaps on one 24-pdr hit!
+  const cos2 = Math.cos(0.2), sin2 = Math.sin(0.2);
+  const stakeWX = -1.76 * cos2 - 0.6 * sin2;
+  const stakeWY = 10 + (-1.76 * sin2 + 0.6 * cos2);
+  const stakeHit = sweepVineyardTrunks(grid, [stakeWX, stakeWY, -4], [stakeWX, stakeWY, 4], 0.08);
+  assert.ok(stakeHit, 'shot at pitched chestnut trellis stake must register a wood hit');
+  assert.equal(stakeHit.sceneryType, 'vineyard');
+  assert.equal(stakeHit.treeIndex, 0);
+  assert.equal(stakeHit.vineyardTree.onTrunk, true);
+
+  const strikes = new Map();
+  const vineRes = strikeVineyardInstance(
+    instances, damageData, 0, shapes[0],
+    { energy: 350000, bearing: Math.PI * 0.5, height: stakeHit.vineyardTree.height, onTrunk: true, hot: true, now: 12.5, groundAt: () => 10 },
+    strikes,
+  );
+  assert.equal(vineRes.felled, true, '24-pounder round shot must snap and fell a chestnut vine stake');
+  assert.ok(damageData[0] < 0, 'felled vine bay writes negative fall start time into GPU damage buffer');
+  assert.ok(damageData[3] > 0, 'felled vine bay writes expanded frustum reach');
+
+  // Grapevine bays tip rigidly sideways at ground level (height=0), so shots above ground pass cleanly over!
+  assert.equal(vineRes.record.height, 0, 'felled grapevine bay must hinge rigidly at ground level (height=0)');
+  const highWX = -1.76 * cos2 - 1.15 * sin2;
+  const highWY = 10 + (-1.76 * sin2 + 1.15 * cos2);
+  const overFelledVine = sweepVineyardTrunks(grid, [highWX, highWY, -4], [highWX, highWY, 4], 0.06);
+  assert.equal(overFelledVine, null, 'shot above felled grapevine bay must pass cleanly through');
+
+  // 3. Stout gnarled olive trunk: low-energy grazing shot wounds first (damageData > 0), second heavy shot fells it
+  // leaving a standing stump that still stops low shots while letting high shots fly cleanly over!
+  const oliveHit = sweepVineyardTrunks(grid, [20, 10.6, -5], [20, 10.6, 5], 0.08);
+  assert.ok(oliveHit, 'shot at olive trunk must hit');
+  assert.equal(oliveHit.sceneryType, 'orchard');
+  assert.equal(oliveHit.treeIndex, 1);
+
+  const wound1 = strikeVineyardInstance(
+    instances, damageData, 1, shapes[5],
+    { energy: 250000, bearing: Math.PI * 0.5, height: oliveHit.vineyardTree.height, onTrunk: true, hot: false, now: 14.0, groundAt: () => 10 },
+    strikes,
+  );
+  assert.equal(wound1.felled, false, 'moderate round shot should wound stout gnarled olive trunk first');
+  assert.ok(damageData[4] > 0, 'wounded olive writes positive wound code into GPU damage buffer');
+
+  const fell2 = strikeVineyardInstance(
+    instances, damageData, 1, shapes[5],
+    { energy: 900000, bearing: Math.PI * 0.5, height: oliveHit.vineyardTree.height, onTrunk: true, hot: false, now: 16.0, groundAt: () => 10 },
+    strikes,
+  );
+  assert.equal(fell2.felled, true, 'second heavy cannonball must fell wounded olive trunk');
+  assert.ok(damageData[4] < 0);
+  const overOliveStump = sweepVineyardTrunks(grid, [20, 11.4, -5], [20, 11.4, 5], 0.06);
+  assert.equal(overOliveStump, null, 'shot above felled olive stump height must fly cleanly over');
+  const onOliveStump = sweepVineyardTrunks(grid, [20, 10.25, -5], [20, 10.25, 5], 0.06);
+  assert.ok(onOliveStump && onOliveStump.treeIndex === 1, 'shot below felled olive stump height must still stop on the standing stump');
+
+  // 4. Blast damage & save/restore round-trip!
+  const blastInsts = [
+    { position: [50, 10, 0], turn: [0, 0, 0, 1], scale: 1.0, type: 1, species: 'grapevine', seed: 3, tint: [1, 1, 1] },
+  ];
+  const blastDmg = new Float32Array(4);
+  const b1 = blastVineyardInstance(blastInsts, blastDmg, 0, shapes[1], 51, 0, strikes, { now: 20, groundAt: () => 10 });
+  assert.equal(b1.felled, false);
+  const b2 = blastVineyardInstance(blastInsts, blastDmg, 0, shapes[1], 51, 0, strikes, { now: 21, groundAt: () => 10 });
+  assert.equal(b2.felled, true, 'two close blasts must topple a vine bay');
+
+  const saved = forestStrikesToSave(strikes, { x: 0, z: 0 });
+  assert.equal(saved.length, 3);
+  const restored = forestStrikesFromSave(saved, { x: 0, z: 0 });
+  assert.equal(restored.size, 3);
+});
+
+test('multi-section and camera-centered mobile streaming re-prioritize nearest vineyards/orchards under capacity caps', () => {
+  const makeBoard = (ox, oz) => ({
+    origin: { x: ox, z: oz },
+    span: 1000,
+    uses: [{ kind: OLD_WORLD_LAND.VINES, heading: 0, wild: false }],
+    figures: [[ox - 40, oz - 40, ox + 40, oz - 40, ox + 40, oz + 40, ox - 40, oz + 40]],
+    roads: [], lanes: [], streets: [], bridges: [], rivers: [], squares: [], lots: [],
+  });
+  const secA = { board: makeBoard(0, 0), region: { x: 0, z: 0, span: 1000 } };
+  const secB = { board: makeBoard(2000, 0), region: { x: 2000, z: 0, span: 1000 } };
+
+  // Uncapped multi-section: combines BOTH sections with zero duplicates.
+  const both = buildVineyardInstancesFromSections({
+    sections: [secA, secB],
+    groundAt: () => 20,
+    maxInstances: 5000,
+    croftLayout: false,
+  });
+  const hasA = both.some((inst) => Math.abs(inst.position[0]) < 100);
+  const hasB = both.some((inst) => Math.abs(inst.position[0] - 2000) < 100);
+  assert.ok(hasA && hasB, 'multi-section builder must populate both primary and neighbor sections');
+  assert.equal(both.clipped, false);
+
+  // Capped mobile streaming: focus near secB populates secB first and sets clipped=true!
+  const nearB = buildVineyardInstancesFromSections({
+    sections: [secA, secB],
+    groundAt: () => 20,
+    maxInstances: 100,
+    focus: { x: 2000, z: 0 },
+    croftLayout: false,
+  });
+  assert.equal(nearB.length, 100);
+  assert.equal(nearB.clipped, true);
+  assert.ok(nearB.every((inst) => Math.abs(inst.position[0] - 2000) < 100), 'camera-focused mobile cap must populate nearest section first');
 });

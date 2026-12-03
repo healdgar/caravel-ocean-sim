@@ -21,6 +21,7 @@ import {
 import { validateForestContinuumManifest } from '../js/forest-continuum.js';
 import { validateMeadowGrass } from '../js/meadow-continuum.js';
 import { CREW_CONTINUUM_BODIES, validateCrewContinuumManifest } from '../js/crew-continuum.js';
+import { validateVineyardContinuumManifest } from '../js/vineyard-continuum.js';
 import { roomyHeap } from './roomy-heap.mjs';
 
 roomyHeap();
@@ -69,6 +70,14 @@ const JOBS = [
     outDir: 'assets/mobile-continuum/tropical-meadow',
     minLevel: 4,
     validate: validateMeadowGrass,
+  },
+  {
+    name: 'vineyard',
+    kind: 'vineyard',
+    srcDir: 'assets/vineyard-continuum',
+    outDir: 'assets/mobile-continuum/vineyard',
+    minLevel: 2,
+    validate: validateVineyardContinuumManifest,
   },
   ...CREW_CONTINUUM_BODIES.map(({ id }) => ({
     name: `crew-${id}`,
@@ -347,7 +356,7 @@ for (const job of JOBS) {
   const outDir = path.join(root, job.outDir);
   fs.mkdirSync(outDir, { recursive: true });
   let extraLog = '';
-  if (job.kind === 'forest') {
+  if (job.kind === 'forest' || job.kind === 'vineyard') {
     nextManifest.types.forEach((t, i) => {
       const pt = perType[i];
       if (t.clusters && typeof t.clusters === 'object') {

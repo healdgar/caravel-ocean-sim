@@ -291,15 +291,18 @@ export function stepBoatRotation(boat, axis, waveAngle, moment, dt, addedDamping
   const hydro=boat.hydrodynamics,I=hydro[axis+'Inertia'],K=hydro[axis+'Stiffness'];
   const speed=Math.abs(boatForwardSpeed(boat));
   const froude=speed/Math.sqrt(9.81*boat.length);
-  // Extra flow past the hull/keel damps motion underway, even with bare poles.
-  const B=hydro[axis+'Damping']*(1+Math.min(.5,froude*1.5))+Math.max(0,addedDamping);
+  // boatHydrodynamics preserves historical scalar damping (zeta=0.50 roll, 0.70 pitch);
+  // dynamic seakeeping uses physical underdamped wooden-hull damping (zeta~0.41 roll, 0.35 pitch)
+  // alongside hydrodynamic strip crossflow damping passed in via addedDamping.
+  const axisDampScale=axis==='roll'?0.82:axis==='pitch'?0.50:1.0;
+  const B=hydro[axis+'Damping']*axisDampScale*(1+Math.min(.25,froude*.8))+Math.max(0,addedDamping);
   const steps=Math.ceil(dt*120),h=dt/steps,key=axis+'Velocity';
   for(let i=0;i<steps;i++){
     const torque=moment+K*Math.sin(waveAngle-boat[axis]);
     boat[key]=(boat[key]+torque/I*h)/(1+B/I*h);
     boat[axis]+=boat[key]*h;
     // No capsize/flooding solver: bound out-of-model attitudes, retaining inertia inside it.
-    const limit=Math.PI/3;
+    const limit=Math.PI*0.42;
     if(Math.abs(boat[axis])>limit){boat[axis]=Math.sign(boat[axis])*limit;if(boat[axis]*boat[key]>0)boat[key]=0;}
   }
 }
@@ -336,7 +339,7 @@ export function boatWaveSlope(boat, time) {
 // Share of the long-wave Froude-Krylov pressure force passed to surge. A game
 // tuning (3dcbb60), not a derived coefficient: full coupling swung a caravel
 // about 2.8 m/s through an ordinary 0.06-slope swell.
-export const WAVE_SURGE_COUPLING = 0.35;
+export const WAVE_SURGE_COUPLING = 0.68;
 export function stepBoatSurge(boat, slope, dt, windSpeed = 0, windDirection = 0) {
   boat.leewayDistance = 0;
   boat.waterYawMoment=boat.sailYawMoment=boat.rowingYawMoment=boat.waterYawDamping=0;
@@ -393,6 +396,16 @@ export function stepBoatSurge(boat, slope, dt, windSpeed = 0, windDirection = 0)
   const target = boat.speed * KNOT_TO_MPS;
   const thrust = hydro.drag * target * Math.abs(target) * driveFactor;
   const waveForce = -1025 * 9.81 * hydro.volume * slope * WAVE_SURGE_COUPLING * (1 - sinkProgress * 0.85);
+  // Pure sea-surface wave tilt (excluding flooding/grounding static list) drives lateral
+  // Froude-Krylov wave sway and quartering-sea broaching yaw torque; zero on calm water.
+  const waveSurfRoll = Number.isFinite(boat.waveSurfaceRoll) ? boat.waveSurfaceRoll : 0;
+  const waveSurfPitch = Number.isFinite(boat.waveSurfacePitch) ? boat.waveSurfacePitch : 0;
+  const waveSwayForce = -1025 * 9.81 * hydro.volume * Math.sin(waveSurfRoll) * WAVE_SURGE_COUPLING * 0.65 * (1 - sinkProgress * 0.85);
+  const waveBroachYaw = -1025 * 9.81 * hydro.volume * boat.length * Math.sin(waveSurfPitch) * Math.sin(waveSurfRoll) * 0.14 * (1 - sinkProgress * 0.85);
+  const orbX = Number.isFinite(boat.waveOrbitalX) ? boat.waveOrbitalX : 0;
+  const orbZ = Number.isFinite(boat.waveOrbitalZ) ? boat.waveOrbitalZ : 0;
+  const waveSurgeOrb = (orbX * Math.sin(heading) - orbZ * Math.cos(heading)) * (1 - sinkProgress * 0.85);
+  const waveSwayOrb = (orbX * Math.cos(heading) + orbZ * Math.sin(heading)) * (1 - sinkProgress * 0.85);
   // Optional world-space loads (e.g. an anchor rode) pass through the same
   // inertial integrator as wind and wave pressure. Units: N, clockwise N m.
   const externalX=Number.isFinite(external?.x)?external.x:0,externalZ=Number.isFinite(external?.z)?external.z:0;
@@ -415,14 +428,14 @@ export function stepBoatSurge(boat, slope, dt, windSpeed = 0, windDirection = 0)
       // explicit flat-water default is never used implicitly by the game.
       blades=rowingForces(rowLoads,boat,{surge:velocity,sway:sideways,sampleWater:boat.rowingWater?.sample??boatNoRowingWater});
     }
-    lateralState.surge=velocity;lateralState.sway=sideways;lateralState.yawRate=boat.yawRate??0;
+    lateralState.surge=velocity-waveSurgeOrb;lateralState.sway=sideways-waveSwayOrb;lateralState.yawRate=boat.yawRate??0;
     lateralState.rollRate=boat.rollVelocity;lateralState.pitchRate=boat.pitchVelocity;lateralState.heaveRate=isSunk?0:(boat.heaveVelocity??0);
     lateralState.roll=boat.roll;lateralState.pitch=boat.pitch;
     const water=evaluateHullLateral(lateral.force,lateral.descriptor,lateralState);
     const waterRollMom=isSunk?water.rollMoment*(1-sinkProgress*0.9):water.rollMoment;
     // Put each local force at its actual depth/longitudinal station. Its
     // diagonal resistance is implicit; this avoids explicit drag overshoot.
-    stepBoatRotation(boat,'roll',attitude.roll??0,(loads?.rollMoment??0)+(blades?.rollMoment??0)+waterRollMom+water.rollDamping*boat.rollVelocity,h,water.rollDamping);
+    stepBoatRotation(boat,'roll',attitude.roll??0,(loads?.rollMoment??0)+(blades?.rollMoment??0)+waterRollMom+water.rollDamping*0.35*boat.rollVelocity,h,water.rollDamping*0.35);
     stepBoatRotation(boat,'pitch',attitude.pitch??0,(loads?.pitchMoment??0)+(blades?.pitchMoment??0),h);
     const lowSpeedDriveBoost=1+0.85*Math.max(0,1-Math.abs(velocity)/(3.0*KNOT_TO_MPS));
     const sailForward=loads?(loads.forward>0?loads.forward*sailDriveScale*lowSpeedDriveBoost:velocity>0?loads.forward*.15:loads.forward):thrust;
@@ -434,10 +447,10 @@ export function stepBoatSurge(boat, slope, dt, windSpeed = 0, windDirection = 0)
     const next = 2 * free / (1 + Math.sqrt(1 + 4 * drag / inertia * h * Math.abs(free)));
     distance += (velocity + next) * 0.5 * h;
     velocity = next;
-    const lateralFree=sideways+((loads?.side??0)+(blades?.side??0)+externalSide+water.side+water.sideDamping*sideways)/lateralInertia*h;
+    const lateralFree=sideways+((loads?.side??0)+(blades?.side??0)+waveSwayForce+externalSide+water.side+water.sideDamping*sideways)/lateralInertia*h;
     const nextSide=lateralFree/(1+water.sideDamping/lateralInertia*h);
     sidewaysDistance += (sideways + nextSide) * 0.5 * h; sideways = nextSide;
-    boat.waterYawMoment+=water.yawMoment/steps;boat.sailYawMoment+=(loads?.yawMoment??0)/steps;boat.waterYawDamping+=water.yawDamping/steps;
+    boat.waterYawMoment+=(water.yawMoment+waveBroachYaw)/steps;boat.sailYawMoment+=(loads?.yawMoment??0)/steps;boat.waterYawDamping+=water.yawDamping/steps;
     boat.rowingYawMoment+=(blades?.yawMoment??0)/steps;
   }
   boat.yawLoadRevision=boat.revision;
@@ -468,6 +481,23 @@ export function boatSpring(state, key, target, omega, dt, targetVelocity = 0) {
   const decay = Math.exp(-omega * dt);
   state[key] = target + targetVelocity * dt + (offset + c * dt) * decay;
   state[velocity] = targetVelocity + (relativeVelocity - omega * c * dt) * decay;
+}
+
+// Exact analytical underdamped spring step (0 < zeta < 1) for realistic buoyant heave overshoot,
+// 100% frame-rate independent and unconditionally stable at any dt.
+export function boatUnderdampedSpring(state, key, target, omega, zeta, dt, targetVelocity = 0) {
+  if (!(dt > 0) || !Number.isFinite(dt)) return;
+  if (zeta >= 0.999) { boatSpring(state, key, target, omega, dt, targetVelocity); return; }
+  const velocity = key + 'Velocity';
+  const w = Math.max(omega, 1e-4);
+  const wd = w * Math.sqrt(1 - zeta * zeta);
+  const offset = (state[key] || 0) - target;
+  const relVel = (state[velocity] || 0) - targetVelocity;
+  const decay = Math.exp(-zeta * w * dt);
+  const cos = Math.cos(wd * dt), sin = Math.sin(wd * dt);
+  const b = (relVel + zeta * w * offset) / wd;
+  state[key] = target + targetVelocity * dt + decay * (offset * cos + b * sin);
+  state[velocity] = targetVelocity + decay * ((b * wd - zeta * w * offset) * cos - (offset * wd + zeta * w * b) * sin);
 }
 
 // Transform a local look vector by hull roll, pitch, then compass heading.

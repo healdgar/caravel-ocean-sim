@@ -19,6 +19,13 @@ import { CONTINUUM_RECORD_WGSL } from './continuum-cut.js';
 import { CONTINUUM_WIND_FORM, CONTINUUM_WIND_BONES, CONTINUUM_WIND_SKELETON, CONTINUUM_CROWN_BARE } from './continuum-wind.js';
 import { CONTINUUM_CARD_BARE } from './continuum-cards.js';
 import {
+  FOREST_FALL_HEIGHT_STEPS,
+  FOREST_FALL_BEARINGS,
+  FOREST_FALL_REST_MIN_DEG,
+  FOREST_WOUND_BEARINGS,
+  FOREST_FALL_SECONDS,
+} from '../forest-trunks.js';
+import {
   VINEYARD_MAT,
   VINEYARD_SPECIES,
   VINEYARD_CONTINUUM_MATERIAL,
@@ -129,7 +136,7 @@ fn vineLeafSharpenAlpha(viewDist:f32,rawAlpha:f32,ux:vec2f,uy:vec2f)->f32 {
 struct VineyardBotany { albedo:vec3f, normal:vec3f, roughness:f32, alpha:f32, translucency:f32, matFlag:f32 };
 fn vineSampleBotany(
   matId:u32,ao:f32,tone:f32,exposure:f32,uv:vec2f,ux:vec2f,uy:vec2f,dx:vec3f,dy:vec3f,
-  geomN:vec3f,season:VineyardSeason,front:bool,hasCached:bool,cachedPigment:vec4f,farMean:bool,
+  geomN:vec3f,season:VineyardSeason,front:bool,hasCached:bool,cachedPigment:vec4f,farMean:bool
 )->VineyardBotany {
   var out:VineyardBotany;
   out.normal=geomN*select(-1.0,1.0,front);
@@ -146,7 +153,11 @@ fn vineSampleBotany(
       pigment=textureSampleLevel(vineLeafAlbedo,vineClampSampler,vec2f(0.5),layer,maxMip);
       detail=vec4f(0.0,0.0,1.0,0.55*pigment.a);
     }else{
-      pigment=select(textureSampleGrad(vineLeafAlbedo,vineClampSampler,uv,layer,ux,uy),cachedPigment,hasCached);
+      if(hasCached){
+        pigment=cachedPigment;
+      }else{
+        pigment=textureSampleGrad(vineLeafAlbedo,vineClampSampler,uv,layer,ux,uy);
+      }
       detail=vineDetailSigned(textureSampleGrad(vineLeafDetail,vineClampSampler,uv,layer,ux,uy));
     }
     var own=vineOwnColour(pigment);
@@ -256,11 +267,12 @@ var<private> vineLastHasPigment:bool=false;
 var<private> vineLastPigment:vec4f=vec4f(1.0);
 
 fn vineyardSampleMask(alpha:f32,seed:u32,pixel:vec2f,samples:u32)->u32 {
-  let n=clamp(samples,1u,8u);let p=vec2u(pixel);
-  let r=continuumHash(seed^continuumHash(p.x)^continuumHash(p.y*0x9e3779b9u));
-  let cov=clamp(alpha,0.0,1.0)*f32(n);let whole=u32(floor(cov));
-  let count=min(n,whole+select(0u,1u,fract(cov)>f32(r&65535u)/65536.0));
-  let bits=(1u<<count)-1u;let rot=(r>>16u)%n;
+  let n=clamp(samples,1u,8u);let a=clamp(alpha,0.0,1.0);
+  if(n==1u){return select(0u,1u,a>=0.42);}
+  let ign=fract(52.9829189*fract(dot(floor(pixel),vec2f(0.06711056,0.00583715)))+f32(seed&1023u)*0.61803398875);
+  let cov=a*f32(n);let whole=u32(floor(cov));
+  let count=min(n,whole+select(0u,1u,fract(cov)>ign));
+  let bits=(1u<<count)-1u;let rot=(seed>>10u)%n;
   return ((bits<<rot)|(bits>>(n-rot)))&((1u<<n)-1u);
 }
 
@@ -309,6 +321,14 @@ fn vineyardContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>)
     return;
   }
 
+  // Raw splintered heartwood gouge on struck stakes and orchard trunks (continuumWindWound).
+  if(s.what==CONTINUUM_CLUSTER_ENTRY&&!isLeaf&&!isFruit&&(s.record.tag.x&CONTINUUM_STRUCK)!=0u){
+    let localN=continuumQuat(vec4f(-s.record.turn.xyz,s.record.turn.w),s.normal);
+    let wound=continuumWindWound(s.record.tag.y,s.local,localN);
+    (*v).season=vec4f(0.0,0.0,0.0,wound);
+    return;
+  }
+
   // Far body & horizon splat: whole-crown seasonal turning and winter thinning (evergreen olives keep spare.y==0 -> crownOn==1).
   if(s.what!=CONTINUUM_CLUSTER_ENTRY&&(isLeaf||isFruit)){
     if(isFruit&&vineFruitState(matId,vineSeason).x<=0.04){
@@ -346,7 +366,7 @@ fn vineyardContinuumCoverage(v:ContinuumVarying,front:bool)->u32 {
     return 0xffffffffu;
   }
   let viewDist=length(continuumEye()-v.world);
-  let near=mix(0.70,1.0,smoothstep(14.0,55.0,viewDist));
+  let near=mix(0.85,1.0,smoothstep(10.0,32.0,viewDist));
   let layer=vineLeafLayer(matId);
   let pigment=textureSampleGrad(vineLeafAlbedo,vineClampSampler,v.uv,layer,ux*near,uy*near);
   vineLastPigment=pigment;
@@ -364,14 +384,17 @@ fn vineyardContinuumCoverage(v:ContinuumVarying,front:bool)->u32 {
 
 fn vineyardLandShadow(world:vec3f,normal:vec3f)->vec3f {
   if(landSH.origin.w<0.5){return vec3f(1.0);}
-  let facing=select(-1.0,1.0,dot(normal,landSH.sun.xyz)>=0.0);
-  let offset=normal*facing*0.04+landSH.sun.xyz*0.03;
+  let nl=dot(normal,landSH.sun.xyz);
+  let facing=select(-1.0,1.0,nl>=0.0);
+  let tex=max(landSH.texel.x,0.08);
+  let sinA=sqrt(max(1.0-nl*nl,0.0));
+  let offset=normal*facing*(tex*0.32+tex*0.40*sinA)+landSH.sun.xyz*(tex*0.24);
   let p=landSH.lightView*vec4f(world-landSH.origin.xyz+offset,1.0);
   let uv=p.xy*vec2f(0.5,-0.5)+0.5;
   let edge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
   let fade=smoothstep(0.0,0.06,edge)*step(0.0,p.z)*step(p.z,1.0);
   if(fade<=0.0){return vec3f(1.0);}
-  let refZ=min(p.z-0.08/max(landSH.sun.w,1.0),0.99999);
+  let refZ=min(p.z-max(0.08,tex*0.75)/max(landSH.sun.w,1.0),0.99999);
   let at=clamp(uv,vec2f(0.001),vec2f(0.999));
   let dim=vec2f(textureDimensions(landSolidShadow));
   let stepUV=0.65/max(dim,vec2f(1.0));
@@ -417,14 +440,22 @@ fn vineyardContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   }else{
     let bot=vineSampleBotany(
       matId,ao,tone,exposure,v.uv,ux,uy,across,down,geomN,vineSeason,front||isSplat,
-      vineLastHasPigment,vineLastPigment,isFar,
+      vineLastHasPigment,vineLastPigment,isFar
     );
     n=bot.normal;
     albedo=bot.albedo*select(woodTint,v.tint,isLeaf||isSplat);
     if((isLeaf||isSplat)&&v.season.w>0.0){
       albedo=continuumLeafInSeason(albedo,v.season);
+    }else if(!isLeaf&&!isSplat&&!vineIsFruitMat(matId)&&v.season.w>0.02){
+      // Fresh splintered heartwood exposed inside a cannonball trunk/stake gouge.
+      let gash=smoothstep(0.08,0.65,v.season.w);
+      let sapwood=vec3f(0.38,0.27,0.14)*(0.55+0.45*ao)*woodTint;
+      albedo=mix(albedo,sapwood,gash*0.88);
+      rough=mix(bot.roughness,0.94,gash);
     }
-    rough=bot.roughness;
+    if(!(!isLeaf&&!isSplat&&!vineIsFruitMat(matId)&&v.season.w>0.02)){
+      rough=bot.roughness;
+    }
     translucency=bot.translucency*(1.0-0.35*clamp(v.season.w,0.0,1.0));
   }
 
@@ -486,7 +517,7 @@ const VINEYARD_CONTINUUM_SHADOW = Object.freeze({
 `,
   own: true,
   coverage: true,
-  varyings: [['uv', 'vec2f'], ['kept', 'f32'], ['leafLayer', 'i32', true], ['seed', 'u32', true]],
+  varyings: [['uv', 'vec2f'], ['kept', 'f32'], ['leafLayer', 'u32', true], ['seed', 'u32', true]],
   wgsl: () => {
     const M = VINEYARD_MAT;
     const MT = VINEYARD_CONTINUUM_MATERIAL;
@@ -499,15 +530,13 @@ fn vineyardShadowFruitSize(matId:u32)->f32 {
   return 1.0;
 }
 fn vineyardShadowSampleMask(alpha:f32,seed:u32,pixel:vec2f)->u32 {
-  let p=vec2u(pixel);
-  let r=continuumHash(seed^continuumHash(p.x)^continuumHash(p.y*0x9e3779b9u));
-  return select(0u,1u,clamp(alpha,0.0,1.0)>f32(r&65535u)/65536.0);
+  return select(0u,1u,clamp(alpha,0.0,1.0)>=0.42);
 }
 fn vineyardContinuumShadowVarying(s:ContinuumSurface,v:ptr<function,ContinuumShadowVarying>) {
   (*v).seed=continuumHash(s.vertex^(s.record.tag.z*0x9e3779b9u));
   (*v).kept=select(1.0,s.thinned,s.thinned>0.0);
   (*v).uv=vec2f(0.5);
-  (*v).leafLayer=-1;
+  (*v).leafLayer=0xffffffffu;
   let packed=unpack4x8unorm(s.word);
   let matId=u32(round(packed.x*255.0));
   if(s.what==CONTINUUM_CLUSTER_ENTRY){
@@ -520,7 +549,7 @@ fn vineyardContinuumShadowVarying(s:ContinuumSurface,v:ptr<function,ContinuumSha
       let uvLow=vec2f(continuumTypeF(s.model,${MT.uvLow}u),continuumTypeF(s.model,${MT.uvLow + 1}u));
       let uvScale=vec2f(continuumTypeF(s.model,${MT.uvScale}u),continuumTypeF(s.model,${MT.uvScale + 1}u));
       (*v).uv=uvLow+continuumUV(s.vertex)*uvScale;
-      (*v).leafLayer=i32(matId-${M.LEAF_VINE}u);
+      (*v).leafLayer=matId-${M.LEAF_VINE}u;
     }
     return;
   }
@@ -531,8 +560,8 @@ fn vineyardContinuumShadowVarying(s:ContinuumSurface,v:ptr<function,ContinuumSha
 fn vineyardContinuumShadowCoverage(v:ContinuumShadowVarying)->u32 {
   let ux=dpdx(v.uv);
   let uy=dpdy(v.uv);
-  if(v.leafLayer>=0){
-    let alpha=textureSampleGrad(vineShadowLeafAlbedo,vineShadowClampSampler,v.uv,v.leafLayer,ux,uy).a*v.kept;
+  if(v.leafLayer<4u){
+    let alpha=textureSampleGrad(vineShadowLeafAlbedo,vineShadowClampSampler,v.uv,i32(v.leafLayer),ux,uy).a*v.kept;
     return vineyardShadowSampleMask(alpha,v.seed,continuumShadowPixel(v.shadowCell));
   }
   if(v.kept>=0.999){return 0xffffffffu;}
@@ -604,7 +633,7 @@ fn vineyardContinuumCardBake(v:ContinuumCardBakeVarying,front:bool)->ContinuumCa
     vec4f(1.0,0.78,1.0,0.0)
   );
   let bot=vineSampleBotany(
-    matId,ao,tone,exposure,v.uv,ux,uy,dx,dy,geomN,peakSeason,front,false,vec4f(1.0),false,
+    matId,ao,tone,exposure,v.uv,ux,uy,dx,dy,geomN,peakSeason,front,false,vec4f(1.0),false
   );
   let isLeaf=vineIsLeafMat(matId);
   let cardAlpha=select(1.0,clamp(bot.alpha*2.05,0.0,1.0),isLeaf)*keepAlpha;
@@ -666,6 +695,7 @@ struct VineyardWindUniform {
 @group(0) @binding(3) var<storage,read_write> vineyardWindState:array<vec4f>;
 @group(0) @binding(4) var<storage,read_write> vineyardPoses:array<vec4f>;
 @group(0) @binding(5) var<storage,read_write> vineyardRecords:array<ContinuumRecord>;
+@group(0) @binding(6) var<storage,read> vineyardDamage:array<vec4f>;
 
 const VINEYARD_WIND_BONES:u32=${B}u;
 const VINEYARD_WIND_SKELETON:u32=${S}u;
@@ -839,9 +869,56 @@ fn vineyardWindStep(skeleton:u32,model:u32,toward:vec3f,speed:f32,gust:f32,phase
   let bearing=min(u32(floor(fract(atan2(w.y,w.x)*0.15915494+${(1 + 0.5 / NB).toFixed(4)})*${NB}.0)),${NB - 1}u);
   let lane=model*${L}u+bearing*2u+(vineyardWindHash(seed^0x6c8e9cf5u)&1u);
   let skelOffset=f32(lane*VINEYARD_WIND_SKELETON);
-  vineyardPoses[poseAt]=vec4f(skelOffset,-1.0,0.0,${F.STANDING}.0);
-  vineyardPoses[poseAt+1u]=vec4f(0.0);
+
+  // Per-instance ballistic damage (js/vineyard-continuum.js): quadratic hinge fall over ${FOREST_FALL_SECONDS} s or
+  // trunk/stake wound gouge, transformed cleanly into the instance's 3D quaternion local frame (AGENTS.md rule 3.6).
+  let dmg=vineyardDamage[i];
+  let felled=dmg.x<0.0;
+  let wounded=dmg.x>0.0;
+  var form=${F.STANDING}u;
+  var held=vec4f(0.0);
+  var activeSkel=skelOffset;
+  if(felled){
+    let code=u32(dmg.y);
+    let rest=(${FOREST_FALL_REST_MIN_DEG}.0+f32(code>>18u))*0.01745329;
+    var angle=rest;
+    let age=F.camPos.w+dmg.x;
+    if(dmg.x>-1e8&&age>=0.0){
+      let e=min(age/${FOREST_FALL_SECONDS.toFixed(4)},1.0);
+      angle=rest*e*e;
+    }
+    let worldB=f32((code>>11u)&${FOREST_FALL_BEARINGS - 1}u)/${FOREST_FALL_BEARINGS}.0*6.2831853;
+    let localBDir=vineyardWindRotate(invTurn,vec3f(cos(worldB),0.0,sin(worldB)));
+    var localB=atan2(localBDir.z,localBDir.x);
+    var hingeY=f32(code&2047u)/${FOREST_FALL_HEIGHT_STEPS}.0;
+    if(model<=2u){
+      // 3.6 m trellis bays tip rigidly sideways across the row (local ±Z) around ground level (y=0) so low leaves/canes
+      // never stretch across a mid-air hinge and the ±1.8 m row span never seesaws into the air.
+      hingeY=0.0;
+      localB=select(1.5707963,-1.5707963,localBDir.z<0.0);
+    }else if(model>=7u){
+      // Fig canopies hang down to ~0.73 m; keep hinge below the lowest leaf so foliage never straddles the snap.
+      hingeY=min(hingeY,0.60);
+    }else{
+      hingeY=min(hingeY,1.15);
+    }
+    form=${F.FELLED}u;
+    activeSkel=-1.0;
+    held=vec4f(hingeY,localB,angle,0.0);
+  }else if(wounded){
+    let code=u32(dmg.x);
+    let worldB=f32((code>>11u)&${FOREST_WOUND_BEARINGS - 1}u)/${FOREST_WOUND_BEARINGS}.0*6.2831853;
+    let localBDir=vineyardWindRotate(invTurn,vec3f(cos(worldB),0.0,sin(worldB)));
+    let localB=atan2(localBDir.z,localBDir.x);
+    form=${F.WOUNDED}u;
+    held=vec4f(f32(code&2047u)/${FOREST_FALL_HEIGHT_STEPS}.0,localB,f32(code>>17u)/127.0,0.0);
+  }
+  vineyardPoses[poseAt]=vec4f(activeSkel,-1.0,0.0,f32(form));
+  vineyardPoses[poseAt+1u]=held;
   vineyardPoses[poseAt+2u]=vec4f(0.0);
+  let baseTag=rec.tag.x&~CONTINUUM_STRUCK;
+  vineyardRecords[i].tag.x=baseTag|select(0u,CONTINUUM_STRUCK,felled||wounded);
+  vineyardRecords[i].tag.w=bitcast<u32>(select(0.0,dmg.w,felled));
 
   // Per-instance deciduous leaf phenology clocks (spare.y/z -> continuumLeafSeason + continuumCardVS).
   // Evergreen olives carry dates.z == 0.0 -> spare.y = 0u -> always in full silvery leaf.

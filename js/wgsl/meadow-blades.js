@@ -1013,9 +1013,9 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, 
   // The one: the piece over this pixel's patch of ground, hashed by it, drawn by the odds a line meets it. A pixel
   // broader than a blade shows as many blades side by side as it holds widths of one, so it strays from their mean
   // by the one's own stray over the root of that many; past a few metres a pixel, not at all.
-  if (foot > 3.0) { return top; }
+  if (foot > 0.28) { return top; }
   let spacing = inverseSqrt(MEADOW_BLADE_DENSITY);
-  let grain = max(foot, spacing);
+  let grain = exp2(floor(log2(max(foot, spacing))));
   let cell = vec2i(floor(p / grain));
   let h0 = continuumHash((bitcast<u32>(cell.x) * 0x8da6b343u) ^ continuumHash(bitcast<u32>(cell.y) * 0xd8163841u + 0x5bd1e995u));
   let onFloor = meadowBladeUnit(continuumHash(h0 + 0x51ed270bu)) < top.lying;
@@ -1030,7 +1030,7 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, 
     species = span.x + k + 1u;
   }
   let sp = sward.species[species];
-  top.single = sqrt(clamp(sp.tip.w / max(foot, 1e-4), 0.0, 1.0)) * (1.0 - smoothstep(2.0, 3.0, foot));
+  top.single = sqrt(clamp(sp.tip.w / max(foot, 1e-4), 0.0, 1.0)) * (1.0 - smoothstep(0.08, 0.28, foot));
   let h2 = continuumHash(h1 + 0x4c8a5f13u);
   let h3 = continuumHash(h2 + 0x2545f491u);
   let lying = onFloor || (meadowShapeOf(sp) >= MEADOW_SHAPE_OVAL);

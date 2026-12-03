@@ -484,11 +484,12 @@ fn forestNativeTexels(material:ForestLeafMaterial,ux:vec2f,uy:vec2f)->f32{
 // The samples of a pixel a leaf card covers: its coverage times the samples, rounded by a hash of the card and the
 // pixel and rotated by it, so cards seen through one another keep independent footprints.
 fn forestLeafSampleMask(alpha:f32,seed:u32,pixel:vec2f,samples:u32)->u32{
- let n=clamp(samples,1u,8u);let p=vec2u(pixel);
- let random=continuumHash(seed^continuumHash(p.x)^continuumHash(p.y*0x9e3779b9u));
- let coverage=clamp(alpha,0.,1.)*f32(n);let whole=u32(floor(coverage));
- let count=min(n,whole+select(0u,1u,fract(coverage)>f32(random&65535u)/65536.));
- let bits=(1u<<count)-1u;let rotation=(random>>16u)%n;
+ let n=clamp(samples,1u,8u);let a=clamp(alpha,0.,1.);
+ if(n==1u){return select(0u,1u,a>=0.42);}
+ let ign=fract(52.9829189*fract(dot(floor(pixel),vec2f(0.06711056,0.00583715)))+f32(seed&1023u)*0.61803398875);
+ let coverage=a*f32(n);let whole=u32(floor(coverage));
+ let count=min(n,whole+select(0u,1u,fract(coverage)>ign));
+ let bits=(1u<<count)-1u;let rotation=(seed>>10u)%n;
  return ((bits<<rotation)|(bits>>(n-rotation)))&((1u<<n)-1u);
 }
 `;
@@ -942,12 +943,14 @@ fn forestContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>){
 // tiny moving foliage cards; solid bark/ground/walls retain full 4-tap landShadowVisibility).
 fn forestLeafShadowVis(world:vec3f,normal:vec3f)->vec3f{
  if(landSH.origin.w<0.5){return vec3f(1.0);}
- let facing=select(-1.0,1.0,dot(normal,landSH.sun.xyz)>=0.0);
- let p=landSH.lightView*vec4f(world-landSH.origin.xyz+normal*facing*0.032+landSH.sun.xyz*0.025,1.0);
+ let nl=dot(normal,landSH.sun.xyz);
+ let facing=select(-1.0,1.0,nl>=0.0);
+ let tex=max(landSH.texel.x,0.08);
+ let p=landSH.lightView*vec4f(world-landSH.origin.xyz+normal*facing*(tex*0.32)+landSH.sun.xyz*(tex*0.24),1.0);
  let uv=p.xy*vec2f(0.5,-0.5)+0.5;
  let fade=landShadowCover(p);
  if(fade<=0.0){return vec3f(1.0);}
- let refZ=min(p.z-0.08/max(landSH.sun.w,1.0),0.99999);
+ let refZ=min(p.z-max(0.08,tex*0.75)/max(landSH.sun.w,1.0),0.99999);
  let s1=textureSampleCompareLevel(landSolidShadow,landShadowCompare,uv,refZ);
  return mix(vec3f(1.0),s1*landClothShadow(uv,refZ),fade);
 }
@@ -1052,7 +1055,7 @@ fn forestContinuumCoverage(v:ContinuumVarying,front:bool)->u32{
  }
  if((v.layer>>16u)==0u||layer==FOREST_UNTEXTURED){forestLastMask=0xffffffffu;return 0xffffffffu;}
  let viewDist=length(continuumEye()-v.world);
- let near=mix(.7,1.,smoothstep(30.,90.,viewDist));
+ let near=mix(.85,1.,smoothstep(10.,32.,viewDist));
  let pigment=forestNativeAlbedoOnly(forestNativeMaterials[layer],v.uv,ux*near,uy*near);
  forestLastPigment=pigment;forestLastHasPigment=true;
  let rawAlpha=pigment.a;

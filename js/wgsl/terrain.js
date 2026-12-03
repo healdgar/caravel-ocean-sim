@@ -1,4 +1,4 @@
-import { FRAME_WGSL, ATMO_CORE_WGSL } from './common.js';
+import { FRAME_WGSL, ATMO_CORE_WGSL, NOISE_WGSL } from './common.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
 import { CLOUD_SHADOW_BINDINGS } from './clouds.js';
 import { STREET_FIELD_RANGE_M, STREET_FIELD_EDGE_M } from '../town-streets.js';
@@ -361,7 +361,7 @@ export const COASTAL_FIELD_BAKE = FRAME_WGSL + /* wgsl */ `
 `;
 
 // Visual shore response, nearshore wave shoaling/breaking, and breakwater shelter.
-export const COASTAL_WATER = /* wgsl */ `
+export const COASTAL_WAVE_CORE = /* wgsl */ `
 @group(2) @binding(0) var coastalShelter:texture_2d<f32>;
 @group(2) @binding(1) var coastalSlope:texture_2d<f32>;
 @group(2) @binding(2) var coastalSampler:sampler;
@@ -513,6 +513,8 @@ fn coastalBreakerFoam(p:vec2f,height:f32,sl:vec2f,cws:CoastalWaveState)->f32{
   let depthBreak=smoothstep(0.18,0.56,dragRatio)*smoothstep(0.09,0.32,frontSlope)*smoothstep(-12.5,-0.5,bed)*(1.0-smoothstep(-0.06,0.45,bed));
   return clamp(max(cws.breakFoam,depthBreak*clamp(cws.swellScale*1.15,0.0,1.0)),0.0,1.0);
 }
+`;
+export const COASTAL_WATER = COASTAL_WAVE_CORE + /* wgsl */ `
 // The colour coming up through the water. Reflections, sun glitter and foam lie on top of it, so the
 // waves stay visible right up to the beach. Deep water (height never approaches -58 m) is left as it is.
 fn coastalBody(body:vec3f,bed:f32)->vec3f{
@@ -534,6 +536,11 @@ fn coastalSwash(color:vec3f,p:vec2f,bed:f32,height:f32,foamLight:vec3f)->vec3f{
   return mix(color,foamLight,swashRim*0.42);
 }
 `;
+// Coastal wave physics (coastalWaveState, coastalRefractDisp, coastalRefractSlope) for GPU compute passes
+// (buoyancy probes & trade vessel wave hydro) without rendering-only sky/atmosphere dependencies.
+export function coastalWaterComputeWGSL(group = 1) {
+  return NOISE_WGSL + 'const PI: f32 = 3.14159265358979;\n' + (group === 2 ? COASTAL_WAVE_CORE : COASTAL_WAVE_CORE.replaceAll('@group(2)', `@group(${group})`));
+}
 
 export const TERRAIN_LIGHT = FRAME_WGSL + ATMO_CORE_WGSL + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F:Frame;
@@ -602,23 +609,18 @@ fn landShadowCoverage(world:vec3f)->f32{
 // canvas stands between colours it (LAND_CLOTH_SHADOW).
 fn landShadowVisibility(world:vec3f,normal:vec3f)->vec3f{
   if(landSH.origin.w<0.5){return vec3f(1.0);}
-  let facing=select(-1.0,1.0,dot(normal,landSH.sun.xyz)>=0.0);
-  let offset=normal*facing*0.032+landSH.sun.xyz*0.025;
+  let nl=dot(normal,landSH.sun.xyz);
+  let facing=select(-1.0,1.0,nl>=0.0);
+  let tex=max(landSH.texel.x,0.08);
+  let sinA=sqrt(max(1.0-nl*nl,0.0));
+  let offset=normal*facing*(tex*0.32+tex*0.40*sinA)+landSH.sun.xyz*(tex*0.24);
   let p=landSH.lightView*vec4f(world-landSH.origin.xyz+offset,1.0);
   let uv=p.xy*vec2f(0.5,-0.5)+0.5;
   let fade=landShadowCover(p);
   if(fade<=0.0){return vec3f(1.0);}
-  // Eight centimetres along the ray, whatever depth the box was fitted to.
-  let refZ=min(p.z-0.08/max(landSH.sun.w,1.0),0.99999);
+  // Scale depth bias with shadow-map world texel size so coarse land boxes stay acne-free.
+  let refZ=min(p.z-max(0.08,tex*0.75)/max(landSH.sun.w,1.0),0.99999);
   let cloth=landClothShadow(uv,refZ);
-  let camDelta=world-F.camPos.xyz;
-  // Far ground takes one filtered tap and near ground four. The change is scattered over a band of
-  // distance, pixel by pixel, so it never draws a ring on the ground.
-  let scatter=fract(52.9829189*fract(dot(floor(world.xz*6.0),vec2f(0.06711056,0.00583715))));
-  if(dot(camDelta,camDelta)>mix(4225.0,7225.0,scatter)){
-    let s1=textureSampleCompareLevel(landSolidShadow,landShadowCompare,uv,refZ);
-    return mix(vec3f(1.0),s1*cloth,fade);
-  }
   let dim=vec2f(textureDimensions(landSolidShadow));
   let texel=0.65/max(dim,vec2f(1.0));
   var sum=0.0;
@@ -954,11 +956,13 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let windRipple=sin(world.x*3.3-world.z*2.1+pores*1.6)*(1.0-swashGloss);
     let sandRipple=(waveRipple*0.024+windRipple*0.014)*rippleW;
     // Baked distant canopy crown domes & inter-crown shadow pockets on forested terrain
-    let crownBillow=(abs(crownN1)*0.68+crownN2*0.32)*effCanopy*crownKeep;
-    let crownGap=clamp(0.40-abs(crownN1),0.0,0.40)*landDetailWeight(crownW1)*effCanopy*crownKeep;
+    let crownSmooth=sqrt(crownN1*crownN1+0.06);
+    let crownBillow=(crownSmooth*0.68+crownN2*0.32)*effCanopy*crownKeep;
+    let crownGap=clamp(0.42-crownSmooth,0.0,0.42)*landDetailWeight(crownW1)*effCanopy*crownKeep;
+    let crownBumpFade=1.0-smoothstep(0.35,1.4,footprint);
     let canopyTone=mix(vec3f(1.0),vec3f(1.0+crownN2*0.09,1.0+crownBillow*0.14,1.0-crownN2*0.06),effCanopy);
     albedo=baseSource*rockTone*canopyTone*(1.0+screeTone*rockKeep+blocks*.15+stone*0.11+cliffStrata*0.075+ledgeStep*0.06+cragFacet*0.05+pores*(0.055-beachSand*0.025)+sandRipple+crownBillow*0.20-crownGap*0.42-(fissure*.085+coarseFissure*.095)*rocky)*(1.0-basalWetRock*0.34);
-    let soil=stone*(0.025+vegetation*0.012)+pores*(0.006+vegetation*0.006)+sandRipple*0.42+crownBillow*0.42-crownGap*0.32;
+    let soil=stone*(0.025+vegetation*0.012)+pores*(0.006+vegetation*0.006)+sandRipple*0.42+(crownBillow*0.42-crownGap*0.32)*crownBumpFade;
     let rockRelief=stone*0.15+blocks*.24+cliffStrata*0.048+ledgeStep*0.042+cragFacet*0.035-fissure*0.075-coarseFissure*.11;
     relief=screeRelief*rockKeep+mix(soil,rockRelief,rocky*rockKeep);
     // Item 3: Valley/ridge macro cavity tone + soft multi-scale organic pasture/turf mottling on open lowlands (no zero-crossing contour rings).

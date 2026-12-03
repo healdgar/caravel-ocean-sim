@@ -63,7 +63,7 @@ export function createAstronomyClock(search=new URLSearchParams(),position={x:0,
   };
   clock.update=(elapsed=0,boat=position)=>{
     if(clock.mode==='astronomy')clock.elapsedSeconds+=Math.max(0,elapsed)*clock.rate;
-    const now=clock.epochMs+clock.elapsedSeconds*1000,o=astronomyObserver(clock.anchor,boat),key=[o.latitude.toFixed(5),o.longitude.toFixed(5),o.height.toFixed(0)].join(',');
+    const now=clock.epochMs+clock.elapsedSeconds*1000,o=astronomyObserver(clock.anchor,boat),key=[Math.round(o.latitude*200),Math.round(o.longitude*200),Math.round(o.height/50)].join(',');
     if(!clock.state||Math.abs(now-sampled)>=1000||key!==anchorKey){clock.state=computeAstronomy(now,o);sampled=now;anchorKey=key;}
     return clock.state;
   };

@@ -18,6 +18,7 @@ import { sweepJettySegment, applyJettyImpactDamage } from './port-props.js';
 import { TRACE_GUN_ARC_COS, WORK_GUNNER_BACK_M, WORK_GUNNER_BESIDE_M, portWorkBuildings, workPieceUnder } from './fort-plan.js';
 import { HARBOUR_GUN_RANGE_M } from './harbour-geography.js';
 import { FOREST_LONG_FALLEN, buildForestTrunkGrid, foreshorePalmPlacement, forestTrunkShape, sweepForestTrunks } from './forest-trunks.js';
+import { sweepVineyardTrunks } from './vineyard-continuum.js';
 import { landCraterSize } from './land-craters.js';
 import { createFortGarrison, stepFortGarrison } from './crew.js';
 import { DEFAULT_SHIP_COLORS, strikeVesselColors } from './ship-colors.js';
@@ -3925,6 +3926,12 @@ export function sweepScenerySegment(from, to, radius = 0.08, terrain, options = 
     }
   }
 
+  const vineyards = terrain.vineyardTrunks;
+  if (vineyards) {
+    const vHit = sweepVineyardTrunks(vineyards, from, to, radius);
+    if (vHit && (!best || vHit.fraction < best.fraction)) best = vHit;
+  }
+
   const bHit = terrain.sweepBoulderSegment?.(from, to, radius, options);
   if (bHit && (!best || bHit.fraction < best.fraction)) {
     best = {
@@ -3983,21 +3990,25 @@ export function applySceneryImpactDamage(terrain, event) {
       shardsReleased: struck?.shardsReleased ?? 0,
     };
   }
-  // A tree of the forest: the ball's mark goes in its root, on the GPU and in the save, as the next frame begins.
+  // A tree of the forest or a cultivated vineyard/orchard trunk/stake: the ball's mark goes on the GPU and in the save.
   const forestTree = event.forestTree ?? null;
-  if (forestTree) {
+  const vineyardTree = event.vineyardTree ?? null;
+  if (forestTree || vineyardTree) {
     const hot = event.ammo === 'hot';
-    // The ball's own energy, and whether it met the trunk or a limb: the trunk model decides what that does to
-    // this tree, so a slender palm snaps at once and a hardwood takes a wound first.
-    terrain.pendingForestStrikes ??= [];
-    terrain.pendingForestStrikes.push({ tree: forestTree, impact: { energy, bearing: Math.atan2(vel[2], vel[0]), hot } });
+    if (forestTree) {
+      terrain.pendingForestStrikes ??= [];
+      terrain.pendingForestStrikes.push({ tree: forestTree, impact: { energy, bearing: Math.atan2(vel[2], vel[0]), hot } });
+    } else {
+      terrain.pendingVineyardStrikes ??= [];
+      terrain.pendingVineyardStrikes.push({ tree: vineyardTree, impact: { energy, bearing: Math.atan2(vel[2], vel[0]), hot } });
+    }
     const firePort = hot ? terrain.port ?? terrain.ports?.[0] ?? null : null;
     if (firePort) {
       firePort.sceneryFires ??= [];
       if (firePort.sceneryFires.length >= 12) firePort.sceneryFires.shift();
       firePort.sceneryFires.push({ position: [pos[0], pos[1] + 1.2, pos[2]], intensity: 0.95, age: 0, seed: ((terrain.sceneryImpacts.length * 0.618 + 0.31) % 1) || 0.47 });
     }
-    const record = { position: [...pos], normal: [...normal], sceneryType: event.sceneryType ?? 'tree', energyKj: +(energy / 1000).toFixed(1), craterRadius, time: event.time ?? 0 };
+    const record = { position: [...pos], normal: [...normal], sceneryType: event.sceneryType ?? (vineyardTree ? 'orchard' : 'tree'), energyKj: +(energy / 1000).toFixed(1), craterRadius, time: event.time ?? 0 };
     if (terrain.sceneryImpacts.length >= 64) terrain.sceneryImpacts.shift();
     terrain.sceneryImpacts.push(record);
     event.materialClass = 'timber';

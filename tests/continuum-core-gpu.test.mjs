@@ -13,13 +13,19 @@ const hash = (value) => {
   x = Math.imul(x ^ (x >>> 15), 0x846ca68b) >>> 0;
   return (x ^ (x >>> 16)) >>> 0;
 };
-// The forest's own sample split (forestCrownSamples) as it stood before the core took it over.
-const forestSamples = (share, px, py, samples) => {
+// Reference matching ordered spatial IGN continuumSamples in js/continuum-core.js.
+const forestSamples = (share, px, py, samples, seed = 0) => {
   if (share <= 0) return 0;
-  const random = hash(px ^ hash((Math.imul(py, 0x9e3779b9) + 0x51ed270b) >>> 0));
-  const count = Math.min(samples, Math.floor(Math.fround(Math.fround(share * samples) + Math.fround((random & 65535) / 65536))));
+  if (samples === 1) return share >= 0.5 ? 1 : 0;
+  const sh = hash(seed);
+  const ox = Math.fround((sh & 255) * 0.25), oy = Math.fround(((sh >>> 8) & 255) * 0.25);
+  const dotVal = Math.fround(Math.fround(Math.fround(px + ox) * Math.fround(0.06711056)) + Math.fround(Math.fround(py + oy) * Math.fround(0.00583715)));
+  const f1 = Math.fround(dotVal - Math.floor(dotVal));
+  const p2 = Math.fround(Math.fround(52.9829189) * f1);
+  const dither = Math.fround(p2 - Math.floor(p2));
+  const count = Math.min(samples, Math.floor(Math.fround(Math.fround(share * samples) + dither)));
   const bits = count >= 32 ? 0xffffffff : (1 << count) - 1;
-  const rotation = (random >>> 16) % samples;
+  const rotation = (sh >>> 16) % samples;
   return ((bits << rotation) | (bits >>> (samples - rotation))) & ((1 << samples) - 1);
 };
 

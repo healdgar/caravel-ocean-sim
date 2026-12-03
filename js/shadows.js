@@ -26,21 +26,18 @@ export function fitVesselShadow(out,hull,sun,bounds,resolution,enabled=true) {
   const horizontal=Math.hypot(sx,sz);
   const rx=horizontal>1e-5?sz/horizontal:1,rz=horizontal>1e-5?-sx/horizontal:0;
   const ux=sy*rz,uy=sz*rx-sx*rz,uz=-sy*rx;
-  let xmin=Infinity,ymin=Infinity,zmin=Infinity,xmax=-Infinity,ymax=-Infinity,zmax=-Infinity;
-  for(let i=0;i<8;i++){
-    const x=bounds[(i&1)?3:0]*hull[12]/3.6;
-    const y=bounds[(i&2)?4:1]*(hull[3]>0?hull[3]:HULL_VERTICAL_SCALE);const z=bounds[(i&4)?5:2]*hull[13]/12;
-    const wx=hull[0]*x+hull[4]*y-hull[8]*z,wy=hull[1]*x+hull[5]*y-hull[9]*z,wz=hull[2]*x+hull[6]*y-hull[10]*z;
-    const px=rx*wx+rz*wz,py=ux*wx+uy*wy+uz*wz,pz=-sx*wx-sy*wy-sz*wz;
-    xmin=Math.min(xmin,px);xmax=Math.max(xmax,px);ymin=Math.min(ymin,py);ymax=Math.max(ymax,py);zmin=Math.min(zmin,pz);zmax=Math.max(zmax,pz);
-  }
-  // Margin includes animated canvas, rudder rotation, and the filter footprint.
-  const width=Math.ceil((xmax-xmin+2)*4)/4,height=Math.ceil((ymax-ymin+2)*4)/4;
+  // Rotation-invariant bounding sphere around the hull's local origin so roll, pitch,
+  // and yaw never resize texels, shift depth range, or swim shadows across deck and sails.
+  const sxH=hull[12]/3.6,syH=hull[3]>0?hull[3]:HULL_VERTICAL_SCALE,szH=hull[13]/12;
+  const rxMax=Math.max(Math.abs(bounds[0]),Math.abs(bounds[3]))*sxH;
+  const ryMax=Math.max(Math.abs(bounds[1]),Math.abs(bounds[4]))*syH;
+  const rzMax=Math.max(Math.abs(bounds[2]),Math.abs(bounds[5]))*szH;
+  const radius=Math.ceil((Math.hypot(rxMax,ryMax,rzMax)+2.0)*2)/2;
+  const width=radius*2,height=radius*2;
   const tx=width/resolution,ty=height/resolution;
-  const cx=Math.round((xmin+xmax)*0.5/tx)*tx,cy=Math.round((ymin+ymax)*0.5/ty)*ty;
-  zmin-=2;zmax+=2;const depth=zmax-zmin;
-  out.fill(0);out[0]=rx*2/width;out[8]=rz*2/width;out[12]=-cx*2/width;
-  out[1]=ux*2/height;out[5]=uy*2/height;out[9]=uz*2/height;out[13]=-cy*2/height;
+  const zmin=-radius-2,zmax=radius+2,depth=zmax-zmin;
+  out.fill(0);out[0]=rx*2/width;out[8]=rz*2/width;out[12]=0;
+  out[1]=ux*2/height;out[5]=uy*2/height;out[9]=uz*2/height;out[13]=0;
   out[2]=-sx/depth;out[6]=-sy/depth;out[10]=-sz/depth;out[14]=-zmin/depth;out[15]=1;
   out.set(hull.subarray(16,19),16);out[19]=enabled && sy>0?1:0;
   out.set(sun,20);out[23]=depth;out[24]=tx;out[25]=ty;
@@ -154,7 +151,7 @@ export function landShadowRelief(groundAt, camera, radius) {
 // Vertical relief spans the land shadow box may take. Stepping the span with hysteresis keeps
 // `height` (`ty`) and `depth` constant as the camera turns or pans across hilly coastal terrain,
 // preventing shadow-map texel grid resizes and vertical swimming.
-export const LAND_SHADOW_RELIEF_SPANS = Object.freeze([96, 160, 240, 360, 512]);
+export const LAND_SHADOW_RELIEF_SPANS = Object.freeze([96, 160, 240, 360, 512, 768, 1024]);
 export function landShadowReliefStep(needed, held = 0) {
   const fit = LAND_SHADOW_RELIEF_SPANS.find((span) => span >= needed) ?? LAND_SHADOW_RELIEF_SPANS.at(-1);
   return fit > held || needed < fit * 0.80 ? fit : held;
@@ -187,19 +184,22 @@ export function fitLandShadow(out, camera, groundY, sun, resolution = LAND_SHADO
   const originY = Math.round(cyWorld / 16) * 16;
   const originZ = Math.round(czWorld / 64) * 64;
   // The disc and its heights as the light sees them: across, up its own rows, and along its rays.
+  // A 2 m lateral margin absorbs the 4-texel snap (locking full-, half-res canvas, and quarter-res sea shadows together).
   const up = Math.hypot(ux, uz), along = Math.max(0, uy);
-  const width = Math.ceil(radius * 2);
+  const width = Math.ceil(radius * 2 + 2);
   const rowLow = -radius * up + Math.min(boxFloor * along, boxTop * along), rowHigh = radius * up + Math.max(boxFloor * along, boxTop * along);
-  const height = Math.max(Math.ceil(rowHigh - rowLow), 1);
+  const height = Math.max(Math.ceil(rowHigh - rowLow + 2), 1);
   const tx = width / resolution;
   const ty = height / resolution;
-  // Centre in the light's own axes from the world's origin, then to the nearest whole texel.
-  const px = Math.round((rx * cxWorld + rz * czWorld) / tx) * tx;
-  const py = Math.round((ux * cxWorld + uz * czWorld + (rowLow + rowHigh) / 2) / ty) * ty;
+  // Centre in the light's own axes from the world's origin, snapped to 4 whole texels (locks solid, 1/2 cloth, and 1/4 sea grids).
+  const snapX = tx * 4, snapY = ty * 4;
+  const px = Math.round((rx * cxWorld + rz * czWorld) / snapX) * snapX;
+  const py = Math.round((ux * cxWorld + uz * czWorld + (rowLow + rowHigh) / 2) / snapY) * snapY;
   const cx = px - (rx * originX + rz * originZ);
   const cy = py - (ux * originX + uy * originY + uz * originZ);
-  const pz0 = -sx * (cxWorld - originX) + sy * originY - sz * (czWorld - originZ);
-  const reach = radius * horizontal + 24;
+  // Anchor the depth range to the 64 m quantized origin so walking or bobbing never shifts depth quantization frame-to-frame.
+  const pz0 = sy * originY;
+  const reach = radius * horizontal + 72;
   const zmin = pz0 - reach - sy * boxTop;
   const zmax = pz0 + reach - sy * boxFloor;
   const depth = zmax - zmin;
@@ -258,7 +258,7 @@ function requestLandClothPackPipeline(device) {
 export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
   const B = GPUBufferUsage, T = GPUTextureUsage;
   const data = new Float32Array(28);
-  let heldRadius = 0, heldReliefSpan = 0, clothHeld = false, destroyed = false;
+  let heldRadius = 0, heldReliefSpan = 0, heldSun = null, clothHeld = false, destroyed = false;
   const uniform = device.createBuffer({ label: 'land shadow frame', size: 112, usage: B.UNIFORM | B.COPY_DST });
   const clothResolution = Math.max(1, resolution >> 1);
   const depth = (label, size) => device.createTexture({ label, size: [size, size], format: LAND_SHADOW_FORMAT, usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING });
@@ -344,7 +344,12 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
       const rawFloor = Math.floor(Math.min(cyWorld, Number.isFinite(low) ? Math.max(0, low) : cyWorld) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP - 2;
       const rawTop = Math.ceil((Math.max(cyWorld, Number.isFinite(high) ? high : cyWorld) + LAND_SHADOW_CASTER_RISE) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP;
       heldReliefSpan = landShadowReliefStep(rawTop - rawFloor, heldReliefSpan);
-      fitLandShadow(data, camera, groundY, sun, resolution, heldRadius, enabled, low, high, heldReliefSpan);
+      // Hold the light direction across sub-arcminute real-time astronomy ticks so the texel grid
+      // stays rock-steady instead of jumping ~0.5 texels every second at large world coordinates.
+      if (!heldSun || Math.hypot(sun[0] - heldSun[0], sun[1] - heldSun[1], sun[2] - heldSun[2]) > 0.0012 || (sun[1] > 0.01) !== (heldSun[1] > 0.01)) {
+        heldSun = [sun[0], sun[1], sun[2]];
+      }
+      fitLandShadow(data, camera, groundY, heldSun, resolution, heldRadius, enabled, low, high, heldReliefSpan);
       device.queue.writeBuffer(uniform, 0, data);
     },
     // `drawCasters(pass)` casts into the solid map; `drawCloth(pass)`, given while anything with canvas is shown, casts

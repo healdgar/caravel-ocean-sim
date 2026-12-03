@@ -172,6 +172,8 @@ fn boulderRockSurface(p:vec3f,baseN:vec3f,stone:vec4f,facetLight:f32,localY:f32,
     strataTint=vec3f(1.04,0.98,0.88);
   }
 
+  let coarseWeight=1.0-smoothstep(0.25,0.9,worldFoot);
+  let midWeight=1.0-smoothstep(0.08,0.32,worldFoot);
   let fineWeight=1.0-smoothstep(0.025,0.12,worldFoot);
   let microWeight=1.0-smoothstep(0.008,0.045,worldFoot);
 
@@ -180,14 +182,14 @@ fn boulderRockSurface(p:vec3f,baseN:vec3f,stone:vec4f,facetLight:f32,localY:f32,
 
   // Aperiodic anisotropic sedimentary/granite layering (stretched 3D noise along strata axis — zero sine contour rings).
   let stretchedP=p+strataAxis*(dot(p,strataAxis)*strataFreq*0.65);
-  let bandNoise=boulderRockFbm(stretchedP*1.95+warp*0.32);
-  let triGrain=boulderRockTriplanar(p,baseN,6.2);
+  let bandNoise=mix(0.5,boulderRockFbm(stretchedP*1.95+warp*0.32),coarseWeight);
+  let triGrain=mix(0.5,boulderRockTriplanar(p,baseN,6.2),midWeight);
   let strataVal=bandNoise*0.68+triGrain*0.32;
 
   // Crisp jagged hairline fracture fissures (narrow ridged valleys — zero blurry leopard-spot blotches).
   let crackFieldA=abs(boulderRockNoise3(p*2.6+warp*0.85+vec3f(3.7,14.1,8.9))*2.0-1.0);
   let crackFieldB=abs(boulderRockNoise3(p*7.4-warp*0.45-vec3f(9.2,4.6,12.3))*2.0-1.0);
-  let seamA=1.0-smoothstep(0.015,0.105+worldFoot*0.35,crackFieldA);
+  let seamA=(1.0-smoothstep(0.015,0.105+worldFoot*0.35,crackFieldA))*coarseWeight;
   let seamB=(1.0-smoothstep(0.012,0.085+worldFoot*0.45,crackFieldB))*fineWeight;
   let crack=clamp(max(seamA*0.82,seamB*0.65),0.0,1.0);
 
@@ -197,7 +199,7 @@ fn boulderRockSurface(p:vec3f,baseN:vec3f,stone:vec4f,facetLight:f32,localY:f32,
   let fineB=boulderRockNoise3(p*58.0+vec3f(9.4,1.3,4.6));
   let quartzFleck=smoothstep(0.68,0.92,fineA)*0.30*fineWeight+smoothstep(0.72,0.95,fineB)*0.24*microWeight;
   let micaFleck=smoothstep(0.30,0.06,fineA)*0.32*fineWeight+smoothstep(0.26,0.05,fineB)*0.20*microWeight;
-  let speckleMod=mix(1.0,0.78+0.42*grainMid,0.45+0.55*fineWeight)*(1.0+(quartzFleck-micaFleck)*speckleAmp);
+  let speckleMod=mix(1.0,0.78+0.42*grainMid,0.35*midWeight+0.65*fineWeight)*(1.0+(quartzFleck-micaFleck)*speckleAmp);
 
   // Crisp close-up micro-bump normal from multi-octave granular rock relief + hairline fissures.
   var n=baseN;

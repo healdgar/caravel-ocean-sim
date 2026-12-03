@@ -106,7 +106,8 @@ fn vesselShadow(world:vec3f,normal:vec3f)->vec3f {
   // the solid map and the canvas's, as a ship's own map does. A ship's own map keeps the full filter.
   let isLand=SH.texel.z>0.5;
   let facing=select(-1.0,1.0,dot(normal,SH.sun.xyz)>=0.0);
-  let offset=normal*facing*select(0.008,0.005,isLand)+SH.sun.xyz*select(0.006,0.004,isLand);
+  let landTex=max(SH.texel.x,0.08);
+  let offset=normal*facing*select(0.008,landTex*0.35,isLand)+SH.sun.xyz*select(0.006,landTex*0.25,isLand);
   let p=SH.lightView*vec4f(world-SH.origin.xyz+offset,1.0);
   let uv=p.xy*vec2f(0.5,-0.5)+0.5;
   if(any(uv<vec2f(0)) || any(uv>vec2f(1)) || p.z<0.0){return vec3f(1);}
@@ -117,9 +118,9 @@ fn vesselShadow(world:vec3f,normal:vec3f)->vec3f {
     let step=vec2i(i32(corner&1u),i32(corner>>1u));let at=clamp(cell+step,vec2i(0),dim-1);
     let weight=select(1.0-phase.x,phase.x,step.x==1)*select(1.0-phase.y,phase.y,step.y==1);
     let depth=min(textureLoad(solidShadow,at,0),textureLoad(canvasShadow,at,0));
-    // Clear/further depth is not a blocker and must not drag the estimated
-    // separation toward the far plane at a magnified shadow silhouette.
-    if(depth<p.z-.00002){blockerSum+=depth*weight;blockerWeight+=weight;}
+    // Smooth cutoff avoids binary penumbra-radius jumps on grazing mast/deck contacts.
+    let bW=weight*smoothstep(0.00001,0.00012,p.z-depth);
+    blockerSum+=depth*bW;blockerWeight+=bW;
   }
   let blocker=select(p.z,blockerSum/max(blockerWeight,.000001),blockerWeight>.000001);
   // Solar angular radius grows the penumbra with receiver distance. The cap
@@ -129,7 +130,7 @@ fn vesselShadow(world:vec3f,normal:vec3f)->vec3f {
   let tentRadius=min(radius,vec2f(1.5));let spread=max(radius/1.5,vec2f(1));
   let horizontal=shadowTentAxis(uv.x,f32(dim.x),tentRadius.x);
   let vertical=shadowTentAxis(uv.y,f32(dim.y),tentRadius.y);
-  let reference=min(p.z-0.00002,0.99999);
+  let reference=min(p.z-select(0.00002,max(0.08,landTex*0.85)/max(SH.sun.w,1.0),isLand),0.99999);
   let span=SH.texel.xy*vec2f(dim);
   let right=vec3f(SH.lightView[0].x,SH.lightView[1].x,SH.lightView[2].x)*span.x*0.5;
   let up=vec3f(SH.lightView[0].y,SH.lightView[1].y,SH.lightView[2].y)*span.y*0.5;
@@ -383,11 +384,19 @@ const SEA_LEVEL=-0.05;
     z=L[0].z*dx+L[1].z*dy+L[2].z*dz+L[3].z;
   }
   let reference=clamp(z-0.00002,0.0,0.99999);
-  let solid=textureSampleCompareLevel(solidShadow,shadowCompare,uv,layer,reference);
-  let cloth=textureSampleCompareLevel(canvasShadow,shadowCompare,uv,layer,reference);
+  let solidDim=vec2f(textureDimensions(solidShadow));
+  let du=0.45/max(solidDim,vec2f(1.0));
+  let solid=(textureSampleCompareLevel(solidShadow,shadowCompare,uv+vec2f(-du.x,-du.y),layer,reference)
+    +textureSampleCompareLevel(solidShadow,shadowCompare,uv+vec2f(du.x,-du.y),layer,reference)
+    +textureSampleCompareLevel(solidShadow,shadowCompare,uv+vec2f(-du.x,du.y),layer,reference)
+    +textureSampleCompareLevel(solidShadow,shadowCompare,uv+vec2f(du.x,du.y),layer,reference))*0.25;
+  let cloth=(textureSampleCompareLevel(canvasShadow,shadowCompare,uv+vec2f(-du.x,-du.y),layer,reference)
+    +textureSampleCompareLevel(canvasShadow,shadowCompare,uv+vec2f(du.x,-du.y),layer,reference)
+    +textureSampleCompareLevel(canvasShadow,shadowCompare,uv+vec2f(-du.x,du.y),layer,reference)
+    +textureSampleCompareLevel(canvasShadow,shadowCompare,uv+vec2f(du.x,du.y),layer,reference))*0.25;
   let through=textureSampleLevel(canvasFilter,shadowLinear,uv,layer,0.0);
   let transmission=select(vec3f(1),clamp(through.rgb/max(through.a,0.000001),vec3f(0),vec3f(1)),through.a>0.000001);
-  let at=vec2i(uv*vec2f(textureDimensions(solidShadow)));
+  let at=vec2i(uv*solidDim);
   let nearest=min(textureLoad(solidShadow,at,layer,0),textureLoad(canvasShadow,at,layer,0));
   let height=max(reference-nearest,0.0)*SH.sun.w;
   textureStore(seaOut,id.xy,vec4f(solid*mix(transmission,vec3f(1),cloth),clamp(height/${SEA_SHADOW_HEIGHT_RANGE_M}.0,0.0,1.0)));

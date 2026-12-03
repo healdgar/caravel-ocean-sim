@@ -391,7 +391,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     textureStore(shaftOut,vec2i(id.xy),vec4f(0.0,0.0,0.0,distKm));
     return;
   }
-  let jitter=fract(shaftHash(id.xy)+f32(u32(CF.screen.z)%64u)*0.61803398875);
+  let jitter=fract(52.9829189*fract(dot(vec2f(id.xy),vec2f(0.06711056,0.00583715))));
   let phase=sunCone*(0.14+1.65*pow(saturate(cosSun),5.0));
   let lowSun=smoothstep(0.025,0.14,F.sunDir.y)*(1.0-0.55*smoothstep(0.32,0.82,F.sunDir.y));
   let hazeGain=(0.0024+F.atmo.x*0.0014)*lowSun*phase;

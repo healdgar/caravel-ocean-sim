@@ -1,4 +1,4 @@
-import { WAVE_READING_LIFE_S, boatHydrodynamics, boatTargets, boatWaveAttitude, boatWaveSlope, stepBoatSurge, stepBoatSteering, boatSpring } from './boat.js';
+import { WAVE_READING_LIFE_S, boatHydrodynamics, boatTargets, boatWaveAttitude, boatWaveSlope, stepBoatSurge, stepBoatSteering, boatSpring, boatUnderdampedSpring } from './boat.js';
 import { requirePlayableShipModel } from './ship-models.js';
 import {getShipParts} from './ship-parts.js';
 
@@ -61,16 +61,25 @@ export function acceptVesselProbe(boat,state,heights,time,revision,length,beam){
   if(!Number.isFinite(time)||!Number.isFinite(length)||!Number.isFinite(beam))return false;
   if(revision!==boat.revision)return false;
   const probeSlice=typeof heights.subarray==='function'?heights.subarray(0,9):heights.slice(0,9);
-  const next={...boatTargets(probeSlice,length,beam),...boatWaveAttitude(heights[10],heights[11],boat.heading)};
+  // Drive heave, pitch, and roll directly from the 3x3 Gerstner-inverted actual sea surface heights
+  // so hull attitude stays locked in phase with real crests/troughs, coastal shoaling, and wakes.
+  const next=boatTargets(probeSlice,length,beam);
   if(!AXES.every((key)=>Number.isFinite(next[key])))return false;
   const elapsed=time-state.time,placed=state.time<0,valid=state.revision===revision&&elapsed>0&&elapsed<WAVE_READING_LIFE_S;
   for(const key of AXES){
-    const limit=key==='heave'?8:1.2;
+    const limit=key==='heave'?12:2.4;
     const rate=valid?Math.max(-limit,Math.min(limit,(next[key]-boat.target[key])/elapsed)):0;
     state.rate[key]=valid?state.rate[key]+(rate-state.rate[key])*(1-Math.exp(-elapsed*8)):0;
     if(!Number.isFinite(state.rate[key]))state.rate[key]=0;
     if(placed){boat[key]=next[key]-(key==='heave'?boat.hydrodynamics.sinkage:0);boat[key+'Velocity']=0;}
   }
+  const dispX=heights.length>=14&&Number.isFinite(heights[12])?heights[12]:0;
+  const dispZ=heights.length>=14&&Number.isFinite(heights[13])?heights[13]:0;
+  const rawOrbX=valid&&Number.isFinite(state.dispX)?Math.max(-5,Math.min(5,(dispX-state.dispX)/elapsed)):0;
+  const rawOrbZ=valid&&Number.isFinite(state.dispZ)?Math.max(-5,Math.min(5,(dispZ-state.dispZ)/elapsed)):0;
+  state.dispX=dispX;state.dispZ=dispZ;
+  boat.waveOrbitalX=valid?(boat.waveOrbitalX||0)+(rawOrbX-(boat.waveOrbitalX||0))*(1-Math.exp(-elapsed*8)):0;
+  boat.waveOrbitalZ=valid?(boat.waveOrbitalZ||0)+(rawOrbZ-(boat.waveOrbitalZ||0))*(1-Math.exp(-elapsed*8)):0;
   if(placed)boat.revision++;
   Object.assign(boat.target,next);state.time=time;state.revision=boat.revision;
   boat.waveSlopeX=heights[10];boat.waveSlopeZ=heights[11];boat.waveSampleTime=time;boat.waveRevision=boat.revision;
@@ -106,6 +115,9 @@ export function stepVessel(boat,probe,dt,time,windSpeed,windDirection,steering=0
     predicted[key]=(boat.target[key]+rateVal*age)*waveDecay;
     if(!Number.isFinite(predicted[key]))predicted[key]=0;
   }
+  boat.waveSurfacePitch=fresh?predicted.pitch:0;
+  boat.waveSurfaceRoll=fresh?predicted.roll:0;
+  if(!fresh){boat.waveOrbitalX=0;boat.waveOrbitalZ=0;}
   if(dmg){
     predicted.roll+=(dmg.floodingRoll??0);
     predicted.pitch+=(dmg.floodingPitch??0);
@@ -135,6 +147,6 @@ export function stepVessel(boat,probe,dt,time,windSpeed,windDirection,steering=0
     if(terrain)boat.coastBlocked=terrain.constrain(boat,previousX,previousZ);
   }
   const heaveRate=fresh&&Number.isFinite(probe?.rate?.heave)?probe.rate.heave*waveDecay:0;
-  boatSpring(boat,'heave',predicted.heave-boat.hydrodynamics.sinkage-extraSink,boat.hydrodynamics.heaveOmega,dt,heaveRate);
+  boatUnderdampedSpring(boat,'heave',predicted.heave-boat.hydrodynamics.sinkage-extraSink,boat.hydrodynamics.heaveOmega,0.90,dt,heaveRate);
   sanitizeVesselState(boat,previousX,previousZ,safeHeading);
 }

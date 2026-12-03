@@ -426,9 +426,10 @@ export function createOpticalOcean(coast='',depthFirst=true,surfaceWaves=false,c
   return depthFirst?optical.replace(OCEAN_HULL_MASK,''):optical;
 }
 
-// Samples the displaced surface height under the camera (inverting the horizontal
-// displacement with a few fixed-point iterations).
-export const HEIGHT_PROBE = WAKE_SAMPLE + FRAME_WGSL + /* wgsl */ `
+// Samples the displaced surface height under the hull & camera (inverting the horizontal
+// Gerstner displacement with damped fixed-point iterations matching OCEAN_VS).
+function buildHeightProbeWGSL(wakeSample, extraBindings = '', coast = '', useShallow = false) {
+  return wakeSample + FRAME_WGSL + coast + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var dispTex: texture_2d_array<f32>;
 @group(0) @binding(2) var samp: sampler;
@@ -439,24 +440,37 @@ struct ProbeBoat { config: vec4f, origin: vec4f };
 @group(0) @binding(6) var wakeTex: texture_2d<f32>;
 @group(0) @binding(7) var wakeSamp: sampler;
 @group(0) @binding(8) var slopeTex: texture_2d_array<f32>;
+` + extraBindings + /* wgsl */ `
 var<workgroup> pressureSlopes: array<vec2f, 10>;
-fn dispAt(xz: vec2f) -> vec3f {
-  var d = vec3f(0.0);
+var<workgroup> horizDisps: array<vec2f, 10>;
+var<workgroup> centerInfo: array<f32, 2>;
+fn dispAt(xz: vec2f) -> vec4f {
+  ${coast ? 'let cws = coastalWaveState(xz);' : ''}
+  var disp = vec3f(0.0);
   for (var c = 0u; c < ${CASCADES}u; c++) {
-    d += textureSampleLevel(dispTex, samp, xz * F.cascInvL[c >> 2u][c & 3u], c, 0.0).xyz;
+    let cw = ${coast ? 'select(cws.chopScale, cws.swellScale, c <= 1u)' : '1.0'};
+    var d = textureSampleLevel(dispTex, samp, xz * F.cascInvL[c >> 2u][c & 3u], c, 0.0).xyz * cw;
+    ${coast ? 'if (c <= 1u) { d = coastalRefractDisp(d, cws); }' : ''}
+    disp += d;
   }
-  return d;
+  ${coast ? 'disp += cws.dispOffset;' : ''}
+  let sweCoastV = ${coast ? '(1.0 - smoothstep(5.0, 14.0, max(0.0, -cws.bed))) * smoothstep(0.18, 0.72, cws.swellScale)' : '0.0'};
+  return vec4f(disp, sweCoastV);
 }
 fn pressureSlopeAt(xz: vec2f) -> vec2f {
+  ${coast ? 'let cws = coastalWaveState(xz);' : ''}
   var slope = vec2f(0.0);
   // Hull-footprint filtering prevents sparse quadrature aliasing short chop.
-  // This is a shallow-draft, long-wave pressure approximation, not diffraction.
   let footprint = max(max(boat.config.y, boat.config.z) / 3.0, 3.1);
   for (var c = 0u; c < ${CASCADES}u; c++) {
     let invL = F.cascInvL[c >> 2u][c & 3u];
     let lod = max(0.0, log2(max(1.0, footprint * invL * f32(textureDimensions(slopeTex).x))));
-    slope += textureSampleLevel(slopeTex, samp, xz * invL, c, lod).xy;
+    let cw = ${coast ? 'select(cws.chopScale, cws.swellScale, c <= 1u)' : '1.0'};
+    var sc = textureSampleLevel(slopeTex, samp, xz * invL, c, lod).xy * cw;
+    ${coast ? 'if (c <= 1u) { sc = coastalRefractSlope(xz, sc, cws); }' : ''}
+    slope += sc;
   }
+  ${coast ? 'slope += cws.extraSlope;' : ''}
   return slope;
 }
 @compute @workgroup_size(10)
@@ -465,39 +479,73 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let right = vec2f(cos(boat.config.x), sin(boat.config.x));
   let f = (f32(id.x / 3u) - 1.0) * boat.config.y * 0.5;
   let r = (f32(id.x % 3u) - 1.0) * boat.config.z * 0.5;
-  let goal = select(boat.origin.xz + forward * f + right * r,F.camPos.xz,id.x == 9u);
+  let goal = select(boat.origin.xz + forward * f + right * r, F.camPos.xz, id.x == 9u);
   var x0 = goal;
-  for (var i = 0; i < 4; i++) {
+  // Damped fixed-point Gerstner inversion converges cleanly even on steep choppy=1.6 crests.
+  for (var i = 0; i < 5; i++) {
     let d = dispAt(x0);
-    x0 = goal - d.xz;
+    x0 += (goal - x0 - d.xz) * 0.62;
   }
-  let rawH = dispAt(x0).y + wakeAt(goal).x;
+  let finalD = dispAt(x0);
+  let sweH = ${coast && useShallow ? 'select(0.0, shallowWaterAt(goal).x * finalD.w, finalD.w > 0.001)' : '0.0'};
+  let rawH = finalD.y + wakeAt(goal).x + sweH;
   let hOk = (rawH == rawH) && (abs(rawH) < 1e4);
-  outH[id.x] = select(0.0, rawH, hOk);
+  let safeH = select(0.0, rawH, hOk);
+  outH[id.x] = safeH;
   pressureSlopes[id.x] = vec2f(0.0);
+  horizDisps[id.x] = vec2f(0.0);
+  if (id.x == 4u) {
+    centerInfo[0] = ${coast ? 'coastalWaveState(x0).swellScale' : '1.0'};
+    centerInfo[1] = safeH;
+  }
   if (id.x < 9u) {
     let wf = select(1.0, 4.0, id.x / 3u == 1u);
     let wr = select(1.0, 4.0, id.x % 3u == 1u);
-    // Linear incident-wave gradient at the undisturbed world position. Exclude
-    // the ship's own wake and choppy horizontal displacement from propulsion.
-    let rawSlope = pressureSlopeAt(goal) * wf * wr / 36.0;
+    let weight = wf * wr / 36.0;
+    let rawSlope = pressureSlopeAt(x0) * weight;
     let sOk = (rawSlope == rawSlope) & (abs(rawSlope) < vec2f(1e4));
     pressureSlopes[id.x] = select(vec2f(0.0), rawSlope, sOk);
+    let rawDisp = finalD.xz * weight;
+    let dOk = (rawDisp == rawDisp) & (abs(rawDisp) < vec2f(1e4));
+    horizDisps[id.x] = select(vec2f(0.0), rawDisp, dOk);
   }
   workgroupBarrier();
   if (id.x == 0u) {
     var meanSlope = vec2f(0.0);
-    for (var i = 0u; i < 9u; i++) { meanSlope += pressureSlopes[i]; }
+    var meanDisp = vec2f(0.0);
+    for (var i = 0u; i < 9u; i++) {
+      meanSlope += pressureSlopes[i];
+      meanDisp += horizDisps[i];
+    }
     let mOk = (meanSlope == meanSlope) & (abs(meanSlope) < vec2f(1e4));
     let safeSlope = select(vec2f(0.0), meanSlope, mOk);
-    outH[10] = safeSlope.x; outH[11] = safeSlope.y;
+    let hDispOk = (meanDisp == meanDisp) & (abs(meanDisp) < vec2f(1e4));
+    let safeDisp = select(vec2f(0.0), meanDisp, hDispOk);
+    outH[10] = safeSlope.x;
+    outH[11] = safeSlope.y;
+    outH[12] = safeDisp.x;
+    outH[13] = safeDisp.y;
+    outH[14] = centerInfo[0];
+    outH[15] = centerInfo[1];
   }
 }
 `;
+}
 
-export const FLEET_HEIGHT_PROBE=HEIGHT_PROBE.replace(WAKE_SAMPLE,FLEET_WAKE_SAMPLE)+/* wgsl */ `
+export const HEIGHT_PROBE = buildHeightProbeWGSL(WAKE_SAMPLE);
+export const FLEET_HEIGHT_PROBE = buildHeightProbeWGSL(FLEET_WAKE_SAMPLE, /* wgsl */ `
 @group(0) @binding(9) var<uniform> I2:Interaction;
 @group(0) @binding(10) var wakeTex2:texture_2d<f32>;
-`;
-export const SCENE_HEIGHT_PROBE=FLEET_HEIGHT_PROBE.replace(FLEET_WAKE_SAMPLE,SCENE_WAKE_SAMPLE)
-  +surfaceWaveSource(0,11,12);
+`);
+export function createSceneHeightProbe(coast = '') {
+  return buildHeightProbeWGSL(
+    SCENE_WAKE_SAMPLE,
+    /* wgsl */ `
+@group(0) @binding(9) var<uniform> I2:Interaction;
+@group(0) @binding(10) var wakeTex2:texture_2d<f32>;
+` + surfaceWaveSource(0, 11, 12),
+    coast,
+    true,
+  );
+}
+export const SCENE_HEIGHT_PROBE = createSceneHeightProbe('');

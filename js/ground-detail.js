@@ -4,7 +4,9 @@ import { GROUND_DETAIL_BAKE, GROUND_DETAIL_MEAN, GROUND_DETAIL_SIZE } from './wg
 
 export const ARCH_MATERIAL_SIZE = 256;
 export const ARCH_MATERIAL_LAYERS = 18;
-export const ARCH_LAYER_STRIDE = 87360; // 256^2 + 128^2 + 64^2 + 32^2 + 16^2 + 8^2
+export const ARCH_MIPS = 9; // Full 256 -> 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1 mip chain (zero 8x8 distant roof/wall aliasing)
+export const ARCH_LAYER_STRIDE = 87381; // sum_{k=0..8} (256 >> k)^2 = 87360 + 16 + 4 + 1
+const ARCH_SRGB_TO_LIN = Float32Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
 
 // Nothing in the bake depends on the port, so every terrain on a device takes the same one: a second
 // landfall fetches, decodes, mips and bakes nothing. A terrain's dispose() leaves it standing for the
@@ -75,7 +77,7 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
             let prevSize = ARCH_MATERIAL_SIZE;
             let dstOff = baseWordOff + ARCH_MATERIAL_SIZE * ARCH_MATERIAL_SIZE;
             const isNormalLayer = (layer & 1) === 1;
-            for (let m = 1; m <= 5; m++) {
+            for (let m = 1; m < ARCH_MIPS; m++) {
               const nextSize = prevSize >> 1;
               for (let y = 0; y < nextSize; y++) {
                 const y0 = (y * 2) * prevSize;
@@ -86,11 +88,12 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
                   const w10 = archWords[prevOff + y0 + x0 + 1];
                   const w01 = archWords[prevOff + y1 + x0];
                   const w11 = archWords[prevOff + y1 + x0 + 1];
-                  let r = ((w00 & 255) + (w10 & 255) + (w01 & 255) + (w11 & 255) + 2) >> 2;
-                  let g = (((w00 >>> 8) & 255) + ((w10 >>> 8) & 255) + ((w01 >>> 8) & 255) + ((w11 >>> 8) & 255) + 2) >> 2;
-                  let b = (((w00 >>> 16) & 255) + ((w10 >>> 16) & 255) + ((w01 >>> 16) & 255) + ((w11 >>> 16) & 255) + 2) >> 2;
                   const a = (((w00 >>> 24) & 255) + ((w10 >>> 24) & 255) + ((w01 >>> 24) & 255) + ((w11 >>> 24) & 255) + 2) >> 2;
+                  let r, g, b;
                   if (isNormalLayer) {
+                    r = ((w00 & 255) + (w10 & 255) + (w01 & 255) + (w11 & 255) + 2) >> 2;
+                    g = (((w00 >>> 8) & 255) + ((w10 >>> 8) & 255) + ((w01 >>> 8) & 255) + ((w11 >>> 8) & 255) + 2) >> 2;
+                    b = (((w00 >>> 16) & 255) + ((w10 >>> 16) & 255) + ((w01 >>> 16) & 255) + ((w11 >>> 16) & 255) + 2) >> 2;
                     let nx = (r / 255) * 2 - 1;
                     let ny = (g / 255) * 2 - 1;
                     let nz = (b / 255) * 2 - 1;
@@ -98,6 +101,14 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
                     r = Math.round(((nx / len) * 0.5 + 0.5) * 255);
                     g = Math.round(((ny / len) * 0.5 + 0.5) * 255);
                     b = Math.round(((nz / len) * 0.5 + 0.5) * 255);
+                  } else {
+                    // Downsample sRGB albedo channels in linear light so distant roofs and facades keep true energy without grain.
+                    const lr = 0.25 * (ARCH_SRGB_TO_LIN[w00 & 255] + ARCH_SRGB_TO_LIN[w10 & 255] + ARCH_SRGB_TO_LIN[w01 & 255] + ARCH_SRGB_TO_LIN[w11 & 255]);
+                    const lg = 0.25 * (ARCH_SRGB_TO_LIN[(w00 >>> 8) & 255] + ARCH_SRGB_TO_LIN[(w10 >>> 8) & 255] + ARCH_SRGB_TO_LIN[(w01 >>> 8) & 255] + ARCH_SRGB_TO_LIN[(w11 >>> 8) & 255]);
+                    const lb = 0.25 * (ARCH_SRGB_TO_LIN[(w00 >>> 16) & 255] + ARCH_SRGB_TO_LIN[(w10 >>> 16) & 255] + ARCH_SRGB_TO_LIN[(w01 >>> 16) & 255] + ARCH_SRGB_TO_LIN[(w11 >>> 16) & 255]);
+                    r = Math.min(255, Math.round(Math.pow(lr, 1 / 2.2) * 255));
+                    g = Math.min(255, Math.round(Math.pow(lg, 1 / 2.2) * 255));
+                    b = Math.min(255, Math.round(Math.pow(lb, 1 / 2.2) * 255));
                   }
                   archWords[dstOff + y * nextSize + x] = (r & 255) | ((g & 255) << 8) | ((b & 255) << 16) | ((a & 255) << 24);
                 }
@@ -115,9 +126,8 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
     }
   }
 
-  // Hardware 2D-array texture of those 18 layers x 6 mip levels: city/architectural shading samples it with
+  // Hardware 2D-array texture of those 18 layers x 9 mip levels (256..1): city/architectural shading samples it with
   // hardware trilinear + anisotropic filtering (js/wgsl/terrain.js archMaterialTex, binding 18). The land does not bind it.
-  const ARCH_MIPS = 6;
   const archTexture = device.createTexture({
     label: 'MaterialCraft architectural PBR texture array',
     size: [ARCH_MATERIAL_SIZE, ARCH_MATERIAL_SIZE, ARCH_MATERIAL_LAYERS],

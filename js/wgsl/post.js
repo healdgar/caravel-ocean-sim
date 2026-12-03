@@ -166,8 +166,8 @@ fn ign(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(p, vec2f(0.0671105
   var o = agx(c);
   o = agxLook(o, U.q.x, U.q.y);
   o = agxEotf(o);
-  // triangular dither against banding in the sky gradients
-  let n = ign(in.pos.xy + U.p.z * 5.588238) + ign(in.pos.xy * 1.37 + 17.0 + U.p.z * 3.1) - 1.0;
+  // Static spatial triangular IGN dither against 8-bit sky banding (zero per-frame temporal shimmer on still shadows)
+  let n = ign(in.pos.xy) + ign(in.pos.xy * 1.37 + 17.0) - 1.0;
   o += n / 255.0;
   let oFinite = all(o == o) && all((bitcast<vec3u>(o) & vec3u(0x7fffffffu)) < vec3u(0x7f800000u));
   return vec4f(select(vec3f(0.0), clamp(o, vec3f(0.0), vec3f(1.0)), oFinite), 1.0);

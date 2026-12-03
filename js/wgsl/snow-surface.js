@@ -49,7 +49,8 @@ fn snowOn(n:vec3f,world:vec3f,foot:f32,sky:f32,trodden:f32,stand:f32,catches:f32
     let wind=F.windP[0];
     let towards=wind.xy/max(length(wind.xy),1e-4);
     let lee=dot(n.xz,towards)*clamp(wind.z/12.0,0.0,1.0);
-    let depth=snowDepthAt(world.y)*snowAboveSea(world.y)*smoothstep(0.5,0.82,n.y)*open*max(0.0,1.0+1.6*lee+0.9*(snowDrift(world.xz)-0.5))*(1.0-0.75*packed);
+    let drift=rainNoise(world.xz*0.11,29u)*0.6+mix(0.5,rainNoise(world.xz*0.37,31u),1.0-smoothstep(0.45,1.6,foot))*0.4;
+    let depth=snowDepthAt(world.y)*snowAboveSea(world.y)*smoothstep(0.5,0.82,n.y)*open*max(0.0,1.0+1.6*lee+0.9*(drift-0.5))*(1.0-0.75*packed);
     if(depth<=0.0){return out;}
     let tufts=mix(0.5,rainNoise(world.xz*3.1,37u)*0.7+rainNoise(world.xz*9.0,41u)*0.3,1.0-smoothstep(0.08,0.6,foot));
     out.depth=depth;

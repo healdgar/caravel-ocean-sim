@@ -61,7 +61,7 @@ import { writeLateenUniform, yardTransferAvailable } from './lateen.js';
 import { packRopeChainUniform } from './rope-wave.js';
 import { createVolumetricClouds, createVolumetricShafts } from './clouds.js';
 import { createTerrain } from './terrain.js';
-import { COASTAL_WATER } from './wgsl/terrain.js';
+import { COASTAL_WATER, coastalWaterComputeWGSL } from './wgsl/terrain.js';
 import { ISLAND, LANDFALL_VIEWS, SPANISH_MAIN_1550_REGIONS, HISTORICAL_COLONIAL_PORTS, findHistoricalColonialPort } from './terrain-model.js';
 import { createLandfallUI, LANDFALL_WEATHER, LANDFALL_SEA, coastalSeaForRegion, landfallCameraYaw, loadIndigenousSovereigntyFromStorage, getActiveIndigenousSovereigntyState, setActiveIndigenousSovereigntyState, serializeIndigenousSovereignty, restoreIndigenousSovereignty, applyIndigenousSupportAction } from './landfall.js';
 import { createVoyageController } from './voyage/voyage-controller.js';
@@ -152,7 +152,7 @@ import { createFreeCamMobileControls, installViewportZoomGuard } from './free-ca
 import { N, CASCADES, SKY_W, SKY_H, ENV_SIZE, ENV_MIPS, SIM_CLOCK_LOOP_S, FRAME_FIRE_SLOTS } from './wgsl/common.js';
 import { SIM_INIT, FFT_ROWS, FFT_COLS, SIM_MIPS, FOAM_TEX, RGBA8_MIPS, SCENE_FOAM_UPDATE, ARRAY16_MIPS, FOAM_RES } from './wgsl/sim.js';
 import { TRANS_LUT, MS_LUT, SKYVIEW_LUT, ENV_CUBE, CUBE_MIPS, SUN_VIS } from './wgsl/sky.js';
-import { SKY_BG, SCENE_HEIGHT_PROBE, createOpticalOcean,withFleetHullCount } from './wgsl/ocean.js';
+import { SKY_BG, SCENE_HEIGHT_PROBE, createSceneHeightProbe, createOpticalOcean,withFleetHullCount } from './wgsl/ocean.js';
 import { OCEAN_LIGHTING, withCachedOceanLighting } from './wgsl/ocean-lighting.js';
 import { BLOOM_DOWN, BLOOM_UP, COMPOSITE, createUnderwaterPost } from './wgsl/post.js';
 
@@ -607,13 +607,14 @@ async function main() {
   const gunSeaPromise=isWebKit?null:surfaceWavesPromise.then(surfaceWaves=>createGunnerySeaProbe({surfaceWaves,device,frameUBO,seaView:fullArr(dispTex),seaSampler:samplerSim,shader,computePipe}));
   const gunportSafetyPromise=isWebKit?null:surfaceWavesPromise.then(surfaceWaves=>createGunportSafety({surfaceWaves,device,frameUBO,seaView:fullArr(dispTex),seaSampler:samplerSim,computePipe,maxAge:1.5,maxTravel:6.0}));
   const probePipePromise=computePipe(SCENE_HEIGHT_PROBE,'height probe');
+  const coastalProbePipePromise=computePipe(createSceneHeightProbe(coastalWaterComputeWGSL(1)),'coastal height probe');
   const neuralPbr=sharedNeuralPbrBank(device,{strength:qs.has('neuralPbr')&&Number.isFinite(Number(qs.get('neuralPbr')))?Math.max(0,Math.min(1.5,Number(qs.get('neuralPbr')))):P.neuralPbr});
   window.oceanNeuralPbr=neuralPbr;
   // Every ship of the fleet is drawn through the ship continuum (js/vessel-continuum.js): one set of programs for all.
   const vesselProgramsPromise=requestVesselContinuumPrograms({device,shader,format:HDR,samples:MSAA,waterOptics:waterOpticsPromise});
   vesselProgramsPromise.catch(()=>{});
   const startupPrograms=[
-    seaShadowsPromise,probePipePromise,
+    seaShadowsPromise,probePipePromise,coastalProbePipePromise,
     requestCrewPipelines({device,shader,format:HDR,samples:MSAA,waterOptics:waterOpticsPromise}),
     vesselProgramsPromise,
     requestNeuralLightPipelines({device,shader,swapFormat,samples:MSAA,mode:INITIAL_NEURAL_MODE}),
@@ -1002,12 +1003,12 @@ async function main() {
       continuumDraws(){return real?.continuumDraws()??[];},
     };
   };
-  let terrain,weatherRenderer=null,dolphins=null,gunEffects=null,gunSea=null,gunportSafety=null,hullContactProbe=null,probePipe,volumetricShafts=null;
+  let terrain,weatherRenderer=null,dolphins=null,gunEffects=null,gunSea=null,gunportSafety=null,hullContactProbe=null,probePipe,coastalProbePipe,volumetricShafts=null;
   if(isWebKit){
-    [terrain,probePipe]=await Promise.all([terrainPromise,probePipePromise]);
+    [terrain,probePipe,coastalProbePipe]=await Promise.all([terrainPromise,probePipePromise,coastalProbePipePromise]);
     dolphins=createDeferredDolphins(()=>createDolphins({waterOptics,surfaceWaves,device,frameUBO,transView,skyView,sampler:sampClamp,envView:envCubeView,sunVis:sunVisBuf,seaView:fullArr(dispTex),seaSampler:samplerSim,shadows:landShadows,shader,format:HDR,samples:MSAA}));
   }else{
-    [terrain,weatherRenderer,,dolphins,gunEffects,gunSea,gunportSafety,hullContactProbe,probePipe,volumetricShafts]=await Promise.all([
+    [terrain,weatherRenderer,,dolphins,gunEffects,gunSea,gunportSafety,hullContactProbe,probePipe,coastalProbePipe,volumetricShafts]=await Promise.all([
       terrainPromise,
       weatherRendererPromise,
       anchorsPromise,
@@ -1017,6 +1018,7 @@ async function main() {
       gunportSafetyPromise,
       hullContactProbePromise,
       probePipePromise,
+      coastalProbePipePromise,
       volumetricShaftsPromise,
     ]);
   }
@@ -1140,6 +1142,7 @@ async function main() {
   else if(!openOcean)openOcean=oceanVariant(await ensureOpenOcean());
   let coastalGroup=terrain?terrain.waterGroup(coastalOcean.pipe):null;
   let coastalDepthGroup=OCEAN_DEPTH&&terrain?terrain.waterGroup(coastalOcean.depthPipe):null;
+  let coastalProbeGroup=terrain?terrain.waterGroup(coastalProbePipe,1):null;
   async function spawnTerrainLate({region,placement,lat,lon,name,year}={}){
     const liveYear=Number.isFinite(year)
       ?year
@@ -1180,6 +1183,7 @@ async function main() {
     try{wakeBoard();}catch{/* not yet at the game's own start */}
     coastalGroup=terrain.waterGroup(coastalOcean.pipe);
     coastalDepthGroup=OCEAN_DEPTH?terrain.waterGroup(coastalOcean.depthPipe):null;
+    coastalProbeGroup=terrain.waterGroup(coastalProbePipe,1);
     if(typeof anchorEnvironment==='object'&&anchorEnvironment)anchorEnvironment.terrain=terrain;
     setContinuumPixelError(polygons.pixelError);
     envFull=true;
@@ -1202,6 +1206,7 @@ async function main() {
     terrain=null;
     coastalGroup=null;
     coastalDepthGroup=null;
+    coastalProbeGroup=null;
     if(!openOcean)ensureOpenOcean();
     if(typeof anchorEnvironment==='object'&&anchorEnvironment)anchorEnvironment.terrain=null;
     envFull=true;
@@ -1220,10 +1225,12 @@ async function main() {
     const output=mkBuf(64,GU.STORAGE|GU.COPY_SRC,vessel.id+' probe output');
     const read=mkBuf(64,GU.MAP_READ|GU.COPY_DST,vessel.id+' probe read');
     const uniform=mkBuf(32,GU.UNIFORM|GU.COPY_DST,vessel.id+' probe');
-    const groups=wakeIndices.map(w=>bg(probePipe,[{buffer:frameUBO},fullArr(dispTex),samplerSim,{buffer:output},{buffer:uniform},
+    const probeEntries=w=>[{buffer:frameUBO},fullArr(dispTex),samplerSim,{buffer:output},{buffer:uniform},
       {buffer:wakePool.uniform},wakePool.views[w&1],wakeSampler,fullArr(derivTex),
-      null,null,{buffer:surfaceWaves.uniform},surfaceWaves.views[w>>1]],vessel.id+' probe'));
-    vessel.probe={output,read,uniform,groups,values:new Float32Array(8),pending:false,requested:false,state:createVesselProbeState()};
+      null,null,{buffer:surfaceWaves.uniform},surfaceWaves.views[w>>1]];
+    const groups=wakeIndices.map(w=>bg(probePipe,probeEntries(w),vessel.id+' probe'));
+    const coastalGroups=wakeIndices.map(w=>bg(coastalProbePipe,probeEntries(w),vessel.id+' coastal probe'));
+    vessel.probe={output,read,uniform,groups,coastalGroups,values:new Float32Array(8),pending:false,requested:false,state:createVesselProbeState()};
   }
   // CDLOD grid mesh
   const GRID = 32;
@@ -4684,7 +4691,9 @@ async function main() {
   roughButton.onclick = () => {
     Object.assign(P, ROUGH_SEAS);
     for (const [key, { input, output }] of seaSliders) { input.value = P[key]; output.textContent = String(P[key]); }
+    setSkyByHand(true);
     needSpectrum = true; envFull = true;
+    terrain?.tradeVessels?.resetWaves?.();
   };
   seaBody.append(roughButton);
   const SLIDERS = [
@@ -6484,6 +6493,7 @@ async function main() {
     tvWindScratch[0]=windVec[0];tvWindScratch[1]=windVec[2];
     tvStepOptsScratch.windSpeed=P.windSpeed;
     tvStepOptsScratch.storm=tvStorm;
+    tvStepOptsScratch.swellDir=P.swellDir*D2R;
     terrain?.tradeVessels?.stepSimulation?.(dt,simTime,tvStepOptsScratch,terrain);
     if(dt>0||needSpectrum||frameIndex===0){
       const waveCenter=ashore.on||cameraMode==='free'?cam:boat;
@@ -6502,8 +6512,9 @@ async function main() {
       const wakeHulls=terrain?.tradeVessels?.getWakeSources?.(waveCenter)??[];
       surfaceWaves.setWakeHulls?.(wakeHulls);
       const swellAng=frameF[59],sdx=Math.abs(swellAng)>0.1?Math.cos(swellAng):frameF[56],sdz=Math.abs(swellAng)>0.1?Math.sin(swellAng):frameF[57];
-      const swellHs=frameF[51]>1.0?frameF[50]:Math.max(0.25,0.14*P.windSpeed);
-      const swellLen=frameF[51]>1.0?frameF[51]:95;
+      // F.cascL[1].zw live at frameF[46] (swellHs) and frameF[47] (swellLength).
+      const swellHs=frameF[47]>1.0?frameF[46]:Math.max(0.25,0.14*P.windSpeed);
+      const swellLen=frameF[47]>1.0?frameF[47]:95;
       swellDirScratch[0]=sdx;swellDirScratch[1]=sdz;
       surfaceWavesOptsScratch.coastalWindow=terrain?.coastalField?.window??null;
       surfaceWavesOptsScratch.swellHs=swellHs;surfaceWavesOptsScratch.swellLen=swellLen;surfaceWavesOptsScratch.windSpeed=P.windSpeed;
@@ -6554,7 +6565,7 @@ async function main() {
     device.queue.writeBuffer(fleetHullUBO,0,fleetHullData);sceneShadows.update(vessels);
     if(spindrift)spindrift.update(frameF, P.spindrift, dt, needSpectrum);
     else if(isWebKit&&P.spindrift>0&&frameF[58]>8)ensureSpindriftDeferred();
-    if (needSpectrum) writeSimStatic();
+    if (needSpectrum) { writeSimStatic(); terrain?.tradeVessels?.resetWaves?.(); }
     simF[48] = P.choppy;
     simF[52] = simTime; simF[53] = dt;
     device.queue.writeBuffer(simUBO, 0, simF);
@@ -6626,7 +6637,12 @@ async function main() {
         p.values[4]=ship.x;p.values[5]=ship.heave;p.values[6]=ship.z;
         device.queue.writeBuffer(p.uniform,0,p.values);
       }
-      cp.setPipeline(probePipe);cp.setBindGroup(0,p.groups[wakeIndex()]);cp.dispatchWorkgroups(1);
+      if(coastalProbeGroup){
+        cp.setPipeline(coastalProbePipe);cp.setBindGroup(0,p.coastalGroups[wakeIndex()]);cp.setBindGroup(1,coastalProbeGroup);
+      }else{
+        cp.setPipeline(probePipe);cp.setBindGroup(0,p.groups[wakeIndex()]);
+      }
+      cp.dispatchWorkgroups(1);
     }
     if(profiler.detailed){cp.end();cp=enc.beginComputePass({timestampWrites:profiler.writes('Sky + clouds')});}
     // This LUT depends only on sun elevation, haze and effective camera altitude.
@@ -7003,8 +7019,9 @@ async function main() {
         const val = heights[i];
         if (!Number.isFinite(val) || Math.abs(val) >= 1e4) return;
       }
-      let shelter = 1;
-      if (terrain?.waveShelter) {
+      // coastalProbePipe already evaluates coastalWaveState (breakwater shelter, shoaling & surf) on the GPU;
+      // only fall back to CPU terrain.waveShelter if coastalProbeGroup is unavailable.
+      if (!coastalProbeGroup && terrain?.waveShelter) {
         const swellRad = P.swellDir * D2R;
         const bx = v.boat.x, bz = v.boat.z;
         if (
@@ -7019,10 +7036,10 @@ async function main() {
           p._shelterDir = swellRad;
           p._shelterTerrain = terrain;
         }
-        shelter = p._shelterVal;
-      }
-      if(shelter<0.999&&Number.isFinite(shelter)){
-        for(let i=0;i<12;i++)heights[i]*=shelter;
+        const shelter = p._shelterVal;
+        if(shelter<0.999&&Number.isFinite(shelter)){
+          for(let i=0;i<12;i++)heights[i]*=shelter;
+        }
       }
       if(v.id==='player')waterH=heights[9];
       acceptVesselProbe(v.boat,p.state,heights,p.time,p.revision,p.length,p.beam);

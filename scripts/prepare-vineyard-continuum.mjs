@@ -50,7 +50,7 @@ const LEAF_ERROR_SHARE = 0.55;
 const SPECIES_WOOD_DENSITY = { grapevine: 680, apple: 720, olive: 860, fig: 620 };
 
 // Loads per-species 64x64 binary alpha masks & mean coverage directly from assets/vineyard-continuum/leaf-albedo.png
-// (4 stacked 256x256 slices: 0=grapevine, 1=apple, 2=olive, 3=fig) so coarser leaf clusters preserve exact silhouette cover.
+// (2x2 grid of 256x256 slices: 0=grapevine, 1=apple, 2=olive, 3=fig) so coarser leaf clusters preserve exact silhouette cover.
 const leafMasksCache = new Map();
 function leafMaskFor(speciesName) {
   if (leafMasksCache.has(speciesName)) return leafMasksCache.get(speciesName);
@@ -62,7 +62,7 @@ function leafMaskFor(speciesName) {
   const tmp = path.join(os.tmpdir(), `vineyard-leaf-mask-${process.pid}-${layer}.bin`);
   execFileSync('python3', [
     '-I', '-c',
-    `import sys;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGBA');w=im.width;layer=int(sys.argv[2]);crop=im.crop((0,layer*w,w,(layer+1)*w)).split()[3].resize((${LEAF_MASK_SIZE},${LEAF_MASK_SIZE}));open(sys.argv[3],'wb').write(bytes(1 if v>127 else 0 for v in crop.tobytes()))`,
+    `import sys;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGBA');t=im.width//2;layer=int(sys.argv[2]);c=layer%2;r=layer//2;crop=im.crop((c*t,r*t,(c+1)*t,(r+1)*t)).split()[3].resize((${LEAF_MASK_SIZE},${LEAF_MASK_SIZE}));open(sys.argv[3],'wb').write(bytes(1 if v>127 else 0 for v in crop.tobytes()))`,
     stripPath, String(layer), tmp,
   ]);
   const bits = new Uint8Array(fs.readFileSync(tmp));

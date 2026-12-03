@@ -405,8 +405,10 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   let tintMode=cardParams.z&255u;
   let salt=cardParams.w;
   let maxMip=log2(f32(cellSize));
-  let texelFoot=sqrt(max(length(dcx)*length(dcy),1e-12))*0.5*f32(cellSize);
-  let mipF=clamp(log2(max(texelFoot,1e-4))-0.55,0.0,maxMip);
+  let geoFoot=sqrt(max(length(dcx)*length(dcy),1e-12));
+  let maxFoot=max(length(dcx),length(dcy));
+  let texelFoot=mix(geoFoot,maxFoot,0.55)*0.5*f32(cellSize);
+  let mipF=clamp(log2(max(texelFoot,1e-4)),0.0,maxMip);
   let ceilMip=min(ceil(mipF),maxMip);
   let halfTexel=min(0.5*exp2(ceilMip)/f32(cellSize),0.5);
   let invGrid=1.0/f32(grid);
@@ -425,10 +427,16 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   // A crown partly out of leaf: its bare tile where its leaves are gone, a clump of them a texel at the mip it is seen at,
   // each the tree's own lot (as its near leaves each have theirs), so it thins as it sheds and fills as it leafs.
   let crownOn=bitcast<f32>(v.season.z);
-  if(v.season.x!=0xffffffffu&&crownOn<1.0){
-    let q=vec3i(floor(p0*f32(cellSize)*exp2(-ceilMip)*0.5));
-    let lot=f32(continuumHash((bitcast<u32>(q.x)*0x8da6b343u)^(bitcast<u32>(q.y)*0xd8163841u)^(bitcast<u32>(q.z)*0xcb1ab31fu)^v.coverage.z)&65535u)/65535.0;
-    if(lot>=crownOn){layerU=v.season.x;}
+  let blendBare=v.season.x!=0xffffffffu&&crownOn<0.999&&crownOn>0.001&&mipF>=1.8;
+  if(v.season.x!=0xffffffffu&&crownOn<1.0&&!blendBare){
+    if(crownOn<=0.001){
+      layerU=v.season.x;
+    }else{
+      let clumpScale=select(f32(cellSize)*exp2(-ceilMip)*0.35,2.0,mipF>=1.2);
+      let q=vec3i(floor(p0*clumpScale));
+      let lot=f32(continuumHash((bitcast<u32>(q.x)*0x8da6b343u)^(bitcast<u32>(q.y)*0xd8163841u)^(bitcast<u32>(q.z)*0xcb1ab31fu)^v.coverage.z)&65535u)/65535.0;
+      if(lot>=crownOn){layerU=v.season.x;}
+    }
   }
   let invTurn=vec4f(-v.turn.xyz,v.turn.w);
   let eyeToFrag=(F.camPos.xyz-continuumShift())-v.worldOnPlane;
@@ -458,6 +466,19 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
       let bestCell=select(select(c2,c1,w1>=w2),c0,w0>=w1&&w0>=w2);
       let tb=continuumCardSampleCell(bestCell,layer,tileOffset,invTiles,p0,rayLocal,mipF,halfTexel,invGrid,invGridM1,false);
       albedo=tb.albedo;alpha=tb.alpha;nLocal=tb.normalLocal;zLocal=tb.zLocal;matFlag=tb.matFlag;
+      if(blendBare){
+        let bLayer=i32(v.season.x>>8u);
+        let bTile=vec2f(f32(v.season.x&15u),f32((v.season.x>>4u)&15u));
+        let tBare=continuumCardSampleCell(bestCell,bLayer,bTile,invTiles,p0,rayLocal,mipF,halfTexel,invGrid,invGridM1,false);
+        alpha=mix(tBare.alpha,tb.alpha,crownOn);
+        let wL=crownOn*max(tb.alpha,1e-4);
+        let wB=(1.0-crownOn)*max(tBare.alpha,1e-4);
+        let wInv=1.0/max(wL+wB,1e-4);
+        albedo=(tb.albedo*wL+tBare.albedo*wB)*wInv;
+        nLocal=normalize(tb.normalLocal*wL+tBare.normalLocal*wB+vec3f(0.0,1e-5,0.0));
+        zLocal=(tb.zLocal*wL+tBare.zLocal*wB)*wInv;
+        matFlag=(tb.matFlag*wL+tBare.matFlag*wB)*wInv;
+      }
     }else{
       // Sharpened barycentric weights prevent cross-view ghosting: cubic on rigid gables/masts, quadratic on foliage boughs.
       let sharpRigid=tintMode==${CONTINUUM_CARD_TINT_CITY}u||tintMode==${CONTINUUM_CARD_TINT_VESSEL}u;
@@ -696,7 +717,7 @@ fn continuumCellTap(cell:vec2u,layer:u32,half:vec3f,q:vec3f,ray:vec3f,foot:f32)-
   let f=continuumCellViewOf(cell,half);
   let size=vec2f(f32(cellCards.sheet.z),f32(cellCards.sheet.w));
   let texel=2.0*sqrt(f.extent.x*f.extent.y/(size.x*size.y));
-  let mip=clamp(log2(max(foot/texel,1e-4))-0.5,0.0,log2(min(size.x,size.y)));
+  let mip=clamp(log2(max(foot/texel,1e-4)),0.0,log2(min(size.x,size.y)));
   let page=i32(layer>>8u);
   let bound=length(half);let facing=max(dot(ray,f.dir),0.28);
   let first=textureSampleLevel(cellCardGeo,cellCardSampler,continuumCellUV(cell,layer,f,q,mip).xy,page,mip);
@@ -716,7 +737,8 @@ fn continuumCellTap(cell:vec2u,layer:u32,half:vec3f,q:vec3f,ray:vec3f,foot:f32)-
 @fragment fn continuumCellFS(v:ContinuumCellVarying)->ContinuumCellOut {
   // A pixel's steps across the ground and its side on the card's plane, before any branch.
   let dx=dpdx(v.world.xz);let dy=dpdy(v.world.xz);
-  let foot=sqrt(max(length(dpdx(v.plane))*length(dpdy(v.plane)),1e-12));
+  let dpx=length(dpdx(v.plane));let dpy=length(dpdy(v.plane));
+  let foot=mix(sqrt(max(dpx*dpy,1e-12)),max(dpx,dpy),0.5);
   var out:ContinuumCellOut;
   out.colour=vec4f(0.0);out.mask=0u;out.depth=v.position.z;
   // The samples the cut gives this card: past its clusters', short of its far body's, and its level's side of the
@@ -757,7 +779,7 @@ fn continuumCellTap(cell:vec2u,layer:u32,half:vec3f,q:vec3f,ray:vec3f,foot:f32)-
   if(w.y>w.x&&w.y>=w.z){lead=1u;}else if(w.z>w.x&&w.z>w.y){lead=2u;}
   let front=continuumCellViewOf(cells[lead],half);
   let size=vec2f(f32(cellCards.sheet.z),f32(cellCards.sheet.w));
-  let frontMip=clamp(log2(max(foot/(2.0*sqrt(front.extent.x*front.extent.y/(size.x*size.y))),1e-4))-0.5,0.0,log2(min(size.x,size.y)));
+  let frontMip=clamp(log2(max(foot/(2.0*sqrt(front.extent.x*front.extent.y/(size.x*size.y))),1e-4)),0.0,log2(min(size.x,size.y)));
   let met=textureSampleLevel(cellCardGeo,cellCardSampler,continuumCellUV(cells[lead],layer,front,v.plane,frontMip).xy,i32(layer>>8u),frontMip);
   let reached=v.plane+ray*clamp(((1.0-2.0*met.b)*front.extent.z-dot(v.plane,front.dir))/max(dot(ray,front.dir),0.28),-length(half),length(half));
   let sway=${name}CardSway(record,centre+reached,met.a);

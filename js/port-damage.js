@@ -23,6 +23,7 @@ const LINK_GROUND_NUMBERS = 6 * 60;
 const DAMAGE_FLAGS = ['damageCollapseBaked', 'breachCollapseBaked', 'ruinCollapseBaked', 'magazineHit', 'magazineExploded', 'silenced'];
 
 const FOREST_RECORD_PREFIX = 'forest:';
+const VINEYARD_RECORD_PREFIX = 'vineyard:';
 // A fort's plan, so that a save made when it had another shape does not put stones back on walls that are not there.
 const planKeyOf = (building) => {
   if (building.gateSide !== undefined || building.enclosureShape) return `e${building.enclosureShape ?? 'triangle'}${building.gateSide ?? 0}`;
@@ -177,6 +178,12 @@ export function createPortDamageStore(saved = null, { dateMs = null } = {}) {
       if (trees?.length) ports[FOREST_RECORD_PREFIX + coast] = { trees };
       else delete ports[FOREST_RECORD_PREFIX + coast];
     },
+    // What js/vineyard-continuum.js saved of this coast's struck vineyards and orchard trees, or null.
+    vineyardStrikes(coast) { return ports[VINEYARD_RECORD_PREFIX + coast]?.trees ?? null; },
+    setVineyardStrikes(coast, trees) {
+      if (trees?.length) ports[VINEYARD_RECORD_PREFIX + coast] = { trees };
+      else delete ports[VINEYARD_RECORD_PREFIX + coast];
+    },
     rebuildDue(building) {
       const d = building?.damageState;
       if (!d) return false;
@@ -228,6 +235,17 @@ export function createPortDamageStore(saved = null, { dateMs = null } = {}) {
           room -= size;
         }
         if (kept.length) link[FOREST_RECORD_PREFIX + coast] = { trees: kept };
+      }
+      const vineTrees = coast === null ? null : ports[VINEYARD_RECORD_PREFIX + coast]?.trees;
+      if (vineTrees?.length) {
+        const kept = [];
+        for (const tree of [...vineTrees].sort((a, b) => b[3] - a[3])) {
+          const size = JSON.stringify(tree).length + 1;
+          if (size > room) break;
+          kept.push(tree);
+          room -= size;
+        }
+        if (kept.length) link[VINEYARD_RECORD_PREFIX + coast] = { trees: kept };
       }
       // And its largest craters.
       const craters = ports[GROUND_KEY]?.[groundInView];

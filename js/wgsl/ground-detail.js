@@ -167,7 +167,7 @@ fn groundDetailAt(world:vec3f,dx:vec3f,dy:vec3f,wander:vec2f,wanderFine:vec2f)->
 // it cannot start rock on a lawn, and near decides how much of this there is.
 fn groundDetailEdge(w:f32,breakup:f32,near:f32)->f32{
   if(near<=0.0){return w;}
-  return mix(w,smoothstep(-.06,.06,w-.5+breakup*2.5*min(1.0,8.0*w*(1.0-w))),near);
+  return mix(w,smoothstep(-.09,.09,w-.5+breakup*2.2*min(1.0,8.0*w*(1.0-w))),near);
 }
 struct GroundLook{albedo:vec3f,relief:f32};
 // Bedding runs level round a slope, so rock is read off a world-true face with its plates drawn out along the level.
@@ -220,7 +220,8 @@ fn groundDetailLook(d:GroundDetail,base:vec3f,world:vec3f,n:vec3f,dx:vec3f,dy:ve
   let blades=d.fine.r*1.15+d.mid.r*midGain+d.big.r*.5;
   let bladeRelief=d.fine.r*.002*fineBump+d.mid.r*.006*midBump+d.big.r*.012;
   let bareAt=d.fine.a*1.3+d.mid.a*.5-d.big.a*.5-.26+smoothstep(.03,.2,slope)*.3-blades*.2;
-  let bare=smoothstep(-.03,.03,bareAt)*d.near;
+  let bareW=max(.03,footprint*.28);
+  let bare=smoothstep(-bareW,bareW,bareAt)*d.near;
   let soil=vec3f(.053,.047,.039)*(1.0+patches*.5);
   let grey=dot(base,vec3f(.2126,.7152,.0722));
   let leafBase=mix(base,vec3f(grey),.14*d.near);

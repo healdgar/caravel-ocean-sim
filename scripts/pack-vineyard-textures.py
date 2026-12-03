@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Pack MaterialCraft v0.2.0 cooked PBR maps for all cultivated botanicals into Waterworld's
-4 stacked vertical texture-array strips under `assets/vineyard-continuum/`:
+4 compact 2D tile-grid texture atlases under `assets/vineyard-continuum/` (every axis <= 2048 px
+so iOS Safari / WebKit CoreGraphics & WebGPU stay cleanly inside 2048/4096 limits):
 
-  - bark-albedo.webp (512 x 5120, 10 RGBA layers: 6 barks + 4 fruits, sRGB)
-  - bark-detail.webp (512 x 5120, 10 RGBA layers: RGB = OpenGL tangent normal, A = roughness)
-  - leaf-albedo.png  (256 x 1024,  4 RGBA layers: grapevine, apple, olive, fig anatomical cutouts)
-  - leaf-detail.png  (256 x 1024,  4 RGBA layers: RGB = venation tangent normal, A = roughness)
+  - bark-albedo.webp (2048 x 1536, 4x3 grid of 512x512 layers 0..9: 6 barks + 4 fruits, sRGB)
+  - bark-detail.webp (2048 x 1536, 4x3 grid of 512x512 layers 0..9: RGB = tangent normal, A = roughness)
+  - leaf-albedo.png  (512 x 512,   2x2 grid of 256x256 layers 0..3: grapevine, apple, olive, fig cutouts)
+  - leaf-detail.png  (512 x 512,   2x2 grid of 256x256 layers 0..3: RGB = venation normal, A = roughness)
 
 Cooks split-chestnut trellis stake bark natively at 512x512 via MaterialCraft from
 `forestmodeler/assets/materials/ai_source/chestnut_bark_raw.jpg` without altering existing
@@ -28,7 +29,21 @@ TEX_DIR = FORESTMODELER / "assets" / "materials" / "textures"
 PROV_JSON = FORESTMODELER / "assets" / "materials" / "genome_texture_provenance.json"
 
 BARK_SIZE = 512
+BARK_COLS = 4
+BARK_ROWS = 3
 LEAF_SIZE = 256
+LEAF_COLS = 2
+LEAF_ROWS = 2
+
+
+def _pack_tile_grid(layers: list[np.ndarray], cols: int, rows: int, fill: tuple[int, int, int, int]) -> np.ndarray:
+    size = layers[0].shape[0]
+    grid = np.empty((rows * size, cols * size, 4), dtype=np.uint8)
+    grid[..., :] = np.array(fill, dtype=np.uint8)
+    for idx, tile in enumerate(layers):
+        r, c = divmod(idx, cols)
+        grid[r * size:(r + 1) * size, c * size:(c + 1) * size, :] = tile
+    return grid
 
 
 def _load_rgba(path: Path, size: int) -> np.ndarray:
@@ -123,16 +138,16 @@ def main() -> None:
         leaf_alb_layers = [_load_rgba(alb, LEAF_SIZE) for _, alb, _, _ in leaf_specs]
         leaf_det_layers = [_pack_detail(nrm, rgh, LEAF_SIZE) for _, _, nrm, rgh in leaf_specs]
 
-        bark_alb_strip = np.concatenate(bark_alb_layers, axis=0)
-        bark_det_strip = np.concatenate(bark_det_layers, axis=0)
-        leaf_alb_strip = np.concatenate(leaf_alb_layers, axis=0)
-        leaf_det_strip = np.concatenate(leaf_det_layers, axis=0)
+        bark_alb_grid = _pack_tile_grid(bark_alb_layers, BARK_COLS, BARK_ROWS, (96, 82, 68, 255))
+        bark_det_grid = _pack_tile_grid(bark_det_layers, BARK_COLS, BARK_ROWS, (128, 128, 255, 224))
+        leaf_alb_grid = _pack_tile_grid(leaf_alb_layers, LEAF_COLS, LEAF_ROWS, (0, 0, 0, 0))
+        leaf_det_grid = _pack_tile_grid(leaf_det_layers, LEAF_COLS, LEAF_ROWS, (128, 128, 255, 160))
 
         out_files = [
-            ("bark-albedo.webp", bark_alb_strip, "WEBP", {"quality": 92, "method": 6}),
-            ("bark-detail.webp", bark_det_strip, "WEBP", {"quality": 94, "method": 6}),
-            ("leaf-albedo.png", leaf_alb_strip, "PNG", {"optimize": True}),
-            ("leaf-detail.png", leaf_det_strip, "PNG", {"optimize": True}),
+            ("bark-albedo.webp", bark_alb_grid, "WEBP", {"quality": 92, "method": 6}),
+            ("bark-detail.webp", bark_det_grid, "WEBP", {"quality": 94, "method": 6}),
+            ("leaf-albedo.png", leaf_alb_grid, "PNG", {"optimize": True}),
+            ("leaf-detail.png", leaf_det_grid, "PNG", {"optimize": True}),
         ]
         for stale in ("bark-albedo.png", "bark-detail.png"):
             sp_stale = OUT_DIR / stale

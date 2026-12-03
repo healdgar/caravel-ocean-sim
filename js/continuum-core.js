@@ -172,11 +172,15 @@ fn continuumSplatShare(pixels: f32, error: f32) -> f32 {
 fn continuumSamples(share: f32, pixel: vec2f, samples: u32, seed: u32) -> u32 {
   if (share <= 0.0) { return 0u; }
   let n = clamp(samples, 1u, 8u);
-  let p = vec2u(pixel);
-  let random = continuumHash(p.x ^ continuumHash((p.y * 0x9e3779b9u + 0x51ed270bu) ^ seed));
-  let count = min(n, u32(floor(share * f32(n) + f32(random & 65535u) / 65536.0)));
+  // Single-sample shadow maps (n == 1) must be deterministic: 1-bit random dithering flickers every frame.
+  if (n == 1u) { return select(0u, 1u, share >= 0.5); }
+  // Ordered spatial Interleaved Gradient Noise (blue-noise-like spectral distribution, zero salt-and-pepper clumping).
+  let sh = continuumHash(seed);
+  let off = vec2f(f32(sh & 255u), f32((sh >> 8u) & 255u)) * 0.25;
+  let dither = fract(52.9829189 * fract(dot(floor(pixel) + off, vec2f(0.06711056, 0.00583715))));
+  let count = min(n, u32(floor(share * f32(n) + dither)));
   let bits = (1u << count) - 1u;
-  let rotation = (random >> 16u) % n;
+  let rotation = (sh >> 16u) % n;
   return ((bits << rotation) | (bits >> (n - rotation))) & ((1u << n) - 1u);
 }
 // A horizon splat under CONTINUUM_MIN_PIXELS is kept by a deterministic hash of 'seed' with probability

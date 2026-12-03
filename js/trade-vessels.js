@@ -3,6 +3,7 @@
 // built from the canonical boat-part system (ship-mesh, ship-part-taxonomy, part-assembly, ship-fracture,
 // ship-collider) with real oak/canvas PBR optics and full cannon destructibility.
 import { FRAME_WGSL, ATMO_CORE_WGSL, CASCADES, HULL_HOLE_LIMIT, HULL_CRATER_LIMIT } from './wgsl/common.js';
+import { coastalWaterComputeWGSL } from './wgsl/terrain.js';
 import { RAIN_WEATHER_STUB } from './wgsl/celestial.js';
 import { SKY_RENDER_FUNCS } from './wgsl/sky.js';
 import { RAIN_SURFACE_WGSL } from './wgsl/rain-surface.js';
@@ -6675,7 +6676,7 @@ struct TradeInstance {
 // ============================================================================
 // Each vessel's heave, pitch and roll are stood into her continuum record (her place's height and her turn) and her
 // deck crew's instance, so neither the cut nor the crew waits on the CPU for her pose.
-export const TRADE_VESSEL_WAVE_WGSL = FRAME_WGSL + SURFACE_WAVE_SAMPLE + TRADE_SHARED_TYPES_WGSL + CONTINUUM_RECORD_WGSL + SHIP_CONTINUUM_TURN_WGSL + /* wgsl */ `
+export const TRADE_VESSEL_WAVE_WGSL = FRAME_WGSL + SURFACE_WAVE_SAMPLE + coastalWaterComputeWGSL(1) + TRADE_SHARED_TYPES_WGSL + CONTINUUM_RECORD_WGSL + SHIP_CONTINUUM_TURN_WGSL + /* wgsl */ `
 struct TradeWaveParams {
   ctrl: vec4u,   // x: activeCount, y: maxSlots, z: hasSeaDisp, w: pad
   timing: vec4f, // x: dt, y: elapsedSec, z: windX, w: windZ
@@ -6684,13 +6685,15 @@ struct TradeWaveParams {
 struct VesselWaveInput {
   posYaw: vec4f,   // x: localX, y: baseWaterY, z: localZ, w: yaw
   spans: vec4f,    // x: zSpan, y: xSpan, z: totalSinkage, w: minKeelY
-  weights: vec4f,  // x: swellWeight, y: wakeWeight, z: basePitch, w: baseRoll
-  slots: vec4u,    // x: stateSlot, y: intactSlot, z: crewSlot, w: flags (bit0: groundedOrSunk, bit1: isRiver, bit2: reset)
+  weights: vec4f,  // x: seaShare, y: wakeWeight, z: basePitch, w: baseRoll
+  slots: vec4u,    // x: stateSlot, y: intactSlot, z: crewSlot, w: flags (bit0: groundedOrSunk, bit1: isRiver, bit2: reset, bit3: isDocked)
   velPhase: vec4f, // x: vx, y: vz, z: yawRate, w: basePhase (at sparse order time)
 };
 struct VesselHydroState {
   pose: vec4f,    // x: heaveY, y: pitch, z: roll, w: initialized
-  vel: vec4f,     // x: heaveVel, y: pitchVel, z: rollVel, w: pad
+  vel: vec4f,     // x: heaveVel, y: pitchVel, z: rollVel, w: yawOffVel
+  horiz: vec4f,   // x: waveOffX, y: waveOffZ, z: waveYawOff, w: pad
+  hvel: vec4f,    // x: waveVelX, y: waveVelZ, z: pad, w: pad
 };
 
 @group(0) @binding(0) var<uniform> waveP: TradeWaveParams;
@@ -6706,28 +6709,41 @@ struct VesselHydroState {
 @group(0) @binding(10) var<uniform> SW: SurfaceWaveUniform;
 @group(0) @binding(11) var surfaceWaveTex: texture_2d_array<f32>;
 
-fn tvSeaDisplacement(p: vec2f, footprint: f32) -> vec3f {
+// Exact coastal-ocean wave displacement matching OCEAN_VS (coastalWaveState + coastalRefractDisp + dispOffset).
+fn tvSeaDispCoastal(p: vec2f, footprint: f32) -> vec4f {
+  let cws = coastalWaveState(p);
   var d = vec3f(0.0);
   let seaSize = f32(textureDimensions(seaDispTex).x);
   for (var c = 0u; c < ${CASCADES}u; c++) {
     let invL = F.cascInvL[c >> 2u][c & 3u];
     let texel = max(1.0 / (max(invL, 1e-4) * max(seaSize, 1.0)), 1e-4);
-    let lod = select(0.0, clamp(log2(max(footprint / texel, 1.0)) + 0.75, 0.0, 8.0), seaSize > 1.5);
-    let w = select(1.0, clamp(1.0 - smoothstep(1.5, 4.0, footprint * invL), 0.0, 1.0), seaSize > 1.5);
-    d += textureSampleLevel(seaDispTex, seaSamp, p * invL, i32(c), lod).xyz * w;
+    let lod = select(0.0, clamp(log2(max(footprint / texel, 1.0)), 0.0, 6.0), seaSize > 1.5);
+    let w = select(1.0, clamp(1.0 - smoothstep(2.0, 5.5, footprint * invL), 0.0, 1.0), seaSize > 1.5);
+    let cw = select(cws.chopScale, cws.swellScale, c <= 1u);
+    var dc = textureSampleLevel(seaDispTex, seaSamp, p * invL, i32(c), lod).xyz * (w * cw);
+    if (c <= 1u) { dc = coastalRefractDisp(dc, cws); }
+    d += dc;
   }
-  return d;
+  d += cws.dispOffset;
+  let sweCoastV = (1.0 - smoothstep(5.0, 14.0, max(0.0, -cws.bed))) * smoothstep(0.18, 0.72, cws.swellScale);
+  return vec4f(d, sweCoastV);
 }
 
-fn tvSampleWaterOffset(p: vec2f, footprint: f32, swellWeight: f32, wakeWeight: f32, isRiver: bool, elapsedSec: f32) -> f32 {
+// Returns vec3f(dispX, totalWaterYOffset, dispZ) using 5-step damped Gerstner inversion matching OCEAN_VS.
+fn tvSampleWaterSurface(p: vec2f, footprint: f32, seaShare: f32, wakeWeight: f32, isRiver: bool, elapsedSec: f32) -> vec3f {
   var seaY = 0.0;
-  if (swellWeight > 0.001) {
+  var seaXZ = vec2f(0.0);
+  if (seaShare > 0.001) {
     if (waveP.ctrl.z > 0u) {
       var q = p;
-      for (var it = 0; it < 3; it++) {
-        q = p - tvSeaDisplacement(q, footprint).xz;
+      for (var it = 0; it < 5; it++) {
+        let d = tvSeaDispCoastal(q, footprint);
+        q += (p - q - d.xz) * 0.62;
       }
-      seaY = tvSeaDisplacement(q, footprint).y * swellWeight;
+      let finalD = tvSeaDispCoastal(q, footprint);
+      let sweY = select(0.0, clamp(shallowWaterAt(p).x, -2.5, 2.5) * finalD.w, finalD.w > 0.001);
+      seaY = (finalD.y + sweY) * seaShare;
+      seaXZ = finalD.xz * seaShare;
     } else {
       let wv = waveP.timing.zw;
       let wSpd = length(wv);
@@ -6736,14 +6752,13 @@ fn tvSampleWaterOffset(p: vec2f, footprint: f32, swellWeight: f32, wakeWeight: f
       seaY = hs * (
         0.64 * sin(dot(p, wDir) * 0.055 - elapsedSec * 0.735)
         + 0.36 * sin(dot(p, vec2f(wDir.x * 0.82 - wDir.y * 0.57, wDir.y * 0.82 + wDir.x * 0.57)) * 0.098 - elapsedSec * 0.98)
-      ) * swellWeight;
+      ) * seaShare;
     }
   }
-  let wakeCap = select(0.42, 0.12, isRiver);
+  let wakeCap = select(1.25, 0.25, isRiver);
   let rawWakeSample = surfaceWaveAt(p).x;
   let safeWakeSample = select(0.0, rawWakeSample, (rawWakeSample == rawWakeSample) && ((bitcast<u32>(rawWakeSample) & 0x7fffffffu) < 0x7f800000u) && abs(rawWakeSample) <= 1e4);
-  let rawWake = safeWakeSample * wakeWeight;
-  let wakeY = clamp(rawWake, -wakeCap, wakeCap);
+  let wakeY = clamp(safeWakeSample * wakeWeight, -wakeCap, wakeCap);
   var chopY = 0.0;
   if (isRiver && wakeWeight > 0.001) {
     chopY = (
@@ -6751,11 +6766,14 @@ fn tvSampleWaterOffset(p: vec2f, footprint: f32, swellWeight: f32, wakeWeight: f
       + sin(dot(p, vec2f(-0.27, 0.53)) + elapsedSec * 1.65) * 0.009
     ) * wakeWeight;
   }
-  let totalOffset = seaY + wakeY + chopY;
-  if (!(totalOffset == totalOffset) || ((bitcast<u32>(totalOffset) & 0x7fffffffu) >= 0x7f800000u) || abs(totalOffset) > 1e4) {
-    return 0.0;
+  let totalY = seaY + wakeY + chopY;
+  let out = vec3f(seaXZ.x, totalY, seaXZ.y);
+  let okEq = all(out == out) && !any(out != out);
+  let okBits = all((bitcast<vec3u>(out) & vec3u(0x7fffffffu)) < vec3u(0x7f800000u));
+  if (!okEq || !okBits || any(abs(out) > vec3f(1e4))) {
+    return vec3f(0.0);
   }
-  return totalOffset;
+  return out;
 }
 
 fn tvFiniteVec4(v: vec4f) -> bool {
@@ -6785,6 +6803,7 @@ fn tvStepDampedSpring(x: f32, v: f32, goal: f32, omega: f32, zeta: f32, dt: f32)
   let groundedOrSunk = (flags & 1u) != 0u;
   let isRiver = (flags & 2u) != 0u;
   let forceReset = (flags & 4u) != 0u;
+  let isDocked = (flags & 8u) != 0u;
 
   let extrapDt = select(clamp(waveP.extra.x, 0.0, 0.5), 0.0, groundedOrSunk || forceReset);
   let curX = inp.posYaw.x + inp.velPhase.x * extrapDt;
@@ -6797,66 +6816,92 @@ fn tvStepDampedSpring(x: f32, v: f32, goal: f32, omega: f32, zeta: f32, dt: f32)
   let xSpan = max(0.75, inp.spans.y);
   let totalSinkage = inp.spans.z;
   let minKeelY = inp.spans.w;
-  let swellWeight = inp.weights.x;
+  let seaShare = inp.weights.x;
   let wakeWeight = inp.weights.y;
   let basePitch = inp.weights.z;
   let baseRoll = inp.weights.w;
   let elapsedSec = select(F.camPos.w, waveP.timing.y, abs(waveP.timing.y) > 1e-5);
-  let footprint = max(1.35, xSpan * 1.15);
+  let footprint = max(1.0, xSpan * 0.90);
 
   let pMid = vec2f(curX, curZ) + nearTerrain.grid.yz;
-  let hMid = tvSampleWaterOffset(pMid, footprint, swellWeight, wakeWeight, isRiver, elapsedSec);
-  let hBow = tvSampleWaterOffset(pMid + bow * zSpan, footprint, swellWeight, wakeWeight, isRiver, elapsedSec);
-  let hStern = tvSampleWaterOffset(pMid - bow * zSpan, footprint, swellWeight, wakeWeight, isRiver, elapsedSec);
-  let hPort = tvSampleWaterOffset(pMid - stbd * xSpan, footprint, swellWeight, wakeWeight, isRiver, elapsedSec);
-  let hStbd = tvSampleWaterOffset(pMid + stbd * xSpan, footprint, swellWeight, wakeWeight, isRiver, elapsedSec);
+  let sMid = tvSampleWaterSurface(pMid, footprint, seaShare, wakeWeight, isRiver, elapsedSec);
+  let sBow = tvSampleWaterSurface(pMid + bow * zSpan, footprint, seaShare, wakeWeight, isRiver, elapsedSec);
+  let sStern = tvSampleWaterSurface(pMid - bow * zSpan, footprint, seaShare, wakeWeight, isRiver, elapsedSec);
+  let sPort = tvSampleWaterSurface(pMid - stbd * xSpan, footprint, seaShare, wakeWeight, isRiver, elapsedSec);
+  let sStbd = tvSampleWaterSurface(pMid + stbd * xSpan, footprint, seaShare, wakeWeight, isRiver, elapsedSec);
 
   var targetY = max(minKeelY, inp.posYaw.y - totalSinkage);
   var targetPitch = basePitch;
   var targetRoll = baseRoll;
+  var targetOffXZ = vec2f(0.0);
+  var targetYawOff = 0.0;
   if (!groundedOrSunk) {
-    let waveMean = (hBow + hStern + hPort + hStbd + 2.0 * hMid) / 6.0;
-    let pitchGain = select(0.78, 0.58, isRiver);
-    let rollGain = select(0.74, 0.52, isRiver);
-    let wavePitch = atan2(hBow - hStern, 2.0 * zSpan) * pitchGain;
-    let waveRoll = atan2(hStbd - hPort, 2.0 * xSpan) * rollGain;
-    targetY = max(minKeelY, inp.posYaw.y + waveMean - totalSinkage);
-    targetPitch = basePitch + clamp(wavePitch, -0.32, 0.32);
-    targetRoll = baseRoll + clamp(waveRoll, -0.38, 0.38);
+    let waveMeanY = (sBow.y + sStern.y + sPort.y + sStbd.y + 2.0 * sMid.y) / 6.0;
+    let pitchGain = select(1.0, 0.78, isRiver);
+    let rollGain = select(1.0, 0.72, isRiver);
+    let wavePitch = atan2(sBow.y - sStern.y, 2.0 * zSpan) * pitchGain;
+    let waveRoll = atan2(sStbd.y - sPort.y, 2.0 * xSpan) * rollGain;
+    targetY = max(minKeelY, inp.posYaw.y + waveMeanY - totalSinkage);
+    targetPitch = basePitch + clamp(wavePitch, -0.58, 0.58);
+    targetRoll = baseRoll + clamp(waveRoll, -0.78, 0.78);
+    // Horizontal wave orbital surge/sway & quartering-sea broaching yaw (moored dock craft stay tethered to quays).
+    let meanDispXZ = (sBow.xz + sStern.xz + sPort.xz + sStbd.xz + 2.0 * sMid.xz) / 6.0;
+    let horizScale = select(select(0.85, 0.25, isRiver), 0.14, isDocked);
+    let horizCap = select(select(4.5, 0.65, isRiver), 0.30, isDocked);
+    targetOffXZ = clamp(meanDispXZ * horizScale, vec2f(-horizCap), vec2f(horizCap));
+    let yawScale = select(select(1.45, 0.25, isRiver), 0.15, isDocked);
+    let yawCap = select(0.34, 0.05, isDocked);
+    targetYawOff = clamp(-sin(wavePitch) * sin(waveRoll) * yawScale - wavePitch * sin(waveRoll) * 0.45 * select(1.0, 0.12, isDocked), -yawCap, yawCap);
   }
 
   var st = hydroState[stateSlot];
   let dt = clamp(waveP.timing.x, 0.0, 0.05);
-  let stCorrupt = !tvFiniteVec4(st.pose) || !tvFiniteVec4(st.vel);
+  let stCorrupt = !tvFiniteVec4(st.pose) || !tvFiniteVec4(st.vel) || !tvFiniteVec4(st.horiz) || !tvFiniteVec4(st.hvel);
   if (forceReset || st.pose.w < 0.5 || groundedOrSunk || stCorrupt) {
     st.pose = vec4f(targetY, targetPitch, targetRoll, 1.0);
     st.vel = vec4f(0.0);
+    st.horiz = vec4f(targetOffXZ.x, targetOffXZ.y, targetYawOff, 0.0);
+    st.hvel = vec4f(0.0);
   } else if (dt > 1e-5) {
-    let omegaH = clamp(3.8 / sqrt(max(zSpan * 0.22, 0.55)), 2.1, 4.6);
-    let omegaP = clamp(3.2 / sqrt(max(zSpan * 0.25, 0.55)), 1.8, 4.0);
-    let omegaR = clamp(2.8 / sqrt(max(xSpan * 0.55, 0.45)), 1.5, 3.6);
-    let zeta = select(0.86, 0.94, isRiver);
-    let hs = tvStepDampedSpring(st.pose.x, st.vel.x, targetY, omegaH, zeta, dt);
-    let ps = tvStepDampedSpring(st.pose.y, st.vel.y, targetPitch, omegaP, zeta, dt);
-    let rs = tvStepDampedSpring(st.pose.z, st.vel.z, targetRoll, omegaR, zeta, dt);
-    st.pose = vec4f(max(minKeelY, hs.x), ps.x, rs.x, 1.0);
-    st.vel = vec4f(hs.y, ps.y, rs.y, 0.0);
-    if (!tvFiniteVec4(st.pose) || !tvFiniteVec4(st.vel)) {
+    // Physical hull-dimension-derived natural frequencies & underdamped wooden-ship seakeeping ratios:
+    // small fishing barques pitch and roll briskly; large carracks roll deeply with genuine resonance.
+    let omegaH = clamp(4.2 / sqrt(max(zSpan * 0.20, 0.45)), 2.2, 5.2);
+    let omegaP = clamp(3.6 / sqrt(max(zSpan * 0.22, 0.45)), 1.9, 4.5);
+    let omegaR = clamp(2.8 / sqrt(max(xSpan * 0.48, 0.40)), 1.4, 3.8);
+    let zetaH = select(0.42, 0.65, isRiver);
+    let zetaP = select(0.30, 0.58, isRiver);
+    let zetaR = select(0.24, 0.48, isRiver);
+    let hs = tvStepDampedSpring(st.pose.x, st.vel.x, targetY, omegaH, zetaH, dt);
+    let ps = tvStepDampedSpring(st.pose.y, st.vel.y, targetPitch, omegaP, zetaP, dt);
+    let rs = tvStepDampedSpring(st.pose.z, st.vel.z, targetRoll, omegaR, zetaR, dt);
+    let ox = tvStepDampedSpring(st.horiz.x, st.hvel.x, targetOffXZ.x, 2.0, 0.45, dt);
+    let oz = tvStepDampedSpring(st.horiz.y, st.hvel.y, targetOffXZ.y, 2.0, 0.45, dt);
+    let oy = tvStepDampedSpring(st.horiz.z, st.vel.w, targetYawOff, 1.6, 0.32, dt);
+    st.pose = vec4f(max(minKeelY, hs.x), clamp(ps.x, -0.64, 0.64), clamp(rs.x, -0.76, 0.76), 1.0);
+    st.vel = vec4f(hs.y, ps.y, rs.y, oy.y);
+    st.horiz = vec4f(ox.x, oz.x, oy.x, 0.0);
+    st.hvel = vec4f(ox.y, oz.y, 0.0, 0.0);
+    if (!tvFiniteVec4(st.pose) || !tvFiniteVec4(st.vel) || !tvFiniteVec4(st.horiz) || !tvFiniteVec4(st.hvel)) {
       st.pose = vec4f(targetY, targetPitch, targetRoll, 1.0);
       st.vel = vec4f(0.0);
+      st.horiz = vec4f(targetOffXZ.x, targetOffXZ.y, targetYawOff, 0.0);
+      st.hvel = vec4f(0.0);
     }
   } else {
     st.pose.x = max(minKeelY, st.pose.x);
   }
   hydroState[stateSlot] = st;
 
+  let effX = curX + st.horiz.x;
+  let effZ = curZ + st.horiz.y;
+  let effYaw = yaw + st.horiz.z;
   if (intactSlot < maxSlots && intactSlot < arrayLength(&vesselRecords)) {
-    vesselRecords[intactSlot].place = vec4f(curX, st.pose.x, curZ, vesselRecords[intactSlot].place.w);
-    vesselRecords[intactSlot].turn = shipContinuumTurn(yaw, st.pose.y, st.pose.z);
+    vesselRecords[intactSlot].place = vec4f(effX, st.pose.x, effZ, vesselRecords[intactSlot].place.w);
+    vesselRecords[intactSlot].turn = shipContinuumTurn(effYaw, st.pose.y, st.pose.z);
     vesselRecords[intactSlot].spare.y = bitcast<u32>(curPhase);
   }
   if (crewSlot < maxSlots && crewSlot < arrayLength(&crewInstances)) {
-    crewInstances[crewSlot].posYaw = vec4f(curX, st.pose.x, curZ, yaw);
+    crewInstances[crewSlot].posYaw = vec4f(effX, st.pose.x, effZ, effYaw);
     crewInstances[crewSlot].attScaleArch.x = st.pose.y;
     crewInstances[crewSlot].attScaleArch.y = st.pose.z;
     crewInstances[crewSlot].animSink.x = curPhase;
@@ -7327,6 +7372,7 @@ export async function createTradeVessels({
   shader,
   computePipe = null,
   oceanBridge = null,
+  coastalField = null,
   resources,
   clouds = null,
   shadowFormat = 'depth32float',
@@ -7372,7 +7418,7 @@ export async function createTradeVessels({
   const waveParamsBuffer = device.createBuffer({ label: 'trade vessel wave params', size: 48, usage: U_UNIFORM | U_COPY_DST });
   device.queue.writeBuffer(waveParamsBuffer, 0, waveParamsBuf);
   const vesselWaveInputBuffer = device.createBuffer({ label: 'trade vessel wave inputs', size: waveInputBuf.byteLength, usage: U_STORAGE | U_COPY_DST });
-  const vesselHydroStateBuffer = device.createBuffer({ label: 'trade vessel hydro state', size: MAX_TRADE_VESSELS * 32, usage: U_STORAGE | U_COPY_DST });
+  const vesselHydroStateBuffer = device.createBuffer({ label: 'trade vessel hydro state', size: MAX_TRADE_VESSELS * 64, usage: U_STORAGE | U_COPY_DST });
 
   const T_BINDING = globalThis.GPUTextureUsage?.TEXTURE_BINDING ?? 4;
   const seaDispFallbackTex = device.createTexture({
@@ -7384,12 +7430,24 @@ export async function createTradeVessels({
   const seaDispFallbackView = seaDispFallbackTex.createView({ dimension: '2d-array' });
   const swFallbackTex = device.createTexture({
     label: 'trade vessel surface wave fallback',
-    size: [1, 1, 2],
+    size: [1, 1, 3],
     format: 'rgba16float',
     usage: T_BINDING,
   });
   const swFallbackView = swFallbackTex.createView({ dimension: '2d-array' });
   const swUniformFallbackBuffer = device.createBuffer({ label: 'trade vessel sw uniform fallback', size: 64, usage: U_UNIFORM | U_COPY_DST });
+  const coastalFallbackTex = coastalField?.waterGroup ? null : device.createTexture({
+    label: 'trade vessel coastal fallback',
+    size: [1, 1],
+    format: 'rgba16float',
+    usage: T_BINDING,
+  });
+  const coastalFallbackView = coastalFallbackTex ? coastalFallbackTex.createView() : null;
+  const coastalWindowFallbackBuffer = coastalField?.waterGroup ? null : device.createBuffer({
+    label: 'trade vessel coastal window fallback',
+    size: 16,
+    usage: U_UNIFORM | U_COPY_DST,
+  });
   const waveRepeatSampler = oceanBridge?.simSampler ?? device.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', magFilter: 'linear', minFilter: 'linear' });
   const waveClampSampler = device.createSampler({ addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', magFilter: 'linear', minFilter: 'linear' });
 
@@ -7606,6 +7664,21 @@ export async function createTradeVessels({
     return [mk(swFallbackView)];
   };
   let waveBindGroups = makeWaveBindGroups(resources);
+  const makeWaveCoastalGroup = () => {
+    if (!wavePipe) return null;
+    if (coastalField?.waterGroup) return coastalField.waterGroup(wavePipe, 1);
+    return device.createBindGroup({
+      label: 'trade vessel coastal fallback',
+      layout: wavePipe.getBindGroupLayout(1),
+      entries: [
+        { binding: 0, resource: coastalFallbackView },
+        { binding: 1, resource: coastalFallbackView },
+        { binding: 2, resource: waveRepeatSampler },
+        { binding: 3, resource: { buffer: coastalWindowFallbackBuffer } },
+      ],
+    });
+  };
+  let waveCoastalGroup = makeWaveCoastalGroup();
   let activeWaveVesselCount = 0;
 
   // What the people continuum draws deck hands with (setPeople: the scene's frame, lights and shadow set), the crew's
@@ -9016,7 +9089,7 @@ export async function createTradeVessels({
     for (let i = 0; i < vessels.length; i++) peerTargetsScratch.push(vessels[i].boat);
 
     totalIntact = 0;
-    const swellDirRad = Math.atan2(windVec?.[1] ?? 0, windVec?.[0] ?? 8);
+    const swellDirRad = Number.isFinite(env?.swellDir) ? env.swellDir : Math.atan2(windVec?.[1] ?? 0, windVec?.[0] ?? 8);
 
     // Event-driven harbor dock reservation & FIFO queue assignment: only runs on arrival/departure/state/storm/berth-proximity changes.
     let needBerthAssign = berthQueueDirty || stormFlag !== lastBerthStorm;
@@ -9483,8 +9556,9 @@ export async function createTradeVessels({
             : (colMid.waterY < 0.35 && colMid.waterDepth > 2.0 ? Math.max(0, 1 - colMid.waterY / 0.35) : 0))
         : (colMid.waterY > -500 ? 1.0 : 0.0);
 
+      const hasGpuCoastal = Boolean(coastalField?.waterGroup && oceanBridge?.dispView);
       let rawShelter = 1.0;
-      if (waveShelterFn) {
+      if (!hasGpuCoastal && waveShelterFn) {
         if (
           !Number.isFinite(v._cachedShelter) ||
           v._shelterTerrain !== terrain ||
@@ -9500,12 +9574,14 @@ export async function createTradeVessels({
         rawShelter = v._cachedShelter;
       }
       const shelterMod = Number.isFinite(rawShelter) ? Math.max(0.18, Math.min(1.0, rawShelter)) : 1.0;
-      const rawSwellWeight = (estuaryT > 0.20 && meanWaterY > -500 && !v.boat.aground && !dmg.sunk)
-        ? Math.max(0, Math.min(1, (estuaryT - 0.20) / 0.80)) * shelterMod
+      // When GPU coastalField is bound to TRADE_VESSEL_WAVE_WGSL, coastalWaveState applies the exact rendered
+      // breakwater shelter & Green's-law shoaling directly on the GPU — pass pure estuary/sea water share only.
+      const seaShare = (estuaryT > 0.15 && meanWaterY > -500 && !v.boat.aground && !dmg.sunk)
+        ? Math.max(0, Math.min(1, (estuaryT - 0.15) / 0.85))
         : 0.0;
-      const swellWeight = v.archIndex === 4 ? Math.min(0.42, rawSwellWeight) : rawSwellWeight;
+      const swellWeight = hasGpuCoastal ? seaShare : seaShare * shelterMod;
       const wakeWeight = (meanWaterY > -500 && !v.boat.aground && !dmg.sunk)
-        ? (isRiverRoute ? 0.85 : Math.max(0.35, shelterMod))
+        ? (isRiverRoute ? 0.85 : Math.max(0.45, shelterMod))
         : 0.0;
       const zSpan = Math.max(1.8, v.boat.length * 0.42);
       const xSpan = Math.max(0.75, v.boat.beam * 0.44);
@@ -9529,8 +9605,8 @@ export async function createTradeVessels({
         const hPort = sampleOceanSwellElevation(wx - stbdX * xSpan, wz - stbdZ * xSpan, elapsedSec, windVec, stormFlag, waveProbeFn);
         const hStbd = sampleOceanSwellElevation(wx + stbdX * xSpan, wz + stbdZ * xSpan, elapsedSec, windVec, stormFlag, waveProbeFn);
         waveHeave = ((hBow + hStern + hPort + hStbd + 2 * hMid) / 6) * swellWeight;
-        wavePitch = Math.atan2(hBow - hStern, zSpan * 2) * 0.78 * swellWeight;
-        waveRoll = Math.atan2(hStbd - hPort, xSpan * 2) * 0.74 * swellWeight;
+        wavePitch = Math.atan2(hBow - hStern, zSpan * 2) * swellWeight;
+        waveRoll = Math.atan2(hStbd - hPort, xSpan * 2) * swellWeight;
       }
 
       const baseWaterY = meanWaterY > -500 ? meanWaterY : (colMid.bedY + v.boat.draft * 0.15);
@@ -9644,7 +9720,8 @@ export async function createTradeVessels({
       wm.baseRoll = baseRoll;
       wm.flags = ((v.boat.aground || dmg.sunk || meanWaterY <= -500) ? 1 : 0)
         | (isRiverRoute ? 2 : 0)
-        | (!v.hydroInitialized ? 4 : 0);
+        | (!v.hydroInitialized ? 4 : 0)
+        | (ai.state === 'docked' ? 8 : 0);
 
       const fixedFurledOrBarge = v.archIndex === 1 || v.archIndex === 3 || v.archIndex === 4;
       const mastIntScalar = typeof dmg.mastIntegrity === 'number'
@@ -9732,7 +9809,8 @@ export async function createTradeVessels({
       const important = (dmg.hits ?? 0) > 0 || floodSinkage > 0;
       v.identity ??= deckCrewStringHash(v.route.id) & 32767;
       if (totalIntact < fleetCapacity) {
-        if (!wreck?.ready) v.intactSlot = totalIntact >>> 0;
+        // Assign intactSlot for BOTH whole and damaged vessels so GPU wave hydro continues riding real waves while flooding.
+        v.intactSlot = totalIntact >>> 0;
         scene.place(totalIntact, {
           position: [ai.x, effY, ai.z], scale: v.scaleMul, turn: shipContinuumTurn(ai.yaw, effPitch, effRoll), type: v.archIndex,
           kind: drawnDamaged ? CONTINUUM_KIND.RIDER : CONTINUUM_KIND.DRAPED,
@@ -10197,6 +10275,11 @@ export async function createTradeVessels({
       }
       updateAllVessels(dt, simElapsedSec, terrain, true, lastEnv);
     },
+    resetWaves() {
+      for (let i = 0; i < vessels.length; i++) vessels[i].hydroInitialized = false;
+      lastOrderTime = -Infinity;
+      lastUploadTime = -Infinity;
+    },
     rebind(nextResources) {
       resources = nextResources;
       // A new frame or land shadow uniform: the scene is laid again over them, its records carried across.
@@ -10223,12 +10306,13 @@ export async function createTradeVessels({
         pass.dispatchWorkgroups(Math.ceil(shipData.assemblies[v.archIndex].vertexCount / 64));
         d.fractureGPU.encode(pass);
       }
-      if (wavePipe && waveBindGroups && activeWaveVesselCount > 0) {
+      if (wavePipe && waveBindGroups && waveCoastalGroup && activeWaveVesselCount > 0) {
         const swIdx = resolvedSurfaceWaves?.views?.length >= 2 ? (resolvedSurfaceWaves.current & 1) : 0;
         const wbg = waveBindGroups[swIdx] ?? waveBindGroups[0];
         if (wbg) {
           pass.setPipeline(wavePipe);
           pass.setBindGroup(0, wbg);
+          pass.setBindGroup(1, waveCoastalGroup);
           pass.dispatchWorkgroups(Math.ceil(activeWaveVesselCount / 64));
           for (let vi = 0; vi < vessels.length; vi++) {
             vessels[vi].hydroInitialized = true;
@@ -10322,12 +10406,13 @@ export async function createTradeVessels({
       tvCards = null;
       scene.destroy();
       for (const b of [
-        atlas, poses, hullDamageBuffer, waveParamsBuffer, vesselWaveInputBuffer, vesselHydroStateBuffer, swUniformFallbackBuffer,
+        atlas, poses, hullDamageBuffer, waveParamsBuffer, vesselWaveInputBuffer, vesselHydroStateBuffer, swUniformFallbackBuffer, coastalWindowFallbackBuffer,
         crewConfigBuffer, crewSrcInstancesBuffer, crewStationsBuffer, crewLooksBuffer,
         crewCountsBuffer, crewMoistureBuffer,
       ]) b?.destroy?.();
       seaDispFallbackTex?.destroy?.();
       swFallbackTex?.destroy?.();
+      coastalFallbackTex?.destroy?.();
       oakFallback.tex?.destroy?.();
       routes = [];
       vessels = [];

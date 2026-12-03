@@ -88,7 +88,7 @@ test('the box changes size at a few heights and does not flick between two', () 
 test('a ship keeps its full shadow filter and the land map takes four taps', () => {
   const body = SHADOW_SAMPLE.slice(SHADOW_SAMPLE.indexOf('fn vesselShadow('), SHADOW_SAMPLE.indexOf('fn waterVesselShadow('));
   assert.match(body, /let isLand=SH\.texel\.z>0\.5;/);
-  assert.match(body, /normal\*facing\*select\(0\.008,0\.005,isLand\)\+SH\.sun\.xyz\*select\(0\.006,0\.004,isLand\)/, 'a ship\'s receivers keep the offset they were tuned with');
+  assert.match(body, /normal\*facing\*select\(0\.008,landTex\*0\.35,isLand\)\+SH\.sun\.xyz\*select\(0\.006,landTex\*0\.25,isLand\)/, 'a ship\'s receivers keep the offset they were tuned with while land receivers scale bias with shadow texel size');
   assert.match(body, /clamp\(distance\*0\.004675\/SH\.texel\.xy,vec2f\(1\.5\),vec2f\(6\.0\)\)/, 'a ship\'s penumbra is never narrower than the filter was designed for');
   assert.match(body, /corner<4u&&!isLand/, 'the land map skips the blocker search');
   assert.ok(!body.includes('if(isLand){result+=vec3f(solid*weight);continue;}'), 'the land map reads its canvas map too');

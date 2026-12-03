@@ -40,7 +40,7 @@ import {withNeuralPbrLand,withNeuralPbrCity} from './wgsl/neural-pbr.js';
 import {createLandShadows} from './shadows.js';
 import {createBoulderContinuum,requestBoulderContinuumAtlas} from './boulder-continuum.js';
 import {BOULDER_CONTINUUM_MATERIAL_SPEC} from './wgsl/boulder-continuum.js';
-import {createVineyardContinuum,requestVineyardContinuumAtlas,requestVineyardSurfaces,requestVineyardWindPrograms,buildVineyardInstancesFromBoard,VINEYARD_BARE_TYPE_IDS} from './vineyard-continuum.js';
+import {createVineyardContinuum,requestVineyardContinuumAtlas,requestVineyardSurfaces,requestVineyardWindPrograms,buildVineyardInstancesFromSections,VINEYARD_BARE_TYPE_IDS,VINEYARD_MAX_INSTANCES,VINEYARD_MOBILE_MAX_INSTANCES} from './vineyard-continuum.js';
 import {VINEYARD_CONTINUUM_MATERIAL_SPEC} from './wgsl/vineyard-continuum.js';
 
 import {
@@ -1109,10 +1109,13 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   const boulderViewPromise=requestContinuumView({device,shader,material:BOULDER_CONTINUUM_MATERIAL_SPEC,format,samples});
   boulderViewPromise.catch(()=>{});
   // Physical 3D cultivated botanicals (vineyards, apple/fig orchards, olive groves) through CONTINUUM_KIND.WIND.
-  const vineyardViewPromise=requestContinuumView({device,shader,material:VINEYARD_CONTINUUM_MATERIAL_SPEC,format,samples,shadowFormat:activeLandShadows.format});
-  vineyardViewPromise.catch(()=>{});
-  const vineyardWindPromise=requestVineyardWindPrograms({device,shader});
-  vineyardWindPromise.catch(()=>{});
+  // On mobile, defer pipeline compilation until after Frame 0 & forest/meadow settle to keep iOS cold-boot Jetsam low.
+  const startVineyardView=()=>requestContinuumView({device,shader,material:VINEYARD_CONTINUUM_MATERIAL_SPEC,format,samples,shadowFormat:activeLandShadows.format});
+  const startVineyardWind=()=>requestVineyardWindPrograms({device,shader});
+  const vineyardViewPromise=isMobile?null:startVineyardView();
+  vineyardViewPromise?.catch(()=>{});
+  const vineyardWindPromise=isMobile?null:startVineyardWind();
+  vineyardWindPromise?.catch(()=>{});
   const terrainPipesPromise=Promise.all([
     computePipe(TERRAIN_LIGHT,'island sunlight'),
     cityViewPromise,
@@ -1458,7 +1461,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   }
   const biomeTexture=device.createTexture({label:'regional vegetation probability',size:[activeRegion.biomeSize,activeRegion.biomeSize],format:'r8unorm',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
   device.queue.writeTexture({texture:biomeTexture},biome,{bytesPerRow:activeRegion.biomeSize},[activeRegion.biomeSize,activeRegion.biomeSize]);
-  const landSampler=device.createSampler({minFilter:'linear',magFilter:'linear',mipmapFilter:'linear',addressModeU:'clamp-to-edge',addressModeV:'clamp-to-edge',maxAnisotropy:4});
+  const landSampler=device.createSampler({minFilter:'linear',magFilter:'linear',mipmapFilter:'linear',addressModeU:'clamp-to-edge',addressModeV:'clamp-to-edge',maxAnisotropy:8});
   const [lightPipe,cityView,landPipe]=await terrainPipesPromise;
   const cityPipe=cityView.pipeline;
   fractureView=cityView;
@@ -1539,6 +1542,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // (retargetForestPackToProcedural): those are taken back as the player nears them.
   const forestOwner={};
   let forestNear=null,forestHeldAt=null,forestSectionsReleased=0;
+  let vineyardNear=null,vineyardHeldAt=null,vineyardClipped=false,vineyardHasNeighbors=false;
   let checkPlayerFrontierEntry=null;
   const retireGPU=(fn)=>{if(typeof device.queue?.onSubmittedWorkDone==='function')device.queue.onSubmittedWorkDone().then(fn).catch(()=>{});else fn();};
   function updateTrees(camera,viewProjection,allowStream=false){
@@ -1547,7 +1551,11 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     const localCam = {x:camera.x-worldOffset.x,z:camera.z-worldOffset.z};
     if(Number.isFinite(localCam.x)&&Number.isFinite(localCam.z)){
       forestNear=localCam;
+      vineyardNear=localCam;
       if(forestSectionsReleased>0&&forestHeldAt&&Math.hypot(localCam.x-forestHeldAt.x,localCam.z-forestHeldAt.z)>(activeRegion.span??8192)*0.25)rebuildNeighborTreeInstances();
+      if(vineyardContinuum&&vineyardClipped&&vineyardHeldAt&&Math.hypot(localCam.x-vineyardHeldAt.x,localCam.z-vineyardHeldAt.z)>450){
+        populateVineyards(proceduralPack?.board??null,null,null,{focus:localCam});
+      }
     }
     craters?.follow(localCam);
     activeTownField?.follow?.(localCam);
@@ -1804,17 +1812,42 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   const lightGroup=bind(lightPipe,[[0,{buffer:frameUBO}],[4,elevation.createView()],[5,lighting.createView()],[6,{buffer:uniform}],[7,{buffer:nearDomain}],[8,{buffer:nearElevation}]]);
   // Build fractured boulders, inland water, herds, and trade vessels in parallel.
   let boulderCardAtlas=null,vineyardCardAtlas=null,vineyardContinuum=null;
-  const populateVineyards=(boardObj,cityObj=null,portObj=null)=>{
+  const populateVineyards=(boardObj,cityObj=null,portObj=null,{focus=null}={})=>{
     if(!vineyardContinuum)return;
-    if(!boardObj||tropicalSward){vineyardContinuum.setInstances([]);return;}
-    const list=buildVineyardInstancesFromBoard({
-      board:boardObj,
-      region:activeRegion,
-      city:cityObj??proceduralPack?.city??null,
-      port:portObj??proceduralPack?.port??null,
+    const sections=[];
+    if(boardObj)sections.push({board:boardObj,region:activeRegion,city:cityObj??proceduralPack?.city??null,port:portObj??proceduralPack?.port??null});
+    let hasNeighborBoard=false;
+    let minX=activeRegion.x-activeRegion.span*0.495,maxX=activeRegion.x+activeRegion.span*0.495;
+    let minZ=activeRegion.z-activeRegion.span*0.495,maxZ=activeRegion.z+activeRegion.span*0.495;
+    for(const sec of loadedSections.values()){
+      const sr=sec?.region;
+      if(sr&&Number.isFinite(sr.x)&&Number.isFinite(sr.z)&&Number.isFinite(sr.span)){
+        const sh=sr.span*0.495;
+        if(sr.x-sh<minX)minX=sr.x-sh;if(sr.x+sh>maxX)maxX=sr.x+sh;
+        if(sr.z-sh<minZ)minZ=sr.z-sh;if(sr.z+sh>maxZ)maxZ=sr.z+sh;
+      }
+      if(sec?.board?.figures&&sec?.board?.uses){
+        hasNeighborBoard=true;
+        sections.push({board:sec.board,region:sec.region,city:sec.city??null,port:sec.port??null});
+      }
+    }
+    if(!sections.length||tropicalSward){
+      vineyardClipped=false;vineyardHasNeighbors=false;
+      vineyardContinuum.setInstances([]);
+      return;
+    }
+    const useFocus=focus??vineyardNear??portObj??proceduralPack?.port??activeRegion;
+    const list=buildVineyardInstancesFromSections({
+      sections,
       groundAt:(x,z)=>baseGroundSample(x,z),
       tropical:tropicalSward,
+      maxInstances:vineyardContinuum.capacity,
+      focus:Number.isFinite(useFocus?.x)&&Number.isFinite(useFocus?.z)?{x:useFocus.x,z:useFocus.z}:null,
+      bounds:loadedSections.size>0?{minX,maxX,minZ,maxZ}:null,
     });
+    vineyardClipped=Boolean(list.clipped);
+    vineyardHasNeighbors=hasNeighborBoard||loadedSections.size>0;
+    vineyardHeldAt=Number.isFinite(useFocus?.x)&&Number.isFinite(useFocus?.z)?{x:useFocus.x,z:useFocus.z}:{x:activeRegion.x??0,z:activeRegion.z??0};
     vineyardContinuum.setInstances(list);
   };
   let herds=null;
@@ -1824,7 +1857,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     return herds;
   }).catch(error=>{console.error('livestock herds',error);return null;}):Promise.resolve(null);
   let pendingTradeSharedCrew=options?.sharedCrew??null;
-  const startTradeVessels=()=>proceduralPack?createTradeVessels({device,format,samples,shader,computePipe,oceanBridge,resources:nearResources,clouds,shadowFormat:activeLandShadows.format,sharedCrew:pendingTradeSharedCrew,submerged:submerged??null,isMobile}).then(tv=>{
+  const startTradeVessels=()=>proceduralPack?createTradeVessels({device,format,samples,shader,computePipe,oceanBridge,coastalField,resources:nearResources,clouds,shadowFormat:activeLandShadows.format,sharedCrew:pendingTradeSharedCrew,submerged:submerged??null,isMobile}).then(tv=>{
     if(terrainDisposed){tv?.destroy?.();return null;}
     tradeVessels=tv;
     if(tradeVessels&&pendingTradeSharedCrew)tradeVessels.setSharedCrew?.(pendingTradeSharedCrew);
@@ -1868,26 +1901,40 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   ]);
   boulderContinuum=boulderRes;
   let inlandWater=inlandWaterRes;
-  // Physical 3D cultivated botanicals (vineyards, apple/fig orchards, olive groves) load asynchronously alongside meadow grass.
-  Promise.all([requestVineyardContinuumAtlas(device),requestVineyardSurfaces({device,shader}),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}),vineyardViewPromise,vineyardWindPromise])
-    .then(([atlas,surfaces,programs,view,windPrograms])=>{
+  // Physical 3D cultivated botanicals (vineyards, apple/fig orchards, olive groves): on desktop start immediately
+  // alongside meadow grass; on mobile serialize inside sceneryReady (compact mobile atlas, 2x2 GPU-downsampled
+  // surfaces, 20k nearest-first capacity, and 32px batch-1 cards) to stay cleanly inside iOS Safari's Jetsam ceiling.
+  const startVineyards=()=>{
+    if(terrainDisposed||tropicalSward)return Promise.resolve(null);
+    return Promise.all([
+      requestVineyardContinuumAtlas(device,{mobile:useCompactScenery}),
+      requestVineyardSurfaces({device,shader,isMobile}),
+      requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}),
+      vineyardViewPromise??startVineyardView(),
+      vineyardWindPromise??startVineyardWind(),
+    ]).then(([atlas,surfaces,programs,view,windPrograms])=>{
       if(terrainDisposed)return null;
       const made=createVineyardContinuum({
-        device,atlas,programs,view,windPrograms,surfaces,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,samples,
+        device,atlas,programs,view,windPrograms,surfaces,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,
+        capacity:isMobile?VINEYARD_MOBILE_MAX_INSTANCES:VINEYARD_MAX_INSTANCES,samples,
+        savedStrikes:portDamage?.vineyardStrikes?.(forestStrikeKey)??null,
+        strikeOrigin:{x:activeRegion.x??0,z:activeRegion.z??0},
+        onStrikesChanged:list=>portDamage?.setVineyardStrikes?.(forestStrikeKey,list),
       });
       made.setWorldOffset(worldOffset.x,worldOffset.z);
       made.setCalendar(meadowDateMs,meadowClimate?.latitude??activeRegion?.latitude??39,meadowClimate);
       vineyardContinuum=made;
       populateVineyards(proceduralPack?.board??null);
       Promise.all([cloudsResolvedPromise,requestContinuumCardRenderer({device,shader,format,samples,pages:atlas.pages.length})]).then(async([resolvedClouds,cardRenderer])=>{
+        if(isMobile)await mobilePause(200);
         if(terrainDisposed||!resolvedClouds)return;
         const typeIds=Array.from({length:atlas.types.length},(_,i)=>i);
         const baked=await bakeContinuumCardAtlas({
           device,shader,renderer:cardRenderer,atlas,material:view.material,
           typeIds,bakeGroup0Entries:surfaces.cardBakeEntries(),
-          cellSize:isMobile?64:128,gridSize:6,tintMode:CONTINUUM_CARD_TINT_FOREST,neutralSpareX:0x00808080,salt:view.material.salt??12,
+          cellSize:isMobile?32:128,gridSize:6,tintMode:CONTINUUM_CARD_TINT_FOREST,neutralSpareX:0x00808080,salt:view.material.salt??12,
           bareTypes:VINEYARD_BARE_TYPE_IDS,
-          batchSize:4,isCancelled:()=>terrainDisposed,label:'vineyard cards',
+          batchSize:isMobile?1:2,isCancelled:()=>terrainDisposed,label:'vineyard cards',
         });
         if(!baked)return;
         if(terrainDisposed){baked.destroy();return;}
@@ -1897,6 +1944,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       }).catch(error=>console.error('Vineyard octahedral card bake failed:',error));
       return made;
     }).catch(error=>{console.error('vineyard continuum',error);return null;});
+  };
+  if(!isMobile)startVineyards();
   let meadowGrass=null,loadedMeadowPack=null;
   const meadowGrassStats={loaded:false,error:meadowFailure};
   const attachSectionMeadow=(rec)=>{
@@ -1934,6 +1983,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     // The forest and the meadow ready, whichever first: the litter under the trees.
     if(!terrainDisposed&&meadowTrees){meadowGrass?.setTrees?.(meadowTrees);for(const sec of loadedSections.values())sec.meadowGrass?.setTrees?.(meadowTrees);}
     if(isMobile&&!terrainDisposed){
+      await mobilePause(250);
+      if(!terrainDisposed&&!vineyardContinuum)await startVineyards();
       await mobilePause(250);
       if(!terrainDisposed&&!herds)await startHerds();
       await mobilePause(250);
@@ -2147,6 +2198,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(grovePack)Object.assign(forestStats.groves,forestHeld(nextForestPack));
       forestSectionsReleased=nextForestPack.sectionsReleased??0;forestHeldAt=forestNear??activeRegion;
       lastCamera=null;
+    }
+    if(vineyardContinuum&&proceduralPack?.board&&!tropicalSward){
+      populateVineyards(proceduralPack.board,null,null,{focus:vineyardNear??activeRegion});
     }
   }
 
@@ -2817,11 +2871,12 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   }
   refreshBoardFabricFn=refreshBoardFabric;
   return {
-    waterGroup:pipe=>coastalField.waterGroup(pipe),
+    waterGroup:(pipe,groupIndex=2)=>coastalField.waterGroup(pipe,groupIndex),
     get turbidityScale(){return coastalTurbidityScale(activeRegion.latitude??0,activeRegion.coastalArchetype);},
     get trees(){return forest?.stats.roots??0;},
     // The forest's own roots, as a ball meets them. Null with no forest, and for a moment while one loads.
     get forestTrunks(){return forest?.trunks??null;},
+    get vineyardTrunks(){return vineyardContinuum?.trunks??null;},
     get forestStrikeKey(){return forest?forestStrikeKey:null;},
     groundStats,forestStats,sceneryReady,
     prepare:(cam,vp)=>updateTrees(cam,vp,true),groundDetail,
@@ -3134,7 +3189,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     setSharedCrew(crewAssets){pendingTradeSharedCrew=crewAssets;tradeVessels?.setSharedCrew?.(crewAssets);},
     // Where the player's guns would fall now ({x,y,z,radius} in the scene's frame, or null): the city's buildings
     // there are cut finer. Four floats a frame at most, written only when they change.
-    setGunneryAim(fall){cityAim=fall??null;cityContinuum?.setAim(cityAim);},
+    setGunneryAim(fall){cityAim=fall??null;cityContinuum?.setAim(cityAim);vineyardContinuum?.setAim(cityAim);},
     get tradeVessels(){return tradeVessels;},
     setWorldOffset(dx=0,dz=0){
       const nx=Number.isFinite(dx)?dx:0,nz=Number.isFinite(dz)?dz:0;
@@ -3212,7 +3267,11 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(this.pendingForestStrikes?.length){
         for(const struck of this.pendingForestStrikes.splice(0,this.pendingForestStrikes.length))forest?.strikeTree?.(struck.tree,struck.impact,now,groundSample);
       }
+      if(this.pendingVineyardStrikes?.length){
+        for(const struck of this.pendingVineyardStrikes.splice(0,this.pendingVineyardStrikes.length))vineyardContinuum?.strikeTree?.(struck.tree,struck.impact,now,groundSample);
+      }
       forest?.settleFalls?.(now);
+      vineyardContinuum?.settleFalls?.(now);
       flushPort(proceduralPack?.port??transientBoulderPort,portFractures);
       for(const sec of loadedSections.values()){
         if(sec.port)flushPort(sec.port,sec.portFractures);
@@ -3227,6 +3286,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
           for(const key of landSpecs.keys())landContinuum?.raise(key,mark);
           recordBlastRing(hit.x,hit.z,Math.min(2.0,Math.max(0.45,Math.cbrt((hit.energyJ??4e5)/1.1e6))),Boolean(hit.heated||hit.hot));
           forest?.strike?.(record.x,record.z,now,groundSample);
+          vineyardContinuum?.strike?.(record.x,record.z,now,groundSample);
         }
         portDamage?.setGround(craterCoast,craterLedger.snapshot());
         updated=true;
@@ -3256,18 +3316,19 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     safeStart(view,boat){return safeLandfallStart(heights,view,boat,this.region,this.height);},
     constrain(boat,x,z,extraOptions=null){return constrainIslandMotion(heights,boat,x,z,this.height,this.region,{ports:this.ports,beaches:proceduralPack?.beaches??null,onGrounding:this.onGrounding,...(extraOptions||{})});},
     waveShelter(x,z,swellDirRad=0){
+      const lx=x-worldOffset.x,lz=z-worldOffset.z;
       const sx=-Math.cos(swellDirRad),sz=-Math.sin(swellDirRad);
       const px=-sz,pz=sx;
       const steps=[36,85,165,280,450,700,1080,1620];
       let tC=1,tL=1,tR=1;
       for(let i=0;i<steps.length;i++){
         const d=steps[i];
-        if(heightSample(x+sx*d,z+sz*d)>0.1)tC*=0.12;
-        if(heightSample(x+(sx+px*0.32)*d,z+(sz+pz*0.32)*d)>0.1)tL*=0.16;
-        if(heightSample(x+(sx-px*0.32)*d,z+(sz-pz*0.32)*d)>0.1)tR*=0.16;
+        if(heightSample(lx+sx*d,lz+sz*d)>0.1)tC*=0.12;
+        if(heightSample(lx+(sx+px*0.32)*d,lz+(sz+pz*0.32)*d)>0.1)tL*=0.16;
+        if(heightSample(lx+(sx-px*0.32)*d,lz+(sz-pz*0.32)*d)>0.1)tR*=0.16;
       }
       const transmit=Math.max(0,Math.min(1,0.5*tC+0.25*tL+0.25*tR));
-      const bed=heightSample(x,z);
+      const bed=heightSample(lx,lz);
       const surfDamp=bed>-4.2?Math.max(0.18,1-Math.max(0,Math.min(1,(bed+4.2)/4.1))*0.82):1;
       return Math.max(0.22,transmit*surfDamp*0.78+0.22);
     },
@@ -3315,7 +3376,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       }else if(which==='forest')forest?.draw(pass);
       else if(which==='other'){
         if(boulderContinuum&&isSectionVisible(activeRegion,camera,viewProjection,8500))boulderContinuum.draw(pass);
-        if(vineyardContinuum&&isSectionVisible(activeRegion,camera,viewProjection,9000))vineyardContinuum.draw(pass);
+        if(vineyardContinuum&&isSectionVisible(activeRegion,camera,viewProjection,vineyardHasNeighbors?18000:9000))vineyardContinuum.draw(pass);
         if(herds&&isSectionVisible(activeRegion,camera,viewProjection,4500))herds.draw(pass);
         if(tradeVessels&&isSectionVisible(activeRegion,camera,viewProjection,18000))tradeVessels.draw(pass);
       }
@@ -3359,7 +3420,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     drawFoliage(pass){
       // Sample-mask feedback foliage draws strictly after all opaque surfaces (AGENTS.md rule 2 TBDR discipline).
       forest?.draw(pass);
-      if(vineyardContinuum&&(!lastCamera||isSectionVisible(activeRegion,lastCamera,lastView,9000)))vineyardContinuum.draw(pass);
+      if(vineyardContinuum&&(!lastCamera||isSectionVisible(activeRegion,lastCamera,lastView,vineyardHasNeighbors?18000:9000)))vineyardContinuum.draw(pass);
       meadowGrass?.draw(pass);
       for(const sec of loadedSections.values())if(sec.meadowGrass&&(!lastCamera||isSectionVisible(sec.region,lastCamera,lastView,9500)))sec.meadowGrass.draw(pass);
     },
@@ -3381,7 +3442,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       }
       cityContinuum?.drawShadow(pass);
       if(boulderContinuum&&isSectionVisible(activeRegion,camera,null,750))boulderContinuum.drawShadow(pass);
-      if(vineyardContinuum&&isSectionVisible(activeRegion,camera,null,750))vineyardContinuum.drawShadow(pass);
+      if(vineyardContinuum&&isSectionVisible(activeRegion,camera,null,vineyardHasNeighbors?18000:750))vineyardContinuum.drawShadow(pass);
       forest?.drawShadow?.(pass);
       herds?.drawShadow?.(pass);
       meadowGrass?.drawShadow(pass);

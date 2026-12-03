@@ -288,9 +288,22 @@ export function sweepForestTrunks(grid, from, to, radius = 0.08) {
         if (holds > 0) {
           const first = nodes[n + 6], last = first + holds;
           for (let k = first; k < last; k++) {
-            const at = k * 8, ra = capsules[at + 3], rb = capsules[at + 7];
-            if (capsules[at + 1] > stump && capsules[at + 5] > stump) continue;
-            const entry = trunkSectionEntry(ox, oy, oz, dx, dy, dz, dd, capsules[at], capsules[at + 1], capsules[at + 2], capsules[at + 4], capsules[at + 5], capsules[at + 6], (ra > rb ? ra : rb) + ballR);
+            const at = k * 8;
+            let cax = capsules[at], cay = capsules[at + 1], caz = capsules[at + 2], ra = capsules[at + 3];
+            let cbx = capsules[at + 4], cby = capsules[at + 5], cbz = capsules[at + 6], rb = capsules[at + 7];
+            if (cay > stump && cby > stump) continue;
+            if (stump < Infinity) {
+              if (cby > stump && cby > cay) {
+                const f = (stump - cay) / (cby - cay);
+                cbx = cax + (cbx - cax) * f; cby = stump; cbz = caz + (cbz - caz) * f;
+                rb = ra + (rb - ra) * f;
+              } else if (cay > stump && cay > cby) {
+                const f = (stump - cby) / (cay - cby);
+                cax = cbx + (cax - cbx) * f; cay = stump; caz = cbz + (caz - cbz) * f;
+                ra = rb + (ra - rb) * f;
+              }
+            }
+            const entry = trunkSectionEntry(ox, oy, oz, dx, dy, dz, dd, cax, cay, caz, cbx, cby, cbz, (ra > rb ? ra : rb) + ballR);
             if (entry >= 0 && entry < best) { best = entry; bestTree = i; bestSection = k; }
           }
         }

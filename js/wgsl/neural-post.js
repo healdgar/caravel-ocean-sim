@@ -513,13 +513,18 @@ fn neuralApplyHDR(cIn: vec3f, pc: vec2i, uv: vec2f, dimsI: vec2i) -> vec3f {
   let d0 = vec4f(yN - gx, yN, yN + gx, yW) * 3.0;
   let d2 = vec4f(-hf * 3.0, -hf * 3.0, cWarm * gradMag * 4.0, cGreen * gradMag * 4.0);
   let dh0 = tanh(clamp(NW.detailW1[0] * d0 + NW.detailW1[2] * d2, vec4f(-12.0), vec4f(12.0)));
-  let detLogRGB = (NW.detailW2[0] * dh0).xyz;
+  let rawDetLogRGB = (NW.detailW2[0] * dh0).xyz;
+  // Balance chromatic micro-detail toward luminance so R is never over-boosted 1.7x above B into colored grain.
+  let detLuma = dot(rawDetLogRGB, vec3f(0.2126, 0.7152, 0.0722));
+  let detLogRGB = mix(vec3f(detLuma), rawDetLogRGB, 0.25);
 
-  // Suppress micro-sharpening on specular sun glints, clear sky dome, and
-  // high-contrast sub-pixel rain streaks whose bilateral confidence drops.
+  // Suppress micro-sharpening on specular sun glints, clear sky dome, tiny sub-pixel distant ripples (deadzone),
+  // and high-frequency distant noise (distant 1-3 px textures sit at the peak of full-vs-quarter high-pass!).
   let glintGuard = 1.0 / (1.0 + max(0.0, cLuma - 1.25) * 1.5);
-  let streakGuard = mix(0.35, 1.0, bilateralConf) / (1.0 + max(0.0, abs(hf) - 0.18) * 3.0);
-  let detailGain = clamp(detLogRGB * (NP.tuning.z * 1.75 * strength * surfaceMask * glintGuard * streakGuard), vec3f(-0.92), vec3f(0.92));
+  let hfNoiseDeadzone = smoothstep(0.018, 0.085, abs(hf));
+  let coherentRatio = (abs(gx) + abs(gy)) / (abs(gx) + abs(gy) + abs(hf) * 1.8 + 0.02);
+  let streakGuard = mix(0.25, 1.0, bilateralConf) * hfNoiseDeadzone * mix(0.25, 1.0, smoothstep(0.12, 0.55, coherentRatio)) / (1.0 + max(0.0, abs(hf) - 0.18) * 3.0);
+  let detailGain = clamp(detLogRGB * (NP.tuning.z * 0.52 * strength * surfaceMask * glintGuard * streakGuard), vec3f(-0.36), vec3f(0.36));
 
   // 3. Physically energy-bounded composition in linear HDR space (calibrated for AgX 16.5-stop curve):
   //    - Zero-centered EV contact occlusion darkens corners/seams/alleys (-1.3 to -2.4 EV) without washing open sea

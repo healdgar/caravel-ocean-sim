@@ -614,7 +614,7 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
   const retire=items=>{const drop=()=>{for(const b of items)b?.destroy();};if(typeof device.queue?.onSubmittedWorkDone==='function')device.queue.onSubmittedWorkDone().then(drop,drop);else drop();};
   try{
     const surfaceAssets={subtropical:SUBTROPICAL_FOREST_SURFACE_ASSETS,northern:NORTHERN_FOREST_SURFACE_ASSETS,portugal:PORTUGAL_FOREST_SURFACE_ASSETS}[forestPackKindOf(m)]??FOREST_SURFACE_ASSETS;
-    const samplerOptions={minFilter:'linear',magFilter:'linear',mipmapFilter:'linear',maxAnisotropy:4};
+    const samplerOptions={minFilter:'linear',magFilter:'linear',mipmapFilter:'linear',maxAnisotropy:8};
     const nativeSampler=device.createSampler({...samplerOptions,addressModeU:'clamp-to-edge',addressModeV:'clamp-to-edge'});
     const nativeRepeatSampler=device.createSampler({...samplerOptions,addressModeU:'repeat',addressModeV:'repeat'});
     // The pack's atlas, its programs, its view and its stand pass, asked for at once while the roots are laid, the

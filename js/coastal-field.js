@@ -80,7 +80,7 @@ export async function createCoastalField({ device, computePipe, frameUBO, land, 
       pass.setPipeline(pipeline); pass.setBindGroup(0, group);
       pass.dispatchWorkgroups(TILE_WORKGROUPS, TILE_WORKGROUPS, count);
     },
-    waterGroup: (pipe) => device.createBindGroup({ label: 'coastal water', layout: pipe.getBindGroupLayout(2), entries: [
+    waterGroup: (pipe, groupIndex = 2) => device.createBindGroup({ label: 'coastal water', layout: pipe.getBindGroupLayout(groupIndex), entries: [
       { binding: 0, resource: shelter.createView() }, { binding: 1, resource: slope.createView() }, { binding: 2, resource: sampler }, { binding: 3, resource: { buffer: windowUniform } },
     ] }),
     destroy() { shelter.destroy(); slope.destroy(); tiles.destroy(); windowUniform.destroy(); },
