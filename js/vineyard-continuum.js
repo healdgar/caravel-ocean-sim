@@ -112,18 +112,19 @@ export const VINEYARD_CONTINUUM_ASSETS = Object.freeze({
   'atlas.bin.gz': 'assets/vineyard-continuum/atlas.bin.gz',
 });
 
-// Cultivated species leaf + fruit calendars (northern temperate reference ~42.5°N; shifted warmer in Mediterranean
-// climates and inverted 182 days in Southern Hemisphere). Olive is evergreen (floor: 1.0 -> spare.y == 0 on GPU).
+// Cultivated species leaf + fruit calendars calibrated to the Harvard Forest (42.5°N) reference in js/forest-phenology.js
+// so climate-warmth shifting lands authentic Mediterranean budburst (mid-late March / early April in Lisbon, leaving
+// March 4 cleanly bare/dormant) and inverts 182 days in the Southern Hemisphere. Olive stays 100% evergreen year-round.
 export const VINEYARD_PHENOLOGY = Object.freeze({
   grapevine: Object.freeze({
-    days: Object.freeze([96, 128, 282, 322]),
+    days: Object.freeze([134, 162, 286, 320]),
     floor: 0,
     autumn: Object.freeze([[0.34, 0.20, 0.024], [0.22, 0.048, 0.018]]),
     fruit: Object.freeze({ set: 160, ripe: 245, drop: 295 }),
     leafMat: VINEYARD_MAT.LEAF_VINE,
   }),
   apple: Object.freeze({
-    days: Object.freeze([102, 132, 274, 314]),
+    days: Object.freeze([128, 156, 278, 312]),
     floor: 0,
     autumn: Object.freeze([[0.36, 0.24, 0.032], [0.26, 0.12, 0.024]]),
     fruit: Object.freeze({ set: 145, ripe: 255, drop: 305 }),
@@ -137,7 +138,7 @@ export const VINEYARD_PHENOLOGY = Object.freeze({
     leafMat: VINEYARD_MAT.LEAF_OLIVE,
   }),
   fig: Object.freeze({
-    days: Object.freeze([106, 138, 272, 310]),
+    days: Object.freeze([140, 168, 276, 310]),
     floor: 0,
     autumn: Object.freeze([[0.38, 0.28, 0.036], [0.28, 0.16, 0.026]]),
     fruit: Object.freeze({ set: 155, ripe: 235, drop: 285 }),
@@ -248,10 +249,25 @@ export function requestVineyardContinuumAtlas(device, fetchAsset = fetch) {
   return requestContinuumAtlas(device, 'vineyard', () => loadVineyardContinuum({ fetchAsset }));
 }
 
+// Shared climate-warmth shift against the Harvard Forest reference (matching js/forest-phenology.js).
+function vineyardWarmthShift(climate, latitude, refDay, scale, lo, hi) {
+  if (!climate) {
+    return Math.max(-18, Math.min(18, (43 - Math.abs(latitude ?? 39)) * 2.0)) * (scale < 0 ? -1 : 1);
+  }
+  const south = forestHemisphereDays(latitude);
+  const dayDate = (d) => Date.UTC(1551, 0, 1) + (((d % 365) + 365) % 365) * 86400000;
+  let sum = 0;
+  for (let k = 0; k < 60; k += 5) {
+    sum += climateDayTempC(climate, dayDate(refDay + south - k), latitude)
+      - climateDayTempC(VINEYARD_REF_CLIMATE, dayDate(refDay - k), VINEYARD_REF_CLIMATE.latitude);
+  }
+  return Math.max(lo, Math.min(hi, scale * (sum / 12)));
+}
+
 // Per-species seasonal state for VineyardSeason uniform (16 floats: grape, apple, olive, fig x [fruitSize, ripeness, leafiness, autumnTurn]).
-export function vineyardSpeciesSeason(species, day, latitude = 39) {
+export function vineyardSpeciesSeason(species, day, latitude = 39, climate = null) {
   const spec = VINEYARD_PHENOLOGY[species] ?? VINEYARD_PHENOLOGY.grapevine;
-  // Warmer Mediterranean latitudes (< 42 deg) advance spring & fruit set ~10-20 days earlier than cool northern valleys.
+  // Warmer Mediterranean latitudes (< 42 deg) advance fruit set ~10-20 days earlier than cool northern valleys.
   const warmShift = Math.max(-10, Math.min(20, (43 - Math.abs(latitude ?? 39)) * 2.2));
   const fSet = spec.fruit.set - warmShift * 0.65;
   const fRipe = spec.fruit.ripe - warmShift * 0.55;
@@ -265,19 +281,29 @@ export function vineyardSpeciesSeason(species, day, latitude = 39) {
     return [fruitSize, ripeness, 1.0, 0.0];
   }
   const [budStart, budFull, fallStart, bareDay] = spec.days;
-  const leaf = vineyardSmooth(budStart - warmShift, budFull - warmShift, day) * (1 - vineyardSmooth(fallStart + 8, bareDay + 12, day));
-  const autumn = vineyardSmooth(fallStart - 12, bareDay - 4, day);
+  const springShift = climate
+    ? vineyardWarmthShift(climate, latitude, budStart, -4.0, -75, 45)
+    : -warmShift;
+  const autumnShift = climate
+    ? vineyardWarmthShift(climate, latitude, fallStart, 4.0, -40, 60)
+    : 0;
+  const b = budStart + springShift;
+  const f = budFull + springShift;
+  const s = Math.max(fallStart + autumnShift, f + 45);
+  const e = s + (bareDay - fallStart);
+  const leaf = vineyardSmooth(b, f, day) * (1 - vineyardSmooth(s + 8, e + 12, day));
+  const autumn = vineyardSmooth(s - 12, e - 4, day);
   return [fruitSize, ripeness, leaf, autumn];
 }
 
 // Returns Float32Array(16) packing [grape(4), apple(4), olive(4), fig(4)] for the GPU VineyardSeason uniform.
-export function vineyardSeasonParams(dateMs = null, latitude = 39) {
+export function vineyardSeasonParams(dateMs = null, latitude = 39, climate = null) {
   const day = meadowGrowthDay(dateMs, latitude) ?? 180;
   return new Float32Array([
-    ...vineyardSpeciesSeason('grapevine', day, latitude),
-    ...vineyardSpeciesSeason('apple', day, latitude),
-    ...vineyardSpeciesSeason('olive', day, latitude),
-    ...vineyardSpeciesSeason('fig', day, latitude),
+    ...vineyardSpeciesSeason('grapevine', day, latitude, climate),
+    ...vineyardSpeciesSeason('apple', day, latitude, climate),
+    ...vineyardSpeciesSeason('olive', day, latitude, climate),
+    ...vineyardSpeciesSeason('fig', day, latitude, climate),
   ]);
 }
 
@@ -287,18 +313,6 @@ export function vineyardSeasonTable(climate = null, latitude = climate?.latitude
   const table = new Float32Array(VINEYARD_WIND_MAX_TYPES * VINEYARD_WIND_SEASON_ROWS * 4);
   const year = 365;
   const south = forestHemisphereDays(latitude);
-  const warmthShift = (refDay, scale, lo, hi) => {
-    if (!climate) {
-      return Math.max(-18, Math.min(18, (43 - Math.abs(latitude ?? 39)) * 2.0)) * (scale < 0 ? -1 : 1);
-    }
-    const dayDate = (d) => Date.UTC(1551, 0, 1) + (((d % 365) + 365) % 365) * 86400000;
-    let sum = 0;
-    for (let k = 0; k < 60; k += 5) {
-      sum += climateDayTempC(climate, dayDate(refDay + south - k), latitude)
-        - climateDayTempC(VINEYARD_REF_CLIMATE, dayDate(refDay - k), VINEYARD_REF_CLIMATE.latitude);
-    }
-    return Math.max(lo, Math.min(hi, scale * (sum / 12)));
-  };
   let coldest = Infinity;
   if (climate) {
     for (let m = 0; m < 12; m++) {
@@ -309,8 +323,8 @@ export function vineyardSeasonTable(climate = null, latitude = climate?.latitude
     const spec = VINEYARD_PHENOLOGY[species];
     if (!spec?.days || spec.floor >= 1) return; // Evergreen olive -> all-zero row -> spare.y == 0u!
     const [budburst, leafFull, leafFall, leafBare] = spec.days;
-    const springShift = warmthShift(budburst, -3.5, -55, 40);
-    const autumnShift = warmthShift(leafFall, 3.2, -35, 50);
+    const springShift = vineyardWarmthShift(climate, latitude, budburst, -4.0, -75, 45);
+    const autumnShift = vineyardWarmthShift(climate, latitude, leafFall, 4.0, -40, 60);
     let floor = spec.floor;
     if (Number.isFinite(coldest)) {
       floor = Math.max(floor, Math.max(0, Math.min(1, (coldest - 15) / 8)));
@@ -617,7 +631,7 @@ export function buildVineyardInstancesFromBoard({
     const type = candidates[Math.min(candidates.length - 1, Math.floor(h0 * candidates.length))];
     const yaw = Number.isFinite(pt.heading) ? pt.heading + (h2 - 0.5) * 0.85 : h2 * Math.PI * 2;
     const scale = Number.isFinite(pt.scale) && pt.scale > 0 ? pt.scale : (0.86 + 0.28 * h1);
-    const sink = 0.08 + slope * 0.25;
+    const sink = 0.04 + slope * 0.15;
 
     instances.push({
       position: [pt.x, gy - sink, pt.z],
@@ -712,7 +726,7 @@ export function buildVineyardInstancesFromBoard({
             const sz = (groundAt(cx, cz + 1) - groundAt(cx, cz - 1)) * 0.5;
             const slope = Math.hypot(sx, sz);
             if (!Number.isFinite(slope) || slope > 0.55) continue;
-            const sink = 0.08 + slope * 0.25;
+            const sink = 0.04 + slope * 0.15;
             instances.push({
               position: [cx, gy - sink, cz],
               turn: vineyardYawTurn(h2 * Math.PI * 2),
@@ -976,7 +990,7 @@ export function createVineyardContinuum({
     rebind,
     setCalendar(dateMs, latitude = 39, climate = null) {
       if (destroyed) return;
-      const next = vineyardSeasonParams(dateMs, latitude);
+      const next = vineyardSeasonParams(dateMs, latitude, climate);
       let fruitChanged = false;
       for (let k = 0; k < 16; k++) {
         if (Math.abs(next[k] - seasonData[k]) >= 1e-4) { fruitChanged = true; break; }

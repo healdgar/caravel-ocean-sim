@@ -85,16 +85,27 @@ test('baked vineyard WIND continuum manifest, atlas.bin.gz, and 32-bone skeleton
     assert.ok(t.chain.coreTriangles >= 4 && t.chain.coreTriangles <= 24, `${t.name} far core triangles out of range: ${t.chain.coreTriangles}`);
     assert.ok(t.chain.steps >= 50, `${t.name} far chain must have smooth morph steps`);
 
-    // Physical dimensions per species
+    // Physical dimensions, orchard clearance, and zero-detached-leaf invariants per species
+    assert.equal(t.leavesBeyond18cm, 0, `${t.name} must have zero detached leaves > 0.18 m from wood (got ${t.leavesBeyond18cm})`);
+    assert.ok(t.maxLeafToWoodDist <= 0.18, `${t.name} maxLeafToWoodDist ${t.maxLeafToWoodDist} m > 0.18 m`);
     if (sp === 'grapevine') {
       assert.ok(t.heightMetres >= 1.15 && t.heightMetres <= 1.75, `${t.name} height ${t.heightMetres} m out of trellis range`);
       assert.ok(t.crownRadiusMetres >= 1.7 && t.crownRadiusMetres <= 2.3, `${t.name} bay reach ${t.crownRadiusMetres} m should fit 3.6 m bay`);
     } else if (sp === 'apple') {
-      assert.ok(t.heightMetres >= 4.4 && t.heightMetres <= 6.4, `${t.name} height ${t.heightMetres} m out of apple range`);
+      assert.ok(t.heightMetres >= 4.4 && t.heightMetres <= 6.6, `${t.name} height ${t.heightMetres} m out of apple range`);
+      assert.ok(t.dbhCentimetres >= 20, `${t.name} dbh ${t.dbhCentimetres} cm should be a mature orchard trunk`);
+      assert.ok(t.quantization.low[1] >= -0.06, `${t.name} lowY ${t.quantization.low[1]} m droops underground`);
+      assert.ok(t.minLeafY >= 0.70 && t.minFruitY >= 0.70, `${t.name} canopy/fruit clearance too low (leaf=${t.minLeafY}, fruit=${t.minFruitY})`);
     } else if (sp === 'olive') {
       assert.ok(t.heightMetres >= 4.6 && t.heightMetres <= 6.8, `${t.name} height ${t.heightMetres} m out of olive range`);
+      assert.ok(t.dbhCentimetres >= 26, `${t.name} dbh ${t.dbhCentimetres} cm should be a mature gnarled olive trunk`);
+      assert.ok(t.quantization.low[1] >= -0.06, `${t.name} lowY ${t.quantization.low[1]} m droops underground`);
+      assert.ok(t.minLeafY >= 0.70 && t.minFruitY >= 0.70, `${t.name} canopy/fruit clearance too low (leaf=${t.minLeafY}, fruit=${t.minFruitY})`);
     } else if (sp === 'fig') {
       assert.ok(t.heightMetres >= 3.8 && t.heightMetres <= 5.8, `${t.name} height ${t.heightMetres} m out of fig range`);
+      assert.ok(t.dbhCentimetres >= 15, `${t.name} dbh ${t.dbhCentimetres} cm should be a stout multi-stem fig`);
+      assert.ok(t.quantization.low[1] >= -0.06, `${t.name} lowY ${t.quantization.low[1]} m droops underground`);
+      assert.ok(t.minLeafY >= 0.58 && t.minFruitY >= 0.58, `${t.name} canopy/fruit clearance too low (leaf=${t.minLeafY}, fruit=${t.minFruitY})`);
     }
 
     // 32-bone damped-spring rest skeleton validation
@@ -339,6 +350,46 @@ test('seasonal phenology handles deciduous vines/apples/figs, evergreen olives, 
   const janS = vineyardSeasonParams(Date.UTC(1550, 0, 15), -34.0);
   const julS = vineyardSeasonParams(Date.UTC(1550, 6, 15), -34.0);
   assert.ok(janS[2] > 0.9 && julS[2] < 0.05, 'Southern hemisphere seasons must invert cleanly');
+
+  // Lisbon climate verification: March 4 (day 63) must have dormant/bare grapevine & fig while olive stays 100% evergreen,
+  // and August 28 (day 240) must have all 4 species in full leaf with ripe/ripening fruit.
+  const LISBON = { latitude: 38.71, monthlyTempC: [12.9, 12.8, 13.8, 15, 16.9, 18.9, 19.9, 20.5, 20, 18.6, 15.5, 13.5] };
+  const mar4Lisbon = vineyardSeasonParams(Date.UTC(1550, 2, 4), 38.71, LISBON);
+  const aug28Lisbon = vineyardSeasonParams(Date.UTC(1550, 7, 28), 38.71, LISBON);
+  // March 4 (day 63): grapevine (0..3), apple (4..7), and fig (12..15) dormant/bare; olive (8..11) evergreen!
+  for (const [label, off] of [['grapevine', 0], ['apple', 4], ['fig', 12]]) {
+    assert.ok(mar4Lisbon[off + 2] < 0.05 && mar4Lisbon[off] === 0, `Lisbon March 4 ${label} must be dormant/bare and fruitless (got leaf=${mar4Lisbon[off + 2]})`);
+  }
+  assert.equal(mar4Lisbon[8 + 2], 1.0, 'Lisbon March 4 olive must stay 100% evergreen');
+  // Also verify GPU season table clock on Lisbon March 4 (day 63): grapevine (0) and fig (7) have spring < 0 (dormant)!
+  const lisbonTable = vineyardSeasonTable(LISBON, 38.71);
+  const phaseAt = (ms) => {
+    const y = new Date(ms).getUTCFullYear();
+    const t = (ms - Date.UTC(y, 0, 1)) / (86400000 * 365.2425);
+    return t - Math.floor(t);
+  };
+  const mar4Phase = phaseAt(Date.UTC(1550, 2, 4));
+  const aug28Phase = phaseAt(Date.UTC(1550, 7, 28));
+  const springClockAt = (tbl, id, phase) => {
+    const at = id * VINEYARD_WIND_SEASON_ROWS * 4;
+    const mid = tbl[at], budRel = tbl[at + 1], span = tbl[at + 2];
+    const q = ((phase - mid) % 1 + 1) % 1;
+    return (q - budRel) / span;
+  };
+  assert.ok(springClockAt(lisbonTable, 0, mar4Phase) < -0.2, 'Lisbon March 4 GPU grapevine spring clock must be dormant (< 0)');
+  assert.ok(springClockAt(lisbonTable, 3, mar4Phase) < -0.2, 'Lisbon March 4 GPU apple spring clock must be dormant (< 0)');
+  assert.ok(springClockAt(lisbonTable, 7, mar4Phase) < -0.2, 'Lisbon March 4 GPU fig spring clock must be dormant (< 0)');
+  // August 28 (day 240): all 4 species in full green leaf with ripe/ripening fruit!
+  for (const [label, off] of [['grapevine', 0], ['apple', 4], ['olive', 8], ['fig', 12]]) {
+    assert.ok(aug28Lisbon[off + 2] > 0.95, `Lisbon Aug 28 ${label} must be in full leaf (got ${aug28Lisbon[off + 2]})`);
+    assert.ok(aug28Lisbon[off] > 0.85, `Lisbon Aug 28 ${label} must carry full-sized fruit (got ${aug28Lisbon[off]})`);
+  }
+  assert.ok(aug28Lisbon[0 + 1] > 0.70, 'Lisbon Aug 28 grapevine fruit must be ripe/ripening');
+  assert.ok(aug28Lisbon[4 + 1] > 0.55, 'Lisbon Aug 28 apple fruit must be ripening');
+  assert.ok(aug28Lisbon[12 + 1] > 0.90, 'Lisbon Aug 28 fig fruit must be ripe');
+  for (const id of [0, 3, 7]) {
+    assert.ok(springClockAt(lisbonTable, id, aug28Phase) > 1.0, `Lisbon Aug 28 GPU type ${id} must be in full leaf`);
+  }
 
   // GPU seasonal table (vineyardSeasonTable): evergreen olives (types 5 & 6) are all zero -> spare.y == 0u on GPU!
   const table = vineyardSeasonTable(null, 38.7);

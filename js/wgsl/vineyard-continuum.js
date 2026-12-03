@@ -148,11 +148,11 @@ fn vineBotanicalMaterial(matId:u32,ao:f32,tone:f32,exposure:f32,p:vec3f,season:V
   }else if(matId==${M.APPLE}u){
     // Hanging 3D Reineta orchard pomes: crisp unripe green -> golden-yellow base with vivid crimson sunward cheek.
     let ripe=clamp(season.apple.y,0.0,1.0);
-    let unripe=vec3f(0.060,0.132,0.018);
-    let cheek=smoothstep(0.26,0.86,exposure*0.72+tone*0.36+0.12*fine);
-    let ripeCol=mix(vec3f(0.24,0.17,0.030),vec3f(0.36,0.026,0.018),cheek);
-    out.albedo=mix(unripe,ripeCol,ripe)*(0.42+0.58*ao);
-    out.roughness=mix(0.42,0.24,ripe);
+    let unripe=vec3f(0.068,0.145,0.020);
+    let cheek=smoothstep(0.22,0.82,exposure*0.72+tone*0.36+0.12*fine);
+    let ripeCol=mix(vec3f(0.28,0.19,0.032),vec3f(0.42,0.028,0.018),cheek);
+    out.albedo=mix(unripe,ripeCol,ripe)*(0.50+0.50*ao);
+    out.roughness=mix(0.40,0.22,ripe);
   }else if(matId==${M.OLIVE}u){
     // Hanging 3D olive drupes: bright olive-green -> turning plum-violet -> glossy deep violet-black.
     let ripe=clamp(season.olive.y,0.0,1.0);
@@ -163,12 +163,12 @@ fn vineBotanicalMaterial(matId:u32,ao:f32,tone:f32,exposure:f32,p:vec3f,season:V
     out.albedo=ripeCol*(0.44+0.56*ao);
     out.roughness=mix(0.40,0.20,ripe);
   }else if(matId==${M.FIG}u){
-    // Hanging 3D courtyard figs: green -> rich bronze-purple with sun-warmed tawny shoulder.
+    // Hanging 3D courtyard figs: green -> luminous bronze-plum with warm tawny-amber shoulder so figs read cleanly under broad leaves.
     let ripe=clamp(season.fig.y,0.0,1.0);
-    let unripe=vec3f(0.056,0.112,0.020);
-    let ripeCol=mix(vec3f(0.062,0.022,0.044),vec3f(0.118,0.044,0.028),smoothstep(0.25,0.85,exposure*0.65+tone*0.35));
-    out.albedo=mix(unripe,ripeCol,ripe)*(0.42+0.58*ao);
-    out.roughness=mix(0.55,0.44,ripe);
+    let unripe=vec3f(0.068,0.132,0.022);
+    let ripeCol=mix(vec3f(0.125,0.042,0.088),vec3f(0.245,0.108,0.056),smoothstep(0.20,0.82,exposure*0.65+tone*0.35));
+    out.albedo=mix(unripe,ripeCol,ripe)*(0.52+0.48*ao);
+    out.roughness=mix(0.48,0.34,ripe);
   }else if(matId==${M.LEAF_OLIVE}u){
     // Evergreen Olea europaea lanceolate leaves: muted silvery olive-green upper face, bright silver-sage underside!
     let deepOl=vec3f(0.022,0.044,0.015);

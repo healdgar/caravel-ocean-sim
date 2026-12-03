@@ -808,6 +808,13 @@ async function bakeOnePrototype(variant, spec, meta) {
   });
 
   const LV = clusters.leafVertices;
+  // Keep coarse LOD leaf-growth cards above ground clearance so orchard crowns never push quantization lowY underground.
+  if (!spec.isBay && LV.position.length > L * 3) {
+    const coarseFloor = speciesName === 'fig' ? 0.35 : 0.45;
+    for (let i = L; i < LV.position.length / 3; i++) {
+      if (LV.position[i * 3 + 1] < coarseFloor) LV.position[i * 3 + 1] = coarseFloor;
+    }
+  }
   const WCount = weldedWF.count;
   const allCount = WCount + LV.source.length;
   const position = new Float32Array(allCount * 3);
@@ -873,6 +880,12 @@ async function bakeOnePrototype(variant, spec, meta) {
     fruitTriangles: spec.fruit.tris,
     heightMetres: meta.heightMetres,
     crownRadiusMetres: meta.crownRadiusMetres,
+    dbhCentimetres: meta.dbhCentimetres,
+    minWoodY: meta.minWoodY,
+    minLeafY: meta.minLeafY,
+    minFruitY: meta.minFruitY,
+    maxLeafToWoodDist: meta.maxLeafToWoodDist,
+    leavesBeyond18cm: meta.leavesBeyond18cm,
     fingerprint,
     clusters,
     far,
@@ -932,10 +945,11 @@ async function main() {
   const H = CONTINUUM_HEADER;
   const types = baked.map(({
     id, name, species, fingerprint, sourceTriangles, woodTriangles, leafTriangles, fruitTriangles,
-    heightMetres, crownRadiusMetres, clusters, far, packed: { low, span, centre, radius }, wind, ms,
+    heightMetres, crownRadiusMetres, dbhCentimetres, minWoodY, minLeafY, minFruitY, maxLeafToWoodDist, leavesBeyond18cm,
+    clusters, far, packed: { low, span, centre, radius }, wind, ms,
   }) => ({
     id, name, species, fingerprint, sourceTriangles, woodTriangles, leafTriangles, fruitTriangles,
-    heightMetres, crownRadiusMetres,
+    heightMetres, crownRadiusMetres, dbhCentimetres, minWoodY, minLeafY, minFruitY, maxLeafToWoodDist, leavesBeyond18cm,
     quantization: { low: low.map((v) => +v.toFixed(5)), span: +span.toFixed(5) },
     sphere: [...centre.map((v) => +v.toFixed(4)), +radius.toFixed(4)],
     clusters: {
