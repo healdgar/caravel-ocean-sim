@@ -101,12 +101,12 @@ export function createFolkCard({ person, whereabouts = () => '', documentRef = d
     const said = make('p', 'folk-said', '…');
     el.append(close, make('h2', '', soul.name), make('p', 'folk-what', [age, soul.role, doing].filter(Boolean).join(' · ')), said);
     el.hidden = false;
-    const more = () => { try { extra?.(soul, el); } catch (fault) { console.error(fault); } };
+    const more = (parsed = null, raw = null) => { try { extra?.(soul, el, parsed, raw); } catch (fault) { console.error(fault); } };
     let answer;
     // Someone the model cannot answer for here (the mate, far from the port they were born in) can still be spoken to.
-    try { answer = await person(soul.id); } catch (error) { if (mine === asked) { said.textContent = 'They have nothing to say just now.'; more(); } return; }
+    try { answer = await person(soul.id); } catch (error) { if (mine === asked) { said.textContent = 'They have nothing to say just now.'; more(null, null); } return; }
     if (mine !== asked) return;
-    if (!answer?.card) { said.textContent = 'No one here knows them.'; return; }
+    if (!answer?.card) { said.textContent = 'No one here knows them.'; more(null, answer); return; }
     const card = folkCardFacts(answer.card);
     said.textContent = '“' + folkSpeech(soul, card, doing) + '”';
     const facts = make('dl', 'folk-facts');
@@ -135,7 +135,7 @@ export function createFolkCard({ person, whereabouts = () => '', documentRef = d
       }
       el.append(row);
     }
-    more();
+    more(card, answer);
   }
   documentRef.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.hidden) hide(); });
   return { element: el, show, hide, get open() { return !el.hidden; } };

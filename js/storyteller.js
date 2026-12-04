@@ -90,8 +90,8 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
   let stateEl = null, codeEl = null, saysEl = null, listEl = null, speakEl = null, barEl = null, bodyEl = null, topicsEl = null;
   let unfolded = false, follow = null, asking = false;
   const mateName = () => counsel?.who?.()?.name ?? game.mate?.()?.name ?? 'The mate';
-  // The panel is there whenever there is a mate to ask or a storyteller to hear.
-  const shown = () => Boolean(counsel) || state === 'paired' || lines.length > 0;
+  // The panel is there whenever a real first mate is signed on (or counsel has no visibility gate) or a storyteller is paired.
+  const shown = () => (Boolean(counsel) && (counsel.visible ? Boolean(counsel.visible()) : true)) || state === 'paired' || lines.length > 0;
   function setOpen(next) {
     unfolded = Boolean(next);
     if (!saysEl) return;
@@ -109,8 +109,9 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
       el.replaceChildren(...topics.map((topic) => { const button = make('button', '', topic.label); button.type = 'button'; button.disabled = asking; button.addEventListener('click', () => ask(topic)); return button; }));
       el.hidden = !topics.length;
     }
-    if (barEl) barEl.textContent = `${mateName()}, first mate`;
-    if (saysEl) saysEl.hidden = !shown();
+    const isShown = shown();
+    if (barEl) barEl.textContent = isShown ? `${mateName()}, first mate` : '';
+    if (saysEl) saysEl.hidden = !isShown;
   }
   // The captain asks one of them: the mate answers from what the game holds, and a storyteller who is by hears of it.
   async function ask(topic) {

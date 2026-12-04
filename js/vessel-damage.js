@@ -131,6 +131,7 @@ export function vesselDamageSnapshot(boat) {
     } : null,
     dismountedGunIds: (boat.gunnery?.guns ?? []).filter(gun => gun.dismounted).map(gun => gun.id),
     powderKg: boat.magazine?.powderKg,
+    rounds: boat.magazine?.rounds ? { ...boat.magazine.rounds } : null,
   };
   for (const key of VESSEL_SNAPSHOT_NUMBERS) snapshot[key] = damage[key];
   return snapshot;
@@ -175,6 +176,11 @@ export function restoreVesselDamageSnapshot(boat, snapshot) {
     damage.dismountedGuns = snapshot.dismountedGunIds.length;
   }
   if (Number.isFinite(snapshot.powderKg) && boat.magazine) boat.magazine.powderKg = snapshot.powderKg;
+  if (snapshot.rounds && boat.magazine?.rounds) {
+    for (const k of ['round', 'hot', 'chain', 'grape']) {
+      if (Number.isFinite(snapshot.rounds[k])) boat.magazine.rounds[k] = Math.max(0, Math.round(snapshot.rounds[k]));
+    }
+  }
   if (snapshot.hullCracked) damage.hullCracked = true;
   if (snapshot.surrendered) damage.surrendered = true;
   // A wreck in a save went down before it was saved, so she has shed her masts and loose timber already.

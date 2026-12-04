@@ -354,7 +354,15 @@ function buildLineDescriptorsForShip(boat, targetBoat, side = 'starboard') {
   }));
 }
 
+export const BOARDING_ORDERS = Object.freeze({
+  PRESS: 'press',
+  HOLD: 'hold',
+  RAKE: 'rake',
+  QUARTER: 'quarter',
+});
+
 export function createDockingBoardingState(boat, options = {}) {
+  const getCombatBonus = typeof options.getCombatBonus === 'function' ? options.getCombatBonus : () => 0;
   const state = {
     boat,
     company: options.company ?? null,
@@ -388,6 +396,7 @@ export function createDockingBoardingState(boat, options = {}) {
     // 'none' | 'approaching' | 'grappling' | 'capturing-surrendered' | 'boarding-melee' | 'captured' | 'repulsed'
     boardingPhase: 'none',
     boardingMode: null, // 'surrendered' | 'fight'
+    boardingOrder: 'press', // 'press' | 'hold' | 'rake' | 'quarter'
     boardingTimer: 0,
     // While 'approaching': seconds since the range last closed, the nearest she has been, and which
     // ship the order was given for (a pooled hull can come back as another).
@@ -1113,6 +1122,55 @@ export function createDockingBoardingState(boat, options = {}) {
     }
   }
 
+  function setBoardingOrder(order) {
+    const valid = ['press', 'hold', 'rake', 'quarter'];
+    const next = valid.includes(order) ? order : 'press';
+    state.boardingOrder = next;
+    const labels = {
+      press: 'Press the Deck — all hands charge forward!',
+      hold: 'Hold the Bulwarks — guard ranks and wear them down.',
+      rake: 'Swivel & Grape Rake — sweep their waist with close fire!',
+      quarter: 'Offer Quarter — hail them to strike their colours.',
+    };
+    if (state.boardingPhase === 'boarding-melee') {
+      logCombat(`Order given: ${labels[next]}`);
+      if (next === 'quarter') demandQuarter();
+    }
+    return next;
+  }
+
+  function demandQuarter() {
+    if (state.boardingPhase !== 'boarding-melee' || !state.targetVessel?.boat) return { ok: false, reason: 'Not in melee' };
+    const vessel = state.targetVessel;
+    const targetComp = getVesselCompany(vessel);
+    const atk = computeBoardingStrength({ boat, company: state.company });
+    const def = computeBoardingStrength(vessel, targetComp);
+    const mateMul = 1 + Math.max(0, Math.min(0.25, Number(getCombatBonus()) || 0));
+    if (def.morale <= 0.45 || atk.effectiveStrength * mateMul >= def.effectiveStrength * 1.5) {
+      logCombat(`${vessel.boat.shipName || vessel.boat.name || 'Enemy'} accepts quarter and strikes her colours!`);
+      capturePrizeVessel(vessel, 'surrendered');
+      return { ok: true, surrendered: true };
+    }
+    logCombat('They refuse quarter and fight on!');
+    return { ok: true, surrendered: false };
+  }
+
+  function cutGrapples() {
+    if (state.boardingPhase !== 'boarding-melee' && state.mooringTargetKind !== 'vessel') {
+      return { ok: false, reason: 'Not grappled' };
+    }
+    const vessel = state.targetVessel;
+    const targetComp = vessel ? getVesselCompany(vessel) : null;
+    if (state.boardingPhase === 'boarding-melee') {
+      state.boardingPhase = 'repulsed';
+      releaseCrewRailAction(state.company, boat);
+      if (targetComp && vessel?.boat) releaseCrewRailAction(targetComp, vessel.boat);
+      logCombat('Grapples cut! Boarding party falls back across the bulwarks.');
+      emit('boarding-disengaged', { vessel });
+    }
+    return castOff();
+  }
+
   function stepBoardingCombatRound() {
     const vessel = state.targetVessel;
     if (!vessel?.boat) {
@@ -1125,15 +1183,57 @@ export function createDockingBoardingState(boat, options = {}) {
 
     const atk = computeBoardingStrength({ boat, company: state.company });
     const def = computeBoardingStrength(vessel, targetComp);
+    const mateBonus = Math.max(0, Math.min(0.25, Number(getCombatBonus()) || 0));
+    const order = state.boardingOrder || 'press';
+    let atkMul = 1 + mateBonus;
+    let defCasMul = 1;
+    let atkCasMul = 1;
+    let defMoraleMul = 1;
+    let orderTag = '';
+    if (order === 'press') {
+      atkMul *= 1.18;
+      atkCasMul = 1.15;
+      orderTag = ' [Press]';
+    } else if (order === 'hold') {
+      atkMul *= 0.85;
+      atkCasMul = 0.62;
+      defMoraleMul = 1.12;
+      orderTag = ' [Hold]';
+    } else if (order === 'rake') {
+      const mag = boat.magazine;
+      const hasRakeAmmo = mag && !mag.exploded && mag.powderKg >= 1.5 && ((mag.rounds?.grape ?? 0) > 0 || (mag.rounds?.round ?? 0) > 0);
+      if (hasRakeAmmo) {
+        mag.powderKg = +Math.max(0, mag.powderKg - 1.5).toFixed(2);
+        mag.powderFraction = mag.initialPowderKg > 0 ? +(mag.powderKg / mag.initialPowderKg).toFixed(4) : 0;
+        if ((mag.rounds?.grape ?? 0) > 0) mag.rounds.grape--;
+        else if ((mag.rounds?.round ?? 0) > 0) mag.rounds.round--;
+        defCasMul = 1.38;
+        defMoraleMul = 1.48;
+        atkCasMul = 0.90;
+        orderTag = ' [Swivel Rake]';
+      } else {
+        orderTag = ' [No grape/powder]';
+      }
+    } else if (order === 'quarter') {
+      if (def.morale <= 0.45 || atk.effectiveStrength * atkMul >= def.effectiveStrength * 1.5) {
+        capturePrizeVessel(vessel, 'surrendered');
+        return;
+      }
+      atkCasMul = 0.80;
+      defCasMul = 0.85;
+      defMoraleMul = 1.25;
+      orderTag = ' [Quarter]';
+    }
 
-    const ratio = atk.effectiveStrength / Math.max(0.5, def.effectiveStrength);
-    const invRatio = def.effectiveStrength / Math.max(0.5, atk.effectiveStrength);
+    const effAtk = atk.effectiveStrength * atkMul;
+    const ratio = effAtk / Math.max(0.5, def.effectiveStrength);
+    const invRatio = def.effectiveStrength / Math.max(0.5, effAtk);
 
     // Damage and morale shock inflicted by each crew on the other
-    const defCasualties = bdClamp(0.85 * Math.pow(ratio, 0.85), 0.25, 3.2);
-    const atkCasualties = bdClamp(0.65 * Math.pow(invRatio, 0.85), 0.12, 2.6);
-    const defMoraleDrop = bdClamp(0.11 * ratio, 0.04, 0.28);
-    const atkMoraleDrop = bdClamp(0.07 * invRatio, 0.02, 0.22);
+    const defCasualties = bdClamp(0.85 * Math.pow(ratio, 0.85) * defCasMul, 0.25, 4.0);
+    const atkCasualties = bdClamp(0.65 * Math.pow(invRatio, 0.85) * atkCasMul, 0.10, 2.8);
+    const defMoraleDrop = bdClamp(0.11 * ratio * defMoraleMul, 0.04, 0.36);
+    const atkMoraleDrop = bdClamp(0.07 * invRatio * atkCasMul, 0.02, 0.22);
 
     stepCrewCasualtiesAndMorale(tb, targetComp, defCasualties, defMoraleDrop);
     stepCrewCasualtiesAndMorale(boat, state.company, atkCasualties, atkMoraleDrop);
@@ -1141,7 +1241,7 @@ export function createDockingBoardingState(boat, options = {}) {
     const atkAfter = computeBoardingStrength({ boat, company: state.company });
     const defAfter = computeBoardingStrength(vessel, targetComp);
 
-    state.statusText = `Boarding melee round ${state.combatRounds}: Our crew ${atkAfter.able} able (${Math.round(atkAfter.morale * 100)}% morale, str ${atkAfter.effectiveStrength.toFixed(1)}) vs ${tb.shipName || tb.name || 'Enemy'} ${defAfter.able} able (${Math.round(defAfter.morale * 100)}% morale, str ${defAfter.effectiveStrength.toFixed(1)})`;
+    state.statusText = `Boarding round ${state.combatRounds}${orderTag}: Our crew ${atkAfter.able} able (${Math.round(atkAfter.morale * 100)}% morale, str ${atkAfter.effectiveStrength.toFixed(1)}) vs ${tb.shipName || tb.name || 'Enemy'} ${defAfter.able} able (${Math.round(defAfter.morale * 100)}% morale, str ${defAfter.effectiveStrength.toFixed(1)})`;
     logCombat(state.statusText);
 
     // Check victory / defeat conditions based on morale and remaining strength
@@ -1587,12 +1687,23 @@ export function createDockingBoardingState(boat, options = {}) {
     lineTarget,
     grappleShip,
     boardVessel,
+    setBoardingOrder,
+    demandQuarter,
+    cutGrapples,
     capturePrizeVessel,
     resolvePrizeDisposition,
     castOff,
     step,
     findNearestBoardableVessel,
-    computePlayerStrength: () => computeBoardingStrength({ boat, company: state.company }),
+    computePlayerStrength: () => {
+      const base = computeBoardingStrength({ boat, company: state.company });
+      const mateBonus = Math.max(0, Math.min(0.25, Number(getCombatBonus?.()) || 0));
+      return {
+        ...base,
+        mateBonus,
+        effectiveStrength: +(base.effectiveStrength * (1 + mateBonus)).toFixed(2),
+      };
+    },
   };
 }
 

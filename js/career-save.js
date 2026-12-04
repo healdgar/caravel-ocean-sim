@@ -2,6 +2,10 @@
 // The single saved game: voyage, vessel, world and career in one versioned record.
 // The URL stays a shareable scene. A tab may write the save only once it owns
 // it, so a shared link or scenario opened alongside a voyage can never erase it.
+import {
+  normalizeFleet, normalizeRefits, normalizeStanding, normalizeMarques, normalizeForageLog,
+} from './career-fleet-standing.js';
+
 export const CAREER_SAVE_KEY = 'waterworld.career.v1';
 export const CAREER_SESSION_KEY = 'waterworld.career.session';
 export const CAREER_SAVE_VERSION = 1;
@@ -189,6 +193,11 @@ export function parseCareerSave(raw) {
     career.charters = Array.isArray(career.charters) ? career.charters : [];
     career.completedCharters = Number.isFinite(career.completedCharters) ? Math.max(0, Math.round(career.completedCharters)) : 0;
     career.openingRead = Boolean(career.openingRead);
+    career.fleet = normalizeFleet(career.fleet);
+    career.refits = normalizeRefits(career.refits);
+    career.standing = normalizeStanding(career.standing);
+    career.marques = normalizeMarques(career.marques);
+    career.forageLog = normalizeForageLog(career.forageLog);
     return { ...createCareerSave(), ...save, career };
   } catch {
     return null;

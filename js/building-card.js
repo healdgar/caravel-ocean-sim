@@ -33,7 +33,7 @@ export function buildingCardFacts(text) {
  * `ref` is what the record holds of it ({name, kind, place, keeper}), shown while the model is asked and whenever it
  * cannot answer. `person(id)` is asked when someone the card names is asked after.
  */
-export function createBuildingCard({ building, person = null, documentRef = document }) {
+export function createBuildingCard({ building, person = null, documentRef = document, extra = null }) {
   const el = documentRef.createElement('aside');
   el.id = 'building-card'; el.className = 'folk-card'; el.hidden = true; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Building');
   documentRef.body.append(el);
@@ -44,14 +44,16 @@ export function createBuildingCard({ building, person = null, documentRef = docu
     const mine = ++asked;
     el.replaceChildren();
     const close = make('button', 'folk-close', '×'); close.type = 'button'; close.setAttribute('aria-label', 'Close'); close.addEventListener('click', hide);
-    const title = make('h2', '', ref.name || ref.kind || 'A building'), what = make('p', 'folk-what', [ref.name ? ref.kind : '', ref.place].filter(Boolean).join(' · '));
+    const placeLabel = typeof ref.place === 'string' ? ref.place : '';
+    const title = make('h2', '', ref.name || ref.kind || 'A building'), what = make('p', 'folk-what', [ref.name ? ref.kind : '', placeLabel].filter(Boolean).join(' · '));
     const said = make('p', 'folk-said', ref.keeper ? `Kept by ${ref.keeper}.` : '…');
     el.append(close, title, what, said);
     el.hidden = false;
+    const more = (parsed = null, raw = null) => { try { extra?.(ref, el, parsed, raw); } catch (fault) { console.error(fault); } };
     let answer = null;
     try { answer = await building(ref); } catch { answer = null; }
     if (mine !== asked) return;
-    if (!answer?.card) { said.textContent = ref.keeper ? `Kept by ${ref.keeper}.` : 'No one here can say more of it just now.'; return; }
+    if (!answer?.card) { said.textContent = ref.keeper ? `Kept by ${ref.keeper}.` : 'No one here can say more of it just now.'; more(null, answer); return; }
     const card = buildingCardFacts(answer.card);
     title.textContent = answer.name || card.name || title.textContent;
     what.textContent = card.what || what.textContent;
@@ -79,6 +81,7 @@ export function createBuildingCard({ building, person = null, documentRef = docu
       }
       el.append(row);
     }
+    more(card, answer);
   }
   documentRef.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.hidden) hide(); });
   return { element: el, show, hide, get open() { return !el.hidden; } };

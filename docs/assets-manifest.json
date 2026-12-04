@@ -194,21 +194,6 @@
     "bytes": 4754,
     "sha256": "2697c31e9c5d8c957567fc8bf2217b40812fb32aadfa1d1a706b5a984710a89d"
   },
-  "assets/world/saba/height.bin": {
-    "url": "assets/world/saba/height.44a7a266ceebe8c9.bin",
-    "bytes": 526338,
-    "sha256": "44a7a266ceebe8c920fbe0fb8a3aa0b159dd89660ccfce37791861615ed93b28"
-  },
-  "assets/world/saba/albedo.png": {
-    "url": "assets/world/saba/albedo.ad19953a2635b227.png",
-    "bytes": 721715,
-    "sha256": "ad19953a2635b2270cc2a5ecca8ed93d16fda09d41a7689c25de4b6ebd4a8ef5"
-  },
-  "assets/world/saba/biome.bin": {
-    "url": "assets/world/saba/biome.a1f4077874c02161.bin",
-    "bytes": 262144,
-    "sha256": "a1f4077874c02161181aa49b2ec43db987897912d8619939a9f96b8c2e80a953"
-  },
   "assets/audio/voices/crew-ines.mp3": {
     "url": "assets/audio/voices/crew-ines.1caae9b50de9e4ec.mp3",
     "bytes": 14402,
@@ -323,6 +308,21 @@
     "url": "assets/audio/voices/anchor-release.61c1a56ed3e20001.mp3",
     "bytes": 20325,
     "sha256": "61c1a56ed3e20001d5e2d64235ddf3829b8cb3938b296d8fc097bb2badc9480d"
+  },
+  "assets/world/saba/height.bin": {
+    "url": "assets/world/saba/height.44a7a266ceebe8c9.bin",
+    "bytes": 526338,
+    "sha256": "44a7a266ceebe8c920fbe0fb8a3aa0b159dd89660ccfce37791861615ed93b28"
+  },
+  "assets/world/saba/albedo.png": {
+    "url": "assets/world/saba/albedo.ad19953a2635b227.png",
+    "bytes": 721715,
+    "sha256": "ad19953a2635b2270cc2a5ecca8ed93d16fda09d41a7689c25de4b6ebd4a8ef5"
+  },
+  "assets/world/saba/biome.bin": {
+    "url": "assets/world/saba/biome.a1f4077874c02161.bin",
+    "bytes": 262144,
+    "sha256": "a1f4077874c02161181aa49b2ec43db987897912d8619939a9f96b8c2e80a953"
   },
   "assets/boards/lisbon-1550.json": {
     "url": "assets/boards/lisbon-1550.aaabaf52c686873d.json",
@@ -794,65 +794,10 @@
     "bytes": 5181222,
     "sha256": "2045093be4b7124d362be032dfcaa086147173893bd71912cd528d5bc9f4f080"
   },
-  "assets/audio/wind-steady.mp3": {
-    "url": "assets/audio/wind-steady.e5c687baf7da295c.mp3",
-    "bytes": 270254,
-    "sha256": "e5c687baf7da295c2cdf9801661e137e9979eb2a73685613985c68c6c6f87cd8"
-  },
-  "assets/audio/wind-strong.mp3": {
-    "url": "assets/audio/wind-strong.56421dacb176cb95.mp3",
-    "bytes": 202612,
-    "sha256": "56421dacb176cb95c77c62bbf5ae8e41cfb108382b507822aa556173b47aa1e7"
-  },
-  "assets/audio/hull-wash.mp3": {
-    "url": "assets/audio/hull-wash.bb2c234525ac4d5c.mp3",
-    "bytes": 256935,
-    "sha256": "bb2c234525ac4d5cb1aa6c36143a9529ddccb5956e4546181242d0bd0d7368c6"
-  },
-  "assets/audio/hull-slap.mp3": {
-    "url": "assets/audio/hull-slap.f0d0cabc5576da3a.mp3",
-    "bytes": 13132,
-    "sha256": "f0d0cabc5576da3a7a04a9cff3e34654c416ba18f5bc1ad40f7b636b299dfaba"
-  },
-  "assets/audio/timber-creak.mp3": {
-    "url": "assets/audio/timber-creak.0e2aaec4bed48c5a.mp3",
-    "bytes": 63125,
-    "sha256": "0e2aaec4bed48c5a7c2a07b32917bfe5ac2f286e61611abf335f03944fce7387"
-  },
-  "assets/audio/thunder-distant.mp3": {
-    "url": "assets/audio/thunder-distant.a5884234cd5d404e.mp3",
-    "bytes": 148969,
-    "sha256": "a5884234cd5d404e6fab8eba6eddc77ebaaa2c00f7cc28e0cf022446c5853922"
-  },
-  "assets/audio/thunder-near.mp3": {
-    "url": "assets/audio/thunder-near.ce557033ee143129.mp3",
-    "bytes": 91232,
-    "sha256": "ce557033ee143129bd22e3de617be6f2cd3832c2b91d96650837857169fb6fa0"
-  },
-  "assets/audio/rain-light.mp3": {
-    "url": "assets/audio/rain-light.1077c883788d141b.mp3",
-    "bytes": 307739,
-    "sha256": "1077c883788d141bf1132af3da44239711fd0a1f5863277f82e236f7469f7c20"
-  },
-  "assets/audio/rain-heavy.mp3": {
-    "url": "assets/audio/rain-heavy.508a899866b27ab3.mp3",
-    "bytes": 256126,
-    "sha256": "508a899866b27ab38f6b1a210a42713986d41f3c09a3dbf1e8169fc9c7e11065"
-  },
-  "assets/audio/sleet-deck.mp3": {
-    "url": "assets/audio/sleet-deck.23e74f7d5fa89933.mp3",
-    "bytes": 239745,
-    "sha256": "23e74f7d5fa89933780ce0b9adfdce979c7b909912d7a7fc8abc62bd438511d3"
-  },
-  "assets/audio/hail-deck.mp3": {
-    "url": "assets/audio/hail-deck.07c97e2064531473.mp3",
-    "bytes": 249033,
-    "sha256": "07c97e2064531473ebb76651449081137e250fea93c9bec8533052ebb015a84c"
-  },
-  "assets/audio/gull-near.mp3": {
-    "url": "assets/audio/gull-near.a2a807fee4338ec1.mp3",
-    "bytes": 17019,
-    "sha256": "a2a807fee4338ec1e14880d9af500273f984fc070feb9f588db20970dc44d291"
+  "assets/world/hyg-stars.bin": {
+    "url": "assets/world/hyg-stars.e648341c03cb753b.bin",
+    "bytes": 42975,
+    "sha256": "e648341c03cb753b6db4f013e3bed98c8540d7f834a095a851305540c3e3868b"
   },
   "assets/audio/world/scream-male.mp3": {
     "url": "assets/audio/world/scream-male.42cbb0dd3121143d.mp3",
@@ -1094,10 +1039,65 @@
     "bytes": 17842,
     "sha256": "80d34d7d222a5ab206874dbe821bc78e36d8c1f5b14408d69dcf220cb6e986b0"
   },
-  "assets/world/hyg-stars.bin": {
-    "url": "assets/world/hyg-stars.e648341c03cb753b.bin",
-    "bytes": 42975,
-    "sha256": "e648341c03cb753b6db4f013e3bed98c8540d7f834a095a851305540c3e3868b"
+  "assets/audio/wind-steady.mp3": {
+    "url": "assets/audio/wind-steady.e5c687baf7da295c.mp3",
+    "bytes": 270254,
+    "sha256": "e5c687baf7da295c2cdf9801661e137e9979eb2a73685613985c68c6c6f87cd8"
+  },
+  "assets/audio/wind-strong.mp3": {
+    "url": "assets/audio/wind-strong.56421dacb176cb95.mp3",
+    "bytes": 202612,
+    "sha256": "56421dacb176cb95c77c62bbf5ae8e41cfb108382b507822aa556173b47aa1e7"
+  },
+  "assets/audio/hull-wash.mp3": {
+    "url": "assets/audio/hull-wash.bb2c234525ac4d5c.mp3",
+    "bytes": 256935,
+    "sha256": "bb2c234525ac4d5cb1aa6c36143a9529ddccb5956e4546181242d0bd0d7368c6"
+  },
+  "assets/audio/hull-slap.mp3": {
+    "url": "assets/audio/hull-slap.f0d0cabc5576da3a.mp3",
+    "bytes": 13132,
+    "sha256": "f0d0cabc5576da3a7a04a9cff3e34654c416ba18f5bc1ad40f7b636b299dfaba"
+  },
+  "assets/audio/timber-creak.mp3": {
+    "url": "assets/audio/timber-creak.0e2aaec4bed48c5a.mp3",
+    "bytes": 63125,
+    "sha256": "0e2aaec4bed48c5a7c2a07b32917bfe5ac2f286e61611abf335f03944fce7387"
+  },
+  "assets/audio/thunder-distant.mp3": {
+    "url": "assets/audio/thunder-distant.a5884234cd5d404e.mp3",
+    "bytes": 148969,
+    "sha256": "a5884234cd5d404e6fab8eba6eddc77ebaaa2c00f7cc28e0cf022446c5853922"
+  },
+  "assets/audio/thunder-near.mp3": {
+    "url": "assets/audio/thunder-near.ce557033ee143129.mp3",
+    "bytes": 91232,
+    "sha256": "ce557033ee143129bd22e3de617be6f2cd3832c2b91d96650837857169fb6fa0"
+  },
+  "assets/audio/rain-light.mp3": {
+    "url": "assets/audio/rain-light.1077c883788d141b.mp3",
+    "bytes": 307739,
+    "sha256": "1077c883788d141bf1132af3da44239711fd0a1f5863277f82e236f7469f7c20"
+  },
+  "assets/audio/rain-heavy.mp3": {
+    "url": "assets/audio/rain-heavy.508a899866b27ab3.mp3",
+    "bytes": 256126,
+    "sha256": "508a899866b27ab38f6b1a210a42713986d41f3c09a3dbf1e8169fc9c7e11065"
+  },
+  "assets/audio/sleet-deck.mp3": {
+    "url": "assets/audio/sleet-deck.23e74f7d5fa89933.mp3",
+    "bytes": 239745,
+    "sha256": "23e74f7d5fa89933780ce0b9adfdce979c7b909912d7a7fc8abc62bd438511d3"
+  },
+  "assets/audio/hail-deck.mp3": {
+    "url": "assets/audio/hail-deck.07c97e2064531473.mp3",
+    "bytes": 249033,
+    "sha256": "07c97e2064531473ebb76651449081137e250fea93c9bec8533052ebb015a84c"
+  },
+  "assets/audio/gull-near.mp3": {
+    "url": "assets/audio/gull-near.a2a807fee4338ec1.mp3",
+    "bytes": 17019,
+    "sha256": "a2a807fee4338ec1e14880d9af500273f984fc070feb9f588db20970dc44d291"
   },
   "assets/props/cleat.glb": {
     "url": "assets/props/cleat.43180ec2b333ce1b.glb",
@@ -1114,45 +1114,40 @@
     "bytes": 181268,
     "sha256": "c8015f5c74ddbd435cae3b08157e35cbcc79aac46bdc2d30c28f9f5ad984fb28"
   },
-  "assets/vineyard-continuum/manifest.json": {
-    "url": "assets/vineyard-continuum/manifest.e03b2cf3eb671583.json",
-    "bytes": 82956,
-    "sha256": "e03b2cf3eb6715836246e289ea7e0ed386c8299e1839519cf88260d13b1146d3"
+  "assets/animal-continuum/manifest.json": {
+    "url": "assets/animal-continuum/manifest.02dcf542a57fe48d.json",
+    "bytes": 25602,
+    "sha256": "02dcf542a57fe48d60498e6faf130bec12e856b351adae362043c561eec4ea2b"
   },
-  "assets/vineyard-continuum/atlas.bin.gz": {
-    "url": "assets/vineyard-continuum/atlas.bin.37577351ea2abfca.gz",
-    "bytes": 13839570,
-    "sha256": "37577351ea2abfca44b61d73ca6661f984ac25d3d821a9350bb4b2b4017ea378"
+  "assets/animal-continuum/atlas.bin.gz": {
+    "url": "assets/animal-continuum/atlas.bin.6850122dc0e07389.gz",
+    "bytes": 2371076,
+    "sha256": "6850122dc0e07389dbb9a834e1e59e8844b22e1aaf958efb8f5864371fd4aef6"
   },
-  "assets/vineyard-continuum/bark-albedo.webp": {
-    "url": "assets/vineyard-continuum/bark-albedo.f759954dd37f5385.webp",
-    "bytes": 1088864,
-    "sha256": "f759954dd37f5385bf478d4808d176d001bc0da814a7c994c7327d7b1cf3b433"
+  "assets/animal-continuum/livestock-sheep.jpg": {
+    "url": "assets/animal-continuum/livestock-sheep.e841829301bf60fd.jpg",
+    "bytes": 124937,
+    "sha256": "e841829301bf60fda8b9e6102d805ca2b7785cd60e0a1cd6957bb0ed2411a83a"
   },
-  "assets/vineyard-continuum/bark-detail.webp": {
-    "url": "assets/vineyard-continuum/bark-detail.272f604bab21e822.webp",
-    "bytes": 1822472,
-    "sha256": "272f604bab21e822112c1762f1d4da8a9d1c3544234d73061ce2639e03043272"
+  "assets/animal-continuum/livestock-cattle.jpg": {
+    "url": "assets/animal-continuum/livestock-cattle.79c2c9dc0cfe0b30.jpg",
+    "bytes": 120807,
+    "sha256": "79c2c9dc0cfe0b3002456b45352bed0996b00d2be493f08388bc910d92189a82"
   },
-  "assets/vineyard-continuum/leaf-albedo.png": {
-    "url": "assets/vineyard-continuum/leaf-albedo.c2491b35a2a66043.png",
-    "bytes": 389489,
-    "sha256": "c2491b35a2a66043cf61a6e98d21991f57ed776f56b81c18ad077613a14b0717"
+  "assets/animal-continuum/livestock-swine.jpg": {
+    "url": "assets/animal-continuum/livestock-swine.77e924780aa9c2a3.jpg",
+    "bytes": 181185,
+    "sha256": "77e924780aa9c2a374ce933c67954894a81fc5ac267320aa38bf0a0ef44901d9"
   },
-  "assets/vineyard-continuum/leaf-detail.png": {
-    "url": "assets/vineyard-continuum/leaf-detail.278ea0bb87afa8e6.png",
-    "bytes": 352062,
-    "sha256": "278ea0bb87afa8e64404c694dbe9bc8a8fdb6de902663029e5e882a31d8a5003"
+  "assets/animal-continuum/livestock-horse.jpg": {
+    "url": "assets/animal-continuum/livestock-horse.58e87f03e72a1be3.jpg",
+    "bytes": 148936,
+    "sha256": "58e87f03e72a1be34764929e88d9b5cfeca3ae9309f30fb8eaf041e39908905f"
   },
-  "assets/mobile-continuum/vineyard/manifest.json": {
-    "url": "assets/mobile-continuum/vineyard/manifest.e508e766a5ff73d5.json",
-    "bytes": 109125,
-    "sha256": "e508e766a5ff73d5b226e0e0db735176948dac7d4712c53eee29d70dceea9a28"
-  },
-  "assets/mobile-continuum/vineyard/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/vineyard/atlas.bin.6dbc80e87080d909.gz",
-    "bytes": 3931274,
-    "sha256": "6dbc80e87080d90991e04c0e482619b9e2ac5b532fd2f54630572cac38edf01e"
+  "assets/wildlife/whale.glb": {
+    "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
+    "bytes": 8319500,
+    "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
   },
   "assets/crew/continuum/sailor-male/manifest.json": {
     "url": "assets/crew/continuum/sailor-male/manifest.5e35278a856d6a76.json",
@@ -1834,40 +1829,65 @@
     "bytes": 2077904,
     "sha256": "b4e946dab2505de59855d0c68d10376d490b282684666963fdbc9ddb1170e7b0"
   },
-  "assets/wildlife/whale.glb": {
-    "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
-    "bytes": 8319500,
-    "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
+  "assets/vineyard-continuum/manifest.json": {
+    "url": "assets/vineyard-continuum/manifest.e03b2cf3eb671583.json",
+    "bytes": 82956,
+    "sha256": "e03b2cf3eb6715836246e289ea7e0ed386c8299e1839519cf88260d13b1146d3"
   },
-  "assets/animal-continuum/manifest.json": {
-    "url": "assets/animal-continuum/manifest.02dcf542a57fe48d.json",
-    "bytes": 25602,
-    "sha256": "02dcf542a57fe48d60498e6faf130bec12e856b351adae362043c561eec4ea2b"
+  "assets/vineyard-continuum/atlas.bin.gz": {
+    "url": "assets/vineyard-continuum/atlas.bin.37577351ea2abfca.gz",
+    "bytes": 13839570,
+    "sha256": "37577351ea2abfca44b61d73ca6661f984ac25d3d821a9350bb4b2b4017ea378"
   },
-  "assets/animal-continuum/atlas.bin.gz": {
-    "url": "assets/animal-continuum/atlas.bin.6850122dc0e07389.gz",
-    "bytes": 2371076,
-    "sha256": "6850122dc0e07389dbb9a834e1e59e8844b22e1aaf958efb8f5864371fd4aef6"
+  "assets/vineyard-continuum/bark-albedo.webp": {
+    "url": "assets/vineyard-continuum/bark-albedo.f759954dd37f5385.webp",
+    "bytes": 1088864,
+    "sha256": "f759954dd37f5385bf478d4808d176d001bc0da814a7c994c7327d7b1cf3b433"
   },
-  "assets/animal-continuum/livestock-sheep.jpg": {
-    "url": "assets/animal-continuum/livestock-sheep.e841829301bf60fd.jpg",
-    "bytes": 124937,
-    "sha256": "e841829301bf60fda8b9e6102d805ca2b7785cd60e0a1cd6957bb0ed2411a83a"
+  "assets/vineyard-continuum/bark-detail.webp": {
+    "url": "assets/vineyard-continuum/bark-detail.272f604bab21e822.webp",
+    "bytes": 1822472,
+    "sha256": "272f604bab21e822112c1762f1d4da8a9d1c3544234d73061ce2639e03043272"
   },
-  "assets/animal-continuum/livestock-cattle.jpg": {
-    "url": "assets/animal-continuum/livestock-cattle.79c2c9dc0cfe0b30.jpg",
-    "bytes": 120807,
-    "sha256": "79c2c9dc0cfe0b3002456b45352bed0996b00d2be493f08388bc910d92189a82"
+  "assets/vineyard-continuum/leaf-albedo.png": {
+    "url": "assets/vineyard-continuum/leaf-albedo.c2491b35a2a66043.png",
+    "bytes": 389489,
+    "sha256": "c2491b35a2a66043cf61a6e98d21991f57ed776f56b81c18ad077613a14b0717"
   },
-  "assets/animal-continuum/livestock-swine.jpg": {
-    "url": "assets/animal-continuum/livestock-swine.77e924780aa9c2a3.jpg",
-    "bytes": 181185,
-    "sha256": "77e924780aa9c2a374ce933c67954894a81fc5ac267320aa38bf0a0ef44901d9"
+  "assets/vineyard-continuum/leaf-detail.png": {
+    "url": "assets/vineyard-continuum/leaf-detail.278ea0bb87afa8e6.png",
+    "bytes": 352062,
+    "sha256": "278ea0bb87afa8e64404c694dbe9bc8a8fdb6de902663029e5e882a31d8a5003"
   },
-  "assets/animal-continuum/livestock-horse.jpg": {
-    "url": "assets/animal-continuum/livestock-horse.58e87f03e72a1be3.jpg",
-    "bytes": 148936,
-    "sha256": "58e87f03e72a1be34764929e88d9b5cfeca3ae9309f30fb8eaf041e39908905f"
+  "assets/mobile-continuum/vineyard/manifest.json": {
+    "url": "assets/mobile-continuum/vineyard/manifest.e508e766a5ff73d5.json",
+    "bytes": 109125,
+    "sha256": "e508e766a5ff73d5b226e0e0db735176948dac7d4712c53eee29d70dceea9a28"
+  },
+  "assets/mobile-continuum/vineyard/atlas.bin.gz": {
+    "url": "assets/mobile-continuum/vineyard/atlas.bin.6dbc80e87080d909.gz",
+    "bytes": 3931274,
+    "sha256": "6dbc80e87080d90991e04c0e482619b9e2ac5b532fd2f54630572cac38edf01e"
+  },
+  "assets/world/saba/wells-bay/manifest.json": {
+    "url": "assets/world/saba/wells-bay/manifest.ea96929e0544074f.json",
+    "bytes": 4302,
+    "sha256": "ea96929e0544074f31dd5676fc7ffae37203fc3121e6f164295b5a29e2a5c938"
+  },
+  "assets/world/saba/wells-bay/height.bin": {
+    "url": "assets/world/saba/wells-bay/height.f96f6c800a76b668.bin",
+    "bytes": 1052676,
+    "sha256": "f96f6c800a76b668e5bbf2b2cbe79ea31ad30a09c97a2a0dfc58e6979080e768"
+  },
+  "assets/world/saba/wells-bay/measured.bin": {
+    "url": "assets/world/saba/wells-bay/measured.860ac988318ebd60.bin",
+    "bytes": 263169,
+    "sha256": "860ac988318ebd60cd392a6d0f5bc17b6697ca5d659bef84229754e64df5893b"
+  },
+  "assets/world/saba/wells-bay/albedo.png": {
+    "url": "assets/world/saba/wells-bay/albedo.40f4ab5de9b803a3.png",
+    "bytes": 1063137,
+    "sha256": "40f4ab5de9b803a3331cd4fe56e38526bc46cd5040ebf8aa03d142b34b27b5d1"
   },
   "assets/forest-scenery/saba/manifest.json": {
     "url": "assets/forest-scenery/saba/manifest.c0605e02c0bf4a37.json",
@@ -3154,26 +3174,6 @@
     "bytes": 107381,
     "sha256": "655ebefdf1e5a1ab1ef2bd7bbc59319f08d39537e1cab6c796c1d54b31b78329"
   },
-  "assets/world/saba/wells-bay/manifest.json": {
-    "url": "assets/world/saba/wells-bay/manifest.ea96929e0544074f.json",
-    "bytes": 4302,
-    "sha256": "ea96929e0544074f31dd5676fc7ffae37203fc3121e6f164295b5a29e2a5c938"
-  },
-  "assets/world/saba/wells-bay/height.bin": {
-    "url": "assets/world/saba/wells-bay/height.f96f6c800a76b668.bin",
-    "bytes": 1052676,
-    "sha256": "f96f6c800a76b668e5bbf2b2cbe79ea31ad30a09c97a2a0dfc58e6979080e768"
-  },
-  "assets/world/saba/wells-bay/measured.bin": {
-    "url": "assets/world/saba/wells-bay/measured.860ac988318ebd60.bin",
-    "bytes": 263169,
-    "sha256": "860ac988318ebd60cd392a6d0f5bc17b6697ca5d659bef84229754e64df5893b"
-  },
-  "assets/world/saba/wells-bay/albedo.png": {
-    "url": "assets/world/saba/wells-bay/albedo.40f4ab5de9b803a3.png",
-    "bytes": 1063137,
-    "sha256": "40f4ab5de9b803a3331cd4fe56e38526bc46cd5040ebf8aa03d142b34b27b5d1"
-  },
   "assets/forest-scenery/portugal/groves/manifest.json": {
     "url": "assets/forest-scenery/portugal/groves/manifest.5f6b8e92ea3467f0.json",
     "bytes": 680,
@@ -3204,11 +3204,6 @@
     "bytes": 68550,
     "sha256": "40250fb88f9c43af3049ff419bbf636ab5f088afc3126de2d675b93fdd4f7313"
   },
-  "assets/ports/1550/land-materials-pbr.png": {
-    "url": "assets/ports/1550/land-materials-pbr.1d2651bbbcdd39c4.png",
-    "bytes": 1673220,
-    "sha256": "1d2651bbbcdd39c48b71a1ef83077e6b419f8c2d18efda4546aa38c838992fd3"
-  },
   "assets/boulder-continuum/manifest.json": {
     "url": "assets/boulder-continuum/manifest.7fb39ef1c70f292d.json",
     "bytes": 7747,
@@ -3219,40 +3214,10 @@
     "bytes": 120303,
     "sha256": "18286b367ad3caddc6e08e553b7ba863225c0e550068dfd5ecda899cbbd1a9da"
   },
-  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
-    "url": "assets/neural-pbr/neural-pbr-latents.bin.c3c22cf5f64a7a93.gz",
-    "bytes": 456836,
-    "sha256": "c3c22cf5f64a7a931155d85a21469461c339f8579476f48fe232fd8c882fb35a"
-  },
-  "assets/prop-continuum/manifest.json": {
-    "url": "assets/prop-continuum/manifest.951f657b03ee8ac4.json",
-    "bytes": 17716,
-    "sha256": "951f657b03ee8ac4e8316798ae2519e576235ff360ba420d5c2743f88960b4b4"
-  },
-  "assets/prop-continuum/atlas.bin.gz": {
-    "url": "assets/prop-continuum/atlas.bin.25ec9bd8a1098f00.gz",
-    "bytes": 368292,
-    "sha256": "25ec9bd8a1098f00eca9f78ad08276e38bc241274ec6cabf1c73197c7844d936"
-  },
-  "assets/neural-pbr/neural-light-weights.bin": {
-    "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
-    "bytes": 12480,
-    "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
-  },
-  "assets/board/game.js": {
-    "url": "assets/board/game.225aeb85112bd8be.js",
-    "bytes": 3660415,
-    "sha256": "225aeb85112bd8be61c7e0e0cf47498833461296f0effe8f82aa8df1ccf7277c"
-  },
-  "assets/board/runtime.js": {
-    "url": "assets/board/runtime.45de5008d84a79e8.js",
-    "bytes": 216734,
-    "sha256": "45de5008d84a79e84a2281bcfffc861ee19e98f5c7a1e70c6fac775154d1ed62"
-  },
-  "assets/boards/partner-ports-1550.json": {
-    "url": "assets/boards/partner-ports-1550.c2f3349eda0fa2dc.json",
-    "bytes": 712248,
-    "sha256": "c2f3349eda0fa2dcabfa1b585137a50929a621a74bbe2016226c5eda55a4f55a"
+  "assets/ports/1550/land-materials-pbr.png": {
+    "url": "assets/ports/1550/land-materials-pbr.1d2651bbbcdd39c4.png",
+    "bytes": 1673220,
+    "sha256": "1d2651bbbcdd39c48b71a1ef83077e6b419f8c2d18efda4546aa38c838992fd3"
   },
   "assets/ships/continuum/trade-cog-underway/manifest.json": {
     "url": "assets/ships/continuum/trade-cog-underway/manifest.d31b5b614caa3af7.json",
@@ -3528,6 +3493,41 @@
     "url": "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.a3d49e04e58ce15c.gz",
     "bytes": 93259,
     "sha256": "a3d49e04e58ce15cf10558c799b14e7d882656e562598eef66c5560345de55c2"
+  },
+  "assets/prop-continuum/manifest.json": {
+    "url": "assets/prop-continuum/manifest.951f657b03ee8ac4.json",
+    "bytes": 17716,
+    "sha256": "951f657b03ee8ac4e8316798ae2519e576235ff360ba420d5c2743f88960b4b4"
+  },
+  "assets/prop-continuum/atlas.bin.gz": {
+    "url": "assets/prop-continuum/atlas.bin.25ec9bd8a1098f00.gz",
+    "bytes": 368292,
+    "sha256": "25ec9bd8a1098f00eca9f78ad08276e38bc241274ec6cabf1c73197c7844d936"
+  },
+  "assets/board/game.js": {
+    "url": "assets/board/game.225aeb85112bd8be.js",
+    "bytes": 3660415,
+    "sha256": "225aeb85112bd8be61c7e0e0cf47498833461296f0effe8f82aa8df1ccf7277c"
+  },
+  "assets/board/runtime.js": {
+    "url": "assets/board/runtime.45de5008d84a79e8.js",
+    "bytes": 216734,
+    "sha256": "45de5008d84a79e84a2281bcfffc861ee19e98f5c7a1e70c6fac775154d1ed62"
+  },
+  "assets/boards/partner-ports-1550.json": {
+    "url": "assets/boards/partner-ports-1550.c2f3349eda0fa2dc.json",
+    "bytes": 712248,
+    "sha256": "c2f3349eda0fa2dcabfa1b585137a50929a621a74bbe2016226c5eda55a4f55a"
+  },
+  "assets/neural-pbr/neural-light-weights.bin": {
+    "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
+    "bytes": 12480,
+    "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
+  },
+  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
+    "url": "assets/neural-pbr/neural-pbr-latents.bin.c3c22cf5f64a7a93.gz",
+    "bytes": 456836,
+    "sha256": "c3c22cf5f64a7a931155d85a21469461c339f8579476f48fe232fd8c882fb35a"
   },
   "assets/continuum/bake-worker.js": {
     "url": "assets/continuum/bake-worker.5f3f192a413a39ab.js",

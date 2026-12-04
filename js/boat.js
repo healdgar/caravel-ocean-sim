@@ -415,7 +415,8 @@ export function stepBoatSurge(boat, slope, dt, windSpeed = 0, windDirection = 0)
   const attitude=boat.waveAttitude ?? boat.target ?? {roll:0,pitch:0};
   const scaleSpec=computeArchetypeScaleSpec(boat);
   const archetypeSailScale=scaleSpec.isDefaultScale?1:scaleSpec.sailAreaFactor;
-  const sailDriveScale=(modelId==='victory'?5.5:3.4*Math.sqrt(Math.max(1,boat.length/20)))*driveFactor*archetypeSailScale;
+  const refitSailMul = Number.isFinite(boat.refitSailDriveMultiplier) ? boat.refitSailDriveMultiplier : 1;
+  const sailDriveScale=(modelId==='victory'?5.5:3.4*Math.sqrt(Math.max(1,boat.length/20)))*driveFactor*archetypeSailScale*refitSailMul;
   let velocity = initial, distance = 0, sideways = boat.leewayVelocity ?? 0, sidewaysDistance = 0;
   const steps = Math.ceil(dt * 120), h = dt / steps;
   for (let i = 0; i < steps; i++) {
@@ -442,7 +443,8 @@ export function stepBoatSurge(boat, slope, dt, windSpeed = 0, windDirection = 0)
     const force = sailForward + (blades?.forward??0)+waveForce + externalForward+water.forward;
     const free = velocity + force / inertia * h;
     const froude = Math.abs(velocity) / Math.sqrt(9.81 * boat.length);
-    const drag = hydro.drag * floodDragMul * (sailing && loads?.area > 0 ? baseSailDragCoeff + 120 * Math.max(0, froude - 0.28) ** 2 : 1);
+    const refitDragMul = Number.isFinite(boat.refitDragMultiplier) ? boat.refitDragMultiplier : 1;
+    const drag = hydro.drag * floodDragMul * refitDragMul * (sailing && loads?.area > 0 ? baseSailDragCoeff + 120 * Math.max(0, froude - 0.28) ** 2 : 1);
     // Implicit signed quadratic drag: stable through zero and during reversals.
     const next = 2 * free / (1 + Math.sqrt(1 + 4 * drag / inertia * h * Math.abs(free)));
     distance += (velocity + next) * 0.5 * h;

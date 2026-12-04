@@ -245,6 +245,47 @@
 :is(#folk-card,#building-card) .folk-life { margin:0 0 6px; padding-left:18px; font-size:13px; }
 :is(#folk-card,#building-card) .folk-kin { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0 0; font-size:13px; }
 :is(#folk-card,#building-card) .folk-kin button { min-height:32px; padding:3px 10px; border:1px solid #c9a46a; border-radius:7px; background:#1c1a14; color:#f0e4ca; font:13px Georgia,serif; cursor:pointer; }
+:is(#folk-card,#building-card) .folk-mate-preview { margin:8px 0 6px; padding:6px 9px; border:1px solid #c9a46a66; border-radius:7px; background:rgba(201,164,106,.12); font-size:12.5px; color:#f6d48d; }
+:is(#folk-card,#building-card) .folk-actions { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 4px; padding-top:8px; border-top:1px solid #c9a46a44; }
+:is(#folk-card,#building-card) .folk-actions button { min-height:34px; padding:4px 11px; border:1px solid #c9a46a; border-radius:7px; background:#1c1a14; color:#f0e4ca; font:13px Georgia,serif; cursor:pointer; }
+:is(#folk-card,#building-card) .folk-actions button.folk-action-primary { background:#c9a46a; color:#1c1a14; border-color:#e9cf9a; font-weight:600; }
+:is(#folk-card,#building-card) .folk-actions button:disabled { opacity:.45; cursor:default; }
+:is(#folk-card,#building-card) .folk-reply-note { margin:6px 0 2px; padding:6px 9px; border-left:2px solid #c9a46a; background:rgba(20,16,11,.55); font-size:13px; font-style:italic; color:#e6d6b4; }
+#ashore-hud { position:fixed; left:50%; top:calc(max(var(--view-top,0px) + 54px, var(--voyage-hud-bottom,0px) + 6px)); transform:translateX(-50%); z-index:30; max-width:min(556px,calc(100vw - 24px)); padding:6px 12px; border:1px solid #c9a46a99; border-radius:9px; background:rgba(22,18,12,.88); backdrop-filter:blur(8px); color:#f1e3c4; font:12.5px/1.35 Georgia,serif; text-align:center; box-shadow:0 6px 20px rgba(0,0,0,.45); }
+  #ashore-hud[hidden] { display:none; }
+  #ashore-hud .ashore-goal { display:block; margin-top:2px; font-size:12px; color:#f6d48d; }
+#ashore-interact { position:fixed; left:50%; bottom:calc(var(--port-call-bottom,206px) + 100px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:31; max-width:calc(100vw - 32px); min-height:42px; padding:7px 16px; border:1.5px solid #f6d48d; border-radius:9px; background:rgba(201,164,106,.95); color:#1a140c; font:600 14px Georgia,serif; cursor:pointer; box-shadow:0 6px 18px rgba(0,0,0,.48); }
+  #ashore-interact[hidden] { display:none; }
+/* While walking ashore on foot, hide ship-only helm, wind instruments, and sea hailing/foraging buttons, fold the voyage bar to its date strip, and dock ashore buttons cleanly along the bottom edge so the 3rd-person Captain and street stay completely unobstructed. */
+body.ashore-mode #helm-controls,
+body.ashore-mode #sailing-instruments,
+body.ashore-mode #look-hint,
+body.ashore-mode #hail-sail,
+body.ashore-mode #forage-shore { display:none !important; }
+body.ashore-mode #voyage-hud { width:max-content !important; max-width:min(540px,calc(100vw - 24px)); }
+body.ashore-mode #voyage-hud > :not(.voyage-clock):not(.voyage-toast) { display:none !important; }
+body.ashore-mode #port-call { bottom:calc(14px + env(safe-area-inset-bottom,0px)); left:calc(50% - 102px); min-height:38px; padding:6px 14px; font-size:13.5px; }
+body.ashore-mode #shore-walk { bottom:calc(14px + env(safe-area-inset-bottom,0px)); left:calc(50% + 102px); min-height:38px; padding:6px 14px; font-size:13.5px; }
+body.ashore-mode #ashore-interact { bottom:calc(62px + env(safe-area-inset-bottom,0px)); }
+body.ashore-mode #storyteller-says { bottom:calc(14px + env(safe-area-inset-bottom,0px)); }
+#forage-shore { position:fixed; left:50%; bottom:calc(var(--port-call-bottom,206px) + 52px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:30; max-width:calc(100vw - 32px); min-height:40px; padding:6px 16px; border:1px solid #8fc98a; border-radius:8px; background:rgba(20,36,24,.92); color:#e2f5df; font:14px Georgia,serif; cursor:pointer; box-shadow:0 3px 10px rgba(0,0,0,.38); }
+  #forage-shore[hidden] { display:none; }
+  body.spyglass-active #forage-shore { display:none; }
+#forage-card { position:fixed; left:50%; bottom:calc(var(--port-call-bottom,206px) + 104px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:33; width:min(420px,calc(100vw - 32px)); padding:14px 16px; border:1.5px solid var(--ww-hud-brass,#e9cf9a); border-radius:12px; background:rgba(24,20,14,.94); backdrop-filter:blur(10px); box-shadow:0 14px 36px rgba(0,0,0,.55); color:#f0e4ca; font:14px/1.45 Georgia,serif; }
+  #forage-card .opening-log-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px; }
+  #forage-card .opening-log-kicker { font:600 10.5px/1.2 system-ui,sans-serif; letter-spacing:.14em; color:#9ed498; }
+  #forage-card .opening-log-close { width:28px; height:28px; border:1px solid #c9a46a88; border-radius:6px; background:#1c1a14; color:#f0e4ca; cursor:pointer; font-size:13px; }
+  #forage-card h2 { margin:0 0 6px; font-size:18px; font-weight:normal; color:#f6d48d; }
+  #forage-card .opening-log-body { margin:0 0 10px; font-size:13.5px; color:#dcd0b4; }
+  #forage-card .opening-log-actions { display:flex; flex-wrap:wrap; gap:6px; }
+  #forage-card .port-button { min-height:36px; padding:5px 11px; border:1px solid #c9a46a; border-radius:7px; background:#1c1a14; color:#f0e4ca; font:13px Georgia,serif; cursor:pointer; }
+  #forage-card .port-primary { background:#c9a46a; color:#1c1a14; border-color:#e9cf9a; font-weight:600; }
+  #forage-card .port-button:disabled { opacity:.45; cursor:default; }
+.boarding-orders-bar { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.boarding-orders-bar button { min-height:32px; padding:4px 9px; border:1px solid #c9a46a; border-radius:6px; background:#1c1a14; color:#f0e4ca; font:12.5px Georgia,serif; cursor:pointer; }
+.boarding-orders-bar button[aria-pressed="true"] { background:#c9a46a; color:#1c1a14; font-weight:600; }
+#boarding-live-bar { position:fixed; left:50%; bottom:calc(var(--port-call-bottom,206px) + 56px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:34; max-width:calc(100vw - 24px); padding:8px 12px; border:1.5px solid #e9a67a; border-radius:10px; background:rgba(32,18,14,.94); color:#f6e2cc; font:13px Georgia,serif; box-shadow:0 8px 24px rgba(0,0,0,.55); }
+  #boarding-live-bar[hidden] { display:none; }
 #folk-name { position:fixed; z-index:31; pointer-events:none; padding:3px 8px; border:1px solid #c9a46a88; border-radius:6px; background:#1a1610e8; color:#f1e3c4; font:13px 'IM Fell English','Palatino Linotype',Georgia,serif; white-space:nowrap; transform:translate(12px,-130%); }
 #port-call { position:fixed; left:50%; bottom:calc(var(--port-call-bottom,206px) + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:30; max-width:calc(100vw - 32px); min-height:44px; padding:8px 18px; border:1px solid #e9cf9a; border-radius:8px; background:#c9a46a; color:#1c1a14; font:15px Georgia,serif; cursor:pointer; box-shadow:0 3px 10px rgba(0,0,0,.35); }
   #port-call[hidden] { display:none; }
@@ -288,6 +329,13 @@
   #port-panel .port-nav .port-button { min-height:32px; padding:4px 10px; font-size:12.5px; }
   #port-panel .port-mate-banner { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; margin:0 0 8px; padding:8px 10px; border:1px solid rgba(233,207,154,.3); border-radius:8px; background:rgba(20,16,11,.55); font-size:13px; color:#e6d6b4; }
   #port-panel .port-mate-empty { border-style:dashed; color:#cdbb98; }
+  #port-panel .port-standing-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; margin:0 0 8px; padding:8px 10px; border:1px solid rgba(233,207,154,.28); border-radius:8px; background:rgba(20,16,11,.5); }
+  #port-panel .port-standing-bar.is-hostile { border-color:#d98b76; background:rgba(124,47,34,.35); }
+  #port-panel .port-crowns-strip { flex:1 0 100%; display:flex; flex-wrap:wrap; gap:5px; margin-top:4px; padding-top:5px; border-top:1px solid rgba(233,207,154,.14); }
+  #port-panel .port-crown-pill { padding:2px 7px; border:1px solid rgba(233,207,154,.25); border-radius:10px; font-size:11.5px; color:#d7c6a3; }
+  #port-panel .port-crown-pill.is-here { border-color:#f6d48d; color:#f6d48d; background:rgba(201,164,106,.15); }
+  #port-panel .port-crown-pill.is-hostile { border-color:#d98b76; color:#ffb4a2; background:rgba(124,47,34,.35); }
+  #port-panel .port-refit-installed { display:inline-flex; align-items:center; padding:4px 10px; border:1px solid #8fc98a; border-radius:7px; background:rgba(36,78,44,.4); color:#b8f0b2; font-size:13px; }
   #port-panel .port-closed-banner { margin:6px 0 8px; padding:8px 10px; border:1px solid #d98b76; border-radius:7px; background:rgba(124,47,34,.45); color:#ffd8cc; font-size:13px; }
   #port-panel .port-charter-active { background:rgba(201,164,106,.11); padding-left:8px; padding-right:8px; border-radius:7px; }
   #voyage-hud .voyage-crew-state[data-warn="mid"] { color:#f2c96b; }

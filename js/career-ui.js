@@ -134,11 +134,54 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
         careerEl('span', { text: bonusText || ' · Keeping the watch' }));
     }
     const row = careerEl('div', { class: 'port-mate-banner port-mate-empty' },
-      careerEl('span', { text: `Tomás keeps deck watch — walk ${view.port.name} to sign a skilled townsfolk First Mate (letters, reckoning, craft, arms) for navigation, trade, and boarding bonuses.` }));
+      careerEl('span', { text: `No First Mate signed on yet — walk ${view.port.name}, approach any citizen, and click or press E to speak with them and sign one on (letters, reckoning, craft, arms).` }));
     if (onWalkTown) {
       row.append(careerButton('Walk the town', 'walk-town', false, () => { close(); onWalkTown(); }));
     }
     return row;
+  }
+
+  function standingBanner(view) {
+    const st = view.standing?.current;
+    if (!st || !st.crown) return null;
+    const money = (n) => careerMoney(view.currency, n);
+    const bar = careerEl('div', { class: `port-standing-bar ${st.hostile ? 'is-hostile' : ''}`.trim() });
+    const scoreTxt = `${st.score >= 0 ? '+' : ''}${st.score}`;
+    const marqueTag = st.marque?.held ? ' · Letter of Marque ✓' : '';
+    const left = careerEl('div', { class: 'port-good' },
+      careerEl('strong', { text: `${st.crownName} Standing: ${st.tier.label} (${scoreTxt})${marqueTag}` }),
+      careerEl('span', { text: st.tier.tariffText }));
+    const actions = careerEl('div', { class: 'port-actions' });
+    if (st.pardon?.needed) {
+      actions.append(careerButton(
+        `Buy Pardon (${money(st.pardon.cost)})`,
+        'buy-pardon',
+        view.purse < st.pardon.cost,
+        act(() => port.buyPardon()),
+        'port-primary',
+      ));
+    }
+    if (st.marque && !st.marque.held) {
+      const canBuy = st.marque.eligible && view.purse >= st.marque.cost;
+      const lbl = st.marque.eligible
+        ? `Letter of Marque (${money(st.marque.cost)})`
+        : `Marque (needs +${st.marque.minStanding} standing)`;
+      actions.append(careerButton(lbl, 'buy-marque', !canBuy, act(() => port.buyLetterOfMarque())));
+    }
+    bar.append(left, actions);
+    const all = view.standing?.all ?? [];
+    if (all.length) {
+      const strip = careerEl('div', { class: 'port-crowns-strip' });
+      for (const c of all) {
+        const sc = `${c.score >= 0 ? '+' : ''}${c.score}`;
+        strip.append(careerEl('span', {
+          class: `port-crown-pill${c.crown === st.crown ? ' is-here' : ''}${c.tier.hostile ? ' is-hostile' : ''}`,
+          text: `${c.name}: ${sc}${c.marque ? ' ★' : ''}`,
+        }));
+      }
+      bar.append(strip);
+    }
+    return bar;
   }
 
   function chartersSection(view) {
@@ -195,7 +238,7 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     const section = careerEl('section', { class: 'port-section', id: 'port-sec-market' }, careerEl('h3', { text: 'Market' }),
       careerEl('p', { class: 'port-note', text: `Per tonne: what it costs here, and what this market pays. Hold ${view.hold.used} of ${view.hold.capacity} t.${merchants}` }));
     if (view.marketClosed || rows.some((g) => g.closed)) {
-      section.append(careerEl('p', { class: 'port-closed-banner', text: 'Market closed to trade — siege or quarantine in force. No buying or selling until the gates reopen.' }));
+      section.append(careerEl('p', { class: 'port-closed-banner', text: view.marketClosedReason || 'Market closed to trade — siege or quarantine in force. No buying or selling until the gates reopen.' }));
     }
     for (const good of rows) {
       const closed = Boolean(view.marketClosed || good.closed);
@@ -226,21 +269,30 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     const row = (title, detail, button) => careerEl('div', { class: 'port-row' },
       careerEl('div', { class: 'port-good' }, careerEl('strong', { text: title }), careerEl('span', { text: detail })),
       careerEl('div', { class: 'port-actions' }, button));
-    const { wages, stores, crew, repair, works } = view;
+    const { wages, stores, crew, ordnance, salvage, repair, works } = view;
     // Where each is done, by the town's own works (js/terrain.js portWorks), where its board stands.
     const tavern = works?.taverns?.[0] ?? null, keptBy = (work) => work.keeper ? `, kept by ${work.keeper}` : '';
     const storesAt = works?.stores?.length ? ` · from ${portWorksNamed(works.stores, 2)}` : '';
     const handsAt = tavern ? ` · hands are found at ${tavern.name}${keptBy(tavern)}` : '';
     const yardAt = repair.yard ? ` at ${repair.yard}` : works && !works.yard ? ' (no yard stands here)' : '';
+    const salvageNote = repair.salvageSavings > 0 ? ` (−${money(repair.salvageSavings)} using ${repair.salvageTimberUsed} t salvaged timber)` : '';
     const storesLabel = stores.partial && stores.affordable
       ? `Buy +${stores.buyFood}d/+${stores.buyWater}d for ${money(stores.pay)}`
       : `Fill for ${money(stores.cost)}`;
     const crewLabel = crew.partial && crew.affordable
       ? `Hire ${crew.count} for ${money(crew.pay)}`
       : `Hire and tend for ${money(crew.cost)}`;
+    const ordnanceLabel = ordnance?.partial && ordnance?.affordable
+      ? `Restock ${Math.round(ordnance.frac * 100)}% for ${money(ordnance.pay)}`
+      : `Restock magazine for ${money(ordnance?.cost ?? 0)}`;
     const repairLabel = repair.partial && repair.affordable
       ? `Patch ${Math.round(repair.frac * 100)}% for ${money(repair.pay)}`
       : `Repair for ${money(repair.cost)}`;
+    const repairActions = [];
+    if (repair.needed) repairActions.push(careerButton(repairLabel, 'repair', !repair.affordable, act(() => port.repair())));
+    if (salvage?.canRepair) {
+      repairActions.push(careerButton(`Jury-rig (${salvage.timberCost} t timber)`, 'jury-repair', false, act(() => port.juryRepairWithTimber())));
+    }
     return careerEl('section', { class: 'port-section', id: 'port-sec-business' }, careerEl('h3', { text: 'Ship’s business' }),
       row('Harbor pilot', 'Takes her out past the bar to open water, ready for a course',
         careerButton(`Put to sea for ${money(view.pilotFee)}`, 'put-to-sea', false, () => { close(); port.putToSea(); })),
@@ -250,22 +302,88 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
         stores.cost > 0 ? careerButton(storesLabel, 'provision', !stores.affordable, act(() => port.provision())) : null),
       row('Hands', (crew.needed > 0 ? `${crew.able} of ${crew.total} fit for duty` : `All ${crew.total} fit for duty`) + handsAt,
         crew.needed > 0 ? careerButton(crewLabel, 'hire', !crew.affordable, act(() => port.hireCrew())) : null),
-      row('Repairs', repair.needed
-        ? `Hull ${Math.round((1 - repair.hull) * 100)}%, rig ${Math.round((1 - repair.rig) * 100)}%. ${repair.days} day${repair.days === 1 ? '' : 's'} ${repair.limit < 1 ? 'patching on the beach' : 'in the yard'}${yardAt}`
-        : `Hull ${Math.round((1 - repair.hull) * 100)}%, rig ${Math.round((1 - repair.rig) * 100)}%${repair.limit < 1 ? '. No more can be done here' : ''}${repair.limit < 1 ? yardAt : ''}`,
-      repair.needed ? careerButton(repairLabel, 'repair', !repair.affordable, act(() => port.repair())) : null));
+      row('Ordnance (Powder & Shot)', ordnance?.needed
+        ? `Short ${ordnance.barrelsMissing} powder barrel${ordnance.barrelsMissing === 1 ? '' : 's'} & ${ordnance.shotsMissing} round${ordnance.shotsMissing === 1 ? '' : 's'} of shot`
+        : 'Powder magazine and shot lockers full',
+        ordnance?.needed ? careerButton(ordnanceLabel, 'resupply-ordnance', !ordnance.affordable, act(() => port.resupplyOrdnance())) : null),
+      careerEl('div', { class: 'port-row' },
+        careerEl('div', { class: 'port-good' },
+          careerEl('strong', { text: 'Repairs' }),
+          careerEl('span', { text: repair.needed
+            ? `Hull ${Math.round((1 - repair.hull) * 100)}%, rig ${Math.round((1 - repair.rig) * 100)}%. ${repair.days} day${repair.days === 1 ? '' : 's'} ${repair.limit < 1 ? 'patching on the beach' : 'in the yard'}${yardAt}${salvageNote}${salvage?.timber ? ` · ${salvage.timber} t timber aboard` : ''}`
+            : `Hull ${Math.round((1 - repair.hull) * 100)}%, rig ${Math.round((1 - repair.rig) * 100)}%${repair.limit < 1 ? '. No more can be done here' : ''}${repair.limit < 1 ? yardAt : ''}${salvage?.timber ? ` · ${salvage.timber} t timber aboard` : ''}` })),
+        careerEl('div', { class: 'port-actions' }, ...repairActions)));
   }
   function yardSection(view) {
-    if (!view.ships.length) return null;
+    const refits = view.refits ?? [];
+    const commissions = view.commissions ?? [];
+    if (!view.ships.length && !refits.length && !commissions.length) return null;
     const money = (n) => careerMoney(view.currency, n);
     const builtAt = view.works?.yard?.name ? `Built at ${view.works.yard.name}. ` : '';
-    const section = careerEl('section', { class: 'port-section', id: 'port-sec-yard' }, careerEl('h3', { text: 'Shipyard' }),
-      careerEl('p', { class: 'port-note', text: `${builtAt}Your present hull is worth ${money(view.ships[0].tradeIn)} in part exchange.` }));
+    const tradeNote = view.ships.length ? `Your present hull is worth ${money(view.ships[0].tradeIn)} in part exchange.` : '';
+    const section = careerEl('section', { class: 'port-section', id: 'port-sec-yard' }, careerEl('h3', { text: 'Shipyard & Refits' }),
+      careerEl('p', { class: 'port-note', text: `${builtAt}${tradeNote || 'Permanent shipwright refits and commissioned hulls.'}` }));
+    for (const refit of refits) {
+      const badge = refit.installed
+        ? careerEl('span', { class: 'port-refit-installed', text: 'Installed ✓' })
+        : careerButton(
+            refit.available ? `Install (${money(refit.cost)} · ${refit.days}d)` : 'Needs yard',
+            `refit-${refit.id}`,
+            !refit.available || refit.cost > view.purse,
+            act(() => port.buyRefit(refit.id)),
+          );
+      section.append(careerEl('div', { class: 'port-row', 'data-refit': refit.id },
+        careerEl('div', { class: 'port-good' },
+          careerEl('strong', { text: refit.name }),
+          careerEl('span', { text: refit.desc })),
+        careerEl('div', { class: 'port-actions' }, badge)));
+    }
     for (const ship of view.ships) {
       section.append(careerEl('div', { class: 'port-row' },
         careerEl('div', { class: 'port-good' }, careerEl('strong', { text: ship.name }),
           careerEl('span', { text: ship.fits ? `Carries ${ship.capacity} t` : `Carries ${ship.capacity} t, less than the cargo aboard` })),
         careerEl('div', { class: 'port-actions' }, careerButton(`Buy for ${money(ship.cost)}`, `ship-${ship.id}`, !ship.fits || ship.cost > view.purse, () => port.buyShip(ship.id)))));
+    }
+    for (const ship of commissions) {
+      section.append(careerEl('div', { class: 'port-row', 'data-commission': ship.id },
+        careerEl('div', { class: 'port-good' },
+          careerEl('strong', { text: `Commission: ${ship.name}` }),
+          careerEl('span', { text: ship.unlocked ? `${ship.note} Trade-in ${money(ship.tradeIn)}.` : `${ship.note} (${ship.lockReason})` })),
+        careerEl('div', { class: 'port-actions' },
+          careerButton(
+            ship.unlocked ? `Commission (${money(ship.cost)})` : 'Locked',
+            `commission-${ship.id}`,
+            !ship.unlocked || !ship.fits || ship.cost > view.purse,
+            () => port.buyCommissionShip(ship.id),
+          ))));
+    }
+    return section;
+  }
+  function fleetSection(view) {
+    const fl = view.fleet;
+    if (!fl) return null;
+    const money = (n) => careerMoney(view.currency, n);
+    const section = careerEl('section', { class: 'port-section', id: 'port-sec-fleet' },
+      careerEl('h3', { text: `Squadron & Consorts (${fl.consorts.length}/${fl.max})` }),
+      careerEl('p', { class: 'port-note', text: fl.consorts.length
+        ? `Your consorts sail in company with your flagship, adding +${fl.cargoBonus} t cargo capacity and supporting broadsides.`
+        : 'Commission consort hulls here or add captured prizes at sea to sail a multi-ship squadron.' }));
+    for (const c of fl.consorts) {
+      section.append(careerEl('div', { class: 'port-row', 'data-consort': c.id },
+        careerEl('div', { class: 'port-good' },
+          careerEl('strong', { text: c.name }),
+          careerEl('span', { text: `Hull ${Math.round((c.hullIntegrity ?? 1) * 100)}% · +${c.cargoBonus} t hold · Order: ${c.order}` })),
+        careerEl('div', { class: 'port-actions' },
+          careerButton(`Sell (${money(c.resale)})`, `sell-consort-${c.id}`, false, act(() => port.sellConsort(c.id))))));
+    }
+    const atCap = fl.consorts.length >= fl.max;
+    for (const offer of fl.offers) {
+      section.append(careerEl('div', { class: 'port-row' },
+        careerEl('div', { class: 'port-good' },
+          careerEl('strong', { text: `Add consort: ${offer.name}` }),
+          careerEl('span', { text: `Adds +${offer.cargoBonus} t squadron cargo hold and escort broadside.` })),
+        careerEl('div', { class: 'port-actions' },
+          careerButton(atCap ? 'Squadron full' : `Commission (${money(offer.price)})`, `buy-consort-${offer.id}`, atCap || offer.price > view.purse, act(() => port.commissionConsort(offer.id))))));
     }
     return section;
   }
@@ -295,7 +413,8 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
       careerButton('Charters', 'nav-charters', false, jumpTo('port-sec-charters')),
       careerButton('Market', 'nav-market', false, jumpTo('port-sec-market')),
       careerButton('Ship’s business', 'nav-business', false, jumpTo('port-sec-business')),
-      view.ships.length ? careerButton('Shipyard', 'nav-yard', false, jumpTo('port-sec-yard')) : null);
+      careerButton('Refits & Yard', 'nav-yard', false, jumpTo('port-sec-yard')),
+      careerButton('Squadron', 'nav-fleet', false, jumpTo('port-sec-fleet')));
     card.replaceChildren(
       careerEl('header', { class: 'port-header' },
         careerEl('div', {},
@@ -305,10 +424,12 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
         careerEl('button', { type: 'button', class: 'port-close', 'aria-label': 'Back to the ship', text: '✕', onclick: close })),
       nav,
       mateBanner(view),
+      standingBanner(view) ?? '',
       chartersSection(view),
       marketSection(view),
       businessSection(view),
       yardSection(view) ?? '',
+      fleetSection(view) ?? '',
       retireSection(view));
     card.scrollTop = scroll;
     const again = focused && card.querySelector(`[data-action="${focused}"]`);
@@ -330,11 +451,31 @@ export function showOpeningLogCard(parent, { portName = 'Lisbon', purse = 400, c
       careerEl('span', { class: 'opening-log-kicker', text: `CAPTAIN’S LOG · ${portName.toUpperCase()}, 1550` }),
       careerEl('button', { type: 'button', class: 'opening-log-close', 'aria-label': 'Dismiss log', text: '✕', onclick: dismiss })),
     careerEl('h2', { id: 'opening-log-title', text: 'A Master Without a Patron' }),
-    careerEl('p', { class: 'opening-log-body', text: `Your caravel lies fast alongside Ribeira das Naus. Your chest holds ${careerMoney(currency, purse)}, crew wages fall due in thirty days, and Tomás keeps watch until you sign a skilled townsfolk First Mate. Walk the town to recruit a citizen, or call on the Harbour Master for your first charter.` }),
+    careerEl('p', { class: 'opening-log-body', text: `Your caravel lies fast alongside Ribeira das Naus. Your chest holds ${careerMoney(currency, purse)}, crew wages fall due in thirty days, and you have no First Mate yet. Walk the town to meet citizens (click or press E to speak & recruit), or call on the Harbour Master for your first charter.` }),
     careerEl('div', { class: 'opening-log-actions' },
       onWalkTown ? careerButton('Walk the town', 'opening-walk', false, () => { dismiss(); onWalkTown(); }, 'port-primary') : null,
       onPortBusiness ? careerButton('Harbour Master & Market', 'opening-port', false, () => { dismiss(); onPortBusiness(); }) : null,
       onCastOff ? careerButton('Cast off', 'opening-sail', false, () => { dismiss(); onCastOff(); }) : null));
+  parent.append(card);
+  return card;
+}
+
+export function showForageCard(parent, { coastName = 'Uncharted Coast', climateLabel = 'Temperate shore', cooldownDays = 0, provisionsPreview = '', careenPreview = '', onProvisions = null, onCareen = null, onClose = null } = {}) {
+  parent.querySelector?.('#forage-card')?.remove();
+  const card = careerEl('aside', { id: 'forage-card', role: 'dialog', 'aria-labelledby': 'forage-card-title' });
+  const close = () => { card.remove(); onClose?.(); };
+  card.append(
+    careerEl('div', { class: 'opening-log-head' },
+      careerEl('span', { class: 'opening-log-kicker', text: `SHORE PARTY · ${String(coastName).toUpperCase()}` }),
+      careerEl('button', { type: 'button', class: 'opening-log-close', 'aria-label': 'Close shore party', text: '✕', onclick: close })),
+    careerEl('h2', { id: 'forage-card-title', text: 'Send Boats Ashore' }),
+    careerEl('p', { class: 'opening-log-body', text: cooldownDays > 0
+      ? `This stretch of coast (${climateLabel}) was recently foraged. Wait ${cooldownDays} day${cooldownDays === 1 ? '' : 's'} or sail farther along the littoral.`
+      : `${climateLabel}. Send the ship’s boat ashore for fresh springs and wild greens to stem scurvy, or fell spars to careen the hull.` }),
+    careerEl('div', { class: 'opening-log-actions' },
+      careerButton(provisionsPreview || 'Forage Water & Wild Produce (0.5d)', 'forage-provisions', cooldownDays > 0, () => { close(); onProvisions?.(); }, 'port-primary'),
+      careerButton(careenPreview || 'Cut Timber & Careen Hull (1d)', 'forage-careen', cooldownDays > 0, () => { close(); onCareen?.(); })),
+  );
   parent.append(card);
   return card;
 }

@@ -401,7 +401,7 @@ export function createVoyageController(cfg) {
     cfg.onBeginPursuit?.(enc, mode);
 
     const vessels = cfg.getVessels?.() ?? [];
-    const targetV = vessels[1] ?? null;
+    const targetV = cfg.getEncounterVessel?.() ?? vessels[1] ?? null;
     const tb = targetV?.boat ?? targetV;
     let dist = Infinity;
     let brgTrue = enc.bearingDeg ?? boat.heading ?? 0;
@@ -451,7 +451,7 @@ export function createVoyageController(cfg) {
   function stepEncounterPursuit(dt) {
     if (!pursuit.active || !voyage) return;
     const vessels = cfg.getVessels?.() ?? [];
-    const targetV = vessels[1] ?? null;
+    const targetV = cfg.getEncounterVessel?.() ?? vessels[1] ?? null;
     const tb = targetV?.boat ?? targetV;
     if (!tb || tb.damage?.sunk || tb.showProw === false) {
       pursuit.active = false;
@@ -682,7 +682,8 @@ export function createVoyageController(cfg) {
       // Climb to the crow's nest and look at the distant ship through the spyglass without losing indigenous or peaceful choices!
       const enc = it.encounter;
       const vessels = cfg.getVessels?.() ?? [];
-      const report = cfg.onInspectEncounter?.(enc, vessels[1] ?? null) ?? describeEncounterThroughSpyglass(enc, vessels[1] ?? null);
+      const targetV = cfg.getEncounterVessel?.() ?? vessels[1] ?? null;
+      const report = cfg.onInspectEncounter?.(enc, targetV) ?? describeEncounterThroughSpyglass(enc, targetV);
       it.title = `🔭 Crow's Nest Spyglass · ${enc?.shipName ?? 'Strange Sail'}`;
       it.text = `${report} What are your orders?`;
       const existing = Array.isArray(it.choices) && it.choices.length

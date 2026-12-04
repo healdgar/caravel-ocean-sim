@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // Money, markets and the bills of a ship in port. Pure rules over a plain ledger that
 // lives in the save: no DOM, no GPU and nothing specific to one era.
+import { standingDefaults, fleetWorth } from './career-fleet-standing.js';
+
 export const MARKET_SUPPLY_LIMIT = 1.1;
 export const MARKET_SPREAD = 0.05;
 export const CAREER_FOOD_DAYS_LIMIT = 120;
@@ -50,6 +52,11 @@ export function ensureCareerLedger(career, era, dateMs) {
   ledger.charters ??= [];
   ledger.completedCharters ??= 0;
   ledger.openingRead ??= false;
+  ledger.fleet ??= [];
+  ledger.refits ??= {};
+  ledger.standing ??= standingDefaults();
+  ledger.marques ??= {};
+  ledger.forageLog ??= {};
   return ledger;
 }
 
@@ -77,10 +84,12 @@ function marketMidPrice(era, port, good, dateMs, pressure) {
   const season = 1 + 0.1 * Math.sin(2 * Math.PI * (yearFraction + h));
   return good.price * goodRegionFactor(good, marketRegion(era, port)) * (0.92 + 0.16 * h) * season * (1 + pressure);
 }
-export function marketQuote(era, ledger, port, good, dateMs, { tradeBonus = 0 } = {}) {
+export function marketQuote(era, ledger, port, good, dateMs, { tradeBonus = 0, standingBuyMul = 1, standingSellMul = 1 } = {}) {
   const spread = Math.max(0.015, MARKET_SPREAD - Math.max(0, Math.min(0.06, Number(tradeBonus) || 0)) * 0.55);
-  const quoteBuy = (mid) => Math.max(1, tradeWhole(mid * (1 + spread)));
-  const quoteSell = (mid, buy) => Math.max(1, Math.min(buy > 1 ? buy - 1 : buy, tradeWhole(mid * (1 - spread))));
+  const buyMul = Number.isFinite(standingBuyMul) && standingBuyMul > 0 ? standingBuyMul : 1;
+  const sellMul = Number.isFinite(standingSellMul) && standingSellMul > 0 ? standingSellMul : 1;
+  const quoteBuy = (mid) => Math.max(1, tradeWhole(mid * (1 + spread) * buyMul));
+  const quoteSell = (mid, buy) => Math.max(1, Math.min(buy > 1 ? buy - 1 : buy, tradeWhole(mid * (1 - spread) * sellMul)));
   const bm = getBoardMarket(ledger, port?.id), bEntry = good?.boardGood ? bm?.goods?.[good.boardGood] : null;
   if (bm?.closed) {
     const mid = bEntry?.price > 0
@@ -165,10 +174,10 @@ export function cargoCapacityTonnes(hullMassKg) {
 }
 
 // Buying and selling a tonne at a time moves the price against the trader as it goes.
-export function buyGood(ledger, era, port, good, tonnes, { dateMs, capacity, tradeBonus = 0 }) {
+export function buyGood(ledger, era, port, good, tonnes, { dateMs, capacity, tradeBonus = 0, standingBuyMul = 1, standingSellMul = 1 }) {
   let bought = 0, cost = 0;
   while (bought < tonnes && cargoLoad(ledger) + 1 <= capacity) {
-    const quote = marketQuote(era, ledger, port, good, dateMs, { tradeBonus });
+    const quote = marketQuote(era, ledger, port, good, dateMs, { tradeBonus, standingBuyMul, standingSellMul });
     if (!quote.offered || quote.buy > ledger.purse) break;
     ledger.purse -= quote.buy;
     ledger.cargo[good.id] = (ledger.cargo[good.id] ?? 0) + 1;
@@ -178,10 +187,10 @@ export function buyGood(ledger, era, port, good, tonnes, { dateMs, capacity, tra
   }
   return { tonnes: bought, cost };
 }
-export function sellGood(ledger, era, port, good, tonnes, { dateMs, tradeBonus = 0 }) {
+export function sellGood(ledger, era, port, good, tonnes, { dateMs, tradeBonus = 0, standingBuyMul = 1, standingSellMul = 1 }) {
   let sold = 0, income = 0;
   while (sold < tonnes && (ledger.cargo[good.id] ?? 0) >= 1) {
-    const quote = marketQuote(era, ledger, port, good, dateMs, { tradeBonus });
+    const quote = marketQuote(era, ledger, port, good, dateMs, { tradeBonus, standingBuyMul, standingSellMul });
     if (quote.closed) break;
     ledger.purse += quote.sell;
     ledger.cargo[good.id] -= 1;
@@ -295,10 +304,11 @@ export function shipOffers(era, port, { currentId, currentValue, hullIntegrity =
   }));
 }
 
-export function careerWorth(era, ledger, { value = 0, hullIntegrity = 1 } = {}) {
+export function careerWorth(era, ledger, { value = 0, hullIntegrity = 1, hullMassOf = null } = {}) {
   let cargo = 0;
   for (const [id, tonnes] of Object.entries(ledger.cargo)) cargo += (era.goods.find((g) => g.id === id)?.price ?? 0) * tonnes;
-  return tradeWhole(ledger.purse + cargo + value * hullIntegrity);
+  const squadron = ledger?.fleet?.length ? fleetWorth(era, ledger, hullMassOf) : 0;
+  return tradeWhole(ledger.purse + cargo + value * hullIntegrity + squadron);
 }
 export function careerTitle(era, worth) {
   return era.fortunes.find((f) => worth < f.below)?.title ?? era.fortunes.at(-1).title;

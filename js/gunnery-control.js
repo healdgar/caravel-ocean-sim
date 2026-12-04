@@ -144,23 +144,33 @@ export function createVesselMagazineState(boat) {
   // plus shot-locker allowances of round, furnace-heated hot, chain, and quilted grape shot.
   const barrelMassKg = 40.8;
   const carriesPowder = vesselCarriesPowder(modelId);
-  const barrelsTotal = !carriesPowder ? 0 : isFirstRate ? 350 : Math.max(8, gunCount * 3);
+  const magMul = Number.isFinite(boat.refitMagazineMultiplier) ? Math.max(0.5, boat.refitMagazineMultiplier) : 1;
+  const baseBarrels = !carriesPowder ? 0 : isFirstRate ? 350 : Math.max(8, gunCount * 3);
+  const barrelsTotal = Math.round(baseBarrels * magMul);
   const initialPowderKg = +(barrelsTotal * barrelMassKg).toFixed(1);
-  const initialRounds = carriesPowder ? {
+  const baseInitialRounds = carriesPowder ? {
     round: isFirstRate ? 6200 : gunCount * 50,
     hot: isFirstRate ? 240 : gunCount * 6,
     chain: isFirstRate ? 620 : gunCount * 10,
     grape: isFirstRate ? 840 : gunCount * 12,
   } : { round: 0, hot: 0, chain: 0, grape: 0 };
+  const initialRounds = {
+    round: Math.round(baseInitialRounds.round * magMul),
+    hot: Math.round(baseInitialRounds.hot * magMul),
+    chain: Math.round(baseInitialRounds.chain * magMul),
+    grape: Math.round(baseInitialRounds.grape * magMul),
+  };
   boat.magazine = {
     initialPowderKg,
     powderKg: initialPowderKg,
     powderFraction: 1,
     barrelMassKg,
     barrelsTotal,
+    baseBarrelsTotal: baseBarrels,
     barrelsRemaining: barrelsTotal,
     rounds: { ...initialRounds },
     initialRounds: { ...initialRounds },
+    baseInitialRounds,
     shotsFired: 0,
     powderConsumedKg: 0,
     hitCount: 0,
@@ -3789,7 +3799,7 @@ export function createBuildingGunnery(building, { onEvent = () => {}, getVessels
   };
 }
 
-export function createPortGunnery(port, { onEvent = () => {}, getVessels = () => [], getTerrain = () => null, autoReturnFire = true, returnFireRange = HARBOUR_GUN_RANGE_M } = {}) {
+export function createPortGunnery(port, { onEvent = () => {}, getVessels = () => [], getTerrain = () => null, isHostileVessel = null, autoReturnFire = true, returnFireRange = HARBOUR_GUN_RANGE_M } = {}) {
   const batteries = [];
   // The port's own buildings and the works its board stands (js/fort-plan.js portWorkBuildings).
   const instances = [...(port?.instances ?? []), ...portWorkBuildings(port)];
@@ -3802,12 +3812,20 @@ export function createPortGunnery(port, { onEvent = () => {}, getVessels = () =>
   }
   const garrison = port ? (port.garrison ?? createFortGarrison(port)) : null;
   let cooldown = 4.5;
+  let lastHostileEngagedAt = -Infinity;
+  let simClock = 0;
   const cachedProjectiles = [];
   const cachedWorldFires = [];
   return {
     port,
     batteries,
     garrison,
+    isHostileActive() {
+      if (batteries.length === 0) return false;
+      if (cachedProjectiles.length > 0) return true;
+      if (simClock - lastHostileEngagedAt <= 18) return true;
+      return instances.some((inst) => (inst.damageState?.hits ?? 0) > (inst.damageState?.forgivenHits ?? 0));
+    },
     get soldiers() {
       return garrison?.soldiers ?? [];
     },
@@ -3843,6 +3861,7 @@ export function createPortGunnery(port, { onEvent = () => {}, getVessels = () =>
     },
     // `dateMs` is the game's date, by which the garrison's fallen lie their day.
     update(dt, wind = [0, 0, 0], dateMs = null) {
+      if (dt > 0) simClock += dt;
       stepPortDamage(port, dt);
       if (garrison) stepFortGarrison(garrison, dt, Math.hypot(wind[0] ?? 0, wind[2] ?? 0), dateMs);
       const allEvents = [];
@@ -3853,11 +3872,11 @@ export function createPortGunnery(port, { onEvent = () => {}, getVessels = () =>
       if (autoReturnFire && batteries.length > 0 && dt > 0) {
         // Old wounds, and what the free camera's cannon did, give a garrison no ship to blame.
         const portAttacked = instances.some((inst) => (inst.damageState?.hits ?? 0) > (inst.damageState?.forgivenHits ?? 0));
-        // A fort answers the ships that fired on it, not whichever hull lies closest.
+        // A fort answers the ships that fired on it, or any ship whose Crown standing marks them hostile.
         const attackers = new Set();
         for (const inst of instances) for (const b of inst.damageState?.attackers ?? []) attackers.add(b);
         cooldown -= dt;
-        if (cooldown <= 0 && portAttacked) {
+        if (cooldown <= 0) {
           const vessels = getVessels() ?? [];
           let nearestBoat = null;
           let nearestDist = Infinity;
@@ -3865,7 +3884,9 @@ export function createPortGunnery(port, { onEvent = () => {}, getVessels = () =>
             const entry = vessels[vIdx];
             const boat = entry?.boat ?? entry;
             if (!boat || boat.damage?.sunk || boat.damage?.surrendered) continue;
-            if (attackers.size > 0 && !attackers.has(boat)) continue;
+            const standingHostile = typeof isHostileVessel === 'function' && Boolean(isHostileVessel(boat, port));
+            const attackedByThis = portAttacked && (attackers.size === 0 || attackers.has(boat));
+            if (!standingHostile && !attackedByThis) continue;
             for (const b of batteries) {
               const d = Math.hypot((boat.x ?? 0) - (b.building.x ?? 0), (boat.z ?? 0) - (b.building.z ?? 0));
               if (d < nearestDist) {
@@ -3875,6 +3896,7 @@ export function createPortGunnery(port, { onEvent = () => {}, getVessels = () =>
             }
           }
           if (nearestBoat && nearestDist <= returnFireRange) {
+            lastHostileEngagedAt = simClock;
             // Only those in range: a fort at the mouth has no shot at a ship off the town.
             for (const b of batteries) {
               if (Math.hypot((nearestBoat.x ?? 0) - (b.building.x ?? 0), (nearestBoat.z ?? 0) - (b.building.z ?? 0)) <= returnFireRange) {
@@ -4474,7 +4496,14 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
   const attended=gun=>!gun.visibleCrew||boat.aiGunneryAttended===true||boat.gunneryAttendance?.has(gun.id)===true;
   const sideValid=side=>side==='port'||side==='starboard';
   const weapon=gunneryWeapon(state.guns[0]);
-  const hasPowder=()=>!weapon.usesPowder||!boat.magazine||(!boat.magazine.exploded&&boat.magazine.powderKg>0);
+  const hasShotForAmmo=()=>{
+    if(!weapon.usesPowder||!boat.magazine?.rounds||isArrowAmmo(state.ammo))return true;
+    const ammo=GUNNERY_AMMO_TYPES.includes(state.ammo)?state.ammo:'round';
+    if((boat.magazine.rounds[ammo]??0)>0)return true;
+    if(ammo!=='round'&&(boat.magazine.rounds.round??0)>0){state.ammo='round';return true;}
+    return false;
+  };
+  const hasPowder=()=>!weapon.usesPowder||!boat.magazine||(!boat.magazine.exploded&&boat.magazine.powderKg>0&&hasShotForAmmo());
   function traceBallisticPreview(gun,windVec,{elevationDeg=0,traverseDeg=0,rollRad=0,alpha=0.72,isLiveRoll=false}={}){
     const savedRoll=boat.roll,savedElev=gun.elevation,savedTrav=gun.traverse;
     boat.roll=rollRad;
@@ -4797,8 +4826,8 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
       const events=stepGunnery(state,dt,{boat,deferSeaCollision,waterHeight,
         windVelocity:wind,muzzle:gun=>gunMuzzlePose(gun,boat),
         sweep:solidSweep,
-        // Lighting each fire arrow from a pot of coals slows the archers.
-        crewRate:()=>crewEfficiency*(state.ammo==='fire-arrow'?.66:1),
+        // Lighting each fire arrow from a pot of coals slows the archers; bronze ordnance refit speeds reload.
+        crewRate:()=>crewEfficiency*(Number.isFinite(boat.refitReloadMultiplier)?boat.refitReloadMultiplier:1)*(state.ammo==='fire-arrow'?.66:1),
         gunAttended:gun=>!boat.damage?.surrendered&&attended(gun),canFire:(gun,pose)=>!boat.damage?.surrendered&&attended(gun)&&!muzzleBlock(gun,pose),
         onEvent:event=>{
           if(event.type==='shot'&&weapon.usesPowder){consumeMagazineOrdnance(boat,event);recoil(event);flash={gunId:event.gunId,side:event.gun.sideSign,time:event.time,mass:event.mass};}
@@ -4834,7 +4863,7 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
     blockedReason(side){
       if(side!==boat.gunnerySide)return null;
       if(boat.damage?.surrendered)return 'Colors struck (surrendered)';
-      if(!hasPowder())return boat.magazine?.exploded?'Magazine exploded':'Powder exhausted';
+      if(!hasPowder())return boat.magazine?.exploded?'Magazine exploded':(boat.magazine?.powderKg>0?'Shot locker empty':'Powder exhausted');
       for(const gun of state.guns){
         if(gun.side!==side||gunneryOffline(gun))continue;
         if(!attended(gun))return 'Manning guns';
@@ -4847,7 +4876,7 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
       if(!sideValid(side))return null;
       if(boat.damage?.sunk)return 'Foundering';
       if(boat.damage?.surrendered)return 'Colors struck (surrendered)';
-      if(!hasPowder())return boat.magazine?.exploded?'Magazine exploded':'Powder exhausted';
+      if(!hasPowder())return boat.magazine?.exploded?'Magazine exploded':(boat.magazine?.powderKg>0?'Shot locker empty':'Powder exhausted');
       const s=gunnerySummary(state,side);
       if(s.total===0&&s.dismounted>0)return weapon.usesPowder?`All ${s.dismounted} guns dismounted`:`All ${s.dismounted} archers down`;
       // Loaded guns the captain has stood down cannot fire until prepared again.
