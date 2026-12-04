@@ -12,6 +12,7 @@
 import {
   createVoyage,
   stepVoyage,
+  takeCelestialSight,
   setWarpTier,
   raiseInterrupt,
   interruptHoldsTheDeck,
@@ -226,10 +227,11 @@ export function createVoyageController(cfg) {
         <button type="button" class="voyage-course-right" aria-label="Alter course one point to starboard" title="One point to starboard ( ] )">▶</button>
         <button type="button" class="voyage-keep" title="Helmsman: keep her as she goes (K)">Keep her so</button>
         <button type="button" class="voyage-tack" title="Go about (T)">Tack</button>
+        <button type="button" class="voyage-sight" title="Shoot the sun at noon or Polaris at night (N)">☉ Sight</button>
         <label class="voyage-beat"><input type="checkbox"> Beat</label>
         <button type="button" class="voyage-reset" title="Erase the saved career and start a new 1550 voyage. Asks once more before erasing.">Reset voyage</button>
       </div>
-      <div class="voyage-row voyage-status"><span class="voyage-pos"></span><span class="voyage-helmsman"></span><span class="voyage-wind"></span><span class="voyage-stores"></span></div>
+      <div class="voyage-row voyage-status"><span class="voyage-pos"></span><span class="voyage-helmsman"></span><span class="voyage-wind"></span><span class="voyage-stores"></span><span class="voyage-crew-state"></span></div>
       <div class="voyage-callout" role="alert" hidden></div>
       <div class="voyage-toast" role="status" aria-live="polite" hidden></div>`;
     parent.append(root);
@@ -292,6 +294,8 @@ export function createVoyageController(cfg) {
     root.querySelector('.voyage-course-right').onclick = () => alterCourse(11.25);
     root.querySelector('.voyage-keep').onclick = () => keepHerSo();
     root.querySelector('.voyage-tack').onclick = () => tack();
+    const sightBtn = root.querySelector('.voyage-sight');
+    if (sightBtn) sightBtn.onclick = () => takeSight();
     const beat = root.querySelector('.voyage-beat input');
     beat.onchange = () => { helmsman.beat = beat.checked; };
     const resetBtn = root.querySelector('.voyage-reset');
@@ -675,20 +679,29 @@ export function createVoyageController(cfg) {
     const it = voyage?.interrupt;
     if (!it) return;
     if (it.type === 'sail' && choiceId === 'spyglass') {
-      // Climb to the crow's nest and look at the distant ship through the spyglass without dismissing the tactical choices!
+      // Climb to the crow's nest and look at the distant ship through the spyglass without losing indigenous or peaceful choices!
       const enc = it.encounter;
       const vessels = cfg.getVessels?.() ?? [];
       const report = cfg.onInspectEncounter?.(enc, vessels[1] ?? null) ?? describeEncounterThroughSpyglass(enc, vessels[1] ?? null);
       it.title = `🔭 Crow's Nest Spyglass · ${enc?.shipName ?? 'Strange Sail'}`;
       it.text = `${report} What are your orders?`;
-      it.choices = [
-        { id: 'fight', label: '⚔️ Clear for action! (Attack)' },
-        { id: 'board', label: '🪝 Grapple & board her!' },
-        { id: 'hail', label: '🎺 Close to hail' },
-        { id: 'hold', label: 'Hold course' },
-        { id: 'avoid', label: 'Bear away to avoid' },
-        { id: 'spyglass', label: '🔭 Re-aim Spyglass' },
-      ];
+      const existing = Array.isArray(it.choices) && it.choices.length
+        ? it.choices.filter((c) => c && c.id !== 'spyglass')
+        : [
+          { id: 'hail', label: '🎺 Close to hail' },
+          { id: 'hold', label: 'Hold course' },
+          { id: 'avoid', label: 'Bear away to avoid' },
+          { id: 'fight', label: '⚔️ Clear for action! (Attack)' },
+          { id: 'board', label: '🪝 Grapple & board her!' },
+        ];
+      // Ensure standard tactical options are available while preserving indigenous choices and keeping peaceful actions before Attack.
+      const ensure = (id, label) => { if (!existing.some((c) => c.id === id)) existing.push({ id, label }); };
+      ensure('hail', '🎺 Close to hail');
+      ensure('hold', 'Hold course');
+      ensure('avoid', 'Bear away to avoid');
+      ensure('fight', '⚔️ Clear for action! (Attack)');
+      ensure('board', '🪝 Grapple & board her!');
+      it.choices = [...existing, { id: 'spyglass', label: '🔭 Re-aim Spyglass' }];
       addLog(voyage, report, 'encounter');
       showCallout(it);
       emit('change');
@@ -743,6 +756,32 @@ export function createVoyageController(cfg) {
           beginEncounterPursuit(enc, 'board');
         },
       });
+    } else if (it.type === 'mutiny') {
+      if (choiceId === 'pay-share') {
+        const paid = cfg.onMutinyPay?.(40) ?? 0;
+        voyage.morale = Math.min(1, voyage.morale + (paid > 0 ? 0.32 : 0.14));
+        const msg = paid > 0 ? `Paid ${paid} pesos from the chest to quiet the deck. The hands return to their watches.` : 'Your chest is nearly empty, yet your promise of port pay buys a few days of peace.';
+        addLog(voyage, msg, 'order'); showToast(msg, 7);
+      } else if (choiceId === 'full-rations') {
+        voyage.provisions.food = Math.max(0, voyage.provisions.food - 2);
+        voyage.provisions.water = Math.max(0, voyage.provisions.water - 1);
+        voyage.morale = Math.min(1, voyage.morale + 0.24);
+        const msg = 'Broached an extra cask of wine and doubled the evening mess. Spirits lift across the waist.';
+        addLog(voyage, msg, 'stores'); showToast(msg, 7);
+      } else if (choiceId === 'promise-prize') {
+        voyage.morale = Math.min(1, voyage.morale + 0.18);
+        const msg = 'You vow the next prize’s strongbox belongs to the hands. They disperse, watching the horizon.';
+        addLog(voyage, msg, 'order'); showToast(msg, 7);
+      } else if (choiceId === 'face-down') {
+        const combatBonus = cfg.getMateBonuses?.()?.combatBonus ?? 0;
+        voyage.morale = Math.min(1, voyage.morale + 0.20 + combatBonus * 0.6);
+        if (combatBonus < 0.05 && boat.damage?.crewCasualties && boat.damage.crewCasualties.able > 2) {
+          boat.damage.crewCasualties.able -= 1;
+          boat.damage.crewCasualties.wounded = (boat.damage.crewCasualties.wounded ?? 0) + 1;
+        }
+        const msg = 'You clap the ringleader in irons at pistol-point. Order holds, though the deck stays tense.';
+        addLog(voyage, msg, 'order'); showToast(msg, 7);
+      }
     } else if (it.type === 'prize-disposition') {
       cfg.onPrizeDisposition?.(choiceId, it.targetVessel, it.plunder);
     } else if (it.type === 'shipwreck') {
@@ -1169,7 +1208,9 @@ export function createVoyageController(cfg) {
         }
       }
     }
-    const events = stepVoyage(voyage, dt, { boat, ignoreCurrent });
+    const mateBonuses = cfg.getMateBonuses?.() ?? null;
+    const unpaidWageDays = cfg.getUnpaidWageDays?.() ?? 0;
+    const events = stepVoyage(voyage, dt, { boat, ignoreCurrent, mateBonuses, unpaidWageDays });
     handleEvents(events);
 
     const dxLocal = boat.x - approach.lastBoat.x, dzLocal = boat.z - approach.lastBoat.z;
@@ -1420,6 +1461,30 @@ export function createVoyageController(cfg) {
       } else if (e.type === 'provisions') {
         showToast(e.text, 8);
         addLog(voyage, e.text, 'stores');
+      } else if (e.type === 'crew-loss') {
+        const c = boat.damage?.crewCasualties;
+        if (c && c.able > 1) {
+          c.able -= 1;
+          c.killed = (c.killed ?? 0) + 1;
+        }
+        showToast(e.text, 9);
+        addLog(voyage, e.text, 'stores');
+      } else if (e.type === 'mutiny') {
+        if (!voyage.interrupt) {
+          raiseInterrupt(voyage, {
+            type: 'mutiny',
+            title: 'Discontent on deck',
+            text: e.text,
+            choices: [
+              { id: 'pay-share', label: 'Pay an advance from the chest (40 pesos)' },
+              { id: 'full-rations', label: 'Broach an extra cask & double rations' },
+              { id: 'promise-prize', label: 'Promise double share on the next prize' },
+              { id: 'face-down', label: 'Put the ringleader in irons' },
+            ],
+            log: e.text,
+          }, 'deck');
+          showCallout(voyage.interrupt);
+        }
       } else if (e.type === 'weather') {
         showToast(`The wind ${e.to > e.from ? 'freshens' : 'moderates'} — now ${windDescription(e.weather.windSpeed)} from the ${compassPointName(e.weather.windFrom)}.`);
       }
@@ -1862,6 +1927,13 @@ export function createVoyageController(cfg) {
     r.querySelector('.voyage-wind').textContent = w ? `Wind ${compassPointName(w.windFrom)}, ${w.description}` : '';
     const purse = cfg.purseLabel?.();
     r.querySelector('.voyage-stores').textContent = `Water ${Math.ceil(voyage.provisions.water)} d · Food ${Math.ceil(voyage.provisions.food)} d${purse ? ` · ${purse}` : ''}`;
+    const crewEl = r.querySelector('.voyage-crew-state');
+    if (crewEl) {
+      const hp = Math.round((voyage.crewHealth ?? 1) * 100);
+      const mor = Math.round((voyage.morale ?? 1) * 100);
+      crewEl.textContent = `Health ${hp}% · Morale ${mor}%`;
+      crewEl.dataset.warn = hp < 55 || mor < 40 ? 'high' : hp < 75 || mor < 60 ? 'mid' : '';
+    }
     if (hud.beat.checked !== helmsman.beat) hud.beat.checked = helmsman.beat;
     // Shut, the panel still says that time is running fast or that a call waits.
     const alert = String(Boolean(voyage.interrupt) || voyage.rate > 1);
@@ -1875,6 +1947,7 @@ export function createVoyageController(cfg) {
     if (e.code === 'BracketRight') { alterCourse(e.shiftKey ? 1 : 11.25); return true; }
     if (e.code === 'KeyK' && !e.repeat) { keepHerSo(); return true; }
     if (e.code === 'KeyT' && !e.repeat) { tack(); return true; }
+    if (e.code === 'KeyN' && !e.repeat) { takeSight(); return true; }
     if (e.code === 'Comma' || e.code === 'Period') {
       // One tier a press: a held key would run straight up to a crossing.
       if (e.repeat) return true;
@@ -1897,6 +1970,20 @@ export function createVoyageController(cfg) {
 
   function emit(type, payload) {
     for (const fn of listeners) fn(type, payload);
+  }
+
+  function takeSight() {
+    if (!voyage) return { ok: false, reason: 'No active voyage.' };
+    const sight = cfg.getAstronomySight?.() ?? null;
+    const mateDrFactor = cfg.getMateBonuses?.()?.drFactor ?? 1;
+    const cloudCover = Number.isFinite(P?.cloudCover) ? P.cloudCover : (voyage.weather?.clouds ?? 0);
+    const res = takeCelestialSight(voyage, sight, { cloudCover, mateDrFactor });
+    showToast(res.ok ? res.summary : res.reason, res.ok ? 8 : 6);
+    if (res.ok) {
+      updateHud();
+      emit('change');
+    }
+    return res;
   }
 
   return {
@@ -1922,6 +2009,7 @@ export function createVoyageController(cfg) {
     alterCourse,
     keepHerSo,
     tack,
+    takeSight,
     orderCanvas,
     resolveInterrupt,
     presentPrizeDisposition,

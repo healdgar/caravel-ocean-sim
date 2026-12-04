@@ -251,6 +251,18 @@
 #shore-walk { position:fixed; left:50%; bottom:calc(var(--port-call-bottom,206px) + 52px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:30; max-width:calc(100vw - 32px); min-height:40px; padding:6px 16px; border:1px solid #c9a46a; border-radius:8px; background:#1c1a14; color:#f0e4ca; font:14px Georgia,serif; cursor:pointer; box-shadow:0 3px 10px rgba(0,0,0,.35); }
   #shore-walk[hidden] { display:none; }
   body.spyglass-active #shore-walk{display:none}
+#hail-sail { position:fixed; left:50%; bottom:calc(var(--port-call-bottom,206px) + 100px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:30; max-width:calc(100vw - 32px); min-height:38px; padding:5px 15px; border:1px solid #8eb8d9; border-radius:8px; background:#152230e8; color:#e6f2ff; font:13.5px Georgia,serif; cursor:pointer; box-shadow:0 3px 10px rgba(0,0,0,.38); }
+  #hail-sail[hidden] { display:none; }
+  body.spyglass-active #hail-sail{display:none}
+#career-opening-card { position:fixed; left:16px; bottom:calc(var(--port-call-bottom,206px) + 12px + env(safe-area-inset-bottom,0px)); z-index:32; width:min(390px,calc(100vw - 32px)); padding:14px 16px; border:1.5px solid var(--ww-hud-brass,#e9cf9a); border-radius:12px; background:rgba(28,22,15,.92); backdrop-filter:blur(10px); box-shadow:0 14px 36px rgba(0,0,0,.55),inset 0 0 0 1px rgba(200,155,60,.28); color:#f0e4ca; font:14px/1.45 Georgia,serif; }
+  #career-opening-card .opening-log-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px; }
+  #career-opening-card .opening-log-kicker { font:600 10.5px/1.2 system-ui,sans-serif; letter-spacing:.14em; color:#e6be72; }
+  #career-opening-card .opening-log-close { width:28px; height:28px; border:1px solid #c9a46a88; border-radius:6px; background:#1c1a14; color:#f0e4ca; cursor:pointer; font-size:13px; }
+  #career-opening-card h2 { margin:0 0 6px; font-size:18px; font-weight:normal; color:#f6d48d; }
+  #career-opening-card .opening-log-body { margin:0 0 10px; font-size:13.5px; color:#dcd0b4; }
+  #career-opening-card .opening-log-actions { display:flex; flex-wrap:wrap; gap:6px; }
+  #career-opening-card .port-button { min-height:36px; padding:5px 11px; border:1px solid #c9a46a; border-radius:7px; background:#1c1a14; color:#f0e4ca; font:13px Georgia,serif; cursor:pointer; }
+  #career-opening-card .port-primary { background:#c9a46a; color:#1c1a14; border-color:#e9cf9a; font-weight:600; }
   #port-call:disabled { opacity:.75; cursor:default; }
   #port-panel { position:fixed; inset:0; z-index:55; display:flex; align-items:flex-start; justify-content:center; padding:max(12px,env(safe-area-inset-top,0px)) 12px 12px; background:rgba(8,12,18,.62); }
   #port-panel .port-card { width:min(620px,100%); max-height:100%; overflow-y:auto; padding:16px 18px; border:1.5px solid var(--ww-hud-brass,#e9cf9a); border-radius:var(--ww-hud-radius,12px); background:var(--ww-hud-bg,#2a2115); backdrop-filter:blur(var(--ww-hud-glass-blur,12px)); box-shadow:0 18px 48px rgba(0,0,0,.65),inset 0 0 0 1px var(--ww-hud-brass-subtle,rgba(200,155,60,.32)); color:var(--ww-hud-parchment,#f0e4ca); font:15px Georgia,serif; }
@@ -270,7 +282,17 @@
   #port-panel .port-actions { display:flex; flex-wrap:wrap; gap:6px; }
   #port-panel .port-button { min-height:44px; padding:6px 12px; border:1px solid #c9a46a; border-radius:7px; background:#1c1a14; color:#f0e4ca; font:14px Georgia,serif; cursor:pointer; }
   #port-panel .port-button:disabled { opacity:.45; cursor:default; }
+  #port-panel .port-primary { background:#c9a46a; color:#1c1a14; border-color:#e9cf9a; font-weight:600; }
   #port-panel .port-danger { background:#7c2f22; border-color:#d98b76; }
+  #port-panel .port-nav { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px; }
+  #port-panel .port-nav .port-button { min-height:32px; padding:4px 10px; font-size:12.5px; }
+  #port-panel .port-mate-banner { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; margin:0 0 8px; padding:8px 10px; border:1px solid rgba(233,207,154,.3); border-radius:8px; background:rgba(20,16,11,.55); font-size:13px; color:#e6d6b4; }
+  #port-panel .port-mate-empty { border-style:dashed; color:#cdbb98; }
+  #port-panel .port-closed-banner { margin:6px 0 8px; padding:8px 10px; border:1px solid #d98b76; border-radius:7px; background:rgba(124,47,34,.45); color:#ffd8cc; font-size:13px; }
+  #port-panel .port-charter-active { background:rgba(201,164,106,.11); padding-left:8px; padding-right:8px; border-radius:7px; }
+  #voyage-hud .voyage-crew-state[data-warn="mid"] { color:#f2c96b; }
+  #voyage-hud .voyage-crew-state[data-warn="high"] { color:#ff8e7a; font-weight:600; }
+  #sailing-sight { grid-column:1 / -1; margin-top:2px; font-size:11.5px; color:#f2cf7e; letter-spacing:.03em; }
   #voyage-hud .voyage-callout { padding:9px 11px; border:1px solid var(--ww-hud-brass,#e9cf9a); border-radius:8px; background:#2a2115; box-shadow:inset 0 0 0 1px var(--ww-hud-brass-subtle,rgba(200,155,60,.32)); }
   #voyage-hud .voyage-callout-title { margin:0 0 3px; font-size:16px; color:#f6d48d; text-wrap:var(--ww-title-wrap,balance); }
   #voyage-hud .voyage-callout-text { margin:0; font-size:14px; line-height:1.35; text-wrap:var(--ww-body-wrap,pretty); }
@@ -314,7 +336,7 @@
   @media (max-height:580px) and (min-width:640px) { #voyage-hud { left:auto; width:350px; } }
   /* Chart drawer (js/voyage/chart-drawer.js): a large parchment chart panel for Chart Course voyages. */
   #chart-drawer { --chart-font:'IM Fell English','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif; --chart-ink:#3a2412; --chart-vellum:#ecdcb6; --chart-vellum-deep:#dcc290; --chart-red:#8b2a1a;
-    position:fixed; z-index:9; inset:calc(var(--view-top) + max(12px,env(safe-area-inset-top))) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+    position:fixed; z-index:52; inset:calc(var(--view-top) + max(12px,env(safe-area-inset-top))) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
     display:flex; flex-direction:column; overflow:hidden; box-sizing:border-box; border:1px solid var(--nautical-border); border-radius:10px; background:#101d25f5; box-shadow:0 18px 60px #000a; }
   #chart-drawer .chart-heading { display:flex; align-items:baseline; gap:10px; min-width:0; }
   #chart-drawer .chart-heading strong { font:italic 600 16px/1.2 var(--chart-font); color:var(--gold); letter-spacing:.02em; white-space:nowrap; }
@@ -337,7 +359,14 @@
   #chart-drawer .chart-cursor:empty { display:none; }
   #chart-drawer .chart-readout-actions { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
   #chart-drawer .chart-readout-actions:not(:has(button:not([hidden]))) { display:none; }
-  #chart-drawer .chart-readout-actions button[data-action=lay]:not(:disabled) { border-color:var(--chart-red); color:var(--chart-red); font-weight:600; }
+  #chart-drawer .chart-readout-actions button[data-action=lay]:not(:disabled), #chart-drawer .chart-readout-actions button[data-action=plot-port]:not(:disabled) { border-color:var(--chart-red); color:var(--chart-red); font-weight:600; }
+  #chart-drawer .chart-port-tip { position:absolute; z-index:4; pointer-events:none; max-width:280px; padding:8px 10px; border:1px solid #5c3a21; border-radius:7px; background:rgba(245,233,204,.96); box-shadow:0 8px 22px rgba(24,14,6,.36); color:#2b1b0e; font:12.5px/1.38 var(--chart-font); }
+  #chart-drawer .chart-port-tip .chart-tip-meta { display:block; font-size:11px; color:#6b4a2a; margin-bottom:3px; }
+  #chart-drawer .chart-port-tip .chart-tip-charter { color:#7a4b06; font-weight:600; margin:2px 0; }
+  #chart-drawer .chart-port-tip .chart-tip-crisis { color:#8b1f14; font-weight:700; margin:2px 0; }
+  #chart-drawer .chart-port-tip .chart-tip-intel { font-size:11px; color:#5a4320; margin-top:2px; }
+  #chart-drawer .chart-port-tip .chart-tip-prices { font-size:11.5px; color:#2b1b0e; font-variant-numeric:tabular-nums; }
+  #chart-drawer .chart-port-tip .chart-tip-rumor { font-style:italic; font-size:11.5px; color:#4f3518; margin-top:3px; border-top:1px solid #5c3a2130; padding-top:3px; }
   #chart-drawer .chart-sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
   #chart-drawer .chart-side { min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:4px; padding:10px 14px 14px; border-left:1px solid #3a241288; background:linear-gradient(180deg,#efe2c2,var(--chart-vellum-deep)); color:var(--chart-ink); font-family:var(--chart-font); }
   #chart-drawer .chart-side-block + .chart-side-block { border-top:1px solid #3a241240; padding-top:6px; }
@@ -478,8 +507,8 @@
 <body>
 <div id="ocean-startup" data-state="loading" data-stage="module" role="dialog" aria-modal="true" aria-labelledby="ocean-startup-title" aria-describedby="ocean-startup-stage" tabindex="-1">
   <div class="ocean-startup-card">
-    <p class="ocean-startup-name">OCEAN SAILING SIMULATOR</p>
-    <h1 id="ocean-startup-title">Preparing to sail</h1>
+    <p class="ocean-startup-name">WATERWORLD · 1550</p>
+    <h1 id="ocean-startup-title">The Living Sea Chronicle</h1>
     <p id="ocean-startup-stage" role="status" aria-live="polite" aria-atomic="true">Loading the sailing simulation…</p>
     <div class="ocean-startup-bar" role="progressbar" aria-label="Loading the sailing scene"><span></span></div>
     <p id="ocean-startup-hint" role="status" aria-live="polite" hidden>Still preparing the scene. Graphics setup and large models can take longer on a first visit.</p>

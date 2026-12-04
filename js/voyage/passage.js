@@ -193,7 +193,7 @@ export function hullVelocity(boat) {
  * Advance the voyage by one real-time frame.
  * @returns {Array} events: {type:'noon'|'day'|'weather'|'provisions'|'storm', ...}
  */
-export function stepVoyage(voyage, realDt, { boat, weatherIntervalMs = 15 * 60000, ignoreCurrent = false } = {}) {
+export function stepVoyage(voyage, realDt, { boat, weatherIntervalMs = 15 * 60000, ignoreCurrent = false, mateBonuses = null, unpaidWageDays = 0 } = {}) {
   const events = [];
   voyage.lastStep = { eastM: 0, northM: 0, gameDt: 0 };
   if (!boat || !(realDt > 0)) return events;
@@ -223,6 +223,7 @@ export function stepVoyage(voyage, realDt, { boat, weatherIntervalMs = 15 * 6000
   voyage.variation = magneticVariation1550(np.lat, np.lon);
 
   // --- Dead reckoning: compass heading + believed variation, eyeballed speed, no leeway/current.
+  const drFactor = Math.max(0.65, Math.min(1, Number(mateBonuses?.drFactor) || 1));
   const watch = Math.floor((voyage.dateMs - voyage.startMs) / (4 * 3600000));
   if (watch !== voyage.pilot.watchIndex) {
     voyage.pilot.watchIndex = watch;
@@ -231,7 +232,9 @@ export function stepVoyage(voyage, realDt, { boat, weatherIntervalMs = 15 * 6000
   }
   const compassHeading = passageWrap360((boat.heading ?? 0) - voyage.variation);
   const drBearing = passageWrap360(compassHeading + voyage.pilot.variationEstimate);
-  const estSpeed = Math.max(0, v.surge) * voyage.pilot.logBias * voyage.pilot.watchScatter;
+  const effBias = 1 + (voyage.pilot.logBias - 1) * drFactor;
+  const effScatter = 1 + (voyage.pilot.watchScatter - 1) * drFactor;
+  const estSpeed = Math.max(0, v.surge) * effBias * effScatter;
   const drDist = estSpeed * gameDt;
   const dp = offsetLatLon(voyage.dr.lat, voyage.dr.lon, Math.sin(drBearing * PASSAGE_RAD) * drDist, Math.cos(drBearing * PASSAGE_RAD) * drDist);
   voyage.dr.lat = dp.lat;
@@ -239,10 +242,10 @@ export function stepVoyage(voyage, realDt, { boat, weatherIntervalMs = 15 * 6000
   const loggedNm = drDist / METRES_PER_NM;
   voyage.distanceLoggedNm += loggedNm;
   voyage.noonLogNm += loggedNm;
-  // Uncertainty grows with distance run and with time (unknown set & drift).
+  // Uncertainty grows with distance run and with time (unknown set & drift), tempered by a lettered First Mate.
   const hours = gameDt / 3600;
-  voyage.latUncNm += loggedNm * 0.05 + hours * 0.12;
-  voyage.lonUncNm += loggedNm * 0.07 + hours * 0.18;
+  voyage.latUncNm += (loggedNm * 0.05 + hours * 0.12) * drFactor;
+  voyage.lonUncNm += (loggedNm * 0.07 + hours * 0.18) * drFactor;
 
   // A date set backward (the sky panel can do it) leaves both sampling clocks in her future, where neither would
   // fire again until the calendar caught them up: bring them back, so the track and the weather keep running.
@@ -284,13 +287,34 @@ export function stepVoyage(voyage, realDt, { boat, weatherIntervalMs = 15 * 6000
     boat.provisionDays = Math.min(120, Math.max(0, Math.round(Math.min(voyage.provisions.food, voyage.provisions.water))));
   }
   // Scurvy comes of weeks without fresh food: it is counted from the last port that filled the stores.
+  const medFactor = Math.max(0.6, Math.min(1, Number(mateBonuses?.medicineFactor) || 1));
   const elapsedDays = (voyage.dateMs - (voyage.freshStoresMs ?? voyage.startMs)) / DAY_MS;
-  const scurvy = elapsedDays > 56 ? (elapsedDays - 56) * 0.004 : 0;
+  const scurvy = elapsedDays > 56 ? (elapsedDays - 56) * 0.004 * medFactor : 0;
   const thirst = voyage.provisions.water <= 0 ? 0.06 : 0;
   const hunger = voyage.provisions.food <= 0 ? 0.03 : 0;
   voyage.crewHealth = passageClamp(voyage.crewHealth - (scurvy + thirst + hunger) * days, 0, 1);
-  const moraleDrift = -0.004 - (voyage.provisions.water < 7 ? 0.02 : 0) - (voyage.crewHealth < 0.7 ? 0.015 : 0);
+  const wageOverdue = Math.max(0, (Number(unpaidWageDays) || 0) - 30);
+  const wageDrain = wageOverdue > 0 ? Math.min(0.024, (wageOverdue / 30) * 0.012) : 0;
+  const moraleDrift = -0.004 - (voyage.provisions.water < 7 ? 0.02 : 0) - (voyage.provisions.food < 7 ? 0.012 : 0) - (voyage.crewHealth < 0.7 ? 0.015 : 0) - wageDrain;
   voyage.morale = passageClamp(voyage.morale + moraleDrift * days, 0, 1);
+  const seamBonus = Math.max(0, Math.min(0.15, Number(mateBonuses?.seamanshipBonus) || 0));
+  voyage.crewEfficiency = +(passageClamp(0.55 + 0.30 * voyage.crewHealth + 0.15 * voyage.morale + seamBonus * 0.5, 0.5, 1.12)).toFixed(3);
+  // Real survival bite: prolonged dehydration/starvation costs hands; severe disaffection sparks a mutiny parley.
+  if (!voyage.passive && voyage.crewHealth <= 0.25 && (voyage.provisions.water <= 0 || voyage.provisions.food <= 0 || scurvy > 0.04)) {
+    voyage.sicknessLossAccum = (voyage.sicknessLossAccum ?? 0) + days;
+    if (voyage.sicknessLossAccum >= 3.5) {
+      voyage.sicknessLossAccum -= 3.5;
+      const cause = voyage.provisions.water <= 0 ? 'thirst' : voyage.provisions.food <= 0 ? 'starvation' : 'scurvy';
+      events.push({ type: 'crew-loss', cause, text: `A hand has died of ${cause} below decks. Make landfall and take on fresh stores!` });
+    }
+  } else {
+    voyage.sicknessLossAccum = Math.max(0, (voyage.sicknessLossAccum ?? 0) - days * 0.5);
+  }
+  if (!voyage.passive && voyage.distanceTrueNm > 5 && voyage.morale <= 0.22 && (voyage.dateMs - (voyage.lastMutinyMs ?? -Infinity)) >= 14 * DAY_MS) {
+    voyage.lastMutinyMs = voyage.dateMs;
+    const grievance = wageOverdue > 0 ? 'long-unpaid wages' : voyage.provisions.water < 7 ? 'the dry water casks' : 'sickness and salt-rotted stores';
+    events.push({ type: 'mutiny', grievance, text: `The hands gather abaft the mainmast, sullen over ${grievance}. They demand your answer, Captain.` });
+  }
   for (const [key, label] of [['water', 'water'], ['food', 'biscuit and salt meat']]) {
     for (const threshold of [14, 7, 3]) {
       const flag = `${key}${threshold}`;
@@ -349,6 +373,56 @@ export function takeNoonSight(voyage, boat = null) {
   return events;
 }
 
+/** Manual celestial sight using the live astrolabe / cross-staff astronomy solution (Polaris at night, Sun near meridian). */
+export function takeCelestialSight(voyage, sight, { cloudCover = 0, mateDrFactor = 1 } = {}) {
+  if (!voyage || !sight) return { ok: false, reason: 'No celestial ephemeris available.' };
+  const clouds = Number.isFinite(cloudCover) ? cloudCover : (voyage.weather?.clouds ?? 0);
+  if (clouds > 0.78) return { ok: false, reason: 'Heavy cloud cover hides both sun and Pole Star.' };
+  const drFactor = Math.max(0.65, Math.min(1, Number(mateDrFactor) || 1));
+  const polaris = sight.polaris;
+  const solar = sight.solar;
+  const nearNoon = Boolean(solar?.visible && Number.isFinite(solar.meridianLatitude) && Math.abs((solar.localSolarHours ?? 0) - 12) <= 1.5);
+  const canPolaris = Boolean(polaris?.visible && Number.isFinite(polaris.estimatedLatitude) && (!solar?.visible || (solar.altitude ?? 0) < -4));
+
+  let kind = null, measuredLat = NaN, altDeg = NaN, label = '';
+  if (canPolaris) {
+    kind = 'polaris';
+    measuredLat = polaris.estimatedLatitude;
+    altDeg = polaris.sextantAltitude ?? polaris.geometricAltitude;
+    label = 'Cross-staff on Polaris';
+  } else if (nearNoon) {
+    kind = 'noon';
+    measuredLat = solar.meridianLatitude;
+    altDeg = solar.sextantAltitude ?? solar.geometricAltitude;
+    label = 'Astrolabe meridian sight';
+  } else {
+    const solarHr = Number.isFinite(solar?.localSolarHours) ? solar.localSolarHours : localSolarHours(voyage.dateMs, voyage.true.lon);
+    return {
+      ok: false,
+      reason: solar?.visible
+        ? `Sun is off the meridian (${solarHr.toFixed(1)} h local). Shoot the sun near noon (10:30–13:30) or wait for dark to sight Polaris.`
+        : 'Polaris lies below the horizon at this latitude. Wait for local noon to shoot the sun.',
+    };
+  }
+
+  const lastKey = kind === 'polaris' ? 'lastPolarisSightMs' : 'lastSolarSightMs';
+  if (voyage.dateMs - (voyage[lastKey] ?? -Infinity) < 4 * 3600000) {
+    return { ok: false, reason: `A ${kind === 'polaris' ? 'Polaris' : 'meridian'} sight is already entered on this watch.` };
+  }
+  voyage[lastKey] = voyage.dateMs;
+
+  const r = mulberry32(hash32(voyage.pilot.sightErrorSeed, Math.floor(voyage.dateMs / 3600000), kind === 'polaris' ? 73 : 37));
+  const sigmaDeg = (kind === 'polaris' ? 0.14 : 0.12) * drFactor * ((voyage.weather?.beaufort ?? 3) >= 7 ? 1.5 : 1);
+  const gauss = Math.sqrt(-2 * Math.log(Math.max(1e-9, r()))) * Math.cos(2 * Math.PI * r());
+  const observedLat = passageClamp(measuredLat + gauss * sigmaDeg, -85, 85);
+  voyage.dr.lat = observedLat;
+  voyage.latUncNm = Math.max(3, Math.round(sigmaDeg * 60));
+  voyage.fixes.push({ kind, lat: observedLat, lon: voyage.dr.lon, dateMs: voyage.dateMs, altDeg: Number.isFinite(altDeg) ? +altDeg.toFixed(2) : undefined });
+  const summary = `${label} (${Number.isFinite(altDeg) ? `alt ${altDeg.toFixed(1)}°` : 'horizon fix'}) puts us at ${formatLatitude(observedLat)} (±${Math.max(1, Math.round(voyage.latUncNm / 3))} leagues N/S).`;
+  addLog(voyage, summary, 'sight');
+  return { ok: true, kind, lat: observedLat, altDeg, latUncNm: voyage.latUncNm, summary };
+}
+
 /** Reconcile DR with truth (landfall, recognised headland). Returns the reckoning error. */
 export function revealTruePosition(voyage, reason = 'landfall') {
   const errorKm = greatCircleKm(voyage.dr.lat, voyage.dr.lon, voyage.true.lat, voyage.true.lon);
@@ -397,6 +471,7 @@ export function voyageSnapshot(voyage) {
     provisions: { daysFood: voyage.provisions.food, daysWater: voyage.provisions.water },
     crewHealth: voyage.crewHealth,
     morale: voyage.morale,
+    crewEfficiency: voyage.crewEfficiency ?? 1,
     ship: { name: voyage.shipName, modelId: voyage.modelId },
     distanceLoggedLeagues: voyage.distanceLoggedNm / NM_PER_LEAGUE,
     weather: voyage.weather ? { windFrom: voyage.weather.windFrom, windSpeed: voyage.weather.windSpeed, description: voyage.weather.description } : null,

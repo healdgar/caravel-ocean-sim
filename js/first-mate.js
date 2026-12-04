@@ -128,3 +128,76 @@ export function stepMateFigure(mate, dt, { ashore, captain, ground, open, firstP
 
 // What the mate is at, for whoever asks after them.
 export const mateDoing = (mate) => (mate?.figure?.going ? 'following the captain' : 'with the captain, as first mate');
+
+const MATE_SKILL_LEVELS = Object.freeze({ untaught: 0, able: 1, skilled: 2, master: 3 });
+
+function mateExtractSkills(mate) {
+  const levels = Object.create(null);
+  if (!mate) return levels;
+  if (Array.isArray(mate.skills)) {
+    for (const s of mate.skills) {
+      const key = String(s?.skill ?? '').trim().toLowerCase();
+      const lvl = MATE_SKILL_LEVELS[String(s?.ability ?? '').trim().toLowerCase()] ?? 0;
+      if (key && lvl > (levels[key] ?? 0)) levels[key] = lvl;
+    }
+  }
+  const learning = String(mate.about?.learning ?? '');
+  if (learning) {
+    for (const part of learning.split(',')) {
+      const m = part.trim().match(/^(able|skilled|master)\s+([a-z]+)$/i);
+      if (!m) continue;
+      const lvl = MATE_SKILL_LEVELS[m[1].toLowerCase()] ?? 0;
+      const key = m[2].toLowerCase();
+      if (lvl > (levels[key] ?? 0)) levels[key] = lvl;
+    }
+  }
+  return levels;
+}
+
+/**
+ * Mechanical sea & port bonuses derived from the recruited First Mate's real Castle & Commons
+ * skills (`letters`, `reckoning`, `craft`, `arms`, `courtesy`, `scripture`, `husbandry`, `law`)
+ * and prior calling (`role`). Returns neutral multipliers when no mate is aboard.
+ */
+export function firstMateBonuses(mate) {
+  if (!mate || !mate.name) {
+    return {
+      active: false,
+      drFactor: 1,
+      tradeBonus: 0,
+      seamanshipBonus: 0,
+      combatBonus: 0,
+      medicineFactor: 1,
+      tags: [],
+    };
+  }
+  const sk = mateExtractSkills(mate);
+  const role = String(mate.role ?? '').trim().toLowerCase();
+
+  const navPts = (sk.letters ?? 0) + (sk.reckoning ?? 0) + (/pilot|navigator|clerk|scribe/.test(role) ? 2 : /boatman|fisher/.test(role) ? 1 : 0);
+  const tradePts = (sk.reckoning ?? 0) + (sk.courtesy ?? 0) + (sk.law ?? 0) * 0.5 + (/merchant|chandler|cooper|spicer|draper/.test(role) ? 2 : 0);
+  const seamPts = (sk.craft ?? 0) + (/boatman|fisher|roper|carpenter|sailor/.test(role) ? 2 : /carter|cooper/.test(role) ? 1 : 0);
+  const armsPts = (sk.arms ?? 0) + (sk.riding ?? 0) * 0.5 + (/soldier|watch|guard|smith|bowyer|fletcher/.test(role) ? 2 : 0);
+  const medPts = (sk.scripture ?? 0) + (sk.husbandry ?? 0) * 0.75 + (/apothecary|herbalist|physician|salter|barber|monk|priest/.test(role) ? 2 : 0);
+
+  // Even an unlettered local mate contributes a small baseline watchkeeping hand; skilled mates shine.
+  const drFactor = Math.max(0.72, +(1 - Math.min(0.28, 0.04 + navPts * 0.045)).toFixed(3));
+  const tradeBonus = +Math.min(0.06, tradePts * 0.012).toFixed(3);
+  const seamanshipBonus = +Math.min(0.15, 0.03 + seamPts * 0.028).toFixed(3);
+  const combatBonus = +Math.min(0.15, armsPts * 0.032).toFixed(3);
+  const medicineFactor = Math.max(0.68, +(1 - Math.min(0.32, medPts * 0.065)).toFixed(3));
+
+  const tags = [];
+  if (drFactor < 0.96) tags.push(`Reckoning −${Math.round((1 - drFactor) * 100)}% drift`);
+  if (tradeBonus >= 0.01) tags.push(`Trade +${Math.round(tradeBonus * 100)}%`);
+  if (seamanshipBonus >= 0.05) tags.push(`Seamanship +${Math.round(seamanshipBonus * 100)}%`);
+  if (combatBonus >= 0.03) tags.push(`Arms +${Math.round(combatBonus * 100)}%`);
+  if (medicineFactor < 0.95) tags.push(`Scurvy −${Math.round((1 - medicineFactor) * 100)}%`);
+  if (!tags.length) tags.push('Watchkeeping +3%');
+
+  return { active: true, drFactor, tradeBonus, seamanshipBonus, combatBonus, medicineFactor, tags };
+}
+
+export function formatFirstMateBonuses(mate) {
+  return firstMateBonuses(mate).tags;
+}

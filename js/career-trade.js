@@ -47,6 +47,9 @@ export function ensureCareerLedger(career, era, dateMs) {
   ledger.tonnesTraded ??= 0;
   ledger.portsVisited ??= [];
   ledger.intelLedger ??= { lastDepartedPortId: null, ports: {}, seaRumors: [] };
+  ledger.charters ??= [];
+  ledger.completedCharters ??= 0;
+  ledger.openingRead ??= false;
   return ledger;
 }
 
@@ -74,17 +77,21 @@ function marketMidPrice(era, port, good, dateMs, pressure) {
   const season = 1 + 0.1 * Math.sin(2 * Math.PI * (yearFraction + h));
   return good.price * goodRegionFactor(good, marketRegion(era, port)) * (0.92 + 0.16 * h) * season * (1 + pressure);
 }
-export function marketQuote(era, ledger, port, good, dateMs) {
+export function marketQuote(era, ledger, port, good, dateMs, { tradeBonus = 0 } = {}) {
+  const spread = Math.max(0.015, MARKET_SPREAD - Math.max(0, Math.min(0.06, Number(tradeBonus) || 0)) * 0.55);
+  const quoteBuy = (mid) => Math.max(1, tradeWhole(mid * (1 + spread)));
+  const quoteSell = (mid, buy) => Math.max(1, Math.min(buy > 1 ? buy - 1 : buy, tradeWhole(mid * (1 - spread))));
   const bm = getBoardMarket(ledger, port?.id), bEntry = good?.boardGood ? bm?.goods?.[good.boardGood] : null;
   if (bm?.closed) {
     const mid = bEntry?.price > 0
       ? bEntry.price * (good.boardPerTonne || 10)
       : marketMidPrice(era, port, good, dateMs, marketPressure(ledger, port, good.id, dateMs));
+    const buy = quoteBuy(mid);
     return {
       id: good.id,
       name: good.name,
-      buy: tradeWhole(mid * (1 + MARKET_SPREAD)),
-      sell: Math.max(1, tradeWhole(mid * (1 - MARKET_SPREAD))),
+      buy,
+      sell: quoteSell(mid, buy),
       offered: false,
       closed: true,
       held: ledger.cargo[good.id] ?? 0,
@@ -98,11 +105,12 @@ export function marketQuote(era, ledger, port, good, dateMs) {
     const units = bEntry.onMarket ?? bEntry.store ?? 0;
     const closed = Boolean(bm.closed);
     const offered = !closed && units >= perTonne * 0.95;
+    const buy = quoteBuy(mid);
     return {
       id: good.id,
       name: good.name,
-      buy: tradeWhole(mid * (1 + MARKET_SPREAD)),
-      sell: Math.max(1, tradeWhole(mid * (1 - MARKET_SPREAD))),
+      buy,
+      sell: quoteSell(mid, buy),
       offered,
       closed,
       held: ledger.cargo[good.id] ?? 0,
@@ -111,11 +119,12 @@ export function marketQuote(era, ledger, port, good, dateMs) {
     };
   }
   const mid = marketMidPrice(era, port, good, dateMs, marketPressure(ledger, port, good.id, dateMs));
+  const buy = quoteBuy(mid);
   return {
     id: good.id,
     name: good.name,
-    buy: tradeWhole(mid * (1 + MARKET_SPREAD)),
-    sell: Math.max(1, tradeWhole(mid * (1 - MARKET_SPREAD))),
+    buy,
+    sell: quoteSell(mid, buy),
     offered: goodRegionFactor(good, marketRegion(era, port)) <= MARKET_SUPPLY_LIMIT,
     held: ledger.cargo[good.id] ?? 0,
   };
@@ -156,10 +165,10 @@ export function cargoCapacityTonnes(hullMassKg) {
 }
 
 // Buying and selling a tonne at a time moves the price against the trader as it goes.
-export function buyGood(ledger, era, port, good, tonnes, { dateMs, capacity }) {
+export function buyGood(ledger, era, port, good, tonnes, { dateMs, capacity, tradeBonus = 0 }) {
   let bought = 0, cost = 0;
   while (bought < tonnes && cargoLoad(ledger) + 1 <= capacity) {
-    const quote = marketQuote(era, ledger, port, good, dateMs);
+    const quote = marketQuote(era, ledger, port, good, dateMs, { tradeBonus });
     if (!quote.offered || quote.buy > ledger.purse) break;
     ledger.purse -= quote.buy;
     ledger.cargo[good.id] = (ledger.cargo[good.id] ?? 0) + 1;
@@ -169,10 +178,10 @@ export function buyGood(ledger, era, port, good, tonnes, { dateMs, capacity }) {
   }
   return { tonnes: bought, cost };
 }
-export function sellGood(ledger, era, port, good, tonnes, { dateMs }) {
+export function sellGood(ledger, era, port, good, tonnes, { dateMs, tradeBonus = 0 }) {
   let sold = 0, income = 0;
   while (sold < tonnes && (ledger.cargo[good.id] ?? 0) >= 1) {
-    const quote = marketQuote(era, ledger, port, good, dateMs);
+    const quote = marketQuote(era, ledger, port, good, dateMs, { tradeBonus });
     if (quote.closed) break;
     ledger.purse += quote.sell;
     ledger.cargo[good.id] -= 1;
@@ -212,9 +221,30 @@ export function provisionQuote(era, provisions, hands) {
   const cost = Math.ceil(effHands * (food * era.costs.foodPerHandDay + water * era.costs.waterPerHandDay));
   return { food, water, cost };
 }
+export function partialProvisionQuote(era, provisions, hands, purse) {
+  const full = provisionQuote(era, provisions, hands);
+  const coin = Math.max(0, Math.floor(Number(purse) || 0));
+  if ((full.food <= 0 && full.water <= 0) || coin <= 0) return { ...full, affordable: false, partial: false, buyFood: 0, buyWater: 0, pay: 0 };
+  if (coin >= full.cost) return { ...full, affordable: true, partial: false, buyFood: full.food, buyWater: full.water, pay: full.cost };
+  const frac = coin / Math.max(1, full.cost);
+  const buyFood = Math.floor(full.food * frac);
+  const buyWater = Math.floor(full.water * frac);
+  if (buyFood < 1 && buyWater < 1) return { ...full, affordable: false, partial: true, buyFood: 0, buyWater: 0, pay: 0 };
+  const effHands = Math.max(1, hands || 0);
+  const pay = Math.min(coin, Math.max(1, Math.ceil(effHands * (buyFood * era.costs.foodPerHandDay + buyWater * era.costs.waterPerHandDay))));
+  return { ...full, affordable: true, partial: true, buyFood, buyWater, pay };
+}
 export function crewQuote(era, casualties) {
   const needed = (casualties?.killed ?? 0) + (casualties?.wounded ?? 0);
   return { needed, cost: needed * era.costs.handBounty };
+}
+export function partialCrewQuote(era, casualties, purse) {
+  const full = crewQuote(era, casualties);
+  const coin = Math.max(0, Math.floor(Number(purse) || 0));
+  const perHand = Math.max(1, era.costs.handBounty);
+  if (full.needed <= 0 || coin < perHand) return { ...full, affordable: false, partial: false, count: 0, pay: 0 };
+  const count = Math.min(full.needed, Math.floor(coin / perHand));
+  return { ...full, affordable: count > 0, partial: count < full.needed, count, pay: count * perHand };
 }
 
 export function hullValue(era, modelId, hullMassKg = 0) {
@@ -239,6 +269,15 @@ export function repairQuote(port, value, damage, works = null) {
     // Where the work is done, by its name, where a board stands.
     yard: works?.yard?.name ?? null,
   };
+}
+export function partialRepairQuote(port, value, damage, purse, works = null) {
+  const full = repairQuote(port, value, damage, works);
+  const coin = Math.max(0, Math.floor(Number(purse) || 0));
+  if (!full.needed || coin <= 0) return { ...full, affordable: false, partial: false, frac: 0, pay: 0, partialDays: 0 };
+  if (coin >= full.cost) return { ...full, affordable: true, partial: false, frac: 1, pay: full.cost, partialDays: full.days };
+  const frac = coin / Math.max(1, full.cost);
+  if (frac < 0.05) return { ...full, affordable: false, partial: true, frac: 0, pay: 0, partialDays: 0 };
+  return { ...full, affordable: true, partial: true, frac, pay: coin, partialDays: Math.max(1, Math.ceil(full.days * frac)) };
 }
 
 // What this yard will build for you, against your present hull in part exchange.

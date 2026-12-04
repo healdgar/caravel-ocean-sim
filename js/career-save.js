@@ -186,6 +186,9 @@ export function parseCareerSave(raw) {
     if (save?.version !== CAREER_SAVE_VERSION) return null;
     const career = { shipsLost: 0, ...save.career };
     career.intelLedger = normalizeIntelLedger(career.intelLedger);
+    career.charters = Array.isArray(career.charters) ? career.charters : [];
+    career.completedCharters = Number.isFinite(career.completedCharters) ? Math.max(0, Math.round(career.completedCharters)) : 0;
+    career.openingRead = Boolean(career.openingRead);
     return { ...createCareerSave(), ...save, career };
   } catch {
     return null;

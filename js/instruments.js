@@ -28,7 +28,7 @@ export function createSailingInstruments(boat,search,controls){
   root.innerHTML=`<div class="instrument-heading"><span class="instrument-label">HEADING</span><strong id="sailing-heading">000°</strong><span class="instrument-caption">HULL</span></div>
     <div class="instrument-speed"><span class="instrument-label">SPEED</span><div><strong id="sailing-knots">0.0</strong> <span>kn</span></div><span id="sailing-motion">AHEAD</span></div>
     <div class="instrument-wind"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27"/><path class="wind-bow" d="M29 9 L32 3 L35 9"/><text x="32" y="36">BOW</text><g id="sailing-wind-arrow"><path d="M32 10 V23 M27 18 L32 23 L37 18"/></g></svg><div><span class="instrument-label">APPARENT WIND · FROM</span><div><strong id="sailing-wind-knots">0.0</strong> kn</div><span id="sailing-wind-direction">Ahead</span></div></div>
-    <div id="sailing-cue"></div>`;
+    <div id="sailing-cue"></div><div id="sailing-sight" hidden></div>`;
   const headingCard=root.querySelector('.instrument-heading'),speedCard=root.querySelector('.instrument-speed'),windCard=root.querySelector('.instrument-wind');
   for(const [key,label,card]of [['headingHud','Show heading indicator',headingCard],['speedHud','Show speed indicator',speedCard],['windHud','Show wind indicator',windCard]]){
     boat[key]=search.has(key)?search.get(key)!=='0':saved[key]!==false;
@@ -38,12 +38,21 @@ export function createSailingInstruments(boat,search,controls){
     row.append(input);controls.append(row);
   }
   const fields=Object.fromEntries(['heading','knots','motion','wind-knots','wind-direction','cue'].map(key=>[key,root.querySelector('#sailing-'+key)]));
+  const sightEl=root.querySelector('#sailing-sight');
   const arrow=root.querySelector('#sailing-wind-arrow');let last=-Infinity;
   function update(now,force=false){
     root.hidden=search.get('ui')==='0'||(!boat.speedHud&&!boat.windHud&&!boat.headingHud);
     if(root.hidden||(!force&&now-last<100))return;last=now;
     const r=instrumentReadout(boat);
     for(const [key,value]of Object.entries({heading:r.heading,knots:r.speed,motion:r.motion,'wind-knots':r.wind,'wind-direction':r.calm?'Calm':r.direction,cue:r.cue}))if(fields[key].textContent!==value)fields[key].textContent=value;
+    if(sightEl){
+      const nav=r.navigation;
+      const polarisReady=Boolean(nav?.polaris?.visible&&(!nav?.solar?.visible||(nav.solar.altitude??0)<-4));
+      const noonReady=Boolean(nav?.solar?.visible&&Math.abs((nav.solar.localSolarHours??0)-12)<=1.5);
+      const label=polarisReady?`✶ Polaris ${nav.polaris.sextantAltitude.toFixed(1)}° · Sight ready (N)`:noonReady?`☉ Sun ${nav.solar.sextantAltitude.toFixed(1)}° · Noon sight (N)`:'';
+      sightEl.hidden=!label;
+      if(label&&sightEl.textContent!==label)sightEl.textContent=label;
+    }
     arrow.setAttribute('transform',`rotate(${r.degrees} 32 32)`);arrow.style.opacity=r.calm?'0':'1';
     speedCard.dataset.astern=String(r.motion==='ASTERN');
   }

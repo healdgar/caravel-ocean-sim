@@ -223,16 +223,21 @@ export function describeEncounterThroughSpyglass(enc, targetVessel = null) {
   const crewCount = targetVessel?.company?.members?.length ?? tb?.crewCompany?.members?.length ?? (enc.actuallyHostile ? 24 : 18);
   const hullPct = Math.round(((tb?.damage?.hullIntegrity ?? 1) || 1) * 100);
   const gunCount = tb?.gunnery?.guns?.length ?? 4;
+  const archTitle = enc.archetype?.title || 'strange vessel';
+  const archRig = enc.archetype?.rig || 'square-rigged';
+  const bearing = enc.bearingPoint || 'dead ahead';
+  const flag = enc.flag || 'unknown colours';
+  const speedKts = enc.speedKts ?? 5;
   if (enc.disguised) {
-    return `Through the brass spyglass from the crow's nest: "${enc.shipName}" (${enc.archetype.rig}, bearing ${enc.bearingPoint}) is a disguised ${enc.archetype.title}! Beneath her worn merchant canvas you spot ${gunCount} run-out cannon and ~${crewCount} corsairs in brown & black jerkins crouched along the bulwarks (${hullPct}% hull, making ~${enc.speedKts} kts).`;
+    return `Through the brass spyglass from the crow's nest: "${enc.shipName}" (${archRig}, bearing ${bearing}) is a disguised ${archTitle}! Beneath her worn merchant canvas you spot ${gunCount} run-out cannon and ~${crewCount} corsairs in brown & black jerkins crouched along the bulwarks (${hullPct}% hull, making ~${speedKts} kts).`;
   }
   if (enc.actuallyHostile) {
-    return `Through the spyglass from the crow's nest: "${enc.shipName}" — ${enc.archetype.title} (${enc.archetype.rig}, bearing ${enc.bearingPoint}). Flying ${enc.flag}, ${gunCount} guns run out, ~${crewCount} hands in brown & black fighting gear on deck (${hullPct}% hull, ~${enc.speedKts} kts).`;
+    return `Through the spyglass from the crow's nest: "${enc.shipName}" — ${archTitle} (${archRig}, bearing ${bearing}). Flying ${flag}, ${gunCount} guns run out, ~${crewCount} hands in brown & black fighting gear on deck (${hullPct}% hull, ~${speedKts} kts).`;
   }
   if (enc.distressed) {
-    return `Through the spyglass from the crow's nest: "${enc.shipName}" — ${enc.archetype.title} (${enc.archetype.rig}, bearing ${enc.bearingPoint}). Sprung fore-topmast, ~${crewCount} weary hands signalling from the quarterdeck (${hullPct}% hull, ~${enc.speedKts} kts).`;
+    return `Through the spyglass from the crow's nest: "${enc.shipName}" — ${archTitle} (${archRig}, bearing ${bearing}). Sprung fore-topmast, ~${crewCount} weary hands signalling from the quarterdeck (${hullPct}% hull, ~${speedKts} kts).`;
   }
-  return `Through the spyglass from the crow's nest: "${enc.shipName}" — ${enc.archetype.title} (${enc.archetype.rig}, bearing ${enc.bearingPoint}). Flying ${enc.flag}, ~${crewCount} hands at stations, ${gunCount} broadside pieces (${hullPct}% hull, ~${enc.speedKts} kts).`;
+  return `Through the spyglass from the crow's nest: "${enc.shipName}" — ${archTitle} (${archRig}, bearing ${bearing}). Flying ${flag}, ~${crewCount} hands at stations, ${gunCount} broadside pieces (${hullPct}% hull, ~${speedKts} kts).`;
 }
 
 const ENCOUNTER_DAY_MS = 86_400_000;

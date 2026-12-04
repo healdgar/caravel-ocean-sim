@@ -9,7 +9,7 @@ import {createGPUProgramCache} from './gpu-program-cache.js';
 import {HULL_CONTACT_QUERY} from './wgsl/hull-contact.js';
 import {PART_ASSEMBLY_POSE_UPDATE} from './wgsl/part-assembly.js';
 import {SHIP_FRACTURE_POSE_UPDATE} from './wgsl/ship-fracture.js';
-import {createAstronomyClock,writeAstronomyFrame} from './astronomy.js';
+import {createAstronomyClock,writeAstronomyFrame,celestialNavigationSight} from './astronomy.js';
 import {createCelestialRenderer} from './celestial.js';
 import {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_FRAME_FLOATS,FRAME_WEATHER,FRAME_SNOW} from './wgsl/celestial.js';
 import { createSailingInstruments } from './instruments.js';
@@ -35,10 +35,10 @@ import {lookoutEyeHeight} from './voyage/landfall-approach.js';
 import { DEFAULT_DEPARTURE, serializeVoyage, normaliseVoyageEra, easeSky, weatherEaseSeconds } from './voyage/passage.js';
 import { resetActiveIndigenousSovereigntyState } from './indigenous-sovereignty.js';
 import { coastalRegionStageURL } from './landfall.js';
-import { showCareerPrompt, showSceneNotice, showPortPanel, showCareerEnding, careerMoney } from './career-ui.js';
+import { showCareerPrompt, showSceneNotice, showPortPanel, showOpeningLogCard, showCareerEnding, careerMoney } from './career-ui.js';
 import { NEW_WORLD_ERA } from './career-era.js';
 import { createCareerPort } from './career-port.js';
-import { cargoCapacityTonnes, careerTitle, careerWorth, goodsInSeason, marketQuote } from './career-trade.js';
+import { cargoCapacityTonnes, careerTitle, careerWorth, goodsInSeason, marketQuote, wagesQuote } from './career-trade.js';
 import { formatJulianDate, compassFromRendererDir, initialBearing, windDescription } from './voyage/ocean-climate.js';
 import { createGunneryControls } from './gunnery-ui.js';
 import { createGunneryEffects } from './gunnery-effects.js';
@@ -121,7 +121,7 @@ import { boardFolkStreets, boardFolkStreetsAsync, folkDoing, watchDoing } from '
 import { createFolkCard, folkCardFacts, folkSoulOfTitle } from './folk-card.js';
 import { createBuildingCard } from './building-card.js';
 import { createStoryteller, mateShortlist, storytellerScene } from './storyteller.js';
-import { createMateFigure, mateDoing, stepMateFigure } from './first-mate.js';
+import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
 import { WALKER_WORDS, bridgeSurfaceAt, townSolids } from './town-streets.js';
@@ -1569,7 +1569,7 @@ async function main() {
   const LOOP = SIM_CLOCK_LOOP_S;  // s, spectrum time loop (frequencies quantised to it)
   let needSpectrum = true, envFull = true;
   // Chart Course voyage (covert time warp); created once the dock/UI exists.
-  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
+  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
   let sessionIntelLedger = normalizeIntelLedger(continuedCareer?.career?.intelLedger);
   const boardHistoricalLog = [];
   let skySun = NaN, skyHaze = NaN, skyHeight = NaN;
@@ -1640,11 +1640,14 @@ async function main() {
     qs.delete('boatEye');
   }
   const pilotArrivedOnLoad = qs.get('pilotArrived') === '1';
+  const openedBareInitial = window.oceanOpenedBare ?? ![...qs.keys()].length;
+  const freshBareCareerMoor = Boolean(openedBareInitial && DEFAULT_LISBON_DOCK && !qs.has('sailFore') && !qs.has('sailMain') && !qs.has('sailMizzen') && !qs.has('canvas') && !qs.has('boatSpeed') && qs.get('voyage') !== '1');
+  const moorFastOnLoad = pilotArrivedOnLoad || freshBareCareerMoor;
   const boat = {
     modelId:SHIP_ID,effects: qs.get('effects') !== '0', enabled: cameraMode === 'boat', showProw: qs.get('prow') !== '0', length: param('boatLength', scalePresetParam?+(baseBoatLength*scalePresetParam.lengthFactor).toFixed(2):baseBoatLength, 3, 100),
     beam: param('boatBeam', scalePresetParam?+(baseBoatBeam*scalePresetParam.beamFactor).toFixed(2):baseBoatBeam, 1, 24), heading: param('boatHeading', LAND_STAGE?((activeLandViews[LAND_STAGE]??LANDFALL_VIEWS[LAND_STAGE]).heading??0):BROADSIDE_SCENARIO?0:propulsion === 'sail' ? param('windDir',P.windDir,0,360) : 0, 0, 360),
-    propulsion, sailFore:pilotArrivedOnLoad?0:param('sailFore',defaultCanvas,0,1), sailMain:pilotArrivedOnLoad?0:param('sailMain',defaultCanvas,0,1), sailMizzen:pilotArrivedOnLoad?0:param('sailMizzen',defaultCanvas,0,1),
-    speed: pilotArrivedOnLoad ? 0 : param('boatSpeed', LAND_STAGE === 'dock' ? 1.5 : BROADSIDE_SCENARIO ? 4.2 : 6, 0, 40), eye: param('boatEye',SHIP_ID!=='nina'?shipAsset.model.nodes['helm.camera'].position[1]*shipAsset.model.designFrame.verticalScale:HELM_EYE_HEIGHT,1,25),
+    propulsion, sailFore:moorFastOnLoad?0:param('sailFore',defaultCanvas,0,1), sailMain:moorFastOnLoad?0:param('sailMain',defaultCanvas,0,1), sailMizzen:moorFastOnLoad?0:param('sailMizzen',defaultCanvas,0,1),
+    speed: moorFastOnLoad ? 0 : param('boatSpeed', LAND_STAGE === 'dock' ? 1.5 : BROADSIDE_SCENARIO ? 4.2 : 6, 0, 40), eye: param('boatEye',SHIP_ID!=='nina'?shipAsset.model.nodes['helm.camera'].position[1]*shipAsset.model.designFrame.verticalScale:HELM_EYE_HEIGHT,1,25),
     provisionDays:param('provisionDays',getShipParts(SHIP_ID).loading.provisionDays,0,120),cargoTonnes:param('cargoTonnes',0,0,100),
     rowingEffort:param('rowingEffort',0,0,1),rowingTurn:param('rowingTurn',0,-1,1),rowingCadence:param('rowingCadence',ROWING_DESIGNS[SHIP_ID]?.propulsion.cadence??.45,.12,.70),
     x:param('boatX',cam.x,-1e7,1e7),z:param('boatZ',cam.z,-1e7,1e7),rudderTarget: param('boatRudder', 0, -35, 35), rudder: param('boatRudder', 0, -35, 35), yawRate: 0,
@@ -1664,6 +1667,7 @@ async function main() {
       try{astronomy.set({latitude:terrain.region.latitude,longitude:terrain.region.longitude},boat);}catch{/* ignore */}
     }
   }
+  boat.astronomy=astronomy.state;
   const placeCompanionVesselInWater=(esc,idx)=>{
     if(!terrain||!LAND_STAGE||esc.dormantEncounter)return;
     const L=Math.max(boat.length,esc.asset.model.runtime.length),formation=esc.formation;
@@ -2265,6 +2269,7 @@ async function main() {
     if (e.key === '?' && !e.repeat) { keyList.hidden = !keyList.hidden; e.preventDefault(); return; }
     if (voyageCtl?.onKey(e)) { e.preventDefault(); return; }
     if (e.code === 'KeyM' && !e.repeat && chartDrawer) { chartDrawer.toggle(); e.preventDefault(); return; }
+    if (e.code === 'KeyY' && !e.repeat && typeof triggerHailNearby === 'function') { triggerHailNearby(); e.preventDefault(); return; }
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code) || (boat.enabled && ['KeyA','KeyD','KeyW','KeyS','KeyQ','KeyE','KeyX'].includes(e.code))) e.preventDefault();
     keys[e.code] = true;
     if (e.code === 'KeyH' && !e.repeat) togglePanel();
@@ -3400,7 +3405,7 @@ async function main() {
         needSpectrum=true;
       }
       voyageCtl?.syncToTerrainBoat?.();
-      if(pilotArrivedOnLoad){
+      if(moorFastOnLoad){
         boat.sailFore=0;boat.sailMain=0;boat.sailMizzen=0;
         boat.surgeVelocity=0;boat.leewayVelocity=0;boat.speed=0;
         if(dockingBoarding.state.mooringPhase==='clear'){
@@ -3710,6 +3715,18 @@ async function main() {
         location.href=url.href;
       },
       purseLabel:()=>careerStore.owned()&&careerPort?careerMoney(NEW_WORLD_ERA.currency,careerPort.purse):'',
+      getMateBonuses:()=>firstMateBonuses(firstMate),
+      getUnpaidWageDays:()=>careerPort&&voyageCtl?.voyage?wagesQuote(NEW_WORLD_ERA,careerPort.ledger,boat.damage?.crewCasualties?.able??0,voyageCtl.voyage.dateMs).days:0,
+      getAstronomySight:()=>astronomy?.state?.date?celestialNavigationSight(astronomy.state,{eyeHeight:boat.eye??1.7}):null,
+      onMutinyPay:amount=>{
+        if(!careerPort)return 0;
+        const pay=Math.min(amount,Math.max(0,Math.floor(careerPort.purse)));
+        if(pay>0){
+          careerPort.ledger.purse-=pay;
+          careerStore.write({career:careerPort.ledger});
+        }
+        return pay;
+      },
       onPrizeDisposition:(disposition,targetVessel,plunder)=>{
         const res=dockingBoarding.resolvePrizeDisposition(targetVessel||vessels[1],disposition,{
           voyage:voyageCtl?.voyage,
@@ -3717,6 +3734,7 @@ async function main() {
         });
         if(res?.ok){
           if(disposition!=='gift-indigenous'&&plunder?.coin)careerPort?.earn(plunder.coin,{prize:true});
+          careerPort?.recordCombatVictory?.({shipName:targetVessel?.boat?.shipName||targetVessel?.name||'Hostile sail'});
           voyageCtl?.showToast?.(res.summary,8);
           dockingBoarding.castOff();
           refreshCrewRosterDOM();
@@ -3778,8 +3796,21 @@ async function main() {
         if(setDestination&&voyageCtl.active){voyageCtl.setDestination({lat:target.lat,lon:target.lon,name:target.name??'Destination'});return;}
         voyageCtl.layCourse(courseTrue,setDestination?target:null);
       },
+      onSetDestination:target=>{
+        if(voyageCtl.active)voyageCtl.setDestination(target);
+      },
+      onTakeSight:()=>voyageCtl?.takeSight?.(),
       onWarp:id=>{if(!voyageCtl.active)voyageCtl.start();voyageCtl.setWarp(id);},
-      getSnapshot:()=>voyageCtl.snapshot()??idleSnapshot(),
+      getSnapshot:()=>{
+        const baseSnap=voyageCtl.snapshot()??idleSnapshot();
+        return {
+          ...baseSnap,
+          ports:HISTORICAL_COLONIAL_PORTS,
+          portsVisited:careerPort?.ledger?.portsVisited??[],
+          intelLedger:sessionIntelLedger,
+          charters:careerPort?.ledger?.charters??[],
+        };
+      },
     });
     careerStore.setSnapshotProvider(careerSnapshot);
     const savedCareer=careerStore.read();
@@ -3815,6 +3846,15 @@ async function main() {
           }
         }else if(qs.has('landfall')&&terrain?.region&&Number.isFinite(terrain.region.latitude)&&Number.isFinite(terrain.region.longitude)){
           voyageCtl.syncToTerrainBoat();
+        }
+        if(freshBareCareerMoor&&!continuing&&!savedCareer?.voyage&&v.log?.length){
+          v.log[0].text=`${formatJulianDate(v.dateMs)}. Made fast alongside ${v.departureName||'Lisboa · Ribeira das Naus'}. Stores stowed; awaiting orders.`;
+        }
+        if(!qs.has('astroDate')&&Number.isFinite(v.dateMs)&&v.true){
+          try{
+            astronomy.set({date:new Date(v.dateMs).toISOString(),latitude:v.true.lat,longitude:v.true.lon},boat);
+            boat.astronomy=astronomy.state;
+          }catch{/* ignore */}
         }
         if(urlGameState?.voyage){
           const uv=urlGameState.voyage;
@@ -3875,7 +3915,7 @@ async function main() {
       console.warn('URL state restore warning:',restoreErr);
     }
     if(continuing)restoreCareerVessel(savedCareer.vessel);
-    if(pilotArrivedOnLoad){
+    if(moorFastOnLoad){
       boat.sailFore=0;boat.sailMain=0;boat.sailMizzen=0;
       boat.rowingEffort=0;boat.rowingTurn=0;
       boat.surgeVelocity=0;boat.leewayVelocity=0;boat.speed=0;
@@ -3937,6 +3977,28 @@ async function main() {
       },
       // The works the town in view stands, where its board is laid: its yard, taverns, stores and shops.
       getWorks:()=>terrain?.portWorks?.()??null,
+      getMate:()=>firstMate,
+      getPorts:()=>HISTORICAL_COLONIAL_PORTS,
+      onCharterEvent:({kind,charter,payout})=>{
+        if(!charter)return;
+        if(kind==='accepted'){
+          const msg=`Charter signed: ${charter.title}.`;
+          voyageCtl?.logExternal?.(msg,'order');
+          voyageCtl?.showToast?.(msg,7);
+        }else if(kind==='completed'){
+          const msg=`Charter fulfilled: ${charter.title} — received ${careerMoney(NEW_WORLD_ERA.currency,payout??charter.reward)}.`;
+          voyageCtl?.logExternal?.(msg,'order');
+          voyageCtl?.showToast?.(msg,8);
+        }else if(kind==='bounty-ready'){
+          const msg=`Warrant satisfied (${charter.title}) — report to the Harbour Master to claim ${careerMoney(NEW_WORLD_ERA.currency,charter.reward)}.`;
+          voyageCtl?.logExternal?.(msg,'order');
+          voyageCtl?.showToast?.(msg,8);
+        }else if(kind==='expired'){
+          const msg=`Charter lapsed: ${charter.title}.`;
+          voyageCtl?.logExternal?.(msg,'order');
+          voyageCtl?.showToast?.(msg,6);
+        }
+      },
       capacityOf:id=>cargoCapacityTonnes(hullMassKg(id)),
       hullMassOf:hullMassKg,
       saveVoyage:()=>voyageCtl?.saveNow?.(),
@@ -4039,6 +4101,37 @@ async function main() {
     const shoreWalkButton=document.createElement('button');
     shoreWalkButton.id='shore-walk';shoreWalkButton.type='button';shoreWalkButton.hidden=true;
     document.body.append(shoreWalkButton);
+    const hailSailButton=document.createElement('button');
+    hailSailButton.id='hail-sail';hailSailButton.type='button';hailSailButton.hidden=true;
+    document.body.append(hailSailButton);
+    const findHailableShip=(maxRangeM=280)=>{
+      const tvList=terrain?.tradeVessels?.locate?.()??[];
+      const off=terrain?.getWorldOffset?.()??{x:0,z:0};
+      let best=null,bestD=maxRangeM;
+      for(const tv of tvList){
+        if(!tv)continue;
+        const d=Math.hypot((tv.x??0)+off.x-boat.x,(tv.z??0)+off.z-boat.z);
+        if(d<=bestD){bestD=d;best={kind:'trade',tv,name:tv.shipName||'Passing Barque',distanceM:d};}
+      }
+      const encV=vessels[1];
+      if(encV?.boat&&!encV.dormantEncounter&&encV.boat.showProw&&encV.faction!=='enemy'&&!encV.boat.damage?.sunk){
+        const d=Math.hypot((encV.boat.x??0)-boat.x,(encV.boat.z??0)-boat.z);
+        if(d<=bestD){bestD=d;best={kind:'encounter',vessel:encV,name:encV.boat.shipName||encV.name||'Passing Sail',distanceM:d};}
+      }
+      return best;
+    };
+    triggerHailNearby=()=>{
+      const res=hailNearbyShip(280);
+      if(res?.ok){
+        const newsLine=res.intelPacket?.newsItems?.[0]?.text||res.intelPacket?.rumor||`Spoke ${res.intelPacket?.shipName||'passing sail'} (${res.distanceM} m off).`;
+        voyageCtl?.logExternal?.(newsLine,'encounter');
+        voyageCtl?.showToast?.(`🎺 ${res.intelPacket?.shipName||'Passing sail'}: ${newsLine}`,8);
+      }else{
+        voyageCtl?.showToast?.(res?.reason||'No friendly vessel within speaking-trumpet hail.',5);
+      }
+      return res;
+    };
+    hailSailButton.onclick=()=>triggerHailNearby();
     const shoreLanding=()=>{
       const port=terrain?.port,doors=(port?.streetsOwn??port?.streets)?.doors;
       if(!doors?.length)return null;
@@ -4103,9 +4196,30 @@ async function main() {
       const port=careerPort.view()?.port;
       if(!port)return;
       careerPort.recordVisit(port);
+      if(boardLife?.state==='alive'&&typeof boardLife.panel==='function'){
+        Promise.all([
+          boardLife.panel('advisor-state',{path:'petitions'}).catch(()=>null),
+          boardLife.panel('advisor-state',{path:'camps'}).catch(()=>null),
+          boardLife.panel('advisor-state',{path:'envoys'}).catch(()=>null),
+        ]).then(([petitions,camps,envoys])=>{
+          careerPort.setBoardState({
+            petitions:Array.isArray(petitions)?petitions:(petitions?.petitions??[]),
+            camps:Array.isArray(camps)?camps:(camps?.camps??[]),
+            envoys:Array.isArray(envoys)?envoys:(envoys?.envoys??[]),
+          });
+          portPanel?.refresh?.();
+        }).catch(()=>{});
+      }
       portPanel=showPortPanel(document.body,careerPort,{
         getDateLabel:()=>formatJulianDate(voyageCtl.voyage.dateMs),
         onClose:()=>{portPanel=null;updatePortCall();},
+        onWalkTown:()=>shoreWalkButton.onclick(),
+        onPlotCharter:c=>{
+          if(voyageCtl?.active&&Number.isFinite(c?.destinationLat)&&Number.isFinite(c?.destinationLon)){
+            voyageCtl.setDestination({name:c.destinationPortName||'Charter',lat:c.destinationLat,lon:c.destinationLon});
+          }
+          chartDrawer?.open?.();
+        },
       });
       updatePortCall();
     };
@@ -4151,6 +4265,12 @@ async function main() {
         shoreWalkButton.hidden=!(atQuay&&(label==='Go ashore'||label==='Row ashore'));
         if(shoreWalkButton.textContent!=='Walk the town')shoreWalkButton.textContent='Walk the town';
       }
+      const hailable=free&&!ashore.on?findHailableShip(280):null;
+      hailSailButton.hidden=!hailable;
+      if(hailable){
+        const hailLabel=`🎺 Hail ${hailable.name} (${Math.round(hailable.distanceM)} m · Y)`;
+        if(hailSailButton.textContent!==hailLabel)hailSailButton.textContent=hailLabel;
+      }
     };
     portCallButton.onclick=()=>{
       if(portCallButton.textContent==='Take a pilot in'){
@@ -4179,6 +4299,24 @@ async function main() {
     };
     setInterval(updatePortCall,500);
     updatePortCall();
+    if(freshBareCareerMoor&&!continuing&&!savedCareer?.voyage&&qs.get('ui')!=='0'&&!careerPort.ledger.openingRead){
+      showOpeningLogCard(document.body,{
+        portName:terrain?.region?.name?.split(' · ')?.[0]||'Lisbon',
+        purse:careerPort.purse,
+        currency:NEW_WORLD_ERA.currency,
+        onWalkTown:()=>shoreWalkButton.onclick(),
+        onPortBusiness:()=>openPortCallPanel(),
+        onCastOff:()=>{
+          dockingBoarding.castOff();
+          voyageCtl?.orderCanvas?.('full');
+          updatePortCall();updateCrewUI();
+        },
+        onDismiss:()=>{
+          careerPort.ledger.openingRead=true;
+          if(careerStore.owned())careerStore.write({career:careerPort.ledger});
+        },
+      });
+    }
   }
   performanceButton=document.createElement('button');performanceButton.id='performance-toggle';performanceButton.type='button';performanceButton.className='icon-button';
   performanceButton.title='Performance stats';performanceButton.setAttribute('aria-label','Performance stats');performanceButton.setAttribute('aria-controls','performance-panel');
@@ -4236,7 +4374,7 @@ async function main() {
     ship:[['Drag  ↑ ↓ ← →','Orbit the ship'],['Shift-drag','Pan'],['Wheel','Zoom'],['B','Go aboard']],
     free:[['Drag  ↑ ↓ ← →','Look about'],['W A S D','Fly'],['Space  E','Up'],['Q  C','Down'],['Wheel','Flying speed'],['Hold F','Fire the cannon'],['B','Go aboard']],
   };
-  const SHIP_KEYS=[['[  ]','Alter course a point (with Shift, a degree)'],['K','Keep her so: the helmsman holds this heading'],['T','Tack'],[',  .','Slower, faster time'],['P','Pause'],['M','Chart'],['H','Sea settings'],['Enter','Answer a hail with its first choice'],['Esc','Close a panel'],['?','This list']];
+  const SHIP_KEYS=[['[  ]','Alter course a point (with Shift, a degree)'],['K','Keep her so: the helmsman holds this heading'],['T','Tack'],['N','Take celestial sight (Polaris / noon Sun)'],['Y','Hail nearby passing ship'],[',  .','Slower, faster time'],['P','Pause'],['M','Chart'],['H','Sea settings'],['Enter','Answer a hail with its first choice'],['Esc','Close a panel'],['?','This list']];
   const GUN_KEYS=[['F','Ready the battery, then fire it']];
   const REHEARSAL_KEYS=[['Shift+F','Fire at once, skipping the drill'],['G','The other ship fires back']];
   const updateHelp = (flashHint=false) => {
@@ -5894,16 +6032,21 @@ async function main() {
     if(careerPort?.ledger)careerPort.ledger.intelLedger=sessionIntelLedger;
     return rec;
   }
-  function hailNearbyShip(maxRangeM=220){
+  function hailNearbyShip(maxRangeM=280){
     const tvList=terrain?.tradeVessels?.locate?.()??[];
     const off=terrain?.getWorldOffset?.()??{x:0,z:0};
-    let best=null,bestD=maxRangeM;
+    let best=null,bestD=maxRangeM,bestSource='trade';
     for(const tv of tvList){
       if(!tv)continue;
       const d=Math.hypot((tv.x??0)+off.x-boat.x,(tv.z??0)+off.z-boat.z);
-      if(d<=bestD){bestD=d;best=tv;}
+      if(d<=bestD){bestD=d;best=tv;bestSource='trade';}
     }
-    if(!best)return {ok:false,reason:'No passing vessel within speaking-trumpet hail (<= 220 m).'};
+    const encV=vessels[1];
+    if(encV?.boat&&!encV.dormantEncounter&&encV.boat.showProw&&encV.faction!=='enemy'&&!encV.boat.damage?.sunk){
+      const d=Math.hypot((encV.boat.x??0)-boat.x,(encV.boat.z??0)-boat.z);
+      if(d<=bestD){bestD=d;best=encV.boat;bestSource='encounter';}
+    }
+    if(!best)return {ok:false,reason:`No passing vessel within speaking-trumpet hail (<= ${maxRangeM} m).`};
     const nowMs=gameDateMs();
     const transitDays=Math.max(0.25,Number(best.progress??0.25)*3);
     const departedDateMs=Math.round(nowMs-transitDays*86400000);
@@ -5919,8 +6062,8 @@ async function main() {
       destPort:{id:best.homePort?.toLowerCase?.()||'seville',name:best.homePort||'afar'},
       departedDateMs,
       transitDays,
-      shipName:best.shipName||'Passing Barque',
-      shipKind:best.mode==='river'?'river barque':'caravel',
+      shipName:best.shipName||(bestSource==='encounter'?'Passing Sail':'Passing Barque'),
+      shipKind:bestSource==='encounter'?'sailing vessel':(best.mode==='river'?'river barque':'caravel'),
       masterName:best.captain?.name||best.pilot?.name||'her master',
       marketSnapshot:hist?.market??null,
       realmSnapshot:hist?.realm??null,
@@ -6027,8 +6170,10 @@ async function main() {
       if(was?.board===board)await life.disembark(was.id).catch(error=>console.warn('The old mate and the model:',error));
     }
     const scene=await storyPerson(id);
-    firstMate={id,name:scene.person.name,sex:scene.person.sex,age:Math.floor(scene.person.age),role:same?was.role:scene.person.role,port:storyPort(),board,people:portFolkCulture(terrain?.port),since:same?was.since:life.status?.date??'',about:mateAbout(scene.card)};
+    firstMate={id,name:scene.person.name,sex:scene.person.sex,age:Math.floor(scene.person.age),role:same?was.role:scene.person.role,port:storyPort(),board,people:portFolkCulture(terrain?.port),since:same?was.since:life.status?.date??'',skills:Array.isArray(scene.card?.skills)?scene.card.skills:[],about:mateAbout(scene.card)};
     if(!careerStore.write({mate:firstMate}))try{sessionStorage.setItem(MATE_KEPT,JSON.stringify(firstMate));}catch{/* a private window: the mate is kept while the page is */}
+    const bonusTags=formatFirstMateBonuses(firstMate);
+    if(bonusTags.length)voyageCtl?.showToast?.(`${firstMate.name} signed on as First Mate (${bonusTags.join(' · ')}).`,8);
     // Their figure is made afresh, and the streets are laid again without them.
     mateAshore=null;folkPlan.at=-Infinity;folkPlan.day=-1;
     return {person:{...scene.person,role:firstMate.role},card:scene.card,place:scene.place,date:scene.date};
@@ -6511,6 +6656,13 @@ async function main() {
     frameIndex++;
 
     astronomy.update(simPaused||castleDuel.active ? 0 : elapsed,boat);
+    if(astronomy.mode==='manual'&&voyageCtl?.voyage&&Number.isFinite(voyageCtl.voyage.dateMs)&&(frameIndex&31)===0){
+      const astroMs=astronomy.state?.date?Date.parse(astronomy.state.date):NaN;
+      if(!Number.isFinite(astroMs)||Math.abs(astroMs-voyageCtl.voyage.dateMs)>60000){
+        try{astronomy.set({date:new Date(voyageCtl.voyage.dateMs).toISOString(),latitude:voyageCtl.voyage.true?.lat,longitude:voyageCtl.voyage.true?.lon},boat);}catch{/* ignore */}
+      }
+    }
+    boat.astronomy=astronomy.state;
     if(voyageCtl?.active&&!voyageCtl.voyage?.passive&&(frameIndex&7)===0)syncAstronomySliders(true);
     followSnow();
     followWorldSky(dt,now/1000);
