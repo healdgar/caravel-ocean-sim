@@ -8,7 +8,7 @@ export function shadowMeshData(mesh,meshIndices=null) {
   }
   for(let i=0;i<(meshIndices?meshIndices.length:mesh.length/9);i+=3){
     const a=meshIndices?meshIndices[i]:i,b=meshIndices?meshIndices[i+1]:i+1,c=meshIndices?meshIndices[i+2]:i+2;
-    const material=Math.floor(mesh[a*9+6]);(material===9 || material===13 ? canvas:solid).push(a,b,c);
+    const material=Math.floor(mesh[a*9+6]);(material===9 || material===13 || material===29 || material===30 ? canvas:solid).push(a,b,c);
     if((material===9 || material===13) && mesh[a*9+6]!==material)sailingRig=true;
   }
   // Rotating yards and the lateen stay inside this conservative swept envelope.

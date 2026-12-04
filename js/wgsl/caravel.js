@@ -582,7 +582,7 @@ fn vesselSurvives(in:BoatVertex)->bool {
   if(in.material >= ${VESSEL_COLOURS_MATERIAL}u) {
     let flagWeave=1.0-smoothstep(0.35,1.2,max(uvFw.x*140.0,uvFw.y*95.0));
     let colours = in.material - ${VESSEL_COLOURS_MATERIAL}u;
-    albedo = vesselColoursPattern(clamp(in.uv.x,0.0,1.0), clamp(in.uv.y,0.0,1.0), i32(colours % 16u), colours >= 16u, flagWeave);
+    albedo = vesselColoursPattern(clamp(in.uv.x,0.0,1.0), clamp(in.uv.y,0.0,1.0), i32(colours % 16u), colours >= 16u, flagWeave, uvFw);
     n = normalize(in.normal)*select(-1.0,1.0,front);
     rough = 0.86; metal = 0.0;
   }
@@ -890,7 +890,14 @@ fn vesselSurvives(in:BoatVertex)->bool {
     // and underwater multiple scattering are not provided by this material.
     if(vesselWaterCapture){f0=mix(vec3f(vesselWoodDielectricF0()),vec3f(0.55,0.57,0.57),iron.bare);}
   }
-  let shadowSample=vesselShadow(in.world,shadowNormal);
+  let isBuntingMat = in.material >= ${VESSEL_COLOURS_MATERIAL}u;
+  let isCanvasMat = in.material == 9u || in.material == 13u;
+  var shadowSample:vec3f;
+  if(isCanvasMat || isBuntingMat){
+    shadowSample=vesselClothShadow(in.world,shadowNormal,select(0.45,0.65,isBuntingMat));
+  }else{
+    shadowSample=vesselShadow(in.world,shadowNormal);
+  }
   let direct=sunIlluminance()*sunVis[0]*step(0.0,l.y)*solarShadowVisibility(shadowSample);
   // The last cube mip is a face average, not diffuse irradiance. Sampling it
   // along a vertical timber normal mixes in the sea, then counts that green
@@ -975,6 +982,16 @@ fn vesselSurvives(in:BoatVertex)->bool {
     let behind=sky*(1.0-skyVisibility)+bounce*0.22*skyVisibility;
     col+=behind*exp(-opticalDepth)*0.7;
   }
+  if(isBuntingMat) {
+    // Wool bunting transmits warm coloured light when backlit by sun, matching trade vessels.
+    let backSun=max(dot(-n,l),0.0);
+    let buntAlignment=max(dot(-v,l),0.0);
+    let buntScatter=0.72/PI+0.28*(24.0/(2.0*PI))*pow(buntAlignment,22.0);
+    let buntTrans=exp(-vec3f(0.42,0.48,0.56)*(0.95/max(backSun,0.22)));
+    col+=albedo*direct*buntTrans*backSun*buntScatter*0.95;
+    let behind=sky*(1.0-skyVisibility)+bounce*0.22*skyVisibility;
+    col+=albedo*behind*0.18;
+  }
   if (sunVis[1] > 0.001) {
     let moonVisibility=sunVis[1]*lunarShadowVisibility(shadowSample);
     col+=lunarSurface(n,v,diffuse,rough,f0,moonVisibility);
@@ -982,10 +999,13 @@ fn vesselSurvives(in:BoatVertex)->bool {
       let ml=lunarDirection();let throughMoon=max(dot(-n,ml),0.0);
       let moonScatter=.70/PI+.30*(34.0/(2.0*PI))*pow(max(dot(-v,ml),0.0),32.0);
       col+=lunarIlluminance()*moonVisibility*canvasTransmission(canvasDepth,throughMoon)*throughMoon*moonScatter;
+    } else if(isBuntingMat) {
+      let ml=lunarDirection();
+      col+=albedo*lunarIlluminance()*moonVisibility*max(dot(-n,ml),0.0)*0.28;
     }
   }
   col+=lightningSurface(n,v,albedo,rough)+gunFlashSurface(in.world,n,v,albedo,rough)+worldFireSurface(in.world,n,v,albedo,rough);
-  if(in.material==9u || in.material==13u){col+=lightningLight()*albedo*max(dot(-n,lightningDirection()),0.0)*.12;}
+  if(in.material==9u || in.material==13u || isBuntingMat){col+=lightningLight()*albedo*max(dot(-n,lightningDirection()),0.0)*.12;}
   // Captain's & Admiral's cabin candle lanterns glowing through stern and quarter-gallery windows
   // in the evening, night, and early morning (compensated for night exposure so they never cause bloom glare).
   if(!vesselWaterCapture){

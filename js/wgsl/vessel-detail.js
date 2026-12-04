@@ -88,12 +88,14 @@ export const VESSEL_DETAIL_STATIONS = VESSEL_DETAIL_COMMON + /* wgsl */ `
   let stream=normalize(select(aft*max(0.42,windAft)+hull.right.xyz*ensignRight-hull.up.xyz*0.06,vec3f(wind2.x,-0.06,wind2.y),pennant));
   let side=normalize(vec3f(-stream.z,0.0,stream.x));
   let phase=time*(3.2+0.38*windSpeed)-u*6.8+w*0.9;
-  let flutter=(sin(phase)+0.38*sin(phase*2.3+1.1))*(0.06+0.16*u*u);
+  // Pin the hoist (u = 0) cleanly to the wooden staff so the flag never detaches at the lashing.
+  let flutter=(sin(phase)+0.38*sin(phase*2.3+1.1))*(u*(0.06+0.16*u));
   let sag=u*(1.0-0.35*u)*select(0.14,0.26,surrendered);
   let reach=max(0.85,s.x);
   let world=hoist+stream*(u*select(2.25,2.85,pennant)*reach)+side*(flutter*reach)-vec3f(0.0,sag*s.y,0.0);
   // Each face of the bunting (its rest normal's side) faces its own way, the two a cloth's thickness apart.
-  let normal=normalize(side-stream*(cos(phase)*0.85*u*0.32)+vec3f(0.0,0.12,0.0))*select(1.0,-1.0,restNormal.x<0.0);
+  let waveSlope=(cos(phase)+0.45*cos(phase*2.3+1.1))*0.85*u*0.32;
+  let normal=normalize(side-stream*waveSlope+vec3f(0.0,0.12,0.0))*select(1.0,-1.0,restNormal.x<0.0);
   vesselDetailPosed[v*2u]=vec4f(vesselDetailDesign(world+normal*0.0015),round(state.colours.x)+select(0.0,16.0,pennant));
   vesselDetailPosed[v*2u+1u]=vec4f(vesselDetailDesignNormal(normal),damage);
 }

@@ -171,12 +171,13 @@ fn shipDrapedColours(p:vec3f,n:vec3f,uv:vec2f,beat:f32,scale:vec3f,wLocal:vec3f,
   let u=clamp(uv.x,0.0,1.0);let v=clamp(uv.y,0.0,1.0);
   let wave=beat-u*6.8+v*0.9;
   let windAmp=smoothstep(0.3,4.5,windSpd);
-  let flutter=(sin(wave)+0.38*sin(wave*2.3+1.1))*(0.025+0.15*u*u)*(0.20+0.80*windAmp)*max(0.85,scale.x)/scale.x;
+  let flutter=(sin(wave)+0.38*sin(wave*2.3+1.1))*(u*(0.03+0.145*u))*(0.20+0.80*windAmp)*max(0.85,scale.x)/scale.x;
   let wLen=length(wLocal.xz);
   let wDir=select(vec2f(0.0,1.0),wLocal.xz/max(wLen,1e-4),wLen>0.35);
   let sideStream=wDir.x*u*0.42*windAmp/max(scale.x,0.25);
   let droop=(1.0-windAmp)*u*0.22/max(scale.y,0.25);
-  return array<vec3f,2>(p+vec3f(flutter+sideStream,-droop,0.0),normalize(vec3f(1.0,0.12,-cos(wave)*0.272*u))*select(-1.0,1.0,n.x>=0.0));
+  let waveSlope=-(cos(wave)+0.45*cos(wave*2.3+1.1))*0.272*u;
+  return array<vec3f,2>(p+vec3f(flutter+sideStream,-droop,0.0),normalize(vec3f(1.0,0.12,waveSlope))*select(-1.0,1.0,n.x>=0.0));
 }
 fn continuumDrapedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:ContinuumPosed)->ContinuumPosed {
   var out=p;

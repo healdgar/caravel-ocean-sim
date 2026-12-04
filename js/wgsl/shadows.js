@@ -202,6 +202,69 @@ fn waterVesselShadow(world:vec3f,normal:vec3f,view:vec3f,variance:f32)->vec3f {
   }
   return result/32.0;
 }
+// Thin waving cloth (sails and bunting) is cut coarser in the shadow map than in the view and
+// bends across waves and camber. Keep solid blockers (masts, yards, shrouds, flagstaff) at full
+// contact precision while weighing the canvas depth map clothSlack metres nearer the sun so a
+// waving flag or billowing sail never self-shadows its own folds yet still receives translucent
+// shadows cast by other sails metres away (matching tradeShadowVis in js/trade-vessels.js).
+fn vesselClothShadow(world:vec3f,normal:vec3f,clothSlack:f32)->vec3f {
+  if(SH.origin.w<0.5){return vec3f(1);}
+  let isLand=SH.texel.z>0.5;
+  let facing=select(-1.0,1.0,dot(normal,SH.sun.xyz)>=0.0);
+  let landTex=max(SH.texel.x,0.08);
+  let offset=normal*facing*select(0.012,landTex*0.35,isLand)+SH.sun.xyz*select(0.008,landTex*0.25,isLand);
+  let p=SH.lightView*vec4f(world-SH.origin.xyz+offset,1.0);
+  let uv=p.xy*vec2f(0.5,-0.5)+0.5;
+  if(any(uv<vec2f(0)) || any(uv>vec2f(1)) || p.z<0.0){return vec3f(1);}
+  let dim=vec2i(textureDimensions(solidShadow));
+  let texel=uv*vec2f(dim)-.5;let cell=vec2i(floor(texel));let phase=fract(texel);
+  let clothDepthBias=clothSlack/max(SH.sun.w,1.0);
+  var blockerSum=0.0;var blockerWeight=0.0;
+  for(var corner=0u;corner<4u&&!isLand;corner++){
+    let step=vec2i(i32(corner&1u),i32(corner>>1u));let at=clamp(cell+step,vec2i(0),dim-1);
+    let weight=select(1.0-phase.x,phase.x,step.x==1)*select(1.0-phase.y,phase.y,step.y==1);
+    let solidD=textureLoad(solidShadow,at,0);
+    let canvasD=textureLoad(canvasShadow,at,0);
+    let depth=min(solidD,select(1.0,canvasD,canvasD<p.z-clothDepthBias));
+    let bW=weight*smoothstep(0.00001,0.00012,p.z-depth);
+    blockerSum+=depth*bW;blockerWeight+=bW;
+  }
+  let blocker=select(p.z,blockerSum/max(blockerWeight,.000001),blockerWeight>.000001);
+  let distance=max(p.z-blocker,0.0)*SH.sun.w;
+  let radius=select(clamp(distance*0.004675/SH.texel.xy,vec2f(1.5),vec2f(6.0)),vec2f(LAND_SHADOW_TENT_TEXELS),isLand);
+  let tentRadius=min(radius,vec2f(1.5));let spread=max(radius/1.5,vec2f(1));
+  let horizontal=shadowTentAxis(uv.x,f32(dim.x),tentRadius.x);
+  let vertical=shadowTentAxis(uv.y,f32(dim.y),tentRadius.y);
+  let reference=min(p.z-select(0.00002,max(0.08,landTex*0.85)/max(SH.sun.w,1.0),isLand),0.99999);
+  let clothRef=min(p.z-max(clothDepthBias,select(0.08,max(0.12,landTex*4.0),isLand)/max(SH.sun.w,1.0)),0.99999);
+  let span=SH.texel.xy*vec2f(dim);
+  let right=vec3f(SH.lightView[0].x,SH.lightView[1].x,SH.lightView[2].x)*span.x*0.5;
+  let up=vec3f(SH.lightView[0].y,SH.lightView[1].y,SH.lightView[2].y)*span.y*0.5;
+  let nl=dot(normal,SH.sun.xyz);
+  let denominator=select(-1.0,1.0,nl>=0.0)*max(abs(nl),0.1)*SH.sun.w;
+  let slope=vec2f(dot(normal,right),-dot(normal,up))*span/denominator;
+  var result=vec3f(0);
+  for(var y=0u;y<3u;y++){
+    let wy=vertical.weight[y];
+    if(wy<=.000001){continue;}
+    for(var x=0u;x<3u;x++){
+      let weight=horizontal.weight[x]*wy;
+      if(weight<=.000001){continue;}
+      let delta=(vec2f(horizontal.position[x],vertical.position[y])-uv)*spread;let q=uv+delta;
+      let samplePhase=fract(q*vec2f(dim)-.5);
+      let footprintBias=dot(max(slope,vec2f(0)),samplePhase/vec2f(dim))
+        +dot(max(-slope,vec2f(0)),(vec2f(1)-samplePhase)/vec2f(dim));
+      let depth=min(reference+dot(slope,delta)-footprintBias,0.99999);
+      let solid=textureSampleCompareLevel(solidShadow,shadowCompare,q,depth);
+      if(solid<=0.001){continue;}
+      let cloth=textureSampleCompareLevel(canvasShadow,shadowCompare,q,clothRef);
+      var transmission=vec3f(1);
+      if(cloth<0.999){transmission=shadowCanvasTransmission(textureSampleLevel(canvasFilter,shadowLinear,q,0.0));}
+      result+=solid*mix(transmission,vec3f(1),cloth)*weight;
+    }
+  }
+  return result;
+}
 `;
 
 // Identical filtering, with one independently fitted footprint per ship. Array

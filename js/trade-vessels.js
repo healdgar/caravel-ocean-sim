@@ -6673,6 +6673,7 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
   let sailDepth = canvasThickness(in.uv, m);
   let clothSeam = abs(fract(in.uv.x * 10.0) - 0.5);
   let clothAA = max(fwidth(clothSeam), 0.001);
+  let uvFw = abs(dpdx(in.uv)) + abs(dpdy(in.uv));
   let weaveAA = max(fwidth(in.uv.x + in.uv.y), 0.001);
   let reefDist = min(abs(in.uv.y - 0.26), abs(in.uv.y - 0.52));
   let reefAA = max(fwidth(in.uv.y), 0.0005);
@@ -6862,7 +6863,7 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
   } else if (m == 29u || m == 30u) {
     // Her colours: the bunting of her ensign (29) and masthead pennant (30), woven in her crown's pattern.
     isBunting = true;
-    albedo = vesselColoursPattern(clamp(in.uv.x, 0.0, 1.0), clamp(in.uv.y, 0.0, 1.0), i32(in.ids.y >> 8u), m == 30u, 1.0 - smoothstep(0.35, 1.2, weaveAA * 120.0));
+    albedo = vesselColoursPattern(clamp(in.uv.x, 0.0, 1.0), clamp(in.uv.y, 0.0, 1.0), i32(in.ids.y >> 8u), m == 30u, 1.0 - smoothstep(0.35, 1.2, weaveAA * 120.0), uvFw);
     rough = 0.86;
   }
 
@@ -7016,9 +7017,13 @@ fn tradeVesselContinuumShadowVarying(s:ContinuumSurface,v:ptr<function,Continuum
   (*v).material=u32(max(bitcast<f32>(s.word),0.0));
   (*v).uv=continuumUV(s.vertex);
 }
-fn tradeVesselContinuumShadowCanvas(v:ContinuumShadowVarying)->bool { return v.material==9u||v.material==13u; }
+fn tradeVesselContinuumShadowCanvas(v:ContinuumShadowVarying)->bool { return v.material==9u||v.material==13u||v.material==29u||v.material==30u; }
 fn tradeVesselContinuumShadowTransmit(v:ContinuumShadowVarying)->vec3f {
-  return canvasTransmission(canvasThickness(v.uv,v.material),abs(dot(normalize(v.normal),SH.sun.xyz)));
+  let sailThick=canvasThickness(v.uv,v.material);
+  let flagEdge=min(min(v.uv.x,1.0-v.uv.x),min(v.uv.y,1.0-v.uv.y));
+  let flagThick=0.72+0.35*(1.0-smoothstep(0.0,0.025,flagEdge));
+  let isFlag=v.material==29u||v.material==30u;
+  return canvasTransmission(select(sailThick,flagThick,isFlag),abs(dot(normalize(v.normal),SH.sun.xyz)));
 }
 `,
 });

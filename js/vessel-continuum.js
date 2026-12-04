@@ -127,9 +127,13 @@ fn vesselContinuumShadowVarying(s:ContinuumSurface,v:ptr<function,ContinuumShado
   (*v).uv=continuumUV(s.vertex);
   (*v).wet=vesselShadowMoisture[vesselShadowWet[word]].x;
 }
-fn vesselContinuumShadowCanvas(v:ContinuumShadowVarying)->bool { return v.material==9u||v.material==13u; }
+fn vesselContinuumShadowCanvas(v:ContinuumShadowVarying)->bool { return v.material==9u||v.material==13u||v.material==29u||v.material==30u; }
 fn vesselContinuumShadowTransmit(v:ContinuumShadowVarying)->vec3f {
-  return canvasTransmission(canvasThickness(v.uv,v.material)*canvasWetDepth(v.wet),abs(dot(normalize(v.normal),SH.sun.xyz)));
+  let sailThick=canvasThickness(v.uv,v.material);
+  let flagEdge=min(min(v.uv.x,1.0-v.uv.x),min(v.uv.y,1.0-v.uv.y));
+  let flagThick=0.72+0.35*(1.0-smoothstep(0.0,0.025,flagEdge));
+  let isFlag=v.material==29u||v.material==30u;
+  return canvasTransmission(select(sailThick,flagThick,isFlag)*canvasWetDepth(v.wet),abs(dot(normalize(v.normal),SH.sun.xyz)));
 }
 `,
 });
