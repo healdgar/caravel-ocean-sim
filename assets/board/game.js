@@ -1287,7 +1287,7 @@ async function generateWorld(seed,progress){
   /* --- settlement siting -------------------------------------------------- */
   const score=(cx,cz)=>{
     const i=cIdx(cx,cz);
-    if(W.water[i]||W.h[i]<3||W.h[i]>260)return -1;
+    if(W.water[i]||W.h[i]<3||W.h[i]>260||slopeAt(cx,cz)>=0.34)return -1;
     let s=0,riv=false,sea=false,farm=0,forest=0;
     for(let dz=-3;dz<=3;dz++)for(let dx=-3;dx<=3;dx++){
       if(!inB(cx+dx,cz+dz))continue;const j=cIdx(cx+dx,cz+dz);
@@ -1300,14 +1300,16 @@ async function generateWorld(seed,progress){
     let ring=0;for(let k=0;k<8;k++){const a=k*Math.PI/4,x2=clamp(Math.round(cx+Math.cos(a)*7),0,GRID-1),z2=clamp(Math.round(cz+Math.sin(a)*7),0,GRID-1);ring+=W.h[cIdx(x2,z2)];}
     s+=clamp(W.h[i]-ring/8,0,40)*0.6;
     // flat buildable area
-    let flat=0;for(let dz=-2;dz<=2;dz++)for(let dx=-2;dx<=2;dx++)if(inB(cx+dx,cz+dz)&&slopeAt(cx+dx,cz+dz)<0.15&&!W.water[cIdx(cx+dx,cz+dz)])flat++;
+    let flat=0,dry=0;for(let dz=-2;dz<=2;dz++)for(let dx=-2;dx<=2;dx++)if(inB(cx+dx,cz+dz)&&!W.water[cIdx(cx+dx,cz+dz)]){const sl=slopeAt(cx+dx,cz+dz);if(sl<0.32)dry++;if(sl<0.15)flat++;}
+    if(dry<8)return -1;
     s+=flat*0.9;
     return s;
   };
   const cand=[],RSITES=realSites();
-  for(let cz=4;cz<GRID-4;cz+=2)for(let cx=4;cx<GRID-4;cx+=2){let s=score(cx,cz);
+  for(let cz=4;cz<GRID-4;cz+=2)for(let cx=4;cx<GRID-4;cx+=2){let s=score(cx,cz);if(s<0)continue;
     if(RSITES.length){const x=cellX(cx),z=cellZ(cz);for(const q of RSITES){const d=dist2d(x,z,q.x,q.z);if(d<CELL*2.2)s+=14+q.w*16;}} // where the region's towns really stood
     if(s>20)cand.push({cx,cz,s});}
+  if(RSITES.length&&!cand.some(c=>dist2d(cellX(c.cx),cellZ(c.cz),RSITES[0].x,RSITES[0].z)<CELL*2.2)){let near=null,nd=CELL*3.9;for(let cz=4;cz<GRID-4;cz+=2)for(let cx=4;cx<GRID-4;cx+=2){const s0=score(cx,cz);if(s0<0)continue;const d=dist2d(cellX(cx),cellZ(cz),RSITES[0].x,RSITES[0].z);if(d<nd){nd=d;near={cx,cz,s:s0};}}if(near){const hit=cand.find(c=>c.cx===near.cx&&c.cz===near.cz);if(hit)hit.s+=14+RSITES[0].w*16;else cand.push({cx:near.cx,cz:near.cz,s:near.s+14+RSITES[0].w*16});}}
   /* why a place is where it is: features of each candidate site */
   for(const c of cand){
     let riv=false,sea=false,farm=0,forest=0,rock=0,ring=0;
@@ -1530,6 +1532,16 @@ function buildRoads(){
     }
     connected.push(i);
   }
+  {const cap=W.settlements[0],c0=compOf(cap),linked=new Set([0]),dirs=[];
+    const dirOf=r=>{const p=r.a===0?r.path:[...r.path].reverse(),q=p[Math.min(p.length-1,12)]||p[p.length-1],L=dist2d(q.x,q.z,cap.pos.x,cap.pos.z)||1;return [(q.x-cap.pos.x)/L,(q.z-cap.pos.z)/L];};
+    for(const r of W.roads)if(r.a===0||r.b===0){linked.add(r.a===0?r.b:r.a);dirs.push(dirOf(r));}
+    const extra=W.settlements.map((s,i)=>({s,i,d:dist2d(s.pos.x,s.pos.z,cap.pos.x,cap.pos.z)})).filter(o=>o.i>0&&!linked.has(o.i)&&compOf(o.s)===c0&&o.d<3200).sort((x,y)=>x.d-y.d);
+    for(const o of extra){if(dirs.length>=4)break;const L=o.d||1,dx=(o.s.pos.x-cap.pos.x)/L,dz=(o.s.pos.z-cap.pos.z)/L;
+      if(dirs.some(([rx,rz])=>rx*dx+rz*dz>0.5))continue;
+      const cells=roadAstar(cIdx(o.s.cx,o.s.cz),cIdx(cap.cx,cap.cz));if(!cells)continue;
+      const raw=cells.map(c=>({x:cellX(c%GRID),z:cellZ((c/GRID)|0)})),path=resample(smoothPath(resample(raw,9),14),8);
+      for(const c of cells)if(!W.water[c])W.roadCells[c]=1;
+      const nr={a:o.i,b:0,path,len:polyLen(path)};W.roads.push(nr);linked.add(o.i);dirs.push(dirOf(nr));}}
   // settlement-graph routing (BFS), route(a,b) => polyline
   W.adj={};W.settlements.forEach((s,i)=>W.adj[i]=[]);
   W.roads.forEach((r,ri)=>{W.adj[r.a].push({to:r.b,ri});W.adj[r.b].push({to:r.a,ri});});
@@ -3089,14 +3101,9 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
     flush();
     let street=0,houses=0,kept=0;for(let k=0;k<WALLN;k++)kept+=s.wallKept[k];
     for(const r of runs){
+      const hitIdx=[];for(let j=1;j<r.length;j++){if(s.streets.some(st=>!st.hidden&&!st.gone&&st.kind!=='edge'&&st.pts.some((u,i)=>i>0&&segSegDist(r[j-1],r[j],st.pts[i-1],u)<1)))hitIdx.push(j);}
       const cross=s.streets.filter(st=>!st.hidden&&!st.gone&&st.kind!=='edge'&&st.pts.some((u,i)=>i>0&&r.some((p,j)=>j>0&&segSegDist(r[j-1],p,st.pts[i-1],u)<1))).length;
-      if((cross>=3||rr()<0.4)&&!pathHitsBldg(smoothPath(r,1),HW*1.1)){if(addStreet(smoothPath(r,1),HW*1.1,'wallst'))street++;continue;}
-      s.relicWalls.push(r.map(p=>({x:p.x,z:p.z})));
-      const q=resample(r,10.5);
-      for(let i=1;i<q.length-1;i++){const p=q[i],dx=q[i+1].x-q[i-1].x,dz=q[i+1].z-q[i-1].z,L=Math.hypot(dx,dz)||1,ix=C.x-p.x,iz=C.z-p.z,il=Math.hypot(ix,iz)||1;
-        const f={x:p.x+ix/il*1.2,z:p.z+iz/il*1.2,w:8.5+rr()*1.5,d:6.5,rot:-Math.atan2(dz,dx)};
-        if(!fits(f,0.2))continue;
-        place(rr()<0.3?'burgher':'house',2,f,'residential',1+rr()*0.25,{wallhouse:true,fx:ix/il,fz:iz/il});houses++;}
+      if(cross>=3&&hitIdx.length>=2){const span=r.slice(Math.max(0,hitIdx[0]-1),Math.min(r.length,hitIdx[hitIdx.length-1]+1)),sm=smoothPath(span,1);if(sm.length>=3&&!pathHitsBldg(sm,HW*1.1)&&addStreet(sm,HW*1.1,'wallst'))street++;}
     }
     s.oldWalls.push(Array.from(old));
     return {kept,street,houses};
@@ -3195,7 +3202,7 @@ function layoutSettlement(s,saved,openingMethods=false){ // saved: a laid-out pl
       }
     }
   };
-  const wallAges=saved?saved.wallAges:WAYS?(s.walls>0?[E-1]:[]):s.walls>0?(isCap?(mode==='roman'?[2,4]:[1,4]):role==='border'||role==='fort'?[2,4]:isTown?[2]:[1]):[];
+  const wallAges=saved?saved.wallAges:WAYS?(s.walls>0?[E-1]:[]):MANNERS[mode]?(s.walls>0?[E-1]:[]):s.walls>0?(isCap?(mode==='roman'?[2,4]:[1,4]):role==='border'||role==='fort'?[2,4]:isTown?[2]:[1]):[];
   const bastioned=saved?saved.bastioned:!WAYS&&(isCap||role==='border'||role==='fort'); // their last wall is built on the new Italian trace
   const citadel=e=>{ // Metz: a star citadel astride the wall, a quarter razed for it and its glacis
     const S=isCap?92:78,roadPts=s.streets.filter(t=>t.kind==='road'||t.kind==='mstreet').flatMap(t=>t.pts);
@@ -7320,6 +7327,7 @@ function streetGraph(s,compoundId=null,keyOnly=false){ // nodes at the street po
     for(const q of P){const i=node(q.x,q.z,st);if(prev>=0)link(prev,i);prev=i;}ends.push(node(P[0].x,P[0].z,st),prev);}}
   for(const e of ends){let b=-1,bd=10;const E=N[e],k0=Math.floor(E.x/cell),k1=Math.floor(E.z/cell),near=[];for(let a=-2;a<=2;a++)for(let c=-2;c<=2;c++){const L=H.get((k0+a)+','+(k1+c));if(L)for(const i of L)near.push(i);}near.sort((p,q)=>p-q); // the nodes within 10 m, in the order they were made
     for(const i of near){if(N[i].st===E.st)continue;const d=dist2d(N[i].x,N[i].z,E.x,E.z);if(d<bd&&accessClear(E,N[i])){bd=d;b=i;}}if(b>=0)link(e,b);} // T-junctions
+  for(const pl of s.places||[]){const pr=(Array.isArray(pl.r)?Math.max(...pl.r):Number(pl.r)||0)+12;if(!(pr>12))continue;const ring=[];let hub=-1,hd=1e9;for(let i=0;i<N.length;i++){if(N[i].st.castlePath)continue;const d=dist2d(N[i].x,N[i].z,pl.x,pl.z);if(d<=pr&&accessClear(pl,N[i])){ring.push(i);if(d<hd){hd=d;hub=i;}}}if(hub>=0)for(const ri of ring)if(ri!==hub)link(hub,ri);} // an open square joins the streets that enter it
   let root=-1,bd=90;for(let i=0;i<N.length;i++)if(!N[i].st.castlePath){const d=dist2d(N[i].x,N[i].z,s.pos.x,s.pos.z);if(d<bd&&accessClear(s.pos,N[i])){root=i;bd=d;}}
   const todo=root<0?[]:[root];if(root>=0)N[root].access=true;for(let k=0;k<todo.length;k++)for(const [j]of adj[todo[k]])if(!N[j].access){N[j].access=true;todo.push(j);}
   const graph={key,_ptsHash:ptsHash,N,adj,H,HI};

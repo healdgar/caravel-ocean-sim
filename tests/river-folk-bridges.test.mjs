@@ -238,7 +238,7 @@ test('TOWNSFOLK_WALK, townsfolk.js, and main.js wire CARAVAN_POSE_FLAG, bridge c
   assert.match(mainSrc, /boardLife\.folk\('all'/);
   assert.match(mainSrc, /inlandWaterAt:\(px,pz\)=>terrain\.inlandWaterAt/);
   assert.match(mainSrc, /bridgeSurfaceAt\(px,pz,bridges,\{captureMargin:1\.8\}\)/);
-  assert.match(mainSrc, /herds\.setCaravans\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt\}\)/);
-  assert.match(mainSrc, /caravanPeopleWaySeeds\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt,indigenous\}\)/);
+  assert.match(mainSrc, /herds\.setCaravans\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt(?:,furniture)?\}\)/);
+  assert.match(mainSrc, /caravanPeopleWaySeeds\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt,(?:furniture,)?indigenous\}\)/);
   assert.match(mainSrc, /mergeStreetPeople\(townStreets,port\.caravanPeople,\{prepend:true\}\)/);
 });

@@ -142,4 +142,7 @@ export const BOARD_COLONIAL = Object.freeze([
   instead('Its lots are taken nearest its plaza or largo first, not its landing: a hill town fills its upper town before the shore.',
     'const keyOf=c=>(focus?dist2d(c.mx,c.mz,focus.x,focus.z):c.d)',
     'const keyOf=c=>(focus?dist2d(c.mx,c.mz,focus.x,focus.z):MANNERS[s.mode]?dist2d(c.mx,c.mz,plazaC.x,plazaC.z):c.d)'),
+  instead('A planted colonial town raises one wall circuit around what stands rather than superseding a medieval inner circuit.',
+    "s.walls>0?(isCap?(mode==='roman'?[2,4]:[1,4]):role==='border'||role==='fort'?[2,4]:isTown?[2]:[1]):[];",
+    "MANNERS[mode]?(s.walls>0?[E-1]:[]):s.walls>0?(isCap?(mode==='roman'?[2,4]:[1,4]):role==='border'||role==='fort'?[2,4]:isTown?[2]:[1]):[];"),
 ]);

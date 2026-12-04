@@ -98,7 +98,7 @@ fn ${fnName}Shade(v:ContinuumVarying,front:bool)->vec4f {
 }
 ${damaged ? `// The samples a holed vessel's clusters keep: none where shot has holed her timber, parted her rope or torn her canvas.
 fn ${fnName}Mask(v:ContinuumVarying,front:bool)->u32 {
-  let holed=(v.coverage.x==CONTINUUM_CLUSTER_ENTRY)&&continuumFlagged(continuumRecords[v.coverage.z],CONTINUUM_DAMAGED);
+  let holed=(v.coverage.x==CONTINUUM_CLUSTER_ENTRY)&&continuumFlagged(continuumRecords[0u],CONTINUUM_DAMAGED);
   return select(0xffffffffu,select(0u,0xffffffffu,vesselSurvives(vesselContinuumBoat(v))),holed);
 }` : ''}
 `;

@@ -4265,68 +4265,116 @@ export function buildTradeVesselRoutes(
   const coveredRiverSubIndices = new Set();
   const coveredRiverComps = new Map(); // compKey -> count of board river boats on this component/channel
 
-  for (const c of snapshot?.list ?? []) {
-    if (routes.length >= MAX_TRADE_VESSELS) break;
-    if (c.mode !== 'sea' && c.mode !== 'river') continue;
-    if (!Array.isArray(c.points) || c.points.length < 4) continue;
-    const isRiver = c.mode === 'river';
-    const stableKeyStr = String(c.key ?? `${c.from ?? ''}>${c.to ?? ''}:${c.depart ?? c.index ?? 0}`);
-    let stableKeyHash = 2166136261;
-    for (let ki = 0; ki < stableKeyStr.length; ki++) {
-      stableKeyHash = Math.imul(stableKeyHash ^ stableKeyStr.charCodeAt(ki), 16777619) >>> 0;
-    }
-    const seaArchetype = [5, 0, 2, 5][hashU32(stableKeyHash, 41) & 3];
-    const archIdx = isRiver ? 4 : seaArchetype;
-    let scale = isRiver ? (0.94 + (hashU32(stableKeyHash, 43) % 7) * 0.01) : seaArchetype === 5 ? 0.92 : 0.94;
-    const pairs = parseFlatPairs(c.points);
-    let poly = null;
-    if (isRiver && parsedReachChains.length > 0) {
-      poly = routeOnRiverGraph(pairs, scale);
-      if (poly?.scale) scale = poly.scale;
-    } else {
+    const coveredSeaCorridors = new Map();
+    const offsetSeaPolyLateral = (basePoly, lateralM, reqAir, reqHalfBeam) => {
+      if (!basePoly || !Array.isArray(basePoly.pts) || basePoly.pts.length < 3 || Math.abs(lateralM) < 4) return basePoly;
+      const src = basePoly.pts;
+      const total = Math.max(1, basePoly.totalLen || 1);
+      const outPts = [];
+      let acc = 0;
+      for (let i = 0; i < src.length; i++) {
+        const p = src[i];
+        const prev = src[Math.max(0, i - 1)];
+        const next = src[Math.min(src.length - 1, i + 1)];
+        const dx = next.x - prev.x, dz = next.z - prev.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const nx = -dz / len, nz = dx / len;
+        const u = Math.max(0, Math.min(1, (p.acc ?? 0) / total));
+        // Taper smoothly to zero at harbor approaches/endpoints while spreading open-sea tracks naturally.
+        const taper = Math.sin(Math.PI * u);
+        const shift = lateralM * taper * taper;
+        let px = p.x + nx * shift, pz = p.z + nz * shift;
+        if (Math.abs(shift) >= 2 && (!isSafeWater(px, pz, -2.2, 14) || blockedByLowBridge(px, pz, px, pz, seaLevel, reqAir, reqHalfBeam, normBridges))) {
+          px = p.x; pz = p.z;
+        }
+        if (i > 0) acc += Math.hypot(px - outPts[i - 1].x, pz - outPts[i - 1].z);
+        outPts.push({ x: px, y: p.y, z: pz, acc });
+      }
+      return { pts: outPts, totalLen: acc };
+    };
+    const seaCorridorKey = (c, poly) => (c.origin != null && c.dest != null)
+      ? `sea:${c.origin}>${c.dest}`
+      : `sea:${Math.round(poly.pts[0].x / 100)},${Math.round(poly.pts[0].z / 100)}>${Math.round(poly.pts[poly.pts.length - 1].x / 100)},${Math.round(poly.pts[poly.pts.length - 1].z / 100)}`;
+
+    for (const c of snapshot?.list ?? []) {
+      if (routes.length >= MAX_TRADE_VESSELS) break;
+      if (c.mode !== 'sea' && c.mode !== 'river') continue;
+      if (!Array.isArray(c.points) || c.points.length < 4) continue;
+      const isRiver = c.mode === 'river';
+      const stableKeyStr = String(c.key ?? `${c.from ?? ''}>${c.to ?? ''}:${c.depart ?? c.index ?? 0}`);
+      let stableKeyHash = 2166136261;
+      for (let ki = 0; ki < stableKeyStr.length; ki++) {
+        stableKeyHash = Math.imul(stableKeyHash ^ stableKeyStr.charCodeAt(ki), 16777619) >>> 0;
+      }
+      const seaArchetype = [5, 0, 2, 5][hashU32(stableKeyHash, 41) & 3];
+      const archIdx = isRiver ? 4 : seaArchetype;
+      let scale = isRiver ? (0.94 + (hashU32(stableKeyHash, 43) % 7) * 0.01) : seaArchetype === 5 ? 0.92 : 0.94;
+      const pairs = parseFlatPairs(c.points);
+      let poly = null;
       const reqAir = archAirDraft(archIdx, scale);
       const reqHalfBeam = archHalfBeam(archIdx, scale);
-      const rawPoly = buildPolylineRoute(pairs, { x: ox, z: oz }, isRiver ? riverYAt : () => seaLevel);
-      poly = rawPoly
-        ? (isRiver
-            ? clampRiverPolyToSafeChannel(rawPoly, reqAir, reqHalfBeam)
-            : clampSeaPolyToSafeWater(rawPoly, -2.2, 14, reqAir, reqHalfBeam))
-        : null;
+      if (isRiver && parsedReachChains.length > 0) {
+        poly = routeOnRiverGraph(pairs, scale);
+        if (poly?.scale) scale = poly.scale;
+      } else {
+        const rawPoly = buildPolylineRoute(pairs, { x: ox, z: oz }, isRiver ? riverYAt : () => seaLevel);
+        poly = rawPoly
+          ? (isRiver
+              ? clampRiverPolyToSafeChannel(rawPoly, reqAir, reqHalfBeam)
+              : clampSeaPolyToSafeWater(rawPoly, -2.2, 14, reqAir, reqHalfBeam))
+          : null;
+      }
+      if (!poly) continue;
+      let phaseOffset = Number.isFinite(c.phaseOffset) ? c.phaseOffset : (hashU32(stableKeyHash, 53) % 1000) / 1000;
+      let convoyGroup = null;
+      let convoySlot = -1;
+      if (isRiver) {
+        if (poly.subIndices) for (const si of poly.subIndices) coveredRiverSubIndices.add(si);
+        convoyGroup = Number.isInteger(poly.compIdx)
+          ? `comp:${poly.compIdx}`
+          : `poly:${Math.round(poly.pts[0].x / 25)},${Math.round(poly.pts[0].z / 25)}:${Math.round(poly.pts[poly.pts.length - 1].x / 25)},${Math.round(poly.pts[poly.pts.length - 1].z / 25)}`;
+        convoySlot = coveredRiverComps.get(convoyGroup) ?? 0;
+        coveredRiverComps.set(convoyGroup, convoySlot + 1);
+        phaseOffset = (phaseOffset + convoySlot * 0.381966) % 1.0;
+      } else {
+        convoyGroup = seaCorridorKey(c, poly);
+        convoySlot = coveredSeaCorridors.get(convoyGroup) ?? 0;
+        coveredSeaCorridors.set(convoyGroup, convoySlot + 1);
+        if (convoySlot > 0) {
+          const laneSide = (convoySlot & 1) ? 1 : -1;
+          const laneBand = Math.ceil(convoySlot / 2);
+          const latM = laneSide * Math.min(85, 28 * laneBand + ((stableKeyHash % 13) - 6));
+          poly = offsetSeaPolyLateral(poly, latM, reqAir, reqHalfBeam);
+          phaseOffset = (phaseOffset + convoySlot * 0.381966) % 1.0;
+        }
+      }
+      const cargoObj = (c.cargo && typeof c.cargo === 'object')
+        ? { ...c.cargo }
+        : (c.good ? { [c.good]: c.qty || 1 } : {});
+      const caravanKeys = Array.isArray(c.caravanKeys) && c.caravanKeys.length > 0
+        ? c.caravanKeys.slice()
+        : (c.key != null ? [c.key] : []);
+      routes.push({
+        id: `caravan:${c.key ?? c.index}`, caravanKey: c.key ?? null, caravanKeys, mode: c.mode, phase: 'caravan',
+        archetype: archIdx,
+        scale,
+        depart: c.depart ?? 0, arrive: Math.max((c.depart ?? 0) + 0.1, c.arrive ?? 1),
+        berth: null,
+        shipName: c.shipName || '',
+        homePort: c.homePort || '',
+        kind: isRiver ? 'river barge' : seaArchetype === 5 ? 'caravel' : seaArchetype === 2 ? 'carrack' : 'cog',
+        cargo: cargoObj,
+        captain: c.captain ?? null,
+        merchant: c.merchant ?? null,
+        crew: Array.isArray(c.crew) ? c.crew : [],
+        pilot: c.pilot ?? c.captain ?? null,
+        oarsmen: Number.isFinite(c.oarsmen) ? c.oarsmen : 0,
+        pts: poly.pts, totalLen: poly.totalLen,
+        phaseOffset,
+        convoyGroup,
+        convoySlot,
+      });
     }
-    if (!poly) continue;
-    let phaseOffset = Number.isFinite(c.phaseOffset) ? c.phaseOffset : (hashU32(stableKeyHash, 53) % 1000) / 1000;
-    let convoyGroup = null;
-    let convoySlot = -1;
-    if (isRiver) {
-      if (poly.subIndices) for (const si of poly.subIndices) coveredRiverSubIndices.add(si);
-      convoyGroup = Number.isInteger(poly.compIdx)
-        ? `comp:${poly.compIdx}`
-        : `poly:${Math.round(poly.pts[0].x / 25)},${Math.round(poly.pts[0].z / 25)}:${Math.round(poly.pts[poly.pts.length - 1].x / 25)},${Math.round(poly.pts[poly.pts.length - 1].z / 25)}`;
-      convoySlot = coveredRiverComps.get(convoyGroup) ?? 0;
-      coveredRiverComps.set(convoyGroup, convoySlot + 1);
-      phaseOffset = (phaseOffset + convoySlot * 0.381966) % 1.0;
-    }
-    routes.push({
-      id: `caravan:${c.key ?? c.index}`, caravanKey: c.key ?? null, mode: c.mode, phase: 'caravan',
-      archetype: archIdx,
-      scale,
-      depart: c.depart ?? 0, arrive: Math.max((c.depart ?? 0) + 0.1, c.arrive ?? 1),
-      berth: null,
-      shipName: c.shipName || '',
-      homePort: c.homePort || '',
-      kind: isRiver ? 'river barge' : seaArchetype === 5 ? 'caravel' : seaArchetype === 2 ? 'carrack' : 'cog',
-      cargo: c.good ? { [c.good]: c.qty || 1 } : {},
-      captain: c.captain ?? null,
-      merchant: c.merchant ?? null,
-      crew: Array.isArray(c.crew) ? c.crew : [],
-      pilot: c.pilot ?? c.captain ?? null,
-      oarsmen: Number.isFinite(c.oarsmen) ? c.oarsmen : 0,
-      pts: poly.pts, totalLen: poly.totalLen,
-      phaseOffset,
-      convoyGroup,
-      convoySlot,
-    });
-  }
 
   // Canonical sim-driven manned river boats (`snapshot.riverBoats` from BOARD_MODEL), snapped & routed strictly
   // along rendered `riverReaches` centerlines (`<= 3.2 m` spacing) whenever `parsedReachChains` is present.
@@ -5172,13 +5220,14 @@ export function stepTradeVesselAutopilot(ai, route, archIndex, {
     }
 
     if (ai.state === 'anchored') {
-      const targetYaw = (route.berth?.rot ?? ai.yaw) + Math.sin(elapsedSec * 0.14 + ai.phaseRad) * 0.05;
+      const anchorBerth = ai.dockTarget || route.berth;
+      const targetYaw = (anchorBerth?.rot ?? ai.yaw) + Math.sin(elapsedSec * 0.14 + ai.phaseRad) * 0.05;
       ai.yaw = wrapAnglePi(ai.yaw + Math.max(-0.012 * h, Math.min(0.012 * h, wrapAnglePi(targetYaw - ai.yaw))));
       ai.yawRate = 0;
       ai.rudder = 0;
-      ai.x += ((route.berth?.x ?? ai.x) - ai.x) * Math.min(1, h * 1.2);
-      ai.z += ((route.berth?.z ?? ai.z) - ai.z) * Math.min(1, h * 1.2);
-      ai.y = route.berth?.y ?? 0;
+      ai.x += ((anchorBerth?.x ?? ai.x) - ai.x) * Math.min(1, h * 1.2);
+      ai.z += ((anchorBerth?.z ?? ai.z) - ai.z) * Math.min(1, h * 1.2);
+      ai.y = anchorBerth?.y ?? 0;
       ai.pitch = 0;
       ai.roll = 0;
       ai.speed = 0;
@@ -7261,7 +7310,8 @@ fn tvStepDampedSpring(x: f32, v: f32, goal: f32, omega: f32, zeta: f32, dt: f32)
 
   var st = hydroState[stateSlot];
   let dt = clamp(waveP.timing.x, 0.0, 0.05);
-  let stCorrupt = !tvFiniteVec4(st.pose) || !tvFiniteVec4(st.vel) || !tvFiniteVec4(st.horiz) || !tvFiniteVec4(st.hvel);
+  let stCorrupt = !tvFiniteVec4(st.pose) || !tvFiniteVec4(st.vel) || !tvFiniteVec4(st.horiz) || !tvFiniteVec4(st.hvel)
+    || abs(st.pose.x - targetY) > 12.0 || dot(st.horiz.xy, st.horiz.xy) > 64.0;
   if (forceReset || st.pose.w < 0.5 || groundedOrSunk || stCorrupt) {
     st.pose = vec4f(targetY, targetPitch, targetRoll, 1.0);
     st.vel = vec4f(0.0);
@@ -7823,7 +7873,8 @@ export async function createTradeVessels({
   const waveParamsBuffer = device.createBuffer({ label: 'trade vessel wave params', size: 48, usage: U_UNIFORM | U_COPY_DST });
   device.queue.writeBuffer(waveParamsBuffer, 0, waveParamsBuf);
   const vesselWaveInputBuffer = device.createBuffer({ label: 'trade vessel wave inputs', size: waveInputBuf.byteLength, usage: U_STORAGE | U_COPY_DST });
-  const vesselHydroStateBuffer = device.createBuffer({ label: 'trade vessel hydro state', size: MAX_TRADE_VESSELS * 64, usage: U_STORAGE | U_COPY_DST });
+  const VESSEL_HYDRO_STATE_BYTES = 64; // 4 x vec4f: pose, vel, horiz, hvel (matches VesselHydroState in TRADE_VESSEL_WAVE_WGSL)
+  const vesselHydroStateBuffer = device.createBuffer({ label: 'trade vessel hydro state', size: MAX_TRADE_VESSELS * VESSEL_HYDRO_STATE_BYTES, usage: U_STORAGE | U_COPY_DST });
 
   const T_BINDING = globalThis.GPUTextureUsage?.TEXTURE_BINDING ?? 4;
   const seaDispFallbackTex = device.createTexture({
@@ -7972,8 +8023,15 @@ export async function createTradeVessels({
   };
   let scene = makeScene(resources);
   if (clouds) {
-    requestContinuumCardRenderer({ device, shader, format, samples, pages: atlas.pages.length }).then(async (cardRenderer) => {
+    Promise.all([
+      requestContinuumCardRenderer({ device, shader, format, samples, pages: atlas.pages.length }),
+      Promise.resolve(oceanBridge?.oakTex ?? null).catch(() => null),
+    ]).then(async ([cardRenderer, resolvedOak]) => {
       if (destroyed) return;
+      if (resolvedOak && oakView === oakFallback.view) {
+        oakView = resolvedOak.createView();
+        regroup();
+      }
       const cardBindings = createContinuumCardSceneBindings({ device, renderer: cardRenderer, resources, clouds });
       const cardAtlas = await bakeContinuumCardAtlas({
         device, shader, renderer: cardRenderer, atlas, words: atlasMetaWords, material: view.material,
@@ -8662,6 +8720,7 @@ export async function createTradeVessels({
   let cachedReachesRef = null, cachedReachesLen = -1;
   let cachedPlacesRef = null, cachedPortRef = null, cachedRegionRef = null, cachedBridgesRef = null, cachedHeightsRef = null;
   let lastTrafficFingerprint = '';
+  let lastSnapshot = null;
   let lastEnv = { windVec: [8, 0], storm: false, avoidVessels: null };
   const wakeCandPool = Array.from({ length: MAX_TRADE_VESSELS }, () => ({
     dSq: 0,
@@ -8708,7 +8767,12 @@ export async function createTradeVessels({
   const compatibleArch = (a, b) => a === b || (a <= 1 && b <= 1) || ((a === 2 || a === 3) && (b === 2 || b === 3));
 
   const freeHydroSlots = Array.from({ length: MAX_TRADE_VESSELS }, (_, i) => MAX_TRADE_VESSELS - 1 - i);
-  const allocHydroSlot = () => (freeHydroSlots.length > 0 ? freeHydroSlots.pop() : 0);
+  const allocHydroSlot = () => {
+    if (freeHydroSlots.length > 0) return freeHydroSlots.pop();
+    const used = new Set(vessels.map((v) => v?.hydroSlot));
+    for (let s = 0; s < MAX_TRADE_VESSELS; s++) if (!used.has(s)) return s;
+    return MAX_TRADE_VESSELS - 1;
+  };
   const freeHydroSlot = (slot) => {
     if (Number.isInteger(slot) && slot >= 0 && slot < MAX_TRADE_VESSELS && !freeHydroSlots.includes(slot)) {
       freeHydroSlots.push(slot);
@@ -8887,8 +8951,14 @@ export async function createTradeVessels({
     boat.heading = (ai.yaw * 180) / Math.PI;
     const hydroSlot = allocHydroSlot();
     if (vesselHydroStateBuffer && device?.queue?.writeBuffer) {
-      const initHydro = new Float32Array([boat.heave, s0.pitch || 0, s0.roll || 0, 1.0, 0, 0, 0, 0]);
-      device.queue.writeBuffer(vesselHydroStateBuffer, hydroSlot * 32, initHydro);
+      // VesselHydroState is 64 bytes (4 x vec4f: pose, vel, horiz, hvel); write full 64-byte record at hydroSlot * 64!
+      const initHydro = new Float32Array([
+        boat.heave, s0.pitch || 0, s0.roll || 0, 1.0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+      ]);
+      device.queue.writeBuffer(vesselHydroStateBuffer, hydroSlot * VESSEL_HYDRO_STATE_BYTES, initHydro);
     }
     return {
       route,
@@ -8950,8 +9020,43 @@ export async function createTradeVessels({
         if (bestIdx >= 0) prev = orphanReachBarges[bestIdx];
       }
       if (prev && compatibleArch(prev.archIndex, aIdx) && !kept.has(prev)) {
+        prev.retiring = false;
+        prev.retireStartedAtSec = NaN;
         kept.add(prev);
         matchedPrev[ri] = prev;
+      }
+    }
+
+    // Pass 1b: Seamlessly re-adopt unkept undamaged corridor vessels already sailing on the same sea/river corridor
+    // when consignment keys rotate, eliminating mid-water disappearing/reappearing pops.
+    for (let ri = 0; ri < cappedRoutes.length; ri++) {
+      if (matchedPrev[ri]) continue;
+      const route = cappedRoutes[ri];
+      if (route.phase !== 'caravan' || !Array.isArray(route.pts) || route.pts.length < 2) continue;
+      const aIdx = Math.max(0, Math.min(TRADE_VESSEL_ARCHETYPES - 1, route.archetype | 0));
+      let bestCand = null, bestDist = route.mode === 'river' ? 180 : 280;
+      for (const cand of vessels) {
+        if (kept.has(cand) || isVesselDamaged(cand)) continue;
+        if (cand.route.mode !== route.mode || !compatibleArch(cand.archIndex, aIdx)) continue;
+        if (cand.route.phase !== 'caravan') continue;
+        if (route.convoyGroup && cand.route.convoyGroup && cand.route.convoyGroup === route.convoyGroup) {
+          bestCand = cand;
+          bestDist = 0;
+          break;
+        }
+        const stride = Math.max(1, Math.floor(route.pts.length / 16));
+        let minD = Infinity;
+        for (let pi = 0; pi < route.pts.length; pi += stride) {
+          const d = Math.hypot(route.pts[pi].x - cand.ai.x, route.pts[pi].z - cand.ai.z);
+          if (d < minD) minD = d;
+        }
+        if (minD < bestDist) { bestDist = minD; bestCand = cand; }
+      }
+      if (bestCand) {
+        bestCand.retiring = false;
+        bestCand.retireStartedAtSec = NaN;
+        kept.add(bestCand);
+        matchedPrev[ri] = bestCand;
       }
     }
 
@@ -8960,6 +9065,27 @@ export async function createTradeVessels({
       if (!kept.has(oldV) && isVesselDamaged(oldV) && !isDeepSettledWreck(oldV) && cappedRoutes.length + extraDamaged.length < fleetCapacity) {
         kept.add(oldV);
         extraDamaged.push(oldV);
+      }
+    }
+
+    // Pass 1c: Never vaporize live underway ships mid-water during live play when a board consignment completes —
+    // mark them `retiring` so they finish sailing cleanly toward port/horizon (up to 90 s) before retiring.
+    const extraRetiring = [];
+    if (simElapsedSec > 1.0) {
+      for (const oldV of vessels) {
+        if (kept.has(oldV)) continue;
+        if (cappedRoutes.length + extraDamaged.length + extraRetiring.length >= fleetCapacity) break;
+        const rid = String(oldV.route?.id ?? '');
+        if (rid.startsWith('roadstead:') || rid.startsWith('harbor:') || rid.startsWith('reach:')) continue;
+        if ((simElapsedSec - (oldV.spawnedAtSec ?? 0)) <= 0.5) continue;
+        const st = oldV.ai?.state;
+        if (st === 'sunk' || st === 'docked' || st === 'anchored' || oldV.ai?.arrivedLeg || oldV.ai?.outboundDone) continue;
+        const started = Number.isFinite(oldV.retireStartedAtSec) ? oldV.retireStartedAtSec : simElapsedSec;
+        if (simElapsedSec - started > 90) continue;
+        oldV.retiring = true;
+        oldV.retireStartedAtSec = started;
+        kept.add(oldV);
+        extraRetiring.push(oldV);
       }
     }
 
@@ -8985,6 +9111,9 @@ export async function createTradeVessels({
       if (prev) takenSpawns.push({ x: prev.ai.x, z: prev.ai.z, length: prev.boat.length || 18, river: prev.route.mode === 'river' });
     }
     for (const oldV of extraDamaged) {
+      takenSpawns.push({ x: oldV.ai.x, z: oldV.ai.z, length: oldV.boat.length || 18, river: oldV.route.mode === 'river' });
+    }
+    for (const oldV of extraRetiring) {
       takenSpawns.push({ x: oldV.ai.x, z: oldV.ai.z, length: oldV.boat.length || 18, river: oldV.route.mode === 'river' });
     }
     const spawnBedAt = makeBedSampler(lastContext?.terrain ?? null);
@@ -9055,16 +9184,40 @@ export async function createTradeVessels({
             }
           }
           if (route.berth && route.phase === 'dock') {
-            // Never yank an already-moored or docking ship sideways through quays/land when board sync sends a different berth!
-            const keepCurrentBerth = (ai.state === 'docked' || ai.state === 'docking')
+            // Never yank an already-moored, docking, or anchored roadstead ship sideways when board sync shifts berths!
+            const keepCurrentBerth = (ai.state === 'docked' || ai.state === 'docking' || ai.state === 'anchored')
               && ai.dockTarget
-              && Math.hypot((ai.dockTarget.x ?? 0) - route.berth.x, (ai.dockTarget.z ?? 0) - route.berth.z) > 12;
+              && Math.hypot((ai.dockTarget.x ?? 0) - route.berth.x, (ai.dockTarget.z ?? 0) - route.berth.z) > (ai.state === 'anchored' ? 4 : 12);
             if (!keepCurrentBerth) {
               ai.dockTarget = { ...route.berth };
               ai.berthKey = route.berth.key ?? ai.berthKey;
             }
           }
-          prev.route = route;
+          // Never teleport an active matched river/sea vessel when board sync reverses or reassigns `route.pts`:
+          // re-project `ai.routeS` & `ai.wpIndex` onto the new polyline if nearby, or retain the live polyline until finished.
+          let nextRoute = route;
+          if (Array.isArray(route.pts) && route.pts.length >= 2 && Array.isArray(prev.route?.pts) && prev.route.pts.length >= 2) {
+            let bestIdx = 0, bestDistSq = Infinity;
+            for (let pi = 0; pi < route.pts.length; pi++) {
+              const p = route.pts[pi];
+              const dSq = (p.x - ai.x) * (p.x - ai.x) + (p.z - ai.z) * (p.z - ai.z);
+              if (dSq < bestDistSq) { bestDistSq = dSq; bestIdx = pi; }
+            }
+            const bestDist = Math.sqrt(bestDistSq);
+            if (route.mode === 'river') {
+              if (bestDist <= 65) {
+                ai.routeS = route.pts[bestIdx].acc ?? 0;
+                ai.wpIndex = Math.max(0, Math.min(route.pts.length - 1, bestIdx));
+              } else {
+                // New route is on a different reach (>65 m away): keep current physical reach geometry so barge never teleports!
+                nextRoute = { ...route, pts: prev.route.pts, totalLen: prev.route.totalLen };
+              }
+            } else if (bestDist <= 220) {
+              ai.wpIndex = Math.max(0, Math.min(route.pts.length - 1, bestIdx));
+            }
+          }
+          prev.route = nextRoute;
+          prev.boat.id = nextRoute.id;
           prev.scaleMul = route.scale || 1;
           prev.boat.length = prev.arch.length * prev.scaleMul;
           prev.boat.beam = prev.arch.beam * prev.scaleMul;
@@ -9233,6 +9386,7 @@ export async function createTradeVessels({
       return fresh;
     });
     for (const oldV of extraDamaged) nextVessels.push(oldV);
+    for (const oldV of extraRetiring) nextVessels.push(oldV);
     vessels = nextVessels;
     // Refresh harbor berth bounding box once per traffic rebuild for O(1) event-driven berth-queue gating.
     berthMinX = Infinity; berthMaxX = -Infinity; berthMinZ = Infinity; berthMaxZ = -Infinity;
@@ -9450,7 +9604,7 @@ export async function createTradeVessels({
 
     // `terrain.region` ALREADY includes worldOffset (`js/terrain.js:3021`); always base `nearCx/Cz` on `baseRegion` to avoid double-shifting!
     const nearReg = terrain?.baseRegion ?? lastContext?.region ?? terrain?.region ?? null;
-    const nearHalfSpan = Number.isFinite(nearReg?.span) ? nearReg.span * 0.485 : Infinity;
+    const nearHalfSpan = Number.isFinite(nearReg?.span) ? nearReg.span * 0.498 : Infinity;
     const nearRegAlreadyShifted = Boolean(!terrain?.baseRegion && terrain?.region && nearReg === terrain.region);
     const nearCx = Number(nearReg?.x ?? 0) + (nearRegAlreadyShifted ? 0 : worldOffsetX);
     const nearCz = Number(nearReg?.z ?? 0) + (nearRegAlreadyShifted ? 0 : worldOffsetZ);
@@ -9463,10 +9617,11 @@ export async function createTradeVessels({
         ? (riverFlowAcceptsOut ? riverFlowAt(qx, qz, out.iwScratch) : riverFlowAt(qx, qz))
         : null;
       const iwDepth = Number.isFinite(iw?.depth) ? iw.depth : 0;
+      const hwMargin = riverFallbackY !== null ? 1.15 : 0.92;
       const hasInland = Boolean(
         iw
         && Number.isFinite(iw.wy)
-        && (!Number.isFinite(iw.dist) || !Number.isFinite(iw.hw) || iw.dist <= iw.hw * 0.92)
+        && (!Number.isFinite(iw.dist) || !Number.isFinite(iw.hw) || iw.dist <= iw.hw * hwMargin)
         && (iwDepth > 0.04 || iw.wy > bY + 0.02)
       );
       if (riverFallbackY !== null) {
@@ -9480,7 +9635,9 @@ export async function createTradeVessels({
           out.waterDepth = iw.wy - effBed;
           return out;
         }
-        if (bY < 0.25) {
+        // Only fall back to sea level (y = 0) in tidal estuaries (riverFallbackY <= 1.5 m), NEVER plunge upland
+        // river barges (y = +10..+80 m) down to y = 0 or -999 when they skirt a river bend or region edge!
+        if (bY < 0.25 && (!Number.isFinite(riverFallbackY) || riverFallbackY <= 1.5)) {
           const effBed = Math.min(bY, -Math.max(0.55, minRiverDepth * 0.6));
           out.bedY = effBed;
           out.iw = null;
@@ -9489,21 +9646,15 @@ export async function createTradeVessels({
           out.waterDepth = -effBed;
           return out;
         }
-        if (!riverFlowAt) {
-          const wY = Number.isFinite(riverFallbackY) ? riverFallbackY : 0;
-          const effBed = bedAt ? bY : (wY - Math.max(0.8, minRiverDepth));
-          out.bedY = effBed;
-          out.iw = null;
-          out.hasInland = true;
-          out.waterY = wY;
-          out.waterDepth = wY - effBed;
-          return out;
-        }
-        out.bedY = bY;
+        const wY = Number.isFinite(riverFallbackY) ? riverFallbackY : Math.max(0, bY);
+        const effBed = !riverFlowAt
+          ? (bedAt ? bY : (wY - Math.max(0.8, minRiverDepth)))
+          : Math.min(bY, wY - 0.15);
+        out.bedY = effBed;
         out.iw = null;
-        out.hasInland = false;
-        out.waterY = -999;
-        out.waterDepth = -999 - bY;
+        out.hasInland = !riverFlowAt;
+        out.waterY = wY;
+        out.waterDepth = !riverFlowAt ? (wY - effBed) : Math.max(0.15, Math.min(minRiverDepth * 0.65, wY - effBed));
         return out;
       }
       const wY = hasInland ? iw.wy : (bY < 0.2 ? 0 : -999);
@@ -10292,7 +10443,8 @@ export async function createTradeVessels({
     let crewSlotCursor = 0;
     for (let vi = 0; vi < vessels.length; vi++) {
       const v = vessels[vi];
-      if (v.boat?.damage?.sunk || crewSlotCursor >= MAX_TRADE_VESSELS) {
+      // Never spawn floating deck crew on vessels omitted from the hull record list (e.g. 128 MiB fleetCapacity cap).
+      if (v.boat?.damage?.sunk || v.intactSlot === (0xFFFFFFFF >>> 0) || crewSlotCursor >= MAX_TRADE_VESSELS) {
         v.crewSlot = -1;
         continue;
       }
@@ -10386,6 +10538,8 @@ export async function createTradeVessels({
     },
     setTraffic(snapshot, origin, riverReaches = [], places = [], context = null) {
       if (context) lastContext = context;
+      if (snapshot != null) lastSnapshot = snapshot;
+      else if (context?.preserveSnapshot && lastSnapshot != null) snapshot = lastSnapshot;
       const sameArrRef = (a, b) => a === b || ((!a || a.length === 0) && (!b || b.length === 0));
       const effReaches = (Array.isArray(riverReaches) && riverReaches.length > 0)
         ? riverReaches
@@ -10678,6 +10832,7 @@ export async function createTradeVessels({
       const riverBoats = [];
       const ferries = [];
       for (const v of vessels) {
+        if (v.retiring) continue;
         const entry = {
           state: v.ai.state,
           progress: v.ai.progress,
@@ -10695,6 +10850,8 @@ export async function createTradeVessels({
           ferries.push({ ...entry, id: v.route.ferryId, key: v.route.caravanKey ?? null });
         } else if (v.route.riverBoatId != null) {
           riverBoats.push({ ...entry, id: v.route.riverBoatId });
+        } else if (Array.isArray(v.route.caravanKeys) && v.route.caravanKeys.length > 0) {
+          for (const ck of v.route.caravanKeys) caravans.push({ ...entry, key: ck });
         } else if (v.route.caravanKey != null) {
           caravans.push({ ...entry, key: v.route.caravanKey });
         }
@@ -10752,6 +10909,19 @@ export async function createTradeVessels({
       }
       updateAllVessels(dt, simElapsedSec, terrain, true, lastEnv);
     },
+    setWorldOffset(nx = 0, nz = 0) {
+      const fx = Number.isFinite(nx) ? nx : 0;
+      const fz = Number.isFinite(nz) ? nz : 0;
+      if (fx === worldOffsetX && fz === worldOffsetZ) return;
+      worldOffsetX = fx;
+      worldOffsetZ = fz;
+      lastOrderTime = -Infinity;
+      for (let i = 0; i < vessels.length; i++) {
+        vessels[i].boat.x = vessels[i].ai.x + worldOffsetX;
+        vessels[i].boat.z = vessels[i].ai.z + worldOffsetZ;
+      }
+      scene?.setWorldOffset(worldOffsetX, worldOffsetZ);
+    },
     resetWaves() {
       for (let i = 0; i < vessels.length; i++) vessels[i].hydroInitialized = false;
       lastOrderTime = -Infinity;
@@ -10759,10 +10929,14 @@ export async function createTradeVessels({
     },
     rebind(nextResources) {
       resources = nextResources;
+      if (tvCards && clouds) {
+        tvCards.bindings = createContinuumCardSceneBindings({ device, renderer: tvCards.renderer, resources, clouds });
+      }
       // A new frame or land shadow uniform: the scene is laid again over them, its records carried across.
       if (bufferOf(resources, 0) !== sceneFrame || bufferOf(resources, 19) !== sceneShadow) relayScene();
       else {
         regroup();
+        if (tvCards) scene?.setCards(tvCards.atlas, tvCards.renderer, tvCards.bindings);
         waveBindGroups = makeWaveBindGroups(resources);
       }
       rebuildDeckCrewPlaceGroup(resources);

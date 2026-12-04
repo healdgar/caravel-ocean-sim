@@ -580,7 +580,7 @@ export function createLandfallUI({dock,active,stage,weather,region=ISLAND,discov
     try{
       const response=await fetch('assets/world/land.json');if(!response.ok)throw new Error('Map unavailable');
       const rings=await response.json();const ns='http://www.w3.org/2000/svg';
-      const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 720 360');svg.setAttribute('role','img');svg.setAttribute('aria-label','World map locating Saba in the eastern Caribbean');
+      const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 720 360');svg.setAttribute('role','img');svg.setAttribute('aria-label',`World map locating ${region?.name||'the selected coast'}`);
       svg.style.cursor='crosshair';
       const path=document.createElementNS(ns,'path');path.setAttribute('d',rings.map(r=>r.map(([x,y],i)=>`${i?'L':'M'}${((x+180)*2).toFixed(2)},${((90-y)*2).toFixed(2)}`).join(' ')+'Z').join(' '));
       path.setAttribute('fill','#627e77');svg.append(path);

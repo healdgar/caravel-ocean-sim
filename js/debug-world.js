@@ -394,13 +394,143 @@ function classifySectionKind(sec, sx, sz) {
   return (sx === 0 && sz === 0) ? 'center' : 'dem';
 }
 
+function debugWorldIsBoardObj(candidate) {
+  return Boolean(candidate && typeof candidate === 'object' && !Array.isArray(candidate));
+}
+
+export function resolveDebugWorldBoard(rawBoardLife, terrain) {
+  const candidates = [
+    terrain?.port?.country?.board,
+    rawBoardLife?.board,
+    rawBoardLife?.world,
+    typeof rawBoardLife?.getBoard === 'function' ? rawBoardLife.getBoard() : null,
+    rawBoardLife,
+  ];
+  for (const cand of candidates) {
+    if (!debugWorldIsBoardObj(cand)) continue;
+    if (Array.isArray(cand.rivers) || Array.isArray(cand.roads) || Array.isArray(cand.streets) || Array.isArray(cand.places)) {
+      return cand;
+    }
+  }
+  for (const cand of candidates) {
+    if (debugWorldIsBoardObj(cand)) return cand;
+  }
+  return null;
+}
+
+export function extractDebugBoardRivers(board, { offX = 0, offZ = 0, woX = 0, woZ = 0 } = {}) {
+  const raw = board?.rivers;
+  if (!Array.isArray(raw) || !raw.length) return [];
+  const hasOrigin = Boolean(board?.origin && Number.isFinite(board.origin.x) && Number.isFinite(board.origin.z));
+  const dx = hasOrigin ? woX : -offX;
+  const dz = hasOrigin ? woZ : -offZ;
+  const out = [];
+  for (const rv of raw) {
+    if (!rv) continue;
+    const pts = Array.isArray(rv) ? rv : (Array.isArray(rv.points) ? rv.points : null);
+    if (!pts || pts.length < 6) continue;
+    const mapped = [];
+    for (let k = 0; k + 2 < pts.length; k += 3) {
+      const x = Number(pts[k]), z = Number(pts[k + 1]), hw = Number(pts[k + 2]) || 6;
+      if (Number.isFinite(x) && Number.isFinite(z)) mapped.push(x + dx, z + dz, hw);
+    }
+    if (mapped.length >= 6) out.push({ points: mapped, canal: Boolean(!Array.isArray(rv) && rv.canal) });
+  }
+  return out;
+}
+
+export function extractDebugBoardRoads(board, { offX = 0, offZ = 0, woX = 0, woZ = 0 } = {}) {
+  const raw = board?.roads;
+  if (!Array.isArray(raw) || !raw.length) return [];
+  const hasOrigin = Boolean(board?.origin && Number.isFinite(board.origin.x) && Number.isFinite(board.origin.z));
+  const dx = hasOrigin ? woX : -offX;
+  const dz = hasOrigin ? woZ : -offZ;
+  const out = [];
+  for (const rd of raw) {
+    if (!rd) continue;
+    const pts = Array.isArray(rd) ? rd : (Array.isArray(rd.points) ? rd.points : null);
+    if (!pts || pts.length < 2) continue;
+    const flat = [];
+    if (Array.isArray(pts[0])) {
+      for (let k = 0; k < pts.length; k++) {
+        const pair = pts[k];
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const x = Number(pair[0]), z = Number(pair[1]);
+        if (Number.isFinite(x) && Number.isFinite(z)) flat.push(x + dx, z + dz);
+      }
+    } else {
+      for (let k = 0; k + 1 < pts.length; k += 2) {
+        const x = Number(pts[k]), z = Number(pts[k + 1]);
+        if (Number.isFinite(x) && Number.isFinite(z)) flat.push(x + dx, z + dz);
+      }
+    }
+    if (flat.length >= 4) out.push({ points: flat });
+  }
+  return out;
+}
+
+export function extractDebugBoardStreets(board, { offX = 0, offZ = 0, woX = 0, woZ = 0 } = {}) {
+  const raw = board?.streets;
+  if (!Array.isArray(raw) || !raw.length) return [];
+  const hasOrigin = Boolean(board?.origin && Number.isFinite(board.origin.x) && Number.isFinite(board.origin.z));
+  const dx = hasOrigin ? woX : -offX;
+  const dz = hasOrigin ? woZ : -offZ;
+  const out = [];
+  for (const st of raw) {
+    const pts = st?.pts ?? st?.points;
+    if (!Array.isArray(pts) || pts.length < 2) continue;
+    const flat = [];
+    if (Array.isArray(pts[0])) {
+      for (let k = 0; k < pts.length; k++) {
+        const x = Number(pts[k][0]), z = Number(pts[k][1]);
+        if (Number.isFinite(x) && Number.isFinite(z)) flat.push(x + dx, z + dz);
+      }
+    } else {
+      for (let k = 0; k + 1 < pts.length; k += 2) {
+        const x = Number(pts[k]), z = Number(pts[k + 1]);
+        if (Number.isFinite(x) && Number.isFinite(z)) flat.push(x + dx, z + dz);
+      }
+    }
+    if (flat.length >= 4) out.push({ points: flat, hw: Number(st.hw ?? st.half ?? 2) || 2, kind: st.kind || 'street' });
+  }
+  return out;
+}
+
+export function extractDebugBoardWalls(places, { inRegionWorld = true, offX = 0, offZ = 0, woX = 0, woZ = 0 } = {}) {
+  if (!Array.isArray(places) || !places.length) return [];
+  const dx = inRegionWorld ? woX : -offX;
+  const dz = inRegionWorld ? woZ : -offZ;
+  const out = [];
+  for (const p of places) {
+    const rad = p?.wall?.rad;
+    if (!Array.isArray(rad) || rad.length < 8) continue;
+    const cx = Number(p.x) + dx, cz = Number(p.z) + dz;
+    if (!Number.isFinite(cx) || !Number.isFinite(cz)) continue;
+    const kind = Array.isArray(p.wall.kind) ? p.wall.kind : null;
+    const built = Array.isArray(p.wall.built) ? p.wall.built : null;
+    const pts = [];
+    const n = rad.length;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const r = Number(rad[k]) || 0;
+      const open = (kind && Number(kind[k]) === 1) || (built && !built[k]);
+      pts.push(cx + Math.cos(a) * r, cz + Math.sin(a) * r, open ? 0 : 1);
+    }
+    out.push({ name: p.name || '', cx, cz, points: pts });
+  }
+  return out;
+}
+
 function collectTerrainSections(terrain, board) {
   const out = [];
   const defaultSpan = Number(
     terrain?.sectionSize ?? terrain?.tileSize ?? terrain?.chunkSize ?? board?.span ?? terrain?.span ?? 4000,
   ) || 4000;
-  const offX = Number(terrain?.worldOffset?.[0] ?? terrain?.worldOffset?.x ?? 0) || 0;
-  const offZ = Number(terrain?.worldOffset?.[1] ?? terrain?.worldOffset?.z ?? 0) || 0;
+  const wo = terrain?.getWorldOffset?.() ?? terrain?.worldOffset;
+  const woX = Number(wo?.[0] ?? wo?.x ?? 0) || 0;
+  const woZ = Number(wo?.[1] ?? wo?.z ?? 0) || 0;
+  const regX = Number.isFinite(terrain?.region?.x) ? Number(terrain.region.x) : 0;
+  const regZ = Number.isFinite(terrain?.region?.z) ? Number(terrain.region.z) : 0;
 
   let rawList = null;
   if (typeof terrain?.getLoadedSections === 'function') rawList = terrain.getLoadedSections();
@@ -469,10 +599,10 @@ function collectTerrainSections(terrain, board) {
     out.push({
       sx: 0,
       sz: 0,
-      minX: -half - offX,
-      maxX: half - offX,
-      minZ: -half - offZ,
-      maxZ: half - offZ,
+      minX: regX - half + woX,
+      maxX: regX + half + woX,
+      minZ: regZ - half + woZ,
+      maxZ: regZ + half + woZ,
       kind: 'center',
       label: '(0,0) CENTER',
       seamOk: true,
@@ -665,8 +795,11 @@ export function createWorldDebugUI({
     if (e?.code === 'F9' || e?.key === 'F9') {
       e.preventDefault?.();
       toggleOverlay();
-    } else if (overlayVisible && (e?.key === '[' || e?.key === ']')) {
-      radarZoom = Math.max(0.45, Math.min(4.8, radarZoom * (e.key === ']' ? 1.22 : 1 / 1.22)));
+    } else if (overlayVisible && (e?.code === 'Minus' || e?.code === 'Equal' || e?.key === '-' || e?.key === '=' || e?.key === '+')) {
+      e.preventDefault?.();
+      e.stopImmediatePropagation?.();
+      const zoomIn = e?.code === 'Equal' || e?.key === '=' || e?.key === '+';
+      radarZoom = Math.max(0.45, Math.min(6.0, radarZoom * (zoomIn ? 1.25 : 1 / 1.25)));
     }
   };
 
@@ -677,7 +810,7 @@ export function createWorldDebugUI({
     pointer.active = pointer.x >= 0 && pointer.y >= 0;
   };
 
-  windowRef?.addEventListener?.('keydown', onKeyDown);
+  windowRef?.addEventListener?.('keydown', onKeyDown, true);
   windowRef?.addEventListener?.('mousemove', onPointerMove, { passive: true });
 
   function pushSample(frameMs, gpuMs, resPct, polyPct) {
@@ -692,7 +825,8 @@ export function createWorldDebugUI({
   function gatherWorldState(frame = {}) {
     const terrain = getTerrain?.() ?? null;
     const rawBoardLife = getBoardLife?.() ?? null;
-    const board = rawBoardLife?.board ?? rawBoardLife?.world ?? rawBoardLife?.getBoard?.() ?? terrain?.port?.country?.board ?? rawBoardLife ?? null;
+    const board = resolveDebugWorldBoard(rawBoardLife, terrain);
+    const countryPlaces = Array.isArray(terrain?.port?.country?.places) ? terrain.port.country.places : null;
     const rawCaravans = getCaravans?.() ?? null;
     const caravanSnap = (rawCaravans && Array.isArray(rawCaravans.list))
       ? rawCaravans
@@ -733,12 +867,20 @@ export function createWorldDebugUI({
     const locatedVessels = (woX || woZ)
       ? rawLocatedVessels.map((v) => ({ ...v, x: (Number(v.x) || 0) + woX, z: (Number(v.z) || 0) + woZ }))
       : rawLocatedVessels;
-    // Board-local entities (rivers, roads, settlements, roadCaravans) are relative to terrain.region.{x,z};
-    // keeping offX = -boardOriginX preserves `boardCoord - offX === boardCoord + boardOriginX`.
-    const boardOriginX = Number.isFinite(terrain?.region?.x) ? Number(terrain.region.x) : -woX;
-    const boardOriginZ = Number.isFinite(terrain?.region?.z) ? Number(terrain.region.z) : -woZ;
+    // Board-local entities (settlements, roadCaravans, raw non-origin rivers/roads) are relative to
+    // terrain.region.{x,z} plus floating-origin worldOffset (woX, woZ). Keeping offX = -boardOriginX
+    // maps boardCoord - offX === boardCoord + region.x + woX into live render/camera space.
+    const boardOriginX = (Number.isFinite(terrain?.region?.x) ? Number(terrain.region.x) : 0) + woX;
+    const boardOriginZ = (Number.isFinite(terrain?.region?.z) ? Number(terrain.region.z) : 0) + woZ;
     const offX = -boardOriginX;
     const offZ = -boardOriginZ;
+    const mapRivers = extractDebugBoardRivers(board, { offX, offZ, woX, woZ });
+    const mapRoads = extractDebugBoardRoads(board, { offX, offZ, woX, woZ });
+    const mapStreets = extractDebugBoardStreets(board, { offX, offZ, woX, woZ });
+    const mapWalls = extractDebugBoardWalls(
+      countryPlaces ?? (Array.isArray(board?.places) ? board.places : null),
+      { inRegionWorld: Boolean(countryPlaces), offX, offZ, woX, woZ },
+    );
 
     const boardDay = Number(
       frame.boardDay ?? caravanSnap?.day ?? rawBoardLife?.day ?? board?.day ?? tv?.getMaritimeReport?.()?.day ?? 0,
@@ -844,6 +986,10 @@ export function createWorldDebugUI({
       partnerPorts,
       bridges,
       sections,
+      mapRivers,
+      mapRoads,
+      mapStreets,
+      mapWalls,
     };
   }
 
@@ -1090,8 +1236,8 @@ export function createWorldDebugUI({
       ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textBaseline = 'middle';
 
-      // 1. Project trade roads in 3D
-      const roads = state.board?.roads || [];
+      // 1. Project trade roads in 3D (already converted into live render/camera space)
+      const roads = state.mapRoads || [];
       ctx.strokeStyle = 'rgba(245, 158, 11, 0.36)';
       ctx.lineWidth = 1.4;
       ctx.setLineDash([5, 4]);
@@ -1102,8 +1248,8 @@ export function createWorldDebugUI({
         let penDown = false;
         const step = Math.max(1, Math.floor((pts.length / 2) / 28));
         for (let k = 0; k < pts.length; k += step * 2) {
-          const wx = pts[k] - offX;
-          const wz = pts[k + 1] - offZ;
+          const wx = pts[k];
+          const wz = pts[k + 1];
           const wy = Math.max(0.2, sampleGroundY(wx, wz) + 0.45);
           const p = projectWorldPoint3D(wx, wy, wz, viewProj, camPos, cssW, cssH);
           if (!p || p.dist > 9500) {
@@ -1335,8 +1481,8 @@ export function createWorldDebugUI({
       }
     }
 
-    // 2. River network + bridges (with air-draft height labels)
-    const rivers = state.board?.rivers || [];
+    // 2. River network + bridges (with air-draft height labels; already in render/camera space)
+    const rivers = state.mapRivers || [];
     for (const rv of rivers) {
       const pts = rv?.points;
       if (!Array.isArray(pts) || pts.length < 6) continue;
@@ -1344,24 +1490,74 @@ export function createWorldDebugUI({
       ctx.lineWidth = Math.max(1.6, Math.min(5, ((pts[2] || 6) / viewHalf) * mapSize * 1.8));
       ctx.beginPath();
       for (let k = 0; k + 2 < pts.length; k += 3) {
-        const mx = toMapX(pts[k] - offX);
-        const my = toMapY(pts[k + 1] - offZ);
+        const mx = toMapX(pts[k]);
+        const my = toMapY(pts[k + 1]);
         if (k === 0) ctx.moveTo(mx, my);
         else ctx.lineTo(mx, my);
       }
       ctx.stroke();
     }
 
-    // 3. Trade roads + moving overland caravan parcels
-    ctx.strokeStyle = 'rgba(217, 119, 6, 0.62)';
-    ctx.lineWidth = 1.15;
-    for (const rd of state.board?.roads || []) {
+    // 2b. Town street footprints & fortification walls (visible when board country is stood)
+    const mapStreets = state.mapStreets || [];
+    if (mapStreets.length && viewHalf < 5200) {
+      ctx.lineCap = 'round';
+      for (const st of mapStreets) {
+        const pts = st.points;
+        if (!pts || pts.length < 4) continue;
+        const isMain = st.kind === 'road' || st.kind === 'street' || st.kind === 'grid' || st.kind === 'wallst';
+        ctx.strokeStyle = isMain ? 'rgba(226, 232, 240, 0.42)' : 'rgba(148, 163, 184, 0.24)';
+        ctx.lineWidth = isMain ? 1.15 : 0.7;
+        ctx.beginPath();
+        for (let k = 0; k + 1 < pts.length; k += 2) {
+          const mx = toMapX(pts[k]);
+          const my = toMapY(pts[k + 1]);
+          if (k === 0) ctx.moveTo(mx, my);
+          else ctx.lineTo(mx, my);
+        }
+        ctx.stroke();
+      }
+    }
+    const mapWalls = state.mapWalls || [];
+    if (mapWalls.length) {
+      for (const wl of mapWalls) {
+        const pts = wl.points;
+        if (!pts || pts.length < 9) continue;
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.85)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        let penDown = false;
+        const nPts = pts.length / 3;
+        for (let i = 0; i <= nPts; i++) {
+          const idx = (i % nPts) * 3;
+          const kind = pts[idx + 2];
+          const mx = toMapX(pts[idx]);
+          const my = toMapY(pts[idx + 1]);
+          if (kind <= 0) {
+            penDown = false;
+            continue;
+          }
+          if (!penDown) {
+            ctx.moveTo(mx, my);
+            penDown = true;
+          } else {
+            ctx.lineTo(mx, my);
+          }
+        }
+        ctx.stroke();
+      }
+    }
+
+    // 3. Trade roads + moving overland caravan parcels (already in render/camera space)
+    ctx.strokeStyle = 'rgba(217, 119, 6, 0.68)';
+    ctx.lineWidth = 1.25;
+    for (const rd of state.mapRoads || []) {
       const pts = rd?.points;
       if (!Array.isArray(pts) || pts.length < 4) continue;
       ctx.beginPath();
       for (let k = 0; k + 1 < pts.length; k += 2) {
-        const mx = toMapX(pts[k] - offX);
-        const my = toMapY(pts[k + 1] - offZ);
+        const mx = toMapX(pts[k]);
+        const my = toMapY(pts[k + 1]);
         if (k === 0) ctx.moveTo(mx, my);
         else ctx.lineTo(mx, my);
       }
@@ -1472,7 +1668,7 @@ export function createWorldDebugUI({
     ctx.fillRect(mapX + 1, mapY + 1, mapSize - 2, 20);
     ctx.fillStyle = '#f8fafc';
     ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`REGIONAL LOGISTICS & SEAM MAP (${(viewHalf * 2 / 1000).toFixed(1)}km · [ / ] zoom)`, mapX + 7, mapY + 11);
+    ctx.fillText(`WORLD & SEAM MAP (${(viewHalf * 2 / 1000).toFixed(1)}km · -/= zoom)`, mapX + 7, mapY + 11);
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
     ctx.fillRect(mapX + 1, mapY + mapSize - 18, mapSize - 2, 17);
@@ -1588,7 +1784,7 @@ export function createWorldDebugUI({
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      windowRef?.removeEventListener?.('keydown', onKeyDown);
+      windowRef?.removeEventListener?.('keydown', onKeyDown, true);
       windowRef?.removeEventListener?.('mousemove', onPointerMove);
       rootEl?.remove?.();
       if (createdHudCanvas) hudCanvas?.remove?.();

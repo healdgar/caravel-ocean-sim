@@ -318,24 +318,49 @@ function runtimeBoardNativeCulture(region, cultureId) {
 function runtimeBoardFoundingSite(heights, span, x, z) {
   const n = Math.round(Math.sqrt(heights.length)), step = span / Math.max(1, n - 1);
   const at = (i, j) => (i < 0 || j < 0 || i >= n || j >= n ? -1 : heights[j * n + i]);
+  const slopeAtCell = (i, j) => {
+    const dx = (at(i + 1, j) - at(i - 1, j)) / (2 * step);
+    const dz = (at(i, j + 1) - at(i, j - 1)) / (2 * step);
+    return Math.hypot(dx, dz);
+  };
   const clampX = Math.max(-span * 0.42, Math.min(span * 0.42, x));
   const clampZ = Math.max(-span * 0.42, Math.min(span * 0.42, z));
   const i0 = Math.round((clampX + span / 2) / step), j0 = Math.round((clampZ + span / 2) / step);
-  if (at(i0, j0) >= 1) return { x: clampX, z: clampZ };
-  const fits = (i, j) => at(i, j) >= 4 && [[-2, 0], [2, 0], [0, -2], [0, 2], [-2, -2], [2, 2], [-2, 2], [2, -2]].every(([di, dj]) => at(i + di, j + dj) > 1);
-  let best = null, least = Infinity;
-  for (let r = 0; r * step <= 2000 && r <= least; r++) for (let j = j0 - r; j <= j0 + r; j++) for (let i = i0 - r; i <= i0 + r; i++) {
-    if (Math.max(Math.abs(i - i0), Math.abs(j - j0)) !== r || !fits(i, j)) continue;
-    const d = Math.hypot(i - i0, j - j0);
-    if (d < least) { least = d; best = { x: i * step - span / 2, z: j * step - span / 2 }; }
+  // Check whether a founding site has enough buildable dry ground across both its immediate core (~100 m)
+  // and town footprint (~240 m) so a narrow river-gorge quay like Porto's Ribeira steps onto the overlooking
+  // plateau instead of getting boxed in between water and a cliff, while open waterfront quays stay anchored.
+  const coreBuildableFrac = (ci, cj, radiusMeters) => {
+    const rad = Math.max(2, Math.round(radiusMeters / Math.max(1, step)));
+    const stride = Math.max(1, Math.round(rad / 4));
+    let ok = 0, total = 0;
+    for (let dj = -rad; dj <= rad; dj += stride) {
+      for (let di = -rad; di <= rad; di += stride) {
+        if (di * di + dj * dj > rad * rad) continue;
+        total++;
+        if (at(ci + di, cj + dj) >= 1.5 && slopeAtCell(ci + di, cj + dj) < 0.28) ok++;
+      }
+    }
+    return total ? ok / total : 0;
+  };
+  if (at(i0, j0) >= 1 && slopeAtCell(i0, j0) < 0.26
+    && coreBuildableFrac(i0, j0, 100) >= 0.45 && coreBuildableFrac(i0, j0, 240) >= 0.35) {
+    return { x: clampX, z: clampZ };
   }
-  if (best) return best;
-  for (let r = 0; r * step <= 2000 && r <= least; r++) for (let j = j0 - r; j <= j0 + r; j++) for (let i = i0 - r; i <= i0 + r; i++) {
-    if (Math.max(Math.abs(i - i0), Math.abs(j - j0)) !== r || at(i, j) < 1.2) continue;
-    const d = Math.hypot(i - i0, j - j0);
-    if (d < least) { least = d; best = { x: i * step - span / 2, z: j * step - span / 2 }; }
-  }
-  return best ?? { x: clampX, z: clampZ };
+  const ringDry = (i, j) => [[-2, 0], [2, 0], [0, -2], [0, 2], [-2, -2], [2, 2], [-2, 2], [2, -2]].every(([di, dj]) => at(i + di, j + dj) > 1);
+  const search = (pred) => {
+    let found = null, dist = Infinity;
+    for (let r = 0; r * step <= 2000 && r <= dist; r++) for (let j = j0 - r; j <= j0 + r; j++) for (let i = i0 - r; i <= i0 + r; i++) {
+      if (Math.max(Math.abs(i - i0), Math.abs(j - j0)) !== r || !pred(i, j)) continue;
+      const d = Math.hypot(i - i0, j - j0);
+      if (d < dist) { dist = d; found = { x: i * step - span / 2, z: j * step - span / 2 }; }
+    }
+    return found;
+  };
+  return search((i, j) => at(i, j) >= 4 && slopeAtCell(i, j) < 0.22 && coreBuildableFrac(i, j, 240) >= 0.65 && ringDry(i, j))
+    ?? search((i, j) => at(i, j) >= 4 && slopeAtCell(i, j) < 0.24 && coreBuildableFrac(i, j, 240) >= 0.45 && ringDry(i, j))
+    ?? search((i, j) => at(i, j) >= 4 && ringDry(i, j))
+    ?? search((i, j) => at(i, j) >= 1.2)
+    ?? { x: clampX, z: clampZ };
 }
 
 // The one name a place is known by: its region's id, and so the key its board is founded, registered and kept under
@@ -435,9 +460,10 @@ export function boardRequestFor({ region, heights, port, year: yearAsked = null,
     }
   }
 
-  // An Old World city is founded about its port, a native or planted town at its own recorded site: on dry ground,
-  // however low on its bank, there; in the water or on the strand, on the nearest terrace above it.
-  const sitePos = cityAtPort && held && !held.native && !held.colonial ? { x: rawX, z: rawZ } : runtimeBoardFoundingSite(heights, span, rawX, rawZ);
+  // Every settlement (baked or runtime) is founded on dry ground: if the recorded port centre sits on dry
+  // ground (>= 1 m), runtimeBoardFoundingSite keeps it untouched; if it sits in water (e.g. Porto on the Douro),
+  // it steps onto the nearest dry bank terrace above it.
+  const sitePos = runtimeBoardFoundingSite(heights, span, rawX, rawZ);
   const seed = seedAsked ?? ((region.vegetationSeed ?? region.seed ?? ((Math.imul(Math.round(region.latitude * 1000), 73856093) ^ Math.imul(Math.round(region.longitude * 1000), 19349663)) >>> 0)) || 1550);
   const request = boardRequest({
     heights, span, seed, era: year, seat: seatAsked ?? seat,

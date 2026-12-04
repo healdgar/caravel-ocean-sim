@@ -513,3 +513,70 @@ test('waterfront wharves chain continuously along shoreline contours and roadsid
   assert.doesNotMatch(cityContinuumMaterial(TERRAIN_CITY).wgsl(), /continuumStretch|keepProb|continuumThin|continuumProfileThin/);
   assert.match(CITY_SELECT, /splatScale=continuumProfileThin\(span,/);
 });
+
+test('all 47 baked boards match current game.js, have zero freestanding wallhouse perimeter rings, and no collapsed Old World capitals', () => {
+  const programHash = createHash('sha256')
+    .update(readFileSync(new URL('../assets/board/game.js', import.meta.url), 'utf8'))
+    .digest('hex');
+  const nativeLayouts = new Set(['square', 'rows', 'dispersed', 'plaza', 'compound', 'circle', 'cluster']);
+  const keys = Object.keys(BAKED_BOARDS);
+  assert.equal(keys.length, 47);
+
+  for (const key of keys) {
+    const baked = JSON.parse(readFileSync(new URL('../' + BAKED_BOARDS[key], import.meta.url), 'utf8'));
+    const board = baked.board;
+    assert.equal(baked.world?.program, programHash, `${key}: world.program matches assets/board/game.js`);
+
+    // 1. Zero wallhouse chronicle lines or freestanding d=6.5 ribbon chains (len >= 8 at ~10.5 m step).
+    for (const pl of board.places) {
+      for (const entry of pl.past || []) {
+        const line = Array.isArray(entry) ? entry[1] : String(entry);
+        assert.ok(!/built into what was left of it/i.test(line), `${key} (${pl.name}): legacy wallhouse chronicle entry found`);
+      }
+    }
+    const stand = board.buildings.stand;
+    const d65 = [];
+    for (let i = 0; i < board.buildings.count; i++) {
+      if (Math.abs(stand[i * 6 + 4] - 6.5) < 0.05) d65.push(i);
+    }
+    if (d65.length >= 8) {
+      const seen = new Set();
+      let maxChain = 0;
+      for (const start of d65) {
+        if (seen.has(start)) continue;
+        const q = [start]; seen.add(start);
+        for (let qi = 0; qi < q.length; qi++) {
+          const a = q[qi], ax = stand[a * 6], az = stand[a * 6 + 1];
+          for (const b of d65) {
+            if (seen.has(b)) continue;
+            const d = Math.hypot(stand[b * 6] - ax, stand[b * 6 + 1] - az);
+            if (d > 7 && d < 14) { seen.add(b); q.push(b); }
+          }
+        }
+        if (q.length > maxChain) maxChain = q.length;
+      }
+      assert.ok(maxChain < 8, `${key}: freestanding d=6.5 wallhouse ribbon chain of length ${maxChain}`);
+    }
+
+    // 2. No collapsed Old World or Colonial capital (e.g. Porto gorge collapse).
+    const p0 = board.places[0];
+    let p0Count = 0;
+    for (let i = 0; i < board.buildings.count; i++) {
+      const bx = stand[i * 6], bz = stand[i * 6 + 1];
+      let best = 0, bestD = Infinity;
+      for (let pi = 0; pi < board.places.length; pi++) {
+        const d = Math.hypot(bx - board.places[pi].x, bz - board.places[pi].z);
+        if (d < bestD) { bestD = d; best = pi; }
+      }
+      if (best === 0) p0Count++;
+    }
+    if (!nativeLayouts.has(p0.layout) && p0.people >= 200) {
+      const pplPerBld = p0.people / Math.max(1, p0Count);
+      assert.ok(pplPerBld <= 12, `${key} (${p0.name}): collapsed capital (${p0.people} people in ${p0Count} buildings = ${pplPerBld.toFixed(1)} ppl/bld)`);
+    }
+    if (key === 'porto:1550') {
+      assert.equal(p0.name, 'Porto');
+      assert.ok(p0Count >= 400, `porto:1550 capital Porto has ${p0Count} buildings (expected >= 400)`);
+    }
+  }
+});

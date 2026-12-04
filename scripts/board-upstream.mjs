@@ -722,6 +722,78 @@ function familyMove(s,si,h,Ss){`,
     find: 'h._movedY=year();householdAccount(h).movingTo=best;',
     replace: 'h._movedY=year();householdAccount(h).movingTo=best;jobMoved(s,o,h.tr,A&&A.assets._incY);',
   },
+  {
+    why: 'When a town outgrows an earlier wall circuit, stamping freestanding streetless tier-2 wallhouse ribbons every 10.5 m along abandoned outer arcs (or turning uncrossed outer arcs into circular ring roads via rr()<0.4) builds artificial perimeter rings with no streets and no rendered wall behind them. Only convert an abandoned inner curtain stretch into a wallst street along the built span actually crossed by >= 3 streets, and let normal street-and-lot growth absorb the cleared ground.',
+    find:
+      '    for(const r of runs){\n' +
+      "      const cross=s.streets.filter(st=>!st.hidden&&!st.gone&&st.kind!=='edge'&&st.pts.some((u,i)=>i>0&&r.some((p,j)=>j>0&&segSegDist(r[j-1],p,st.pts[i-1],u)<1))).length;\n" +
+      "      if((cross>=3||rr()<0.4)&&!pathHitsBldg(smoothPath(r,1),HW*1.1)){if(addStreet(smoothPath(r,1),HW*1.1,'wallst'))street++;continue;}\n" +
+      '      s.relicWalls.push(r.map(p=>({x:p.x,z:p.z})));\n' +
+      '      const q=resample(r,10.5);\n' +
+      '      for(let i=1;i<q.length-1;i++){const p=q[i],dx=q[i+1].x-q[i-1].x,dz=q[i+1].z-q[i-1].z,L=Math.hypot(dx,dz)||1,ix=C.x-p.x,iz=C.z-p.z,il=Math.hypot(ix,iz)||1;\n' +
+      '        const f={x:p.x+ix/il*1.2,z:p.z+iz/il*1.2,w:8.5+rr()*1.5,d:6.5,rot:-Math.atan2(dz,dx)};\n' +
+      '        if(!fits(f,0.2))continue;\n' +
+      "        place(rr()<0.3?'burgher':'house',2,f,'residential',1+rr()*0.25,{wallhouse:true,fx:ix/il,fz:iz/il});houses++;}\n" +
+      '    }',
+    replace:
+      '    for(const r of runs){\n' +
+      "      const hitIdx=[];for(let j=1;j<r.length;j++){if(s.streets.some(st=>!st.hidden&&!st.gone&&st.kind!=='edge'&&st.pts.some((u,i)=>i>0&&segSegDist(r[j-1],r[j],st.pts[i-1],u)<1)))hitIdx.push(j);}\n" +
+      "      const cross=s.streets.filter(st=>!st.hidden&&!st.gone&&st.kind!=='edge'&&st.pts.some((u,i)=>i>0&&r.some((p,j)=>j>0&&segSegDist(r[j-1],p,st.pts[i-1],u)<1))).length;\n" +
+      "      if(cross>=3&&hitIdx.length>=2){const span=r.slice(Math.max(0,hitIdx[0]-1),Math.min(r.length,hitIdx[hitIdx.length-1]+1)),sm=smoothPath(span,1);if(sm.length>=3&&!pathHitsBldg(sm,HW*1.1)&&addStreet(sm,HW*1.1,'wallst'))street++;}\n" +
+      '    }',
+  },
+  {
+    why: 'Settlement siting must reject unbuildable cliff slopes (>= 0.34) and cramped gorge ledges (< 8 buildable cells in the surrounding 5x5 core) so a town center always stands on genuine buildable ground overlooking its harbor rather than collapsing in a narrow river gorge.',
+    find:
+      '    if(W.water[i]||W.h[i]<3||W.h[i]>260)return -1;\n',
+    replace:
+      '    if(W.water[i]||W.h[i]<3||W.h[i]>260||slopeAt(cx,cz)>=0.34)return -1;\n',
+  },
+  {
+    why: 'Require at least 8 dry buildable cells (< 0.32 slope) in the 5x5 box around a settlement site so towns never pin onto isolated 1-cell gorge shelves.',
+    find: '    let flat=0;for(let dz=-2;dz<=2;dz++)for(let dx=-2;dx<=2;dx++)if(inB(cx+dx,cz+dz)&&slopeAt(cx+dx,cz+dz)<0.15&&!W.water[cIdx(cx+dx,cz+dz)])flat++;',
+    replace: '    let flat=0,dry=0;for(let dz=-2;dz<=2;dz++)for(let dx=-2;dx<=2;dx++)if(inB(cx+dx,cz+dz)&&!W.water[cIdx(cx+dx,cz+dz)]){const sl=slopeAt(cx+dx,cz+dz);if(sl<0.32)dry++;if(sl<0.15)flat++;}\n    if(dry<8)return -1;',
+  },
+  {
+    why: 'A real-map historic site proximity bonus must never override score(cx,cz) < 0 (water, low strand, or unbuildable cliff); previously adding +174 to -1 founded Porto inside the Douro River with only 5 buildings for 3,177 people.',
+    find:
+      '  for(let cz=4;cz<GRID-4;cz+=2)for(let cx=4;cx<GRID-4;cx+=2){let s=score(cx,cz);\n' +
+      "    if(RSITES.length){const x=cellX(cx),z=cellZ(cz);for(const q of RSITES){const d=dist2d(x,z,q.x,q.z);if(d<CELL*2.2)s+=14+q.w*16;}} // where the region's towns really stood\n" +
+      '    if(s>20)cand.push({cx,cz,s});}',
+    replace:
+      '  for(let cz=4;cz<GRID-4;cz+=2)for(let cx=4;cx<GRID-4;cx+=2){let s=score(cx,cz);if(s<0)continue;\n' +
+      "    if(RSITES.length){const x=cellX(cx),z=cellZ(cz);for(const q of RSITES){const d=dist2d(x,z,q.x,q.z);if(d<CELL*2.2)s+=14+q.w*16;}} // where the region's towns really stood\n" +
+      '    if(s>20)cand.push({cx,cz,s});}\n' +
+      '  if(RSITES.length&&!cand.some(c=>dist2d(cellX(c.cx),cellZ(c.cz),RSITES[0].x,RSITES[0].z)<CELL*2.2)){let near=null,nd=CELL*3.9;for(let cz=4;cz<GRID-4;cz+=2)for(let cx=4;cx<GRID-4;cx+=2){const s0=score(cx,cz);if(s0<0)continue;const d=dist2d(cellX(cx),cellZ(cz),RSITES[0].x,RSITES[0].z);if(d<nd){nd=d;near={cx,cz,s:s0};}}if(near){const hit=cand.find(c=>c.cx===near.cx&&c.cz===near.cz);if(hit)hit.s+=14+RSITES[0].w*16;else cand.push({cx:near.cx,cz:near.cz,s:near.s+14+RSITES[0].w*16});}}',
+  },
+  {
+    why: 'Open town squares (forums, plazas, largos in s.places) are paved public space bridging all streets that enter them; previously streetGraph skipped kind===\'edge\' so when kings\' roads exited toward a waterfront (as at Porto on the Douro), every Roman grid street on the landward side of the forum stayed disconnected from root and received zero buildings.',
+    find: '  let root=-1,bd=90;for(let i=0;i<N.length;i++)if(!N[i].st.castlePath){const d=dist2d(N[i].x,N[i].z,s.pos.x,s.pos.z);if(d<bd&&accessClear(s.pos,N[i])){root=i;bd=d;}}',
+    replace:
+      '  for(const pl of s.places||[]){const pr=(Array.isArray(pl.r)?Math.max(...pl.r):Number(pl.r)||0)+12;if(!(pr>12))continue;const ring=[];let hub=-1,hd=1e9;for(let i=0;i<N.length;i++){if(N[i].st.castlePath)continue;const d=dist2d(N[i].x,N[i].z,pl.x,pl.z);if(d<=pr&&accessClear(pl,N[i])){ring.push(i);if(d<hd){hd=d;hub=i;}}}if(hub>=0)for(const ri of ring)if(ri!==hub)link(hub,ri);} // an open square joins the streets that enter it\n' +
+      '  let root=-1,bd=90;for(let i=0;i<N.length;i++)if(!N[i].st.castlePath){const d=dist2d(N[i].x,N[i].z,s.pos.x,s.pos.z);if(d<bd&&accessClear(s.pos,N[i])){root=i;bd=d;}}',
+  },
+  {
+    why: 'buildRoads previously built only a bare N-1 spanning tree, so a coastal or river-gorge capital (like Porto on the Douro) could end up with all of its king\'s roads exiting toward the river while nearby inland towns on the same landmass (Massarelos, Cedofeita across the Rio da Vila) connected only to each other, leaving the capital walled off behind a small stream with no bridged landward highway. Ensure the capital connects by bridged king\'s roads to its nearest same-landmass neighbors in uncovered exit directions (up to 4 direct spokes).',
+    find:
+      '    connected.push(i);\n' +
+      '  }\n' +
+      '  // settlement-graph routing (BFS), route(a,b) => polyline',
+    replace:
+      '    connected.push(i);\n' +
+      '  }\n' +
+      '  {const cap=W.settlements[0],c0=compOf(cap),linked=new Set([0]),dirs=[];\n' +
+      '    const dirOf=r=>{const p=r.a===0?r.path:[...r.path].reverse(),q=p[Math.min(p.length-1,12)]||p[p.length-1],L=dist2d(q.x,q.z,cap.pos.x,cap.pos.z)||1;return [(q.x-cap.pos.x)/L,(q.z-cap.pos.z)/L];};\n' +
+      '    for(const r of W.roads)if(r.a===0||r.b===0){linked.add(r.a===0?r.b:r.a);dirs.push(dirOf(r));}\n' +
+      '    const extra=W.settlements.map((s,i)=>({s,i,d:dist2d(s.pos.x,s.pos.z,cap.pos.x,cap.pos.z)})).filter(o=>o.i>0&&!linked.has(o.i)&&compOf(o.s)===c0&&o.d<3200).sort((x,y)=>x.d-y.d);\n' +
+      '    for(const o of extra){if(dirs.length>=4)break;const L=o.d||1,dx=(o.s.pos.x-cap.pos.x)/L,dz=(o.s.pos.z-cap.pos.z)/L;\n' +
+      '      if(dirs.some(([rx,rz])=>rx*dx+rz*dz>0.5))continue;\n' +
+      '      const cells=roadAstar(cIdx(o.s.cx,o.s.cz),cIdx(cap.cx,cap.cz));if(!cells)continue;\n' +
+      '      const raw=cells.map(c=>({x:cellX(c%GRID),z:cellZ((c/GRID)|0)})),path=resample(smoothPath(resample(raw,9),14),8);\n' +
+      '      for(const c of cells)if(!W.water[c])W.roadCells[c]=1;\n' +
+      '      const nr={a:o.i,b:0,path,len:polyLen(path)};W.roads.push(nr);linked.add(o.i);dirs.push(dirOf(nr));}}\n' +
+      '  // settlement-graph routing (BFS), route(a,b) => polyline',
+  },
 ]);
 
 // Staged upstream simulation changes ready to copy back into Castle and Commons' index.html and to promote into
@@ -907,7 +979,14 @@ export const BOARD_UPSTREAM_PENDING = Object.freeze([
       '  const S=W.settlements||[],srcIdx=b.si>=0?b.si:hubSi,dstIdx=b.destSi>=0?b.destSi:hubSi,srcS=S[srcIdx],dstS=S[dstIdx];\n' +
       '  if(srcS?.stores&&dstS?.stores&&srcIdx!==dstIdx&&b.good&&b.qty>0){\n' +
       '    const availStock=Math.max(0,Number(srcS.stores[b.good])||0),moved=Math.min(availStock,Math.max(0,Number(b.qty)||0));\n' +
-      '    if(moved>0){srcS.stores[b.good]=Math.max(0,availStock-moved);dstS.stores[b.good]=(Number(dstS.stores[b.good])||0)+moved;}\n' +
+      '    if(moved>0){\n' +
+      '      srcS.stores[b.good]=Math.max(0,availStock-moved);\n' +
+      '      dstS.stores[b.good]=(Number(dstS.stores[b.good])||0)+moved;\n' +
+      "      if(typeof offer==='function'&&typeof GOODBASE!=='undefined'&&dstS.storage){\n" +
+      '        const resPx=((GOODBASE[b.good]||1)/(W.coinWeight||1))*0.75;\n' +
+      "        try{offer(dstS,b.good,'out',moved,resPx);}catch{/* ignore if storage lacks lot */}\n" +
+      '      }\n' +
+      '    }\n' +
       '  }\n' +
       '  const prevSi=b.si,prevFrom=b.from;b.si=b.destSi;b.destSi=prevSi;b.from=b.to;b.to=prevFrom;b.forward=!b.forward;\n' +
       '  if(Array.isArray(b.points)&&b.points.length>=2)b.points=[...b.points].reverse();\n' +

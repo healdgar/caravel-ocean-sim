@@ -862,6 +862,12 @@ export function createVoyageController(cfg) {
     addLog(voyage, `Ordered the helmsman to steer ${compassPointName(helmsman.compassCourse)} by the compass.`, 'order');
     emit('change');
   }
+  function setDestination(target) {
+    if (!voyage || !target || !Number.isFinite(target.lat) || !Number.isFinite(target.lon)) return;
+    voyage.destination = { lat: target.lat, lon: target.lon, name: target.name ?? 'Destination' };
+    saveState();
+    emit('change');
+  }
   /** Course laid on the chart in TRUE degrees; the pilot converts with his believed variation. */
   function layCourse(courseTrue, target = null) {
     promoteActive();
@@ -1911,6 +1917,7 @@ export function createVoyageController(cfg) {
     manualSteering,
     setWarp,
     orderCompassCourse,
+    setDestination,
     layCourse,
     alterCourse,
     keepHerSo,

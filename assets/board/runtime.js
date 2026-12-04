@@ -3669,6 +3669,17 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     const S = W.settlements || [];
     const now = day();
 
+    // Consolidate sea & river cargo consignments by physical corridor (`origin>dest`) into a bounded number of
+    // persistent coastal packet ships (1..3 per sea corridor) and river barges (1..4 per river corridor).
+    // Real merchants share vessels on a crossing instead of launching 36 tall ships in a conga line that all expire
+    // together on the next 1-day board tick; every underlying consignment key is preserved in `caravanKeys` for MARITIME_PILOT.
+    const waterCorridors = new Map();
+    const stableHash32 = (str) => {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
+      return h;
+    };
+
     // 100% genuine `W.caravans` consignments (`cart` | `river` | `sea`) — zero synthetic road-parcel filler.
     (W.caravans || []).forEach((c, index) => {
       if (!c || c.gone || c.robbed || !Array.isArray(c.poly) || c.poly.length < 2) return;
@@ -3744,59 +3755,118 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         return;
       }
 
-      const entry = {
-        key: baseKey,
-        index,
-        mode,
-        good: String(c.good ?? ''),
-        qty: Math.round(c.qty || 0),
-        origin: c.origin,
-        dest: c.dest,
-        depart: c.departDay,
-        arrive: c.arriveDay,
-        halted: !!c.halted,
-        carts: 1,
-        phaseOffset: +(((index * 0.23) % 0.88) + 0.06).toFixed(4),
-        points: pts,
-      };
-      if (mode === 'river') {
-        const homePort = W?.settlements?.[c.origin ?? 0]?.name || 'Ribatejo';
-        const shipName = c.shipName || `Barca #${index + 1}`;
-        entry.shipName = shipName;
-        entry.homePort = homePort;
-        entry.pilot = c.pilot ? {
-          id: c.pilot.id,
-          name: String(c.pilot.name || 'Barqueiro'),
-          role: 'river pilot',
-          settlementId: c.pilot.settlementId ?? c.origin ?? 0,
-          trade: 'boatman',
-          homePort,
-          shipName,
-        } : null;
-        entry.oarsmen = Math.max(2, Array.isArray(c.oarsmen) ? c.oarsmen.length : 4);
-        entry.crew = Array.isArray(c.oarsmen) ? c.oarsmen.map((o) => ({
-          id: o.id,
-          name: String(o.name || 'Remador'),
-          role: 'oarsman',
-          settlementId: o.settlementId ?? c.origin ?? 0,
-          trade: 'boatman',
-          homePort,
-          shipName,
-        })) : [];
-      } else if (mode === 'sea') {
-        if (!c.captain || !c.merchant || !Array.isArray(c.crew) || !c.crew.length) {
-          staffSeaCaravan(c, index);
-        }
-        entry.shipName = String(c.shipName || '');
-        entry.homePort = String(c.homePort || '');
-        entry.pilot = c.pilot ? { ...c.pilot } : (c.captain ? { id: c.captain.id, name: c.captain.name, settlementId: c.origin ?? 0, trade: 'shipmaster' } : null);
-        entry.captain = c.captain ? { ...c.captain } : null;
-        entry.merchant = c.merchant ? { ...c.merchant } : null;
-        entry.crew = Array.isArray(c.crew) ? c.crew.map((m) => ({ ...m })) : [];
-        seaOut.push(entry);
+      if (mode === 'sea' && (!c.captain || !c.merchant || !Array.isArray(c.crew) || !c.crew.length)) {
+        staffSeaCaravan(c, index);
       }
-      out.push(entry);
+      const corridorKey = (c.origin != null && c.dest != null)
+        ? `${mode}:${c.origin}>${c.dest}`
+        : `${mode}:${Math.round((pts[0] || 0) / 80)},${Math.round((pts[1] || 0) / 80)}>${Math.round((pts[pts.length - 2] || 0) / 80)},${Math.round((pts[pts.length - 1] || 0) / 80)}`;
+      let bucket = waterCorridors.get(corridorKey);
+      if (!bucket) {
+        bucket = { mode, corridorKey, origin: c.origin, dest: c.dest, pts, items: [], totalQty: 0 };
+        waterCorridors.set(corridorKey, bucket);
+      }
+      const qty = Math.max(1, Math.round(c.qty || 1));
+      bucket.totalQty += qty;
+      bucket.items.push({ c, index, baseKey, qty, pts });
     });
+
+    if (!W._corridorVessels) W._corridorVessels = new Map();
+    const corridorCache = W._corridorVessels;
+    for (const bucket of waterCorridors.values()) {
+      const { mode, corridorKey, origin, dest, items, totalQty } = bucket;
+      const isSea = mode === 'sea';
+      const maxSlots = isSea ? 3 : 4;
+      const tonnagePerVessel = isSea ? 80 : 60;
+      const vesselCount = Math.min(maxSlots, items.length, Math.max(1, Math.ceil(totalQty / tonnagePerVessel)));
+      const slots = Array.from({ length: vesselCount }, () => []);
+      for (let i = 0; i < items.length; i++) slots[i % vesselCount].push(items[i]);
+
+      for (let slotIdx = 0; slotIdx < vesselCount; slotIdx++) {
+        const group = slots[slotIdx];
+        if (!group.length) continue;
+        const lead = group[0];
+        const c = lead.c;
+        const laneKey = `lane:${corridorKey}:${slotIdx}`;
+        const h = stableHash32(laneKey);
+        const phaseOffset = +(0.08 + (((h % 1000) / 1000 + slotIdx * 0.381966) % 1) * 0.84).toFixed(4);
+        const cargo = {};
+        const caravanKeys = [];
+        let qtySum = 0;
+        let minDepart = Infinity, maxArrive = -Infinity;
+        let halted = true;
+        for (const it of group) {
+          const g = String(it.c.good ?? 'grain');
+          cargo[g] = (cargo[g] || 0) + it.qty;
+          qtySum += it.qty;
+          caravanKeys.push(it.baseKey);
+          if (Number.isFinite(it.c.departDay)) minDepart = Math.min(minDepart, it.c.departDay);
+          if (Number.isFinite(it.c.arriveDay)) maxArrive = Math.max(maxArrive, it.c.arriveDay);
+          if (!it.c.halted) halted = false;
+        }
+        const cached = corridorCache.get(laneKey) || null;
+        const entry = {
+          key: laneKey,
+          caravanKeys,
+          index: lead.index,
+          mode,
+          good: String(c.good ?? ''),
+          qty: qtySum,
+          cargo,
+          origin,
+          dest,
+          depart: Number.isFinite(minDepart) ? minDepart : now,
+          arrive: Number.isFinite(maxArrive) ? Math.max((Number.isFinite(minDepart) ? minDepart : now) + 0.5, maxArrive) : (now + 2),
+          halted,
+          carts: 1,
+          phaseOffset,
+          points: lead.pts,
+        };
+        if (mode === 'river') {
+          const homePort = cached?.homePort || W?.settlements?.[origin ?? 0]?.name || 'Ribatejo';
+          const shipName = cached?.shipName || c.shipName || `Barca ${homePort} #${slotIdx + 1}`;
+          entry.shipName = shipName;
+          entry.homePort = homePort;
+          entry.pilot = cached?.pilot || (c.pilot ? {
+            id: c.pilot.id,
+            name: String(c.pilot.name || 'Barqueiro'),
+            role: 'river pilot',
+            settlementId: c.pilot.settlementId ?? origin ?? 0,
+            trade: 'boatman',
+            homePort,
+            shipName,
+          } : null);
+          entry.oarsmen = cached?.oarsmen || Math.max(2, Array.isArray(c.oarsmen) ? c.oarsmen.length : 4);
+          entry.crew = cached?.crew || (Array.isArray(c.oarsmen) ? c.oarsmen.map((o) => ({
+            id: o.id,
+            name: String(o.name || 'Remador'),
+            role: 'oarsman',
+            settlementId: o.settlementId ?? origin ?? 0,
+            trade: 'boatman',
+            homePort,
+            shipName,
+          })) : []);
+          if (!cached && entry.pilot) {
+            corridorCache.set(laneKey, { homePort, shipName, pilot: entry.pilot, oarsmen: entry.oarsmen, crew: entry.crew });
+          }
+        } else {
+          entry.shipName = cached?.shipName || String(c.shipName || '');
+          entry.homePort = cached?.homePort || String(c.homePort || '');
+          entry.pilot = cached?.pilot || (c.pilot ? { ...c.pilot } : (c.captain ? { id: c.captain.id, name: c.captain.name, settlementId: origin ?? 0, trade: 'shipmaster' } : null));
+          entry.captain = cached?.captain || (c.captain ? { ...c.captain } : null);
+          entry.merchant = cached?.merchant || (c.merchant ? { ...c.merchant } : null);
+          entry.crew = cached?.crew || (Array.isArray(c.crew) ? c.crew.map((m) => ({ ...m })) : []);
+          if (!cached && entry.shipName) {
+            corridorCache.set(laneKey, {
+              shipName: entry.shipName, homePort: entry.homePort, pilot: entry.pilot,
+              captain: entry.captain, merchant: entry.merchant, crew: entry.crew,
+            });
+          }
+          seaOut.push(entry);
+        }
+        out.push(entry);
+      }
+    }
 
     const riders = collectMountedRoadRiders(now);
     const shipList = ships();

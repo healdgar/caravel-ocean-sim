@@ -559,3 +559,116 @@ test('grounded NPC trade vessel backs off shoal into deeper water without spinni
   }
   assert.ok(ai.x > 8 && bedAt(ai.x) < -2.8, `grounded vessel should kedge/back off shoal into deeper water (x=${ai.x.toFixed(1)}, bed=${bedAt(ai.x).toFixed(2)})`);
 });
+
+test('vesselHydroStateBuffer uses 64-byte stride (zero cross-slot sky launch/drop corruption) and preserves anchored roadstead berths', async (t) => {
+  const env = createMockTradeEnv();
+  const hydroWrites = [];
+  let hydroBuf = null;
+  const origCreate = env.mockDevice.createBuffer.bind(env.mockDevice);
+  env.mockDevice.createBuffer = (desc) => {
+    const b = origCreate(desc);
+    if (desc?.label === 'trade vessel hydro state') hydroBuf = b;
+    return b;
+  };
+  const origWrite = env.mockDevice.queue.writeBuffer.bind(env.mockDevice.queue);
+  env.mockDevice.queue.writeBuffer = (buf, offset, data, ...rest) => {
+    if (buf && buf === hydroBuf) {
+      hydroWrites.push({ offset, byteLength: data?.byteLength ?? 0, firstFloat: data?.[0] });
+    }
+    return origWrite(buf, offset, data, ...rest);
+  };
+
+  const tv = await createTradeVessels({
+    device: env.mockDevice,
+    shader: async () => ({}),
+    computePipe: async () => ({ getBindGroupLayout: () => ({}) }),
+    resources: env.mockResources,
+    fetchAsset: env.fetchAsset,
+  });
+  t.after(() => tv.destroy());
+
+  const uplandReaches = [{
+    seaConnected: false,
+    stations: Array.from({ length: 40 }, (_, i) => ({
+      wx: 800 + i * 15, wz: 400, hw: 14, wy: 49.5, depth: 2.6, vx: 0.5, vz: 0,
+    })),
+  }];
+  const places = [{ x: 0, z: 0, kind: 'capital', harbor: true }];
+  const listA = Array.from({ length: 8 }, (_, k) => ({
+    key: `lane:river:1>2:${k}`,
+    mode: 'river',
+    good: 'grain',
+    qty: 12,
+    depart: 1,
+    arrive: 5,
+    points: [820, 400, 1050, 400, 1300, 400],
+  }));
+  tv.setTraffic({ day: 2, list: listA, ships: [] }, { x: 0, z: 0 }, uplandReaches, places, { bridges: [] });
+
+  assert.ok(hydroWrites.length >= 8, `expected hydro init writes for spawned vessels (got ${hydroWrites.length})`);
+  const offsets = new Set();
+  for (const w of hydroWrites) {
+    assert.equal(w.byteLength, 64, `VesselHydroState init write must be full 64 bytes (got ${w.byteLength})`);
+    assert.equal(w.offset % 64, 0, `VesselHydroState byte offset must be 64-byte aligned (got ${w.offset})`);
+    assert.ok(!offsets.has(w.offset), `no two newly spawned vessels may write overlapping hydroState offset ${w.offset}`);
+    offsets.add(w.offset);
+  }
+
+  // Record initial roadstead positions, then push a new docked ship + new traffic rebuild and verify anchored roadsteads never teleport.
+  const beforeRoad = new Map(tv.getTargetVessels().filter((b) => String(b.id).startsWith('roadstead:')).map((b) => [b.id, { x: b.x, z: b.z }]));
+  assert.ok(beforeRoad.size >= 1, 'at least one anchored roadstead vessel exists');
+  tv.stepSimulation(0.25, 2.0, { windVec: [6, 0], storm: false }, null);
+  tv.setTraffic({
+    day: 3,
+    list: [
+      ...listA.slice(2),
+      { key: 'lane:sea:0>3:0', caravanKeys: ['cargo:0:10', 'cargo:0:11'], mode: 'sea', good: 'wine', qty: 30, depart: 2, arrive: 6, points: [0, -250, 0, -900, 0, -1600] },
+    ],
+    ships: [{ id: 99, phase: 'dock', arch: 3, berth: { x: [...beforeRoad.values()][0].x + 20, z: [...beforeRoad.values()][0].z + 20 } }],
+  }, { x: 0, z: 0 }, uplandReaches, places, { bridges: [] });
+  for (let s = 1; s <= 12; s++) tv.stepSimulation(0.25, 2.0 + s * 0.25, { windVec: [6, 0], storm: false }, null);
+  for (const b of tv.getTargetVessels()) {
+    if (!beforeRoad.has(b.id)) continue;
+    const prev = beforeRoad.get(b.id);
+    const drift = Math.hypot(b.x - prev.x, b.z - prev.z);
+    assert.ok(drift < 3.0, `anchored ${b.id} must stay moored without teleporting on traffic sync (drifted ${drift.toFixed(2)} m)`);
+  }
+  // Consolidated corridor vessel reports every underlying consignment key in getMaritimeReport().
+  const rep = tv.getMaritimeReport();
+  const keys = new Set(rep.caravans.map((c) => c.key));
+  assert.ok(keys.has('cargo:0:10') && keys.has('cargo:0:11'), 'consolidated corridor vessel reports all underlying caravanKeys');
+
+  // Reversing or reassigning a matched riverBoat's polyline on setTraffic must NEVER teleport the barge!
+  tv.setTraffic({
+    day: 4,
+    riverBoats: [{ id: 4, good: 'grain', qty: 10, depart: 3, arrive: 6, points: [820, 400, 1050, 400, 1300, 400] }],
+  }, { x: 0, z: 0 }, uplandReaches, places, { bridges: [] });
+  for (let s = 1; s <= 10; s++) tv.stepSimulation(0.25, 6.0 + s * 0.25, { windVec: [4, 0], storm: false }, null);
+  const rbBefore = tv.getTargetVessels().find((b) => b.id === 'riverBoat:4');
+  assert.ok(rbBefore, 'riverBoat:4 exists');
+  const prevX = rbBefore.x, prevZ = rbBefore.z;
+  // Send reversed polyline on same reach:
+  tv.setTraffic({
+    day: 5,
+    riverBoats: [{ id: 4, good: 'wine', qty: 14, depart: 4, arrive: 7, points: [1300, 400, 1050, 400, 820, 400] }],
+  }, { x: 0, z: 0 }, uplandReaches, places, { bridges: [] });
+  tv.stepSimulation(0.25, 9.0, { windVec: [4, 0], storm: false }, null);
+  const rbAfter = tv.getTargetVessels().find((b) => b.id === 'riverBoat:4');
+  const rbJump = Math.hypot(rbAfter.x - prevX, rbAfter.z - prevZ);
+  assert.ok(rbJump < 25, `matched riverBoat:4 must re-project routeS instead of teleporting on reversed polyline (jumped ${rbJump.toFixed(1)} m)`);
+});
+
+test('architectural boat-stability contracts: no land-sphere culling of tradeVessels, preserveSnapshot, 64B hydro, corridor consolidation', async () => {
+  const fs = await import('node:fs');
+  const terrainSrc = fs.readFileSync(new URL('../js/terrain.js', import.meta.url), 'utf8');
+  const vesselContSrc = fs.readFileSync(new URL('../js/vessel-continuum.js', import.meta.url), 'utf8');
+  const runtimeSrc = fs.readFileSync(new URL('../assets/board/runtime.js', import.meta.url), 'utf8');
+  const tradeSrc = fs.readFileSync(new URL('../js/trade-vessels.js', import.meta.url), 'utf8');
+
+  assert.doesNotMatch(terrainSrc, /isSectionVisible\([^)]*\)\s*tradeVessels\.draw/, 'tradeVessels.draw must never be gated by activeRegion land bounding sphere');
+  assert.match(terrainSrc, /preserveSnapshot:true/, 'applyUpgradedPack preserves live board traffic snapshot');
+  assert.match(terrainSrc, /tradeVessels\?\.setWorldOffset\?\.\(/, 'terrain worldOffset syncs tradeVessels');
+  assert.doesNotMatch(tradeSrc, /hydroSlot\s*\*\s*32\b/, 'trade-vessels must never write 64-byte VesselHydroState at 32-byte stride');
+  assert.match(vesselContSrc, /continuumRecords\[0u\]/, 'vesselContinuumMask indexes single-instance record 0u, not seed');
+  assert.match(runtimeSrc, /lane:\$\{corridorKey\}:/, 'board runtime consolidates sea/river consignments into persistent corridor vessels');
+});

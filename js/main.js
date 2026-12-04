@@ -3775,7 +3775,7 @@ async function main() {
     chartDrawer=createChartDrawer({
       dock:cameraDock,
       onSetCourse:({courseTrue,target,setDestination})=>{
-        if(setDestination&&voyageCtl.active){voyageCtl.voyage.destination={lat:target.lat,lon:target.lon,name:'Destination'};return;}
+        if(setDestination&&voyageCtl.active){voyageCtl.setDestination({lat:target.lat,lon:target.lon,name:target.name??'Destination'});return;}
         voyageCtl.layCourse(courseTrue,setDestination?target:null);
       },
       onWarp:id=>{if(!voyageCtl.active)voyageCtl.start();voyageCtl.setWarp(id);},
@@ -5440,6 +5440,14 @@ async function main() {
     if((caravanPlan.frames++%checkEvery)||caravanPlan.asking||boardLife?.state!=='alive')return;
     const herds=terrain?.herds;
     if(!herds)return;
+    const tv=terrain?.tradeVessels??null;
+    // If tradeVessels finished initializing asynchronously AFTER herds already synced the current board day,
+    // replay the cached board snapshot immediately instead of leaving synthetic traffic until the next day turn!
+    if(tv&&caravanPlan.seenVessels!==tv&&caravanPlan.lastAnswer&&caravanPlan.origin){
+      const region=terrain.baseRegion;
+      tv.setTraffic(caravanPlan.lastAnswer,caravanPlan.origin,terrain?.port?.country?.riverReaches??[],terrain?.port?.country?.places??[],{heights:window.oceanLand?.pack?.heights,region,port:terrain?.port,terrain,bridges:terrain.bridges??[]});
+      caravanPlan.seenVessels=tv;
+    }
     if(boardLife.day===caravanPlan.day&&caravanPlan.seen===herds||now-caravanPlan.at<waitMs)return;
     caravanPlan.asking=true;
     boardLife.caravans().then(answer=>{
@@ -5482,8 +5490,9 @@ async function main() {
         caravanPlan.roadFp=roadFp;
         caravanPlan.roadPort=port;
       }
-      terrain?.tradeVessels?.setTraffic(answer,origin,terrain?.port?.country?.riverReaches??[],terrain?.port?.country?.places??[],{heights:window.oceanLand?.pack?.heights,region,port:terrain?.port,terrain,bridges});
-      Object.assign(caravanPlan,{day:answer?.day??boardLife.day,count:combinedRoad.length,seen:herds,at:performance.now(),lastList:combinedRoad,lastAnswer:answer,origin});
+      const tvNow=terrain?.tradeVessels??null;
+      tvNow?.setTraffic(answer,origin,terrain?.port?.country?.riverReaches??[],terrain?.port?.country?.places??[],{heights:window.oceanLand?.pack?.heights,region,port:terrain?.port,terrain,bridges});
+      Object.assign(caravanPlan,{day:answer?.day??boardLife.day,count:combinedRoad.length,seen:herds,seenVessels:tvNow,at:performance.now(),lastList:combinedRoad,lastAnswer:answer,origin});
       syncBoardMarket();
     }).catch(error=>{console.warn('The board\'s caravans:',error);caravanPlan.at=performance.now();}).finally(()=>{caravanPlan.asking=false;});
   }
@@ -6563,6 +6572,13 @@ async function main() {
       // Light from her own fires: the GPU writes it here from its fire records (gunEffects.encodeLights).
       data[51]=0;
       device.queue.writeBuffer(v.hullUBO,0,data);
+      if(!index||followerEnabled){
+        // Update compact detail state BEFORE continuum.place so `reach` includes newly deployed anchors/mooring lines on frame 0.
+        vesselWindScratch[0]=Math.cos(P.windDir*D2R);vesselWindScratch[1]=Math.sin(P.windDir*D2R);vesselWindScratch[2]=settlingBake?0:P.windSpeed;
+        writeVesselDetailState(v.detailState??=new Float32Array(VESSEL_DETAIL_STATE_FLOATS),{boat:ship,
+          code:getShipColorsInfo(ship.damage?.surrendered?'surrender':ship.colors??DEFAULT_SHIP_COLORS).code,surrendered:!!ship.damage?.surrendered,
+          wind:vesselWindScratch,anchor:v.anchor,mooring:index?null:mooringLinesState(dockingBoarding)});
+      }
       v.continuum.place(ship,{important:!index||v===aimedVessel,damaged:hullBelongsDamaged(v),reach:vesselDetailReach(v.detailState,ship)});
       if(v.flood)v.flood.update(ship);
       else if(isWebKit&&(dmg?.holes?.length||dmg?.craters?.length||dmg?.floodingTonnes>0))ensureHullFloodDeferred();
@@ -6587,11 +6603,7 @@ async function main() {
       }
       if(!index||followerEnabled){
         v.pose.update(ship,simTime,settlingBake?0:P.windSpeed);
-        // Her detail's compact state: the colours she wears, the wind, her anchor and, for the player's ship, her mooring.
-        vesselWindScratch[0]=Math.cos(P.windDir*D2R);vesselWindScratch[1]=Math.sin(P.windDir*D2R);vesselWindScratch[2]=settlingBake?0:P.windSpeed;
-        v.pose.updateDetail(writeVesselDetailState(v.detailState??=new Float32Array(VESSEL_DETAIL_STATE_FLOATS),{boat:ship,
-          code:getShipColorsInfo(ship.damage?.surrendered?'surrender':ship.colors??DEFAULT_SHIP_COLORS).code,surrendered:!!ship.damage?.surrendered,
-          wind:vesselWindScratch,anchor:v.anchor,mooring:index?null:mooringLinesState(dockingBoarding)}));
+        if(v.detailState)v.pose.updateDetail(v.detailState);
       }
       if(ship.showProw&&!settlingBake){
         if(isWebKit&&v.anchor?.active&&v.anchorSplash===noAnchorSplash&&getShipParts(v.modelId).equipment.anchor!==null)ensureAnchorsDeferred();

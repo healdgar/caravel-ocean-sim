@@ -2571,7 +2571,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     meadowGrass?.sync({region:activeRegion,heights,biome,beaches:proceduralPack.beaches??null,port:proceduralPack.port??null,city:upgradedPack.city??proceduralPack.city??null,board:upgradedPack.board??proceduralPack.board??null,inlandWater:upgradedPack.inlandWater??proceduralPack.inlandWater??null});
     populateVineyards(upgradedPack.board??proceduralPack.board??null,upgradedPack.city??proceduralPack.city??null,proceduralPack.port??null);
     if(upgradedPack.port?.country?.board){
-      tradeVessels?.setTraffic(null,activeRegion,upgradedPack.port.country.riverReaches??[],upgradedPack.port.country.places??[],{heights,region:activeRegion,port:upgradedPack.port,bridges:upgradedPack.port.country.bridges??[],inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx-worldOffset.x,wz-worldOffset.z):null});
+      tradeVessels?.setTraffic(null,activeRegion,upgradedPack.port.country.riverReaches??[],upgradedPack.port.country.places??[],{heights,region:activeRegion,port:upgradedPack.port,bridges:upgradedPack.port.country.bridges??[],preserveSnapshot:true,inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx-worldOffset.x,wz-worldOffset.z):null});
     }
     proceduralPack.surveyHeights=upgradedPack.surveyHeights??null;
     const registeredBoard=!upgradedPack.city?(bakedBoardFor(activeRegion)?.board??null):null;
@@ -3199,7 +3199,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       boulderContinuum?.setWorldOffset(nx,nz);vineyardContinuum?.setWorldOffset(nx,nz);meadowGrass?.setWorldOffset(nx,nz);
       for(const sec of loadedSections.values())sec.meadowGrass?.setWorldOffset?.(nx,nz);
       landContinuum?.setWorldOffset(nx,nz);
+      tradeVessels?.setWorldOffset?.(nx,nz);
       writeNearDomainUniform();
+      coastalField?.invalidate?.();
       continuumHiZReset?.(device);
     },
     getWorldOffset(out=null){
@@ -3220,6 +3222,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         for(const v of vessels){
           const vb=v?.boat??v;
           if(vb&&vb!==boat&&Number.isFinite(vb.x)&&Number.isFinite(vb.z)){vb.x-=dx;vb.z-=dz;}
+          if(vb&&Number.isFinite(vb.revision))vb.revision++;
+          if(v?.probe?.state)v.probe.state.time=-1;
+          if(v?.bakedWreck&&v?.continuum?.place)v.continuum.place(vb,{important:false,damaged:true,reach:0});
           if(v?.anchor&&v.anchor!==anchor)shiftAnchor(v.anchor);
         }
       }
@@ -3243,7 +3248,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       boulderContinuum?.setWorldOffset(0,0);vineyardContinuum?.setWorldOffset(0,0);meadowGrass?.setWorldOffset(0,0);
       for(const sec of loadedSections.values())sec.meadowGrass?.setWorldOffset?.(0,0);
       landContinuum?.setWorldOffset(0,0);
+      tradeVessels?.setWorldOffset?.(0,0);
+      tradeVessels?.resetWaves?.();
       writeNearDomainUniform();
+      coastalField?.invalidate?.();
       continuumHiZReset?.(device);
       lastCamera=null;
       return {dx,dz};
@@ -3397,7 +3405,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         if(boulderContinuum&&isSectionVisible(activeRegion,camera,viewProjection,8500))boulderContinuum.draw(pass);
         if(vineyardContinuum&&isSectionVisible(activeRegion,camera,viewProjection,vineyardHasNeighbors?18000:9000))vineyardContinuum.draw(pass);
         if(herds&&isSectionVisible(activeRegion,camera,viewProjection,4500))herds.draw(pass);
-        if(tradeVessels&&isSectionVisible(activeRegion,camera,viewProjection,18000))tradeVessels.draw(pass);
+        // Trade vessels run per-vessel GPU frustum & Hi-Z culling inside continuumSelect; never gate offshore ships on activeRegion's land sphere!
+        if(tradeVessels)tradeVessels.draw(pass);
       }
     },
     drawSubmerged(pass,above=false){
@@ -3434,7 +3443,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       // Drawn after the ocean depth prepass so hardware early-Z skips 100% of submerged seabed fragments beneath water.
       landContinuum?.draw(pass,landClouds);
       if(herds&&isSectionVisible(activeRegion,camera,viewProjection,4500))herds.draw(pass);
-      if(tradeVessels&&isSectionVisible(activeRegion,camera,viewProjection,18000))tradeVessels.draw(pass);
+      // Trade vessels run per-vessel GPU frustum & Hi-Z culling inside continuumSelect; never gate offshore ships on activeRegion's land sphere!
+      if(tradeVessels)tradeVessels.draw(pass);
     },
     drawFoliage(pass){
       // Sample-mask feedback foliage draws strictly after all opaque surfaces (AGENTS.md rule 2 TBDR discipline).

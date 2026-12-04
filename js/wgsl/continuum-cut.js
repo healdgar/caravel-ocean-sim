@@ -546,9 +546,9 @@ fn continuumTry(slot:u32,i:u32)->u32 {
         let cullAt=cullWorld+continuumShift()-F.camPos.xyz;
         let sea=continuumFlagged(record,CONTINUUM_SEA);
         let cullR=cull.w*cut.z;
-        // Skip per-cluster Hi-Z on low ground-draped clusters (e.g. meadow grass blades) where the terrain directly
-        // beneath them sits inside the same coarse Hi-Z depth tile on rolling slopes and would flicker them frame-to-frame.
-        let skipClusterHiZ=continuumFlagged(record,CONTINUUM_EXACT)||(continuumFlagged(record,CONTINUUM_GROUNDED)&&cullR<2.5);
+        // Skip per-cluster Hi-Z on exact/important bodies (e.g. rolling player/aimed ships) and low ground-draped clusters
+        // where previous-frame coarse Hi-Z depth tiles can flicker clusters frame-to-frame.
+        let skipClusterHiZ=continuumFlagged(record,CONTINUUM_EXACT)||continuumFlagged(record,CONTINUUM_IMPORTANT_FLAG)||(continuumFlagged(record,CONTINUUM_GROUNDED)&&cullR<2.5);
         if(!continuumOutsideFast(select(earthCurve(cullAt,F.camPos.y),cullAt,sea),cullR)
           &&(skipClusterHiZ||!continuumHiZOccluded(cullWorld,cullR,sea))){
           var coneVisible=true;
@@ -716,17 +716,18 @@ fn continuumTry(slot:u32,i:u32)->u32 {
               let cardCellSize=continuumView.scene.w;
               let hasCards=cardCellSize>0.5&&!continuumFlagged(record,CONTINUUM_STRUCK);
               // Nyquist handoff derived directly from attached card cellSize (1.0 for 1-triangle horizon splats;
-              // ~0.45..0.68 * cellSize px for cellSize x cellSize octahedral cards, giving >=1.5x texel supersampling).
-              let cardScale=select(1.0,max(cardCellSize*0.13,1.0),hasCards);
+              // ~0.33..0.50 * cellSize px for cellSize x cellSize octahedral cards, giving >=2.0x texel supersampling
+              // so tall ships, buildings, and trees never magnify pixelated cards at mid-range).
+              let cardScale=select(1.0,max(cardCellSize*0.095,1.0),hasCards);
               let effCurve=vec4f(continuumView.curve.x,continuumView.curve.y,continuumView.curve.z*cardScale,continuumView.curve.w);
               // Keep both 1-triangle horizon splats and cellSize x cellSize octahedral cards within Nyquist texel
               // density even when the budget governor raises livePixelError (cluster DAG cuts absorb mid-range budget
-              // pressure so foreground/mid-range buildings and walls never magnify 64x64 cards across 180+ screen px).
+              // pressure so foreground/mid-range ships and buildings never magnify cards across 130+ screen px).
               // For carded scenes, floor projected span against the card's actual framing sphere (reach) so descending
               // structures whose geometry lies mostly below y=0 (bridge ramps, piers, short bridges) never hand off to
               // magnified 64x64 cards at 25-45 m where thin timber piles and handrails would disappear.
               let cardSpan=select(span,max(span,2.0*reach*0.28*focal/away),hasCards);
-              let splatErr=min(basePixels,CONTINUUM_BASE_PIXEL_ERROR*1.5);
+              let splatErr=select(min(basePixels,CONTINUUM_BASE_PIXEL_ERROR*1.5),CONTINUUM_BASE_PIXEL_ERROR,hasCards);
               splatShare=u32(round(continuumProfileSplatShare(cardSpan,splatErr,effCurve)*255.0));
               // A scene with relightable octahedral G-buffer cards (continuumView.scene.w > 0.5) hands off from its
               // clusters straight into the card (list 3) across the sample-mask band (rule 3, item 4); the rest morph

@@ -308,7 +308,8 @@ export const COASTAL_FIELD_BAKE = FRAME_WGSL + /* wgsl */ `
 ` + LAND_SAMPLING + /* wgsl */ `
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id:vec3u){
   let tile=tiles[id.z];
-  let p=tile.xy+(vec2f(id.xy)+0.5)*${COASTAL_FIELD_TEXEL_M.toFixed(1)};
+  // Subtract worldOffset (nearTerrain.grid.yz) so world-shifted coastal tiles sample unshifted land elevation accurately.
+  let p=tile.xy+(vec2f(id.xy)+0.5)*${COASTAL_FIELD_TEXEL_M.toFixed(1)}-nearTerrain.grid.yz;
   let at=vec2i(tile.zw)+vec2i(id.xy);
   let bed=landHeight(p);
   if(bed<=-58.0){
