@@ -35,7 +35,7 @@ export const BOARD_KEEP_DAYS = 10;
 // which case the board stands as it was founded and nothing else is lost. `kept()` answers the world as it was last
 // kept for this port (js/board-keep.js), which is then taken up in place of the founding one; `keep(record)` keeps
 // it, and is given the world as it stands every BOARD_KEEP_DAYS days it lives and whenever `life.keep()` is asked.
-export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWorker, onNews = null, onNewsAll = null, onState = null, onFounded = null, stride = null, kept = null, keep = null, keepDirect = null, keepEvery = BOARD_KEEP_DAYS, climate = null, openingWeather = null }) {
+export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWorker, gpu = true, onNews = null, onNewsAll = null, onState = null, onFounded = null, stride = null, kept = null, keep = null, keepDirect = null, keepEvery = BOARD_KEEP_DAYS, climate = null, openingWeather = null }) {
   let world = baked?.world ?? null;
   const asset = world ? bakedWorldAsset(baked.port, baked.year) : null;
   const runtime = Boolean(baked?.runtime && baked?.request);
@@ -89,14 +89,14 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
     // Live standing & field armies, commanders, named soldiers, noble houses, and active wars/feuds (`W.armies`).
     armies: () => need().then(() => model.hook('armies')),
     // Live commodity prices, available stock, and monthly demand at any settlement on the board.
-    market: (place = 0) => need().then(() => model.hook('market', [place])),
+    market: (place = 0) => need().then(() => model.hook('market', place)),
     // Unpadded read-only economic, demographic, traffic, and urban-fabric diagnostics from W.
     diagnostics: (place = 0) => need().then(() => model.hook('diagnostics', place)),
     // Execute a trade against the settlement's live market ledger and return the updated market snapshot.
-    trade: (order) => need().then(() => model.hook('trade', [order])),
+    trade: (order) => need().then(() => model.hook('trade', order)),
     // Autonomous vessel telemetry: actual wind/weather progress, waits, arrivals, departures, and sinkings fed back into simTick.
     setMaritimeReport: (report) => { pendingMaritime = report; },
-    pilotMaritime: (report) => need().then(() => model.hook('pilotMaritime', [report])),
+    pilotMaritime: (report) => need().then(() => model.hook('pilotMaritime', report)),
     // The model's day for a date of the game's calendar, with its fraction (null with no frozen world to count from).
     dayAt: (dateMs) => world && Number.isFinite(dateMs) ? boardDayAt(dateMs, boardEpochYear(world)) : null,
     // Anyone, by their number: the model's whole card of them, and what it links to.
@@ -127,10 +127,10 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
       const left = kept ? await Promise.resolve().then(kept).catch(() => null) : null;
       if (runtime) {
         const keptBytes = left?.world && left.port === baked.port && (left.year === baked.year || ((left.clock ?? 'career') === 'career' && left.year <= baked.year)) ? new Uint8Array(left.world) : null;
-        model = await open(baked.request, { world: keptBytes, fetchImpl });
+        model = await open(baked.request, { world: keptBytes, fetchImpl, gpu });
         if (keptBytes && left.program && model.program !== left.program) {
           model.close();
-          model = await open(baked.request, { world: null, fetchImpl });
+          model = await open(baked.request, { world: null, fetchImpl, gpu });
         } else if (keptBytes) {
           life.resumed = left.day;
         }
@@ -155,7 +155,7 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
           bytes = new Uint8Array(await response.arrayBuffer());
           if (bytes.length !== world.bytes) throw new Error(`The frozen world is ${bytes.length} bytes, not the ${world.bytes} its board was founded with`);
         }
-        model = await open(baked.request, { world: bytes, fetchImpl });
+        model = await open(baked.request, { world: bytes, fetchImpl, gpu });
         if (model.program !== world.program) throw new Error('The frozen world was saved by another program than the one here');
         model.on.fault = (fault) => state('failed', String(fault?.error || fault));
         const summary = await model.ready;
@@ -180,7 +180,7 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
     if (pendingMaritime && model) {
       const report = pendingMaritime;
       pendingMaritime = null;
-      model.hook('pilotMaritime', [report]).catch(() => {});
+      model.hook('pilotMaritime', report).catch(() => {});
     }
     const batchStride = Number.isFinite(stride) && stride > 0 ? stride : (life.lived === 0 ? 1 : (life.wanted - life.day > 6 ? 4 : 2));
     model.request('advance', { days: Math.min(batchStride, life.wanted - life.day) }).then(async (reply) => {

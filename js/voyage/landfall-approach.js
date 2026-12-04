@@ -355,6 +355,13 @@ const PILOT_DROP_KM = Object.freeze([30, 40, 60, 90, 130]);
 const PILOT_DROP_OFFSETS = Object.freeze([0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180]);
 export function pilotDropPoint(lat, lon, shoreBearing, coastIndex, { marginKm = 18, drop = null } = {}) {
   const seaward = Number.isFinite(shoreBearing) ? (shoreBearing + 180) % 360 : 0;
+  if (!coastIndex) {
+    if (drop && Number.isFinite(drop.latitude) && Number.isFinite(drop.longitude)) {
+      return { lat: drop.latitude, lon: drop.longitude, bearing: initialBearing(lat, lon, drop.latitude, drop.longitude), distanceKm: greatCircleKm(lat, lon, drop.latitude, drop.longitude) };
+    }
+    const p = destinationPoint(lat, lon, seaward, PILOT_DROP_KM[0]);
+    return { lat: p.lat, lon: p.lon, bearing: seaward, distanceKm: PILOT_DROP_KM[0] };
+  }
   const clear = (p) => !coastIndex?.isLand?.(p.lat, p.lon) && !coastIndex?.nearestCoast?.(p.lat, p.lon, marginKm);
   if (drop && clear({ lat: drop.latitude, lon: drop.longitude })) {
     return { lat: drop.latitude, lon: drop.longitude, bearing: initialBearing(lat, lon, drop.latitude, drop.longitude), distanceKm: greatCircleKm(lat, lon, drop.latitude, drop.longitude) };

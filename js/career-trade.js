@@ -76,17 +76,35 @@ function marketMidPrice(era, port, good, dateMs, pressure) {
 }
 export function marketQuote(era, ledger, port, good, dateMs) {
   const bm = getBoardMarket(ledger, port?.id), bEntry = good?.boardGood ? bm?.goods?.[good.boardGood] : null;
+  if (bm?.closed) {
+    const mid = bEntry?.price > 0
+      ? bEntry.price * (good.boardPerTonne || 10)
+      : marketMidPrice(era, port, good, dateMs, marketPressure(ledger, port, good.id, dateMs));
+    return {
+      id: good.id,
+      name: good.name,
+      buy: tradeWhole(mid * (1 + MARKET_SPREAD)),
+      sell: Math.max(1, tradeWhole(mid * (1 - MARKET_SPREAD))),
+      offered: false,
+      closed: true,
+      held: ledger.cargo[good.id] ?? 0,
+      live: Boolean(bEntry),
+      availTonnes: 0,
+    };
+  }
   if (bEntry && bEntry.price > 0) {
     const perTonne = good.boardPerTonne || 10;
     const mid = bEntry.price * perTonne;
     const units = bEntry.onMarket ?? bEntry.store ?? 0;
-    const offered = !bm.closed && units >= perTonne * 0.5;
+    const closed = Boolean(bm.closed);
+    const offered = !closed && units >= perTonne * 0.95;
     return {
       id: good.id,
       name: good.name,
       buy: tradeWhole(mid * (1 + MARKET_SPREAD)),
       sell: Math.max(1, tradeWhole(mid * (1 - MARKET_SPREAD))),
       offered,
+      closed,
       held: ledger.cargo[good.id] ?? 0,
       live: true,
       availTonnes: +(units / perTonne).toFixed(1),
@@ -155,6 +173,7 @@ export function sellGood(ledger, era, port, good, tonnes, { dateMs }) {
   let sold = 0, income = 0;
   while (sold < tonnes && (ledger.cargo[good.id] ?? 0) >= 1) {
     const quote = marketQuote(era, ledger, port, good, dateMs);
+    if (quote.closed) break;
     ledger.purse += quote.sell;
     ledger.cargo[good.id] -= 1;
     if (ledger.cargo[good.id] <= 0) delete ledger.cargo[good.id];
@@ -189,7 +208,8 @@ export function payWages(era, ledger, hands, dateMs) {
 export function provisionQuote(era, provisions, hands) {
   const food = Math.max(0, CAREER_FOOD_DAYS_LIMIT - (provisions?.food ?? 0));
   const water = Math.max(0, CAREER_WATER_DAYS_LIMIT - (provisions?.water ?? 0));
-  const cost = Math.ceil(hands * (food * era.costs.foodPerHandDay + water * era.costs.waterPerHandDay));
+  const effHands = (food > 0 || water > 0) ? Math.max(1, hands || 0) : (hands || 0);
+  const cost = Math.ceil(effHands * (food * era.costs.foodPerHandDay + water * era.costs.waterPerHandDay));
   return { food, water, cost };
 }
 export function crewQuote(era, casualties) {

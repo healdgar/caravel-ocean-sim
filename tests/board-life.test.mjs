@@ -10,9 +10,10 @@ const fetched = (bytes = [1, 2, 3, 4], ok = true) => async (url) => ({ ok, statu
 
 // A model that keeps a day and writes a line of annals for every tenth one.
 function model({ program = 'the-program', refuse = null } = {}) {
-  const made = { day: 0, asked: [], closed: false, opened: null };
+  const made = { day: 0, asked: [], hooks: [], closed: false, opened: null, openedGpu: null };
   const open = async (request, options) => {
     made.opened = { request, bytes: options.world.length };
+    made.openedGpu = options.gpu;
     return {
       program, on: {}, ready: Promise.resolve({ day: made.day }),
       async request(type, payload) {
@@ -28,7 +29,7 @@ function model({ program = 'the-program', refuse = null } = {}) {
         if (type === 'view') return { kind: payload.kind, payload };
         return { type, payload };
       },
-      hook: async (name) => ({ hook: name, day: made.day }),
+      hook: async (name, ...args) => { made.hooks.push([name, args]); return { hook: name, day: made.day }; },
       close() { made.closed = true; },
     };
   };
@@ -129,4 +130,30 @@ test('a world that cannot be taken up fails quietly and says why', async () => {
   await halted.start();
   halted.tick(Date.UTC(1550, 5, 11)); await settle();
   assert.deepEqual(states, ['waking', 'alive', 'failed']); assert.match(halted.error, /refused/);
+});
+
+test('market, trade, and pilotMaritime pass unwrapped arguments and forward gpu option', async () => {
+  const { made, open } = model();
+  const life = createBoardLife({ baked: baked(), fetchImpl: fetched(), open, gpu: false });
+  await life.start();
+  assert.equal(made.openedGpu, false, 'gpu: false forwarded to worker');
+
+  await life.market(2);
+  const order = { place: 0, act: 'buy', good: 'fish', qty: 10 };
+  await life.trade(order);
+  const report = { ships: [{ id: 31, state: 'docked' }], caravans: [], riverBoats: [], ferries: [] };
+  await life.pilotMaritime(report);
+  life.setMaritimeReport(report);
+  life.tick(Date.UTC(1550, 3, 2));
+  await settle();
+
+  const mCall = made.hooks.find(([n]) => n === 'market');
+  const tCall = made.hooks.find(([n]) => n === 'trade');
+  const pCalls = made.hooks.filter(([n]) => n === 'pilotMaritime');
+  assert.deepEqual(mCall[1], [2], 'market(place) must pass numeric place directly, never [place]');
+  assert.deepEqual(tCall[1], [order], 'trade(order) must pass order object directly, never [order]');
+  assert.equal(pCalls.length, 2);
+  assert.deepEqual(pCalls[0][1], [report], 'pilotMaritime(report) must pass report directly');
+  assert.deepEqual(pCalls[1][1], [report], 'tick() pendingMaritime must pass report directly');
+  life.close();
 });

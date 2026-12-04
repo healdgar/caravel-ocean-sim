@@ -896,7 +896,7 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
       const cardAtlas=await bakeContinuumCardAtlas({
         device,shader,renderer:cardRenderer,atlas,material:view.material,
         typeIds:Array.from({length:P},(_,i)=>i),
-        bakeGroup0Entries:surfaceOwn,cellSize:isMobile?64:128,batchSize:1,tintMode:CONTINUUM_CARD_TINT_FOREST,salt:3,
+        bakeGroup0Entries:surfaceOwn,cellSize:isMobile?32:128,batchSize:1,tintMode:CONTINUUM_CARD_TINT_FOREST,salt:3,
         // A deciduous kind is baked bare as well, its winter crown (js/forest-phenology.js).
         bareTypes:m.prototypes.flatMap((p,i)=>FOREST_PHENOLOGY[p.species]?[i]:[]),
         isCancelled:()=>destroyed,label:'forest cards',

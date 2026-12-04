@@ -8,7 +8,7 @@
 import {
   CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER, continuumAtlasMetaWords, loadContinuumAtlas,
 } from './continuum-format.js';
-import { uploadContinuumAtlas } from './continuum-scene.js';
+import { isContinuumDeviceMobile, uploadContinuumAtlas } from './continuum-scene.js';
 
 export const HAIR_CONTINUUM_FORMAT = 'waterworld.hair-continuum';
 export const HAIR_CONTINUUM_VERSION = CONTINUUM_ATLAS_VERSION;
@@ -17,6 +17,13 @@ export const HAIR_CONTINUUM_VERSION = CONTINUUM_ATLAS_VERSION;
 export const HAIR_CONTINUUM_ASSETS = Object.freeze({
   'manifest.json': 'assets/crew/hair-continuum/manifest.json',
   'atlas.bin.gz': 'assets/crew/hair-continuum/atlas.bin.gz',
+});
+
+// Compact mobile hair pack (scripts/prepare-mobile-continuum.mjs): all 12 3D strand & beard grooms with skin+wind
+// streams and far shells (~3.7 MB vs 37.9 MB) for mobile & Jetsam-constrained GPUs.
+export const HAIR_CONTINUUM_MOBILE_ASSETS = Object.freeze({
+  'manifest.json': 'assets/mobile-continuum/hair/manifest.json',
+  'atlas.bin.gz': 'assets/mobile-continuum/hair/atlas.bin.gz',
 });
 
 // Twelve physical 3D strand grooms:
@@ -94,21 +101,24 @@ export function validateHairContinuumManifest(manifest) {
 
 const hairContinuumCache = new WeakMap();
 
-export function loadHairContinuum(device, { fetchAsset = fetch, verifySha256 } = {}) {
+export function loadHairContinuum(device, { fetchAsset = fetch, verifySha256, mobile } = {}) {
+  const useMobile = mobile ?? isContinuumDeviceMobile(device);
   let pending = hairContinuumCache.get(device);
   if (!pending) {
     const wantVerify = verifySha256 !== false
+      && !useMobile
       && !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('verifyAssets') === '0')
       && Boolean(globalThis.crypto?.subtle?.digest);
+    const label = useMobile ? 'hair continuum mobile' : 'hair continuum';
     pending = loadContinuumAtlas({
-      assets: HAIR_CONTINUUM_ASSETS,
+      assets: useMobile ? HAIR_CONTINUUM_MOBILE_ASSETS : HAIR_CONTINUUM_ASSETS,
       validate: validateHairContinuumManifest,
-      label: 'hair continuum',
+      label,
       fetchAsset,
       verifySha256: wantVerify,
     }).then(({ manifest, words }) => {
       // Past its strands a groom wears its baked far shell, down the one chain to the splat.
-      const atlas = uploadContinuumAtlas(device, words, 'hair continuum');
+      const atlas = uploadContinuumAtlas(device, words, label);
       return { manifest, words: continuumAtlasMetaWords(words), types: atlas.types, atlas };
     }).catch((err) => {
       if (hairContinuumCache.get(device) === pending) hairContinuumCache.delete(device);

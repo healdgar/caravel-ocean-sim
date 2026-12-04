@@ -1129,11 +1129,12 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     requestContinuumCapture(wo,cityMaterial),
   ]):[null,null]);
   submergedPipesPromise.catch(()=>{});
+  const useCompactScenery=isMobile||(device.limits?.maxStorageBufferBindingSize??Infinity)<256*1024*1024;
   // The rest of the land's programs, asked for now so that they compile while the land itself is being made. Left
   // until each is first needed, they compile one after another once it is.
   for(const pending of [computePipe(COASTAL_FIELD_BAKE,'coastal field'),computePipe(GROUND_DETAIL_BAKE,'ground detail bake'),
     useProcedural?requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}):null,
-    requestCityContinuumAtlas(device),requestBoulderContinuumAtlas(device),
+    requestCityContinuumAtlas(device,fetch,{mobile:useCompactScenery}),requestBoulderContinuumAtlas(device),
     requestLandCraterPipelines({computePipe}),requestLandContinuumPipelines({device,shader}),
     useProcedural?requestInlandWaterPipeline({device,shader,format,samples}):null,
     useProcedural&&!isMobile?requestTradeVesselsPipelines({device,shader,format,samples,shadowFormat:activeLandShadows.format}):null])pending?.catch(()=>{});
@@ -1149,7 +1150,6 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     boardKept&&Number.isFinite(boardKept.dateMs)?keptBoard(regionKey,bakedBoardYear,{clock:boardKept.clock}):null]).then(([baked,kept])=>boardAsKept(baked,kept,boardKept?.dateMs))
     :(runtimeKeepKey&&boardKept?keptBoard(runtimeKeepKey,resolvedYear,{clock:boardKept.clock}).then(kept=>kept?.board?{port:runtimeKeepKey,year:kept.year??resolvedYear,board:kept.board,lived:{day:kept.day,days:0,keptAt:kept.keptAt??null}}:null).catch(()=>null):null);
   if(bakedBoardPath||runtimeKeepKey)requestBoardStampPipelines({device,shader}).catch(()=>{});
-  const useCompactScenery=isMobile||(device.limits?.maxStorageBufferBindingSize??Infinity)<256*1024*1024;
   let forestFailure=null;
   const startForestLoad=()=>canopyMode==='off'?Promise.resolve(null):loadForestScenery({
     assets:useSubtropicalForest?SUBTROPICAL_FOREST_ASSETS:useNorthernForest?NORTHERN_FOREST_ASSETS:usePortugalForest?PORTUGAL_FOREST_ASSETS:FOREST_ASSETS,
@@ -1629,7 +1629,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(oldCards)retireGPU(()=>oldCards.destroy());
       return;
     }
-    const [atlas,programs]=await Promise.all([requestCityContinuumAtlas(device),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format})]);
+    const [atlas,programs]=await Promise.all([requestCityContinuumAtlas(device,fetch,{mobile:useCompactScenery}),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format})]);
     if(made!==cityContinuumMade||terrainDisposed)return;
     cityContinuum=createCityContinuum({device,atlas,programs,view:cityView,typed:city.typed,types:city.typedTypes,grounded:cityGrounded(city),frame:frameUBO,shadowUniform:activeLandShadows.uniform,samples,label:'city',profile:'city'});
     cityContinuum.setWorldOffset(worldOffset.x,worldOffset.z);
@@ -1659,13 +1659,13 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         {binding:2,resource:landSampler},
         {binding:3,resource:nearAlbedo.createView()},
       ];
-      // Keep crisp 64x64 texels per view for windows/gables/tiles; mobile uses 32x32 and dense cities (>96 types) use 4x4 grid so VRAM stays lean.
-      const cellSize=isMobile?32:64;
+      // Keep crisp 64x64 texels per view on desktop; mobile uses 16x16 (4x4 tiled per 256px layer -> 4x leaner VRAM).
+      const cellSize=isMobile?16:64;
       const gridSize=placedTypes.length>96?4:6;
       const baked=await bakeContinuumCardAtlas({
         device,shader,renderer:cardRenderer,atlas,material:cityView.material,
         typeIds:placedTypes,bakeGroup0Entries,cellSize,gridSize,tintMode:CONTINUUM_CARD_TINT_CITY,salt:1,
-        aboveGround:true,batchSize:8,isCancelled:()=>made!==cityContinuumMade||terrainDisposed,label:'city cards',
+        aboveGround:true,batchSize:isMobile?2:8,isCancelled:()=>made!==cityContinuumMade||terrainDisposed,label:'city cards',
       });
       if(!baked)return;
       if(made!==cityContinuumMade||terrainDisposed){baked.destroy();return;}
@@ -1802,7 +1802,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     landDirty.delete(key);landBake(key);
   }
   // A coast's river banks, which the board meshes finer than the lattice (riverCut), laid into the land with its centre.
-  const landBanks=createLandBanks({device});
+  const landBanks=createLandBanks({device,isMobile});
   // `riverCut` the coast's own port's, whichever port stands on it.
   function landCentre(riverCut){
     landBanks.set(riverCut,activeRegion,baseGroundSample);
@@ -1862,7 +1862,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     tradeVessels=tv;
     if(tradeVessels&&pendingTradeSharedCrew)tradeVessels.setSharedCrew?.(pendingTradeSharedCrew);
     if(tradeVessels&&proceduralPack?.port?.country?.board){
-      tradeVessels.setTraffic(null,activeRegion,proceduralPack.port.country.riverReaches??[],proceduralPack.port.country.places??[],{heights,region:activeRegion,port:proceduralPack.port,bridges:proceduralPack.port.country.bridges??[],inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx,wz):null});
+      tradeVessels.setTraffic(null,activeRegion,proceduralPack.port.country.riverReaches??[],proceduralPack.port.country.places??[],{heights,region:activeRegion,port:proceduralPack.port,bridges:proceduralPack.port.country.bridges??[],inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx-worldOffset.x,wz-worldOffset.z):null});
     }
     return tradeVessels;
   }).catch(error=>{console.error('trade vessels',error);return null;}):Promise.resolve(null);
@@ -2571,7 +2571,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     meadowGrass?.sync({region:activeRegion,heights,biome,beaches:proceduralPack.beaches??null,port:proceduralPack.port??null,city:upgradedPack.city??proceduralPack.city??null,board:upgradedPack.board??proceduralPack.board??null,inlandWater:upgradedPack.inlandWater??proceduralPack.inlandWater??null});
     populateVineyards(upgradedPack.board??proceduralPack.board??null,upgradedPack.city??proceduralPack.city??null,proceduralPack.port??null);
     if(upgradedPack.port?.country?.board){
-      tradeVessels?.setTraffic(null,activeRegion,upgradedPack.port.country.riverReaches??[],upgradedPack.port.country.places??[],{heights,region:activeRegion,port:upgradedPack.port,bridges:upgradedPack.port.country.bridges??[],inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx,wz):null});
+      tradeVessels?.setTraffic(null,activeRegion,upgradedPack.port.country.riverReaches??[],upgradedPack.port.country.places??[],{heights,region:activeRegion,port:upgradedPack.port,bridges:upgradedPack.port.country.bridges??[],inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx-worldOffset.x,wz-worldOffset.z):null});
     }
     proceduralPack.surveyHeights=upgradedPack.surveyHeights??null;
     const registeredBoard=!upgradedPack.city?(bakedBoardFor(activeRegion)?.board??null):null;
@@ -3206,15 +3206,34 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(out){out.x=worldOffset.x;out.z=worldOffset.z;return out;}
       return {...worldOffset};
     },
-    commitWorldOffset({boat=null,camera=null,vessels=null,marineLife=null,dolphins=null}={}){
+    commitWorldOffset({boat=null,camera=null,vessels=null,marineLife=null,dolphins=null,anchor=null,dockingBoarding=null}={}){
       const dx=worldOffset.x,dz=worldOffset.z;
       if(Math.abs(dx)<0.05&&Math.abs(dz)<0.05)return {dx:0,dz:0};
+      const shiftAnchor=a=>{
+        const pos=a?.state?.position??a?.position;
+        if(pos&&Number.isFinite(pos.x)&&Number.isFinite(pos.z)){pos.x-=dx;pos.z-=dz;}
+      };
       if(boat){boat.x-=dx;boat.z-=dz;}
+      if(anchor)shiftAnchor(anchor);
       if(camera&&Number.isFinite(camera.x)&&Number.isFinite(camera.z)){camera.x-=dx;camera.z-=dz;}
       if(Array.isArray(vessels)){
         for(const v of vessels){
           const vb=v?.boat??v;
           if(vb&&vb!==boat&&Number.isFinite(vb.x)&&Number.isFinite(vb.z)){vb.x-=dx;vb.z-=dz;}
+          if(v?.anchor&&v.anchor!==anchor)shiftAnchor(v.anchor);
+        }
+      }
+      const dbSt=dockingBoarding?.state??dockingBoarding;
+      if(dbSt){
+        if(Number.isFinite(dbSt.berthX))dbSt.berthX-=dx;
+        if(Number.isFinite(dbSt.berthZ))dbSt.berthZ-=dz;
+        if(dbSt.pier&&Number.isFinite(dbSt.pier.x)&&Number.isFinite(dbSt.pier.z)){dbSt.pier.x-=dx;dbSt.pier.z-=dz;}
+        if(Array.isArray(dbSt.lines)){
+          for(const l of dbSt.lines){
+            if(Array.isArray(l?.pierWorld)&&Number.isFinite(l.pierWorld[0])&&Number.isFinite(l.pierWorld[2])){
+              l.pierWorld[0]-=dx;l.pierWorld[2]-=dz;
+            }
+          }
         }
       }
       (marineLife?.state??marineLife)?.shift?.(-dx,-dz);
@@ -3314,7 +3333,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     },
     discovery,applyUpgradedPack,
     safeStart(view,boat){return safeLandfallStart(heights,view,boat,this.region,this.height);},
-    constrain(boat,x,z,extraOptions=null){return constrainIslandMotion(heights,boat,x,z,this.height,this.region,{ports:this.ports,beaches:proceduralPack?.beaches??null,onGrounding:this.onGrounding,...(extraOptions||{})});},
+    constrain(boat,x,z,extraOptions=null){return constrainIslandMotion(heights,boat,x,z,this.height,this.region,{ports:this.ports,beaches:proceduralPack?.beaches??null,onGrounding:this.onGrounding,worldOffset:{x:worldOffset.x,z:worldOffset.z},...(extraOptions||{})});},
     waveShelter(x,z,swellDirRad=0){
       const lx=x-worldOffset.x,lz=z-worldOffset.z;
       const sx=-Math.cos(swellDirRad),sz=-Math.sin(swellDirRad);

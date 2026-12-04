@@ -6,7 +6,7 @@
 // something befalls them. js/town-shots.js says what it is given.
 import { FRAME_WGSL, SIM_CLOCK_LOOP_S } from './common.js';
 import { RAIN_WEATHER_STUB } from './celestial.js';
-import { ROUTE_STEP_M } from '../town-streets.js';
+import { ROUTE_STEP_M, WALKER_VENDOR_FLAG } from '../town-streets.js';
 import { CREW_WALK_CYCLE_METRES } from '../crew-motion.js';
 import { CREW_CONTINUUM_ORDER_IMPORTANT, CREW_CONTINUUM_ORDER_MOUNTED, CREW_CONTINUUM_PLACED_WGSL } from './crew-continuum.js';
 import { HUMAN_MORPH_WGSL } from './human-morph.js';
@@ -19,7 +19,7 @@ export const TOWNSFOLK_LOOKS = 48;
 // Active visible-and-shadow pool cap per body: decouples total simulated population (100,000+ compact walkers) from
 // posed skeleton / actor VRAM (~39 MB total at 100k residents vs >620 MB unbounded).
 export const TOWNSFOLK_MAX_ACTIVE_PER_BODY = 2048;
-export const TOWNSFOLK_MAX_ACTIVE_MOBILE_PER_BODY = 1024;
+export const TOWNSFOLK_MAX_ACTIVE_MOBILE_PER_BODY = 256;
 // What the pass counts, for each body: an indirect dispatch (kept, 1, 1, unused) that sizes the pose and the cut.
 export const TOWNSFOLK_DISPATCH_WORDS = 4;
 export const TOWNSFOLK_COUNT_WORDS = TOWNSFOLK_MODELS * TOWNSFOLK_DISPATCH_WORDS;
@@ -92,6 +92,7 @@ struct TownSpot {position:vec3f,forward:vec2f,centerXZ:vec2f,halfWidth:f32,onDec
 @group(0) @binding(10) var<storage,read_write> intents:array<TownIntent>;
 ` + worldBodiesWGSL(0, 11, 'read_write') + /* wgsl */ `
 const ABOUT=${TOWN_ABOUT}u;const AFRAID=${TOWN_AFRAID}u;const FALLING=${TOWN_FALLING}u;const DOWN=${TOWN_DOWN}u;
+const WALKER_VENDOR_BIT=${WALKER_VENDOR_FLAG}u;
 const TOWN_GRID_BUCKETS=${TOWN_GRID_BUCKETS}u;
 const TOWN_GRID_MASK=${TOWN_GRID_BUCKETS - 1}u;
 const TOWN_GRID_HEADS_OFFSET=${TOWN_GRID_HEADS_OFFSET}u;
@@ -191,9 +192,35 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let fate=fates[id.x];
   let isMounted=(w.flags&16u)!=0u;
   let isCaravanPose=(w.flags&32u)!=0u;
+  let isVendor=(w.flags&WALKER_VENDOR_BIT)!=0u;
   if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
   if(fate.mode!=ABOUT){
     intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
+    return;
+  }
+  if(isVendor){
+    let vTime=F.camPos.w;
+    if(w.abroad>.1+.9*smoothstep(-.1,.14,F.sunDir.y)){
+      intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
+      return;
+    }
+    let vSpot=wayAtOffset(w,0.0,0.0);
+    let vRight=vec2f(vSpot.forward.y,-vSpot.forward.x);
+    let sway=sin(vTime*0.26+w.phase*6.2831853)*0.16;
+    let vPos=vSpot.position+vec3f(vRight.x*sway,0.0,vRight.y*sway);
+    let vYaw=select(atan2(vSpot.forward.x,vSpot.forward.y),fate.heading,(fate.how&1u)!=0u);
+    let vCell=townGridCell(vPos.xz);
+    var vNext=TOWN_GRID_EMPTY;
+    var vBkt=0u;
+    if(arrayLength(&counts)>=TOWN_GRID_HEADS_OFFSET+TOWN_GRID_BUCKETS){
+      vBkt=townGridBucket(vCell);
+      vNext=atomicExchange(&counts[TOWN_GRID_HEADS_OFFSET+vBkt],id.x);
+    }
+    intents[id.x]=TownIntent(vec4f(vPos,0.45),vec4f(vYaw,0.0,1.0,f32(2u|8u)),vec4u(vNext,vBkt,bitcast<u32>(vCell.x),bitcast<u32>(vCell.y)));
+    if(id.x<WB_WALKER_MAX){
+      let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|WB_FLAG_STOPPED;
+      worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(vPos,0.36),vec4f(vYaw,0.0,0.0,f32(bFlags)));
+    }
     return;
   }
   if(isCaravanPose){
@@ -301,6 +328,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   }
   let isMounted=(w.flags&16u)!=0u;
   let isCaravanPose=(w.flags&32u)!=0u;
+  let isVendor=(w.flags&WALKER_VENDOR_BIT)!=0u;
   // latM: where they are aside of their way, as fate.lane keeps it (metres toward the way's right hand).
   var metres=fate.along;var going=fate.going;var latM=fate.lane;var walked=0.0;var ran=0.0;var stopped=false;var hidden=false;
   var mountPosApplied=false;var bodyHeading=0.0;var useBodyHeading=false;
@@ -329,6 +357,82 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       if(!isMounted&&id.x<WB_WALKER_MAX){
         let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|select(0u,WB_FLAG_STOPPED,stopped);
         worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(mp.pos.xyz,0.36),vec4f(mp.pos.w,0.0,select(w.speed*max(mp.dir.y,0.0),0.0,stopped),f32(bFlags)));
+      }
+    }else if(isVendor){
+      // Stationary/tending marketplace stall vendor: stands behind their stall counter facing customers, gently
+      // shifts weight along the counter, and turns softly toward approaching shoppers or the ashore captain.
+      if(w.abroad>.1+.9*smoothstep(-.1,.14,F.sunDir.y)){
+        if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
+        return;
+      }
+      let vSpot=wayAtOffset(w,0.0,0.0);
+      let vRight=vec2f(vSpot.forward.y,-vSpot.forward.x);
+      let sway=sin(time*0.26+w.phase*6.2831853)*0.16;
+      let vPos=vSpot.position+vec3f(vRight.x*sway,0.0,vRight.y*sway);
+      let baseYaw=atan2(vSpot.forward.x,vSpot.forward.y);
+      var targetYaw=baseYaw+sin(time*0.37+w.phase*11.3)*0.12;
+      var bestCustD=5.5;
+      let cap=worldBodies[WB_CAPTAIN_SLOT];
+      if(cap.pos.w>0.01&&(u32(cap.dir.w+0.5)&WB_FLAG_ACTIVE)!=0u){
+        let dCap=cap.pos.xz-vPos.xz;
+        let dLen=length(dCap);
+        if(dLen>0.35&&dLen<bestCustD&&dot(dCap,vSpot.forward)>0.35){
+          bestCustD=dLen;
+          let capYaw=atan2(dCap.x,dCap.y);
+          targetYaw=baseYaw+clamp(turnTo(baseYaw,capYaw),-0.48,0.48);
+        }
+      }
+      let hasGridV=arrayLength(&counts)>=TOWN_GRID_HEADS_OFFSET+TOWN_GRID_BUCKETS;
+      if(hasGridV){
+        let vCell=townGridCell(vPos.xz);
+        for(var gdy=-1;gdy<=1;gdy++){
+          for(var gdx=-1;gdx<=1;gdx++){
+            let bkt=townGridBucket(vCell+vec2i(gdx,gdy));
+            var j=atomicLoad(&counts[TOWN_GRID_HEADS_OFFSET+bkt]);
+            var visits=0u;
+            while(j!=TOWN_GRID_EMPTY&&visits<12u){
+              visits+=1u;
+              let oi=intents[j];
+              let nextJ=oi.grid.x;
+              if(j!=id.x){
+                let oHow=u32(oi.state.w+0.5);
+                if((oHow&2u)!=0u){
+                  let dXZ=oi.pos.xz-vPos.xz;
+                  let dLen=length(dXZ);
+                  if(dLen>0.65&&dLen<bestCustD&&dot(dXZ,vSpot.forward)>0.55){
+                    bestCustD=dLen;
+                    let cYaw=atan2(dXZ.x,dXZ.y);
+                    targetYaw=baseYaw+clamp(turnTo(baseYaw,cYaw),-0.46,0.46);
+                  }
+                }
+              }
+              j=nextJ;
+            }
+          }
+        }
+      }
+      let rawInitV=(fate.how&1u)!=0u;
+      let rawDtV=select(0.0,secondsSince(fate.since,time),rawInitV);
+      let initV=rawInitV&&rawDtV>=0.0&&rawDtV<1.5;
+      let dtV=select(0.0,min(rawDtV,0.10),initV);
+      let prevYawV=select(baseYaw,fate.heading,initV);
+      bodyHeading=prevYawV+clamp(turnTo(prevYawV,targetYaw)*(1.0-exp(-dtV*4.5)),-dtV*2.0,dtV*2.0);
+      useBodyHeading=true;
+      spot=TownSpot(vPos,vSpot.forward,vSpot.centerXZ,vSpot.halfWidth,vSpot.onDeck);
+      stopped=true;
+      walked=0.0;
+      metres=0.0;
+      going=1.0;
+      latM=0.0;
+      fate.since=time;
+      fate.lane=0.0;
+      fate.going=1.0;
+      fate.heading=bodyHeading;
+      fate.how=1u;
+      fates[id.x]=fate;
+      if(id.x<WB_WALKER_MAX){
+        let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|WB_FLAG_STOPPED;
+        worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(vPos,0.36),vec4f(bodyHeading,0.0,0.0,f32(bFlags)));
       }
     }else{
     // After dark most are home.
@@ -374,19 +478,23 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       // The lane a rider keeps on the way itself; one a steered horse carries is measured from it when they are struck.
       latM=going*w.side*spot.halfWidth;
     }else{
-      let init=(fate.how&1u)!=0u;
-      let dt=select(0.0,clamp(secondsSince(fate.since,time),0.0,0.25),init);
+      let rawInit=(fate.how&1u)!=0u;
+      let rawDt=select(0.0,secondsSince(fate.since,time),rawInit);
+      // Re-initialize cleanly after genuinely returning from indoors (> 1.5 s), and cap per-step dt <= 0.10 s.
+      let init=rawInit&&rawDt>=0.0&&rawDt<1.5;
+      let dt=select(0.0,min(rawDt,0.10),init);
       let baseCenter=wayAtOffset(w,metres,0.0);
       let halfW=max(baseCenter.halfWidth,0.12);
       let prefLatM=going*w.side*halfW;
-      // When turning around at an open-air end (e.g. a pier head), switch immediately to the new right-hand lane.
+      // Keep lane continuous across open-air turnarounds so walkers steer smoothly to the new right-hand side instead of teleporting!
       let turnedAround=init&&(fate.going*going<0.0);
-      var curLatM=select(prefLatM,fate.lane,init&&!turnedAround);
+      var curLatM=select(prefLatM,fate.lane,init);
       let baseSpot=wayAtOffset(w,metres,curLatM);
       let facing0=baseSpot.forward*going;
       let right0=vec2f(facing0.y,-facing0.x);
       let curRightM=curLatM*going;
       let prefRightM=w.side*halfW;
+      let tieBias=select(select(-1.0,1.0,(id.x&1u)==0u),select(-1.0,1.0,curRightM>=0.0),abs(curRightM)>0.22);
       let rSelf=0.38;
       var steerRightM=0.0;
       var pushRightM=0.0;
@@ -434,8 +542,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
                         var passDir=select(-1.0,1.0,roomRight>=roomLeft);
                         if(sameDir<-0.25&&roomRight>=rSum*0.80){passDir=1.0;}
                         else if(sameDir>=-0.25&&roomLeft>=rSum*0.85&&oi.state.y<w.speed*0.95){passDir=-1.0;}
-                        let needClear=max(0.0,rSum*1.20-abs(lat));
-                        steerRightM+=passDir*(0.42+needClear)*prox;
+                        let needClear=max(0.0,rSum*1.15-abs(lat));
+                        steerRightM+=passDir*(0.38+needClear)*prox;
                       }
                       if(!stopped&&fwd>0.02&&fwd<rSum+0.72&&abs(lat)<rSum*0.94){
                         let canPassSide=max(roomLeft,roomRight)>=rSum*0.92;
@@ -454,14 +562,14 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
                           }
                         }
                       }
-                      // Hard non-penetration projection so people occupy physical space and cannot walk through each other.
+                      // Smooth half-step non-penetration (0.48 per body prevents 2x mutual overshoot bounce!).
                       if(dist<rSum){
                         let pen=rSum-dist;
-                        let latSign=select(select(-1.0,1.0,lat<0.0),select(-1.0,1.0,id.x>j),abs(lat)<0.05);
-                        pushRightM+=latSign*(pen+0.02)*0.92;
+                        let latSign=select(select(-1.0,1.0,lat<0.0),select(-1.0,1.0,id.x>j),abs(lat)<0.18);
+                        pushRightM+=latSign*(pen+0.015)*0.48;
                         let edgeBlocked=(latSign>0.0&&curRightM>halfW-0.14)||(latSign<0.0&&curRightM<-halfW+0.14)||halfW<0.34;
-                        if(edgeBlocked&&fwd>=0.0){pushFwdM-=pen*0.72;moveFrac=min(moveFrac,0.08);}
-                        else if(fwd>0.0&&dist<rSum*0.78){pushFwdM-=pen*0.45;}
+                        if(edgeBlocked&&fwd>=0.0){pushFwdM-=pen*0.45;moveFrac=min(moveFrac,0.08);}
+                        else if(fwd>0.0&&dist<rSum*0.76){pushFwdM-=pen*0.32;}
                       }
                     }
                   }
@@ -500,14 +608,14 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
           let fwd=dot(dXZ,facing0);
           let lat=dot(dXZ,right0);
           if(!isStat&&gap<minCloseGap&&fwd>-0.5&&fwd<1.8){minCloseGap=gap;closeSide=select(-1.0,1.0,lat>=0.0);}
-          let lookGap=select(select(1.45,2.2,isCap||isMount),3.0,isStat||isVeh);
-          let backDist=select(-1.2,-2.6,isStat||isVeh);
-          if(fwd>backDist&&fwd<5.8&&gap<lookGap){
+          let lookGap=select(select(1.45,2.2,isCap||isMount),2.8,isStat||isVeh);
+          let backDist=select(-1.2,-2.4,isStat||isVeh);
+          if(fwd>backDist&&fwd<5.5&&gap<lookGap){
             if(isStat){sawStatic=true;}
             let prox=1.0-clamp(max(gap,0.0)/lookGap,0.0,1.0);
-            let sideSign=select(select(-1.0,1.0,lat<0.0),select(-1.0,1.0,(id.x&1u)==0u),abs(lat)<0.10);
-            let clearNeed=max(0.0,(rSelf+ob.pos.w+select(0.45,1.05,isStat||isVeh))-abs(lat));
-            steerRightM+=sideSign*(0.48+clearNeed)*prox*select(1.05,2.05,isStat||isCap||isVeh);
+            let sideSign=select(select(-1.0,1.0,lat<0.0),tieBias,abs(lat)<0.24);
+            let clearNeed=max(0.0,(rSelf+ob.pos.w+select(0.42,0.95,isStat||isVeh))-abs(lat));
+            steerRightM+=sideSign*(0.42+clearNeed)*prox*select(0.95,1.80,isStat||isCap||isVeh);
           }
           if(!stopped&&fwd>0.05&&gap<select(0.65,1.10,isVeh||isMount||isCap)&&abs(lat)<(rSelf+ob.pos.w)*0.95){
             let qCap=clamp(gap/select(0.65,1.10,isVeh||isMount||isCap),0.0,1.0);
@@ -519,9 +627,9 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
             hardBlocked=true;
             let latPush=dot(sep,right0);
             let fwdPush=dot(sep,facing0);
-            let pSign=select(sign(latPush),select(-1.0,1.0,lat<0.0),abs(latPush)<0.12);
-            pushRightM+=pSign*(pen+select(0.03,0.12,isStat))*1.05;
-            if(fwdPush<-0.15){pushFwdM-=pen*0.75;moveFrac=min(moveFrac,0.04);}
+            let pSign=select(sign(latPush),select(select(-1.0,1.0,lat<0.0),tieBias,abs(lat)<0.22),abs(latPush)<0.22);
+            pushRightM+=pSign*(pen+select(0.02,0.06,isStat))*select(0.75,0.95,isStat||isVeh);
+            if(fwdPush<-0.18){pushFwdM-=pen*0.50;moveFrac=min(moveFrac,0.06);}
           }
         }
       }
@@ -533,35 +641,40 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       moveFrac=max(moveFrac,escape);
       let effPushFwd=select(pushFwdM*(1.0-escape),pushFwdM,hardBlocked);
       let onRigidDeck=baseCenter.onDeck>0.5;
-      let maxLat=select(max(halfW,select(halfW,5.0,sawStatic)),halfW,onRigidDeck);
-      let wantRightM=clamp(prefRightM+clamp(steerRightM,-maxLat*1.35,maxLat*1.35),-maxLat,maxLat);
-      let maxStep=dt*select(1.85,2.8,sawStatic||hardBlocked);
-      // Eased toward where it would be, never stepped past it (js/wgsl/herds.js: the street mounts' lane, alike).
-      let smoothRightM=curRightM+clamp((wantRightM-curRightM)*(1.0-exp(-dt*6.0)),-maxStep,maxStep);
-      // Back within the way at the pace it steers by, never snapped there when what drew it out is passed;
-      // on bridge decks and piers, strictly clamp inside handrails so no walker can step off into water.
+      let maxLat=select(max(halfW,select(halfW,4.6,sawStatic)),halfW,onRigidDeck);
+      let wantRightM=clamp(prefRightM+clamp(steerRightM,-maxLat*1.30,maxLat*1.30),-maxLat,maxLat);
+      let maxStep=dt*select(1.75,2.6,sawStatic||hardBlocked);
+      // Smooth rate-limited lateral steering & dt-bounded penetration separation eliminate frame-to-frame bounce.
+      let smoothRightM=curRightM+clamp((wantRightM-curRightM)*(1.0-exp(-dt*5.5)),-maxStep,maxStep);
       let latBound=select(max(maxLat,abs(curRightM)-maxStep),halfW,onRigidDeck);
-      let finalRightM=clamp(smoothRightM+clamp(pushRightM,-1.15,1.15),-latBound,latBound);
+      let maxPushLat=dt*select(2.0,3.6,sawStatic||hardBlocked);
+      let finalRightM=clamp(smoothRightM+clamp(pushRightM,-maxPushLat,maxPushLat),-latBound,latBound);
       let finalLatM=finalRightM*going;
       let latVel=select(0.0,(finalRightM-curRightM)/max(dt,0.016),dt>1e-4);
-      if(!stopped&&moveFrac<0.995&&dt>0.0){
-        fate.clock-=dt*(1.0-moveFrac);
-        let backStep=clamp(effPushFwd,-0.55,0.0);
-        metres=clamp(metres+going*backStep,0.0,w.length);
+      // Persist any backward contact yield into fate.clock so metres never snaps forward again on the next frame!
+      let backStep=select(0.0,clamp(effPushFwd,-dt*1.35,0.0),dt>0.0);
+      if(!stopped&&dt>0.0){
+        if(moveFrac<0.995){fate.clock-=dt*(1.0-moveFrac);}
+        if(backStep<-1e-4){
+          fate.clock+=backStep/max(w.speed,0.25);
+          metres=clamp(metres+going*backStep,0.0,w.length);
+        }
         if(moveFrac<0.14){stopped=true;}
-      }else if(effPushFwd<-0.01){
-        metres=clamp(metres+going*clamp(effPushFwd,-0.55,0.0),0.0,w.length);
+      }else if(backStep<-0.005){
+        fate.clock+=backStep/max(w.speed,0.25);
+        metres=clamp(metres+going*backStep,0.0,w.length);
       }
       spot=wayAtOffset(w,metres,finalLatM);
-      // Visible physical body-turning & close-pass shoulder-squeeze when moving around people, animals, monuments, or the captain!
+      // Visible physical body-turning & close-pass shoulder-squeeze with deadband filtering (zero heading chatter).
       let baseYaw=atan2(facing0.x,facing0.y);
-      let travelVec=facing0*max(0.35,w.speed*moveFrac)+right0*clamp(latVel,-1.9,1.9);
+      let effLatVel=clamp(latVel,-1.25,1.25)*smoothstep(0.18,0.65,abs(latVel));
+      let travelVec=facing0*max(0.45,w.speed*moveFrac)+right0*effLatVel;
       let steerYaw=select(baseYaw,atan2(travelVec.x,travelVec.y),!stopped);
       let squeezeAmt=select(0.0,clamp(1.0-max(minCloseGap,0.0)/0.48,0.0,1.0),!stopped&&minCloseGap<0.48);
-      let targetYaw=steerYaw-closeSide*0.44*squeezeAmt;
-      let prevYaw=select(baseYaw,fate.heading,init&&!turnedAround);
-      let maxTurn=dt*5.0;
-      bodyHeading=prevYaw+clamp(turnTo(prevYaw,targetYaw)*(1.0-exp(-dt*10.0)),-maxTurn,maxTurn);
+      let targetYaw=steerYaw-closeSide*0.38*squeezeAmt;
+      let prevYaw=select(baseYaw,fate.heading,init);
+      let maxTurn=dt*3.2;
+      bodyHeading=prevYaw+clamp(turnTo(prevYaw,targetYaw)*(1.0-exp(-dt*7.5)),-maxTurn,maxTurn);
       useBodyHeading=true;
       latM=finalLatM;
       fate.since=time;
@@ -810,7 +923,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let totalCap=crowd.caps.x+crowd.caps.y;
   let isDense=bodyCap>0u&&crowd.caps.z>totalCap;
   let distCam=length(relative);
-  let isPriority=distCam<95.0||isMounted||isCaravanPose||fate.mode>=FALLING||dmgCode>0u;
+  let isPriority=distCam<95.0||isMounted||isCaravanPose||isVendor||fate.mode>=FALLING||dmgCode>0u;
   if(isDense&&!isPriority){
     let capRatio=f32(totalCap)/max(f32(crowd.caps.z),1.0);
     let farFade=1.0-smoothstep(95.0,220.0,distCam);

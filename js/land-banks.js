@@ -35,10 +35,13 @@ function landBankHalf(value) {
  * lookup covers; `surfaceAt(x, z)` the lattice's own ground, which the tiles hold the banks' departure from. Null with
  * no banks. Each tile: its place, its texels (moved, bank, wet) and the most it moves the ground over each block.
  */
-export function bakeLandBanks(riverCut, region, surfaceAt) {
+export function bakeLandBanks(riverCut, region, surfaceAt, { cells = LAND_BANK_CELLS } = {}) {
   const V = riverCut?.bankVerts, I = riverCut?.bankIndices;
   if (!V?.length || !I?.length || !region) return null;
-  const T = LAND_BANK_TILE_M, C = LAND_BANK_CELL_M, X = LAND_BANK_TEXELS;
+  const T = LAND_BANK_TILE_M, B = LAND_BANK_BLOCKS;
+  const tileCells = Math.max(B, Math.min(LAND_BANK_CELLS, Math.floor(cells / B) * B));
+  const C = T / tileCells, X = tileCells + 1;
+  const atlasRows = Math.floor(8192 / X);
   const ox = Math.floor((region.x - region.span / 2) / T) * T, oz = Math.floor((region.z - region.span / 2) / T) * T;
   const across = Math.ceil((region.x + region.span / 2 - ox) / T) + 1;
   const tiles = new Map();
@@ -74,8 +77,8 @@ export function bakeLandBanks(riverCut, region, surfaceAt) {
     }
   }
   if (!tiles.size) return null;
-  const list = [...tiles.values()].slice(0, LAND_BANK_ATLAS_TILES * LAND_BANK_ATLAS_ROWS);
-  const B = LAND_BANK_BLOCKS, step = LAND_BANK_BLOCK_M / C;
+  const list = [...tiles.values()].slice(0, LAND_BANK_ATLAS_TILES * atlasRows);
+  const step = LAND_BANK_BLOCK_M / C;
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   list.forEach((tile, slot) => {
     tile.slot = slot;
@@ -97,7 +100,7 @@ export function bakeLandBanks(riverCut, region, surfaceAt) {
     delete tile.top; delete tile.wet;
     x0 = Math.min(x0, tile.x); x1 = Math.max(x1, tile.x + T); z0 = Math.min(z0, tile.z); z1 = Math.max(z1, tile.z + T);
   });
-  return { ox, oz, across, tiles: list, bounds: [x0, x1, z0, z1], dropped: tiles.size - list.length };
+  return { ox, oz, across, cells: tileCells, texels: X, tiles: list, bounds: [x0, x1, z0, z1], dropped: tiles.size - list.length };
 }
 
 /**
@@ -144,10 +147,12 @@ export function landBankMark(baked) {
  * The banks on the GPU: the lookup, the atlas of tiles, their blocks, and where they lie. `resources()` is what the
  * land's group 2 holds of them; `set` lays a coast's banks (or none) and calls `onChange` with new textures.
  */
-export function createLandBanks({ device }) {
+export function createLandBanks({ device, isMobile = false }) {
   const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
   const place = device.createBuffer({ label: 'land banks place', size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const bankCells = isMobile ? 32 : LAND_BANK_CELLS;
   let lookup = null, field = null, blocks = null, mark = null, stats = { tiles: 0, dropped: 0, bytes: 0 };
+  let lastRiverVerts = null, lastRiverIdx = null, lastRegKey = '';
   const listeners = new Set();
   const texture = (label, size, format) => device.createTexture({ label, size, format, usage });
   function release() { for (const t of [lookup, field, blocks]) t?.destroy(); }
@@ -158,11 +163,17 @@ export function createLandBanks({ device }) {
   }
   empty();
   function set(riverCut, region, surfaceAt) {
-    const baked = bakeLandBanks(riverCut, region, surfaceAt);
+    const regKey = region ? `${region.x}|${region.z}|${region.span}` : '';
+    const verts = riverCut?.bankVerts ?? null, idx = riverCut?.bankIndices ?? null;
+    if (verts === lastRiverVerts && idx === lastRiverIdx && regKey === lastRegKey && (mark !== null || !verts)) {
+      return;
+    }
+    lastRiverVerts = verts; lastRiverIdx = idx; lastRegKey = regKey;
+    const baked = bakeLandBanks(riverCut, region, surfaceAt, { cells: bankCells });
     release();
     if (!baked) { empty(); mark = null; stats = { tiles: 0, dropped: 0, bytes: 0 }; }
     else {
-      const X = LAND_BANK_TEXELS, N = LAND_BANK_BLOCKS, A = LAND_BANK_ATLAS_TILES, rows = Math.ceil(baked.tiles.length / A);
+      const X = baked.texels, N = LAND_BANK_BLOCKS, A = LAND_BANK_ATLAS_TILES, rows = Math.ceil(baked.tiles.length / A);
       const slots = new Int16Array(baked.across * baked.across).fill(-1);
       const halves = new Uint16Array(A * X * rows * X * 4), most = new Float32Array(A * N * rows * N);
       for (const tile of baked.tiles) {
@@ -178,7 +189,7 @@ export function createLandBanks({ device }) {
       device.queue.writeTexture({ texture: lookup }, slots, { bytesPerRow: baked.across * 2 }, [baked.across, baked.across]);
       device.queue.writeTexture({ texture: field }, halves, { bytesPerRow: A * X * 8 }, [A * X, rows * X]);
       device.queue.writeTexture({ texture: blocks }, most, { bytesPerRow: A * N * 4 }, [A * N, rows * N]);
-      device.queue.writeBuffer(place, 0, new Float32Array([baked.ox, baked.oz, baked.across, 1, ...baked.bounds]));
+      device.queue.writeBuffer(place, 0, new Float32Array([baked.ox, baked.oz, baked.across, baked.cells, ...baked.bounds]));
       mark = landBankMark(baked);
       stats = { tiles: baked.tiles.length, dropped: baked.dropped, bytes: slots.byteLength + halves.byteLength + most.byteLength };
     }

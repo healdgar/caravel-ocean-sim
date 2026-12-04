@@ -29,8 +29,8 @@ const SHARD_FLOATS = 16;
 const propBlockFloats = (records) => { const shards = records.length / SHARD_FLOATS; return BLOCK_HEAD_FLOATS + records.length + Math.ceil(shards / 4) * 4; };
 
 // Every model's image in its own layer of one array, each fitted to the same square, in half-size steps to one texel.
-async function uploadPigments(device, models) {
-  const size = PROP_CONTINUUM_PIGMENT_SIZE, levels = Math.log2(size) + 1;
+async function uploadPigments(device, models, size = PROP_CONTINUUM_PIGMENT_SIZE) {
+  const levels = Math.log2(size) + 1;
   const texture = device.createTexture({ label: 'prop pigments', size: [size, size, models.length], mipLevelCount: levels, format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
   for (const [layer, model] of models.entries()) {
     const bitmap = await createImageBitmap(new Blob([model.image], { type: model.mime }), { colorSpaceConversion: 'none' });
@@ -45,7 +45,7 @@ async function uploadPigments(device, models) {
   return texture;
 }
 
-export function createProps({ device, frameUBO, transView, skyView, sampClamp, envCubeView, sunVisBuf, shadows, shader, format = 'rgba16float', samples = 4, waterOptics = null, resources = null, clouds = null }) {
+export function createProps({ device, frameUBO, transView, skyView, sampClamp, envCubeView, sunVisBuf, shadows, shader, format = 'rgba16float', samples = 4, waterOptics = null, resources = null, clouds = null, isMobile = false }) {
   const B = GPUBufferUsage;
   const neuralPbr = sharedNeuralPbrBank(device);
   const buffer = (label, data, usage) => { const b = device.createBuffer({ label, size: Math.max(4, data.byteLength), usage: usage | B.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
@@ -70,7 +70,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
         material: PROP_CONTINUUM_MATERIAL_SPEC,
         typeIds: PROP_MODELS.map((_, i) => i),
         bakeGroup0Entries: [{ binding: 0, resource: pigment.createView({ dimension: '2d-array' }) }, { binding: 1, resource: sampler }],
-        cellSize: 64, batchSize: 2, tintMode: CONTINUUM_CARD_TINT_NONE, salt: PROP_CONTINUUM_MATERIAL_SPEC.salt,
+        cellSize: isMobile ? 32 : 64, batchSize: isMobile ? 1 : 2, tintMode: CONTINUUM_CARD_TINT_NONE, salt: PROP_CONTINUUM_MATERIAL_SPEC.salt,
         isCancelled: () => destroyed, label: 'prop cards',
       });
       cardsBaking = false;
@@ -123,7 +123,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
         if (!response.ok) throw Error(`Prop asset unavailable: ${spec.file}`);
         return readPropModel(new Uint8Array(await response.arrayBuffer()), spec);
       }));
-      const pigments = await uploadPigments(device, models);
+      const pigments = await uploadPigments(device, models, isMobile ? 512 : PROP_CONTINUUM_PIGMENT_SIZE);
       if (destroyed) { pigments.destroy(); return; }
       pigment.destroy();
       pigment = pigments;

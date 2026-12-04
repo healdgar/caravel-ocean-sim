@@ -501,6 +501,61 @@ test('same-route same-day phase:"caravan" river barges preserve convoy stagger, 
     stepTradeVesselAutopilot(aiA, rA, 4, { dt: 0.25, elapsedSec: step * 0.25, avoidTargets: targets, length: 13, beam: 3.0 });
     stepTradeVesselAutopilot(aiB, rB, 4, { dt: 0.25, elapsedSec: step * 0.25, avoidTargets: targets, length: 13, beam: 3.0 });
   }
-  const finalSep = Math.hypot(aiA.x - aiB.x, aiA.z - aiB.z);
+  const finalSep = Math.hypot(aiA.x - aiB.x, aiB.z - aiA.z);
   assert.ok(finalSep >= 25, `forcibly coincided barges break 0.00 m stack and open >= 25 m headway (got ${finalSep.toFixed(2)} m)`);
+});
+
+test('sea caravan speed is capped to physical hullMax (never 20-30 knot speed spikes)', async () => {
+  const { sampleTradeVesselState } = await import('../js/trade-vessels.js');
+  const longRoute = {
+    id: 'caravan:cargo:5:736',
+    mode: 'sea',
+    phase: 'caravan',
+    archetype: 0,
+    scale: 1,
+    depart: 100,
+    arrive: 101,
+    pts: [
+      { x: 0, y: 0, z: 0, acc: 0 },
+      { x: 0, y: 0, z: -20000, acc: 20000 },
+    ],
+    totalLen: 20000,
+    phaseOffset: 0,
+  };
+  const s = sampleTradeVesselState(longRoute, 100.5, 1 / 45, 0);
+  assert.ok(s.speed > 0 && s.speed <= 6.5, `sea caravan speed must stay physically bounded by hullMax (got ${s.speed.toFixed(2)} m/s)`);
+});
+
+test('grounded NPC trade vessel backs off shoal into deeper water without spinning at zero speed', () => {
+  // Shoal ridge at x < 5 (bed = -0.8 m); deep water at x > 18 (bed = -12 m).
+  const bedAt = (x) => (x < 5 ? -0.8 : x > 18 ? -12 : -0.8 - ((x - 5) / 13) * 11.2);
+  const route = {
+    id: 'ship:grounded-test',
+    mode: 'sea',
+    phase: 'in',
+    archetype: 2,
+    scale: 1,
+    pts: [
+      { x: 0, y: 0, z: 0, acc: 0 },
+      { x: 80, y: 0, z: 0, acc: 80 },
+    ],
+    totalLen: 80,
+    phaseOffset: 0,
+  };
+  const ai = createVesselAutopilotState(route, 2, { x: 4, y: 0, z: 0, yaw: -Math.PI * 0.5, speed: 0, motion: 0, dist: 0 }, 0);
+  ai.recoveringGround = true;
+  ai.hazardStallSec = 3.5;
+  for (let i = 0; i < 60; i++) {
+    stepTradeVesselAutopilot(ai, route, 2, {
+      dt: 0.25,
+      elapsedSec: i * 0.25,
+      windVec: [0, 5],
+      bedHeightAt: bedAt,
+      draft: 2.2,
+      length: 22,
+      beam: 6.5,
+      aground: bedAt(ai.x) > -2.5,
+    });
+  }
+  assert.ok(ai.x > 8 && bedAt(ai.x) < -2.8, `grounded vessel should kedge/back off shoal into deeper water (x=${ai.x.toFixed(1)}, bed=${bedAt(ai.x).toFixed(2)})`);
 });

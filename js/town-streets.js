@@ -34,6 +34,8 @@ export const ROAMING_FIELD_SIZE = 1024;
 const FIELD_METRES_PER_TEXEL = 1;
 export const ROUTE_STEP_M = 1.25;
 export const WALKER_WORDS = 12;
+// Bit 6 of Walker.flags: stationary/tending marketplace stall vendor standing behind their stall counter facing customers.
+export const WALKER_VENDOR_FLAG = 64;
 // Pack / unpack (halfWidth, crossSlope, onDeck) into a route sample's 4th float (backwards-compatible with raw halfWidth < 16).
 // Bit layout above 16 (fits well inside exact 24-bit IEEE-754 f32 mantissa):
 //   bits 0..8   (9b): halfWidth * 100 (0..5.11 m)
@@ -400,6 +402,683 @@ export function townSolids(port, margin = 0.8, { includeFurniture = false } = {}
     return false;
   };
 }
+
+// ---- Shared Market Furniture Obstacle Index, Smooth Detour & Stall Vendor Placement ----
+// Single architectural source of truth used by caravans (js/herds.js), live board townsfolk (js/board-folk.js),
+// and static/mobile port streets (layTownStreets below).
+const FURNITURE_PREP_CACHE = new WeakMap();
+let nextFurniturePrepId = 1;
+
+export function prepareFurnitureObstacles(furniture) {
+  if (!Array.isArray(furniture) || !furniture.length) return null;
+  const cached = FURNITURE_PREP_CACHE.get(furniture);
+  if (cached && cached.len === furniture.length) return cached;
+  const items = [];
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < furniture.length; i++) {
+    const f = furniture[i];
+    if (!f || !Number.isFinite(f.x) || !Number.isFinite(f.z)) continue;
+    const kind = String(f.kind ?? '');
+    if (kind !== 'stall' && kind !== 'market_cross' && kind !== 'well') continue;
+    const yaw = Number.isFinite(f.yaw) ? f.yaw : 0;
+    const hw = (Number.isFinite(f.width) && f.width > 0 ? f.width : 3.0) * 0.5;
+    const hl = (Number.isFinite(f.length) && f.length > 0 ? f.length : 3.0) * 0.5;
+    const radius = Number.isFinite(f.radius) && f.radius > 0 ? f.radius : Math.max(1.2, Math.min(hw, hl));
+    const halfLen = Number.isFinite(f.halfLen) && f.halfLen >= 0 ? f.halfLen : Math.max(0, Math.abs(hl - hw));
+    const reach = Math.max(radius + halfLen, Math.hypot(hw, hl));
+    const rec = {
+      index: i,
+      kind,
+      x: f.x,
+      y: Number.isFinite(f.y) ? f.y : 0,
+      z: f.z,
+      yaw,
+      c: Math.cos(yaw),
+      s: Math.sin(yaw),
+      dirX: Math.sin(yaw),
+      dirZ: Math.cos(yaw),
+      hw,
+      hl,
+      radius,
+      halfLen,
+      reach,
+      si: Number.isInteger(f.si) ? f.si : null,
+      place: f.place ?? '',
+      stallIndex: Number.isInteger(f.stallIndex) ? f.stallIndex : i,
+      cloth: f.cloth ?? null,
+      marketCenter: Array.isArray(f.marketCenter) ? f.marketCenter : null,
+    };
+    items.push(rec);
+    if (f.x - reach < minX) minX = f.x - reach;
+    if (f.x + reach > maxX) maxX = f.x + reach;
+    if (f.z - reach < minZ) minZ = f.z - reach;
+    if (f.z + reach > maxZ) maxZ = f.z + reach;
+  }
+  if (!items.length) return null;
+  // Build market square rings around each market_cross (and any stall cluster sharing a marketCenter)
+  // so arriving caravans can stop cleanly at the open market edge without entering the cross or stalls.
+  const rings = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.kind !== 'market_cross') continue;
+    let outerR = it.reach;
+    let stallCount = 0;
+    for (let j = 0; j < items.length; j++) {
+      const st = items[j];
+      if (st.kind !== 'stall') continue;
+      const d = Math.hypot(st.x - it.x, st.z - it.z);
+      if (d < 42) {
+        stallCount++;
+        if (d + st.reach > outerR) outerR = d + st.reach;
+      }
+    }
+    rings.push({ cx: it.x, cz: it.z, crossR: it.reach, outerR, stallCount, cross: it });
+  }
+  const prep = { id: nextFurniturePrepId++, len: furniture.length, items, rings, minX, maxX, minZ, maxZ };
+  FURNITURE_PREP_CACHE.set(furniture, prep);
+  return prep;
+}
+
+// Capsule distance from (px, pz) to a prepared furniture obstacle, returning { hit, dist, pen, nx, nz, reqR }.
+function furnitureCapsuleCheck(obs, px, pz, margin) {
+  const dx = px - obs.x, dz = pz - obs.z;
+  let qx = obs.x, qz = obs.z;
+  if (obs.halfLen > 1e-3) {
+    const proj = Math.max(-obs.halfLen, Math.min(obs.halfLen, dx * obs.dirX + dz * obs.dirZ));
+    qx += obs.dirX * proj;
+    qz += obs.dirZ * proj;
+  }
+  const rx = px - qx, rz = pz - qz;
+  const dist = Math.hypot(rx, rz);
+  const reqR = obs.radius + margin;
+  const pen = reqR - dist;
+  const nx = dist > 1e-4 ? rx / dist : 1;
+  const nz = dist > 1e-4 ? rz / dist : 0;
+  return { hit: pen > 0, dist, pen: Math.max(0, pen), nx, nz, reqR };
+}
+
+export function furnitureObstacleHitAt(furnitureOrPrep, px, pz, margin = 0.6) {
+  const prep = furnitureOrPrep?.items ? furnitureOrPrep : prepareFurnitureObstacles(furnitureOrPrep);
+  if (!prep) return null;
+  if (px < prep.minX - margin || px > prep.maxX + margin || pz < prep.minZ - margin || pz > prep.maxZ + margin) return null;
+  let worst = null;
+  for (let i = 0; i < prep.items.length; i++) {
+    const obs = prep.items[i];
+    if (Math.abs(px - obs.x) > obs.reach + margin || Math.abs(pz - obs.z) > obs.reach + margin) continue;
+    const chk = furnitureCapsuleCheck(obs, px, pz, margin);
+    if (chk.hit && (!worst || chk.pen > worst.pen)) {
+      worst = { obs, ...chk };
+    }
+  }
+  return worst;
+}
+
+function segmentMinDistToPoint(ax, az, bx, bz, px, pz) {
+  const dx = bx - ax, dz = bz - az;
+  const l2 = dx * dx + dz * dz;
+  const t = l2 > 1e-8 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)) : 0;
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+}
+
+// Smoothly detour a world-space polyline `[[x, z], ...]` clear of market crosses, wells, and stalls.
+// - When `trimTermini: true` (road caravans/droves/riders): trims start/end approaches that terminate inside
+//   a market cross or stall footprint back to an unobstructed staging edge (with deterministic stagger), and
+//   routes through-traffic smoothly around interior crosses/stalls on the open cobbled square.
+// - When `reanchorTermini: true` (town walkers): spreads endpoints that target a cross or stall out onto
+//   clear promenade / stall-front browsing spots before smoothly arcing interior segments around obstacles.
+export function detourPolylineAroundFurniture(pointsXZ, furnitureOrPrep, {
+  margin = 0.75,
+  trimTermini = false,
+  reanchorTermini = true,
+  staggerSeed = 0.5,
+  isWetOrBlocked = null,
+  preservePoint = null,
+  minTrimRemainM = 10,
+} = {}) {
+  const prep = furnitureOrPrep?.items ? furnitureOrPrep : prepareFurnitureObstacles(furnitureOrPrep);
+  if (!prep || !pointsXZ || pointsXZ.length < 2) return pointsXZ;
+  const { items, rings } = prep;
+  const pad = margin + 4.5;
+  let pMinX = Infinity, pMaxX = -Infinity, pMinZ = Infinity, pMaxZ = -Infinity;
+  for (let i = 0; i < pointsXZ.length; i++) {
+    const x = pointsXZ[i][0], z = pointsXZ[i][1];
+    if (x < pMinX) pMinX = x; if (x > pMaxX) pMaxX = x;
+    if (z < pMinZ) pMinZ = z; if (z > pMaxZ) pMaxZ = z;
+  }
+  if (pMaxX < prep.minX - pad || pMinX > prep.maxX + pad || pMaxZ < prep.minZ - pad || pMinZ > prep.maxZ + pad) {
+    return pointsXZ;
+  }
+  const nearObs = [];
+  for (let i = 0; i < items.length; i++) {
+    const o = items[i];
+    if (o.x + o.reach + pad < pMinX || o.x - o.reach - pad > pMaxX || o.z + o.reach + pad < pMinZ || o.z - o.reach - pad > pMaxZ) continue;
+    nearObs.push(o);
+  }
+  if (!nearObs.length) return pointsXZ;
+
+  let pts = pointsXZ.map((p) => [p[0], p[1]]);
+  const stagger = Number.isFinite(staggerSeed) ? (((staggerSeed % 1) + 1) % 1) : 0.5;
+  const isFree = (x, z, extra = 0) => {
+    for (let i = 0; i < nearObs.length; i++) {
+      if (furnitureCapsuleCheck(nearObs[i], x, z, margin + extra).hit) return false;
+    }
+    return !isWetOrBlocked?.(x, z);
+  };
+
+  // 1. Trim caravan termini that spawn or end dead-center inside a market cross / stall ring.
+  const trimEnd = (arr, fromEnd) => {
+    if (arr.length < 2) return arr;
+    const endIdx = fromEnd ? arr.length - 1 : 0;
+    const ex = arr[endIdx][0], ez = arr[endIdx][1];
+    let hitRing = null;
+    for (let i = 0; i < rings.length; i++) {
+      const rg = rings[i];
+      const stopR = Math.min(rg.outerR + margin + 2.0, Math.max(rg.crossR + margin + 2.8, rg.outerR - 0.5));
+      if (Math.hypot(ex - rg.cx, ez - rg.cz) < stopR + 1.5) { hitRing = rg; break; }
+    }
+    const endObs = furnitureObstacleHitAt(prep, ex, ez, margin + 1.1);
+    if (!hitRing && !endObs) return arr;
+
+    const totalLen = polylineLength(arr);
+    if (totalLen <= minTrimRemainM + 2) return arr;
+    // Target stop distance from the market cross center: either along the wide cobbled promenade clear of cross & stalls,
+    // or just outside the outer stall ring when the road enters straight across a stall!
+    const targetFromCross = hitRing ? (hitRing.outerR + margin + 1.6 + stagger * 3.8) : 0;
+    const trimBudget = totalLen - minTrimRemainM;
+    let trimmed = 0;
+    const working = fromEnd ? arr : arr.slice().reverse();
+    while (working.length >= 2 && trimmed < trimBudget) {
+      const a = working[working.length - 1];
+      const b = working[working.length - 2];
+      const segLen = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (segLen < 1e-4) { working.pop(); continue; }
+      const outsideRing = !hitRing || Math.hypot(a[0] - hitRing.cx, a[1] - hitRing.cz) >= targetFromCross;
+      if (outsideRing && isFree(a[0], a[1], 0.45)) break;
+      const steps = Math.max(1, Math.ceil(segLen / 1.0));
+      let found = null;
+      for (let s = 1; s <= steps; s++) {
+        const u = s / steps;
+        const cutD = segLen * u;
+        if (trimmed + cutD > trimBudget) break;
+        const cx = a[0] + (b[0] - a[0]) * u;
+        const cz = a[1] + (b[1] - a[1]) * u;
+        const outR = !hitRing || Math.hypot(cx - hitRing.cx, cz - hitRing.cz) >= targetFromCross;
+        if (outR && isFree(cx, cz, 0.45)) { found = [cx, cz]; break; }
+      }
+      if (found) {
+        working[working.length - 1] = found;
+        break;
+      }
+      if (trimmed + segLen > trimBudget) break;
+      trimmed += segLen;
+      working.pop();
+    }
+    // Slight curb-side lateral stagger at the trimmed terminus so arriving trains don't stack on 1 pixel.
+    if (working.length >= 2) {
+      const last = working[working.length - 1], prev = working[working.length - 2];
+      const dx = last[0] - prev[0], dz = last[1] - prev[1], dl = Math.hypot(dx, dz);
+      if (dl > 0.5 && !preservePoint?.(last[0], last[1])) {
+        const rx = dz / dl, rz = -dx / dl;
+        const sideShift = (stagger - 0.5) * 1.6;
+        const sx = last[0] + rx * sideShift, sz = last[1] + rz * sideShift;
+        if (isFree(sx, sz, 0.35)) working[working.length - 1] = [sx, sz];
+      }
+    }
+    return fromEnd ? working : working.reverse();
+  };
+
+  if (trimTermini) {
+    pts = trimEnd(pts, true);
+    pts = trimEnd(pts, false);
+  } else if (reanchorTermini) {
+    // Re-anchor town-walker endpoints that land inside a cross, well, or stall onto an open promenade / stall-front spot.
+    for (const endIdx of [0, pts.length - 1]) {
+      const px = pts[endIdx][0], pz = pts[endIdx][1];
+      if (preservePoint?.(px, pz)) continue;
+      const hit = furnitureObstacleHitAt(prep, px, pz, margin + 0.15);
+      if (!hit) continue;
+      const neighbor = pts[endIdx === 0 ? 1 : pts.length - 2];
+      const obs = hit.obs;
+      let placed = null;
+      if (obs.kind === 'stall') {
+        // Place shoppers cleanly in front of the stall counter (local -X face) looking at the wares.
+        const frontD = obs.hw + margin + 0.85;
+        const lzOff = (stagger - 0.5) * 1.6;
+        const fx = obs.x - frontD * obs.c + lzOff * obs.s;
+        const fz = obs.z + frontD * obs.s + lzOff * obs.c;
+        if (isFree(fx, fz, 0.15)) placed = [fx, fz];
+      }
+      if (!placed) {
+        const baseAng = Math.atan2(neighbor[1] - obs.z, neighbor[0] - obs.x);
+        const spreadAng = baseAng + (stagger - 0.5) * 1.15;
+        const distOut = obs.reach + margin + (obs.kind === 'market_cross' ? 1.5 + stagger * 2.4 : 0.9);
+        for (const aOff of [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, Math.PI]) {
+          const a = spreadAng + aOff;
+          const cx = obs.x + Math.cos(a) * distOut;
+          const cz = obs.z + Math.sin(a) * distOut;
+          if (isFree(cx, cz, 0.15)) { placed = [cx, cz]; break; }
+        }
+      }
+      if (placed) pts[endIdx] = placed;
+    }
+  }
+
+  // 2. Check whether any segment still comes near an obstacle; if not, return immediately (fast path!).
+  let needsDetour = false;
+  for (let i = 0; i < pts.length - 1 && !needsDetour; i++) {
+    const ax = pts[i][0], az = pts[i][1], bx = pts[i + 1][0], bz = pts[i + 1][1];
+    for (let k = 0; k < nearObs.length; k++) {
+      const o = nearObs[k];
+      if (segmentMinDistToPoint(ax, az, bx, bz, o.x, o.z) < o.reach + margin + 0.35) {
+        needsDetour = true;
+        break;
+      }
+    }
+  }
+  if (!needsDetour) return pts;
+
+  // 3. Subdivide only segments near obstacles (~1.5 m steps) so smooth arcs have clean curvature without exploding length.
+  const fine = [pts[0]];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (segLen < 0.05) continue;
+    let near = false;
+    for (let k = 0; k < nearObs.length; k++) {
+      const o = nearObs[k];
+      if (segmentMinDistToPoint(a[0], a[1], b[0], b[1], o.x, o.z) < o.reach + margin + 4.5) {
+        near = true;
+        break;
+      }
+    }
+    if (near && segLen > 1.75) {
+      const steps = Math.ceil(segLen / 1.5);
+      for (let s = 1; s < steps; s++) {
+        const u = s / steps;
+        fine.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
+      }
+    }
+    fine.push([b[0], b[1]]);
+  }
+
+  // 4. Iterative obstacle-arc push + local curvature smoothing (up to 4 passes so bypassing a cross never clips a stall).
+  const fixed = fine.map((p) => Boolean(preservePoint?.(p[0], p[1])));
+  const touched = new Uint8Array(fine.length);
+  const tieSign = stagger < 0.5 ? -1 : 1;
+  for (let pass = 0; pass < 4; pass++) {
+    let anyMoved = false;
+    for (let k = 0; k < nearObs.length; k++) {
+      const obs = nearObs[k];
+      const reqR = obs.radius + margin + 0.25;
+      // Find contiguous runs of points inside this obstacle's clearance envelope and pick ONE consistent side per run.
+      let i = 0;
+      while (i < fine.length) {
+        if (fixed[i] || !furnitureCapsuleCheck(obs, fine[i][0], fine[i][1], margin + 0.2).hit) { i++; continue; }
+        let j = i;
+        while (j + 1 < fine.length && !fixed[j + 1] && furnitureCapsuleCheck(obs, fine[j + 1][0], fine[j + 1][1], margin + 0.2).hit) j++;
+        const before = fine[Math.max(0, i - 1)];
+        const after = fine[Math.min(fine.length - 1, j + 1)];
+        const chordX = after[0] - before[0], chordZ = after[1] - before[1];
+        const chordLen = Math.hypot(chordX, chordZ);
+        let dirX = 1, dirZ = 0;
+        if (chordLen > 0.25) {
+          dirX = chordX / chordLen;
+          dirZ = chordZ / chordLen;
+        }
+        const rightX = dirZ, rightZ = -dirX;
+        // Measure which side of the chord the obstacle sits on, and also test clearance of both sides against sibling obstacles.
+        const midPt = fine[(i + j) >> 1];
+        const sideOfObs = (midPt[0] - obs.x) * rightX + (midPt[1] - obs.z) * rightZ;
+        const testSide = (sign) => {
+          const tx = obs.x + rightX * sign * (obs.reach + margin + 0.6);
+          const tz = obs.z + rightZ * sign * (obs.reach + margin + 0.6);
+          if (isWetOrBlocked?.(tx, tz)) return -100;
+          let minClear = 10;
+          for (let m = 0; m < nearObs.length; m++) {
+            if (m === k) continue;
+            const c = furnitureCapsuleCheck(nearObs[m], tx, tz, margin);
+            if (c.dist - c.reqR < minClear) minClear = c.dist - c.reqR;
+          }
+          return minClear;
+        };
+        const clearPos = testSide(1), clearNeg = testSide(-1);
+        let passSign;
+        if (Math.abs(clearPos - clearNeg) > 0.8) passSign = clearPos >= clearNeg ? 1 : -1;
+        else if (Math.abs(sideOfObs) > 0.22) passSign = sideOfObs >= 0 ? 1 : -1;
+        else passSign = tieSign;
+
+        for (let idx = i; idx <= j; idx++) {
+          const p = fine[idx];
+          const chk = furnitureCapsuleCheck(obs, p[0], p[1], margin + 0.25);
+          if (!chk.hit) continue;
+          // Push primarily along chosen consistent lateral side blended with radial outward normal so the curve never folds back.
+          let pxN = rightX * passSign * 0.72 + chk.nx * 0.28;
+          let pzN = rightZ * passSign * 0.72 + chk.nz * 0.28;
+          const pLen = Math.hypot(pxN, pzN) || 1;
+          pxN /= pLen; pzN /= pLen;
+          // Solve exact outward step to clear reqR cleanly.
+          const step = chk.pen + 0.35;
+          const nx = p[0] + pxN * step;
+          const nz = p[1] + pzN * step;
+          if (!isWetOrBlocked?.(nx, nz)) {
+            p[0] = nx; p[1] = nz;
+            touched[idx] = 1;
+            anyMoved = true;
+          } else {
+            const altX = p[0] + chk.nx * step, altZ = p[1] + chk.nz * step;
+            if (!isWetOrBlocked?.(altX, altZ)) {
+              p[0] = altX; p[1] = altZ;
+              touched[idx] = 1;
+              anyMoved = true;
+            }
+          }
+        }
+        // Gently flare the 2 approach/exit shoulder vertices before `i` and after `j` outward on the same passSign
+        // so the chord entering & leaving the arc never cuts the corner of a market cross or stall!
+        for (const [sIdx, weight] of [[i - 2, 0.28], [i - 1, 0.62], [j + 1, 0.62], [j + 2, 0.28]]) {
+          if (sIdx <= 0 || sIdx >= fine.length - 1 || fixed[sIdx]) continue;
+          const sp = fine[sIdx];
+          const sChk = furnitureCapsuleCheck(obs, sp[0], sp[1], margin + 1.55);
+          if (sChk.hit) {
+            const flare = Math.min(1.6, sChk.pen * weight);
+            const fx = sp[0] + rightX * passSign * flare;
+            const fz = sp[1] + rightZ * passSign * flare;
+            if (!isWetOrBlocked?.(fx, fz)) {
+              sp[0] = fx; sp[1] = fz;
+              touched[sIdx] = 1;
+            }
+          }
+        }
+        // Mark immediate shoulders for gentle curvature fairing.
+        for (let s = Math.max(1, i - 3); s < i; s++) if (!fixed[s]) touched[s] = 1;
+        for (let s = j + 1; s <= Math.min(fine.length - 2, j + 3); s++) if (!fixed[s]) touched[s] = 1;
+        i = j + 1;
+      }
+    }
+    if (!anyMoved) break;
+    // Gentle Laplacian fairing on deflected region only, verifying BOTH vertex AND adjacent midpoints stay clear.
+    const next = fine.map((p) => [p[0], p[1]]);
+    for (let i = 1; i < fine.length - 1; i++) {
+      if (!touched[i] || fixed[i]) continue;
+      const sx = fine[i - 1][0] * 0.25 + fine[i][0] * 0.5 + fine[i + 1][0] * 0.25;
+      const sz = fine[i - 1][1] * 0.25 + fine[i][1] * 0.5 + fine[i + 1][1] * 0.25;
+      const m0x = (fine[i - 1][0] + sx) * 0.5, m0z = (fine[i - 1][1] + sz) * 0.5;
+      const m1x = (sx + fine[i + 1][0]) * 0.5, m1z = (sz + fine[i + 1][1]) * 0.5;
+      if (
+        !isWetOrBlocked?.(sx, sz)
+        && !furnitureObstacleHitAt(prep, sx, sz, margin)
+        && !furnitureObstacleHitAt(prep, m0x, m0z, margin * 0.85)
+        && !furnitureObstacleHitAt(prep, m1x, m1z, margin * 0.85)
+      ) {
+        next[i][0] = sx; next[i][1] = sz;
+      }
+    }
+    for (let i = 1; i < fine.length - 1; i++) { fine[i][0] = next[i][0]; fine[i][1] = next[i][1]; }
+  }
+
+  // Final guarantee pass: push any residual vertex OR segment midpoint clear of all non-bridge furniture obstacles.
+  const out = [];
+  for (let i = 0; i < fine.length; i++) {
+    if (!fixed[i]) {
+      for (let k = 0; k < nearObs.length; k++) {
+        const chk = furnitureCapsuleCheck(nearObs[k], fine[i][0], fine[i][1], margin);
+        if (chk.hit) {
+          const nx = fine[i][0] + chk.nx * (chk.pen + 0.20);
+          const nz = fine[i][1] + chk.nz * (chk.pen + 0.20);
+          if (!isWetOrBlocked?.(nx, nz)) { fine[i][0] = nx; fine[i][1] = nz; }
+        }
+      }
+    }
+    if (out.length > 0 && !fixed[i]) {
+      const prev = out[out.length - 1];
+      const mx = (prev[0] + fine[i][0]) * 0.5, mz = (prev[1] + fine[i][1]) * 0.5;
+      const midHit = furnitureObstacleHitAt(prep, mx, mz, margin * 0.92);
+      if (midHit && !preservePoint?.(mx, mz)) {
+        const pushX = mx + midHit.nx * (midHit.pen + 0.25);
+        const pushZ = mz + midHit.nz * (midHit.pen + 0.25);
+        if (!isWetOrBlocked?.(pushX, pushZ)) out.push([pushX, pushZ]);
+      }
+    }
+    out.push(fine[i]);
+  }
+  return out;
+}
+
+// ---- Physical 3D Marketplace Stall Vendors (100% GPU-posed via TOWNSFOLK_WALK + WALKER_VENDOR_FLAG) ----
+const VENDOR_STALL_TRADES = Object.freeze([
+  { role: 'spicer', wares: 'a spice stall' },
+  { role: 'baker', wares: 'a bread stall' },
+  { role: 'draper', wares: 'a cloth stall' },
+  { role: 'fishmonger', wares: 'a fish stall' },
+  { role: 'vintner', wares: 'a wine stall' },
+  { role: 'fruiterer', wares: 'a fruit stall' },
+  { role: 'potter', wares: 'a pottery stall' },
+  { role: 'chandler', wares: 'a tallow & wax stall' },
+  { role: 'butcher', wares: 'a meat stall' },
+  { role: 'cheesemonger', wares: 'a cheese & dairy stall' },
+  { role: 'mercer', wares: 'a linen & ribbon stall' },
+  { role: 'cordwainer', wares: 'a leather & shoe stall' },
+]);
+const VENDOR_MALE_NAMES = Object.freeze([
+  'Afonso', 'Álvaro', 'António', 'Baltasar', 'Bartolomeu', 'Cristóvão', 'Diogo', 'Duarte',
+  'Estêvão', 'Fernão', 'Francisco', 'Gaspar', 'Gil', 'Gonçalo', 'João', 'Lourenço',
+  'Manuel', 'Martim', 'Mateus', 'Nuno', 'Pedro', 'Rodrigo', 'Rui', 'Sebastião', 'Simão', 'Tomé',
+]);
+const VENDOR_FEMALE_NAMES = Object.freeze([
+  'Aldonça', 'Ana', 'Beatriz', 'Branca', 'Catarina', 'Constança', 'Elvira', 'Filipa',
+  'Francisca', 'Guiomar', 'Inês', 'Isabel', 'Joana', 'Leonor', 'Luísa', 'Madalena',
+  'Margarida', 'Maria', 'Marta', 'Mecía', 'Teresa', 'Violante',
+]);
+const VENDOR_SURNAMES = Object.freeze([
+  'Almeida', 'Alves', 'Borges', 'Cardoso', 'Carvalho', 'Coelho', 'Costa', 'Dias',
+  'Esteves', 'Fernandes', 'Ferreira', 'Gomes', 'Gonçalves', 'Lopes', 'Machado', 'Martins',
+  'Mendes', 'Monteiro', 'Nunes', 'Oliveira', 'Pereira', 'Pires', 'Ribeiro', 'Rodrigues', 'Silva', 'Sousa', 'Teixeira', 'Vieira',
+]);
+const MARKET_VENDOR_TRADES = new Set([
+  'merchant', 'baker', 'butcher', 'weaver', 'tailor', 'potter', 'brewer', 'cobbler',
+  'chandler', 'tanner', 'fisher', 'vintner', 'draper', 'mercer', 'spicer', 'miller',
+  'fruiterer', 'fishmonger', 'cheesemonger', 'cordwainer', 'artisan', 'smith', 'cooper',
+]);
+
+function vendorHashUnit(seed, salt) {
+  let h = (Math.imul(seed | 0, 2654435761) ^ Math.imul((salt | 0) + 1, 40503)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 3266489917) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 8) / 16777216;
+}
+
+// Compute the exact physical standing point & inward customer-facing direction for a vendor at a `STALL`
+// (`js/old-world-buildings.js`: oak counter x ∈ [-1.1, 1.1], z ∈ [-1.5, 1.5], corner posts at (±1.3, ±1.7),
+// canopy x ∈ [-1.4, 1.4], z ∈ [-1.8, 1.8]). Local +X is the sheltered rear of the stall; local -X faces
+// directly across the counter into the market square toward the market cross & shoppers.
+export function computeStallVendorStation(stall, { heightAt = null, blocked = null, index = 0 } = {}) {
+  if (!stall || !Number.isFinite(stall.x) || !Number.isFinite(stall.z)) return null;
+  const yaw = Number.isFinite(stall.yaw) ? stall.yaw : 0;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const seed = ((Math.round(stall.x * 10) * 73856093) ^ (Math.round(stall.z * 10) * 19349663) ^ ((index + 1) * 83492791)) | 0;
+  const lzOff = (vendorHashUnit(seed, 3) - 0.5) * 0.72; // [-0.36, +0.36] m: wide clear of corner posts at ±1.70 m
+  // Preferred station: behind the counter (+X = +1.44 m), facing -X across the counter toward the market cross.
+  // Fallbacks if a steep wall/building crowds the outer rear edge: opposite face (-X) or open ends (±Z).
+  const candidates = [
+    { lx: 1.44, lz: lzOff, fxL: -1, fzL: 0 },
+    { lx: -1.44, lz: lzOff, fxL: 1, fzL: 0 },
+    { lx: 0, lz: 2.02, fxL: 0, fzL: -1 },
+    { lx: 0, lz: -2.02, fxL: 0, fzL: 1 },
+  ];
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
+    const x = stall.x + cand.lx * c + cand.lz * s;
+    const z = stall.z - cand.lx * s + cand.lz * c;
+    if (blocked?.(x, z)) continue;
+    const gy = typeof heightAt === 'function' ? heightAt(x, z) : (Number.isFinite(stall.y) ? stall.y : 2.0);
+    if (!Number.isFinite(gy) || gy < 0.25) continue;
+    // Reject steep cliff drops relative to the stall plinth.
+    if (Number.isFinite(stall.y) && Math.abs(gy - stall.y) > 1.35 && i + 1 < candidates.length) continue;
+    const faceX = cand.fxL * c + cand.fzL * s;
+    const faceZ = -cand.fxL * s + cand.fzL * c;
+    const fl = Math.hypot(faceX, faceZ) || 1;
+    const fx = faceX / fl, fz = faceZ / fl;
+    return { x, y: gy, z, fx, fz, heading: Math.atan2(fx, fz), side: i === 0 ? 'rear' : 'alt' };
+  }
+  // Last-resort placement directly at the primary rear counter position using stall.y.
+  const x = stall.x + 1.44 * c + lzOff * s;
+  const z = stall.z - 1.44 * s + lzOff * c;
+  const y = typeof heightAt === 'function' && Number.isFinite(heightAt(x, z)) ? heightAt(x, z) : (stall.y ?? 2.0);
+  const fx = -c, fz = s;
+  return { x, y, z, fx, fz, heading: Math.atan2(fx, fz), side: 'rear' };
+}
+
+export function buildMarketVendorSeeds(furniture, {
+  heightAt = null,
+  blocked = null,
+  soulsPool = null,
+  seedKey = 'market',
+  indigenous = false,
+} = {}) {
+  const empty = {
+    samples: new Float32Array(0),
+    walkers: new Float32Array(0),
+    people: 0,
+    vendorCount: 0,
+    souls: [],
+    usedSoulIds: new Set(),
+  };
+  if (indigenous || !Array.isArray(furniture) || !furniture.length) return empty;
+  const stalls = [];
+  for (let i = 0; i < furniture.length; i++) {
+    if (furniture[i]?.kind === 'stall') stalls.push(furniture[i]);
+  }
+  if (!stalls.length) return empty;
+
+  let keyHash = 2166136261 >>> 0;
+  const ks = String(seedKey ?? 'market');
+  for (let i = 0; i < ks.length; i++) keyHash = Math.imul(keyHash ^ ks.charCodeAt(i), 16777619) >>> 0;
+
+  // Prepare prioritized pool of real living adult souls when supplied by Castle & Commons (`board-folk.js`).
+  const available = Array.isArray(soulsPool)
+    ? soulsPool.filter((s) => s && !s.dead && (s.age == null || (s.age >= 16 && s.age <= 70)))
+    : [];
+  const usedSoulIds = new Set();
+  const pickBoardSoul = (stall) => {
+    if (!available.length) return null;
+    let bestIdx = -1, bestScore = -1;
+    for (let i = 0; i < available.length; i++) {
+      const s = available[i];
+      if (!s || (s.id != null && usedSoulIds.has(s.id))) continue;
+      let score = 1;
+      if (Number.isInteger(stall.si) && s.si === stall.si) score += 8;
+      else if (stall.place && s.settlement && s.settlement === stall.place) score += 8;
+      if (MARKET_VENDOR_TRADES.has(String(s.role ?? '').toLowerCase())) score += 4;
+      if (score > bestScore) { bestScore = score; bestIdx = i; }
+      if (score >= 13) break;
+    }
+    if (bestIdx < 0) return null;
+    const chosen = available[bestIdx];
+    available[bestIdx] = null;
+    if (chosen.id != null) usedSoulIds.add(chosen.id);
+    return chosen;
+  };
+
+  const sampleArr = [];
+  const walkerRecs = [];
+  const souls = [];
+  for (let i = 0; i < stalls.length; i++) {
+    const stall = stalls[i];
+    const station = computeStallVendorStation(stall, { heightAt, blocked, index: i });
+    if (!station) continue;
+    const first = sampleArr.length / 4;
+    const hwPack = packRouteHalfWidthSlope(0.45, 0, false);
+    sampleArr.push(
+      station.x, station.y, station.z, hwPack,
+      station.x + station.fx * ROUTE_STEP_M, station.y, station.z + station.fz * ROUTE_STEP_M, hwPack,
+    );
+
+    const seed = (keyHash ^ Math.imul(i + 1, 2654435761) ^ Math.imul(Math.round(stall.x * 10), 73856093)) >>> 0;
+    const trade = VENDOR_STALL_TRADES[(Number.isInteger(stall.stallIndex) ? stall.stallIndex : i) % VENDOR_STALL_TRADES.length];
+    const boardSoul = pickBoardSoul(stall);
+    let soul;
+    if (boardSoul) {
+      const placeLabel = stall.place ? ` at ${stall.place} market` : ' at the market';
+      soul = {
+        ...boardSoul,
+        role: boardSoul.role || trade.role,
+        goal: 'vendor',
+        vendor: true,
+        stallIndex: Number.isInteger(stall.stallIndex) ? stall.stallIndex : i,
+        there: `tending ${trade.wares}${placeLabel}`,
+        via: '',
+        home: [station.x, station.z],
+        to: [station.x, station.z],
+        planned: true,
+        ...(stall.place ? { settlement: stall.place } : {}),
+        ...(Number.isInteger(stall.si) ? { si: stall.si } : {}),
+      };
+      delete soul.mounted;
+    } else {
+      const isFemale = vendorHashUnit(seed, 5) < 0.44;
+      const firstList = isFemale ? VENDOR_FEMALE_NAMES : VENDOR_MALE_NAMES;
+      const fn = firstList[Math.floor(vendorHashUnit(seed, 7) * firstList.length) % firstList.length];
+      const sn = VENDOR_SURNAMES[Math.floor(vendorHashUnit(seed, 11) * VENDOR_SURNAMES.length) % VENDOR_SURNAMES.length];
+      const age = 22 + Math.floor(vendorHashUnit(seed, 13) * 34);
+      const placeLabel = stall.place ? ` at ${stall.place} market` : ' at the market';
+      soul = {
+        id: 1_960_000 + ((seed % 30_000) + i),
+        name: fn,
+        surname: sn,
+        sex: isFemale ? 'f' : 'm',
+        age,
+        role: trade.role,
+        goal: 'vendor',
+        vendor: true,
+        stallIndex: Number.isInteger(stall.stallIndex) ? stall.stallIndex : i,
+        there: `tending ${trade.wares}${placeLabel}`,
+        via: '',
+        home: [station.x, station.z],
+        to: [station.x, station.z],
+        planned: true,
+        ...(stall.place ? { settlement: stall.place } : {}),
+        ...(Number.isInteger(stall.si) ? { si: stall.si } : {}),
+      };
+    }
+    const sexBit = soul.sex === 'f' ? 1 : 0;
+    const ageByte = Math.max(16, Math.min(75, Math.round(soul.age ?? 34))) & 0xff;
+    const look = Math.floor(vendorHashUnit(seed, 17) * 0xffff);
+    const phase = vendorHashUnit(seed, 19);
+    // Low `abroad` (0.04..0.14) ensures every market stall is reliably manned throughout daylight hours.
+    const abroad = 0.04 + vendorHashUnit(seed, 23) * 0.10;
+    const flags = sexBit | 2 | 4 | WALKER_VENDOR_FLAG | (ageByte << 8);
+    walkerRecs.push({ first, count: 2, phase, speed: 1.0, lengthM: ROUTE_STEP_M, abroad, look, flags });
+    souls.push(soul);
+  }
+
+  const people = walkerRecs.length;
+  const buf = new ArrayBuffer(people * WALKER_WORDS * 4);
+  const wf = new Float32Array(buf), wu = new Uint32Array(buf);
+  for (let i = 0; i < people; i++) {
+    const r = walkerRecs[i], at = i * WALKER_WORDS;
+    wu[at] = r.first;
+    wu[at + 1] = r.count;
+    wf[at + 2] = r.phase;
+    wf[at + 3] = r.speed;
+    wf[at + 4] = 0;
+    wf[at + 5] = 0;
+    wf[at + 6] = 0;
+    wf[at + 7] = 0;
+    wf[at + 8] = r.lengthM;
+    wf[at + 9] = r.abroad;
+    wu[at + 10] = r.look;
+    wu[at + 11] = r.flags;
+  }
+  return {
+    samples: new Float32Array(sampleArr),
+    walkers: wf,
+    people,
+    vendorCount: people,
+    souls,
+    usedSoulIds,
+  };
+}
 // The walkable top of a mole or quay, and how far either side of its middle one may walk: a mole's between its curbs.
 function deckOf(inst) {
   if (inst.deck == null) return null;
@@ -727,6 +1406,17 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
         if (solid(inst, c, WALL_CLEARANCE_M)) grid.cost[c] = Infinity;
         else if (Number.isFinite(grid.cost[c]) && solid(inst, c, WALL_CLEARANCE_M + CELL_M)) grid.cost[c] += NEAR_WALL_COST;
       }
+    }
+  }
+  // Keep procedural & mobile waterfront routes clear of market crosses, wells, and stalls too.
+  for (const furn of port?.furniture ?? []) {
+    if (!Number.isFinite(furn?.x) || !Number.isFinite(furn?.z) || !(furn.width > 0) || !(furn.length > 0)) continue;
+    const reach = Math.hypot(furn.width, furn.length) * 0.5 + 0.6 + CELL_M;
+    const i0 = Math.max(0, Math.floor((furn.x - reach - minX) / CELL_M)), i1 = Math.min(grid.nx - 1, Math.ceil((furn.x + reach - minX) / CELL_M));
+    const j0 = Math.max(0, Math.floor((furn.z - reach - minZ) / CELL_M)), j1 = Math.min(grid.nz - 1, Math.ceil((furn.z + reach - minZ) / CELL_M));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const c = j * grid.nx + i;
+      if (solid(furn, c, 0.55)) grid.cost[c] = Infinity;
     }
   }
   const bridges = port?.country?.bridges ?? [];
@@ -1113,16 +1803,50 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
 
   const mounts = null;
 
+  // Populate physical GPU stall vendors for all market stalls even on mobile / before Castle & Commons live folk loads.
+  const vendorSeeds = buildMarketVendorSeeds(port?.furniture, {
+    heightAt: surfaceAt,
+    blocked: townSolids(port, 0.35),
+    seedKey: `${port.regionId ?? 'port'}:${port.year ?? 0}`,
+    indigenous,
+  });
+  let finalSamples = new Float32Array(routeSamples);
+  let finalWalkers = floats;
+  let finalPeople = people;
+  let finalSouls = null;
+  const vendorCount = vendorSeeds.people;
+  if (vendorCount > 0) {
+    const vSamplesCount = vendorSeeds.samples.length / 4;
+    const mergedSamples = new Float32Array(vendorSeeds.samples.length + routeSamples.length);
+    mergedSamples.set(vendorSeeds.samples, 0);
+    mergedSamples.set(finalSamples, vendorSeeds.samples.length);
+    const mergedBuf = new ArrayBuffer((vendorCount + people) * WALKER_WORDS * 4);
+    const mergedU32 = new Uint32Array(mergedBuf);
+    const mergedF32 = new Float32Array(mergedBuf);
+    const vU32 = new Uint32Array(vendorSeeds.walkers.buffer, vendorSeeds.walkers.byteOffset, vendorCount * WALKER_WORDS);
+    mergedU32.set(vU32, 0);
+    mergedU32.set(words, vendorCount * WALKER_WORDS);
+    for (let i = 0; i < people; i++) {
+      mergedU32[(vendorCount + i) * WALKER_WORDS] += vSamplesCount;
+    }
+    finalSamples = mergedSamples;
+    finalWalkers = mergedF32;
+    finalPeople = vendorCount + people;
+    finalSouls = [...vendorSeeds.souls, ...new Array(people).fill(null)];
+  }
+
   return {
     window, field, size,
     ways: fieldWays,
     doors: reachable.map((door) => ({ kind: door.inst.kind, x: door.outside.x, z: door.outside.z })),
-    samples: new Float32Array(routeSamples),
-    walkers: floats,
+    samples: finalSamples,
+    walkers: finalWalkers,
     mounts,
-    people,
+    people: finalPeople,
+    vendorCount,
+    ...(finalSouls ? { souls: finalSouls } : {}),
     stats: {
-      doors: doors.length, stranded, strandedDoors, links, trips: trips.length, roads: roads.length, people,
+      doors: doors.length, stranded, strandedDoors, links, trips: trips.length, roads: roads.length, people: finalPeople, vendors: vendorCount,
       wayMetres: Math.round(fieldWays.reduce((sum, way) => sum + polylineLength(way.points), 0)),
       fieldBytes: field.byteLength, milliseconds: typeof performance === 'object' ? performance.now() - started : 0,
     },

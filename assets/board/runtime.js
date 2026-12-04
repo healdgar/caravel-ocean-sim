@@ -146,7 +146,14 @@ function stepRiverBoatArrival(b,now=day(),hubSi=0){ // transfer available parcel
   const S=W.settlements||[],srcIdx=b.si>=0?b.si:hubSi,dstIdx=b.destSi>=0?b.destSi:hubSi,srcS=S[srcIdx],dstS=S[dstIdx];
   if(srcS?.stores&&dstS?.stores&&srcIdx!==dstIdx&&b.good&&b.qty>0){
     const availStock=Math.max(0,Number(srcS.stores[b.good])||0),moved=Math.min(availStock,Math.max(0,Number(b.qty)||0));
-    if(moved>0){srcS.stores[b.good]=Math.max(0,availStock-moved);dstS.stores[b.good]=(Number(dstS.stores[b.good])||0)+moved;}
+    if(moved>0){
+      srcS.stores[b.good]=Math.max(0,availStock-moved);
+      dstS.stores[b.good]=(Number(dstS.stores[b.good])||0)+moved;
+      if(typeof offer==='function'&&typeof GOODBASE!=='undefined'&&dstS.storage){
+        const resPx=((GOODBASE[b.good]||1)/(W.coinWeight||1))*0.75;
+        try{offer(dstS,b.good,'out',moved,resPx);}catch{/* ignore if storage lacks lot */}
+      }
+    }
   }
   const prevSi=b.si,prevFrom=b.from;b.si=b.destSi;b.destSi=prevSi;b.from=b.to;b.to=prevFrom;b.forward=!b.forward;
   if(Array.isArray(b.points)&&b.points.length>=2)b.points=[...b.points].reverse();
@@ -990,7 +997,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
               pm.cumExports[g] = +((pm.cumExports[g] || 0) + q).toFixed(2);
             }
           }
-        } else if (sh.phase === 'out' && matchPartnerBenchmarkName(sh.to || sh.from || sh.homePort, pb.name)) {
+        } else if (sh.phase === 'out' && !MARITIME_PILOT.ships.get(String(sh.id))?.sunk && day() >= (sh.t1 ?? Infinity) - 1 && matchPartnerBenchmarkName(sh.to || sh.from || sh.homePort, pb.name)) {
           const fKey = `${sh.id}:imp`;
           if (!pm.seenFlows[fKey]) {
             pm.seenFlows[fKey] = 1;
@@ -1688,6 +1695,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     ships: new Map(),
     caravans: new Map(),
     riverBoats: new Map(),
+    ferries: new Map(),
   };
 
   function maritimeCaravanKey(c) {
@@ -1714,10 +1722,12 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         MARITIME_PILOT.ships.set(idKey, {
           id: idKey,
           state: String(entry.state || 'inbound'),
-          etaDays: Number.isFinite(entry.etaDays) ? Math.max(0, entry.etaDays) : (prev?.etaDays ?? 0),
+          etaDays: Number.isFinite(entry.etaDays) ? Math.max(0, Math.min(12, entry.etaDays)) : (prev?.etaDays ?? 0),
           berthIndex: Number.isFinite(entry.berthIndex) ? entry.berthIndex : -1,
           progress: Number.isFinite(entry.progress) ? Math.max(0, Math.min(1, entry.progress)) : 0,
           heldByWeather: Boolean(entry.heldByWeather),
+          aground: Boolean(entry.aground),
+          dockDwellSec: Number.isFinite(entry.dockDwellSec) ? Math.max(0, entry.dockDwellSec) : 0,
           sunk: Boolean(entry.sunk || prev?.sunk),
         });
       }
@@ -1734,9 +1744,11 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         const prev = MARITIME_PILOT.caravans.get(cKey);
         MARITIME_PILOT.caravans.set(cKey, {
           key: cKey,
-          etaDays: Number.isFinite(entry.etaDays) ? Math.max(0, entry.etaDays) : (prev?.etaDays ?? 0),
+          etaDays: Number.isFinite(entry.etaDays) ? Math.max(0, Math.min(12, entry.etaDays)) : (prev?.etaDays ?? 0),
           progress: Number.isFinite(entry.progress) ? Math.max(0, Math.min(1, entry.progress)) : 0,
           heldByWeather: Boolean(entry.heldByWeather),
+          aground: Boolean(entry.aground),
+          arrivedLeg: Boolean(entry.arrivedLeg),
           sunk: Boolean(entry.sunk || prev?.sunk),
         });
       }
@@ -1754,14 +1766,38 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         MARITIME_PILOT.riverBoats.set(idKey, {
           id: idKey,
           state: String(entry.state || 'shuttle'),
-          etaDays: Number.isFinite(entry.etaDays) ? Math.max(0, entry.etaDays) : (prev?.etaDays ?? 0),
+          etaDays: Number.isFinite(entry.etaDays) ? Math.max(0, Math.min(12, entry.etaDays)) : (prev?.etaDays ?? 0),
           progress: Number.isFinite(entry.progress) ? Math.max(0, Math.min(1, entry.progress)) : 0,
           heldByWeather: Boolean(entry.heldByWeather),
+          aground: Boolean(entry.aground),
+          arrivedLeg: Boolean(entry.arrivedLeg),
           sunk: Boolean(entry.sunk || prev?.sunk),
         });
       }
       for (const existingKey of Array.from(MARITIME_PILOT.riverBoats.keys())) {
         if (!seenRb.has(existingKey)) MARITIME_PILOT.riverBoats.delete(existingKey);
+      }
+    }
+    if (Array.isArray(report.ferries)) {
+      const seenF = new Set();
+      for (const entry of report.ferries) {
+        if (!entry || entry.id == null) continue;
+        const idKey = String(entry.id);
+        seenF.add(idKey);
+        const prev = MARITIME_PILOT.ferries.get(idKey);
+        MARITIME_PILOT.ferries.set(idKey, {
+          id: idKey,
+          state: String(entry.state || 'shuttle'),
+          etaDays: Number.isFinite(entry.etaDays) ? Math.max(0, Math.min(12, entry.etaDays)) : (prev?.etaDays ?? 0),
+          progress: Number.isFinite(entry.progress) ? Math.max(0, Math.min(1, entry.progress)) : 0,
+          heldByWeather: Boolean(entry.heldByWeather),
+          aground: Boolean(entry.aground),
+          arrivedLeg: Boolean(entry.arrivedLeg),
+          sunk: Boolean(entry.sunk || prev?.sunk),
+        });
+      }
+      for (const existingKey of Array.from(MARITIME_PILOT.ferries.keys())) {
+        if (!seenF.has(existingKey)) MARITIME_PILOT.ferries.delete(existingKey);
       }
     }
     return {
@@ -1770,6 +1806,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       trackedShips: MARITIME_PILOT.ships.size,
       trackedCaravans: MARITIME_PILOT.caravans.size,
       trackedRiverBoats: MARITIME_PILOT.riverBoats.size,
+      trackedFerries: MARITIME_PILOT.ferries.size,
     };
   }
 
@@ -1777,7 +1814,8 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     if (typeof W === 'undefined' || !W) return;
     const curDay = day();
     const nextDay = curDay + 1;
-    const recentReport = MARITIME_PILOT.reportDay >= curDay - 1;
+    // Allow 5-day window so 4-day advance batches never lose live storm/weather state mid-batch.
+    const recentReport = MARITIME_PILOT.reportDay >= curDay - 5;
     const storm = Boolean((MARITIME_PILOT.storm && recentReport) || W.weather?.state === 'storm');
 
     const shipsArr = W.ships || [];
@@ -1800,10 +1838,14 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       }
       if (sh.phase === 'in') {
         if (rep) {
-          if (rep.state === 'docking' || rep.state === 'docked' || rep.state === 'waiting_berth') {
+          // STRICT PHYSICAL DOCKING: ONLY genuinely moored `'docked'` ships complete arrival & unload cargo!
+          // Ships waiting offshore (`waiting_berth`), still maneuvering (`docking`/`approaching`), or `aground` NEVER unload early!
+          if (rep.state === 'docked' && !rep.aground) {
             sh.t1 = Math.min(sh.t1 ?? nextDay, nextDay);
+          } else if (rep.aground || rep.state === 'waiting_berth') {
+            sh.t1 = Math.max(nextDay + 0.5, curDay + Math.max(0.5, rep.etaDays || 0.5));
           } else if (Number.isFinite(rep.etaDays) && rep.etaDays > 0.35) {
-            sh.t1 = Math.max(nextDay + 0.25, curDay + rep.etaDays);
+            sh.t1 = Math.max(nextDay + 0.25, curDay + Math.min(10, rep.etaDays));
             rep.etaDays = Math.max(0, rep.etaDays - 1);
           }
         } else if (storm) {
@@ -1815,12 +1857,12 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         }
       } else if (sh.phase === 'out') {
         if (rep) {
-          if (rep.state === 'departing') {
+          if (rep.state === 'departing' || rep.aground) {
             sh.t1 = Math.max(sh.t1 ?? nextDay, nextDay + 1);
           } else if (rep.progress >= 0.98 || (Number.isFinite(rep.etaDays) && rep.etaDays <= 0.2)) {
             sh.t1 = Math.min(sh.t1 ?? nextDay, nextDay);
           } else if (Number.isFinite(rep.etaDays) && rep.etaDays > 0.35) {
-            sh.t1 = Math.max(nextDay + 0.25, curDay + rep.etaDays);
+            sh.t1 = Math.max(nextDay + 0.25, curDay + Math.min(10, rep.etaDays));
             rep.etaDays = Math.max(0, rep.etaDays - 1);
           }
         } else if (storm) {
@@ -1830,21 +1872,29 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     }
 
     const caravansArr = W.caravans || [];
-    for (let i = 0; i < caravansArr.length; i++) {
+    for (let i = caravansArr.length - 1; i >= 0; i--) {
       const c = caravansArr[i];
       if (!c || c.gone || c.robbed || (!c.sea && !c.river)) continue;
       const cKey = maritimeCaravanKey(c);
       const rep = MARITIME_PILOT.caravans.get(cKey) || null;
       if (rep?.sunk) {
+        // Mark robbed AND retire cargo lot + splice so `tickCaravans` NEVER credits a sunk vessel's cargo!
+        c.robbed = true;
         c.gone = true;
+        if (typeof commodityCargoRetire === 'function') {
+          try { commodityCargoRetire(c); } catch { /* ignore */ }
+        }
+        caravansArr.splice(i, 1);
         MARITIME_PILOT.caravans.delete(cKey);
         continue;
       }
       if (rep) {
-        if (rep.progress >= 0.98 || (Number.isFinite(rep.etaDays) && rep.etaDays <= 0.2)) {
+        if (rep.aground) {
+          c.arriveDay = Math.max(nextDay + 0.5, curDay + 1);
+        } else if (rep.arrivedLeg || rep.progress >= 0.98 || (Number.isFinite(rep.etaDays) && rep.etaDays <= 0.2)) {
           c.arriveDay = Math.min(c.arriveDay ?? nextDay, nextDay);
         } else if (Number.isFinite(rep.etaDays) && rep.etaDays > 0.35) {
-          c.arriveDay = Math.max(nextDay + 0.25, curDay + rep.etaDays);
+          c.arriveDay = Math.max(nextDay + 0.25, curDay + Math.min(10, rep.etaDays));
           rep.etaDays = Math.max(0, rep.etaDays - 1);
         }
       } else if (storm && c.sea) {
@@ -1863,15 +1913,109 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         continue;
       }
       if (rep) {
-        if (rep.progress >= 0.98 || (Number.isFinite(rep.etaDays) && rep.etaDays <= 0.15)) {
+        if (rep.aground) {
+          b.arriveDay = Math.max(nextDay + 0.5, curDay + 1);
+        } else if (rep.arrivedLeg || rep.progress >= 0.98 || (Number.isFinite(rep.etaDays) && rep.etaDays <= 0.15)) {
           b.arriveDay = Math.min(b.arriveDay ?? nextDay, nextDay);
         } else if (Number.isFinite(rep.etaDays) && rep.etaDays > 0.35) {
-          b.arriveDay = Math.max(nextDay + 0.25, curDay + rep.etaDays);
+          b.arriveDay = Math.max(nextDay + 0.25, curDay + Math.min(8, rep.etaDays));
           rep.etaDays = Math.max(0, rep.etaDays - 1);
         }
       } else if (storm) {
         b.arriveDay = (b.arriveDay ?? nextDay) + 0.35;
       }
+    }
+
+    const ferryArr = W.ferries || [];
+    for (let i = ferryArr.length - 1; i >= 0; i--) {
+      const f = ferryArr[i];
+      if (!f) continue;
+      const rep = MARITIME_PILOT.ferries.get(String(f.id)) || null;
+      if (rep?.sunk || f.sunk) {
+        ferryArr.splice(i, 1);
+        MARITIME_PILOT.ferries.delete(String(f.id));
+        continue;
+      }
+      if (rep) {
+        if (rep.aground || (storm && rep.heldByWeather)) {
+          f.arriveDay = Math.max(nextDay + 0.35, curDay + 0.75);
+        } else if (rep.arrivedLeg || rep.progress >= 0.98 || (Number.isFinite(rep.etaDays) && rep.etaDays <= 0.15)) {
+          f.arriveDay = Math.min(f.arriveDay ?? nextDay, nextDay);
+        }
+      }
+    }
+  }
+
+  // Reconcile per-port berth scoping & unloaded cargo right after `simTick()` (fixes `game.js` cross-port `bi`
+  // collisions that starve Lisbon berths when another settlement occupies `bi = 0`, and clears unloaded `sh.cargo`
+  // so hydrostatic draft visibly lightens once goods are discharged into port stores!).
+  function reconcileMaritimeAfterTick() {
+    if (typeof W === 'undefined' || !W || !Array.isArray(W.ships)) return;
+    const now = day();
+    // 1. Clear `sh.cargo` on ships that just docked and discharged into port stores (never double-count with `sh.load`).
+    for (const sh of W.ships) {
+      if (!sh || sh.expedition) continue;
+      if (sh.phase === 'dock' && !sh._cargoUnloaded) {
+        sh._cargoUnloaded = true;
+        sh.cargo = {};
+      }
+    }
+    // 2. Per-port berth occupancy: if an inbound ship is physically docked in 3D (or waited >= 2 days past `t1`)
+    // AND her own destination port (`sh.port`) has a genuinely free berth (not blocked by a DIFFERENT port's `bi`!),
+    // complete her docking and discharge her cargo + customs cleanly!
+    const occupiedByPort = new Map();
+    for (const o of W.ships) {
+      if (!o || o.phase !== 'dock' || !(o.bi >= 0)) continue;
+      let set = occupiedByPort.get(o.port);
+      if (!set) { set = new Set(); occupiedByPort.set(o.port, set); }
+      set.add(o.bi);
+    }
+    for (const sh of W.ships) {
+      if (!sh || sh.expedition || sh.phase !== 'in') continue;
+      const rep = MARITIME_PILOT.ships.get(String(sh.id)) || null;
+      const physicallyDocked = Boolean(rep && rep.state === 'docked' && !rep.aground);
+      const starvedAtOwnPort = !rep && (sh.waited || 0) >= 2 && now >= (sh.t1 ?? Infinity);
+      if (!physicallyDocked && !starvedAtOwnPort) continue;
+      const s = W.settlements?.[sh.port];
+      if (!s || !s.harbor) continue;
+      let B = [];
+      try { B = typeof berthsOf === 'function' ? berthsOf(s) : []; } catch { B = []; }
+      const ownTaken = occupiedByPort.get(sh.port) || new Set();
+      let freeBi = -1;
+      for (let bi = 0; bi < B.length; bi++) {
+        if (!ownTaken.has(bi)) { freeBi = bi; break; }
+      }
+      if (freeBi < 0 && B.length > 0 && physicallyDocked) {
+        // 3D port waterfront has more quays/piers than `game.js`'s single shore landing — grant an overflow berth slot.
+        freeBi = ownTaken.size;
+      }
+      if (freeBi < 0) continue;
+      ownTaken.add(freeBi);
+      occupiedByPort.set(sh.port, ownTaken);
+      const chosenBerth = B[freeBi] || B[0] || (typeof landingOf === 'function' ? landingOf(s) : null) || s.pos;
+      sh.phase = 'dock';
+      sh.bi = freeBi;
+      sh.berth = chosenBerth ? { x: chosenBerth.x, z: chosenBerth.z, rot: chosenBerth.rot || 0, shore: Boolean(chosenBerth.shore) } : null;
+      sh.until = now + (sh.kind === 'carrack' ? 10 : 7);
+      // Discharge cargo into port stores + customs revenue (matching `game.js:tickShips`).
+      let grossVal = 0;
+      for (const [g, qRaw] of Object.entries(sh.cargo || {})) {
+        const q = Number(qRaw) || 0;
+        if (!(q > 0) || !s.stores) continue;
+        s.stores[g] = (Number(s.stores[g]) || 0) + q;
+        const unitPx = typeof price === 'function' ? price(s, g) : (typeof GOODBASE !== 'undefined' ? (GOODBASE[g] || 1) : 1);
+        grossVal += q * unitPx;
+        if (typeof offer === 'function') {
+          const minRes = ((typeof GOODBASE !== 'undefined' ? (GOODBASE[g] || 1) : 1) / (W.coinWeight || 1)) * 0.7;
+          try { offer(s, g, 'out', q, minRes); } catch { /* ignore */ }
+        }
+      }
+      if (grossVal > 0 && typeof lordAcct === 'function' && typeof transfer === 'function') {
+        try { transfer('out', lordAcct(s), grossVal * 0.08, 'customs', s); } catch { /* ignore */ }
+        s.tradeV = (s.tradeV || 0) + grossVal;
+      }
+      sh._cargoUnloaded = true;
+      sh.cargo = {};
     }
   }
 
@@ -1909,6 +2053,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       applyMaritimePilotBeforeTick();
       const snowpackBefore = W?.snowpack ?? 0;
       if (simTick() === false) throw new Error('The model would not take a day');
+      reconcileMaritimeAfterTick();
       layClimateWeatherDay(snowpackBefore);
       ensureMaritimeWorldRoutes();
       if ((i + 1) % 8 === 0) await STORAGE_OUTCOMES.journal.flush();
@@ -1954,7 +2099,10 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     model.tick = () => {
       applyMaritimePilotBeforeTick();
       const res = baseTick();
-      if (res !== false) ensureMaritimeWorldRoutes();
+      if (res !== false) {
+        reconcileMaritimeAfterTick();
+        ensureMaritimeWorldRoutes();
+      }
       return res;
     };
     model.init = async (payload, progress) => {
@@ -2131,7 +2279,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     // Closest settlement first so active-camera townsfolk sit first in the GPU walker buffer.
     entries.sort((a, b) => a.dist - b.dist || a.si - b.si);
     const othersHolderSi = entries.some((e) => e.si === 0) ? 0 : entries[0].si;
-    const people = [], seenIds = new Set(), summary = [];
+    const people = [], seenIds = new Set(), summary = [], vendors = [], seenVendorIds = new Set();
     let others = [];
     for (const e of entries) {
       if (e.quota <= 0) continue;
@@ -2150,11 +2298,16 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         people.push(person);
         added++;
       }
+      for (const v of sub.vendors || []) {
+        if (!v || seenIds.has(v.id) || seenVendorIds.has(v.id)) continue;
+        seenVendorIds.add(v.id);
+        vendors.push(v);
+      }
       if (e.si === othersHolderSi && sub.others?.length) others = sub.others;
       summary.push({ si: e.si, name: e.s.name || '', count: added });
     }
     summary.sort((a, b) => a.si - b.si);
-    return { si: 'all', day: today, date, sunday, people, others, settlements: summary };
+    return { si: 'all', day: today, date, sunday, people, others, vendors, settlements: summary };
   }
   function folk(si, options = {}) {
     if (si === 'all' || si == null || si < 0 || options?.all === true) return folkAll(options);
@@ -2181,6 +2334,19 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       return idx >= 0 && g.N[idx] ? { x: g.N[idx].x, z: g.N[idx].z } : pt;
     };
     const churchBld = (s.buildings || []).find((b) => b && b.arch === 'temple' && b.state === 'sound') || null;
+    // Spread market-bound destinations cleanly around the open cobbled promenade (between the stone market cross
+    // and the surrounding stalls) instead of piling every notable and shopper onto the exact same dead-center point.
+    const marketCenter = (s.places || [])[0] || { x: s.pos.x, z: s.pos.z };
+    const spreadMarketSpot = (center, seedId, minR = 6.2, spanR = 3.8) => {
+      if (!center || !Number.isFinite(center.x) || !Number.isFinite(center.z)) return center;
+      let h = (Math.imul((seedId | 0) + 1, 2654435761) ^ Math.imul(si + 17, 40503)) >>> 0;
+      h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+      const u1 = ((h >>> 8) & 0xffff) / 65536;
+      const u2 = ((h >>> 24) & 0xff) / 256;
+      const ang = u1 * Math.PI * 2;
+      const rad = minR + u2 * spanR;
+      return { x: center.x + Math.cos(ang) * rad, z: center.z + Math.sin(ang) * rad };
+    };
 
     // Prepend resident Monarch, Royal Consort, Royal Court & Noble Lords so the Queen in Lisbon (and lords in their seats)
     // walk visibly in 3D between the waterfront Paço da Ribeira (Terreiro do Paço) and the hilltop Alcáçova Keep.
@@ -2195,7 +2361,6 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       const ways = courtWays();
       const keepRaw = ways ? (chiefSeat(s) || s.pos) : s.keepPos || (typeof casKeep === 'function' && casKeep(s)) || { x: 230.6, z: -370.4 };
       const keepNode = snapStreet(keepRaw);
-      const marketNode = snapStreet((s.places || [])[0] || { x: s.pos.x, z: s.pos.z });
       const houseSurname = (n) => (n.house === 0 ? (W?.houses?.[0]?.name || 'de Avis') : (W?.houses?.[n.house]?.name || ''));
 
       residentNotables.slice(0, Math.max(0, maxNotables | 0)).forEach((n, idx) => {
@@ -2219,7 +2384,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
           ? snapStreet(churchBld)
           : court
             ? ((idx % 2 === 0) ? keepNode : ribeiraNode)
-            : marketNode;
+            : spreadMarketSpot(marketCenter, pid, 6.4, 3.6);
         const goal = (sunday && churchBld) ? 'church' : 'work';
         const walker = { g, p: { id: pid }, x: startPt.x, z: startPt.z };
         planWalk(walker, destPt, goal);
@@ -2291,14 +2456,15 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       if (sunday && c.church && ageYrs(p) >= 6) { to = c.church; goal = 'church'; const church = churchNamed(c.church); there = church ? `at mass at ${church}` : 'at mass'; open = false; }
       else if (c.chores) {
         const shop = c.shops?.length ? c.shops[p.id % c.shops.length] : null;
-        to = shop ? { x: shop.x, z: shop.z } : c.mk; goal = 'errand'; open = !shop;
+        to = shop ? { x: shop.x, z: shop.z } : spreadMarketSpot(c.mk || marketCenter, p.id, 6.0, 4.2); goal = 'errand'; open = !shop;
         const sign = shop ? named(shop) : null;
         there = sign ? `at ${sign}` : shop ? `at the ${ARCH[shop.arch]?.[4] ?? shop.arch}` : 'at the market';
       } else if (ageYrs(p) < 14) goal = 'play';
       const sInfo = soul(p);
       if (sInfo.mounted && si === 0 && g?.N?.length) {
         const landPt = landingSeen(s);
-        const palacePt = snapStreet(landPt ? { x: s.pos.x * 0.55 + landPt.x * 0.45, z: s.pos.z * 0.55 + landPt.z * 0.45 } : s.pos);
+        const rawPalace = landPt ? { x: s.pos.x * 0.55 + landPt.x * 0.45, z: s.pos.z * 0.55 + landPt.z * 0.45 } : s.pos;
+        const palacePt = snapStreet(spreadMarketSpot(rawPalace, p.id, 7.5, 9.0));
         to = palacePt;
         open = true;
         there = 'riding royal dispatches from Paço da Ribeira';
@@ -2314,10 +2480,11 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       for (let rk = 2; rk < route.length; rk += 2) routeLen += Math.hypot(route[rk] - route[rk - 2], route[rk + 1] - route[rk - 1]);
       if (routeLen < 4.5 && s.pos) {
         const ang = (((p.id * 2654435761) >>> 0) / 4294967296) * Math.PI * 2;
+        const marketStroll = spreadMarketSpot(marketCenter, p.id, 6.2, 3.8);
         const fallbackTo = (churchBld && Math.hypot(churchBld.x - c.home.x, churchBld.z - c.home.z) >= 8)
           ? { x: churchBld.x, z: churchBld.z }
-          : (Math.hypot(s.pos.x - c.home.x, s.pos.z - c.home.z) >= 8
-            ? { x: s.pos.x, z: s.pos.z }
+          : (Math.hypot(marketStroll.x - c.home.x, marketStroll.z - c.home.z) >= 8
+            ? marketStroll
             : { x: c.home.x + Math.cos(ang) * 18, z: c.home.z + Math.sin(ang) * 18 });
         const fbWalker = { ...c, x: c.home.x, z: c.home.z };
         planWalk(fbWalker, fallbackTo, 'errand');
@@ -2347,9 +2514,21 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         route,
       });
     }
-    const rest = others > 0 ? s.folk.filter((p) => !p.dead && !planned.has(p.id) && ageYrs(p) >= 16 && ageYrs(p) < 66 && !awayNow(p)) : [];
+    const MARKET_TRADES = new Set(['merchant', 'baker', 'butcher', 'weaver', 'tailor', 'potter', 'brewer', 'cobbler', 'chandler', 'tanner', 'fisher', 'miller']);
+    const vendorPool = (s.folk || []).filter((p) => !p.dead && !planned.has(p.id) && ageYrs(p) >= 18 && ageYrs(p) <= 68 && !awayNow(p));
+    vendorPool.sort((a, b) => (MARKET_TRADES.has(b.tr) ? 1 : 0) - (MARKET_TRADES.has(a.tr) ? 1 : 0) || a.id - b.id);
+    const vendorLimit = si === 0 ? 16 : 10;
+    const chosenVendors = vendorPool.slice(0, vendorLimit);
+    const vendorIdSet = new Set(chosenVendors.map((p) => p.id));
+    const vendors = chosenVendors.map((p) => ({
+      ...soul(p),
+      mounted: false,
+      si,
+      settlement: s.name || '',
+    }));
+    const rest = others > 0 ? s.folk.filter((p) => !p.dead && !planned.has(p.id) && !vendorIdSet.has(p.id) && ageYrs(p) >= 16 && ageYrs(p) < 66 && !awayNow(p)) : [];
     rest.sort((a, b) => WATERSIDE.has(b.tr) - WATERSIDE.has(a.tr) || a.id - b.id);
-    return { si, day: day(), date: dateStr(day()), sunday, people, others: rest.slice(0, others).map(soul) };
+    return { si, day: day(), date: dateStr(day()), sunday, people, others: rest.slice(0, others).map(soul), vendors };
   }
 
   // The soldiers of a place, by the model's own rolls: whoever holds the place for its lord, then the men of any host
@@ -2832,6 +3011,11 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     return { id: p.id, name: folkName(p), home: t.to, ashore: true };
   }
 
+  // Convert board `berthsOf` yaw (`+Z` forward in `game.js`) to 3D ship yaw (`-Z` forward in `trade-vessels.js`).
+  const boardBerthYaw = (rawRot) => {
+    const r = Number.isFinite(rawRot) ? rawRot : 0;
+    return r3(Math.atan2(Math.sin(Math.PI - r), Math.cos(Math.PI - r)));
+  };
   // Ocean-going foreign traders (cogs, hulks, carracks) currently approaching, docked at wharf/shore, or putting to sea.
   function ships() {
     ensureMaritimeWorldRoutes();
@@ -2843,7 +3027,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       let portBerths = [];
       try {
         if (settlement && typeof berthsOf === 'function') {
-          portBerths = berthsOf(settlement).map((b) => ({ x: r1(b.x), z: r1(b.z), rot: r3(b.rot || 0), shore: Boolean(b.shore) }));
+          portBerths = berthsOf(settlement).map((b) => ({ x: r1(b.x), z: r1(b.z), rot: boardBerthYaw(b.rot), shore: Boolean(b.shore) }));
         }
       } catch { portBerths = []; }
       if (!sh.captain || !sh.merchant || !Array.isArray(sh.crew) || !sh.crew.length) {
@@ -2868,7 +3052,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
         until: sh.until ?? 0,
         waited: sh.waited ?? 0,
         bi: sh.bi ?? -1,
-        berth: sh.berth ? { x: r1(sh.berth.x), z: r1(sh.berth.z), rot: r3(sh.berth.rot || 0), shore: Boolean(sh.berth.shore) } : null,
+        berth: sh.berth ? { x: r1(sh.berth.x), z: r1(sh.berth.z), rot: boardBerthYaw(sh.berth.rot), shore: Boolean(sh.berth.shore) } : null,
         portBerths,
         cargo: { ...(sh.cargo || {}) },
         load: { ...(sh.load || {}) },
@@ -2900,7 +3084,8 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       const p = price(s, g);
       const base = GOODBASE[g] || 1;
       const store = Math.max(0, Number(s.stores?.[g]) || 0);
-      const onMarket = typeof avail === 'function' ? Math.max(0, Number(avail(s, g, p * 4)) || 0) : store;
+      // Match `trade()` buy price cap (`p * 1.5`) so `onMarket` never promises goods that `trade()` rejects!
+      const onMarket = typeof avail === 'function' ? Math.max(0, Number(avail(s, g, p * 1.5)) || 0) : store;
       const atPrice = typeof avail === 'function' ? Math.max(0, Number(avail(s, g, p)) || 0) : store;
       const needMonth = Math.max(0, (s.pop || 0) * (NEED[g] || 0) * 30);
       goods[g] = {
@@ -2989,25 +3174,13 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       for (const o of Array.isArray(b?.oarsmen) ? b.oarsmen : []) if (o?.id != null) used.add(o.id);
     }
 
-    // 1. Real anchored/waiting `W.ships` currently lying off the harbour.
+    // 1. Reserve crew already aboard live `W.ships` (spawned via `snapshot.ships`, NEVER duplicated as `roadstead:*` doppelgängers!).
     let roadsteadIdx = 0;
     for (const sh of W?.ships || []) {
       if (!sh || !Array.isArray(sh.poly) || sh.poly.length < 2) continue;
       if (sh.captain?.id != null) used.add(sh.captain.id);
       if (sh.merchant?.id != null) used.add(sh.merchant.id);
       for (const m of sh.crew || []) if (m?.id != null) used.add(m.id);
-      if (sh.phase === 'dock' || (sh.phase === 'in' && (sh.waited || 0) > 0)) {
-        if (!sh.captain || !sh.merchant) staffOceanShip(sh, used);
-        fleet.push({
-          slot: `roadstead:${roadsteadIdx++}`,
-          kind: String(sh.kind || 'carrack'),
-          shipName: String(sh.shipName || 'Merchantman'),
-          homePort: String(sh.homePort || sh.from || 'Sevilla'),
-          captain: sh.captain ? { ...sh.captain } : null,
-          merchant: sh.merchant ? { ...sh.merchant } : null,
-          crew: Array.isArray(sh.crew) ? sh.crew.slice(0, 3).map((m) => ({ ...m })) : [],
-        });
-      }
     }
 
     // 2. Partner-port merchantmen anchored in the roadstead scaled to genuine harbour population & trade capacity.

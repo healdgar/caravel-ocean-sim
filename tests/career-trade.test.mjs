@@ -344,3 +344,39 @@ test('a harbor pilot can leave a ship in open sea off every port', () => {
     assert.ok(drop.distanceKm >= 30, `${port.id} drops too close to the port`);
   }
 });
+
+test('board trade reconciliation rolls back unfilled orders and closed markets refuse sells', () => {
+  const game = makeGame('lisbon'), { port: p, boat } = game;
+  p.ledger.purse = 1000;
+  // Closed market (sellPrice = 0, avail = 0) must not accept sales.
+  p.setBoardMarket('lisbon', {
+    goods: {
+      fish: { price: 1.2, avail: 50, onMarket: 50, store: 50 },
+      wine: { price: 0, avail: 0, onMarket: 0, store: 0, closed: true },
+    },
+  });
+  const buyRes = p.buy('fish', 3);
+  assert.equal(buyRes.tonnes, 3);
+  const purseAfterBuy = p.purse;
+  assert.equal(boat.cargoTonnes, 3);
+  // If the board worker only filled 10 of 30 units (1 of 3 tonnes), reconcileBoardTrade refunds 2 tonnes cleanly.
+  const good = era.goods.find((g) => g.id === 'fish');
+  const changed = p.reconcileBoardTrade({ good, act: 'buy', tonnes: 3, cost: buyRes.cost, perTonne: 10, res: { ok: true, qty: 10 } });
+  assert.equal(changed, true);
+  assert.equal(p.ledger.cargo.fish, 1);
+  assert.equal(boat.cargoTonnes, 1);
+  assert.ok(p.purse > purseAfterBuy, 'unfilled portion refunded to purse');
+  // Closed board market (siege/embargo) must refuse both buys and sells rather than falling back to synthetic trade.
+  p.setBoardMarket('lisbon', {
+    closed: true,
+    goods: {
+      fish: { price: 1.2, avail: 50, onMarket: 50, store: 50 },
+      wine: { price: 1.5, avail: 0, onMarket: 0, store: 0 },
+    },
+  });
+  p.ledger.cargo.wine = 2;
+  const sellClosed = p.sell('wine', 2);
+  assert.equal(sellClosed.tonnes, 0, 'closed board market must refuse sales');
+  const buyClosed = p.buy('fish', 1);
+  assert.equal(buyClosed.tonnes, 0, 'closed board market must refuse buys');
+});

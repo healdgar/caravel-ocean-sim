@@ -8,13 +8,14 @@ import { CITY_TYPED_FLOATS } from './old-world-buildings.js';
 import { loadCityContinuum } from './city-continuum.js';
 import { CONTINUUM_GONE, CONTINUUM_STRUCK, continuumRoom } from './continuum-format.js';
 import { CONTINUUM_GROUNDED } from './continuum-ground.js';
-import { createContinuumScene, requestContinuumAtlas } from './continuum-scene.js';
+import { createContinuumScene, isContinuumDeviceMobile, requestContinuumAtlas } from './continuum-scene.js';
 
 if (CITY_TYPED_FLOATS !== 5) throw Error('A city building\'s plan is its place and its tint');
 
 // The city's atlas, fetched and uploaded once a device.
-export function requestCityContinuumAtlas(device, fetchAsset = fetch) {
-  return requestContinuumAtlas(device, 'city', () => loadCityContinuum({ fetchAsset }));
+export function requestCityContinuumAtlas(device, fetchAsset = fetch, { mobile } = {}) {
+  const useMobile = mobile ?? isContinuumDeviceMobile(device);
+  return requestContinuumAtlas(device, useMobile ? 'city mobile' : 'city', () => loadCityContinuum({ fetchAsset, mobile: useMobile }));
 }
 
 // One city. `typed` and `types` are its plan's (CITY_TYPED_FLOATS a building: x, y, z, yaw and its tint; and its

@@ -71,8 +71,12 @@ export const MEADOW_BLADE_DRAW_WORDS = 16;
 // ground and the litters under trees, js/meadow-crops.js) of at most MEADOW_SPECIES_MOST species in all.
 export const MEADOW_MIXES = MEADOW_LITTER_MIX + MEADOW_LITTERS;
 export const MEADOW_SPECIES_MOST = 96;
-export const MEADOW_MIX_BYTES = 128, MEADOW_SPECIES_BYTES = 96;
+export const MEADOW_MIX_BYTES = 144, MEADOW_SPECIES_BYTES = 96;
 export const MEADOW_SWARD_BYTES = MEADOW_MIXES * MEADOW_MIX_BYTES + 16 + MEADOW_SPECIES_MOST * MEADOW_SPECIES_BYTES;
+// Concentric world-snapped basal turf/thatch floor grid drawn behind near/mid 3D blades so vertical angles never
+// reveal bare terrain texture on dense meadows (zero tiles, zero discard; fades cleanly to 0 where grass is sparse).
+export const MEADOW_THATCH_GRID = 72;
+export const MEADOW_THATCH_VERTICES = MEADOW_THATCH_GRID * MEADOW_THATCH_GRID * 6;
 // Litter is sown no farther than this (m): farther, it is the ground's own colour, and under the crowns unseen.
 export const MEADOW_LITTER_REACH = 260;
 // The optical depth litter is kept to, of the sward's: lying flat, a few layers hide the ground.
@@ -136,7 +140,8 @@ struct MeadowMix {
   foot: vec4f,
   tip: vec4f,
   head: vec4f,
-  more: vec4f
+  more: vec4f,
+  thatch: vec4f  // rgb linear seasonal woven basal turf/thatch colour, w = thatchStrength (1 closed turf, 0 sparse/bare)
 };
 // The pack's sward: its mixes (the meadow's three roles, the crops by MEADOW_GROUND_MIX + their code, the litters by
 // MEADOW_LITTER_MIX + their kind), the colour of its flowers, its species.
@@ -387,7 +392,24 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   h = continuumHash(h + 0xb5297a4du); let jz = meadowBladeUnit(h);
   h = continuumHash(h + 0x1b56c4e9u); let rank = mix(meadowBladeRankLow(level), meadowBladeRankHigh(level), meadowBladeUnit(h));
   let sub = vec2f(f32(lane % 8u), f32(lane / 8u));
-  let at = (vec2f(cell) + (sub + vec2f(jx, jz)) / 8.0) * side;
+  // Botanical tiller-tuft clumping on finest levels: group 2x2 subcells around shared tuft crowns so close-up blades
+  // radiate organically in natural rosettes instead of standing as isolated uniform sticks, while keeping coarser levels
+  // evenly stratified for gap-free far coverage.
+  var localPos = (sub + vec2f(jx, jz)) / 8.0;
+  var tuftTurnBias = 0.0;
+  var hasTuftBias = false;
+  if (level <= 2u) {
+    let tuftIdx = vec2u((lane % 8u) >> 1u, (lane / 8u) >> 1u);
+    let ht = continuumHash((bitcast<u32>(cell.x) * 0x517cc1b7u) ^ continuumHash((bitcast<u32>(cell.y) * 0x27220a95u) ^ (level * 0x9e3779b9u + tuftIdx.x + tuftIdx.y * 4u)));
+    let tc = (vec2f(tuftIdx) + vec2f(0.18 + 0.64 * meadowBladeUnit(ht), 0.18 + 0.64 * meadowBladeUnit(continuumHash(ht + 17u)))) / 4.0;
+    let radial = localPos - tc;
+    localPos = mix(localPos, tc, 0.42);
+    if (dot(radial, radial) > 1e-8) {
+      tuftTurnBias = atan2(radial.y, radial.x);
+      hasTuftBias = true;
+    }
+  }
+  let at = (vec2f(cell) + localPos) * side;
   let eye = meadowBladeEye();
   let cap = meadowBladeCap(max(abs(at.x - eye.x), abs(at.y - eye.z)));
   if (rank >= cap) { return; }
@@ -421,15 +443,18 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   if (ground < cfg.domain.w) { return; }
   h = continuumHash(h + 0x4c8a5f13u); let tall = meadowBladeUnit(h);
   h = continuumHash(h + 0x93d1e8b7u); let broad = meadowBladeUnit(h);
-  h = continuumHash(h + 0x5e0f6a21u); let turn = meadowBladeUnit(h) * 6.2831853;
+  h = continuumHash(h + 0x5e0f6a21u);
+  let turn = select(meadowBladeUnit(h) * 6.2831853, tuftTurnBias + (meadowBladeUnit(h) - 0.5) * 1.45, hasTuftBias);
   h = continuumHash(h + 0xa7c34d09u); let droopShare = meadowBladeUnit(h);
   var height = sp.foot.w * (1.0 - sp.form.x + 2.0 * sp.form.x * tall);
   if (!lying) { height *= meadowWorldBillow(at).x; }
   if (mixAt < MEADOW_GROUND_MIX + 1u) { height *= 0.62 + 0.55 * cover.b; }
   let width = sp.tip.w * (0.78 + 0.44 * broad);
-  // At rest it droops toward its own side; a leaf, a needle or a twig lies on the litter under it, turned its own
-  // way.
-  let droop = vec2f(cos(turn), sin(turn)) * (sp.habit.y * 0.42 * (0.6 + 0.8 * droopShare));
+  // At rest it droops toward its own side; lax prostrate basal rosette leaves (habit.y > 0.75) arch out low and broad
+  // so vertical overhead views see crossing foliage rather than foreshortened vertical pinpoints.
+  let prostrate = smoothstep(0.72, 0.90, sp.habit.y);
+  let droopMag = sp.habit.y * mix(0.42, 0.92, prostrate) * (0.62 + 0.72 * droopShare);
+  let droop = vec2f(cos(turn), sin(turn)) * min(droopMag, 0.94);
   if (lying) { ground += 0.004 + 0.022 * droopShare; }
 
   // Kept or not, at rest: as long as the blades about it, drawn as they are drawn, lay no more than the depth kept.
@@ -957,6 +982,39 @@ struct MeadowFieldTop {
   single: f32,         // how far a pixel strays from the many toward the one: 1 where it holds one blade, 0 many
   hides: f32           // the share of the ground there the sward hides from the eye
 };
+// Aperiodic spatial hash MSAA coverage mask (zero periodic Interleaved Gradient Noise screen-door polka-dot lattice!).
+fn meadowAperiodicSamples(share: f32, pixel: vec2f, samples: u32, seed: u32) -> u32 {
+  if (share <= 0.0) { return 0u; }
+  if (share >= 0.999) { return 0xffffffffu; }
+  let n = clamp(samples, 1u, 8u);
+  if (n == 1u) { return select(0u, 1u, share >= 0.5); }
+  let p = vec2u(floor(pixel));
+  let h = continuumHash((p.x * 0x27d4eb2du) ^ continuumHash(p.y * 0x165667b1u + 0x9e3779b9u) ^ seed);
+  let dither = f32(h & 65535u) * (1.0 / 65536.0);
+  let count = min(n, u32(floor(share * f32(n) + dither)));
+  if (count == 0u) { return 0u; }
+  let bits = (1u << count) - 1u;
+  let rot = (h >> 16u) % n;
+  return ((bits << rot) | (bits >> (n - rot))) & ((1u << n) - 1u);
+}
+
+// Band-limited woven basal turf & dead-thatch micro-pattern (criss-cross horizontal dead straw & dark tiller crowns).
+// Shared identically by meadowBladeFieldTop (mid/far) and meadowThatchFS (near) so vertical views never show flat soil.
+fn meadowThatchGrain(at: vec2f, foot: f32) -> f32 {
+  let macroVar = 0.84 + 0.32 * meadowBladeNoise(at * 0.45 + vec2f(4.3, 19.1));
+  let tuftVar = 0.82 + 0.36 * meadowBladeNoise(at * 3.1 + vec2f(17.7, 8.9));
+  let fineFade = 1.0 - smoothstep(0.025, 0.14, foot);
+  var weave = 1.0;
+  if (fineFade > 0.005) {
+    // Two crossed anisotropic straw-fiber directions at ~4 cm scale + micro tiller knots
+    let d1 = meadowBladeNoise(vec2f(at.x * 26.0 + at.y * 11.0, at.y * 6.5 - at.x * 3.0));
+    let d2 = meadowBladeNoise(vec2f(at.x * 7.0 - at.y * 25.0, at.y * 12.0 + at.x * 22.0));
+    weave = mix(1.0, 0.72 + 0.56 * max(d1, d2), fineFade);
+  }
+  let tuftFade = 1.0 - smoothstep(0.18, 0.90, foot);
+  return macroVar * mix(1.0, tuftVar, tuftFade) * weave;
+}
+
 const MEADOW_FIELD_TURNS: u32 = 8u;
 fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, cured: f32) -> MeadowFieldTop {
   var top: MeadowFieldTop;
@@ -974,6 +1032,7 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, 
   var first = 0u;
   if (crop != 0u) { weights = vec3f(1.0, 0.0, 0.0); first = MEADOW_GROUND_MIX + crop; }
   var footMean = vec3f(0.0); var tipMean = vec3f(0.0); var headMean = vec4f(0.0); var shares = vec3f(0.0);
+  var thatchMean = vec3f(0.0); var thatchStrength = 0.0;
   var standing = 0.0; var flat = 0.0;
   for (var k = 0u; k < 3u; k++) {
     let w = weights[k];
@@ -981,23 +1040,35 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, 
     let m = sward.mixes[first + k];
     footMean += w * m.foot.rgb; tipMean += w * m.tip.rgb; headMean += w * m.head;
     shares += w * vec3f(m.foot.w, m.tip.w * drift, m.more.x);
+    thatchMean += w * m.thatch.rgb; thatchStrength += w * m.thatch.w;
     standing += w * m.look.w * m.plants.z; flat += w * m.look.w * m.plants.w;
   }
   // The winter's straw, as each blade is cured where it is sown (snowCured): the green share goes over to it.
   let greenShare = cured * (1.0 - clamp(shares.z, 0.0, 1.0));
   footMean = mix(footMean, MEADOW_STRAW_FOOT, greenShare * 0.85); tipMean = mix(tipMean, MEADOW_STRAW_TIP, greenShare * 0.9);
+  thatchMean = mix(thatchMean, MEADOW_STRAW_FOOT * 0.82, cured * 0.85);
   shares.z = max(shares.z, cured);
   let litterMix = sward.mixes[MEADOW_LITTER_MIX + lies.slot];
   let litter = select(0.0, clamp(lies.litter / max(amount, 1e-4), 0.0, 1.0), amount > 0.0);
+  // Closed woven basal turf/thatch floor on dense meadows (zero on genuinely sparse ground, sand strands, furrows or alleys).
+  let turfClosed = thatchStrength * smoothstep(0.26, 0.56, amount) * (1.0 - litter);
   // The optical depth the standing blades lay along the line from the sward's top to the ground, then what lies on
-  // it: of a worked furlong only its rows and plants, and none in its furrows (meadowBladeRowShare).
+  // it (fallen litter + dense woven basal turf/thatch): of a worked furlong only its rows and plants, and none in its furrows.
   let deep = MEADOW_BLADE_DENSITY * amount * (1.0 - litter) * standing / max(up, 0.03);
-  let bed = MEADOW_BLADE_DENSITY * amount * ((1.0 - litter) * flat + litter * litterMix.look.w * litterMix.plants.w);
+  let bedLitter = MEADOW_BLADE_DENSITY * amount * ((1.0 - litter) * flat + litter * litterMix.look.w * litterMix.plants.w);
+  let thatchBed = turfClosed * 14.0;
+  let bed = bedLitter + thatchBed;
   let through = exp(-deep);
-  top.hides = (1.0 - through * exp(-bed)) * meadowBladeRowShare(at, lies, foot, up, toward, lift);
-  top.lying = through * (1.0 - exp(-bed)) / max(1.0 - through * exp(-bed), 1e-6);
-  let lyingFromLitter = litter * litterMix.look.w * litterMix.plants.w / max((1.0 - litter) * flat + litter * litterMix.look.w * litterMix.plants.w, 1e-6);
-  top.lyingAlbedo = mix(mix(footMean, tipMean, 0.5), mix(litterMix.foot.rgb, litterMix.tip.rgb, 0.5), lyingFromLitter);
+  let rowShare = meadowBladeRowShare(at, lies, foot, up, toward, lift);
+  let totalCover = 1.0 - through * exp(-bed);
+  // On dense closed turf (turfClosed >= 0.995) away from furrows/paths, coverage is strictly 1.0 at every angle (0..90 deg)
+  // so bare terrain texture never peeks through and MSAA stays solid 0xffffffffu.
+  top.hides = select(totalCover, 1.0, turfClosed >= 0.995) * rowShare;
+  top.lying = through * (1.0 - exp(-bed)) / max(totalCover, 1e-6);
+  let litterShare = litter * litterMix.look.w * litterMix.plants.w / max(bed / max(MEADOW_BLADE_DENSITY * amount, 1e-4), 1e-6);
+  let wovenThatch = thatchMean * meadowThatchGrain(at, foot);
+  let floorBase = mix(mix(footMean, tipMean, 0.35), wovenThatch, clamp(turfClosed * 1.15, 0.0, 1.0));
+  top.lyingAlbedo = mix(floorBase, mix(litterMix.foot.rgb, litterMix.tip.rgb, 0.5), clamp(litterShare, 0.0, 1.0));
   let tint = meadowBladeThroughTint(shares.z);
   for (var k = 0u; k < 4u; k++) {
     let t = meadowBladeMet(deep, (f32(k) + 0.5) * 0.25);
@@ -1020,7 +1091,7 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, 
   let h0 = continuumHash((bitcast<u32>(cell.x) * 0x8da6b343u) ^ continuumHash(bitcast<u32>(cell.y) * 0xd8163841u + 0x5bd1e995u));
   let onFloor = meadowBladeUnit(continuumHash(h0 + 0x51ed270bu)) < top.lying;
   var mixAt = first + select(select(2u, 1u, meadowBladeUnit(h0) < weights.x + weights.y), 0u, meadowBladeUnit(h0) < weights.x);
-  if (onFloor && meadowBladeUnit(continuumHash(h0 + 0x1b873593u)) < lyingFromLitter) { mixAt = MEADOW_LITTER_MIX + lies.slot; }
+  if (onFloor && meadowBladeUnit(continuumHash(h0 + 0x1b873593u)) < clamp(litterShare, 0.0, 1.0)) { mixAt = MEADOW_LITTER_MIX + lies.slot; }
   let span = sward.mixes[mixAt].span;
   let h1 = continuumHash(h0 + 0x7a2e91c5u);
   let pickSpecies = meadowBladeUnit(h1);
@@ -1045,7 +1116,8 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, 
   }
   let headed = select(0.0, 1.0, !lying && (meadowBladeUnit(continuumHash(h3 + 9u)) < sp.habit.w));
   let flowering = select(0.0, 1.0, !lying && (meadowBladeUnit(continuumHash(h3 + 7u)) < sp.extra.y * drift));
-  top.oneAlbedo = meadowBladeAlbedo(footColour, tipColour, sp.head, headed, flowering, t);
+  let bladeOne = meadowBladeAlbedo(footColour, tipColour, sp.head, headed, flowering, t);
+  top.oneAlbedo = select(bladeOne, top.lyingAlbedo * vary, onFloor && mixAt < MEADOW_LITTER_MIX);
   top.oneT = t;
   top.oneStature = meadowBladeUnit(continuumHash(h3 + 0x68e31da4u));
   top.oneTurn = continuumHash(h3 + 0x3c6ef372u) % MEADOW_FIELD_TURNS;
@@ -1119,9 +1191,25 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
   var colour = vec3f(0.0);
   if (field < 1.0) {
     let t = clamp(v.blade.x, 0.0, 1.0);
+    let across = v.blade.y;
     let flags = v.look.y;
     let sp = sward.species[v.look.x];
     var albedo = meadowBladeAlbedo(v.foot, v.tip, sp.head, f32((flags & 1u) != 0u), f32((flags & 2u) != 0u), t);
+    // Multi-hue botanical wildflower variety (ox-eye daisy ivory, warm meadow buttercup gold, blush clover).
+    if (!lying && (flags & 2u) != 0u && t > 0.74) {
+      let fPick = f32((v.look.z >> 24u) & 255u) / 255.0;
+      let fCol = select(select(vec3f(0.68, 0.44, 0.52), vec3f(0.76, 0.58, 0.06), fPick < 0.80), sward.flower.rgb, fPick < 0.56);
+      albedo = mix(albedo, fCol, smoothstep(0.74, 0.84, t));
+    }
+    // Folded V-midrib shading across grass blades: pale central midrib vein + crisp left/right crease contrast.
+    if (!lying) {
+      let foldCenter = 1.0 - smoothstep(0.0, 0.24, abs(across));
+      let foldSide = select(-1.0, 1.0, across >= 0.0);
+      let isDryBlade = f32((flags & 4u) != 0u);
+      albedo *= mix(1.0, 1.15, foldCenter * (1.0 - 0.55 * isDryBlade));
+      let creaseShade = 1.0 + foldSide * clamp(dot(cross(n, vec3f(0.0, 1.0, 0.0)), L), -0.5, 0.5) * 0.22;
+      albedo *= creaseShade;
+    }
     // Litter lies under what stands over it, some pieces deeper in it than others.
     let shade = select(meadowBladeShade(t, v.info.w), mix(0.5, 0.92, v.info.w), lying);
     if (!lying) { albedo *= gusted; }
@@ -1225,7 +1313,7 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     if (singe > 0.001) { fieldColour = mix(fieldColour, fieldColour * vec3f(0.18, 0.12, 0.08), singe * 0.88); }
     colour += fieldColour * field;
   }
-  let samples = select(0xffffffffu, continuumSamples(share, v.position.xy, MEADOW_BLADE_SAMPLES, MEADOW_FIELD_SEED), share < 0.999);
+  let samples = select(0xffffffffu, meadowAperiodicSamples(share, v.position.xy, MEADOW_BLADE_SAMPLES, MEADOW_FIELD_SEED), share < 0.999);
   let clip = F.viewProj * vec4f(earthCurve(world - F.camPos.xyz, F.camPos.y), 1.0);
   let depth = select(v.position.z, clamp(clip.z / max(clip.w, 1e-6), 0.0, 1.0), field > 0.0);
   return MeadowBladeFieldOut(vec4f(surfaceAir(colour, world), 1.0), samples, depth);
@@ -1238,6 +1326,155 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
 }
 @fragment fn meadowBladeFieldFS(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
   return meadowBladeFragment(v);
+}
+
+// ------------------------------------------------------------------------------------------------- basal woven thatch
+// World-snapped concentric draped woven basal turf/thatch floor (0..64 m around eye) drawn AFTER 3D botanical flora,
+// near/middle blades and far field splats. Early-Z rejects every pixel already hit by a 3D blade, while any sub-blade
+// gap viewed vertically straight down on a dense meadow hits shaded seasonal woven thatch instead of bare ground texture.
+// Genuinely sparse areas (low cover.r, coastal sand strands, rocky slopes, ploughed fallow, furrows, vineyard trunks,
+// garden alleys, roads, buildings, rivers, crater bowls) output sample_mask = 0u (zero fragment kill, TBDR compliant).
+struct MeadowThatchVarying {
+  @builtin(position) position: vec4f,
+  @location(0) world: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) info: vec2f // x = horizontal distance from eye (m), y = groundY
+};
+const MEADOW_THATCH_GRID_N: u32 = ${MEADOW_THATCH_GRID}u;
+fn meadowThatchOffset(idx: u32) -> f32 {
+  let u = f32(idx) / f32(MEADOW_THATCH_GRID_N) * 2.0 - 1.0;
+  return sign(u) * (16.0 * abs(u) + 48.0 * u * u);
+}
+@vertex fn meadowThatchVS(@builtin(vertex_index) vertex: u32) -> MeadowThatchVarying {
+  let quad = vertex / 6u;
+  let corner = vertex % 6u;
+  let qx = quad % MEADOW_THATCH_GRID_N;
+  let qz = quad / MEADOW_THATCH_GRID_N;
+  let dx = select(0u, 1u, corner == 1u || corner == 2u || corner == 4u);
+  let dz = select(0u, 1u, corner == 2u || corner == 4u || corner == 5u);
+  let shift = meadowBladeShift();
+  let eyeLocal = F.camPos.xyz - shift;
+  let anchor = floor(eyeLocal.xz);
+  let localXZ = anchor + vec2f(meadowThatchOffset(qx + dx), meadowThatchOffset(qz + dz));
+  let uv = (localXZ - cfg.domain.xy) / cfg.domain.z + 0.5;
+  let clampedXZ = clamp(uv, vec2f(0.001), vec2f(0.999));
+  let domainXZ = (clampedXZ - 0.5) * cfg.domain.z + cfg.domain.xy;
+  let gY = meadowBladeDrawnGround(domainXZ);
+  let rise = meadowGroundSlope(domainXZ, cfg.domain, elevation);
+  let up = normalize(vec3f(-rise.x, 1.0, -rise.y));
+  let hDist = length(domainXZ - eyeLocal.xz);
+  let lift = 0.013 + 0.00035 * hDist;
+  let world = vec3f(domainXZ.x, gY + lift, domainXZ.y) + shift;
+  var out: MeadowThatchVarying;
+  out.position = F.viewProj * vec4f(earthCurve(world - F.camPos.xyz, F.camPos.y), 1.0);
+  out.world = world;
+  out.normal = up;
+  out.info = vec2f(hDist, gY);
+  return out;
+}
+@fragment fn meadowThatchFS(v: MeadowThatchVarying) -> MeadowBladeOut {
+  let shift = meadowBladeShift();
+  let local = v.world - shift;
+  let uv = (local.xz - cfg.domain.xy) / cfg.domain.z + 0.5;
+  if (any(uv <= vec2f(0.002)) || any(uv >= vec2f(0.998))) { return MeadowBladeOut(vec4f(0.0), 0u); }
+  let rimFade = 1.0 - smoothstep(48.0, 62.0, v.info.x);
+  let waterKeep = smoothstep(cfg.domain.w - 0.04, cfg.domain.w + 0.24, v.info.y);
+  let cover = meadowCoverAt(local.xz + meadowBladeWarp(local.xz));
+  let lies = meadowGroundAt(local.xz);
+  let crop = meadowCropCode(lies);
+  let amount = meadowBladeAmount(cover, lies);
+
+  var weights = meadowMixWeights(cover.g, local.xz);
+  var first = 0u;
+  if (crop != 0u) { weights = vec3f(1.0, 0.0, 0.0); first = MEADOW_GROUND_MIX + crop; }
+  var thatchMean = vec3f(0.0);
+  var footMean = vec3f(0.0);
+  var thatchStrength = 0.0;
+  for (var k = 0u; k < 3u; k++) {
+    let w = weights[k];
+    if (w <= 0.0) { continue; }
+    let m = sward.mixes[first + k];
+    thatchMean += w * m.thatch.rgb;
+    footMean += w * m.foot.rgb;
+    thatchStrength += w * m.thatch.w;
+  }
+
+  let toEye = F.camPos.xyz - v.world;
+  let dist = max(length(toEye), 1e-4);
+  let view = toEye / dist;
+  let n = normalize(v.normal);
+  let pixelFoot = dist * 2.0 * length(F.camUp.xyz) / max(F.screen.y, 1.0);
+  let toward = select(vec2f(0.0, 1.0), normalize(-view.xz), dot(view.xz, view.xz) > 1e-8);
+  let rowShare = meadowBladeRowShare(local.xz, lies, pixelFoot, max(abs(dot(view, n)), 0.05), toward, 0.02);
+  let litter = select(0.0, clamp(lies.litter / max(amount, 1e-4), 0.0, 1.0), amount > 0.0);
+
+  // Carve cannon craters cleanly down to scorched bare earth so crater bowls are never bridged by thatch.
+  var craterKeep = 1.0;
+  var craterSoot = 0.0;
+  if (cfg.crater.w > 0.5) {
+    let cCell = landCraterLookupCell(local.xz, cfg.crater.xy);
+    let cLayer = landCraterLayerAt(cCell, cfg.crater.w, landCraterLookup);
+    if (cLayer >= 0) {
+      let cUV = clamp(landCraterFieldUV(local.xz, cfg.crater.xy, cCell), vec2f(0.015), vec2f(0.985));
+      let cField = textureSampleLevel(landCraterField, landSampler, cUV, cLayer, 0.0);
+      let inBowl = max(smoothstep(-0.005, -0.028, cField.r), smoothstep(0.55, 0.80, cField.g));
+      craterKeep = 1.0 - inBowl;
+      craterSoot = smoothstep(0.18, 0.65, cField.g) * (1.0 - inBowl);
+    }
+  }
+
+  // Organic micro-tuft feathering ONLY on genuinely sparse margins (0 < turfClosed < 1); solid 1.0 on lush dense turf!
+  let rawClosed = thatchStrength * smoothstep(0.26, 0.56, amount) * (1.0 - 0.85 * litter) * rowShare * craterKeep * waterKeep * rimFade;
+  let edgeGrain = 0.82 + 0.36 * meadowBladeNoise(local.xz * 4.5 + vec2f(13.1, 7.7));
+  let turfClosed = select(clamp(rawClosed * edgeGrain, 0.0, 1.0), 1.0, rawClosed >= 0.992);
+  let mask = meadowAperiodicSamples(turfClosed, v.position.xy, MEADOW_BLADE_SAMPLES, MEADOW_FIELD_SEED ^ 0x517cc1b7u);
+  if (mask == 0u) { return MeadowBladeOut(vec4f(0.0), 0u); }
+
+  let cured = snowCured(v.world);
+  let grain = meadowThatchGrain(local.xz, pixelFoot);
+  var albedo = mix(thatchMean, footMean, 0.24) * grain;
+  albedo = mix(albedo, MEADOW_STRAW_FOOT * 0.82 * grain, cured * 0.86);
+  if (craterSoot > 0.001) { albedo = mix(albedo, vec3f(0.022, 0.018, 0.014), craterSoot * 0.82); }
+
+  let wind = meadowWindField(local.xz, F.camPos.w, F.windP[0]);
+  let crest = smoothstep(0.05, 0.45, wind.x);
+  albedo *= mix(0.88, 1.08, crest);
+
+  let rained = rainWetStanding(albedo, 0.72, n, v.world, rainPixelFoot(v.world), 0.15, 1.0, 0.0, 0.0, 0.02, 0.3);
+  albedo = rained.albedo;
+
+  let L = F.sunDir.xyz;
+  let landUV = (local.xz - cfg.domain.xy) / cfg.domain.z + 0.5;
+  let edge = min(min(landUV.x, 1.0 - landUV.x), min(landUV.y, 1.0 - landUV.y));
+  let inDomain = select(0.0, smoothstep(0.0, 0.08, edge), cfg.more.z != 0u);
+  let baked = textureSampleLevel(landLight, sampC, clamp(landUV, vec2f(0.0), vec2f(1.0)), 0.0).rg;
+  let castShadow = meadowShadowVis(local, n);
+  let sunSeen = mix(1.0, baked.r, inDomain) * solarShadowVisibility(vec3f(cloudShadowAt(v.world * 0.001, L))).x;
+  let direct = sunIlluminance() * sunSeen * solarShadowVisibility(castShadow);
+  let moonSeen = vec3f(mix(1.0, baked.g, inDomain)) * lunarShadowVisibility(castShadow);
+
+  // Shaded basal turf sits beneath the standing sward: realistic basal canopy AO (~0.52) matching blade feet seamlessly.
+  let basalShade = mix(0.46, 0.68, 1.0 - smoothstep(0.40, 0.95, amount));
+  let sunDeep = mix(basalShade, 1.0, 0.14);
+  let nDotL = dot(n, L);
+  let diffuse = max(nDotL, 0.0) * 0.86 + max(nDotL * 0.5 + 0.5, 0.0) * 0.14;
+  let skyLight = textureSampleLevel(envCube, sampC, normalize(vec3f(n.x * 0.6, max(n.y, 0.15), n.z * 0.6)), 6.0).rgb;
+  let dryTone = smoothstep(0.68, 1.05, albedo.r / max(albedo.g, 1e-4));
+  let canopyTint = mix(vec3f(0.76, 1.0, 0.58), vec3f(1.0, 0.96, 0.86), max(cured, dryTone));
+  let ambient = skyLight * canopyTint * mix(0.55, 1.0, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * basalShade;
+  let halfway = normalize(view + L);
+  var col = albedo * (direct * diffuse * sunDeep / PI + ambient);
+  col += lunarSurface(n, view, albedo, 0.82, vec3f(0.025), moonSeen);
+  col += meadowBladeFilm(n, view, halfway, rained.wet, direct * sunDeep) * basalShade;
+
+  let floorSnow = snowOn(n, v.world, rainPixelFoot(v.world), 1.0, 0.0, 0.02, 0.3);
+  if (floorSnow.cover > 0.0) {
+    let snowSky = textureSampleLevel(envCube, sampC, vec3f(0.0, 1.0, 0.0), 6.0).rgb;
+    let snowLit = floorSnow.albedo * (direct * max(L.y, 0.0) / PI + snowSky)
+      + lunarSurface(vec3f(0.0, 1.0, 0.0), view, floorSnow.albedo, floorSnow.roughness, vec3f(0.034), moonSeen);
+    col = mix(col, snowLit, floorSnow.cover);
+  }
+  return MeadowBladeOut(vec4f(surfaceAir(col, v.world), 1.0), mask);
 }
 `;
 }

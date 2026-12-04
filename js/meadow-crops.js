@@ -78,6 +78,8 @@ function meadowCornMix(kind, day) {
     const [foot, tip] = [meadowLerp3(c.green[0], c.ripe[0], ripe), meadowLerp3(c.green[1], c.ripe[1], ripe)];
     return {
       density: meadowLerp(0.55, 0.92, meadowRamp(12, 70, a)), rows,
+      // Dense standing grain shades its own strip floor (furrows stay bare via meadowBladeRowShare).
+      thatch: [foot[0] * 0.78, foot[1] * 0.78, foot[2] * 0.78, Math.max(0, Math.min(0.65, (grow - 0.35) * 1.05))],
       species: meadowWhole([
         meadowSpecies(0.88, c.height * grow, c.width * meadowLerp(0.6, 1, grow), foot, tip, meadowLerp(c.droop, c.ripeDroop, ripe), c.stiffness,
           { head: 0.92 * heads, headColour: meadowLerp3(c.headGreen, c.headRipe, ripe), headLength: c.headLength, dry: 0.02 + 0.04 * ripe, vary: 0.08 }),
@@ -123,6 +125,7 @@ function meadowOliveFloorMix(day) {
   const [foot, tip] = [meadowLerp3([0.030, 0.080, 0.018], MEADOW_WEED_DRY[0], dryness), meadowLerp3([0.056, 0.140, 0.030], MEADOW_WEED_DRY[1], dryness)];
   return {
     density: 0.68,
+    thatch: [foot[0] * 0.80, foot[1] * 0.80, foot[2] * 0.80, 0.72],
     species: meadowWhole([
       meadowSpecies(0.62, 0.16, 0.003, foot, tip, 0.55, 7, { head: 0.12, headColour: [0.16, 0.13, 0.08], dry: 0.06 }),
       meadowSpecies(0.25, 0.08, 0.011, foot, tip, 0.65, 5, { flower: 0.06 * (1 - dryness) }),

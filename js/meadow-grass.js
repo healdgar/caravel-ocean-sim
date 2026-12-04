@@ -23,19 +23,21 @@ import { MEADOW_MIX_ROLES } from './meadow-continuum.js';
 import {
   meadowSpecies, MEADOW_SHAPE, MEADOW_GROUND_MIX, meadowCropMixes, meadowLitterMixes, meadowGrowthDay, bakeMeadowGroundFields, layMeadowLitter, meadowTreesSignature, MEADOW_LITTER,
 } from './meadow-crops.js';
+import { meadowSeasonalWildMixes } from './meadow-phenology.js';
+import { createBotanicalFlora } from './botanical-flora.js';
 import { forestLitterCalendar } from './forest-phenology.js';
 import { MEADOW_MAX_SHOT_WAKES, MEADOW_MAX_BLAST_RINGS, MEADOW_WAKE_BUFFER_BYTES, MEADOW_CONTINUUM_CFG_BYTES, MEADOW_GUST_WAVE } from './wgsl/meadow-continuum.js';
 import {
   MEADOW_BLADE_LEVELS, MEADOW_BLADE_GRID, MEADOW_BLADE_REACH, MEADOW_BLADE_DEPTH, MEADOW_BLADE_SEGMENTS, MEADOW_BLADE_RECORD_BYTES,
   MEADOW_BLADE_CELL_HEADER, MEADOW_BLADE_DRAW_WORDS, MEADOW_SPECIES_MOST, MEADOW_SWARD_BYTES, MEADOW_BLADE_FRAME_BYTES,
-  MEADOW_MIXES, MEADOW_MIX_BYTES, MEADOW_SPECIES_BYTES, meadowBladesComputeWGSL, meadowBladesDrawWGSL,
+  MEADOW_MIXES, MEADOW_MIX_BYTES, MEADOW_SPECIES_BYTES, MEADOW_THATCH_VERTICES, meadowBladesComputeWGSL, meadowBladesDrawWGSL,
 } from './wgsl/meadow-blades.js';
 
 const MEADOW_COVER_DESKTOP = 2048; // 4.0 m/texel across 8192 m region with bilinear SDF filtering
 const MEADOW_COVER_MOBILE = 1024;
 // The ground map's texels across the region: 2 m on a desktop's own coast, 4 m on a neighbouring one's or a phone's.
 const MEADOW_GROUND_DESKTOP = 4096;
-const MEADOW_GROUND_MOBILE = 2048;
+const MEADOW_GROUND_MOBILE = 1024;
 // The day of the year growth is seen at when no clock is given: the game's first, 1 April.
 const MEADOW_DEFAULT_DAY = 90;
 // The ground meadows stop at.
@@ -56,6 +58,7 @@ const MEADOW_BLADE_MOBILE_COARSER = 1.25;
 // grows as densely as its density says, of the fullest sward (js/wgsl/meadow-blades.js MEADOW_BLADE_DENSITY).
 export const MEADOW_SWARDS = Object.freeze({
   portugal: Object.freeze({
+    name: 'portugal',
     flower: [0.62, 0.62, 0.55],
     mixes: [
       // Hay meadow: rye-grass, fescue, bent, timothy, clover and ox-eye daisies, knee high and more by early summer.
@@ -86,6 +89,7 @@ export const MEADOW_SWARDS = Object.freeze({
     ],
   }),
   tropical: Object.freeze({
+    name: 'tropical',
     flower: [0.52, 0.50, 0.30],
     mixes: [
       { density: 1.0, species: [
@@ -109,12 +113,18 @@ export const MEADOW_SWARDS = Object.freeze({
 // The straw a dry blade turns to, foot and tip (js/wgsl/meadow-blades.js MEADOW_STRAW_FOOT and _TIP).
 const MEADOW_STRAW = Object.freeze([[0.092, 0.078, 0.036], [0.215, 0.178, 0.084]]);
 
-// A sward as the GPU reads it (MeadowSward) on a day of the year: its meadow's three mixes, the crops of worked ground
-// and the litters under trees as they stand that day (js/meadow-crops.js); and each mix's mean colour as seen from
-// above, the share of each kind of blade weighed in (the sward far off, where a pixel holds many blades).
-export function packMeadowSward(sward, day = MEADOW_DEFAULT_DAY, litterCalendar = null) {
+// A sward as the GPU reads it (MeadowSward) on a day of the year: its meadow's three seasonal wild mixes
+// (js/meadow-phenology.js), the crops of worked ground and the litters under trees as they stand that day
+// (js/meadow-crops.js); each mix carries its seasonal basal woven thatch colour/strength and far mean colour.
+export function packMeadowSward(sward, day = MEADOW_DEFAULT_DAY, litterCalendar = null, climate = null, latitude = climate?.latitude ?? 39) {
   const data = new ArrayBuffer(MEADOW_SWARD_BYTES), f = new Float32Array(data), u = new Uint32Array(data);
-  const mixes = [...sward.mixes, ...meadowCropMixes(day), ...meadowLitterMixes(day, litterCalendar)];
+  const swardName = typeof sward === 'string' ? sward : sward?.name;
+  const seasonal = swardName === 'portugal' || swardName === 'tropical'
+    ? meadowSeasonalWildMixes(swardName, day, climate, latitude)
+    : null;
+  const wildMixes = seasonal ? seasonal.mixes : sward.mixes;
+  const flower = seasonal ? seasonal.flower : sward.flower;
+  const mixes = [...wildMixes, ...meadowCropMixes(day), ...meadowLitterMixes(day, litterCalendar)];
   if (mixes.length !== MEADOW_MIXES) throw Error(`A meadow sward has ${MEADOW_MIXES} mixes`);
   const mixFloats = MEADOW_MIX_BYTES / 4, speciesFloats = MEADOW_SPECIES_BYTES / 4, first = MEADOW_MIXES * mixFloats + 4;
   const means = [];
@@ -163,21 +173,22 @@ export function packMeadowSward(sward, day = MEADOW_DEFAULT_DAY, litterCalendar 
         const along = lying ? 0.5 : 0.775;
         const green = s.foot[k] + (s.tip[k] - s.foot[k]) * along, straw = MEADOW_STRAW[0][k] + (MEADOW_STRAW[1][k] - MEADOW_STRAW[0][k]) * along;
         const blade = green * (1 - s.dry) + straw * s.dry;
-        const look = blade * (1 - s.flower * 0.6 - s.head * 0.5) + sward.flower[k] * s.flower * 0.6 + s.headColour[k] * s.head * 0.5;
+        const look = blade * (1 - s.flower * 0.6 - s.head * 0.5) + flower[k] * s.flower * 0.6 + s.headColour[k] * s.head * 0.5;
         mean[k] += look * s.share / total;
       }
       next++;
     }
     const at = m * mixFloats;
+    const thatch = mix.thatch ?? [foot[0] * 0.72, foot[1] * 0.72, foot[2] * 0.72, 0];
     u.set([next - mix.species.length, mix.species.length, mix.between >= 0 ? mix.between : 0xffff, 0], at);
     f.set([...mean, mix.density], at + 4);
     f.set(mix.rows ?? [0, 1, 0, 0], at + 8);
     f.set([...(mix.plants ?? [0, 1]), standing, flat], at + 12);
-    f.set([...foot, headed, ...tip, flowering, ...head, headLength, dry, 0, 0, 0], at + 16);
+    f.set([...foot, headed, ...tip, flowering, ...head, headLength, dry, 0, 0, 0, ...thatch], at + 16);
     means.push(mean);
   });
-  f.set([...sward.flower, 0], MEADOW_MIXES * mixFloats);
-  return { data, means, species: next };
+  f.set([...flower, 0], MEADOW_MIXES * mixFloats);
+  return { data, means, species: next, season: seasonal?.state ?? null };
 }
 
 function hash2D(ix, iz) {
@@ -697,8 +708,8 @@ const MEADOW_BLADE_PASSES = Object.freeze({
   finish: Object.freeze([7, 14]),
 });
 const MEADOW_BLADE_ENTRY_POINTS = Object.freeze({ reset: 'meadowBladeReset', cells: 'meadowBladeCells', args: 'meadowBladeArgs', sow: 'meadowBladeSow', finish: 'meadowBladeFinish' });
-// What the draws bind in group 0, beside the land's own (the frame, the sky's light, the land's light and shadow map).
-const MEADOW_BLADE_VIEW_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24]);
+// What the draws bind in group 0, beside the land's own (the frame, the sky's light, the land's light, craters and shadow map).
+const MEADOW_BLADE_VIEW_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24]);
 export function requestMeadowBladePrograms(device, shader, format, samples) {
   return requestOnce(device, `meadow blades ${format} ${samples}`, async () => {
     const C = GPUShaderStage.COMPUTE, VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
@@ -725,6 +736,7 @@ export function requestMeadowBladePrograms(device, shader, format, samples) {
     const view = device.createBindGroupLayout({ label: 'meadow blades view', entries: [
       buffer(0, 'uniform', VF), texture(1, 'float', '2d', VF), texture(2, 'float', '2d', VF), sampler(3, 'filtering', VF), texture(4, 'float', 'cube', VF),
       buffer(5, 'uniform', VF), buffer(6, 'uniform', VF), buffer(7, 'uniform', VF), buffer(8, 'read-only-storage', VF), buffer(9, 'uniform', VF),
+      texture(11, 'sint', '2d', VF), texture(12, 'float', '2d-array', VF),
       texture(13, 'unfilterable-float', '2d', VF), texture(14, 'unfilterable-float', '2d-array', VF), texture(15, 'float', '2d', VF), texture(16, 'float', '2d', VF), texture(17, 'float', '2d', VF), sampler(18, 'filtering', VF), buffer(19, 'uniform', VF),
       texture(20, 'depth', '2d', VF), sampler(21, 'comparison', VF), buffer(24, 'read-only-storage', VF),
     ] });
@@ -746,7 +758,15 @@ export function requestMeadowBladePrograms(device, shader, format, samples) {
         multisample: { count: samples },
       }));
     }
-    return { layouts, passes, view, draws };
+    const thatch = await device.createRenderPipelineAsync({
+      label: 'meadow blades thatch', layout,
+      vertex: { module: drawModule, entryPoint: 'meadowThatchVS' },
+      fragment: { module: drawModule, entryPoint: 'meadowThatchFS', constants: { MEADOW_BLADE_SAMPLES: samples }, targets: [{ format }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
+      multisample: { count: samples },
+    });
+    return { layouts, passes, view, draws, thatch };
   });
 }
 
@@ -807,11 +827,12 @@ export async function createMeadowGrass({
   const draws = mkBuf(`${label} blade draws`, MEADOW_BLADE_DRAW_WORDS * 4, B.STORAGE | B.INDIRECT | B.COPY_SRC);
 
   // The sward on the day, and each mix's mean colour far off.
+  let curRegion = region;
   const latitude = () => curRegion?.latitude ?? 40;
-  let day = meadowGrowthDay(dateMs, region?.latitude ?? 40) ?? MEADOW_DEFAULT_DAY;
+  let day = meadowGrowthDay(dateMs, latitude()) ?? MEADOW_DEFAULT_DAY;
   // When each kind of tree's leaves fall here (js/forest-phenology.js), worked once a climate.
-  let litterClimate = climate, litterCalendar = forestLitterCalendar(MEADOW_LITTER, climate, climate?.latitude ?? region?.latitude ?? 40);
-  let packed = packMeadowSward(sward, day, litterCalendar);
+  let litterClimate = climate, litterCalendar = forestLitterCalendar(MEADOW_LITTER, climate, climate?.latitude ?? latitude());
+  let packed = packMeadowSward(sward, day, litterCalendar, litterClimate, latitude());
   const swardBuf = mkBuf(`${label} sward`, MEADOW_SWARD_BYTES, B.UNIFORM | B.COPY_DST, new Uint8Array(packed.data));
   // The uniform the passes and the draws read: MeadowCfg.
   const cfgData = new ArrayBuffer(MEADOW_CONTINUUM_CFG_BYTES);
@@ -906,6 +927,8 @@ export async function createMeadowGrass({
   // craters change.
   let activeResources = resources;
   let passGroups = null, viewGroups = null;
+  let botanicalFlora = null;
+  let curWorldOffset = worldOffset ? { x: worldOffset.x || 0, z: worldOffset.z || 0 } : { x: 0, z: 0 };
   const cloudGroup = clouds.bindVolume(programs.draws[0], 'shadow');
   function buildGroups() {
     if (!elevationView) return;
@@ -924,6 +947,7 @@ export async function createMeadowGrass({
     viewGroups = lists.map((list, k) => {
       const own = new Map([
         [5, { buffer: cfgBuf }], [6, { buffer: swardBuf }], [7, { buffer: frameBuf }], [8, { buffer: list }], [9, { buffer: nearDomain }],
+        [11, craterLookupView], [12, craterFieldView],
         [13, elevationView], [14, continuumGroundView(device)], [15, land.get(5)], [16, coverView], [17, groundView], [18, land.get(8)],
       ]);
       return device.createBindGroup({
@@ -931,9 +955,9 @@ export async function createMeadowGrass({
         entries: MEADOW_BLADE_VIEW_BINDINGS.map((binding) => ({ binding, resource: own.get(binding) ?? land.get(binding) })),
       });
     });
+    botanicalFlora?.rebind({ resources: activeResources, elevationView, craterLookupView, craterFieldView });
   }
 
-  let curRegion = region;
   let curHeights = heights;
   let curBiome = biome;
   let curBeaches = beaches;
@@ -1103,32 +1127,57 @@ export async function createMeadowGrass({
     curTrees = nextTrees;
     if (!destroyed) layGround();
   }
-  // The crops and the litter as they stand on the game's date.
+  // The wild sward, crops, litter and 3D botanical flora as they stand on the game's date & climate.
   function setCalendar(nextDateMs, nextClimate = litterClimate) {
     const next = meadowGrowthDay(nextDateMs, latitude());
     const moved = nextClimate !== litterClimate;
     if (next === null || (next === day && !moved) || destroyed) return;
     day = next;
     if (moved) { litterClimate = nextClimate; litterCalendar = forestLitterCalendar(MEADOW_LITTER, nextClimate, nextClimate?.latitude ?? latitude()); }
-    packed = packMeadowSward(sward, day, litterCalendar);
+    packed = packMeadowSward(sward, day, litterCalendar, litterClimate, latitude());
     device.queue.writeBuffer(swardBuf, 0, packed.data);
     packed.means.slice(0, 3).forEach((mean, m) => cfgF.set([...mean, 1], 24 + m * 4));
     cfgDirty = true;
+    botanicalFlora?.setSeason(day, litterClimate, latitude());
   }
 
   sync({ region, heights, biome, beaches, port, city, board, inlandWater });
   if (craters) bindCraters(craters);
   else buildGroups();
 
+  // Attach the compact (~198 KiB gzipped) per-species 3D Botanical Flora Continuum asynchronously so offline mock
+  // environments without HTTP asset serving degrade gracefully to the upgraded GPU sward + woven basal thatch.
+  if (elevationView) {
+    const initCL = (boundCraters?.lookupTexture ?? fallbackCraterLookup).createView();
+    const initCF = (boundCraters?.fieldTexture ?? fallbackCraterField).createView({ dimension: '2d-array' });
+    createBotanicalFlora({
+      device, shader, swardName, cfgBuf, nearDomain, elevationView, coverView, groundView, wakeBuf,
+      craterLookupView: initCL, craterFieldView: initCF, resources: activeResources, clouds, format, samples,
+      shadowFormat, isMobile, isSecondary, day, climate: litterClimate, latitude: latitude(),
+    }).then((made) => {
+      if (destroyed) { made?.destroy?.(); return; }
+      botanicalFlora = made;
+      botanicalFlora.setWorldOffset(curWorldOffset.x, curWorldOffset.z);
+      botanicalFlora.setSeason(day, litterClimate, latitude());
+      const cl = (boundCraters?.lookupTexture ?? fallbackCraterLookup).createView();
+      const cf = (boundCraters?.fieldTexture ?? fallbackCraterField).createView({ dimension: '2d-array' });
+      botanicalFlora.rebind({ resources: activeResources, elevationView, craterLookupView: cl, craterFieldView: cf });
+    }).catch((err) => {
+      if (typeof console !== 'undefined') console.warn('Botanical flora continuum unavailable, running GPU sward only:', err?.message || err);
+    });
+  }
+
   const cellGroups = Math.ceil(MEADOW_BLADE_GRID * MEADOW_BLADE_GRID / 64);
   return {
     stats: {
       loaded: true,
-      backend: 'blades',
+      backend: 'botanical-hybrid',
       pack: swardName,
       mixes: MEADOW_MIX_ROLES.slice(),
       get species() { return packed.species; },
       get day() { return day; },
+      get season() { return packed.season; },
+      get botanicalFlora() { return botanicalFlora?.stats ?? null; },
       groundSize,
       get fieldTexels() { return fieldTexels; },
       get litterTexels() { return litterTexels; },
@@ -1150,10 +1199,13 @@ export async function createMeadowGrass({
       activeResources = nextResources;
       buildGroups();
     },
-    // The passes read where the frame lies in the world from the land's near domain.
-    setWorldOffset() {},
+    // The GPU blades read world offset from nearDomain; the One-Continuum botanical flora scene tracks it directly.
+    setWorldOffset(x = 0, z = 0) {
+      curWorldOffset = { x, z };
+      botanicalFlora?.setWorldOffset(x, z);
+    },
     // In the frame's compute pass: the cells in view listed, their blades sown, kept and leaned, and each list's draw
-    // written.
+    // written, followed by the per-species 3D botanical flora stand & One-Continuum cut.
     encode(pass) {
       active = !destroyed && (coverTexels > 0 || fieldTexels > 0 || litterTexels > 0) && passGroups !== null;
       if (!active) return;
@@ -1182,18 +1234,33 @@ export async function createMeadowGrass({
       pass.setPipeline(P.finish);
       pass.setBindGroup(0, passGroups.finish);
       pass.dispatchWorkgroups(1);
+      botanicalFlora?.encode(pass);
     },
     draw(pass) {
       if (!active || destroyed) return;
+      // 1. Baked 3D botanical flora archetypes (wild oats, brome, cocksfoot, ribwort rosettes, daisies, poppies, broomsedge)
+      botanicalFlora?.draw(pass);
+      // 2. Continuous tufted GPU bottom turf, worked crops, forest litter & opaque far sward
       for (let k = 0; k < 3; k++) {
         pass.setPipeline(programs.draws[k]);
         pass.setBindGroup(0, viewGroups[k]);
         pass.setBindGroup(1, cloudGroup);
         pass.drawIndirect(draws, k * 16);
       }
+      // 3. Draped woven basal turf/thatch floor drawn LAST so hardware Early-Z skips covered blades while closing
+      //    every sub-blade gap viewed vertically straight down on dense turf (zero bare ground unless genuinely sparse).
+      if (programs.thatch) {
+        pass.setPipeline(programs.thatch);
+        pass.setBindGroup(0, viewGroups[0]);
+        pass.setBindGroup(1, cloudGroup);
+        pass.draw(MEADOW_THATCH_VERTICES);
+      }
     },
-    // Blades cast no shadow of their own into the land's map: the sward shades itself, darker toward its foot.
-    drawShadow(_pass) {},
+    // Cast subtle ground shadows from the 3D botanical flora tussocks & panicles into the land shadow map.
+    drawShadow(pass) {
+      if (!active || destroyed) return;
+      botanicalFlora?.drawShadow(pass);
+    },
     // Meadow grass only grows above MEADOW_WATERLINE (0.75 m); no-op so submerged capture never redraws dry-land grass.
     drawSubmerged(_pass, _above = false) {},
     // For tests and diagnosis only, never a frame: the blades each list was given (and room for), the splats'
@@ -1208,15 +1275,20 @@ export async function createMeadowGrass({
       const words = new Uint32Array(read.getMappedRange().slice(0));
       read.unmap();
       read.destroy();
-      return { near: words[12], middle: words[13], far: words[14], breadth: new Float32Array(words.buffer)[15], cells: words[16], room: room.slice() };
+      return { near: words[12], middle: words[13], far: words[14], breadth: new Float32Array(words.buffer)[15], cells: words[16], room: room.slice(), hasBotanicalFlora: Boolean(botanicalFlora) };
     },
     // The indirect draws the view submits, for the continuum census (js/continuum-census.js).
     continuumDraws() {
-      return active && !destroyed ? [{ buffer: draws, offset: 0, records: 3, stride: 4 }] : [];
+      if (!active || destroyed) return [];
+      const out = [{ buffer: draws, offset: 0, records: 3, stride: 4 }];
+      if (botanicalFlora) out.push(...botanicalFlora.continuumDraws());
+      return out;
     },
     destroy() {
       destroyed = true;
       active = false;
+      botanicalFlora?.destroy();
+      botanicalFlora = null;
       unsubscribeCraters?.();
       unsubscribeCraters = null;
       boundCraters = null;

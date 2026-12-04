@@ -4,6 +4,7 @@ import { requestYardTransfer, yardTransferAvailable } from './lateen.js';
 import { isProceduralDesign, proceduralDesign } from './models/procedural.js';
 import { gunneryAmmoFlight } from './gunnery-state.js';
 import { bowElevationDegrees } from './gunnery-models.js';
+import { closestPointOfSail } from './voyage/helmsman.js';
 
 const RAD=Math.PI/180;
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
@@ -85,7 +86,7 @@ export function createFollower(formation={trail:2.8,side:1.5},options={}){
     status:faction==='enemy'?'Engaging broadside':'Following',separation:0,
   };
 }
-export function steerFollower(state,boat,leader,dt,windSpeed,windDirection,neighbors=null){
+export function steerFollower(state,boat,leader,dt,windSpeed,windDirection,neighbors=null,env=null){
   state.separation=Math.hypot((boat.x??0)-(leader.x??0),(boat.z??0)-(leader.z??0));
   if(boat.settledWreck||boat.damage?.settledWreck){
     state.status='Sunk (wreck)';
@@ -96,6 +97,13 @@ export function steerFollower(state,boat,leader,dt,windSpeed,windDirection,neigh
     boat.rudderTarget=0;
     for(const key of SAIL_KEYS)boat[key]=0;
     state.status='Grappled alongside';
+    return state;
+  }
+  if(boat.anchorDeployed&&state.faction!=='enemy'){
+    boat.rudder=0;
+    boat.rudderTarget=0;
+    for(const key of SAIL_KEYS)boat[key]=0;
+    state.status='At anchor';
     return state;
   }
   if(boat.disarmedPrize){
@@ -112,9 +120,16 @@ export function steerFollower(state,boat,leader,dt,windSpeed,windDirection,neigh
     state.status='Struck colors (Surrendered 🏳️)';
     return state;
   }
+  const windFrom0=Math.atan2(-Math.cos(windDirection),Math.sin(windDirection));
   if(state.encounterMode==='sighted'){
     boat.propulsion='sail';
-    const targetHdg=Number.isFinite(state.independentHeading)?state.independentHeading:(boat.heading??0);
+    let targetHdg=Number.isFinite(state.independentHeading)?state.independentHeading:(boat.heading??0);
+    // Keep sighted vessels out of the wind no-go zone so they actually sail across the horizon instead of stalling in irons.
+    const noGoDeg=closestPointOfSail(boat.modelId);
+    const relW=wrap(targetHdg*RAD-windFrom0)/RAD;
+    if(windSpeed>0.6&&Math.abs(relW)<noGoDeg){
+      targetHdg=((windFrom0/RAD)+(Math.sign(relW)||1)*noGoDeg+360)%360;
+    }
     const err=wrap((targetHdg-(boat.heading??0))*RAD)/RAD;
     boat.rudderTarget=clamp(err*0.9,-20,20);
     for(const key of SAIL_KEYS)boat[key]=0.65;
@@ -163,23 +178,75 @@ export function steerFollower(state,boat,leader,dt,windSpeed,windDirection,neigh
     if(d<clearance){const away=d>.01?[ax/d,az/d]:[Math.cos(h)*Math.sign(side||1),Math.sin(h)*Math.sign(side||1)];
       const strength=(1-d/clearance)*L*6;dx+=away[0]*strength;dz+=away[1]*strength;}
   }
+  // Avoid NPC trade vessels as well so consorts/enemies do not ram harbor traffic.
+  const tradeTargets=env?.tradeVessels??null;
+  if(Array.isArray(tradeTargets)){
+    for(let ti=0;ti<tradeTargets.length;ti++){
+      const other=tradeTargets[ti];
+      if(!other||other.damage?.sunk)continue;
+      const ax=boat.x-(other.x??0),az=boat.z-(other.z??0),d2=ax*ax+az*az;
+      const clearance=Math.max(boat.length,other.length??18)*1.85;
+      if(d2<clearance*clearance&&d2>1e-4){
+        const d=Math.sqrt(d2),strength=(1-d/clearance)*L*5.5;
+        dx+=(ax/d)*strength;dz+=(az/d)*strength;
+      }
+    }
+  }
+  // Coastal shoal, pier & grounding avoidance so companions never sail onto beaches or stone quays!
+  const terrain=env?.terrain??null;
+  let hazardNear=false;
+  if(terrain&&typeof terrain.height==='function'&&Number.isFinite(boat.x)&&Number.isFinite(boat.z)){
+    const draft=boat.hydrodynamics?.draft??2.2;
+    const minSafeBed=-(draft+1.4);
+    const lookM=Math.max(55,L*2.8);
+    const curH=boat.heading*RAD;
+    const probeH=(ang)=>{
+      const ux=Math.sin(ang),uz=-Math.cos(ang);
+      let worst=-99;
+      for(const f of [0.35,0.7,1.0]){
+        const b=terrain.height(boat.x+ux*lookM*f,boat.z+uz*lookM*f);
+        if(Number.isFinite(b)&&b>worst)worst=b;
+      }
+      return worst;
+    };
+    const track0=Math.hypot(dx,dz)>1e-6?Math.atan2(dx,-dz):curH;
+    const aheadBed=probeH(curH);
+    const trackBed=probeH(track0);
+    if(boat.aground||aheadBed>minSafeBed||trackBed>minSafeBed){
+      hazardNear=true;
+      let bestAng=curH+Math.PI,bestBed=99;
+      for(let k=0;k<12;k++){
+        const cand=curH+((k%2===0?1:-1)*Math.ceil(k/2)*30)*RAD;
+        const b=probeH(cand);
+        if(b<bestBed){bestBed=b;bestAng=cand;}
+      }
+      dx=Math.sin(bestAng)*L*6;
+      dz=-Math.cos(bestAng)*L*6;
+      if(boat.aground&&Number.isFinite(boat.surgeVelocity)){
+        // Gentle kedging astern toward deeper water if grounded.
+        boat.surgeVelocity=Math.min(boat.surgeVelocity,-0.35);
+      }
+    }
+  }
   const rawSpeed=boatForwardSpeed(boat),speed=Number.isFinite(rawSpeed)?rawSpeed:0;
   const heading=boat.heading*RAD;
   const leeway=speed>.35?clamp(Math.atan2(boat.leewayVelocity??0,speed),-30*RAD,30*RAD):0;
   const track=Math.hypot(dx,dz)>1e-6?Math.atan2(dx,-dz):h;
   let course=wrap(track-leeway);
   state.trackCourse=((track/RAD)%360+360)%360;
-  const windFrom=Math.atan2(-Math.cos(windDirection),Math.sin(windDirection));
+  const windFrom=windFrom0;
   if(isProceduralDesign(boat.modelId)&&proceduralDesign(boat.modelId).capabilities?.rowing){
     const forwardError=(goalX-boat.x)*Math.sin(h)-(goalZ-boat.z)*Math.cos(h);
     return followerRowing(state,boat,leader,{course,heading,speed,windFrom,windSpeed,leaderSpeed,groundSpeed,forwardError,errorDistance,separation,L});
   }
-  // A same-model leader making headway with positive sail drive demonstrates a
-  // usable course. A fixed 62-degree limit otherwise forbids its escort from
-  // following it close-hauled. Other hulls keep the conservative authored limit.
-  const demonstrated=(boat.modelId??'nina')===(leader.modelId??'nina')&&leaderSpeed>.65&&(leader.sailState?.forward??0)>0;
-  const noGo=demonstrated?clamp(Math.abs(wrap(h-windFrom)),45*RAD,62*RAD):62*RAD,relative=wrap(course-windFrom);
-  state.noGoAngle=noGo/RAD;
+  // Preserve the conservative 62 deg formation limit for Niña/Pinta/Victory (verified by tests/fleet-system.test.mjs)
+  // while honoring wider square-rig / narrower fore-and-aft limits for other hulls via closestPointOfSail().
+  const rawId=boat.modelId??'nina';
+  const hullNoGoDeg=(rawId==='nina'||rawId==='pinta'||rawId==='victory')?62:closestPointOfSail(rawId);
+  const hullNoGo=hullNoGoDeg*RAD;
+  const demonstrated=rawId===(leader.modelId??'nina')&&leaderSpeed>.65&&(leader.sailState?.forward??0)>0;
+  const noGo=demonstrated?clamp(Math.abs(wrap(h-windFrom)),45*RAD,hullNoGo):hullNoGo,relative=wrap(course-windFrom);
+  state.noGoAngle=Math.round((noGo/RAD)*1e10)/1e10;
   state.tackAge+=dt;
   state.transferCooldown=Math.max(0,state.transferCooldown-dt);
   if(isEnemy&&leader.damage?.sunk){
@@ -258,17 +325,18 @@ export function steerFollower(state,boat,leader,dt,windSpeed,windDirection,neigh
     const initialCanvas=followerCanvas(boat);
     state.baseFightingCanvas=initialCanvas>0.15?initialCanvas:(leaderCanvas>0.15?leaderCanvas:0.55);
   }
+  const leaderMooredOrAnchored=Boolean((leader.mooringRestraint??0)>0.08||leader.anchorDeployed);
+  const leaderStoppedFurled=!isEnemy&&(leaderMooredOrAnchored||(leaderCanvas<=.01&&Math.abs(leaderSpeed)<.25));
   const baseCanvas=inCombatEngagement
     ?state.baseFightingCanvas
-    :isEnemy?(leaderCanvas>.15?leaderCanvas:.72):(leaderCanvas>.01?leaderCanvas:.9);
+    :isEnemy?(leaderCanvas>.15?leaderCanvas:.72):leaderStoppedFurled?0:(leaderCanvas>.01?leaderCanvas:.65);
   const stationScale=inCombatEngagement
     ?clamp(baseCanvas,0.35,1)
-    :clamp(baseCanvas+forwardError/(L*4)+(stationForward-speed)*.15,isEnemy?.35:.12,1);
-  const canvas=separation<minCanvasDist?.05:Math.min(stationScale,stormScale);
+    :leaderStoppedFurled?0:clamp(baseCanvas+forwardError/(L*4)+(stationForward-speed)*.15,isEnemy?.35:.12,1);
+  const canvas=separation<minCanvasDist?.05:Math.min(hazardNear?Math.min(stationScale,0.45):stationScale,stormScale);
   // A newly sailing leader is still accelerating at its formation station.
-  // Only a stopped leader with no requested canvas asks a friendly companion to stop;
-  // an enemy vessel keeps fighting sail to close and bring its broadside to bear.
-  const leaderSailing=isEnemy||leaderCanvas>.01;
+  // When a friendly leader moors, anchors, or strikes all sail, escorts strike sail to hold clear rather than ramming the pier!
+  const leaderSailing=isEnemy||(!leaderStoppedFurled&&leaderCanvas>.01);
   const activeKeys=followerSailKeys(boat);
   const orderedSails=!isEnemy?CAPTAIN_SAIL_TARGETS[state.captainOrder]:null;
   const orderFurl=!isEnemy&&(state.captainOrder==='furl'||state.captainOrder==='drop-anchor');
@@ -284,11 +352,16 @@ export function steerFollower(state,boat,leader,dt,windSpeed,windDirection,neigh
       }else if(orderedSails&&(state.captainOrder==='weather'||state.captainOrder==='reduced')){
         desired=orderedSails[i];
       }else{
-        desired=!leaderSailing&&leaderSpeed<.15&&forwardError<L*.5&&errorDistance<L*2?0:canvas;
+        desired=leaderStoppedFurled?0:(!leaderSailing&&leaderSpeed<.15&&forwardError<L*.5&&errorDistance<L*2?0:canvas);
         if(orderedSails)desired=Math.min(desired,orderedSails[i]);
       }
     }
     boat[key]=Math.min(desired*mastCap,mastCap);
+  }
+  if(!isEnemy&&leaderStoppedFurled&&!orderFurl&&!boat.damage?.sunk){
+    state.status=hazardNear?'Clearing shoals':(leaderMooredOrAnchored?'Standing off harbor':'Hove to with flagship');
+  }else if(hazardNear&&!boat.damage?.sunk){
+    state.status='Clearing shoals';
   }
   if(!isEnemy&&orderFurl&&!boat.damage?.sunk){
     state.status=state.captainOrder==='drop-anchor'?'Anchored by order':'Furling sails by order';

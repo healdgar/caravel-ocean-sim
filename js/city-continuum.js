@@ -28,6 +28,13 @@ export const CITY_CONTINUUM_ASSETS = Object.freeze({
   'atlas.bin.gz': 'assets/city-continuum/atlas.bin.gz',
 });
 
+// Compact mobile city pack (scripts/prepare-mobile-continuum.mjs): all 637 physical building types with watertight
+// cluster hierarchies and trimmed progressive far chains (~43.5 MB vs 120.9 MB) to stay safely inside iOS Jetsam limits.
+export const CITY_CONTINUUM_MOBILE_ASSETS = Object.freeze({
+  'manifest.json': 'assets/mobile-continuum/city/manifest.json',
+  'atlas.bin.gz': 'assets/mobile-continuum/city/atlas.bin.gz',
+});
+
 const cityUnit16 = (v) => Math.max(0, Math.min(65535, Math.round(v * 65535)));
 // A kind (material + fraction, kind.y) split into its parts.
 function cityKindParts([x, y]) {
@@ -81,6 +88,13 @@ export function validateCityContinuumManifest(manifest) {
 }
 
 // The atlas, fetched, unpacked and checked against its receipt and the cut. Resolves to { manifest, words }.
-export function loadCityContinuum({ fetchAsset = fetch } = {}) {
-  return loadContinuumAtlas({ assets: CITY_CONTINUUM_ASSETS, validate: validateCityContinuumManifest, label: 'city', fetchAsset });
+export function loadCityContinuum({ fetchAsset = fetch, mobile = false, verifySha256 } = {}) {
+  const assets = mobile ? CITY_CONTINUUM_MOBILE_ASSETS : CITY_CONTINUUM_ASSETS;
+  return loadContinuumAtlas({
+    assets,
+    validate: validateCityContinuumManifest,
+    label: mobile ? 'city mobile' : 'city',
+    fetchAsset,
+    verifySha256: verifySha256 ?? !mobile,
+  });
 }

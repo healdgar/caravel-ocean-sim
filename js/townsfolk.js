@@ -18,7 +18,7 @@ import {
   TOWNSFOLK_COUNTS_BUFFER_WORDS, TOWNSFOLK_DISPATCH_WORDS, TOWNSFOLK_LOOKS, TOWNSFOLK_MAX_ACTIVE_MOBILE_PER_BODY,
   TOWNSFOLK_MAX_ACTIVE_PER_BODY, TOWNSFOLK_MODELS, TOWNSFOLK_MOISTURE_SLOTS, TOWNSFOLK_RESET, TOWNSFOLK_WALK,
 } from './wgsl/townsfolk.js';
-import { WALKER_WORDS } from './town-streets.js';
+import { WALKER_VENDOR_FLAG, WALKER_WORDS } from './town-streets.js';
 import { continuumGroundView } from './continuum-ground.js';
 import { worldBodiesForDevice } from './world-bodies.js';
 import { CREW_CONTINUUM_PLACED_WORDS } from './wgsl/crew-continuum.js';
@@ -142,7 +142,7 @@ export function assignStreetMountsToWalkers(streets, { indigenous = false, maxPe
       const count = w[at + 1];
       const flags = w[at + 11];
       const lengthM = f[at + 8];
-      if (count < 12 || lengthM < 35 || (flags & (8 | 32)) !== 0) continue;
+      if (count < 12 || lengthM < 35 || (flags & (8 | 32 | WALKER_VENDOR_FLAG)) !== 0) continue;
       w[at + 11] = flags | STREET_MOUNT_FLAG;
       f[at + 3] = 2.45 + 0.35 * ((i % 5) / 4);
       f[at + 5] = 0;
@@ -324,8 +324,15 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const bodies = pairFor(cultureOf(port));
     if (!bodies) { dispose(true); return; }
     const rigsOfTown = bodies.map((body) => rigOf(body.standIn.animator));
-    const caravanKeep = Math.min(streets.people, streets.caravanLinkKeys?.length ?? 0);
-    const people = Math.max(1, caravanKeep, Math.round(streets.people * (isMobile ? MOBILE_SHARE : 1)));
+    let keepPrefix = 0;
+    if (streets.walkers?.length) {
+      const scanCap = Math.min(streets.people, Math.floor(streets.walkers.length / WALKER_WORDS));
+      const scanU32 = new Uint32Array(streets.walkers.buffer, streets.walkers.byteOffset, scanCap * WALKER_WORDS);
+      for (let i = 0; i < scanCap; i++) {
+        if ((scanU32[i * WALKER_WORDS + 11] & (32 | WALKER_VENDOR_FLAG)) !== 0) keepPrefix = i + 1;
+      }
+    }
+    const people = Math.max(1, keepPrefix, Math.round(streets.people * (isMobile ? MOBILE_SHARE : 1)));
     worldBodies.setWalkerCount(people);
     const mountSeeds = assignStreetMountsToWalkers(streets, { indigenous, maxPeople: people });
     port.streetMounts = mountSeeds;

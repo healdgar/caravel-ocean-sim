@@ -3,10 +3,11 @@ import { loadOceanStars, OCEAN_CONSTELLATIONS } from './star-catalog.js';
 import { CELESTIAL_STARS, CELESTIAL_LINES } from './wgsl/celestial.js';
 const STAR_DISPLAY_GAIN=8;
 
-export async function createCelestialRenderer({device,shader,frameUBO,clock,sampler,format,samples}){
+export async function createCelestialRenderer({device,shader,frameUBO,clock,sampler,format,samples,isMobile=false}){
   await loadOceanStars();
   // Stars are points: the texel size sets how sharp and how bright one can look.
-  const size=1024,U=GPUTextureUsage,B=GPUBufferUsage;
+  // 512x512x6 rgba16float on mobile (12 MB vs 48 MB) stays crisp on phone displays while preserving Jetsam headroom.
+  const size=isMobile?512:1024,U=GPUTextureUsage,B=GPUBufferUsage;
   const texture=device.createTexture({label:'geographic stellar sky',size:[size,size,6],format:'rgba16float',usage:U.TEXTURE_BINDING|U.RENDER_ATTACHMENT});
   const stars=propagatedStars(clock.state.date),starData=new Float32Array(stars.length*6),starIndices=new Map(stars.map((s,i)=>[s.hip,i]));
   const edges=[];for(const path of OCEAN_CONSTELLATIONS)for(let i=1;i<path.length;i++)if(starIndices.has(path[i-1])&&starIndices.has(path[i]))edges.push(starIndices.get(path[i-1]),starIndices.get(path[i]));

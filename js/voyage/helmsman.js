@@ -78,8 +78,14 @@ export function orderTack(state) {
  * @param {object} env    { windSpeed m/s, windDirection rad (renderer propagation θ), variation deg,
  *                          gameDt seconds of voyage time elapsed (for beat legs) }
  */
-export function steerHelmsman(state, boat, dt, { windSpeed = 7, windDirection = 0, variation = 0, gameDt = dt } = {}) {
+export function steerHelmsman(state, boat, dt, { windSpeed = 7, windDirection = 0, variation = 0, gameDt = dt, terrain = null } = {}) {
   if (!state.engaged) return state;
+  // Never fight mooring lines, bower anchors, or a grounded keel.
+  if ((boat.mooringRestraint ?? 0) > 0.08 || boat.anchorDeployed || boat.aground) {
+    boat.rudderTarget = 0;
+    state.status = (boat.mooringRestraint ?? 0) > 0.08 ? 'Moored · helm stood down' : boat.anchorDeployed ? 'At anchor · helm stood down' : 'Aground · take the helm';
+    return state;
+  }
   dt = Number.isFinite(dt) ? helmsmanClamp(dt, 0, 0.25) : 0;
   const speedRaw = boatForwardSpeed(boat);
   const speed = Number.isFinite(speedRaw) ? speedRaw : 0;
@@ -90,8 +96,45 @@ export function steerHelmsman(state, boat, dt, { windSpeed = 7, windDirection = 
   const windFrom = Math.atan2(-Math.cos(windDirection), Math.sin(windDirection));
   const noGo = closestPointOfSail(boat.modelId) * HELMSMAN_RAD;
   let course = desired * HELMSMAN_RAD;
+  let avoidingHazard = false;
+
+  // Live coastal / shoal / waterfront lookahead so autopilot steers clear of cliffs, shoals & stone moles!
+  if (terrain && typeof terrain.height === 'function' && Number.isFinite(boat.x) && Number.isFinite(boat.z)) {
+    const draft = boat.hydrodynamics?.draft ?? 2.2;
+    const minSafeBed = -(draft + 1.4);
+    const lookM = Math.max(75, Math.min(240, Math.abs(speed) * 28 + 55));
+    const probeBed = (ang) => {
+      const ux = Math.sin(ang), uz = -Math.cos(ang);
+      let worst = -99;
+      for (const f of [0.35, 0.68, 1.0]) {
+        const b = terrain.height(boat.x + ux * lookM * f, boat.z + uz * lookM * f);
+        if (Number.isFinite(b) && b > worst) worst = b;
+      }
+      return worst;
+    };
+    const aheadBed = probeBed(heading);
+    const courseBed = probeBed(course);
+    if (aheadBed > minSafeBed || courseBed > minSafeBed) {
+      let bestAng = course, bestDepth = Math.max(aheadBed, courseBed);
+      for (const deg of [25, -25, 50, -50, 80, -80, 115, -115, 150, -150]) {
+        const cand = helmsmanWrap(heading + deg * HELMSMAN_RAD);
+        const b = probeBed(cand);
+        if (b < bestDepth - 0.15) {
+          bestDepth = b;
+          bestAng = cand;
+          if (b <= minSafeBed - 2.0) break;
+        }
+      }
+      if (bestDepth < Math.max(aheadBed, courseBed)) {
+        course = bestAng;
+        avoidingHazard = true;
+      }
+    }
+  }
+
+  const isRowing = boat.propulsion === 'row';
   const relative = helmsmanWrap(course - windFrom);
-  state.canLieCourse = !(Math.abs(relative) < noGo && windSpeed > 0.6);
+  state.canLieCourse = isRowing || !(Math.abs(relative) < noGo && windSpeed > 0.6);
   if (!state.canLieCourse) {
     if (!state.tack) state.tack = Math.sign(helmsmanWrap(heading - windFrom)) || Math.sign(relative) || 1;
     if (state.beat) {
@@ -106,12 +149,22 @@ export function steerHelmsman(state, boat, dt, { windSpeed = 7, windDirection = 
       }
     }
     course = windFrom + state.tack * noGo;
-    state.status = state.beat ? `Beating to windward on the ${state.tack > 0 ? 'starboard' : 'larboard'} tack` : 'Close-hauled · she will not lie the course';
+    state.status = avoidingHazard ? 'Clearing shoals ahead' : (state.beat ? `Beating to windward on the ${state.tack > 0 ? 'starboard' : 'larboard'} tack` : 'Close-hauled · she will not lie the course');
   } else {
     state.tack = 0;
     state.legGameSeconds = 0;
     state.legRealSeconds = 0;
-    state.status = 'Steady as she goes';
+    state.status = avoidingHazard ? 'Clearing shoals ahead' : 'Steady as she goes';
+  }
+
+  // Rowing craft steer through differential strokes even at low speed; sailing hulls use rudder flow.
+  if (isRowing) {
+    const errDeg = helmsmanWrap(course - heading) / HELMSMAN_RAD;
+    const yawDeg = (boat.yawRate ?? 0) / HELMSMAN_RAD;
+    boat.rowingTurn = helmsmanClamp(errDeg / 60 - yawDeg * 0.08, -1, 1);
+    boat.rudderTarget = helmsmanClamp(errDeg * 1.1 - yawDeg * 5, -35, 35) * (speed < -0.12 ? -1 : 1);
+    state.steeredTrue = helmsmanWrap360(course / HELMSMAN_RAD);
+    return state;
   }
 
   // In irons: bear away to a beam reach on the chosen side before trying again.

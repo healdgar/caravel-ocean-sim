@@ -150,7 +150,8 @@ import { createFreeCamMobileControls, installViewportZoomGuard } from './free-ca
 // All per-frame data lives in preallocated typed arrays / descriptors (no per-frame garbage
 // apart from the unavoidable swap-chain view and command buffer objects).
 import { N, CASCADES, SKY_W, SKY_H, ENV_SIZE, ENV_MIPS, SIM_CLOCK_LOOP_S, FRAME_FIRE_SLOTS } from './wgsl/common.js';
-import { SIM_INIT, FFT_ROWS, FFT_COLS, SIM_MIPS, FOAM_TEX, RGBA8_MIPS, SCENE_FOAM_UPDATE, ARRAY16_MIPS, FOAM_RES } from './wgsl/sim.js';
+import { SIM_INIT, FFT_ROWS, FFT_COLS, SIM_MIPS, FOAM_TEX, RGBA8_MIPS, createSceneFoamUpdate, ARRAY16_MIPS, FOAM_RES } from './wgsl/sim.js';
+import { setContinuumDeviceMobile } from './continuum-scene.js';
 import { TRANS_LUT, MS_LUT, SKYVIEW_LUT, ENV_CUBE, CUBE_MIPS, SUN_VIS } from './wgsl/sky.js';
 import { SKY_BG, SCENE_HEIGHT_PROBE, createSceneHeightProbe, createOpticalOcean,withFleetHullCount } from './wgsl/ocean.js';
 import { OCEAN_LIGHTING, withCachedOceanLighting } from './wgsl/ocean-lighting.js';
@@ -415,6 +416,7 @@ async function main() {
   };
 
   const canvas = document.getElementById('c');
+  if (isMobile) setContinuumDeviceMobile(device, true);
   const ctx = canvas.getContext('webgpu');
   const swapFormat = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format: swapFormat, alphaMode: 'opaque', usage: TU.RENDER_ATTACHMENT | TU.COPY_SRC });
@@ -462,9 +464,10 @@ async function main() {
     usage: TU.TEXTURE_BINDING | TU.STORAGE_BINDING,
   });
   const FOAM_LEVEL_SIZE = [128.0, 1024.0];
-  const FOAMW_MIPS = Math.log2(FOAM_RES) + 1;
+  const FOAM_WORLD_RES = isMobile ? 512 : FOAM_RES;
+  const FOAMW_MIPS = Math.log2(FOAM_WORLD_RES) + 1;
   const foamW = [0, 1].map((i) => device.createTexture({
-    label: 'foam world ' + i, size: [FOAM_RES, FOAM_RES, 2], format: 'rgba16float', mipLevelCount: FOAMW_MIPS,
+    label: 'foam world ' + i, size: [FOAM_WORLD_RES, FOAM_WORLD_RES, 2], format: 'rgba16float', mipLevelCount: FOAMW_MIPS,
     usage: TU.TEXTURE_BINDING | TU.STORAGE_BINDING,
   }));
   const foamUBO = mkBuf(144, GU.UNIFORM | GU.COPY_DST, 'foam ubo');
@@ -507,7 +510,7 @@ async function main() {
   const msView = msLUT.createView();
   const skyView = skyLUT.createView();
   const MSAA = 4;
-  const AUTO_START_PIXELS = isMobile ? 0.9e6 : 2.5e6;
+  const AUTO_START_PIXELS = isMobile ? 0.48e6 : 2.5e6;
   const SHADOW_RES = isMobile ? 1024 : 2048;
   const SEA_LATITUDE_UNKNOWN = 30;
   const POLYGONS_YIELD_AT = 0.45;
@@ -545,14 +548,14 @@ async function main() {
   });
   oakTexPromise.catch(() => {});
   const waterFilterPipePromise = computePipe(WATER_FILTER, 'water reflections filter');
-  const surfaceWavesPromise = createSurfaceWaves({ device, computePipe });
+  const surfaceWavesPromise = createSurfaceWaves({ device, computePipe, size: isMobile ? 256 : 512 });
   const shallowWaterPromise = surfaceWavesPromise.then(sw => createShallowWater({
     device, shader, computePipe, surfaceWaves: sw,
     frameUBO, transView, skyView, sampClamp, sunVisBuf,
     format: HDR, samples: MSAA,
   }));
   const waterOpticsPromise = surfaceWavesPromise.then(sw => createWaterOptics({ device, shader, seaView: fullArr(dispTex), seaSampler: samplerSim, format: HDR, surfaceWaves: sw }));
-  const cloudsPromise = createVolumetricClouds({ device, frameUBO, transView, skyView, sampler: sampClamp, computePipe });
+  const cloudsPromise = createVolumetricClouds({ device, frameUBO, transView, skyView, sampler: sampClamp, computePipe, fieldSize: isMobile ? [64, 64, 64] : [128, 64, 128] });
   const oceanBridge = {
     dispView: fullArr(dispTex),
     derivView: fullArr(derivTex),
@@ -599,7 +602,8 @@ async function main() {
   // seconds: tests/startup-wave-gpu.test.mjs holds the line.
   // On Safari / Apple WebKit, GPUProcess compiles Metal pipelines far more serially than Chrome/Dawn, so non-frame-0
   // subsystems are deferred until after frame 0 renders and brought online in small staggered waves.
-  const sceneShadows=createSceneShadows(device,fleetCount,SHADOW_RES),wakePool=createFleetWakePool(device,fleetCount);
+  const FLEET_SHADOW_RES=isMobile?512:SHADOW_RES;
+  const sceneShadows=createSceneShadows(device,fleetCount,FLEET_SHADOW_RES),wakePool=createFleetWakePool(device,fleetCount);
   const fleetHullUBO=mkBuf(96*fleetCount,GU.UNIFORM|GU.STORAGE|GU.COPY_DST,'scene hull masks'),fleetHullData=new Float32Array(24*fleetCount);
   const seaShadowsPromise=createSeaShadows({device,computePipe,sceneShadows,count:fleetCount,landShadows});
   const dolphinsPromise=isWebKit?null:Promise.all([surfaceWavesPromise,waterOpticsPromise]).then(([surfaceWaves,waterOptics])=>createDolphins({waterOptics,surfaceWaves,device,frameUBO,transView,skyView,sampler:sampClamp,envView:envCubeView,sunVis:sunVisBuf,seaView:fullArr(dispTex),seaSampler:samplerSim,shadows:landShadows,shader,format:HDR,samples:MSAA}));
@@ -716,10 +720,10 @@ async function main() {
     computePipe(SKYVIEW_LUT, 'skyview'),
     computePipe(ENV_CUBE, 'env cube'),
     computePipe(CUBE_MIPS, 'cube mips'),
-    computePipe(SCENE_FOAM_UPDATE, 'foam update'),
+    computePipe(createSceneFoamUpdate(FOAM_WORLD_RES), 'foam update'),
     computePipe(ARRAY16_MIPS, 'array16 mips'),
     computePipe(SUN_VIS, 'sun visibility'),
-    createCelestialRenderer({ device, shader, frameUBO, clock: astronomy, sampler: sampClamp, format: 'rgba16float', samples: 4 }),
+    createCelestialRenderer({ device, shader, frameUBO, clock: astronomy, sampler: sampClamp, format: 'rgba16float', samples: 4, isMobile }),
     computePipe(OCEAN_LIGHTING, 'ocean frame lighting'),
   ]);
 
@@ -861,7 +865,7 @@ async function main() {
   let fortSoldiers=null,mateSoldiers=null,townsfolk=null,boardArmies=null;
   window.oceanTownsfolk=null;
   window.oceanArmies=null;
-  const props=createProps({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,waterOptics});
+  const props=createProps({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,waterOptics,isMobile});
   window.oceanProps=props;
   // Launch shore garrison, shore party (mate + captain), townsfolk, and standing armies concurrently in the background so they don't
   // stall Frame 0 serially while their 34 MiB soldier/villager atlases stream in.
@@ -872,8 +876,8 @@ async function main() {
       .then(r=>{mateSoldiers=r;}).catch(error=>{console.error('The first mate\'s figure:',error);}),
     createTownsfolk({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,shared:sharedCrew,waterOptics,isMobile})
       .then(r=>{townsfolk=r;window.oceanTownsfolk=r;}).catch(error=>{console.error('Townsfolk initialization:',error);}),
-    createBoardArmies({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,shared:sharedCrew,waterOptics})
-      .then(r=>{boardArmies=r;window.oceanArmies=r;}).catch(error=>{console.error('Board armies initialization:',error);}),
+    ...(isIOS?[]:[createBoardArmies({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,shared:sharedCrew,waterOptics})
+      .then(r=>{boardArmies=r;window.oceanArmies=r;}).catch(error=>{console.error('Board armies initialization:',error);})]),
   ]):Promise.resolve();
   let resolveShoreFolkReady=null,shoreFolkDeferredPromise=null;
   const shoreFolkReadyPromise=isWebKit?new Promise(resolve=>{resolveShoreFolkReady=resolve;}):launchShoreFolk();
@@ -1345,7 +1349,7 @@ async function main() {
 
   function resize() {
     if(bloomMeasuring||neuralMeasuring)return;
-    const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 2 : 3);
+    const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 3);
     const nw = Math.max(1, Math.round(canvas.clientWidth * dpr)), nh = Math.max(1, Math.round(canvas.clientHeight * dpr));
     if (nw !== nativeWidth || nh !== nativeHeight) { nativeWidth=nw; nativeHeight=nh; resolution.reset(); }
     const limit = device.limits.maxTextureDimension2D;
@@ -1635,12 +1639,13 @@ async function main() {
     qs.delete('boatBeam');
     qs.delete('boatEye');
   }
+  const pilotArrivedOnLoad = qs.get('pilotArrived') === '1';
   const boat = {
     modelId:SHIP_ID,effects: qs.get('effects') !== '0', enabled: cameraMode === 'boat', showProw: qs.get('prow') !== '0', length: param('boatLength', scalePresetParam?+(baseBoatLength*scalePresetParam.lengthFactor).toFixed(2):baseBoatLength, 3, 100),
     beam: param('boatBeam', scalePresetParam?+(baseBoatBeam*scalePresetParam.beamFactor).toFixed(2):baseBoatBeam, 1, 24), heading: param('boatHeading', LAND_STAGE?((activeLandViews[LAND_STAGE]??LANDFALL_VIEWS[LAND_STAGE]).heading??0):BROADSIDE_SCENARIO?0:propulsion === 'sail' ? param('windDir',P.windDir,0,360) : 0, 0, 360),
-    propulsion, sailFore:param('sailFore',defaultCanvas,0,1), sailMain:param('sailMain',defaultCanvas,0,1), sailMizzen:param('sailMizzen',defaultCanvas,0,1),
-    speed: param('boatSpeed', LAND_STAGE === 'dock' ? 1.5 : BROADSIDE_SCENARIO ? 4.2 : 6, 0, 40), eye: param('boatEye',SHIP_ID!=='nina'?shipAsset.model.nodes['helm.camera'].position[1]*shipAsset.model.designFrame.verticalScale:HELM_EYE_HEIGHT,1,25),
-    provisionDays:param('provisionDays',getShipParts(SHIP_ID).loading.provisionDays,0,120),cargoTonnes:param('cargoTonnes',0,0,40),
+    propulsion, sailFore:pilotArrivedOnLoad?0:param('sailFore',defaultCanvas,0,1), sailMain:pilotArrivedOnLoad?0:param('sailMain',defaultCanvas,0,1), sailMizzen:pilotArrivedOnLoad?0:param('sailMizzen',defaultCanvas,0,1),
+    speed: pilotArrivedOnLoad ? 0 : param('boatSpeed', LAND_STAGE === 'dock' ? 1.5 : BROADSIDE_SCENARIO ? 4.2 : 6, 0, 40), eye: param('boatEye',SHIP_ID!=='nina'?shipAsset.model.nodes['helm.camera'].position[1]*shipAsset.model.designFrame.verticalScale:HELM_EYE_HEIGHT,1,25),
+    provisionDays:param('provisionDays',getShipParts(SHIP_ID).loading.provisionDays,0,120),cargoTonnes:param('cargoTonnes',0,0,100),
     rowingEffort:param('rowingEffort',0,0,1),rowingTurn:param('rowingTurn',0,-1,1),rowingCadence:param('rowingCadence',ROWING_DESIGNS[SHIP_ID]?.propulsion.cadence??.45,.12,.70),
     x:param('boatX',cam.x,-1e7,1e7),z:param('boatZ',cam.z,-1e7,1e7),rudderTarget: param('boatRudder', 0, -35, 35), rudder: param('boatRudder', 0, -35, 35), yawRate: 0,
     heave: 0, pitch: 0, roll: 0, revision: 0, target: { heave: 0, pitch: 0, roll: 0 },
@@ -1899,12 +1904,13 @@ async function main() {
   for(const v of vessels)v.boat.anchorState=v.anchor=createAnchorState(v.boat,{source:'anchor:'+v.id,onSurfaceEvent:event=>surfaceWaves.emit(event)});
   for(const v of vessels)if(v.rowingWater)v.boat.rowingWater=v.rowingWater;
   // Refresh the entry level from the latest local wave probe throughout the fall.
+  let sceneAudio=null;
   const anchor=vessels[0].anchor,anchorEnvironment={terrain,settings:P,waterHeight:()=>boat.target.heave};
   const dockingBoarding=createDockingBoardingState(boat,{
     company:crew?.state??null,
     getAdditionalVessels:()=>followerEnabled?vessels.slice(1).filter(v=>v?.boat?.showProw):[],
     onEvent:ev=>{
-      sceneAudio.event?.(ev,ev.vessel?.boat??boat);
+      sceneAudio?.event?.(ev,ev.vessel?.boat??boat);
       if(ev.type==='vessel-captured'){
         if(voyageCtl?.presentPrizeDisposition){
           const coin=NEW_WORLD_ERA.prizeCoin[ev.captureMethod==='boarded-and-fought'?'fought':'surrendered'];
@@ -2391,7 +2397,13 @@ async function main() {
         if(!contact||!report)return;
         const grdId=`grd-${Math.round(simTime*20)}`;
         const kind=contact.substrate==='stone'?'building':'terrain';
-        const pos=[contact.worldX,(groundedBoat.heave??0)-Math.min(0.6,groundedBoat.draft??1.2)*0.3,contact.worldZ];
+        const cx=contact.position?.[0]??contact.worldX??groundedBoat.x??0;
+        const cz=contact.position?.[2]??contact.worldZ??groundedBoat.z??0;
+        const nx=contact.normal?.[0]??contact.normalX??0;
+        const nz=contact.normal?.[2]??contact.normalZ??1;
+        const pen=contact.penetration??contact.overlap??0.3;
+        const draftM=groundedBoat.hydrodynamics?.draft??groundedBoat.draft??1.2;
+        const pos=[cx,(groundedBoat.heave??0)-Math.min(0.6,draftM)*0.3,cz];
         const energy=Math.max(25000,(report.energyKj??40)*1000);
         gunEffects?.emitImpact?.({
           type:'impact',
@@ -2400,8 +2412,8 @@ async function main() {
           ammo:'round',
           position:pos,
           surfacePosition:pos,
-          normal:[contact.normalX??0,0.45,contact.normalZ??1],
-          velocity:[-(contact.normalX??0)*(contact.impactSpeed??2)*12,2.5,-(contact.normalZ??1)*(contact.impactSpeed??2)*12],
+          normal:[nx,0.45,nz],
+          velocity:[-nx*(contact.impactSpeed??2)*12,2.5,-nz*(contact.impactSpeed??2)*12],
           mass:10.9,
           massKg:10.9,
           energy,
@@ -2410,17 +2422,17 @@ async function main() {
           source:'grounding',
           id:grdId,
           kind:'entry',
-          x:contact.worldX,
-          z:contact.worldZ,
-          radiusMetres:Math.max(1.2,Math.min(4.2,1.0+(contact.overlap??0.3)*2.2)),
+          x:cx,
+          z:cz,
+          radiusMetres:Math.max(1.2,Math.min(4.2,1.0+pen*2.2)),
           closingSpeed:Math.max(1.0,(contact.impactSpeed??1.5)*1.4),
           velocity:[0,-1.5,0],
           massKg:120,
           age:0,
         });
         sceneAudio?.impact?.({
-          x:contact.worldX,
-          z:contact.worldZ,
+          x:cx,
+          z:cz,
           strength:Math.min(1,Math.max(0.3,(contact.impactSpeed??1.5)/4.5)),
         });
         gunControls?.update?.();
@@ -2448,7 +2460,8 @@ async function main() {
             if(d<bestDist){bestDist=d;steerRef=candidate.boat;}
           }
         }
-        steerFollower(v.follower,v.boat,steerRef,dt,P.windSpeed,P.windDir*D2R,dolphinVessels);
+        const followerEnv={terrain,tradeVessels:terrain?.tradeVessels?.getTargetVessels?.()??null};
+        steerFollower(v.follower,v.boat,steerRef,dt,P.windSpeed,P.windDir*D2R,dolphinVessels,followerEnv);
         stepVesselCombatAI(v,{vessels,dt});
         stepVessel(v.boat,v.probe.state,dt,simTime,P.windSpeed,P.windDir*D2R,0,terrain);
       }
@@ -3387,6 +3400,13 @@ async function main() {
         needSpectrum=true;
       }
       voyageCtl?.syncToTerrainBoat?.();
+      if(pilotArrivedOnLoad){
+        boat.sailFore=0;boat.sailMain=0;boat.sailMizzen=0;
+        boat.surgeVelocity=0;boat.leewayVelocity=0;boat.speed=0;
+        if(dockingBoarding.state.mooringPhase==='clear'){
+          dockingBoarding.dockAtPier({terrain,portLabel:terrain?.region?.name},{immediate:true});
+        }
+      }
       envFull=true;
     }
   });
@@ -3583,6 +3603,15 @@ async function main() {
       getTerrain:()=>terrain,
       getCamera:()=>cam,
       getVessels:()=>vessels.map(v=>v.boat),
+      getAnchor:()=>anchor,
+      getDockingBoarding:()=>dockingBoarding,
+      onPilotOut:()=>{
+        for(const v of vessels){
+          v.anchor?.reset?.(v.boat);
+          if(v.boat)v.boat.anchorDeployed=false;
+        }
+        updateAnchorUI?.();
+      },
       worldSkyHeld:()=>worldSkyHeld,
       getMarineLife:()=>marineLife,
       getDolphins:()=>dolphins,
@@ -3846,8 +3875,19 @@ async function main() {
       console.warn('URL state restore warning:',restoreErr);
     }
     if(continuing)restoreCareerVessel(savedCareer.vessel);
-    if(qs.get('continue')==='1'){
-      const cleaned=new URL(location.href);cleaned.searchParams.delete('continue');
+    if(pilotArrivedOnLoad){
+      boat.sailFore=0;boat.sailMain=0;boat.sailMizzen=0;
+      boat.rowingEffort=0;boat.rowingTurn=0;
+      boat.surgeVelocity=0;boat.leewayVelocity=0;boat.speed=0;
+      voyageCtl?.orderCanvas?.('furl');
+      if(terrain&&dockingBoarding?.state?.mooringPhase==='clear'){
+        dockingBoarding.dockAtPier({terrain,portLabel:terrain?.region?.name},{immediate:true});
+      }
+    }
+    if(qs.get('continue')==='1'||pilotArrivedOnLoad){
+      const cleaned=new URL(location.href);
+      cleaned.searchParams.delete('continue');
+      cleaned.searchParams.delete('pilotArrived');
       try{history.replaceState(null,'',cleaned);}catch{/* standalone file */}
     }
     // A fresh visit with a saved voyage chooses before anything can overwrite it.
@@ -3909,6 +3949,7 @@ async function main() {
       onCrewRestored:company=>{reviveCompany(company);refreshCrewRosterDOM();updateCrewUI();},
       onPutToSea:port=>{
         captureLivePortIntel();
+        if(simPaused)setSimPaused(false);
         portDeparting=true;updatePortCall();
         dockingBoarding.castOff();updateCrewUI();
         const whenClear=()=>{
@@ -3928,25 +3969,65 @@ async function main() {
         reloadAtPort(port,modelId);
       },
       onRetired:ending=>showCareerEnding(document.body,ending,{onNewLife:()=>{location.href=location.pathname;}}),
-      onBoardTrade:({port,act,boardGood,qty})=>{
-        if(boardLife?.state!=='alive'||port?.id!==terrain?.region?.id)return;
-        boardLife.trade({place:0,act,good:boardGood,qty}).then(res=>{
-          if(res?.market&&careerPort){careerPort.setBoardMarket(port.id,res.market);portPanel?.refresh?.();}
+      onBoardTrade:({port,good,act,tonnes,cost,income,boardGood,perTonne,qty})=>{
+        if(boardLife?.state!=='alive')return;
+        const place=resolveBoardPlaceIndex(port);
+        if(place<0)return;
+        boardLife.trade({place,act,good:boardGood,qty}).then(res=>{
+          if(careerPort){
+            careerPort.reconcileBoardTrade({good,act,tonnes,cost,income,perTonne,res});
+            if(res?.market){
+              if(terrain?.region?.id)careerPort.setBoardMarket(terrain.region.id,res.market);
+              if(port?.id&&port.id!==terrain?.region?.id)careerPort.setBoardMarket(port.id,res.market);
+            }
+            portPanel?.refresh?.();
+            updateCrewUI();
+          }
         }).catch(()=>{});
       },
     });
     window.oceanCareerPort=careerPort;
     // Saves where she now lies and comes back at that port's quay.
-    function reloadAtPort(port,modelId=null){
+    function reloadAtPort(port,modelId=null,{pilotIn=false}={}){
       const v=voyageCtl.voyage;
       v.keepSaved=true;
       v.true={...v.true,lat:port.latitude,lon:port.longitude};
       v.dr={...v.dr,lat:port.latitude,lon:port.longitude};
+      v.passive=true;v.canvas='furl';v.rate=1;v.targetRate=1;v.tier='deck';
+      if(pilotIn&&Number.isFinite(v.dateMs)){
+        const prevMs=v.dateMs;
+        v.dateMs+=2*3600000;
+        const lonH=(port.longitude??0)/15;
+        const localHour=(((v.dateMs/3600000+lonH)%24)+24)%24;
+        // Pilot brings the ship alongside in safe daylight (09:30 local morning if approaching after dark).
+        if(localHour<7.5||localHour>17.5){
+          const deltaH=localHour<7.5?(9.5-localHour):(24-localHour+9.5);
+          v.dateMs+=deltaH*3600000;
+        }
+        const elapsedDays=Math.max(0,(v.dateMs-prevMs)/86400000);
+        if(v.provisions&&elapsedDays>0){
+          v.provisions.food=Math.max(0,(v.provisions.food??0)-elapsedDays);
+          v.provisions.water=Math.max(0,(v.provisions.water??0)-elapsedDays);
+        }
+      }
       careerStore.setSnapshotProvider(()=>({}));
       careerStore.write({voyage:JSON.parse(serializeVoyage(v))});
+      careerStore.seal();
       const url=coastalRegionStageURL(new URL(location.pathname,location.href).href,port.id,'dock','clear',new Date(v.dateMs).getUTCFullYear());
       url.searchParams.set('continue','1');
+      if(pilotIn){
+        url.searchParams.set('pilotArrived','1');
+        url.searchParams.set('canvas','furl');
+        url.searchParams.set('boatSpeed','0');
+        url.searchParams.set('sailFore','0');
+        url.searchParams.set('sailMain','0');
+        url.searchParams.set('sailMizzen','0');
+        url.searchParams.set('astroDate',new Date(v.dateMs).toISOString());
+        url.searchParams.set('astroRate','1');
+      }
       if(modelId||qs.has('ship'))url.searchParams.set('ship',modelId??qs.get('ship'));
+      if(qs.has('fleet'))url.searchParams.set('fleet',qs.get('fleet'));
+      if(qs.has('follower'))url.searchParams.set('follower',qs.get('follower'));
       location.href=url.href;
     }
     const portCallButton=document.createElement('button');
@@ -3973,6 +4054,11 @@ async function main() {
       if(ashore.on){setCameraMode('boat');updatePortCall();return;}
       const landing=shoreLanding();
       if(!landing){voyageCtl?.showToast?.('There is no landing here to walk from.',5);return;}
+      // Furl sails and steady way before the captain steps ashore so the unmanned ship does not drift onto rocks.
+      voyageCtl?.orderCanvas?.('furl');
+      boat.sailFore=0;boat.sailMain=0;boat.sailMizzen=0;
+      boat.rowingEffort=0;boat.rowingTurn=0;
+      boat.surgeVelocity=0;boat.leewayVelocity=0;
       setCameraMode('free');
       cam.x=landing.x;cam.z=landing.z;cam.y=terrain.groundSample(cam.x,cam.z)+ASHORE_EYE_M;
       cam.yaw=Math.atan2(landing.towards.x-cam.x,-(landing.towards.z-cam.z));cam.pitch=0;
@@ -3990,13 +4076,39 @@ async function main() {
       const port=nearestFoundedPort(HISTORICAL_COLONIAL_PORTS,v.true.lat,v.true.lon,new Date(v.dateMs).getUTCFullYear());
       return port&&careerGreatCircleKm(v.true.lat,v.true.lon,port.latitude,port.longitude)<=PILOT_RANGE_KM?port:null;
     };
-    // Within reach of what the port's board built at its water or as its works.
+    // Within reach of what any loaded port's board built at its water or as its works (world-offset compensated).
     const nearPortBuildings=()=>{
-      const port=terrain?.port;
-      for(const built of [...(port?.waterfront??[]),...(port?.works??[])])if(Math.hypot((built.x??0)-boat.x,(built.z??0)-boat.z)<=700)return true;
+      const ports=terrain?.ports?.length?terrain.ports:(terrain?.port?[terrain.port]:[]);
+      const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
+      for(const port of ports){
+        for(const built of [...(port?.waterfront??[]),...(port?.works??[])]){
+          if(Math.hypot((built.x??0)+wo.x-boat.x,(built.z??0)+wo.z-boat.z)<=700)return true;
+        }
+      }
       return false;
     };
     const mooredAtPier=()=>dockingBoarding.state.mooringPhase==='moored'&&dockingBoarding.state.mooringTargetKind==='pier';
+    let openPortPanelOnMoored=false;
+    const openPortCallPanel=()=>{
+      if(portPanel)return;
+      if(!careerStore.owned()){
+        const save=careerStore.read(),here=careerPort.here;
+        if(save?.voyage){
+          if(here)showSceneNotice(document.body,{save,port:String(here.name).split(' · ')[0],onContinue:()=>continueSavedVoyage(save),onStay:()=>{},
+            onNewCareer:()=>{const url=new URL(location.pathname,location.href);url.searchParams.set('reset','1');location.href=url.href;}});
+          return;
+        }
+        careerStore.claim();careerPort.reset();
+      }
+      const port=careerPort.view()?.port;
+      if(!port)return;
+      careerPort.recordVisit(port);
+      portPanel=showPortPanel(document.body,careerPort,{
+        getDateLabel:()=>formatJulianDate(voyageCtl.voyage.dateMs),
+        onClose:()=>{portPanel=null;updatePortCall();},
+      });
+      updatePortCall();
+    };
     // The button keeps its place above the helm panel and the look hint, and rises with the panel when battle quarters
     // or a narrow screen make it taller than that place allows for.
     const PORT_CALL_BOTTOM=206,PORT_CALL_CLEARANCE=51;
@@ -4008,6 +4120,11 @@ async function main() {
     };
     const SHORE_WAYS={'Take a pilot in':'pilot','Moor and go ashore':'moor','Making fast…':'making-fast','Go ashore':'alongside','Row ashore':'boat','Stop her to row ashore':'under-way'};
     const updatePortCall=()=>{
+      if(openPortPanelOnMoored){
+        const ph=dockingBoarding.state.mooringPhase;
+        if(mooredAtPier()){openPortPanelOnMoored=false;openPortCallPanel();}
+        else if(ph==='clear'){openPortPanelOnMoored=false;}
+      }
       if(!portCallLifted){
         const helmPanel=document.getElementById('helm-controls');
         if(helmPanel){portCallLifted=true;new ResizeObserver(liftPortCall).observe(helmPanel);addEventListener('resize',liftPortCall);}
@@ -4040,34 +4157,25 @@ async function main() {
         const port=pilotablePort();if(!port)return;
         careerPort.hirePilot();
         voyageCtl.logExternal?.(`A pilot brought us in to ${port.name}.`,'order');
-        reloadAtPort(port);
+        reloadAtPort(port,null,{pilotIn:true});
         return;
       }
       if(portCallButton.textContent==='Moor and go ashore'){
+        voyageCtl?.orderCanvas?.('furl');
+        boat.sailFore=0;boat.sailMain=0;boat.sailMizzen=0;
+        boat.rowingEffort=0;boat.rowingTurn=0;
+        openPortPanelOnMoored=true;
         dockingBoarding.dockAtPier({terrain,portLabel:terrain?.region?.name});
         updatePortCall();updateCrewUI();
         return;
       }
-      if(portPanel)return;
-      if(!careerStore.owned()){
-        // A scene beside a saved voyage keeps no account with a port: say so, and offer the ways to a career. With
-        // nothing saved to protect, this tab takes the career up.
-        const save=careerStore.read(),here=careerPort.here;
-        if(save?.voyage){
-          if(here)showSceneNotice(document.body,{save,port:String(here.name).split(' · ')[0],onContinue:()=>continueSavedVoyage(save),onStay:()=>{},
-            onNewCareer:()=>{const url=new URL(location.pathname,location.href);url.searchParams.set('reset','1');location.href=url.href;}});
-          return;
-        }
-        careerStore.claim();careerPort.reset();
+      if(portCallButton.textContent==='Row ashore'){
+        voyageCtl?.orderCanvas?.('furl');
+        boat.sailFore=0;boat.sailMain=0;boat.sailMizzen=0;
+        boat.rowingEffort=0;boat.rowingTurn=0;
+        boat.surgeVelocity=0;boat.leewayVelocity=0;
       }
-      const port=careerPort.view()?.port;
-      if(!port)return;
-      careerPort.recordVisit(port);
-      portPanel=showPortPanel(document.body,careerPort,{
-        getDateLabel:()=>formatJulianDate(voyageCtl.voyage.dateMs),
-        onClose:()=>{portPanel=null;updatePortCall();},
-      });
-      updatePortCall();
+      openPortCallPanel();
     };
     setInterval(updatePortCall,500);
     updatePortCall();
@@ -4323,7 +4431,7 @@ async function main() {
   updateScaleSummary();
   const loadingPanel=document.createElement('details');loadingPanel.id='boat-loading';
   const loadingTitle=document.createElement('summary');loadingTitle.textContent='Supplies and cargo';loadingPanel.append(loadingTitle);
-  for(const [key,label,max,step] of [['provisionDays','Provisions for '+getShipParts(SHIP_ID).loading.manifest.crew+' (days)',120,5],['cargoTonnes','Additional cargo (t)',40,.5]]){
+  for(const [key,label,max,step] of [['provisionDays','Provisions for '+getShipParts(SHIP_ID).loading.manifest.crew+' (days)',120,5],['cargoTonnes','Additional cargo (t)',100,.5]]){
     const row=document.createElement('label'),name=document.createElement('span'),input=document.createElement('input');name.textContent=label;
     Object.assign(input,{type:'number',min:0,max,step,value:boat[key],id:'boat-'+key});input.setAttribute('aria-label',label);
     input.addEventListener('input',()=>{if(input.validity.valid&&input.value!==''){boat[key]=Number(input.value);boat.revision++;}});
@@ -4598,7 +4706,7 @@ async function main() {
   soundButton.setAttribute('aria-pressed','false');
   const soundStatus=document.createElement('p');soundStatus.id='sound-status';soundStatus.setAttribute('aria-live','polite');
   soundStatus.textContent='Enable sound for wind, hull, weather and seabirds.';
-  const sceneAudio=createSceneAudio({onStatus:state=>{
+  sceneAudio=createSceneAudio({onStatus:state=>{
     soundButton.textContent=state.enabled?'Mute sound':'Enable sound';soundButton.setAttribute('aria-pressed',String(state.enabled));
     captainSound.textContent=state.enabled?'Mute sound':'Enable sound';captainSound.setAttribute('aria-pressed',String(state.enabled));
     soundStatus.textContent=state.loading?'Loading sounds…':state.ready?(state.missing?`${state.missing} sounds unavailable; toggle sound to retry.`:'Sound follows the wind, ship motion and weather.'):'Enable sound for wind, hull, weather and seabirds.';
@@ -4906,11 +5014,11 @@ async function main() {
     foamCur = 1 - foamCur;
     cp.setPipeline(foamUpdPipe);
     cp.setBindGroup(0, bgFoamUpd[foamCur][wakeIndex()]);
-    cp.dispatchWorkgroups(FOAM_RES / 8, FOAM_RES / 8, 2);
+    cp.dispatchWorkgroups(FOAM_WORLD_RES / 8, FOAM_WORLD_RES / 8, 2);
     cp.setPipeline(arr16MipPipe);
     const fm = bgFoamMips[foamCur];
     for (let m = 1; m < FOAMW_MIPS; m++) {
-      const s = Math.max(1, FOAM_RES >> m);
+      const s = Math.max(1, FOAM_WORLD_RES >> m);
       cp.setBindGroup(0, fm[m - 1]);
       cp.dispatchWorkgroups(Math.ceil(s / 8), Math.ceil(s / 8), 2);
     }
@@ -4918,7 +5026,7 @@ async function main() {
 
   function writeFoamUniforms(dt) {
     for (let l = 0; l < 2; l++) {
-      const ts = FOAM_LEVEL_SIZE[l] / FOAM_RES;
+      const ts = FOAM_LEVEL_SIZE[l] / FOAM_WORLD_RES;
       const cx = Math.floor(cam.x / ts), cz = Math.floor(cam.z / ts);
       foamUI[l * 4] = cx; foamUI[l * 4 + 1] = cz;
       // first frame: pretend the previous window was far away so everything is reset
@@ -5148,9 +5256,36 @@ async function main() {
     getDiagnostics:(place=0)=>boardLife?.diagnostics?.(place)??Promise.resolve(econLastDiag),
   };
 
+  let boardWakeDeferredFor=null;
+  // Maps a port to its settlement index on the live Castle & Commons board (0 for the region's primary port).
+  function resolveBoardPlaceIndex(port){
+    const regionId=terrain?.region?.id;
+    if(!regionId)return -1;
+    if(!port||port.id===regionId)return 0;
+    const places=terrain?.port?.country?.places;
+    if(Array.isArray(places)){
+      const targetName=String(port.name??'').split(' · ')[0].trim().toLowerCase();
+      const found=places.find(pl=>String(pl?.name??'').trim().toLowerCase()===targetName);
+      if(found&&Number.isInteger(found.si))return found.si;
+    }
+    return 0;
+  }
   function wakeBoard(){
     if(boardLife||qs.get('boardLife')==='off')return;
+    // On iOS Safari, thawing a 15 MB full-kingdom Castle & Commons .world consumes ~1.2-1.4 GB inside the shared
+    // WebContent Jetsam ceiling; skip the background worker by default on iOS (opt-in via ?boardLife=on). All 3D
+    // city buildings, townsfolk, trade ships, river barges, herds, vineyards, and port trading run from the baked pack.
+    if(isIOS&&qs.get('boardLife')!=='on')return;
     const activeTerrain=terrain;
+    if(isMobile&&activeTerrain?.sceneryReady&&boardWakeDeferredFor!==activeTerrain){
+      boardWakeDeferredFor=activeTerrain;
+      Promise.resolve(activeTerrain.sceneryReady).catch(()=>{}).then(()=>{
+        setTimeout(()=>{
+          if(terrain===activeTerrain&&!boardLife)wakeBoard();
+        },300);
+      });
+      return;
+    }
     const region=activeTerrain?.region,pack=window.oceanLand?.pack;
     let baked=region&&pack?.board?bakedBoardFor(region):null;
     let runtimeFounded=false;
@@ -5160,7 +5295,9 @@ async function main() {
     }
     if(!baked?.world&&!runtimeFounded)return;
     // The model is taken up from the kept world the land was laid from, or founded here when unbaked; it is kept as it lives.
-    boardLife=createBoardLife({baked,
+    // On mobile / iOS Safari, run the board worker on CPU (`gpu: false`) so it never spawns a second WebGPU device
+    // or 15 duplicate Metal compute pipelines inside WebKit's shared Jetsam memory ceiling.
+    boardLife=createBoardLife({baked,gpu:!isMobile,
       kept:()=>BOARD_KEPT?(runtimeFounded?keptBoard(baked.port,baked.year,{clock:boardKeepClock()}):baked.lived?keptBoard(baked.port,baked.year,{clock:boardKeepClock()}).then(left=>left?.day===baked.lived.day?left:null):null):null,
       keep:record=>BOARD_KEPT?keepBoard({...record,clock:boardKeepClock()}):false,
       keepDirect:({port,year,program})=>BOARD_KEPT?boardKeepDescriptor({port,year,program,clock:boardKeepClock()}):null,
@@ -5213,11 +5350,14 @@ async function main() {
     if(boardLife?.state!=='alive'||!careerPort)return;
     const regionId=terrain?.region?.id;
     if(!regionId)return;
-    boardLife.market(0).then(market=>{
+    const activePort=careerPort.here;
+    const place=resolveBoardPlaceIndex(activePort);
+    boardLife.market(place>=0?place:0).then(market=>{
       if(market&&terrain?.region?.id===regionId){
         recordBoardHistoricalLog(market);
         if(hasLivePortContact()){
           careerPort.setBoardMarket(regionId,market);
+          if(activePort?.id&&activePort.id!==regionId)careerPort.setBoardMarket(activePort.id,market);
           portPanel?.refresh?.();
           captureLivePortIntel();
         }
@@ -5273,6 +5413,7 @@ async function main() {
           onDeckAt:(px,pz)=>terrain.isOnDeckAt?.(px+offset.x,pz+offset.z)??false,
           bridgeAt:(px,pz)=>bridgeSurfaceAt(px,pz,bridges,{captureMargin:1.8}),
           inlandWaterAt:(px,pz)=>terrain.inlandWaterAt?.(px+offset.x,pz+offset.z)??null,
+          furniture:port.furniture??null,
           base,kept:folkPlan.kept,blocked:folkPlan.solids,away,
         },
         {budgetMs:2.5,isCancelled:()=>terrain?.port!==port||townsfolk.port!==port},
@@ -5312,7 +5453,8 @@ async function main() {
       const origin={x:region.x,z:region.z};
       const port=terrain?.port;
       const indigenous=port?portFolkCulture(port)!=null:false;
-      const roadFp=roadCaravanFingerprint(combinedRoad,origin,bridges,{indigenous,offsetX:offset.x,offsetZ:offset.z});
+      const furniture=port?.furniture??null;
+      const roadFp=roadCaravanFingerprint(combinedRoad,origin,bridges,{indigenous,offsetX:offset.x,offsetZ:offset.z,furniture});
       const roadChanged=caravanPlan.seen!==herds||caravanPlan.roadPort!==port||caravanPlan.roadFp!==roadFp;
       if(roadChanged){
         if(caravanPlan.samplerTerrain!==terrain||caravanPlan.samplerBridges!==bridges||caravanPlan.samplerOffX!==offset.x||caravanPlan.samplerOffZ!==offset.z){
@@ -5326,11 +5468,11 @@ async function main() {
           caravanPlan.bridgeAt=(px,pz)=>bridgeSurfaceAt(px,pz,bridges,{captureMargin:1.8});
         }
         const {heightAt,inlandWaterAt,bridgeAt}=caravanPlan;
-        herds.setCaravans(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt});
+        herds.setCaravans(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,furniture});
         if(port){
           if(!port.streetsOwn&&port.streets)port.streetsOwn=port.streets;
           const caravanPeople=typeof caravanPeopleWaySeeds==='function'
-            ?caravanPeopleWaySeeds(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,indigenous})
+            ?caravanPeopleWaySeeds(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,furniture,indigenous})
             :null;
           const nextCaravanPeople=caravanPeople?.people>0?caravanPeople:null;
           const hadCaravanPeople=Boolean(port.caravanPeople?.people>0);
@@ -6284,8 +6426,8 @@ async function main() {
       updatePolygonStatus();
       updateCrewUI();
       updateAnchorUI();gunControls.update();fleetViewButton.disabled=!followerEnabled;
-      followerStatus.textContent=followerEnabled?vessels.slice(1).map(v=>{const dmg=v.boat.damage;const grdText=dmg?.wreckedOnRocks?` · Wrecked on ${v.boat.groundingContact?.label??'rocks'}`:v.boat.aground?` · Aground (${v.boat.groundingContact?.label??'shoal'})`:'';const dmgText=dmg&&dmg.hits?` · Hull ${Math.round(dmg.hullIntegrity*100)}%`:'';const tag=v.faction==='enemy'?'[Enemy] ':'[Friendly] ';return tag+v.asset.model.name+': '+v.follower.status+' · '+v.follower.separation.toFixed(0)+' m · '+(boatForwardSpeed(v.boat)/KNOT_TO_MPS).toFixed(1)+' kn'+dmgText+grdText;}).join(' / '):'No active followers';
-      const playerGrdText=boat.damage?.wreckedOnRocks?` · Wrecked on ${boat.groundingContact?.label??'rocks'}`:boat.aground?` · Aground on ${boat.groundingContact?.label??'shoal'}`:boat.scrapingBottom?` · Scraping ${boat.groundingContact?.label??'shoal'}`:'';
+      followerStatus.textContent=followerEnabled?vessels.slice(1).map(v=>{const dmg=v.boat.damage;const grdText=dmg?.wreckedOnRocks?` · Wrecked on ${v.boat.groundingContact?.substrateLabel??'rocks'}`:v.boat.aground?` · Aground (${v.boat.groundingContact?.substrateLabel??'shoal'})`:'';const dmgText=dmg&&dmg.hits?` · Hull ${Math.round(dmg.hullIntegrity*100)}%`:'';const tag=v.faction==='enemy'?'[Enemy] ':'[Friendly] ';return tag+v.asset.model.name+': '+v.follower.status+' · '+v.follower.separation.toFixed(0)+' m · '+(boatForwardSpeed(v.boat)/KNOT_TO_MPS).toFixed(1)+' kn'+dmgText+grdText;}).join(' / '):'No active followers';
+      const playerGrdText=boat.damage?.wreckedOnRocks?` · Wrecked on ${boat.groundingContact?.substrateLabel??'rocks'}`:boat.aground?` · Aground on ${boat.groundingContact?.substrateLabel??'shoal'}`:boat.shoalScraping?` · Scraping ${boat.groundingContact?.substrateLabel??'shoal'}`:'';
       boatStatus.textContent = boat.enabled
         ? `Pitch ${(boat.pitch / D2R).toFixed(1)}° · Roll ${(boat.roll / D2R).toFixed(1)}° · Heave ${boat.heave.toFixed(2)} m${playerGrdText}`
         : 'Ship continues to float while the camera explores' + playerGrdText;
@@ -6311,8 +6453,12 @@ async function main() {
     if(dt>0||needSpectrum||frameIndex===0){
       // A waiting ship is still seated on a sea that has just been changed under her.
       if(shipDt>0||needSpectrum||frameIndex===0){
-        boat.externalForce=anchor.step(shipDt,boat,anchorEnvironment);
-        for(const event of anchor.events)sceneAudio.anchor(event,boat);
+        for(const v of vessels){
+          const env=v===vessels[0]?anchorEnvironment:{terrain,settings:P,waterHeight:()=>v.boat.target.heave};
+          v.boat.externalForce=v.anchor.step(shipDt,v.boat,env);
+          v.boat.anchorDeployed=Boolean(v.anchor.active);
+          for(const event of v.anchor.events)sceneAudio.anchor(event,v.boat);
+        }
         dockingBoarding.step(shipDt);
         updateBoat(shipDt,needSpectrum||elapsed>.5);
       }

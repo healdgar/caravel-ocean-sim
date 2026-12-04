@@ -283,6 +283,13 @@ export function townWalkerStride(streets,index,clock,sunY=1,out={position:{x:0,y
   if(!(count>=2)||!(speed>0))return null;
   const dusk=weatherClamp((sunY+.1)/.24,0,1);
   if(abroad>.1+.9*dusk*dusk*(3-2*dusk))return null;
+  // Stationary/tending marketplace stall vendor (`WALKER_VENDOR_FLAG = 64`): stands at route[first].xyz during market hours.
+  if((flags&64)!==0){
+    const a=first*4;
+    out.position.x=route[a];out.position.y=route[a+1];out.position.z=route[a+2];
+    out.walked=0;out.back=false;out.stopped=true;out.cycle=0;
+    return out;
+  }
   const walking=length/speed,leg=walking+pauseFor+indoors;
   const turns=clock/(2*leg)+phase,turn=(turns-Math.floor(turns))*2*leg;
   const back=turn>=leg,inLeg=turn-(back?leg:0);

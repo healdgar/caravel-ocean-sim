@@ -26,6 +26,26 @@ import {
 // select's storage buffers are the atlas's pages, the records, the lists, the poses and the draws, eight in all.
 export const CONTINUUM_ATLAS_PAGES = 4;
 const continuumPagings = new WeakMap();
+const continuumMobileDevices = new WeakSet();
+const continuumMobileAtlasQueues = new WeakMap();
+
+// Marks a GPUDevice as mobile/Jetsam-constrained so all continuum families share lean list-buffer caps
+// (scaled proportionally via continuumListLayout and governed by the one budget) and serialized atlas uploads.
+export function setContinuumDeviceMobile(device, mobile = true) {
+  if (!device) return;
+  if (mobile) continuumMobileDevices.add(device);
+  else continuumMobileDevices.delete(device);
+}
+export function isContinuumDeviceMobile(device) {
+  return Boolean(device && continuumMobileDevices.has(device));
+}
+function enqueueMobileAtlasLoad(device, task) {
+  if (!isContinuumDeviceMobile(device)) return task();
+  const prev = continuumMobileAtlasQueues.get(device) ?? Promise.resolve();
+  const next = prev.then(task, task);
+  continuumMobileAtlasQueues.set(device, next.then(() => {}, () => {}));
+  return next;
+}
 // The paging of an atlas of `pages` pages on `device`: { pages, shift, pageWords }, one object a device and count.
 export function continuumAtlasPaging(device, pages = 1) {
   if (!(pages >= 1 && pages <= CONTINUUM_ATLAS_PAGES)) throw Error(`A continuum atlas is bound in 1 to ${CONTINUUM_ATLAS_PAGES} pages, not ${pages}`);
@@ -177,12 +197,12 @@ export function continuumCaptureDraw(capture, main, shadows) {
 // Releases the full CPU vertex/index/stream word array immediately after GPU upload, retaining only the compact
 // header + types + clusters prefix (<2%) needed by card baking and metadata readers.
 export function requestContinuumAtlas(device, label, load, options = {}) {
-  return requestOnce(device, `${label} continuum atlas`, async () => {
+  return requestOnce(device, `${label} continuum atlas`, () => enqueueMobileAtlasLoad(device, async () => {
     const { manifest, words } = await load();
     const uploaded = uploadContinuumAtlas(device, words, label, options);
     const metaWords = continuumAtlasMetaWords(words);
     return { manifest, words: metaWords, atlasBytes: words.byteLength, ...uploaded };
-  });
+  }));
 }
 const CONTINUUM_UPLOAD_CHUNK_WORDS = 4 * 1024 * 1024; // 16 MiB chunks prevent large IPC staging spikes in WebKit
 function writeBufferChunked(device, buffer, dstByteOffset, src, startWord, endWord) {
@@ -259,7 +279,14 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
   const { paging } = P;
   if (!atlas?.pages?.length) throw Error(`The ${label} scene's atlas is not uploaded (uploadContinuumAtlas)`);
   if (atlas.pages.length !== paging.pages || (view && view.paging !== paging)) throw Error(`The ${label} scene's atlas takes ${atlas.pages.length} pages; its programs bind ${paging.pages}${view ? ` and its view ${view.paging.pages}` : ''} (request them with its pages)`);
-  const { lists, entries } = continuumListLayout(capacity, room, Math.min(device.limits?.maxStorageBufferBindingSize ?? Infinity, device.limits?.maxBufferSize ?? Infinity));
+  const deviceListMax = Math.min(device.limits?.maxStorageBufferBindingSize ?? Infinity, device.limits?.maxBufferSize ?? Infinity);
+  const mobileCap = isContinuumDeviceMobile(device)
+    ? Math.max(
+      profile === 'hair' ? 1.5 * 1024 * 1024 : 4 * 1024 * 1024,
+      (Math.max(1, capacity) * CONTINUUM_STATE_ENTRIES + CONTINUUM_LISTS.length * 128) * 8,
+    )
+    : Infinity;
+  const { lists, entries } = continuumListLayout(capacity, room, Math.min(deviceListMax, mobileCap));
   const words = new Uint32Array((written ? 1 : Math.max(1, capacity)) * W), floats = new Float32Array(words.buffer);
   const onCPU = () => { if (written) throw Error(`The ${label} scene's records are written on the GPU`); };
   const records = device.createBuffer({ label: `${label} continuum records`, size: Math.max(1, capacity) * W * 4, usage: B.STORAGE | B.COPY_DST | B.COPY_SRC });

@@ -68,3 +68,22 @@ test('the banks are the land\'s, drawn by its continuum and by no mesh of their 
   assert.match(render, /vec2f\(2\.0,bank\.z\),bank\.y>0\.5/, 'bank ground is drawn as bank (kind 2), as wet as it is');
   assert.doesNotMatch(banks, /createRenderPipeline|beginRenderPass|draw(Indexed)?\(/, 'the banks draw nothing of their own');
 });
+
+test('mobile half-resolution land banks quarter texel count and mobile city/hair continuum packs stay within Jetsam ceilings', async () => {
+  const desktop = bakeLandBanks(strip(), REGION, () => GROUND);
+  const mobile = bakeLandBanks(strip(), REGION, () => GROUND, { cells: 32 });
+  assert.equal(desktop.cells, 64);
+  assert.equal(mobile.cells, 32);
+  assert.equal(mobile.texels, 33);
+  assert.ok(mobile.tiles.length === desktop.tiles.length);
+  assert.ok(mobile.tiles[0].texels.length < desktop.tiles[0].texels.length * 0.3, 'mobile land banks use ~1/4 texel memory');
+
+  const { validateCityContinuumManifest, CITY_CONTINUUM_MOBILE_ASSETS } = await import('../js/city-continuum.js');
+  const { validateHairContinuumManifest, HAIR_CONTINUUM_MOBILE_ASSETS } = await import('../js/hair-continuum.js');
+  const cityMob = JSON.parse(fs.readFileSync(new URL(`../${CITY_CONTINUUM_MOBILE_ASSETS['manifest.json']}`, import.meta.url), 'utf8'));
+  const hairMob = JSON.parse(fs.readFileSync(new URL(`../${HAIR_CONTINUUM_MOBILE_ASSETS['manifest.json']}`, import.meta.url), 'utf8'));
+  validateCityContinuumManifest(cityMob);
+  validateHairContinuumManifest(hairMob);
+  assert.ok(cityMob.atlas.bytes < 60 * 1024 * 1024, `mobile city atlas must stay well under 60 MB (got ${(cityMob.atlas.bytes / 1048576).toFixed(1)} MB)`);
+  assert.ok(hairMob.atlas.bytes < 8 * 1024 * 1024, `mobile hair atlas must stay under 8 MB (got ${(hairMob.atlas.bytes / 1048576).toFixed(1)} MB)`);
+});

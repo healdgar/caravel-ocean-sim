@@ -133,14 +133,22 @@ export function stepVessel(boat,probe,dt,time,windSpeed,windDirection,steering=0
     boatSpring(boat,'roll',predicted.roll,6,dt,0);
     boatSpring(boat,'pitch',predicted.pitch,6,dt,0);
   }else{
-    const previousHeading=boat.heading*Math.PI/180,previousYaw=boat.yawRate;
-    stepBoatSteering(boat,steering,dt);
-    const heading=previousHeading+(previousYaw+boat.yawRate)*dt*.25;
     const freeFactor=Math.max(0,1-(boat.mooringRestraint??0));
-    boat.x+=(Math.sin(heading)*distance+Math.cos(heading)*boat.leewayDistance)*freeFactor;
-    boat.z-=(Math.cos(heading)*distance-Math.sin(heading)*boat.leewayDistance)*freeFactor;
+    const previousHeading=boat.heading*Math.PI/180,previousYaw=boat.yawRate;
+    if(freeFactor>0.02){
+      stepBoatSteering(boat,steering,dt);
+      if(freeFactor<1){
+        // Scale heading rotation by line restraint so moored/hauling hulls do not yaw into the quay.
+        const nextHeading=boat.heading;
+        const deltaH=((nextHeading-(previousHeading*180/Math.PI)+540)%360)-180;
+        boat.heading=((previousHeading*180/Math.PI)+deltaH*freeFactor+360)%360;
+      }
+      const heading=previousHeading+(previousYaw+boat.yawRate)*dt*.25;
+      boat.x+=(Math.sin(heading)*distance+Math.cos(heading)*boat.leewayDistance)*freeFactor;
+      boat.z-=(Math.cos(heading)*distance-Math.sin(heading)*boat.leewayDistance)*freeFactor;
+    }
     if(freeFactor<1){
-      boat.surgeVelocity=(boat.surgeVelocity??0)*(0.15+0.85*freeFactor);
+      boat.surgeVelocity=(boat.surgeVelocity??0)*(freeFactor<=0.02?0:0.15+0.85*freeFactor);
       boat.leewayVelocity=(boat.leewayVelocity??0)*freeFactor;
       boat.yawRate=(boat.yawRate??0)*freeFactor;
     }

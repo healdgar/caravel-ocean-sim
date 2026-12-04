@@ -16,11 +16,12 @@ import { FOREST_ASSETS, SUBTROPICAL_FOREST_ASSETS, PORTUGAL_FOREST_ASSETS, NORTH
 import { FOREST_CONTINUUM_ASSETS, SUBTROPICAL_FOREST_CONTINUUM_ASSETS, PORTUGAL_FOREST_CONTINUUM_ASSETS, NORTHERN_FOREST_CONTINUUM_ASSETS, FOREST_CONTINUUM_MOBILE_ASSETS, PORTUGAL_FOREST_CONTINUUM_MOBILE_ASSETS, NORTHERN_FOREST_CONTINUUM_MOBILE_ASSETS } from './js/forest-continuum.js';
 import { SUBTROPICAL_FOREST_GROVE_ASSETS, PORTUGAL_FOREST_GROVE_ASSETS, NORTHERN_FOREST_GROVE_ASSETS } from './js/forest-groves.js';
 import { PORTUGAL_MEADOW_GRASS_ASSETS, TROPICAL_MEADOW_GRASS_ASSETS, PORTUGAL_MEADOW_GRASS_MOBILE_ASSETS, TROPICAL_MEADOW_GRASS_MOBILE_ASSETS } from './js/meadow-continuum.js';
+import { BOTANICAL_FLORA_ASSETS } from './js/botanical-flora.js';
 import { FOREST_SURFACE_ASSETS, SUBTROPICAL_FOREST_SURFACE_ASSETS, PORTUGAL_FOREST_SURFACE_ASSETS, NORTHERN_FOREST_SURFACE_ASSETS } from './js/forest-surfaces.js';
 import { CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_GARMENT_ASSETS, CREW_CONTINUUM_MOBILE_ASSETS, crewContinuumMissingMessage } from './js/crew-continuum.js';
-import { HAIR_CONTINUUM_ASSETS } from './js/hair-continuum.js';
+import { HAIR_CONTINUUM_ASSETS, HAIR_CONTINUUM_MOBILE_ASSETS } from './js/hair-continuum.js';
 import { CLOTHING_CONTINUUM_ASSETS } from './js/clothing-continuum.js';
-import { CITY_CONTINUUM_ASSETS } from './js/city-continuum.js';
+import { CITY_CONTINUUM_ASSETS, CITY_CONTINUUM_MOBILE_ASSETS } from './js/city-continuum.js';
 import { PROP_CONTINUUM_ASSETS } from './js/prop-continuum.js';
 import { BOULDER_CONTINUUM_ASSETS } from './js/boulder-continuum.js';
 import { VINEYARD_CONTINUUM_ASSETS, VINEYARD_CONTINUUM_MOBILE_ASSETS } from './js/vineyard-continuum.js';
@@ -100,7 +101,7 @@ order.splice(order.indexOf('js/coastal-world.js'),0,'js/river-water.js','js/herd
 order.splice(order.indexOf('js/terrain.js'),0,'js/croft-layout.js','js/board-stamp.js');
 order.splice(order.indexOf('js/wgsl/terrain.js')+1,0,'js/wgsl/continuum-cards.js','js/wgsl/inland-water.js','js/wgsl/herds.js','js/wgsl/shallow-water.js','js/wgsl/surf-spray.js');
 wgslModules.push('js/wgsl/continuum-cards.js','js/wgsl/inland-water.js','js/wgsl/herds.js','js/wgsl/shallow-water.js','js/wgsl/surf-spray.js');
-order.splice(order.indexOf('js/terrain.js'),0,'js/inland-water.js','js/shallow-water.js','js/meadow-continuum.js','js/wgsl/meadow-continuum.js','js/meadow-crops.js','js/wgsl/meadow-blades.js','js/meadow-grass.js','js/trade-vessels.js');
+order.splice(order.indexOf('js/terrain.js'),0,'js/inland-water.js','js/shallow-water.js','js/meadow-continuum.js','js/wgsl/meadow-continuum.js','js/meadow-crops.js','js/meadow-phenology.js','js/wgsl/botanical-flora.js','js/botanical-flora.js','js/wgsl/meadow-blades.js','js/meadow-grass.js','js/trade-vessels.js');
 order.splice(order.indexOf('js/trade-vessels.js'),0,'js/wgsl/hull-flood.js','js/hull-flood.js');
 // Ships in the one continuum: the bodies' format and loading, ahead of the families that draw them (their kinds,
 // js/wgsl/ship-kinds.js, stand beside the kernel's).
@@ -191,14 +192,20 @@ if(fs.existsSync(path.join(root,'assets/forest-scenery/northern/manifest.json'))
     if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':file.endsWith('.png')?'image/png':'application/octet-stream');
   }
 }
+// The compact per-species 3D botanical flora continuum atlas (scripts/prepare-botanical-flora.mjs, ~198 KiB gzipped).
+for(const file of Object.values(BOTANICAL_FLORA_ASSETS)){
+  if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
+}
 // The meadow continuum's packs (scripts/prepare-meadow-grass.mjs & prepare-mobile-continuum.mjs): every coast's sward.
 for(const assets of [PORTUGAL_MEADOW_GRASS_ASSETS,TROPICAL_MEADOW_GRASS_ASSETS,PORTUGAL_MEADOW_GRASS_MOBILE_ASSETS,TROPICAL_MEADOW_GRASS_MOBILE_ASSETS]){
   for(const file of Object.values(assets)){
     if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
   }
 }
-// The city continuum's atlas (scripts/prepare-city-continuum.mjs), kept in git: the city is drawn from nothing else.
-for(const file of Object.values(CITY_CONTINUUM_ASSETS))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
+// The city continuum's atlas (scripts/prepare-city-continuum.mjs & prepare-mobile-continuum.mjs), kept in git: the city is drawn from nothing else.
+for(const file of [...Object.values(CITY_CONTINUUM_ASSETS),...Object.values(CITY_CONTINUUM_MOBILE_ASSETS)]){
+  if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
+}
 // The prop continuum's atlas (scripts/prepare-prop-continuum.mjs), kept in git: port props and round shot are drawn
 // from nothing else.
 for(const file of Object.values(PROP_CONTINUUM_ASSETS))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
@@ -227,8 +234,9 @@ for(const files of [...Object.values(CREW_CONTINUUM_ASSETS),...Object.values(CRE
   runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':file.endsWith('.glb')?'model/gltf-binary':'application/octet-stream');
 for(const files of Object.values(CREW_CONTINUUM_MOBILE_ASSETS))for(const file of Object.values(files))
   if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':file.endsWith('.glb')?'model/gltf-binary':'application/octet-stream');
-for(const file of Object.values(HAIR_CONTINUUM_ASSETS))
-  runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
+for(const file of [...Object.values(HAIR_CONTINUUM_ASSETS),...Object.values(HAIR_CONTINUUM_MOBILE_ASSETS)]){
+  if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
+}
 for(const file of Object.values(CLOTHING_CONTINUUM_ASSETS))
   runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
 // The ships' continuum bodies (scripts/prepare-ship-continuum.mjs), committed and embedded: no ship is drawn without them.
@@ -244,7 +252,7 @@ if(fs.existsSync(path.join(root,'assets/boards/partner-ports-1550.json'))){
 const runtimeAssetBytes = new Map(), pagesAssets = new Map();
 // Keep core sailing and the forest maps embedded in downloads. The forest and cultivated botanical continuum
 // atlases stay out of standalone HTML downloads and load from the same versioned public assets instead.
-const externalDownloadGeometry=new Set(['assets/boards/lisbon-1550.world','assets/boards/partner-ports-1550.json','assets/board/game.js','assets/board/runtime.js', ...[FOREST_CONTINUUM_ASSETS,SUBTROPICAL_FOREST_CONTINUUM_ASSETS,PORTUGAL_FOREST_CONTINUUM_ASSETS,NORTHERN_FOREST_CONTINUUM_ASSETS,FOREST_CONTINUUM_MOBILE_ASSETS,PORTUGAL_FOREST_CONTINUUM_MOBILE_ASSETS,NORTHERN_FOREST_CONTINUUM_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>f.endsWith('.gz')), ...[VINEYARD_CONTINUUM_ASSETS,VINEYARD_CONTINUUM_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>/\.(gz|png|webp)$/.test(f)), ...[PORTUGAL_MEADOW_GRASS_ASSETS,TROPICAL_MEADOW_GRASS_ASSETS,PORTUGAL_MEADOW_GRASS_MOBILE_ASSETS,TROPICAL_MEADOW_GRASS_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>f.endsWith('.gz'))]);
+const externalDownloadGeometry=new Set(['assets/boards/lisbon-1550.world','assets/boards/partner-ports-1550.json','assets/board/game.js','assets/board/runtime.js', ...[FOREST_CONTINUUM_ASSETS,SUBTROPICAL_FOREST_CONTINUUM_ASSETS,PORTUGAL_FOREST_CONTINUUM_ASSETS,NORTHERN_FOREST_CONTINUUM_ASSETS,FOREST_CONTINUUM_MOBILE_ASSETS,PORTUGAL_FOREST_CONTINUUM_MOBILE_ASSETS,NORTHERN_FOREST_CONTINUUM_MOBILE_ASSETS,CITY_CONTINUUM_MOBILE_ASSETS,HAIR_CONTINUUM_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>f.endsWith('.gz')), ...[VINEYARD_CONTINUUM_ASSETS,VINEYARD_CONTINUUM_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>/\.(gz|png|webp)$/.test(f)), ...[PORTUGAL_MEADOW_GRASS_ASSETS,TROPICAL_MEADOW_GRASS_ASSETS,PORTUGAL_MEADOW_GRASS_MOBILE_ASSETS,TROPICAL_MEADOW_GRASS_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>f.endsWith('.gz'))]);
 // Both block-compressed sets are a saving for online play. Offline, the embedded maps serve instead.
 for(const file of [...Object.values(FOREST_SURFACE_ASSETS),...Object.values(SUBTROPICAL_FOREST_SURFACE_ASSETS),...Object.values(PORTUGAL_FOREST_SURFACE_ASSETS),...Object.values(NORTHERN_FOREST_SURFACE_ASSETS)])if(file.endsWith('.gz'))externalDownloadGeometry.add(file);
 // The people continuum's bodies (hundreds of MB) stay out of the downloads, which fetch the published copies.
@@ -318,7 +326,7 @@ write('ocean.html', page.replace(SCRIPT_TAG, () => `${buildBootstrap}\n<script t
 // WGSL has no string literals, so comments and whitespace can be removed safely. Spaces are
 // kept around + - / so that e.g. "a - -b" or "x / *p" never fuse into other tokens.
 const TIGHT_WGSL_RELS = new Set([
-  'js/trade-vessels.js', 'js/meadow-grass.js', 'js/wgsl/meadow-continuum.js', 'js/wgsl/meadow-blades.js', 'js/wgsl/boulder-continuum.js', 'js/wgsl/vineyard-continuum.js',
+  'js/trade-vessels.js', 'js/meadow-grass.js', 'js/wgsl/meadow-continuum.js', 'js/wgsl/meadow-blades.js', 'js/wgsl/botanical-flora.js', 'js/wgsl/boulder-continuum.js', 'js/wgsl/vineyard-continuum.js',
   'js/wgsl/herds.js', 'js/wgsl/townsfolk.js', 'js/wgsl/gunnery.js',
   'js/wgsl/crew-solve.js', 'js/wgsl/inland-water.js', 'js/wgsl/shallow-water.js', 'js/wgsl/surf-spray.js', 'js/wgsl/hull-flood.js',
   'js/wgsl/land-craters.js', 'js/wgsl/part-assembly.js',

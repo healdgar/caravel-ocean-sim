@@ -269,11 +269,21 @@ function pierClosestPoint(inst, offset, px, pz) {
   return { x: cx + lx * c + lz * sn, z: cz - lx * sn + lz * c };
 }
 
-// The nearest real mole or quay within reach of a line, or null: of the port's waterfront as its board laid it
+// The nearest real mole or quay within reach of a line, or null: across all active/streamed ports (`terrain.ports`)
 // (`env.portWaterfront` to ask of another list). There is no such thing as a pier that exists only because she wants one.
 export function findNearestPier(boat, env = {}) {
   const bx = boat?.x ?? 0, bz = boat?.z ?? 0;
-  const instances = env?.portWaterfront ?? env?.terrain?.port?.waterfront ?? [];
+  let instances;
+  if (Array.isArray(env?.portWaterfront)) {
+    instances = env.portWaterfront;
+  } else if (Array.isArray(env?.terrain?.ports) && env.terrain.ports.length > 0) {
+    instances = [];
+    for (const p of env.terrain.ports) {
+      if (Array.isArray(p?.waterfront)) instances.push(...p.waterfront);
+    }
+  } else {
+    instances = env?.terrain?.port?.waterfront ?? [];
+  }
   const offset = env?.terrain?.getWorldOffset?.() ?? { x: 0, z: 0 };
   let nearest = null, nearestDistance = MOORING_LINE_REACH_M;
   for (const inst of Array.isArray(instances) ? instances : []) {
@@ -286,14 +296,18 @@ export function findNearestPier(boat, env = {}) {
   const { inst, point } = nearest;
   const { rightX, rightZ } = boatBasis(boat);
   const across = (point.x - bx) * rightX + (point.z - bz) * rightZ;
+  // Pier longitudinal heading (deg); quay face runs perpendicular to local Z (+90 deg).
+  const rawYawDeg = (((-(inst.yaw ?? inst.rotY ?? 0)) * 180) / Math.PI) % 360;
+  const pierHeading = ((inst.kind === 'quay' ? rawYawDeg + 90 : rawYawDeg) % 360 + 360) % 360;
   return {
     kind: 'pier',
     label: env?.portLabel || (inst.kind === 'quay' ? 'the quay' : 'the mole'),
     x: point.x,
     y: Math.max(1.25, (inst.y ?? 0) + (inst.deck ?? 1.35)),
     z: point.z,
-    heading: (((inst.yaw ?? inst.rotY ?? 0) * 180) / Math.PI) % 360,
-    distance: Math.abs(across),
+    heading: pierHeading,
+    distance: nearestDistance,
+    acrossDistance: Math.abs(across),
     side: across >= 0 ? 'starboard' : 'port',
     closestPoint: (px, pz) => pierClosestPoint(inst, offset, px, pz),
   };
@@ -449,15 +463,27 @@ export function createDockingBoardingState(boat, options = {}) {
     const halfBeam = Math.max(1.8, (boat.beam ?? 3.6) * 0.5);
     const fenderGap = halfBeam + 1.6;
 
+    // Furl sails & cut rowing effort immediately upon throwing mooring lines so the hull never drags past the pier!
+    boat.sailFore = 0;
+    boat.sailMain = 0;
+    boat.sailMizzen = 0;
+    if (Number.isFinite(boat.rowingEffort)) boat.rowingEffort = 0;
+    if (Number.isFinite(boat.rudderTarget)) boat.rudderTarget = 0;
+
     state.terrain = env?.terrain ?? state.terrain ?? null;
     state.pier = pier;
     state.pierNormalX = rightX * sideSign;
     state.pierNormalZ = rightZ * sideSign;
-    state.lateralGap = Math.max(0.6, (pier.distance ?? (fenderGap + 3.6)) - fenderGap);
+    state.lateralGap = Math.max(0.6, (pier.acrossDistance ?? pier.distance ?? (fenderGap + 3.6)) - fenderGap);
     state.lateralSpeed = 0;
     state.berthX = (boat.x ?? 0) + state.pierNormalX * state.lateralGap;
     state.berthZ = (boat.z ?? 0) + state.pierNormalZ * state.lateralGap;
-    state.berthHeading = boat.heading ?? 0;
+    // Choose nearest parallel orientation of the pier/quay so making fast swings the hull neatly alongside.
+    const curH = ((boat.heading ?? 0) % 360 + 360) % 360;
+    const pH0 = ((pier.heading ?? curH) % 360 + 360) % 360;
+    const pH1 = (pH0 + 180) % 360;
+    const diffDeg = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+    state.berthHeading = diffDeg(pH0, curH) <= diffDeg(pH1, curH) ? pH0 : pH1;
     state.haulVx = 0;
     state.haulVz = 0;
     state.targetVessel = null;
@@ -474,6 +500,9 @@ export function createDockingBoardingState(boat, options = {}) {
       state.lineTension = 1.0;
       state.lateralGap = 0;
       state.phaseTimer = 0;
+      boat.surgeVelocity = 0;
+      boat.leewayVelocity = 0;
+      boat.yawRate = 0;
       boat.mooringActive = false;
       boat.mooringRestraint = 1.0;
       state.statusText = `Moored alongside ${pier.label} (${side} lines fast)`;
@@ -492,24 +521,30 @@ export function createDockingBoardingState(boat, options = {}) {
     return { ok: true, pier, side, phase: state.mooringPhase };
   }
 
-  function shipWithinLineReach() {
+  function shipWithinLineReach({ hostileOnly = false } = {}) {
     let best = null, bestGap = MOORING_SHIP_REACH_M;
     for (const v of state.getAdditionalVessels() ?? []) {
       const tb = v?.boat;
       if (!tb || v.dormantEncounter || tb.showProw === false || tb.damage?.sunk) continue;
+      const isHostile = v.faction === 'enemy' || tb.faction === 'enemy' || Boolean(tb.damage?.surrendered);
+      if (hostileOnly && !isHostile) continue;
       const gap = Math.hypot((tb.x ?? 0) - (boat.x ?? 0), (tb.z ?? 0) - (boat.z ?? 0)) - ((boat.beam ?? 4.8) + (tb.beam ?? 4.8)) * 0.5;
       if (gap <= bestGap) { best = v; bestGap = gap; }
     }
     return best;
   }
-  // What a line thrown now would reach: 'vessel', 'pier', or nothing at all.
+  // What a line thrown now would reach: hostile/surrendered vessel first, then a real pier (never blocked by your own escort!), then friendly vessel.
   function lineTarget(env = state.getLineEnv?.() ?? {}) {
-    if (shipWithinLineReach()) return 'vessel';
-    return findNearestPier(boat, env) ? 'pier' : null;
+    if (shipWithinLineReach({ hostileOnly: true })) return 'vessel';
+    if (findNearestPier(boat, env)) return 'pier';
+    return shipWithinLineReach() ? 'vessel' : null;
   }
   function throwLines(env = state.getLineEnv?.() ?? {}) {
-    const vessel = shipWithinLineReach();
-    if (vessel) return grappleShip(vessel, { mode: 'moor', pullAlongside: false });
+    const hostile = shipWithinLineReach({ hostileOnly: true });
+    if (hostile) return grappleShip(hostile, { mode: 'moor', pullAlongside: false });
+    if (findNearestPier(boat, env)) return dockAtPier(env);
+    const friendly = shipWithinLineReach();
+    if (friendly) return grappleShip(friendly, { mode: 'moor', pullAlongside: false });
     return dockAtPier(env);
   }
 
@@ -1291,7 +1326,17 @@ export function createDockingBoardingState(boat, options = {}) {
 
     if (state.mooringTargetKind === 'pier' && state.pier) {
       const gap = Math.max(0, state.lateralGap ?? 0);
-      if (gap > 0.002) {
+      if (state.mooringPhase === 'moored') {
+        // Hold firmly alongside berth with zero creeping drift once bow & stern lines are fast.
+        state.lateralSpeed = 0;
+        state.haulVx = 0;
+        state.haulVz = 0;
+        boat.surgeVelocity = 0;
+        boat.leewayVelocity = 0;
+        boat.yawRate = 0;
+        boat.u = 0;
+        boat.v = 0;
+      } else if (gap > 0.002) {
         // First-order smoothed 1D lateral warping speed along locked pierNormal:
         // accelerates smoothly from 0 up to ~1.05 m/s and eases smoothly to 0 at berth.
         const targetSpeed = Math.min(1.05, gap * 0.85) * haulEffort;
@@ -1302,6 +1347,13 @@ export function createDockingBoardingState(boat, options = {}) {
         state.haulVx = state.pierNormalX * state.lateralSpeed;
         state.haulVz = state.pierNormalZ * state.lateralSpeed;
         moveBoatSmooth(state.pierNormalX * stepLat, state.pierNormalZ * stepLat);
+        // Gently ease heading parallel to the pier face while hauling lines taut.
+        if (Number.isFinite(state.berthHeading) && Number.isFinite(boat.heading)) {
+          const hDiff = ((state.berthHeading - boat.heading + 540) % 360) - 180;
+          if (Math.abs(hDiff) > 0.25 && Math.abs(hDiff) <= 65) {
+            boat.heading = (boat.heading + bdClamp(hDiff * Math.min(1, dt * 1.4), -18 * dt, 18 * dt) + 360) % 360;
+          }
+        }
       } else {
         state.lateralSpeed = 0;
         state.haulVx = 0;

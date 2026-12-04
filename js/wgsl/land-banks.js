@@ -34,12 +34,15 @@ fn landBankTile(xz:vec2f)->vec3i{
 }
 fn landBankCorner(slot:i32)->vec2i{return vec2i(slot%${LAND_BANK_ATLAS_TILES},slot/${LAND_BANK_ATLAS_TILES});}
 // What the banks do at a point: how far they move the lattice's ground, how much of it is bank, how wet.
+// origin.w carries the tile cell count (64 desktop / 32 mobile; 0 when inactive) so mobile runs at 1/4 bank VRAM.
 fn landBankAt(xz:vec2f)->vec3f{
   if(!landBankNear(xz)){return vec3f(0.0);}
   let tile=landBankTile(xz);
   if(tile.x<0){return vec3f(0.0);}
-  let local=(xz-landBankPlace.origin.xy)*${(1 / LAND_BANK_CELL_M).toFixed(4)}-vec2f(tile.yz)*${LAND_BANK_CELLS.toFixed(1)};
-  let texel=vec2f(landBankCorner(tile.x)*${LAND_BANK_TEXELS})+clamp(local,vec2f(0.0),vec2f(${LAND_BANK_CELLS.toFixed(1)}))+0.5;
+  let cells=max(landBankPlace.origin.w,1.0);
+  let texels=cells+1.0;
+  let local=(xz-landBankPlace.origin.xy)*(cells/${LAND_BANK_TILE_M.toFixed(1)})-vec2f(tile.yz)*cells;
+  let texel=vec2f(landBankCorner(tile.x))*texels+clamp(local,vec2f(0.0),vec2f(cells))+0.5;
   return textureSampleLevel(landBankField,landCraterSampler,texel/vec2f(textureDimensions(landBankField)),0.0).xyz;
 }
 // The error the land's cut waits for before it brings in a point between its lattice's: the most the banks move the

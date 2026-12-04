@@ -1627,15 +1627,21 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     if (open(p.x, p.z, 3.2)) {
       const y = heightAt(p.x, p.z);
       furnish(CITY_TYPE.MARKET_CROSS, p.x, y, p.z, 0, 0, 0.5);
-      furniture.push({ kind: 'market_cross', x: p.x, y, z: p.z, yaw: 0, width: 3.6, length: 3.6, radius: 2.35, halfLen: 0 });
+      furniture.push({ kind: 'market_cross', x: p.x, y, z: p.z, yaw: 0, width: 3.6, length: 3.6, radius: 2.35, halfLen: 0, si: p.place, place: places[p.place]?.name ?? '' });
     }
     const place = places[p.place], n = place.kind === 'capital' ? 12 : 7;
     for (let k = 0; k < n; k++) {
       const a = k / n * 2 * Math.PI + 0.3, far = squareRadius(p, p.x + Math.cos(a), p.z + Math.sin(a)) * 0.62, x = p.x + Math.cos(a) * far, z = p.z + Math.sin(a) * far;
       if (!open(x, z, 3.6)) continue;
       const y = heightAt(x, z);
-      furnish(CITY_TYPE.STALL, x, y, z, -a, BOARD_STALL_CLOTHS[(k * 3 + place.name.length) % BOARD_STALL_CLOTHS.length], boardHashUnit(at * 31 + k, 83));
-      furniture.push({ kind: 'stall', x, y, z, yaw: -a, width: 2.8, length: 3.6, radius: 1.65, halfLen: 0.50 });
+      const cloth = BOARD_STALL_CLOTHS[(k * 3 + place.name.length) % BOARD_STALL_CLOTHS.length];
+      furnish(CITY_TYPE.STALL, x, y, z, -a, cloth, boardHashUnit(at * 31 + k, 83));
+      // Physical stall footprint is 2.8 m × 3.6 m (board ±1.1×±1.5, posts ±1.3×±1.7, canopy ±1.4×±1.8):
+      // capsule radius 1.42 m + halfLen 0.42 m matches the true frame cleanly without pushing behind-counter vendors.
+      furniture.push({
+        kind: 'stall', x, y, z, yaw: -a, width: 2.8, length: 3.6, radius: 1.42, halfLen: 0.42,
+        si: p.place, place: place.name, stallIndex: k, cloth, marketCenter: [p.x, p.z],
+      });
       stalls++;
     }
   });

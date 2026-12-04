@@ -426,6 +426,7 @@ export const FLEET_FOAM_UPDATE=FOAM_UPDATE.replace(WAKE_SAMPLE,FLEET_WAKE_SAMPLE
 `;
 export const SCENE_FOAM_UPDATE=FLEET_FOAM_UPDATE.replace(FLEET_WAKE_SAMPLE,SCENE_WAKE_SAMPLE)
   +surfaceWaveSource(0,12,13);
+export const createSceneFoamUpdate=(res=FOAM_RES)=>SCENE_FOAM_UPDATE.replace(`const RES: i32 = ${FOAM_RES};`,`const RES: i32 = ${res};`);
 
 export const ARRAY16_MIPS = /* wgsl */ `
 @group(0) @binding(0) var src: texture_2d_array<f32>;

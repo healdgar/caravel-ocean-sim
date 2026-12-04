@@ -4,7 +4,10 @@
 // the walkers the GPU already walks (js/wgsl/townsfolk.js): a way of samples and twelve words to each person, laid
 // once when a plan arrives. Nothing here runs by the frame. Every walker is a soul of the model: its number, name,
 // age, calling, what it is about and where it lives, so that whoever is seen can be asked after by name.
-import { ROUTE_STEP_M, WALKER_WORDS, packRouteHalfWidthSlope } from './town-streets.js';
+import {
+  ROUTE_STEP_M, WALKER_VENDOR_FLAG, WALKER_WORDS, buildMarketVendorSeeds,
+  detourPolylineAroundFurniture, furnitureObstacleHitAt, packRouteHalfWidthSlope, prepareFurnitureObstacles,
+} from './town-streets.js';
 import { buildStreetMountSeeds, STREET_MOUNT_FLAG } from './herds.js';
 
 // How long they stay where they went and at home between goings, in seconds, by what they went for.
@@ -70,23 +73,49 @@ function isWaterBlockedPoint(wx, wz, wy, inlandWaterAt) {
   return false;
 }
 
-function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = null, inlandWaterAt = null) {
+function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = null, inlandWaterAt = null, { furniturePrep = null, personId = 0, obstacleMargin = 0.72 } = {}) {
   const samples = [];
+  let workRoute = route;
+  if (furniturePrep && route.length >= 4) {
+    const rawPts = [];
+    for (let k = 0; k < route.length; k += 2) rawPts.push([origin.x + route[k], origin.z + route[k + 1]]);
+    const detoured = detourPolylineAroundFurniture(rawPts, furniturePrep, {
+      margin: obstacleMargin,
+      trimTermini: false,
+      reanchorTermini: true,
+      staggerSeed: folkRoll(personId, 47),
+      isWetOrBlocked: (wx, wz) => {
+        if (blocked?.(wx, wz)) return true;
+        if (bridgeAt?.(wx, wz)) return false;
+        const wy = heightAt(wx, wz);
+        if (onDeckAt?.(wx, wz)) return !Number.isFinite(wy) || wy < 0.25;
+        return isWaterBlockedPoint(wx, wz, wy, inlandWaterAt);
+      },
+      preservePoint: bridgeAt ? (wx, wz) => Boolean(bridgeAt(wx, wz)) : null,
+    });
+    if (detoured && detoured !== rawPts && detoured.length >= 2) {
+      workRoute = new Array(detoured.length * 2);
+      for (let k = 0; k < detoured.length; k++) {
+        workRoute[k * 2] = detoured[k][0] - origin.x;
+        workRoute[k * 2 + 1] = detoured[k][1] - origin.z;
+      }
+    }
+  }
   let length = 0;
-  for (let k = 2; k < route.length; k += 2) length += Math.hypot(route[k] - route[k - 2], route[k + 1] - route[k - 1]);
+  for (let k = 2; k < workRoute.length; k += 2) length += Math.hypot(workRoute[k] - workRoute[k - 2], workRoute[k + 1] - workRoute[k - 1]);
   const walked = Math.min(length, FOLK_WAY_MOST_M), count = Math.floor(walked / ROUTE_STEP_M) + 1;
-  if (count < 3) return { route, samples, fromDoor: true, whole: length <= FOLK_WAY_MOST_M, cut: false };
+  if (count < 3) return { route, samples, fromDoor: true, whole: length <= FOLK_WAY_MOST_M, cut: false, furnId: furniturePrep?.id ?? 0 };
   const points = new Float64Array(count * 2);
   const rawYs = new Float64Array(count);
   const rawDecks = new Uint8Array(count);
   let bridgesAt = null;
-  let leg = 2, before = 0, span = Math.hypot(route[2] - route[0], route[3] - route[1]), from = 0, to = -1, run = 0;
+  let leg = 2, before = 0, span = Math.hypot(workRoute[2] - workRoute[0], workRoute[3] - workRoute[1]), from = 0, to = -1, run = 0;
   for (let i = 0; i < count; i++) {
     const at = i * ROUTE_STEP_M;
-    while (leg + 2 < route.length && at > before + span) { before += span; leg += 2; span = Math.hypot(route[leg] - route[leg - 2], route[leg + 1] - route[leg - 1]); }
+    while (leg + 2 < workRoute.length && at > before + span) { before += span; leg += 2; span = Math.hypot(workRoute[leg] - workRoute[leg - 2], workRoute[leg + 1] - workRoute[leg - 1]); }
     const t = span > 0 ? Math.min(1, (at - before) / span) : 0;
-    let x = origin.x + route[leg - 2] + (route[leg] - route[leg - 2]) * t;
-    let z = origin.z + route[leg - 1] + (route[leg + 1] - route[leg - 1]) * t;
+    let x = origin.x + workRoute[leg - 2] + (workRoute[leg] - workRoute[leg - 2]) * t;
+    let z = origin.z + workRoute[leg - 1] + (workRoute[leg + 1] - workRoute[leg - 1]) * t;
     // Guide walkers crossing a bridge or its physical timber/stone approach ramps cleanly inside the handrails!
     const br = bridgeAt?.(x, z);
     if (br) {
@@ -135,7 +164,7 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     ys[k] = rawYs[idx];
     if (deckFlags) deckFlags[k] = rawDecks[idx];
   }
-  const hasBlocked = typeof blocked === 'function' || typeof inlandWaterAt === 'function';
+  const hasBlocked = typeof blocked === 'function' || typeof inlandWaterAt === 'function' || Boolean(furniturePrep);
   // Measure real walkable lateral half-width AND cross-street terrain slope so villagers & street mounts
   // stand flush on sloped hillside cobblestones even when offset laterally from the street centerline.
   const measureLateral = (k) => {
@@ -157,7 +186,7 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
       for (let d = 0; d < LATERAL_DISTS.length; d++) {
         const dist = LATERAL_DISTS[d];
         const px = x + rx * sign * dist, pz = z + rz * sign * dist;
-        if (blocked?.(px, pz)) break;
+        if (blocked?.(px, pz) || (furniturePrep && furnitureObstacleHitAt(furniturePrep, px, pz, 0.28))) break;
         const py = heightAt(px, pz);
         if (!onDeck && isWaterBlockedPoint(px, pz, py, inlandWaterAt)) {
           if (d === 0) waterNear = true;
@@ -245,29 +274,47 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
       samples.push(points[idx * 2], ys[k], points[idx * 2 + 1], packRouteHalfWidthSlope(lat.hw, lat.slope, lat.onDeck));
     }
   }
-  return { route, samples, fromDoor: from === 0, whole: to === count - 1 && length <= FOLK_WAY_MOST_M, cut: from > 0 || to < count - 1 };
+  return { route, samples, fromDoor: from === 0, whole: to === count - 1 && length <= FOLK_WAY_MOST_M, cut: from > 0 || to < count - 1, furnId: furniturePrep?.id ?? 0 };
 }
 const sameWay = (a, b) => a.length === b.length && a.every((v, k) => v === b[k]);
 
-function prepareFolkState({ plan: asked, origin, heightAt, base = null, kept = null, blocked = null, away = null, indigenous = null, onDeckAt = null, bridgeAt = null, inlandWaterAt = null }) {
+function prepareFolkState({ plan: asked, origin, heightAt, base = null, kept = null, blocked = null, away = null, indigenous = null, onDeckAt = null, bridgeAt = null, inlandWaterAt = null, furniture = null }) {
   const isIndigenous = Boolean(indigenous ?? base?.indigenous ?? asked?.indigenous);
-  const about = (list) => away?.size ? list.filter((person) => !away.has(person.id)) : list;
-  const plan = { ...asked, people: about(asked.people), others: about(asked.others) };
-  const own = base?.people > 0 && base.walkers && base.samples ? Math.min(base.people, Math.floor(base.walkers.length / WALKER_WORDS), plan.others.length) : 0;
+  const about = (list) => (Array.isArray(list) ? (away?.size ? list.filter((person) => !away.has(person.id)) : list) : []);
+  const plan = { ...asked, people: about(asked.people), others: about(asked.others), vendors: about(asked.vendors) };
+  const furniturePrep = prepareFurnitureObstacles(furniture);
+  // Extract only non-vendor walkers from `base` so static stall vendors from `layTownStreets` are cleanly
+  // replaced by live board-soul stall vendors without duplication.
+  const ownIndices = [];
+  if (base?.people > 0 && base.walkers && base.samples && plan.others.length > 0) {
+    const baseTotal = Math.min(base.people, Math.floor(base.walkers.length / WALKER_WORDS));
+    const baseU32 = new Uint32Array(base.walkers.buffer, base.walkers.byteOffset, baseTotal * WALKER_WORDS);
+    for (let i = 0; i < baseTotal && ownIndices.length < plan.others.length; i++) {
+      if ((baseU32[i * WALKER_WORDS + 11] & WALKER_VENDOR_FLAG) !== 0) continue;
+      ownIndices.push(i);
+    }
+  }
+  const own = ownIndices.length;
   const ownSamples = own ? base.samples.length / 4 : 0;
   return {
     isIndigenous, plan, origin, heightAt, base, kept, blocked, onDeckAt, bridgeAt, inlandWaterAt,
-    own, ownSamples, samples: [], ways: [], taken: kept ? new Map() : null, cut: 0,
+    furniture, furniturePrep,
+    own, ownIndices, ownSamples, samples: [], ways: [], taken: kept ? new Map() : null, cut: 0,
   };
 }
 
 function stepFolkPerson(state, person) {
   const before = state.kept?.get(person.id);
-  const way = before && sameWay(before.route, person.route)
+  const wantFurnId = state.furniturePrep?.id ?? 0;
+  const way = before && (before.furnId ?? 0) === wantFurnId && sameWay(before.route, person.route)
     ? before
-    : folkWay(person.route, state.origin, state.heightAt, state.blocked, state.onDeckAt, state.bridgeAt, state.inlandWaterAt);
+    : folkWay(person.route, state.origin, state.heightAt, state.blocked, state.onDeckAt, state.bridgeAt, state.inlandWaterAt, {
+        furniturePrep: state.furniturePrep,
+        personId: person.id ?? 0,
+        obstacleMargin: person.mounted ? 1.35 : 1.05,
+      });
   state.taken?.set(person.id, way);
-  const first = state.ownSamples + state.samples.length / 4, count = way.samples.length / 4;
+  const first = state.samples.length / 4, count = way.samples.length / 4;
   if (way.cut) state.cut++;
   if (!count) return;
   for (let k = 0; k < way.samples.length; k++) state.samples.push(way.samples[k]);
@@ -275,20 +322,46 @@ function stepFolkPerson(state, person) {
 }
 
 function finalizeFolkStreets(state) {
-  const { isIndigenous, plan, origin, base, kept, own, ownSamples, samples, ways, taken, cut } = state;
+  const { isIndigenous, plan, origin, heightAt, base, kept, blocked, furniture, own, ownIndices, ownSamples, samples, ways, taken, cut } = state;
   if (kept) { kept.clear(); for (const [id, way] of taken) kept.set(id, way); }
-  const people = ways.length + own;
+  // Build physical GPU-posed stall vendors for every market stall in the region using genuine settlement souls.
+  const vendorSeeds = buildMarketVendorSeeds(furniture, {
+    heightAt,
+    blocked,
+    soulsPool: [...(plan.vendors ?? []), ...(plan.others ?? [])],
+    seedKey: `board:${plan.day ?? 0}`,
+    indigenous: isIndigenous,
+  });
+  const vendorCount = vendorSeeds.people;
+  const vendorSampleCount = vendorSeeds.samples.length / 4;
+  // Exclude any `others` souls assigned to stalls so nobody is duplicated.
+  const remainingOthers = vendorSeeds.usedSoulIds.size
+    ? plan.others.filter((s) => !vendorSeeds.usedSoulIds.has(s.id))
+    : plan.others;
+  const effOwn = Math.min(own, remainingOthers.length);
+  const effOwnSamples = effOwn > 0 ? ownSamples : 0;
+  const people = vendorCount + ways.length + effOwn;
   const buffer = new ArrayBuffer(people * WALKER_WORDS * 4), words = new Uint32Array(buffer), floats = new Float32Array(buffer), souls = new Array(people);
   const here = (point) => [origin.x + point[0], origin.z + point[1]];
   let mountedCount = 0;
 
+  // 1. Prepend market stall vendors at indices 0 .. vendorCount - 1 so they stay priority in worldBodies & mobile caps.
+  if (vendorCount > 0) {
+    const vU32 = new Uint32Array(vendorSeeds.walkers.buffer, vendorSeeds.walkers.byteOffset, vendorCount * WALKER_WORDS);
+    words.set(vU32, 0);
+    for (let i = 0; i < vendorCount; i++) souls[i] = vendorSeeds.souls[i];
+  }
+
+  // 2. Planned Castle & Commons walkers (samples begin at vendorSampleCount + effOwnSamples).
+  const waysSampleBase = vendorSampleCount + effOwnSamples;
   ways.forEach(({ person, first, count, whole, fromDoor }, w) => {
-    const at = w * WALKER_WORDS, id = person.id, roll = (salt) => folkRoll(id, salt);
+    const wi = vendorCount + w;
+    const at = wi * WALKER_WORDS, id = person.id, roll = (salt) => folkRoll(id, salt);
     const lengthM = (count - 1) * ROUTE_STEP_M;
     const mounted = isMountedSoul(person, { indigenous: isIndigenous, crowdCount: people, routeMetres: lengthM, onPier: false });
     const stays = FOLK_STAYS[person.goal] ?? FOLK_STAYS.work;
     const pauses = !mounted && person.goal !== 'play' && roll(5) < FOLK_PAUSE_SHARE;
-    words[at] = first; words[at + 1] = count;
+    words[at] = waysSampleBase + first; words[at + 1] = count;
     floats[at + 2] = roll(1);
     floats[at + 3] = mounted
       ? (2.45 + 0.45 * roll(21))
@@ -322,14 +395,21 @@ function finalizeFolkStreets(state) {
       soulRec.mounted = true;
       mountedCount++;
     }
-    souls[w] = soulRec;
+    souls[wi] = soulRec;
   });
-  if (own) {
-    const from = new Uint32Array(base.walkers.buffer, base.walkers.byteOffset, own * WALKER_WORDS);
-    words.set(from, ways.length * WALKER_WORDS);
-    for (let k = 0; k < own; k++) {
-      const at = (ways.length + k) * WALKER_WORDS, soul = plan.others[k];
-      const baseFlags = words[at + 11] & ~WALKER_MOUNTED_FLAG;
+
+  // 3. Waterfront walkers from `base` (skipping static vendors, sample indices shifted by vendorSampleCount).
+  if (effOwn) {
+    const from = new Uint32Array(base.walkers.buffer, base.walkers.byteOffset, Math.floor(base.walkers.length / WALKER_WORDS) * WALKER_WORDS);
+    for (let k = 0; k < effOwn; k++) {
+      const srcIdx = ownIndices[k];
+      const dstIdx = vendorCount + ways.length + k;
+      const srcAt = srcIdx * WALKER_WORDS;
+      const at = dstIdx * WALKER_WORDS;
+      words.set(from.subarray(srcAt, srcAt + WALKER_WORDS), at);
+      words[at] += vendorSampleCount;
+      const soul = remainingOthers[k];
+      const baseFlags = words[at + 11] & ~(WALKER_MOUNTED_FLAG | WALKER_VENDOR_FLAG);
       const onPier = (baseFlags & 8) !== 0;
       const lengthM = floats[at + 8];
       const mounted = isMountedSoul(soul, { indigenous: isIndigenous, crowdCount: people, routeMetres: lengthM, onPier });
@@ -344,13 +424,22 @@ function finalizeFolkStreets(state) {
       words[at + 11] = ((baseFlags & ~1) & 0xff) | (soul.sex === 'f' ? 1 : 0) | (mounted ? WALKER_MOUNTED_FLAG : 0) | (ownAgeByte << 8);
       const soulRec = { ...soul, goal: 'about', there: 'about the waterside', via: '', home: null, to: null, planned: false };
       if (mounted) soulRec.mounted = true;
-      souls[ways.length + k] = soulRec;
+      souls[dstIdx] = soulRec;
     }
   }
-  const all = new Float32Array(ownSamples * 4 + samples.length);
-  if (own) all.set(base.samples, 0);
-  all.set(samples, ownSamples * 4);
-  const out = { ...(base ?? {}), samples: all, walkers: floats, people, souls, folk: { day: plan.day, date: plan.date, sunday: plan.sunday, planned: ways.length, own, cut } };
+  const all = new Float32Array((vendorSampleCount + effOwnSamples) * 4 + samples.length);
+  if (vendorCount > 0) all.set(vendorSeeds.samples, 0);
+  if (effOwn) all.set(base.samples, vendorSampleCount * 4);
+  all.set(samples, (vendorSampleCount + effOwnSamples) * 4);
+  const out = {
+    ...(base ?? {}),
+    samples: all,
+    walkers: floats,
+    people,
+    vendorCount,
+    souls,
+    folk: { day: plan.day, date: plan.date, sunday: plan.sunday, planned: ways.length, own: effOwn, ...(vendorCount ? { vendors: vendorCount } : {}), cut },
+  };
   if (isIndigenous) {
     out.indigenous = true;
     out.mountSeeds = { routes: new Float32Array(0), seeds: new Float32Array(0), count: 0, walkerIndices: [] };
@@ -401,6 +490,8 @@ export { boardFolkStreets as crowdFromBoard };
 // What a soul is doing, in words, from where its walker is on its way (js/audio.js townWalkerStride gives `stride`,
 // null while they are indoors or home after dark).
 export function folkDoing(soul, stride, length) {
+  if (!soul) return '';
+  if (soul.vendor || soul.goal === 'vendor') return stride ? (soul.there || 'tending a stall at the market') : 'at home';
   if (!soul.planned) return soul.there;
   if (!stride) return soul.goal === 'play' ? 'at home' : 'indoors';
   if (stride.stopped && stride.walked >= length - 0.5 && !stride.back) return soul.there;

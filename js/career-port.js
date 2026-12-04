@@ -96,7 +96,11 @@ export function createCareerPort({ era, store, boat, getVoyage, getCompany, getP
         stowCargo(result.tonnes);
         save();
         if (good.boardGood && getBoardMarket(current, port.id)) {
-          onBoardTrade({ port, good, act: 'buy', tonnes: result.tonnes, boardGood: good.boardGood, qty: result.tonnes * (good.boardPerTonne || 10) });
+          onBoardTrade({
+            port, good, act: 'buy', tonnes: result.tonnes, cost: result.cost,
+            boardGood: good.boardGood, perTonne: good.boardPerTonne || 10,
+            qty: result.tonnes * (good.boardPerTonne || 10),
+          });
         }
       }
       return result;
@@ -110,10 +114,44 @@ export function createCareerPort({ era, store, boat, getVoyage, getCompany, getP
         stowCargo(-result.tonnes);
         save();
         if (good.boardGood && getBoardMarket(current, port.id)) {
-          onBoardTrade({ port, good, act: 'sell', tonnes: result.tonnes, boardGood: good.boardGood, qty: result.tonnes * (good.boardPerTonne || 10) });
+          onBoardTrade({
+            port, good, act: 'sell', tonnes: result.tonnes, income: result.income,
+            boardGood: good.boardGood, perTonne: good.boardPerTonne || 10,
+            qty: result.tonnes * (good.boardPerTonne || 10),
+          });
         }
       }
       return result;
+    },
+    // Reconcile asynchronous board worker rejection or partial fill so purse & hold never diverge from the live board.
+    reconcileBoardTrade({ good, act, tonnes = 0, cost = 0, income = 0, perTonne = 10, res = null }) {
+      if (!good || !(tonnes > 0) || !res) return false;
+      const current = load();
+      const gotTonnes = res.ok ? Math.min(tonnes, Math.max(0, Math.round((Number(res.qty) || 0) / Math.max(1, perTonne)))) : 0;
+      const diff = tonnes - gotTonnes;
+      if (diff <= 0) return false;
+      const frac = diff / tonnes;
+      if (act === 'buy') {
+        const held = current.cargo[good.id] ?? 0;
+        const removeT = Math.min(held, diff);
+        if (removeT > 0) {
+          current.cargo[good.id] = held - removeT;
+          if (current.cargo[good.id] <= 0) delete current.cargo[good.id];
+          current.purse += Math.round(cost * (removeT / tonnes));
+          current.tonnesTraded = Math.max(0, (current.tonnesTraded ?? 0) - removeT);
+          stowCargo(-removeT);
+          save();
+          return true;
+        }
+      } else if (act === 'sell') {
+        current.cargo[good.id] = (current.cargo[good.id] ?? 0) + diff;
+        current.purse = Math.max(0, current.purse - Math.round(income * frac));
+        current.tonnesTraded = Math.max(0, (current.tonnesTraded ?? 0) - diff);
+        stowCargo(diff);
+        save();
+        return true;
+      }
+      return false;
     },
     payWages() {
       const result = payWages(era, load(), hands(), dateMs());
@@ -128,10 +166,12 @@ export function createCareerPort({ era, store, boat, getVoyage, getCompany, getP
       const voyage = getVoyage();
       if (!voyage?.provisions) return false;
       const quote = provisionQuote(era, voyage.provisions, hands());
-      if (quote.cost <= 0 || quote.cost > load().purse) return false;
+      if ((quote.food <= 0 && quote.water <= 0) || quote.cost > load().purse) return false;
       ledger.purse -= quote.cost;
       voyage.provisions.food = CAREER_FOOD_DAYS_LIMIT;
       voyage.provisions.water = CAREER_WATER_DAYS_LIMIT;
+      // Keep physical hull hydrostatics synced with provisions loaded aboard!
+      boat.provisionDays = Math.min(CAREER_FOOD_DAYS_LIMIT, CAREER_WATER_DAYS_LIMIT);
       // Fresh food ashore is the cure for scurvy, and its clock starts again from here.
       voyage.freshStoresMs = voyage.dateMs;
       voyage.crewHealth = 1;
@@ -168,6 +208,11 @@ export function createCareerPort({ era, store, boat, getVoyage, getCompany, getP
       const offer = port && shipOffers(era, port, { currentId: boat.modelId, currentValue: value(), hullIntegrity: boat.damage?.hullIntegrity ?? 1, cargoTonnes: cargoLoad(load()), capacityOf, works: getWorks() }).find((s) => s.id === modelId);
       if (!offer || !offer.fits || offer.cost > ledger.purse) return false;
       ledger.purse -= offer.cost;
+      const voyage = getVoyage();
+      if (voyage) {
+        voyage.modelId = modelId;
+        voyage.shipName = offer.name;
+      }
       store.write({ career: ledger, vessel: { modelId, cargoTonnes: cargoLoad(ledger), provisionDays: boat.provisionDays } });
       onShipBought(modelId, port);
       return true;

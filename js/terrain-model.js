@@ -160,27 +160,31 @@ export function classifyGroundingSubstrate(arg0, arg1, arg2 = {}, arg3 = null, a
     sample = null,
     beaches = null,
     ports = null,
+    worldOffset = null,
     substrate = null,
     hitStructure = null,
   } = opts;
+  const wfOffX = Number.isFinite(worldOffset?.x) ? worldOffset.x : 0;
+  const wfOffZ = Number.isFinite(worldOffset?.z) ? worldOffset.z : 0;
   if (substrate && Object.hasOwn(GROUNDING_SUBSTRATES, substrate)) {
     return GROUNDING_SUBSTRATES[substrate];
   }
   // A port's waterfront (js/board-waterfront.js) is what a keel strikes there: a stone quay, or the piles of a mole.
   if (hitStructure) return hitStructure.kind === 'quay' || hitStructure.kind === 'quay-turn' ? GROUNDING_SUBSTRATES.stone : GROUNDING_SUBSTRATES.shoal;
   if (Array.isArray(ports)) {
+    const lxPort = x - wfOffX, lzPort = z - wfOffZ;
     for (const port of ports) {
       const instances = port?.waterfront;
       if (!Array.isArray(instances) || !instances.length) continue;
       if (port.center && (port.clearRadius ?? 0) > 0) {
         const pRad = Math.max(port.clearRadius, port.reach ?? 0) + 140;
-        if (Math.abs(x - (port.center.x ?? 0)) > pRad || Math.abs(z - (port.center.z ?? 0)) > pRad) continue;
+        if (Math.abs(lxPort - (port.center.x ?? 0)) > pRad || Math.abs(lzPort - (port.center.z ?? 0)) > pRad) continue;
       }
       for (const inst of instances) {
         const baseY = inst.baseY ?? inst.y ?? 0;
         const foundDepth = inst.foundationDepth ?? 4.5;
         if (baseY - foundDepth > 0.8) continue;
-        const dx = x - inst.x, dz = z - inst.z;
+        const dx = lxPort - inst.x, dz = lzPort - inst.z;
         const hw = (inst.width ?? 12) * 0.5 + 1.2;
         const hl = (inst.depth ?? inst.length ?? 20) * 0.5 + 1.2;
         const maxR = hw + hl;
@@ -300,14 +304,17 @@ export function probeHullBottomContact(heights, boat, x, z, region = ISLAND, sam
   let bestIdx = 0;
   let hitStructure = null;
   const rawPorts = options?.ports ?? null;
+  const wfOffX = Number.isFinite(options?.worldOffset?.x) ? options.worldOffset.x : 0;
+  const wfOffZ = Number.isFinite(options?.worldOffset?.z) ? options.worldOffset.z : 0;
   let nearPorts = null;
   if (Array.isArray(rawPorts)) {
+    const lxC = x - wfOffX, lzC = z - wfOffZ;
     for (let p = 0; p < rawPorts.length; p++) {
       const port = rawPorts[p];
       if (!Array.isArray(port?.waterfront) || !port.waterfront.length) continue;
       if (port.center && (port.clearRadius ?? 0) > 0) {
         const pRad = Math.max(port.clearRadius, port.reach ?? 0) + L + 140;
-        if (Math.abs(x - (port.center.x ?? 0)) > pRad || Math.abs(z - (port.center.z ?? 0)) > pRad) continue;
+        if (Math.abs(lxC - (port.center.x ?? 0)) > pRad || Math.abs(lzC - (port.center.z ?? 0)) > pRad) continue;
       }
       if (!nearPorts) nearPorts = [];
       nearPorts.push(port);
@@ -319,12 +326,13 @@ export function probeHullBottomContact(heights, boat, x, z, region = ISLAND, sam
     let h = evalH(px, pz);
     let ptStruct = null;
     if (nearPorts) {
+      const lpx = px - wfOffX, lpz = pz - wfOffZ;
       for (const port of nearPorts) {
         for (const inst of port.waterfront) {
           const baseY = inst.baseY ?? inst.y ?? 0;
           const foundDepth = inst.foundationDepth ?? 4.5;
           if (baseY - foundDepth > 0.5) continue;
-          const dx = px - inst.x, dz = pz - inst.z;
+          const dx = lpx - inst.x, dz = lpz - inst.z;
           const hw = (inst.width ?? 12) * 0.5;
           const hl = (inst.depth ?? inst.length ?? 20) * 0.5;
           const maxR = hw + hl;
@@ -455,6 +463,7 @@ export function constrainIslandMotion(heights,boat,previousX,previousZ,sample=nu
   const wasAground=Boolean(boat.aground);
   const wasShoalScraping=Boolean(boat.shoalScraping);
   const steps=Math.max(1,Math.ceil(distance/6));
+  let stillAground=false;
   for(let step=1;step<=steps;step++){
     const t=step/steps,x=previousX+dx*t,z=previousZ+dz*t;
     const probe=probeHullBottomContact(heights,boat,x,z,region,sample,options);
@@ -462,7 +471,8 @@ export function constrainIslandMotion(heights,boat,previousX,previousZ,sample=nu
     if(bed>groundingThreshold){
       // Allow a vessel that is already on a shoal to back or turn off toward deeper water
       if(distance>1e-5&&prevBed>groundingThreshold&&bed<prevBed-1e-4){
-        boat.aground=bed>groundingThreshold;
+        boat.aground=true;
+        stillAground=true;
         continue;
       }
       const safe=(step-1)/steps;
@@ -486,7 +496,7 @@ export function constrainIslandMotion(heights,boat,previousX,previousZ,sample=nu
         boat.aground=false;
         return true;
       }
-      boat.surgeVelocity=0;boat.leewayVelocity=0;boat.leewayDistance=0;
+      boat.surgeVelocity=0;boat.leewayVelocity=0;boat.leewayDistance=0;boat.yawRate=0;
       boat.aground=true;
       const evalH=sample?(px,pz)=>sample(px,pz):(px,pz)=>terrainSample(heights,px,pz,region);
       const hRad=((boat.heading??0)*Math.PI)/180;
@@ -503,6 +513,7 @@ export function constrainIslandMotion(heights,boat,previousX,previousZ,sample=nu
         sample,
         beaches:options?.beaches??null,
         ports:options?.ports??null,
+        worldOffset:options?.worldOffset??null,
         substrate:options?.substrate??boat.groundingSubstrateOverride??null,
         hitStructure:probe.hitStructure,
       });
@@ -584,10 +595,12 @@ export function constrainIslandMotion(heights,boat,previousX,previousZ,sample=nu
       boat.shoalScraping=false;
     }
   }
-  boat.aground=false;
-  if(!boat.shoalScraping)boat.groundingContact=null;
-  if(boat.groundingRoll)boat.groundingRoll*=0.9;
-  if(boat.groundingPitch)boat.groundingPitch*=0.9;
+  if(!stillAground){
+    boat.aground=false;
+    if(!boat.shoalScraping)boat.groundingContact=null;
+    if(boat.groundingRoll)boat.groundingRoll*=0.9;
+    if(boat.groundingPitch)boat.groundingPitch*=0.9;
+  }
   return false;
 }
 export { SPANISH_MAIN_1550_REGIONS, COLONIAL_ERAS, resolveColonialEra, HISTORICAL_1550_PORTS, HISTORICAL_COLONIAL_PORTS, findHistoricalColonialPort, hasHistorical1550ColonialPort, computeColonyGrowthProfile, INDIGENOUS_CULTURE_REGIONS, UNINHABITED_PELAGIC_ISLANDS, resolveIndigenousCultureRegion, computeIndigenousSettlementProfile, SOVEREIGN_INDIGENOUS_POLITIES, createIndigenousSovereigntyState, getActiveIndigenousSovereigntyState, setActiveIndigenousSovereigntyState, resetActiveIndigenousSovereigntyState, saveIndigenousSovereigntyToStorage, loadIndigenousSovereigntyFromStorage, serializeIndigenousSovereignty, restoreIndigenousSovereignty, resolveRegionSovereigntyRecord, applyIndigenousSupportAction, COCONUT_PALM_GENOME_SPEC, coastalUberNoise2D, coastalFrame, resolveGlobalCoastalRegion, classifyKoppenClimateFromNormals, estimateLocalClimateProfile, fetchPublicClimateProfile, synthesizeCoastalTerrain, synthesizeCoastalBeaches, synthesizeCoastalBiome, synthesizeCoastalAlbedo, placeCoastalPort, portClearanceEnvelope, buildCityTypeGeometry, seedCoastalVegetation, generateProceduralCoastalPack, upgradeProceduralPackWithRealDEM } from './coastal-world.js';

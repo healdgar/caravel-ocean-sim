@@ -250,18 +250,18 @@ const HERD_STAMPEDE_SPAN_S: f32 = ${HERD_STAMPEDE_SECONDS.toFixed(1)};
 // reads its neighbours, and the others of its hitch, from here and never from the slots they are writing in the same
 // dispatch, so what one sees of another does not depend on which of them ran first. Each invocation writes only its
 // own elements of fates, herdAvoid, herdRecords, skinnedPoses and worldBodies.
-struct HerdSeen { body: WorldBody, fate: HerdFate };
+struct HerdSeen { body: WorldBody, fate: HerdFate, avoid: vec4f };
 @group(0) @binding(15) var<storage, read_write> herdSeen: array<HerdSeen>;
 ` + HERD_JOINTS_WGSL + /* wgsl */ `
 
-// Before the step (js/herds.js encode): each one's own body and fate as the last step left them, copied to herdSeen.
+// Before the step (js/herds.js encode): each one's own body, fate, and avoid state as the last step left them.
 @compute @workgroup_size(64)
 fn herdSee(@builtin(global_invocation_id) gid: vec3u) {
   let idx = gid.x;
   if (idx >= cfg.count) { return; }
   var body = WorldBody(vec4f(0.0), vec4f(0.0));
   if (idx < WB_HERD_MAX) { body = worldBodies[WB_HERD_BASE + idx]; }
-  herdSeen[idx] = HerdSeen(body, fates[idx]);
+  herdSeen[idx] = HerdSeen(body, fates[idx], herdAvoid[idx]);
 }
 
 // Not drawn this frame.
@@ -527,9 +527,26 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let basePace = select(0.92, 2.85, hasTack);
     let paceFloor = max(0.0, basePace - calSpeed);
     let cycle = max(head.w + 48.0, 1.0);
-    let rawDist = fract(share + phaseOffset) * head.w + paceFloor * t;
+    // Synchronized atomic hitch headway delay: all 3 members of a coupled hitch ([veh, draftL, draftR])
+    // read the vehicle's snapshotted delayM & smoothMoveFrac from herdSeen so the whole rig brakes & queues as one.
+    var hitchVehIdx = idx;
+    if (isDraftBeast) {
+      hitchVehIdx = select(idx - 2u, idx - 1u, seed.traits.w < 0.0);
+    }
+    let validHitchPair = isHitch && hitchVehIdx < cfg.count && (hitchVehIdx + 2u) < cfg.count
+      && abs(seeds[hitchVehIdx].anchor.y - seed.anchor.y) < 1e-3;
+    var hitchDelayM = 0.0;
+    var hitchMoveFrac = 1.0;
+    if (validHitchPair) {
+      let hav = herdSeen[hitchVehIdx].avoid;
+      if (hav.z >= 0.5) {
+        hitchDelayM = hav.y;
+        hitchMoveFrac = clamp(hav.w, 0.0, 1.0);
+      }
+    }
+    let rawDist = fract(share + phaseOffset) * head.w + paceFloor * t - hitchDelayM;
     let wrappedDist = rawDist - cycle * floor(rawDist / cycle);
-    let headDist = select(phaseShare * head.w, wrappedDist, calSpeed < basePace && head.w > 1.0);
+    let headDist = select(max(0.0, phaseShare * head.w - hitchDelayM), wrappedDist, calSpeed < basePace && head.w > 1.0);
 
     let wander = select(0.0, 1.0, !isHitch && !hasTack);
     let behind = seed.anchor.y + wander * 0.9 * sin(t * 0.11 + phase * 3.0);
@@ -627,6 +644,78 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let onRoad = hitchDamaged || (cfg.boardDay >= head.x && cfg.boardDay <= head.y + 0.05 && select(singleSpanOk, hitchSpanOk, isHitch && !unhitchedBolt));
     if (!onRoad) { return; }
     let visSpeed = max(calSpeed, basePace);
+    // Atomic vehicle headway queuing: vehicle slot scans ahead of its oxen yoke and updates synchronized delayM + smoothMoveFrac.
+    if (isVehicle && validHitchPair && !hitchDamaged && !unhitchedBolt) {
+      let avH = herdAvoid[idx];
+      let hHasInit = avH.z >= 0.5;
+      let rawDtH = select(0.0, herdSecondsSince(avH.z - 1.0, t), hHasInit);
+      let hValid = hHasInit && rawDtH >= 0.0 && rawDtH < 1.5;
+      let dtH = select(0.0, min(rawDtH, 0.10), hValid);
+      let prevStallH = select(0.0, avH.x, hValid);
+      let prevDelayH = select(0.0, avH.y, hHasInit);
+      let prevMoveH = select(1.0, clamp(avH.w, 0.0, 1.0), hValid);
+      var wantMoveH = 1.0;
+      var blockedHardH = false;
+      let yokeW = yokeSample.pos + shiftXZ;
+      let yFwd = yokeSample.dir;
+      let yRight = vec2f(yFwd.y, -yFwd.x);
+      let wbHdrH = worldBodies[WB_HEADER_SLOT].pos;
+      let nHerdsH = min(u32(wbHdrH.y + 0.5), WB_HERD_MAX);
+      let nWalkersH = min(u32(wbHdrH.z + 0.5), WB_WALKER_MAX);
+      for (var pKind = 0u; pKind < 3u; pKind++) {
+        var bStart = WB_CAPTAIN_SLOT;
+        var bEnd = WB_CAPTAIN_SLOT + 1u;
+        if (pKind == 1u) { bStart = WB_HERD_BASE; bEnd = WB_HERD_BASE + nHerdsH; }
+        else if (pKind == 2u) { bStart = WB_WALKER_BASE; bEnd = WB_WALKER_BASE + nWalkersH; }
+        for (var bi = bStart; bi < bEnd; bi++) {
+          if (pKind == 1u) {
+            let hi = bi - WB_HERD_BASE;
+            if (hi >= hitchVehIdx && hi <= hitchVehIdx + 2u) { continue; }
+          }
+          if (pKind == 2u && caravanWalkerIdx < WB_WALKER_MAX && bi == WB_WALKER_BASE + caravanWalkerIdx) { continue; }
+          var ob: WorldBody;
+          if (pKind == 1u) { ob = herdSeen[bi - WB_HERD_BASE].body; } else { ob = worldBodies[bi]; }
+          if (ob.pos.w <= 0.01) { continue; }
+          let dXZ = ob.pos.xz - yokeW;
+          if (abs(dXZ.x) > 11.5 || abs(dXZ.y) > 11.5 || abs(ob.pos.y - yokeSurfY) > 2.6) { continue; }
+          let oFlags = u32(ob.dir.w + 0.5);
+          if ((oFlags & WB_FLAG_ACTIVE) == 0u) { continue; }
+          let fwdD = dot(dXZ, yFwd);
+          let latD = abs(dot(dXZ, yRight));
+          let isVehO = (oFlags & WB_FLAG_VEHICLE) != 0u;
+          let isCapO = (oFlags & WB_FLAG_CAPTAIN) != 0u;
+          let isMountO = (oFlags & WB_FLAG_MOUNT) != 0u;
+          let isAnimalO = (oFlags & WB_FLAG_ANIMAL) != 0u;
+          // Account for full physical hitch reach: oxen noses extend +1.44 m ahead of yokeW and a vehicle's
+          // tailgate extends -2.80 m behind its center, so stopping at ob.pos.w + 3.95 m leaves clean daylight.
+          let lookAhead = select(select(select(3.4, 5.8, isAnimalO), 5.2, isCapO || isMountO), 10.5, isVehO);
+          let latBand = ob.pos.w + select(1.15, 1.45, isVehO || isAnimalO);
+          if (fwdD > -0.35 && fwdD < lookAhead && latD < latBand) {
+            let obDir = vec2f(sin(ob.dir.x), cos(ob.dir.x));
+            let sameDir = dot(yFwd, obDir);
+            let oStopped = (oFlags & WB_FLAG_STOPPED) != 0u || ob.dir.z < 0.12;
+            let shouldYield = isCapO || oStopped || (!isVehO && !isAnimalO) || sameDir > 0.15 || (bi - WB_HERD_BASE) < idx;
+            if (shouldYield) {
+              let stopGap = ob.pos.w + select(select(1.35, 2.35, isAnimalO), 3.95, isVehO);
+              let qCap = clamp((fwdD - stopGap) / max(lookAhead - stopGap, 1.0), 0.0, 1.0);
+              wantMoveH = min(wantMoveH, qCap);
+              if (isCapO || isVehO || isAnimalO) { blockedHardH = true; }
+            }
+          }
+        }
+      }
+      var nextStallH = prevStallH;
+      if (wantMoveH < 0.25 && dtH > 0.0) { nextStallH = min(prevStallH + dtH, 8.0); }
+      else if (dtH > 0.0) { nextStallH = max(prevStallH - dtH * 1.5, 0.0); }
+      if (!blockedHardH || nextStallH > 4.5) {
+        wantMoveH = max(wantMoveH, smoothstep(4.5, 6.8, nextStallH));
+      }
+      let nextMoveH = prevMoveH + (wantMoveH - prevMoveH) * (1.0 - exp(-dtH * 4.5));
+      var nextDelayH = prevDelayH + visSpeed * (1.0 - nextMoveH) * dtH;
+      if (nextDelayH > cycle) { nextDelayH -= cycle * floor(nextDelayH / cycle); }
+      herdAvoid[idx] = vec4f(nextStallH, nextDelayH, t + 1.0, nextMoveH);
+      hitchMoveFrac = nextMoveH;
+    }
     if (unhitchedBolt) {
       moveAmt = 1.0;
       tau = rolled * 1.35;
@@ -635,7 +724,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       moveAmt = 0.0;
       tau = rolled;
     } else {
-      moveAmt = clamp(visSpeed / select(0.9, 2.2, hasTack), 0.0, 1.0);
+      moveAmt = clamp(visSpeed / select(0.9, 2.2, hasTack), 0.0, 1.0) * select(1.0, hitchMoveFrac, validHitchPair);
       tau = rolled;
     }
   } else {
@@ -682,8 +771,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let selfHL = selfDims.y;
   if (!isVehicle && !isHitch && fate.status.x < 1.5 && !isPanicking) {
     let av = herdAvoid[idx];
-    let hasInit = av.z >= 0.5;
-    let dt = select(0.0, clamp(herdSecondsSince(av.z - 1.0, t), 0.0, 0.25), hasInit);
+    let rawHasInit = av.z >= 0.5;
+    let rawDt = select(0.0, herdSecondsSince(av.z - 1.0, t), rawHasInit);
+    // Re-initialize cleanly only after genuinely returning from indoors (> 1.5 s), and cap per-step dt <= 0.10 s.
+    let hasInit = rawHasInit && rawDt >= 0.0 && rawDt < 1.5;
+    let dt = select(0.0, min(rawDt, 0.10), hasInit);
     let hdr = worldBodies[WB_HEADER_SLOT].pos;
     let nStatic = min(u32(hdr.x + 0.5), WB_STATIC_MAX);
     let nHerds = min(u32(hdr.y + 0.5), WB_HERD_MAX);
@@ -691,7 +783,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
     if (isStreetMount) {
       let curLat = select(streetMountGoing * streetMountSide * streetMountHalfW, av.x, hasInit);
-      let curDelay = select(0.0, av.y, hasInit);
+      // Preserve accumulated traffic clock delay across indoor pauses / slow frames so the mount never teleports forward!
+      let curDelay = select(0.0, av.y, rawHasInit);
       let selfW = worldXZ + shiftXZ;
       let facing0 = streetMountForward * streetMountGoing;
       let right0 = vec2f(facing0.y, -facing0.x);
@@ -738,16 +831,18 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
           // Felt from as far as it is steered by, the steer fading to nothing there: a body at the edge of its reach
           // never flicks it from one side of the way to the other.
           let reachGap = select(1.8, 3.2, isStat || isVeh);
+          // Hysteresis on pass side: keep committed side when near centerline instead of flickering left/right.
+          let tieBias = select(select(-1.0, 1.0, (idx & 1u) == 0u), select(-1.0, 1.0, curRightM >= 0.0), abs(curRightM) > 0.25);
           if (fwd > backDist && fwd < lookDist && gap < reachGap) {
             if (isStat) { sawStatic = true; }
             let prox = 1.0 - clamp(max(gap, 0.0) / reachGap, 0.0, 1.0);
-            let sideSign = select(select(-1.0, 1.0, lat < 0.0), select(-1.0, 1.0, (idx & 1u) == 0u), abs(lat) < 0.12);
+            let sideSign = select(select(-1.0, 1.0, lat < 0.0), tieBias, abs(lat) < 0.26);
             let sameDir = dot(facing0, obDir);
             var passSign = sideSign;
             if (!isStat && sameDir < -0.25) { passSign = 1.0; }
-            let clearNeed = max(0.0, (selfR + ob.pos.w + select(0.45, 1.15, isStat || isVeh)) - abs(lat));
-            let gain = select(select(0.65, 1.15, isPeerMount || isCap), 2.1, isStat || isVeh);
-            steerRightM += passSign * (0.45 + clearNeed) * prox * gain;
+            let clearNeed = max(0.0, (selfR + ob.pos.w + select(0.45, 1.05, isStat || isVeh)) - abs(lat));
+            let gain = select(select(0.60, 1.05, isPeerMount || isCap), 1.85, isStat || isVeh);
+            steerRightM += passSign * (0.42 + clearNeed) * prox * gain;
           }
           if (!streetMountStopped && fwd > 0.10 && gap < select(0.65, 1.25, isStat || isVeh || isPeerMount) && abs(lat) < (selfR + ob.pos.w) * 0.92) {
             let qCap = clamp(gap / select(0.65, 1.25, isStat || isVeh || isPeerMount), 0.0, 1.0);
@@ -762,10 +857,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
           if (pen > 0.0) {
             if (isStat) { sawStatic = true; }
             let latPush = dot(sep, right0);
-            let pushSign = select(sign(latPush), select(-1.0, 1.0, lat < 0.0), abs(latPush) < 0.15);
-            let wPush = select(select(0.65, 1.05, isCap || isVeh), 1.65, isStat);
-            pushRightM += pushSign * (pen + select(0.05, 0.22, isStat)) * wPush;
-            if (fwd > 0.0) { moveFrac = min(moveFrac, 0.06); }
+            let pushSign = select(sign(latPush), select(select(-1.0, 1.0, lat < 0.0), tieBias, abs(lat) < 0.22), abs(latPush) < 0.22);
+            // Half-step peer-peer separation (0.48) prevents 2x mutual overshoot oscillation; full resolution for solid static/vehicle.
+            let wPush = select(select(0.48, 0.85, isCap || isVeh), 1.05, isStat);
+            pushRightM += pushSign * (pen + select(0.02, 0.08, isStat)) * wPush;
+            if (fwd > 0.0) { moveFrac = min(moveFrac, 0.08); }
           }
         }
       }
@@ -775,16 +871,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         max(0.22, streetMountHalfW - 0.08),
         streetMountOnDeck
       );
-      let wantRightM = clamp(prefRightM + clamp(steerRightM, -maxLat * 1.4, maxLat * 1.4), -maxLat, maxLat);
-      let latRate = select(1.85, 3.6, sawStatic || abs(pushRightM) > 0.05);
+      let wantRightM = clamp(prefRightM + clamp(steerRightM, -maxLat * 1.35, maxLat * 1.35), -maxLat, maxLat);
+      let latRate = select(1.75, 3.2, sawStatic || abs(pushRightM) > 0.05);
       let maxLatStep = dt * latRate;
-      // Eased toward where it would be, never stepped past it: the way aside a body asks depends on where the mount
-      // already is, more than one for one, so a full step each dispatch would overshoot and flick it back and forth.
-      let smoothRightM = curRightM + clamp((wantRightM - curRightM) * (1.0 - exp(-dt * 6.0)), -maxLatStep, maxLatStep);
-      // Back within the way at the pace it steers by, never snapped there when what drew it out is passed;
-      // on bridges/decks clamp strictly inside the handrails so mounts never step off into the river.
+      // Eased toward where it would be, never stepped past it; push impulse is strictly dt-rate-limited so
+      // overlapping bodies separate smoothly over frames with zero violent teleport or ping-pong bounce.
+      let smoothRightM = curRightM + clamp((wantRightM - curRightM) * (1.0 - exp(-dt * 5.5)), -maxLatStep, maxLatStep);
       let latBound = select(max(maxLat, abs(curRightM) - maxLatStep), maxLat, streetMountOnDeck);
-      let finalRightM = clamp(smoothRightM + clamp(pushRightM, -1.6, 1.6), -latBound, latBound);
+      let maxPushStep = dt * select(2.2, 3.8, sawStatic);
+      let finalRightM = clamp(smoothRightM + clamp(pushRightM, -maxPushStep, maxPushStep), -latBound, latBound);
       let newLat = finalRightM * streetMountGoing;
       let latVel = select(0.0, (finalRightM - curRightM) / max(dt, 0.016), dt > 1e-4);
       let newDelay = curDelay + select(0.0, dt * (1.0 - moveFrac), !streetMountStopped && dt > 0.0);
@@ -796,13 +891,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       if (moveFrac < 0.14) { streetMountStopped = true; }
       moveAmt = select(clamp((streetMountSpeed * moveFrac) / 2.2, 0.20, 1.0), 0.0, streetMountStopped);
 
-      // The horse turns to the way it is going, the way's own heading and its going aside together, eased there.
+      // The horse turns smoothly toward its filtered velocity vector (deadband suppresses micro-correction yaw jitter).
       let baseYaw = atan2(facing0.x, facing0.y);
-      let travelVec = facing0 * max(0.45, streetMountSpeed * moveFrac) + right0 * clamp(latVel, -2.4, 2.4);
+      let effLatVel = clamp(latVel, -1.35, 1.35) * smoothstep(0.18, 0.65, abs(latVel));
+      let travelVec = facing0 * max(0.55, streetMountSpeed * moveFrac) + right0 * effLatVel;
       let targetYaw = select(baseYaw, atan2(travelVec.x, travelVec.y), !streetMountStopped);
       let prevYaw = select(baseYaw, av.w, hasInit);
-      let maxTurn = dt * 3.0;
-      walkYaw = prevYaw + clamp(herdTurnDelta(prevYaw, targetYaw) * (1.0 - exp(-dt * 8.0)), -maxTurn, maxTurn);
+      let maxTurn = dt * 2.4;
+      walkYaw = prevYaw + clamp(herdTurnDelta(prevYaw, targetYaw) * (1.0 - exp(-dt * 6.5)), -maxTurn, maxTurn);
       herdAvoid[idx] = vec4f(newLat, newDelay, t + 1.0, walkYaw);
     } else {
       // Pasture livestock & loose caravan droves/riders: 2D world-space capsule avoidance + body turning.
@@ -846,14 +942,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
           let lookGap = select(1.15, 2.2, isStat || isCap || isVeh);
           if (gap < lookGap && fwd > -0.4) {
             let prox = 1.0 - clamp(max(gap, 0.0) / lookGap, 0.0, 1.0);
-            let tang = select(-selfRight, selfRight, lat < 0.0);
-            steerXZ += (sep * 0.65 + tang * 0.85) * prox * select(0.9, 1.8, isStat || isCap || isVeh);
+            let tangSign = select(select(-1.0, 1.0, lat < 0.0), select(-1.0, 1.0, (idx & 1u) == 0u), abs(lat) < 0.22);
+            let tang = selfRight * tangSign;
+            steerXZ += (sep * 0.65 + tang * 0.85) * prox * select(0.85, 1.65, isStat || isCap || isVeh);
             if (fwd > 0.1 && gap < 0.45 && abs(lat) < (selfR + ob.pos.w) * 0.8) {
               moveFrac = min(moveFrac, clamp(gap / 0.45, 0.12, 1.0));
             }
           }
           if (pen > 0.0) {
-            let wPush = select(0.58, 1.0, isStat || isCap || isVeh);
+            let wPush = select(0.48, 0.92, isStat || isCap || isVeh);
             pushXZ += sep * (pen + 0.02) * wPush;
             if (fwd > 0.0) { moveFrac = min(moveFrac, 0.15); }
           }
@@ -862,7 +959,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
       let onOrNearBridge = travelling && nearRouteBridge;
       let decay = exp(-dt * select(0.45, 2.5, onOrNearBridge));
-      let stepVec = clamp(steerXZ, vec2f(-2.0), vec2f(2.0)) * dt * 1.35 + clamp(pushXZ, vec2f(-0.75), vec2f(0.75));
+      let pushLen = length(pushXZ);
+      let maxPush = dt * 3.0;
+      let clampedPush = select(pushXZ, pushXZ * (maxPush / max(pushLen, 1e-4)), pushLen > maxPush);
+      let stepVec = clamp(steerXZ, vec2f(-1.8), vec2f(1.8)) * dt * 1.25 + clampedPush;
       var candOff = curOff * decay + stepVec;
       let maxOff = max(abs(roamR) + ${HERD_AVOID_BEYOND_ROAM_M.toFixed(1)}, ${HERD_AVOID_LEAST_M.toFixed(1)});
       let candLen = length(candOff);
@@ -881,14 +981,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let finalOff = select(select(curOff, clampedOff, drySafe), clampedOff, onOrNearBridge);
       worldXZ = nomXZ + finalOff;
       let dispVel = select(vec2f(0.0), (finalOff - curOff) / max(dt, 0.016), dt > 1e-4);
+      let dispSpd = length(dispVel);
+      let effDisp = dispVel * smoothstep(0.18, 0.65, dispSpd);
       let baseSpd = select(0.65, 1.25, species == 3u) * moveAmt * moveFrac;
-      let combinedV = selfDir * baseSpd + dispVel;
+      let combinedV = selfDir * baseSpd + effDisp;
       let vLen = length(combinedV);
       let prevYaw = select(walkYaw, av.w, hasInit);
-      let targetYaw = select(walkYaw, atan2(combinedV.x, combinedV.y), vLen > 0.18);
-      let maxTurn = dt * 2.4;
-      walkYaw = prevYaw + clamp(herdTurnDelta(prevYaw, targetYaw) * (1.0 - exp(-dt * 8.0)), -maxTurn, maxTurn);
-      moveAmt = max(moveAmt * moveFrac, clamp(length(dispVel) / 1.4, 0.0, 0.85));
+      let targetYaw = select(walkYaw, atan2(combinedV.x, combinedV.y), vLen > 0.22);
+      let maxTurn = dt * 2.0;
+      walkYaw = prevYaw + clamp(herdTurnDelta(prevYaw, targetYaw) * (1.0 - exp(-dt * 6.5)), -maxTurn, maxTurn);
+      moveAmt = max(moveAmt * moveFrac, clamp(dispSpd / 1.6, 0.0, 0.75));
       herdAvoid[idx] = vec4f(finalOff.x, finalOff.y, t + 1.0, walkYaw);
     }
   }

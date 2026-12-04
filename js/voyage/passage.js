@@ -280,6 +280,9 @@ export function stepVoyage(voyage, realDt, { boat, weatherIntervalMs = 15 * 6000
   const days = gameDt / 86400;
   voyage.provisions.food = Math.max(0, voyage.provisions.food - days);
   voyage.provisions.water = Math.max(0, voyage.provisions.water - days);
+  if (boat && Number.isFinite(boat.provisionDays)) {
+    boat.provisionDays = Math.min(120, Math.max(0, Math.round(Math.min(voyage.provisions.food, voyage.provisions.water))));
+  }
   // Scurvy comes of weeks without fresh food: it is counted from the last port that filled the stores.
   const elapsedDays = (voyage.dateMs - (voyage.freshStoresMs ?? voyage.startMs)) / DAY_MS;
   const scurvy = elapsedDays > 56 ? (elapsedDays - 56) * 0.004 : 0;

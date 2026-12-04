@@ -1,0 +1,436 @@
+{
+ "format": "waterworld.botanical-flora",
+ "version": 3,
+ "generator": "scripts/prepare-botanical-flora.mjs",
+ "types": [
+  {
+   "id": 0,
+   "name": "wildOat-a",
+   "role": 2,
+   "sourceTriangles": 452,
+   "organs": 82,
+   "vertices": 1136,
+   "clusters": 11,
+   "height": 0.9478,
+   "sway": 0.4869,
+   "span": 1.25,
+   "entries": {
+    "clusters": 11,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.17287457427978517,
+    "firstError": 0.17287457427978517,
+    "lastError": 0.30020115378074436,
+    "hops": 2
+   }
+  },
+  {
+   "id": 1,
+   "name": "wildOat-b",
+   "role": 2,
+   "sourceTriangles": 368,
+   "organs": 66,
+   "vertices": 930,
+   "clusters": 8,
+   "height": 0.9686,
+   "sway": 0.671,
+   "span": 1,
+   "entries": {
+    "clusters": 8,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.17667085247039796,
+    "firstError": 0.17667085247039796,
+    "lastError": 0.2780101917997071,
+    "hops": 2
+   }
+  },
+  {
+   "id": 2,
+   "name": "brome-a",
+   "role": 1,
+   "sourceTriangles": 362,
+   "organs": 61,
+   "vertices": 920,
+   "clusters": 8,
+   "height": 0.6766,
+   "sway": 0.4512,
+   "span": 0.85,
+   "entries": {
+    "clusters": 8,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.12340286693572998,
+    "firstError": 0.12340286693572998,
+    "lastError": 0.20875476515094543,
+    "hops": 2
+   }
+  },
+  {
+   "id": 3,
+   "name": "cocksfoot-a",
+   "role": 0,
+   "sourceTriangles": 456,
+   "organs": 56,
+   "vertices": 1037,
+   "clusters": 10,
+   "height": 0.7755,
+   "sway": 0.391,
+   "span": 1.08,
+   "entries": {
+    "clusters": 10,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.14181048316955566,
+    "firstError": 0.14181048316955566,
+    "lastError": 0.312094472515526,
+    "hops": 2
+   }
+  },
+  {
+   "id": 4,
+   "name": "cocksfoot-b",
+   "role": 0,
+   "sourceTriangles": 374,
+   "organs": 45,
+   "vertices": 849,
+   "clusters": 8,
+   "height": 0.7594,
+   "sway": 0.4046,
+   "span": 1.21,
+   "entries": {
+    "clusters": 8,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.13852011737823486,
+    "firstError": 0.13852011737823486,
+    "lastError": 0.26279482458006637,
+    "hops": 3
+   }
+  },
+  {
+   "id": 5,
+   "name": "ribwort-a",
+   "role": 0,
+   "sourceTriangles": 204,
+   "organs": 22,
+   "vertices": 400,
+   "clusters": 5,
+   "height": 0.4552,
+   "sway": 0.4435,
+   "span": 0.55,
+   "entries": {
+    "clusters": 5,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.0830331579208374,
+    "firstError": 0.0830331579208374,
+    "lastError": 0.13712332533848687,
+    "hops": 2
+   }
+  },
+  {
+   "id": 6,
+   "name": "ryegrass-clump",
+   "role": 0,
+   "sourceTriangles": 448,
+   "organs": 60,
+   "vertices": 928,
+   "clusters": 9,
+   "height": 0.4389,
+   "sway": 0.3925,
+   "span": 0.68,
+   "entries": {
+    "clusters": 9,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.08005602207183839,
+    "firstError": 0.08005602207183839,
+    "lastError": 0.14627100703268964,
+    "hops": 2
+   }
+  },
+  {
+   "id": 7,
+   "name": "clover-daisy",
+   "role": 0,
+   "sourceTriangles": 564,
+   "organs": 82,
+   "vertices": 1273,
+   "clusters": 11,
+   "height": 0.6846,
+   "sway": 0.5819,
+   "span": 0.77,
+   "entries": {
+    "clusters": 11,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.12487857341766356,
+    "firstError": 0.12487857341766356,
+    "lastError": 0.2112804749979728,
+    "hops": 2
+   }
+  },
+  {
+   "id": 8,
+   "name": "field-poppy",
+   "role": 2,
+   "sourceTriangles": 376,
+   "organs": 48,
+   "vertices": 849,
+   "clusters": 9,
+   "height": 0.8185,
+   "sway": 0.6493,
+   "span": 0.85,
+   "entries": {
+    "clusters": 9,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.14929636459350587,
+    "firstError": 0.14929636459350587,
+    "lastError": 0.2613762244572269,
+    "hops": 3
+   }
+  },
+  {
+   "id": 9,
+   "name": "upland-thyme-fescue",
+   "role": 1,
+   "sourceTriangles": 394,
+   "organs": 55,
+   "vertices": 849,
+   "clusters": 9,
+   "height": 0.3265,
+   "sway": 0.3147,
+   "span": 0.81,
+   "entries": {
+    "clusters": 9,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.068,
+    "firstError": 0.068,
+    "lastError": 0.14938454840677912,
+    "hops": 3
+   }
+  },
+  {
+   "id": 10,
+   "name": "broomsedge-a",
+   "role": 1,
+   "sourceTriangles": 750,
+   "organs": 87,
+   "vertices": 1547,
+   "clusters": 15,
+   "height": 1.0359,
+   "sway": 0.7068,
+   "span": 1.61,
+   "entries": {
+    "clusters": 15,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.18894511528015137,
+    "firstError": 0.18894511528015137,
+    "lastError": 0.4418683200726961,
+    "hops": 2
+   }
+  },
+  {
+   "id": 11,
+   "name": "broomsedge-b",
+   "role": 1,
+   "sourceTriangles": 584,
+   "organs": 64,
+   "vertices": 1213,
+   "clusters": 12,
+   "height": 0.9926,
+   "sway": 0.715,
+   "span": 1.6,
+   "entries": {
+    "clusters": 12,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.18104684143066405,
+    "firstError": 0.18104684143066405,
+    "lastError": 0.37655112970858007,
+    "hops": 3
+   }
+  },
+  {
+   "id": 12,
+   "name": "sourPaspalum",
+   "role": 0,
+   "sourceTriangles": 330,
+   "organs": 45,
+   "vertices": 729,
+   "clusters": 8,
+   "height": 0.3958,
+   "sway": 0.4463,
+   "span": 0.63,
+   "entries": {
+    "clusters": 8,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.07218773832321167,
+    "firstError": 0.07218773832321167,
+    "lastError": 0.14918849939271817,
+    "hops": 3
+   }
+  },
+  {
+   "id": 13,
+   "name": "nutSedge",
+   "role": 0,
+   "sourceTriangles": 550,
+   "organs": 81,
+   "vertices": 1115,
+   "clusters": 10,
+   "height": 0.4258,
+   "sway": 0.3856,
+   "span": 0.64,
+   "entries": {
+    "clusters": 10,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.07765706405639648,
+    "firstError": 0.07765706405639648,
+    "lastError": 0.1601980978349748,
+    "hops": 3
+   }
+  },
+  {
+   "id": 14,
+   "name": "carpet-tuft",
+   "role": 0,
+   "sourceTriangles": 296,
+   "organs": 44,
+   "vertices": 666,
+   "clusters": 7,
+   "height": 0.3096,
+   "sway": 0.4143,
+   "span": 0.56,
+   "entries": {
+    "clusters": 7,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.068,
+    "firstError": 0.068,
+    "lastError": 0.1684019777374308,
+    "hops": 2
+   }
+  },
+  {
+   "id": 15,
+   "name": "strand-sandbur",
+   "role": 2,
+   "sourceTriangles": 340,
+   "organs": 46,
+   "vertices": 719,
+   "clusters": 8,
+   "height": 0.348,
+   "sway": 0.2174,
+   "span": 0.62,
+   "entries": {
+    "clusters": 8,
+    "farChunks": 2
+   },
+   "chain": {
+    "baseTriangles": 48,
+    "steps": 18,
+    "coreTriangles": 12,
+    "farFirst": 0,
+    "baseError": 0.068,
+    "firstError": 0.068,
+    "lastError": 0.13788544500196506,
+    "hops": 3
+   }
+  }
+ ],
+ "atlas": {
+  "words": 133820,
+  "bytes": 535280,
+  "sha256": "4966a6e8d69cf711bc8f2f5bb89394f8e13006848ffcc09de2562033cc30bce8",
+  "gzip": {
+   "file": "atlas.bin.gz",
+   "bytes": 212750,
+   "sha256": "171389c6792724a3e98ddcd68158aa2520359d5bb62b4c383742fa060c282c47"
+  },
+  "clusters": 148,
+  "sourceTriangles": 6848
+ },
+ "bakeMs": 73
+}

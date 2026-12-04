@@ -389,7 +389,7 @@ export function createVoyageController(cfg) {
     pursuit.actionTriggered = false;
 
     // Ensure sails are set so the ship makes way toward the target
-    if (voyage.canvas === 'hove' || voyage.canvas === 'bare') {
+    if (voyage.canvas === 'hove' || voyage.canvas === 'furl') {
       orderCanvas('full');
     }
 
@@ -460,12 +460,16 @@ export function createVoyageController(cfg) {
     const dirX = dist > 1e-3 ? dx / dist : 0;
     const dirZ = dist > 1e-3 ? dz / dist : -1;
 
-    // Continuously steer the helmsman toward the target ship's live 3D position
+    // Continuously steer the helmsman toward the target ship's live 3D position without resetting beat/irons timers every frame
     if (!manualHelm) {
       helmsman.engaged = true;
       const brgTrue = voyageWrap360((Math.atan2(dx, -dz) * 180) / Math.PI);
       const compassTarget = voyageWrap360(brgTrue - (voyage.variation ?? 0));
-      orderCourse(helmsman, compassTarget, { beat: true });
+      const deltaC = Math.abs(((compassTarget - helmsman.compassCourse + 540) % 360) - 180);
+      if (deltaC > 4 || !helmsman.beat) {
+        helmsman.compassCourse = compassTarget;
+        helmsman.beat = true;
+      }
       voyage.compassCourse = helmsman.compassCourse;
     }
 
@@ -804,6 +808,10 @@ export function createVoyageController(cfg) {
     return pursuit.active && !pursuit.battleRangeReached ? warpTier('watch').rate : 1;
   };
   function setWarp(requested) {
+    if (warpTier(requested).rate > 1 && ((boat.mooringRestraint ?? 0) > 0.08 || boat.anchorDeployed)) {
+      showToast((boat.mooringRestraint ?? 0) > 0.08 ? 'Cast off mooring lines before warping time.' : 'Weigh anchor before warping time.', 5);
+      return;
+    }
     const limit = warpLimitInAction();
     if (warpTier(requested).rate > limit && limit <= 1) {
       const peril = shipInPeril();
@@ -973,7 +981,8 @@ export function createVoyageController(cfg) {
     approach.landHoCalled = false;
     approach.landSighted = null;
     approach.forceCoastLatLon = null;
-    approach.offset = t?.worldOffset ? { x: t.worldOffset.x, z: t.worldOffset.z } : { x: 0, z: 0 };
+    const tOff = t?.getWorldOffset?.() ?? null;
+    approach.offset = tOff ? { x: tOff.x, z: tOff.z } : { x: 0, z: 0 };
     approach.committed = true;
     approach.lastBoat = { x: boat.x, z: boat.z };
   }
@@ -1048,11 +1057,13 @@ export function createVoyageController(cfg) {
   // ------------------------------------------------------------------ Per-frame
   function steer(dt) {
     if (!voyage || manualHelm || !helmsman.engaged) return;
+    if ((boat.mooringRestraint ?? 0) > 0.08 || boat.anchorDeployed || boat.aground) return;
     steerHelmsman(helmsman, boat, dt, {
       windSpeed: P.windSpeed,
       windDirection: (P.windDir * Math.PI) / 180,
       variation: voyage.variation,
       gameDt: dt * voyage.rate,
+      terrain: getTerrain(),
     });
   }
 
@@ -1067,10 +1078,15 @@ export function createVoyageController(cfg) {
 
   function update(dt, now = typeof performance !== 'undefined' ? performance.now() : 0) {
     if (!voyage || !(dt > 0)) return { spectrum: false, env: false };
-    // Time must not race past a ship that has taken the ground.
-    if (voyage.rate > 1.05 && (boat.aground || boat.coastBlocked || boat.shoalScraping)) {
+    // Time must not race past a ship that has taken the ground, is moored fast, or rides at anchor.
+    if (voyage.rate > 1.05 && (boat.aground || boat.coastBlocked || boat.shoalScraping || (boat.mooringRestraint ?? 0) > 0.08 || boat.anchorDeployed)) {
       setWarp('deck');
-      showToast('She has taken the ground. Time slowed to deck watch: take the helm and work her off.', 8);
+      const reason = (boat.mooringRestraint ?? 0) > 0.08
+        ? 'She is moored fast. Time slowed to deck watch.'
+        : boat.anchorDeployed
+          ? 'She rides at anchor. Time slowed to deck watch.'
+          : 'She has taken the ground. Time slowed to deck watch: take the helm and work her off.';
+      showToast(reason, 8);
     }
     const actionLimit = warpLimitInAction();
     if (voyage.rate > actionLimit * 1.05 || warpTier(voyage.tier).rate > actionLimit) {
@@ -1300,6 +1316,8 @@ export function createVoyageController(cfg) {
           vessels: cfg.getVessels?.() ?? null,
           marineLife: cfg.getMarineLife?.() ?? null,
           dolphins: cfg.getDolphins?.() ?? null,
+          anchor: cfg.getAnchor?.() ?? null,
+          dockingBoarding: cfg.getDockingBoarding?.() ?? null,
         });
         approach.offset = { x: 0, z: 0 };
         approach.committed = true;
@@ -1315,9 +1333,9 @@ export function createVoyageController(cfg) {
           }
         }
       }
-      // Keep lat/lon strictly locked to the 3D coastal terrain while inside the pack.
+      // Keep lat/lon strictly locked to the 3D coastal terrain while inside the pack (`activeTerrain.region` already includes worldOffset).
       if (regionLatLon && activeTerrain.region && tDist < span * 1.5) {
-        const g = regionLatLon(activeTerrain, boat.x - approach.offset.x, boat.z - approach.offset.z);
+        const g = regionLatLon(activeTerrain, boat.x, boat.z);
         if (g && Number.isFinite(g.latitude) && Number.isFinite(g.longitude)) {
           voyage.true.lat = g.latitude;
           voyage.true.lon = g.longitude;
@@ -1684,6 +1702,8 @@ export function createVoyageController(cfg) {
                 vessels: cfg.getVessels?.() ?? null,
                 marineLife: cfg.getMarineLife?.() ?? null,
                 dolphins: cfg.getDolphins?.() ?? null,
+                anchor: cfg.getAnchor?.() ?? null,
+                dockingBoarding: cfg.getDockingBoarding?.() ?? null,
               });
               approach.offset = { x: 0, z: 0 };
               approach.committed = true;
@@ -1944,10 +1964,19 @@ export function createVoyageController(cfg) {
       boat.aground = false;
       boat.coastBlocked = false;
       boat.shoalScraping = false;
-      helmsman.compassCourse = (bearing - (voyage.variation ?? 0) + 360) % 360;
+      boat.groundingContact = null;
+      boat.groundingRoll = 0;
+      boat.groundingPitch = 0;
+      cfg.onPilotOut?.();
+      const outCompass = (bearing - (voyage.variation ?? 0) + 360) % 360;
+      // Set voyage.compassCourse BEFORE promoteActive() so promoteActive() never overwrites it with the stale dock heading!
+      voyage.compassCourse = outCompass;
+      helmsman.compassCourse = outCompass;
       helmsman.engaged = true;
       manualHelm = false;
+      if (voyage.canvas === 'furl') orderCanvas('full');
       if (voyage.passive) promoteActive();
+      orderCourse(helmsman, outCompass, { beat: helmsman.beat });
       addLog(voyage, `Dropped the pilot in open water, ${Math.round(clearKm / 5.556)} leagues off the port.`, 'order');
       emit('change');
       return { bearing, lat: out.lat, lon: out.lon };
