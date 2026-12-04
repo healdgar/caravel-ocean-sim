@@ -11,7 +11,7 @@ import {createTaskYieldBudget} from './task-yield.js';
 import {CONTINUUM_RECORD_WORDS,continuumRoom} from './continuum-format.js';
 import {CONTINUUM_ROW} from './wgsl/continuum-cut.js';
 import {CONTINUUM_WIND_BONES,CONTINUUM_WIND_POSE,CONTINUUM_WIND_SKELETON} from './wgsl/continuum-wind.js';
-import {createContinuumScene,requestContinuumAtlas,requestContinuumPrograms,requestContinuumView} from './continuum-scene.js';
+import {continuumShouldProgressiveUpgrade,createContinuumScene,requestContinuumAtlas,requestContinuumPrograms,requestContinuumView} from './continuum-scene.js';
 import {CONTINUUM_CARD_TINT_FOREST} from './wgsl/continuum-cards.js';
 import {FOREST_PHENOLOGY,forestSeasonTable,forestYearPhase} from './forest-phenology.js';
 import {forestBarkOfMaterials} from './forest-bark.js';
@@ -621,7 +621,10 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
     // programs binding as many pages as the atlas takes. Mobile and 128 MiB storage-binding GPUs load the compact
     // mobile continuum pack (26.5 MB vs 807 MB) so the atlas fits one page and stays safely inside mobile VRAM.
     const compactContinuum=isMobile||(device.limits?.maxStorageBufferBindingSize??Infinity)<256*1024*1024;
-    const assets=forestContinuumAssetsFor(m,{mobile:compactContinuum});
+    const fullAssets=forestContinuumAssetsFor(m,{mobile:false});
+    const compactAssets=forestContinuumAssetsFor(m,{mobile:true});
+    const progressiveForest=!compactContinuum&&compactAssets!==fullAssets&&continuumShouldProgressiveUpgrade(device,fullAssets['atlas.bin.gz']);
+    const assets=(compactContinuum||progressiveForest)?compactAssets:fullAssets;
     const atlasReady=requestContinuumAtlas(device,`forest ${assets['manifest.json']}`,()=>loadForestContinuum({assets})),pages=atlasReady.then(a=>a.pages.length);
     const ready=Promise.all([
       atlasReady,
@@ -741,15 +744,15 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
     };
     // One scene as large as the roots held: every root may stand in view at once, and every skeleton before them. Made
     // anew when the roots grow.
-    const makeScene=()=>{
+    const makeScene=(force=false)=>{
       ensureBlockBuffers();
       const capacity=Math.max(1,Math.min(rootCapacity,Math.floor(Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize)/(CONTINUUM_RECORD_WORDS*4))));
-      if(scene?.capacity===capacity){standGroup=standBindGroup();blockGroup=blockBindGroup();windGroup=windBindGroup();return;}
+      if(!force&&scene?.capacity===capacity){standGroup=standBindGroup();blockGroup=blockBindGroup();windGroup=windBindGroup();return;}
       if(scene)retire([scene]);
       const {room}=continuumRoom(atlas.types,new Array(atlas.types.length).fill(capacity));
       scene=createContinuumScene({device,atlas,programs,capacity,room,view,poseRoom:skeletonRoom+capacity*CONTINUUM_WIND_POSE,frame:frameUBO,shadowUniform,samples,label:'forest',written:true,profile:'forest'});
       scene.setCount(capacity);scene.setWorldOffset(shiftX,shiftZ);
-      if(forestCards)scene.setCards(forestCards.atlas,forestCards.renderer,forestCards.bindings);
+      if(forestCards&&forestCards.renderer?.paging===programs.paging)scene.setCards(forestCards.atlas,forestCards.renderer,forestCards.bindings);
       standGroup=standBindGroup();blockGroup=blockBindGroup();windGroup=windBindGroup();standChanged=true;
     };
     const standBindGroup=()=>device.createBindGroup({label:'forest stand',layout:standLayout,entries:[
@@ -879,8 +882,6 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
     makeScene();
     // The view's groups: the land's scene (its frame, sky, light and shadow map), the clouds, and the pack's maps.
     const sceneIds=[0,1,2,3,4,5,6,19,20,21,24];
-    const sceneGroup=device.createBindGroup({label:'forest scene',layout:view.pipeline.getBindGroupLayout(0),entries:resources.filter(([i])=>sceneIds.includes(i)).map(([binding,resource])=>({binding,resource}))});
-    const cloudGroup=clouds.bindVolume(view.pipeline,'shadow');
     const surfaceEntries=[];
     for(let family=0;family<4;family++){
       const texture=surfaces.families[family]??surfaces.families[0];
@@ -888,26 +889,65 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
     }
     // The same surfaces cut its leaves' shadows (the forest material's shadow, its group 2).
     const surfaceOwn=[...surfaceEntries,{binding:8,resource:nativeSampler},{binding:9,resource:nativeRepeatSampler},{binding:10,resource:{buffer:materials}}];
-    const surfaceGroup=device.createBindGroup({label:'forest surfaces',layout:view.pipeline.getBindGroupLayout(3),entries:surfaceOwn});
+    const buildViewGroups=targetView=>({
+      sceneGroup:device.createBindGroup({label:'forest scene',layout:targetView.pipeline.getBindGroupLayout(0),entries:resources.filter(([i])=>sceneIds.includes(i)).map(([binding,resource])=>({binding,resource}))}),
+      cloudGroup:clouds.bindVolume(targetView.pipeline,'shadow'),
+      surfaceGroup:device.createBindGroup({label:'forest surfaces',layout:targetView.pipeline.getBindGroupLayout(3),entries:surfaceOwn}),
+    });
+    let {sceneGroup,cloudGroup,surfaceGroup}=buildViewGroups(view);
     // Bake relightable octahedral G-buffer cards for all P tree types on the GPU once surfaces are ready.
-    requestContinuumCardRenderer({device,shader,format,samples,pages:atlas.pages.length}).then(async cardRenderer=>{
-      if(destroyed)return;
+    const bakeForestCardsFor=targetAtlas=>requestContinuumCardRenderer({device,shader,format,samples,pages:targetAtlas.pages.length}).then(async cardRenderer=>{
+      if(destroyed||atlas!==targetAtlas)return;
       const cardBindings=createContinuumCardSceneBindings({device,renderer:cardRenderer,resources,clouds});
       const cardAtlas=await bakeContinuumCardAtlas({
-        device,shader,renderer:cardRenderer,atlas,material:view.material,
+        device,shader,renderer:cardRenderer,atlas:targetAtlas,material:view.material,
         typeIds:Array.from({length:P},(_,i)=>i),
         bakeGroup0Entries:surfaceOwn,cellSize:isMobile?32:128,batchSize:1,tintMode:CONTINUUM_CARD_TINT_FOREST,salt:3,
         // A deciduous kind is baked bare as well, its winter crown (js/forest-phenology.js).
         bareTypes:m.prototypes.flatMap((p,i)=>FOREST_PHENOLOGY[p.species]?[i]:[]),
-        isCancelled:()=>destroyed,label:'forest cards',
+        isCancelled:()=>destroyed||atlas!==targetAtlas,label:'forest cards',
       });
       if(!cardAtlas)return;
-      if(destroyed){cardAtlas.destroy();return;}
+      if(destroyed||atlas!==targetAtlas){cardAtlas.destroy();return;}
+      const prevCards=forestCards;
       forestCards={atlas:cardAtlas,renderer:cardRenderer,bindings:cardBindings};
       scene?.setCards(cardAtlas,cardRenderer,cardBindings);
+      if(prevCards?.atlas)retire([prevCards.atlas]);
     }).catch(error=>console.error('Forest octahedral card bake failed:',error));
+    bakeForestCardsFor(atlas);
     const continuumStats=atlas.manifest.totals;
+    stats.continuumTier=(compactContinuum||progressiveForest)?'compact':'full';
     stats.continuum={types:continuumStats.types,clusters:continuumStats.clusters,vertices:continuumStats.vertices,atlasBytes:atlas.atlasBytes??atlas.words.byteLength,firstLayers};
+    let upgradeTimer=null;
+    if(progressiveForest){
+      upgradeTimer=setTimeout(()=>{
+        upgradeTimer=null;
+        if(destroyed||abort.signal.aborted)return;
+        const fullAtlasReady=requestContinuumAtlas(device,`forest ${fullAssets['manifest.json']}`,()=>loadForestContinuum({assets:fullAssets}));
+        const fullPages=fullAtlasReady.then(a=>a.pages.length);
+        Promise.all([
+          fullAtlasReady,
+          requestContinuumPrograms({device,shader,shadowFormat,pages:fullPages}),
+          requestContinuumView({device,shader,material:forestContinuumMaterial(terrainSource),format,samples,pages:fullPages}),
+        ]).then(([fullAtlas,fullPrograms,fullView])=>{
+          if(destroyed||abort.signal.aborted)return;
+          const fullTypes=fullAtlas.manifest.types;
+          if(fullTypes.length!==P||fullTypes.some((type,id)=>type.name!==names[id]))return;
+          const nextRest=new Float32Array(P*CONTINUUM_WIND_BONES*16);
+          fullTypes.forEach((type,id)=>nextRest.set(type.wind.bones,id*CONTINUUM_WIND_BONES*16));
+          device.queue.writeBuffer(windRest,0,nextRest);
+          const prevCards=forestCards;forestCards=null;
+          atlas=fullAtlas;programs=fullPrograms;view=fullView;
+          ({sceneGroup,cloudGroup,surfaceGroup}=buildViewGroups(fullView));
+          makeScene(true);
+          if(prevCards?.atlas)retire([prevCards.atlas]);
+          bakeForestCardsFor(fullAtlas);
+          const ft=fullAtlas.manifest.totals;
+          stats.continuumTier='full';
+          stats.continuum={types:ft.types,clusters:ft.clusters,vertices:ft.vertices,atlasBytes:fullAtlas.atlasBytes??fullAtlas.words.byteLength,firstLayers};
+        }).catch(()=>{});
+      },1200);
+    }
     // A ball finds its trees through these: one grid an array, built off the frame one after another, nearest
     // first, each serving as soon as it is ready; an array let go takes its grid with it.
     // A pack's trees are struck as the wood measured for their species (js/forest-trunk-shapes.js). Full-grown trees are
@@ -956,7 +996,7 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
       return null;
     };
     const saveStrikes=()=>{onStrikesChanged?.(forestStrikesToSave(strikes,strikeOrigin));};
-    const release=()=>{destroyed=true;abort.abort();forestCards?.atlas?.destroy?.();forestCards=null;for(const b of allocated)b.destroy();blocksBuf?.destroy();blockListBuf?.destroy();roots?.destroy();scene?.destroy();surfaces?.destroy();};
+    const release=()=>{destroyed=true;if(upgradeTimer!==null){clearTimeout(upgradeTimer);upgradeTimer=null;}abort.abort();forestCards?.atlas?.destroy?.();forestCards=null;for(const b of allocated)b.destroy();blocksBuf?.destroy();blockListBuf?.destroy();roots?.destroy();scene?.destroy();surfaces?.destroy();};
     return {stats,trunksReady,
       get trunks(){return trunkGrid;},
       updatePack(nextPack){

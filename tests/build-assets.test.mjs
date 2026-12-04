@@ -9,9 +9,9 @@ test('Pages uses versioned, byte-identical runtime assets and excludes inline me
   const html=await readFile(new URL('docs/index.html',root),'utf8');
   const manifest=JSON.parse(await readFile(new URL('docs/assets-manifest.json',root),'utf8'));
   assert.ok(Object.keys(manifest).length>40,'all runtime sound/model/terrain assets are represented');
-  // Code and shaders alone reached about 4.0 MiB. This trips before the
-  // smallest crew or wildlife model (over 1.3 MiB as base64) could fit inline.
-  assert.ok(Buffer.byteLength(html)<4.5*1024*1024,'optional media must not return to the initial HTML');
+  // Code and shaders alone reached ~4.5 MiB. This trips before the smallest
+  // crew or wildlife model (over 1.3 MiB as base64) could fit inline.
+  assert.ok(Buffer.byteLength(html)<5.0*1024*1024,'optional media must not return to the initial HTML');
   assert.ok(!/data:(audio\/mpeg|model\/gltf-binary|image\/png|image\/webp);base64,/.test(html));
   for(const [source,record]of Object.entries(manifest)){
     assert.match(source,/^assets\/[a-z0-9/.-]+$/);
@@ -41,7 +41,7 @@ test('downloads embed sailing and native forest maps; optional mature buffers us
     for(const source of Object.keys(manifest)){
       // Close-up forest geometry, wind weight tables, GPU meadow grass streams, the living board and the people's
       // continuum bodies are fetched when wanted: megabytes a downloaded page starts and sails without.
-      if(/^assets\/crew\/(continuum|wardrobe)\/[a-z-]+\/|^assets\/mobile-continuum\/crew\/|^assets\/mobile-continuum\/([^/]+-(forest|meadow)|vineyard|city|hair)\/.*\.gz$|^assets\/forest-scenery\/(saba|subtropical|portugal|northern)\/continuum\/.*\.gz$|^assets\/vineyard-continuum\/.*\.(gz|png|webp)$|^assets\/forest-scenery\/(saba|portugal)\/clusters\/(vertices|indices)\.bin\.gz$|^assets\/forest-scenery\/(saba|subtropical|portugal)\/wind\/weights\.bin\.gz$|^assets\/ground-cover\/(portugal|tropical)\/meadows-gpu\/.*\.gz$|\/surfaces\/.*\.gz$|^assets\/boards\/([^/]+\.world|partner-ports-1550\.json)$|^assets\/board\/(game|runtime)\.js$/.test(source)){
+      if(/^assets\/crew\/(continuum|wardrobe)\/[a-z-]+\/|^assets\/crew\/hair-continuum\/.*\.gz$|^assets\/city-continuum\/.*\.gz$|^assets\/mobile-continuum\/crew\/|^assets\/mobile-continuum\/([^/]+-(forest|meadow)|vineyard|city|hair)\/.*\.gz$|^assets\/forest-scenery\/(saba|subtropical|portugal|northern)\/continuum\/.*\.gz$|^assets\/vineyard-continuum\/.*\.(gz|png|webp)$|^assets\/forest-scenery\/(saba|portugal)\/clusters\/(vertices|indices)\.bin\.gz$|^assets\/forest-scenery\/(saba|subtropical|portugal)\/wind\/weights\.bin\.gz$|\/surfaces\/.*\.gz$|^assets\/boards\/[^/]+\.(world|json)$|^assets\/board\/(game|runtime)\.js$/.test(source)){
         assert.ok(html.includes('https://sixcailloux.com/waterworld/'+manifest[source].url),file+' uses exact optional close-up geometry');continue;
       }
       const bytes=await readFile(new URL(source,root));

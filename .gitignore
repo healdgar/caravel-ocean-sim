@@ -56,3 +56,7 @@ assets/forest-scenery/northern/indices.bin.gz
 # scripts/prepare-meadow-grass.mjs bakes them (their manifests, with each atlas's digest, are tracked).
 assets/ground-cover/*/meadows-gpu/atlas.bin.gz
 docs/assets/ground-cover/*/meadows-gpu/atlas.bin.*gz
+# Desktop Electron bundle dependencies, installers, and locally unpacked raw SSD packs
+desktop/node_modules/
+desktop/dist/
+desktop/raw-assets/

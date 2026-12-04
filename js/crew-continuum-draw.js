@@ -10,7 +10,7 @@
 import { loadCrewGLB } from './gltf.js';
 import { requestOnce } from './gpu-program-cache.js';
 import { continuumAtlasMetaWords, continuumAtlasTypes, continuumRoom, loadContinuumAtlas } from './continuum-format.js';
-import { requestContinuumPrograms, requestContinuumView, requestContinuumCapture, continuumCaptureDraw, uploadContinuumAtlas, createContinuumScene } from './continuum-scene.js';
+import { continuumShouldProgressiveUpgrade, requestContinuumPrograms, requestContinuumView, requestContinuumCapture, continuumCaptureDraw, uploadContinuumAtlas, createContinuumScene } from './continuum-scene.js';
 import { continuumGroundView } from './continuum-ground.js';
 import { transcodeBC7Texture } from './bc7-transcode.js';
 import { LAND_SHADOW_FORMAT } from './shadows.js';
@@ -77,12 +77,17 @@ async function crewContinuumFetch(path, fetchAsset) {
 }
 // One stream, unpacked and checked against its receipt (SHA-256 verified by default; opt out via ?verifyAssets=0 or false).
 async function crewContinuumStream(manifest, name, fetchAsset, paths = CREW_CONTINUUM_ASSETS[manifest.id], verifySha256 = undefined) {
-  const receipt = manifest.files[name], response = await crewContinuumFetch(paths[receipt.gzip.file], fetchAsset);
+  const receipt = manifest.files[name], streamUrl = paths[receipt.gzip.file], response = await crewContinuumFetch(streamUrl, fetchAsset);
   const bytes = new Uint8Array(await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   if (bytes.byteLength !== receipt.bytes) throw Error(`Crew continuum stream has the wrong size: ${manifest.id} ${name}`);
-  if (crewContinuumVerifyEnabled(verifySha256) && globalThis.crypto?.subtle?.digest) {
+  const storedCache = fetchAsset === fetch ? globalThis.__WATERWORLD_ASSET_CACHE__ : null;
+  const verifyParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('verifyAssets') : null;
+  const cacheHit = (response.headers?.get?.('X-Waterworld-Cache') || '').endsWith('-hit');
+  const alreadyVerified = verifyParam !== '1' && cacheHit && Boolean(storedCache?.isVerified?.(streamUrl, receipt.sha256));
+  if (!alreadyVerified && crewContinuumVerifyEnabled(verifySha256) && globalThis.crypto?.subtle?.digest) {
     const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes));
     if (Array.from(digest, (v) => v.toString(16).padStart(2, '0')).join('') !== receipt.sha256) throw Error(`Crew continuum stream failed verification: ${manifest.id} ${name}`);
+    storedCache?.markVerified?.(streamUrl, receipt.sha256);
   }
   return bytes;
 }
@@ -106,7 +111,8 @@ async function openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha
   let paths = garment ? CREW_CONTINUUM_GARMENT_ASSETS[id] : CREW_CONTINUUM_ASSETS[id];
   if (useMobile && CREW_CONTINUUM_MOBILE_ASSETS[id]) {
     const mobilePaths = CREW_CONTINUUM_MOBILE_ASSETS[id];
-    const hasMobile = await Promise.resolve()
+    const cachedMobile = fetchAsset === fetch && Boolean(globalThis.__WATERWORLD_ASSET_CACHE__?.hasCached?.(mobilePaths['manifest.json']));
+    const hasMobile = cachedMobile || await Promise.resolve()
       .then(() => fetchAsset(mobilePaths['manifest.json'], { method: 'HEAD' }))
       .then((r) => r.ok, () => false);
     if (hasMobile) {
@@ -117,7 +123,6 @@ async function openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha
   }
   const verify = Boolean(crewContinuumVerifyEnabled(verifySha256) && globalThis.crypto?.subtle?.digest);
   const codec = crewContinuumCodecs.find((c) => !c.feature || device.features.has(c.feature));
-  const absent = crewContinuumAbsent(paths, codec, fetchAsset);
   let atlas, picture, standIn;
   try {
     atlas = await loadContinuumAtlas({ assets: paths, validate: validateCrewContinuumManifest, label: `crew ${id}`, fetchAsset, verifySha256: verify });
@@ -126,11 +131,9 @@ async function openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha
       garment ? null : crewContinuumFetch(paths['body.glb'], fetchAsset).then((r) => r.arrayBuffer()).then(loadCrewGLB),
     ]);
   } catch (error) {
-    const missing = await absent;
+    const missing = await crewContinuumAbsent(paths, codec, fetchAsset);
     throw missing.length ? crewContinuumMissingError(missing, error) : error;
   }
-  const missing = await absent;
-  if (missing.length) throw crewContinuumMissingError(missing);
   const { manifest, words } = atlas, B = GPUBufferUsage;
   const uniform = (label, data) => {
     const buffer = device.createBuffer({ label, size: data.byteLength, usage: B.UNIFORM | B.COPY_DST });
@@ -167,16 +170,25 @@ async function openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha
 const crewContinuumBodyCache = new WeakMap();
 // A body on this device, fetched once. Resolves when it is wholly on the GPU. A body that is not baked rejects, naming
 // its missing files: nothing stands in for it.
-export function loadCrewContinuumBody(device, id, { fetchAsset = fetch, mobile, verifySha256 } = {}) {
+export function loadCrewContinuumBody(device, id, { fetchAsset = fetch, mobile, verifySha256, progressive = true } = {}) {
   let bodies = crewContinuumBodyCache.get(device);
   if (!bodies) crewContinuumBodyCache.set(device, (bodies = new Map()));
-  const key = `${id}:${crewContinuumIsMobile(device, mobile) ? 'm' : 'd'}`;
+  const fullPath = CREW_CONTINUUM_ASSETS[id]?.['atlas.bin.gz'];
+  const progressiveBody = mobile === undefined && progressive && !crewContinuumIsMobile(device)
+    && Boolean(CREW_CONTINUUM_MOBILE_ASSETS[id]) && continuumShouldProgressiveUpgrade(device, fullPath);
+  const useMobile = progressiveBody ? true : crewContinuumIsMobile(device, mobile);
+  const key = `${id}:${useMobile ? 'm' : 'd'}`;
   if (!bodies.has(key)) {
-    const pending = openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha256 });
+    const pending = openCrewContinuumBody(device, id, fetchAsset, { mobile: useMobile, verifySha256 });
     pending.catch(() => { if (bodies.get(key) === pending) bodies.delete(key); });
     bodies.set(key, pending);
   }
-  return bodies.get(key);
+  const result = bodies.get(key);
+  if (!progressiveBody) return result;
+  return result.then((body) => ({
+    ...body,
+    upgradeFull: () => loadCrewContinuumBody(device, id, { fetchAsset, mobile: false, verifySha256, progressive: false }),
+  }));
 }
 // Several bodies on this device. Those not baked fail the load together, in one error that names every missing file.
 export async function loadCrewContinuumBodies(device, ids, options) {
@@ -294,53 +306,69 @@ export function createCrewContinuumPoser({ device, pipeline, placed, palettes, l
 //   ground                      they stand on the land, on the ground the land draws; else `sea`: they are afloat
 export function createCrewContinuumBatch({ device, pipelines: P, body, capacity, first = 0, samples = 4, frame, hull, bones, actor, main, shadows, counted = null, ground = false, sea = !ground }) {
   const B = GPUBufferUsage;
-  const room = continuumRoom(body.types, [capacity]).room;
-  const scene = createContinuumScene({
-    device, atlas: body.atlas, programs: P.programs, capacity, room, view: P.view, poseRoom: capacity * CREW_CONTINUUM_POSE_VEC4S,
-    frame, shadowUniform: shadows.uniform, samples, label: `crew ${body.id}`, profile: 'people',
+  const retireLater = (resource) => {
+    if (!resource) return;
+    if (typeof device.queue?.onSubmittedWorkDone === 'function') device.queue.onSubmittedWorkDone().then(() => resource.destroy(), () => {});
+    else resource.destroy();
+  };
+  let activeBody = body;
+  let scene = createContinuumScene({
+    device, atlas: activeBody.atlas, programs: P.programs, capacity, room: continuumRoom(activeBody.types, [capacity]).room, view: P.view, poseRoom: capacity * CREW_CONTINUUM_POSE_VEC4S,
+    frame, shadowUniform: shadows.uniform, samples, label: `crew ${activeBody.id}`, profile: 'people',
   });
-  const orders = device.createBuffer({ label: `crew continuum ${body.id} orders`, size: Math.max(16, capacity * 4), usage: B.STORAGE | B.COPY_DST });
+  const orders = device.createBuffer({ label: `crew continuum ${activeBody.id} orders`, size: Math.max(16, capacity * 4), usage: B.STORAGE | B.COPY_DST });
   device.queue.writeBuffer(orders, 0, new Uint32Array(Math.max(4, capacity)));
-  const run = device.createBuffer({ label: `crew continuum ${body.id} stand`, size: 16, usage: B.UNIFORM | B.COPY_DST });
+  const run = device.createBuffer({ label: `crew continuum ${activeBody.id} stand`, size: 16, usage: B.UNIFORM | B.COPY_DST });
   const orderWords = new Uint32Array(Math.max(4, capacity)), runWords = new Uint32Array(4);
   const stand = ground ? P.stand.ashore : P.stand.afloat;
-  const standGroup = device.createBindGroup({
-    label: `crew continuum ${body.id} stand`, layout: stand.getBindGroupLayout(0),
+  const buildStandGroup = (b, s) => device.createBindGroup({
+    label: `crew continuum ${b.id} stand`, layout: stand.getBindGroupLayout(0),
     entries: [
       // Afloat, the stand reads nothing of the frame: the eye's place never decides who is drawn.
-      ...[frame, hull, bones, actor, orders, run, scene.records, scene.poses, body.rig, counted?.buffer ?? orders].map((buffer, binding) => ({ binding, resource: { buffer } }))
+      ...[frame, hull, bones, actor, orders, run, s.records, s.poses, b.rig, counted?.buffer ?? orders].map((buffer, binding) => ({ binding, resource: { buffer } }))
         .filter(({ binding }) => ground || binding > 0),
       ...(ground ? [{ binding: 10, resource: continuumGroundView(device) }] : []),
     ],
   });
+  let standGroup = buildStandGroup(activeBody, scene);
   // The material's group 0: the crew's own, then the body's picture, its sampler and its wear. Bound when first drawn.
-  const entries = [...main, { binding: 15, resource: body.albedo }, { binding: 16, resource: body.sampler }, { binding: 17, resource: { buffer: body.wear } }]
+  const bodyEntries = (b) => [...main, { binding: 15, resource: b.albedo }, { binding: 16, resource: b.sampler }, { binding: 17, resource: { buffer: b.wear } }]
     .map((resource, binding) => (resource?.resource !== undefined && resource?.binding !== undefined ? resource : { binding, resource }));
   const hairEntries = main.map((resource, binding) => (resource?.resource !== undefined && resource?.binding !== undefined ? resource : { binding, resource }));
   let view = null, under;
-  const viewGroups = () => (view ??= [device.createBindGroup({ label: `crew continuum ${body.id}`, layout: P.view.pipeline.getBindGroupLayout(0), entries }), shadows.bind(P.view.pipeline)]);
-  const capture = () => (under === undefined ? (under = continuumCaptureDraw(P.capture, entries, shadows)) : under);
+  const viewGroups = () => (view ??= [device.createBindGroup({ label: `crew continuum ${activeBody.id}`, layout: P.view.pipeline.getBindGroupLayout(0), entries: bodyEntries(activeBody) }), shadows.bind(P.view.pipeline)]);
+  const capture = () => (under === undefined ? (under = continuumCaptureDraw(P.capture, bodyEntries(activeBody), shadows)) : under);
 
   // Paired algorithmic strand hair & beard scene sharing `scene.poses`.
+  let activeHair = P.hair ?? null;
   let hairScene = null, hairInfo = null, hairStandGroup = null, hairView = null, hairUnder;
   const hairInfoWords = new Uint32Array(12), hairInfoFloats = new Float32Array(hairInfoWords.buffer);
-  if (P.hair && P.hairView && P.hairStand) {
+  const attachHairScene = (hairPack) => {
+    if (!hairPack || !P.hairView || !P.hairStand) return;
+    if (hairPack.atlas.pages.length !== P.programs.paging.pages) return;
     const hairCapacity = Math.max(2, capacity * 2);
     const perType = Math.max(1, Math.ceil(capacity * 0.35));
-    const hairRoom = continuumRoom(P.hair.types, Array(P.hair.types.length).fill(perType)).room;
-    hairScene = createContinuumScene({
-      device, atlas: P.hair.atlas, programs: P.programs, capacity: hairCapacity, room: hairRoom, view: P.hairView,
-      poses: scene.poses, frame, shadowUniform: shadows.uniform, samples, label: `hair ${body.id}`, profile: 'hair',
+    const hairRoom = continuumRoom(hairPack.types, Array(hairPack.types.length).fill(perType)).room;
+    const nextHair = createContinuumScene({
+      device, atlas: hairPack.atlas, programs: P.programs, capacity: hairCapacity, room: hairRoom, view: P.hairView,
+      poses: scene.poses, frame, shadowUniform: shadows.uniform, samples, label: `hair ${activeBody.id}`, profile: 'hair',
     });
-    hairInfoFloats.set(hairContinuumShiftsFor(body.id, body.manifest?.sex === 'female'), 0);
-    hairInfo = device.createBuffer({ label: `hair continuum ${body.id} info`, size: 48, usage: B.UNIFORM | B.COPY_DST });
-    device.queue.writeBuffer(hairInfo, 0, hairInfoWords);
+    if (!hairInfo) {
+      hairInfoFloats.set(hairContinuumShiftsFor(activeBody.id, activeBody.manifest?.sex === 'female'), 0);
+      hairInfo = device.createBuffer({ label: `hair continuum ${activeBody.id} info`, size: 48, usage: B.UNIFORM | B.COPY_DST });
+      device.queue.writeBuffer(hairInfo, 0, hairInfoWords);
+    }
+    const prevHair = hairScene;
+    activeHair = hairPack;
+    hairScene = nextHair;
     hairStandGroup = device.createBindGroup({
-      label: `hair continuum ${body.id} stand`,
+      label: `hair continuum ${activeBody.id} stand`,
       layout: P.hairStand.getBindGroupLayout(0),
       entries: [scene.records, scene.poses, actor, hairInfo, hairScene.records].map((buffer, binding) => ({ binding, resource: { buffer } })),
     });
-  }
+    if (prevHair) retireLater(prevHair);
+  };
+  if (activeHair && P.hairView && P.hairStand) attachHairScene(activeHair);
   const hairViewGroups = () => (hairView ??= [
     device.createBindGroup({ label: `hair continuum ${body.id}`, layout: P.hairView.pipeline.getBindGroupLayout(0), entries: hairEntries }),
     shadows.bind(P.hairView.pipeline),
@@ -363,7 +391,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
     garmentRun = device.createBuffer({ label: `crew continuum ${worn.id} run`, size: 16, usage: B.UNIFORM | B.COPY_DST });
     garmentStandGroup = device.createBindGroup({
       label: `crew continuum ${worn.id} stand`, layout: P.garmentStand.getBindGroupLayout(0),
-      entries: [scene.records, scene.poses, garmentScene.poses, worn.rig, garmentRun, garmentScene.records, body.rig].map((buffer, binding) => ({ binding, resource: { buffer } })),
+      entries: [scene.records, scene.poses, garmentScene.poses, worn.rig, garmentRun, garmentScene.records, activeBody.rig].map((buffer, binding) => ({ binding, resource: { buffer } })),
     });
   };
   const garmentEntries = () => [...main, { binding: 15, resource: garment.albedo }, { binding: 16, resource: garment.sampler }, { binding: 17, resource: { buffer: garment.wear } }]
@@ -372,8 +400,50 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
   const garmentCapture = () => (garmentUnder === undefined ? (garmentUnder = continuumCaptureDraw(P.capture, garmentEntries(), shadows)) : garmentUnder);
 
   let count = 0, armed = false, destroyed = false;
+  let bodyUpgradeTimer = null, hairUpgradeTimer = null;
+  if (activeBody.mobile && typeof activeBody.upgradeFull === 'function') {
+    bodyUpgradeTimer = setTimeout(() => {
+      bodyUpgradeTimer = null;
+      if (destroyed) return;
+      activeBody.upgradeFull().then((fullBody) => {
+        if (destroyed || !fullBody || fullBody.atlas.pages.length !== P.programs.paging.pages) return;
+        const nextScene = createContinuumScene({
+          device, atlas: fullBody.atlas, programs: P.programs, capacity, room: continuumRoom(fullBody.types, [capacity]).room, view: P.view, poseRoom: capacity * CREW_CONTINUUM_POSE_VEC4S,
+          frame, shadowUniform: shadows.uniform, samples, label: `crew ${fullBody.id}`, profile: 'people',
+        });
+        nextScene.setCount(count);
+        const prevScene = scene;
+        activeBody = fullBody;
+        scene = nextScene;
+        standGroup = buildStandGroup(fullBody, nextScene);
+        view = null;
+        under = undefined;
+        if (activeHair && P.hairView && P.hairStand) attachHairScene(activeHair);
+        if (garment && garmentScene && P.garmentStand) {
+          garmentStandGroup = device.createBindGroup({
+            label: `crew continuum ${garment.id} stand`, layout: P.garmentStand.getBindGroupLayout(0),
+            entries: [scene.records, scene.poses, garmentScene.poses, garment.rig, garmentRun, garmentScene.records, activeBody.rig].map((buffer, binding) => ({ binding, resource: { buffer } })),
+          });
+        }
+        retireLater(prevScene);
+      }).catch(() => {});
+    }, 1500);
+  }
+  if (activeHair?.mobile && typeof activeHair.upgradeFull === 'function') {
+    hairUpgradeTimer = setTimeout(() => {
+      hairUpgradeTimer = null;
+      if (destroyed) return;
+      activeHair.upgradeFull().then((fullHair) => {
+        if (destroyed || !fullHair) return;
+        attachHairScene(fullHair);
+      }).catch(() => {});
+    }, 1800);
+  }
   return {
-    body, scene, hairScene, orders,
+    get body() { return activeBody; },
+    get scene() { return scene; },
+    get hairScene() { return hairScene; },
+    orders,
     get count() { return count; },
     // Before the frame's passes: who is drawn, with what orders. `at` moves the batch's first slot, where a garrison's
     // captains follow however many soldiers a port has. A counted batch is given how many it may hold (a number), and
@@ -462,6 +532,8 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
     get garmentCount() { return garmentCount; },
     destroy() {
       destroyed = true;
+      if (bodyUpgradeTimer !== null) { clearTimeout(bodyUpgradeTimer); bodyUpgradeTimer = null; }
+      if (hairUpgradeTimer !== null) { clearTimeout(hairUpgradeTimer); hairUpgradeTimer = null; }
       for (const resource of [orders, run, hairInfo, garmentRun]) resource?.destroy();
       scene.destroy();
       hairScene?.destroy();

@@ -1,0 +1,70 @@
+{
+  "name": "waterworld-desktop",
+  "version": "1.0.0",
+  "description": "Bundled Electron/Dawn WebGPU desktop build of Waterworld · 1550 — The Living Sea Chronicle",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron main.mjs",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.sixcailloux.waterworld",
+    "productName": "Waterworld 1550",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.mjs",
+      "asset-server.mjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../docs",
+        "to": "docs",
+        "filter": [
+          "**/*",
+          "!.nojekyll"
+        ]
+      },
+      {
+        "from": "raw-assets",
+        "to": "raw-assets",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.games",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "linux": {
+      "category": "Game",
+      "target": [
+        "AppImage"
+      ]
+    }
+  }
+}

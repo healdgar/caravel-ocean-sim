@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { FOREST_ASSETS, SUBTROPICAL_FOREST_ASSETS, PORTUGAL_FOREST_ASSETS, NORTHERN_FOREST_ASSETS } from './js/forest-scenery.js';
 import { FOREST_CONTINUUM_ASSETS, SUBTROPICAL_FOREST_CONTINUUM_ASSETS, PORTUGAL_FOREST_CONTINUUM_ASSETS, NORTHERN_FOREST_CONTINUUM_ASSETS, FOREST_CONTINUUM_MOBILE_ASSETS, PORTUGAL_FOREST_CONTINUUM_MOBILE_ASSETS, NORTHERN_FOREST_CONTINUUM_MOBILE_ASSETS } from './js/forest-continuum.js';
 import { SUBTROPICAL_FOREST_GROVE_ASSETS, PORTUGAL_FOREST_GROVE_ASSETS, NORTHERN_FOREST_GROVE_ASSETS } from './js/forest-groves.js';
-import { PORTUGAL_MEADOW_GRASS_ASSETS, TROPICAL_MEADOW_GRASS_ASSETS, PORTUGAL_MEADOW_GRASS_MOBILE_ASSETS, TROPICAL_MEADOW_GRASS_MOBILE_ASSETS } from './js/meadow-continuum.js';
+// Meadow grass is generated procedurally on the GPU (js/meadow-grass.js MEADOW_SWARDS); dead ground-cover packs stay out of docs/.
 import { BOTANICAL_FLORA_ASSETS } from './js/botanical-flora.js';
 import { FOREST_SURFACE_ASSETS, SUBTROPICAL_FOREST_SURFACE_ASSETS, PORTUGAL_FOREST_SURFACE_ASSETS, NORTHERN_FOREST_SURFACE_ASSETS } from './js/forest-surfaces.js';
 import { CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_GARMENT_ASSETS, CREW_CONTINUUM_MOBILE_ASSETS, crewContinuumMissingMessage } from './js/crew-continuum.js';
@@ -196,12 +196,7 @@ if(fs.existsSync(path.join(root,'assets/forest-scenery/northern/manifest.json'))
 for(const file of Object.values(BOTANICAL_FLORA_ASSETS)){
   if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
 }
-// The meadow continuum's packs (scripts/prepare-meadow-grass.mjs & prepare-mobile-continuum.mjs): every coast's sward.
-for(const assets of [PORTUGAL_MEADOW_GRASS_ASSETS,TROPICAL_MEADOW_GRASS_ASSETS,PORTUGAL_MEADOW_GRASS_MOBILE_ASSETS,TROPICAL_MEADOW_GRASS_MOBILE_ASSETS]){
-  for(const file of Object.values(assets)){
-    if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
-  }
-}
+// Meadow blades are synthesized procedurally on the GPU (js/meadow-grass.js); do not ship unused 543 MB ground-cover packs in docs/.
 // The city continuum's atlas (scripts/prepare-city-continuum.mjs & prepare-mobile-continuum.mjs), kept in git: the city is drawn from nothing else.
 for(const file of [...Object.values(CITY_CONTINUUM_ASSETS),...Object.values(CITY_CONTINUUM_MOBILE_ASSETS)]){
   if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
@@ -252,14 +247,14 @@ if(fs.existsSync(path.join(root,'assets/boards/partner-ports-1550.json'))){
 const runtimeAssetBytes = new Map(), pagesAssets = new Map();
 // Keep core sailing and the forest maps embedded in downloads. The forest and cultivated botanical continuum
 // atlases stay out of standalone HTML downloads and load from the same versioned public assets instead.
-const externalDownloadGeometry=new Set(['assets/boards/lisbon-1550.world','assets/boards/partner-ports-1550.json','assets/board/game.js','assets/board/runtime.js', ...[FOREST_CONTINUUM_ASSETS,SUBTROPICAL_FOREST_CONTINUUM_ASSETS,PORTUGAL_FOREST_CONTINUUM_ASSETS,NORTHERN_FOREST_CONTINUUM_ASSETS,FOREST_CONTINUUM_MOBILE_ASSETS,PORTUGAL_FOREST_CONTINUUM_MOBILE_ASSETS,NORTHERN_FOREST_CONTINUUM_MOBILE_ASSETS,CITY_CONTINUUM_MOBILE_ASSETS,HAIR_CONTINUUM_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>f.endsWith('.gz')), ...[VINEYARD_CONTINUUM_ASSETS,VINEYARD_CONTINUUM_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>/\.(gz|png|webp)$/.test(f)), ...[PORTUGAL_MEADOW_GRASS_ASSETS,TROPICAL_MEADOW_GRASS_ASSETS,PORTUGAL_MEADOW_GRASS_MOBILE_ASSETS,TROPICAL_MEADOW_GRASS_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>f.endsWith('.gz'))]);
+const externalDownloadGeometry=new Set(['assets/boards/lisbon-1550.world','assets/boards/partner-ports-1550.json','assets/board/game.js','assets/board/runtime.js', ...[FOREST_CONTINUUM_ASSETS,SUBTROPICAL_FOREST_CONTINUUM_ASSETS,PORTUGAL_FOREST_CONTINUUM_ASSETS,NORTHERN_FOREST_CONTINUUM_ASSETS,FOREST_CONTINUUM_MOBILE_ASSETS,PORTUGAL_FOREST_CONTINUUM_MOBILE_ASSETS,NORTHERN_FOREST_CONTINUUM_MOBILE_ASSETS,CITY_CONTINUUM_ASSETS,CITY_CONTINUUM_MOBILE_ASSETS,HAIR_CONTINUUM_ASSETS,HAIR_CONTINUUM_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>f.endsWith('.gz')), ...[VINEYARD_CONTINUUM_ASSETS,VINEYARD_CONTINUUM_MOBILE_ASSETS].flatMap(assets=>Object.values(assets)).filter(f=>/\.(gz|png|webp)$/.test(f))]);
 // Both block-compressed sets are a saving for online play. Offline, the embedded maps serve instead.
 for(const file of [...Object.values(FOREST_SURFACE_ASSETS),...Object.values(SUBTROPICAL_FOREST_SURFACE_ASSETS),...Object.values(PORTUGAL_FOREST_SURFACE_ASSETS),...Object.values(NORTHERN_FOREST_SURFACE_ASSETS)])if(file.endsWith('.gz'))externalDownloadGeometry.add(file);
 // The people continuum's bodies (hundreds of MB) stay out of the downloads, which fetch the published copies.
 for(const files of [...Object.values(CREW_CONTINUUM_ASSETS),...Object.values(CREW_CONTINUUM_GARMENT_ASSETS)])for(const file of Object.values(files))externalDownloadGeometry.add(file);
 for(const files of Object.values(CREW_CONTINUUM_MOBILE_ASSETS))for(const file of Object.values(files))externalDownloadGeometry.add(file);
-// So do the founded worlds of the Old World cities.
-for(const file of Object.values(BAKED_WORLDS))externalDownloadGeometry.add(file);
+// So do the founded worlds and baked boards of the Old World cities.
+for(const file of [...Object.values(BAKED_WORLDS),...Object.values(BAKED_BOARDS)])externalDownloadGeometry.add(file);
 function runtimeAssetURL(file,mime,inlineAssets){
   if(!runtimeAssetBytes.has(file))runtimeAssetBytes.set(file,fs.readFileSync(path.join(root,file)));
   const bytes=runtimeAssetBytes.get(file);

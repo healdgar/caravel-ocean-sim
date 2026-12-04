@@ -420,45 +420,60 @@ export async function loadContinuumAtlas({ assets, validate, label, fetchAsset =
   };
   const verifyParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('verifyAssets') : null;
   const wantVerify = verifyParam === '0' ? false : verifyParam === '1' ? true : Boolean(verifySha256);
-  const unpack = async (atlasRes, manifest) => {
+  const storedCache = fetchAsset === fetch ? globalThis.__WATERWORLD_ASSET_CACHE__ : null;
+  const unpack = async (atlasRes, manifest, init) => {
     const expectedBytes = manifest.atlas.bytes;
+    const isRawResponse = atlasRes.headers?.get?.('X-Waterworld-Raw') === '1';
+    const trustedRaw = isRawResponse && atlasRes.headers?.get?.('X-Waterworld-Verified') === '1' && verifyParam !== '1';
+    const cacheHeader = atlasRes.headers?.get?.('X-Waterworld-Cache') || '';
+    const alreadyVerifiedHit = !init && verifyParam !== '1' && cacheHeader.endsWith('-hit') && Boolean(storedCache?.isVerified?.(atlasPath, manifest.atlas.sha256));
     let bytes;
-    const stream = atlasRes.body?.pipeThrough ? atlasRes.body.pipeThrough(new DecompressionStream('gzip')) : null;
-    if (stream?.getReader) {
-      bytes = new Uint8Array(expectedBytes);
-      const reader = stream.getReader();
-      let offset = 0;
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (offset + value.byteLength > expectedBytes) {
-            await reader.cancel();
-            throw Error(`The ${label} continuum atlas has the wrong size`);
-          }
-          bytes.set(value, offset);
-          offset += value.byteLength;
-        }
-      } finally {
-        reader.releaseLock();
-      }
-      if (offset !== expectedBytes) throw Error(`The ${label} continuum atlas has the wrong size`);
-    } else {
-      const bytesBuf = await new Response(atlasRes.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-      bytes = new Uint8Array(bytesBuf);
+    if (isRawResponse) {
+      bytes = new Uint8Array(await atlasRes.arrayBuffer());
       if (bytes.byteLength !== expectedBytes) throw Error(`The ${label} continuum atlas has the wrong size`);
+    } else {
+      const stream = atlasRes.body?.pipeThrough ? atlasRes.body.pipeThrough(new DecompressionStream('gzip')) : null;
+      if (stream?.getReader) {
+        bytes = new Uint8Array(expectedBytes);
+        const reader = stream.getReader();
+        let offset = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (offset + value.byteLength > expectedBytes) {
+              await reader.cancel();
+              throw Error(`The ${label} continuum atlas has the wrong size`);
+            }
+            bytes.set(value, offset);
+            offset += value.byteLength;
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        if (offset !== expectedBytes) throw Error(`The ${label} continuum atlas has the wrong size`);
+      } else {
+        const bytesBuf = await new Response(atlasRes.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+        bytes = new Uint8Array(bytesBuf);
+        if (bytes.byteLength !== expectedBytes) throw Error(`The ${label} continuum atlas has the wrong size`);
+      }
     }
-    if (wantVerify) {
+    const mustVerify = wantVerify && !trustedRaw && !alreadyVerifiedHit;
+    if (mustVerify) {
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
       if (Array.from(digest, (v) => v.toString(16).padStart(2, '0')).join('') !== manifest.atlas.sha256) throw Error(`The ${label} continuum atlas failed verification`);
+      storedCache?.markVerified?.(atlasPath, manifest.atlas.sha256);
+    }
+    if (!isRawResponse && (mustVerify || alreadyVerifiedHit) && typeof storedCache?.writeRaw === 'function') {
+      storedCache.writeRaw(atlasPath, manifest.atlas.sha256, bytes).catch(() => {});
     }
     return bytes;
   };
-  // One reading of the pack. The first fetches manifest and compressed atlas concurrently, to save a full round-trip
-  // on every continuum family; a second (`init` given) asks for the manifest first, since an atlas is only worth
-  // fetching again against a manifest that reads.
+  // One reading of the pack. On a warm desktop OPFS raw hit we skip both fetching and gunzipping the .gz entirely;
+  // otherwise the first attempt fetches manifest and compressed atlas concurrently to save a round-trip.
   const read = async (init) => {
-    const atlasAsked = init ? null : get(atlasPath);
+    const tryFastRaw = Boolean(!init && verifyParam !== '1' && storedCache?.hasFastRaw?.(atlasPath));
+    const atlasAsked = (init || tryFastRaw) ? null : get(atlasPath);
     atlasAsked?.catch(() => {});
     let manifest;
     try {
@@ -467,7 +482,11 @@ export async function loadContinuumAtlas({ assets, validate, label, fetchAsset =
       atlasAsked?.then((response) => response.body?.cancel()).catch(() => {});
       throw fault;
     }
-    return { manifest, bytes: await unpack(await (atlasAsked ?? get(atlasPath, init)), manifest) };
+    if (tryFastRaw) {
+      const rawBytes = await storedCache.readRaw(atlasPath, manifest.atlas.sha256, manifest.atlas.bytes);
+      if (rawBytes) return { manifest, bytes: rawBytes };
+    }
+    return { manifest, bytes: await unpack(await (atlasAsked ?? get(atlasPath, init)), manifest, init) };
   };
   const evictStored = async () => {
     const stored = globalThis.__WATERWORLD_ASSET_CACHE__;

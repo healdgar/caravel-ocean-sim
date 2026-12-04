@@ -20,9 +20,11 @@ const CACHE_DIR = 'waterworld-assets-v1';
 const META_KEY = 'waterworld.assetCacheMeta.v1';
 const HASHED_ASSET_RE = /\/assets\/.+\.([0-9a-f]{16})(\.[a-z0-9]+)$/i;
 const STALE_GRACE_MS = 24 * 60 * 60 * 1000;
-const DESKTOP_BUDGET_BYTES = 1600 * 1024 * 1024;
+const DESKTOP_BUDGET_BYTES = 3400 * 1024 * 1024;
 const MOBILE_BUDGET_BYTES = 360 * 1024 * 1024;
 const MOBILE_CACHE_API_MAX_ENTRY = 68 * 1024 * 1024;
+const RAW_OPFS_MIN_BYTES = 4 * 1024 * 1024;
+const RAW_OPFS_CHUNK_BYTES = 16 * 1024 * 1024;
 
 const EXT_CONTENT_TYPES = Object.freeze({
   '.gz': 'application/gzip',
@@ -163,6 +165,49 @@ async function openOpfsBackend() {
           throw err;
         }
       },
+      async readBytes(key, expectedBytes) {
+        try {
+          const handle = await dir.getFileHandle(key);
+          const file = await handle.getFile();
+          if (!(file.size > 0) || (expectedBytes > 0 && file.size !== expectedBytes)) {
+            try { await dir.removeEntry(key); } catch { /* ignore */ }
+            return null;
+          }
+          return new Uint8Array(await file.arrayBuffer());
+        } catch {
+          return null;
+        }
+      },
+      async writeBytes(key, bytes) {
+        if (!bytes?.byteLength) return 0;
+        const tmpName = `${key}.tmp`;
+        let writable = null;
+        try {
+          const tmpHandle = await dir.getFileHandle(tmpName, { create: true });
+          writable = await tmpHandle.createWritable();
+          for (let off = 0; off < bytes.byteLength; off += RAW_OPFS_CHUNK_BYTES) {
+            await writable.write(bytes.subarray(off, Math.min(bytes.byteLength, off + RAW_OPFS_CHUNK_BYTES)));
+          }
+          await writable.close();
+          writable = null;
+          if (typeof tmpHandle.move === 'function') {
+            await tmpHandle.move(dir, key);
+          } else {
+            const file = await tmpHandle.getFile();
+            const finalHandle = await dir.getFileHandle(key, { create: true });
+            const finalWritable = await finalHandle.createWritable();
+            await file.stream().pipeTo(finalWritable);
+            try { await dir.removeEntry(tmpName); } catch { /* ignore */ }
+          }
+          return bytes.byteLength;
+        } catch (err) {
+          if (writable) {
+            try { await writable.abort(); } catch { /* ignore */ }
+          }
+          try { await dir.removeEntry(tmpName); } catch { /* ignore */ }
+          throw err;
+        }
+      },
       async list() {
         const entries = [];
         if (typeof dir.entries !== 'function') return entries;
@@ -252,6 +297,49 @@ async function openCacheApiBackend() {
         }));
         return written;
       },
+      async readBytes(key, expectedBytes) {
+        try {
+          const handle = await dir.getFileHandle(key);
+          const file = await handle.getFile();
+          if (!(file.size > 0) || (expectedBytes > 0 && file.size !== expectedBytes)) {
+            try { await dir.removeEntry(key); } catch { /* ignore */ }
+            return null;
+          }
+          return new Uint8Array(await file.arrayBuffer());
+        } catch {
+          return null;
+        }
+      },
+      async writeBytes(key, bytes) {
+        if (!bytes?.byteLength) return 0;
+        const tmpName = `${key}.tmp`;
+        let writable = null;
+        try {
+          const tmpHandle = await dir.getFileHandle(tmpName, { create: true });
+          writable = await tmpHandle.createWritable();
+          for (let off = 0; off < bytes.byteLength; off += RAW_OPFS_CHUNK_BYTES) {
+            await writable.write(bytes.subarray(off, Math.min(bytes.byteLength, off + RAW_OPFS_CHUNK_BYTES)));
+          }
+          await writable.close();
+          writable = null;
+          if (typeof tmpHandle.move === 'function') {
+            await tmpHandle.move(dir, key);
+          } else {
+            const file = await tmpHandle.getFile();
+            const finalHandle = await dir.getFileHandle(key, { create: true });
+            const finalWritable = await finalHandle.createWritable();
+            await file.stream().pipeTo(finalWritable);
+            try { await dir.removeEntry(tmpName); } catch { /* ignore */ }
+          }
+          return bytes.byteLength;
+        } catch (err) {
+          if (writable) {
+            try { await writable.abort(); } catch { /* ignore */ }
+          }
+          try { await dir.removeEntry(tmpName); } catch { /* ignore */ }
+          throw err;
+        }
+      },
       async list() {
         const keys = await cache.keys();
         const entries = [];
@@ -290,6 +378,9 @@ export function createPersistentAssetCache({
     misses: 0,
     hitBytes: 0,
     missBytes: 0,
+    rawHits: 0,
+    rawHitBytes: 0,
+    rawWrites: 0,
     storedCount: 0,
     storedBytes: 0,
     evictedCount: 0,
@@ -308,9 +399,98 @@ export function createPersistentAssetCache({
     return null;
   })();
 
-  function touchMeta(key, size) {
-    meta[key] = { t: Date.now(), b: size };
+  function touchMeta(key, size, extra = null) {
+    meta[key] = { ...(meta[key] || {}), t: Date.now(), b: size, ...(extra || {}) };
     saveMeta(meta);
+  }
+  const rawKeyOf = (parsed) => `${parsed.hash}.raw`;
+  function hasFastRaw(rawUrl) {
+    if (isMobile || stats.backend === 'off') return false;
+    const parsed = parseHashedAssetUrl(rawUrl);
+    if (!parsed) return false;
+    const rawKey = rawKeyOf(parsed);
+    if (activeWrites.has(rawKey)) return false;
+    const rec = meta[parsed.key];
+    return Boolean(rec?.rawSha && rec?.rawBytes > 0);
+  }
+  function hasCached(rawUrl) {
+    if (stats.backend === 'off') return false;
+    const parsed = parseHashedAssetUrl(rawUrl);
+    if (!parsed) return false;
+    return Boolean(meta[parsed.key]);
+  }
+  function isVerified(rawUrl, sha256) {
+    if (!sha256) return false;
+    const parsed = parseHashedAssetUrl(rawUrl);
+    return Boolean(parsed && meta[parsed.key]?.v === sha256);
+  }
+  function markVerified(rawUrl, sha256) {
+    if (!sha256) return;
+    const parsed = parseHashedAssetUrl(rawUrl);
+    if (!parsed) return;
+    meta[parsed.key] = { ...(meta[parsed.key] || {}), t: Date.now(), v: sha256 };
+    saveMeta(meta);
+  }
+  async function readRaw(rawUrl, expectedSha256, expectedBytes) {
+    if (isMobile || !expectedSha256 || !(expectedBytes > 0)) return null;
+    const parsed = parseHashedAssetUrl(rawUrl);
+    if (!parsed) return null;
+    const rawKey = rawKeyOf(parsed);
+    if (activeWrites.has(rawKey)) return null;
+    const rec = meta[parsed.key];
+    if (!rec || rec.rawSha !== expectedSha256 || rec.rawBytes !== expectedBytes) return null;
+    const backend = await resolvedBackend;
+    if (!backend || typeof backend.readBytes !== 'function') return null;
+    scheduleGc();
+    const bytes = await backend.readBytes(rawKey, expectedBytes);
+    if (!bytes) {
+      delete rec.rawSha;
+      delete rec.rawBytes;
+      saveMeta(meta);
+      return null;
+    }
+    stats.hits++;
+    stats.hitBytes += bytes.byteLength;
+    stats.rawHits++;
+    stats.rawHitBytes += bytes.byteLength;
+    touchMeta(parsed.key, rec.b || bytes.byteLength, { rawSha: expectedSha256, rawBytes: bytes.byteLength, v: expectedSha256 });
+    touchMeta(rawKey, bytes.byteLength);
+    return bytes;
+  }
+  async function writeRaw(rawUrl, sha256, bytes) {
+    if (isMobile || !sha256 || !(bytes?.byteLength >= RAW_OPFS_MIN_BYTES)) return 0;
+    const parsed = parseHashedAssetUrl(rawUrl);
+    if (!parsed) return 0;
+    const rawKey = rawKeyOf(parsed);
+    if (activeWrites.has(rawKey)) return 0;
+    const backend = await resolvedBackend;
+    if (!backend || typeof backend.writeBytes !== 'function') return 0;
+    if (!persistAsked) {
+      persistAsked = true;
+      try { globalThis.navigator?.storage?.persist?.().catch?.(() => {}); } catch { /* ignore */ }
+    }
+    const p = backend.writeBytes(rawKey, bytes)
+      .then((written) => {
+        if (written > 0) {
+          touchMeta(rawKey, written);
+          touchMeta(parsed.key, meta[parsed.key]?.b || 0, { rawSha: sha256, rawBytes: written, v: sha256 });
+          stats.rawWrites++;
+          stats.storedCount++;
+          stats.storedBytes += written;
+        }
+        return written;
+      })
+      .catch(async (err) => {
+        if (err?.name === 'QuotaExceededError') {
+          await runGarbageCollect({ aggressive: true }).catch(() => {});
+        }
+        return 0;
+      })
+      .finally(() => {
+        activeWrites.delete(rawKey);
+      });
+    activeWrites.set(rawKey, p);
+    return p;
   }
 
   // One stored entry removed, with its record of use and its share of the stored totals.
@@ -477,8 +657,10 @@ export function createPersistentAssetCache({
     if (!parsed) return false;
     const backend = await resolvedBackend;
     if (!backend) return false;
-    await Promise.allSettled([activeWrites.get(parsed.key)]);
+    const rawKey = rawKeyOf(parsed);
+    await Promise.allSettled([activeWrites.get(parsed.key), activeWrites.get(rawKey)]);
     await dropStored(backend, parsed.key);
+    await dropStored(backend, rawKey);
     stats.evictedCount++;
     return true;
   }
@@ -505,6 +687,12 @@ export function createPersistentAssetCache({
     clear,
     ready,
     gc: runGarbageCollect,
+    hasFastRaw,
+    hasCached,
+    isVerified,
+    markVerified,
+    readRaw,
+    writeRaw,
   };
 }
 

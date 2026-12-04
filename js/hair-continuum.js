@@ -8,7 +8,7 @@
 import {
   CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER, continuumAtlasMetaWords, loadContinuumAtlas,
 } from './continuum-format.js';
-import { isContinuumDeviceMobile, uploadContinuumAtlas } from './continuum-scene.js';
+import { continuumShouldProgressiveUpgrade, isContinuumDeviceMobile, uploadContinuumAtlas } from './continuum-scene.js';
 
 export const HAIR_CONTINUUM_FORMAT = 'waterworld.hair-continuum';
 export const HAIR_CONTINUUM_VERSION = CONTINUUM_ATLAS_VERSION;
@@ -101,9 +101,14 @@ export function validateHairContinuumManifest(manifest) {
 
 const hairContinuumCache = new WeakMap();
 
-export function loadHairContinuum(device, { fetchAsset = fetch, verifySha256, mobile } = {}) {
-  const useMobile = mobile ?? isContinuumDeviceMobile(device);
-  let pending = hairContinuumCache.get(device);
+export function loadHairContinuum(device, { fetchAsset = fetch, verifySha256, mobile, progressive = true } = {}) {
+  const progressiveHair = mobile === undefined && progressive && !isContinuumDeviceMobile(device)
+    && continuumShouldProgressiveUpgrade(device, HAIR_CONTINUUM_ASSETS['atlas.bin.gz']);
+  const useMobile = progressiveHair ? true : (mobile ?? isContinuumDeviceMobile(device));
+  let byMode = hairContinuumCache.get(device);
+  if (!byMode) hairContinuumCache.set(device, (byMode = new Map()));
+  const key = useMobile ? 'm' : 'd';
+  let pending = byMode.get(key);
   if (!pending) {
     const wantVerify = verifySha256 !== false
       && !useMobile
@@ -119,12 +124,16 @@ export function loadHairContinuum(device, { fetchAsset = fetch, verifySha256, mo
     }).then(({ manifest, words }) => {
       // Past its strands a groom wears its baked far shell, down the one chain to the splat.
       const atlas = uploadContinuumAtlas(device, words, label);
-      return { manifest, words: continuumAtlasMetaWords(words), types: atlas.types, atlas };
+      return { manifest, words: continuumAtlasMetaWords(words), types: atlas.types, atlas, mobile: useMobile };
     }).catch((err) => {
-      if (hairContinuumCache.get(device) === pending) hairContinuumCache.delete(device);
+      if (byMode.get(key) === pending) byMode.delete(key);
       throw err;
     });
-    hairContinuumCache.set(device, pending);
+    byMode.set(key, pending);
   }
-  return pending;
+  if (!progressiveHair) return pending;
+  return pending.then((hair) => ({
+    ...hair,
+    upgradeFull: () => loadHairContinuum(device, { fetchAsset, verifySha256, mobile: false, progressive: false }),
+  }));
 }

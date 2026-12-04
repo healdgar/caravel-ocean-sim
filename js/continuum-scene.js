@@ -39,6 +39,21 @@ export function setContinuumDeviceMobile(device, mobile = true) {
 export function isContinuumDeviceMobile(device) {
   return Boolean(device && continuumMobileDevices.has(device));
 }
+// Whether a desktop web visit should boot immediately on the compact continuum pack and silently hot-upgrade to the
+// full pack in the background: skipped on mobile (compact-only), Electron desktop (local raw SSD), synthetic unit
+// tests without the persistent asset cache, explicit `?progressiveContinuum=0` / `?fullContinuum=1`, or warm OPFS raw hits.
+export function continuumShouldProgressiveUpgrade(device, fullAtlasUrl) {
+  if (!fullAtlasUrl || isContinuumDeviceMobile(device)) return false;
+  if (globalThis.__WATERWORLD_DESKTOP__ === true) return false;
+  if (typeof location === 'undefined' || (location.protocol !== 'http:' && location.protocol !== 'https:')) return false;
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('progressiveContinuum') === '0' || qs.get('fullContinuum') === '1') return false;
+  if (qs.get('progressiveContinuum') === '1') return true;
+  const cache = globalThis.__WATERWORLD_ASSET_CACHE__;
+  if (!cache) return false;
+  if (cache.hasFastRaw?.(fullAtlasUrl)) return false;
+  return true;
+}
 function enqueueMobileAtlasLoad(device, task) {
   if (!isContinuumDeviceMobile(device)) return task();
   const prev = continuumMobileAtlasQueues.get(device) ?? Promise.resolve();
