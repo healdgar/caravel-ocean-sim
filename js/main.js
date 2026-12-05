@@ -106,6 +106,7 @@ import { createUnderwater, requestUnderwaterPipeline } from './underwater.js';
 import { createNeuralLightPass, requestNeuralLightPipelines, normalizeNeuralLightMode } from './neural-post.js';
 import { createScreenLighting, requestScreenLightingPipelines } from './screen-lighting.js';
 import { createLocalLights } from './local-lights.js';
+import { applyTAAProjectionJitter, createTemporalAA } from './temporal-aa.js';
 import { sharedNeuralPbrBank } from './neural-pbr.js';
 import { createShipAssetCache } from './ship-mesh.js';
 import { createVesselPose } from './vessel-pose.js';
@@ -1322,6 +1323,9 @@ async function main() {
   if(qs.get('lights')==='0')localLights.enabled=false;
   if(qs.get('lights')==='force')localLights.forceDay=true;
   window.oceanLocalLights=localLights;
+  const temporalAA=await createTemporalAA({device,shader,frameUBO,format:HDR,samples:MSAA});
+  if(qs.get('taa')==='0')temporalAA.enabled=false;
+  window.oceanTAA=temporalAA;
   const opticsEmptyLayout=device.createBindGroupLayout({entries:[]});
   const opticsEmptyGroup=device.createBindGroup({layout:opticsEmptyLayout,entries:[]});
   const submergedPass={label:'Submerged geometry',colorAttachments:[{view:null,clearValue:{r:0,g:0,b:0,a:0},loadOp:'clear',storeOp:'store'}],
@@ -1408,7 +1412,7 @@ async function main() {
     if(openOcean){openOcean.optics=null;openOcean.opticsSub=null;}if(coastalOcean){coastalOcean.optics=null;coastalOcean.opticsSub=null;}
     colorMS = device.createTexture({ size: [W, H], format: HDR, sampleCount: MSAA, usage: TU.RENDER_ATTACHMENT });
     depthMS = device.createTexture({ size: [W, H], format: 'depth32float', sampleCount: MSAA, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
-    hdrTex = device.createTexture({ size: [W, H], format: HDR, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING | TU.COPY_SRC });
+    hdrTex = device.createTexture({ size: [W, H], format: HDR, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING | TU.COPY_SRC | TU.COPY_DST });
     // What ship timber reflects: a filtered chain from the last frame's finished image, so the
     // whole scene can stay in one render pass. It is only ever read blurred, so half size will do.
     waterSize = [Math.max(1,W>>1),Math.max(1,H>>1)];
@@ -1473,6 +1477,7 @@ async function main() {
     neuralPass.resize({width:W,height:H,hdrView,mediumView,bloomView:bv[0],compUBO,cameraProbe:vessels[0].probe.output,depthView:mainPass.depthStencilAttachment.view});
     screenLighting.resize({width:W,height:H,depthView:mainPass.depthStencilAttachment.view});
     localLights.resize({width:W,height:H,depthView:mainPass.depthStencilAttachment.view});
+    temporalAA.resize({width:W,height:H,hdrView,depthView:mainPass.depthStencilAttachment.view});
   }
 
   // --------------------------------------------------------------------------------------
@@ -1599,6 +1604,7 @@ async function main() {
   const frameF = new Float32Array(CELESTIAL_FRAME_FLOATS);
   const atmoF = new Float32Array(4);
   const proj = new Float32Array(16), view = new Float32Array(16), viewProj = new Float32Array(16);
+  const jitteredProj = new Float32Array(16), jitteredViewProj = new Float32Array(16);
   const hiZCam = { pos: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], fwd: [0, 0, -1], projX: 1, projY: 1, near: 0.05 };
   const hiZWorldOffsetScratch = { x: 0, z: 0 };
   const hiZBeginFrameArgs = { camPos: hiZCam.pos, camFwd: hiZCam.fwd, worldOffset: null, projX: 1, projY: 1 };
@@ -2873,7 +2879,17 @@ async function main() {
     view[15] = 1;
     mat4Mul(viewProj, proj, view);
     const f = frameF;
-    f.set(viewProj, 0);
+    const taaCrest = 1.35 * P.swellHs + 0.018 * P.windSpeed * P.windSpeed + 0.85;
+    const taaJitterOn = Boolean(temporalAA?.enabled) && qs.get('taa') !== '0' && cam.y >= waterH + taaCrest;
+    if (taaJitterOn) {
+      const [jx, jy] = temporalAA.jitterFor(frameIndex, true);
+      applyTAAProjectionJitter(jitteredProj, proj, jx, jy, W, H);
+      mat4Mul(jitteredViewProj, jitteredProj, view);
+      f.set(jitteredViewProj, 0);
+    } else {
+      temporalAA?.jitterFor(frameIndex, false);
+      f.set(viewProj, 0);
+    }
     f[16] = cam.x; f[17] = cam.y; f[18] = cam.z; f[19] = time;
     // The fourth float of each camera vector, with 54, 55, 61, 62 and 87, is a fire-light slot: those go up dark
     // (clearFireLights below) and the GPU fills them from its fire records before anything is lit.
@@ -7767,7 +7783,8 @@ async function main() {
       })
       : 0;
     const localLightsActive = localLightsCount > 0;
-    mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||screenLightActive||localLightsActive||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
+    const taaActive = Boolean(temporalAA?.enabled) && !activeMediumBand && qs.get('taa') !== '0';
+    mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||screenLightActive||localLightsActive||taaActive||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
     // One pass for the whole scene keeps its multisampled attachments in tile memory. Whole hulls
     // come first: they neither discard nor blend, so what they hide is never shaded, sea included.
     if(waterMipGroups.length){
@@ -7884,6 +7901,15 @@ async function main() {
       active:shaftsActive,
       width:W,height:H,depthView:mainPass.depthStencilAttachment.view,hdrView,
       timestampWrites:profiler.writes('Sun shafts'),
+    });
+
+    temporalAA.encode(enc,{
+      hdrTex,
+      viewProj,
+      camPos:cam,
+      fovY:cam.fovY,
+      active:taaActive,
+      profiler,
     });
 
     underwaterMedium?.encode(enc,activeMediumBand,activeMediumBand?profiler.writes('Underwater medium'):undefined);
