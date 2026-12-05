@@ -21,6 +21,14 @@ import {
 } from '../indigenous-sovereignty.js';
 
 const encounterWrap360 = (d) => ((d % 360) + 360) % 360;
+const ENCOUNTER_RAD = Math.PI / 180;
+
+export function encounterDistanceNm(lat1, lon1, lat2, lon2) {
+  const p1 = lat1 * ENCOUNTER_RAD, p2 = lat2 * ENCOUNTER_RAD;
+  const dp = (lat2 - lat1) * ENCOUNTER_RAD, dl = (lon2 - lon1) * ENCOUNTER_RAD;
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * Math.asin(Math.min(1, Math.sqrt(Math.max(0, a)))) * 3440.065;
+}
 
 export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
@@ -431,6 +439,8 @@ export function createEncounterDirector({ seed = 0x1550cafe, portIntelSource = n
     nextSailCheckHrs: 18.0 + rand() * 18.0,
     elapsedVoyageHrs: 0,
     realCooldownSec: 0,
+    warrantSearchSec: 0,
+    warrantCooldownSec: 0,
     totalWhales: 0,
     totalSails: 0,
   };
@@ -510,20 +520,99 @@ export function createEncounterDirector({ seed = 0x1550cafe, portIntelSource = n
     return enc;
   }
 
+  function spawnWarrantCorsairEncounter(voyage, boat, charter, env = {}) {
+    const { lat, lon } = voyage.true;
+    state.totalSails += 1;
+    state.warrantSearchSec = 0;
+    const corsairArch = ENCOUNTER_ARCHETYPES.find((a) => a.id === 'french-corsair') || ENCOUNTER_ARCHETYPES[2];
+    const baseEnc = pickEncounter({
+      id: `warrant-${state.totalSails}`,
+      lat,
+      lon,
+      headingDeg: boat?.heading ?? 0,
+      variation: voyage?.variation ?? 0,
+      dateMs: Number.isFinite(voyage?.dateMs) ? voyage.dateMs : Date.UTC(1550, 2, 15),
+      rand,
+      archetype: corsairArch,
+      shipName: charter.warrantShipName || charter.targetName || undefined,
+    });
+    const enc = {
+      ...baseEnc,
+      disguised: false,
+      apparentHostile: true,
+      actuallyHostile: true,
+      colors: 'jolly-roger',
+      battleColors: 'jolly-roger',
+      flag: 'Corsair Raider (Warrant Target · Jolly Roger)',
+      warrantCharterId: charter.id,
+      warrantTitle: charter.title,
+      title: `⚔️ Warrant Target Sighted! ${baseEnc.callout}`,
+      text: `The masthead lookout shouts: "Corsair ${baseEnc.callout}!" ${baseEnc.shipName} (${corsairArch.rig}, ${baseEnc.distanceNm} nm off, bearing ${compassPointName(baseEnc.compassBearingDeg)} by the compass) — the target of your ${charter.title}! What are your orders?`,
+    };
+    state.active = enc;
+    env.onSightVessel?.(enc);
+    addMark(voyage, { kind: 'sail', lat: voyage.dr.lat, lon: voyage.dr.lon, label: `⚔ ${enc.shipName}` });
+    const choices = [
+      { id: 'fight', label: '⚔️ Clear for action!' },
+      { id: 'board', label: '🪝 Grapple & board her!' },
+      { id: 'spyglass', label: "🔭 Crow's Nest & Spyglass" },
+      { id: 'avoid', label: 'Bear away to avoid' },
+    ];
+    raiseInterrupt(
+      voyage,
+      {
+        type: 'sail',
+        title: enc.title,
+        text: enc.text,
+        encounter: enc,
+        choices,
+        log: `Warrant target sighted ${enc.callout}: ${enc.shipName} (${charter.title}, ${enc.distanceNm} nm, bearing ${compassPointName(enc.compassBearingDeg)}).`,
+      },
+      'watch'
+    );
+    env.onInterrupt?.(voyage.interrupt);
+    return enc;
+  }
+
   function step(voyage, boat, dtRealSec, env = {}) {
     if (!voyage || !Number.isFinite(dtRealSec) || dtRealSec <= 0) return null;
     // A sighting stays active until the captain answers it. One whose call is no longer the open one
     // (land, a gale or an arrival was raised over it) will never be answered, and no sail would be sighted again.
     if (state.active && voyage.interrupt?.encounter !== state.active) state.active = null;
+    if (state.warrantCooldownSec > 0) state.warrantCooldownSec = Math.max(0, state.warrantCooldownSec - dtRealSec);
     if (voyage.passive || state.active || voyage.interrupt || env.battleActive) return null;
+
+    const rate = voyage.rate ?? 1;
+    const dHrs = (dtRealSec * rate) / 3600;
+
+    // Guaranteed Warrant Corsair encounter when patrolling inside an active bounty charter's charted offshore zone.
+    const activeCharters = Array.isArray(env.activeCharters) ? env.activeCharters : [];
+    const matchedWarrant = activeCharters.find((c) => {
+      if (!c || c.kind !== 'bounty' || c.readyToClaim) return false;
+      if (!Number.isFinite(c.patrolLat) || !Number.isFinite(c.patrolLon)) return false;
+      const zoneNm = Math.max(10, Number(c.patrolRadiusNm) || 18) * 1.15;
+      return encounterDistanceNm(voyage.true.lat, voyage.true.lon, c.patrolLat, c.patrolLon) <= zoneNm;
+    }) ?? null;
+
+    if (matchedWarrant && state.warrantCooldownSec <= 0) {
+      const clearOfHarbor = !Number.isFinite(env.coastKm) || env.coastKm >= 5;
+      if (clearOfHarbor) {
+        state.warrantSearchSec += dtRealSec + dHrs * 12;
+        if (state.warrantSearchSec >= 2.0) {
+          state.realCooldownSec = 25;
+          return spawnWarrantCorsairEncounter(voyage, boat, matchedWarrant, env);
+        }
+      }
+    } else if (!matchedWarrant) {
+      state.warrantSearchSec = 0;
+    }
+
     if (Number.isFinite(env.coastKm) && env.coastKm < 12) return null;
     const terrainReg = env.terrain?.region ?? env.terrain;
     if (terrainReg && Number.isFinite(terrainReg.x) && Number.isFinite(terrainReg.z)) {
       if (Math.hypot((boat?.x || 0) - terrainReg.x, (boat?.z || 0) - terrainReg.z) < 12000) return null;
     }
 
-    const rate = voyage.rate ?? 1;
-    const dHrs = (dtRealSec * rate) / 3600;
     state.elapsedVoyageHrs += dHrs;
     if (state.realCooldownSec > 0) state.realCooldownSec = Math.max(0, state.realCooldownSec - dtRealSec);
 
@@ -557,6 +646,10 @@ export function createEncounterDirector({ seed = 0x1550cafe, portIntelSource = n
     const outcome = { choice: choiceId, encounter: enc, summary: '', combatStarted: false };
 
     if (choiceId === 'avoid') {
+      if (enc.warrantCharterId) {
+        state.warrantCooldownSec = 90;
+        state.warrantSearchSec = 0;
+      }
       const turnDir = enc.relBearingDeg >= 0 ? -1 : 1;
       const currentCompass = encounterWrap360((boat?.heading ?? 0) - (voyage.variation ?? 0));
       const nextCompass = encounterWrap360(currentCompass + turnDir * 33.75);

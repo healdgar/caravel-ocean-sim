@@ -17,7 +17,8 @@ import {
 } from '../js/continuum-format.js';
 import { bakeContinuumBody, closest, triangleGrid } from '../js/continuum-bake.js';
 import {
-  HAIR_CONTINUUM_FORMAT, HAIR_CONTINUUM_TYPES, HAIR_CONTINUUM_VERSION, validateHairContinuumManifest,
+  HAIR_CONTINUUM_FORMAT, HAIR_CONTINUUM_TYPES, HAIR_CONTINUUM_VERSION,
+  HAIR_FAR_HANDOFF_BEARD_M, HAIR_FAR_HANDOFF_SCALP_M, validateHairContinuumManifest,
 } from '../js/hair-continuum.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -924,8 +925,8 @@ function buildFarHairShell(ref, mesh, spec) {
     strandPts.push([mesh.position[v * 3], mesh.position[v * 3 + 1], mesh.position[v * 3 + 2]]);
   }
 
-  const RINGS = isBeard ? 7 : 12;
-  const SEGS = isBeard ? 12 : 20;
+  const RINGS = isBeard ? 7 : 18;
+  const SEGS = isBeard ? 12 : 28;
   const verts = [];
   const recessedFlag = [];
   const shellCenter = [0, ref.crownY - 0.090, ref.midZ - 0.006];
@@ -973,27 +974,35 @@ function buildFarHairShell(ref, mesh, spec) {
       const sz = center[2] + dir[2] * skullR;
       const ax = Math.abs(sx);
 
-      // Exact open-face window: forehead below hairline, brows, eyes, nose, cheeks, mouth, chin, ears, and front throat.
+      // Match sampleScalpFollicles's exact hairline, temple & sideburn contours so the far hair shell aligns seamlessly
+      // with the 3D strand clusters across the MSAA handoff (zero bare temple wedges, zero bald arcs above ears).
       let recessed = false;
-      const widowDip = 0.005 * Math.exp(-((sx / 0.020) ** 2));
-      const templeRecede = 0.012 * Math.exp(-(((ax - 0.044) / 0.020) ** 2));
-      const hairlineY = (ref.crownY - 0.044) - widowDip + templeRecede;
-      if (sz > ref.midZ + 0.006 && sy < hairlineY) {
-        // Keep sideburns/long cheek-framing hair only outside |x| > 0.064 and behind the cheek plane.
-        const behindCheeks = ax > 0.064 && sz < ref.midZ + 0.030;
-        if (!behindCheeks) recessed = true;
+      let deepRecess = false;
+      const widowDip = 0.006 * Math.exp(-((sx / 0.018) ** 2));
+      const templeRecede = 0.005 * Math.exp(-(((ax - 0.044) / 0.018) ** 2));
+      const hairlineY = (ref.crownY - 0.054) - widowDip + templeRecede;
+      const sideburnZone = ax > 0.050 && sz < ref.midZ + 0.055 && sy >= ref.earY - 0.008;
+      if (sz > ref.midZ + 0.010 && !sideburnZone && sy < hairlineY) {
+        recessed = true;
+        if (sy < hairlineY - 0.022) deepRecess = true;
       }
-      // Always keep the front facial cone (nose/eyes/mouth) strictly clear.
-      if (dir[2] > 0.28 && dir[1] < 0.34) recessed = true;
-      // Ears stay clear.
-      const earDy = (sy - ref.earY) / 0.034, earDz = (sz - ref.earZ) / 0.026;
-      if (ax > 0.052 && earDy * earDy + earDz * earDz < 1.0) recessed = true;
+      // Always keep the front facial cone (brows, eyes, nose, cheeks, mouth) strictly clear & deeply recessed.
+      if (dir[2] > 0.34 && dir[1] < 0.24) {
+        recessed = true;
+        if (dir[2] > 0.44 && dir[1] < 0.18) deepRecess = true;
+      }
+      // Tight ear pinna arch so ears stay clean without carving a giant pale halo above the ear.
+      const earDy = (sy - ref.earY) / 0.026, earDz = (sz - ref.earZ) / 0.022;
+      if (ax > 0.056 && earDy * earDy + earDz * earDz < 1.0) recessed = true;
       // Nape/neck bottom cutoff (lower for long hair in the back/sides, strictly clear in front of throat).
       const backShare = Math.max(0, Math.min(1, (-dir[2] + 0.25) / 0.85));
       const minHairY = isLong
         ? (ref.crownY - 0.24 - backShare * 0.16)
-        : (isQueue ? (ref.crownY - 0.20 - backShare * 0.12) : (ref.crownY - 0.175));
-      if (sy < minHairY || (dir[1] < -0.55 && dir[2] > -0.15)) recessed = true;
+        : (isQueue ? (ref.crownY - 0.20 - backShare * 0.12) : (ref.crownY - 0.176));
+      if (sy < minHairY || (dir[1] < -0.55 && dir[2] > -0.15)) {
+        recessed = true;
+        if (dir[1] < -0.55 && dir[2] > -0.10) deepRecess = true;
+      }
       // Tonsure dome stays bare on top.
       if (tonsure) {
         const domeR = Math.hypot(sx / 0.056, (sz - (ref.midZ - 0.004)) / 0.068);
@@ -1001,12 +1010,14 @@ function buildFarHairShell(ref, mesh, spec) {
       }
 
       if (recessed) {
-        // Pull deep inside the cranium core (4.0 cm sphere) so no triangle or collapsed chord can ever cross the face!
+        // Deep face/throat vertices pull to the 4.2 cm core so collapsed far chords can never cross the face, while
+        // immediate hairline/ear/nape border vertices tuck just 9 mm inside the skull so boundary triangles emerge
+        // cleanly right along the anatomical hairline rather than diving under the skull 2.5 cm early.
         recessedFlag.push(true);
-        return add3(center, dir, 0.040);
+        return add3(center, dir, deepRecess ? 0.042 : Math.max(0.045, skullR - 0.009));
       }
 
-      // Measure actual outer hair strand envelope along `dir` (within a 22-deg cone) so the far shell matches each groom.
+      // Measure actual outer hair strand envelope along `dir` (within a 20-deg cone) so the far shell matches each groom.
       const radialSamples = [];
       for (let k = 0; k < strandPts.length; k++) {
         const p = strandPts[k];
@@ -1014,19 +1025,20 @@ function buildFarHairShell(ref, mesh, spec) {
         const rl = Math.hypot(vx, vy, vz);
         if (rl < 0.04) continue;
         const cosA = (vx * dir[0] + vy * dir[1] + vz * dir[2]) / rl;
-        if (cosA > 0.925) radialSamples.push(rl);
+        if (cosA > 0.935) radialSamples.push(rl);
       }
-      let targetR = skullR + 0.006;
+      const minExtra = 0.009;
+      let targetR = skullR + minExtra;
       if (radialSamples.length >= 3) {
         radialSamples.sort((a, b) => a - b);
-        const q75 = radialSamples[Math.floor(radialSamples.length * 0.72)];
-        const maxExtra = isLong ? 0.095 : (isBun || isQueue ? 0.055 : 0.024);
-        targetR = Math.max(skullR + 0.004, Math.min(skullR + maxExtra, q75));
+        const q75 = radialSamples[Math.floor(radialSamples.length * 0.75)];
+        const maxExtra = isLong ? 0.095 : (isBun || isQueue ? 0.055 : 0.028);
+        targetR = Math.max(skullR + minExtra, Math.min(skullR + maxExtra, q75));
       }
       const out = add3(center, dir, targetR);
-      // Hard safety clamp: never let hair far-shell poke forward past the forehead/cheek plane below the hairline.
-      if (out[1] < ref.crownY - 0.042 && out[2] > ref.midZ + 0.032) {
-        out[2] = ref.midZ + 0.032;
+      // Safety guard strictly over the front brow/eye window (never slice temples or sideburns!).
+      if (out[1] < ref.crownY - 0.072 && ax < 0.054 && out[2] > ref.foreZ - 0.010) {
+        out[2] = ref.foreZ - 0.010;
       }
       recessedFlag.push(false);
       return out;
@@ -1137,7 +1149,7 @@ for (const spec of HAIR_CONTINUUM_TYPES) {
   const stepN = farBody.steps.length / 4;
   if (stepN > 0) {
     const stepFloats = new Float32Array(farBody.steps.buffer, farBody.steps.byteOffset, farBody.steps.length);
-    const eLo = spec.slot === 'beard' ? 0.012 : 0.016;
+    const eLo = spec.slot === 'beard' ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M;
     const eHi = Math.max(0.18, stepFloats[(stepN - 1) * 4 + 1]);
     const origLo = stepFloats[1];
     const origSpan = Math.max(stepFloats[(stepN - 1) * 4 + 1] - origLo, 1e-6);

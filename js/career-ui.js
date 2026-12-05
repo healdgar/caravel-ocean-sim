@@ -203,8 +203,14 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
             'port-primary',
           ));
         }
-        if (onPlotCharter && Number.isFinite(c.destinationLat) && Number.isFinite(c.destinationLon)) {
-          actions.append(careerButton('Chart', `plot-charter-${c.id}`, false, () => { close(); onPlotCharter(c); }));
+        const hasPlotTarget = Boolean(
+          (c.objective && Number.isFinite(c.objective.lat) && Number.isFinite(c.objective.lon))
+          || (c.kind === 'bounty' && !c.readyToClaim && Number.isFinite(c.patrolLat) && Number.isFinite(c.patrolLon))
+          || (Number.isFinite(c.destinationLat) && Number.isFinite(c.destinationLon))
+        );
+        if (onPlotCharter && hasPlotTarget) {
+          const chartLabel = c.kind === 'bounty' && !c.readyToClaim ? 'Chart patrol' : 'Plot & Chart';
+          actions.append(careerButton(chartLabel, `plot-charter-${c.id}`, false, () => { close(); onPlotCharter(c); }));
         }
         actions.append(careerButton('Abandon', `abandon-charter-${c.id}`, false, act(() => port.abandonCharter(c.id))));
         section.append(careerEl('div', { class: 'port-row port-charter-active', 'data-charter': c.id },
@@ -504,4 +510,60 @@ export function showCareerEnding(parent, ending, { onNewLife = () => {} } = {}) 
   parent.append(backdrop);
   again.focus();
   return backdrop;
+}
+
+// Persistent collapsible Active Charters HUD strip docked cleanly beneath #sailing-instruments (top-left).
+export function createMissionTracker(parent, { onPlot = () => {}, onOpenChart = () => {} } = {}) {
+  const root = careerEl('aside', { id: 'mission-hud', 'aria-label': 'Active Charters', hidden: true });
+  const headerBtn = careerEl('button', { type: 'button', class: 'mission-hud-head', 'aria-expanded': 'true' });
+  const titleEl = careerEl('span', { class: 'mission-hud-title', text: 'CHARTERS' });
+  const chevEl = careerEl('span', { class: 'mission-hud-chev', text: '▾' });
+  headerBtn.append(titleEl, chevEl);
+  const listEl = careerEl('div', { class: 'mission-hud-list' });
+  let collapsed = false;
+  headerBtn.onclick = () => {
+    collapsed = !collapsed;
+    headerBtn.setAttribute('aria-expanded', String(!collapsed));
+    listEl.hidden = collapsed;
+    chevEl.textContent = collapsed ? '▸' : '▾';
+  };
+  root.append(headerBtn, listEl);
+  parent.append(root);
+
+  let lastSig = '';
+  function update(items = []) {
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) {
+      if (!root.hidden) root.hidden = true;
+      lastSig = '';
+      return;
+    }
+    root.hidden = false;
+    const sig = list.map((it) => `${it.id}|${it.badge}|${it.title}|${it.detail}|${it.navLine}|${it.tracked ? 1 : 0}|${it.inZone ? 1 : 0}|${it.ready ? 1 : 0}`).join('||');
+    if (sig === lastSig) return;
+    lastSig = sig;
+    titleEl.textContent = `CHARTERS (${list.length}/3)`;
+    listEl.replaceChildren(...list.map((it) => {
+      const row = careerEl('div', {
+        class: `mission-hud-row${it.isCorsairZone ? ' is-corsair' : ''}${it.inZone ? ' is-in-zone' : ''}${it.ready ? ' is-ready' : ''}${it.tracked ? ' is-tracked' : ''}`,
+        'data-charter-id': it.id,
+      });
+      const main = careerEl('div', { class: 'mission-hud-main' },
+        careerEl('strong', { text: `${it.glyph} ${it.title}` }),
+        careerEl('span', { class: 'mission-hud-detail', text: it.detail }),
+        careerEl('span', { class: 'mission-hud-nav', text: it.navLine }),
+      );
+      const btns = careerEl('div', { class: 'mission-hud-actions' });
+      const plotBtn = careerEl('button', { type: 'button', text: 'Plot', title: 'Lay compass course for the helmsman' });
+      plotBtn.onclick = (e) => { e.stopPropagation(); onPlot(it.charter); };
+      const chartBtn = careerEl('button', { type: 'button', text: 'Chart', title: 'Plot course and open Carta de Marear' });
+      chartBtn.onclick = (e) => { e.stopPropagation(); onOpenChart(it.charter); };
+      btns.append(plotBtn, chartBtn);
+      row.onclick = () => onPlot(it.charter);
+      row.append(main, btns);
+      return row;
+    }));
+  }
+
+  return { root, update };
 }

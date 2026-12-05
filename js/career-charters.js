@@ -31,6 +31,173 @@ export function charterDistanceNm(lat1, lon1, lat2, lon2) {
   return 2 * Math.asin(Math.min(1, Math.sqrt(Math.max(0, a)))) * 3440.065;
 }
 
+export function charterBearingDeg(lat1, lon1, lat2, lon2) {
+  const p1 = lat1 * CHARTER_RAD, p2 = lat2 * CHARTER_RAD;
+  const dl = (lon2 - lon1) * CHARTER_RAD;
+  const y = Math.sin(dl) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+export function charterOffsetLatLon(lat, lon, bearingDeg, distanceNm) {
+  const brg = bearingDeg * CHARTER_RAD;
+  const dDeg = distanceNm / 60;
+  const nextLat = Math.max(-80, Math.min(80, lat + dDeg * Math.cos(brg)));
+  const cosMid = Math.max(0.18, Math.cos(((lat + nextLat) * 0.5) * CHARTER_RAD));
+  let nextLon = lon + (dDeg * Math.sin(brg)) / cosMid;
+  if (nextLon > 180) nextLon -= 360;
+  if (nextLon < -180) nextLon += 360;
+  return { lat: +nextLat.toFixed(3), lon: +nextLon.toFixed(3) };
+}
+
+const CORSAIR_WARRANT_SHIPS = Object.freeze([
+  'Le Faucon de Dieppe',
+  'La Salamandre',
+  'La Reine des Mers',
+  'Le Cerf Volant',
+  'L’Épervier de La Rochelle',
+]);
+
+const PORT_PATROL_HINTS = Object.freeze({
+  lisbon: Object.freeze({ bearing: 256, label: 'Off Cabo da Roca' }),
+  porto: Object.freeze({ bearing: 272, label: 'Douro Outer Approaches' }),
+  seville: Object.freeze({ bearing: 232, label: 'Gulf of Cádiz Approaches' }),
+  cadiz: Object.freeze({ bearing: 236, label: 'Gulf of Cádiz Approaches' }),
+  sanlucar: Object.freeze({ bearing: 234, label: 'Gulf of Cádiz Approaches' }),
+  funchal: Object.freeze({ bearing: 205, label: 'South of Madeira' }),
+  'ponta-delgada': Object.freeze({ bearing: 215, label: 'Azores Sea Lanes' }),
+  'ribeira-grande': Object.freeze({ bearing: 220, label: 'Cape Verde Approaches' }),
+  'santo-domingo': Object.freeze({ bearing: 175, label: 'Mona Passage Approaches' }),
+  havana: Object.freeze({ bearing: 330, label: 'Florida Straits Approaches' }),
+  veracruz: Object.freeze({ bearing: 55, label: 'Campeche Bank Approaches' }),
+  cartagena: Object.freeze({ bearing: 325, label: 'Off Tierra Firme' }),
+  bristol: Object.freeze({ bearing: 250, label: 'Celtic Sea Approaches' }),
+  plymouth: Object.freeze({ bearing: 215, label: 'Western Channel Approaches' }),
+  dieppe: Object.freeze({ bearing: 315, label: 'Channel Narrow Seas' }),
+  bordeaux: Object.freeze({ bearing: 275, label: 'Bay of Biscay Approaches' }),
+  antwerp: Object.freeze({ bearing: 300, label: 'North Sea Approaches' }),
+  amsterdam: Object.freeze({ bearing: 295, label: 'North Sea Approaches' }),
+  malacca: Object.freeze({ bearing: 235, label: 'Malacca Strait Approaches' }),
+});
+
+/**
+ * Computes a deterministic offshore corsair hunting ground in open ocean near `port`.
+ * When `isLand(lat, lon)` is supplied (from `land.json` coastline index), verifies both the zone
+ * center and perimeter lie in open sea so patrol zones never spawn inland.
+ */
+export function computeCorsairPatrolZone(port, seed = '', isLand = null, kingName = null) {
+  const baseLat = Number(port?.latitude);
+  const baseLon = Number(port?.longitude);
+  const hint = PORT_PATROL_HINTS[port?.id] ?? null;
+  const h1 = charterHash(`patrol-brg|${port?.id ?? ''}|${seed}`);
+  const h2 = charterHash(`patrol-dist|${port?.id ?? ''}|${seed}`);
+  const h3 = charterHash(`patrol-ship|${port?.id ?? ''}|${seed}`);
+  const preferredBearing = hint
+    ? (hint.bearing + (h1 - 0.5) * 32 + 360) % 360
+    : (baseLon > 40 ? 225 : baseLon < -50 ? 150 : 255) + (h1 - 0.5) * 44;
+  const distNm = Math.round(28 + h2 * 18); // 28..46 nm (~9..15 leagues) offshore
+  const radiusNm = 18; // ~6 leagues radius
+
+  let chosen = Number.isFinite(baseLat) && Number.isFinite(baseLon)
+    ? charterOffsetLatLon(baseLat, baseLon, preferredBearing, distNm)
+    : { lat: 38.45, lon: -9.85 };
+
+  if (typeof isLand === 'function' && Number.isFinite(baseLat) && Number.isFinite(baseLon)) {
+    const isClearSea = (cLat, cLon) => {
+      if (isLand(cLat, cLon)) return false;
+      for (const ang of [0, 90, 180, 270]) {
+        const probe = charterOffsetLatLon(cLat, cLon, ang, 10);
+        if (isLand(probe.lat, probe.lon)) return false;
+      }
+      return true;
+    };
+    const offsets = [0, 22, -22, 45, -45, 70, -70, 95, -95, 125, -125, 155, -155, 180];
+    let found = false;
+    for (const dTry of [distNm, distNm + 18, distNm + 36]) {
+      for (const dAng of offsets) {
+        const cand = charterOffsetLatLon(baseLat, baseLon, (preferredBearing + dAng + 360) % 360, dTry);
+        if (isClearSea(cand.lat, cand.lon)) {
+          chosen = cand;
+          found = true;
+          break;
+        }
+      }
+      if (found) break;
+    }
+  }
+
+  const shipBase = CORSAIR_WARRANT_SHIPS[Math.floor(h3 * CORSAIR_WARRANT_SHIPS.length) % CORSAIR_WARRANT_SHIPS.length];
+  return {
+    patrolLat: chosen.lat,
+    patrolLon: chosen.lon,
+    patrolRadiusNm: radiusNm,
+    patrolLabel: hint?.label ?? `Off ${port?.name ?? 'Harbour'} Approaches`,
+    warrantShipName: kingName ? `${kingName}’s ${shipBase}` : shipBase,
+    distanceNm: Number.isFinite(baseLat) && Number.isFinite(baseLon)
+      ? Math.round(charterDistanceNm(baseLat, baseLon, chosen.lat, chosen.lon))
+      : distNm,
+  };
+}
+
+/**
+ * Resolves the active physical navigation objective for any charter:
+ * - Unfulfilled bounty -> offshore corsair patrol zone
+ * - Claimable bounty -> issuing port
+ * - Dispatch / Shortage / Blockade -> destination port
+ */
+export function charterActiveObjective(charter, ledger = null, portId = null) {
+  if (!charter) return null;
+  if (charter.kind === CHARTER_KINDS.BOUNTY) {
+    if (!charter.readyToClaim && Number.isFinite(charter.patrolLat) && Number.isFinite(charter.patrolLon)) {
+      return {
+        lat: charter.patrolLat,
+        lon: charter.patrolLon,
+        name: charter.patrolLabel || `Off ${charter.issuerPortName || 'Coast'} Approaches`,
+        isCorsairZone: true,
+        radiusNm: charter.patrolRadiusNm || 18,
+        action: 'Hunt',
+        ready: false,
+      };
+    }
+    if (Number.isFinite(charter.destinationLat) && Number.isFinite(charter.destinationLon)) {
+      return {
+        lat: charter.destinationLat,
+        lon: charter.destinationLon,
+        name: charter.issuerPortName || charter.destinationPortName || 'Harbour Master',
+        isCorsairZone: false,
+        radiusNm: 0,
+        action: 'Claim',
+        ready: Boolean(charter.readyToClaim),
+      };
+    }
+    return null;
+  }
+  if (!Number.isFinite(charter.destinationLat) || !Number.isFinite(charter.destinationLon)) return null;
+  const atDest = Boolean(portId && charter.destinationPortId === portId);
+  if (charter.kind === CHARTER_KINDS.DISPATCH) {
+    return {
+      lat: charter.destinationLat,
+      lon: charter.destinationLon,
+      name: charter.destinationPortName || 'Destination',
+      isCorsairZone: false,
+      radiusNm: 0,
+      action: atDest ? 'Deliver' : 'Sail',
+      ready: atDest,
+    };
+  }
+  const held = ledger?.cargo?.[charter.goodId] ?? 0;
+  const need = Math.max(0, (charter.tonnes ?? 0) - (charter.deliveredTonnes ?? 0));
+  return {
+    lat: charter.destinationLat,
+    lon: charter.destinationLon,
+    name: charter.destinationPortName || 'Destination',
+    isCorsairZone: false,
+    radiusNm: 0,
+    action: atDest && held >= need ? 'Deliver' : held >= need ? 'Sail' : 'Load',
+    ready: atDest && held >= need,
+  };
+}
+
 function charterDeadlineDays(distanceNm, speedKt = 4.2, minDays = 8) {
   const sailDays = distanceNm / Math.max(1, speedKt * 24);
   return Math.max(minDays, Math.ceil(sailDays * 2.1 + 5));
@@ -49,31 +216,53 @@ export function normalizeCharters(list) {
   return list
     .filter((c) => c && typeof c === 'object' && typeof c.id === 'string' && typeof c.kind === 'string')
     .slice(0, CHARTER_MAX_ACTIVE)
-    .map((c) => ({
-      id: c.id,
-      kind: c.kind,
-      title: String(c.title ?? 'Port Charter'),
-      summary: String(c.summary ?? ''),
-      issuerPortId: String(c.issuerPortId ?? ''),
-      issuerPortName: String(c.issuerPortName ?? ''),
-      authority: String(c.authority ?? 'Harbour Master'),
-      destinationPortId: c.destinationPortId ? String(c.destinationPortId) : null,
-      destinationPortName: c.destinationPortName ? String(c.destinationPortName) : null,
-      destinationLat: Number.isFinite(c.destinationLat) ? Number(c.destinationLat) : null,
-      destinationLon: Number.isFinite(c.destinationLon) ? Number(c.destinationLon) : null,
-      goodId: c.goodId ? String(c.goodId) : null,
-      goodName: c.goodName ? String(c.goodName) : null,
-      tonnes: Number.isFinite(c.tonnes) ? Math.max(0, Math.round(c.tonnes)) : 0,
-      deliveredTonnes: Number.isFinite(c.deliveredTonnes) ? Math.max(0, Math.round(c.deliveredTonnes)) : 0,
-      reward: Math.max(10, Math.round(Number(c.reward) || 0)),
-      acceptedAtMs: Number.isFinite(c.acceptedAtMs) ? Number(c.acceptedAtMs) : 0,
-      deadlineMs: Number.isFinite(c.deadlineMs) ? Number(c.deadlineMs) : 0,
-      daysAllowed: Math.max(1, Math.round(Number(c.daysAllowed) || 14)),
-      distanceNm: Number.isFinite(c.distanceNm) ? Math.round(c.distanceNm) : 0,
-      sourceTag: c.sourceTag ? String(c.sourceTag) : '',
-      targetName: c.targetName ? String(c.targetName) : '',
-      readyToClaim: Boolean(c.readyToClaim),
-    }));
+    .map((c) => {
+      const destLat = Number.isFinite(c.destinationLat) ? Number(c.destinationLat) : null;
+      const destLon = Number.isFinite(c.destinationLon) ? Number(c.destinationLon) : null;
+      let patrolLat = Number.isFinite(c.patrolLat) ? Number(c.patrolLat) : null;
+      let patrolLon = Number.isFinite(c.patrolLon) ? Number(c.patrolLon) : null;
+      let patrolRadiusNm = Number.isFinite(c.patrolRadiusNm) ? Math.max(8, Math.round(Number(c.patrolRadiusNm))) : 0;
+      let patrolLabel = c.patrolLabel ? String(c.patrolLabel) : '';
+      let warrantShipName = c.warrantShipName ? String(c.warrantShipName) : '';
+      if (c.kind === CHARTER_KINDS.BOUNTY && (!Number.isFinite(patrolLat) || !Number.isFinite(patrolLon)) && Number.isFinite(destLat) && Number.isFinite(destLon)) {
+        const zone = computeCorsairPatrolZone({ id: c.issuerPortId, name: c.issuerPortName || c.destinationPortName, latitude: destLat, longitude: destLon }, c.id);
+        patrolLat = zone.patrolLat;
+        patrolLon = zone.patrolLon;
+        patrolRadiusNm = zone.patrolRadiusNm;
+        patrolLabel = patrolLabel || zone.patrolLabel;
+        warrantShipName = warrantShipName || zone.warrantShipName;
+      }
+      return {
+        id: c.id,
+        kind: c.kind,
+        title: String(c.title ?? 'Port Charter'),
+        summary: String(c.summary ?? ''),
+        issuerPortId: String(c.issuerPortId ?? ''),
+        issuerPortName: String(c.issuerPortName ?? ''),
+        authority: String(c.authority ?? 'Harbour Master'),
+        destinationPortId: c.destinationPortId ? String(c.destinationPortId) : null,
+        destinationPortName: c.destinationPortName ? String(c.destinationPortName) : null,
+        destinationLat: destLat,
+        destinationLon: destLon,
+        patrolLat,
+        patrolLon,
+        patrolRadiusNm,
+        patrolLabel,
+        warrantShipName,
+        goodId: c.goodId ? String(c.goodId) : null,
+        goodName: c.goodName ? String(c.goodName) : null,
+        tonnes: Number.isFinite(c.tonnes) ? Math.max(0, Math.round(c.tonnes)) : 0,
+        deliveredTonnes: Number.isFinite(c.deliveredTonnes) ? Math.max(0, Math.round(c.deliveredTonnes)) : 0,
+        reward: Math.max(10, Math.round(Number(c.reward) || 0)),
+        acceptedAtMs: Number.isFinite(c.acceptedAtMs) ? Number(c.acceptedAtMs) : 0,
+        deadlineMs: Number.isFinite(c.deadlineMs) ? Number(c.deadlineMs) : 0,
+        daysAllowed: Math.max(1, Math.round(Number(c.daysAllowed) || 14)),
+        distanceNm: Number.isFinite(c.distanceNm) ? Math.round(c.distanceNm) : 0,
+        sourceTag: c.sourceTag ? String(c.sourceTag) : '',
+        targetName: c.targetName ? String(c.targetName) : '',
+        readyToClaim: Boolean(c.readyToClaim),
+      };
+    });
 }
 
 export function generatePortCharters({
@@ -86,6 +275,7 @@ export function generatePortCharters({
   boardState = null,
   intelLedger = null,
   capacity = 28,
+  isLand = null,
 } = {}) {
   if (!port || !era) return [];
   const dayBucket = Math.floor((Number(dateMs) || 0) / (7 * CHARTER_DAY_MS));
@@ -259,18 +449,20 @@ export function generatePortCharters({
     });
   }
 
-  // 4. Outlaw / Corsair Bounty (grounded in live W.banditCamps or regional sea raiders).
+  // 4. Outlaw / Corsair Bounty (grounded in live W.banditCamps or regional sea raiders) with charted offshore patrol zone.
   const liveCamp = (Array.isArray(boardState?.camps) ? boardState.camps : []).find((c) => c && (c.king || c.members > 0)) ?? null;
   const kingName = liveCamp?.king ? String(liveCamp.king) : null;
   const bountyDays = 45;
   const bountyReward = liveCamp ? Math.min(600, 260 + Math.round((liveCamp.raids ?? 0) * 25 + (liveCamp.members ?? 10) * 6)) : 280;
+  const patrol = computeCorsairPatrolZone(port, `${dayBucket}|${kingName || 'corsair'}`, isLand, kingName);
+  const patrolLeagues = Math.max(1, Math.round(patrol.distanceNm / 3));
   offers.push({
     id: `bnt:${port.id}:${kingName || 'corsair'}:${dayBucket}`,
     kind: CHARTER_KINDS.BOUNTY,
     title: kingName ? `Warrant · ${kingName}’s Sea Raiders` : `Coastal Corsair Warrant`,
     summary: kingName
-      ? `Outlaws under ${kingName} (${liveCamp.members ?? 'armed'} men) have been fencing raided goods off ${port.name}. Defeat or capture a hostile vessel at sea and report back for ${bountyReward} ${era.currency.plural}.`
-      : `Hostile corsairs have been sighted off ${port.name}’s approaches. Defeat or take a hostile ship at sea and report back to ${authority}.`,
+      ? `Outlaws under ${kingName} (${liveCamp.members ?? 'armed'} men) have been raiding ${patrol.patrolLabel} (~${patrolLeagues} leagues offshore). Hunt ${patrol.warrantShipName} in the charted patrol zone and report back for ${bountyReward} ${era.currency.plural}.`
+      : `Hostile corsair ${patrol.warrantShipName} has been sighted ${patrol.patrolLabel} (~${patrolLeagues} leagues offshore). Sail into the red patrol zone on your chart, defeat or capture her, and return to ${authority}.`,
     issuerPortId: port.id,
     issuerPortName: port.name,
     authority,
@@ -278,6 +470,11 @@ export function generatePortCharters({
     destinationPortName: port.name,
     destinationLat: port.latitude,
     destinationLon: port.longitude,
+    patrolLat: patrol.patrolLat,
+    patrolLon: patrol.patrolLon,
+    patrolRadiusNm: patrol.patrolRadiusNm,
+    patrolLabel: patrol.patrolLabel,
+    warrantShipName: patrol.warrantShipName,
     goodId: null,
     goodName: null,
     tonnes: 0,
@@ -286,9 +483,9 @@ export function generatePortCharters({
     acceptedAtMs: 0,
     deadlineMs: dateMs + bountyDays * CHARTER_DAY_MS,
     daysAllowed: bountyDays,
-    distanceNm: 0,
+    distanceNm: patrol.distanceNm,
     sourceTag: kingName ? 'Bandit King warrant' : 'Admiralty warrant',
-    targetName: kingName || 'Hostile sail',
+    targetName: patrol.warrantShipName,
     readyToClaim: false,
   });
 
@@ -443,9 +640,12 @@ export function charterProgressLabel(charter, ledger, portId, dateMs) {
   if (!charter) return '';
   const daysLeft = charter.deadlineMs > 0 ? Math.max(0, Math.ceil((charter.deadlineMs - dateMs) / CHARTER_DAY_MS)) : charter.daysAllowed;
   if (charter.kind === CHARTER_KINDS.BOUNTY) {
-    return charter.readyToClaim
-      ? `Prize claimed — collect bounty here (${daysLeft}d left)`
-      : `Defeat a hostile vessel at sea · ${daysLeft}d left`;
+    if (charter.readyToClaim) {
+      return `Prize taken — report to ${charter.issuerPortName || 'Harbour Master'} to claim (${daysLeft}d left)`;
+    }
+    const where = charter.patrolLabel ? `${charter.patrolLabel}` : 'charted patrol zone';
+    const who = charter.warrantShipName || charter.targetName || 'hostile corsair';
+    return `Hunt ${who} · ${where} · ${daysLeft}d left`;
   }
   if (charter.kind === CHARTER_KINDS.DISPATCH) {
     return charter.destinationPortId === portId

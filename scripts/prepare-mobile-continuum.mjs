@@ -24,7 +24,7 @@ import { validateMeadowGrass } from '../js/meadow-continuum.js';
 import { CREW_CONTINUUM_BODIES, validateCrewContinuumManifest } from '../js/crew-continuum.js';
 import { validateVineyardContinuumManifest } from '../js/vineyard-continuum.js';
 import { validateCityContinuumManifest } from '../js/city-continuum.js';
-import { validateHairContinuumManifest } from '../js/hair-continuum.js';
+import { validateHairContinuumManifest, reanchorHairContinuumFarSteps } from '../js/hair-continuum.js';
 import { roomyHeap } from './roomy-heap.mjs';
 
 roomyHeap();
@@ -97,8 +97,8 @@ const JOBS = [
     kind: 'hair',
     srcDir: 'assets/crew/hair-continuum',
     outDir: 'assets/mobile-continuum/hair',
-    minLevel: 4,
-    maxChainTriangles: 48,
+    minLevel: 3,
+    maxChainTriangles: 480,
     validate: validateHairContinuumManifest,
   },
   ...CREW_CONTINUUM_BODIES.map(({ id }) => ({
@@ -510,6 +510,10 @@ for (const job of JOBS) {
     job.name,
     { keepRootsBelow: Boolean(job.keepRootsBelow), maxChainTriangles: job.maxChainTriangles ?? 0 },
   );
+  if (job.kind === 'hair') {
+    reanchorHairContinuumFarSteps(out);
+    checkContinuumAtlas(out, `${job.name} reanchored`);
+  }
   const rawBytes = Buffer.from(out.buffer, out.byteOffset, out.byteLength);
   const gzBytes = zlib.gzipSync(rawBytes, { level: 9 });
   const rawSha = sha256Hex(rawBytes);

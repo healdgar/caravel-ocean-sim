@@ -305,9 +305,9 @@ fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scal
         let hairCol=max(actor.hair.rgb,vec3f(0.010,0.008,0.007));
         let fiberA=sin(bodyPos.x*520.0+sin(bodyPos.z*190.0)*1.6);
         let fiberB=sin((bodyPos.x*0.7+bodyPos.z*0.7)*860.0+bodyPos.y*240.0);
-        let rootGrain=0.38+0.14*(0.5+0.5*fiberA)+0.08*(0.5+0.5*fiberB);
+        let rootGrain=0.46+0.14*(0.5+0.5*fiberA)+0.08*(0.5+0.5*fiberB);
         let scalpTint=hairCol*rootGrain;
-        baseOut=vec4f(mix(baseOut.rgb,scalpTint,scalpCov*0.92),mix(baseOut.w,0.0,scalpCov*0.92));
+        baseOut=vec4f(mix(baseOut.rgb,scalpTint,scalpCov*0.96),mix(baseOut.w,0.0,scalpCov*0.96));
       }
     }
     return baseOut;
@@ -383,9 +383,9 @@ fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scal
       let hairCol=max(actor.hair.rgb,vec3f(0.010,0.008,0.007));
       let fiberA=sin(bodyPos.x*520.0+sin(bodyPos.z*190.0)*1.6);
       let fiberB=sin((bodyPos.x*0.7+bodyPos.z*0.7)*860.0+bodyPos.y*240.0);
-      let rootGrain=0.38+0.14*(0.5+0.5*fiberA)+0.08*(0.5+0.5*fiberB);
+      let rootGrain=0.46+0.14*(0.5+0.5*fiberA)+0.08*(0.5+0.5*fiberB);
       let scalpTint=hairCol*rootGrain;
-      baseOut=vec4f(mix(baseOut.rgb,scalpTint,scalpCov*0.92),mix(baseOut.w,0.0,scalpCov*0.92));
+      baseOut=vec4f(mix(baseOut.rgb,scalpTint,scalpCov*0.96),mix(baseOut.w,0.0,scalpCov*0.96));
     }
   }
   return baseOut;
@@ -793,9 +793,9 @@ fn hairContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
       along=f32(hv&255u)/255.0;
       crossV=f32((hv>>8u)&255u)/255.0*2.0-1.0;
     }else{
-      // Far hair shell: derive smooth crown-to-tip flow & azimuth fiber coordinate so far hair keeps natural strand sheen.
-      along=clamp((1.75-s.local.y)*4.2,0.0,1.0);
-      crossV=sin(atan2(s.local.x,s.local.z+0.01)*9.0);
+      // Far hair shell: keep crown-to-tip flow bright and smooth across the MSAA strand-to-shell crossfade.
+      along=mix(0.32,0.92,clamp((1.77-s.local.y)*3.0,0.0,1.0));
+      crossV=sin(atan2(s.local.x,s.local.z+0.01)*9.0)*0.65;
     }
   }
   var tWorld=tLocal;
@@ -812,6 +812,9 @@ fn hairContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   (*v).wet=moisture[mBase+3u];
 }
 fn hairContinuumCoverage(v:ContinuumVarying,front:bool)->u32 {
+  // Uniform control flow: measure cross-ribbon screen-space width before any early return so thin ribbons at 2-6 m
+  // preserve full visual volume instead of eroding into sparse see-through fuzz.
+  let crossFw=max(fwidth(v.strand.y),1e-4);
   // Past far-shell range, dissolve cleanly onto the body's hair-colored scalp under-coat rather than drawing a flat
   // billboard splat over the head.
   if(v.coverage.x==CONTINUUM_SPLAT_ENTRY){return 0u;}
@@ -823,19 +826,22 @@ fn hairContinuumCoverage(v:ContinuumVarying,front:bool)->u32 {
   let absCross=abs(crossV);
   let seedPhase=v.strand.w;
   // Multi-fiber cross-ribbon striations driving deterministic MSAA @builtin(sample_mask) coverage (zero discard!):
-  // splits every fine 6..10 mm ribbon into individual parallel hair fibers with staggered wispy tips.
+  // splits fine ribbons up close into lush parallel fibers while filling solid as ribbons narrow past ~3 px wide.
   let wobble=sin(along*12.0+seedPhase*6.2831853)*0.11+cos(along*23.0-seedPhase*9.424778)*0.04;
   let uFiber=crossV+wobble;
   let fCell=fract((uFiber*0.5+0.5)*5.5+seedPhase*3.7);
   let fiberCore=1.0-smoothstep(0.18,0.48,abs(fCell-0.5));
   let subFiber=0.5+0.5*sin(uFiber*34.5575+seedPhase*6.2831853+along*3.2);
-  let fiberDensity=clamp(0.28+0.54*fiberCore+0.24*subFiber,0.0,1.0);
-  let rootSolid=1.0-smoothstep(0.07,0.22,along);
-  let edgeMask=1.0-smoothstep(0.40+0.36*fiberDensity,1.02,absCross);
-  let tipEnd=0.68+0.30*fiberDensity;
+  let fiberDensity=clamp(0.46+0.42*fiberCore+0.18*subFiber,0.0,1.0);
+  let rootSolid=1.0-smoothstep(0.07,0.26,along);
+  let edgeMask=1.0-smoothstep(0.54+0.34*fiberDensity,1.02,absCross);
+  let tipEnd=0.76+0.24*fiberDensity;
   let tipMask=1.0-smoothstep(tipEnd-0.18,tipEnd+0.04,along);
-  let midCarve=mix(1.0,0.40+0.60*fiberDensity,smoothstep(0.18,0.62,along)*smoothstep(0.16,0.72,absCross));
-  let alpha=clamp(max(rootSolid,edgeMask*tipMask*midCarve),0.0,1.0);
+  let midCarve=mix(1.0,0.64+0.36*fiberDensity,smoothstep(0.22,0.68,along)*smoothstep(0.24,0.78,absCross));
+  let thinFill=smoothstep(0.20,0.65,crossFw);
+  let tipPreserve=1.0-smoothstep(0.88,1.02,along);
+  let baseAlpha=clamp(max(rootSolid,edgeMask*tipMask*midCarve),0.0,1.0);
+  let alpha=mix(baseAlpha,max(baseAlpha,0.96*tipPreserve),thinFill);
   if(alpha>=0.995){return 0xffffffffu;}
   let hairSeed=v.coverage.z*0x9e3779b9u+u32(clamp(seedPhase,0.0,1.0)*255.0)*2654435761u+97u;
   return continuumSamples(alpha,v.position.xy,v.coverage.w,hairSeed);

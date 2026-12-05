@@ -904,15 +904,31 @@ export function createVoyageController(cfg) {
   }
   function setDestination(target) {
     if (!voyage || !target || !Number.isFinite(target.lat) || !Number.isFinite(target.lon)) return;
-    voyage.destination = { lat: target.lat, lon: target.lon, name: target.name ?? 'Destination' };
-    saveState();
+    voyage.destination = {
+      lat: target.lat,
+      lon: target.lon,
+      name: target.name ?? 'Destination',
+      kind: target.kind ?? null,
+      charterId: target.charterId ?? null,
+      radiusNm: Number.isFinite(target.radiusNm) ? target.radiusNm : 0,
+    };
+    persistNow();
     emit('change');
   }
   /** Course laid on the chart in TRUE degrees; the pilot converts with his believed variation. */
   function layCourse(courseTrue, target = null) {
     promoteActive();
     const compass = voyageWrap360(courseTrue - voyage.pilot.variationEstimate);
-    if (target) voyage.destination = { lat: target.lat, lon: target.lon, name: target.name ?? 'Destination' };
+    if (target && Number.isFinite(target.lat) && Number.isFinite(target.lon)) {
+      voyage.destination = {
+        lat: target.lat,
+        lon: target.lon,
+        name: target.name ?? 'Destination',
+        kind: target.kind ?? null,
+        charterId: target.charterId ?? null,
+        radiusNm: Number.isFinite(target.radiusNm) ? target.radiusNm : 0,
+      };
+    }
     orderCompassCourse(compass);
   }
   function alterCourse(deltaDeg) {
@@ -1070,6 +1086,11 @@ export function createVoyageController(cfg) {
   function persist(now) {
     if (!voyage || (voyage.passive && !voyage.keepSaved) || !storage || now - lastPersist < 5000) return;
     lastPersist = now;
+    try { storage.setItem(VOYAGE_STORAGE_KEY, serializeVoyage(voyage)); } catch { /* quota */ }
+  }
+  function persistNow() {
+    if (!voyage || !storage || (voyage.passive && !voyage.keepSaved)) return;
+    lastPersist = performance.now();
     try { storage.setItem(VOYAGE_STORAGE_KEY, serializeVoyage(voyage)); } catch { /* quota */ }
   }
 
@@ -1397,13 +1418,14 @@ export function createVoyageController(cfg) {
     if (Math.abs(carryX) > 1e-4 || Math.abs(carryZ) > 1e-4) cfg.onWarpCarry?.(carryX, carryZ);
     approach.lastBoat = { x: boat.x, z: boat.z };
 
-    // Open-ocean encounters (whales & strange sails with lookout callouts).
+    // Open-ocean encounters (whales, strange sails, and guaranteed warrant corsairs inside patrol zones).
     encounterDirector.step(voyage, boat, dt, {
       battleActive: Boolean(cfg.isBattleActive?.()),
       coastKm: approach.coastKm,
       marineLife: cfg.getMarineLife?.() ?? null,
       terrain: activeTerrain,
       vessels: cfg.getVessels?.() ?? [],
+      activeCharters: cfg.getActiveCharters?.() ?? [],
       onSightVessel: (enc) => cfg.onSightVessel?.(enc),
       onToast: showToast,
       onInterrupt: showCallout,
@@ -1689,7 +1711,7 @@ export function createVoyageController(cfg) {
     }
 
     let mapCoastStop = false;
-    if (isDepartureTerrain && (terrainDistM < (terrain.region?.span ?? 8192) * 1.65 || approach.departureCoastHeld)) {
+    if (isDepartureTerrain && terrain && (terrainDistM < (terrain.region?.span ?? 8192) * 1.65 || approach.departureCoastHeld)) {
       // While departing inside a high-res 3D coastal pack (e.g. Tagus Gorge), trust the 3D heightfield probe
       // rather than the 2.4 km/px zoom-6 DEM which blurs river mouths.
       voyage.warpCap = localWarpCap;
@@ -2092,12 +2114,11 @@ export function createVoyageController(cfg) {
       emit('change');
     },
     saveNow() {
-      if (!voyage || !storage || (voyage.passive && !voyage.keepSaved)) return;
-      lastPersist = performance.now();
-      try { storage.setItem(VOYAGE_STORAGE_KEY, serializeVoyage(voyage)); } catch { /* quota */ }
+      persistNow();
     },
     logExternal,
     triggerSailEncounter,
+    isLand(lat, lon) { return Boolean(coastIndex?.isLand?.(lat, lon)); },
     showToast,
     onKey,
     snapshot() {

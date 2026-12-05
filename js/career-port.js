@@ -10,7 +10,7 @@ import {
 import {
   CHARTER_MAX_ACTIVE, generatePortCharters, normalizeCharters, acceptCharter,
   abandonCharter, deliverCharterAtPort, evaluateChartersOnArrival,
-  recordCharterCombatVictory, charterProgressLabel,
+  recordCharterCombatVictory, charterProgressLabel, charterActiveObjective,
 } from './career-charters.js';
 import {
   CAREER_CROWNS, FLEET_MAX_CONSORTS, standingTier, adjustCrownStanding, pardonQuote,
@@ -28,7 +28,7 @@ const WAGES_MORALE_GAIN = 0.1;
 
 export function createCareerPort({
   era, store, boat, getVoyage, getCompany, getPort, getWorks = () => null,
-  getMate = () => null, getPorts = () => [], getBoardState = () => null,
+  getMate = () => null, getPorts = () => [], getBoardState = () => null, isLand = null,
   capacityOf, hullMassOf, saveVoyage = () => {}, passDays = () => {},
   onPutToSea = () => {}, onRepaired = () => {}, onCrewRestored = () => {},
   onShipBought = () => {}, onRetired = () => {}, onBoardTrade = () => {}, onCharterEvent = () => {},
@@ -101,6 +101,7 @@ export function createCareerPort({
       boardState: bState,
       intelLedger: current.intelLedger,
       capacity: capacity(),
+      isLand,
     });
     const activeIds = new Set((current.charters ?? []).map((c) => c.id));
     return raw.filter((c) => !activeIds.has(c.id));
@@ -172,8 +173,13 @@ export function createCareerPort({
       return res;
     },
     abandonCharter(charterId) {
-      const ok = abandonCharter(load(), charterId);
-      if (ok) save();
+      const current = load();
+      const target = (current.charters ?? []).find((c) => c.id === charterId) ?? null;
+      const ok = abandonCharter(current, charterId);
+      if (ok) {
+        save();
+        if (target) onCharterEvent({ kind: 'abandoned', charter: target });
+      }
       return ok;
     },
     deliverCharter(charterId) {
@@ -254,6 +260,7 @@ export function createCareerPort({
         return {
           ...c,
           canDeliver,
+          objective: charterActiveObjective(c, current, port.id),
           progressLabel: charterProgressLabel(c, current, port.id, date),
         };
       });

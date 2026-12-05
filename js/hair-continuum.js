@@ -6,8 +6,10 @@
 // live wind, gusts, curl flutter, and walking/turning motion on the GPU, cut by the one select under the 'hair'
 // continuum profile and shaded with anisotropic dual-lobe fiber highlights.
 import {
-  CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER, continuumAtlasMetaWords, loadContinuumAtlas,
+  CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER,
+  CONTINUUM_TYPE, CONTINUUM_TYPE_WORDS, continuumAtlasMetaWords, loadContinuumAtlas,
 } from './continuum-format.js';
+import { CONTINUUM_STEP_WORDS } from './continuum-core.js';
 import { continuumShouldProgressiveUpgrade, isContinuumDeviceMobile, uploadContinuumAtlas } from './continuum-scene.js';
 
 export const HAIR_CONTINUUM_FORMAT = 'waterworld.hair-continuum';
@@ -99,6 +101,46 @@ export function validateHairContinuumManifest(manifest) {
   return manifest;
 }
 
+// Re-anchor hair far-shell step errors so crisp 3D strand clusters stay active out to ~2.5-3.8 m while the
+// anatomically sculpted far hair shell takes over via MSAA sample-mask right before short-hair clusters drop below
+// ~2,000 triangles (never letting thin 6-10 mm ribbons erode to 70 sparse slivers at 4-8 m).
+export const HAIR_FAR_HANDOFF_SCALP_M = 0.0054;
+export const HAIR_FAR_HANDOFF_BEARD_M = 0.0042;
+
+export function reanchorHairContinuumFarSteps(words) {
+  if (!(words instanceof Uint32Array) || words.length <= CONTINUUM_HEADER_WORDS) return words;
+  const f32 = new Float32Array(words.buffer, words.byteOffset, words.length);
+  const typesAt = words[CONTINUUM_HEADER.typesAt];
+  const typeCount = Math.min(words[CONTINUUM_HEADER.typeCount], HAIR_CONTINUUM_TYPES.length);
+  for (let ti = 0; ti < typeCount; ti++) {
+    const to = typesAt + ti * CONTINUUM_TYPE_WORDS;
+    const stepsAt = words[to + CONTINUUM_TYPE.steps];
+    const stepCount = words[to + CONTINUUM_TYPE.stepCount];
+    const farFirst = words[to + CONTINUUM_TYPE.farFirst];
+    const n = stepCount - farFirst + 1;
+    if (!(n > 0) || stepsAt + (stepCount + 1) * CONTINUUM_STEP_WORDS > words.length) continue;
+    const eLo = HAIR_CONTINUUM_TYPES[ti].slot === 'beard' ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M;
+    const origLo = f32[stepsAt + farFirst * CONTINUUM_STEP_WORDS + 1];
+    const origHi = f32[stepsAt + stepCount * CONTINUUM_STEP_WORDS + 1];
+    const eHi = Math.max(0.18, Number.isFinite(origHi) ? origHi : 0.18);
+    const origSpan = Math.max((Number.isFinite(origHi) ? origHi : eHi) - (Number.isFinite(origLo) ? origLo : eLo), 1e-6);
+    for (let k = 0; k < n; k++) {
+      const s = farFirst + k;
+      const idx = stepsAt + s * CONTINUUM_STEP_WORDS;
+      const curErr = f32[idx + 1];
+      const u = n > 1 ? Math.max(k / (n - 1), Math.max(0, Math.min(1, (curErr - origLo) / origSpan))) : 0;
+      let nextErr = eLo + (eHi - eLo) * (u * u);
+      if (k > 0) {
+        const prevErr = f32[stepsAt + (s - 1) * CONTINUUM_STEP_WORDS + 1];
+        nextErr = Math.max(nextErr, prevErr * (1 + 4e-6) + 1e-7);
+      }
+      f32[idx + 1] = nextErr;
+      f32[idx + 2] = 0;
+    }
+  }
+  return words;
+}
+
 const hairContinuumCache = new WeakMap();
 
 export function loadHairContinuum(device, { fetchAsset = fetch, verifySha256, mobile, progressive = true } = {}) {
@@ -123,6 +165,7 @@ export function loadHairContinuum(device, { fetchAsset = fetch, verifySha256, mo
       verifySha256: wantVerify,
     }).then(({ manifest, words }) => {
       // Past its strands a groom wears its baked far shell, down the one chain to the splat.
+      reanchorHairContinuumFarSteps(words);
       const atlas = uploadContinuumAtlas(device, words, label);
       return { manifest, words: continuumAtlasMetaWords(words), types: atlas.types, atlas, mobile: useMobile };
     }).catch((err) => {

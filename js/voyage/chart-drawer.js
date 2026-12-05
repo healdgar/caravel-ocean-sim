@@ -709,7 +709,7 @@ const CHART_TOOL_HINTS = Object.freeze({
  * @param {(tierId:string)=>void} [o.onWarp]
  * @param {()=>object} [o.getSnapshot] polled about every 250 ms while the drawer is open
  */
-export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json', onSetCourse, onSetDestination, onTakeSight, onClose, onWarp, getSnapshot } = {}) {
+export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json', onSetCourse, onSetDestination, onPlotCharter, onTakeSight, onClose, onWarp, getSnapshot } = {}) {
   const button = controlIcon(document.createElement('button'), 'chart', 'Chart');
   button.id = 'chart-button';
   button.setAttribute('aria-controls', 'chart-drawer');
@@ -753,6 +753,8 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
           <div class="chart-provision"><span id="chart-water-label">Water &amp; wine</span><meter aria-labelledby="chart-water-label" min="0" max="60" low="10" high="25" optimum="60" value="0"></meter><output data-prov="water">—</output></div>
           <div class="chart-provision"><span id="chart-health-label">Crew health</span><meter aria-labelledby="chart-health-label" min="0" max="100" low="45" high="75" optimum="100" value="100"></meter><output data-prov="health">—</output></div>
           <div class="chart-provision"><span id="chart-morale-label">Morale</span><meter aria-labelledby="chart-morale-label" min="0" max="100" low="35" high="70" optimum="100" value="100"></meter><output data-prov="morale">—</output></div></section>
+        <section class="chart-side-block chart-charters-block" aria-labelledby="chart-charters-title" hidden><h3 id="chart-charters-title">Active Charters</h3>
+          <ul class="chart-charters-list"></ul></section>
         <section class="chart-side-block chart-log-block" aria-labelledby="chart-log-title"><h3 id="chart-log-title">Ship’s Log</h3>
           <ol class="chart-log"></ol><p class="chart-log-empty">No entries yet.</p></section>
       </aside>
@@ -767,6 +769,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   const layButton = $('[data-action=lay]'), destButton = $('[data-action=destination]'), clearButton = $('[data-action=clear]'), plotPortButton = $('[data-action=plot-port]');
   const windsButton = $('[data-action=toggle-winds]'), sightButton = $('[data-action=sight]');
   const dateLine = $('.chart-date-line'), warpGroup = $('.chart-warp'), logList = $('.chart-log'), logEmpty = $('.chart-log-empty');
+  const chartersBlock = $('.chart-charters-block'), chartersList = $('.chart-charters-list');
   const foodMeter = $('[aria-labelledby=chart-food-label]'), waterMeter = $('[aria-labelledby=chart-water-label]');
   const healthMeter = $('[aria-labelledby=chart-health-label]'), moraleMeter = $('[aria-labelledby=chart-morale-label]');
   const foodOut = $('[data-prov=food]'), waterOut = $('[data-prov=water]'), healthOut = $('[data-prov=health]'), moraleOut = $('[data-prov=morale]');
@@ -776,13 +779,14 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   // --- state ---
   const view = { cx: -40, cy: 25, scale: 4, width: 0, height: 0 };
   let dpr = 1, viewReady = false, open = false, showWinds = true;
-  let snap = {}, canvasSig = null, sideSig = null, logSig = null, warpSig = null;
+  let snap = {}, canvasSig = null, sideSig = null, logSig = null, warpSig = null, chartersSig = null;
   let rawRings = null, coasts = null, coastYearBucket = 1550, coastVersion = 0, ringsState = 'idle';
   const base = document.createElement('canvas'), baseCtx = base.getContext('2d');
   let baseKey = '';
   let tool = 'pan', rule = null, dividers = null;
   let drag = null, pinch = null, rafId = 0, pollId = 0, anim = null, hover = null;
   let hoveredPort = null, selectedPort = null, plottedPorts = [];
+  let hoveredZone = null, selectedZone = null, plottedZones = [];
   const pointers = new Map();
 
   // --- view helpers ---
@@ -813,6 +817,24 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     const target = { cx: chartWrapLonNear(dr[1], view.cx), cy: dr[0] };
     if (reducedMotion.matches) { view.cx = target.cx; view.cy = target.cy; clampView(); requestDraw(); return; }
     anim = { from: { cx: view.cx, cy: view.cy }, to: target, t0: performance.now(), dur: 380 };
+    requestDraw();
+  }
+  function focusRoute(from, to) {
+    const a = chartLL(from), b = chartLL(to);
+    if (!a && !b) return;
+    if (!view.width || !view.height) return;
+    const p1 = a || b, p2 = b || a;
+    const lon2 = chartWrapLonNear(p2[1], p1[1]);
+    const midLat = (p1[0] + p2[0]) * 0.5;
+    const midLon = chartLonDelta((p1[1] + lon2) * 0.5);
+    const dLat = Math.max(2.2, Math.abs(p2[0] - p1[0]) * 1.9);
+    const dLon = Math.max(3.0, Math.abs(lon2 - p1[1]) * 1.9);
+    view.scale = chartClamp(Math.min(view.height / dLat, view.width / dLon), minScale(), Math.min(maxScale, 36));
+    view.cx = midLon;
+    view.cy = midLat;
+    clampView();
+    viewReady = true;
+    anim = null;
     requestDraw();
   }
 
@@ -944,6 +966,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     const visited = new Set(Array.isArray(s.portsVisited) ? s.portsVisited : []);
     const charterDest = new Map();
     for (const c of Array.isArray(s.charters) ? s.charters : []) {
+      if (c?.kind === 'bounty' && !c.readyToClaim) continue;
       if (c?.destinationPortId) charterDest.set(c.destinationPortId, c);
     }
     const intelPorts = s.intelLedger?.ports ?? {};
@@ -1020,6 +1043,85 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     return best;
   }
 
+  function drawCharterPatrolZones(s) {
+    plottedZones = [];
+    const charters = Array.isArray(s.charters) ? s.charters : [];
+    for (const c of charters) {
+      if (!c || c.kind !== 'bounty' || c.readyToClaim) continue;
+      if (!Number.isFinite(c.patrolLat) || !Number.isFinite(c.patrolLon)) continue;
+      const p = P(c.patrolLat, c.patrolLon);
+      const radiusNm = Math.max(10, Number(c.patrolRadiusNm) || 18);
+      const ry = Math.max(15, (radiusNm / 60) * view.scale);
+      const rx = Math.max(15, ((radiusNm / 60) * view.scale) / Math.max(0.15, Math.cos(c.patrolLat * CHART_RAD)));
+      if (p.x + rx < -30 || p.x - rx > view.width + 30 || p.y + ry < -30 || p.y - ry > view.height + 30) continue;
+      const isHovered = hoveredZone?.charter?.id === c.id;
+      const isSelected = selectedZone?.id === c.id;
+      plottedZones.push({ charter: c, x: p.x, y: p.y, rx, ry, radiusNm });
+
+      // Translucent crimson hunting ground wash + dashed patrol boundary
+      ctx.save();
+      ctx.fillStyle = isHovered || isSelected ? 'rgba(176,36,26,0.22)' : 'rgba(176,36,26,0.12)';
+      ctx.strokeStyle = isSelected ? '#7a120a' : '#b0241a';
+      ctx.lineWidth = isSelected || isHovered ? 2.4 : 1.8;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Crossed-swords corsair glyph at center
+      ctx.strokeStyle = '#8b1a10';
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(p.x - 5.5, p.y - 5.5); ctx.lineTo(p.x + 5.5, p.y + 5.5);
+      ctx.moveTo(p.x + 5.5, p.y - 5.5); ctx.lineTo(p.x - 5.5, p.y + 5.5);
+      ctx.stroke();
+      ctx.fillStyle = '#b0241a';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2); ctx.fill();
+
+      const label = c.patrolLabel || 'Corsair Patrol Zone';
+      smallLabel(`⚔ ${label}`, p.x + Math.min(rx, 46) + 6, p.y - 4, {
+        size: 11, weight: '700', color: '#8b1a10', alpha: 0.96,
+      });
+      if (c.warrantShipName) {
+        smallLabel(c.warrantShipName, p.x + Math.min(rx, 46) + 6, p.y + 9, {
+          size: 9.8, weight: '500', color: '#6b1c14', alpha: 0.85,
+        });
+      }
+      ctx.restore();
+    }
+  }
+
+  function findZoneAt(px, py) {
+    let best = null, bestScore = Infinity;
+    for (const item of plottedZones) {
+      const dx = (px - item.x) / Math.max(18, item.rx);
+      const dy = (py - item.y) / Math.max(18, item.ry);
+      const d = Math.hypot(dx, dy);
+      if (d <= 1.05 && d < bestScore) { bestScore = d; best = item; }
+    }
+    return best;
+  }
+
+  function updateZoneTip(item) {
+    if (!portTip) return;
+    if (!item) { portTip.hidden = true; return; }
+    const { charter: c, x, y, radiusNm } = item;
+    const dr = chartLL(snap.drPos);
+    const distLine = dr ? `${chartFormatLeagues(rhumbDistanceNm(dr[0], dr[1], c.patrolLat, c.patrolLon))} · ${compassPointName(rhumbBearing(dr[0], dr[1], c.patrolLat, c.patrolLon))}` : '';
+    const lines = [
+      `<strong>⚔ ${c.patrolLabel || 'Corsair Patrol Zone'}</strong> <span class="chart-tip-meta">Warrant Hunting Ground · ${Math.round(radiusNm / 3)} lg radius${distLine ? ` · ${distLine}` : ''}</span>`,
+      `<div class="chart-tip-crisis">${c.title} (+${c.reward} pesos)</div>`,
+      `<div class="chart-tip-intel">Target: <strong>${c.warrantShipName || c.targetName || 'Hostile corsair'}</strong> — sail into the red ring to sight and engage her.</div>`,
+    ];
+    portTip.innerHTML = lines.join('');
+    portTip.hidden = false;
+    const tipW = Math.min(280, view.width - 24);
+    portTip.style.left = `${Math.max(12, Math.min(view.width - tipW - 12, x + 14))}px`;
+    portTip.style.top = `${Math.max(46, Math.min(view.height - 130, y - 12))}px`;
+  }
+
   function updatePortTip(item) {
     if (!portTip) return;
     if (!item) { portTip.hidden = true; return; }
@@ -1069,16 +1171,27 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
 
     drawWindsAndCurrents(s);
     drawKnownPorts(s);
+    drawCharterPatrolZones(s);
 
-    // Destination
+    // Destination & live rhumb line from DR ship
     const dest = chartLL(s.destination);
     if (dest) {
+      const isCorsairDest = s.destination?.kind === 'corsair';
+      const destColor = isCorsairDest ? '#b0241a' : '#b87612';
+      if (dr) {
+        const routePts = rhumbPath(dr[0], dr[1], dest[0], dest[1], 24);
+        ctx.strokeStyle = isCorsairDest ? 'rgba(176,36,26,0.62)' : 'rgba(184,118,18,0.65)';
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([6, 4]);
+        tracePolyline(routePts);
+        ctx.setLineDash([]);
+      }
       const p = P(dest[0], dest[1]);
-      ctx.strokeStyle = CHART_RED; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.moveTo(p.x - 9, p.y); ctx.lineTo(p.x + 9, p.y); ctx.moveTo(p.x, p.y - 9); ctx.lineTo(p.x, p.y + 9); ctx.stroke();
+      ctx.strokeStyle = destColor; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 6.5, 0, Math.PI * 2); ctx.moveTo(p.x - 9, p.y); ctx.lineTo(p.x + 9, p.y); ctx.moveTo(p.x, p.y - 9); ctx.lineTo(p.x, p.y + 9); ctx.stroke();
       const name = s.destination.name || 'Destination';
-      smallLabel(name, p.x + 10, p.y - 9, { color: CHART_RED });
-      if (dr) smallLabel(chartFormatLeagues(rhumbDistanceNm(dr[0], dr[1], dest[0], dest[1])), p.x + 10, p.y + 5, { color: CHART_RED, size: 10, alpha: 0.7 });
+      if (!isCorsairDest) smallLabel(name, p.x + 10, p.y - 9, { color: destColor, weight: '600' });
+      if (dr) smallLabel(`${chartFormatLeagues(rhumbDistanceNm(dr[0], dr[1], dest[0], dest[1]))} · ${compassPointName(rhumbBearing(dr[0], dr[1], dest[0], dest[1]))}`, p.x + 10, p.y + (isCorsairDest ? 22 : 5), { color: destColor, size: 10, alpha: 0.85 });
     }
     // Discoveries: ink stars
     for (const d of Array.isArray(s.discoveries) ? s.discoveries : []) {
@@ -1240,18 +1353,21 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     return CHART_TOOL_HINTS[tool];
   }
   function refreshReadout(announceIt = false) {
-    const text = selectedPort && tool === 'pan'
+    const text = selectedZone && tool === 'pan'
+      ? `⚔ ${selectedZone.patrolLabel || 'Corsair patrol zone'} (${selectedZone.warrantShipName || 'Hostile corsair'}) — click “Plot course” to hunt.`
+      : selectedPort && tool === 'pan'
       ? `${selectedPort.name} selected — click “Plot course to port” to lay a rhumb line and set destination.`
       : toolReadout();
     readoutText.textContent = text;
     const hasRule = tool === 'rule' && rule;
     layButton.disabled = !(hasRule && liveRuleStart() && rule.b);
     destButton.disabled = !(hasRule && rule.b);
-    clearButton.disabled = clearButton.hidden = !(rule || dividers || selectedPort);
+    clearButton.disabled = clearButton.hidden = !(rule || dividers || selectedPort || selectedZone);
     layButton.hidden = destButton.hidden = tool !== 'rule';
     if (plotPortButton) {
-      plotPortButton.hidden = !(selectedPort && tool === 'pan');
-      if (selectedPort) plotPortButton.textContent = `Plot course to ${selectedPort.name}`;
+      plotPortButton.hidden = !((selectedPort || selectedZone) && tool === 'pan');
+      if (selectedZone) plotPortButton.textContent = `Plot course to ${selectedZone.patrolLabel || 'patrol zone'}`;
+      else if (selectedPort) plotPortButton.textContent = `Plot course to ${selectedPort.name}`;
     }
     if (announceIt) announce(text);
   }
@@ -1356,6 +1472,52 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       }));
       logEmpty.hidden = items.length > 0;
     }
+    if (chartersBlock && chartersList) {
+      const charters = Array.isArray(s.charters) ? s.charters : [];
+      const dr = chartLL(s.drPos);
+      const csig = charters.map((c) => `${c.id}:${c.readyToClaim ? 1 : 0}:${c.patrolLat ?? ''}`).join('|') + '|' + (dr ? `${dr[0].toFixed(1)},${dr[1].toFixed(1)}` : '');
+      if (csig !== chartersSig) {
+        chartersSig = csig;
+        chartersBlock.hidden = charters.length === 0;
+        chartersList.replaceChildren(...charters.map((c) => {
+          const isHunt = c.kind === 'bounty' && !c.readyToClaim && Number.isFinite(c.patrolLat);
+          const tLat = isHunt ? c.patrolLat : c.destinationLat;
+          const tLon = isHunt ? c.patrolLon : c.destinationLon;
+          const tName = isHunt ? (c.patrolLabel || 'Corsair zone') : (c.destinationPortName || c.issuerPortName || 'Port');
+          const distStr = dr && Number.isFinite(tLat) && Number.isFinite(tLon)
+            ? `${chartFormatLeagues(rhumbDistanceNm(dr[0], dr[1], tLat, tLon))} · ${compassPointName(rhumbBearing(dr[0], dr[1], tLat, tLon))}`
+            : '';
+          const li = document.createElement('li');
+          li.className = `chart-charter-item${isHunt ? ' is-bounty' : ''}${c.readyToClaim ? ' is-ready' : ''}`;
+          const info = document.createElement('div');
+          const title = document.createElement('strong');
+          title.textContent = `${isHunt ? '⚔ ' : c.readyToClaim ? '✓ ' : '⚑ '}${c.title}`;
+          const meta = document.createElement('span');
+          meta.textContent = `${tName}${distStr ? ` · ${distStr}` : ''}`;
+          info.append(title, meta);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Plot';
+          btn.onclick = () => {
+            if (onPlotCharter) {
+              onPlotCharter(c);
+            } else if (Number.isFinite(tLat) && Number.isFinite(tLon)) {
+              const target = { name: tName, lat: tLat, lon: chartLonDelta(tLon), kind: isHunt ? 'corsair' : 'charter', charterId: c.id, radiusNm: isHunt ? (c.patrolRadiusNm || 18) : 0 };
+              if (dr && onSetCourse) {
+                const courseTrue = rhumbBearing(dr[0], dr[1], target.lat, target.lon);
+                onSetCourse({ courseTrue, compassPoint: compassPointName(courseTrue), target, from: { lat: dr[0], lon: dr[1] }, fromShip: true, distanceNm: rhumbDistanceNm(dr[0], dr[1], target.lat, target.lon), setDestination: true });
+              }
+              focusRoute(dr, target);
+            }
+            const now = getSnapshot?.();
+            if (now) update(now);
+            readoutText.textContent = `Course laid for ${tName}.`;
+          };
+          li.append(info, btn);
+          return li;
+        }));
+      }
+    }
   }
 
   // --- snapshot intake ---
@@ -1365,7 +1527,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     const num = (x, d = 1) => (Number.isFinite(x) ? x.toFixed(d) : '-');
     const intelKeys = s.intelLedger?.ports ? Object.keys(s.intelLedger.ports).length : 0;
     const rumorCount = Array.isArray(s.intelLedger?.seaRumors) ? s.intelLedger.seaRumors.length : 0;
-    const charterSig = Array.isArray(s.charters) ? s.charters.map((c) => c.id).join(',') : '';
+    const charterSig = Array.isArray(s.charters) ? s.charters.map((c) => `${c.id}:${c.readyToClaim ? 1 : 0}:${c.patrolLat ?? ''}`).join(',') : '';
     return [ll(s.drPos), arr(s.drTrack), s.revealTrue ? `T${ll(s.truePos)}${arr(s.trueTrack)}` : 'F', arr(s.fixes), num(s.uncertaintyNm), num(s.latUncNm), num(s.lonUncNm),
       num(s.courseTrue), num(s.courseCompass), ll(s.destination), s.destination?.name ?? '', arr(s.marks), arr(s.discoveries), s.ship?.name ?? '',
       Array.isArray(s.ports) ? s.ports.length : 0, Array.isArray(s.portsVisited) ? s.portsVisited.length : 0, intelKeys, rumorCount, charterSig, showWinds ? 1 : 0].join('|');
@@ -1470,8 +1632,10 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   }
   if (plotPortButton) {
     plotPortButton.addEventListener('click', () => {
-      if (!selectedPort) return;
-      const target = { name: selectedPort.name, lat: selectedPort.latitude, lon: chartLonDelta(selectedPort.longitude) };
+      if (!selectedPort && !selectedZone) return;
+      const target = selectedZone
+        ? { name: selectedZone.patrolLabel || 'Corsair Patrol Zone', lat: selectedZone.patrolLat, lon: chartLonDelta(selectedZone.patrolLon), kind: 'corsair', charterId: selectedZone.id, radiusNm: selectedZone.patrolRadiusNm || 18 }
+        : { name: selectedPort.name, lat: selectedPort.latitude, lon: chartLonDelta(selectedPort.longitude), kind: 'port' };
       const dr = chartLL(snap.drPos);
       if (dr && onSetCourse) {
         const courseTrue = rhumbBearing(dr[0], dr[1], target.lat, target.lon);
@@ -1484,10 +1648,13 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
           distanceNm: rhumbDistanceNm(dr[0], dr[1], target.lat, target.lon),
           setDestination: true,
         });
+      } else {
+        onSetDestination?.(target);
       }
-      onSetDestination?.(target);
-      const label = `Course laid for ${selectedPort.name}.`;
+      const label = `Course laid for ${target.name}.`;
       selectedPort = null;
+      selectedZone = null;
+      updatePortTip(null);
       refreshReadout();
       readoutText.textContent = label;
       announce(label);
@@ -1496,7 +1663,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   }
   $('[data-action=zoom-in]').addEventListener('click', () => zoomAt(view.width / 2, view.height / 2, 1.5));
   $('[data-action=zoom-out]').addEventListener('click', () => zoomAt(view.width / 2, view.height / 2, 1 / 1.5));
-  clearButton.addEventListener('click', () => { rule = dividers = selectedPort = null; updatePortTip(null); refreshReadout(true); requestDraw(); });
+  clearButton.addEventListener('click', () => { rule = dividers = selectedPort = selectedZone = null; updatePortTip(null); refreshReadout(true); requestDraw(); });
   layButton.addEventListener('click', () => {
     const a = liveRuleStart(), b = rule?.b; if (!a || !b) return;
     const courseTrue = rhumbBearing(a.lat, a.lon, b.lat, b.lon), compassPoint = compassPointName(courseTrue);
@@ -1547,13 +1714,19 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     if (e.pointerType !== 'touch') {
       hover = toLL(p);
       updateCursor();
-      const hit = findPortAt(p.x, p.y);
-      if (hit?.port?.id !== hoveredPort?.port?.id) {
-        hoveredPort = hit;
-        updatePortTip(hit);
+      const hitPort = findPortAt(p.x, p.y);
+      const hitZone = hitPort ? null : findZoneAt(p.x, p.y);
+      if (hitPort?.port?.id !== hoveredPort?.port?.id || hitZone?.charter?.id !== hoveredZone?.charter?.id) {
+        hoveredPort = hitPort;
+        hoveredZone = hitZone;
+        if (hitPort) updatePortTip(hitPort);
+        else if (hitZone) updateZoneTip(hitZone);
+        else updatePortTip(null);
         requestDraw();
-      } else if (hit) {
-        updatePortTip(hit);
+      } else if (hitPort) {
+        updatePortTip(hitPort);
+      } else if (hitZone) {
+        updateZoneTip(hitZone);
       }
     }
     if (!pointers.has(e.pointerId)) return;
@@ -1588,16 +1761,20 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       if (!d.moved) dividers = !dividers || dividers.b ? { a: pt, b: null } : { a: dividers.a, b: pt };
       refreshReadout(true); requestDraw();
     } else if (d.kind === 'pan' && !d.moved) {
-      const hit = findPortAt(d.lx, d.ly);
-      selectedPort = hit ? hit.port : null;
-      updatePortTip(hit);
-      refreshReadout(Boolean(hit));
+      const hitPort = findPortAt(d.lx, d.ly);
+      const hitZone = hitPort ? null : findZoneAt(d.lx, d.ly);
+      selectedPort = hitPort ? hitPort.port : null;
+      selectedZone = hitZone ? hitZone.charter : null;
+      if (hitPort) updatePortTip(hitPort);
+      else if (hitZone) updateZoneTip(hitZone);
+      else updatePortTip(null);
+      refreshReadout(Boolean(hitPort || hitZone));
       requestDraw();
     }
   }
   canvas.addEventListener('pointerup', (e) => endPointer(e, false));
   canvas.addEventListener('pointercancel', (e) => endPointer(e, true));
-  canvas.addEventListener('pointerleave', () => { hover = null; hoveredPort = null; updatePortTip(null); updateCursor(); requestDraw(); });
+  canvas.addEventListener('pointerleave', () => { hover = null; hoveredPort = null; hoveredZone = null; updatePortTip(null); updateCursor(); requestDraw(); });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -1661,6 +1838,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   return {
     root, button,
     open: openDrawer, close: closeDrawer, toggle: () => setOpen(!open),
+    focusRoute,
     get isOpen() { return open; },
     update, destroy,
   };

@@ -27,8 +27,8 @@ export function createSailingInstruments(boat,search,controls){
   const root=document.createElement('aside');root.id='sailing-instruments';root.setAttribute('aria-label','Sailing instruments');
   root.innerHTML=`<div class="instrument-heading"><span class="instrument-label">HEADING</span><strong id="sailing-heading">000°</strong><span class="instrument-caption">HULL</span></div>
     <div class="instrument-speed"><span class="instrument-label">SPEED</span><div><strong id="sailing-knots">0.0</strong> <span>kn</span></div><span id="sailing-motion">AHEAD</span></div>
-    <div class="instrument-wind"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27"/><path class="wind-bow" d="M29 9 L32 3 L35 9"/><text x="32" y="36">BOW</text><g id="sailing-wind-arrow"><path d="M32 10 V23 M27 18 L32 23 L37 18"/></g></svg><div><span class="instrument-label">APPARENT WIND · FROM</span><div><strong id="sailing-wind-knots">0.0</strong> kn</div><span id="sailing-wind-direction">Ahead</span></div></div>
-    <div id="sailing-cue"></div><div id="sailing-sight" hidden></div>`;
+    <div class="instrument-wind"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27"/><path class="wind-bow" d="M29 9 L32 3 L35 9"/><text x="32" y="36">BOW</text><g id="sailing-wind-arrow"><path d="M32 10 V23 M27 18 L32 23 L37 18"/></g><g id="sailing-target-pip" hidden><path d="M32 0.5 L37 8 L32 6 L27 8 Z"/></g></svg><div><span class="instrument-label">APPARENT WIND · FROM</span><div><strong id="sailing-wind-knots">0.0</strong> kn</div><span id="sailing-wind-direction">Ahead</span></div></div>
+    <div id="sailing-cue"></div><div id="sailing-target" hidden></div><div id="sailing-sight" hidden></div>`;
   const headingCard=root.querySelector('.instrument-heading'),speedCard=root.querySelector('.instrument-speed'),windCard=root.querySelector('.instrument-wind');
   for(const [key,label,card]of [['headingHud','Show heading indicator',headingCard],['speedHud','Show speed indicator',speedCard],['windHud','Show wind indicator',windCard]]){
     boat[key]=search.has(key)?search.get(key)!=='0':saved[key]!==false;
@@ -39,12 +39,38 @@ export function createSailingInstruments(boat,search,controls){
   }
   const fields=Object.fromEntries(['heading','knots','motion','wind-knots','wind-direction','cue'].map(key=>[key,root.querySelector('#sailing-'+key)]));
   const sightEl=root.querySelector('#sailing-sight');
-  const arrow=root.querySelector('#sailing-wind-arrow');let last=-Infinity;
-  function update(now,force=false){
+  const targetEl=root.querySelector('#sailing-target');
+  const targetPip=root.querySelector('#sailing-target-pip');
+  const arrow=root.querySelector('#sailing-wind-arrow');let last=-Infinity;let missionTarget=null;
+  function syncInstrumentsBottom(){
+    const rect=root.getBoundingClientRect();
+    const bottom=!root.hidden&&rect.height>0?Math.round(rect.bottom):0;
+    document.documentElement.style.setProperty('--instruments-bottom',bottom?`${bottom}px`:'0px');
+  }
+  function setTarget(target){missionTarget=target||null;}
+  function update(now,force=false,nextTarget=undefined){
+    if(nextTarget!==undefined)missionTarget=nextTarget||null;
     root.hidden=search.get('ui')==='0'||(!boat.speedHud&&!boat.windHud&&!boat.headingHud);
-    if(root.hidden||(!force&&now-last<100))return;last=now;
+    if(root.hidden||(!force&&now-last<100)){if(root.hidden)syncInstrumentsBottom();return;}last=now;
     const r=instrumentReadout(boat);
     for(const [key,value]of Object.entries({heading:r.heading,knots:r.speed,motion:r.motion,'wind-knots':r.wind,'wind-direction':r.calm?'Calm':r.direction,cue:r.cue}))if(fields[key].textContent!==value)fields[key].textContent=value;
+    if(targetPip&&targetEl){
+      const t=missionTarget;
+      if(t&&Number.isFinite(t.bearingDeg)){
+        const rel=((t.bearingDeg-(boat.heading??0)+540)%360)-180;
+        targetPip.hidden=false;
+        targetPip.setAttribute('transform',`rotate(${rel.toFixed(1)} 32 32)`);
+        const kind=t.inZone?'zone':t.isCorsairZone?'corsair':'charter';
+        targetPip.dataset.kind=kind;
+        targetEl.dataset.kind=kind;
+        targetEl.hidden=false;
+        const label=t.label||`${t.isCorsairZone?'⚔':'⚑'} ${t.name}`;
+        if(targetEl.textContent!==label)targetEl.textContent=label;
+      }else{
+        targetPip.hidden=true;
+        targetEl.hidden=true;
+      }
+    }
     if(sightEl){
       const nav=r.navigation;
       const polarisReady=Boolean(nav?.polaris?.visible&&(!nav?.solar?.visible||(nav.solar.altitude??0)<-4));
@@ -55,6 +81,7 @@ export function createSailingInstruments(boat,search,controls){
     }
     arrow.setAttribute('transform',`rotate(${r.degrees} 32 32)`);arrow.style.opacity=r.calm?'0':'1';
     speedCard.dataset.astern=String(r.motion==='ASTERN');
+    syncInstrumentsBottom();
   }
-  document.body.append(root);update(0,true);return {root,update};
+  document.body.append(root);update(0,true);return {root,update,setTarget};
 }
