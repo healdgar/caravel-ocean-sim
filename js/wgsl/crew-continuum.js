@@ -156,7 +156,26 @@ ${ground ? '@group(0) @binding(0) var<uniform> F:Frame;' : ''}
 @group(0) @binding(7) var<storage,read_write> skinnedPoses:array<vec4f>;
 @group(0) @binding(8) var<uniform> crewStandRig:array<vec4f,${CREW_CONTINUUM_RIG_VEC4S}>;
 @group(0) @binding(9) var<storage,read> crewStandCounted:array<u32>;
-var<workgroup> crewStandSevered:atomic<u32>;
+var<workgroup> crewStandSevered:atomic<u32>;${ground ? `
+var<workgroup> crewStandGround:vec4f;
+var<workgroup> crewStandGNorm:vec4f;
+var<workgroup> crewStandAxes:array<vec4f,4>;
+var<workgroup> crewStandLegPivots:array<vec4f,6>;
+fn crewStandRotAxis(axis:vec3f,ang:f32)->mat3x3f {
+  let c=cos(ang);let s=sin(ang);let t=1.0-c;
+  let x=axis.x;let y=axis.y;let z=axis.z;
+  return mat3x3f(
+    vec3f(t*x*x+c,t*x*y+s*z,t*x*z-s*y),
+    vec3f(t*x*y-s*z,t*y*y+c,t*y*z+s*x),
+    vec3f(t*x*z+s*y,t*y*z-s*x,t*z*z+c)
+  );
+}
+fn crewStandTiltUp(nTarget:vec3f)->mat3x3f {
+  let axis=vec3f(nTarget.z,0.0,-nTarget.x);
+  let sLen=length(axis);
+  if(sLen<1e-5){return mat3x3f(vec3f(1.0,0.0,0.0),vec3f(0.0,1.0,0.0),vec3f(0.0,0.0,1.0));}
+  return crewStandRotAxis(axis/sLen,atan2(sLen,clamp(nTarget.y,-1.0,1.0)));
+}` : ''}
 fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandHull.up.xyz*p.y-crewStandHull.forward.xyz*p.z; }
 @compute @workgroup_size(64) fn crewContinuumStand(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
   let person=group.x;
@@ -175,21 +194,137 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     }
   }
   workgroupBarrier();
-  let severed=atomicLoad(&crewStandSevered)!=0u;
+  let severed=atomicLoad(&crewStandSevered)!=0u;${ground ? `
+  if(lane==0u){
+    crewStandGround=vec4f(0.0);
+    crewStandGNorm=vec4f(0.0,1.0,0.0,0.0);
+    crewStandAxes[0]=vec4f(1.0,0.0,0.0,0.0);
+    crewStandAxes[1]=vec4f(0.0,0.0,1.0,0.0);
+    crewStandAxes[2]=vec4f(0.0,1.45,0.0,0.0);
+    crewStandAxes[3]=vec4f(0.0);
+    if(!gone){
+      let liftC=continuumGroundLift(place.xz);
+      let orders0=crewStandOrders[min(person,arrayLength(&crewStandOrders)-1u)];
+      let isMounted0=(orders0&${CREW_CONTINUUM_ORDER_MOUNTED}u)!=0u;
+      let isImportant0=(orders0&${CREW_CONTINUUM_ORDER_IMPORTANT}u)!=0u;
+      let identity0=select(slot,(orders0>>${CREW_CONTINUUM_IDENTITY_SHIFT}u)-1u,(orders0>>${CREW_CONTINUUM_IDENTITY_SHIFT}u)!=0u);
+      let female0=actor.skin.w>0.5&&actor.skin.w<1.5;
+      let over0=1.0/scale;
+      let rawFwd=crewStandTurn(T[2].xyz);
+      let fwdXZ=vec3f(rawFwd.x,0.0,rawFwd.z);
+      let fwdW=select(vec3f(0.0,0.0,1.0),normalize(fwdXZ),dot(fwdXZ,fwdXZ)>1e-6);
+      let leftW=normalize(cross(vec3f(0.0,1.0,0.0),fwdW));
+      crewStandAxes[0]=vec4f(leftW,0.0);
+      crewStandAxes[1]=vec4f(fwdW,0.0);
+      let rNeck=select(vec3f(0.0,1.4763,-0.0599),vec3f(0.0,1.4176,-0.0633),female0);
+      let rHead=select(vec3f(0.0,1.5797,-0.0323),vec3f(0.0,1.5235,-0.0434),female0);
+      let rHipL=select(vec3f(0.0965,0.8970,-0.0116),vec3f(0.0927,0.9078,-0.0434),female0);
+      let rKneeL=select(vec3f(0.1379,0.5108,-0.0048),vec3f(0.0927,0.5039,-0.0500),female0);
+      let rAnkL=select(vec3f(0.1862,0.1247,-0.0875),vec3f(0.0927,0.1000,-0.0765),female0);
+      let rHipR=select(vec3f(-0.0965,0.8970,-0.0116),vec3f(-0.0927,0.9078,-0.0434),female0);
+      let rKneeR=select(vec3f(-0.1310,0.5108,-0.0048),vec3f(-0.0927,0.5039,-0.0500),female0);
+      let rAnkR=select(vec3f(-0.1793,0.1247,-0.0875),vec3f(-0.0927,0.1000,-0.0765),female0);
+      let pNeck=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.neck_01}u]*vec4f(rNeck,1.0))).xyz-T[3].xyz)*over0;
+      let pHead=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.head}u]*vec4f(rHead,1.0))).xyz-T[3].xyz)*over0;
+      let pHipL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.thigh_l}u]*vec4f(rHipL,1.0))).xyz-T[3].xyz)*over0;
+      let pKneeL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.calf_l}u]*vec4f(rKneeL,1.0))).xyz-T[3].xyz)*over0;
+      let pAnkL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.foot_l}u]*vec4f(rAnkL,1.0))).xyz-T[3].xyz)*over0;
+      let pHipR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.thigh_r}u]*vec4f(rHipR,1.0))).xyz-T[3].xyz)*over0;
+      let pKneeR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.calf_r}u]*vec4f(rKneeR,1.0))).xyz-T[3].xyz)*over0;
+      let pAnkR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.foot_r}u]*vec4f(rAnkR,1.0))).xyz-T[3].xyz)*over0;
+      crewStandAxes[2]=vec4f(pNeck,0.0);
+      crewStandLegPivots[0]=vec4f(pHipL,0.0);crewStandLegPivots[1]=vec4f(pKneeL,0.0);crewStandLegPivots[2]=vec4f(pAnkL,0.0);
+      crewStandLegPivots[3]=vec4f(pHipR,0.0);crewStandLegPivots[4]=vec4f(pKneeR,0.0);crewStandLegPivots[5]=vec4f(pAnkR,0.0);
+      let distCam=length(F.camPos.xyz-(place+vec3f(0.0,liftC+1.3*scale,0.0)));
+      var pelvisDrop=0.0;var footLiftL=0.0;var footLiftR=0.0;
+      var plantL=0.0;var plantR=0.0;var ikW=0.0;var gNorm=vec3f(0.0,1.0,0.0);
+      if(!isMounted0&&!severed&&distCam<48.0){
+        let liftL=continuumGroundLift(place.xz+pAnkL.xz*scale);
+        let liftR=continuumGroundLift(place.xz+pAnkR.xz*scale);
+        let maxStep=max(abs(liftL-liftC),abs(liftR-liftC));
+        ikW=(1.0-smoothstep(0.24,0.42,maxStep))*(1.0-smoothstep(35.0,48.0,distCam));
+        let dL=clamp(liftL-liftC,-0.22,0.22)*over0;
+        let dR=clamp(liftR-liftC,-0.22,0.22)*over0;
+        let lowD=min(min(dL,dR),0.0);
+        pelvisDrop=clamp(lowD*ikW,-0.18,0.0);
+        plantL=(1.0-smoothstep(0.14,0.24,pAnkL.y))*ikW;
+        plantR=(1.0-smoothstep(0.14,0.24,pAnkR.y))*ikW;
+        footLiftL=clamp((dL-lowD)*ikW,0.0,0.16)*plantL;
+        footLiftR=clamp((dR-lowD)*ikW,0.0,0.16)*plantR;
+        let hx=continuumGroundLift(place.xz+vec2f(0.24,0.0))-continuumGroundLift(place.xz-vec2f(0.24,0.0));
+        let hz=continuumGroundLift(place.xz+vec2f(0.0,0.24))-continuumGroundLift(place.xz-vec2f(0.0,0.24));
+        gNorm=normalize(vec3f(clamp(-hx/0.48,-0.42,0.42),1.0,clamp(-hz/0.48,-0.42,0.42)));
+      }
+      var lookYaw=0.0;var lookPitch=0.0;
+      if(!severed&&distCam<6.4&&distCam>0.55){
+        let pHeadW=place+vec3f(0.0,liftC+pelvisDrop*scale,0.0)+pHead*scale;
+        let toCam=F.camPos.xyz-pHeadW;
+        let toLen=length(toCam);
+        if(toLen>0.35){
+          let toDir=toCam/toLen;
+          let frontDot=dot(toDir,fwdW);
+          let lookFade=(1.0-smoothstep(3.8,6.2,distCam))*smoothstep(0.25,0.58,frontDot);
+          let idlePulse=select(0.55+0.45*sin(F.camPos.w*0.42+f32(identity0&255u)*1.73),1.0,isImportant0);
+          lookYaw=clamp(atan2(dot(toDir,leftW),max(frontDot,0.05)),-0.46,0.46)*lookFade*idlePulse;
+          lookPitch=clamp(asin(clamp(toDir.y,-0.45,0.45)),-0.24,0.22)*lookFade*idlePulse;
+        }
+      }
+      crewStandGround=vec4f(liftC,pelvisDrop,footLiftL,footLiftR);
+      crewStandGNorm=vec4f(gNorm,ikW);
+      crewStandAxes[3]=vec4f(lookYaw,lookPitch,plantL,plantR);
+    }
+  }
+  workgroupBarrier();` : ''}
   let at=person*${CREW_CONTINUUM_POSE_VEC4S}u;
-  let slack=crewStandRig[0].y+0.08+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed);
+  let slack=crewStandRig[0].y+${ground ? '0.14' : '0.08'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed);
   if(!gone){
-    let over=1.0/scale;
+    let over=1.0/scale;${ground ? `
+    let leftW=crewStandAxes[0].xyz;let fwdW=crewStandAxes[1].xyz;let pNeck=crewStandAxes[2].xyz;
+    let lookYaw=crewStandAxes[3].x;let lookPitch=crewStandAxes[3].y;let plantL=crewStandAxes[3].z;let plantR=crewStandAxes[3].w;
+    let footLiftL=crewStandGround.z;let footLiftR=crewStandGround.w;let gNorm=crewStandGNorm.xyz;` : ''}
     for(var j=lane;j<${N}u;j+=64u){
       let A=T*crewStandJoints[slot*${N}u+j];
-      let x=crewStandTurn(A[0].xyz)*over;let y=crewStandTurn(A[1].xyz)*over;let z=crewStandTurn(A[2].xyz)*over;
-      let t=crewStandTurn(A[3].xyz-T[3].xyz)*over;
+      var x=crewStandTurn(A[0].xyz)*over;var y=crewStandTurn(A[1].xyz)*over;var z=crewStandTurn(A[2].xyz)*over;
+      var t=crewStandTurn(A[3].xyz-T[3].xyz)*over;${ground ? `
+      if(j>=${CREW_SLOT.neck_01}u&&j<=22u&&(abs(lookYaw)>1e-4||abs(lookPitch)>1e-4)){
+        let w=select(1.0,select(0.35,0.68,j==${CREW_SLOT.neck_02}u),j<${CREW_SLOT.head}u);
+        let Q=crewStandRotAxis(vec3f(0.0,1.0,0.0),lookYaw*w)*crewStandRotAxis(leftW,-lookPitch*w);
+        x=Q*x;y=Q*y;z=Q*z;t=Q*(t-pNeck)+pNeck;
+      }else if(j>=${CREW_SLOT.thigh_l}u&&j<=${CREW_SLOT.ball_l}u&&(footLiftL>1e-4||plantL>1e-4)){
+        let pHip=crewStandLegPivots[0].xyz;let pKnee=crewStandLegPivots[1].xyz;let pAnk=crewStandLegPivots[2].xyz;
+        let L1=max(length(pKnee-pHip),0.25);let L2=max(length(pAnk-pKnee),0.25);
+        let ang=acos(clamp(1.0-footLiftL/max(L1+L2,0.5),0.72,1.0));
+        let dKnee=fwdW*(L1*sin(ang))+vec3f(0.0,L1*(1.0-cos(ang)),0.0);
+        if(j<${CREW_SLOT.calf_l}u){
+          if(ang>1e-4){let Q=crewStandRotAxis(leftW,-ang);x=Q*x;y=Q*y;z=Q*z;t=Q*(t-pHip)+pHip;}
+        }else if(j<${CREW_SLOT.foot_l}u){
+          if(ang>1e-4){let Q=crewStandRotAxis(leftW,ang);x=Q*x;y=Q*y;z=Q*z;t=Q*(t-pKnee)+pKnee+dKnee;}
+        }else{
+          let Q=crewStandTiltUp(normalize(mix(vec3f(0.0,1.0,0.0),gNorm,plantL*0.85)));
+          let dAnk=dKnee+fwdW*(-L2*sin(ang))+vec3f(0.0,L2*(1.0-cos(ang)),0.0);
+          x=Q*x;y=Q*y;z=Q*z;t=Q*(t-pAnk)+pAnk+dAnk;
+        }
+      }else if(j>=${CREW_SLOT.thigh_r}u&&j<=${CREW_SLOT.ball_r}u&&(footLiftR>1e-4||plantR>1e-4)){
+        let pHip=crewStandLegPivots[3].xyz;let pKnee=crewStandLegPivots[4].xyz;let pAnk=crewStandLegPivots[5].xyz;
+        let L1=max(length(pKnee-pHip),0.25);let L2=max(length(pAnk-pKnee),0.25);
+        let ang=acos(clamp(1.0-footLiftR/max(L1+L2,0.5),0.72,1.0));
+        let dKnee=fwdW*(L1*sin(ang))+vec3f(0.0,L1*(1.0-cos(ang)),0.0);
+        if(j<${CREW_SLOT.calf_r}u){
+          if(ang>1e-4){let Q=crewStandRotAxis(leftW,-ang);x=Q*x;y=Q*y;z=Q*z;t=Q*(t-pHip)+pHip;}
+        }else if(j<${CREW_SLOT.foot_r}u){
+          if(ang>1e-4){let Q=crewStandRotAxis(leftW,ang);x=Q*x;y=Q*y;z=Q*z;t=Q*(t-pKnee)+pKnee+dKnee;}
+        }else{
+          let Q=crewStandTiltUp(normalize(mix(vec3f(0.0,1.0,0.0),gNorm,plantR*0.85)));
+          let dAnk=dKnee+fwdW*(-L2*sin(ang))+vec3f(0.0,L2*(1.0-cos(ang)),0.0);
+          x=Q*x;y=Q*y;z=Q*z;t=Q*(t-pAnk)+pAnk+dAnk;
+        }
+      }` : ''}
       skinnedWriteJoint(at,${N}u,j,SkinnedJoint(vec4f(x.x,y.x,z.x,t.x),vec4f(x.y,y.y,z.y,t.y),vec4f(x.z,y.z,z.z,t.z)),crewStandRig[1u+j],slack,false);
     }
   }
   if(lane==0u){
     var lift=0.0;${ground ? `
-    if(!gone){lift=continuumGroundLift(place.xz);}` : ''}
+    if(!gone){lift=crewStandGround.x+crewStandGround.y*scale;}` : ''}
     let orders=crewStandOrders[min(person,arrayLength(&crewStandOrders)-1u)];
     let identity=select(slot,(orders>>${CREW_CONTINUUM_IDENTITY_SHIFT}u)-1u,(orders>>${CREW_CONTINUUM_IDENTITY_SHIFT}u)!=0u);
     let realAge=(orders>>${CREW_CONTINUUM_AGE_SHIFT}u)&127u;
@@ -517,7 +652,30 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let rimV=max(1.0-clamp(dot(eyeN,eyeView),0.0,1.0),0.0);
   let backRim=(backDot*backDot*backDot)*(rimV*rimV)*(0.25+0.75*clamp(earNoseThin,0.0,1.0));
   let sssTint=vec3f(0.58,0.28,0.20)*max(surface.rgb,vec3f(0.012));
-  let skinLit=skinBase+(eyeDirect/3.14159265)*sssTint*(termBand*0.045+backRim*0.09)*skinWeight;
+  var skinLit=skinBase+(eyeDirect/3.14159265)*sssTint*(termBand*0.048+backRim*0.095)*skinWeight;
+  let eyeNdl=max(dot(eyeN,eyeSun),0.0);
+  let eyeHVec=eyeSun+eyeView;
+  let eyeH=select(eyeN,normalize(eyeHVec),dot(eyeHVec,eyeHVec)>1e-6);
+  let eyeNdh=max(dot(eyeN,eyeH),0.0);
+  // Dressed continuum bodies carry baked eyes inside their head mesh: add realistic wet-cornea catchlight & sky glint
+  // strictly inside the low-warmth anatomical eye openings (never altering painted iris UVs or skin warmth).
+  if(hasBakedCloth&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&(v.look.y==0u||v.look.y==3u)){
+    let femaleE=actor.skin.w>0.5&&actor.skin.w<1.5;
+    let eCenterY=select(1.646,1.578,femaleE);
+    let eMinZ=select(0.046,0.032,femaleE);
+    let eDx=abs(v.bodyPos.x)-select(0.027,0.030,femaleE);
+    let eDy=(v.bodyPos.y-eCenterY)*1.15;
+    let eDist=length(vec2f(eDx,eDy));
+    let rgWarm=(picture.r-picture.g)/max(picture.r,1e-4);
+    let camFade=1.0-smoothstep(4.5,9.5,length(F.camPos.xyz-v.world));
+    let dressedEye=step(eMinZ,v.bodyPos.z)*(1.0-smoothstep(0.011,0.017,eDist))*(1.0-smoothstep(0.26,0.40,rgWarm))*camFade;
+    if(dressedEye>0.01){
+      let cSpec=vesselSpecular(eyeN,eyeView,eyeSun,0.045,vec3f(0.036))*eyeNdl;
+      let cCatch=pow(max(eyeNdh,1e-4),220.0)*0.55*eyeNdl;
+      let cSky=textureSampleLevel(envCube,sampC,reflect(-eyeView,eyeN),0.35).rgb*vesselEnvironment(eyeN,eyeView,0.045,vec3f(0.036))*0.58*F.windP[1].w;
+      skinLit+=(eyeDirect*(cSpec+vec3f(cCatch))+cSky)*dressedEye;
+    }
+  }
   // Real 3D spherical eyeballs (region == 0): periodic blinking curtain, upper-lid socket shadow, wet meniscus & catchlight.
   let eyeDu=(v.uv.x-0.25)/0.095;
   let eyeDv=(0.89-v.uv.y)/0.095;
@@ -537,15 +695,11 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let eyeSky=textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),${ENV_MIPS - 1}.0).rgb;
   let eyeSea=textureSampleLevel(envCube,sampC,normalize(vec3f(eyeN.x,-0.65,eyeN.z)),${ENV_MIPS - 1}.0).rgb;
   let eyeAmb=vesselAmbient(eyeN,eyeSky,eyeSea);
-  let eyeNdl=max(dot(eyeN,eyeSun),0.0);
-  let eyeHVec=eyeSun+eyeView;
-  let eyeH=select(eyeN,normalize(eyeHVec),dot(eyeHVec,eyeHVec)>1e-6);
-  let eyeNdh=max(dot(eyeN,eyeH),0.0);
-  let eyeRough=mix(0.055,0.84,lidCov);
-  let eyeF0=mix(vec3f(0.032),vec3f(0.020),lidCov);
+  let eyeRough=mix(0.045,0.84,lidCov);
+  let eyeF0=mix(vec3f(0.036),vec3f(0.020),lidCov);
   let eyeSpec=vesselSpecular(eyeN,eyeView,eyeSun,eyeRough,eyeF0)*eyeNdl*mix(1.0,eyeLidAO,eyeOpen);
-  let catchlight=pow(max(eyeNdh,1e-4),180.0)*0.45*eyeNdl*eyeOpen*eyeLidAO;
-  let eyeRefl=textureSampleLevel(envCube,sampC,reflect(-eyeView,eyeN),0.45).rgb*vesselEnvironment(eyeN,eyeView,0.055,vec3f(0.032))*0.52*eyeOpen*eyeLidAO*F.windP[1].w;
+  let catchlight=pow(max(eyeNdh,1e-4),220.0)*0.56*eyeNdl*eyeOpen*eyeLidAO;
+  let eyeRefl=textureSampleLevel(envCube,sampC,reflect(-eyeView,eyeN),0.38).rgb*vesselEnvironment(eyeN,eyeView,0.045,vec3f(0.036))*0.58*eyeOpen*eyeLidAO*F.windP[1].w;
   // Subtle glistening wet tear-duct meniscus along the lower lid rim.
   let dMen=(eyeDv+0.255)/0.055;
   let meniscus=exp(-(dMen*dMen))*(1.0-smoothstep(0.45,0.72,abs(eyeDu)))*eyeOpen;
@@ -835,7 +989,7 @@ fn hairContinuumCoverage(v:ContinuumVarying,front:bool)->u32 {
   let fiberDensity=clamp(0.46+0.42*fiberCore+0.18*subFiber,0.0,1.0);
   let rootSolid=1.0-smoothstep(0.07,0.26,along);
   let edgeMask=1.0-smoothstep(0.54+0.34*fiberDensity,1.02,absCross);
-  let tipEnd=0.76+0.24*fiberDensity;
+  let tipEnd=0.72+0.28*fiberDensity;
   let tipMask=1.0-smoothstep(tipEnd-0.18,tipEnd+0.04,along);
   let midCarve=mix(1.0,0.64+0.36*fiberDensity,smoothstep(0.22,0.68,along)*smoothstep(0.24,0.78,absCross));
   let thinFill=smoothstep(0.20,0.65,crossFw);
@@ -870,11 +1024,11 @@ fn hairContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let edgeFluff=smoothstep(0.55,1.0,abs(crossV));
   n=normalize(n+B*(crossV*0.34+micro*0.20+micro2*0.11+micro3*0.055));
 
-  // Root-to-tip melanin variation, deep follicle/parting AO, sub-strand striations, and soft sun-kissed tips.
-  let rootAO=mix(0.32,1.0,smoothstep(0.0,0.30,along));
+  // Root-to-tip melanin variation, deep follicle/parting & nape cavity AO, sub-strand striations, and soft sun-kissed tips.
+  let rootAO=mix(0.24,1.0,smoothstep(0.0,0.34,along))*mix(0.70,1.0,smoothstep(-0.68,0.18,n.y));
   let fiberShade=0.84+0.12*micro+0.07*micro2+0.04*micro3-edgeFluff*0.08;
-  let lockVar=mix(0.68,1.34,lockTone)*fiberShade;
-  let tipWarm=mix(vec3f(1.0),vec3f(1.16,1.08,0.94),along*along*0.45);
+  let lockVar=mix(0.66,1.36,lockTone)*fiberShade;
+  let tipWarm=mix(vec3f(1.0),vec3f(1.18,1.09,0.94),along*along*0.48);
   let wet=clamp(v.wet,vec2f(0.0),vec2f(1.0));
   let albedo=clamp(v.tone*lockVar*tipWarm*mix(1.0,0.62,wet.x),vec3f(0.005),vec3f(0.92));
 
@@ -908,14 +1062,15 @@ fn hairContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let atten=smoothstep(-0.22,0.42,ndl)*rootAO;
   let rootSpecMask=smoothstep(0.08,0.28,along);
   let shimmerR=0.58+0.42*smoothstep(-0.3,0.7,micro);
-  let fresR=mix(0.016,0.052,wet.y)*(0.80+0.35*fresRim);
-  let specR=mix(vec3f(1.0,0.97,0.92),max(albedo*2.2,vec3f(0.18)),0.28)*(pow(max(sinTH1,1e-4),mix(48.0,96.0,wet.y))*fresR*shimmerR*rootSpecMask*atten);
-  let tintTRT=pow(max(albedo,vec3f(0.015)),vec3f(0.75))*1.30;
-  let specTRT=pow(max(sinTH2,1e-4),20.0)*0.048*atten*rootSpecMask*(1.0-wet.x*0.30)*tintTRT;
+  let expR=mix(44.0,108.0,wet.y)*mix(0.80,1.24,seedPhase);
+  let fresR=mix(0.017,0.054,wet.y)*(0.80+0.35*fresRim);
+  let specR=mix(vec3f(1.0,0.97,0.92),max(albedo*2.2,vec3f(0.18)),0.28)*(pow(max(sinTH1,1e-4),expR)*fresR*shimmerR*rootSpecMask*atten);
+  let tintTRT=pow(max(albedo,vec3f(0.015)),vec3f(0.75))*1.32;
+  let specTRT=pow(max(sinTH2,1e-4),20.0)*0.050*atten*rootSpecMask*(1.0-wet.x*0.30)*tintTRT;
 
   // Multi-scattering diffuse + backlit rim transmission (TT) + subtle anisotropic environment reflection.
   let wrapDiff=max(0.0,(ndl+0.35)/1.35)/3.14159265*rootAO;
-  let ttFwd=pow(max(clamp(dot(-sun,view),0.0,1.0),1e-4),3.2)*(0.14+0.34*along)*(0.45+0.55*edgeFluff);
+  let ttFwd=pow(max(clamp(dot(-sun,view),0.0,1.0),1e-4),3.2)*(0.18+0.42*along)*(0.45+0.55*edgeFluff);
   let transTT=ttFwd*rootAO*pow(max(albedo,vec3f(0.012)),vec3f(0.78))*vec3f(1.22,1.02,0.84)*0.24;
   let vPerp=view-T*dot(view,T);
   let nAniso=normalize(mix(n,select(n,normalize(vPerp),dot(vPerp,vPerp)>1e-4),0.45));
