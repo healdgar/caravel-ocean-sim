@@ -1202,6 +1202,7 @@ async function main() {
     envFull=true;
     return terrain;
   }
+  let updatePortCallRef=null;
   function disposeTerrainLate(oldTerrain){
     if(oldTerrain&&oldTerrain!==terrain){oldTerrain.dispose?.();return;}
     props?.detachCardLighting?.();
@@ -1223,6 +1224,7 @@ async function main() {
     if(!openOcean)ensureOpenOcean();
     if(typeof anchorEnvironment==='object'&&anchorEnvironment)anchorEnvironment.terrain=null;
     envFull=true;
+    updatePortCallRef?.();
   }
   const marineLife=createDeferredMarineLife({waterOptics,surfaceWaves,device,frameUBO,transView,skyView,sampler:sampClamp,envView:envCubeView,sunVis:sunVisBuf,seaView:fullArr(dispTex),seaSampler:samplerSim,shadows:landShadows,shader,format:HDR,samples:MSAA});
   dolphins.state.onSurfaceEvent=event=>surfaceWaves.emit(event);
@@ -3724,11 +3726,14 @@ async function main() {
       getAnchor:()=>anchor,
       getDockingBoarding:()=>dockingBoarding,
       onPilotOut:()=>{
+        if(ashore.on){setCameraMode('boat');updateAshoreHud?.();}
+        layUpEncounterVessel();
         for(const v of vessels){
           v.anchor?.reset?.(v.boat);
           if(v.boat)v.boat.anchorDeployed=false;
         }
         updateAnchorUI?.();
+        updatePortCallRef?.();
       },
       worldSkyHeld:()=>worldSkyHeld,
       getMarineLife:()=>marineLife,
@@ -4191,6 +4196,7 @@ async function main() {
       onPutToSea:port=>{
         captureLivePortIntel();
         if(simPaused)setSimPaused(false);
+        if(ashore.on){setCameraMode('boat');updateAshoreHud?.();}
         portDeparting=true;updatePortCall();
         dockingBoarding.castOff();updateCrewUI();
         const whenClear=()=>{
@@ -4742,6 +4748,7 @@ async function main() {
         if(shoreWalkButton.textContent!=='Walk the town')shoreWalkButton.textContent='Walk the town';
       }
     };
+    updatePortCallRef=updatePortCall;
     portCallButton.onclick=()=>{
       if(portCallButton.textContent==='Take a pilot in'){
         const port=pilotablePort();if(!port)return;

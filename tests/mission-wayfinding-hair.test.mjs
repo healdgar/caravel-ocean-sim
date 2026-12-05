@@ -198,4 +198,14 @@ test('voyage controller, chart sidebar, and hail button guard against Round 1 re
 
   const mainSrc = fs.readFileSync('js/main.js', 'utf8');
   assert.match(mainSrc, /!voyageCtl\?\.voyage\?\.interrupt\s*\?\s*findHailableShip/, 'hail-sail button hides during active voyage callout interrupts');
+  // Pilot-out / harbor departure clears hail-sail, exits ashore mode, lays up stale harbor encounter vessels, and syncs HUD
+  const updatePortCallBody = mainSrc.slice(mainSrc.indexOf('const updatePortCall=()=>{'), mainSrc.indexOf('updatePortCallRef=updatePortCall;'));
+  assert.ok(updatePortCallBody.indexOf('hailSailButton.hidden=!hailable') < updatePortCallBody.indexOf('if(!port)return;'),
+    'hailSailButton updates BEFORE !port early return so leaving port clears hail button');
+  assert.match(mainSrc, /onPilotOut:\(\)=>\{[\s\S]*?layUpEncounterVessel\(\);[\s\S]*?updatePortCallRef\?\.\(\);/,
+    'onPilotOut retires stale encounter vessels and syncs port/hail buttons');
+  assert.match(mainSrc, /onPutToSea:port=>\{[\s\S]*?if\(ashore\.on\)\{setCameraMode\('boat'\);/,
+    'onPutToSea exits ashore walking mode before taking a pilot out');
+  assert.match(mainSrc, /function disposeTerrainLate[\s\S]*?terrain=null;[\s\S]*?updatePortCallRef\?\.\(\);/,
+    'disposeTerrainLate synchronously refreshes port/hail HUD buttons when harbor terrain is cleared');
 });
