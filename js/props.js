@@ -12,7 +12,7 @@ import { SIM_CLOCK_LOOP_S } from './wgsl/common.js';
 import { LAND_SHADOW_FORMAT } from './shadows.js';
 import { GUNNERY_FX_LIMITS } from './gunnery-effects.js';
 import { sharedNeuralPbrBank } from './neural-pbr.js';
-import { PROP_CONTINUUM_SHOT, PROP_CONTINUUM_TYPES, PROP_CONTINUUM_PIGMENT_SIZE, loadPropContinuum } from './prop-continuum.js';
+import { PROP_CONTINUUM_SHOT, PROP_CONTINUUM_TYPES, PROP_CONTINUUM_PIGMENT_SIZE, loadPropContinuum, propContinuumUrban } from './prop-continuum.js';
 import { PROP_CONTINUUM_MATERIAL_SPEC } from './wgsl/prop-continuum.js';
 import { CONTINUUM_BROKEN, CONTINUUM_GONE, CONTINUUM_KIND, continuumRoom } from './continuum-format.js';
 import { CONTINUUM_GROUNDED } from './continuum-ground.js';
@@ -20,7 +20,7 @@ import { requestContinuumAtlas, requestContinuumPrograms, requestContinuumView, 
 import { requestContinuumCardRenderer, createContinuumCardSceneBindings, bakeContinuumCardAtlas } from './continuum-cards.js';
 import { CONTINUUM_CARD_TINT_NONE } from './wgsl/continuum-cards.js';
 
-const PROP_REACH_M = 3000;
+const PROP_REACH_M = 3600;
 const PROP_CHECK_FRAMES = 30;
 // A prop's block in the shard records, as the SHARDED kind reads it: one vec4f for its clock and its shard count, then
 // each shard's flight (four vec4f), then a float of wear a shard.
@@ -56,7 +56,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
   const sampler = device.createSampler({ label: 'prop pigment', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 });
   // Shot is plain iron and reads no pigment: until a port's are loaded the array is one empty texel.
   let pigment = device.createTexture({ label: 'prop pigments (none yet)', size: [1, 1, 1], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING });
-  let ready = null, sceneGroup = null, kit = null, kitLoading = null, unavailable = false, activePort = null, scene = null, shot = null, frameCount = 0, destroyed = false;
+  let ready = null, sceneGroup = null, kit = null, kitLoading = null, unavailable = false, activePort = null, scene = null, clutter = null, shot = null, frameCount = 0, destroyed = false;
   let shotPlaced = null, submerged = null, under = null;
   let cardResources = resources, cardClouds = clouds, propCards = null, cardsBaking = false;
 
@@ -137,11 +137,15 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
   const pendingRetire = new Set();
   const flushRetired = () => { for (const run of [...pendingRetire]) run(); };
   function dispose(immediate = false) {
-    if (!scene) return;
-    const old = scene;
+    const old = scene, oldClutter = clutter;
     scene = null;
-    for (const item of old.entries) if (item.prop.fracture?.onStruck === item.struck) item.prop.fracture.onStruck = null;
-    const drop = () => { old.continuum.destroy(); old.records.destroy(); };
+    clutter = null;
+    if (!old && !oldClutter) return;
+    if (old) for (const item of old.entries) if (item.prop.fracture?.onStruck === item.struck) item.prop.fracture.onStruck = null;
+    const drop = () => {
+      old?.continuum.destroy(); old?.records.destroy();
+      oldClutter?.destroy();
+    };
     if (!immediate && typeof device.queue?.onSubmittedWorkDone === 'function') {
       const run = () => { if (!pendingRetire.delete(run)) return; drop(); };
       pendingRetire.add(run);
@@ -167,10 +171,52 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     });
   }
 
+  function buildClutter(port) {
+    if (clutter) {
+      const oldClutter = clutter;
+      clutter = null;
+      if (typeof device.queue?.onSubmittedWorkDone === 'function') {
+        const run = () => { if (!pendingRetire.delete(run)) return; oldClutter.destroy(); };
+        pendingRetire.add(run);
+        device.queue.onSubmittedWorkDone().then(run, run);
+      } else {
+        oldClutter.destroy();
+      }
+    }
+    const items = port?.urbanClutter;
+    if (!items?.length || !ready) return;
+    const counts = PROP_CONTINUUM_TYPES.map(() => 0);
+    const resolved = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const type = propContinuumUrban(it.kind);
+      counts[type]++;
+      resolved.push({ it, type });
+    }
+    const cont = propScene(counts, 'urban clutter', null, 'props');
+    for (let i = 0; i < resolved.length; i++) {
+      const { it, type } = resolved[i];
+      cont.place(i, {
+        position: [it.x, it.y ?? 0, it.z],
+        yaw: it.yaw ?? 0,
+        scale: it.scale ?? 1,
+        type,
+        kind: CONTINUUM_KIND.RIGID,
+        flags: it.grounded ? CONTINUUM_GROUNDED : 0,
+        seed: i + 4096,
+      });
+    }
+    cont.send(0, resolved.length);
+    cont.setCount(resolved.length);
+    clutter = cont;
+  }
+
   function buildScene(port) {
     dispose();
+    if (!ready) return;
+    buildClutter(port);
     const placed = port?.props;
-    if (!placed?.length || !kit || !ready) return;
+    if (!placed?.length || !kit) return;
     // Every prop has its shards and its flight records from here on, as saved damage left them if there was any.
     preparePortJetties(port, kit.models);
     let recordFloats = 0;
@@ -258,6 +304,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
 
   return {
     get count() { return scene?.count ?? 0; },
+    get clutterCount() { return clutter?.count ?? 0; },
     get placed() { return activePort?.props ?? []; },
     get port() { return activePort; },
     get models() { return kit?.models ?? []; },
@@ -269,12 +316,15 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
       if (frameCount++ % PROP_CHECK_FRAMES || unavailable) return;
       let best = null, bestDistance = PROP_REACH_M;
       for (const port of ports ?? []) {
-        if (!port?.props?.length) continue;
+        if (!port?.props?.length && !port?.urbanClutter?.length) continue;
         const d = Math.hypot(port.center.x - camera.x, port.center.z - camera.z);
         if (d < bestDistance) { bestDistance = d; best = port; }
       }
-      if (best && !kit) { loadKit(); return; }
-      if (best !== activePort || (best && !scene && ready)) { activePort = best; buildScene(best); }
+      if (best && !kit && best.props?.length) loadKit();
+      if (best !== activePort || (best && ((!scene && kit && best.props?.length) || (!clutter && best.urbanClutter?.length)) && ready)) {
+        activePort = best;
+        buildScene(best);
+      }
       if (scene) followOwners();
     },
     // `dt` and `simTime` are the simulation's: paused, debris hangs where it is, as the sea does. In the frame's
@@ -282,22 +332,25 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     encode(pass, dt = 0, simTime = 0) {
       if (scene && (scene.struck.size || scene.flying.size)) stepDebris(dt, simTime);
       scene?.continuum.encode(pass);
+      clutter?.encode(pass);
       shot?.encode(pass);
     },
     draw(pass) {
       if (!ready || !sceneGroup) return;
       scene?.continuum.draw(pass, sceneGroup, ready.lighting);
+      clutter?.draw(pass, sceneGroup, ready.lighting);
       shot?.draw(pass, sceneGroup, ready.lighting);
     },
     drawShadow(pass) {
       scene?.continuum.drawShadow(pass);
+      clutter?.drawShadow(pass);
       shot?.drawShadow(pass);
     },
     // Under water, single-sampled through the water's own capture: the coarse cut the shadow map's lists hold.
-    drawSubmerged(pass, above = false) { under?.draw(pass, [scene?.continuum, shot], above); },
+    drawSubmerged(pass, above = false) { under?.draw(pass, [scene?.continuum, clutter, shot], above); },
     // For the continuum census (js/continuum-census.js).
     continuumSources() {
-      return [['props', scene?.continuum], ['shot', shot]].map(([name, family]) => ({ name, draws: family?.continuumDraws() ?? [] })).filter((source) => source.draws.length);
+      return [['props', scene?.continuum], ['clutter', clutter], ['shot', shot]].map(([name, family]) => ({ name, draws: family?.continuumDraws() ?? [] })).filter((source) => source.draws.length);
     },
     clear() {
       activePort = null;

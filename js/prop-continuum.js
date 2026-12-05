@@ -45,11 +45,32 @@ export const PROP_CONTINUUM_TOOL_MATERIALS = Object.freeze([
 ]);
 // A round rod's sides.
 export const PROP_CONTINUUM_TOOL_SIDES = 16;
+// Physical 3D urban street clutter (barrels, cargo crates, benches, bollards, planters, coiled hawsers) baked into
+// the one prop continuum so towns, markets, and quays carry grounded, shadow-casting physical props with zero CPU loops.
+export const PROP_CONTINUUM_URBAN = Object.freeze([
+  Object.freeze({ name: 'oak-barrel', albedo: Object.freeze([0.068, 0.038, 0.019]), roughness: 0.78 }),
+  Object.freeze({ name: 'cargo-crate', albedo: Object.freeze([0.125, 0.084, 0.044]), roughness: 0.82 }),
+  Object.freeze({ name: 'street-bench', albedo: Object.freeze([0.058, 0.036, 0.019]), roughness: 0.80 }),
+  Object.freeze({ name: 'stone-bollard', albedo: Object.freeze([0.195, 0.186, 0.168]), roughness: 0.84 }),
+  Object.freeze({ name: 'terracotta-planter', albedo: Object.freeze([0.185, 0.062, 0.026]), roughness: 0.74 }),
+  Object.freeze({ name: 'rope-coil', albedo: Object.freeze([0.145, 0.106, 0.058]), roughness: 0.88 }),
+]);
 // The catalogue: every port prop in PROP_MODELS order, its pigment in the layer of the same number, then round shot,
-// then the tools.
+// then the tools, then physical 3D urban street clutter.
 export const PROP_CONTINUUM_SHOT = PROP_MODELS.length;
 export const PROP_CONTINUUM_TOOL_FIRST = PROP_CONTINUUM_SHOT + 1;
-export const PROP_CONTINUUM_TYPES = Object.freeze([...PROP_MODELS.map((spec) => spec.id), 'round-shot', ...PROP_CONTINUUM_TOOLS.map((tool) => tool.name)]);
+export const PROP_CONTINUUM_URBAN_FIRST = PROP_CONTINUUM_TOOL_FIRST + PROP_CONTINUUM_TOOLS.length;
+export const PROP_CONTINUUM_TYPES = Object.freeze([
+  ...PROP_MODELS.map((spec) => spec.id),
+  'round-shot',
+  ...PROP_CONTINUUM_TOOLS.map((tool) => tool.name),
+  ...PROP_CONTINUUM_URBAN.map((prop) => prop.name),
+]);
+export const propContinuumUrban = (name) => {
+  const at = PROP_CONTINUUM_URBAN.findIndex((prop) => prop.name === name);
+  if (at < 0) throw Error(`No such urban prop: ${name}`);
+  return PROP_CONTINUUM_URBAN_FIRST + at;
+};
 export const propContinuumTool = (name) => {
   const at = PROP_CONTINUUM_TOOLS.findIndex((tool) => tool.name === name);
   if (at < 0) throw Error(`No such tool: ${name}`);
@@ -119,6 +140,139 @@ export function toolContinuumSource({ name, length, radius }, sides = PROP_CONTI
   }
   const vertices = Float32Array.from(corners), triangles = vertices.length / 24;
   return { name, vertices, triangles, parts: new Uint32Array(triangles), closed: true };
+}
+
+// Physical 3D manifold urban street props (coopered barrel, battened crate, timber bench, granite bollard,
+// turned terracotta planter, stacked hemp hawser coil) built as closed metric assemblies for the one bake.
+export function urbanPropContinuumSource({ name }) {
+  const corners = [];
+  const put = (p, n, u = 0, v = 0) => corners.push(p[0], p[1], p[2], n[0], n[1], n[2], u, v);
+  const tri = (a, b, c) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    const n = [nx / l, ny / l, nz / l];
+    put(a, n); put(b, n); put(c, n);
+  };
+  const quad = (a, b, c, d) => { tri(a, b, c); tri(a, c, d); };
+  const addBox = (x0, y0, z0, x1, y1, z1) => {
+    quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]); // +z
+    quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]); // -z
+    quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]); // +x
+    quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]); // -x
+    quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]); // +y
+    quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]); // -y
+  };
+  const addLathe = (profile, sides = 14) => {
+    // profile = [[radius, y], ...] from bottom center to top center (first/last with r > 0 capped cleanly)
+    const ringPt = (r, y, k) => {
+      const a = ((k % sides) / sides) * Math.PI * 2;
+      return [Math.cos(a) * r, y, -Math.sin(a) * r];
+    };
+    const bot = profile[0], top = profile[profile.length - 1];
+    if (bot[0] > 1e-4) {
+      for (let k = 0; k < sides; k++) {
+        put([0, bot[1], 0], [0, -1, 0]);
+        put(ringPt(bot[0], bot[1], k + 1), [0, -1, 0]);
+        put(ringPt(bot[0], bot[1], k), [0, -1, 0]);
+      }
+    }
+    for (let i = 0; i + 1 < profile.length; i++) {
+      const [r0, y0] = profile[i], [r1, y1] = profile[i + 1];
+      const dy = y1 - y0, dr = r1 - r0;
+      const nl = Math.hypot(dy, dr) || 1;
+      const nr = dy / nl, ny = -dr / nl;
+      for (let k = 0; k < sides; k++) {
+        const k1 = (k + 1) % sides;
+        const a0 = (k / sides) * Math.PI * 2, a1 = (k1 / sides) * Math.PI * 2;
+        const p00 = [Math.cos(a0) * r0, y0, -Math.sin(a0) * r0];
+        const p10 = [Math.cos(a1) * r0, y0, -Math.sin(a1) * r0];
+        const p11 = [Math.cos(a1) * r1, y1, -Math.sin(a1) * r1];
+        const p01 = [Math.cos(a0) * r1, y1, -Math.sin(a0) * r1];
+        const n0 = [Math.cos(a0) * nr, ny, -Math.sin(a0) * nr];
+        const n1 = [Math.cos(a1) * nr, ny, -Math.sin(a1) * nr];
+        put(p00, n0); put(p10, n1); put(p11, n1);
+        put(p00, n0); put(p11, n1); put(p01, n0);
+      }
+    }
+    if (top[0] > 1e-4) {
+      for (let k = 0; k < sides; k++) {
+        put([0, top[1], 0], [0, 1, 0]);
+        put(ringPt(top[0], top[1], k), [0, 1, 0]);
+        put(ringPt(top[0], top[1], k + 1), [0, 1, 0]);
+      }
+    }
+  };
+  const addTorus = (R, r, yCenter, majorSides = 16, minorSides = 8) => {
+    const pt = (i, j) => {
+      const u = ((i % majorSides) / majorSides) * Math.PI * 2;
+      const v = ((j % minorSides) / minorSides) * Math.PI * 2;
+      const cu = Math.cos(u), su = Math.sin(u), cv = Math.cos(v), sv = Math.sin(v);
+      const rad = R + r * cv;
+      return {
+        p: [cu * rad, yCenter + r * sv, -su * rad],
+        n: [cu * cv, sv, -su * cv],
+      };
+    };
+    for (let i = 0; i < majorSides; i++) {
+      for (let j = 0; j < minorSides; j++) {
+        const a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), d = pt(i, j + 1);
+        put(a.p, a.n); put(b.p, b.n); put(c.p, c.n);
+        put(a.p, a.n); put(c.p, c.n); put(d.p, d.n);
+      }
+    }
+  };
+
+  if (name === 'oak-barrel') {
+    // Coopered Iberian oak cask (0.90 m tall) with swollen bilge, proud iron hoops & recessed heads.
+    addLathe([
+      [0.255, 0.00], [0.268, 0.05], [0.295, 0.14], [0.312, 0.15], [0.312, 0.18], [0.304, 0.19],
+      [0.326, 0.34], [0.334, 0.45], [0.326, 0.56],
+      [0.304, 0.71], [0.312, 0.72], [0.312, 0.75], [0.295, 0.76], [0.268, 0.85], [0.258, 0.90],
+      [0.232, 0.90], [0.232, 0.855],
+    ], 14);
+  } else if (name === 'cargo-crate') {
+    // Battened timber merchant shipping crate (0.78 x 0.70 x 0.68 m) with proud corner rails & frames.
+    const hx = 0.37, hy = 0.68, hz = 0.32;
+    addBox(-hx, 0.02, -hz, hx, hy - 0.02, hz);
+    // Horizontal top & bottom perimeter battens
+    addBox(-hx - 0.025, 0.00, -hz - 0.025, hx + 0.025, 0.08, hz + 0.025);
+    addBox(-hx - 0.025, hy - 0.08, -hz - 0.025, hx + 0.025, hy, hz + 0.025);
+    // 4 proud corner vertical stiles
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      addBox(sx * hx - 0.045, 0.07, sz * hz - 0.045, sx * hx + 0.045, hy - 0.07, sz * hz + 0.045);
+    }
+  } else if (name === 'street-bench') {
+    // Heavy Iberian timber street bench (1.84 m long x 0.46 m deep x 0.48 m seat height).
+    addBox(-0.92, 0.42, -0.23, 0.92, 0.48, 0.23); // plank seat
+    addBox(-0.74, 0.00, -0.20, -0.60, 0.42, 0.20); // left trestle leg
+    addBox(0.60, 0.00, -0.20, 0.74, 0.42, 0.20); // right trestle leg
+    addBox(-0.62, 0.14, -0.05, 0.62, 0.22, 0.05); // lower stretcher beam
+  } else if (name === 'stone-bollard') {
+    // Dressed Pedra Lioz granite wheel-guard corner/quay bollard (0.88 m tall).
+    addBox(-0.19, 0.00, -0.19, 0.19, 0.14, 0.19);
+    addLathe([
+      [0.175, 0.14], [0.160, 0.32], [0.142, 0.68], [0.148, 0.72], [0.132, 0.78], [0.095, 0.85], [0.035, 0.88],
+    ], 8);
+  } else if (name === 'terracotta-planter') {
+    // Turned Iberian terracotta olive/citrus amphora urn (0.68 m tall) with flared rolled rim.
+    addLathe([
+      [0.155, 0.00], [0.172, 0.06], [0.245, 0.20], [0.282, 0.36], [0.258, 0.50],
+      [0.195, 0.59], [0.232, 0.64], [0.228, 0.68], [0.182, 0.68], [0.172, 0.56],
+    ], 14);
+  } else if (name === 'rope-coil') {
+    // Stacked coiled hemp mooring hawser (0.72 m wide x 0.25 m tall).
+    addTorus(0.28, 0.052, 0.052, 16, 8);
+    addTorus(0.26, 0.048, 0.138, 16, 8);
+    addTorus(0.16, 0.046, 0.050, 14, 8);
+    addTorus(0.21, 0.044, 0.215, 14, 8);
+  } else {
+    throw Error(`Unknown urban prop continuum source: ${name}`);
+  }
+  const vertices = Float32Array.from(corners), triangles = vertices.length / 24;
+  const closed = name === 'oak-barrel' || name === 'terracotta-planter';
+  return { name, vertices, triangles, parts: new Uint32Array(triangles), ...(closed ? { closed: true } : {}) };
 }
 
 // A prop model as its physics holds it (js/port-props.js readPropModel: cut into shards, every shard's vertices its

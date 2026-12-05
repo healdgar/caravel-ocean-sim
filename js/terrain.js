@@ -12,7 +12,7 @@ import {loadForestGroves,forestGroveCover,forestGroveOccupy,forestGroveTrees,for
 import {foreshorePalmPlacement} from './forest-trunks.js';
 import {createPortFractures} from './building-fracture.js';
 import {bridgeDeckYAt,bridgeSurfaceAt,layTownStreets,paveCityStreets,streetEdgeAt,waterfrontDeckYAt} from './town-streets.js';
-import {layPortProps} from './port-props.js';
+import {layPortProps,layUrbanClutter} from './port-props.js';
 import {bakedBoardFor,oldWorldCityOf,oldWorldCountry,refreshOldWorldBoardCountry,registerBakedBoard,syncOldWorldHeights} from './old-world.js';
 import {nativeOwnGroundFor} from './native-towns.js';
 import {boardAsKept,keptBoard} from './board-keep.js';
@@ -2867,6 +2867,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       portObj.streetsOwn=null;
       portObj.streetsTown=null;
       portObj.props=layPortProps(portObj,sampleGround);
+      portObj.urbanClutter=layUrbanClutter(portObj,sampleGround);
       if(country.plan?.paving?.length){
         portObj.streets=paveCityStreets(portObj.streets,country.plan.paving);
       }

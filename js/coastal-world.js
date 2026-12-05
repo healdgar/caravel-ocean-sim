@@ -6,7 +6,7 @@
 
 import { waterworldApiBase } from './version.js';
 import { layTownStreets, paveCityStreets, streetEdgeAt } from './town-streets.js';
-import { layPortProps, pierBentStations, pierBrowStations, pierCraneStation } from './port-props.js';
+import { layPortProps, layUrbanClutter, pierBentStations, pierBrowStations, pierCraneStation } from './port-props.js';
 import { emitTripoHarborCrane, emitTripoDockCleat } from './tripo-pier-assets.js';
 import { readHarbourGeography } from './harbour-geography.js';
 import { carveRecordedChannel, worldOfPosition } from './harbour-defences.js';
@@ -6032,6 +6032,7 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
       obstacles: streetObstacles,
     });
     port.props = layPortProps(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
+    port.urbanClutter = layUrbanClutter(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
   }
   if (cityPlan?.paving?.length) port.streets = paveCityStreets(port.streets, cityPlan.paving);
   const shoreDist = computeCoastalShoreDistances(heights, region.size, region.span, 0.25);

@@ -112,6 +112,223 @@ export function layPortProps(port, groundAt) {
   }
   return placed;
 }
+
+const URBAN_CLUTTER_MAX = 420;
+const URBAN_CLUTTER_RADIUS = Object.freeze({
+  'oak-barrel': 0.42,
+  'cargo-crate': 0.52,
+  'street-bench': 0.96,
+  'stone-bollard': 0.30,
+  'terracotta-planter': 0.38,
+  'rope-coil': 0.44,
+});
+
+function urbanHash(n) {
+  let x = (n | 0) ^ 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
+// Deterministically lays physical 3D urban street clutter (barrels, crates, benches, granite bollards,
+// terracotta planters, and mooring rope coils) along quays, piers, market squares, and building verges.
+// Drawn through the GPU prop continuum (js/props.js) with CONTINUUM_GROUNDED snapping and zero CPU loops.
+export function layUrbanClutter(port, groundAt) {
+  if (!port?.center || typeof groundAt !== 'function') return [];
+  if (port.indigenousSettlement?.isSovereignPolity) return [];
+  const placed = [];
+  const CELL = 16;
+  const lotGrid = new Map();
+  const propGrid = new Map();
+  const insertCell = (grid, x, z, r, item) => {
+    const x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL);
+    const z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
+    for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
+      const key = `${cx},${cz}`;
+      let list = grid.get(key);
+      if (!list) { list = []; grid.set(key, list); }
+      list.push(item);
+    }
+  };
+  const queryCell = (grid, x, z, r, pred) => {
+    const x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL);
+    const z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
+    for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
+      const list = grid.get(`${cx},${cz}`);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) if (pred(list[i])) return true;
+    }
+    return false;
+  };
+
+  // Index building lots and market furniture for strict overlap rejection (zero props inside walls/stalls).
+  const rawLots = port._resolvedCountry?.plan?.lots ?? port.instances ?? [];
+  const solidBoxes = [];
+  for (let i = 0; i < rawLots.length; i++) {
+    const b = rawLots[i];
+    if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.z)) continue;
+    const w = b.w ?? b.width ?? 0, d = b.d ?? b.length ?? 0;
+    if (!(w > 0.5 && d > 0.5)) continue;
+    const yaw = b.yaw ?? 0, c = Math.cos(yaw), s = Math.sin(yaw);
+    const box = { x: b.x, z: b.z, hw: w * 0.5, hd: d * 0.5, c, s, r: Math.hypot(w, d) * 0.5 };
+    solidBoxes.push(box);
+    insertCell(lotGrid, box.x, box.z, box.r + 1.5, box);
+  }
+  for (const f of port.furniture ?? []) {
+    if (!f || !Number.isFinite(f.x) || !Number.isFinite(f.z)) continue;
+    const w = f.width ?? 3.0, d = f.length ?? 3.0, yaw = f.yaw ?? 0;
+    const box = { x: f.x, z: f.z, hw: w * 0.5, hd: d * 0.5, c: Math.cos(yaw), s: Math.sin(yaw), r: Math.hypot(w, d) * 0.5 };
+    insertCell(lotGrid, box.x, box.z, box.r + 1.2, box);
+  }
+
+  const hitsBuilding = (x, z, pad) => queryCell(lotGrid, x, z, pad + 2.0, (b) => {
+    const dx = x - b.x, dz = z - b.z;
+    if (dx * dx + dz * dz > (b.r + pad) * (b.r + pad)) return false;
+    const lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c;
+    return Math.abs(lx) < b.hw + pad && Math.abs(lz) < b.hd + pad;
+  });
+  const hitsProp = (x, z, r) => queryCell(propGrid, x, z, r + 1.2, (p) => {
+    const dx = x - p.x, dz = z - p.z, lim = r + p.r;
+    return dx * dx + dz * dz < lim * lim;
+  });
+  const slopeOk = (x, z, y0) => {
+    const gx = Math.abs(groundAt(x + 0.5, z) - groundAt(x - 0.5, z));
+    const gz = Math.abs(groundAt(x, z + 0.5) - groundAt(x, z - 0.5));
+    return Number.isFinite(y0) && Number.isFinite(gx) && Number.isFinite(gz) && gx < 0.40 && gz < 0.40;
+  };
+  const tryAdd = (kind, x, y, z, yaw, { grounded = true, scale = 1.0, skipBuildings = false } = {}) => {
+    if (placed.length >= URBAN_CLUTTER_MAX) return false;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+    const r = (URBAN_CLUTTER_RADIUS[kind] ?? 0.45) * scale;
+    if (grounded) {
+      const gy = groundAt(x, z);
+      if (!Number.isFinite(gy) || gy < 0.35 || !slopeOk(x, z, gy)) return false;
+      y = gy;
+    } else if (!Number.isFinite(y)) {
+      return false;
+    }
+    if (!skipBuildings && hitsBuilding(x, z, r * 0.72)) return false;
+    if (hitsProp(x, z, r + 0.12)) return false;
+    const rec = { kind, x, y, z, yaw, scale, grounded, r };
+    placed.push({ kind, x, y, z, yaw, scale, grounded });
+    insertCell(propGrid, x, z, r + 0.2, rec);
+    return true;
+  };
+
+  let seed = (Math.round((port.center.x ?? 0) * 13) ^ Math.round((port.center.z ?? 0) * 29)) | 0;
+  const nextU = () => urbanHash(++seed);
+
+  // 1. Stone quays & timber piers: bollards, coiled hawsers, cargo crates & barrels right on waterfront decks.
+  for (const inst of port.waterfront ?? []) {
+    if (placed.length >= 110) break;
+    const hw = (inst.width ?? 8) * 0.5, hl = (inst.length ?? 16) * 0.5;
+    const c = Math.cos(inst.yaw ?? 0), s = Math.sin(inst.yaw ?? 0);
+    const toW = (lx, lz) => [inst.x + lx * c + lz * s, inst.z - lx * s + lz * c];
+    const deckY = (inst.y ?? 0) + (inst.deck ?? 2.15);
+    if (inst.kind === 'quay') {
+      // Per js/board-waterfront.js, a quay spans `width` along the shoreline with its seaward edge at `-z` (`-hl`)
+      // and inland edge at `+z` (`+hl`). Line bollards & hawsers along the seaward edge, cargo inboard.
+      const quaySpan = inst.width ?? 16;
+      const bays = Math.max(1, Math.floor(quaySpan / 7.2));
+      for (let b = 0; b < bays; b++) {
+        const along = -hw + 2.8 + b * 7.2;
+        if (along > hw - 2.0) break;
+        const [bx, bz] = toW(along, -hl + 1.15);
+        tryAdd('stone-bollard', bx, deckY, bz, inst.yaw ?? 0, { grounded: false, skipBuildings: true });
+        const roll = nextU();
+        if (roll < 0.55) {
+          const [rx, rz] = toW(along + 1.35, -hl + 2.25);
+          tryAdd('rope-coil', rx, deckY, rz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
+        } else if (roll < 0.88) {
+          const [cx, cz] = toW(along + 0.5, hl - 2.4);
+          tryAdd('oak-barrel', cx, deckY, cz, nextU() * Math.PI * 2, { grounded: false, scale: 0.96 + nextU() * 0.12, skipBuildings: true });
+          const [cx2, cz2] = toW(along + 1.75, hl - 2.1);
+          tryAdd('cargo-crate', cx2, deckY, cz2, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.35, { grounded: false, skipBuildings: true });
+        }
+      }
+    } else if (inst.kind === 'pier') {
+      const crane = pierCraneStation(inst.length ?? 20);
+      const [rx, rz] = toW(-hw + 1.35, -hl + 3.4);
+      tryAdd('rope-coil', rx, deckY, rz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
+      const [bx, bz] = toW(-hw + 1.45, crane - 1.4);
+      tryAdd('oak-barrel', bx, deckY, bz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
+      const [kx, kz] = toW(-hw + 1.55, crane - 2.75);
+      tryAdd('cargo-crate', kx, deckY, kz, (inst.yaw ?? 0) + 0.15, { grounded: false, skipBuildings: true });
+    }
+  }
+
+  // 2. Market squares & village wells: barrels, crates, benches, and terracotta planters beside stalls & wells.
+  for (const f of port.furniture ?? []) {
+    if (placed.length >= 210) break;
+    const c = Math.cos(f.yaw ?? 0), s = Math.sin(f.yaw ?? 0);
+    const toW = (lx, lz) => [f.x + lx * c + lz * s, f.z - lx * s + lz * c];
+    if (f.kind === 'stall') {
+      const side = nextU() < 0.5 ? 1 : -1;
+      const [x1, z1] = toW(side * 1.82, 0.55);
+      tryAdd(nextU() < 0.55 ? 'oak-barrel' : 'cargo-crate', x1, 0, z1, (f.yaw ?? 0) + (nextU() - 0.5) * 0.4);
+      if (nextU() < 0.72) {
+        const [x2, z2] = toW(side * 1.92, -0.45);
+        tryAdd(nextU() < 0.45 ? 'terracotta-planter' : 'oak-barrel', x2, 0, z2, nextU() * Math.PI * 2);
+      }
+    } else if (f.kind === 'well' || f.kind === 'market_cross') {
+      for (let k = 0; k < 2; k++) {
+        const ang = (f.yaw ?? 0) + k * Math.PI + 0.35;
+        const dist = f.kind === 'well' ? 3.15 : 2.95;
+        tryAdd('street-bench', f.x + Math.cos(ang) * dist, 0, f.z + Math.sin(ang) * dist, -ang + Math.PI * 0.5);
+        const pang = ang + Math.PI * 0.5;
+        tryAdd('terracotta-planter', f.x + Math.cos(pang) * (dist - 0.35), 0, f.z + Math.sin(pang) * (dist - 0.35), nextU() * Math.PI * 2);
+      }
+    }
+  }
+
+  // 3. Urban house & shop verges: prioritize inner harbor/core lots nearest port.center so close streets feel lived-in.
+  const rankedLots = solidBoxes
+    .filter((b) => b.hw >= 2.0 && b.hw <= 10.5 && b.hd >= 2.0 && b.hd <= 10.5)
+    .sort((a, b) => Math.hypot(a.x - port.center.x, a.z - port.center.z) - Math.hypot(b.x - port.center.x, b.z - port.center.z));
+
+  for (let i = 0; i < rankedLots.length && placed.length < URBAN_CLUTTER_MAX; i++) {
+    const b = rankedLots[i];
+    const roll = nextU();
+    if (roll > 0.48) continue;
+    // Place off the front (-z) facade edge, shifted laterally off the center door bay so doors stay clear.
+    const side = nextU() < 0.5 ? 1 : -1;
+    const faceSign = nextU() < 0.82 ? -1 : 1;
+    const offAlong = side * Math.max(0.85, b.hw - 0.65);
+    const offOut = faceSign * (b.hd + 0.62);
+    const wx = b.x + offAlong * b.c + offOut * b.s;
+    const wz = b.z - offAlong * b.s + offOut * b.c;
+    const faceYaw = Math.atan2(b.s, b.c);
+    if (roll < 0.14) {
+      // Paired coopered oak barrels outside tavern/shop corner
+      if (tryAdd('oak-barrel', wx, 0, wz, nextU() * Math.PI * 2, { scale: 0.94 + nextU() * 0.14 })) {
+        const wx2 = wx - side * 0.78 * b.c + faceSign * 0.12 * b.s;
+        const wz2 = wz + side * 0.78 * b.s + faceSign * 0.12 * b.c;
+        tryAdd('oak-barrel', wx2, 0, wz2, nextU() * Math.PI * 2, { scale: 0.88 + nextU() * 0.14 });
+      }
+    } else if (roll < 0.25) {
+      // Merchant cargo crate + companion barrel
+      if (tryAdd('cargo-crate', wx, 0, wz, faceYaw + (nextU() - 0.5) * 0.22)) {
+        const wx2 = wx - side * 0.95 * b.c;
+        const wz2 = wz + side * 0.95 * b.s;
+        tryAdd('oak-barrel', wx2, 0, wz2, nextU() * Math.PI * 2);
+      }
+    } else if (roll < 0.34) {
+      // Timber street bench tucked parallel against sunny house wall
+      const bx = b.x + side * Math.max(0.4, b.hw - 1.15) * b.c + faceSign * (b.hd + 0.52) * b.s;
+      const bz = b.z - side * Math.max(0.4, b.hw - 1.15) * b.s + faceSign * (b.hd + 0.52) * b.c;
+      tryAdd('street-bench', bx, 0, bz, faceYaw);
+    } else if (roll < 0.42) {
+      // Iberian terracotta planter flanking doorway/corner
+      tryAdd('terracotta-planter', wx, 0, wz, nextU() * Math.PI * 2, { scale: 0.92 + nextU() * 0.18 });
+    } else {
+      // Dressed granite wheel-guard corner bollard
+      const cx = b.x + side * (b.hw + 0.44) * b.c + faceSign * (b.hd + 0.44) * b.s;
+      const cz = b.z - side * (b.hw + 0.44) * b.s + faceSign * (b.hd + 0.44) * b.c;
+      tryAdd('stone-bollard', cx, 0, cz, faceYaw);
+    }
+  }
+  return placed;
+}
 // The building a prop stands on, once a shot has made it one of the port's own (js/city-targets.js), or null.
 export const propOwner = (port, prop) => (prop.owner >= 0 ? port?.instances?.find((inst) => inst?.city?.index === prop.owner) ?? null : null);
 

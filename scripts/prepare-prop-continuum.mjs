@@ -20,7 +20,7 @@ import { CONTINUUM_HEADER, CONTINUUM_ATLAS_VERSION, assembleContinuumAtlas, cont
 import { PROP_MODELS, readPropModel } from '../js/port-props.js';
 import {
   PROP_CONTINUUM_FORMAT, PROP_CONTINUUM_VERSION, PROP_CONTINUUM_TYPES, PROP_CONTINUUM_PLAIN, PROP_CONTINUUM_SHOT_IRON, PROP_CONTINUUM_MATERIAL,
-  PROP_CONTINUUM_ASSETS, PROP_CONTINUUM_TOOLS, PROP_CONTINUUM_TOOL_MATERIALS, packPropContinuumBody, roundShotSource, toolContinuumSource, propContinuumSource,
+  PROP_CONTINUUM_ASSETS, PROP_CONTINUUM_TOOLS, PROP_CONTINUUM_TOOL_MATERIALS, PROP_CONTINUUM_URBAN, packPropContinuumBody, roundShotSource, toolContinuumSource, urbanPropContinuumSource, propContinuumSource,
   validatePropContinuumManifest,
 } from '../js/prop-continuum.js';
 
@@ -38,6 +38,9 @@ export function propContinuumSources(read = (file) => fs.readFileSync(file)) {
   for (const tool of PROP_CONTINUUM_TOOLS) {
     const { albedo, roughness } = PROP_CONTINUUM_TOOL_MATERIALS[tool.material];
     sources.push({ type: toolContinuumSource(tool), layer: PROP_CONTINUUM_PLAIN, albedo: [...albedo], roughness, rod: tool });
+  }
+  for (const urban of PROP_CONTINUUM_URBAN) {
+    sources.push({ type: urbanPropContinuumSource(urban), layer: PROP_CONTINUUM_PLAIN, albedo: [...urban.albedo], roughness: urban.roughness });
   }
   sources.forEach((source, id) => { source.type.id = id; if (source.type.name !== PROP_CONTINUUM_TYPES[id]) throw Error(`Prop continuum type ${id} is ${source.type.name}`); });
   return sources;

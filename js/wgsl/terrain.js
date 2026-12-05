@@ -71,6 +71,16 @@ fn landSetts(p:vec2f)->vec2f{
   }}
   return vec2f(tone,smoothstep(0.0,0.62,(second-nearest)*2.6));
 }
+// 4-step bounded Parallax Occlusion Mapping offset over the cobblestone sett lattice (zero discard).
+fn landSettsPOMOffset(p:vec2f,vTanXZ:vec2f,pomDepth:f32)->vec2f{
+  var curOff=vec2f(0.0);
+  for(var cs=0;cs<4;cs++){
+    let hCob=landSetts((p+curOff)*3.4).y;
+    let layerH=1.0-(f32(cs)+0.5)*0.25;
+    if(hCob<layerH){curOff-=vTanXZ*(pomDepth*0.25);}
+  }
+  return curOff;
+}
 // Three stone sizes, turned against each other so no lattice shows. The two finer sizes
 // track the pixel footprint: grit up close, talus far away. Anchored to the world so
 // nothing swims; the crossfade hides each change of size.
@@ -1129,22 +1139,42 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       roughness=mix(mix(roughness,0.84,pilingTide*0.42),0.24,pilingWet*0.82);
       surfaceWet=max(surfaceWet,pilingWet*0.82);
     }else if(in.kind.x<11.5){
-      // Kind 11: MaterialCraft-cooked coursed Pedra Lioz & coral-limestone ashlar masonry
+      // Kind 11: MaterialCraft-cooked coursed Pedra Lioz & coral-limestone ashlar masonry with close-range course micro-POM
       let vertWall=1.0-smoothstep(0.35,0.85,abs(n.y));
       let damp=smoothstep(0.2,3.8,world.y);
       let liozWarmth=vec3f(1.00,0.99,0.96);
-      let stoneBase=pbr.albedo*mix(vec3f(0.76,0.75,0.72),liozWarmth,damp)*(0.96+detailA*0.06+detailB*0.03);
+      let pomFadeA=(1.0-smoothstep(16.0,36.0,camDist))*archLodFade;
+      var courseRelief=0.0;
+      var mortarSelfAO=1.0;
+      if(pomFadeA>0.01){
+        let vA=normalize(F.camPos.xyz-world);
+        let aHoriz=length(n.xz);
+        let aRight=select(vec3f(1.0,0.0,0.0),vec3f(-n.z,0.0,n.x)/max(aHoriz,1e-4),aHoriz>0.08);
+        let aUp=normalize(cross(n,aRight));
+        let vAT=vec2f(dot(vA,aRight),dot(vA,aUp))/max(abs(dot(vA,n)),0.35);
+        let relA=world-vec3f(LAND.domain.x,0.0,LAND.domain.y);
+        let baseA=vec2f(dot(relA,aRight),dot(relA,aUp))*archScale;
+        let hA0=clamp(pbr.ao,0.0,1.0);
+        let offA=clamp(vAT*(1.0-hA0)*0.022*pomFadeA,vec2f(-0.04),vec2f(0.04));
+        let bDxA=vec2f(dot(dx,aRight),dot(dx,aUp))*archScale;
+        let bDyA=vec2f(dot(dy,aRight),dot(dy,aUp))*archScale;
+        let pShift=sampleArchNormalMip(3,baseA+offA,bDxA,bDyA);
+        let hA1=clamp(pShift.a,0.0,1.0);
+        courseRelief=(hA1-0.55)*0.022*pomFadeA;
+        mortarSelfAO=mix(1.0,smoothstep(0.18,0.88,min(hA0,hA1)),0.48*pomFadeA);
+      }
+      let stoneBase=pbr.albedo*mix(vec3f(0.76,0.75,0.72),liozWarmth,damp)*(0.96+detailA*0.06+detailB*0.03)*mortarSelfAO;
       let seaSplashH=clamp(select(0.75,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.04,0.35,2.2);
       let quaySplashTop=mix(0.65,1.65,clamp((seaSplashH-0.35)/1.85,0.0,1.0))+detailA*0.18;
       let tidalMoss=(1.0-smoothstep(0.12,min(1.42,quaySplashTop*0.88),world.y))*vertWall*clamp(0.55+0.45*detailA,0.0,1.0);
       let quayWet=(1.0-smoothstep(0.04,quaySplashTop,world.y))*(0.55+0.45*vertWall);
       let fouledStone=mix(stoneBase,vec3f(0.075,0.120,0.048),tidalMoss*0.56);
       albedo=fouledStone*shadeAlbedo*mix(1.0,0.48,quayWet);
-      archNormalOffset=pbr.normalOffset*0.65;
-      relief=detailA*0.004*archLodFade;
+      archNormalOffset=pbr.normalOffset*mix(0.65,0.84,pomFadeA);
+      relief=detailA*0.004*archLodFade+courseRelief;
       roughness=clamp(mix(pbr.roughness+(1.0-damp)*0.05+tidalMoss*0.10,0.22,quayWet*0.85),0.18,0.92);
       surfaceWet=max(surfaceWet,quayWet*0.86);
-      ambientVisibility=(0.46+0.34*max(n.y,0.0))*aoVis*pbr.ao;
+      ambientVisibility=(0.46+0.34*max(n.y,0.0))*aoVis*pbr.ao*mortarSelfAO;
     }else if(in.kind.x<12.5){
       // Kind 12: MaterialCraft-cooked Iberian limewashed stucco & weathered limestone plaster
       let damp=smoothstep(0.5,4.2,world.y);
@@ -1159,17 +1189,44 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       roughness=clamp(pbr.roughness+detailB*0.03,0.70,0.92);
       ambientVisibility=(0.48+0.36*max(n.y,0.0))*aoVis*pbr.ao;
     }else if(in.kind.x<13.5){
-      // Kind 13: MaterialCraft-cooked weathered Iberian clay barrel roof tiles (sun-baked muted terracotta, umber & lichen)
+      // Kind 13: MaterialCraft-cooked weathered Iberian clay barrel roof tiles with 3-step analytic barrel-pantile POM
       let horizLen=length(n.xz);
       let eaveDir=select(vec3f(1.0,0.0,0.0),vec3f(-n.z,0.0,n.x)/max(horizLen,1e-4),horizLen>0.08);
       let slopeDir=normalize(cross(eaveDir,n));
-      let flute=landFilteredWave(world,dx,dy,eaveDir*13.4,detailA*0.35)*microLodFade;
-      let slopeCoord=dot(world,slopeDir)*2.6;
+      let pomFadeT=(1.0-smoothstep(18.0,44.0,camDist))*microLodFade;
+      var pantileWorld=world;
+      var pantileAO=1.0;
+      var pantileRelief=0.0;
+      if(pomFadeT>0.01){
+        let vT=normalize(F.camPos.xyz-world);
+        let vDotN=max(abs(dot(vT,n)),0.32);
+        let vAlongEave=dot(vT,eaveDir)/vDotN;
+        let vAlongSlope=dot(vT,slopeDir)/vDotN;
+        var ePos=dot(world,eaveDir);
+        var sPos=dot(world,slopeDir);
+        let stepD=0.022*pomFadeT;
+        for(var ps=0;ps<3;ps++){
+          let barrelH=0.5+0.5*cos(ePos*13.4+detailA*0.35);
+          let lapH=1.0-fract(sPos*2.6);
+          let hTile=clamp(barrelH*0.72+lapH*0.28,0.0,1.0);
+          let shift=(1.0-hTile)*stepD;
+          ePos+=clamp(vAlongEave,-1.4,1.4)*shift;
+          sPos+=clamp(vAlongSlope,-1.4,1.4)*shift;
+        }
+        let finalBarrel=0.5+0.5*cos(ePos*13.4+detailA*0.35);
+        let finalLap=fract(sPos*2.6);
+        let underLip=1.0-smoothstep(0.0,0.18,finalLap);
+        pantileAO=mix(1.0,0.58+0.42*finalBarrel*(1.0-underLip*0.45),pomFadeT*0.72);
+        pantileRelief=((finalBarrel-0.5)*0.028-underLip*0.020)*pomFadeT;
+        pantileWorld=world+eaveDir*(ePos-dot(world,eaveDir))+slopeDir*(sPos-dot(world,slopeDir));
+      }
+      let flute=landFilteredWave(pantileWorld,dx,dy,eaveDir*13.4,detailA*0.35)*microLodFade;
+      let slopeCoord=dot(pantileWorld,slopeDir)*2.6;
       let slopeDx=dot(dx,slopeDir)*2.6;
       let slopeDy=dot(dy,slopeDir)*2.6;
       let courseWave=landFilteredCourse(slopeCoord,slopeDx,slopeDy,1.8);
       let courseStep=max(0.0,courseWave-0.26)*archLodFade;
-      let rawTile=pbr.albedo*shadeAlbedo*(0.96+detailA*0.07+flute*0.025-courseStep*0.04);
+      let rawTile=pbr.albedo*shadeAlbedo*(0.96+detailA*0.07+flute*0.032-courseStep*0.055)*pantileAO;
       // Temper neon-orange kiln saturation into realistic earthy sun-baked clay sienna & dusty terracotta.
       let tileLuma=dot(rawTile,vec3f(0.299,0.587,0.114));
       albedo=mix(vec3f(tileLuma)*vec3f(1.08,0.88,0.74),rawTile*vec3f(0.84,0.88,0.96),0.48);
@@ -1182,24 +1239,36 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
         albedo=mix(albedo,grey*vec3f(0.95,0.96,0.88),smoothstep(0.48,0.98,fract(age*5.3))*(0.28+0.20*detailA));
         albedo=albedo*mix(1.04,0.82,fract(age*3.7));
       }
-      archNormalOffset=pbr.normalOffset*0.72;
-      relief=detailA*0.003*archLodFade;
+      archNormalOffset=pbr.normalOffset*0.72+eaveDir*(-sin(dot(pantileWorld,eaveDir)*13.4+detailA*0.35)*0.24*pomFadeT);
+      relief=detailA*0.003*archLodFade+pantileRelief;
       roughness=clamp(pbr.roughness+detailB*0.03,0.52,0.82);
-      ambientVisibility=(0.48+0.36*max(n.y,0.0))*aoVis*pbr.ao;
+      ambientVisibility=(0.48+0.36*max(n.y,0.0))*aoVis*pbr.ao*pantileAO;
     }else if(in.kind.x<14.5){
       // Kind 14: MaterialCraft-cooked 16th-century leaded-glass casements (vidrieras emplomadas) & deep arched portals
       let isGlazedWindow=in.kind.y>0.25;
       if(isGlazedWindow){
-        // Sample MaterialCraft room/casement texture directly in window-locked [0..1] UV coordinates
-        let bWin=sampleArchLayerGrad(8,winUV,winDx,winDy);
+        // Deep recessed masonry reveal + parallax-shifted interior room behind leaded diamond glass.
+        let horizLenW=length(n.xz);
+        let winRight=select(vec3f(1.0,0.0,0.0),vec3f(-n.z,0.0,n.x)/max(horizLenW,1e-4),horizLenW>0.08);
+        let winUp=vec3f(0.0,1.0,0.0);
+        let vW=normalize(F.camPos.xyz-world);
+        let vWN=max(abs(dot(vW,n)),0.26);
+        let vWin=clamp(vec2f(dot(vW,winRight),-dot(vW,winUp))/vWN,vec2f(-1.6),vec2f(1.6));
+        let parallaxFade=(1.0-smoothstep(24.0,75.0,camDist))*archLodFade;
+        // Recessed stone jamb & lintel cavity: viewing obliquely exposes the deep side stone reveal.
+        let revealUV=winUV+vWin*(0.11*parallaxFade);
+        let inReveal=step(0.04,revealUV.x)*step(revealUV.x,0.96)*step(0.04,revealUV.y)*step(revealUV.y,0.96);
+        let jambHit=(1.0-inReveal)*parallaxFade;
+        let sillLip=(1.0-smoothstep(0.87,0.96,winUV.y));
+        let topLintelAO=mix(0.42,1.0,smoothstep(0.02,0.26,winUV.y));
+        // Interior parallax room coordinate shifted deeper behind glass plane.
+        let roomUV=clamp(winUV+vWin*(0.28*parallaxFade),vec2f(0.03),vec2f(0.97));
+        let bWin=sampleArchLayerGrad(8,roomUV,winDx,winDy);
         let nWin=sampleArchLayerGrad(9,winUV,winDx,winDy);
         let winAlbedo=pow(max(bWin.rgb,vec3f(0.01)),vec3f(2.2));
         let winRough=bWin.a;
         let winAO=mix(1.0,nWin.a,archLodFade);
         let tnWin=nWin.rgb*2.0-1.0;
-        let horizLenW=length(n.xz);
-        let winRight=select(vec3f(1.0,0.0,0.0),vec3f(-n.z,0.0,n.x)/max(horizLenW,1e-4),horizLenW>0.08);
-        let winUp=vec3f(0.0,1.0,0.0);
         let winShade=0.84-0.14*winUV.y;
         // Crisp window-aligned timber casement border, central mullion (u=0.50), transom (v=0.38) & diamond lead cames
         let borderDist=min(min(winUV.x,1.0-winUV.x),min(winUV.y,1.0-winUV.y));
@@ -1213,16 +1282,21 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
         let dB=abs(fract((winUV.x-winUV.y)*3.0)-0.5);
         let leadCame=(1.0-smoothstep(0.032,0.058,min(dA,dB)))*cameFade*(1.0-woodFrame);
         let frameMask=clamp(max(woodFrame,leadCame*0.85),0.0,1.0);
-        let roomDepth=winAlbedo*(0.72+0.28*winShade);
+        // Subtle parallax room depth (shadowed ceiling, dim back wall, warm wooden floor glow).
+        let roomCavity=mix(vec3f(0.55,0.52,0.48),vec3f(1.02,0.92,0.78),smoothstep(0.15,0.85,roomUV.y))*topLintelAO;
+        let roomDepth=winAlbedo*roomCavity*(0.66+0.34*winShade);
+        let jambStone=vec3f(0.28,0.26,0.23)*topLintelAO*(0.72+0.28*sillLip);
         let woodCol=vec3f(0.082,0.056,0.036)*(0.75+0.25*winShade);
         let leadCol=vec3f(0.095,0.092,0.088)*(0.75+0.25*winShade);
-        albedo=mix(mix(roomDepth,leadCol,leadCame),woodCol,woodFrame);
-        archNormalOffset=(winRight*tnWin.x-winUp*tnWin.y)*0.45*archLodFade;
-        relief=frameMask*0.004;
-        roughness=mix(winRough,mix(0.48,0.68,woodFrame),frameMask);
-        surfaceWet=0.62*(1.0-frameMask*0.88);
+        let paneInterior=mix(mix(roomDepth,leadCol,leadCame),jambStone,jambHit*0.78);
+        albedo=mix(paneInterior,woodCol,woodFrame);
+        let jambN=winRight*clamp(-vWin.x,-1.0,1.0)*0.45*jambHit;
+        archNormalOffset=(winRight*tnWin.x-winUp*tnWin.y)*0.45*archLodFade+jambN;
+        relief=frameMask*0.005-jambHit*0.006;
+        roughness=mix(mix(winRough*0.78,0.82,jambHit),mix(0.48,0.68,woodFrame),frameMask);
+        surfaceWet=0.72*(1.0-frameMask*0.88)*(1.0-jambHit*0.90);
         mirrorSpread=smoothstep(.04,.4,length(dx)+length(dy))*.03;
-        ambientVisibility=(0.52+0.28*winShade)*winAO;
+        ambientVisibility=(0.46+0.34*winShade)*winAO*mix(topLintelAO,1.0,woodFrame*0.5);
         let dmgIntact=1.0-clamp(structDmg*2.2,0.0,1.0);
         if(F.sunDir.y<0.10&&dmgIntact>0.01){
           let winId=floor(world.x*0.35+world.z*0.35)*31.7+floor(world.y*0.32)*73.1;
@@ -1230,9 +1304,9 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
           let candleSched=landNightWindowFactor(F.sunDir.xyz,winSeed)*dmgIntact;
           if(candleSched>0.001){
             let flicker=0.86+0.09*sin(F.camPos.w*5.4+winSeed*19.0)+0.05*cos(F.camPos.w*13.1-winSeed*29.0);
-            let paneGlow=(0.60+0.40*(1.0-winUV.y))*(1.0-frameMask*0.90);
+            let paneGlow=(0.55+0.45*(1.0-roomUV.y))*(1.0-frameMask*0.90)*(1.0-jambHit*0.75);
             let candleExp=1.0/max(F.post.x,1.0);
-            landWindowEmission=vec3f(0.34,0.145,0.032)*(candleSched*flicker*paneGlow*candleExp*(0.65+0.35*winSeed));
+            landWindowEmission=vec3f(0.36,0.155,0.034)*(candleSched*flicker*paneGlow*candleExp*(0.65+0.35*winSeed));
           }
         }
       }else{
@@ -1345,13 +1419,22 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
         let pick=fract(sin(cell*12.9898)*43758.5453);
         // A shutter closed over some, the room's dark behind the rest; a door is planks.
         let shut=select(step(0.62,pick),1.0,door);
-        let leaf=select(vec3f(0.115,0.150,0.105),vec3f(0.150,0.098,0.060),door||pick>0.84)*(0.8+0.3*fract(pick*7.0));
-        let within=mix(vec3f(0.030,0.027,0.026),leaf,shut);
-        let frame=clamp((1.0-smoothstep(halfW+0.035,halfW+0.035+wide*2.0,abs(bay-0.5)))*smoothstep(low-0.05-tall,low-0.05+tall,up)*(1.0-smoothstep(high+0.05-tall,high+0.05+tall,up))-opening,0.0,1.0);
-        albedo=mix(albedo,albedo*vec3f(0.80,0.78,0.74),frame*seen*0.7);
+        let louver=0.88+0.12*sin(up*75.0)*microLodFade;
+        let leaf=select(vec3f(0.115,0.150,0.105)*louver,vec3f(0.150,0.098,0.060),door||pick>0.84)*(0.8+0.3*fract(pick*7.0));
+        let topDrop=mix(0.55,1.0,smoothstep(high,high-0.14,up));
+        let within=mix(vec3f(0.024,0.022,0.022)*topDrop,leaf,shut);
+        let frame=clamp((1.0-smoothstep(halfW+0.042,halfW+0.042+wide*2.0,abs(bay-0.5)))*smoothstep(low-0.055-tall,low-0.055+tall,up)*(1.0-smoothstep(high+0.055-tall,high+0.055+tall,up))-opening,0.0,1.0);
+        // Projecting stone sill + rain drip stain directly below non-door window sills.
+        let sillBar=select((1.0-smoothstep(halfW+0.05,halfW+0.05+wide*2.0,abs(bay-0.5)))*smoothstep(low-0.065-tall,low-0.065+tall,up)*(1.0-smoothstep(low-tall,low+tall,up)),0.0,door);
+        let sillDrip=select((1.0-smoothstep(halfW+0.02,halfW+0.04+wide*2.0,abs(bay-0.5)))*smoothstep(low-0.28,low-0.04,up)*(1.0-smoothstep(low-0.04,low+0.01,up))*(0.45+0.55*clamp(detailA+0.5,0.0,1.0)),0.0,door);
+        albedo=mix(albedo,albedo*vec3f(0.76,0.74,0.70),frame*seen*0.76);
+        albedo=mix(albedo,albedo*vec3f(0.84,0.82,0.77),sillDrip*seen*0.42);
+        albedo=mix(albedo,albedo*vec3f(1.06,1.04,0.99),sillBar*seen*0.55);
         albedo=mix(albedo*mix(1.0,0.86,1.0-seen),within*shadeAlbedo,opening*seen);
-        roughness=mix(roughness,0.62,opening*seen*(1.0-shut));
-        relief=relief-opening*seen*0.004;
+        roughness=mix(roughness,mix(0.32,0.72,shut),opening*seen);
+        surfaceWet=max(surfaceWet,opening*seen*(1.0-shut)*0.48);
+        relief=relief+sillBar*seen*0.008-opening*seen*0.012;
+        ambientVisibility*=1.0-opening*seen*0.36;
         if(F.sunDir.y<0.10&&shut<0.5){
           let roomSeed=fract(sin(cell*78.233+11.7)*43758.5453);
           let candleSched=landNightWindowFactor(F.sunDir.xyz,roomSeed);
@@ -1375,16 +1458,19 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       if(in.kind.x<10.5){
         albedo*=1.0+blotch*0.22+streak*0.07;
       }else{
-        let foot=(1.0-smoothstep(0.0,0.5+0.45*(blotch+0.5)+0.2*detailA,above))*upright*archLodFade;
-        let wet=foot*(0.55+0.45*clamp(0.5+streak,0.0,1.0));
-        albedo=mix(albedo,albedo*vec3f(0.56,0.55,0.50)+vec3f(0.010,0.013,0.006),wet*0.62);
-        roughness=mix(roughness,0.94,wet*0.5);
-        ambientVisibility*=1.0-foot*0.25;
+        let foot=(1.0-smoothstep(0.0,0.68+0.52*(blotch+0.5)+0.24*detailA,above))*upright*archLodFade;
+        let creviceMoss=(1.0-smoothstep(0.0,0.34+0.18*detailA,above))*upright*archLodFade*clamp(0.45+0.55*detailB,0.0,1.0);
+        let wet=foot*(0.58+0.42*clamp(0.5+streak,0.0,1.0));
+        albedo=mix(albedo,albedo*vec3f(0.52,0.51,0.46)+vec3f(0.009,0.014,0.005),wet*0.68);
+        albedo=mix(albedo,vec3f(0.085,0.112,0.056),creviceMoss*0.24);
+        roughness=mix(roughness,0.94,wet*0.55);
+        ambientVisibility*=1.0-foot*0.32;
         if(in.kind.x>=18.5){
-          albedo*=1.0+blotch*0.15;
-          albedo=mix(albedo,albedo*vec3f(0.80,0.78,0.72),clamp(streak-0.06,0.0,1.0)*upright*0.6);
+          albedo*=1.0+blotch*0.17;
+          albedo=mix(albedo,albedo*vec3f(0.76,0.74,0.68),clamp(streak-0.04,0.0,1.0)*upright*0.66);
         }else{
-          albedo*=1.0+blotch*0.09;
+          albedo*=1.0+blotch*0.11;
+          albedo=mix(albedo,albedo*vec3f(0.82,0.80,0.75),clamp(streak-0.08,0.0,1.0)*upright*0.38);
         }
       }
     }
@@ -1446,12 +1532,22 @@ const TERRAIN_TOWN_WAYS_BLOCK = /* wgsl */ `
             let stoneBumpFade=(1.0-smoothstep(0.018,0.055,anisoFoot))*streetGrazing;
             let midWeight=stoneMidFade*(1.0-stoneFineFade);
             var stonesFine=vec2f(0.0,1.0);
+            var pomMortarAO=1.0;
             if(stoneFineFade>0.0){
-              if(roadFoot<0.048){
-                stonesFine=0.5*(landSetts((world.xz-majorXZ*0.25)*3.4)+landSetts((world.xz+majorXZ*0.25)*3.4));
-              }else{
-                stonesFine=landSetts(world.xz*3.4);
+              let camDistC=distance(world,F.camPos.xyz);
+              let cobPomFade=stoneFineFade*(1.0-smoothstep(14.0,28.0,camDistC))*streetGrazing;
+              var settPos=world.xz;
+              if(cobPomFade>0.02){
+                let vCob=normalize(F.camPos.xyz-world);
+                let vTanXZ=clamp(vCob.xz/max(vCob.y,0.36),vec2f(-1.8),vec2f(1.8));
+                settPos=world.xz+landSettsPOMOffset(world.xz,vTanXZ,0.032*cobPomFade);
               }
+              if(roadFoot<0.048){
+                stonesFine=0.5*(landSetts((settPos-majorXZ*0.25)*3.4)+landSetts((settPos+majorXZ*0.25)*3.4));
+              }else{
+                stonesFine=landSetts(settPos*3.4);
+              }
+              pomMortarAO=mix(1.0,smoothstep(0.08,0.82,stonesFine.y),0.38*cobPomFade);
             }
             var stonesMid=vec2f(0.0,1.0);
             if(midWeight>0.0){
@@ -1459,11 +1555,28 @@ const TERRAIN_TOWN_WAYS_BLOCK = /* wgsl */ `
               stonesMid=landSetts(qMid);
             }
             let toneMix=stonesFine.x*0.22*stoneFineFade+stonesMid.x*0.18*midWeight;
-            let mortarMix=(1.0-stonesFine.y)*0.46*stoneFineFade+(1.0-stonesMid.y)*0.34*midWeight;
+            let mortarMix=(1.0-stonesFine.y)*0.48*stoneFineFade+(1.0-stonesMid.y)*0.34*midWeight;
             let macroTone=wear*.12+gd.big.a*.28+gd.mid.a*.24+gd.mid.b*.22+gd.fine.a*.32*stoneFineFade;
             let setts=vec3f(.236,.214,.189)*(1.0+macroTone+toneMix)*(1.0-mortarMix);
-            surface=mix(surface,setts,paved);
-            let bumpVal=(stonesFine.y-.6)*.016*stoneBumpFade+(stonesMid.y-.6)*.02*midWeight*(1.0-stoneBumpFade)+gd.mid.b*.012;
+            var settsCol=setts*pomMortarAO;
+            var bumpVal=(stonesFine.y-.6)*.024*stoneBumpFade+(stonesMid.y-.6)*.02*midWeight*(1.0-stoneBumpFade)+gd.mid.b*.012;
+            // Raised dressed granite street curbs & shallow drainage gutters along cobbled urban streets.
+            let curbStreet=smoothstep(0.68,0.88,way.g)*streetGrazing;
+            let curbFade=(1.0-smoothstep(0.06,0.24,roadFoot))*curbStreet;
+            if(curbFade>0.01){
+              let curbBand=smoothstep(-0.36,-0.25,frayed)*(1.0-smoothstep(-0.02,0.09,frayed))*curbFade;
+              let gutterBand=smoothstep(-0.68,-0.48,frayed)*(1.0-smoothstep(-0.42,-0.28,frayed))*curbFade;
+              let curbJointCoord=fract((world.x*0.83+world.z*0.56)*1.18);
+              let curbJoint=1.0-smoothstep(0.02,0.065,min(curbJointCoord,1.0-curbJointCoord));
+              let curbBlockTone=(fract(sin(floor((world.x*0.83+world.z*0.56)*1.18)*91.7)*43758.5)-0.5)*0.12;
+              let curbStone=vec3f(0.325,0.305,0.275)*(1.0+curbBlockTone+macroTone*0.45)*(1.0-curbJoint*0.42);
+              let kerbDropShadow=smoothstep(-0.36,-0.29,frayed)*(1.0-smoothstep(-0.29,-0.22,frayed))*curbFade;
+              settsCol=mix(settsCol,curbStone,curbBand*0.92);
+              settsCol*=1.0-gutterBand*0.18-kerbDropShadow*0.24;
+              bumpVal=mix(bumpVal,0.036*(1.0-curbJoint*0.65),curbBand)-gutterBand*0.018;
+              ambientVisibility*=1.0-gutterBand*0.22-kerbDropShadow*0.25;
+            }
+            surface=mix(surface,settsCol,paved);
             surfaceRelief=mix(surfaceRelief,bumpVal,paved);
           }
           albedo=mix(albedo*(1.0-trodden*.2),surface,onWay);
