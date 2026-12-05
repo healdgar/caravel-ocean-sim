@@ -3,14 +3,14 @@
   "version": 3,
   "generator": "scripts/prepare-hair-continuum.mjs",
   "atlas": {
-    "words": 1768124,
+    "words": 1776544,
     "headerWords": 32,
-    "bytes": 7072496,
-    "sha256": "c7bd2f851e6360d01a80892478430a59ee12e5f4a0af6d6b14b4908e42ecd6c2",
+    "bytes": 7106176,
+    "sha256": "196e777b515c4234d94239b0ae1c67b9dc8e2158f095f2ae8209cd4e3f82668d",
     "gzip": {
       "file": "atlas.bin.gz",
-      "bytes": 3751212,
-      "sha256": "4e04c0a2ab61cb9eb60c56c2575e92f9f6044ed4a63d6697ff3f813ee810dbe4"
+      "bytes": 3801168,
+      "sha256": "d0c600decebe22cda71c1aade0b8a5eb93d8e1e7c7f29c3865ec16fe0ffa10a9"
     }
   },
   "types": [
@@ -29,42 +29,44 @@
         "rootError": 0.0074
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.0042,
         "cells": [
-          0,
-          0,
-          0
+          65,
+          72,
+          79
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 952,
+        "wrapTriangles": 174528,
         "baseTriangles": 480,
-        "baseVertices": 478,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "baseVertices": 550,
+        "baseError": 0.0278,
+        "outward": 0.0127,
+        "inward": 0.0278,
         "simplifyError": 0,
-        "steps": 237,
+        "steps": 235,
         "coreTriangles": 6,
         "depth": 8,
         "errorRange": [
-          0,
-          0.1019
+          0.0278,
+          0.1578
         ],
-        "inflateMax": 0.0255,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 1,
         "rootTriangles": 71,
-        "farFirst": 441,
-        "farFirstTriangles": 70,
-        "handoffError": 0.0346,
-        "vertices": 242
+        "farFirst": 0,
+        "farFirstTriangles": 1100,
+        "handoffError": 0.011,
+        "vertices": 240
       },
       "splat": {
         "centre": [
-          -0.0063,
-          1.6584,
-          0.0182
+          -0.0073,
+          1.6725,
+          0.0257
         ],
-        "rx": 0.0918,
-        "ry": 0.1273
+        "rx": 0.1236,
+        "ry": 0.1369
       }
     },
     {
@@ -82,42 +84,44 @@
         "rootError": 0.0077
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.0042,
         "cells": [
-          0,
-          0,
-          0
+          68,
+          85,
+          72
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 952,
+        "wrapTriangles": 205720,
         "baseTriangles": 480,
-        "baseVertices": 478,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "baseVertices": 548,
+        "baseError": 0.0305,
+        "outward": 0.012,
+        "inward": 0.0305,
         "simplifyError": 0,
-        "steps": 237,
+        "steps": 233,
         "coreTriangles": 6,
-        "depth": 8,
+        "depth": 9,
         "errorRange": [
-          0,
-          0.0916
+          0.0305,
+          0.21
         ],
-        "inflateMax": 0.0248,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 2,
         "rootTriangles": 91,
-        "farFirst": 431,
-        "farFirstTriangles": 90,
-        "handoffError": 0.0371,
-        "vertices": 242
+        "farFirst": 0,
+        "farFirstTriangles": 1100,
+        "handoffError": 0.011,
+        "vertices": 238
       },
       "splat": {
         "centre": [
-          -0.0052,
-          1.6554,
-          0.0186
+          -0.0074,
+          1.6215,
+          0.0068
         ],
-        "rx": 0.0908,
-        "ry": 0.1243
+        "rx": 0.1243,
+        "ry": 0.1628
       }
     },
     {
@@ -135,42 +139,44 @@
         "rootError": 0.008
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.0042,
         "cells": [
-          0,
-          0,
-          0
+          62,
+          92,
+          82
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 952,
+        "wrapTriangles": 151556,
         "baseTriangles": 480,
-        "baseVertices": 478,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "baseVertices": 538,
+        "baseError": 0.0311,
+        "outward": 0.0037,
+        "inward": 0.0311,
         "simplifyError": 0,
-        "steps": 237,
+        "steps": 223,
         "coreTriangles": 6,
-        "depth": 8,
+        "depth": 7,
         "errorRange": [
-          0,
-          0.0949
+          0.0311,
+          0.2187
         ],
-        "inflateMax": 0.0306,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 7,
         "rootTriangles": 78,
-        "farFirst": 437,
-        "farFirstTriangles": 78,
-        "handoffError": 0.0269,
-        "vertices": 242
+        "farFirst": 0,
+        "farFirstTriangles": 1100,
+        "handoffError": 0.011,
+        "vertices": 228
       },
       "splat": {
         "centre": [
-          -0.0036,
-          1.6287,
-          0.0098
+          -0.0084,
+          1.611,
+          -0.022
         ],
-        "rx": 0.0878,
-        "ry": 0.153
+        "rx": 0.08,
+        "ry": 0.178
       }
     },
     {
@@ -188,42 +194,44 @@
         "rootError": 0.0093
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.0042,
         "cells": [
-          0,
-          0,
-          0
+          78,
+          112,
+          82
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 952,
+        "wrapTriangles": 279196,
         "baseTriangles": 480,
-        "baseVertices": 478,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "baseVertices": 548,
+        "baseError": 0.0382,
+        "outward": 0.0094,
+        "inward": 0.0382,
         "simplifyError": 0,
-        "steps": 237,
-        "coreTriangles": 6,
-        "depth": 8,
+        "steps": 232,
+        "coreTriangles": 4,
+        "depth": 7,
         "errorRange": [
-          0,
-          0.1112
+          0.0382,
+          0.2624
         ],
-        "inflateMax": 0.0337,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 2,
         "rootTriangles": 89,
-        "farFirst": 432,
-        "farFirstTriangles": 88,
-        "handoffError": 0.0225,
-        "vertices": 242
+        "farFirst": 0,
+        "farFirstTriangles": 1100,
+        "handoffError": 0.011,
+        "vertices": 238
       },
       "splat": {
         "centre": [
-          -0.0054,
-          1.6131,
-          0.0014
+          -0.0137,
+          1.5703,
+          0.004
         ],
-        "rx": 0.1098,
-        "ry": 0.1684
+        "rx": 0.1324,
+        "ry": 0.2179
       }
     },
     {
@@ -241,42 +249,44 @@
         "rootError": 0.0067
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.0042,
         "cells": [
-          0,
-          0,
-          0
+          60,
+          67,
+          68
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 952,
+        "wrapTriangles": 153516,
         "baseTriangles": 480,
-        "baseVertices": 478,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "baseVertices": 532,
+        "baseError": 0.0253,
+        "outward": 0.0109,
+        "inward": 0.0253,
         "simplifyError": 0,
-        "steps": 237,
+        "steps": 213,
         "coreTriangles": 6,
-        "depth": 8,
+        "depth": 6,
         "errorRange": [
-          0,
-          0.0822
+          0.0253,
+          0.165
         ],
-        "inflateMax": 0.0231,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 10,
         "rootTriangles": 24,
-        "farFirst": 464,
-        "farFirstTriangles": 24,
-        "handoffError": 0.0413,
-        "vertices": 242
+        "farFirst": 0,
+        "farFirstTriangles": 1100,
+        "handoffError": 0.011,
+        "vertices": 222
       },
       "splat": {
         "centre": [
-          -0.0043,
-          1.6469,
-          0.0248
+          -0.0049,
+          1.6581,
+          0.0178
         ],
-        "rx": 0.0852,
-        "ry": 0.1158
+        "rx": 0.1137,
+        "ry": 0.1277
       }
     },
     {
@@ -294,42 +304,44 @@
         "rootError": 0.0119
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.0042,
         "cells": [
-          0,
-          0,
-          0
+          84,
+          123,
+          74
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 952,
+        "wrapTriangles": 326508,
         "baseTriangles": 480,
-        "baseVertices": 478,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "baseVertices": 534,
+        "baseError": 0.0419,
+        "outward": 0.0119,
+        "inward": 0.0419,
         "simplifyError": 0,
-        "steps": 237,
+        "steps": 217,
         "coreTriangles": 6,
-        "depth": 8,
+        "depth": 7,
         "errorRange": [
-          0,
-          0.0937
+          0.0419,
+          0.2099
         ],
-        "inflateMax": 0.0293,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 9,
         "rootTriangles": 105,
-        "farFirst": 424,
-        "farFirstTriangles": 104,
-        "handoffError": 0.0231,
-        "vertices": 242
+        "farFirst": 0,
+        "farFirstTriangles": 1100,
+        "handoffError": 0.011,
+        "vertices": 224
       },
       "splat": {
         "centre": [
-          -0.0022,
-          1.5666,
-          -0.053
+          -0.0145,
+          1.479,
+          -0.0697
         ],
-        "rx": 0.1079,
-        "ry": 0.1468
+        "rx": 0.1334,
+        "ry": 0.2465
       }
     },
     {
@@ -347,42 +359,44 @@
         "rootError": 0.0078
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.0042,
         "cells": [
-          0,
-          0,
-          0
+          58,
+          59,
+          76
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 952,
+        "wrapTriangles": 126352,
         "baseTriangles": 480,
-        "baseVertices": 478,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "baseVertices": 546,
+        "baseError": 0.0369,
+        "outward": 0.0123,
+        "inward": 0.0369,
         "simplifyError": 0,
-        "steps": 237,
+        "steps": 230,
         "coreTriangles": 6,
-        "depth": 9,
+        "depth": 7,
         "errorRange": [
-          0,
-          0.1015
+          0.0369,
+          0.1439
         ],
-        "inflateMax": 0.0256,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 3,
         "rootTriangles": 78,
-        "farFirst": 437,
-        "farFirstTriangles": 78,
-        "handoffError": 0.07,
-        "vertices": 242
+        "farFirst": 0,
+        "farFirstTriangles": 1100,
+        "handoffError": 0.011,
+        "vertices": 236
       },
       "splat": {
         "centre": [
-          -0.0029,
-          1.5843,
-          -0.0458
+          -0.0034,
+          1.6136,
+          -0.0747
         ],
-        "rx": 0.0779,
-        "ry": 0.128
+        "rx": 0.1107,
+        "ry": 0.108
       }
     },
     {
@@ -400,42 +414,44 @@
         "rootError": 0.0075
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.0042,
         "cells": [
-          0,
-          0,
-          0
+          64,
+          57,
+          73
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 952,
+        "wrapTriangles": 140568,
         "baseTriangles": 480,
-        "baseVertices": 478,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "baseVertices": 536,
+        "baseError": 0.0348,
+        "outward": 0.0117,
+        "inward": 0.0348,
         "simplifyError": 0,
-        "steps": 237,
+        "steps": 220,
         "coreTriangles": 6,
-        "depth": 9,
+        "depth": 7,
         "errorRange": [
-          0,
-          0.084
+          0.0348,
+          0.1632
         ],
-        "inflateMax": 0.0257,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 8,
         "rootTriangles": 81,
-        "farFirst": 436,
-        "farFirstTriangles": 80,
-        "handoffError": 0.07,
-        "vertices": 242
+        "farFirst": 0,
+        "farFirstTriangles": 1100,
+        "handoffError": 0.011,
+        "vertices": 226
       },
       "splat": {
         "centre": [
-          -0.0032,
-          1.5847,
-          -0.0365
+          0.0033,
+          1.6161,
+          -0.0668
         ],
-        "rx": 0.0751,
-        "ry": 0.1284
+        "rx": 0.1134,
+        "ry": 0.1055
       }
     },
     {
@@ -453,42 +469,44 @@
         "rootError": 0.0117
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.0042,
         "cells": [
-          0,
-          0,
-          0
+          86,
+          135,
+          74
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 952,
+        "wrapTriangles": 357460,
         "baseTriangles": 480,
-        "baseVertices": 478,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "baseVertices": 540,
+        "baseError": 0.042,
+        "outward": 0.0125,
+        "inward": 0.042,
         "simplifyError": 0,
-        "steps": 237,
+        "steps": 223,
         "coreTriangles": 6,
-        "depth": 9,
+        "depth": 7,
         "errorRange": [
-          0,
-          0.1299
+          0.042,
+          0.25
         ],
-        "inflateMax": 0.0293,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 6,
         "rootTriangles": 106,
-        "farFirst": 423,
-        "farFirstTriangles": 106,
-        "handoffError": 0.0245,
-        "vertices": 242
+        "farFirst": 0,
+        "farFirstTriangles": 1100,
+        "handoffError": 0.011,
+        "vertices": 230
       },
       "splat": {
         "centre": [
-          -0.0022,
-          1.5663,
-          -0.0561
+          -0.0033,
+          1.4564,
+          -0.0711
         ],
-        "rx": 0.1103,
-        "ry": 0.1465
+        "rx": 0.1321,
+        "ry": 0.2692
       }
     },
     {
@@ -506,41 +524,43 @@
         "rootError": 0.0027
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.002,
         "cells": [
-          0,
-          0,
-          0
+          54,
+          22,
+          23
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 144,
-        "baseTriangles": 144,
-        "baseVertices": 74,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "wrapTriangles": 14640,
+        "baseTriangles": 300,
+        "baseVertices": 152,
+        "baseError": 0.0046,
+        "outward": 0.0017,
+        "inward": 0.0046,
         "simplifyError": 0,
-        "steps": 69,
+        "steps": 147,
         "coreTriangles": 6,
-        "depth": 5,
+        "depth": 4,
         "errorRange": [
-          0,
-          0.0093
+          0.0046,
+          0.0546
         ],
-        "inflateMax": 0.006,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 0,
         "rootTriangles": 32,
-        "farFirst": 56,
-        "farFirstTriangles": 32,
-        "handoffError": 0.0049
+        "farFirst": 0,
+        "farFirstTriangles": 300,
+        "handoffError": 0.0145
       },
       "splat": {
         "centre": [
-          0,
-          1.5773,
-          0.1493
+          -0.0022,
+          1.5739,
+          0.1388
         ],
-        "rx": 0.05,
-        "ry": 0.05
+        "rx": 0.03,
+        "ry": 0.03
       }
     },
     {
@@ -558,41 +578,43 @@
         "rootError": 0.0057
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.0026,
         "cells": [
-          0,
-          0,
-          0
+          57,
+          51,
+          40
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 144,
-        "baseTriangles": 144,
-        "baseVertices": 74,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "wrapTriangles": 64228,
+        "baseTriangles": 480,
+        "baseVertices": 238,
+        "baseError": 0.0096,
+        "outward": 0.0023,
+        "inward": 0.0096,
         "simplifyError": 0,
-        "steps": 69,
+        "steps": 231,
         "coreTriangles": 6,
-        "depth": 4,
+        "depth": 6,
         "errorRange": [
-          0,
-          0.0344
+          0.0096,
+          0.062
         ],
-        "inflateMax": 0.0101,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 2,
         "rootTriangles": 1,
-        "farFirst": 69,
-        "farFirstTriangles": 6,
-        "handoffError": 0.0344
+        "farFirst": 0,
+        "farFirstTriangles": 480,
+        "handoffError": 0.0145
       },
       "splat": {
         "centre": [
-          0,
-          1.5313,
-          0.147
+          -0.0052,
+          1.5347,
+          0.117
         ],
-        "rx": 0.05,
-        "ry": 0.05
+        "rx": 0.0472,
+        "ry": 0.0566
       }
     },
     {
@@ -610,41 +632,44 @@
         "rootError": 0.0094
       },
       "chain": {
-        "cell": 0,
+        "cell": 0.003,
         "cells": [
-          0,
-          0,
-          0
+          65,
+          67,
+          44
         ],
         "wellComposedCells": 0,
-        "wrapTriangles": 144,
-        "baseTriangles": 144,
-        "baseVertices": 74,
-        "baseError": 0,
-        "outward": 0,
-        "inward": 0,
+        "wrapTriangles": 98432,
+        "baseTriangles": 480,
+        "baseVertices": 272,
+        "baseError": 0.0177,
+        "outward": 0.0075,
+        "inward": 0.0177,
         "simplifyError": 0,
-        "steps": 69,
-        "coreTriangles": 6,
-        "depth": 4,
+        "steps": 225,
+        "coreTriangles": 4,
+        "depth": 6,
         "errorRange": [
-          0,
-          0.0482
+          0.0177,
+          0.1006
         ],
-        "inflateMax": 0.014,
+        "inflateMax": 0,
+        "parts": 1,
+        "genus": 5,
         "rootTriangles": 2,
-        "farFirst": 69,
-        "farFirstTriangles": 6,
-        "handoffError": 0.0482
+        "farFirst": 0,
+        "farFirstTriangles": 560,
+        "handoffError": 0.0145,
+        "vertices": 232
       },
       "splat": {
         "centre": [
-          0,
-          1.5193,
-          0.1519
+          -0.004,
+          1.5457,
+          0.1087
         ],
-        "rx": 0.0531,
-        "ry": 0.054
+        "rx": 0.06,
+        "ry": 0.09
       }
     }
   ],

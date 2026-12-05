@@ -21,9 +21,11 @@ import {
   HAIR_CONTINUUM_TYPES,
   HAIR_FAR_HANDOFF_SCALP_M,
   HAIR_FAR_HANDOFF_BEARD_M,
+  HAIR_CLUSTER_ROOT_MIN_SCALP_M,
+  HAIR_CLUSTER_ROOT_MIN_BEARD_M,
   reanchorHairContinuumFarSteps,
 } from '../js/hair-continuum.js';
-import { CONTINUUM_HEADER, CONTINUUM_TYPE, CONTINUUM_TYPE_WORDS, CONTINUUM_VERTEX_WORDS, checkContinuumAtlas } from '../js/continuum-format.js';
+import { CONTINUUM_CLUSTER_WORDS, CONTINUUM_HEADER, CONTINUUM_TYPE, CONTINUUM_TYPE_WORDS, CONTINUUM_VERTEX_WORDS, checkContinuumAtlas } from '../js/continuum-format.js';
 import { CONTINUUM_STEP_WORDS } from '../js/continuum-core.js';
 import { HAIR_CONTINUUM_MATERIAL } from '../js/wgsl/crew-continuum.js';
 
@@ -126,20 +128,41 @@ test('sailing into a bounty patrol zone guarantees spawning the named warrant co
 });
 
 test('hair continuum re-anchors far-shell handoff before strands thin out and boosts sub-pixel coverage', () => {
-  // Desktop pack re-anchoring in memory
+  // Desktop pack re-anchoring in memory (must be idempotent, reset farFirst = 0, and scale cluster roots)
   const deskRaw = zlib.gunzipSync(fs.readFileSync(HAIR_CONTINUUM_ASSETS['atlas.bin.gz']));
   const deskWords = new Uint32Array(deskRaw.buffer, deskRaw.byteOffset, deskRaw.byteLength / 4);
   reanchorHairContinuumFarSteps(deskWords);
+  const deskSnapshot = new Uint32Array(deskWords);
+  reanchorHairContinuumFarSteps(deskWords);
+  assert.equal(
+    Buffer.compare(
+      Buffer.from(deskWords.buffer, deskWords.byteOffset, deskWords.byteLength),
+      Buffer.from(deskSnapshot.buffer, deskSnapshot.byteOffset, deskSnapshot.byteLength),
+    ),
+    0,
+    'reanchorHairContinuumFarSteps is strictly bit-exact idempotent',
+  );
   checkContinuumAtlas(deskWords, 'desktop hair reanchored');
   const f32d = new Float32Array(deskWords.buffer, deskWords.byteOffset, deskWords.length);
   const typesAt = deskWords[CONTINUUM_HEADER.typesAt];
+  const clustersAt = deskWords[CONTINUUM_HEADER.clustersAt];
   HAIR_CONTINUUM_TYPES.forEach((spec, ti) => {
     const to = typesAt + ti * CONTINUUM_TYPE_WORDS;
     const stepsAt = deskWords[to + CONTINUUM_TYPE.steps];
     const farFirst = deskWords[to + CONTINUUM_TYPE.farFirst];
+    assert.equal(farFirst, 0, `${spec.id} farFirst resets to 0 (full sculpted far shell)`);
     const err0 = f32d[stepsAt + farFirst * CONTINUUM_STEP_WORDS + 1];
     const expected = spec.slot === 'beard' ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M;
     assert.ok(Math.abs(err0 - expected) < 1e-5, `${spec.id} farErr0 re-anchored to ${expected}, got ${err0}`);
+    const cFirst = deskWords[to + CONTINUUM_TYPE.clusterFirst];
+    const cCount = deskWords[to + CONTINUUM_TYPE.clusterCount];
+    let rootErr = 0;
+    for (let k = 0; k < cCount; k++) {
+      const co = clustersAt + (cFirst + k) * CONTINUUM_CLUSTER_WORDS;
+      if (f32d[co + 13] >= 1e20) rootErr = Math.max(rootErr, f32d[co + 12]);
+    }
+    const minRoot = spec.slot === 'beard' ? HAIR_CLUSTER_ROOT_MIN_BEARD_M : HAIR_CLUSTER_ROOT_MIN_SCALP_M;
+    assert.ok(rootErr >= minRoot - 1e-5, `${spec.id} rootError scaled to >= ${minRoot}, got ${rootErr}`);
   });
 
   // Desktop scalp far shells cover male temples cleanly (never flat-sliced back to midZ + 0.032)
@@ -163,9 +186,10 @@ test('hair continuum re-anchors far-shell handoff before strands thin out and bo
     assert.ok(maxZTemple >= 0.085, `male groom ${ti} far shell covers temples forward to >= 0.085 (got ${maxZTemple.toFixed(3)})`);
   }
 
-  // Mobile pack on disk is already re-anchored and carries >= 360 base far-shell triangles on scalp grooms
+  // Mobile pack re-anchors cleanly at load time and carries >= 360 base far-shell triangles on scalp grooms
   const mobRaw = zlib.gunzipSync(fs.readFileSync(HAIR_CONTINUUM_MOBILE_ASSETS['atlas.bin.gz']));
   const mobWords = new Uint32Array(mobRaw.buffer, mobRaw.byteOffset, mobRaw.byteLength / 4);
+  reanchorHairContinuumFarSteps(mobWords);
   checkContinuumAtlas(mobWords, 'mobile hair');
   const f32m = new Float32Array(mobWords.buffer, mobWords.byteOffset, mobWords.length);
   const mTypesAt = mobWords[CONTINUUM_HEADER.typesAt];
@@ -175,15 +199,26 @@ test('hair continuum re-anchors far-shell handoff before strands thin out and bo
     const farFirst = mobWords[to + CONTINUUM_TYPE.farFirst];
     const baseTris = mobWords[stepsAt + farFirst * CONTINUUM_STEP_WORDS];
     const err0 = f32m[stepsAt + farFirst * CONTINUUM_STEP_WORDS + 1];
+    assert.equal(farFirst, 0, `mobile scalp groom ${ti} farFirst=0`);
     assert.ok(baseTris >= 360, `mobile scalp groom ${ti} far shell has >= 360 tris (got ${baseTris})`);
     assert.ok(Math.abs(err0 - HAIR_FAR_HANDOFF_SCALP_M) < 1e-5, `mobile scalp groom ${ti} farErr0=${err0}`);
   }
 
-  // Hair WGSL measures crossFw in uniform control flow and fills thin ribbons without discard
+  // Hair WGSL measures crossFw in uniform control flow, fills thin ribbons without discard, and decodes baked far along
   const wgsl = HAIR_CONTINUUM_MATERIAL.wgsl();
   assert.match(wgsl, /fn hairContinuumCoverage[\s\S]*?let crossFw=max\(fwidth\(v\.strand\.y\),1e-4\);/);
   assert.match(wgsl, /let thinFill=smoothstep\(0\.20,0\.65,crossFw\);/);
+  assert.match(wgsl, /if\(v\.coverage\.x==CONTINUUM_SPLAT_ENTRY\)\{return 0u;\}/);
+  assert.match(wgsl, /if\(v\.coverage\.x!=CONTINUUM_CLUSTER_ENTRY\)\{return 0xffffffffu;\}/);
   assert.doesNotMatch(wgsl.replace(/\/\/[^\n]*/g, ''), /\bdiscard\b/);
+
+  // Desktop hair manifest far shells are voxel-calculated directly from 3D strands (zero hand-made spheres/ellipsoids)
+  const hairManifest = JSON.parse(fs.readFileSync(HAIR_CONTINUUM_ASSETS['manifest.json'], 'utf8'));
+  for (const t of hairManifest.types) {
+    assert.ok(t.chain.cell > 0 && t.chain.cell <= 0.005, `${t.id} far shell voxel-calculated at <= 5mm (got ${t.chain.cell})`);
+    assert.ok(t.chain.outward <= 0.015, `${t.id} far shell tightly fits strands (outward=${t.chain.outward}m)`);
+    assert.equal(t.chain.farFirst, 0, `${t.id} far shell begins at full base step 0`);
+  }
 });
 
 test('voyage controller, chart sidebar, and hail button guard against Round 1 regressions', () => {
@@ -206,6 +241,12 @@ test('voyage controller, chart sidebar, and hail button guard against Round 1 re
     'onPilotOut retires stale encounter vessels and syncs port/hail buttons');
   assert.match(mainSrc, /onPutToSea:port=>\{[\s\S]*?if\(ashore\.on\)\{setCameraMode\('boat'\);/,
     'onPutToSea exits ashore walking mode before taking a pilot out');
-  assert.match(mainSrc, /function disposeTerrainLate[\s\S]*?terrain=null;[\s\S]*?updatePortCallRef\?\.\(\);/,
-    'disposeTerrainLate synchronously refreshes port/hail HUD buttons when harbor terrain is cleared');
+  assert.match(mainSrc, /function disposeTerrainLate[\s\S]*?clearHailedShips\(\);[\s\S]*?terrain=null;[\s\S]*?updatePortCallRef\?\.\(\);/,
+    'disposeTerrainLate clears hailed ship memory and refreshes port/hail HUD buttons when harbor terrain is cleared');
+  assert.match(mainSrc, /function findHailableShip[\s\S]*?isShipHailed\(key,nowMs\)/,
+    'findHailableShip skips already-hailed vessels so the hail button disappears immediately after hailing');
+  assert.match(mainSrc, /function hailNearbyShip[\s\S]*?hailedShips\.set\(found\.key,nowMs\);[\s\S]*?updatePortCallRef\?\.\(\);/,
+    'hailNearbyShip records the hailed ship and immediately hides/refreshes the hail button');
+  assert.match(mainSrc, /triggerHailNearby=\(\)=>\{[\s\S]*?updatePortCall\(\);/,
+    'triggerHailNearby refreshes port/hail button visibility immediately on click or Y keypress');
 });

@@ -5,16 +5,18 @@
 import { requestOnce } from './gpu-program-cache.js';
 import { createTAAResolveWGSL, createTAASharpenWGSL } from './wgsl/temporal-aa.js';
 
-// 8-sample centered Halton(2, 3) sub-pixel jitter sequence in [-0.5, +0.5] pixels.
+// 8-sample centered Halton(2, 3) sub-pixel jitter sequence scaled by 0.55x so native 4x MSAA
+// keeps textures razor-crisp on gently rolling decks and pans while eliminating edge/specular shimmer.
+export const TAA_JITTER_SCALE = 0.55;
 export const TAA_HALTON_8 = Object.freeze([
-  Object.freeze([0.500000 - 0.5, 0.333333 - 0.5]),
-  Object.freeze([0.250000 - 0.5, 0.666667 - 0.5]),
-  Object.freeze([0.750000 - 0.5, 0.111111 - 0.5]),
-  Object.freeze([0.125000 - 0.5, 0.444444 - 0.5]),
-  Object.freeze([0.625000 - 0.5, 0.777778 - 0.5]),
-  Object.freeze([0.375000 - 0.5, 0.222222 - 0.5]),
-  Object.freeze([0.875000 - 0.5, 0.555556 - 0.5]),
-  Object.freeze([0.062500 - 0.5, 0.888889 - 0.5]),
+  Object.freeze([(0.500000 - 0.5) * TAA_JITTER_SCALE, (0.333333 - 0.5) * TAA_JITTER_SCALE]),
+  Object.freeze([(0.250000 - 0.5) * TAA_JITTER_SCALE, (0.666667 - 0.5) * TAA_JITTER_SCALE]),
+  Object.freeze([(0.750000 - 0.5) * TAA_JITTER_SCALE, (0.111111 - 0.5) * TAA_JITTER_SCALE]),
+  Object.freeze([(0.125000 - 0.5) * TAA_JITTER_SCALE, (0.444444 - 0.5) * TAA_JITTER_SCALE]),
+  Object.freeze([(0.625000 - 0.5) * TAA_JITTER_SCALE, (0.777778 - 0.5) * TAA_JITTER_SCALE]),
+  Object.freeze([(0.375000 - 0.5) * TAA_JITTER_SCALE, (0.222222 - 0.5) * TAA_JITTER_SCALE]),
+  Object.freeze([(0.875000 - 0.5) * TAA_JITTER_SCALE, (0.555556 - 0.5) * TAA_JITTER_SCALE]),
+  Object.freeze([(0.062500 - 0.5) * TAA_JITTER_SCALE, (0.888889 - 0.5) * TAA_JITTER_SCALE]),
 ]);
 
 export function taaJitterPixels(frameIndex) {
@@ -80,9 +82,9 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
   let ping = 0;
   let historyValid = false;
   let enabled = true;
-  let staticAlpha = 0.10;
-  let motionAlpha = 0.38;
-  let sharpness = 0.24;
+  let staticAlpha = 0.24;
+  let motionAlpha = 0.62;
+  let sharpness = 0.42;
   let lastJitter = [0, 0];
   let destroyed = false;
 

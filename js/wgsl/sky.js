@@ -265,9 +265,9 @@ fn surfaceAir(color:vec3f,world:vec3f)->vec3f {
   let dyV=(y1-y0)/24.0;
   let valleyInt=select(exp(-y0/24.0)*(1.0-exp(-dyV))/dyV,exp(-y0/24.0),abs(dyV)<1e-3);
   let hazeNorm=clamp(F.atmo.x/3.0,0.2,3.0);
-  let mistGate=smoothstep(140.0,680.0,d);
+  let mistGate=smoothstep(320.0,1400.0,d);
   let rain=clamp(F.reserved.x,0.0,1.0);
-  let valleyMist=(0.00018+0.00024*rain)*hazeNorm*valleyInt*mistGate;
+  let valleyMist=(0.000095+0.00022*rain)*hazeNorm*valleyInt*mistGate;
   let marine=F.fogExt.w*hazeNorm*marineInt+valleyMist;
   let extinction=max(F.fogExt.rgb,vec3f(marine))+vec3f(rain*0.0022);
   let transmission=exp(-extinction*d);

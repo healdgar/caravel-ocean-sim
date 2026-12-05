@@ -947,9 +947,11 @@ fn hairContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
       along=f32(hv&255u)/255.0;
       crossV=f32((hv>>8u)&255u)/255.0*2.0-1.0;
     }else{
-      // Far hair shell: keep crown-to-tip flow bright and smooth across the MSAA strand-to-shell crossfade.
-      along=mix(0.32,0.92,clamp((1.77-s.local.y)*3.0,0.0,1.0));
-      crossV=sin(atan2(s.local.x,s.local.z+0.01)*9.0)*0.65;
+      // Calculated voxel-wrapped far hair/beard shell: real baked root-to-tip along stored in bits 24..31 of s.word,
+      // with deterministic branchless fiber phase (zero atan2, exact visual parity across MSAA handoff).
+      along=clamp(f32((s.word>>24u)&255u)/255.0,0.12,0.96);
+      seedPhase=fract(sin(dot(s.local,vec3f(127.1,311.7,74.7)))*43758.5453);
+      crossV=sin(s.local.x*95.0+s.local.z*73.0+s.local.y*31.0)*0.60;
     }
   }
   var tWorld=tLocal;
@@ -970,7 +972,7 @@ fn hairContinuumCoverage(v:ContinuumVarying,front:bool)->u32 {
   // preserve full visual volume instead of eroding into sparse see-through fuzz.
   let crossFw=max(fwidth(v.strand.y),1e-4);
   // Past far-shell range, dissolve cleanly onto the body's hair-colored scalp under-coat rather than drawing a flat
-  // billboard splat over the head.
+  // billboard splat over the head. Both scalp and beard far shells are voxel-wrapped directly from the real 3D strands.
   if(v.coverage.x==CONTINUUM_SPLAT_ENTRY){return 0u;}
   if(v.coverage.x!=CONTINUUM_CLUSTER_ENTRY){return 0xffffffffu;}
   let along=clamp(v.strand.x,0.0,1.0);

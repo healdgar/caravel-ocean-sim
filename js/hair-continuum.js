@@ -6,7 +6,7 @@
 // live wind, gusts, curl flutter, and walking/turning motion on the GPU, cut by the one select under the 'hair'
 // continuum profile and shaded with anisotropic dual-lobe fiber highlights.
 import {
-  CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER,
+  CONTINUUM_ATLAS_VERSION, CONTINUUM_CLUSTER_WORDS, CONTINUUM_HEADER, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER,
   CONTINUUM_TYPE, CONTINUUM_TYPE_WORDS, continuumAtlasMetaWords, loadContinuumAtlas,
 } from './continuum-format.js';
 import { CONTINUUM_STEP_WORDS } from './continuum-core.js';
@@ -101,28 +101,72 @@ export function validateHairContinuumManifest(manifest) {
   return manifest;
 }
 
-// Re-anchor hair far-shell step errors so crisp 3D strand clusters stay active out to ~2.5-3.8 m while the
-// anatomically sculpted far hair shell takes over via MSAA sample-mask right before short-hair clusters drop below
-// ~2,000 triangles (never letting thin 6-10 mm ribbons erode to 70 sparse slivers at 4-8 m).
-export const HAIR_FAR_HANDOFF_SCALP_M = 0.0054;
-export const HAIR_FAR_HANDOFF_BEARD_M = 0.0042;
+// Re-anchor hair cluster errors & far-shell step errors idempotently and reset farFirst = 0 (full 952-tri desktop /
+// 480-tri mobile sculpted scalp shell — never jumping to a 70-tri cap or 6-tri octahedron chin blob):
+//   - Scalp clusters scale up to rootError >= 0.0185 m and hand off smoothly at HAIR_FAR_HANDOFF_SCALP_M (0.0110 m,
+//     ~6-9 m away) while clusters still hold ~2,300-6,800 triangles of full 3D locks, seamlessly MSAA-crossfading into
+//     the full sculpted scalp shell (which then morphs continuously down to 6 tris past 60 m).
+//   - Beard/moustache clusters scale up to rootError >= 0.0260 m so 3D facial hair stays dense (~500-1,360+ tris,
+//     never dropping to 1-42 tri spikes) out to HAIR_FAR_HANDOFF_BEARD_M (0.0145 m, ~8.5-12.5 m) and dissolves cleanly
+//     via MSAA sample_mask with ZERO ellipsoid chin blobs (suppressed in hairContinuumCoverage).
+export const HAIR_FAR_HANDOFF_SCALP_M = 0.0110;
+export const HAIR_FAR_HANDOFF_BEARD_M = 0.0145;
+export const HAIR_CLUSTER_ROOT_MIN_SCALP_M = 0.0185;
+export const HAIR_CLUSTER_ROOT_MIN_BEARD_M = 0.0260;
 
 export function reanchorHairContinuumFarSteps(words) {
   if (!(words instanceof Uint32Array) || words.length <= CONTINUUM_HEADER_WORDS) return words;
   const f32 = new Float32Array(words.buffer, words.byteOffset, words.length);
   const typesAt = words[CONTINUUM_HEADER.typesAt];
+  const clustersAt = words[CONTINUUM_HEADER.clustersAt];
   const typeCount = Math.min(words[CONTINUUM_HEADER.typeCount], HAIR_CONTINUUM_TYPES.length);
   for (let ti = 0; ti < typeCount; ti++) {
     const to = typesAt + ti * CONTINUUM_TYPE_WORDS;
+    const isBeard = HAIR_CONTINUUM_TYPES[ti].slot === 'beard';
+
+    // Target-anchored (idempotent) cluster DAG error scaling: preserves strict descending parentError prefix ordering
+    // while keeping full 3D strand density all the way into the MSAA handoff band across every scalp & beard style.
+    const cFirst = words[to + CONTINUUM_TYPE.clusterFirst];
+    const cCount = words[to + CONTINUUM_TYPE.clusterCount];
+    if (cCount > 0 && clustersAt + (cFirst + cCount) * CONTINUUM_CLUSTER_WORDS <= words.length) {
+      let maxRootErr = 0;
+      for (let k = 0; k < cCount; k++) {
+        const co = clustersAt + (cFirst + k) * CONTINUUM_CLUSTER_WORDS;
+        const perr = f32[co + 13];
+        if (perr >= 1e20) {
+          const err = f32[co + 12];
+          if (Number.isFinite(err) && err > maxRootErr) maxRootErr = err;
+        }
+      }
+      const targetRoot = isBeard ? HAIR_CLUSTER_ROOT_MIN_BEARD_M : HAIR_CLUSTER_ROOT_MIN_SCALP_M;
+      if (maxRootErr > 1e-6 && maxRootErr < targetRoot * (1 - 1e-5)) {
+        const errScale = targetRoot / maxRootErr;
+        for (let k = 0; k < cCount; k++) {
+          const co = clustersAt + (cFirst + k) * CONTINUUM_CLUSTER_WORDS;
+          const ownErr = f32[co + 12];
+          const nextOwn = Number.isFinite(ownErr) ? ownErr * errScale : ownErr;
+          f32[co + 12] = nextOwn;
+          const parErr = f32[co + 13];
+          if (Number.isFinite(parErr) && parErr < 1e20) {
+            f32[co + 13] = Math.max(parErr * errScale, nextOwn);
+          }
+        }
+      }
+    }
+
     const stepsAt = words[to + CONTINUUM_TYPE.steps];
     const stepCount = words[to + CONTINUUM_TYPE.stepCount];
-    const farFirst = words[to + CONTINUUM_TYPE.farFirst];
+    const prevFarFirst = words[to + CONTINUUM_TYPE.farFirst];
+    // Start the progressive far shell at step 0 (full sculpted shell) rather than a coarse root-matched cap/blob.
+    words[to + CONTINUUM_TYPE.farFirst] = 0;
+    const farFirst = 0;
     const n = stepCount - farFirst + 1;
     if (!(n > 0) || stepsAt + (stepCount + 1) * CONTINUUM_STEP_WORDS > words.length) continue;
-    const eLo = HAIR_CONTINUUM_TYPES[ti].slot === 'beard' ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M;
+    const eLo = isBeard ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M;
     const origLo = f32[stepsAt + farFirst * CONTINUUM_STEP_WORDS + 1];
     const origHi = f32[stepsAt + stepCount * CONTINUUM_STEP_WORDS + 1];
-    const eHi = Math.max(0.18, Number.isFinite(origHi) ? origHi : 0.18);
+    const eHi = Math.max(0.20, Number.isFinite(origHi) ? origHi : 0.20);
+    if (prevFarFirst === 0 && Math.abs(origLo - eLo) <= 1e-6 && Math.abs(origHi - eHi) <= 1e-6) continue;
     const origSpan = Math.max((Number.isFinite(origHi) ? origHi : eHi) - (Number.isFinite(origLo) ? origLo : eLo), 1e-6);
     for (let k = 0; k < n; k++) {
       const s = farFirst + k;

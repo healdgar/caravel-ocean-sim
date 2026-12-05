@@ -199,7 +199,7 @@ fn taaResolve(@builtin(global_invocation_id) gid: vec3u) {
 
   let velPx = length(velocity * TP.dims.xy);
   // Tighter variance box during motion prevents ghosting trails on moving waves, ships, and crew.
-  let gamma = mix(1.22, 0.78, smoothstep(0.4, 5.5, velPx));
+  let gamma = mix(1.12, 0.72, smoothstep(0.35, 4.5, velPx));
   let boxMin = max(minYCC, m1 - gamma * sigma);
   let boxMax = min(maxYCC, m1 + gamma * sigma);
 
@@ -256,13 +256,14 @@ fn taaSharpen(@builtin(global_invocation_id) gid: vec3u) {
 
   let mnL = taaLuma(mn);
   let mxL = taaLuma(mx);
-  // Bounded negative-lobe RCAS weight: never overshoots [0, 1] or local neighborhood extremes.
+  // Bounded negative-lobe RCAS weight: hitMin/hitMax analytically guarantee zero overshoot past [0, 1] without
+  // clipping sharpened 1-pixel peaks/troughs back to [mn, mx].
   let hitMin = -mnL / max(4.0 * mxL, 1e-4);
   let hitMax = -(1.0 - mxL) / max(4.0 * (1.0 - mnL), 1e-4);
   let lobe = max(hitMin, hitMax);
   let weight = clamp(lobe, -0.1875, 0.0) * sharp;
 
-  let sharpened = clamp((c + (n + s + w + e) * weight) / max(1.0 + 4.0 * weight, 1e-4), mn, mx);
+  let sharpened = clamp((c + (n + s + w + e) * weight) / max(1.0 + 4.0 * weight, 1e-4), vec3f(0.0), vec3f(0.9995));
   textureStore(rcasOut, px, vec4f(taaInvTonemap(sharpened), 1.0));
 }
 `;

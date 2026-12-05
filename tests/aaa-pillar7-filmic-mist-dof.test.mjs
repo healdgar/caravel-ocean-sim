@@ -9,7 +9,7 @@ import { GPU_PASS_NAMES, PRIMARY_GPU_PASS_NAMES } from '../js/profiler.js';
 test('Pillar 7: surfaceAir uses analytical height-based coastal sea-haze & valley mist without near washout', () => {
   assert.match(SKY_RENDER_FUNCS, /marineInt=select\(exp\(-y0\/210\.0\)/);
   assert.match(SKY_RENDER_FUNCS, /valleyInt=select\(exp\(-y0\/24\.0\)/);
-  assert.match(SKY_RENDER_FUNCS, /mistGate=smoothstep\(140\.0,680\.0,d\)/);
+  assert.match(SKY_RENDER_FUNCS, /mistGate=smoothstep\(320\.0,1400\.0,d\)/);
   assert.match(SKY_RENDER_FUNCS, /mistWarm=mix\(/);
 });
 

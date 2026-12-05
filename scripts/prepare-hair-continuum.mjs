@@ -15,10 +15,15 @@ import { crewContinuumRestPlaces } from '../js/crew-continuum-draw.js';
 import {
   CONTINUUM_HEADER_WORDS, assembleContinuumAtlas, checkContinuumAtlas, continuumOctahedral, packContinuumBody,
 } from '../js/continuum-format.js';
-import { bakeContinuumBody, closest, triangleGrid } from '../js/continuum-bake.js';
+import { CONTINUUM_HOPS, CONTINUUM_STEP_WORDS } from '../js/continuum-core.js';
+import {
+  ancestor, bakeClusters, closest, closestOnTriangle, collapseChain, continuumFarOptics,
+  continuumRootTriangles, outline, triangleGrid, voxelPieces,
+} from '../js/continuum-bake.js';
 import {
   HAIR_CONTINUUM_FORMAT, HAIR_CONTINUUM_TYPES, HAIR_CONTINUUM_VERSION,
-  HAIR_FAR_HANDOFF_BEARD_M, HAIR_FAR_HANDOFF_SCALP_M, validateHairContinuumManifest,
+  HAIR_FAR_HANDOFF_BEARD_M, HAIR_FAR_HANDOFF_SCALP_M,
+  reanchorHairContinuumFarSteps, validateHairContinuumManifest,
 } from '../js/hair-continuum.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -905,209 +910,268 @@ function buildBeardGroom(ref, style, seed) {
   return mesh;
 }
 
-// Builds an exact, smooth, genus-0 (closed, euler === 2) hair far-body shell directly from the fitted skull and
-// baked 3D strands — bypassing voxel-wrapping so the far hair silhouette NEVER bridges across the face or turns boxy.
-// Vertices inside the open facial window (forehead, eyes, nose, cheeks, mouth, ears, throat, and tonsure dome) are
-// recessed deep inside the skull core (r = 4.2 cm), so hardware depth testing always keeps the real face 100% clear
-// at every progressive collapse step while crown, temple, side, back, and draping hair stays smooth and voluminous.
-function buildFarHairShell(ref, mesh, spec) {
-  const isBeard = spec.slot === 'beard';
-  const tonsure = spec.id === 'tonsure-fringe';
-  const isLong = spec.id === 'parted-waves' || spec.id === 'indigenous-long' || spec.id === 'indigenous-long-f';
-  const isQueue = spec.id === 'mariner-queue';
-  const isBun = spec.id === 'nape-chignon';
-
-  const Vmesh = mesh.position.length / 3;
-  // Subsample strand vertices for fast directional silhouette measurement.
-  const stride = Math.max(1, Math.floor(Vmesh / 1800));
-  const strandPts = [];
-  for (let v = 0; v < Vmesh; v += stride) {
-    strandPts.push([mesh.position[v * 3], mesh.position[v * 3 + 1], mesh.position[v * 3 + 2]]);
-  }
-
-  const RINGS = isBeard ? 7 : 18;
-  const SEGS = isBeard ? 12 : 28;
-  const verts = [];
-  const recessedFlag = [];
-  const shellCenter = [0, ref.crownY - 0.090, ref.midZ - 0.006];
-
-  if (isBeard) {
-    // Tight jawline/lip ellipsoid strictly below nostrils so far beards never touch eyes or nose.
-    const cx = 0;
-    const cy = spec.id === 'moustache' ? ref.lipUpperY - 0.004 : (spec.id === 'sea-beard' ? ref.chinY - 0.008 : ref.chinY + 0.004);
-    const cz = spec.id === 'moustache' ? ref.lipZ - 0.002 : ref.lipZ - 0.018;
-    const rx = spec.id === 'moustache' ? 0.032 : (spec.id === 'sea-beard' ? 0.072 : 0.052);
-    const ry = spec.id === 'moustache' ? 0.010 : (spec.id === 'sea-beard' ? 0.054 : 0.038);
-    const rz = spec.id === 'moustache' ? 0.016 : (spec.id === 'sea-beard' ? 0.054 : 0.044);
-    const maxY = ref.lipUpperY + 0.005;
-    const pushBeardVert = (dx, dy, dz) => {
-      let x = cx + dx * rx;
-      let y = Math.min(maxY, cy + dy * ry);
-      let z = cz + dz * rz;
-      // Recess upper-back vertices into the jaw interior so only the outward beard silhouette shows.
-      const isRec = dz < -0.15;
-      if (isRec) {
-        x *= 0.65;
-        z = cz - 0.018;
-      }
-      verts.push([x, y, z]);
-      recessedFlag.push(isRec);
-    };
-    pushBeardVert(0, 1, 0);
-    for (let r = 1; r < RINGS; r++) {
-      const phi = (r / RINGS) * Math.PI;
-      const sp = Math.sin(phi), cp = Math.cos(phi);
-      for (let s = 0; s < SEGS; s++) {
-        const th = (s / SEGS) * Math.PI * 2;
-        pushBeardVert(Math.sin(th) * sp, cp, Math.cos(th) * sp);
-      }
-    }
-    pushBeardVert(0, -1, 0);
-  } else {
-    const center = [0, ref.crownY - 0.090, ref.midZ - 0.006];
-    const evalDir = (dx, dy, dz) => {
-      const dir = norm3([dx, dy, dz]);
-      const hit = ref.raycast(center, dir, 0.035, 0.19);
-      const skullR = hit ? hit.t : 0.088;
-      const sx = center[0] + dir[0] * skullR;
-      const sy = center[1] + dir[1] * skullR;
-      const sz = center[2] + dir[2] * skullR;
-      const ax = Math.abs(sx);
-
-      // Match sampleScalpFollicles's exact hairline, temple & sideburn contours so the far hair shell aligns seamlessly
-      // with the 3D strand clusters across the MSAA handoff (zero bare temple wedges, zero bald arcs above ears).
-      let recessed = false;
-      let deepRecess = false;
-      const widowDip = 0.006 * Math.exp(-((sx / 0.018) ** 2));
-      const templeRecede = 0.005 * Math.exp(-(((ax - 0.044) / 0.018) ** 2));
-      const hairlineY = (ref.crownY - 0.054) - widowDip + templeRecede;
-      const sideburnZone = ax > 0.050 && sz < ref.midZ + 0.055 && sy >= ref.earY - 0.008;
-      if (sz > ref.midZ + 0.010 && !sideburnZone && sy < hairlineY) {
-        recessed = true;
-        if (sy < hairlineY - 0.022) deepRecess = true;
-      }
-      // Always keep the front facial cone (brows, eyes, nose, cheeks, mouth) strictly clear & deeply recessed.
-      if (dir[2] > 0.34 && dir[1] < 0.24) {
-        recessed = true;
-        if (dir[2] > 0.44 && dir[1] < 0.18) deepRecess = true;
-      }
-      // Tight ear pinna arch so ears stay clean without carving a giant pale halo above the ear.
-      const earDy = (sy - ref.earY) / 0.026, earDz = (sz - ref.earZ) / 0.022;
-      if (ax > 0.056 && earDy * earDy + earDz * earDz < 1.0) recessed = true;
-      // Nape/neck bottom cutoff (lower for long hair in the back/sides, strictly clear in front of throat).
-      const backShare = Math.max(0, Math.min(1, (-dir[2] + 0.25) / 0.85));
-      const minHairY = isLong
-        ? (ref.crownY - 0.24 - backShare * 0.16)
-        : (isQueue ? (ref.crownY - 0.20 - backShare * 0.12) : (ref.crownY - 0.176));
-      if (sy < minHairY || (dir[1] < -0.55 && dir[2] > -0.15)) {
-        recessed = true;
-        if (dir[1] < -0.55 && dir[2] > -0.10) deepRecess = true;
-      }
-      // Tonsure dome stays bare on top.
-      if (tonsure) {
-        const domeR = Math.hypot(sx / 0.056, (sz - (ref.midZ - 0.004)) / 0.068);
-        if (sy > ref.crownY - 0.064 && domeR < 1.0) recessed = true;
-      }
-
-      if (recessed) {
-        // Deep face/throat vertices pull to the 4.2 cm core so collapsed far chords can never cross the face, while
-        // immediate hairline/ear/nape border vertices tuck just 9 mm inside the skull so boundary triangles emerge
-        // cleanly right along the anatomical hairline rather than diving under the skull 2.5 cm early.
-        recessedFlag.push(true);
-        return add3(center, dir, deepRecess ? 0.042 : Math.max(0.045, skullR - 0.009));
-      }
-
-      // Measure actual outer hair strand envelope along `dir` (within a 20-deg cone) so the far shell matches each groom.
-      const radialSamples = [];
-      for (let k = 0; k < strandPts.length; k++) {
-        const p = strandPts[k];
-        const vx = p[0] - center[0], vy = p[1] - center[1], vz = p[2] - center[2];
-        const rl = Math.hypot(vx, vy, vz);
-        if (rl < 0.04) continue;
-        const cosA = (vx * dir[0] + vy * dir[1] + vz * dir[2]) / rl;
-        if (cosA > 0.935) radialSamples.push(rl);
-      }
-      const minExtra = 0.009;
-      let targetR = skullR + minExtra;
-      if (radialSamples.length >= 3) {
-        radialSamples.sort((a, b) => a - b);
-        const q75 = radialSamples[Math.floor(radialSamples.length * 0.75)];
-        const maxExtra = isLong ? 0.095 : (isBun || isQueue ? 0.055 : 0.028);
-        targetR = Math.max(skullR + minExtra, Math.min(skullR + maxExtra, q75));
-      }
-      const out = add3(center, dir, targetR);
-      // Safety guard strictly over the front brow/eye window (never slice temples or sideburns!).
-      if (out[1] < ref.crownY - 0.072 && ax < 0.054 && out[2] > ref.foreZ - 0.010) {
-        out[2] = ref.foreZ - 0.010;
-      }
-      recessedFlag.push(false);
-      return out;
-    };
-
-    verts.push(evalDir(0, 1, 0));
-    for (let r = 1; r < RINGS; r++) {
-      const phi = (r / RINGS) * Math.PI;
-      const sp = Math.sin(phi), cp = Math.cos(phi);
-      for (let s = 0; s < SEGS; s++) {
-        const th = (s / SEGS) * Math.PI * 2;
-        verts.push(evalDir(Math.sin(th) * sp, cp, Math.cos(th) * sp));
-      }
-    }
-    verts.push(evalDir(0, -1, 0));
-  }
-
-  // Build watertight outward-wound triangle indices (V = 2 + (RINGS - 1) * SEGS, F = 2 * (RINGS - 1) * SEGS, euler === 2).
-  const tris = [];
-  const southIdx = verts.length - 1;
-  const ringIdx = (r, s) => 1 + (r - 1) * SEGS + (s % SEGS);
-  for (let s = 0; s < SEGS; s++) {
-    tris.push([0, ringIdx(1, s), ringIdx(1, s + 1)]);
-  }
-  for (let r = 1; r < RINGS - 1; r++) {
-    for (let s = 0; s < SEGS; s++) {
-      const a = ringIdx(r, s), b = ringIdx(r, s + 1);
-      const c = ringIdx(r + 1, s), d = ringIdx(r + 1, s + 1);
-      tris.push([a, c, d], [a, d, b]);
-    }
-  }
-  for (let s = 0; s < SEGS; s++) {
-    tris.push([ringIdx(RINGS - 1, s), southIdx, ringIdx(RINGS - 1, s + 1)]);
-  }
-
-  // Compute smooth outward vertex normals from non-recessed outer triangles so recessed inner cliff faces never darken
-  // or twist hairline normals.
-  const vNorms = verts.map(() => [0, 0, 0]);
-  for (const [ia, ib, ic] of tris) {
-    if (recessedFlag[ia] || recessedFlag[ib] || recessedFlag[ic]) continue;
-    const fn = cross3(sub3(verts[ib], verts[ia]), sub3(verts[ic], verts[ia]));
-    for (const idx of [ia, ib, ic]) {
-      vNorms[idx][0] += fn[0];
-      vNorms[idx][1] += fn[1];
-      vNorms[idx][2] += fn[2];
-    }
-  }
-  for (let i = 0; i < vNorms.length; i++) {
-    const l = Math.hypot(vNorms[i][0], vNorms[i][1], vNorms[i][2]);
-    vNorms[i] = l > 1e-6 ? vNorms[i].map((c) => c / l) : norm3(sub3(verts[i], shellCenter));
-  }
-
-  const T = tris.length;
-  const vertices = new Float32Array(T * 24);
-  const parts = new Uint32Array(T).fill(isBeard ? JOINT_JAW : JOINT_HEAD);
+// Computes smooth area-weighted vertex normals and per-face unit normals for a closed triangle mesh.
+function computeFarNormals(position, index) {
+  const V = position.length / 3, T = index.length / 3;
+  const normal = new Float32Array(V * 3);
+  const face = new Float32Array(T * 3);
   for (let t = 0; t < T; t++) {
-    for (let k = 0; k < 3; k++) {
-      const v = tris[t][k], at = (t * 3 + k) * 8;
-      vertices[at] = verts[v][0];
-      vertices[at + 1] = verts[v][1];
-      vertices[at + 2] = verts[v][2];
-      vertices[at + 3] = vNorms[v][0];
-      vertices[at + 4] = vNorms[v][1];
-      vertices[at + 5] = vNorms[v][2];
-      vertices[at + 6] = 0.5;
-      vertices[at + 7] = 0;
+    const a = index[t * 3] * 3, b = index[t * 3 + 1] * 3, c = index[t * 3 + 2] * 3;
+    const ex = position[b] - position[a], ey = position[b + 1] - position[a + 1], ez = position[b + 2] - position[a + 2];
+    const fx = position[c] - position[a], fy = position[c + 1] - position[a + 1], fz = position[c + 2] - position[a + 2];
+    const nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;
+    for (const v of [a, b, c]) { normal[v] += nx; normal[v + 1] += ny; normal[v + 2] += nz; }
+    const l = Math.hypot(nx, ny, nz) || 1;
+    face[t * 3] = nx / l; face[t * 3 + 1] = ny / l; face[t * 3 + 2] = nz / l;
+  }
+  for (let v = 0; v < V; v++) {
+    const l = Math.hypot(normal[v * 3], normal[v * 3 + 1], normal[v * 3 + 2]) || 1;
+    normal[v * 3] /= l; normal[v * 3 + 1] /= l; normal[v * 3 + 2] /= l;
+  }
+  return { normal, face };
+}
+
+// Calculates a watertight, silhouette-faithful far body DIRECTLY from the actual 3D hair/beard strand mesh using
+// the canonical continuum voxel-wrap + marching-tetrahedra + Taubin smoothing + fold-safe strand-surface shrink fit
+// + half-edge collapse chain + ray-cast optical moments (zero hand-made spheres or ellipsoids!).
+function bakeCalculatedHairFar(mesh, spec, toStrand) {
+  const isBeard = spec.slot === 'beard';
+  const position = Float32Array.from(mesh.position);
+  const index = Uint32Array.from(mesh.index);
+  const srcT = index.length / 3;
+  const allSrcTris = Array.from({ length: srcT }, (_, t) => t);
+
+  // Physical hair-scale voxel resolution: fine enough to capture ponytails, chignon buns, crown braids, parted
+  // shoulder waves, open tonsure rings, moustaches, barbas, and sea-beards without ever bridging across faces/mouths.
+  let h = 0.0042, close = 0.0042, least = 16, base = 1100;
+  if (spec.id === 'moustache') {
+    h = 0.0020; close = 0.0020; least = 8; base = 300;
+  } else if (spec.id === 'iberian-barba') {
+    h = 0.0026; close = 0.0026; least = 10; base = 480;
+  } else if (spec.id === 'sea-beard') {
+    h = 0.0030; close = 0.0030; least = 10; base = 560;
+  }
+
+  const wrapped = voxelPieces(
+    position,
+    index,
+    [{ name: spec.id, triangles: allSrcTris, close }],
+    { h, least, smooth: 6, base, fold: () => 0.35 },
+  );
+
+  // Fold-safe strand-envelope shrink fit: pulls each vertex back toward its nearest point on the real 3D strand mesh
+  // so voxel dilation (+1 cell thickness) never puffs the far silhouette outward past the actual strands.
+  const basePos = wrapped.position;
+  const baseIdx = wrapped.index;
+  const V = basePos.length / 3;
+  const T = baseIdx.length / 3;
+  const beforeNorm = computeFarNormals(basePos, baseIdx);
+  const fitted = Float32Array.from(basePos);
+  for (let v = 0; v < V; v++) {
+    const px = basePos[v * 3], py = basePos[v * 3 + 1], pz = basePos[v * 3 + 2];
+    const st = toStrand(px, py, pz);
+    if (st < 0) continue;
+    const s = closest[1], u = closest[2], r = 1 - s - u;
+    const ia = index[st * 3] * 3, ib = index[st * 3 + 1] * 3, ic = index[st * 3 + 2] * 3;
+    const qx = r * position[ia] + s * position[ib] + u * position[ic];
+    const qy = r * position[ia + 1] + s * position[ib + 1] + u * position[ic + 1];
+    const qz = r * position[ia + 2] + s * position[ib + 2] + u * position[ic + 2];
+    const d = Math.sqrt(closest[0]);
+    if (d > 0.0005) {
+      const pull = Math.min(0.72, Math.max(0, (d - 0.0008) / d) * 0.85);
+      fitted[v * 3] = px + (qx - px) * pull;
+      fitted[v * 3 + 1] = py + (qy - py) * pull;
+      fitted[v * 3 + 2] = pz + (qz - pz) * pull;
     }
   }
-  return { name: `${spec.id} far`, closed: true, vertices, triangles: T, parts };
+  // Undo pull on any vertex whose adjacent triangle turns or folds (matching snapWrap's fold-safety contract).
+  for (let round = 0; round < 6; round++) {
+    const now = computeFarNormals(fitted, baseIdx).face;
+    let undone = 0;
+    for (let t = 0; t < T; t++) {
+      const dotF = now[t * 3] * beforeNorm.face[t * 3] + now[t * 3 + 1] * beforeNorm.face[t * 3 + 1] + now[t * 3 + 2] * beforeNorm.face[t * 3 + 2];
+      if (dotF > 0.25) continue;
+      for (let k = 0; k < 3; k++) {
+        const v = baseIdx[t * 3 + k];
+        if (fitted[v * 3] !== basePos[v * 3] || fitted[v * 3 + 1] !== basePos[v * 3 + 1] || fitted[v * 3 + 2] !== basePos[v * 3 + 2]) {
+          fitted.set(basePos.subarray(v * 3, v * 3 + 3), v * 3);
+          undone++;
+        }
+      }
+    }
+    if (!undone) break;
+  }
+
+  const { normal: farNormal } = computeFarNormals(fitted, baseIdx);
+  const allBase = Array.from({ length: T }, (_, t) => t);
+
+  // Measure outward/inward Hausdorff distance between the calculated far mesh and the real 3D hair strands.
+  let outward = 0;
+  for (let v = 0; v < V; v++) {
+    toStrand(fitted[v * 3], fitted[v * 3 + 1], fitted[v * 3 + 2]);
+    outward = Math.max(outward, Math.sqrt(closest[0]));
+  }
+  const farGrid = triangleGrid(fitted, baseIdx, Math.max(h * 4, 0.02));
+  let inward = 0;
+  const srcStride = Math.max(1, Math.floor((position.length / 3) / 4000));
+  for (let v = 0; v < position.length / 3; v += srcStride) {
+    farGrid(position[v * 3], position[v * 3 + 1], position[v * 3 + 2]);
+    inward = Math.max(inward, Math.sqrt(closest[0]));
+  }
+  const baseError = Math.max(outward, inward);
+
+  // Continuous half-edge collapse chain down to a closed 6-triangle core (handles any genus & multi-shell grooms).
+  const chain = collapseChain(fitted, baseIdx, 6);
+  const S = chain.steps.length;
+  let depth = 0;
+  for (let v = 0; v < V; v++) {
+    let d = 0;
+    for (let w = v; chain.dieStep[w] >= 0; w = chain.target[w]) d++;
+    depth = Math.max(depth, d);
+  }
+  if (depth > CONTINUUM_HOPS) throw Error(`${spec.id}: far-body collapse depth ${depth} exceeds GPU limit ${CONTINUUM_HOPS}`);
+
+  // Measure geometric error along the progressive collapse chain.
+  const baseFans = Array.from({ length: V }, () => []);
+  allBase.forEach((t) => { for (let k = 0; k < 3; k++) baseFans[baseIdx[t * 3 + k]].push(t); });
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  for (let v = 0; v < V; v++) for (let k = 0; k < 3; k++) {
+    low[k] = Math.min(low[k], fitted[v * 3 + k]);
+    high[k] = Math.max(high[k], fitted[v * 3 + k]);
+  }
+  const span = Math.max(high[0] - low[0], high[1] - low[1], high[2] - low[2], 1e-3);
+  const margin = span * 0.15;
+  const frame = { low: low.map((v) => v - margin), size: span + 2 * margin, cells: 128 };
+  const baseOutline = outline(fitted, farNormal, baseIdx, allBase, 0, frame);
+
+  const nearTriDist = (px, py, pz, list, corners) => {
+    let best = Infinity;
+    for (const t of list) {
+      const a = corners[t * 3] * 3, b = corners[t * 3 + 1] * 3, c = corners[t * 3 + 2] * 3;
+      closestOnTriangle(px, py, pz, fitted[a], fitted[a + 1], fitted[a + 2], fitted[b], fitted[b + 1], fitted[b + 2], fitted[c], fitted[c + 1], fitted[c + 2]);
+      if (closest[0] < best) best = closest[0];
+    }
+    return Math.sqrt(best);
+  };
+  const measured = new Map(), sampled = new Set([0, S]);
+  for (let s = 0; s <= S; s += 8) sampled.add(s);
+  for (let s = Math.max(0, S - 32); s <= S; s++) sampled.add(s);
+  const stepCorners = new Uint32Array(T * 3);
+  for (const s of [...sampled].sort((p, q) => p - q)) {
+    const living = allBase.filter((t) => chain.death[t] < 0 || chain.death[t] > s);
+    for (const t of living) for (let k = 0; k < 3; k++) stepCorners[t * 3 + k] = ancestor(chain, baseIdx[t * 3 + k], s);
+    const fans = new Map();
+    for (const t of living) for (let k = 0; k < 3; k++) {
+      const a = stepCorners[t * 3 + k];
+      if (!fans.has(a)) fans.set(a, []);
+      fans.get(a).push(t);
+    }
+    let error = 0;
+    for (let v = 0; v < V; v++) {
+      const list = fans.get(ancestor(chain, v, s));
+      if (list) error = Math.max(error, nearTriDist(fitted[v * 3], fitted[v * 3 + 1], fitted[v * 3 + 2], list, stepCorners));
+    }
+    const members = new Map();
+    for (let v = 0; v < V; v++) {
+      const a = ancestor(chain, v, s);
+      if (!members.has(a)) members.set(a, []);
+      members.get(a).push(v);
+    }
+    for (const t of living) {
+      const a = stepCorners[t * 3], b = stepCorners[t * 3 + 1], c = stepCorners[t * 3 + 2];
+      const candidates = new Set();
+      for (const corner of [a, b, c]) for (const m of members.get(corner) ?? []) for (const u of baseFans[m]) candidates.add(u);
+      error = Math.max(error, nearTriDist(
+        (fitted[a * 3] + fitted[b * 3] + fitted[c * 3]) / 3,
+        (fitted[a * 3 + 1] + fitted[b * 3 + 1] + fitted[c * 3 + 1]) / 3,
+        (fitted[a * 3 + 2] + fitted[b * 3 + 2] + fitted[c * 3 + 2]) / 3,
+        [...candidates],
+        baseIdx,
+      ));
+    }
+    measured.set(s, baseError + error);
+  }
+  const keys = [...measured.keys()].sort((p, q) => p - q);
+  const errors = new Float32Array(S + 1);
+  for (let i = 0; i < keys.length; i++) {
+    const s0 = keys[i], s1 = keys[Math.min(i + 1, keys.length - 1)];
+    const e0 = measured.get(s0), e1 = measured.get(s1);
+    for (let s = s0; s <= s1; s++) {
+      const f = s1 > s0 ? (s - s0) / (s1 - s0) : 0;
+      errors[s] = e0 + (e1 - e0) * f;
+    }
+  }
+  for (let s = 1; s <= S; s++) errors[s] = Math.max(errors[s], errors[s - 1] * (1 + 4e-6) + 1e-7);
+
+  // Order far triangles latest-death-first so living triangles at step `s` are always a prefix.
+  const order = allBase.slice().sort((p, q) => (chain.death[q] < 0 ? Infinity : chain.death[q]) - (chain.death[p] < 0 ? Infinity : chain.death[p]));
+  const steps = new Uint32Array((S + 1) * CONTINUUM_STEP_WORDS);
+  const stepFloats = new Float32Array(steps.buffer);
+  const dying = new Int32Array(S + 2);
+  for (let t = 0; t < T; t++) if (chain.death[t] >= 0) dying[chain.death[t]]++;
+  for (let s = 0, alive = T; s <= S; s++) {
+    alive -= dying[s];
+    steps[s * CONTINUUM_STEP_WORDS] = alive;
+    stepFloats[s * CONTINUUM_STEP_WORDS + 1] = errors[s];
+    stepFloats[s * CONTINUUM_STEP_WORDS + 2] = 0; // Zero outward inflation so far hair stays flush on head/jaw
+  }
+
+  // Splat dimensions measured directly from the calculated far silhouette outline.
+  const top = high[1], floor = low[1], ry = Math.max((top - floor) / 2, 0.03);
+  const cellArea = (frame.size / frame.cells) ** 2;
+  const cellsAbove = (baseOutline[0].covered + baseOutline[1].covered) / 2;
+  const area = cellsAbove * cellArea;
+  const splat = {
+    centre: [(low[0] + high[0]) / 2, (top + floor) / 2, (low[2] + high[2]) / 2].map((v) => +v.toFixed(4)),
+    ry: +ry.toFixed(4),
+    rx: +Math.max(area / (Math.PI * ry), 0.03).toFixed(4),
+  };
+
+  // Ray-cast true optical moments from the calculated far surface against the real 3D strand triangles.
+  const srcVertices = new Float32Array(srcT * 24);
+  for (let t = 0; t < srcT; t++) {
+    for (let k = 0; k < 3; k++) {
+      const v = index[t * 3 + k], at = (t * 3 + k) * 8;
+      srcVertices[at] = position[v * 3]; srcVertices[at + 1] = position[v * 3 + 1]; srcVertices[at + 2] = position[v * 3 + 2];
+      srcVertices[at + 3] = mesh.normal[v * 3]; srcVertices[at + 4] = mesh.normal[v * 3 + 1]; srcVertices[at + 5] = mesh.normal[v * 3 + 2];
+    }
+  }
+  const optics = continuumFarOptics({ position: fitted, normal: farNormal, index: baseIdx, chain }, { vertices: srcVertices, triangles: srcT });
+
+  const stats = {
+    cell: +h.toFixed(4),
+    cells: wrapped.pieces[0]?.voxels.dims ?? [0, 0, 0],
+    wellComposedCells: 0,
+    wrapTriangles: wrapped.pieces[0]?.surface ?? T,
+    baseTriangles: T,
+    baseVertices: V,
+    baseError: +baseError.toFixed(4),
+    outward: +outward.toFixed(4),
+    inward: +inward.toFixed(4),
+    simplifyError: 0,
+    steps: S,
+    coreTriangles: steps[S * CONTINUUM_STEP_WORDS],
+    depth,
+    errorRange: [+errors[0].toFixed(4), +errors[S].toFixed(4)],
+    inflateMax: 0,
+    parts: wrapped.pieces[0]?.count ?? 1,
+    genus: wrapped.pieces[0]?.genus ?? 0,
+  };
+
+  return {
+    position: fitted,
+    normal: farNormal,
+    index: baseIdx,
+    order,
+    chain,
+    steps,
+    optics,
+    farFirst: 0,
+    splat,
+    rides: wrapped.rides,
+    stats,
+    isBeard,
+  };
 }
 
 await MeshoptSimplifier.ready;
@@ -1138,54 +1202,77 @@ for (const spec of HAIR_CONTINUUM_TYPES) {
   }
 
   const welded = { position, normal, kind, part, index, count, corner: null };
-  const baked = await bakeContinuumBody({ name: spec.id, welded, far: buildFarHairShell(ref, mesh, spec) });
-  const { clusters, far: farBody } = baked;
+  const toStrand = triangleGrid(position, index, 0.015);
+  const clusters = await bakeClusters(welded, { uv: welded.kind });
+  const farBody = bakeCalculatedHairFar(mesh, spec, toStrand);
+  const rootTriangles = continuumRootTriangles(clusters);
   const V = farBody.position.length / 3;
+  const T = farBody.index.length / 3;
 
-  // Hand off from individual thin strand clusters to the smooth open-faced far hair shell right as strand ribbons
-  // reach ~9 mm error (before thin strands collapse to sparse slivers), using the full base shell (farFirst = 0)
-  // and disabling post-collapse normal inflation so far steps never puff outward across faces.
+  // Hand off from dense 3D strand clusters to the calculated voxel-wrapped far hair/beard mesh at farFirst = 0
+  // (full silhouette fidelity, zero jump to a coarse cap or ellipsoid blob).
   farBody.farFirst = 0;
-  const stepN = farBody.steps.length / 4;
+  const stepN = farBody.steps.length / CONTINUUM_STEP_WORDS;
   if (stepN > 0) {
     const stepFloats = new Float32Array(farBody.steps.buffer, farBody.steps.byteOffset, farBody.steps.length);
     const eLo = spec.slot === 'beard' ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M;
-    const eHi = Math.max(0.18, stepFloats[(stepN - 1) * 4 + 1]);
+    const eHi = Math.max(0.20, stepFloats[(stepN - 1) * CONTINUUM_STEP_WORDS + 1]);
     const origLo = stepFloats[1];
-    const origSpan = Math.max(stepFloats[(stepN - 1) * 4 + 1] - origLo, 1e-6);
+    const origSpan = Math.max(stepFloats[(stepN - 1) * CONTINUUM_STEP_WORDS + 1] - origLo, 1e-6);
     for (let s = 0; s < stepN; s++) {
-      const u = stepN > 1 ? Math.max(s / (stepN - 1), (stepFloats[s * 4 + 1] - origLo) / origSpan) : 0;
+      const u = stepN > 1 ? Math.max(s / (stepN - 1), (stepFloats[s * CONTINUUM_STEP_WORDS + 1] - origLo) / origSpan) : 0;
       let nextErr = eLo + (eHi - eLo) * (u * u);
-      if (s > 0) nextErr = Math.max(nextErr, stepFloats[(s - 1) * 4 + 1] * (1 + 4e-6) + 1e-7);
-      stepFloats[s * 4 + 1] = nextErr;
-      stepFloats[s * 4 + 2] = 0;
+      if (s > 0) nextErr = Math.max(nextErr, stepFloats[(s - 1) * CONTINUUM_STEP_WORDS + 1] * (1 + 4e-6) + 1e-7);
+      stepFloats[s * CONTINUUM_STEP_WORDS + 1] = nextErr;
+      stepFloats[s * CONTINUUM_STEP_WORDS + 2] = 0;
     }
   }
+  farBody.stats.rootTriangles = rootTriangles;
+  farBody.stats.farFirst = 0;
+  farBody.stats.farFirstTriangles = T;
+  farBody.stats.handoffError = +(spec.slot === 'beard' ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M).toFixed(4);
 
-  // Assign skin, per-vertex flow word (tangent/tone/seed), and damped wind to far-body vertices from the nearest strand.
-  // Keep crown/hairline wind zero so the solid far shell never shears sideways off the head in strong wind.
-  const toStrand = triangleGrid(position, index, 0.02);
-  const farSkin = new Array(V), farWind = new Uint32Array(V), farWords = new Uint32Array(V);
-  const neutralFarWord = packTangentToneSeed([0, -1, 0], 0.5, 0.5);
+  // Assign exact nearest-strand skin weights and damped cantilever wind to every calculated far vertex.
+  const farSkin = new Array(V), farWind = new Uint32Array(V);
   for (let i = 0; i < V; i++) {
     const px = farBody.position[i * 3], py = farBody.position[i * 3 + 1], pz = farBody.position[i * 3 + 2];
-    const t = toStrand(px, py, pz);
+    const st = toStrand(px, py, pz);
     const w = [1 - closest[1] - closest[2], closest[1], closest[2]];
-    const nearV = t >= 0 ? index[t * 3 + w.indexOf(Math.max(...w))] : 0;
+    const nearV = st >= 0 ? index[st * 3 + w.indexOf(Math.max(...w))] : farBody.rides[i];
     farSkin[i] = mesh.skin[nearV];
-    farWords[i] = t >= 0 ? mesh.word[nearV] : neutralFarWord;
     const rawWind = mesh.wind[nearV];
     const rawFlex = (rawWind & 65535) / 65535;
     const phase = (rawWind >>> 16) / 65535;
-    const hangShare = spec.slot === 'beard' ? 0 : Math.max(0, Math.min(1, (ref.crownY - 0.14 - py) / 0.14));
-    const cappedFlex = rawFlex * hangShare * 0.14;
+    const hangShare = spec.slot === 'beard' ? 0.15 : Math.max(0, Math.min(1, (ref.crownY - 0.14 - py) / 0.14));
+    const cappedFlex = rawFlex * hangShare * 0.20;
     farWind[i] = cappedFlex > 0.002 ? packWind(cappedFlex, phase) : 0;
+  }
+
+  // Assign per-triangle flow word (octahedral strand tangent + lockTone + real root-to-tip `along`) from each far
+  // triangle's centroid so EVERY far triangle (0..T-1) matches the real 3D strand shading seamlessly across handoff.
+  const farTriWords = new Uint32Array(T);
+  const neutralFarWord = (packTangentToneSeed([0, -1, 0], 0.5, 0.5) & 0x00ffffff) | (160 << 24);
+  for (let t = 0; t < T; t++) {
+    const ia = farBody.index[t * 3] * 3, ib = farBody.index[t * 3 + 1] * 3, ic = farBody.index[t * 3 + 2] * 3;
+    const cx = (farBody.position[ia] + farBody.position[ib] + farBody.position[ic]) / 3;
+    const cy = (farBody.position[ia + 1] + farBody.position[ib + 1] + farBody.position[ic + 1]) / 3;
+    const cz = (farBody.position[ia + 2] + farBody.position[ib + 2] + farBody.position[ic + 2]) / 3;
+    const st = toStrand(cx, cy, cz);
+    if (st < 0) {
+      farTriWords[t] = neutralFarWord >>> 0;
+    } else {
+      const w = [1 - closest[1] - closest[2], closest[1], closest[2]];
+      const nearV = index[st * 3 + w.indexOf(Math.max(...w))];
+      const along8 = mesh.high[nearV] & 255;
+      // Bits 0..15: octahedral tangent; bits 16..23: lockTone; bits 24..31: real strand `along`.
+      farTriWords[t] = ((mesh.word[nearV] & 0x00ffffff) | (along8 << 24)) >>> 0;
+    }
   }
 
   const body = packContinuumBody({
     triangles: index.length / 3,
     vertex: (v) => ({ high: mesh.high[v], word: mesh.word[v] }),
-    farWord: (i) => farWords[i],
+    farWord: (t) => farTriWords[t],
     streams: {
       skin: (v) => mesh.skin[v],
       wind: (v) => [mesh.wind[v]],
@@ -1194,7 +1281,7 @@ for (const spec of HAIR_CONTINUUM_TYPES) {
       skin: (i) => farSkin[i],
       wind: (i) => [farWind[i]],
     },
-  }, baked);
+  }, { welded, clusters, far: farBody });
 
   packedBodies.push(body.words);
   typeSummaries.push({
@@ -1218,10 +1305,10 @@ for (const spec of HAIR_CONTINUUM_TYPES) {
       ry: +farBody.splat.ry.toFixed(4),
     },
   });
-  console.log(`  [${spec.index}] ${spec.id.padEnd(18)} ${String(index.length / 3).padStart(6)} tris · ${String(clusters.count).padStart(3)} clusters (${clusters.levels} lv) · far ${farBody.stats.baseTriangles}→${farBody.stats.coreTriangles} in ${farBody.stats.steps} steps · ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  console.log(`  [${spec.index}] ${spec.id.padEnd(18)} ${String(index.length / 3).padStart(6)} tris · ${String(clusters.count).padStart(4)} clusters (${clusters.levels} lv) · calc far ${farBody.stats.baseTriangles}→${farBody.stats.coreTriangles} (out ${(farBody.stats.outward * 1000).toFixed(1)}mm, in ${(farBody.stats.inward * 1000).toFixed(1)}mm, g=${farBody.stats.genus}) · ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 }
 
-const atlas = checkContinuumAtlas(assembleContinuumAtlas(packedBodies), 'hair continuum');
+const atlas = checkContinuumAtlas(reanchorHairContinuumFarSteps(assembleContinuumAtlas(packedBodies)), 'hair continuum');
 const rawBytes = Buffer.from(atlas.buffer, atlas.byteOffset, atlas.byteLength);
 const gzBytes = zlib.gzipSync(rawBytes, { level: 9 });
 fs.mkdirSync(OUT_DIR, { recursive: true });

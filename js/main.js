@@ -1215,8 +1215,12 @@ async function main() {
     return terrain;
   }
   let updatePortCallRef=null;
+  const HAIL_SHIP_COOLDOWN_MS=12*3600*1000;
+  const hailedShips=new Map();
+  function clearHailedShips(){hailedShips.clear();}
   function disposeTerrainLate(oldTerrain){
     if(oldTerrain&&oldTerrain!==terrain){oldTerrain.dispose?.();return;}
+    clearHailedShips();
     props?.detachCardLighting?.();
     props?.clear?.();
     townsfolk?.clear?.();
@@ -3781,6 +3785,7 @@ async function main() {
       getDockingBoarding:()=>dockingBoarding,
       onPilotOut:()=>{
         if(ashore.on){setCameraMode('boat');updateAshoreHud?.();}
+        clearHailedShips();
         layUpEncounterVessel();
         for(const v of vessels){
           v.anchor?.reset?.(v.boat);
@@ -4612,22 +4617,6 @@ async function main() {
         onCareen:()=>{careerPort.forageCoast({lat,lon,climate,action:'careen'});updatePortCall();},
       });
     };
-    const findHailableShip=(maxRangeM=280)=>{
-      const tvList=terrain?.tradeVessels?.locate?.()??[];
-      const off=terrain?.getWorldOffset?.()??{x:0,z:0};
-      let best=null,bestD=maxRangeM;
-      for(const tv of tvList){
-        if(!tv)continue;
-        const d=Math.hypot((tv.x??0)+off.x-boat.x,(tv.z??0)+off.z-boat.z);
-        if(d<=bestD){bestD=d;best={kind:'trade',tv,name:tv.shipName||'Passing Barque',distanceM:d};}
-      }
-      const encV=getEncounterVessel();
-      if(encV?.boat&&!encV.dormantEncounter&&encV.boat.showProw&&encV.faction!=='enemy'&&!encV.boat.damage?.sunk){
-        const d=Math.hypot((encV.boat.x??0)-boat.x,(encV.boat.z??0)-boat.z);
-        if(d<=bestD){bestD=d;best={kind:'encounter',vessel:encV,name:encV.boat.shipName||encV.name||'Passing Sail',distanceM:d};}
-      }
-      return best;
-    };
     triggerHailNearby=()=>{
       const res=hailNearbyShip(280);
       if(res?.ok){
@@ -4637,6 +4626,7 @@ async function main() {
       }else{
         voyageCtl?.showToast?.(res?.reason||'No friendly vessel within speaking-trumpet hail.',5);
       }
+      updatePortCall();
       return res;
     };
     hailSailButton.onclick=()=>triggerHailNearby();
@@ -6716,22 +6706,53 @@ async function main() {
     if(careerPort?.ledger)careerPort.ledger.intelLedger=sessionIntelLedger;
     return rec;
   }
-  function hailNearbyShip(maxRangeM=280){
+  function hailShipKey(kind,target){
+    if(!target)return '';
+    if(kind==='trade'){
+      const portId=terrain?.region?.id||'port';
+      return `trade:${portId}:${target.id??target.shipName??''}`;
+    }
+    const id=target.id??target.encounterId??target.boat?.shipName??target.shipName??target.name??'';
+    return `encounter:${id}`;
+  }
+  function isShipHailed(key,nowMs=gameDateMs()){
+    if(!key)return false;
+    const at=hailedShips.get(key);
+    if(at==null)return false;
+    if(Number.isFinite(nowMs)&&Number.isFinite(at)&&Math.abs(nowMs-at)>=HAIL_SHIP_COOLDOWN_MS){
+      hailedShips.delete(key);
+      return false;
+    }
+    return true;
+  }
+  function findHailableShip(maxRangeM=280){
+    const nowMs=gameDateMs();
     const tvList=terrain?.tradeVessels?.locate?.()??[];
     const off=terrain?.getWorldOffset?.()??{x:0,z:0};
-    let best=null,bestD=maxRangeM,bestSource='trade';
+    let best=null,bestD=maxRangeM;
     for(const tv of tvList){
-      if(!tv)continue;
+      if(!tv||tv.sunk)continue;
+      const key=hailShipKey('trade',tv);
+      if(isShipHailed(key,nowMs))continue;
       const d=Math.hypot((tv.x??0)+off.x-boat.x,(tv.z??0)+off.z-boat.z);
-      if(d<=bestD){bestD=d;best=tv;bestSource='trade';}
+      if(d<=bestD){bestD=d;best={kind:'trade',key,tv,target:tv,name:tv.shipName||'Passing Barque',distanceM:d};}
     }
     const encV=getEncounterVessel();
     if(encV?.boat&&!encV.dormantEncounter&&encV.boat.showProw&&encV.faction!=='enemy'&&!encV.boat.damage?.sunk){
-      const d=Math.hypot((encV.boat.x??0)-boat.x,(encV.boat.z??0)-boat.z);
-      if(d<=bestD){bestD=d;best=encV.boat;bestSource='encounter';}
+      const key=hailShipKey('encounter',encV);
+      if(!isShipHailed(key,nowMs)){
+        const d=Math.hypot((encV.boat.x??0)-boat.x,(encV.boat.z??0)-boat.z);
+        if(d<=bestD){bestD=d;best={kind:'encounter',key,vessel:encV,target:encV.boat,name:encV.boat.shipName||encV.name||'Passing Sail',distanceM:d};}
+      }
     }
-    if(!best)return {ok:false,reason:`No passing vessel within speaking-trumpet hail (<= ${maxRangeM} m).`};
+    return best;
+  }
+  function hailNearbyShip(maxRangeM=280){
+    const found=findHailableShip(maxRangeM);
+    if(!found)return {ok:false,reason:`No un-hailed passing vessel within speaking-trumpet hail (<= ${maxRangeM} m).`};
+    const best=found.target,bestD=found.distanceM,bestSource=found.kind;
     const nowMs=gameDateMs();
+    hailedShips.set(found.key,nowMs);
     const transitDays=Math.max(0.25,Number(best.progress??0.25)*3);
     const departedDateMs=Math.round(nowMs-transitDays*86400000);
     const portId=terrain?.region?.id||'lisbon';
@@ -6758,7 +6779,8 @@ async function main() {
     const merged=mergeHailIntel(sessionIntelLedger,packet,nowMs);
     if(careerPort?.ledger)careerPort.ledger.intelLedger=sessionIntelLedger;
     if(merged.updated)storyteller?.refresh?.();
-    return {ok:true,distanceM:Math.round(bestD),updated:merged.updated,intelPacket:packet};
+    updatePortCallRef?.();
+    return {ok:true,key:found.key,distanceM:Math.round(bestD),updated:merged.updated,intelPacket:packet};
   }
 
   const storyPlace=()=>{

@@ -339,6 +339,9 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
   const viewGroups = () => (view ??= [device.createBindGroup({ label: `crew continuum ${activeBody.id}`, layout: P.view.pipeline.getBindGroupLayout(0), entries: bodyEntries(activeBody) }), shadows.bind(P.view.pipeline)]);
   const capture = () => (under === undefined ? (under = continuumCaptureDraw(P.capture, bodyEntries(activeBody), shadows)) : under);
 
+  let count = 0, armed = false, destroyed = false;
+  let bodyUpgradeTimer = null, hairUpgradeTimer = null;
+
   // Paired algorithmic strand hair & beard scene sharing `scene.poses`.
   let activeHair = P.hair ?? null;
   let hairScene = null, hairInfo = null, hairStandGroup = null, hairView = null, hairUnder;
@@ -357,6 +360,11 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       hairInfoFloats.set(hairContinuumShiftsFor(activeBody.id, activeBody.manifest?.sex === 'female'), 0);
       hairInfo = device.createBuffer({ label: `hair continuum ${activeBody.id} info`, size: 48, usage: B.UNIFORM | B.COPY_DST });
       device.queue.writeBuffer(hairInfo, 0, hairInfoWords);
+    }
+    if (count > 0) {
+      hairInfoWords[8] = count >>> 0;
+      device.queue.writeBuffer(hairInfo, 32, hairInfoWords, 8, 4);
+      nextHair.setCount(count * 2);
     }
     const prevHair = hairScene;
     activeHair = hairPack;
@@ -399,8 +407,6 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
   const garmentViewGroups = () => (garmentView ??= [device.createBindGroup({ label: `crew continuum ${garment.id}`, layout: P.view.pipeline.getBindGroupLayout(0), entries: garmentEntries() }), shadows.bind(P.view.pipeline)]);
   const garmentCapture = () => (garmentUnder === undefined ? (garmentUnder = continuumCaptureDraw(P.capture, garmentEntries(), shadows)) : garmentUnder);
 
-  let count = 0, armed = false, destroyed = false;
-  let bodyUpgradeTimer = null, hairUpgradeTimer = null;
   if (activeBody.mobile && typeof activeBody.upgradeFull === 'function') {
     bodyUpgradeTimer = setTimeout(() => {
       bodyUpgradeTimer = null;
