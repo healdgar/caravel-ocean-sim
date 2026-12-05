@@ -7,6 +7,7 @@ import { GROUND_DETAIL_RENDER } from './ground-detail.js';
 import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './shadows.js';
 import { CONTINUUM_CORE_WGSL } from '../continuum-core.js';
 import { RAIN_SURFACE_WGSL } from './rain-surface.js';
+import { ssrBindingsWGSL } from './ssr.js';
 
 // Procedurals need their sampling rate in material coordinates, just as image
 // textures need mip/anisotropic footprints. See pbr-book.org/4ed/Textures_and_Materials/Texture_Sampling_and_Antialiasing.
@@ -533,8 +534,13 @@ fn coastalBody(body:vec3f,bed:f32)->vec3f{
 fn coastalSwash(color:vec3f,p:vec2f,bed:f32,height:f32,foamLight:vec3f)->vec3f{
   if(bed<=-58.0){return color;}
   let depth=height-bed;
-  let swashRim=(1.0-smoothstep(0.02,0.32,abs(depth)))*smoothstep(-0.20,0.35,height)*(0.45+0.55*gnoise(p*0.22));
-  return mix(color,foamLight,swashRim*0.42);
+  let t=F.camPos.w;
+  let lace=0.45+0.55*gnoise(p*0.42+vec2f(t*0.12,-t*0.09));
+  let fineLace=0.45+0.55*gnoise(p*1.65-vec2f(t*0.18,t*0.11));
+  let swashA=(1.0-smoothstep(0.02,0.34,abs(depth-0.04*sin(t*1.35+p.x*0.08))))*smoothstep(-0.22,0.36,height)*lace;
+  let swashB=(1.0-smoothstep(0.02,0.22,abs(depth-0.28+0.10*sin(t*1.05+p.y*0.09+1.7))))*smoothstep(-0.15,0.42,height)*fineLace*0.65;
+  let swashRim=clamp(max(swashA,swashB*(0.55+0.45*lace)),0.0,1.0);
+  return mix(color,foamLight,swashRim*0.58);
 }
 `;
 // Coastal wave physics (coastalWaveState, coastalRefractDisp, coastalRefractSlope) for GPU compute passes
@@ -698,6 +704,7 @@ struct LandPit{normal:vec3f,cover:f32,soil:vec3f,relief:f32,sun:f32,sky:f32,pool
 // (Kaplanyan and Tokuyoshi's geometric specular antialiasing). Set where a normal has its relief.
 var<private> landNormalSpread:f32=0.0;
 var<private> landWindowEmission:vec3f=vec3f(0.0);
+var<private> landWetSSR:vec4f=vec4f(0.0);
 // Realistic nocturnal household candle schedule shared across all city & port buildings:
 //   - Only a sparse minority of windows light up at dusk (~26%), never whole facades at once
 //   - Households progressively snuff candles as evening deepens into night (~26% -> ~4% at midnight)
@@ -774,7 +781,8 @@ fn landFinishShadowed(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibi
     var reflDir=reflect(-v,n);
     reflDir.y=max(reflDir.y,-0.12);
     let envMip=clamp(effRough*7.0,0.4,7.0);
-    skyRefl=textureSampleLevel(envCube,sampC,normalize(reflDir),envMip).rgb*reflStrength;
+    let envRefl=textureSampleLevel(envCube,sampC,normalize(reflDir),envMip).rgb;
+    skyRefl=mix(envRefl,landWetSSR.rgb,clamp(landWetSSR.a,0.0,1.0))*reflStrength;
   }
   let specMask=select(clamp((0.72-effRough)/0.42,0.0,1.0)*(0.08+0.92*effWet),0.65,isMetal);
   col+=(direct*min(specBRDF,1.5)*specMask*(0.25+0.75*archShadow)+skyRefl)*metalTint;
@@ -1526,7 +1534,7 @@ struct NearLand {domain:vec4f,grid:vec4f};
 @group(0) @binding(13) var nearAlbedo:texture_2d<f32>;
 @group(0) @binding(14) var townField:texture_2d<f32>;
 @group(0) @binding(15) var<uniform> townWindow:vec4f;
-` + TERRAIN_FILTERING + TERRAIN_NEAR_MATERIAL + GROUND_DETAIL_RENDER + /* wgsl */ `
+` + ssrBindingsWGSL(0, 27, 28, 'sampC') + TERRAIN_FILTERING + TERRAIN_NEAR_MATERIAL + GROUND_DETAIL_RENDER + /* wgsl */ `
 fn landOpaque(in:LandVertex)->vec4f{return landSurface(in,LandPit(vec3f(0.0),-1.0,vec3f(0.0),0.0,1.0,1.0,0.0,1.0,0.0));}
 fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   let world=in.world;
@@ -1574,15 +1582,21 @@ fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   n=landFilteredBump(n,dx,dy,reliefX,reliefY);
   let turnX=dpdx(n);let turnY=dpdy(n);
   landNormalSpread=min(mirrorSpread+.5*(dot(turnX,turnX)+dot(turnY,turnY)),.18);
-  let tidePulse=0.75+0.25*sin(F.camPos.w*0.7+world.x*0.02);
-  let shoreWet=(1.0-smoothstep(0.35,2.2,world.y))*tidePulse*0.45;
-  albedo*=(1.0-shoreWet*0.24);
-  roughness=mix(roughness,min(roughness,0.24),shoreWet*0.65);
+  let tidePulse=0.72+0.28*sin(F.camPos.w*0.75+world.x*0.03+world.z*0.02);
+  let shoreWet=(1.0-smoothstep(0.18,1.95,world.y))*tidePulse*0.62;
+  albedo*=(1.0-shoreWet*0.32);
+  roughness=mix(roughness,min(roughness,0.16),shoreWet*0.78);
   // What the rain leaves: soil and sand drink it, rock and setts less; the level holds it in its hollows, a way more,
   // in its ruts and between its stones (js/wgsl/rain-surface.js).
   let rained=rainWetSurface(albedo,roughness,n,world,footprint,mix(mix(0.85,0.35,rocky),0.4,landOnPavedWay),pit.sky,1.0+0.5*landOnPavedWay,clamp(max(shoreWet,surfaceWet),0.0,0.96));
   albedo=rained.albedo;roughness=rained.roughness;n=rained.normal;
   let wet=min(rained.wet,0.96);
+  landWetSSR=vec4f(0.0);
+  if(wet>0.14&&roughness<0.44&&distance(world,F.camPos.xyz)<95.0){
+    let ssrV=normalize(F.camPos.xyz-world);
+    let ssrR=reflect(-ssrV,n);
+    landWetSSR=ssrTrace(world,n,ssrV,ssrR,max(roughness,0.03),in.pos.xy,75.0);
+  }
   let nDotL=dot(n,F.sunDir.xyz);
   var sunReach=pit.sun;
   let beyondShadowMap=(1.0-landShadowCoverage(world))*smoothstep(60.0,120.0,distance(world,F.camPos.xyz));
@@ -1641,18 +1655,19 @@ fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   n=landFilteredBump(n,dx,dy,reliefX,reliefY);
   let turnX=dpdx(n);let turnY=dpdy(n);
   landNormalSpread=min(mirrorSpread+.5*(dot(turnX,turnX)+dot(turnY,turnY)),.18);
-  let tidePulse=0.75+0.25*sin(F.camPos.w*0.7+world.x*0.02);
-  let shoreWet=(1.0-smoothstep(0.35,2.2,world.y))*tidePulse*0.22;
+  let tidePulse=0.74+0.26*sin(F.camPos.w*0.75+world.x*0.03+world.z*0.02);
+  let shoreWet=(1.0-smoothstep(0.15,1.85,world.y))*tidePulse*0.48;
   var wet=select(clamp(max(shoreWet,surfaceWet),0.0,0.96),surfaceWet-shoreWet*0.14,surfaceWet<-0.01);
-  roughness=mix(roughness,min(roughness,0.24),shoreWet*0.65);
+  roughness=mix(roughness,min(roughness,0.18),shoreWet*0.75);
   // What the rain leaves, each material by how it drinks (metal keeps its own mark and sheds it); pavement holds it in
   // its hollows (js/wgsl/rain-surface.js).
   if(wet>=-0.01){
-    albedo*=(1.0-shoreWet*0.20);
+    albedo*=(1.0-shoreWet*0.30);
     let paving=select(0.0,1.5,in.kind.x>=15.5&&in.kind.x<16.5); // as the land's paved ways: hollows that hold water, a way trodden
     let rained=rainWetSurface(albedo,roughness,n,world,footprint,cityRainPorosity(in.kind.x),pit.sky,paving,wet);
     albedo=rained.albedo;roughness=rained.roughness;n=rained.normal;wet=min(rained.wet,0.96);
   }
+  landWetSSR=vec4f(0.0);
   let nDotL=dot(n,F.sunDir.xyz);
   let diffuse=max(nDotL,0.0)*pit.sun;
   return landFinish(world,n,albedo,diffuse,ambientVisibility,wet,roughness);

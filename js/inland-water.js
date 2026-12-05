@@ -12,7 +12,7 @@ const INLAND_WATER_LAYOUT = [{
   ],
 }];
 
-const WANTED_BASE_BINDINGS = new Set([0, 1, 2, 3, 4, 12, 19, 20, 21, 24]);
+const WANTED_BASE_BINDINGS = new Set([0, 1, 2, 3, 4, 12, 19, 20, 21, 24, 27, 28]);
 const f32Scratch = new ArrayBuffer(4);
 const f32View = new Float32Array(f32Scratch);
 const u32View = new Uint32Array(f32Scratch);
@@ -375,10 +375,28 @@ export async function createInlandWater({
     });
   }
 
+  const fbSsrTex = device.createTexture({
+    label: 'inland water fallback ssr',
+    size: [1, 1],
+    format: 'rgba16float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: fbSsrTex }, packRgba16f(0, 0, 0, 60000, 1), { bytesPerRow: 8 }, [1, 1]);
+  ownedTextures.push(fbSsrTex);
+  const fbSsrView = fbSsrTex.createView();
+  const fbHiZBuf = device.createBuffer({
+    label: 'inland water fallback hiz ubo',
+    size: 64,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+  ownedBuffers.push(fbHiZBuf);
+
   const makeGroup0 = (baseEntries, swIdx) => {
     const filtered = baseEntries
       .filter(([id]) => WANTED_BASE_BINDINGS.has(id))
       .map(([binding, resource]) => ({ binding, resource }));
+    const has27 = filtered.some((e) => e.binding === 27);
+    const has28 = filtered.some((e) => e.binding === 28);
     filtered.push(
       { binding: 5, resource: oceanBridge?.dispView ?? fbArray6View },
       { binding: 6, resource: oceanBridge?.derivView ?? fbArray6View },
@@ -389,6 +407,8 @@ export async function createInlandWater({
       { binding: 14, resource: { buffer: surfaceWaves?.uniform ?? fbSwUniform } },
       { binding: 15, resource: surfaceWaves ? surfaceWaves.views[swIdx] : fbSwArray2View },
     );
+    if (!has27) filtered.push({ binding: 27, resource: oceanBridge?.waterCopyView ?? fbSsrView });
+    if (!has28) filtered.push({ binding: 28, resource: { buffer: oceanBridge?.hiZUniform ?? fbHiZBuf } });
     return device.createBindGroup({
       label: `inland water g0[${swIdx}]`,
       layout: pipeline.getBindGroupLayout(0),

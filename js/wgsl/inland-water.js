@@ -10,6 +10,7 @@ import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './shadows.js';
 import { COASTAL_WATER } from './terrain.js';
 import { surfaceWaveSource } from './surface-coupling.js';
 import { RAIN_SURFACE_WGSL } from './rain-surface.js';
+import { ssrBindingsWGSL } from './ssr.js';
 
 export const INLAND_WATER_FLOATS = 12;
 
@@ -34,7 +35,7 @@ struct InlandNearDomain {
 @group(0) @binding(19) var<uniform> landSH: ShadowFrame;
 @group(0) @binding(20) var landSolidShadow: texture_depth_2d;
 @group(0) @binding(21) var landShadowCompare: sampler_comparison;
-` + LAND_CLOTH_SHADOW + /* wgsl */ `
+` + LAND_CLOTH_SHADOW + ssrBindingsWGSL(0, 27, 28, 'sampC') + /* wgsl */ `
 const ENV_MAXMIP: f32 = ${ENV_MIPS - 1}.0;
 const ENV_TEXELS_PER_RAD: f32 = ${ENV_SIZE}.0 / 1.5708;
 const TEX_N: f32 = ${N}.0;
@@ -547,9 +548,13 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   let reflRaw = textureSampleLevel(envCube, sampC, R, envLod).rgb;
   // River banks/valley walls subtly darken grazing sky reflection so river water reads deep & glossy, not pale chalky grey
   let bankShade = mix(0.62, 0.92, smoothstep(0.05, 0.45, R.y));
-  let refl = reflRaw * mix(bankShade, 1.0, oceanBlend);
+  var refl = reflRaw * mix(bankShade, 1.0, oceanBlend);
+  if (dist < 320.0) {
+    let ssrHit = ssrTrace(in.world, nV, V, R, sig, in.pos.xy, clamp(180.0 + dist * 0.5, 110.0, 320.0));
+    refl = mix(refl, ssrHit.rgb, ssrHit.a * 0.94);
+  }
   let nF = normalize(mix(nrm, vec3f(0.0, 1.0, 0.0), 0.25));
-  let Fr = fresnelWater(max(dot(nF, V), 0.0)) * mix(0.76, 1.0, oceanBlend);
+  let Fr = fresnelWater(max(dot(nF, V), 0.0)) * mix(0.84, 1.0, oceanBlend);
 
   // ---- Refracted riverbed + advected solar caustics + Beer-Lambert freshwater-to-ocean convergence ----
   let depth = max(0.08, in.hydroVars.x * (1.0 - 0.55 * bankAbs * bankAbs * (1.0 - seaOpen)));

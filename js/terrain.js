@@ -1,6 +1,7 @@
 import { ISLAND, decodeIsland, decodeBiome, terrainSample, terrainSurfaceSample, constrainIslandMotion, safeLandfallStart, SPANISH_MAIN_1550_REGIONS, HISTORICAL_COLONIAL_PORTS, resolveColonialEra, generateProceduralCoastalPack, upgradeProceduralPackWithRealDEM } from './terrain-model.js';
 import { GROUND_COVER, createGroundCoverPatches, groundCoverInstances } from './vegetation.js';
 import { TERRAIN_FINISH_ONLY, TERRAIN_LAND, TERRAIN_CITY, TERRAIN_LIGHT, COASTAL_FIELD_BAKE } from './wgsl/terrain.js';
+import { stripSSRWGSL } from './wgsl/ssr.js';
 import { GROUND_DETAIL_BAKE } from './wgsl/ground-detail.js';
 import { createCoastalField } from './coastal-field.js';
 import { coastalClarity, coastalTurbidityScale } from './sea-colour.js';
@@ -26,7 +27,7 @@ import {CITY_TYPED_FLOATS,CITY_TYPES_WATERSIDE,compileCityBuildingType,cityTypeT
 import {cityContinuumMaterial} from './wgsl/city-continuum.js';
 import {requestCityContinuumAtlas,createCityContinuum} from './city-continuum-draw.js';
 import {requestContinuumPrograms,requestContinuumView,requestContinuumCapture} from './continuum-scene.js';
-import {continuumHiZReset} from './continuum-hiz.js';
+import {continuumHiZReset,continuumHiZUniform} from './continuum-hiz.js';
 import {CONTINUUM_CARD_TINT_CITY,CONTINUUM_CARD_TINT_FOREST} from './wgsl/continuum-cards.js';
 import {requestContinuumCardRenderer,createContinuumCardSceneBindings,bakeContinuumCardAtlas} from './continuum-cards.js';
 import {createCityTargets} from './city-targets.js';
@@ -1101,6 +1102,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // The land itself, every piece cut by its own quadtree and drawn as a heightfield of the one family's programs
   // (js/land-continuum.js, js/wgsl/land-continuum.js): its view, and under water the captures' coarser cut.
   const landMaterial=landContinuumMaterial(landSource);
+  // Submerged refraction capture runs before waterCopy exists and adds 2 sea-cut textures; omit SSR so capture stays <= 16 textures.
+  const landCaptureMaterial=landContinuumMaterial(stripSSRWGSL(landSource));
   // A city's buildings, through the one continuum: the city's material, shaded by the land's own surfaces, in a view
   // of its own (js/wgsl/city-continuum.js).
   const cityMaterial=cityContinuumMaterial(citySource);
@@ -1124,7 +1127,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   terrainPipesPromise.catch(()=>{});
   const submergedPipesPromise=waterOpticsResolvedPromise.then(wo=>wo?Promise.all([
     // The land's coarser cut of the same patches, morphed at the captures' own pixel error.
-    requestContinuumCapture(wo,landMaterial),
+    requestContinuumCapture(wo,landCaptureMaterial),
     // Waterfront piers, pilings, quay walls, and bridges captured below the waterline for physical water refraction.
     requestContinuumCapture(wo,cityMaterial),
   ]):[null,null]);
@@ -1603,11 +1606,19 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     }
     forest.setPushers('hull',pressHullsScratch);
   }
-  const LAND_BIND_IDS=new Set([0,1,2,3,4,5,6,7,8,9,12,13,14,15,16,17,19,20,21,22,23,24,25,26]);
+  const LAND_BIND_IDS=new Set([0,1,2,3,4,5,6,7,8,9,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28]);
+  const LAND_CAPTURE_BIND_IDS=new Set([0,1,2,3,4,5,6,7,8,9,12,13,14,15,16,17,19,20,21,22,23,24,25,26]);
   const CITY_BIND_IDS=new Set([0,1,2,3,4,5,6,8,13,17,18,19,20,21,22,23,24,25,26]);
   const landEntries=entries=>entries.filter(([b])=>LAND_BIND_IDS.has(b));
+  const landCaptureEntries=entries=>entries.filter(([b])=>LAND_CAPTURE_BIND_IDS.has(b));
   const cityEntries=entries=>entries.filter(([b])=>CITY_BIND_IDS.has(b));
   const bind=(pipe,entries)=>device.createBindGroup({layout:pipe.getBindGroupLayout(0),entries:entries.map(([binding,resource])=>({binding,resource}))});
+  const ssrFallbackTex=device.createTexture({label:'terrain ssr fallback',size:[1,1],format:'rgba16float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+  device.queue.writeTexture({texture:ssrFallbackTex},new Uint16Array([0,0,0,0x7800]),{bytesPerRow:8},[1,1]);
+  const ssrFallbackView=ssrFallbackTex.createView();
+  let activeSSRView=oceanBridge?.waterCopyView??ssrFallbackView;
+  let activeSSRHiZ=oceanBridge?.hiZUniform??continuumHiZUniform(device);
+  const ssrResources=()=>[[27,activeSSRView],[28,{buffer:activeSSRHiZ}]];
   const resources=[[0,{buffer:frameUBO}],[1,transView],[2,skyView],[3,sampler],[4,envCubeView],[5,lighting.createView()],[6,{buffer:uniform}],[7,albedo.createView()],[8,landSampler],[9,biomeTexture.createView()],...activeLandShadows.terrainResources];
   // Every building of a city, cut and drawn through the one continuum from the atlas baked for every type
   // (js/city-continuum-draw.js). The atlas and the cut's programs are asked for once a coast has a city. Those
@@ -1733,10 +1744,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     return {texture,window,resources:[[14,texture.createView()],[15,{buffer:window}]],follow};
   };
   let activeTownField=townField(proceduralPack?.port?.streets);
-  let nearResources=[...resources,[12,{buffer:nearDomain}],[13,nearAlbedo.createView()],...activeTownField.resources,...groundDetail.resources,...neuralPbr.terrainResources];
+  let nearResources=[...resources,[12,{buffer:nearDomain}],[13,nearAlbedo.createView()],...activeTownField.resources,...groundDetail.resources,...neuralPbr.terrainResources,...ssrResources()];
   let cityGroup=bind(cityPipe,cityEntries(nearResources));const cityClouds=clouds.bindVolume(cityPipe,'shadow');
   const [submerged,citySubmerged]=await submergedPipesPromise;
-  let submergedGroup=submerged?.bindGroup(landEntries(nearResources).map(([binding,resource])=>({binding,resource})));
+  let submergedGroup=submerged?.bindGroup(landCaptureEntries(nearResources).map(([binding,resource])=>({binding,resource})));
   const submergedClouds=submerged?clouds.bindVolume(submerged.pipeline,'shadow'):null;
   let citySubmergedGroup=citySubmerged?.bindGroup(cityEntries(nearResources).map(([binding,resource])=>({binding,resource})));
   const citySubmergedClouds=citySubmerged?clouds.bindVolume(citySubmerged.pipeline,'shadow'):null;
@@ -2116,9 +2127,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       [5,lighting.createView()],[6,{buffer:sUniform}],[7,sAlbedo.createView()],
       [8,landSampler],[9,sBiome.createView()],
       [12,{buffer:nearDomain}],[13,nearAlbedo.createView()],
-      ...sTownField.resources,...groundDetail.resources,...activeLandShadows.terrainResources,...neuralPbr.terrainResources,
+      ...sTownField.resources,...groundDetail.resources,...activeLandShadows.terrainResources,...neuralPbr.terrainResources,...ssrResources(),
     ];
-    const submergedSecGroup=submerged?.bindGroup(landEntries(secOpaqueResources).map(([binding,resource])=>({binding,resource})));
+    const submergedSecGroup=submerged?.bindGroup(landCaptureEntries(secOpaqueResources).map(([binding,resource])=>({binding,resource})));
     const rec={
       secX:secPack.secX,
       secZ:secPack.secZ,
@@ -2224,9 +2235,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   function rebindNearTownField(streets){
     const oldTownField=activeTownField;
     activeTownField=townField(streets);
-    nearResources=[...resources,[12,{buffer:nearDomain}],[13,nearAlbedo.createView()],...activeTownField.resources,...groundDetail.resources,...neuralPbr.terrainResources];
+    nearResources=[...resources,[12,{buffer:nearDomain}],[13,nearAlbedo.createView()],...activeTownField.resources,...groundDetail.resources,...neuralPbr.terrainResources,...ssrResources()];
     cityGroup=bind(cityPipe,cityEntries(nearResources));
-    submergedGroup=submerged?.bindGroup(landEntries(nearResources).map(([binding,resource])=>({binding,resource})));
+    submergedGroup=submerged?.bindGroup(landCaptureEntries(nearResources).map(([binding,resource])=>({binding,resource})));
     citySubmergedGroup=citySubmerged?.bindGroup(cityEntries(nearResources).map(([binding,resource])=>({binding,resource})));
     landContinuum?.rebind('0,0',bind(landPipe,landEntries(nearResources)),submergedGroup??null);
     boulderContinuum?.rebind(nearResources);
@@ -2236,6 +2247,20 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     meadowGrass?.rebind(nearResources);
     tradeVessels?.rebind(nearResources);
     if(oldTownField)retireGPU(()=>{oldTownField.texture?.destroy?.();oldTownField.window?.destroy?.();});
+  }
+  function setSSRResources(waterCopyView,hiZUniformBuf=null){
+    if(terrainDisposed)return;
+    activeSSRView=waterCopyView??ssrFallbackView;
+    if(hiZUniformBuf)activeSSRHiZ=hiZUniformBuf;
+    nearResources=[...resources,[12,{buffer:nearDomain}],[13,nearAlbedo.createView()],...activeTownField.resources,...groundDetail.resources,...neuralPbr.terrainResources,...ssrResources()];
+    landContinuum?.rebind('0,0',bind(landPipe,landEntries(nearResources)),submergedGroup??null);
+    inlandWater?.rebind(nearResources);
+    for(const rec of loadedSections.values()){
+      if(rec.disposed)continue;
+      rec.resources=rec.resources.filter(([b])=>b!==27&&b!==28).concat(ssrResources());
+      rec.landGroup=bind(landPipe,landEntries(rec.resources));
+      landContinuum?.rebind(rec.key,rec.landGroup,rec.submergedGroup??null);
+    }
   }
 
   function ensureMockSection(secX,secZ,{rebuildTrees=true}={}){
@@ -3294,7 +3319,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       craters?.dispose();landBanks.destroy();
       portFractures?.destroy();
       uniform?.destroy?.();nearDomain?.destroy?.();nearElevation?.destroy?.();coastalField?.destroy();
-      elevation?.destroy?.();lighting?.destroy?.();albedo?.destroy?.();groundDetail.dispose();boardStamp?.dispose();
+      elevation?.destroy?.();lighting?.destroy?.();albedo?.destroy?.();groundDetail.dispose();boardStamp?.dispose();ssrFallbackTex?.destroy?.();
       activeTownField?.texture.destroy();activeTownField?.window.destroy();
       if(nearAlbedo&&nearAlbedo!==albedo)nearAlbedo?.destroy?.();
       biomeTexture?.destroy?.();
@@ -3508,5 +3533,6 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     clothShadow(){
       return tradeVessels?.casting?pass=>tradeVessels.drawShadow(pass,true):null;
     },
+    setSSRResources,
   };
 }

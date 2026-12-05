@@ -9,6 +9,7 @@ import { FRAME_WGSL, ATMO_CORE_WGSL, ENV_MIPS, ENV_SIZE, N, CASCADES, FOAM_MODEL
 import { SKY_RENDER_FUNCS, SKY_CLOUD_FUNCS } from './sky.js';
 import { cloudShadowGridWGSL } from './clouds.js';
 import { WATER_TRANSMISSION, WATER_AIR_TRANSMISSION } from './water-optics.js';
+import { ssrBindingsWGSL } from './ssr.js';
 import { UNDERWATER_INTERFACE, waterCausticFunctions } from './underwater.js';
 
 const RENDER_BINDINGS = /* wgsl */ `
@@ -413,14 +414,33 @@ export function createOpticalOcean(coast='',depthFirst=true,surfaceWaves=false,c
   const code=oceanSource(coast,surfaceWaves,cloudShadows)+transmission+WATER_AIR_TRANSMISSION
     +waterCausticFunctions({surfaceWaves,seaShadow:true})+UNDERWATER_INTERFACE
     +(cameraProbe?'\n@group(3)@binding(3)var<storage,read>cameraSea:array<f32,16>;\n':'')
+    +ssrBindingsWGSL(3,4,5,'opticsSampler','aboveWaterSource')
     +(cloudShadows?cloudShadowGridWGSL(0,20,21):'');
   const optical=code.replace(/let\s+Fr\s*=\s*fresnelWater\(/,'let Fr = waterFresnel(')
+    .replace(/let\s+refl\s*=\s*textureSampleLevel\(\s*envCube\s*,\s*sampC\s*,\s*R\s*,\s*envLod\s*\)\.rgb\s*;/,
+      `var refl = textureSampleLevel(envCube, sampC, R, envLod).rgb;
+  if (dist < 460.0 && F.post.w <= 0.5) {
+    let ssrHit = ssrTrace(in.rel + F.camPos.xyz, nV, V, R, sig, in.pos.xy, clamp(260.0 + dist * 0.65, 180.0, 480.0));
+    refl = mix(refl, ssrHit.rgb, ssrHit.a * 0.96);
+  }`)
     .replace(/var\s+col\s*=\s*body\s*\*\s*\(1\.0\s*-\s*Fr\)/,
       `if(${cameraProbe?'cameraSea[9]==cameraSea[9]&&F.camPos.y==F.camPos.y&&F.camPos.y<cameraSea[9]-.005':'optics.w>.5&&optics.z==optics.z&&F.camPos.y==F.camPos.y&&F.camPos.y<optics.z-.005'}){
     return vec4f(underwaterBoundary(in.rel+F.camPos.xyz,nrm,V,skyHemi,foamMask,foamLit),1);
   }
   if (dist < 260.0 && Fr < 0.94) {
     body = waterTransmission(in.rel + F.camPos.xyz, nrm, body);
+  }
+  if (optics.y > 0.5 && dist < 190.0) {
+    let cSrc = waterSourceSample(in.pos.xy * F.screen.zw);
+    if (cSrc.a > 0.01) {
+      let surfZ = dot(in.rel, normalize(F.camFwd.xyz));
+      let cDepth = cSrc.a - surfZ;
+      if (cDepth > 0.005 && cDepth < 0.85) {
+        let lap = 0.55 + 0.45 * sin(F.camPos.w * 2.2 + in.xz.x * 0.45 - in.xz.y * 0.35);
+        let collar = (1.0 - smoothstep(0.06, 0.72, cDepth)) * (0.48 + 0.52 * smoothstep(0.24, 0.76, pat * 0.65 + bub * 0.35)) * (0.72 + 0.28 * lap);
+        foamMask = max(foamMask, collar * 0.82 * (1.0 - smoothstep(130.0, 190.0, dist)));
+      }
+    }
   }
   var col = body * (1.0 - Fr)`);
   return depthFirst?optical.replace(OCEAN_HULL_MASK,''):optical;

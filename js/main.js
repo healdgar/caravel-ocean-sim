@@ -79,7 +79,7 @@ import { createAdaptiveResolution, createAdaptivePolygons, POLYGON_COMFORT } fro
 import { continuumPixelError, setContinuumPixelError, aimContinuumPixelError, stepContinuumPixelError } from './continuum-core.js';
 import { continuumProfilesSnapshot, setContinuumProfile, resetContinuumProfiles } from './continuum-profiles.js';
 import { createContinuumCensus } from './continuum-census.js';
-import { createContinuumHiZ } from './continuum-hiz.js';
+import { createContinuumHiZ, continuumHiZView, continuumHiZUniform } from './continuum-hiz.js';
 import { bindVesselModel, copyVessel, createVesselProbeState, acceptVesselProbe, stepVessel } from './vessels.js';
 import { createFollower, steerFollower, commandFriendlyFleet, stepVesselCombatAI } from './follower.js';
 import {readyFleetModels,fleetFromSearch,fleetToSearch,fleetFormation,broadsideFormation,fleetModelCode,fleetViewBounds,createFleetWakePool,validateFleetDevice,normalizeVesselFaction,MAX_FOLLOWERS} from './fleet.js';
@@ -137,6 +137,7 @@ import { createProps } from './props.js';
 import { HELM_EYE_Z, HELM_EYE_HEIGHT, HULL_UNIFORM_BYTES, HULL_VERTICAL_SCALE, DEFAULT_BOAT_LENGTH, DEFAULT_BOAT_BEAM } from './hull.js';
 import { SAIL_KEYS, sailingState, pointOfSail } from './sailing.js';
 import { WATER_FILTER } from './wgsl/caravel.js';
+import { WATER_FILTER_HIZ_MIP0, WATER_FILTER_HIZ_MIP } from './wgsl/ssr.js';
 import { createHullFlood, requestHullFloodPipelines, HULL_DAMAGE_UNIFORM_BYTES } from './hull-flood.js';
 import { hullHoleDepth } from './hull-holes.js';
 import { loseHandInGale } from './crew-overboard.js';
@@ -556,7 +557,8 @@ async function main() {
     return oakTex;
   });
   oakTexPromise.catch(() => {});
-  const waterFilterPipePromise = computePipe(WATER_FILTER, 'water reflections filter');
+  const waterFilterMip0PipePromise = computePipe(WATER_FILTER_HIZ_MIP0, 'water reflections Hi-Z mip0');
+  const waterFilterPipePromise = computePipe(WATER_FILTER_HIZ_MIP, 'water reflections Hi-Z mip');
   const surfaceWavesPromise = createSurfaceWaves({ device, computePipe, size: isMobile ? 256 : 512 });
   const shallowWaterPromise = surfaceWavesPromise.then(sw => createShallowWater({
     device, shader, computePipe, surfaceWaves: sw,
@@ -577,6 +579,8 @@ async function main() {
     waterOptics: waterOpticsPromise,
     oakTex: oakTexPromise,
     oakSampler,
+    waterCopyView: null,
+    hiZUniform: continuumHiZUniform(device),
   };
   // 2048 square is 16 MiB on desktop; 1024 square on mobile keeps shadow VRAM 4x leaner inside iOS Jetsam limits.
   const landShadows = createLandShadows(device, SHADOW_RES);
@@ -604,7 +608,7 @@ async function main() {
     ...(sceneModelCodes.some(c => c <= 1) ? [computePipe(VESSEL_POSE_UPDATE, 'shared vessel deformation')] : []),
     ...(sceneModelCodes.some(c => c >= 2) ? [computePipe(VESSEL_SURFACE_POSE_UPDATE, 'shared vessel deformation')] : []),
   ];
-  for (const p of [rgba8MipPipePromise, waterFilterPipePromise, surfaceWavesPromise, shallowWaterPromise, waterOpticsPromise, cloudsPromise, terrainPromise, ...prewarmPromises]) p.catch(() => {});
+  for (const p of [rgba8MipPipePromise, waterFilterMip0PipePromise, waterFilterPipePromise, surfaceWavesPromise, shallowWaterPromise, waterOpticsPromise, cloudsPromise, terrainPromise, ...prewarmPromises]) p.catch(() => {});
 
   // The ships, their crews, the port's people and the weather ask for their programs here as well, before anything
   // is awaited. A subsystem that waits its turn to ask adds its whole compile to the load, and on Direct3D that is
@@ -792,7 +796,8 @@ async function main() {
   let mediumDownPipe=initMediumDownPipe,mediumCompPipe=initMediumCompPipe;
 
   window.oceanStartup?.stage('ship-crew','Building the ships and loading their crew…');
-  const [waterFilterPipe, surfaceWaves, shallowWater, waterOptics] = await Promise.all([
+  const [waterFilterMip0Pipe, waterFilterPipe, surfaceWaves, shallowWater, waterOptics] = await Promise.all([
+    waterFilterMip0PipePromise,
     waterFilterPipePromise,
     surfaceWavesPromise,
     shallowWaterPromise,
@@ -930,7 +935,7 @@ async function main() {
     fullArr(foamW[i]),{buffer:sunVisBuf},{buffer:fleetHullUBO},{buffer:wakePool.uniform},wakePool.views[w&1],wakeSampler,
     null,null,{buffer:surfaceWaves.uniform},surfaceWaves.views[w>>1],{buffer:clouds.uniform},{buffer:clouds.shadowGrid}];
   // Automatic layouts tie bind groups to one pipeline, so each variant of the ocean keeps its own.
-  const oceanVariant=([pipe,depthPipe])=>({pipe,depthPipe,shadows:sceneShadows.bindSea(pipe,seaShadows.view,landShadows),optics:null,
+  const oceanVariant=([pipe,depthPipe])=>({pipe,depthPipe,shadows:sceneShadows.bindSea(pipe,seaShadows.view,landShadows),optics:null,opticsSub:null,
     groups:[0,1].map(i=>wakeIndices.map(w=>device.createBindGroup({label:'ocean'+i,layout:pipe.getBindGroupLayout(0),
       entries:oceanResources(i,w).map((resource,binding)=>({binding,resource})).filter(e=>e.resource!==null&&(!OCEAN_DEPTH||e.binding!==12))}))),
     depthGroups:OCEAN_DEPTH?wakeIndices.map(w=>device.createBindGroup({label:'ocean visibility',layout:depthPipe.getBindGroupLayout(0),
@@ -1038,6 +1043,7 @@ async function main() {
     ]);
   }
   if(terrain?.nearResources&&clouds)props.attachCardLighting(terrain.nearResources,clouds);
+  if(oceanBridge.waterCopyView)terrain?.setSSRResources?.(oceanBridge.waterCopyView,oceanBridge.hiZUniform);
   let deferredInteractionsP=null,deferredSpindriftP=null,deferredWeatherP=null,deferredHullContactP=null,deferredAnchorsP=null,deferredShaftsP=null,deferredGunEffectsP=null,deferredGunSeaP=null,deferredGunportSafetyP=null;
   const ensureInteractionsDeferred=()=>{
     if(!isWebKit||vessels.every(v=>v.interaction))return Promise.resolve();
@@ -1192,6 +1198,7 @@ async function main() {
     coastalOcean??=oceanVariant(await ensureCoastalOcean());
     terrain=nextTerrain;
     if(terrain?.nearResources&&clouds)props?.attachCardLighting?.(terrain.nearResources,clouds);
+    if(oceanBridge.waterCopyView)terrain?.setSSRResources?.(oceanBridge.waterCopyView,oceanBridge.hiZUniform);
     continuumHiZ?.reset?.();
     peopleOfTheLand(terrain);
     // A founded port made landfall at wakes its model, if none is awake yet.
@@ -1297,9 +1304,11 @@ async function main() {
   let nativeWidth = 0, nativeHeight = 0;
   let colorMS, depthMS, hdrTex, bloomTex, waterCopy, hdrView;
   let submergedColor,aboveWaterColor,submergedDepth;
-  const oceanOpticsGroup=ocean=>device.createBindGroup({label:'water transmission',layout:ocean.pipe.getBindGroupLayout(3),entries:[
+  const ssrDisabledHiZBuf=mkBuf(64,GU.UNIFORM|GU.COPY_DST,'ssr disabled hiz');
+  const oceanOpticsGroup=(ocean,underwater=false)=>device.createBindGroup({label:underwater?'water transmission underwater':'water transmission',layout:ocean.pipe.getBindGroupLayout(3),entries:[
     {binding:0,resource:submergedColor.createView()},{binding:1,resource:linSamp},{binding:2,resource:{buffer:opticsUBO}},
-    {binding:3,resource:{buffer:vessels[0].probe.output}},{binding:4,resource:aboveWaterColor.createView()}]});
+    {binding:3,resource:{buffer:vessels[0].probe.output}},{binding:4,resource:underwater?aboveWaterColor.createView():waterCopy.createView()},
+    {binding:5,resource:{buffer:underwater?ssrDisabledHiZBuf:continuumHiZUniform(device)}}]});
   const opticsUBO=mkBuf(16,GU.UNIFORM|GU.COPY_DST,'water extinction'),opticsData=new Float32Array(4);
   let underwaterMedium=isWebKit?null:await createUnderwater({device,shader,frameUBO,opticsUBO,transView,skyView,sampler:sampClamp,sunVis:sunVisBuf,
     derivView:fullArr(derivTex),seaSampler:samplerSim,cameraProbe:vessels[0].probe.output,surfaceWaves,sceneShadows,format:HDR,samples:MSAA,skipAir:true});
@@ -1391,7 +1400,7 @@ async function main() {
     submergedPass.depthStencilAttachment.view=submergedDepth.createView();
     aboveWaterPass.colorAttachments[0].view=aboveWaterColor.createView();
     aboveWaterPass.depthStencilAttachment.view=submergedDepth.createView();
-    if(openOcean)openOcean.optics=null;if(coastalOcean)coastalOcean.optics=null;
+    if(openOcean){openOcean.optics=null;openOcean.opticsSub=null;}if(coastalOcean){coastalOcean.optics=null;coastalOcean.opticsSub=null;}
     colorMS = device.createTexture({ size: [W, H], format: HDR, sampleCount: MSAA, usage: TU.RENDER_ATTACHMENT });
     depthMS = device.createTexture({ size: [W, H], format: 'depth32float', sampleCount: MSAA, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
     hdrTex = device.createTexture({ size: [W, H], format: HDR, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
@@ -1401,12 +1410,16 @@ async function main() {
     waterMips = Math.min(8, Math.floor(Math.log2(Math.max(...waterSize)))+1);
     waterCopy = device.createTexture({ size: waterSize, format: HDR, mipLevelCount: waterMips,
       usage: TU.TEXTURE_BINDING | TU.STORAGE_BINDING });
-    waterMipGroups = [bg(waterFilterPipe,[hdrTex.createView(),lvl(waterCopy,0,'2d')],'water reflection source')];
+    const waterCopyFullView = waterCopy.createView();
+    oceanBridge.waterCopyView = waterCopyFullView;
+    oceanBridge.hiZUniform = continuumHiZUniform(device);
+    terrain?.setSSRResources?.(waterCopyFullView, oceanBridge.hiZUniform);
+    waterMipGroups = [bg(waterFilterMip0Pipe,[hdrTex.createView(),continuumHiZView(device),lvl(waterCopy,0,'2d')],'water reflection Hi-Z mip0')];
     for (let m=1;m<waterMips;m++) waterMipGroups.push(bg(waterFilterPipe,
       [lvl(waterCopy,m-1,'2d'),lvl(waterCopy,m,'2d')], 'water reflection mip'));
     for(const v of vessels){
       const resources=[{buffer:frameUBO},transView,skyView,sampClamp,
-        envCubeView,{buffer:sunVisBuf},{buffer:v.hullUBO},waterCopy.createView(),fullArr(dispTex),samplerSim,oakTex.createView(),oakSampler,v.interaction?.deck?.view??deckPlaceholderView,
+        envCubeView,{buffer:sunVisBuf},{buffer:v.hullUBO},waterCopyFullView,fullArr(dispTex),samplerSim,oakTex.createView(),oakSampler,v.interaction?.deck?.view??deckPlaceholderView,
         {buffer:v.wetness.state},{buffer:v.wetness.lookup}];
       v.hullResources=resources;v.ownGroups=new Map();
     }
@@ -7727,9 +7740,13 @@ async function main() {
     mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||screenLightActive||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
     // One pass for the whole scene keeps its multisampled attachments in tile memory. Whole hulls
     // come first: they neither discard nor blend, so what they hide is never shaded, sea included.
-    if(drawProw){
-      const filterPass=enc.beginComputePass({timestampWrites:profiler.writes('Water reflection filter')});filterPass.setPipeline(waterFilterPipe);
-      for(let m=0;m<waterMips;m++){
+    if(waterMipGroups.length){
+      const filterPass=enc.beginComputePass({timestampWrites:profiler.writes('Water reflection filter')});
+      filterPass.setPipeline(waterFilterMip0Pipe);
+      filterPass.setBindGroup(0,waterMipGroups[0]);
+      filterPass.dispatchWorkgroups(Math.ceil(waterSize[0]/8),Math.ceil(waterSize[1]/8));
+      filterPass.setPipeline(waterFilterPipe);
+      for(let m=1;m<waterMips;m++){
         filterPass.setBindGroup(0,waterMipGroups[m]);
         filterPass.dispatchWorkgroups(Math.ceil(Math.max(1,waterSize[0]>>m)/8),Math.ceil(Math.max(1,waterSize[1]>>m)/8));
       }
@@ -7779,7 +7796,7 @@ async function main() {
         rp.setBindGroup(0, ocean.groups[foamCur][wakeIndex()]);
         rp.setBindGroup(1, ocean.shadows);
         rp.setBindGroup(2,coastalGroup??opticsEmptyGroup);
-        rp.setBindGroup(3,ocean.optics??=oceanOpticsGroup(ocean));
+        rp.setBindGroup(3,cameraMediumBand?(ocean.opticsSub??=oceanOpticsGroup(ocean,true)):(ocean.optics??=oceanOpticsGroup(ocean,false)));
         rp.drawIndexed(GRID * GRID * 6, nodeCount);
       }
     }
