@@ -19,7 +19,7 @@ import {
   CONTINUUM_CARD_BARE, CONTINUUM_CARD_SEASONAL,
 } from './wgsl/continuum-cards.js';
 
-const CONTINUUM_CARD_SCENE_IDS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 19, 20, 21, 24]);
+const CONTINUUM_CARD_SCENE_IDS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 19, 20, 21, 24, 25, 26]);
 const continuumCardBakeChains = new WeakMap();
 
 // Serializes GPU card bakes per device so multiple families never contend on scratch MSAA VRAM or stack batches in one frame.

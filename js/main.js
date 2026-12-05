@@ -104,6 +104,7 @@ import {ROWING_DESIGNS} from './models/rowing.js';
 import { createWaterOptics } from './water-optics.js';
 import { createUnderwater, requestUnderwaterPipeline } from './underwater.js';
 import { createNeuralLightPass, requestNeuralLightPipelines, normalizeNeuralLightMode } from './neural-post.js';
+import { createScreenLighting, requestScreenLightingPipelines } from './screen-lighting.js';
 import { sharedNeuralPbrBank } from './neural-pbr.js';
 import { createShipAssetCache } from './ship-mesh.js';
 import { createVesselPose } from './vessel-pose.js';
@@ -630,6 +631,7 @@ async function main() {
     requestCrewPipelines({device,shader,format:HDR,samples:MSAA,waterOptics:waterOpticsPromise}),
     vesselProgramsPromise,
     requestNeuralLightPipelines({device,shader,swapFormat,samples:MSAA,mode:INITIAL_NEURAL_MODE}),
+    requestScreenLightingPipelines({device,shader,format:HDR,samples:MSAA}),
     computePipe(PART_ASSEMBLY_POSE_UPDATE,'shared part assembly deformation'),
     computePipe(SHIP_FRACTURE_POSE_UPDATE,'ship fracture'),
     ...(!isWebKit?[
@@ -1303,6 +1305,9 @@ async function main() {
     derivView:fullArr(derivTex),seaSampler:samplerSim,cameraProbe:vessels[0].probe.output,surfaceWaves,sceneShadows,format:HDR,samples:MSAA,skipAir:true});
   const neuralPass=await createNeuralLightPass({device,shader,frameUBO,linSamp,swapFormat,samples:MSAA,initialMode:INITIAL_NEURAL_MODE});
   window.oceanNeuralLight=neuralPass;
+  const screenLighting=await createScreenLighting({device,shader,frameUBO,format:HDR,samples:MSAA});
+  if(qs.get('ao')==='0')screenLighting.enabled=false;
+  window.oceanScreenLighting=screenLighting;
   const opticsEmptyLayout=device.createBindGroupLayout({entries:[]});
   const opticsEmptyGroup=device.createBindGroup({layout:opticsEmptyLayout,entries:[]});
   const submergedPass={label:'Submerged geometry',colorAttachments:[{view:null,clearValue:{r:0,g:0,b:0,a:0},loadOp:'clear',storeOp:'store'}],
@@ -1448,6 +1453,7 @@ async function main() {
     bgCompNoBloom = bg(compPipe, [hdrView, blackBloomView, linSamp, { buffer: compUBO }]);
     bgCompUnderwaterNoBloom=mediumCompPipe&&mediumView?bg(mediumCompPipe,[mediumView,blackBloomView,linSamp,{buffer:compUBO},hdrView,{buffer:frameUBO},{buffer:vessels[0].probe.output}]):null;
     neuralPass.resize({width:W,height:H,hdrView,mediumView,bloomView:bv[0],compUBO,cameraProbe:vessels[0].probe.output,depthView:mainPass.depthStencilAttachment.view});
+    screenLighting.resize({width:W,height:H,depthView:mainPass.depthStencilAttachment.view});
   }
 
   // --------------------------------------------------------------------------------------
@@ -7716,8 +7722,9 @@ async function main() {
     if (isWebKit && cameraMediumBand && !underwaterReady) ensureUnderwaterDeferred();
     const activeMediumBand = cameraMediumBand && underwaterReady;
     const shaftsActive = Boolean(volumetricShafts) && !activeMediumBand && P.clouds > 0.001 && frameF[33] > 0.025 && frameF[115] < 0.5 && (weather?.intensity ?? 0) < 0.25;
-    // The occlusion pyramid reads this pass's depth every frame it is on (js/continuum-hiz.js): it must be kept then.
-    mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
+    // The occlusion pyramid and screen-space GTAO/contact shadows read this pass's depth every frame they are on.
+    const screenLightActive = Boolean(screenLighting?.enabled) && !activeMediumBand && qs.get('ao') !== '0';
+    mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||screenLightActive||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
     // One pass for the whole scene keeps its multisampled attachments in tile memory. Whole hulls
     // come first: they neither discard nor blend, so what they hide is never shaded, sea included.
     if(drawProw){
@@ -7801,6 +7808,20 @@ async function main() {
       projX:hiZCam.projX,projY:hiZCam.projY,near:hiZCam.near,
       timestampWrites:profiler.writes('Hi-Z pyramid'),
     });
+
+    if(screenLightActive){
+      const aboveWaterFade=Math.max(0,Math.min(1,(cam.y-(waterH+0.12))/0.45));
+      if(aboveWaterFade>0.01){
+        screenLighting.encode(enc,{
+          active:true,
+          aoStrength:aboveWaterFade,
+          contactStrength:aboveWaterFade,
+          skyVisStrength:aboveWaterFade,
+          hdrView,
+          profiler,
+        });
+      }
+    }
 
     if(gunVolumes&&gunEffects){
       gunEffects.resolveDepth(enc,mainPass.depthStencilAttachment.view,W,H);

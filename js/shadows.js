@@ -217,6 +217,8 @@ export function fitLandShadow(out, camera, groundY, sun, resolution = LAND_SHADO
 
 export const LAND_SHADOW_FORMAT = 'depth32float';
 export const LAND_SHADOW_RESOLUTION = 2048;
+export const LAND_SHADOW_NEAR_RADIUS = 38;
+export const LAND_SHADOW_NEAR_MAX_CAM_DIST = 165;
 // The land's canvas map packed for its receivers in one storage buffer, row by row (js/wgsl/shadows.js
 // LAND_CLOTH_SHADOW): each texel what the canvas there lets through (rgb, unorm8, coverage taken out) and the canvas's
 // depth (f32 bits). A buffer, not a texture, so it takes none of a receiver's sixteen sampled textures.
@@ -258,11 +260,19 @@ function requestLandClothPackPipeline(device) {
 export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
   const B = GPUBufferUsage, T = GPUTextureUsage;
   const data = new Float32Array(28);
-  let heldRadius = 0, heldReliefSpan = 0, heldSun = null, clothHeld = false, destroyed = false;
-  const uniform = device.createBuffer({ label: 'land shadow frame', size: 112, usage: B.UNIFORM | B.COPY_DST });
+  const nearData = new Float32Array(28);
+  let heldRadius = 0, heldReliefSpan = 0, heldNearReliefSpan = 0, heldSun = null, clothHeld = false, destroyed = false;
+  // `uniform` is the active caster frame copied from nearUniform / farUniform per cascade pass so every shadow
+  // caster across the entire engine automatically populates both cascades with zero extra caster bind groups.
+  const uniform = device.createBuffer({ label: 'land shadow caster frame', size: 112, usage: B.UNIFORM | B.COPY_DST });
+  const farUniform = device.createBuffer({ label: 'land shadow far frame', size: 112, usage: B.UNIFORM | B.COPY_SRC | B.COPY_DST });
+  const nearUniform = device.createBuffer({ label: 'land shadow near frame', size: 112, usage: B.UNIFORM | B.COPY_SRC | B.COPY_DST });
+  const nearResolution = resolution >= 1024 ? Math.min(1536, resolution) : resolution;
   const clothResolution = Math.max(1, resolution >> 1);
   const depth = (label, size) => device.createTexture({ label, size: [size, size], format: LAND_SHADOW_FORMAT, usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING });
-  const solid = depth('land solid shadow', resolution), canvas = depth('land canvas shadow', clothResolution);
+  const solid = depth('land solid shadow', resolution);
+  const nearSolid = depth('land near solid shadow', nearResolution);
+  const canvas = depth('land canvas shadow', clothResolution);
   const transmission = device.createTexture({
     label: 'land canvas shadow transmission',
     size: [clothResolution, clothResolution],
@@ -283,10 +293,16 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
     packed.unmap();
   }
   const solidView = solid.createView();
+  const nearSolidView = nearSolid.createView();
   const canvasView = canvas.createView();
   const transmissionView = transmission.createView();
   const compare = device.createSampler({ compare: 'less-equal', minFilter: 'linear', magFilter: 'linear' });
   const linear = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
+  const nearPassDesc = {
+    label: 'land near solid shadows',
+    colorAttachments: [],
+    depthStencilAttachment: { view: nearSolidView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+  };
   const passDesc = {
     label: 'land solid shadows',
     colorAttachments: [],
@@ -322,21 +338,28 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
   };
   return {
     resolution,
+    nearResolution,
     format: LAND_SHADOW_FORMAT,
     uniform,
+    farUniform,
+    nearUniform,
     data,
+    nearData,
     solidView,
+    nearSolidView,
     canvasView,
     transmissionView,
     compare,
     linear,
     terrainResources: [
-      [19, { buffer: uniform }],
+      [19, { buffer: farUniform }],
       [20, solidView],
       [21, compare],
       [24, { buffer: packed }],
+      [25, { buffer: nearUniform }],
+      [26, nearSolidView],
     ],
-    // `groundAt(x, z)` gives the ground's height, from which the box takes the relief it must hold.
+    // `groundAt(x, z)` gives the ground's height, from which both cascades take the relief they must hold.
     update(camera, groundY, sun, radius = 72, enabled = true, groundAt = null) {
       heldRadius = landShadowRadiusStep(radius, heldRadius);
       const [low, high] = groundAt ? landShadowRelief(groundAt, camera, heldRadius) : [groundY, groundY];
@@ -350,12 +373,36 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
         heldSun = [sun[0], sun[1], sun[2]];
       }
       fitLandShadow(data, camera, groundY, heldSun, resolution, heldRadius, enabled, low, high, heldReliefSpan);
+
+      // Fit high-resolution near cascade (~4.9 cm/texel) when the camera is within ashore/coastal viewing range.
+      const camGroundDist = Number.isFinite(groundY) ? Math.abs((camera?.y ?? 0) - groundY) : 0;
+      const nearEnabled = Boolean(enabled && heldSun[1] > 0.01 && camGroundDist < LAND_SHADOW_NEAR_MAX_CAM_DIST);
+      if (nearEnabled) {
+        const [nLow, nHigh] = groundAt ? landShadowRelief(groundAt, camera, LAND_SHADOW_NEAR_RADIUS) : [groundY, groundY];
+        const nFloor = Math.floor(Math.min(cyWorld, Number.isFinite(nLow) ? Math.max(0, nLow) : cyWorld) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP - 2;
+        const nTop = Math.ceil((Math.max(cyWorld, Number.isFinite(nHigh) ? nHigh : cyWorld) + LAND_SHADOW_CASTER_RISE) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP;
+        heldNearReliefSpan = landShadowReliefStep(nTop - nFloor, heldNearReliefSpan);
+        fitLandShadow(nearData, camera, groundY, heldSun, nearResolution, LAND_SHADOW_NEAR_RADIUS, true, nLow, nHigh, heldNearReliefSpan);
+        nearData[26] = 0; // fine near cascade: supports PCSS blocker search
+      } else {
+        nearData.fill(0);
+      }
+
+      device.queue.writeBuffer(farUniform, 0, data);
+      device.queue.writeBuffer(nearUniform, 0, nearData);
       device.queue.writeBuffer(uniform, 0, data);
     },
-    // `drawCasters(pass)` casts into the solid map; `drawCloth(pass)`, given while anything with canvas is shown, casts
-    // that canvas into the canvas map. Once none is, the canvas map is cleared once and then left.
+    // `drawCasters(pass)` casts into the near cascade (when active) and the far cascade; `drawCloth(pass)` casts canvas.
     encode(encoder, profiler, drawCasters, drawCloth = null) {
       if (!data[19]) return;
+      if (nearData[19] > 0.5) {
+        encoder.copyBufferToBuffer(nearUniform, 0, uniform, 0, 112);
+        nearPassDesc.timestampWrites = profiler?.writes('Land near shadows');
+        const nearPass = encoder.beginRenderPass(nearPassDesc);
+        drawCasters?.(nearPass);
+        nearPass.end();
+        encoder.copyBufferToBuffer(farUniform, 0, uniform, 0, 112);
+      }
       passDesc.timestampWrites = profiler?.writes('Land shadows');
       const pass = encoder.beginRenderPass(passDesc);
       drawCasters?.(pass);
@@ -367,7 +414,7 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
       return device.createBindGroup({
         layout: pipe.getBindGroupLayout(groupIndex),
         entries: [
-          { binding: 0, resource: { buffer: uniform } },
+          { binding: 0, resource: { buffer: farUniform } },
           { binding: 1, resource: solidView },
           { binding: 2, resource: compare },
           { binding: 3, resource: canvasView },
@@ -379,10 +426,13 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
     destroy() {
       destroyed = true;
       solid.destroy();
+      nearSolid.destroy();
       canvas.destroy();
       transmission.destroy();
       packed.destroy();
       uniform.destroy();
+      farUniform.destroy();
+      nearUniform.destroy();
     },
   };
 }

@@ -594,6 +594,8 @@ struct Land {domain:vec4f};
 @group(0) @binding(19) var<uniform> landSH:ShadowFrame;
 @group(0) @binding(20) var landSolidShadow:texture_depth_2d;
 @group(0) @binding(21) var landShadowCompare:sampler_comparison;
+@group(0) @binding(25) var<uniform> landNearSH:ShadowFrame;
+@group(0) @binding(26) var landNearShadow:texture_depth_2d;
 ` + LAND_CLOTH_SHADOW + SKY_RENDER_FUNCS + CLOUD_SHADOW_BINDINGS + /* wgsl */ `
 // How far inside the shadow map a place lies: 0 at its edge and beyond, 1 well within. Reads no texture.
 fn landShadowCover(p:vec4f)->f32{
@@ -601,9 +603,52 @@ fn landShadowCover(p:vec4f)->f32{
   let edge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
   return smoothstep(0.0,0.06,edge)*step(0.0,p.z)*step(p.z,1.0);
 }
+fn landNearCover(p:vec4f)->f32{
+  let uv=p.xy*vec2f(0.5,-0.5)+0.5;
+  let edge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
+  return smoothstep(0.0,0.12,edge)*step(0.0,p.z)*step(p.z,1.0);
+}
 fn landShadowCoverage(world:vec3f)->f32{
   if(landSH.origin.w<0.5){return 0.0;}
   return landShadowCover(landSH.lightView*vec4f(world-landSH.origin.xyz,1.0));
+}
+// High-resolution near cascade (~4.9 cm/texel) with 4-tap PCSS blocker search and contact-hardening 9-tap PCF
+// penumbra, seamlessly blending into the far cascade across its outer 12% margin.
+fn landNearShadowSample(world:vec3f,normal:vec3f,nl:f32,facing:f32,sinA:f32)->vec2f{
+  if(landNearSH.origin.w<0.5){return vec2f(1.0,0.0);}
+  let nTex=max(landNearSH.texel.x,0.025);
+  let nOffset=normal*facing*(nTex*0.35+nTex*0.45*sinA)+landNearSH.sun.xyz*(nTex*0.28);
+  let pN=landNearSH.lightView*vec4f(world-landNearSH.origin.xyz+nOffset,1.0);
+  let nearFade=landNearCover(pN);
+  if(nearFade<=0.001){return vec2f(1.0,0.0);}
+  let uvN=pN.xy*vec2f(0.5,-0.5)+0.5;
+  let refN=min(pN.z-max(0.028,nTex*0.72)/max(landNearSH.sun.w,1.0),0.99999);
+  let dimN=vec2i(textureDimensions(landNearShadow));
+  let fDimN=max(vec2f(dimN),vec2f(1.0));
+  // 4-tap PCSS blocker search in near cascade for realistic contact-hardening shadows (sharp near boots/eaves, soft far).
+  let baseCell=vec2i(floor(uvN*fDimN-0.5));
+  var blockerSum=0.0;var blockerW=0.0;
+  for(var bi=0;bi<4;bi++){
+    let stepC=vec2i(select(-1,1,(bi&1)==1),select(-1,1,(bi>>1)==1))*2;
+    let at=clamp(baseCell+stepC,vec2i(0),dimN-vec2i(1));
+    let dB=textureLoad(landNearShadow,at,0);
+    let wB=smoothstep(0.00001,0.00025,refN-dB);
+    blockerSum+=dB*wB;blockerW+=wB;
+  }
+  let blocker=select(refN,blockerSum/max(blockerW,1e-5),blockerW>1e-4);
+  let penumbraM=max(refN-blocker,0.0)*landNearSH.sun.w*0.016;
+  let penTex=clamp(penumbraM/max(nTex,0.02),0.55,2.6);
+  let stepN=penTex/fDimN;
+  var nSum=0.0;
+  let kW=array<f32,3>(0.25,0.5,0.25);
+  for(var ky=0;ky<3;ky++){
+    let oy=f32(ky-1)*stepN.y;
+    for(var kx=0;kx<3;kx++){
+      let ox=f32(kx-1)*stepN.x;
+      nSum+=textureSampleCompareLevel(landNearShadow,landShadowCompare,uvN+vec2f(ox,oy),refN)*(kW[kx]*kW[ky]);
+    }
+  }
+  return vec2f(nSum,nearFade);
 }
 // The light is the sun by day and the moon once it takes over (F.celestial.w), and the map is drawn from
 // whichever it is. Callers pass the result through solarShadowVisibility and lunarShadowVisibility. What
@@ -622,6 +667,10 @@ fn landShadowVisibility(world:vec3f,normal:vec3f)->vec3f{
   // Scale depth bias with shadow-map world texel size so coarse land boxes stay acne-free.
   let refZ=min(p.z-max(0.08,tex*0.75)/max(landSH.sun.w,1.0),0.99999);
   let cloth=landClothShadow(uv,refZ);
+  let nearRes=landNearShadowSample(world,normal,nl,facing,sinA);
+  if(nearRes.y>=0.999){
+    return mix(vec3f(1.0),nearRes.x*cloth,fade);
+  }
   let dim=vec2f(textureDimensions(landSolidShadow));
   let texel=0.65/max(dim,vec2f(1.0));
   var sum=0.0;
@@ -629,7 +678,8 @@ fn landShadowVisibility(world:vec3f,normal:vec3f)->vec3f{
   sum+=textureSampleCompareLevel(landSolidShadow,landShadowCompare,uv+vec2f(texel.x,-texel.y),refZ)*0.25;
   sum+=textureSampleCompareLevel(landSolidShadow,landShadowCompare,uv+vec2f(-texel.x,texel.y),refZ)*0.25;
   sum+=textureSampleCompareLevel(landSolidShadow,landShadowCompare,uv+vec2f(texel.x,texel.y),refZ)*0.25;
-  return mix(vec3f(1.0),sum*cloth,fade);
+  let solidVis=mix(sum,nearRes.x,nearRes.y);
+  return mix(vec3f(1.0),solidVis*cloth,fade);
 }
 struct LandVertex {
   @builtin(position) pos:vec4f,
