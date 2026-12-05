@@ -6020,8 +6020,16 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
     settlePortOnWaterfront(port, heights, region, country?.waterfront ?? []);
     // A board's town's roads are its board's alone.
     const suppressSyntheticCountryRoads = Boolean(boardTownHeld(region));
+    const streetObstacles = country ? {
+      lots: cityPlan?.lots ?? null,
+      rivers: country.board?.rivers ?? null,
+      origin: country.board?.origin ?? null,
+      wallCurtains: country.wallCurtains ?? null,
+      gates: cityPlan?.gates ?? null,
+    } : null;
     port.streets = layTownStreets(port, (x, z) => terrainSurfaceSample(heights, x, z, region), {
       suppressSyntheticCountryRoads,
+      obstacles: streetObstacles,
     });
     port.props = layPortProps(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
   }

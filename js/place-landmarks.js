@@ -47,7 +47,7 @@ const LANDMARK_STEEP_M = 9;
  * whether a footprint meets anything stood. The masons' seatBlock, pushBlock and pushTyped stand each type; keep and
  * occupy mark its footprint. Answers the records, each { name, key, type, piece, x, y, z, yaw, width, length }.
  */
-export function layPlaceLandmarks({ port, year, region, heightAt, inlandAt, inside, taken, keep, occupy, seatBlock, pushBlock, pushTyped, typedTypes, rr = Math.random }) {
+export function layPlaceLandmarks({ port, year, region, heightAt, inlandAt, inside, taken, blocked = null, keep, occupy, seatBlock, pushBlock, pushTyped, typedTypes, rr = Math.random }) {
   const out = [];
   const list = PLACE_LANDMARKS[port];
   if (!list || !region) return out;
@@ -100,15 +100,19 @@ export function layPlaceLandmarks({ port, year, region, heightAt, inlandAt, insi
       }
       continue;
     }
-    // Its site, or the nearest dry and free ground inland of it.
-    let [x, z] = [at.x, at.z];
+    // Its site, or the nearest dry and free ground inland of it (preferring sites clear of roads & rivers, with fallback).
+    let [x, z] = [at.x, at.z], fallback = null;
     for (let moved = 0; moved <= LANDMARK_SLIDE_M; moved += LANDMARK_STEP_M) {
       const f = site(T, x, z, yawFacing(facing, x, z));
-      if (f) { stand(name, key, type, T, f); break; }
+      if (f) {
+        if (!blocked || !blocked(f)) { stand(name, key, type, T, f); fallback = null; break; }
+        if (!fallback) fallback = f;
+      }
       const w = toWater(x, z);
       if (!w) break;
       x -= w[0] * LANDMARK_STEP_M; z -= w[1] * LANDMARK_STEP_M;
     }
+    if (fallback) stand(name, key, type, T, fallback);
   }
   return out;
 }

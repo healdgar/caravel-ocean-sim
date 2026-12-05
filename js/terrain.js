@@ -1559,6 +1559,11 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     }
     craters?.follow(localCam);
     activeTownField?.follow?.(localCam);
+    for(const sec of loadedSections.values()){
+      if(sec.townField?.follow&&sec.region&&Math.abs(localCam.x-sec.region.x)<sec.region.span*0.65&&Math.abs(localCam.z-sec.region.z)<sec.region.span*0.65){
+        sec.townField.follow(localCam);
+      }
+    }
     lastCamera=camera;lastView=viewProjection;
     if(forest)pressTrees(camera);
   }
@@ -1718,7 +1723,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     let lastX=streets?.window?.x??NaN,lastZ=streets?.window?.z??NaN;
     const follow=pt=>{
       if(!streets?.stampAt||!pt||!Number.isFinite(pt.x)||!Number.isFinite(pt.z))return;
-      if(Math.hypot(pt.x-lastX,pt.z-lastZ)<240)return;
+      if(Math.hypot(pt.x-lastX,pt.z-lastZ)<140)return;
       lastX=pt.x;lastZ=pt.z;
       if(streets.stampAt(pt.x,pt.z)){
         device.queue.writeTexture({texture},streets.field,{bytesPerRow:size*2},[size,size]);
@@ -2071,11 +2076,13 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
 
   function destroySectionRecord(rec){
     if(!rec)return;
+    rec.disposed=true;
     // Unless a grown section has already taken its place.
     if(loadedSections.get(rec.key)===rec||!loadedSections.has(rec.key))landPiece(rec.key,null);
     portDamage?.capture(rec.port);
     rec.portFractures?.destroy();
     rec.meadowGrass?.destroy?.();rec.meadowGrass=null;
+    rec.boardStamp?.dispose?.();rec.boardStamp=null;
     rec.uniform?.destroy?.();
     rec.albedo?.destroy?.();
     rec.biomeTexture?.destroy?.();
@@ -2140,7 +2147,17 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       cityGroup:bind(cityPipe,cityEntries(secOpaqueResources)),
       landGroup:bind(landPipe,landEntries(secOpaqueResources)),
       submergedGroup:submergedSecGroup,
+      boardStamp:null,
+      disposed:false,
     };
+    if(secPack.board){
+      createBoardStamp({device,shader,board:secPack.board}).then(stamp=>{
+        if(terrainDisposed||rec.disposed){stamp.dispose();return;}
+        rec.boardStamp=stamp;
+        stamp.stamp(sAlbedo,sReg.albedoSize);
+        regenerateTextureMips(sAlbedo,sReg.albedoSize);
+      }).catch(()=>{});
+    }
     landPiece(rec.key,landSectionSpec(rec));
     return rec;
   }
@@ -2814,8 +2831,16 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       portObj.furniture=country.furniture??[];
       settlePortOnWaterfront(portObj,heights,activeRegion,country.waterfront??[]);
       const sampleGround=(x,z)=>terrainSurfaceSample(heights,x,z,activeRegion);
-      portObj.streets=layTownStreets(portObj,sampleGround,{suppressSyntheticCountryRoads:true});
+      const streetObstacles={
+        lots:country.plan?.lots??null,
+        rivers:country.board?.rivers??null,
+        origin:country.board?.origin??null,
+        wallCurtains:country.wallCurtains??null,
+        gates:country.plan?.gates??null,
+      };
+      portObj.streets=layTownStreets(portObj,sampleGround,{suppressSyntheticCountryRoads:true,obstacles:streetObstacles});
       portObj.streetsOwn=null;
+      portObj.streetsTown=null;
       portObj.props=layPortProps(portObj,sampleGround);
       if(country.plan?.paving?.length){
         portObj.streets=paveCityStreets(portObj.streets,country.plan.paving);

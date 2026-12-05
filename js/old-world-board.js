@@ -138,6 +138,16 @@ function roadDirectionAt(P, segIdx, t, win = 14) {
   const segL = Math.hypot(bx - ax, bz - az);
   return segL > 1e-6 ? [(bx - ax) / segL, (bz - az) / segL] : [1, 0];
 }
+function splitOutlierJumpsFlat(P) {
+  const nPts = Math.floor((P?.length ?? 0) / 2);
+  if (nPts < 6) return null;
+  const lens = [];
+  for (let i = 0; i + 3 < P.length; i += 2) lens.push(Math.hypot(P[i + 2] - P[i], P[i + 3] - P[i + 1]));
+  const sorted = [...lens].sort((a, b) => a - b);
+  const med = sorted[Math.floor(sorted.length / 2)] || 0;
+  return med <= 16 ? Math.max(36, med * 3.5) : null;
+}
+
 export function boardRoadCrossings(roads, rivers, places = null) {
   const out = [];
   const candidates = [];
@@ -147,9 +157,17 @@ export function boardRoadCrossings(roads, rivers, places = null) {
   for (const place of places ?? []) {
     for (const st of place?.streets ?? []) {
       if (!st?.points || st.points.length < 4) continue;
-      if (st.kind !== 'road' && st.kind !== 'street' && st.kind !== 'lane' && st.kind !== 'grid' && st.kind !== 'wallst' && st.kind !== 'alley') continue;
-      const rank = st.kind === 'road' ? 1 : st.kind === 'street' ? 2 : st.kind === 'lane' ? 3 : (st.kind === 'grid' || st.kind === 'wallst') ? 4 : 5;
-      candidates.push({ points: st.points, stone: st.kind === 'road' || st.kind === 'street', rank });
+      if (
+        st.kind !== 'road' && st.kind !== 'mstreet' && st.kind !== 'street' &&
+        st.kind !== 'grid' && st.kind !== 'quay' && st.kind !== 'wallst' &&
+        st.kind !== 'lane' && st.kind !== 'alley'
+      ) continue;
+      const rank = st.kind === 'road' ? 1
+        : (st.kind === 'mstreet' || st.kind === 'street') ? 2
+        : (st.kind === 'grid' || st.kind === 'quay' || st.kind === 'wallst') ? 3
+        : st.kind === 'lane' ? 4 : 5;
+      const stone = st.kind === 'road' || st.kind === 'mstreet' || st.kind === 'street' || st.kind === 'grid' || st.kind === 'quay' || st.kind === 'wallst';
+      candidates.push({ points: st.points, stone, rank });
     }
   }
   candidates.sort((a, b) => a.rank - b.rank);
@@ -159,8 +177,10 @@ export function boardRoadCrossings(roads, rivers, places = null) {
     for (let j = 0; j + 2 < R.length; j += 3) { const pad = R[j + 2] + 1; x0 = Math.min(x0, R[j] - pad); x1 = Math.max(x1, R[j] + pad); z0 = Math.min(z0, R[j + 1] - pad); z1 = Math.max(z1, R[j + 1] + pad); }
     for (const road of candidates) {
       const P = road.points;
+      const jumpLim = splitOutlierJumpsFlat(P);
       for (let i = 0; i + 3 < P.length; i += 2) {
         const ax = P[i], az = P[i + 1], bx = P[i + 2], bz = P[i + 3];
+        if (jumpLim !== null && Math.hypot(bx - ax, bz - az) > jumpLim) continue;
         if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(az, bz) < z0 || Math.min(az, bz) > z1) continue;
         for (let j = 0; j + 5 < R.length; j += 3) {
           const cx = R[j], cz = R[j + 1], dx = R[j + 3], dz = R[j + 4], den = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx);
@@ -378,8 +398,8 @@ export function alignWaterfrontWharves(wharfItems, { inlandAt, heightAt = null, 
 const BOARD_PENTICE_M = 2.75, BOARD_SIGN_M = 3.7, BOARD_STAKE_M = 3.4;
 // A stone curtain stands CITY_CURTAIN.height; a palisade this high.
 const BOARD_PALISADE_M = 5.5;
-// How paved the trodden ways of a place built of earth and timber are (a road of the country is 0.48, a lane 0.35).
-const BOARD_EARTH_PAVED = 0.3;
+// How paved the trodden ways of a place built of earth and timber are (a country road is 0.48, trodden earth lanes 0.22).
+const BOARD_EARTH_PAVED = 0.22;
 const BOARD_HOUSE_TINTS = [0, 0, 0, 0, 0, 0, 1, 1, 2, 3, 4];
 const BOARD_DRY_M = 1.0;
 
@@ -554,7 +574,9 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   // How many of the types stood just after a building are fixed to it (its pentice, sign, ale-stake): they are
   // no targets of their own, and go when it is shot down.
   const attached = new Map();
-  const solids = makeHash(32), placed = makeHash(16), segs = makeHash(24), riverSegs = makeHash(32);
+  const solids = makeHash(32), placed = makeHash(16), riverSegs = makeHash(32), wallCurtains = makeHash(32);
+  const builtWallSegments = [];
+  let segs = makeHash(24);
   const keep = (f, r = Math.hypot(f.w, f.d) / 2) => solids.add(f, f.x - r, f.z - r, f.x + r, f.z + r);
   const hitsRiverCorridor = (fp, pad = 0) => riverSegs.some(
     fp.x,
@@ -567,6 +589,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const channelUnder = (fp) => riverSegs.some(fp.x, fp.z, Math.hypot(fp.w, fp.d) * 0.5 + 16, (g) => segRectDist(fp, g.ax, g.az, g.bx, g.bz) < g.channel + 1);
   const { seatBlock, pushBlock, pushTyped, fit, sections, seatRun, fence: layFence, curtain, tower, bastion, gate } = cityMasonry({ heightAt, blocks, typed, typedTypes, typedBlocks, gates, keep, rr });
   const taken = (f, gap) => solids.some(f.x, f.z, Math.hypot(f.w, f.d) / 2 + 34, (o) => cityFootprintsOverlap(f, o, gap));
+  const overlapsPlaced = (f, gap = 0.45) => placed.some(f.x, f.z, Math.hypot(f.w, f.d) / 2 + 24, (o) => cityFootprintsOverlap(f, o, gap));
   const occupy = (f) => { const r = Math.hypot(f.w, f.d) / 2; placed.add(f, f.x - r, f.z - r, f.x + r, f.z + r); lots.push(f); };
 
   const places = board.places.map((p) => ({ ...p, x: ox + p.x, z: oz + p.z }));
@@ -584,173 +607,77 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       riverSegs.add(g, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
     }
   }
+  const measureRiverCrossingAt = (bx, bz, ux, uz) => {
+    const lx = bx - ox, lz = bz - oz;
+    let bestD = 32, best = null;
+    for (const river of rivers) {
+      const pts = river?.points;
+      if (!pts || pts.length < 6) continue;
+      for (let j = 0; j + 5 < pts.length; j += 3) {
+        const cx = pts[j], cz = pts[j + 1], dx = pts[j + 3], dz = pts[j + 4];
+        const rx = dx - cx, rz = dz - cz, l2 = rx * rx + rz * rz;
+        const u = l2 > 1e-6 ? Math.max(0, Math.min(1, ((lx - cx) * rx + (lz - cz) * rz) / l2)) : 0;
+        const px = cx + rx * u, pz = cz + rz * u, d = Math.hypot(lx - px, lz - pz);
+        if (d < bestD) {
+          bestD = d;
+          const hw = pts[j + 2] + (pts[j + 5] - pts[j + 2]) * u;
+          const rLen = Math.sqrt(l2) || 1;
+          const sine = Math.abs(ux * rz - uz * rx) / rLen;
+          const s0 = Math.floor(j / 3), s1 = s0 + 1;
+          const lv0 = Number.isFinite(river.levels?.[s0]) ? river.levels[s0] : heightAt(ox + cx, oz + cz) - 0.55;
+          const lv1 = Number.isFinite(river.levels?.[s1]) ? river.levels[s1] : heightAt(ox + dx, oz + dz) - 0.55;
+          const wy = Math.max(0.05, lv0 + (lv1 - lv0) * u);
+          best = { hw, span: (2 * hw) / Math.max(0.42, sine), wy };
+        }
+      }
+    }
+    return best;
+  };
+  const inBridgeStrip = (x, z, bx, bz, ux, uz, halfLen, halfW) => {
+    const dx = x - bx, dz = z - bz;
+    return Math.abs(dx * ux + dz * uz) < halfLen && Math.abs(dx * uz - dz * ux) < halfW;
+  };
   const roadCrossings = boardRoadCrossings(board.roads, rivers, board.places);
-  const crossingHintPts = roadCrossings.map((q) => [ox + q.x, oz + q.z]);
   const rawTrackSpans = board.works?.trackBridges ?? [];
-  for (let k = 0; k + 5 < rawTrackSpans.length; k += 6) crossingHintPts.push([ox + rawTrackSpans[k], oz + rawTrackSpans[k + 1]]);
-  const nearPlannedBridge = (px, pz, rad = 24) => {
-    for (let i = 0; i < crossingHintPts.length; i++) {
-      if (Math.hypot(crossingHintPts[i][0] - px, crossingHintPts[i][1] - pz) <= rad) return true;
+  const trackBridgeSpecs = [];
+  for (let k = 0; k + 5 < rawTrackSpans.length; k += 6) {
+    const x = ox + rawTrackSpans[k], z = oz + rawTrackSpans[k + 1], ux = rawTrackSpans[k + 2], uz = rawTrackSpans[k + 3];
+    const crossing = measureRiverCrossingAt(x, z, ux, uz);
+    const span = Math.max(6, rawTrackSpans[k + 4], crossing ? crossing.span : 0);
+    trackBridgeSpecs.push({ x, z, ux, uz, span, isStone: Boolean(rawTrackSpans[k + 5]), crossing });
+  }
+  const bridgeCorridors = [];
+  for (const tb of trackBridgeSpecs) {
+    const half = tb.span / 2;
+    if (!inside(tb.x, tb.z, 12)) continue;
+    if (roadCrossings.some((q) => Math.hypot(ox + q.x - tb.x, oz + q.z - tb.z) < 18)) continue;
+    const hA = heightAt(tb.x - tb.ux * (half + 2.5), tb.z - tb.uz * (half + 2.5));
+    const hB = heightAt(tb.x + tb.ux * (half + 2.5), tb.z + tb.uz * (half + 2.5));
+    if (Math.max(hA, hB) <= 0.12) continue;
+    bridgeCorridors.push({ x: tb.x, z: tb.z, ux: tb.ux, uz: tb.uz, halfLen: half + 5.5, halfW: tb.isStone ? 4.6 : 3.5 });
+  }
+  for (const q of roadCrossings) {
+    const x = ox + q.x, z = oz + q.z, reach = Math.max(4.5, q.span / 2 + 2.6);
+    if (!inside(x, z, 12)) continue;
+    const hA = heightAt(x - q.ux * (reach + 1.5), z - q.uz * (reach + 1.5));
+    const hB = heightAt(x + q.ux * (reach + 1.5), z + q.uz * (reach + 1.5));
+    if (Math.max(hA, hB) <= 0.12) continue;
+    bridgeCorridors.push({ x, z, ux: q.ux, uz: q.uz, halfLen: reach + 5.5, halfW: q.stone !== false ? 4.8 : 3.6 });
+  }
+  const inAnyBridgeStrip = (px, pz) => {
+    for (let i = 0; i < bridgeCorridors.length; i++) {
+      const b = bridgeCorridors[i];
+      if (inBridgeStrip(px, pz, b.x, b.z, b.ux, b.uz, b.halfLen, b.halfW)) return true;
     }
     return false;
   };
-  const inUnbridgedChannel = (px, pz) => {
-    if (nearPlannedBridge(px, pz, 24)) return false;
-    return riverSegs.some(px, pz, 18, (g) => segDist(px, pz, g.ax, g.az, g.bx, g.bz) < g.channel - 0.35);
-  };
-  const pushDryPavingRuns = (pts, width, paved) => {
-    let run = [];
-    for (let i = 0; i < pts.length; i++) {
-      const [px, pz] = pts[i];
-      if (!inside(px, pz, 4) || inUnbridgedChannel(px, pz)) {
-        if (run.length >= 2) paving.push({ points: run });
-        run = [];
-        continue;
-      }
-      if (run.length > 0) {
-        const prev = run[run.length - 1];
-        const mx = 0.5 * (prev[0] + px), mz = 0.5 * (prev[1] + pz);
-        if (inUnbridgedChannel(mx, mz)) {
-          if (run.length >= 2) paving.push({ points: run });
-          run = [[px, pz, width, paved]];
-          continue;
-        }
-      }
-      run.push([px, pz, width, paved]);
-    }
-    if (run.length >= 2) paving.push({ points: run });
+  const isWayWet = (px, pz) => {
+    if (inAnyBridgeStrip(px, pz)) return false;
+    if (heightAt(px, pz) < 0.22) return true;
+    return riverSegs.some(px, pz, 18, (g) => segDist(px, pz, g.ax, g.az, g.bx, g.bz) < g.channel - 0.25);
   };
 
-  /* ---- streets and squares: every settlement stamps its own ways; trimmed roads and lanes feed the paving field too ---- */
-  const streets = [], squares = [], paving = [];
-  const placeSegs = places.map(() => []);
-  const placeStreetR = new Float32Array(places.length);
-  places.forEach((place, at) => {
-    let maxR = 0;
-    for (const street of place.streets) {
-      const pts = [];
-      for (let k = 0; k < street.points.length; k += 2) {
-        const sx = ox + street.points[k], sz = oz + street.points[k + 1];
-        pts.push([sx, sz]);
-        maxR = Math.max(maxR, Math.hypot(sx - place.x, sz - place.z) + Math.max(1.2, street.half));
-      }
-      const lane = street.kind === 'lane' || street.kind === 'alley', st = { pts, hw: Math.max(1.2, street.half), kind: street.kind, place: at, paved: place.earthen ? BOARD_EARTH_PAVED : lane ? 0.5 : 1 };
-      streets.push(st);
-      for (let i = 1; i < pts.length; i++) {
-        const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
-        const seg = { ax, az, bx, bz, hw: st.hw, place: at };
-        segs.add(seg, Math.min(ax, bx) - st.hw, Math.min(az, bz) - st.hw, Math.max(ax, bx) + st.hw, Math.max(az, bz) + st.hw);
-        placeSegs[at].push(seg);
-      }
-      if (pts.length > 1) pushDryPavingRuns(pts, st.hw * 2, st.paved);
-    }
-    placeStreetR[at] = maxR > 0 ? Math.max(18, maxR) : 0;
-    for (const sq of place.squares) {
-      const rad = sq.rad, mean = rad.reduce((a, b) => a + b, 0) / rad.length, R = Math.max(...rad);
-      // A market is paved and a green grassed; any other open place of the model (a dance ground, a plaza, an ocara) is
-      // bare trodden ground.
-      const square = { x: ox + sq.x, z: oz + sq.z, rad, R, mean, kind: sq.kind === 'green' ? 'park' : sq.kind === 'market' ? 'square' : 'ground', place: at };
-      squares.push(square);
-      if (square.kind === 'square' && inside(square.x, square.z, 4)) paving.push({ points: [[square.x - 0.5, square.z, mean * 2, 1], [square.x + 0.5, square.z, mean * 2, 1]] });
-    }
-  });
-  const snapToPlaceStreet = (at, px, pz, maxDist = 32) => {
-    let bestD = maxDist, bestPt = null;
-    for (const g of placeSegs[at]) {
-      const dx = g.bx - g.ax, dz = g.bz - g.az, l2 = dx * dx + dz * dz;
-      const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((px - g.ax) * dx + (pz - g.az) * dz) / l2)) : 0;
-      const cx = g.ax + dx * t, cz = g.az + dz * t, d = Math.hypot(px - cx, pz - cz);
-      if (d < bestD) { bestD = d; bestPt = [cx, cz]; }
-    }
-    return bestPt;
-  };
-  const insidePlaceCore = (px, pz) => {
-    for (let at = 0; at < places.length; at++) {
-      const sr = placeStreetR[at];
-      if (sr <= 0 || Math.hypot(px - places[at].x, pz - places[at].z) >= sr - 4) continue;
-      if (placeSegs[at].some((g) => segDist(px, pz, g.ax, g.az, g.bx, g.bz) < g.hw + 22)) return at;
-    }
-    return -1;
-  };
-  const trimRoadThroughPlaces = (rawLine) => {
-    const dense = [];
-    for (let i = 0; i < rawLine.length; i++) {
-      const p = rawLine[i];
-      if (i > 0) {
-        const q = rawLine[i - 1], segL = Math.hypot(p[0] - q[0], p[1] - q[1]);
-        let nearPlace = false;
-        if (segL > 12) {
-          const mx = (p[0] + q[0]) * 0.5, mz = (p[1] + q[1]) * 0.5, halfL = segL * 0.5 + 32;
-          for (let at = 0; at < places.length; at++) {
-            if (placeStreetR[at] > 0 && Math.hypot(mx - places[at].x, mz - places[at].z) < placeStreetR[at] + halfL) { nearPlace = true; break; }
-          }
-        }
-        if (nearPlace) {
-          const steps = Math.ceil(segL / 10);
-          for (let s = 1; s < steps; s++) dense.push([q[0] + (p[0] - q[0]) * s / steps, q[1] + (p[1] - q[1]) * s / steps]);
-        }
-      }
-      dense.push(p);
-    }
-    const out = [];
-    let cur = [], prevCore = -1;
-    for (let i = 0; i < dense.length; i++) {
-      const p = dense[i], core = insidePlaceCore(p[0], p[1]);
-      if (core >= 0) {
-        if (cur.length > 0) {
-          const junction = snapToPlaceStreet(core, cur[cur.length - 1][0], cur[cur.length - 1][1]);
-          if (junction) cur.push(junction);
-          if (cur.length >= 2) out.push(cur);
-          cur = [];
-        }
-        prevCore = core;
-      } else {
-        if (cur.length === 0 && prevCore >= 0) {
-          const junction = snapToPlaceStreet(prevCore, p[0], p[1]);
-          if (junction) cur.push(junction);
-        }
-        cur.push(p);
-        prevCore = -1;
-      }
-    }
-    if (cur.length >= 2) out.push(cur);
-    return out;
-  };
-  const roads = [];
-  for (const road of board.roads ?? []) {
-    const rawLine = [];
-    for (let k = 0; k < road.points.length; k += 2) rawLine.push([ox + road.points[k], oz + road.points[k + 1]]);
-    if (rawLine.length < 2) continue;
-    const pieces = trimRoadThroughPlaces(rawLine);
-    const keepList = pieces.length ? pieces : [rawLine];
-    for (const line of keepList) {
-      let arc = 0;
-      for (let i = 1; i < line.length; i++) arc += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
-      if (arc < 4) continue;
-      roads.push(line);
-      for (let i = 1; i < line.length; i++) {
-        const [ax, az] = line[i - 1], [bx, bz] = line[i], hw = 2.6;
-        segs.add({ ax, az, bx, bz, hw, road: true }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
-      }
-      const bounded = line.filter(([x, z]) => inside(x, z, 4));
-      if (bounded.length > 1) paving.push({ points: bounded.map(([x, z]) => [x, z, 5.2, 0.48]) });
-    }
-  }
-  const rawLanes = board.lanes ?? [];
-  for (let k = 0; k + 3 < rawLanes.length; k += 4) {
-    const ax = ox + rawLanes[k], az = oz + rawLanes[k + 1], bx = ox + rawLanes[k + 2], bz = oz + rawLanes[k + 3], hw = 1.5;
-    segs.add({ ax, az, bx, bz, hw, lane: true }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
-    if (inside(ax, az, 4) || inside(bx, bz, 4)) paving.push({ points: [[ax, az, 3.0, 0.35], [bx, bz, 3.0, 0.35]] });
-  }
-  for (let k = paving.length - 1; k >= 0; k--) if (paving[k].points.length < 2) paving.splice(k, 1);
-  const squareRadius = (p, x, z) => {
-    const n = p.rad.length, a = Math.atan2(z - p.z, x - p.x) / (2 * Math.PI) * n, i = Math.floor(a), f = a - i;
-    return p.rad[((i % n) + n) % n] * (1 - f) + p.rad[(((i + 1) % n) + n) % n] * f;
-  };
-  const inSquare = (x, z, pad) => { for (const p of squares) { const d = Math.hypot(x - p.x, z - p.z); if (d < p.R + pad && d < squareRadius(p, x, z) + pad) return p; } return null; };
-  const streetEdge = (x, z, reach) => { let bd = reach; segs.some(x, z, reach + 6, (g) => { const d = segDist(x, z, g.ax, g.az, g.bx, g.bz) - g.hw; if (d < bd) bd = d; }); return bd; };
-
-  /* ---- walls: a ring of radii about a centre, one to each bearing, with gates where the model has them ---- */
+  /* ---- stone walls first: every closed masonry curtain and gate stands before streets so ways clip cleanly at walls ---- */
   // The model says of each stretch how its line was chosen, not what it is built of: 0 a wall on open ground, 1 a
   // cliff that is itself the wall (nothing is built there), 2 a wall along a bank, 3 one on the crest of a slope.
   // What it is built of is the circuit's own: stone, or a palisade. `built` is given while a circuit is still
@@ -786,12 +713,12 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         along += step((k + n - 1) % n);
         if (along < bastionEvery || Math.min(behind[k], ahead[k]) < CITY_BASTION.clear) continue;
         const tl = Math.hypot(b.x - prev.x, b.z - prev.z) || 1, tx = (b.x - prev.x) / tl, tz = (b.z - prev.z) / tl;
-        const side = (-tz * (a.x - cx) + tx * (a.z - cz)) >= 0 ? 1 : -1, ox = -tz * side, oz = tx * side, half = CITY_BASTION.half;
-        if (gates.some((q) => Math.hypot(q.x - a.x, q.z - a.z) < q.half + half + CITY_GATE.reach)) continue;
-        const reach = footprint(a.x + ox * half, a.z + oz * half, 2 * half, 2 * half, Math.atan2(oz, -ox));
-        if (!inside(reach.x, reach.z, 20) || heightAt(a.x + ox * 2 * half, a.z + oz * 2 * half) <= 1.4 || hitsRiverCorridor(reach, 0) || taken(reach, 1)) continue;
-        bastion(a.x, a.z, ox, oz, half, stoneHeight, 0.84 + rr() * 0.1);
-        flanked.push({ x: a.x, z: a.z, half });
+        const side = (-tz * (a.x - cx) + tx * (a.z - cz)) >= 0 ? 1 : -1, ox0 = -tz * side, oz0 = tx * side, halfB = CITY_BASTION.half;
+        if (gates.some((q) => Math.hypot(q.x - a.x, q.z - a.z) < q.half + halfB + CITY_GATE.reach)) continue;
+        const reach = footprint(a.x + ox0 * halfB, a.z + oz0 * halfB, 2 * halfB, 2 * halfB, Math.atan2(oz0, -ox0));
+        if (!inside(reach.x, reach.z, 20) || heightAt(a.x + ox0 * 2 * halfB, a.z + oz0 * 2 * halfB) <= 1.4 || hitsRiverCorridor(reach, 0) || taken(reach, 1)) continue;
+        bastion(a.x, a.z, ox0, oz0, halfB, stoneHeight, 0.84 + rr() * 0.1);
+        flanked.push({ x: a.x, z: a.z, half: halfB });
         along = 0;
       }
     }
@@ -809,6 +736,15 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         continue;
       }
       curtain(a.x, a.z, b.x, b.z, [a.x - cx, a.z - cz], height, a.stone ? 0.84 + rr() * 0.1 : 0.62 + rr() * 0.08);
+      const wHalf = CITY_CURTAIN.thick * 0.5;
+      builtWallSegments.push([a.x, a.z, b.x, b.z]);
+      wallCurtains.add(
+        { ax: a.x, az: a.z, bx: b.x, bz: b.z, half: wHalf },
+        Math.min(a.x, b.x) - wHalf - 2,
+        Math.min(a.z, b.z) - wHalf - 2,
+        Math.max(a.x, b.x) + wHalf + 2,
+        Math.max(a.z, b.z) + wHalf + 2,
+      );
       since += Math.hypot(b.x - a.x, b.z - a.z);
     }
     for (let g = first; g < gates.length; g++) {
@@ -818,40 +754,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   };
   // How long a ring of radii, one to each bearing, runs about its centre.
   const circuitLength = (rad) => { let L = 0; for (let k = 0, n = rad.length; k < n; k++) { const a = k / n * 2 * Math.PI, b = (k + 1) / n * 2 * Math.PI; L += Math.hypot(Math.cos(b) * rad[(k + 1) % n] - Math.cos(a) * rad[k], Math.sin(b) * rad[(k + 1) % n] - Math.sin(a) * rad[k]); } return L; };
-  // A place built of earth and timber is ringed by a palisade of stakes (js/native-works.js), stood a section at a time
-  // along the model's circuit, whole metres of its stakes, each on its own ground; open where the model has a gate,
-  // where a way runs through it, over water and where the cliff is the wall. Its sections give way only to what stood
-  // before the ring, never to one another: each touches the next end to end, so all are found before any is kept.
-  let palisadeLengths = 0;
-  const stakes = (cx, cz, rad, kind, gateAngles, standing = null) => {
-    const n = rad.length, corner = (k) => { const a = (k % n) / n * 2 * Math.PI; return [cx + Math.cos(a) * rad[k % n], cz + Math.sin(a) * rad[k % n]]; };
-    const openings = gateAngles.map((angle) => { const at = ((angle / (2 * Math.PI) * n) % n + n) % n, k = Math.floor(at), f = at - k, [ax, az] = corner(k), [bx, bz] = corner(k + 1); return [ax + (bx - ax) * f, az + (bz - az) * f]; });
-    const per = 3, unit = per * NATIVE_PALISADE.stake, counts = NATIVE_PALISADE.stakes.map((stakes) => stakes / per), width = CITY_BUILDING_TYPES[CITY_TYPE.PALISADE].width;
-    const laid = [];
-    for (let k = 0; k < n; k++) {
-      if ((kind && kind[k] === BOARD_WALL_CLIFF) || (standing && !standing[k])) continue;
-      const [ax, az] = corner(k), [bx, bz] = corner(k + 1);
-      if (Math.hypot(bx - ax, bz - az) < 0.5) continue;
-      for (const run of sections(ax, az, bx, bz, { unit, counts, past: 0.1, cover: true, sink: 0.35 })) {
-        const { x, z, yaw, half, ux, uz } = run, x0 = x - ux * half, z0 = z - uz * half, x1 = x + ux * half, z1 = z + uz * half;
-        if (!inside(x, z, 20) || heightAt(x, z) <= BOARD_DRY_M || hitsRiverCorridor(footprint(x, z, 1.2, 2 * half, yaw), 0)) continue;
-        if (openings.some(([gx, gz]) => Math.hypot(gx - x, gz - z) < 3.4 + half)) continue;
-        if ([[x0, z0], [x, z], [x1, z1]].some(([px, pz]) => streetEdge(px, pz, 3) < 0.6)) continue;
-        const f = footprint(x, z, width, 2 * half, yaw);
-        if (taken(f, 0.3)) continue;
-        laid.push({ run, f });
-      }
-    }
-    for (const { run, f } of laid) {
-      pushTyped(cityVariant(CITY_TYPE.PALISADE, null, 2 * run.half), run.x, seatRun(run), run.z, run.yaw, 0.5, 0);
-      keep(f); palisadeLengths++;
-    }
-  };
   // The seat's circuits as the posts its watch keeps (js/fort-plan.js portCircuitBuildings): a lookout on the crown of
-  // each tower, one over each gate and a guard to either side of its passage, a sentry on each bastion. Each post is
-  // on the type it stands on (`piece`), so that it comes down with it; its ground and heights are those its stone was
-  // stood at, `rise` above its floor, once the last of them is seated (below). A town's other walls are kept by their
-  // own people, whom its seat's roll does not hold.
+  // each tower, one over each gate and a guard to either side of its passage, a sentry on each bastion.
   const circuits = [];
   const circuit = (kind, cx, cz, first) => {
     const gatePosts = [], posts = [], outOf = (x, z) => { const L = Math.hypot(x - cx, z - cz) || 1; return [(x - cx) / L, (z - cz) / L]; };
@@ -860,20 +764,16 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       const id = typedTypes[i], family = cityFamilyOf(id), T = CITY_BUILDING_TYPES[id], o = i * CITY_TYPED_FLOATS;
       const x = typed[o], z = typed[o + 2], yaw = typed[o + 3], [nx, nz] = outOf(x, z);
       if (family === fam('WALL_TOWER')) {
-        // Toward the outer parapet of its crown, behind its merlons.
         const r = T.width / 2 - 1.1;
         posts.push({ kind: 'crown', x: x + nx * r, rise: T.height - 0.9, z: z + nz * r, nx, nz, piece: i });
       } else if (family === fam('BASTION')) {
         posts.push({ kind: 'bastion', x, rise: T.height, z, nx, nz, piece: i });
       } else if (family === fam('GATE')) {
-        // Its passage runs across the wall: out is the side of it away from the circuit's middle.
-        const ux = Math.cos(yaw), uz = -Math.sin(yaw), s = (uz * (x - cx) - ux * (z - cz)) >= 0 ? 1 : -1, ox = uz * s, oz = -ux * s;
-        gatePosts.push({ kind: 'gate-roof', x, rise: T.height - 0.9, z, nx: ox, nz: oz, piece: i });
-        for (const hand of [-1, 1]) gatePosts.push({ kind: 'gate-portal', x: x + ox * (CITY_GATE.thick / 2 + 1.3) + ux * hand * 2.6, rise: 0, z: z + oz * (CITY_GATE.thick / 2 + 1.3) + uz * hand * 2.6, nx: ox, nz: oz, piece: i });
+        const ux = Math.cos(yaw), uz = -Math.sin(yaw), s = (uz * (x - cx) - ux * (z - cz)) >= 0 ? 1 : -1, ox0 = uz * s, oz0 = -ux * s;
+        gatePosts.push({ kind: 'gate-roof', x, rise: T.height - 0.9, z, nx: ox0, nz: oz0, piece: i });
+        for (const hand of [-1, 1]) gatePosts.push({ kind: 'gate-portal', x: x + ox0 * (CITY_GATE.thick / 2 + 1.3) + ux * hand * 2.6, rise: 0, z: z + oz0 * (CITY_GATE.thick / 2 + 1.3) + uz * hand * 2.6, nx: ox0, nz: oz0, piece: i });
       }
     }
-    // A watch short of men keeps its gates, then towers as evenly round the circuit as it can: each next the one
-    // farthest from any already kept.
     const kept = [...gatePosts], left = [...posts];
     while (left.length) {
       let best = 0, far = -1;
@@ -884,17 +784,370 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   };
   for (const place of places) {
     const first = typedTypes.length, own = place === seat;
-    if (place.wall && place.earthen) stakes(place.x, place.z, place.wall.rad, place.wall.kind, place.wall.gates, place.wall.built ?? null);
-    else if (place.wall) ring(place.x, place.z, place.wall.rad, place.wall.kind, place.wall.gates, CITY_CURTAIN.height, 56, place.walls >= 2 || place.wall.bastions, place.wall.built ?? null, place.wall.bastions ? CITY_BASTION.every : 0);
-    if (own && place.wall && !place.earthen) circuit('town', place.x, place.z, first);
+    if (place.wall && !place.earthen) {
+      ring(place.x, place.z, place.wall.rad, place.wall.kind, place.wall.gates, CITY_CURTAIN.height, 56, place.walls >= 2 || place.wall.bastions, place.wall.built ?? null, place.wall.bastions ? CITY_BASTION.every : 0);
+      if (own) circuit('town', place.x, place.z, first);
+    }
     const hill = place.castle?.hill, citadel = place.castle?.citadel;
     const hillFirst = typedTypes.length;
     if (hill?.rad?.length) ring(ox + hill.x, oz + hill.z, hill.rad, hill.kind, [hill.gate], Math.max(7.5, hill.height || 0) + 2, 40, hill.walls >= 2 && !hill.timber);
     if (own && hill?.rad?.length) circuit('castle', ox + hill.x, oz + hill.z, hillFirst);
-    // The model's citadel is a bastioned work: a bastion to each quarter of its circuit.
     const citadelFirst = typedTypes.length;
     if (citadel?.rad?.length) ring(ox + citadel.x, oz + citadel.z, citadel.rad, null, [citadel.gate], 9.5, 48, true, null, circuitLength(citadel.rad) / 4);
     if (own && citadel?.rad?.length) circuit('citadel', ox + citadel.x, oz + citadel.z, citadelFirst);
+  }
+
+  const nearWallGate = (px, pz, pad = 6.5) => {
+    for (let i = 0; i < gates.length; i++) {
+      const q = gates[i];
+      if (Math.hypot(q.x - px, q.z - pz) <= q.half + pad) return true;
+    }
+    return false;
+  };
+  const hitsClosedWall = (px, pz, pad = 1.6) => {
+    if (nearWallGate(px, pz, 6.5)) return false;
+    return wallCurtains.some(px, pz, 24 + pad, (w) => segDist(px, pz, w.ax, w.az, w.bx, w.bz) < w.half + pad);
+  };
+  const segCrossesClosedWall = (ax, az, bx, bz) => {
+    const mx = 0.5 * (ax + bx), mz = 0.5 * (az + bz);
+    const reach = 0.5 * Math.hypot(bx - ax, bz - az) + 18;
+    return wallCurtains.some(mx, mz, reach, (w) => {
+      const den = (bx - ax) * (w.bz - w.az) - (bz - az) * (w.bx - w.ax);
+      if (Math.abs(den) < 1e-9) return false;
+      const t = ((w.ax - ax) * (w.bz - w.az) - (w.az - az) * (w.bx - w.ax)) / den;
+      const u = ((w.ax - ax) * (bz - az) - (w.az - az) * (bx - ax)) / den;
+      if (t < 0 || t > 1 || u < 0 || u > 1) return false;
+      const ix = ax + (bx - ax) * t, iz = az + (bz - az) * t;
+      return !nearWallGate(ix, iz, 6.5);
+    });
+  };
+  const splitOutlierJumps = (pts) => {
+    if (pts.length < 6) return [pts];
+    const lens = [];
+    for (let i = 1; i < pts.length; i++) lens.push(Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    const sorted = [...lens].sort((a, b) => a - b);
+    const med = sorted[Math.floor(sorted.length / 2)] || 0;
+    if (med > 16) return [pts];
+    const lim = Math.max(36, med * 3.5);
+    const pieces = [];
+    let cur = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      if (lens[i - 1] > lim) {
+        if (cur.length >= 2) pieces.push(cur);
+        cur = [pts[i]];
+      } else {
+        cur.push(pts[i]);
+      }
+    }
+    if (cur.length >= 2) pieces.push(cur);
+    return pieces;
+  };
+  const simplifyCollinear = (pts, tol = 0.14, maxSegLen = 28) => {
+    if (pts.length <= 2) return pts;
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const a = out[out.length - 1], b = pts[i], c = pts[i + 1];
+      const dx = c[0] - a[0], dz = c[1] - a[1], L = Math.hypot(dx, dz);
+      if (L < 1e-4) continue;
+      if (L > maxSegLen) { out.push(b); continue; }
+      const perp = Math.abs((b[0] - a[0]) * dz - (b[1] - a[1]) * dx) / L;
+      if (perp >= tol) out.push(b);
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
+  };
+  const polylineArc = (pts) => {
+    let arc = 0;
+    for (let i = 1; i < pts.length; i++) arc += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    return arc;
+  };
+  // Single unified sanitizer for every street, road and lane: strips teleport jump chords, clips cleanly at board
+  // edges, sea water, unbridged rivers and closed city walls (never stitching gaps with .filter() chords).
+  const clipWayPolyline = (rawPts, { hw = 2.0, clipWalls = true, minArcM = 2.5, stepM = 3.5, maxSegLen = 28 } = {}) => {
+    const out = [];
+    const wallPad = Math.min(2.2, hw * 0.7) + 0.8;
+    const chunks = splitOutlierJumps(rawPts);
+    for (const chunk of chunks) {
+      const dense = [];
+      for (let i = 0; i < chunk.length; i++) {
+        const p = chunk[i];
+        if (i > 0) {
+          const q = chunk[i - 1], segL = Math.hypot(p[0] - q[0], p[1] - q[1]);
+          if (segL > stepM) {
+            const steps = Math.ceil(segL / stepM);
+            for (let s = 1; s < steps; s++) dense.push([q[0] + (p[0] - q[0]) * s / steps, q[1] + (p[1] - q[1]) * s / steps]);
+          }
+        }
+        dense.push(p);
+      }
+      let run = [];
+      const flush = () => {
+        if (run.length >= 2 && polylineArc(run) >= minArcM) out.push(simplifyCollinear(run, 0.14, maxSegLen));
+        run = [];
+      };
+      for (let i = 0; i < dense.length; i++) {
+        const p = dense[i];
+        const blocked = !inside(p[0], p[1], 4) || isWayWet(p[0], p[1]) || (clipWalls && hitsClosedWall(p[0], p[1], wallPad));
+        if (blocked) { flush(); continue; }
+        if (run.length > 0) {
+          const prev = run[run.length - 1];
+          const mx = 0.5 * (prev[0] + p[0]), mz = 0.5 * (prev[1] + p[1]);
+          if (isWayWet(mx, mz) || (clipWalls && (hitsClosedWall(mx, mz, wallPad) || segCrossesClosedWall(prev[0], prev[1], p[0], p[1])))) {
+            flush();
+          }
+        }
+        run.push(p);
+      }
+      flush();
+    }
+    return out;
+  };
+
+  /* ---- streets and squares: sanitized once so board-stamp albedo, townField SDF, fences, grass and walkers agree 1:1 ---- */
+  const streets = [], squares = [], paving = [];
+  const placeSegs = places.map(() => []);
+  const placeStreetR = new Float32Array(places.length);
+  const ARTERIAL_STREET_KINDS = new Set(['road', 'mstreet', 'street', 'grid', 'wallst', 'quay']);
+  const streetPavedAt = (place, kind, sx, sz) => {
+    if (place.earthen) return BOARD_EARTH_PAVED;
+    const paveR = Number.isFinite(place.paved) && place.paved > 0 ? place.paved : 0;
+    const d = Math.hypot(sx - place.x, sz - place.z);
+    if (ARTERIAL_STREET_KINDS.has(kind)) {
+      if (paveR > 0) {
+        if (d <= paveR + 18) return 1.0;
+        return kind === 'road' ? 0.48 : 0.24;
+      }
+      return kind === 'road' ? 0.85 : 0.92;
+    }
+    // Urban lanes & alleys inside the paved radius are cobbled; rural/suburban lanes are trodden earth (never rutted cart tracks).
+    if (paveR > 0 && d <= paveR) return 0.88;
+    return 0.22;
+  };
+  places.forEach((place, at) => {
+    let maxR = 0;
+    place.streets.forEach((street, rawIndex) => {
+      const rawPts = [];
+      for (let k = 0; k < street.points.length; k += 2) rawPts.push([ox + street.points[k], oz + street.points[k + 1]]);
+      const hw = Math.max(1.2, street.half);
+      const pieces = clipWayPolyline(rawPts, { hw, clipWalls: true, minArcM: 2.5 });
+      for (const pts of pieces) {
+        let pavedSum = 0;
+        const vertexPaved = new Float32Array(pts.length);
+        for (let i = 0; i < pts.length; i++) {
+          const [sx, sz] = pts[i];
+          maxR = Math.max(maxR, Math.hypot(sx - place.x, sz - place.z) + hw);
+          const pv = streetPavedAt(place, street.kind, sx, sz);
+          vertexPaved[i] = pv;
+          pavedSum += pv;
+        }
+        const st = { pts, hw, kind: street.kind, place: at, paved: pavedSum / pts.length, vertexPaved, rawIndex };
+        streets.push(st);
+        for (let i = 1; i < pts.length; i++) {
+          const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+          const seg = { ax, az, bx, bz, hw: st.hw, place: at, kind: street.kind, isEnd0: i === 1, isEnd1: i === pts.length - 1, streetRef: st };
+          segs.add(seg, Math.min(ax, bx) - st.hw, Math.min(az, bz) - st.hw, Math.max(ax, bx) + st.hw, Math.max(az, bz) + st.hw);
+          placeSegs[at].push(seg);
+        }
+      }
+    });
+    placeStreetR[at] = maxR > 0 ? Math.max(18, maxR) : 0;
+    for (const sq of place.squares) {
+      const rad = sq.rad, mean = rad.reduce((a, b) => a + b, 0) / rad.length, R = Math.max(...rad);
+      // A market is paved and a green grassed; any other open place of the model (a dance ground, a plaza, an ocara) is
+      // bare trodden ground.
+      const square = { x: ox + sq.x, z: oz + sq.z, rad, R, mean, kind: sq.kind === 'green' ? 'park' : sq.kind === 'market' ? 'square' : 'ground', place: at };
+      squares.push(square);
+    }
+  });
+  const squareRadius = (p, x, z) => {
+    const n = p.rad.length, a = Math.atan2(z - p.z, x - p.x) / (2 * Math.PI) * n, i = Math.floor(a), f = a - i;
+    return p.rad[((i % n) + n) % n] * (1 - f) + p.rad[(((i + 1) % n) + n) % n] * f;
+  };
+  const inSquare = (x, z, pad) => { for (const p of squares) { const d = Math.hypot(x - p.x, z - p.z); if (d < p.R + pad && d < squareRadius(p, x, z) + pad) return p; } return null; };
+  const snapToPlaceStreet = (at, px, pz, maxDist = 12) => {
+    let bestD = maxDist, bestPt = null, bestArterial = false;
+    for (const g of placeSegs[at]) {
+      const arterial = g.kind === 'road' || g.kind === 'mstreet' || g.kind === 'street' || g.kind === 'grid' || g.kind === 'wallst';
+      const dx = g.bx - g.ax, dz = g.bz - g.az, l2 = dx * dx + dz * dz;
+      const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((px - g.ax) * dx + (pz - g.az) * dz) / l2)) : 0;
+      const cx = g.ax + dx * t, cz = g.az + dz * t, d = Math.hypot(px - cx, pz - cz);
+      if (d >= maxDist) continue;
+      if (!arterial && d > 6) continue;
+      const mx = 0.5 * (px + cx), mz = 0.5 * (pz + cz);
+      if (isWayWet(mx, mz) || hitsClosedWall(mx, mz, 1.4) || segCrossesClosedWall(px, pz, cx, cz)) continue;
+      if ((arterial && !bestArterial) || (arterial === bestArterial && d < bestD)) {
+        bestD = d; bestPt = [cx, cz]; bestArterial = arterial;
+      }
+    }
+    return bestPt;
+  };
+  const insidePlaceCore = (px, pz) => {
+    const sq = inSquare(px, pz, 2);
+    if (sq && sq.kind !== 'park') return sq.place;
+    for (let at = 0; at < places.length; at++) {
+      const sr = placeStreetR[at];
+      if (sr <= 0) continue;
+      const distCenter = Math.hypot(px - places[at].x, pz - places[at].z);
+      if (distCenter >= sr + 6) continue;
+      const inInner = distCenter < sr - 6;
+      for (let i = 0; i < placeSegs[at].length; i++) {
+        const g = placeSegs[at][i];
+        const arterial = g.kind === 'road' || g.kind === 'mstreet' || g.kind === 'street' || g.kind === 'grid' || g.kind === 'wallst';
+        const tol = arterial ? g.hw + 4.5 : inInner ? g.hw + 8.0 : 0;
+        if (tol > 0 && segDist(px, pz, g.ax, g.az, g.bx, g.bz) < tol) return at;
+      }
+    }
+    return -1;
+  };
+  const trimRoadThroughPlaces = (cleanLine) => {
+    const dense = [];
+    for (let i = 0; i < cleanLine.length; i++) {
+      const p = cleanLine[i];
+      if (i > 0) {
+        const q = cleanLine[i - 1], segL = Math.hypot(p[0] - q[0], p[1] - q[1]);
+        let nearPlace = false;
+        if (segL > 8) {
+          const mx = (p[0] + q[0]) * 0.5, mz = (p[1] + q[1]) * 0.5, halfL = segL * 0.5 + 24;
+          for (let at = 0; at < places.length; at++) {
+            if (placeStreetR[at] > 0 && Math.hypot(mx - places[at].x, mz - places[at].z) < placeStreetR[at] + halfL) { nearPlace = true; break; }
+          }
+        }
+        if (nearPlace) {
+          const steps = Math.ceil(segL / 6);
+          for (let s = 1; s < steps; s++) dense.push([q[0] + (p[0] - q[0]) * s / steps, q[1] + (p[1] - q[1]) * s / steps]);
+        }
+      }
+      dense.push(p);
+    }
+    const out = [];
+    let cur = [], prevCore = -1;
+    for (let i = 0; i < dense.length; i++) {
+      const p = dense[i], core = insidePlaceCore(p[0], p[1]);
+      if (core >= 0) {
+        if (cur.length > 0) {
+          const junction = snapToPlaceStreet(core, cur[cur.length - 1][0], cur[cur.length - 1][1]);
+          if (junction) cur.push(junction);
+          if (cur.length >= 2) out.push(cur);
+          cur = [];
+        }
+        prevCore = core;
+      } else {
+        if (cur.length === 0 && prevCore >= 0) {
+          const junction = snapToPlaceStreet(prevCore, p[0], p[1]);
+          if (junction) cur.push(junction);
+        }
+        cur.push(p);
+        prevCore = -1;
+      }
+    }
+    if (cur.length >= 2) out.push(cur);
+    return out;
+  };
+  const roads = [];
+  for (const road of board.roads ?? []) {
+    const rawLine = [];
+    for (let k = 0; k < road.points.length; k += 2) rawLine.push([ox + road.points[k], oz + road.points[k + 1]]);
+    if (rawLine.length < 2) continue;
+    const clippedChunks = clipWayPolyline(rawLine, { hw: 2.6, clipWalls: true, minArcM: 4.0 });
+    for (const chunk of clippedChunks) {
+      const pieces = trimRoadThroughPlaces(chunk);
+      for (const line of pieces) {
+        if (polylineArc(line) < 4) continue;
+        roads.push(line);
+        for (let i = 1; i < line.length; i++) {
+          const [ax, az] = line[i - 1], [bx, bz] = line[i], hw = 2.6;
+          segs.add({ ax, az, bx, bz, hw, road: true }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
+        }
+      }
+    }
+  }
+  // Dry/wall-clip rural farm tracks first, then prune any disconnected component > 38 m from every road and street.
+  const rawLanes = board.lanes ?? [];
+  const laneClippedSegs = [];
+  for (let k = 0; k + 3 < rawLanes.length; k += 4) {
+    const clipped = clipWayPolyline(
+      [[ox + rawLanes[k], oz + rawLanes[k + 1]], [ox + rawLanes[k + 2], oz + rawLanes[k + 3]]],
+      { hw: 1.15, clipWalls: true, minArcM: 2.5, maxSegLen: Infinity },
+    );
+    for (const pts of clipped) {
+      for (let j = 1; j < pts.length; j++) {
+        laneClippedSegs.push({ ax: pts[j - 1][0], az: pts[j - 1][1], bx: pts[j][0], bz: pts[j][1] });
+      }
+    }
+  }
+  const sanitizedLanes = [];
+  const sanitizedLanesLocal = [];
+  if (laneClippedSegs.length > 0) {
+    const epHash = makeHash(8);
+    for (let i = 0; i < laneClippedSegs.length; i++) {
+      const s = laneClippedSegs[i];
+      epHash.add({ i, x: s.ax, z: s.az }, s.ax - 4, s.az - 4, s.ax + 4, s.az + 4);
+      epHash.add({ i, x: s.bx, z: s.bz }, s.bx - 4, s.bz - 4, s.bx + 4, s.bz + 4);
+    }
+    const seen = new Uint8Array(laneClippedSegs.length);
+    for (let i = 0; i < laneClippedSegs.length; i++) {
+      if (seen[i]) continue;
+      const comp = [], queue = [i];
+      seen[i] = 1;
+      let anchored = false;
+      while (queue.length > 0) {
+        const u = queue.pop();
+        const s = laneClippedSegs[u];
+        comp.push(s);
+        if (!anchored) {
+          for (const [px, pz] of [[s.ax, s.az], [s.bx, s.bz]]) {
+            if (segs.some(px, pz, 42, (g) => !g.lane && segDist(px, pz, g.ax, g.az, g.bx, g.bz) <= 38)) { anchored = true; break; }
+          }
+        }
+        for (const [px, pz] of [[s.ax, s.az], [s.bx, s.bz]]) {
+          epHash.some(px, pz, 4, (o) => {
+            if (!seen[o.i] && Math.hypot(o.x - px, o.z - pz) <= 3.8) {
+              seen[o.i] = 1;
+              queue.push(o.i);
+            }
+            return false;
+          });
+        }
+      }
+      if (!anchored) continue;
+      for (const s of comp) {
+        const hw = 1.15;
+        sanitizedLanes.push([s.ax, s.az, s.bx, s.bz]);
+        sanitizedLanesLocal.push(s.ax - ox, s.az - oz, s.bx - ox, s.bz - oz);
+        segs.add({ ax: s.ax, az: s.az, bx: s.bx, bz: s.bz, hw, lane: true }, Math.min(s.ax, s.bx) - hw, Math.min(s.az, s.bz) - hw, Math.max(s.ax, s.bx) + hw, Math.max(s.az, s.bz) + hw);
+      }
+    }
+  }
+  const streetEdge = (x, z, reach) => { let bd = reach; segs.some(x, z, reach + 6, (g) => { const d = segDist(x, z, g.ax, g.az, g.bx, g.bz) - g.hw; if (d < bd) bd = d; }); return bd; };
+
+  /* ---- palisades: earthen towns lay stake circuits after streets so ways open cleanly through them ---- */
+  let palisadeLengths = 0;
+  const stakes = (cx, cz, rad, kind, gateAngles, standing = null) => {
+    const n = rad.length, corner = (k) => { const a = (k % n) / n * 2 * Math.PI; return [cx + Math.cos(a) * rad[k % n], cz + Math.sin(a) * rad[k % n]]; };
+    const openings = gateAngles.map((angle) => { const at = ((angle / (2 * Math.PI) * n) % n + n) % n, k = Math.floor(at), f = at - k, [ax, az] = corner(k), [bx, bz] = corner(k + 1); return [ax + (bx - ax) * f, az + (bz - az) * f]; });
+    const per = 3, unit = per * NATIVE_PALISADE.stake, counts = NATIVE_PALISADE.stakes.map((st) => st / per), width = CITY_BUILDING_TYPES[CITY_TYPE.PALISADE].width;
+    const laid = [];
+    for (let k = 0; k < n; k++) {
+      if ((kind && kind[k] === BOARD_WALL_CLIFF) || (standing && !standing[k])) continue;
+      const [ax, az] = corner(k), [bx, bz] = corner(k + 1);
+      if (Math.hypot(bx - ax, bz - az) < 0.5) continue;
+      for (const run of sections(ax, az, bx, bz, { unit, counts, past: 0.1, cover: true, sink: 0.35 })) {
+        const { x, z, yaw, half: halfR, ux, uz } = run, x0 = x - ux * halfR, z0 = z - uz * halfR, x1 = x + ux * halfR, z1 = z + uz * halfR;
+        if (!inside(x, z, 20) || heightAt(x, z) <= BOARD_DRY_M || hitsRiverCorridor(footprint(x, z, 1.2, 2 * halfR, yaw), 0)) continue;
+        if (openings.some(([gx, gz]) => Math.hypot(gx - x, gz - z) < 3.4 + halfR)) continue;
+        if ([[x0, z0], [x, z], [x1, z1]].some(([px, pz]) => streetEdge(px, pz, 3) < 0.6)) continue;
+        const f = footprint(x, z, width, 2 * halfR, yaw);
+        if (taken(f, 0.3)) continue;
+        laid.push({ run, f });
+      }
+    }
+    for (const { run, f } of laid) {
+      pushTyped(cityVariant(CITY_TYPE.PALISADE, null, 2 * run.half), run.x, seatRun(run), run.z, run.yaw, 0.5, 0);
+      keep(f); palisadeLengths++;
+    }
+  };
+  for (const place of places) {
+    if (place.wall && place.earthen) stakes(place.x, place.z, place.wall.rad, place.wall.kind, place.wall.gates, place.wall.built ?? null);
   }
 
   /* ---- works: the forts, batteries and towers the record names, each where the model set it, in its year's form ---- */
@@ -1237,7 +1490,11 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   }
   // The buildings the place's record pins at their sites (js/place-landmarks.js), clear of the waterfront and before
   // the model's own, which stand clear of them.
-  const landmarks = layPlaceLandmarks({ port: baked.port, year: baked.year ?? region.year ?? 1550, region, heightAt, inlandAt: shoreAt, inside, taken, keep, occupy, seatBlock, pushBlock, pushTyped, typedTypes, rr });
+  const landmarkBlocked = (f) => hitsRiverCorridor(f, 0.5) || segs.some(
+    f.x, f.z, Math.hypot(f.w, f.d) * 0.5 + 10,
+    (g) => (g.road || g.kind === 'road' || g.kind === 'mstreet') && segRectDist(f, g.ax, g.az, g.bx, g.bz) < g.hw + 0.8,
+  );
+  const landmarks = layPlaceLandmarks({ port: baked.port, year: baked.year ?? region.year ?? 1550, region, heightAt, inlandAt: shoreAt, inside, taken, blocked: landmarkBlocked, keep, occupy, seatBlock, pushBlock, pushTyped, typedTypes, rr });
 
   /* ---- buildings: each one the model stood, as this game's type of that size, turned to its street ---- */
   const { count, stand, form, kinds, names = null, name: nameOf = null, trades = null, trade: tradeOf = null } = board.buildings, arches = board.arches;
@@ -1374,7 +1631,18 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       return [0, 0];
     };
     segs.some(fp.x, fp.z, Reach, (g) => {
-      const c = segRectDist(fp, g.ax, g.az, g.bx, g.bz) - g.hw;
+      let ax = g.ax, az = g.az, bx = g.bx, bz = g.bz;
+      // Church and mill access alleys start right at the building face in Castle & Commons: ignore the terminal 2.5 m
+      // stub of a narrow dead-end alley/lane so churches and mills are not nudged or dropped by their own doorway path.
+      if ((g.kind === 'alley' || g.kind === 'lane') && g.hw <= 1.55 && (g.isEnd0 || g.isEnd1)) {
+        const dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz);
+        const trim0 = g.isEnd0 ? 2.5 : 0, trim1 = g.isEnd1 ? 2.5 : 0;
+        if (L <= trim0 + trim1 + 0.25) return false;
+        const ux = dx / L, uz = dz / L;
+        ax += ux * trim0; az += uz * trim0;
+        bx -= ux * trim1; bz -= uz * trim1;
+      }
+      const c = segRectDist(fp, ax, az, bx, bz) - g.hw;
       if (c < minC) {
         minC = c;
         roadHit = Boolean(g.road);
@@ -1501,7 +1769,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
           const cx = x + pxDir * step, cz = z + pzDir * step;
           if (!inside(cx, cz, 12) || heightAt(cx, cz) < BOARD_DRY_M) continue;
           const cand = footprint(cx, cz, front, depth, yaw);
-          if (taken(cand, 0.8) || hitsRiverCorridor(cand, 0)) continue;
+          if (taken(cand, 0.8) || overlapsPlaced(cand, 0.45) || hitsRiverCorridor(cand, 0)) continue;
           const nextWc = wayClearance(cand);
           if (hitsRiverCorridor(f, 0) || nextWc.clearance > wc.clearance + 0.25) {
             bx = cx; bz = cz; f = cand; wc = nextWc;
@@ -1563,29 +1831,216 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   }
   markStood(-1);
 
+  /* ---- post-building street cleanup: retire redundant C&C quay stripes & orphan dead-end alleys ---- */
+  {
+    const retired = new Set();
+    for (let si = 0; si < streets.length; si++) {
+      const st = streets[si];
+      const qRun = quaysOf[st.place];
+      if (st.kind === 'quay' && qRun && qRun.length > 0) {
+        let nearPhysQuay = false, hasBuilding = false;
+        for (const [px, pz] of st.pts) {
+          if (!nearPhysQuay && qRun.some((q) => Math.hypot(q.x - px, q.z - pz) <= Math.max(q.width, q.length) * 0.5 + 24)) nearPhysQuay = true;
+          if (!hasBuilding && placed.some(px, pz, 18, (o) => !o.isWharf && rectDist(o, px, pz) <= 14)) hasBuilding = true;
+        }
+        if (nearPhysQuay || !hasBuilding) { retired.add(st); continue; }
+      }
+      if ((st.kind === 'lane' || st.kind === 'alley') && st.rawIndex > 0) {
+        let hasBldg = false;
+        for (const [px, pz] of st.pts) {
+          if (placed.some(px, pz, 24, (o) => rectDist(o, px, pz) <= 22) || solids.some(px, pz, 24, (o) => rectDist(o, px, pz) <= 22)) { hasBldg = true; break; }
+          if (inSquare(px, pz, 22)) { hasBldg = true; break; }
+        }
+        if (!hasBldg) {
+          const p0 = st.pts[0], p1 = st.pts[st.pts.length - 1];
+          const conn0 = segs.some(p0[0], p0[1], 8, (g) => g.streetRef !== st && segDist(p0[0], p0[1], g.ax, g.az, g.bx, g.bz) <= g.hw + 3.5);
+          const conn1 = segs.some(p1[0], p1[1], 8, (g) => g.streetRef !== st && segDist(p1[0], p1[1], g.ax, g.az, g.bx, g.bz) <= g.hw + 3.5);
+          if (!(conn0 && conn1)) retired.add(st);
+        }
+      }
+    }
+    if (retired.size > 0) {
+      for (let i = streets.length - 1; i >= 0; i--) if (retired.has(streets[i])) streets.splice(i, 1);
+      segs = makeHash(24);
+      for (let at = 0; at < placeSegs.length; at++) placeSegs[at].length = 0;
+      for (const st of streets) {
+        const pts = st.pts;
+        for (let i = 1; i < pts.length; i++) {
+          const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+          const seg = { ax, az, bx, bz, hw: st.hw, place: st.place, kind: st.kind, isEnd0: i === 1, isEnd1: i === pts.length - 1, streetRef: st };
+          segs.add(seg, Math.min(ax, bx) - st.hw, Math.min(az, bz) - st.hw, Math.max(ax, bx) + st.hw, Math.max(az, bz) + st.hw);
+          placeSegs[st.place].push(seg);
+        }
+      }
+      for (const line of roads) {
+        for (let i = 1; i < line.length; i++) {
+          const [ax, az] = line[i - 1], [bx, bz] = line[i], hw = 2.6;
+          segs.add({ ax, az, bx, bz, hw, road: true }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
+        }
+      }
+      for (const [ax, az, bx, bz] of sanitizedLanes) {
+        const hw = 1.15;
+        segs.add({ ax, az, bx, bz, hw, lane: true }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
+      }
+    }
+  }
+
   /* ---- the way to each quay: from the back of its run to the nearest of its place's streets or the roads ---- */
-  // Laid once the buildings stand, so that it finds its way between them, and before the fences, fields and trees, which
-  // keep clear of it as of any street: straight from the back of a section of the run (its middle first) to the nearest
-  // point of the place's streets or a road it can reach over dry ground, clear of every building and river's channel and
-  // no steeper than a laden cart climbs. A quay with no such way is left as it is.
-  const QUAY_WAY_HW = 2.2, QUAY_WAY_REACH_M = 600, QUAY_WAY_GRADE = 0.16;
+  // Laid once all buildings stand, checking BOTH masonry solids and residential houses (`placed`), rivers and closed
+  // walls; falls back to a bounded 2.5 m A* detour around standing houses when no straight chord is clear.
+  const QUAY_WAY_HW = 2.2, QUAY_WAY_REACH_M = 480, QUAY_WAY_GRADE = 0.22;
   quaysOf.forEach((run, at) => {
     if (!run.length) return;
     const ways = [...placeSegs[at]];
     for (const line of roads) for (let i = 1; i < line.length; i++) ways.push({ ax: line[i - 1][0], az: line[i - 1][1], bx: line[i][0], bz: line[i][1], hw: 2.6 });
     if (!ways.length) return;
     const mid = (run.length - 1) / 2, order = run.map((q, i) => i).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid));
-    const clear = (ax, az, bx, bz) => {
-      const L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 3));
+    const quayPointBlocked = (x, z, pad = QUAY_WAY_HW) => {
+      if (!inside(x, z, 4) || heightAt(x, z) < 0.22) return true;
+      if (hitsClosedWall(x, z, pad)) return true;
+      if (riverSegs.some(x, z, 24, (g) => segDist(x, z, g.ax, g.az, g.bx, g.bz) < g.channel + pad)) return true;
+      if (solids.some(x, z, 40, (o) => rectDist(o, x, z) < pad)) return true;
+      if (placed.some(x, z, 28, (o) => !o.isWharf && rectDist(o, x, z) < pad)) return true;
+      return false;
+    };
+    const clear = (ax, az, bx, bz, pad = QUAY_WAY_HW) => {
+      const L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 2.5));
       let h0 = heightAt(ax, az);
+      if (segCrossesClosedWall(ax, az, bx, bz)) return false;
       for (let i = 1; i <= n; i++) {
         const x = ax + (bx - ax) * i / n, z = az + (bz - az) * i / n, h = heightAt(x, z);
-        if (!inside(x, z, 4) || h < 0.2 || Math.abs(h - h0) > QUAY_WAY_GRADE * L / n) return false;
-        if (riverSegs.some(x, z, 24, (g) => segDist(x, z, g.ax, g.az, g.bx, g.bz) < g.channel + QUAY_WAY_HW)) return false;
-        if (solids.some(x, z, 40, (o) => rectDist(o, x, z) < QUAY_WAY_HW)) return false;
+        if (Math.abs(h - h0) > QUAY_WAY_GRADE * L / n) return false;
+        if (quayPointBlocked(x, z, pad)) return false;
         h0 = h;
       }
       return true;
+    };
+    const routeQuayAStar = (ax, az, targets) => {
+      if (!targets.length) return null;
+      const cell = 2.5;
+      let minX = ax, maxX = ax, minZ = az, maxZ = az;
+      for (const tg of targets) {
+        minX = Math.min(minX, tg.x); maxX = Math.max(maxX, tg.x);
+        minZ = Math.min(minZ, tg.z); maxZ = Math.max(maxZ, tg.z);
+      }
+      minX -= 36; maxX += 36; minZ -= 36; maxZ += 36;
+      const nx = Math.ceil((maxX - minX) / cell) + 1, nz = Math.ceil((maxZ - minZ) / cell) + 1;
+      if (nx * nz > 24000) return null;
+      const toIdx = (x, z) => {
+        const ix = Math.round((x - minX) / cell), iz = Math.round((z - minZ) / cell);
+        return (ix < 0 || iz < 0 || ix >= nx || iz >= nz) ? -1 : iz * nx + ix;
+      };
+      const start = toIdx(ax, az);
+      if (start < 0) return null;
+      const goals = new Set();
+      let gxSum = 0, gzSum = 0;
+      for (const tg of targets) {
+        const gi = toIdx(tg.x, tg.z);
+        if (gi >= 0) { goals.add(gi); gxSum += tg.x; gzSum += tg.z; }
+      }
+      if (!goals.size) return null;
+      const hx0 = gxSum / goals.size, hz0 = gzSum / goals.size;
+      const N = nx * nz;
+      const blockedCell = new Int8Array(N); // 0 unknown, 1 free, -1 blocked
+      const hCache = new Float32Array(N);
+      const isFree = (idx) => {
+        if (idx === start || goals.has(idx)) {
+          if (blockedCell[idx] === 0) {
+            const cx = minX + (idx % nx) * cell, cz = minZ + Math.floor(idx / nx) * cell;
+            hCache[idx] = heightAt(cx, cz);
+            blockedCell[idx] = 1;
+          }
+          return true;
+        }
+        const v = blockedCell[idx];
+        if (v !== 0) return v > 0;
+        const cx = minX + (idx % nx) * cell, cz = minZ + Math.floor(idx / nx) * cell;
+        hCache[idx] = heightAt(cx, cz);
+        const bad = quayPointBlocked(cx, cz, 1.55);
+        blockedCell[idx] = bad ? -1 : 1;
+        return !bad;
+      };
+      isFree(start);
+      const gScore = new Float32Array(N).fill(Infinity);
+      const parent = new Int32Array(N).fill(-1);
+      const closed = new Uint8Array(N);
+      const heapF = [], heapI = [];
+      const push = (f, idx) => {
+        let p = heapI.length;
+        heapF.push(f); heapI.push(idx);
+        while (p > 0) {
+          const up = (p - 1) >> 1;
+          if (heapF[up] <= f) break;
+          heapF[p] = heapF[up]; heapI[p] = heapI[up];
+          p = up;
+        }
+        heapF[p] = f; heapI[p] = idx;
+      };
+      const pop = () => {
+        const top = heapI[0], f = heapF.pop(), idx = heapI.pop();
+        const len = heapI.length;
+        if (len) {
+          let p = 0;
+          for (;;) {
+            let c = p * 2 + 1;
+            if (c >= len) break;
+            if (c + 1 < len && heapF[c + 1] < heapF[c]) c++;
+            if (heapF[c] >= f) break;
+            heapF[p] = heapF[c]; heapI[p] = heapI[c];
+            p = c;
+          }
+          heapF[p] = f; heapI[p] = idx;
+        }
+        return top;
+      };
+      gScore[start] = 0;
+      push(Math.hypot(ax - hx0, az - hz0), start);
+      const dirs = [[1, 0, cell], [-1, 0, cell], [0, 1, cell], [0, -1, cell], [1, 1, cell * Math.SQRT2], [1, -1, cell * Math.SQRT2], [-1, 1, cell * Math.SQRT2], [-1, -1, cell * Math.SQRT2]];
+      let hit = -1, expanded = 0;
+      while (heapI.length && expanded < 8000) {
+        const cur = pop();
+        if (closed[cur]) continue;
+        closed[cur] = 1;
+        expanded++;
+        if (goals.has(cur)) { hit = cur; break; }
+        const ci = cur % nx, cj = Math.floor(cur / nx), ch = hCache[cur];
+        for (const [di, dj, stepLen] of dirs) {
+          const ni = ci + di, nj = cj + dj;
+          if (ni < 0 || nj < 0 || ni >= nx || nj >= nz) continue;
+          const nb = nj * nx + ni;
+          if (closed[nb] || !isFree(nb)) continue;
+          if (di && dj && (!isFree(cj * nx + ni) || !isFree(nj * nx + ci))) continue;
+          const grade = Math.abs(hCache[nb] - ch) / stepLen;
+          if (grade > QUAY_WAY_GRADE + 0.04) continue;
+          const ng = gScore[cur] + stepLen * (1 + 4 * grade * grade);
+          if (ng < gScore[nb]) {
+            gScore[nb] = ng;
+            parent[nb] = cur;
+            const nwx = minX + ni * cell, nwz = minZ + nj * cell;
+            push(ng + Math.hypot(nwx - hx0, nwz - hz0) * 0.85, nb);
+          }
+        }
+      }
+      if (hit < 0) return null;
+      const rev = [];
+      for (let c = hit; c >= 0; c = parent[c]) rev.push([minX + (c % nx) * cell, minZ + Math.floor(c / nx) * cell]);
+      rev.reverse();
+      rev[0] = [ax, az];
+      const match = targets.reduce((best, tg) => {
+        const d = Math.hypot(tg.x - rev[rev.length - 1][0], tg.z - rev[rev.length - 1][1]);
+        return (!best || d < best.d) ? { tg, d } : best;
+      }, null);
+      if (match) rev[rev.length - 1] = [match.tg.x, match.tg.z];
+      // String-pull smoothing while preserving full house/solid/river/wall clearance.
+      const smooth = [rev[0]];
+      let i = 0;
+      while (i < rev.length - 1) {
+        let j = rev.length - 1;
+        while (j > i + 1 && !clear(rev[i][0], rev[i][1], rev[j][0], rev[j][1], 1.55)) j--;
+        smooth.push(rev[j]);
+        i = j;
+      }
+      return smooth;
     };
     for (const k of order) {
       const q = run[k], nx = Math.sin(q.yaw), nz = Math.cos(q.yaw);
@@ -1596,20 +2051,63 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         const x = g.ax + dx * t, z = g.az + dz * t;
         return { x, z, d: Math.hypot(x - ax, z - az) };
       }).filter((e) => e.d <= QUAY_WAY_REACH_M).sort((a, b) => a.d - b.d);
-      const end = ends.slice(0, 12).find((e) => e.d < 1 || clear(ax, az, e.x, e.z));
-      if (!end) continue;
-      const pts = [[q.x + nx * (q.length / 2 - 0.5), q.z + nz * (q.length / 2 - 0.5)], [ax, az], [end.x, end.z]];
+      const direct = ends.slice(0, 12).find((e) => e.d < 1 || clear(ax, az, e.x, e.z));
+      let route = direct ? [[ax, az], [direct.x, direct.z]] : routeQuayAStar(ax, az, ends.filter((e) => e.d <= 240).slice(0, 6));
+      if (!route || route.length < 2) continue;
+      const pts = [[q.x + nx * (q.length / 2 - 0.5), q.z + nz * (q.length / 2 - 0.5)], ...route];
       const st = { pts, hw: QUAY_WAY_HW, kind: 'street', place: at, paved: 1, quay: true };
       streets.push(st);
       for (let i = 1; i < pts.length; i++) {
         const [sx, sz] = pts[i - 1], [ex, ez] = pts[i];
-        segs.add({ ax: sx, az: sz, bx: ex, bz: ez, hw: QUAY_WAY_HW, place: at }, Math.min(sx, ex) - QUAY_WAY_HW, Math.min(sz, ez) - QUAY_WAY_HW, Math.max(sx, ex) + QUAY_WAY_HW, Math.max(sz, ez) + QUAY_WAY_HW);
+        const seg = { ax: sx, az: sz, bx: ex, bz: ez, hw: QUAY_WAY_HW, place: at, kind: 'street', streetRef: st };
+        segs.add(seg, Math.min(sx, ex) - QUAY_WAY_HW, Math.min(sz, ez) - QUAY_WAY_HW, Math.max(sx, ex) + QUAY_WAY_HW, Math.max(sz, ez) + QUAY_WAY_HW);
+        placeSegs[at].push(seg);
       }
-      const paved = pts.filter(([x, z]) => inside(x, z, 4)).map(([x, z]) => [x, z, QUAY_WAY_HW * 2, 1]);
-      if (paved.length > 1) paving.push({ points: paved });
       break;
     }
   });
+
+  /* ---- build paving ONCE from finalized sanitized streets, squares (exact polygons), roads and lanes ---- */
+  for (const st of streets) {
+    const pts = st.pts;
+    if (!pts || pts.length < 2) continue;
+    const width = st.hw * 2;
+    const vp = st.vertexPaved;
+    let run = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [px, pz] = pts[i];
+      if (!inside(px, pz, 4)) {
+        if (run.length >= 2) paving.push({ points: run });
+        run = [];
+        continue;
+      }
+      run.push([px, pz, width, vp ? vp[i] : st.paved]);
+    }
+    if (run.length >= 2) paving.push({ points: run });
+  }
+  for (const sq of squares) {
+    if (sq.kind === 'square' && inside(sq.x, sq.z, 4)) {
+      paving.push({ poly: { x: sq.x, z: sq.z, rad: sq.rad, R: sq.R }, paved: 1 });
+    }
+  }
+  for (const line of roads) {
+    let run = [];
+    for (let i = 0; i < line.length; i++) {
+      const [px, pz] = line[i];
+      if (!inside(px, pz, 4)) {
+        if (run.length >= 2) paving.push({ points: run });
+        run = [];
+        continue;
+      }
+      run.push([px, pz, 5.2, 0.48]);
+    }
+    if (run.length >= 2) paving.push({ points: run });
+  }
+  for (const [ax, az, bx, bz] of sanitizedLanes) {
+    if (inside(ax, az, 4) && inside(bx, bz, 4)) {
+      paving.push({ points: [[ax, az, 2.3, 0.22], [bx, bz, 2.3, 0.22]] });
+    }
+  }
 
   /* ---- the open places: a well on a green; on a market place its cross, and stalls round it ---- */
   const furniture = [];
@@ -1651,45 +2149,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const dry = (x, z, pad = 6) => inside(x, z, pad) && heightAt(x, z) > BOARD_DRY_M && !hitsRiverCorridor(footprint(x, z, 6, 6, 0), 1.0);
   // A run of fence from one point to another, a section at a time, each on its own ground; none where a building
   // stands or a street runs through.
-  const spans = works.trackBridges ?? [];
-  const measureRiverCrossingAt = (bx, bz, ux, uz) => {
-    const lx = bx - ox, lz = bz - oz;
-    let bestD = 32, best = null;
-    for (const river of rivers) {
-      const pts = river?.points;
-      if (!pts || pts.length < 6) continue;
-      for (let j = 0; j + 5 < pts.length; j += 3) {
-        const cx = pts[j], cz = pts[j + 1], dx = pts[j + 3], dz = pts[j + 4];
-        const rx = dx - cx, rz = dz - cz, l2 = rx * rx + rz * rz;
-        const u = l2 > 1e-6 ? Math.max(0, Math.min(1, ((lx - cx) * rx + (lz - cz) * rz) / l2)) : 0;
-        const px = cx + rx * u, pz = cz + rz * u, d = Math.hypot(lx - px, lz - pz);
-        if (d < bestD) {
-          bestD = d;
-          const hw = pts[j + 2] + (pts[j + 5] - pts[j + 2]) * u;
-          const rLen = Math.sqrt(l2) || 1;
-          const sine = Math.abs(ux * rz - uz * rx) / rLen;
-          const s0 = Math.floor(j / 3), s1 = s0 + 1;
-          const lv0 = Number.isFinite(river.levels?.[s0]) ? river.levels[s0] : heightAt(ox + cx, oz + cz) - 0.55;
-          const lv1 = Number.isFinite(river.levels?.[s1]) ? river.levels[s1] : heightAt(ox + dx, oz + dz) - 0.55;
-          const wy = Math.max(0.05, lv0 + (lv1 - lv0) * u);
-          best = { hw, span: (2 * hw) / Math.max(0.42, sine), wy };
-        }
-      }
-    }
-    return best;
-  };
-  const trackBridgeSpecs = [];
-  for (let k = 0; k + 5 < spans.length; k += 6) {
-    const x = ox + spans[k], z = oz + spans[k + 1], ux = spans[k + 2], uz = spans[k + 3];
-    const crossing = measureRiverCrossingAt(x, z, ux, uz);
-    const span = Math.max(6, spans[k + 4], crossing ? crossing.span : 0);
-    trackBridgeSpecs.push({ x, z, ux, uz, span, isStone: Boolean(spans[k + 5]), crossing });
-  }
   // On a bridge and at its two ±6 m approaches the way is open: no fence is run across it.
-  const inBridgeStrip = (x, z, bx, bz, ux, uz, halfLen, halfW) => {
-    const dx = x - bx, dz = z - bz;
-    return Math.abs(dx * ux + dz * uz) < halfLen && Math.abs(dx * uz - dz * ux) < halfW;
-  };
   const bridged = (x, z) => {
     for (const tb of trackBridgeSpecs) {
       if (inBridgeStrip(x, z, tb.x, tb.z, tb.ux, tb.uz, tb.span / 2 + 6, 4.5)) return true;
@@ -1700,7 +2160,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
     return false;
   };
-  const snapRoadOrStreet = (bx, bz, outX, outZ, halfLen, px, pz, maxDist = 28) => {
+  const snapRoadOrStreet = (bx, bz, outX, outZ, halfLen, px, pz, maxDist = 12) => {
     let bestD = maxDist, bestPt = null;
     segs.some(px, pz, maxDist + 16, (g) => {
       const dx = g.bx - g.ax, dz = g.bz - g.az, l2 = dx * dx + dz * dz;
@@ -1712,26 +2172,53 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     });
     return bestPt;
   };
-  const stampBridgeApproach = (bx, bz, ux, uz, length, width, deckY = null) => {
+  const bridgeChordClear = (ax, az, bx, bz, pad = 1.6) => {
+    if (segCrossesClosedWall(ax, az, bx, bz)) return false;
+    const L = Math.hypot(bx - ax, bz - az), steps = Math.max(1, Math.ceil(L / 2.5));
+    for (let s = 1; s <= steps; s++) {
+      const x = ax + (bx - ax) * s / steps, z = az + (bz - az) * s / steps;
+      if (!inside(x, z, 4) || heightAt(x, z) < 0.22) return false;
+      if (hitsClosedWall(x, z, pad)) return false;
+      if (riverSegs.some(x, z, 20, (g) => segDist(x, z, g.ax, g.az, g.bx, g.bz) < g.channel - 0.1)) return false;
+      if (solids.some(x, z, 28, (o) => rectDist(o, x, z) < pad)) return false;
+      if (placed.some(x, z, 22, (o) => !o.isWharf && rectDist(o, x, z) < pad)) return false;
+    }
+    return true;
+  };
+  const stampBridgeApproach = (bx, bz, ux, uz, length, width, deckY = null, isStone = true) => {
     const halfLen = length * 0.5;
+    const baseW = isStone ? Math.max(4.4, width) : Math.min(3.0, Math.max(2.2, width));
+    const pDeck = isStone ? 0.88 : 0.35;
+    const pMid = isStone ? 0.78 : 0.30;
+    const pEnd = isStone ? 0.68 : 0.24;
     for (const dir of [-1, 1]) {
       const outX = ux * dir, outZ = uz * dir;
       const ex = bx + outX * halfLen, ez = bz + outZ * halfLen;
       const inX = ex - outX * 2.0, inZ = ez - outZ * 2.0;
       const hBank = heightAt(ex + outX * 3.5, ez + outZ * 3.5);
       const drop = Number.isFinite(deckY) ? Math.max(0, deckY - hBank) : 0;
-      const rampRun = Math.max(5.5, Math.min(20.0, 4.5 + drop * 4.2));
+      const rampRun = Math.max(5.5, Math.min(18.0, 4.5 + drop * 4.0));
       const midX = ex + outX * (rampRun * 0.5), midZ = ez + outZ * (rampRun * 0.5);
       const extX = ex + outX * rampRun, extZ = ez + outZ * rampRun;
-      const snap = snapRoadOrStreet(bx, bz, outX, outZ, halfLen, extX, extZ, 32);
-      const rawPts = [
-        [inX, inZ, width, 0.88],
-        [ex, ez, width, 0.88],
-        [midX, midZ, Math.max(4.4, width * 0.95), 0.80],
-        [extX, extZ, Math.max(4.4, width * 0.9), 0.72],
-        ...(snap ? [[snap[0], snap[1], 5.0, 0.58]] : []),
-      ].filter(([qx, qz]) => inside(qx, qz, 4));
-      if (rawPts.length >= 2) paving.push({ points: rawPts });
+      const snapCand = snapRoadOrStreet(bx, bz, outX, outZ, halfLen, extX, extZ, 12);
+      const snap = snapCand && bridgeChordClear(extX, extZ, snapCand[0], snapCand[1], isStone ? 1.8 : 1.2) ? snapCand : null;
+      const seq = [
+        [inX, inZ, baseW, pDeck],
+        [ex, ez, baseW, pDeck],
+        [midX, midZ, baseW * 0.95, pMid],
+        [extX, extZ, baseW * 0.9, pEnd],
+        ...(snap ? [[snap[0], snap[1], isStone ? Math.min(5.0, baseW) : baseW * 0.85, isStone ? 0.56 : 0.24]] : []),
+      ];
+      let run = [];
+      for (const pt of seq) {
+        if (!inside(pt[0], pt[1], 4)) {
+          if (run.length >= 2) paving.push({ points: run });
+          run = [];
+          continue;
+        }
+        run.push(pt);
+      }
+      if (run.length >= 2) paving.push({ points: run });
     }
   };
   // Weld/miter torn roadside corners on legacy unmitered baked boards (`(flag & 4) === 0`), split any fence
@@ -1945,13 +2432,14 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     const width = isStone ? WORKS_BRIDGE.widths[0] : CITY_BUILDING_TYPES[CITY_TYPE.FOOTBRIDGE].width;
     const { length: totalLen, cityIndices, ramps } = layBridge(x, z, ux, uz, span + 4.0, deck, isStone, width);
     bridges.push({ x, z, ux, uz, length: totalLen, halfWidth: width * 0.5, deckY: deck, span, isStone, cityIndices, ramps, collapsed: false });
-    stampBridgeApproach(x, z, ux, uz, totalLen, width, deck);
+    stampBridgeApproach(x, z, ux, uz, totalLen, width, deck, isStone);
   }
   // A road's or arterial street's bridge where it crosses a river: stone, the road's width, bank to bank in arches.
   for (const q of roadCrossings) {
     const x = ox + q.x, z = oz + q.z, reach = Math.max(4.5, q.span / 2 + 2.6);
     if (!inside(x, z, 12)) continue;
     if (bridges.some((b) => Math.hypot(b.x - x, b.z - z) < 14)) continue;
+    if (!segs.some(x, z, reach + 22, (g) => segDist(x, z, g.ax, g.az, g.bx, g.bz) <= reach + 14)) continue;
     const hA = heightAt(x - q.ux * (reach + 1.5), z - q.uz * (reach + 1.5));
     const hB = heightAt(x + q.ux * (reach + 1.5), z + q.uz * (reach + 1.5));
     if (Math.max(hA, hB) <= 0.12) continue;
@@ -1962,7 +2450,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     const bridgeWidth = isStone ? BOARD_ROAD_BRIDGE.width : CITY_BUILDING_TYPES[CITY_TYPE.FOOTBRIDGE].width;
     const { length, cityIndices, ramps } = layBridge(x, z, q.ux, q.uz, reach * 2, deck, isStone, bridgeWidth);
     bridges.push({ x, z, ux: q.ux, uz: q.uz, length, halfWidth: bridgeWidth * 0.5, deckY: deck, span: q.span, isStone, cityIndices, ramps, collapsed: false });
-    stampBridgeApproach(x, z, q.ux, q.uz, length, bridgeWidth, deck);
+    stampBridgeApproach(x, z, q.ux, q.uz, length, bridgeWidth, deck, isStone);
     built.roadBridges++;
   }
   // A churchyard: a dry-stone wall about it, and its graves as they are dug.
@@ -3512,6 +4000,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   };
   return {
     plan, town, roads, parcelAt, places, seat, inlandWater, ponds, herds, rebuildHerds, loneTrees, bridges,
+    wallCurtains: builtWallSegments,
     riverCut: riverCuts.length ? { cuts: riverCuts, bankVerts: new Float32Array(bankVerts), bankIndices: new Uint32Array(bankIndices) } : null,
     riverReaches,
     // Who mans the seat, by the model's own roll on the board's day: its port's posts are manned from it (js/crew.js).
@@ -3531,7 +4020,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     // Each furlong's figure too (world metres, x and z in turn), so that what grows in it ends where it ends
     // (js/meadow-crops.js), not at the index's cells.
     stamp: {
-      size, index, uses, figures, roads, streets, squares, lots, town: urban, lanes: board.lanes, rivers: rivers.map((river) => river.points), bridges,
+      size, index, uses, figures, roads, streets, squares, lots, town: urban, lanes: sanitizedLanesLocal, rivers: rivers.map((river) => river.points), bridges,
       origin: { x: ox, z: oz }, span: region.span,
     },
   };

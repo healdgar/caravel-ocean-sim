@@ -168,6 +168,24 @@ struct Way {
   let alpha = in.colour.a * thin * clamp((reach + 0.5 * stamp.texel - d) / stamp.texel, 0.0, 1.0);
   return vec4f(in.colour.rgb * alpha, alpha);
 }
+
+struct PolyVert {
+  @builtin(position) position: vec4f,
+  @location(0) colour: vec4f,
+};
+
+// Exact polygonal plazas (20-vertex star polygons for market squares and earthen grounds), drawn without circular bulging.
+@vertex fn polyVS(@location(0) world: vec2f, @location(1) colour: vec4f) -> PolyVert {
+  let uv = (world - stamp.origin) / stamp.span + 0.5;
+  var out: PolyVert;
+  out.position = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+  out.colour = colour;
+  return out;
+}
+
+@fragment fn polyFS(in: PolyVert) -> @location(0) vec4f {
+  return vec4f(in.colour.rgb * in.colour.a, in.colour.a);
+}
 `;
 
 // The colour of each land use's ground (OLD_WORLD_LAND, 0 to 255) and how strongly it covers the geography. A wood
@@ -184,9 +202,10 @@ const BOARD_USE_TINT = [
   [40, 70, 34, 0], // wood
 ];
 const BOARD_STRIP_M = [0, 0, 0, 0, 14, 14, 0, 0, 0];
-const BOARD_ROAD_TINT = [182, 166, 134, 0.94], BOARD_LANE_TINT = [162, 148, 122, 0.78], BOARD_STREET_TINT = [164, 152, 130, 0.95], BOARD_QUAY_TINT = [174, 164, 148, 0.96], BOARD_SQUARE_TINT = [174, 164, 142, 0.96], BOARD_BRIDGE_TINT = [178, 168, 150, 0.98];
+const BOARD_ROAD_TINT = [182, 166, 134, 0.94], BOARD_LANE_TINT = [136, 124, 98, 0.52], BOARD_STREET_TINT = [164, 152, 130, 0.95], BOARD_QUAY_TINT = [174, 164, 148, 0.96], BOARD_SQUARE_TINT = [174, 164, 142, 0.96], BOARD_GROUND_SQUARE_TINT = [152, 134, 108, 0.72], BOARD_BRIDGE_TINT = [178, 168, 150, 0.98];
 const BOARD_WATER_TINT = [46, 54, 48, 0.82], BOARD_BANK_TINT = [70, 84, 58, 0.5], BOARD_ROOF_TINT = [158, 94, 66, 0.9], BOARD_THATCH_TINT = [164, 142, 92, 0.88];
 export const BOARD_WAY_FLOATS = 12;
+export const BOARD_POLY_FLOATS = 6;
 
 // The tables the passes read, set out once from what the adapter made (its `stamp`).
 export function boardStampTables(board) {
@@ -199,15 +218,19 @@ export function boardStampTables(board) {
     parcels.set([tint[0] * tone, tint[1] * tone, tint[2] * tone, cover,
       Math.cos(use.heading || 0), Math.sin(use.heading || 0), stripOrMode, use.hedged ? 1 : 0], at);
   });
-  const ways = [];
+  const ways = [], polys = [];
   const way = (ax, az, bx, bz, half, c) => ways.push(ax, az, bx, bz, half, 0, 0, 0, c[0] / 255, c[1] / 255, c[2] / 255, c[3]);
+  const pushPolyTri = (ax, az, bx, bz, cx, cz, c) => {
+    const r = c[0] / 255, g = c[1] / 255, b = c[2] / 255, a = c[3];
+    polys.push(ax, az, r, g, b, a, bx, bz, r, g, b, a, cx, cz, r, g, b, a);
+  };
   const line = (points, half, c, stride = 1) => {
     for (let k = stride; k < points.length; k += stride) way(points[k - stride][0], points[k - stride][1], points[k][0], points[k][1], half, c);
     const rest = (points.length - 1) % stride;
     if (rest) { const a = points[points.length - 1 - rest], b = points[points.length - 1]; way(a[0], a[1], b[0], b[1], half, c); }
   };
   const { x: ox, z: oz } = board.origin;
-  // Water first and its green banks, then the ways over it, then bridges, squares and roofs.
+  // Water first and its green banks, then the ways over it, then bridges, polygonal squares and roofs.
   for (const river of board.rivers) {
     for (const [colour, widen] of [[BOARD_BANK_TINT, 3.2], [BOARD_WATER_TINT, 1]]) {
       for (let k = 12; k < river.length; k += 12) {
@@ -217,18 +240,39 @@ export function boardStampTables(board) {
     }
   }
   for (const road of board.roads) line(road, 3.4, BOARD_ROAD_TINT, 1);
-  for (let k = 0; k < board.lanes.length; k += 4) way(ox + board.lanes[k], oz + board.lanes[k + 1], ox + board.lanes[k + 2], oz + board.lanes[k + 3], 1.6, BOARD_LANE_TINT);
+  for (let k = 0; k < board.lanes.length; k += 4) way(ox + board.lanes[k], oz + board.lanes[k + 1], ox + board.lanes[k + 2], oz + board.lanes[k + 3], 1.15, BOARD_LANE_TINT);
   for (const street of board.streets) {
     const isRoad = street.kind === 'road', isQuay = street.kind === 'quay';
-    const colour = isRoad ? BOARD_ROAD_TINT : isQuay ? BOARD_QUAY_TINT : BOARD_STREET_TINT;
-    const half = isRoad ? Math.max(street.hw, 3.2) : isQuay ? Math.max(street.hw, 3.4) : street.hw;
+    const isUnpaved = street.paved != null && street.paved < 0.55;
+    const colour = isRoad ? BOARD_ROAD_TINT : isQuay ? BOARD_QUAY_TINT : isUnpaved ? BOARD_LANE_TINT : BOARD_STREET_TINT;
+    const half = isRoad ? Math.max(street.hw, 3.0) : isQuay ? Math.max(street.hw, 3.4) : street.hw;
     line(street.pts, half, colour);
   }
   for (const br of board.bridges ?? []) {
     const hl = Math.max(3, (br.length || 9) * 0.5);
     way(br.x - br.ux * hl, br.z - br.uz * hl, br.x + br.ux * hl, br.z + br.uz * hl, Math.max(br.halfWidth || 2.5, 2.5), BOARD_BRIDGE_TINT);
   }
-  for (const square of board.squares) way(square.x - 0.5, square.z, square.x + 0.5, square.z, square.mean, BOARD_SQUARE_TINT);
+  // Exact polygonal plazas for market squares and earthen grounds; village greens ('park') stay lush natural grass.
+  for (const square of board.squares) {
+    if (square.kind === 'park') continue;
+    const tint = square.kind === 'ground' ? BOARD_GROUND_SQUARE_TINT : BOARD_SQUARE_TINT;
+    const rad = square.rad;
+    if (Array.isArray(rad) && rad.length >= 3) {
+      const n = rad.length;
+      for (let k = 0; k < n; k++) {
+        const a0 = (k / n) * 2 * Math.PI, a1 = (((k + 1) % n) / n) * 2 * Math.PI;
+        const r0 = rad[k], r1 = rad[(k + 1) % n];
+        pushPolyTri(
+          square.x, square.z,
+          square.x + Math.cos(a0) * r0, square.z + Math.sin(a0) * r0,
+          square.x + Math.cos(a1) * r1, square.z + Math.sin(a1) * r1,
+          tint,
+        );
+      }
+    } else if (Number.isFinite(square.mean) && square.mean > 0) {
+      way(square.x - 0.5, square.z, square.x + 0.5, square.z, square.mean, tint);
+    }
+  }
   for (const lot of board.lots) {
     // A roof is a line along its ridge, as wide as the house is deep.
     const long = Math.max(lot.w, lot.d), short = Math.min(lot.w, lot.d), run = (long - short) / 2 + 0.01;
@@ -237,12 +281,18 @@ export function boardStampTables(board) {
     const roofTint = lot.thatch ? BOARD_THATCH_TINT : BOARD_ROOF_TINT;
     way(lot.x - ux * run, lot.z - uz * run, lot.x + ux * run, lot.z + uz * run, short / 2, [roofTint[0] * lit, roofTint[1] * lit, roofTint[2] * lit, roofTint[3]]);
   }
-  return { parcels, ways: new Float32Array(ways), wayCount: ways.length / BOARD_WAY_FLOATS };
+  return {
+    parcels,
+    ways: new Float32Array(ways),
+    wayCount: ways.length / BOARD_WAY_FLOATS,
+    polys: new Float32Array(polys),
+    polyVertCount: polys.length / BOARD_POLY_FLOATS,
+  };
 }
 
 const BOARD_STAMP_BLEND = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
 
-// The two programs, asked for once a device (with the land's other programs, in the opening wave).
+// The three programs, asked for once a device (with the land's other programs, in the opening wave).
 export function requestBoardStampPipelines({ device, shader }) {
   return requestOnce(device, 'board stamp', async () => {
     const module = await shader(BOARD_STAMP_WGSL, 'board stamp');
@@ -254,6 +304,10 @@ export function requestBoardStampPipelines({ device, shader }) {
         vertex: { module, entryPoint: 'wayVS', buffers: [{ arrayStride: BOARD_WAY_FLOATS * 4, stepMode: 'instance', attributes: [
           { shaderLocation: 0, offset: 0, format: 'float32x4' }, { shaderLocation: 1, offset: 16, format: 'float32x4' }, { shaderLocation: 2, offset: 32, format: 'float32x4' }] }] },
         fragment: { module, entryPoint: 'wayFS', targets }, primitive: { topology: 'triangle-list' } }),
+      device.createRenderPipelineAsync({ label: 'board stamp: polygonal plazas', layout: 'auto',
+        vertex: { module, entryPoint: 'polyVS', buffers: [{ arrayStride: BOARD_POLY_FLOATS * 4, stepMode: 'vertex', attributes: [
+          { shaderLocation: 0, offset: 0, format: 'float32x2' }, { shaderLocation: 1, offset: 8, format: 'float32x4' }] }] },
+        fragment: { module, entryPoint: 'polyFS', targets }, primitive: { topology: 'triangle-list' } }),
     ]);
   });
 }
@@ -264,7 +318,7 @@ export function requestBoardStampPipelines({ device, shader }) {
  *   dispose()
  */
 export async function createBoardStamp({ device, shader, board }) {
-  const [fieldPipe, wayPipe] = await requestBoardStampPipelines({ device, shader });
+  const [fieldPipe, wayPipe, polyPipe] = await requestBoardStampPipelines({ device, shader });
   const tables = boardStampTables(board);
   const uniform = device.createBuffer({ label: 'board stamp', size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const furlongs = device.createTexture({ label: 'board furlongs', size: [board.size, board.size], format: 'r16uint', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -277,11 +331,14 @@ export async function createBoardStamp({ device, shader, board }) {
   device.queue.writeTexture({ texture: town }, townBytes, { bytesPerRow: lattice }, [lattice, lattice]);
   const ways = device.createBuffer({ label: 'board ways', size: Math.max(48, tables.ways.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(ways, 0, tables.ways);
+  const polys = device.createBuffer({ label: 'board plazas', size: Math.max(24, tables.polys.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  if (tables.polyVertCount) device.queue.writeBuffer(polys, 0, tables.polys);
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const fieldGroup = device.createBindGroup({ layout: fieldPipe.getBindGroupLayout(0), entries: [
     { binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: furlongs.createView() }, { binding: 2, resource: { buffer: parcels } },
     { binding: 3, resource: town.createView() }, { binding: 4, resource: sampler }] });
   const wayGroup = device.createBindGroup({ layout: wayPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniform } }] });
+  const polyGroup = device.createBindGroup({ layout: polyPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniform } }] });
   return {
     ways: tables.wayCount, parcels: board.uses.length,
     stamp(texture, size) {
@@ -289,10 +346,11 @@ export async function createBoardStamp({ device, shader, board }) {
       const encoder = device.createCommandEncoder({ label: 'board stamp' });
       const pass = encoder.beginRenderPass({ colorAttachments: [{ view: texture.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'load', storeOp: 'store' }] });
       pass.setPipeline(fieldPipe); pass.setBindGroup(0, fieldGroup); pass.draw(3);
+      if (tables.polyVertCount) { pass.setPipeline(polyPipe); pass.setBindGroup(0, polyGroup); pass.setVertexBuffer(0, polys); pass.draw(tables.polyVertCount); }
       if (tables.wayCount) { pass.setPipeline(wayPipe); pass.setBindGroup(0, wayGroup); pass.setVertexBuffer(0, ways); pass.draw(6, tables.wayCount); }
       pass.end();
       device.queue.submit([encoder.finish()]);
     },
-    dispose() { uniform.destroy(); furlongs.destroy(); parcels.destroy(); town.destroy(); ways.destroy(); },
+    dispose() { uniform.destroy(); furlongs.destroy(); parcels.destroy(); town.destroy(); ways.destroy(); polys.destroy(); },
   };
 }

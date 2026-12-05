@@ -588,7 +588,42 @@ export function buildMeadowCoverMap({
     }
   }
 
-  // 5. Carve roads, village lanes, streets, bridges & squares
+  // 5. Carve roads, village lanes, streets, bridges & exact polygonal squares (keeping village greens grassed)
+  const carveStarPoly = (poly, pad = 1.0, feather = 3.0) => {
+    const rad = poly?.rad;
+    if (!Array.isArray(rad) || rad.length < 3) {
+      if (Number.isFinite(poly?.mean) && poly.mean > 0) {
+        carveTaperedCapsule(poly.x - 0.5, poly.z, poly.mean, poly.x + 0.5, poly.z, poly.mean, pad, feather, 0);
+      }
+      return;
+    }
+    const n = rad.length, maxR = (poly.R ?? Math.max(...rad)) + pad + feather;
+    const i0 = Math.max(0, Math.floor((poly.x - maxR - x0) * invStep));
+    const i1 = Math.min(size - 1, Math.floor((poly.x + maxR - x0) * invStep));
+    const j0 = Math.max(0, Math.floor((poly.z - maxR - z0) * invStep));
+    const j1 = Math.min(size - 1, Math.floor((poly.z + maxR - z0) * invStep));
+    for (let j = j0; j <= j1; j++) {
+      const dz = z0 + (j + 0.5) * step - poly.z;
+      const row = j * size;
+      for (let i = i0; i <= i1; i++) {
+        const p4 = (row + i) * 4;
+        const cur = cover[p4];
+        if (cur === 0) continue;
+        const dx = x0 + (i + 0.5) * step - poly.x;
+        const d = Math.hypot(dx, dz);
+        if (d > maxR) continue;
+        const a = (Math.atan2(dz, dx) / (2 * Math.PI)) * n;
+        const idx = Math.floor(a), f = a - idx;
+        const r = rad[((idx % n) + n) % n] * (1 - f) + rad[(((idx + 1) % n) + n) % n] * f;
+        const edge = d - (r + pad);
+        if (edge <= 0) cover[p4] = 0;
+        else if (edge < feather) {
+          const next = Math.round(cur * smooth01(0, feather, edge));
+          if (next < cur) cover[p4] = next;
+        }
+      }
+    }
+  };
   if (activeBoard) {
     const ox = activeBoard.origin?.x ?? 0, oz = activeBoard.origin?.z ?? 0;
     for (const road of activeBoard.roads ?? []) {
@@ -598,18 +633,19 @@ export function buildMeadowCoverMap({
     }
     const lanes = activeBoard.lanes ?? [];
     for (let k = 0; k + 3 < lanes.length; k += 4) {
-      carveTaperedCapsule(ox + lanes[k], oz + lanes[k + 1], 1.6, ox + lanes[k + 2], oz + lanes[k + 3], 1.6, 0.5, 2.4, 0);
+      carveTaperedCapsule(ox + lanes[k], oz + lanes[k + 1], 1.15, ox + lanes[k + 2], oz + lanes[k + 3], 1.15, 0.45, 2.0, 0);
     }
     for (const st of activeBoard.streets ?? []) {
       const pts = st?.pts;
       if (!pts || pts.length < 2) continue;
-      const hw = st.kind === 'road' ? Math.max(st.hw || 3.2, 3.2) : st.kind === 'quay' ? Math.max(st.hw || 3.4, 3.4) : (st.hw || 2.2);
+      const hw = st.kind === 'road' ? Math.max(st.hw || 3.0, 3.0) : st.kind === 'quay' ? Math.max(st.hw || 3.4, 3.4) : (st.hw || 2.2);
       for (let k = 1; k < pts.length; k++) {
         carveTaperedCapsule(pts[k - 1][0], pts[k - 1][1], hw, pts[k][0], pts[k][1], hw, 0.6, 2.4, 0);
       }
     }
     for (const sq of activeBoard.squares ?? []) {
-      carveTaperedCapsule(sq.x - 0.5, sq.z, sq.mean || 6, sq.x + 0.5, sq.z, sq.mean || 6, 1.0, 3.0, 0);
+      if (sq.kind === 'park') continue;
+      carveStarPoly(sq, 1.0, 3.0);
     }
     for (const lot of activeBoard.lots ?? []) {
       carveOBB(lot.x, lot.z, lot.c ?? 1, lot.s ?? 0, (lot.w || 6) * 0.5 + 1.3, (lot.d || 6) * 0.5 + 1.3, 3.4);
@@ -617,22 +653,24 @@ export function buildMeadowCoverMap({
   }
   if (port?.streets) {
     const stObj = port.streets;
-    for (const way of stObj.ways ?? []) {
-      const pts = way?.points;
-      if (!pts || pts.length < 2) continue;
-      const hw = Math.max(1.4, (way.halfWidth ?? way.width * 0.5) || 2.0);
-      for (let k = 1; k < pts.length; k++) {
-        carveTaperedCapsule(pts[k - 1][0], pts[k - 1][1], hw, pts[k][0], pts[k][1], hw, 0.9, 2.5, 0);
+    const carveWayList = (list) => {
+      for (const way of list ?? []) {
+        if (way?.poly) {
+          carveStarPoly(way.poly, 0.9, 2.5);
+          continue;
+        }
+        const pts = way?.points;
+        if (!pts || pts.length < 2) continue;
+        const fallbackHw = Math.max(1.2, (way.halfWidth ?? way.width * 0.5) || 2.0);
+        for (let k = 1; k < pts.length; k++) {
+          const hw0 = Number.isFinite(pts[k - 1][2]) && pts[k - 1][2] > 0 ? Math.max(1.0, pts[k - 1][2] * 0.5) : fallbackHw;
+          const hw1 = Number.isFinite(pts[k][2]) && pts[k][2] > 0 ? Math.max(1.0, pts[k][2] * 0.5) : fallbackHw;
+          carveTaperedCapsule(pts[k - 1][0], pts[k - 1][1], hw0, pts[k][0], pts[k][1], hw1, 0.85, 2.4, 0);
+        }
       }
-    }
-    for (const way of stObj.cityWays ?? []) {
-      const pts = way?.points;
-      if (!pts || pts.length < 2) continue;
-      const hw = Math.max(1.4, (way.halfWidth ?? way.width * 0.5) || 2.0);
-      for (let k = 1; k < pts.length; k++) {
-        carveTaperedCapsule(pts[k - 1][0], pts[k - 1][1], hw, pts[k][0], pts[k][1], hw, 0.9, 2.5, 0);
-      }
-    }
+    };
+    carveWayList(stObj.ways);
+    carveWayList(stObj.cityWays);
     if (stObj.samples?.length >= 4) {
       const s = stObj.samples;
       const sampleHw = (raw) => Math.min(8.0, Math.max(1.8, unpackRouteHalfWidthSlope(raw)[0] || 2.2));

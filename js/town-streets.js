@@ -24,12 +24,12 @@ const ROAD_REACH_M = 800;
 const ROADS = 2;
 const ROAD_SEPARATION_RADIANS = 1.2;
 const ROAD_WIDTH_M = 4.4;
-const ROAD_MOST_GRADE = 0.5;
+const ROAD_MOST_GRADE = 0.28;
 const ROAD_WANDER = 1.1;
 export const STREET_FIELD_RANGE_M = 16;
 export const STREET_FIELD_EDGE_M = 4;
 const MOST_FIELD_SIZE = 2048;
-export const ROAMING_FIELD_SPAN_M = 1600;
+export const ROAMING_FIELD_SPAN_M = 800;
 export const ROAMING_FIELD_SIZE = 1024;
 const FIELD_METRES_PER_TEXEL = 1;
 export const ROUTE_STEP_M = 1.25;
@@ -1187,11 +1187,40 @@ function straighten(grid, path) {
   return kept;
 }
 
+function starPolyEdge(poly, x, z) {
+  const rad = poly.rad, n = rad.length;
+  const dx = x - poly.x, dz = z - poly.z;
+  const d = Math.hypot(dx, dz);
+  if (d > poly.R + STREET_FIELD_RANGE_M) return d - poly.R;
+  const a = (Math.atan2(dz, dx) / (2 * Math.PI)) * n;
+  const i = Math.floor(a), f = a - i;
+  const r = rad[((i % n) + n) % n] * (1 - f) + rad[(((i + 1) % n) + n) % n] * f;
+  return d - r;
+}
+
 function stampField(field, size, window, ways) {
   const texel = window.span / size, x0 = window.x - window.span * 0.5, z0 = window.z - window.span * 0.5;
   const edges = new Float32Array(size * size).fill(STREET_FIELD_RANGE_M - STREET_FIELD_EDGE_M);
   for (const way of ways) {
+    if (way.poly) {
+      const poly = way.poly, reach = poly.R + 8, pVal = Math.round((way.paved ?? 1) * 255);
+      const i0 = Math.max(0, Math.floor((poly.x - reach - x0) / texel)), i1 = Math.min(size - 1, Math.ceil((poly.x + reach - x0) / texel));
+      const j0 = Math.max(0, Math.floor((poly.z - reach - z0) / texel)), j1 = Math.min(size - 1, Math.ceil((poly.z + reach - z0) / texel));
+      for (let j = j0; j <= j1; j++) {
+        const z = z0 + (j + 0.5) * texel;
+        for (let i = i0; i <= i1; i++) {
+          const x = x0 + (i + 0.5) * texel;
+          const edge = starPolyEdge(poly, x, z), k = j * size + i;
+          if (edge < edges[k]) {
+            edges[k] = edge;
+            field[k * 2 + 1] = pVal;
+          }
+        }
+      }
+      continue;
+    }
     const pts = way.points;
+    if (!pts || pts.length < 2) continue;
     for (let p = 1; p < pts.length; p++) {
       const [ax, az, aw, ap] = pts[p - 1], [bx, bz, bw, bp] = pts[p];
       const reach = Math.max(aw, bw) * 0.5 + 8;
@@ -1222,6 +1251,21 @@ export function buildWayGrid(ways, cellM = 64) {
   const key = (i, j) => `${i},${j}`;
   const range = STREET_FIELD_RANGE_M;
   for (const way of ways || []) {
+    if (way.poly) {
+      const poly = way.poly, reach = poly.R + range;
+      const entry = { way, poly };
+      const i0 = Math.floor((poly.x - reach) / cellM), i1 = Math.floor((poly.x + reach) / cellM);
+      const j0 = Math.floor((poly.z - reach) / cellM), j1 = Math.floor((poly.z + reach) / cellM);
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const k = key(i, j);
+          let list = cells.get(k);
+          if (!list) cells.set(k, list = []);
+          list.push(entry);
+        }
+      }
+      continue;
+    }
     const pts = way.points;
     if (!pts || pts.length < 2) continue;
     for (let p = 1; p < pts.length; p++) {
@@ -1249,9 +1293,14 @@ export function buildWayGrid(ways, cellM = 64) {
       let best = STREET_FIELD_RANGE_M - STREET_FIELD_EDGE_M;
       for (let idx = 0; idx < list.length; idx++) {
         const s = list[idx];
-        const t = Math.max(0, Math.min(1, ((x - s.ax) * s.dx + (z - s.az) * s.dz) / s.lengthSq));
-        const d = Math.hypot(x - (s.ax + s.dx * t), z - (s.az + s.dz * t));
-        const edge = d - (s.aw + (s.bw - s.aw) * t) * 0.5;
+        let edge;
+        if (s.poly) {
+          edge = starPolyEdge(s.poly, x, z);
+        } else {
+          const t = Math.max(0, Math.min(1, ((x - s.ax) * s.dx + (z - s.az) * s.dz) / s.lengthSq));
+          const d = Math.hypot(x - (s.ax + s.dx * t), z - (s.az + s.dz * t));
+          edge = d - (s.aw + (s.bw - s.aw) * t) * 0.5;
+        }
         if (edge < best) best = edge;
       }
       return best;
@@ -1273,7 +1322,7 @@ export function buildWayGrid(ways, cellM = 64) {
 
 // How far outside a way this point lies, in metres; negative is on it. Used to keep plants off.
 // Add a city's streets and squares to a port's paving field: when the network fits inside a single
-// high-resolution window it is stamped once; across a multi-settlement board a 1600 m window roams at ~1.56 m/texel.
+// high-resolution window it is stamped once; across a multi-settlement board an 800 m window roams at ~0.78 m/texel.
 export function paveCityStreets(streets, cityWays, { mostFieldSize = MOST_FIELD_SIZE } = {}) {
   if (!cityWays?.length) return streets;
   if (!streets) {
@@ -1286,9 +1335,17 @@ export function paveCityStreets(streets, cityWays, { mostFieldSize = MOST_FIELD_
   }
   const all = [...(streets.ways || []), ...cityWays];
   let lowX = Infinity, highX = -Infinity, lowZ = Infinity, highZ = -Infinity;
-  for (const way of all) for (const [x, z, width] of way.points) {
-    const reach = width * 0.5;
-    lowX = Math.min(lowX, x - reach); highX = Math.max(highX, x + reach); lowZ = Math.min(lowZ, z - reach); highZ = Math.max(highZ, z + reach);
+  for (const way of all) {
+    if (way.poly) {
+      const p = way.poly;
+      lowX = Math.min(lowX, p.x - p.R); highX = Math.max(highX, p.x + p.R);
+      lowZ = Math.min(lowZ, p.z - p.R); highZ = Math.max(highZ, p.z + p.R);
+      continue;
+    }
+    for (const [x, z, width] of way.points || []) {
+      const reach = width * 0.5;
+      lowX = Math.min(lowX, x - reach); highX = Math.max(highX, x + reach); lowZ = Math.min(lowZ, z - reach); highZ = Math.max(highZ, z + reach);
+    }
   }
   const fullSpan = Math.max(highX - lowX, highZ - lowZ) + 2 * (STREET_FIELD_RANGE_M + 8);
   streets.allWays = all;
@@ -1302,7 +1359,8 @@ export function paveCityStreets(streets, cityWays, { mostFieldSize = MOST_FIELD_
     streets.field = stampField(new Uint8Array(size * size * 2), size, streets.window, all);
   } else {
     const size = Math.min(mostFieldSize, ROAMING_FIELD_SIZE);
-    const seedPt = cityWays[0]?.points?.[0];
+    const seedWay = cityWays[0];
+    const seedPt = seedWay?.poly ? [seedWay.poly.x, seedWay.poly.z] : seedWay?.points?.[0];
     const initX = Number.isFinite(streets.window?.x) && (streets.ways?.length ?? 0) > 0 ? streets.window.x : (seedPt?.[0] ?? (lowX + highX) * 0.5);
     const initZ = Number.isFinite(streets.window?.z) && (streets.ways?.length ?? 0) > 0 ? streets.window.z : (seedPt?.[1] ?? (lowZ + highZ) * 0.5);
     streets.roaming = true;
@@ -1339,7 +1397,7 @@ export function streetEdgeAt(streets, x, z) {
   return (field[k * 2] / 255) * STREET_FIELD_RANGE_M - STREET_FIELD_EDGE_M;
 }
 
-export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSize = MOST_FIELD_SIZE, suppressSyntheticCountryRoads = false } = {}) {
+export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSize = MOST_FIELD_SIZE, suppressSyntheticCountryRoads = false, obstacles = null } = {}) {
   const all = port?.waterfront ?? [];
   if (!all.length || !port.center) return null;
   const started = typeof performance === 'object' ? performance.now() : 0;
@@ -1372,8 +1430,77 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
     const left = heightAt[j * grid.nx + Math.max(0, i - 1)], right = heightAt[j * grid.nx + Math.min(grid.nx - 1, i + 1)];
     const down = heightAt[Math.max(0, j - 1) * grid.nx + i], up = heightAt[Math.min(grid.nz - 1, j + 1) * grid.nx + i];
     const grade = Math.hypot(right - left, up - down) / (2 * CELL_M);
-    grid.cost[c] += SLOPE_COST * grade * grade;
+    grid.cost[c] = grade > 0.38 ? Infinity : grid.cost[c] + SLOPE_COST * grade * grade;
   }
+  const bridges = port?.country?.bridges ?? [];
+  const bridgeAt = (x, z) => bridgeSurfaceAt(x, z, bridges);
+  const stampObstaclesOnGrid = (targetGrid, padM = 0.8) => {
+    if (!obstacles) return;
+    const cell = targetGrid.cell, gMinX = targetGrid.minX, gMinZ = targetGrid.minZ;
+    // Block board building lots so waterfront streets and synthetic roads never cut through houses or landmarks.
+    for (const lot of obstacles.lots ?? []) {
+      if (!lot || !Number.isFinite(lot.x) || !Number.isFinite(lot.z) || !(lot.w > 0) || !(lot.d > 0)) continue;
+      if (lot.isWharf) continue;
+      const hw = lot.w * 0.5 + padM, hl = lot.d * 0.5 + padM, reach = Math.hypot(hw, hl) + cell;
+      const i0 = Math.max(0, Math.floor((lot.x - reach - gMinX) / cell)), i1 = Math.min(targetGrid.nx - 1, Math.ceil((lot.x + reach - gMinX) / cell));
+      const j0 = Math.max(0, Math.floor((lot.z - reach - gMinZ) / cell)), j1 = Math.min(targetGrid.nz - 1, Math.ceil((lot.z + reach - gMinZ) / cell));
+      if (i0 > i1 || j0 > j1) continue;
+      const cR = lot.c ?? Math.cos(lot.yaw ?? 0), sR = lot.s ?? Math.sin(lot.yaw ?? 0);
+      for (let j = j0; j <= j1; j++) {
+        const wz = gMinZ + j * cell;
+        for (let i = i0; i <= i1; i++) {
+          const wx = gMinX + i * cell, dx = wx - lot.x, dz = wz - lot.z;
+          const lx = dx * cR - dz * sR, lz = dx * sR + dz * cR;
+          if (Math.abs(lx) <= hw && Math.abs(lz) <= hl) targetGrid.cost[j * targetGrid.nx + i] = Infinity;
+        }
+      }
+    }
+    // Block widened river channels except where physical bridges span them.
+    const rOx = obstacles.origin?.x ?? 0, rOz = obstacles.origin?.z ?? 0;
+    for (const river of obstacles.rivers ?? []) {
+      const pts = Array.isArray(river) ? river : river?.points;
+      if (!pts || pts.length < 6) continue;
+      for (let k = 0; k + 5 < pts.length; k += 3) {
+        const ax = rOx + pts[k], az = rOz + pts[k + 1], bx = rOx + pts[k + 3], bz = rOz + pts[k + 4];
+        const hw = Math.max(1.8, (pts[k + 2] + pts[k + 5]) * 0.5) + padM;
+        const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - hw - gMinX) / cell)), i1 = Math.min(targetGrid.nx - 1, Math.ceil((Math.max(ax, bx) + hw - gMinX) / cell));
+        const j0 = Math.max(0, Math.floor((Math.min(az, bz) - hw - gMinZ) / cell)), j1 = Math.min(targetGrid.nz - 1, Math.ceil((Math.max(az, bz) + hw - gMinZ) / cell));
+        if (i0 > i1 || j0 > j1) continue;
+        const dx = bx - ax, dz = bz - az, l2 = Math.max(1e-6, dx * dx + dz * dz);
+        for (let j = j0; j <= j1; j++) {
+          const wz = gMinZ + j * cell;
+          for (let i = i0; i <= i1; i++) {
+            const wx = gMinX + i * cell;
+            const t = Math.max(0, Math.min(1, ((wx - ax) * dx + (wz - az) * dz) / l2));
+            if (Math.hypot(wx - (ax + dx * t), wz - (az + dz * t)) <= hw && !bridgeAt(wx, wz)) {
+              targetGrid.cost[j * targetGrid.nx + i] = Infinity;
+            }
+          }
+        }
+      }
+    }
+    // Block actual built masonry wall curtains (leaving physical gate portals passable).
+    const wallSegs = obstacles.wallCurtains ?? [];
+    const gatePts = (obstacles.gates ?? []).map((q) => [q.x, q.z, (q.half ?? 3.4) + 5.5]);
+    for (let s = 0; s < wallSegs.length; s++) {
+      const [ax, az, bx, bz] = wallSegs[s];
+      const hw = 1.6 + padM;
+      const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - hw - gMinX) / cell)), i1 = Math.min(targetGrid.nx - 1, Math.ceil((Math.max(ax, bx) + hw - gMinX) / cell));
+      const j0 = Math.max(0, Math.floor((Math.min(az, bz) - hw - gMinZ) / cell)), j1 = Math.min(targetGrid.nz - 1, Math.ceil((Math.max(az, bz) + hw - gMinZ) / cell));
+      if (i0 > i1 || j0 > j1) continue;
+      const dx = bx - ax, dz = bz - az, l2 = Math.max(1e-6, dx * dx + dz * dz);
+      for (let j = j0; j <= j1; j++) {
+        const wz = gMinZ + j * cell;
+        for (let i = i0; i <= i1; i++) {
+          const wx = gMinX + i * cell;
+          if (gatePts.some(([gx, gz, gr]) => Math.hypot(wx - gx, wz - gz) <= gr)) continue;
+          const t = Math.max(0, Math.min(1, ((wx - ax) * dx + (wz - az) * dz) / l2));
+          if (Math.hypot(wx - (ax + dx * t), wz - (az + dz * t)) <= hw) targetGrid.cost[j * targetGrid.nx + i] = Infinity;
+        }
+      }
+    }
+  };
+  stampObstaclesOnGrid(grid, 0.8);
   const decks = [];
   const solid = (inst, c, margin) => {
     const { lx, lz } = worldToLocal(inst, grid.x(c), grid.z(c));
@@ -1419,8 +1546,6 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
       if (solid(furn, c, 0.55)) grid.cost[c] = Infinity;
     }
   }
-  const bridges = port?.country?.bridges ?? [];
-  const bridgeAt = (x, z) => bridgeSurfaceAt(x, z, bridges);
   const surfaceAt = (x, z) => {
     const gy = groundAt(x, z);
     let y = gy;
@@ -1659,6 +1784,7 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
         if (Math.abs(lx) <= inst.width * 0.5 + 2 && Math.abs(lz) <= inst.length * 0.5 + 2) roadGrid.cost[c] = Infinity;
       }
     }
+    stampObstaclesOnGrid(roadGrid, 2.0);
     // Set out from wherever the ways reach furthest from the water.
     const sources = [];
     const seen = new Set();

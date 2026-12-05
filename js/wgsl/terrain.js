@@ -1359,8 +1359,10 @@ const TERRAIN_TOWN_WAYS_BLOCK = /* wgsl */ `
           if(paved<0.999){
             let grit=gd.fine.g+gd.mid.g*.9+gd.big.g*.3;
             let earth=mix(vec3f(.27,.215,.15),source,.22)*(1.0+wear*.16+grit*1.1+gd.big.a*.5+gd.mid.a*.35);
-            // A road's two wheel tracks run a pace either side of its middle.
-            let rutted=1.0-smoothstep(.2,.45,abs(way.g-.5));
+            // A country road's two wheel tracks run a pace either side of its middle. Keep ruts tightly bound to
+            // way.g ~= 0.5 and strictly inside the carriageway so bilinear interpolation at cobbled edges never
+            // triggers fake wheel-rut halos and narrow trodden earth lanes stay clean.
+            let rutted=(1.0-smoothstep(.06,.14,abs(way.g-.5)))*smoothstep(.15,.55,-frayed);
             let rutBroken=clamp(1.0+(gd.mid.a*1.4+gd.big.a*.9)*2.0,.3,1.25);
             let rutD=(frayed+.85)/.38;
             let ruts=rutted*exp(-(rutD*rutD))*(1.0-smoothstep(.06,.5,footprint))*mix(1.0,rutBroken,gd.near);

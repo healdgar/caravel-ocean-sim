@@ -86,7 +86,7 @@ function buildLisbonCountryAndMesh() {
 }
 
 test('procedural village streets cover Almada/Cacilhas across the bay and trimmed roads avoid buildings', () => {
-  assert.equal(ROAMING_FIELD_SPAN_M, 1600);
+  assert.equal(ROAMING_FIELD_SPAN_M, 800);
   assert.equal(ROAMING_FIELD_SIZE, 1024);
   const { country, streets } = buildLisbonCountryAndMesh();
 
