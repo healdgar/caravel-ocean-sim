@@ -251,18 +251,29 @@ fn overcastZenith(rain:f32)->vec3f {
   return mix(clearZ,slate,smoothstep(0.02,0.55,rain));
 }
 
-// One surface atmosphere for sea, timber and terrain. The near-sea haze layer
-// weakens with altitude and with the user's clear-air setting, not travel speed.
+// One surface atmosphere for sea, timber and terrain. Uses exact analytical exponential
+// height-fog integration along the sightline: a primary marine boundary layer (210 m) plus
+// a low-lying coastal sea-mist & river-valley haze layer (24 m) beyond 140 m that stacks
+// distant harbors, estuaries, and coastal ridges into layered aerial perspective while keeping
+// close-ups (< 140 m) and high mountain crests crystal clear.
 fn surfaceAir(color:vec3f,world:vec3f)->vec3f {
   let delta=world-F.camPos.xyz;let d=length(delta);
-  let altitude=max(0.0,(world.y+F.camPos.y)*0.5);
-  let marine=F.fogExt.w*clamp(F.atmo.x/3.0,0.2,3.0)*exp(-altitude/220.0);
-  let extinction=max(F.fogExt.rgb,vec3f(marine))+vec3f(F.reserved.x*0.0022);
+  let y0=max(0.0,F.camPos.y);
+  let y1=max(0.0,world.y);
+  let dyM=(y1-y0)/210.0;
+  let marineInt=select(exp(-y0/210.0)*(1.0-exp(-dyM))/dyM,exp(-y0/210.0),abs(dyM)<1e-3);
+  let dyV=(y1-y0)/24.0;
+  let valleyInt=select(exp(-y0/24.0)*(1.0-exp(-dyV))/dyV,exp(-y0/24.0),abs(dyV)<1e-3);
+  let hazeNorm=clamp(F.atmo.x/3.0,0.2,3.0);
+  let mistGate=smoothstep(140.0,680.0,d);
+  let rain=clamp(F.reserved.x,0.0,1.0);
+  let valleyMist=(0.00018+0.00024*rain)*hazeNorm*valleyInt*mistGate;
+  let marine=F.fogExt.w*hazeNorm*marineInt+valleyMist;
+  let extinction=max(F.fogExt.rgb,vec3f(marine))+vec3f(rain*0.0022);
   let transmission=exp(-extinction*d);
   // Keep the actual sightline: folding downward rays onto the bright sunset
   // horizon projects its scattering lobe across opaque ships and water.
   let direction=delta/max(d,1e-6);
-  let rain=clamp(F.reserved.x,0.0,1.0);
   let zenith=overcastZenith(rain);
   // A short air segment cannot contain the infinite sky's horizon boundary.
   // Reusing that image as local fog made nearby opaque sails inherit a horizon
@@ -270,10 +281,12 @@ fn surfaceAir(color:vec3f,world:vec3f)->vec3f {
   // Approximate local illumination with diffuse sky and a continuous aerosol
   // phase lobe. Rain retains its extinction while weakening direct illumination.
   let cosine=clamp(dot(direction,F.sunDir.xyz),-1.0,1.0);
+  let sunLow=smoothstep(-0.04,0.06,F.sunDir.y)*(1.0-smoothstep(0.18,0.42,F.sunDir.y));
+  let mistWarm=mix(vec3f(1.0),vec3f(1.12,0.97,0.82),sunLow*mistGate*valleyInt*0.75);
   let localSun=sunIlluminance()*step(0.0,F.sunDir.y)*phaseHG(cosine,.8)*.06*mix(1.0,.15,rain);
   let localMoon=lunarIlluminance()*phaseHG(dot(direction,lunarDirection()),.8)*.06*mix(1.0,.15,rain);
   let localAir=zenith*mix(.45,.34,rain)+localSun+localMoon;
-  let distantAir=mix(skyAtmo(direction),zenith*.65,rain*.7);
+  let distantAir=mix(skyAtmo(direction),zenith*.65,rain*.7)*mistWarm;
   let air=mix(localAir,distantAir,smoothstep(500.0,2500.0,d))+lightningCloud(direction);
   return color*transmission+air*(1.0-transmission);
 }

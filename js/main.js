@@ -107,6 +107,7 @@ import { createNeuralLightPass, requestNeuralLightPipelines, normalizeNeuralLigh
 import { createScreenLighting, requestScreenLightingPipelines } from './screen-lighting.js';
 import { createLocalLights } from './local-lights.js';
 import { applyTAAProjectionJitter, createTemporalAA } from './temporal-aa.js';
+import { createOpticalDoF } from './optical-dof.js';
 import { sharedNeuralPbrBank } from './neural-pbr.js';
 import { createShipAssetCache } from './ship-mesh.js';
 import { createVesselPose } from './vessel-pose.js';
@@ -1326,6 +1327,9 @@ async function main() {
   const temporalAA=await createTemporalAA({device,shader,frameUBO,format:HDR,samples:MSAA});
   if(qs.get('taa')==='0')temporalAA.enabled=false;
   window.oceanTAA=temporalAA;
+  const opticalDoF=await createOpticalDoF({device,shader,frameUBO,format:HDR,samples:MSAA});
+  if(qs.get('dof')==='0')opticalDoF.enabled=false;
+  window.oceanDoF=opticalDoF;
   const opticsEmptyLayout=device.createBindGroupLayout({entries:[]});
   const opticsEmptyGroup=device.createBindGroup({layout:opticsEmptyLayout,entries:[]});
   const submergedPass={label:'Submerged geometry',colorAttachments:[{view:null,clearValue:{r:0,g:0,b:0,a:0},loadOp:'clear',storeOp:'store'}],
@@ -1478,6 +1482,7 @@ async function main() {
     screenLighting.resize({width:W,height:H,depthView:mainPass.depthStencilAttachment.view});
     localLights.resize({width:W,height:H,depthView:mainPass.depthStencilAttachment.view});
     temporalAA.resize({width:W,height:H,hdrView,depthView:mainPass.depthStencilAttachment.view});
+    opticalDoF.resize({width:W,height:H,hdrView,depthView:mainPass.depthStencilAttachment.view});
   }
 
   // --------------------------------------------------------------------------------------
@@ -7784,7 +7789,8 @@ async function main() {
       : 0;
     const localLightsActive = localLightsCount > 0;
     const taaActive = Boolean(temporalAA?.enabled) && !activeMediumBand && qs.get('taa') !== '0';
-    mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||screenLightActive||localLightsActive||taaActive||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
+    const dofWantsDepth = Boolean(opticalDoF?.enabled) && !activeMediumBand && (spyglassActive || Boolean(folkCard?.open) || opticalDoF.manualStrength !== null || opticalDoF.active);
+    mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||screenLightActive||localLightsActive||taaActive||dofWantsDepth||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
     // One pass for the whole scene keeps its multisampled attachments in tile memory. Whole hulls
     // come first: they neither discard nor blend, so what they hide is never shaded, sea included.
     if(waterMipGroups.length){
@@ -7912,6 +7918,16 @@ async function main() {
       profiler,
     });
 
+    opticalDoF.encode(enc,{
+      hdrTex,
+      spyglass:spyglassActive,
+      dialogue:Boolean(folkCard?.open),
+      focusDist:2.6,
+      dt,
+      underwater:activeMediumBand,
+      profiler,
+    });
+
     underwaterMedium?.encode(enc,activeMediumBand,activeMediumBand?profiler.writes('Underwater medium'):undefined);
     // When submerged, underwaterMedium writes attenuated HDR to mediumView while neuralPass reads air hdrView;
     // fade neural light to 0 underwater so air radiance/edges never leak into underwater composite, and damp
@@ -7940,10 +7956,17 @@ async function main() {
       bloomZeroCleared = true;
     }
 
-    compData[0] = frameF[68]; compData[1] = bloomActive ? P.bloom : 0; compData[2] = frameIndex % 64; compData[3] = 0.10;
-    // Neutral white balance: a fixed cool grade turned shaded oak green in daylight.
-    // Colour fades as rods take over from cones.
-    compData[4] = 1.05 * (1 - 0.42 * (astronomy.mode === 'astronomy' ? astronomy.state.starVisibility : 0)); compData[5] = 1.06; compData[6] = 0; compData[7] = 1 / Math.max(1, bloomLevels);
+    compData[0] = frameF[68]; compData[1] = bloomActive ? P.bloom : 0; compData[2] = frameIndex % 64; compData[3] = spyglassActive ? 0.16 : 0.10;
+    // Filmic AgX look calibration: crisp neutral-warm Mediterranean daylight, soft golden-hour glow,
+    // and cool moonlit indigo balance at night (making warm amber local lanterns pop against night shadows).
+    const sunElevSin = frameF[33];
+    const goldenBell = Math.max(0, Math.min(1, (sunElevSin + 0.04) / 0.10)) * Math.max(0, Math.min(1, (0.28 - sunElevSin) / 0.16));
+    const nightChill = Math.max(0, Math.min(1, (-0.01 - sunElevSin) / 0.10));
+    const rodDesat = 1 - 0.42 * (astronomy.mode === 'astronomy' ? astronomy.state.starVisibility : 0);
+    compData[4] = (1.07 + 0.03 * goldenBell) * rodDesat;
+    compData[5] = 1.07 + 0.015 * goldenBell - 0.025 * nightChill;
+    compData[6] = 0.006 * Math.max(0, Math.min(1, sunElevSin * 4)) + 0.028 * goldenBell - 0.016 * nightChill;
+    compData[7] = 1 / Math.max(1, bloomLevels);
     device.queue.writeBuffer(compUBO, 0, compData);
     let swapTex = null;
     try {

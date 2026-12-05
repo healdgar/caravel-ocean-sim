@@ -10,7 +10,7 @@ export const GPU_PASS_NAMES = [
   ...Array.from({length:8},(_,i)=>['escort-'+(i+1)+' Solid shadows','escort-'+(i+1)+' Canvas shadows']).flat(),
   'Land near shadows', 'Land shadows', 'Land canvas shadows', 'Land canvas shadow pack',
   'Submerged geometry', 'Above-water capture', 'Water reflection filter',
-  'Scene', 'Hi-Z pyramid', 'GTAO + contact shadows', 'GTAO apply', 'Local lights cull', 'Local lights apply', 'Cannon smoke', 'Sun shafts', 'TAA resolve', 'TAA sharpen', 'Underwater medium', 'Neural light pass',
+  'Scene', 'Hi-Z pyramid', 'GTAO + contact shadows', 'GTAO apply', 'Local lights cull', 'Local lights apply', 'Cannon smoke', 'Sun shafts', 'TAA resolve', 'TAA sharpen', 'Optical DoF', 'Underwater medium', 'Neural light pass',
   ...Array.from({length:8},(_,i)=>`Bloom down ${i}`),
   ...Array.from({length:7},(_,i)=>`Bloom up ${i+1}`), 'Composite',
 ];
@@ -40,6 +40,7 @@ export const PRIMARY_GPU_PASS_NAMES = Object.freeze([
   'Sun shafts',
   'TAA resolve',
   'TAA sharpen',
+  'Optical DoF',
   'Underwater medium',
   'Neural light pass',
   'Bloom down 0',

@@ -371,9 +371,14 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
   );
   let multiBounce = mix(coolBounce, warmBounce, dayWarmth);
   let aoMod = mix(vec3f(1.0), multiBounce, 0.72);
-  let skyMod = mix(1.0 - 0.14 * clamp(SLP.tuning.z, 0.0, 1.0), 1.0, smoothstep(0.15, 0.85, skyVis));
+  // Directional bent-sky visibility: occluded narrow alleys, overhangs & deep reveals cool gently
+  // against warm sunlit facades, adding crisp physical GI depth without crushing shadow detail.
+  let skyVisT = smoothstep(0.12, 0.84, skyVis);
+  let skyStr = clamp(SLP.tuning.z, 0.0, 1.0);
+  let alleyDepth = mix(vec3f(0.82, 0.85, 0.90), vec3f(0.80, 0.83, 0.89), dayWarmth);
+  let skyMod = mix(vec3f(1.0), mix(alleyDepth, vec3f(1.0), skyVisT), skyStr);
   let contactMod = mix(1.0 - 0.42 * clamp(SLP.tuning.y, 0.0, 1.0) * dayWarmth, 1.0, contactVis);
-  let modRGB = clamp(aoMod * skyMod * contactMod, vec3f(0.28), vec3f(1.0));
+  let modRGB = clamp(aoMod * skyMod * contactMod, vec3f(0.24), vec3f(1.0));
   return vec4f(modRGB, 1.0);
 }
 `;

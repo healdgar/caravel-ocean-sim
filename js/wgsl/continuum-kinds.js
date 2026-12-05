@@ -231,7 +231,7 @@ fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
       let strideAmp=min(length(motion)*18.0,1.0);
       let breezeAmp=clamp(0.0025+speed*0.00095+strideAmp*0.0045,0.0,0.014)*skirtMask;
       if(breezeAmp>1e-4){
-        let phase=f32(record.tag.z&1023u)*0.317+atan2(p.position.x,p.position.z)*2.0;
+        let phase=f32(record.tag.z&1023u)*0.317+(p.position.x*9.0+p.position.z*7.0);
         let ripple=sin(p.position.y*15.5-t*(3.6+speed*0.34)+phase);
         let ripple2=cos(p.position.y*23.0-t*(5.1+speed*0.44)-phase*1.3)*0.45;
         var delta=vec3f(wDir.x,0.0,wDir.y)*(breezeAmp*(0.45+0.55*ripple))+vec3f(motion.x,0.0,motion.y)*(skirtMask*0.28)+out.normal*(breezeAmp*0.35*(ripple+ripple2));
