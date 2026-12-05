@@ -105,6 +105,7 @@ import { createWaterOptics } from './water-optics.js';
 import { createUnderwater, requestUnderwaterPipeline } from './underwater.js';
 import { createNeuralLightPass, requestNeuralLightPipelines, normalizeNeuralLightMode } from './neural-post.js';
 import { createScreenLighting, requestScreenLightingPipelines } from './screen-lighting.js';
+import { createLocalLights } from './local-lights.js';
 import { sharedNeuralPbrBank } from './neural-pbr.js';
 import { createShipAssetCache } from './ship-mesh.js';
 import { createVesselPose } from './vessel-pose.js';
@@ -1317,6 +1318,10 @@ async function main() {
   const screenLighting=await createScreenLighting({device,shader,frameUBO,format:HDR,samples:MSAA});
   if(qs.get('ao')==='0')screenLighting.enabled=false;
   window.oceanScreenLighting=screenLighting;
+  const localLights=await createLocalLights({device,shader,frameUBO,format:HDR,samples:MSAA});
+  if(qs.get('lights')==='0')localLights.enabled=false;
+  if(qs.get('lights')==='force')localLights.forceDay=true;
+  window.oceanLocalLights=localLights;
   const opticsEmptyLayout=device.createBindGroupLayout({entries:[]});
   const opticsEmptyGroup=device.createBindGroup({layout:opticsEmptyLayout,entries:[]});
   const submergedPass={label:'Submerged geometry',colorAttachments:[{view:null,clearValue:{r:0,g:0,b:0,a:0},loadOp:'clear',storeOp:'store'}],
@@ -1403,7 +1408,7 @@ async function main() {
     if(openOcean){openOcean.optics=null;openOcean.opticsSub=null;}if(coastalOcean){coastalOcean.optics=null;coastalOcean.opticsSub=null;}
     colorMS = device.createTexture({ size: [W, H], format: HDR, sampleCount: MSAA, usage: TU.RENDER_ATTACHMENT });
     depthMS = device.createTexture({ size: [W, H], format: 'depth32float', sampleCount: MSAA, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
-    hdrTex = device.createTexture({ size: [W, H], format: HDR, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
+    hdrTex = device.createTexture({ size: [W, H], format: HDR, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING | TU.COPY_SRC });
     // What ship timber reflects: a filtered chain from the last frame's finished image, so the
     // whole scene can stay in one render pass. It is only ever read blurred, so half size will do.
     waterSize = [Math.max(1,W>>1),Math.max(1,H>>1)];
@@ -1467,6 +1472,7 @@ async function main() {
     bgCompUnderwaterNoBloom=mediumCompPipe&&mediumView?bg(mediumCompPipe,[mediumView,blackBloomView,linSamp,{buffer:compUBO},hdrView,{buffer:frameUBO},{buffer:vessels[0].probe.output}]):null;
     neuralPass.resize({width:W,height:H,hdrView,mediumView,bloomView:bv[0],compUBO,cameraProbe:vessels[0].probe.output,depthView:mainPass.depthStencilAttachment.view});
     screenLighting.resize({width:W,height:H,depthView:mainPass.depthStencilAttachment.view});
+    localLights.resize({width:W,height:H,depthView:mainPass.depthStencilAttachment.view});
   }
 
   // --------------------------------------------------------------------------------------
@@ -1845,7 +1851,11 @@ async function main() {
       if(isArrowAmmo(event.ammo)){if(event.type==='impact'){gunControls?.update?.();helm?.update?.(performance.now(),true);}return;}
       if(!gunEffects)ensureGunneryEffectsDeferred();
       const shotKey=prefix+event.shotId;
-      if(event.type==='shot')gunEffects?.emitShot({...event,id:shotKey,chargeKg:event.mass*.3});
+      if(event.type==='shot'){
+        gunEffects?.emitShot({...event,id:shotKey,chargeKg:event.mass*.3});
+        const mp=event.position??event.muzzle;
+        if(Array.isArray(mp))localLights?.emitFlash(mp[0],mp[1],mp[2],Math.min(2.2,0.9+(event.mass??4)*0.08));
+      }
       else if(event.type==='impact'&&event.kind==='water'){
         gunEffects?.emitImpact({...event,id:shotKey,position:event.surfacePosition,massKg:event.mass});
         if(event.timberCrumble)gunEffects?.emitImpact({...event,id:shotKey+'-debris',position:event.surfacePosition,massKg:event.mass,kind:'ship'});
@@ -1922,7 +1932,11 @@ async function main() {
     sceneAudio.gunneryEvent(event);
     if(!gunEffects)ensureGunneryEffectsDeferred();
     const shotKey=prefix+event.shotId;
-    if(event.type==='shot')gunEffects?.emitShot({...event,id:shotKey,chargeKg:event.mass*.3});
+    if(event.type==='shot'){
+      gunEffects?.emitShot({...event,id:shotKey,chargeKg:event.mass*.3});
+      const mp=event.position??event.muzzle;
+      if(Array.isArray(mp))localLights?.emitFlash(mp[0],mp[1],mp[2],Math.min(2.2,0.9+(event.mass??4)*0.08));
+    }
     else if(event.type==='impact'&&event.kind==='water'){
       gunEffects?.emitImpact({...event,id:shotKey,position:event.surfacePosition,massKg:event.mass});
       if(event.timberCrumble)gunEffects?.emitImpact({...event,id:shotKey+'-debris',position:event.surfacePosition,massKg:event.mass,kind:'ship'});
@@ -7735,9 +7749,25 @@ async function main() {
     if (isWebKit && cameraMediumBand && !underwaterReady) ensureUnderwaterDeferred();
     const activeMediumBand = cameraMediumBand && underwaterReady;
     const shaftsActive = Boolean(volumetricShafts) && !activeMediumBand && P.clouds > 0.001 && frameF[33] > 0.025 && frameF[115] < 0.5 && (weather?.intensity ?? 0) < 0.25;
-    // The occlusion pyramid and screen-space GTAO/contact shadows read this pass's depth every frame they are on.
+    // The occlusion pyramid, screen-space GTAO/contact shadows, and tiled local lights read this pass's depth every frame they are on.
     const screenLightActive = Boolean(screenLighting?.enabled) && !activeMediumBand && qs.get('ao') !== '0';
-    mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||screenLightActive||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
+    const localLightsCount = (!activeMediumBand && localLights?.enabled)
+      ? localLights.update({
+        cam,
+        sunElev: frameF[33],
+        exposure: frameF[68],
+        waterY: waterH,
+        dt,
+        port: terrain?.port ?? null,
+        ports: terrain?.ports ?? null,
+        groundAt: terrain ? (x, z) => terrain.groundSample(x, z) : null,
+        vessels,
+        tradeVessels: terrain?.tradeVessels?.getTargetVessels?.() ?? null,
+        tradeFires: activeFires,
+      })
+      : 0;
+    const localLightsActive = localLightsCount > 0;
+    mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||screenLightActive||localLightsActive||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
     // One pass for the whole scene keeps its multisampled attachments in tile memory. Whole hulls
     // come first: they neither discard nor blend, so what they hide is never shaded, sea included.
     if(waterMipGroups.length){
@@ -7838,6 +7868,10 @@ async function main() {
           profiler,
         });
       }
+    }
+
+    if(localLightsActive){
+      localLights.encode(enc,{hdrTex,hdrView,profiler});
     }
 
     if(gunVolumes&&gunEffects){
