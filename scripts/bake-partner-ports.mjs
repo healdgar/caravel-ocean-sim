@@ -175,7 +175,19 @@ async function simulatePartnerPort(spec) {
     const adults = [...byId.values()].filter((p) => (p.age ?? 0) >= 18 && (p.age ?? 0) <= 64);
     const taken = new Set();
 
-    const pickRoster = (preferRoles, preferMale, minAge, maxAge, count, fallbackRole) => {
+    // Genuine C&C person cards for every soul shipped: Lisbon's ships show them in #folk-card, so one with no card is never picked
+    const rawCards = new Map();
+    const fetchLocalCard = async (localId) => {
+      if (rawCards.has(localId)) return rawCards.get(localId);
+      const ans = await open.request('view', { kind: 'ui', panel: 'advisor-inspect', code: 'p' + localId, full: true }).catch(() => null);
+      if (ans?.kind === 'person' && typeof ans.card === 'string' && ans.card.length > 0) {
+        rawCards.set(localId, ans);
+        return ans;
+      }
+      return null;
+    };
+
+    const pickRoster = async (preferRoles, preferMale, minAge, maxAge, count, fallbackRole) => {
       const scored = adults
         .filter((p) => !taken.has(p.id) && p.age >= minAge && p.age <= maxAge)
         .map((p) => {
@@ -189,6 +201,7 @@ async function simulatePartnerPort(spec) {
       const out = [];
       for (const { p } of scored) {
         if (out.length >= count) break;
+        if (!(await fetchLocalCard(p.id))) continue;
         taken.add(p.id);
         out.push({
           id: globalPersonId(spec.index, p.id),
@@ -204,21 +217,13 @@ async function simulatePartnerPort(spec) {
       return out;
     };
 
-    const captains = pickRoster(CAPTAIN_ROLES, true, 24, 58, 10, 'shipmaster');
-    const merchants = pickRoster(MERCHANT_ROLES, false, 22, 62, 10, 'merchant');
-    const mariners = pickRoster(MARINER_ROLES, true, 17, 54, 24, 'boatman');
+    const captains = await pickRoster(CAPTAIN_ROLES, true, 24, 58, 10, 'shipmaster');
+    const merchants = await pickRoster(MERCHANT_ROLES, false, 22, 62, 10, 'merchant');
+    const mariners = await pickRoster(MARINER_ROLES, true, 17, 54, 24, 'boatman');
+    if (captains.length < 10 || merchants.length < 10 || mariners.length < 24) {
+      throw Error(`${spec.name}: only ${captains.length} captains, ${merchants.length} merchants and ${mariners.length} mariners have cards`);
+    }
 
-    // Fetch genuine C&C person cards for every Captain, Merchant, Mariner, plus immediate kin of Captains & Merchants
-    const rawCards = new Map();
-    const fetchLocalCard = async (localId) => {
-      if (rawCards.has(localId)) return rawCards.get(localId);
-      const ans = await open.request('view', { kind: 'ui', panel: 'advisor-inspect', code: 'p' + localId, full: true }).catch(() => null);
-      if (ans?.kind === 'person' && typeof ans.card === 'string' && ans.card.length > 0) {
-        rawCards.set(localId, ans);
-        return ans;
-      }
-      return null;
-    };
 
     const primaryLocalIds = [
       ...captains.map((p) => p.localId),

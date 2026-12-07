@@ -139,7 +139,9 @@ test('Portugal foliage maps are canonical 256x256 single-leaf botanical textures
   assert.ok(!forestContinuumMaterial('').wgsl().includes('crossLayer'), 'the forest\'s material must not duplicate axillary cards');
 });
 
-test('every Portugal tree places individual leaves along 3D meshed woody shoots with 0.0% detachment and species-accurate genomic phyllotaxy', () => {
+// Its raw streams are kept out of git and are not published: only the machine that baked the pack has them.
+const portugalStreams = ['vertices.bin.gz', 'indices.bin.gz'].map((f) => path.join(PORTUGAL_DIR, f)).filter((f) => !fs.existsSync(f));
+test('every Portugal tree places individual leaves along 3D meshed woody shoots with 0.0% detachment and species-accurate genomic phyllotaxy', { skip: portugalStreams.length ? `needs the Portugal pack's raw streams (${portugalStreams.join(', ')})` : false }, () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(PORTUGAL_DIR, 'manifest.json'), 'utf8'));
   const rawVerts = zlib.gunzipSync(fs.readFileSync(path.join(PORTUGAL_DIR, 'vertices.bin.gz')));
   const rawIdx = zlib.gunzipSync(fs.readFileSync(path.join(PORTUGAL_DIR, 'indices.bin.gz')));

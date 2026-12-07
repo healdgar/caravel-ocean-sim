@@ -731,7 +731,8 @@ test('Fix #7: caravanHerdSeeds & caravanPeopleWaySeeds share cached sanitized ro
   t.after(() => model.close());
   const answer = await model.hook('caravans');
   const combinedRoad = [...(answer.list ?? []), ...(answer.riders ?? [])];
-  assert.ok(combinedRoad.length >= 400, `Lisbon full caravan roster loaded (${combinedRoad.length})`);
+  // The Lisbon 1550 bake (fe214b16) carries 62 road parcels and 28 riders by day 360.
+  assert.ok(combinedRoad.length >= 60, `Lisbon full caravan roster loaded (${combinedRoad.length})`);
 
   let heightCalls = 0;
   let waterCalls = 0;
@@ -828,5 +829,5 @@ test('Fix #8: tendCaravans roadCaravanFingerprint skips unchanged rosters and in
   const mainSrc = await fs.readFile(path.join(ROOT, 'js/main.js'), 'utf8');
   assert.match(mainSrc, /const roadFp=roadCaravanFingerprint\(combinedRoad,origin,bridges/);
   assert.match(mainSrc, /const roadChanged=caravanPlan\.seen!==herds\|\|caravanPlan\.roadPort!==port\|\|caravanPlan\.roadFp!==roadFp;/);
-  assert.match(mainSrc, /if\(roadChanged\)\{[\s\S]*herds\.setCaravans\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt\}\)[\s\S]*caravanPeopleWaySeeds\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt,indigenous\}\)[\s\S]*applyPortStreets\(port\)[\s\S]*caravanPlan\.roadFp=roadFp;/);
+  assert.match(mainSrc, /if\(roadChanged\)\{[\s\S]*herds\.setCaravans\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt(?:,furniture)?\}\)[\s\S]*caravanPeopleWaySeeds\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt,(?:furniture,)?indigenous\}\)[\s\S]*applyPortStreets\(port\)[\s\S]*caravanPlan\.roadFp=roadFp;/);
 });

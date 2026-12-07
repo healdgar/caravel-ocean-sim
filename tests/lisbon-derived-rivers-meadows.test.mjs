@@ -20,10 +20,9 @@ import { CITY_TYPED_FLOATS, CITY_TYPES_WATERSIDE, cityFamilyOf } from '../js/old
 import { terrainSurfaceSample } from '../js/terrain-model.js';
 import { GROUND_DETAIL_RENDER } from '../js/wgsl/ground-detail.js';
 import { buildMeadowCoverMap } from '../js/meadow-grass.js';
-import { PORTUGAL_MEADOW_GRASS_ASSETS, TROPICAL_MEADOW_GRASS_ASSETS, loadMeadowGrass, validateMeadowGrass } from '../js/meadow-continuum.js';
-import { MEADOW_CONTINUUM_SPEC, meadowContinuumStandWGSL } from '../js/wgsl/meadow-continuum.js';
+import { PORTUGAL_MEADOW_GRASS_ASSETS, TROPICAL_MEADOW_GRASS_ASSETS, validateMeadowGrass } from '../js/meadow-continuum.js';
+import { meadowBladesComputeWGSL, meadowBladesDrawWGSL } from '../js/wgsl/meadow-blades.js';
 import { continuumModuleWGSL } from '../js/wgsl/continuum-cut.js';
-import { CONTINUUM_HEADER } from '../js/continuum-format.js';
 import {
   TRADE_VESSEL_CONTINUUM_MATERIAL,
   inspectTradeVesselArchetypes,
@@ -172,37 +171,20 @@ test('Lisbon waterfront is procedurally derived with zero isLisbonRoyalDock and 
   assert.ok(Number.isFinite(g(region.x, region.z)));
 });
 
-test('meadow continuum atlas integrity, cover masking, and GPU-only zero-discard WGSL shaders', async () => {
+test('meadow cover masking and GPU-only zero-discard WGSL shaders', async () => {
+  // The meadow is grown as blades on the GPU (js/wgsl/meadow-blades.js) since 57b4e93: no atlas is loaded. Its
+  // manifests stay tracked and must still read.
   const manifest = validateMeadowGrass(JSON.parse(fs.readFileSync(PORTUGAL_MEADOW_GRASS_ASSETS['manifest.json'], 'utf8')));
   assert.equal(manifest.types.length, 12);
-
-  const root = path.resolve('.');
-  const pack = await loadMeadowGrass({
-    assets: PORTUGAL_MEADOW_GRASS_ASSETS,
-    fetchAsset: async (relUrl) => {
-      const buf = fs.readFileSync(path.join(root, relUrl));
-      return new Response(buf, { status: 200 });
-    },
-  });
-  assert.equal(pack.words.byteLength, manifest.atlas.bytes);
-  assert.equal(pack.words[CONTINUUM_HEADER.typeCount], 12);
-
-  // WGSL hygiene: zero discard in the stand pass or the meadow's view, <= 8 storage buffers per stage.
-  const stand = meadowContinuumStandWGSL();
-  const view = continuumModuleWGSL({ pass: 'view', material: MEADOW_CONTINUUM_SPEC });
-  assert.doesNotMatch(stand, /\bdiscard\b/);
-  assert.doesNotMatch(view, /\bdiscard\b/);
-  const storageCount = (view.match(/var<storage,/g) || []).length;
-  assert.ok(storageCount <= 8, `the meadow's view storage buffer count=${storageCount} exceeds 8`);
-  assert.match(GROUND_DETAIL_RENDER, /fn grassWindWave\(/);
-  assert.match(view, /fn meadowWindField\(/);
-  // The meadow selects, lists and splits nothing of its own: the stand pass writes records of the one format and the
-  // one cut's sample-mask split is carried once, by the kernel.
-  assert.equal(view.split('fn continuumSamples(').length - 1, 1);
-  assert.doesNotMatch(stand, /fn meadow(Mask|Start|Cut|Decide)\(/);
-  assert.match(stand, /ContinuumRecord\(/);
-  // The tropical sward is baked through the same bake into the same atlas.
   validateMeadowGrass(JSON.parse(fs.readFileSync(TROPICAL_MEADOW_GRASS_ASSETS['manifest.json'], 'utf8')));
+
+  // WGSL hygiene on the live pipeline: zero discard, <= 8 storage buffers a stage, and the wind still moves it.
+  for (const [name, wgsl] of [['compute', meadowBladesComputeWGSL()], ['draw', meadowBladesDrawWGSL()]]) {
+    assert.doesNotMatch(wgsl, /\bdiscard\b/, `the blades' ${name} pass has no discard`);
+    const storageCount = (wgsl.match(/var<storage,/g) || []).length;
+    assert.ok(storageCount <= 8, `the blades' ${name} storage buffer count=${storageCount} exceeds 8`);
+  }
+  assert.match(GROUND_DETAIL_RENDER, /fn grassWindWave\(/);
 
   // Build cover map on Lisbon and confirm zero grass in rivers/streets and real grass on hillsides
   const baked = JSON.parse(fs.readFileSync(BAKED_BOARDS['lisbon:1550'], 'utf8'));

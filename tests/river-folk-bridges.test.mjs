@@ -107,7 +107,10 @@ test('boardRoadCrossings bridges grid/wallst/alley streets and buildHerdsFromBoa
   }];
   const crossings = boardRoadCrossings([], rivers, places);
   assert.equal(crossings.length, 3, 'grid, wallst, and alley river crossings are bridged');
-  assert.ok(crossings.every((c) => c.stone === false), 'minor street crossings use wooden footbridges');
+  const byZ = (z) => crossings.find((c) => Math.abs(c.z - z) < 1);
+  assert.equal(byZ(-20).stone, true, 'a paved grid street crosses on a stone bridge');
+  assert.equal(byZ(0).stone, true, 'the wall street crosses on a stone bridge');
+  assert.equal(byZ(20).stone, false, 'an alley crosses on a wooden footbridge');
 
   // Pasture herds must reject elevated rivers (y = 5.5 < wy = 6.6) while populating dry pastures (y = 9.0).
   const LAND = { PASTURE: 1, FALLOW: 2, OLIVES: 3, CORN: 4, WOOD: 5, SCRUB: 6 };

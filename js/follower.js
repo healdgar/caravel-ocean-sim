@@ -242,7 +242,7 @@ export function steerFollower(state,boat,leader,dt,windSpeed,windDirection,neigh
   // Preserve the conservative 62 deg formation limit for Niña/Pinta/Victory (verified by tests/fleet-system.test.mjs)
   // while honoring wider square-rig / narrower fore-and-aft limits for other hulls via closestPointOfSail().
   const rawId=boat.modelId??'nina';
-  const hullNoGoDeg=(rawId==='nina'||rawId==='pinta'||rawId==='victory')?62:closestPointOfSail(rawId);
+  const hullNoGoDeg=(rawId==='nina'||rawId==='pinta'||rawId==='santa-maria'||rawId==='victory')?62:closestPointOfSail(rawId);
   const hullNoGo=hullNoGoDeg*RAD;
   const demonstrated=rawId===(leader.modelId??'nina')&&leaderSpeed>.65&&(leader.sailState?.forward??0)>0;
   const noGo=demonstrated?clamp(Math.abs(wrap(h-windFrom)),45*RAD,hullNoGo):hullNoGo,relative=wrap(course-windFrom);

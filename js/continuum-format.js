@@ -381,12 +381,16 @@ export function assembleContinuumAtlas(bodies) {
   if (chainAt !== streamsAt || at !== words) throw Error('The continuum atlas layout does not add up');
   return atlas;
 }
-// What a bake read of a body, byte for byte: its drawn triangles and their parts. A manifest keeps each type's digest
-// of these, so a builder changed since the bake is caught.
+// What a bake read of a body: its drawn triangles and their parts. A manifest keeps each type's digest of these, so a
+// builder changed since the bake is caught. The corners are hashed quantised, not as their float bits: positions to
+// 1/4096 m, normals and the material words to 1e-4, each a little-endian Int32. The builders' Math.pow, ** and the
+// like differ in their last bits from one JS engine (and one Node) to the next, far below the atlas's own
+// quantisation; the raw bits would call a body stale on one machine and current on the other.
 export function continuumSourceBytes(type) {
-  const vertices = new Uint8Array(type.vertices.buffer, type.vertices.byteOffset, type.vertices.byteLength);
-  const parts = new Uint8Array(type.parts.buffer, type.parts.byteOffset, type.parts.byteLength), out = new Uint8Array(vertices.length + parts.length);
-  out.set(vertices, 0); out.set(parts, vertices.length);
+  const F = type.vertices, n = F.length, parts = new Uint8Array(type.parts.buffer, type.parts.byteOffset, type.parts.byteLength);
+  const out = new Uint8Array(n * 4 + parts.length), view = new DataView(out.buffer);
+  for (let i = 0; i < n; i++) view.setInt32(i * 4, Math.round(F[i] * (i % 8 < 3 ? 4096 : 1e4)), true);
+  out.set(parts, n * 4);
   return out;
 }
 // An atlas this cut can read, or an error: its magic, its version, and the hop limit and chunk size it was baked for.

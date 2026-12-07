@@ -9,7 +9,7 @@ import { gunzipSync } from 'node:zlib';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import * as A from './model-audit-lib.mjs';
-import { forestTrunkPrototypes } from './prepare-forest-trunks.mjs';
+import { forestTrunkPrototypes, missingForestPackStreams } from './prepare-forest-trunks.mjs';
 
 const root = new URL('../', import.meta.url);
 const flag = (name) => process.argv.includes('--' + name);
@@ -237,8 +237,9 @@ export async function runAudit({ fast = false, live = null, log = () => {} } = {
   }
   log('buildings');
   const buildings = lib.CITY_FAMILIES.map((family) => A.auditBuildingCollision(family.canonical, lib, fast ? FAST_BUILDING_FAN : {}));
-  log('trees');
-  const trees = auditForestTrees(lib, fast ? { bearings: 6, columns: 16, rows: 24 } : {});
+  const missingStreams = missingForestPackStreams();
+  log(missingStreams.length ? `trees skipped: this checkout lacks ${missingStreams.join(', ')}` : 'trees');
+  const trees = missingStreams.length ? [] : auditForestTrees(lib, fast ? { bearings: 6, columns: 16, rows: 24 } : {});
   log('ports');
   const { ports, jetties } = auditPorts(lib, fast ? AUDIT_PORTS.slice(0, 4) : AUDIT_PORTS);
   const results = { date: new Date().toISOString().slice(0, 10), backend: live ? 'metal' : 'none', ships, buildings, trees, ports, jetties, live: comparison, world: live?.world ?? [] };

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 globalThis.GPUTextureUsage??={TEXTURE_BINDING:4,STORAGE_BINDING:8,COPY_SRC:1,COPY_DST:2};
 globalThis.GPUBufferUsage??={STORAGE:128,COPY_DST:8};
-const {sharedGroundDetail,ARCH_MATERIAL_LAYERS}=await import('../js/ground-detail.js');
+const {sharedGroundDetail,ARCH_MATERIAL_LAYERS,ARCH_MIPS}=await import('../js/ground-detail.js');
 
 // A device that only counts what is asked of it.
 function countingDevice(){
@@ -27,7 +27,7 @@ test('a second terrain takes the first one\'s ground detail and bakes nothing',a
   const options={device,computePipe:async()=>{pipelines++;return pipe;},mipPipe:pipe};
   const first=await sharedGroundDetail(options),once={...counts};
   // The detail texture and the architectural array (six mips a layer); no buffer.
-  assert.deepEqual([once.textures,once.buffers,once.submits,once.uploads,pipelines],[2,0,1,ARCH_MATERIAL_LAYERS*6,1]);
+  assert.deepEqual([once.textures,once.buffers,once.submits,once.uploads,pipelines],[2,0,1,ARCH_MATERIAL_LAYERS*ARCH_MIPS,1]);
   // The first terrain is left behind before the next landfall.
   first.dispose();
   assert.equal(counts.destroyed,0,'leaving one port keeps the detail for the next');

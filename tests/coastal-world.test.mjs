@@ -1744,8 +1744,9 @@ test('Portugal 5-tier multi-cohort forest pack loads 12 veteran+canopy prototype
   const retargeted = retargetForestPackToProcedural(portugalPack, lisbonPack, groundFn);
 
   assert.ok(retargeted.manifest.rootCount >= 22000, `Expected Lisboa to place >=22,000 trees across the 5-tier Portugal woodland pack, got ${retargeted.manifest.rootCount}`);
-  // Lisbon stands in farmed country: its trees are olive groves, garden and pasture trees, lines along
-  // boundaries and roads, and the woods the country keeps. The city itself is houses, not forest.
+  // Lisbon stands in farmed country. Its olive groves and garden and orchard trees are the croft continuum's
+  // (js/croft-layout.js); this pack plants the tree lines along hedges and roads, the wood edges, the town's trees
+  // and the woods the country keeps. The city itself is houses, not forest.
   const country = oldWorldCountry(lisbonPack.region, lisbonPack.heights, lisbonPack.port);
   assert.ok(country?.town, 'Lisboa is an Old World city');
   const loneTrees = new Set();
@@ -1770,7 +1771,10 @@ test('Portugal 5-tier multi-cohort forest pack loads 12 veteran+canopy prototype
   assert.equal(misplaced, 0, 'no tree in a house or a street');
   assert.ok(inTown > 100 && inTown < 5000, `the town's own trees: ${inTown}`);
   assert.equal(forbidden, 0, 'no tree on a road, a cornfield or open pasture');
-  assert.ok(tended >= 5000, `groves, gardens and tree lines carry a substantial planting: ${tended}`);
+  assert.ok(tended >= 1500, `hedgerows, roadsides and wood edges carry the pack's tended trees: ${tended}`);
+  const { croftOrchardGridPoints } = await import('../js/croft-layout.js');
+  const groves = croftOrchardGridPoints(country.board, { region: lisbonPack.region, heightAt: groundFn });
+  assert.ok(groves.length >= 10000, `the groves and orchards still stand, from the croft continuum: ${groves.length}`);
   assert.ok(inWood >= 6000, `the woods are still woods: ${inWood}`);
   const veteranRoots = retargeted.manifest.prototypes
     .filter((p) => p.cohort === 'veteran' && p.species !== 'blueberry')

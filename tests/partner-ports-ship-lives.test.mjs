@@ -12,6 +12,7 @@ import { test } from 'node:test';
 import { BAKED_BOARDS, BAKED_WORLDS } from '../js/board-model.js';
 import { folkCardFacts } from '../js/folk-card.js';
 import { buildTradeVesselRoutes, inspectTradeVesselArchetypes } from '../js/trade-vessels.js';
+import { VESSEL_ENSIGN_MATERIAL, VESSEL_PENNANT_MATERIAL } from '../js/wgsl/ship-colours.js';
 import { openBoard } from '../scripts/board-host.mjs';
 
 test('pre-seeded partner ports file carries headlessly simulated 1550 port societies and biographies', () => {
@@ -73,11 +74,23 @@ test('all 7 trade-vessel archetypes include physical 3D officers, merchants with
     }
     assert.ok(!groupIds.includes('crew.officers'), `${arch.label} must not bake static peg-man crew.officers mesh`);
 
-    // Verify zero baked peg-man material 27 / >=29 vertices remain, and every deckStation carries a valid GPU rig poseKind
+    // Verify zero baked peg-man material 27 / 29+i/64 oarsmen remain (29 and 30 are now the ensign and pennant's
+    // colours, and only inside their own groups), and every deckStation carries a valid GPU rig poseKind
+    // Group ranges run over the index stream: the colours' vertices are those their indices name.
+    const flagVertices = new Set();
+    for (const g of arch.groups) {
+      if (g.id !== 'flag.colours' && g.id !== 'rig.pennant') continue;
+      for (let k = g.firstVertex; k < g.firstVertex + g.vertexCount; k++) flagVertices.add(arch.indices[k]);
+    }
     for (let i = 6; i < arch.vertices.length; i += 9) {
       const m = Math.floor(arch.vertices[i] + 0.001);
       assert.notEqual(m, 27, `${arch.label} still contains peg-man material 27`);
-      assert.ok(m < 29, `${arch.label} still contains peg-man oarsman material ${m}`);
+      if (m >= 29) {
+        const v = (i - 6) / 9;
+        assert.ok((m === VESSEL_ENSIGN_MATERIAL || m === VESSEL_PENNANT_MATERIAL) && Math.abs(arch.vertices[i] - m) < 1e-3
+          && flagVertices.has(v),
+        `${arch.label} still contains peg-man oarsman material ${arch.vertices[i]}`);
+      }
     }
     const validPoses = new Set(['helm', 'merchant', 'brace', 'idle', 'row', 'paddle']);
     for (const st of arch.deckStations) {

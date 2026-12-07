@@ -169,7 +169,7 @@ test('continuum shadow masks hash world-anchored light texels (never v.position.
   const selectCode = continuumModuleWGSL({ pass: 'select' });
   assert.match(selectCode, /let lightShadowErr=\(CONTINUUM_SHADOW_TEXELS\*SH\.texel\.x\/lightPerspective\)\*shadowBudgetScale;/);
   assert.match(selectCode, /let viewShadowErr=select\(CONTINUUM_SHADOW_COARSER\*pixels\*away\/focal,CONTINUUM_SHADOW_COARSER\*shadowBasePx\*away\/360\.0,SH\.texel\.z>0\.5\);/);
-  assert.match(selectCode, /let splatErr=min\(basePixels,CONTINUUM_BASE_PIXEL_ERROR\*1\.5\);/, 'octahedral card and splat handoffs stay Nyquist-bounded when livePixelError rises');
+  assert.match(selectCode, /let splatErr=select\(min\(basePixels,CONTINUUM_BASE_PIXEL_ERROR\*1\.5\),CONTINUUM_BASE_PIXEL_ERROR,hasCards\);/, 'octahedral card handoffs pin to the base error and splat handoffs stay Nyquist-bounded when livePixelError rises');
 
   const forestShadow = continuumModuleWGSL({ pass: 'shadow', material: forestContinuumMaterial('') });
   assert.match(forestShadow, /@location\(2\) shadowCell:vec2f/);

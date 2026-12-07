@@ -7,7 +7,7 @@
 //   node scripts/prepare-forest-trunks.mjs
 //
 // Writes js/forest-trunk-shapes.js. tests/forest-trunks.test.mjs holds the table to the meshes.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { roomyHeap } from './roomy-heap.mjs';
@@ -16,6 +16,12 @@ const root = new URL('../', import.meta.url);
 // A species is measured once, from the first pack that grows it: a later pack's tree of that kind is drawn at its own size
 // (forestTrunkShape), not measured again.
 export const FOREST_PACK_SETS = Object.freeze(['subtropical', 'saba', 'northern']);
+// The packs' raw vertex and index streams are kept out of git (.gitignore) and are not published: only the machine
+// that baked them has them. Lists the ones this checkout lacks, so what needs them can say so instead of failing.
+export function missingForestPackStreams() {
+  return FOREST_PACK_SETS.flatMap((set) => ['vertices.bin.gz', 'indices.bin.gz'].map((file) => `assets/forest-scenery/${set}/${file}`))
+    .filter((file) => !existsSync(new URL(file, root)));
+}
 export function* forestTrunkPrototypes() {
   const seen = new Set();
   for (const set of FOREST_PACK_SETS) {

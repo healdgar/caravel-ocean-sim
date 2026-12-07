@@ -28,7 +28,8 @@ test('the terrain captures land and city through the continuum, and the capture 
   const terrain=fs.readFileSync('js/terrain.js','utf8');
   assert.match(terrain,/withNeuralPbrLand\(TERRAIN_LAND\)/,'terrain shades land with TERRAIN_LAND + withNeuralPbrLand');
   assert.match(terrain,/withNeuralPbrCity\(TERRAIN_CITY\)/,'terrain shades city with TERRAIN_CITY + withNeuralPbrCity');
-  const captures=[...terrain.matchAll(/requestContinuumCapture\(wo,(landMaterial|cityMaterial)\)/g)].map(match=>match[1]);
-  assert.deepEqual(captures,['landMaterial','cityMaterial'],'terrain captures heightfield land (shore margin) and waterside city geometry through the continuum');
+  const captures=[...terrain.matchAll(/requestContinuumCapture\(wo,(landCaptureMaterial|cityMaterial)\)/g)].map(match=>match[1]);
+  assert.match(terrain,/landCaptureMaterial=landContinuumMaterial\(stripSSRWGSL\(landSource\)\)/,'the land capture is the land continuum material without SSR');
+  assert.deepEqual(captures,['landCaptureMaterial','cityMaterial'],'terrain captures heightfield land (shore margin) and waterside city geometry through the continuum');
   assert.ok(!fs.readFileSync('js/water-optics.js','utf8').includes('marchCloudsTo'),'no rewrite keyed on the cloud march remains');
 });

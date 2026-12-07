@@ -55,7 +55,7 @@ test('every work stands its line, its guns and its gate, and is struck through i
 
 test('a walled seat\'s watch keeps its walls: a lookout on each tower\'s crown and over each gate, guards at its passage',{timeout:300000},()=>{
   const {port,city}=boardPack('lisbon:1550'),circuits=portCircuitBuildings(port);
-  assert.deepEqual(circuits.map((c)=>c.work.kind),['town','castle'],'the town\'s wall and its castle\'s');
+  assert.deepEqual(circuits.map((c)=>c.work.kind),['town','castle','citadel'],'the town\'s wall, its castle\'s and its citadel\'s');
   const family={crown:'WALL_TOWER','gate-roof':'GATE','gate-portal':'GATE',bastion:'BASTION'};
   for(const {work} of circuits){
     assert.equal(work.posts[0].kind,'gate-roof',`${work.kind}: its gates are kept first`);

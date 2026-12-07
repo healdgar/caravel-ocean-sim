@@ -9,15 +9,31 @@ import { RIG_LINES } from '../js/lateen.js';
 import {createVictoryMesh} from '../js/victory.js';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+// The meshes are built with Math.sin, Math.pow and the like, which round differently in their last bit from one JS
+// engine and platform to the next. So a frozen digest is of the mesh quantised to 1e-5 (a hundredth of a millimetre,
+// and the same for normals and UVs), which those bits never cross; welding (bit-exact) is checked by what it means,
+// not by its bytes.
+const qsha = (floats) => sha(Int32Array.from(floats, (x) => Math.round(x * 1e5)));
+const STRIDE = 9;
+// An indexed mesh is its raw stream, record for record: every index points at the very vertex it replaced.
+function assertIndexesRaw(raw, { vertices, indices }, label) {
+  assert.equal(indices.length * STRIDE, raw.length, `${label}: one index a raw vertex`);
+  for (let i = 0; i < indices.length; i++) {
+    const at = indices[i] * STRIDE;
+    for (let k = 0; k < STRIDE; k++) {
+      if (!Object.is(vertices[at + k], raw[i * STRIDE + k])) assert.fail(`${label}: index ${i} does not reproduce its raw vertex`);
+    }
+  }
+}
 // A refactor must not alter triangle order, signed zero, UV seams, normals, materials or
 // geometry. Refrozen once, for 86873b3, which moved the standing rigging to the hounds below
 // the raised crow's nest: a group-by-group comparison with the mesh before it shows the three
 // masts changed (hound band added, hoops respaced) and the 37 standing lines and the fore
 // halyard moved to their new heads; the other 73 groups are byte-identical.
+// Re-expressed as a quantised digest (above) of the same mesh: the raw-byte digest eec22571... of 86873b3 is of this
+// very mesh on its author's machine.
 const NINA_MESH_BASELINE = {
-  raw: 'eec22571f9375354b20183a99316e171b212ddaad6e8ffeb73f5b48682d2dbac',
-  indexed: '9fccbfc6bb77ff55fc64e9bcc4894e3b78cbc2600e048b712656f91380bf43b5',
-  indices: 'cdb2b3f8ade681ef5a444713a158a108adc5f5934fb7a1fba2974f2df2dca744',
+  raw: '8f1d5747a995f9b5632d1ce443b9593b003ef13b06686ee5438b9ae977222137',
 };
 
 test('shared construction primitives preserve Victory geometry, material seams and semantic ranges',()=>{
@@ -28,9 +44,9 @@ test('shared construction primitives preserve Victory geometry, material seams a
   // bowsprit and jibboom carry the spar material 10 in place of general trim 1; and fb203e9
   // moved Victory's stern ensign out of createVictoryMesh into the shared appendVesselStations
   // detail layer (433 -> 432 base groups).
-  assert.equal(sha(raw),'7e721612f3e892c45de1ca59ee9ff72768a8fe9bf0b64fca74863892ede1342c');
-  assert.equal(sha(vertices),'16526a2fea6cf78704ae08a0804ba799b3d6d66c86c3789f78b79df3b46b1bc0');
-  assert.equal(sha(indices),'95c7bf16100f7969b46d04aa0012c6f98f47c5d9dbe655851887ca421406eba3');
+  // Quantised (above); the raw-byte digest of this mesh on its author's machine was 7e721612....
+  assert.equal(qsha(raw),'5a093b3f0f4d29b3be35f23a63ffb33712aa240cd759bafedd91b4f5b97e9faa');
+  assertIndexesRaw(raw, { vertices, indices }, 'Victory');
   assert.equal(groups.length,432);
   assert.equal(new Set(groups.map(g=>g.id)).size,groups.length);
   for(const g of groups){
@@ -43,9 +59,8 @@ test('semantic mesh groups preserve every pre-refactor vertex and legacy inspect
   const groups = [], parts = new Map(), legacyParts = new Map();
   const raw = createCaravelMesh({ groups, parts }), legacy = createCaravelMesh({ parts: legacyParts });
   const indexed = indexCaravelMesh(raw);
-  assert.equal(sha(raw), NINA_MESH_BASELINE.raw);
-  assert.equal(sha(indexed.vertices), NINA_MESH_BASELINE.indexed);
-  assert.equal(sha(indexed.indices), NINA_MESH_BASELINE.indices);
+  assert.equal(qsha(raw), NINA_MESH_BASELINE.raw);
+  assertIndexesRaw(raw, indexed, 'Nina');
   assert.deepEqual(raw, legacy); assert.deepEqual(parts, legacyParts);
   assert.equal(parts.size, 25, 'legacy part tags remain unchanged');
 });
@@ -83,9 +98,9 @@ test('indexed model assets share one cached mesh with preserved group index rang
   // Her indexed model is frozen. Vessel stations (crows-nest, colours, pennant, working anchor)
   // and fracture only append after the original stream.
   const indexed = indexCaravelMesh(raw);
-  assert.equal(sha(indexed.vertices), NINA_MESH_BASELINE.indexed);
-  assert.equal(sha(indexed.indices), NINA_MESH_BASELINE.indices);
-  assert.equal(sha(asset.vertices.subarray(0, indexed.vertices.length)), NINA_MESH_BASELINE.indexed, 'every original vertex keeps its bytes');
+  assert.equal(qsha(raw), NINA_MESH_BASELINE.raw);
+  assertIndexesRaw(raw, indexed, 'Nina');
+  assert.equal(sha(asset.vertices.subarray(0, indexed.vertices.length)), sha(indexed.vertices), 'every original vertex keeps its bytes');
   for (const group of asset.groups) {
     // Cut masts have new corners, and their cut pieces follow the original stream.
     if (group.id.startsWith('mast.')) continue;
@@ -104,7 +119,7 @@ test('additional ships receive independent geometry and mandatory GPU data; unkn
   for (const id of ['pinta', 'santa-maria']){
     const asset=cache.get(id);assert.equal(asset.model.id,id);assert.equal(cache.get(id),asset);
     assert.notEqual(typeof asset.pose,'function');assert.equal(asset.gpuPose,true);
-    assert.notEqual(sha(asset.vertices),NINA_MESH_BASELINE.indexed);
+    assert.notEqual(qsha(asset.vertices),qsha(cache.get('nina').vertices));
   }
   assert.throws(() => cache.get('unknown-ship'));
   assert.equal(cache.get().model.id, 'nina');
