@@ -313,8 +313,8 @@ export function careerWorth(era, ledger, { value = 0, hullIntegrity = 1, hullMas
 export function careerTitle(era, worth) {
   return era.fortunes.find((f) => worth < f.below)?.title ?? era.fortunes.at(-1).title;
 }
-export function careerEnding(era, ledger, { portName, dateMs, value = 0, hullIntegrity = 1 }) {
-  const worth = careerWorth(era, ledger, { value, hullIntegrity });
+export function careerEnding(era, ledger, { portName, dateMs, value = 0, hullIntegrity = 1, hullMassOf = null }) {
+  const worth = careerWorth(era, ledger, { value, hullIntegrity, hullMassOf });
   return {
     title: careerTitle(era, worth),
     portName,

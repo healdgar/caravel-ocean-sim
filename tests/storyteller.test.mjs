@@ -216,3 +216,25 @@ test('ashore the mate walks a step behind the captain, runs to catch up, goes ro
   assert.deepEqual([pent.figure.x, pent.figure.z], [1, 2]); assert.equal(pent.figure.sex, 'male');
   for (const value of s.transform) assert.ok(Number.isFinite(value));
 });
+
+test('a storyteller that went quiet is looked for again up to five times, even while the retries find no one yet', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { Socket, made } = fakeSocket();
+  const door = createStoryteller({ game: { mate: () => null }, documentRef: null, Socket, storage: storageOf() });
+  assert.equal(door.pair('ABCDE2'), true);
+  made[0].fire('open'); assert.equal(door.state, 'paired');
+  made[0].fire('close', { code: 1006 }); assert.equal(door.state, 'joining');
+  // It is restarting: each retry closes before it ever opens, and each is followed by another, further apart.
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    t.mock.timers.tick(1500 * attempt);
+    assert.equal(made.length, attempt + 1, `retry ${attempt} opened`);
+    made[attempt].fire('close', { code: 1006 });
+    if (attempt < 5) assert.equal(door.state, 'joining', `still looking after retry ${attempt}`);
+  }
+  assert.equal(door.state, 'apart'); assert.match(door.said, /storyteller has gone/);
+  t.mock.timers.tick(60000); assert.equal(made.length, 6, 'five retries and no more');
+  // Coming back on a later retry pairs again, and a new silence starts a fresh count.
+  door.pair('ABCDE2'); made[6].fire('open'); made[6].fire('close', { code: 1006 });
+  t.mock.timers.tick(1500); made[7].fire('close', { code: 1006 });
+  t.mock.timers.tick(3000); made[8].fire('open'); assert.equal(door.state, 'paired');
+});

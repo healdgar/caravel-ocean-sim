@@ -3954,7 +3954,10 @@ async function main() {
               careerPort.adjustStanding(localCrown,6,'Captured corsair / hostile vessel');
             }
           }
-          careerPort?.recordCombatVictory?.({shipName:prize?.boat?.shipName||prize?.name||'Hostile sail'});
+          // A prize answers only the warrant whose patrol zone she was taken in, so the bounty sees where.
+          const takenAt=voyageCtl?.voyage?.true;
+          const takenGeo=Number.isFinite(takenAt?.lat)&&Number.isFinite(takenAt?.lon)?{lat:takenAt.lat,lon:takenAt.lon}:(g=>({lat:g.latitude,lon:g.longitude}))(geoOfBoat());
+          careerPort?.recordCombatVictory?.({shipName:prize?.boat?.shipName||prize?.name||'Hostile sail',...takenGeo});
           voyageCtl?.showToast?.(res.summary,8);
           dockingBoarding.castOff();
           refreshCrewRosterDOM();

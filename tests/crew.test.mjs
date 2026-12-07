@@ -17,6 +17,11 @@ import {advanceSails,sailingState} from '../js/sailing.js';
 import {createShareLink} from '../js/sharing.js';
 import {crewHelmStand,crewHelmHands} from '../js/crew-work.js';
 import {CREW_JOINT_COUNT,CREW_JOINT_NAMES,CREW_SLOT} from '../js/crew-skeleton.js';
+import {reviveCompany} from '../js/crew.js';
+import {sendCrewOverboard} from '../js/crew-overboard.js';
+import {createVesselDamageState} from '../js/gunnery-control.js';
+import {getShipModel} from '../js/ship-models.js';
+import {boatHydrodynamics} from '../js/boat.js';
 const bytes=fs.readFileSync(new URL('../assets/crew/sailor.glb',import.meta.url));
 const model=loadCrewGLB(bytes);
 const boat={length:12,beam:3.6,roll:0,rollVelocity:0};
@@ -780,4 +785,41 @@ test('modular 3D character components pack 15-bit masks losslessly in f32, keep 
   }
   assert.ok(morions>=12,`garrison soldiers wear morions (${morions}/40)`);
   assert.ok(saiaSkirts>=10,`female townsfolk wear pleated saia overskirts (${saiaSkirts}/40)`);
+});
+
+function crewShip(id){
+  const m=getShipModel(id),b={x:0,z:0,heave:0,heading:0,pitch:0,roll:0,modelId:id,model:m,...m.runtime,cargoTonnes:0,provisionDays:30,showProw:true,surgeVelocity:0,leewayVelocity:0,sailFore:0,sailMain:0,sailMizzen:0,rudder:0,hatchesClosed:1};
+  b.hydrodynamics=boatHydrodynamics(b.length,b.beam,30,0,id);createVesselDamageState(b);b.crewEvents=()=>{};return b;
+}
+test('a sideways knock never shifts a hand along the deck, and a knock along it stops where her own deck ends',()=>{
+  for(const id of ['santa-maria','victory','flying-cloud']){
+    const b=crewShip(id),company=createCompany(undefined,id,{fullWatch:true});
+    stepCompany(company,b,1/30,5);
+    const s=company.crew.filter(m=>m.role!=='Helmsman'&&!m.overboard).sort((p,q)=>q.z-p.z)[0];
+    const z=s.z,metres=s.position[2];
+    assert.ok(z>5.2,id+' posts a hand beyond the Niña\'s deck');
+    s.knockbackVx=0.05;s.knockbackVz=0;
+    stepCompany(company,b,1/30,5);
+    assert.equal(s.z,z,id+': no motion along her is no motion along her');
+    assert.ok(Math.abs(s.position[2]-metres)<1e-3,id+': and he is drawn where he stood');
+    s.knockbackVx=0;s.knockbackVz=40;
+    for(let i=0;i<30;i++)stepCompany(company,b,1/30,5);
+    assert.ok(s.z<6,id+': never off her end');
+  }
+});
+test('a hand who went over the side stands at his post again in a revived company',()=>{
+  const b=crewShip('nina'),company=createCompany(undefined,'nina');
+  stepCompany(company,b,1/30,5);
+  const s=company.crew.find(m=>m.visible&&m.position&&m.role!=='Helmsman'),post={x:s.x,z:s.z};
+  sendCrewOverboard(b,s,{side:1,outward:4});
+  b.surgeVelocity=4;
+  for(let i=0;i<300;i++){b.z-=4/30;stepCompany(company,b,1/30,5);}
+  assert.ok(Math.abs(s.z)>6,'he is well astern of her');
+  reviveCompany(company);
+  assert.deepEqual([s.x,s.z],[post.x,post.z],'back at his post');
+  const fresh=crewShip('nina');
+  for(let i=0;i<120;i++)stepCompany(company,fresh,1/30,5);
+  assert.equal(s.visible,true);
+  assert.ok(Math.abs(s.position[2])<fresh.length/2&&Math.abs(s.position[0])<fresh.beam/2,'and is drawn aboard the new ship');
+  assert.ok(s.position[1]>0.5,'on her deck, not down at the sea');
 });

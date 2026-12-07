@@ -7,6 +7,7 @@ import { createGunneryAudio } from './gunnery-audio.js';
 import { weatherClamp, weatherAudioLevels, createHullAudioState, createTimberAudioState } from './weather-state.js';
 import { CREW_WALK_CLIP_SECONDS, CREW_WALK_CYCLE_METRES } from './crew-motion.js';
 import { WALKER_WORDS, ROUTE_STEP_M, unpackRouteHalfWidthSlope } from './town-streets.js';
+import { boatRotate, helmDesignStation } from './boat.js';
 
 const ALL_SOUNDS={...SOUND_ASSETS,...VOICE_ASSETS,...GUNNERY_AUDIO_ASSETS,...WORLD_AUDIO_ASSETS};
 // Wind, weather, the hull, the crew's voices, footsteps and the guns are decoded when sound is enabled. What
@@ -190,6 +191,15 @@ export function computeTownAmbienceState(arg1,arg2,arg3={}){
   };
 }
 
+// Boat-local metres to world, through the same hull rotation as the rest of the game (boatRotate).
+const boatLocalScratch=[0,0,0];
+function boatLocalToWorld(boat,lx,ly,lz){
+  const out=boatLocalScratch;
+  boatRotate(out,lx,ly,lz,(boat.heading??0)*Math.PI/180,boat.pitch||0,boat.roll||0);
+  out[0]+=boat.x??0;out[1]+=boat.heave??0;out[2]+=boat.z??0;
+  return out;
+}
+
 export function computeHullFloodingAudioState(boat,vessels=[],listener={x:0,y:0,z:0}){
   const list=[];
   if(boat)list.push(boat);
@@ -209,16 +219,14 @@ export function computeHullFloodingAudioState(boat,vessels=[],listener={x:0,y:0,
     if(d>160)continue;
     let holeFlow=0,hx=sx,hy=sy,hz=sz;
     if(Array.isArray(dmg.holes)){
-      const hRad=(ship.heading??0)*Math.PI/180,sinH=Math.sin(hRad),cosH=Math.cos(hRad);
       for(const hole of dmg.holes){
         const f=Math.max(hole?.flow??0,(hole?.submerged??0)*0.35);
         if(f>holeFlow){
           holeFlow=f;
           const lp=hole?.local??hole?.localPosition;
           if(Array.isArray(lp)||ArrayBuffer.isView(lp)){
-            hx=sx+lp[2]*sinH+lp[0]*cosH;
-            hy=sy+(lp[1]??0);
-            hz=sz+lp[2]*cosH-lp[0]*sinH;
+            const w=boatLocalToWorld(ship,lp[0],lp[1]??0,lp[2]);
+            hx=w[0];hy=w[1];hz=w[2];
           }
         }
       }
@@ -351,17 +359,16 @@ export function collectFootstepEvents(memory,opts={}){
   const time=Number.isFinite(opts.time)?opts.time:null;
   if(time!==null&&time-memory.lastStepAt<0.24)return [];
   const steps=memory.steps,events=[];
-  const D2R=Math.PI/180;
   if(boat&&Number.isFinite(boat.deckWalkX)&&Number.isFinite(boat.deckWalkZ)){
     const prev=steps.get(boat);
     if(prev&&Number.isFinite(prev.x)){
       const moved=Math.hypot(boat.deckWalkX-prev.x,boat.deckWalkZ-prev.z);
       if(moved>=0.78){
-        const h=(boat.heading??0)*D2R,sinH=Math.sin(h),cosH=Math.cos(h);
-        const wx=(boat.x??0)+boat.deckWalkZ*sinH+boat.deckWalkX*cosH;
-        const wz=(boat.z??0)+boat.deckWalkZ*cosH-boat.deckWalkX*sinH;
+        // deckWalkX/Z are design-unit offsets from the helm station, scaled to metres as boatEyePosition does.
+        const {baseX,baseZ}=helmDesignStation(boat);
+        const w=boatLocalToWorld(boat,(baseX+boat.deckWalkX)*(boat.beam||3.6)/3.6,0,(baseZ+boat.deckWalkZ)*(boat.length||12)/12);
         prev.step++;prev.x=boat.deckWalkX;prev.z=boat.deckWalkZ;
-        events.push({kind:'deck',surface:'deck',id:'footstep-deck',position:{x:wx,y:(boat.heave??0)+1.5,z:wz},gain:0.065,rate:0.92+(prev.step&1)*0.07});
+        events.push({kind:'deck',surface:'deck',id:'footstep-deck',position:{x:w[0],y:(boat.heave??0)+1.5,z:w[2]},gain:0.065,rate:0.92+(prev.step&1)*0.07});
       }
     }else steps.set(boat,{x:boat.deckWalkX,z:boat.deckWalkZ,step:0});
   }
@@ -373,15 +380,12 @@ export function collectFootstepEvents(memory,opts={}){
   };
   const roster=Array.isArray(crew)&&crew.length?crew:(boat?.crew?.state?.crew??[]);
   if(boat&&Array.isArray(roster)){
-    const h=(boat.heading??0)*D2R,sinH=Math.sin(h),cosH=Math.cos(h);
     for(const s of roster){
       if(!s||typeof s!=='object'||s.visible===false||s.dead||s.casualtyState==='fallen'||s.incapacitated||s.overboard||(s.walk??0)<=0.18||!Number.isFinite(s.walkTime))continue;
       const step=landed(s);
       if(step<0||events.length>=2)continue;
       const sx=s.position?.[0]??s.x??0,sy=s.position?.[1]??s.y??1.2,sz=s.position?.[2]??s.z??0;
-      const wx=(boat.x??0)+sz*sinH+sx*cosH;
-      const wy=(boat.heave??0)+sy;
-      const wz=(boat.z??0)+sz*cosH-sx*sinH;
+      const w=boatLocalToWorld(boat,sx,sy,sz),wx=w[0],wy=w[1],wz=w[2];
       const d=Math.hypot(wx-listener.x,wy-(listener.y??0),wz-listener.z);
       if(d<=16)events.push({kind:'deck',surface:'deck',id:'footstep-deck',position:{x:wx,y:wy,z:wz},gain:0.055/(1+d/5.5),rate:0.91+((step&1)*0.07)+((step&3)*0.015)});
     }
@@ -412,6 +416,8 @@ export function createSceneAudio({onStatus=()=>{}}={}){
   let context,master,limiter,loading,enabled=false,hidden=false,ready=false,volume=.7;
   let time=0,nextBird=25,nextShoreBird=8,nextFirePop=0,nextBubbleAt=0,nextTownPanic=0,nextIndigenousVoice=4,nextSailLuffAt=0;
   let lastScreamAt=-100,lastOarStrokeAt=-100,prevRowPhase=null,lastLookoutKind=null,lastLookoutCallAt=-100;
+  // Every vessel's windlass is its own: the reel sounds while any ship is reeling, from the nearest of them.
+  const anchorReels=new Set();
   let listener={x:0,y:2,z:0,rx:1,rz:0},shipDistance=1,anchorReeling=false,anchorPosition={x:0,y:0,z:0},previewCursor=0,previewUntil=0;
   let footsteps=createFootstepMemory(),epoch=0,battleWarmed=false,warmedCulture=null;
   let shoreProbe=null,townProbe=null,nextProbeAt=0,probedTerrain=null,probedTowns=null;
@@ -652,8 +658,8 @@ export function createSceneAudio({onStatus=()=>{}}={}){
     anchor(event,boat){
       if(!event)return;
       anchorPosition={x:event.x??boat?.x??0,y:event.y??boat?.heave??0,z:event.z??boat?.z??0};
-      if(event.type==='reel-start')anchorReeling=true;
-      else if(event.type==='reel-stop'||event.type==='secured')anchorReeling=false;
+      if(event.type==='reel-start')anchorReels.add(boat??null);
+      else if(event.type==='reel-stop'||event.type==='secured')anchorReels.delete(boat??null);
       else if(event.type==='splash')play('anchor-splash',.6,anchorPosition,1,true,{duration:.88,release:.22});
       else if(event.type==='drop')play('anchor-release',.4,anchorPosition,1,true);
     },
@@ -830,7 +836,17 @@ export function createSceneAudio({onStatus=()=>{}}={}){
       const strain=Math.abs(boat.rollVelocity??0)*2+Math.abs(boat.pitchVelocity??0)+Math.abs(boat.heaveVelocity??0)*.08;
       const timberSound=timberAudio.update(dt,{strain,position:boat,revision:boat.revision,audible:enabled&&!hidden&&ready&&shipDistance>.01});
       if(!enabled||hidden||!ready){drainFortCries(worldState?.fortSoldiers);return;}
-      if(anchorReeling){anchorPosition={x:boat.x,y:(boat.heave??0)+3,z:boat.z};startLoop('anchor-reel',ALL_SOUNDS['anchor-reel']);}
+      const present=anchorReels.size&&Array.isArray(worldState?.vessels)?worldState.vessels.map(v=>v?.boat??v):null;
+      let reelDistance=Infinity;
+      for(const reeler of anchorReels){
+        const ship=reeler??boat;
+        if(ship.damage?.sunk||(reeler&&reeler!==boat&&present&&!present.includes(reeler))){anchorReels.delete(reeler);continue;}
+        const at={x:ship.x??0,y:(ship.heave??0)+3,z:ship.z??0};
+        const d=Math.hypot(at.x-listener.x,at.y-listener.y,at.z-listener.z);
+        if(d<reelDistance){reelDistance=d;anchorPosition=at;}
+      }
+      anchorReeling=anchorReels.size>0;
+      if(anchorReeling)startLoop('anchor-reel',ALL_SOUNDS['anchor-reel']);
       mute();
       const wind=boat.enabled?(boat.sailState?.apparentSpeed??settings.windSpeed):settings.windSpeed;
       const levels=weatherAudioLevels({wind,...flow,intensity:weather.intensity,type:weather.type,ship:shipDistance});
@@ -1005,7 +1021,8 @@ export function createSceneAudio({onStatus=()=>{}}={}){
       // Lookout sighting calls when a new horizon contact is sighted
       const sight=boat?.lookoutSighting;
       if(sight?.kind&&sight.kind!=='dolphin'&&sight.kind!==lastLookoutKind&&time-lastLookoutCallAt>=14){
-        this.event({type:'lookout-sighting',...sight,fromUpdate:true,position:{x:sight.x??boat.x,y:sight.y??((boat.heave??0)+12),z:sight.z??boat.z}},boat);
+        // Our own lookout hails from our masthead (the case adds its height), not from what was sighted.
+        this.event({type:'lookout-sighting',...sight,fromUpdate:true,position:{x:boat.x,y:boat.heave??0,z:boat.z}},boat);
       }
 
       // Spatial shipboard fire crackle & roar when any vessel is burning nearby

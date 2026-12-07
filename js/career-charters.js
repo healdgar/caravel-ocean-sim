@@ -260,6 +260,7 @@ export function normalizeCharters(list) {
         distanceNm: Number.isFinite(c.distanceNm) ? Math.round(c.distanceNm) : 0,
         sourceTag: c.sourceTag ? String(c.sourceTag) : '',
         targetName: c.targetName ? String(c.targetName) : '',
+        ...(c.takenShipName ? { takenShipName: String(c.takenShipName) } : {}),
         readyToClaim: Boolean(c.readyToClaim),
       };
     });
@@ -311,7 +312,9 @@ export function generatePortCharters({
     const rec = intelPorts[crisisPort.port.id];
     const t = rec.town;
     const reason = t.besieged ? 'under siege' : t.plague ? 'under quarantine' : 'facing famine';
-    const reliefGood = seasonGoods.find((g) => ['salt-fish', 'ironware', 'cloth', 'wine'].includes(g.id)) ?? seasonGoods[0];
+    // Food first for a hungry or besieged town; the list's order is the priority, not the era's goods order.
+    const reliefIds = t.besieged ? ['fish', 'flour', 'ironware', 'cloth'] : ['fish', 'flour', 'wine', 'cloth'];
+    const reliefGood = reliefIds.map((id) => seasonGoods.find((g) => g.id === id)).find(Boolean) ?? seasonGoods[0];
     if (reliefGood) {
       const tonnes = Math.max(4, Math.min(Math.floor(capacity * 0.45), 10));
       const days = charterDeadlineDays(crisisPort.distanceNm, 4.4, 10);
@@ -555,17 +558,34 @@ export function abandonCharter(ledger, charterId) {
   return ledger.charters.length < before;
 }
 
-export function recordCharterCombatVictory(ledger, { shipName = 'Hostile sail' } = {}) {
+// Slack on a warrant's patrol radius for a prize taken at the end of a chase that ran out of the zone.
+const BOUNTY_ZONE_SLACK = 1.25;
+
+/**
+ * One prize answers one warrant: the nearest open bounty whose patrol zone holds the place of capture.
+ * A capture with no position answers the first open warrant; a warrant with no charted zone takes any capture.
+ */
+export function recordCharterCombatVictory(ledger, { shipName = 'Hostile sail', lat = NaN, lon = NaN } = {}) {
   if (!ledger || !Array.isArray(ledger.charters)) return [];
-  const updated = [];
+  const located = Number.isFinite(lat) && Number.isFinite(lon);
+  let best = null, bestNm = Infinity;
   for (const c of ledger.charters) {
-    if (c.kind === CHARTER_KINDS.BOUNTY && !c.readyToClaim) {
-      c.readyToClaim = true;
-      c.targetName = shipName || c.targetName;
-      updated.push(c);
+    if (c.kind !== CHARTER_KINDS.BOUNTY || c.readyToClaim) continue;
+    const zoned = Number.isFinite(c.patrolLat) && Number.isFinite(c.patrolLon);
+    if (!located || !zoned) {
+      if (!best) best = c;
+      continue;
+    }
+    const nm = charterDistanceNm(lat, lon, c.patrolLat, c.patrolLon);
+    if (nm <= (c.patrolRadiusNm || 18) * BOUNTY_ZONE_SLACK && nm < bestNm) {
+      best = c;
+      bestNm = nm;
     }
   }
-  return updated;
+  if (!best) return [];
+  best.readyToClaim = true;
+  best.takenShipName = shipName || best.warrantShipName || best.targetName;
+  return [best];
 }
 
 export function evaluateChartersOnArrival(ledger, { portId, dateMs }) {

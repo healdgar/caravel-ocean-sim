@@ -142,3 +142,43 @@ test('createPersistentAssetCache caches verified assets, hits with zero network 
     else globalThis.location = prevLoc;
   }
 });
+
+test('the CacheStorage backend stores and serves raw verified bytes when OPFS is not there', async () => {
+  const prevLoc = globalThis.location, prevCaches = globalThis.caches;
+  globalThis.location = { href: 'https://www.sixcailloux.com/waterworld/', origin: 'https://www.sixcailloux.com', protocol: 'https:' };
+  // A CacheStorage of the test's own, and no OPFS, so the cache-api backend is the one chosen.
+  const store = new Map();
+  const urlOf = (req) => (typeof req === 'string' ? req : req.url);
+  globalThis.caches = {
+    open: async () => ({
+      match: async (req) => store.get(urlOf(req))?.clone(),
+      put: async (req, res) => { store.set(urlOf(req), res); },
+      keys: async () => [...store.keys()].map((url) => ({ url })),
+      delete: async (req) => store.delete(urlOf(req)),
+    }),
+  };
+  try {
+    const cache = createPersistentAssetCache({ origFetch: async () => new Response('x'), assetIndex: {}, isMobile: false });
+    await cache.ready();
+    assert.equal(cache.stats.backend, 'cache-api');
+    const url = 'https://www.sixcailloux.com/waterworld/assets/city-continuum/atlas.bin.0123456789abcdef.gz';
+    const sha = 'ab'.repeat(32);
+    const bytes = new Uint8Array(5 * 1024 * 1024);
+    for (let i = 0; i < bytes.length; i += 4099) bytes[i] = i & 0xff;
+    assert.equal(await cache.writeRaw(url, sha, bytes), bytes.byteLength);
+    assert.equal(cache.stats.rawWrites, 1);
+    assert.equal(cache.hasFastRaw(url), true);
+    const back = await cache.readRaw(url, sha, bytes.byteLength);
+    assert.ok(back, 'the raw bytes come back from the cache');
+    assert.equal(back.byteLength, bytes.byteLength);
+    assert.deepEqual(back.subarray(0, 8200), bytes.subarray(0, 8200));
+    assert.equal(cache.stats.rawHits, 1);
+    // A size that does not match the record is no hit.
+    assert.equal(await cache.readRaw(url, sha, bytes.byteLength + 1), null);
+  } finally {
+    if (prevLoc === undefined) delete globalThis.location;
+    else globalThis.location = prevLoc;
+    if (prevCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = prevCaches;
+  }
+});

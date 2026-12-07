@@ -63,9 +63,12 @@ function crewWoundActorPoint(p, s) {
   const x = c * dx - sn * dz, z = sn * dx + c * dz, sx = s.scale?.[0] ?? 1, sy = s.scale?.[1] ?? 1, sz = s.scale?.[2] ?? 1;
   return [x / sx, (cp * dy + sp * z) / sy, (-sp * dy + cp * z) / sz];
 }
+// The same rotation as crewWoundActorPoint, yaw and then the body's pitch, so an arrow in a fallen or floating
+// body keeps its line of flight. Scale is near uniform and the direction is normalised afterwards.
 function crewWoundActorDirection(d, s) {
-  const c = Math.cos(s.yaw ?? 0), sn = Math.sin(s.yaw ?? 0), n = Math.hypot(d[0], d[1], d[2]) || 1;
-  return [(c * d[0] - sn * d[2]) / n, d[1] / n, (sn * d[0] + c * d[2]) / n];
+  const c = Math.cos(s.yaw ?? 0), sn = Math.sin(s.yaw ?? 0), pitch = s.climbPitch ?? 0, cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const n = Math.hypot(d[0], d[1], d[2]) || 1, x = (c * d[0] - sn * d[2]) / n, y = d[1] / n, z = (sn * d[0] + c * d[2]) / n;
+  return [x, cp * y + sp * z, -sp * y + cp * z];
 }
 function crewWoundBoatPoint(p, s) {
   const x = p[0] * (s.scale?.[0] ?? 1), y = p[1] * (s.scale?.[1] ?? 1), z = p[2] * (s.scale?.[2] ?? 1);

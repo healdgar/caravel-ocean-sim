@@ -96,6 +96,16 @@ test('a shipwreck costs the ship and the hold, but the voyage and its log go on'
   assert.equal(noCrew.career.shipsLost,1);
 });
 
+test('the hands a wreck leaves ashore and the hands she lost always add up to her crew',()=>{
+  const port={id:'santo-domingo',name:'Santo Domingo',latitude:18.47,longitude:-69.88};
+  for(const crewCasualties of [{total:24,able:0,wounded:0,killed:24},{total:24,able:2,wounded:0,killed:22},{total:24,able:1,wounded:1,killed:22},{total:3,able:0,wounded:0,killed:3},{total:24,able:15,wounded:5,killed:4}]){
+    const c=applyShipwreckRecovery({},{voyage:null,damage:{crewCasualties},port}).vessel.damage.crewCasualties;
+    assert.equal(c.able+c.wounded+c.killed,c.total,JSON.stringify(crewCasualties));
+    assert.ok(c.able<=c.total&&c.able>=Math.min(4,c.total),JSON.stringify(c));
+  }
+  assert.deepEqual(applyShipwreckRecovery({},{voyage:null,damage:{crewCasualties:{total:24,able:0,wounded:0,killed:24}},port}).vessel.damage.crewCasualties,{total:24,able:4,wounded:0,killed:20},'the four who made it are not also counted dead');
+});
+
 test('the continue prompt summarizes a save in the voyage’s own terms',()=>{
   const save={voyage:{shipName:'Niña',dateMs:Date.UTC(1550,2,24),dayAtSea:12},career:{shipsLost:2}};
   assert.match(careerSaveSummary(save),/^Niña · .*1550 · day 12 · 2 ships lost$/);

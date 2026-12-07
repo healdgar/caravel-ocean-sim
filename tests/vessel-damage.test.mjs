@@ -21,7 +21,8 @@ function hit(boat,energy=900000){
 function flood(boat,tonnes=6){
   const d=boat.damage;d.compartments.midPort.breachArea=.02;d.waterlineBreachArea=.02;
   d.compartments.midPort.waterTonnes+=tonnes;d.floodingTonnes+=tonnes;d.floodingSinkage=.3;d.floodingRoll=.05;d.floodingPitch=.02;
-  boat.cargoTonnes+=tonnes;
+  // As the game floods her (gunnery-control.js floodIntoCargo): the water rides in her cargo weight and the ledger says so.
+  boat.cargoTonnes+=tonnes;d.floodCargoTonnes=(d.floodCargoTonnes??0)+tonnes;
 }
 
 test('setting hull integrity keeps its joules, so the next hit cannot undo a repair',()=>{
@@ -133,4 +134,40 @@ test('a partial snapshot only changes what it names, and missing input is harmle
   assert.equal(d.crewCasualties.able,6);assert.equal(d.battleMorale,1);assert.equal(d.mastState.fore,0);
   assert.equal(boat.gunnery.guns.filter(g=>g.dismounted).length,0);
   assert.equal(createVesselDamageState(boat),d,'an existing state is kept, not replaced');
+});
+
+test('pumping her dry takes out the sea water and leaves the goods she was carrying',()=>{
+  const boat=ship();const d=boat.damage;
+  boat.cargoTonnes=30;
+  // 10 t aboard, but only 4 t of it ever rode in her cargo weight (the rest came in once the hold was full).
+  d.floodingTonnes=10;d.floodCargoTonnes=4;boat.cargoTonnes+=4;
+  repairVessel(boat,{flooding:true});
+  assert.equal(boat.cargoTonnes,30,'her 30 t of goods are all still aboard');
+  assert.equal(d.floodingTonnes,0);assert.equal(d.floodCargoTonnes,0,'the ledger is emptied with the water');
+});
+
+test('the flood ledger survives a save, and a save from before the ledger counts all her water as cargo weight',()=>{
+  const boat=ship();const d=boat.damage;
+  d.floodingTonnes=8;d.floodCargoTonnes=3;
+  const snap=vesselDamageSnapshot(boat);
+  assert.equal(snap.floodCargoTonnes,3);
+  const again=ship();restoreVesselDamageSnapshot(again,snap);
+  assert.equal(again.damage.floodCargoTonnes,3);
+  const old={...snap};delete old.floodCargoTonnes;
+  const legacy=ship();restoreVesselDamageSnapshot(legacy,old);
+  assert.equal(legacy.damage.floodCargoTonnes,8);
+});
+
+test('a repaired rig is worth what her own masts are worth, on a one-masted hull as on a three-master',()=>{
+  const single=ship('oseberg');const d=single.damage;
+  d.mastIntegrity={fore:1,main:0,mizzen:1};d.mastState={fore:0,main:2,mizzen:0};
+  repairVessel(single,{minRig:.5});
+  assert.equal(d.rigIntegrity,.5,'her one mast at half strength is half a rig, not five-sixths');
+  const canoe=ship('taino-canoe');
+  repairVessel(canoe,{minRig:.5});
+  assert.equal(canoe.damage.rigIntegrity,1,'a hull with no masts has no rig to lose');
+  const three=ship('nina');const t=three.damage;
+  t.mastIntegrity={fore:0,main:.5,mizzen:.9};
+  repairVessel(three,{minRig:.75});
+  assert.equal(+t.rigIntegrity.toFixed(4),+((.75+.75+.9)/3).toFixed(4));
 });

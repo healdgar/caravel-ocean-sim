@@ -50,3 +50,25 @@ test('dev server serves game files but never local credentials, hidden paths or 
   assert.equal((await request('/__shot?name=fixture.png',{method:'POST',body:'fixture'})).status,200);
   assert.equal(await fs.readFile(path.join(directory,'shots/fixture.png'),'utf8'),'fixture');
 });
+
+test('dev server /__shot rejects directory names and survives failed writes',async t=>{
+  const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'ocean-server-shot-'));
+  t.after(()=>fs.rm(temporary,{recursive:true,force:true}));
+  await fs.mkdir(path.join(temporary,'shots/taken'),{recursive:true});
+  const server=createDevServer({directory:temporary});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve())));
+  const port=server.address().port;
+  const post=name=>new Promise((resolve,reject)=>{
+    const req=http.request({host:'127.0.0.1',port,path:'/__shot?name='+encodeURIComponent(name),method:'POST'},res=>{
+      res.resume();res.on('end',()=>resolve(res.statusCode));
+    });
+    req.on('error',reject);req.end('x');
+  });
+  for(const name of ['..','.','.env.local','shots/..']) assert.equal(await post(name),400,name);
+  // An existing directory of that name cannot be written: the server answers instead of crashing.
+  assert.equal(await post('taken'),500);
+  assert.equal(await post('after.json'),200);
+  assert.equal(await fs.readFile(path.join(temporary,'shots/after.json'),'utf8'),'x');
+});

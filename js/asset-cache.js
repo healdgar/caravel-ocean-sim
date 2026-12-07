@@ -297,48 +297,33 @@ async function openCacheApiBackend() {
         }));
         return written;
       },
+      // Raw bytes live in the Cache API too: this backend has no directory, only its one cache.
       async readBytes(key, expectedBytes) {
         try {
-          const handle = await dir.getFileHandle(key);
-          const file = await handle.getFile();
-          if (!(file.size > 0) || (expectedBytes > 0 && file.size !== expectedBytes)) {
-            try { await dir.removeEntry(key); } catch { /* ignore */ }
+          const hit = await cache.match(cacheUrl(key));
+          if (!hit || !hit.ok) return null;
+          const bytes = new Uint8Array(await hit.arrayBuffer());
+          if (!(bytes.byteLength > 0) || (expectedBytes > 0 && bytes.byteLength !== expectedBytes)) {
+            try { await cache.delete(cacheUrl(key)); } catch { /* ignore */ }
             return null;
           }
-          return new Uint8Array(await file.arrayBuffer());
+          return bytes;
         } catch {
           return null;
         }
       },
       async writeBytes(key, bytes) {
         if (!bytes?.byteLength) return 0;
-        const tmpName = `${key}.tmp`;
-        let writable = null;
-        try {
-          const tmpHandle = await dir.getFileHandle(tmpName, { create: true });
-          writable = await tmpHandle.createWritable();
-          for (let off = 0; off < bytes.byteLength; off += RAW_OPFS_CHUNK_BYTES) {
-            await writable.write(bytes.subarray(off, Math.min(bytes.byteLength, off + RAW_OPFS_CHUNK_BYTES)));
-          }
-          await writable.close();
-          writable = null;
-          if (typeof tmpHandle.move === 'function') {
-            await tmpHandle.move(dir, key);
-          } else {
-            const file = await tmpHandle.getFile();
-            const finalHandle = await dir.getFileHandle(key, { create: true });
-            const finalWritable = await finalHandle.createWritable();
-            await file.stream().pipeTo(finalWritable);
-            try { await dir.removeEntry(tmpName); } catch { /* ignore */ }
-          }
-          return bytes.byteLength;
-        } catch (err) {
-          if (writable) {
-            try { await writable.abort(); } catch { /* ignore */ }
-          }
-          try { await dir.removeEntry(tmpName); } catch { /* ignore */ }
-          throw err;
-        }
+        // A quota error propagates so writeRaw can collect garbage.
+        await cache.put(cacheUrl(key), new Response(bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(bytes.byteLength),
+            'X-Waterworld-Bytes': String(bytes.byteLength),
+          },
+        }));
+        return bytes.byteLength;
       },
       async list() {
         const keys = await cache.keys();

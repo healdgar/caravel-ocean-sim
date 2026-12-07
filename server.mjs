@@ -37,12 +37,21 @@ export function createDevServer({ directory = root } = {}) {
   if (url.pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   if (req.method === 'POST' && url.pathname === '/__shot') {
     const name = path.basename(url.searchParams.get('name') || 'shot.png');
+    // '.', '..' and hidden names would resolve to a directory (EISDIR) or a private file.
+    if (!name || name.startsWith('.') || name.includes('\0')) { res.writeHead(400); res.end('bad name'); return; }
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       const dir = path.join(servedRoot, 'shots');
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, name), Buffer.concat(chunks));
+      // A failed write must answer the request, never throw out of the listener and kill the server.
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, name), Buffer.concat(chunks));
+      } catch (e) {
+        res.writeHead(500, { 'content-type': 'text/plain' });
+        res.end(String(e?.code || 'write failed'));
+        return;
+      }
       res.writeHead(200, { 'content-type': 'text/plain' });
       res.end('ok');
       console.log('saved shot', name);

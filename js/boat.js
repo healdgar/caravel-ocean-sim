@@ -745,11 +745,15 @@ export function stepDeckWalk(boat,forwardInput,strafeInput,viewYaw,dt){
     let curZ=baseZ+walkZ+dzMeters/scaleZ;
     const [zMin,zMax]=vesselHull(boat).bounds;
     curZ=Math.max(zMin+0.55,Math.min(zMax-0.38,curZ));
-    for(const mz of [-3.55,0.05,3.53]){
+    // Step round the vessel's own masts (its rig's stations and spar radii, plus a body's clearance), not another's.
+    const modelId=boat.modelId??'nina',additional=additionalHydroDesign(modelId);
+    const masts=modelId==='victory'?VICTORY_MASTS:additional?(additional.masts??[]):RIG_MASTS;
+    for(const mast of masts){
+      const mz=mast.z,clear=(mast.radius??mast.r??.14)+.14;
       const mdx=curX,mdz=curZ-mz,md=Math.hypot(mdx,mdz);
-      if(md<0.28){
+      if(md<clear){
         const nx=md>1e-4?mdx/md:(side||1),nz=md>1e-4?mdz/md:0;
-        curX=nx*0.28;curZ=mz+nz*0.28;
+        curX=nx*clear;curZ=mz+nz*clear;
       }
     }
     const maxHalfX=Math.max(0.18,modelDeckWidth(boat,curZ)-0.12);

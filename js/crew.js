@@ -109,6 +109,8 @@ export function isPirateVessel(boat){
   if(boat.faction==='enemy'&&!boat.captured)return true;
   return false;
 }
+// Every hull is drawn twelve design units long, so no deck reaches past this along her length.
+const CREW_DECK_END_Z=5.9;
 // Every actor back on their feet at their post, for a new ship in a pooled hull.
 export function reviveCompany(company){
   if(!company?.crew)return;
@@ -117,6 +119,16 @@ export function reviveCompany(company){
     s.job=null;s.aloftFall=null;s.seatedPose=null;s.climbPitch=0;s.navigationPath=null;s.navigationKey=null;s.phys=undefined;
     clearCrewWounds(s);
     clearCrewOverboard(s);
+    // A man who went over the side, fell from aloft or was thrown along the deck is put back at his post.
+    const post=s.homePost;
+    if(post){
+      s.x=post.x;s.z=post.z;s.route=[...post.route];s.target=post.target;s.patrolX=post.patrolX;s.yaw=post.yaw;
+      s.navigationCursor=0;s.patrolClearPath=null;s.trafficLane=null;s.knockbackVx=0;s.knockbackVz=0;s.knockbackVy=0;s.walk=0;
+      if(s.ragdoll)s.ragdoll.active=false;
+      const model=requirePlayableShipModel(company.modelId),stationBoat={modelId:model.id,model,length:model.runtime.length,beam:model.runtime.beam};
+      const y=crewDeckHeight(stationBoat,s.z,s.x);s.navigationY=y;s._cachedDeckY=y;
+      if(s.position){s.position[0]=s.x*stationBoat.beam/3.6;s.position[1]=y*vesselVerticalScale(stationBoat)+.028;s.position[2]=s.z*stationBoat.length/12;}
+    }
   }
   company.gunneryActive=false;company.pending=false;company.morale=1;
   company.gunAbstractCrew?.clear();company.gunRouteFailSince?.clear();company.revision=(company.revision??0)+1;
@@ -221,6 +233,8 @@ export function createCompany(policy=deckhandDecision,modelId='nina',options={})
       time:i*.43,walkTime:i*.27,patrolX:person.x,yaw:person.yaw??(i%2?Math.PI:0),decisionIn:i/24,company:true,strength:1.0,indigenous:initialIndigenous});
     const sx0=stationBoat.beam/3.6,sy0=vesselVerticalScale(stationBoat),sz0=stationBoat.length/12,y0=crewDeckHeight(stationBoat,s.z,s.x);
     s.navigationY=y0;s.position[0]=s.x*sx0;s.position[1]=y0*sy0+.028;s.position[2]=s.z*sz0;
+    // Where reviveCompany stands him again, whatever has become of him since.
+    s.homePost={x:s.x,z:s.z,route:[...s.route],target:s.target,patrolX:s.patrolX,yaw:s.yaw};
     s.scale.fill((person.sex==='female'?.99:.96)*(1+(i%3-1)*.025));
     Object.assign(s.observation,{sailorId:s.id,role:s.role,captainOrder:'watch',orderRevision:0});
     const indigDress=initialIndigenous?indigenousDress(options?.cultureId??'taino-greater-antilles',person.sex,i,{role:person.role}):null;
@@ -301,15 +315,22 @@ export function stepCompany(company,boat,dt,wind) {
     if(dt>0&&((Math.abs(s.knockbackVx??0)>1e-3)||(Math.abs(s.knockbackVz??0)>1e-3))){
       const damp=Math.exp(-dt*5.5);
       const nextX=s.x+(s.knockbackVx??0)*dt;
-      const nextZ=s.z+(s.knockbackVz??0)*dt;
-      const halfW=Math.max(0.18,modelDeckWidth(boat,nextZ)-0.34/Math.max(0.5,boat.beam/3.6));
+      // Along her length he is carried only as far as her own deck has room for a body, and never pulled
+      // in from where he already stands: each hull's deck ends where its width does, not at one ship's bounds.
+      const keep=0.34/Math.max(0.5,boat.beam/3.6),tryZ=s.z+(s.knockbackVz??0)*dt;
+      const nextZ=Math.abs(tryZ)<=Math.abs(s.z)||(Math.abs(tryZ)<CREW_DECK_END_Z&&modelDeckWidth(boat,tryZ)>keep+0.18)?tryZ:s.z;
+      const halfW=Math.max(0.18,modelDeckWidth(boat,nextZ)-keep);
       // At the rail a body either goes over or stops against it.
       if(Math.abs(nextX)>halfW&&s.position){
         const side=Math.sign(nextX),outward=Math.abs(s.knockbackVx??0)*(boat.beam/3.6);
         if(Math.sign(s.knockbackVx??0)===side&&crewClearsRail(boat,nextZ,side,outward)&&sendCrewOverboard(boat,s,{side,outward,cause:s.knockbackCause??'blast'}))continue;
       }
       s.x=Math.max(-halfW,Math.min(halfW,nextX));
-      s.z=Math.max(-4.6,Math.min(5.2,nextZ));
+      if(nextZ!==s.z){
+        // A hand standing on the weather deck keeps his feet on it where he now is.
+        if(s.navigationY!=null&&Math.abs(s.navigationY-crewDeckHeight(boat,s.z,s.x))<0.02){const y=crewDeckHeight(boat,nextZ,s.x);s.navigationY=y;s._cachedDeckY=y;}
+        s.z=nextZ;
+      }else if(tryZ!==s.z)s.knockbackVz=0;
       s.knockbackVx=(s.knockbackVx??0)*damp;
       s.knockbackVz=(s.knockbackVz??0)*damp;
     }

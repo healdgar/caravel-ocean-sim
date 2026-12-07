@@ -45,6 +45,19 @@ test('a second ball through the same place widens the hole instead of adding one
   assert.ok(damage.holes.length <= HULL_HOLE_LIMIT, 'the list stays bounded');
 });
 
+test('a full side of holes leaves no hole on the other side that floods but is never drawn', () => {
+  const boat = caravel(), { damage } = boat;
+  // Holes along her starboard side, each clear of the last, until the hull can draw no more.
+  for (let i = 0; i < HULL_HOLE_LIMIT; i++) addHullHole(damage, hole(0.2, 3, -9 + i * 0.75, 0.1));
+  assert.equal(damage.holes.length, HULL_HOLE_LIMIT);
+  addHullHole(damage, hole(-0.4, -3, 0, 0.1, 'midPort'));
+  assert.equal(damage.holes.length, HULL_HOLE_LIMIT, 'the first hole to port adds none past the limit');
+  // Every hole the sea comes in through is one the hull is given to draw.
+  const data = new Float32Array(HULL_DAMAGE_UNIFORM_BYTES / 4);
+  writeHullFloodUniform(data, boat);
+  assert.equal(data[3], damage.holes.length, 'the hull draws every hole she has');
+});
+
 test('the carpenter plugs the worst leak first, slowly, and never quite stops it', () => {
   const boat = caravel(), small = addHullHole(boat.damage, hole(-0.5, 3, -6, 0.1)), big = addHullHole(boat.damage, hole(-1.5, 3, 6, 0.2, 'aftStarboard'));
   stepHullHoles(boat, boat.damage, 10);

@@ -708,7 +708,7 @@ export function createCareerPort({
     retire() {
       const port = getPort(), date = dateMs();
       if (!port) return null;
-      const ending = careerEnding(era, load(), { portName: port.name, dateMs: date, value: value(), hullIntegrity: boat.damage?.hullIntegrity ?? 1 });
+      const ending = careerEnding(era, load(), { portName: port.name, dateMs: date, value: value(), hullIntegrity: boat.damage?.hullIntegrity ?? 1, hullMassOf });
       // Nothing may write this life back into the save after it has ended.
       const voyage = getVoyage();
       if (voyage) { voyage.passive = true; voyage.keepSaved = false; }

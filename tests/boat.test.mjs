@@ -288,3 +288,29 @@ test("crow's nest view station elevates eye to masthead lookout and pitches/roll
   boatEyePosition(restoredOut, boat);
   assert.deepEqual(Array.from(restoredOut), Array.from(deckOut));
 });
+
+import { helmDesignStation } from '../js/boat.js';
+import { RIG_MASTS } from '../js/rigging.js';
+import { VICTORY_MASTS } from '../js/models/victory.js';
+import { PROCEDURAL_DESIGNS } from '../js/models/procedural.js';
+test('deck walking steps round each vessel\'s own masts, never another rig\'s stations', () => {
+  for(const id of ['nina','victory',...Object.keys(PROCEDURAL_DESIGNS)]){
+    const masts=id==='nina'?RIG_MASTS:id==='victory'?VICTORY_MASTS:PROCEDURAL_DESIGNS[id].masts??[];
+    const boat={modelId:id,x:0,z:0,heave:0,eye:HELM_EYE_HEIGHT,length:20,beam:6,heading:0,pitch:0,roll:0,eyeSide:1};
+    const {baseX,baseZ}=helmDesignStation(boat);
+    // Stand on the centreline aft of the foremost mast (between the first two, or a station abaft a lone one) and walk forward.
+    const startZ=masts.length>1?(masts[0].z+masts[1].z)/2:(masts[0]?.z??0)+1;
+    boat.deckWalkX=-baseX;boat.deckWalkZ=startZ-baseZ;
+    let gap=Infinity,z=startZ;
+    for(let i=0;i<150;i++){
+      stepDeckWalk(boat,1,0,0,1/30);
+      const x=baseX+boat.deckWalkX;z=baseZ+boat.deckWalkZ;
+      for(const m of masts)gap=Math.min(gap,Math.hypot(x,z-m.z)-(m.radius??m.r));
+    }
+    assert.ok(gap>.1,`${id}: the walker keeps clear of its masts' spars (${gap.toFixed(3)})`);
+    if(masts.length){
+      const stop=masts[0].z+(masts[0].radius??masts[0].r);
+      assert.ok(z>stop&&z<stop+.3,`${id}: stopped by its own foremast at ${masts[0].z.toFixed(2)}, at ${z.toFixed(2)}`);
+    }else assert.ok(z<startZ-3,`${id}: a mastless hull has no posts in the way (${z.toFixed(2)})`);
+  }
+});

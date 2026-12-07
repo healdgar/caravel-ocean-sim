@@ -67,3 +67,13 @@ test('the reading does not depend on the resolution of the terrain',()=>{
   assert.ok(Math.abs(a.mouth.z-b.mouth.z)<130,`${a.mouth.z} and ${b.mouth.z}`);
 });
 
+
+test('an anchorage on the chart\'s edge stays on that edge, not wrapped onto the far side',()=>{
+  // Land south of z = 0 and open sea north of it, touching both the east and west edges; a fort's anchorage on the east.
+  const shore=coast((x,z)=>(z<0?10:-20));
+  for(const x of [SPAN/2,-SPAN/2]){
+    const read=readHarbourGeography(shore,region,{town:{x:x*.98,z:100},anchorageAt:{x,z:200}});
+    assert.ok(Math.abs(read.anchorage.x-x)<4*SPAN/(SIZE-1),`anchorage at x ${read.anchorage.x}, asked for ${x}`);
+    assert.ok(read.anchorage.z>0&&read.anchorage.z<800,`anchorage z ${read.anchorage.z}`);
+  }
+});

@@ -124,15 +124,17 @@ export function createSnowpack(){
 // One band over `dt` seconds at `airC` (its own height's), given the snow and rain falling on it (mm of water) and the
 // melt the warmth and sun bring (mm of water, before the pack's own limit).
 function snowBandStep(band,dt,airC,snowMm,rainMm,meltMm){
-  // Bare ground above a degree melts what lands on it; only a pack already lying keeps it.
-  if(snowMm>0&&(band.swe>0||airC<=1)){band.swe+=snowMm;band.depth+=snowMm/freshSnowDensity(airC);}
-  if(!(band.swe>.05)){band.swe=band.depth=band.liquid=0;return;}
+  // Bare ground above a degree melts what lands on it; only a pack already lying keeps it. A trace under 0.05 mm is
+  // swept away unless snow is landing faster than it melts, so a fall stepped frame by frame lies as one stepped whole.
+  const lands=snowMm>0&&(band.swe>0||airC<=1),gaining=lands&&snowMm>meltMm;
+  if(lands){band.swe+=snowMm;band.depth+=snowMm/freshSnowDensity(airC);}
+  if(!(band.swe>0)||band.swe<=.05&&!gaining){band.swe=band.depth=band.liquid=0;return;}
   const melt=Math.min(band.swe,Math.max(0,meltMm));
   if(melt>0){band.depth*=1-melt/band.swe;band.swe-=melt;band.liquid+=melt;}
   band.liquid+=rainMm;
   if(airC<0&&band.liquid>0){const frozen=Math.min(band.liquid,SNOW_REFREEZE_MM_C_DAY*-airC*dt/DAY_S);band.liquid-=frozen;band.swe+=frozen;}
   band.liquid=Math.min(band.liquid,SNOW_HOLDS_LIQUID*band.swe); // the rest runs off
-  if(!(band.swe>.05)){band.swe=band.depth=band.liquid=0;return;}
+  if(!(band.swe>0)||band.swe<=.05&&!gaining){band.swe=band.depth=band.liquid=0;return;}
   const wet=weatherClamp(band.liquid/(SNOW_HOLDS_LIQUID*band.swe)),settled=band.swe/(SNOW_SETTLED_KG_M3+(SNOW_WET_KG_M3-SNOW_SETTLED_KG_M3)*wet);
   if(band.depth>settled)band.depth=settled+(band.depth-settled)*Math.exp(-dt/(DAY_S*(SNOW_SETTLES_DAYS+(SNOW_WET_SETTLES_DAYS-SNOW_SETTLES_DAYS)*wet)));
   band.depth=Math.max(band.depth,band.swe/917); // never denser than ice

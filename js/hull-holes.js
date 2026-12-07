@@ -20,21 +20,25 @@ const HULL_HOLE_PLUG_LIMIT = 0.85;
 const holeClamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const holeDepthRotation = [0, 0, 0];
 
-// One more ball through about the same place makes the hole bigger, not a new one.
+// One more ball through about the same place makes the hole bigger, not a new one. Once she has as many holes
+// as the hull can draw, a new one widens the nearest on that side, or failing one there the nearest of all, so
+// every hole the sea comes in through is one that is drawn.
 export function addHullHole(damage, { design, local, radius, side, compartment }) {
   const holes = (damage.holes ??= []);
-  let nearest = null, nearestDistance = Infinity;
+  let nearest = null, nearestDistance = Infinity, nearestAny = null, nearestAnyDistance = Infinity;
   for (const hole of holes) {
-    if (hole.side !== side) continue;
     const distance = Math.hypot(hole.local[0] - local[0], hole.local[1] - local[1], hole.local[2] - local[2]);
+    if (distance < nearestAnyDistance) { nearestAny = hole; nearestAnyDistance = distance; }
+    if (hole.side !== side) continue;
     if (distance < nearestDistance) { nearest = hole; nearestDistance = distance; }
   }
   const touching = nearest && nearestDistance < (nearest.radius + radius) * 0.8;
-  if (nearest && (touching || holes.length >= HULL_HOLE_LIMIT)) {
-    nearest.radius = +Math.min(0.9, Math.hypot(nearest.radius, radius)).toFixed(3);
-    nearest.plug = 0;
+  const widened = touching ? nearest : holes.length >= HULL_HOLE_LIMIT ? (nearest ?? nearestAny) : null;
+  if (widened) {
+    widened.radius = +Math.min(0.9, Math.hypot(widened.radius, radius)).toFixed(3);
+    widened.plug = 0;
     damage.holesRevision = (damage.holesRevision ?? 0) + 1;
-    return nearest;
+    return widened;
   }
   const hole = {
     design: design.map((v) => +v.toFixed(3)),

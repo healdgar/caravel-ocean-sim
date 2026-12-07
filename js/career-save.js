@@ -285,9 +285,10 @@ export function nearestFoundedPort(ports, lat, lon, year) {
 export function applyShipwreckRecovery(save, { voyage, damage, shipName = 'the ship', port }) {
   const casualties = damage?.crewCasualties;
   const total = casualties?.total ?? voyage?.crew ?? 24;
-  const lostBefore = (casualties?.killed ?? 0);
   const able = Math.max(0, (casualties?.able ?? total) + (casualties?.wounded ?? 0));
-  const survivors = Math.max(Math.min(4, total), Math.round(able * SHIPWRECK_SURVIVAL));
+  // A minimum crew always makes it ashore, but never more hands than she carried; every other berth is counted lost,
+  // so able + wounded + killed stays equal to the total the port and the overboard ledger rely on.
+  const survivors = Math.min(total, Math.max(Math.min(4, total), Math.round(able * SHIPWRECK_SURVIVAL)));
   if (voyage) {
     voyage.true = { ...voyage.true, lat: port.latitude, lon: port.longitude };
     voyage.dr = { ...voyage.dr, lat: port.latitude, lon: port.longitude };
@@ -317,7 +318,7 @@ export function applyShipwreckRecovery(save, { voyage, damage, shipName = 'the s
           total,
           able: survivors,
           wounded: 0,
-          killed: lostBefore + Math.max(0, able - survivors),
+          killed: Math.max(0, total - survivors),
         },
       },
     },

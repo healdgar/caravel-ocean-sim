@@ -197,9 +197,13 @@ export function readHarbourGeography(heights, region, { town = null, seaward = n
   let anchor = anchorCell;
   for (let hop = 0; hop < 6; hop++) {
     let best = anchor;
+    const ai = anchor % nx, aj = (anchor - ai) / nx;
     for (const [di, dj] of STEPS) {
-      const m = anchor + dj * nx + di;
-      if (m >= 0 && m < count && body[m] === body[anchorCell] && clear[m] > clear[best]) best = m;
+      // Step by column and row, so the chart's east edge does not wrap onto its west.
+      const ni = ai + di, nj = aj + dj;
+      if (ni < 0 || nj < 0 || ni >= nx || nj >= nz) continue;
+      const m = nj * nx + ni;
+      if (body[m] === body[anchorCell] && clear[m] > clear[best]) best = m;
     }
     if (best === anchor) break;
     anchor = best;

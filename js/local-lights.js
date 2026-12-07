@@ -343,7 +343,8 @@ export async function createLocalLights({ device, shader, frameUBO, format = 'rg
       const pushCand = (x, y, z, radius, r, g, b, power, kind, phase, prioBoost = 0) => {
         const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z;
         const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 > maxRange2) return;
+        // `!(d2 <= max)` also rejects NaN, so a malformed source can never upload a NaN light.
+        if (!(d2 <= maxRange2) || !Number.isFinite(power)) return;
         const score = d2 - prioBoost;
         candidates.push({ x, y, z, radius, r: r * power, g: g * power, b: b * power, kind, phase, score });
       };
@@ -361,7 +362,10 @@ export async function createLocalLights({ device, shader, frameUBO, format = 'rg
         for (let i = 0; i < tradeFires.length; i++) {
           const tf = tradeFires[i];
           if (!tf || !(tf.intensity > 0.02)) continue;
-          pushCand(tf.x, tf.y + 1.6, tf.z, 46, 1.0, 0.36, 0.08, 120 * tf.intensity * expScale, LOCAL_LIGHT_KIND.TORCH, (i * 0.27) % 1, 4e5);
+          // Fire records carry `position: [x, y, z]` (gunnery-control worldFires); x/y/z is a fallback.
+          const p = tf.position;
+          const fx = p ? p[0] : tf.x, fy = p ? p[1] : tf.y, fz = p ? p[2] : tf.z;
+          pushCand(fx, fy + 1.6, fz, 46, 1.0, 0.36, 0.08, 120 * tf.intensity * expScale, LOCAL_LIGHT_KIND.TORCH, (i * 0.27) % 1, 4e5);
         }
       }
 

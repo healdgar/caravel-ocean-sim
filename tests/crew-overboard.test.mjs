@@ -7,6 +7,7 @@ import { crewClearsRail, sendCrewOverboard, stepCrewOverboard, stepGaleKnockdown
 import * as overboard from '../js/crew-overboard.js';
 import { createVesselDamageState } from '../js/gunnery-control.js';
 import { boatHydrodynamics, boatRotate } from '../js/boat.js';
+import { modelDeckWidth } from '../js/hull.js';
 
 function ship() {
   const boat = { x: 0, z: 0, heave: 0, heading: 0, pitch: 0, roll: 0, modelId: 'nina', length: 20, beam: 6, cargoTonnes: 0, provisionDays: 30, showProw: true, surgeVelocity: 0, leewayVelocity: 0, sailFore: 0, sailMain: 0, sailMizzen: 0, rudder: 0, hatchesClosed: 1, events: [] };
@@ -226,4 +227,21 @@ test('at full warp a gale simply costs a hand', () => {
   assert.ok(lost);
   assert.equal(c.able, able - 1);
   assert.equal(lost.sailor.visible, false);
+});
+
+test('a man hauled in from off her stern is put down on her deck, not where he swam', () => {
+  const boat = ship(), company = createCompany(undefined, 'nina');
+  stepCompany(company, boat, 1 / 30, 5);
+  const s = company.crew.find((m) => m.visible && m.position && m.role !== 'Helmsman');
+  sendCrewOverboard(boat, s, { side: 1, outward: 4 });
+  for (let i = 0; i < 60; i++) stepCompany(company, boat, 1 / 30, 5);
+  // She overshot him before coming down to rescue speed: he is 22 m astern, still within a line's reach.
+  s.overboard.z = boat.z - 22;
+  s.overboard.x = boat.x + 2;
+  for (let i = 0; i < 400 && s.overboard; i++) stepCompany(company, boat, 1 / 30, 5);
+  assert.equal(s.overboard, null, 'hauled aboard');
+  assert.ok(Math.abs(s.z) < 6 && modelDeckWidth(boat, s.z) > 0.5, 'at a station on her deck');
+  assert.ok(Math.abs(s.position[2]) < boat.length / 2 && Math.abs(s.position[0]) < boat.beam / 2, 'and drawn within her');
+  for (let i = 0; i < 120; i++) stepCompany(company, boat, 1 / 30, 5);
+  assert.ok(Math.abs(s.position[2]) < boat.length / 2, 'and stays there');
 });

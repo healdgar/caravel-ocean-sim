@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { createShipAssetCache } from '../js/ship-mesh.js';
 import { applyShipImpactDamage, createGunnerySolidSweep, createVesselDamageState, sweepShipRigging, sweepShipSegment } from '../js/gunnery-control.js';
 import { applyFractureEvents, fracturePartsGone, shipFractureStateOf, shipMastSpecs } from '../js/ship-fracture.js';
+import { createShipCollider, shipColliderTrace } from '../js/ship-collider.js';
 import { sailingState } from '../js/sailing.js';
 import { modelDeck, vesselVerticalScale } from '../js/hull.js';
 import { VICTORY_SAILS } from '../js/models/victory.js';
@@ -273,4 +274,24 @@ test('a hit says what it struck: hull, waterline, deck, castle, gun, mast and ma
   assert.ok(inside?.hitPartId?.startsWith('magazine.'), `from within her it meets the magazine: ${inside?.hitPartId}`);
   applyShipImpactDamage(magazine, { ...inside, velocity: [0, -400, 0], mass: 14.5, energy: 0.5 * 14.5 * 400 * 400, ammo: 'round' });
   assert.equal(magazine.damage.magazineHit, true, 'and it goes up');
+});
+
+test('a ball grazing a triangle past its third corner touches it there, not at the next corner', () => {
+  // One triangle a (0,0,0), b (1,0,0), c (0,1,0). The ball runs down beside edge a-c, from the c end, 0.03 off its
+  // plane, so it first touches the corner c, where it is 0.1 from it, at y 1.0933.
+  const vertices = new Float32Array(27);
+  vertices.set([0, 0, 0], 0); vertices.set([1, 0, 0], 9); vertices.set([0, 1, 0], 18);
+  const collider = createShipCollider({
+    model: { id: 'taino-canoe' }, vertices, indices: new Uint32Array([0, 1, 2]),
+    groups: [{ id: 'hull.planking', firstVertex: 0, vertexCount: 3 }],
+    fracture: { vertexShards: new Uint32Array(3), shards: [{}], sparMasts: new Uint8Array(1) },
+  });
+  const boat = { x: 0, z: 0, heave: 0 }, touch = Math.sqrt(0.1 * 0.1 - 0.02 * 0.02 - 0.03 * 0.03);
+  const long = shipColliderTrace(collider, boat, null, -0.02, 3, 0.03, 0, -3, 0, 0.1);
+  assert.ok(long, 'the ball meets the triangle');
+  assert.ok(Math.abs(3 - 3 * long.t - (1 + touch)) < 1e-4, `at corner c, y ${(3 - 3 * long.t).toFixed(4)}`);
+  // A shot that ends before reaching corner a still meets corner c.
+  const short = shipColliderTrace(collider, boat, null, -0.02, 3, 0.03, 0, -2.4, 0, 0.1);
+  assert.ok(short, 'a shorter shot still meets it');
+  assert.ok(Math.abs(3 - 2.4 * short.t - (1 + touch)) < 1e-4, `at corner c, y ${(3 - 2.4 * short.t).toFixed(4)}`);
 });

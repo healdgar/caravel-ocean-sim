@@ -28,6 +28,7 @@ import { BAKED_BOARDS } from '../js/board-model.js';
 import { registerBakedBoard } from '../js/old-world.js';
 import { generateProceduralCoastalPack } from '../js/coastal-world.js';
 import { WALKER_WORDS } from '../js/town-streets.js';
+import { boatRotate, boatEyePosition } from '../js/boat.js';
 
 const audioPoint = { x: 0, y: 2, z: 0 };
 const EVERY_SOUND = { ...SOUND_ASSETS, ...VOICE_ASSETS, ...GUNNERY_AUDIO_ASSETS, ...WORLD_AUDIO_ASSETS };
@@ -1042,4 +1043,92 @@ test('cries from the garrison are dropped while sound is off, not kept to play w
   await engine.toggle();
   for (let i = 0; i < 5; i++) { fall(); step(); }
   assert.equal(garrison.audioEvents.length, 0);
+});
+
+test('boat-local sounds (crew footfalls, the captain\'s walk, flooding holes) are placed by the hull\'s own rotation', async t => {
+  // A ship heading due east (90°): her bow, local -Z, points to world +X.
+  const boat = { x: 1000, z: 2000, heave: 0, heading: 90, pitch: 0, roll: 0, enabled: true, viewStation: 'deck' };
+  const bow = [0, 1.2, -15], world = [0, 0, 0];
+  boatRotate(world, ...bow, Math.PI / 2, 0, 0);
+  const at = { x: boat.x + world[0], y: world[1], z: boat.z + world[2] };
+  assert.ok(Math.abs(at.x - 1015) < 1e-9 && Math.abs(at.z - 2000) < 1e-9, 'the bow is to the east');
+
+  const hear = listener => {
+    const memory = createFootstepMemory();
+    const sailor = { visible: true, casualtyState: 'able', walk: 0.8, walkTime: 0, position: bow.slice() };
+    const heard = [];
+    for (let time = 0, i = 0; i < 600; i++, time += 1 / 60) {
+      crewAdvanceWalk(sailor, 1.2 / 60);
+      heard.push(...collectFootstepEvents(memory, { boat, crew: [sailor], listener, time }));
+    }
+    return heard;
+  };
+  const nearBow = hear(at);
+  assert.ok(nearBow.length > 0, 'a hand walking at the bow is heard by someone standing beside him');
+  for (const step of nearBow) assert.ok(Math.hypot(step.position.x - at.x, step.position.z - at.z) < 1e-6, 'and his footfalls are where he stands');
+  assert.equal(hear({ x: 985, y: 1.2, z: 2000 }).length, 0, 'not 30 m aft at the mirrored spot');
+
+  // A hole at the bow floods at the bow.
+  const leaking = { ...boat, damage: { holes: [{ flow: 1.2, local: [0, -1, -15] }] } };
+  const flood = computeHullFloodingAudioState(leaking, [], { x: 1000, y: 2, z: 2000 });
+  assert.ok(flood.inflowPosition, 'the hole is heard');
+  assert.ok(Math.abs(flood.inflowPosition.x - 1015) < 1e-6 && Math.abs(flood.inflowPosition.z - 2000) < 1e-6, `inflow at ${JSON.stringify(flood.inflowPosition)}`);
+
+  // The captain's own footfalls land under his eye (boatEyePosition), wherever the helm station is.
+  const captain = { modelId: 'nina', x: 40, z: -70, heave: 0, heading: 90, pitch: 0, roll: 0, beam: 7, length: 24, eye: 2.4, deckWalkX: 0.4, deckWalkZ: 0, deckWalkY: 0 };
+  const memory = createFootstepMemory();
+  collectFootstepEvents(memory, { boat: captain, listener: { x: 40, y: 2, z: -70 } });
+  captain.deckWalkZ = -1.2;
+  const [step] = collectFootstepEvents(memory, { boat: captain, listener: { x: 40, y: 2, z: -70 } });
+  assert.ok(step, 'the captain takes a step');
+  const eye = boatEyePosition([0, 0, 0], captain);
+  assert.ok(Math.hypot(step.position.x - eye[0], step.position.z - eye[2]) < 1e-6, `footfall ${JSON.stringify(step.position)} under eye ${eye}`);
+});
+
+test('the lookout hails from our own masthead, as loud for a distant sail as for one reported aboard', async t => {
+  const { engine, starts } = await enabledEngine(t);
+  const frame = frameAt({ y: 2 });
+  const boat = { x: 0, z: 0, heave: 0, length: 24, showProw: true, enabled: true };
+  const level = () => starts.filter(s => s.id === 'lookout-sail-ho').at(-1)?.gain;
+  boat.lookoutSighting = { kind: 'ship', x: 900, y: 3, z: -400 };
+  engine.update(0.1, calmSea, boat, frame, fairWeather, []);
+  await settle();
+  engine.update(0.1, calmSea, boat, frame, fairWeather, []);
+  const distant = level();
+  assert.ok(distant > 0, 'the sail is hailed');
+  boat.lookoutSighting = null;
+  for (let s = 0; s < 16; s += 0.5) { engine.update(0.5, calmSea, boat, frame, fairWeather, []); await settle(); }
+  // The same hail, reported with no position, sounds from our own ship.
+  engine.event({ type: 'lookout-sighting', kind: 'ship' }, boat);
+  await settle();
+  const aboard = level();
+  assert.ok(aboard > 0 && starts.filter(s => s.id === 'lookout-sail-ho').length === 2, 'hailed again once the cooldown has passed');
+  assert.ok(Math.abs(distant - aboard) < 1e-6 * Math.max(1, aboard), `a sail 985 m off hailed at ${distant}, from aboard at ${aboard}`);
+});
+
+test('each ship\'s windlass is its own: a consort stopping her reel does not silence ours, nor hers sound at our hull', async t => {
+  const { engine, starts } = await enabledEngine(t);
+  const frame = frameAt({ y: 2 });
+  const ours = { x: 0, z: 0, heave: 0, length: 24, showProw: true, enabled: true };
+  const consort = { x: 600, z: 0, heave: 0, length: 20, showProw: true, enabled: true };
+  const world = { vessels: [{ boat: ours }, { boat: consort }] };
+  const reel = () => starts.filter(s => s.id === 'anchor-reel' && !s.source.ended).at(-1)?.level?.value ?? 0;
+  const frameStep = async () => { engine.update(0.1, calmSea, ours, frame, fairWeather, [], world); await settle(); engine.update(0.1, calmSea, ours, frame, fairWeather, [], world); };
+
+  engine.anchor({ type: 'reel-start' }, ours);
+  engine.anchor({ type: 'reel-start' }, consort);
+  await frameStep();
+  const both = reel();
+  assert.ok(both > 0.2, `our windlass is heard at our hull (${both})`);
+  engine.anchor({ type: 'reel-stop' }, consort);
+  await frameStep();
+  assert.ok(reel() > 0.2, `the consort finishing first leaves ours running (${reel()})`);
+  engine.anchor({ type: 'reel-start' }, consort);
+  engine.anchor({ type: 'secured' }, ours);
+  await frameStep();
+  const far = reel();
+  assert.ok(far > 0 && far < 0.03, `the consort's reel is heard from 600 m off, not at our hull (${far})`);
+  engine.anchor({ type: 'reel-stop' }, consort);
+  await frameStep();
+  assert.equal(reel(), 0, 'and silence once every reel has stopped');
 });

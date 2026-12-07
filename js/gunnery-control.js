@@ -44,6 +44,62 @@ function computeModelRigIntegrity(damage, mastSpecs) {
   return sum / mastSpecs.length;
 }
 
+// The mast a blow lands on, among those this hull really steps: the requested group if she has it,
+// else her first. Null for a hull with no masts at all.
+function resolveModelMastSpec(mastSpecs, requestedGroup) {
+  if (!mastSpecs || mastSpecs.length === 0) return null;
+  return mastSpecs.find((m) => m[0] === requestedGroup) ?? mastSpecs[0];
+}
+
+// Her foremost mast, the one a bow strike or a sudden stop whips. Null for a hull with no masts.
+function foremostModelMastSpec(mastSpecs) {
+  if (!mastSpecs || mastSpecs.length === 0) return null;
+  return mastSpecs.reduce((fore, m) => (m[1] < fore[1] ? m : fore));
+}
+
+// A blow that whips her foremost mast (a bow strike, a sudden stop): takes `drop` off that mast,
+// re-derives rigIntegrity from the masts she steps and queues the break a new stage reaches.
+// Returns the group struck, or null when she has no mast to whip.
+function whipForemostMast(damage, boat, drop, side, { fullAt, topAt, forceTopmast = false }) {
+  const modelId = boat?.model?.id ?? boat?.modelId;
+  const mastSpecs = getModelMastSpecs(modelId);
+  const spec = foremostModelMastSpec(mastSpecs);
+  if (!spec || !damage.mastIntegrity) return null;
+  const [mGroup, mastZ, topPivotY, fullPivotY] = spec;
+  const integrity = Math.max(0, +((damage.mastIntegrity[mGroup] ?? 1) - drop).toFixed(3));
+  damage.mastIntegrity[mGroup] = integrity;
+  damage.rigIntegrity = computeModelRigIntegrity(damage, mastSpecs);
+  const prevStage = damage.mastState?.[mGroup] ?? 0;
+  const nextStage = integrity <= fullAt ? 2 : (integrity <= topAt || forceTopmast) ? 1 : 0;
+  if (nextStage > prevStage && damage.mastState) {
+    damage.mastState[mGroup] = nextStage;
+    queueMastBreak(damage, {
+      kind: 'mast-break',
+      modelId,
+      mastGroup: mGroup,
+      stage: nextStage === 2 ? 'full' : 'topmast',
+      side,
+      pivotY: nextStage === 2 ? fullPivotY : topPivotY,
+      pivotZ: mastZ,
+    });
+  }
+  return mGroup;
+}
+
+// Flood water is carried as cargo weight, capped where the hold's cargo setting is. `floodCargoTonnes` keeps
+// how much of boat.cargoTonnes is really sea water, so pumping her dry takes out that and never her goods.
+// Water leaving the hold can only take back what water put in, and no more water sits in her cargo than is aboard.
+// Callers have already put `tonnes` into floodingTonnes, so water leaving is bounded by what was aboard before it left.
+function floodIntoCargo(boat, damage, tonnes) {
+  const before = boat.cargoTonnes ?? 0, add = Number(tonnes) || 0;
+  const aboard = Number.isFinite(damage.floodingTonnes) ? Math.max(0, damage.floodingTonnes) : Infinity;
+  const ledger = Math.min(add < 0 ? aboard - add : aboard, Math.max(0, damage.floodCargoTonnes ?? 0));
+  const delta = Math.max(-ledger, add);
+  boat.cargoTonnes = Math.max(0, Math.min(Math.max(100, before), before + delta));
+  damage.floodCargoTonnes = Math.max(0, ledger + (boat.cargoTonnes - before));
+  return boat.cargoTonnes;
+}
+
 function getModelBulkheadZs(modelId) {
   if (modelId === 'victory') return [5.95, 4.35, 1.65, -3.92];
   if (modelId === 'nina') return [5.55, 2.7];
@@ -294,6 +350,10 @@ export function createVesselDamageState(boat) {
     if (!Number.isFinite(boat.damage.floodingSinkage)) boat.damage.floodingSinkage = 0;
     if (!Number.isFinite(boat.damage.floodingRoll)) boat.damage.floodingRoll = 0;
     if (!Number.isFinite(boat.damage.floodingPitch)) boat.damage.floodingPitch = 0;
+    // A state from before the flood ledger: assume, as before, that all her flood water sits in her cargo weight.
+    if (!Number.isFinite(boat.damage.floodCargoTonnes)) {
+      boat.damage.floodCargoTonnes = Math.max(0, Math.min(boat.damage.floodingTonnes ?? 0, boat.cargoTonnes ?? 0));
+    }
     if (!Number.isFinite(boat.damage.bendingStrain)) boat.damage.bendingStrain = 0;
     if (typeof boat.damage.hullCracked !== 'boolean') boat.damage.hullCracked = false;
     if (!Number.isFinite(boat.damage.sinkingDepth)) boat.damage.sinkingDepth = 0;
@@ -342,6 +402,7 @@ export function createVesselDamageState(boat) {
     breachSideMoment: 0,
     breachTrimMoment: 0,
     floodingTonnes: 0,
+    floodCargoTonnes: 0,
     floodingSinkage: 0,
     floodingRoll: 0,
     floodingPitch: 0,
@@ -865,12 +926,15 @@ export function detonateVesselMagazine(targetBoat, { magId = 'magazine.grand', d
   const mastsToCollapse = [primaryMast];
   if (powderFrac >= 0.40) mastsToCollapse.push('main');
   if (powderFrac >= 0.72) mastsToCollapse.push(magId === 'magazine.aft' ? 'fore' : 'mizzen');
+  const blastMastSpecs = getModelMastSpecs(targetBoat.model?.id ?? targetBoat.modelId);
   for (const mGroup of mastsToCollapse) {
+    // Only masts she really steps can come down.
+    if (!blastMastSpecs.some((m) => m[0] === mGroup)) continue;
     damage.mastIntegrity[mGroup] = 0;
     const sailKey = mGroup === 'fore' ? 'sailFore' : mGroup === 'mizzen' ? 'sailMizzen' : 'sailMain';
     if (typeof targetBoat[sailKey] === 'number') targetBoat[sailKey] = 0;
   }
-  damage.rigIntegrity = +((damage.mastIntegrity.fore + damage.mastIntegrity.main + damage.mastIntegrity.mizzen) / 3).toFixed(4);
+  damage.rigIntegrity = +computeModelRigIntegrity(damage, blastMastSpecs).toFixed(4);
 
   // Massive underwater hull breach and immediate flooding from blown-out garboard & lower futtocks.
   const blastBreaches = Math.max(2, Math.round(3 + 6 * powderFrac));
@@ -883,7 +947,7 @@ export function detonateVesselMagazine(targetBoat, { magId = 'magazine.grand', d
 
   const blastFlood = +(18 + 68 * powderFrac).toFixed(2);
   damage.floodingTonnes = +(damage.floodingTonnes + blastFlood).toFixed(3);
-  targetBoat.cargoTonnes = Math.min(100, (targetBoat.cargoTonnes ?? 0) + blastFlood);
+  floodIntoCargo(targetBoat, damage, blastFlood);
   if (targetBoat.hydrodynamics && Number.isFinite(targetBoat.length) && Number.isFinite(targetBoat.beam)) {
     targetBoat.hydrodynamics = boatHydrodynamics(
       targetBoat.length,
@@ -1411,7 +1475,7 @@ export function applyShipImpactDamage(targetBoat, event) {
       const floodAdd = (mass / 24) * (1.0 + (1 - damage.hullIntegrity) * 0.8) * (ammo === 'grape' ? 0.25 : 1.0) * lowDeckScale;
       if (comp) comp.waterTonnes = +(comp.waterTonnes + floodAdd).toFixed(3);
       damage.floodingTonnes = +(damage.floodingTonnes + floodAdd).toFixed(3);
-      targetBoat.cargoTonnes = Math.min(100, (targetBoat.cargoTonnes ?? 0) + floodAdd);
+      floodIntoCargo(targetBoat, damage, floodAdd);
       if (targetBoat.hydrodynamics && Number.isFinite(targetBoat.length) && Number.isFinite(targetBoat.beam)) {
         targetBoat.hydrodynamics = boatHydrodynamics(
           targetBoat.length,
@@ -2218,7 +2282,7 @@ export function stepVesselDamage(boat, dt, terrain = null) {
 
     damage.floodingTonnes = +Math.max(damage.floodingTonnes + totalNetAdd, sumCompWater).toFixed(3);
     if (clampedDt > 0) damage.floodingRate = totalNetAdd / clampedDt;
-    boat.cargoTonnes = Math.min(100, (boat.cargoTonnes ?? 0) + totalNetAdd);
+    floodIntoCargo(boat, damage, totalNetAdd);
     damage.floodingSinkage = +((damage.floodingTonnes * 1000) / (1025 * wpArea)).toFixed(4);
 
     // Longitudinal bending & shear strain from uneven compartment flooding (e.g., flooded bow/stern
@@ -2395,6 +2459,8 @@ export function stepVesselDamage(boat, dt, terrain = null) {
     const pitch = boat.pitch ?? 0;
     const roll = boat.roll ?? 0;
     damage.worldFires.length = 0;
+    const fireModelId = boat.model?.id ?? boat.modelId;
+    const fireMastSpecs = getModelMastSpecs(fireModelId);
     let totalIntensity = 0;
     for (let i = damage.fires.length - 1; i >= 0; i--) {
       const f = damage.fires[i];
@@ -2410,9 +2476,13 @@ export function stepVesselDamage(boat, dt, terrain = null) {
       const burnEnergy = f.intensity * 14000 * clampedDt;
       if (f.hitZone === 'rigging') {
         damage.rigDamageJoules += burnEnergy;
-        const mGroup = f.mastGroup && Object.hasOwn(damage.mastIntegrity, f.mastGroup) ? f.mastGroup : 'main';
-        damage.mastIntegrity[mGroup] = Math.max(0, damage.mastIntegrity[mGroup] - (burnEnergy / damage.maxRigEnergy) * 1.2);
-        damage.rigIntegrity = (damage.mastIntegrity.fore + damage.mastIntegrity.main + damage.mastIntegrity.mizzen) / 3;
+        const requested = f.mastGroup && Object.hasOwn(damage.mastIntegrity, f.mastGroup) ? f.mastGroup : 'main';
+        const burningMast = resolveModelMastSpec(fireMastSpecs, requested);
+        if (burningMast) {
+          const mGroup = burningMast[0];
+          damage.mastIntegrity[mGroup] = Math.max(0, (damage.mastIntegrity[mGroup] ?? 1) - (burnEnergy / damage.maxRigEnergy) * 1.2);
+        }
+        damage.rigIntegrity = computeModelRigIntegrity(damage, fireMastSpecs);
       } else {
         damage.hullDamageJoules += burnEnergy;
         damage.hullIntegrity = Math.max(0, 1 - damage.hullDamageJoules / damage.maxHullEnergy);
@@ -2430,19 +2500,22 @@ export function stepVesselDamage(boat, dt, terrain = null) {
       // Inject charred timber scorch marks on the hull/superstructure around sustained fires
       if (!f.scorchBaked && f.age > 1.2 && Array.isArray(damage.craters) && damage.craters.length < 120) {
         f.scorchBaked = true;
-        const invBeam = 3.6 / Math.max(1.2, boat.beam ?? 6);
-        const invLen = 12 / Math.max(4, boat.length ?? 20);
-        const invVert = 1 / Math.max(0.35, (boat.beam ?? 6) / 6);
+        // Craters live in design coordinates, the same frame shot craters are converted into.
+        const scorchLocal = [f.localPosition[0] ?? 0, f.localPosition[1] ?? 1.2, f.localPosition[2] ?? 0];
+        const scorchDesign = localToShipDesignPoint(boat, scorchLocal);
         damage.craters.push({
-          x: (f.localPosition[0] ?? 0) * invBeam,
-          y: (f.localPosition[1] ?? 1.2) * invVert,
-          z: (f.localPosition[2] ?? 0) * invLen,
+          x: scorchDesign[0],
+          y: scorchDesign[1],
+          z: scorchDesign[2],
+          side: scorchLocal[0] >= 0 ? 1 : -1,
           radius: 0.16,
           depth: 0.14,
           char: 0.96,
           breach: 0,
           hits: 2,
+          severity: 0,
         });
+        damage.cratersRevision = (damage.cratersRevision ?? 0) + 1;
       }
       // Roaring deck fires spread fore/aft along tarred seams or climb into rigging
       if (!f.spreadDone && f.intensity > 0.88 && f.age > 5.5 && damage.fires.length < 8) {
@@ -2469,15 +2542,16 @@ export function stepVesselDamage(boat, dt, terrain = null) {
     if (damage.fireIntensity >= 2.15 && mag && !mag.exploded && !mag.deflagrated && mag.powderKg > 0) {
       detonateVesselMagazine(boat, { magId: 'magazine.grand', cause: 'fire' });
       damage.mastState ??= { fore: 0, main: 0, mizzen: 0 };
-      for (const [mGroup, mastZ] of [['fore', -3.55], ['main', 0.05], ['mizzen', 3.53]]) {
+      for (const [mGroup, mastZ, , fullPivotY] of fireMastSpecs) {
         if ((damage.mastIntegrity[mGroup] ?? 1) <= 0.24 && (damage.mastState[mGroup] ?? 0) < 2) {
           damage.mastState[mGroup] = 2;
           queueMastBreak(damage, {
             kind: 'mast-break',
+            modelId: fireModelId,
             mastGroup: mGroup,
             stage: 'full',
             side: 1,
-            pivotY: mGroup === 'main' ? 1.55 : 2.05,
+            pivotY: fullPivotY,
             pivotZ: mastZ,
           });
         }
@@ -5210,24 +5284,11 @@ function applySingleVesselCollisionDamage(targetBoat, otherBoat, contact, { isBo
     const rigEnergy = rawEnergy * (contact.bowspritContact ? 1.35 : 0.85) * massFactor;
     damage.rigHits = (damage.rigHits ?? 0) + 1;
     damage.rigDamageJoules = (damage.rigDamageJoules ?? 0) + rigEnergy;
-    damage.rigIntegrity = Math.max(0, 1 - damage.rigDamageJoules / damage.maxRigEnergy);
     damage.partDamage['rig.bowsprit'] = Math.min(1, +((damage.partDamage['rig.bowsprit'] ?? 0) + Math.max(0.18, rigEnergy / (damage.maxRigEnergy * 0.3))).toFixed(3));
-    damage.partDamage['rig.fore.mast'] = Math.min(1, +((damage.partDamage['rig.fore.mast'] ?? 0) + Math.max(0.10, rigEnergy / (damage.maxRigEnergy * 0.45))).toFixed(3));
-    if (damage.mastIntegrity && Number.isFinite(damage.mastIntegrity.fore)) {
-      damage.mastIntegrity.fore = Math.max(0, +(damage.mastIntegrity.fore - rigEnergy / Math.max(18000, damage.maxRigEnergy * 0.42)).toFixed(3));
-      const prevStage = damage.mastState?.fore ?? 0;
-      const nextStage = damage.mastIntegrity.fore <= 0.18 ? 2 : damage.mastIntegrity.fore <= 0.58 ? 1 : 0;
-      if (nextStage > prevStage && damage.mastState) {
-        damage.mastState.fore = nextStage;
-        queueMastBreak(damage, {
-          kind: 'mast-break',
-          mastGroup: 'fore',
-          stage: nextStage === 2 ? 'full' : 'topmast',
-          side,
-          pivotY: nextStage === 2 ? 1.85 : 6.2,
-          pivotZ: -3.2,
-        });
-      }
+    const whipped = whipForemostMast(damage, targetBoat, rigEnergy / Math.max(18000, damage.maxRigEnergy * 0.42), side, { fullAt: 0.18, topAt: 0.58 });
+    if (whipped) {
+      const mastPart = `rig.${whipped}.mast`;
+      damage.partDamage[mastPart] = Math.min(1, +((damage.partDamage[mastPart] ?? 0) + Math.max(0.10, rigEnergy / (damage.maxRigEnergy * 0.45))).toFixed(3));
     }
     rigDamageApplied = true;
   }
@@ -5660,7 +5721,7 @@ export function applyGroundingImpactDamage(boat, contact, options = {}) {
     }
     damage.floodingTonnes = +((damage.floodingTonnes ?? 0) + floodAdd).toFixed(3);
     if (Number.isFinite(boat.hydrodynamics?.waterplaneArea) && Number.isFinite(boat.length) && Number.isFinite(boat.beam)) {
-      boat.cargoTonnes = Math.min(100, (boat.cargoTonnes ?? 0) + floodAdd);
+      floodIntoCargo(boat, damage, floodAdd);
       try {
         boat.hydrodynamics = boatHydrodynamics(
           boat.length,
@@ -5683,23 +5744,11 @@ export function applyGroundingImpactDamage(boat, contact, options = {}) {
     const whipEnergy = damage.maxRigEnergy * 0.035 * (impactSpeed - 2.0) * subInfo.hardness;
     damage.rigHits = (damage.rigHits ?? 0) + 1;
     damage.rigDamageJoules = (damage.rigDamageJoules ?? 0) + whipEnergy;
-    if (damage.mastIntegrity && Number.isFinite(damage.mastIntegrity.fore)) {
-      damage.mastIntegrity.fore = Math.max(0, +(damage.mastIntegrity.fore - whipEnergy / Math.max(15000, damage.maxRigEnergy * 0.38)).toFixed(3));
-      damage.rigIntegrity = (damage.mastIntegrity.fore + damage.mastIntegrity.main + damage.mastIntegrity.mizzen) / 3;
-      const prevStage = damage.mastState?.fore ?? 0;
-      const nextStage = damage.mastIntegrity.fore <= 0.20 ? 2 : (damage.mastIntegrity.fore <= 0.60 || impactSpeed >= 5.2) ? 1 : 0;
-      if (nextStage > prevStage && damage.mastState) {
-        damage.mastState.fore = nextStage;
-        queueMastBreak(damage, {
-          kind: 'mast-break',
-          mastGroup: 'fore',
-          stage: nextStage === 2 ? 'full' : 'topmast',
-          side,
-          pivotY: nextStage === 2 ? 1.85 : 6.2,
-          pivotZ: -3.2,
-        });
-      }
-    }
+    whipForemostMast(damage, boat, whipEnergy / Math.max(15000, damage.maxRigEnergy * 0.38), side, {
+      fullAt: 0.20,
+      topAt: 0.60,
+      forceTopmast: impactSpeed >= 5.2,
+    });
     rigShock = true;
   }
 

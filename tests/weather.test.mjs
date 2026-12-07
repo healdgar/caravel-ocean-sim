@@ -181,6 +181,18 @@ test('snow lies by the climate and the day, settles, and melts',()=>{
   assert.equal(warm.bands[0].depth,0);
   const rained=createSnowpack();stepSnowpack(rained,3600,{airC:-2,intensity:1,type:0});
   assert.equal(rained.bands[0].depth,0);
+  // The pace does not change what lies: six hours of a heavy fall stepped frame by frame at the game's own clock (60 fps)
+  // leave the pack one six-hour step leaves, on bare ground as on the hills; a thin fall that melts as it lands lies on neither.
+  for(const sky of [{airC:-5,intensity:1,type:1,clouds:1},{airC:.2,intensity:.3,type:1,sun:.6,clouds:.4}]){
+    const framed=createSnowpack(),whole=createSnowpack();
+    for(let i=0;i<6*3600*60;i++)stepSnowpack(framed,1/60,sky);
+    stepSnowpack(whole,6*3600,sky);
+    framed.bands.forEach((b,k)=>{
+      assert.ok(Math.abs(b.swe-whole.bands[k].swe)<.01*Math.max(1,whole.bands[k].swe),`band ${k}: ${b.swe} mm by frames, ${whole.bands[k].swe} whole`);
+      assert.ok(Number.isFinite(b.depth)&&Number.isFinite(b.liquid));
+    });
+    if(sky.airC<0)assert.ok(framed.bands[0].swe>17,'a sea-level fall lies when stepped by frames');
+  }
 
   // A career keeps its snow through JSON, and a broken or foreign keeping leaves the pack as it was.
   quebec.place='land:quebec';

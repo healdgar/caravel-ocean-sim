@@ -169,13 +169,24 @@ test('worth counts purse, cargo and hull, and sets how a life is remembered', ()
   assert.equal(ending.title, 'A shipmaster of modest means');
 });
 
+test('the worth a life ends on is the worth the port showed, squadron hulls weighed by their own mass', () => {
+  const ledger = fresh(1000);
+  ledger.fleet = [{ id: 'prize-1', modelId: 'mayflower', hullIntegrity: 1 }];
+  const hullMassOf = (id) => (id === 'mayflower' ? 400000 : 120000);
+  const shown = careerWorth(era, ledger, { value: 1500, hullMassOf });
+  const ending = careerEnding(era, ledger, { portName: 'Lisboa', dateMs: date, value: 1500, hullMassOf });
+  assert.equal(ending.worth, shown);
+  assert.ok(ending.worth > careerWorth(era, ledger, { value: 1500 }), 'her real mass, not the 120 t stand-in');
+  assert.equal(ending.title, careerTitle(era, shown));
+});
+
 test('hull value comes from the era, and an out-of-era hull from its mass', () => {
   assert.equal(hullValue(era, 'nina', 113000), 1500);
   assert.equal(hullValue(era, 'victory', 4742000), 56904);
 });
 
 // A whole run of business through the live pieces, with a stand-in for the game.
-function makeGame(startPort = 'lisbon') {
+function makeGame(startPort = 'lisbon', { hullMassOf = () => 113000 } = {}) {
   const store = createCareerStore({ storage: memoryStorage(), session: memoryStorage() });
   store.claim();
   const boat = { id: 'player', modelId: 'nina', length: 20, beam: 6, cargoTonnes: 0, provisionDays: 60 };
@@ -188,7 +199,7 @@ function makeGame(startPort = 'lisbon') {
     getCompany: () => ({ crew: [] }),
     getPort: () => game.here,
     capacityOf: () => 40,
-    hullMassOf: () => 113000,
+    hullMassOf,
     saveVoyage: () => { game.saves++; },
     passDays: (days) => { game.passed += days; voyage.dateMs += days * DAY; },
     onRepaired: (whole) => game.repaired.push(whole),
@@ -294,6 +305,16 @@ test('retiring ends the life and clears the save for the next one', () => {
   assert.equal(store.read(), null, 'the slate is clean');
   assert.equal(voyage.keepSaved, false, 'and nothing writes the old life back');
   assert.equal(voyage.passive, true);
+});
+
+test('retiring in port ends on the worth the port was showing, her squadron weighed by its real hulls', () => {
+  const hullMassOf = (id) => (id === 'mayflower' ? 400000 : 113000);
+  const game = makeGame('lisbon', { hullMassOf }), { port: p } = game;
+  p.ledger.fleet = [{ id: 'prize-1', modelId: 'mayflower', hullIntegrity: 1 }];
+  const shown = p.view().worth;
+  assert.ok(Number.isFinite(shown));
+  const ending = p.retire();
+  assert.equal(ending.worth, shown, 'the life ends on the figure the port showed');
 });
 
 test('a shipwreck loses the cargo and half the purse', () => {

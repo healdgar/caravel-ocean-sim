@@ -5,14 +5,14 @@
 // silently undone by the next hit or damage step.
 import { plugAllHullHoles, clearHullHoles } from './hull-holes.js';
 import { remountVesselGuns } from './gunnery-state.js';
-import { brokenShardList } from './ship-fracture.js';
+import { brokenShardList, shipMastSpecs } from './ship-fracture.js';
 
 const VESSEL_COMPARTMENT_KEYS = ['forePort', 'foreStarboard', 'midPort', 'midStarboard', 'aftPort', 'aftStarboard'];
 const VESSEL_MAST_GROUPS = ['fore', 'main', 'mizzen'];
 // Plain numbers restored as saved. Everything else needs its own handling.
 const VESSEL_SNAPSHOT_NUMBERS = [
   'hullDamageJoules', 'superstructureDamageJoules', 'superstructureIntegrity', 'rigDamageJoules', 'rigIntegrity',
-  'waterlineBreachArea', 'breachSideMoment', 'breachTrimMoment', 'floodingTonnes', 'floodingSinkage',
+  'waterlineBreachArea', 'breachSideMoment', 'breachTrimMoment', 'floodingTonnes', 'floodCargoTonnes', 'floodingSinkage',
   'floodingRoll', 'floodingPitch', 'bendingStrain', 'sinkingDepth', 'battleMorale',
 ];
 const vesselDamageClamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -41,7 +41,12 @@ export function stopVesselLeaks(damage) {
 export function pumpVesselDry(boat) {
   const damage = boat?.damage;
   if (!damage) return;
-  if (damage.floodingTonnes > 0) boat.cargoTonnes = Math.max(0, (boat.cargoTonnes ?? 0) - damage.floodingTonnes);
+  // Only the sea water carried in her cargo weight comes out with it (gunnery-control.js floodIntoCargo keeps
+  // that ledger), never her goods. A state with no ledger counts all her flood water as cargo weight, as before.
+  const aboard = Math.max(0, damage.floodingTonnes ?? 0);
+  const inCargo = Number.isFinite(damage.floodCargoTonnes) ? Math.min(Math.max(0, damage.floodCargoTonnes), aboard) : aboard;
+  if (inCargo > 0) boat.cargoTonnes = Math.max(0, (boat.cargoTonnes ?? 0) - inCargo);
+  damage.floodCargoTonnes = 0;
   for (const key of VESSEL_COMPARTMENT_KEYS) {
     if (damage.compartments?.[key]) damage.compartments[key].waterTonnes = 0;
   }
@@ -66,16 +71,19 @@ export function vesselMastStateFor(integrity) {
   return integrity <= 0.18 ? 2 : integrity <= 0.58 ? 1 : 0;
 }
 
-export function raiseVesselRig(damage, minIntegrity = 1) {
+// rigIntegrity is the mean over the masts her model really steps (shipMastSpecs), as gunnery-control.js reckons it,
+// so a repair and the next hit agree on what her rig is worth.
+export function raiseVesselRig(damage, minIntegrity = 1, modelId) {
   const floor = vesselDamageClamp(minIntegrity, 0, 1);
+  const stepped = new Set(shipMastSpecs(modelId).map(([group]) => group));
   let sum = 0;
   for (const group of VESSEL_MAST_GROUPS) {
     const integrity = Math.max(floor, damage.mastIntegrity?.[group] ?? 1);
     if (damage.mastIntegrity) damage.mastIntegrity[group] = integrity;
     if (damage.mastState) damage.mastState[group] = vesselMastStateFor(integrity);
-    sum += integrity;
+    if (stepped.has(group)) sum += integrity;
   }
-  damage.rigIntegrity = sum / VESSEL_MAST_GROUPS.length;
+  damage.rigIntegrity = stepped.size ? sum / stepped.size : 1;
   if (Number.isFinite(damage.maxRigEnergy)) damage.rigDamageJoules = (1 - damage.rigIntegrity) * damage.maxRigEnergy;
 }
 
@@ -86,7 +94,7 @@ export function repairVessel(boat, { hullGain = 0, minHull = 0, minRig = 0, leak
   if (!damage) return null;
   const current = Number.isFinite(damage.hullIntegrity) ? damage.hullIntegrity : 1;
   setVesselHullIntegrity(damage, Math.max(minHull, current + hullGain));
-  if (minRig > 0) raiseVesselRig(damage, minRig);
+  if (minRig > 0) raiseVesselRig(damage, minRig, boat.model?.id ?? boat.modelId);
   if (leaks) stopVesselLeaks(damage);
   if (flooding) pumpVesselDry(boat);
   if (guns) remountVesselGuns(boat);
@@ -144,6 +152,8 @@ export function restoreVesselDamageSnapshot(boat, snapshot) {
   for (const key of VESSEL_SNAPSHOT_NUMBERS) {
     if (Number.isFinite(snapshot[key])) damage[key] = snapshot[key];
   }
+  // A save from before the flood ledger: all her flood water was carried as cargo weight.
+  if (!Number.isFinite(snapshot.floodCargoTonnes)) damage.floodCargoTonnes = Math.max(0, damage.floodingTonnes ?? 0);
   if (Number.isFinite(snapshot.hullIntegrity)) {
     const joules = Number.isFinite(snapshot.hullDamageJoules) ? snapshot.hullDamageJoules : null;
     setVesselHullIntegrity(damage, snapshot.hullIntegrity);

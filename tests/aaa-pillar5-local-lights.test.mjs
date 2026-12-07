@@ -96,3 +96,39 @@ test('Pillar 5: GPU profiler registers Local lights pass names & build bundle st
   assert.match(built, /llWaterNormal/);
   assert.match(built, /window\.oceanLocalLights/);
 });
+
+async function makeLocalLightsHarness() {
+  globalThis.GPUBufferUsage ??= { UNIFORM: 64, COPY_DST: 8, STORAGE: 128 };
+  globalThis.GPUTextureUsage ??= {};
+  const { createLocalLights } = await import('../js/local-lights.js');
+  const writes = [];
+  const device = {
+    createBuffer: (d) => ({ ...d, destroy() {} }),
+    queue: { writeBuffer: (b, o, data, off = 0, n) => writes.push({ label: b.label, data: Array.from(data.slice(off, off + (n ?? data.length))) }) },
+    createComputePipelineAsync: async () => ({ getBindGroupLayout() {} }),
+    createRenderPipelineAsync: async () => ({ getBindGroupLayout() {} }),
+  };
+  const ll = await createLocalLights({ device, shader: async () => ({}), frameUBO: {} });
+  return { ll, writes };
+}
+
+test('Pillar 5: world fire records ({position:[x,y,z]}) upload finite fire lights at the fire', async () => {
+  const { ll, writes } = await makeLocalLightsHarness();
+  const fire = { position: [10, 2, -20], intensity: 0.8, age: 1, seed: 3 };
+  const n = ll.update({ cam: { x: 0, y: 3, z: 0 }, sunElev: 0.6, exposure: 1, tradeFires: [fire] });
+  assert.equal(n, 1);
+  const list = writes.filter((w) => w.label === 'local lights list').at(-1);
+  assert.ok(list, 'light list uploaded');
+  const [x, y, z, radius] = list.data;
+  assert.equal(x, 10);
+  assert.ok(Math.abs(y - (2 + 1.6)) < 1e-5, `fire light y ${y}`);
+  assert.equal(z, -20);
+  assert.equal(radius, 46);
+  assert.ok(list.data.slice(0, 8).every(Number.isFinite), `finite light ${list.data.slice(0, 8)}`);
+});
+
+test('Pillar 5: a light source with no finite position is rejected, never uploaded as NaN', async () => {
+  const { ll } = await makeLocalLightsHarness();
+  const n = ll.update({ cam: { x: 0, y: 3, z: 0 }, sunElev: 0.6, exposure: 1, tradeFires: [{ intensity: 0.8 }] });
+  assert.equal(n, 0);
+});

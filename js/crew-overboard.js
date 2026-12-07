@@ -29,6 +29,9 @@ const OPEN_EDGE_RAIL_M = 0.5;
 const OPEN_EDGE_KEEP_M = 0.45;
 // A body is out of sight of the deck this long after it stops moving.
 const OVERBOARD_BODY_FLOATS_SECONDS = 90;
+// Every hull is twelve design units long. A man is hauled in where her deck is at least this wide.
+const OVERBOARD_DECK_END_Z = 6;
+const OVERBOARD_HAUL_DECK_WIDTH = 0.6;
 // Gale knockdowns, per exposed hand per second at unit severity.
 const GALE_KNOCKDOWN_RATE = 0.0005;
 
@@ -134,6 +137,8 @@ export function sendCrewOverboard(boat, s, { side = Math.sign(s.x || 1) || 1, ou
     drownAt: alive ? (wounded ? OVERBOARD_DROWN_WOUNDED_SECONDS : OVERBOARD_DROWN_SECONDS) : 0,
     heading: boat.heading ?? 0,
     swimYaw,
+    // Where he stood on her deck when he went, in design units. A rescue brings him back to the rail there.
+    deckZ: Number.isFinite(s.z) ? s.z : (s.position[2] / ((boat.length ?? 12) / 12)),
   };
   s.casualtyState = 'fallen';
   s.health = alive ? Math.max(0.2, s.health ?? 1) : 0;
@@ -149,6 +154,13 @@ export function sendCrewOverboard(boat, s, { side = Math.sign(s.x || 1) || 1, ou
   return s.overboard;
 }
 
+// The nearest station along her length, in design units, with deck enough beside the rail to put a man down on.
+function overboardDeckZ(boat, z) {
+  let at = Math.sign(z || 0) * Math.min(Math.abs(Number.isFinite(z) ? z : 0), OVERBOARD_DECK_END_Z);
+  while (Math.abs(at) > 0 && modelDeckWidth(boat, at) <= OVERBOARD_HAUL_DECK_WIDTH) at -= Math.sign(at) * Math.min(Math.abs(at), 0.05);
+  return at;
+}
+
 // Brings him back aboard at the rail on his own side, hurt.
 function overboardHaulIn(boat, s) {
   const c = boat?.damage?.crewCasualties;
@@ -157,17 +169,32 @@ function overboardHaulIn(boat, s) {
     c.wounded = (c.wounded ?? 0) + 1;
     c.able = Math.max(0, (c.total ?? 0) - c.killed - c.wounded);
   }
-  const side = s.overboard.side;
+  const o = s.overboard, side = o.side;
   s.overboard = null;
   s.casualtyState = 'wounded';
   s.health = Math.min(s.health ?? 0.5, 0.55);
   s.woundSeverity = Math.max(s.woundSeverity ?? 0, 0.45);
   s.climbPitch = 0;
-  s.x = side * Math.max(0.2, modelDeckWidth(boat, s.z ?? 0) - 0.4);
+  // Not where he swam, which may be well off her ends, but over her rail where he went from.
+  s.z = overboardDeckZ(boat, Number.isFinite(o.deckZ) ? o.deckZ : s.z);
+  s.x = side * Math.max(0.2, modelDeckWidth(boat, s.z) - 0.4);
+  s.yaw = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+  s.knockbackVx = 0;
+  s.knockbackVz = 0;
   s.navigationY = null;
   s.navigationPath = null;
   s.navigationKey = null;
   if (s.ragdoll) s.ragdoll.active = false;
+  // He is drawn on her deck from this step, not left in the water until the deck step next writes him.
+  if (s.position) {
+    s.position[0] = s.x * (boat.beam ?? 3.6) / 3.6;
+    s.position[1] = modelDeck(boat, s.z) * vesselVerticalScale(boat) + 0.028;
+    s.position[2] = s.z * (boat.length ?? 12) / 12;
+  }
+  if (s.position && s.transform && s.rotation && s.scale) {
+    s.rotation.set([0, Math.sin(s.yaw / 2), 0, Math.cos(s.yaw / 2)]);
+    gltfTRS(s.transform, s.position, s.rotation, s.scale);
+  }
   boat.crewEvents?.({ type: 'hauled-aboard', sailor: s });
 }
 

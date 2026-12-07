@@ -268,3 +268,16 @@ test('a swimmer shot to pieces is seen again when the hull is given a new compan
   assert.equal(swimmer.visible, true, 'the next ship in this hull has all her hands on show');
   assert.equal(swimmer.overboard, null);
 });
+
+test('an arrow in a fallen or floating body keeps its line of flight', () => {
+  for (const [yaw, pitch] of [[0, Math.PI * 0.47], [0.9, -Math.PI * 0.47], [-2.1, 0.44 * Math.PI], [0.4, 0.18]]) {
+    const s = sailor(0, [0.3, 1.1, -0.4], { yaw, climbPitch: pitch, casualtyState: 'fallen' });
+    const flight = [0.2, -0.1, 1], n = Math.hypot(...flight);
+    recordCrewWound(s, 'arrow', [0.3, 1.3, 0], flight);
+    // Posed back out through the body's own rotation, yaw after pitch, as the arrow passes draw it.
+    const [x, y, z] = s.pendingWounds[0].direction, cp = Math.cos(pitch), sp = Math.sin(pitch), Y = cp * y - sp * z, Z = sp * y + cp * z;
+    const drawn = [Math.cos(yaw) * x + Math.sin(yaw) * Z, Y, -Math.sin(yaw) * x + Math.cos(yaw) * Z];
+    drawn.forEach((v, i) => assert.ok(Math.abs(v - flight[i] / n) < 1e-9, `yaw ${yaw} pitch ${pitch}: ${drawn} along ${flight}`));
+  }
+});
+

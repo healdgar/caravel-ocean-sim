@@ -197,10 +197,12 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
       socket = null;
       if (event.code === 4003) { wanted = false; try { storage?.removeItem(STORYTELLER_KEPT); } catch { /* nothing kept */ } set('apart', 'That is not the storyteller\'s code. Ask it for the code again.'); return; }
       if (event.code === 4008) { wanted = false; set('apart', 'Too many wrong codes have been tried. Wait a minute, then enter the storyteller\'s code again.'); return; }
-      // One that was here and went quiet is looked for again a few times; one that never answered is not.
-      if (wanted && joined && retries < 5) { retries++; set('joining', 'The storyteller went quiet. Looking again…'); timer = setTimeout(() => open(address), 1500 * retries); return; }
+      // One that was here and went quiet is looked for again a few times, even while it is still coming back (a retry
+      // that never opens is part of that search: pair() and a joined socket reset retries); one that never answered is not.
+      const wasHere = joined || retries > 0;
+      if (wanted && wasHere && retries < 5) { retries++; set('joining', 'The storyteller went quiet. Looking again…'); timer = setTimeout(() => open(address), 1500 * retries); return; }
       wanted = false;
-      set('apart', joined ? 'The storyteller has gone.' : 'No storyteller answered. Is it running in your agent app on this computer?');
+      set('apart', wasHere ? 'The storyteller has gone.' : 'No storyteller answered. Is it running in your agent app on this computer?');
     });
     mine.addEventListener('error', () => { });
   }

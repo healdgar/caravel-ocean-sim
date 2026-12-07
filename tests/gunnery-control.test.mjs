@@ -1315,3 +1315,74 @@ test('the bed stops a sinking ship: a harbour wreck rests on it, a stranded one 
  assert.ok(sink(null).damage.sinkingDepth>=21,'and so does a sea with no chart under it');
 });
 
+
+test('rig integrity counts only the masts a hull steps, whatever hurts them',async()=>{
+ const {SHIP_MODELS}=await import('../js/ship-models.js');
+ const hull=(id,extra={})=>{const m=SHIP_MODELS[id];const b={modelId:id,model:m,length:m.runtime.length,beam:m.runtime.beam,x:0,z:0,heave:0,heading:0,pitch:0,roll:0,provisionDays:30,cargoTonnes:0,...extra};createVesselDamageState(b);return b;};
+ // An Oseberg's one mast shot away, then her rigging burns: what is gone stays gone.
+ const oseberg=hull('oseberg');
+ for(let i=0;i<3;i++)applyShipImpactDamage(oseberg,{hitZone:'rigging',mastGroup:'main',hitPartId:'mast.main',velocity:[400,0,0],mass:5.4,localPosition:[0,6,0],ammo:'chain'});
+ assert.equal(oseberg.damage.mastIntegrity.main,0);
+ assert.equal(oseberg.damage.rigIntegrity,0,'dismasted');
+ oseberg.damage.fires.push({localPosition:[0,6,0],hitZone:'rigging',mastGroup:'main',intensity:0.5,age:0,seed:0.1});
+ stepVesselDamage(oseberg,0.016);
+ assert.equal(oseberg.damage.rigIntegrity,0,'a fire in her rigging gives her no masts back');
+ // A rigging fire named for a mast she lacks burns the one she has.
+ const lusoria=hull('lusoria');
+ lusoria.damage.fires.push({localPosition:[0,5,0],hitZone:'rigging',mastGroup:'fore',intensity:1.2,age:0,seed:0.1});
+ for(let i=0;i<20;i++)stepVesselDamage(lusoria,0.25);
+ assert.equal(lusoria.damage.mastIntegrity.fore,1,'no fore mast to burn');
+ assert.ok(lusoria.damage.mastIntegrity.main<1,'her main burns');
+ assert.equal(lusoria.damage.rigIntegrity,lusoria.damage.mastIntegrity.main);
+ // Striking stone whips her foremost real mast, never one she does not have.
+ const grounded=hull('oseberg');
+ applyGroundingImpactDamage(grounded,{substrate:'stone',impactSpeed:4,type:'impact'},{nowMs:0});
+ assert.equal(grounded.damage.mastIntegrity.fore,1,'no fore mast to whip');
+ assert.ok(grounded.damage.mastIntegrity.main<1,'her one mast takes the whip');
+ assert.equal(grounded.damage.rigIntegrity,grounded.damage.mastIntegrity.main);
+ const ketch=hull('gipsy-moth-iv');
+ applyGroundingImpactDamage(ketch,{substrate:'stone',impactSpeed:6,type:'impact'},{nowMs:0});
+ assert.equal(ketch.damage.mastIntegrity.fore,1);
+ assert.equal(ketch.damage.mastState.fore,0,'no fore mast to break');
+ assert.ok(ketch.damage.mastIntegrity.main<1,'her main is her foremost mast');
+ assert.equal(ketch.damage.rigIntegrity,(ketch.damage.mastIntegrity.main+ketch.damage.mastIntegrity.mizzen)/2);
+ for(const b of ketch.damage.pendingBakes.filter((e)=>e.kind==='mast-break'))assert.equal(b.mastGroup,'main');
+ // A bow strike does the same.
+ const rammer=hull('oseberg'),other=hull('victory');
+ applyShipCollisionDamage(rammer,other,{position:[0,0,-10],normal:[0,0,1],impactSpeed:3,energy:120000,stationA:0.45,stationB:0});
+ assert.equal(rammer.damage.mastIntegrity.fore,1,'a bow strike whips no fore mast she lacks');
+ assert.ok(rammer.damage.mastIntegrity.main<1);
+ assert.equal(rammer.damage.rigIntegrity,rammer.damage.mastIntegrity.main);
+});
+
+test('a fire scorches her where it burns, in the frame shot craters use',async()=>{
+ const {SHIP_MODELS}=await import('../js/ship-models.js');
+ for(const id of ['victory','nina']){
+  const m=SHIP_MODELS[id],f=m.designFrame;
+  const boat={modelId:id,model:m,length:m.runtime.length,beam:m.runtime.beam,x:0,z:0,heave:0,heading:0,pitch:0,roll:0};
+  const d=createVesselDamageState(boat),revision=d.cratersRevision??0;
+  d.fires.push({localPosition:[2,4,5],hitZone:'hull',intensity:1.0,age:0,seed:0.1});
+  for(let i=0;i<10;i++)stepVesselDamage(boat,0.2);
+  const c=d.craters.find((cr)=>cr.char>0);
+  assert.ok(c,`${id} is scorched`);
+  const local=[c.x*boat.beam/f.beam,c.y*f.verticalScale,c.z*boat.length/f.length];
+  for(let k=0;k<3;k++)assert.ok(Math.abs(local[k]-[2,4,5][k])<1e-6,`${id} scorch lies under the fire: ${local}`);
+  assert.equal(c.side,1,'on the side it burns');
+  assert.ok((d.cratersRevision??0)>revision,'and the hull is told to draw it');
+ }
+});
+
+test('flood water in her cargo weight is kept apart from her goods',async()=>{
+ const {SHIP_MODELS}=await import('../js/ship-models.js');
+ const m=SHIP_MODELS['santa-maria'];
+ const boat={modelId:'santa-maria',model:m,length:m.runtime.length,beam:m.runtime.beam,x:0,z:0,heave:0,heading:0,pitch:0,roll:0,provisionDays:30,cargoTonnes:90};
+ boat.hydrodynamics=boatHydrodynamics(boat.length,boat.beam,30,90,'santa-maria');
+ const d=createVesselDamageState(boat);
+ assert.equal(d.floodCargoTonnes,0);
+ d.compartments.midStarboard.breachArea=0.05;d.waterlineBreachArea=0.05;
+ for(let i=0;i<400&&d.floodingTonnes<25;i++)stepVesselDamage(boat,0.25);
+ assert.ok(d.floodingTonnes>10,'she has shipped more water than her hold had room for');
+ assert.equal(boat.cargoTonnes,100);
+ assert.ok(Math.abs(d.floodCargoTonnes-10)<1e-9,`only the 10 t that went into her cargo weight is counted there: ${d.floodCargoTonnes}`);
+ assert.ok(Math.abs((boat.cargoTonnes-d.floodCargoTonnes)-90)<1e-9,'her 90 t of goods are untouched');
+});

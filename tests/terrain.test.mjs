@@ -163,3 +163,21 @@ test('regional image and height layers share provenance and geographic bounds',a
   const patch=(u,v)=>vegetationProbability(biome,ISLAND.biomeSize,u,v);
   assert.ok(patch(.50,.50)>patch(.49,.72)+.20,'central forest differs from dry southern flank');
 });
+
+test('a shoal scrape reads the bottom in the same floating-origin frame as a grounding', () => {
+  // A quay at port-local (0,0) in a region whose world x is 5000; the hull scraping a -1.4 m bed off it.
+  const region={id:'offset-test',x:5000,z:0,span:8192,size:513,biomeSize:512};
+  const ports=[{center:{x:0,z:0},clearRadius:200,waterfront:[{kind:'quay',x:0,z:0,yaw:0,width:40,length:40,y:0,baseY:0}]}];
+  const sample=()=>-1.4,read=worldOffset=>{
+    const boat={x:10,z:0,heading:90,length:20,beam:6,hydrodynamics:{draft:2.1},surgeVelocity:1,leewayVelocity:0};
+    constrainIslandMotion(null,boat,0,0,sample,region,{ports,worldOffset});
+    return boat.groundingContact;
+  };
+  const atQuay=read({x:0,z:0});
+  assert.equal(atQuay.type,'grounding');assert.equal(atQuay.substrate,'stone');assert.ok(atQuay.hitStructure);
+  // Shifted 5 km by the floating origin the quay is far off: the scrape must not find its stone either.
+  const offQuay=read({x:5000,z:0});
+  assert.equal(offQuay.type,'shoal-scrape');
+  assert.ok(!offQuay.hitStructure);
+  assert.notEqual(offQuay.substrate,'stone',`scrape far from any quay reads ${offQuay.substrate}`);
+});

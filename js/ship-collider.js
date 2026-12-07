@@ -158,9 +158,10 @@ function shipColliderSweepTriangle(V, I, t, ox, oy, oz, dx, dy, dz, r, limit) {
   if (r <= 0) return Infinity;
   const rr = r * r;
   let best = limit;
+  // Edges run round the triangle (a to b, b to c, c to a) so each corner starts one edge and is swept as a ball.
   best = shipColliderSweepEdge(mx, my, mz, ex, ey, ez, dx, dy, dz, rr, best);
-  best = shipColliderSweepEdge(mx, my, mz, fx, fy, fz, dx, dy, dz, rr, best);
   best = shipColliderSweepEdge(mx - ex, my - ey, mz - ez, fx - ex, fy - ey, fz - ez, dx, dy, dz, rr, best);
+  best = shipColliderSweepEdge(mx - fx, my - fy, mz - fz, -fx, -fy, -fz, dx, dy, dz, rr, best);
   return best < limit ? best : Infinity;
 }
 

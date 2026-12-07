@@ -464,6 +464,17 @@ export function constrainIslandMotion(heights,boat,previousX,previousZ,sample=nu
   const wasShoalScraping=Boolean(boat.shoalScraping);
   const steps=Math.max(1,Math.ceil(distance/6));
   let stillAground=false;
+  // What the hull touches, read in the same frame as its probe (floating-origin offset included) for every kind of contact.
+  const substrateAt=probe=>classifyGroundingSubstrate(probe.position[0],probe.position[2],{
+    heights,
+    region,
+    sample,
+    beaches:options?.beaches??null,
+    ports:options?.ports??null,
+    worldOffset:options?.worldOffset??null,
+    substrate:options?.substrate??boat.groundingSubstrateOverride??null,
+    hitStructure:probe.hitStructure,
+  });
   for(let step=1;step<=steps;step++){
     const t=step/steps,x=previousX+dx*t,z=previousZ+dz*t;
     const probe=probeHullBottomContact(heights,boat,x,z,region,sample,options);
@@ -507,16 +518,7 @@ export function constrainIslandMotion(heights,boat,previousX,previousZ,sample=nu
       boat.groundingRoll=Math.max(-0.22,Math.min(0.22,-slopeSide*0.45));
       boat.groundingPitch=Math.max(-0.12,Math.min(0.12,slopeFwd*0.35));
 
-      const subInfo=classifyGroundingSubstrate(probe.position[0],probe.position[2],{
-        heights,
-        region,
-        sample,
-        beaches:options?.beaches??null,
-        ports:options?.ports??null,
-        worldOffset:options?.worldOffset??null,
-        substrate:options?.substrate??boat.groundingSubstrateOverride??null,
-        hitStructure:probe.hitStructure,
-      });
+      const subInfo=substrateAt(probe);
       const gradX=(evalH(probe.position[0]+4,probe.position[2])-evalH(probe.position[0]-4,probe.position[2]))/8;
       const gradZ=(evalH(probe.position[0],probe.position[2]+4)-evalH(probe.position[0],probe.position[2]-4))/8;
       const gLen=Math.hypot(gradX,1,gradZ)||1;
@@ -550,15 +552,7 @@ export function constrainIslandMotion(heights,boat,previousX,previousZ,sample=nu
     }
     if(bed>shoalThreshold){
       const scrape=Math.max(0,Math.min(1,(bed-shoalThreshold)/(groundingThreshold-shoalThreshold)));
-      const subInfo=classifyGroundingSubstrate(probe.position[0],probe.position[2],{
-        heights,
-        region,
-        sample,
-        beaches:options?.beaches??null,
-        ports:options?.ports??null,
-        substrate:options?.substrate??boat.groundingSubstrateOverride??null,
-        hitStructure:probe.hitStructure,
-      });
+      const subInfo=substrateAt(probe);
       const dragFactor=subInfo.friction??0.08;
       const stepDist=Math.min(1,distance/Math.max(0.5,steps*2));
       if(typeof boat.surgeVelocity==='number')boat.surgeVelocity*=(1-scrape*dragFactor*stepDist*0.25);

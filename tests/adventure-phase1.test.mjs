@@ -304,3 +304,41 @@ test('spyglass inspection preserves indigenous encounter choices and never promo
   assert.notEqual(ids[0], 'fight', 'Attack is never promoted to index 0 after spyglass');
   assert.equal(ids.at(-1), 'spyglass', 'Re-aim Spyglass sits at the end');
 });
+
+test('a prize answers only the warrant whose patrol zone she was taken in, and only one', () => {
+  const dateMs = Date.UTC(1550, 5, 1);
+  const ledger = ensureCareerLedger({ purse: 300 }, NEW_WORLD_ERA, dateMs);
+  const warrants = ['lisbon', 'seville', 'havana'].map((id) => {
+    const port = HISTORICAL_COLONIAL_PORTS.find((p) => p.id === id);
+    const bounty = generatePortCharters({ port, year: 1550, dateMs, ports: HISTORICAL_COLONIAL_PORTS, era: NEW_WORLD_ERA, ledger })
+      .find((c) => c.kind === CHARTER_KINDS.BOUNTY);
+    assert.equal(acceptCharter(ledger, bounty, dateMs).ok, true);
+    return bounty;
+  });
+  const [lisbon, , havana] = warrants;
+  // A merchant taken in mid-ocean, far outside every red zone, answers no warrant.
+  assert.deepEqual(recordCharterCombatVictory(ledger, { shipName: 'Santa Catalina', lat: 30, lon: -40 }), []);
+  assert.equal(ledger.charters.filter((c) => c.readyToClaim).length, 0);
+  // The corsair taken inside Havana's zone completes Havana's warrant and no other.
+  const taken = recordCharterCombatVictory(ledger, { shipName: 'Corsair Xebec', lat: havana.patrolLat, lon: havana.patrolLon });
+  assert.deepEqual(taken.map((c) => c.id), [havana.id]);
+  assert.deepEqual(ledger.charters.filter((c) => c.readyToClaim).map((c) => c.id), [havana.id]);
+  assert.equal(taken[0].targetName, havana.warrantShipName, 'the warrant still names whom it was for');
+  assert.equal(taken[0].takenShipName, 'Corsair Xebec');
+  // A capture with no known position answers one warrant, never all of them.
+  assert.equal(recordCharterCombatVictory(ledger, { shipName: 'Hostile sail' }).length, 1);
+  assert.equal(ledger.charters.filter((c) => c.readyToClaim).length, 2);
+  assert.ok(ledger.charters.find((c) => c.id === lisbon.id));
+});
+
+test('a relief run to a hungry or besieged port carries food the era actually trades', () => {
+  const dateMs = Date.UTC(1550, 5, 1);
+  for (const town of [{ hunger: 0.6 }, { besieged: true }]) {
+    const intelLedger = createIntelLedger();
+    intelLedger.ports.porto = { portId: 'porto', town, market: [] };
+    const offers = generatePortCharters({ port: LISBON, year: 1550, dateMs, ports: HISTORICAL_COLONIAL_PORTS, era: NEW_WORLD_ERA, intelLedger, capacity: 28 });
+    const relief = offers.find((c) => c.kind === CHARTER_KINDS.BLOCKADE);
+    assert.ok(relief, JSON.stringify(town));
+    assert.equal(relief.goodId, 'fish', `salt fish feeds ${JSON.stringify(town)}`);
+  }
+});
