@@ -4,22 +4,23 @@
  "id": "caribbean-female",
  "sex": "female",
  "role": "caribbean",
+ "has3DEyeballs": true,
  "generator": "scripts/prepare-crew-continuum.mjs",
  "source": {
   "file": "caribbean-female.glb",
-  "sha256": "ad25d4e6e781a198918ef940659762b571efb8e09f8dd784c106b4a8c90c0b83",
-  "vertices": 1015683,
-  "triangles": 1983626
+  "sha256": "1935a05325a9a4c689e07421cf63ca6505433fdd2dcc50f06c421ec1171bc374",
+  "vertices": 1016407,
+  "triangles": 1985066
  },
  "atlas": {
-  "words": 19659234,
+  "words": 19670603,
   "headerWords": 32,
-  "bytes": 78636936,
-  "sha256": "a77ba83d870ca53273340eb9a20f873e8200503fdeef9afdeb2a2905504c8e5d",
+  "bytes": 78682412,
+  "sha256": "40bfd727be3c131084795e917e78f0eb0b0bd46d6a62f0988e034bff81968373",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 36491136,
-   "sha256": "dc7900fcfa21942203e1b0bd4708f8487f8825f82bea0fe21df6b218b8ea6797"
+   "bytes": 36488850,
+   "sha256": "84c31da04ea83d0551a58de00a8a5b1fbadc4653dd42377bd2f31da479351969"
   }
  },
  "pieces": [
@@ -50,21 +51,25 @@
   "hair"
  ],
  "regionMedians": [
-  null,
   [
-   0.65975,
-   0.59701,
-   0.45357
+   0.13287,
+   0.07819,
+   0.06125
   ],
   [
-   0.62531,
-   0.57299,
-   0.45344
+   0.65953,
+   0.59698,
+   0.45362
   ],
   [
-   0.13857,
-   0.05165,
-   0.02613
+   0.62477,
+   0.57263,
+   0.45354
+  ],
+  [
+   0.13868,
+   0.05167,
+   0.02615
   ],
   null
  ],
@@ -673,49 +678,49 @@
   ]
  },
  "clusters": {
-  "count": 32417,
-  "levels": 14,
-  "roots": 27,
-  "finestTriangles": 1983626,
-  "rootError": 0.151,
+  "count": 32402,
+  "levels": 13,
+  "roots": 32,
+  "finestTriangles": 1985066,
+  "rootError": 0.1515,
   "pieceCopies": 9327,
   "groups": {
-   "count": 4054,
-   "spanning": 1682,
-   "byJoint": 852,
-   "whole": 830,
-   "grown": 336,
-   "growthMax": 0.3625,
+   "count": 4051,
+   "spanning": 1661,
+   "byJoint": 868,
+   "whole": 793,
+   "grown": 366,
+   "growthMax": 0.2603,
    "byLevel": [
     [
-     1666,
-     266,
-     7
+     1673,
+     262,
+     6
     ],
     [
-     580,
-     362,
-     62
+     587,
+     356,
+     60
     ],
     [
-     116,
-     198,
-     207
+     121,
+     207,
+     193
     ],
     [
-     10,
-     26,
-     238
-    ],
-    [
-     0,
-     0,
-     146
+     9,
+     43,
+     223
     ],
     [
      0,
      0,
-     75
+     144
+    ],
+    [
+     0,
+     0,
+     76
     ],
     [
      0,
@@ -740,17 +745,12 @@
     [
      0,
      0,
-     4
+     5
     ],
     [
      0,
      0,
-     4
-    ],
-    [
-     0,
-     0,
-     2
+     1
     ]
    ]
   },
@@ -762,113 +762,105 @@
   "levelErrors": [
    {
     "level": 1,
-    "groups": 1939,
+    "groups": 1941,
     "simplifier": 0.0001,
     "rest": 0.00009,
-    "posed": 0.00054,
-    "posedMax": 0.00255
+    "posed": 0.00055,
+    "posedMax": 0.00215
    },
    {
     "level": 2,
-    "groups": 1004,
+    "groups": 1003,
     "simplifier": 0.00023,
     "rest": 0.00018,
-    "posed": 0.0009,
-    "posedMax": 0.00415
+    "posed": 0.00091,
+    "posedMax": 0.00473
    },
    {
     "level": 3,
     "groups": 521,
     "simplifier": 0.00051,
     "rest": 0.00038,
-    "posed": 0.00145,
-    "posedMax": 0.00652
+    "posed": 0.00146,
+    "posedMax": 0.00745
    },
    {
     "level": 4,
-    "groups": 274,
-    "simplifier": 0.00125,
-    "rest": 0.00086,
-    "posed": 0.00232,
-    "posedMax": 0.0084
+    "groups": 275,
+    "simplifier": 0.00123,
+    "rest": 0.00082,
+    "posed": 0.00236,
+    "posedMax": 0.00782
    },
    {
     "level": 5,
-    "groups": 146,
-    "simplifier": 0.00297,
-    "rest": 0.00172,
-    "posed": 0.00383,
-    "posedMax": 0.01777
+    "groups": 144,
+    "simplifier": 0.00288,
+    "rest": 0.00183,
+    "posed": 0.00407,
+    "posedMax": 0.01951
    },
    {
     "level": 6,
-    "groups": 75,
-    "simplifier": 0.00712,
-    "rest": 0.00351,
-    "posed": 0.00675,
-    "posedMax": 0.02656
+    "groups": 76,
+    "simplifier": 0.00675,
+    "rest": 0.00374,
+    "posed": 0.00665,
+    "posedMax": 0.05342
    },
    {
     "level": 7,
     "groups": 41,
-    "simplifier": 0.01327,
-    "rest": 0.00629,
-    "posed": 0.01175,
-    "posedMax": 0.04997
+    "simplifier": 0.01127,
+    "rest": 0.00482,
+    "posed": 0.01014,
+    "posedMax": 0.03052
    },
    {
     "level": 8,
     "groups": 23,
-    "simplifier": 0.03665,
-    "rest": 0.01273,
-    "posed": 0.01836,
-    "posedMax": 0.05621
+    "simplifier": 0.03336,
+    "rest": 0.01103,
+    "posed": 0.01856,
+    "posedMax": 0.05012
    },
    {
     "level": 9,
     "groups": 13,
-    "simplifier": 0.08209,
-    "rest": 0.01725,
-    "posed": 0.02914,
-    "posedMax": 0.05473
+    "simplifier": 0.02965,
+    "rest": 0.01638,
+    "posed": 0.02413,
+    "posedMax": 0.05334
    },
    {
     "level": 10,
     "groups": 8,
-    "simplifier": 0.2034,
-    "rest": 0.04708,
-    "posed": 0.0564,
-    "posedMax": 0.15105
+    "simplifier": 0.10026,
+    "rest": 0.02555,
+    "posed": 0.04014,
+    "posedMax": 0.15151
    },
    {
     "level": 11,
-    "groups": 4,
-    "simplifier": 0.66928,
-    "rest": 0.06939,
-    "posed": 0.12616,
-    "posedMax": 0.13165
+    "groups": 5,
+    "simplifier": 0.41418,
+    "rest": 0.04535,
+    "posed": 0.08608,
+    "posedMax": 0.14389
    },
    {
     "level": 12,
-    "groups": 4,
-    "simplifier": 0.3268,
-    "rest": 0.03708,
-    "posed": 0.05144,
-    "posedMax": 0.06609
-   },
-   {
-    "level": 13,
-    "groups": 2,
-    "simplifier": 0.99491,
-    "rest": 0.04284,
-    "posed": 0.08235,
-    "posedMax": 0.08235
+    "groups": 1,
+    "simplifier": 0.23839,
+    "rest": 0.03334,
+    "posed": 0.03476,
+    "posedMax": 0.03476
    }
   ],
   "cuts": {
-   "3m": 96750,
-   "10m": 23282,
-   "30m": 8398
+   "3m": 101850,
+   "10m": 30616,
+   "30m": 8578
   }
  },
  "chain": {
@@ -880,13 +872,13 @@
   ],
   "wellComposedCells": 0,
   "wrapTriangles": 4120,
-  "baseTriangles": 1728,
-  "baseVertices": 866,
+  "baseTriangles": 1706,
+  "baseVertices": 855,
   "baseError": 0.0962,
   "outward": 0.083,
   "inward": 0.0962,
   "simplifyError": 0.0084,
-  "steps": 861,
+  "steps": 850,
   "coreTriangles": 6,
   "depth": 9,
   "errorRange": [
@@ -894,10 +886,10 @@
    0.9781
   ],
   "inflateMax": 0.1759,
-  "rootTriangles": 1230,
-  "farFirst": 249,
-  "farFirstTriangles": 1230,
-  "handoffError": 0.1321,
+  "rootTriangles": 1468,
+  "farFirst": 119,
+  "farFirstTriangles": 1468,
+  "handoffError": 0.1246,
   "farSourceTriangles": 50000,
   "posedError": 0.1048,
   "posedInward": 0.0988,
@@ -910,39 +902,43 @@
    0.8641,
    -0.0077
   ],
-  "rx": 0.2054,
+  "rx": 0.2059,
   "ry": 0.86,
   "regions": [
    {
     "name": "paint",
     "share": 0,
-    "mean": null
+    "mean": [
+     0.14815,
+     0.09557,
+     0.07772
+    ]
    },
    {
     "name": "shirt",
-    "share": 0.1523,
+    "share": 0.152,
     "mean": [
-     0.64516,
-     0.5989,
-     0.47268
+     0.64511,
+     0.59886,
+     0.47264
     ]
    },
    {
     "name": "trousers",
-    "share": 0.2556,
+    "share": 0.2551,
     "mean": [
      0.58557,
-     0.53865,
-     0.43484
+     0.53866,
+     0.43486
     ]
    },
    {
     "name": "skin",
-    "share": 0.5921,
+    "share": 0.5929,
     "mean": [
-     0.18031,
-     0.07952,
-     0.0501
+     0.1803,
+     0.07951,
+     0.05008
     ]
    },
    {
@@ -955,7 +951,7 @@
  "texture": {
   "width": 4096,
   "height": 4096,
-  "coverage": 0.6662,
+  "coverage": 0.5435,
   "delightVersion": 0,
   "levels": [
    {
@@ -1040,10 +1036,10 @@
  },
  "body": {
   "file": "body.glb",
-  "bytes": 974116,
-  "sha256": "0f0f04e47e2111938ae6cd36085033b4ba5bc55a9897a85916db71bfb8596609",
+  "bytes": 974376,
+  "sha256": "94edc3e1e2f65078a081b61eafa96368040d88c0dcaaebcb8d5668986a9ffc0c",
   "triangles": 20000,
-  "vertices": 9988,
+  "vertices": 9992,
   "contactDrift": {
    "ankleAboveSole_l": 0,
    "ankleAboveSole_r": -0.0007,
@@ -1051,34 +1047,35 @@
   }
  },
  "poses": 27,
+ "motion": 1,
  "files": {
   "atlas.bin": {
-   "bytes": 78636936,
-   "sha256": "a77ba83d870ca53273340eb9a20f873e8200503fdeef9afdeb2a2905504c8e5d",
+   "bytes": 78682412,
+   "sha256": "40bfd727be3c131084795e917e78f0eb0b0bd46d6a62f0988e034bff81968373",
    "gzip": {
     "file": "atlas.bin.gz",
-    "bytes": 36491136,
-    "sha256": "dc7900fcfa21942203e1b0bd4708f8487f8825f82bea0fe21df6b218b8ea6797"
+    "bytes": 36488850,
+    "sha256": "84c31da04ea83d0551a58de00a8a5b1fbadc4653dd42377bd2f31da479351969"
    }
   },
   "albedo.bc7.bin": {
    "bytes": 22369648,
-   "sha256": "b4f0a2a1e73dddd008bf4a09711d8d310e0c2448501713fa7f9ded53c3a93d1f",
+   "sha256": "bd4b489fadcfb975873588340eb9192835f1c1bbc9dc3ddf06307d340bbd3af4",
    "gzip": {
     "file": "albedo.bc7.bin.gz",
-    "bytes": 12942802,
-    "sha256": "c14cf6787ef2f979f5f06d94b5fefc212994b24ba2d4552acfd38b637ba0b82b"
+    "bytes": 10288995,
+    "sha256": "6c1d136d62ba6d281e9d06ad4edae5816324f7df2fced16cf51fa6ac5690f839"
    }
   },
   "albedo.astc.bin": {
    "bytes": 22369648,
-   "sha256": "dc02850e5e5a19eb2b9bc066d7e396f0ead2704f7994ed3158cd267484aad9dc",
+   "sha256": "0efff49106d6cb4830e3df7e286079ba99412512024524ca9b8e509f311d5334",
    "gzip": {
     "file": "albedo.astc.bin.gz",
-    "bytes": 13619110,
-    "sha256": "bc018c4c1f18d943987ade9a65a9d419f112ace36c43de2531335aea026587bd"
+    "bytes": 10869092,
+    "sha256": "7ca9bf3a5a6bd3c7a61701aff1de0e668c62955ff9c413210a4239c10d9d06a7"
    }
   }
  },
- "bakeSeconds": 152.3
+ "bakeSeconds": 129.7
 }

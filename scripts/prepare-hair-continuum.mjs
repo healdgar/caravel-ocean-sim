@@ -398,20 +398,19 @@ function appendScalpUnderCap(mesh, ref, partX = 0) {
 
   const insideCap = (hx, hy, hz) => {
     const ax = Math.abs(hx);
-    // Retract 4 mm inside the hairline so the dark root cap stays neatly hidden under front hairline wisps
-    if (hz > ref.midZ + 0.008) {
-      const widowDip = 0.005 * Math.exp(-((hx / 0.018) ** 2));
-      const templeRecede = 0.005 * Math.exp(-(((ax - 0.044) / 0.018) ** 2));
-      const hairlineY = (ref.crownY - 0.046) - widowDip + templeRecede;
-      const sideburnZone = ax > 0.054 && hz < ref.midZ + 0.040;
-      if (!sideburnZone && hy < hairlineY) return false;
-      if (sideburnZone && hy < ref.earY + 0.004) return false;
+    // Retract cleanly well behind the front forehead hairline & temples (smooth high-res scalp root under-coat on
+    // each body's own mesh already seals the forehead hairline without coarse polygon clipping on taller/flatter brows!)
+    if (hz > ref.midZ + 0.002) {
+      const widowDip = 0.003 * Math.exp(-((hx / 0.020) ** 2));
+      const templeRecede = 0.009 * Math.exp(-(((ax - 0.044) / 0.020) ** 2));
+      const hairlineY = (ref.crownY - 0.028) - widowDip + templeRecede;
+      if (hy < hairlineY) return false;
     }
-    // Keep ears completely clear
-    const earDy = (hy - ref.earY) / 0.038, earDz = (hz - ref.earZ) / 0.030;
-    if (ax > 0.052 && earDy * earDy + earDz * earDz < 1.0) return false;
+    // Keep ears & sideburns completely clear of the under-cap quad grid
+    const earDy = (hy - ref.earY) / 0.042, earDz = (hz - ref.earZ) / 0.034;
+    if (ax > 0.050 && earDy * earDy + earDz * earDz < 1.0) return false;
     // Nape boundary
-    const napeLimit = ref.crownY - 0.168 + 0.022 * Math.max(0, (hz - (ref.occZ + 0.02)) * 4);
+    const napeLimit = ref.crownY - 0.162 + 0.024 * Math.max(0, (hz - (ref.occZ + 0.02)) * 4);
     if (hy < napeLimit) return false;
     return true;
   };

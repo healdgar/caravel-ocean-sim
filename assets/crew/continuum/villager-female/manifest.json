@@ -4,22 +4,23 @@
  "id": "villager-female",
  "sex": "female",
  "role": "hand",
+ "has3DEyeballs": true,
  "generator": "scripts/prepare-crew-continuum.mjs",
  "source": {
   "file": "villager-female.glb",
-  "sha256": "b01d3d34861169a1269166e467c5115ee20d4b7a6cc329306401752981685034",
-  "vertices": 982274,
-  "triangles": 1909488
+  "sha256": "61661268d016c3914a2afedfdbcf4dc6d3a304691d7eefc2bf0fefb928c538c2",
+  "vertices": 982998,
+  "triangles": 1910928
  },
  "atlas": {
-  "words": 18967883,
+  "words": 18980990,
   "headerWords": 32,
-  "bytes": 75871532,
-  "sha256": "c6c43bf0d286f441d2e88657c76f31d14811942a78495ecd93c35ec17d2b84b6",
+  "bytes": 75923960,
+  "sha256": "7f3488184040d7548d116cecd484434d5d82e379f2b8aa18cc43c8e940258dd3",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 35080545,
-   "sha256": "53cb05250b914f9e28856fbe2bbd1e352a642040e2c5cc189468b621e1b45014"
+   "bytes": 35071957,
+   "sha256": "21de3bf1ef429e71d5ce4ec6a2bb22b0a1bf715cacb20dbff7bfed832e257650"
   }
  },
  "pieces": [
@@ -53,12 +54,12 @@
   [
    0.0075,
    0.00182,
-   0.00066
+   0.00069
   ],
   [
-   0.02885,
-   0.01553,
-   0.00841
+   0.02889,
+   0.01556,
+   0.00842
   ],
   [
    0.07612,
@@ -66,9 +67,9 @@
    0.01025
   ],
   [
-   0.2386,
+   0.23877,
    0.08022,
-   0.03973
+   0.03976
   ],
   null
  ],
@@ -202,9 +203,9 @@
    ],
    [
     -0.01958,
-    1.49915,
+    1.49916,
     0.08214,
-    0.2489
+    0.24891
    ],
    [
     0.03189,
@@ -213,10 +214,10 @@
     0.22074
    ],
    [
-    -0.03875,
-    1.58296,
-    0.05455,
-    0.21827
+    -0.03928,
+    1.58351,
+    0.05331,
+    0.21669
    ],
    [
     0.04316,
@@ -256,9 +257,9 @@
    ],
    [
     0.11898,
-    1.40546,
+    1.41718,
     -0.01098,
-    0.45491
+    0.462
    ],
    [
     0.24588,
@@ -292,9 +293,9 @@
    ],
    [
     0.50623,
-    1.3166,
+    1.32413,
     -0.05098,
-    0.31507
+    0.31711
    ],
    [
     0.62033,
@@ -444,7 +445,7 @@
     -0.47726,
     1.32413,
     -0.07098,
-    0.38892
+    0.38992
    ],
    [
     -0.58172,
@@ -579,10 +580,10 @@
     0.25359
    ],
    [
-    0.00762,
+    0.02646,
     0.74683,
     -0.03098,
-    0.58784
+    0.57747
    ],
    [
     0.09749,
@@ -612,7 +613,7 @@
     0.10535,
     0.26626,
     -0.03098,
-    0.5014
+    0.5216
    ],
    [
     0.10762,
@@ -634,9 +635,9 @@
    ],
    [
     -0.09595,
-    0.70742,
+    0.70413,
     -0.03098,
-    0.4898
+    0.49254
    ],
    [
     -0.05238,
@@ -677,59 +678,59 @@
   ]
  },
  "clusters": {
-  "count": 31280,
-  "levels": 13,
-  "roots": 32,
-  "finestTriangles": 1909488,
-  "rootError": 0.2278,
+  "count": 31291,
+  "levels": 14,
+  "roots": 35,
+  "finestTriangles": 1910928,
+  "rootError": 0.2261,
   "pieceCopies": 9926,
   "groups": {
-   "count": 3912,
-   "spanning": 1686,
-   "byJoint": 750,
-   "whole": 936,
-   "grown": 242,
-   "growthMax": 0.3001,
+   "count": 3911,
+   "spanning": 1685,
+   "byJoint": 762,
+   "whole": 923,
+   "grown": 266,
+   "growthMax": 0.2605,
    "byLevel": [
     [
-     1591,
-     270,
+     1588,
+     273,
      7
     ],
     [
-     524,
-     320,
-     124
+     531,
+     319,
+     120
     ],
     [
-     106,
-     144,
-     256
+     101,
+     156,
+     246
     ],
     [
-     5,
-     16,
-     245
-    ],
-    [
-     0,
-     0,
-     141
+     6,
+     14,
+     247
     ],
     [
      0,
      0,
-     73
+     142
     ],
     [
      0,
      0,
-     40
+     74
     ],
     [
      0,
      0,
-     22
+     39
+    ],
+    [
+     0,
+     0,
+     21
     ],
     [
      0,
@@ -749,7 +750,12 @@
     [
      0,
      0,
-     3
+     1
+    ],
+    [
+     0,
+     0,
+     1
     ]
    ]
   },
@@ -764,102 +770,110 @@
     "groups": 1868,
     "simplifier": 0.00011,
     "rest": 0.00009,
-    "posed": 0.00061,
+    "posed": 0.00062,
     "posedMax": 0.00559
    },
    {
     "level": 2,
-    "groups": 968,
+    "groups": 970,
     "simplifier": 0.00029,
-    "rest": 0.00021,
-    "posed": 0.00102,
+    "rest": 0.00022,
+    "posed": 0.00101,
     "posedMax": 0.01378
    },
    {
     "level": 3,
-    "groups": 506,
-    "simplifier": 0.00075,
-    "rest": 0.0005,
+    "groups": 503,
+    "simplifier": 0.00073,
+    "rest": 0.00049,
     "posed": 0.00167,
-    "posedMax": 0.0219
+    "posedMax": 0.02466
    },
    {
     "level": 4,
-    "groups": 266,
-    "simplifier": 0.00184,
-    "rest": 0.00108,
-    "posed": 0.00289,
-    "posedMax": 0.03009
+    "groups": 267,
+    "simplifier": 0.00177,
+    "rest": 0.00107,
+    "posed": 0.00272,
+    "posedMax": 0.02624
    },
    {
     "level": 5,
-    "groups": 141,
-    "simplifier": 0.00429,
-    "rest": 0.00221,
-    "posed": 0.00484,
-    "posedMax": 0.03291
+    "groups": 142,
+    "simplifier": 0.00427,
+    "rest": 0.00216,
+    "posed": 0.00485,
+    "posedMax": 0.03793
    },
    {
     "level": 6,
-    "groups": 73,
-    "simplifier": 0.00991,
-    "rest": 0.00398,
-    "posed": 0.00938,
-    "posedMax": 0.08579
+    "groups": 74,
+    "simplifier": 0.00998,
+    "rest": 0.00432,
+    "posed": 0.0086,
+    "posedMax": 0.04562
    },
    {
     "level": 7,
-    "groups": 40,
-    "simplifier": 0.01777,
-    "rest": 0.00669,
-    "posed": 0.01393,
-    "posedMax": 0.12906
+    "groups": 39,
+    "simplifier": 0.01557,
+    "rest": 0.00707,
+    "posed": 0.01165,
+    "posedMax": 0.22354
    },
    {
     "level": 8,
-    "groups": 22,
-    "simplifier": 0.04619,
-    "rest": 0.01399,
-    "posed": 0.02736,
-    "posedMax": 0.22777
+    "groups": 21,
+    "simplifier": 0.03656,
+    "rest": 0.01275,
+    "posed": 0.02033,
+    "posedMax": 0.09818
    },
    {
     "level": 9,
     "groups": 13,
-    "simplifier": 0.07768,
-    "rest": 0.01898,
-    "posed": 0.03774,
-    "posedMax": 0.1185
+    "simplifier": 0.0984,
+    "rest": 0.02245,
+    "posed": 0.04148,
+    "posedMax": 0.13187
    },
    {
     "level": 10,
     "groups": 8,
-    "simplifier": 0.48136,
-    "rest": 0.04955,
-    "posed": 0.06978,
-    "posedMax": 0.20465
+    "simplifier": 0.382,
+    "rest": 0.04698,
+    "posed": 0.0866,
+    "posedMax": 0.22609
    },
    {
     "level": 11,
     "groups": 4,
-    "simplifier": 1.00515,
-    "rest": 0.07371,
-    "posed": 0.08513,
-    "posedMax": 0.16364
+    "simplifier": 1.15714,
+    "rest": 0.10411,
+    "posed": 0.11801,
+    "posedMax": 0.17485
    },
    {
     "level": 12,
-    "groups": 3,
-    "simplifier": 0.20925,
-    "rest": 0.04461,
-    "posed": 0.09011,
-    "posedMax": 0.10475
+    "groups": 1,
+    "simplifier": 0.5056,
+    "rest": 0.03972,
+    "posed": 0.05916,
+    "posedMax": 0.05916
+   },
+   {
+    "level": 13,
+    "groups": 1,
+    "simplifier": 0.51265,
+    "rest": 0.04434,
+    "posed": 0.05215,
+    "posedMax": 0.05215
    }
   ],
   "cuts": {
-   "3m": 160054,
-   "10m": 48450,
-   "30m": 15314
+   "3m": 164062,
+   "10m": 43094,
+   "30m": 9680
   }
  },
  "chain": {
@@ -870,25 +884,25 @@
    22
   ],
   "wellComposedCells": 0,
-  "wrapTriangles": 5212,
-  "baseTriangles": 2274,
-  "baseVertices": 1139,
+  "wrapTriangles": 5204,
+  "baseTriangles": 2426,
+  "baseVertices": 1215,
   "baseError": 0.1349,
   "outward": 0.0865,
   "inward": 0.1349,
-  "simplifyError": 0.0084,
-  "steps": 1134,
+  "simplifyError": 0.0054,
+  "steps": 1210,
   "coreTriangles": 6,
-  "depth": 9,
+  "depth": 7,
   "errorRange": [
    0.1349,
-   0.9389
+   0.9449
   ],
   "inflateMax": 0.1719,
-  "rootTriangles": 1670,
-  "farFirst": 302,
-  "farFirstTriangles": 1670,
-  "handoffError": 0.1749,
+  "rootTriangles": 1630,
+  "farFirst": 398,
+  "farFirstTriangles": 1630,
+  "handoffError": 0.175,
   "farSourceTriangles": 50000,
   "posedError": 0.2037,
   "posedInward": 0.1339,
@@ -906,25 +920,25 @@
   "regions": [
    {
     "name": "paint",
-    "share": 0.0096,
+    "share": 0.0076,
     "mean": [
-     0.01532,
-     0.0033,
-     0.00139
+     0.01819,
+     0.00529,
+     0.00303
     ]
    },
    {
     "name": "shirt",
-    "share": 0.2526,
+    "share": 0.2504,
     "mean": [
-     0.06836,
+     0.06835,
      0.04542,
-     0.03181
+     0.0318
     ]
    },
    {
     "name": "trousers",
-    "share": 0.5866,
+    "share": 0.5885,
     "mean": [
      0.1217,
      0.05648,
@@ -933,11 +947,11 @@
    },
    {
     "name": "skin",
-    "share": 0.1513,
+    "share": 0.1534,
     "mean": [
-     0.34798,
+     0.34794,
      0.15339,
-     0.08821
+     0.08822
     ]
    },
    {
@@ -950,7 +964,7 @@
  "texture": {
   "width": 4096,
   "height": 4096,
-  "coverage": 0.6385,
+  "coverage": 0.5224,
   "delightVersion": 0,
   "levels": [
    {
@@ -1035,45 +1049,46 @@
  },
  "body": {
   "file": "body.glb",
-  "bytes": 974760,
-  "sha256": "f1560f44a02977623545bb63d5af428ba726d42059561f53676ecdb2c75491df",
-  "triangles": 20000,
-  "vertices": 9999,
+  "bytes": 975016,
+  "sha256": "7491338f710e224418efe0a0872cfd171372007889efa3bef4b4ed4e50a2a623",
+  "triangles": 19998,
+  "vertices": 10003,
   "contactDrift": {
-   "ankleAboveSole_l": -0.0003,
-   "ankleAboveSole_r": -0.0023,
+   "ankleAboveSole_l": -0.0008,
+   "ankleAboveSole_r": -0.0024,
    "pelvisAboveSeat": -0.007
   }
  },
  "poses": 27,
+ "motion": 1,
  "files": {
   "atlas.bin": {
-   "bytes": 75871532,
-   "sha256": "c6c43bf0d286f441d2e88657c76f31d14811942a78495ecd93c35ec17d2b84b6",
+   "bytes": 75923960,
+   "sha256": "7f3488184040d7548d116cecd484434d5d82e379f2b8aa18cc43c8e940258dd3",
    "gzip": {
     "file": "atlas.bin.gz",
-    "bytes": 35080545,
-    "sha256": "53cb05250b914f9e28856fbe2bbd1e352a642040e2c5cc189468b621e1b45014"
+    "bytes": 35071957,
+    "sha256": "21de3bf1ef429e71d5ce4ec6a2bb22b0a1bf715cacb20dbff7bfed832e257650"
    }
   },
   "albedo.bc7.bin": {
    "bytes": 22369648,
-   "sha256": "3755fa09b98b72fe77c64007f228cb8202fca774bd3509fb988f84875a54f36c",
+   "sha256": "b1725c614d6ece9b9d85f558f9e69f3c187de6f0dc08901fee433ac83cb4d045",
    "gzip": {
     "file": "albedo.bc7.bin.gz",
-    "bytes": 11807513,
-    "sha256": "208c6d8c1340efcf86458d65b1be739cb4218be6cbdeb7ed88380701e5a6d9ab"
+    "bytes": 9418676,
+    "sha256": "61e16ff95829726f21ba7e8e3f0387af38aef8b1e0ecf51062c19bdabc43b6d3"
    }
   },
   "albedo.astc.bin": {
    "bytes": 22369648,
-   "sha256": "ab23a6dd9ddb9ca4a7c2f6076ddeebda8f3a7c0958adebdec1cf7dd952a53af9",
+   "sha256": "e8022ee7562a66a320f2226d02ec34c1a4b03e4737535cfbc3f412cb56878498",
    "gzip": {
     "file": "albedo.astc.bin.gz",
-    "bytes": 12588107,
-    "sha256": "e9372593f9783261ef51075c2f36fa3e82387ec97f936f1e513f75db31381ff3"
+    "bytes": 10098457,
+    "sha256": "bbf9de3e55d8694f4840c24e2ac343b94fe14a01b02840c41c5a205bac47dc25"
    }
   }
  },
- "bakeSeconds": 144.9
+ "bakeSeconds": 127.4
 }

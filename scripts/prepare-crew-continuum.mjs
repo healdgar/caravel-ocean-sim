@@ -136,7 +136,7 @@ function readFit(file) {
   CREW_JOINT_NAMES.forEach((name, slot) => {
     if (animator.names[animator.joints[slot]] !== name) throw Error(`${file}: joint ${slot} is ${animator.names[animator.joints[slot]]}, not ${name}`);
   });
-  return { asset, animator, position, normal, uv, joints, weights, region, wind, index, picture, mime: image.mimeType ?? 'image/jpeg', sha256: createHash('sha256').update(bytes).digest('hex') };
+  return { asset, animator, position, normal, uv, joints, weights, region, wind, index, picture, mime: image.mimeType ?? 'image/jpeg', has3DEyeballs: Boolean(g.extras?.has3DEyeballs), sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
 // The joint a point answers to most.
@@ -835,7 +835,7 @@ async function bake(entry) {
     // The streams of the format before this one, which nothing reads now.
     for (const old of ['vertices.bin.gz', 'indices.bin.gz', 'clusters.bin.gz', 'chain.bin.gz']) fs.rmSync(path.join(dir, old), { force: true });
     const manifest = {
-      format: CREW_CONTINUUM_FORMAT, version: CREW_CONTINUUM_VERSION, id: entry.id, sex: entry.sex, ...(garment ? { wearer: entry.wearer, kind: entry.kind } : { role: entry.role }), generator: 'scripts/prepare-crew-continuum.mjs',
+      format: CREW_CONTINUUM_FORMAT, version: CREW_CONTINUUM_VERSION, id: entry.id, sex: entry.sex, ...(garment ? { wearer: entry.wearer, kind: entry.kind } : { role: entry.role }), ...(fit.has3DEyeballs ? { has3DEyeballs: true } : {}), generator: 'scripts/prepare-crew-continuum.mjs',
       source: { file: path.basename(file), sha256: fit.sha256, vertices: fitCount, triangles: fit.index.length / 3 },
       atlas: { words: atlas.length, headerWords: CONTINUUM_HEADER_WORDS, bytes: atlas.byteLength, sha256: files['atlas.bin'].sha256, gzip: files['atlas.bin'].gzip },
       pieces: CREW_CONTINUUM_PIECES, regions: CREW_CONTINUUM_REGIONS, regionMedians: surface.medians,

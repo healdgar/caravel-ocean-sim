@@ -35,8 +35,9 @@ test('Pillar 4: dressed-body wet-cornea catchlight, close-up hair root/under-hai
   const crewMat = CREW_CONTINUUM_MATERIAL.wgsl();
   const hairMat = HAIR_CONTINUUM_MATERIAL.wgsl();
 
-  // Keep existing undressed eye contract intact while adding dressed-body wet-cornea catchlight.
-  assert.match(crewMat, /let\s+isEye\s*=\s*!hasBakedCloth/);
+  // Unified physical 3D spherical eyeball path for ALL humans (undressed OR dressed with has3DEyeballs) + legacy dressedEye fallback.
+  assert.match(crewMat, /let\s+has3DEyes\s*=\s*!hasBakedCloth\|\|crewWear\[10u\]\.w<\s*-0\.5/);
+  assert.match(crewMat, /let\s+isEye\s*=\s*has3DEyes/);
   assert.match(crewMat, /dressedEye/);
   assert.match(crewMat, /cCatch/);
   assert.ok(!/\bdiscard\b/.test(crewMat), 'zero discard in crew continuum material');

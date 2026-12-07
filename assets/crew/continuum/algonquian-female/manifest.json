@@ -4,22 +4,23 @@
  "id": "algonquian-female",
  "sex": "female",
  "role": "algonquian",
+ "has3DEyeballs": true,
  "generator": "scripts/prepare-crew-continuum.mjs",
  "source": {
   "file": "algonquian-female.glb",
-  "sha256": "47ccf0b4c0045e5a8daa316f5b5acd5a22542aef6dbecf94d46e032fef85d54a",
-  "vertices": 998944,
-  "triangles": 1935592
+  "sha256": "9ab5ccab8e6c5b51d71103329938baf03524d6ab00783362957246e08ceff196",
+  "vertices": 999668,
+  "triangles": 1937032
  },
  "atlas": {
-  "words": 19257400,
+  "words": 19268358,
   "headerWords": 32,
-  "bytes": 77029600,
-  "sha256": "bf729d6b088893c1891409a76c5c31553e14cc3e23ee65340cced16f663e8e8b",
+  "bytes": 77073432,
+  "sha256": "c0c7d01256ab3ad032de90ef6f576784eb1ea2994c56372717e81c1b55cb3ca6",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 35686289,
-   "sha256": "e738f83081384b842c296210d15ddf8cc402291fe9648a668601619a93c8a916"
+   "bytes": 35668555,
+   "sha256": "49f4f7e349c05e22c50132c615cf6d18ef732be16c3e4045c0705beb7dee2ca0"
   }
  },
  "pieces": [
@@ -51,24 +52,24 @@
  ],
  "regionMedians": [
   [
-   0.04155,
-   0.01743,
-   0.0072
+   0.04395,
+   0.01871,
+   0.00761
   ],
   [
-   0.28038,
-   0.1813,
-   0.08201
+   0.28076,
+   0.18172,
+   0.08231
   ],
   [
-   0.26624,
-   0.17097,
-   0.07589
+   0.26648,
+   0.17119,
+   0.07607
   ],
   [
-   0.16697,
-   0.06262,
-   0.02957
+   0.16693,
+   0.0626,
+   0.02959
   ],
   null
  ],
@@ -183,10 +184,10 @@
     0.35802
    ],
    [
-    -0.00532,
+    -0.01494,
     1.48309,
     0.06635,
-    0.23778
+    0.24394
    ],
    [
     -0.01494,
@@ -202,9 +203,9 @@
    ],
    [
     -0.03198,
-    1.50862,
+    1.49464,
     0.06257,
-    0.22807
+    0.24476
    ],
    [
     0.02771,
@@ -291,10 +292,10 @@
     0.33912
    ],
    [
-    0.49771,
+    0.5026,
     1.38407,
     -0.07796,
-    0.31354
+    0.30251
    ],
    [
     0.60534,
@@ -423,10 +424,10 @@
     0.47744
    ],
    [
-    -0.25052,
+    -0.24926,
     1.34407,
     -0.05689,
-    0.44192
+    0.44093
    ],
    [
     -0.27353,
@@ -456,7 +457,7 @@
     -0.51922,
     1.38407,
     -0.07796,
-    0.3062
+    0.30575
    ],
    [
     -0.62199,
@@ -677,59 +678,59 @@
   ]
  },
  "clusters": {
-  "count": 31842,
-  "levels": 14,
-  "roots": 35,
-  "finestTriangles": 1935592,
-  "rootError": 0.1761,
+  "count": 31849,
+  "levels": 13,
+  "roots": 31,
+  "finestTriangles": 1937032,
+  "rootError": 0.1733,
   "pieceCopies": 9572,
   "groups": {
-   "count": 3981,
-   "spanning": 1698,
-   "byJoint": 878,
-   "whole": 820,
-   "grown": 345,
-   "growthMax": 0.257,
+   "count": 3984,
+   "spanning": 1681,
+   "byJoint": 820,
+   "whole": 861,
+   "grown": 331,
+   "growthMax": 0.2562,
    "byLevel": [
     [
-     1602,
-     289,
-     2
+     1615,
+     275,
+     4
     ],
     [
-     548,
-     373,
-     62
+     554,
+     345,
+     83
     ],
     [
-     121,
-     192,
-     201
+     119,
+     181,
+     212
     ],
     [
-     12,
-     24,
-     237
-    ],
-    [
-     0,
-     0,
-     146
+     15,
+     19,
+     240
     ],
     [
      0,
      0,
-     76
+     147
     ],
     [
      0,
      0,
-     41
+     77
     ],
     [
      0,
      0,
-     23
+     42
+    ],
+    [
+     0,
+     0,
+     24
     ],
     [
      0,
@@ -739,7 +740,7 @@
     [
      0,
      0,
-     8
+     9
     ],
     [
      0,
@@ -749,12 +750,7 @@
     [
      0,
      0,
-     2
-    ],
-    [
-     0,
-     0,
-     2
+     3
     ]
    ]
   },
@@ -766,15 +762,15 @@
   "levelErrors": [
    {
     "level": 1,
-    "groups": 1893,
+    "groups": 1894,
     "simplifier": 0.00007,
     "rest": 0.00006,
-    "posed": 0.00051,
+    "posed": 0.00052,
     "posedMax": 0.00337
    },
    {
     "level": 2,
-    "groups": 983,
+    "groups": 982,
     "simplifier": 0.00017,
     "rest": 0.00014,
     "posed": 0.00088,
@@ -782,97 +778,89 @@
    },
    {
     "level": 3,
-    "groups": 514,
-    "simplifier": 0.00047,
+    "groups": 512,
+    "simplifier": 0.00046,
     "rest": 0.00036,
-    "posed": 0.00156,
-    "posedMax": 0.00827
+    "posed": 0.00155,
+    "posedMax": 0.00596
    },
    {
     "level": 4,
-    "groups": 273,
+    "groups": 274,
     "simplifier": 0.00119,
-    "rest": 0.00083,
-    "posed": 0.00256,
-    "posedMax": 0.00957
+    "rest": 0.00085,
+    "posed": 0.00259,
+    "posedMax": 0.01017
    },
    {
     "level": 5,
-    "groups": 146,
-    "simplifier": 0.00325,
-    "rest": 0.00197,
-    "posed": 0.00474,
-    "posedMax": 0.03084
+    "groups": 147,
+    "simplifier": 0.00333,
+    "rest": 0.00205,
+    "posed": 0.00467,
+    "posedMax": 0.07931
    },
    {
     "level": 6,
-    "groups": 76,
-    "simplifier": 0.0088,
-    "rest": 0.00468,
-    "posed": 0.00848,
-    "posedMax": 0.04125
+    "groups": 77,
+    "simplifier": 0.00873,
+    "rest": 0.00416,
+    "posed": 0.00801,
+    "posedMax": 0.09515
    },
    {
     "level": 7,
-    "groups": 41,
-    "simplifier": 0.0173,
-    "rest": 0.00709,
-    "posed": 0.01412,
-    "posedMax": 0.06207
+    "groups": 42,
+    "simplifier": 0.01869,
+    "rest": 0.00817,
+    "posed": 0.01221,
+    "posedMax": 0.03578
    },
    {
     "level": 8,
-    "groups": 23,
-    "simplifier": 0.04058,
-    "rest": 0.0143,
-    "posed": 0.01786,
-    "posedMax": 0.07438
+    "groups": 24,
+    "simplifier": 0.03845,
+    "rest": 0.01456,
+    "posed": 0.01914,
+    "posedMax": 0.07453
    },
    {
     "level": 9,
     "groups": 14,
-    "simplifier": 0.09249,
-    "rest": 0.02116,
-    "posed": 0.0266,
-    "posedMax": 0.07667
+    "simplifier": 0.15587,
+    "rest": 0.0251,
+    "posed": 0.05206,
+    "posedMax": 0.15506
    },
    {
     "level": 10,
-    "groups": 8,
-    "simplifier": 0.41457,
-    "rest": 0.04547,
-    "posed": 0.07274,
-    "posedMax": 0.15506
+    "groups": 9,
+    "simplifier": 0.25909,
+    "rest": 0.0266,
+    "posed": 0.04503,
+    "posedMax": 0.08127
    },
    {
     "level": 11,
     "groups": 6,
-    "simplifier": 0.36697,
-    "rest": 0.04112,
-    "posed": 0.0732,
-    "posedMax": 0.1761
+    "simplifier": 0.65317,
+    "rest": 0.06397,
+    "posed": 0.06552,
+    "posedMax": 0.17331
    },
    {
     "level": 12,
-    "groups": 2,
-    "simplifier": 0.33107,
-    "rest": 0.03461,
-    "posed": 0.04033,
-    "posedMax": 0.04033
-   },
-   {
-    "level": 13,
-    "groups": 2,
-    "simplifier": 0.55204,
-    "rest": 0.03767,
-    "posed": 0.0529,
-    "posedMax": 0.0529
+    "groups": 3,
+    "simplifier": 0.30179,
+    "rest": 0.0452,
+    "posed": 0.04521,
+    "posedMax": 0.09965
    }
   ],
   "cuts": {
-   "3m": 129042,
-   "10m": 36716,
-   "30m": 11016
+   "3m": 120650,
+   "10m": 37118,
+   "30m": 13932
   }
  },
  "chain": {
@@ -884,23 +872,23 @@
   ],
   "wellComposedCells": 1,
   "wrapTriangles": 4656,
-  "baseTriangles": 2166,
-  "baseVertices": 1083,
+  "baseTriangles": 2156,
+  "baseVertices": 1078,
   "baseError": 0.1433,
   "outward": 0.0866,
   "inward": 0.1433,
   "simplifyError": 0.0105,
-  "steps": 1077,
+  "steps": 1073,
   "coreTriangles": 4,
-  "depth": 9,
+  "depth": 8,
   "errorRange": [
    0.1433,
-   1.089
+   1.0111
   ],
   "inflateMax": 0.1759,
-  "rootTriangles": 1670,
-  "farFirst": 248,
-  "farFirstTriangles": 1670,
+  "rootTriangles": 1604,
+  "farFirst": 276,
+  "farFirstTriangles": 1604,
   "handoffError": 0.182,
   "farSourceTriangles": 50000,
   "posedError": 0.1465,
@@ -921,14 +909,14 @@
     "name": "paint",
     "share": 0.0172,
     "mean": [
-     0.08099,
-     0.03837,
-     0.01549
+     0.0838,
+     0.04078,
+     0.01811
     ]
    },
    {
     "name": "shirt",
-    "share": 0.2694,
+    "share": 0.2698,
     "mean": [
      0.29147,
      0.19679,
@@ -937,20 +925,20 @@
    },
    {
     "name": "trousers",
-    "share": 0.3386,
+    "share": 0.3387,
     "mean": [
-     0.27331,
-     0.18478,
-     0.09307
+     0.2733,
+     0.18477,
+     0.09306
     ]
    },
    {
     "name": "skin",
-    "share": 0.3748,
+    "share": 0.3744,
     "mean": [
-     0.2433,
-     0.11612,
-     0.06513
+     0.24325,
+     0.11609,
+     0.06511
     ]
    },
    {
@@ -963,7 +951,7 @@
  "texture": {
   "width": 4096,
   "height": 4096,
-  "coverage": 0.6322,
+  "coverage": 0.5177,
   "delightVersion": 0,
   "levels": [
    {
@@ -1048,10 +1036,10 @@
  },
  "body": {
   "file": "body.glb",
-  "bytes": 974264,
-  "sha256": "835284f99f0a5681705fbcfb677f5b98b15b6bd938e0714f6f47ed08504ddc71",
+  "bytes": 974524,
+  "sha256": "4e2a0c2574622e8135ded5033b6090f17f686cf88b1f7139e47e1a126ab4cf4c",
   "triangles": 19996,
-  "vertices": 9991,
+  "vertices": 9995,
   "contactDrift": {
    "ankleAboveSole_l": -0.0003,
    "ankleAboveSole_r": -0.0003,
@@ -1059,34 +1047,35 @@
   }
  },
  "poses": 27,
+ "motion": 1,
  "files": {
   "atlas.bin": {
-   "bytes": 77029600,
-   "sha256": "bf729d6b088893c1891409a76c5c31553e14cc3e23ee65340cced16f663e8e8b",
+   "bytes": 77073432,
+   "sha256": "c0c7d01256ab3ad032de90ef6f576784eb1ea2994c56372717e81c1b55cb3ca6",
    "gzip": {
     "file": "atlas.bin.gz",
-    "bytes": 35686289,
-    "sha256": "e738f83081384b842c296210d15ddf8cc402291fe9648a668601619a93c8a916"
+    "bytes": 35668555,
+    "sha256": "49f4f7e349c05e22c50132c615cf6d18ef732be16c3e4045c0705beb7dee2ca0"
    }
   },
   "albedo.bc7.bin": {
    "bytes": 22369648,
-   "sha256": "0cb3bd08de06c0e009ed53a7bb5a50c69a49b25159b61a8a299bce3aa7efdf2a",
+   "sha256": "069443833c52427b14121cd140fb1359fc064330817dc3e66106e07524592066",
    "gzip": {
     "file": "albedo.bc7.bin.gz",
-    "bytes": 12933629,
-    "sha256": "e9a017b45343b70c58c07cb2846fb275ea8a6bdbe8b9421417c7c317f2714f44"
+    "bytes": 10270084,
+    "sha256": "d03391e643274c451f207830388d00264a8941e590707d124864aecbf472d677"
    }
   },
   "albedo.astc.bin": {
    "bytes": 22369648,
-   "sha256": "dc36df61ef5209a1d479fb76336724d483fd83a7cf769ba48bdc696785edee01",
+   "sha256": "29bc29724ba80cd0f8e5eb9be3caa84f8989024f4b2917d52bacb3236f091af2",
    "gzip": {
     "file": "albedo.astc.bin.gz",
-    "bytes": 13599927,
-    "sha256": "8f117255bba97f094fb6478c93944cece6759bb5a7314130b6329a281d21d035"
+    "bytes": 10835734,
+    "sha256": "3ff4e11dffbd3f35cdd17e4bd0b9e9ae15b6da799f39d0e7982e508d5e847f95"
    }
   }
  },
- "bakeSeconds": 145.8
+ "bakeSeconds": 132
 }

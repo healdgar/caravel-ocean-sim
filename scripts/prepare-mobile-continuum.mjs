@@ -101,16 +101,20 @@ const JOBS = [
     maxChainTriangles: 480,
     validate: validateHairContinuumManifest,
   },
-  ...CREW_CONTINUUM_BODIES.map(({ id }) => ({
-    name: `crew-${id}`,
-    kind: 'crew',
-    srcDir: `assets/crew/continuum/${id}`,
-    outDir: `assets/mobile-continuum/crew/${id}`,
-    minLevel: 6,
-    keepRootsBelow: true,
-    maxTextureSize: 1024,
-    validate: validateCrewContinuumManifest,
-  })),
+  ...CREW_CONTINUUM_BODIES.map(({ id }) => {
+    const mPath = path.join(root, `assets/crew/continuum/${id}/manifest.json`);
+    const srcTris = fs.existsSync(mPath) ? (JSON.parse(fs.readFileSync(mPath, 'utf8')).source?.triangles ?? 1_900_000) : 1_900_000;
+    return {
+      name: `crew-${id}`,
+      kind: 'crew',
+      srcDir: `assets/crew/continuum/${id}`,
+      outDir: `assets/mobile-continuum/crew/${id}`,
+      minLevel: srcTris < 1_000_000 ? 4 : 6,
+      keepRootsBelow: true,
+      maxTextureSize: 1024,
+      validate: validateCrewContinuumManifest,
+    };
+  }),
 ];
 
 function sha256Hex(buf) {

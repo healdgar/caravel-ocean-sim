@@ -151,11 +151,33 @@ def face_landmarks(points, head_weight, head_joint):
     chin_zone = band_range(mouth_y - 0.075 * scale, mouth_y - 0.020 * scale) & (smooth > mid_z + 0.045 * scale)
     chin_y = float(bands[chin_zone].min()) if chin_zone.any() else mouth_y - 0.045 * scale
 
-    # The eyes: just below the nasion, the deepest point of the profile between the brow and the nose, and each
-    # where the eyeball bulges forward between the nose bridge and the temple at that height.
-    nasion_zone = band_range(nose_y + 0.020 * scale, nose_y + 0.070 * scale)
-    nasion_i = int(np.argmax(np.where(nasion_zone, -smooth, -np.inf)))
-    eye_y = float(bands[nasion_i]) - 0.004 * scale if nasion_zone.any() else float(head_joint[1]) + 0.40 * span
+    # The eyes: just below the nasion, the deepest point of the profile between the brow ridge and the nose bridge,
+    # and each where the eyeball bulges forward between the nose bridge and the temple at that height. Search strictly
+    # below the upper forehead roll-off (at least 8.4 cm below crown) so a sloping forehead never pulls eyes upward.
+    nasion_hi = min(nose_y + 0.056 * scale, top - 0.084 * min(scale, 1.05))
+    nasion_zone = band_range(nose_y + 0.018 * scale, max(nose_y + 0.032 * scale, nasion_hi))
+    nasion_idx = np.flatnonzero(nasion_zone)
+    nasion_i = None
+    if len(nasion_idx) >= 3:
+        # Prefer a true local concavity (nasion dip below a forward-bulging glabella/brow ridge).
+        dips = []
+        for k in nasion_idx:
+            if k <= 0 or k >= len(smooth) - 1:
+                continue
+            if smooth[k] <= smooth[k - 1] and smooth[k] <= smooth[k + 1]:
+                # Require the profile to rise back forward above k (true brow ridge, not upper forehead slope).
+                above = smooth[k + 1:min(len(smooth), k + 12)]
+                if len(above) and float(above.max()) > float(smooth[k]) + 0.0004 * scale:
+                    dips.append(int(k))
+        if dips:
+            nasion_i = min(dips, key=lambda idx: float(smooth[idx]))
+        else:
+            fallback_zone = band_range(nose_y + 0.020 * scale, min(nose_y + 0.048 * scale, top - 0.095 * min(scale, 1.05)))
+            if fallback_zone.any():
+                nasion_i = int(np.argmax(np.where(fallback_zone, -smooth, -np.inf)))
+            else:
+                nasion_i = int(np.argmax(np.where(nasion_zone, -smooth, -np.inf)))
+    eye_y = float(bands[nasion_i]) - 0.004 * scale if nasion_i is not None else float(head_joint[1]) + 0.40 * span
     row = face[(np.abs(face[:, 1] - eye_y) < 0.003 * scale) & (face[:, 2] > mid_z)]
     eye_dx = 0.032 * scale
     if len(row) >= 20:

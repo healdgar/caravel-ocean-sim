@@ -6,7 +6,7 @@
 // (js/wgsl/continuum-kinds.js), stood with the crew's own joints by js/wgsl/crew-continuum.js, cut by the one select
 // and shaded by the crew's material; this module holds only the family's data.
 import { CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER } from './continuum-format.js';
-import { CREW_JOINT_NAMES, CREW_JOINT_PARENTS, CREW_JOINT_COUNT } from './crew-skeleton.js';
+import { CREW_JOINT_NAMES, CREW_JOINT_PARENTS, CREW_JOINT_COUNT, CREW_SLOT } from './crew-skeleton.js';
 
 export const CREW_CONTINUUM_FORMAT = 'waterworld.crew-continuum';
 export const CREW_CONTINUUM_VERSION = CONTINUUM_ATLAS_VERSION;
@@ -311,15 +311,27 @@ export function crewContinuumRig(manifest) {
 }
 // What a body's material reads of it (js/wgsl/crew-continuum.js crewWear), CREW_CONTINUUM_WEAR_VEC4S vec4f: each
 // region's median colour (w 1 where the body has any of it), then each region's mean colour on the splat and its
-// share of the splat's outline (w).
-export const CREW_CONTINUUM_WEAR_VEC4S = CREW_CONTINUUM_REGIONS.length * 2;
-export function crewContinuumWear(manifest) {
+// share of the splat's outline (w), plus one vec4f of per-body cranial & eye landmarks [crownY, midZ, eyeY, eyeMinZ]
+// so the fibrous scalp under-coat and wet-cornea catchlights align to every body's real head geometry.
+export const CREW_CONTINUUM_WEAR_VEC4S = CREW_CONTINUUM_REGIONS.length * 2 + 1;
+export function crewContinuumWear(manifest, head = null) {
   const table = new Float32Array(CREW_CONTINUUM_WEAR_VEC4S * 4);
   CREW_CONTINUUM_REGIONS.forEach((_, r) => {
     const median = manifest.regionMedians[r], region = manifest.splat.regions[r];
     table.set(median ? [...median, 1] : [0.5, 0.5, 0.5, 0], r * 4);
     table.set([...(region.mean ?? [0, 0, 0]), region.share], (CREW_CONTINUUM_REGIONS.length + r) * 4);
   });
+  const spheres = manifest.rig?.spheres;
+  const el = spheres?.[CREW_SLOT.FACIAL_L_Eye], er = spheres?.[CREW_SLOT.FACIAL_R_Eye];
+  const female = manifest.sex === 'female';
+  const hasEyes = Boolean(el && er && el[3] >= 0 && er[3] >= 0);
+  const eyeY = hasEyes ? 0.5 * (el[1] + er[1]) : (female ? 1.578 : 1.646);
+  // Real 3D spherical eyeballs (scripts/add-crew-eyeballs.py & scripts/bake-crew-meshes.py) signal via w = -1.0
+  // so js/wgsl/crew-continuum.js runs full live gaze, blinking, wet cornea, catchlight, and tear-duct meniscus!
+  const eyeMinZ = manifest.has3DEyeballs ? -1.0 : (hasEyes ? 0.5 * (el[2] + er[2]) - 0.048 : (female ? 0.032 : 0.046));
+  const crownY = head?.crownY ?? (hasEyes ? eyeY + 0.122 : (female ? 1.705 : 1.768));
+  const midZ = head?.midZ ?? (hasEyes ? 0.5 * (el[2] + er[2]) - 0.088 : (female ? -0.027 : 0.021));
+  table.set([crownY, midZ, eyeY, eyeMinZ], (CREW_CONTINUUM_REGIONS.length * 2) * 4);
   return table;
 }
 

@@ -157,6 +157,34 @@ fn continuumSkinnedJoint(data:u32,count:u32,j:u32)->mat3x4f {
   let at=data+1u+min(j,count-1u)*3u;
   return mat3x4f(continuumPoses[at],continuumPoses[at+1u],continuumPoses[at+2u]);
 }
+fn humanHairFitPoint(p:vec3f,spareY:u32,spareZ:u32)->vec3f {
+  if((spareZ&1u)==0u||(spareY&0x80000000u)==0u){return p;}
+  let female=(spareZ&2u)!=0u;
+  let isBeard=(spareY&0x40000000u)!=0u;
+  let p0=f32(i32(spareY&255u)-128);
+  let p1=f32(i32((spareY>>8u)&255u)-128);
+  let p2=f32(i32((spareY>>16u)&255u)-128);
+  var q=p;
+  if(isBeard){
+    // Anchor on sailor-male's exact reference philtrum/upper lip (1.582 m) so the moustache seats flush while lower
+    // jaw, cheeks, and chin adapt smoothly to wider/square or forward-jutting jaws without floating lips or clipping.
+    let lipY=1.582;
+    let chinT=smoothstep(lipY-0.004,lipY-0.042,p.y);
+    let cheekT=smoothstep(lipY+0.012,lipY-0.020,p.y)*smoothstep(0.024,0.048,abs(p.x));
+    let jawW=max(chinT,cheekT);
+    q.x+=p.x*(p0*(1.0/250.0))*jawW;
+    q.z+=(p1*0.0005)*chinT;
+    q.y+=(p.y-lipY)*(p2*(1.0/250.0))*chinT;
+  }else{
+    let crownY=select(1.7714,1.7018,female);
+    let midZ=select(0.0328,-0.0250,female);
+    q.x+=p.x*(p0*(1.0/250.0));
+    q.z+=(p.z-midZ)*(p1*(1.0/250.0));
+    let foreMask=smoothstep(midZ+0.008,midZ+0.068,p.z)*smoothstep(crownY-0.13,crownY-0.05,p.y);
+    q.z+=(p2*0.0005)*foreMask;
+  }
+  return q;
+}
 fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:ContinuumPosed)->ContinuumPosed {
   let count=u32(continuumPoses[data].x);
   if(count==0u){return p;}
@@ -171,7 +199,8 @@ fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
   }
   m=m*(1.0/max(weights.x+weights.y+weights.z+weights.w,1e-6));
   var out=p;
-  let morphed=humanMorphPosNrm(p.position,p.normal,record.spare.z,record.spare.w);
+  let fittedPos=humanHairFitPoint(p.position,record.spare.y,record.spare.z);
+  let morphed=humanMorphPosNrm(fittedPos,p.normal,record.spare.z,record.spare.w);
   let bodyPos=humanBodyUnderClothInset(morphed.pos,morphed.nrm,record.spare.z,record.spare.w);
   out.position=vec4f(bodyPos,1.0)*m;
   out.normal=normalize(vec4f(morphed.nrm,0.0)*m);

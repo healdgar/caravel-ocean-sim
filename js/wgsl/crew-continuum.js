@@ -417,9 +417,11 @@ fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scal
     // labels are drawn whole from the picture by scripts/crew_regions.py, so no place on the body overrules them.
     var baseOut=crewContinuumRegionWorn(region,picture,actor);
     // Fibrous hair-root scalp under-coat inside the hair-bearing cranium so bare scalp never flashes through locks.
-    let crownY=select(select(1.768,1.769,indigenous),1.705,female);
-    if(bodyPos.y>crownY-0.185&&(region==3u||region==0u)){
-      let midZ=select(select(0.021,-0.025,indigenous),-0.027,female);
+    let headMetrics=crewWear[10u];
+    let has3DEyesW=headMetrics.w< -0.5;
+    let crownY=select(select(select(1.768,1.769,indigenous),1.705,female),headMetrics.x,headMetrics.x>1.0);
+    if(bodyPos.y>crownY-0.185&&(region==3u||(region==0u&&!has3DEyesW))){
+      let midZ=select(select(select(0.021,-0.025,indigenous),-0.027,female),headMetrics.y,headMetrics.x>1.0);
       let ax=abs(bodyPos.x);
       let rz=bodyPos.z-midZ;
       let wispNoise=sin(bodyPos.x*220.0+bodyPos.z*140.0)*0.0028+sin(bodyPos.x*470.0-bodyPos.y*280.0)*0.0014;
@@ -620,12 +622,14 @@ fn crewEyeGaze(time:f32,seed:u32)->vec2f {
 }
 fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let hasBakedCloth=crewWear[1u].w>=0.5||crewWear[2u].w>=0.5;
-  // On dressed bodies, region 0 is general painted detail (boots, belts, armor, buckles); only undressed clean-pelt
-  // bodies reserve region 0 exclusively for dedicated spherical eyeball UV patches.
-  let isEye=!hasBakedCloth&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&v.look.y==0u;
+  // Unified physical 3D spherical eyeball path: runs for ALL human bodies carrying real 3D UV-sphere eyeballs
+  // (undressed clean-pelt bodies OR dressed bodies with scripts/add-crew-eyeballs.py, signalled by crewWear[10].w < -0.5).
+  let has3DEyes=!hasBakedCloth||crewWear[10u].w< -0.5;
+  let inEyeUV=v.uv.x>=0.130&&v.uv.x<=0.370&&v.uv.y>=0.775&&v.uv.y<=1.000&&v.bodyPos.y>1.30;
+  let isEye=has3DEyes&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&v.look.y==0u&&(!hasBakedCloth||inEyeUV);
   // Subtle conjugate eye micro-gaze offset (constant per actor across eyeball triangles, preserving mip derivatives).
   let gazeUV=crewEyeGaze(F.camPos.w,v.coverage.z);
-  let eyeSampleUV=clamp(v.uv-gazeUV,vec2f(0.145,0.785),vec2f(0.355,0.995));
+  let eyeSampleUV=clamp(v.uv-gazeUV,vec2f(0.135,0.778),vec2f(0.365,0.998));
   let sampleUV=select(v.uv,eyeSampleUV,isEye);
   // Read in uniform control flow; worn only by the full body.
   let picture=textureSample(crewAlbedo,crewAlbedoSampler,sampleUV).rgb;
@@ -657,12 +661,12 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let eyeHVec=eyeSun+eyeView;
   let eyeH=select(eyeN,normalize(eyeHVec),dot(eyeHVec,eyeHVec)>1e-6);
   let eyeNdh=max(dot(eyeN,eyeH),0.0);
-  // Dressed continuum bodies carry baked eyes inside their head mesh: add realistic wet-cornea catchlight & sky glint
-  // strictly inside the low-warmth anatomical eye openings (never altering painted iris UVs or skin warmth).
-  if(hasBakedCloth&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&(v.look.y==0u||v.look.y==3u)){
+  // Legacy painted-eye bodies without 3D eyeballs: subtle wet-cornea catchlight strictly inside the eye opening.
+  if(hasBakedCloth&&!has3DEyes&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&(v.look.y==0u||v.look.y==3u)){
     let femaleE=actor.skin.w>0.5&&actor.skin.w<1.5;
-    let eCenterY=select(1.646,1.578,femaleE);
-    let eMinZ=select(0.046,0.032,femaleE);
+    let headMetricsE=crewWear[10u];
+    let eCenterY=select(select(1.646,1.578,femaleE),headMetricsE.z,headMetricsE.z>1.0);
+    let eMinZ=select(select(0.046,0.032,femaleE),headMetricsE.w,headMetricsE.z>1.0);
     let eDx=abs(v.bodyPos.x)-select(0.027,0.030,femaleE);
     let eDy=(v.bodyPos.y-eCenterY)*1.15;
     let eDist=length(vec2f(eDx,eDy));
@@ -676,35 +680,73 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
       skinLit+=(eyeDirect*(cSpec+vec3f(cCatch))+cSky)*dressedEye;
     }
   }
-  // Real 3D spherical eyeballs (region == 0): periodic blinking curtain, upper-lid socket shadow, wet meniscus & catchlight.
-  let eyeDu=(v.uv.x-0.25)/0.095;
-  let eyeDv=(0.89-v.uv.y)/0.095;
+  // Real 3D spherical eyeballs (region == 0): analytical anti-aliased iris/limbal/pupil optics (zero mip6/7 blur
+  // at deck or mobile resolutions!), live blinking curtain, orbital socket AO, crisp wet catchlight & tear meniscus.
+  let eyeDuRaw=(v.uv.x-0.25)/0.095;
+  let eyeDvRaw=(0.89-v.uv.y)/0.095;
+  let gazeD=gazeUV/0.095;
+  let eyeDuG=eyeDuRaw-gazeD.x;
+  let eyeDvG=eyeDvRaw+gazeD.y;
+  let eyeR=length(vec2f(eyeDuG,eyeDvG));
+  let eyeFw=clamp(fwidth(eyeR),0.005,0.050);
+  let eyeAng=atan2(eyeDvG,eyeDuG);
+  // Warm grounded linear-light sclera (~0.70 sRGB center, shading naturally deeper at corners & socket edges).
+  let sclEdge=smoothstep(0.36,0.80,eyeR);
+  var procEye=mix(vec3f(0.46,0.41,0.36),vec3f(0.16,0.085,0.068),sclEdge);
+  let cornerPink=smoothstep(0.38,0.74,abs(eyeDuG))*(1.0-smoothstep(0.0,0.34,abs(eyeDvG)));
+  procEye=mix(procEye,vec3f(0.24,0.075,0.060),cornerPink*0.42);
+  // True linear-light per-person natural iris tones: rich chestnut, deep espresso, weathered sea-hazel.
+  let irisSeed=crewFaceHash(v.coverage.z*131u+47u);
+  let irisInner=select(select(vec3f(0.068,0.028,0.010),vec3f(0.040,0.017,0.007),irisSeed<0.42),vec3f(0.056,0.048,0.024),irisSeed>0.82);
+  let irisMid=select(select(vec3f(0.024,0.010,0.004),vec3f(0.013,0.006,0.003),irisSeed<0.42),vec3f(0.018,0.029,0.032),irisSeed>0.82);
+  let rIris=0.370;
+  let rPupil=0.172;
+  let irisFrac=clamp((eyeR-rPupil)/max(rIris-rPupil,1e-4),0.0,1.0);
+  let irisFib=0.80+0.26*(0.55*sin(eyeAng*32.0+sin(eyeAng*7.0)*1.3)+0.45*sin(eyeAng*68.0-irisFrac*5.0));
+  // Lower-iris corneal caustic brightening + crisp dark outer limbal ring.
+  let irisCaustic=0.76+0.44*clamp(-eyeDvG/rIris,-0.45,1.0);
+  var irisCol=mix(irisInner,irisMid,smoothstep(0.0,0.48,irisFrac))*irisFib*irisCaustic;
+  let limbus=smoothstep(0.66,0.98,irisFrac);
+  irisCol=mix(irisCol,vec3f(0.003,0.0022,0.0018),limbus*limbus*0.92);
+  let irisMask=1.0-smoothstep(rIris-eyeFw,rIris+eyeFw,eyeR);
+  procEye=mix(procEye,irisCol,irisMask);
+  // Crisp jet-black pupil (anti-aliased via bounded fwidth so it stays unmistakably deep black at every distance).
+  let pupilMask=1.0-smoothstep(rPupil-eyeFw,rPupil+eyeFw,eyeR);
+  procEye=mix(procEye,vec3f(0.0012,0.0010,0.0012),pupilMask);
+  let eyeDu=eyeDuRaw;
+  let eyeDv=eyeDvRaw;
   let blinkT=crewEyeBlink(F.camPos.w,v.coverage.z);
   let lidArch=-0.08*eyeDu*eyeDu;
   let lidEdge=mix(0.44,-0.36,blinkT)+lidArch;
   let lidCov=smoothstep(lidEdge-0.035,lidEdge+0.030,eyeDv);
-  let staticUpperAO=smoothstep(0.10,0.34,eyeDv-lidArch*0.5);
+  let staticUpperAO=smoothstep(0.04,0.34,eyeDv-lidArch*0.5);
+  let lowerCornerAO=smoothstep(0.18,0.48,-eyeDv)*0.24;
   let dLash=(eyeDv-(lidEdge-0.045))/0.055;
   let blinkLashSh=exp(-(dLash*dLash))*smoothstep(0.02,0.25,blinkT);
-  let eyeLidAO=1.0-clamp(staticUpperAO*0.34+blinkLashSh*0.42,0.0,0.62);
+  let eyeLidAO=1.0-clamp(staticUpperAO*0.56+lowerCornerAO+blinkLashSh*0.48,0.0,0.75);
   let dCrease=(eyeDv-(lidEdge+0.015))/0.035;
   let lidCrease=exp(-(dCrease*dCrease));
-  let lidSkin=max(actor.skin.rgb*(0.88-0.26*lidCrease),vec3f(0.008));
-  let eyeAlbedo=mix(surface.rgb*eyeLidAO,lidSkin,lidCov);
+  let lidSkinBase=select(actor.skin.rgb,crewWear[3u].rgb,hasBakedCloth);
+  let lidSkin=max(lidSkinBase*(0.88-0.26*lidCrease),vec3f(0.008));
+  let eyeAlbedo=mix(procEye*eyeLidAO,lidSkin,lidCov);
   let eyeOpen=1.0-lidCov;
   let eyeSky=textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),${ENV_MIPS - 1}.0).rgb;
   let eyeSea=textureSampleLevel(envCube,sampC,normalize(vec3f(eyeN.x,-0.65,eyeN.z)),${ENV_MIPS - 1}.0).rgb;
-  let eyeAmb=vesselAmbient(eyeN,eyeSky,eyeSea);
-  let eyeRough=mix(0.045,0.84,lidCov);
-  let eyeF0=mix(vec3f(0.036),vec3f(0.020),lidCov);
-  let eyeSpec=vesselSpecular(eyeN,eyeView,eyeSun,eyeRough,eyeF0)*eyeNdl*mix(1.0,eyeLidAO,eyeOpen);
-  let catchlight=pow(max(eyeNdh,1e-4),220.0)*0.56*eyeNdl*eyeOpen*eyeLidAO;
-  let eyeRefl=textureSampleLevel(envCube,sampC,reflect(-eyeView,eyeN),0.38).rgb*vesselEnvironment(eyeN,eyeView,0.045,vec3f(0.036))*0.58*eyeOpen*eyeLidAO*F.windP[1].w;
+  // Orbital bony socket ambient occlusion keeps eyes deeply nested instead of glowing in full sky radiance.
+  let eyeAmb=vesselAmbient(eyeN,eyeSky,eyeSea)*mix(1.0,0.52*eyeLidAO+0.10,eyeOpen);
+  let eyeRough=mix(0.11,0.84,lidCov);
+  let eyeF0=mix(vec3f(0.025),vec3f(0.020),lidCov);
+  // Bounded wet corneal specular + razor-sharp pinpoint catchlight (clamped so HDR never blows bloom over the pupil!).
+  let eyeSpec=min(eyeDirect*vesselSpecular(eyeN,eyeView,eyeSun,eyeRough,eyeF0)*eyeNdl*mix(1.0,eyeLidAO,eyeOpen)*0.28,vec3f(0.45));
+  let catchlight=min(eyeDirect*pow(max(eyeNdh,1e-4),640.0)*0.45*eyeNdl*eyeOpen*eyeLidAO,vec3f(1.25));
+  // Subtle non-milky corneal sky glint (kept dim over pupil so zero cataract veil!).
+  let eyeFres=vesselEnvironment(eyeN,eyeView,0.08,vec3f(0.025));
+  let eyeRefl=min(textureSampleLevel(envCube,sampC,reflect(-eyeView,eyeN),0.35).rgb*eyeFres*0.10*eyeOpen*eyeLidAO*F.windP[1].w,vec3f(0.12));
   // Subtle glistening wet tear-duct meniscus along the lower lid rim.
   let dMen=(eyeDv+0.255)/0.055;
   let meniscus=exp(-(dMen*dMen))*(1.0-smoothstep(0.45,0.72,abs(eyeDu)))*eyeOpen;
-  let tearSpec=(eyeDirect*pow(max(eyeNdh,1e-4),48.0)*0.16*eyeNdl+eyeSky*0.12)*meniscus;
-  let eyeLit=eyeAlbedo*(eyeDirect*(eyeNdl/3.14159265)+eyeAmb)+eyeDirect*(eyeSpec+vec3f(catchlight))+eyeRefl+tearSpec
+  let tearSpec=min(eyeDirect*pow(max(eyeNdh,1e-4),96.0)*0.08*eyeNdl+eyeSky*0.035,vec3f(0.35))*meniscus;
+  let eyeLit=eyeAlbedo*(eyeDirect*(eyeNdl/3.14159265)*mix(1.0,0.76,eyeOpen)+eyeAmb)+eyeSpec+catchlight+eyeRefl+tearSpec
     +lunarSurface(eyeN,eyeView,eyeAlbedo,eyeRough,eyeF0,sunVis[1]*lunarShadowVisibility(eyeShadow))
     +lightningSurface(eyeN,eyeView,eyeAlbedo,eyeRough)+gunFlashSurface(v.world,eyeN,eyeView,eyeAlbedo,eyeRough)
     +worldFireSurface(v.world,eyeN,eyeView,eyeAlbedo,eyeRough);
@@ -721,7 +763,7 @@ export const CREW_CONTINUUM_MATERIAL = Object.freeze({
 `,
   core: false, data: Object.freeze({ group: 2, binding: 0 }),
   varyings: Object.freeze([['uv', 'vec2f'], ['tone', 'vec4f'], ['bodyPos', 'vec3f'], ['wet', 'vec2f'], ['look', 'vec4u', true], ['hurt', 'vec4f', true]].map(Object.freeze)),
-  wgsl: crewContinuumMaterialWGSL, salt: 17,
+  wgsl: crewContinuumMaterialWGSL, salt: 20,
   // Sleeves, collars and hems are open shells, lit from whichever side is seen.
   cullMode: 'none', air: true, capture: true, visibility: true,
 });
@@ -853,8 +895,10 @@ fn crewHairHash(v:u32)->u32 {
   let sFlags=select(baseFlags|scalpType,baseFlags|CONTINUUM_GONE,scalpGone);
   let bFlags=select(baseFlags|beardType,baseFlags|CONTINUUM_GONE,beardGone);
   let cleanW=rec.spare.w&(~(1u<<17u));
-  hairRecords[person*2u]=ContinuumRecord(vec4f(rec.place.xyz+scalpDelta,scale),rec.turn,vec4u(sFlags,at,identity*2u,reachWord),vec4u(slot,scalpType,rec.spare.z,cleanW));
-  hairRecords[person*2u+1u]=ContinuumRecord(vec4f(rec.place.xyz+beardDelta,scale),rec.turn,vec4u(bFlags,at,identity*2u+1u,reachWord),vec4u(slot,beardType,rec.spare.z,cleanW));
+  let scalpFit=crewHairInfo.counts.y;
+  let beardFit=crewHairInfo.counts.z;
+  hairRecords[person*2u]=ContinuumRecord(vec4f(rec.place.xyz+scalpDelta,scale),rec.turn,vec4u(sFlags,at,identity*2u,reachWord),vec4u(slot,select(scalpType,scalpFit,scalpFit!=0u),rec.spare.z,cleanW));
+  hairRecords[person*2u+1u]=ContinuumRecord(vec4f(rec.place.xyz+beardDelta,scale),rec.turn,vec4u(bFlags,at,identity*2u+1u,reachWord),vec4u(slot,select(beardType,beardFit,beardFit!=0u),rec.spare.z,cleanW));
 }
 `;
 }

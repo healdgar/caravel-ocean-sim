@@ -6317,6 +6317,296 @@ function fetchCachedTerrariumTileRgba(demUrl, signal) {
 // A real low coast fails the same test (measured on the shipped ports: a fifth of the land at Acapulco and Rio, and
 // the islets of Fort-Royal's bay), so this runs only for a region that asks for it with steepIslandDem.
 // Returns how many cells it drowned.
+// Repairs corrupted elevation datum-step blocks and vertical void spikes in real-world DEM tiles (notably AWS
+// Terrarium north of 60 deg N where Viewfinder/GMTED/ArcticDEM mosaic seams drop 400-930 m sheer monolith towers
+// directly into 0-10 m ocean or meadow). Leaves real steep mountains & volcanic islands (e.g. Saba, Rio, fjords)
+// untouched when they rise smoothly without impossible 75-89 deg vertical discontinuities.
+// Mutates `dem` (rows x cols row-major Float32Array) in place and returns { repairedComponents, slopeRelaxed }.
+export function despikeCoastalDem(dem, cols, rows, stepM = 16, refDem = null) {
+  if (!dem || !(cols > 2) || !(rows > 2) || dem.length < cols * rows) {
+    return { repairedComponents: 0, slopeRelaxed: 0, refReplaced: 0 };
+  }
+  const N = cols * rows;
+  const step = Math.max(4, Number.isFinite(stepM) ? stepM : 16);
+  const cliffThresh = Math.max(65, step * 4.0); // ~76 deg sheer discontinuity in one cell
+  const maxStep = Math.max(18, step * 1.12);    // ~48 deg natural mountain/fjord slope envelope on corrupted tiles
+  let maxJump = 0;
+  for (let y = 0; y < rows; y++) {
+    const row = y * cols;
+    for (let x = 0; x < cols; x++) {
+      const k = row + x;
+      const v = dem[k];
+      if (!Number.isFinite(v)) continue;
+      if (x + 1 < cols) {
+        const d = Math.abs(v - dem[k + 1]);
+        if (d > maxJump) maxJump = d;
+      }
+      if (y + 1 < rows) {
+        const d = Math.abs(v - dem[k + cols]);
+        if (d > maxJump) maxJump = d;
+      }
+    }
+  }
+  if (maxJump <= cliffThresh) return { repairedComponents: 0, slopeRelaxed: 0, refReplaced: 0 };
+
+  // Stage 0: Cross-scale Z10 reference repair. When Z13 tiles carry corrupted mosaic blocks (e.g. AWS Terrarium
+  // north of 60 deg N injecting +400..930 m phantom towers over flat ocean/hills while Z10 stays clean), compare
+  // land elevations (clamped >= 0 so deep underwater ocean bathymetry in Z10 never triggers false mismatches) and
+  // smoothly replace divergent corrupted patches with the clean regional reference elevation.
+  let refReplaced = 0;
+  if (refDem && refDem.length >= N) {
+    // Verify refDem is genuinely co-registered with dem across the bulk of the grid (median land discrepancy <= 35 m
+    // and divergent cells < 35% of the grid) before using it to repair localized Z13 corrupted mosaic blocks.
+    const landDiffs = [];
+    const divMask = new Uint8Array(N);
+    let candidateCount = 0;
+    for (let k = 0; k < N; k++) {
+      const rh = refDem[k];
+      if (!Number.isFinite(rh)) continue;
+      const landDem = Math.max(0, dem[k]);
+      const landRef = Math.max(0, rh);
+      const diff = Math.abs(landDem - landRef);
+      if ((k & 7) === 0 && (landDem > 0.25 || landRef > 0.25)) landDiffs.push(diff);
+      if (diff > 85) {
+        divMask[k] = 1;
+        candidateCount++;
+      }
+    }
+    const medDiff = landDiffs.length ? landDiffs.slice().sort((a, b) => a - b)[landDiffs.length >> 1] : Infinity;
+    if (candidateCount > 0 && candidateCount < N * 0.35 && medDiff <= 35) {
+      refReplaced = candidateCount;
+      // Compute 6-cell Manhattan distance from corrupted mask so corrupted bilinear cliff skirts also fall back
+      // cleanly to the Z10 reference and blend seamlessly into surrounding healthy Z13 cells.
+      const dist = new Uint8Array(N).fill(255);
+      const q = new Int32Array(N);
+      let qh = 0, qt = 0;
+      for (let k = 0; k < N; k++) {
+        if (divMask[k]) { dist[k] = 0; q[qt++] = k; }
+      }
+      while (qh < qt) {
+        const cur = q[qh++];
+        const d = dist[cur];
+        if (d >= 6) continue;
+        const cx = cur % cols, cy = (cur / cols) | 0;
+        const dn = d + 1;
+        if (cx > 0 && dist[cur - 1] === 255) { dist[cur - 1] = dn; q[qt++] = cur - 1; }
+        if (cx + 1 < cols && dist[cur + 1] === 255) { dist[cur + 1] = dn; q[qt++] = cur + 1; }
+        if (cy > 0 && dist[cur - cols] === 255) { dist[cur - cols] = dn; q[qt++] = cur - cols; }
+        if (cy + 1 < rows && dist[cur + cols] === 255) { dist[cur + cols] = dn; q[qt++] = cur + cols; }
+      }
+      for (let k = 0; k < N; k++) {
+        const d = dist[k];
+        if (d > 6) continue;
+        const rh = refDem[k];
+        if (!Number.isFinite(rh)) continue;
+        // Hard replace core + 2-cell bilinear skirt; smooth cosine feather over cells 3..6.
+        const w = d <= 2 ? 1.0 : 0.5 * (1 + Math.cos(((d - 2) / 5) * Math.PI));
+        const target = rh <= 0.25 ? Math.min(dem[k], rh) : rh;
+        dem[k] = dem[k] * (1 - w) + target * w;
+      }
+      // Re-measure maxJump after clean Z10 replacement: if every sheer anomaly is now gone, skip Stage A/B!
+      maxJump = 0;
+      for (let y = 0; y < rows; y++) {
+        const row = y * cols;
+        for (let x = 0; x < cols; x++) {
+          const k = row + x;
+          const v = dem[k];
+          if (x + 1 < cols) { const d = Math.abs(v - dem[k + 1]); if (d > maxJump) maxJump = d; }
+          if (y + 1 < rows) { const d = Math.abs(v - dem[k + cols]); if (d > maxJump) maxJump = d; }
+        }
+      }
+      if (maxJump <= cliffThresh) return { repairedComponents: 0, slopeRelaxed: 0, refReplaced };
+    }
+  }
+
+  // Stage A: Flood-fill connected components separated by sheer discontinuities > cliffThresh.
+  // Isolated corrupted mosaic blocks/towers or pits (<30% of grid whose median jumps > 0.6*cliffThresh across
+  // their sheer border) are cleanly erased and harmonically inpainted from their valid surrounding boundary.
+  const comp = new Int32Array(N).fill(-1);
+  const queue = new Int32Array(N);
+  const comps = [];
+  let cid = 0;
+  for (let start = 0; start < N; start++) {
+    if (comp[start] >= 0) continue;
+    let qh = 0, qt = 0;
+    queue[qt++] = start;
+    comp[start] = cid;
+    const cells = [];
+    const borderVals = [];
+    while (qh < qt) {
+      const cur = queue[qh++];
+      cells.push(cur);
+      const cx = cur % cols, cy = (cur / cols) | 0;
+      const v = dem[cur];
+      const nbrs = [
+        cx > 0 ? cur - 1 : -1,
+        cx + 1 < cols ? cur + 1 : -1,
+        cy > 0 ? cur - cols : -1,
+        cy + 1 < rows ? cur + cols : -1,
+      ];
+      for (let m = 0; m < 4; m++) {
+        const nb = nbrs[m];
+        if (nb < 0) continue;
+        const nv = dem[nb];
+        if (Math.abs(v - nv) <= cliffThresh) {
+          if (comp[nb] < 0) {
+            comp[nb] = cid;
+            queue[qt++] = nb;
+          }
+        } else {
+          borderVals.push(nv);
+        }
+      }
+    }
+    comps.push({ cid, cells, borderVals });
+    cid++;
+  }
+  comps.sort((a, b) => b.cells.length - a.cells.length);
+  const medianOf = (arr) => {
+    const s = arr.slice().sort((a, b) => a - b);
+    return s[s.length >> 1];
+  };
+  const bad = new Uint8Array(N);
+  let repairedComponents = 0;
+  for (let ci = 1; ci < comps.length; ci++) {
+    const { cells, borderVals } = comps[ci];
+    if (!borderVals.length || cells.length >= N * 0.30) continue;
+    const sampleIn = [];
+    const stride = Math.max(1, (cells.length / 256) | 0);
+    for (let i = 0; i < cells.length; i += stride) sampleIn.push(dem[cells[i]]);
+    const medIn = medianOf(sampleIn);
+    const medOut = medianOf(borderVals);
+    if (Math.abs(medIn - medOut) > cliffThresh * 0.6) {
+      for (let i = 0; i < cells.length; i++) bad[cells[i]] = 1;
+      repairedComponents += cells.length;
+    }
+  }
+  if (repairedComponents > 0) {
+    // BFS-seed each bad cell from the nearest valid boundary cell, then harmonic-smooth inside the masked patch.
+    const dist = new Int32Array(N).fill(-1);
+    let qh = 0, qt = 0;
+    for (let y = 0; y < rows; y++) {
+      const row = y * cols;
+      for (let x = 0; x < cols; x++) {
+        const k = row + x;
+        if (bad[k]) continue;
+        if (
+          (x > 0 && bad[k - 1]) ||
+          (x + 1 < cols && bad[k + 1]) ||
+          (y > 0 && bad[k - cols]) ||
+          (y + 1 < rows && bad[k + cols])
+        ) {
+          dist[k] = 0;
+          queue[qt++] = k;
+        }
+      }
+    }
+    while (qh < qt) {
+      const cur = queue[qh++];
+      const cx = cur % cols, cy = (cur / cols) | 0;
+      const dNext = dist[cur] + 1;
+      const vCur = dem[cur];
+      const nbrs = [
+        cx > 0 ? cur - 1 : -1,
+        cx + 1 < cols ? cur + 1 : -1,
+        cy > 0 ? cur - cols : -1,
+        cy + 1 < rows ? cur + cols : -1,
+      ];
+      for (let m = 0; m < 4; m++) {
+        const nb = nbrs[m];
+        if (nb >= 0 && bad[nb] && dist[nb] < 0) {
+          dist[nb] = dNext;
+          dem[nb] = vCur;
+          queue[qt++] = nb;
+        }
+      }
+    }
+    const scratch = new Float32Array(N);
+    for (let iter = 0; iter < 20; iter++) {
+      scratch.set(dem);
+      for (let y = 0; y < rows; y++) {
+        const row = y * cols;
+        const y0 = y > 0 ? row - cols : row;
+        const y1 = y + 1 < rows ? row + cols : row;
+        for (let x = 0; x < cols; x++) {
+          const k = row + x;
+          if (!bad[k]) continue;
+          const x0 = x > 0 ? x - 1 : x;
+          const x1 = x + 1 < cols ? x + 1 : x;
+          dem[k] = 0.25 * (scratch[y0 + x] + scratch[y1 + x] + scratch[row + x0] + scratch[row + x1]);
+        }
+      }
+    }
+  }
+
+  // Stage B: Fast-sweeping physical cliff-slope envelope (catches corrupted strips still connected to a hillside
+  // on one side without flattening normal terrain where |diff| <= maxStep), followed by gentle local smoothing on
+  // relaxed cells so repaired ridges look organic rather than sawtooth pyramids.
+  const diagStep = maxStep * Math.SQRT2;
+  const relaxed = new Uint8Array(N);
+  let slopeRelaxed = 0;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < rows; y++) {
+      const row = y * cols;
+      for (let x = 0; x < cols; x++) {
+        const k = row + x;
+        const orig = dem[k];
+        let v = orig;
+        if (y > 0) v = Math.min(v, dem[k - cols] + maxStep);
+        if (x > 0) v = Math.min(v, dem[k - 1] + maxStep);
+        if (y > 0 && x > 0) v = Math.min(v, dem[k - cols - 1] + diagStep);
+        if (y > 0 && x + 1 < cols) v = Math.min(v, dem[k - cols + 1] + diagStep);
+        if (v < orig - 1e-3) {
+          dem[k] = v;
+          if (!relaxed[k]) { relaxed[k] = 1; slopeRelaxed++; }
+        }
+      }
+    }
+    for (let y = rows - 1; y >= 0; y--) {
+      const row = y * cols;
+      for (let x = cols - 1; x >= 0; x--) {
+        const k = row + x;
+        const orig = dem[k];
+        let v = orig;
+        if (y + 1 < rows) v = Math.min(v, dem[k + cols] + maxStep);
+        if (x + 1 < cols) v = Math.min(v, dem[k + 1] + maxStep);
+        if (y + 1 < rows && x + 1 < cols) v = Math.min(v, dem[k + cols + 1] + diagStep);
+        if (y + 1 < rows && x > 0) v = Math.min(v, dem[k + cols - 1] + diagStep);
+        if (v < orig - 1e-3) {
+          dem[k] = v;
+          if (!relaxed[k]) { relaxed[k] = 1; slopeRelaxed++; }
+        }
+      }
+    }
+  }
+  if (slopeRelaxed > 0) {
+    // Dilate mask by 1 cell along land ridges so transitions blend smoothly without pulling shoreline below sea level.
+    const smoothMask = new Uint8Array(relaxed);
+    for (let y = 1; y < rows - 1; y++) {
+      const row = y * cols;
+      for (let x = 1; x < cols - 1; x++) {
+        const k = row + x;
+        if (!relaxed[k] && dem[k] > 2.0 && (relaxed[k - 1] || relaxed[k + 1] || relaxed[k - cols] || relaxed[k + cols])) {
+          smoothMask[k] = 1;
+        }
+      }
+    }
+    const scratch = new Float32Array(N);
+    for (let iter = 0; iter < 6; iter++) {
+      scratch.set(dem);
+      for (let y = 1; y < rows - 1; y++) {
+        const row = y * cols;
+        for (let x = 1; x < cols - 1; x++) {
+          const k = row + x;
+          if (!smoothMask[k]) continue;
+          dem[k] = 0.2 * (scratch[k] + scratch[k - 1] + scratch[k + 1] + scratch[k - cols] + scratch[k + cols]);
+        }
+      }
+    }
+  }
+  return { repairedComponents, slopeRelaxed, refReplaced };
+}
+
 export function drownDemCoastalRinging(rawDem, n, maxDem, landCount) {
   const coreThresh = maxDem > 240 ? 5.2 : 2.4;
   const minComponentCells = Math.max(48, Math.min(180, Math.floor(landCount * 0.015)));
@@ -6475,6 +6765,8 @@ export async function fetchRegionalCoastalDemEnvelope(
         heights[rowOff + i] = sampleMerc(lat, lon);
       }
     }
+    const regionalStepM = ((maxLat - minLat) * 111195) / Math.max(1, rows - 1);
+    despikeCoastalDem(heights, cols, rows, regionalStepM);
     const envelope = {
       heights,
       cols,
@@ -6631,12 +6923,17 @@ export async function upgradeProceduralPackWithRealDEM(
     const landElevs = [];
     let sumWaterX = 0, sumWaterZ = 0, waterCount = 0;
     let sumLandX = 0, sumLandZ = 0;
+    const refDem = regionalDemLoaded ? new Float32Array(n * n) : null;
     for (let j = 0; j < n; j++) {
       const lat = region.latitude - ((j / (n - 1) - 0.5) * sampleSpan) / 111195;
       for (let i = 0; i < n; i++) {
-        rawDem[j * n + i] = sampleTerrarium(lat, region.longitude + ((i / (n - 1) - 0.5) * sampleSpan) / (111195 * cosLat));
+        const lon = region.longitude + ((i / (n - 1) - 0.5) * sampleSpan) / (111195 * cosLat);
+        const k = j * n + i;
+        rawDem[k] = sampleTerrarium(lat, lon);
+        if (refDem) refDem[k] = sampleRegionalCoastalDem(regionalDemLoaded, lat, lon);
       }
     }
+    despikeCoastalDem(rawDem, n, n, sampleSpan / Math.max(1, n - 1), refDem);
     // Ground that holds no sea may hold a tidal river, which the survey reads above the datum: its water is read at
     // its own level (js/river-water.js), and the ground is a river port's.
     let seaCells = 0;
@@ -6834,7 +7131,8 @@ export async function upgradeProceduralPackWithRealDEM(
                     coastalSmoothstep(165.0, 62.0, inlandM) *
                     (36.0 + uberVal * 26.0)
                   : 0;
-              hVal = Math.max(0.35, demH + (laplacian * 1.95 + gutNoise) * steepW + coastalCliffScarp);
+              const lapBoost = Math.max(-18, Math.min(18, laplacian * 1.95));
+              hVal = Math.max(0.35, demH + (lapBoost + gutNoise) * steepW + coastalCliffScarp);
             }
           }
           heights[k] = Math.min(895, hVal);
@@ -7005,11 +7303,13 @@ export function build1550HistoricalTerritoryPack(basePack, options = {}) {
               continue;
             }
           }
-          // Natural 1550 headland/inland relief with sharpened bluffs and old-growth canopy domes (kept subtle on flat barrier islands)
-          const cliffSharpener =
-            localSlope > 0.22
+          // Natural 1550 headland/inland relief with sharpened bluffs and old-growth canopy domes (bounded so steep
+          // DEM edges never amplify into vertical razor needles).
+          const rawCliffSharp =
+            localSlope > 0.22 && localSlope < 2.2
               ? (h - 0.25 * (baseHeights[j * n + il] + baseHeights[j * n + ir] + baseHeights[jd * n + i] + baseHeights[ju * n + i])) * 0.85
               : 0;
+          const cliffSharpener = Math.max(-14, Math.min(14, rawCliffSharp));
           const reliefBoost =
             h > 7.5
               ? ridgeDetail * (localSlope > 0.28 ? 1.45 : 0.85) + cliffSharpener

@@ -803,7 +803,7 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
               ?[s.shirt[0]*0.78+0.12,s.shirt[1]*0.62,s.shirt[2]*0.62]
               :s.shirt;
           b.actors.set(shirt,offset+16);b.actors.set(s.trousers,offset+20);b.actors.set(s.skin,offset+24);b.actors.set(s.hair,offset+28);
-          b.actors.set(s.face,offset+32);b.actors[offset+35]=packCrewFaceW(s.face[3],own?(s.compMask??0):0,Boolean(s.indigenous));b.actors[offset+27]=crewBodyKind(s,own)+bandageSeed;
+          b.actors.set(s.face,offset+32);b.actors[offset+35]=packCrewFaceW(s.face[3],s.compMask??0,Boolean(s.indigenous));b.actors[offset+27]=crewBodyKind(s,own)+bandageSeed;
           // Fractional part of shirt.w (< 0.5) carries wound severity to the crew shader.
           b.actors[offset+19]=!s.visible?1.0:(woundAmt*0.45);
           // trousers.w carries soot/scorch (< 0.45).
@@ -2816,7 +2816,7 @@ export async function createFortSoldiers({
         b.actors.set(s.skin, offset + 24);
         b.actors.set(s.hair, offset + 28);
         b.actors.set(s.face, offset + 32);
-        b.actors[offset + 35] = packCrewFaceW(s.face[3], own ? (s.compMask ?? 0) : 0, Boolean(s.indigenous));
+        b.actors[offset + 35] = packCrewFaceW(s.face[3], s.compMask ?? 0, Boolean(s.indigenous));
         b.actors[offset + 19] = Number(!s.visible);
         b.actors[offset + 23] = 1;
         b.actors[offset + 27] = crewBodyKind(s, own);

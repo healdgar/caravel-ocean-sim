@@ -39,6 +39,7 @@ import {
   buildCoastalMesh,
   generateProceduralCoastalPack,
   upgradeProceduralPackWithRealDEM,
+  despikeCoastalDem,
   canonicalCoastalCellId,
   build1550HistoricalTerritoryPack,
   encode1550TerritoryCachePayload,
@@ -2032,4 +2033,65 @@ test('an opening is one thing on every face: an arched portal is dark all round,
   const windows = geometry.groups.filter((group) => /window/.test(group.partKey)).map(openings).filter((shades) => shades.length);
   assert.ok(windows.length >= 4, `${windows.length} window parts`);
   for (const shades of windows) assert.ok(shades.every((shade) => shade > 0.25), 'every face of a window is glazed');
+});
+
+test('despikeCoastalDem erases sheer Terrarium void-tower monoliths while preserving real steep volcanic peaks', () => {
+  const n = 64;
+  const step = 16;
+  // 1. Coastal bay with an isolated 780 m corrupted mosaic block and a connected 650 m sheer cliff strip in 0 m sea water
+  const bad = new Float32Array(n * n);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      // Natural gentle shore rising from -2 m on left to +45 m on right
+      bad[y * n + x] = x < 30 ? -2.0 : (x - 30) * 1.3;
+    }
+  }
+  // Isolated 8x8 780 m corrupted monolith standing directly in -2 m ocean (reproduces Iceland 65N Terrarium bug)
+  for (let y = 12; y < 20; y++) for (let x = 8; x < 16; x++) bad[y * n + x] = 780.0;
+  // Single-cell 895 m needle on the shoreline
+  bad[40 * n + 31] = 895.0;
+  const resBad = despikeCoastalDem(bad, n, n, step);
+  assert.ok(resBad.repairedComponents >= 65, `expected corrupted tower & needle erased, got ${resBad.repairedComponents}`);
+  let maxTower = -Infinity, maxJump = 0;
+  for (let y = 12; y < 20; y++) for (let x = 8; x < 16; x++) maxTower = Math.max(maxTower, bad[y * n + x]);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (x + 1 < n) maxJump = Math.max(maxJump, Math.abs(bad[y * n + x] - bad[y * n + x + 1]));
+    if (y + 1 < n) maxJump = Math.max(maxJump, Math.abs(bad[y * n + x] - bad[(y + 1) * n + x]));
+  }
+  assert.ok(maxTower < 1.0, `erased ocean monolith should return to sea level, got ${maxTower}`);
+  assert.ok(maxJump <= 20.0, `max cell-to-cell jump should be physically bounded, got ${maxJump}`);
+  assert.ok(Math.abs(bad[32 * n + 55] - (55 - 30) * 1.3) < 0.01, 'healthy inland hill stays untouched');
+
+  // 2. Real steep volcanic cone (Saba-like 870 m peak rising cleanly at 25 m / 16 m cell): 100% untouched!
+  const volcano = new Float32Array(n * n);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const r = Math.hypot(x - 32, y - 32);
+      volcano[y * n + x] = Math.max(-5, 870 - r * 26);
+    }
+  }
+  const beforePeak = volcano[32 * n + 32];
+  const resVolc = despikeCoastalDem(volcano, n, n, step);
+  assert.equal(resVolc.repairedComponents, 0, 'real volcano has zero corrupted components');
+  assert.equal(resVolc.slopeRelaxed, 0, 'real 58-degree volcano needs zero slope relaxation');
+  assert.equal(volcano[32 * n + 32], beforePeak, 'volcano peak preserved exactly');
+
+  // 3. Cross-scale Z10 reference repair: a large connected +600 m phantom Z13 coastal shelf touching rolling 40 m
+  //    hills (reproducing Iceland 65N Z13 vs clean Z10) is replaced seamlessly by the clean Z10 reference elevation!
+  const z10 = new Float32Array(n * n);
+  const z13 = new Float32Array(n * n);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const hClean = x < 28 ? -4.0 : Math.min(80, (x - 28) * 2.2);
+      z10[y * n + x] = hClean;
+      z13[y * n + x] = hClean;
+    }
+  }
+  // Inject a huge 20x16 +580 m corrupted Z13 mosaic patch straddling the shoreline AND touching land on the right
+  for (let y = 20; y < 36; y++) for (let x = 14; x < 34; x++) z13[y * n + x] = 580.0;
+  const resRef = despikeCoastalDem(z13, n, n, step, z10);
+  assert.ok(resRef.refReplaced >= 300, `expected Z10 cross-scale repair of phantom shelf, got ${resRef.refReplaced}`);
+  assert.ok(z13[28 * n + 20] <= 0.5, `phantom ocean mountain erased back to sea level, got ${z13[28 * n + 20]}`);
+  assert.ok(Math.abs(z13[28 * n + 32] - z10[28 * n + 32]) < 5.0, 'corrupted shoreline falls back to clean Z10 hill');
+  assert.ok(Math.abs(z13[5 * n + 50] - z10[5 * n + 50]) < 0.01, 'healthy Z13 cells outside patch stay untouched');
 });

@@ -58,7 +58,16 @@ export const HAIR_REF_ANCHORS = Object.freeze({
 export const HAIR_BODY_ANCHORS = Object.freeze({
   'sailor-male': Object.freeze({ sex: 'male', scalp: [0, 0, 0], beard: [0, 0, 0] }),
   'villager-female': Object.freeze({ sex: 'female', scalp: [0, 0, 0], beard: [0, 0, 0] }),
-  'captain': Object.freeze({ sex: 'male', scalp: [0, -0.0059, -0.0160], beard: [0, -0.0001, -0.0193] }),
+  // Hyper3D 1550s Master Navigator: measured directly from body.glb vs sailor-male (crownY +27mm, midZ -40mm,
+  // lipUpperY +44.5mm, lipZ -42.7mm, square mandible +16.1% wider).
+  // scalpFit = [scaleX, scaleZ, foreheadPushZ_m], beardFit = [jawScaleX, chinShearZ_m, beardScaleY].
+  'captain': Object.freeze({
+    sex: 'male',
+    scalp: [0, 0.0275, -0.0410],
+    beard: [0, 0.0445, -0.0425],
+    scalpFit: [0.02, 0.01, 0.004],
+    beardFit: [0.18, 0.002, -0.10],
+  }),
   'soldier': Object.freeze({ sex: 'male', scalp: [0, -0.0064, -0.0185], beard: [0, -0.0052, -0.0138] }),
   'algonquian-male': Object.freeze({ sex: 'male', scalp: [0, -0.0102, -0.0619], beard: [0, 0.0055, -0.0668] }),
   'algonquian-female': Object.freeze({ sex: 'female', scalp: [-0.0066, -0.0033, -0.0067], beard: [0, 0, 0] }),
@@ -69,6 +78,25 @@ export const HAIR_BODY_ANCHORS = Object.freeze({
   'andean-male': Object.freeze({ sex: 'male', scalp: [-0.0069, 0.0056, -0.0686], beard: [-0.0069, 0.0030, -0.0650] }),
   'andean-female': Object.freeze({ sex: 'female', scalp: [-0.0067, 0.0113, -0.0057], beard: [0, 0, 0] }),
 });
+
+// Packs optional per-body bind-space cranial/jaw fit into a single u32 carried in ContinuumRecord.spare.y
+// (bit 31 = active, bit 30 = isBeard, bytes 0..2 = signed 8-bit parameters around 128). Zero when identity.
+export function packHairContinuumFit(fit, isBeard = false) {
+  if (!fit || (!fit[0] && !fit[1] && !fit[2])) return 0;
+  const enc = (val, scale) => Math.max(1, Math.min(255, Math.round(val * scale) + 128)) & 255;
+  const b0 = enc(fit[0] || 0, 250);
+  const b1 = enc(fit[1] || 0, isBeard ? 2000 : 250);
+  const b2 = enc(fit[2] || 0, isBeard ? 250 : 2000);
+  return ((0x80000000 | (isBeard ? 0x40000000 : 0) | b0 | (b1 << 8) | (b2 << 16)) >>> 0);
+}
+
+export function hairContinuumFitWordsFor(bodyId) {
+  const entry = HAIR_BODY_ANCHORS[bodyId];
+  return [
+    packHairContinuumFit(entry?.scalpFit, false),
+    packHairContinuumFit(entry?.beardFit, true),
+  ];
+}
 
 export function hairContinuumShiftsFor(bodyId, defaultFemale = false) {
   const entry = HAIR_BODY_ANCHORS[bodyId];

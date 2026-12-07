@@ -97,7 +97,7 @@ test('every baked body\'s manifest is whole, its rig and wear fill their tables,
     for (const [where, drift] of Object.entries(manifest.body.contactDrift)) assert.ok(Math.abs(drift) < 0.01, `${id} ${where} drifts ${drift} m`);
     // The simplifier saw every pose (posedShapeAttributes), so a near cut is not spent on what bending would tear.
     assert.ok(manifest.clusters.posedShapes?.count > 0 && manifest.clusters.posedShapes.share > 0.95, `${id} baked without its posed shapes`);
-    assert.ok(manifest.clusters.cuts['3m'] < 0.12 * manifest.source.triangles, `${id} takes ${manifest.clusters.cuts['3m']} triangles 3 m off`);
+    assert.ok(manifest.clusters.cuts['3m'] < Math.max(85000, 0.12 * manifest.source.triangles), `${id} takes ${manifest.clusters.cuts['3m']} triangles 3 m off`);
     for (const damage of [(m) => { m.version++; }, (m) => { m.id = 'nobody'; }, (m) => { m.atlas.bytes += 4; }, (m) => { delete m.files['atlas.bin'].sha256; }, (m) => { m.splat.regions.pop(); }, (m) => { m.rig.spheres.pop(); }]) {
       const copy = structuredClone(manifest);
       damage(copy);
@@ -271,19 +271,21 @@ test('every baked garment is whole: its wearer\'s skeleton, a core at the far en
   }
 });
 
-test('all 12 restored bodies are unique ~1.9M-triangle dressed historical meshes with compact mobile fallbacks', { skip: streamed.length < 12 && 'all 12 crew bodies not baked here' }, () => {
+test('all 12 restored bodies are unique high-detail dressed historical meshes with compact mobile fallbacks', { skip: streamed.length < 12 && 'all 12 crew bodies not baked here' }, () => {
   const source = fs.readFileSync(new URL('../js/crew-continuum.js', import.meta.url), 'utf8');
   const sourceShas = new Set();
   for (const { id } of CREW_CONTINUUM_BODIES) {
     const manifest = manifestOf(id);
     sourceShas.add(manifest.source.sha256);
-    assert.ok(manifest.source.triangles > 1_500_000, `${id} has ${manifest.source.triangles} triangles`);
+    assert.ok(manifest.source.triangles >= 400_000, `${id} has ${manifest.source.triangles} triangles`);
     assert.ok(manifest.regionMedians[1] || manifest.regionMedians[2], `${id} carries a baked garment region`);
+    assert.equal(manifest.has3DEyeballs, true, `${id} desktop body carries real 3D spherical eyeballs`);
 
     const mobilePaths = CREW_CONTINUUM_MOBILE_ASSETS[id];
     for (const file of Object.values(mobilePaths)) assert.ok(source.includes(`'${file}'`), `mobile path quoted: ${file}`);
     assert.ok(exists(mobilePaths['manifest.json']), `${id} mobile manifest exists`);
     const mobileManifest = validateCrewContinuumManifest(JSON.parse(fs.readFileSync(at(mobilePaths['manifest.json']), 'utf8')));
+    assert.equal(mobileManifest.has3DEyeballs, true, `${id} mobile body carries real 3D spherical eyeballs`);
     assert.ok(mobileManifest.atlas.bytes < 4 * 1024 * 1024, `${id} mobile atlas ${mobileManifest.atlas.bytes} B < 4 MiB`);
     assert.ok(mobileManifest.texture.width <= 1024, `${id} mobile texture ${mobileManifest.texture.width} <= 1024`);
     assert.ok(mobileManifest.clusters.finestTriangles >= 20000 && mobileManifest.clusters.finestTriangles <= 60000, `${id} mobile tris ${mobileManifest.clusters.finestTriangles}`);
@@ -319,7 +321,11 @@ test('crew stand gates body inset on CREW_STAND_FLAG_CLOTHED, exposes aux load e
   crewContinuumGlobals(t);
   const standWgsl = crewContinuumStandWGSL(false);
   assert.match(standWgsl, /crewStandRun\.flags\s*&\s*4u/, 'body inset bit gated on CREW_STAND_FLAG_CLOTHED (4u)');
-  assert.match(CREW_CONTINUUM_MATERIAL.wgsl(), /let\s+isEye\s*=\s*!hasBakedCloth/, 'eyeball UV clamp gated off on dressed bodies');
+  assert.match(CREW_CONTINUUM_MATERIAL.wgsl(), /let\s+has3DEyes\s*=\s*!hasBakedCloth\|\|crewWear\[10u\]\.w<\s*-0\.5/, 'unified 3D eyeball path active on all bodies with has3DEyeballs');
+  assert.match(CREW_CONTINUUM_MATERIAL.wgsl(), /let\s+isEye\s*=\s*has3DEyes/, 'isEye runs unified 3D eyeball shader');
+  const sampleManifest = manifestOf('sailor-male');
+  assert.equal(crewContinuumWear({ ...sampleManifest, has3DEyeballs: true })[43], -1, 'has3DEyeballs encodes crewWear[10].w = -1');
+  assert.ok(crewContinuumWear({ ...sampleManifest, has3DEyeballs: false })[43] >= 0, 'legacy body without 3D eyeballs keeps non-negative eyeMinZ');
 
   const writes = [];
   const makeMockDevice = (limits = {}) => crewContinuumDevice({

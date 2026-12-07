@@ -233,16 +233,34 @@ def label_regions(P, UV, F, J, W, slot_names, joint_pos, image, undressed=False,
             return s if s.sum() > 0.25 * max(int(zone.sum()), 1) else np.zeros(n, bool)
         # Sleeves seed their own: a band at the shoulder seam would otherwise cut them off from the chest.
         shirt_seeds = sown(group_w['chest'] > 0.8) | sown(group_w['arm'] > 0.8)
-        trousers_seeds = sown((group_w['hips'] > 0.8) & (pos[:, 1] > np.asarray(joint_pos['pelvis'])[1] - 0.25))
+        pelvis_y = float(np.asarray(joint_pos['pelvis'])[1])
+        thigh_y = 0.5 * (float(np.asarray(joint_pos['thigh_l'])[1]) + float(np.asarray(joint_pos['thigh_r'])[1]))
+        # Seed trousers strictly on the thighs below the belt/hip line so leather belts, doublet peplums, and hanging
+        # hip gear (astrolabe, dagger, pouch) never contaminate the trousers colour model.
+        trousers_seeds = sown((group_w['hips'] > 0.8) & (pos[:, 1] < thigh_y - 0.03) & (pos[:, 1] > thigh_y - 0.30))
+        if not trousers_seeds.any():
+            trousers_seeds = sown((group_w['hips'] > 0.8) & (pos[:, 1] > pelvis_y - 0.25))
         # Shoes are paint, where the soles are shod.
         paint_seeds = (foot > 0.8) & (d_skin > 3.0) & (bare < 0.3)
 
         allowed = {
             PAINT: np.ones(n, bool),
             SKIN: np.ones(n, bool),
-            SHIRT: (upper >= 0.25) & (head < 0.5) & (hand < 0.5),
+            # Allow belted doublet peplums and tunic skirts to extend smoothly below the waist down to upper thigh.
+            SHIRT: ((upper >= 0.25) | (pos[:, 1] > thigh_y - 0.14)) & (head < 0.5) & (hand < 0.5),
             TROUSERS: (lower >= 0.25) & (head < 0.5) & (hand < 0.5),
         }
+        # A waist belt cuts a doublet peplum or jerkin skirt off from the chest just as a shoulder band cuts off sleeves:
+        # seed upper-hip fabric whose colour unmistakably matches the chest garment rather than the trousers or skin.
+        init_shirt_model = Model(lab[shirt_seeds & allowed[SHIRT]], k=2)
+        init_trousers_model = Model(lab[trousers_seeds & allowed[TROUSERS]], k=2)
+        if init_shirt_model and init_trousers_model:
+            peplum_zone = (pos[:, 1] >= thigh_y - 0.14) & (pos[:, 1] < pelvis_y + 0.04) & allowed[SHIRT] & (d_skin > 3.0) & (bare < 0.25)
+            d_sh0 = init_shirt_model.distance(lab)
+            d_tr0 = init_trousers_model.distance(lab)
+            peplum_seeds = peplum_zone & (d_sh0 < 1.8) & (d_sh0 + 1.0 < d_tr0)
+            if peplum_seeds.sum() >= PIECE:
+                shirt_seeds = shirt_seeds | peplum_seeds
         seeds = {SKIN: skin_seeds, SHIRT: shirt_seeds & allowed[SHIRT], TROUSERS: trousers_seeds & allowed[TROUSERS], PAINT: paint_seeds}
         models = {
             SKIN: skin,

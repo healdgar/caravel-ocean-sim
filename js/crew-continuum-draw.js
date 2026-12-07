@@ -18,7 +18,7 @@ import {
   CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_BODIES, CREW_CONTINUUM_GARMENTS, CREW_CONTINUUM_GARMENT_ASSETS, CREW_CONTINUUM_MOBILE_ASSETS,
   crewContinuumGarmentFor, crewContinuumGarmentShare, crewContinuumMissingMessage, crewContinuumRig, crewContinuumWear, validateCrewContinuumManifest,
 } from './crew-continuum.js';
-import { hairContinuumShiftsFor, loadHairContinuum } from './hair-continuum.js';
+import { HAIR_BODY_ANCHORS, HAIR_REF_ANCHORS, hairContinuumFitWordsFor, hairContinuumShiftsFor, loadHairContinuum } from './hair-continuum.js';
 import {
   CREW_CONTINUUM_MATERIAL, CREW_CONTINUUM_POSE_VEC4S, HAIR_CONTINUUM_MATERIAL,
   crewContinuumGarmentStandWGSL, crewContinuumHairStandWGSL, crewContinuumPoseWGSL, crewContinuumStandWGSL,
@@ -157,9 +157,12 @@ async function openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha
   }
   // Past the handoff a person wears the far body: a closed skin, each triangle its region's dye.
   const uploadedAtlas = uploadContinuumAtlas(device, words, `crew ${id}`);
+  const hAnc = HAIR_BODY_ANCHORS[id];
+  const hRef = hAnc ? HAIR_REF_ANCHORS[hAnc.sex] : null;
+  const headMetrics = hRef ? { crownY: hRef.crownY + hAnc.scalp[1], midZ: hRef.midZ + hAnc.scalp[2] } : null;
   return {
     id, manifest, standIn, words: continuumAtlasMetaWords(words), types: uploadedAtlas.types, atlas: uploadedAtlas,
-    rig: uniform(`crew continuum ${id} rig`, crewContinuumRig(manifest)), wear: uniform(`crew continuum ${id} wear`, crewContinuumWear(manifest)),
+    rig: uniform(`crew continuum ${id} rig`, crewContinuumRig(manifest)), wear: uniform(`crew continuum ${id} wear`, crewContinuumWear(manifest, headMetrics)),
     texture, albedo: texture.createView(),
     sampler: device.createSampler({ label: `crew continuum ${id} picture`, magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', maxAnisotropy: 8 }),
     triangles: manifest.source.triangles,
@@ -358,6 +361,9 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
     });
     if (!hairInfo) {
       hairInfoFloats.set(hairContinuumShiftsFor(activeBody.id, activeBody.manifest?.sex === 'female'), 0);
+      const [scalpFitWord, beardFitWord] = hairContinuumFitWordsFor(activeBody.id);
+      hairInfoWords[9] = scalpFitWord >>> 0;
+      hairInfoWords[10] = beardFitWord >>> 0;
       hairInfo = device.createBuffer({ label: `hair continuum ${activeBody.id} info`, size: 48, usage: B.UNIFORM | B.COPY_DST });
       device.queue.writeBuffer(hairInfo, 0, hairInfoWords);
     }

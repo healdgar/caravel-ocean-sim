@@ -264,11 +264,13 @@ fn humanMorphPoint(p:vec3f,spareZ:u32,spareW:u32)->vec3f {
     let fCap=min(1.0,1.25/fNorm)*(1.0-0.70*childness);
     f0*=fCap; f1*=fCap; f2*=fCap; f3*=fCap; f4*=fCap; f5*=fCap; f6*=fCap;
 
-    // Eye-socket safety guard: strictly 0.0 inside 2.0 cm of left & right eyeballs/eyelids!
-    let eyeL=vec3f(0.034,eyeY,eyeZ);
-    let eyeR=vec3f(-0.034,eyeY,eyeZ);
+    // Eye-socket safety guard: strictly 0.0 across the full orbital/eyelid/3D-eyeball band for ALL adult bodies
+    // (1.565..1.715m covers female, male, and tall-headed Hyper3D captain even when a female actor wears captain!).
+    let eyeBandY=clamp(p.y,1.565,1.715);
+    let eyeL=vec3f(0.034,eyeBandY,eyeZ);
+    let eyeR=vec3f(-0.034,eyeBandY,eyeZ);
     let dEye=min(length(p-eyeL),length(p-eyeR));
-    let eyeSafe=humanMorphS5(0.020,0.036,dEye);
+    let eyeSafe=humanMorphS5(0.025,0.044,dEye);
     let hRel=p-headCenter;
 
     // 1. Global subtle cranial width & height ratio (gentle, keeps eyes seated smoothly)

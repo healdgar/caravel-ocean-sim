@@ -170,9 +170,10 @@ def delight_and_equalize_face(linear, covered, glb_path):
     v_rgb = linear[vy, vx]
     v_luma = v_rgb @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
 
-    # Identify pure-skin anchor vertices (exclude eyes, brows, lips, nostrils so features stay crisp!)
+    # Identify pure-skin anchor vertices (exclude eyes, brows, lips, nostrils, and reserved 3D eyeball UV strip!)
     ax = np.abs(pos[:, 0])
-    in_eye = (np.abs(ax - eye_x) < 0.020) & (np.abs(pos[:, 1] - eye_y) < 0.014) & (pos[:, 2] > 0.045)
+    in_eye_strip = uv[:, 1] >= 0.770
+    in_eye = in_eye_strip | ((np.abs(ax - eye_x) < 0.020) & (np.abs(pos[:, 1] - eye_y) < 0.014) & (pos[:, 2] > 0.045))
     in_brow = (ax > 0.008) & (ax < 0.058) & (pos[:, 1] > eye_y + 0.011) & (pos[:, 1] < eye_y + 0.034) & (pos[:, 2] > 0.050)
     in_lip = (ax < 0.030) & (np.abs(pos[:, 1] - lip_y) < 0.016) & (pos[:, 2] > 0.068)
     in_nostril = (ax < 0.018) & (np.abs(pos[:, 1] - nose_y) < 0.012) & (pos[:, 2] > 0.072)
@@ -389,7 +390,12 @@ def main():
         if g_hdr.get('extras', {}).get('cleanPelt'):
             print(f'cleanPelt GLB ({args.glb.name}): skipping legacy Tripo delight/mirror pass')
         else:
+            has_3d_eyes = bool(g_hdr.get('extras', {}).get('has3DEyeballs'))
+            y_eye = int(round(0.775 * args.size))
+            eye_strip_backup = linear[y_eye:].copy() if has_3d_eyes else None
             linear = delight_and_equalize_face(linear, covered, args.glb)
+            if eye_strip_backup is not None:
+                linear[y_eye:] = eye_strip_backup
     filled = fill_outside(linear, covered)
     if args.preview_out is not None:
         args.preview_out.parent.mkdir(parents=True, exist_ok=True)
