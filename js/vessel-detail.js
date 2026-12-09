@@ -136,15 +136,23 @@ export function appendVesselStations(model, raw, groups) {
   }
   group('lookout.crows-nest', cnMastNode, from);
 
-  // Her stern flagstaff on its outlicker bracket, run back into the transom, with a gilt truck; then her ensign.
+  // Her stern flagstaff on its outlicker bracket, run back into the transom, with twin cheek braces and a gilt truck; then her ensign.
   from = out.length;
   if (stern.showEnsign) {
-    const reach = Math.max(0.38, stern.outlickerSpan), b = [stern.x, stern.y, stern.z];
+    const reach = Math.max(0.42, stern.outlickerSpan), b = [stern.x, stern.y, stern.z];
     const at = (p) => [b[0] + p[0], b[1] + p[1], b[2] + (p[2] < 0 ? p[2] * reach : p[2])];
-    tube(at([0, -0.02, -1]), at([0, 0, 0]), 0.042, 0.038, 8, WOOD);
-    tube(at([0, -0.36, -0.78]), at([0, -0.02, -0.18]), 0.034, 0.03, 6, WOOD);
-    tube(at([0, -0.02, -0.82]), at([0, -0.02, -0.76]), 0.046, 0.046, 6, IRON);
-    tube(at([0, 0, -0.06]), at([0, 0, 0.02]), 0.044, 0.044, 6, IRON);
+    const braceHalfX = Math.min(0.42, Math.max(0.18, modelDeckWidth(boat, stern.hullEndZ - 0.15) * 0.42));
+    // Main outlicker spar embedded into the stern transom + lower diagonal knee brace into the transom face.
+    tube(at([0, -0.02, -1]), at([0, 0, 0]), 0.044, 0.038, 8, WOOD);
+    tube(at([0, -0.34, -0.82]), at([0, -0.01, -0.14]), 0.034, 0.028, 6, WOOD);
+    // Port & starboard V-braces tying the outlicker outer cheek cleanly to the stern taffrail corners (keeps
+    // trade vessels and standalone meshes visibly rigged even without dynamic rope detail lines).
+    for (const sgn of [-1, 1]) {
+      tube(at([sgn * braceHalfX, -0.02, -0.88]), at([sgn * 0.02, -0.005, -0.08]), 0.016, 0.014, 5, WOOD);
+    }
+    // Iron transom socket collar & outer mast-step strap.
+    tube(at([0, -0.02, -0.86]), at([0, -0.02, -0.76]), 0.056, 0.056, 8, IRON);
+    tube(at([0, 0, -0.06]), at([0, 0, 0.03]), 0.048, 0.048, 8, IRON);
     tube(at([0, 0, 0]), at([0, 2.45, 1.42]), 0.036, 0.022, 8, WOOD);
     tube(at([0, 2.43, 1.41]), at([0, 2.52, 1.46]), 0.048, 0.015, 8, GILT);
     // The ensign at rest, hoisted on the staff and streaming aft; the stations pass flies it.

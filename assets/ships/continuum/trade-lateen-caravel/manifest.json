@@ -6,22 +6,22 @@
  "archetype": 5,
  "label": "Lateen Caravel",
  "source": {
-  "vertices": 99675,
-  "indices": 221055,
+  "vertices": 99707,
+  "indices": 221139,
   "shards": 288,
-  "key": "d2d545c6ce2c56d1b3ddb120dbbc4e939cfdf5ea9ab0e54cde22f0e7e9038623",
+  "key": "327f16573f22c96aa43dbe8852fd2214daf033a72df043477c87976b2fa0581b",
   "surface": {
-   "area": 403.0823869551194,
+   "area": 403.3138322278997,
    "centroid": [
-    0.1354506761007962,
-    1.9111479867442247,
-    0.5071540622794887
+    0.135372942779877,
+    1.9114657667152237,
+    0.5101863463296474
    ],
    "materials": {
     "0": 34.23807390751962,
-    "1": 81.39025363552064,
+    "1": 81.59473880236546,
     "2": 2.1408180480282755,
-    "3": 11.104304607328356,
+    "3": 11.131264713264297,
     "4": 48.08735603512386,
     "5": 8.340280551014214,
     "6": 5.435045793911616,
@@ -57,7 +57,7 @@
  },
  "clusters": {
   "count": 1976,
-  "triangles": 116058,
+  "triangles": 116111,
   "levels": 11,
   "roots": 849,
   "groups": 567,
@@ -78,8 +78,8 @@
     ],
     "count": 1,
     "dropped": 0,
-    "genus": 6,
-    "surfaceTriangles": 774688
+    "genus": 5,
+    "surfaceTriangles": 775236
    },
    {
     "kind": "canvas",
@@ -96,18 +96,18 @@
    }
   ],
   "baseTriangles": 8000,
-  "baseVertices": 3996,
-  "baseError": 0.5169,
-  "baseGeometric": 0.5169,
-  "steps": 3986,
+  "baseVertices": 3998,
+  "baseError": 0.5115,
+  "baseGeometric": 0.5115,
+  "steps": 3987,
   "coreTriangles": 4,
   "depth": 12,
   "errorRange": [
-   0.5169,
-   33.0193
+   0.5115,
+   33.0057
   ],
   "inflateMax": 0.7831,
-  "euler": -4,
+  "euler": -2,
   "farFirst": 0
  },
  "splat": {
@@ -117,12 +117,12 @@
    1.1401
   ],
   "ry": 8.4092,
-  "rxSide": 6.9042,
-  "rxEnd": 1.5362,
+  "rxSide": 6.9022,
+  "rxEnd": 1.533,
   "colour": [
-   0.5286,
-   0.45034,
-   0.355
+   0.52904,
+   0.45084,
+   0.35548
   ]
  },
  "bound": {
@@ -136,30 +136,30 @@
  "poses": 15,
  "files": {
   "body.bin": {
-   "bytes": 4331772,
-   "sha256": "f5c57ac6fa245fa8c1c56ffe1df97549733996366b011605d18415e0f3c5f28c",
+   "bytes": 4333288,
+   "sha256": "03c1d857c066c1884b4380475cab6f5976ef925e211afd89d93b574ce98f62b7",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 1390521,
-    "sha256": "c7aa74c38708c7fb4e720fdc1b2dbd45e2729d12221ca60df963421b99a81f80"
+    "bytes": 1390244,
+    "sha256": "25c1113ac316bbc5dda8175cd43ecf46a9a0db2f1abe6494e70b4e26d886dcbb"
    }
   },
   "vertices.bin": {
-   "bytes": 3588300,
-   "sha256": "42d1c7c7324e190f6c1a5de5fca35d4b706814cdf04a733c684bec66a879f064",
+   "bytes": 3589452,
+   "sha256": "1eb82d8808bc5ea042855441c767488c477e81cd616cef95dae86d5f5656278b",
    "gzip": {
     "file": "vertices.bin.gz",
-    "bytes": 838906,
-    "sha256": "860ca773140ac64107d55637e72976bd1e8a8800c2222f436cbd68debec6953d"
+    "bytes": 839301,
+    "sha256": "8772543a8be70a5ad3ac82fa2436bd84a494a2fcec29ae8ffd53795fde6dc0c4"
    }
   },
   "shards.bin": {
-   "bytes": 398700,
-   "sha256": "24b7805f4fc6b348f2353c164596169fe0a79c0f8ffaaaf161cb3615c328a3fa",
+   "bytes": 398828,
+   "sha256": "23b61ead897d289052f7161c798a3c388e6dbc1d2f3e37c820e8afa881680365",
    "gzip": {
     "file": "shards.bin.gz",
     "bytes": 7470,
-    "sha256": "801d2a9d29be53fe68e22926155e543b0abeaa7e5fbc73cce2aea69b67c0c348"
+    "sha256": "df69781c2135eaf24e9ba37416f9b0176df15e6bf964f64ebd000f9a37cfe56f"
    }
   }
  }

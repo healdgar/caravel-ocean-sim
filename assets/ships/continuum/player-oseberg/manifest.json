@@ -6,22 +6,22 @@
  "model": "oseberg",
  "label": "Oseberg-based vessel · c. 850",
  "source": {
-  "vertices": 73816,
-  "indices": 176040,
+  "vertices": 73848,
+  "indices": 176124,
   "shards": 103,
-  "key": "1dd5131f07c4f4260f1bbc5b8efac8957710939d2b40fc87440e2bbc81355956",
+  "key": "3b5c672f6e75fbdf04bd638de4c410b7e9ae9140bf076f882f51c8af0272fa63",
   "surface": {
-   "area": 193.2146126071219,
+   "area": 193.32913814547712,
    "centroid": [
-    -0.00017579780249933266,
-    0.7809989580997576,
-    0.2473397265578814
+    -0.0001756936748020961,
+    0.7810171468598912,
+    0.25069270917085945
    ],
    "materials": {
     "0": 21.99355291519109,
-    "1": 74.37917060699694,
+    "1": 74.47832103472354,
     "2": 1.8315729181405638,
-    "3": 0.7152878814933379,
+    "3": 0.7306629921222463,
     "9": 27.87907033821594,
     "10": 2.7612888639196624,
     "12": 1.7490573441170056,
@@ -47,11 +47,11 @@
   "rode": 110
  },
  "clusters": {
-  "count": 1624,
-  "triangles": 94774,
-  "levels": 10,
+  "count": 1625,
+  "triangles": 94841,
+  "levels": 11,
   "roots": 700,
-  "groups": 511,
+  "groups": 512,
   "parts": 431,
   "rootError": 9.6051,
   "rootTriangles": 26860
@@ -70,7 +70,7 @@
     "count": 1,
     "dropped": 0,
     "genus": 59,
-    "surfaceTriangles": 606860
+    "surfaceTriangles": 607120
    },
    {
     "kind": "canvas",
@@ -89,13 +89,13 @@
   "baseTriangles": 8000,
   "baseVertices": 3890,
   "baseError": 0.1988,
-  "baseGeometric": 0.1175,
-  "steps": 3856,
+  "baseGeometric": 0.1217,
+  "steps": 3861,
   "coreTriangles": 4,
-  "depth": 10,
+  "depth": 11,
   "errorRange": [
    0.1988,
-   10.6593
+   10.6647
   ],
   "inflateMax": 0.8752,
   "euler": -110,
@@ -108,12 +108,12 @@
    2.7623
   ],
   "ry": 5.8499,
-  "rxSide": 3.6673,
-  "rxEnd": 4.7269,
+  "rxSide": 3.6624,
+  "rxEnd": 4.705,
   "colour": [
-   0.40058,
-   0.30603,
-   0.22938
+   0.40104,
+   0.30595,
+   0.22883
   ]
  },
  "bound": {
@@ -127,21 +127,21 @@
  "poses": 7,
  "files": {
   "body.bin": {
-   "bytes": 3486604,
-   "sha256": "f0ecd5b41538142637d9b67ff21257394093443a06db56b9e9a3cbfc5fa3ed6c",
+   "bytes": 3488320,
+   "sha256": "8d3e835af446358ccffd2e138a7638d89b738e22454d4939922ec74cf75215eb",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 1254010,
-    "sha256": "5eca0682d49e6ab1167803d93a5da2cd219ba1dbc37099e4272a884c4c19c058"
+    "bytes": 1253904,
+    "sha256": "b70c20f1599e23ac82825b65af7b1f62cf6682fbeae68afb2511f5fb4a6454ef"
    }
   },
   "corners.bin": {
-   "bytes": 704160,
-   "sha256": "8d5fcbbd57f6cb15bf1e69541ae9c4eef7369579e260c69a239fc2470e80c7b4",
+   "bytes": 704496,
+   "sha256": "8a8021cf1348b2beed8fc025a0a3f4dc048e543f28c8b323e694759930ff97ad",
    "gzip": {
     "file": "corners.bin.gz",
-    "bytes": 203392,
-    "sha256": "9d246ff9c0f6586abfe2ae6f7a2c8446b4f3710c209ec0d2235b0e3f4afcc63b"
+    "bytes": 203373,
+    "sha256": "303b7d956903e4966ca36fde40fdc33eb34cfe49b5f5b215ddf7028ca5d787ae"
    }
   }
  }

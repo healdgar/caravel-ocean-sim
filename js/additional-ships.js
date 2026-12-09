@@ -44,6 +44,8 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
   const hatchFore=design.hatch.centre[2]-design.hatch.size[2]/2,hatchAft=design.hatch.centre[2]+design.hatch.size[2]/2;
   zSet.add(hatchFore);zSet.add(hatchAft);
   for(const flight of flights){zSet.add(flight.z0);zSet.add(flight.z1);}
+  const gunSlots=additionalGunAttachments(modelId);
+  for(const g of gunSlots){zSet.add(g.centre[2]-.135);zSet.add(g.centre[2]+.135);}
   for(const d of zones)for(const z of d.bounds)zSet.add(z);
   for(const z of design.keel.bounds){
     zSet.add(z);
@@ -119,16 +121,29 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
   }
   for(const end of [hullLoftStem(profile,stemLevels[0]),hullLoftStem(profile,stemTopBase)])quad(stemCorner(end,-1,-stemOut),stemCorner(end,1,-stemOut),stemCorner(end,1,stemIn),stemCorner(end,-1,stemIn),16);
   group('hull.stem','hull',stemStart);
-  // Proud tarred wales share their return edges with the triangulated skin grid.
+  // Proud tarred wales share their return edges with the triangulated skin grid, and wrap across the stern transom.
   for(const side of [-1,1]){
     const start=out.length;
     const waleUV=p=>[p[1]*sy*OAK_ACROSS_PER_METRE,p[2]*sz*OAK_HULL_ALONG_PER_METRE];
-    for(const {y:h,half}of design.wales)for(let i=0;i<zs.length-1;i++){
-      const skin=[point(zs[i],h-half,side),point(zs[i+1],h-half,side),point(zs[i+1],h+half,side),point(zs[i],h+half,side)];
-      const outer=skin.map(p=>[p[0]+side*.026,p[1],p[2]]);
-      quad(...outer,16,outer.map(p=>normal(p,side)),outer.map(waleUV));quad(skin[0],skin[1],outer[1],outer[0],16);quad(outer[3],outer[2],skin[2],skin[3],16);
-      if(i===0)quad(skin[0],outer[0],outer[3],skin[3],16);
-      if(i===zs.length-2)quad(outer[1],skin[1],skin[2],outer[2],16);
+    for(const {y:h,half}of design.wales){
+      for(let i=0;i<zs.length-1;i++){
+        const skin=[point(zs[i],h-half,side),point(zs[i+1],h-half,side),point(zs[i+1],h+half,side),point(zs[i],h+half,side)];
+        const outer=skin.map(p=>[p[0]+side*.026,p[1],p[2]]);
+        quad(...outer,16,outer.map(p=>normal(p,side)),outer.map(waleUV));quad(skin[0],skin[1],outer[1],outer[0],16);quad(outer[3],outer[2],skin[2],skin[3],16);
+        if(i===0)quad(skin[0],outer[0],outer[3],skin[3],16);
+      }
+      // Wrap each wale half cleanly around the stern corner and across the transom to x = 0.
+      const sLo=point(end,h-half,side),sHi=point(end,h+half,side);
+      const cLo=[0,sLo[1],sLo[2]],cHi=[0,sHi[1],sHi[2]];
+      const oSLo=[sLo[0]+side*.026,sLo[1],sLo[2]+.026],oSHi=[sHi[0]+side*.026,sHi[1],sHi[2]+.026];
+      const oCLo=[0,cLo[1],cLo[2]+.026],oCHi=[0,cHi[1],cHi[2]+.026];
+      const wA=side<0?oSLo:oCLo,wB=side<0?oCLo:oSLo,wC=side<0?oCHi:oSHi,wD=side<0?oSHi:oCHi;
+      quad(wA,wB,wC,wD,16,null,[wA,wB,wC,wD].map(p=>[p[1]*sy*OAK_ACROSS_PER_METRE,p[0]*sx*OAK_HULL_ALONG_PER_METRE]));
+      quad(side<0?sLo:cLo,side<0?cLo:sLo,wB,wA,16);
+      quad(wD,wC,side<0?cHi:sHi,side<0?sHi:cHi,16);
+      // Corner chamfer connecting side wale face to transom wale face.
+      const sideOuterLo=[sLo[0]+side*.026,sLo[1],sLo[2]],sideOuterHi=[sHi[0]+side*.026,sHi[1],sHi[2]];
+      if(side>0)quad(sideOuterLo,oSLo,oSHi,sideOuterHi,16); else quad(oSLo,sideOuterLo,sideOuterHi,oSHi,16);
     }
     group('hull.wales.'+(side<0?'port':'starboard'),'hull',start);
   }
@@ -225,20 +240,26 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
   }
   for(const side of [-1,1]){
     const start=out.length;
+    const sideGuns=gunSlots.filter(g=>g.sideSign===side);
+    const inGunPort=z=>sideGuns.some(g=>Math.abs(z-g.centre[2])<.13);
     for(let i=0;i<zs.length-1;i++){
-      const z=zs[i],Z=zs[i+1],base=additionalDeck(modelId,(z+Z)*.5)-hullLoftSheer(profile,(z+Z)*.5),a=onSide(z,base,side),b=onSide(Z,base,side),c=onSide(Z,base+design.barrier,side),d=onSide(z,base+design.barrier,side);
+      const z=zs[i],Z=zs[i+1],midZ=(z+Z)*.5,base=additionalDeck(modelId,midZ)-hullLoftSheer(profile,midZ);
+      const isPort=inGunPort(midZ),portDrop=isPort?.11:0;
+      const a=onSide(z,base,side),b=onSide(Z,base,side),c=onSide(Z,base+design.barrier-portDrop,side),d=onSide(z,base+design.barrier-portDrop,side);
       const inset=p=>[p[0]-side*Math.min(.045,Math.abs(p[0])),p[1],p[2]],A=inset(a),B=inset(b),C=inset(c),D=inset(d);
-      quad(A,D,C,B,1);quad(d,c,C,D,1);
-      // A broad cap rail, as on the Niña: it overhangs the planking and laps inboard.
-      const cap=(p,offset,y)=>[side*Math.max(0,Math.abs(p[0])+offset),p[1]+y,p[2]];
-      quad(cap(d,.024,.05),cap(c,.024,.05),cap(c,-.09,.05),cap(d,-.09,.05),17,[[0,1,0],[0,1,0],[0,1,0],[0,1,0]]);
-      quad(cap(d,.024,-.03),cap(c,.024,-.03),cap(c,.024,.05),cap(d,.024,.05),17);
-      quad(cap(d,-.09,-.03),cap(c,-.09,-.03),cap(c,-.09,.05),cap(d,-.09,.05),17);
-      const previous=i?additionalDeck(modelId,(zs[i-1]+z)*.5)-hullLoftSheer(profile,(zs[i-1]+z)*.5):NaN;
-      const next=i<zs.length-2?additionalDeck(modelId,(Z+zs[i+2])*.5)-hullLoftSheer(profile,(Z+zs[i+2])*.5):NaN;
-      if(i===0||Math.abs(previous-base)>1e-8){quad(a,d,D,A,1);quad(cap(d,.024,-.03),cap(d,-.09,-.03),cap(d,-.09,.05),cap(d,.024,.05),17);}
-      if(i===zs.length-2||Math.abs(next-base)>1e-8){quad(b,B,C,c,1);quad(cap(c,.024,-.03),cap(c,-.09,-.03),cap(c,-.09,.05),cap(c,.024,.05),17);}
-      if(i%4===0){
+      quad(A,D,C,B,1);quad(d,c,C,D,isPort?16:1);
+      // A broad cap rail, as on the Niña: it overhangs the planking and laps inboard, stepping down cleanly at swivel embrasures.
+      if(!isPort){
+        const cap=(p,offset,y)=>[side*Math.max(0,Math.abs(p[0])+offset),p[1]+y,p[2]];
+        quad(cap(d,.024,.05),cap(c,.024,.05),cap(c,-.09,.05),cap(d,-.09,.05),17,[[0,1,0],[0,1,0],[0,1,0],[0,1,0]]);
+        quad(cap(d,.024,-.03),cap(c,.024,-.03),cap(c,.024,.05),cap(d,.024,.05),17);
+        quad(cap(d,-.09,-.03),cap(c,-.09,-.03),cap(c,-.09,.05),cap(d,-.09,.05),17);
+        const previous=i?additionalDeck(modelId,(zs[i-1]+z)*.5)-hullLoftSheer(profile,(zs[i-1]+z)*.5):NaN;
+        const next=i<zs.length-2?additionalDeck(modelId,(Z+zs[i+2])*.5)-hullLoftSheer(profile,(Z+zs[i+2])*.5):NaN;
+        if(i===0||Math.abs(previous-base)>1e-8||inGunPort((zs[Math.max(0,i-1)]+z)*.5)){quad(a,d,D,A,1);quad(cap(d,.024,-.03),cap(d,-.09,-.03),cap(d,-.09,.05),cap(d,.024,.05),17);}
+        if(i===zs.length-2||Math.abs(next-base)>1e-8||inGunPort((Z+zs[Math.min(zs.length-1,i+2)])*.5)){quad(b,B,C,c,1);quad(cap(c,.024,-.03),cap(c,-.09,-.03),cap(c,-.09,.05),cap(c,.024,.05),17);}
+      }
+      if(i%4===0&&!isPort){
         const postA=inset(a),postD=inset(d);
         tube(postA,postD,.016,1,.016,5,undefined,true);
         // Lodging knee & wrought-iron strap tying bulwark stanchion to deck beam, as on Niña.
@@ -249,39 +270,83 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
         if(i%8===0)tube([postA[0]-side*.03,postD[1]-.06,postA[2]-.10],[postA[0]-side*.03,postD[1]-.06,postA[2]+.10],.016,17,.016,5);
       }
     }
+    // Framed oak embrasure cheeks & recessed sill around every swivel gun station.
+    for(const g of sideGuns){
+      const gz=g.centre[2],base=additionalDeck(modelId,gz)-hullLoftSheer(profile,gz);
+      const sillLo=base+design.barrier-.12,sillHi=base+design.barrier+.05;
+      for(const ez of [gz-.135,gz+.135]){
+        const p0=onSide(ez,sillLo,side),p1=onSide(ez,sillHi,side);
+        tube([p0[0]-side*.02,p0[1],ez],[p1[0]-side*.02,p1[1],ez],.024,16,.024,6);
+      }
+    }
     const sternBase=additionalDeck(modelId,end)-hullLoftSheer(profile,end),sternSheer=hullLoftSheer(profile,end),notch=design.steering.handle[1]>sternBase+sternSheer-.05&&design.steering.handle[1]<sternBase+sternSheer+design.barrier+.05,innerX=side*(notch?.09:0);
     const sA=[innerX,sternBase+sternSheer,end],sB=point(end,sternBase,side),sC=point(end,sternBase+design.barrier,side),sD=[innerX,sternBase+sternSheer+design.barrier,end],sIn=p=>[p[0],p[1],p[2]-.045];
     quad(sA,sB,sC,sD,1);quad(sIn(sA),sIn(sD),sIn(sC),sIn(sB),1);quad(sD,sC,sIn(sC),sIn(sD),1);
     if(notch)quad(sA,sD,sIn(sD),sIn(sA),1);
-    tube(sD,sC,.025,1,.025,5,undefined,true);
+    // Arched carved oak taffrail cornice crowning the stern rail with corner timberhead posts.
+    const taffSegs=6;
+    for(let k=0;k<taffSegs;k++){
+      const f0=k/taffSegs,f1=(k+1)/taffSegs;
+      const arch=f=>.075*(1-f*f);
+      const x0=innerX+(sC[0]-innerX)*f0,x1=innerX+(sC[0]-innerX)*f1;
+      const y0=sD[1]+arch(f0),y1=sD[1]+arch(f1);
+      tube([x0,y0,end-.015],[x1,y1,end-.015],.034,17,.034,6,undefined,true);
+      quad([x0,sD[1]-.01,end-.006],[x1,sD[1]-.01,end-.006],[x1,y1,end-.006],[x0,y0,end-.006],1);
+    }
+    // Carved corner fashion piece framing the stern transom edge smoothly from lower tuck to taffrail.
+    const fashLevels=levels.filter(y=>y>=profile.levels[1]&&y<=sternBase+design.barrier);
+    for(let j=0;j<fashLevels.length-1;j++){
+      const p0=point(end,fashLevels[j],side),p1=point(end,fashLevels[j+1],side);
+      tube([p0[0]+side*.012,p0[1],p0[2]+.012],[p1[0]+side*.012,p1[1],p1[2]+.012],.032,17,.030,6,undefined,true);
+    }
+    // Turned stern quarter timberhead finial at each taffrail corner.
+    tube([sC[0],sC[1]-.02,sC[2]-.01],[sC[0],sC[1]+.11,sC[2]-.01],.036,17,.024,8);
     group('bulwark.'+(side<0?'port':'starboard'),'hull',start);
   }
-  // A continuous transom supports the windows; no floating gallery shelves.
+  // A continuous transom supports the windows; even counts flank x = 0 so hull.sternpost never impales glass.
   const sternStart=out.length,sternDeck=additionalDeck(modelId,end)-hullLoftSheer(profile,end),windowLow=Math.max(profile.deck+.07,sternDeck-.48),windowHigh=Math.min(sternDeck-.10,windowLow+.25);
   if(windowHigh>windowLow){
     const widthAt=y=>additionalHullWidth(modelId,end,y+hullLoftSheer(profile,end));
-    const count=modelId==='santa-maria'?5:3;
-    // Transom molding cornice & oak Sill beam tying cabin lights to hull sheer.
-    const transW=widthAt((windowLow+windowHigh)*.5)*.84,sheerEnd=hullLoftSheer(profile,end);
-    box([-transW,windowLow+sheerEnd-.045,end-.014],[transW,windowLow+sheerEnd-.016,end+.016],17);
-    box([-transW,windowHigh+sheerEnd+.016,end-.014],[transW,windowHigh+sheerEnd+.045,end+.016],17);
-    for(let j=0;j<count;j++){
-      const f=-.75+1.5*(j+.5)/count,half=.085,w=widthAt((windowLow+windowHigh)*.5),x=f*w,z=end+.004;
-      const y=windowLow+sheerEnd,Y=windowHigh+sheerEnd;
-      box([x-half-.022,y-.022,end-.012],[x+half+.022,Y+.022,end+.008],1);
-      quad([x-half,y,z+.004],[x+half,y,z+.004],[x+half,Y,z+.004],[x-half,Y,z+.004],11);
-      for(const X of [x-half,x,x+half])tube([X,y,z+.010],[X,Y,z+.010],.009,17,.009,4);
-      tube([x-half,(y+Y)*.5,z+.010],[x+half,(y+Y)*.5,z+.010],.009,17,.009,4);
+    const midBase=(windowLow+windowHigh)*.5,sheerEnd=hullLoftSheer(profile,end);
+    const transZ=point(end,midBase,0)[2];
+    const transW=widthAt(midBase)*.88;
+    // Heavy carved transom cornice & sill mouldings + dark wing transom beam across the stern (flush within +0.023 of transom).
+    box([-transW,windowLow+sheerEnd-.048,transZ-.014],[transW,windowLow+sheerEnd-.014,transZ+.022],17);
+    box([-transW,windowHigh+sheerEnd+.014,transZ-.014],[transW,windowHigh+sheerEnd+.052,transZ+.023],17);
+    const wingY=windowLow+sheerEnd-.22,wingW=widthAt(windowLow-.22)*.94,wingZ=point(end,windowLow-.22,0)[2];
+    box([-wingW,wingY-.045,wingZ-.014],[wingW,wingY+.045,wingZ+.023],16);
+    // Pairs of leaded cabin windows cleanly flanking the central sternpost (4 on Santa María, 2 on Pinta).
+    const halfCount=modelId==='santa-maria'?2:1;
+    const w=widthAt(midBase),half=.082,y=windowLow+sheerEnd,Y=windowHigh+sheerEnd;
+    for(const side of [-1,1])for(let j=0;j<halfCount;j++){
+      const frac=halfCount===2?(.28+j*.38):.42;
+      const x=side*frac*w;
+      box([x-half-.024,y-.024,transZ-.012],[x+half+.024,Y+.024,transZ+.008],16);
+      quad([x-half,y,transZ+.012],[x+half,y,transZ+.012],[x+half,Y,transZ+.012],[x-half,Y,transZ+.012],11);
+      for(const X of [x-half,x,x+half])tube([X,y,transZ+.017],[X,Y,transZ+.017],.006,17,.006,4);
+      tube([x-half,(y+Y)*.5,transZ+.019],[x+half,(y+Y)*.5,transZ+.019],.005,17,.005,4);
     }
   }
   group('stern.windows','hull',sternStart);
   if(windowHigh>windowLow){
-    // Brass poop-stern taffrail lantern on wrought-iron gooseneck bracket.
+    // Framed hexagonal brass & crown-glass poop stern lantern on a scrolled wrought-iron crane bracket.
     const lanternStart=out.length,taffY=additionalDeck(modelId,end)+design.barrier+.06;
-    tube([0,taffY-.12,end-.02],[0,taffY+.16,end+.16],.014,3,.011,6);
-    tube([0,taffY+.16,end+.16],[0,taffY+.28,end+.16],.045,25,.058,8);
-    tube([0,taffY+.19,end+.16],[0,taffY+.26,end+.16],.048,11,.048,8);
-    tube([0,taffY+.28,end+.16],[0,taffY+.36,end+.16],.056,25,.012,8);
+    const baseZ=end-.02,lZ=end+.17,lBot=taffY+.14,lTop=taffY+.34,rBot=.052,rTop=.068;
+    // Heavy wrought-iron mounting bracket + lower diagonal knee bolted squarely into the center taffrail.
+    tube([0,taffY-.18,baseZ],[0,taffY+.02,baseZ],[.018][0],3,.016,6);
+    tube([0,taffY-.02,baseZ],[0,lBot,lZ],.016,3,.014,6);
+    tube([0,taffY-.16,baseZ],[0,taffY+.08,end+.11],.013,3,.011,6);
+    // Brass base finial, glowing glass core, 6 brass corner ribs, stepped cupola roof & chimney cap.
+    tube([0,lBot-.04,lZ],[0,lBot+.01,lZ],.016,25,rBot+.008,6);
+    tube([0,lBot+.005,lZ],[0,lTop-.005,lZ],rBot*.86,11,rTop*.86,6);
+    for(let k=0;k<6;k++){
+      const a=k*Math.PI/3,ca=Math.cos(a),sa=Math.sin(a);
+      tube([ca*rBot,lBot,lZ+sa*rBot],[ca*rTop,lTop,lZ+sa*rTop],.009,25,.009,4);
+    }
+    ring([0,lBot+.005,lZ],rBot+.004,.010,25,'y',6);
+    ring([0,lTop-.005,lZ],rTop+.004,.011,25,'y',6);
+    tube([0,lTop,lZ],[0,lTop+.085,lZ],rTop+.008,25,.024,6);
+    tube([0,lTop+.085,lZ],[0,lTop+.135,lZ],.020,25,.006,6);
     group('stern.lantern','hull',lanternStart);
   }
   const frameStart=out.length;
@@ -302,6 +367,12 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
     quad([-.045,A[1],A[2]],[.045,A[1],A[2]],[.045,B[1],B[2]],[-.045,B[1],B[2]],1);
     if(j===0)quad([-.045,a[1],a[2]],[-.045,A[1],A[2]],[.045,A[1],A[2]],[.045,a[1],a[2]],1);
     if(j===postLevels.length-2)quad([-.045,b[1],b[2]],[.045,b[1],b[2]],[.045,B[1],B[2]],[-.045,B[1],B[2]],1);
+  }
+  // Carved helm port hood & wrought-iron gudgeon straps anchoring the rudder to the sternpost and transom.
+  const helmHoodY=design.steering.handle[1];
+  box([-.11,helmHoodY-.08,end-.02],[.11,helmHoodY+.09,stock[2]+.06],16);
+  for(const strapY of [profile.levels[0]-design.keel.depth+.18,(profile.levels[0]-design.keel.depth+.38)*.5,.32,helmHoodY-.18]){
+    box([-.16,strapY-.016,end-.015],[.16,strapY+.016,stock[2]-.01],3);
   }
   group('hull.sternpost','hull',postStart);
   const rudderStart=out.length,rudderBottom=profile.levels[0]-design.keel.depth,rudderTop=design.steering.handle[1],blade=[[rudderBottom,stock[2]], [rudderBottom+.07,stock[2]+.57],[.12,stock[2]+.54],[.38,stock[2]]];
@@ -373,26 +444,66 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
     ring([x,h.centre[1]+h.size[1]+.016,hinge[2]+h.size[2]-.14],.032,.006,18,'y',10);
   }
   group('hatch.main','hatch.main',hatchStart,{type:'hatch',pivot:hinge});
-  // Working deck furniture clear of crew lanes: windlass, main capstan & helmsman's binnacle.
+  // Working deck furniture clear of crew lanes: windlass, main capstan, fife rail, bilge pump & helmsman's binnacle.
   const fitStart=out.length;
   const wZ=modelId==='santa-maria'?-3.35:hatchFore-.34,wY=additionalDeck(modelId,wZ),wHalf=modelId==='santa-maria'?.40:.46;
   for(const wx of [-wHalf,wHalf])box([wx-.04,wY,wZ-.045],[wx+.04,wY+.30,wZ+.045],17);
   tube([-wHalf-.04,wY+.21,wZ],[wHalf+.04,wY+.21,wZ],.085,1,.085,12);
   for(const rx of [-.24,0,.24])ring([rx,wY+.21,wZ],.090,.012,3,'z',12);
-  const cZ=modelId==='santa-maria'?.92:1.38,cY=additionalDeck(modelId,cZ);
+  const cZ=modelId==='santa-maria'?2.95:1.38,cY=additionalDeck(modelId,cZ);
   tube([0,cY,cZ],[0,cY+.44,cZ],.15,1,.12,12);
   tube([0,cY+.42,cZ],[0,cY+.54,cZ],.17,17,.17,12);
   ring([0,cY+.48,cZ],.176,.012,3,'y',14);
   for(let k=0;k<4;k++){const a=k*Math.PI/2+.4;tube([0,cY+.48,cZ],[.24*Math.cos(a),cY+.48,cZ+.24*Math.sin(a)],.016,17,.014,6);}
+  // Mainmast fife belaying rail & wooden bilge pump beside the mainmast partner.
+  const mZ=design.masts[1].z,mY=additionalDeck(modelId,mZ);
+  for(const sx of [-.24,.24])tube([sx,mY,mZ-.24],[sx,mY+.32,mZ-.24],.020,17,.018,6);
+  tube([-.27,mY+.30,mZ-.24],[.27,mY+.30,mZ-.24],.022,17,.022,6);
+  for(let px=-.18;px<=.181;px+=.09)tube([px,mY+.26,mZ-.24],[px,mY+.38,mZ-.24],.008,1,.006,5);
+  tube([.22,mY,mZ+.18],[.22,mY+.38,mZ+.18],.045,1,.040,8);
+  tube([.22,mY+.34,mZ+.18],[.34,mY+.28,mZ+.18],.014,3,.012,6);
   const binZ=modelId==='santa-maria'?3.55:4.35,binY=additionalDeck(modelId,binZ);
   box([-.18,binY,binZ-.12],[.18,binY+.48,binZ+.12],1);
   box([-.20,binY+.48,binZ-.14],[.20,binY+.52,binZ+.14],17);
   tube([-.08,binY+.52,binZ],[ -.08,binY+.62,binZ],.042,25,.028,8);
   tube([.08,binY+.52,binZ],[.08,binY+.62,binZ],.042,25,.028,8);
   group('deck.fittings','hull',fitStart);
-  for(const gun of additionalGunAttachments(modelId)){
+  // Stowed ship's boat (chalupa / batel) on carved oak waist chocks aft of the mainmast on Santa María / Trade Carracks.
+  if(modelId==='santa-maria'){
+    const boatStart=out.length,bz0=.35,bz1=1.82,bLen=bz1-bz0,bHalf=.36;
+    const deckMid=additionalDeck(modelId,(bz0+bz1)*.5);
+    const chockTop=deckMid+.12,gunY=chockTop+.22;
+    // Two oak cradle chocks seated directly onto the main deck planks.
+    for(const cz of [bz0+bLen*.24,bz0+bLen*.76]){
+      const cy=additionalDeck(modelId,cz);
+      box([-bHalf*.85,cy-.01,cz-.05],[bHalf*.85,chockTop+.05,cz+.05],1);
+    }
+    // Clinker boat hull shell, keel timber, beveled gunwale rails, thwarts & stowed oars.
+    const nU=14,nV=6;
+    const bPt=(t,k)=>{
+      const z=bz0+bLen*t,w=bHalf*Math.sin(Math.PI*t)**.58,th=k/nV*Math.PI;
+      return [Math.cos(th)*w,gunY-Math.sin(th)*.22,z];
+    };
+    for(let i=0;i<nU;i++)for(let j=0;j<nV;j++){
+      quad(bPt(i/nU,j),bPt((i+1)/nU,j),bPt((i+1)/nU,j+1),bPt(i/nU,j+1),1);
+    }
+    for(const sgn of [-1,1])for(let i=0;i<nU;i++){
+      const gPt=t=>[sgn*bHalf*Math.sin(Math.PI*t)**.58,gunY,bz0+bLen*t];
+      tube(gPt(i/nU),gPt((i+1)/nU),.016,17,.016,6,undefined,true);
+    }
+    for(const ft of [.28,.50,.72]){
+      const z=bz0+bLen*ft,w=bHalf*Math.sin(Math.PI*ft)**.58-.02;
+      box([-w,gunY-.07,z-.05],[w,gunY-.045,z+.05],0);
+    }
+    for(const ox of [-.10,.10])tube([ox,gunY-.03,bz0+.20],[ox,gunY-.03,bz1-.20],.012,17,.010,6);
+    group('boat.chalupa','deck.main',boatStart);
+  }
+  for(const gun of gunSlots){
     const start=out.length,[x,y,z]=gun.centre,side=gun.sideSign;
-    tube([x,gun.floorDesign,z],[x,y-.035,z],.025,3,.025,8);tube([x,y-.02,z-.065],[x,y-.02,z+.065],.018,3,.018,6);
+    // Heavy oak swivel timberhead post bolted to the deck & rail sill, carrying the forged iron swivel yoke.
+    box([x-.045,gun.floorDesign,z-.048],[x+.045,y-.065,z+.048],17);
+    tube([x,y-.075,z],[x,y-.025,z],.024,3,.024,8);
+    tube([x,y-.015,z-.062],[x,y-.015,z+.062],.018,3,.018,6);
     const recoilStart=out.length,breech=gun.breechDesign,muzzle=gun.muzzleDesign,axis=unit(gun.directionDesign),across=unit([-axis[1],axis[0],0]),inside=add(muzzle,mul(axis,-.08));
     tube(breech,muzzle,.033,3,gun.barrelRadius,10,undefined,true);
     // Cascabel, breech/chase reinforcing astragal bands and muzzle swell like Niña's falconets.
@@ -484,25 +595,42 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
   }
   const standingStart=out.length;
   for(const line of context.lines.filter(l=>l.static))rope(line.a,line.b,line.r??.008,2,1,0);
-  // Outboard oak shroud channels, chamfered deadeyes, iron chainplates & stay iron collars.
-  for(let mIdx=0;mIdx<context.masts.length;mIdx++)for(const side of [-1,1]){
-    const shrouds=context.lines.filter(l=>l.static&&l.kind==='shroud'&&l.mast===mIdx&&l.side===side);
-    if(!shrouds.length)continue;
-    const zMin=Math.min(...shrouds.map(l=>l.a[2]))-.08,zMax=Math.max(...shrouds.map(l=>l.a[2]))+.08;
-    const chY=shrouds.reduce((acc,l)=>acc+l.a[1],0)/shrouds.length-.045;
-    const chX0=side*(additionalDeckWidth(modelId,(zMin+zMax)*.5)-.02),chX1=side*(additionalDeckWidth(modelId,(zMin+zMax)*.5)+.065);
-    box([Math.min(chX0,chX1),chY-.025,zMin],[Math.max(chX0,chX1),chY+.02,zMax],17);
-    for(const sh of shrouds){
-      const f=sh.a;
-      tube([f[0]-side*.016,f[1],f[2]],[f[0]+side*.016,f[1],f[2]],.036,16,.036,8);
-      tube([f[0]+side*.008,f[1]-.02,f[2]],[f[0]+side*.008,f[1]-.34,f[2]],.014,3,.011,5);
-    }
-  }
   for(const st of context.lines.filter(l=>l.static&&l.kind==='stay')){
     tube([st.a[0]-.028,st.a[1],st.a[2]],[st.a[0]+.028,st.a[1],st.a[2]],.032,16,.032,8);
     tube([st.a[0],st.a[1]-.06,st.a[2]],[st.a[0],st.a[1]+.01,st.a[2]],.016,3,.014,5);
   }
   group('rig.standing','hull',standingStart);
+  // Segmented hull-following oak shroud channels, support knees, chamfered deadeyes & hull-hugging wrought-iron chainplates.
+  const chanStart=out.length;
+  for(let mIdx=0;mIdx<context.masts.length;mIdx++)for(const side of [-1,1]){
+    const shrouds=context.lines.filter(l=>l.static&&l.kind==='shroud'&&l.mast===mIdx&&l.side===side).sort((a,b)=>a.a[2]-b.a[2]);
+    if(!shrouds.length)continue;
+    const zMin=shrouds[0].a[2]-.08,zMax=shrouds.at(-1).a[2]+.08;
+    const segs=4;
+    for(let k=0;k<segs;k++){
+      const za=zMin+(zMax-zMin)*k/segs,zb=zMin+(zMax-zMin)*(k+1)/segs;
+      const ya=additionalDeck(modelId,za)+.02,yb=additionalDeck(modelId,zb)+.02;
+      const inA=side*(additionalHullWidth(modelId,za,ya)-.025),outA=side*(additionalHullWidth(modelId,za,ya)+.048);
+      const inB=side*(additionalHullWidth(modelId,zb,yb)-.025),outB=side*(additionalHullWidth(modelId,zb,yb)+.048);
+      const t=.038;
+      // Top, bottom & outer edge of each hull-conforming channel plank segment.
+      quad([inA,ya,za],[outA,ya,za],[outB,yb,zb],[inB,yb,zb],17);
+      quad([inA,ya-t,za],[inB,yb-t,zb],[outB,yb-t,zb],[outA,ya-t,za],17);
+      quad([outA,ya-t,za],[outA,ya,za],[outB,yb,zb],[outB,yb-t,zb],17);
+      if(k===0)quad([inA,ya-t,za],[outA,ya-t,za],[outA,ya,za],[inA,ya,za],17);
+      if(k===segs-1)quad([inB,yb,zb],[outB,yb,zb],[outB,yb-t,zb],[inB,yb-t,zb],17);
+    }
+    for(const sh of shrouds){
+      const f=sh.a,chY=additionalDeck(modelId,f[2])+.02;
+      // Deadeye strapped to channel edge + triangular underside support knee + hull-hugging iron chainplate to main wale.
+      tube([f[0]-side*.016,f[1],f[2]],[f[0]+side*.016,f[1],f[2]],.036,16,.036,8);
+      const kneeY=chY-.16,kneeX=side*(additionalHullWidth(modelId,f[2],kneeY)-.01);
+      tube([kneeX,kneeY,f[2]],[f[0]-side*.01,chY-.02,f[2]],.018,17,.014,5,undefined,true);
+      const plateBotY=Math.max(profile.levels[2],chY-.42),plateBotX=side*(additionalHullWidth(modelId,f[2],plateBotY)+.008);
+      tube([f[0],f[1]-.02,f[2]],[plateBotX,plateBotY,f[2]],.014,3,.011,5,undefined,true);
+    }
+  }
+  group('rig.channels','hull',chanStart);
   const runningStart=out.length;
   const restContext={...withRigPoseContext(context,{}),time:0,wind:0};
   for(const [index,line] of context.lines.entries())if(!line.static){

@@ -167,6 +167,9 @@ export function createLaterSailShipMesh(id,{groups,parts}={}){
       box([f.x-f.width/2,y-.10/sy,z],[f.x+f.width/2,y,Z],0);
     }
     for(const side of [-1,1]){
+      const sxEdge=f.x+side*(f.width/2);
+      // Structural side stringer beams tying every stair tread solidly to both lower and upper decks.
+      tube([sxEdge,f.y0-.05/sy,f.z0],[sxEdge,f.y1-.05/sy,f.z1],.045/sx,1,.045/sx,6);
       const x=f.x+side*(f.width/2+.035/sx);
       tube([x,f.y0+.80/sy,f.z0],[x,f.y1+.80/sy,f.z1],.024/sx,cloud?25:3,.024/sx,6);
       for(const t of [0,1]){const z=f.z0+(f.z1-f.z0)*t,y=f.y0+(f.y1-f.y0)*t;tube([x,y,z],[x,y+.80/sy,z],.020/sx,cloud?25:3,.020/sx,6);}
@@ -275,8 +278,9 @@ export function createLaterSailShipMesh(id,{groups,parts}={}){
     group('anchor.'+(side<0?'port':'starboard'),'anchor.'+(side<0?'port':'starboard')+'.root',start);
   }
   const coamingStart=out.length;
-  for(const x of [hatch.x0,hatch.x1])box([x-.035/sx,h.centre[1]-.06/sy,hatch.z0-.025/sz],[x+.035/sx,h.centre[1]+.02/sy,hatch.z1+.025/sz],1);
-  for(const z of [hatch.z0,hatch.z1])box([hatch.x0,h.centre[1]-.06/sy,z-.025/sz],[hatch.x1,h.centre[1]+.02/sy,z+.025/sz],1);
+  const coamingFloor=Math.min(h.centre[1]-.06/sy,laterSailDeck(id,h.centre[2])-.04/sy);
+  for(const x of [hatch.x0,hatch.x1])box([x-.035/sx,coamingFloor,hatch.z0-.025/sz],[x+.035/sx,h.centre[1]+.02/sy,hatch.z1+.025/sz],1);
+  for(const z of [hatch.z0,hatch.z1])box([hatch.x0,coamingFloor,z-.025/sz],[hatch.x1,h.centre[1]+.02/sy,z+.025/sz],1);
   for(let gx=hatch.x0+.07/sx;gx<hatch.x1-.04/sx;gx+=.11/sx)box([gx-.014/sx,h.centre[1]-.035/sy,hatch.z0+.01],[gx+.014/sx,h.centre[1]-.01/sy,hatch.z1-.01],1);
   for(let gz=hatch.z0+.07/sz;gz<hatch.z1-.04/sz;gz+=.12/sz)box([hatch.x0+.01,h.centre[1]-.022/sy,gz-.013/sz],[hatch.x1-.01,h.centre[1]-.005/sy,gz+.013/sz],6);
   group('hatch.coaming','hull',coamingStart);

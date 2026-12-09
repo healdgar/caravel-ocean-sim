@@ -101,8 +101,12 @@ export function crewNavigationObstacles(boat){
       box('hatch.main','hatch',[x-h.size[0]/2-.025,y-.32,z-h.size[2]/2-.025],[x+h.size[0]/2+.025,Math.max(y+.12,h.centre[1]+h.size[1]+.025),z+h.size[2]/2+.025],{reservation:'fixed'});
       const wZ=id==='santa-maria'?-3.35:z-h.size[2]/2-.34,wY=modelDeck(boat,wZ),wHalf=id==='santa-maria'?.40:.46;
       box('windlass','bitt',[-wHalf-.04,wY,wZ-.09],[wHalf+.04,wY+.30,wZ+.09],{reservation:'fixed',meshGroup:'deck.fittings'});
-      const cZ=id==='santa-maria'?.92:1.38,cY=modelDeck(boat,cZ);
+      const cZ=id==='santa-maria'?2.95:1.38,cY=modelDeck(boat,cZ);
       box('capstan','capstan',[-.24,cY,cZ-.24],[.24,cY+.54,cZ+.24],{reservation:'fixed',meshGroup:'deck.fittings'});
+      if(id==='santa-maria'){
+        const bY=modelDeck(boat,1.08);
+        box('boat.chalupa','ship-boat',[-.38,bY,.33],[.38,bY+.38,1.84],{reservation:'fixed',meshGroup:'boat.chalupa'});
+      }
       const binZ=id==='santa-maria'?3.55:4.35,binY=modelDeck(boat,binZ);
       box('binnacle','binnacle',[-.20,binY,binZ-.14],[.20,binY+.62,binZ+.14],{reservation:'fixed',meshGroup:'deck.fittings'});
     }else{

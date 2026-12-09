@@ -603,9 +603,11 @@ fn vesselSurvives(in:BoatVertex)->bool {
     let paneId = floor(paneCoord);
     let paneUV = fract(paneCoord) - vec2f(0.5);
     let paneEdge = min(0.5 - abs(paneUV.x), 0.5 - abs(paneUV.y));
-    let muntinAA = max(ropeAA * 16.0, 0.015);
-    // Fine painted wood glazing bars (muntins) between crown-glass panes
-    windowPaneMask = smoothstep(0.038, 0.068 + muntinAA, paneEdge);
+    let muntinAA = clamp(ropeAA * 12.0, 0.015, 0.14);
+    // Fine painted wood glazing bars (muntins) between crown-glass panes; fade muntin contrast gently
+    // at range so distant stern galleries stay gleaming dark glass rather than collapsing to opaque paint.
+    let muntinDistFade = 1.0 - smoothstep(0.06, 0.24, ropeAA * 12.0);
+    windowPaneMask = mix(0.82, smoothstep(0.036, 0.064 + muntinAA, paneEdge), muntinDistFade);
     let paneHash = fract(sin(dot(paneId, vec2f(127.1, 311.7))) * 43758.5453);
     let paneHash2 = fract(sin(dot(paneId, vec2f(269.5, 183.3))) * 43758.5453);
     // Hand-blown 18th-century crown glass has a slight bullseye meniscus curvature per pane

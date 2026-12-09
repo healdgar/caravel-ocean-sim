@@ -90,7 +90,7 @@ export function createVictoryMesh({groups,parts}={}){
     for(const base of [low,high])quad(surface(a,base),surface(a,base,true),surface(b,base,true),surface(b,base),24);
     const recoilStart=out.length,gunId=(side<0?0:ports.length)+index;
     tube([inset-side*.10,y,p.z],[x+side*.19,y,p.z],p.calibre===32?.040:p.calibre===24?.035:.030,3,.026,8);
-    tube([x+side*.192,y,p.z],[x+side*.195,y,p.z],.021,4,.021,8);
+    tube([x+side*.184,y,p.z],[x+side*.194,y,p.z],.021,4,.021,8);
     group(`gunnery.recoil.${gunId}`,'hull',recoilStart,{type:'gun-recoil',gunId,axis:[side,0,0]});
     // The hinge and raised leaf retain the curved sheer and tumblehome of the
     // opening. A flat rectangle across the bow separated from its gunport.
@@ -100,7 +100,10 @@ export function createVictoryMesh({groups,parts}={}){
       const raised=q=>{const v=hinge(q);v[0]+=side*.17;v[1]+=.085;return v;};
       quad(hinge(z),raised(z),raised(Z),hinge(Z),20);
     }
-    for(const z of [p.z-.068,p.z+.068])rope([x+side*.12,hi+.075,z],[x+side*.08,hi+.22,z],.004,3);
+    for(const z of [p.z-.068,p.z+.068]){
+      const yTop=hi+.22,xHull=side*victoryHullHalfWidth(z,yTop);
+      rope([x+side*.12,hi+.075,z],[xHull,yTop,z],.004,3);
+    }
     group(`gun.${p.deck}.${side<0?'port':'starboard'}.${index}`,'hull',start);
   }
   function deck(firstStation,lastStation,height,node){
@@ -180,11 +183,11 @@ export function createVictoryMesh({groups,parts}={}){
       group(`frames.beams.${id}`,'hull',bStart);
     }
   }
-  // Copper-lined Grand Magazine (forward hold), After Magazine, and amidships Shot Locker below the orlop deck.
+  // Copper-lined Grand Magazine (forward hold), After Magazine, and amidships Shot Locker framed solidly up to the orlop deck.
   for(const [magId,z0,z1,yBot,yTop,wFrac,matWall]of [
-    ['magazine.grand',-4.05,-2.55,-.72,-.22,.64,24],
-    ['magazine.aft',2.65,3.65,-.66,-.20,.58,24],
-    ['magazine.shot_locker',-.55,.55,-.76,-.26,.48,1],
+    ['magazine.grand',-4.05,-2.55,-.72,-.39,.64,24],
+    ['magazine.aft',2.65,3.65,-.66,-.39,.58,24],
+    ['magazine.shot_locker',-.55,.55,-.76,-.39,.48,1],
   ]){
     const mStart=out.length,zm=(z0+z1)*.5,sh=victorySheer(zm);
     const hw=Math.max(.18,victoryHullHalfWidth(zm,yTop+sh)*wFrac);
@@ -193,7 +196,7 @@ export function createVictoryMesh({groups,parts}={}){
       const rows=magId==='magazine.grand'?4:2;
       for(let r=0;r<rows;r++){
         const rz=z0+.18+(z1-z0-.36)*(r+.5)/rows;
-        box([-hw*.82,yBot+sh+.04,rz-.08],[hw*.82,yTop+sh-.04,rz+.08],1);
+        box([-hw,yBot+sh,rz-.08],[hw,yTop+sh,rz+.08],1);
       }
     }
     group(magId,'deck.main',mStart);
@@ -266,7 +269,10 @@ export function createVictoryMesh({groups,parts}={}){
     // Z, so the carriage wheels actually roll with the athwartships recoil.
     const rear=x-side*.25,front=x+side*.015,left=Math.min(rear,front),right=Math.max(rear,front);
     box([left,floor+.055,z-.082],[right,floor+.105,z+.082],24);
-    for(const sign of[-1,1])box([left,floor+.09,z+sign*.073-.013],[right,floor+.18,z+sign*.073+.013],24);
+    const cheekTop=Math.max(floor+.18,y+.005);
+    for(const sign of[-1,1])box([left,floor+.09,z+sign*.073-.013],[right,cheekTop,z+sign*.073+.013],24);
+    // Trunnion bar seating the gun barrel solidly into both wooden carriage cheeks.
+    box([x-side*.08,y-.024,z-.082],[x-side*.03,y+.012,z+.082],3);
     for(const ax of[x-side*.21,x-side*.005]){
       tube([ax,floor+.042,z-.12],[ax,floor+.042,z+.12],.013,3,.013,8);
       for(const sign of[-1,1])tube([ax,floor+.042,z+sign*.095],[ax,floor+.042,z+sign*.126],.042,1,.042,8);
@@ -357,12 +363,27 @@ export function createVictoryMesh({groups,parts}={}){
       for(const [Y,r]of [[y-.145,.016],[y+.16,.018]])for(let i=0;i<5;i++)tube(point(5.28+(end-5.28)*i/5,Y,.145),point(5.28+(end-5.28)*(i+1)/5,Y,.145),r,25,r,5,undefined,true);
     }
   }
-  // Gilded crest and simple carved scroll rhythm are authored ornaments.
-  const crown=rear(0,2.08,.235),crestZ=crown[2];
-  ring([0,crown[1]+.12,crestZ],.13,.028,25,'z',20);
-  for(const side of [-1,1])for(let i=0;i<5;i++){
-    const x=side*(.3+i*.19),roof=rear(x/(hullPoint(6,2.08,1)[0]+.12),2.08,.235);
-    tube([x-.055,roof[1]-.015,roof[2]],[x+.055,roof[1]+.035,roof[2]],.021,25,.013,6);
+  // Sculpted Georgian arched taffrail pediment, Royal coat-of-arms escutcheon, and triple hexagonal poop stern lanterns.
+  const crown=rear(0,2.08,.235);
+  for(let i=0;i<8;i++){
+    const a=-.82+1.64*i/8,b=-.82+1.64*(i+1)/8;
+    const archY=f=>2.08+.12*(1-f*f/.68);
+    const pA=rear(a,archY(a),.225),pB=rear(b,archY(b),.225),bA=rear(a,2.07,.225),bB=rear(b,2.07,.225);
+    quad(bA,bB,pB,pA,20);
+    tube(pA,pB,.019,25,.019,5,undefined,true);
+  }
+  const crestC=[0,crown[1]+.065,crown[2]+.012];
+  for(let i=0;i<6;i++){
+    const a=i*Math.PI/3,b=(i+1)*Math.PI/3;
+    tri(crestC,[crestC[0]+.105*Math.cos(a),crestC[1]+.095*Math.sin(a),crestC[2]],[crestC[0]+.105*Math.cos(b),crestC[1]+.095*Math.sin(b),crestC[2]],25);
+  }
+  for(const [lxFrac,lScale] of [[-.52,.82],[0,1.0],[.52,.82]]){
+    const base=rear(lxFrac,2.08+.09*(1-lxFrac*lxFrac/.68),.21);
+    const tip=[base[0],base[1]+.11*lScale,base[2]+.13*lScale];
+    tube([base[0],base[1]-.04,base[2]-.03],tip,.011,3,.009,4,undefined,true);
+    tube(tip,[tip[0],tip[1]+.11*lScale,tip[2]],.042*lScale,11,.052*lScale,6,undefined,true);
+    tube([tip[0],tip[1]-.015*lScale,tip[2]],[tip[0],tip[1]+.012*lScale,tip[2]],.032*lScale,25,.046*lScale,6);
+    tube([tip[0],tip[1]+.105*lScale,tip[2]],[tip[0],tip[1]+.175*lScale,tip[2]],.056*lScale,25,.010*lScale,6);
   }
   group('stern.galleries','hull',sternStart);
   // A shaped sternpost/deadwood fillet joins the raked underwater transom to
@@ -526,7 +547,10 @@ export function createVictoryMesh({groups,parts}={}){
       const p=t=>[x+side*half*Math.sin(Math.PI*t)**.55,y,z-L+2*L*t];tube(p(i/20),p((i+1)/20),.016,1,.016,6);
     }
     for(let Z=z-1;Z<z+1.1;Z+=.38){const w=half*Math.sin(Math.PI*(Z-z+L)/(2*L))**.55;box([x-w+.02,y-.05,Z-.035],[x+w-.02,y-.025,Z+.035],1);}
-    for(const Z of [z-.9,z+.9])box([x-.34,VICTORY_DESIGN.decks.main+.04,Z-.04],[x+.34,VICTORY_DESIGN.decks.main+.16,Z+.04],1);
+    for(const Z of [z-.9,z+.9]){
+      const deckY=VICTORY_DESIGN.decks.main+victorySheer(Z);
+      box([x-.34,deckY-.01,Z-.04],[x+.34,deckY+.16,Z+.04],1);
+    }
     group('boat.waist.'+boatIndex,'deck.main',start);
   }
   // Lower masts, overlapping topmasts and topgallants, open fighting tops,
@@ -541,12 +565,18 @@ export function createVictoryMesh({groups,parts}={}){
     // Topmast and topgallant mast are bare spars (material 10); the lower mast is painted.
     tube(victoryMastPoint(index,m.platform-.25),victoryMastPoint(index,m.topmastPlatform+.3),m.radius*.58,10,m.radius*.34,14);
     tube(victoryMastPoint(index,m.topmastPlatform-.22),victoryMastPoint(index,m.height),m.radius*.29,10,.015,10);
-    for(let y=foot[1]+.25;y<m.platform;y+=.3){const p=victoryMastPoint(index,y);ring(p,m.radius*.97,.009,20,'y',12);}
+    for(let y=foot[1]+.25;y<m.platform;y+=.3){
+      const p=victoryMastPoint(index,y),tH=Math.max(0,Math.min(1,(y-foot[1])/(m.platform+.48-foot[1])));
+      ring(p,m.radius*(.95-.23*tH),.009,20,'y',10);
+    }
     for(const [height,r]of [[m.platform,.53],[m.topmastPlatform,.29]]){
       const p=victoryMastPoint(index,height),corners=Array.from({length:8},(_,i)=>{const a=i*Math.PI/4;return [Math.cos(a)*r,height,p[2]+Math.sin(a)*r*.72];});
       for(let i=0;i<8;i++)tri(p,corners[i],corners[(i+1)%8],20);
       for(let i=0;i<8;i++)tube(corners[i],corners[(i+1)%8],.022,20,.022,6);
-      for(const x of [-r*.55,r*.55])tube([x,height-.07,p[2]-.3],[x,height-.07,p[2]+.3],.025,1,.025,8);
+      // Trestletrees & crosstrees seated directly against the fighting-top underside and mast cheeks.
+      const trY=height-.024;
+      for(const x of [-r*.48,r*.48])tube([x,trY,p[2]-r*.55],[x,trY,p[2]+r*.55],.024,1,.024,6,undefined,true);
+      for(const dz of [-r*.32,r*.32])tube([-r*.56,trY,p[2]+dz],[r*.56,trY,p[2]+dz],.022,1,.022,6,undefined,true);
       if(height===m.platform)for(let i=0;i<5;i++){
         const a=i/4*Math.PI,c=[Math.cos(a)*r,height,p[2]+Math.sin(a)*r*.72];
         tube(c,add(c,[0,.15,0]),.013,20,.013,5);
@@ -573,15 +603,21 @@ export function createVictoryMesh({groups,parts}={}){
       const top=victoryMastPoint(index,m.platform+.25),roots=[];
       for(let k=0;k<7;k++){
         const {root}=victoryShroud(index,side,k),[x,y,z]=root;roots.push(root);
-        tube([x,y,z],[x,y+.07,z],.045,20,.045,8);
+        tube([x,y,z],[x,y+.07,z],.045,20,.045,6);
+        // Wrought-iron chainplate bolting each deadeye cleanly down along the hull side to the wales.
+        const botY=y-.46,botX=side*(victoryHullHalfWidth(z,botY)+.012);
+        tube([x,y,z],[botX,botY,z],.013,3,.011,4,undefined,true);
       }
+      const s0=victoryShroud(index,side,0),s6=victoryShroud(index,side,6);
       for(let rung=1;rung<29;rung++){
-        const t=rung/29,a=roots[0].map((x,j)=>x+(top[j]-x)*t),b=roots.at(-1).map((x,j)=>x+(top[j]-x)*t);
+        const t=rung/29,a=s0.root.map((x,j)=>x+(s0.top[j]-x)*t),b=s6.root.map((x,j)=>x+(s6.top[j]-x)*t);
         rope(a,b,.0047,2);
       }
-      const upper=victoryMastPoint(index,m.topmastPlatform+.18),p=victoryMastPoint(index,m.platform);
+      const u0=victoryShroud(index,side,0,true),u3=victoryShroud(index,side,3,true);
       for(let rung=1;rung<18;rung++){
-        const t=rung/18,root=p[2]+m.shrouds.upperStart,a=[side*.43*(1-t),p[1]+(upper[1]-p[1])*t,root+(upper[2]-root)*t],b=[...a];b[2]+=3*m.shrouds.upperStep*(1-t);rope(a,b,.004,2);
+        const t=rung/18;
+        const a=u0.root.map((v,j)=>v+(u0.top[j]-v)*t),b=u3.root.map((v,j)=>v+(u3.top[j]-v)*t);
+        rope(a,b,.004,2);
       }
     }
     for(const line of VICTORY_STANDING_LINES.filter(l=>l.mast===index))rope(line.a,line.b,line.radius,20);

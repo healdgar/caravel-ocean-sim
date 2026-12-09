@@ -694,9 +694,9 @@ export function sternEnsignDesignStation(boat = {}) {
   }
   const z = Math.max(hullEndZ + 0.08, aftSailZ + 0.22);
   const sternDeckZ = hullEndZ - 0.05;
-  const railLift = modelId === 'santa-maria' || modelId === 'pinta' ? 0.38 : 0.45;
+  const railLift = modelId === 'gipsy-moth-iv' ? 0.14 : (modelId === 'santa-maria' || modelId === 'pinta' ? 0.38 : 0.45);
   const y = modelDeck(boat, sternDeckZ) + railLift;
-  const outlickerSpan = Math.max(0.38, z - hullEndZ + 0.28);
+  const outlickerSpan = Math.max(0.42, z - hullEndZ + 0.32);
   const showEnsign = modelId === 'taino-canoe' ? 0 : 1;
   return { x: 0, y, z, aftSailZ, hullEndZ, outlickerSpan, showEnsign };
 }

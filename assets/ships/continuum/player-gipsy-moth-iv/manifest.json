@@ -6,22 +6,22 @@
  "model": "gipsy-moth-iv",
  "label": "Gipsy Moth IV · 1966",
  "source": {
-  "vertices": 24653,
-  "indices": 80019,
+  "vertices": 24741,
+  "indices": 80247,
   "shards": 132,
-  "key": "3b21b85ac8607fb24a446ee10fd349abbf67a21b0f6982c0492750b2371c1381",
+  "key": "4adddb68c65cbd1a17f5a5d24e82cd6e74be16e6b5480164f32a9c7149456505",
   "surface": {
-   "area": 180.43018283489008,
+   "area": 183.21710680241816,
    "centroid": [
-    0.0002822098054841377,
-    1.588452205506474,
-    0.38897055297413924
+    0.00027791708448035937,
+    1.5671247882471104,
+    0.4052822105278969
    ],
    "materials": {
     "0": 24.811459666136535,
-    "1": 5.9488386180866675,
+    "1": 8.720387425192596,
     "2": 4.439917796937319,
-    "3": 10.428597120556974,
+    "3": 10.44397222770205,
     "6": 0.21839994187635625,
     "7": 0.2416815680597473,
     "10": 1.9970961636128302,
@@ -32,8 +32,8 @@
     "17": 0.30089832598138555,
     "18": 0.8969321399155001,
     "23": 72.0327219788208,
-    "25": 0.2676825767830811,
-    "29": 3.9317269577076104,
+    "25": 0.2676825779826929,
+    "29": 3.93172700978522,
     "30": 0.577084493570517
    }
   },
@@ -51,7 +51,7 @@
  },
  "clusters": {
   "count": 747,
-  "triangles": 48876,
+  "triangles": 48977,
   "levels": 11,
   "roots": 195,
   "groups": 301,
@@ -73,7 +73,7 @@
     "count": 1,
     "dropped": 0,
     "genus": 1,
-    "surfaceTriangles": 552528
+    "surfaceTriangles": 552312
    },
    {
     "kind": "canvas",
@@ -86,19 +86,19 @@
     "count": 3,
     "dropped": 0,
     "genus": 0,
-    "surfaceTriangles": 458632
+    "surfaceTriangles": 458816
    }
   ],
   "baseTriangles": 8000,
   "baseVertices": 4006,
   "baseError": 0.1569,
   "baseGeometric": 0.0506,
-  "steps": 3999,
+  "steps": 4000,
   "coreTriangles": 4,
-  "depth": 10,
+  "depth": 11,
   "errorRange": [
-   0.1569,
-   42.6167
+   0.2131,
+   53.6416
   ],
   "inflateMax": 0.6461,
   "euler": 6,
@@ -107,16 +107,16 @@
  "splat": {
   "centre": [
    -0.0105,
-   5.9985,
-   2.0474
+   5.9986,
+   2.0476
   ],
-  "ry": 8.4753,
-  "rxSide": 4.9675,
-  "rxEnd": 0.4235,
+  "ry": 8.4752,
+  "rxSide": 4.9686,
+  "rxEnd": 0.4254,
   "colour": [
-   0.57153,
-   0.49856,
-   0.40432
+   0.572,
+   0.49876,
+   0.40421
   ]
  },
  "bound": {
@@ -130,21 +130,21 @@
  "poses": 7,
  "files": {
   "body.bin": {
-   "bytes": 1724204,
-   "sha256": "01f625ed1941e3843a11aa56e6dfcd8aaa4851d90ed5059d6b71356db22d5cc5",
+   "bytes": 1727544,
+   "sha256": "2c244dfaedc0862cad01fa7b9ec2c1c9ddf617c031a2a72e77924ac0e348ec47",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 600082,
-    "sha256": "7da30034acaf3fe5b4f25d2638b3e60993013a04b5c519945b47ea4f9caa00c5"
+    "bytes": 602594,
+    "sha256": "97150dbcf132136ffbe374f03753f545cb1c46c41acac83136e8861e58e55b6d"
    }
   },
   "corners.bin": {
-   "bytes": 320076,
-   "sha256": "37c52db1627c082e08af6b101637e8c58a21bc6109ea458d1bf7ae66d9bc898d",
+   "bytes": 320988,
+   "sha256": "545cf847ac25911a76d9f77cf8829e9e28b91bbfb502afed563c37a4b34af0b2",
    "gzip": {
     "file": "corners.bin.gz",
-    "bytes": 93259,
-    "sha256": "a3d49e04e58ce15cf10558c799b14e7d882656e562598eef66c5560345de55c2"
+    "bytes": 93575,
+    "sha256": "7713d7bf93768fa788e6ec698a293493693b205a19c2fe6f8b1d485cf6abcfd8"
    }
   }
  }

@@ -2357,7 +2357,7 @@ function buildArchetypeData(index) {
   // River barges drop masts, standing/running rigging, unused benches, and all old galley oar geometry (rebuilt in neutral sweep=0 rest pose).
   let dropRegex = null;
   if (spec.index === 4) {
-    dropRegex = /^(?:(?:mast|yard|sail|rig|lookout|flag|anchor)(?:\.|$)|helm\.steering-oar|rowing\.(?:station|propulsor)\.rower\.)/i;
+    dropRegex = /^(?:(?:mast|yard|sail|rig|lookout|flag|anchor)(?:\.|$)|hull\.mast-partner(?:\.|$)|helm\.steering-oar|rowing\.(?:station|propulsor)\.rower\.)/i;
     const d = rowingDesign('lusoria');
     const sxBase = d.runtime.beam / d.frame.beam;
     const floorLiftDesign = BARGE_FLOOR_LIFT_METRES / (designScale0[1] || 1);

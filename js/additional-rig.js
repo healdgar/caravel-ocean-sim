@@ -40,7 +40,8 @@ export function additionalRigContext(id){
   for(const [index,m]of d.masts.entries()){
     const top=mastPoint(index,m.height*.72);
     for(const side of [-1,1])for(let j=0;j<4;j++){
-      const z=Math.min(5.55,m.z+.28+j*.27),a=[side*(additionalDeckWidth(id,z)+.035),additionalDeck(id,z)+.05,z];
+      const z=Math.min(5.55,m.z+.28+j*.27),ySh=additionalDeck(id,z)+.06;
+      const a=[side*(additionalHullWidth(id,z,ySh)+.018),ySh,z];
       supports.push({a,b:top,r:.010,mast:index,side,kind:'shroud'});
     }
     const stayZ=index===0?-7.8:d.masts[index-1].z-.45;
