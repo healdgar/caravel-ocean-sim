@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fitLandShadow, landShadowRadiusStep, landShadowRelief, landShadowReliefStep, LAND_SHADOW_RADII, LAND_SHADOW_RELIEF_SPANS, LAND_SHADOW_RESOLUTION } from '../js/shadows.js';
-import { SHADOW_SAMPLE, SCENE_SHADOW_SAMPLE, LAND_SEA_SHADOW_BAKE } from '../js/wgsl/shadows.js';
+import { SHADOW_SAMPLE, SCENE_SHADOW_SAMPLE, LAND_SEA_SHADOW_BAKE, LAND_CLOTH_SHADOW } from '../js/wgsl/shadows.js';
 import { TERRAIN_LAND, TERRAIN_CITY } from '../js/wgsl/terrain.js';
 import { forestContinuumStandWGSL, forestContinuumMaterial } from '../js/wgsl/forest-continuum.js';
 import { continuumModuleWGSL } from '../js/wgsl/continuum-cut.js';
@@ -190,4 +190,32 @@ test('continuum shadow masks hash world-anchored light texels (never v.position.
   assert.match(SCENE_SHADOW_SAMPLE, /seaSurfaceLandShadow\(world\)/, 'ocean surface receives baked land/trade-vessel shadows');
   assert.match(SCENE_SHADOW_SAMPLE, /seaBodyLandShadow\(world,normal,view,variance\)/, 'ocean body receives baked land/trade-vessel shadows');
   assert.match(LAND_SEA_SHADOW_BAKE, /textureDimensions\(canvasShadow\)/, 'land sea shadow bake indexes half-res canvasShadow with its own dimensions');
+});
+
+test('near-cascade cloth and solid shadows refine trade vessels and nearby masonry with zero extra cloth textures', () => {
+  assert.match(LAND_CLOTH_SHADOW, /fn landNearClothShadow\(uv:vec2f,depth:f32\)->vec3f/, 'shared WGSL exposes near-cascade cloth shadow lookup');
+  assert.match(LAND_CLOTH_SHADOW, /let base=1\+side\*side;/, 'near cloth shares the packed storage buffer right after header + far cloth');
+  assert.match(LAND_CLOTH_SHADOW, /0\.75-t\.x\*t\.x/, 'near cloth uses a C1 quadratic B-spline 3x3 filter');
+
+  const shipView = continuumModuleWGSL({ pass: 'view', material: TRADE_VESSEL_CONTINUUM_MATERIAL });
+  assert.match(shipView, /@group\(0\) @binding\(25\) var<uniform> landNearSH: ShadowFrame;/, 'trade vessels bind near shadow frame');
+  assert.match(shipView, /@group\(0\) @binding\(26\) var landNearShadow: texture_depth_2d;/, 'trade vessels bind near shadow depth map');
+  assert.match(shipView, /fn tradeNearShadowSample\(/, 'trade vessels sample the high-res near cascade');
+  assert.match(shipView, /landNearClothShadow\(uvN,\s*nearClothZ\)/, 'trade vessels sample C1 near cloth shadows for flags and sails');
+  assert.match(shipView, /if \(nearRes\.w >= 0\.999\)/, 'trade vessels skip far-cascade reads when fully inside the near cascade');
+
+  for (const src of [TERRAIN_LAND, TERRAIN_CITY]) {
+    assert.match(src, /let nearCloth=landNearClothShadow\(uvN,refN\);/, 'land and city near cascade includes crisp cloth shadows');
+    assert.match(src, /if\(nearRes\.w>=0\.999\)\{/, 'land and city skip far-cascade reads inside the near cascade');
+  }
+
+  const selectCode = continuumModuleWGSL({ pass: 'select' });
+  assert.match(selectCode, /let nearCascadeMix=select\(0\.0,1\.0-smoothstep\(24\.0,42\.0,nearDist\),SH\.texel\.z>0\.5\);/, 'near cascade refines shadow caster clusters radially without depending on camera yaw or focal length');
+
+  const terrainJs = fs.readFileSync(new URL('../js/terrain.js', import.meta.url), 'utf8');
+  assert.match(terrainJs, /createTradeVessels\(\{[^}]*shadowUniform:activeLandShadows\.uniform/, 'trade vessels bind activeLandShadows.uniform so near-cascade shadow passes project with nearUniform');
+
+  const shadowsJs = fs.readFileSync(new URL('../js/shadows.js', import.meta.url), 'utf8');
+  assert.match(shadowsJs, /nearClothPacked = castCloth\(encoder, profiler, drawCloth, true, false\);/, 'land shadows cast near cloth before switching uniform to farUniform');
+  assert.match(shadowsJs, /size: \(1 \+ clothTexels \* 2\) \* 8,/, 'packed cloth buffer holds header + far + near cascades in one storage buffer');
 });

@@ -18,18 +18,49 @@ struct ShadowFrame { lightView:mat4x4f, origin:vec4f, sun:vec4f, texel:vec4f };
 // place in the map.
 export const LAND_CLOTH_SHADOW = /* wgsl */ `
 @group(0) @binding(24) var<storage,read> landCanvasShadow:array<vec2u>;
-fn landClothShadow(uv:vec2f,depth:f32)->vec3f {
-  let count=arrayLength(&landCanvasShadow);
-  if(count<=1u){return vec3f(1.0);}
-  let side=i32(round(sqrt(f32(count))));
+fn landClothSample2x2(uv:vec2f,depth:f32,side:i32,base:i32)->vec3f {
   let texel=uv*f32(side)-0.5;let cell=vec2i(floor(texel));let phase=fract(texel);
   var light=vec3f(0.0);
   for(var corner=0;corner<4;corner++){
     let step=vec2i(corner&1,corner>>1u);
     let weight=select(1.0-phase.x,phase.x,step.x==1)*select(1.0-phase.y,phase.y,step.y==1);
     let at=clamp(cell+step,vec2i(0),vec2i(side-1));
-    let cloth=landCanvasShadow[at.y*side+at.x];
+    let cloth=landCanvasShadow[base+at.y*side+at.x];
     light+=select(vec3f(1.0),unpack4x8unorm(cloth.x).rgb,bitcast<f32>(cloth.y)<depth)*weight;
+  }
+  return light;
+}
+fn landClothShadow(uv:vec2f,depth:f32)->vec3f {
+  let count=arrayLength(&landCanvasShadow);
+  if(count<=1u){return vec3f(1.0);}
+  let side=i32(landCanvasShadow[0].x);
+  if(side<=0||count<u32(1+side*side)){return vec3f(1.0);}
+  return landClothSample2x2(uv,depth,side,1);
+}
+// High-resolution near-cascade cloth shadow (C1-smooth 3x3 quadratic B-spline PCF over 9 L1-cached
+// storage reads, zero extra sampled textures) for crisp, stair-step-free flag and sail shadows on
+// nearby trade vessels, decks, and harbor masonry.
+fn landNearClothShadow(uv:vec2f,depth:f32)->vec3f {
+  let count=arrayLength(&landCanvasShadow);
+  if(count<=1u){return vec3f(1.0);}
+  let hdr=landCanvasShadow[0];
+  let side=i32(hdr.x);
+  if(hdr.y==0u||side<=0||count<u32(1+side*side*2)){return vec3f(1.0);}
+  let base=1+side*side;
+  let p=uv*f32(side);
+  let c=vec2i(floor(p));
+  let t=fract(p)-0.5;
+  let wx=vec3f(0.5*(0.5-t.x)*(0.5-t.x),0.75-t.x*t.x,0.5*(0.5+t.x)*(0.5+t.x));
+  let wy=vec3f(0.5*(0.5-t.y)*(0.5-t.y),0.75-t.y*t.y,0.5*(0.5+t.y)*(0.5+t.y));
+  let hi=vec2i(side-1);
+  var light=vec3f(0.0);
+  for(var oy=-1;oy<=1;oy++){
+    let row=clamp(c.y+oy,0,hi.y)*side+base;
+    let wyi=wy[oy+1];
+    for(var ox=-1;ox<=1;ox++){
+      let cloth=landCanvasShadow[row+clamp(c.x+ox,0,hi.x)];
+      light+=select(vec3f(1.0),unpack4x8unorm(cloth.x).rgb,bitcast<f32>(cloth.y)<depth)*(wx[ox+1]*wyi);
+    }
   }
   return light;
 }

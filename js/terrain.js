@@ -1873,7 +1873,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     return herds;
   }).catch(error=>{console.error('livestock herds',error);return null;}):Promise.resolve(null);
   let pendingTradeSharedCrew=options?.sharedCrew??null;
-  const startTradeVessels=()=>proceduralPack?createTradeVessels({device,format,samples,shader,computePipe,oceanBridge,coastalField,resources:nearResources,clouds,shadowFormat:activeLandShadows.format,sharedCrew:pendingTradeSharedCrew,submerged:submerged??null,isMobile}).then(tv=>{
+  const startTradeVessels=()=>proceduralPack?createTradeVessels({device,format,samples,shader,computePipe,oceanBridge,coastalField,resources:nearResources,clouds,shadowUniform:activeLandShadows.uniform,shadowFormat:activeLandShadows.format,sharedCrew:pendingTradeSharedCrew,submerged:submerged??null,isMobile}).then(tv=>{
     if(terrainDisposed){tv?.destroy?.();return null;}
     tradeVessels=tv;
     if(tradeVessels&&pendingTradeSharedCrew)tradeVessels.setSharedCrew?.(pendingTradeSharedCrew);

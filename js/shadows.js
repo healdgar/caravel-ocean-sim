@@ -219,20 +219,22 @@ export const LAND_SHADOW_FORMAT = 'depth32float';
 export const LAND_SHADOW_RESOLUTION = 2048;
 export const LAND_SHADOW_NEAR_RADIUS = 38;
 export const LAND_SHADOW_NEAR_MAX_CAM_DIST = 165;
-// The land's canvas map packed for its receivers in one storage buffer, row by row (js/wgsl/shadows.js
-// LAND_CLOTH_SHADOW): each texel what the canvas there lets through (rgb, unorm8, coverage taken out) and the canvas's
-// depth (f32 bits). A buffer, not a texture, so it takes none of a receiver's sixteen sampled textures.
+// The land's canvas maps (far + near cascade) packed for receivers in one storage buffer (js/wgsl/shadows.js
+// LAND_CLOTH_SHADOW): entry 0 is a header vec2u(side, nearValid), followed by far cloth [1 .. N] and near cloth
+// [1 + N .. 2N]. Both cascades reuse the same render-target textures (zero extra texture VRAM or receiver slots).
 const LAND_CLOTH_PACK_WGSL = /* wgsl */ `
 @group(0) @binding(0) var clothDepth:texture_depth_2d;
 @group(0) @binding(1) var clothColour:texture_2d<f32>;
 @group(0) @binding(2) var<storage,read_write> clothPacked:array<vec2u>;
+@group(0) @binding(3) var<uniform> packCfg:vec4u;
 @compute @workgroup_size(8,8) fn landClothPack(@builtin(global_invocation_id) id:vec3u) {
   let size=textureDimensions(clothDepth);
   if(id.x>=size.x||id.y>=size.y){return;}
+  if(id.x==0u&&id.y==0u&&packCfg.w!=0u){clothPacked[0]=vec2u(packCfg.y,packCfg.z);}
   let at=vec2i(id.xy);
   let colour=textureLoad(clothColour,at,0);
   let through=select(vec3f(1.0),clamp(colour.rgb/max(colour.a,0.000001),vec3f(0.0),vec3f(1.0)),colour.a>0.000001);
-  clothPacked[id.y*size.x+id.x]=vec2u(pack4x8unorm(vec4f(through,1.0)),bitcast<u32>(textureLoad(clothDepth,at,0)));
+  clothPacked[packCfg.x+id.y*packCfg.y+id.x]=vec2u(pack4x8unorm(vec4f(through,1.0)),bitcast<u32>(textureLoad(clothDepth,at,0)));
 }
 `;
 const landClothPackPipelines = new WeakMap();
@@ -279,19 +281,35 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
     format: 'rgba16float',
     usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING,
   });
-  // Initialize packed cloth buffer at creation to (through=(1,1,1,1), depth=1.0) so receivers read "no cloth" from
-  // frame 0 with zero synchronous pipeline compilation or init command submission.
+  // Initialize packed cloth buffer at creation: header=(clothResolution, 0), followed by far [1..N] and near [1+N..2N]
+  // filled with (through=(1,1,1,1), depth=1.0) so receivers read "no cloth" from frame 0 with zero extra textures.
+  const clothTexels = clothResolution * clothResolution;
   const packed = device.createBuffer({
     label: 'land canvas shadow packed',
-    size: clothResolution * clothResolution * 8,
+    size: (1 + clothTexels * 2) * 8,
     usage: B.STORAGE,
     mappedAtCreation: true,
   });
   if (typeof packed.getMappedRange === 'function') {
     const init = new Uint32Array(packed.getMappedRange());
-    for (let i = 0; i < init.length; i += 2) { init[i] = 0xffffffff; init[i + 1] = 0x3f800000; }
+    init[0] = clothResolution;
+    init[1] = 0;
+    for (let i = 2; i < init.length; i += 2) { init[i] = 0xffffffff; init[i + 1] = 0x3f800000; }
     packed.unmap();
   }
+  const makePackCfg = (label, vals) => {
+    const buf = device.createBuffer({ label, size: 16, usage: B.UNIFORM | B.COPY_DST, mappedAtCreation: true });
+    if (typeof buf.getMappedRange === 'function') {
+      new Uint32Array(buf.getMappedRange()).set(vals);
+      buf.unmap();
+    } else {
+      device.queue.writeBuffer(buf, 0, new Uint32Array(vals));
+    }
+    return buf;
+  };
+  const nearPackCfg = makePackCfg('land near cloth pack cfg', [1 + clothTexels, clothResolution, 1, 0]);
+  const farPackWithNearCfg = makePackCfg('land far+near cloth pack cfg', [1, clothResolution, 1, 1]);
+  const farPackOnlyCfg = makePackCfg('land far-only cloth pack cfg', [1, clothResolution, 0, 1]);
   const solidView = solid.createView();
   const nearSolidView = nearSolid.createView();
   const canvasView = canvas.createView();
@@ -313,25 +331,43 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
     colorAttachments: [{ view: transmissionView, clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' }],
     depthStencilAttachment: { view: canvasView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
   };
-  let pack = null, packGroup = null;
+  let pack = null, nearPackGroup = null, farPackWithNearGroup = null, farPackOnlyGroup = null;
   requestLandClothPackPipeline(device).then((compiled) => {
     if (destroyed) return;
     pack = compiled;
-    packGroup = device.createBindGroup({
-      label: 'land canvas shadow pack', layout: pack.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: canvasView }, { binding: 1, resource: transmissionView }, { binding: 2, resource: { buffer: packed } }],
+    const layout = pack.getBindGroupLayout(0);
+    const makeGroup = (label, cfgBuf) => device.createBindGroup({
+      label, layout,
+      entries: [
+        { binding: 0, resource: canvasView },
+        { binding: 1, resource: transmissionView },
+        { binding: 2, resource: { buffer: packed } },
+        { binding: 3, resource: { buffer: cfgBuf } },
+      ],
     });
+    nearPackGroup = makeGroup('land near canvas shadow pack', nearPackCfg);
+    farPackWithNearGroup = makeGroup('land far+near canvas shadow pack', farPackWithNearCfg);
+    farPackOnlyGroup = makeGroup('land far-only canvas shadow pack', farPackOnlyCfg);
   }, () => {});
+  const nearClothDesc = {
+    label: 'land near canvas shadows',
+    colorAttachments: [{ view: transmissionView, clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' }],
+    depthStencilAttachment: { view: canvasView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+  };
+  const nearPackDesc = { label: 'land near canvas shadow pack' };
   const packDesc = { label: 'land canvas shadow pack' };
-  const castCloth = (encoder, profiler, drawCloth) => {
-    if (!pack || !packGroup) return false;
-    clothDesc.timestampWrites = profiler?.writes('Land canvas shadows');
-    const cloth = encoder.beginRenderPass(clothDesc);
+  const castCloth = (encoder, profiler, drawCloth, isNear, hasNear = false) => {
+    const group = isNear ? nearPackGroup : (hasNear ? farPackWithNearGroup : farPackOnlyGroup);
+    if (!pack || !group) return false;
+    const rDesc = isNear ? nearClothDesc : clothDesc;
+    const pDesc = isNear ? nearPackDesc : packDesc;
+    rDesc.timestampWrites = profiler?.writes(isNear ? 'Land near canvas shadows' : 'Land canvas shadows');
+    const cloth = encoder.beginRenderPass(rDesc);
     drawCloth?.(cloth);
     cloth.end();
-    packDesc.timestampWrites = profiler?.writes('Land canvas shadow pack');
-    const work = encoder.beginComputePass(packDesc);
-    work.setPipeline(pack); work.setBindGroup(0, packGroup);
+    pDesc.timestampWrites = profiler?.writes(isNear ? 'Land near canvas shadow pack' : 'Land canvas shadow pack');
+    const work = encoder.beginComputePass(pDesc);
+    work.setPipeline(pack); work.setBindGroup(0, group);
     work.dispatchWorkgroups(Math.ceil(clothResolution / 8), Math.ceil(clothResolution / 8));
     work.end();
     return true;
@@ -392,15 +428,20 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
       device.queue.writeBuffer(nearUniform, 0, nearData);
       device.queue.writeBuffer(uniform, 0, data);
     },
-    // `drawCasters(pass)` casts into the near cascade (when active) and the far cascade; `drawCloth(pass)` casts canvas.
+    // `drawCasters(pass)` casts into the near cascade (when active) and the far cascade; `drawCloth(pass)` casts canvas
+    // into the near cascade first (reusing the cloth render target) and then the far cascade (preserving far views for sea bake).
     encode(encoder, profiler, drawCasters, drawCloth = null) {
       if (!data[19]) return;
+      let nearClothPacked = false;
       if (nearData[19] > 0.5) {
         encoder.copyBufferToBuffer(nearUniform, 0, uniform, 0, 112);
         nearPassDesc.timestampWrites = profiler?.writes('Land near shadows');
         const nearPass = encoder.beginRenderPass(nearPassDesc);
         drawCasters?.(nearPass);
         nearPass.end();
+        if (drawCloth) {
+          nearClothPacked = castCloth(encoder, profiler, drawCloth, true, false);
+        }
         encoder.copyBufferToBuffer(farUniform, 0, uniform, 0, 112);
       }
       passDesc.timestampWrites = profiler?.writes('Land shadows');
@@ -408,7 +449,7 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
       drawCasters?.(pass);
       pass.end();
       if (!drawCloth && !clothHeld) return;
-      if (castCloth(encoder, profiler, drawCloth)) clothHeld = Boolean(drawCloth);
+      if (castCloth(encoder, profiler, drawCloth, false, nearClothPacked)) clothHeld = Boolean(drawCloth);
     },
     bind(pipe, groupIndex = 1) {
       return device.createBindGroup({
@@ -430,6 +471,9 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
       canvas.destroy();
       transmission.destroy();
       packed.destroy();
+      nearPackCfg.destroy();
+      farPackWithNearCfg.destroy();
+      farPackOnlyCfg.destroy();
       uniform.destroy();
       farUniform.destroy();
       nearUniform.destroy();

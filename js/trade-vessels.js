@@ -6480,6 +6480,8 @@ const tradeVesselContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + RAIN
 @group(0) @binding(19) var<uniform> landSH: ShadowFrame;
 @group(0) @binding(20) var landSolidShadow: texture_depth_2d;
 @group(0) @binding(21) var landShadowCompare: sampler_comparison;
+@group(0) @binding(25) var<uniform> landNearSH: ShadowFrame;
+@group(0) @binding(26) var landNearShadow: texture_depth_2d;
 ` + LAND_CLOTH_SHADOW;
 
 const tradeVesselContinuumRawWGSL = () => VESSEL_COLOURS_WGSL + /* wgsl */ `
@@ -6527,10 +6529,38 @@ fn tradeVesselContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVa
   (*v).colour = colour * colour;
 }
 
+fn tradeNearShadowSample(world: vec3f, nSun: vec3f, sinA: f32, slack: f32) -> vec4f {
+  if (landNearSH.origin.w < 0.5) { return vec4f(1.0, 1.0, 1.0, 0.0); }
+  let nTex = max(landNearSH.texel.x, 0.025);
+  let nOffset = nSun * (0.015 + nTex * 0.35 + nTex * 0.45 * sinA) + landNearSH.sun.xyz * (0.015 + nTex * 0.25);
+  let pN = landNearSH.lightView * vec4f(world - landNearSH.origin.xyz + nOffset, 1.0);
+  let uvN = pN.xy * vec2f(0.5, -0.5) + 0.5;
+  let edgeN = min(min(uvN.x, 1.0 - uvN.x), min(uvN.y, 1.0 - uvN.y));
+  let nearFade = smoothstep(0.0, 0.12, edgeN) * step(0.0, pN.z) * step(pN.z, 1.0);
+  if (nearFade <= 0.001) { return vec4f(1.0, 1.0, 1.0, 0.0); }
+  let nearDepth = max(landNearSH.sun.w, 1.0);
+  let refN = min(pN.z - (max(0.028, nTex * 0.72) + slack) / nearDepth, 0.99999);
+  let dimN = vec2i(textureDimensions(landNearShadow));
+  let fDimN = max(vec2f(dimN), vec2f(1.0));
+  let stepN = 0.85 / fDimN;
+  var nSum = 0.0;
+  let kW = array<f32, 3>(0.25, 0.5, 0.25);
+  for (var ky = 0; ky < 3; ky++) {
+    let oy = f32(ky - 1) * stepN.y;
+    for (var kx = 0; kx < 3; kx++) {
+      let ox = f32(kx - 1) * stepN.x;
+      nSum += textureSampleCompareLevel(landNearShadow, landShadowCompare, uvN + vec2f(ox, oy), refN) * (kW[kx] * kW[ky]);
+    }
+  }
+  let nearClothZ = min(pN.z - (0.05 + max(slack, 1.8 * nTex)) / nearDepth, 0.99999);
+  let nearCloth = landNearClothShadow(uvN, nearClothZ);
+  return vec4f(nSum * nearCloth, nearFade);
+}
+
 // The land's map at a point of her: what the solid casters leave of the sun, coloured by any canvas between, hers or
 // another's (LAND_CLOTH_SHADOW). slack: how far off her surface her own shadow's caster may stand (her varying).
-// Uses facing-corrected slope bias scaled to the land map's texel footprint and 4-tap PCF so neither curved sails
-// nor hull strakes suffer coarse-texel acne or backlit self-shadowing.
+// Uses the high-resolution near cascade (~5 cm solid + ~7.6 cm C1 B-spline cloth) within 38 m, smoothly blending
+// to the 4-tap PCF far cascade outside it.
 fn tradeShadowVis(world: vec3f, normal: vec3f, slack: f32) -> vec3f {
   if (landSH.origin.w < 0.5) { return vec3f(1.0); }
   let nl = dot(normal, landSH.sun.xyz);
@@ -6543,6 +6573,11 @@ fn tradeShadowVis(world: vec3f, normal: vec3f, slack: f32) -> vec3f {
   let at = p.xy * vec2f(0.5, -0.5) + 0.5;
   let edge = min(min(at.x, 1.0 - at.x), min(at.y, 1.0 - at.y));
   let fade = smoothstep(0.0, 0.06, edge) * step(0.0, p.z) * step(p.z, 1.0);
+  if (fade <= 0.0) { return vec3f(1.0); }
+  let nearRes = tradeNearShadowSample(world, nSun, sinA, slack);
+  if (nearRes.w >= 0.999) {
+    return mix(vec3f(1.0), nearRes.rgb, fade);
+  }
   let uv = clamp(at, vec2f(0.001), vec2f(0.999));
   let depth = max(landSH.sun.w, 1.0);
   let refZ = min(p.z - (0.08 + slack + texelM * 0.30) / depth, 0.99999);
@@ -6557,7 +6592,8 @@ fn tradeShadowVis(world: vec3f, normal: vec3f, slack: f32) -> vec3f {
   // itself in blocks of them; so canvas is weighed at least two cloth texels nearer the sun. A sail takes no
   // shadow of its own, and the deck and hull under it, metres off, take its colour whole.
   let clothZ = min(p.z - (0.12 + max(slack, 4.0 * texelM)) / depth, 0.99999);
-  return mix(vec3f(1.0), s * landClothShadow(uv, clothZ), fade);
+  let farVis = s * landClothShadow(uv, clothZ);
+  return mix(vec3f(1.0), mix(farVis, nearRes.rgb, nearRes.w), fade);
 }
 
 fn isWoodMat(m: u32) -> bool {
@@ -6916,7 +6952,7 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
 
   let sunDir = normalize(F.sunDir.xyz);
   let viewDir = normalize(tvEye - in.world);
-  let tvShadow = tradeShadowVis(in.world, n, in.state.z);
+  let tvShadow = tradeShadowVis(in.world, n, in.state.z + select(0.0, 0.24, isSail || isBunting));
   let sunVis = solarShadowVisibility(tvShadow);
   let sunRad = sunIlluminance() * sunVis;
   let nDotL = max(dot(n, sunDir), 0.0);
@@ -7838,6 +7874,7 @@ export async function createTradeVessels({
   coastalField = null,
   resources,
   clouds = null,
+  shadowUniform = null,
   shadowFormat = 'depth32float',
   sharedCrew = null,
   waterOptics = null,
@@ -8024,7 +8061,7 @@ export async function createTradeVessels({
   const makeScene = (curResources) => {
     const made = createContinuumScene({
       device, atlas, programs, capacity: MAX_TRADE_VESSELS, room, view, poses,
-      frame: bufferOf(curResources, 0), shadowUniform: bufferOf(curResources, 19), samples, label: 'trade vessel', profile: 'tradeVessels',
+      frame: bufferOf(curResources, 0), shadowUniform: shadowUniform ?? bufferOf(curResources, 19), samples, label: 'trade vessel', profile: 'tradeVessels',
     });
     if (tvCards) made.setCards(tvCards.atlas, tvCards.renderer, tvCards.bindings);
     return made;
@@ -8058,13 +8095,23 @@ export async function createTradeVessels({
   // The records the scene last sent, which its cut reads.
   let sentIntact = 0;
 
-  // The material's groups: the frame, the sky's light and the land's shadow set, its canvas map too (0); the oak, the
-  // damaged slots' hull damage and the neural material bank (1). The scene binds its own (2).
-  const SEEN_BINDINGS = [0, 1, 2, 3, 4, 19, 20, 21, 24];
+  // The material's groups: the frame, the sky's light and the land's shadow set (far + near cascades + packed cloth) (0);
+  // the oak, the damaged slots' hull damage and the neural material bank (1). The scene binds its own (2).
+  const SEEN_BINDINGS = [0, 1, 2, 3, 4, 19, 20, 21, 24, 25, 26];
+  let nearShadowFallbackBuf = null;
   const neuralPbr = sharedNeuralPbrBank(device, { autoLoad: typeof location !== 'undefined' });
   const seenEntries = (curResources) => {
     const byBinding = new Map(curResources);
-    return SEEN_BINDINGS.map((binding) => ({ binding, resource: byBinding.get(binding) }));
+    return SEEN_BINDINGS.map((binding) => {
+      let resource = byBinding.get(binding);
+      if (resource === undefined && binding === 25) {
+        nearShadowFallbackBuf ??= device.createBuffer({ label: 'trade vessel near shadow fallback', size: 112, usage: U_UNIFORM | U_COPY_DST });
+        resource = { buffer: nearShadowFallbackBuf };
+      } else if (resource === undefined && binding === 26) {
+        resource = byBinding.get(20);
+      }
+      return { binding, resource };
+    });
   };
   const group1For = (pipeline) => device.createBindGroup({
     layout: pipeline.getBindGroupLayout(1),
@@ -11065,7 +11112,7 @@ export async function createTradeVessels({
       tvCards = null;
       scene.destroy();
       for (const b of [
-        atlas, poses, hullDamageBuffer, waveParamsBuffer, vesselWaveInputBuffer, vesselHydroStateBuffer, swUniformFallbackBuffer, coastalWindowFallbackBuffer,
+        atlas, poses, hullDamageBuffer, waveParamsBuffer, vesselWaveInputBuffer, vesselHydroStateBuffer, swUniformFallbackBuffer, coastalWindowFallbackBuffer, nearShadowFallbackBuf,
         crewConfigBuffer, crewSrcInstancesBuffer, crewStationsBuffer, crewLooksBuffer,
         crewCountsBuffer, crewMoistureBuffer,
       ]) b?.destroy?.();

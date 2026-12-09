@@ -628,15 +628,15 @@ fn landShadowCoverage(world:vec3f)->f32{
   if(landSH.origin.w<0.5){return 0.0;}
   return landShadowCover(landSH.lightView*vec4f(world-landSH.origin.xyz,1.0));
 }
-// High-resolution near cascade (~4.9 cm/texel) with 4-tap PCSS blocker search and contact-hardening 9-tap PCF
-// penumbra, seamlessly blending into the far cascade across its outer 12% margin.
-fn landNearShadowSample(world:vec3f,normal:vec3f,nl:f32,facing:f32,sinA:f32)->vec2f{
-  if(landNearSH.origin.w<0.5){return vec2f(1.0,0.0);}
+// High-resolution near cascade (~4.9 cm/texel solid + ~7.6 cm/texel C1 B-spline cloth) with 4-tap PCSS blocker
+// search and contact-hardening 9-tap PCF penumbra, seamlessly blending into the far cascade across its outer 12% margin.
+fn landNearShadowSample(world:vec3f,normal:vec3f,nl:f32,facing:f32,sinA:f32)->vec4f{
+  if(landNearSH.origin.w<0.5){return vec4f(1.0,1.0,1.0,0.0);}
   let nTex=max(landNearSH.texel.x,0.025);
   let nOffset=normal*facing*(nTex*0.35+nTex*0.45*sinA)+landNearSH.sun.xyz*(nTex*0.28);
   let pN=landNearSH.lightView*vec4f(world-landNearSH.origin.xyz+nOffset,1.0);
   let nearFade=landNearCover(pN);
-  if(nearFade<=0.001){return vec2f(1.0,0.0);}
+  if(nearFade<=0.001){return vec4f(1.0,1.0,1.0,0.0);}
   let uvN=pN.xy*vec2f(0.5,-0.5)+0.5;
   let refN=min(pN.z-max(0.028,nTex*0.72)/max(landNearSH.sun.w,1.0),0.99999);
   let dimN=vec2i(textureDimensions(landNearShadow));
@@ -664,7 +664,8 @@ fn landNearShadowSample(world:vec3f,normal:vec3f,nl:f32,facing:f32,sinA:f32)->ve
       nSum+=textureSampleCompareLevel(landNearShadow,landShadowCompare,uvN+vec2f(ox,oy),refN)*(kW[kx]*kW[ky]);
     }
   }
-  return vec2f(nSum,nearFade);
+  let nearCloth=landNearClothShadow(uvN,refN);
+  return vec4f(nSum*nearCloth,nearFade);
 }
 // The light is the sun by day and the moon once it takes over (F.celestial.w), and the map is drawn from
 // whichever it is. Callers pass the result through solarShadowVisibility and lunarShadowVisibility. What
@@ -680,13 +681,13 @@ fn landShadowVisibility(world:vec3f,normal:vec3f)->vec3f{
   let uv=p.xy*vec2f(0.5,-0.5)+0.5;
   let fade=landShadowCover(p);
   if(fade<=0.0){return vec3f(1.0);}
+  let nearRes=landNearShadowSample(world,normal,nl,facing,sinA);
+  if(nearRes.w>=0.999){
+    return mix(vec3f(1.0),nearRes.rgb,fade);
+  }
   // Scale depth bias with shadow-map world texel size so coarse land boxes stay acne-free.
   let refZ=min(p.z-max(0.09,tex*0.88)/max(landSH.sun.w,1.0),0.99999);
   let cloth=landClothShadow(uv,refZ);
-  let nearRes=landNearShadowSample(world,normal,nl,facing,sinA);
-  if(nearRes.y>=0.999){
-    return mix(vec3f(1.0),nearRes.x*cloth,fade);
-  }
   let dim=vec2f(textureDimensions(landSolidShadow));
   let texel=0.65/max(dim,vec2f(1.0));
   var sum=0.0;
@@ -694,8 +695,8 @@ fn landShadowVisibility(world:vec3f,normal:vec3f)->vec3f{
   sum+=textureSampleCompareLevel(landSolidShadow,landShadowCompare,uv+vec2f(texel.x,-texel.y),refZ)*0.25;
   sum+=textureSampleCompareLevel(landSolidShadow,landShadowCompare,uv+vec2f(-texel.x,texel.y),refZ)*0.25;
   sum+=textureSampleCompareLevel(landSolidShadow,landShadowCompare,uv+vec2f(texel.x,texel.y),refZ)*0.25;
-  let solidVis=mix(sum,nearRes.x,nearRes.y);
-  return mix(vec3f(1.0),solidVis*cloth,fade);
+  let farVis=sum*cloth;
+  return mix(vec3f(1.0),mix(farVis,nearRes.rgb,nearRes.w),fade);
 }
 struct LandVertex {
   @builtin(position) pos:vec4f,

@@ -681,7 +681,12 @@ fn continuumTry(slot:u32,i:u32)->u32 {
               let shadowBudgetScale=max(1.0,shadowBasePx/CONTINUUM_BASE_PIXEL_ERROR);
               let lightShadowErr=(CONTINUUM_SHADOW_TEXELS*SH.texel.x/lightPerspective)*shadowBudgetScale;
               let viewShadowErr=select(CONTINUUM_SHADOW_COARSER*pixels*away/focal,CONTINUUM_SHADOW_COARSER*shadowBasePx*away/360.0,SH.texel.z>0.5);
-              let allowed=max(max(lightShadowErr,shadowFloor),viewShadowErr)/scale;
+              // Refine casters within the near land shadow cascade (~38 m, ~5 cm/texel) using radial nearDist so
+              // nearby ships, flags, and architecture cast crisp clusters instead of coarse far-cascade proxies.
+              let nearCascadeMix=select(0.0,1.0-smoothstep(24.0,42.0,nearDist),SH.texel.z>0.5);
+              let effLightErr=mix(lightShadowErr,(CONTINUUM_SHADOW_TEXELS*min(SH.texel.x,0.055)/lightPerspective)*shadowBudgetScale,nearCascadeMix);
+              let effViewErr=mix(viewShadowErr,CONTINUUM_SHADOW_COARSER*shadowBasePx*nearDist/360.0,nearCascadeMix);
+              let allowed=max(max(effLightErr,shadowFloor),effViewErr)/scale;
               if(!alone){shadowShare=u32(round(continuumHandoff(allowed,farError)*255.0));}
               // Every level is asked for the plan, and the finest the plan leaves it that fits is listed.
               if(shadowShare>0u){

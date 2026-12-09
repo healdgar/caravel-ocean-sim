@@ -7084,7 +7084,8 @@ async function main() {
       // 2. Land shadows (solid + cloth + pack)
       if(terrain&&landShadows.data[19]){
         const clothFn=terrain.clothShadow();
-        const shadowPasses=clothFn?3:1;
+        const nearPasses=landShadows.nearData?.[19]>0.5?(clothFn?3:1):0;
+        const shadowPasses=nearPasses+(clothFn?3:1);
         await runIsolated('Land shadows',shadowPasses,(encoder,ts)=>{
           let idx=0;
           const stageProf={writes:()=>idx<shadowPasses?ts(idx++):undefined};
