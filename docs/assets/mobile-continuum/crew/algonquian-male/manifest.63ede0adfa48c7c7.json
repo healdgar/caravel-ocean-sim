@@ -8,19 +8,19 @@
   "generator": "scripts/prepare-crew-continuum.mjs",
   "source": {
     "file": "algonquian-male.glb",
-    "sha256": "7bb1897dea182e283870b91479f352d21580809bfd875d575175a2942a585a24",
+    "sha256": "0141a59283e1a55b30c0831f0d871fe8116dfe359f005b61ab048807c585d81a",
     "vertices": 1023325,
     "triangles": 1979837
   },
   "atlas": {
-    "words": 410406,
+    "words": 410156,
     "headerWords": 32,
-    "bytes": 1641624,
-    "sha256": "0674914149ce31fe0dcff1051c9ba97d8f35370e63cd534f9bbf224d03df3192",
+    "bytes": 1640624,
+    "sha256": "b91865be077ed880d36a560d5e9451bb10dbd082f936ec54feb0dd172f820180",
     "gzip": {
       "file": "atlas.bin.gz",
-      "bytes": 762576,
-      "sha256": "2c36d45719edefa3f9d9a8c6b5997e513f9bc66b4e8e80fe4de6b7ece802a54f"
+      "bytes": 762795,
+      "sha256": "fb299c1cae43f1c1a35c379c225b7b18960543167c7461d736322e67264b0b92"
     }
   },
   "pieces": [
@@ -52,20 +52,20 @@
   ],
   "regionMedians": [
     [
-      0.13287,
-      0.07819,
-      0.06125
+      0.11924,
+      0.06492,
+      0.0419
     ],
     null,
     [
-      0.22388,
-      0.12254,
-      0.06507
+      0.17194,
+      0.08071,
+      0.03428
     ],
     [
-      0.25341,
-      0.10163,
-      0.04717
+      0.32049,
+      0.13045,
+      0.06298
     ],
     null
   ],
@@ -534,10 +534,10 @@
         0.24687
       ],
       [
-        -0.75111,
+        -0.74398,
         1.44942,
         -0.04762,
-        0.29307
+        0.28836
       ],
       [
         -0.8408,
@@ -553,9 +553,9 @@
       ],
       [
         -0.8714,
-        1.42982,
-        0.00388,
-        0.24583
+        1.44418,
+        -0.00676,
+        0.25478
       ],
       [
         -0.71944,
@@ -764,23 +764,23 @@
       19
     ],
     "wellComposedCells": 3,
-    "wrapTriangles": 4948,
-    "baseTriangles": 2372,
-    "baseVertices": 1188,
+    "wrapTriangles": 4944,
+    "baseTriangles": 2352,
+    "baseVertices": 1178,
     "baseError": 0.121,
     "outward": 0.0858,
     "inward": 0.121,
     "simplifyError": 0.0067,
-    "steps": 1183,
+    "steps": 1173,
     "coreTriangles": 6,
-    "depth": 9,
+    "depth": 10,
     "errorRange": [
       0.121,
-      0.9256
+      1.0684
     ],
     "inflateMax": 0.1799,
     "rootTriangles": 2148,
-    "farFirst": 112,
+    "farFirst": 102,
     "farFirstTriangles": 2148,
     "handoffError": 0.1493,
     "farSourceTriangles": 50000,
@@ -800,11 +800,11 @@
     "regions": [
       {
         "name": "paint",
-        "share": 0,
+        "share": 0.0614,
         "mean": [
-          0.14815,
-          0.09557,
-          0.07772
+          0.14303,
+          0.08391,
+          0.0588
         ]
       },
       {
@@ -814,20 +814,20 @@
       },
       {
         "name": "trousers",
-        "share": 0.2843,
+        "share": 0.3911,
         "mean": [
-          0.24127,
-          0.14179,
-          0.08401
+          0.21321,
+          0.11918,
+          0.06544
         ]
       },
       {
         "name": "skin",
-        "share": 0.7157,
+        "share": 0.5476,
         "mean": [
-          0.29613,
-          0.1336,
-          0.07524
+          0.34104,
+          0.15221,
+          0.08745
         ]
       },
       {
@@ -913,12 +913,12 @@
   },
   "body": {
     "file": "body.glb",
-    "bytes": 974552,
-    "sha256": "a49f5c0ef8e96749c10842f68354a108c347b5fb2a94a2957906e15d54561154",
+    "bytes": 974612,
+    "sha256": "e989a2e129f72ba4ed9a7cdc4ef49f640b12f0652d35118eb2fc71914c122dad",
     "triangles": 20000,
-    "vertices": 10000,
+    "vertices": 10001,
     "contactDrift": {
-      "ankleAboveSole_l": -0.0002,
+      "ankleAboveSole_l": -0.0013,
       "ankleAboveSole_r": -0.0006,
       "pelvisAboveSeat": -0.0013
     }
@@ -927,12 +927,12 @@
   "motion": 1,
   "files": {
     "atlas.bin": {
-      "bytes": 1641624,
-      "sha256": "0674914149ce31fe0dcff1051c9ba97d8f35370e63cd534f9bbf224d03df3192",
+      "bytes": 1640624,
+      "sha256": "b91865be077ed880d36a560d5e9451bb10dbd082f936ec54feb0dd172f820180",
       "gzip": {
         "file": "atlas.bin.gz",
-        "bytes": 762576,
-        "sha256": "2c36d45719edefa3f9d9a8c6b5997e513f9bc66b4e8e80fe4de6b7ece802a54f"
+        "bytes": 762795,
+        "sha256": "fb299c1cae43f1c1a35c379c225b7b18960543167c7461d736322e67264b0b92"
       }
     },
     "albedo.bc7.bin": {
@@ -954,6 +954,6 @@
       }
     }
   },
-  "bakeSeconds": 136.9,
+  "bakeSeconds": 199.9,
   "mobilePrunedFromLevel": 6
 }
