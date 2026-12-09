@@ -3,7 +3,7 @@ import {createDolphinEncounter,DOLPHIN_LIMIT,DOLPHIN_SPLASH_LIMIT,DOLPHIN_SPLASH
 import {coupleSurfaceHeight} from './wgsl/surface-coupling.js';
 import {surfaceWaveGroups} from './surface-bindings.js';
 import {ANIMAL_TYPE} from './animal-continuum.js';
-import {requestAnimalContinuumAtlas,createAnimalScene} from './animal-scene.js';
+import {requestAnimalContinuumAtlas,requestSeaSkinTextures,createAnimalScene} from './animal-scene.js';
 import {requestContinuumPrograms,requestContinuumView,requestContinuumCapture,continuumCaptureDraw} from './continuum-scene.js';
 import {LAND_SHADOW_FORMAT} from './shadows.js';
 import {DOLPHIN_RENDER,DOLPHIN_CONTINUUM_MATERIAL_SPEC,SEA_PLACE_VEC4S,seaStandWGSL,DOLPHIN_RIPPLE_SEGMENTS,DOLPHIN_RIPPLE_RINGS,DOLPHIN_RIPPLE_ROWS,DOLPHIN_SHEET_SEGMENTS,DOLPHIN_SHEET_ROWS,DOLPHIN_DROP_COUNT} from './wgsl/dolphins.js';
@@ -21,8 +21,9 @@ export async function createDolphins({device,frameUBO,transView,skyView,sampler,
   const buffer=(label,data,usage)=>{const b=device.createBuffer({label,size:data.byteLength,usage:usage|B.COPY_DST});device.queue.writeBuffer(b,0,data);return b;};
   const placeWords=new Uint32Array(DOLPHIN_LIMIT*SEA_PLACE_VEC4S*4),places=new Float32Array(placeWords.buffer),splashValues=new Float32Array(DOLPHIN_SPLASH_LIMIT*12);
   const placed=buffer('dolphin places',places,B.STORAGE),splashes=buffer('dolphin water entries',splashValues,B.STORAGE);
-  const [atlas,programs,view,submerged,module,stand]=await Promise.all([
+  const [atlas,dolphinSkin,programs,view,submerged,module,stand]=await Promise.all([
     requestAnimalContinuumAtlas(device),
+    requestSeaSkinTextures(device,'dolphin'),
     requestContinuumPrograms({device,shader,shadowFormat:LAND_SHADOW_FORMAT}),
     requestContinuumView({device,shader,material:DOLPHIN_CONTINUUM_MATERIAL_SPEC,format,samples}),
     requestContinuumCapture(waterOptics,DOLPHIN_CONTINUUM_MATERIAL_SPEC),
@@ -31,7 +32,7 @@ export async function createDolphins({device,frameUBO,transView,skyView,sampler,
   ]);
   const animals=createAnimalScene({device,atlas,programs,view,count:DOLPHIN_LIMIT,types:[ANIMAL_TYPE.dolphin],frame:frameUBO,shadowUniform:shadows.uniform,samples,label:'dolphins',profile:'animals'});
   const entries=list=>list.map(([binding,resource])=>({binding,resource}));
-  const main=entries([[0,{buffer:frameUBO}],[1,transView],[2,skyView],[3,sampler],[4,envView],[5,{buffer:sunVis}]]);
+  const main=entries([[0,{buffer:frameUBO}],[1,transView],[2,skyView],[3,sampler],[4,envView],[5,{buffer:sunVis}],[7,dolphinSkin.sampler],[12,dolphinSkin.albedoView],[13,dolphinSkin.detailView]]);
   const bodyGroup=device.createBindGroup({layout:view.pipeline.getBindGroupLayout(0),entries:main}),lighting=shadows.bind(view.pipeline);
   const under=continuumCaptureDraw(submerged,main,shadows);
   const standGroup=device.createBindGroup({layout:stand.getBindGroupLayout(0),entries:entries([[0,{buffer:frameUBO}],[1,{buffer:placed}],[2,{buffer:animals.records}],[3,{buffer:animals.poses}],[4,{buffer:atlas.rig}],[6,seaView],[7,seaSampler]])});

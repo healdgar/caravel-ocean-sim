@@ -1975,6 +1975,7 @@ export async function createLivestockHerds({
     baseEntries.push(
       { binding: 11, resource: livestockTex.view },
       { binding: 12, resource: livestockTex.sampler },
+      { binding: 13, resource: livestockTex.detailView },
     );
     state.viewGroup = device.createBindGroup({ label: 'livestock herds', layout: pipelines.view.pipeline.getBindGroupLayout(0), entries: baseEntries });
   }

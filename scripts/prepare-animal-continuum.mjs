@@ -302,7 +302,7 @@ function herdType(id, mesh) {
   };
 }
 function seaType(id, stroke, mesh) {
-  const F = mesh.vertices, V = F.length / 9, station = (v) => seaSpine(stroke, F[v * 9 + 2]);
+  const F = mesh.vertices, uvs = mesh.uvs ?? null, V = F.length / 9, station = (v) => seaSpine(stroke, F[v * 9 + 2]);
   let reach = 0;
   for (let v = 0; v < V; v++) reach = Math.max(reach, station(v));
   reach = Math.max(reach, 1e-3);
@@ -310,12 +310,30 @@ function seaType(id, stroke, mesh) {
     const s = (station(v) / reach) * (ANIMAL_SEA_STATIONS - 1), k = Math.min(Math.floor(s), ANIMAL_SEA_STATIONS - 2), f = s - k;
     return [[k, 1 - f], [k + 1, f]];
   };
-  const body = bakeSource(stroke, Array.from(mesh.indices), (v) => [...F.subarray(v * 9, v * 9 + 6), colour24(F.subarray(v * 9 + 6, v * 9 + 9)) * KIND_WORD, 0],
+  const body = bakeSource(stroke, Array.from(mesh.indices), (v) => [
+    ...F.subarray(v * 9, v * 9 + 6),
+    colour24(F.subarray(v * 9 + 6, v * 9 + 9)) * KIND_WORD,
+    uvs ? place24(uvs[v * 2], uvs[v * 2 + 1]) * KIND_WORD : 0,
+  ],
     (v) => Math.round((station(v) / reach) * (ANIMAL_SEA_STATIONS - 1)));
+  // Feed true 2D UV coordinates directly to MeshoptSimplifier so cluster collapses preserve body/fin UV islands cleanly.
+  if (uvs) {
+    body.uv = (welded) => {
+      const out = new Float32Array(welded.count * 2);
+      for (let w = 0; w < welded.count; w++) {
+        const src = welded.corner[w];
+        out[w * 2] = uvs[src * 2];
+        out[w * 2 + 1] = uvs[src * 2 + 1];
+      }
+      return out;
+    };
+  }
   const poses = [-1, -0.5, 0, 0.5, 1].map((beat) => seaJoints(stroke, reach, beat));
   return {
     id, family: 'sea', rig: { neck: [0, 0, 0, 0], legs: [0, 0, 0, 0], spine: reach }, body, skinOf, colourOf: (v) => Array.from(F.subarray(v * 9 + 6, v * 9 + 9)), poses,
-    wordOf: (kind) => Math.round(kind[0] / KIND_WORD) >>> 0, sourceTriangles: mesh.indices.length / 3, sourceBytes: [F, mesh.indices],
+    wordOf: (kind) => Math.round(kind[0] / KIND_WORD) >>> 0,
+    ...(uvs ? { uvOf: (kind) => packContinuumUV(placeOf(Math.round(kind[1] / KIND_WORD))) } : {}),
+    sourceTriangles: mesh.indices.length / 3, sourceBytes: [F, ...(uvs ? [uvs] : []), mesh.indices],
   };
 }
 function whaleType(id) {
