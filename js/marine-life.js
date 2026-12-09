@@ -7,7 +7,7 @@ import {loadMarineGLB} from './marine-asset.js';
 import {createMarineRig,marineStrokeAmplitude} from './marine-rig.js';
 import {surfaceWaveGroups} from './surface-bindings.js';
 import {ANIMAL_TYPE} from './animal-continuum.js';
-import {requestAnimalContinuumAtlas,createAnimalScene} from './animal-scene.js';
+import {requestAnimalContinuumAtlas,requestSeaSkinTextures,createAnimalScene} from './animal-scene.js';
 import {requestContinuumPrograms,requestContinuumView,requestContinuumCapture,continuumCaptureDraw} from './continuum-scene.js';
 import {LAND_SHADOW_FORMAT} from './shadows.js';
 
@@ -33,8 +33,9 @@ export async function createMarineLife({device,frameUBO,transView,skyView,sample
     }
     bitmap.close();return texture;
   }
-  const [textures,atlas,programs,view,submerged,stand]=await Promise.all([
+  const [textures,sharkSkin,atlas,programs,view,submerged,stand]=await Promise.all([
     Promise.all([marineTexture(material.baseColorTexture,[255,255,255,255],'rgba8unorm-srgb'),marineTexture(material.normalTexture,[128,128,255,255],'rgba8unorm'),marineTexture(material.metallicRoughnessTexture,[255,150,0,255],'rgba8unorm')]),
+    requestSeaSkinTextures(device,'shark'),
     requestAnimalContinuumAtlas(device),
     requestContinuumPrograms({device,shader,shadowFormat:LAND_SHADOW_FORMAT}),
     requestContinuumView({device,shader,material:MARINE_CONTINUUM_MATERIAL_SPEC,format,samples}),
@@ -58,11 +59,11 @@ export async function createMarineLife({device,frameUBO,transView,skyView,sample
     primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{format:'depth32float',depthWriteEnabled:false,depthCompare:'greater'},multisample:{count:samples}})));
   // Every binding a marine pass may read, by number.
   const resources=new Map([[0,{buffer:frameUBO}],[1,transView],[2,skyView],[3,sampler],[4,envView],[5,{buffer:sunVis}],[6,seaView],[7,seaSampler],[9,{buffer:effects}],[10,{buffer:origins}],[11,{buffer:landings}],
-    ...textures.map((t,k)=>[12+k,t.createView()]),[16,{buffer:sheetContacts}]]);
+    ...textures.map((t,k)=>[12+k,t.createView()]),[16,{buffer:sheetContacts}],[17,sharkSkin.albedoView],[18,sharkSkin.detailView]]);
   const entries=bindings=>bindings.map(binding=>({binding,resource:resources.get(binding)}));
-  // The bodies' material reads the frame, the sky's light and the whale's skin (its sampler the sea's); the land's
-  // shadow set is their second group.
-  const main=entries([0,1,2,3,4,5,7,12,13,14]);
+  // The bodies' material reads the frame, the sky's light, the whale's GLB skin and the shark's Nano Banana 3 skin
+  // through a linear mipmapped clamp-to-edge sampler; the land's shadow set is their second group.
+  const main=[...entries([0,1,2,3,4,5]),{binding:7,resource:sharkSkin.sampler},...entries([12,13,14,17,18])];
   const bodyGroup=device.createBindGroup({layout:view.pipeline.getBindGroupLayout(0),entries:main}),lighting=shadows.bind(view.pipeline);
   const under=continuumCaptureDraw(submerged,main,shadows);
   const standGroup=device.createBindGroup({layout:stand.getBindGroupLayout(0),entries:[[0,{buffer:frameUBO}],[1,{buffer:placed}],[2,{buffer:animals.records}],[3,{buffer:animals.poses}],[4,{buffer:atlas.rig}],[5,{buffer:bones}],[6,seaView],[7,seaSampler]].map(([binding,resource])=>({binding,resource}))});

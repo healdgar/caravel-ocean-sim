@@ -18,9 +18,9 @@
      ],
      "name": "bark",
      "sources": {
-      "albedo": "9e8ba8e250c60d08bdde59741d23678cc82185a96528177b9393f8bfdf1e1661",
-      "normal": "1a621e58179ac76b3f4bd7e5bc9dee2e0a5d4d44e727bed0e3306664e13f8794",
-      "roughnessMap": "d65faf24f2b2914c1d2133a09f2b9c341b972456f5f04d06580fd6669ae6dbe4"
+      "albedo": "0699a9c2ae90e9e5c320916183667045e5ce659a48d1839f3ef4efa9e45f0d03",
+      "normal": "d7e44f51ad8f0bf4890ca4ea471df90f1dd6c72f6cc3882cb50acaa7631c6a97",
+      "roughnessMap": "dd2e438821a7a492eab076a6ec7bba60c7146baa63719fc8ae5760b39e3ab946"
      },
      "coverage": [
       1.0,
@@ -36,9 +36,9 @@
       1.0
      ],
      "terminal": [
-      0.174803,
-      0.131936,
-      0.091101,
+      0.166231,
+      0.125006,
+      0.08604,
       1.0
      ]
     },
@@ -49,9 +49,9 @@
      ],
      "name": "bark",
      "sources": {
-      "albedo": "1a1400cdfae64c658c8afe9094bb55d5c47c63dcd69319194e0876ea0e379c2b",
-      "normal": "a93d6da8ab2421aa3cfef4493746fce15992c478f5023075d3b5d848fac7c1cd",
-      "roughnessMap": "93199e2847ced825726a77a00f88a221eb7f65ba1d2dafed4d8f7b206bad9604"
+      "albedo": "b855c4fcb353a93ed8b248506f4dd6f04df315af4f83c24756b13b261a2c7e2d",
+      "normal": "1355298ad7e8901f63d3d677d6cd18ada30d4d3a1d72566097e42d799f8940a0",
+      "roughnessMap": "b3b8fdec0985ca0f2cdad7f52a49f7d102f4f5a9df9a7b8995c149cdfba4b845"
      },
      "coverage": [
       1.0,
@@ -67,9 +67,9 @@
       1.0
      ],
      "terminal": [
-      0.243795,
-      0.234573,
-      0.216697,
+      0.239808,
+      0.232382,
+      0.216971,
       1.0
      ]
     },
@@ -80,9 +80,9 @@
      ],
      "name": "bark",
      "sources": {
-      "albedo": "bec57a5718ce313435a1ddf513c52a6f6b5c8bfc02ceffd063fbe7b5a5176a3a",
-      "normal": "cd7bc1e843077f0042d97f8a79fa0fc6d39f9f16f45a94a5d66a5c7547364d7a",
-      "roughnessMap": "9f06eca96cea5b90d1cb5059601cd03c7aedf09c1be67558f06ed757d1f9df94"
+      "albedo": "ee5ec47b6e86544b7bf0e6f8f724c28444344fe64b1cb6441fefc39641afba26",
+      "normal": "524807faf2cc7d0068e3c2e718fb8c3ca8ded9f2ce65242e3b7e5747e745b81b",
+      "roughnessMap": "74f934cfac4e29ea510cb8a9bcff3112725c4777c694daa265b4b65643cdf99e"
      },
      "coverage": [
       1.0,
@@ -98,9 +98,9 @@
       1.0
      ],
      "terminal": [
-      0.08096,
-      0.050066,
-      0.034336,
+      0.081596,
+      0.047731,
+      0.032419,
       1.0
      ]
     },
@@ -111,9 +111,9 @@
      ],
      "name": "bark",
      "sources": {
-      "albedo": "b92ca12a05c8d506d70511146dae7009bdb15d8c320f662e819da6aa12e27348",
-      "normal": "a17cc506b0703f987d23b6ad6cd0661acc45b7c51f1bf2813f3d061f1da007ad",
-      "roughnessMap": "c1751b6f6b71b4287801ffa008a8cffd817cc76dbe451708d520fdb8f438a104"
+      "albedo": "ab7cc16506b2071e1f6d91cb43bf3c9a6f7f66b10c6bfa3ac67681e0e75df281",
+      "normal": "a1b086607fd072e70fea1c8cd7940b6b0421ec682a8e4abdd3d2ed09a0d06eb6",
+      "roughnessMap": "c7e210eb2a575a7cca50212fd6e255b18ea9444de89ce43b0f4cfd2c6b316845"
      },
      "coverage": [
       1.0,
@@ -129,9 +129,9 @@
       1.0
      ],
      "terminal": [
-      0.264077,
-      0.139446,
-      0.09143,
+      0.263204,
+      0.135255,
+      0.089058,
       1.0
      ]
     },
@@ -142,9 +142,9 @@
      ],
      "name": "bark",
      "sources": {
-      "albedo": "92dbb6d852d8c62620fe1f9d306de78b0bc65933be4153d8fbd8c81485828304",
-      "normal": "9e3697567d4139cef24c0a2263a3908e4a8ca0c5f176f44262ee3deb9a2bb290",
-      "roughnessMap": "5677dbc160714b6bb0b3071be99e9fa55cca3df4dd9f8a338f48e2afa6f0d358"
+      "albedo": "f913c9d2e3b3ffa188fb32ef4b08a0fd73ec0879e4c23f3405a8aa6650970b45",
+      "normal": "b45725211886605cebc2615b4ad12bc25a5ba8fb873fa1d79c279f01de8f55bf",
+      "roughnessMap": "61a3353fd1e8c28051be26ff87e04346f613110fde111a2c7dd9333f38db9a5c"
      },
      "coverage": [
       1.0,
@@ -160,9 +160,9 @@
       1.0
      ],
      "terminal": [
-      0.599064,
-      0.586387,
-      0.563446,
+      0.607235,
+      0.59826,
+      0.578709,
       1.0
      ]
     },
@@ -173,9 +173,9 @@
      ],
      "name": "bark",
      "sources": {
-      "albedo": "1b4076a207774424b259dafecb88dd19d03b17e6b7def32b67a5b994cd875a4c",
-      "normal": "0dcb73e70fabb5991d393d94cae09e6812ce30428f4685232e2f6d554247d8df",
-      "roughnessMap": "24ef86b91c4ef60879167d4631ddf4ec0e868824ab1bafb745ab966aea82006d"
+      "albedo": "0469aa35b3468c017c5ffd47f3a054746f9dce97396108a6059a78da23c95436",
+      "normal": "5d0c8ff292d40d838d43e835dfb55d6d8d7c944b67952f0b382f955219a2cfc0",
+      "roughnessMap": "58adab52f3fd8d706a268c9dc65719a558cc8d7a0a669e8f7269f7f237fc607a"
      },
      "coverage": [
       1.0,
@@ -191,9 +191,9 @@
       1.0
      ],
      "terminal": [
-      0.251888,
-      0.126416,
-      0.078494,
+      0.252958,
+      0.121641,
+      0.073705,
       1.0
      ]
     }
@@ -202,40 +202,40 @@
     "bc7": {
      "albedo": {
       "bytes": 4194528,
-      "sha256": "d7ba9049da64eb54d3780fdc03b3f550a82f490a1a70b93a06f43e13061d8d02",
+      "sha256": "aaab8bc356ace1bdfb12f3c841ff625387d6e661636c8ed720df1c61bdc92e77",
       "gzip": {
        "file": "family-0-albedo.bc7.bin.gz",
-       "bytes": 3661143,
-       "sha256": "08d806981584c5aefd2f31d9639e32d7a5e95429dc677f5b13ccb91cdc7b06dc"
+       "bytes": 3629050,
+       "sha256": "caa30e2ddb9870b4330f6927fc372b3c9a34a4345543db9eac41018ce134845b"
       }
      },
      "detail": {
       "bytes": 4194528,
-      "sha256": "2bb6777c33a3b7e69ec48c637a9d8c7988a2e4db2ee6f9c7a88bae61e81f9866",
+      "sha256": "3031ecd25dbb4a6fdb25906b284558912b959264f5130d8b01d2cd116b81f83b",
       "gzip": {
        "file": "family-0-detail.bc7.bin.gz",
-       "bytes": 3624126,
-       "sha256": "f2fde73033cdee7034fb192cd28fefe4fb8ea1eec2388f4a0f37f3ef0a8a89ec"
+       "bytes": 3753467,
+       "sha256": "99b1eeee5d40c6567086fd745a6fa48ae7c3efd944e611b99dfcb07dddaec6fb"
       }
      }
     },
     "astc": {
      "albedo": {
       "bytes": 4194528,
-      "sha256": "95535535291c3c84c498743c22f1334bf28f4b36050cd61be66c0607deb21abb",
+      "sha256": "1e8f3a6aacc040422c112f09adbb2ddc911e5e4a764e33b517c29c92fa8f1e81",
       "gzip": {
        "file": "family-0-albedo.astc.bin.gz",
-       "bytes": 3795975,
-       "sha256": "c2ba4faa616c3820f409c0debc036184c47eb87b71daf2fdd79f21e49bda42f0"
+       "bytes": 3727927,
+       "sha256": "d413b06de77cc76dd8e799cac1625ae0ecc1a9fbdd8732c150afa79a7f567df8"
       }
      },
      "detail": {
       "bytes": 4194528,
-      "sha256": "5406f97020fb0649bd46f194fed7c99859b85b3d5950d0243612086ce302f6c2",
+      "sha256": "c9250133aec8af7b775f0730a02a5b90949768580ed9383e9fd5042a9fed2e49",
       "gzip": {
        "file": "family-0-detail.astc.bin.gz",
-       "bytes": 3520482,
-       "sha256": "1366d055bacaa6fdd3ccecd88a69a0b6d08b15dc15b94b3d54dccfdb0b31d36c"
+       "bytes": 3469393,
+       "sha256": "9f8f195f1183f62054856a60a9daeacea2c93d1d680a087ac08c9afa2ecadf81"
       }
      }
     }
@@ -286,25 +286,25 @@
      ],
      "name": "foliage_0",
      "sources": {
-      "albedo": "0e5f688cfcc7106077742ea7874d8ecc9a874134250ebe5f6aa48d72d8146e2e",
-      "normal": "eabe3546eae1a49a02692041c44bd8f5ca93a58ee3edbaa219035fad97597419"
+      "albedo": "c3b59b4319f7a0642cef2687577cdc64176a8b2128c139c9c8f30c53c37b47f1",
+      "normal": "f0f7c94c76048c3f444d53e90c6a202b8dc920eb97eda5aa32bdf9e976abc6ef"
      },
      "coverage": [
-      0.5049,
-      0.5049,
-      0.5049,
-      0.5049,
-      0.5049,
-      0.5049,
-      0.5049,
-      0.5049,
-      0.5049
+      0.504437,
+      0.504437,
+      0.504437,
+      0.504437,
+      0.504437,
+      0.504437,
+      0.504437,
+      0.504437,
+      0.504437
      ],
      "terminal": [
-      0.031811,
-      0.050372,
-      0.017222,
-      0.5049
+      0.034158,
+      0.05435,
+      0.017766,
+      0.504437
      ]
     },
     {
@@ -343,25 +343,25 @@
      ],
      "name": "foliage_0",
      "sources": {
-      "albedo": "afb4718aae43d488e7957cfa35d18187fe29f947cc50aac56f4d1b6e8838d51a",
-      "normal": "ab568b0f252b6d2ad273a04a541680547be80175554e1c41b233bfb8e5b8513e"
+      "albedo": "ae8c90e4c8f3c3fb0cd9900b0aee6c612daa64423f7903904c2b03dea9e726ff",
+      "normal": "28f6b8542eba773de10a802c461bf9af89867af2f3addfba8076dafef083ae47"
      },
      "coverage": [
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166
      ],
      "terminal": [
-      0.053611,
-      0.082352,
-      0.009335,
-      0.346187
+      0.036823,
+      0.064477,
+      0.006517,
+      0.346166
      ]
     },
     {
@@ -371,25 +371,25 @@
      ],
      "name": "foliage_1",
      "sources": {
-      "albedo": "cfe97504caecd090e0a32df6446c52badf4896b146344f59d12f0a76e9e01641",
-      "normal": "f20684baa2126de025b14f53cef60723c4691dde2fa0687bf3a606661132d576"
+      "albedo": "bc8269342bee34daaef3d16dbc34d6c24e6ae9c6ced689dda27785fbed0eaab4",
+      "normal": "4714554c0f5f49c79247b28178f8137482de2443e631c6085447061cc8fcdfe5"
      },
      "coverage": [
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166
      ],
      "terminal": [
-      0.058264,
-      0.086174,
-      0.008327,
-      0.346187
+      0.039949,
+      0.067123,
+      0.005881,
+      0.346166
      ]
     },
     {
@@ -399,25 +399,25 @@
      ],
      "name": "foliage_2",
      "sources": {
-      "albedo": "07c4d229f73580f8c08a9cc5acd89fe0d704ce114489e769cb854c3c3c1b1774",
-      "normal": "ca8db0ca4f0d3642f7a90be924f3bafe9ac1f21b14ded0a1165f5379ed23d4b7"
+      "albedo": "948fb9eee8d42028cf74e281c23fc3a0eefddfa99d5ada59893ed3c2137b3436",
+      "normal": "b85578f268819a65b09502f3f72cfe179570ec644cf2c99a4b0b9757caecf997"
      },
      "coverage": [
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166
      ],
      "terminal": [
-      0.047019,
-      0.077134,
-      0.009827,
-      0.346187
+      0.032378,
+      0.060308,
+      0.006838,
+      0.346166
      ]
     },
     {
@@ -456,25 +456,25 @@
      ],
      "name": "foliage_0",
      "sources": {
-      "albedo": "1866133bfb120c2262b4ac91760d068d717cc9c8f0acf08fbc3d73ce546af41f",
-      "normal": "bfae67cb771f2c0bd860b14c90edebb227da165db0d564fea8fcb8b39971190d"
+      "albedo": "175eb006dca235275cca4fc2d9134a34692e3bc86a5385c4dfc63e8e040079b3",
+      "normal": "6a3ff4a424df07837e7b53fc3ddb336b623d0058435092e8c096b42e5675a755"
      },
      "coverage": [
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416
      ],
      "terminal": [
-      0.029305,
-      0.059699,
-      0.007358,
-      0.356385
+      0.024344,
+      0.055397,
+      0.006964,
+      0.356416
      ]
     },
     {
@@ -484,25 +484,25 @@
      ],
      "name": "foliage_1",
      "sources": {
-      "albedo": "0058b47d08ac8ae06ba4707202c3b23a449e2256fcdb289a3cb35c58297ebae7",
-      "normal": "fdac50bfe2bca0e744923e2a94a07efc5b5514273cd38884aec09c8e293073bd"
+      "albedo": "43b311f59b583d2b3bd57a63118526594d8e62bce0873fbdb4e0ab0e81fb88b5",
+      "normal": "4337d3cc2fba42481d697ae9c6be13790fb06e8359c09cc3e72de353013c3932"
      },
      "coverage": [
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416
      ],
      "terminal": [
-      0.031806,
-      0.062143,
-      0.006589,
-      0.356385
+      0.026413,
+      0.057657,
+      0.006241,
+      0.356416
      ]
     },
     {
@@ -512,25 +512,25 @@
      ],
      "name": "foliage_2",
      "sources": {
-      "albedo": "2205249ea46646f4338bb4f73627ce5ef15dc72656a73a99a4e5eec81702930a",
-      "normal": "14424ea53327ae74b0028e15464279e64df3888b5326c7a1aebb8d0dcf9cd174"
+      "albedo": "44b3d0b0d29019bab4c59def4da41bd6d15d7c82ea2c329ec4f3f93fc83969dd",
+      "normal": "cc00f15b33177c171d418d15b4312f72751e7f0b367347d65f989d4e3e8daf29"
      },
      "coverage": [
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416
      ],
      "terminal": [
-      0.025813,
-      0.056035,
-      0.007783,
-      0.356385
+      0.021471,
+      0.052055,
+      0.007338,
+      0.356416
      ]
     },
     {
@@ -573,25 +573,25 @@
      ],
      "name": "foliage_0",
      "sources": {
-      "albedo": "f75f3f418b5882f77bea3b91681ed72754b30c5b6bdffe472a51de00791792ca",
-      "normal": "887aa12c4227ac50fc9af28cfabc42db5197abc9cb3ffb4a999967599a0938fb"
+      "albedo": "91daea55008d9a8ec5049211f5b03fe0f2a38ee6fc38e3e442121a32cd42c895",
+      "normal": "da7d014cec9ffdb61e5618644a503bb4442ed782384af3c0bca8f274f13f1983"
      },
      "coverage": [
-      0.448554,
-      0.448554,
-      0.448554,
-      0.448554,
-      0.448554,
-      0.448554,
-      0.448554,
-      0.448554,
-      0.448554
+      0.446669,
+      0.446669,
+      0.446669,
+      0.446669,
+      0.446669,
+      0.446669,
+      0.446669,
+      0.446669,
+      0.446669
      ],
      "terminal": [
-      0.106146,
-      0.14841,
-      0.102901,
-      0.448554
+      0.071525,
+      0.106023,
+      0.066846,
+      0.446669
      ]
     },
     {
@@ -630,25 +630,25 @@
      ],
      "name": "foliage_0",
      "sources": {
-      "albedo": "5391c40fe83acfbddf5997fcfc3ba1a5821bf724cea5a3498ba8a050d8895be3",
-      "normal": "92237a56e5f75bbfc901701e277bb5259e5cd4a0849c433bcfa0497d48302343"
+      "albedo": "0173eef91283c6f90d9fb601c71175cc4f4f7792e196db8e232af75476ee9ed5",
+      "normal": "ae1ab24d86ada3d6953092fbc84118130ea002ccd8cf2277a7e0c6e97ea1562c"
      },
      "coverage": [
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208
      ],
      "terminal": [
-      0.199931,
-      0.213112,
-      0.006001,
-      0.381212
+      0.055484,
+      0.100043,
+      0.00728,
+      0.381208
      ]
     },
     {
@@ -658,25 +658,25 @@
      ],
      "name": "foliage_1",
      "sources": {
-      "albedo": "b03a6fe49e65557296cce9d63cad13797f8f2fd770b4b3331e8e3b54afaaa4e3",
-      "normal": "63ad2e87c98bdd25261a6ae522a82470b2a493a2b50a675f505a48844635e803"
+      "albedo": "dee8377cf0a3c2a397193dd993f88c2c877f36c20f916598f89b3bc5794d965e",
+      "normal": "1036f4c0b3692164ab37c271f029f57e8446bce8f4b2679c8fc495179426b538"
      },
      "coverage": [
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208
      ],
      "terminal": [
-      0.21824,
-      0.222822,
-      0.005398,
-      0.381212
+      0.060335,
+      0.104702,
+      0.006535,
+      0.381208
      ]
     },
     {
@@ -686,25 +686,25 @@
      ],
      "name": "foliage_2",
      "sources": {
-      "albedo": "3fdb3be03b6aa2a529484ec5491c0866a6df330b0efeb115da1628564e0d453c",
-      "normal": "7038d0005c04040e00ce1561a65529c05838982f372d370b8754f56c5793eea6"
+      "albedo": "4004ead5243371aa63f6209faf0625682bd4d8a99df9323a48315df60842f8fb",
+      "normal": "60c2c64dd936d92327b834ac69cbfd71adf4cc83ea96d9b4beaba21c451dbbfa"
      },
      "coverage": [
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208
      ],
      "terminal": [
-      0.174131,
-      0.199115,
-      0.006359,
-      0.381212
+      0.048677,
+      0.093717,
+      0.007667,
+      0.381208
      ]
     },
     {
@@ -743,25 +743,25 @@
      ],
      "name": "foliage_0",
      "sources": {
-      "albedo": "e5e226fd3f02ee49b6313463b6800534adf3ccc694852ab9d3a9effd7a7067ea",
-      "normal": "ce3e618ddf3878dff9a09f7db5f6ded9ea9c59b807f6f54908d282bdaf3ccd07"
+      "albedo": "44525ada6d856293980dbca17733195f05ccb1b346787cf30de39ec1401f0552",
+      "normal": "5be8d01514cad95908822dd6825e8378f741affe8a6a103ff7bb6a39d3838a04"
      },
      "coverage": [
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319
      ],
      "terminal": [
-      0.050438,
-      0.079451,
-      0.027093,
-      0.574276
+      0.043208,
+      0.073125,
+      0.021142,
+      0.574319
      ]
     },
     {
@@ -771,25 +771,25 @@
      ],
      "name": "foliage_1",
      "sources": {
-      "albedo": "d920a8865e37851515ca93a00953c47c55e30eab7561599ac0921a562b8407d8",
-      "normal": "0c8ea3e2cabf69a1224fd978080380db77db0f8f9344d3981a245920ae9ffb06"
+      "albedo": "a52ac0d47b9a7735f3d56fb755893c046ef63b49e028f314d64ea5f4029128fd",
+      "normal": "ed48640d24b1cada86a7cfc71da2ac7d50a405898956ac8ba960cb0049020d17"
      },
      "coverage": [
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319
      ],
      "terminal": [
-      0.054763,
-      0.082863,
-      0.02393,
-      0.574276
+      0.046865,
+      0.076252,
+      0.018739,
+      0.574319
      ]
     },
     {
@@ -799,25 +799,25 @@
      ],
      "name": "foliage_2",
      "sources": {
-      "albedo": "26536cc1d279ffe7d91745ed7f21f15c798f44cadda7f49a0f00c37162e1e9d9",
-      "normal": "655ebefdf1e5a1ab1ef2bd7bbc59319f08d39537e1cab6c796c1d54b31b78329"
+      "albedo": "0a5f217f17b96570a805b1bc5e48f1d5799fc76027de9e3ce29a53625c24d779",
+      "normal": "9a522e461792d36b43183459d6a0a691cacb64a2e17e9af0dfb96043f317a428"
      },
      "coverage": [
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276,
-      0.574276
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319,
+      0.574319
      ],
      "terminal": [
-      0.044355,
-      0.074499,
-      0.028771,
-      0.574276
+      0.038059,
+      0.068597,
+      0.022419,
+      0.574319
      ]
     }
    ],
@@ -825,40 +825,40 @@
     "bc7": {
      "albedo": {
       "bytes": 1748160,
-      "sha256": "a7e9557f74e3dcd5afefafc814a9c0ce448e058e1ad85d703b0fa061240e55b4",
+      "sha256": "3ef88ad3642a5f9ace34c1a2d22d0c6a69f7b554536efd23a30768724c1ecc14",
       "gzip": {
        "file": "family-1-albedo.bc7.bin.gz",
-       "bytes": 877895,
-       "sha256": "9f569b4742e564d016a9fa2e79ceda2f5280b97d543a0ce6cc6a1df0a265a5d6"
+       "bytes": 855906,
+       "sha256": "1bfb81f3d031fe24440488c87ce8752e6df36c9b4753f5f3a37964d7fef0be85"
       }
      },
      "detail": {
       "bytes": 1748160,
-      "sha256": "b7d478f084b40085c9abecd1e638763c4c7da6b06843a4f1ec29f83fbc7884c6",
+      "sha256": "6547f38b29eca6febcc9d89f7a23437bd3a716130c1dce57af1b8726d80f4c24",
       "gzip": {
        "file": "family-1-detail.bc7.bin.gz",
-       "bytes": 900897,
-       "sha256": "9ac887242e03ba057fb2632270aa53d1605a7f4f5e06faab5253dc7186e803e2"
+       "bytes": 964213,
+       "sha256": "50638fdbca4cae53baf26d14ab12b35258fa1c444f22aad4d860118ce128350c"
       }
      }
     },
     "astc": {
      "albedo": {
       "bytes": 1748160,
-      "sha256": "8baf5ce361c3acdeafe6e2e1228b05bf18df45e7d172ea1e34930e844198bf50",
+      "sha256": "8e39b272fbb30ae325cbe03a6af24a490c248628f0c971cb71630fef00e2e07a",
       "gzip": {
        "file": "family-1-albedo.astc.bin.gz",
-       "bytes": 927489,
-       "sha256": "681334683be7046754687e14431041885e0330cc31e0716b31813449a22e8bbc"
+       "bytes": 898742,
+       "sha256": "a3df4956f21ff7d55dc3162d77caedf7cd53779816f272881e6cd5ac334fa0d2"
       }
      },
      "detail": {
       "bytes": 1748160,
-      "sha256": "a792f72ffcdd2f30131d325e74a31f57964521983314bc8a074a8ebab14eeb05",
+      "sha256": "146ec7d3ed0c1f57e1d342356dd8f7ced818cf6359a7bf6929b8ce8c736118bd",
       "gzip": {
        "file": "family-1-detail.astc.bin.gz",
-       "bytes": 891076,
-       "sha256": "caea7c71582aed9b8295a6ec1f856c24c74b6062ef07a3bdcb804484dcb64de4"
+       "bytes": 942824,
+       "sha256": "95e4c709958fe33b04390197996d35b6bb16fea9504ea91168378bfce539ba3e"
       }
      }
     }

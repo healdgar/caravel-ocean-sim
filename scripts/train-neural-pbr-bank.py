@@ -283,12 +283,16 @@ def try_load_external_material(lib_dir: Optional[Path], spec: Dict[str, object],
     if lib_dir is None or not lib_dir.exists():
         return None
     slug = str(spec["slug"])
-    keywords = [slug] + list(spec["keywords"])
+    exact_dir = lib_dir / slug
     candidates: List[Path] = []
-    for entry in sorted(lib_dir.rglob("*")):
-        name_l = entry.name.lower()
-        if any(k in name_l for k in keywords):
-            candidates.append(entry)
+    if exact_dir.is_dir():
+        candidates.append(exact_dir)
+    else:
+        keywords = [slug] + list(spec["keywords"])
+        for entry in sorted(lib_dir.rglob("*")):
+            name_l = entry.name.lower()
+            if any(k in name_l for k in keywords):
+                candidates.append(entry)
     if not candidates:
         return None
 
@@ -355,6 +359,13 @@ def try_load_external_material(lib_dir: Optional[Path], spec: Dict[str, object],
     if ao_p is not None:
         ao_arr = np.asarray(Image.open(ao_p).convert("L").resize((res, res), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
         target[..., 6] = np.clip(ao_arr - np.mean(ao_arr), -0.35, 0.12)
+
+    # Enforce strict zero spatial mean on every channel after clipping so far-field average == identity.
+    target -= np.mean(target, axis=(0, 1), keepdims=True)
+    for ch in range(8):
+        lim = float(OUT_SCALE[ch]) * 0.96
+        target[..., ch] = np.clip(target[..., ch], -lim, lim)
+    target -= np.mean(target, axis=(0, 1), keepdims=True)
 
     print(f"  [library] Loaded external high-res PBR set for {slug} from {lib_dir}")
     return target
@@ -845,21 +856,20 @@ def train_neural_pbr_bank(
     res = targets[0].shape[0]
     sigma_split = res / 44.0
     crop_sz = max(64, int(round(res / 6.0)))  # 1 micro-tile worth of high-res pores/threads, made seamless
-    w_seam = 0.5 - 0.5 * np.cos(np.linspace(0, np.pi, 16, dtype=np.float32))
+    c0 = (res - crop_sz) // 2
+    b_seam = min(16, crop_sz // 6)
+    coord_s = np.arange(crop_sz, dtype=np.float32)
+    dist_s = np.minimum(coord_s, crop_sz - 1 - coord_s)
+    w_1d = 0.5 - 0.5 * np.cos(np.pi * np.clip(dist_s / float(b_seam), 0.0, 1.0))
+    w_2d = (w_1d[:, None] * w_1d[None, :])[:, :, None]
     for m in range(MATERIAL_COUNT):
         meso = periodic_blur(targets[m], sigma=sigma_split)
         meso -= np.mean(meso, axis=(0, 1), keepdims=True)
         hp = targets[m] - meso
-        # Extract a representative sub-patch of fine pores/weave/crystals and make it seamlessly periodic on [0,1)^2
-        micro_patch = hp[:crop_sz, :crop_sz].copy()
-        rolled_y = hp[crop_sz : 2 * crop_sz, :crop_sz]
-        rolled_x = hp[:crop_sz, crop_sz : 2 * crop_sz]
-        wy = w_seam[:, None, None]
-        micro_patch[:16] = micro_patch[:16] * wy + rolled_y[:16] * (1.0 - wy)
-        micro_patch[-16:] = micro_patch[-16:] * wy[::-1] + rolled_y[-16:] * (1.0 - wy[::-1])
-        wx = w_seam[None, :, None]
-        micro_patch[:, :16] = micro_patch[:, :16] * wx + rolled_x[:, :16] * (1.0 - wx)
-        micro_patch[:, -16:] = micro_patch[:, -16:] * wx[:, ::-1] + rolled_x[:, -16:] * (1.0 - wx[:, ::-1])
+        # Extract a clean interior sub-patch of fine pores/weave/crystals and make it strictly C1 periodic on [0,1)^2
+        micro_raw = hp[c0 : c0 + crop_sz, c0 : c0 + crop_sz].copy()
+        rolled = np.roll(np.roll(micro_raw, crop_sz // 2, axis=0), crop_sz // 2, axis=1)
+        micro_patch = micro_raw * w_2d + rolled * (1.0 - w_2d)
         micro_patch -= np.mean(micro_patch, axis=(0, 1), keepdims=True)
         meso_targets.append(meso.astype(np.float32))
         micro_targets.append(micro_patch.astype(np.float32))

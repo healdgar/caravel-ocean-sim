@@ -4,7 +4,6 @@
  "materialContract": "gene-surfaces-v3",
  "sharpen": 1.0,
  "encoder": "builtin",
- "reuses": "saba",
  "families": [
   {
    "width": 512,
@@ -15,9 +14,9 @@
      "material": 0,
      "name": "bark",
      "sources": {
-      "albedo": "bec57a5718ce313435a1ddf513c52a6f6b5c8bfc02ceffd063fbe7b5a5176a3a",
-      "normal": "cd7bc1e843077f0042d97f8a79fa0fc6d39f9f16f45a94a5d66a5c7547364d7a",
-      "roughnessMap": "9f06eca96cea5b90d1cb5059601cd03c7aedf09c1be67558f06ed757d1f9df94"
+      "albedo": "ee5ec47b6e86544b7bf0e6f8f724c28444344fe64b1cb6441fefc39641afba26",
+      "normal": "524807faf2cc7d0068e3c2e718fb8c3ca8ded9f2ce65242e3b7e5747e745b81b",
+      "roughnessMap": "74f934cfac4e29ea510cb8a9bcff3112725c4777c694daa265b4b65643cdf99e"
      },
      "coverage": [
       1.0,
@@ -33,9 +32,9 @@
       1.0
      ],
      "terminal": [
-      0.08096,
-      0.050066,
-      0.034336,
+      0.081596,
+      0.047731,
+      0.032419,
       1.0
      ]
     },
@@ -43,9 +42,9 @@
      "material": 5,
      "name": "bark",
      "sources": {
-      "albedo": "1a1400cdfae64c658c8afe9094bb55d5c47c63dcd69319194e0876ea0e379c2b",
-      "normal": "a93d6da8ab2421aa3cfef4493746fce15992c478f5023075d3b5d848fac7c1cd",
-      "roughnessMap": "93199e2847ced825726a77a00f88a221eb7f65ba1d2dafed4d8f7b206bad9604"
+      "albedo": "b855c4fcb353a93ed8b248506f4dd6f04df315af4f83c24756b13b261a2c7e2d",
+      "normal": "1355298ad7e8901f63d3d677d6cd18ada30d4d3a1d72566097e42d799f8940a0",
+      "roughnessMap": "b3b8fdec0985ca0f2cdad7f52a49f7d102f4f5a9df9a7b8995c149cdfba4b845"
      },
      "coverage": [
       1.0,
@@ -61,9 +60,9 @@
       1.0
      ],
      "terminal": [
-      0.243795,
-      0.234573,
-      0.216697,
+      0.239808,
+      0.232382,
+      0.216971,
       1.0
      ]
     },
@@ -71,9 +70,9 @@
      "material": 10,
      "name": "bark",
      "sources": {
-      "albedo": "92dbb6d852d8c62620fe1f9d306de78b0bc65933be4153d8fbd8c81485828304",
-      "normal": "9e3697567d4139cef24c0a2263a3908e4a8ca0c5f176f44262ee3deb9a2bb290",
-      "roughnessMap": "5677dbc160714b6bb0b3071be99e9fa55cca3df4dd9f8a338f48e2afa6f0d358"
+      "albedo": "f913c9d2e3b3ffa188fb32ef4b08a0fd73ec0879e4c23f3405a8aa6650970b45",
+      "normal": "b45725211886605cebc2615b4ad12bc25a5ba8fb873fa1d79c279f01de8f55bf",
+      "roughnessMap": "61a3353fd1e8c28051be26ff87e04346f613110fde111a2c7dd9333f38db9a5c"
      },
      "coverage": [
       1.0,
@@ -89,9 +88,9 @@
       1.0
      ],
      "terminal": [
-      0.599064,
-      0.586387,
-      0.563446,
+      0.607235,
+      0.59826,
+      0.578709,
       1.0
      ]
     },
@@ -99,9 +98,9 @@
      "material": 14,
      "name": "bark",
      "sources": {
-      "albedo": "e43f4db9ebef374a41d894efb60543eb4968dc3708e9b239aaac90745cd454db",
-      "normal": "1e38c26d933628f5ca223475a3643b7a1e5940dcb79a7f240019a339d358436a",
-      "roughnessMap": "0ee21362f11201deaf1b6b316fdf8a17306d6565f88ad896924a2548f91c20b1"
+      "albedo": "4b15965b354bc42a15d00259da10db9b729f22cd081b3aee8cecc8b6cf30a7a0",
+      "normal": "f544a0bedb95ab4f672c629eba7aafdbd64788e48346d7c95e1b984e84e763b2",
+      "roughnessMap": "7dd185eca5b800c81bc5809632874bd81b98f4f0cf6e1e504bfd37a0a651ca2a"
      },
      "coverage": [
       1.0,
@@ -117,9 +116,9 @@
       1.0
      ],
      "terminal": [
-      0.125361,
-      0.116859,
-      0.104606,
+      0.270759,
+      0.231555,
+      0.199678,
       1.0
      ]
     },
@@ -127,9 +126,9 @@
      "material": 19,
      "name": "bark",
      "sources": {
-      "albedo": "e929ab50808b7e8907b46ddb517a14a2f65a2c4aad068a630a140380689005a4",
-      "normal": "d2adb6cd10120ab817365303de805a025d0fa913f11761cbef9b3ee0926c9929",
-      "roughnessMap": "a241a1d83a0b2e567f21548daed4f4c13de15d4109da96cf21d573964e0f1615"
+      "albedo": "c5e19b7dce0bb58bcc5b13e90da40db9bd54cf8ab9b90a491f366ea932f76783",
+      "normal": "6af1c895af3ad0757ad90f16016801c5d32aed642507bcb7b8a98b5a88c5b83b",
+      "roughnessMap": "23de2533eccb23be4d79fb5fd1a30a8acaea7ab0f3e226c25873ca9e9e8f6559"
      },
      "coverage": [
       1.0,
@@ -145,9 +144,9 @@
       1.0
      ],
      "terminal": [
-      0.192419,
-      0.083848,
-      0.043132,
+      0.179074,
+      0.072458,
+      0.035681,
       1.0
      ]
     }
@@ -156,40 +155,40 @@
     "bc7": {
      "albedo": {
       "bytes": 3495440,
-      "sha256": "51b965509e854b60bd000a746b29db97a324873bf0a96dee9384862f41416937",
+      "sha256": "5e899a329701ef277fbb838f4b0d9b0593e728561ca93638db1b4b1f204fccee",
       "gzip": {
        "file": "family-0-albedo.bc7.bin.gz",
-       "bytes": 3117366,
-       "sha256": "28b0535a1033208778b5c5923d28c97d4e05faca89abfee772145d7ecb3f8774"
+       "bytes": 3026357,
+       "sha256": "d660769c16c4dca0e965d1f18af78b3f0dd25780372a8fdeaea826fe06016fea"
       }
      },
      "detail": {
       "bytes": 3495440,
-      "sha256": "74d0a96bfc7d14d708f8bdc7d8f13dcd3064998b7f5e6378ad5bf693e4a4e0d6",
+      "sha256": "e6d2c2fff9b48b95016587ed95a2579eac868e129f6f2c660f962e6bdfb2c0f9",
       "gzip": {
        "file": "family-0-detail.bc7.bin.gz",
-       "bytes": 3012577,
-       "sha256": "4a59b955fcf6e6703856d8be64b00f6f0f0884238513bb75572abc9603f4da03"
+       "bytes": 3171641,
+       "sha256": "ff8ed1cdf2b40ee4ce3b2e8c80473efe60f48af1817258e7612f86dd726a73b3"
       }
      }
     },
     "astc": {
      "albedo": {
       "bytes": 3495440,
-      "sha256": "67572a7509459a67a4dc5fbe3adc2a4f3a24fc5911a5dfec2386c4b6e7483575",
+      "sha256": "7f5c9fd7af54851d275ac24f8eb98185c2c8541a399b5875db0c928d7a1cfb2e",
       "gzip": {
        "file": "family-0-albedo.astc.bin.gz",
-       "bytes": 3194310,
-       "sha256": "3036697757581ae816749c9f13284f60335e348ce605f4e0f7a421c9f3e7b89f"
+       "bytes": 3089130,
+       "sha256": "3711d73b23e4daec80ed3ac1b1a6c691fd62376984deec740b3bb889863010fe"
       }
      },
      "detail": {
       "bytes": 3495440,
-      "sha256": "797990080c11de3325cb292ce8531547b90a4519e19bc076f011b4c1e4c4f3e3",
+      "sha256": "6a713fd4492c967cfcf7678c3050acb9b7db4788d1e28fb04420c4026874fe57",
       "gzip": {
        "file": "family-0-detail.astc.bin.gz",
-       "bytes": 2928170,
-       "sha256": "1138fecf100f1e1f60950fd457d4bb80407a7ff9c2002e4f0acdeece51813abc"
+       "bytes": 2914284,
+       "sha256": "92eaa38dfa6cc1fbfb3b0fb827f6f40f7048a1dcc85833364cd81d4861f5ffb6"
       }
      }
     }
@@ -230,75 +229,75 @@
      "material": 2,
      "name": "foliage_0",
      "sources": {
-      "albedo": "1866133bfb120c2262b4ac91760d068d717cc9c8f0acf08fbc3d73ce546af41f",
-      "normal": "bfae67cb771f2c0bd860b14c90edebb227da165db0d564fea8fcb8b39971190d"
+      "albedo": "175eb006dca235275cca4fc2d9134a34692e3bc86a5385c4dfc63e8e040079b3",
+      "normal": "6a3ff4a424df07837e7b53fc3ddb336b623d0058435092e8c096b42e5675a755"
      },
      "coverage": [
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416
      ],
      "terminal": [
-      0.029305,
-      0.059699,
-      0.007358,
-      0.356385
+      0.024344,
+      0.055397,
+      0.006964,
+      0.356416
      ]
     },
     {
      "material": 3,
      "name": "foliage_1",
      "sources": {
-      "albedo": "0058b47d08ac8ae06ba4707202c3b23a449e2256fcdb289a3cb35c58297ebae7",
-      "normal": "fdac50bfe2bca0e744923e2a94a07efc5b5514273cd38884aec09c8e293073bd"
+      "albedo": "43b311f59b583d2b3bd57a63118526594d8e62bce0873fbdb4e0ab0e81fb88b5",
+      "normal": "4337d3cc2fba42481d697ae9c6be13790fb06e8359c09cc3e72de353013c3932"
      },
      "coverage": [
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416
      ],
      "terminal": [
-      0.031806,
-      0.062143,
-      0.006589,
-      0.356385
+      0.026413,
+      0.057657,
+      0.006241,
+      0.356416
      ]
     },
     {
      "material": 4,
      "name": "foliage_2",
      "sources": {
-      "albedo": "2205249ea46646f4338bb4f73627ce5ef15dc72656a73a99a4e5eec81702930a",
-      "normal": "14424ea53327ae74b0028e15464279e64df3888b5326c7a1aebb8d0dcf9cd174"
+      "albedo": "44b3d0b0d29019bab4c59def4da41bd6d15d7c82ea2c329ec4f3f93fc83969dd",
+      "normal": "cc00f15b33177c171d418d15b4312f72751e7f0b367347d65f989d4e3e8daf29"
      },
      "coverage": [
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385,
-      0.356385
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416,
+      0.356416
      ],
      "terminal": [
-      0.025813,
-      0.056035,
-      0.007783,
-      0.356385
+      0.021471,
+      0.052055,
+      0.007338,
+      0.356416
      ]
     },
     {
@@ -331,150 +330,150 @@
      "material": 7,
      "name": "foliage_0",
      "sources": {
-      "albedo": "afb4718aae43d488e7957cfa35d18187fe29f947cc50aac56f4d1b6e8838d51a",
-      "normal": "ab568b0f252b6d2ad273a04a541680547be80175554e1c41b233bfb8e5b8513e"
+      "albedo": "ae8c90e4c8f3c3fb0cd9900b0aee6c612daa64423f7903904c2b03dea9e726ff",
+      "normal": "28f6b8542eba773de10a802c461bf9af89867af2f3addfba8076dafef083ae47"
      },
      "coverage": [
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166
      ],
      "terminal": [
-      0.053611,
-      0.082352,
-      0.009335,
-      0.346187
+      0.036823,
+      0.064477,
+      0.006517,
+      0.346166
      ]
     },
     {
      "material": 8,
      "name": "foliage_1",
      "sources": {
-      "albedo": "cfe97504caecd090e0a32df6446c52badf4896b146344f59d12f0a76e9e01641",
-      "normal": "f20684baa2126de025b14f53cef60723c4691dde2fa0687bf3a606661132d576"
+      "albedo": "bc8269342bee34daaef3d16dbc34d6c24e6ae9c6ced689dda27785fbed0eaab4",
+      "normal": "4714554c0f5f49c79247b28178f8137482de2443e631c6085447061cc8fcdfe5"
      },
      "coverage": [
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166
      ],
      "terminal": [
-      0.058264,
-      0.086174,
-      0.008327,
-      0.346187
+      0.039949,
+      0.067123,
+      0.005881,
+      0.346166
      ]
     },
     {
      "material": 9,
      "name": "foliage_2",
      "sources": {
-      "albedo": "07c4d229f73580f8c08a9cc5acd89fe0d704ce114489e769cb854c3c3c1b1774",
-      "normal": "ca8db0ca4f0d3642f7a90be924f3bafe9ac1f21b14ded0a1165f5379ed23d4b7"
+      "albedo": "948fb9eee8d42028cf74e281c23fc3a0eefddfa99d5ada59893ed3c2137b3436",
+      "normal": "b85578f268819a65b09502f3f72cfe179570ec644cf2c99a4b0b9757caecf997"
      },
      "coverage": [
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187,
-      0.346187
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166,
+      0.346166
      ],
      "terminal": [
-      0.047019,
-      0.077134,
-      0.009827,
-      0.346187
+      0.032378,
+      0.060308,
+      0.006838,
+      0.346166
      ]
     },
     {
      "material": 11,
      "name": "foliage_0",
      "sources": {
-      "albedo": "5391c40fe83acfbddf5997fcfc3ba1a5821bf724cea5a3498ba8a050d8895be3",
-      "normal": "92237a56e5f75bbfc901701e277bb5259e5cd4a0849c433bcfa0497d48302343"
+      "albedo": "0173eef91283c6f90d9fb601c71175cc4f4f7792e196db8e232af75476ee9ed5",
+      "normal": "ae1ab24d86ada3d6953092fbc84118130ea002ccd8cf2277a7e0c6e97ea1562c"
      },
      "coverage": [
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208
      ],
      "terminal": [
-      0.199931,
-      0.213112,
-      0.006001,
-      0.381212
+      0.055484,
+      0.100043,
+      0.00728,
+      0.381208
      ]
     },
     {
      "material": 12,
      "name": "foliage_1",
      "sources": {
-      "albedo": "b03a6fe49e65557296cce9d63cad13797f8f2fd770b4b3331e8e3b54afaaa4e3",
-      "normal": "63ad2e87c98bdd25261a6ae522a82470b2a493a2b50a675f505a48844635e803"
+      "albedo": "dee8377cf0a3c2a397193dd993f88c2c877f36c20f916598f89b3bc5794d965e",
+      "normal": "1036f4c0b3692164ab37c271f029f57e8446bce8f4b2679c8fc495179426b538"
      },
      "coverage": [
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208
      ],
      "terminal": [
-      0.21824,
-      0.222822,
-      0.005398,
-      0.381212
+      0.060335,
+      0.104702,
+      0.006535,
+      0.381208
      ]
     },
     {
      "material": 13,
      "name": "foliage_2",
      "sources": {
-      "albedo": "3fdb3be03b6aa2a529484ec5491c0866a6df330b0efeb115da1628564e0d453c",
-      "normal": "7038d0005c04040e00ce1561a65529c05838982f372d370b8754f56c5793eea6"
+      "albedo": "4004ead5243371aa63f6209faf0625682bd4d8a99df9323a48315df60842f8fb",
+      "normal": "60c2c64dd936d92327b834ac69cbfd71adf4cc83ea96d9b4beaba21c451dbbfa"
      },
      "coverage": [
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212,
-      0.381212
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208,
+      0.381208
      ],
      "terminal": [
-      0.174131,
-      0.199115,
-      0.006359,
-      0.381212
+      0.048677,
+      0.093717,
+      0.007667,
+      0.381208
      ]
     },
     {
@@ -507,75 +506,75 @@
      "material": 16,
      "name": "foliage_0",
      "sources": {
-      "albedo": "c1ead0e12030b2b0c34d7e2c2f09d1c326e8310b0738e9f22dd33a616c944835",
-      "normal": "f880395761f8a6a4595c49502fb3e8f24e35ac6ead244690ff67017306d2aff4"
+      "albedo": "fa7a6d13ae97d7abc2b92210fc539f459c64cbb5747b5d5fc3e60c68beebbaa4",
+      "normal": "155adf1c44740fd566026593775d33a85b9a5f0325cfc8646a1a985f7950f47a"
      },
      "coverage": [
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588
      ],
      "terminal": [
-      0.045475,
-      0.072571,
-      0.021094,
-      0.511599
+      0.033316,
+      0.067104,
+      0.015774,
+      0.511588
      ]
     },
     {
      "material": 17,
      "name": "foliage_1",
      "sources": {
-      "albedo": "c9d780d574a7ecc762bb724e47d40c1e97b4aa860d68383924c60987bd208252",
-      "normal": "c89810848605faac370f8abaa0bac2604c920ab1cbeb6baf6e9bbae771ee836a"
+      "albedo": "0d491ed91af74e07de3764107ae74485bc73e8cb88654ac4ee4e50726cf93fa9",
+      "normal": "1e36dca7659c38b8af16b927f72c0d3b63bdd15c0f012f5c8fd0a83bb964aedd"
      },
      "coverage": [
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588
      ],
      "terminal": [
-      0.049339,
-      0.075678,
-      0.018707,
-      0.511599
+      0.03608,
+      0.070025,
+      0.014045,
+      0.511588
      ]
     },
     {
      "material": 18,
      "name": "foliage_2",
      "sources": {
-      "albedo": "436b5161a538c55a12e625e737f8018fb7a1899ee4c48b0b329410dc0ec7af0b",
-      "normal": "1d0492e659dacfe2a74adf397154fc210e6db2d750f0cd4d30db4907670da47f"
+      "albedo": "e3678900dcacd9500657f7101f7ca88e6dce6b3b816e753fec8d79dbb70e0a6c",
+      "normal": "c9bcd5f0aba69f8905e14dc157f42b0f14d72986632c1ba2c680c1aabad6c944"
      },
      "coverage": [
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599,
-      0.511599
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588,
+      0.511588
      ],
      "terminal": [
-      0.04002,
-      0.068029,
-      0.022351,
-      0.511599
+      0.029403,
+      0.062883,
+      0.016661,
+      0.511588
      ]
     },
     {
@@ -608,75 +607,75 @@
      "material": 21,
      "name": "foliage_0",
      "sources": {
-      "albedo": "c5c81ac225c55e106d0e2b8106f4f07fabb6072fab392eb5b384b56b143d56fb",
-      "normal": "a899a618983a96e109b9c2dbef0a269f9211cc306f8efbf867e1b5ecd29528eb"
+      "albedo": "4db0aa8bb0b7e6bb714ea1df984a3a48c5d5f8aa0aa6d0e1b144b2532a29dee6",
+      "normal": "3729477957c053d14eace85cc38701ef8fe3c650216cd7a448ac5b9351f4cd6d"
      },
      "coverage": [
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955
      ],
      "terminal": [
-      0.053854,
-      0.085919,
-      0.024886,
-      0.528978
+      0.038091,
+      0.08234,
+      0.01476,
+      0.528955
      ]
     },
     {
      "material": 22,
      "name": "foliage_1",
      "sources": {
-      "albedo": "0a72637974c904f2d3decd098bcdeeff71b00ac69c76d5c2254da54a5ec14af8",
-      "normal": "539fd1bbbb3fd14948b3dcee37ab5fb9f28f656d5e0f384051579a9145183604"
+      "albedo": "4e373eb52d87b6240826c3ee3ff5f448f79913daccc06151e04d1f721e65eb88",
+      "normal": "feb926fd066b06a627b2c9ac56b55af7e18f0034dc4251a2672efa127d8925d4"
      },
      "coverage": [
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955
      ],
      "terminal": [
-      0.05847,
-      0.089754,
-      0.022014,
-      0.528978
+      0.041367,
+      0.085701,
+      0.013148,
+      0.528955
      ]
     },
     {
      "material": 23,
      "name": "foliage_2",
      "sources": {
-      "albedo": "cf33787428a63d8e8a42e6f3e37a1fb82bdb207ce185978a9fc0162fd3f6defa",
-      "normal": "4ce6f19201176077aef8dda8b3f77d50dd051c99c3775b0db29ad22bc3cd674b"
+      "albedo": "5b89c72bbaf4f538d96c4af77f378201a8de228660b1cc94fb67532511327ae7",
+      "normal": "c9bb1e3eb7cadf777c0e1821a6a7793bc9001b2efd1d7509819d56030f38fb17"
      },
      "coverage": [
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978,
-      0.528978
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955,
+      0.528955
      ],
      "terminal": [
-      0.047332,
-      0.080423,
-      0.026413,
-      0.528978
+      0.033608,
+      0.07737,
+      0.015516,
+      0.528955
      ]
     }
    ],
@@ -684,40 +683,40 @@
     "bc7": {
      "albedo": {
       "bytes": 1660752,
-      "sha256": "3c55adc94dc1c850ef8e17163dc855f52c70aa597a6625736dff09a13bd310ef",
+      "sha256": "27d8e4098c9b83a579f44a16aae4d483fbfd569a88c0379c964adc6e68158b19",
       "gzip": {
        "file": "family-1-albedo.bc7.bin.gz",
-       "bytes": 722431,
-       "sha256": "d89a803c7c8e4ca5c2fbc42280691ab3bae91d3d34847d06b037656387b4624a"
+       "bytes": 746831,
+       "sha256": "f1e29a00dbf279dbc87e60aabbbf26f3329a84f3c7f92521f851cc95f67009c0"
       }
      },
      "detail": {
       "bytes": 1660752,
-      "sha256": "8b838bacabc73cb1f2cec18f24145b143b54ba68cb6f4bddaade933c33030069",
+      "sha256": "1e4d7fcb509e5785c24b1aa6d9a332220153d3501a3f59cce50eadbc78a06383",
       "gzip": {
        "file": "family-1-detail.bc7.bin.gz",
-       "bytes": 758642,
-       "sha256": "1795fd2dc90ba4ec570510f9702d873d481a2ba4b5ef5a1d56dc94e5363f6773"
+       "bytes": 822731,
+       "sha256": "27c2b7a450be701604e9bb7af1e5feee2ef138876a000569e7a910c362fdef73"
       }
      }
     },
     "astc": {
      "albedo": {
       "bytes": 1660752,
-      "sha256": "7823c0b6a71dce8250a48279cd1529a3278530e9f418842a29e9a5b76bbdaae2",
+      "sha256": "e64a56aa003c7fb476660417093d456f0034091cf431b85086a489229fca5c19",
       "gzip": {
        "file": "family-1-albedo.astc.bin.gz",
-       "bytes": 884006,
-       "sha256": "8b554a26a1873c119f819a5395608a566601333cbc4d237be8b16ca172a908db"
+       "bytes": 789498,
+       "sha256": "20a0a452b22303ff3c0608c0d8d9b60dec81eb249551c0ab1ee1f9500c327024"
       }
      },
      "detail": {
       "bytes": 1660752,
-      "sha256": "cdada5b31e700bdbc631ce6157fc6f4ec3b10fdb02b1e898d4a7a3791f5c986e",
+      "sha256": "90e4ec3604b7b401e1ac5ac2c39553f3d3b7673519f6f9438dff260d89e6a96c",
       "gzip": {
        "file": "family-1-detail.astc.bin.gz",
-       "bytes": 753529,
-       "sha256": "5224ee29d2bb5a0ed1dce6110cdc7140d03d8ebd276d50ca7b131fd279657a32"
+       "bytes": 804701,
+       "sha256": "b2c6f0371a98e32e63839e86fe59dab8a39c5a66663b5696b2b48b36e7d9f02b"
       }
      }
     }

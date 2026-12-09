@@ -45,7 +45,7 @@ test('the sea\'s animals are stood and cut on the GPU into the one cut\'s lists,
       const {requestAnimalContinuumAtlas,createAnimalScene}=await import('/js/animal-scene.js');
       const {requestContinuumPrograms,requestContinuumView}=await import('/js/continuum-scene.js');
       const {continuumModuleWGSL,CONTINUUM_ENTRY_LAYOUT,CONTINUUM_ENTRY_VERTICES}=await import('/js/wgsl/continuum-cut.js');
-      const {CONTINUUM_LISTS,CONTINUUM_VIEW_LISTS,CONTINUUM_RECORD_WORDS,CONTINUUM_KIND,CONTINUUM_KIND_SHIFT,CONTINUUM_SEA,CONTINUUM_IMPORTANT_FLAG,CONTINUUM_CLUSTER_ENTRY,CONTINUUM_SPLAT_ENTRY,CONTINUUM_FAR_ENTRY}=await import('/js/continuum-format.js');
+      const {CONTINUUM_LISTS,CONTINUUM_VIEW_LISTS,CONTINUUM_RECORD_WORDS,CONTINUUM_KIND,CONTINUUM_KIND_SHIFT,CONTINUUM_SEA,CONTINUUM_IMPORTANT_FLAG,CONTINUUM_CLUSTER_ENTRY,CONTINUUM_SPLAT_ENTRY,CONTINUUM_FAR_ENTRY,CONTINUUM_CARD_ENTRY}=await import('/js/continuum-format.js');
       const {WATER_CAPTURE_DIRECTIVE,waterCaptureWGSL}=await import('/js/water-optics.js');
       const {surfaceWaveSource}=await import('/js/wgsl/surface-coupling.js');
       const {ANIMAL_TYPE}=await import('/js/animal-continuum.js');
@@ -102,10 +102,10 @@ test('the sea\'s animals are stood and cut on the GPU into the one cut\'s lists,
       const seaSampler=device.createSampler({magFilter:'linear',minFilter:'linear',addressModeU:'repeat',addressModeV:'repeat'});
       const bones=new Float32Array(32*16);for(let j=0;j<32;j++)bones.set([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],j*16);
 
-      // Two dolphins (near, and at 400 m), a shark at 1500 m and the whale at 200 m, as the sea's state writes them.
+      // Two dolphins (near, and at 400 m), a shark at 3600 m (horizon splat) and the whale at 200 m, as the sea's state writes them.
       const families={
         dolphins:{types:[ANIMAL_TYPE.dolphin],animals:[[0,-0.5,10,ANIMAL_TYPE.dolphin],[2,-0.5,400,ANIMAL_TYPE.dolphin]]},
-        'marine life':{types:[ANIMAL_TYPE.shark,ANIMAL_TYPE.whale],animals:[[0,-0.5,1500,ANIMAL_TYPE.shark],[0,-1,200,ANIMAL_TYPE.whale]]},
+        'marine life':{types:[ANIMAL_TYPE.shark,ANIMAL_TYPE.whale],animals:[[0,-0.5,3600,ANIMAL_TYPE.shark],[0,-1,200,ANIMAL_TYPE.whale]]},
       };
       for(const [name,family] of Object.entries(families)){
         const count=family.animals.length,words=new Uint32Array(count*D.SEA_PLACE_VEC4S*4),floats=new Float32Array(words.buffer);
@@ -131,7 +131,7 @@ test('the sea\'s animals are stood and cut on the GPU into the one cut\'s lists,
         });
         const animals=Array.from({length:scene.count},()=>({view:[],shadow:0})),wrong=[];
         lists.forEach(({entries},index)=>{
-          const kind=index===2||index===4?CONTINUUM_FAR_ENTRY:index===3?CONTINUUM_SPLAT_ENTRY:CONTINUUM_CLUSTER_ENTRY;
+          const kind=index===2||index===4||index===8?CONTINUUM_FAR_ENTRY:index===3?CONTINUUM_SPLAT_ENTRY:index===9?CONTINUUM_CARD_ENTRY:CONTINUUM_CLUSTER_ENTRY;
           for(const [animal,word] of entries){
             if(word>>>28!==kind||animal>=scene.count)wrong.push([index,animal,word]);
             if(index>=CONTINUUM_VIEW_LISTS)animals[animal].shadow++;
@@ -171,7 +171,7 @@ test('the sea\'s animals are stood and cut on the GPU into the one cut\'s lists,
     assert.deepEqual(result.errors,[]);
     assert.equal(result.built.length,2+2+4+4+9+2,'every animal program builds');
     // The stand set every animal on the still sea at its depth, of the SKINNED kind, afloat and important.
-    const want={dolphins:[[10,-0.5,result.types.dolphin],[400,-0.5,result.types.dolphin]],'marine life':[[1500,-0.5,result.types.shark],[200,-1,result.types.whale]]};
+    const want={dolphins:[[10,-0.5,result.types.dolphin],[400,-0.5,result.types.dolphin]],'marine life':[[3600,-0.5,result.types.shark],[200,-1,result.types.whale]]};
     for(const [name,list] of Object.entries(want))list.forEach(([z,y,type],i)=>{
       const r=result.records[name][i];
       assert.equal(r.type,type,`${name} ${i} type`);assert.equal(r.kind,result.skinned,`${name} ${i} is skinned`);
@@ -183,13 +183,16 @@ test('the sea\'s animals are stood and cut on the GPU into the one cut\'s lists,
       result.fine[name].lists.forEach((list,i)=>assert.equal(list.vertices,result.entryVertices[i],`${name} ${list.name} draws whole entries`));
     }
     const {cluster:C,splat:S}=result.entry;
-    // Near, a dolphin is its clusters; at 1500 m the shark is its splat; the whale at 200 m is drawn.
+    // Near, a dolphin is its clusters; at 3600 m the shark is its splat; the whale at 200 m is drawn.
     assert.deepEqual(result.fine.dolphins.animals[0].view,[C]);
     assert.deepEqual(result.fine['marine life'].animals[0].view,[S]);
     assert.ok(result.fine['marine life'].animals[1].view.length>0,'the whale is drawn');
-    // The census counts exactly the triangles the cut put in the view's lists.
+    // The census counts the submitted view-list triangles exactly, and tracks non-degenerate demanded triangles <= submitted.
     assert.ok(result.counted,'the census reported');
-    for(const name of Object.keys(want))assert.equal(result.counted.families[name],result.triangles[name]);
+    for(const name of Object.keys(want)){
+      assert.equal(result.counted.breakdown[name].submitted,result.triangles[name]);
+      assert.ok(result.counted.families[name]>0&&result.counted.families[name]<=result.triangles[name]);
+    }
     assert.ok(result.triangles.dolphins>0&&result.triangles['marine life']>0);
   }finally{await browser?.close();server.close();}
 });

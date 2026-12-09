@@ -100,7 +100,7 @@ export const ANIMAL_CONTINUUM_ASSETS = Object.freeze({
   'manifest.json': 'assets/animal-continuum/manifest.json',
   'atlas.bin.gz': 'assets/animal-continuum/atlas.bin.gz',
 });
-// High-resolution Tripo H3.1 livestock basecolor textures (0=sheep, 1=cattle, 2=swine, 3=horse),
+// High-resolution Nano Banana 3 de-lit livestock basecolor textures (0=sheep, 1=cattle, 2=swine, 3=horse),
 // spelled out literally so build.mjs publishes and versions every file.
 export const LIVESTOCK_TEXTURE_ASSETS = Object.freeze([
   'assets/animal-continuum/livestock-sheep.jpg',
@@ -108,6 +108,21 @@ export const LIVESTOCK_TEXTURE_ASSETS = Object.freeze([
   'assets/animal-continuum/livestock-swine.jpg',
   'assets/animal-continuum/livestock-horse.jpg',
 ]);
+// Packed OpenGL tangent-space normal (RGB) + linear roughness (A) detail maps for livestock (0..3).
+export const LIVESTOCK_DETAIL_ASSETS = Object.freeze([
+  'assets/animal-continuum/livestock-sheep-detail.webp',
+  'assets/animal-continuum/livestock-cattle-detail.webp',
+  'assets/animal-continuum/livestock-swine-detail.webp',
+  'assets/animal-continuum/livestock-horse-detail.webp',
+]);
+// High-resolution Nano Banana 3 de-lit albedo + packed tangent-normal/roughness detail maps
+// for procedural sea animals (dolphin = species 7, shark = species 8), spelled out literally.
+export const SEA_TEXTURE_ASSETS = Object.freeze({
+  dolphinAlbedo: 'assets/animal-continuum/sea-dolphin.jpg',
+  dolphinDetail: 'assets/animal-continuum/sea-dolphin-detail.webp',
+  sharkAlbedo: 'assets/animal-continuum/sea-shark.jpg',
+  sharkDetail: 'assets/animal-continuum/sea-shark-detail.webp',
+});
 
 export function validateAnimalContinuumManifest(manifest) {
   if (manifest?.format !== ANIMAL_CONTINUUM_FORMAT || manifest.version !== ANIMAL_CONTINUUM_VERSION) throw Error('Invalid animal continuum manifest: rebake it');
