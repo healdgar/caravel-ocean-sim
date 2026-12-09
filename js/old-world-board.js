@@ -13,6 +13,8 @@ import { NATIVE_PALISADE } from './native-works.js';
 import { FORT_RECORDS } from './fort-records.js';
 import { layBoardWaterfront } from './board-waterfront.js';
 import { layPlaceLandmarks } from './place-landmarks.js';
+import { ANIMAL_TYPE } from './animal-continuum.js';
+import { buildWildlifeFromBoard } from './wildlife-ecology.js';
 
 const FORT_RECORD_BY_NAME = new Map();
 for (const entry of Object.values(FORT_RECORDS)) {
@@ -478,7 +480,7 @@ export function buildHerdsFromBoardPlaces({
     const h = herdCountsFor(pi);
     if (h) totalRawHerds += (h.sheep || 0) + (h.cattle || 0) + (h.swine || 0) + (h.horses || 0);
   }
-  const MAX_HERD_HEAD = 1440;
+  const MAX_HERD_HEAD = 1080;
   const herdScale = totalRawHerds > MAX_HERD_HEAD ? MAX_HERD_HEAD / totalRawHerds : 1;
   const herdFloats = [];
   const speciesScale = [[0.90, 0.22], [0.92, 0.18], [0.88, 0.24], [0.94, 0.14]];
@@ -3931,11 +3933,51 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
     return null;
   } : null;
-  const rebuildHerds = (herdsByPlace = null) => buildHerdsFromBoardPlaces({
-    places, fields, uses, town, grid, ox, oz, heightAt, edgeOf, inside, nearPad, streetEdge, LAND, fieldAt, herdsByPlace, inlandWaterAt: boardInlandWaterAt,
-  });
+  const wildlifeBaseOpts = {
+    board,
+    region,
+    ox,
+    oz,
+    heightAt,
+    inside,
+    nearPad,
+    streetEdge,
+    inlandWaterAt: boardInlandWaterAt,
+    urbanAt: (x, z) => fieldAt(town.urban, grid, x, z),
+    waterfront,
+    port,
+    speciesIds: {
+      deer: ANIMAL_TYPE.deer,
+      rabbit: ANIMAL_TYPE.rabbit,
+      pigeon: ANIMAL_TYPE.pigeon,
+      gull: ANIMAL_TYPE.gull,
+    },
+  };
+  let wildlife = buildWildlifeFromBoard(wildlifeBaseOpts);
+  const mergeHerdPacks = (domestic, wl) => {
+    const a = domestic?.length ?? 0;
+    const b = wl?.groundSeeds?.length ?? 0;
+    const c = wl?.birdSeeds?.length ?? 0;
+    const total = a + b + c;
+    if (!total) return null;
+    const out = new Float32Array(total);
+    if (a) out.set(domestic, 0);
+    if (b) out.set(wl.groundSeeds, a);
+    if (c) out.set(wl.birdSeeds, a + b);
+    return out;
+  };
+  const rebuildHerds = (herdsByPlace = null, liveWildlife = null) => {
+    const domestic = buildHerdsFromBoardPlaces({
+      places, fields, uses, town, grid, ox, oz, heightAt, edgeOf, inside, nearPad, streetEdge, LAND, fieldAt, herdsByPlace, inlandWaterAt: boardInlandWaterAt,
+    });
+    if (liveWildlife !== null) {
+      wildlife = buildWildlifeFromBoard({ ...wildlifeBaseOpts, wildlife: liveWildlife });
+    }
+    return mergeHerdPacks(domestic, wildlife);
+  };
   const herds = rebuildHerds();
   built.herds = herds ? herds.length / 8 : 0;
+  built.wildlife = wildlife.ecology.counts;
 
   /* ---- lone trees and copses of the model's open country, marshes and scrub outside dense woods ---- */
   const rawLone = board.loneTrees ?? [];
@@ -3999,7 +4041,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     },
   };
   return {
-    plan, town, roads, parcelAt, places, seat, inlandWater, ponds, herds, rebuildHerds, loneTrees, bridges,
+    plan, town, roads, parcelAt, places, seat, inlandWater, ponds, herds, rebuildHerds, wildlife: wildlife.ecology, loneTrees, bridges,
     wallCurtains: builtWallSegments,
     riverCut: riverCuts.length ? { cuts: riverCuts, bankVerts: new Float32Array(bankVerts), bankIndices: new Uint32Array(bankIndices) } : null,
     riverReaches,

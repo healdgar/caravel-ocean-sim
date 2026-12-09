@@ -21,6 +21,7 @@ import {
   HERD_AVOID_LEAST_M,
   HERD_CONTINUUM_MATERIAL_SPEC,
   HERD_FATE_FLOATS,
+  HERD_MAX_SPECIES,
   HERD_MOUNT_AVOID_ASIDE_M,
   HERD_ROUTE_HEADER,
   HERD_SEED_FLOATS,
@@ -33,7 +34,7 @@ import {
   HERDS_STEP_WGSL,
 } from './wgsl/herds.js';
 
-export const MAX_HERDS = 1536;
+export const MAX_HERDS = 2048;
 export const CARAVAN_YOKE_AHEAD_M = 4.05;
 export const STREET_MOUNT_FLAG = 16;
 export const CARAVAN_POSE_FLAG = 32;
@@ -1384,6 +1385,18 @@ const smoothstepCPU = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
+function birdOrbitPosCPU(anchorX, anchorZ, orbitR, baseAlt, phase, angVel, eccX, eccZ, tiltC, tiltS, bTint, isGull, tt) {
+  const th = phase + tt * angVel;
+  const wob = 1 + (isGull ? 0.20 : 0.14) * Math.sin(th * 2 + bTint * 11.3) + 0.08 * Math.cos(th * 0.5 - bTint * 5.7);
+  const lx = Math.cos(th) * orbitR * eccX * wob;
+  const lz = Math.sin(th) * orbitR * eccZ * wob;
+  const wx = anchorX + lx * tiltC - lz * tiltS;
+  const wz = anchorZ + lx * tiltS + lz * tiltC;
+  const altWave = (isGull ? 3.8 : 2.1) * Math.sin(th * (isGull ? 0.5 : 1.0) + bTint * 6.2831853)
+    + (isGull ? 1.35 : 0.65) * Math.cos(th * 2 - bTint * 3.9);
+  return [wx, baseAlt + altWave, wz];
+}
+
 export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevationFn = null) {
   const count = Math.floor((seeds?.length ?? 0) / HERD_SEED_FLOATS);
   if (idx < 0 || idx >= count) return null;
@@ -1398,9 +1411,57 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
   const so = idx * HERD_SEED_FLOATS;
   const anchorX = seeds[so], anchorY = seeds[so + 1], roamR = seeds[so + 2];
   const rawTraitX = seeds[so + 4], scale = seeds[so + 5] || 1;
-  const species = Math.min(HERD_SPECIES - 1, Math.max(0, Math.round(seeds[so + 6] || 0)));
+  const species = Math.min(HERD_MAX_SPECIES, Math.max(0, Math.round(seeds[so + 6] || 0)));
   const traitW = seeds[so + 7] || 0;
-  const isVehicle = species >= 4;
+  const isVehicle = species >= 4 && species <= 6;
+  const isBird = species >= 12;
+  if (isBird) {
+    const isGull = species === 13;
+    const rawW = Math.max(0, traitW);
+    const modeBits = Math.floor(rawW);
+    const bTint = rawW - modeBits;
+    const dirSign = (modeBits & 1) !== 0 ? -1 : 1;
+    const isDovecote = (modeBits & 2) !== 0;
+    const orbitR = Math.max(roamR, isGull ? 16 : 6.5);
+    const baseAlt = Math.max(rawTraitX, isGull ? 8.5 : 6.5);
+    const fracSpeed = (bTint * 7.31) - Math.floor(bTint * 7.31);
+    const cruiseSpeed = (isGull ? 11.4 : (isDovecote ? 8.2 : 9.2)) * (0.88 + 0.24 * fracSpeed);
+    const angVel = dirSign * Math.max(0.14, Math.min(isGull ? 0.55 : 1.15, cruiseSpeed / Math.max(orbitR, 6)));
+    const eccX = 1 + 0.22 * Math.sin(bTint * 19.3), eccZ = 1 - 0.18 * Math.sin(bTint * 19.3);
+    const tiltAng = bTint * 6.2831853, tiltC = Math.cos(tiltAng), tiltS = Math.sin(tiltAng);
+    const minClear = isGull ? 4.8 : 3.4;
+    const phase = seeds[so + 3];
+    const p0 = birdOrbitPosCPU(anchorX, anchorY, orbitR, baseAlt, phase, angVel, eccX, eccZ, tiltC, tiltS, bTint, isGull, t);
+    const p1 = birdOrbitPosCPU(anchorX, anchorY, orbitR, baseAlt, phase, angVel, eccX, eccZ, tiltC, tiltS, bTint, isGull, t + 0.08);
+    const wy0 = Math.max(p0[1], Math.max(elev(p0[0], p0[2]), 0) + minClear);
+    const wy1 = Math.max(p1[1], Math.max(elev(p1[0], p1[2]), 0) + minClear);
+    const vx = (p1[0] - p0[0]) / 0.08, vy = (wy1 - wy0) / 0.08, vz = (p1[2] - p0[2]) / 0.08;
+    const yaw = Math.atan2(vx, vz);
+    const pitch = Math.max(-0.34, Math.min(0.34, -Math.atan2(vy, Math.max(0.5, Math.hypot(vx, vz)))));
+    return {
+      x: p0[0] + shiftX,
+      y: wy0,
+      z: p0[2] + shiftZ,
+      unshiftedX: p0[0],
+      unshiftedZ: p0[2],
+      yaw,
+      pitch,
+      scale,
+      species,
+      hasTack: false,
+      flags: 0,
+      hitAge: 0,
+      moveAmt: 1,
+      rolled: 0,
+      anchorRolled: 0,
+      tonguePitch: 0,
+      hitchBase: -1,
+      isVehicle: false,
+      isHitch: false,
+      isStreetMount: false,
+      isBird: true,
+    };
+  }
   const hasTack = species === 3 && rawTraitX >= 10;
   const isStreetMount = roamR <= -10;
   const travelling = roamR < 0 && !isStreetMount;
@@ -1577,7 +1638,7 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
   if (!isVehicle && fState > 0.5 && fState < 1.5) {
     const panicAge = secondsSinceCPU(fTime, t);
     if (panicAge < 14) {
-      const topSpeed = species === 3 ? 6.4 : 4.5;
+      const topSpeed = species === 10 ? 7.6 : (species === 11 ? 5.4 : (species === 3 ? 6.4 : 4.5));
       const runDist = topSpeed * (panicAge - 0.35 * panicAge * panicAge / 14);
       const rx = fSavedX + fDirX * runDist, rz = fSavedZ + fDirZ * runDist;
       const safe = elev(rx, rz) >= 0.45;
@@ -1636,8 +1697,10 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
 // keeps within HERD_MOUNT_AVOID_ASIDE_M of the way's middle, or the way's half width where that is more).
 export function herdAvoidSlack(seeds, idx) {
   const so = idx * HERD_SEED_FLOATS, roamR = seeds[so + 2];
+  const species = Math.round(seeds[so + 6] || 0);
+  if (species >= 12) return 0;
   if (roamR <= -10) return Infinity;
-  if (Math.round(seeds[so + 6] || 0) >= 4 || (roamR < 0 && seeds[so + 4] < 1)) return 0;
+  if ((species >= 4 && species <= 6) || (roamR < 0 && seeds[so + 4] < 1)) return 0;
   return Math.max(Math.abs(roamR) + HERD_AVOID_BEYOND_ROAM_M, HERD_AVOID_LEAST_M);
 }
 
@@ -1765,12 +1828,14 @@ export function sweepHerdHit(seeds, routes, fates, clock, elevationFn, from, to,
     const fo = idx * HERD_FATE_FLOATS;
     if (fates && fates[fo] >= 1.5) continue;
     const st = evaluateHerdStateAt(seeds, routes, fates, idx, clock, elevationFn);
-    if (!st) continue;
+    if (!st || st.isBird) continue;
 
     let hitH = 0.90 * st.scale, hitR = 0.48 * st.scale;
     if (st.species === 1) { hitH = 1.52 * st.scale; hitR = 0.88 * st.scale; }
     else if (st.species === 2) { hitH = 0.72 * st.scale; hitR = 0.44 * st.scale; }
     else if (st.species === 3) { hitH = (st.hasTack ? 2.20 : 1.75) * st.scale; hitR = 0.86 * st.scale; }
+    else if (st.species === 10) { hitH = 1.60 * st.scale; hitR = 0.62 * st.scale; }
+    else if (st.species === 11) { hitH = 0.36 * st.scale; hitR = 0.22 * st.scale; }
     else if (st.isVehicle) { hitH = 2.02 * st.scale; hitR = 1.45 * st.scale; }
 
     const cx = st.x, cy = st.y + hitH * 0.5, cz = st.z;
@@ -1890,7 +1955,7 @@ export async function createLivestockHerds({
     requestLivestockTextures(device, { isMobile }),
   ]);
   const cloudGroup = clouds.bindVolume(pipelines.view.pipeline, 'shadow');
-  const herdTypes = ANIMAL_CONTINUUM_TYPES.map((_, t) => t).filter((t) => t < HERD_SPECIES);
+  const herdTypes = ANIMAL_CONTINUUM_TYPES.map((_, t) => t).filter((t) => t < HERD_SPECIES || t >= 10);
 
   const shotsBytes = new ArrayBuffer(HERD_SHOTS_WORDS * 4);
   const shotsU32 = new Uint32Array(shotsBytes);
@@ -2051,21 +2116,53 @@ export async function createLivestockHerds({
   function install() {
     const herdData = pastureHerds;
     const rawCount = herdData?.length ? Math.floor(herdData.length / HERD_SEED_FLOATS) : 0;
+    const groundSrc = [];
+    const birdSrc = [];
+    for (let i = 0; i < rawCount; i++) {
+      const sp = Math.round(herdData[i * HERD_SEED_FLOATS + 6] || 0);
+      if (sp >= 12) birdSrc.push(i);
+      else groundSrc.push(i);
+    }
+    const pickMobileSubset = (indices, frac) => {
+      if (!isMobile || indices.length <= 1) return indices;
+      const bySp = new Map();
+      for (let k = 0; k < indices.length; k++) {
+        const idx = indices[k];
+        const sp = Math.round(herdData[idx * HERD_SEED_FLOATS + 6] || 0);
+        let arr = bySp.get(sp);
+        if (!arr) bySp.set(sp, arr = []);
+        arr.push(idx);
+      }
+      const out = [];
+      for (const arr of bySp.values()) {
+        const keep = Math.max(1, Math.round(arr.length * frac));
+        for (let k = 0; k < keep; k++) out.push(arr[k]);
+      }
+      return out;
+    };
+    const groundIdx = pickMobileSubset(groundSrc, 0.55);
+    const birdIdx = pickMobileSubset(birdSrc, 0.55);
+
     const caravanSeedCount = Math.floor(travellers.seeds.length / HERD_SEED_FLOATS);
     const mountSeedCount = Math.floor(streetMounts.seeds.length / HERD_SEED_FLOATS);
     const caravanCount = Math.min(MAX_HERDS, caravanSeedCount);
     const mountCount = Math.min(Math.max(0, MAX_HERDS - caravanCount), mountSeedCount);
     const travelCount = caravanCount + mountCount;
-    const rawPasture = isMobile ? Math.round(rawCount * 0.55) : rawCount;
-    const pastureCount = Math.min(rawPasture, Math.max(0, MAX_HERDS - travelCount));
-    const count = pastureCount + travelCount;
-    worldBodies.setHerdCount(count);
+    // Keep ground pasture + wild game + caravans + street mounts within WB_HERD_MAX (1536) at the front,
+    // and place aerial birds (pigeons + gulls) at the tail where they skip ground collision and worldBodies writes.
+    const birdReserve = Math.min(birdIdx.length, Math.max(0, MAX_HERDS - travelCount));
+    const pastureCount = Math.min(groundIdx.length, Math.max(0, MAX_HERDS - travelCount - birdReserve));
+    const groundCount = pastureCount + travelCount;
+    const birdCount = Math.min(birdIdx.length, Math.max(0, MAX_HERDS - groundCount));
+    const count = groundCount + birdCount;
+    worldBodies.setHerdCount(groundCount);
     if (!count) {
       if (state) {
         state.count = 0;
         state.pastureCount = 0;
         state.caravanCount = 0;
         state.mountCount = 0;
+        state.birdCount = 0;
         state.cpuSeeds = new Float32Array(0);
         state.cpuRoutes = travellers.routes;
         state.reach = null;
@@ -2083,7 +2180,10 @@ export async function createLivestockHerds({
     }
 
     const sliceData = new Float32Array(count * HERD_SEED_FLOATS);
-    if (pastureCount) sliceData.set(herdData.subarray(0, pastureCount * HERD_SEED_FLOATS), 0);
+    for (let p = 0; p < pastureCount; p++) {
+      const srcOff = groundIdx[p] * HERD_SEED_FLOATS;
+      sliceData.set(herdData.subarray(srcOff, srcOff + HERD_SEED_FLOATS), p * HERD_SEED_FLOATS);
+    }
     if (caravanCount) {
       sliceData.set(travellers.seeds.subarray(0, caravanCount * HERD_SEED_FLOATS), pastureCount * HERD_SEED_FLOATS);
       // Stamp linked townsfolk walkerIdx (from `caravanPeopleWaySeeds` via `buildStreetMountSeeds`) into anchor.w
@@ -2107,6 +2207,10 @@ export async function createLivestockHerds({
       for (let m = 0; m < mountCount; m++) {
         sliceData[dstBase + m * HERD_SEED_FLOATS] += baseRouteVec4s;
       }
+    }
+    for (let b = 0; b < birdCount; b++) {
+      const srcOff = birdIdx[b] * HERD_SEED_FLOATS;
+      sliceData.set(herdData.subarray(srcOff, srcOff + HERD_SEED_FLOATS), (groundCount + b) * HERD_SEED_FLOATS);
     }
 
     clockU[0] = count;
@@ -2143,6 +2247,7 @@ export async function createLivestockHerds({
       state.pastureCount = pastureCount;
       state.caravanCount = caravanCount;
       state.mountCount = mountCount;
+      state.birdCount = birdCount;
       state.cpuSeeds = sliceData;
       state.cpuRoutes = combinedRoutes;
       state.reach = null;
@@ -2181,6 +2286,7 @@ export async function createLivestockHerds({
       pastureCount,
       caravanCount,
       mountCount,
+      birdCount,
       seeds,
       routes,
       cfg,
@@ -2262,6 +2368,7 @@ export async function createLivestockHerds({
 
   const api = {
     get count() { return state?.count ?? 0; },
+    get birds() { return state?.birdCount ?? 0; },
     get travellers() { return (travellers.seeds.length + streetMounts.seeds.length) / HERD_SEED_FLOATS; },
     get streetMounts() { return streetMounts.count ?? 0; },
     get activeCaravans() { return lastCaravans?.list ?? []; },

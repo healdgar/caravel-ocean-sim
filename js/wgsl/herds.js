@@ -1,10 +1,15 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // 100% GPU compute + indirect instanced rendering for Old World grazing herds
 // (sheep, cattle, swine, Lusitano horses + 1550 sela à gineta tack), mounted urban/road riders,
-// and 16th-century road caravan vehicles:
+// 16th-century road caravan vehicles:
 //   species 4 = carreta (4-wheel covered wain),
 //   species 5 = coche (4-wheel passenger/merchant coach),
-//   species 6 = carro de bois (2-wheel heavy cargo ox-cart).
+//   species 6 = carro de bois (2-wheel heavy cargo ox-cart),
+// and board-driven wildlife & coastal birds:
+//   species 10 = deer (woodland stag/doe, 13-joint quadruped rig),
+//   species 11 = rabbit (meadow/scrub warren rabbit, 13-joint quadruped rig),
+//   species 12 = pigeon (dovecote/civic rock dove, 7-joint articulated flight rig),
+//   species 13 = gull (coastal harbor seagull, 7-joint articulated flight rig).
 // Every beast and vehicle is drawn through the one continuum (js/animal-continuum.js): the step below stands each one's
 // record (16 words, of the SKINNED kind) and writes its joints, and the one cut (js/wgsl/continuum-cut.js) chooses its
 // clusters, far body or splat, poses them by those joints, casts its shadow and draws it in the herds' material below.
@@ -29,6 +34,7 @@ export const HERD_SHOT_LIMIT = 8;
 export const HERD_SHOT_FLOATS = 8;
 export const HERD_SHOTS_WORDS = 4 + HERD_SHOT_LIMIT * HERD_SHOT_FLOATS;
 export const HERD_SPECIES = 7;
+export const HERD_MAX_SPECIES = ANIMAL_CONTINUUM_TYPES.length - 1;
 export const HERD_ROUTE_HEADER = 1;
 export const HERD_STAMPEDE_RADIUS_M = 38.0;
 export const HERD_STAMPEDE_SECONDS = 14.0;
@@ -109,7 +115,38 @@ fn herdWriteJoints(at: u32, species: u32, flags: u32, walk: vec4f, feet: array<v
   let graze = walk.z;
   let tail = walk.w;
   let hitAge = max(0.0, hit.x);
-  if (species >= 4u) {
+  if (species >= 12u) {
+    // Articulated 7-joint bird flight rig (js/animal-continuum.js ANIMAL_BIRD_JOINT; mirrored bit-for-bit in
+    // scripts/prepare-animal-continuum.mjs birdJoints): body, head, left/right inner & outer wings, fanned tail.
+    let flapPhase = walk.x;
+    let flapAmp = walk.y;
+    let glideDihedral = walk.z;
+    let tailPitch = walk.w;
+    let headYaw = feet[0].x;
+    let wingWristX = head.w;
+    let flap = sin(flapPhase);
+    let wristLag = sin(flapPhase - 0.95);
+    let twist = -0.14 * flapAmp * cos(flapPhase);
+    let aInner = glideDihedral + flapAmp * 0.56 * flap;
+    let aOuter = flapAmp * (0.44 * wristLag - 0.14) - 0.08 * (1.0 - flapAmp);
+    let heave = -0.022 * flapAmp * flap;
+    let wholeB = skinnedTranslate(vec3f(0.0, heave, 0.0));
+    let headM = skinnedAbout(vec3f(0.0, neck.y, neck.z), skinnedRotY(headYaw));
+    let leftInner = skinnedAbout(vec3f(-neck.x, legs.x, legs.y), skinnedThen(skinnedRotZ(-aInner), skinnedRotX(twist)));
+    let leftOuter = skinnedThen(leftInner, skinnedAbout(vec3f(-wingWristX, legs.x, legs.y), skinnedRotZ(-aOuter)));
+    let rightInner = skinnedAbout(vec3f(neck.x, legs.x, legs.y), skinnedThen(skinnedRotZ(aInner), skinnedRotX(twist)));
+    let rightOuter = skinnedThen(rightInner, skinnedAbout(vec3f(wingWristX, legs.x, legs.y), skinnedRotZ(aOuter)));
+    let tailM = skinnedAbout(vec3f(0.0, neck.w, legs.z), skinnedRotX(tailPitch));
+    skinnedWriteJoint(at, count, 0u, wholeB, herdJointBound(species, 0u), slack, false);
+    skinnedWriteJoint(at, count, 1u, skinnedThen(wholeB, headM), herdJointBound(species, 1u), slack, false);
+    skinnedWriteJoint(at, count, 2u, skinnedThen(wholeB, leftInner), herdJointBound(species, 2u), slack, false);
+    skinnedWriteJoint(at, count, 3u, skinnedThen(wholeB, leftOuter), herdJointBound(species, 3u), slack, false);
+    skinnedWriteJoint(at, count, 4u, skinnedThen(wholeB, rightInner), herdJointBound(species, 4u), slack, false);
+    skinnedWriteJoint(at, count, 5u, skinnedThen(wholeB, rightOuter), herdJointBound(species, 5u), slack, false);
+    skinnedWriteJoint(at, count, 6u, skinnedThen(wholeB, tailM), herdJointBound(species, 6u), slack, false);
+    return;
+  }
+  if (species >= 4u && species <= 6u) {
     let bob = skinnedTranslate(vec3f(0.0, 0.005 * abs(sin(walkPhase * 2.7)) * walkAmp, 0.0));
     for (var shard = 0u; shard < count; shard++) {
       let wheel = shard < 4u;
@@ -276,15 +313,29 @@ fn herdBodyDims(species: u32, scale: f32) -> vec2f {
   if (species == 1u) { return vec2f(0.56, 0.88) * scale; }
   if (species == 2u) { return vec2f(0.32, 0.36) * scale; }
   if (species == 3u) { return vec2f(0.50, 0.98) * scale; }
+  if (species == 10u) { return vec2f(0.36, 0.72) * scale; }
+  if (species == 11u) { return vec2f(0.14, 0.22) * scale; }
   return vec2f(1.15, 1.65) * scale;
 }
 fn herdTurnDelta(fromYaw: f32, toYaw: f32) -> f32 {
   return atan2(sin(toYaw - fromYaw), cos(toYaw - fromYaw));
 }
-// Stood at the drawn (shifted) world place, turned to its heading and pitched to its slope, at its scale; its joints
-// posed by its walk and its fate; its spare words its coat seed and its herd flags (1 tack), for its material.
-fn herdStand(idx: u32, species: u32, at: vec3f, yaw: f32, pitch: f32, scale: f32, flags: u32, seed: u32, herdFlags: u32, walk: vec4f, feet: array<vec4f, 4>, hit: vec3f) {
-  herdRecords[idx] = ContinuumRecord(vec4f(at, scale), skinnedTurn(yaw, pitch, 0.0),
+// Closed-form 3D elliptical/thermal orbit for aerial pigeons (12) and coastal gulls (13).
+fn birdOrbitPos(anchor: vec2f, orbitR: f32, baseAlt: f32, phase: f32, angVel: f32, ecc: vec2f, tiltCS: vec2f, bTint: f32, isGull: bool, tt: f32) -> vec3f {
+  let th = phase + tt * angVel;
+  let wob = 1.0 + select(0.14, 0.20, isGull) * sin(th * 2.0 + bTint * 11.3) + 0.08 * cos(th * 0.5 - bTint * 5.7);
+  let lx = cos(th) * orbitR * ecc.x * wob;
+  let lz = sin(th) * orbitR * ecc.y * wob;
+  let wx = anchor.x + lx * tiltCS.x - lz * tiltCS.y;
+  let wz = anchor.y + lx * tiltCS.y + lz * tiltCS.x;
+  let altWave = select(2.1, 3.8, isGull) * sin(th * select(1.0, 0.5, isGull) + bTint * 6.2831853)
+    + select(0.65, 1.35, isGull) * cos(th * 2.0 - bTint * 3.9);
+  return vec3f(wx, baseAlt + altWave, wz);
+}
+// Stood at the drawn (shifted) world place, turned to its heading, pitched to its slope/climb and banked by roll, at
+// its scale; its joints posed by its walk/flight and its fate; its spare words its coat seed and herd flags (1 tack).
+fn herdStand(idx: u32, species: u32, at: vec3f, yaw: f32, pitch: f32, roll: f32, scale: f32, flags: u32, seed: u32, herdFlags: u32, walk: vec4f, feet: array<vec4f, 4>, hit: vec3f) {
+  herdRecords[idx] = ContinuumRecord(vec4f(at, scale), skinnedTurn(yaw, pitch, roll),
     vec4u(species | (${CONTINUUM_KIND.SKINNED}u << CONTINUUM_KIND_SHIFT) | flags, idx * HERD_POSE_VEC4S, seed, 0u), vec4u(bitcast<u32>(hit.z), herdFlags, 0u, 0u));
   herdWriteJoints(idx * HERD_POSE_VEC4S, species, herdFlags, walk, feet, hit);
 }
@@ -384,13 +435,114 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // Not drawn unless it is stood below.
   herdGone(idx);
   let seed = seeds[idx];
-  let species = min(${HERD_SPECIES - 1}u, u32(round(seed.traits.z)));
-  let isVehicle = species >= 4u;
+  let species = min(${HERD_MAX_SPECIES}u, u32(round(seed.traits.z)));
+  let isVehicle = species >= 4u && species <= 6u;
+  let isBird = species >= 12u;
   let hasTack = species == 3u && seed.traits.x >= 10.0;
   let coatSeed = select(seed.traits.x, fract(seed.traits.x), hasTack);
   let roamR = seed.anchor.z;
   let flockHeading = seed.traits.w;
   let t = F.camPos.w;
+  let shiftXZ = vec2f(nearTerrain.grid.y, nearTerrain.grid.z);
+  let scale = seed.traits.y;
+
+  if (isBird) {
+    // 100% GPU closed-form aerial flocking & wing-flapping compute path for dovecote pigeons (12) and harbor gulls (13).
+    // Aerial birds bypass ground collision avoidance and worldBodies writes completely.
+    let isGull = species == 13u;
+    let bTint = fract(max(seed.traits.w, 0.0));
+    let modeBits = u32(floor(max(seed.traits.w, 0.0)));
+    let dirSign = select(1.0, -1.0, (modeBits & 1u) != 0u);
+    let isDovecote = (modeBits & 2u) != 0u;
+    let orbitR = max(seed.anchor.z, select(6.5, 16.0, isGull));
+    let baseAlt = max(seed.traits.x, select(6.5, 8.5, isGull));
+    let cruiseSpeed = select(select(9.2, 8.2, isDovecote), 11.4, isGull) * (0.88 + 0.24 * fract(bTint * 7.31));
+    let angVel = dirSign * clamp(cruiseSpeed / max(orbitR, 6.0), 0.14, select(1.15, 0.55, isGull));
+    let ecc = vec2f(1.0 + 0.22 * sin(bTint * 19.3), 1.0 - 0.18 * sin(bTint * 19.3));
+    let tiltAng = bTint * 6.2831853;
+    let tiltCS = vec2f(cos(tiltAng), sin(tiltAng));
+    let minClear = select(3.4, 4.8, isGull);
+
+    let p0Raw = birdOrbitPos(seed.anchor.xy, orbitR, baseAlt, seed.anchor.w, angVel, ecc, tiltCS, bTint, isGull, t);
+    let p1Raw = birdOrbitPos(seed.anchor.xy, orbitR, baseAlt, seed.anchor.w, angVel, ecc, tiltCS, bTint, isGull, t + 0.08);
+    let pPrevRaw = birdOrbitPos(seed.anchor.xy, orbitR, baseAlt, seed.anchor.w, angVel, ecc, tiltCS, bTint, isGull, t - 0.08);
+
+    var birdPos = vec3f(p0Raw.x, max(p0Raw.y, max(herdGroundY(p0Raw.xz), 0.0) + minClear), p0Raw.z);
+    var birdNext = vec3f(p1Raw.x, max(p1Raw.y, max(herdGroundY(p1Raw.xz), 0.0) + minClear), p1Raw.z);
+    var birdPrev = vec3f(pPrevRaw.x, max(pPrevRaw.y, max(herdGroundY(pPrevRaw.xz), 0.0) + minClear), pPrevRaw.z);
+
+    // Cannonball near-miss scatter: flock flares upward & outward with rapid wingbeats for 9 s.
+    var bFate = fates[idx];
+    var birdScatter = 0.0;
+    if (shots.header.x > 0u) {
+      let shotCount = min(shots.header.x, ${HERD_SHOT_LIMIT}u);
+      for (var sIdx = 0u; sIdx < shotCount; sIdx = sIdx + 1u) {
+        let sh = shots.list[sIdx];
+        let sa = vec3f(sh.a.x - shiftXZ.x, sh.a.y, sh.a.z - shiftXZ.y);
+        let sb = vec3f(sh.b.x - shiftXZ.x, sh.b.y, sh.b.z - shiftXZ.y);
+        let seg = sb - sa;
+        let segLen2 = dot(seg, seg);
+        let tSeg = select(0.0, clamp(dot(birdPos - sa, seg) / segLen2, 0.0, 1.0), segLen2 > 1e-6);
+        let closest = sa + seg * tSeg;
+        let dShot = length(birdPos - closest);
+        if (dShot < HERD_STAMPEDE_M) {
+          let away = birdPos.xz - closest.xz;
+          let fleeDir = select(vec2f(sin(seed.anchor.w), cos(seed.anchor.w)), normalize(away), dot(away, away) > 1e-4);
+          bFate.status = vec4f(1.0, t, fleeDir.x, fleeDir.y);
+          fates[idx] = bFate;
+          break;
+        }
+      }
+    }
+    if (bFate.status.x > 0.5) {
+      let sAge = herdSecondsSince(bFate.status.y, t);
+      if (sAge < 9.0) {
+        let env = sin(clamp(sAge / 9.0, 0.0, 1.0) * 3.14159265);
+        let envNext = sin(clamp((sAge + 0.08) / 9.0, 0.0, 1.0) * 3.14159265);
+        let envPrev = sin(clamp(max(0.0, sAge - 0.08) / 9.0, 0.0, 1.0) * 3.14159265);
+        let flare = vec3f(bFate.status.z * 11.0, 6.5, bFate.status.w * 11.0);
+        birdPos += flare * env;
+        birdNext += flare * envNext;
+        birdPrev += flare * envPrev;
+        birdScatter = env;
+      } else {
+        bFate.status.x = 0.0;
+        fates[idx] = bFate;
+      }
+    }
+
+    let vel = (birdNext - birdPos) / 0.08;
+    let horizSpd = max(length(vel.xz), 0.5);
+    let bYaw = atan2(vel.x, vel.z);
+    let prevXZ = birdPos.xz - birdPrev.xz;
+    let prevYaw = select(bYaw, atan2(prevXZ.x, prevXZ.y), dot(prevXZ, prevXZ) > 1e-6);
+    let yawRate = herdTurnDelta(prevYaw, bYaw) / 0.08;
+    let bPitch = clamp(-atan2(vel.y, horizSpd), -0.34, 0.34);
+    let bRoll = clamp(-yawRate * select(0.55, 0.78, isGull), -0.52, 0.52);
+
+    let cycleT = t * select(0.55, 0.24, isGull) + bTint * 17.3;
+    let burstWave = sin(cycleT) + 0.35 * sin(cycleT * 2.1 + bTint * 5.0);
+    let climbBoost = smoothstep(-0.15, 0.75, vel.y);
+    let rawFlap = select(
+      smoothstep(-0.45, 0.15, burstWave + climbBoost * 0.9),
+      smoothstep(0.10, 0.55, burstWave + climbBoost * 1.1),
+      isGull
+    );
+    let flapAmp = clamp(max(rawFlap, birdScatter), 0.0, 1.0);
+    let flapFreq = select(34.0, 17.0, isGull) * (0.90 + 0.20 * fract(bTint * 13.7));
+    let flapPhase = t * flapFreq + seed.anchor.w * 7.13;
+    let glideDihedral = select(0.06, 0.12, isGull) * (1.0 - 0.5 * flapAmp);
+    let tailPitch = clamp(-bPitch * 0.6 + 0.10 * (1.0 - flapAmp), -0.24, 0.24);
+    let headYaw = 0.12 * sin(t * 1.9 + bTint * 29.0);
+
+    var bFeet: array<vec4f, 4>;
+    bFeet[0] = vec4f(headYaw, 0.0, 0.0, 0.0);
+    let bOutWorld = vec3f(birdPos.x + shiftXZ.x, birdPos.y, birdPos.z + shiftXZ.y);
+    let bContFlags = select(0u, CONTINUUM_IMPORTANT_FLAG, birdScatter > 0.15);
+    herdStand(idx, species, bOutWorld, bYaw, bPitch, bRoll, scale, bContFlags, idx, 0u,
+      vec4f(flapPhase, flapAmp, glideDihedral, tailPitch), bFeet, vec3f(0.0, 0.0, bTint));
+    return;
+  }
   let isStreetMount = roamR <= -10.0;
   let travelling = roamR < 0.0 && !isStreetMount;
   let rawPhase = seed.anchor.w;
@@ -430,8 +582,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   var streetMountSide = 0.35;
   var streetMountSpeed = 2.5;
   var isPanicking = false;
-  let shiftXZ = vec2f(nearTerrain.grid.y, nearTerrain.grid.z);
-  let scale = seed.traits.y;
 
   if (isStreetMount) {
     // Urban street mount coupled 1:1 with TOWNSFOLK_WALK via worldBodies[WB_MOUNT_POSE_BASE + walkerIdx].
@@ -745,7 +895,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (!isVehicle && fate.status.x > 0.5 && fate.status.x < 1.5) {
     let panicAge = herdSecondsSince(fate.status.y, t);
     if (panicAge < HERD_STAMPEDE_SPAN_S) {
-      let topSpeed = select(4.5, 6.4, species == 3u);
+      var topSpeed = select(4.5, 6.4, species == 3u);
+      if (species == 10u) { topSpeed = 7.6; }
+      else if (species == 11u) { topSpeed = 5.4; }
       let runDist = topSpeed * (panicAge - 0.35 * panicAge * panicAge / HERD_STAMPEDE_SPAN_S);
       let fleeDir = vec2f(fate.status.z, fate.status.w);
       let runPos = vec2f(fate.motion.z, fate.motion.y) + fleeDir * runDist;
@@ -983,7 +1135,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let dispVel = select(vec2f(0.0), (finalOff - curOff) / max(dt, 0.016), dt > 1e-4);
       let dispSpd = length(dispVel);
       let effDisp = dispVel * smoothstep(0.18, 0.65, dispSpd);
-      let baseSpd = select(0.65, 1.25, species == 3u) * moveAmt * moveFrac;
+      let baseSpd = select(select(0.65, 1.25, species == 3u), select(0.95, 0.55, species == 11u), species == 10u || species == 11u) * moveAmt * moveFrac;
       let combinedV = selfDir * baseSpd + effDisp;
       let vLen = length(combinedV);
       let prevYaw = select(walkYaw, av.w, hasInit);
@@ -1011,6 +1163,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (species == 1u) { hitH = 1.52 * scale; hitR = 0.88 * scale; }
     else if (species == 2u) { hitH = 0.72 * scale; hitR = 0.44 * scale; }
     else if (species == 3u) { hitH = select(1.75, 2.20, hasTack) * scale; hitR = 0.86 * scale; }
+    else if (species == 10u) { hitH = 1.60 * scale; hitR = 0.62 * scale; }
+    else if (species == 11u) { hitH = 0.36 * scale; hitR = 0.22 * scale; }
     else if (isVehicle) { hitH = 2.02 * scale; hitR = 1.45 * scale; }
 
     let shotCount = min(shots.header.x, ${HERD_SHOT_LIMIT}u);
@@ -1130,7 +1284,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   let alertCycle = sin(t * 0.31 + phase * 5.7);
-  let wantGraze = select(1.0, smoothstep(-0.15, 0.25, alertCycle), species == 3u);
+  let wantGraze = select(1.0, smoothstep(-0.15, 0.25, alertCycle), species == 3u || species == 10u || species == 11u);
   var grazeAmt = select((1.0 - smoothstep(0.05, 0.45, moveAmt)) * wantGraze, 0.0, isHitch || isVehicle || hasTack);
   if (isPanicking) {
     grazeAmt = -0.28; // Head raised in alarm while stampeding!
@@ -1214,7 +1368,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       | select(WB_FLAG_ANIMAL, WB_FLAG_VEHICLE, isVehicle)
       | select(0u, WB_FLAG_MOUNT, isStreetMount)
       | select(0u, WB_FLAG_STOPPED, moveAmt < 0.06 || fate.status.x >= 1.5);
-    let effSpd = select(select(0.9, 2.2, species == 3u) * moveAmt, streetMountSpeed * moveAmt, isStreetMount);
+    let effSpd = select(select(0.9, 2.2, species == 3u || species == 10u) * moveAmt, streetMountSpeed * moveAmt, isStreetMount);
     worldBodies[WB_HERD_BASE + idx] = WorldBody(
       vec4f(outWorldPos, selfR),
       vec4f(walkYaw, selfHL, effSpd, f32(bFlags))
@@ -1279,7 +1433,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       );
     }
   }
-  herdStand(idx, species, outWorldPos, walkYaw, slopePitch, scale, continuumFlags, thinSeed, flags,
+  herdStand(idx, species, outWorldPos, walkYaw, slopePitch, 0.0, scale, continuumFlags, thinSeed, flags,
     vec4f(walkPhase, moveAmt, select(grazeAmt, tongueYaw, isVehicle), select(tailPhase, tonguePitch, isVehicle)), feet,
     vec3f(hitAge, hitDirAngle - walkYaw, coatSeed));
 }
@@ -1378,6 +1532,34 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
         col *= mix(0.86, 1.18, h1);
       }
       return col;
+    }
+    if (species == 10u) {
+      // Woodland red/fallow deer: preserve pale bone antlers & dark eyes/hooves while shifting between warm russet stag and autumn brown.
+      let antlerKeep = smoothstep(1.18, 1.38, localXZ.y) * smoothstep(0.10, 0.24, lum);
+      let peltMask = smoothstep(0.025, 0.085, lum) * (1.0 - antlerKeep);
+      let deerTint = mix(vec3f(0.84, 0.80, 0.78), vec3f(1.14, 1.04, 0.92), h1);
+      return mix(col, col * deerTint, peltMask * 0.65);
+    }
+    if (species == 11u) {
+      // Wild rabbit: preserve bright white cottontail scut & dark eyes while varying agouti buff, grey-brown, and russet warren pelts.
+      let scutKeep = smoothstep(0.28, 0.45, lum);
+      let furMask = smoothstep(0.02, 0.075, lum) * (1.0 - scutKeep);
+      let rabTint = mix(vec3f(0.82, 0.83, 0.86), vec3f(1.14, 1.03, 0.90), h1);
+      return mix(col, col * rabTint, furMask * 0.68);
+    }
+    if (species == 12u) {
+      // Rock dove / dovecote pigeon: blue-bar default, slate-checker, warm bronze-bar, or pale homing dovecote bird.
+      let plumMask = smoothstep(0.02, 0.08, lum);
+      if (h2 < 0.14) {
+        return mix(col, mix(vec3f(0.56, 0.55, 0.52), col * 1.45, 0.35), plumMask * 0.72);
+      } else if (h2 < 0.34) {
+        return mix(col, col * vec3f(1.12, 0.94, 0.86), plumMask * 0.62);
+      }
+      return mix(col, col * mix(0.84, 1.12, h1), plumMask * 0.55);
+    }
+    if (species == 13u) {
+      // Harbor seagull: preserve crisp white plumage, black wingtips & yellow-red bill with subtle coastal grey-mantle variation.
+      return col * mix(0.93, 1.06, h1);
     }
     // Horse (species == 3u): preserve dark eyes/nostrils/hooves/mane while varying bay, chestnut, seal-brown, and Lusitano dapple-grey coats.
     let hoofKeepH = 1.0 - smoothstep(0.09, 0.19, localXZ.y);
@@ -1541,20 +1723,22 @@ fn herdMappedOpenGLNormal(geometric: vec3f, detail: vec3f, dx: vec3f, dy: vec3f,
 fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: u32, zone: u32, roughOverride: f32) -> vec3f {
   // What the rain leaves: a coat or a fleece drinks it and darkens, a cart's timber less, iron not at all; what is
   // soaked through takes a film that mirrors the sky (js/wgsl/rain-surface.js).
-  let soaks = select(select(0.65, 0.45, species >= 4u), 0.0, species == 3u && zone == 5u);
+  let isVeh = species >= 4u && species <= 6u;
+  let isBird = species >= 12u;
+  let soaks = select(select(select(0.65, 0.22, isBird), 0.45, isVeh), 0.0, species == 3u && zone == 5u);
   let isPolished = species == 5u || (species == 3u && (zone == 4u || zone == 5u));
   let isIron = species == 3u && zone == 5u;
   let defaultRough = select(select(0.56, 0.34, isPolished), 0.92, species == 0u);
   let hasPbrRough = roughOverride >= 0.0;
   let dryRough = select(defaultRough, clamp(roughOverride, 0.16, 0.98), hasPbrRough);
-  // Snow on a back only while it falls fresh: a beast shakes it off, a cart's bed holds it.
-  let rained = rainWetStanding(dryAlbedo, dryRough, n, world, rainPixelFoot(world), soaks, 1.0, 0.0, 0.0, 1e4, select(0.15, 0.6, species >= 4u));
+  // Snow on a back only while it falls fresh: a beast shakes it off, birds carry none in flight, a cart's bed holds it.
+  let rained = rainWetStanding(dryAlbedo, dryRough, n, world, rainPixelFoot(world), soaks, 1.0, 0.0, 0.0, 1e4, select(select(0.15, 0.0, isBird), 0.6, isVeh));
   let albedo = rained.albedo;
   let rough = rained.roughness;
   let shadow = herdShadowVis(world, n) * herdCloudShadow(world);
   let sunVis = solarShadowVisibility(shadow);
   let nDotL = max(dot(n, F.sunDir.xyz), 0.0);
-  let wrap = max(0.0, dot(n, F.sunDir.xyz) * 0.65 + 0.35) * select(0.12, 0.28, species == 0u);
+  let wrap = max(0.0, dot(n, F.sunDir.xyz) * 0.65 + 0.35) * select(select(0.12, 0.20, species == 11u || isBird), 0.28, species == 0u);
   let direct = sunIlluminance() * sunVis * (nDotL + wrap);
 
   let skyDir = normalize(vec3f(n.x * 0.65, max(n.y, 0.12), n.z * 0.65));
@@ -1573,6 +1757,11 @@ fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: 
   let sheen = pow(max(dot(n, h), 0.0), specPow) * sheenAmt * nDotL;
 
   var col = albedo * (direct / PI + ambient) + sunIlluminance() * sunVis * sheen;
+  if (isBird) {
+    // Subtle sunlit feather translucency/rim when wings catch low sun against the sky.
+    let backLit = pow(max(dot(-v, F.sunDir.xyz), 0.0), 4.0) * (1.0 - abs(dot(n, v))) * 0.22;
+    col += albedo * sunIlluminance() * sunVis * backLit;
+  }
   if (hasPbrRough && invR > 0.12) {
     let f0 = 0.035;
     let fres = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
@@ -1594,7 +1783,7 @@ fn herdTexColor(coat: f32) -> vec3f {
 // bake found; zone + shade, or 16 + RGB555), its height at rest; a splat's colour (its type's mean, or -1 for a coat
 // by zones) and its corner, about a dome over its outline whose corners lean out and whose middle faces the eye.
 fn herdContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVarying>) {
-  let species = min(${HERD_SPECIES - 1}u, s.model);
+  let species = min(${HERD_MAX_SPECIES}u, s.model);
   let seed = bitcast<f32>(s.record.spare.x);
   (*v).flags = s.record.spare.y;
   (*v).uv = vec2f(0.5);
@@ -1619,7 +1808,8 @@ fn herdContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVarying>)
     coat = coatA;
     ao = clamp(0.42 + 0.33 * clamp(rest.y / max(continuumTypeF(s.model, ${ANIMAL_CONTINUUM_MATERIAL.height}u), 0.4), 0.0, 1.0) + 0.23 * (0.5 + 0.5 * s.normal.y), 0.12, 0.96);
   }
-  if (species < 4u && (s.what == CONTINUUM_CLUSTER_ENTRY)) {
+  let isTexturedAnimal = species < 4u || species >= 10u;
+  if (isTexturedAnimal && (s.what == CONTINUUM_CLUSTER_ENTRY)) {
     (*v).uv = continuumUV(s.vertex);
   }
   // Far, the sky its optical moments say reaches what is seen of the beast, morphed with its points.
@@ -1630,10 +1820,12 @@ fn herdContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVarying>)
 }
 
 fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
-  let species = min(${HERD_SPECIES - 1}u, u32(round(v.coatInfo.w)));
-  let layer = min(species, 3u);
-  // Sample the 4-layer Nano Banana 3 livestock de-lit albedo & packed tangent-normal/roughness detail arrays
-  // unconditionally in uniform control flow for hardware trilinear + anisotropic mipmapping.
+  let species = min(${HERD_MAX_SPECIES}u, u32(round(v.coatInfo.w)));
+  let isTexturedAnimal = species < 4u || species >= 10u;
+  let wildlifeLayer = min(4u + select(0u, species - 10u, species >= 10u), 7u);
+  let layer = select(min(species, 3u), wildlifeLayer, species >= 10u);
+  // Sample the 8-layer Nano Banana 3 livestock + wildlife de-lit albedo & packed tangent-normal/roughness detail arrays
+  // unconditionally in uniform control flow for hardware trilinear + anisotropic mipmapping (zero extra TBDR bindings).
   let mapSample = textureSample(livestockAlbedo, livestockSampler, v.uv, layer).rgb;
   let detailSample = textureSample(livestockDetail, livestockSampler, v.uv, layer);
   let dxW = dpdx(v.world);
@@ -1647,7 +1839,7 @@ fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
   var texColor = v.texColor;
   var n = normalize(v.normal);
   var roughOverride = -1.0;
-  let isTexturedCluster = (v.coverage.x == CONTINUUM_CLUSTER_ENTRY) && species < 4u && coatCode >= 16.0;
+  let isTexturedCluster = (v.coverage.x == CONTINUUM_CLUSTER_ENTRY) && isTexturedAnimal && coatCode >= 16.0;
   if (isTexturedCluster) {
     texColor = mapSample;
     roughOverride = detailSample.a;
@@ -1658,7 +1850,8 @@ fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
     // A splat's upper half is a vehicle's tilt or roof (zone 2); a saddled horse's crest, its saddlecloth (zone 6).
     let uv = v.localXZ;
     if (coatCode < 16.0) {
-      zone = select(0u, 2u, species >= 4u && uv.y > -0.05);
+      let isVeh = species >= 4u && species <= 6u;
+      zone = select(0u, 2u, isVeh && uv.y > -0.05);
       if ((v.flags & 1u) != 0u && uv.y > 0.15 && abs(uv.x) < 0.45) { zone = 6u; }
       coatCode = f32(zone);
     }

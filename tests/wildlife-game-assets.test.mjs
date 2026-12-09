@@ -25,6 +25,14 @@ import {
   getWildlifeGameMeshes,
 } from '../js/models/wildlife-game-meshes.js';
 import {
+  ANIMAL_CONTINUUM_TYPES,
+  ANIMAL_TYPE,
+  LIVESTOCK_DETAIL_ASSETS,
+  LIVESTOCK_TEXTURE_ASSETS,
+  validateAnimalContinuumManifest,
+} from '../js/animal-continuum.js';
+import { evaluateHerdStateAt, herdAvoidSlack, sweepHerdHit } from '../js/herds.js';
+import {
   ESTATE_SPECIES,
   WILDLIFE_BIRD_SEED_FLOATS,
   WILDLIFE_FIELD_STATE,
@@ -422,4 +430,56 @@ test('dovecote buildings anchor dedicated pigeon flocks and live board.wildlife 
   assert.deepEqual(depleted.ecology.counts, { deer: 0, rabbit: 0, pigeon: 0, gull: 0 });
   assert.equal(depleted.groundSeeds.length, 0);
   assert.equal(depleted.birdSeeds.length, 0);
+});
+
+test('animal continuum manifest & herds CPU evaluators support all 14 types including deer, rabbit, pigeon, and gull', () => {
+  const manifestPath = path.join(ROOT, 'assets/animal-continuum/manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  validateAnimalContinuumManifest(manifest);
+  assert.equal(ANIMAL_CONTINUUM_TYPES.length, 14);
+  assert.equal(LIVESTOCK_TEXTURE_ASSETS.length, 8);
+  assert.equal(LIVESTOCK_DETAIL_ASSETS.length, 8);
+  assert.deepEqual(
+    manifest.types.slice(10).map((t) => [t.id, t.name, t.family, t.rig.joints]),
+    [
+      [10, 'deer', 'livestock', 13],
+      [11, 'rabbit', 'livestock', 13],
+      [12, 'pigeon', 'bird', 7],
+      [13, 'gull', 'bird', 7],
+    ],
+  );
+
+  // Verify CPU evaluateHerdStateAt, herdAvoidSlack, and sweepHerdHit handle species 10..13 cleanly
+  const seeds = new Float32Array([
+    10, 20, 4.0, 0.2, 0.5, 1.0, ANIMAL_TYPE.deer, 0.3,
+    -8, 12, 3.0, 0.5, 0.4, 1.0, ANIMAL_TYPE.rabbit, -0.2,
+    0, 0, 14.0, 0.7, 13.0, 1.0, ANIMAL_TYPE.pigeon, 2.35,
+    40, -20, 24.0, 1.2, 16.0, 1.0, ANIMAL_TYPE.gull, 4.42,
+  ]);
+  const deerSt = evaluateHerdStateAt(seeds, null, null, 0, 2.0, () => 2.5);
+  const rabSt = evaluateHerdStateAt(seeds, null, null, 1, 2.0, () => 2.5);
+  const pigSt = evaluateHerdStateAt(seeds, null, null, 2, 2.0, () => 2.5);
+  const gullSt = evaluateHerdStateAt(seeds, null, null, 3, 2.0, () => 2.5);
+  assert.equal(deerSt.species, ANIMAL_TYPE.deer);
+  assert.equal(deerSt.isVehicle, false);
+  assert.equal(rabSt.species, ANIMAL_TYPE.rabbit);
+  assert.equal(pigSt.species, ANIMAL_TYPE.pigeon);
+  assert.equal(pigSt.isBird, true);
+  assert.ok(pigSt.y >= 10, `pigeon altitude ${pigSt.y}`);
+  assert.equal(gullSt.species, ANIMAL_TYPE.gull);
+  assert.equal(gullSt.isBird, true);
+  assert.ok(gullSt.y >= 12, `gull altitude ${gullSt.y}`);
+
+  // Ground wild game gets positive avoid slack; aerial birds get 0
+  assert.ok(herdAvoidSlack(seeds, 0) > 5, 'deer has ground avoid slack');
+  assert.ok(herdAvoidSlack(seeds, 1) > 5, 'rabbit has ground avoid slack');
+  assert.equal(herdAvoidSlack(seeds, 2), 0, 'pigeon has 0 ground avoid slack');
+  assert.equal(herdAvoidSlack(seeds, 3), 0, 'gull has 0 ground avoid slack');
+
+  // Direct cannonball through deer registers hit; shot through bird does not stop mid-air
+  const fates = new Float32Array(4 * 28);
+  const hitDeer = sweepHerdHit(seeds, null, fates, 2.0, () => 2.5, [deerSt.x - 5, deerSt.y + 0.8, deerSt.z], [deerSt.x + 5, deerSt.y + 0.8, deerSt.z], 0.12);
+  assert.ok(hitDeer && hitDeer.species === ANIMAL_TYPE.deer, 'cannonball strikes physical deer');
+  const hitBird = sweepHerdHit(seeds, null, fates, 2.0, () => 2.5, [pigSt.x - 5, pigSt.y, pigSt.z], [pigSt.x + 5, pigSt.y, pigSt.z], 0.12);
+  assert.equal(hitBird, null, 'roundshot passes through feathers without stopping mid-air');
 });
