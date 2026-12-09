@@ -117,6 +117,62 @@ def _extract_alpha_mask(
     return np.where(luma > float(bg_luma_threshold), 255, 0).astype(np.uint8)
 
 
+def _segment_black_bg_leaf(raw_rgb_u8: np.ndarray) -> tuple[np.ndarray, tuple[float, float, float, float]]:
+    """Segment a whole leaf on pure black (#000000) and compute Forestmodeler's exact petiole-centered crop box.
+
+    Matches `forestmodeler/scripts/bake_materialcraft_plant_materials.py::_segment_and_frame_ai_whole_leaf`
+    so petiole base lands at U=0.02, V=0.50, apex at U=0.98, preserving `cutoutAspectRatio`.
+    """
+    rgb_hi = raw_rgb_u8.astype(np.float32) / 255.0
+    h_hi, w_hi = rgb_hi.shape[:2]
+    max_c = rgb_hi.max(axis=-1)
+    plant_sig = np.maximum(max_c, 1.25 * rgb_hi[..., 1] + 0.35 * rgb_hi[..., 0] - 0.25 * rgb_hi[..., 2])
+    border_vals = np.concatenate([
+        plant_sig[:8, :].ravel(), plant_sig[-8:, :].ravel(),
+        plant_sig[:, :8].ravel(), plant_sig[:, -8:].ravel(),
+    ])
+    bg_floor = float(np.percentile(border_vals, 99.0))
+    lo_t = max(bg_floor + 0.035, 0.055)
+    hi_t = lo_t + 0.085
+    alpha_hi = np.clip((plant_sig - lo_t) / (hi_t - lo_t), 0.0, 1.0)
+
+    fg_mask = alpha_hi > 0.25
+    if not fg_mask.any():
+        return (alpha_hi * 255.0).astype(np.uint8), (0.0, 0.0, float(w_hi), float(h_hi))
+    ys, xs = np.nonzero(fg_mask)
+    x0, x1 = int(xs.min()), int(xs.max())
+    y0, y1 = int(ys.min()), int(ys.max())
+    base_span = max(8, int((x1 - x0) * 0.06))
+    base_ys, _ = np.nonzero(fg_mask[:, x0 : x0 + base_span])
+    y_attach = float(np.median(base_ys)) if len(base_ys) > 0 else 0.5 * (y0 + y1)
+    half_h = max(abs(y_attach - y0), abs(y1 - y_attach)) * 1.04
+    span_w = float(x1 - x0)
+    pad_x = span_w * 0.025
+    crop_x0 = x0 - pad_x
+    crop_x1 = x1 + pad_x
+    true_aspect = float((crop_x1 - crop_x0) / max(2.0 * half_h, 1.0))
+    framed_half_h = (half_h / 0.44) if true_aspect > 6.0 else half_h
+    crop_y0 = y_attach - framed_half_h
+    crop_y1 = y_attach + framed_half_h
+    return np.clip(np.round(alpha_hi * 255.0), 0, 255).astype(np.uint8), (crop_x0, crop_y0, crop_x1, crop_y1)
+
+
+def _crop_and_resize(im: Image.Image, box_norm: tuple[float, float, float, float], size: int, fill) -> Image.Image:
+    """Crop `im` by normalized (x0, y0, x1, y1) box (supporting slight out-of-bounds padding) and resize to (size, size)."""
+    w, h = im.size
+    x0, y0, x1, y1 = box_norm[0] * w, box_norm[1] * h, box_norm[2] * w, box_norm[3] * h
+    # PIL Image.crop pads out-of-bounds areas with 0; for non-zero fill (e.g. neutral normal), paste into padded canvas.
+    ix0, iy0 = int(np.floor(x0)), int(np.floor(y0))
+    ix1, iy1 = int(np.ceil(x1)), int(np.ceil(y1))
+    cw, ch = max(1, ix1 - ix0), max(1, iy1 - iy0)
+    canvas = Image.new(im.mode, (cw, ch), fill)
+    src_x0, src_y0 = max(0, ix0), max(0, iy0)
+    src_x1, src_y1 = min(w, ix1), min(h, iy1)
+    if src_x1 > src_x0 and src_y1 > src_y0:
+        canvas.paste(im.crop((src_x0, src_y0, src_x1, src_y1)), (src_x0 - ix0, src_y0 - iy0))
+    return canvas.resize((size, size), Image.Resampling.LANCZOS)
+
+
 def decode_botanical_sheet(
     sheet_img: Image.Image,
     *,
@@ -126,29 +182,69 @@ def decode_botanical_sheet(
     invert_normal_r: bool = True,
     normal_xy_scale: float = 0.75,
     normal_z_floor: float = 0.55,
+    frame_leaf_cutout: bool = False,
 ) -> dict[str, np.ndarray]:
     """Decode a 2x2 Nano Banana 3 botanical sheet into Forestmodeler + Waterworld PBR channels."""
+    from scipy.ndimage import distance_transform_edt
+
     q_albedo, q_normal, q_depth, q_rough = split_grid_sheet(sheet_img.convert("RGB"), cols=2, rows=2)
-    alb_rgb = np.asarray(q_albedo.resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
-    nrm_raw = np.asarray(q_normal.resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
-    dep_raw = np.asarray(q_depth.convert("L").resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
-    rgh_raw = np.asarray(q_rough.convert("L").resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
 
     if surface == "leaf":
-        alpha = _extract_alpha_mask(alb_rgb, alpha_ref, size)
+        if frame_leaf_cutout:
+            # Segment directly from the uncropped source cutout (or TL albedo) and apply identical petiole-centered framing to all 4 quadrants.
+            src_rgb = (
+                np.asarray(Image.open(alpha_ref).convert("RGB"), dtype=np.uint8)
+                if (alpha_ref is not None and alpha_ref.is_file())
+                else np.asarray(q_albedo, dtype=np.uint8)
+            )
+            alpha_hi, (cx0, cy0, cx1, cy1) = _segment_black_bg_leaf(src_rgb)
+            sh_h, sh_w = src_rgb.shape[:2]
+            box_norm = (cx0 / sh_w, cy0 / sh_h, cx1 / sh_w, cy1 / sh_h)
+
+            alpha_im = _crop_and_resize(Image.fromarray(alpha_hi, mode="L"), box_norm, size, 0)
+            alpha = np.asarray(alpha_im, dtype=np.uint8)
+            alb_rgb = np.asarray(_crop_and_resize(q_albedo, box_norm, size, (0, 0, 0)), dtype=np.uint8)
+            # Clean normal quadrant BEFORE cropping so black #000000 background never bleeds into edge normals!
+            nrm_q = np.asarray(q_normal, dtype=np.uint8)
+            # Resize alpha_hi to quadrant resolution to mask valid interior leaf normals
+            a_q = np.asarray(Image.fromarray(alpha_hi, mode="L").resize(q_normal.size, Image.Resampling.BILINEAR), dtype=np.uint8)
+            valid_n = (a_q >= 180) & (nrm_q[..., 2] >= 120)
+            if valid_n.any() and not valid_n.all():
+                _, idx = distance_transform_edt(~valid_n, return_indices=True)
+                nrm_q = np.where(valid_n[:, :, None], nrm_q, nrm_q[idx[0], idx[1]])
+            nrm_raw = np.asarray(_crop_and_resize(Image.fromarray(nrm_q, mode="RGB"), box_norm, size, (128, 128, 255)), dtype=np.uint8)
+            dep_raw = np.asarray(_crop_and_resize(q_depth.convert("L"), box_norm, size, 0), dtype=np.uint8)
+            rgh_raw = np.asarray(_crop_and_resize(q_rough.convert("L"), box_norm, size, 160), dtype=np.uint8)
+        else:
+            alb_rgb = np.asarray(q_albedo.resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
+            nrm_raw = np.asarray(q_normal.resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
+            dep_raw = np.asarray(q_depth.convert("L").resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
+            rgh_raw = np.asarray(q_rough.convert("L").resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
+            alpha = _extract_alpha_mask(alb_rgb, alpha_ref, size)
+            # Strip any black-background pixels that slipped inside the antialiased rim before normal conversion
+            valid_n = (alpha >= 180) & (nrm_raw[..., 2] >= 120)
+            if valid_n.any() and not valid_n.all():
+                _, idx = distance_transform_edt(~valid_n, return_indices=True)
+                nrm_raw = np.where(valid_n[:, :, None], nrm_raw, nrm_raw[idx[0], idx[1]])
+
+        # Un-premultiply antialiased rim pixels gently to strip any dark fringe before RGB edge-bleed
+        a_f = alpha.astype(np.float32) / 255.0
+        rim = (a_f > 0.06) & (a_f < 0.92)
+        if rim.any():
+            unp = np.clip(alb_rgb.astype(np.float32) / np.maximum(a_f[:, :, None], 0.35), 0.0, 255.0).astype(np.uint8)
+            alb_rgb = np.where(rim[:, :, None], unp, alb_rgb)
+
         rgba = np.dstack([alb_rgb, alpha])
-        albedo_rgba = bleed_rgba_cutout(rgba, alpha_threshold=16)
+        albedo_rgba = bleed_rgba_cutout(rgba, alpha_threshold=96)
 
         normal = convert_camera_normal_to_opengl(
             nrm_raw, invert_r=invert_normal_r, xy_scale=normal_xy_scale, z_floor=normal_z_floor
         )
-        # Neutral normal (128, 128, 255) outside leaf cutout so mipmaps stay calm.
         fg = alpha >= 16
         neutral_n = np.array([128, 128, 255], dtype=np.uint8)
         normal = np.where(fg[:, :, None], normal, neutral_n[None, None, :])
 
         thickness = clean_depth_map(dep_raw, alpha_mask=alpha, erode_px=1)
-        # Height is inverse thickness (veins raised, thin lamina flat) for height-map compatibility.
         height = np.where(fg, (255 - thickness).astype(np.uint8), np.uint8(0))
         rough = np.where(fg, np.clip(rgh_raw, 40, 235).astype(np.uint8), np.uint8(160))
         ao, specular = derive_ao_and_specular_from_pbr(height, rough, ao_floor=0.72, spec_high=0.38)
@@ -165,6 +261,10 @@ def decode_botanical_sheet(
         }
 
     # Seamless bark, cane, or fruit surface
+    alb_rgb = np.asarray(q_albedo.resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
+    nrm_raw = np.asarray(q_normal.resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
+    dep_raw = np.asarray(q_depth.convert("L").resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
+    rgh_raw = np.asarray(q_rough.convert("L").resize((size, size), Image.Resampling.LANCZOS), dtype=np.uint8)
     albedo = make_seamless_tile(alb_rgb, size=size, delight_strength=0.45, is_normal=False)
     normal = convert_camera_normal_to_opengl(
         nrm_raw, invert_r=invert_normal_r, xy_scale=normal_xy_scale, z_floor=normal_z_floor

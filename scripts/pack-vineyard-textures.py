@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack MaterialCraft v0.2.0 cooked PBR maps for all cultivated botanicals into Waterworld's
+"""Pack cooked PBR maps (Nano Banana 3 / MaterialCraft) for all cultivated botanicals into Waterworld's
 4 compact 2D tile-grid texture atlases under `assets/vineyard-continuum/` (every axis <= 2048 px
 so iOS Safari / WebKit CoreGraphics & WebGPU stay cleanly inside 2048/4096 limits):
 
@@ -8,9 +8,9 @@ so iOS Safari / WebKit CoreGraphics & WebGPU stay cleanly inside 2048/4096 limit
   - leaf-albedo.png  (512 x 512,   2x2 grid of 256x256 layers 0..3: grapevine, apple, olive, fig cutouts)
   - leaf-detail.png  (512 x 512,   2x2 grid of 256x256 layers 0..3: RGB = venation normal, A = roughness)
 
-Cooks split-chestnut trellis stake bark natively at 512x512 via MaterialCraft from
-`forestmodeler/assets/materials/ai_source/chestnut_bark_raw.jpg` without altering existing
-wild-forest texture files in `forestmodeler`.
+Uses native 512x512 `forestmodeler/assets/materials/textures/chestnut/bark_*.png` directly when
+present at >= 512px (Nano Banana 3 revamp), falling back to cooking via MaterialCraft from
+`chestnut_bark_raw.jpg` only if the pre-baked textures are smaller than 512px.
 """
 from __future__ import annotations
 
@@ -63,15 +63,21 @@ def _pack_detail(normal_path: Path, rough_path: Path, size: int) -> np.ndarray:
 
 
 def _cook_chestnut_stake_512(tmp_dir: Path) -> tuple[Path, Path, Path]:
-    """Cook a native 512x512 split-chestnut stake bark via MaterialCraft into tmp_dir."""
+    """Resolve 512x512 split-chestnut stake bark: prefer pre-baked >=512px Forestmodeler textures, else cook via MaterialCraft."""
+    ch = TEX_DIR / "chestnut"
+    ch_alb, ch_nrm, ch_rgh = ch / "bark_albedo.png", ch / "bark_normal.png", ch / "bark_roughness.png"
+    if ch_alb.is_file() and ch_nrm.is_file() and ch_rgh.is_file():
+        with Image.open(ch_alb) as im:
+            if im.width >= BARK_SIZE and im.height >= BARK_SIZE:
+                return ch_alb, ch_nrm, ch_rgh
+
     sys.path.insert(0, str(FORESTMODELER))
     sys.path.insert(0, str(FORESTMODELER / "scripts"))
     import bake_materialcraft_plant_materials as bmc
 
     raw_path = FORESTMODELER / "assets" / "materials" / "ai_source" / "chestnut_bark_raw.jpg"
     if not raw_path.is_file() or not bmc.MATERIALCRAFT_BIN.is_file():
-        ch = TEX_DIR / "chestnut"
-        return ch / "bark_albedo.png", ch / "bark_normal.png", ch / "bark_roughness.png"
+        return ch_alb, ch_nrm, ch_rgh
 
     mc = bmc.CraftRpcClient(bmc.MATERIALCRAFT_BIN, 7917, "MATERIALCRAFT", "waterworld_stake_2026")
     try:

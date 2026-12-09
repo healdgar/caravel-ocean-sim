@@ -552,20 +552,20 @@ def run_nano_banana(
                 "Export GEMINI_API_KEY or run `gemini-api configure --api-key ...`."
             )
         payload_bytes = json.dumps(req.build_rest_payload()).encode("utf-8")
-        http_req = urllib.request.Request(
-            INTERACTIONS_URL,
-            data=payload_bytes,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-            },
-        )
         cafile = os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE")
         ctx = ssl.create_default_context(cafile=cafile) if cafile and Path(cafile).is_file() else ssl.create_default_context()
         resp_data = None
         last_err: Exception | None = None
         for attempt in range(3):
+            http_req = urllib.request.Request(
+                INTERACTIONS_URL,
+                data=payload_bytes,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                },
+            )
             try:
                 with urllib.request.urlopen(http_req, timeout=180, context=ctx) as resp:
                     resp_data = json.loads(resp.read().decode("utf-8"))
