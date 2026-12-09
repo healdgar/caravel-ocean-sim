@@ -8,19 +8,19 @@
  "generator": "scripts/prepare-crew-continuum.mjs",
  "source": {
   "file": "andean-male.glb",
-  "sha256": "14587103f734b1074d0979d4160c5d2aad40288bcc18ed389c60064027039aa5",
+  "sha256": "db0f68f232fef79f01d89a6f1d25bd0d03f09a767cd26c688e291e8e7ef865b5",
   "vertices": 1011747,
   "triangles": 1971060
  },
  "atlas": {
-  "words": 19570160,
+  "words": 19568810,
   "headerWords": 32,
-  "bytes": 78280640,
-  "sha256": "fc46b1dad9f8b771ec4c673eae2015b7978f7b6a5945be9b269daf00f8706505",
+  "bytes": 78275240,
+  "sha256": "da801c320cc4e6f01ef084c0dc2110a74258fd8c31e4e86e4e168788bbad9f21",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 36547810,
-   "sha256": "2c43ad932031f94782425fe46aa107264b7b94054f3c8665bfbe09e137e04695"
+   "bytes": 36503288,
+   "sha256": "254b9ae4ff9cc2833ef89ef7c5282bcbb5617681686da156ac3c767a869075b2"
   }
  },
  "pieces": [
@@ -52,30 +52,26 @@
  ],
  "regionMedians": [
   [
-   0.0122,
-   0.00707,
-   0.00552
+   0.01584,
+   0.00473,
+   0.00435
   ],
   [
-   0.01332,
-   0.0113,
-   0.01012
-  ],
-  [
-   0.01285,
+   0.01331,
    0.01166,
-   0.01116
+   0.01055
   ],
+  null,
   [
-   0.17345,
-   0.06526,
-   0.03799
+   0.18345,
+   0.07019,
+   0.04092
   ],
   null
  ],
  "rig": {
   "joints": 93,
-  "slack": 0.35706,
+  "slack": 0.35452,
   "pieceSlack": {
    "pelvis": 0.3386,
    "spine_03": 0.341,
@@ -436,10 +432,10 @@
     0.4526
    ],
    [
-    -0.47163,
+    -0.46278,
     1.34401,
     -0.08567,
-    0.44809
+    0.44156
    ],
    [
     -0.54331,
@@ -448,10 +444,10 @@
     0.43646
    ],
    [
-    -0.62555,
+    -0.63912,
     1.32401,
     -0.00172,
-    0.37023
+    0.3795
    ],
    [
     -0.57391,
@@ -498,8 +494,8 @@
    [
     -0.80912,
     1.33211,
-    0.12156,
-    0.27733
+    0.11433,
+    0.27586
    ],
    [
     -0.80377,
@@ -517,7 +513,7 @@
     -0.74236,
     1.34401,
     0.01158,
-    0.31395
+    0.33121
    ],
    [
     -0.77344,
@@ -599,9 +595,9 @@
    ],
    [
     0.12088,
-    0.36844,
+    0.36981,
     -0.02567,
-    0.5899
+    0.57408
    ],
    [
     0.14088,
@@ -884,25 +880,25 @@
    22
   ],
   "wellComposedCells": 1,
-  "wrapTriangles": 5868,
-  "baseTriangles": 2780,
-  "baseVertices": 1392,
+  "wrapTriangles": 5872,
+  "baseTriangles": 2672,
+  "baseVertices": 1338,
   "baseError": 0.105,
   "outward": 0.0844,
   "inward": 0.105,
-  "simplifyError": 0.0067,
-  "steps": 1387,
+  "simplifyError": 0.0084,
+  "steps": 1333,
   "coreTriangles": 6,
-  "depth": 7,
+  "depth": 8,
   "errorRange": [
    0.105,
-   0.9282
+   0.901
   ],
   "inflateMax": 0.1799,
   "rootTriangles": 1560,
-  "farFirst": 610,
+  "farFirst": 556,
   "farFirstTriangles": 1560,
-  "handoffError": 0.153,
+  "handoffError": 0.1537,
   "farSourceTriangles": 50000,
   "posedError": 0.1407,
   "posedInward": 0.1407,
@@ -920,38 +916,34 @@
   "regions": [
    {
     "name": "paint",
-    "share": 0.0517,
+    "share": 0.0661,
     "mean": [
-     0.06804,
-     0.03918,
-     0.02681
+     0.05383,
+     0.02942,
+     0.0201
     ]
    },
    {
     "name": "shirt",
-    "share": 0.4065,
+    "share": 0.7137,
     "mean": [
-     0.03695,
-     0.02906,
-     0.02351
+     0.03774,
+     0.02854,
+     0.02277
     ]
    },
    {
     "name": "trousers",
-    "share": 0.322,
-    "mean": [
-     0.02729,
-     0.02294,
-     0.01919
-    ]
+    "share": 0,
+    "mean": null
    },
    {
     "name": "skin",
-    "share": 0.2199,
+    "share": 0.2202,
     "mean": [
-     0.2379,
-     0.09624,
-     0.05524
+     0.25449,
+     0.10309,
+     0.05924
     ]
    },
    {
@@ -1050,7 +1042,7 @@
  "body": {
   "file": "body.glb",
   "bytes": 974392,
-  "sha256": "8f58d10e63498c02f7662d3e169983741c20a950c197bca1750089b54a4b9146",
+  "sha256": "5edf989b685d1259355674cdbee15fa802e0edf8d5c2cddd573beba87b9a75c2",
   "triangles": 20000,
   "vertices": 9998,
   "contactDrift": {
@@ -1063,12 +1055,12 @@
  "motion": 1,
  "files": {
   "atlas.bin": {
-   "bytes": 78280640,
-   "sha256": "fc46b1dad9f8b771ec4c673eae2015b7978f7b6a5945be9b269daf00f8706505",
+   "bytes": 78275240,
+   "sha256": "da801c320cc4e6f01ef084c0dc2110a74258fd8c31e4e86e4e168788bbad9f21",
    "gzip": {
     "file": "atlas.bin.gz",
-    "bytes": 36547810,
-    "sha256": "2c43ad932031f94782425fe46aa107264b7b94054f3c8665bfbe09e137e04695"
+    "bytes": 36503288,
+    "sha256": "254b9ae4ff9cc2833ef89ef7c5282bcbb5617681686da156ac3c767a869075b2"
    }
   },
   "albedo.bc7.bin": {
@@ -1090,5 +1082,5 @@
    }
   }
  },
- "bakeSeconds": 205.3
+ "bakeSeconds": 237.8
 }

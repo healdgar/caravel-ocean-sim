@@ -8,19 +8,19 @@
   "generator": "scripts/prepare-crew-continuum.mjs",
   "source": {
     "file": "maya-female.glb",
-    "sha256": "e4a7ec5ebf900891c304f607f1f68bc9acdc31e2c1f74e36a6f75d0c2215d8e7",
+    "sha256": "7c1ab67ad28cbda270946e83a1ec995b14d265777bade50b50c7af70c56ad78a",
     "vertices": 971557,
     "triangles": 1904404
   },
   "atlas": {
-    "words": 367306,
+    "words": 366506,
     "headerWords": 32,
-    "bytes": 1469224,
-    "sha256": "f5ec8e02a3456f5d65d3cabeae0c7b526bdb43118d5e72a75a2b8dc956eec237",
+    "bytes": 1466024,
+    "sha256": "de11749230527d011243ed80bc23d96d3941e3ebc59f28ff2b64c6ec208ae7c2",
     "gzip": {
       "file": "atlas.bin.gz",
-      "bytes": 698140,
-      "sha256": "c78d89984d9fafbd17018d824ee48116048c9a03da93f63d844c1fbd116251fd"
+      "bytes": 696923,
+      "sha256": "c589b388dd6d649735ca2a72b7e2e67bcc44111451652531d3fe753bacb586f4"
     }
   },
   "pieces": [
@@ -52,24 +52,24 @@
   ],
   "regionMedians": [
     [
-      0.13287,
-      0.07819,
-      0.06125
+      0.33394,
+      0.26737,
+      0.15825
     ],
     [
-      0.35228,
-      0.33345,
-      0.27659
+      0.3565,
+      0.33643,
+      0.27911
     ],
     [
-      0.26503,
-      0.2192,
-      0.13085
+      0.24545,
+      0.20263,
+      0.11969
     ],
     [
-      0.10329,
-      0.03442,
-      0.01441
+      0.11144,
+      0.03766,
+      0.01584
     ],
     null
   ],
@@ -528,14 +528,14 @@
       [
         -0.79981,
         1.32404,
-        -0.1138,
-        0.26803
+        -0.11694,
+        0.25769
       ],
       [
         -0.8111,
-        1.32404,
+        1.31133,
         -0.1138,
-        0.26025
+        0.25425
       ],
       [
         -0.73231,
@@ -547,7 +547,7 @@
         -0.80732,
         1.33729,
         -0.08772,
-        0.24322
+        0.24995
       ],
       [
         -0.84135,
@@ -564,8 +564,8 @@
       [
         -0.72149,
         1.3268,
-        -0.0338,
-        0.31933
+        -0.02981,
+        0.31698
       ],
       [
         -0.73935,
@@ -635,9 +635,9 @@
       ],
       [
         -0.05489,
-        0.64404,
+        0.66404,
         -0.0138,
-        0.52278
+        0.50635
       ],
       [
         -0.05665,
@@ -687,9 +687,9 @@
     "groups": {
       "count": 3906,
       "spanning": 1705,
-      "byJoint": 864,
-      "whole": 841,
-      "grown": 332,
+      "byJoint": 863,
+      "whole": 842,
+      "grown": 331,
       "growthMax": 0.3363,
       "byLevel": [
         [
@@ -704,8 +704,8 @@
         ],
         [
           119,
-          172,
-          214
+          171,
+          215
         ],
         [
           19,
@@ -767,29 +767,29 @@
       54,
       21
     ],
-    "wellComposedCells": 1,
-    "wrapTriangles": 4828,
-    "baseTriangles": 2248,
-    "baseVertices": 1126,
-    "baseError": 0.1007,
+    "wellComposedCells": 2,
+    "wrapTriangles": 4820,
+    "baseTriangles": 2184,
+    "baseVertices": 1094,
+    "baseError": 0.0885,
     "outward": 0.0885,
-    "inward": 0.1007,
+    "inward": 0.0861,
     "simplifyError": 0.0084,
-    "steps": 1121,
+    "steps": 1089,
     "coreTriangles": 6,
     "depth": 8,
     "errorRange": [
-      0.1007,
-      0.9215
+      0.0885,
+      0.9403
     ],
     "inflateMax": 0.1759,
     "rootTriangles": 856,
-    "farFirst": 696,
+    "farFirst": 664,
     "farFirstTriangles": 856,
-    "handoffError": 0.1578,
+    "handoffError": 0.1455,
     "farSourceTriangles": 50000,
     "posedError": 0.1181,
-    "posedInward": 0.1028,
+    "posedInward": 0.099,
     "posedOutward": 0.0885,
     "farSourceBack": 0.0296
   },
@@ -804,38 +804,38 @@
     "regions": [
       {
         "name": "paint",
-        "share": 0,
+        "share": 0.016,
         "mean": [
-          0.14815,
-          0.09557,
-          0.07772
+          0.33383,
+          0.27388,
+          0.17119
         ]
       },
       {
         "name": "shirt",
-        "share": 0.304,
+        "share": 0.3067,
         "mean": [
-          0.39272,
-          0.38096,
-          0.32773
+          0.39668,
+          0.3842,
+          0.33043
         ]
       },
       {
         "name": "trousers",
-        "share": 0.3248,
+        "share": 0.3074,
         "mean": [
-          0.2941,
-          0.24329,
-          0.1501
+          0.26415,
+          0.21841,
+          0.13436
         ]
       },
       {
         "name": "skin",
-        "share": 0.3712,
+        "share": 0.3699,
         "mean": [
-          0.17237,
-          0.06924,
-          0.03673
+          0.17998,
+          0.07225,
+          0.03841
         ]
       },
       {
@@ -922,7 +922,7 @@
   "body": {
     "file": "body.glb",
     "bytes": 975212,
-    "sha256": "c657aca7823c23db0eab835fb4c0b727b3b2cbe3ceccec91271e1c25308005c0",
+    "sha256": "f15ea92765c25bbb236c38c00fa130c541cdcd3f901a71f2543855ec052e06cc",
     "triangles": 20000,
     "vertices": 10006,
     "contactDrift": {
@@ -935,12 +935,12 @@
   "motion": 1,
   "files": {
     "atlas.bin": {
-      "bytes": 1469224,
-      "sha256": "f5ec8e02a3456f5d65d3cabeae0c7b526bdb43118d5e72a75a2b8dc956eec237",
+      "bytes": 1466024,
+      "sha256": "de11749230527d011243ed80bc23d96d3941e3ebc59f28ff2b64c6ec208ae7c2",
       "gzip": {
         "file": "atlas.bin.gz",
-        "bytes": 698140,
-        "sha256": "c78d89984d9fafbd17018d824ee48116048c9a03da93f63d844c1fbd116251fd"
+        "bytes": 696923,
+        "sha256": "c589b388dd6d649735ca2a72b7e2e67bcc44111451652531d3fe753bacb586f4"
       }
     },
     "albedo.bc7.bin": {
@@ -962,6 +962,6 @@
       }
     }
   },
-  "bakeSeconds": 134.5,
+  "bakeSeconds": 186.1,
   "mobilePrunedFromLevel": 6
 }
