@@ -592,8 +592,8 @@
           ],
           "albedo": {
             "file": "oak-bark-albedo.png",
-            "bytes": 1253954,
-            "sha256": "bec57a5718ce313435a1ddf513c52a6f6b5c8bfc02ceffd063fbe7b5a5176a3a",
+            "bytes": 1354004,
+            "sha256": "ee5ec47b6e86544b7bf0e6f8f724c28444344fe64b1cb6441fefc39641afba26",
             "encoding": "srgb",
             "width": 512,
             "height": 1024,
@@ -601,14 +601,14 @@
           },
           "normal": {
             "file": "oak-bark-normal.png",
-            "bytes": 917393,
-            "sha256": "cd7bc1e843077f0042d97f8a79fa0fc6d39f9f16f45a94a5d66a5c7547364d7a",
+            "bytes": 1361400,
+            "sha256": "524807faf2cc7d0068e3c2e718fb8c3ca8ded9f2ce65242e3b7e5747e745b81b",
             "encoding": "linear"
           },
           "roughnessMap": {
             "file": "oak-bark-roughness.png",
-            "bytes": 207816,
-            "sha256": "9f06eca96cea5b90d1cb5059601cd03c7aedf09c1be67558f06ed757d1f9df94",
+            "bytes": 472233,
+            "sha256": "74f934cfac4e29ea510cb8a9bcff3112725c4777c694daa265b4b65643cdf99e",
             "encoding": "linear"
           }
         },
@@ -692,8 +692,8 @@
           "index": 2,
           "albedo": {
             "file": "leaf-oak-0-albedo.png",
-            "bytes": 82783,
-            "sha256": "1866133bfb120c2262b4ac91760d068d717cc9c8f0acf08fbc3d73ce546af41f",
+            "bytes": 67506,
+            "sha256": "175eb006dca235275cca4fc2d9134a34692e3bc86a5385c4dfc63e8e040079b3",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -701,8 +701,8 @@
           },
           "normal": {
             "file": "leaf-oak-0-normal.png",
-            "bytes": 75365,
-            "sha256": "bfae67cb771f2c0bd860b14c90edebb227da165db0d564fea8fcb8b39971190d",
+            "bytes": 65904,
+            "sha256": "6a3ff4a424df07837e7b53fc3ddb336b623d0058435092e8c096b42e5675a755",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -736,8 +736,8 @@
           "index": 3,
           "albedo": {
             "file": "leaf-oak-1-albedo.png",
-            "bytes": 82971,
-            "sha256": "0058b47d08ac8ae06ba4707202c3b23a449e2256fcdb289a3cb35c58297ebae7",
+            "bytes": 67756,
+            "sha256": "43b311f59b583d2b3bd57a63118526594d8e62bce0873fbdb4e0ab0e81fb88b5",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -745,8 +745,8 @@
           },
           "normal": {
             "file": "leaf-oak-1-normal.png",
-            "bytes": 74909,
-            "sha256": "fdac50bfe2bca0e744923e2a94a07efc5b5514273cd38884aec09c8e293073bd",
+            "bytes": 65405,
+            "sha256": "4337d3cc2fba42481d697ae9c6be13790fb06e8359c09cc3e72de353013c3932",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -780,8 +780,8 @@
           "index": 4,
           "albedo": {
             "file": "leaf-oak-2-albedo.png",
-            "bytes": 82686,
-            "sha256": "2205249ea46646f4338bb4f73627ce5ef15dc72656a73a99a4e5eec81702930a",
+            "bytes": 67324,
+            "sha256": "44b3d0b0d29019bab4c59def4da41bd6d15d7c82ea2c329ec4f3f93fc83969dd",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -789,8 +789,8 @@
           },
           "normal": {
             "file": "leaf-oak-2-normal.png",
-            "bytes": 75502,
-            "sha256": "14424ea53327ae74b0028e15464279e64df3888b5326c7a1aebb8d0dcf9cd174",
+            "bytes": 66202,
+            "sha256": "cc00f15b33177c171d418d15b4312f72751e7f0b367347d65f989d4e3e8daf29",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -1472,8 +1472,8 @@
           ],
           "albedo": {
             "file": "maple-bark-albedo.png",
-            "bytes": 1288176,
-            "sha256": "1a1400cdfae64c658c8afe9094bb55d5c47c63dcd69319194e0876ea0e379c2b",
+            "bytes": 1505301,
+            "sha256": "b855c4fcb353a93ed8b248506f4dd6f04df315af4f83c24756b13b261a2c7e2d",
             "encoding": "srgb",
             "width": 512,
             "height": 1024,
@@ -1481,14 +1481,14 @@
           },
           "normal": {
             "file": "maple-bark-normal.png",
-            "bytes": 894828,
-            "sha256": "a93d6da8ab2421aa3cfef4493746fce15992c478f5023075d3b5d848fac7c1cd",
+            "bytes": 1296114,
+            "sha256": "1355298ad7e8901f63d3d677d6cd18ada30d4d3a1d72566097e42d799f8940a0",
             "encoding": "linear"
           },
           "roughnessMap": {
             "file": "maple-bark-roughness.png",
-            "bytes": 208433,
-            "sha256": "93199e2847ced825726a77a00f88a221eb7f65ba1d2dafed4d8f7b206bad9604",
+            "bytes": 493996,
+            "sha256": "b3b8fdec0985ca0f2cdad7f52a49f7d102f4f5a9df9a7b8995c149cdfba4b845",
             "encoding": "linear"
           }
         },
@@ -1572,8 +1572,8 @@
           "index": 2,
           "albedo": {
             "file": "leaf-maple-0-albedo.png",
-            "bytes": 81483,
-            "sha256": "afb4718aae43d488e7957cfa35d18187fe29f947cc50aac56f4d1b6e8838d51a",
+            "bytes": 64506,
+            "sha256": "ae8c90e4c8f3c3fb0cd9900b0aee6c612daa64423f7903904c2b03dea9e726ff",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -1581,8 +1581,8 @@
           },
           "normal": {
             "file": "leaf-maple-0-normal.png",
-            "bytes": 81000,
-            "sha256": "ab568b0f252b6d2ad273a04a541680547be80175554e1c41b233bfb8e5b8513e",
+            "bytes": 65010,
+            "sha256": "28f6b8542eba773de10a802c461bf9af89867af2f3addfba8076dafef083ae47",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -1616,8 +1616,8 @@
           "index": 3,
           "albedo": {
             "file": "leaf-maple-1-albedo.png",
-            "bytes": 82077,
-            "sha256": "cfe97504caecd090e0a32df6446c52badf4896b146344f59d12f0a76e9e01641",
+            "bytes": 64738,
+            "sha256": "bc8269342bee34daaef3d16dbc34d6c24e6ae9c6ced689dda27785fbed0eaab4",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -1625,8 +1625,8 @@
           },
           "normal": {
             "file": "leaf-maple-1-normal.png",
-            "bytes": 80518,
-            "sha256": "f20684baa2126de025b14f53cef60723c4691dde2fa0687bf3a606661132d576",
+            "bytes": 64631,
+            "sha256": "4714554c0f5f49c79247b28178f8137482de2443e631c6085447061cc8fcdfe5",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -1660,8 +1660,8 @@
           "index": 4,
           "albedo": {
             "file": "leaf-maple-2-albedo.png",
-            "bytes": 81510,
-            "sha256": "07c4d229f73580f8c08a9cc5acd89fe0d704ce114489e769cb854c3c3c1b1774",
+            "bytes": 64053,
+            "sha256": "948fb9eee8d42028cf74e281c23fc3a0eefddfa99d5ada59893ed3c2137b3436",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -1669,8 +1669,8 @@
           },
           "normal": {
             "file": "leaf-maple-2-normal.png",
-            "bytes": 81087,
-            "sha256": "ca8db0ca4f0d3642f7a90be924f3bafe9ac1f21b14ded0a1165f5379ed23d4b7",
+            "bytes": 65318,
+            "sha256": "b85578f268819a65b09502f3f72cfe179570ec644cf2c99a4b0b9757caecf997",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -2287,8 +2287,8 @@
           ],
           "albedo": {
             "file": "birch-bark-albedo.png",
-            "bytes": 1134049,
-            "sha256": "92dbb6d852d8c62620fe1f9d306de78b0bc65933be4153d8fbd8c81485828304",
+            "bytes": 1191807,
+            "sha256": "f913c9d2e3b3ffa188fb32ef4b08a0fd73ec0879e4c23f3405a8aa6650970b45",
             "encoding": "srgb",
             "width": 512,
             "height": 1024,
@@ -2296,14 +2296,14 @@
           },
           "normal": {
             "file": "birch-bark-normal.png",
-            "bytes": 681078,
-            "sha256": "9e3697567d4139cef24c0a2263a3908e4a8ca0c5f176f44262ee3deb9a2bb290",
+            "bytes": 917027,
+            "sha256": "b45725211886605cebc2615b4ad12bc25a5ba8fb873fa1d79c279f01de8f55bf",
             "encoding": "linear"
           },
           "roughnessMap": {
             "file": "birch-bark-roughness.png",
-            "bytes": 213767,
-            "sha256": "5677dbc160714b6bb0b3071be99e9fa55cca3df4dd9f8a338f48e2afa6f0d358",
+            "bytes": 397608,
+            "sha256": "61a3353fd1e8c28051be26ff87e04346f613110fde111a2c7dd9333f38db9a5c",
             "encoding": "linear"
           }
         },
@@ -2334,8 +2334,8 @@
           "index": 1,
           "albedo": {
             "file": "leaf-birch-0-albedo.png",
-            "bytes": 84771,
-            "sha256": "5391c40fe83acfbddf5997fcfc3ba1a5821bf724cea5a3498ba8a050d8895be3",
+            "bytes": 67066,
+            "sha256": "0173eef91283c6f90d9fb601c71175cc4f4f7792e196db8e232af75476ee9ed5",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -2343,8 +2343,8 @@
           },
           "normal": {
             "file": "leaf-birch-0-normal.png",
-            "bytes": 70653,
-            "sha256": "92237a56e5f75bbfc901701e277bb5259e5cd4a0849c433bcfa0497d48302343",
+            "bytes": 66355,
+            "sha256": "ae1ab24d86ada3d6953092fbc84118130ea002ccd8cf2277a7e0c6e97ea1562c",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -2378,8 +2378,8 @@
           "index": 2,
           "albedo": {
             "file": "leaf-birch-1-albedo.png",
-            "bytes": 85086,
-            "sha256": "b03a6fe49e65557296cce9d63cad13797f8f2fd770b4b3331e8e3b54afaaa4e3",
+            "bytes": 67202,
+            "sha256": "dee8377cf0a3c2a397193dd993f88c2c877f36c20f916598f89b3bc5794d965e",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -2387,8 +2387,8 @@
           },
           "normal": {
             "file": "leaf-birch-1-normal.png",
-            "bytes": 70383,
-            "sha256": "63ad2e87c98bdd25261a6ae522a82470b2a493a2b50a675f505a48844635e803",
+            "bytes": 65857,
+            "sha256": "1036f4c0b3692164ab37c271f029f57e8446bce8f4b2679c8fc495179426b538",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -2422,8 +2422,8 @@
           "index": 3,
           "albedo": {
             "file": "leaf-birch-2-albedo.png",
-            "bytes": 84616,
-            "sha256": "3fdb3be03b6aa2a529484ec5491c0866a6df330b0efeb115da1628564e0d453c",
+            "bytes": 66717,
+            "sha256": "4004ead5243371aa63f6209faf0625682bd4d8a99df9323a48315df60842f8fb",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -2431,8 +2431,8 @@
           },
           "normal": {
             "file": "leaf-birch-2-normal.png",
-            "bytes": 69984,
-            "sha256": "7038d0005c04040e00ce1561a65529c05838982f372d370b8754f56c5793eea6",
+            "bytes": 66601,
+            "sha256": "60c2c64dd936d92327b834ac69cbfd71adf4cc83ea96d9b4beaba21c451dbbfa",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -3114,8 +3114,8 @@
           ],
           "albedo": {
             "file": "elm-bark-albedo.png",
-            "bytes": 1223233,
-            "sha256": "e43f4db9ebef374a41d894efb60543eb4968dc3708e9b239aaac90745cd454db",
+            "bytes": 1514445,
+            "sha256": "4b15965b354bc42a15d00259da10db9b729f22cd081b3aee8cecc8b6cf30a7a0",
             "encoding": "srgb",
             "width": 512,
             "height": 1024,
@@ -3123,14 +3123,14 @@
           },
           "normal": {
             "file": "elm-bark-normal.png",
-            "bytes": 887596,
-            "sha256": "1e38c26d933628f5ca223475a3643b7a1e5940dcb79a7f240019a339d358436a",
+            "bytes": 1356037,
+            "sha256": "f544a0bedb95ab4f672c629eba7aafdbd64788e48346d7c95e1b984e84e763b2",
             "encoding": "linear"
           },
           "roughnessMap": {
             "file": "elm-bark-roughness.png",
-            "bytes": 201999,
-            "sha256": "0ee21362f11201deaf1b6b316fdf8a17306d6565f88ad896924a2548f91c20b1",
+            "bytes": 489710,
+            "sha256": "7dd185eca5b800c81bc5809632874bd81b98f4f0cf6e1e504bfd37a0a651ca2a",
             "encoding": "linear"
           }
         },
@@ -3214,8 +3214,8 @@
           "index": 2,
           "albedo": {
             "file": "leaf-elm-0-albedo.png",
-            "bytes": 109292,
-            "sha256": "c1ead0e12030b2b0c34d7e2c2f09d1c326e8310b0738e9f22dd33a616c944835",
+            "bytes": 93680,
+            "sha256": "fa7a6d13ae97d7abc2b92210fc539f459c64cbb5747b5d5fc3e60c68beebbaa4",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -3223,8 +3223,8 @@
           },
           "normal": {
             "file": "leaf-elm-0-normal.png",
-            "bytes": 98076,
-            "sha256": "f880395761f8a6a4595c49502fb3e8f24e35ac6ead244690ff67017306d2aff4",
+            "bytes": 96342,
+            "sha256": "155adf1c44740fd566026593775d33a85b9a5f0325cfc8646a1a985f7950f47a",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -3258,8 +3258,8 @@
           "index": 3,
           "albedo": {
             "file": "leaf-elm-1-albedo.png",
-            "bytes": 109890,
-            "sha256": "c9d780d574a7ecc762bb724e47d40c1e97b4aa860d68383924c60987bd208252",
+            "bytes": 93726,
+            "sha256": "0d491ed91af74e07de3764107ae74485bc73e8cb88654ac4ee4e50726cf93fa9",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -3267,8 +3267,8 @@
           },
           "normal": {
             "file": "leaf-elm-1-normal.png",
-            "bytes": 97204,
-            "sha256": "c89810848605faac370f8abaa0bac2604c920ab1cbeb6baf6e9bbae771ee836a",
+            "bytes": 95787,
+            "sha256": "1e36dca7659c38b8af16b927f72c0d3b63bdd15c0f012f5c8fd0a83bb964aedd",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -3302,8 +3302,8 @@
           "index": 4,
           "albedo": {
             "file": "leaf-elm-2-albedo.png",
-            "bytes": 109462,
-            "sha256": "436b5161a538c55a12e625e737f8018fb7a1899ee4c48b0b329410dc0ec7af0b",
+            "bytes": 93331,
+            "sha256": "e3678900dcacd9500657f7101f7ca88e6dce6b3b816e753fec8d79dbb70e0a6c",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -3311,8 +3311,8 @@
           },
           "normal": {
             "file": "leaf-elm-2-normal.png",
-            "bytes": 97779,
-            "sha256": "1d0492e659dacfe2a74adf397154fc210e6db2d750f0cd4d30db4907670da47f",
+            "bytes": 96740,
+            "sha256": "c9bcd5f0aba69f8905e14dc157f42b0f14d72986632c1ba2c680c1aabad6c944",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -3994,8 +3994,8 @@
           ],
           "albedo": {
             "file": "chestnut-bark-albedo.png",
-            "bytes": 1256890,
-            "sha256": "e929ab50808b7e8907b46ddb517a14a2f65a2c4aad068a630a140380689005a4",
+            "bytes": 1360957,
+            "sha256": "c5e19b7dce0bb58bcc5b13e90da40db9bd54cf8ab9b90a491f366ea932f76783",
             "encoding": "srgb",
             "width": 512,
             "height": 1024,
@@ -4003,14 +4003,14 @@
           },
           "normal": {
             "file": "chestnut-bark-normal.png",
-            "bytes": 733884,
-            "sha256": "d2adb6cd10120ab817365303de805a025d0fa913f11761cbef9b3ee0926c9929",
+            "bytes": 1288261,
+            "sha256": "6af1c895af3ad0757ad90f16016801c5d32aed642507bcb7b8a98b5a88c5b83b",
             "encoding": "linear"
           },
           "roughnessMap": {
             "file": "chestnut-bark-roughness.png",
-            "bytes": 161913,
-            "sha256": "a241a1d83a0b2e567f21548daed4f4c13de15d4109da96cf21d573964e0f1615",
+            "bytes": 448241,
+            "sha256": "23de2533eccb23be4d79fb5fd1a30a8acaea7ab0f3e226c25873ca9e9e8f6559",
             "encoding": "linear"
           }
         },
@@ -4094,8 +4094,8 @@
           "index": 2,
           "albedo": {
             "file": "leaf-chestnut-0-albedo.png",
-            "bytes": 101040,
-            "sha256": "c5c81ac225c55e106d0e2b8106f4f07fabb6072fab392eb5b384b56b143d56fb",
+            "bytes": 85316,
+            "sha256": "4db0aa8bb0b7e6bb714ea1df984a3a48c5d5f8aa0aa6d0e1b144b2532a29dee6",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -4103,8 +4103,8 @@
           },
           "normal": {
             "file": "leaf-chestnut-0-normal.png",
-            "bytes": 87840,
-            "sha256": "a899a618983a96e109b9c2dbef0a269f9211cc306f8efbf867e1b5ecd29528eb",
+            "bytes": 85730,
+            "sha256": "3729477957c053d14eace85cc38701ef8fe3c650216cd7a448ac5b9351f4cd6d",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -4138,8 +4138,8 @@
           "index": 3,
           "albedo": {
             "file": "leaf-chestnut-1-albedo.png",
-            "bytes": 101862,
-            "sha256": "0a72637974c904f2d3decd098bcdeeff71b00ac69c76d5c2254da54a5ec14af8",
+            "bytes": 85344,
+            "sha256": "4e373eb52d87b6240826c3ee3ff5f448f79913daccc06151e04d1f721e65eb88",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -4147,8 +4147,8 @@
           },
           "normal": {
             "file": "leaf-chestnut-1-normal.png",
-            "bytes": 87146,
-            "sha256": "539fd1bbbb3fd14948b3dcee37ab5fb9f28f656d5e0f384051579a9145183604",
+            "bytes": 85188,
+            "sha256": "feb926fd066b06a627b2c9ac56b55af7e18f0034dc4251a2672efa127d8925d4",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -4182,8 +4182,8 @@
           "index": 4,
           "albedo": {
             "file": "leaf-chestnut-2-albedo.png",
-            "bytes": 101068,
-            "sha256": "cf33787428a63d8e8a42e6f3e37a1fb82bdb207ce185978a9fc0162fd3f6defa",
+            "bytes": 85175,
+            "sha256": "5b89c72bbaf4f538d96c4af77f378201a8de228660b1cc94fb67532511327ae7",
             "encoding": "srgb",
             "width": 256,
             "height": 256,
@@ -4191,8 +4191,8 @@
           },
           "normal": {
             "file": "leaf-chestnut-2-normal.png",
-            "bytes": 88127,
-            "sha256": "4ce6f19201176077aef8dda8b3f77d50dd051c99c3775b0db29ad22bc3cd674b",
+            "bytes": 86070,
+            "sha256": "c9bb1e3eb7cadf777c0e1821a6a7793bc9001b2efd1d7509819d56030f38fb17",
             "encoding": "linear",
             "width": 256,
             "height": 256,
@@ -6119,16 +6119,16 @@
       }
     },
     "oak-bark-albedo.png": {
-      "bytes": 1253954,
-      "sha256": "bec57a5718ce313435a1ddf513c52a6f6b5c8bfc02ceffd063fbe7b5a5176a3a"
+      "bytes": 1354004,
+      "sha256": "ee5ec47b6e86544b7bf0e6f8f724c28444344fe64b1cb6441fefc39641afba26"
     },
     "oak-bark-normal.png": {
-      "bytes": 1573114,
-      "sha256": "511b53d35405a19dacde3c9996e5487f14d47e20c0c45f54751532c866518528"
+      "bytes": 1361400,
+      "sha256": "524807faf2cc7d0068e3c2e718fb8c3ca8ded9f2ce65242e3b7e5747e745b81b"
     },
     "oak-bark-roughness.png": {
-      "bytes": 722342,
-      "sha256": "99ea11ee38b47cb4df40af0987b4139d65b55f7ec936f8fdc4f94b732bba5b48"
+      "bytes": 472233,
+      "sha256": "74f934cfac4e29ea510cb8a9bcff3112725c4777c694daa265b4b65643cdf99e"
     },
     "oak-wounds-albedo.png": {
       "bytes": 43954,
@@ -6143,40 +6143,40 @@
       "sha256": "4ec942c5982941db0e0c19913f9351eb7d30d6f77c4587f615b472dee6f38a75"
     },
     "leaf-oak-0-albedo.png": {
-      "bytes": 82783,
-      "sha256": "1866133bfb120c2262b4ac91760d068d717cc9c8f0acf08fbc3d73ce546af41f"
+      "bytes": 67506,
+      "sha256": "175eb006dca235275cca4fc2d9134a34692e3bc86a5385c4dfc63e8e040079b3"
     },
     "leaf-oak-0-normal.png": {
-      "bytes": 167799,
-      "sha256": "98522c2c0155e06b8b4998a2cc2e040c23adfe1f411235d6c77feb5695c54d9a"
+      "bytes": 65904,
+      "sha256": "6a3ff4a424df07837e7b53fc3ddb336b623d0058435092e8c096b42e5675a755"
     },
     "leaf-oak-1-albedo.png": {
-      "bytes": 82971,
-      "sha256": "0058b47d08ac8ae06ba4707202c3b23a449e2256fcdb289a3cb35c58297ebae7"
+      "bytes": 67756,
+      "sha256": "43b311f59b583d2b3bd57a63118526594d8e62bce0873fbdb4e0ab0e81fb88b5"
     },
     "leaf-oak-1-normal.png": {
-      "bytes": 167569,
-      "sha256": "69fe8a42a7bde8b0dbffd3f1476dd58dc2600d0e834e06c386c6fa7370479b96"
+      "bytes": 65405,
+      "sha256": "4337d3cc2fba42481d697ae9c6be13790fb06e8359c09cc3e72de353013c3932"
     },
     "leaf-oak-2-albedo.png": {
-      "bytes": 82686,
-      "sha256": "2205249ea46646f4338bb4f73627ce5ef15dc72656a73a99a4e5eec81702930a"
+      "bytes": 67324,
+      "sha256": "44b3d0b0d29019bab4c59def4da41bd6d15d7c82ea2c329ec4f3f93fc83969dd"
     },
     "leaf-oak-2-normal.png": {
-      "bytes": 167691,
-      "sha256": "bb3c501a05cc8c7e874e1c174ba2e99e9660d5e770c36f5a98286624d9bc7001"
+      "bytes": 66202,
+      "sha256": "cc00f15b33177c171d418d15b4312f72751e7f0b367347d65f989d4e3e8daf29"
     },
     "maple-bark-albedo.png": {
-      "bytes": 1288176,
-      "sha256": "1a1400cdfae64c658c8afe9094bb55d5c47c63dcd69319194e0876ea0e379c2b"
+      "bytes": 1505301,
+      "sha256": "b855c4fcb353a93ed8b248506f4dd6f04df315af4f83c24756b13b261a2c7e2d"
     },
     "maple-bark-normal.png": {
-      "bytes": 1587963,
-      "sha256": "4f8fb2a6129936467a61080c4ebddc25bd681dd17372f816facbeb558ccff1e0"
+      "bytes": 1296114,
+      "sha256": "1355298ad7e8901f63d3d677d6cd18ada30d4d3a1d72566097e42d799f8940a0"
     },
     "maple-bark-roughness.png": {
-      "bytes": 699793,
-      "sha256": "bfe9c30fba924bce4d65dcd1c5a310b9b903d4875f0d1c696cd2fdbc7f4db491"
+      "bytes": 493996,
+      "sha256": "b3b8fdec0985ca0f2cdad7f52a49f7d102f4f5a9df9a7b8995c149cdfba4b845"
     },
     "maple-wounds-albedo.png": {
       "bytes": 51162,
@@ -6191,76 +6191,76 @@
       "sha256": "467563f7a656df062e1f2d3ed1b6694436c7df728361f57639c180c2e06eabd7"
     },
     "leaf-maple-0-albedo.png": {
-      "bytes": 81483,
-      "sha256": "afb4718aae43d488e7957cfa35d18187fe29f947cc50aac56f4d1b6e8838d51a"
+      "bytes": 64506,
+      "sha256": "ae8c90e4c8f3c3fb0cd9900b0aee6c612daa64423f7903904c2b03dea9e726ff"
     },
     "leaf-maple-0-normal.png": {
-      "bytes": 166308,
-      "sha256": "5bf41cf1832fbe8cdd82464b44f9be5e1cf69ab371728b396af6d9590664b29c"
+      "bytes": 65010,
+      "sha256": "28f6b8542eba773de10a802c461bf9af89867af2f3addfba8076dafef083ae47"
     },
     "leaf-maple-1-albedo.png": {
-      "bytes": 82077,
-      "sha256": "cfe97504caecd090e0a32df6446c52badf4896b146344f59d12f0a76e9e01641"
+      "bytes": 64738,
+      "sha256": "bc8269342bee34daaef3d16dbc34d6c24e6ae9c6ced689dda27785fbed0eaab4"
     },
     "leaf-maple-1-normal.png": {
-      "bytes": 166007,
-      "sha256": "e0e6e82e345697b85bcd09790ae50579da3a5f4a36d836a505d3fe664a927a75"
+      "bytes": 64631,
+      "sha256": "4714554c0f5f49c79247b28178f8137482de2443e631c6085447061cc8fcdfe5"
     },
     "leaf-maple-2-albedo.png": {
-      "bytes": 81510,
-      "sha256": "07c4d229f73580f8c08a9cc5acd89fe0d704ce114489e769cb854c3c3c1b1774"
+      "bytes": 64053,
+      "sha256": "948fb9eee8d42028cf74e281c23fc3a0eefddfa99d5ada59893ed3c2137b3436"
     },
     "leaf-maple-2-normal.png": {
-      "bytes": 166177,
-      "sha256": "5ed3700efc87761337694a17312bbfb2a598dd03dfba1d2562c5d520d4f7920a"
+      "bytes": 65318,
+      "sha256": "b85578f268819a65b09502f3f72cfe179570ec644cf2c99a4b0b9757caecf997"
     },
     "birch-bark-albedo.png": {
-      "bytes": 1134049,
-      "sha256": "92dbb6d852d8c62620fe1f9d306de78b0bc65933be4153d8fbd8c81485828304"
+      "bytes": 1191807,
+      "sha256": "f913c9d2e3b3ffa188fb32ef4b08a0fd73ec0879e4c23f3405a8aa6650970b45"
     },
     "birch-bark-normal.png": {
-      "bytes": 1654402,
-      "sha256": "0e4b1b4fadecf78fdfff0bfb7be4d7109784ed6bd9e1a50e080e00c500333153"
+      "bytes": 917027,
+      "sha256": "b45725211886605cebc2615b4ad12bc25a5ba8fb873fa1d79c279f01de8f55bf"
     },
     "birch-bark-roughness.png": {
-      "bytes": 611351,
-      "sha256": "e1e19b5d64eba902341451d9fea33d666778b8179a1f187020f38fe26c62a457"
+      "bytes": 397608,
+      "sha256": "61a3353fd1e8c28051be26ff87e04346f613110fde111a2c7dd9333f38db9a5c"
     },
     "leaf-birch-0-albedo.png": {
-      "bytes": 84771,
-      "sha256": "5391c40fe83acfbddf5997fcfc3ba1a5821bf724cea5a3498ba8a050d8895be3"
+      "bytes": 67066,
+      "sha256": "0173eef91283c6f90d9fb601c71175cc4f4f7792e196db8e232af75476ee9ed5"
     },
     "leaf-birch-0-normal.png": {
-      "bytes": 127824,
-      "sha256": "5868e701876f56db74c645ae6df6fcd277ae7b29d03ec513f1be9eff10876667"
+      "bytes": 66355,
+      "sha256": "ae1ab24d86ada3d6953092fbc84118130ea002ccd8cf2277a7e0c6e97ea1562c"
     },
     "leaf-birch-1-albedo.png": {
-      "bytes": 85086,
-      "sha256": "b03a6fe49e65557296cce9d63cad13797f8f2fd770b4b3331e8e3b54afaaa4e3"
+      "bytes": 67202,
+      "sha256": "dee8377cf0a3c2a397193dd993f88c2c877f36c20f916598f89b3bc5794d965e"
     },
     "leaf-birch-1-normal.png": {
-      "bytes": 127683,
-      "sha256": "ad70c1c5b5c2a9706a2a21cb8ca0a3edfaaaff822f693b460f1c0fd0ce80fe51"
+      "bytes": 65857,
+      "sha256": "1036f4c0b3692164ab37c271f029f57e8446bce8f4b2679c8fc495179426b538"
     },
     "leaf-birch-2-albedo.png": {
-      "bytes": 84616,
-      "sha256": "3fdb3be03b6aa2a529484ec5491c0866a6df330b0efeb115da1628564e0d453c"
+      "bytes": 66717,
+      "sha256": "4004ead5243371aa63f6209faf0625682bd4d8a99df9323a48315df60842f8fb"
     },
     "leaf-birch-2-normal.png": {
-      "bytes": 127390,
-      "sha256": "4d07735cadebc9e3a46095144e1e2eff7d59bc3598183e5ba21ed9a605473203"
+      "bytes": 66601,
+      "sha256": "60c2c64dd936d92327b834ac69cbfd71adf4cc83ea96d9b4beaba21c451dbbfa"
     },
     "elm-bark-albedo.png": {
-      "bytes": 1223233,
-      "sha256": "e43f4db9ebef374a41d894efb60543eb4968dc3708e9b239aaac90745cd454db"
+      "bytes": 1514445,
+      "sha256": "4b15965b354bc42a15d00259da10db9b729f22cd081b3aee8cecc8b6cf30a7a0"
     },
     "elm-bark-normal.png": {
-      "bytes": 1567147,
-      "sha256": "a5a5cbadc52cb5b2df66d4b8945c0e3866386200e44df5d95699aef3aad5af05"
+      "bytes": 1356037,
+      "sha256": "f544a0bedb95ab4f672c629eba7aafdbd64788e48346d7c95e1b984e84e763b2"
     },
     "elm-bark-roughness.png": {
-      "bytes": 689572,
-      "sha256": "a98a475c280123ca73b79394cf2648b6f80bb709dcf7871b0783278aaad1767c"
+      "bytes": 489710,
+      "sha256": "7dd185eca5b800c81bc5809632874bd81b98f4f0cf6e1e504bfd37a0a651ca2a"
     },
     "elm-wounds-albedo.png": {
       "bytes": 44396,
@@ -6275,40 +6275,40 @@
       "sha256": "2c9c332ce865214b8973f1e0408bbec640ec118121f72384b41b7c5f0912a419"
     },
     "leaf-elm-0-albedo.png": {
-      "bytes": 109292,
-      "sha256": "c1ead0e12030b2b0c34d7e2c2f09d1c326e8310b0738e9f22dd33a616c944835"
+      "bytes": 93680,
+      "sha256": "fa7a6d13ae97d7abc2b92210fc539f459c64cbb5747b5d5fc3e60c68beebbaa4"
     },
     "leaf-elm-0-normal.png": {
-      "bytes": 186779,
-      "sha256": "beeda6522072477d8e31c2e7ead2fddb172b8550e1bff1e6f6596fba5d526652"
+      "bytes": 96342,
+      "sha256": "155adf1c44740fd566026593775d33a85b9a5f0325cfc8646a1a985f7950f47a"
     },
     "leaf-elm-1-albedo.png": {
-      "bytes": 109890,
-      "sha256": "c9d780d574a7ecc762bb724e47d40c1e97b4aa860d68383924c60987bd208252"
+      "bytes": 93726,
+      "sha256": "0d491ed91af74e07de3764107ae74485bc73e8cb88654ac4ee4e50726cf93fa9"
     },
     "leaf-elm-1-normal.png": {
-      "bytes": 186527,
-      "sha256": "e17236c07b67908f6d70b103219ff103b72c9b7d3f5e772e489081d8b57a454a"
+      "bytes": 95787,
+      "sha256": "1e36dca7659c38b8af16b927f72c0d3b63bdd15c0f012f5c8fd0a83bb964aedd"
     },
     "leaf-elm-2-albedo.png": {
-      "bytes": 109462,
-      "sha256": "436b5161a538c55a12e625e737f8018fb7a1899ee4c48b0b329410dc0ec7af0b"
+      "bytes": 93331,
+      "sha256": "e3678900dcacd9500657f7101f7ca88e6dce6b3b816e753fec8d79dbb70e0a6c"
     },
     "leaf-elm-2-normal.png": {
-      "bytes": 186455,
-      "sha256": "d3d5c35b31c58ed2b1f2f88a06f2757a874201b781077ff7882d0d88e0cf87f5"
+      "bytes": 96740,
+      "sha256": "c9bcd5f0aba69f8905e14dc157f42b0f14d72986632c1ba2c680c1aabad6c944"
     },
     "chestnut-bark-albedo.png": {
-      "bytes": 1256890,
-      "sha256": "e929ab50808b7e8907b46ddb517a14a2f65a2c4aad068a630a140380689005a4"
+      "bytes": 1360957,
+      "sha256": "c5e19b7dce0bb58bcc5b13e90da40db9bd54cf8ab9b90a491f366ea932f76783"
     },
     "chestnut-bark-normal.png": {
-      "bytes": 1578693,
-      "sha256": "03daec2499b7601ca0d7955e5858997831ee0c232189dd101fd2508d9bf3a6f6"
+      "bytes": 1288261,
+      "sha256": "6af1c895af3ad0757ad90f16016801c5d32aed642507bcb7b8a98b5a88c5b83b"
     },
     "chestnut-bark-roughness.png": {
-      "bytes": 683789,
-      "sha256": "7f9177f0501578e8cfd3cc3723db30851fab7688f0f496f87234d7711af7e945"
+      "bytes": 448241,
+      "sha256": "23de2533eccb23be4d79fb5fd1a30a8acaea7ab0f3e226c25873ca9e9e8f6559"
     },
     "chestnut-wounds-albedo.png": {
       "bytes": 45377,
@@ -6323,28 +6323,28 @@
       "sha256": "77c546db14203e80a9b3ac8e60a3e5b36940db4bdce11721cfa22c06e4923f40"
     },
     "leaf-chestnut-0-albedo.png": {
-      "bytes": 101040,
-      "sha256": "c5c81ac225c55e106d0e2b8106f4f07fabb6072fab392eb5b384b56b143d56fb"
+      "bytes": 85316,
+      "sha256": "4db0aa8bb0b7e6bb714ea1df984a3a48c5d5f8aa0aa6d0e1b144b2532a29dee6"
     },
     "leaf-chestnut-0-normal.png": {
-      "bytes": 180948,
-      "sha256": "63750516f1b376397a5731a91f493c6154f0d1ef3737122785ed472c67a5b001"
+      "bytes": 85730,
+      "sha256": "3729477957c053d14eace85cc38701ef8fe3c650216cd7a448ac5b9351f4cd6d"
     },
     "leaf-chestnut-1-albedo.png": {
-      "bytes": 101862,
-      "sha256": "0a72637974c904f2d3decd098bcdeeff71b00ac69c76d5c2254da54a5ec14af8"
+      "bytes": 85344,
+      "sha256": "4e373eb52d87b6240826c3ee3ff5f448f79913daccc06151e04d1f721e65eb88"
     },
     "leaf-chestnut-1-normal.png": {
-      "bytes": 180662,
-      "sha256": "57e38f73ed810ac5b3aa46ca15919b01922260ed777d6f57580794b63100f348"
+      "bytes": 85188,
+      "sha256": "feb926fd066b06a627b2c9ac56b55af7e18f0034dc4251a2672efa127d8925d4"
     },
     "leaf-chestnut-2-albedo.png": {
-      "bytes": 101068,
-      "sha256": "cf33787428a63d8e8a42e6f3e37a1fb82bdb207ce185978a9fc0162fd3f6defa"
+      "bytes": 85175,
+      "sha256": "5b89c72bbaf4f538d96c4af77f378201a8de228660b1cc94fb67532511327ae7"
     },
     "leaf-chestnut-2-normal.png": {
-      "bytes": 180929,
-      "sha256": "3b6490e0cedddbd287feffbcc6b5d2e99d0df1fe636dcb95b84b188a45adf819"
+      "bytes": 86070,
+      "sha256": "c9bb1e3eb7cadf777c0e1821a6a7793bc9001b2efd1d7509819d56030f38fb17"
     },
     "source-catalog.json": {
       "bytes": 35805,

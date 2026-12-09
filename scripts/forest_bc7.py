@@ -38,8 +38,19 @@ def _choose(pixels, first, second, weights):
     return distance.argmin(axis=2), distance.min(axis=2).sum(axis=1)
 
 
-def _refit(pixels, index, weights):
-    """The ends that best fit each block's pixels, given the step each pixel took: least squares, a channel at a time."""
+def _eval(pixels, first, second, index, weights):
+    """Decoded block values and squared error for fixed endpoints and per-pixel indices."""
+    w = weights[index][..., None]
+    decoded = ((64 - w) * first[:, None, :] + w * second[:, None, :] + 32) >> 6
+    return decoded, ((pixels - decoded) ** 2).sum(axis=(1, 2))
+
+
+def _refit(pixels, index, weights, hold_alpha_mean=False):
+    """The ends that best fit each block's pixels, given the step each pixel took: least squares, a channel at a time.
+
+    When an unconstrained endpoint leaves [0, 255], re-solves the opposite endpoint on the active boundary
+    (and holds the block's exact alpha mean when requested so coarse foliage mips never drift in coverage).
+    """
     w = weights[index] / 64.0
     a, b, c = ((1 - w) ** 2).sum(axis=1), (w * (1 - w)).sum(axis=1), (w ** 2).sum(axis=1)
     first_sum, second_sum = np.einsum('np,npc->nc', 1 - w, pixels), np.einsum('np,npc->nc', w, pixels)
@@ -49,6 +60,25 @@ def _refit(pixels, index, weights):
     safe = np.where(fitted, det, 1.0)[:, None]
     first = (c[:, None] * first_sum - b[:, None] * second_sum) / safe
     second = (a[:, None] * second_sum - b[:, None] * first_sum) / safe
+    sum_w = w.sum(axis=1)
+    sum_1w = (1.0 - w).sum(axis=1)
+    sum_y = pixels.sum(axis=1)
+    for boundary in (0.0, 255.0):
+        clamped = (first < 0.0) if boundary == 0.0 else (first > 255.0)
+        if clamped.any():
+            first = np.where(clamped, boundary, first)
+            s_new = np.where(c[:, None] > 1e-6, (second_sum - b[:, None] * boundary) / np.maximum(c[:, None], 1e-6), second)
+            if hold_alpha_mean and pixels.shape[2] == 4:
+                s_new[:, 3] = np.where(sum_w > 1e-6, (sum_y[:, 3] - sum_1w * boundary) / np.maximum(sum_w, 1e-6), s_new[:, 3])
+            second = np.where(clamped, s_new, second)
+    for boundary in (0.0, 255.0):
+        clamped = (second < 0.0) if boundary == 0.0 else (second > 255.0)
+        if clamped.any():
+            second = np.where(clamped, boundary, second)
+            f_new = np.where(a[:, None] > 1e-6, (first_sum - b[:, None] * boundary) / np.maximum(a[:, None], 1e-6), first)
+            if hold_alpha_mean and pixels.shape[2] == 4:
+                f_new[:, 3] = np.where(sum_1w > 1e-6, (sum_y[:, 3] - sum_w * boundary) / np.maximum(sum_1w, 1e-6), f_new[:, 3])
+            first = np.where(clamped, f_new, first)
     return np.clip(first, 0, 255), np.clip(second, 0, 255), fitted
 
 
@@ -90,12 +120,23 @@ def _mode6(pixels):
 
     ends = [stored(end) for end in _line(pixels)]
     index, error = _choose(pixels, ends[0], ends[1], WEIGHTS_4BIT)
-    low, high, fitted = _refit(pixels, index, WEIGHTS_4BIT)
+    low, high, fitted = _refit(pixels, index, WEIGHTS_4BIT, hold_alpha_mean=True)
     again = [stored(low), stored(high)]
     again_index, again_error = _choose(pixels, again[0], again[1], WEIGHTS_4BIT)
     better = fitted & (again_error < error)
     ends = [np.where(better[:, None], again[k], ends[k]) for k in range(2)]
     index, error = np.where(better[:, None], again_index, index), np.where(better, again_error, error)
+    # Final fixed-index endpoint refit so coarse foliage blocks hold their exact mean coverage.
+    low, high, fitted = _refit(pixels, index, WEIGHTS_4BIT, hold_alpha_mean=True)
+    final = [stored(low), stored(high)]
+    dec_cur, _ = _eval(pixels, ends[0], ends[1], index, WEIGHTS_4BIT)
+    dec_fin, fin_error = _eval(pixels, final[0], final[1], index, WEIGHTS_4BIT)
+    alpha_mean = pixels[:, :, 3].mean(axis=1)
+    bias_cur = np.abs(dec_cur[:, :, 3].mean(axis=1) - alpha_mean)
+    bias_fin = np.abs(dec_fin[:, :, 3].mean(axis=1) - alpha_mean)
+    accept = fitted & ((fin_error <= error) | ((bias_fin + 0.5 < bias_cur) & (fin_error <= error * 1.15 + 64)))
+    ends = [np.where(accept[:, None], final[k], ends[k]) for k in range(2)]
+    error = np.where(accept, fin_error, error)
     index, first, second = _anchor(index, ends[0], ends[1], 15)
     bits = _Bits(len(pixels))
     bits.put(np.full(len(pixels), 1 << 6), 7)
@@ -123,7 +164,13 @@ def _mode5(pixels):
         again_index, again_error = _choose(values, again[0], again[1], WEIGHTS_2BIT)
         better = fitted & (again_error < error)
         ends = [np.where(better[:, None], again[k], ends[k]) for k in range(2)]
-        return np.where(better[:, None], again_index, index), np.where(better, again_error, error), ends
+        index, error = np.where(better[:, None], again_index, index), np.where(better, again_error, error)
+        fin_low, fin_high, fitted = _refit(values, index, WEIGHTS_2BIT)
+        final = [store(fin_low), store(fin_high)]
+        _, fin_error = _eval(values, final[0], final[1], index, WEIGHTS_2BIT)
+        accept = fitted & (fin_error <= error)
+        ends = [np.where(accept[:, None], final[k], ends[k]) for k in range(2)]
+        return index, np.where(accept, fin_error, error), ends
 
     colour_index, colour_error, colour_ends = fitted_line(pixels[:, :, :3], *_line(pixels[:, :, :3]), widen)
     colour_index, first, second = _anchor(colour_index, colour_ends[0], colour_ends[1], 3)
