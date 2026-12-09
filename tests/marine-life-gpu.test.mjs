@@ -11,7 +11,7 @@ test('sharks, whales, wave-contact effects and blow plumes use the shared ocean 
     await once(server.stdout,'data');browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:process.env.WEBGPU_BACKEND==='metal'?['--enable-unsafe-webgpu','--use-angle=metal','--disable-gpu-watchdog']:['--enable-unsafe-webgpu','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gpu-watchdog']});
     const page=await browser.newPage();await page.route('**/__marine',route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));await page.goto(`http://localhost:${port}/__marine`);
     const result=await page.evaluate(async()=>{
-      const {createMarineLife}=await import('/js/marine-life.js'),{CASCADES}=await import('/js/wgsl/common.js');
+      const {createMarineLife}=await import('/js/marine-life.js'),{createLandShadows}=await import('/js/shadows.js'),{CASCADES}=await import('/js/wgsl/common.js');
       const device=await(await navigator.gpu.requestAdapter()).requestDevice(),errors=[];device.onuncapturederror=e=>errors.push(e.error.message);
       const B=GPUBufferUsage,T=GPUTextureUsage;
       const buffer=(data,usage)=>{const b=device.createBuffer({size:data.byteLength,usage:usage|B.COPY_DST});device.queue.writeBuffer(b,0,data);return b;};
@@ -24,7 +24,7 @@ test('sharks, whales, wave-contact effects and blow plumes use the shared ocean 
       const sea=device.createTexture({size:[1,1,CASCADES],format:'rgba16float',usage:T.TEXTURE_BINDING|T.COPY_DST});
       const sampler=device.createSampler({minFilter:'linear',magFilter:'linear'}),repeat=device.createSampler({minFilter:'linear',magFilter:'linear',addressModeU:'repeat',addressModeV:'repeat'});
       const shader=async(code,label)=>{const m=device.createShaderModule({code,label}),info=await m.getCompilationInfo();for(const v of info.messages)if(v.type==='error')errors.push(v.message);return m;};
-      const marine=await createMarineLife({device,frameUBO:frame,transView:trans.createView(),skyView:sky.createView(),sampler,envView:env.createView({dimension:'cube'}),sunVis:sun,seaView:sea.createView({dimension:'2d-array'}),seaSampler:repeat,shader,format:'rgba8unorm',samples:1,random:()=>.4});
+      const marine=await createMarineLife({device,frameUBO:frame,transView:trans.createView(),skyView:sky.createView(),sampler,envView:env.createView({dimension:'cube'}),sunVis:sun,seaView:sea.createView({dimension:'2d-array'}),seaSampler:repeat,shadows:createLandShadows(device,64),shader,format:'rgba8unorm',samples:1,random:()=>.4});
       const target=device.createTexture({size:[128,128],format:'rgba8unorm',usage:T.RENDER_ATTACHMENT|T.COPY_SRC}),depth=device.createTexture({size:[128,128],format:'depth32float',usage:T.RENDER_ATTACHMENT});
       const read=device.createBuffer({size:128*128*4,usage:B.COPY_DST|B.MAP_READ}),boat={x:0,z:0,length:20,beam:6,heading:0,surgeVelocity:2};
       async function render(water=.5){const enc=device.createCommandEncoder(),compute=enc.beginComputePass();marine.encode(compute);compute.end();

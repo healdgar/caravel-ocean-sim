@@ -230,11 +230,11 @@ fn seaStation(model:u32,k:u32,reach:f32,beat:f32)->SkinnedJoint {
 `;
 }
 
-// The sea's material (js/wgsl/continuum-cut.js): wet skin, its colour each point's own (a far triangle's the nearest
-// the bake found; a splat's its type's mean), lit through the land's shadow set; `marine`, the whale's by its own
-// textures at the place each of its points carries. Seen under water too, through the water's own capture.
+// The sea's material (js/wgsl/continuum-cut.js): wet skin with Nano Banana 3 PBR albedo, tangent-space normal
+// and roughness maps for dolphin (species 7) and shark (species 8), plus the whale's GLB PBR textures (species 9),
+// lit through the land's shadow set and seen under water through the water's own capture.
 function seaContinuumMaterial(name,marine){
-  const W=ANIMAL_TYPE.whale,M=ANIMAL_CONTINUUM_MATERIAL;
+  const D=ANIMAL_TYPE.dolphin,S=ANIMAL_TYPE.shark,W=ANIMAL_TYPE.whale,M=ANIMAL_CONTINUUM_MATERIAL;
   const prelude=()=>FRAME_WGSL+ATMO_CORE_WGSL+VESSEL_LIGHTING+SHADOW_SAMPLE+SKY_RENDER_FUNCS+SEA_SKIN_WGSL+/* wgsl */ `
 @group(0) @binding(0) var<uniform> F:Frame;
 @group(0) @binding(1) var transLUT:texture_2d<f32>;
@@ -245,9 +245,31 @@ function seaContinuumMaterial(name,marine){
 ${marine?`@group(0) @binding(7) var marineSampler:sampler;
 @group(0) @binding(12) var marineColor:texture_2d<f32>;
 @group(0) @binding(13) var marineNormal:texture_2d<f32>;
-@group(0) @binding(14) var marineRoughness:texture_2d<f32>;`:''}
+@group(0) @binding(14) var marineRoughness:texture_2d<f32>;
+@group(0) @binding(17) var sharkColor:texture_2d<f32>;
+@group(0) @binding(18) var sharkDetail:texture_2d<f32>;`:`@group(0) @binding(7) var seaSkinSampler:sampler;
+@group(0) @binding(12) var dolphinColor:texture_2d<f32>;
+@group(0) @binding(13) var dolphinDetail:texture_2d<f32>;`}
 `;
   const wgsl=()=>/* wgsl */ `
+fn ${name}MappedOpenGLNormal(geometric:vec3f,detail:vec3f,dx:vec3f,dy:vec3f,ux:vec2f,uy:vec2f)->vec3f {
+  let det=ux.x*uy.y-ux.y*uy.x;
+  let dir=select(-1.0,1.0,det>=0.0);
+  let tangent=dx*uy.y-dy*ux.y;
+  let bitangent=dy*ux.x-dx*uy.x;
+  var n=geometric;
+  if(abs(det)>1e-12&&dot(tangent,tangent)>1e-16&&dot(bitangent,bitangent)>1e-16&&dot(detail,detail)>1e-16){
+    let tRaw=tangent-geometric*dot(tangent,geometric);
+    let bRaw=bitangent-geometric*dot(bitangent,geometric);
+    if(dot(tRaw,tRaw)>1e-16&&dot(bRaw,bRaw)>1e-16){
+      let t=normalize(tRaw)*dir;
+      let b=normalize(bRaw)*dir;
+      let s=normalize(vec3f(detail.xy,max(detail.z,0.28)));
+      n=normalize(t*s.x-b*s.y+geometric*s.z);
+    }
+  }
+  return n;
+}
 fn ${name}Varying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   (*v).uv=vec2f(0.5);(*v).look=0u;
   if(s.what==CONTINUUM_SPLAT_ENTRY){
@@ -263,23 +285,39 @@ fn ${name}Varying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
     return;
   }
   (*v).albedo=vec3f(f32((s.word>>16u)&255u),f32((s.word>>8u)&255u),f32(s.word&255u))/255.0;${marine?`
-  if(s.model==${W}u){(*v).uv=continuumUV(s.vertex);(*v).look=1u;}`:''}
+  if(s.model==${W}u){(*v).uv=continuumUV(s.vertex);(*v).look=1u;}
+  else if(s.model==${S}u&&s.what==CONTINUUM_CLUSTER_ENTRY){(*v).uv=continuumUV(s.vertex);(*v).look=2u;}`:`
+  if(s.model==${D}u&&s.what==CONTINUUM_CLUSTER_ENTRY){(*v).uv=continuumUV(s.vertex);(*v).look=1u;}`}
 }
 fn ${name}Shade(v:ContinuumVarying,front:bool)->vec4f {
-  var n=normalize(v.normal);var albedo=v.albedo;var rough=.32;${marine?`
-  // The whale's own skin, its colour, relief and roughness, read in uniform control flow.
-  let base=textureSample(marineColor,marineSampler,v.uv).rgb;
-  let map=textureSample(marineNormal,marineSampler,v.uv).xyz*2.0-1.0;
-  let gloss=textureSample(marineRoughness,marineSampler,v.uv).g;
-  let dx=dpdx(v.world);let dy=dpdy(v.world);let du=dpdx(v.uv);let dv=dpdy(v.uv);
-  let determinant=du.x*dv.y-du.y*dv.x;
+  var n=normalize(v.normal);var albedo=v.albedo;var rough=.32;
+  let dx=dpdx(v.world);let dy=dpdy(v.world);let du=dpdx(v.uv);let dv=dpdy(v.uv);${marine?`
+  // Whale (GLB PBR) and shark (Nano Banana 3 PBR) sampled unconditionally in uniform control flow.
+  let baseW=textureSample(marineColor,marineSampler,v.uv).rgb;
+  let mapW=textureSample(marineNormal,marineSampler,v.uv).xyz*2.0-1.0;
+  let glossW=textureSample(marineRoughness,marineSampler,v.uv).g;
+  let baseS=textureSample(sharkColor,marineSampler,v.uv).rgb;
+  let detS=textureSample(sharkDetail,marineSampler,v.uv);
   if(v.look==1u){
-    albedo*=base;rough=clamp(gloss,.22,.9);
+    albedo*=baseW;rough=clamp(glossW,.22,.9);
+    let determinant=du.x*dv.y-du.y*dv.x;
     if(abs(determinant)>1e-9){
       let t=normalize((dx*dv.y-dy*du.y)/determinant);let b=normalize((dy*du.x-dx*dv.x)/determinant);
-      n=normalize(t*map.x+b*map.y+n*map.z);
+      n=normalize(t*mapW.x+b*mapW.y+n*mapW.z);
     }
-  }`:''}
+  }else if(v.look==2u){
+    albedo=baseS;rough=clamp(detS.a,.16,.92);
+    let mapS=vec3f((detS.xy*2.0-1.0)*.95,max(detS.z*2.0-1.0,.28));
+    n=${name}MappedOpenGLNormal(n,mapS,dx,dy,du,dv);
+  }`:`
+  // Dolphin (Nano Banana 3 PBR) sampled unconditionally in uniform control flow.
+  let baseD=textureSample(dolphinColor,seaSkinSampler,v.uv).rgb;
+  let detD=textureSample(dolphinDetail,seaSkinSampler,v.uv);
+  if(v.look==1u){
+    albedo=baseD;rough=clamp(detD.a,.16,.85);
+    let mapD=vec3f((detD.xy*2.0-1.0)*.90,max(detD.z*2.0-1.0,.28));
+    n=${name}MappedOpenGLNormal(n,mapD,dx,dy,du,dv);
+  }`}
   return vec4f(continuumAir(seaSkinRadiance(v.world,n,albedo,rough,vesselShadow(v.world,n)),v.world),1.0);
 }
 `;

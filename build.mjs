@@ -26,7 +26,7 @@ import { PROP_CONTINUUM_ASSETS } from './js/prop-continuum.js';
 import { BOULDER_CONTINUUM_ASSETS } from './js/boulder-continuum.js';
 import { VINEYARD_CONTINUUM_ASSETS, VINEYARD_CONTINUUM_MOBILE_ASSETS } from './js/vineyard-continuum.js';
 import { SHIP_CONTINUUM_ASSETS } from './js/ship-continuum.js';
-import { ANIMAL_CONTINUUM_ASSETS, LIVESTOCK_TEXTURE_ASSETS } from './js/animal-continuum.js';
+import { ANIMAL_CONTINUUM_ASSETS, LIVESTOCK_TEXTURE_ASSETS, LIVESTOCK_DETAIL_ASSETS, SEA_TEXTURE_ASSETS } from './js/animal-continuum.js';
 import { CONTINUUM_BAKE_ASSETS } from './js/continuum-bake-client.js';
 import { BAKED_BOARDS, BAKED_WORLDS } from './js/board-model.js';
 import { bundleContinuumBakeWorker } from './scripts/continuum-bake-worker-bundle.mjs';
@@ -210,9 +210,9 @@ for(const file of Object.values(BOULDER_CONTINUUM_ASSETS))runtimeAssetTypes.set(
 for(const file of [...Object.values(VINEYARD_CONTINUUM_ASSETS),...Object.values(VINEYARD_CONTINUUM_MOBILE_ASSETS)]){
   if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':file.endsWith('.png')?'image/png':file.endsWith('.webp')?'image/webp':'application/octet-stream');
 }
-// The animal continuum's atlas (scripts/prepare-animal-continuum.mjs) and Tripo H3.1 livestock basecolor textures.
+// The animal continuum's atlas (scripts/prepare-animal-continuum.mjs) and Nano Banana 3 livestock & sea-animal PBR textures.
 for(const file of Object.values(ANIMAL_CONTINUUM_ASSETS))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
-for(const file of LIVESTOCK_TEXTURE_ASSETS)runtimeAssetTypes.set(file,'image/jpeg');
+for(const file of [...LIVESTOCK_TEXTURE_ASSETS,...LIVESTOCK_DETAIL_ASSETS,...Object.values(SEA_TEXTURE_ASSETS)])runtimeAssetTypes.set(file,file.endsWith('.webp')?'image/webp':'image/jpeg');
 // The one simplifier (js/continuum-bake.js) bundled for the page's bake workers (js/continuum-bake-worker.js), written
 // only when it changes.
 {

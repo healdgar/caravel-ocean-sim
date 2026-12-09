@@ -1296,6 +1296,7 @@ const herdContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFAC
 @group(0) @binding(4) var envCube: texture_cube<f32>;
 @group(0) @binding(11) var livestockAlbedo: texture_2d_array<f32>;
 @group(0) @binding(12) var livestockSampler: sampler;
+@group(0) @binding(13) var livestockDetail: texture_2d_array<f32>;
 ` + SHADOW_FRAME + SKY_RENDER_FUNCS + CLOUD_SHADOW_BINDINGS + /* wgsl */ `
 @group(0) @binding(19) var<uniform> landSH: ShadowFrame;
 @group(0) @binding(20) var landSolidShadow: texture_depth_2d;
@@ -1518,13 +1519,38 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
   return coat;
 }
 
-fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: u32, zone: u32) -> vec3f {
+fn herdMappedOpenGLNormal(geometric: vec3f, detail: vec3f, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f) -> vec3f {
+  let det = ux.x * uy.y - ux.y * uy.x;
+  let dir = select(-1.0, 1.0, det >= 0.0);
+  let tangent = dx * uy.y - dy * ux.y;
+  let bitangent = dy * ux.x - dx * uy.x;
+  var n = geometric;
+  if (abs(det) > 1e-12 && dot(tangent, tangent) > 1e-16 && dot(bitangent, bitangent) > 1e-16 && dot(detail, detail) > 1e-16) {
+    let tRaw = tangent - geometric * dot(tangent, geometric);
+    let bRaw = bitangent - geometric * dot(bitangent, geometric);
+    if (dot(tRaw, tRaw) > 1e-16 && dot(bRaw, bRaw) > 1e-16) {
+      let t = normalize(tRaw) * dir;
+      let b = normalize(bRaw) * dir;
+      let s = normalize(vec3f(detail.xy, max(detail.z, 0.28)));
+      n = normalize(t * s.x - b * s.y + geometric * s.z);
+    }
+  }
+  return n;
+}
+
+fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: u32, zone: u32, roughOverride: f32) -> vec3f {
   // What the rain leaves: a coat or a fleece drinks it and darkens, a cart's timber less, iron not at all; what is
   // soaked through takes a film that mirrors the sky (js/wgsl/rain-surface.js).
   let soaks = select(select(0.65, 0.45, species >= 4u), 0.0, species == 3u && zone == 5u);
+  let isPolished = species == 5u || (species == 3u && (zone == 4u || zone == 5u));
+  let isIron = species == 3u && zone == 5u;
+  let defaultRough = select(select(0.56, 0.34, isPolished), 0.92, species == 0u);
+  let hasPbrRough = roughOverride >= 0.0;
+  let dryRough = select(defaultRough, clamp(roughOverride, 0.16, 0.98), hasPbrRough);
   // Snow on a back only while it falls fresh: a beast shakes it off, a cart's bed holds it.
-  let rained = rainWetStanding(dryAlbedo, 0.6, n, world, rainPixelFoot(world), soaks, 1.0, 0.0, 0.0, 1e4, select(0.15, 0.6, species >= 4u));
+  let rained = rainWetStanding(dryAlbedo, dryRough, n, world, rainPixelFoot(world), soaks, 1.0, 0.0, 0.0, 1e4, select(0.15, 0.6, species >= 4u));
   let albedo = rained.albedo;
+  let rough = rained.roughness;
   let shadow = herdShadowVis(world, n) * herdCloudShadow(world);
   let sunVis = solarShadowVisibility(shadow);
   let nDotL = max(dot(n, F.sunDir.xyz), 0.0);
@@ -1540,14 +1566,18 @@ fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: 
   let v = normalize(F.camPos.xyz - world);
   let hRaw = v + F.sunDir.xyz;
   let h = select(vec3f(0.0, 1.0, 0.0), normalize(hRaw), length(hRaw) > 1e-5);
-  let isPolished = species == 5u || (species == 3u && (zone == 4u || zone == 5u));
-  let isIron = species == 3u && zone == 5u;
-  let rough = select(select(0.56, 0.34, isPolished), 0.92, species == 0u);
-  let specPow = select(select(18.0, select(34.0, 56.0, isIron), isPolished), 4.0, species == 0u);
-  let sheenAmt = select(select(0.055, select(0.105, 0.22, isIron), isPolished), 0.012, species == 0u);
+  let invR = 1.0 - rough;
+  let invR2 = invR * invR;
+  let specPow = select(select(select(18.0, select(34.0, 56.0, isIron), isPolished), 4.0, species == 0u), mix(4.0, 96.0, invR2), hasPbrRough);
+  let sheenAmt = select(select(select(0.055, select(0.105, 0.22, isIron), isPolished), 0.012, species == 0u), mix(0.010, 0.18, invR2), hasPbrRough);
   let sheen = pow(max(dot(n, h), 0.0), specPow) * sheenAmt * nDotL;
 
   var col = albedo * (direct / PI + ambient) + sunIlluminance() * sunVis * sheen;
+  if (hasPbrRough && invR > 0.12) {
+    let f0 = 0.035;
+    let fres = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    col += textureSampleLevel(envCube, sampC, reflect(-v, n), rough * 7.5).rgb * fres * invR * (0.35 + 0.65 * ao);
+  }
   if (rained.wet > 0.001) { col += textureSampleLevel(envCube, sampC, reflect(-v, n), 3.0).rgb * rainFilmMirror(n, v, rained.wet) * (0.38 + 0.62 * ao); }
   col += lunarSurface(n, v, albedo, rough, vec3f(0.035), lunarShadowVisibility(shadow));
   return surfaceAir(col, world);
@@ -1601,33 +1631,28 @@ fn herdContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVarying>)
 
 fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
   let species = min(${HERD_SPECIES - 1}u, u32(round(v.coatInfo.w)));
-  // Sample the 4-layer Tripo H3.1 livestock albedo texture array in uniform control flow for hardware trilinear + anisotropic mipmapping.
-  let mapSample = textureSample(livestockAlbedo, livestockSampler, v.uv, min(species, 3u)).rgb;
+  let layer = min(species, 3u);
+  // Sample the 4-layer Nano Banana 3 livestock de-lit albedo & packed tangent-normal/roughness detail arrays
+  // unconditionally in uniform control flow for hardware trilinear + anisotropic mipmapping.
+  let mapSample = textureSample(livestockAlbedo, livestockSampler, v.uv, layer).rgb;
+  let detailSample = textureSample(livestockDetail, livestockSampler, v.uv, layer);
   let dxW = dpdx(v.world);
   let dyW = dpdy(v.world);
-  let duv = max(length(dpdx(v.uv)), length(dpdy(v.uv)));
-  let mapLum = dot(mapSample, vec3f(0.2126, 0.7152, 0.0722));
-  let dMapLumX = dpdx(mapLum);
-  let dMapLumY = dpdy(mapLum);
+  let ux = dpdx(v.uv);
+  let uy = dpdy(v.uv);
   var coatCode = v.coatInfo.x;
   var ao = v.coatInfo.y;
   var zone = select(u32(round(coatCode)), 0u, coatCode >= 16.0);
   var localXZ = v.localXZ;
   var texColor = v.texColor;
   var n = normalize(v.normal);
+  var roughOverride = -1.0;
   let isTexturedCluster = (v.coverage.x == CONTINUUM_CLUSTER_ENTRY) && species < 4u && coatCode >= 16.0;
   if (isTexturedCluster) {
     texColor = mapSample;
-    // Subtle micro-relief normal perturbation from high-res wool/hide albedo gradient (filtered by UV footprint so zero shimmer).
-    let bumpFade = 1.0 - smoothstep(0.008, 0.045, duv);
-    let sx = cross(dyW, n);
-    let sy = cross(n, dxW);
-    let det = dot(dxW, sx);
-    if (bumpFade > 0.01 && abs(det) > 1e-6) {
-      let bumpScale = select(0.0028, 0.0055, species == 0u) * bumpFade;
-      let grad = ((dMapLumX * bumpScale) * sx + (dMapLumY * bumpScale) * sy) / det;
-      n = normalize(n - clamp(grad, vec3f(-0.28), vec3f(0.28)));
-    }
+    roughOverride = detailSample.a;
+    let mapN = vec3f((detailSample.xy * 2.0 - 1.0) * 0.92, max(detailSample.z * 2.0 - 1.0, 0.28));
+    n = herdMappedOpenGLNormal(n, mapN, dxW, dyW, ux, uy);
   }
   if (v.coverage.x == CONTINUUM_SPLAT_ENTRY) {
     // A splat's upper half is a vehicle's tilt or roof (zone 2); a saddled horse's crest, its saddlecloth (zone 6).
@@ -1641,7 +1666,7 @@ fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
     localXZ = uv * 0.5;
   }
   let albedo = livestockCoatAlbedo(species, coatCode, texColor, v.coatInfo.z, localXZ);
-  return vec4f(shadeHerdSurface(v.world, n, albedo, ao, species, zone), 1.0);
+  return vec4f(shadeHerdSurface(v.world, n, albedo, ao, species, zone, roughOverride), 1.0);
 }
 `;
 

@@ -162,7 +162,7 @@
     ]
    },
    "poses": 86,
-   "bakeMs": 10570
+   "bakeMs": 10720
   },
   {
    "id": 1,
@@ -318,7 +318,7 @@
     ]
    },
    "poses": 86,
-   "bakeMs": 11056
+   "bakeMs": 11199
   },
   {
    "id": 2,
@@ -474,7 +474,7 @@
     ]
    },
    "poses": 86,
-   "bakeMs": 11038
+   "bakeMs": 10957
   },
   {
    "id": 3,
@@ -630,7 +630,7 @@
     ]
    },
    "poses": 86,
-   "bakeMs": 13350
+   "bakeMs": 13161
   },
   {
    "id": 4,
@@ -900,7 +900,7 @@
     ]
    },
    "poses": 41,
-   "bakeMs": 7455
+   "bakeMs": 12803
   },
   {
    "id": 5,
@@ -1170,7 +1170,7 @@
     ]
    },
    "poses": 41,
-   "bakeMs": 8323
+   "bakeMs": 8493
   },
   {
    "id": 6,
@@ -1440,13 +1440,13 @@
     ]
    },
    "poses": 41,
-   "bakeMs": 6638
+   "bakeMs": 6321
   },
   {
    "id": 7,
    "name": "dolphin",
    "family": "sea",
-   "fingerprint": "c27030d4019fdffd03b8df59b5e5478dc42d6bc04ea3fdafe95ac97025a8c6e0",
+   "fingerprint": "312d5a8ff5ba9b7f4e7cdd7bea07b64cbc794cee49318d71b94ffd433649d21f",
    "sourceTriangles": 2336,
    "rig": {
     "neck": [
@@ -1508,7 +1508,7 @@
     "levels": 4,
     "roots": 11,
     "finestTriangles": 2336,
-    "rootError": 0.1586,
+    "rootError": 0.1802,
     "pieces": 6
    },
    "chain": {
@@ -1555,13 +1555,13 @@
     ]
    },
    "poses": 5,
-   "bakeMs": 6899
+   "bakeMs": 7517
   },
   {
    "id": 8,
    "name": "shark",
    "family": "sea",
-   "fingerprint": "5ad9892a4943f226a135f0592534d78af10fcb69b2e0fb2ea3a28b6094e82731",
+   "fingerprint": "9d546ff0c95d555bc73e791175d0251ec635679e6e9450e1adf6b468a30da147",
    "sourceTriangles": 3192,
    "rig": {
     "neck": [
@@ -1670,7 +1670,7 @@
     ]
    },
    "poses": 5,
-   "bakeMs": 5905
+   "bakeMs": 5922
   },
   {
    "id": 9,
@@ -1856,19 +1856,19 @@
     ]
    },
    "poses": 9,
-   "bakeMs": 6947
+   "bakeMs": 8818
   }
  ],
  "atlas": {
-  "words": 1500424,
+  "words": 1500430,
   "headerWords": 32,
-  "bytes": 6001696,
-  "sha256": "52e88559fb76bab330f4bc3359b745e35e6f267ea9a96ed549d7377d91799eff",
+  "bytes": 6001720,
+  "sha256": "701830415cc3039143c3934af74ef7d915b4b411104bd66eec27d8e4268be622",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 2371076,
-   "sha256": "6850122dc0e07389dbb9a834e1e59e8844b22e1aaf958efb8f5864371fd4aef6"
+   "bytes": 2384202,
+   "sha256": "7cb809545e8d854f756a2a193a557623ab3442f945c80bfd56e468a444cf10ef"
   }
  },
- "bakeSeconds": 89.2
+ "bakeSeconds": 97
 }

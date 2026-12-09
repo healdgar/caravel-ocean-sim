@@ -421,7 +421,105 @@ test('Dry-run validation across all 3 pipelines (zero API cost)', () => {
       assert.equal(crewJson.model, 'gemini-nano-banana-3');
       assert.ok(fs.existsSync(path.join(tmpDir, 'captain/turnaround_6view.png')));
     }
+
+    // 4. Animal PBR dry-run (livestock + sea)
+    const animalOut = execFileSync(
+      'python3',
+      [
+        'scripts/nano-banana-animal-pbr.py',
+        '--species', 'sheep,dolphin',
+        '--out', path.join(tmpDir, 'animal'),
+        '--cache-dir', path.join(tmpDir, 'empty-cache'),
+        '--dry-run',
+      ],
+      { cwd: ROOT, encoding: 'utf8' },
+    );
+    const animalJson = JSON.parse(animalOut);
+    assert.equal(animalJson.results.length, 2);
+    for (const r of animalJson.results) assert.equal(r.status, 'dry_run');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Pipeline 4 (animal PBR): 2x2 decode, sea UV guide/bleed, installed 1024px maps & WGSL TBDR limits', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb3-animal-test-'));
+  try {
+    const out = runPy(`
+import json, pathlib, subprocess, sys
+import numpy as np
+from PIL import Image
+
+tmp = pathlib.Path(sys.argv[1])
+sheet = np.zeros((512, 512, 3), dtype=np.uint8)
+sheet[:256, :256] = [140, 155, 165]      # TL: de-lit dolphin skin
+sheet[:256, 256:] = [230, 128, 225]      # TR: OpenGL tangent-space normal (R=230 => +X right slope)
+sheet[256:, :256] = [160, 160, 160]      # BL: relative height
+sheet[256:, 256:] = [96, 96, 96]         # BR: wet skin roughness (~0.38)
+sheet_path = tmp / "dolphin_2x2.png"
+Image.fromarray(sheet, mode="RGB").save(sheet_path, format="PNG")
+
+out_dir = tmp / "dolphin_out"
+res = subprocess.run(
+    [sys.executable, "scripts/nano-banana-animal-pbr.py",
+     "--species", "dolphin", "--size", "256",
+     "--from-sheet", str(sheet_path), "--out", str(out_dir)],
+    check=True, capture_output=True, text=True,
+)
+summary = json.loads(res.stdout)["results"][0]
+det = np.asarray(Image.open(out_dir / "dolphin_detail.png").convert("RGBA"), dtype=np.uint8)
+assert det.shape == (256, 256, 4)
+assert float(det[40:100, 40:200, 0].mean()) > 180.0, f"expected OpenGL +X normal R>180, got {det[40:100,40:200,0].mean()}"
+assert int(det[..., 2].min()) >= 128, "OpenGL normal Z must stay positive"
+assert abs(float(det[40:100, 40:200, 3].mean()) - 96.0) < 4.0, "roughness channel mismatch"
+
+# Verify all 12 installed animal PBR assets exist, are 1024x1024, and carry valid OpenGL normals + non-zero roughness
+asset_dir = pathlib.Path("assets/animal-continuum")
+for name in ("livestock-sheep", "livestock-cattle", "livestock-swine", "livestock-horse", "sea-dolphin", "sea-shark"):
+    alb = Image.open(asset_dir / f"{name}.jpg").convert("RGB")
+    det_im = Image.open(asset_dir / f"{name}-detail.webp").convert("RGBA")
+    assert alb.size == (1024, 1024), f"{name}.jpg size {alb.size}"
+    assert det_im.size == (1024, 1024), f"{name}-detail.webp size {det_im.size}"
+    d = np.asarray(det_im, dtype=np.uint8)
+    assert int(d[..., 2].min()) >= 128, f"{name}-detail has negative normal Z: {d[...,2].min()}"
+    assert int(d[..., 3].min()) >= 35 and int(d[..., 3].max()) <= 255, f"{name}-detail roughness out of bounds"
+print(json.dumps({"ok": True, "normalZMin": summary["normalZMin"]}))
+`, [tmpDir]);
+    assert.equal(JSON.parse(out.trim()).ok, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Verify WGSL TBDR limits (<= 16 sampled textures, <= 8 storage buffers) and removal of fake luminance bump.
+  const { HERD_CONTINUUM_MATERIAL_SPEC } = await import('../js/wgsl/herds.js');
+  const { DOLPHIN_CONTINUUM_MATERIAL_SPEC, MARINE_CONTINUUM_MATERIAL_SPEC } = await import('../js/wgsl/dolphins.js');
+  const { continuumModuleWGSL } = await import('../js/wgsl/continuum-cut.js');
+  const { WATER_CAPTURE_DIRECTIVE, waterCaptureWGSL } = await import('../js/water-optics.js');
+  const { surfaceWaveSource } = await import('../js/wgsl/surface-coupling.js');
+
+  const countMatches = (s, re) => [...s.matchAll(re)].length;
+  const texRe = /\bvar\s+\w+\s*:\s*texture_(?:2d|2d_array|3d|cube|depth_2d|depth_2d_array)\b/g;
+  const ssboRe = /\bvar<storage\b/g;
+
+  const herdView = continuumModuleWGSL({ pass: 'view', material: HERD_CONTINUUM_MATERIAL_SPEC });
+  assert.doesNotMatch(herdView, /dMapLumX|dMapLumY/, 'herds shader uses real tangent-space normal maps, not fake luminance bump');
+  assert.match(herdView, /var\s+livestockDetail\s*:\s*texture_2d_array<f32>/);
+  assert.ok(countMatches(herdView, texRe) <= 16, `herds textures <= 16 (${countMatches(herdView, texRe)})`);
+  assert.ok(countMatches(herdView, ssboRe) <= 8, `herds storage <= 8 (${countMatches(herdView, ssboRe)})`);
+
+  for (const [label, material] of [['dolphin', DOLPHIN_CONTINUUM_MATERIAL_SPEC], ['marine', MARINE_CONTINUUM_MATERIAL_SPEC]]) {
+    const view = continuumModuleWGSL({ pass: 'view', material });
+    const capture = continuumModuleWGSL({
+      pass: 'capture',
+      material,
+      capture: {
+        directive: WATER_CAPTURE_DIRECTIVE,
+        tail: (o) => surfaceWaveSource(3, 2, 3, 'captureSeaSampler') + waterCaptureWGSL({ ...o, surfaceWaves: true, land: false }),
+      },
+    });
+    assert.ok(countMatches(view, texRe) <= 16, `${label} view textures <= 16 (${countMatches(view, texRe)})`);
+    assert.ok(countMatches(capture, texRe) <= 16, `${label} capture textures <= 16 (${countMatches(capture, texRe)})`);
+    assert.ok(countMatches(view, ssboRe) <= 8, `${label} view storage <= 8 (${countMatches(view, ssboRe)})`);
+    assert.ok(countMatches(capture, ssboRe) <= 8, `${label} capture storage <= 8 (${countMatches(capture, ssboRe)})`);
   }
 });
