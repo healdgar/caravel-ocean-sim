@@ -11,21 +11,34 @@ import { CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER, CONTI
 export const ANIMAL_CONTINUUM_FORMAT = 'waterworld.animal-continuum';
 export const ANIMAL_CONTINUUM_VERSION = CONTINUUM_ATLAS_VERSION;
 
-// The catalogue. A herd's species is its type; the sea's animals follow.
-export const ANIMAL_CONTINUUM_TYPES = Object.freeze(['sheep', 'cattle', 'swine', 'horse', 'wain', 'coach', 'ox cart', 'dolphin', 'shark', 'whale']);
-export const ANIMAL_TYPE = Object.freeze({ sheep: 0, cattle: 1, swine: 2, horse: 3, wain: 4, coach: 5, oxCart: 6, dolphin: 7, shark: 8, whale: 9 });
-// How a type is jointed and worn: a herd beast (its coat), a road vehicle (its coat; a joint a shard), a sea animal
-// bent by its stroke (its colour), the whale (its colour and its texture's place).
-export const ANIMAL_FAMILY = Object.freeze({ livestock: 0, vehicle: 1, sea: 2, whale: 3 });
-// The herd rig's largest downward neck-and-head pitch while grazing, by species (radians).
-export const ANIMAL_CONTINUUM_GRAZE_PITCH = Object.freeze([0.52, 0.44, 0.28, 0.40, 0, 0, 0]);
+// The catalogue. A herd's species is its type; the sea's animals follow; wild game & coastal birds follow them.
+export const ANIMAL_CONTINUUM_TYPES = Object.freeze([
+  'sheep', 'cattle', 'swine', 'horse', 'wain', 'coach', 'ox cart',
+  'dolphin', 'shark', 'whale',
+  'deer', 'rabbit', 'pigeon', 'gull',
+]);
+export const ANIMAL_TYPE = Object.freeze({
+  sheep: 0, cattle: 1, swine: 2, horse: 3, wain: 4, coach: 5, oxCart: 6,
+  dolphin: 7, shark: 8, whale: 9,
+  deer: 10, rabbit: 11, pigeon: 12, gull: 13,
+});
+// How a type is jointed and worn: a herd/wild quadruped (its coat), a road vehicle (its coat; a joint a shard),
+// a sea animal bent by its stroke (its colour), the whale (its colour and its texture's place), or an articulated
+// soaring/flapping bird (its plumage and hinged wings).
+export const ANIMAL_FAMILY = Object.freeze({ livestock: 0, vehicle: 1, sea: 2, whale: 3, bird: 4 });
+// The herd/wild quadruped rig's largest downward neck-and-head pitch while grazing, by species (radians).
+export const ANIMAL_CONTINUUM_GRAZE_PITCH = Object.freeze([
+  0.52, 0.44, 0.28, 0.40, 0, 0, 0, 0, 0, 0, 0.56, 0.32, 0, 0,
+]);
 
-// The joints. A herd beast: its body, neck, four legs, the four feet each leg lifts, its tail, its saddle and its
-// bridle (both gathered to nothing on a beast without tack). A road vehicle: a joint a shard it breaks into (wheels
-// 0..3 by side and axle, the pole 4, the body's pieces from 8), each riding its own flight once shattered. A dolphin or
-// shark: ANIMAL_SEA_STATIONS stations along its spine, bent by its stroke. The whale: its rig's own bones.
+// The joints. A herd/wild quadruped: its body, neck, four legs, the four feet each leg lifts, its tail, its saddle
+// and its bridle (both gathered to nothing on a beast without tack). A road vehicle: a joint a shard it breaks into
+// (wheels 0..3 by side and axle, the pole 4, the body's pieces from 8), each riding its own flight once shattered.
+// A dolphin or shark: ANIMAL_SEA_STATIONS stations along its spine, bent by its stroke. The whale: its rig's own
+// bones. A bird (pigeon, gull): body, head, left inner/outer wing, right inner/outer wing, and fanned tail.
 export const ANIMAL_JOINT = Object.freeze({ body: 0, neck: 1, leg: 2, foot: 6, tail: 10, saddle: 11, bridle: 12 });
-export const ANIMAL_FAMILY_JOINTS = Object.freeze([13, 32, 6, 18]);
+export const ANIMAL_BIRD_JOINT = Object.freeze({ body: 0, head: 1, leftWingInner: 2, leftWingOuter: 3, rightWingInner: 4, rightWingOuter: 5, tail: 6 });
+export const ANIMAL_FAMILY_JOINTS = Object.freeze([13, 32, 6, 18, 7]);
 export const ANIMAL_SEA_STATIONS = 6;
 // The most joints a type has, and so the pose data each instance takes in its scene's pose buffer (vec4f;
 // js/wgsl/skinned-pose.js skinnedPoseVec4s).
@@ -100,20 +113,29 @@ export const ANIMAL_CONTINUUM_ASSETS = Object.freeze({
   'manifest.json': 'assets/animal-continuum/manifest.json',
   'atlas.bin.gz': 'assets/animal-continuum/atlas.bin.gz',
 });
-// High-resolution Nano Banana 3 de-lit livestock basecolor textures (0=sheep, 1=cattle, 2=swine, 3=horse),
-// spelled out literally so build.mjs publishes and versions every file.
+// High-resolution Nano Banana 3 de-lit basecolor textures for livestock (0..3: sheep, cattle, swine, horse)
+// and wild game & coastal birds (4..7: deer, rabbit, pigeon, gull -> species 10..13), spelled out literally
+// so build.mjs publishes and content-hashes every file into the single 8-layer texture_2d_array.
 export const LIVESTOCK_TEXTURE_ASSETS = Object.freeze([
   'assets/animal-continuum/livestock-sheep.jpg',
   'assets/animal-continuum/livestock-cattle.jpg',
   'assets/animal-continuum/livestock-swine.jpg',
   'assets/animal-continuum/livestock-horse.jpg',
+  'assets/wildlife/game/wildlife-deer.jpg',
+  'assets/wildlife/game/wildlife-rabbit.jpg',
+  'assets/wildlife/game/wildlife-pigeon.jpg',
+  'assets/wildlife/game/wildlife-gull.jpg',
 ]);
-// Packed OpenGL tangent-space normal (RGB) + linear roughness (A) detail maps for livestock (0..3).
+// Packed OpenGL tangent-space normal (RGB) + linear roughness (A) detail maps matching LIVESTOCK_TEXTURE_ASSETS (0..7).
 export const LIVESTOCK_DETAIL_ASSETS = Object.freeze([
   'assets/animal-continuum/livestock-sheep-detail.webp',
   'assets/animal-continuum/livestock-cattle-detail.webp',
   'assets/animal-continuum/livestock-swine-detail.webp',
   'assets/animal-continuum/livestock-horse-detail.webp',
+  'assets/wildlife/game/wildlife-deer-detail.webp',
+  'assets/wildlife/game/wildlife-rabbit-detail.webp',
+  'assets/wildlife/game/wildlife-pigeon-detail.webp',
+  'assets/wildlife/game/wildlife-gull-detail.webp',
 ]);
 // High-resolution Nano Banana 3 de-lit albedo + packed tangent-normal/roughness detail maps
 // for procedural sea animals (dolphin = species 7, shark = species 8), spelled out literally.

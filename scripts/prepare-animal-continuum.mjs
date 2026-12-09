@@ -22,6 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { getLivestockMeshes, getVehicleMeshes } from '../js/models/livestock-meshes.js';
+import { getWildlifeGameMeshes, birdSegment, birdSkin } from '../js/models/wildlife-game-meshes.js';
 import { createDolphinMesh } from '../js/dolphin-mesh.js';
 import { createMarineMesh } from '../js/marine-mesh.js';
 import { loadMarineGLB } from '../js/marine-asset.js';
@@ -125,6 +126,27 @@ function vehicleJoints(rig, { walkPhase = 0, walkAmp = 0, graze = 0, tail = 0, s
     joints.push(then(translate([dir[0] * speed * (fly + slide), dy, dir[1] * speed * (fly + slide)]), about(piv, then(rotZ(spinZ), rotX(spinX)))));
   }
   return joints;
+}
+// js/wgsl/herds.js birdJoints: a flying bird's 7-joint articulated flight rig (body, head, left/right inner & outer
+// wings, and fanned tail), mirrored bit-for-bit on the GPU for pigeon (12) and gull (13).
+function birdJoints(rig, { flapPhase = 0, flapAmp = 0, glideDihedral = 0.06, tailPitch = 0, headYaw = 0 }) {
+  const [wingRootX, headY, headZ, tailY] = rig.neck;
+  const [wingY, wingZ, tailZ] = rig.legs;
+  const wingWristX = rig.spine;
+  const flap = Math.sin(flapPhase);
+  const wristLag = Math.sin(flapPhase - 0.95);
+  const twist = -0.14 * flapAmp * Math.cos(flapPhase);
+  const aInner = glideDihedral + flapAmp * 0.56 * flap;
+  const aOuter = flapAmp * (0.44 * wristLag - 0.14) - 0.08 * (1 - flapAmp);
+  const heave = -0.022 * flapAmp * flap;
+  const whole = translate([0, heave, 0]);
+  const head = about([0, headY, headZ], rotY(headYaw));
+  const leftInner = about([-wingRootX, wingY, wingZ], then(rotZ(-aInner), rotX(twist)));
+  const leftOuter = then(leftInner, about([-wingWristX, wingY, wingZ], rotZ(-aOuter)));
+  const rightInner = about([wingRootX, wingY, wingZ], then(rotZ(aInner), rotX(twist)));
+  const rightOuter = then(rightInner, about([wingWristX, wingY, wingZ], rotZ(aOuter)));
+  const tail = about([0, tailY, tailZ], rotX(tailPitch));
+  return [whole, head, leftInner, leftOuter, rightInner, rightOuter, tail].map((m, j) => (j === 0 ? m : then(whole, m)));
 }
 // js/wgsl/dolphins.js seaJoints: a dolphin's or shark's spine, its stations bent by the stroke's beat. `spine` is
 // the first station's z, how far the bend runs and how far the stations reach along it (dolphin) or 1 (shark).
@@ -238,7 +260,7 @@ const placeOf = (n) => [(n % 4096) / 4095, Math.floor(n / 4096) / 4095];
 const KIND_COAT = 2 ** -16, KIND_WORD = 2 ** -24;
 
 function herdType(id, mesh) {
-  const vehicle = id >= 4, F = mesh.vertices, uvs = !vehicle && mesh.uvs ? mesh.uvs : null, shards = vehicle ? vehicleShards(mesh) : null;
+  const vehicle = id >= 4 && id <= 6, F = mesh.vertices, uvs = !vehicle && mesh.uvs ? mesh.uvs : null, shards = vehicle ? vehicleShards(mesh) : null;
   const rig = { neck: [...mesh.neckPivot, ANIMAL_CONTINUUM_GRAZE_PITCH[id]], legs: [mesh.legY, mesh.frontZ, mesh.backZ, mesh.height] };
   const skinOf = (v) => (vehicle ? [[shards[v], 1]] : livestockSkin(F[v * 8 + 6], F[v * 8 + 1], mesh.legY));
   // The coat (zone + its shade, or 16 + RGB555) plus real Tripo UV place in kind[1] for livestock.
@@ -299,6 +321,65 @@ function herdType(id, mesh) {
     ...(uvs ? { uvOf: (kind) => packContinuumUV(placeOf(Math.round(kind[1] / KIND_WORD))) } : {}),
     sourceTriangles: mesh.indices.length / 3,
     sourceBytes: [F, ...(uvs ? [uvs] : []), mesh.indices, Float32Array.from([...rig.neck, ...rig.legs])],
+  };
+}
+function birdType(id, mesh) {
+  const F = mesh.vertices, uvs = mesh.uvs ?? null;
+  const rig = {
+    neck: [mesh.wingRootX, mesh.neckPivot[1], mesh.neckPivot[2], mesh.tailY],
+    legs: [mesh.legY, mesh.frontZ, mesh.backZ, mesh.height],
+    spine: mesh.wingWristX,
+  };
+  const skinOf = (v) => birdSkin(F[v * 8 + 6]);
+  const body = bakeSource(
+    ANIMAL_CONTINUUM_TYPES[id],
+    mesh.indices,
+    (v) => [
+      ...F.subarray(v * 8, v * 8 + 6),
+      F[v * 8 + 7] * KIND_COAT,
+      uvs ? place24(uvs[v * 2], uvs[v * 2 + 1]) * KIND_WORD : 0,
+    ],
+    (v) => birdSegment(F[v * 8 + 6]),
+  );
+  if (uvs) {
+    body.uv = (welded) => {
+      const out = new Float32Array(welded.count * 2);
+      for (let w = 0; w < welded.count; w++) {
+        const src = welded.corner[w];
+        out[w * 2] = uvs[src * 2];
+        out[w * 2 + 1] = uvs[src * 2 + 1];
+      }
+      return out;
+    };
+  }
+  const colourOf = (v) => {
+    const coat = F[v * 8 + 7];
+    if (coat < 16) return null;
+    const rgb = Math.round(coat - 16);
+    return [(rgb >> 10) & 31, (rgb >> 5) & 31, rgb & 31].map((c) => (c / 31) ** 2);
+  };
+  // Full wingbeat cycle (12 stroke phases), soaring glides with gull dihedral, tail flare, and head scan.
+  const poses = [];
+  for (let k = 0; k < 12; k++) {
+    poses.push({ flapPhase: (k * Math.PI) / 6, flapAmp: 1, glideDihedral: 0.06, tailPitch: (k % 2 ? 0.16 : -0.16), headYaw: (k % 3 === 0 ? 0.16 : -0.16) });
+  }
+  for (const glideDihedral of [-0.04, 0.06, 0.14]) {
+    for (const tailPitch of [-0.24, 0, 0.24]) {
+      poses.push({ flapPhase: 0, flapAmp: 0, glideDihedral, tailPitch, headYaw: 0 });
+    }
+  }
+  return {
+    id,
+    family: 'bird',
+    rig,
+    body,
+    skinOf,
+    colourOf,
+    poses: poses.map((p) => birdJoints(rig, p)),
+    wordOf: (kind) => continuumFloatWord(kind[0] / KIND_COAT),
+    ...(uvs ? { uvOf: (kind) => packContinuumUV(placeOf(Math.round(kind[1] / KIND_WORD))) } : {}),
+    sourceTriangles: mesh.indices.length / 3,
+    sourceBytes: [F, ...(uvs ? [uvs] : []), mesh.indices, Float32Array.from([...rig.neck, ...rig.legs, rig.spine])],
   };
 }
 function seaType(id, stroke, mesh) {
@@ -437,13 +518,14 @@ async function bake(type) {
     for (const p of points) radius = Math.max(radius, Math.hypot(p[0] - centre[0], p[1] - centre[1], p[2] - centre[2]));
     return [...centre.map((v) => +v.toFixed(5)), +(radius + far.stats.inflateMax + SPHERE_MARGIN).toFixed(5)];
   });
-  // A sea animal's splat stands about its whole body (the bake's stands on a floor at 0, as a beast on the ground).
+  // A sea animal's or flying bird's splat stands about its whole body (the bake's stands on a floor at 0, as a beast on the ground).
   let splat = far.splat;
-  if (type.family === 'sea' || type.family === 'whale') {
+  if (type.family === 'sea' || type.family === 'whale' || type.family === 'bird') {
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     for (let v = 0; v < welded.count; v++) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], welded.position[v * 3 + k]); hi[k] = Math.max(hi[k], welded.position[v * 3 + k]); }
     const half = hi.map((v, k) => (v - lo[k]) / 2);
-    splat = { ...far.splat, centre: lo.map((v, k) => +(v + half[k]).toFixed(4)), ry: +(half[1] * 0.85).toFixed(4), rx: +(0.5 * (half[0] + half[2]) * 0.85).toFixed(4) };
+    const ry = type.family === 'bird' ? Math.max(half[1] * 0.95, half[0] * 0.18) : half[1] * 0.85;
+    splat = { ...far.splat, centre: lo.map((v, k) => +(v + half[k]).toFixed(4)), ry: +ry.toFixed(4), rx: +(0.5 * (half[0] + half[2]) * 0.85).toFixed(4) };
   }
   // The splat's colour: the area-weighted mean of the source's (-1 for a beast coated by zones).
   let sum = [0, 0, 0], weight = 0, untextured = 0;
@@ -484,9 +566,11 @@ async function bake(type) {
 
 async function main() {
   const started = Date.now();
+  const [deerMesh, rabbitMesh, pigeonMesh, gullMesh] = getWildlifeGameMeshes();
   const types = [
     ...[...getLivestockMeshes(), ...getVehicleMeshes()].map((mesh, id) => herdType(id, mesh)),
     seaType(7, 'dolphin', createDolphinMesh()), seaType(8, 'shark', createMarineMesh('shark')), whaleType(9),
+    herdType(10, deerMesh), herdType(11, rabbitMesh), birdType(12, pigeonMesh), birdType(13, gullMesh),
   ];
   const baked = [];
   for (const type of types) baked.push(await bake(type));

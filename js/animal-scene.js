@@ -198,10 +198,11 @@ async function animalUploadDetailWithMips(device, texture, layer, size, mipLevel
   staging.destroy();
 }
 
-// Loads all 4 Nano Banana 3 livestock de-lit basecolor textures AND packed tangent-normal/roughness detail maps
-// (sheep, cattle, swine, horse) into two mipmapped texture_2d_arrays using sequential low-RAM decoding,
-// linear-light albedo mipmaps, zero-premultiplication GPU vector-renormalized normal mipmaps, and
-// 256-byte-aligned / zero-origin uploads (iOS Safari / WebKit safe).
+// Loads all 8 Nano Banana 3 livestock + wildlife de-lit basecolor textures AND packed tangent-normal/roughness
+// detail maps (sheep, cattle, swine, horse, deer, rabbit, pigeon, gull) into two mipmapped texture_2d_arrays using
+// sequential low-RAM decoding, linear-light albedo mipmaps, zero-premultiplication GPU vector-renormalized normal
+// mipmaps, and 256-byte-aligned / zero-origin uploads (iOS Safari / WebKit safe).
+const LIVESTOCK_FALLBACK_ROUGH = [235, 168, 168, 168, 178, 198, 166, 162];
 export function requestLivestockTextures(device, { isMobile = false } = {}) {
   const mobile = animalIsMobileDevice(isMobile);
   return requestOnce(device, `livestock pbr texture arrays ${mobile ? 512 : 1024}`, async () => {
@@ -233,7 +234,7 @@ export function requestLivestockTextures(device, { isMobile = false } = {}) {
     try {
       for (let layer = 0; layer < layers; layer++) {
         await animalUploadAlbedoWithMips(device, texture, layer, size, mipLevelCount, LIVESTOCK_TEXTURE_ASSETS[layer], ctx);
-        await animalUploadDetailWithMips(device, detailTexture, layer, size, mipLevelCount, LIVESTOCK_DETAIL_ASSETS[layer], mipPipe, [128, 128, 255, layer === 0 ? 235 : 168]);
+        await animalUploadDetailWithMips(device, detailTexture, layer, size, mipLevelCount, LIVESTOCK_DETAIL_ASSETS[layer], mipPipe, [128, 128, 255, LIVESTOCK_FALLBACK_ROUGH[layer] ?? 168]);
       }
     } finally {
       if (canvas) {
