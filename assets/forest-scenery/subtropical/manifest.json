@@ -112,20 +112,20 @@
           "name": "bark",
           "albedo": {
             "file": "royal-palm-bark-albedo.png",
-            "bytes": 1186778,
-            "sha256": "c9de77f0e8521f2331e3979864f6048ed5eaab4b9e6d5ea1f871197c32c53b77",
+            "bytes": 1305047,
+            "sha256": "dd15f6821c47c37f111f38b14119f0502d31c9011721ccdbbdf8821393c33dd2",
             "encoding": "srgb"
           },
           "normal": {
             "file": "royal-palm-bark-normal.png",
-            "bytes": 935968,
-            "sha256": "41134e904b54fef17c94cce83e7bbc99f4cd8fefc2886266dbc3cf0f852ec6a5",
+            "bytes": 1182551,
+            "sha256": "1e97a65f36f16dd4f0193336fa4d9b8641b5c7dd8fc9635f6c0a167c102f1d3c",
             "encoding": "linear"
           },
           "roughnessMap": {
             "file": "royal-palm-bark-roughness.png",
-            "bytes": 220580,
-            "sha256": "9bd61c740a9319635d15e79e2aa448d647896e5e1e0f65200b2ec8b6ef7202cf",
+            "bytes": 500939,
+            "sha256": "c2777d10a78efd569b4e667a67b1d71215f32d73cac06eef45b36f59dad6fc6a",
             "encoding": "linear"
           },
           "roughness": 1,
@@ -176,14 +176,14 @@
           "name": "foliage_0",
           "albedo": {
             "file": "royal-palm-foliage-0-albedo.png",
-            "bytes": 106890,
-            "sha256": "d5a4fa04ba11b939c53bc222fa04be5747907f8fe1adac40482d573369142994",
+            "bytes": 101031,
+            "sha256": "64d9ba0e2bca677654096f698347d9b7584888f2c02f1fe88c34ded4424d4d6f",
             "encoding": "srgb"
           },
           "normal": {
             "file": "royal-palm-foliage-0-normal.png",
-            "bytes": 93679,
-            "sha256": "588f017b80df5e1e7fd34e8982aaa84ad0220d6d48ab011364ffc04e9d0d402f",
+            "bytes": 98851,
+            "sha256": "f5566ebf97dd7d0b297a2f2da78873b5c4cd82aec4c05a270043e8bced27334d",
             "encoding": "linear"
           },
           "roughness": 0.712,
@@ -202,14 +202,14 @@
           "name": "foliage_1",
           "albedo": {
             "file": "royal-palm-foliage-1-albedo.png",
-            "bytes": 107934,
-            "sha256": "41e8b3f36a314d8c327d701c3bd3255f7ff61ecc2b6ff4002e70be276d86b373",
+            "bytes": 101206,
+            "sha256": "12b4fb2168975fb2061b468f120fa0a8af803e6a22e9b76a9a74336b8bdc2482",
             "encoding": "srgb"
           },
           "normal": {
             "file": "royal-palm-foliage-1-normal.png",
-            "bytes": 92748,
-            "sha256": "d529312fccb9f2ff504ef3dcc80e18dd7ecd98b6b20f23018fc85e92f2f954e8",
+            "bytes": 98322,
+            "sha256": "651c43daf2863502e62679836267143c5bb79ee99e3403552f39e48488879dce",
             "encoding": "linear"
           },
           "roughness": 0.712,
@@ -228,14 +228,14 @@
           "name": "foliage_2",
           "albedo": {
             "file": "royal-palm-foliage-2-albedo.png",
-            "bytes": 107338,
-            "sha256": "a4dbf818240c699a0de6164912a8839f5f55e8ab856404d8f038df970e75847e",
+            "bytes": 100503,
+            "sha256": "c624afdd5302c823c4d9f5bb8789c8e927fee3775b0bbd1e503fade14374909a",
             "encoding": "srgb"
           },
           "normal": {
             "file": "royal-palm-foliage-2-normal.png",
-            "bytes": 93810,
-            "sha256": "49927b4ad978ed290131af26244132829c2692be9846563d0e6a946e348cc370",
+            "bytes": 99185,
+            "sha256": "0ccddc8ef9cf1e8a7c51a22721a67160a16c2b1dd3cb3d2abe7ec1b105995b61",
             "encoding": "linear"
           },
           "roughness": 0.712,
@@ -297,20 +297,20 @@
           "name": "bark",
           "albedo": {
             "file": "palm-bark-albedo.png",
-            "bytes": 1258233,
-            "sha256": "9ef43e09af05e3ac04a50e989343841c540c5b3dfed7975c9bc7f625bda324a3",
+            "bytes": 1421822,
+            "sha256": "b81d60451b698de2bc5f0dfce4d6e1e9a104526183e5b93641d517ca9456262c",
             "encoding": "srgb"
           },
           "normal": {
             "file": "palm-bark-normal.png",
-            "bytes": 991835,
-            "sha256": "bf7ff335276aec52e34d9a103130b7c7fb3f00db650a2782daba083427ff9233",
+            "bytes": 1346106,
+            "sha256": "fc70cee8d30d2d0a4f62bfc22404ef2e1baee96da156c4125f09f4bfca9ae339",
             "encoding": "linear"
           },
           "roughnessMap": {
             "file": "palm-bark-roughness.png",
-            "bytes": 234820,
-            "sha256": "7c86dbfb9b1c9ded6dd247a3efb0b74eda6d34bffbbf2fb04aecfa4b0160e111",
+            "bytes": 517218,
+            "sha256": "babb3a604dcbee48b7f361eff404a06ea97b24025cfef2fff38c38dee7efa6cd",
             "encoding": "linear"
           },
           "roughness": 1,
@@ -361,14 +361,14 @@
           "name": "foliage_0",
           "albedo": {
             "file": "palm-foliage-0-albedo.png",
-            "bytes": 130298,
-            "sha256": "5ce91b047f01bbbfec41b0a8df7786379ab4cb422bd48a1b9c322680be073095",
+            "bytes": 86530,
+            "sha256": "d61426f935d0fa64ea98128be3353971ed6d16fee4f242c7f679085a5eb6466f",
             "encoding": "srgb"
           },
           "normal": {
             "file": "palm-foliage-0-normal.png",
-            "bytes": 115642,
-            "sha256": "1fbdb32ba3a0335c2ebd700bb2f16f2dd4b907ca09d5cb015f3413d90b0ebef2",
+            "bytes": 82925,
+            "sha256": "9d3f3336111adea1c81cfa85238174235c381537bc33a23cf0e39ae727db99b1",
             "encoding": "linear"
           },
           "roughness": 0.7,
@@ -387,14 +387,14 @@
           "name": "foliage_1",
           "albedo": {
             "file": "palm-foliage-1-albedo.png",
-            "bytes": 131209,
-            "sha256": "5b370a9f48214a0898bd09671cc4274c444f7ae67c554525b7e7efc0c91700c9",
+            "bytes": 86983,
+            "sha256": "0ba0706d7675557bb67bb27eb4a3aadaabae4942d33bbd39004ddcbb3a6b4458",
             "encoding": "srgb"
           },
           "normal": {
             "file": "palm-foliage-1-normal.png",
-            "bytes": 115022,
-            "sha256": "caa513a7ca2fdd72350fd666c0a763f971c45c3e8638f22da2c6575ab0bb8a68",
+            "bytes": 82475,
+            "sha256": "cb3efbf53652f91b48ffc34bd7e30fbf5a7488f24834053455c9e6c86f7efff9",
             "encoding": "linear"
           },
           "roughness": 0.7,
@@ -413,14 +413,14 @@
           "name": "foliage_2",
           "albedo": {
             "file": "palm-foliage-2-albedo.png",
-            "bytes": 130246,
-            "sha256": "cb957bdfa882cf979f8ac0f8fa3cfcca953a78e7602eee54fdf3f60829dd74c7",
+            "bytes": 86327,
+            "sha256": "4a70fee6a0837be5aa76e37a6647162b0b5d445012cab424ddf9439ea5338dd8",
             "encoding": "srgb"
           },
           "normal": {
             "file": "palm-foliage-2-normal.png",
-            "bytes": 114643,
-            "sha256": "684c35d8e68b53e11d2a48b10bd4a31b9710c410ebc6680c0b013def6c87bdac",
+            "bytes": 83300,
+            "sha256": "35f913e01ea0d36fa689875d3a17b52cd7ddfd0af9ebe72c16c92d3b8271b802",
             "encoding": "linear"
           },
           "roughness": 0.7,
@@ -482,20 +482,20 @@
           "name": "bark",
           "albedo": {
             "file": "ceiba-bark-albedo.png",
-            "bytes": 1097476,
-            "sha256": "caf208a2d2b776aac655cf53a6cdb472840d7821142a32ac078ca0cf5745c83e",
+            "bytes": 1080837,
+            "sha256": "de7542d2a2f6a154014da295c478ece1184ef80ff19f5bf24017ae056a991d0b",
             "encoding": "srgb"
           },
           "normal": {
             "file": "ceiba-bark-normal.png",
-            "bytes": 511558,
-            "sha256": "12797949344153686be1efbe2664e23d2f62d0fca21f95da7e2112f57d3e1aee",
+            "bytes": 819164,
+            "sha256": "77a9e87598e090d3cfef4cfc2c8df349674d13f8953d6a8373cce28af8d1baa0",
             "encoding": "linear"
           },
           "roughnessMap": {
             "file": "ceiba-bark-roughness.png",
-            "bytes": 174478,
-            "sha256": "d478f088a02f70dea2042d4d9304c1ecab5a4d80850d541c1b0c2c58c640729e",
+            "bytes": 367245,
+            "sha256": "ec9f3ed41d8364dd66702c6a047b4f078e5c7e648bb07e93eeced0958e5f4309",
             "encoding": "linear"
           },
           "roughness": 1,
@@ -546,14 +546,14 @@
           "name": "foliage_0",
           "albedo": {
             "file": "ceiba-foliage-0-albedo.png",
-            "bytes": 102530,
-            "sha256": "f1becca09f528acc4b1543cca2884a8a54047fddcb71ec96264ad7beda375170",
+            "bytes": 68539,
+            "sha256": "8c451cca8d58af60549bfb8b3412d1a20def8800f3292871a39d0e68ba907bee",
             "encoding": "srgb"
           },
           "normal": {
             "file": "ceiba-foliage-0-normal.png",
-            "bytes": 81177,
-            "sha256": "2cdf6bfcca037c6986127fc87261e75bf2b7bb68fd66cd4cca7ee3ccd827d22c",
+            "bytes": 62468,
+            "sha256": "3a7c2686b25010794d74c740aeb26a6f0696416bd5900e5e581ba2f44d77ec8c",
             "encoding": "linear"
           },
           "roughness": 0.832,
@@ -572,14 +572,14 @@
           "name": "foliage_1",
           "albedo": {
             "file": "ceiba-foliage-1-albedo.png",
-            "bytes": 102819,
-            "sha256": "5b26c79e4abce1694df96ac481f142c9c5eda9de4110ef6bc54050fae631a13c",
+            "bytes": 68653,
+            "sha256": "7a23d6d493961087b8e9edd6a93e2b273458f8f3636302ad3c09d8db019cc107",
             "encoding": "srgb"
           },
           "normal": {
             "file": "ceiba-foliage-1-normal.png",
-            "bytes": 80837,
-            "sha256": "c4d24abe536faeb7b718e79ac862797bf0050a0ea3ec74114607d02d8d97381e",
+            "bytes": 62113,
+            "sha256": "f80335fa59fba46e8f0610a1cb7b8d1ecb229f212c5724015ff5ee0fb1dfb13b",
             "encoding": "linear"
           },
           "roughness": 0.832,
@@ -598,14 +598,14 @@
           "name": "foliage_2",
           "albedo": {
             "file": "ceiba-foliage-2-albedo.png",
-            "bytes": 102330,
-            "sha256": "9afbf702251906365ceff4472ba71c3620703020ffbf159f6fa4e2a85dbbe790",
+            "bytes": 68268,
+            "sha256": "6e46bcc92936e3c4fc5fa6ed64d7b4cfa2308ac03e776a4f8fa5624ac6514c24",
             "encoding": "srgb"
           },
           "normal": {
             "file": "ceiba-foliage-2-normal.png",
-            "bytes": 81597,
-            "sha256": "ba7169cb4d77e60ad4f68e3c9e6deca8fca8ec7486bb16a15286fba6efde4686",
+            "bytes": 62747,
+            "sha256": "fcf372717296799f203d17a4c498b30a1737b46dd2826ee446908a7e934b7cf4",
             "encoding": "linear"
           },
           "roughness": 0.832,
@@ -667,20 +667,20 @@
           "name": "bark",
           "albedo": {
             "file": "mangrove-bark-albedo.png",
-            "bytes": 1379911,
-            "sha256": "72c816d28e41409d943f5d9a72016a4d9e9f4dc89a52d24210b059d8bf8dd027",
+            "bytes": 1453069,
+            "sha256": "3a63c6630648ab3329345f16ff92fbac18f7ad4e7a5c28a65c6c188f8709840f",
             "encoding": "srgb"
           },
           "normal": {
             "file": "mangrove-bark-normal.png",
-            "bytes": 885833,
-            "sha256": "f3fddc9334bd6718de900184e164be2ace44c3d3cd10b7ab90387ee3805b5aab",
+            "bytes": 1238210,
+            "sha256": "124b4fd4b7860bca48d7c4056bbcb17c34c14454fe04d10637b6cc936fde1fab",
             "encoding": "linear"
           },
           "roughnessMap": {
             "file": "mangrove-bark-roughness.png",
-            "bytes": 211100,
-            "sha256": "726d483ebf1442f7447b62f26cfa6e22aa0dca1eceb53858ee9e6f82ec13afa4",
+            "bytes": 475620,
+            "sha256": "f561c672a055536b6932f8bff59f4306523a4dbfe0144250795e3db1aea17d4b",
             "encoding": "linear"
           },
           "roughness": 1,
@@ -731,14 +731,14 @@
           "name": "foliage_0",
           "albedo": {
             "file": "mangrove-foliage-0-albedo.png",
-            "bytes": 100741,
-            "sha256": "4ce305e8f15392eb6f23fe1d513806c96b15acf13378b6140fa94c9208b0b2f5",
+            "bytes": 85551,
+            "sha256": "2f0998c9ca41851fdd949389e331a95fc78f94bfd7875fd3f5f673ebfd2e6eab",
             "encoding": "srgb"
           },
           "normal": {
             "file": "mangrove-foliage-0-normal.png",
-            "bytes": 85860,
-            "sha256": "8818d89fce698dc2890cb0c7847691097e7498379c65b91a711f409ba1e4eea4",
+            "bytes": 82848,
+            "sha256": "2a229740dd62262533775fd84560c14ab72f3bfb5a652cf431004f0e0b6fe6d1",
             "encoding": "linear"
           },
           "roughness": 0.6699999999999999,
@@ -757,14 +757,14 @@
           "name": "foliage_1",
           "albedo": {
             "file": "mangrove-foliage-1-albedo.png",
-            "bytes": 102060,
-            "sha256": "6119dfa8bb0bc5c1442bdb5a8ed7c3d1aba387ced2106149feecb48ed0ad0880",
+            "bytes": 85954,
+            "sha256": "c23569be93b8f89c820b9294da85af3a842e8eba1fffab66e4fe467e6ffee510",
             "encoding": "srgb"
           },
           "normal": {
             "file": "mangrove-foliage-1-normal.png",
-            "bytes": 85035,
-            "sha256": "df5692cc9b9b0938d2c13ac2c331ad723907a1d052a2b01a1cb3c8c1704ac021",
+            "bytes": 82380,
+            "sha256": "ddd7ca8af092e9df8533014abb484e2481685ba940565fdb2c4216070282d933",
             "encoding": "linear"
           },
           "roughness": 0.6699999999999999,
@@ -783,14 +783,14 @@
           "name": "foliage_2",
           "albedo": {
             "file": "mangrove-foliage-2-albedo.png",
-            "bytes": 101172,
-            "sha256": "9722b84eddb35ee0142e84de8e8b5850861f8fac4fff37defb2cea45e7a6da53",
+            "bytes": 85240,
+            "sha256": "d974eb49b55090643db5f813eab9ebc7180af0954f586fa6ca504c1b7297fc0d",
             "encoding": "srgb"
           },
           "normal": {
             "file": "mangrove-foliage-2-normal.png",
-            "bytes": 86151,
-            "sha256": "bf8fb128ceff809a174ed02935a73b2ddeff2c809fa614ee69f594b8c87a644a",
+            "bytes": 83271,
+            "sha256": "e3e8bb3a90ed6cd7a85ae6ee96585876a9d6543fd16ad78c79f9b9e0caff3e76",
             "encoding": "linear"
           },
           "roughness": 0.6699999999999999,

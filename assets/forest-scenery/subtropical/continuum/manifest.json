@@ -26,7 +26,9 @@
    "uv": 17,
    "rider": 18,
    "wind": 19,
-   "surface": 20
+   "surface": 20,
+   "cones": 21,
+   "groupParts": 23
   },
   "material": {
    "uvLow": 24,
@@ -48,28 +50,28 @@
   {
    "id": 0,
    "name": "royal_palm",
-   "fingerprint": "9a7bf7bd6a2e76973baee6cfe6082f959c764992d9ce254913026e46e2b379d6",
+   "fingerprint": "bc2448bcee93198dc7955e43352a9d02c25d9e2a272d68c08e4809a7c284649e",
    "sourceTriangles": 12192,
    "quantization": {
     "low": [
-     -6.53081,
+     -6.61696,
      -0.26281,
-     -3.50956
+     -3.47021
     ],
-    "span": 15.85015
+    "span": 15.85161
    },
    "sphere": [
-    -1.4868,
-    7.6623,
-    0.1644,
-    11.8189
+    -1.5635,
+    7.663,
+    0.1721,
+    11.8935
    ],
    "clusters": {
     "count": 195,
     "levels": 12,
     "roots": 2,
     "finestTriangles": 12192,
-    "rootError": 1.9379,
+    "rootError": 1.906,
     "leafClusters": 157,
     "leafLevels": 7
    },
@@ -90,20 +92,20 @@
     "simplifyError": 0.0727,
     "steps": 1718,
     "coreTriangles": 6,
-    "depth": 8,
+    "depth": 9,
     "errorRange": [
      0.6468,
-     2.2763
+     2.8089
     ],
-    "inflateMax": 1.4304,
+    "inflateMax": 1.4962,
     "summedErrorRange": [
      1.1403,
-     4.2086
+     4.3803
     ],
     "rootTriangles": 156,
     "farFirst": 1643,
     "farFirstTriangles": 156,
-    "handoffError": 0.7027
+    "handoffError": 0.6512
    },
    "splat": {
     "centre": [
@@ -645,33 +647,33 @@
     "frequencyHz": 0.235,
     "barkLockedCards": 1
    },
-   "bakeMs": 13581
+   "bakeMs": 14610
   },
   {
    "id": 1,
    "name": "palm",
-   "fingerprint": "41911bcc994aea881bb1b989ea1493cfed1531a432ad1c64b45c5d3d2a3bd796",
+   "fingerprint": "d846a1dae6c5a5808cc207b63a8ec7c7be3ac0643e2c84257b327295ca6b165f",
    "sourceTriangles": 16720,
    "quantization": {
     "low": [
-     -11.85701,
-     -1.66194,
-     -9.70642
+     -11.02232,
+     -1.16861,
+     -10.50451
     ],
-    "span": 23.51735
+    "span": 23.17744
    },
    "sphere": [
-    -0.0983,
-    6.1264,
-    0.2155,
-    17.7073
+    0.5664,
+    6.3032,
+    0.0515,
+    17.6479
    ],
    "clusters": {
     "count": 263,
     "levels": 12,
     "roots": 2,
     "finestTriangles": 16720,
-    "rootError": 1.9373,
+    "rootError": 2.0076,
     "leafClusters": 203,
     "leafLevels": 7
    },
@@ -692,20 +694,20 @@
     "simplifyError": 0.1178,
     "steps": 1479,
     "coreTriangles": 6,
-    "depth": 9,
+    "depth": 8,
     "errorRange": [
      0.8838,
-     6.5789
+     6.5125
     ],
     "inflateMax": 1.2934,
     "summedErrorRange": [
      1.2187,
-     8.2812
+     8.6641
     ],
     "rootTriangles": 216,
     "farFirst": 1374,
     "farFirstTriangles": 216,
-    "handoffError": 0.903
+    "handoffError": 0.8888
    },
    "splat": {
     "centre": [
@@ -718,11 +720,11 @@
     "roofShare": 0,
     "wallKind": [
      1,
-     33790
+     17265
     ],
     "roofKind": [
      1,
-     33790
+     17265
     ]
    },
    "wind": {
@@ -1247,33 +1249,33 @@
     "frequencyHz": 0.27,
     "barkLockedCards": 1
    },
-   "bakeMs": 15110
+   "bakeMs": 14012
   },
   {
    "id": 2,
    "name": "ceiba",
-   "fingerprint": "a6c40194279951676a01dc37a0f9db82f1c736531c76195fba92e7641e1d091e",
+   "fingerprint": "5c29a721a7d7d0f9fe4ab625846137a7bcebfbde5304cf050409f85e33429e51",
    "sourceTriangles": 39155,
    "quantization": {
     "low": [
-     -6.33689,
+     -6.45593,
      -2.2,
-     -7.26438
+     -7.58585
     ],
     "span": 20.23151
    },
    "sphere": [
-    0.839,
+    0.7795,
     7.9158,
-    2.3931,
-    16.0614
+    2.2324,
+    16.1672
    ],
    "clusters": {
     "count": 616,
     "levels": 16,
     "roots": 2,
     "finestTriangles": 39155,
-    "rootError": 1.054,
+    "rootError": 1.1008,
     "leafClusters": 264,
     "leafLevels": 8
    },
@@ -1294,20 +1296,20 @@
     "simplifyError": 0.2762,
     "steps": 880,
     "coreTriangles": 6,
-    "depth": 7,
+    "depth": 8,
     "errorRange": [
      1.7288,
-     6.2037
+     6.7056
     ],
     "inflateMax": 2.0222,
     "summedErrorRange": [
      3.1729,
-     10.9576
+     10.1255
     ],
     "rootTriangles": 167,
     "farFirst": 800,
     "farFirstTriangles": 166,
-    "handoffError": 1.8001
+    "handoffError": 1.7958
    },
    "splat": {
     "centre": [
@@ -1320,11 +1322,11 @@
     "roofShare": 0,
     "wallKind": [
      1,
-     52628
+     14101
     ],
     "roofKind": [
      1,
-     52628
+     14101
     ]
    },
    "wind": {
@@ -1849,12 +1851,12 @@
     "frequencyHz": 0.268,
     "barkLockedCards": 0.2132
    },
-   "bakeMs": 12863
+   "bakeMs": 13887
   },
   {
    "id": 3,
    "name": "mangrove",
-   "fingerprint": "8a6787d6ae6f334cc9b0e75b511ceb801893f29808e0ff5e8f81a6e52e7cf735",
+   "fingerprint": "f131c6a6a1da9a42d563e802633c3ebb66294e1408a888a7510253f7ccef5fa9",
    "sourceTriangles": 22126,
    "quantization": {
     "low": [
@@ -1894,22 +1896,22 @@
     "outward": 0.5806,
     "inward": 0.5776,
     "simplifyError": 0.0863,
-    "steps": 1248,
+    "steps": 1247,
     "coreTriangles": 6,
-    "depth": 7,
+    "depth": 8,
     "errorRange": [
      0.535,
-     4.7294
+     5.3677
     ],
     "inflateMax": 0.9478,
     "summedErrorRange": [
      0.5806,
-     5.1197
+     5.8884
     ],
     "rootTriangles": 208,
     "farFirst": 1149,
     "farFirstTriangles": 208,
-    "handoffError": 0.6436
+    "handoffError": 0.7018
    },
    "splat": {
     "centre": [
@@ -1922,11 +1924,11 @@
     "roofShare": 0,
     "wallKind": [
      1,
-     84294
+     8042
     ],
     "roofKind": [
      1,
-     84294
+     8042
     ]
    },
    "wind": {
@@ -2451,18 +2453,18 @@
     "frequencyHz": 0.493,
     "barkLockedCards": 0.8802
    },
-   "bakeMs": 16696
+   "bakeMs": 19481
   }
  ],
  "atlas": {
-  "words": 2127939,
-  "bytes": 8511756,
-  "sha256": "e6727009f3379576c807b0850f44ea7b40b496b36cdb52b76cc8a6d1b771242e",
+  "words": 2127935,
+  "bytes": 8511740,
+  "sha256": "e6bbd88b5dc180f224fa9a64d59c617f788ab8ce2781c1420f26f906f1e19f8e",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 3150290,
-   "sha256": "5930aabe392ff7eccf0d59bdd87b71b48a6dc597b3525f9a972cf8db10ce50c2"
+   "bytes": 3147640,
+   "sha256": "2c976399aa6433f5a5c73aceaaf98b55aa83fe0a1c74d6a4363ded93b2f64ae8"
   }
  },
- "bakeSeconds": 58.9
+ "bakeSeconds": 62.7
 }
