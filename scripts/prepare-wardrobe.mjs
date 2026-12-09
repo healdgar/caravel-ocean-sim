@@ -38,6 +38,10 @@ const option = (name, fallback) => args.find((a) => a.startsWith(`--${name}=`))?
 const FITS = path.resolve(ROOT, option('fits', '.tripo/1550-hd/fit-regions'));
 const OUT = path.resolve(ROOT, option('out', '.tripo/1550-hd/wardrobe'));
 const ONLY = option('only', null);
+const DEFAULT_PBR_DIR = fs.existsSync('/Users/alexwall/dev/waterworld/.cache/nano-banana-3/wardrobe-masters')
+  ? '/Users/alexwall/dev/waterworld/.cache/nano-banana-3/wardrobe-masters'
+  : path.resolve(ROOT, '.cache/nano-banana-3/wardrobe-masters');
+const PBR_DIR = path.resolve(ROOT, option('pbr-dir', DEFAULT_PBR_DIR));
 const PICTURE = 2048;
 
 // The cut of each kind. Lengths in metres along the sheet, ease in metres off the envelope.
@@ -55,11 +59,11 @@ const PICTURE = 2048;
 const KINDS = Object.freeze({
   robe: {
     hem: { male: 0.05, female: 0.2 }, ease: [0.014, 0.026, 0.036], flare: 0.07, folds: [[7, 1], [11, 0.5], [17, 0.28]], fold: 0.05,
-    wrap: 0.62, spiral: 0.009, gap: null, bands: { collar: 0.06, paint: [0.3, 0.05], hem: 0.04, edge: 0.03 }, thickness: 0.006, outer: 1,
+    wrap: 0.62, spiral: 0.009, gap: null, bands: { collar: 0.068, paint: [0.27, 0.105], hem: 0.048, edge: 0.034 }, thickness: 0.006, outer: 1,
   },
   cloak: {
     hem: { male: 0.08, female: 0.22 }, ease: [0.012, 0.022, 0.032], flare: 0.1, folds: [[6, 1], [10, 0.55], [15, 0.3]], fold: 0.055,
-    wrap: 0, spiral: 0, gap: [0.18, 0.95], bands: { collar: 0.035, paint: null, hem: 0, edge: 0 }, thickness: 0.004, outer: 2,
+    wrap: 0, spiral: 0, gap: [0.18, 0.95], bands: { collar: 0.060, paint: null, hem: 0, edge: 0 }, thickness: 0.004, outer: 2,
   },
 });
 const ROW_STEP = 0.0095, COLUMN_STEP = 0.0095;
@@ -487,7 +491,173 @@ function vertexNormals(P, index, n) {
 }
 
 // ------------------------------------------------------------------------------------------------ the picture
-// Value noise, hashed; fbm of it. Deterministic per garment.
+// Zero-dependency 8-bit non-interlaced PNG decoder for 2K Nano Banana 3 wardrobe PBR masters
+// (scripts/nano-banana-wardrobe-pbr.py: albedo, normal, roughness, height, ao).
+function decodePNG(bytes) {
+  if (bytes.length < 24 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.readUInt32BE(4) !== 0x0d0a1a0a) {
+    throw Error('Not a valid PNG file');
+  }
+  let width = 0, height = 0, bitDepth = 0, colorType = 0, interlace = 0;
+  const idats = [];
+  for (let off = 8; off + 8 <= bytes.length;) {
+    const len = bytes.readUInt32BE(off);
+    const type = bytes.toString('ascii', off + 4, off + 8);
+    const body = bytes.subarray(off + 8, off + 8 + len);
+    if (type === 'IHDR') {
+      width = body.readUInt32BE(0); height = body.readUInt32BE(4);
+      bitDepth = body[8]; colorType = body[9]; interlace = body[12];
+    } else if (type === 'IDAT') {
+      idats.push(body);
+    } else if (type === 'IEND') {
+      break;
+    }
+    off += 12 + len;
+  }
+  if (bitDepth !== 8 || interlace !== 0) throw Error(`Unsupported PNG format (depth=${bitDepth}, interlace=${interlace})`);
+  const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 6 ? 4 : 0;
+  if (!channels) throw Error(`Unsupported PNG colorType=${colorType}`);
+  const inflated = zlib.inflateSync(Buffer.concat(idats));
+  const stride = width * channels, out = new Uint8Array(height * stride);
+  const paeth = (a, b, c) => {
+    const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  };
+  for (let y = 0; y < height; y++) {
+    const filter = inflated[y * (stride + 1)];
+    const srcRow = y * (stride + 1) + 1, dstRow = y * stride, prevRow = (y - 1) * stride;
+    for (let i = 0; i < stride; i++) {
+      const raw = inflated[srcRow + i];
+      const left = i >= channels ? out[dstRow + i - channels] : 0;
+      const up = y > 0 ? out[prevRow + i] : 0;
+      const upLeft = y > 0 && i >= channels ? out[prevRow + i - channels] : 0;
+      let val = raw;
+      if (filter === 1) val = (raw + left) & 255;
+      else if (filter === 2) val = (raw + up) & 255;
+      else if (filter === 3) val = (raw + ((left + up) >> 1)) & 255;
+      else if (filter === 4) val = (raw + paeth(left, up, upLeft)) & 255;
+      out[dstRow + i] = val;
+    }
+  }
+  return { width, height, channels, data: out };
+}
+
+function buildMipChain(img, isNormal = false) {
+  const levels = [img];
+  let cur = img;
+  while (cur.width > 16 && cur.height > 16 && (cur.width & 1) === 0 && (cur.height & 1) === 0) {
+    const nw = cur.width >> 1, nh = cur.height >> 1, C = cur.channels;
+    const out = new Uint8Array(nw * nh * C), src = cur.data, sw = cur.width;
+    for (let y = 0; y < nh; y++) {
+      const y0 = y * 2, y1 = y0 + 1;
+      for (let x = 0; x < nw; x++) {
+        const x0 = x * 2, x1 = x0 + 1;
+        const i00 = (y0 * sw + x0) * C, i10 = (y0 * sw + x1) * C, i01 = (y1 * sw + x0) * C, i11 = (y1 * sw + x1) * C;
+        const dst = (y * nw + x) * C;
+        if (isNormal && C >= 3) {
+          let nx = ((src[i00] + src[i10] + src[i01] + src[i11]) / 510) - 1;
+          let ny = ((src[i00 + 1] + src[i10 + 1] + src[i01 + 1] + src[i11 + 1]) / 510) - 1;
+          let nz = Math.max(0.2, ((src[i00 + 2] + src[i10 + 2] + src[i01 + 2] + src[i11 + 2]) / 510) - 1);
+          const l = Math.hypot(nx, ny, nz) || 1;
+          out[dst] = Math.max(0, Math.min(255, Math.round(((nx / l) * 0.5 + 0.5) * 255)));
+          out[dst + 1] = Math.max(0, Math.min(255, Math.round(((ny / l) * 0.5 + 0.5) * 255)));
+          out[dst + 2] = Math.max(128, Math.min(255, Math.round(((nz / l) * 0.5 + 0.5) * 255)));
+        } else {
+          for (let c = 0; c < C; c++) out[dst + c] = (src[i00 + c] + src[i10 + c] + src[i01 + c] + src[i11 + c] + 2) >> 2;
+        }
+      }
+    }
+    cur = { width: nw, height: nh, channels: C, data: out };
+    levels.push(cur);
+  }
+  return levels;
+}
+
+let cachedWardrobePBR = null;
+function loadWardrobePBR() {
+  if (cachedWardrobePBR) return cachedWardrobePBR;
+  const names = ['wool_broadcloth', 'linen_lining', 'cloak_collar_trim', 'deerskin_hide', 'algonquian_band', 'woodland_fur'];
+  const lib = {};
+  for (const name of names) {
+    const dir = path.join(PBR_DIR, name);
+    const albPath = path.join(dir, `${name}_albedo.png`);
+    if (!fs.existsSync(albPath)) {
+      throw Error(`Missing Nano Banana 3 wardrobe PBR master: ${albPath}\nRun: python3 scripts/nano-banana-wardrobe-pbr.py --workers 3`);
+    }
+    lib[name] = {
+      albedo: buildMipChain(decodePNG(fs.readFileSync(albPath)), false),
+      normal: buildMipChain(decodePNG(fs.readFileSync(path.join(dir, `${name}_normal.png`))), true),
+      roughness: buildMipChain(decodePNG(fs.readFileSync(path.join(dir, `${name}_roughness.png`))), false),
+      height: buildMipChain(decodePNG(fs.readFileSync(path.join(dir, `${name}_height.png`))), false),
+      ao: buildMipChain(decodePNG(fs.readFileSync(path.join(dir, `${name}_ao.png`))), false),
+    };
+  }
+  cachedWardrobePBR = lib;
+  return lib;
+}
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+function sampleRGB(img, u, v, wrapV, out) {
+  const { width: W, height: H, channels: C, data } = img;
+  const uu = ((u % 1) + 1) % 1;
+  const vv = wrapV ? (((v % 1) + 1) % 1) : clamp01(v);
+  const fx = uu * W - 0.5, fy = vv * H - 0.5;
+  const x0 = ((Math.floor(fx) % W) + W) % W, x1 = (x0 + 1) % W;
+  const y0 = wrapV ? (((Math.floor(fy) % H) + H) % H) : Math.max(0, Math.min(H - 1, Math.floor(fy)));
+  const y1 = wrapV ? ((y0 + 1) % H) : Math.max(0, Math.min(H - 1, y0 + 1));
+  const tx = fx - Math.floor(fx), ty = fy - Math.floor(fy);
+  const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+  const i00 = (y0 * W + x0) * C, i10 = (y0 * W + x1) * C, i01 = (y1 * W + x0) * C, i11 = (y1 * W + x1) * C;
+  const inv = 1 / 255;
+  out[0] = (data[i00] * w00 + data[i10] * w10 + data[i01] * w01 + data[i11] * w11) * inv;
+  out[1] = (data[i00 + 1] * w00 + data[i10 + 1] * w10 + data[i01 + 1] * w01 + data[i11 + 1] * w11) * inv;
+  out[2] = (data[i00 + 2] * w00 + data[i10 + 2] * w10 + data[i01 + 2] * w01 + data[i11 + 2] * w11) * inv;
+  return out;
+}
+function sampleL(img, u, v, wrapV) {
+  const { width: W, height: H, channels: C, data } = img;
+  const uu = ((u % 1) + 1) % 1;
+  const vv = wrapV ? (((v % 1) + 1) % 1) : clamp01(v);
+  const fx = uu * W - 0.5, fy = vv * H - 0.5;
+  const x0 = ((Math.floor(fx) % W) + W) % W, x1 = (x0 + 1) % W;
+  const y0 = wrapV ? (((Math.floor(fy) % H) + H) % H) : Math.max(0, Math.min(H - 1, Math.floor(fy)));
+  const y1 = wrapV ? ((y0 + 1) % H) : Math.max(0, Math.min(H - 1, y0 + 1));
+  const tx = fx - Math.floor(fx), ty = fy - Math.floor(fy);
+  const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+  return (data[(y0 * W + x0) * C] * w00 + data[(y0 * W + x1) * C] * w10 + data[(y1 * W + x0) * C] * w01 + data[(y1 * W + x1) * C] * w11) / 255;
+}
+const _tmpMipA = [0, 0, 0], _tmpMipN = [0, 0, 1];
+function sampleChainRGB(chain, u, v, wrapV, lod, out) {
+  const maxL = chain.length - 1;
+  const cl = Math.max(0, Math.min(maxL, lod));
+  const l0 = Math.floor(cl), l1 = Math.min(maxL, l0 + 1), f = cl - l0;
+  sampleRGB(chain[l0], u, v, wrapV, out);
+  if (f > 1e-4 && l1 !== l0) {
+    sampleRGB(chain[l1], u, v, wrapV, _tmpMipA);
+    out[0] = lerp(out[0], _tmpMipA[0], f); out[1] = lerp(out[1], _tmpMipA[1], f); out[2] = lerp(out[2], _tmpMipA[2], f);
+  }
+  return out;
+}
+function sampleChainL(chain, u, v, wrapV, lod) {
+  const maxL = chain.length - 1;
+  const cl = Math.max(0, Math.min(maxL, lod));
+  const l0 = Math.floor(cl), l1 = Math.min(maxL, l0 + 1), f = cl - l0;
+  const v0 = sampleL(chain[l0], u, v, wrapV);
+  return f > 1e-4 && l1 !== l0 ? lerp(v0, sampleL(chain[l1], u, v, wrapV), f) : v0;
+}
+// Trilinear mip-filtered PBR sample using exact texel-to-pixel footprint (eliminates weave moiré on cloaks & linings).
+function samplePBR(mat, u, v, wrapV, outAlb, outNrm, lod = 0) {
+  sampleChainRGB(mat.albedo, u, v, wrapV, lod, outAlb);
+  sampleChainRGB(mat.normal, u, v, wrapV, lod, outNrm);
+  outNrm[0] = outNrm[0] * 2 - 1; outNrm[1] = outNrm[1] * 2 - 1; outNrm[2] = Math.max(0.2, outNrm[2] * 2 - 1);
+  const ao = sampleChainL(mat.ao, u, v, wrapV, lod);
+  const hgt = sampleChainL(mat.height, u, v, wrapV, lod);
+  const rgh = sampleChainL(mat.roughness, u, v, wrapV, lod);
+  return { ao, hgt, rgh };
+}
+// Exact mip level for sampling a 1024x1024 master into a destination region of (dstW x dstH) pixels at (repsU x repsV).
+const mipLodFor = (srcSize, repsU, repsV, dstW, dstH) => Math.max(0, Math.log2(Math.max((repsU * srcSize) / dstW, (repsV * srcSize) / dstH)) - 0.35);
+
+// Value noise, hashed; fbm of it. Deterministic per garment for organic seam wobble & pelt patchwork.
 function noiseField(seed) {
   const hash = (x, y) => { let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed, 2246822519)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const value = (x, y) => {
@@ -497,84 +667,435 @@ function noiseField(seed) {
   const fbm = (x, y, octaves = 4) => { let s = 0, a = 0.5, f = 1, n = 0; for (let o = 0; o < octaves; o++) { s += a * value(x * f, y * f); n += a; a *= 0.5; f *= 2.03; } return s / n; };
   return { hash, value, fbm };
 }
-const srgb = (c) => c.map((x) => x / 255);
-// Linear-light colours are mixed here as sRGB bytes: the picture is a photograph's, not a renderer's.
-function paint(kind, sheet, seed) {
-  const size = PICTURE, rgb = new Uint8Array(size * size * 3), noise = noiseField(seed);
-  // Where each row's band begins, as v on the outer half (rows are spread evenly over it).
+
+// Role-specific tailoring recipes on top of the 2K Nano Banana 3 fabric/trim PBR masters.
+const GARMENT_TAILORING = Object.freeze({
+  'captain-cloak': {
+    woolSwatchM: 0.14, linenSwatchM: 0.13, gores: 6, collarFurShare: 0.46, collarTint: [1.05, 0.98, 0.88], braidBoost: 1.38,
+    facingWidth: 0.044, weltStrength: 1.0, stitchBright: 1.18, liningTint: [1.03, 1.01, 0.97],
+  },
+  'soldier-cloak': {
+    woolSwatchM: 0.17, linenSwatchM: 0.15, gores: 5, collarFurShare: 0.0, collarTint: [0.88, 0.90, 0.96], braidBoost: 0.95,
+    facingWidth: 0.038, weltStrength: 1.15, stitchBright: 0.92, liningTint: [0.95, 0.94, 0.92],
+  },
+  'sailor-male-cloak': {
+    woolSwatchM: 0.20, linenSwatchM: 0.16, gores: 4, collarFurShare: 0.0, collarTint: [0.92, 0.86, 0.78], braidBoost: 0.82,
+    facingWidth: 0.034, weltStrength: 1.25, stitchBright: 1.08, liningTint: [0.94, 0.90, 0.84],
+  },
+  'villager-female-cloak': {
+    woolSwatchM: 0.155, linenSwatchM: 0.135, gores: 6, collarFurShare: 0.0, collarTint: [1.10, 0.94, 0.80], braidBoost: 1.22,
+    facingWidth: 0.040, weltStrength: 0.95, stitchBright: 1.14, liningTint: [1.02, 0.99, 0.93],
+  },
+  'algonquian-male-robe': {
+    hideSwatchM: 0.30, furSwatchM: 0.22, peltCols: 7, peltRows: 3, bandPhaseU: 0.0, bandWarm: [1.0, 1.0, 1.0],
+    hideTint: [0.80, 0.78, 0.88], furOuterTint: [1.02, 0.98, 0.96], furInnerTint: [1.14, 1.10, 1.04],
+  },
+  'algonquian-female-robe': {
+    hideSwatchM: 0.28, furSwatchM: 0.21, peltCols: 6, peltRows: 3, bandPhaseU: 0.5, bandWarm: [1.05, 0.97, 0.95],
+    hideTint: [0.83, 0.80, 0.90], furOuterTint: [0.96, 0.93, 0.92], furInnerTint: [1.16, 1.12, 1.06],
+  },
+});
+
+// Composites 2048x2048 de-lit Albedo (with calibrated micro-AO & non-directional stitch/weave relief),
+// OpenGL tangent Normal, and calibrated Roughness PNGs directly from the 2K Nano Banana 3 PBR masters.
+function paint(entry, kind, sheet, metrics, seed) {
+  const size = PICTURE, pbr = loadWardrobePBR(), noise = noiseField(seed);
+  const tailor = GARMENT_TAILORING[entry.id] ?? {};
+  const rgb = new Uint8Array(size * size * 3);
+  const nrmOut = new Uint8Array(size * size * 3);
+  const rghOut = new Uint8Array(size * size);
+
   const R = sheet.R, rowV = (i) => 0.5 * (i / (R - 1));
-  const bandOf = (v) => { const i = Math.min(R - 1, Math.max(0, Math.round((v / 0.5) * (R - 1)))); return sheet.rows[i].seg.name; };
+  const collarEnd = sheet.rows.findLastIndex((r) => r.seg.name === 'collar');
+  const collarV = rowV(collarEnd);
+  const paintStart = sheet.rows.findIndex((r) => r.seg.name === 'paint');
+  const paintEnd = sheet.rows.findLastIndex((r) => r.seg.name === 'paint');
+  const paintV0 = paintStart >= 0 ? rowV(paintStart) : -1;
+  const paintV1 = paintEnd >= 0 ? rowV(paintEnd) : -1;
+  const hemStart = sheet.rows.findIndex((r) => r.seg.name === 'hem');
+  const hemV = hemStart >= 0 ? rowV(hemStart) : 0.5;
   const edgeU = kind.bands.edge ? 1 - kind.bands.edge : 2;
-  const paintBand = sheet.rows.findIndex((r) => r.seg.name === 'paint'), paintEnd = sheet.rows.findLastIndex((r) => r.seg.name === 'paint');
-  const hide = srgb([150, 113, 80]), fur = srgb([74, 52, 36]), furTip = srgb([128, 101, 74]), ochre = srgb([142, 56, 34]), black = srgb([34, 27, 22]), bone = srgb([200, 182, 150]);
-  const wool = srgb([118, 108, 98]), lining = srgb([176, 166, 146]), facing = srgb([52, 46, 42]);
-  const write = (x, y, c) => { const o = (y * size + x) * 3; for (let k = 0; k < 3; k++) rgb[o + k] = Math.max(0, Math.min(255, Math.round(c[k] * 255))); };
-  const furAt = (u, v, lighter) => {
-    // Hairs lie down the sheet: streaks long in v, fine in u; guard hairs paler at their tips.
-    const streak = noise.value(u * 900, v * 60) * 0.55 + noise.value(u * 2300, v * 140) * 0.45;
-    const tip = Math.max(0, noise.value(u * 1800 + 7, v * 220) - 0.72) * 3.2;
-    const patch = noise.fbm(u * 9, v * 9);
-    const base = fur.map((c, k) => lerp(c, furTip[k], tip) * (0.72 + 0.5 * streak) * (0.85 + 0.3 * patch) * (lighter ? 1.18 : 1));
-    return base;
+
+  const { meanLength, meanCirc, collarCirc } = metrics;
+  const a0 = [0, 0, 0], n0 = [0, 0, 1], a1 = [0, 0, 0], n1 = [0, 0, 1];
+  const mixRGB = (dst, src, t) => { dst[0] = lerp(dst[0], src[0], t); dst[1] = lerp(dst[1], src[1], t); dst[2] = lerp(dst[2], src[2], t); };
+  const mixNrm = (dst, src, t) => { dst[0] = lerp(dst[0], src[0], t); dst[1] = lerp(dst[1], src[1], t); dst[2] = lerp(dst[2], src[2], t); };
+  // Subtle non-directional micro-cavity AO + crest contrast baked into de-lit albedo so twill ribs,
+  // braided cords, sinew stitches, and fur guard hairs read crisply at every mip level without directional bias.
+  const applyRelief = (alb, ao, hgt, aoWeight, crestWeight) => {
+    const mult = lerp(1.0, ao, aoWeight) * (1.0 + (hgt - 0.5) * crestWeight);
+    alb[0] = clamp01(alb[0] * mult); alb[1] = clamp01(alb[1] * mult); alb[2] = clamp01(alb[2] * mult);
   };
-  for (let y = 0; y < size; y++) {
-    const v = (y + 0.5) / size, outer = v < 0.5;
-    for (let x = 0; x < size; x++) {
-      const u = (x + 0.5) / size;
-      let c;
-      if (kind.outer === 1) {
-        // A robe: pelts of hide sewn edge to edge without, fur within.
-        if (!outer) c = furAt(u, v, true);
-        else {
-          const band = bandOf(v);
-          if (band === 'collar' || band === 'hem' || u > edgeU) c = furAt(u, v, false);
-          else if (band === 'paint') {
-            // Ochre between two black lines, a row of black triangles on it.
-            const t = (v - rowV(paintBand)) / Math.max(1e-6, rowV(paintEnd) - rowV(paintBand));
-            const reps = 26, cu = (u * reps) % 1, tri = Math.abs(cu - 0.5) * 2 < (t - 0.22) / 0.56 && t > 0.22 && t < 0.78;
-            c = t < 0.12 || t > 0.88 ? black : tri ? black : ochre;
-            const wear = 0.82 + 0.22 * noise.fbm(u * 40, v * 400);
-            c = c.map((x) => x * wear);
-            if (t > 0.13 && t < 0.18 || t > 0.82 && t < 0.87) c = bone.map((x) => x * wear);
-          } else {
-            const pelts = 7, pu = u * pelts, seamU = Math.abs(pu - Math.round(pu)) / pelts, rowsPelt = 3, pv = (v / 0.5) * rowsPelt, seamV = Math.abs(pv - Math.round(pv)) / rowsPelt;
-            const mottle = noise.fbm(u * 7, v * 12), grain = noise.value(u * 1400, v * 2800), smoke = noise.fbm(u * 3 + 11, v * 5);
-            let shade = (0.84 + 0.3 * mottle) * (0.95 + 0.1 * grain) * (0.88 + 0.16 * smoke);
-            // Seams: a dark line, stitched across.
-            if (seamU * size < 2.2 || seamV * size * 0.5 < 1.6) shade *= 0.62;
-            else if (seamU * size < 4 && Math.sin(v * size * 0.9) > 0.3) shade *= 0.78;
-            c = hide.map((k) => k * shade);
-          }
+
+  const writePixel = (x, y, c, n, rgh) => {
+    const o = (y * size + x) * 3;
+    rgb[o] = Math.max(0, Math.min(255, Math.round(clamp01(c[0]) * 255)));
+    rgb[o + 1] = Math.max(0, Math.min(255, Math.round(clamp01(c[1]) * 255)));
+    rgb[o + 2] = Math.max(0, Math.min(255, Math.round(clamp01(c[2]) * 255)));
+    const nl = Math.hypot(n[0], n[1], Math.max(0.15, n[2])) || 1;
+    nrmOut[o] = Math.max(0, Math.min(255, Math.round(((n[0] / nl) * 0.5 + 0.5) * 255)));
+    nrmOut[o + 1] = Math.max(0, Math.min(255, Math.round(((n[1] / nl) * 0.5 + 0.5) * 255)));
+    nrmOut[o + 2] = Math.max(128, Math.min(255, Math.round(((Math.max(0.15, n[2]) / nl) * 0.5 + 0.5) * 255)));
+    rghOut[y * size + x] = Math.max(0, Math.min(255, Math.round(clamp01(rgh) * 255)));
+  };
+
+  if (kind.outer === 1) {
+    // ------------------------------------------------------------------ Algonquian Winter Robe (Tanned Hide + Band + Fur)
+    const hideRepsU = Math.max(4, Math.round(meanCirc / (tailor.hideSwatchM ?? 0.30)));
+    const hideRepsV = meanLength / (tailor.hideSwatchM ?? 0.30);
+    const furRepsU = Math.max(5, Math.round(meanCirc / (tailor.furSwatchM ?? 0.22)));
+    const furRepsV = meanLength / (tailor.furSwatchM ?? 0.22);
+    const hideLod = mipLodFor(pbr.deerskin_hide.albedo[0].width, hideRepsU, hideRepsV, size, size * 0.5);
+    const furLod = mipLodFor(pbr.woodland_fur.albedo[0].width, furRepsU, furRepsV, size, size * 0.5);
+    const peltCols = tailor.peltCols ?? 7, peltRows = tailor.peltRows ?? 3;
+    const bandHeightM = kind.bands.paint ? kind.bands.paint[1] : 0.10;
+    const bandRepsU = tailor.bandRepsU ?? Math.max(10, Math.round(metrics.hemCirc / (bandHeightM * 1.35)));
+    const bandDstH = Math.max(16, (paintV1 - paintV0) * size);
+    const bandLod = mipLodFor(pbr.algonquian_band.albedo[0].width, bandRepsU, 1.0, size, bandDstH);
+    const bandPhaseU = tailor.bandPhaseU ?? 0;
+    const hideTint = tailor.hideTint ?? [0.80, 0.78, 0.88];
+    const furOuterTint = tailor.furOuterTint ?? [1.0, 0.98, 0.96];
+    const furInnerTint = tailor.furInnerTint ?? [1.14, 1.10, 1.04];
+    const bandWarm = tailor.bandWarm ?? [1.0, 1.0, 1.0];
+    const furFeatherV = 0.0075; // ~15 px organic hair-tuft fringe overlapping the hide seam
+    const furFeatherU = 0.0045;
+
+    const evalFur = (u, vSheet, inner, outA, outN) => {
+      // Smooth continuous low-frequency flow drift breaks up tile repetition across the full inner fur pelt
+      // with zero hard cell boundaries.
+      const flowU = inner ? (noise.fbm(u * 3.5 + 1.7, vSheet * 2.8 + 4.1, 3) - 0.5) * 0.22 : 0;
+      const flowV = inner ? (noise.fbm(u * 2.9 + 8.3, vSheet * 3.4 + 2.2, 3) - 0.5) * 0.16 : 0;
+      const s = samplePBR(pbr.woodland_fur, u * furRepsU + flowU, vSheet * furRepsV + flowV, true, outA, outN, furLod);
+      const patch = inner ? (0.89 + 0.22 * noise.fbm(u * 5.0 + 2, vSheet * 4.0 + 3, 3)) : (0.94 + 0.12 * noise.fbm(u * 7, vSheet * 8, 3));
+      const tint = inner ? furInnerTint : furOuterTint;
+      outA[0] *= tint[0] * patch; outA[1] *= tint[1] * patch; outA[2] *= tint[2] * patch;
+      applyRelief(outA, s.ao, s.hgt, 0.42, 0.16);
+      return s;
+    };
+
+    const evalHide = (u, vSheet, outA, outN) => {
+      // Organic slightly undulating sewn pelt borders (never sterile straight CAD lines).
+      const wobU = (noise.fbm(u * 6, vSheet * 22, 3) - 0.5) * 0.0045;
+      const wobV = (noise.fbm(u * 26, vSheet * 5, 3) - 0.5) * 0.0055;
+      const pu = (u + wobU) * peltCols, pv = (vSheet + wobV) * peltRows;
+      const cIdx = Math.floor(pu), rIdx = Math.floor(pv);
+      const offU = noise.hash(cIdx * 17 + 1, rIdx * 43 + 7);
+      const offV = noise.hash(cIdx * 23 + 3, rIdx * 59 + 13);
+      const peltShade = 0.93 + 0.14 * noise.hash(cIdx * 31 + 5, rIdx * 67 + 19);
+      const smoke = 0.92 + 0.14 * noise.fbm(u * 3.5 + 9, vSheet * 4.2 + 4, 3);
+      const s = samplePBR(pbr.deerskin_hide, u * hideRepsU + offU, vSheet * hideRepsV + offV, true, outA, outN, hideLod);
+      outA[0] *= hideTint[0] * peltShade * smoke;
+      outA[1] *= hideTint[1] * peltShade * smoke;
+      outA[2] *= hideTint[2] * peltShade * smoke;
+      applyRelief(outA, s.ao, s.hgt, 0.34, 0.10);
+
+      // Hand-sewn sinew pelt seams: recessed dark smoked crease + pale sinew cross-stitches.
+      const dSeamU = Math.abs(pu - Math.round(pu)) * (size / peltCols); // pixels from vertical seam
+      const dSeamV = Math.abs(pv - Math.round(pv)) * (size * 0.5 / peltRows); // pixels from horizontal seam
+      let rgh = s.rgh;
+      if (dSeamU < 8.5 || dSeamV < 7.5) {
+        const isVert = dSeamU <= dSeamV;
+        const dPx = isVert ? dSeamU : dSeamV;
+        const alongPx = isVert ? vSheet * size * 0.5 : u * size;
+        // Soft recessed smoked edge fold + crisp central butt-seam canyon
+        const edgeShadow = 1.0 - 0.18 * Math.exp(-((dPx / 4.2) ** 2)) - 0.42 * Math.exp(-((dPx / 1.35) ** 2));
+        outA[0] *= edgeShadow; outA[1] *= edgeShadow; outA[2] *= edgeShadow;
+        // Tangent normal groove across the seam
+        const signDir = isVert ? Math.sign(pu - Math.round(pu)) : Math.sign(pv - Math.round(pv));
+        const bevel = Math.exp(-((dPx - 1.5) ** 2) / 3.0) * 0.48 * signDir;
+        if (isVert) outN[0] += bevel; else outN[1] -= bevel;
+        // Pale animal-sinew whip-stitches crossing the seam every ~6.5 px
+        const stitchWave = Math.sin(alongPx * 0.96);
+        const stitchMask = smoothstep(0.45, 0.82, stitchWave) * (1.0 - smoothstep(1.8, 4.6, dPx));
+        if (stitchMask > 0.01) {
+          const sinew = [0.76, 0.67, 0.52];
+          mixRGB(outA, sinew, stitchMask * 0.72);
+          outN[2] += stitchMask * 0.25;
+          rgh = lerp(rgh, 0.68, stitchMask * 0.6);
         }
-      } else {
-        // A cloak: fulled wool, a dark facing at the collar, lined with linen.
-        if (!outer) {
-          const weave = 0.92 + 0.08 * Math.sign(Math.sin(u * size * 1.6) * Math.sin(v * size * 1.6)), slub = noise.fbm(u * 30, v * 60);
-          c = lining.map((k) => k * weave * (0.9 + 0.18 * slub));
-        } else if (bandOf(v) === 'collar') {
-          c = facing.map((k) => k * (0.85 + 0.25 * noise.fbm(u * 50, v * 50)));
-        } else {
-          // A twill's diagonal, fulled soft; felting in patches; a hem stitched.
-          const twill = 0.94 + 0.06 * Math.sin((x + y) * 1.7), felt = noise.fbm(u * 16, v * 22), nap = noise.value(u * 1200, v * 1200);
-          let shade = twill * (0.86 + 0.24 * felt) * (0.96 + 0.08 * nap);
-          if (v > 0.5 - 6 / size) shade *= 0.8;
-          c = wool.map((k) => k * shade);
+        // Dark awl pinholes at stitch ends (~4.2 px off seam)
+        const hole = smoothstep(0.65, 0.92, stitchWave) * Math.exp(-(((dPx - 4.4) / 0.85) ** 2));
+        if (hole > 0.02) {
+          const hDim = 1.0 - hole * 0.42;
+          outA[0] *= hDim; outA[1] *= hDim; outA[2] *= hDim;
         }
       }
-      write(x, y, c);
+      return { ao: s.ao, hgt: s.hgt, rgh };
+    };
+
+    for (let y = 0; y < size; y++) {
+      const v = (y + 0.5) / size, outer = v < 0.5;
+      const vSheet = outer ? v * 2 : (v - 0.5) * 2;
+      for (let x = 0; x < size; x++) {
+        const u = (x + 0.5) / size;
+        if (!outer) {
+          const sf = evalFur(u, vSheet, true, a0, n0);
+          writePixel(x, y, a0, n0, sf.rgh);
+          continue;
+        }
+        // Outer robe: determine band with organic hair-tuft feathering at fur borders.
+        const inPaint = paintV0 >= 0 && v >= paintV0 && v <= paintV1;
+        const nearCollar = v < collarV + furFeatherV;
+        const nearHem = v > hemV - furFeatherV;
+        const nearEdge = u > edgeU - furFeatherU;
+
+        let furMask = 0.0;
+        let sf = null;
+        if (nearCollar || nearHem || nearEdge) {
+          sf = evalFur(u, vSheet, false, a1, n1);
+          const lockJitter = (sf.hgt - 0.5) * 0.65 + (noise.value(u * 420, v * 120) - 0.5) * 0.45;
+          if (nearCollar) {
+            const d = (v - collarV) / furFeatherV;
+            furMask = Math.max(furMask, 1.0 - smoothstep(-0.25 + lockJitter, 0.70 + lockJitter, d));
+          }
+          if (nearHem) {
+            const d = (hemV - v) / furFeatherV;
+            furMask = Math.max(furMask, 1.0 - smoothstep(-0.25 + lockJitter, 0.70 + lockJitter, d));
+          }
+          if (nearEdge) {
+            const d = (edgeU - u) / furFeatherU;
+            furMask = Math.max(furMask, 1.0 - smoothstep(-0.25 + lockJitter, 0.70 + lockJitter, d));
+          }
+        }
+
+        if (furMask >= 0.995 && sf) {
+          writePixel(x, y, a1, n1, sf.rgh);
+          continue;
+        }
+
+        let rgh;
+        if (inPaint) {
+          const tb = clamp01((v - paintV0) / Math.max(1e-6, paintV1 - paintV0));
+          const sb = samplePBR(pbr.algonquian_band, u * bandRepsU + bandPhaseU, tb, false, a0, n0, bandLod);
+          a0[0] *= bandWarm[0]; a0[1] *= bandWarm[1]; a0[2] *= bandWarm[2];
+          applyRelief(a0, sb.ao, sb.hgt, 0.30, 0.12);
+          rgh = sb.rgh;
+          // Feather top & bottom 4% of painted mineral band naturally into the underlying deerskin hide.
+          const edgeBlend = Math.min(smoothstep(0.0, 0.045, tb), smoothstep(0.0, 0.045, 1.0 - tb));
+          if (edgeBlend < 0.999) {
+            const tmpA = [0, 0, 0], tmpN = [0, 0, 1];
+            const sh = evalHide(u, vSheet, tmpA, tmpN);
+            mixRGB(tmpA, a0, edgeBlend);
+            mixNrm(tmpN, n0, edgeBlend);
+            a0[0] = tmpA[0]; a0[1] = tmpA[1]; a0[2] = tmpA[2];
+            n0[0] = tmpN[0]; n0[1] = tmpN[1]; n0[2] = tmpN[2];
+            rgh = lerp(sh.rgh, rgh, edgeBlend);
+          }
+        } else {
+          const sh = evalHide(u, vSheet, a0, n0);
+          rgh = sh.rgh;
+        }
+
+        if (furMask > 0.005 && sf) {
+          // Soft ambient contact shadow right under the overhanging fur edge on the deerskin.
+          const castAO = 1.0 - 0.28 * Math.sin(furMask * Math.PI);
+          a0[0] *= castAO; a0[1] *= castAO; a0[2] *= castAO;
+          mixRGB(a0, a1, furMask);
+          mixNrm(n0, n1, furMask);
+          rgh = lerp(rgh, sf.rgh, furMask);
+        }
+        writePixel(x, y, a0, n0, rgh);
+      }
+    }
+  } else {
+    // ------------------------------------------------------------------ 1550 European Wool Cloak (Broadcloth + Braid/Fur Collar + Linen)
+    const woolSwatch = tailor.woolSwatchM ?? 0.17;
+    const linenSwatch = tailor.linenSwatchM ?? 0.145;
+    const woolRepsU = Math.max(6, Math.round(meanCirc / woolSwatch));
+    const woolRepsV = meanLength / woolSwatch;
+    const linenRepsU = Math.max(8, Math.round(meanCirc / linenSwatch));
+    const linenRepsV = meanLength / linenSwatch;
+    const collarRepsU = Math.max(8, Math.round(collarCirc / (kind.bands.collar * 1.05)));
+    const woolLod = mipLodFor(pbr.wool_broadcloth.albedo[0].width, woolRepsU, woolRepsV, size, size * 0.5);
+    const linenLod = mipLodFor(pbr.linen_lining.albedo[0].width, linenRepsU, linenRepsV, size, size * 0.5);
+    const collarDstH = Math.max(16, collarV * size);
+    const collarLod = mipLodFor(pbr.cloak_collar_trim.albedo[0].width, collarRepsU, 1.0, size, collarDstH);
+    const collarFurReps = Math.max(4, Math.round(collarCirc / 0.16));
+    const collarFurLod = mipLodFor(pbr.woodland_fur.albedo[0].width, collarFurReps, 0.55, size, collarDstH);
+    const gores = tailor.gores ?? 5;
+    const collarFurShare = tailor.collarFurShare ?? 0.0;
+    const collarTint = tailor.collarTint ?? [1, 1, 1];
+    const braidBoost = tailor.braidBoost ?? 1.0;
+    const facingWidth = tailor.facingWidth ?? 0.038;
+    const weltStrength = tailor.weltStrength ?? 1.0;
+    const stitchBright = tailor.stitchBright ?? 1.08;
+    const liningTint = tailor.liningTint ?? [1, 1, 1];
+
+    const evalWool = (u, vSheet, outA, outN) => {
+      // Tailored vertical cloak gores with independent UV offsets & subtle felled seams.
+      const gu = u * gores;
+      const gIdx = Math.floor(gu);
+      const offU = noise.hash(gIdx * 19 + 3, 11);
+      const offV = noise.hash(gIdx * 29 + 7, 23);
+      const goreTone = 0.965 + 0.07 * noise.hash(gIdx * 37 + 13, 31);
+      const felt = 0.94 + 0.12 * noise.fbm(u * 8 + offU * 5, vSheet * 10 + offV * 5, 3);
+      const s = samplePBR(pbr.wool_broadcloth, u * woolRepsU + offU, vSheet * woolRepsV + offV, true, outA, outN, woolLod);
+      outA[0] *= goreTone * felt; outA[1] *= goreTone * felt; outA[2] *= goreTone * felt;
+      applyRelief(outA, s.ao, s.hgt, 0.36, 0.14);
+      let rgh = s.rgh;
+
+      // Vertical felled gore seams (interior seams only, not at the front opening u=0 or u=1).
+      const nearestGore = Math.round(gu);
+      if (nearestGore > 0 && nearestGore < gores) {
+        const dPx = Math.abs(gu - nearestGore) * (size / gores);
+        if (dPx < 6.0) {
+          const seamDim = 1.0 - 0.21 * Math.exp(-((dPx / 1.35) ** 2));
+          outA[0] *= seamDim; outA[1] *= seamDim; outA[2] *= seamDim;
+          outN[0] += Math.sign(gu - nearestGore) * Math.exp(-(((dPx - 1.2) / 1.4) ** 2)) * 0.28;
+          // Fine paired top-stitching beside felled seam
+          const stDist = Math.abs(dPx - 3.6);
+          const stDash = smoothstep(0.15, 0.65, Math.sin(vSheet * size * 0.5 * 0.85));
+          const st = Math.exp(-((stDist / 0.75) ** 2)) * stDash * 0.38;
+          if (st > 0.01) {
+            outA[0] = clamp01(outA[0] * (1 + (stitchBright - 1) * st + 0.08 * st));
+            outA[1] = clamp01(outA[1] * (1 + (stitchBright - 1) * st + 0.08 * st));
+            outA[2] = clamp01(outA[2] * (1 + (stitchBright - 1) * st + 0.08 * st));
+            outN[2] += st * 0.2;
+          }
+        }
+      }
+
+      // Turned-under stitched hem welt (bottom ~16 px of outer cloak) and front opening edge welt (~18 px).
+      const dHemPx = (1.0 - vSheet) * (size * 0.5);
+      const dFrontPx = Math.min(u, 1.0 - u) * size;
+      const dBorder = Math.min(dHemPx, dFrontPx);
+      if (dBorder < 24.0) {
+        // Subtle bevel darkening at the very edge + crisp recessed hem-fold line at ~14 px + double running stitch
+        const edgeRoll = 1.0 - 0.16 * weltStrength * Math.exp(-((dBorder / 4.0) ** 2));
+        const foldCrease = 1.0 - 0.24 * weltStrength * Math.exp(-(((dBorder - 15.0) / 1.5) ** 2));
+        const along = dHemPx <= dFrontPx ? u * size : vSheet * size * 0.5;
+        const st1 = Math.exp(-(((dBorder - 12.2) / 0.78) ** 2)) * smoothstep(0.1, 0.6, Math.sin(along * 0.92));
+        const st2 = Math.exp(-(((dBorder - 7.8) / 0.78) ** 2)) * smoothstep(0.1, 0.6, Math.sin(along * 0.92 + 1.5));
+        const st = Math.max(st1, st2);
+        const mult = edgeRoll * foldCrease;
+        outA[0] *= mult; outA[1] *= mult; outA[2] *= mult;
+        if (st > 0.02) {
+          const sTone = lerp(0.84, 1.16, stitchBright > 1.0 ? 0.72 : 0.25);
+          outA[0] = clamp01(lerp(outA[0], outA[0] * sTone, st * 0.65));
+          outA[1] = clamp01(lerp(outA[1], outA[1] * sTone, st * 0.65));
+          outA[2] = clamp01(lerp(outA[2], outA[2] * sTone, st * 0.65));
+          outN[2] += st * 0.22;
+        }
+        // Raise slight physical welt bevel along the hem/front edge
+        const weltGrad = Math.exp(-(((dBorder - 15.0) / 2.2) ** 2)) * 0.36 * weltStrength;
+        if (dHemPx <= dFrontPx) outN[1] += weltGrad;
+        else outN[0] += (u < 0.5 ? 1 : -1) * weltGrad;
+      }
+      return { ao: s.ao, hgt: s.hgt, rgh };
+    };
+
+    for (let y = 0; y < size; y++) {
+      const v = (y + 0.5) / size, outer = v < 0.5;
+      const vSheet = outer ? v * 2 : (v - 0.5) * 2;
+      for (let x = 0; x < size; x++) {
+        const u = (x + 0.5) / size;
+        if (!outer) {
+          // Inner cloak: hand-woven 1550 unbleached flax linen lining + turned-back dark broadcloth facing on edges!
+          const lg = u * 4, lIdx = Math.floor(lg);
+          const lOffU = noise.hash(lIdx * 23 + 7, 41), lOffV = noise.hash(lIdx * 31 + 13, 53);
+          const sl = samplePBR(pbr.linen_lining, u * linenRepsU + lOffU, vSheet * linenRepsV + lOffV, true, a0, n0, linenLod);
+          const lSoft = 0.95 + 0.10 * noise.fbm(u * 6 + 3, vSheet * 7 + 5, 3);
+          a0[0] *= liningTint[0] * lSoft; a0[1] *= liningTint[1] * lSoft; a0[2] *= liningTint[2] * lSoft;
+          applyRelief(a0, sl.ao, sl.hgt, 0.32, 0.12);
+          let rgh = sl.rgh;
+
+          // Subtle inner linen panel seams
+          const lNear = Math.round(lg);
+          if (lNear > 0 && lNear < 4) {
+            const dL = Math.abs(lg - lNear) * (size / 4);
+            if (dL < 3.5) {
+              const dim = 1.0 - 0.16 * Math.exp(-((dL / 1.2) ** 2));
+              a0[0] *= dim; a0[1] *= dim; a0[2] *= dim;
+            }
+          }
+
+          // Turned-back dark broadcloth inner facing along both front edges & bottom hem!
+          const frontDist = Math.min(u, 1.0 - u);
+          const hemDist = 1.0 - vSheet;
+          const inFacing = frontDist < facingWidth + 0.004 || hemDist < 0.024;
+          if (inFacing) {
+            const sf = samplePBR(pbr.wool_broadcloth, u * woolRepsU, vSheet * woolRepsV, true, a1, n1, woolLod);
+            // Rich dark charcoal-brown facing tone harmonized with collar
+            a1[0] *= 0.42 * collarTint[0]; a1[1] *= 0.39 * collarTint[1]; a1[2] *= 0.37 * collarTint[2];
+            applyRelief(a1, sf.ao, sf.hgt, 0.38, 0.12);
+            const fMaskFront = 1.0 - smoothstep(facingWidth - 0.0025, facingWidth + 0.0025, frontDist);
+            const fMaskHem = 1.0 - smoothstep(0.019, 0.023, hemDist);
+            const fMask = Math.max(fMaskFront, fMaskHem);
+            // Whip-stitching right along the facing-to-linen join
+            const seamBand = Math.sin(fMask * Math.PI);
+            if (seamBand > 0.05) {
+              const along = fMaskFront >= fMaskHem ? vSheet * size * 0.5 : u * size;
+              const whip = smoothstep(0.3, 0.75, Math.sin(along * 0.9)) * seamBand;
+              a0[0] *= (1 - 0.24 * seamBand); a0[1] *= (1 - 0.24 * seamBand); a0[2] *= (1 - 0.24 * seamBand);
+              if (whip > 0.02) {
+                mixRGB(a1, [0.68, 0.62, 0.52], whip * 0.45);
+              }
+            }
+            mixRGB(a0, a1, fMask);
+            mixNrm(n0, n1, fMask);
+            rgh = lerp(rgh, sf.rgh, fMask);
+          }
+          writePixel(x, y, a0, n0, rgh);
+          continue;
+        }
+
+        if (v <= collarV) {
+          // Tailored collar facing + woven passementerie braid (plus plush sable/beaver fur cuff on captain-cloak!).
+          const tc = clamp01(v / Math.max(1e-6, collarV));
+          const sc = samplePBR(pbr.cloak_collar_trim, u * collarRepsU, tc, false, a0, n0, collarLod);
+          const inBraid = smoothstep(0.66, 0.74, tc);
+          const bScale = lerp(1.0, braidBoost, inBraid);
+          a0[0] *= collarTint[0] * bScale; a0[1] *= collarTint[1] * bScale; a0[2] *= collarTint[2] * bScale;
+          applyRelief(a0, sc.ao, sc.hgt, 0.42, 0.20);
+          let rgh = sc.rgh;
+
+          if (collarFurShare > 0.01 && tc < collarFurShare + 0.14) {
+            const sf = samplePBR(pbr.woodland_fur, u * collarFurReps, tc * 0.55, true, a1, n1, collarFurLod);
+            // Plush deep dark sable-beaver fur trim on captain's winter cloak collar
+            a1[0] *= 0.88; a1[1] *= 0.82; a1[2] *= 0.78;
+            applyRelief(a1, sf.ao, sf.hgt, 0.45, 0.18);
+            const jitter = (sf.hgt - 0.5) * 0.10 + (noise.value(u * 380, tc * 40) - 0.5) * 0.06;
+            const furMask = 1.0 - smoothstep(collarFurShare - 0.05 + jitter, collarFurShare + 0.09 + jitter, tc);
+            const underShadow = 1.0 - 0.30 * Math.sin(furMask * Math.PI);
+            a0[0] *= underShadow; a0[1] *= underShadow; a0[2] *= underShadow;
+            mixRGB(a0, a1, furMask);
+            mixNrm(n0, n1, furMask);
+            rgh = lerp(rgh, sf.rgh, furMask);
+          }
+          writePixel(x, y, a0, n0, rgh);
+        } else {
+          const sw = evalWool(u, vSheet, a0, n0);
+          // Subtle contact shadow immediately below the collar braid on the broadcloth wool shoulder
+          const belowCollarPx = (v - collarV) * size;
+          if (belowCollarPx < 8.0) {
+            const sh = 1.0 - 0.28 * Math.exp(-((belowCollarPx / 3.2) ** 2));
+            a0[0] *= sh; a0[1] *= sh; a0[2] *= sh;
+          }
+          writePixel(x, y, a0, n0, sw.rgh);
+        }
+      }
     }
   }
-  return encodePNG(rgb, size, size);
+
+  return {
+    albedo: encodePNG(rgb, size, size, 3),
+    normal: encodePNG(nrmOut, size, size, 3),
+    roughness: encodePNG(rghOut, size, size, 1),
+  };
 }
-function encodePNG(rgb, width, height) {
-  const raw = Buffer.alloc((width * 3 + 1) * height);
-  for (let y = 0; y < height; y++) { raw[y * (width * 3 + 1)] = 0; Buffer.from(rgb.buffer, rgb.byteOffset + y * width * 3, width * 3).copy(raw, y * (width * 3 + 1) + 1); }
+function encodePNG(pixels, width, height, channels = 3) {
+  const stride = width * channels, raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0;
+    Buffer.from(pixels.buffer, pixels.byteOffset + y * stride, stride).copy(raw, y * (stride + 1) + 1);
+  }
   const chunk = (type, data) => {
     const head = Buffer.alloc(8); head.writeUInt32BE(data.length, 0); head.write(type, 4, 'ascii');
     const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(type, 'ascii'), data])) >>> 0, 0);
     return Buffer.concat([head, data, crc]);
   };
-  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; ihdr[9] = channels === 1 ? 0 : channels === 4 ? 6 : 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
 }
 
@@ -677,12 +1198,23 @@ function prepare(entry) {
   }
   const skin = skinSheet(sheet, wearer, posed, landmarks);
   const { rest, restNormal } = unpose(closed, skin, palette);
-  const picture = paint(kind, sheet, seed);
+  const meanLength = prof.reduce((s, p) => s + p.length, 0) / prof.length;
+  const meanRadius = prof.reduce((s, p) => s + 0.5 * (p.r[0] + p.r.at(-1)), 0) / prof.length;
+  const collarRadius = prof.reduce((s, p) => s + p.r[0], 0) / prof.length;
+  const hemRadius = prof.reduce((s, p) => s + p.r.at(-1), 0) / prof.length;
+  const turn = kind.gap ? (2 * Math.PI - 0.5 * (kind.gap[0] + kind.gap[1])) : (2 * Math.PI + (kind.wrap || 0));
+  const collarTurn = kind.gap ? (2 * Math.PI - kind.gap[0]) : (2 * Math.PI + (kind.wrap || 0));
+  const hemTurn = kind.gap ? (2 * Math.PI - kind.gap[1]) : (2 * Math.PI + (kind.wrap || 0));
+  const metrics = { meanLength, meanCirc: turn * meanRadius, collarCirc: collarTurn * collarRadius, hemCirc: hemTurn * hemRadius };
+  const pbrMaps = paint(entry, kind, sheet, metrics, seed);
+  const picture = pbrMaps.albedo;
   const dir = OUT;
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${entry.id}.glb`);
   writeFit(wearer, { id: entry.id, wearer: entry.wearer, kind: entry.kind, rest, restNormal, uv: closed.uv, region: closed.region, wind: closed.wind, source: closed.source, index: closed.index, skin, picture }, file);
   fs.writeFileSync(path.join(dir, `${entry.id}.png`), picture);
+  fs.writeFileSync(path.join(dir, `${entry.id}.normal.png`), pbrMaps.normal);
+  fs.writeFileSync(path.join(dir, `${entry.id}.roughness.png`), pbrMaps.roughness);
   // The garment as it hung, beside its wearer, for a look (scripts/render-wardrobe.py).
   const pose = { garment: Array.from(closed.position, (x) => +x.toFixed(5)), index: Array.from(closed.index) };
   fs.writeFileSync(path.join(dir, `${entry.id}.posed.json`), JSON.stringify(pose));

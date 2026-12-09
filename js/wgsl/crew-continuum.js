@@ -420,7 +420,7 @@ fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scal
     let headMetrics=crewWear[10u];
     let has3DEyesW=headMetrics.w< -0.5;
     let crownY=select(select(select(1.768,1.769,indigenous),1.705,female),headMetrics.x,headMetrics.x>1.0);
-    if(bodyPos.y>crownY-0.185&&(region==3u||(region==0u&&!has3DEyesW))){
+    if(crewWear[3u].w>=0.5&&bodyPos.y>crownY-0.185&&(region==3u||(region==0u&&!has3DEyesW))){
       let midZ=select(select(select(0.021,-0.025,indigenous),-0.027,female),headMetrics.y,headMetrics.x>1.0);
       let ax=abs(bodyPos.x);
       let rz=bodyPos.z-midZ;
@@ -622,22 +622,52 @@ fn crewEyeGaze(time:f32,seed:u32)->vec2f {
 }
 fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let hasBakedCloth=crewWear[1u].w>=0.5||crewWear[2u].w>=0.5;
+  let isGarment=hasBakedCloth&&crewWear[3u].w<0.5;
+  let isRobe=isGarment&&crewWear[1u].w>=0.5;
   // Unified physical 3D spherical eyeball path: runs for ALL human bodies carrying real 3D UV-sphere eyeballs
   // (undressed clean-pelt bodies OR dressed bodies with scripts/add-crew-eyeballs.py, signalled by crewWear[10].w < -0.5).
   let has3DEyes=!hasBakedCloth||crewWear[10u].w< -0.5;
   let inEyeUV=v.uv.x>=0.130&&v.uv.x<=0.370&&v.uv.y>=0.775&&v.uv.y<=1.000&&v.bodyPos.y>1.30;
-  let isEye=has3DEyes&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&v.look.y==0u&&(!hasBakedCloth||inEyeUV);
+  let isEye=has3DEyes&&!isGarment&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&v.look.y==0u&&(!hasBakedCloth||inEyeUV);
   // Subtle conjugate eye micro-gaze offset (constant per actor across eyeball triangles, preserving mip derivatives).
   let gazeUV=crewEyeGaze(F.camPos.w,v.coverage.z);
   let eyeSampleUV=clamp(v.uv-gazeUV,vec2f(0.135,0.778),vec2f(0.365,0.998));
   let sampleUV=select(v.uv,eyeSampleUV,isEye);
   // Read in uniform control flow; worn only by the full body.
   let picture=textureSample(crewAlbedo,crewAlbedoSampler,sampleUV).rgb;
+  // Uniform-control-flow screen-space micro-relief derivatives for 2K Nano Banana 3 wardrobe fabrics, hide & fur
+  // (zero extra texture bindings: keeps TBDR sampled texture count strictly unchanged).
+  let garLuma=dot(picture,vec3f(0.299,0.587,0.114));
+  let garDLdx=dpdx(garLuma);
+  let garDLdy=dpdy(garLuma);
+  let garDWdx=dpdx(v.world);
+  let garDWdy=dpdy(v.world);
+  let garUVFoot=max(length(dpdx(v.uv)),length(dpdy(v.uv)));
   let actor=actors[v.look.z];
   var surface=v.tone;
   if(v.look.x==CONTINUUM_CLUSTER_ENTRY){surface=crewContinuumWorn(v.look.y,picture,actor,v.bodyPos,v.hurt.w);}
+  var shadeNormal=v.normal;
+  let isGarmentFur=isRobe&&v.look.y==0u&&(v.uv.y>=0.44||v.uv.y<0.055||v.uv.x>0.965);
+  let isCloakCollar=!isRobe&&isGarment&&v.look.y==0u&&v.uv.y<0.04;
+  if(isGarment&&v.look.x==CONTINUUM_CLUSTER_ENTRY){
+    let nG=normalize(select(-v.normal,v.normal,front));
+    let r1G=cross(garDWdy,nG);
+    let r2G=cross(nG,garDWdx);
+    let detG=dot(garDWdx,r1G);
+    let detScaleG=length(garDWdx)*length(garDWdy);
+    let detOkG=abs(detG)>1e-5&&abs(detG)>1e-4*detScaleG;
+    let safeDetG=select(1.0,detG,detOkG);
+    let garFade=(1.0-smoothstep(0.0012,0.0055,garUVFoot))*step(1e-6,garUVFoot);
+    let bumpDepth=select(select(0.0042,0.0030,isRobe),0.0068,isGarmentFur||isCloakCollar);
+    let rawBump=select(vec3f(0.0),(r1G*garDLdx+r2G*garDLdy)*(bumpDepth/safeDetG),detOkG)*garFade;
+    let bLen=length(rawBump);
+    let maxTilt=select(0.24,0.34,isGarmentFur||isCloakCollar);
+    let clampedBump=select(rawBump,rawBump*(maxTilt/bLen),bLen>maxTilt);
+    let nPerturbed=normalize(nG-clampedBump);
+    shadeNormal=select(-nPerturbed,nPerturbed,front);
+  }
   var c:CrewVertex;
-  c.position=v.position;c.world=v.world;c.normal=v.normal;c.color=surface.rgb;c.wet=v.wet;c.skin=clamp(surface.w,0.0,1.0);
+  c.position=v.position;c.world=v.world;c.normal=shadeNormal;c.color=surface.rgb;c.wet=v.wet;c.skin=clamp(surface.w,0.0,1.0);
   c.bodyPos=v.bodyPos;c.damage=v.hurt.xyz;c.paint=v.look.w;c.actor=v.look.z;
   let skinBase=crewShadeLit(c,front,surface.rgb);
   let eyeN=normalize(select(-v.normal,v.normal,front));
@@ -657,12 +687,22 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let backRim=(backDot*backDot*backDot)*(rimV*rimV)*(0.25+0.75*clamp(earNoseThin,0.0,1.0));
   let sssTint=vec3f(0.58,0.28,0.20)*max(surface.rgb,vec3f(0.012));
   var skinLit=skinBase+(eyeDirect/3.14159265)*sssTint*(termBand*0.048+backRim*0.095)*skinWeight;
+  // Soft grazing nap & backlit guard-hair rim scattering on cold-weather fur trims, broadcloth wool & buckskin robes.
+  if(isGarment){
+    let furWeight=select(select(0.0,0.45,isCloakCollar),1.0,isGarmentFur);
+    let clothVelvet=select(0.18,0.0,isGarmentFur);
+    let furRim=pow(rimV,2.8)*(1.0-v.wet.x*0.65);
+    let furBack=pow(backDot,2.4)*rimV*(1.0-v.wet.x*0.50);
+    let napTint=mix(surface.rgb,max(surface.rgb,vec3f(0.045,0.036,0.028))*vec3f(1.32,1.20,1.06),0.50);
+    let napFactor=(furRim*(0.16*furWeight+0.05*clothVelvet)*(0.35+0.65*max(ndlSkin+0.25,0.0))+furBack*(0.24*furWeight+0.06*clothVelvet));
+    skinLit+=(eyeDirect/3.14159265)*napTint*napFactor;
+  }
   let eyeNdl=max(dot(eyeN,eyeSun),0.0);
   let eyeHVec=eyeSun+eyeView;
   let eyeH=select(eyeN,normalize(eyeHVec),dot(eyeHVec,eyeHVec)>1e-6);
   let eyeNdh=max(dot(eyeN,eyeH),0.0);
   // Legacy painted-eye bodies without 3D eyeballs: subtle wet-cornea catchlight strictly inside the eye opening.
-  if(hasBakedCloth&&!has3DEyes&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&(v.look.y==0u||v.look.y==3u)){
+  if(hasBakedCloth&&!isGarment&&!has3DEyes&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&(v.look.y==0u||v.look.y==3u)){
     let femaleE=actor.skin.w>0.5&&actor.skin.w<1.5;
     let headMetricsE=crewWear[10u];
     let eCenterY=select(select(1.646,1.578,femaleE),headMetricsE.z,headMetricsE.z>1.0);
