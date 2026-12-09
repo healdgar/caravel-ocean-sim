@@ -675,13 +675,13 @@ fn landShadowVisibility(world:vec3f,normal:vec3f)->vec3f{
   let facing=select(-1.0,1.0,nl>=0.0);
   let tex=max(landSH.texel.x,0.08);
   let sinA=sqrt(max(1.0-nl*nl,0.0));
-  let offset=normal*facing*(tex*0.32+tex*0.40*sinA)+landSH.sun.xyz*(tex*0.24);
+  let offset=normal*facing*(tex*0.36+tex*0.54*sinA)+landSH.sun.xyz*(tex*0.28);
   let p=landSH.lightView*vec4f(world-landSH.origin.xyz+offset,1.0);
   let uv=p.xy*vec2f(0.5,-0.5)+0.5;
   let fade=landShadowCover(p);
   if(fade<=0.0){return vec3f(1.0);}
   // Scale depth bias with shadow-map world texel size so coarse land boxes stay acne-free.
-  let refZ=min(p.z-max(0.08,tex*0.75)/max(landSH.sun.w,1.0),0.99999);
+  let refZ=min(p.z-max(0.09,tex*0.88)/max(landSH.sun.w,1.0),0.99999);
   let cloth=landClothShadow(uv,refZ);
   let nearRes=landNearShadowSample(world,normal,nl,facing,sinA);
   if(nearRes.y>=0.999){
@@ -831,13 +831,11 @@ fn sampleArchNormalMip(layer:i32,uv:vec2f,ddx:vec2f,ddy:vec2f)->vec4f{
 `;
 
 const ARCH_MATERIAL_PBR_FN = /* wgsl */ `
-struct ArchPBR{albedo:vec3f,normalOffset:vec3f,roughness:f32,ao:f32};
-fn sampleArchMaterialPBR(matIdx:i32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,scale:vec2f,lodFade:f32,instYaw:f32,grain:f32)->ArchPBR{
-  let evenLayer=matIdx*2;
-  let oddLayer=evenLayer+1;
+struct ArchUVFrame{uv:vec2f,ddx:vec2f,ddy:vec2f,tanU:vec3f,tanV:vec3f,isSlopedRoof:bool,isTop:bool,isWallX:bool,turned:bool,cY:f32,sY:f32};
+struct ArchPBR{albedo:vec3f,normalOffset:vec3f,roughness:f32,ao:f32,uv:vec2f,ddx:vec2f,ddy:vec2f,tanU:vec3f,tanV:vec3f};
+fn archMaterialFrame(matIdx:i32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,scale:vec2f,instYaw:f32,grain:f32)->ArchUVFrame{
   let relP=world-vec3f(LAND.domain.x,0.0,LAND.domain.y);
   let horizN=length(n.xz);
-  let wantNormal=lodFade>0.005;
   // Sloped roofs (terracotta barrel tiles matIdx==3 & palm thatch matIdx==5):
   // Project UVs directly onto the roof slope's horizontal eave tangent (tileTan) and down-slope fall-line (slopeT)
   // so barrel tile flutes and thatch courses run straight down every roof slope from ridge to eave.
@@ -851,44 +849,61 @@ fn sampleArchMaterialPBR(matIdx:i32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,scale:
   let bDy=vec3f(dy.x*cY-dy.z*sY,dy.y,dy.x*sY+dy.z*cY);
   let isTop=abs(bN.y)>0.88;
   let isWallX=abs(bN.x)>=abs(bN.z);
+  let axisX=vec3f(cY,0.0,-sY);
+  let axisZ=vec3f(sY,0.0,cY);
   var uv=vec2f(bP.x,-bP.y)*scale;
   var ddx=vec2f(bDx.x,-bDx.y)*scale;
   var ddy=vec2f(bDy.x,-bDy.y)*scale;
+  var tanU=axisX;
+  var tanV=vec3f(0.0,-1.0,0.0);
   if(isSlopedRoof){
     let slopeT=normalize(cross(tileTan,n));
     uv=vec2f(dot(relP,tileTan),dot(relP,slopeT))*scale;
     ddx=vec2f(dot(dx,tileTan),dot(dx,slopeT))*scale;
     ddy=vec2f(dot(dy,tileTan),dot(dy,slopeT))*scale;
+    tanU=tileTan;
+    tanV=slopeT;
   }else if(isTop){
     uv=vec2f(bP.x,bP.z)*scale;ddx=vec2f(bDx.x,bDx.z)*scale;ddy=vec2f(bDy.x,bDy.z)*scale;
+    tanU=axisX;tanV=axisZ;
   }else if(isWallX){
     uv=vec2f(bP.z,-bP.y)*scale;ddx=vec2f(bDx.z,-bDx.y)*scale;ddy=vec2f(bDy.z,-bDy.y)*scale;
+    tanU=axisZ;tanV=vec3f(0.0,-1.0,0.0);
   }
   // The planks of the timber texture lie along u. A post's grain is upright, and a beam's runs its length: where
   // the member is known to run the other way of this face (grain: 1 upright, 2 across the plot, 3 along it), the
   // texture is laid the other way.
   let turned=!isSlopedRoof&&((grain>0.5&&grain<1.5&&!isTop)||(grain>2.5&&isTop));
-  if(turned){uv=uv.yx;ddx=ddx.yx;ddy=ddy.yx;}
-  let bS=sampleArchLayerGrad(evenLayer,uv,ddx,ddy);
+  if(turned){
+    uv=uv.yx;ddx=ddx.yx;ddy=ddy.yx;
+    let tmpT=tanU;tanU=tanV;tanV=tmpT;
+  }
+  return ArchUVFrame(uv,ddx,ddy,tanU,tanV,isSlopedRoof,isTop,isWallX,turned,cY,sY);
+}
+fn sampleArchMaterialPBR(matIdx:i32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,scale:vec2f,lodFade:f32,instYaw:f32,grain:f32)->ArchPBR{
+  let evenLayer=matIdx*2;
+  let oddLayer=evenLayer+1;
+  let wantNormal=lodFade>0.005;
+  let f=archMaterialFrame(matIdx,world,n,dx,dy,scale,instYaw,grain);
+  let bS=sampleArchLayerGrad(evenLayer,f.uv,f.ddx,f.ddy);
   let albedo=pow(max(bS.rgb,vec3f(0.01)),vec3f(2.2));
-  if(!wantNormal){return ArchPBR(albedo,vec3f(0.0),bS.a,1.0);}
-  let nS=sampleArchNormalMip(oddLayer,uv,ddx,ddy);
+  if(!wantNormal){return ArchPBR(albedo,vec3f(0.0),bS.a,1.0,f.uv,f.ddx,f.ddy,f.tanU,f.tanV);}
+  let nS=sampleArchNormalMip(oddLayer,f.uv,f.ddx,f.ddy);
   var tn=nS.rgb*2.0-1.0;
   // Architectural PBR normal maps use OpenGL +Y=up (-v); swapping u<->v negates both swapped axes.
-  if(turned){tn=vec3f(-tn.y,-tn.x,tn.z);}
+  if(f.turned){tn=vec3f(-tn.y,-tn.x,tn.z);}
   let ao=mix(1.0,nS.a,lodFade);
   var normalOffset=vec3f(0.0);
-  if(isSlopedRoof){
-    let slopeT=normalize(cross(tileTan,n));
-    normalOffset=(tileTan*tn.x-slopeT*tn.y)*lodFade;
+  if(f.isSlopedRoof){
+    normalOffset=(f.tanU*tn.x-f.tanV*tn.y)*lodFade;
   }else{
     var localNOff=vec3f(tn.x,tn.y,0.0);
-    if(isTop){localNOff=vec3f(tn.x,0.0,-tn.y);}
-    else if(isWallX){localNOff=vec3f(0.0,tn.y,tn.x);}
+    if(f.isTop){localNOff=vec3f(tn.x,0.0,-tn.y);}
+    else if(f.isWallX){localNOff=vec3f(0.0,tn.y,tn.x);}
     localNOff*=lodFade;
-    normalOffset=vec3f(localNOff.x*cY+localNOff.z*sY,localNOff.y,-localNOff.x*sY+localNOff.z*cY);
+    normalOffset=vec3f(localNOff.x*f.cY+localNOff.z*f.sY,localNOff.y,-localNOff.x*f.sY+localNOff.z*f.cY);
   }
-  return ArchPBR(albedo,normalOffset,bS.a,ao);
+  return ArchPBR(albedo,normalOffset,bS.a,ao,f.uv,f.ddx,f.ddy,f.tanU,f.tanV);
 }
 // A roof's shade and its age, the same for a building's continuum (js/wgsl/city-continuum.js) and its pieces.
 fn cityRoofShade(root:vec4f,tone:f32)->f32{return 0.62+0.38*fract(tone*7.31+root.x*0.137+root.z*0.071);}
@@ -1115,7 +1130,7 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
     let typedBuilding=in.leafUV.y<-0.5;
     if(typedBuilding&&archMatIdx==1){archScale=vec2f(0.70,0.80);}
     let timberGrain=select(0.0,floor(in.leafUV.x+0.001),typedBuilding&&archMatIdx==0);
-    var pbr=ArchPBR(vec3f(0.5),vec3f(0.0),0.8,1.0);
+    var pbr=ArchPBR(vec3f(0.5),vec3f(0.0),0.8,1.0,vec2f(0.0),vec2f(0.0),vec2f(0.0),vec3f(1.0,0.0,0.0),vec3f(0.0,-1.0,0.0));
     if(in.kind.x<13.5||in.kind.x>=14.5){
       pbr=sampleArchMaterialPBR(archMatIdx,world,n,dx,dy,archScale,archLodFade,instYaw,timberGrain);
     }
@@ -1148,20 +1163,13 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       var mortarSelfAO=1.0;
       if(pomFadeA>0.01){
         let vA=normalize(F.camPos.xyz-world);
-        let aHoriz=length(n.xz);
-        let aRight=select(vec3f(1.0,0.0,0.0),vec3f(-n.z,0.0,n.x)/max(aHoriz,1e-4),aHoriz>0.08);
-        let aUp=normalize(cross(n,aRight));
-        let vAT=vec2f(dot(vA,aRight),dot(vA,aUp))/max(abs(dot(vA,n)),0.35);
-        let relA=world-vec3f(LAND.domain.x,0.0,LAND.domain.y);
-        let baseA=vec2f(dot(relA,aRight),dot(relA,aUp))*archScale;
+        let vAT=vec2f(dot(vA,pbr.tanU),dot(vA,pbr.tanV))/max(abs(dot(vA,n)),0.35);
         let hA0=clamp(pbr.ao,0.0,1.0);
-        let offA=clamp(vAT*(1.0-hA0)*0.022*pomFadeA,vec2f(-0.04),vec2f(0.04));
-        let bDxA=vec2f(dot(dx,aRight),dot(dx,aUp))*archScale;
-        let bDyA=vec2f(dot(dy,aRight),dot(dy,aUp))*archScale;
-        let pShift=sampleArchNormalMip(3,baseA+offA,bDxA,bDyA);
+        let offA=clamp(-vAT*archScale*(1.0-hA0)*0.024*pomFadeA,vec2f(-0.035),vec2f(0.035));
+        let pShift=sampleArchNormalMip(3,pbr.uv+offA,pbr.ddx,pbr.ddy);
         let hA1=clamp(pShift.a,0.0,1.0);
-        courseRelief=(hA1-0.55)*0.022*pomFadeA;
-        mortarSelfAO=mix(1.0,smoothstep(0.18,0.88,min(hA0,hA1)),0.48*pomFadeA);
+        courseRelief=(hA1-0.55)*0.020*pomFadeA;
+        mortarSelfAO=mix(1.0,smoothstep(0.18,0.88,min(hA0,hA1)),0.42*pomFadeA);
       }
       let stoneBase=pbr.albedo*mix(vec3f(0.76,0.75,0.72),liozWarmth,damp)*(0.96+detailA*0.06+detailB*0.03)*mortarSelfAO;
       let seaSplashH=clamp(select(0.75,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.04,0.35,2.2);

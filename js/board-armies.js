@@ -184,7 +184,7 @@ export async function createBoardArmies({
     const seedBuf = mkBuf(`${label} seeds`, seeds, B.STORAGE);
     const countedBuf = mkBuf(`${label} counted`, new Uint32Array([0, 1, 1, 0]), B.STORAGE | B.INDIRECT);
     const stepCfgBuf = mkBuf(`${label} step cfg`, new Float32Array(4), B.UNIFORM);
-    const clip = createCrewClipBatch(device, clipPipeline, body.standIn, bones, capacity, true);
+    const clip = createCrewClipBatch(device, clipPipeline, body.standIn, bones, capacity, true, true);
     const idleClip = clip.clips[0], walkClip = clip.clips[1];
     const idleRate = idleClip.frames / Math.max(idleClip.duration, 1e-3);
     const walkRate = walkClip.frames / Math.max(walkClip.duration, 1e-3);

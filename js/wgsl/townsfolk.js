@@ -205,9 +205,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       return;
     }
     let vSpot=wayAtOffset(w,0.0,0.0);
-    let vRight=vec2f(vSpot.forward.y,-vSpot.forward.x);
-    let sway=sin(vTime*0.26+w.phase*6.2831853)*0.16;
-    let vPos=vSpot.position+vec3f(vRight.x*sway,0.0,vRight.y*sway);
+    let vPos=vSpot.position;
     let vYaw=select(atan2(vSpot.forward.x,vSpot.forward.y),fate.heading,(fate.how&1u)!=0u);
     let vCell=townGridCell(vPos.xz);
     var vNext=TOWN_GRID_EMPTY;
@@ -366,11 +364,9 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
         return;
       }
       let vSpot=wayAtOffset(w,0.0,0.0);
-      let vRight=vec2f(vSpot.forward.y,-vSpot.forward.x);
-      let sway=sin(time*0.26+w.phase*6.2831853)*0.16;
-      let vPos=vSpot.position+vec3f(vRight.x*sway,0.0,vRight.y*sway);
+      let vPos=vSpot.position;
       let baseYaw=atan2(vSpot.forward.x,vSpot.forward.y);
-      var targetYaw=baseYaw+sin(time*0.37+w.phase*11.3)*0.12;
+      var targetYaw=baseYaw+sin(time*0.24+w.phase*11.3)*0.045;
       var bestCustD=5.5;
       let cap=worldBodies[WB_CAPTAIN_SLOT];
       if(cap.pos.w>0.01&&(u32(cap.dir.w+0.5)&WB_FLAG_ACTIVE)!=0u){
@@ -879,7 +875,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let model=w.flags&1u;
   let plain=crowd.clips[model*3u];let fright=crowd.clips[model*3u+1u];let fall=crowd.clips[model*3u+2u];
   var first=plain.z;var frames=plain.w;var frame=0.0;var looped=true;
-  let breathing=(time+w.phase*97.0)*${CLIP_FRAMES_PER_SECOND.toFixed(1)};
+  let breathing=(time+w.phase*97.0)*20.0;
   if(fate.mode==ABOUT){
     if(isMounted){
       let packedRide=(crowd.ride>>(model*16u))&65535u;

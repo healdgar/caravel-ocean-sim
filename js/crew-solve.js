@@ -11,6 +11,7 @@ import { applyCrewRealism, getCrewMixerMasks } from './crew-physics.js';
 import { applyCrewWounds, CREW_BROKEN_ANGLE, CREW_CRUSHED_SCALE, CREW_ARROW_LENGTH } from './crew-wounds.js';
 import { CREW_JOINT_NAMES } from './crew-skeleton.js';
 import { PROP_CONTINUUM_TOOLS, propContinuumTool } from './prop-continuum.js';
+import { LAND_IDLE_SWAY_SCALE } from './crew-clip-pose.js';
 
 // The published page is every module in one scope, so each name here says whose it is.
 const CREW_SOLVE_CLIPS = ['Idle', 'Walk', 'Brace'], CREW_SOLVE_RATE = 30;
@@ -35,8 +36,10 @@ function crewClipChannelAt(channel, seconds, out) {
 
 // Everything the pass needs of a rig, and the little JavaScript still needs of it, made once.
 const crewSolveRigs = new WeakMap();
-export function crewSolveRig(animator) {
-  if (crewSolveRigs.has(animator)) return crewSolveRigs.get(animator);
+const crewSolveCalmRigs = new WeakMap();
+export function crewSolveRig(animator, calmIdle = false) {
+  const cache = calmIdle ? crewSolveCalmRigs : crewSolveRigs;
+  if (cache.has(animator)) return cache.get(animator);
   const a = animator, joints = a.joints;
   if (joints.length !== CREW_SOLVE_JOINTS) throw Error('The crew pose pass expects a rig of ' + CREW_SOLVE_JOINTS + ' joints');
   // Every pose buffer holds the joints in the crew skeleton's order, js/crew-skeleton.js, and is read so elsewhere.
@@ -81,6 +84,39 @@ export function crewSolveRig(animator) {
     for (const channel of clip.channels) {
       if (channel.path === 'rotation') table.set(crewClipChannelAt(channel, seconds, q), (row * CREW_SOLVE_JOINTS + slots[channel.node]) * 4);
       else table.set(crewClipChannelAt(channel, seconds, t), (movesAt + row) * 4);
+    }
+  }
+  if (calmIdle && clips[0]?.name === 'Idle' && clips[0].keys > 1) {
+    const idleClip = clips[0], keys = idleClip.keys, w = LAND_IDLE_SWAY_SCALE, inv = 1 - w;
+    for (let slot = 0; slot < CREW_SOLVE_JOINTS; slot++) {
+      let mx = 0, my = 0, mz = 0, mw = 0;
+      for (let key = 0; key < keys; key++) {
+        const at = ((idleClip.first + key) * CREW_SOLVE_JOINTS + slot) * 4;
+        const qx = table[at], qy = table[at + 1], qz = table[at + 2], qw = table[at + 3];
+        const sgn = key > 0 && (mx * qx + my * qy + mz * qz + mw * qw) < 0 ? -1 : 1;
+        mx += qx * sgn; my += qy * sgn; mz += qz * sgn; mw += qw * sgn;
+      }
+      const len = Math.hypot(mx, my, mz, mw) || 1;
+      const meanQ = [mx / len, my / len, mz / len, mw / len];
+      for (let key = 0; key < keys; key++) {
+        const at = ((idleClip.first + key) * CREW_SOLVE_JOINTS + slot) * 4;
+        gltfSlerp(q, meanQ, table.subarray(at, at + 4), w);
+        table.set(q, at);
+      }
+    }
+    if (movedSlot >= 0) {
+      let tx = 0, ty = 0, tz = 0;
+      for (let key = 0; key < keys; key++) {
+        const at = (movesAt + idleClip.first + key) * 4;
+        tx += table[at]; ty += table[at + 1]; tz += table[at + 2];
+      }
+      tx /= keys; ty /= keys; tz /= keys;
+      for (let key = 0; key < keys; key++) {
+        const at = (movesAt + idleClip.first + key) * 4;
+        table[at] = tx * inv + table[at] * w;
+        table[at + 1] = ty * inv + table[at + 1] * w;
+        table[at + 2] = tz * inv + table[at + 2] * w;
+      }
     }
   }
 
@@ -133,7 +169,7 @@ export function crewSolveRig(animator) {
     return made;
   };
   const rig = { data, table, slots, bones, clips, feet, restPoints, bind };
-  crewSolveRigs.set(animator, rig);
+  cache.set(animator, rig);
   return rig;
 }
 
@@ -316,8 +352,8 @@ async function makeCrewSolver(device, shader) {
 // One batch of bodies on one rig, solved into `poses`, a buffer of one matrix a joint a pose. `add` writes down one
 // sailor's pose for this frame; `upload` says the writing is done; `encode` has the solver solve whatever is
 // waiting, this batch's and every other's.
-export function createCrewSolveBatch(device, solver, model, poses, capacity) {
-  const rig = crewSolveRig(model.animator), people = Math.max(1, capacity), room = people * CREW_STEPS_EACH + CREW_STEPS_SPARE;
+export function createCrewSolveBatch(device, solver, model, poses, capacity, calmIdle = false) {
+  const rig = crewSolveRig(model.animator, calmIdle), people = Math.max(1, capacity), room = people * CREW_STEPS_EACH + CREW_STEPS_SPARE;
   const orders = new Uint32Array(people * CREW_ORDER_WORDS), numbers = new Float32Array(orders.buffer), placings = new Uint32Array((people + 1) * 4);
   const placingBuffer = device.createBuffer({ label: 'crew pose places', size: placings.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const batch = { people, room, poses, orders, placings, placingBuffer, steps: null, ready: 0, entries: 0, placed: null }, recorder = createCrewPoseRecorder(model.animator, rig, batch, room);

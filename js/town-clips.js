@@ -4,7 +4,7 @@
 // from the same ragdoll that brings down a soldier or a sailor, run once here, so people in a street go down as
 // they do without any of it being worked out per body per frame.
 import { gltfQuatMultiply } from './gltf.js';
-import { CREW_CLIP_RATE } from './crew-clip-pose.js';
+import { CREW_CLIP_RATE, sampleCalmLandIdle } from './crew-clip-pose.js';
 import { applyArticulatedRagdollPose, initArticulatedRagdoll, stepArticulatedRagdoll } from './crew-physics.js';
 import { poseMoveBone, poseRotation, solveCrewLimb, turnBone } from './crew-pose.js';
 import { TOWN_COWER_FRAMES, TOWN_FALL_FRAMES, TOWN_FALL_RATE } from './wgsl/townsfolk.js';
@@ -270,7 +270,12 @@ export function bakeTownClips(a, { includeRide = false } = {}) {
   const keeper = (clip) => (frame) => palettes.set(a.palette, (layout[clip * 2] + frame) * JOINT_FLOATS);
   for (const [clip, name] of [[TOWN_CLIP_IDLE, 'Idle'], [TOWN_CLIP_WALK, 'Walk']]) {
     const duration = a.clips.get(name).duration, keep = keeper(clip);
-    for (let frame = 0; frame < lengths[clip]; frame++) { a.sample(name, frame / lengths[clip] * duration); keep(frame); }
+    for (let frame = 0; frame < lengths[clip]; frame++) {
+      const t = frame / lengths[clip] * duration;
+      if (clip === TOWN_CLIP_IDLE) sampleCalmLandIdle(a, t);
+      else a.sample(name, t);
+      keep(frame);
+    }
   }
   bakeRun(a, walk, a.clips.get('Walk').duration, keeper(TOWN_CLIP_RUN));
   const keepCower = keeper(TOWN_CLIP_COWER);

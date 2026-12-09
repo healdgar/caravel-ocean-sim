@@ -575,7 +575,9 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
     }
     ambient=0.38+0.30*max(nWorld.y,0.0);
     roughness=0.84;
-    if(landShadowCoverage(worldPos)>0.001){shadowVis=landShadowVisibility(worldPos,nWorld);}
+    // Offset card shadow lookup along normal + sun to absorb 8-bit cardGeoTex depth quantization and prevent diagonal self-shadow striping.
+    let cityShAt=worldPos+nWorld*max(0.18,baseR*0.026)+F.sunDir.xyz*max(0.26,baseR*0.036);
+    if(landShadowCoverage(cityShAt)>0.001){shadowVis=landShadowVisibility(cityShAt,nWorld);}
   }else if(tintMode==${CONTINUUM_CARD_TINT_VESSEL}u){
     let isSail=clamp(matFlag,0.0,1.0);
     let backlit=max(-nDotL,0.0)*0.45*isSail;

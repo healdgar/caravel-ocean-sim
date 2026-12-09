@@ -371,6 +371,12 @@ def try_load_external_material(lib_dir: Optional[Path], spec: Dict[str, object],
     return target
 
 
+# Materials composited OVER macro-patterned architectural/vessel textures (`land-materials-pbr.png` ashlar/tile/cobble
+# and `caravel-oak-albedo.webp`) MUST be strictly scale-free micro-surface grain (zero duplicate mortar joints,
+# barrel-tile grooves, cobble grids, or knotted pore speckles).
+OVERLAY_SCALE_FREE_SLUGS = frozenset({"oak_timber", "pedra_lioz", "terracotta_tile", "cobble_soil"})
+
+
 def synthesize_master_pbr_library(res: int, lib_dir: Optional[Path] = None) -> List[np.ndarray]:
     """
     Builds 12 seamless high-resolution (res x res x 8) physical PBR detail targets:
@@ -396,8 +402,15 @@ def synthesize_master_pbr_library(res: int, lib_dir: Optional[Path] = None) -> L
 
     for spec in MATERIAL_SPECS:
         mid = int(spec["id"])
-        ext = try_load_external_material(lib_dir, spec, res)
+        slug = str(spec["slug"])
+        ext = None if slug in OVERLAY_SCALE_FREE_SLUGS else try_load_external_material(lib_dir, spec, res)
         if ext is not None:
+            if slug == "weathered_deck":
+                # Keep NB3 straight wood fibers silky and speckle-free over `caravel-oak-albedo.webp`
+                ext[..., 0:3] *= 0.52
+                ext[..., 4:6] *= 0.72
+                ext[..., 6] *= 0.50
+                ext -= np.mean(ext, axis=(0, 1), keepdims=True)
             targets.append(ext)
             continue
 
@@ -422,31 +435,24 @@ def synthesize_master_pbr_library(res: int, lib_dir: Optional[Path] = None) -> L
             arch_nrm = (anx - np.mean(anx), any_ - np.mean(any_))
 
         # note: u = along primary tangent (grain / plank length), v = across grain!
-        if mid == 0:  # oak_timber: quarter-sawn Iberian white oak (early/latewood rings, open tyloses vessels, bright medullary rays)
-            warp = periodic_fbm(res, rng, 2, 14, 1.8, (3.5, 1.0)) * 0.08
-            rings = np.sin(2.0 * np.pi * (v * 11.0 + warp))
-            latewood = np.tanh(rings * 2.2) * 0.5 + 0.5  # dense glossy latewood bands
-            pore_noise = periodic_fbm(res, rng, 18, res // 3, 1.35, (6.5, 1.0))
-            vessels = np.clip(-pore_noise - 0.85, 0.0, 2.0) * (1.0 - latewood * 0.78)
-            rays = np.clip(periodic_fbm(res, rng, 6, 48, 1.5, (2.8, 0.35)) - 1.15, 0.0, 1.5)
-            fine_fibers = periodic_fbm(res, rng, 32, res // 2, 1.25, (8.0, 1.0)) * 0.06
-            height = latewood * 0.32 - vessels * 0.52 + rays * 0.14 + fine_fibers
-            nx, ny = height_to_normal_xy(height, strength=1.55)
-            alb_scalar = (latewood - 0.5) * 0.22 - vessels * 0.34 + rays * 0.20 + fine_fibers * 0.8
-            t[..., 0] = alb_scalar * 1.06
-            t[..., 1] = alb_scalar * 0.98
-            t[..., 2] = alb_scalar * 0.86
-            if oak_hp is not None:
-                # Rotate repo oak so grain runs along u (horizontal axis)
-                oak_rot = np.swapaxes(oak_hp, 0, 1)
-                t[..., 0:3] = 0.62 * t[..., 0:3] + 0.55 * oak_rot
-            if arch_alb_hp is not None:
-                t[..., 0:3] += 0.22 * arch_alb_hp
-            # Latewood & medullary rays are dense & glossy (-0.22 rough); open earlywood pores are matte (+0.14)
-            t[..., 3] = -(latewood - 0.5) * 0.26 - rays * 0.12 + vessels * 0.18
+        if mid == 0:  # oak_timber: scale-free quarter-sawn Iberian white oak micro-fibers (smooth continuous grain, satin latewood & medullary rays; zero pepper-dot pits or knots)
+            warp = periodic_fbm(res, rng, 2, 10, 1.85, (4.0, 1.0)) * 0.06
+            rings = np.sin(2.0 * np.pi * (v * 9.0 + warp))
+            latewood = np.tanh(rings * 1.8) * 0.5 + 0.5  # dense smooth latewood bands
+            fine_fibers = periodic_fbm(res, rng, 14, res // 4, 1.45, (10.0, 1.0))
+            micro_groove = np.clip(-fine_fibers - 1.25, 0.0, 1.2) * (1.0 - latewood * 0.75)
+            rays = np.clip(periodic_fbm(res, rng, 5, 32, 1.6, (3.2, 0.45)) - 1.25, 0.0, 1.2)
+            height = latewood * 0.24 + fine_fibers * 0.06 - micro_groove * 0.18 + rays * 0.10
+            nx, ny = height_to_normal_xy(height, strength=1.10)
+            alb_scalar = (latewood - 0.5) * 0.22 + fine_fibers * 0.055 - micro_groove * 0.10 + rays * 0.14
+            t[..., 0] = alb_scalar * 1.05
+            t[..., 1] = alb_scalar * 0.99
+            t[..., 2] = alb_scalar * 0.88
+            # Latewood & medullary rays catch satin sunlight (-0.20 rough); shallow earlywood grooves stay slightly matte (+0.10)
+            t[..., 3] = -(latewood - 0.5) * 0.22 - rays * 0.10 + micro_groove * 0.10
             t[..., 4], t[..., 5] = nx, ny
-            t[..., 6] = -vessels * 0.26 + (latewood - 0.5) * 0.05
-            t[..., 7] = (latewood - 0.5) * 0.35 + rays * 0.20 - vessels * 0.25
+            t[..., 6] = -micro_groove * 0.12 + (latewood - 0.5) * 0.04
+            t[..., 7] = (latewood - 0.5) * 0.36 + rays * 0.18 - micro_groove * 0.14
 
         elif mid == 1:  # pine_spar: oiled Baltic pine / spruce turned mast & yard (resinous golden latewood + linseed oil sheen)
             warp = periodic_fbm(res, rng, 2, 10, 1.9, (5.0, 1.0)) * 0.06
@@ -484,27 +490,22 @@ def synthesize_master_pbr_library(res: int, lib_dir: Optional[Path] = None) -> L
             t[..., 6] = -splinter_pore * 0.24
             t[..., 7] = (ridge - 0.5) * 0.32
 
-        elif mid == 3:  # pedra_lioz: Portuguese fossiliferous Pedra Lioz limestone (calcite crystal facets, stylolite veins, shell vugs)
-            cryst_a = periodic_fbm(res, rng, 16, res // 2, 1.15, (1.0, 1.0))
-            cryst_b = periodic_fbm(res, rng, 8, 96, 1.45, (1.2, 0.9))
-            stylolite = np.exp(-((periodic_fbm(res, rng, 3, 28, 1.6, (2.2, 0.8))) ** 2) * 28.0)
-            vugs = np.clip(-periodic_fbm(res, rng, 12, 120, 1.35) - 1.35, 0.0, 1.5)
-            calcite_sparkle = np.clip(cryst_a - 1.1, 0.0, 1.5)
-            height = cryst_b * 0.22 + cryst_a * 0.10 - stylolite * 0.28 - vugs * 0.55
-            nx, ny = height_to_normal_xy(height, strength=1.65)
-            tone = cryst_b * 0.08 + calcite_sparkle * 0.14 - stylolite * 0.18 - vugs * 0.30
+        elif mid == 3:  # pedra_lioz: pure scale-free fossiliferous Pedra Lioz limestone micro-grain (ZERO mortar joints!)
+            cryst_a = periodic_fbm(res, rng, 16, res // 2, 1.20, (1.0, 1.0))
+            cryst_b = periodic_fbm(res, rng, 6, 84, 1.50, (1.25, 0.9))
+            stylolite = np.exp(-((periodic_fbm(res, rng, 3, 24, 1.65, (2.2, 0.8))) ** 2) * 32.0)
+            vugs = np.clip(-periodic_fbm(res, rng, 14, 110, 1.40) - 1.45, 0.0, 1.3)
+            calcite_sparkle = np.clip(cryst_a - 1.15, 0.0, 1.4)
+            height = cryst_b * 0.18 + cryst_a * 0.09 - stylolite * 0.18 - vugs * 0.36
+            nx, ny = height_to_normal_xy(height, strength=1.35)
+            tone = cryst_b * 0.065 + calcite_sparkle * 0.11 - stylolite * 0.10 - vugs * 0.18
             t[..., 0] = tone * 1.04
             t[..., 1] = tone * 1.00
-            t[..., 2] = tone * 0.92
-            if arch_alb_hp is not None:
-                t[..., 0:3] = 0.65 * t[..., 0:3] + 0.45 * arch_alb_hp
-            # Cleaved calcite crystal faces glint sharply (-0.24 rough), vugs stay dusty matte (+0.14)
-            t[..., 3] = -calcite_sparkle * 0.24 + vugs * 0.16 + stylolite * 0.08
+            t[..., 2] = tone * 0.93
+            # Cleaved calcite crystal faces glint subtly (-0.22 rough), vugs stay dusty matte (+0.14)
+            t[..., 3] = -calcite_sparkle * 0.22 + vugs * 0.14 + stylolite * 0.06
             t[..., 4], t[..., 5] = nx, ny
-            if arch_nrm is not None:
-                t[..., 4] = 0.7 * t[..., 4] + 0.3 * arch_nrm[0]
-                t[..., 5] = 0.7 * t[..., 5] + 0.3 * arch_nrm[1]
-            t[..., 6] = -vugs * 0.28 - stylolite * 0.10
+            t[..., 6] = -vugs * 0.18 - stylolite * 0.06
 
         elif mid == 4:  # lime_stucco: hand-troweled colonial limewash plaster (sweeping trowel arcs, sand grit, hairline craze cracks)
             trowel = periodic_fbm(res, rng, 3, 22, 1.75, (1.8, 1.1))
@@ -527,24 +528,22 @@ def synthesize_master_pbr_library(res: int, lib_dir: Optional[Path] = None) -> L
             t[..., 6] = -craze * 0.22 - pinholes * 0.20
             t[..., 7] = burnish * 0.22
 
-        elif mid == 5:  # terracotta_tile: kiln-fired Iberian barrel telha (vitrified kiln glaze patches, grog temper grit, extrusion striae)
-            striae = periodic_fbm(res, rng, 14, 120, 1.35, (4.5, 1.0))
-            kiln_vit = periodic_fbm(res, rng, 2, 16, 1.8, (1.3, 1.0))
-            glaze = 1.0 / (1.0 + np.exp(-3.2 * (kiln_vit - 0.15)))
-            grog = np.clip(periodic_fbm(res, rng, 28, res // 2, 1.1) - 1.2, 0.0, 1.5)
-            spall_pit = np.clip(-periodic_fbm(res, rng, 10, 80, 1.4) - 1.4, 0.0, 1.4)
-            height = glaze * 0.18 + striae * 0.09 + grog * 0.16 - spall_pit * 0.42
-            nx, ny = height_to_normal_xy(height, strength=1.45)
-            t[..., 0] = (glaze - 0.45) * 0.14 + grog * 0.10 - spall_pit * 0.22 + striae * 0.04
-            t[..., 1] = (glaze - 0.45) * 0.08 + grog * 0.12 - spall_pit * 0.20 + striae * 0.04
-            t[..., 2] = (glaze - 0.45) * 0.04 + grog * 0.14 - spall_pit * 0.18 + striae * 0.03
-            if arch_alb_hp is not None:
-                t[..., 0:3] += 0.32 * arch_alb_hp
-            # Vitrified kiln-fired clay reflects the sky brightly (-0.26 rough)!
-            t[..., 3] = -(glaze - 0.45) * 0.30 + grog * 0.12 + spall_pit * 0.16
+        elif mid == 5:  # terracotta_tile: pure scale-free kiln-fired Iberian clay micro-grain (ZERO duplicate tile grooves!)
+            striae = periodic_fbm(res, rng, 14, 110, 1.40, (1.0, 4.5))
+            kiln_vit = periodic_fbm(res, rng, 3, 18, 1.80, (1.0, 1.3))
+            glaze = 1.0 / (1.0 + np.exp(-3.0 * (kiln_vit - 0.15)))
+            grog = np.clip(periodic_fbm(res, rng, 28, res // 2, 1.15) - 1.25, 0.0, 1.4)
+            spall_pit = np.clip(-periodic_fbm(res, rng, 12, 80, 1.45) - 1.45, 0.0, 1.2)
+            height = glaze * 0.14 + striae * 0.07 + grog * 0.14 - spall_pit * 0.30
+            nx, ny = height_to_normal_xy(height, strength=1.25)
+            t[..., 0] = (glaze - 0.45) * 0.10 + grog * 0.08 - spall_pit * 0.16 + striae * 0.03
+            t[..., 1] = (glaze - 0.45) * 0.06 + grog * 0.09 - spall_pit * 0.15 + striae * 0.03
+            t[..., 2] = (glaze - 0.45) * 0.03 + grog * 0.10 - spall_pit * 0.14 + striae * 0.02
+            # Vitrified kiln-fired clay reflects the sky subtly (-0.26 rough)!
+            t[..., 3] = -(glaze - 0.45) * 0.26 + grog * 0.11 + spall_pit * 0.14
             t[..., 4], t[..., 5] = nx, ny
-            t[..., 6] = -spall_pit * 0.26
-            t[..., 7] = striae * 0.24
+            t[..., 6] = -spall_pit * 0.18
+            t[..., 7] = striae * 0.22
 
         elif mid == 6:  # linen_canvas: unbleached plain-weave flax sailcloth (crisp over-under warp/weft crowns, flax slubs, inter-yarn AO)
             n_threads = 32.0
@@ -640,45 +639,22 @@ def synthesize_master_pbr_library(res: int, lib_dir: Optional[Path] = None) -> L
             t[..., 4], t[..., 5] = nx, ny
             t[..., 6] = -vesicles * 0.30 - fissure * 0.24
 
-        else:  # 11: cobble_soil: foot-polished granite setts, quartz/mica sparkle & recessed grit joints
-            # Jittered Voronoi-like sett facets on a periodic 6x6 lattice + fine mineral crystal grit
-            n_cells = 6
-            best_d1 = np.full((res, res), 99.0, dtype=np.float32)
-            best_d2 = np.full((res, res), 99.0, dtype=np.float32)
-            stone_tone = np.zeros((res, res), dtype=np.float32)
-            centers = rng.uniform(0.15, 0.85, size=(n_cells, n_cells, 2)).astype(np.float32)
-            tones = rng.uniform(-1.0, 1.0, size=(n_cells, n_cells)).astype(np.float32)
-            gu = u * n_cells
-            gv = v * n_cells
-            iu = np.floor(gu).astype(np.int32)
-            iv = np.floor(gv).astype(np.int32)
-            for dv_off in (-1, 0, 1):
-                for du_off in (-1, 0, 1):
-                    cu = (iu + du_off) % n_cells
-                    cv = (iv + dv_off) % n_cells
-                    px = (iu + du_off) + centers[cv, cu, 0] - gu
-                    py = (iv + dv_off) + centers[cv, cu, 1] - gv
-                    d = np.sqrt(px * px + py * py)
-                    swap = d < best_d1
-                    best_d2 = np.where(swap, best_d1, np.minimum(best_d2, d))
-                    best_d1 = np.where(swap, d, best_d1)
-                    stone_tone = np.where(swap, tones[cv, cu], stone_tone)
-            edge = np.clip((best_d2 - best_d1) * 2.8, 0.0, 1.0)
-            crown = np.tanh(edge * 2.2)
-            mica = np.clip(periodic_fbm(res, rng, 32, res // 2, 1.05) - 1.30, 0.0, 1.6)
-            grit = periodic_fbm(res, rng, 18, res // 2, 1.25)
-            height = crown * 0.44 + grit * 0.08 * (1.0 - crown * 0.5) + mica * 0.06
-            nx, ny = height_to_normal_xy(height, strength=1.65)
-            alb = (crown - 0.65) * 0.28 + stone_tone * 0.11 * crown + mica * 0.18 + grit * 0.06 * (1.0 - crown)
+        else:  # 11: cobble_soil: pure scale-free foot-polished granite & harbour mineral grit (ZERO duplicate cobble grid!)
+            mineral_a = periodic_fbm(res, rng, 8, 72, 1.45)
+            grit = periodic_fbm(res, rng, 22, res // 2, 1.20)
+            mica = np.clip(periodic_fbm(res, rng, 30, res // 2, 1.08) - 1.28, 0.0, 1.5)
+            wear_polish = 1.0 / (1.0 + np.exp(-2.8 * mineral_a))
+            pits = np.clip(-grit - 1.35, 0.0, 1.3)
+            height = wear_polish * 0.16 + grit * 0.08 + mica * 0.05 - pits * 0.26
+            nx, ny = height_to_normal_xy(height, strength=1.25)
+            alb = (wear_polish - 0.5) * 0.10 + mica * 0.15 + grit * 0.05 - pits * 0.16
             t[..., 0] = alb * 1.02
             t[..., 1] = alb * 1.00
             t[..., 2] = alb * 0.97
-            if arch_alb_hp is not None:
-                t[..., 0:3] = 0.72 * t[..., 0:3] + 0.32 * arch_alb_hp
-            # Foot-worn granite sett crowns gleam smoothly (-0.26 rough); sandy joints stay matte (+0.16)
-            t[..., 3] = -crown * 0.24 - mica * 0.14 + (1.0 - crown) * 0.18
+            # Foot-worn granite mineral facets gleam subtly (-0.20 rough); sandy micro-pits stay matte (+0.14)
+            t[..., 3] = -wear_polish * 0.18 - mica * 0.14 + pits * 0.15
             t[..., 4], t[..., 5] = nx, ny
-            t[..., 6] = -(1.0 - crown) * 0.30
+            t[..., 6] = -pits * 0.18
 
         # Enforce strict zero spatial mean on every channel so far-field average == identity!
         t -= np.mean(t, axis=(0, 1), keepdims=True)

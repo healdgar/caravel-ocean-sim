@@ -6,8 +6,12 @@ import { CREW_CLIP_POSE, CREW_SHOULDER_TURN } from './wgsl/crew.js';
 import { CREW_AFLOAT_LOOPS, poseCrewAfloat } from './crew-pose.js';
 import { poseCrewFingers } from './crew-physics.js';
 import { CREW_JOINT_COUNT } from './crew-skeleton.js';
+import { gltfSlerp } from './gltf.js';
 
 export const CREW_CLIP_RATE = 30;
+// Ashore standing humans (townsfolk, vendors, fort garrisons, land armies) retain subtle natural breathing without
+// the pronounced shipboard weight-shifting sway of the raw authored Idle clip.
+export const LAND_IDLE_SWAY_SCALE = 0.36;
 const CREW_JOINT_FLOATS = CREW_JOINT_COUNT * 16;
 const CREW_CLIPS = ['Idle', 'Walk'];
 // What a body's fourth number says of it: left alone, standing and walking by its first three, or a loop at its first.
@@ -18,9 +22,61 @@ export const CREW_SOLVED_LOOPS = CREW_AFLOAT_LOOPS.map(({ name, alive, duration,
   pose(animator, seconds) { animator.sample('Idle', 0); poseCrewAfloat(animator, alive, seconds); poseCrewFingers(animator, null, 0.22, 0.22); },
 }));
 
-export function bakeCrewClips(animator, rate = CREW_CLIP_RATE, loops = []) {
+const idleMeanCache = new WeakMap();
+function idleMeanPose(animator) {
+  let mean = idleMeanCache.get(animator);
+  if (mean) return mean;
+  const clip = animator.clips.get('Idle');
+  const count = animator.pose.length;
+  const samples = 24;
+  const meanT = Array.from({ length: count }, () => new Float32Array(3));
+  const meanR = Array.from({ length: count }, () => new Float32Array(4));
+  for (let i = 0; i < samples; i++) {
+    animator.sample('Idle', (i / samples) * clip.duration);
+    for (let n = 0; n < count; n++) {
+      const p = animator.pose[n], mt = meanT[n], mr = meanR[n];
+      mt[0] += p.t[0]; mt[1] += p.t[1]; mt[2] += p.t[2];
+      const sign = i > 0 && (mr[0] * p.r[0] + mr[1] * p.r[1] + mr[2] * p.r[2] + mr[3] * p.r[3]) < 0 ? -1 : 1;
+      mr[0] += p.r[0] * sign; mr[1] += p.r[1] * sign; mr[2] += p.r[2] * sign; mr[3] += p.r[3] * sign;
+    }
+  }
+  for (let n = 0; n < count; n++) {
+    const mt = meanT[n], mr = meanR[n];
+    mt[0] /= samples; mt[1] /= samples; mt[2] /= samples;
+    const len = Math.hypot(mr[0], mr[1], mr[2], mr[3]) || 1;
+    mr[0] /= len; mr[1] /= len; mr[2] /= len; mr[3] /= len;
+  }
+  mean = { t: meanT, r: meanR };
+  idleMeanCache.set(animator, mean);
+  return mean;
+}
+
+// Samples the authored Idle clip with its loop-mean sway damped to `swayScale` (keeping feet grounded and loop seamless).
+export function sampleCalmLandIdle(animator, seconds, swayScale = LAND_IDLE_SWAY_SCALE) {
+  const mean = idleMeanPose(animator);
+  animator.sample('Idle', seconds);
+  const w = Math.max(0, Math.min(1, swayScale));
+  const inv = 1 - w;
+  for (let n = 0; n < animator.pose.length; n++) {
+    const p = animator.pose[n], mt = mean.t[n], mr = mean.r[n];
+    p.t[0] = mt[0] * inv + p.t[0] * w;
+    p.t[1] = mt[1] * inv + p.t[1] * w;
+    p.t[2] = mt[2] * inv + p.t[2] * w;
+    gltfSlerp(p.r, mr, p.r, w);
+  }
+  animator.update();
+}
+
+export function bakeCrewClips(animator, rate = CREW_CLIP_RATE, loops = [], { calmIdle = false } = {}) {
   let total = 0;
-  const authored = CREW_CLIPS.map((name) => ({ name, duration: animator.clips.get(name).duration, rate, pose: (a, seconds) => a.sample(name, seconds) }));
+  const authored = CREW_CLIPS.map((name) => ({
+    name,
+    duration: animator.clips.get(name).duration,
+    rate,
+    pose: (name === 'Idle' && calmIdle)
+      ? (a, seconds) => sampleCalmLandIdle(a, seconds)
+      : (a, seconds) => a.sample(name, seconds),
+  }));
   const clips = [...authored, ...loops].map((clip) => {
     const frames = Math.max(1, Math.round(clip.duration * clip.rate)), first = total;
     total += frames;
@@ -40,10 +96,13 @@ export function crewClipFrame(clip, seconds) {
 }
 
 // `afloat` is whether anyone of this model can be in the water: a sailor can, and a villager ashore cannot.
+// `calmIdle` damps Idle sway for people standing on solid land (garrisons, ashore detachments, land armies).
 const bakedModels = new WeakMap();
-export function bakedCrewClips(device, model, afloat = true) {
-  if (bakedModels.has(model)) return bakedModels.get(model);
-  const { palettes, clips } = bakeCrewClips(model.animator, CREW_CLIP_RATE, afloat ? CREW_SOLVED_LOOPS : []);
+const bakedCalmModels = new WeakMap();
+export function bakedCrewClips(device, model, afloat = true, calmIdle = !afloat) {
+  const cache = calmIdle ? bakedCalmModels : bakedModels;
+  if (cache.has(model)) return cache.get(model);
+  const { palettes, clips } = bakeCrewClips(model.animator, CREW_CLIP_RATE, afloat ? CREW_SOLVED_LOOPS : [], { calmIdle });
   const paletteBuffer = device.createBuffer({ label: 'crew baked clips', size: palettes.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(paletteBuffer, 0, palettes);
   const info = device.createBuffer({ label: 'crew baked clip layout', size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -52,7 +111,7 @@ export function bakedCrewClips(device, model, afloat = true) {
   clips.forEach((clip, i) => layout.set([clip.first, clip.frames], i * 2));
   device.queue.writeBuffer(info, 0, layout);
   const baked = { clips, paletteBuffer, info };
-  bakedModels.set(model, baked);
+  cache.set(model, baked);
   return baked;
 }
 
@@ -63,8 +122,8 @@ export async function createCrewClipPipeline(device, shader) {
 
 // One batch of bodies, writing into `joints`. Set a body's clip times with `set`, or its place in a loop with
 // `loop`, or leave it off for one whose joints something else writes this frame.
-export function createCrewClipBatch(device, pipeline, model, joints, capacity, afloat = true) {
-  const { clips, paletteBuffer, info } = bakedCrewClips(device, model, afloat);
+export function createCrewClipBatch(device, pipeline, model, joints, capacity, afloat = true, calmIdle = !afloat) {
+  const { clips, paletteBuffer, info } = bakedCrewClips(device, model, afloat, calmIdle);
   const states = new Float32Array(Math.max(1, capacity) * 4);
   const stateBuffer = device.createBuffer({ label: 'crew clip times', size: states.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const group = device.createBindGroup({ label: 'crew clip pose', layout: pipeline.getBindGroupLayout(0), entries: [paletteBuffer, info, stateBuffer, joints].map((buffer, binding) => ({ binding, resource: { buffer } })) });

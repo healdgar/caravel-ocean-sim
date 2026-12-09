@@ -6686,7 +6686,9 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
   let sx = cross(dyW, nBase);
   let sy = cross(nBase, dxW);
   let det = dot(dxW, sx);
-  let invDet = sign(det) / max(abs(det), 1e-6);
+  let triAreaW = length(cross(dxW, dyW));
+  let bumpConf = smoothstep(0.08, 0.25, abs(det) / max(triAreaW, 1e-12));
+  let invDet = sign(det) / max(abs(det), max(triAreaW * 0.08, 1e-6));
 
   let timber = timberRaw * vec3f(1.02, 0.98, 0.88);
   let strakeEdge = min(fract(course), 1.0 - fract(course));
@@ -6712,7 +6714,8 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
 
   let plankedWall = !isGunwaleTube && (m == 15u || (m == 1u && abs(in.normalLocal.y) < 0.35));
   let woodJoin = select(select(0.0, deckCaulk * 0.85, m == 0u), max(seam, buttSeam * 0.8), plankedWall);
-  let woodBump = relief * 0.006 + grain * 0.00065 * (1.0 - smoothstep(0.0005, 0.004, oakFootprint)) - woodJoin * 0.0018 + castleRelief;
+  let grainFiltered = mix(0.5, grain, 1.0 - smoothstep(0.0004, 0.0018, oakFootprint));
+  let woodBump = relief * 0.00045 * (1.0 - smoothstep(0.0015, 0.006, oakFootprint)) - woodJoin * 0.0014 + castleRelief;
   let woodGrad = (dpdx(woodBump) * sx + dpdy(woodBump) * sy) * invDet;
 
   // Sail canvas 10-panel pillowing, seam puckering & reef-band relief
@@ -6732,14 +6735,14 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
   let tvWet = clamp((1.0 - smoothstep(0.0, 0.34, abs(in.world.y))) * select(0.0, 0.62, in.world.y < 1.6 && abs(in.normalLocal.x) > 0.22), 0.0, 0.85);
 
   var albedo = timber * boardHash;
-  var rough = clamp(0.86 + (0.2 - relief) * 0.20 + (grain - 0.5) * 0.08, 0.78, 0.95);
+  var rough = clamp(0.86 + (0.2 - relief) * 0.20 + (grainFiltered - 0.5) * 0.06, 0.78, 0.95);
   var metal = 0.0;
   var isSail = false;
   var isBunting = false;
   var emitGlow = vec3f(0.0);
 
   if (isWoodMat(m) || m == 28u) {
-    n = normalize(nBase - clamp(woodGrad, vec3f(-0.36), vec3f(0.36)));
+    n = normalize(nBase - clamp(woodGrad, vec3f(-0.14), vec3f(0.14)) * bumpConf);
   }
 
   if (m == 0u) {

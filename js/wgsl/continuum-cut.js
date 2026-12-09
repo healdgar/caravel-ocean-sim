@@ -267,7 +267,7 @@ fn continuumThinnedShare(model:u32,keep:f32)->f32 {
 // One corner of the far body at a step, on its way to where the next collapse takes it, grown along its normals by
 // what the collapses have taken off the outline, then posed. Its word is its triangle's; its normal and moments are
 // its vertex's, morphed with it.
-fn continuumFarCorner(record:ContinuumRecord,model:u32,chunk:u32,vertex:u32,step:u32,morph:f32)->ContinuumCorner {
+fn continuumFarCorner(record:ContinuumRecord,model:u32,chunk:u32,vertex:u32,step:u32,morph:f32,forShadow:bool)->ContinuumCorner {
   var out:ContinuumCorner;
   let triangle=chunk*${CONTINUUM_CHUNK_TRIANGLES}u+vertex/3u;
   out.shown=triangle<continuumStepWord(model,step,0u);
@@ -278,7 +278,8 @@ fn continuumFarCorner(record:ContinuumRecord,model:u32,chunk:u32,vertex:u32,step
   let a=continuumAncestor(model,continuumWord(at+vertex%3u),step);let b=continuumAncestor(model,a,next);
   let first=continuumType(model,${CONTINUUM_TYPE.chainVertices}u);
   let pa=continuumPointAt(model,first+a);let pb=continuumPointAt(model,first+b);
-  let grow=mix(bitcast<f32>(continuumStepWord(model,step,2u)),bitcast<f32>(continuumStepWord(model,next,2u)),morph);
+  // Silhouette inflation preserves far visual coverage, but must NEVER push shadow casters outward in front of crisp walls/roofs.
+  let grow=select(mix(bitcast<f32>(continuumStepWord(model,step,2u)),bitcast<f32>(continuumStepWord(model,next,2u)),morph),0.0,forShadow);
   out.vertex=first+a;
   let when=f32(step)+morph;
   let oa=continuumFarOptic(model,a,continuumFarAge(model,a,when));let ob=continuumFarOptic(model,b,continuumFarAge(model,b,when));
@@ -663,9 +664,10 @@ fn continuumTry(slot:u32,i:u32)->u32 {
           // thins away by the one hash the horizon thins by (continuumThin), a caster at a time as the texel grows.
           // One that stands on the ground casts by its height above it: lower than that error, its shadow lies
           // within its own footprint, however wide it spreads (a sward, a kerb, a flat stone).
-          let shadowTall=2.0*continuumTypeF(model,${CONTINUUM_TYPE.splatRy}u)*continuumStretch(record).y*record.place.w;
+          let rawShadowTall=continuumTypeF(model,${CONTINUUM_TYPE.splatRy}u);
+          let shadowTall=select(2.0*reach,2.0*rawShadowTall*continuumStretch(record).y*record.place.w,rawShadowTall>0.0);
           let shadowSpan=select(2.0*reach,min(2.0*reach,shadowTall),continuumFlagged(record,CONTINUUM_GROUNDED))/max(CONTINUUM_SHADOW_TEXELS*SH.texel.x,1e-5);
-          if(continuumView.counts.z!=0u&&(continuumFlagged(record,CONTINUUM_EXACT)||continuumThin(shadowSpan,record.tag.z*0x9e3779b9u+0x7f4a7c15u)>0.0)){
+          if(continuumView.counts.z!=0u&&(alone||isImportant||continuumThin(shadowSpan,record.tag.z*0x9e3779b9u+0x7f4a7c15u)>0.0)){
             let light=SH.lightView*vec4f(world-SH.origin.xyz,1.0);
             let r=reach*vec3f(length(vec3f(SH.lightView[0].x,SH.lightView[1].x,SH.lightView[2].x)),length(vec3f(SH.lightView[0].y,SH.lightView[1].y,SH.lightView[2].y)),length(vec3f(SH.lightView[0].z,SH.lightView[1].z,SH.lightView[2].z)));
             if(abs(light.x)<=1.0+r.x&&abs(light.y)<=1.0+r.y&&light.z>= -r.z&&light.z<=1.0+r.z){
@@ -1073,10 +1075,10 @@ fn continuumClipPulled(world:vec3f,pull:f32)->vec4f {
 }
 fn continuumClip(world:vec3f)->vec4f { return F.viewProj*vec4f(earthCurve(world+continuumShift()-F.camPos.xyz,F.camPos.y),1.0); }
 // A corner of a cluster or far-body entry as a material reads it, or false where the entry draws nothing there.
-fn continuumSurfaceOf(s:ptr<function,ContinuumSurface>,record:ContinuumRecord,what:u32,item:u32,vertex:u32,step:u32,morph:f32,lift:vec3f)->bool {
+fn continuumSurfaceOf(s:ptr<function,ContinuumSurface>,record:ContinuumRecord,what:u32,item:u32,vertex:u32,step:u32,morph:f32,lift:vec3f,forShadow:bool)->bool {
   var corner:ContinuumCorner;
   if(what==CONTINUUM_CLUSTER_ENTRY){corner=continuumClusterCorner(record,item,vertex);}
-  else{corner=continuumFarCorner(record,(*s).model,item,vertex,step,morph);}
+  else{corner=continuumFarCorner(record,(*s).model,item,vertex,step,morph,forShadow);}
   if(!corner.shown){return false;}
   (*s).local=corner.posed.position;(*s).world=continuumPlace(record,(*s).local)+lift;(*s).normal=continuumTurnNormal(record,corner.posed.normal);
   (*s).high=corner.high;(*s).word=corner.word;(*s).vertex=corner.vertex;(*s).wear=max(corner.posed.wear,continuumSurfaceWear(corner.vertex));
@@ -1156,7 +1158,7 @@ fn continuumVertex(vertex:u32,listed:ContinuumEntry,coarse:bool)->ContinuumVaryi
     let splat=continuumSplatCorner(record,continuumEye(),vertex,unpack2x16float(state.w).x);
     s.local=splat.local;s.world=splat.world+lift;s.normal=splat.toward;s.corner=splat.corner;pull=splat.pull;
     let body=continuumBodyOptic(s.model);s.optics=body.optics;s.albedo=body.albedo;
-  }else if(!continuumSurfaceOf(&s,record,what,item,vertex,state.y&65535u,bitcast<f32>(state.z),lift)){out.position=CONTINUUM_HIDDEN;return out;}
+  }else if(!continuumSurfaceOf(&s,record,what,item,vertex,state.y&65535u,bitcast<f32>(state.z),lift,false)){out.position=CONTINUUM_HIDDEN;return out;}
   out.world=s.world+vec3f(touched);
   out.normal=s.normal;out.optics=s.optics;
   out.splatCorner=select(vec2f(0.0),s.corner,what==CONTINUUM_SPLAT_ENTRY);
@@ -1207,8 +1209,10 @@ ${hook ? hook.wgsl() : ''}
   let state=continuumState(instance);
   var s:ContinuumSurface;
   s.instance=instance;s.what=what;s.model=continuumTypeOf(record);s.record=record;s.vertex=CONTINUUM_NO_VERTEX;
-  if(!continuumSurfaceOf(&s,record,what,item,vertex,state.y>>16u,0.0,continuumLift(state,false))){out.position=CONTINUUM_HIDDEN;return out;}
-  out.position=SH.lightView*vec4f(s.world-SH.origin.xyz+vec3f(touched),1.0);
+  if(!continuumSurfaceOf(&s,record,what,item,vertex,state.y>>16u,0.0,continuumLift(state,false),true)){out.position=CONTINUUM_HIDDEN;return out;}
+  // Recess coarse far-body shadow geometry slightly away from the sun so simplified diagonal triangle chords never self-shadow crisp sunlit walls/roofs.
+  let shFarPush=select(vec3f(0.0),-SH.sun.xyz*max(0.24,SH.texel.x*1.45),what==CONTINUUM_FAR_ENTRY);
+  out.position=SH.lightView*vec4f(s.world-SH.origin.xyz+shFarPush+vec3f(touched),1.0);
   out.normal=s.normal;
   let shRight=vec3f(SH.lightView[0].x,SH.lightView[1].x,SH.lightView[2].x);
   let shUp=vec3f(SH.lightView[0].y,SH.lightView[1].y,SH.lightView[2].y);
@@ -1257,7 +1261,7 @@ struct ContinuumVisibilityVarying {
   if(what==CONTINUUM_SPLAT_ENTRY){
     let splat=continuumSplatCorner(record,continuumEye(),vertex,unpack2x16float(state.w).x);
     s.local=splat.local;s.world=splat.world+lift;s.normal=splat.toward;s.corner=splat.corner;pull=splat.pull;
-  }else if(!continuumSurfaceOf(&s,record,what,item,vertex,state.y&65535u,bitcast<f32>(state.z),lift)){out.position=CONTINUUM_HIDDEN;return out;}
+  }else if(!continuumSurfaceOf(&s,record,what,item,vertex,state.y&65535u,bitcast<f32>(state.z),lift,false)){out.position=CONTINUUM_HIDDEN;return out;}
   // A thinned surface lets the eye through: it hides nothing behind it.
   if(s.thinned>0.0){out.position=CONTINUUM_HIDDEN;return out;}
   out.position=continuumClipPulled(s.world+vec3f(touched),pull);

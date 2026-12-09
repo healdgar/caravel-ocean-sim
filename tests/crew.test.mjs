@@ -262,8 +262,37 @@ test('crew animation mixer, sea-legs balance, 30-joint finger grip, gaze trackin
   assert.ok(Math.abs(sailor.phys.spineLeanX)>0.02||Math.abs(sailor.phys.spineLeanZ)>0.02,'sea-legs pendulum leans spine against ship roll');
   assert.ok(sailor.phys.armSpread>0.1,'lurching roll spreads arms for balance');
 
+  // Verify sea-legs counter-leans UPHILL (reducing world torso tilt) across all 4 headings for BOTH roll and pitch,
+  // and leans forward into positive forward surge acceleration.
+  const {stepCrewPhysicsState,applySeaLegsAndBreathing}=await import('../js/crew-physics.js');
+  const {boatRotate}=await import('../js/boat.js');
+  const a=model.animator,pNode=a.nodeIndex('pelvis'),hNode=a.nodeIndex('head');
+  for(const [label,yaw,tiltBoat] of [
+    ['roll yaw=0',0,{roll:0.25,pitch:0}],
+    ['roll yaw=PI',Math.PI,{roll:0.25,pitch:0}],
+    ['roll yaw=PI/2',Math.PI/2,{roll:0.25,pitch:0}],
+    ['roll yaw=-PI/2',-Math.PI/2,{roll:0.25,pitch:0}],
+    ['pitch yaw=0',0,{roll:0,pitch:0.25}],
+    ['pitch yaw=PI',Math.PI,{roll:0,pitch:0.25}],
+    ['pitch yaw=PI/2',Math.PI/2,{roll:0,pitch:0.25}],
+    ['pitch yaw=-PI/2',-Math.PI/2,{roll:0,pitch:0.25}],
+  ]){
+    a.sample('Idle',0);
+    const p0=a.world[pNode].subarray(12,15).slice(),h0=a.world[hNode].subarray(12,15).slice();
+    const probe={yaw,position:[0,1.5,0],scale:[1,1,1],walk:0};
+    for(let k=0;k<90;k++)stepCrewPhysicsState(probe,tiltBoat,1/60);
+    applySeaLegsAndBreathing(a,probe,tiltBoat);
+    const p1=a.world[pNode].subarray(12,15),h1=a.world[hNode].subarray(12,15);
+    const c=Math.cos(yaw),sn=Math.sin(yaw);
+    const toWorldTilt=(h,p)=>{const ax=h[0]-p[0],ay=h[1]-p[1],az=h[2]-p[2],out=[0,0,0];boatRotate(out,c*ax+sn*az,ay,-sn*ax+c*az,0,tiltBoat.pitch,tiltBoat.roll);return Math.hypot(out[0],out[2]);};
+    const before=toWorldTilt(h0,p0),after=toWorldTilt(h1,p1);
+    assert.ok(after<before*0.72,`${label} sea-legs must stabilize world torso tilt (${before.toFixed(3)} -> ${after.toFixed(3)})`);
+  }
+  const surgeProbe={yaw:Math.PI,position:[0,1.5,0],scale:[1,1,1],walk:0};
+  for(let k=0;k<90;k++)stepCrewPhysicsState(surgeProbe,{roll:0,pitch:0,surgeAcceleration:3.0},1/60);
+  assert.ok(surgeProbe.phys.spineLeanZ>0.12,`bow-facing sailor leans forward into +surgeAcceleration (${surgeProbe.phys.spineLeanZ.toFixed(3)})`);
+
   // Verify 30-joint finger curl & spring inertializer across state transitions
-  const a=model.animator;
   a.sample('Idle',sailor.time,'Walk',sailor.walkTime,sailor.walk);
   poseCrewWork(a,sailor,rollingBoat);
   applyCrewRealism(a,sailor,rollingBoat,1/60);

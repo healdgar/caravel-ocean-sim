@@ -686,33 +686,45 @@ export function stepCrewPhysicsState(s, boat, dt, company = null) {
   phys.prevHeaveVel = heaveVel;
   phys.prevLeewayVel = leewayVel;
 
-  // Exact 3D station coordinates on the moving hull: rx (beam), ry (height above waterline), rz (fore-aft)
+  // Exact 3D station coordinates on the moving hull: rx (beam), ry (height above waterline), rz (fore-aft).
+  // Under boatRotate (js/boat.js), +roll lifts +X (starboard) up and tilts ship +Y toward -X (port),
+  // and +pitch lifts -Z (bow) up and tilts ship +Y toward +Z (stern).
+  // World-up expressed in ship-local axes is g_up = (+sin(roll), cos(roll)*cos(pitch), -cos(roll)*sin(pitch)).
+  // Linear acceleration of deck station (rx, ry, rz) in ship-local axes:
+  //   a_x = -ry * rollAccel - rx * (rollRate^2 + yawRate^2) + swayAccel
+  //   a_z = +ry * pitchAccel - rz * (pitchRate^2 + yawRate^2) - surgeAccel
+  //   a_y = heaveAccel + rx * rollAccel - rz * pitchAccel
+  // To stay balanced (zero ankle torque under apparent gravity g - a_ship), a standing sailor leans ALONG
+  // u_eq = g_up + a_ship / g — uphill into roll/pitch and into linear/centripetal accelerations.
   const rx = s.position?.[0] ?? 0;
   const ry = s.position?.[1] ?? 1.5;
   const rz = s.position?.[2] ?? 0;
 
-  // Non-inertial apparent acceleration (divided by g=9.81) at the sailor's actual 3D station (rx, ry, rz):
-  // Includes gravity tilt + tangential whip (alpha x r) + centripetal (omega x (omega x r)) + linear hull surge/sway/heave
-  const tangLat = -ry * rollAccel + rx * (rollRate * rollRate + yawRate * yawRate) - swayAccel;
-  const tangFore = -ry * pitchAccel + rz * (pitchRate * pitchRate + yawRate * yawRate) + surgeAccel;
-  const vertGLoad = heaveAccel + rz * pitchAccel - rx * rollAccel;
+  const accelLat = -ry * rollAccel - rx * (rollRate * rollRate + yawRate * yawRate) + swayAccel;
+  const accelFore = ry * pitchAccel - rz * (pitchRate * pitchRate + yawRate * yawRate) - surgeAccel;
+  const vertGLoad = heaveAccel + rx * rollAccel - rz * pitchAccel;
 
-  const shipLatTilt = Math.sin(roll) + crewPhysClamp(tangLat / 9.81, -0.48, 0.48);
-  const shipForeTilt = -Math.sin(pitch) + crewPhysClamp(tangFore / 9.81, -0.42, 0.42);
+  const shipUpX = Math.sin(roll) + crewPhysClamp(accelLat / 9.81, -0.48, 0.48);
+  const shipUpZ = -Math.sin(pitch) + crewPhysClamp(accelFore / 9.81, -0.42, 0.42);
 
+  // Transform ship-local balance direction into actor-local axes (inverse of poseHullPoint's yaw rotation):
+  //   hullX = c*actorX + sn*actorZ, hullZ = -sn*actorX + c*actorZ
+  //   => actorX = c*hullX - sn*hullZ, actorZ = sn*hullX + c*hullZ
   const c = Math.cos(s.yaw ?? 0), sn = Math.sin(s.yaw ?? 0);
-  const localRightTilt = c * shipLatTilt - sn * shipForeTilt;
-  const localFwdTilt = sn * shipLatTilt + c * shipForeTilt;
+  const localUpX = c * shipUpX - sn * shipUpZ;
+  const localUpZ = sn * shipUpX + c * shipUpZ;
 
   const climbing = s.job && (s.job.kind === 'rig' || s.job.kind === 'lookout') && (s.job.rung ?? 0) > 0 && !s.job.lookoutAtStation;
   const scaleFactor = climbing ? 0.22 : s.job?.lookoutAtStation ? 0.55 : s.seatedPose ? 0.45 : 1.0;
-  const targetComX = crewPhysClamp(-localRightTilt * 0.12 * scaleFactor, -0.075, 0.075);
-  const targetComZ = crewPhysClamp(-localFwdTilt * 0.10 * scaleFactor, -0.065, 0.065);
+  // Positive +localUpX / +localUpZ shifts pelvis uphill over the uphill foot and counter-leans the spine
+  // upright in world space (applySeaLegsAndBreathing: +leanX -> -rz -> torso toward +X; +leanZ -> +rx -> torso toward +Z).
+  const targetComX = crewPhysClamp(localUpX * 0.12 * scaleFactor, -0.075, 0.075);
+  const targetComZ = crewPhysClamp(localUpZ * 0.10 * scaleFactor, -0.065, 0.065);
   const targetDropY = climbing || s.seatedPose
     ? 0
-    : crewPhysClamp(Math.max(0, vertGLoad * 0.012) + (Math.abs(localRightTilt) + Math.abs(localFwdTilt)) * 0.045, 0, 0.085);
-  const targetSpineX = crewPhysClamp(-localRightTilt * 0.62 * scaleFactor, -0.35, 0.35);
-  const targetSpineZ = crewPhysClamp(-localFwdTilt * 0.52 * scaleFactor + (s.walk ?? 0) * 0.08, -0.30, 0.30);
+    : crewPhysClamp(Math.max(0, vertGLoad * 0.012) + (Math.abs(localUpX) + Math.abs(localUpZ)) * 0.045, 0, 0.085);
+  const targetSpineX = crewPhysClamp(localUpX * 0.85 * scaleFactor, -0.40, 0.40);
+  const targetSpineZ = crewPhysClamp(localUpZ * 0.82 * scaleFactor + (s.walk ?? 0) * 0.08, -0.36, 0.36);
 
   const omega = 14.0, omega2 = omega * omega, damp = 2 * 0.78 * omega;
   const invDenom = 1 / (1 + damp * safeDt + omega2 * safeDt * safeDt);
@@ -725,17 +737,18 @@ export function stepCrewPhysicsState(s, boat, dt, company = null) {
 
   phys.spineVelX = (phys.spineVelX + omega2 * (targetSpineX - phys.spineLeanX) * safeDt) * invDenom;
   phys.spineVelZ = (phys.spineVelZ + omega2 * (targetSpineZ - phys.spineLeanZ) * safeDt) * invDenom;
-  phys.spineLeanX = crewPhysClamp(phys.spineLeanX + phys.spineVelX * safeDt, -0.38, 0.38);
-  phys.spineLeanZ = crewPhysClamp(phys.spineLeanZ + phys.spineVelZ * safeDt, -0.34, 0.34);
+  phys.spineLeanX = crewPhysClamp(phys.spineLeanX + phys.spineVelX * safeDt, -0.42, 0.42);
+  phys.spineLeanZ = crewPhysClamp(phys.spineLeanZ + phys.spineVelZ * safeDt, -0.38, 0.38);
 
   const lurch = crewPhysClamp(
-    Math.abs(rollRate) * 0.65 + Math.abs(roll) * 0.35 + Math.abs(tangLat) * 0.08 + Math.abs(vertGLoad) * 0.05,
+    Math.abs(rollRate) * 0.65 + Math.abs(roll) * 0.35 + Math.abs(accelLat) * 0.08 + Math.abs(vertGLoad) * 0.05,
     0,
     1,
   );
   phys.armSpread += (lurch - phys.armSpread) * (1 - Math.exp(-safeDt * 9));
 
-  let targetExertion = 0.16 + (s.walk ?? 0) * 0.32 + (s.brace ?? 0) * 0.25;
+  const onShip = Boolean(boat);
+  let targetExertion = (onShip ? 0.16 : 0.08) + (s.walk ?? 0) * 0.32 + (s.brace ?? 0) * 0.25;
   if (s.job?.stage === 'working' || s.job?.stage === 'ascending') {
     targetExertion = s.job.kind === 'boarding' ? 0.95 : s.job.lookoutAtStation ? 0.38 : 0.78;
   } else if (s.seatedPose) {
@@ -743,7 +756,7 @@ export function stepCrewPhysicsState(s, boat, dt, company = null) {
   }
   if ((s.firePanic ?? 0) > 0.15) targetExertion = Math.max(targetExertion, 0.92);
   phys.exertion += (targetExertion - phys.exertion) * (1 - Math.exp(-safeDt * 2.5));
-  const breathFreq = 1.65 + phys.exertion * 2.85;
+  const breathFreq = (onShip ? 1.65 : 1.15) + phys.exertion * (onShip ? 2.85 : 2.10);
   phys.breathPhase = (phys.breathPhase + safeDt * breathFreq) % (Math.PI * 2);
 
   const j = s.job;
@@ -982,8 +995,9 @@ export function applySeaLegsAndBreathing(a, s, boat = null) {
       flags |= 2;
       rise = [Math.cos(turn), Math.sin(turn), s.building.slopeX ?? 0, s.building.slopeZ ?? 0];
     }
+    const breathAmp = (boat ? 0.012 : 0.0065) + (phys.exertion ?? 0.2) * (boat ? 0.028 : 0.016);
     a.put(CREW_SOLVE_OP.seaLegs, flags, stance, (phys.comShiftX ?? 0) * stance, (phys.comShiftZ ?? 0) * stance, phys.comDropY ?? 0, ...rise,
-      phys.spineLeanX ?? 0, phys.spineLeanZ ?? 0, Math.sin(phys.breathPhase ?? 0), 0.012 + (phys.exertion ?? 0.2) * 0.028, held ? 0 : (phys.armSpread ?? 0) * 0.18);
+      phys.spineLeanX ?? 0, phys.spineLeanZ ?? 0, Math.sin(phys.breathPhase ?? 0), breathAmp, held ? 0 : (phys.armSpread ?? 0) * 0.18);
     return;
   }
   if (!hasExplicitFeet && m.pelvis >= 0 && m.footL >= 0 && m.footR >= 0 && (s.walk ?? 0) < 0.65) {
@@ -1030,7 +1044,7 @@ export function applySeaLegsAndBreathing(a, s, boat = null) {
 
   // 2. Spine Sea-Legs Counter-Lean & Exertion-Scaled Thoracic Breathing
   const breath = Math.sin(phys.breathPhase ?? 0);
-  const breathAmp = 0.012 + (phys.exertion ?? 0.2) * 0.028;
+  const breathAmp = (boat ? 0.012 : 0.0065) + (phys.exertion ?? 0.2) * (boat ? 0.028 : 0.016);
   const leanX = phys.spineLeanX ?? 0;
   const leanZ = phys.spineLeanZ ?? 0;
 

@@ -10,6 +10,7 @@ import { createPortDamageStore } from '../js/port-damage.js';
 import { bakeLandImpactDeformations, sampleVoronoiBlockCell } from '../js/part-assembly.js';
 import { CITY_BUILDING_TYPES, CITY_FAMILIES, CITY_TYPE, cityTypeTarget, compileCityBuildingType } from '../js/old-world-buildings.js';
 import { continuumKindsWGSL } from '../js/wgsl/continuum-kinds.js';
+import { CONTINUUM_BODY_HEAD, CONTINUUM_TYPE, continuumFinestClusters, packContinuumPieces } from '../js/continuum-format.js';
 
 const recordOf = (state, s) => state.records.subarray(s * FRACTURE_RECORD_FLOATS, (s + 1) * FRACTURE_RECORD_FLOATS);
 const NOWHERE = 1e6;
@@ -738,4 +739,26 @@ test('a plunging cannon shot breaks clean through a bastion\'s terreplein, and i
     const at = evaluateShardFlight(recordOf(state, s), NOWHERE, fracture.shards[s].centroid, [1, 1, 1]);
     assert.ok(at[1] < dcy - 3, `a broken slab falls from the terreplein (${dcy.toFixed(2)}) to the ground (${at[1].toFixed(2)})`);
   }
+});
+
+test('packContinuumPieces preserves real vertical/radial splat bounds so struck buildings keep casting shadows', () => {
+  const welded = {
+    position: new Float32Array([
+      -4, 0, -3,  4, 0, -3,  4, 10, -3,
+      -4, 0,  3,  4, 0,  3,  4, 10,  3,
+    ]),
+    normal: new Float32Array([
+      0, 0, -1,  0, 0, -1,  0, 0, -1,
+      0, 0,  1,  0, 0,  1,  0, 0,  1,
+    ]),
+    index: new Uint32Array([0, 1, 2, 3, 4, 5]),
+    part: new Uint32Array([1, 1, 1, 2, 2, 2]),
+  };
+  const clusters = continuumFinestClusters(welded);
+  const packed = packContinuumPieces({ triangles: 2, material: [0, 0, 0, 0] }, { welded, clusters });
+  const floats = new Float32Array(packed.words.buffer);
+  const rx = floats[CONTINUUM_BODY_HEAD + CONTINUUM_TYPE.splatRx];
+  const ry = floats[CONTINUUM_BODY_HEAD + CONTINUUM_TYPE.splatRy];
+  assert.ok(rx >= 4.9 && rx <= 5.1, `expected radial bound ~5.0 m, got ${rx}`);
+  assert.ok(ry >= 4.9 && ry <= 5.1, `expected vertical half-height ~5.0 m, got ${ry}`);
 });

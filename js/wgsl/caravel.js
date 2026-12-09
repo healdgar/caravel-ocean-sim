@@ -355,21 +355,26 @@ fn vesselSurvives(in:BoatVertex)->bool {
       castleFuttock=select(0.0,1.0-smoothstep(.038,.062,abs(fract(p.z/.62)-.5)),isCastleWall && hull.rig.w>2.5 && castleMoulding<.5);
       let castleRelief=(castleMoulding*.0024 + castleFuttock*.0018);
       join=select(deckCaulk*.85,max(seam,buttSeam*.8),plankedWall);
-      bump=relief*.0038 + grain*.00042*(1.0-smoothstep(.0005,.004,footprint)) - join*.0015 + castleRelief;
+      let grainFade=1.0-smoothstep(.0004,.0018,footprint);
+      grain=mix(0.5,grain,grainFade);
+      bump=relief*.00045*(1.0-smoothstep(.0015,.006,footprint)) - join*.0014 + castleRelief;
       ${damaged?'if(in.damage>0.05){bump+=smoothstep(0.05,0.45,clamp(in.damage,0.0,1.5))*gnoise(vec2f(p.z*28.0,p.y*165.0))*.016*(1.0-smoothstep(.002,.015,footprint));}':''}
     }
   }
   ${damaged?`// Timber stands raw and splintered around a hole, and whatever is seen through it lies in the dark of the hold.
   let holedTimber=u32(hullDamage.scale.w)>0u && vesselWoodMaterial(in.material,paintedWood);
   let holeRim=select(0.0,max(hullHoleRim(p),0.0),holedTimber);
-`:''}  let gradient = (dpdx(bump)*sx + dpdy(bump)*sy) / max(abs(det), 0.000001) * sign(det);
-  n = normalize(n - clamp(gradient,vec3f(-.24),vec3f(.24))*select(0.0,1.0,isWood));
+`:''}  let triArea=length(triangleNormal);
+  let bumpConf=smoothstep(0.08,0.25,abs(det)/max(triArea,1e-12));
+  let safeInvDet=sign(det)/max(abs(det),max(triArea*0.08,0.000001));
+  let gradient = (dpdx(bump)*sx + dpdy(bump)*sy) * safeInvDet;
+  n = normalize(n - clamp(gradient,vec3f(-.14),vec3f(.14))*bumpConf*select(0.0,1.0,isWood));
   var iron:VesselIronSurface;
   if(isIron){iron=vesselIronSurface(materialPoint,materialFootprint,vesselAirFilm(wet.y));}
   // Derivatives remain outside material-dependent control flow. They use the
   // same surface-gradient frame as timber but a separate, filtered cast relief.
-  let ironGradient=(dpdx(iron.relief)*sx+dpdy(iron.relief)*sy)/max(abs(det),0.000001)*sign(det);
-  if(isIron){n=normalize(n-clamp(ironGradient,vec3f(-.18),vec3f(.18)));}
+  let ironGradient=(dpdx(iron.relief)*sx+dpdy(iron.relief)*sy)*safeInvDet;
+  if(isIron){n=normalize(n-clamp(ironGradient,vec3f(-.16),vec3f(.16))*bumpConf);}
   var albedo = timber * vec3f(1.02,.98,.88);
   var rough = clamp(.64 + (.2-relief)*.14 + (grain-.5)*.06,.54,.78); var metal = 0.0;
   let canvasDepth = select(1.0, canvasThickness(in.uv, in.material), !vesselWaterCapture) * canvasWetDepth(wet.x);

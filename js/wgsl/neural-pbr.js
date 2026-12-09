@@ -398,13 +398,13 @@ export function withNeuralPbrVessel(source, { group = 0, latentBinding = 16, wei
       let npbrBasis = neuralPbrTangentBasis(n, npbrHintT);
       let npbr = evalNeuralPbr(npbrMatId, npbrUV, npbrDuDx, npbrDuDy, npbrCamDist, npbrMask * (1.0 - wet.x * 0.25));
       let npbrIsWood = npbrMatId <= 2u;
-      let npbrAlbedoWeight = select(1.0, 0.45, paintedWood && !isCopper && !isGilt);
-      let npbrNormalWeight = select(1.0, 0.78, paintedWood && !isCopper && !isGilt) * select(1.0, 0.58, npbrIsWood);
+      let npbrAlbedoWeight = select(1.0, 0.45, paintedWood && !isCopper && !isGilt) * select(1.0, 0.42, npbrIsWood);
+      let npbrNormalWeight = select(1.0, 0.78, paintedWood && !isCopper && !isGilt) * select(1.0, 0.56, npbrIsWood);
       let npbrRoughScale = select(1.0, 0.62, npbrIsWood);
       albedo = clamp(albedo * mix(vec3f(1.0), npbr.albedoMul, npbrAlbedoWeight), vec3f(0.004), vec3f(0.98));
       rough = clamp(rough + npbr.roughDelta * npbrRoughScale * (1.0 - wet.x * 0.55), 0.06, 0.98);
       n = applyNeuralPbrNormal(n, npbrBasis, npbr.normalTS * npbrNormalWeight * (1.0 - wet.x * 0.35));
-      npbrCavityAO = npbr.cavityAO;
+      npbrCavityAO = mix(1.0, npbr.cavityAO, select(1.0, 0.45, npbrIsWood));
       npbrAniso = npbr.aniso;
       npbrT = npbrBasis[0];
     }
@@ -664,28 +664,49 @@ export function withNeuralPbrCity(source, opts = {}) {
         npbrWeight = 0.78;
       }
       if (npbrWeight > 0.002) {
-        let horizFace = abs(n.y) > 0.65;
-        let wallAlongX = abs(n.z) >= abs(n.x);
-        var npbrUV = select(select(vec2f(world.z, world.y), vec2f(world.x, world.y), wallAlongX), world.xz, horizFace);
-        var npbrDuDx = select(select(vec2f(dx.z, dx.y), vec2f(dx.x, dx.y), wallAlongX), dx.xz, horizFace);
-        var npbrDuDy = select(select(vec2f(dy.z, dy.y), vec2f(dy.x, dy.y), wallAlongX), dy.xz, horizFace);
-        var npbrHint = select(select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), wallAlongX), vec3f(1.0, 0.0, 0.0), horizFace);
+        let npbrYaw = select(clamp((fract(in.kind.x) - 0.02) / 0.46, 0.0, 1.0) * PI, 0.0, in.kind.x >= 19.5);
+        let npbrCY = cos(npbrYaw);
+        let npbrSY = sin(npbrYaw);
+        let npbrRel = world - vec3f(LAND.domain.x, 0.0, LAND.domain.y);
+        let npbrBP = vec3f(npbrRel.x * npbrCY - npbrRel.z * npbrSY, world.y, npbrRel.x * npbrSY + npbrRel.z * npbrCY);
+        let npbrBN = vec3f(n.x * npbrCY - n.z * npbrSY, n.y, n.x * npbrSY + n.z * npbrCY);
+        let npbrBDx = vec3f(dx.x * npbrCY - dx.z * npbrSY, dx.y, dx.x * npbrSY + dx.z * npbrCY);
+        let npbrBDy = vec3f(dy.x * npbrCY - dy.z * npbrSY, dy.y, dy.x * npbrSY + dy.z * npbrCY);
+        let npbrAxisX = vec3f(npbrCY, 0.0, -npbrSY);
+        let npbrAxisZ = vec3f(npbrSY, 0.0, npbrCY);
+        let horizFace = abs(npbrBN.y) > 0.88;
+        let wallAlongX = abs(npbrBN.z) >= abs(npbrBN.x);
+        let npbrHorizN = length(n.xz);
+        let npbrSlopedRoof = (npbrMat == 5u || npbrMat == 7u) && abs(n.y) > 0.15 && abs(n.y) < 0.96 && npbrHorizN > 0.08;
+        var npbrUV = select(select(vec2f(npbrBP.z, -npbrBP.y), vec2f(npbrBP.x, -npbrBP.y), wallAlongX), npbrBP.xz, horizFace);
+        var npbrDuDx = select(select(vec2f(npbrBDx.z, -npbrBDx.y), vec2f(npbrBDx.x, -npbrBDx.y), wallAlongX), npbrBDx.xz, horizFace);
+        var npbrDuDy = select(select(vec2f(npbrBDy.z, -npbrBDy.y), vec2f(npbrBDy.x, -npbrBDy.y), wallAlongX), npbrBDy.xz, horizFace);
+        var npbrHint = select(select(npbrAxisZ, npbrAxisX, wallAlongX), npbrAxisX, horizFace);
+        if (npbrSlopedRoof) {
+          let npbrTileTan = vec3f(-n.z, 0.0, n.x) / max(npbrHorizN, 1e-4);
+          let npbrSlopeT = normalize(cross(npbrTileTan, n));
+          npbrUV = vec2f(dot(npbrRel, npbrTileTan), dot(npbrRel, npbrSlopeT));
+          npbrDuDx = vec2f(dot(dx, npbrTileTan), dot(dx, npbrSlopeT));
+          npbrDuDy = vec2f(dot(dy, npbrTileTan), dot(dy, npbrSlopeT));
+          npbrHint = npbrTileTan;
+        }
         let npbrTimberGrain = select(0.0, floor(in.leafUV.x + 0.001), in.leafUV.y < -0.5 && in.kind.x >= 9.5 && in.kind.x < 10.5);
-        let npbrTurnedTimber = (npbrMat == 0u || npbrMat == 2u) && ((npbrTimberGrain > 0.5 && npbrTimberGrain < 1.5 && !horizFace) || (npbrTimberGrain > 2.5 && horizFace));
+        let npbrTurnedTimber = !npbrSlopedRoof && (npbrMat == 0u || npbrMat == 2u) && ((npbrTimberGrain > 0.5 && npbrTimberGrain < 1.5 && !horizFace) || (npbrTimberGrain > 2.5 && horizFace));
         if (npbrTurnedTimber) {
           npbrUV = npbrUV.yx;
           npbrDuDx = npbrDuDx.yx;
           npbrDuDy = npbrDuDy.yx;
-          npbrHint = select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), horizFace);
+          npbrHint = select(vec3f(0.0, 1.0, 0.0), npbrAxisZ, horizFace);
         }
         landNpbrGloss = clamp(NPBR.params.z, 0.0, 1.5) * clamp(NPBR.params.x, 0.0, 1.5) * (1.0 - smoothstep(NPBR.params.w * 0.55, NPBR.params.w, npbrCamDist));
         let npbr = evalNeuralPbr(npbrMat, npbrUV, npbrDuDx, npbrDuDy, npbrCamDist, npbrWeight);
         let npbrBasis = neuralPbrTangentBasis(n, npbrHint);
         let npbrIsWood = npbrMat <= 2u;
-        albedo = clamp(albedo * npbr.albedoMul, vec3f(0.005), vec3f(0.98));
-        roughness = clamp(roughness + npbr.roughDelta * select(1.0, 0.60, npbrIsWood), 0.08, 0.98);
-        ambientVisibility = clamp(ambientVisibility * npbr.cavityAO, 0.05, 1.0);
-        n = applyNeuralPbrNormal(n, npbrBasis, npbr.normalTS * select(1.0, 0.55, npbrIsWood));
+        let npbrAlbScale = select(0.75, 0.45, npbrIsWood);
+        albedo = clamp(albedo * mix(vec3f(1.0), npbr.albedoMul, npbrAlbScale), vec3f(0.005), vec3f(0.98));
+        roughness = clamp(roughness + npbr.roughDelta * select(0.85, 0.58, npbrIsWood), 0.08, 0.98);
+        ambientVisibility = clamp(ambientVisibility * mix(1.0, npbr.cavityAO, select(0.70, 0.48, npbrIsWood)), 0.05, 1.0);
+        n = applyNeuralPbrNormal(n, npbrBasis, npbr.normalTS * select(0.82, 0.48, npbrIsWood));
       }
     }
   }`,
@@ -807,12 +828,14 @@ export function withNeuralPbrTradeVessels(source, { group = 1, latentBinding = 3
   if (npbrMask > 0.002 && NPBR.params.x > 0.04 && npbrCamDist < NPBR.params.w * 0.92) {
     let npbrBasis = neuralPbrTangentBasis(n, npbrHintT);
     let npbr = evalNeuralPbr(npbrMatId, npbrUV, npbrDuDx, npbrDuDy, npbrCamDist, npbrMask * (1.0 - tvWet * 0.25));
-    let npbrAlbedoWeight = select(1.0, 0.45, tvPaintedWood);
-    let npbrNormalWeight = select(1.0, 0.78, tvPaintedWood);
+    let npbrIsWood = npbrMatId <= 2u;
+    let npbrAlbedoWeight = select(1.0, 0.45, tvPaintedWood) * select(1.0, 0.42, npbrIsWood);
+    let npbrNormalWeight = select(1.0, 0.78, tvPaintedWood) * select(1.0, 0.56, npbrIsWood);
+    let npbrRoughScale = select(1.0, 0.62, npbrIsWood);
     albedo = clamp(albedo * mix(vec3f(1.0), npbr.albedoMul, npbrAlbedoWeight), vec3f(0.004), vec3f(0.98));
-    rough = clamp(rough + npbr.roughDelta * (1.0 - tvWet * 0.55), 0.06, 0.98);
+    rough = clamp(rough + npbr.roughDelta * npbrRoughScale * (1.0 - tvWet * 0.55), 0.06, 0.98);
     n = applyNeuralPbrNormal(n, npbrBasis, npbr.normalTS * npbrNormalWeight * (1.0 - tvWet * 0.35));
-    npbrCavityAO = npbr.cavityAO;
+    npbrCavityAO = mix(1.0, npbr.cavityAO, select(1.0, 0.45, npbrIsWood));
     npbrAniso = npbr.aniso;
     npbrT = npbrBasis[0];
   }

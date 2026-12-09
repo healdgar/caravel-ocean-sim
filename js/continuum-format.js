@@ -290,7 +290,18 @@ export function continuumPiecesFar() {
   };
 }
 export function packContinuumPieces(packing, { welded, clusters }) {
-  return packContinuumBody({ ...packing, flags: (packing.flags ?? 0) | CONTINUUM_TYPE_PIECES, splat: undefined }, { welded, clusters, far: continuumPiecesFar() });
+  // Compute real vertical/radial bounds from the pieces' mesh so grounded fractured buildings keep their true shadowSpan.
+  const P = welded.position, low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < P.length; i += 3) {
+    for (let k = 0; k < 3; k++) { low[k] = Math.min(low[k], P[i + k]); high[k] = Math.max(high[k], P[i + k]); }
+  }
+  const hasPts = Number.isFinite(low[0]);
+  const splat = hasPts ? {
+    rx: Math.max(0.5 * Math.hypot(high[0] - low[0], high[2] - low[2]), 0.1),
+    ry: Math.max(0.5 * (high[1] - low[1]), 0.1),
+    centre: [0.5 * (low[0] + high[0]), 0.5 * (low[1] + high[1]), 0.5 * (low[2] + high[2])],
+  } : { rx: 0, ry: 0, centre: [0, 0, 0] };
+  return packContinuumBody({ ...packing, flags: (packing.flags ?? 0) | CONTINUUM_TYPE_PIECES, splat }, { welded, clusters, far: continuumPiecesFar() });
 }
 // A body of pieces' finest level, made in the page the moment the pieces are cut: each piece's triangles in clusters
 // of at most CONTINUUM_CLUSTER_TRIANGLES, ordered along the piece's longest side, every one a root of error 0. The

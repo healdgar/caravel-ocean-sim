@@ -2425,7 +2425,7 @@ export function stepFortGarrison(garrison, dt = 0, wind = 0, dateMs = null) {
   const ox = garrison.origin[0], oy = garrison.origin[1], oz = garrison.origin[2];
   const blend = 1 - Math.exp(-dt * 8);
   for (const s of garrison.soldiers) {
-    s.time += dt;
+    s.time += dt * 0.68;
     const inst = s.building;
     const dmg = inst?.damageState;
     // Men who come into being on a ruin fell with it while nobody was there: they lie where it left them, unheard.
@@ -2721,7 +2721,7 @@ export async function createFortSoldiers({
   const continuumVariant = (b, body) => {
     if (indigenousBatchCache.has(body)) return indigenousBatchCache.get(body);
     const model = body.standIn;
-    const entry = { model, body, clip: createCrewClipBatch(device, clipPipeline, model, b.bones, most, false), solve: createCrewSolveBatch(device, solver, model, b.bones, most), soldierCut: fortCut(b, body, most) };
+    const entry = { model, body, clip: createCrewClipBatch(device, clipPipeline, model, b.bones, most, false, true), solve: createCrewSolveBatch(device, solver, model, b.bones, most, true), soldierCut: fortCut(b, body, most) };
     indigenousBatchCache.set(body, entry);
     return entry;
   };
@@ -2747,11 +2747,11 @@ export async function createFortSoldiers({
     const actor = buffer('fort crew transforms', actors, B.STORAGE);
     const mainResources = [{ buffer: frameUBO }, { buffer: fortHullUBO }, { buffer: bones }, { buffer: actor }, transView, sampClamp, envCubeView, { buffer: sunVisBuf }, { buffer: dryMoistureBuf }, skyView, { binding: 13, resource: captainTexView }, { binding: 14, resource: captainSampler }];
     if (isIndigenousBatch) return { model: null, body: null, isIndigenousBatch, people: [], soldiers: 0, actors, bones, actor, mainResources, clip: null, solve: null, soldierCut: null, captainClip: null, captainSolve: null };
-    const clip = createCrewClipBatch(device, clipPipeline, model, bones, most, true);
-    const captainClip = createCrewClipBatch(device, clipPipeline, captainModel, bones, most);
+    const clip = createCrewClipBatch(device, clipPipeline, model, bones, most, true, true);
+    const captainClip = createCrewClipBatch(device, clipPipeline, captainModel, bones, most, true, true);
     // A soldier near enough to see his hands is solved on the GPU, straight into the joints he is drawn from.
-    const solve = createCrewSolveBatch(device, solver, model, bones, most);
-    const captainSolve = createCrewSolveBatch(device, solver, captainModel, bones, most);
+    const solve = createCrewSolveBatch(device, solver, model, bones, most, true);
+    const captainSolve = createCrewSolveBatch(device, solver, captainModel, bones, most, true);
     const b = { model, isIndigenousBatch, people: [], soldiers: 0, actors, bones, actor, mainResources, clip, captainClip, solve, captainSolve, body: bodies[i] };
     return Object.assign(b, { soldierCut: fortCut(b, bodies[i], most), captainCut: fortCut(b, bodies[2], Math.min(MAX_FORT_CAPTAINS_PER_BATCH, most)) });
   });
