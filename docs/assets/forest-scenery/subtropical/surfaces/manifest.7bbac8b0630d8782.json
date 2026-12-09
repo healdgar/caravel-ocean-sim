@@ -1,0 +1,623 @@
+{
+ "format": "waterworld.forest-surfaces",
+ "version": 1,
+ "materialContract": "gene-surfaces-v3",
+ "sharpen": 1.0,
+ "encoder": "builtin",
+ "families": [
+  {
+   "width": 512,
+   "height": 1024,
+   "levels": 11,
+   "layers": [
+    {
+     "material": 0,
+     "name": "bark",
+     "sources": {
+      "albedo": "dd15f6821c47c37f111f38b14119f0502d31c9011721ccdbbdf8821393c33dd2",
+      "normal": "1e97a65f36f16dd4f0193336fa4d9b8641b5c7dd8fc9635f6c0a167c102f1d3c",
+      "roughnessMap": "c2777d10a78efd569b4e667a67b1d71215f32d73cac06eef45b36f59dad6fc6a"
+     },
+     "coverage": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "terminal": [
+      0.309951,
+      0.307711,
+      0.29594,
+      1.0
+     ]
+    },
+    {
+     "material": 5,
+     "name": "bark",
+     "sources": {
+      "albedo": "b81d60451b698de2bc5f0dfce4d6e1e9a104526183e5b93641d517ca9456262c",
+      "normal": "fc70cee8d30d2d0a4f62bfc22404ef2e1baee96da156c4125f09f4bfca9ae339",
+      "roughnessMap": "babb3a604dcbee48b7f361eff404a06ea97b24025cfef2fff38c38dee7efa6cd"
+     },
+     "coverage": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "terminal": [
+      0.215019,
+      0.172405,
+      0.135925,
+      1.0
+     ]
+    },
+    {
+     "material": 10,
+     "name": "bark",
+     "sources": {
+      "albedo": "de7542d2a2f6a154014da295c478ece1184ef80ff19f5bf24017ae056a991d0b",
+      "normal": "77a9e87598e090d3cfef4cfc2c8df349674d13f8953d6a8373cce28af8d1baa0",
+      "roughnessMap": "ec9f3ed41d8364dd66702c6a047b4f078e5c7e648bb07e93eeced0958e5f4309"
+     },
+     "coverage": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "terminal": [
+      0.359926,
+      0.387879,
+      0.300803,
+      1.0
+     ]
+    },
+    {
+     "material": 15,
+     "name": "bark",
+     "sources": {
+      "albedo": "3a63c6630648ab3329345f16ff92fbac18f7ad4e7a5c28a65c6c188f8709840f",
+      "normal": "124b4fd4b7860bca48d7c4056bbcb17c34c14454fe04d10637b6cc936fde1fab",
+      "roughnessMap": "f561c672a055536b6932f8bff59f4306523a4dbfe0144250795e3db1aea17d4b"
+     },
+     "coverage": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "terminal": [
+      0.194513,
+      0.136544,
+      0.109848,
+      1.0
+     ]
+    }
+   ],
+   "files": {
+    "bc7": {
+     "albedo": {
+      "bytes": 2796352,
+      "sha256": "1821fdc7067ca61af1808482ff2eb5fe97f4f76fa433deab9c6991a02fda4991",
+      "gzip": {
+       "file": "family-0-albedo.bc7.bin.gz",
+       "bytes": 2449169,
+       "sha256": "e74e2486a029afdc9fd64b01823f440ca38ae2226f053417a05d3887a072d6a7"
+      }
+     },
+     "detail": {
+      "bytes": 2796352,
+      "sha256": "112fe838a3ab777ae29e72d10b9fd1cc703189d9875ce0aa041bb8f9abac92c8",
+      "gzip": {
+       "file": "family-0-detail.bc7.bin.gz",
+       "bytes": 2522858,
+       "sha256": "5538710a9dc71b19af3bf91522ddf5af4efe03c0e68bace40a1b7774dbbc7fe6"
+      }
+     }
+    },
+    "astc": {
+     "albedo": {
+      "bytes": 2796352,
+      "sha256": "093fd797e77c633e3022124947e6994a9474b357529e000c4dbad58208b2a610",
+      "gzip": {
+       "file": "family-0-albedo.astc.bin.gz",
+       "bytes": 2485623,
+       "sha256": "d74e3564a3da5f1007cd55b6634f13d328a36f9200ed2ea69b776b4b9c36f27d"
+      }
+     },
+     "detail": {
+      "bytes": 2796352,
+      "sha256": "5bb3d937b912cc406ab8df8e38a8e28b1d904f047ef387fb4c516bb8b9f00bf1",
+      "gzip": {
+       "file": "family-0-detail.astc.bin.gz",
+       "bytes": 2348885,
+       "sha256": "18b6ecab16401e54d5bff2b6ca0f123001725ef13c2aa90321e2f2b745ecc928"
+      }
+     }
+    }
+   }
+  },
+  {
+   "width": 256,
+   "height": 256,
+   "levels": 9,
+   "layers": [
+    {
+     "material": 1,
+     "name": "wounds",
+     "sources": {
+      "albedo": "08ece45c58f25d97b6fe03082d4e84b269bd21d93dfed3415eb95dd719d22641",
+      "normal": "1a8bcf22eb404bdedbd9091f8aaa5a89ebec4d92ba2237c01a217f86c94b153a",
+      "roughnessMap": "77f1382e3e781ae9e7a42bd79d35ba715847507767fcd76985cbe83681c25fbb"
+     },
+     "coverage": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "terminal": [
+      0.208576,
+      0.156585,
+      0.101392,
+      1.0
+     ]
+    },
+    {
+     "material": 2,
+     "name": "foliage_0",
+     "sources": {
+      "albedo": "64d9ba0e2bca677654096f698347d9b7584888f2c02f1fe88c34ded4424d4d6f",
+      "normal": "f5566ebf97dd7d0b297a2f2da78873b5c4cd82aec4c05a270043e8bced27334d"
+     },
+     "coverage": [
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195
+     ],
+     "terminal": [
+      0.045828,
+      0.098964,
+      0.016362,
+      0.63195
+     ]
+    },
+    {
+     "material": 3,
+     "name": "foliage_1",
+     "sources": {
+      "albedo": "12b4fb2168975fb2061b468f120fa0a8af803e6a22e9b76a9a74336b8bdc2482",
+      "normal": "651c43daf2863502e62679836267143c5bb79ee99e3403552f39e48488879dce"
+     },
+     "coverage": [
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195
+     ],
+     "terminal": [
+      0.049668,
+      0.103206,
+      0.014581,
+      0.63195
+     ]
+    },
+    {
+     "material": 4,
+     "name": "foliage_2",
+     "sources": {
+      "albedo": "c624afdd5302c823c4d9f5bb8789c8e927fee3775b0bbd1e503fade14374909a",
+      "normal": "0ccddc8ef9cf1e8a7c51a22721a67160a16c2b1dd3cb3d2abe7ec1b105995b61"
+     },
+     "coverage": [
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195,
+      0.63195
+     ],
+     "terminal": [
+      0.040392,
+      0.092744,
+      0.017293,
+      0.63195
+     ]
+    },
+    {
+     "material": 6,
+     "name": "wounds",
+     "sources": {
+      "albedo": "108d3812a0ba6f68ed39f975820a72edb2667df632fc3fdd99b2c596f1c69fba",
+      "normal": "57af099186a2fdb822cd82f33c1e1281445fceacd2028d8157529eb49d57cdd9",
+      "roughnessMap": "f15e01b22bc0a4f166bcfd0cab09a78caef472be76e9db6552d7d255daf29fb8"
+     },
+     "coverage": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "terminal": [
+      0.085733,
+      0.055199,
+      0.031015,
+      1.0
+     ]
+    },
+    {
+     "material": 7,
+     "name": "foliage_0",
+     "sources": {
+      "albedo": "d61426f935d0fa64ea98128be3353971ed6d16fee4f242c7f679085a5eb6466f",
+      "normal": "9d3f3336111adea1c81cfa85238174235c381537bc33a23cf0e39ae727db99b1"
+     },
+     "coverage": [
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597
+     ],
+     "terminal": [
+      0.073286,
+      0.111126,
+      0.008597,
+      0.582597
+     ]
+    },
+    {
+     "material": 8,
+     "name": "foliage_1",
+     "sources": {
+      "albedo": "0ba0706d7675557bb67bb27eb4a3aadaabae4942d33bbd39004ddcbb3a6b4458",
+      "normal": "cb3efbf53652f91b48ffc34bd7e30fbf5a7488f24834053455c9e6c86f7efff9"
+     },
+     "coverage": [
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597
+     ],
+     "terminal": [
+      0.07959,
+      0.115753,
+      0.00773,
+      0.582597
+     ]
+    },
+    {
+     "material": 9,
+     "name": "foliage_2",
+     "sources": {
+      "albedo": "4a70fee6a0837be5aa76e37a6647162b0b5d445012cab424ddf9439ea5338dd8",
+      "normal": "35f913e01ea0d36fa689875d3a17b52cd7ddfd0af9ebe72c16c92d3b8271b802"
+     },
+     "coverage": [
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597,
+      0.582597
+     ],
+     "terminal": [
+      0.064314,
+      0.104103,
+      0.009087,
+      0.582597
+     ]
+    },
+    {
+     "material": 11,
+     "name": "wounds",
+     "sources": {
+      "albedo": "315e1f383fcdda2a35fb66ab210572a04b2386b5acc6549be8b5f758a4fadd34",
+      "normal": "82e84269f8e79574220442abc91f1a8440c532f3ba20b523529526b0f79b5f92",
+      "roughnessMap": "28cda5375690cb9cbb22f88a2c68d3d6143b4349b3e7e32d523f4976ab883441"
+     },
+     "coverage": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "terminal": [
+      0.113277,
+      0.084949,
+      0.0541,
+      1.0
+     ]
+    },
+    {
+     "material": 12,
+     "name": "foliage_0",
+     "sources": {
+      "albedo": "8c451cca8d58af60549bfb8b3412d1a20def8800f3292871a39d0e68ba907bee",
+      "normal": "3a7c2686b25010794d74c740aeb26a6f0696416bd5900e5e581ba2f44d77ec8c"
+     },
+     "coverage": [
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606
+     ],
+     "terminal": [
+      0.019131,
+      0.053225,
+      0.008751,
+      0.325606
+     ]
+    },
+    {
+     "material": 13,
+     "name": "foliage_1",
+     "sources": {
+      "albedo": "7a23d6d493961087b8e9edd6a93e2b273458f8f3636302ad3c09d8db019cc107",
+      "normal": "f80335fa59fba46e8f0610a1cb7b8d1ecb229f212c5724015ff5ee0fb1dfb13b"
+     },
+     "coverage": [
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606
+     ],
+     "terminal": [
+      0.020663,
+      0.055359,
+      0.007817,
+      0.325606
+     ]
+    },
+    {
+     "material": 14,
+     "name": "foliage_2",
+     "sources": {
+      "albedo": "6e46bcc92936e3c4fc5fa6ed64d7b4cfa2308ac03e776a4f8fa5624ac6514c24",
+      "normal": "fcf372717296799f203d17a4c498b30a1737b46dd2826ee446908a7e934b7cf4"
+     },
+     "coverage": [
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606,
+      0.325606
+     ],
+     "terminal": [
+      0.016893,
+      0.050042,
+      0.009204,
+      0.325606
+     ]
+    },
+    {
+     "material": 16,
+     "name": "wounds",
+     "sources": {
+      "albedo": "a7e9fb3cdb5ee14005d42f2c1677db963dce68ba06d059e8dc2d82f1666ef8f7",
+      "normal": "8efed265a993f17c570a697d52cf42161972dd449269b18de3a17814353e8625",
+      "roughnessMap": "0d225e794d26ead31b9906361e17f76993516bbc950928fb3f5821db4c68ea4e"
+     },
+     "coverage": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "terminal": [
+      0.049447,
+      0.028538,
+      0.018703,
+      1.0
+     ]
+    },
+    {
+     "material": 17,
+     "name": "foliage_0",
+     "sources": {
+      "albedo": "2f0998c9ca41851fdd949389e331a95fc78f94bfd7875fd3f5f673ebfd2e6eab",
+      "normal": "2a229740dd62262533775fd84560c14ab72f3bfb5a652cf431004f0e0b6fe6d1"
+     },
+     "coverage": [
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089
+     ],
+     "terminal": [
+      0.034045,
+      0.062808,
+      0.010887,
+      0.555089
+     ]
+    },
+    {
+     "material": 18,
+     "name": "foliage_1",
+     "sources": {
+      "albedo": "c23569be93b8f89c820b9294da85af3a842e8eba1fffab66e4fe467e6ffee510",
+      "normal": "ddd7ca8af092e9df8533014abb484e2481685ba940565fdb2c4216070282d933"
+     },
+     "coverage": [
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089
+     ],
+     "terminal": [
+      0.036919,
+      0.065513,
+      0.009738,
+      0.555089
+     ]
+    },
+    {
+     "material": 19,
+     "name": "foliage_2",
+     "sources": {
+      "albedo": "d974eb49b55090643db5f813eab9ebc7180af0954f586fa6ca504c1b7297fc0d",
+      "normal": "e3e8bb3a90ed6cd7a85ae6ee96585876a9d6543fd16ad78c79f9b9e0caff3e76"
+     },
+     "coverage": [
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089,
+      0.555089
+     ],
+     "terminal": [
+      0.03002,
+      0.05899,
+      0.011502,
+      0.555089
+     ]
+    }
+   ],
+   "files": {
+    "bc7": {
+     "albedo": {
+      "bytes": 1398528,
+      "sha256": "dce17c860d6060b80edfd68830d53bca27f816e970b412dd21f2f3ac7c9077b2",
+      "gzip": {
+       "file": "family-1-albedo.bc7.bin.gz",
+       "bytes": 736877,
+       "sha256": "6a526aba436031ffce0cf1f698afcfb84a011bd792406850653ba8f8f875d631"
+      }
+     },
+     "detail": {
+      "bytes": 1398528,
+      "sha256": "a0b60d1228aaa83ebe04593223a07fb4bd19e428448188b6238d0b2e71265b43",
+      "gzip": {
+       "file": "family-1-detail.bc7.bin.gz",
+       "bytes": 805063,
+       "sha256": "173fbc31cc2840e088f47da12ae2c5394832f0cac6d0fa4012403dd962ba87ee"
+      }
+     }
+    },
+    "astc": {
+     "albedo": {
+      "bytes": 1398528,
+      "sha256": "d83fe7681003f72c47ab8206a42f46a2588ba6d2ca215beb95730c733ce9bac7",
+      "gzip": {
+       "file": "family-1-albedo.astc.bin.gz",
+       "bytes": 779132,
+       "sha256": "409e83a6728678d2bc5bd1f1ad18ba286fe4e108f8444aae802721e6d8d7e772"
+      }
+     },
+     "detail": {
+      "bytes": 1398528,
+      "sha256": "ea18eb641d96e328215958f9211d94fda9034053b6d3e96e15e49f47af8b63ba",
+      "gzip": {
+       "file": "family-1-detail.astc.bin.gz",
+       "bytes": 773333,
+       "sha256": "7ae55b5c591fbb38ca7398802da27a41220eb85c1dfadea728be2470e5d8e0c4"
+      }
+     }
+    }
+   }
+  }
+ ]
+}

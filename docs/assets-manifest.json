@@ -10,184 +10,184 @@
     "sha256": "171586c7917a28dc7046d5394fea20b8d3a09ba76e3bc4e1e4a5481ce2b7698a"
   },
   "assets/forest-scenery/saba/surfaces/manifest.json": {
-    "url": "assets/forest-scenery/saba/surfaces/manifest.8c80b89007b49d46.json",
-    "bytes": 15646,
-    "sha256": "8c80b89007b49d460cb060a1eee93be12b478eb9e6e776886a62a075b0d79b51"
+    "url": "assets/forest-scenery/saba/surfaces/manifest.c109ea945194c2e9.json",
+    "bytes": 15625,
+    "sha256": "c109ea945194c2e93a7c457e07b699f6f723548cf4b9e1466fde1c9e35fba534"
   },
   "assets/forest-scenery/saba/surfaces/family-0-albedo.bc7.bin.gz": {
-    "url": "assets/forest-scenery/saba/surfaces/family-0-albedo.bc7.bin.28b0535a10332087.gz",
-    "bytes": 3117366,
-    "sha256": "28b0535a1033208778b5c5923d28c97d4e05faca89abfee772145d7ecb3f8774"
+    "url": "assets/forest-scenery/saba/surfaces/family-0-albedo.bc7.bin.d660769c16c4dca0.gz",
+    "bytes": 3026357,
+    "sha256": "d660769c16c4dca0e965d1f18af78b3f0dd25780372a8fdeaea826fe06016fea"
   },
   "assets/forest-scenery/saba/surfaces/family-0-detail.bc7.bin.gz": {
-    "url": "assets/forest-scenery/saba/surfaces/family-0-detail.bc7.bin.4a59b955fcf6e670.gz",
-    "bytes": 3012577,
-    "sha256": "4a59b955fcf6e6703856d8be64b00f6f0f0884238513bb75572abc9603f4da03"
+    "url": "assets/forest-scenery/saba/surfaces/family-0-detail.bc7.bin.ff8ed1cdf2b40ee4.gz",
+    "bytes": 3171641,
+    "sha256": "ff8ed1cdf2b40ee4ce3b2e8c80473efe60f48af1817258e7612f86dd726a73b3"
   },
   "assets/forest-scenery/saba/surfaces/family-1-albedo.bc7.bin.gz": {
-    "url": "assets/forest-scenery/saba/surfaces/family-1-albedo.bc7.bin.d89a803c7c8e4ca5.gz",
-    "bytes": 722431,
-    "sha256": "d89a803c7c8e4ca5c2fbc42280691ab3bae91d3d34847d06b037656387b4624a"
+    "url": "assets/forest-scenery/saba/surfaces/family-1-albedo.bc7.bin.f1e29a00dbf279db.gz",
+    "bytes": 746831,
+    "sha256": "f1e29a00dbf279dbc87e60aabbbf26f3329a84f3c7f92521f851cc95f67009c0"
   },
   "assets/forest-scenery/saba/surfaces/family-1-detail.bc7.bin.gz": {
-    "url": "assets/forest-scenery/saba/surfaces/family-1-detail.bc7.bin.1795fd2dc90ba4ec.gz",
-    "bytes": 758642,
-    "sha256": "1795fd2dc90ba4ec570510f9702d873d481a2ba4b5ef5a1d56dc94e5363f6773"
+    "url": "assets/forest-scenery/saba/surfaces/family-1-detail.bc7.bin.27c2b7a450be7016.gz",
+    "bytes": 822731,
+    "sha256": "27c2b7a450be701604e9bb7af1e5feee2ef138876a000569e7a910c362fdef73"
   },
   "assets/forest-scenery/saba/surfaces/family-0-albedo.astc.bin.gz": {
-    "url": "assets/forest-scenery/saba/surfaces/family-0-albedo.astc.bin.3036697757581ae8.gz",
-    "bytes": 3194310,
-    "sha256": "3036697757581ae816749c9f13284f60335e348ce605f4e0f7a421c9f3e7b89f"
+    "url": "assets/forest-scenery/saba/surfaces/family-0-albedo.astc.bin.3711d73b23e4daec.gz",
+    "bytes": 3089130,
+    "sha256": "3711d73b23e4daec80ed3ac1b1a6c691fd62376984deec740b3bb889863010fe"
   },
   "assets/forest-scenery/saba/surfaces/family-0-detail.astc.bin.gz": {
-    "url": "assets/forest-scenery/saba/surfaces/family-0-detail.astc.bin.1138fecf100f1e1f.gz",
-    "bytes": 2928170,
-    "sha256": "1138fecf100f1e1f60950fd457d4bb80407a7ff9c2002e4f0acdeece51813abc"
+    "url": "assets/forest-scenery/saba/surfaces/family-0-detail.astc.bin.92eaa38dfa6cc1fb.gz",
+    "bytes": 2914284,
+    "sha256": "92eaa38dfa6cc1fbfb3b0fb827f6f40f7048a1dcc85833364cd81d4861f5ffb6"
   },
   "assets/forest-scenery/saba/surfaces/family-1-albedo.astc.bin.gz": {
-    "url": "assets/forest-scenery/saba/surfaces/family-1-albedo.astc.bin.8b554a26a1873c11.gz",
-    "bytes": 884006,
-    "sha256": "8b554a26a1873c119f819a5395608a566601333cbc4d237be8b16ca172a908db"
+    "url": "assets/forest-scenery/saba/surfaces/family-1-albedo.astc.bin.20a0a452b22303ff.gz",
+    "bytes": 789498,
+    "sha256": "20a0a452b22303ff3c0608c0d8d9b60dec81eb249551c0ab1ee1f9500c327024"
   },
   "assets/forest-scenery/saba/surfaces/family-1-detail.astc.bin.gz": {
-    "url": "assets/forest-scenery/saba/surfaces/family-1-detail.astc.bin.5224ee29d2bb5a0e.gz",
-    "bytes": 753529,
-    "sha256": "5224ee29d2bb5a0ed1dce6110cdc7140d03d8ebd276d50ca7b131fd279657a32"
+    "url": "assets/forest-scenery/saba/surfaces/family-1-detail.astc.bin.b2c6f0371a98e32e.gz",
+    "bytes": 804701,
+    "sha256": "b2c6f0371a98e32e63839e86fe59dab8a39c5a66663b5696b2b48b36e7d9f02b"
   },
   "assets/forest-scenery/subtropical/surfaces/manifest.json": {
-    "url": "assets/forest-scenery/subtropical/surfaces/manifest.d7dbf3ee66b51b41.json",
-    "bytes": 13543,
-    "sha256": "d7dbf3ee66b51b41e0c4eee2e4dac0b7e5d7f50631c6e54d2fb2ca28f7566e50"
+    "url": "assets/forest-scenery/subtropical/surfaces/manifest.7bbac8b0630d8782.json",
+    "bytes": 13491,
+    "sha256": "7bbac8b0630d87821adba79c27ea078f7f47ff7a26ee237dafcb6ebdbb573eb3"
   },
   "assets/forest-scenery/subtropical/surfaces/family-0-albedo.bc7.bin.gz": {
-    "url": "assets/forest-scenery/subtropical/surfaces/family-0-albedo.bc7.bin.9ed2c1f616822009.gz",
-    "bytes": 2487083,
-    "sha256": "9ed2c1f6168220095fadc335de2ff9f0d916c837f0dbae0d365559ff384c90ec"
+    "url": "assets/forest-scenery/subtropical/surfaces/family-0-albedo.bc7.bin.e74e2486a029afdc.gz",
+    "bytes": 2449169,
+    "sha256": "e74e2486a029afdc9fd64b01823f440ca38ae2226f053417a05d3887a072d6a7"
   },
   "assets/forest-scenery/subtropical/surfaces/family-0-detail.bc7.bin.gz": {
-    "url": "assets/forest-scenery/subtropical/surfaces/family-0-detail.bc7.bin.68e797af4b7f4c0b.gz",
-    "bytes": 2441965,
-    "sha256": "68e797af4b7f4c0bcba8898e4165df117932f13ee0e6abb1a472811ca78e2ea1"
+    "url": "assets/forest-scenery/subtropical/surfaces/family-0-detail.bc7.bin.5538710a9dc71b19.gz",
+    "bytes": 2522858,
+    "sha256": "5538710a9dc71b19af3bf91522ddf5af4efe03c0e68bace40a1b7774dbbc7fe6"
   },
   "assets/forest-scenery/subtropical/surfaces/family-1-albedo.bc7.bin.gz": {
-    "url": "assets/forest-scenery/subtropical/surfaces/family-1-albedo.bc7.bin.4d3d4b50dd24ac50.gz",
-    "bytes": 723471,
-    "sha256": "4d3d4b50dd24ac503dfdd891c72199f6c14e04ca69a91462bbaf6c7169917389"
+    "url": "assets/forest-scenery/subtropical/surfaces/family-1-albedo.bc7.bin.6a526aba436031ff.gz",
+    "bytes": 736877,
+    "sha256": "6a526aba436031ffce0cf1f698afcfb84a011bd792406850653ba8f8f875d631"
   },
   "assets/forest-scenery/subtropical/surfaces/family-1-detail.bc7.bin.gz": {
-    "url": "assets/forest-scenery/subtropical/surfaces/family-1-detail.bc7.bin.1c31e5badd4d6a90.gz",
-    "bytes": 778530,
-    "sha256": "1c31e5badd4d6a908be2e92b557c911ba867befb9d23544162870c7e396a1565"
+    "url": "assets/forest-scenery/subtropical/surfaces/family-1-detail.bc7.bin.173fbc31cc2840e0.gz",
+    "bytes": 805063,
+    "sha256": "173fbc31cc2840e088f47da12ae2c5394832f0cac6d0fa4012403dd962ba87ee"
   },
   "assets/forest-scenery/subtropical/surfaces/family-0-albedo.astc.bin.gz": {
-    "url": "assets/forest-scenery/subtropical/surfaces/family-0-albedo.astc.bin.0073dcdd51c93f83.gz",
-    "bytes": 2565554,
-    "sha256": "0073dcdd51c93f832d336725534fbc44d5f3265714fdfd33674ae5071ba13e34"
+    "url": "assets/forest-scenery/subtropical/surfaces/family-0-albedo.astc.bin.d74e3564a3da5f10.gz",
+    "bytes": 2485623,
+    "sha256": "d74e3564a3da5f1007cd55b6634f13d328a36f9200ed2ea69b776b4b9c36f27d"
   },
   "assets/forest-scenery/subtropical/surfaces/family-0-detail.astc.bin.gz": {
-    "url": "assets/forest-scenery/subtropical/surfaces/family-0-detail.astc.bin.5638e4cbb58c2ed8.gz",
-    "bytes": 2325810,
-    "sha256": "5638e4cbb58c2ed85a83232a56f098da58f0f5cf85e1569af95d7ebc5d172254"
+    "url": "assets/forest-scenery/subtropical/surfaces/family-0-detail.astc.bin.18b6ecab16401e54.gz",
+    "bytes": 2348885,
+    "sha256": "18b6ecab16401e54d5bff2b6ca0f123001725ef13c2aa90321e2f2b745ecc928"
   },
   "assets/forest-scenery/subtropical/surfaces/family-1-albedo.astc.bin.gz": {
-    "url": "assets/forest-scenery/subtropical/surfaces/family-1-albedo.astc.bin.5f3eb2c8169f01fe.gz",
-    "bytes": 919151,
-    "sha256": "5f3eb2c8169f01fe844d291501b8de53666b600b1be899f3e94409fac6f0ab00"
+    "url": "assets/forest-scenery/subtropical/surfaces/family-1-albedo.astc.bin.409e83a6728678d2.gz",
+    "bytes": 779132,
+    "sha256": "409e83a6728678d2bc5bd1f1ad18ba286fe4e108f8444aae802721e6d8d7e772"
   },
   "assets/forest-scenery/subtropical/surfaces/family-1-detail.astc.bin.gz": {
-    "url": "assets/forest-scenery/subtropical/surfaces/family-1-detail.astc.bin.46a8455df01d767f.gz",
-    "bytes": 779553,
-    "sha256": "46a8455df01d767ffc238769915f06429128ef6d2d2464961cbec1ef14c98e59"
+    "url": "assets/forest-scenery/subtropical/surfaces/family-1-detail.astc.bin.7ae55b5c591fbb38.gz",
+    "bytes": 773333,
+    "sha256": "7ae55b5c591fbb38ca7398802da27a41220eb85c1dfadea728be2470e5d8e0c4"
   },
   "assets/forest-scenery/portugal/surfaces/manifest.json": {
-    "url": "assets/forest-scenery/portugal/surfaces/manifest.7653dd5de7bfbd7b.json",
-    "bytes": 19876,
-    "sha256": "7653dd5de7bfbd7b443352de468fa3a639ac8cc111d2409a93eaf403a61ca037"
+    "url": "assets/forest-scenery/portugal/surfaces/manifest.8b4d89410dc29814.json",
+    "bytes": 19871,
+    "sha256": "8b4d89410dc298148423ba3507ff931ebd248c82688330a5a6018aeb6ab18136"
   },
   "assets/forest-scenery/portugal/surfaces/family-0-albedo.bc7.bin.gz": {
-    "url": "assets/forest-scenery/portugal/surfaces/family-0-albedo.bc7.bin.e98e7c85d2e24980.gz",
-    "bytes": 3733606,
-    "sha256": "e98e7c85d2e249802fd5a0853794740f5853626199b005e78db62e053db92111"
+    "url": "assets/forest-scenery/portugal/surfaces/family-0-albedo.bc7.bin.30469a6efe2385fe.gz",
+    "bytes": 3645654,
+    "sha256": "30469a6efe2385fe22469e96542e45ef9bedf44a4969091bea48877b6a0128ee"
   },
   "assets/forest-scenery/portugal/surfaces/family-0-detail.bc7.bin.gz": {
-    "url": "assets/forest-scenery/portugal/surfaces/family-0-detail.bc7.bin.00e2e71914108138.gz",
-    "bytes": 3616569,
-    "sha256": "00e2e71914108138b19132fa3aee609696df9337926d44bf9c1171b68820b4da"
+    "url": "assets/forest-scenery/portugal/surfaces/family-0-detail.bc7.bin.3400db8166c6be3a.gz",
+    "bytes": 3815962,
+    "sha256": "3400db8166c6be3a0f444d17658d6ae452a7f5df9f470c6cbb09e3d06c0028c2"
   },
   "assets/forest-scenery/portugal/surfaces/family-1-albedo.bc7.bin.gz": {
-    "url": "assets/forest-scenery/portugal/surfaces/family-1-albedo.bc7.bin.318225a1de8d57f2.gz",
-    "bytes": 1043465,
-    "sha256": "318225a1de8d57f2ec769757018248409f339bb26660a6d83c305a8f82622684"
+    "url": "assets/forest-scenery/portugal/surfaces/family-1-albedo.bc7.bin.3bc5bc451cd5a1aa.gz",
+    "bytes": 1003680,
+    "sha256": "3bc5bc451cd5a1aa5a3a367c976ce9c14302fe7ed540e63b76a61fbc722b9aaf"
   },
   "assets/forest-scenery/portugal/surfaces/family-1-detail.bc7.bin.gz": {
-    "url": "assets/forest-scenery/portugal/surfaces/family-1-detail.bc7.bin.95a25920036bb57c.gz",
-    "bytes": 1029299,
-    "sha256": "95a25920036bb57ce55e6da0fdad7d9bb0a585d1c9e3501bf49b3f44d80e29ca"
+    "url": "assets/forest-scenery/portugal/surfaces/family-1-detail.bc7.bin.99e32ec3cef1347c.gz",
+    "bytes": 1113719,
+    "sha256": "99e32ec3cef1347c4decfbf7ada5a73afc2574f22e97e9b516213ad681f9dc5f"
   },
   "assets/forest-scenery/portugal/surfaces/family-0-albedo.astc.bin.gz": {
-    "url": "assets/forest-scenery/portugal/surfaces/family-0-albedo.astc.bin.d6fe1c6558d2570b.gz",
-    "bytes": 3820618,
-    "sha256": "d6fe1c6558d2570b17f909f85b3d1f134623d42fdb5c5fac5954a910baf345c3"
+    "url": "assets/forest-scenery/portugal/surfaces/family-0-albedo.astc.bin.c30450afae57ca90.gz",
+    "bytes": 3720575,
+    "sha256": "c30450afae57ca904d0b832cb9cb3e86721961f0c9c9dc8ff0c268f3555c6360"
   },
   "assets/forest-scenery/portugal/surfaces/family-0-detail.astc.bin.gz": {
-    "url": "assets/forest-scenery/portugal/surfaces/family-0-detail.astc.bin.d5bde701c97133f6.gz",
-    "bytes": 3530682,
-    "sha256": "d5bde701c97133f64db9b29d4ecfbc5f896aec1ce6f6aa36c33a82f495aa1032"
+    "url": "assets/forest-scenery/portugal/surfaces/family-0-detail.astc.bin.b41c6b01340b33c3.gz",
+    "bytes": 3512164,
+    "sha256": "b41c6b01340b33c30e8712f7421523a8f5b98998979da50af916c1d5603443bc"
   },
   "assets/forest-scenery/portugal/surfaces/family-1-albedo.astc.bin.gz": {
-    "url": "assets/forest-scenery/portugal/surfaces/family-1-albedo.astc.bin.bb9eff55ad4a1280.gz",
-    "bytes": 1111655,
-    "sha256": "bb9eff55ad4a1280ec39cc0eac0d7f36ce7f27cf154431b9fc10265c3096db4b"
+    "url": "assets/forest-scenery/portugal/surfaces/family-1-albedo.astc.bin.9513eb22cfdeb2f2.gz",
+    "bytes": 1060607,
+    "sha256": "9513eb22cfdeb2f2a0743f7b706691fe6dd34980cec3e11e81d01d7cbc991a09"
   },
   "assets/forest-scenery/portugal/surfaces/family-1-detail.astc.bin.gz": {
-    "url": "assets/forest-scenery/portugal/surfaces/family-1-detail.astc.bin.261b10956cbaebbe.gz",
-    "bytes": 1023050,
-    "sha256": "261b10956cbaebbec8091838133c03ce3c9838bc8ac034ee30fe5dab1f6222f0"
+    "url": "assets/forest-scenery/portugal/surfaces/family-1-detail.astc.bin.4702bcb2f551b3f5.gz",
+    "bytes": 1092015,
+    "sha256": "4702bcb2f551b3f5b41ec7e0a19de1ee4f80189c1e86682587377f4fd6c5715b"
   },
   "assets/forest-scenery/northern/surfaces/manifest.json": {
-    "url": "assets/forest-scenery/northern/surfaces/manifest.f4a91089e9ee2e87.json",
-    "bytes": 17749,
-    "sha256": "f4a91089e9ee2e875c9bcc459fb4e5c3cd56e66415e900a5df9ebf12299bb9ba"
+    "url": "assets/forest-scenery/northern/surfaces/manifest.6d2756b8ba8562f5.json",
+    "bytes": 17770,
+    "sha256": "6d2756b8ba8562f573e5ea81bb22376298462b2dce97d593387a42eb091f99e2"
   },
   "assets/forest-scenery/northern/surfaces/family-0-albedo.bc7.bin.gz": {
-    "url": "assets/forest-scenery/northern/surfaces/family-0-albedo.bc7.bin.08d806981584c5ae.gz",
-    "bytes": 3661143,
-    "sha256": "08d806981584c5aefd2f31d9639e32d7a5e95429dc677f5b13ccb91cdc7b06dc"
+    "url": "assets/forest-scenery/northern/surfaces/family-0-albedo.bc7.bin.caa30e2ddb9870b4.gz",
+    "bytes": 3629050,
+    "sha256": "caa30e2ddb9870b4330f6927fc372b3c9a34a4345543db9eac41018ce134845b"
   },
   "assets/forest-scenery/northern/surfaces/family-0-detail.bc7.bin.gz": {
-    "url": "assets/forest-scenery/northern/surfaces/family-0-detail.bc7.bin.f2fde73033cdee70.gz",
-    "bytes": 3624126,
-    "sha256": "f2fde73033cdee7034fb192cd28fefe4fb8ea1eec2388f4a0f37f3ef0a8a89ec"
+    "url": "assets/forest-scenery/northern/surfaces/family-0-detail.bc7.bin.99b1eeee5d40c656.gz",
+    "bytes": 3753467,
+    "sha256": "99b1eeee5d40c6567086fd745a6fa48ae7c3efd944e611b99dfcb07dddaec6fb"
   },
   "assets/forest-scenery/northern/surfaces/family-1-albedo.bc7.bin.gz": {
-    "url": "assets/forest-scenery/northern/surfaces/family-1-albedo.bc7.bin.9f569b4742e564d0.gz",
-    "bytes": 877895,
-    "sha256": "9f569b4742e564d016a9fa2e79ceda2f5280b97d543a0ce6cc6a1df0a265a5d6"
+    "url": "assets/forest-scenery/northern/surfaces/family-1-albedo.bc7.bin.1bfb81f3d031fe24.gz",
+    "bytes": 855906,
+    "sha256": "1bfb81f3d031fe24440488c87ce8752e6df36c9b4753f5f3a37964d7fef0be85"
   },
   "assets/forest-scenery/northern/surfaces/family-1-detail.bc7.bin.gz": {
-    "url": "assets/forest-scenery/northern/surfaces/family-1-detail.bc7.bin.9ac887242e03ba05.gz",
-    "bytes": 900897,
-    "sha256": "9ac887242e03ba057fb2632270aa53d1605a7f4f5e06faab5253dc7186e803e2"
+    "url": "assets/forest-scenery/northern/surfaces/family-1-detail.bc7.bin.50638fdbca4cae53.gz",
+    "bytes": 964213,
+    "sha256": "50638fdbca4cae53baf26d14ab12b35258fa1c444f22aad4d860118ce128350c"
   },
   "assets/forest-scenery/northern/surfaces/family-0-albedo.astc.bin.gz": {
-    "url": "assets/forest-scenery/northern/surfaces/family-0-albedo.astc.bin.c2ba4faa616c3820.gz",
-    "bytes": 3795975,
-    "sha256": "c2ba4faa616c3820f409c0debc036184c47eb87b71daf2fdd79f21e49bda42f0"
+    "url": "assets/forest-scenery/northern/surfaces/family-0-albedo.astc.bin.d413b06de77cc76d.gz",
+    "bytes": 3727927,
+    "sha256": "d413b06de77cc76dd8e799cac1625ae0ecc1a9fbdd8732c150afa79a7f567df8"
   },
   "assets/forest-scenery/northern/surfaces/family-0-detail.astc.bin.gz": {
-    "url": "assets/forest-scenery/northern/surfaces/family-0-detail.astc.bin.1366d055bacaa6fd.gz",
-    "bytes": 3520482,
-    "sha256": "1366d055bacaa6fdd3ccecd88a69a0b6d08b15dc15b94b3d54dccfdb0b31d36c"
+    "url": "assets/forest-scenery/northern/surfaces/family-0-detail.astc.bin.9f8f195f1183f620.gz",
+    "bytes": 3469393,
+    "sha256": "9f8f195f1183f62054856a60a9daeacea2c93d1d680a087ac08c9afa2ecadf81"
   },
   "assets/forest-scenery/northern/surfaces/family-1-albedo.astc.bin.gz": {
-    "url": "assets/forest-scenery/northern/surfaces/family-1-albedo.astc.bin.681334683be70467.gz",
-    "bytes": 927489,
-    "sha256": "681334683be7046754687e14431041885e0330cc31e0716b31813449a22e8bbc"
+    "url": "assets/forest-scenery/northern/surfaces/family-1-albedo.astc.bin.a3df4956f21ff7d5.gz",
+    "bytes": 898742,
+    "sha256": "a3df4956f21ff7d55dc3162d77caedf7cd53779816f272881e6cd5ac334fa0d2"
   },
   "assets/forest-scenery/northern/surfaces/family-1-detail.astc.bin.gz": {
-    "url": "assets/forest-scenery/northern/surfaces/family-1-detail.astc.bin.caea7c71582aed9b.gz",
-    "bytes": 891076,
-    "sha256": "caea7c71582aed9b8295a6ec1f856c24c74b6062ef07a3bdcb804484dcb64de4"
+    "url": "assets/forest-scenery/northern/surfaces/family-1-detail.astc.bin.95e4c709958fe33b.gz",
+    "bytes": 942824,
+    "sha256": "95e4c709958fe33b04390197996d35b6bb16fea9504ea91168378bfce539ba3e"
   },
   "assets/audio/voices/crew-ines.mp3": {
     "url": "assets/audio/voices/crew-ines.1caae9b50de9e4ec.mp3",
@@ -304,11 +304,6 @@
     "bytes": 20325,
     "sha256": "61c1a56ed3e20001d5e2d64235ddf3829b8cb3938b296d8fc097bb2badc9480d"
   },
-  "assets/world/saba/manifest.json": {
-    "url": "assets/world/saba/manifest.2697c31e9c5d8c95.json",
-    "bytes": 4754,
-    "sha256": "2697c31e9c5d8c957567fc8bf2217b40812fb32aadfa1d1a706b5a984710a89d"
-  },
   "assets/world/saba/height.bin": {
     "url": "assets/world/saba/height.44a7a266ceebe8c9.bin",
     "bytes": 526338,
@@ -323,6 +318,11 @@
     "url": "assets/world/saba/biome.a1f4077874c02161.bin",
     "bytes": 262144,
     "sha256": "a1f4077874c02161181aa49b2ec43db987897912d8619939a9f96b8c2e80a953"
+  },
+  "assets/world/saba/manifest.json": {
+    "url": "assets/world/saba/manifest.2697c31e9c5d8c95.json",
+    "bytes": 4754,
+    "sha256": "2697c31e9c5d8c957567fc8bf2217b40812fb32aadfa1d1a706b5a984710a89d"
   },
   "assets/boards/lisbon-1550.json": {
     "url": "assets/boards/lisbon-1550.aaabaf52c686873d.json",
@@ -799,21 +799,6 @@
     "bytes": 42975,
     "sha256": "e648341c03cb753b6db4f013e3bed98c8540d7f834a095a851305540c3e3868b"
   },
-  "assets/props/cleat.glb": {
-    "url": "assets/props/cleat.43180ec2b333ce1b.glb",
-    "bytes": 60008,
-    "sha256": "43180ec2b333ce1b89efe3d225786ff7e6e40af040a01f76fb67bd5ae465fa29"
-  },
-  "assets/props/jetty-weathered.glb": {
-    "url": "assets/props/jetty-weathered.6c5fe79b108effc6.glb",
-    "bytes": 134100,
-    "sha256": "6c5fe79b108effc665313562048f5e5ece1c7061cd6ddfdfc0f2bbffa2fa48ba"
-  },
-  "assets/props/jetty-planked.glb": {
-    "url": "assets/props/jetty-planked.c8015f5c74ddbd43.glb",
-    "bytes": 181268,
-    "sha256": "c8015f5c74ddbd435cae3b08157e35cbcc79aac46bdc2d30c28f9f5ad984fb28"
-  },
   "assets/audio/wind-steady.mp3": {
     "url": "assets/audio/wind-steady.e5c687baf7da295c.mp3",
     "bytes": 270254,
@@ -873,106 +858,6 @@
     "url": "assets/audio/gull-near.a2a807fee4338ec1.mp3",
     "bytes": 17019,
     "sha256": "a2a807fee4338ec1e14880d9af500273f984fc070feb9f588db20970dc44d291"
-  },
-  "assets/audio/gunnery/cannon-report.mp3": {
-    "url": "assets/audio/gunnery/cannon-report.75b03dc1d4689af7.mp3",
-    "bytes": 5044,
-    "sha256": "75b03dc1d4689af7533e84238efedda54cafe4963f3f7f448e3ee59787881cc4"
-  },
-  "assets/audio/gunnery/cannon-recoil.mp3": {
-    "url": "assets/audio/gunnery/cannon-recoil.d504489b6fe3c23f.mp3",
-    "bytes": 15609,
-    "sha256": "d504489b6fe3c23ff1bb5af346cb1f46f0cb63f52abe49d47931bc2ab1630e7e"
-  },
-  "assets/audio/gunnery/cannon-rammer.mp3": {
-    "url": "assets/audio/gunnery/cannon-rammer.bbac76125111fa0b.mp3",
-    "bytes": 6487,
-    "sha256": "bbac76125111fa0bfd91552e0e2c0d5108cf4699d70703373d2c359fee99cc04"
-  },
-  "assets/audio/gunnery/cannon-run-out.mp3": {
-    "url": "assets/audio/gunnery/cannon-run-out.a4e8d1c2b1e66213.mp3",
-    "bytes": 11776,
-    "sha256": "a4e8d1c2b1e66213faa38abdda6b4f415f795a8c861d85fef2f20a531d62a896"
-  },
-  "assets/audio/gunnery/captain-guns-prepare.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-prepare.6eb3161e6f07ce7b.mp3",
-    "bytes": 29109,
-    "sha256": "6eb3161e6f07ce7b907c05add098b39703c6efd4d53e441ceb3c15ad428dd8ea"
-  },
-  "assets/audio/gunnery/captain-guns-fire-port.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-fire-port.dbd4af9af06d901c.mp3",
-    "bytes": 20062,
-    "sha256": "dbd4af9af06d901c3acd2591111b46bbecbaeecf3b8820b65bf1edf43b374e48"
-  },
-  "assets/audio/gunnery/captain-guns-fire-starboard.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-fire-starboard.49b766e3398acc14.mp3",
-    "bytes": 20414,
-    "sha256": "49b766e3398acc14737a4eafed0e7ec2bf2ed9aac21a26de1c575583bb385a04"
-  },
-  "assets/audio/gunnery/captain-guns-lay-port-depress.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-port-depress.f4fbce11ef8541b2.mp3",
-    "bytes": 55781,
-    "sha256": "f4fbce11ef8541b226b5a67d9f01f09ac9385320657e62dbb3ed40ca135c121f"
-  },
-  "assets/audio/gunnery/captain-guns-lay-port-point-blank.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-port-point-blank.161fb14b4b47f2f2.mp3",
-    "bytes": 49634,
-    "sha256": "161fb14b4b47f2f2fffea4fe72192a1dfa94ff7ddd7452eb962b119f27d09b7c"
-  },
-  "assets/audio/gunnery/captain-guns-lay-port-elev-2.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-2.7f7e65d831966321.mp3",
-    "bytes": 57235,
-    "sha256": "7f7e65d831966321f37b3957b493b275347309970203b7510bb65b4bb5bed3f6"
-  },
-  "assets/audio/gunnery/captain-guns-lay-port-elev-5.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-5.ad430fa1758d38d8.mp3",
-    "bytes": 52018,
-    "sha256": "ad430fa1758d38d85c37ce823c0b160f769dc0f41c3b613d8aa792378ca28a4a"
-  },
-  "assets/audio/gunnery/captain-guns-lay-port-elev-8.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-8.93dacaa938f6fc0c.mp3",
-    "bytes": 47659,
-    "sha256": "93dacaa938f6fc0cffe194cb6f8ef56a769cd50622aa374743f54802b6a720be"
-  },
-  "assets/audio/gunnery/captain-guns-lay-starboard-depress.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-starboard-depress.a7e7f1380c096bbe.mp3",
-    "bytes": 52129,
-    "sha256": "a7e7f1380c096bbef3fe2b4e54edd2673dd10484e8eccc52b0525eb5d9024d15"
-  },
-  "assets/audio/gunnery/captain-guns-lay-starboard-point-blank.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-starboard-point-blank.d3b297461cc79d7c.mp3",
-    "bytes": 59163,
-    "sha256": "d3b297461cc79d7c19bf3b2ebc13dfa60f501e12e4f0785a3ba459eb1413e071"
-  },
-  "assets/audio/gunnery/captain-guns-lay-starboard-elev-2.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-2.1e6c3c0449f80d7d.mp3",
-    "bytes": 51673,
-    "sha256": "1e6c3c0449f80d7dbe6f66a372f4402ae84c533a839f83e739ec57f4e5d8690b"
-  },
-  "assets/audio/gunnery/captain-guns-lay-starboard-elev-5.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-5.4e0182f21ae14494.mp3",
-    "bytes": 52743,
-    "sha256": "4e0182f21ae1449441b40d8287c2b71086ce261b828af6d05ed76597d147da61"
-  },
-  "assets/audio/gunnery/captain-guns-lay-starboard-elev-8.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-8.ecc09a0de4d8b52f.mp3",
-    "bytes": 47775,
-    "sha256": "ecc09a0de4d8b52f3757dbdb9f9a5abeb6b732bd0e3cf8c76c1e5d4191b6ea08"
-  },
-  "assets/audio/gunnery/captain-guns-give-fire.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-give-fire.6a8a9caa705da5d1.mp3",
-    "bytes": 20011,
-    "sha256": "6a8a9caa705da5d19db3090dfee017d6b4a3205408406a7bff8bd31e492b7eb6"
-  },
-  "assets/audio/gunnery/captain-guns-cease.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-cease.0a8b8a4c82ddcc74.mp3",
-    "bytes": 19845,
-    "sha256": "0a8b8a4c82ddcc74aaddf5f1f95a6c8543c584cc1d4437c769d6ae1eef351916"
-  },
-  "assets/audio/gunnery/crew-guns-ready.mp3": {
-    "url": "assets/audio/gunnery/crew-guns-ready.80d34d7d222a5ab2.mp3",
-    "bytes": 17842,
-    "sha256": "80d34d7d222a5ab206874dbe821bc78e36d8c1f5b14408d69dcf220cb6e986b0"
   },
   "assets/audio/world/scream-male.mp3": {
     "url": "assets/audio/world/scream-male.42cbb0dd3121143d.mp3",
@@ -1114,6 +999,236 @@
     "bytes": 29244,
     "sha256": "71b1f14d8f6c2de294d83e61a681d0dff0b2cac677d2809fd75754fcb7b722b2"
   },
+  "assets/audio/gunnery/cannon-report.mp3": {
+    "url": "assets/audio/gunnery/cannon-report.75b03dc1d4689af7.mp3",
+    "bytes": 5044,
+    "sha256": "75b03dc1d4689af7533e84238efedda54cafe4963f3f7f448e3ee59787881cc4"
+  },
+  "assets/audio/gunnery/cannon-recoil.mp3": {
+    "url": "assets/audio/gunnery/cannon-recoil.d504489b6fe3c23f.mp3",
+    "bytes": 15609,
+    "sha256": "d504489b6fe3c23ff1bb5af346cb1f46f0cb63f52abe49d47931bc2ab1630e7e"
+  },
+  "assets/audio/gunnery/cannon-rammer.mp3": {
+    "url": "assets/audio/gunnery/cannon-rammer.bbac76125111fa0b.mp3",
+    "bytes": 6487,
+    "sha256": "bbac76125111fa0bfd91552e0e2c0d5108cf4699d70703373d2c359fee99cc04"
+  },
+  "assets/audio/gunnery/cannon-run-out.mp3": {
+    "url": "assets/audio/gunnery/cannon-run-out.a4e8d1c2b1e66213.mp3",
+    "bytes": 11776,
+    "sha256": "a4e8d1c2b1e66213faa38abdda6b4f415f795a8c861d85fef2f20a531d62a896"
+  },
+  "assets/audio/gunnery/captain-guns-prepare.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-prepare.6eb3161e6f07ce7b.mp3",
+    "bytes": 29109,
+    "sha256": "6eb3161e6f07ce7b907c05add098b39703c6efd4d53e441ceb3c15ad428dd8ea"
+  },
+  "assets/audio/gunnery/captain-guns-fire-port.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-fire-port.dbd4af9af06d901c.mp3",
+    "bytes": 20062,
+    "sha256": "dbd4af9af06d901c3acd2591111b46bbecbaeecf3b8820b65bf1edf43b374e48"
+  },
+  "assets/audio/gunnery/captain-guns-fire-starboard.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-fire-starboard.49b766e3398acc14.mp3",
+    "bytes": 20414,
+    "sha256": "49b766e3398acc14737a4eafed0e7ec2bf2ed9aac21a26de1c575583bb385a04"
+  },
+  "assets/audio/gunnery/captain-guns-lay-port-depress.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-port-depress.f4fbce11ef8541b2.mp3",
+    "bytes": 55781,
+    "sha256": "f4fbce11ef8541b226b5a67d9f01f09ac9385320657e62dbb3ed40ca135c121f"
+  },
+  "assets/audio/gunnery/captain-guns-lay-port-point-blank.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-port-point-blank.161fb14b4b47f2f2.mp3",
+    "bytes": 49634,
+    "sha256": "161fb14b4b47f2f2fffea4fe72192a1dfa94ff7ddd7452eb962b119f27d09b7c"
+  },
+  "assets/audio/gunnery/captain-guns-lay-port-elev-2.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-2.7f7e65d831966321.mp3",
+    "bytes": 57235,
+    "sha256": "7f7e65d831966321f37b3957b493b275347309970203b7510bb65b4bb5bed3f6"
+  },
+  "assets/audio/gunnery/captain-guns-lay-port-elev-5.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-5.ad430fa1758d38d8.mp3",
+    "bytes": 52018,
+    "sha256": "ad430fa1758d38d85c37ce823c0b160f769dc0f41c3b613d8aa792378ca28a4a"
+  },
+  "assets/audio/gunnery/captain-guns-lay-port-elev-8.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-8.93dacaa938f6fc0c.mp3",
+    "bytes": 47659,
+    "sha256": "93dacaa938f6fc0cffe194cb6f8ef56a769cd50622aa374743f54802b6a720be"
+  },
+  "assets/audio/gunnery/captain-guns-lay-starboard-depress.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-starboard-depress.a7e7f1380c096bbe.mp3",
+    "bytes": 52129,
+    "sha256": "a7e7f1380c096bbef3fe2b4e54edd2673dd10484e8eccc52b0525eb5d9024d15"
+  },
+  "assets/audio/gunnery/captain-guns-lay-starboard-point-blank.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-starboard-point-blank.d3b297461cc79d7c.mp3",
+    "bytes": 59163,
+    "sha256": "d3b297461cc79d7c19bf3b2ebc13dfa60f501e12e4f0785a3ba459eb1413e071"
+  },
+  "assets/audio/gunnery/captain-guns-lay-starboard-elev-2.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-2.1e6c3c0449f80d7d.mp3",
+    "bytes": 51673,
+    "sha256": "1e6c3c0449f80d7dbe6f66a372f4402ae84c533a839f83e739ec57f4e5d8690b"
+  },
+  "assets/audio/gunnery/captain-guns-lay-starboard-elev-5.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-5.4e0182f21ae14494.mp3",
+    "bytes": 52743,
+    "sha256": "4e0182f21ae1449441b40d8287c2b71086ce261b828af6d05ed76597d147da61"
+  },
+  "assets/audio/gunnery/captain-guns-lay-starboard-elev-8.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-8.ecc09a0de4d8b52f.mp3",
+    "bytes": 47775,
+    "sha256": "ecc09a0de4d8b52f3757dbdb9f9a5abeb6b732bd0e3cf8c76c1e5d4191b6ea08"
+  },
+  "assets/audio/gunnery/captain-guns-give-fire.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-give-fire.6a8a9caa705da5d1.mp3",
+    "bytes": 20011,
+    "sha256": "6a8a9caa705da5d19db3090dfee017d6b4a3205408406a7bff8bd31e492b7eb6"
+  },
+  "assets/audio/gunnery/captain-guns-cease.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-cease.0a8b8a4c82ddcc74.mp3",
+    "bytes": 19845,
+    "sha256": "0a8b8a4c82ddcc74aaddf5f1f95a6c8543c584cc1d4437c769d6ae1eef351916"
+  },
+  "assets/audio/gunnery/crew-guns-ready.mp3": {
+    "url": "assets/audio/gunnery/crew-guns-ready.80d34d7d222a5ab2.mp3",
+    "bytes": 17842,
+    "sha256": "80d34d7d222a5ab206874dbe821bc78e36d8c1f5b14408d69dcf220cb6e986b0"
+  },
+  "assets/props/cleat.glb": {
+    "url": "assets/props/cleat.43180ec2b333ce1b.glb",
+    "bytes": 60008,
+    "sha256": "43180ec2b333ce1b89efe3d225786ff7e6e40af040a01f76fb67bd5ae465fa29"
+  },
+  "assets/props/jetty-weathered.glb": {
+    "url": "assets/props/jetty-weathered.6c5fe79b108effc6.glb",
+    "bytes": 134100,
+    "sha256": "6c5fe79b108effc665313562048f5e5ece1c7061cd6ddfdfc0f2bbffa2fa48ba"
+  },
+  "assets/props/jetty-planked.glb": {
+    "url": "assets/props/jetty-planked.c8015f5c74ddbd43.glb",
+    "bytes": 181268,
+    "sha256": "c8015f5c74ddbd435cae3b08157e35cbcc79aac46bdc2d30c28f9f5ad984fb28"
+  },
+  "assets/wildlife/whale.glb": {
+    "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
+    "bytes": 8319500,
+    "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
+  },
+  "assets/animal-continuum/manifest.json": {
+    "url": "assets/animal-continuum/manifest.8e6552a17f742ecc.json",
+    "bytes": 34101,
+    "sha256": "8e6552a17f742eccf15dc6a840b0cb75d1859d8924281109f6209b695cce906d"
+  },
+  "assets/animal-continuum/atlas.bin.gz": {
+    "url": "assets/animal-continuum/atlas.bin.3fc60c2eabc04492.gz",
+    "bytes": 3053631,
+    "sha256": "3fc60c2eabc04492cdcb569a1a49d2c3446e7ba19a59b091e708cde288ed5956"
+  },
+  "assets/animal-continuum/livestock-sheep.jpg": {
+    "url": "assets/animal-continuum/livestock-sheep.a2f2963d3dfdba6b.jpg",
+    "bytes": 172269,
+    "sha256": "a2f2963d3dfdba6bb29590129620bc9a14686fa60ab3982e607078fc49772535"
+  },
+  "assets/animal-continuum/livestock-cattle.jpg": {
+    "url": "assets/animal-continuum/livestock-cattle.890de974cf42ebfb.jpg",
+    "bytes": 183250,
+    "sha256": "890de974cf42ebfb6eb383234fe9b8dc47bf554c7fe0f0c025ad40f052b9fdd5"
+  },
+  "assets/animal-continuum/livestock-swine.jpg": {
+    "url": "assets/animal-continuum/livestock-swine.65ec84bd60cbb69a.jpg",
+    "bytes": 239648,
+    "sha256": "65ec84bd60cbb69ae2e47c840bed3196440c7b970a49a806b19118f606c7ec5e"
+  },
+  "assets/animal-continuum/livestock-horse.jpg": {
+    "url": "assets/animal-continuum/livestock-horse.bf41ce4fd06ee6dc.jpg",
+    "bytes": 221905,
+    "sha256": "bf41ce4fd06ee6dce2fe9f83bc75be655a24690f19b0751cef6f0c026a6e0306"
+  },
+  "assets/wildlife/game/wildlife-deer.jpg": {
+    "url": "assets/wildlife/game/wildlife-deer.b7203c1a1fb42e96.jpg",
+    "bytes": 252839,
+    "sha256": "b7203c1a1fb42e96ce4acb196dac124fb298d4ac60b5dd382a37397f0e4a20b3"
+  },
+  "assets/wildlife/game/wildlife-rabbit.jpg": {
+    "url": "assets/wildlife/game/wildlife-rabbit.6e679cc2abb9c487.jpg",
+    "bytes": 327404,
+    "sha256": "6e679cc2abb9c48773ea5f56f164b08aa40d2e6e1f32140a9de0242fd5ed655a"
+  },
+  "assets/wildlife/game/wildlife-pigeon.jpg": {
+    "url": "assets/wildlife/game/wildlife-pigeon.b9eeefda7a85b276.jpg",
+    "bytes": 187624,
+    "sha256": "b9eeefda7a85b2763428836c3c33872476ce25645f169f940bedda63c2857ffe"
+  },
+  "assets/wildlife/game/wildlife-gull.jpg": {
+    "url": "assets/wildlife/game/wildlife-gull.6248086955a459e0.jpg",
+    "bytes": 156428,
+    "sha256": "6248086955a459e09f1c31a3ac5d46d6efcf1c9dbd3f597e22a6c5f1f7d742e8"
+  },
+  "assets/animal-continuum/livestock-sheep-detail.webp": {
+    "url": "assets/animal-continuum/livestock-sheep-detail.e2abf26beac2c439.webp",
+    "bytes": 441676,
+    "sha256": "e2abf26beac2c4397e28e4670822b6a2940cebca668140f56ffe16899e1bf2a7"
+  },
+  "assets/animal-continuum/livestock-cattle-detail.webp": {
+    "url": "assets/animal-continuum/livestock-cattle-detail.bb393a6e2ca0e930.webp",
+    "bytes": 461706,
+    "sha256": "bb393a6e2ca0e930b7da87ba12169f38eec2227dfe6d8d6467afe4c06c633d7c"
+  },
+  "assets/animal-continuum/livestock-swine-detail.webp": {
+    "url": "assets/animal-continuum/livestock-swine-detail.126b915ac8fbe470.webp",
+    "bytes": 663292,
+    "sha256": "126b915ac8fbe4704dc2b31ea398dea7cf504c693e542dd47665a2055298efd9"
+  },
+  "assets/animal-continuum/livestock-horse-detail.webp": {
+    "url": "assets/animal-continuum/livestock-horse-detail.1f13ada9309c9d3d.webp",
+    "bytes": 597016,
+    "sha256": "1f13ada9309c9d3d15117855db327d0dacf16e4b9ae4653ca9b6244cc216c126"
+  },
+  "assets/wildlife/game/wildlife-deer-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-deer-detail.7ced79ed185e8eab.webp",
+    "bytes": 680204,
+    "sha256": "7ced79ed185e8eab8a450fadbfc18a6534b4cb45f909fd17a91551d65135bcdd"
+  },
+  "assets/wildlife/game/wildlife-rabbit-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-rabbit-detail.f2a178bac0a7a5cd.webp",
+    "bytes": 703912,
+    "sha256": "f2a178bac0a7a5cd113c768d19ac9d779112fe89f4107495f578ed03c6d05f0e"
+  },
+  "assets/wildlife/game/wildlife-pigeon-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-pigeon-detail.98343dbbf8431dfb.webp",
+    "bytes": 515404,
+    "sha256": "98343dbbf8431dfb3857b5c9a2404bda20ec533e7322485156a7114dbfc6a753"
+  },
+  "assets/wildlife/game/wildlife-gull-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-gull-detail.8adc9ad9fc3faa06.webp",
+    "bytes": 392950,
+    "sha256": "8adc9ad9fc3faa061195c42d6387e1580537a231938113525c867eeee4fdeab6"
+  },
+  "assets/animal-continuum/sea-dolphin.jpg": {
+    "url": "assets/animal-continuum/sea-dolphin.8ab824f91db399da.jpg",
+    "bytes": 140993,
+    "sha256": "8ab824f91db399dac594d0f2f645e731eebbda9fb8f90670e75e0bffbc2b6d10"
+  },
+  "assets/animal-continuum/sea-dolphin-detail.webp": {
+    "url": "assets/animal-continuum/sea-dolphin-detail.8d991ff249d81b75.webp",
+    "bytes": 323528,
+    "sha256": "8d991ff249d81b75dcfeeb47346a246e770562625ff517b4fb5f45d4011224da"
+  },
+  "assets/animal-continuum/sea-shark.jpg": {
+    "url": "assets/animal-continuum/sea-shark.505c15136e44cbb5.jpg",
+    "bytes": 192575,
+    "sha256": "505c15136e44cbb581694a8a49ed6e98d5d4067ca114558b1679e8021bccc59b"
+  },
+  "assets/animal-continuum/sea-shark-detail.webp": {
+    "url": "assets/animal-continuum/sea-shark-detail.b8a2d9ae13857031.webp",
+    "bytes": 483716,
+    "sha256": "b8a2d9ae138570310fa39f572ac164f7582f6d740aaf87c9c9b75743e9148641"
+  },
   "assets/vineyard-continuum/manifest.json": {
     "url": "assets/vineyard-continuum/manifest.e03b2cf3eb671583.json",
     "bytes": 82956,
@@ -1154,40 +1269,290 @@
     "bytes": 3931274,
     "sha256": "6dbc80e87080d90991e04c0e482619b9e2ac5b532fd2f54630572cac38edf01e"
   },
-  "assets/wildlife/whale.glb": {
-    "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
-    "bytes": 8319500,
-    "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
+  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
+    "url": "assets/neural-pbr/neural-pbr-latents.bin.89a0df8f8cd233ec.gz",
+    "bytes": 470826,
+    "sha256": "89a0df8f8cd233ec41d4365a1eb99cd423480c62093934dc463f0c08e65521a6"
   },
-  "assets/animal-continuum/manifest.json": {
-    "url": "assets/animal-continuum/manifest.02dcf542a57fe48d.json",
-    "bytes": 25602,
-    "sha256": "02dcf542a57fe48d60498e6faf130bec12e856b351adae362043c561eec4ea2b"
+  "assets/neural-pbr/neural-light-weights.bin": {
+    "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
+    "bytes": 12480,
+    "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
   },
-  "assets/animal-continuum/atlas.bin.gz": {
-    "url": "assets/animal-continuum/atlas.bin.6850122dc0e07389.gz",
-    "bytes": 2371076,
-    "sha256": "6850122dc0e07389dbb9a834e1e59e8844b22e1aaf958efb8f5864371fd4aef6"
+  "assets/ships/continuum/trade-cog-underway/manifest.json": {
+    "url": "assets/ships/continuum/trade-cog-underway/manifest.d31b5b614caa3af7.json",
+    "bytes": 3213,
+    "sha256": "d31b5b614caa3af72a4e20d051495574af4520a9be82b8834821158ede76d786"
   },
-  "assets/animal-continuum/livestock-sheep.jpg": {
-    "url": "assets/animal-continuum/livestock-sheep.e841829301bf60fd.jpg",
-    "bytes": 124937,
-    "sha256": "e841829301bf60fda8b9e6102d805ca2b7785cd60e0a1cd6957bb0ed2411a83a"
+  "assets/ships/continuum/trade-cog-underway/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-underway/body.bin.5c7c8a09eb5a932c.gz",
+    "bytes": 1048985,
+    "sha256": "5c7c8a09eb5a932c743715f1cdfb13fd3d2e9c40943f2198bb361a8c36ccac4e"
   },
-  "assets/animal-continuum/livestock-cattle.jpg": {
-    "url": "assets/animal-continuum/livestock-cattle.79c2c9dc0cfe0b30.jpg",
-    "bytes": 120807,
-    "sha256": "79c2c9dc0cfe0b3002456b45352bed0996b00d2be493f08388bc910d92189a82"
+  "assets/ships/continuum/trade-cog-underway/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-underway/vertices.bin.efd47365c118e853.gz",
+    "bytes": 700961,
+    "sha256": "efd47365c118e853db1e77fc98faa0617a84509df05cc7a70ac1cd16bbf579c2"
   },
-  "assets/animal-continuum/livestock-swine.jpg": {
-    "url": "assets/animal-continuum/livestock-swine.77e924780aa9c2a3.jpg",
-    "bytes": 181185,
-    "sha256": "77e924780aa9c2a374ce933c67954894a81fc5ac267320aa38bf0a0ef44901d9"
+  "assets/ships/continuum/trade-cog-underway/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-underway/shards.bin.bc26f9c672425028.gz",
+    "bytes": 5237,
+    "sha256": "bc26f9c6724250287b2b83022b5f2279caf3607fbd6040cf776be6ce4512ddb3"
   },
-  "assets/animal-continuum/livestock-horse.jpg": {
-    "url": "assets/animal-continuum/livestock-horse.58e87f03e72a1be3.jpg",
-    "bytes": 148936,
-    "sha256": "58e87f03e72a1be34764929e88d9b5cfeca3ae9309f30fb8eaf041e39908905f"
+  "assets/ships/continuum/trade-cog-anchored/manifest.json": {
+    "url": "assets/ships/continuum/trade-cog-anchored/manifest.8b9ed918cc5b38d2.json",
+    "bytes": 3154,
+    "sha256": "8b9ed918cc5b38d2ab88b86b09f9066ceb6694c3878124f7d6cf47e0a28b4d7e"
+  },
+  "assets/ships/continuum/trade-cog-anchored/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-anchored/body.bin.987727c100f86878.gz",
+    "bytes": 980384,
+    "sha256": "987727c100f86878ceeac4daca5eb6a64cb77110d024215709b7d639dcecf92c"
+  },
+  "assets/ships/continuum/trade-cog-anchored/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-anchored/vertices.bin.15461d7c5f2c9bc5.gz",
+    "bytes": 653764,
+    "sha256": "15461d7c5f2c9bc57475e4eed4af161f99992b18946b14b0c06e73bfff125ad6"
+  },
+  "assets/ships/continuum/trade-cog-anchored/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-anchored/shards.bin.eb33c9be4a222af1.gz",
+    "bytes": 5188,
+    "sha256": "eb33c9be4a222af1cb1ae794b1d73ae96a646538d03a05ffb17d81ffa07ff795"
+  },
+  "assets/ships/continuum/trade-carrack-underway/manifest.json": {
+    "url": "assets/ships/continuum/trade-carrack-underway/manifest.e4e430be4985dabd.json",
+    "bytes": 3224,
+    "sha256": "e4e430be4985dabdeb7a982475117ad343f7bba5c846ddedb9b4dd9de9463355"
+  },
+  "assets/ships/continuum/trade-carrack-underway/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-underway/body.bin.e60e2fddd75199d8.gz",
+    "bytes": 1169199,
+    "sha256": "e60e2fddd75199d867ca6c478c25b71218eb4576c7c65193187a373741aa402e"
+  },
+  "assets/ships/continuum/trade-carrack-underway/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-underway/vertices.bin.dfc930ca81b1e107.gz",
+    "bytes": 772577,
+    "sha256": "dfc930ca81b1e107e0810301cf4e286f70e4b2d7f06dcb9b532184ca8d74290b"
+  },
+  "assets/ships/continuum/trade-carrack-underway/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-underway/shards.bin.11fabcdd647f7bb6.gz",
+    "bytes": 5467,
+    "sha256": "11fabcdd647f7bb6d0988cde40014e0b4226a9281085e33414783c7e06ea77c1"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/manifest.json": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/manifest.ca1c2a8cc8fee84d.json",
+    "bytes": 3162,
+    "sha256": "ca1c2a8cc8fee84d265db61aab94032bf763939239e4ae87c218c34df90ec1a0"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/body.bin.bb884847cf238800.gz",
+    "bytes": 1055522,
+    "sha256": "bb884847cf23880067971674abe0fb0d742794981939375289be7f62babf73eb"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/vertices.bin.338fdb4ab2835ff1.gz",
+    "bytes": 696406,
+    "sha256": "338fdb4ab2835ff13b9a9219fffe40bb6acd57d25d0ae76e3198ca7ec9e97e7e"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/shards.bin.66605da62851b396.gz",
+    "bytes": 5415,
+    "sha256": "66605da62851b396a9eb8ac89ed0284b90c4da9296ee2e466b2564b9b4b19f3b"
+  },
+  "assets/ships/continuum/trade-river-barge/manifest.json": {
+    "url": "assets/ships/continuum/trade-river-barge/manifest.92794501ae27ed9b.json",
+    "bytes": 2941,
+    "sha256": "92794501ae27ed9b96e5a150a06ba2cf2beedf6b8ea02e8cde79be608f7da3ba"
+  },
+  "assets/ships/continuum/trade-river-barge/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-river-barge/body.bin.2d8708a025c9cfa3.gz",
+    "bytes": 685041,
+    "sha256": "2d8708a025c9cfa38e5a88a8ef34b7f7bbb7b997156f228e1dc61ce6dc8a635f"
+  },
+  "assets/ships/continuum/trade-river-barge/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-river-barge/vertices.bin.8af86489f187b2d8.gz",
+    "bytes": 397855,
+    "sha256": "8af86489f187b2d8b15d30b07d7af5f09055e1d0376bb074560972c152445230"
+  },
+  "assets/ships/continuum/trade-river-barge/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-river-barge/shards.bin.215feb04a46f4242.gz",
+    "bytes": 2027,
+    "sha256": "215feb04a46f4242a2fad513f6126a0a3557ab30907abe9dfce89607cc7b0ef1"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/manifest.json": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/manifest.ac2d296821023c23.json",
+    "bytes": 3240,
+    "sha256": "ac2d296821023c23b9565dfe40e34f939615fa556d7e821241783bec0b1c2468"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/body.bin.c7aa74c38708c7fb.gz",
+    "bytes": 1390521,
+    "sha256": "c7aa74c38708c7fb4e720fdc1b2dbd45e2729d12221ca60df963421b99a81f80"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/vertices.bin.860ca773140ac641.gz",
+    "bytes": 838906,
+    "sha256": "860ca773140ac64107d55637e72976bd1e8a8800c2222f436cbd68debec6953d"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/shards.bin.801d2a9d29be53fe.gz",
+    "bytes": 7470,
+    "sha256": "801d2a9d29be53fe68e22926155e543b0abeaa7e5fbc73cce2aea69b67c0c348"
+  },
+  "assets/ships/continuum/trade-harbor-barque/manifest.json": {
+    "url": "assets/ships/continuum/trade-harbor-barque/manifest.0d5cf971f22f49fd.json",
+    "bytes": 3203,
+    "sha256": "0d5cf971f22f49fdfd7d6dbbd7bf2222f85a5b95abe632c0a24a02bb51d08b29"
+  },
+  "assets/ships/continuum/trade-harbor-barque/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-harbor-barque/body.bin.580d464f4f3914c7.gz",
+    "bytes": 972484,
+    "sha256": "580d464f4f3914c782659cf10f335060ccd407fbabc426ae23dee9a44c4af3c1"
+  },
+  "assets/ships/continuum/trade-harbor-barque/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-harbor-barque/vertices.bin.9c0cb93edaa84008.gz",
+    "bytes": 596307,
+    "sha256": "9c0cb93edaa840084d948d278c465b9917aef0f9f271250399206a0d9ab50a9e"
+  },
+  "assets/ships/continuum/trade-harbor-barque/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-harbor-barque/shards.bin.7914a60947d4a021.gz",
+    "bytes": 7046,
+    "sha256": "7914a60947d4a0215cd3b9f260fd9ba1d841b733a3d437b195168ba59b115a3e"
+  },
+  "assets/ships/continuum/player-victory/manifest.json": {
+    "url": "assets/ships/continuum/player-victory/manifest.d5ebdde331647ea6.json",
+    "bytes": 2970,
+    "sha256": "d5ebdde331647ea6df1c0c434ef274d941176c4303d8a583ba76e96df8467a6c"
+  },
+  "assets/ships/continuum/player-victory/body.bin.gz": {
+    "url": "assets/ships/continuum/player-victory/body.bin.867dad3369342c90.gz",
+    "bytes": 1802635,
+    "sha256": "867dad3369342c909a6ae608186a617e7a8ac6e56c5ddb51c4f360f1fe7170f3"
+  },
+  "assets/ships/continuum/player-victory/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-victory/corners.bin.3492a8aa71c1fc76.gz",
+    "bytes": 357628,
+    "sha256": "3492a8aa71c1fc768d832b56db850d706f8252a713c034adb8654f3fd33a6ab1"
+  },
+  "assets/ships/continuum/player-nina/manifest.json": {
+    "url": "assets/ships/continuum/player-nina/manifest.6714129517fcdd64.json",
+    "bytes": 2937,
+    "sha256": "6714129517fcdd64e69ebaa9b3d1b69fbbb4ea2f2867e5d9a3d1cea962acdd9d"
+  },
+  "assets/ships/continuum/player-nina/body.bin.gz": {
+    "url": "assets/ships/continuum/player-nina/body.bin.49caacffb1ce90c1.gz",
+    "bytes": 1332767,
+    "sha256": "49caacffb1ce90c1d489f62b7f97cb7bd3c9f13f92464add86097ea547203cb5"
+  },
+  "assets/ships/continuum/player-nina/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-nina/corners.bin.35403431efae23c6.gz",
+    "bytes": 255277,
+    "sha256": "35403431efae23c6c1a8a08f54171a8be696e538821d5b8eb40d98b310f66c79"
+  },
+  "assets/ships/continuum/player-pinta/manifest.json": {
+    "url": "assets/ships/continuum/player-pinta/manifest.ec624541c5405b84.json",
+    "bytes": 2911,
+    "sha256": "ec624541c5405b84a845c7aa066e974c06c4e44569a2264ab6ce7320fbde1881"
+  },
+  "assets/ships/continuum/player-pinta/body.bin.gz": {
+    "url": "assets/ships/continuum/player-pinta/body.bin.6e05f83c1330d372.gz",
+    "bytes": 996559,
+    "sha256": "6e05f83c1330d372295701dcd43cab5c6c3da373f7d619b7ba32a60de323adf8"
+  },
+  "assets/ships/continuum/player-pinta/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-pinta/corners.bin.321d9f60885219c8.gz",
+    "bytes": 178585,
+    "sha256": "321d9f60885219c82551687b94a4e70a9d1837d730e5939a4400e9c320346168"
+  },
+  "assets/ships/continuum/player-santa-maria/manifest.json": {
+    "url": "assets/ships/continuum/player-santa-maria/manifest.397dd74f026f961e.json",
+    "bytes": 2939,
+    "sha256": "397dd74f026f961e238e43a386bb6db1f80326c8be3a8653f693f966cf704a6a"
+  },
+  "assets/ships/continuum/player-santa-maria/body.bin.gz": {
+    "url": "assets/ships/continuum/player-santa-maria/body.bin.30bb6d7a2e536512.gz",
+    "bytes": 1112734,
+    "sha256": "30bb6d7a2e536512f30b1cfa9a00c0317a5df2a60dcfd74e885ddcc8bf4d1180"
+  },
+  "assets/ships/continuum/player-santa-maria/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-santa-maria/corners.bin.928ab647c677241f.gz",
+    "bytes": 207891,
+    "sha256": "928ab647c677241f5bc8c2f7c7eb1aede108e9348a11d0322c8b5b598147edc0"
+  },
+  "assets/ships/continuum/player-oseberg/manifest.json": {
+    "url": "assets/ships/continuum/player-oseberg/manifest.753b5f776e595d0d.json",
+    "bytes": 2735,
+    "sha256": "753b5f776e595d0d1957b4d9c7ffa1fdbd814dffe3dd422088e191f6dbcbdf74"
+  },
+  "assets/ships/continuum/player-oseberg/body.bin.gz": {
+    "url": "assets/ships/continuum/player-oseberg/body.bin.5eca0682d49e6ab1.gz",
+    "bytes": 1254010,
+    "sha256": "5eca0682d49e6ab1167803d93a5da2cd219ba1dbc37099e4272a884c4c19c058"
+  },
+  "assets/ships/continuum/player-oseberg/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-oseberg/corners.bin.9d246ff9c0f6586a.gz",
+    "bytes": 203392,
+    "sha256": "9d246ff9c0f6586abfe2ae6f7a2c8446b4f3710c209ec0d2235b0e3f4afcc63b"
+  },
+  "assets/ships/continuum/player-lusoria/manifest.json": {
+    "url": "assets/ships/continuum/player-lusoria/manifest.2af39a9d1204c2ad.json",
+    "bytes": 2734,
+    "sha256": "2af39a9d1204c2ad5fef2b88e316191d0214770d33e58762c7b43ce5dbe53aca"
+  },
+  "assets/ships/continuum/player-lusoria/body.bin.gz": {
+    "url": "assets/ships/continuum/player-lusoria/body.bin.027dd920b6720054.gz",
+    "bytes": 738680,
+    "sha256": "027dd920b67200540ff7abcf4a40e736d9d6b6421cbf448187d00822635c89cb"
+  },
+  "assets/ships/continuum/player-lusoria/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-lusoria/corners.bin.6b9fad46d6eb9396.gz",
+    "bytes": 110811,
+    "sha256": "6b9fad46d6eb9396364ab85bbd81850611a578570960af95abfff88d19b38067"
+  },
+  "assets/ships/continuum/player-taino-canoe/manifest.json": {
+    "url": "assets/ships/continuum/player-taino-canoe/manifest.edfe57acdb4ffb43.json",
+    "bytes": 2304,
+    "sha256": "edfe57acdb4ffb43193acc04c7653760f32f722e4eb96764a4b496f89b847886"
+  },
+  "assets/ships/continuum/player-taino-canoe/body.bin.gz": {
+    "url": "assets/ships/continuum/player-taino-canoe/body.bin.56fd7769a615e336.gz",
+    "bytes": 637394,
+    "sha256": "56fd7769a615e336f3cd39fd5ef4fe72c87da344e3394ac07d55895a82772227"
+  },
+  "assets/ships/continuum/player-taino-canoe/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-taino-canoe/corners.bin.c72a6105e13fa546.gz",
+    "bytes": 89087,
+    "sha256": "c72a6105e13fa546711328879200a641ed6d21497f5d70bf31d8fe124b26005a"
+  },
+  "assets/ships/continuum/player-flying-cloud/manifest.json": {
+    "url": "assets/ships/continuum/player-flying-cloud/manifest.60829607721855f9.json",
+    "bytes": 2914,
+    "sha256": "60829607721855f91bf3c19ae415b76dd613b4e2c8ca17751da64dc2e5a10824"
+  },
+  "assets/ships/continuum/player-flying-cloud/body.bin.gz": {
+    "url": "assets/ships/continuum/player-flying-cloud/body.bin.3a4af51d62d390e1.gz",
+    "bytes": 1648708,
+    "sha256": "3a4af51d62d390e184426ef5eac463b3a8468725531aeecf65fff02ec0ea0479"
+  },
+  "assets/ships/continuum/player-flying-cloud/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-flying-cloud/corners.bin.019397356395f6a2.gz",
+    "bytes": 304245,
+    "sha256": "019397356395f6a293f4b16009c9325bff1a395b5e362e930d577f8d7418e8a5"
+  },
+  "assets/ships/continuum/player-gipsy-moth-iv/manifest.json": {
+    "url": "assets/ships/continuum/player-gipsy-moth-iv/manifest.35efb6da5d36d816.json",
+    "bytes": 2820,
+    "sha256": "35efb6da5d36d816cbfe72210cc9258bcec4d9f193adaf11ee1c162438cd733a"
+  },
+  "assets/ships/continuum/player-gipsy-moth-iv/body.bin.gz": {
+    "url": "assets/ships/continuum/player-gipsy-moth-iv/body.bin.7da30034acaf3fe5.gz",
+    "bytes": 600082,
+    "sha256": "7da30034acaf3fe5b4f25d2638b3e60993013a04b5c519945b47ea4f9caa00c5"
+  },
+  "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.a3d49e04e58ce15c.gz",
+    "bytes": 93259,
+    "sha256": "a3d49e04e58ce15cf10558c799b14e7d882656e562598eef66c5560345de55c2"
   },
   "assets/crew/continuum/sailor-male/manifest.json": {
     "url": "assets/crew/continuum/sailor-male/manifest.e23ff1de39274f83.json",
@@ -1490,124 +1855,124 @@
     "sha256": "14aa103744b6d450d2cc8609d8141e84db4b2b3d625d0aaa017c85dbfffee1c7"
   },
   "assets/crew/wardrobe/algonquian-male-robe/manifest.json": {
-    "url": "assets/crew/wardrobe/algonquian-male-robe/manifest.94af281bf27e6211.json",
-    "bytes": 11796,
-    "sha256": "94af281bf27e62112202b49b764c66ffdbc34f1f98be8184c096b5ccc5b76409"
+    "url": "assets/crew/wardrobe/algonquian-male-robe/manifest.8cb1f1ab79534e4d.json",
+    "bytes": 11451,
+    "sha256": "8cb1f1ab79534e4dc3d487af23cccf736b169434c17b4c4bab733f6c0d2f83c5"
   },
   "assets/crew/wardrobe/algonquian-male-robe/atlas.bin.gz": {
-    "url": "assets/crew/wardrobe/algonquian-male-robe/atlas.bin.bd74c72c4083a62e.gz",
-    "bytes": 2162143,
-    "sha256": "bd74c72c4083a62e92e5aea0983d860b61ba10eafe8ede63aead2e170c134de9"
+    "url": "assets/crew/wardrobe/algonquian-male-robe/atlas.bin.37f7d82bfaab4498.gz",
+    "bytes": 2199075,
+    "sha256": "37f7d82bfaab4498ca1f0b02fd52c6fe5da294fce58073b54e3042fc5412968e"
   },
   "assets/crew/wardrobe/algonquian-male-robe/albedo.bc7.bin.gz": {
-    "url": "assets/crew/wardrobe/algonquian-male-robe/albedo.bc7.bin.bef6c5cf6315707f.gz",
-    "bytes": 3755067,
-    "sha256": "bef6c5cf6315707fc8e85e73ccc8b8a2bf8b9fd84188b2ee2bdef3b74c992960"
+    "url": "assets/crew/wardrobe/algonquian-male-robe/albedo.bc7.bin.7ae50a2b207b9efc.gz",
+    "bytes": 4534375,
+    "sha256": "7ae50a2b207b9efc19dc6e0bd64b2d40de8b747373fa7951e27f11bf6090004a"
   },
   "assets/crew/wardrobe/algonquian-male-robe/albedo.astc.bin.gz": {
-    "url": "assets/crew/wardrobe/algonquian-male-robe/albedo.astc.bin.2bcbb0e8e861744d.gz",
-    "bytes": 4010182,
-    "sha256": "2bcbb0e8e861744da4aa7122addcaa8d7361ac45713cf20201b355b6ebcca066"
+    "url": "assets/crew/wardrobe/algonquian-male-robe/albedo.astc.bin.26cd4fd23ca58bc7.gz",
+    "bytes": 4885316,
+    "sha256": "26cd4fd23ca58bc796f9235b7d1d0a3135aca7d938076d4537623af1b92ad23a"
   },
   "assets/crew/wardrobe/algonquian-female-robe/manifest.json": {
-    "url": "assets/crew/wardrobe/algonquian-female-robe/manifest.7de795b0edd65806.json",
-    "bytes": 11996,
-    "sha256": "7de795b0edd658069c4a744ed442d99c28fa7fe1c7fa7269ebd7c25f0a82fc20"
+    "url": "assets/crew/wardrobe/algonquian-female-robe/manifest.be57fd4a3cc7ad28.json",
+    "bytes": 11838,
+    "sha256": "be57fd4a3cc7ad282f4469a68c3cf9e806c2b0b621ffd08e072fde0ec0d5cc24"
   },
   "assets/crew/wardrobe/algonquian-female-robe/atlas.bin.gz": {
-    "url": "assets/crew/wardrobe/algonquian-female-robe/atlas.bin.b32a3f0784f8e3d4.gz",
-    "bytes": 2374454,
-    "sha256": "b32a3f0784f8e3d4adf51431619be11cda54f66c276cce8290ca4c1f44d85fc1"
+    "url": "assets/crew/wardrobe/algonquian-female-robe/atlas.bin.f4f6988c5e986619.gz",
+    "bytes": 2442729,
+    "sha256": "f4f6988c5e98661909cd8c62dec7dd348a0a6f4bf524d892bdd12108fce05b0b"
   },
   "assets/crew/wardrobe/algonquian-female-robe/albedo.bc7.bin.gz": {
-    "url": "assets/crew/wardrobe/algonquian-female-robe/albedo.bc7.bin.9904430e83fe4e40.gz",
-    "bytes": 3763720,
-    "sha256": "9904430e83fe4e40e7aab99208755aa680e45c5883fab88f997ee7d350a7f53a"
+    "url": "assets/crew/wardrobe/algonquian-female-robe/albedo.bc7.bin.cdd1fdc3336ad084.gz",
+    "bytes": 4388934,
+    "sha256": "cdd1fdc3336ad084f3a4d3ae2d19ca41a0879cf5e542b87851458a17de455000"
   },
   "assets/crew/wardrobe/algonquian-female-robe/albedo.astc.bin.gz": {
-    "url": "assets/crew/wardrobe/algonquian-female-robe/albedo.astc.bin.0a9bbcc2923be2c0.gz",
-    "bytes": 4023338,
-    "sha256": "0a9bbcc2923be2c08c49f56d78ff52d77329bb4719e66de94a4f2012808ba210"
+    "url": "assets/crew/wardrobe/algonquian-female-robe/albedo.astc.bin.f99be2441901f4b7.gz",
+    "bytes": 4752025,
+    "sha256": "f99be2441901f4b74163908fc67e3f6eb617f0d64944dd3683c007ba461b2533"
   },
   "assets/crew/wardrobe/sailor-male-cloak/manifest.json": {
-    "url": "assets/crew/wardrobe/sailor-male-cloak/manifest.ee0560dd79f98abd.json",
-    "bytes": 11634,
-    "sha256": "ee0560dd79f98abd1078511036d00c62c661c29929ee6df4e0a0896ac920122e"
+    "url": "assets/crew/wardrobe/sailor-male-cloak/manifest.e8d6fef29d5e24f8.json",
+    "bytes": 11642,
+    "sha256": "e8d6fef29d5e24f8edd4d6ae283cb8a98dbb01740230acd927ea256ed60d8e71"
   },
   "assets/crew/wardrobe/sailor-male-cloak/atlas.bin.gz": {
-    "url": "assets/crew/wardrobe/sailor-male-cloak/atlas.bin.ace959f571b8dbb1.gz",
-    "bytes": 2064044,
-    "sha256": "ace959f571b8dbb1b44840339a5b805e4d74f50891f9a4beeff135c2595ddf20"
+    "url": "assets/crew/wardrobe/sailor-male-cloak/atlas.bin.1363716cee980704.gz",
+    "bytes": 2154394,
+    "sha256": "1363716cee9807047922b352f140244cad48918ab0f9e088eb4ade02fc12cdc7"
   },
   "assets/crew/wardrobe/sailor-male-cloak/albedo.bc7.bin.gz": {
-    "url": "assets/crew/wardrobe/sailor-male-cloak/albedo.bc7.bin.890af682213c3252.gz",
-    "bytes": 2431240,
-    "sha256": "890af682213c3252fdce7f10a815a6dd01f5f90c39010eded59842d8bc4045a8"
+    "url": "assets/crew/wardrobe/sailor-male-cloak/albedo.bc7.bin.3be43d46b19f4235.gz",
+    "bytes": 4223191,
+    "sha256": "3be43d46b19f42355c986fb7b965cce8c313e8d5b34ca0b48de208336727ddeb"
   },
   "assets/crew/wardrobe/sailor-male-cloak/albedo.astc.bin.gz": {
-    "url": "assets/crew/wardrobe/sailor-male-cloak/albedo.astc.bin.7546bf9e75eb1e3e.gz",
-    "bytes": 2561477,
-    "sha256": "7546bf9e75eb1e3e5489e41055ba55704b49da0ae1ca58b1b3321eb71a6ffacc"
+    "url": "assets/crew/wardrobe/sailor-male-cloak/albedo.astc.bin.4bac986270040fb1.gz",
+    "bytes": 4508094,
+    "sha256": "4bac986270040fb1184fe63da07ebc3db53b7642cc46114464504b6ad6665491"
   },
   "assets/crew/wardrobe/villager-female-cloak/manifest.json": {
-    "url": "assets/crew/wardrobe/villager-female-cloak/manifest.323651724f33e7ee.json",
-    "bytes": 11960,
-    "sha256": "323651724f33e7ee9cbeeef4357bfdde019ea1e724f05cd819367cc0bb937c51"
+    "url": "assets/crew/wardrobe/villager-female-cloak/manifest.a955acd60e5495b3.json",
+    "bytes": 11998,
+    "sha256": "a955acd60e5495b300baef47c266dd91aa5668c035cfe54bfb0a88d73a640f45"
   },
   "assets/crew/wardrobe/villager-female-cloak/atlas.bin.gz": {
-    "url": "assets/crew/wardrobe/villager-female-cloak/atlas.bin.b5046fe9a646d682.gz",
-    "bytes": 2474583,
-    "sha256": "b5046fe9a646d6823333f2b8181891c42d8a461ce1b99580c4674f87dc8d71da"
+    "url": "assets/crew/wardrobe/villager-female-cloak/atlas.bin.476b35bc84e3839b.gz",
+    "bytes": 2499610,
+    "sha256": "476b35bc84e3839bfd8d42048b432c80c76ce91dd9253e8df0cac389c1f970f2"
   },
   "assets/crew/wardrobe/villager-female-cloak/albedo.bc7.bin.gz": {
-    "url": "assets/crew/wardrobe/villager-female-cloak/albedo.bc7.bin.01184fa73a9e5202.gz",
-    "bytes": 2430099,
-    "sha256": "01184fa73a9e520282873ccb4641f85fc8c3db5b3b5b49c0bc4a8ba6c960b78a"
+    "url": "assets/crew/wardrobe/villager-female-cloak/albedo.bc7.bin.c07f1ebe29fb6239.gz",
+    "bytes": 4119463,
+    "sha256": "c07f1ebe29fb623971e96ead790d82c4c943233169fe10af40be26dca4bebeac"
   },
   "assets/crew/wardrobe/villager-female-cloak/albedo.astc.bin.gz": {
-    "url": "assets/crew/wardrobe/villager-female-cloak/albedo.astc.bin.c243547599a3a5e7.gz",
-    "bytes": 2557120,
-    "sha256": "c243547599a3a5e74eaa4f6b57f3e02b1c2d1c12e9eff85cdb8cae799217aa81"
+    "url": "assets/crew/wardrobe/villager-female-cloak/albedo.astc.bin.55d7c3d8b86cb030.gz",
+    "bytes": 4468364,
+    "sha256": "55d7c3d8b86cb030361b2b6467112a5d800aa9798e5f290af7eb7e2eadeaa786"
   },
   "assets/crew/wardrobe/captain-cloak/manifest.json": {
-    "url": "assets/crew/wardrobe/captain-cloak/manifest.911ab3f1a8b84823.json",
-    "bytes": 11300,
-    "sha256": "911ab3f1a8b84823ace6c8d666f3f8b7a380e3eda41aa44fb1fb2c5e436b6efa"
+    "url": "assets/crew/wardrobe/captain-cloak/manifest.3d7451662e23c159.json",
+    "bytes": 11123,
+    "sha256": "3d7451662e23c159cd8ff9ee9235985a138e659d12c2f2879cbdf5715b3795f1"
   },
   "assets/crew/wardrobe/captain-cloak/atlas.bin.gz": {
-    "url": "assets/crew/wardrobe/captain-cloak/atlas.bin.4c72c6b8de84cdd3.gz",
-    "bytes": 2217112,
-    "sha256": "4c72c6b8de84cdd382726f178ddb6d37a9863ee0b9ba825cd559210c3dda523f"
+    "url": "assets/crew/wardrobe/captain-cloak/atlas.bin.540118a62b2ffdd2.gz",
+    "bytes": 2248903,
+    "sha256": "540118a62b2ffdd2f894aac3a40620d188730d9e86cf3751162811075df3d4af"
   },
   "assets/crew/wardrobe/captain-cloak/albedo.bc7.bin.gz": {
-    "url": "assets/crew/wardrobe/captain-cloak/albedo.bc7.bin.6bb96197b73a6471.gz",
-    "bytes": 2437673,
-    "sha256": "6bb96197b73a64713d7bc3f6281e6b7d1deabb9fa17a843351347da3f87fb1a3"
+    "url": "assets/crew/wardrobe/captain-cloak/albedo.bc7.bin.481d11a998de82d6.gz",
+    "bytes": 4273341,
+    "sha256": "481d11a998de82d65957f21d5bfd37e000f1e9bc9bfa73c8151f90d87747e7c2"
   },
   "assets/crew/wardrobe/captain-cloak/albedo.astc.bin.gz": {
-    "url": "assets/crew/wardrobe/captain-cloak/albedo.astc.bin.e4d20677be73597c.gz",
-    "bytes": 2566788,
-    "sha256": "e4d20677be73597cf02aabed2dc382426b876df374f67021d9b2fe7b37d43df8"
+    "url": "assets/crew/wardrobe/captain-cloak/albedo.astc.bin.d530ff5b8dda216b.gz",
+    "bytes": 4636034,
+    "sha256": "d530ff5b8dda216b684a3f0a37f2906c4d93ebd397cfa070664d4dfe8d6efe31"
   },
   "assets/crew/wardrobe/soldier-cloak/manifest.json": {
-    "url": "assets/crew/wardrobe/soldier-cloak/manifest.d4f783e3775700dc.json",
-    "bytes": 11409,
-    "sha256": "d4f783e3775700dc190c968af266ffc0b04a48e8a11a14ea608e7de68612479e"
+    "url": "assets/crew/wardrobe/soldier-cloak/manifest.0dffc5371ef42b73.json",
+    "bytes": 11584,
+    "sha256": "0dffc5371ef42b739352812fe746e2d3df54086932ee1b771fe72fa2eb095d69"
   },
   "assets/crew/wardrobe/soldier-cloak/atlas.bin.gz": {
-    "url": "assets/crew/wardrobe/soldier-cloak/atlas.bin.e90eda9c5c659c26.gz",
-    "bytes": 2327727,
-    "sha256": "e90eda9c5c659c263802e6bb3a89456d82bf9f044834939e9b8bdbea572ee046"
+    "url": "assets/crew/wardrobe/soldier-cloak/atlas.bin.31bec1436e343f95.gz",
+    "bytes": 2391273,
+    "sha256": "31bec1436e343f955739b90aed21f6b0cf0dc10aef40761127d31b365306e0aa"
   },
   "assets/crew/wardrobe/soldier-cloak/albedo.bc7.bin.gz": {
-    "url": "assets/crew/wardrobe/soldier-cloak/albedo.bc7.bin.9092a4fd57e64077.gz",
-    "bytes": 2438519,
-    "sha256": "9092a4fd57e64077bfee3c3097591cf0fa17be548d35abacf7a1da8f06e241db"
+    "url": "assets/crew/wardrobe/soldier-cloak/albedo.bc7.bin.9e987e159f3a0a31.gz",
+    "bytes": 4183825,
+    "sha256": "9e987e159f3a0a31c588c33ed8644c08f44f2ebb397f1dde087da11ab24063c2"
   },
   "assets/crew/wardrobe/soldier-cloak/albedo.astc.bin.gz": {
-    "url": "assets/crew/wardrobe/soldier-cloak/albedo.astc.bin.724118470eeb1be8.gz",
-    "bytes": 2567607,
-    "sha256": "724118470eeb1be88e97639e49b2957ed88dabec76dfc767a5f47d07ce1ebef9"
+    "url": "assets/crew/wardrobe/soldier-cloak/albedo.astc.bin.d4d303ca6a0446cb.gz",
+    "bytes": 4459454,
+    "sha256": "d4d303ca6a0446cb0122d66aa438c9658d821a30a01735ffb2fa2b7742ac84bc"
   },
   "assets/mobile-continuum/crew/sailor-male/manifest.json": {
     "url": "assets/mobile-continuum/crew/sailor-male/manifest.4439695efe02e67e.json",
@@ -1869,286 +2234,6 @@
     "bytes": 3799144,
     "sha256": "a82f413ac1b96e27052e6c0a1d673c5dadfefd5e92641772ca0324914284c163"
   },
-  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
-    "url": "assets/neural-pbr/neural-pbr-latents.bin.c3c22cf5f64a7a93.gz",
-    "bytes": 456836,
-    "sha256": "c3c22cf5f64a7a931155d85a21469461c339f8579476f48fe232fd8c882fb35a"
-  },
-  "assets/ships/continuum/trade-cog-underway/manifest.json": {
-    "url": "assets/ships/continuum/trade-cog-underway/manifest.d31b5b614caa3af7.json",
-    "bytes": 3213,
-    "sha256": "d31b5b614caa3af72a4e20d051495574af4520a9be82b8834821158ede76d786"
-  },
-  "assets/ships/continuum/trade-cog-underway/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-underway/body.bin.5c7c8a09eb5a932c.gz",
-    "bytes": 1048985,
-    "sha256": "5c7c8a09eb5a932c743715f1cdfb13fd3d2e9c40943f2198bb361a8c36ccac4e"
-  },
-  "assets/ships/continuum/trade-cog-underway/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-underway/vertices.bin.efd47365c118e853.gz",
-    "bytes": 700961,
-    "sha256": "efd47365c118e853db1e77fc98faa0617a84509df05cc7a70ac1cd16bbf579c2"
-  },
-  "assets/ships/continuum/trade-cog-underway/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-underway/shards.bin.bc26f9c672425028.gz",
-    "bytes": 5237,
-    "sha256": "bc26f9c6724250287b2b83022b5f2279caf3607fbd6040cf776be6ce4512ddb3"
-  },
-  "assets/ships/continuum/trade-cog-anchored/manifest.json": {
-    "url": "assets/ships/continuum/trade-cog-anchored/manifest.8b9ed918cc5b38d2.json",
-    "bytes": 3154,
-    "sha256": "8b9ed918cc5b38d2ab88b86b09f9066ceb6694c3878124f7d6cf47e0a28b4d7e"
-  },
-  "assets/ships/continuum/trade-cog-anchored/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-anchored/body.bin.987727c100f86878.gz",
-    "bytes": 980384,
-    "sha256": "987727c100f86878ceeac4daca5eb6a64cb77110d024215709b7d639dcecf92c"
-  },
-  "assets/ships/continuum/trade-cog-anchored/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-anchored/vertices.bin.15461d7c5f2c9bc5.gz",
-    "bytes": 653764,
-    "sha256": "15461d7c5f2c9bc57475e4eed4af161f99992b18946b14b0c06e73bfff125ad6"
-  },
-  "assets/ships/continuum/trade-cog-anchored/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-anchored/shards.bin.eb33c9be4a222af1.gz",
-    "bytes": 5188,
-    "sha256": "eb33c9be4a222af1cb1ae794b1d73ae96a646538d03a05ffb17d81ffa07ff795"
-  },
-  "assets/ships/continuum/trade-carrack-underway/manifest.json": {
-    "url": "assets/ships/continuum/trade-carrack-underway/manifest.e4e430be4985dabd.json",
-    "bytes": 3224,
-    "sha256": "e4e430be4985dabdeb7a982475117ad343f7bba5c846ddedb9b4dd9de9463355"
-  },
-  "assets/ships/continuum/trade-carrack-underway/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-underway/body.bin.e60e2fddd75199d8.gz",
-    "bytes": 1169199,
-    "sha256": "e60e2fddd75199d867ca6c478c25b71218eb4576c7c65193187a373741aa402e"
-  },
-  "assets/ships/continuum/trade-carrack-underway/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-underway/vertices.bin.dfc930ca81b1e107.gz",
-    "bytes": 772577,
-    "sha256": "dfc930ca81b1e107e0810301cf4e286f70e4b2d7f06dcb9b532184ca8d74290b"
-  },
-  "assets/ships/continuum/trade-carrack-underway/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-underway/shards.bin.11fabcdd647f7bb6.gz",
-    "bytes": 5467,
-    "sha256": "11fabcdd647f7bb6d0988cde40014e0b4226a9281085e33414783c7e06ea77c1"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/manifest.json": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/manifest.ca1c2a8cc8fee84d.json",
-    "bytes": 3162,
-    "sha256": "ca1c2a8cc8fee84d265db61aab94032bf763939239e4ae87c218c34df90ec1a0"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/body.bin.bb884847cf238800.gz",
-    "bytes": 1055522,
-    "sha256": "bb884847cf23880067971674abe0fb0d742794981939375289be7f62babf73eb"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/vertices.bin.338fdb4ab2835ff1.gz",
-    "bytes": 696406,
-    "sha256": "338fdb4ab2835ff13b9a9219fffe40bb6acd57d25d0ae76e3198ca7ec9e97e7e"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/shards.bin.66605da62851b396.gz",
-    "bytes": 5415,
-    "sha256": "66605da62851b396a9eb8ac89ed0284b90c4da9296ee2e466b2564b9b4b19f3b"
-  },
-  "assets/ships/continuum/trade-river-barge/manifest.json": {
-    "url": "assets/ships/continuum/trade-river-barge/manifest.92794501ae27ed9b.json",
-    "bytes": 2941,
-    "sha256": "92794501ae27ed9b96e5a150a06ba2cf2beedf6b8ea02e8cde79be608f7da3ba"
-  },
-  "assets/ships/continuum/trade-river-barge/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-river-barge/body.bin.2d8708a025c9cfa3.gz",
-    "bytes": 685041,
-    "sha256": "2d8708a025c9cfa38e5a88a8ef34b7f7bbb7b997156f228e1dc61ce6dc8a635f"
-  },
-  "assets/ships/continuum/trade-river-barge/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-river-barge/vertices.bin.8af86489f187b2d8.gz",
-    "bytes": 397855,
-    "sha256": "8af86489f187b2d8b15d30b07d7af5f09055e1d0376bb074560972c152445230"
-  },
-  "assets/ships/continuum/trade-river-barge/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-river-barge/shards.bin.215feb04a46f4242.gz",
-    "bytes": 2027,
-    "sha256": "215feb04a46f4242a2fad513f6126a0a3557ab30907abe9dfce89607cc7b0ef1"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/manifest.json": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/manifest.ac2d296821023c23.json",
-    "bytes": 3240,
-    "sha256": "ac2d296821023c23b9565dfe40e34f939615fa556d7e821241783bec0b1c2468"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/body.bin.c7aa74c38708c7fb.gz",
-    "bytes": 1390521,
-    "sha256": "c7aa74c38708c7fb4e720fdc1b2dbd45e2729d12221ca60df963421b99a81f80"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/vertices.bin.860ca773140ac641.gz",
-    "bytes": 838906,
-    "sha256": "860ca773140ac64107d55637e72976bd1e8a8800c2222f436cbd68debec6953d"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/shards.bin.801d2a9d29be53fe.gz",
-    "bytes": 7470,
-    "sha256": "801d2a9d29be53fe68e22926155e543b0abeaa7e5fbc73cce2aea69b67c0c348"
-  },
-  "assets/ships/continuum/trade-harbor-barque/manifest.json": {
-    "url": "assets/ships/continuum/trade-harbor-barque/manifest.0d5cf971f22f49fd.json",
-    "bytes": 3203,
-    "sha256": "0d5cf971f22f49fdfd7d6dbbd7bf2222f85a5b95abe632c0a24a02bb51d08b29"
-  },
-  "assets/ships/continuum/trade-harbor-barque/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-harbor-barque/body.bin.580d464f4f3914c7.gz",
-    "bytes": 972484,
-    "sha256": "580d464f4f3914c782659cf10f335060ccd407fbabc426ae23dee9a44c4af3c1"
-  },
-  "assets/ships/continuum/trade-harbor-barque/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-harbor-barque/vertices.bin.9c0cb93edaa84008.gz",
-    "bytes": 596307,
-    "sha256": "9c0cb93edaa840084d948d278c465b9917aef0f9f271250399206a0d9ab50a9e"
-  },
-  "assets/ships/continuum/trade-harbor-barque/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-harbor-barque/shards.bin.7914a60947d4a021.gz",
-    "bytes": 7046,
-    "sha256": "7914a60947d4a0215cd3b9f260fd9ba1d841b733a3d437b195168ba59b115a3e"
-  },
-  "assets/ships/continuum/player-victory/manifest.json": {
-    "url": "assets/ships/continuum/player-victory/manifest.d5ebdde331647ea6.json",
-    "bytes": 2970,
-    "sha256": "d5ebdde331647ea6df1c0c434ef274d941176c4303d8a583ba76e96df8467a6c"
-  },
-  "assets/ships/continuum/player-victory/body.bin.gz": {
-    "url": "assets/ships/continuum/player-victory/body.bin.867dad3369342c90.gz",
-    "bytes": 1802635,
-    "sha256": "867dad3369342c909a6ae608186a617e7a8ac6e56c5ddb51c4f360f1fe7170f3"
-  },
-  "assets/ships/continuum/player-victory/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-victory/corners.bin.3492a8aa71c1fc76.gz",
-    "bytes": 357628,
-    "sha256": "3492a8aa71c1fc768d832b56db850d706f8252a713c034adb8654f3fd33a6ab1"
-  },
-  "assets/ships/continuum/player-nina/manifest.json": {
-    "url": "assets/ships/continuum/player-nina/manifest.6714129517fcdd64.json",
-    "bytes": 2937,
-    "sha256": "6714129517fcdd64e69ebaa9b3d1b69fbbb4ea2f2867e5d9a3d1cea962acdd9d"
-  },
-  "assets/ships/continuum/player-nina/body.bin.gz": {
-    "url": "assets/ships/continuum/player-nina/body.bin.49caacffb1ce90c1.gz",
-    "bytes": 1332767,
-    "sha256": "49caacffb1ce90c1d489f62b7f97cb7bd3c9f13f92464add86097ea547203cb5"
-  },
-  "assets/ships/continuum/player-nina/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-nina/corners.bin.35403431efae23c6.gz",
-    "bytes": 255277,
-    "sha256": "35403431efae23c6c1a8a08f54171a8be696e538821d5b8eb40d98b310f66c79"
-  },
-  "assets/ships/continuum/player-pinta/manifest.json": {
-    "url": "assets/ships/continuum/player-pinta/manifest.ec624541c5405b84.json",
-    "bytes": 2911,
-    "sha256": "ec624541c5405b84a845c7aa066e974c06c4e44569a2264ab6ce7320fbde1881"
-  },
-  "assets/ships/continuum/player-pinta/body.bin.gz": {
-    "url": "assets/ships/continuum/player-pinta/body.bin.6e05f83c1330d372.gz",
-    "bytes": 996559,
-    "sha256": "6e05f83c1330d372295701dcd43cab5c6c3da373f7d619b7ba32a60de323adf8"
-  },
-  "assets/ships/continuum/player-pinta/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-pinta/corners.bin.321d9f60885219c8.gz",
-    "bytes": 178585,
-    "sha256": "321d9f60885219c82551687b94a4e70a9d1837d730e5939a4400e9c320346168"
-  },
-  "assets/ships/continuum/player-santa-maria/manifest.json": {
-    "url": "assets/ships/continuum/player-santa-maria/manifest.397dd74f026f961e.json",
-    "bytes": 2939,
-    "sha256": "397dd74f026f961e238e43a386bb6db1f80326c8be3a8653f693f966cf704a6a"
-  },
-  "assets/ships/continuum/player-santa-maria/body.bin.gz": {
-    "url": "assets/ships/continuum/player-santa-maria/body.bin.30bb6d7a2e536512.gz",
-    "bytes": 1112734,
-    "sha256": "30bb6d7a2e536512f30b1cfa9a00c0317a5df2a60dcfd74e885ddcc8bf4d1180"
-  },
-  "assets/ships/continuum/player-santa-maria/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-santa-maria/corners.bin.928ab647c677241f.gz",
-    "bytes": 207891,
-    "sha256": "928ab647c677241f5bc8c2f7c7eb1aede108e9348a11d0322c8b5b598147edc0"
-  },
-  "assets/ships/continuum/player-oseberg/manifest.json": {
-    "url": "assets/ships/continuum/player-oseberg/manifest.753b5f776e595d0d.json",
-    "bytes": 2735,
-    "sha256": "753b5f776e595d0d1957b4d9c7ffa1fdbd814dffe3dd422088e191f6dbcbdf74"
-  },
-  "assets/ships/continuum/player-oseberg/body.bin.gz": {
-    "url": "assets/ships/continuum/player-oseberg/body.bin.5eca0682d49e6ab1.gz",
-    "bytes": 1254010,
-    "sha256": "5eca0682d49e6ab1167803d93a5da2cd219ba1dbc37099e4272a884c4c19c058"
-  },
-  "assets/ships/continuum/player-oseberg/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-oseberg/corners.bin.9d246ff9c0f6586a.gz",
-    "bytes": 203392,
-    "sha256": "9d246ff9c0f6586abfe2ae6f7a2c8446b4f3710c209ec0d2235b0e3f4afcc63b"
-  },
-  "assets/ships/continuum/player-lusoria/manifest.json": {
-    "url": "assets/ships/continuum/player-lusoria/manifest.2af39a9d1204c2ad.json",
-    "bytes": 2734,
-    "sha256": "2af39a9d1204c2ad5fef2b88e316191d0214770d33e58762c7b43ce5dbe53aca"
-  },
-  "assets/ships/continuum/player-lusoria/body.bin.gz": {
-    "url": "assets/ships/continuum/player-lusoria/body.bin.027dd920b6720054.gz",
-    "bytes": 738680,
-    "sha256": "027dd920b67200540ff7abcf4a40e736d9d6b6421cbf448187d00822635c89cb"
-  },
-  "assets/ships/continuum/player-lusoria/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-lusoria/corners.bin.6b9fad46d6eb9396.gz",
-    "bytes": 110811,
-    "sha256": "6b9fad46d6eb9396364ab85bbd81850611a578570960af95abfff88d19b38067"
-  },
-  "assets/ships/continuum/player-taino-canoe/manifest.json": {
-    "url": "assets/ships/continuum/player-taino-canoe/manifest.edfe57acdb4ffb43.json",
-    "bytes": 2304,
-    "sha256": "edfe57acdb4ffb43193acc04c7653760f32f722e4eb96764a4b496f89b847886"
-  },
-  "assets/ships/continuum/player-taino-canoe/body.bin.gz": {
-    "url": "assets/ships/continuum/player-taino-canoe/body.bin.56fd7769a615e336.gz",
-    "bytes": 637394,
-    "sha256": "56fd7769a615e336f3cd39fd5ef4fe72c87da344e3394ac07d55895a82772227"
-  },
-  "assets/ships/continuum/player-taino-canoe/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-taino-canoe/corners.bin.c72a6105e13fa546.gz",
-    "bytes": 89087,
-    "sha256": "c72a6105e13fa546711328879200a641ed6d21497f5d70bf31d8fe124b26005a"
-  },
-  "assets/ships/continuum/player-flying-cloud/manifest.json": {
-    "url": "assets/ships/continuum/player-flying-cloud/manifest.60829607721855f9.json",
-    "bytes": 2914,
-    "sha256": "60829607721855f91bf3c19ae415b76dd613b4e2c8ca17751da64dc2e5a10824"
-  },
-  "assets/ships/continuum/player-flying-cloud/body.bin.gz": {
-    "url": "assets/ships/continuum/player-flying-cloud/body.bin.3a4af51d62d390e1.gz",
-    "bytes": 1648708,
-    "sha256": "3a4af51d62d390e184426ef5eac463b3a8468725531aeecf65fff02ec0ea0479"
-  },
-  "assets/ships/continuum/player-flying-cloud/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-flying-cloud/corners.bin.019397356395f6a2.gz",
-    "bytes": 304245,
-    "sha256": "019397356395f6a293f4b16009c9325bff1a395b5e362e930d577f8d7418e8a5"
-  },
-  "assets/ships/continuum/player-gipsy-moth-iv/manifest.json": {
-    "url": "assets/ships/continuum/player-gipsy-moth-iv/manifest.35efb6da5d36d816.json",
-    "bytes": 2820,
-    "sha256": "35efb6da5d36d816cbfe72210cc9258bcec4d9f193adaf11ee1c162438cd733a"
-  },
-  "assets/ships/continuum/player-gipsy-moth-iv/body.bin.gz": {
-    "url": "assets/ships/continuum/player-gipsy-moth-iv/body.bin.7da30034acaf3fe5.gz",
-    "bytes": 600082,
-    "sha256": "7da30034acaf3fe5b4f25d2638b3e60993013a04b5c519945b47ea4f9caa00c5"
-  },
-  "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.a3d49e04e58ce15c.gz",
-    "bytes": 93259,
-    "sha256": "a3d49e04e58ce15cf10558c799b14e7d882656e562598eef66c5560345de55c2"
-  },
   "assets/world/saba/wells-bay/manifest.json": {
     "url": "assets/world/saba/wells-bay/manifest.ea96929e0544074f.json",
     "bytes": 4302,
@@ -2170,9 +2255,9 @@
     "sha256": "40f4ab5de9b803a3331cd4fe56e38526bc46cd5040ebf8aa03d142b34b27b5d1"
   },
   "assets/forest-scenery/saba/manifest.json": {
-    "url": "assets/forest-scenery/saba/manifest.c0605e02c0bf4a37.json",
-    "bytes": 183811,
-    "sha256": "c0605e02c0bf4a3718f8f3cea0aa7e94b7014dfb615c986dfa774db58c8ea9cd"
+    "url": "assets/forest-scenery/saba/manifest.3c09ab2e0678efd7.json",
+    "bytes": 183787,
+    "sha256": "3c09ab2e0678efd78a945336cc986c77e6598decc2b324f219c7471487b1d2ec"
   },
   "assets/forest-scenery/saba/roots.bin.gz": {
     "url": "assets/forest-scenery/saba/roots.bin.89078fcc1ee17963.gz",
@@ -2180,169 +2265,169 @@
     "sha256": "89078fcc1ee17963de425f81cfbd80ee20a0b75c00eebbb5d052553088392aa4"
   },
   "assets/forest-scenery/saba/leaf-oak-0-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-oak-0-albedo.1866133bfb120c22.png",
-    "bytes": 82783,
-    "sha256": "1866133bfb120c2262b4ac91760d068d717cc9c8f0acf08fbc3d73ce546af41f"
+    "url": "assets/forest-scenery/saba/leaf-oak-0-albedo.175eb006dca23527.png",
+    "bytes": 67506,
+    "sha256": "175eb006dca235275cca4fc2d9134a34692e3bc86a5385c4dfc63e8e040079b3"
   },
   "assets/forest-scenery/saba/leaf-oak-0-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-oak-0-normal.bfae67cb771f2c0b.png",
-    "bytes": 75365,
-    "sha256": "bfae67cb771f2c0bd860b14c90edebb227da165db0d564fea8fcb8b39971190d"
+    "url": "assets/forest-scenery/saba/leaf-oak-0-normal.6a3ff4a424df0783.png",
+    "bytes": 65904,
+    "sha256": "6a3ff4a424df07837e7b53fc3ddb336b623d0058435092e8c096b42e5675a755"
   },
   "assets/forest-scenery/saba/leaf-oak-1-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-oak-1-albedo.0058b47d08ac8ae0.png",
-    "bytes": 82971,
-    "sha256": "0058b47d08ac8ae06ba4707202c3b23a449e2256fcdb289a3cb35c58297ebae7"
+    "url": "assets/forest-scenery/saba/leaf-oak-1-albedo.43b311f59b583d2b.png",
+    "bytes": 67756,
+    "sha256": "43b311f59b583d2b3bd57a63118526594d8e62bce0873fbdb4e0ab0e81fb88b5"
   },
   "assets/forest-scenery/saba/leaf-oak-1-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-oak-1-normal.fdac50bfe2bca0e7.png",
-    "bytes": 74909,
-    "sha256": "fdac50bfe2bca0e744923e2a94a07efc5b5514273cd38884aec09c8e293073bd"
+    "url": "assets/forest-scenery/saba/leaf-oak-1-normal.4337d3cc2fba4248.png",
+    "bytes": 65405,
+    "sha256": "4337d3cc2fba42481d697ae9c6be13790fb06e8359c09cc3e72de353013c3932"
   },
   "assets/forest-scenery/saba/leaf-oak-2-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-oak-2-albedo.2205249ea46646f4.png",
-    "bytes": 82686,
-    "sha256": "2205249ea46646f4338bb4f73627ce5ef15dc72656a73a99a4e5eec81702930a"
+    "url": "assets/forest-scenery/saba/leaf-oak-2-albedo.44b3d0b0d29019ba.png",
+    "bytes": 67324,
+    "sha256": "44b3d0b0d29019bab4c59def4da41bd6d15d7c82ea2c329ec4f3f93fc83969dd"
   },
   "assets/forest-scenery/saba/leaf-oak-2-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-oak-2-normal.14424ea53327ae74.png",
-    "bytes": 75502,
-    "sha256": "14424ea53327ae74b0028e15464279e64df3888b5326c7a1aebb8d0dcf9cd174"
+    "url": "assets/forest-scenery/saba/leaf-oak-2-normal.cc00f15b33177c17.png",
+    "bytes": 66202,
+    "sha256": "cc00f15b33177c171d418d15b4312f72751e7f0b367347d65f989d4e3e8daf29"
   },
   "assets/forest-scenery/saba/leaf-maple-0-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-maple-0-albedo.afb4718aae43d488.png",
-    "bytes": 81483,
-    "sha256": "afb4718aae43d488e7957cfa35d18187fe29f947cc50aac56f4d1b6e8838d51a"
+    "url": "assets/forest-scenery/saba/leaf-maple-0-albedo.ae8c90e4c8f3c3fb.png",
+    "bytes": 64506,
+    "sha256": "ae8c90e4c8f3c3fb0cd9900b0aee6c612daa64423f7903904c2b03dea9e726ff"
   },
   "assets/forest-scenery/saba/leaf-maple-0-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-maple-0-normal.ab568b0f252b6d2a.png",
-    "bytes": 81000,
-    "sha256": "ab568b0f252b6d2ad273a04a541680547be80175554e1c41b233bfb8e5b8513e"
+    "url": "assets/forest-scenery/saba/leaf-maple-0-normal.28f6b8542eba773d.png",
+    "bytes": 65010,
+    "sha256": "28f6b8542eba773de10a802c461bf9af89867af2f3addfba8076dafef083ae47"
   },
   "assets/forest-scenery/saba/leaf-maple-1-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-maple-1-albedo.cfe97504caecd090.png",
-    "bytes": 82077,
-    "sha256": "cfe97504caecd090e0a32df6446c52badf4896b146344f59d12f0a76e9e01641"
+    "url": "assets/forest-scenery/saba/leaf-maple-1-albedo.bc8269342bee34da.png",
+    "bytes": 64738,
+    "sha256": "bc8269342bee34daaef3d16dbc34d6c24e6ae9c6ced689dda27785fbed0eaab4"
   },
   "assets/forest-scenery/saba/leaf-maple-1-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-maple-1-normal.f20684baa2126de0.png",
-    "bytes": 80518,
-    "sha256": "f20684baa2126de025b14f53cef60723c4691dde2fa0687bf3a606661132d576"
+    "url": "assets/forest-scenery/saba/leaf-maple-1-normal.4714554c0f5f49c7.png",
+    "bytes": 64631,
+    "sha256": "4714554c0f5f49c79247b28178f8137482de2443e631c6085447061cc8fcdfe5"
   },
   "assets/forest-scenery/saba/leaf-maple-2-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-maple-2-albedo.07c4d229f73580f8.png",
-    "bytes": 81510,
-    "sha256": "07c4d229f73580f8c08a9cc5acd89fe0d704ce114489e769cb854c3c3c1b1774"
+    "url": "assets/forest-scenery/saba/leaf-maple-2-albedo.948fb9eee8d42028.png",
+    "bytes": 64053,
+    "sha256": "948fb9eee8d42028cf74e281c23fc3a0eefddfa99d5ada59893ed3c2137b3436"
   },
   "assets/forest-scenery/saba/leaf-maple-2-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-maple-2-normal.ca8db0ca4f0d3642.png",
-    "bytes": 81087,
-    "sha256": "ca8db0ca4f0d3642f7a90be924f3bafe9ac1f21b14ded0a1165f5379ed23d4b7"
+    "url": "assets/forest-scenery/saba/leaf-maple-2-normal.b85578f268819a65.png",
+    "bytes": 65318,
+    "sha256": "b85578f268819a65b09502f3f72cfe179570ec644cf2c99a4b0b9757caecf997"
   },
   "assets/forest-scenery/saba/leaf-birch-0-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-birch-0-albedo.5391c40fe83acfbd.png",
-    "bytes": 84771,
-    "sha256": "5391c40fe83acfbddf5997fcfc3ba1a5821bf724cea5a3498ba8a050d8895be3"
+    "url": "assets/forest-scenery/saba/leaf-birch-0-albedo.0173eef91283c6f9.png",
+    "bytes": 67066,
+    "sha256": "0173eef91283c6f90d9fb601c71175cc4f4f7792e196db8e232af75476ee9ed5"
   },
   "assets/forest-scenery/saba/leaf-birch-0-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-birch-0-normal.92237a56e5f75bbf.png",
-    "bytes": 70653,
-    "sha256": "92237a56e5f75bbfc901701e277bb5259e5cd4a0849c433bcfa0497d48302343"
+    "url": "assets/forest-scenery/saba/leaf-birch-0-normal.ae1ab24d86ada3d6.png",
+    "bytes": 66355,
+    "sha256": "ae1ab24d86ada3d6953092fbc84118130ea002ccd8cf2277a7e0c6e97ea1562c"
   },
   "assets/forest-scenery/saba/leaf-birch-1-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-birch-1-albedo.b03a6fe49e655572.png",
-    "bytes": 85086,
-    "sha256": "b03a6fe49e65557296cce9d63cad13797f8f2fd770b4b3331e8e3b54afaaa4e3"
+    "url": "assets/forest-scenery/saba/leaf-birch-1-albedo.dee8377cf0a3c2a3.png",
+    "bytes": 67202,
+    "sha256": "dee8377cf0a3c2a397193dd993f88c2c877f36c20f916598f89b3bc5794d965e"
   },
   "assets/forest-scenery/saba/leaf-birch-1-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-birch-1-normal.63ad2e87c98bdd25.png",
-    "bytes": 70383,
-    "sha256": "63ad2e87c98bdd25261a6ae522a82470b2a493a2b50a675f505a48844635e803"
+    "url": "assets/forest-scenery/saba/leaf-birch-1-normal.1036f4c0b3692164.png",
+    "bytes": 65857,
+    "sha256": "1036f4c0b3692164ab37c271f029f57e8446bce8f4b2679c8fc495179426b538"
   },
   "assets/forest-scenery/saba/leaf-birch-2-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-birch-2-albedo.3fdb3be03b6aa2a5.png",
-    "bytes": 84616,
-    "sha256": "3fdb3be03b6aa2a529484ec5491c0866a6df330b0efeb115da1628564e0d453c"
+    "url": "assets/forest-scenery/saba/leaf-birch-2-albedo.4004ead5243371aa.png",
+    "bytes": 66717,
+    "sha256": "4004ead5243371aa63f6209faf0625682bd4d8a99df9323a48315df60842f8fb"
   },
   "assets/forest-scenery/saba/leaf-birch-2-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-birch-2-normal.7038d0005c04040e.png",
-    "bytes": 69984,
-    "sha256": "7038d0005c04040e00ce1561a65529c05838982f372d370b8754f56c5793eea6"
+    "url": "assets/forest-scenery/saba/leaf-birch-2-normal.60c2c64dd936d923.png",
+    "bytes": 66601,
+    "sha256": "60c2c64dd936d92327b834ac69cbfd71adf4cc83ea96d9b4beaba21c451dbbfa"
   },
   "assets/forest-scenery/saba/leaf-elm-0-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-elm-0-albedo.c1ead0e12030b2b0.png",
-    "bytes": 109292,
-    "sha256": "c1ead0e12030b2b0c34d7e2c2f09d1c326e8310b0738e9f22dd33a616c944835"
+    "url": "assets/forest-scenery/saba/leaf-elm-0-albedo.fa7a6d13ae97d7ab.png",
+    "bytes": 93680,
+    "sha256": "fa7a6d13ae97d7abc2b92210fc539f459c64cbb5747b5d5fc3e60c68beebbaa4"
   },
   "assets/forest-scenery/saba/leaf-elm-0-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-elm-0-normal.f880395761f8a6a4.png",
-    "bytes": 98076,
-    "sha256": "f880395761f8a6a4595c49502fb3e8f24e35ac6ead244690ff67017306d2aff4"
+    "url": "assets/forest-scenery/saba/leaf-elm-0-normal.155adf1c44740fd5.png",
+    "bytes": 96342,
+    "sha256": "155adf1c44740fd566026593775d33a85b9a5f0325cfc8646a1a985f7950f47a"
   },
   "assets/forest-scenery/saba/leaf-elm-1-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-elm-1-albedo.c9d780d574a7ecc7.png",
-    "bytes": 109890,
-    "sha256": "c9d780d574a7ecc762bb724e47d40c1e97b4aa860d68383924c60987bd208252"
+    "url": "assets/forest-scenery/saba/leaf-elm-1-albedo.0d491ed91af74e07.png",
+    "bytes": 93726,
+    "sha256": "0d491ed91af74e07de3764107ae74485bc73e8cb88654ac4ee4e50726cf93fa9"
   },
   "assets/forest-scenery/saba/leaf-elm-1-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-elm-1-normal.c89810848605faac.png",
-    "bytes": 97204,
-    "sha256": "c89810848605faac370f8abaa0bac2604c920ab1cbeb6baf6e9bbae771ee836a"
+    "url": "assets/forest-scenery/saba/leaf-elm-1-normal.1e36dca7659c38b8.png",
+    "bytes": 95787,
+    "sha256": "1e36dca7659c38b8af16b927f72c0d3b63bdd15c0f012f5c8fd0a83bb964aedd"
   },
   "assets/forest-scenery/saba/leaf-elm-2-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-elm-2-albedo.436b5161a538c55a.png",
-    "bytes": 109462,
-    "sha256": "436b5161a538c55a12e625e737f8018fb7a1899ee4c48b0b329410dc0ec7af0b"
+    "url": "assets/forest-scenery/saba/leaf-elm-2-albedo.e3678900dcacd950.png",
+    "bytes": 93331,
+    "sha256": "e3678900dcacd9500657f7101f7ca88e6dce6b3b816e753fec8d79dbb70e0a6c"
   },
   "assets/forest-scenery/saba/leaf-elm-2-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-elm-2-normal.1d0492e659dacfe2.png",
-    "bytes": 97779,
-    "sha256": "1d0492e659dacfe2a74adf397154fc210e6db2d750f0cd4d30db4907670da47f"
+    "url": "assets/forest-scenery/saba/leaf-elm-2-normal.c9bcd5f0aba69f89.png",
+    "bytes": 96740,
+    "sha256": "c9bcd5f0aba69f8905e14dc157f42b0f14d72986632c1ba2c680c1aabad6c944"
   },
   "assets/forest-scenery/saba/leaf-chestnut-0-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-chestnut-0-albedo.c5c81ac225c55e10.png",
-    "bytes": 101040,
-    "sha256": "c5c81ac225c55e106d0e2b8106f4f07fabb6072fab392eb5b384b56b143d56fb"
+    "url": "assets/forest-scenery/saba/leaf-chestnut-0-albedo.4db0aa8bb0b7e6bb.png",
+    "bytes": 85316,
+    "sha256": "4db0aa8bb0b7e6bb714ea1df984a3a48c5d5f8aa0aa6d0e1b144b2532a29dee6"
   },
   "assets/forest-scenery/saba/leaf-chestnut-0-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-chestnut-0-normal.a899a618983a96e1.png",
-    "bytes": 87840,
-    "sha256": "a899a618983a96e109b9c2dbef0a269f9211cc306f8efbf867e1b5ecd29528eb"
+    "url": "assets/forest-scenery/saba/leaf-chestnut-0-normal.3729477957c053d1.png",
+    "bytes": 85730,
+    "sha256": "3729477957c053d14eace85cc38701ef8fe3c650216cd7a448ac5b9351f4cd6d"
   },
   "assets/forest-scenery/saba/leaf-chestnut-1-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-chestnut-1-albedo.0a72637974c904f2.png",
-    "bytes": 101862,
-    "sha256": "0a72637974c904f2d3decd098bcdeeff71b00ac69c76d5c2254da54a5ec14af8"
+    "url": "assets/forest-scenery/saba/leaf-chestnut-1-albedo.4e373eb52d87b624.png",
+    "bytes": 85344,
+    "sha256": "4e373eb52d87b6240826c3ee3ff5f448f79913daccc06151e04d1f721e65eb88"
   },
   "assets/forest-scenery/saba/leaf-chestnut-1-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-chestnut-1-normal.539fd1bbbb3fd149.png",
-    "bytes": 87146,
-    "sha256": "539fd1bbbb3fd14948b3dcee37ab5fb9f28f656d5e0f384051579a9145183604"
+    "url": "assets/forest-scenery/saba/leaf-chestnut-1-normal.feb926fd066b06a6.png",
+    "bytes": 85188,
+    "sha256": "feb926fd066b06a627b2c9ac56b55af7e18f0034dc4251a2672efa127d8925d4"
   },
   "assets/forest-scenery/saba/leaf-chestnut-2-albedo.png": {
-    "url": "assets/forest-scenery/saba/leaf-chestnut-2-albedo.cf33787428a63d8e.png",
-    "bytes": 101068,
-    "sha256": "cf33787428a63d8e8a42e6f3e37a1fb82bdb207ce185978a9fc0162fd3f6defa"
+    "url": "assets/forest-scenery/saba/leaf-chestnut-2-albedo.5b89c72bbaf4f538.png",
+    "bytes": 85175,
+    "sha256": "5b89c72bbaf4f538d96c4af77f378201a8de228660b1cc94fb67532511327ae7"
   },
   "assets/forest-scenery/saba/leaf-chestnut-2-normal.png": {
-    "url": "assets/forest-scenery/saba/leaf-chestnut-2-normal.4ce6f19201176077.png",
-    "bytes": 88127,
-    "sha256": "4ce6f19201176077aef8dda8b3f77d50dd051c99c3775b0db29ad22bc3cd674b"
+    "url": "assets/forest-scenery/saba/leaf-chestnut-2-normal.c9bb1e3eb7cadf77.png",
+    "bytes": 86070,
+    "sha256": "c9bb1e3eb7cadf777c0e1821a6a7793bc9001b2efd1d7509819d56030f38fb17"
   },
   "assets/forest-scenery/saba/oak-bark-albedo.png": {
-    "url": "assets/forest-scenery/saba/oak-bark-albedo.bec57a5718ce3134.png",
-    "bytes": 1253954,
-    "sha256": "bec57a5718ce313435a1ddf513c52a6f6b5c8bfc02ceffd063fbe7b5a5176a3a"
+    "url": "assets/forest-scenery/saba/oak-bark-albedo.ee5ec47b6e86544b.png",
+    "bytes": 1354004,
+    "sha256": "ee5ec47b6e86544b7bf0e6f8f724c28444344fe64b1cb6441fefc39641afba26"
   },
   "assets/forest-scenery/saba/oak-bark-normal.png": {
-    "url": "assets/forest-scenery/saba/oak-bark-normal.cd7bc1e843077f00.png",
-    "bytes": 917393,
-    "sha256": "cd7bc1e843077f0042d97f8a79fa0fc6d39f9f16f45a94a5d66a5c7547364d7a"
+    "url": "assets/forest-scenery/saba/oak-bark-normal.524807faf2cc7d00.png",
+    "bytes": 1361400,
+    "sha256": "524807faf2cc7d0068e3c2e718fb8c3ca8ded9f2ce65242e3b7e5747e745b81b"
   },
   "assets/forest-scenery/saba/oak-bark-roughness.png": {
-    "url": "assets/forest-scenery/saba/oak-bark-roughness.9f06eca96cea5b90.png",
-    "bytes": 207816,
-    "sha256": "9f06eca96cea5b90d1cb5059601cd03c7aedf09c1be67558f06ed757d1f9df94"
+    "url": "assets/forest-scenery/saba/oak-bark-roughness.74f934cfac4e29ea.png",
+    "bytes": 472233,
+    "sha256": "74f934cfac4e29ea510cb8a9bcff3112725c4777c694daa265b4b65643cdf99e"
   },
   "assets/forest-scenery/saba/oak-wounds-albedo.png": {
     "url": "assets/forest-scenery/saba/oak-wounds-albedo.d04a8bdfe01d1ce1.png",
@@ -2360,19 +2445,19 @@
     "sha256": "4ec942c5982941db0e0c19913f9351eb7d30d6f77c4587f615b472dee6f38a75"
   },
   "assets/forest-scenery/saba/maple-bark-albedo.png": {
-    "url": "assets/forest-scenery/saba/maple-bark-albedo.1a1400cdfae64c65.png",
-    "bytes": 1288176,
-    "sha256": "1a1400cdfae64c658c8afe9094bb55d5c47c63dcd69319194e0876ea0e379c2b"
+    "url": "assets/forest-scenery/saba/maple-bark-albedo.b855c4fcb353a93e.png",
+    "bytes": 1505301,
+    "sha256": "b855c4fcb353a93ed8b248506f4dd6f04df315af4f83c24756b13b261a2c7e2d"
   },
   "assets/forest-scenery/saba/maple-bark-normal.png": {
-    "url": "assets/forest-scenery/saba/maple-bark-normal.a93d6da8ab2421aa.png",
-    "bytes": 894828,
-    "sha256": "a93d6da8ab2421aa3cfef4493746fce15992c478f5023075d3b5d848fac7c1cd"
+    "url": "assets/forest-scenery/saba/maple-bark-normal.1355298ad7e8901f.png",
+    "bytes": 1296114,
+    "sha256": "1355298ad7e8901f63d3d677d6cd18ada30d4d3a1d72566097e42d799f8940a0"
   },
   "assets/forest-scenery/saba/maple-bark-roughness.png": {
-    "url": "assets/forest-scenery/saba/maple-bark-roughness.93199e2847ced825.png",
-    "bytes": 208433,
-    "sha256": "93199e2847ced825726a77a00f88a221eb7f65ba1d2dafed4d8f7b206bad9604"
+    "url": "assets/forest-scenery/saba/maple-bark-roughness.b3b8fdec0985ca0f.png",
+    "bytes": 493996,
+    "sha256": "b3b8fdec0985ca0f2cdad7f52a49f7d102f4f5a9df9a7b8995c149cdfba4b845"
   },
   "assets/forest-scenery/saba/maple-wounds-albedo.png": {
     "url": "assets/forest-scenery/saba/maple-wounds-albedo.e58a59f48ca1d907.png",
@@ -2390,34 +2475,34 @@
     "sha256": "467563f7a656df062e1f2d3ed1b6694436c7df728361f57639c180c2e06eabd7"
   },
   "assets/forest-scenery/saba/birch-bark-albedo.png": {
-    "url": "assets/forest-scenery/saba/birch-bark-albedo.92dbb6d852d8c626.png",
-    "bytes": 1134049,
-    "sha256": "92dbb6d852d8c62620fe1f9d306de78b0bc65933be4153d8fbd8c81485828304"
+    "url": "assets/forest-scenery/saba/birch-bark-albedo.f913c9d2e3b3ffa1.png",
+    "bytes": 1191807,
+    "sha256": "f913c9d2e3b3ffa188fb32ef4b08a0fd73ec0879e4c23f3405a8aa6650970b45"
   },
   "assets/forest-scenery/saba/birch-bark-normal.png": {
-    "url": "assets/forest-scenery/saba/birch-bark-normal.9e3697567d4139ce.png",
-    "bytes": 681078,
-    "sha256": "9e3697567d4139cef24c0a2263a3908e4a8ca0c5f176f44262ee3deb9a2bb290"
+    "url": "assets/forest-scenery/saba/birch-bark-normal.b45725211886605c.png",
+    "bytes": 917027,
+    "sha256": "b45725211886605cebc2615b4ad12bc25a5ba8fb873fa1d79c279f01de8f55bf"
   },
   "assets/forest-scenery/saba/birch-bark-roughness.png": {
-    "url": "assets/forest-scenery/saba/birch-bark-roughness.5677dbc160714b6b.png",
-    "bytes": 213767,
-    "sha256": "5677dbc160714b6bb0b3071be99e9fa55cca3df4dd9f8a338f48e2afa6f0d358"
+    "url": "assets/forest-scenery/saba/birch-bark-roughness.61a3353fd1e8c280.png",
+    "bytes": 397608,
+    "sha256": "61a3353fd1e8c28051be26ff87e04346f613110fde111a2c7dd9333f38db9a5c"
   },
   "assets/forest-scenery/saba/elm-bark-albedo.png": {
-    "url": "assets/forest-scenery/saba/elm-bark-albedo.e43f4db9ebef374a.png",
-    "bytes": 1223233,
-    "sha256": "e43f4db9ebef374a41d894efb60543eb4968dc3708e9b239aaac90745cd454db"
+    "url": "assets/forest-scenery/saba/elm-bark-albedo.4b15965b354bc42a.png",
+    "bytes": 1514445,
+    "sha256": "4b15965b354bc42a15d00259da10db9b729f22cd081b3aee8cecc8b6cf30a7a0"
   },
   "assets/forest-scenery/saba/elm-bark-normal.png": {
-    "url": "assets/forest-scenery/saba/elm-bark-normal.1e38c26d933628f5.png",
-    "bytes": 887596,
-    "sha256": "1e38c26d933628f5ca223475a3643b7a1e5940dcb79a7f240019a339d358436a"
+    "url": "assets/forest-scenery/saba/elm-bark-normal.f544a0bedb95ab4f.png",
+    "bytes": 1356037,
+    "sha256": "f544a0bedb95ab4f672c629eba7aafdbd64788e48346d7c95e1b984e84e763b2"
   },
   "assets/forest-scenery/saba/elm-bark-roughness.png": {
-    "url": "assets/forest-scenery/saba/elm-bark-roughness.0ee21362f11201de.png",
-    "bytes": 201999,
-    "sha256": "0ee21362f11201deaf1b6b316fdf8a17306d6565f88ad896924a2548f91c20b1"
+    "url": "assets/forest-scenery/saba/elm-bark-roughness.7dd185eca5b800c8.png",
+    "bytes": 489710,
+    "sha256": "7dd185eca5b800c81bc5809632874bd81b98f4f0cf6e1e504bfd37a0a651ca2a"
   },
   "assets/forest-scenery/saba/elm-wounds-albedo.png": {
     "url": "assets/forest-scenery/saba/elm-wounds-albedo.86c7848e7aa82b45.png",
@@ -2435,19 +2520,19 @@
     "sha256": "2c9c332ce865214b8973f1e0408bbec640ec118121f72384b41b7c5f0912a419"
   },
   "assets/forest-scenery/saba/chestnut-bark-albedo.png": {
-    "url": "assets/forest-scenery/saba/chestnut-bark-albedo.e929ab50808b7e89.png",
-    "bytes": 1256890,
-    "sha256": "e929ab50808b7e8907b46ddb517a14a2f65a2c4aad068a630a140380689005a4"
+    "url": "assets/forest-scenery/saba/chestnut-bark-albedo.c5e19b7dce0bb58b.png",
+    "bytes": 1360957,
+    "sha256": "c5e19b7dce0bb58bcc5b13e90da40db9bd54cf8ab9b90a491f366ea932f76783"
   },
   "assets/forest-scenery/saba/chestnut-bark-normal.png": {
-    "url": "assets/forest-scenery/saba/chestnut-bark-normal.d2adb6cd10120ab8.png",
-    "bytes": 733884,
-    "sha256": "d2adb6cd10120ab817365303de805a025d0fa913f11761cbef9b3ee0926c9929"
+    "url": "assets/forest-scenery/saba/chestnut-bark-normal.6af1c895af3ad075.png",
+    "bytes": 1288261,
+    "sha256": "6af1c895af3ad0757ad90f16016801c5d32aed642507bcb7b8a98b5a88c5b83b"
   },
   "assets/forest-scenery/saba/chestnut-bark-roughness.png": {
-    "url": "assets/forest-scenery/saba/chestnut-bark-roughness.a241a1d83a0b2e56.png",
-    "bytes": 161913,
-    "sha256": "a241a1d83a0b2e567f21548daed4f4c13de15d4109da96cf21d573964e0f1615"
+    "url": "assets/forest-scenery/saba/chestnut-bark-roughness.23de2533eccb23be.png",
+    "bytes": 448241,
+    "sha256": "23de2533eccb23be4d79fb5fd1a30a8acaea7ab0f3e226c25873ca9e9e8f6559"
   },
   "assets/forest-scenery/saba/chestnut-wounds-albedo.png": {
     "url": "assets/forest-scenery/saba/chestnut-wounds-albedo.b829ffd99c2ec301.png",
@@ -2465,9 +2550,9 @@
     "sha256": "77c546db14203e80a9b3ac8e60a3e5b36940db4bdce11721cfa22c06e4923f40"
   },
   "assets/forest-scenery/subtropical/manifest.json": {
-    "url": "assets/forest-scenery/subtropical/manifest.1efba13d2213b1f0.json",
-    "bytes": 23855,
-    "sha256": "1efba13d2213b1f0e55d266b43bc6d42b819bcdfe23f1702dd773df5a09ac146"
+    "url": "assets/forest-scenery/subtropical/manifest.f8a8d65d38d3109f.json",
+    "bytes": 23846,
+    "sha256": "f8a8d65d38d3109ffbb5b2f35a0e797476a4c3d9e16c87f135daa9928dc8a50e"
   },
   "assets/forest-scenery/subtropical/roots.bin.gz": {
     "url": "assets/forest-scenery/subtropical/roots.bin.65de3ebff697b179.gz",
@@ -2475,19 +2560,19 @@
     "sha256": "65de3ebff697b179db6f8a49be1452bbda9219d40ed135f6555f70e107893d2a"
   },
   "assets/forest-scenery/subtropical/royal-palm-bark-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/royal-palm-bark-albedo.c9de77f0e8521f23.png",
-    "bytes": 1186778,
-    "sha256": "c9de77f0e8521f2331e3979864f6048ed5eaab4b9e6d5ea1f871197c32c53b77"
+    "url": "assets/forest-scenery/subtropical/royal-palm-bark-albedo.dd15f6821c47c37f.png",
+    "bytes": 1305047,
+    "sha256": "dd15f6821c47c37f111f38b14119f0502d31c9011721ccdbbdf8821393c33dd2"
   },
   "assets/forest-scenery/subtropical/royal-palm-bark-normal.png": {
-    "url": "assets/forest-scenery/subtropical/royal-palm-bark-normal.41134e904b54fef1.png",
-    "bytes": 935968,
-    "sha256": "41134e904b54fef17c94cce83e7bbc99f4cd8fefc2886266dbc3cf0f852ec6a5"
+    "url": "assets/forest-scenery/subtropical/royal-palm-bark-normal.1e97a65f36f16dd4.png",
+    "bytes": 1182551,
+    "sha256": "1e97a65f36f16dd4f0193336fa4d9b8641b5c7dd8fc9635f6c0a167c102f1d3c"
   },
   "assets/forest-scenery/subtropical/royal-palm-bark-roughness.png": {
-    "url": "assets/forest-scenery/subtropical/royal-palm-bark-roughness.9bd61c740a931963.png",
-    "bytes": 220580,
-    "sha256": "9bd61c740a9319635d15e79e2aa448d647896e5e1e0f65200b2ec8b6ef7202cf"
+    "url": "assets/forest-scenery/subtropical/royal-palm-bark-roughness.c2777d10a78efd56.png",
+    "bytes": 500939,
+    "sha256": "c2777d10a78efd569b4e667a67b1d71215f32d73cac06eef45b36f59dad6fc6a"
   },
   "assets/forest-scenery/subtropical/royal-palm-wounds-albedo.png": {
     "url": "assets/forest-scenery/subtropical/royal-palm-wounds-albedo.08ece45c58f25d97.png",
@@ -2505,49 +2590,49 @@
     "sha256": "77f1382e3e781ae9e7a42bd79d35ba715847507767fcd76985cbe83681c25fbb"
   },
   "assets/forest-scenery/subtropical/royal-palm-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-0-albedo.d5a4fa04ba11b939.png",
-    "bytes": 106890,
-    "sha256": "d5a4fa04ba11b939c53bc222fa04be5747907f8fe1adac40482d573369142994"
+    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-0-albedo.64d9ba0e2bca6776.png",
+    "bytes": 101031,
+    "sha256": "64d9ba0e2bca677654096f698347d9b7584888f2c02f1fe88c34ded4424d4d6f"
   },
   "assets/forest-scenery/subtropical/royal-palm-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-0-normal.588f017b80df5e1e.png",
-    "bytes": 93679,
-    "sha256": "588f017b80df5e1e7fd34e8982aaa84ad0220d6d48ab011364ffc04e9d0d402f"
+    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-0-normal.f5566ebf97dd7d0b.png",
+    "bytes": 98851,
+    "sha256": "f5566ebf97dd7d0b297a2f2da78873b5c4cd82aec4c05a270043e8bced27334d"
   },
   "assets/forest-scenery/subtropical/royal-palm-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-1-albedo.41e8b3f36a314d8c.png",
-    "bytes": 107934,
-    "sha256": "41e8b3f36a314d8c327d701c3bd3255f7ff61ecc2b6ff4002e70be276d86b373"
+    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-1-albedo.12b4fb2168975fb2.png",
+    "bytes": 101206,
+    "sha256": "12b4fb2168975fb2061b468f120fa0a8af803e6a22e9b76a9a74336b8bdc2482"
   },
   "assets/forest-scenery/subtropical/royal-palm-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-1-normal.d529312fccb9f2ff.png",
-    "bytes": 92748,
-    "sha256": "d529312fccb9f2ff504ef3dcc80e18dd7ecd98b6b20f23018fc85e92f2f954e8"
+    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-1-normal.651c43daf2863502.png",
+    "bytes": 98322,
+    "sha256": "651c43daf2863502e62679836267143c5bb79ee99e3403552f39e48488879dce"
   },
   "assets/forest-scenery/subtropical/royal-palm-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-2-albedo.a4dbf818240c699a.png",
-    "bytes": 107338,
-    "sha256": "a4dbf818240c699a0de6164912a8839f5f55e8ab856404d8f038df970e75847e"
+    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-2-albedo.c624afdd5302c823.png",
+    "bytes": 100503,
+    "sha256": "c624afdd5302c823c4d9f5bb8789c8e927fee3775b0bbd1e503fade14374909a"
   },
   "assets/forest-scenery/subtropical/royal-palm-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-2-normal.49927b4ad978ed29.png",
-    "bytes": 93810,
-    "sha256": "49927b4ad978ed290131af26244132829c2692be9846563d0e6a946e348cc370"
+    "url": "assets/forest-scenery/subtropical/royal-palm-foliage-2-normal.0ccddc8ef9cf1e8a.png",
+    "bytes": 99185,
+    "sha256": "0ccddc8ef9cf1e8a7c51a22721a67160a16c2b1dd3cb3d2abe7ec1b105995b61"
   },
   "assets/forest-scenery/subtropical/palm-bark-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/palm-bark-albedo.9ef43e09af05e3ac.png",
-    "bytes": 1258233,
-    "sha256": "9ef43e09af05e3ac04a50e989343841c540c5b3dfed7975c9bc7f625bda324a3"
+    "url": "assets/forest-scenery/subtropical/palm-bark-albedo.b81d60451b698de2.png",
+    "bytes": 1421822,
+    "sha256": "b81d60451b698de2bc5f0dfce4d6e1e9a104526183e5b93641d517ca9456262c"
   },
   "assets/forest-scenery/subtropical/palm-bark-normal.png": {
-    "url": "assets/forest-scenery/subtropical/palm-bark-normal.bf7ff335276aec52.png",
-    "bytes": 991835,
-    "sha256": "bf7ff335276aec52e34d9a103130b7c7fb3f00db650a2782daba083427ff9233"
+    "url": "assets/forest-scenery/subtropical/palm-bark-normal.fc70cee8d30d2d0a.png",
+    "bytes": 1346106,
+    "sha256": "fc70cee8d30d2d0a4f62bfc22404ef2e1baee96da156c4125f09f4bfca9ae339"
   },
   "assets/forest-scenery/subtropical/palm-bark-roughness.png": {
-    "url": "assets/forest-scenery/subtropical/palm-bark-roughness.7c86dbfb9b1c9ded.png",
-    "bytes": 234820,
-    "sha256": "7c86dbfb9b1c9ded6dd247a3efb0b74eda6d34bffbbf2fb04aecfa4b0160e111"
+    "url": "assets/forest-scenery/subtropical/palm-bark-roughness.babb3a604dcbee48.png",
+    "bytes": 517218,
+    "sha256": "babb3a604dcbee48b7f361eff404a06ea97b24025cfef2fff38c38dee7efa6cd"
   },
   "assets/forest-scenery/subtropical/palm-wounds-albedo.png": {
     "url": "assets/forest-scenery/subtropical/palm-wounds-albedo.108d3812a0ba6f68.png",
@@ -2565,49 +2650,49 @@
     "sha256": "f15e01b22bc0a4f166bcfd0cab09a78caef472be76e9db6552d7d255daf29fb8"
   },
   "assets/forest-scenery/subtropical/palm-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/palm-foliage-0-albedo.5ce91b047f01bbbf.png",
-    "bytes": 130298,
-    "sha256": "5ce91b047f01bbbfec41b0a8df7786379ab4cb422bd48a1b9c322680be073095"
+    "url": "assets/forest-scenery/subtropical/palm-foliage-0-albedo.d61426f935d0fa64.png",
+    "bytes": 86530,
+    "sha256": "d61426f935d0fa64ea98128be3353971ed6d16fee4f242c7f679085a5eb6466f"
   },
   "assets/forest-scenery/subtropical/palm-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/subtropical/palm-foliage-0-normal.1fbdb32ba3a0335c.png",
-    "bytes": 115642,
-    "sha256": "1fbdb32ba3a0335c2ebd700bb2f16f2dd4b907ca09d5cb015f3413d90b0ebef2"
+    "url": "assets/forest-scenery/subtropical/palm-foliage-0-normal.9d3f3336111adea1.png",
+    "bytes": 82925,
+    "sha256": "9d3f3336111adea1c81cfa85238174235c381537bc33a23cf0e39ae727db99b1"
   },
   "assets/forest-scenery/subtropical/palm-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/palm-foliage-1-albedo.5b370a9f48214a08.png",
-    "bytes": 131209,
-    "sha256": "5b370a9f48214a0898bd09671cc4274c444f7ae67c554525b7e7efc0c91700c9"
+    "url": "assets/forest-scenery/subtropical/palm-foliage-1-albedo.0ba0706d7675557b.png",
+    "bytes": 86983,
+    "sha256": "0ba0706d7675557bb67bb27eb4a3aadaabae4942d33bbd39004ddcbb3a6b4458"
   },
   "assets/forest-scenery/subtropical/palm-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/subtropical/palm-foliage-1-normal.caa513a7ca2fdd72.png",
-    "bytes": 115022,
-    "sha256": "caa513a7ca2fdd72350fd666c0a763f971c45c3e8638f22da2c6575ab0bb8a68"
+    "url": "assets/forest-scenery/subtropical/palm-foliage-1-normal.cb3efbf53652f91b.png",
+    "bytes": 82475,
+    "sha256": "cb3efbf53652f91b48ffc34bd7e30fbf5a7488f24834053455c9e6c86f7efff9"
   },
   "assets/forest-scenery/subtropical/palm-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/palm-foliage-2-albedo.cb957bdfa882cf97.png",
-    "bytes": 130246,
-    "sha256": "cb957bdfa882cf979f8ac0f8fa3cfcca953a78e7602eee54fdf3f60829dd74c7"
+    "url": "assets/forest-scenery/subtropical/palm-foliage-2-albedo.4a70fee6a0837be5.png",
+    "bytes": 86327,
+    "sha256": "4a70fee6a0837be5aa76e37a6647162b0b5d445012cab424ddf9439ea5338dd8"
   },
   "assets/forest-scenery/subtropical/palm-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/subtropical/palm-foliage-2-normal.684c35d8e68b53e1.png",
-    "bytes": 114643,
-    "sha256": "684c35d8e68b53e11d2a48b10bd4a31b9710c410ebc6680c0b013def6c87bdac"
+    "url": "assets/forest-scenery/subtropical/palm-foliage-2-normal.35f913e01ea0d36f.png",
+    "bytes": 83300,
+    "sha256": "35f913e01ea0d36fa689875d3a17b52cd7ddfd0af9ebe72c16c92d3b8271b802"
   },
   "assets/forest-scenery/subtropical/ceiba-bark-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/ceiba-bark-albedo.caf208a2d2b776aa.png",
-    "bytes": 1097476,
-    "sha256": "caf208a2d2b776aac655cf53a6cdb472840d7821142a32ac078ca0cf5745c83e"
+    "url": "assets/forest-scenery/subtropical/ceiba-bark-albedo.de7542d2a2f6a154.png",
+    "bytes": 1080837,
+    "sha256": "de7542d2a2f6a154014da295c478ece1184ef80ff19f5bf24017ae056a991d0b"
   },
   "assets/forest-scenery/subtropical/ceiba-bark-normal.png": {
-    "url": "assets/forest-scenery/subtropical/ceiba-bark-normal.1279794934415368.png",
-    "bytes": 511558,
-    "sha256": "12797949344153686be1efbe2664e23d2f62d0fca21f95da7e2112f57d3e1aee"
+    "url": "assets/forest-scenery/subtropical/ceiba-bark-normal.77a9e87598e090d3.png",
+    "bytes": 819164,
+    "sha256": "77a9e87598e090d3cfef4cfc2c8df349674d13f8953d6a8373cce28af8d1baa0"
   },
   "assets/forest-scenery/subtropical/ceiba-bark-roughness.png": {
-    "url": "assets/forest-scenery/subtropical/ceiba-bark-roughness.d478f088a02f70de.png",
-    "bytes": 174478,
-    "sha256": "d478f088a02f70dea2042d4d9304c1ecab5a4d80850d541c1b0c2c58c640729e"
+    "url": "assets/forest-scenery/subtropical/ceiba-bark-roughness.ec9f3ed41d8364dd.png",
+    "bytes": 367245,
+    "sha256": "ec9f3ed41d8364dd66702c6a047b4f078e5c7e648bb07e93eeced0958e5f4309"
   },
   "assets/forest-scenery/subtropical/ceiba-wounds-albedo.png": {
     "url": "assets/forest-scenery/subtropical/ceiba-wounds-albedo.315e1f383fcdda2a.png",
@@ -2625,49 +2710,49 @@
     "sha256": "28cda5375690cb9cbb22f88a2c68d3d6143b4349b3e7e32d523f4976ab883441"
   },
   "assets/forest-scenery/subtropical/ceiba-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/ceiba-foliage-0-albedo.f1becca09f528acc.png",
-    "bytes": 102530,
-    "sha256": "f1becca09f528acc4b1543cca2884a8a54047fddcb71ec96264ad7beda375170"
+    "url": "assets/forest-scenery/subtropical/ceiba-foliage-0-albedo.8c451cca8d58af60.png",
+    "bytes": 68539,
+    "sha256": "8c451cca8d58af60549bfb8b3412d1a20def8800f3292871a39d0e68ba907bee"
   },
   "assets/forest-scenery/subtropical/ceiba-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/subtropical/ceiba-foliage-0-normal.2cdf6bfcca037c69.png",
-    "bytes": 81177,
-    "sha256": "2cdf6bfcca037c6986127fc87261e75bf2b7bb68fd66cd4cca7ee3ccd827d22c"
+    "url": "assets/forest-scenery/subtropical/ceiba-foliage-0-normal.3a7c2686b2501079.png",
+    "bytes": 62468,
+    "sha256": "3a7c2686b25010794d74c740aeb26a6f0696416bd5900e5e581ba2f44d77ec8c"
   },
   "assets/forest-scenery/subtropical/ceiba-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/ceiba-foliage-1-albedo.5b26c79e4abce169.png",
-    "bytes": 102819,
-    "sha256": "5b26c79e4abce1694df96ac481f142c9c5eda9de4110ef6bc54050fae631a13c"
+    "url": "assets/forest-scenery/subtropical/ceiba-foliage-1-albedo.7a23d6d493961087.png",
+    "bytes": 68653,
+    "sha256": "7a23d6d493961087b8e9edd6a93e2b273458f8f3636302ad3c09d8db019cc107"
   },
   "assets/forest-scenery/subtropical/ceiba-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/subtropical/ceiba-foliage-1-normal.c4d24abe536faeb7.png",
-    "bytes": 80837,
-    "sha256": "c4d24abe536faeb7b718e79ac862797bf0050a0ea3ec74114607d02d8d97381e"
+    "url": "assets/forest-scenery/subtropical/ceiba-foliage-1-normal.f80335fa59fba46e.png",
+    "bytes": 62113,
+    "sha256": "f80335fa59fba46e8f0610a1cb7b8d1ecb229f212c5724015ff5ee0fb1dfb13b"
   },
   "assets/forest-scenery/subtropical/ceiba-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/ceiba-foliage-2-albedo.9afbf70225190636.png",
-    "bytes": 102330,
-    "sha256": "9afbf702251906365ceff4472ba71c3620703020ffbf159f6fa4e2a85dbbe790"
+    "url": "assets/forest-scenery/subtropical/ceiba-foliage-2-albedo.6e46bcc92936e3c4.png",
+    "bytes": 68268,
+    "sha256": "6e46bcc92936e3c4fc5fa6ed64d7b4cfa2308ac03e776a4f8fa5624ac6514c24"
   },
   "assets/forest-scenery/subtropical/ceiba-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/subtropical/ceiba-foliage-2-normal.ba7169cb4d77e60a.png",
-    "bytes": 81597,
-    "sha256": "ba7169cb4d77e60ad4f68e3c9e6deca8fca8ec7486bb16a15286fba6efde4686"
+    "url": "assets/forest-scenery/subtropical/ceiba-foliage-2-normal.fcf372717296799f.png",
+    "bytes": 62747,
+    "sha256": "fcf372717296799f203d17a4c498b30a1737b46dd2826ee446908a7e934b7cf4"
   },
   "assets/forest-scenery/subtropical/mangrove-bark-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/mangrove-bark-albedo.72c816d28e41409d.png",
-    "bytes": 1379911,
-    "sha256": "72c816d28e41409d943f5d9a72016a4d9e9f4dc89a52d24210b059d8bf8dd027"
+    "url": "assets/forest-scenery/subtropical/mangrove-bark-albedo.3a63c6630648ab33.png",
+    "bytes": 1453069,
+    "sha256": "3a63c6630648ab3329345f16ff92fbac18f7ad4e7a5c28a65c6c188f8709840f"
   },
   "assets/forest-scenery/subtropical/mangrove-bark-normal.png": {
-    "url": "assets/forest-scenery/subtropical/mangrove-bark-normal.f3fddc9334bd6718.png",
-    "bytes": 885833,
-    "sha256": "f3fddc9334bd6718de900184e164be2ace44c3d3cd10b7ab90387ee3805b5aab"
+    "url": "assets/forest-scenery/subtropical/mangrove-bark-normal.124b4fd4b7860bca.png",
+    "bytes": 1238210,
+    "sha256": "124b4fd4b7860bca48d7c4056bbcb17c34c14454fe04d10637b6cc936fde1fab"
   },
   "assets/forest-scenery/subtropical/mangrove-bark-roughness.png": {
-    "url": "assets/forest-scenery/subtropical/mangrove-bark-roughness.726d483ebf1442f7.png",
-    "bytes": 211100,
-    "sha256": "726d483ebf1442f7447b62f26cfa6e22aa0dca1eceb53858ee9e6f82ec13afa4"
+    "url": "assets/forest-scenery/subtropical/mangrove-bark-roughness.f561c672a055536b.png",
+    "bytes": 475620,
+    "sha256": "f561c672a055536b6932f8bff59f4306523a4dbfe0144250795e3db1aea17d4b"
   },
   "assets/forest-scenery/subtropical/mangrove-wounds-albedo.png": {
     "url": "assets/forest-scenery/subtropical/mangrove-wounds-albedo.a7e9fb3cdb5ee140.png",
@@ -2685,39 +2770,39 @@
     "sha256": "0d225e794d26ead31b9906361e17f76993516bbc950928fb3f5821db4c68ea4e"
   },
   "assets/forest-scenery/subtropical/mangrove-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/mangrove-foliage-0-albedo.4ce305e8f15392eb.png",
-    "bytes": 100741,
-    "sha256": "4ce305e8f15392eb6f23fe1d513806c96b15acf13378b6140fa94c9208b0b2f5"
+    "url": "assets/forest-scenery/subtropical/mangrove-foliage-0-albedo.2f0998c9ca41851f.png",
+    "bytes": 85551,
+    "sha256": "2f0998c9ca41851fdd949389e331a95fc78f94bfd7875fd3f5f673ebfd2e6eab"
   },
   "assets/forest-scenery/subtropical/mangrove-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/subtropical/mangrove-foliage-0-normal.8818d89fce698dc2.png",
-    "bytes": 85860,
-    "sha256": "8818d89fce698dc2890cb0c7847691097e7498379c65b91a711f409ba1e4eea4"
+    "url": "assets/forest-scenery/subtropical/mangrove-foliage-0-normal.2a229740dd622625.png",
+    "bytes": 82848,
+    "sha256": "2a229740dd62262533775fd84560c14ab72f3bfb5a652cf431004f0e0b6fe6d1"
   },
   "assets/forest-scenery/subtropical/mangrove-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/mangrove-foliage-1-albedo.6119dfa8bb0bc5c1.png",
-    "bytes": 102060,
-    "sha256": "6119dfa8bb0bc5c1442bdb5a8ed7c3d1aba387ced2106149feecb48ed0ad0880"
+    "url": "assets/forest-scenery/subtropical/mangrove-foliage-1-albedo.c23569be93b8f89c.png",
+    "bytes": 85954,
+    "sha256": "c23569be93b8f89c820b9294da85af3a842e8eba1fffab66e4fe467e6ffee510"
   },
   "assets/forest-scenery/subtropical/mangrove-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/subtropical/mangrove-foliage-1-normal.df5692cc9b9b0938.png",
-    "bytes": 85035,
-    "sha256": "df5692cc9b9b0938d2c13ac2c331ad723907a1d052a2b01a1cb3c8c1704ac021"
+    "url": "assets/forest-scenery/subtropical/mangrove-foliage-1-normal.ddd7ca8af092e9df.png",
+    "bytes": 82380,
+    "sha256": "ddd7ca8af092e9df8533014abb484e2481685ba940565fdb2c4216070282d933"
   },
   "assets/forest-scenery/subtropical/mangrove-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/subtropical/mangrove-foliage-2-albedo.9722b84eddb35ee0.png",
-    "bytes": 101172,
-    "sha256": "9722b84eddb35ee0142e84de8e8b5850861f8fac4fff37defb2cea45e7a6da53"
+    "url": "assets/forest-scenery/subtropical/mangrove-foliage-2-albedo.d974eb49b5509064.png",
+    "bytes": 85240,
+    "sha256": "d974eb49b55090643db5f813eab9ebc7180af0954f586fa6ca504c1b7297fc0d"
   },
   "assets/forest-scenery/subtropical/mangrove-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/subtropical/mangrove-foliage-2-normal.bf8fb128ceff809a.png",
-    "bytes": 86151,
-    "sha256": "bf8fb128ceff809a174ed02935a73b2ddeff2c809fa614ee69f594b8c87a644a"
+    "url": "assets/forest-scenery/subtropical/mangrove-foliage-2-normal.e3e8bb3a90ed6cd7.png",
+    "bytes": 83271,
+    "sha256": "e3e8bb3a90ed6cd7a85ae6ee96585876a9d6543fd16ad78c79f9b9e0caff3e76"
   },
   "assets/forest-scenery/portugal/manifest.json": {
-    "url": "assets/forest-scenery/portugal/manifest.706692a46d66c69e.json",
-    "bytes": 74442,
-    "sha256": "706692a46d66c69e16c85d1743929a868789702d4c042de545571bbc06d75e99"
+    "url": "assets/forest-scenery/portugal/manifest.b0b8223292828eba.json",
+    "bytes": 74440,
+    "sha256": "b0b8223292828eba079198784ef598b8a94b49a1d7975fd89d0038cf822470c3"
   },
   "assets/forest-scenery/portugal/roots.bin.gz": {
     "url": "assets/forest-scenery/portugal/roots.bin.9bdfebe54ce2ad1d.gz",
@@ -2725,19 +2810,19 @@
     "sha256": "9bdfebe54ce2ad1d862ecf23f07e1793999748dc6ee1291233f2d64a622183b9"
   },
   "assets/forest-scenery/portugal/oak-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/portugal/oak-veteran-bark-albedo.bec57a5718ce3134.png",
-    "bytes": 1253954,
-    "sha256": "bec57a5718ce313435a1ddf513c52a6f6b5c8bfc02ceffd063fbe7b5a5176a3a"
+    "url": "assets/forest-scenery/portugal/oak-veteran-bark-albedo.ee5ec47b6e86544b.png",
+    "bytes": 1354004,
+    "sha256": "ee5ec47b6e86544b7bf0e6f8f724c28444344fe64b1cb6441fefc39641afba26"
   },
   "assets/forest-scenery/portugal/oak-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/portugal/oak-veteran-bark-normal.cd7bc1e843077f00.png",
-    "bytes": 917393,
-    "sha256": "cd7bc1e843077f0042d97f8a79fa0fc6d39f9f16f45a94a5d66a5c7547364d7a"
+    "url": "assets/forest-scenery/portugal/oak-veteran-bark-normal.524807faf2cc7d00.png",
+    "bytes": 1361400,
+    "sha256": "524807faf2cc7d0068e3c2e718fb8c3ca8ded9f2ce65242e3b7e5747e745b81b"
   },
   "assets/forest-scenery/portugal/oak-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/portugal/oak-veteran-bark-roughness.9f06eca96cea5b90.png",
-    "bytes": 207816,
-    "sha256": "9f06eca96cea5b90d1cb5059601cd03c7aedf09c1be67558f06ed757d1f9df94"
+    "url": "assets/forest-scenery/portugal/oak-veteran-bark-roughness.74f934cfac4e29ea.png",
+    "bytes": 472233,
+    "sha256": "74f934cfac4e29ea510cb8a9bcff3112725c4777c694daa265b4b65643cdf99e"
   },
   "assets/forest-scenery/portugal/oak-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/portugal/oak-veteran-wounds-albedo.afc6e47fec27ff04.png",
@@ -2755,49 +2840,49 @@
     "sha256": "f1dab42bc4201fbe25d34ce3f031a790d55d9d206372c35aa7e241b0cbd03335"
   },
   "assets/forest-scenery/portugal/oak-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-0-albedo.1866133bfb120c22.png",
-    "bytes": 82783,
-    "sha256": "1866133bfb120c2262b4ac91760d068d717cc9c8f0acf08fbc3d73ce546af41f"
+    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-0-albedo.175eb006dca23527.png",
+    "bytes": 67506,
+    "sha256": "175eb006dca235275cca4fc2d9134a34692e3bc86a5385c4dfc63e8e040079b3"
   },
   "assets/forest-scenery/portugal/oak-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-0-normal.bfae67cb771f2c0b.png",
-    "bytes": 75365,
-    "sha256": "bfae67cb771f2c0bd860b14c90edebb227da165db0d564fea8fcb8b39971190d"
+    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-0-normal.6a3ff4a424df0783.png",
+    "bytes": 65904,
+    "sha256": "6a3ff4a424df07837e7b53fc3ddb336b623d0058435092e8c096b42e5675a755"
   },
   "assets/forest-scenery/portugal/oak-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-1-albedo.0058b47d08ac8ae0.png",
-    "bytes": 82971,
-    "sha256": "0058b47d08ac8ae06ba4707202c3b23a449e2256fcdb289a3cb35c58297ebae7"
+    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-1-albedo.43b311f59b583d2b.png",
+    "bytes": 67756,
+    "sha256": "43b311f59b583d2b3bd57a63118526594d8e62bce0873fbdb4e0ab0e81fb88b5"
   },
   "assets/forest-scenery/portugal/oak-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-1-normal.fdac50bfe2bca0e7.png",
-    "bytes": 74909,
-    "sha256": "fdac50bfe2bca0e744923e2a94a07efc5b5514273cd38884aec09c8e293073bd"
+    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-1-normal.4337d3cc2fba4248.png",
+    "bytes": 65405,
+    "sha256": "4337d3cc2fba42481d697ae9c6be13790fb06e8359c09cc3e72de353013c3932"
   },
   "assets/forest-scenery/portugal/oak-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-2-albedo.2205249ea46646f4.png",
-    "bytes": 82686,
-    "sha256": "2205249ea46646f4338bb4f73627ce5ef15dc72656a73a99a4e5eec81702930a"
+    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-2-albedo.44b3d0b0d29019ba.png",
+    "bytes": 67324,
+    "sha256": "44b3d0b0d29019bab4c59def4da41bd6d15d7c82ea2c329ec4f3f93fc83969dd"
   },
   "assets/forest-scenery/portugal/oak-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-2-normal.14424ea53327ae74.png",
-    "bytes": 75502,
-    "sha256": "14424ea53327ae74b0028e15464279e64df3888b5326c7a1aebb8d0dcf9cd174"
+    "url": "assets/forest-scenery/portugal/oak-veteran-foliage-2-normal.cc00f15b33177c17.png",
+    "bytes": 66202,
+    "sha256": "cc00f15b33177c171d418d15b4312f72751e7f0b367347d65f989d4e3e8daf29"
   },
   "assets/forest-scenery/portugal/chestnut-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/portugal/chestnut-veteran-bark-albedo.e929ab50808b7e89.png",
-    "bytes": 1256890,
-    "sha256": "e929ab50808b7e8907b46ddb517a14a2f65a2c4aad068a630a140380689005a4"
+    "url": "assets/forest-scenery/portugal/chestnut-veteran-bark-albedo.c5e19b7dce0bb58b.png",
+    "bytes": 1360957,
+    "sha256": "c5e19b7dce0bb58bcc5b13e90da40db9bd54cf8ab9b90a491f366ea932f76783"
   },
   "assets/forest-scenery/portugal/chestnut-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/portugal/chestnut-veteran-bark-normal.d2adb6cd10120ab8.png",
-    "bytes": 733884,
-    "sha256": "d2adb6cd10120ab817365303de805a025d0fa913f11761cbef9b3ee0926c9929"
+    "url": "assets/forest-scenery/portugal/chestnut-veteran-bark-normal.6af1c895af3ad075.png",
+    "bytes": 1288261,
+    "sha256": "6af1c895af3ad0757ad90f16016801c5d32aed642507bcb7b8a98b5a88c5b83b"
   },
   "assets/forest-scenery/portugal/chestnut-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/portugal/chestnut-veteran-bark-roughness.a241a1d83a0b2e56.png",
-    "bytes": 161913,
-    "sha256": "a241a1d83a0b2e567f21548daed4f4c13de15d4109da96cf21d573964e0f1615"
+    "url": "assets/forest-scenery/portugal/chestnut-veteran-bark-roughness.23de2533eccb23be.png",
+    "bytes": 448241,
+    "sha256": "23de2533eccb23be4d79fb5fd1a30a8acaea7ab0f3e226c25873ca9e9e8f6559"
   },
   "assets/forest-scenery/portugal/chestnut-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/portugal/chestnut-veteran-wounds-albedo.7c2b4e605b1eca03.png",
@@ -2815,49 +2900,49 @@
     "sha256": "7d3a1dab828754d61037fa251ab4d8934cec4d5f237165d1e859bf626c91f8db"
   },
   "assets/forest-scenery/portugal/chestnut-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-0-albedo.c5c81ac225c55e10.png",
-    "bytes": 101040,
-    "sha256": "c5c81ac225c55e106d0e2b8106f4f07fabb6072fab392eb5b384b56b143d56fb"
+    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-0-albedo.4db0aa8bb0b7e6bb.png",
+    "bytes": 85316,
+    "sha256": "4db0aa8bb0b7e6bb714ea1df984a3a48c5d5f8aa0aa6d0e1b144b2532a29dee6"
   },
   "assets/forest-scenery/portugal/chestnut-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-0-normal.a899a618983a96e1.png",
-    "bytes": 87840,
-    "sha256": "a899a618983a96e109b9c2dbef0a269f9211cc306f8efbf867e1b5ecd29528eb"
+    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-0-normal.3729477957c053d1.png",
+    "bytes": 85730,
+    "sha256": "3729477957c053d14eace85cc38701ef8fe3c650216cd7a448ac5b9351f4cd6d"
   },
   "assets/forest-scenery/portugal/chestnut-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-1-albedo.0a72637974c904f2.png",
-    "bytes": 101862,
-    "sha256": "0a72637974c904f2d3decd098bcdeeff71b00ac69c76d5c2254da54a5ec14af8"
+    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-1-albedo.4e373eb52d87b624.png",
+    "bytes": 85344,
+    "sha256": "4e373eb52d87b6240826c3ee3ff5f448f79913daccc06151e04d1f721e65eb88"
   },
   "assets/forest-scenery/portugal/chestnut-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-1-normal.539fd1bbbb3fd149.png",
-    "bytes": 87146,
-    "sha256": "539fd1bbbb3fd14948b3dcee37ab5fb9f28f656d5e0f384051579a9145183604"
+    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-1-normal.feb926fd066b06a6.png",
+    "bytes": 85188,
+    "sha256": "feb926fd066b06a627b2c9ac56b55af7e18f0034dc4251a2672efa127d8925d4"
   },
   "assets/forest-scenery/portugal/chestnut-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-2-albedo.cf33787428a63d8e.png",
-    "bytes": 101068,
-    "sha256": "cf33787428a63d8e8a42e6f3e37a1fb82bdb207ce185978a9fc0162fd3f6defa"
+    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-2-albedo.5b89c72bbaf4f538.png",
+    "bytes": 85175,
+    "sha256": "5b89c72bbaf4f538d96c4af77f378201a8de228660b1cc94fb67532511327ae7"
   },
   "assets/forest-scenery/portugal/chestnut-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-2-normal.4ce6f19201176077.png",
-    "bytes": 88127,
-    "sha256": "4ce6f19201176077aef8dda8b3f77d50dd051c99c3775b0db29ad22bc3cd674b"
+    "url": "assets/forest-scenery/portugal/chestnut-veteran-foliage-2-normal.c9bb1e3eb7cadf77.png",
+    "bytes": 86070,
+    "sha256": "c9bb1e3eb7cadf777c0e1821a6a7793bc9001b2efd1d7509819d56030f38fb17"
   },
   "assets/forest-scenery/portugal/maple-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/portugal/maple-veteran-bark-albedo.1a1400cdfae64c65.png",
-    "bytes": 1288176,
-    "sha256": "1a1400cdfae64c658c8afe9094bb55d5c47c63dcd69319194e0876ea0e379c2b"
+    "url": "assets/forest-scenery/portugal/maple-veteran-bark-albedo.b855c4fcb353a93e.png",
+    "bytes": 1505301,
+    "sha256": "b855c4fcb353a93ed8b248506f4dd6f04df315af4f83c24756b13b261a2c7e2d"
   },
   "assets/forest-scenery/portugal/maple-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/portugal/maple-veteran-bark-normal.a93d6da8ab2421aa.png",
-    "bytes": 894828,
-    "sha256": "a93d6da8ab2421aa3cfef4493746fce15992c478f5023075d3b5d848fac7c1cd"
+    "url": "assets/forest-scenery/portugal/maple-veteran-bark-normal.1355298ad7e8901f.png",
+    "bytes": 1296114,
+    "sha256": "1355298ad7e8901f63d3d677d6cd18ada30d4d3a1d72566097e42d799f8940a0"
   },
   "assets/forest-scenery/portugal/maple-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/portugal/maple-veteran-bark-roughness.93199e2847ced825.png",
-    "bytes": 208433,
-    "sha256": "93199e2847ced825726a77a00f88a221eb7f65ba1d2dafed4d8f7b206bad9604"
+    "url": "assets/forest-scenery/portugal/maple-veteran-bark-roughness.b3b8fdec0985ca0f.png",
+    "bytes": 493996,
+    "sha256": "b3b8fdec0985ca0f2cdad7f52a49f7d102f4f5a9df9a7b8995c149cdfba4b845"
   },
   "assets/forest-scenery/portugal/maple-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/portugal/maple-veteran-wounds-albedo.490ad92689896e07.png",
@@ -2875,49 +2960,49 @@
     "sha256": "e3657cdcb15988362768fcb24f9aa10ef20f4aded5bfaf10ca49d4b8a506120e"
   },
   "assets/forest-scenery/portugal/maple-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-0-albedo.afb4718aae43d488.png",
-    "bytes": 81483,
-    "sha256": "afb4718aae43d488e7957cfa35d18187fe29f947cc50aac56f4d1b6e8838d51a"
+    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-0-albedo.ae8c90e4c8f3c3fb.png",
+    "bytes": 64506,
+    "sha256": "ae8c90e4c8f3c3fb0cd9900b0aee6c612daa64423f7903904c2b03dea9e726ff"
   },
   "assets/forest-scenery/portugal/maple-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-0-normal.ab568b0f252b6d2a.png",
-    "bytes": 81000,
-    "sha256": "ab568b0f252b6d2ad273a04a541680547be80175554e1c41b233bfb8e5b8513e"
+    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-0-normal.28f6b8542eba773d.png",
+    "bytes": 65010,
+    "sha256": "28f6b8542eba773de10a802c461bf9af89867af2f3addfba8076dafef083ae47"
   },
   "assets/forest-scenery/portugal/maple-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-1-albedo.cfe97504caecd090.png",
-    "bytes": 82077,
-    "sha256": "cfe97504caecd090e0a32df6446c52badf4896b146344f59d12f0a76e9e01641"
+    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-1-albedo.bc8269342bee34da.png",
+    "bytes": 64738,
+    "sha256": "bc8269342bee34daaef3d16dbc34d6c24e6ae9c6ced689dda27785fbed0eaab4"
   },
   "assets/forest-scenery/portugal/maple-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-1-normal.f20684baa2126de0.png",
-    "bytes": 80518,
-    "sha256": "f20684baa2126de025b14f53cef60723c4691dde2fa0687bf3a606661132d576"
+    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-1-normal.4714554c0f5f49c7.png",
+    "bytes": 64631,
+    "sha256": "4714554c0f5f49c79247b28178f8137482de2443e631c6085447061cc8fcdfe5"
   },
   "assets/forest-scenery/portugal/maple-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-2-albedo.07c4d229f73580f8.png",
-    "bytes": 81510,
-    "sha256": "07c4d229f73580f8c08a9cc5acd89fe0d704ce114489e769cb854c3c3c1b1774"
+    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-2-albedo.948fb9eee8d42028.png",
+    "bytes": 64053,
+    "sha256": "948fb9eee8d42028cf74e281c23fc3a0eefddfa99d5ada59893ed3c2137b3436"
   },
   "assets/forest-scenery/portugal/maple-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-2-normal.ca8db0ca4f0d3642.png",
-    "bytes": 81087,
-    "sha256": "ca8db0ca4f0d3642f7a90be924f3bafe9ac1f21b14ded0a1165f5379ed23d4b7"
+    "url": "assets/forest-scenery/portugal/maple-veteran-foliage-2-normal.b85578f268819a65.png",
+    "bytes": 65318,
+    "sha256": "b85578f268819a65b09502f3f72cfe179570ec644cf2c99a4b0b9757caecf997"
   },
   "assets/forest-scenery/portugal/elm-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/portugal/elm-veteran-bark-albedo.e43f4db9ebef374a.png",
-    "bytes": 1223233,
-    "sha256": "e43f4db9ebef374a41d894efb60543eb4968dc3708e9b239aaac90745cd454db"
+    "url": "assets/forest-scenery/portugal/elm-veteran-bark-albedo.4b15965b354bc42a.png",
+    "bytes": 1514445,
+    "sha256": "4b15965b354bc42a15d00259da10db9b729f22cd081b3aee8cecc8b6cf30a7a0"
   },
   "assets/forest-scenery/portugal/elm-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/portugal/elm-veteran-bark-normal.1e38c26d933628f5.png",
-    "bytes": 887596,
-    "sha256": "1e38c26d933628f5ca223475a3643b7a1e5940dcb79a7f240019a339d358436a"
+    "url": "assets/forest-scenery/portugal/elm-veteran-bark-normal.f544a0bedb95ab4f.png",
+    "bytes": 1356037,
+    "sha256": "f544a0bedb95ab4f672c629eba7aafdbd64788e48346d7c95e1b984e84e763b2"
   },
   "assets/forest-scenery/portugal/elm-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/portugal/elm-veteran-bark-roughness.0ee21362f11201de.png",
-    "bytes": 201999,
-    "sha256": "0ee21362f11201deaf1b6b316fdf8a17306d6565f88ad896924a2548f91c20b1"
+    "url": "assets/forest-scenery/portugal/elm-veteran-bark-roughness.7dd185eca5b800c8.png",
+    "bytes": 489710,
+    "sha256": "7dd185eca5b800c81bc5809632874bd81b98f4f0cf6e1e504bfd37a0a651ca2a"
   },
   "assets/forest-scenery/portugal/elm-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/portugal/elm-veteran-wounds-albedo.838c79f10bf97de0.png",
@@ -2935,49 +3020,49 @@
     "sha256": "224a3abb564252eb1067582758b06b6beddd87e19d1419a2b6a3694258d75a6a"
   },
   "assets/forest-scenery/portugal/elm-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-0-albedo.c1ead0e12030b2b0.png",
-    "bytes": 109292,
-    "sha256": "c1ead0e12030b2b0c34d7e2c2f09d1c326e8310b0738e9f22dd33a616c944835"
+    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-0-albedo.fa7a6d13ae97d7ab.png",
+    "bytes": 93680,
+    "sha256": "fa7a6d13ae97d7abc2b92210fc539f459c64cbb5747b5d5fc3e60c68beebbaa4"
   },
   "assets/forest-scenery/portugal/elm-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-0-normal.f880395761f8a6a4.png",
-    "bytes": 98076,
-    "sha256": "f880395761f8a6a4595c49502fb3e8f24e35ac6ead244690ff67017306d2aff4"
+    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-0-normal.155adf1c44740fd5.png",
+    "bytes": 96342,
+    "sha256": "155adf1c44740fd566026593775d33a85b9a5f0325cfc8646a1a985f7950f47a"
   },
   "assets/forest-scenery/portugal/elm-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-1-albedo.c9d780d574a7ecc7.png",
-    "bytes": 109890,
-    "sha256": "c9d780d574a7ecc762bb724e47d40c1e97b4aa860d68383924c60987bd208252"
+    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-1-albedo.0d491ed91af74e07.png",
+    "bytes": 93726,
+    "sha256": "0d491ed91af74e07de3764107ae74485bc73e8cb88654ac4ee4e50726cf93fa9"
   },
   "assets/forest-scenery/portugal/elm-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-1-normal.c89810848605faac.png",
-    "bytes": 97204,
-    "sha256": "c89810848605faac370f8abaa0bac2604c920ab1cbeb6baf6e9bbae771ee836a"
+    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-1-normal.1e36dca7659c38b8.png",
+    "bytes": 95787,
+    "sha256": "1e36dca7659c38b8af16b927f72c0d3b63bdd15c0f012f5c8fd0a83bb964aedd"
   },
   "assets/forest-scenery/portugal/elm-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-2-albedo.436b5161a538c55a.png",
-    "bytes": 109462,
-    "sha256": "436b5161a538c55a12e625e737f8018fb7a1899ee4c48b0b329410dc0ec7af0b"
+    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-2-albedo.e3678900dcacd950.png",
+    "bytes": 93331,
+    "sha256": "e3678900dcacd9500657f7101f7ca88e6dce6b3b816e753fec8d79dbb70e0a6c"
   },
   "assets/forest-scenery/portugal/elm-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-2-normal.1d0492e659dacfe2.png",
-    "bytes": 97779,
-    "sha256": "1d0492e659dacfe2a74adf397154fc210e6db2d750f0cd4d30db4907670da47f"
+    "url": "assets/forest-scenery/portugal/elm-veteran-foliage-2-normal.c9bcd5f0aba69f89.png",
+    "bytes": 96740,
+    "sha256": "c9bcd5f0aba69f8905e14dc157f42b0f14d72986632c1ba2c680c1aabad6c944"
   },
   "assets/forest-scenery/portugal/birch-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/portugal/birch-veteran-bark-albedo.92dbb6d852d8c626.png",
-    "bytes": 1134049,
-    "sha256": "92dbb6d852d8c62620fe1f9d306de78b0bc65933be4153d8fbd8c81485828304"
+    "url": "assets/forest-scenery/portugal/birch-veteran-bark-albedo.f913c9d2e3b3ffa1.png",
+    "bytes": 1191807,
+    "sha256": "f913c9d2e3b3ffa188fb32ef4b08a0fd73ec0879e4c23f3405a8aa6650970b45"
   },
   "assets/forest-scenery/portugal/birch-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/portugal/birch-veteran-bark-normal.9e3697567d4139ce.png",
-    "bytes": 681078,
-    "sha256": "9e3697567d4139cef24c0a2263a3908e4a8ca0c5f176f44262ee3deb9a2bb290"
+    "url": "assets/forest-scenery/portugal/birch-veteran-bark-normal.b45725211886605c.png",
+    "bytes": 917027,
+    "sha256": "b45725211886605cebc2615b4ad12bc25a5ba8fb873fa1d79c279f01de8f55bf"
   },
   "assets/forest-scenery/portugal/birch-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/portugal/birch-veteran-bark-roughness.5677dbc160714b6b.png",
-    "bytes": 213767,
-    "sha256": "5677dbc160714b6bb0b3071be99e9fa55cca3df4dd9f8a338f48e2afa6f0d358"
+    "url": "assets/forest-scenery/portugal/birch-veteran-bark-roughness.61a3353fd1e8c280.png",
+    "bytes": 397608,
+    "sha256": "61a3353fd1e8c28051be26ff87e04346f613110fde111a2c7dd9333f38db9a5c"
   },
   "assets/forest-scenery/portugal/birch-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/portugal/birch-veteran-wounds-albedo.8a2b89c738ae121d.png",
@@ -2995,49 +3080,49 @@
     "sha256": "c2493bd814b8e51b776977575567174e7ae0588a062632a14a22df665d905b48"
   },
   "assets/forest-scenery/portugal/birch-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-0-albedo.5391c40fe83acfbd.png",
-    "bytes": 84771,
-    "sha256": "5391c40fe83acfbddf5997fcfc3ba1a5821bf724cea5a3498ba8a050d8895be3"
+    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-0-albedo.0173eef91283c6f9.png",
+    "bytes": 67066,
+    "sha256": "0173eef91283c6f90d9fb601c71175cc4f4f7792e196db8e232af75476ee9ed5"
   },
   "assets/forest-scenery/portugal/birch-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-0-normal.92237a56e5f75bbf.png",
-    "bytes": 70653,
-    "sha256": "92237a56e5f75bbfc901701e277bb5259e5cd4a0849c433bcfa0497d48302343"
+    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-0-normal.ae1ab24d86ada3d6.png",
+    "bytes": 66355,
+    "sha256": "ae1ab24d86ada3d6953092fbc84118130ea002ccd8cf2277a7e0c6e97ea1562c"
   },
   "assets/forest-scenery/portugal/birch-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-1-albedo.b03a6fe49e655572.png",
-    "bytes": 85086,
-    "sha256": "b03a6fe49e65557296cce9d63cad13797f8f2fd770b4b3331e8e3b54afaaa4e3"
+    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-1-albedo.dee8377cf0a3c2a3.png",
+    "bytes": 67202,
+    "sha256": "dee8377cf0a3c2a397193dd993f88c2c877f36c20f916598f89b3bc5794d965e"
   },
   "assets/forest-scenery/portugal/birch-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-1-normal.63ad2e87c98bdd25.png",
-    "bytes": 70383,
-    "sha256": "63ad2e87c98bdd25261a6ae522a82470b2a493a2b50a675f505a48844635e803"
+    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-1-normal.1036f4c0b3692164.png",
+    "bytes": 65857,
+    "sha256": "1036f4c0b3692164ab37c271f029f57e8446bce8f4b2679c8fc495179426b538"
   },
   "assets/forest-scenery/portugal/birch-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-2-albedo.3fdb3be03b6aa2a5.png",
-    "bytes": 84616,
-    "sha256": "3fdb3be03b6aa2a529484ec5491c0866a6df330b0efeb115da1628564e0d453c"
+    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-2-albedo.4004ead5243371aa.png",
+    "bytes": 66717,
+    "sha256": "4004ead5243371aa63f6209faf0625682bd4d8a99df9323a48315df60842f8fb"
   },
   "assets/forest-scenery/portugal/birch-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-2-normal.7038d0005c04040e.png",
-    "bytes": 69984,
-    "sha256": "7038d0005c04040e00ce1561a65529c05838982f372d370b8754f56c5793eea6"
+    "url": "assets/forest-scenery/portugal/birch-veteran-foliage-2-normal.60c2c64dd936d923.png",
+    "bytes": 66601,
+    "sha256": "60c2c64dd936d92327b834ac69cbfd71adf4cc83ea96d9b4beaba21c451dbbfa"
   },
   "assets/forest-scenery/portugal/blueberry-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/portugal/blueberry-veteran-bark-albedo.1b4076a207774424.png",
-    "bytes": 1234849,
-    "sha256": "1b4076a207774424b259dafecb88dd19d03b17e6b7def32b67a5b994cd875a4c"
+    "url": "assets/forest-scenery/portugal/blueberry-veteran-bark-albedo.0469aa35b3468c01.png",
+    "bytes": 1362109,
+    "sha256": "0469aa35b3468c017c5ffd47f3a054746f9dce97396108a6059a78da23c95436"
   },
   "assets/forest-scenery/portugal/blueberry-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/portugal/blueberry-veteran-bark-normal.0dcb73e70fabb599.png",
-    "bytes": 825153,
-    "sha256": "0dcb73e70fabb5991d393d94cae09e6812ce30428f4685232e2f6d554247d8df"
+    "url": "assets/forest-scenery/portugal/blueberry-veteran-bark-normal.5d0c8ff292d40d83.png",
+    "bytes": 1192218,
+    "sha256": "5d0c8ff292d40d838d43e835dfb55d6d8d7c944b67952f0b382f955219a2cfc0"
   },
   "assets/forest-scenery/portugal/blueberry-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/portugal/blueberry-veteran-bark-roughness.24ef86b91c4ef608.png",
-    "bytes": 183743,
-    "sha256": "24ef86b91c4ef60879167d4631ddf4ec0e868824ab1bafb745ab966aea82006d"
+    "url": "assets/forest-scenery/portugal/blueberry-veteran-bark-roughness.58adab52f3fd8d70.png",
+    "bytes": 415474,
+    "sha256": "58adab52f3fd8d706a268c9dc65719a558cc8d7a0a669e8f7269f7f237fc607a"
   },
   "assets/forest-scenery/portugal/blueberry-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/portugal/blueberry-veteran-wounds-albedo.7210d79c3bec79dc.png",
@@ -3055,39 +3140,39 @@
     "sha256": "992430197178d90cd3091bb5bb08d0a47f82668d2745b3791a48ff6d315d7cdb"
   },
   "assets/forest-scenery/portugal/blueberry-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-0-albedo.e5e226fd3f02ee49.png",
-    "bytes": 118291,
-    "sha256": "e5e226fd3f02ee49b6313463b6800534adf3ccc694852ab9d3a9effd7a7067ea"
+    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-0-albedo.44525ada6d856293.png",
+    "bytes": 108293,
+    "sha256": "44525ada6d856293980dbca17733195f05ccb1b346787cf30de39ec1401f0552"
   },
   "assets/forest-scenery/portugal/blueberry-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-0-normal.ce3e618ddf3878df.png",
-    "bytes": 107203,
-    "sha256": "ce3e618ddf3878dff9a09f7db5f6ded9ea9c59b807f6f54908d282bdaf3ccd07"
+    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-0-normal.5be8d01514cad959.png",
+    "bytes": 101315,
+    "sha256": "5be8d01514cad95908822dd6825e8378f741affe8a6a103ff7bb6a39d3838a04"
   },
   "assets/forest-scenery/portugal/blueberry-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-1-albedo.d920a8865e378515.png",
-    "bytes": 119465,
-    "sha256": "d920a8865e37851515ca93a00953c47c55e30eab7561599ac0921a562b8407d8"
+    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-1-albedo.a52ac0d47b9a7735.png",
+    "bytes": 108635,
+    "sha256": "a52ac0d47b9a7735f3d56fb755893c046ef63b49e028f314d64ea5f4029128fd"
   },
   "assets/forest-scenery/portugal/blueberry-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-1-normal.0c8ea3e2cabf69a1.png",
-    "bytes": 106450,
-    "sha256": "0c8ea3e2cabf69a1224fd978080380db77db0f8f9344d3981a245920ae9ffb06"
+    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-1-normal.ed48640d24b1cada.png",
+    "bytes": 100720,
+    "sha256": "ed48640d24b1cada86a7cfc71da2ac7d50a405898956ac8ba960cb0049020d17"
   },
   "assets/forest-scenery/portugal/blueberry-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-2-albedo.26536cc1d279ffe7.png",
-    "bytes": 118616,
-    "sha256": "26536cc1d279ffe7d91745ed7f21f15c798f44cadda7f49a0f00c37162e1e9d9"
+    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-2-albedo.0a5f217f17b96570.png",
+    "bytes": 107885,
+    "sha256": "0a5f217f17b96570a805b1bc5e48f1d5799fc76027de9e3ce29a53625c24d779"
   },
   "assets/forest-scenery/portugal/blueberry-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-2-normal.655ebefdf1e5a1ab.png",
-    "bytes": 107381,
-    "sha256": "655ebefdf1e5a1ab1ef2bd7bbc59319f08d39537e1cab6c796c1d54b31b78329"
+    "url": "assets/forest-scenery/portugal/blueberry-veteran-foliage-2-normal.9a522e461792d36b.png",
+    "bytes": 101745,
+    "sha256": "9a522e461792d36b43183459d6a0a691cacb64a2e17e9af0dfb96043f317a428"
   },
   "assets/forest-scenery/northern/manifest.json": {
-    "url": "assets/forest-scenery/northern/manifest.93dcd3286750b757.json",
-    "bytes": 74499,
-    "sha256": "93dcd3286750b7578febc2907b04002fd3d0cfdb661c08f5616379bae15cf214"
+    "url": "assets/forest-scenery/northern/manifest.5e5a57e09ae7c76c.json",
+    "bytes": 74521,
+    "sha256": "5e5a57e09ae7c76c90a4342c940942a4c5884c27de11405ab0feb07c4e2d35ee"
   },
   "assets/forest-scenery/northern/roots.bin.gz": {
     "url": "assets/forest-scenery/northern/roots.bin.9eebef0e41e4e1a4.gz",
@@ -3095,19 +3180,19 @@
     "sha256": "9eebef0e41e4e1a4ef739dd4e3df9e05bda196817bd29a91a26bdc9ec885d445"
   },
   "assets/forest-scenery/northern/fir-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/northern/fir-veteran-bark-albedo.9e8ba8e250c60d08.png",
-    "bytes": 863169,
-    "sha256": "9e8ba8e250c60d08bdde59741d23678cc82185a96528177b9393f8bfdf1e1661"
+    "url": "assets/forest-scenery/northern/fir-veteran-bark-albedo.0699a9c2ae90e9e5.png",
+    "bytes": 1183788,
+    "sha256": "0699a9c2ae90e9e5c320916183667045e5ce659a48d1839f3ef4efa9e45f0d03"
   },
   "assets/forest-scenery/northern/fir-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/northern/fir-veteran-bark-normal.1a621e58179ac76b.png",
-    "bytes": 761858,
-    "sha256": "1a621e58179ac76b3f4bd7e5bc9dee2e0a5d4d44e727bed0e3306664e13f8794"
+    "url": "assets/forest-scenery/northern/fir-veteran-bark-normal.d7e44f51ad8f0bf4.png",
+    "bytes": 956928,
+    "sha256": "d7e44f51ad8f0bf4890ca4ea471df90f1dd6c72f6cc3882cb50acaa7631c6a97"
   },
   "assets/forest-scenery/northern/fir-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/northern/fir-veteran-bark-roughness.d65faf24f2b2914c.png",
-    "bytes": 175515,
-    "sha256": "d65faf24f2b2914c1d2133a09f2b9c341b972456f5f04d06580fd6669ae6dbe4"
+    "url": "assets/forest-scenery/northern/fir-veteran-bark-roughness.dd2e438821a7a492.png",
+    "bytes": 432323,
+    "sha256": "dd2e438821a7a492eab076a6ec7bba60c7146baa63719fc8ae5760b39e3ab946"
   },
   "assets/forest-scenery/northern/fir-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/northern/fir-veteran-wounds-albedo.bde230742d349931.png",
@@ -3125,49 +3210,49 @@
     "sha256": "5a1d117efceaacef97c9188bac0f975b6c0f445580b44eead0062c08bc408c29"
   },
   "assets/forest-scenery/northern/fir-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/northern/fir-veteran-foliage-0-albedo.0e5f688cfcc71060.png",
-    "bytes": 135249,
-    "sha256": "0e5f688cfcc7106077742ea7874d8ecc9a874134250ebe5f6aa48d72d8146e2e"
+    "url": "assets/forest-scenery/northern/fir-veteran-foliage-0-albedo.c3b59b4319f7a064.png",
+    "bytes": 124168,
+    "sha256": "c3b59b4319f7a0642cef2687577cdc64176a8b2128c139c9c8f30c53c37b47f1"
   },
   "assets/forest-scenery/northern/fir-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/northern/fir-veteran-foliage-0-normal.eabe3546eae1a49a.png",
-    "bytes": 65083,
-    "sha256": "eabe3546eae1a49a02692041c44bd8f5ca93a58ee3edbaa219035fad97597419"
+    "url": "assets/forest-scenery/northern/fir-veteran-foliage-0-normal.f0f7c94c76048c3f.png",
+    "bytes": 108327,
+    "sha256": "f0f7c94c76048c3f444d53e90c6a202b8dc920eb97eda5aa32bdf9e976abc6ef"
   },
   "assets/forest-scenery/northern/fir-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/northern/fir-veteran-foliage-1-albedo.0e5f688cfcc71060.png",
-    "bytes": 135249,
-    "sha256": "0e5f688cfcc7106077742ea7874d8ecc9a874134250ebe5f6aa48d72d8146e2e"
+    "url": "assets/forest-scenery/northern/fir-veteran-foliage-1-albedo.c3b59b4319f7a064.png",
+    "bytes": 124168,
+    "sha256": "c3b59b4319f7a0642cef2687577cdc64176a8b2128c139c9c8f30c53c37b47f1"
   },
   "assets/forest-scenery/northern/fir-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/northern/fir-veteran-foliage-1-normal.eabe3546eae1a49a.png",
-    "bytes": 65083,
-    "sha256": "eabe3546eae1a49a02692041c44bd8f5ca93a58ee3edbaa219035fad97597419"
+    "url": "assets/forest-scenery/northern/fir-veteran-foliage-1-normal.f0f7c94c76048c3f.png",
+    "bytes": 108327,
+    "sha256": "f0f7c94c76048c3f444d53e90c6a202b8dc920eb97eda5aa32bdf9e976abc6ef"
   },
   "assets/forest-scenery/northern/fir-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/northern/fir-veteran-foliage-2-albedo.0e5f688cfcc71060.png",
-    "bytes": 135249,
-    "sha256": "0e5f688cfcc7106077742ea7874d8ecc9a874134250ebe5f6aa48d72d8146e2e"
+    "url": "assets/forest-scenery/northern/fir-veteran-foliage-2-albedo.c3b59b4319f7a064.png",
+    "bytes": 124168,
+    "sha256": "c3b59b4319f7a0642cef2687577cdc64176a8b2128c139c9c8f30c53c37b47f1"
   },
   "assets/forest-scenery/northern/fir-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/northern/fir-veteran-foliage-2-normal.eabe3546eae1a49a.png",
-    "bytes": 65083,
-    "sha256": "eabe3546eae1a49a02692041c44bd8f5ca93a58ee3edbaa219035fad97597419"
+    "url": "assets/forest-scenery/northern/fir-veteran-foliage-2-normal.f0f7c94c76048c3f.png",
+    "bytes": 108327,
+    "sha256": "f0f7c94c76048c3f444d53e90c6a202b8dc920eb97eda5aa32bdf9e976abc6ef"
   },
   "assets/forest-scenery/northern/maple-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/northern/maple-veteran-bark-albedo.1a1400cdfae64c65.png",
-    "bytes": 1288176,
-    "sha256": "1a1400cdfae64c658c8afe9094bb55d5c47c63dcd69319194e0876ea0e379c2b"
+    "url": "assets/forest-scenery/northern/maple-veteran-bark-albedo.b855c4fcb353a93e.png",
+    "bytes": 1505301,
+    "sha256": "b855c4fcb353a93ed8b248506f4dd6f04df315af4f83c24756b13b261a2c7e2d"
   },
   "assets/forest-scenery/northern/maple-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/northern/maple-veteran-bark-normal.a93d6da8ab2421aa.png",
-    "bytes": 894828,
-    "sha256": "a93d6da8ab2421aa3cfef4493746fce15992c478f5023075d3b5d848fac7c1cd"
+    "url": "assets/forest-scenery/northern/maple-veteran-bark-normal.1355298ad7e8901f.png",
+    "bytes": 1296114,
+    "sha256": "1355298ad7e8901f63d3d677d6cd18ada30d4d3a1d72566097e42d799f8940a0"
   },
   "assets/forest-scenery/northern/maple-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/northern/maple-veteran-bark-roughness.93199e2847ced825.png",
-    "bytes": 208433,
-    "sha256": "93199e2847ced825726a77a00f88a221eb7f65ba1d2dafed4d8f7b206bad9604"
+    "url": "assets/forest-scenery/northern/maple-veteran-bark-roughness.b3b8fdec0985ca0f.png",
+    "bytes": 493996,
+    "sha256": "b3b8fdec0985ca0f2cdad7f52a49f7d102f4f5a9df9a7b8995c149cdfba4b845"
   },
   "assets/forest-scenery/northern/maple-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/northern/maple-veteran-wounds-albedo.490ad92689896e07.png",
@@ -3185,49 +3270,49 @@
     "sha256": "e3657cdcb15988362768fcb24f9aa10ef20f4aded5bfaf10ca49d4b8a506120e"
   },
   "assets/forest-scenery/northern/maple-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/northern/maple-veteran-foliage-0-albedo.afb4718aae43d488.png",
-    "bytes": 81483,
-    "sha256": "afb4718aae43d488e7957cfa35d18187fe29f947cc50aac56f4d1b6e8838d51a"
+    "url": "assets/forest-scenery/northern/maple-veteran-foliage-0-albedo.ae8c90e4c8f3c3fb.png",
+    "bytes": 64506,
+    "sha256": "ae8c90e4c8f3c3fb0cd9900b0aee6c612daa64423f7903904c2b03dea9e726ff"
   },
   "assets/forest-scenery/northern/maple-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/northern/maple-veteran-foliage-0-normal.ab568b0f252b6d2a.png",
-    "bytes": 81000,
-    "sha256": "ab568b0f252b6d2ad273a04a541680547be80175554e1c41b233bfb8e5b8513e"
+    "url": "assets/forest-scenery/northern/maple-veteran-foliage-0-normal.28f6b8542eba773d.png",
+    "bytes": 65010,
+    "sha256": "28f6b8542eba773de10a802c461bf9af89867af2f3addfba8076dafef083ae47"
   },
   "assets/forest-scenery/northern/maple-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/northern/maple-veteran-foliage-1-albedo.cfe97504caecd090.png",
-    "bytes": 82077,
-    "sha256": "cfe97504caecd090e0a32df6446c52badf4896b146344f59d12f0a76e9e01641"
+    "url": "assets/forest-scenery/northern/maple-veteran-foliage-1-albedo.bc8269342bee34da.png",
+    "bytes": 64738,
+    "sha256": "bc8269342bee34daaef3d16dbc34d6c24e6ae9c6ced689dda27785fbed0eaab4"
   },
   "assets/forest-scenery/northern/maple-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/northern/maple-veteran-foliage-1-normal.f20684baa2126de0.png",
-    "bytes": 80518,
-    "sha256": "f20684baa2126de025b14f53cef60723c4691dde2fa0687bf3a606661132d576"
+    "url": "assets/forest-scenery/northern/maple-veteran-foliage-1-normal.4714554c0f5f49c7.png",
+    "bytes": 64631,
+    "sha256": "4714554c0f5f49c79247b28178f8137482de2443e631c6085447061cc8fcdfe5"
   },
   "assets/forest-scenery/northern/maple-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/northern/maple-veteran-foliage-2-albedo.07c4d229f73580f8.png",
-    "bytes": 81510,
-    "sha256": "07c4d229f73580f8c08a9cc5acd89fe0d704ce114489e769cb854c3c3c1b1774"
+    "url": "assets/forest-scenery/northern/maple-veteran-foliage-2-albedo.948fb9eee8d42028.png",
+    "bytes": 64053,
+    "sha256": "948fb9eee8d42028cf74e281c23fc3a0eefddfa99d5ada59893ed3c2137b3436"
   },
   "assets/forest-scenery/northern/maple-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/northern/maple-veteran-foliage-2-normal.ca8db0ca4f0d3642.png",
-    "bytes": 81087,
-    "sha256": "ca8db0ca4f0d3642f7a90be924f3bafe9ac1f21b14ded0a1165f5379ed23d4b7"
+    "url": "assets/forest-scenery/northern/maple-veteran-foliage-2-normal.b85578f268819a65.png",
+    "bytes": 65318,
+    "sha256": "b85578f268819a65b09502f3f72cfe179570ec644cf2c99a4b0b9757caecf997"
   },
   "assets/forest-scenery/northern/oak-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/northern/oak-veteran-bark-albedo.bec57a5718ce3134.png",
-    "bytes": 1253954,
-    "sha256": "bec57a5718ce313435a1ddf513c52a6f6b5c8bfc02ceffd063fbe7b5a5176a3a"
+    "url": "assets/forest-scenery/northern/oak-veteran-bark-albedo.ee5ec47b6e86544b.png",
+    "bytes": 1354004,
+    "sha256": "ee5ec47b6e86544b7bf0e6f8f724c28444344fe64b1cb6441fefc39641afba26"
   },
   "assets/forest-scenery/northern/oak-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/northern/oak-veteran-bark-normal.cd7bc1e843077f00.png",
-    "bytes": 917393,
-    "sha256": "cd7bc1e843077f0042d97f8a79fa0fc6d39f9f16f45a94a5d66a5c7547364d7a"
+    "url": "assets/forest-scenery/northern/oak-veteran-bark-normal.524807faf2cc7d00.png",
+    "bytes": 1361400,
+    "sha256": "524807faf2cc7d0068e3c2e718fb8c3ca8ded9f2ce65242e3b7e5747e745b81b"
   },
   "assets/forest-scenery/northern/oak-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/northern/oak-veteran-bark-roughness.9f06eca96cea5b90.png",
-    "bytes": 207816,
-    "sha256": "9f06eca96cea5b90d1cb5059601cd03c7aedf09c1be67558f06ed757d1f9df94"
+    "url": "assets/forest-scenery/northern/oak-veteran-bark-roughness.74f934cfac4e29ea.png",
+    "bytes": 472233,
+    "sha256": "74f934cfac4e29ea510cb8a9bcff3112725c4777c694daa265b4b65643cdf99e"
   },
   "assets/forest-scenery/northern/oak-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/northern/oak-veteran-wounds-albedo.afc6e47fec27ff04.png",
@@ -3245,49 +3330,49 @@
     "sha256": "f1dab42bc4201fbe25d34ce3f031a790d55d9d206372c35aa7e241b0cbd03335"
   },
   "assets/forest-scenery/northern/oak-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/northern/oak-veteran-foliage-0-albedo.1866133bfb120c22.png",
-    "bytes": 82783,
-    "sha256": "1866133bfb120c2262b4ac91760d068d717cc9c8f0acf08fbc3d73ce546af41f"
+    "url": "assets/forest-scenery/northern/oak-veteran-foliage-0-albedo.175eb006dca23527.png",
+    "bytes": 67506,
+    "sha256": "175eb006dca235275cca4fc2d9134a34692e3bc86a5385c4dfc63e8e040079b3"
   },
   "assets/forest-scenery/northern/oak-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/northern/oak-veteran-foliage-0-normal.bfae67cb771f2c0b.png",
-    "bytes": 75365,
-    "sha256": "bfae67cb771f2c0bd860b14c90edebb227da165db0d564fea8fcb8b39971190d"
+    "url": "assets/forest-scenery/northern/oak-veteran-foliage-0-normal.6a3ff4a424df0783.png",
+    "bytes": 65904,
+    "sha256": "6a3ff4a424df07837e7b53fc3ddb336b623d0058435092e8c096b42e5675a755"
   },
   "assets/forest-scenery/northern/oak-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/northern/oak-veteran-foliage-1-albedo.0058b47d08ac8ae0.png",
-    "bytes": 82971,
-    "sha256": "0058b47d08ac8ae06ba4707202c3b23a449e2256fcdb289a3cb35c58297ebae7"
+    "url": "assets/forest-scenery/northern/oak-veteran-foliage-1-albedo.43b311f59b583d2b.png",
+    "bytes": 67756,
+    "sha256": "43b311f59b583d2b3bd57a63118526594d8e62bce0873fbdb4e0ab0e81fb88b5"
   },
   "assets/forest-scenery/northern/oak-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/northern/oak-veteran-foliage-1-normal.fdac50bfe2bca0e7.png",
-    "bytes": 74909,
-    "sha256": "fdac50bfe2bca0e744923e2a94a07efc5b5514273cd38884aec09c8e293073bd"
+    "url": "assets/forest-scenery/northern/oak-veteran-foliage-1-normal.4337d3cc2fba4248.png",
+    "bytes": 65405,
+    "sha256": "4337d3cc2fba42481d697ae9c6be13790fb06e8359c09cc3e72de353013c3932"
   },
   "assets/forest-scenery/northern/oak-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/northern/oak-veteran-foliage-2-albedo.2205249ea46646f4.png",
-    "bytes": 82686,
-    "sha256": "2205249ea46646f4338bb4f73627ce5ef15dc72656a73a99a4e5eec81702930a"
+    "url": "assets/forest-scenery/northern/oak-veteran-foliage-2-albedo.44b3d0b0d29019ba.png",
+    "bytes": 67324,
+    "sha256": "44b3d0b0d29019bab4c59def4da41bd6d15d7c82ea2c329ec4f3f93fc83969dd"
   },
   "assets/forest-scenery/northern/oak-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/northern/oak-veteran-foliage-2-normal.14424ea53327ae74.png",
-    "bytes": 75502,
-    "sha256": "14424ea53327ae74b0028e15464279e64df3888b5326c7a1aebb8d0dcf9cd174"
+    "url": "assets/forest-scenery/northern/oak-veteran-foliage-2-normal.cc00f15b33177c17.png",
+    "bytes": 66202,
+    "sha256": "cc00f15b33177c171d418d15b4312f72751e7f0b367347d65f989d4e3e8daf29"
   },
   "assets/forest-scenery/northern/larch-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/northern/larch-veteran-bark-albedo.b92ca12a05c8d506.png",
-    "bytes": 1059340,
-    "sha256": "b92ca12a05c8d506d70511146dae7009bdb15d8c320f662e819da6aa12e27348"
+    "url": "assets/forest-scenery/northern/larch-veteran-bark-albedo.ab7cc16506b2071e.png",
+    "bytes": 1409615,
+    "sha256": "ab7cc16506b2071e1f6d91cb43bf3c9a6f7f66b10c6bfa3ac67681e0e75df281"
   },
   "assets/forest-scenery/northern/larch-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/northern/larch-veteran-bark-normal.a17cc506b0703f98.png",
-    "bytes": 901709,
-    "sha256": "a17cc506b0703f987d23b6ad6cd0661acc45b7c51f1bf2813f3d061f1da007ad"
+    "url": "assets/forest-scenery/northern/larch-veteran-bark-normal.a1b086607fd072e7.png",
+    "bytes": 1259958,
+    "sha256": "a1b086607fd072e70fea1c8cd7940b6b0421ec682a8e4abdd3d2ed09a0d06eb6"
   },
   "assets/forest-scenery/northern/larch-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/northern/larch-veteran-bark-roughness.c1751b6f6b71b428.png",
-    "bytes": 191391,
-    "sha256": "c1751b6f6b71b4287801ffa008a8cffd817cc76dbe451708d520fdb8f438a104"
+    "url": "assets/forest-scenery/northern/larch-veteran-bark-roughness.c7e210eb2a575a7c.png",
+    "bytes": 484567,
+    "sha256": "c7e210eb2a575a7cca50212fd6e255b18ea9444de89ce43b0f4cfd2c6b316845"
   },
   "assets/forest-scenery/northern/larch-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/northern/larch-veteran-wounds-albedo.14d424c3a9a98a3b.png",
@@ -3305,49 +3390,49 @@
     "sha256": "6f495eca5ded09a4d257c5ca93046e0fa07dea8330ef2e8b80e836725ca5317d"
   },
   "assets/forest-scenery/northern/larch-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/northern/larch-veteran-foliage-0-albedo.f75f3f418b5882f7.png",
-    "bytes": 145439,
-    "sha256": "f75f3f418b5882f77bea3b91681ed72754b30c5b6bdffe472a51de00791792ca"
+    "url": "assets/forest-scenery/northern/larch-veteran-foliage-0-albedo.91daea55008d9a8e.png",
+    "bytes": 133533,
+    "sha256": "91daea55008d9a8ec5049211f5b03fe0f2a38ee6fc38e3e442121a32cd42c895"
   },
   "assets/forest-scenery/northern/larch-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/northern/larch-veteran-foliage-0-normal.887aa12c4227ac50.png",
-    "bytes": 80987,
-    "sha256": "887aa12c4227ac50fc9af28cfabc42db5197abc9cb3ffb4a999967599a0938fb"
+    "url": "assets/forest-scenery/northern/larch-veteran-foliage-0-normal.da7d014cec9ffdb6.png",
+    "bytes": 113126,
+    "sha256": "da7d014cec9ffdb61e5618644a503bb4442ed782384af3c0bca8f274f13f1983"
   },
   "assets/forest-scenery/northern/larch-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/northern/larch-veteran-foliage-1-albedo.f75f3f418b5882f7.png",
-    "bytes": 145439,
-    "sha256": "f75f3f418b5882f77bea3b91681ed72754b30c5b6bdffe472a51de00791792ca"
+    "url": "assets/forest-scenery/northern/larch-veteran-foliage-1-albedo.91daea55008d9a8e.png",
+    "bytes": 133533,
+    "sha256": "91daea55008d9a8ec5049211f5b03fe0f2a38ee6fc38e3e442121a32cd42c895"
   },
   "assets/forest-scenery/northern/larch-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/northern/larch-veteran-foliage-1-normal.887aa12c4227ac50.png",
-    "bytes": 80987,
-    "sha256": "887aa12c4227ac50fc9af28cfabc42db5197abc9cb3ffb4a999967599a0938fb"
+    "url": "assets/forest-scenery/northern/larch-veteran-foliage-1-normal.da7d014cec9ffdb6.png",
+    "bytes": 113126,
+    "sha256": "da7d014cec9ffdb61e5618644a503bb4442ed782384af3c0bca8f274f13f1983"
   },
   "assets/forest-scenery/northern/larch-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/northern/larch-veteran-foliage-2-albedo.f75f3f418b5882f7.png",
-    "bytes": 145439,
-    "sha256": "f75f3f418b5882f77bea3b91681ed72754b30c5b6bdffe472a51de00791792ca"
+    "url": "assets/forest-scenery/northern/larch-veteran-foliage-2-albedo.91daea55008d9a8e.png",
+    "bytes": 133533,
+    "sha256": "91daea55008d9a8ec5049211f5b03fe0f2a38ee6fc38e3e442121a32cd42c895"
   },
   "assets/forest-scenery/northern/larch-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/northern/larch-veteran-foliage-2-normal.887aa12c4227ac50.png",
-    "bytes": 80987,
-    "sha256": "887aa12c4227ac50fc9af28cfabc42db5197abc9cb3ffb4a999967599a0938fb"
+    "url": "assets/forest-scenery/northern/larch-veteran-foliage-2-normal.da7d014cec9ffdb6.png",
+    "bytes": 113126,
+    "sha256": "da7d014cec9ffdb61e5618644a503bb4442ed782384af3c0bca8f274f13f1983"
   },
   "assets/forest-scenery/northern/birch-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/northern/birch-veteran-bark-albedo.92dbb6d852d8c626.png",
-    "bytes": 1134049,
-    "sha256": "92dbb6d852d8c62620fe1f9d306de78b0bc65933be4153d8fbd8c81485828304"
+    "url": "assets/forest-scenery/northern/birch-veteran-bark-albedo.f913c9d2e3b3ffa1.png",
+    "bytes": 1191807,
+    "sha256": "f913c9d2e3b3ffa188fb32ef4b08a0fd73ec0879e4c23f3405a8aa6650970b45"
   },
   "assets/forest-scenery/northern/birch-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/northern/birch-veteran-bark-normal.9e3697567d4139ce.png",
-    "bytes": 681078,
-    "sha256": "9e3697567d4139cef24c0a2263a3908e4a8ca0c5f176f44262ee3deb9a2bb290"
+    "url": "assets/forest-scenery/northern/birch-veteran-bark-normal.b45725211886605c.png",
+    "bytes": 917027,
+    "sha256": "b45725211886605cebc2615b4ad12bc25a5ba8fb873fa1d79c279f01de8f55bf"
   },
   "assets/forest-scenery/northern/birch-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/northern/birch-veteran-bark-roughness.5677dbc160714b6b.png",
-    "bytes": 213767,
-    "sha256": "5677dbc160714b6bb0b3071be99e9fa55cca3df4dd9f8a338f48e2afa6f0d358"
+    "url": "assets/forest-scenery/northern/birch-veteran-bark-roughness.61a3353fd1e8c280.png",
+    "bytes": 397608,
+    "sha256": "61a3353fd1e8c28051be26ff87e04346f613110fde111a2c7dd9333f38db9a5c"
   },
   "assets/forest-scenery/northern/birch-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/northern/birch-veteran-wounds-albedo.8a2b89c738ae121d.png",
@@ -3365,49 +3450,49 @@
     "sha256": "c2493bd814b8e51b776977575567174e7ae0588a062632a14a22df665d905b48"
   },
   "assets/forest-scenery/northern/birch-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/northern/birch-veteran-foliage-0-albedo.5391c40fe83acfbd.png",
-    "bytes": 84771,
-    "sha256": "5391c40fe83acfbddf5997fcfc3ba1a5821bf724cea5a3498ba8a050d8895be3"
+    "url": "assets/forest-scenery/northern/birch-veteran-foliage-0-albedo.0173eef91283c6f9.png",
+    "bytes": 67066,
+    "sha256": "0173eef91283c6f90d9fb601c71175cc4f4f7792e196db8e232af75476ee9ed5"
   },
   "assets/forest-scenery/northern/birch-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/northern/birch-veteran-foliage-0-normal.92237a56e5f75bbf.png",
-    "bytes": 70653,
-    "sha256": "92237a56e5f75bbfc901701e277bb5259e5cd4a0849c433bcfa0497d48302343"
+    "url": "assets/forest-scenery/northern/birch-veteran-foliage-0-normal.ae1ab24d86ada3d6.png",
+    "bytes": 66355,
+    "sha256": "ae1ab24d86ada3d6953092fbc84118130ea002ccd8cf2277a7e0c6e97ea1562c"
   },
   "assets/forest-scenery/northern/birch-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/northern/birch-veteran-foliage-1-albedo.b03a6fe49e655572.png",
-    "bytes": 85086,
-    "sha256": "b03a6fe49e65557296cce9d63cad13797f8f2fd770b4b3331e8e3b54afaaa4e3"
+    "url": "assets/forest-scenery/northern/birch-veteran-foliage-1-albedo.dee8377cf0a3c2a3.png",
+    "bytes": 67202,
+    "sha256": "dee8377cf0a3c2a397193dd993f88c2c877f36c20f916598f89b3bc5794d965e"
   },
   "assets/forest-scenery/northern/birch-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/northern/birch-veteran-foliage-1-normal.63ad2e87c98bdd25.png",
-    "bytes": 70383,
-    "sha256": "63ad2e87c98bdd25261a6ae522a82470b2a493a2b50a675f505a48844635e803"
+    "url": "assets/forest-scenery/northern/birch-veteran-foliage-1-normal.1036f4c0b3692164.png",
+    "bytes": 65857,
+    "sha256": "1036f4c0b3692164ab37c271f029f57e8446bce8f4b2679c8fc495179426b538"
   },
   "assets/forest-scenery/northern/birch-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/northern/birch-veteran-foliage-2-albedo.3fdb3be03b6aa2a5.png",
-    "bytes": 84616,
-    "sha256": "3fdb3be03b6aa2a529484ec5491c0866a6df330b0efeb115da1628564e0d453c"
+    "url": "assets/forest-scenery/northern/birch-veteran-foliage-2-albedo.4004ead5243371aa.png",
+    "bytes": 66717,
+    "sha256": "4004ead5243371aa63f6209faf0625682bd4d8a99df9323a48315df60842f8fb"
   },
   "assets/forest-scenery/northern/birch-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/northern/birch-veteran-foliage-2-normal.7038d0005c04040e.png",
-    "bytes": 69984,
-    "sha256": "7038d0005c04040e00ce1561a65529c05838982f372d370b8754f56c5793eea6"
+    "url": "assets/forest-scenery/northern/birch-veteran-foliage-2-normal.60c2c64dd936d923.png",
+    "bytes": 66601,
+    "sha256": "60c2c64dd936d92327b834ac69cbfd71adf4cc83ea96d9b4beaba21c451dbbfa"
   },
   "assets/forest-scenery/northern/blueberry-veteran-bark-albedo.png": {
-    "url": "assets/forest-scenery/northern/blueberry-veteran-bark-albedo.1b4076a207774424.png",
-    "bytes": 1234849,
-    "sha256": "1b4076a207774424b259dafecb88dd19d03b17e6b7def32b67a5b994cd875a4c"
+    "url": "assets/forest-scenery/northern/blueberry-veteran-bark-albedo.0469aa35b3468c01.png",
+    "bytes": 1362109,
+    "sha256": "0469aa35b3468c017c5ffd47f3a054746f9dce97396108a6059a78da23c95436"
   },
   "assets/forest-scenery/northern/blueberry-veteran-bark-normal.png": {
-    "url": "assets/forest-scenery/northern/blueberry-veteran-bark-normal.0dcb73e70fabb599.png",
-    "bytes": 825153,
-    "sha256": "0dcb73e70fabb5991d393d94cae09e6812ce30428f4685232e2f6d554247d8df"
+    "url": "assets/forest-scenery/northern/blueberry-veteran-bark-normal.5d0c8ff292d40d83.png",
+    "bytes": 1192218,
+    "sha256": "5d0c8ff292d40d838d43e835dfb55d6d8d7c944b67952f0b382f955219a2cfc0"
   },
   "assets/forest-scenery/northern/blueberry-veteran-bark-roughness.png": {
-    "url": "assets/forest-scenery/northern/blueberry-veteran-bark-roughness.24ef86b91c4ef608.png",
-    "bytes": 183743,
-    "sha256": "24ef86b91c4ef60879167d4631ddf4ec0e868824ab1bafb745ab966aea82006d"
+    "url": "assets/forest-scenery/northern/blueberry-veteran-bark-roughness.58adab52f3fd8d70.png",
+    "bytes": 415474,
+    "sha256": "58adab52f3fd8d706a268c9dc65719a558cc8d7a0a669e8f7269f7f237fc607a"
   },
   "assets/forest-scenery/northern/blueberry-veteran-wounds-albedo.png": {
     "url": "assets/forest-scenery/northern/blueberry-veteran-wounds-albedo.7210d79c3bec79dc.png",
@@ -3425,34 +3510,34 @@
     "sha256": "992430197178d90cd3091bb5bb08d0a47f82668d2745b3791a48ff6d315d7cdb"
   },
   "assets/forest-scenery/northern/blueberry-veteran-foliage-0-albedo.png": {
-    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-0-albedo.e5e226fd3f02ee49.png",
-    "bytes": 118291,
-    "sha256": "e5e226fd3f02ee49b6313463b6800534adf3ccc694852ab9d3a9effd7a7067ea"
+    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-0-albedo.44525ada6d856293.png",
+    "bytes": 108293,
+    "sha256": "44525ada6d856293980dbca17733195f05ccb1b346787cf30de39ec1401f0552"
   },
   "assets/forest-scenery/northern/blueberry-veteran-foliage-0-normal.png": {
-    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-0-normal.ce3e618ddf3878df.png",
-    "bytes": 107203,
-    "sha256": "ce3e618ddf3878dff9a09f7db5f6ded9ea9c59b807f6f54908d282bdaf3ccd07"
+    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-0-normal.5be8d01514cad959.png",
+    "bytes": 101315,
+    "sha256": "5be8d01514cad95908822dd6825e8378f741affe8a6a103ff7bb6a39d3838a04"
   },
   "assets/forest-scenery/northern/blueberry-veteran-foliage-1-albedo.png": {
-    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-1-albedo.d920a8865e378515.png",
-    "bytes": 119465,
-    "sha256": "d920a8865e37851515ca93a00953c47c55e30eab7561599ac0921a562b8407d8"
+    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-1-albedo.a52ac0d47b9a7735.png",
+    "bytes": 108635,
+    "sha256": "a52ac0d47b9a7735f3d56fb755893c046ef63b49e028f314d64ea5f4029128fd"
   },
   "assets/forest-scenery/northern/blueberry-veteran-foliage-1-normal.png": {
-    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-1-normal.0c8ea3e2cabf69a1.png",
-    "bytes": 106450,
-    "sha256": "0c8ea3e2cabf69a1224fd978080380db77db0f8f9344d3981a245920ae9ffb06"
+    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-1-normal.ed48640d24b1cada.png",
+    "bytes": 100720,
+    "sha256": "ed48640d24b1cada86a7cfc71da2ac7d50a405898956ac8ba960cb0049020d17"
   },
   "assets/forest-scenery/northern/blueberry-veteran-foliage-2-albedo.png": {
-    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-2-albedo.26536cc1d279ffe7.png",
-    "bytes": 118616,
-    "sha256": "26536cc1d279ffe7d91745ed7f21f15c798f44cadda7f49a0f00c37162e1e9d9"
+    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-2-albedo.0a5f217f17b96570.png",
+    "bytes": 107885,
+    "sha256": "0a5f217f17b96570a805b1bc5e48f1d5799fc76027de9e3ce29a53625c24d779"
   },
   "assets/forest-scenery/northern/blueberry-veteran-foliage-2-normal.png": {
-    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-2-normal.655ebefdf1e5a1ab.png",
-    "bytes": 107381,
-    "sha256": "655ebefdf1e5a1ab1ef2bd7bbc59319f08d39537e1cab6c796c1d54b31b78329"
+    "url": "assets/forest-scenery/northern/blueberry-veteran-foliage-2-normal.9a522e461792d36b.png",
+    "bytes": 101745,
+    "sha256": "9a522e461792d36b43183459d6a0a691cacb64a2e17e9af0dfb96043f317a428"
   },
   "assets/forest-scenery/portugal/groves/manifest.json": {
     "url": "assets/forest-scenery/portugal/groves/manifest.5f6b8e92ea3467f0.json",
@@ -3498,11 +3583,6 @@
     "url": "assets/boulder-continuum/atlas.bin.18286b367ad3cadd.gz",
     "bytes": 120303,
     "sha256": "18286b367ad3caddc6e08e553b7ba863225c0e550068dfd5ecda899cbbd1a9da"
-  },
-  "assets/neural-pbr/neural-light-weights.bin": {
-    "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
-    "bytes": 12480,
-    "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
   },
   "assets/board/game.js": {
     "url": "assets/board/game.225aeb85112bd8be.js",
@@ -3565,14 +3645,14 @@
     "sha256": "7f29f3504c1ee0bf939f99f1e5351864f10eff492a8cf85f9b8e44ce898f2aa0"
   },
   "assets/forest-scenery/subtropical/continuum/manifest.json": {
-    "url": "assets/forest-scenery/subtropical/continuum/manifest.7284cb491666b5f0.json",
-    "bytes": 37047,
-    "sha256": "7284cb491666b5f0d0d6b2719a615ca5c01ef603a676f7741b2ac72a0bac6b25"
+    "url": "assets/forest-scenery/subtropical/continuum/manifest.748705bab4c2ff65.json",
+    "bytes": 37083,
+    "sha256": "748705bab4c2ff6507dda1bf4085182074ca330f63d6e2be42deb6efe693b965"
   },
   "assets/forest-scenery/subtropical/continuum/atlas.bin.gz": {
-    "url": "assets/forest-scenery/subtropical/continuum/atlas.bin.5930aabe392ff7ec.gz",
-    "bytes": 3150290,
-    "sha256": "5930aabe392ff7eccf0d59bdd87b71b48a6dc597b3525f9a972cf8db10ce50c2"
+    "url": "assets/forest-scenery/subtropical/continuum/atlas.bin.2c976399aa6433f5.gz",
+    "bytes": 3147640,
+    "sha256": "2c976399aa6433f5a5c73aceaaf98b55aa83fe0a1c74d6a4363ded93b2f64ae8"
   },
   "assets/forest-scenery/portugal/continuum/manifest.json": {
     "url": "assets/forest-scenery/portugal/continuum/manifest.9cd9694ead4ce733.json",

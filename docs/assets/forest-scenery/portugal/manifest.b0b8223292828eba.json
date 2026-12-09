@@ -1,0 +1,2559 @@
+{
+  "format": "waterworld.forest-instances",
+  "version": 2,
+  "materialContract": "gene-surfaces-v3",
+  "units": "metres",
+  "upAxis": "Y",
+  "vertexStride": 56,
+  "rootStride": 48,
+  "rootCount": 24,
+  "appearanceErrorSupported": false,
+  "coverage": {
+    "kind": "occupied-cells",
+    "originXZ": [
+      -64.371,
+      -78.794
+    ],
+    "cellMetres": 32.0,
+    "dimensions": [
+      4,
+      5
+    ],
+    "cells": [
+      0,
+      1,
+      2,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      17,
+      18,
+      19
+    ]
+  },
+  "stature": "full-grown",
+  "files": {
+    "vertices.bin": {
+      "bytes": 846173944,
+      "sha256": "307b14373bf0807dbc4c5f4646ae4229038ebf13044d5cfb39e6e76f1cbe42cd",
+      "gzip": {
+        "file": "vertices.bin.gz",
+        "bytes": 333503595,
+        "sha256": "6730d24f796ccd17bc7c5d4ed2b5b45b0a9dac7ba3280cd033c4365bccd1c541"
+      },
+      "vertexCount": 15110249
+    },
+    "indices.bin": {
+      "bytes": 181409748,
+      "sha256": "8bb23be2f682020e6061d8d03e82247a9a139988edb4b98e03a861735d63142a",
+      "gzip": {
+        "file": "indices.bin.gz",
+        "bytes": 46170464,
+        "sha256": "09a44363473460bdcf8f17011034fac5a8aa6d1e22b5afd640ab9d896a2a8eb9"
+      },
+      "indexCount": 45352437
+    },
+    "roots.bin": {
+      "bytes": 1152,
+      "sha256": "5a23a27b5f28b5910d0191f0f4d59c6ba65534f4741c1f6192d6f17fb91acd6d",
+      "gzip": {
+        "file": "roots.bin.gz",
+        "bytes": 1085,
+        "sha256": "9bdfebe54ce2ad1d862ecf23f07e1793999748dc6ee1291233f2d64a622183b9"
+      },
+      "rootCount": 24
+    }
+  },
+  "prototypes": [
+    {
+      "id": 0,
+      "species": "oak",
+      "cohort": "veteran",
+      "age": 60.0,
+      "heightMetres": 18.052,
+      "crownRadiusMetres": 9.435,
+      "crownBaseMetres": 5.217,
+      "dbhCentimetres": 47.09,
+      "low": [
+        -8.6671,
+        -0.7951,
+        -8.9893
+      ],
+      "high": [
+        9.1584,
+        18.2254,
+        8.9722
+      ],
+      "centre": [
+        0.2457,
+        8.7151,
+        -0.0086
+      ],
+      "radius": 15.8293,
+      "firstRoot": 0,
+      "rootCount": 1,
+      "wood": {
+        "firstIndex": 0,
+        "indexCount": 5351796
+      },
+      "leaf": {
+        "firstIndex": 5351796,
+        "indexCount": 2467068
+      },
+      "far": {
+        "firstIndex": 7818864,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "oak-veteran-bark-albedo.png",
+            "bytes": 1354004,
+            "sha256": "ee5ec47b6e86544b7bf0e6f8f724c28444344fe64b1cb6441fefc39641afba26",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "oak-veteran-bark-normal.png",
+            "bytes": 1361400,
+            "sha256": "524807faf2cc7d0068e3c2e718fb8c3ca8ded9f2ce65242e3b7e5747e745b81b",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "oak-veteran-bark-roughness.png",
+            "bytes": 472233,
+            "sha256": "74f934cfac4e29ea510cb8a9bcff3112725c4777c694daa265b4b65643cdf99e",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.032,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "oak-veteran-wounds-albedo.png",
+            "bytes": 42732,
+            "sha256": "afc6e47fec27ff045a02986deae43106e47802f958f3ae35826e3a4e48b0335d",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "oak-veteran-wounds-normal.png",
+            "bytes": 113164,
+            "sha256": "8095960c672058b3f4ccdfb9d2481bb8c894163d58697174c5ac9cdcef8a59de",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "oak-veteran-wounds-roughness.png",
+            "bytes": 25339,
+            "sha256": "f1dab42bc4201fbe25d34ce3f031a790d55d9d206372c35aa7e241b0cbd03335",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "oak-veteran-foliage-0-albedo.png",
+            "bytes": 67506,
+            "sha256": "175eb006dca235275cca4fc2d9134a34692e3bc86a5385c4dfc63e8e040079b3",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "oak-veteran-foliage-0-normal.png",
+            "bytes": 65904,
+            "sha256": "6a3ff4a424df07837e7b53fc3ddb336b623d0058435092e8c096b42e5675a755",
+            "encoding": "linear"
+          },
+          "roughness": 0.94,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.3,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "oak-veteran-foliage-1-albedo.png",
+            "bytes": 67756,
+            "sha256": "43b311f59b583d2b3bd57a63118526594d8e62bce0873fbdb4e0ab0e81fb88b5",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "oak-veteran-foliage-1-normal.png",
+            "bytes": 65405,
+            "sha256": "4337d3cc2fba42481d697ae9c6be13790fb06e8359c09cc3e72de353013c3932",
+            "encoding": "linear"
+          },
+          "roughness": 0.94,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.3,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "oak-veteran-foliage-2-albedo.png",
+            "bytes": 67324,
+            "sha256": "44b3d0b0d29019bab4c59def4da41bd6d15d7c82ea2c329ec4f3f93fc83969dd",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "oak-veteran-foliage-2-normal.png",
+            "bytes": 66202,
+            "sha256": "cc00f15b33177c171d418d15b4312f72751e7f0b367347d65f989d4e3e8daf29",
+            "encoding": "linear"
+          },
+          "roughness": 0.94,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.3,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 18.4745,
+      "crownRadius": 9.435,
+      "basalRadius": 0.3698
+    },
+    {
+      "id": 1,
+      "species": "chestnut",
+      "cohort": "veteran",
+      "age": 68.0,
+      "heightMetres": 22.581,
+      "crownRadiusMetres": 11.832,
+      "crownBaseMetres": 3.747,
+      "dbhCentimetres": 61.84,
+      "low": [
+        -7.9953,
+        -0.1785,
+        -11.3444
+      ],
+      "high": [
+        9.9892,
+        22.8894,
+        9.6028
+      ],
+      "centre": [
+        0.9969,
+        11.3555,
+        -0.8708
+      ],
+      "radius": 17.9896,
+      "firstRoot": 1,
+      "rootCount": 1,
+      "wood": {
+        "firstIndex": 7818996,
+        "indexCount": 4474134
+      },
+      "leaf": {
+        "firstIndex": 12293130,
+        "indexCount": 2639568
+      },
+      "far": {
+        "firstIndex": 14932698,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "chestnut-veteran-bark-albedo.png",
+            "bytes": 1360957,
+            "sha256": "c5e19b7dce0bb58bcc5b13e90da40db9bd54cf8ab9b90a491f366ea932f76783",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "chestnut-veteran-bark-normal.png",
+            "bytes": 1288261,
+            "sha256": "6af1c895af3ad0757ad90f16016801c5d32aed642507bcb7b8a98b5a88c5b83b",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "chestnut-veteran-bark-roughness.png",
+            "bytes": 448241,
+            "sha256": "23de2533eccb23be4d79fb5fd1a30a8acaea7ab0f3e226c25873ca9e9e8f6559",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.018,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "chestnut-veteran-wounds-albedo.png",
+            "bytes": 45084,
+            "sha256": "7c2b4e605b1eca03699784a32fddb5237f541e846829718c311392365c6cdb80",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "chestnut-veteran-wounds-normal.png",
+            "bytes": 114046,
+            "sha256": "68f1754bd5b436493524ca7827879d1fa0cae06728eb78cab041196836b7b6d0",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "chestnut-veteran-wounds-roughness.png",
+            "bytes": 26028,
+            "sha256": "7d3a1dab828754d61037fa251ab4d8934cec4d5f237165d1e859bf626c91f8db",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "chestnut-veteran-foliage-0-albedo.png",
+            "bytes": 85316,
+            "sha256": "4db0aa8bb0b7e6bb714ea1df984a3a48c5d5f8aa0aa6d0e1b144b2532a29dee6",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "chestnut-veteran-foliage-0-normal.png",
+            "bytes": 85730,
+            "sha256": "3729477957c053d14eace85cc38701ef8fe3c650216cd7a448ac5b9351f4cd6d",
+            "encoding": "linear"
+          },
+          "roughness": 0.796,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.42,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "chestnut-veteran-foliage-1-albedo.png",
+            "bytes": 85344,
+            "sha256": "4e373eb52d87b6240826c3ee3ff5f448f79913daccc06151e04d1f721e65eb88",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "chestnut-veteran-foliage-1-normal.png",
+            "bytes": 85188,
+            "sha256": "feb926fd066b06a627b2c9ac56b55af7e18f0034dc4251a2672efa127d8925d4",
+            "encoding": "linear"
+          },
+          "roughness": 0.796,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.42,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "chestnut-veteran-foliage-2-albedo.png",
+            "bytes": 85175,
+            "sha256": "5b89c72bbaf4f538d96c4af77f378201a8de228660b1cc94fb67532511327ae7",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "chestnut-veteran-foliage-2-normal.png",
+            "bytes": 86070,
+            "sha256": "c9bb1e3eb7cadf777c0e1821a6a7793bc9001b2efd1d7509819d56030f38fb17",
+            "encoding": "linear"
+          },
+          "roughness": 0.796,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.42,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 22.5,
+      "crownRadius": 11.832,
+      "basalRadius": 0.5425
+    },
+    {
+      "id": 2,
+      "species": "maple",
+      "cohort": "veteran",
+      "age": 48.0,
+      "heightMetres": 18.571,
+      "crownRadiusMetres": 9.22,
+      "crownBaseMetres": 3.984,
+      "dbhCentimetres": 27.94,
+      "low": [
+        -9.2958,
+        -0.15,
+        -8.4322
+      ],
+      "high": [
+        8.0616,
+        18.9603,
+        7.3832
+      ],
+      "centre": [
+        -0.6171,
+        9.4052,
+        -0.5245
+      ],
+      "radius": 15.1388,
+      "firstRoot": 2,
+      "rootCount": 1,
+      "wood": {
+        "firstIndex": 14932830,
+        "indexCount": 6736770
+      },
+      "leaf": {
+        "firstIndex": 21669600,
+        "indexCount": 3588264
+      },
+      "far": {
+        "firstIndex": 25257864,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "maple-veteran-bark-albedo.png",
+            "bytes": 1505301,
+            "sha256": "b855c4fcb353a93ed8b248506f4dd6f04df315af4f83c24756b13b261a2c7e2d",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "maple-veteran-bark-normal.png",
+            "bytes": 1296114,
+            "sha256": "1355298ad7e8901f63d3d677d6cd18ada30d4d3a1d72566097e42d799f8940a0",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "maple-veteran-bark-roughness.png",
+            "bytes": 493996,
+            "sha256": "b3b8fdec0985ca0f2cdad7f52a49f7d102f4f5a9df9a7b8995c149cdfba4b845",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.04000000000000001,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "maple-veteran-wounds-albedo.png",
+            "bytes": 51410,
+            "sha256": "490ad92689896e07ef856a36e4285e874c176b25c3619e0d30ca10a8259bf55c",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "maple-veteran-wounds-normal.png",
+            "bytes": 115590,
+            "sha256": "cccf45189d063016378e79c3e56c2ae16d16ff62cc74be3f387fb4c80487fa30",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "maple-veteran-wounds-roughness.png",
+            "bytes": 26183,
+            "sha256": "e3657cdcb15988362768fcb24f9aa10ef20f4aded5bfaf10ca49d4b8a506120e",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "maple-veteran-foliage-0-albedo.png",
+            "bytes": 64506,
+            "sha256": "ae8c90e4c8f3c3fb0cd9900b0aee6c612daa64423f7903904c2b03dea9e726ff",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "maple-veteran-foliage-0-normal.png",
+            "bytes": 65010,
+            "sha256": "28f6b8542eba773de10a802c461bf9af89867af2f3addfba8076dafef083ae47",
+            "encoding": "linear"
+          },
+          "roughness": 0.85,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.55,
+          "transmission": 0.153201690575191,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "maple-veteran-foliage-1-albedo.png",
+            "bytes": 64738,
+            "sha256": "bc8269342bee34daaef3d16dbc34d6c24e6ae9c6ced689dda27785fbed0eaab4",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "maple-veteran-foliage-1-normal.png",
+            "bytes": 64631,
+            "sha256": "4714554c0f5f49c79247b28178f8137482de2443e631c6085447061cc8fcdfe5",
+            "encoding": "linear"
+          },
+          "roughness": 0.85,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.55,
+          "transmission": 0.153201690575191,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "maple-veteran-foliage-2-albedo.png",
+            "bytes": 64053,
+            "sha256": "948fb9eee8d42028cf74e281c23fc3a0eefddfa99d5ada59893ed3c2137b3436",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "maple-veteran-foliage-2-normal.png",
+            "bytes": 65318,
+            "sha256": "b85578f268819a65b09502f3f72cfe179570ec644cf2c99a4b0b9757caecf997",
+            "encoding": "linear"
+          },
+          "roughness": 0.85,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.55,
+          "transmission": 0.153201690575191,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 17.8415,
+      "crownRadius": 9.22,
+      "basalRadius": 0.222
+    },
+    {
+      "id": 3,
+      "species": "elm",
+      "cohort": "veteran",
+      "age": 62.0,
+      "heightMetres": 20.103,
+      "crownRadiusMetres": 10.597,
+      "crownBaseMetres": 6.657,
+      "dbhCentimetres": 48.16,
+      "low": [
+        -7.776,
+        -0.15,
+        -7.3934
+      ],
+      "high": [
+        10.6096,
+        20.5356,
+        8.0548
+      ],
+      "centre": [
+        1.4168,
+        10.1928,
+        0.3307
+      ],
+      "radius": 15.8485,
+      "firstRoot": 3,
+      "rootCount": 1,
+      "wood": {
+        "firstIndex": 25257996,
+        "indexCount": 6152481
+      },
+      "leaf": {
+        "firstIndex": 31410477,
+        "indexCount": 4716900
+      },
+      "far": {
+        "firstIndex": 36127377,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "elm-veteran-bark-albedo.png",
+            "bytes": 1514445,
+            "sha256": "4b15965b354bc42a15d00259da10db9b729f22cd081b3aee8cecc8b6cf30a7a0",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "elm-veteran-bark-normal.png",
+            "bytes": 1356037,
+            "sha256": "f544a0bedb95ab4f672c629eba7aafdbd64788e48346d7c95e1b984e84e763b2",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "elm-veteran-bark-roughness.png",
+            "bytes": 489710,
+            "sha256": "7dd185eca5b800c81bc5809632874bd81b98f4f0cf6e1e504bfd37a0a651ca2a",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.016,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "elm-veteran-wounds-albedo.png",
+            "bytes": 44973,
+            "sha256": "838c79f10bf97de05f916fa02192b9ceb8298e91a2a4931fcc6c4577ec4315bb",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "elm-veteran-wounds-normal.png",
+            "bytes": 115490,
+            "sha256": "9ef150fa01e8957e7aa8c74f5801225f3f9ce1d8ce9838f3c411832171f317be",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "elm-veteran-wounds-roughness.png",
+            "bytes": 26517,
+            "sha256": "224a3abb564252eb1067582758b06b6beddd87e19d1419a2b6a3694258d75a6a",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "elm-veteran-foliage-0-albedo.png",
+            "bytes": 93680,
+            "sha256": "fa7a6d13ae97d7abc2b92210fc539f459c64cbb5747b5d5fc3e60c68beebbaa4",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "elm-veteran-foliage-0-normal.png",
+            "bytes": 96342,
+            "sha256": "155adf1c44740fd566026593775d33a85b9a5f0325cfc8646a1a985f7950f47a",
+            "encoding": "linear"
+          },
+          "roughness": 0.868,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.45,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "elm-veteran-foliage-1-albedo.png",
+            "bytes": 93726,
+            "sha256": "0d491ed91af74e07de3764107ae74485bc73e8cb88654ac4ee4e50726cf93fa9",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "elm-veteran-foliage-1-normal.png",
+            "bytes": 95787,
+            "sha256": "1e36dca7659c38b8af16b927f72c0d3b63bdd15c0f012f5c8fd0a83bb964aedd",
+            "encoding": "linear"
+          },
+          "roughness": 0.868,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.45,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "elm-veteran-foliage-2-albedo.png",
+            "bytes": 93331,
+            "sha256": "e3678900dcacd9500657f7101f7ca88e6dce6b3b816e753fec8d79dbb70e0a6c",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "elm-veteran-foliage-2-normal.png",
+            "bytes": 96740,
+            "sha256": "c9bcd5f0aba69f8905e14dc157f42b0f14d72986632c1ba2c680c1aabad6c944",
+            "encoding": "linear"
+          },
+          "roughness": 0.868,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.45,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 18.6183,
+      "crownRadius": 10.597,
+      "basalRadius": 0.4347
+    },
+    {
+      "id": 4,
+      "species": "birch",
+      "cohort": "veteran",
+      "age": 34.0,
+      "heightMetres": 10.381,
+      "crownRadiusMetres": 4.722,
+      "crownBaseMetres": 2.719,
+      "dbhCentimetres": 8.51,
+      "low": [
+        -3.8736,
+        -0.15,
+        -4.2633
+      ],
+      "high": [
+        2.3593,
+        10.4351,
+        3.093
+      ],
+      "centre": [
+        -0.7572,
+        5.1425,
+        -0.5852
+      ],
+      "radius": 7.16,
+      "firstRoot": 4,
+      "rootCount": 1,
+      "wood": {
+        "firstIndex": 36127509,
+        "indexCount": 692064
+      },
+      "leaf": {
+        "firstIndex": 36819573,
+        "indexCount": 1007076
+      },
+      "far": {
+        "firstIndex": 37826649,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "birch-veteran-bark-albedo.png",
+            "bytes": 1191807,
+            "sha256": "f913c9d2e3b3ffa188fb32ef4b08a0fd73ec0879e4c23f3405a8aa6650970b45",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "birch-veteran-bark-normal.png",
+            "bytes": 917027,
+            "sha256": "b45725211886605cebc2615b4ad12bc25a5ba8fb873fa1d79c279f01de8f55bf",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "birch-veteran-bark-roughness.png",
+            "bytes": 397608,
+            "sha256": "61a3353fd1e8c28051be26ff87e04346f613110fde111a2c7dd9333f38db9a5c",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.014000000000000002,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "birch-veteran-wounds-albedo.png",
+            "bytes": 62496,
+            "sha256": "8a2b89c738ae121dfa84bfef646290d51b60542ff358f66961514c3f8c81b67c",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "birch-veteran-wounds-normal.png",
+            "bytes": 115224,
+            "sha256": "16be2581c0b2cafbab8322df16d58e2582e2b68204add7e0cef1c95c210b4084",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "birch-veteran-wounds-roughness.png",
+            "bytes": 26208,
+            "sha256": "c2493bd814b8e51b776977575567174e7ae0588a062632a14a22df665d905b48",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "birch-veteran-foliage-0-albedo.png",
+            "bytes": 67066,
+            "sha256": "0173eef91283c6f90d9fb601c71175cc4f4f7792e196db8e232af75476ee9ed5",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "birch-veteran-foliage-0-normal.png",
+            "bytes": 66355,
+            "sha256": "ae1ab24d86ada3d6953092fbc84118130ea002ccd8cf2277a7e0c6e97ea1562c",
+            "encoding": "linear"
+          },
+          "roughness": 0.748,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.38,
+          "transmission": 0.16105650921764147,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "birch-veteran-foliage-1-albedo.png",
+            "bytes": 67202,
+            "sha256": "dee8377cf0a3c2a397193dd993f88c2c877f36c20f916598f89b3bc5794d965e",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "birch-veteran-foliage-1-normal.png",
+            "bytes": 65857,
+            "sha256": "1036f4c0b3692164ab37c271f029f57e8446bce8f4b2679c8fc495179426b538",
+            "encoding": "linear"
+          },
+          "roughness": 0.748,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.38,
+          "transmission": 0.16105650921764147,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "birch-veteran-foliage-2-albedo.png",
+            "bytes": 66717,
+            "sha256": "4004ead5243371aa63f6209faf0625682bd4d8a99df9323a48315df60842f8fb",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "birch-veteran-foliage-2-normal.png",
+            "bytes": 66601,
+            "sha256": "60c2c64dd936d92327b834ac69cbfd71adf4cc83ea96d9b4beaba21c451dbbfa",
+            "encoding": "linear"
+          },
+          "roughness": 0.748,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.38,
+          "transmission": 0.16105650921764147,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 8.4417,
+      "crownRadius": 4.722,
+      "basalRadius": 0.0635
+    },
+    {
+      "id": 5,
+      "species": "blueberry",
+      "cohort": "veteran",
+      "age": 25.0,
+      "heightMetres": 1.953,
+      "crownRadiusMetres": 0.547,
+      "crownBaseMetres": 0.327,
+      "dbhCentimetres": 1.01,
+      "low": [
+        -0.5554,
+        -0.15,
+        -0.5328
+      ],
+      "high": [
+        0.4752,
+        1.9792,
+        0.5
+      ],
+      "centre": [
+        -0.0401,
+        0.9146,
+        -0.0164
+      ],
+      "radius": 1.2916,
+      "firstRoot": 5,
+      "rootCount": 1,
+      "wood": {
+        "firstIndex": 37826781,
+        "indexCount": 160440
+      },
+      "leaf": {
+        "firstIndex": 37987221,
+        "indexCount": 31164
+      },
+      "far": {
+        "firstIndex": 38018385,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "blueberry-veteran-bark-albedo.png",
+            "bytes": 1362109,
+            "sha256": "0469aa35b3468c017c5ffd47f3a054746f9dce97396108a6059a78da23c95436",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "blueberry-veteran-bark-normal.png",
+            "bytes": 1192218,
+            "sha256": "5d0c8ff292d40d838d43e835dfb55d6d8d7c944b67952f0b382f955219a2cfc0",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "blueberry-veteran-bark-roughness.png",
+            "bytes": 415474,
+            "sha256": "58adab52f3fd8d706a268c9dc65719a558cc8d7a0a669e8f7269f7f237fc607a",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.028000000000000004,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "blueberry-veteran-wounds-albedo.png",
+            "bytes": 48085,
+            "sha256": "7210d79c3bec79dca23a33acda1039f4a4f8bca7ea326e989fb5aea71a5144e4",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "blueberry-veteran-wounds-normal.png",
+            "bytes": 114614,
+            "sha256": "a53b786a4564f71d04516973747df6918ce144a6f195cfa4e50765e03a408f4f",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "blueberry-veteran-wounds-roughness.png",
+            "bytes": 26480,
+            "sha256": "992430197178d90cd3091bb5bb08d0a47f82668d2745b3791a48ff6d315d7cdb",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "blueberry-veteran-foliage-0-albedo.png",
+            "bytes": 108293,
+            "sha256": "44525ada6d856293980dbca17733195f05ccb1b346787cf30de39ec1401f0552",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "blueberry-veteran-foliage-0-normal.png",
+            "bytes": 101315,
+            "sha256": "5be8d01514cad95908822dd6825e8378f741affe8a6a103ff7bb6a39d3838a04",
+            "encoding": "linear"
+          },
+          "roughness": 0.6699999999999999,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.48,
+          "transmission": 0.11931359658782183,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "blueberry-veteran-foliage-1-albedo.png",
+            "bytes": 108635,
+            "sha256": "a52ac0d47b9a7735f3d56fb755893c046ef63b49e028f314d64ea5f4029128fd",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "blueberry-veteran-foliage-1-normal.png",
+            "bytes": 100720,
+            "sha256": "ed48640d24b1cada86a7cfc71da2ac7d50a405898956ac8ba960cb0049020d17",
+            "encoding": "linear"
+          },
+          "roughness": 0.6699999999999999,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.48,
+          "transmission": 0.11931359658782183,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "blueberry-veteran-foliage-2-albedo.png",
+            "bytes": 107885,
+            "sha256": "0a5f217f17b96570a805b1bc5e48f1d5799fc76027de9e3ce29a53625c24d779",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "blueberry-veteran-foliage-2-normal.png",
+            "bytes": 101745,
+            "sha256": "9a522e461792d36b43183459d6a0a691cacb64a2e17e9af0dfb96043f317a428",
+            "encoding": "linear"
+          },
+          "roughness": 0.6699999999999999,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.48,
+          "transmission": 0.11931359658782183,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 1.6077,
+      "crownRadius": 0.547,
+      "basalRadius": 0.0122
+    },
+    {
+      "id": 6,
+      "species": "oak",
+      "cohort": "canopy",
+      "age": 60.0,
+      "heightMetres": 14.759,
+      "crownRadiusMetres": 5.707,
+      "crownBaseMetres": 5.043,
+      "dbhCentimetres": 38.45,
+      "low": [
+        -5.3362,
+        -0.15,
+        -5.6865
+      ],
+      "high": [
+        6.3818,
+        15.3645,
+        5.1582
+      ],
+      "centre": [
+        0.5228,
+        7.6073,
+        -0.2642
+      ],
+      "radius": 11.1323,
+      "firstRoot": 6,
+      "rootCount": 6,
+      "wood": {
+        "firstIndex": 38018517,
+        "indexCount": 1155888
+      },
+      "leaf": {
+        "firstIndex": 39174405,
+        "indexCount": 499656
+      },
+      "far": {
+        "firstIndex": 39674061,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "oak-veteran-bark-albedo.png",
+            "bytes": 1354004,
+            "sha256": "ee5ec47b6e86544b7bf0e6f8f724c28444344fe64b1cb6441fefc39641afba26",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "oak-veteran-bark-normal.png",
+            "bytes": 1361400,
+            "sha256": "524807faf2cc7d0068e3c2e718fb8c3ca8ded9f2ce65242e3b7e5747e745b81b",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "oak-veteran-bark-roughness.png",
+            "bytes": 472233,
+            "sha256": "74f934cfac4e29ea510cb8a9bcff3112725c4777c694daa265b4b65643cdf99e",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.032,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "oak-veteran-wounds-albedo.png",
+            "bytes": 42732,
+            "sha256": "afc6e47fec27ff045a02986deae43106e47802f958f3ae35826e3a4e48b0335d",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "oak-veteran-wounds-normal.png",
+            "bytes": 113164,
+            "sha256": "8095960c672058b3f4ccdfb9d2481bb8c894163d58697174c5ac9cdcef8a59de",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "oak-veteran-wounds-roughness.png",
+            "bytes": 25339,
+            "sha256": "f1dab42bc4201fbe25d34ce3f031a790d55d9d206372c35aa7e241b0cbd03335",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "oak-veteran-foliage-0-albedo.png",
+            "bytes": 67506,
+            "sha256": "175eb006dca235275cca4fc2d9134a34692e3bc86a5385c4dfc63e8e040079b3",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "oak-veteran-foliage-0-normal.png",
+            "bytes": 65904,
+            "sha256": "6a3ff4a424df07837e7b53fc3ddb336b623d0058435092e8c096b42e5675a755",
+            "encoding": "linear"
+          },
+          "roughness": 0.94,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.3,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "oak-veteran-foliage-1-albedo.png",
+            "bytes": 67756,
+            "sha256": "43b311f59b583d2b3bd57a63118526594d8e62bce0873fbdb4e0ab0e81fb88b5",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "oak-veteran-foliage-1-normal.png",
+            "bytes": 65405,
+            "sha256": "4337d3cc2fba42481d697ae9c6be13790fb06e8359c09cc3e72de353013c3932",
+            "encoding": "linear"
+          },
+          "roughness": 0.94,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.3,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "oak-veteran-foliage-2-albedo.png",
+            "bytes": 67324,
+            "sha256": "44b3d0b0d29019bab4c59def4da41bd6d15d7c82ea2c329ec4f3f93fc83969dd",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "oak-veteran-foliage-2-normal.png",
+            "bytes": 66202,
+            "sha256": "cc00f15b33177c171d418d15b4312f72751e7f0b367347d65f989d4e3e8daf29",
+            "encoding": "linear"
+          },
+          "roughness": 0.94,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.3,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 12.4664,
+      "crownRadius": 5.707,
+      "basalRadius": 0.2928
+    },
+    {
+      "id": 7,
+      "species": "chestnut",
+      "cohort": "canopy",
+      "age": 65.0,
+      "heightMetres": 19.161,
+      "crownRadiusMetres": 5.169,
+      "crownBaseMetres": 5.85,
+      "dbhCentimetres": 47.14,
+      "low": [
+        -5.1459,
+        -0.15,
+        -5.0409
+      ],
+      "high": [
+        4.4107,
+        19.6719,
+        5.6561
+      ],
+      "centre": [
+        -0.3676,
+        9.761,
+        0.3076
+      ],
+      "radius": 12.2348,
+      "firstRoot": 12,
+      "rootCount": 5,
+      "wood": {
+        "firstIndex": 39674193,
+        "indexCount": 1307994
+      },
+      "leaf": {
+        "firstIndex": 40982187,
+        "indexCount": 693072
+      },
+      "far": {
+        "firstIndex": 41675259,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "chestnut-veteran-bark-albedo.png",
+            "bytes": 1360957,
+            "sha256": "c5e19b7dce0bb58bcc5b13e90da40db9bd54cf8ab9b90a491f366ea932f76783",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "chestnut-veteran-bark-normal.png",
+            "bytes": 1288261,
+            "sha256": "6af1c895af3ad0757ad90f16016801c5d32aed642507bcb7b8a98b5a88c5b83b",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "chestnut-veteran-bark-roughness.png",
+            "bytes": 448241,
+            "sha256": "23de2533eccb23be4d79fb5fd1a30a8acaea7ab0f3e226c25873ca9e9e8f6559",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.018,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "chestnut-veteran-wounds-albedo.png",
+            "bytes": 45084,
+            "sha256": "7c2b4e605b1eca03699784a32fddb5237f541e846829718c311392365c6cdb80",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "chestnut-veteran-wounds-normal.png",
+            "bytes": 114046,
+            "sha256": "68f1754bd5b436493524ca7827879d1fa0cae06728eb78cab041196836b7b6d0",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "chestnut-veteran-wounds-roughness.png",
+            "bytes": 26028,
+            "sha256": "7d3a1dab828754d61037fa251ab4d8934cec4d5f237165d1e859bf626c91f8db",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "chestnut-veteran-foliage-0-albedo.png",
+            "bytes": 85316,
+            "sha256": "4db0aa8bb0b7e6bb714ea1df984a3a48c5d5f8aa0aa6d0e1b144b2532a29dee6",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "chestnut-veteran-foliage-0-normal.png",
+            "bytes": 85730,
+            "sha256": "3729477957c053d14eace85cc38701ef8fe3c650216cd7a448ac5b9351f4cd6d",
+            "encoding": "linear"
+          },
+          "roughness": 0.796,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.42,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "chestnut-veteran-foliage-1-albedo.png",
+            "bytes": 85344,
+            "sha256": "4e373eb52d87b6240826c3ee3ff5f448f79913daccc06151e04d1f721e65eb88",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "chestnut-veteran-foliage-1-normal.png",
+            "bytes": 85188,
+            "sha256": "feb926fd066b06a627b2c9ac56b55af7e18f0034dc4251a2672efa127d8925d4",
+            "encoding": "linear"
+          },
+          "roughness": 0.796,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.42,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "chestnut-veteran-foliage-2-albedo.png",
+            "bytes": 85175,
+            "sha256": "5b89c72bbaf4f538d96c4af77f378201a8de228660b1cc94fb67532511327ae7",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "chestnut-veteran-foliage-2-normal.png",
+            "bytes": 86070,
+            "sha256": "c9bb1e3eb7cadf777c0e1821a6a7793bc9001b2efd1d7509819d56030f38fb17",
+            "encoding": "linear"
+          },
+          "roughness": 0.796,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.42,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 15.2137,
+      "crownRadius": 5.169,
+      "basalRadius": 0.3972
+    },
+    {
+      "id": 8,
+      "species": "maple",
+      "cohort": "canopy",
+      "age": 48.0,
+      "heightMetres": 10.691,
+      "crownRadiusMetres": 3.992,
+      "crownBaseMetres": 1.574,
+      "dbhCentimetres": 10.43,
+      "low": [
+        -4.1264,
+        -0.15,
+        -3.1624
+      ],
+      "high": [
+        2.4987,
+        10.9216,
+        3.6635
+      ],
+      "centre": [
+        -0.8139,
+        5.3858,
+        0.2506
+      ],
+      "radius": 7.2994,
+      "firstRoot": 17,
+      "rootCount": 2,
+      "wood": {
+        "firstIndex": 41675391,
+        "indexCount": 250878
+      },
+      "leaf": {
+        "firstIndex": 41926269,
+        "indexCount": 135696
+      },
+      "far": {
+        "firstIndex": 42061965,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "maple-veteran-bark-albedo.png",
+            "bytes": 1505301,
+            "sha256": "b855c4fcb353a93ed8b248506f4dd6f04df315af4f83c24756b13b261a2c7e2d",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "maple-veteran-bark-normal.png",
+            "bytes": 1296114,
+            "sha256": "1355298ad7e8901f63d3d677d6cd18ada30d4d3a1d72566097e42d799f8940a0",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "maple-veteran-bark-roughness.png",
+            "bytes": 493996,
+            "sha256": "b3b8fdec0985ca0f2cdad7f52a49f7d102f4f5a9df9a7b8995c149cdfba4b845",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.04000000000000001,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "maple-veteran-wounds-albedo.png",
+            "bytes": 51410,
+            "sha256": "490ad92689896e07ef856a36e4285e874c176b25c3619e0d30ca10a8259bf55c",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "maple-veteran-wounds-normal.png",
+            "bytes": 115590,
+            "sha256": "cccf45189d063016378e79c3e56c2ae16d16ff62cc74be3f387fb4c80487fa30",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "maple-veteran-wounds-roughness.png",
+            "bytes": 26183,
+            "sha256": "e3657cdcb15988362768fcb24f9aa10ef20f4aded5bfaf10ca49d4b8a506120e",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "maple-veteran-foliage-0-albedo.png",
+            "bytes": 64506,
+            "sha256": "ae8c90e4c8f3c3fb0cd9900b0aee6c612daa64423f7903904c2b03dea9e726ff",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "maple-veteran-foliage-0-normal.png",
+            "bytes": 65010,
+            "sha256": "28f6b8542eba773de10a802c461bf9af89867af2f3addfba8076dafef083ae47",
+            "encoding": "linear"
+          },
+          "roughness": 0.85,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.55,
+          "transmission": 0.153201690575191,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "maple-veteran-foliage-1-albedo.png",
+            "bytes": 64738,
+            "sha256": "bc8269342bee34daaef3d16dbc34d6c24e6ae9c6ced689dda27785fbed0eaab4",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "maple-veteran-foliage-1-normal.png",
+            "bytes": 64631,
+            "sha256": "4714554c0f5f49c79247b28178f8137482de2443e631c6085447061cc8fcdfe5",
+            "encoding": "linear"
+          },
+          "roughness": 0.85,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.55,
+          "transmission": 0.153201690575191,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "maple-veteran-foliage-2-albedo.png",
+            "bytes": 64053,
+            "sha256": "948fb9eee8d42028cf74e281c23fc3a0eefddfa99d5ada59893ed3c2137b3436",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "maple-veteran-foliage-2-normal.png",
+            "bytes": 65318,
+            "sha256": "b85578f268819a65b09502f3f72cfe179570ec644cf2c99a4b0b9757caecf997",
+            "encoding": "linear"
+          },
+          "roughness": 0.85,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.55,
+          "transmission": 0.153201690575191,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 8.9266,
+      "crownRadius": 3.992,
+      "basalRadius": 0.0886
+    },
+    {
+      "id": 9,
+      "species": "elm",
+      "cohort": "canopy",
+      "age": 60.0,
+      "heightMetres": 18.427,
+      "crownRadiusMetres": 4.916,
+      "crownBaseMetres": 6.499,
+      "dbhCentimetres": 35.15,
+      "low": [
+        -4.3301,
+        -0.15,
+        -3.8189
+      ],
+      "high": [
+        4.6795,
+        18.6645,
+        4.5396
+      ],
+      "centre": [
+        0.1747,
+        9.2573,
+        0.3604
+      ],
+      "radius": 11.2374,
+      "firstRoot": 19,
+      "rootCount": 2,
+      "wood": {
+        "firstIndex": 42062097,
+        "indexCount": 1528728
+      },
+      "leaf": {
+        "firstIndex": 43590825,
+        "indexCount": 1075200
+      },
+      "far": {
+        "firstIndex": 44666025,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "elm-veteran-bark-albedo.png",
+            "bytes": 1514445,
+            "sha256": "4b15965b354bc42a15d00259da10db9b729f22cd081b3aee8cecc8b6cf30a7a0",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "elm-veteran-bark-normal.png",
+            "bytes": 1356037,
+            "sha256": "f544a0bedb95ab4f672c629eba7aafdbd64788e48346d7c95e1b984e84e763b2",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "elm-veteran-bark-roughness.png",
+            "bytes": 489710,
+            "sha256": "7dd185eca5b800c81bc5809632874bd81b98f4f0cf6e1e504bfd37a0a651ca2a",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.016,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "elm-veteran-wounds-albedo.png",
+            "bytes": 44973,
+            "sha256": "838c79f10bf97de05f916fa02192b9ceb8298e91a2a4931fcc6c4577ec4315bb",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "elm-veteran-wounds-normal.png",
+            "bytes": 115490,
+            "sha256": "9ef150fa01e8957e7aa8c74f5801225f3f9ce1d8ce9838f3c411832171f317be",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "elm-veteran-wounds-roughness.png",
+            "bytes": 26517,
+            "sha256": "224a3abb564252eb1067582758b06b6beddd87e19d1419a2b6a3694258d75a6a",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "elm-veteran-foliage-0-albedo.png",
+            "bytes": 93680,
+            "sha256": "fa7a6d13ae97d7abc2b92210fc539f459c64cbb5747b5d5fc3e60c68beebbaa4",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "elm-veteran-foliage-0-normal.png",
+            "bytes": 96342,
+            "sha256": "155adf1c44740fd566026593775d33a85b9a5f0325cfc8646a1a985f7950f47a",
+            "encoding": "linear"
+          },
+          "roughness": 0.868,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.45,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "elm-veteran-foliage-1-albedo.png",
+            "bytes": 93726,
+            "sha256": "0d491ed91af74e07de3764107ae74485bc73e8cb88654ac4ee4e50726cf93fa9",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "elm-veteran-foliage-1-normal.png",
+            "bytes": 95787,
+            "sha256": "1e36dca7659c38b8af16b927f72c0d3b63bdd15c0f012f5c8fd0a83bb964aedd",
+            "encoding": "linear"
+          },
+          "roughness": 0.868,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.45,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "elm-veteran-foliage-2-albedo.png",
+            "bytes": 93331,
+            "sha256": "e3678900dcacd9500657f7101f7ca88e6dce6b3b816e753fec8d79dbb70e0a6c",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "elm-veteran-foliage-2-normal.png",
+            "bytes": 96740,
+            "sha256": "c9bcd5f0aba69f8905e14dc157f42b0f14d72986632c1ba2c680c1aabad6c944",
+            "encoding": "linear"
+          },
+          "roughness": 0.868,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.45,
+          "transmission": 0.13296535767236065,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 14.8578,
+      "crownRadius": 4.916,
+      "basalRadius": 0.308
+    },
+    {
+      "id": 10,
+      "species": "birch",
+      "cohort": "canopy",
+      "age": 28.0,
+      "heightMetres": 9.26,
+      "crownRadiusMetres": 2.169,
+      "crownBaseMetres": 2.665,
+      "dbhCentimetres": 5.36,
+      "low": [
+        -1.9179,
+        -0.15,
+        -2.2725
+      ],
+      "high": [
+        1.792,
+        9.4842,
+        2.3592
+      ],
+      "centre": [
+        -0.063,
+        4.6671,
+        0.0434
+      ],
+      "radius": 5.6586,
+      "firstRoot": 21,
+      "rootCount": 1,
+      "wood": {
+        "firstIndex": 44666157,
+        "indexCount": 243456
+      },
+      "leaf": {
+        "firstIndex": 44909613,
+        "indexCount": 318420
+      },
+      "far": {
+        "firstIndex": 45228033,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "birch-veteran-bark-albedo.png",
+            "bytes": 1191807,
+            "sha256": "f913c9d2e3b3ffa188fb32ef4b08a0fd73ec0879e4c23f3405a8aa6650970b45",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "birch-veteran-bark-normal.png",
+            "bytes": 917027,
+            "sha256": "b45725211886605cebc2615b4ad12bc25a5ba8fb873fa1d79c279f01de8f55bf",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "birch-veteran-bark-roughness.png",
+            "bytes": 397608,
+            "sha256": "61a3353fd1e8c28051be26ff87e04346f613110fde111a2c7dd9333f38db9a5c",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.014000000000000002,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "birch-veteran-wounds-albedo.png",
+            "bytes": 62496,
+            "sha256": "8a2b89c738ae121dfa84bfef646290d51b60542ff358f66961514c3f8c81b67c",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "birch-veteran-wounds-normal.png",
+            "bytes": 115224,
+            "sha256": "16be2581c0b2cafbab8322df16d58e2582e2b68204add7e0cef1c95c210b4084",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "birch-veteran-wounds-roughness.png",
+            "bytes": 26208,
+            "sha256": "c2493bd814b8e51b776977575567174e7ae0588a062632a14a22df665d905b48",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "birch-veteran-foliage-0-albedo.png",
+            "bytes": 67066,
+            "sha256": "0173eef91283c6f90d9fb601c71175cc4f4f7792e196db8e232af75476ee9ed5",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "birch-veteran-foliage-0-normal.png",
+            "bytes": 66355,
+            "sha256": "ae1ab24d86ada3d6953092fbc84118130ea002ccd8cf2277a7e0c6e97ea1562c",
+            "encoding": "linear"
+          },
+          "roughness": 0.748,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.38,
+          "transmission": 0.16105650921764147,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "birch-veteran-foliage-1-albedo.png",
+            "bytes": 67202,
+            "sha256": "dee8377cf0a3c2a397193dd993f88c2c877f36c20f916598f89b3bc5794d965e",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "birch-veteran-foliage-1-normal.png",
+            "bytes": 65857,
+            "sha256": "1036f4c0b3692164ab37c271f029f57e8446bce8f4b2679c8fc495179426b538",
+            "encoding": "linear"
+          },
+          "roughness": 0.748,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.38,
+          "transmission": 0.16105650921764147,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "birch-veteran-foliage-2-albedo.png",
+            "bytes": 66717,
+            "sha256": "4004ead5243371aa63f6209faf0625682bd4d8a99df9323a48315df60842f8fb",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "birch-veteran-foliage-2-normal.png",
+            "bytes": 66601,
+            "sha256": "60c2c64dd936d92327b834ac69cbfd71adf4cc83ea96d9b4beaba21c451dbbfa",
+            "encoding": "linear"
+          },
+          "roughness": 0.748,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.38,
+          "transmission": 0.16105650921764147,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 6.3203,
+      "crownRadius": 2.169,
+      "basalRadius": 0.0389
+    },
+    {
+      "id": 11,
+      "species": "blueberry",
+      "cohort": "canopy",
+      "age": 22.0,
+      "heightMetres": 1.451,
+      "crownRadiusMetres": 0.564,
+      "crownBaseMetres": 0.269,
+      "dbhCentimetres": 0.58,
+      "low": [
+        -0.4738,
+        -0.15,
+        -0.4139
+      ],
+      "high": [
+        0.5893,
+        1.5577,
+        0.5824
+      ],
+      "centre": [
+        0.0578,
+        0.7038,
+        0.0842
+      ],
+      "radius": 1.1234,
+      "firstRoot": 22,
+      "rootCount": 2,
+      "wood": {
+        "firstIndex": 45228165,
+        "indexCount": 104820
+      },
+      "leaf": {
+        "firstIndex": 45332985,
+        "indexCount": 19320
+      },
+      "far": {
+        "firstIndex": 45352305,
+        "indexCount": 132
+      },
+      "nativeMaterials": [
+        {
+          "name": "bark",
+          "albedo": {
+            "file": "blueberry-veteran-bark-albedo.png",
+            "bytes": 1362109,
+            "sha256": "0469aa35b3468c017c5ffd47f3a054746f9dce97396108a6059a78da23c95436",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "blueberry-veteran-bark-normal.png",
+            "bytes": 1192218,
+            "sha256": "5d0c8ff292d40d838d43e835dfb55d6d8d7c944b67952f0b382f955219a2cfc0",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "blueberry-veteran-bark-roughness.png",
+            "bytes": 415474,
+            "sha256": "58adab52f3fd8d706a268c9dc65719a558cc8d7a0a669e8f7269f7f237fc607a",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0.028000000000000004,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "repeat"
+        },
+        {
+          "name": "wounds",
+          "albedo": {
+            "file": "blueberry-veteran-wounds-albedo.png",
+            "bytes": 48085,
+            "sha256": "7210d79c3bec79dca23a33acda1039f4a4f8bca7ea326e989fb5aea71a5144e4",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "blueberry-veteran-wounds-normal.png",
+            "bytes": 114614,
+            "sha256": "a53b786a4564f71d04516973747df6918ce144a6f195cfa4e50765e03a408f4f",
+            "encoding": "linear"
+          },
+          "roughnessMap": {
+            "file": "blueberry-veteran-wounds-roughness.png",
+            "bytes": 26480,
+            "sha256": "992430197178d90cd3091bb5bb08d0a47f82668d2745b3791a48ff6d315d7cdb",
+            "encoding": "linear"
+          },
+          "roughness": 1,
+          "clearcoat": 0,
+          "opacityThreshold": 0,
+          "underside": 0,
+          "transmission": 0,
+          "undersideReference": [
+            1,
+            1,
+            1
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_0",
+          "albedo": {
+            "file": "blueberry-veteran-foliage-0-albedo.png",
+            "bytes": 108293,
+            "sha256": "44525ada6d856293980dbca17733195f05ccb1b346787cf30de39ec1401f0552",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "blueberry-veteran-foliage-0-normal.png",
+            "bytes": 101315,
+            "sha256": "5be8d01514cad95908822dd6825e8378f741affe8a6a103ff7bb6a39d3838a04",
+            "encoding": "linear"
+          },
+          "roughness": 0.6699999999999999,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.48,
+          "transmission": 0.11931359658782183,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_1",
+          "albedo": {
+            "file": "blueberry-veteran-foliage-1-albedo.png",
+            "bytes": 108635,
+            "sha256": "a52ac0d47b9a7735f3d56fb755893c046ef63b49e028f314d64ea5f4029128fd",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "blueberry-veteran-foliage-1-normal.png",
+            "bytes": 100720,
+            "sha256": "ed48640d24b1cada86a7cfc71da2ac7d50a405898956ac8ba960cb0049020d17",
+            "encoding": "linear"
+          },
+          "roughness": 0.6699999999999999,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.48,
+          "transmission": 0.11931359658782183,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        },
+        {
+          "name": "foliage_2",
+          "albedo": {
+            "file": "blueberry-veteran-foliage-2-albedo.png",
+            "bytes": 107885,
+            "sha256": "0a5f217f17b96570a805b1bc5e48f1d5799fc76027de9e3ce29a53625c24d779",
+            "encoding": "srgb"
+          },
+          "normal": {
+            "file": "blueberry-veteran-foliage-2-normal.png",
+            "bytes": 101745,
+            "sha256": "9a522e461792d36b43183459d6a0a691cacb64a2e17e9af0dfb96043f317a428",
+            "encoding": "linear"
+          },
+          "roughness": 0.6699999999999999,
+          "clearcoat": 0,
+          "opacityThreshold": 0.35,
+          "underside": 0.48,
+          "transmission": 0.11931359658782183,
+          "undersideReference": [
+            0.62,
+            0.7,
+            0.58
+          ],
+          "wrap": "clamp"
+        }
+      ],
+      "geometryErrorSupported": false,
+      "unverifiedGeometryErrorMetres": 1.1041,
+      "crownRadius": 0.564,
+      "basalRadius": 0.0091
+    }
+  ],
+  "volume": {
+    "file": "volumes/manifest.json",
+    "bytes": 16916,
+    "sha256": "9d0f0723c0d595e87c30b9065d1832a7869ace08332469a2bf3c05c840a11d74"
+  },
+  "middle": {
+    "file": "middle/manifest.json",
+    "bytes": 7365,
+    "sha256": "11e7a514ae86b53c35793aaebbc2881a41710261ed18f9877dd27dc48d30f056"
+  },
+  "bake": {
+    "script": "scripts/bake-forest-mature-pack.py",
+    "pack": "portugal",
+    "forestmodeler": "690d21380294420860665d96c3c1cfd7e02830dc",
+    "growth": "native forestmodeler ColonizingGrower at resolution=1.0, steps_per_cycle=2: open-grown stand-alone trees (veteran) + lockstep intermixed competitive stand sharing SiteShadowGrid & SiteSoilField (canopy) + whole hero wood (unpruned, unstraightened) + shoot tubes under every leaf + native_tree_render.blade_meshes",
+    "latitudeDegrees": 39.0,
+    "fieldCellMetres": 0.6,
+    "middleCellsInHeight": 40,
+    "prototypes": [
+      {
+        "id": 0,
+        "species": "oak",
+        "cohort": "veteran",
+        "growthMode": "open-grown",
+        "age": 60,
+        "seed": 101,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.3698,
+        "heightMetres": 18.052,
+        "crownRadiusMetres": 9.435,
+        "crownBaseMetres": 5.217,
+        "dbhCentimetres": 47.09,
+        "woodTriangles": 1783932,
+        "leafTriangles": 822356
+      },
+      {
+        "id": 1,
+        "species": "chestnut",
+        "cohort": "veteran",
+        "growthMode": "open-grown",
+        "age": 68,
+        "seed": 101,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.5425,
+        "heightMetres": 22.581,
+        "crownRadiusMetres": 11.832,
+        "crownBaseMetres": 3.747,
+        "dbhCentimetres": 61.84,
+        "woodTriangles": 1491378,
+        "leafTriangles": 879856
+      },
+      {
+        "id": 2,
+        "species": "maple",
+        "cohort": "veteran",
+        "growthMode": "open-grown",
+        "age": 48,
+        "seed": 101,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.222,
+        "heightMetres": 18.571,
+        "crownRadiusMetres": 9.22,
+        "crownBaseMetres": 3.984,
+        "dbhCentimetres": 27.94,
+        "woodTriangles": 2245590,
+        "leafTriangles": 1196088
+      },
+      {
+        "id": 3,
+        "species": "elm",
+        "cohort": "veteran",
+        "growthMode": "open-grown",
+        "age": 62,
+        "seed": 303,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.4347,
+        "heightMetres": 20.103,
+        "crownRadiusMetres": 10.597,
+        "crownBaseMetres": 6.657,
+        "dbhCentimetres": 48.16,
+        "woodTriangles": 2050827,
+        "leafTriangles": 1572300
+      },
+      {
+        "id": 4,
+        "species": "birch",
+        "cohort": "veteran",
+        "growthMode": "open-grown",
+        "age": 34,
+        "seed": 202,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.0635,
+        "heightMetres": 10.381,
+        "crownRadiusMetres": 4.722,
+        "crownBaseMetres": 2.719,
+        "dbhCentimetres": 8.51,
+        "woodTriangles": 230688,
+        "leafTriangles": 335692
+      },
+      {
+        "id": 5,
+        "species": "blueberry",
+        "cohort": "veteran",
+        "growthMode": "open-grown",
+        "age": 25,
+        "seed": 303,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.0122,
+        "heightMetres": 1.953,
+        "crownRadiusMetres": 0.547,
+        "crownBaseMetres": 0.327,
+        "dbhCentimetres": 1.01,
+        "woodTriangles": 53480,
+        "leafTriangles": 10388
+      },
+      {
+        "id": 6,
+        "species": "oak",
+        "cohort": "canopy",
+        "growthMode": "competitive-grove",
+        "age": 60,
+        "seed": 510,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.2928,
+        "heightMetres": 14.759,
+        "crownRadiusMetres": 5.707,
+        "crownBaseMetres": 5.043,
+        "dbhCentimetres": 38.45,
+        "woodTriangles": 385296,
+        "leafTriangles": 166552
+      },
+      {
+        "id": 7,
+        "species": "chestnut",
+        "cohort": "canopy",
+        "growthMode": "competitive-grove",
+        "age": 65,
+        "seed": 510,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.3972,
+        "heightMetres": 19.161,
+        "crownRadiusMetres": 5.169,
+        "crownBaseMetres": 5.85,
+        "dbhCentimetres": 47.14,
+        "woodTriangles": 435998,
+        "leafTriangles": 231024
+      },
+      {
+        "id": 8,
+        "species": "maple",
+        "cohort": "canopy",
+        "growthMode": "competitive-grove",
+        "age": 48,
+        "seed": 510,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.0886,
+        "heightMetres": 10.691,
+        "crownRadiusMetres": 3.992,
+        "crownBaseMetres": 1.574,
+        "dbhCentimetres": 10.43,
+        "woodTriangles": 83626,
+        "leafTriangles": 45232
+      },
+      {
+        "id": 9,
+        "species": "elm",
+        "cohort": "canopy",
+        "growthMode": "competitive-grove",
+        "age": 60,
+        "seed": 712,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.308,
+        "heightMetres": 18.427,
+        "crownRadiusMetres": 4.916,
+        "crownBaseMetres": 6.499,
+        "dbhCentimetres": 35.15,
+        "woodTriangles": 509576,
+        "leafTriangles": 358400
+      },
+      {
+        "id": 10,
+        "species": "birch",
+        "cohort": "canopy",
+        "growthMode": "competitive-grove",
+        "age": 28,
+        "seed": 719,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.0389,
+        "heightMetres": 9.26,
+        "crownRadiusMetres": 2.169,
+        "crownBaseMetres": 2.665,
+        "dbhCentimetres": 5.36,
+        "woodTriangles": 81152,
+        "leafTriangles": 106140
+      },
+      {
+        "id": 11,
+        "species": "blueberry",
+        "cohort": "canopy",
+        "growthMode": "competitive-grove",
+        "age": 22,
+        "seed": 712,
+        "resolution": 1.0,
+        "stepsPerCycle": 2,
+        "basalRadius": 0.0091,
+        "heightMetres": 1.451,
+        "crownRadiusMetres": 0.564,
+        "crownBaseMetres": 0.269,
+        "dbhCentimetres": 0.58,
+        "woodTriangles": 34940,
+        "leafTriangles": 6440
+      }
+    ]
+  }
+}
