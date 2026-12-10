@@ -189,6 +189,121 @@
     "bytes": 942824,
     "sha256": "95e4c709958fe33b04390197996d35b6bb16fea9504ea91168378bfce539ba3e"
   },
+  "assets/audio/voices/crew-ines.mp3": {
+    "url": "assets/audio/voices/crew-ines.1caae9b50de9e4ec.mp3",
+    "bytes": 14402,
+    "sha256": "1caae9b50de9e4ec55ae3436c83000594e0352ff24d2eec162be6b28f0519c25"
+  },
+  "assets/audio/voices/crew-tomas.mp3": {
+    "url": "assets/audio/voices/crew-tomas.73d094385f2f1436.mp3",
+    "bytes": 14741,
+    "sha256": "73d094385f2f1436ab91e19333102c832b36c4a20e6ed4d2880941d362b36e04"
+  },
+  "assets/audio/voices/crew-beatriz.mp3": {
+    "url": "assets/audio/voices/crew-beatriz.82a0698bc21aa077.mp3",
+    "bytes": 10450,
+    "sha256": "82a0698bc21aa0775ec6cf32d69ec7f63cb6f87c9cf4077e23cd25c2bda11f67"
+  },
+  "assets/audio/voices/crew-duarte.mp3": {
+    "url": "assets/audio/voices/crew-duarte.a936d7a655e681a4.mp3",
+    "bytes": 10185,
+    "sha256": "a936d7a655e681a40aa8e2a22bafd58a8a67e2896bf0b22263b37be63afc2fa8"
+  },
+  "assets/audio/voices/crew-joao.mp3": {
+    "url": "assets/audio/voices/crew-joao.1731634907fbe1f9.mp3",
+    "bytes": 14432,
+    "sha256": "1731634907fbe1f94f0726b261275e1388e5fde0ae7e5bbb18cf99a29f3d0e19"
+  },
+  "assets/audio/voices/crew-catarina.mp3": {
+    "url": "assets/audio/voices/crew-catarina.06bcb623f35b0404.mp3",
+    "bytes": 13441,
+    "sha256": "06bcb623f35b0404f81430ee283c74267cf5ae7d17a6fc2d0bbac8995059edff"
+  },
+  "assets/audio/voices/crew-leonor.mp3": {
+    "url": "assets/audio/voices/crew-leonor.1936eaf9dfc0b6a0.mp3",
+    "bytes": 14982,
+    "sha256": "1936eaf9dfc0b6a08433d5a93824f379f2cfdff5e30b49dd026dbb7b023de5f0"
+  },
+  "assets/audio/voices/crew-rui.mp3": {
+    "url": "assets/audio/voices/crew-rui.3153e741223700d7.mp3",
+    "bytes": 15787,
+    "sha256": "3153e741223700d730b6020434cae7259c7f7de6da2c73fb877e7315e1bf1cd3"
+  },
+  "assets/audio/voices/crew-maria.mp3": {
+    "url": "assets/audio/voices/crew-maria.8cd12c82c5f8846d.mp3",
+    "bytes": 11569,
+    "sha256": "8cd12c82c5f8846d3d1a9f466e1cb17a7be4ddc1f4b33badbd47c10446f4b107"
+  },
+  "assets/audio/voices/crew-afonso.mp3": {
+    "url": "assets/audio/voices/crew-afonso.6d22fa9b8fad5c09.mp3",
+    "bytes": 19643,
+    "sha256": "6d22fa9b8fad5c0970dc5e077219d2f1dc86e986c8e81a3f27dfbed353847c51"
+  },
+  "assets/audio/voices/crew-isabel.mp3": {
+    "url": "assets/audio/voices/crew-isabel.3335591c1eaa5c56.mp3",
+    "bytes": 12579,
+    "sha256": "3335591c1eaa5c5619867063deea8c60be41f40978e4a2f3a1e5dc174b7b0d46"
+  },
+  "assets/audio/voices/crew-pedro.mp3": {
+    "url": "assets/audio/voices/crew-pedro.e39bdd3dcada5798.mp3",
+    "bytes": 16950,
+    "sha256": "e39bdd3dcada5798079d7a91cb2bb93c2da92142089136c9c50e611674f08f72"
+  },
+  "assets/audio/voices/captain-full.mp3": {
+    "url": "assets/audio/voices/captain-full.61c0e3309f3e7b46.mp3",
+    "bytes": 13655,
+    "sha256": "61c0e3309f3e7b464c5554cba4d1303b99c2270e6e1d3290a23a277bcac75e3e"
+  },
+  "assets/audio/voices/captain-reduced.mp3": {
+    "url": "assets/audio/voices/captain-reduced.60d68415822b8dc3.mp3",
+    "bytes": 23476,
+    "sha256": "60d68415822b8dc30bcc914dd8a89b0bb0b7114704f145c389d878ae2588b547"
+  },
+  "assets/audio/voices/captain-furl.mp3": {
+    "url": "assets/audio/voices/captain-furl.05e7d8304e8bab3f.mp3",
+    "bytes": 17713,
+    "sha256": "05e7d8304e8bab3f094877d8fc15309512302f8a6abf384efc6adb15696eaed4"
+  },
+  "assets/audio/voices/captain-weather.mp3": {
+    "url": "assets/audio/voices/captain-weather.28f55a0fe7b769d7.mp3",
+    "bytes": 27667,
+    "sha256": "28f55a0fe7b769d7ed9f40e9c3cfdfd7776a7435fac1c3dd5b92cce6d5ba6bdf"
+  },
+  "assets/audio/voices/captain-watch.mp3": {
+    "url": "assets/audio/voices/captain-watch.b413bdaf3301435d.mp3",
+    "bytes": 22672,
+    "sha256": "b413bdaf3301435d722cae9e66e114722c12ceaf763889525bc2bf900efb8a50"
+  },
+  "assets/audio/voices/captain-transfer.mp3": {
+    "url": "assets/audio/voices/captain-transfer.379f106b4f01d7f3.mp3",
+    "bytes": 29663,
+    "sha256": "379f106b4f01d7f329ba1253f213dc0754219efc60ba19d94097887ee13bf73e"
+  },
+  "assets/audio/voices/captain-drop-anchor.mp3": {
+    "url": "assets/audio/voices/captain-drop-anchor.dce223647724e8a8.mp3",
+    "bytes": 15443,
+    "sha256": "dce223647724e8a8a34887da2291f0e2cfd646eae6d09115bddb8e6e4c556ffe"
+  },
+  "assets/audio/voices/captain-weigh-anchor.mp3": {
+    "url": "assets/audio/voices/captain-weigh-anchor.ab62363633d3d3a7.mp3",
+    "bytes": 34032,
+    "sha256": "ab62363633d3d3a71e60f3b2b71dc1d55e5b092f50d5150204a5d89a1dc6ed37"
+  },
+  "assets/audio/voices/anchor-splash.mp3": {
+    "url": "assets/audio/voices/anchor-splash.221fd001a06b3fdb.mp3",
+    "bytes": 34101,
+    "sha256": "221fd001a06b3fdb7f6c9f29ab60a52d9ffb8ffb0a2a1b77d3c916c1ea988594"
+  },
+  "assets/audio/voices/anchor-reel.mp3": {
+    "url": "assets/audio/voices/anchor-reel.4c48ff88aded5978.mp3",
+    "bytes": 78861,
+    "sha256": "4c48ff88aded5978460c62207ebb1339d82efa269bbe1a89853582fcfa4c1630"
+  },
+  "assets/audio/voices/anchor-release.mp3": {
+    "url": "assets/audio/voices/anchor-release.61c1a56ed3e20001.mp3",
+    "bytes": 20325,
+    "sha256": "61c1a56ed3e20001d5e2d64235ddf3829b8cb3938b296d8fc097bb2badc9480d"
+  },
   "assets/boards/lisbon-1550.json": {
     "url": "assets/boards/lisbon-1550.aaabaf52c686873d.json",
     "bytes": 1868163,
@@ -659,121 +774,6 @@
     "bytes": 5181222,
     "sha256": "2045093be4b7124d362be032dfcaa086147173893bd71912cd528d5bc9f4f080"
   },
-  "assets/audio/voices/crew-ines.mp3": {
-    "url": "assets/audio/voices/crew-ines.1caae9b50de9e4ec.mp3",
-    "bytes": 14402,
-    "sha256": "1caae9b50de9e4ec55ae3436c83000594e0352ff24d2eec162be6b28f0519c25"
-  },
-  "assets/audio/voices/crew-tomas.mp3": {
-    "url": "assets/audio/voices/crew-tomas.73d094385f2f1436.mp3",
-    "bytes": 14741,
-    "sha256": "73d094385f2f1436ab91e19333102c832b36c4a20e6ed4d2880941d362b36e04"
-  },
-  "assets/audio/voices/crew-beatriz.mp3": {
-    "url": "assets/audio/voices/crew-beatriz.82a0698bc21aa077.mp3",
-    "bytes": 10450,
-    "sha256": "82a0698bc21aa0775ec6cf32d69ec7f63cb6f87c9cf4077e23cd25c2bda11f67"
-  },
-  "assets/audio/voices/crew-duarte.mp3": {
-    "url": "assets/audio/voices/crew-duarte.a936d7a655e681a4.mp3",
-    "bytes": 10185,
-    "sha256": "a936d7a655e681a40aa8e2a22bafd58a8a67e2896bf0b22263b37be63afc2fa8"
-  },
-  "assets/audio/voices/crew-joao.mp3": {
-    "url": "assets/audio/voices/crew-joao.1731634907fbe1f9.mp3",
-    "bytes": 14432,
-    "sha256": "1731634907fbe1f94f0726b261275e1388e5fde0ae7e5bbb18cf99a29f3d0e19"
-  },
-  "assets/audio/voices/crew-catarina.mp3": {
-    "url": "assets/audio/voices/crew-catarina.06bcb623f35b0404.mp3",
-    "bytes": 13441,
-    "sha256": "06bcb623f35b0404f81430ee283c74267cf5ae7d17a6fc2d0bbac8995059edff"
-  },
-  "assets/audio/voices/crew-leonor.mp3": {
-    "url": "assets/audio/voices/crew-leonor.1936eaf9dfc0b6a0.mp3",
-    "bytes": 14982,
-    "sha256": "1936eaf9dfc0b6a08433d5a93824f379f2cfdff5e30b49dd026dbb7b023de5f0"
-  },
-  "assets/audio/voices/crew-rui.mp3": {
-    "url": "assets/audio/voices/crew-rui.3153e741223700d7.mp3",
-    "bytes": 15787,
-    "sha256": "3153e741223700d730b6020434cae7259c7f7de6da2c73fb877e7315e1bf1cd3"
-  },
-  "assets/audio/voices/crew-maria.mp3": {
-    "url": "assets/audio/voices/crew-maria.8cd12c82c5f8846d.mp3",
-    "bytes": 11569,
-    "sha256": "8cd12c82c5f8846d3d1a9f466e1cb17a7be4ddc1f4b33badbd47c10446f4b107"
-  },
-  "assets/audio/voices/crew-afonso.mp3": {
-    "url": "assets/audio/voices/crew-afonso.6d22fa9b8fad5c09.mp3",
-    "bytes": 19643,
-    "sha256": "6d22fa9b8fad5c0970dc5e077219d2f1dc86e986c8e81a3f27dfbed353847c51"
-  },
-  "assets/audio/voices/crew-isabel.mp3": {
-    "url": "assets/audio/voices/crew-isabel.3335591c1eaa5c56.mp3",
-    "bytes": 12579,
-    "sha256": "3335591c1eaa5c5619867063deea8c60be41f40978e4a2f3a1e5dc174b7b0d46"
-  },
-  "assets/audio/voices/crew-pedro.mp3": {
-    "url": "assets/audio/voices/crew-pedro.e39bdd3dcada5798.mp3",
-    "bytes": 16950,
-    "sha256": "e39bdd3dcada5798079d7a91cb2bb93c2da92142089136c9c50e611674f08f72"
-  },
-  "assets/audio/voices/captain-full.mp3": {
-    "url": "assets/audio/voices/captain-full.61c0e3309f3e7b46.mp3",
-    "bytes": 13655,
-    "sha256": "61c0e3309f3e7b464c5554cba4d1303b99c2270e6e1d3290a23a277bcac75e3e"
-  },
-  "assets/audio/voices/captain-reduced.mp3": {
-    "url": "assets/audio/voices/captain-reduced.60d68415822b8dc3.mp3",
-    "bytes": 23476,
-    "sha256": "60d68415822b8dc30bcc914dd8a89b0bb0b7114704f145c389d878ae2588b547"
-  },
-  "assets/audio/voices/captain-furl.mp3": {
-    "url": "assets/audio/voices/captain-furl.05e7d8304e8bab3f.mp3",
-    "bytes": 17713,
-    "sha256": "05e7d8304e8bab3f094877d8fc15309512302f8a6abf384efc6adb15696eaed4"
-  },
-  "assets/audio/voices/captain-weather.mp3": {
-    "url": "assets/audio/voices/captain-weather.28f55a0fe7b769d7.mp3",
-    "bytes": 27667,
-    "sha256": "28f55a0fe7b769d7ed9f40e9c3cfdfd7776a7435fac1c3dd5b92cce6d5ba6bdf"
-  },
-  "assets/audio/voices/captain-watch.mp3": {
-    "url": "assets/audio/voices/captain-watch.b413bdaf3301435d.mp3",
-    "bytes": 22672,
-    "sha256": "b413bdaf3301435d722cae9e66e114722c12ceaf763889525bc2bf900efb8a50"
-  },
-  "assets/audio/voices/captain-transfer.mp3": {
-    "url": "assets/audio/voices/captain-transfer.379f106b4f01d7f3.mp3",
-    "bytes": 29663,
-    "sha256": "379f106b4f01d7f329ba1253f213dc0754219efc60ba19d94097887ee13bf73e"
-  },
-  "assets/audio/voices/captain-drop-anchor.mp3": {
-    "url": "assets/audio/voices/captain-drop-anchor.dce223647724e8a8.mp3",
-    "bytes": 15443,
-    "sha256": "dce223647724e8a8a34887da2291f0e2cfd646eae6d09115bddb8e6e4c556ffe"
-  },
-  "assets/audio/voices/captain-weigh-anchor.mp3": {
-    "url": "assets/audio/voices/captain-weigh-anchor.ab62363633d3d3a7.mp3",
-    "bytes": 34032,
-    "sha256": "ab62363633d3d3a71e60f3b2b71dc1d55e5b092f50d5150204a5d89a1dc6ed37"
-  },
-  "assets/audio/voices/anchor-splash.mp3": {
-    "url": "assets/audio/voices/anchor-splash.221fd001a06b3fdb.mp3",
-    "bytes": 34101,
-    "sha256": "221fd001a06b3fdb7f6c9f29ab60a52d9ffb8ffb0a2a1b77d3c916c1ea988594"
-  },
-  "assets/audio/voices/anchor-reel.mp3": {
-    "url": "assets/audio/voices/anchor-reel.4c48ff88aded5978.mp3",
-    "bytes": 78861,
-    "sha256": "4c48ff88aded5978460c62207ebb1339d82efa269bbe1a89853582fcfa4c1630"
-  },
-  "assets/audio/voices/anchor-release.mp3": {
-    "url": "assets/audio/voices/anchor-release.61c1a56ed3e20001.mp3",
-    "bytes": 20325,
-    "sha256": "61c1a56ed3e20001d5e2d64235ddf3829b8cb3938b296d8fc097bb2badc9480d"
-  },
   "assets/world/saba/manifest.json": {
     "url": "assets/world/saba/manifest.2697c31e9c5d8c95.json",
     "bytes": 4754,
@@ -799,10 +799,120 @@
     "bytes": 42975,
     "sha256": "e648341c03cb753b6db4f013e3bed98c8540d7f834a095a851305540c3e3868b"
   },
-  "assets/neural-pbr/neural-light-weights.bin": {
-    "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
-    "bytes": 12480,
-    "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
+  "assets/wildlife/whale.glb": {
+    "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
+    "bytes": 8319500,
+    "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
+  },
+  "assets/animal-continuum/manifest.json": {
+    "url": "assets/animal-continuum/manifest.8e6552a17f742ecc.json",
+    "bytes": 34101,
+    "sha256": "8e6552a17f742eccf15dc6a840b0cb75d1859d8924281109f6209b695cce906d"
+  },
+  "assets/animal-continuum/atlas.bin.gz": {
+    "url": "assets/animal-continuum/atlas.bin.3fc60c2eabc04492.gz",
+    "bytes": 3053631,
+    "sha256": "3fc60c2eabc04492cdcb569a1a49d2c3446e7ba19a59b091e708cde288ed5956"
+  },
+  "assets/animal-continuum/livestock-sheep.jpg": {
+    "url": "assets/animal-continuum/livestock-sheep.a2f2963d3dfdba6b.jpg",
+    "bytes": 172269,
+    "sha256": "a2f2963d3dfdba6bb29590129620bc9a14686fa60ab3982e607078fc49772535"
+  },
+  "assets/animal-continuum/livestock-cattle.jpg": {
+    "url": "assets/animal-continuum/livestock-cattle.890de974cf42ebfb.jpg",
+    "bytes": 183250,
+    "sha256": "890de974cf42ebfb6eb383234fe9b8dc47bf554c7fe0f0c025ad40f052b9fdd5"
+  },
+  "assets/animal-continuum/livestock-swine.jpg": {
+    "url": "assets/animal-continuum/livestock-swine.65ec84bd60cbb69a.jpg",
+    "bytes": 239648,
+    "sha256": "65ec84bd60cbb69ae2e47c840bed3196440c7b970a49a806b19118f606c7ec5e"
+  },
+  "assets/animal-continuum/livestock-horse.jpg": {
+    "url": "assets/animal-continuum/livestock-horse.bf41ce4fd06ee6dc.jpg",
+    "bytes": 221905,
+    "sha256": "bf41ce4fd06ee6dce2fe9f83bc75be655a24690f19b0751cef6f0c026a6e0306"
+  },
+  "assets/wildlife/game/wildlife-deer.jpg": {
+    "url": "assets/wildlife/game/wildlife-deer.b7203c1a1fb42e96.jpg",
+    "bytes": 252839,
+    "sha256": "b7203c1a1fb42e96ce4acb196dac124fb298d4ac60b5dd382a37397f0e4a20b3"
+  },
+  "assets/wildlife/game/wildlife-rabbit.jpg": {
+    "url": "assets/wildlife/game/wildlife-rabbit.6e679cc2abb9c487.jpg",
+    "bytes": 327404,
+    "sha256": "6e679cc2abb9c48773ea5f56f164b08aa40d2e6e1f32140a9de0242fd5ed655a"
+  },
+  "assets/wildlife/game/wildlife-pigeon.jpg": {
+    "url": "assets/wildlife/game/wildlife-pigeon.b9eeefda7a85b276.jpg",
+    "bytes": 187624,
+    "sha256": "b9eeefda7a85b2763428836c3c33872476ce25645f169f940bedda63c2857ffe"
+  },
+  "assets/wildlife/game/wildlife-gull.jpg": {
+    "url": "assets/wildlife/game/wildlife-gull.6248086955a459e0.jpg",
+    "bytes": 156428,
+    "sha256": "6248086955a459e09f1c31a3ac5d46d6efcf1c9dbd3f597e22a6c5f1f7d742e8"
+  },
+  "assets/animal-continuum/livestock-sheep-detail.webp": {
+    "url": "assets/animal-continuum/livestock-sheep-detail.e2abf26beac2c439.webp",
+    "bytes": 441676,
+    "sha256": "e2abf26beac2c4397e28e4670822b6a2940cebca668140f56ffe16899e1bf2a7"
+  },
+  "assets/animal-continuum/livestock-cattle-detail.webp": {
+    "url": "assets/animal-continuum/livestock-cattle-detail.bb393a6e2ca0e930.webp",
+    "bytes": 461706,
+    "sha256": "bb393a6e2ca0e930b7da87ba12169f38eec2227dfe6d8d6467afe4c06c633d7c"
+  },
+  "assets/animal-continuum/livestock-swine-detail.webp": {
+    "url": "assets/animal-continuum/livestock-swine-detail.126b915ac8fbe470.webp",
+    "bytes": 663292,
+    "sha256": "126b915ac8fbe4704dc2b31ea398dea7cf504c693e542dd47665a2055298efd9"
+  },
+  "assets/animal-continuum/livestock-horse-detail.webp": {
+    "url": "assets/animal-continuum/livestock-horse-detail.1f13ada9309c9d3d.webp",
+    "bytes": 597016,
+    "sha256": "1f13ada9309c9d3d15117855db327d0dacf16e4b9ae4653ca9b6244cc216c126"
+  },
+  "assets/wildlife/game/wildlife-deer-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-deer-detail.7ced79ed185e8eab.webp",
+    "bytes": 680204,
+    "sha256": "7ced79ed185e8eab8a450fadbfc18a6534b4cb45f909fd17a91551d65135bcdd"
+  },
+  "assets/wildlife/game/wildlife-rabbit-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-rabbit-detail.f2a178bac0a7a5cd.webp",
+    "bytes": 703912,
+    "sha256": "f2a178bac0a7a5cd113c768d19ac9d779112fe89f4107495f578ed03c6d05f0e"
+  },
+  "assets/wildlife/game/wildlife-pigeon-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-pigeon-detail.98343dbbf8431dfb.webp",
+    "bytes": 515404,
+    "sha256": "98343dbbf8431dfb3857b5c9a2404bda20ec533e7322485156a7114dbfc6a753"
+  },
+  "assets/wildlife/game/wildlife-gull-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-gull-detail.8adc9ad9fc3faa06.webp",
+    "bytes": 392950,
+    "sha256": "8adc9ad9fc3faa061195c42d6387e1580537a231938113525c867eeee4fdeab6"
+  },
+  "assets/animal-continuum/sea-dolphin.jpg": {
+    "url": "assets/animal-continuum/sea-dolphin.8ab824f91db399da.jpg",
+    "bytes": 140993,
+    "sha256": "8ab824f91db399dac594d0f2f645e731eebbda9fb8f90670e75e0bffbc2b6d10"
+  },
+  "assets/animal-continuum/sea-dolphin-detail.webp": {
+    "url": "assets/animal-continuum/sea-dolphin-detail.8d991ff249d81b75.webp",
+    "bytes": 323528,
+    "sha256": "8d991ff249d81b75dcfeeb47346a246e770562625ff517b4fb5f45d4011224da"
+  },
+  "assets/animal-continuum/sea-shark.jpg": {
+    "url": "assets/animal-continuum/sea-shark.505c15136e44cbb5.jpg",
+    "bytes": 192575,
+    "sha256": "505c15136e44cbb581694a8a49ed6e98d5d4067ca114558b1679e8021bccc59b"
+  },
+  "assets/animal-continuum/sea-shark-detail.webp": {
+    "url": "assets/animal-continuum/sea-shark-detail.b8a2d9ae13857031.webp",
+    "bytes": 483716,
+    "sha256": "b8a2d9ae138570310fa39f572ac164f7582f6d740aaf87c9c9b75743e9148641"
   },
   "assets/audio/wind-steady.mp3": {
     "url": "assets/audio/wind-steady.e5c687baf7da295c.mp3",
@@ -863,6 +973,21 @@
     "url": "assets/audio/gull-near.a2a807fee4338ec1.mp3",
     "bytes": 17019,
     "sha256": "a2a807fee4338ec1e14880d9af500273f984fc070feb9f588db20970dc44d291"
+  },
+  "assets/props/cleat.glb": {
+    "url": "assets/props/cleat.43180ec2b333ce1b.glb",
+    "bytes": 60008,
+    "sha256": "43180ec2b333ce1b89efe3d225786ff7e6e40af040a01f76fb67bd5ae465fa29"
+  },
+  "assets/props/jetty-weathered.glb": {
+    "url": "assets/props/jetty-weathered.6c5fe79b108effc6.glb",
+    "bytes": 134100,
+    "sha256": "6c5fe79b108effc665313562048f5e5ece1c7061cd6ddfdfc0f2bbffa2fa48ba"
+  },
+  "assets/props/jetty-planked.glb": {
+    "url": "assets/props/jetty-planked.c8015f5c74ddbd43.glb",
+    "bytes": 181268,
+    "sha256": "c8015f5c74ddbd435cae3b08157e35cbcc79aac46bdc2d30c28f9f5ad984fb28"
   },
   "assets/audio/gunnery/cannon-report.mp3": {
     "url": "assets/audio/gunnery/cannon-report.75b03dc1d4689af7.mp3",
@@ -1103,11 +1228,6 @@
     "url": "assets/audio/world/lookout-whale-ho.71b1f14d8f6c2de2.mp3",
     "bytes": 29244,
     "sha256": "71b1f14d8f6c2de294d83e61a681d0dff0b2cac677d2809fd75754fcb7b722b2"
-  },
-  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
-    "url": "assets/neural-pbr/neural-pbr-latents.bin.deda697d44bac595.gz",
-    "bytes": 456603,
-    "sha256": "deda697d44bac59572b69a6b9440a9903d1dca47216825be248fc4f7f98fa666"
   },
   "assets/ships/continuum/trade-cog-underway/manifest.json": {
     "url": "assets/ships/continuum/trade-cog-underway/manifest.e3631a1104fb4a6d.json",
@@ -1384,21 +1504,6 @@
     "bytes": 93575,
     "sha256": "7713d7bf93768fa788e6ec698a293493693b205a19c2fe6f8b1d485cf6abcfd8"
   },
-  "assets/props/cleat.glb": {
-    "url": "assets/props/cleat.43180ec2b333ce1b.glb",
-    "bytes": 60008,
-    "sha256": "43180ec2b333ce1b89efe3d225786ff7e6e40af040a01f76fb67bd5ae465fa29"
-  },
-  "assets/props/jetty-weathered.glb": {
-    "url": "assets/props/jetty-weathered.6c5fe79b108effc6.glb",
-    "bytes": 134100,
-    "sha256": "6c5fe79b108effc665313562048f5e5ece1c7061cd6ddfdfc0f2bbffa2fa48ba"
-  },
-  "assets/props/jetty-planked.glb": {
-    "url": "assets/props/jetty-planked.c8015f5c74ddbd43.glb",
-    "bytes": 181268,
-    "sha256": "c8015f5c74ddbd435cae3b08157e35cbcc79aac46bdc2d30c28f9f5ad984fb28"
-  },
   "assets/vineyard-continuum/manifest.json": {
     "url": "assets/vineyard-continuum/manifest.e03b2cf3eb671583.json",
     "bytes": 82956,
@@ -1454,120 +1559,20 @@
     "bytes": 712248,
     "sha256": "c2f3349eda0fa2dcabfa1b585137a50929a621a74bbe2016226c5eda55a4f55a"
   },
-  "assets/wildlife/whale.glb": {
-    "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
-    "bytes": 8319500,
-    "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
+  "assets/prop-continuum/manifest.json": {
+    "url": "assets/prop-continuum/manifest.4408237b562d42d4.json",
+    "bytes": 24575,
+    "sha256": "4408237b562d42d4c2b01d840a9499f065d9002247679c4aca0f826533b53eda"
   },
-  "assets/animal-continuum/manifest.json": {
-    "url": "assets/animal-continuum/manifest.8e6552a17f742ecc.json",
-    "bytes": 34101,
-    "sha256": "8e6552a17f742eccf15dc6a840b0cb75d1859d8924281109f6209b695cce906d"
+  "assets/prop-continuum/atlas.bin.gz": {
+    "url": "assets/prop-continuum/atlas.bin.647ddeb41b984c76.gz",
+    "bytes": 427388,
+    "sha256": "647ddeb41b984c76963c8fa535122960c46601cdd525718b8c567263bfa1ced0"
   },
-  "assets/animal-continuum/atlas.bin.gz": {
-    "url": "assets/animal-continuum/atlas.bin.3fc60c2eabc04492.gz",
-    "bytes": 3053631,
-    "sha256": "3fc60c2eabc04492cdcb569a1a49d2c3446e7ba19a59b091e708cde288ed5956"
-  },
-  "assets/animal-continuum/livestock-sheep.jpg": {
-    "url": "assets/animal-continuum/livestock-sheep.a2f2963d3dfdba6b.jpg",
-    "bytes": 172269,
-    "sha256": "a2f2963d3dfdba6bb29590129620bc9a14686fa60ab3982e607078fc49772535"
-  },
-  "assets/animal-continuum/livestock-cattle.jpg": {
-    "url": "assets/animal-continuum/livestock-cattle.890de974cf42ebfb.jpg",
-    "bytes": 183250,
-    "sha256": "890de974cf42ebfb6eb383234fe9b8dc47bf554c7fe0f0c025ad40f052b9fdd5"
-  },
-  "assets/animal-continuum/livestock-swine.jpg": {
-    "url": "assets/animal-continuum/livestock-swine.65ec84bd60cbb69a.jpg",
-    "bytes": 239648,
-    "sha256": "65ec84bd60cbb69ae2e47c840bed3196440c7b970a49a806b19118f606c7ec5e"
-  },
-  "assets/animal-continuum/livestock-horse.jpg": {
-    "url": "assets/animal-continuum/livestock-horse.bf41ce4fd06ee6dc.jpg",
-    "bytes": 221905,
-    "sha256": "bf41ce4fd06ee6dce2fe9f83bc75be655a24690f19b0751cef6f0c026a6e0306"
-  },
-  "assets/wildlife/game/wildlife-deer.jpg": {
-    "url": "assets/wildlife/game/wildlife-deer.b7203c1a1fb42e96.jpg",
-    "bytes": 252839,
-    "sha256": "b7203c1a1fb42e96ce4acb196dac124fb298d4ac60b5dd382a37397f0e4a20b3"
-  },
-  "assets/wildlife/game/wildlife-rabbit.jpg": {
-    "url": "assets/wildlife/game/wildlife-rabbit.6e679cc2abb9c487.jpg",
-    "bytes": 327404,
-    "sha256": "6e679cc2abb9c48773ea5f56f164b08aa40d2e6e1f32140a9de0242fd5ed655a"
-  },
-  "assets/wildlife/game/wildlife-pigeon.jpg": {
-    "url": "assets/wildlife/game/wildlife-pigeon.b9eeefda7a85b276.jpg",
-    "bytes": 187624,
-    "sha256": "b9eeefda7a85b2763428836c3c33872476ce25645f169f940bedda63c2857ffe"
-  },
-  "assets/wildlife/game/wildlife-gull.jpg": {
-    "url": "assets/wildlife/game/wildlife-gull.6248086955a459e0.jpg",
-    "bytes": 156428,
-    "sha256": "6248086955a459e09f1c31a3ac5d46d6efcf1c9dbd3f597e22a6c5f1f7d742e8"
-  },
-  "assets/animal-continuum/livestock-sheep-detail.webp": {
-    "url": "assets/animal-continuum/livestock-sheep-detail.e2abf26beac2c439.webp",
-    "bytes": 441676,
-    "sha256": "e2abf26beac2c4397e28e4670822b6a2940cebca668140f56ffe16899e1bf2a7"
-  },
-  "assets/animal-continuum/livestock-cattle-detail.webp": {
-    "url": "assets/animal-continuum/livestock-cattle-detail.bb393a6e2ca0e930.webp",
-    "bytes": 461706,
-    "sha256": "bb393a6e2ca0e930b7da87ba12169f38eec2227dfe6d8d6467afe4c06c633d7c"
-  },
-  "assets/animal-continuum/livestock-swine-detail.webp": {
-    "url": "assets/animal-continuum/livestock-swine-detail.126b915ac8fbe470.webp",
-    "bytes": 663292,
-    "sha256": "126b915ac8fbe4704dc2b31ea398dea7cf504c693e542dd47665a2055298efd9"
-  },
-  "assets/animal-continuum/livestock-horse-detail.webp": {
-    "url": "assets/animal-continuum/livestock-horse-detail.1f13ada9309c9d3d.webp",
-    "bytes": 597016,
-    "sha256": "1f13ada9309c9d3d15117855db327d0dacf16e4b9ae4653ca9b6244cc216c126"
-  },
-  "assets/wildlife/game/wildlife-deer-detail.webp": {
-    "url": "assets/wildlife/game/wildlife-deer-detail.7ced79ed185e8eab.webp",
-    "bytes": 680204,
-    "sha256": "7ced79ed185e8eab8a450fadbfc18a6534b4cb45f909fd17a91551d65135bcdd"
-  },
-  "assets/wildlife/game/wildlife-rabbit-detail.webp": {
-    "url": "assets/wildlife/game/wildlife-rabbit-detail.f2a178bac0a7a5cd.webp",
-    "bytes": 703912,
-    "sha256": "f2a178bac0a7a5cd113c768d19ac9d779112fe89f4107495f578ed03c6d05f0e"
-  },
-  "assets/wildlife/game/wildlife-pigeon-detail.webp": {
-    "url": "assets/wildlife/game/wildlife-pigeon-detail.98343dbbf8431dfb.webp",
-    "bytes": 515404,
-    "sha256": "98343dbbf8431dfb3857b5c9a2404bda20ec533e7322485156a7114dbfc6a753"
-  },
-  "assets/wildlife/game/wildlife-gull-detail.webp": {
-    "url": "assets/wildlife/game/wildlife-gull-detail.8adc9ad9fc3faa06.webp",
-    "bytes": 392950,
-    "sha256": "8adc9ad9fc3faa061195c42d6387e1580537a231938113525c867eeee4fdeab6"
-  },
-  "assets/animal-continuum/sea-dolphin.jpg": {
-    "url": "assets/animal-continuum/sea-dolphin.8ab824f91db399da.jpg",
-    "bytes": 140993,
-    "sha256": "8ab824f91db399dac594d0f2f645e731eebbda9fb8f90670e75e0bffbc2b6d10"
-  },
-  "assets/animal-continuum/sea-dolphin-detail.webp": {
-    "url": "assets/animal-continuum/sea-dolphin-detail.8d991ff249d81b75.webp",
-    "bytes": 323528,
-    "sha256": "8d991ff249d81b75dcfeeb47346a246e770562625ff517b4fb5f45d4011224da"
-  },
-  "assets/animal-continuum/sea-shark.jpg": {
-    "url": "assets/animal-continuum/sea-shark.505c15136e44cbb5.jpg",
-    "bytes": 192575,
-    "sha256": "505c15136e44cbb581694a8a49ed6e98d5d4067ca114558b1679e8021bccc59b"
-  },
-  "assets/animal-continuum/sea-shark-detail.webp": {
-    "url": "assets/animal-continuum/sea-shark-detail.b8a2d9ae13857031.webp",
-    "bytes": 483716,
-    "sha256": "b8a2d9ae138570310fa39f572ac164f7582f6d740aaf87c9c9b75743e9148641"
+  "assets/neural-pbr/neural-light-weights.bin": {
+    "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
+    "bytes": 12480,
+    "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
   },
   "assets/crew/hair-continuum/manifest.json": {
     "url": "assets/crew/hair-continuum/manifest.52031d51a4c8dd3f.json",
@@ -2248,6 +2253,11 @@
     "url": "assets/mobile-continuum/crew/andean-female/albedo.astc.bin.10c211995fc52be2.gz",
     "bytes": 756653,
     "sha256": "10c211995fc52be225a5ef08a0cc5036255437392b688fbc2621516137e70fa0"
+  },
+  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
+    "url": "assets/neural-pbr/neural-pbr-latents.bin.deda697d44bac595.gz",
+    "bytes": 456603,
+    "sha256": "deda697d44bac59572b69a6b9440a9903d1dca47216825be248fc4f7f98fa666"
   },
   "assets/world/saba/wells-bay/manifest.json": {
     "url": "assets/world/saba/wells-bay/manifest.ea96929e0544074f.json",
@@ -3598,16 +3608,6 @@
     "url": "assets/boulder-continuum/atlas.bin.18286b367ad3cadd.gz",
     "bytes": 120303,
     "sha256": "18286b367ad3caddc6e08e553b7ba863225c0e550068dfd5ecda899cbbd1a9da"
-  },
-  "assets/prop-continuum/manifest.json": {
-    "url": "assets/prop-continuum/manifest.4408237b562d42d4.json",
-    "bytes": 24575,
-    "sha256": "4408237b562d42d4c2b01d840a9499f065d9002247679c4aca0f826533b53eda"
-  },
-  "assets/prop-continuum/atlas.bin.gz": {
-    "url": "assets/prop-continuum/atlas.bin.647ddeb41b984c76.gz",
-    "bytes": 427388,
-    "sha256": "647ddeb41b984c76963c8fa535122960c46601cdd525718b8c567263bfa1ced0"
   },
   "assets/continuum/bake-worker.js": {
     "url": "assets/continuum/bake-worker.a69dea96db818a1c.js",

@@ -1,6 +1,6 @@
 // GPU-owned bow contacts, a moving local wake grid, and fixed-capacity spray.
 import { requestOnce } from './gpu-program-cache.js';
-import { WAKE_SIZE, SPRAY_COUNT, SHEET_COUNT, CONTACT_COUNT, AUDIO_CONTACT_COUNT, SHEET_UPDATE, WATER_CONTACTS, WAKE_UPDATE, SPRAY_UPDATE, WATER_EFFECTS } from './wgsl/interaction.js';
+import { WAKE_SIZE, SPRAY_COUNT, SHEET_COUNT, SHEET_VERTS, CONTACT_COUNT, AUDIO_CONTACT_COUNT, SHEET_UPDATE, WATER_CONTACTS, WAKE_UPDATE, SPRAY_UPDATE, WATER_EFFECTS } from './wgsl/interaction.js';
 import { boatForwardSpeed } from './boat.js';
 import { createDeckWash } from './deck.js';
 
@@ -85,7 +85,7 @@ export async function createWaterInteraction({ device, frameUBO, hullUBO, seaVie
       deck.draw(pass);
       // The continuous waterline crest belongs to the displaced ocean mesh.
       // Only detached impact water is a separate transparent surface.
-      pass.setPipeline(renderPipes[0]); pass.setBindGroup(0, renderGroups[current][0]); pass.setBindGroup(1,shadowGroups[0]); pass.draw(8*10*6,SHEET_COUNT);
+      pass.setPipeline(renderPipes[0]); pass.setBindGroup(0, renderGroups[current][0]); pass.setBindGroup(1,shadowGroups[0]); pass.draw(SHEET_VERTS,SHEET_COUNT);
       pass.setPipeline(renderPipes[1]); pass.setBindGroup(0, renderGroups[current][1]); pass.setBindGroup(1,shadowGroups[1]); pass.draw(6, SPRAY_COUNT);
     },
   };

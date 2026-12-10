@@ -4,7 +4,10 @@
 //     (bridge pier bow-pileup, arch Venturi speed-up, Kármán vortex eddies, coastal refraction & beach swash)
 //   - GPU ballistic breaking-surf & pier-impact spray/mist pass driven directly from GPU SWE detections.
 import { SHALLOW_WATER_LIMITS, SHALLOW_WATER_ENV_WGSL, SHALLOW_WATER_STEP_WGSL } from './wgsl/shallow-water.js';
-import { SURF_SPRAY_COUNT, SURF_SPRAY_STRIDE, SURF_SPRAY_UPDATE_WGSL, SURF_SPRAY_RENDER_WGSL } from './wgsl/surf-spray.js';
+import {
+  SURF_SPRAY_COUNT, SURF_SPRAY_STRIDE, SURF_SPRAY_UPDATE_WGSL, SURF_SPRAY_RENDER_WGSL,
+  SURF_CURL_COUNT, SURF_CURL_STRIDE, SURF_CURL_VERTS, SURF_CURL_UPDATE_WGSL, SURF_CURL_RENDER_WGSL,
+} from './wgsl/surf-spray.js';
 import { WORKS_BRIDGE } from './old-world-works.js';
 import { COASTAL_FIELD_SPAN_M } from './wgsl/terrain.js';
 
@@ -227,14 +230,39 @@ export async function createShallowWater({
     });
   })();
 
-  const [envPipe, stepPipe, sprayUpdatePipe, sprayRenderPipe] = await Promise.all([
+  const curlRenderPromise = (async () => {
+    const mod = await shader(SURF_CURL_RENDER_WGSL, 'shallow water surf curl render');
+    return device.createRenderPipelineAsync({
+      label: 'shallow water surf curl render',
+      layout: 'auto',
+      vertex: { module: mod, entryPoint: 'curlVS' },
+      fragment: {
+        module: mod,
+        entryPoint: 'curlFS',
+        targets: [{
+          format,
+          blend: {
+            color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+          },
+        }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater-equal' },
+      multisample: { count: samples },
+    });
+  })();
+
+  const [envPipe, stepPipe, sprayUpdatePipe, sprayRenderPipe, curlUpdatePipe, curlRenderPipe] = await Promise.all([
     computePipe(SHALLOW_WATER_ENV_WGSL, 'shallow water env'),
     computePipe(SHALLOW_WATER_STEP_WGSL, 'shallow water step'),
     computePipe(SURF_SPRAY_UPDATE_WGSL, 'shallow water spray update'),
     sprayRenderPromise,
+    computePipe(SURF_CURL_UPDATE_WGSL, 'shallow water curl update'),
+    curlRenderPromise,
   ]);
 
-  // Uniform buffers (1 for env + 3 for up to 3 substeps + 1 for spray update)
+  // Uniform buffers (1 for env + 3 for up to 3 substeps + 1 for spray/curl update)
   const envUniform = device.createBuffer({ label: 'swe env uniform', size: 80, usage: B.UNIFORM | B.COPY_DST });
   const stepUniforms = Array.from({ length: 3 }, (_, i) =>
     device.createBuffer({ label: 'swe step uniform ' + i, size: 80, usage: B.UNIFORM | B.COPY_DST })
@@ -246,10 +274,15 @@ export async function createShallowWater({
   const reachBuf = device.createBuffer({ label: 'swe reaches', size: maxReaches * 48, usage: B.STORAGE | B.COPY_DST });
   const hullBuf = device.createBuffer({ label: 'swe hulls', size: maxHulls * 32, usage: B.STORAGE | B.COPY_DST });
   const sprayCountBuf = device.createBuffer({ label: 'swe spray spawn count', size: 4, usage: B.STORAGE | B.COPY_DST });
-  const spraySpawnBuf = device.createBuffer({ label: 'swe spray spawns', size: maxSpawns * 32, usage: B.STORAGE | B.COPY_DST });
+  const spraySpawnBuf = device.createBuffer({ label: 'swe spray spawns', size: maxSpawns * 48, usage: B.STORAGE | B.COPY_DST });
   const sprayParticleBuf = device.createBuffer({
     label: 'swe spray particles',
     size: SURF_SPRAY_COUNT * SURF_SPRAY_STRIDE,
+    usage: B.STORAGE | B.COPY_DST,
+  });
+  const curlSheetBuf = device.createBuffer({
+    label: 'swe surf curl sheets',
+    size: SURF_CURL_COUNT * SURF_CURL_STRIDE,
     usage: B.STORAGE | B.COPY_DST,
   });
 
@@ -271,7 +304,7 @@ export async function createShallowWater({
   const sweEnvView = sweEnvTex.createView();
   const sweWaterYView = sweWaterYTex.createView();
 
-  // Fallback 1x1 deep-water coastalShelter when no coast is active
+  // Fallback 1x1 deep-water coastalShelter & coastalSlope when no coast is active
   const fbCoastTex = device.createTexture({
     label: 'swe fallback coastal shelter',
     size: [1, 1],
@@ -280,6 +313,13 @@ export async function createShallowWater({
   });
   // Half-float for (1.0, 1.0, -40.0, -40.0): 1.0 = 0x3c00, -40.0 = 0xd100
   device.queue.writeTexture({ texture: fbCoastTex }, new Uint16Array([0x3c00, 0x3c00, 0xd100, 0xd100]), { bytesPerRow: 8 }, [1, 1]);
+  const fbSlopeTex = device.createTexture({
+    label: 'swe fallback coastal slope',
+    size: [1, 1],
+    format: 'rgba16float',
+    usage: T.TEXTURE_BINDING | T.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: fbSlopeTex }, new Uint16Array([0xd100, 0, 0, 0]), { bytesPerRow: 8 }, [1, 1]);
   const fbCoastSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 
   // 2D write views directly into Layer 2 of surfaceWaves's ping-pong 2d-array textures!
@@ -289,6 +329,7 @@ export async function createShallowWater({
 
   // Bind groups
   let coastalShelterView = fbCoastTex.createView();
+  let coastalSlopeView = fbSlopeTex.createView();
   let coastalSampler = fbCoastSamp;
   const buildEnvGroup = () => device.createBindGroup({
     label: 'swe env group',
@@ -306,7 +347,7 @@ export async function createShallowWater({
   });
   let envGroup = buildEnvGroup();
 
-  const stepGroups = stepUniforms.map((u) => [0, 1].map((srcIdx) => device.createBindGroup({
+  const buildStepGroups = () => stepUniforms.map((u) => [0, 1].map((srcIdx) => device.createBindGroup({
     label: `swe step g[${srcIdx}]`,
     layout: stepPipe.getBindGroupLayout(0),
     entries: [
@@ -317,8 +358,11 @@ export async function createShallowWater({
       { binding: 4, resource: sweWaterYView },
       { binding: 5, resource: { buffer: sprayCountBuf } },
       { binding: 6, resource: { buffer: spraySpawnBuf } },
+      { binding: 7, resource: coastalSlopeView },
+      { binding: 8, resource: coastalSampler },
     ],
   })));
+  let stepGroups = buildStepGroups();
 
   const sprayUpdateGroup = device.createBindGroup({
     label: 'swe spray update group',
@@ -342,6 +386,31 @@ export async function createShallowWater({
       { binding: 3, resource: sampClamp },
       { binding: 4, resource: { buffer: sunVisBuf } },
       { binding: 5, resource: { buffer: sprayParticleBuf } },
+    ],
+  });
+
+  const curlUpdateGroup = device.createBindGroup({
+    label: 'swe curl update group',
+    layout: curlUpdatePipe.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: frameUBO } },
+      { binding: 1, resource: { buffer: sprayControlBuf } },
+      { binding: 2, resource: { buffer: sprayCountBuf } },
+      { binding: 3, resource: { buffer: spraySpawnBuf } },
+      { binding: 4, resource: { buffer: curlSheetBuf } },
+    ],
+  });
+
+  const curlRenderGroup = device.createBindGroup({
+    label: 'swe curl render group',
+    layout: curlRenderPipe.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: frameUBO } },
+      { binding: 1, resource: transView },
+      { binding: 2, resource: skyView },
+      { binding: 3, resource: sampClamp },
+      { binding: 4, resource: { buffer: sunVisBuf } },
+      { binding: 5, resource: { buffer: curlSheetBuf } },
     ],
   });
 
@@ -384,12 +453,15 @@ export async function createShallowWater({
     allObstacles = extracted.obstacles;
     allReaches = extracted.reaches;
     const nextShelterView = coastalField?.shelterView ?? coastalField?.shelterTex?.createView?.() ?? null;
+    const nextSlopeView = coastalField?.slopeView ?? coastalField?.slopeTex?.createView?.() ?? null;
     const nextSamp = coastalField?.sampler ?? fbCoastSamp;
     hasCoast = Boolean(nextShelterView);
-    if (nextShelterView !== coastalShelterView || nextSamp !== coastalSampler) {
+    if (nextShelterView !== coastalShelterView || nextSlopeView !== coastalSlopeView || nextSamp !== coastalSampler) {
       coastalShelterView = nextShelterView ?? fbCoastTex.createView();
+      coastalSlopeView = nextSlopeView ?? fbSlopeTex.createView();
       coastalSampler = nextSamp;
       envGroup = buildEnvGroup();
+      stepGroups = buildStepGroups();
     }
     if (coastalField?.window) {
       coastalWin = [
@@ -565,6 +637,9 @@ export async function createShallowWater({
 
   function encodeSprayUpdate(pass) {
     if (destroyed || !active) return;
+    pass.setPipeline(curlUpdatePipe);
+    pass.setBindGroup(0, curlUpdateGroup);
+    pass.dispatchWorkgroups(Math.ceil(SURF_CURL_COUNT / 64), 1, 1);
     pass.setPipeline(sprayUpdatePipe);
     pass.setBindGroup(0, sprayUpdateGroup);
     pass.dispatchWorkgroups(Math.ceil(SURF_SPRAY_COUNT / 64), 1, 1);
@@ -573,6 +648,9 @@ export async function createShallowWater({
 
   function drawSpray(pass) {
     if (destroyed || !active) return;
+    pass.setPipeline(curlRenderPipe);
+    pass.setBindGroup(0, curlRenderGroup);
+    pass.draw(SURF_CURL_VERTS, SURF_CURL_COUNT, 0, 0);
     pass.setPipeline(sprayRenderPipe);
     pass.setBindGroup(0, sprayRenderGroup);
     pass.draw(6, SURF_SPRAY_COUNT, 0, 0);
@@ -581,8 +659,8 @@ export async function createShallowWater({
   function destroy() {
     if (destroyed) return;
     destroyed = true;
-    for (const b of [envUniform, ...stepUniforms, sprayControlBuf, obstacleBuf, reachBuf, hullBuf, sprayCountBuf, spraySpawnBuf, sprayParticleBuf]) b.destroy();
-    for (const t of [sweEnvTex, sweWaterYTex, fbCoastTex]) t.destroy();
+    for (const b of [envUniform, ...stepUniforms, sprayControlBuf, obstacleBuf, reachBuf, hullBuf, sprayCountBuf, spraySpawnBuf, sprayParticleBuf, curlSheetBuf]) b.destroy();
+    for (const t of [sweEnvTex, sweWaterYTex, fbCoastTex, fbSlopeTex]) t.destroy();
   }
 
   return {

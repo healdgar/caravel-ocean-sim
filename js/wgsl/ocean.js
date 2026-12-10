@@ -206,6 +206,7 @@ fn foamPattern(xz: vec2f, t: f32) -> f32 {
   let dx = max(I.domain.w, 0.25);
   var wakeSlope = vec2f(0.0);
   var sweCoastFoam = 0.0;
+  var sweCoastVel = vec2f(0.0);
   if (dist < 360.0) {
     wakeSlope = vec2f(wakeAt(wp + vec2f(dx, 0)).x - wakeAt(wp - vec2f(dx, 0)).x, wakeAt(wp + vec2f(0, dx)).x - wakeAt(wp - vec2f(0, dx)).x) / (2.0 * dx);
     ${coast && surfaceWaves ? `let sweCoastW = (1.0 - smoothstep(5.0, 14.0, max(0.0, -cws.bed))) * smoothstep(0.18, 0.72, cws.swellScale);
@@ -216,6 +217,7 @@ fn foamPattern(xz: vec2f, t: f32) -> f32 {
       let sweZ = shallowWaterAt(wp + vec2f(0.0, sdx)).x - shallowWaterAt(wp - vec2f(0.0, sdx)).x;
       wakeSlope += (vec2f(sweX, sweZ) / (2.0 * sdx)) * sweCoastW;
       sweCoastFoam = clamp(sweC.w * sweCoastW, 0.0, 1.0);
+      sweCoastVel = sweC.yz * sweCoastW;
     }` : ''}
   }
   // the rings of the rain's drops near the eye; beyond, its pitting rides the unresolved variance (F.waterCol.w)
@@ -322,6 +324,7 @@ ${OCEAN_HULL_MASK}
   let thin = pow(clamp(0.5 - 0.5 * dot(Ld, nrm), 0.0, 1.0), 3.0);
   let k1 = F.sssCol.w * crest * crest * pow(toSun, 4.0) * thin * exp(-dist / 600.0);
   body += F.sssCol.rgb * mix(waterSun,sunE,0.65) * k1;
+  ${coast ? 'if (cws.curlPhase > 0.02) { let curlBack = (0.35 + 0.65 * pow(toSun, 2.2)) * cws.curlPhase * exp(-dist / 360.0); body += mix(F.sssCol.rgb, vec3f(0.06, 0.42, 0.36), 0.55) * mix(waterSun, sunE, 0.65) * (0.45 * curlBack); }' : ''}
 
   // ---- foam ----
   // persistent foam from the world-space clipmaps (near: fine, far: coarse), plus
@@ -372,7 +375,7 @@ ${OCEAN_HULL_MASK}
     if (F.post.w > 6.5 && F.post.w < 7.5) { return vec4f(skyUp, 1.0); }
     return vec4f(fwl.r, fwl.g, fresh, 1.0) * 0.2;
   }
-  ${coast?'body = coastalBody(body, cws.bed);':''}
+  ${coast?'body = coastalBodySurf(body, wp, cws, sweCoastVel);':''}
   var col = body * (1.0 - Fr) + refl * Fr + spec+moonSpec;
   col = mix(col, foamLit, foamMask * 0.95);
   let oceanWorld = in.rel + F.camPos.xyz;
@@ -381,7 +384,7 @@ ${OCEAN_HULL_MASK}
   col += lightningSurface(nrm,oceanView,oceanAlb,.23)
     +worldFireSurface(oceanWorld,nrm,oceanView,oceanAlb,mix(.14,.42,foamMask))
     +lightningCloud(reflect(normalize(in.rel),nrm))*Fr;
-  ${coast?'col = coastalSwash(col, in.xz, cws.bed, effHeight, foamLit);':''}
+  ${coast?'col = coastalSwashRich(col, wp, cws, effHeight, foamLit, sweCoastVel);':''}
 
   // ---- aerial perspective ----
   // aerial perspective: atmosphere extinction plus a marine haze floor
@@ -428,18 +431,25 @@ export function createOpticalOcean(coast='',depthFirst=true,surfaceWaves=false,c
     return vec4f(underwaterBoundary(in.rel+F.camPos.xyz,nrm,V,skyHemi,foamMask,foamLit),1);
   }
   if (dist < 260.0 && Fr < 0.94) {
-    body = waterTransmission(in.rel + F.camPos.xyz, nrm, body);
+    let transBody = waterTransmission(in.rel + F.camPos.xyz, nrm, body);
+    ${coast ? 'body = mix(transBody, body, clamp(cws.sediment * 0.72 + cws.rockImpact * 0.45, 0.0, 0.85));' : 'body = transBody;'}
   }
   if (optics.y > 0.5 && dist < 190.0) {
     let cSrc = waterSourceSample(in.pos.xy * F.screen.zw);
     if (cSrc.a > 0.01) {
       let surfZ = dot(in.rel, normalize(F.camFwd.xyz));
       let cDepth = cSrc.a - surfZ;
-      if (cDepth > 0.005 && cDepth < 0.85) {
+      ${coast ? `let collarRange = mix(0.85, 2.25, clamp(cws.rockImpact + cws.curlPhase * 0.55, 0.0, 1.0));
+      if (cDepth > 0.005 && cDepth < collarRange) {
+        let lap = 0.55 + 0.45 * sin(F.camPos.w * 2.5 + wp.x * 0.48 - wp.y * 0.38);
+        let collar = (1.0 - smoothstep(0.06, collarRange * 0.86, cDepth)) * (0.48 + 0.52 * smoothstep(0.22, 0.76, pat * 0.65 + bub * 0.35)) * (0.72 + 0.28 * lap);
+        let rockBoost = mix(0.82, 0.98, clamp(cws.rockImpact + cws.breakFoam * 0.4, 0.0, 1.0));
+        foamMask = max(foamMask, collar * rockBoost * (1.0 - smoothstep(130.0, 190.0, dist)));
+      }` : `if (cDepth > 0.005 && cDepth < 0.85) {
         let lap = 0.55 + 0.45 * sin(F.camPos.w * 2.2 + in.xz.x * 0.45 - in.xz.y * 0.35);
         let collar = (1.0 - smoothstep(0.06, 0.72, cDepth)) * (0.48 + 0.52 * smoothstep(0.24, 0.76, pat * 0.65 + bub * 0.35)) * (0.72 + 0.28 * lap);
         foamMask = max(foamMask, collar * 0.82 * (1.0 - smoothstep(130.0, 190.0, dist)));
-      }
+      }`}
     }
   }
   var col = body * (1.0 - Fr)`);

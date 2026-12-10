@@ -7,8 +7,9 @@ export const SHALLOW_WATER_LIMITS = Object.freeze({
   obstacles: 256,
   reaches: 256,
   hulls: 24,
-  spraySpawns: 128,
-  sprayParticles: 2048,
+  spraySpawns: 256,
+  sprayParticles: 6144,
+  curlSheets: 192,
 });
 
 // The longest substep the solver takes: its fluxes are explicit, and at the 0.5 m cell and the 4.6 m/s it caps a wave
@@ -38,7 +39,8 @@ struct SweHull {
 };
 struct SweSpraySpawn {
   posEnergy: vec4f,     // wx, wy, wz, energy
-  velKind: vec4f,       // u, v, upSpeed, kind (0=pier/obstacle, 1=surf breaker)
+  velKind: vec4f,       // u, v, upSpeed, kind (0=pier/obstacle, 1=beach plunging curl, 2=rock/cliff/seawall crash)
+  dirScale: vec4f,      // shoreDirX, shoreDirZ, ampM, widthM
 };
 `;
 
@@ -221,6 +223,8 @@ export const SHALLOW_WATER_STEP_WGSL = SHALLOW_WATER_TYPES + /* wgsl */ `
 @group(0) @binding(4) var sweWaterY: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read_write> sprayCount: atomic<u32>;
 @group(0) @binding(6) var<storage, read_write> spraySpawns: array<SweSpraySpawn>;
+@group(0) @binding(7) var coastalSlope: texture_2d<f32>;
+@group(0) @binding(8) var coastalSamp: sampler;
 
 const SWE_G: f32 = 9.81;
 
@@ -466,23 +470,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   } else if (hasCoast) {
     // 7. Shallow coastal ocean (additive layer on top of coastalWaveState shoreline/seawall/pier reflections):
     //    Respects coastalShelter rawTransmit strictly so sheltered harbors stay completely calm and undisturbed,
-    //    while exposed surf zones gain subtle physical shallow-water diffraction & swash detail without fighting coastalWaveState.
-    let exposure = smoothstep(0.32, 0.82, rawTransmit);
+    //    while exposed surf zones drive physical shoaling surges, rock clapotis, and real seaward backwash velocity (u, v).
+    let exposure = smoothstep(0.32, 0.80, rawTransmit);
     let p = (vec2f(q) + 0.5 - vec2f(size) * 0.5) * dx + sweU.domain.xy;
     let swellDir = sweU.forcing.zw;
-    let hs = clamp(sweU.seaParams.x, 0.0, 3.2) * exposure;
+    let hs = clamp(sweU.seaParams.x, 0.0, 3.6) * exposure;
     let k0 = sweU.seaParams.y;
     let omega = sweU.seaParams.z;
     let phase = dot(p, swellDir) * k0 - t * omega;
-    let targetAmp = min(0.26, hs * 0.13);
+    let targetAmp = min(0.54, hs * 0.26);
     let targetEta = targetAmp * sin(phase);
-    let cOrb = sqrt(SWE_G * clamp(h0, 0.2, 6.0));
+    let cOrb = sqrt(SWE_G * clamp(h0, 0.25, 6.5));
     let targetU = (SWE_G / max(cOrb, 1.0)) * targetEta * swellDir.x;
     let targetV = (SWE_G / max(cOrb, 1.0)) * targetEta * swellDir.y;
-    // Drive gently at outer shoaling rim (h0 in 3.0..13 m) ONLY where exposed to open sea
-    let driveBand = smoothstep(3.0, 7.5, h0) * (1.0 - smoothstep(10.5, 16.0, h0)) * exposure * select(1.0, 0.0, nearSolid);
+    // Drive at outer shoaling rim (h0 in 2.4..13 m) ONLY where exposed to open sea
+    let driveBand = smoothstep(2.2, 6.5, h0) * (1.0 - smoothstep(10.5, 16.0, h0)) * exposure * select(1.0, 0.0, nearSolid);
     if (driveBand > 0.01 && hs > 0.08) {
-      let kDrive = 1.0 - exp(-1.35 * driveBand * dt);
+      let kDrive = 1.0 - exp(-1.55 * driveBand * dt);
       etaNew = mix(etaNew, targetEta, kDrive);
       uNew = mix(uNew, targetU, kDrive);
       vNew = mix(vNew, targetV, kDrive);
@@ -490,14 +494,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Sheltered harbors & deep open ocean damp smoothly to zero so coastalWaveState & surfaceWaves shine cleanly
     let shelterDamp = 1.0 - exposure;
     let deepDamp = smoothstep(11.0, 18.0, h0);
-    let dampRate = mix(0.32, 3.4, max(deepDamp, shelterDamp * 0.85));
+    let dampRate = mix(0.20, 3.4, max(deepDamp, shelterDamp * 0.88));
     etaNew *= exp(-dampRate * dt);
-    let velDamp = exp(-mix(0.20, 3.6, max(deepDamp, shelterDamp * 0.65)) * dt);
+    let velDamp = exp(-mix(0.14, 3.6, max(deepDamp, shelterDamp * 0.70)) * dt);
     uNew *= velDamp;
     vNew *= velDamp;
     // Never pull shallow coastal water troughs below the shallow sandy harbor floor
     if (h0 > 0.05) {
-      let minEta = -min(0.28, h0 * mix(0.14, 0.36, exposure));
+      let minEta = -min(0.42, h0 * mix(0.14, 0.44, exposure));
       etaNew = max(etaNew, minEta);
     }
   }
@@ -513,7 +517,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
 
   // Clamp physical bounds for guaranteed stability
-  etaNew = clamp(etaNew, -0.65, 0.65);
+  etaNew = clamp(etaNew, -0.85, 0.95);
   let velMag = length(vec2f(uNew, vNew));
   if (velMag > 5.0) {
     let sc = 5.0 / velMag;
@@ -544,33 +548,96 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     isRiver
   );
   // Shallow ocean wave breaking ONLY on genuinely exposed surf coasts (rawTransmit > 0.32)
-  let breakRatio = select(0.0, max(0.0, etaNew) / max(h0, 0.24), !isRiver && h0 > -0.10 && h0 < 3.8);
+  let breakRatio = select(0.0, max(0.0, etaNew) / max(h0, 0.24), !isRiver && h0 > -0.15 && h0 < 4.2);
   let surfBreak = select(
     0.0,
-    (smoothstep(0.34, 0.78, breakRatio) + smoothstep(0.32, 0.72, slopeMag) * smoothstep(3.8, 0.35, h0)) * exposureFoam,
-    !isRiver && h0 > -0.20 && h0 < 4.2
+    (smoothstep(0.28, 0.72, breakRatio) + smoothstep(0.26, 0.68, slopeMag) * smoothstep(4.2, 0.30, h0)) * exposureFoam,
+    !isRiver && h0 > -0.25 && h0 < 4.6
   );
 
-  let foamGen = (pierCollar * 1.95 + shoulderShear * 1.45 + surfBreak * 2.2) * dt;
-  let foamDecay = select(0.48, 0.46, isRiver);
+  let foamGen = (pierCollar * 1.95 + shoulderShear * 1.45 + surfBreak * 2.4) * dt;
+  let foamDecay = select(0.44, 0.46, isRiver);
   foamNew = clamp(foamNew * exp(-foamDecay * dt) + foamGen, 0.0, 1.0);
   // Calm sheltered harbors and deep open sea clear foam cleanly
   if (!isRiver && (h0 > 12.0 || exposureFoam < 0.05)) { foamNew *= exp(-3.5 * dt); }
 
-  // 9. Tier 3 ballistic spray mist: ONLY genuine exposed open-coast crashing surf breakers!
-  //    Never spawn smoke-card spray billboards at river bridge piers or calm sheltered harbor docks.
-  if (emitSpray && !isRiver && rawTransmit > 0.48 && surfBreak > 0.68 && h0 > 0.05 && h0 < 2.2) {
+  // 9. Tier 3 GPU 3D curling breaker lips & explosive rock/cliff/seawall crash emitters:
+  //    Synchronized with COASTAL_WAVE_CORE's shoaling/clapotis wave phase + live SWE energy!
+  //    Strictly gated to exposed coasts (rawTransmit > 0.36) so calm harbors and river piers stay serene.
+  if (emitSpray && hasCoast && !isRiver && rawTransmit > 0.36 && h0 > -2.2 && h0 < 8.5) {
     let p = (vec2f(q) + 0.5 - vec2f(size) * 0.5) * dx + sweU.domain.xy;
-    let seed = sweHash(q, u32(t * 60.0));
-    if (seed > 0.93) {
-      let slot = atomicAdd(&sprayCount, 1u);
-      if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
-        let energy = clamp(surfBreak * exposureFoam, 0.35, 1.25);
-        let upVel = mix(1.1, 2.8, clamp(energy * 0.7, 0.0, 1.0));
-        spraySpawns[slot] = SweSpraySpawn(
-          vec4f(p.x, waterY + etaNew, p.y, energy),
-          vec4f(uNew, vNew, upVel, 1.0)
-        );
+    let offC = abs(p - sweU.coastalWin.xy);
+    let inCoast = 1.0 - smoothstep(sweU.coastalWin.z - 220.0, sweU.coastalWin.z - 20.0, max(offC.x, offC.y));
+    let slSample = textureSampleLevel(coastalSlope, coastalSamp, p / max(sweU.coastalWin.w, 1.0), 0.0);
+    let gx = slSample.y * inCoast;
+    let gz = slSample.z * inCoast;
+    let gLen = length(vec2f(gx, gz));
+    let gFine = max(gLen, slSample.w * inCoast);
+    let bedSmooth = mix(-40.0, slSample.x, inCoast);
+    let hsCoast = clamp(sweU.seaParams.x + sweU.seaParams.w * 0.08, 0.0, 4.2);
+    if (inCoast > 0.2 && hsCoast > 0.32 && gFine > 0.015) {
+      let swellDir = normalize(sweU.forcing.zw + vec2f(1e-5, 0.0));
+      let shoreDir = select(swellDir, vec2f(gx, gz) / max(gLen, 1e-4), gLen > 0.0015);
+      let onshoreAlign = clamp(dot(swellDir, shoreDir) * 0.72 + 0.45, 0.0, 1.0);
+      let exposure = clamp(rawTransmit * (0.25 + 0.75 * onshoreAlign), 0.0, 1.0);
+      let rockMask = smoothstep(0.16, 0.34, gFine);
+      let isRockOrWall = (rockMask > 0.42 || (obsProx > 0.30 && rawTransmit > 0.42));
+      let k0 = sweU.seaParams.y;
+      let omega = sweU.seaParams.z;
+      let frameSeed = u32(t * 60.0);
+      let seed = sweHash(q, frameSeed);
+      if (isRockOrWall && h0 > -1.8 && h0 < 7.8 && exposure > 0.28) {
+        // Steep rocky cliff, coastal headland, boulder shelf or exposed seawall vertical crash!
+        // Uses spatially constant swellDir (never dot(p, shoreDir)) so distant cliffs stay moire-free.
+        let kR = clamp(k0 * 1.12, 0.06, 0.115);
+        let omegaR = omega * 1.05;
+        let psiIn = dot(p, swellDir) * kR - t * omegaR;
+        let crestHit = smoothstep(0.42, 0.95, cos(psiIn - 0.12));
+        let wallZone = smoothstep(7.6, 0.45, h0) * smoothstep(-1.6, 0.15, h0);
+        let rockEnergy = clamp((crestHit * 0.92 + surfBreak * 0.45) * exposure * wallZone * clamp(hsCoast / 1.15, 0.42, 1.65), 0.0, 1.6);
+        if (rockEnergy > 0.35 && seed > 0.985) {
+          let slot = atomicAdd(&sprayCount, 1u);
+          if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
+            let upVel = mix(2.6, 6.2, clamp(rockEnergy * 0.68, 0.0, 1.0));
+            let ampM = clamp(0.55 + hsCoast * 0.40 * rockEnergy, 0.55, 1.75);
+            let widthM = clamp(2.2 + hsCoast * 1.15, 2.2, 5.2);
+            // Spray rebounds slightly seaward (-shoreDir) and arches skyward up the cliff wall
+            let vx = uNew * 0.30 - shoreDir.x * (0.95 + rockEnergy * 1.35);
+            let vz = vNew * 0.30 - shoreDir.y * (0.95 + rockEnergy * 1.35);
+            spraySpawns[slot] = SweSpraySpawn(
+              vec4f(p.x, waterY + max(0.0, etaNew) + 0.12, p.y, rockEnergy),
+              vec4f(vx, vz, upVel, 2.0),
+              vec4f(shoreDir.x, shoreDir.y, ampM, widthM)
+            );
+          }
+        }
+      } else if (!isRockOrWall && h0 > 0.30 && h0 < 4.2 && exposure > 0.25) {
+        // Sandy / gentle beach plunging curling wave barrel & breaking lip!
+        let hSmooth = max(0.0, -bedSmooth);
+        let breakDepth = clamp(1.4 + 1.42 * hsCoast * exposure, 1.6, 6.2);
+        let plungeWin = smoothstep(breakDepth * 1.38, breakDepth * 0.72, hSmooth) * smoothstep(0.28, breakDepth * 0.48, hSmooth);
+        let hNorm = clamp(hSmooth / 16.0, 0.0, 1.0);
+        let dragLag = 4.8 * (1.0 - rockMask) * (1.0 - sqrt(hNorm + 0.014));
+        let psi = dot(p, swellDir) * k0 + dragLag - t * omega;
+        let theta = psi - 0.85 * cos(psi);
+        let lipHit = smoothstep(0.68, 0.97, cos(theta - 0.34));
+        let curlEnergy = clamp((lipHit * plungeWin * 0.95 + surfBreak * 0.45) * exposure * clamp(hsCoast / 1.2, 0.35, 1.4), 0.0, 1.4);
+        if (curlEnergy > 0.38 && seed > 0.989) {
+          let slot = atomicAdd(&sprayCount, 1u);
+          if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
+            let cPhase = sqrt(SWE_G * clamp(hSmooth, 0.4, 3.8));
+            let vx = shoreDir.x * cPhase * 0.78 + uNew * 0.25;
+            let vz = shoreDir.y * cPhase * 0.78 + vNew * 0.25;
+            let upVel = mix(1.2, 2.9, clamp(curlEnergy * 0.65, 0.0, 1.0));
+            let ampM = clamp(0.32 + hsCoast * 0.24 * curlEnergy, 0.32, 0.96);
+            let widthM = clamp(2.8 + hsCoast * 1.45, 2.8, 6.2);
+            spraySpawns[slot] = SweSpraySpawn(
+              vec4f(p.x, waterY + max(0.0, etaNew) + ampM * 0.16, p.y, curlEnergy),
+              vec4f(vx, vz, upVel, 1.0),
+              vec4f(shoreDir.x, shoreDir.y, ampM, widthM)
+            );
+          }
+        }
       }
     }
   }
