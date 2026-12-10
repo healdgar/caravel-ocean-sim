@@ -606,27 +606,36 @@ struct EffectVertex {
   var tear = 0.35;
 
   if (isCurl) {
-    // Continuous chunky volumetric water masses churning directly out of the bent ocean bow shoulder!
+    // Physical glassy-rolling to frothy-breaking bow shoulder mixture!
+    // Early/inner roll (uPhase < 0.45) stays smooth, coherent, glassy mirror-reflective curling water;
+    // outer overturning lip (uPhase > 0.48) & brisk wave surge shear into chunky translucent whitewater!
     strength = -s.velocity.w;
     let R = clamp(s.axis.w, 0.10, 0.52);
-    let cycleRate = 1.65 + h0 * 0.95;
+    let cycleRate = 1.45 + h0 * 0.85;
     let uPhase = fract(s.origin.w * cycleRate + h1 + f32(chunkIdx) * 0.17);
     let env = sin(uPhase * 3.14159265);
     let along = (h2 - 0.5) * s.tangent.w * 2.15;
-    // Rooted directly inside the bent ocean crest (zero gap!) rolling outward 0.06..0.72 m
-    let outThrow = (0.06 + uPhase * (0.85 + 0.50 * h3)) * R * 1.60;
-    let upArc = -0.04 + sin(uPhase * 3.14159265) * R * (0.72 + 0.38 * h4) - uPhase * uPhase * R * 0.34;
-    let aftDrift = -uPhase * R * 0.48;
+    // Rooted flush in the bent ocean crest, rolling smoothly outward 0.12..0.82 m
+    let outThrow = (0.14 + uPhase * (0.90 + 0.52 * h3)) * R * 1.62;
+    let upArc = -0.05 + sin(uPhase * 3.14159265) * R * (0.68 + 0.36 * h4) - uPhase * uPhase * R * 0.32;
+    let aftDrift = -uPhase * R * 0.55;
     center = s.origin.xyz + hullTang * (along + aftDrift) + outDir * outThrow + vec3f(0.0, upArc, 0.0);
-    // Bounding box half-extents (~1.8x larger than SDF core radius so organic liquid tendrils never clip!)
-    let baseR = R * sizeTier * (0.72 + 0.72 * env) * (0.82 + 0.36 * h3) * 1.65;
-    axes = vec3f(baseR * (1.35 + 0.30 * h0), baseR * (0.78 + 0.24 * h4), baseR * (0.98 + 0.25 * h2));
+    let baseR = R * sizeTier * (0.68 + 0.68 * env) * (0.82 + 0.36 * h3) * 1.60;
+    // Physical Weber-like breakup: smooth elongated glassy rolling tongue at launch,
+    // breaking into chunky irregular froth along the outer overturning ridge & higher wave surge!
+    let breakStage = smoothstep(0.30, 0.82, uPhase + select(0.0, 0.18, chunkIdx >= 4u));
+    let speedAeration = clamp(strength * 0.65, 0.25, 1.0);
+    axes = vec3f(
+      baseR * mix(1.88, 1.32, breakStage) * (0.88 + 0.24 * h0),
+      baseR * mix(0.56, 0.78, breakStage) * (0.88 + 0.24 * h4),
+      baseR * (0.94 + 0.26 * h2)
+    );
     lifeFrac = uPhase;
-    foamBias = clamp(0.24 + uPhase * 0.56 + select(0.0, 0.18, chunkIdx >= 4u), 0.0, 1.0);
-    boil = uPhase * 3.2 + s.origin.w * 1.4;
-    tear = clamp(0.25 + uPhase * 0.65, 0.0, 1.0);
+    foamBias = clamp(0.06 + breakStage * 0.80 * speedAeration, 0.0, 0.94);
+    boil = uPhase * 3.0 + s.origin.w * 1.3;
+    tear = clamp(0.08 + breakStage * 0.78 * speedAeration, 0.08, 0.92);
   } else {
-    // Detached wave-impact chunky volumetric liquid bursts arcing heavily off the bow flare!
+    // Detached wave-impact bursts: launch as coherent glossy water sheets, then shatter mid-arc into chunky froth!
     strength = s.axis.w;
     let life = max(s.velocity.w, 0.01);
     lifeFrac = clamp(s.origin.w / life, 0.0, 1.0);
@@ -640,9 +649,10 @@ struct EffectVertex {
     let sizeEnv = smoothstep(0.0, 0.12, lifeFrac) * (1.0 - smoothstep(0.66, 1.0, lifeFrac));
     let baseR = clamp((0.12 + sqrt(strength) * 0.20) * sizeTier * (0.78 + 0.44 * h2), 0.10, 0.52) * (0.70 + 0.30 * sizeEnv);
     axes = vec3f(baseR * (1.28 + 0.30 * h0), baseR * (0.86 + 0.28 * h4), baseR * (1.00 + 0.28 * h3));
-    foamBias = clamp(0.28 + lifeFrac * 0.58 + select(0.0, 0.18, chunkIdx >= 4u), 0.0, 1.0);
+    let shatterStage = smoothstep(0.18, 0.72, lifeFrac + select(0.0, 0.16, chunkIdx >= 4u));
+    foamBias = clamp(0.12 + shatterStage * 0.80, 0.0, 0.95);
     boil = tFlight * 3.8 + h1 * 4.0;
-    tear = clamp(0.28 + lifeFrac * 0.72, 0.0, 1.0);
+    tear = clamp(0.12 + shatterStage * 0.82, 0.12, 0.95);
   }
 
   let cubePos = liquidChunkCubePos(localVi);
@@ -749,9 +759,11 @@ fn sprayLight(p: vec3f) -> vec3f {
   body += F.sssCol.rgb * sunE * sssWeight;
   let liquidCol = body * (1.0 - Fr) + refl * Fr + spec;
 
-  // High-contrast wet-water vs aerated whitewater foam marbling: dark glossy translucent liquid pockets with crisp white froth!
-  let ridgeFoam = clamp(o.dirFoam.z * 0.48 + max(N.y, 0.0) * 0.22 + hit.turb * 0.68, 0.0, 1.0);
-  let foamMask = smoothstep(0.42, 0.80, ridgeFoam);
+  // True glassy-rolling to frothy-chunk mixture: when foamBias is low (< 0.25), water stays pure glossy
+  // mirror-reflective translucent liquid; as foamBias rises, turbulent ridges froth crisply with sunlit whitewater!
+  let aeration = clamp(o.dirFoam.z, 0.0, 1.0);
+  let ridgeFoam = clamp(aeration * 0.76 + max(N.y, 0.0) * 0.18 * aeration + hit.turb * mix(0.14, 0.72, aeration), 0.0, 1.0);
+  let foamMask = smoothstep(0.38, 0.78, ridgeFoam) * smoothstep(0.08, 0.34, aeration);
   let foamAlb = vec3f(0.84, 0.88, 0.92) * (0.72 + 0.34 * clamp(hit.turb * 0.75 + 0.5, 0.0, 1.0));
   let foamAmb = skyHemi * 1.0 + skyUp * 0.3;
   let foamAmbN = mix(foamAmb, vec3f(dot(foamAmb, vec3f(0.2126, 0.7152, 0.0722))), 0.82);
@@ -759,12 +771,14 @@ fn sprayLight(p: vec3f) -> vec3f {
   let foamLit = foamAlb * ((sunE * (0.12 + 0.42 * NdL + 0.18 * toSun) + moonE * 0.28) * 0.32 + foamAmbN * 1.48);
   let color = mix(liquidCol, foamLit, foamMask * 0.94);
 
-  let lifeFade = smoothstep(0.0, 0.14, o.data.y) * (1.0 - smoothstep(0.64, 1.0, o.data.y));
+  let lifeFracVal = o.data.y;
+  let lifeFade = smoothstep(0.0, 0.14, lifeFracVal) * (1.0 - smoothstep(0.64, 1.0, lifeFracVal));
   let distFade = 1.0 - smoothstep(145.0, 245.0, dist);
-  // Genuine liquid translucency: clear glossy water pockets (alpha 0.32..0.62) contrasting with crisp frothy crests (0.86..0.94)
-  let beerAlpha = 1.0 - exp(-mix(0.45, 2.25, hit.thickness) * mix(0.75, 1.65, foamMask));
-  let optDens = clamp(max(beerAlpha, Fr * 0.58 + foamMask * 0.68), 0.22, 0.94);
-  let alpha = clamp(hit.cov * optDens * lifeFade * distFade * smoothstep(0.04, 0.28, o.data.x) * I.motion.y, 0.0, 0.94);
+  // Soft silhouette melt on un-foamed glassy water prevents "outlined bubble" rings so glassy rolls blend seamlessly!
+  let rimMelt = smoothstep(0.0, 0.34, NdV + foamMask * 0.48);
+  let beerAlpha = 1.0 - exp(-mix(0.42, 2.25, hit.thickness) * mix(0.72, 1.68, foamMask));
+  let optDens = clamp(max(beerAlpha, Fr * mix(0.36, 0.62, foamMask) + foamMask * 0.72), 0.18, 0.94);
+  let alpha = clamp(hit.cov * rimMelt * optDens * lifeFade * distFade * smoothstep(0.04, 0.28, o.data.x) * I.motion.y, 0.0, 0.94);
   if (alpha <= 0.004) { return vec4f(0.0); }
   return vec4f(color * alpha, alpha);
 }

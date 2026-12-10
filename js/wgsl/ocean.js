@@ -142,8 +142,22 @@ struct VSOut {
     bowRollXZ = outDir * clamp(wkV.x * 1.15 * crestGain, 0.0, 0.56);
     bowWaveY += clamp(wkV.x * wkV.x * 1.15 + wkV.w * wkV.x * 0.55, 0.0, 0.52);
   }
-  let finalXZ = displacedXZ + bowRollXZ;
-  ${coast && surfaceWaves ? 'let sweCoastV = (1.0 - smoothstep(5.0, 14.0, max(0.0, -cws.bed))) * smoothstep(0.22, 1.35, max(0.0, -cws.bed)) * smoothstep(0.18, 0.72, cws.swellScale); disp.y += bowWaveY + shallowWaterAt(finalXZ).x * sweCoastV;' : 'disp.y += bowWaveY;'}
+  var finalXZ = displacedXZ + bowRollXZ;
+  ${coast && surfaceWaves ? `let sweCoastV = (1.0 - smoothstep(12.0, 26.0, max(0.0, -cws.bed))) * smoothstep(0.15, 1.10, max(0.0, -cws.bed)) * smoothstep(0.16, 0.68, cws.swellScale);
+  let sweV = shallowWaterAt(finalXZ);
+  var rockWaveY = sweV.x * sweCoastV;
+  if (sweCoastV > 0.02 && sweV.x > 0.025) {
+    let sdx = max(SW.nearDomain.w, 0.5);
+    let sgx = (shallowWaterAt(finalXZ + vec2f(sdx, 0.0)).x - shallowWaterAt(finalXZ - vec2f(sdx, 0.0)).x) / (2.0 * sdx);
+    let sgz = (shallowWaterAt(finalXZ + vec2f(0.0, sdx)).x - shallowWaterAt(finalXZ - vec2f(0.0, sdx)).x) / (2.0 * sdx);
+    let sgMag = length(vec2f(sgx, sgz));
+    let sOut = select(vec2f(0.0), -vec2f(sgx, sgz) / max(sgMag, 0.05), sgMag > 0.02);
+    let sGain = smoothstep(0.025, 0.36, sweV.x) * sweCoastV;
+    // Unified obstacle mesh bending: rocks, headlands & piers bend the real 6.25cm ocean mesh identically to a ship bow!
+    finalXZ += sOut * clamp(sweV.x * 0.85 * sGain, 0.0, 0.42);
+    rockWaveY += clamp(sweV.x * sweV.x * 0.95 * sweCoastV, 0.0, 0.42);
+  }
+  disp.y += bowWaveY + rockWaveY;` : 'disp.y += bowWaveY;'}
   let world = vec3f(finalXZ.x, disp.y, finalXZ.y);
   o.rel = world - F.camPos.xyz;
   o.pos = F.viewProj * vec4f(o.rel, 1.0);
@@ -223,23 +237,31 @@ fn foamPattern(xz: vec2f, t: f32) -> f32 {
   var wkC = vec4f(0.0);
   var sweCoastFoam = 0.0;
   var sweCoastVel = vec2f(0.0);
+  var sweCoastEta = 0.0;
   if (dist < 360.0) {
     wkC = wakeAt(wp);
     let rawWakeSlope = vec2f(wakeAt(wp + vec2f(dx, 0)).x - wakeAt(wp - vec2f(dx, 0)).x, wakeAt(wp + vec2f(0, dx)).x - wakeAt(wp - vec2f(0, dx)).x) / (2.0 * dx);
     // Match the steepened curling bow shoulder slope so sunset/sky reflections and sun glitter bend naturally over the crest!
     let bowSteep = 1.0 + clamp(max(0.0, wkC.x) * 1.85 + max(0.0, wkC.w) * 0.45, 0.0, 1.45);
     wakeSlope = rawWakeSlope * bowSteep;
-    ${coast && surfaceWaves ? `let sweCoastW = (1.0 - smoothstep(5.0, 14.0, max(0.0, -cws.bed))) * smoothstep(0.22, 1.35, max(0.0, -cws.bed)) * smoothstep(0.18, 0.72, cws.swellScale);
+    ${coast && surfaceWaves ? `let sweCoastW = (1.0 - smoothstep(12.0, 26.0, max(0.0, -cws.bed))) * smoothstep(0.15, 1.10, max(0.0, -cws.bed)) * smoothstep(0.16, 0.68, cws.swellScale);
     if (sweCoastW > 0.01 && SW.step.w > 1.5) {
       let sdx = max(SW.nearDomain.w, 0.45);
       let sweC = shallowWaterAt(wp);
       let sweX = shallowWaterAt(wp + vec2f(sdx, 0.0)).x - shallowWaterAt(wp - vec2f(sdx, 0.0)).x;
       let sweZ = shallowWaterAt(wp + vec2f(0.0, sdx)).x - shallowWaterAt(wp - vec2f(0.0, sdx)).x;
-      wakeSlope += (vec2f(sweX, sweZ) / (2.0 * sdx)) * sweCoastW;
+      let rockSteep = 1.0 + clamp(max(0.0, sweC.x) * 1.65, 0.0, 1.20);
+      wakeSlope += (vec2f(sweX, sweZ) / (2.0 * sdx)) * sweCoastW * rockSteep;
       sweCoastFoam = clamp(sweC.w * sweCoastW, 0.0, 1.0);
       sweCoastVel = sweC.yz * sweCoastW;
+      sweCoastEta = max(0.0, sweC.x) * sweCoastW;
     }` : ''}
   }
+  // Smooth, glassy stretched water on the rising throat of bow shoulders, concave beach walls, and oblique rock-parting waves:
+  // accelerating coherent liquid damps short capillary ripple variance so sky/sunset reflections gleam like liquid glass!
+  let bowGlass = smoothstep(0.03, 0.28, wkC.x) * (1.0 - smoothstep(0.28, 0.72, wkC.w));
+  ${coast ? 'let coastGlass = max(smoothstep(0.10, 0.52, cws.curlPhase) * (1.0 - smoothstep(0.18, 0.52, cws.breakFoam)), smoothstep(0.04, 0.28, sweCoastEta) * (1.0 - smoothstep(0.22, 0.62, sweCoastFoam))); let glassyStretch = clamp(max(bowGlass, coastGlass), 0.0, 1.0);' : 'let glassyStretch = clamp(bowGlass, 0.0, 1.0);'}
+  cov *= mix(1.0, 0.34, glassyStretch);
   // the rings of the rain's drops near the eye; beyond, its pitting rides the unresolved variance (F.waterCol.w)
   var sl = vec2f(s.x / jx, s.y / jz) + wakeSlope + rainRings(wp, rainWeather().z, F.reserved.w, length(ddxz) + length(ddyz));
   ${coast?'sl = coastalRefractSlope(xz, sl, cws) + cws.extraSlope;':''}
@@ -376,8 +398,9 @@ ${OCEAN_HULL_MASK}
   foamMask = max(foamMask, smoothstep(0.55,0.95,fwl.g)*smoothstep(0.35,0.75,pat)*0.85*F.foamP.z);
   foamMask = max(foamMask, fresh*smoothstep(0.28,0.68,pat)*0.8*F.foamP.z);
   foamMask = max(foamMask,cover*0.22*smoothstep(0.3,0.75,pat));
-  let bowCrestCell = smoothstep(0.14, 0.56, wkC.x + wkC.w * 0.72) * smoothstep(0.24, 0.78, pat * 0.60 + bub * 0.40);
-  foamMask = max(foamMask, bowCrestCell * 0.82);
+  // Keep inner rising bow shoulder glassy; concentrate frothy breaking foam along the outer overturning ridge!
+  let bowCrestCell = smoothstep(0.26, 0.74, wkC.w * 0.85 + max(0.0, wkC.x - 0.14) * 0.90) * smoothstep(0.26, 0.78, pat * 0.60 + bub * 0.40);
+  foamMask = max(foamMask, bowCrestCell * 0.80);
   ${coast ? 'let shoreCell = smoothstep(0.18, 0.78, pat * 0.60 + bub * 0.40); foamMask = max(foamMask, shoreBreak * mix(shoreCell * 0.62, 0.28 + 0.72 * shoreCell, shoreBreak));' : ''}
   // submerged bubbles brighten and tint the water just beneath foam
   body += F.sssCol.rgb * (waterSun * 0.05 + ambient * 0.35) * clamp(cover, 0.0, 1.0);

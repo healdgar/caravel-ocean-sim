@@ -273,8 +273,8 @@ export async function createShallowWater({
   const obstacleBuf = device.createBuffer({ label: 'swe obstacles', size: maxObs * 32, usage: B.STORAGE | B.COPY_DST });
   const reachBuf = device.createBuffer({ label: 'swe reaches', size: maxReaches * 48, usage: B.STORAGE | B.COPY_DST });
   const hullBuf = device.createBuffer({ label: 'swe hulls', size: maxHulls * 32, usage: B.STORAGE | B.COPY_DST });
-  const sprayCountBuf = device.createBuffer({ label: 'swe spray spawn count', size: 4, usage: B.STORAGE | B.COPY_DST });
-  const spraySpawnBuf = device.createBuffer({ label: 'swe spray spawns', size: maxSpawns * 48, usage: B.STORAGE | B.COPY_DST });
+  const sprayCountBuf = device.createBuffer({ label: 'swe spray spawn count', size: 4, usage: B.STORAGE | B.COPY_DST | B.COPY_SRC });
+  const spraySpawnBuf = device.createBuffer({ label: 'swe spray spawns', size: maxSpawns * 48, usage: B.STORAGE | B.COPY_DST | B.COPY_SRC });
   const sprayParticleBuf = device.createBuffer({
     label: 'swe spray particles',
     size: SURF_SPRAY_COUNT * SURF_SPRAY_STRIDE,
@@ -321,6 +321,15 @@ export async function createShallowWater({
   });
   device.queue.writeTexture({ texture: fbSlopeTex }, new Uint16Array([0xd100, 0, 0, 0]), { bytesPerRow: 8 }, [1, 1]);
   const fbCoastSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
+  // Fallback 1x1 terrain DEM resources when no coastal terrain is bound (e.g. isolated river-pier tests)
+  const fbLandUBO = device.createBuffer({ label: 'swe fallback land', size: 16, usage: B.UNIFORM | B.COPY_DST });
+  device.queue.writeBuffer(fbLandUBO, 0, new Float32Array([0, 0, 1000, 0]));
+  const fbElevTex = device.createTexture({ label: 'swe fallback elevation', size: [1, 1], format: 'r32float', usage: T.TEXTURE_BINDING | T.COPY_DST });
+  device.queue.writeTexture({ texture: fbElevTex }, new Float32Array([-40]), { bytesPerRow: 4 }, [1, 1]);
+  const fbNearDomain = device.createBuffer({ label: 'swe fallback near domain', size: 32, usage: B.UNIFORM | B.COPY_DST });
+  device.queue.writeBuffer(fbNearDomain, 0, new Float32Array([0, 0, 1000, 0, 1, 0, 0, 0]));
+  const fbNearElev = device.createBuffer({ label: 'swe fallback near elev', size: 4, usage: B.STORAGE | B.COPY_DST });
+  device.queue.writeBuffer(fbNearElev, 0, new Float32Array([-40]));
 
   // 2D write views directly into Layer 2 of surfaceWaves's ping-pong 2d-array textures!
   const layer2Views = [0, 1].map((i) =>
@@ -331,6 +340,11 @@ export async function createShallowWater({
   let coastalShelterView = fbCoastTex.createView();
   let coastalSlopeView = fbSlopeTex.createView();
   let coastalSampler = fbCoastSamp;
+  let landUBO = fbLandUBO;
+  let elevView = fbElevTex.createView();
+  let nearDomainBuf = fbNearDomain;
+  let nearElevBuf = fbNearElev;
+  let hasDEM = false;
   const buildEnvGroup = () => device.createBindGroup({
     label: 'swe env group',
     layout: envPipe.getBindGroupLayout(0),
@@ -343,6 +357,10 @@ export async function createShallowWater({
       { binding: 5, resource: { buffer: hullBuf } },
       { binding: 6, resource: sweEnvView },
       { binding: 7, resource: sweWaterYView },
+      { binding: 8, resource: { buffer: landUBO } },
+      { binding: 9, resource: elevView },
+      { binding: 10, resource: { buffer: nearDomainBuf } },
+      { binding: 11, resource: { buffer: nearElevBuf } },
     ],
   });
   let envGroup = buildEnvGroup();
@@ -455,11 +473,24 @@ export async function createShallowWater({
     const nextShelterView = coastalField?.shelterView ?? coastalField?.shelterTex?.createView?.() ?? null;
     const nextSlopeView = coastalField?.slopeView ?? coastalField?.slopeTex?.createView?.() ?? null;
     const nextSamp = coastalField?.sampler ?? fbCoastSamp;
+    const ts = coastalField?.terrainSources ?? null;
+    const nextLand = ts?.land ?? fbLandUBO;
+    const nextElev = ts?.elevationView ?? fbElevTex.createView();
+    const nextNearDom = ts?.nearDomain ?? fbNearDomain;
+    const nextNearEl = ts?.nearElevation ?? fbNearElev;
     hasCoast = Boolean(nextShelterView);
-    if (nextShelterView !== coastalShelterView || nextSlopeView !== coastalSlopeView || nextSamp !== coastalSampler) {
+    hasDEM = Boolean(ts?.land && ts?.elevationView && ts?.nearDomain && ts?.nearElevation);
+    if (
+      nextShelterView !== coastalShelterView || nextSlopeView !== coastalSlopeView || nextSamp !== coastalSampler ||
+      nextLand !== landUBO || nextElev !== elevView || nextNearDom !== nearDomainBuf || nextNearEl !== nearElevBuf
+    ) {
       coastalShelterView = nextShelterView ?? fbCoastTex.createView();
       coastalSlopeView = nextSlopeView ?? fbSlopeTex.createView();
       coastalSampler = nextSamp;
+      landUBO = nextLand;
+      elevView = nextElev;
+      nearDomainBuf = nextNearDom;
+      nearElevBuf = nextNearEl;
       envGroup = buildEnvGroup();
       stepGroups = buildStepGroups();
     }
@@ -574,7 +605,7 @@ export async function createShallowWater({
 
     // Both words cross to the GPU as f32s, which hold whole numbers exactly only under 2^24: 20 bits and 18.
     const packedCounts = (activeObsCount & 1023) | ((activeReachCount & 1023) << 10);
-    const baseFlags = (nearCoast ? 2 : 0) | (activeReachCount > 0 ? 4 : 0) | ((activeHullCount & 1023) << 8);
+    const baseFlags = (nearCoast ? 2 : 0) | (activeReachCount > 0 ? 4 : 0) | (hasDEM ? 16 : 0) | ((activeHullCount & 1023) << 8);
     const k0 = SWE_CLAMP((2 * Math.PI) / Math.max(30, swellLen), 0.045, 0.14);
     const omega = SWE_CLAMP(Math.sqrt(9.81 * k0) * 1.45, 1.1, 2.2);
     const sdLen = Math.hypot(swellDir[0], swellDir[1]) || 1;
@@ -659,12 +690,13 @@ export async function createShallowWater({
   function destroy() {
     if (destroyed) return;
     destroyed = true;
-    for (const b of [envUniform, ...stepUniforms, sprayControlBuf, obstacleBuf, reachBuf, hullBuf, sprayCountBuf, spraySpawnBuf, sprayParticleBuf, curlSheetBuf]) b.destroy();
-    for (const t of [sweEnvTex, sweWaterYTex, fbCoastTex, fbSlopeTex]) t.destroy();
+    for (const b of [envUniform, ...stepUniforms, sprayControlBuf, obstacleBuf, reachBuf, hullBuf, sprayCountBuf, spraySpawnBuf, sprayParticleBuf, curlSheetBuf, fbLandUBO, fbNearDomain, fbNearElev]) b.destroy();
+    for (const t of [sweEnvTex, sweWaterYTex, fbCoastTex, fbSlopeTex, fbElevTex]) t.destroy();
   }
 
   return {
     stats,
+    buffers: { sprayCount: sprayCountBuf, spraySpawns: spraySpawnBuf },
     setWorld,
     reset,
     update,

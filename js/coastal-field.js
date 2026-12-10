@@ -55,6 +55,7 @@ export async function createCoastalField({ device, computePipe, frameUBO, land, 
     slopeView,
     sampler,
     window: windowData,
+    terrainSources: { land, elevationView, nearDomain, nearElevation },
     // The ground changed: everything baked from it is stale.
     invalidate() { state.generation++; },
     // How clear this coast's shallows run, which the water's colour reads alongside the window.

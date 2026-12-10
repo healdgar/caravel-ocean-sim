@@ -79,31 +79,36 @@ fn liquidSmin(a: f32, b: f32, k: f32) -> f32 {
   return mix(b, a, h) - k * h * (1.0 - h);
 }
 
-// Curling, jagged multi-lobe 3D liquid volume inside [-1, 1]^3 with crisp turbulent tendrils & satellite droplets.
+// Curling multi-lobe 3D liquid volume inside [-1, 1]^3 supporting the FULL physical spectrum:
+//   - low tear (0.05..0.25): smooth, cohesive, glassy rolling liquid lip / bow curl / parting shoulder!
+//   - high tear (0.45..1.0): ragged, fractured chunky water lobes, crevices & tearing splash fingers!
 fn liquidChunkSDF(pIn: vec3f, seed: f32, tear: f32, boil: f32) -> vec2f {
-  // Subtle forward curling hook in local (+Z shore/outward, +Y up) so breaking crests physically pitch over!
-  let p = vec3f(pIn.x, pIn.y, pIn.z - pIn.y * pIn.y * 0.38 + pIn.y * 0.16);
+  // Stronger sleek forward curling arch in glassy rolling mode, relaxing into chaotic tumble as it shatters!
+  let archK = mix(0.54, 0.30, tear);
+  let p = vec3f(pIn.x, pIn.y, pIn.z - pIn.y * pIn.y * archK + pIn.y * mix(0.22, 0.12, tear));
   let ph = seed * 6.28318 + boil * 0.42;
-  let c0 = vec3f(0.06 * sin(ph), -0.06, 0.05 * cos(ph));
-  let c1 = vec3f(0.34 * cos(ph), 0.12 + 0.08 * sin(ph * 1.6), 0.18 * sin(ph));
-  let c2 = vec3f(-0.32 * cos(ph + 0.7), -0.05 + 0.10 * cos(ph * 1.3), -0.18 * sin(ph + 0.7));
-  let c3 = vec3f(0.14 * sin(ph * 2.1), 0.28, -0.16 * cos(ph * 1.9));
-  let c4 = vec3f(-0.18 * sin(ph * 1.5), 0.24, 0.22 * cos(ph * 2.3));
-  let c5 = vec3f(0.26 * sin(ph * 2.7), -0.20, 0.26 * cos(ph * 1.4));
-  let shrink = mix(0.94, 0.68, tear);
-  let d0 = length(p - c0) - 0.33 * shrink;
-  let d1 = length(p - c1) - 0.23 * shrink;
-  let d2 = length(p - c2) - 0.22 * shrink;
-  let d3 = length(p - c3) - 0.17 * shrink;
+  let c0 = vec3f(0.06 * sin(ph), -0.05, 0.05 * cos(ph));
+  let c1 = vec3f(0.32 * cos(ph), 0.10 + 0.08 * sin(ph * 1.6), 0.16 * sin(ph));
+  let c2 = vec3f(-0.30 * cos(ph + 0.7), -0.05 + 0.10 * cos(ph * 1.3), -0.16 * sin(ph + 0.7));
+  let c3 = vec3f(0.12 * sin(ph * 2.1), 0.26, -0.15 * cos(ph * 1.9));
+  let c4 = vec3f(-0.16 * sin(ph * 1.5), 0.22, 0.20 * cos(ph * 2.3));
+  let c5 = vec3f(0.24 * sin(ph * 2.7), -0.18, 0.24 * cos(ph * 1.4));
+  let shrink = mix(0.96, 0.68, tear);
+  let d0 = length(p - c0) - 0.35 * shrink;
+  let d1 = length(p - c1) - 0.24 * shrink;
+  let d2 = length(p - c2) - 0.23 * shrink;
+  let d3 = length(p - c3) - 0.18 * shrink;
   let d4 = length(p - c4) - 0.16 * shrink;
   let d5 = length(p - c5) - 0.14 * shrink;
-  // Tight smooth-min (k = 0.09..0.11) keeps crisp liquid creases and deep wet crevices between chunks!
-  var baseD = liquidSmin(liquidSmin(d0, d1, 0.11), liquidSmin(d2, d3, 0.10), 0.10);
-  baseD = liquidSmin(baseD, liquidSmin(d4, d5, 0.09), 0.09);
+  // Smooth continuous liquid union (k = 0.22) for glassy rolling water -> tight crevices (k = 0.09) for shattered chunks!
+  let kMain = mix(0.22, 0.10, tear);
+  let kSub = mix(0.18, 0.09, tear);
+  var baseD = liquidSmin(liquidSmin(d0, d1, kMain), liquidSmin(d2, d3, kSub), kSub);
+  baseD = liquidSmin(baseD, liquidSmin(d4, d5, kSub), kSub);
   let boxGuard = smoothstep(0.97, 0.56, length(pIn));
   let turb = liquidTurb3(p, seed, boil);
-  // Deep turbulent carving breaks smooth edges into ragged tearing liquid fingers & holes!
-  let disp = turb * mix(0.20, 0.32, tear) * boxGuard;
+  // Low tear = sleek smooth glassy liquid curve; high tear = jagged tearing watery chunks & tendrils!
+  let disp = turb * mix(0.055, 0.31, tear) * boxGuard;
   return vec2f(baseD - disp, turb);
 }
 

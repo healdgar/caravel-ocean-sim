@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // 2D GPU Shallow Water Equations (Saint-Venant) solver for river bridge piers, cutwaters,
-// harbor pilings/breakwaters, coastal shoaling/diffraction, beach swash, and breaking-surf spawn detection.
+// harbor pilings/breakwaters, exact sub-meter 3D rock/cliff diffraction & parting,
+// angled flat-on vertical rock jets, beach swash, and wave-scaled breaking-surf emitters.
 // Runs directly on Layer 2 of the ping-pong surfaceWaveTex array (zero extra texture bindings in water shaders).
+import { LAND_SAMPLING } from './terrain.js';
 
 export const SHALLOW_WATER_LIMITS = Object.freeze({
   obstacles: 256,
@@ -44,8 +46,8 @@ struct SweSpraySpawn {
 };
 `;
 
-// Pass A: Rasterize static coastal DEM bathymetry + river reaches + bridge piers/cutwaters/piles + moving hulls
-// into sweEnv (r = rest depth h0, g = ambient u0, b = ambient v0, a = solid obstacle mask in [0, 1]).
+// Pass A: Rasterize exact sub-meter 3D coastal DEM rock/cliff/beach bathymetry + river reaches +
+// bridge piers/cutwaters/piles + moving hulls into sweEnv (r = rest depth h0, g = u0, b = v0, a = obs mask).
 export const SHALLOW_WATER_ENV_WGSL = SHALLOW_WATER_TYPES + /* wgsl */ `
 @group(0) @binding(0) var<uniform> sweU: SweUniform;
 @group(0) @binding(1) var coastalShelter: texture_2d<f32>;
@@ -55,6 +57,11 @@ export const SHALLOW_WATER_ENV_WGSL = SHALLOW_WATER_TYPES + /* wgsl */ `
 @group(0) @binding(5) var<storage, read> sweHulls: array<SweHull>;
 @group(0) @binding(6) var sweEnvOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var sweWaterYOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(8) var<uniform> LAND: Land;
+@group(0) @binding(9) var elevation: texture_2d<f32>;
+@group(0) @binding(10) var<uniform> nearTerrain: NearLand;
+@group(0) @binding(11) var<storage, read> nearElevation: array<f32>;
+` + LAND_SAMPLING + /* wgsl */ `
 
 fn swePointSeg(p: vec2f, a: vec2f, b: vec2f) -> vec2f {
   let ab = b - a;
@@ -94,8 +101,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let hullCount = (flags >> 8u) & 1023u;
   let hasCoast = (flags & 2u) != 0u;
   let hasRiver = (flags & 4u) != 0u;
+  let hasDEM = (flags & 16u) != 0u;
 
-  // 1. Coastal bathymetry & wave-exposure transmission from shared coastalShelter (x = rawTransmit, z = bed elevation).
+  // 1. Exact sub-meter coastal rock/cliff/beach bathymetry (from live terrain DEM when loaded, 0.5 m resolution!)
+  //    combined with long-range headland wave-sheltering rawTransmit from coastalShelter.
   var h0 = -2.0;
   var rawTransmit = 1.0;
   if (hasCoast) {
@@ -103,7 +112,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let inside = 1.0 - smoothstep(sweU.coastalWin.z - 220.0, sweU.coastalWin.z - 20.0, max(off.x, off.y));
     let uv = p / max(sweU.coastalWin.w, 1.0);
     let sh = textureSampleLevel(coastalShelter, coastalSamp, uv, 0.0);
-    let bed = mix(-40.0, sh.z, inside);
+    var bed = mix(-40.0, sh.z, inside);
+    if (hasDEM && inside > 0.05) {
+      let exactBed = landHeight(p - nearTerrain.grid.yz);
+      bed = mix(bed, exactBed, inside);
+    }
     h0 = -bed;
     rawTransmit = clamp(mix(1.0, sh.x, inside), 0.0, 1.0);
   }
@@ -468,35 +481,63 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Gentle restoring damping on eta so mean river surface stays anchored while 3D diverging V-wakes travel cleanly
     etaNew *= exp(-0.28 * dt);
   } else if (hasCoast) {
-    // 7. Shallow coastal ocean (additive layer on top of coastalWaveState shoreline/seawall/pier reflections):
-    //    Respects coastalShelter rawTransmit strictly so sheltered harbors stay completely calm and undisturbed,
-    //    while exposed surf zones drive physical shoaling surges, rock clapotis, and real seaward backwash velocity (u, v).
-    let exposure = smoothstep(0.32, 0.80, rawTransmit);
+    // 7. Shallow coastal ocean: real 0.5 m wave propagation around exact sub-meter rock prows, coves,
+    //    cliffs, and beaches. Respects coastalShelter rawTransmit strictly so sheltered harbors stay calm!
+    let exposure = smoothstep(0.30, 0.78, rawTransmit);
     let p = (vec2f(q) + 0.5 - vec2f(size) * 0.5) * dx + sweU.domain.xy;
     let swellDir = sweU.forcing.zw;
     let hs = clamp(sweU.seaParams.x, 0.0, 3.6) * exposure;
     let k0 = sweU.seaParams.y;
     let omega = sweU.seaParams.z;
     let phase = dot(p, swellDir) * k0 - t * omega;
-    let targetAmp = min(0.54, hs * 0.26);
+    let targetAmp = min(0.68, hs * 0.30);
     let targetEta = targetAmp * sin(phase);
-    let cOrb = sqrt(SWE_G * clamp(h0, 0.25, 6.5));
+    let cOrb = sqrt(SWE_G * clamp(h0, 0.25, 8.0));
     let targetU = (SWE_G / max(cOrb, 1.0)) * targetEta * swellDir.x;
     let targetV = (SWE_G / max(cOrb, 1.0)) * targetEta * swellDir.y;
-    // Drive at outer shoaling rim (h0 in 2.4..13 m) ONLY where exposed to open sea
-    let driveBand = smoothstep(2.2, 6.5, h0) * (1.0 - smoothstep(10.5, 16.0, h0)) * exposure * select(1.0, 0.0, nearSolid);
+    // Drive out to h0 = 26 m so sheer volcanic cliffs (e.g. Saba, dropping straight to 15 m depth!)
+    // receive full live 0.5 m SWE waves that wrap around crags, part off rock prows, and slam into flat walls!
+    let driveBand = smoothstep(2.0, 6.2, h0) * (1.0 - smoothstep(18.0, 28.0, h0)) * exposure * select(1.0, 0.0, nearSolid);
     if (driveBand > 0.01 && hs > 0.08) {
-      let kDrive = 1.0 - exp(-1.55 * driveBand * dt);
+      let kDrive = 1.0 - exp(-1.65 * driveBand * dt);
       etaNew = mix(etaNew, targetEta, kDrive);
       uNew = mix(uNew, targetU, kDrive);
       vNew = mix(vNew, targetV, kDrive);
     }
+    // Unified bow-parting vs flat-on cliff stagnation physics directly at exact 0.5 m rock contours!
+    if (nearSolid && hs > 0.12 && exposure > 0.18) {
+      let wGrad = vec2f(envL.x - envR.x, envD.x - envU.x) / (2.0 * dx) + vec2f(envR.w - envL.w, envU.w - envD.w) * 1.4;
+      let wSlope = length(wGrad);
+      if (wSlope > 0.20) {
+        let outH = -wGrad / wSlope; // exact 0.5 m outward seaward normal of the rock/wall
+        let tangH = vec2f(-outH.y, outH.x);
+        let incOrb = swellDir * (max(0.0, sin(phase)) * sqrt(SWE_G * clamp(hs, 0.15, 3.6)) * 0.62);
+        let vWave = vec2f(uNew, vNew) * 0.65 + incOrb;
+        let vNorm = max(0.0, -dot(vWave, outH));
+        let vTang = dot(vWave, tangH);
+        let vMag = max(length(vWave), 0.20);
+        let flatness = clamp(vNorm / vMag, 0.0, 1.0);
+        let parting = clamp(abs(vTang) / vMag, 0.0, 1.0);
+        // Flat-on wall builds Bernoulli stagnation pileup (v_n^2 / 2g); oblique rock prow parts flow smoothly tangentially!
+        let stagHead = min(0.55, (vNorm * vNorm / (2.0 * SWE_G)) * mix(1.2, 2.6, flatness * flatness));
+        etaNew += (stagHead - etaNew * 0.18) * min(1.0, dt * 4.5);
+        // Slip reflection + tangential bow-parting acceleration along the exact rock flank
+        let vnCur = dot(vec2f(uNew, vNew), outH);
+        if (vnCur < 0.0) {
+          uNew -= outH.x * vnCur * (1.0 + 0.25 * flatness);
+          vNew -= outH.y * vnCur * (1.0 + 0.25 * flatness);
+        }
+        let partPush = sign(vTang) * min(2.2, abs(vTang) * 0.35 + vNorm * 0.45) * parting;
+        uNew += tangH.x * partPush * min(1.0, dt * 3.5);
+        vNew += tangH.y * partPush * min(1.0, dt * 3.5);
+      }
+    }
     // Sheltered harbors & deep open ocean damp smoothly to zero so coastalWaveState & surfaceWaves shine cleanly
     let shelterDamp = 1.0 - exposure;
-    let deepDamp = smoothstep(11.0, 18.0, h0);
-    let dampRate = mix(0.20, 3.4, max(deepDamp, shelterDamp * 0.88));
+    let deepDamp = smoothstep(22.0, 34.0, h0);
+    let dampRate = mix(0.18, 3.4, max(deepDamp, shelterDamp * 0.88));
     etaNew *= exp(-dampRate * dt);
-    let velDamp = exp(-mix(0.14, 3.6, max(deepDamp, shelterDamp * 0.70)) * dt);
+    let velDamp = exp(-mix(0.12, 3.6, max(deepDamp, shelterDamp * 0.70)) * dt);
     uNew *= velDamp;
     vNew *= velDamp;
     // Never pull shallow coastal water troughs below the shallow sandy harbor floor
@@ -561,81 +602,142 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Calm sheltered harbors and deep open sea clear foam cleanly
   if (!isRiver && (h0 > 12.0 || exposureFoam < 0.05)) { foamNew *= exp(-3.5 * dt); }
 
-  // 9. Tier 3 GPU 3D curling breaker lips & explosive rock/cliff/seawall crash emitters:
-  //    Synchronized with COASTAL_WAVE_CORE's shoaling/clapotis wave phase + live SWE energy!
-  //    Strictly gated to exposed coasts (rawTransmit > 0.36) so calm harbors and river piers stay serene.
-  if (emitSpray && hasCoast && !isRiver && rawTransmit > 0.36 && h0 > -2.2 && h0 < 8.5) {
+  // 9. Tier 3 GPU Physical Breaking Wave & Exact 3D Rock-Shape Impact Emitters:
+  //    Uses the EXACT 0.5 m rock surface normal (rockOutH, rockN3.y) + planform curvature (convex prow vs concave gully)
+  //    to split impacts with the exact same physics as a ship bow:
+  //      - kind = 1.0 : Exposed sandy beach plunging crest (glassy rolling arch -> frothy lip)
+  //      - kind = 2.0 : Flat-on / angled rock face vertical shoot (scales with wave height, flatness^2, ramp angle & pocket focus!)
+  //      - kind = 3.0 : Oblique rock-prow / flank bow-parting wave (sleek glassy shoulder sweeping tangentially around the rock!)
+  //    Strictly gated to exposed coasts (rawTransmit > 0.36) so calm harbors and sheltered coves stay serene.
+  if (emitSpray && hasCoast && !isRiver && rawTransmit > 0.36 && h0 > -1.8 && h0 < 12.5) {
     let p = (vec2f(q) + 0.5 - vec2f(size) * 0.5) * dx + sweU.domain.xy;
     let offC = abs(p - sweU.coastalWin.xy);
     let inCoast = 1.0 - smoothstep(sweU.coastalWin.z - 220.0, sweU.coastalWin.z - 20.0, max(offC.x, offC.y));
     let slSample = textureSampleLevel(coastalSlope, coastalSamp, p / max(sweU.coastalWin.w, 1.0), 0.0);
-    let gx = slSample.y * inCoast;
-    let gz = slSample.z * inCoast;
-    let gLen = length(vec2f(gx, gz));
-    let gFine = max(gLen, slSample.w * inCoast);
+    let gxCoarse = slSample.y * inCoast;
+    let gzCoarse = slSample.z * inCoast;
+    let gCoarse = length(vec2f(gxCoarse, gzCoarse));
     let bedSmooth = mix(-40.0, slSample.x, inCoast);
-    let hsCoast = clamp(sweU.seaParams.x + sweU.seaParams.w * 0.08, 0.0, 4.2);
-    if (inCoast > 0.2 && hsCoast > 0.32 && gFine > 0.015) {
+    // Exact 0.5 m local rock/cliff/boulder/seawall gradient directly from high-res sweEnv!
+    let grad05 = vec2f(envL.x - envR.x, envD.x - envU.x) / (2.0 * dx) + vec2f(envR.w - envL.w, envU.w - envD.w) * 1.4;
+    let slope05 = length(grad05);
+    let gFine = max(max(gCoarse, slSample.w * inCoast), slope05);
+    let hsCoast = clamp(sweU.seaParams.x + sweU.seaParams.w * 0.075, 0.0, 4.4);
+    if (inCoast > 0.2 && hsCoast > 0.24 && gFine > 0.015) {
       let swellDir = normalize(sweU.forcing.zw + vec2f(1e-5, 0.0));
-      let shoreDir = select(swellDir, vec2f(gx, gz) / max(gLen, 1e-4), gLen > 0.0015);
-      let onshoreAlign = clamp(dot(swellDir, shoreDir) * 0.72 + 0.45, 0.0, 1.0);
-      let exposure = clamp(rawTransmit * (0.25 + 0.75 * onshoreAlign), 0.0, 1.0);
-      let rockMask = smoothstep(0.16, 0.34, gFine);
-      let isRockOrWall = (rockMask > 0.42 || (obsProx > 0.30 && rawTransmit > 0.42));
+      let coarseShore = select(swellDir, vec2f(gxCoarse, gzCoarse) / max(gCoarse, 1e-4), gCoarse > 0.0015);
+      // Prefer exact 0.5 m rock normal whenever a steep rock face/outcrop/wall is present!
+      let shoreDir = select(coarseShore, grad05 / max(slope05, 1e-4), slope05 > 0.14);
+      let rockOutH = -shoreDir; // outward seaward horizontal normal of the rock
+      let rockTang = vec2f(-rockOutH.y, rockOutH.x);
+      let rockN3 = normalize(vec3f(rockOutH.x * slope05, 1.0, rockOutH.y * slope05));
+      let wallSteep = sqrt(max(0.0, 1.0 - rockN3.y * rockN3.y));
+      let rockMask = smoothstep(0.18, 0.34, gFine);
+      let isRockOrWall = (rockMask > 0.42 || slope05 > 0.24 || (obsProx > 0.30 && rawTransmit > 0.42));
       let k0 = sweU.seaParams.y;
       let omega = sweU.seaParams.z;
       let frameSeed = u32(t * 60.0);
       let seed = sweHash(q, frameSeed);
-      if (isRockOrWall && h0 > -1.8 && h0 < 7.8 && exposure > 0.28) {
-        // Steep rocky cliff, coastal headland, boulder shelf or exposed seawall vertical crash!
-        // Uses spatially constant swellDir (never dot(p, shoreDir)) so distant cliffs stay moire-free.
+
+      if (isRockOrWall && h0 > -1.4 && h0 < 10.5 && (nearSolid || h0 < 5.5)) {
+        // Measure local 0.5 m rock planform curvature along ±1.5 m tangent flanks:
+        // concave gully (+curv) funnels waves & shoots higher; convex rock prow (-curv) parts waves like a ship bow!
+        let tOff = vec2i(round(rockTang * 3.0));
+        let bedC = -h0;
+        let bedTL = -loadEnv(q - tOff, size).x;
+        let bedTR = -loadEnv(q + tOff, size).x;
+        let curv = clamp((0.5 * (bedTL + bedTR) - bedC) * 0.45, -1.0, 1.0);
+        let concaveFocus = max(0.0, curv);
+        let prowSharp = max(0.0, -curv);
+
         let kR = clamp(k0 * 1.12, 0.06, 0.115);
         let omegaR = omega * 1.05;
         let psiIn = dot(p, swellDir) * kR - t * omegaR;
-        let crestHit = smoothstep(0.42, 0.95, cos(psiIn - 0.12));
-        let wallZone = smoothstep(7.6, 0.45, h0) * smoothstep(-1.6, 0.15, h0);
-        let rockEnergy = clamp((crestHit * 0.92 + surfBreak * 0.45) * exposure * wallZone * clamp(hsCoast / 1.15, 0.42, 1.65), 0.0, 1.6);
-        if (rockEnergy > 0.32 && seed > 0.972) {
+        let crestWave = smoothstep(0.32, 0.96, cos(psiIn - 0.10));
+        // Physical incoming wave velocity scales directly with sqrt(g * Hs) + live SWE momentum!
+        let waveSpeed = sqrt(SWE_G * clamp(hsCoast, 0.15, 4.4)) * (0.45 + 0.55 * crestWave);
+        let vWave = swellDir * waveSpeed * 0.72 + vec2f(uNew, vNew) * 0.55;
+        let vNormal = max(0.0, -dot(vWave, rockOutH));
+        let vTang = dot(vWave, rockTang);
+        let vMag = max(length(vWave), 0.25);
+        let flatness = clamp(vNormal / vMag, 0.0, 1.0);
+        let parting = clamp(abs(vTang) / vMag, 0.0, 1.0);
+        let wallZone = smoothstep(9.5, 0.35, h0) * smoothstep(-1.2, 0.20, h0);
+        let waveScale = clamp(hsCoast / 1.35, 0.20, 2.20);
+        let baseImpact = clamp((crestWave * 0.88 + surfBreak * 0.42 + max(0.0, etaNew) * 0.85) * rawTransmit * wallZone * waveScale, 0.0, 2.0);
+
+        // Split by rock geometry & incidence angle:
+        // (a) Flat-on / angled direct hit on steep face or concave pocket -> shoots water UP along rock face!
+        // (b) Oblique grazing hit or sharp convex rock prow -> parts wave smoothly around the rock like a ship bow!
+        let flatScore = flatness * (0.78 + 0.45 * concaveFocus) * (0.45 + 0.55 * wallSteep);
+        let partScore = parting * (0.78 + 0.55 * prowSharp);
+
+        if (flatScore >= partScore && flatness > 0.44 && baseImpact > 0.26 && seed > 0.968) {
           let slot = atomicAdd(&sprayCount, 1u);
           if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
-            let upVel = mix(2.2, 4.8, clamp(rockEnergy * 0.68, 0.0, 1.0));
-            let ampM = clamp(0.36 + hsCoast * 0.26 * rockEnergy, 0.34, 1.05);
-            let widthM = clamp(2.0 + hsCoast * 1.05, 2.0, 4.6);
-            // Spray rebounds slightly seaward (-shoreDir) and arches naturally up the cliff wall
-            let vx = uNew * 0.30 - shoreDir.x * (0.85 + rockEnergy * 1.15);
-            let vz = vNew * 0.30 - shoreDir.y * (0.85 + rockEnergy * 1.15);
+            // Angled rock ramp (n_y in 0.2..0.7) launches higher than a flat terrace; scales strictly with vNormal ~ sqrt(g*Hs)!
+            let rampBoost = 0.78 + 0.56 * sin(clamp(rockN3.y, 0.05, 0.92) * 3.14159);
+            let upVel = clamp(vNormal * (0.65 + 1.05 * flatness * flatness) * rampBoost * (1.0 + 0.45 * concaveFocus), 0.75, 7.8);
+            let ampM = clamp((0.26 + 0.26 * hsCoast) * (0.65 + 0.55 * flatness), 0.24, 1.25);
+            let widthM = clamp(1.6 + hsCoast * 0.95, 1.6, 4.4);
+            // Rebounds seaward along rockOutH + carries any oblique tangential momentum along rockTang
+            let vx = rockOutH.x * (0.55 + vNormal * 0.48 * wallSteep) + rockTang.x * (vTang * 0.30);
+            let vz = rockOutH.y * (0.55 + vNormal * 0.48 * wallSteep) + rockTang.y * (vTang * 0.30);
             spraySpawns[slot] = SweSpraySpawn(
-              vec4f(p.x, waterY + max(0.0, etaNew) + 0.08, p.y, rockEnergy),
+              vec4f(p.x, waterY + max(0.0, etaNew) + 0.06, p.y, clamp(baseImpact * (0.65 + 0.55 * flatness), 0.25, 1.8)),
               vec4f(vx, vz, upVel, 2.0),
               vec4f(shoreDir.x, shoreDir.y, ampM, widthM)
             );
           }
-        }
-      } else if (!isRockOrWall && h0 > 0.30 && h0 < 4.2 && exposure > 0.25) {
-        // Sandy / gentle beach plunging curling wave barrel & breaking lip!
-        let hSmooth = max(0.0, -bedSmooth);
-        let breakDepth = clamp(1.4 + 1.42 * hsCoast * exposure, 1.6, 6.2);
-        let plungeWin = smoothstep(breakDepth * 1.38, breakDepth * 0.72, hSmooth) * smoothstep(0.28, breakDepth * 0.48, hSmooth);
-        let hNorm = clamp(hSmooth / 16.0, 0.0, 1.0);
-        let dragLag = 3.6 * (1.0 - rockMask) * (1.0 - sqrt(hNorm + 0.032));
-        let psi = dot(p, swellDir) * k0 + dragLag - t * omega;
-        let theta = psi - 0.85 * cos(psi);
-        let lipHit = smoothstep(0.70, 0.98, cos(theta - 0.34));
-        let curlEnergy = clamp((lipHit * plungeWin * 0.95 + surfBreak * 0.40) * exposure * clamp(hsCoast / 1.2, 0.35, 1.4), 0.0, 1.4);
-        if (curlEnergy > 0.34 && seed > 0.976) {
+        } else if (parting > 0.36 && baseImpact > 0.24 && seed > 0.972) {
+          // Oblique rock-prow / flank bow-parting wave (kind = 3.0): sleek glassy shoulder streaming tangentially past the rock!
           let slot = atomicAdd(&sprayCount, 1u);
           if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
-            let cPhase = sqrt(SWE_G * clamp(hSmooth, 0.4, 3.8));
-            let vx = shoreDir.x * cPhase * 0.76 + uNew * 0.25;
-            let vz = shoreDir.y * cPhase * 0.76 + vNew * 0.25;
-            let upVel = mix(0.95, 2.25, clamp(curlEnergy * 0.65, 0.0, 1.0));
-            let ampM = clamp(0.32 + hsCoast * 0.24 * curlEnergy, 0.32, 0.90);
-            let widthM = clamp(2.8 + hsCoast * 1.35, 2.8, 5.8);
+            let tSign = select(-1.0, 1.0, vTang >= 0.0);
+            let partSpeed = clamp(abs(vTang) * 0.85 + vNormal * 0.45, 0.8, 4.2);
+            let vx = rockTang.x * tSign * partSpeed + rockOutH.x * (0.45 + vNormal * 0.45);
+            let vz = rockTang.y * tSign * partSpeed + rockOutH.y * (0.45 + vNormal * 0.45);
+            let upVel = clamp(0.55 + vNormal * 0.65, 0.45, 2.3);
+            let ampM = clamp((0.22 + 0.18 * hsCoast) * (0.72 + 0.35 * parting), 0.20, 0.82);
+            let widthM = clamp(2.0 + hsCoast * 1.10, 2.0, 4.8);
+            // Encode tangential flow direction in dirScale.xy so the 3D rolling shoulder stretches along the rock flank!
+            let flowDir = normalize(vec2f(vx, vz) + vec2f(1e-5, 0.0));
             spraySpawns[slot] = SweSpraySpawn(
-              vec4f(p.x, waterY + max(0.0, etaNew) + ampM * 0.14, p.y, curlEnergy),
-              vec4f(vx, vz, upVel, 1.0),
-              vec4f(shoreDir.x, shoreDir.y, ampM, widthM)
+              vec4f(p.x, waterY + max(0.0, etaNew) + 0.04, p.y, clamp(baseImpact * 0.85, 0.22, 1.5)),
+              vec4f(vx, vz, upVel, 3.0),
+              vec4f(flowDir.x, flowDir.y, ampM, widthM)
             );
+          }
+        }
+      } else if (!isRockOrWall && h0 > 0.30 && h0 < 4.5) {
+        let onshoreAlign = clamp(dot(swellDir, shoreDir) * 0.72 + 0.45, 0.0, 1.0);
+        let exposure = clamp(rawTransmit * (0.25 + 0.75 * onshoreAlign), 0.0, 1.0);
+        if (exposure > 0.25) {
+          // Sandy / gentle beach plunging curling wave: scales physically with hsCoast!
+          let hSmooth = max(0.0, -bedSmooth);
+          let breakDepth = clamp(1.4 + 1.42 * hsCoast * exposure, 1.6, 6.2);
+          let plungeWin = smoothstep(breakDepth * 1.38, breakDepth * 0.72, hSmooth) * smoothstep(0.28, breakDepth * 0.48, hSmooth);
+          let hNorm = clamp(hSmooth / 16.0, 0.0, 1.0);
+          let dragLag = 3.6 * (1.0 - rockMask) * (1.0 - sqrt(hNorm + 0.032));
+          let psi = dot(p, swellDir) * k0 + dragLag - t * omega;
+          let theta = psi - 0.85 * cos(psi);
+          let lipHit = smoothstep(0.70, 0.98, cos(theta - 0.36));
+          let curlEnergy = clamp((lipHit * plungeWin * 0.95 + surfBreak * 0.40) * exposure * clamp(hsCoast / 1.25, 0.22, 1.6), 0.0, 1.6);
+          if (curlEnergy > 0.32 && seed > 0.976) {
+            let slot = atomicAdd(&sprayCount, 1u);
+            if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
+              let cPhase = sqrt(SWE_G * clamp(hSmooth, 0.4, 3.8));
+              let vx = shoreDir.x * cPhase * 0.76 + uNew * 0.25;
+              let vz = shoreDir.y * cPhase * 0.76 + vNew * 0.25;
+              let upVel = clamp(0.65 + sqrt(curlEnergy) * (1.15 + 0.32 * hsCoast), 0.65, 2.8);
+              let ampM = clamp(0.24 + hsCoast * 0.24 * curlEnergy, 0.24, 0.96);
+              let widthM = clamp(2.8 + hsCoast * 1.35, 2.8, 5.8);
+              spraySpawns[slot] = SweSpraySpawn(
+                vec4f(p.x, waterY + max(0.0, etaNew) + ampM * 0.12, p.y, curlEnergy),
+                vec4f(vx, vz, upVel, 1.0),
+                vec4f(shoreDir.x, shoreDir.y, ampM, widthM)
+              );
+            }
           }
         }
       }

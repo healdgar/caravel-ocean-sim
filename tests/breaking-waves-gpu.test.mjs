@@ -277,8 +277,100 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
       }
       const bowWaveCrash = await readSheets();
 
+      // 3b. Verify exact sub-meter rock DEM shape physics in GPU SWE:
+      //     (a) Flat-on steep rock face shoots water vertically (kind = 2, high upVel),
+      //     (b) Oblique rock prow parts waves tangentially like a ship bow (kind = 3, lower upVel),
+      //     (c) Vertical shoot speed scales physically with wave height (swellHs 0.7 m vs 2.8 m)!
+      const { createSurfaceWaves } = await import('/js/surface-waves.js');
+      const { createShallowWater } = await import('/js/shallow-water.js');
+      const sw = await createSurfaceWaves({ device, computePipe, size: 256 });
+      const swe = await createShallowWater({
+        device, shader: compile, computePipe, surfaceWaves: sw,
+        frameUBO, transView: lut.createView(), skyView: lut.createView(), sampClamp: samp, sunVisBuf,
+        format: 'rgba16float', samples: 4, size: 256,
+      });
+      sw.attachShallowWater(swe);
+
+      // Build a 128x128 DEM (span 256 m -> 2 m texels) with a triangular jutting rocky headland:
+      //   - Flat-on vertical wall facing -X at x = +8 m (z in [-30, +30]) -> waves from -X (+X swell) hit FLAT-ON!
+      //   - Sharp 28-deg oblique prow flanks along x > 8 m tapering out -> waves hit OBLIQUELY and part like a ship bow!
+      const demSide = 128, demSpan = 256;
+      const demHeights = new Float32Array(demSide * demSide);
+      for (let iy = 0; iy < demSide; iy++) {
+        const wz = (iy / (demSide - 1) - 0.5) * demSpan;
+        for (let ix = 0; ix < demSide; ix++) {
+          const wx = (ix / (demSide - 1) - 0.5) * demSpan;
+          // Flat-on wall at x = 10 for |z| < 18, transitioning to oblique 30-deg tapered rock cheeks outside |z| > 18
+          const flatWall = wx - 10.0;
+          const cheekWall = (wx - 10.0) * 0.35 + (24.0 - Math.abs(wz)) * 0.94;
+          const signedLand = Math.abs(wz) < 16.0 ? flatWall : Math.min(flatWall, cheekWall);
+          demHeights[iy * demSide + ix] = Math.max(-18.0, Math.min(28.0, signedLand * 1.1));
+        }
+      }
+      const demLandUBO = device.createBuffer({ size: 16, usage: B.UNIFORM | B.COPY_DST });
+      device.queue.writeBuffer(demLandUBO, 0, new Float32Array([0, 0, demSpan, 0]));
+      const demElevTex = device.createTexture({ size: [demSide, demSide], format: 'r32float', usage: T.TEXTURE_BINDING | T.COPY_DST });
+      device.queue.writeTexture({ texture: demElevTex }, demHeights, { bytesPerRow: demSide * 4 }, [demSide, demSide]);
+      const demNearDom = device.createBuffer({ size: 32, usage: B.UNIFORM | B.COPY_DST });
+      device.queue.writeBuffer(demNearDom, 0, new Float32Array([0, 0, demSpan, 0, 1, 0, 0, 0]));
+      const demNearElev = device.createBuffer({ size: 4, usage: B.STORAGE | B.COPY_DST });
+      device.queue.writeBuffer(demNearElev, 0, new Float32Array([-18]));
+      const demShelter = device.createTexture({ size: [1, 1], format: 'rgba16float', usage: T.TEXTURE_BINDING | T.COPY_DST });
+      device.queue.writeTexture({ texture: demShelter }, new Uint16Array([toHalf(1.0), toHalf(1.0), toHalf(-4.0), toHalf(-4.0)]), { bytesPerRow: 8 }, [1, 1]);
+      const demSlope = device.createTexture({ size: [1, 1], format: 'rgba16float', usage: T.TEXTURE_BINDING | T.COPY_DST });
+      device.queue.writeTexture({ texture: demSlope }, new Uint16Array([toHalf(-4.0), toHalf(0.65), toHalf(0.0), toHalf(0.9)]), { bytesPerRow: 8 }, [1, 1]);
+
+      swe.setWorld({
+        coastalField: {
+          shelterView: demShelter.createView(),
+          slopeView: demSlope.createView(),
+          sampler: samp,
+          window: [0, 0, COASTAL_FIELD_SPAN_M / 2, 0.7],
+          terrainSources: { land: demLandUBO, elevationView: demElevTex.createView(), nearDomain: demNearDom, nearElevation: demNearElev },
+        },
+      });
+
+      const sampleRockWave = async (swellHs) => {
+        swe.reset();
+        let flatSpawns = 0, partSpawns = 0, maxFlatUp = 0, maxPartUp = 0;
+        const cntRead = device.createBuffer({ size: 4, usage: B.MAP_READ | B.COPY_DST });
+        const spRead = device.createBuffer({ size: 256 * 48, usage: B.MAP_READ | B.COPY_DST });
+        // Sweep across a full wave period (~4.5 s at dt=1/16) so both flat-on crests and oblique prow flanks fire!
+        for (let step = 0; step < 84; step++) {
+          sw.update({ x: 0, z: 0 }, 1 / 16, false, undefined, { swellDir: [1, 0], swellHs, swellLen: 80, windSpeed: 6 });
+          const enc = device.createCommandEncoder();
+          const cp = enc.beginComputePass();
+          sw.encode(cp);
+          cp.end();
+          const probe = step >= 12 && (step % 3) === 0;
+          if (probe) {
+            enc.copyBufferToBuffer(swe.buffers.sprayCount, 0, cntRead, 0, 4);
+            enc.copyBufferToBuffer(swe.buffers.spraySpawns, 0, spRead, 0, 256 * 48);
+          }
+          device.queue.submit([enc.finish()]);
+          if (probe) {
+            await Promise.all([cntRead.mapAsync(GPUMapMode.READ), spRead.mapAsync(GPUMapMode.READ)]);
+            const n = Math.min(256, new Uint32Array(cntRead.getMappedRange().slice(0))[0]);
+            const arr = new Float32Array(spRead.getMappedRange().slice(0));
+            cntRead.unmap(); spRead.unmap();
+            for (let k = 0; k < n; k++) {
+              const up = arr[k * 12 + 6], kind = arr[k * 12 + 7];
+              if (kind > 1.5 && kind < 2.5) { flatSpawns++; maxFlatUp = Math.max(maxFlatUp, up); }
+              else if (kind > 2.5) { partSpawns++; maxPartUp = Math.max(maxPartUp, up); }
+            }
+          }
+        }
+        cntRead.destroy(); spRead.destroy();
+        return { flatSpawns, partSpawns, maxFlatUp, maxPartUp };
+      };
+      const rockSmallWave = await sampleRockWave(0.65);
+      const rockBigWave = await sampleRockWave(2.8);
+      swe.destroy(); sw.destroy();
+      for (const b of [demLandUBO, demNearDom, demNearElev]) b.destroy();
+      for (const t of [demElevTex, demShelter, demSlope]) t.destroy();
+
       device.destroy();
-      return { errors, beach, rocks, harbor, calmSandbar, minChunkDot, chunkHit, bowRest, bowFlatMoving, bowWaveCrash };
+      return { errors, beach, rocks, harbor, calmSandbar, minChunkDot, chunkHit, bowRest, bowFlatMoving, bowWaveCrash, rockSmallWave, rockBigWave };
     });
 
     assert.deepEqual(result.errors, [], 'zero WebGPU validation errors');
@@ -305,6 +397,11 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
     assert.equal(result.bowFlatMoving.crashCount, 0, 'mirror-flat headway must not launch detached impact crash bursts');
     assert.ok(result.bowWaveCrash.curlCount >= 20 && result.bowWaveCrash.crashCount > 0, `expected bow-crest + crashing bow chunks in oncoming waves, got ${JSON.stringify(result.bowWaveCrash)}`);
     assert.ok(result.bowWaveCrash.maxCrashVy < 4.5, `expected low realistic heavy-water bow arcs (< 4.5 m/s, no sky eyebrows!), got ${result.bowWaveCrash.maxCrashVy}`);
+    // Unified rock-shape physics: flat-on wall shoots high (kind=2), oblique rock cheeks part like a bow (kind=3), and both scale with wave height!
+    assert.ok(result.rockBigWave.flatSpawns > 0, `expected flat-on vertical rock shoots (kind=2) in 2.8m swell, got ${JSON.stringify(result.rockBigWave)}`);
+    assert.ok(result.rockBigWave.partSpawns > 0, `expected oblique rock-prow bow-parting waves (kind=3) in 2.8m swell, got ${JSON.stringify(result.rockBigWave)}`);
+    assert.ok(result.rockBigWave.maxFlatUp > result.rockBigWave.maxPartUp * 1.35, `expected flat-on vertical rock shoot (${result.rockBigWave.maxFlatUp}) to shoot significantly higher than oblique rock-prow parting (${result.rockBigWave.maxPartUp})`);
+    assert.ok(result.rockBigWave.maxFlatUp > result.rockSmallWave.maxFlatUp * 1.45, `expected vertical shoot speed to scale physically with wave height (0.65m=${result.rockSmallWave.maxFlatUp} vs 2.8m=${result.rockBigWave.maxFlatUp})`);
   } finally {
     await browser?.close();
     server.close();

@@ -163,9 +163,11 @@ fn curlVS(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> C
   let up3 = vec3f(0.0, 1.0, 0.0);
   let shore3 = vec3f(shore2.x, 0.0, shore2.y);
   let tang3 = vec3f(shore2.y, 0.0, -shore2.x);
-  let amp = clamp(c.dirAmp.z, 0.24, 0.96);
+  let amp = clamp(c.dirAmp.z, 0.22, 1.25);
   let halfW = c.dirAmp.w * 0.5;
-  let isRock = c.params.z > 1.5;
+  let kind = c.params.z;
+  let isParting = kind > 2.5;
+  let isRockShoot = kind > 1.5 && !isParting;
   // Overlapping multi-scale chunk hierarchy: heavy inner tumbling cores + flanking lobes + bursting crest chunks
   let sizeTier = select(select(1.12, 0.82, chunkIdx >= 3u), 0.56, chunkIdx >= 6u);
 
@@ -176,15 +178,14 @@ fn curlVS(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> C
   var boil = 0.0;
   var tear = 0.35;
 
-  if (!isRock) {
-    // Cohesive, chunky breaking beach wave crest: 8 overlapping volumetric organic water masses pitching over the bent crest!
+  if (!isRockShoot && !isParting) {
+    // Kind 1: Beach breaking wave crest — smooth glassy rolling arch transitioning into chunky frothy plunging lip!
     let alongFrac = (f32(chunkIdx) / 7.0 - 0.5) * 1.80 + (h0 - 0.5) * 0.36;
     let peelT = clamp(tNorm + alongFrac * c.params.w * 0.30 + (h1 - 0.5) * 0.12, 0.0, 1.0);
     effLife = peelT;
     let advDist = length(c.velLife.xz) * age * 0.72;
     let curlAngle = mix(0.55, 3.05, smoothstep(0.0, 0.92, peelT));
     let R = amp * (0.55 + 0.50 * sin(peelT * 2.40));
-    // Overturning plunge trajectory rooted inside the bent crest lip, pitching forward & collapsing into the bore
     let fwd = (1.0 - cos(curlAngle)) * R * (0.95 + 0.30 * h2) + peelT * amp * 0.52;
     let up = sin(curlAngle) * R * (0.78 + 0.24 * h3) - peelT * peelT * amp * 0.65 - 0.08;
     let along = alongFrac * halfW * (0.88 + 0.20 * peelT);
@@ -192,30 +193,49 @@ fn curlVS(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> C
     center = c.originAge.xyz + shore3 * (advDist + fwd) + tang3 * along + vec3f(0.0, up, 0.0) + windDrift;
     let env = smoothstep(0.0, 0.16, peelT) * (1.0 - smoothstep(0.68, 1.0, peelT));
     let baseR = clamp(amp * 0.85 * sizeTier * (0.82 + 0.38 * h4), 0.22, 0.95) * (0.68 + 0.32 * env);
-    // Elongated along the breaking crest so adjacent organic SDF chunks knit into a chunky rolling wave lip!
-    axes = vec3f(baseR * (1.50 + 0.32 * h0), baseR * (0.74 + 0.24 * h3), baseR * (1.02 + 0.28 * h2));
-    foamBias = clamp(0.24 + peelT * 0.66 + select(0.0, 0.18, chunkIdx >= 6u), 0.0, 1.0);
-    boil = peelT * 3.6 + h1 * 4.0;
-    tear = clamp(0.24 + peelT * 0.70, 0.0, 1.0);
-  } else {
-    // Dynamic rocky cliff / boulder / seawall crash: 8 overlapping volumetric water masses bursting upward & arching seaward!
-    let tFlight = age * mix(0.72, 1.06, h0);
-    let alongSpread = ((f32(chunkIdx) / 7.0 - 0.5) * 1.55 + (h1 - 0.5) * 0.42) * halfW * (0.50 + 0.48 * tNorm);
-    let centerArch = 1.0 - clamp(abs(f32(chunkIdx) / 7.0 - 0.5) * 1.25, 0.0, 0.68);
-    let vy0 = c.velLife.y * (0.52 + 0.62 * centerArch) * mix(0.76, 1.20, h2);
-    let vx0 = c.velLife.x * mix(0.62, 1.22, h3) + tang3.x * ((h1 - 0.5) * 1.55);
-    let vz0 = c.velLife.z * mix(0.62, 1.22, h3) + tang3.z * ((h1 - 0.5) * 1.55);
+    axes = vec3f(baseR * (1.52 + 0.32 * h0), baseR * (0.74 + 0.24 * h3), baseR * (1.02 + 0.28 * h2));
+    // Smooth glassy rolling crest arch on rise (peelT < 0.35), fracturing into frothy chunky water on plunge!
+    let breakStage = smoothstep(0.28, 0.78, peelT + select(0.0, 0.18, chunkIdx >= 6u));
+    foamBias = clamp(0.08 + breakStage * 0.84, 0.0, 0.95);
+    boil = peelT * 3.4 + h1 * 4.0;
+    tear = clamp(0.10 + breakStage * 0.80, 0.10, 0.92);
+  } else if (isRockShoot) {
+    // Kind 2: Flat-on / angled rock wall vertical shoot! Launches skyward along exact rock wall/ramp momentum,
+    // starting as a thick glossy cohesive water column and shattering at apex into chunky whitewater & droplets!
+    let tFlight = age * mix(0.74, 1.08, h0);
+    let alongSpread = ((f32(chunkIdx) / 7.0 - 0.5) * 1.45 + (h1 - 0.5) * 0.42) * halfW * (0.45 + 0.52 * tNorm);
+    let centerArch = 1.0 - clamp(abs(f32(chunkIdx) / 7.0 - 0.5) * 1.25, 0.0, 0.65);
+    let vy0 = c.velLife.y * (0.55 + 0.60 * centerArch) * mix(0.78, 1.22, h2);
+    let vx0 = c.velLife.x * mix(0.65, 1.25, h3) + tang3.x * ((h1 - 0.5) * 1.35);
+    let vz0 = c.velLife.z * mix(0.65, 1.25, h3) + tang3.z * ((h1 - 0.5) * 1.35);
     let windPush = vec3f(F.windP[0].x, 0.0, F.windP[0].y) * (F.windP[0].z * 0.08 * tFlight * tFlight);
     center = c.originAge.xyz
       + vec3f(vx0 * tFlight, vy0 * tFlight - 4.905 * tFlight * tFlight, vz0 * tFlight)
-      + tang3 * alongSpread - shore3 * (0.14 + 0.32 * tNorm * h4) + windPush;
-    let env = smoothstep(0.0, 0.12, tNorm) * (1.0 - smoothstep(0.64, 1.0, tNorm));
-    let baseR = clamp(amp * 0.88 * sizeTier * (0.80 + 0.42 * h4), 0.20, 0.92) * (0.64 + 0.36 * env);
-    // Vertically stretched tearing splash columns & lobes shooting up the basalt wall!
-    axes = vec3f(baseR * (1.12 + 0.30 * h0), baseR * (1.32 + 0.36 * h2), baseR * (0.98 + 0.28 * h3));
-    foamBias = clamp(0.32 + tNorm * 0.60 + select(0.0, 0.18, chunkIdx >= 6u), 0.0, 1.0);
-    boil = tFlight * 4.2 + h2 * 4.0;
-    tear = clamp(0.30 + tNorm * 0.70, 0.0, 1.0);
+      + tang3 * alongSpread - shore3 * (0.12 + 0.30 * tNorm * h4) + windPush;
+    let env = smoothstep(0.0, 0.12, tNorm) * (1.0 - smoothstep(0.66, 1.0, tNorm));
+    let baseR = clamp(amp * 1.12 * sizeTier * (0.82 + 0.44 * h4), 0.24, 1.24) * (0.66 + 0.34 * env);
+    axes = vec3f(baseR * (1.16 + 0.30 * h0), baseR * (1.58 + 0.44 * h2), baseR * (1.02 + 0.28 * h3));
+    let shatterStage = smoothstep(0.14, 0.66, tNorm + select(0.0, 0.16, chunkIdx >= 6u));
+    foamBias = clamp(0.32 + shatterStage * 0.66, 0.0, 0.98);
+    boil = tFlight * 4.4 + h2 * 4.0;
+    tear = clamp(0.22 + shatterStage * 0.76, 0.22, 0.98);
+  } else {
+    // Kind 3: Oblique rock-prow / flank bow-parting wave (EXACT same physics as a ship bow parting a wave!):
+    // Sleek, low, glassy-rolling shoulder streaming tangentially past the exact 0.5 m rock contour!
+    let tFlight = age * mix(0.76, 1.05, h0);
+    let alongFrac = (f32(chunkIdx) / 7.0 - 0.5) * 1.70 + (h0 - 0.5) * 0.34;
+    let sweep = shore3 * (length(c.velLife.xz) * tFlight * 0.85 + alongFrac * halfW * 0.45);
+    let sideRoll = tang3 * ((h1 - 0.5) * halfW * 0.35 + tNorm * amp * 0.42);
+    let upArc = sin(clamp(tNorm * 1.15, 0.0, 1.0) * 3.14159) * amp * (0.62 + 0.32 * h2) - tNorm * tNorm * amp * 0.38 - 0.06;
+    center = c.originAge.xyz + sweep + sideRoll + vec3f(0.0, upArc, 0.0);
+    let env = smoothstep(0.0, 0.14, tNorm) * (1.0 - smoothstep(0.66, 1.0, tNorm));
+    let baseR = clamp(amp * 0.82 * sizeTier * (0.80 + 0.38 * h4), 0.18, 0.84) * (0.66 + 0.34 * env);
+    // Elongated along tangential parting flow (shore3 carries flowDir for kind=3!)
+    axes = vec3f(baseR * (0.94 + 0.26 * h2), baseR * (0.68 + 0.22 * h3), baseR * (1.58 + 0.36 * h0));
+    let breakStage = smoothstep(0.36, 0.86, tNorm + select(0.0, 0.16, chunkIdx >= 6u));
+    foamBias = clamp(0.06 + breakStage * 0.62, 0.0, 0.78);
+    boil = tFlight * 2.8 + h1 * 4.0;
+    tear = clamp(0.09 + breakStage * 0.58, 0.09, 0.72);
   }
 
   let cubePos = liquidChunkCubePos(localVi);
@@ -281,18 +301,21 @@ fn curlFS(in: CurlVSOut) -> @location(0) vec4f {
   let Fh = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, Hv), 0.0, 1.0), 5.0);
   let spec = sunE * (Fh * pow(NdH, 120.0) * 1.85) * step(0.0, Ld.y);
 
-  // Exact ocean-calibrated Beer-Lambert translucent liquid interior (matched to OCEAN_FS F.sssCol.w scale — zero neon glow!)
+  // Match shallow aerated coastal aqua-turquoise water body (prevents dark cobalt blobs rising out of pale aqua rock/beach surf!)
   let toSun = pow(clamp(dot(-V, Ld), 0.0, 1.0), 3.2);
   let thinEdge = 1.0 - hit.thickness * 0.65;
-  let sssTint = mix(F.sssCol.rgb, vec3f(0.045, 0.28, 0.25), 0.35);
-  var body = F.waterCol.rgb * (skyHemi * 1.55 + sunE * max(Ld.y, 0.0) * 0.78 + moonE * max(lunarDirection().y, 0.0) * 0.75);
-  let sssWeight = clamp(F.sssCol.w, 0.05, 0.35) * (0.14 + 0.75 * toSun) * (0.35 + 0.65 * thinEdge);
+  let coastWaterCol = mix(F.waterCol.rgb, vec3f(0.085, 0.265, 0.280), 0.72);
+  let sssTint = mix(F.sssCol.rgb, vec3f(0.08, 0.36, 0.34), 0.45);
+  var body = coastWaterCol * (skyHemi * 1.58 + sunE * max(Ld.y, 0.0) * 0.82 + moonE * max(lunarDirection().y, 0.0) * 0.75);
+  let sssWeight = clamp(F.sssCol.w, 0.05, 0.35) * (0.18 + 0.78 * toSun) * (0.35 + 0.65 * thinEdge);
   body += sssTint * sunE * sssWeight;
   let liquidCol = body * (1.0 - Fr) + refl * Fr + spec;
 
-  // High-contrast wet-water vs aerated whitewater foam marbling: glossy translucent sea-water bellies with crisp white froth ridges!
-  let ridgeFoam = clamp(in.dirFoam.z * 0.50 + max(N.y, 0.0) * 0.22 + hit.turb * 0.68, 0.0, 1.0);
-  let foamMask = smoothstep(0.40, 0.78, ridgeFoam);
+  // True glassy-rolling to frothy-chunk mixture: low foamBias renders crystal-clear coastal aqua glassy water;
+  // high foamBias marbles crisply with sunlit whitewater foam on breaking crests and exploding rock plumes!
+  let aeration = clamp(in.dirFoam.z, 0.0, 1.0);
+  let ridgeFoam = clamp(aeration * 0.80 + max(N.y, 0.0) * 0.18 * aeration + hit.turb * mix(0.14, 0.72, aeration), 0.0, 1.0);
+  let foamMask = smoothstep(0.34, 0.74, ridgeFoam) * smoothstep(0.08, 0.30, aeration);
   let foamAlb = vec3f(0.84, 0.88, 0.92) * (0.72 + 0.34 * clamp(hit.turb * 0.75 + 0.5, 0.0, 1.0));
   let foamAmb = skyHemi * 1.0 + skyUp * 0.3;
   let foamAmbN = mix(foamAmb, vec3f(dot(foamAmb, vec3f(0.2126, 0.7152, 0.0722))), 0.82);
@@ -302,10 +325,11 @@ fn curlFS(in: CurlVSOut) -> @location(0) vec4f {
 
   let lifeEnv = smoothstep(0.0, 0.14, lifeFrac) * (1.0 - smoothstep(0.64, 1.0, lifeFrac));
   let distFade = 1.0 - smoothstep(170.0, 285.0, dist);
-  // Genuine liquid translucency: glossy translucent water belly (0.32..0.62) contrasting with crisp frothy crests (0.86..0.94)
-  let beerAlpha = 1.0 - exp(-mix(0.45, 2.25, hit.thickness) * mix(0.75, 1.65, foamMask));
-  let optDens = clamp(max(beerAlpha, Fr * 0.58 + foamMask * 0.68), 0.22, 0.94);
-  let alpha = clamp(hit.cov * optDens * lifeEnv * distFade * clamp(energy * 0.95, 0.45, 1.0), 0.0, 0.94);
+  // Soft silhouette melt on glassy rolls prevents outlined bubble halos while frothy crests stay crisp & solid!
+  let rimMelt = smoothstep(0.0, 0.34, NdV + foamMask * 0.48);
+  let beerAlpha = 1.0 - exp(-mix(0.42, 2.25, hit.thickness) * mix(0.72, 1.68, foamMask));
+  let optDens = clamp(max(beerAlpha, Fr * mix(0.36, 0.62, foamMask) + foamMask * 0.72), 0.18, 0.94);
+  let alpha = clamp(hit.cov * rimMelt * optDens * lifeEnv * distFade * clamp(energy * 0.98, 0.45, 1.0), 0.0, 0.94);
   if (alpha <= 0.004) { return vec4f(0.0); }
 
   let col = surfaceAir(surfaceCol, hitWorld);
@@ -368,22 +392,22 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let r3 = spRand(baseSeed + 47u);
         let r4 = spRand(baseSeed + 61u);
         let r5 = spRand(baseSeed + 79u);
-        let isRock = sp.velKind.w > 1.5;
+        let isRockShoot = sp.velKind.w > 1.5 && sp.velKind.w < 2.5;
         let dir2 = normalize(sp.dirScale.xy + vec2f(1e-5, 0.0));
         let tang = vec2f(-dir2.y, dir2.x);
         let alongOff = r1 * sp.dirScale.w * 0.55;
-        let crossOff = r2 * select(0.65, 0.90, isRock);
+        let crossOff = r2 * select(0.65, 0.90, isRockShoot);
         let pos = vec3f(
           sp.posEnergy.x + tang.x * alongOff + dir2.x * crossOff,
-          sp.posEnergy.y + 0.06 + r3 * select(0.28, 0.55, isRock),
+          sp.posEnergy.y + 0.06 + r3 * select(0.24, 0.55, isRockShoot),
           sp.posEnergy.z + tang.y * alongOff + dir2.y * crossOff
         );
-        let spreadFan = (r5 - 0.5) * select(1.6, 3.0, isRock);
+        let spreadFan = (r5 - 0.5) * select(1.4, 3.0, isRockShoot);
         let vx = sp.velKind.x * mix(0.55, 1.25, r4) + tang.x * spreadFan + dir2.x * (r2 * 1.2);
         let vz = sp.velKind.y * mix(0.55, 1.25, r4) + tang.y * spreadFan + dir2.y * (r2 * 1.2);
         let vy = sp.velKind.z * mix(0.50, 1.32, r4);
-        let life = select(mix(0.42, 0.92, r3), mix(0.58, 1.22, r3), isRock);
-        let size = select(mix(0.018, 0.048, r4), mix(0.022, 0.060, r4), isRock) * clamp(sp.posEnergy.w * 0.80, 0.52, 1.18);
+        let life = select(mix(0.40, 0.88, r3), mix(0.58, 1.25, r3), isRockShoot);
+        let size = select(mix(0.018, 0.044, r4), mix(0.022, 0.060, r4), isRockShoot) * clamp(sp.posEnergy.w * 0.80, 0.52, 1.18);
         p = SprayParticle(
           vec4f(pos, 0.0),
           vec4f(vx, vy, vz, life),
