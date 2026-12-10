@@ -1,4 +1,5 @@
 import { FRAME_WGSL, ATMO_CORE_WGSL, NOISE_WGSL } from './common.js';
+import { TIDE_STATE_STUB } from './celestial.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
 import { CLOUD_SHADOW_BINDINGS } from './clouds.js';
 import { STREET_FIELD_RANGE_M, STREET_FIELD_EDGE_M } from '../town-streets.js';
@@ -308,7 +309,7 @@ export const COASTAL_FIELD_SPAN_M = 12288;
 export const COASTAL_FIELD_TILE_TEXELS = 64;
 const COASTAL_FETCH_LIMIT_M = 1800;
 const COASTAL_FIELD_TEXEL_M = COASTAL_FIELD_SPAN_M / COASTAL_FIELD_SIZE;
-export const COASTAL_FIELD_BAKE = FRAME_WGSL + /* wgsl */ `
+export const COASTAL_FIELD_BAKE = FRAME_WGSL + TIDE_STATE_STUB + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F:Frame;
 @group(0) @binding(1) var<uniform> LAND:Land;
 @group(0) @binding(2) var elevation:texture_2d<f32>;
@@ -323,8 +324,9 @@ export const COASTAL_FIELD_BAKE = FRAME_WGSL + /* wgsl */ `
   // Subtract worldOffset (nearTerrain.grid.yz) so world-shifted coastal tiles sample unshifted land elevation accurately.
   let p=tile.xy+(vec2f(id.xy)+0.5)*${COASTAL_FIELD_TEXEL_M.toFixed(1)}-nearTerrain.grid.yz;
   let at=vec2i(tile.zw)+vec2i(id.xy);
+  let tideY=seaLevel();
   let bed=landHeight(p);
-  if(bed<=-58.0){
+  if(bed-tideY<=-58.0){
     textureStore(shelterOut,at,vec4f(1.0,1.0,bed,bed));
     textureStore(slopeOut,at,vec4f(bed,0.0,0.0,0.0));
     return;
@@ -343,9 +345,9 @@ export const COASTAL_FIELD_BAKE = FRAME_WGSL + /* wgsl */ `
   var fetchDist=${COASTAL_FETCH_LIMIT_M}.0;
   for(var i=0u;i<8u;i++){
     let d=steps[i];
-    let bC=smoothstep(-0.35,1.15,landHeight(p+dir0*d));
-    let bL=smoothstep(-0.35,1.15,landHeight(p+dirL*d));
-    let bR=smoothstep(-0.35,1.15,landHeight(p+dirR*d));
+    let bC=smoothstep(-0.35,1.15,landHeight(p+dir0*d)-tideY);
+    let bL=smoothstep(-0.35,1.15,landHeight(p+dirL*d)-tideY);
+    let bR=smoothstep(-0.35,1.15,landHeight(p+dirR*d)-tideY);
     if(bC>0.35 && fetchDist>d){fetchDist=d;}
     transC*=1.0-bC*0.92;
     transL*=1.0-bL*0.88;
@@ -407,8 +409,9 @@ fn coastalWaveState(p:vec2f)->CoastalWaveState{
   let offset=abs(p-coastalWindow.xy);
   let inside=1.0-smoothstep(coastalWindow.z-1500.0,coastalWindow.z-800.0,max(offset.x,offset.y));
   let uv=p/${COASTAL_FIELD_SPAN_M}.0;
+  let tideY=seaLevel();
   let shelter=textureSampleLevel(coastalShelter,coastalSampler,uv,0.0);
-  let bed=mix(-120.0,shelter.z,inside);
+  let bed=mix(-120.0,shelter.z-tideY,inside);
   if(bed<=-58.0){
     return CoastalWaveState(1.0,1.0,0.0,vec3f(0.0),vec2f(0.0),vec2f(1.0,0.0),0.0,bed,0.0,0.0,0.0,0.0,0.0);
   }
@@ -416,8 +419,8 @@ fn coastalWaveState(p:vec2f)->CoastalWaveState{
   // Shelter fades in with depth. Deep water is stored as open sea, and the two must meet without an edge.
   let rawTransmit=mix(1.0,shelter.x,inside*smoothstep(-58.0,-24.0,bed));
   let fetchDist=mix(1.0,shelter.y,inside)*${COASTAL_FETCH_LIMIT_M}.0;
-  let bedNear=mix(-120.0,shelter.w,inside);
-  let bedSmooth=mix(-120.0,slope.x,inside);
+  let bedNear=mix(-120.0,shelter.w-tideY,inside);
+  let bedSmooth=mix(-120.0,slope.x-tideY,inside);
   let gx=slope.y*inside;
   let gz=slope.z*inside;
   let windProp=normalize(F.windP[0].xy+vec2f(1e-5,0.0));
@@ -728,7 +731,7 @@ fn coastalSwashRich(color:vec3f,p:vec2f,cws:CoastalWaveState,height:f32,foamLigh
 // Coastal wave physics (coastalWaveState, coastalRefractDisp, coastalRefractSlope) for GPU compute passes
 // (buoyancy probes & trade vessel wave hydro) without rendering-only sky/atmosphere dependencies.
 export function coastalWaterComputeWGSL(group = 1) {
-  return NOISE_WGSL + 'const PI: f32 = 3.14159265358979;\n' + (group === 2 ? COASTAL_WAVE_CORE : COASTAL_WAVE_CORE.replaceAll('@group(2)', `@group(${group})`));
+  return NOISE_WGSL + TIDE_STATE_STUB + '\nconst PI: f32 = 3.14159265358979;\n' + (group === 2 ? COASTAL_WAVE_CORE : COASTAL_WAVE_CORE.replaceAll('@group(2)', `@group(${group})`));
 }
 
 export const TERRAIN_LIGHT = FRAME_WGSL + ATMO_CORE_WGSL + /* wgsl */ `
@@ -1119,9 +1122,17 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let geo=unpackGeologyCode(nearTerrain.grid.w);
     let cliff=max(groundDetailEdge(smoothstep(.34,.58,1.0-n.y+grain*.05),breakup,gd.near),coastRock*0.48);
     // Steep coastal sea cliffs (Scotland gneiss, Dover chalk, basalt, sandstone) carry exposed local bedrock all the way up!
-    // Gate strictly above submerged seabed (-0.45..+0.25m) so coastal rock never paints streaks underwater!
+    // Gate cleanly above spring low-water datum so exposed low-tide ledges show authentic coastal bedrock instead of seabed mud!
+    let tideL=tideState();
+    let tideY=tideL.x;
+    let tideRate=tideL.y;
+    let tideHi=max(tideL.z,0.35);
+    let tideLo=min(tideL.w,-0.35);
+    let ebbDampY=select(tideY,mix(tideY,tideHi,clamp(-tideRate/0.35,0.0,0.92)),tideRate<-0.01);
+    let worldAboveSea=world.y-tideY;
+    let worldAboveDamp=world.y-ebbDampY;
     let cliffGeoRock=cliff*geo.enabled*smoothstep(0.10,0.34,1.0-n.y)*select(1.0,0.25,geo.style==7u);
-    let aboveSeaRock=smoothstep(-0.45,0.25,world.y);
+    let aboveSeaRock=smoothstep(tideLo-0.45,tideLo+0.25,world.y);
     let geoRock=max(coastRock,cliffGeoRock)*aboveSeaRock;
     let screeWeight=groundDetailEdge(smoothstep(.10,.30,1.0-n.y+grain*.07),breakup,gd.near)*(1.0-canopyWeight)*(1.0-cliff*.55)*(1.0-geoRock*0.96);
     // Up close the detail texture has the stones, so this search, the dearest thing on the land, need not run.
@@ -1132,7 +1143,7 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let sandEdge=groundDetailEdge(select(0.0,clamp((in.kind.y-0.02)/0.98,0.0,1.0),in.kind.x<0.5&&in.kind.y>0.015),gd.big.a*1.4+gd.mid.r*.2+gd.fine.r*.3,gd.near);
     let coastSand=mix(select(0.0,clamp((in.kind.y-0.02)/0.98,0.0,1.0),in.kind.x<0.5&&in.kind.y>0.015),sandEdge,smoothstep(.05,.2,(source.g-max(source.r,source.b))/max(source.g,.02)));
     var sandWet=0.0;
-    let groundCover=landGroundCover(source,1.0-n.y,cliff,crownN1,crownN2,grain,scree.x,world.y,(1.0-canopyWeight)*(1.0-coastSand)*(1.0-geoRock*0.96),nearGround);
+    let groundCover=landGroundCover(source,1.0-n.y,cliff,crownN1,crownN2,grain,scree.x,world.y-max(tideL.z,0.0),(1.0-canopyWeight)*(1.0-coastSand)*(1.0-geoRock*0.96),nearGround);
     source=groundCover.rgb;
     // Single stones dissolve with distance into tone, so far slopes never read as masonry.
     let screeNear=1.0-smoothstep(.04,.45,footprint);
@@ -1187,30 +1198,33 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let swashSurge=0.5+0.5*sin(swashTheta);
     let swashDrain=smoothstep(0.08,0.86,-cos(swashPhi+0.32));
     let rockSplashTop=mix(1.35,3.20,clamp((swHs-0.4)/2.4,0.0,1.0))+blockNoise*0.30;
-    let basalWetRock=rocky*rockKeep*(1.0-smoothstep(0.15,rockSplashTop,world.y));
-    if(basalWetRock>0.01&&world.y>-0.6&&world.y<rockSplashTop+0.4){
-      let rockCasc=landFilteredNoise(vec2f(dot(world.xz,swTang)*0.85+stoneRaw*1.2,world.y*0.42+tSw*1.25),footprint*0.95);
+    let rockWetCeil=max(tideY+rockSplashTop,ebbDampY+0.55);
+    let basalWetRock=rocky*rockKeep*(1.0-smoothstep(min(tideY+0.15,ebbDampY+0.15),rockWetCeil,world.y));
+    if(basalWetRock>0.01&&worldAboveSea>-0.6&&world.y<rockWetCeil+0.4){
+      let rockCasc=landFilteredNoise(vec2f(dot(world.xz,swTang)*0.85+stoneRaw*1.2,worldAboveSea*0.42+tSw*1.25),footprint*0.95);
       let rockRun=smoothstep(-0.02,0.58,rockCasc)*basalWetRock*(0.40+0.60*swashDrain);
       swashGloss=max(swashGloss,basalWetRock*(0.62+0.32*rockRun));
       drainRelief+=rockRun*0.006;
-      shoreFoamTrace=max(shoreFoamTrace,smoothstep(0.36,0.74,rockCasc)*(1.0-smoothstep(0.05,1.25,world.y))*basalWetRock*swashSurge*0.42);
+      shoreFoamTrace=max(shoreFoamTrace,smoothstep(0.36,0.74,rockCasc)*(1.0-smoothstep(0.05,1.25,worldAboveSea))*basalWetRock*swashSurge*0.42);
     }
     if(isProceduralCoast){
       // Swell-synchronized asymmetric swash run-up, receding glossy drainage film, and dragged sand/mud slurry streaks.
       // Uses spatially constant (swDir, swTang) so distant beaches never develop per-triangle normal facet stripes!
-      let coastY=world.y+gd.big.a*.28;
+      let coastY=worldAboveSea+gd.big.a*.28;
+      let coastYHi=world.y-tideHi+gd.big.a*.28;
       let gentle=(1.0-smoothstep(0.08,0.34,1.0-n.y));
       let sCross=dot(world.xz,-swDir);
       let sAlong=dot(world.xz,swTang);
       let cuspWave=sin(sAlong*0.045+blockNoise*1.5)*0.18;
       let swashRunup=clamp(0.18+0.26*swHs*(0.28+0.72*swashSurge)+cuspWave,-0.05,1.15);
       let swashHighMark=clamp(0.38+0.30*swHs+cuspWave*0.7,0.35,1.45);
-      let dryZone=smoothstep(-0.35,0.65,coastY)*(1.0-smoothstep(1.85,3.45+stoneRaw*0.45,coastY))*gentle*beachSand;
+      let ebbCapTop=max(tideY+swashHighMark,ebbDampY+0.35);
+      let dryZone=smoothstep(tideLo-0.35,tideLo+0.65,world.y+gd.big.a*.28)*(1.0-smoothstep(1.85,3.45+stoneRaw*0.45,coastYHi))*gentle*beachSand;
       waterFilm=smoothstep(-0.95,-0.12,coastY)*(1.0-smoothstep(swashRunup-0.12,swashRunup+0.18,coastY))*gentle*beachSand;
-      let capillaryZone=smoothstep(-0.85,-0.05,coastY)*(1.0-smoothstep(swashHighMark-0.12,swashHighMark+0.55+stoneRaw*0.18,coastY))*gentle*beachSand;
-      let wrackD=(coastY-(swashHighMark+0.35+stoneRaw*0.18))/0.14;
+      let capillaryZone=smoothstep(-0.85,-0.05,coastY)*(1.0-smoothstep(ebbCapTop-0.12,ebbCapTop+0.55+stoneRaw*0.18,world.y+gd.big.a*.28))*gentle*beachSand;
+      let wrackD=(coastYHi-(0.65+0.25*swHs+stoneRaw*0.18))/0.16;
       let wrack=exp(-(wrackD*wrackD))*gentle*beachSand;
-      let shoalZone=(1.0-smoothstep(-5.5,0.14,world.y))*gentle*beachSand;
+      let shoalZone=(1.0-smoothstep(-5.5,0.14,worldAboveSea))*gentle*beachSand;
       let shellGrit=max(0.0,pores-0.25)*landDetailWeight(materialWidth*5.4)*0.08*(1.0-waterFilm*0.7);
       // Climate-aware coastal sand: warm golden-coral sand on tropical/Mediterranean/outwash coasts,
       // cool weathered quartz-granite shingle on cold glaciated northern pocket coves (never neon orange in Maine!).
@@ -1250,13 +1264,14 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
       // Subtle broad geological weathering mottling across tens of meters so wide headlands read organically varied
       let broadMod=landFilteredNoise(world.xz*0.032+vec2f(4.2,-8.1),footprint*0.032);
       dryBedrock*=0.88+0.22*broadMod;
-      // Authentic North Atlantic intertidal biological zonation (subtle organic patchy moss-emerald & surge crust near waterline)
-      let tideBand=1.0-smoothstep(-0.08,rockSplashTop*0.76,world.y);
+      // Authentic North Atlantic intertidal biological zonation anchored to local spring tidal envelope [tideLo..tideHi],
+      // plus live wet tide-band darkening following the moving waterline & glistening ebb drainage!
+      let tideBand=1.0-smoothstep(min(tideY-0.08,ebbDampY-0.08),max(tideY+rockSplashTop*0.76,ebbDampY+0.42),world.y);
       let algaeClump=smoothstep(0.16,0.68,landFilteredNoise(world.xz*0.095+vec2f(3.2,-7.8),footprint*0.11));
-      let midAlgaeElev=smoothstep(0.15,0.55,world.y)*(1.0-smoothstep(1.05,1.85,world.y));
+      let midAlgaeElev=smoothstep(tideLo+0.10,tideLo+0.55,world.y)*(1.0-smoothstep(tideHi+0.15,tideHi+0.95,world.y));
       let algaeSeep=coldCoast*midAlgaeElev*algaeClump*smoothstep(0.35,0.75,n.y);
       let emeraldAlgae=vec3f(0.036,0.082,0.022)*(0.82+0.36*broadMod);
-      let surgeElev=smoothstep(-0.35,0.02,world.y)*(1.0-smoothstep(0.22,0.92,world.y));
+      let surgeElev=smoothstep(tideLo-0.35,tideLo+0.05,world.y)*(1.0-smoothstep(tideHi-0.15,tideHi+0.45,world.y));
       let surgePatch=coldCoast*surgeElev*smoothstep(0.24,0.78,0.34+0.55*algaeClump);
       let surgeCol=mix(vec3f(0.048,0.056,0.024),vec3f(0.072,0.052,0.034),smoothstep(-0.35,0.45,broadMod));
       // Keep tide-band darkening modest here since landSurface applies shoreWet & rainWetSurface cleanly once!
@@ -1271,7 +1286,7 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     }
     // Seamless horizon coral-reef pavement on submerged tropical shallows (matches marine-flora.js reefField 1:1
     // so reefs extend continuously from 1 m to the 5 km aerial horizon with zero circular draw-distance cutoff!).
-    if(world.y<-0.30&&world.y>-24.0){
+    if(world.y<tideLo-0.25&&world.y>-24.0){
       let bgRatioR=F.waterCol.b/max(F.waterCol.g,1e-4);
       let warmClear=(1.0-smoothstep(0.18,0.55,rainWeather().w))*(1.0-geo.glaciated)*smoothstep(1.25,1.80,bgRatioR);
       if(warmClear>0.02){
@@ -1285,9 +1300,9 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
         let rMid=0.5+0.5*landFilteredNoise(rq*0.165+vec2f(-5.4,21.1),footprint*0.165);
         let rSlope=sqrt(max(0.0,1.0-n.y*n.y))/max(n.y,0.2);
         let rField=rMac*0.66+rMid*0.34+smoothstep(0.07,0.24,rSlope)*0.20;
-        let rDepthMask=smoothstep(-0.32,-0.85,world.y)*(1.0-smoothstep(-16.0,-23.5,world.y));
+        let rDepthMask=smoothstep(tideLo-0.30,tideLo-0.85,world.y)*(1.0-smoothstep(-16.0,-23.5,world.y));
         let reefSpur=smoothstep(0.46,0.62,rField)*rDepthMask*warmClear;
-        let grassSpur=smoothstep(0.36,0.62,0.5+0.5*landFilteredNoise(rLocal*0.085+vec2f(-19.3,7.6),footprint*0.085))*(1.0-reefSpur)*smoothstep(-0.45,-1.1,world.y)*(1.0-smoothstep(-8.5,-13.0,world.y))*warmClear;
+        let grassSpur=smoothstep(0.36,0.62,0.5+0.5*landFilteredNoise(rLocal*0.085+vec2f(-19.3,7.6),footprint*0.085))*(1.0-reefSpur)*smoothstep(tideLo-0.45,tideLo-1.1,world.y)*(1.0-smoothstep(-8.5,-13.0,world.y))*warmClear;
         let reefPave=mix(vec3f(0.036,0.040,0.024),vec3f(0.072,0.058,0.034),clamp(rMid,0.0,1.0));
         let grassBed=vec3f(0.042,0.072,0.036);
         baseSource=mix(baseSource,grassBed,grassSpur*0.48);
@@ -1346,7 +1361,7 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let ridgeT=clamp(macroCav*1.45,0.0,0.42)*(1.0-beachSand);
     albedo*=mix(vec3f(1.0),vec3f(0.84,0.87,0.80),valleyT)*mix(vec3f(1.0),vec3f(1.08,1.05,0.96),ridgeT);
     let turfFoot=footprint*0.018;
-    let turfFade=landDetailWeight(turfFoot)*(1.0-rocky)*(1.0-beachSand)*(1.0-effCanopy*0.68)*smoothstep(2.2,8.5,world.y);
+    let turfFade=landDetailWeight(turfFoot)*(1.0-rocky)*(1.0-beachSand)*(1.0-effCanopy*0.68)*smoothstep(tideHi+1.8,tideHi+7.5,world.y);
     if(turfFade>0.01){
       let mBroad=landFilteredNoise(world.xz*0.014+vec2f(11.3,-7.9),footprint*0.014);
       let mMid=landFilteredNoise(vec2f(world.x*0.031-world.z*0.024,world.x*0.024+world.z*0.031)+vec2f(crownN2,crownN1)*0.65,footprint*0.039);
@@ -1372,7 +1387,7 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
       let look=groundDetailLook(gd,albedo,world,n,dx,dy,groundCover.a,coastSand,rocky,cliff,screeWeight,canopyWeight,sandWet);
       albedo=mix(look.albedo,albedo,geoRock*0.94);
       // Wet ground is glossy, and a bumped normal on it is exactly what makes sun glints flash. It stays smooth.
-      relief+=look.relief*(1.0-geoRock*0.84)*(1.0-smoothstep(.12,.45,max(surfaceWet,(1.0-smoothstep(.35,2.2,world.y))*.45)));
+      relief+=look.relief*(1.0-geoRock*0.84)*(1.0-smoothstep(.12,.45,max(surfaceWet,(1.0-smoothstep(.35,2.2,worldAboveDamp))*.45)));
     }
     let windMask=clamp(groundCover.a,0.0,1.0)*(1.0-effCanopy)*(1.0-rocky)*(1.0-beachSand)*select(1.0,0.0,isRiverBank);
     let waveWeight=windMask*landDetailWeight(footprint/26.0)*(1.0-smoothstep(1400.0,2350.0,distance(world,F.camPos.xyz)));
@@ -1435,20 +1450,24 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       relief=detailA*0.0024*archLodFade;
       roughness=clamp(pbr.roughness-0.16+detailB*0.025,0.44,0.72);
       ambientVisibility=(0.44+0.34*max(n.y,0.0))*aoVis*pbr.ao;
-      // Intertidal marine algae, capillary wet darkening, and glossy splash sheen on dock pilings & water stairs (excluding canoes, kind.y > 0.85)
+      // Intertidal marine algae (anchored to spring high water), capillary wet darkening, and glossy splash sheen on dock pilings & water stairs (excluding canoes, kind.y > 0.85)
+      let tideC=tideState();
+      let ebbC=select(tideC.x,mix(tideC.x,max(tideC.z,0.35),clamp(-tideC.y/0.35,0.0,0.92)),tideC.y<-0.01);
       let seaSplashH=clamp(select(0.75,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.04,0.35,2.2);
       let timberSplashTop=mix(0.68,1.55,clamp((seaSplashH-0.35)/1.85,0.0,1.0))+detailA*0.16;
       let notCanoe=1.0-smoothstep(0.82,0.89,in.kind.y);
-      let pilingTide=(1.0-smoothstep(0.12,min(1.35,timberSplashTop*0.92),world.y))*notCanoe*clamp(0.55+0.45*detailA,0.0,1.0);
-      let pilingWet=(1.0-smoothstep(0.05,timberSplashTop,world.y))*notCanoe;
+      let pilingTide=(1.0-smoothstep(max(tideC.z,0.12)-0.25,max(tideC.z,0.25)+min(1.10,timberSplashTop*0.72),world.y))*notCanoe*clamp(0.55+0.45*detailA,0.0,1.0);
+      let pilingWet=(1.0-smoothstep(min(tideC.x,ebbC)+0.05,max(tideC.x+timberSplashTop,ebbC+0.35),world.y))*notCanoe;
       albedo=mix(albedo,vec3f(0.055,0.082,0.042),pilingTide*0.58);
       albedo*=mix(1.0,0.52,pilingWet);
       roughness=mix(mix(roughness,0.84,pilingTide*0.42),0.24,pilingWet*0.82);
       surfaceWet=max(surfaceWet,pilingWet*0.82);
     }else if(in.kind.x<11.5){
       // Kind 11: MaterialCraft-cooked coursed Pedra Lioz & coral-limestone ashlar masonry with close-range course micro-POM
+      let tideQ=tideState();
+      let ebbQ=select(tideQ.x,mix(tideQ.x,max(tideQ.z,0.35),clamp(-tideQ.y/0.35,0.0,0.92)),tideQ.y<-0.01);
       let vertWall=1.0-smoothstep(0.35,0.85,abs(n.y));
-      let damp=smoothstep(0.2,3.8,world.y);
+      let damp=smoothstep(max(tideQ.z,0.0)+0.2,max(tideQ.z,0.0)+3.8,world.y);
       let liozWarmth=vec3f(1.00,0.99,0.96);
       let pomFadeA=(1.0-smoothstep(16.0,36.0,camDist))*archLodFade;
       var courseRelief=0.0;
@@ -1466,8 +1485,8 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       let stoneBase=pbr.albedo*mix(vec3f(0.76,0.75,0.72),liozWarmth,damp)*(0.96+detailA*0.06+detailB*0.03)*mortarSelfAO;
       let seaSplashH=clamp(select(0.75,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.04,0.35,2.2);
       let quaySplashTop=mix(0.65,1.65,clamp((seaSplashH-0.35)/1.85,0.0,1.0))+detailA*0.18;
-      let tidalMoss=(1.0-smoothstep(0.12,min(1.42,quaySplashTop*0.88),world.y))*vertWall*clamp(0.55+0.45*detailA,0.0,1.0);
-      let quayWet=(1.0-smoothstep(0.04,quaySplashTop,world.y))*(0.55+0.45*vertWall);
+      let tidalMoss=(1.0-smoothstep(max(tideQ.z,0.12)-0.25,max(tideQ.z,0.25)+min(1.15,quaySplashTop*0.72),world.y))*vertWall*clamp(0.55+0.45*detailA,0.0,1.0);
+      let quayWet=(1.0-smoothstep(min(tideQ.x,ebbQ)+0.04,max(tideQ.x+quaySplashTop,ebbQ+0.35),world.y))*(0.55+0.45*vertWall);
       let fouledStone=mix(stoneBase,vec3f(0.075,0.120,0.048),tidalMoss*0.56);
       albedo=fouledStone*shadeAlbedo*mix(1.0,0.48,quayWet);
       archNormalOffset=pbr.normalOffset*mix(0.65,0.84,pomFadeA);
@@ -1477,7 +1496,7 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       ambientVisibility=(0.46+0.34*max(n.y,0.0))*aoVis*pbr.ao*mortarSelfAO;
     }else if(in.kind.x<12.5){
       // Kind 12: MaterialCraft-cooked Iberian limewashed stucco & weathered limestone plaster
-      let damp=smoothstep(0.5,4.2,world.y);
+      let damp=smoothstep(max(tideState().z,0.0)+0.5,max(tideState().z,0.0)+4.2,world.y);
       let wallVar=fract(instYaw*2.37+in.leafUV.x*1.73);
       let stLuma=dot(pbr.albedo,vec3f(0.299,0.587,0.114));
       let chalkBase=mix(vec3f(stLuma),pbr.albedo,0.58);
@@ -2012,8 +2031,10 @@ fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   }
   let turnX=dpdx(n);let turnY=dpdy(n);
   landNormalSpread=min(mirrorSpread+.5*(dot(turnX,turnX)+dot(turnY,turnY)),.18);
+  let tideEnd=tideState();
+  let ebbEnd=select(tideEnd.x,mix(tideEnd.x,max(tideEnd.z,0.35),clamp(-tideEnd.y/0.35,0.0,0.92)),tideEnd.y<-0.01);
   let tidePulse=0.72+0.28*sin(F.camPos.w*0.75+world.x*0.03+world.z*0.02);
-  let shoreWet=(1.0-smoothstep(0.18,1.95,world.y))*tidePulse*0.62;
+  let shoreWet=(1.0-smoothstep(min(tideEnd.x,ebbEnd)+0.18,max(tideEnd.x+1.95,ebbEnd+0.55),world.y))*tidePulse*0.62;
   albedo*=(1.0-shoreWet*0.32);
   roughness=mix(roughness,min(roughness,0.16),shoreWet*0.78);
   // Evaluate snow/rain cover on smooth macroN (never torn into streaks by micro rock bump!), then gently blend normals under snow.
@@ -2224,8 +2245,10 @@ fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   n=landFilteredBump(n,dx,dy,reliefX,reliefY);
   let turnX=dpdx(n);let turnY=dpdy(n);
   landNormalSpread=min(mirrorSpread+.5*(dot(turnX,turnX)+dot(turnY,turnY)),.18);
+  let tideEndC=tideState();
+  let ebbEndC=select(tideEndC.x,mix(tideEndC.x,max(tideEndC.z,0.35),clamp(-tideEndC.y/0.35,0.0,0.92)),tideEndC.y<-0.01);
   let tidePulse=0.74+0.26*sin(F.camPos.w*0.75+world.x*0.03+world.z*0.02);
-  let shoreWet=(1.0-smoothstep(0.15,1.85,world.y))*tidePulse*0.48;
+  let shoreWet=(1.0-smoothstep(min(tideEndC.x,ebbEndC)+0.15,max(tideEndC.x+1.85,ebbEndC+0.50),world.y))*tidePulse*0.48;
   var wet=select(clamp(max(shoreWet,surfaceWet),0.0,0.96),surfaceWet-shoreWet*0.14,surfaceWet<-0.01);
   roughness=mix(roughness,min(roughness,0.18),shoreWet*0.75);
   // What the rain leaves, each material by how it drinks (metal keeps its own mark and sheds it); pavement holds it in

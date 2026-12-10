@@ -15,6 +15,7 @@ import { continuumProfile } from './continuum-profiles.js';
 import { continuumGroundView } from './continuum-ground.js';
 import { LAND_SHADOW_FORMAT } from './shadows.js';
 import { terrainSurfaceSample } from './terrain-model.js';
+import { regionalTideEnvelope } from './tides.js';
 import { CITY_BLOCK_FLOATS, CITY_GROUND } from './old-world-city.js';
 import { INLAND_WATER_FLOATS } from './wgsl/inland-water.js';
 import { LAND_CRATER_TILE_M } from './wgsl/land-craters.js';
@@ -1057,7 +1058,9 @@ export async function createMeadowGrass({
     for (let i = 0; i < map.length; i += 4) if (map[i] >= 32) texels++;
     coverTexels = texels;
     layGround();
-    cfgF.set([curRegion.x, curRegion.z, curRegion.span, MEADOW_WATERLINE], 0);
+    const tideEnv = regionalTideEnvelope(curRegion?.lat ?? 0, curRegion?.lon ?? 0);
+    const regionWaterline = Math.max(MEADOW_WATERLINE, tideEnv.springHighWaterM + 0.45);
+    cfgF.set([curRegion.x, curRegion.z, curRegion.span, regionWaterline], 0);
     syncCraterCfg(curRegion);
     if (elevResized || !passGroups) buildGroups();
   }
@@ -1348,9 +1351,11 @@ export async function createMeadowGrass({
 export async function createSectionMeadowGrass(section, ctx) {
   if (!section?.region || !section?.heights?.length || !section?.resources || !ctx?.pack) return null;
   const h = section.heights;
+  const tideEnv = regionalTideEnvelope(section.region?.lat ?? 0, section.region?.lon ?? 0);
+  const regionWaterline = Math.max(MEADOW_WATERLINE, tideEnv.springHighWaterM + 0.45);
   let hasLand = false;
   for (let i = 0; i < h.length; i++) {
-    if (h[i] >= MEADOW_WATERLINE) { hasLand = true; break; }
+    if (h[i] >= regionWaterline) { hasLand = true; break; }
   }
   if (!hasLand) return null;
   return createMeadowGrass({

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 import {FRAME_WGSL, CASCADES} from './common.js';
+import {TIDE_STATE_STUB} from './celestial.js';
 
 export const HULL_CONTACT_COUNT = 10;
 export const HULL_CONTACT_RECORD_BYTES = 96;
@@ -7,7 +8,7 @@ export const HULL_CONTACT_FLAGS = Object.freeze({valid: 1, armed: 2, wet: 4, eve
 
 // Incident FFT surface only: all six cascades, including horizontal displacement.
 // Local wake grids are deliberately excluded. No pressure or force is generated.
-export const HULL_CONTACT_QUERY = FRAME_WGSL + /* wgsl */ `
+export const HULL_CONTACT_QUERY = FRAME_WGSL + TIDE_STATE_STUB + /* wgsl */ `
 struct ContactHull {right:vec4f,up:vec4f,forward:vec4f,size:vec4f,origin:vec4f,rig:vec4f};
 struct ContactControl {step:vec4f,gates:vec4f,tags:vec4u};
 struct UnderProbe {position:vec4f,normal:vec4f};
@@ -40,7 +41,7 @@ fn contactDisp(p:vec2f)->vec3f {
 fn contactSea(p:vec2f)->f32 {
   var q=p;
   for(var j=0u;j<3u;j++){q=p-contactDisp(q).xz;}
-  return contactDisp(q).y;
+  return seaLevel()+contactDisp(q).y;
 }
 @compute @workgroup_size(64)fn main(@builtin(global_invocation_id)id:vec3u){
   let i=id.x;

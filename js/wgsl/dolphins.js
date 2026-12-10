@@ -4,6 +4,7 @@
 // and writes its joints (a dolphin's or shark's spine bent by its stroke, the whale's rig's bones), and the one cut
 // chooses its clusters, far body or splat, poses them by those joints and draws them in the sea's material below.
 import {FRAME_WGSL,ATMO_CORE_WGSL,CASCADES} from './common.js';
+import {TIDE_STATE_STUB} from './celestial.js';
 import {SKY_RENDER_FUNCS} from './sky.js';
 import {VESSEL_LIGHTING} from './vessel.js';
 import {SHADOW_SAMPLE} from './shadows.js';
@@ -27,7 +28,7 @@ fn dolphinSea(q:vec2f)->vec3f {
   for(var c=0u;c<${CASCADES}u;c++){d+=textureSampleLevel(displacement,seaSampler,q*F.cascInvL[c>>2u][c&3u],i32(c),0.0).xyz;}
   return d;
 }
-fn dolphinHeight(p:vec2f)->f32 {var q=p;for(var k=0;k<2;k++){q=p-dolphinSea(q).xz;}return dolphinSea(q).y;}
+fn dolphinHeight(p:vec2f)->f32 {var q=p;for(var k=0;k<2;k++){q=p-dolphinSea(q).xz;}return seaLevel()+dolphinSea(q).y;}
 `;
 // A continuous water film adds a narrow sunlight glint over the softer skin reflection. Both lobes use the scene sun,
 // sky and atmospheric extinction, each seen through `shadow` (the land shadow set's, or 1). The skin's own roughness is
@@ -176,7 +177,7 @@ export const SEA_PLACE_VEC4S=3;
 // bent by its stroke or, `marine`, the whale's rig's bones as its state poses them (column-major, to rows).
 export function seaStandWGSL(marine){
   const A=ANIMAL_TYPE;
-  return FRAME_WGSL+CONTINUUM_RECORD_WGSL+SKINNED_POSE_WGSL+/* wgsl */ `
+  return FRAME_WGSL+TIDE_STATE_STUB+CONTINUUM_RECORD_WGSL+SKINNED_POSE_WGSL+/* wgsl */ `
 @group(0) @binding(0) var<uniform> F:Frame;
 @group(0) @binding(1) var<storage,read> seaPlaces:array<vec4f>;
 @group(0) @binding(2) var<storage,read_write> seaRecords:array<ContinuumRecord>;

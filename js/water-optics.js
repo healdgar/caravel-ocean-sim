@@ -21,7 +21,7 @@ export const WATER_CAPTURE_LAND_MARGIN=0.45,WATER_CAPTURE_MARGIN=0.08;
 // the game tells the captures its highest crest (setSeaCrest, `captureMode.y`, the land’s margin with it), and past
 // that a capture keeps nothing, so a fragment leaves before the surface is found, and a whole instance past it places
 // no vertex (js/wgsl/continuum-cut.js). A crew on a deck above the crests is thus not drawn again for the water.
-export const WATER_CAPTURE_CEILING=14.0;
+export const WATER_CAPTURE_CEILING=22.0;
 export function createSubmergedShader(source,entry='fs',world='v.world',surfaceWaves=false,land=false){
   // Explicit vessel-material opt-in. Do not guess by material number, rename
   // arbitrary booleans or apply an air/water toggle to unrelated scene shaders.
@@ -83,12 +83,12 @@ fn captureDisplacement(p:vec2f,footprint:f32)->vec3f{
 fn captureHeight(p:vec2f,footprint:f32)->f32{
   var q=p;
   for(var i=0;i<3;i++){q=p-captureDisplacement(q,footprint).xz;}
-  return captureDisplacement(q,footprint).y${surfaceWaves?'+surfaceWaveAt(p).x':''};
+  return captureMode.w+captureDisplacement(q,footprint).y${surfaceWaves?'+surfaceWaveAt(p).x':''};
 }
 ${fragment}{
   // Most of a ship is on the wrong side of the surface here. Leave before lighting any of it.
   let captureWorld=${world};
-  if(select((captureWorld.y > captureMode.y), (captureWorld.y < -captureMode.y), (captureMode.x > 0.5))){discard;return vec4f(0);}
+  if(select((captureWorld.y > captureMode.y), (captureWorld.y < captureMode.z), (captureMode.x > 0.5))){discard;return vec4f(0);}
   let eyeDist=length(captureWorld-F.camPos.xyz);
   let pxSpan=max(length(F.camRight.xyz)/max(F.screen.x,1.0),length(F.camUp.xyz)/max(F.screen.y,1.0));
   let footprint=2.0*eyeDist*pxSpan*4.0;
@@ -120,10 +120,10 @@ export function createWaterOptics({device,shader,seaView,seaSampler,format='rgba
   const usage=(globalThis.GPUBufferUsage?.UNIFORM??64)|(globalThis.GPUBufferUsage?.COPY_DST??8);
   const modeBuffers=[0,1].map(above=>{
     const b=device.createBuffer({size:16,usage});
-    device.queue.writeBuffer(b,0,new Float32Array([above,WATER_CAPTURE_CEILING,0,0]));
+    device.queue.writeBuffer(b,0,new Float32Array([above,WATER_CAPTURE_CEILING,-WATER_CAPTURE_CEILING,0]));
     return b;
   });
-  let seaReach=WATER_CAPTURE_CEILING;
+  let seaReach=WATER_CAPTURE_CEILING,seaTideY=0;
   // One capture pipeline a module, with its groups: `code` the module's whole source, `needsWaves` whether its tail
   // reads the surface's waves (group 3 then binds them too).
   function build({key,vertex,groups,needsWaves,code}){
@@ -164,13 +164,14 @@ export function createWaterOptics({device,shader,seaView,seaSampler,format='rgba
     device,
     // The highest crest the sea can raise as it runs now, in metres above its datum: every capture keeps nothing
     // farther than that (and the margin ground is kept by) from the datum. Written only when it changes.
-    setSeaCrest(crest){
+    setSeaCrest(crest,tideY=0){
       const reach=Math.fround(Math.min(WATER_CAPTURE_CEILING,Math.max(0,Number(crest)||0)+WATER_CAPTURE_LAND_MARGIN));
+      const ty=Math.fround(Number.isFinite(tideY)?tideY:0);
       // The one cut enters in the captures' lists only what that reach can touch (js/wgsl/continuum-cut.js).
-      setContinuumSeaReach(reach);
-      if(reach===seaReach)return;
-      seaReach=reach;
-      modeBuffers.forEach((b,above)=>device.queue.writeBuffer(b,0,new Float32Array([above,reach,0,0])));
+      setContinuumSeaReach(reach,ty);
+      if(reach===seaReach&&ty===seaTideY)return;
+      seaReach=reach;seaTideY=ty;
+      modeBuffers.forEach((b,above)=>device.queue.writeBuffer(b,0,new Float32Array([above,ty+reach,ty-reach,ty])));
     },
     // A material's capture, made from its view's source (createSubmergedShader).
     capture({source,pipeline,vertex,entry='fs',world='v.world',groups=1,land=false}){

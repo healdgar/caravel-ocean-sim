@@ -7,7 +7,7 @@
 // by the same select and cast by the same shadow program (or its material's part of it); each family's material has
 // its view (and, if it is seen under water, its capture) composed by the one composer.
 import { requestOnce } from './gpu-program-cache.js';
-import { continuumPixelError, continuumSeaReach, packContinuumProfile } from './continuum-core.js';
+import { continuumPixelError, continuumSeaReach, continuumSeaLevel, packContinuumProfile } from './continuum-core.js';
 import { continuumProfile } from './continuum-profiles.js';
 import { continuumGroundView } from './continuum-ground.js';
 import { continuumHiZView, continuumHiZUniform, CONTINUUM_HIZ_TEXTURE_BINDING, CONTINUUM_HIZ_UNIFORM_BINDING } from './continuum-hiz.js';
@@ -475,7 +475,10 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
     encode(pass, indirect = null) {
       if (destroyed) return;
       setFloat(4, continuumPixelError());
-      setFloat(seaAt, continuumSeaReach());
+      const seaReach = continuumSeaReach(), seaY = continuumSeaLevel();
+      setFloat(seaAt, seaY + seaReach);
+      setFloat(seaAt + 1, seaY - seaReach);
+      setFloat(seaAt + 2, seaY);
       syncProfile();
       if (viewChanged) { device.queue.writeBuffer(viewBuffer, 0, viewWords); viewChanged = false; }
       pass.setBindGroup(0, cut);

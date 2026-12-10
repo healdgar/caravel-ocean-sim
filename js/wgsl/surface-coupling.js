@@ -15,8 +15,9 @@ fn wakeAt(p:vec2f)->vec4f{return vesselWakeAt(p)+surfaceWaveAt(p);}
 `;
 
 export function coupleSurfaceHeight(source,returnValue,position,{group=0,uniformBinding,textureBinding,samplerName='wakeSamp'}={}){
-  const marker='return '+returnValue+';';
-  if(!source.includes(marker))throw new Error('Missing surface query: '+returnValue);
-  return source.replace(marker,'return '+returnValue+'+surfaceWaveAt('+position+').x;')
+  const escaped=returnValue.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const match=source.match(new RegExp('return\\s+(?:seaLevel\\(\\)\\s*\\+\\s*)?'+escaped+'\\s*;'));
+  if(!match)throw new Error('Missing surface query: '+returnValue);
+  return source.replace(match[0],match[0].slice(0,-1)+'+surfaceWaveAt('+position+').x;')
     +surfaceWaveSource(group,uniformBinding,textureBinding,samplerName);
 }

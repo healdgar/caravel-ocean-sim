@@ -1,4 +1,4 @@
-import { CELESTIAL_STAR_STUB } from './celestial.js';
+import { CELESTIAL_STAR_STUB, TIDE_STATE_STUB } from './celestial.js';
 import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { HULL_PROFILE } from './hull.js';
 import { WAKE_SAMPLE, FLEET_WAKE_SAMPLE } from './interaction.js';
@@ -109,7 +109,7 @@ struct VSOut {
   var xz = inst.xy + g * spacing;
   // CDLOD morph towards the next coarser level
   let R = F.lodP.x * exp2(inst.w);
-  let d = distance(vec3f(xz.x, 0.0, xz.y), F.camPos.xyz);
+  let d = distance(vec3f(xz.x, seaLevel(), xz.y), F.camPos.xyz);
   let mk = clamp((d - 0.8 * R) / (0.2 * R), 0.0, 1.0);
   xz -= fract(g * 0.5) * 2.0 * spacing * mk;
   let eff = spacing * (1.0 + mk);
@@ -158,7 +158,7 @@ struct VSOut {
     rockWaveY += clamp(sweV.x * sweV.x * 0.95 * sweCoastV, 0.0, 0.42);
   }
   disp.y += bowWaveY + rockWaveY;` : 'disp.y += bowWaveY;'}
-  let world = vec3f(finalXZ.x, disp.y, finalXZ.y);
+  let world = vec3f(finalXZ.x, seaLevel() + disp.y, finalXZ.y);
   o.rel = world - F.camPos.xyz;
   o.pos = F.viewProj * vec4f(o.rel, 1.0);
   o.xz = xz;
@@ -516,7 +516,7 @@ export function createOpticalOcean(coast='',depthFirst=true,surfaceWaves=false,c
 // Samples the displaced surface height under the hull & camera (inverting the horizontal
 // Gerstner displacement with damped fixed-point iterations matching OCEAN_VS).
 function buildHeightProbeWGSL(wakeSample, extraBindings = '', coast = '', useShallow = false) {
-  return wakeSample + FRAME_WGSL + coast + /* wgsl */ `
+  return wakeSample + FRAME_WGSL + (coast ? '' : TIDE_STATE_STUB) + coast + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var dispTex: texture_2d_array<f32>;
 @group(0) @binding(2) var samp: sampler;
@@ -575,9 +575,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
   let finalD = dispAt(x0);
   let sweH = ${coast && useShallow ? 'select(0.0, shallowWaterAt(goal).x * finalD.w, finalD.w > 0.001)' : '0.0'};
-  let rawH = finalD.y + wakeAt(goal).x + sweH;
+  let rawH = seaLevel() + finalD.y + wakeAt(goal).x + sweH;
   let hOk = (rawH == rawH) && (abs(rawH) < 1e4);
-  let safeH = select(0.0, rawH, hOk);
+  let safeH = select(seaLevel(), rawH, hOk);
   outH[id.x] = safeH;
   pressureSlopes[id.x] = vec2f(0.0);
   horizDisps[id.x] = vec2f(0.0);

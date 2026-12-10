@@ -5,6 +5,7 @@ import { stripSSRWGSL } from './wgsl/ssr.js';
 import { GROUND_DETAIL_BAKE } from './wgsl/ground-detail.js';
 import { createCoastalField } from './coastal-field.js';
 import { coastalClarity, coastalTurbidityScale, coastalCdom } from './sea-colour.js';
+import { regionalTideEnvelope } from './tides.js';
 import {loadTerrainNear,terrainNearSample,terrainNearPatchBounds,sampleTerrainNear} from './terrain-near.js';
 import {chooseForestSurfaceCodec} from './forest-surfaces.js';
 import {loadForestScenery,createForestRenderer,forestRootCapacity,FOREST_ASSETS,SUBTROPICAL_FOREST_ASSETS,PORTUGAL_FOREST_ASSETS,NORTHERN_FOREST_ASSETS} from './forest-scenery.js';
@@ -373,6 +374,9 @@ export function retargetForestPackToProcedural(
       activeClimate.climate === 'subtropical' ||
       region.climate === 'tropical' ||
       region.climate === 'subtropical';
+    const secSpringHi = regionalTideEnvelope(region?.lat ?? 0, region?.lon ?? 0).springHighWaterM;
+    const treeMinGy = hasMangrove ? Math.max(0.35, secSpringHi * 0.35) : Math.max(1.55, secSpringHi + 0.55);
+    const treeRimMinGy = Math.max(1.05, secSpringHi + 0.25);
     const borderMargin = 0.05;
     const secHeights = secPack.heights;
     const sampleSecGround = (wx, wz) => {
@@ -434,7 +438,7 @@ export function retargetForestPackToProcedural(
       if (secWaterAt?.(x, z) || secCityBlocked?.(x, z)) return -1;
 
       const gy = sampleSecGround(x, z);
-      const minGy = hasMangrove ? 0.35 : 1.55;
+      const minGy = treeMinGy;
       if (!Number.isFinite(gy) || gy < minGy || gy > 845) return -1;
       const sx = (sampleSecGround(x + 2, z) - sampleSecGround(x - 2, z)) * 0.25;
       const sz = (sampleSecGround(x, z + 2) - sampleSecGround(x, z - 2)) * 0.25;
@@ -620,7 +624,7 @@ export function retargetForestPackToProcedural(
         }
       }
 
-      const rimMinGy = proto.species === 'mangrove' ? 0.08 : 1.05;
+      const rimMinGy = proto.species === 'mangrove' ? 0.08 : treeRimMinGy;
       const rimCheckR = Math.min(4.5, crownR * 0.20);
       if (
         sampleSecGround(x + rimCheckR, z) < rimMinGy ||
@@ -836,6 +840,9 @@ export function retargetForestPackToProcedural(
       ? terrainSurfaceSample(heights, Math.max(region.x - half, Math.min(region.x + half, wx)), Math.max(region.z - half, Math.min(region.z + half, wz)), region)
       : groundSample(wx, wz);
     const isTrop = ['tropical', 'subtropical'].includes(activeClimate.climate) || ['tropical', 'subtropical'].includes(region.climate);
+    const groveSpringHi = regionalTideEnvelope(region?.lat ?? 0, region?.lon ?? 0).springHighWaterM;
+    const groveMinGy = hasMangrove ? Math.max(0.35, groveSpringHi * 0.35) : Math.max(1.55, groveSpringHi + 0.55);
+    const groveRimMinGy = Math.max(1.05, groveSpringHi + 0.25);
     const climateTint = activeClimate.foliageTint ?? (isTrop ? [0.78, 1.12, 0.68] : [1.0, 1.0, 1.0]);
     const harbour = port?.center ?? proceduralPack.port?.center ?? proceduralPack.region;
     const out = rootChunks();
@@ -853,10 +860,10 @@ export function retargetForestPackToProcedural(
       }
       if (waterAt?.(x, z) || cityBlocked?.(x, z)) return;
       const gy = ground(x, z);
-      if (!Number.isFinite(gy) || gy < (hasMangrove ? 0.35 : 1.55) || gy > 845) return;
+      if (!Number.isFinite(gy) || gy < groveMinGy || gy > 845) return;
       const slope = Math.hypot(ground(x + 2, z) - ground(x - 2, z), ground(x, z + 2) - ground(x, z - 2)) * 0.25;
       if (!Number.isFinite(slope) || slope > 0.84 || (gy < 6 && slope > 0.48)) return;
-      const rim = Math.min(4.5, (proto.crownRadius ?? proto.crownRadiusMetres ?? 8.5) * scale * 0.2), rimMinGy = proto.species === 'mangrove' ? 0.08 : 1.05;
+      const rim = Math.min(4.5, (proto.crownRadius ?? proto.crownRadiusMetres ?? 8.5) * scale * 0.2), rimMinGy = proto.species === 'mangrove' ? 0.08 : groveRimMinGy;
       if (ground(x + rim, z) < rimMinGy || ground(x - rim, z) < rimMinGy || ground(x, z + rim) < rimMinGy || ground(x, z - rim) < rimMinGy) return;
       const sink = Math.min(1.6, 0.22 + 0.68 * (proto.basalRadius ?? 1.2) * scale * slope);
       const tint = 0.92 + ((seed >>> 8) & 0xffff) / 65536 * 0.16;
@@ -1391,6 +1398,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   const regionalElevationSize=!nearTile&&proceduralPack?257:0;
   const regionalElevationData=regionalElevationSize?new Float32Array(regionalElevationSize*regionalElevationSize):null;
   const worldOffset={x:0,z:0};
+  let liveTideY=0;
   const nearDomainValues=()=>{
     const geoPacked=packGeologyFloat(activeGeology());
     return nearTile
@@ -3446,8 +3454,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       return Math.max(surveyed,(1-step(.12,.3,green))*(1-step(1.5,3.5,heightSample(lx,lz)))*(1-step(.12,.3,slope)));
     },
     discovery,applyUpgradedPack,
+    get tideY(){return liveTideY;},
+    set tideY(v){liveTideY=Number.isFinite(v)?v:0;},
     safeStart(view,boat){return safeLandfallStart(heights,view,boat,this.region,this.height);},
-    constrain(boat,x,z,extraOptions=null){return constrainIslandMotion(heights,boat,x,z,this.height,this.region,{ports:this.ports,beaches:proceduralPack?.beaches??null,onGrounding:this.onGrounding,worldOffset:{x:worldOffset.x,z:worldOffset.z},...(extraOptions||{})});},
+    constrain(boat,x,z,extraOptions=null){return constrainIslandMotion(heights,boat,x,z,this.height,this.region,{ports:this.ports,beaches:proceduralPack?.beaches??null,onGrounding:this.onGrounding,worldOffset:{x:worldOffset.x,z:worldOffset.z},tideY:liveTideY,...(extraOptions||{})});},
     waveShelter(x,z,swellDirRad=0){
       const lx=x-worldOffset.x,lz=z-worldOffset.z;
       const sx=-Math.cos(swellDirRad),sz=-Math.sin(swellDirRad);
@@ -3456,12 +3466,12 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       let tC=1,tL=1,tR=1;
       for(let i=0;i<steps.length;i++){
         const d=steps[i];
-        if(heightSample(lx+sx*d,lz+sz*d)>0.1)tC*=0.12;
-        if(heightSample(lx+(sx+px*0.32)*d,lz+(sz+pz*0.32)*d)>0.1)tL*=0.16;
-        if(heightSample(lx+(sx-px*0.32)*d,lz+(sz-pz*0.32)*d)>0.1)tR*=0.16;
+        if(heightSample(lx+sx*d,lz+sz*d)>liveTideY+0.1)tC*=0.12;
+        if(heightSample(lx+(sx+px*0.32)*d,lz+(sz+pz*0.32)*d)>liveTideY+0.1)tL*=0.16;
+        if(heightSample(lx+(sx-px*0.32)*d,lz+(sz-pz*0.32)*d)>liveTideY+0.1)tR*=0.16;
       }
       const transmit=Math.max(0,Math.min(1,0.5*tC+0.25*tL+0.25*tR));
-      const bed=heightSample(lx,lz);
+      const bed=heightSample(lx,lz)-liveTideY;
       const surfDamp=bed>-4.2?Math.max(0.18,1-Math.max(0,Math.min(1,(bed+4.2)/4.1))*0.82):1;
       return Math.max(0.22,transmit*surfDamp*0.78+0.22);
     },

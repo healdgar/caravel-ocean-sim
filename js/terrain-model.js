@@ -77,9 +77,10 @@ function sampleCoastalClamped(heights,x,z,region=ISLAND){
   return terrainSample(heights,x,z,region);
 }
 // Conservative hull envelope against an elevation-derived coastal skirt for safe spawn placement.
-function islandHullClearance(heights,boat,x,z,region=ISLAND,sample=null){
+function islandHullClearance(heights,boat,x,z,region=ISLAND,sample=null,tideY=0){
   const radius=Math.hypot(boat.length,boat.beam)*.5+8;
-  const threshold=-Math.max(3,(boat.hydrodynamics?.draft??2)+1);
+  const lowWater=Math.min(0,Number.isFinite(tideY)?tideY:0);
+  const threshold=lowWater-Math.max(3,(boat.hydrodynamics?.draft??2)+1);
   for(let k=0;k<9;k++){
     const a=k*Math.PI/4,r=k===8?0:radius;
     const px=x+Math.cos(a)*r,pz=z+Math.sin(a)*r;
@@ -453,8 +454,9 @@ export function safeLandfallStart(heights,view,boat,region=ISLAND,sample=null){
 export function constrainIslandMotion(heights,boat,previousX,previousZ,sample=null,region=ISLAND,options=null){
   const dx=boat.x-previousX,dz=boat.z-previousZ,distance=Math.hypot(dx,dz);
   const draft=boat.hydrodynamics?.draft??2;
-  const groundingThreshold=-Math.min(2.4,Math.max(1.15,draft*0.34));
-  const shoalThreshold=-Math.min(2.6,Math.max(1.55,draft*0.72));
+  const tideY=Number.isFinite(options?.tideY)?options.tideY:0;
+  const groundingThreshold=tideY-Math.min(2.4,Math.max(1.15,draft*0.34));
+  const shoalThreshold=tideY-Math.min(2.6,Math.max(1.55,draft*0.72));
   const prevBed=hullWorstBedHeight(heights,boat,previousX,previousZ,region,sample,options);
   const preSurge=Number.isFinite(boat.surgeVelocity)?boat.surgeVelocity:0;
   const preLeeway=Number.isFinite(boat.leewayVelocity)?boat.leewayVelocity:0;

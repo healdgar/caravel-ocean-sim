@@ -95,10 +95,12 @@ fn propContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let view=normalize(eye-v.world);
   // Timber by the tide: cavity shade, the waterline darkened, edges worn pale where hawsers chafe. Iron in the air
   // wears none of it.
-  let tidalWet=(1.0-smoothstep(0.05,1.45,v.world.y))*weathered;
+  let tideP=tideState();
+  let ebbP=select(tideP.x,mix(tideP.x,max(tideP.z,0.35),clamp(-tideP.y/0.35,0.0,0.92)),tideP.y<-0.01);
+  let tidalWet=(1.0-smoothstep(min(tideP.x,ebbP)+0.05,max(tideP.x+1.45,ebbP+0.40),v.world.y))*weathered;
   let curvature=clamp(length(fwidth(n))*0.42*bumpFilter,0.0,1.0);
   let cavityAO=mix(1.0,clamp(0.72+0.28*smoothstep(0.08,0.52,luma)-0.16*tidalWet,0.52,1.0),weathered);
-  let edgeChafe=curvature*smoothstep(0.35,1.65,v.world.y)*0.12;
+  let edgeChafe=curvature*smoothstep(max(tideP.z,0.0)+0.35,max(tideP.z,0.0)+1.65,v.world.y)*0.12;
   let dryAlbedo=clamp(albedo*cavityAO+vec3f(0.11,0.09,0.07)*edgeChafe,vec3f(0.02),vec3f(0.95));
   let dryRough=clamp(clamp(select(0.90-luma*0.18-tidalWet*0.18+edgeChafe*0.10,v.plain.w,plain),0.44,0.92)+npbr.roughDelta,0.12,0.94);
   // What the rain leaves: canvas, cordage and timber drink it, stone a little, iron not at all (js/wgsl/rain-surface.js).

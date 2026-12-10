@@ -166,6 +166,20 @@
   #panel #astronomy-controls .astronomy-date-control { grid-template-columns:minmax(0,1fr); gap:6px; padding:6px 0; }
   #panel #astronomy-controls .astronomy-slider-row,#landfall-panel .landfall-sun-sliders label { display:grid; grid-template-columns:minmax(0,1fr) 96px 42px; gap:5px; align-items:center; min-height:36px; }
   #astronomy-date { width:100%; min-width:0; }
+  #tide-table-box { margin:10px 0 6px; padding:8px 10px; border:1px solid #ffffff22; border-radius:8px; background:rgba(15,28,36,.62); font-size:11.5px; }
+  #tide-table-box .tide-head { display:flex; justify-content:space-between; align-items:baseline; gap:6px; margin-bottom:4px; }
+  #tide-table-box .tide-station { font-weight:600; color:#e6d5ad; }
+  #tide-table-box .tide-regime { font-size:10.5px; color:var(--muted); }
+  #tide-table-box .tide-live { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px; font-variant-numeric:tabular-nums; }
+  #tide-table-box .tide-height { font-size:13px; font-weight:600; color:#8fd8e8; }
+  #tide-table-box .tide-rate { font-size:11px; color:var(--muted); }
+  #tide-table-box svg.tide-svg { display:block; width:100%; height:64px; margin:4px 0 6px; border-radius:4px; background:rgba(7,16,22,.55); }
+  #tide-table-box .tide-events { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px 8px; margin-bottom:7px; font-variant-numeric:tabular-nums; font-size:10.8px; color:#d7e2e8; }
+  #tide-table-box .tide-events .tide-hw { color:#9fe4f0; }
+  #tide-table-box .tide-events .tide-lw { color:#e6c48a; }
+  #tide-table-box .tide-mode-bar { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; }
+  #tide-table-box .tide-mode-bar button { min-height:26px; padding:3px 4px; font-size:11px; border-radius:5px; }
+  #tide-table-box .tide-mode-bar button[aria-pressed="true"] { background:var(--gold); color:#1a1d20; border-color:#f6d48d; font-weight:600; }
   #landfall-panel .landfall-sun-sliders { margin:10px 0 4px; padding-top:8px; border-top:1px solid #ffffff20; }
   #landfall-panel .landfall-sun-sliders input[type=range] { width:100%; min-width:0; accent-color:var(--gold); }
   #landfall-panel .landfall-sun-sliders output { text-align:right; font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
@@ -368,6 +382,7 @@ body.ashore-mode #storyteller-says { bottom:calc(14px + env(safe-area-inset-bott
   #voyage-hud .voyage-crew-state[data-warn="mid"] { color:#f2c96b; }
   #voyage-hud .voyage-crew-state[data-warn="high"] { color:#ff8e7a; font-weight:600; }
   #sailing-sight { grid-column:1 / -1; margin-top:2px; font-size:11.5px; color:#f2cf7e; letter-spacing:.03em; }
+  #sailing-tide { grid-column:1 / -1; width:100%; padding:3px 10px 6px; border-top:1px solid #ffffff16; font-size:11px; color:#9edbe8; letter-spacing:.02em; font-variant-numeric:tabular-nums; }
   #voyage-hud .voyage-callout { padding:9px 11px; border:1px solid var(--ww-hud-brass,#e9cf9a); border-radius:8px; background:#2a2115; box-shadow:inset 0 0 0 1px var(--ww-hud-brass-subtle,rgba(200,155,60,.32)); }
   #voyage-hud .voyage-callout-title { margin:0 0 3px; font-size:16px; color:#f6d48d; text-wrap:var(--ww-title-wrap,balance); }
   #voyage-hud .voyage-callout-text { margin:0; font-size:14px; line-height:1.35; text-wrap:var(--ww-body-wrap,pretty); }

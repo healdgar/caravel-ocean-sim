@@ -418,7 +418,7 @@ const SEA_LEVEL=-0.05;
   let fade=smoothstep(0.0,0.06,edge);
   if(fade<=0.0){textureStore(seaOut,id.xy,vec4f(1.0,1.0,1.0,0.0));return;}
   let clip=(uv-0.5)*vec2f(2.0,-2.0);
-  let dy=SEA_LEVEL-SH.origin.y;
+  let dy=(SH.texel.w+SEA_LEVEL)-SH.origin.y;
   let rhs=clip-vec2f(L[1].x,L[1].y)*dy-vec2f(L[3].x,L[3].y);
   let det=L[0].x*L[2].y-L[2].x*L[0].y;
   var z=0.99999;
@@ -469,7 +469,7 @@ const SEA_LEVEL=-0.05;
   let uv=(vec2f(id.xy)+0.5)/vec2f(size);
   // Where this texel's ray to the sun crosses the sea, for its depth along that ray.
   let clip=(uv-0.5)*vec2f(2.0,-2.0);
-  let dy=SEA_LEVEL-SH.origin.y;
+  let dy=(SH.texel.w+SEA_LEVEL)-SH.origin.y;
   let rhs=clip-vec2f(L[1].x,L[1].y)*dy-vec2f(L[3].x,L[3].y);
   let det=L[0].x*L[2].y-L[2].x*L[0].y;
   var z=0.99999;

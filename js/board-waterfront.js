@@ -40,9 +40,13 @@ const waterfrontType = (key, k) => cityFamilyOf(CITY_TYPE[key]).from + k;
  * `arches`, true where a river runs out under it }. A 'quay-turn' wedge's face is the arc at -z, which is inland where
  * the shore turns toward the water.
  */
-export function layBoardWaterfront({ place, seat = false, sovereign = false, heightAt, inlandAt, inside, taken, channelUnder = () => false, keep, occupy, pushBlock, pushTyped, typedTypes, rr = Math.random }) {
+export function layBoardWaterfront({ place, seat = false, sovereign = false, springHighWaterM = 0, heightAt, inlandAt, inside, taken, channelUnder = () => false, keep, occupy, pushBlock, pushTyped, typedTypes, rr = Math.random }) {
   const out = [];
   if (!place) return out;
+  // Lift stone quay walls and timber mole decks above regional Spring High Water while keeping deep foundations
+  // (6.5 m masonry / 8.5 m timber pilings) firmly rooted below Spring Low Water.
+  const quayFloorY = Math.max(0, Math.min(3.5, (Number.isFinite(springHighWaterM) ? springHighWaterM : 0) - 1.25));
+  const waterfrontLowM = WATERFRONT_LOW_M + quayFloorY;
   // The way to the water at a point: down the slope of the distance inland.
   const toWater = (x, z) => {
     const e = 4, gx = inlandAt(x + e, z) - inlandAt(x - e, z), gz = inlandAt(x, z + e) - inlandAt(x, z - e), L = Math.hypot(gx, gz);
@@ -106,7 +110,7 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
       const n = Math.max(8, Math.ceil((2 * Math.PI * r) / 8));
       for (let k = 0; k < n; k++) {
         const a = (k / n) * 2 * Math.PI, sx = place.x + Math.cos(a) * r, sz = place.z + Math.sin(a) * r;
-        if (!inside(sx, sz, 40) || inlandAt(sx, sz) <= 0 || heightAt(sx, sz) > WATERFRONT_LOW_M) continue;
+        if (!inside(sx, sz, 40) || inlandAt(sx, sz) <= 0 || heightAt(sx, sz) > waterfrontLowM) continue;
         bank = [sx, sz];
         break;
       }
@@ -198,7 +202,7 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
     if (!s || !inside(s.x, s.z, 30) || Math.abs(shoreAtLine(s.x, s.z) - WATERFRONT_LINE_M) > WATERFRONT_SAG_M) return null;
     // The ground behind its face, along its back: low enough for a quay, and dry.
     const back = [s.x + s.nx * (CITY_QUAY.depth / 2 - 0.5), s.z + s.nz * (CITY_QUAY.depth / 2 - 0.5)];
-    if (heightAt(...back) > WATERFRONT_LOW_M || heightAt(...back) < -0.5) return null;
+    if (heightAt(...back) > waterfrontLowM || heightAt(...back) < -0.5) return null;
     const f = footprint(s.x, s.z, bays * CITY_QUAY.bay, CITY_QUAY.depth, s.yaw);
     return taken(f, 0.5) ? null : f;
   };
@@ -279,16 +283,16 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
     // Where a river runs out under it, the section stands on arches and its water passes through to the sea.
     const arches = r.arches = channelUnder(f), type = waterfrontType(arches ? 'QUAY_ARCH' : 'QUAY', CITY_QUAY.bays.indexOf(n));
     const T = CITY_BUILDING_TYPES[type], tone = 0.84 + 0.1 * rr();
-    pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 11, tone, { floor: 0, plinth: 0.3, range: 0 });
-    pushTyped(type, s.x, 0, s.z, s.yaw, tone);
+    pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 11, tone, { floor: quayFloorY, plinth: 0.3, range: 0 });
+    pushTyped(type, s.x, quayFloorY, s.z, s.yaw, tone);
     keep(f); occupy(f);
-    out.push({ kind: 'quay', type, piece: typedTypes.length - 1, x: s.x, y: 0, z: s.z, yaw: s.yaw, width: T.width, length: T.length, deck: CITY_QUAY.deck, arches });
+    out.push({ kind: 'quay', type, piece: typedTypes.length - 1, x: s.x, y: quayFloorY, z: s.z, yaw: s.yaw, width: T.width, length: T.length, deck: CITY_QUAY.deck, arches });
     if (!r.wedge) continue;
     const { type: wt, T: WT, x, z, yaw, f: wf } = r.wedge, wtone = 0.84 + 0.1 * rr();
-    pushBlock(wf, WT.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 11, wtone, { floor: 0, plinth: 0.3, range: 0 });
-    pushTyped(wt, x, 0, z, yaw, wtone);
+    pushBlock(wf, WT.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 11, wtone, { floor: quayFloorY, plinth: 0.3, range: 0 });
+    pushTyped(wt, x, quayFloorY, z, yaw, wtone);
     keep(wf); occupy(wf);
-    out.push({ kind: 'quay-turn', type: wt, piece: typedTypes.length - 1, x, y: 0, z, yaw, width: WT.width, length: WT.length, deck: CITY_QUAY.deck });
+    out.push({ kind: 'quay-turn', type: wt, piece: typedTypes.length - 1, x, y: quayFloorY, z, yaw, width: WT.width, length: WT.length, deck: CITY_QUAY.deck });
   }
 
   // Its moles: evenly along the run's plain wall, each from the quay's face straight out to water a ship lies in; none
@@ -339,9 +343,9 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
     if (!inside(x, z, 20) || taken(clear, 1)) continue;
     keep(f);
     const tone = 0.7 + 0.2 * rr();
-    pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 10, tone, { floor: 0, plinth: 0.3, range: 0 });
-    pushTyped(type, x, 0, z, root.yaw, tone);
-    out.push({ kind: 'pier', type, piece: typedTypes.length - 1, x, y: 0, z, yaw: root.yaw, width: T.width, length: T.length, deck: CITY_PIER.deck, head: pick.head });
+    pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 10, tone, { floor: quayFloorY, plinth: 0.3, range: 0 });
+    pushTyped(type, x, quayFloorY, z, root.yaw, tone);
+    out.push({ kind: 'pier', type, piece: typedTypes.length - 1, x, y: quayFloorY, z, yaw: root.yaw, width: T.width, length: T.length, deck: CITY_PIER.deck, head: pick.head });
   }
 
   // Its slipway and careening shed: on the beach past either end of the quay, their water ends at its edge.
@@ -371,8 +375,8 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, hei
           const h = heightAt(x + lx * f.c * T.width / 2 + lz * f.s * T.length / 2, z - lx * f.s * T.width / 2 + lz * f.c * T.length / 2);
           lo = Math.min(lo, h); hi = Math.max(hi, h);
         }
-        if (lo < -1.2 || hi - lo > 5.5 || hi > WATERFRONT_LOW_M + 4 || taken(f, 1.5) || channelUnder(f)) continue;
-        const floor = Math.max(0.3, (lo + hi) / 2), tone = 0.7 + 0.2 * rr();
+        if (lo < -1.2 || hi - lo > 5.5 || hi > waterfrontLowM + 4 || taken(f, 1.5) || channelUnder(f)) continue;
+        const floor = Math.max(0.3 + quayFloorY * 0.5, (lo + hi) / 2), tone = 0.7 + 0.2 * rr();
         keep(f); occupy(f);
         pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 10, tone, { floor, plinth: Math.max(0.3, floor - lo + 0.5), range: hi - lo });
         pushTyped(type, x, floor, z, yaw, tone);

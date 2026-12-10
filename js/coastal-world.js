@@ -23,6 +23,7 @@ import { nativeOwnGroundFor } from './native-towns.js';
 import { BOARD_PLACEHOLDERS, OLD_WORLD_CITIES, boardTownHeld, oldWorldCityOf, oldWorldCountry, oldWorldCityNear, oldWorldPeople, oldWorldPortOnCity, runtimeBoardPortKey } from './old-world.js';
 import { CITY_BLOCK_FLOATS } from './old-world-city.js';
 import { CITY_QUAY } from './old-world-buildings.js';
+import { regionalTideEnvelope } from './tides.js';
 import { createInlandWaterSampler } from './inland-water.js';
 import { createPartAssemblyCatalog } from './part-assembly.js';
 import {
@@ -2082,6 +2083,8 @@ export function worldFromCoastalFrame(region, along, inland) {
 
 export function synthesizeCoastalTerrain(regionSpec = 'cartagena') {
   const region = resolveGlobalCoastalRegion(regionSpec);
+  const tideEnvVeg = regionalTideEnvelope(region?.lat ?? 0, region?.lon ?? 0);
+  const vegMinElevM = Math.max(2.4, tideEnvVeg.springHighWaterM + 0.75);
   const n = region.size;
   const span = region.span;
   const seed = region.vegetationSeed >>> 0;
@@ -2551,6 +2554,12 @@ export function synthesizeCoastalBeaches(
   const region = resolveGlobalCoastalRegion(regionSpec);
   const prov = resolveGeographicCoastalProvince(region);
   const geology = region.geology ?? estimateGlobalGeologyProfile(region);
+  const tideEnv = regionalTideEnvelope(region?.lat ?? 0, region?.lon ?? 0);
+  const swashLoM = Math.min(-1.2, tideEnv.springLowWaterM - 0.35);
+  const swashHiM = Math.max(1.35, tideEnv.springHighWaterM + 0.45);
+  const swashMidM = (swashLoM + swashHiM) * 0.5;
+  const swashHalfM = Math.max(1.35, (swashHiM - swashLoM) * 0.5);
+  const drySandLoM = Math.max(0.4, tideEnv.springHighWaterM * 0.35);
   const naturalHeights = rawHeights ?? heights;
   const m = region.biomeSize;
   const n = region.size;
@@ -2670,21 +2679,21 @@ export function synthesizeCoastalBeaches(
       const effGeoWeight = geoWeight * rockSuppress;
       const maxBeachInland = sat && !sat.isUrban && sat.sandChroma > 0.35 ? satWideBeachInland : baseBeachInland;
       const maxBerm =
-        (sat && !sat.isUrban && sat.sandChroma > 0.35 ? prov.maxBermElev + 1.1 : prov.maxBermElev) + coarseBermBoost;
+        (sat && !sat.isUrban && sat.sandChroma > 0.35 ? prov.maxBermElev + 1.1 : prov.maxBermElev) + coarseBermBoost + Math.max(0, tideEnv.springHighWaterM - 0.9);
 
-      // Intertidal wet-sand swash zone: [-1.2m, +1.35m] along low-gradient foreshores
-      if (h >= -1.2 && h <= 1.35 && slope < prov.maxSlope + 0.02 && inlandM <= maxSwashInland) {
+      // Intertidal wet-sand swash zone spanning regional spring low to spring high water along low-gradient foreshores
+      if (h >= swashLoM && h <= swashHiM && slope < prov.maxSlope + 0.02 && inlandM <= maxSwashInland) {
         const swash = Math.round(
           255 *
             effGeoWeight *
-            (1 - Math.abs(h - 0.1) / 1.35) *
+            Math.max(0, 1 - Math.abs(h - swashMidM) / swashHalfM) *
             Math.max(0, 1 - slope / (prov.maxSlope + 0.02)) *
             coastalSmoothstep(maxSwashInland, maxSwashInland * 0.32, inlandM)
         );
         swashMask[idx] = Math.max(0, Math.min(255, swash));
       }
-      // Dry-sand foreshore & berm: [0.4m, maxBerm] with natural gentle slope
-      if (h >= 0.4 && h <= maxBerm && slope < prov.maxSlope && inlandM <= maxBeachInland) {
+      // Dry-sand foreshore & berm above tidal wash with natural gentle slope
+      if (h >= drySandLoM && h <= maxBerm && slope < prov.maxSlope && inlandM <= maxBeachInland) {
         const shoreFade = coastalSmoothstep(maxBeachInland, maxBeachInland * 0.34, inlandM);
         const sand = Math.round(
           255 *
@@ -5050,6 +5059,8 @@ export function seedCoastalVegetation(
   shoreDist = null
 ) {
   const region = resolveGlobalCoastalRegion(regionSpec);
+  const tideEnvVeg = regionalTideEnvelope(region?.lat ?? 0, region?.lon ?? 0);
+  const vegMinElevM = Math.max(2.4, tideEnvVeg.springHighWaterM + 0.75);
   const n = region.size;
   const m = region.biomeSize;
   const distInfo = shoreDist ?? computeCoastalShoreDistances(heights, n, region.span, 0.25);
@@ -5106,7 +5117,7 @@ export function seedCoastalVegetation(
     const x = region.x + (u - 0.5) * region.span;
     const z = region.z + (v - 0.5) * region.span;
     const h = terrainSample(heights, x, z, region);
-    if (h < 2.4 || h > 855) continue;
+    if (h < vegMinElevM || h > 855) continue;
 
     if (!isClearOfTownAndWater(x, z)) continue;
 

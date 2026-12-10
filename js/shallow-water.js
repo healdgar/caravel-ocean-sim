@@ -263,9 +263,9 @@ export async function createShallowWater({
   ]);
 
   // Uniform buffers (1 for env + 3 for up to 3 substeps + 1 for spray/curl update)
-  const envUniform = device.createBuffer({ label: 'swe env uniform', size: 80, usage: B.UNIFORM | B.COPY_DST });
+  const envUniform = device.createBuffer({ label: 'swe env uniform', size: 96, usage: B.UNIFORM | B.COPY_DST });
   const stepUniforms = Array.from({ length: 3 }, (_, i) =>
-    device.createBuffer({ label: 'swe step uniform ' + i, size: 80, usage: B.UNIFORM | B.COPY_DST })
+    device.createBuffer({ label: 'swe step uniform ' + i, size: 96, usage: B.UNIFORM | B.COPY_DST })
   );
   const sprayControlBuf = device.createBuffer({ label: 'swe spray control', size: 16, usage: B.UNIFORM | B.COPY_DST });
 
@@ -433,7 +433,7 @@ export async function createShallowWater({
   });
 
   // Scratch CPU arrays (reused every update, zero GC!)
-  const uData = new Float32Array(20);
+  const uData = new Float32Array(24);
   const sprayCtrl = new Float32Array(4);
   const obsData = new Float32Array(maxObs * 8);
   const reachData = new Float32Array(maxReaches * 12);
@@ -446,6 +446,7 @@ export async function createShallowWater({
   let coastalWin = [0, 0, 2048, COASTAL_FIELD_SPAN_M];
   let worldDirty = true;
   let lastGridCx = NaN, lastGridCz = NaN;
+  let lastTideY = 0;
   let activeObsCount = 0, activeReachCount = 0, activeHullCount = 0;
   let needEnvDispatch = false;
   // The hulls the environment field was last stamped with, and those in the uniform awaiting its next stamp.
@@ -529,6 +530,7 @@ export async function createShallowWater({
     swellHs = 0.8,
     swellLen = 90,
     windSpeed = 6,
+    tideY = 0,
     resetField = false,
   }) {
     if (destroyed) return false;
@@ -597,10 +599,13 @@ export async function createShallowWater({
     }
 
     // Hulls move, so the field is stamped anew while any is in the window, and once more when the last has left:
-    // a hull left stamped in it would stand as a rock where she lay.
-    needEnvDispatch = worldDirty || gridShifted || activeHullCount > 0 || stampedHulls > 0;
+    // a hull left stamped in it would stand as a rock where she lay. Re-stamp when astronomical tide shifts > 3 cm.
+    const liveTideY = SWE_FINITE(tideY, 0);
+    const tideShifted = Math.abs(liveTideY - lastTideY) > 0.03;
+    needEnvDispatch = worldDirty || gridShifted || tideShifted || activeHullCount > 0 || stampedHulls > 0;
     lastGridCx = cx;
     lastGridCz = cz;
+    if (tideShifted || worldDirty) lastTideY = liveTideY;
     worldDirty = false;
 
     // Both words cross to the GPU as f32s, which hold whole numbers exactly only under 2^24: 20 bits and 18.
@@ -618,6 +623,7 @@ export async function createShallowWater({
       coastalWin[0], coastalWin[1], coastalWin[2], coastalWin[3],
       dt, time, sdx, sdz,
       SWE_CLAMP(swellHs, 0, 3.5), k0, omega, SWE_CLAMP(windSpeed, 0, 24),
+      liveTideY, 0, 0, 0,
     ]);
     if (needEnvDispatch) {
       device.queue.writeBuffer(envUniform, 0, uData);

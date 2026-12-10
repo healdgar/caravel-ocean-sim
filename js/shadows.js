@@ -21,7 +21,7 @@ export function shadowMeshData(mesh,meshIndices=null) {
 
 // Boat-relative coordinates retain precision during long voyages. Fit only the
 // caster footprint: water receivers project into it even at very low sun angles.
-export function fitVesselShadow(out,hull,sun,bounds,resolution,enabled=true) {
+export function fitVesselShadow(out,hull,sun,bounds,resolution,enabled=true,tideY=0) {
   const [sx,sy,sz]=sun;
   const horizontal=Math.hypot(sx,sz);
   const rx=horizontal>1e-5?sz/horizontal:1,rz=horizontal>1e-5?-sx/horizontal:0;
@@ -40,7 +40,7 @@ export function fitVesselShadow(out,hull,sun,bounds,resolution,enabled=true) {
   out[1]=ux*2/height;out[5]=uy*2/height;out[9]=uz*2/height;out[13]=0;
   out[2]=-sx/depth;out[6]=-sy/depth;out[10]=-sz/depth;out[14]=-zmin/depth;out[15]=1;
   out.set(hull.subarray(16,19),16);out[19]=enabled && sy>0?1:0;
-  out.set(sun,20);out[23]=depth;out[24]=tx;out[25]=ty;
+  out.set(sun,20);out[23]=depth;out[24]=tx;out[25]=ty;out[27]=Number.isFinite(tideY)?tideY:0;
   return out;
 }
 
@@ -100,7 +100,7 @@ export function createVesselShadows({device,hullUBO,mesh,meshIndices=null,resolu
     // What wets her canvas, for a caster that lets light through it (js/vessel-continuum.js).
     wetness:{moisture,lookup},
     castWith(cast){caster=cast;},
-    update(hull,sun,enabled){fitVesselShadow(data,hull,sun,parts.bounds,resolution,enabled);device.queue.writeBuffer(uniform,0,data);},
+    update(hull,sun,enabled,tideY=0){fitVesselShadow(data,hull,sun,parts.bounds,resolution,enabled,tideY);device.queue.writeBuffer(uniform,0,data);},
     encode(encoder,profiler,extraSolid,timingPrefix=''){
       if(!data[19])return;
       for(let i=0;i<2;i++){
@@ -165,15 +165,16 @@ const LAND_SHADOW_HEIGHT_STEP = 16;
 // disc looks from the sun, so a low sun spends its rows on ground and not on empty air, and as deep
 // as the relief needs, so no height inside the disc falls out of it. Its centre moves in whole texels
 // measured from the world's origin, so the texels stay on the same ground wherever the camera goes.
-export function fitLandShadow(out, camera, groundY, sun, resolution = LAND_SHADOW_RESOLUTION, radius = 72, enabled = true, low = groundY, high = groundY, reliefSpan = 0) {
+export function fitLandShadow(out, camera, groundY, sun, resolution = LAND_SHADOW_RESOLUTION, radius = 72, enabled = true, low = groundY, high = groundY, reliefSpan = 0, tideY = 0) {
   const [sx, sy, sz] = sun;
   const horizontal = Math.hypot(sx, sz);
   const rx = horizontal > 1e-5 ? sz / horizontal : 1;
   const rz = horizontal > 1e-5 ? -sx / horizontal : 0;
   const ux = sy * rz, uy = sz * rx - sx * rz, uz = -sy * rx;
   const [cxWorld, czWorld] = landShadowCentre(camera, radius);
-  const cyWorld = Number.isFinite(groundY) ? Math.max(0, groundY) : 0;
-  const floor = Math.floor(Math.min(cyWorld, Number.isFinite(low) ? Math.max(0, low) : cyWorld) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP - 2;
+  const seaFloorY = Math.min(0, Number.isFinite(tideY) ? tideY : 0);
+  const cyWorld = Number.isFinite(groundY) ? Math.max(seaFloorY, groundY) : seaFloorY;
+  const floor = Math.floor(Math.min(cyWorld, Number.isFinite(low) ? Math.max(seaFloorY, low) : cyWorld) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP - 2;
   const top = Math.ceil((Math.max(cyWorld, Number.isFinite(high) ? high : cyWorld) + LAND_SHADOW_CASTER_RISE) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP;
   const span = Math.max(top - floor, reliefSpan > 0 ? reliefSpan : 0);
   const midY = (floor + top) * 0.5;
@@ -211,7 +212,7 @@ export function fitLandShadow(out, camera, groundY, sun, resolution = LAND_SHADO
   out[19] = enabled && sy > 0.01 ? 1 : 0;
   // The last marks this as the land's map, whose texels are too coarse for a penumbra's blocker search, for receivers
   // that read either kind.
-  out.set(sun, 20); out[23] = depth; out[24] = tx; out[25] = ty; out[26] = 1;
+  out.set(sun, 20); out[23] = depth; out[24] = tx; out[25] = ty; out[26] = 1; out[27] = Number.isFinite(tideY) ? tideY : 0;
   return out;
 }
 
@@ -396,11 +397,12 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
       [26, nearSolidView],
     ],
     // `groundAt(x, z)` gives the ground's height, from which both cascades take the relief they must hold.
-    update(camera, groundY, sun, radius = 72, enabled = true, groundAt = null) {
+    update(camera, groundY, sun, radius = 72, enabled = true, groundAt = null, tideY = 0) {
       heldRadius = landShadowRadiusStep(radius, heldRadius);
       const [low, high] = groundAt ? landShadowRelief(groundAt, camera, heldRadius) : [groundY, groundY];
-      const cyWorld = Number.isFinite(groundY) ? Math.max(0, groundY) : 0;
-      const rawFloor = Math.floor(Math.min(cyWorld, Number.isFinite(low) ? Math.max(0, low) : cyWorld) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP - 2;
+      const seaFloorY = Math.min(0, Number.isFinite(tideY) ? tideY : 0);
+      const cyWorld = Number.isFinite(groundY) ? Math.max(seaFloorY, groundY) : seaFloorY;
+      const rawFloor = Math.floor(Math.min(cyWorld, Number.isFinite(low) ? Math.max(seaFloorY, low) : cyWorld) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP - 2;
       const rawTop = Math.ceil((Math.max(cyWorld, Number.isFinite(high) ? high : cyWorld) + LAND_SHADOW_CASTER_RISE) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP;
       heldReliefSpan = landShadowReliefStep(rawTop - rawFloor, heldReliefSpan);
       // Hold the light direction across sub-arcminute real-time astronomy ticks so the texel grid
@@ -408,17 +410,17 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
       if (!heldSun || Math.hypot(sun[0] - heldSun[0], sun[1] - heldSun[1], sun[2] - heldSun[2]) > 0.0012 || (sun[1] > 0.01) !== (heldSun[1] > 0.01)) {
         heldSun = [sun[0], sun[1], sun[2]];
       }
-      fitLandShadow(data, camera, groundY, heldSun, resolution, heldRadius, enabled, low, high, heldReliefSpan);
+      fitLandShadow(data, camera, groundY, heldSun, resolution, heldRadius, enabled, low, high, heldReliefSpan, tideY);
 
       // Fit high-resolution near cascade (~4.9 cm/texel) when the camera is within ashore/coastal viewing range.
       const camGroundDist = Number.isFinite(groundY) ? Math.abs((camera?.y ?? 0) - groundY) : 0;
       const nearEnabled = Boolean(enabled && heldSun[1] > 0.01 && camGroundDist < LAND_SHADOW_NEAR_MAX_CAM_DIST);
       if (nearEnabled) {
         const [nLow, nHigh] = groundAt ? landShadowRelief(groundAt, camera, LAND_SHADOW_NEAR_RADIUS) : [groundY, groundY];
-        const nFloor = Math.floor(Math.min(cyWorld, Number.isFinite(nLow) ? Math.max(0, nLow) : cyWorld) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP - 2;
+        const nFloor = Math.floor(Math.min(cyWorld, Number.isFinite(nLow) ? Math.max(seaFloorY, nLow) : cyWorld) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP - 2;
         const nTop = Math.ceil((Math.max(cyWorld, Number.isFinite(nHigh) ? nHigh : cyWorld) + LAND_SHADOW_CASTER_RISE) / LAND_SHADOW_HEIGHT_STEP) * LAND_SHADOW_HEIGHT_STEP;
         heldNearReliefSpan = landShadowReliefStep(nTop - nFloor, heldNearReliefSpan);
-        fitLandShadow(nearData, camera, groundY, heldSun, nearResolution, LAND_SHADOW_NEAR_RADIUS, true, nLow, nHigh, heldNearReliefSpan);
+        fitLandShadow(nearData, camera, groundY, heldSun, nearResolution, LAND_SHADOW_NEAR_RADIUS, true, nLow, nHigh, heldNearReliefSpan, tideY);
         nearData[26] = 0; // fine near cascade: supports PCSS blocker search
       } else {
         nearData.fill(0);

@@ -8,6 +8,7 @@
 //   material  One-Continuum material (`capture: true`, group 3 free for waterCaptureWGSL) sampling 2K Nano
 //             Banana 3 2D-array PBR albedo, OpenGL tangent-space normals, roughness, and backlit translucency.
 import { FRAME_WGSL, ATMO_CORE_WGSL, CASCADES } from './common.js';
+import { TIDE_STATE_STUB } from './celestial.js';
 import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './shadows.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
 import { CLOUD_SHADOW_BINDINGS } from './clouds.js';
@@ -41,7 +42,7 @@ export const MARINE_FLORA_LAND_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 19, 20, 
 
 // ------------------------------------------------------------------------------------------------- stand compute
 export function marineFloraStandWGSL() {
-  return FRAME_WGSL + CONTINUUM_CORE_WGSL + CONTINUUM_RECORD_WGSL + continuumGroundWGSL(0, 7) + LAND_SAMPLING + /* wgsl */ `
+  return FRAME_WGSL + TIDE_STATE_STUB + CONTINUUM_CORE_WGSL + CONTINUUM_RECORD_WGSL + continuumGroundWGSL(0, 7) + LAND_SAMPLING + /* wgsl */ `
 struct MarineFloraCfg {
   grid: vec4f,       // x=nearCellM, y=halfCells, z=nearMaxDist, w=nearFadeStart
   farGrid: vec4f,    // x=farCellM, y=halfCells, z=farMaxDist, w=farFadeStart
@@ -158,10 +159,17 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
   //     the 195 m far continuum ring (Ring 0 already covers 0..50 m rockweed & shallow kelp at full fidelity).
   let clarity = clamp(marineCfg.region.w, 0.0, 1.0);
   if (isFarRing && clarity <= 0.35) { return; }
+  let tide = tideState();
+  let tideY = tide.x;
+  let rawHi = max(tide.z, 0.0);
+  let rawLo = min(tide.w, 0.0);
+  let rockweedHi = clamp(max(rawHi, 0.92), 0.92, 7.2);
+  let rockweedLo = clamp(min(rawLo, -1.25), -7.2, -0.5);
   let bedY = landHeight(at);
-  let maxBedY = select(1.35, -0.38, clarity > 0.35);
+  let maxBedY = select(rockweedHi + 0.43, rawLo - 0.38, clarity > 0.35);
   if (bedY > maxBedY || bedY < -24.0) { return; }
-  let depth = -bedY;
+  let staticDepth = -bedY;
+  let depth = max(0.0, tideY - bedY);
 
   let worldPos = vec3f(at.x, bedY, at.y) + shift;
   let rel = worldPos + vec3f(0.0, clamp(depth * 0.45, 0.0, 2.2), 0.0) - F.camPos.xyz;
@@ -181,7 +189,7 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
   let hS = landHeight(at - vec2f(0.0, 0.85));
   let rise = vec2f(hE - hW, hN - hS) / 1.70;
   let slopeMag = length(rise);
-  let isIntertidalBand = (clarity <= 0.35) && (bedY >= -1.45) && (bedY <= 1.35);
+  let isIntertidalBand = (clarity <= 0.35) && (bedY >= rockweedLo - 0.25) && (bedY <= rockweedHi + 0.43);
   let maxSlope = select(0.46, 1.25, isIntertidalBand);
   if (slopeMag > maxSlope) { return; }
   var drainRise = rise;
@@ -207,7 +215,7 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
   let wave0 = marineWaveDisp(worldPos.xz, rawTransmit);
   let waveX = marineWaveDisp(worldPos.xz + vec2f(1.4, 0.0), rawTransmit);
   let waveZ = marineWaveDisp(worldPos.xz + vec2f(0.0, 1.4), rawTransmit);
-  let liveSeaY = wave0.y;
+  let liveSeaY = tideY + wave0.y;
   let waveSlopeW = clamp(vec2f(waveX.y - wave0.y, waveZ.y - wave0.y) / 1.4, vec2f(-0.42), vec2f(0.42));
 
   // Domain-warped benthic reef spurs, solid coral bommies, and rocky intertidal rockweed architecture!
@@ -230,8 +238,8 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
     // Clear tropical / subtropical reefs (Saba, San Juan, Caribbean):
     //   Reef spurs & bommies (reefField > 0.50) -> DENSE, SOLID, INTERLOCKING 3D CORAL REEF CONSTRUCTIONS!
     //   Sandy channels & shallow lagoons -> Lush continuous swaying Turtle Seagrass meadows & white-sand channels!
-    let troughClear = depth - (0.55 + swellHs * 0.44);
-    if (reefField > 0.50 && troughClear > 0.35 && depth <= 21.0) {
+    let troughClear = (rawLo - bedY) - (0.55 + swellHs * 0.44);
+    if (reefField > 0.50 && troughClear > 0.35 && staticDepth <= 21.0) {
       inSolidReef = true;
       let core = smoothstep(0.50, 0.62, reefField);
       // 90..100% solid overlapping packing inside each reef spur/bommie, separated by clean sandy reef channels!
@@ -241,7 +249,7 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
         if (uSp < 0.54) { typeId = 4u | variant; }       // coalesced multi-lobe brain coral reef head
         else if (uSp < 0.86) { typeId = 2u | variant; }  // broad 4-tiered table coral shelf
         else { typeId = 0u | variant; }                  // staghorn coral spur
-      } else if (depth < 12.5) {
+      } else if (staticDepth < 12.5) {
         // Dense solid reef crown: interlocking tables, staghorn thickets, brain coral mass, & gorgonian sea fans
         if (uSp < 0.35) { typeId = 2u | variant; }       // table coral canopy
         else if (uSp < 0.65) { typeId = 0u | variant; }  // dense staghorn coral thicket
@@ -253,7 +261,7 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
         else if (uSp < 0.72) { typeId = 6u | variant; }
         else { typeId = 4u | variant; }
       }
-    } else if (depth >= 0.55 && depth <= 11.0) {
+    } else if ((rawLo - bedY) >= 0.55 && staticDepth <= 11.0) {
       // Sunlit sandy back-reef lagoon & reef channels: lush Turtle Seagrass meadows with crisp sand clearings
       let grassField = marineNoise(at * 0.085 + vec2f(-19.3, 7.6)) * 0.65 + reefMid * 0.35;
       density = smoothstep(0.32, 0.58, grassField) * 0.88;
@@ -274,7 +282,7 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
       }
     }
     let tideNoise = (marineNoise(at * 0.18 + vec2f(4.3, -12.7)) - 0.5) * 0.30;
-    let tideTop = 0.92 + clamp(swellHs * 0.16, 0.0, 0.28) + tideNoise;
+    let tideTop = rockweedHi + clamp(swellHs * 0.16, 0.0, 0.28) + tideNoise;
     let rockHold = max(smoothstep(0.24, 0.38, slopeMag), smoothstep(0.24, 0.58, rockyMask));
     if (isIntertidalBand && rockHold > 0.05 && bedY <= tideTop) {
       isRockweed = true;
@@ -284,16 +292,17 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
       density = rockHold * topFade * mix(0.86, 1.0, clumpPatch);
       if (uSp < 0.74) { typeId = 16u | variant; }        // knotted wrack (Ascophyllum nodosum — beaded egg wrack!)
       else { typeId = 12u | variant; }                   // bladderwrack (Fucus vesiculosus — paired gas vesicles!)
-    } else if (bedY < -0.42) {
+    } else if (bedY < rawLo - 0.42) {
+      let subtidalDepth = rawLo - bedY;
       let kelpPatch = marineNoise((at + warp * 6.5) * 0.075 + vec2f(-8.2, 14.5)) * 0.65 + reefMid * 0.35;
-      let isRocky = (slopeMag > 0.10) || (rockyMask > 0.30) || (kelpPatch > 0.58 && depth > 2.4);
+      let isRocky = (slopeMag > 0.10) || (rockyMask > 0.30) || (kelpPatch > 0.58 && subtidalDepth > 2.4);
       if (isRocky && kelpPatch > 0.44) {
         density = smoothstep(0.44, 0.66, kelpPatch) * 0.72;
-        if (depth < 2.6) {
+        if (subtidalDepth < 2.6) {
           if (uSp < 0.50) { typeId = 12u | variant; }    // bladderwrack
           else if (uSp < 0.75) { typeId = 16u | variant; } // knotted wrack
           else { typeId = 10u | variant; }               // bull oarweed
-        } else if (depth < 4.8) {
+        } else if (subtidalDepth < 4.8) {
           if (uSp < 0.46) { typeId = 8u | variant; }     // giant kelp (reaches & lays flat beneath waves!)
           else if (uSp < 0.82) { typeId = 10u | variant; } // bull oarweed
           else { typeId = 12u | variant; }               // bladderwrack
@@ -301,7 +310,7 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
           if (uSp < 0.68) { typeId = 8u | variant; }     // giant kelp floating canopy forest
           else { typeId = 10u | variant; }               // bull oarweed understory
         }
-      } else if (depth >= 0.75 && depth <= 7.5) {
+      } else if (subtidalDepth >= 0.75 && subtidalDepth <= 7.5) {
         density = smoothstep(0.46, 0.72, bedPatch) * 0.60;
         typeId = 14u | variant;                          // temperate eelgrass / seagrass bed
       }
@@ -362,7 +371,7 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
   // Subtidal buoyant kelp/seaweed/seagrass lay flat just beneath the live moving wave skin (liveSeaY - margin).
   let surfMargin = 0.16 + swellHs * 0.14;
   if (isRigid) {
-    let minWaveSurf = min(liveSeaY, -swellHs * 0.45);
+    let minWaveSurf = min(liveSeaY, rawLo - swellHs * 0.45);
     let maxRigidH = (minWaveSurf - 0.36) - bedY;
     if (maxRigidH < baseH * 0.32) { return; }
     if (baseH * scaleY > maxRigidH) {
@@ -590,9 +599,10 @@ fn marineFloraShade(v: ContinuumVarying, front: bool) -> vec4f {
   // than bright carbonate reef sand (~0.50..0.65) due to dense branching/polyp self-shadowing and zooxanthellae absorption,
   // so reefs and underwater beds read richly darker and shadowed against turquoise sand from above water!
   let texLin = texAlb.rgb;
-  let subDepth = max(0.0, -world.y);
+  let seaY = seaLevel();
+  let subDepth = max(0.0, seaY - world.y);
   let subMask = smoothstep(0.0, 0.22, subDepth);
-  let exposedWet = smoothstep(-0.08, 0.14, world.y) * select(1.0, 0.0, isRigid);
+  let exposedWet = smoothstep(-0.08, 0.14, world.y - seaY) * select(1.0, 0.0, isRigid);
   let subTone = select(vec3f(0.56, 0.60, 0.44), vec3f(0.46, 0.43, 0.38), isRigid);
   let wetTone = mix(subTone, vec3f(0.36, 0.40, 0.22), exposedWet);
   let baseAlb = select(v.colour, mix(texLin, texLin * v.colour, 0.52), isCluster) * instTint * wetTone;
@@ -646,7 +656,7 @@ fn marineFloraShade(v: ContinuumVarying, front: bool) -> vec4f {
           + spec + wetSkyGlint;
   col += lunarSurface(n, view, albedo, roughness, vec3f(0.03), moonSeen);
   let aired = continuumAir(col, world);
-  return vec4f(select(col, aired, F.camPos.y >= 0.0), 1.0);
+  return vec4f(select(col, aired, F.camPos.y >= seaY), 1.0);
 }
 `;
 }

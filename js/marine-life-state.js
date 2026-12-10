@@ -61,7 +61,7 @@ export function createMarineLifeState(random=Math.random,options={}){
   const animals=Array.from({length:MARINE_ANIMAL_LIMIT},()=>({x:0,z:0,heading:0,depth:-8,pitch:0,roll:0,scale:1,phase:0,type:'whale',behavior:'encounter',speed:3}));
   const effects=Array.from({length:MARINE_EFFECT_LIMIT},()=>({x:0,z:0,age:10,strength:0,heading:0,seed:0,kind:'trail',scale:1,speed:0,height:0,windX:0,windZ:0,id:0,animal:0,anchorX:null,anchorZ:null}));
   let time=0,age=0,count=0,next=wait(),serial=0,effectSerial=0,event=null,previousX=NaN,previousZ=NaN;
-  const safe=(x,z,type,terrain)=>!terrain||terrain.height(x,z)<(type==='whale'?-16:-6);
+  const safe=(x,z,type,terrain)=>!terrain||terrain.height(x,z)<(Number.isFinite(terrain.tideY)?terrain.tideY:0)-(type==='whale'?16:6);
   function clear(){count=0;age=0;for(const e of effects){e.age=10;e.strength=0;}next=time+wait();}
   function trigger(type,boat,{terrain=null,vessels=[boat],behavior='encounter'}={}){
     if(!['shark','whale'].includes(type))throw new Error(`Unknown marine encounter: ${type}`);

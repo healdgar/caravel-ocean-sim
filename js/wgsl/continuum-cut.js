@@ -633,7 +633,7 @@ fn continuumTry(slot:u32,i:u32)->u32 {
         // water, what stands over it. One whose whole sphere stands clear of the sea as it now runs is in neither, and
         // is entered in no capture list: the captures then run no vertex of a crew on a deck or a town on its hill.
         let seaLow=world.y-lift.x+min(min(lift.x,lift.y),0.0)-reach;let seaHigh=world.y-lift.x+max(max(lift.x,lift.y),0.0)+reach;
-        if(seaLow<=continuumView.sea.x||(F.camPos.y<continuumView.sea.x+1.5&&seaHigh>= -continuumView.sea.x)){wet.w=1u;}
+        if(seaLow<=continuumView.sea.x||(F.camPos.y<continuumView.sea.x+1.5&&seaHigh>=continuumView.sea.y)){wet.w=1u;}
         let relative=world+continuumShift()-F.camPos.xyz;
         let away=max(length(relative),1e-3);
         let nearDist=max(away-reach,0.0);
@@ -1421,7 +1421,7 @@ export function continuumModuleWGSL({ pass, material = null, capture = null, pag
   const captureSphere = `vec4f(continuumTypeF(m,${CONTINUUM_TYPE.sphere}u),continuumTypeF(m,${CONTINUUM_TYPE.sphere + 1}u),continuumTypeF(m,${CONTINUUM_TYPE.sphere + 2}u),continuumTypeF(m,${CONTINUUM_TYPE.sphere + 3}u))`;
   const skipHigh = `if(listed.entry.x<continuumView.counts.x){let r=continuumRecords[listed.entry.x];let m=continuumTypeOf(r);let b=continuumSphere(r,CONTINUUM_WHOLE,${captureSphere});`
     + `let y=continuumPlace(r,b.xyz).y;let reach=b.w*continuumScale(r)+bitcast<f32>(r.tag.w);`
-    + `if(b.w>=0.0&&select((y-reach>captureMode.y),(y+reach< -captureMode.y),(captureMode.x>0.5))){var h:ContinuumVarying;h.position=CONTINUUM_HIDDEN;return h;}}`;
+    + `if(b.w>=0.0&&select((y-reach>captureMode.y),(y+reach<captureMode.z),(captureMode.x>0.5))){var h:ContinuumVarying;h.position=CONTINUUM_HIDDEN;return h;}}`;
   return capture.directive + body + /* wgsl */`
 @vertex fn continuumCaptureVS(@builtin(vertex_index) vertex:u32,listed:ContinuumEntry)->ContinuumVarying { ${skipHigh}var out=continuumVertex(vertex,listed,false);out.coverage.w=1u;return out; }
 fn waterCaptureMaterial(v:ContinuumVarying,front:bool)->vec4f { return ${material.name}Shade(v,front); }

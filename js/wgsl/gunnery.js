@@ -813,7 +813,7 @@ struct GunneryVolumeVertex{@builtin(position)position:vec4f,@location(0)world:ve
 fn gunnerySeaDisplacement(q:vec2f)->vec3f{
   var d=vec3f(0);for(var c=0u;c<${CASCADES}u;c++){d+=textureSampleLevel(gunnerySea,gunnerySeaSampler,q*F.cascInvL[c>>2u][c&3u],i32(c),0.0).xyz;}return d;
 }
-fn gunnerySeaHeight(p:vec2f)->f32{var q=p;for(var i=0u;i<2u;i++){q=p-gunnerySeaDisplacement(q).xz;}return gunnerySeaDisplacement(q).y;}
+fn gunnerySeaHeight(p:vec2f)->f32{var q=p;for(var i=0u;i<2u;i++){q=p-gunnerySeaDisplacement(q).xz;}return seaLevel()+gunnerySeaDisplacement(q).y;}
 fn gunneryContactHeading(c:GunneryContact)->vec2f{let horizontal=c.motion.xz;return normalize(horizontal+vec2f(.00001));}
 fn gunneryImpactLift(c:GunneryContact)->f32{return clamp(3.0+abs(c.motion.y)*.14+length(c.motion.xyz)*.010,3.8,7.8)*sqrt(c.motion.w);}
 fn gunneryImpactRadial(c:GunneryContact)->f32{return clamp(1.2+length(c.motion.xyz)*.008,1.4,3.4)*sqrt(c.motion.w);}

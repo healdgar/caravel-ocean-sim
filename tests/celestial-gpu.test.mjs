@@ -12,11 +12,11 @@ test('actual544-byte celestial shaders preserve lunar phase orientation, horizon
     const page=await browser.newPage();await page.route('**/__celestial',route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));await page.goto('http://127.0.0.1:'+server.address().port+'/__celestial');
     const result=await page.evaluate(async()=>{
       const {FRAME_WGSL,ATMO_CORE_WGSL}=await import('/js/wgsl/common.js'),{SKY_RENDER_FUNCS}=await import('/js/wgsl/sky.js');
-      const {withCelestialFrame,CELESTIAL_STAR_STUB,CELESTIAL_STARS,CELESTIAL_LINES}=await import('/js/wgsl/celestial.js');
+      const {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_STAR_STUB,CELESTIAL_STARS,CELESTIAL_LINES}=await import('/js/wgsl/celestial.js');
       const device=await(await navigator.gpu.requestAdapter()).requestDevice(),errors=[];device.onuncapturederror=e=>errors.push(e.error.message);
       const B=GPUBufferUsage,T=GPUTextureUsage,frameData=new Float32Array(132);
       const buffer=(size,usage)=>device.createBuffer({size,usage});
-      const frame=buffer(576,B.UNIFORM|B.COPY_DST),out=buffer(128*128*16,B.STORAGE|B.COPY_SRC),read=buffer(16*8,B.COPY_DST|B.MAP_READ);
+      const frame=buffer(CELESTIAL_FRAME_BYTES,B.UNIFORM|B.COPY_DST),out=buffer(128*128*16,B.STORAGE|B.COPY_SRC),read=buffer(16*8,B.COPY_DST|B.MAP_READ);
       const trans=device.createTexture({size:[1,1],format:'rgba16float',usage:T.TEXTURE_BINDING|T.COPY_DST});device.queue.writeTexture({texture:trans},new Uint16Array([15360,15360,15360,15360]),{bytesPerRow:8},[1,1]);
       const sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
       const source=withCelestialFrame(FRAME_WGSL+ATMO_CORE_WGSL+`
@@ -85,7 +85,7 @@ test('rendered stellar cube agrees with independently rotated HYG stars instead 
     browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:process.env.WEBGPU_BACKEND==='metal'?['--enable-unsafe-webgpu','--use-angle=metal','--disable-gpu-watchdog']:['--enable-unsafe-webgpu','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gpu-watchdog']});
     const page=await browser.newPage();await page.route('**/__stellar-direction',r=>r.fulfill({contentType:'text/html',body:'<!doctype html>'}));await page.goto('http://127.0.0.1:'+server.address().port+'/__stellar-direction');
     const result=await page.evaluate(async()=>{
-      const {computeAstronomy,propagatedStars}=await import('/js/astronomy.js'),{OceanAstronomyEngine}=await import('/js/vendor/astronomy-engine.js'),{CELESTIAL_STARS,withCelestialFrame}=await import('/js/wgsl/celestial.js');
+      const {computeAstronomy,propagatedStars}=await import('/js/astronomy.js'),{OceanAstronomyEngine}=await import('/js/vendor/astronomy-engine.js'),{CELESTIAL_STARS,CELESTIAL_FRAME_BYTES,withCelestialFrame}=await import('/js/wgsl/celestial.js');
       const A=OceanAstronomyEngine,date=new Date('2026-10-21T00:00:00Z'),observer={latitude:17.635,longitude:-63.238,height:0};
       const state=computeAstronomy(date,observer),catalogue=propagatedStars(date),rotation=A.Rotation_EQJ_HOR(date,new A.Observer(observer.latitude,observer.longitude,0));
       // Expected positions use the upstream vector API and documented HOR axes,
@@ -96,7 +96,7 @@ test('rendered stellar cube agrees with independently rotated HYG stars instead 
       if(!chosen.length)throw Error('Reference stars are unsuitable for side-face direction fixture');
       const device=await(await navigator.gpu.requestAdapter()).requestDevice(),errors=[];device.onuncapturederror=e=>errors.push(e.error.message);const B=GPUBufferUsage,T=GPUTextureUsage,size=128;
       const frameData=new Float32Array(132);frameData[113]=1;frameData[72]=3;frameData.set(state.starRotation,116);
-      const frame=device.createBuffer({size:576,usage:B.UNIFORM|B.COPY_DST});device.queue.writeBuffer(frame,0,frameData);
+      const frame=device.createBuffer({size:CELESTIAL_FRAME_BYTES,usage:B.UNIFORM|B.COPY_DST});device.queue.writeBuffer(frame,0,frameData);
       const module=device.createShaderModule({code:withCelestialFrame(CELESTIAL_STARS)});errors.push(...(await module.getCompilationInfo()).messages.filter(m=>m.type==='error').map(m=>m.message));
       const pipeline=await device.createRenderPipelineAsync({layout:'auto',vertex:{module,entryPoint:'vs',buffers:[{arrayStride:24,stepMode:'instance',attributes:[{shaderLocation:0,offset:0,format:'float32x3'},{shaderLocation:1,offset:12,format:'float32x3'}]}]},fragment:{module,entryPoint:'fs',targets:[{format:'rgba16float'}]},primitive:{topology:'triangle-list'}});
       const texture=device.createTexture({size:[size,size,6],format:'rgba16float',usage:T.RENDER_ATTACHMENT|T.TEXTURE_BINDING}),sampler=device.createSampler({magFilter:'linear',minFilter:'linear'});

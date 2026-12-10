@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT.
 import {FRAME_WGSL,CASCADES} from './common.js';
+import {TIDE_STATE_STUB} from './celestial.js';
 
 // Every query is an ordered section of the physics owner's actual pose history.
 // The sea is the current FFT snapshot. Spatially sweeping old path knots avoids
 // tunneling on delayed readback; it does not replay historical ocean textures.
-const GUNNERY_PROBE_HEIGHT=/* wgsl */ `
+const GUNNERY_PROBE_HEIGHT=TIDE_STATE_STUB+/* wgsl */ `
 fn gunneryProbeDisplacement(q:vec2f)->vec3f{
   var d=vec3f(0);
   for(var cascade=0u;cascade<${CASCADES}u;cascade++){
@@ -15,7 +16,7 @@ fn gunneryProbeDisplacement(q:vec2f)->vec3f{
 fn gunneryProbeHeight(p:vec2f)->f32{
   var q=p;
   for(var inverse=0u;inverse<2u;inverse++){q=p-gunneryProbeDisplacement(q).xz;}
-  return gunneryProbeDisplacement(q).y;
+  return seaLevel()+gunneryProbeDisplacement(q).y;
 }
 `;
 const GUNNERY_PROBE_BINDINGS=/* wgsl */ `

@@ -63,8 +63,8 @@ test('physical phases, terminator, angular size, historical precession and catal
   const arcturus=stars.findIndex(star=>star.hip===69673);assert.ok(arcturus>=0);assert.ok(angular(stars[arcturus].direction,now[arcturus].direction)>.1);
 });
 test('production celestial frame is explicit, preserves legacy prefix and disables lunar output in manual mode',()=>{
-  assert.equal(CELESTIAL_FRAME_FLOATS*4,CELESTIAL_FRAME_BYTES);assert.equal(CELESTIAL_FRAME_BYTES,576);
-  assert.match(withCelestialFrame(FRAME_WGSL),/starRotation:mat4x4f/);assert.doesNotMatch(FRAME_WGSL,/moonDir/);
+  assert.equal(CELESTIAL_FRAME_FLOATS*4,CELESTIAL_FRAME_BYTES);assert.equal(CELESTIAL_FRAME_BYTES,592);
+  assert.match(withCelestialFrame(FRAME_WGSL),/starRotation:mat4x4f/);assert.match(withCelestialFrame(FRAME_WGSL),/tide:vec4f/);assert.doesNotMatch(FRAME_WGSL,/moonDir/);
   const clock=createAstronomyClock(),f=new Float32Array(132);f.fill(37,0,96);writeAstronomyFrame(f,clock);
   assert.ok(f.subarray(0,96).every(v=>v===37));assert.equal(f[99],0);assert.equal(f[112],0);
   clock.set({mode:'astronomy'});writeAstronomyFrame(f,clock);assert.equal(f[112],1);assert.ok(f[99]>0);assert.throws(()=>writeAstronomyFrame(new Float32Array(96),clock),/132/);

@@ -1,4 +1,4 @@
-import { CELESTIAL_LIGHT_STUB } from './celestial.js';
+import { CELESTIAL_LIGHT_STUB, TIDE_STATE_STUB } from './celestial.js';
 import { HULL_DRAFT } from '../hull.js';
 import { HULL_PROFILE } from './hull.js';
 // Local hull response and spray. Bounded visual approximation, not a fluid solver.
@@ -52,7 +52,7 @@ fn wakeAt(p:vec2f)->vec4f {
   return firstWakeAt(p)+second;
 }
 `;
-export const INTERACTION_SEA = /* wgsl */ `
+export const INTERACTION_SEA = TIDE_STATE_STUB + /* wgsl */ `
 fn interactionDisp(p: vec2f) -> vec3f {
   var d = vec3f(0.0);
   for (var c = 0u; c < ${CASCADES}u; c++) {
@@ -63,7 +63,7 @@ fn interactionDisp(p: vec2f) -> vec3f {
 fn interactionSea(p: vec2f) -> f32 {
   var q = p;
   for (var k = 0; k < 3; k++) { q = p - interactionDisp(q).xz; }
-  return interactionDisp(q).y;
+  return seaLevel() + interactionDisp(q).y;
 }
 fn interactionRandom(n: u32) -> f32 {
   var x = n * 747796405u + 2891336453u;
@@ -93,7 +93,7 @@ fn pressureDisp(p: vec2f) -> vec3f {
 }
 fn pressureSea(p: vec2f) -> f32 {
   var q=p;for(var k=0;k<3;k++){q=p-pressureDisp(q).xz;}
-  return pressureDisp(q).y;
+  return seaLevel()+pressureDisp(q).y;
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;

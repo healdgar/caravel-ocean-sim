@@ -46,7 +46,7 @@ export async function createCoastalField({ device, computePipe, frameUBO, land, 
     { binding: 6, resource: shelter.createView() }, { binding: 7, resource: slope.createView() },
   ] });
   const state = createCoastalFieldState();
-  let swellX = 0, swellZ = 0, windowX = NaN, windowZ = NaN;
+  let swellX = 0, swellZ = 0, windowX = NaN, windowZ = NaN, lastTideY = 0;
   const shelterView = shelter.createView();
   const slopeView = slope.createView();
   return {
@@ -64,6 +64,8 @@ export async function createCoastalField({ device, computePipe, frameUBO, land, 
       // Frame words: camera position 16-18, wind direction 56-57, swell direction 59.
       const swellAngle = frame[59], nextX = Math.abs(swellAngle) > 0.1 ? Math.cos(swellAngle) : frame[56], nextZ = Math.abs(swellAngle) > 0.1 ? Math.sin(swellAngle) : frame[57];
       if (nextX * swellX + nextZ * swellZ < Math.cos(SWELL_TOLERANCE_RADIANS)) { swellX = nextX; swellZ = nextZ; state.generation++; }
+      const tideY = frame.length > 144 ? (frame[144] || 0) : 0;
+      if (Math.abs(tideY - lastTideY) > 0.25) { lastTideY = tideY; state.generation++; }
       const { stale, centreX, centreZ } = coastalFieldStaleTiles(state, frame[16], frame[18]);
       if (centreX !== windowX || centreZ !== windowZ) {
         windowX = centreX; windowZ = centreZ;

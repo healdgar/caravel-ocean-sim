@@ -220,7 +220,7 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   if (estuaryT > 0.001) {
     let cws = coastalWaveState(xzBase);
     cwsBedV = cws.bed;
-    let distApprox = distance(vec3f(xzBase.x, 0.0, xzBase.y), F.camPos.xyz);
+    let distApprox = distance(vec3f(xzBase.x, seaLevel(), xzBase.y), F.camPos.xyz);
     for (var c = 0u; c < ${CASCADES}u; c++) {
       let texel = F.cascL[c >> 2u][c & 3u] / TEX_N;
       let eff = max(1.6, distApprox * 0.003);
@@ -249,8 +249,10 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   let sweV2 = shallowWaterAt(displacedXZ);
   let swV = surfaceWaveAt(displacedXZ);
   let splashY = (swV.x * INLAND_WAVE_GAIN + sweV2.x * INLAND_SHALLOW_GAIN) * inlandSplashMask(bankAbs, estuaryT);
-  let rawRelY = posKind.y + fluvialY + barY;
-  let plumeRelY = max(rawRelY, 0.0) + mix(0.095, 0.065, smoothstep(0.42, 0.98, estuaryT));
+  let seaY = seaLevel();
+  let tideEst = seaY * smoothstep(0.05, 0.55, estuaryT);
+  let rawRelY = posKind.y + tideEst + fluvialY + barY;
+  let plumeRelY = max(rawRelY, seaY) + mix(0.095, 0.065, smoothstep(0.42, 0.98, estuaryT));
   let relToOceanY = mix(
     rawRelY + select(0.0, 0.018 * smoothstep(0.08, 0.30, estuaryT) * bankMask, estuaryT > 0.08),
     plumeRelY,
@@ -258,7 +260,7 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   );
   // Prevent finer ocean clipmap wave crests from poking through the coarser estuary mesh over submerged sea bed.
   let seaClearance = mix(0.055, 0.13, smoothstep(0.06, 0.45, estuaryT)) * smoothstep(-0.04, -0.45, cwsBedV);
-  let tidalOceanFloor = oceanDisp.y + max(splashY, 0.0) + seaClearance;
+  let tidalOceanFloor = seaY + oceanDisp.y + max(splashY, 0.0) + seaClearance;
   let baseSurfaceY = oceanDisp.y * vertW + splashY + relToOceanY;
   let finalSurfaceY = select(baseSurfaceY, max(baseSurfaceY, tidalOceanFloor), estuaryT > 0.02 && posKind.y < 0.35);
   let shifted = vec3f(
@@ -437,7 +439,7 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   var barFoam = 0.0;
   var shoreBreak = 0.0;
   var cwsBed = -3.0;
-  var cwsSwashH = in.world.y;
+  var cwsSwashH = in.world.y - seaLevel();
 
   if (estuaryT > 0.001) {
     let cws = coastalWaveState(xz);
@@ -638,7 +640,7 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   var body = riverBody;
   if (estuaryT > 0.001) {
     var oceanBody = F.waterCol.rgb * (skyHemi * 1.6 + waterSun * max(Ld.y, 0.0) * 0.8 + moonE * max(lunarDirection().y, 0.0) * 0.8);
-    let crest = clamp((in.world.y - 0.05) / 0.9, 0.0, 1.0);
+    let crest = clamp((in.world.y - seaLevel() - 0.05) / 0.9, 0.0, 1.0);
     let toSun = max(dot(Ld, -V), 0.0);
     let thin = pow(clamp(0.5 - 0.5 * dot(Ld, nrm), 0.0, 1.0), 3.0);
     let k1 = F.sssCol.w * crest * crest * pow(toSun, 4.0) * thin * exp(-dist / 600.0);

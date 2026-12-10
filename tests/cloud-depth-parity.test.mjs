@@ -16,7 +16,7 @@ test('cloud depth target reuse preserves actual RGBA16 history through motion an
     const result=await page.evaluate(async()=>{
       const {createVolumetricClouds}=await import('/js/clouds.js');
       const {createReferenceVolumetricClouds}=await import('/tests/helpers/cloud-depth-reference.mjs');
-      const {withCelestialFrame}=await import('/js/wgsl/celestial.js');
+      const {withCelestialFrame,CELESTIAL_FRAME_BYTES}=await import('/js/wgsl/celestial.js');
       const adapter=await navigator.gpu.requestAdapter();if(!adapter)throw Error('No WebGPU adapter');
       const device=await adapter.requestDevice(),errors=[];device.onuncapturederror=e=>errors.push(e.error.message);
       const B=GPUBufferUsage,T=GPUTextureUsage;
@@ -25,7 +25,7 @@ test('cloud depth target reuse preserves actual RGBA16 history through motion an
         const info=await module.getCompilationInfo();errors.push(...info.messages.filter(m=>m.type==='error').map(m=>label+': '+m.message));
         return device.createComputePipelineAsync({label,layout:'auto',compute:{module,entryPoint:'main'}});
       };
-      const frameUBO=device.createBuffer({size:576,usage:B.UNIFORM|B.COPY_DST});
+      const frameUBO=device.createBuffer({size:CELESTIAL_FRAME_BYTES,usage:B.UNIFORM|B.COPY_DST});
       const lut=()=>device.createTexture({size:[1,1],format:'rgba16float',usage:T.TEXTURE_BINDING|T.COPY_DST});
       const trans=lut(),sky=lut();
       const writeLut=(texture,values)=>device.queue.writeTexture({texture},new Uint16Array(values),{bytesPerRow:8},[1,1]);

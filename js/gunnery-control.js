@@ -2395,13 +2395,15 @@ export function stepVesselDamage(boat, dt, terrain = null) {
     // The bed stops her wherever it is, not only on rocks: a ship sunk in a harbour rests there with her
     // upper works above water, and one stranded on a shoal does not go down through it.
     const stranded = boat.aground || damage.wreckedOnRocks;
+    const tideY = Number.isFinite(terrain?.tideY) ? terrain.tideY : 0;
     const bedY = terrain && typeof terrain.height === 'function' ? terrain.height(boat.x ?? 0, boat.z ?? 0) : NaN;
     if (Number.isFinite(bedY)) {
-      if (stranded || bedY >= -freeboard * 0.85) {
-        maxSink = Math.max(0.18, Math.min(1.35, Math.max(0, -bedY) * 0.45 + 0.35));
+      const waterDepth = tideY - bedY;
+      if (stranded || waterDepth <= freeboard * 0.85) {
+        maxSink = Math.max(0.18, Math.min(1.35, Math.max(0, waterDepth) * 0.45 + 0.35));
       } else {
         // Her keel beds a little way into the bottom.
-        maxSink = Math.min(openOceanMaxSink, Math.max(0.5, -bedY - freeboard - draft * 0.45));
+        maxSink = Math.min(openOceanMaxSink, Math.max(0.5, waterDepth - freeboard - draft * 0.45));
       }
     } else if (stranded) {
       maxSink = 0.65;
@@ -4201,6 +4203,7 @@ export function sweepTerrainSegment(from, to, radius = 0.08, terrain, options = 
   const maxStepCount = previewOnly ? 24 : 64;
   const steps = Math.min(maxStepCount, Math.max(1, Math.ceil(segLen / stepSize)));
   const iwFn = typeof terrain?.inlandWaterAt === 'function' ? terrain.inlandWaterAt : null;
+  const tideY = Number.isFinite(terrain?.tideY) ? terrain.tideY : 0;
   let prevT = 0;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -4211,7 +4214,7 @@ export function sweepTerrainSegment(from, to, radius = 0.08, terrain, options = 
     const iw = iwFn ? iwFn(x, z) : null;
     const hitWaterHere = Boolean(iw && iw.wy > h + 0.02);
     const surfY = hitWaterHere ? iw.wy : h;
-    if ((hitWaterHere || h > 0.05) && y - radius <= surfY) {
+    if ((hitWaterHere || h > tideY + 0.05) && y - radius <= surfY) {
       let low = prevT, high = t;
       if (i > 0) {
         const bisectIters = previewOnly ? 6 : 12;
@@ -4224,7 +4227,7 @@ export function sweepTerrainSegment(from, to, radius = 0.08, terrain, options = 
           const miw = iwFn ? iwFn(mx, mz) : null;
           const mWater = Boolean(miw && miw.wy > mh + 0.02);
           const mSurf = mWater ? miw.wy : mh;
-          if ((mWater || mh > 0.05) && my - radius <= mSurf) high = mid; else low = mid;
+          if ((mWater || mh > tideY + 0.05) && my - radius <= mSurf) high = mid; else low = mid;
         }
       }
       const hx = from[0] + (to[0] - from[0]) * high;

@@ -7328,7 +7328,8 @@ fn tvStepDampedSpring(x: f32, v: f32, goal: f32, omega: f32, zeta: f32, dt: f32)
   let sPort = tvSampleWaterSurface(pMid - stbd * xSpan, footprint, seaShare, wakeWeight, isRiver, elapsedSec);
   let sStbd = tvSampleWaterSurface(pMid + stbd * xSpan, footprint, seaShare, wakeWeight, isRiver, elapsedSec);
 
-  var targetY = max(minKeelY, inp.posYaw.y - totalSinkage);
+  let tideBaseY = inp.posYaw.y + seaLevel() * seaShare;
+  var targetY = max(minKeelY, tideBaseY - totalSinkage);
   var targetPitch = basePitch;
   var targetRoll = baseRoll;
   var targetOffXZ = vec2f(0.0);
@@ -7339,7 +7340,7 @@ fn tvStepDampedSpring(x: f32, v: f32, goal: f32, omega: f32, zeta: f32, dt: f32)
     let rollGain = select(1.0, 0.72, isRiver);
     let wavePitch = atan2(sBow.y - sStern.y, 2.0 * zSpan) * pitchGain;
     let waveRoll = atan2(sStbd.y - sPort.y, 2.0 * xSpan) * rollGain;
-    targetY = max(minKeelY, inp.posYaw.y + waveMeanY - totalSinkage);
+    targetY = max(minKeelY, tideBaseY + waveMeanY - totalSinkage);
     targetPitch = basePitch + clamp(wavePitch, -0.58, 0.58);
     targetRoll = baseRoll + clamp(waveRoll, -0.78, 0.78);
     // Horizontal wave orbital surge/sway & quartering-sea broaching yaw (moored dock craft stay tethered to quays).

@@ -32,7 +32,7 @@ export function createDolphinEncounter(random=Math.random,options={}){
   const splashes=Array.from({length:DOLPHIN_SPLASH_LIMIT},()=>({x:0,z:0,age:10,strength:0,heading:0,seed:0,kind:'trail',speed:0,scale:1,id:0,animal:0}));
   const wait=()=>420-Math.log(Math.max(.00001,1-rand()))*900;
   let time=0,age=0,count=0,serial=0,splashSerial=0,next=wait(),previousX=NaN,previousZ=NaN,event=null;
-  function safe(x,z,terrain){return !terrain||terrain.height(x,z)<-6;}
+  function safe(x,z,terrain){return !terrain||terrain.height(x,z)<(Number.isFinite(terrain.tideY)?terrain.tideY:0)-6;}
   function clear(){count=0;age=0;for(const s of splashes){s.age=10;s.strength=0;}next=time+wait();}
   function start(boat,{terrain=null,vessels=[boat]}={}){
     if(count)return false;

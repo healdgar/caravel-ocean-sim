@@ -107,13 +107,16 @@ export function stepVessel(boat,probe,dt,time,windSpeed,windDirection,steering=0
     return;
   }
   const previousX=boat.x,previousZ=boat.z,age=Math.max(0,time-(Number.isFinite(probe?.time)?probe.time:time));
-  const predicted=boat.waveAttitude??={heave:0,pitch:0,roll:0};
+  const tideY=Number.isFinite(terrain?.tideY)?terrain.tideY:0;
+  const predicted=boat.waveAttitude??={heave:tideY,pitch:0,roll:0};
   const fresh=age<WAVE_READING_LIFE_S&&probe?.revision===boat.revision;
   const waveDecay=dmg?.sunk?Math.exp(-(dmg.sinkingDepth??0)/5):1;
   for(const key of AXES){
     const rateVal=fresh&&Number.isFinite(probe?.rate?.[key])?probe.rate[key]:0;
-    predicted[key]=(boat.target[key]+rateVal*age)*waveDecay;
-    if(!Number.isFinite(predicted[key]))predicted[key]=0;
+    predicted[key]=key==='heave'
+      ? tideY+(boat.target[key]-tideY+rateVal*age)*waveDecay
+      : (boat.target[key]+rateVal*age)*waveDecay;
+    if(!Number.isFinite(predicted[key]))predicted[key]=key==='heave'?tideY:0;
   }
   boat.waveSurfacePitch=fresh?predicted.pitch:0;
   boat.waveSurfaceRoll=fresh?predicted.roll:0;

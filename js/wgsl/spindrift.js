@@ -1,4 +1,4 @@
-import {CELESTIAL_LIGHT_STUB} from './celestial.js';
+import {CELESTIAL_LIGHT_STUB, TIDE_STATE_STUB} from './celestial.js';
 import { FRAME_WGSL, ATMO_CORE_WGSL, NOISE_WGSL, FOAM_MODEL } from './common.js';
 import { HULL_PROFILE } from './hull.js';
 import { SHADOW_SAMPLE } from './shadows.js';
@@ -34,6 +34,7 @@ fn plumeSheetPosition(p: CrestPlume, u: f32) -> vec3f {
 
 export const SPINDRIFT_UPDATE = /* wgsl */ `
 ${FRAME_WGSL}
+${TIDE_STATE_STUB}
 ${SPINDRIFT_STATE}
 ${FOAM_MODEL}
 ${NOISE_WGSL}
@@ -106,7 +107,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       let peak = crestPeak(q,normal,crestDisplacement(q).y);
       let nextQ = q + normal*clamp(peak.x,-12.0*dt,12.0*dt);
       let s = crestSample(nextQ);
-      let root = vec3f(nextQ.x+s.d.x,s.d.y+0.035,nextQ.y+s.d.z);
+      let root = vec3f(nextQ.x+s.d.x,seaLevel()+s.d.y+0.035,nextQ.y+s.d.z);
       if (peak.y < 0.035 || crestBreaking(s) < 0.15 || crestInHull(root)) {
         p.source.z = p.origin.w;
       } else {
@@ -119,7 +120,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Stagger collision work. Two displacement samples invert the horizontal wave offset.
     if ((id.x + u32(C.step.w)) % 4u == 0u && p.origin.w > p.source.z + 0.15) {
       let q = head.xz - crestDisplacement(head.xz).xz;
-      landed = head.y < crestDisplacement(q).y - 0.15;
+      landed = head.y < seaLevel() + crestDisplacement(q).y - 0.15;
     }
     if (p.origin.w >= p.launch.w || distance(head.xz, F.camPos.xz) > 85.0 || landed) { p.launch.w = 0.0; }
     plumes[id.x] = p;
@@ -155,7 +156,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let prominence = s.d.y-max(shoulders.x,shoulders.y);
   let breaking = crestBreaking(s);
   if (prominence < 0.035 || breaking < 0.2) { return; }
-  let origin = vec3f(q.x+s.d.x,s.d.y+0.035,q.y+s.d.z);
+  let origin = vec3f(q.x+s.d.x,seaLevel()+s.d.y+0.035,q.y+s.d.z);
   if (crestInHull(origin)) { return; }
   let strength = windLift * breaking * mix(0.55,1.0,smoothstep(0.06,0.4,prominence));
   p.origin = vec4f(origin, 0.0);

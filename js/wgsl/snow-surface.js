@@ -25,7 +25,7 @@ fn snowDepthAt(height:f32)->f32 {
 fn snowDrift(xz:vec2f)->f32 { return rainNoise(xz*0.11,29u)*0.6+rainNoise(xz*0.37,31u)*0.4; }
 // How far a place stands clear of the sea, 0 … 1: snow lies on nothing under the still sea and thins up through the
 // swash to half a metre above it, so a seabed seen through shallow water is never white.
-fn snowAboveSea(height:f32)->f32 { return smoothstep(0.1,0.6,height); }
+fn snowAboveSea(height:f32)->f32 { return smoothstep(0.1,0.6,height-snowSeaCeiling()); }
 // The depth lying on open level ground at a point, m: what buries a blade (js/wgsl/meadow-blades.js sow) or the foot
 // of a stalk standing in it.
 fn snowGroundDepth(ground:vec3f)->f32 { return snowDepthAt(ground.y)*snowAboveSea(ground.y)*max(0.0,1.0+0.9*(snowDrift(ground.xz)-0.5)); }

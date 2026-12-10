@@ -25,10 +25,10 @@ test('actual544B direct sunlight obeys planet/finite-disc horizon while twilight
     const page=await browser.newPage();await page.route('**/__celestial-horizon',route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));await page.goto('http://127.0.0.1:'+server.address().port+'/__celestial-horizon');
     const result=await page.evaluate(async()=>{
       const {FRAME_WGSL,ATMO_CORE_WGSL}=await import('/js/wgsl/common.js'),{SKY_RENDER_FUNCS}=await import('/js/wgsl/sky.js');
-      const {OCEAN_LIGHTING}=await import('/js/wgsl/ocean-lighting.js'),{withCelestialFrame}=await import('/js/wgsl/celestial.js');
+      const {OCEAN_LIGHTING}=await import('/js/wgsl/ocean-lighting.js'),{withCelestialFrame,CELESTIAL_FRAME_BYTES}=await import('/js/wgsl/celestial.js');
       const {createAstronomyClock,writeAstronomyFrame}=await import('/js/astronomy.js');
       const device=await(await navigator.gpu.requestAdapter()).requestDevice(),errors=[];device.onuncapturederror=e=>errors.push(e.error.message);
-      const B=GPUBufferUsage,T=GPUTextureUsage,frameData=new Float32Array(132),frame=device.createBuffer({size:576,usage:B.UNIFORM|B.COPY_DST});
+      const B=GPUBufferUsage,T=GPUTextureUsage,frameData=new Float32Array(132),frame=device.createBuffer({size:CELESTIAL_FRAME_BYTES,usage:B.UNIFORM|B.COPY_DST});
       const answer=device.createBuffer({size:48,usage:B.STORAGE|B.COPY_SRC}),cache=device.createBuffer({size:64,usage:B.STORAGE|B.COPY_SRC|B.COPY_DST}),read=device.createBuffer({size:112,usage:B.COPY_DST|B.MAP_READ});
       const sampler=device.createSampler({minFilter:'linear',magFilter:'linear',mipmapFilter:'linear'});
       function constantTexture(values,layers=1){const texture=device.createTexture({size:[1,1,layers],format:'rgba16float',usage:T.TEXTURE_BINDING|T.COPY_DST});for(let layer=0;layer<layers;layer++)device.queue.writeTexture({texture,origin:[0,0,layer]},new Uint16Array(values),{bytesPerRow:8},[1,1]);return texture;}
@@ -73,7 +73,7 @@ test('actual544B direct sunlight obeys planet/finite-disc horizon while twilight
       }
       device.destroy();return {errors,frameBytes:frame.size,rows,nights};
     });
-    assert.deepEqual(result.errors,[]);assert.equal(result.frameBytes,576);
+    assert.deepEqual(result.errors,[]);assert.equal(result.frameBytes,592);
     const rgb=[14,3.5,.875],black=values=>values.every(value=>value===0),close=(a,b,tolerance,label)=>assert.ok(Math.abs(a-b)<=tolerance,`${label}: ${a} vs ${b}`);
     const deep=result.rows.find(row=>row.name==='deep-night'),day=result.rows.find(row=>row.name==='day');
     assert.ok(black(deep.direct)&&black(deep.cachedDirect),'deep-below-horizon Sun supplies no direct solar light to materials or cached ocean foam');

@@ -57,8 +57,13 @@ export function continuumPixelError() { return continuumScenePixelError; }
 // setSeaCrest tells it): every scene's cut enters in the captures' lists only what that can reach. Until the water
 // says, everything.
 let continuumSeaReachNow = 1e9;
-export function setContinuumSeaReach(reach) { continuumSeaReachNow = Number.isFinite(reach) && reach >= 0 ? reach : 1e9; }
+let continuumSeaLevelNow = 0;
+export function setContinuumSeaReach(reach, tideY = 0) {
+  continuumSeaReachNow = Number.isFinite(reach) && reach >= 0 ? reach : 1e9;
+  continuumSeaLevelNow = Number.isFinite(tideY) ? tideY : 0;
+}
 export function continuumSeaReach() { return continuumSeaReachNow; }
+export function continuumSeaLevel() { return continuumSeaLevelNow; }
 // The error the scalar is gliding toward.
 export function continuumAimedPixelError() { return continuumScenePixelAim; }
 // How much coarser than its own base each family's cut is drawn: 1 at the base error, 2 when it has doubled.

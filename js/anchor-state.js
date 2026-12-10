@@ -97,11 +97,12 @@ export function anchorEligibility(boat,environment={}) {
   if(!terrain?.height)return result;
   const region=anchorTerrainRegion(terrain);
   if(Math.abs(point.x-region.x)>=region.span/2||Math.abs(point.z-region.z)>=region.span/2)return result;
-  const bed=terrain.height(point.x,point.z),depth=-bed;
+  const tideY=Number.isFinite(terrain?.tideY)?terrain.tideY:0;
+  const bed=terrain.height(point.x,point.z),depth=tideY-bed;
   if(!Number.isFinite(bed))return result;
   result.bed=bed;result.depth=depth;result.depthFathoms=metresToFathoms(depth);
   if(depth<Math.max(3,(boat.hydrodynamics?.draft??2)+1)){result.reason='Too shallow for safe anchoring';return result;}
-  if(depth>limits.maxDepth||(depth+Math.max(1,point.y))*limits.scope>limits.maxRode){
+  if(depth>limits.maxDepth||(depth+Math.max(1,point.y-tideY))*limits.scope>limits.maxRode){
     result.reason=`Too deep: anchor limit ${limits.maxDepth} m`;return result;
   }
   if(!anchorLandVisible(boat,environment)){result.reason='Land must be visible to anchor';return result;}
@@ -181,6 +182,7 @@ export function createAnchorState(boat,options={}) {
         this.position=anchorHousedPosition(currentBoat);this.force={x:0,z:0,yaw:0,tension:0};return this.force;
       }
       const p=anchorFairlead(currentBoat),housedPosition=anchorHousedPosition(currentBoat),limits=anchorEquipment(currentBoat),eyeOffset=anchorEyeOffset(currentBoat);
+      const tideY=Number.isFinite(environment.terrain?.tideY)?environment.terrain.tideY:0;
       const bedOffset=.22*limits.renderScale;
       const steps=this.phase==='lowering'?Math.max(1,Math.ceil(dt*120)):1,h=dt/steps;
       for(let i=0;i<steps;i++){
@@ -188,24 +190,24 @@ export function createAnchorState(boat,options={}) {
         if(this.phase==='lowering'){
           const wasY=this.position.y;
           this.rode=Math.min(limits.maxRode,this.rode+limits.payRate*h);this.reelRate=limits.payRate;
-          this.velocity.y=(this.velocity.y-9.81*h)/(1+(this.position.y<0?2.3:.08)*h);
+          this.velocity.y=(this.velocity.y-9.81*h)/(1+(this.position.y<tideY?2.3:.08)*h);
           this.velocity.x*=Math.exp(-h*.8);this.velocity.z*=Math.exp(-h*.8);
           this.position.x+=this.velocity.x*h;this.position.z+=this.velocity.z*h;this.position.y+=this.velocity.y*h;
           const dx=this.position.x-p.x,dz=this.position.z-p.z;
           this.position.y=Math.max(this.position.y,p.y-eyeOffset-Math.sqrt(Math.max(0,this.rode*this.rode-dx*dx-dz*dz)));
-          const surface=environment.waterHeight?.(this.position.x,this.position.z)??this.waterY??0;
+          const surface=environment.waterHeight?.(this.position.x,this.position.z)??this.waterY??tideY;
           if(wasY>surface&&this.position.y<=surface){
             this.splash={x:this.position.x,y:surface,z:this.position.z,at:this.time};emit('splash',surface,{massKg:limits.anchorMass,scale:limits.renderScale,velocity:[this.velocity.x,this.velocity.y,this.velocity.z]});
           }
           const localBed=environment.terrain?.height?.(this.position.x,this.position.z);
-          if(Number.isFinite(localBed)&&localBed<0)this.bed=localBed;
+          if(Number.isFinite(localBed)&&localBed<tideY)this.bed=localBed;
           if(this.position.y<=this.bed+bedOffset){
             this.position.y=this.bed+bedOffset;this.velocity={x:0,y:0,z:0};this.embedded=true;this.phase='setting';
-            this.depth=-this.bed;this.depthFathoms=metresToFathoms(this.depth);emit('set');
+            this.depth=Math.max(0,tideY-this.bed);this.depthFathoms=metresToFathoms(this.depth);emit('set');
           }
         }
         if(this.phase==='setting'){
-          const desired=Math.min(limits.maxRode,limits.scope*(this.depth+Math.max(1,p.y)));
+          const desired=Math.min(limits.maxRode,limits.scope*(this.depth+Math.max(1,p.y-tideY)));
           this.rode=Math.min(desired,this.rode+limits.payRate*h);this.reelRate=limits.payRate;
           if(this.rode>=desired){this.phase='anchored';this.reelRate=0;emit('reel-stop');}
         }
@@ -232,7 +234,7 @@ export function createAnchorState(boat,options={}) {
           const drift=Math.min(.7,(f.demand-f.holding)/(currentBoat.hydrodynamics?.mass??60000)*.25)*h;
           this.position.x+=dx/d*drift;this.position.z+=dz/d*drift;
           const bed=environment.terrain?.height?.(this.position.x,this.position.z);
-          if(Number.isFinite(bed)&&bed<0){this.bed=bed;this.position.y=bed+bedOffset;}
+          if(Number.isFinite(bed)&&bed<tideY){this.bed=bed;this.position.y=bed+bedOffset;}
         }
       }
       this.force=anchorTetherForce(this,currentBoat,p);this.events.push(...pending);pending=[];

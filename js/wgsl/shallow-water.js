@@ -25,6 +25,7 @@ struct SweUniform {
   coastalWin: vec4f,    // coastalCenterX, coastalCenterZ, coastalHalfSpan, fieldSpanM
   forcing: vec4f,       // dt, time, swellDirX, swellDirZ
   seaParams: vec4f,     // swellHs, swellK0, swellOmega, windSpeed
+  tide: vec4f,          // x=live sea level (m rel MSL), y/z/w reserved
 };
 struct SweObstacle {
   posDir: vec4f,        // cx, cz, ux, uz (unit orientation)
@@ -103,6 +104,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let hasRiver = (flags & 4u) != 0u;
   let hasDEM = (flags & 16u) != 0u;
 
+  let tideY = sweU.tide.x;
   // 1. Exact sub-meter coastal rock/cliff/beach bathymetry (from live terrain DEM when loaded, 0.5 m resolution!)
   //    combined with long-range headland wave-sheltering rawTransmit from coastalShelter.
   var h0 = -2.0;
@@ -117,7 +119,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       let exactBed = landHeight(p - nearTerrain.grid.yz);
       bed = mix(bed, exactBed, inside);
     }
-    h0 = -bed;
+    h0 = tideY - bed;
     rawTransmit = clamp(mix(1.0, sh.x, inside), 0.0, 1.0);
   }
 
@@ -125,7 +127,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var u0 = 0.0;
   var v0 = 0.0;
   var riverW = 0.0;
-  var waterY = 0.0;
+  var waterY = tideY;
   if (hasRiver && reachCount > 0u) {
     var bestDepth = -2.0;
     var bestU = 0.0;
@@ -152,7 +154,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
           bestU = r.hydro.z * velProf;
           bestV = r.hydro.w * velProf;
           bestW = w;
-          bestY = mix(r.info.x, r.info.y, st.y);
+          bestY = mix(r.info.x, r.info.y, st.y) + tideY * smoothstep(0.05, 0.55, r.info.z);
         }
       }
     }
@@ -724,7 +726,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let exposure = clamp(rawTransmit * (0.25 + 0.75 * onshoreAlign), 0.0, 1.0);
         if (exposure > 0.25) {
           // Sandy / gentle beach plunging curling wave: scales physically with hsCoast!
-          let hSmooth = max(0.0, -bedSmooth);
+          let hSmooth = max(0.0, sweU.tide.x - bedSmooth);
           let breakDepth = clamp(1.4 + 1.42 * hsCoast * exposure, 1.6, 6.2);
           let plungeWin = smoothstep(breakDepth * 1.38, breakDepth * 0.72, hSmooth) * smoothstep(0.28, breakDepth * 0.48, hSmooth);
           let hNorm = clamp(hSmooth / 16.0, 0.0, 1.0);

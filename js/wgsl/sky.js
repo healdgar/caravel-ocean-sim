@@ -1,4 +1,4 @@
-import { CELESTIAL_LIGHT_STUB, CELESTIAL_STAR_STUB, CELESTIAL_SOLAR_STUB } from './celestial.js';
+import { CELESTIAL_LIGHT_STUB, CELESTIAL_STAR_STUB, CELESTIAL_SOLAR_STUB, TIDE_STATE_STUB } from './celestial.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 // Hillaire atmosphere + Joshbrew volumetric clouds.
 import { FRAME_WGSL, ATMO_CORE_WGSL, NOISE_WGSL, SKY_W, SKY_H, ENV_SIZE } from './common.js';
@@ -183,7 +183,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
 // Functions for rendering the sky (background, env cube, ocean fog).
 // Requires: F (Frame), transLUT, skyLUT, sampC declared by the including module.
-export const SKY_RENDER_FUNCS = NOISE_WGSL + CELESTIAL_LIGHT_STUB + CELESTIAL_SOLAR_STUB + /* wgsl */ `
+export const SKY_RENDER_FUNCS = NOISE_WGSL + CELESTIAL_LIGHT_STUB + CELESTIAL_SOLAR_STUB + TIDE_STATE_STUB + /* wgsl */ `
 const SKY_W: f32 = ${SKY_W}.0;
 const SKY_H: f32 = ${SKY_H}.0;
 
@@ -258,8 +258,9 @@ fn overcastZenith(rain:f32)->vec3f {
 // close-ups (< 140 m) and high mountain crests crystal clear.
 fn surfaceAir(color:vec3f,world:vec3f)->vec3f {
   let delta=world-F.camPos.xyz;let d=length(delta);
-  let y0=max(0.0,F.camPos.y);
-  let y1=max(0.0,world.y);
+  let seaY=seaLevel();
+  let y0=max(0.0,F.camPos.y-seaY);
+  let y1=max(0.0,world.y-seaY);
   let dyM=(y1-y0)/210.0;
   let marineInt=select(exp(-y0/210.0)*(1.0-exp(-dyM))/dyM,exp(-y0/210.0),abs(dyM)<1e-3);
   let dyV=(y1-y0)/24.0;

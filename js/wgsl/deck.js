@@ -223,7 +223,7 @@ fn corner(v:u32)->vec2f {
   let head=pow(flow/1.3,2.0/3.0);
   let outlet=select(min(water.x,0.10),water.x,water.x>barrier);
   let start=select(.03+outlet,barrier+head,incoming);
-  let fallHeight=select(max(.1,deckWorld(p).y+start*hull.up.y+.4),max(.02,(start-water.x)*max(hull.up.y,.35)),incoming);
+  let fallHeight=select(max(.1,deckWorld(p).y-seaLevel()+start*hull.up.y+.4),max(.02,(start-water.x)*max(hull.up.y,.35)),incoming);
   let duration=clamp(sqrt(2.0*fallHeight/9.81),.06,.85);let t=fall*duration;
   let speed=clamp(sqrt(19.62*select(max(water.x,.02),head,incoming)),.5,4.0);
   let travel=select(1.0,-1.0,incoming)*speed*t;

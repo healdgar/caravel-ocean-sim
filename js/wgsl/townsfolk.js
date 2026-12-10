@@ -5,7 +5,7 @@
 // there. Shot falling among them is all the pass keeps of its own: a small record per person, written only when
 // something befalls them. js/town-shots.js says what it is given.
 import { FRAME_WGSL, SIM_CLOCK_LOOP_S } from './common.js';
-import { RAIN_WEATHER_STUB } from './celestial.js';
+import { RAIN_WEATHER_STUB, TIDE_STATE_STUB } from './celestial.js';
 import { ROUTE_STEP_M, WALKER_VENDOR_FLAG } from '../town-streets.js';
 import { CREW_WALK_CYCLE_METRES } from '../crew-motion.js';
 import { CREW_CONTINUUM_ORDER_IMPORTANT, CREW_CONTINUUM_ORDER_MOUNTED, CREW_CONTINUUM_PLACED_WGSL } from './crew-continuum.js';
@@ -66,7 +66,7 @@ const LYING_BOUND_M = 2.4;
 const SHADOW_NEAR_M = 110;
 const SHADOW_MARGIN_M = 18;
 
-export const TOWNSFOLK_WALK = FRAME_WGSL + RAIN_WEATHER_STUB + CREW_CONTINUUM_PLACED_WGSL + HUMAN_MORPH_WGSL + /* wgsl */ `
+export const TOWNSFOLK_WALK = FRAME_WGSL + RAIN_WEATHER_STUB + TIDE_STATE_STUB + CREW_CONTINUUM_PLACED_WGSL + HUMAN_MORPH_WGSL + /* wgsl */ `
 struct Walker {first:u32,count:u32,phase:f32,speed:f32,side:f32,pauseAt:f32,pauseFor:f32,indoors:f32,length:f32,abroad:f32,look:u32,flags:u32};
 // second: the first slot of the second body's people; ride: each body's frames of the ride clip, 16 bits each;
 // caps: (activeCapBody0, activeCapBody1, totalPeople, 0). hours stays at word 26 of the block.
@@ -826,16 +826,17 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     let rightVec=vec2f(spot.forward.y,-spot.forward.x);
     let endXZ=spot.position.xz+vHoriz*(tAirFlat+0.16);
     let endLat=abs(dot(endXZ-spot.centerXZ,rightVec));
-    let onPierWay=(w.flags&8u)!=0u && spot.position.y>1.75 && spot.position.y<3.1 && spot.halfWidth<1.35;
+    let onPierWay=(w.flags&8u)!=0u && spot.position.y>1.75 && spot.position.y<6.8 && spot.halfWidth<1.35;
     let overPier=onPierWay && endLat>(spot.halfWidth+2.6);
     if(overPier){
-      let tSplash=clamp((vy0+sqrt(max(0.0,vy0*vy0+2.0*g*max(0.0,spot.position.y+0.10))))/g,0.32,1.20);
+      let seaY=seaLevel();
+      let tSplash=clamp((vy0+sqrt(max(0.0,vy0*vy0+2.0*g*max(0.0,spot.position.y-(seaY-0.10)))))/g,0.32,1.20);
       let flyT=min(throwAge,tSplash);
       let waterT=max(0.0,throwAge-tSplash);
       let waterMax=max(1e-4,1.0-exp(-(fallSpan-tSplash)*4.5));
       let driftT=select(0.0,clamp((1.0-exp(-waterT*4.5))/waterMax,0.0,1.0)*0.10,waterT>0.0);
       let arcY=spot.position.y+vy0*flyT-0.5*g*flyT*flyT;
-      let bobY=-0.10+0.04*sin(time*2.2+f32(id.x)*0.73);
+      let bobY=seaY-0.10+0.04*sin(time*2.2+f32(id.x)*0.73);
       position=vec3f(spot.position.x+vHoriz.x*(flyT+driftT),select(arcY,bobY,throwAge>=tSplash),spot.position.z+vHoriz.y*(flyT+driftT));
     }else{
       let flyT=min(throwAge,tAirFlat);
@@ -857,8 +858,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   if(hidden){return;}
   // Drawn on the ground the land draws there (js/continuum-ground.js) where they walk natural terrain; never on rigid
   // architectural decks (stone quays, timber piers, or masonry bridges) nor in the sea.
-  let dry=position.y>-0.02;
-  let onArchDeck=mountPosApplied||spot.onDeck>0.5||((w.flags&8u)!=0u&&position.y>1.75&&position.y<3.25&&spot.halfWidth<1.40);
+  let dry=position.y>seaLevel()-0.02;
+  let onArchDeck=mountPosApplied||spot.onDeck>0.5||((w.flags&8u)!=0u&&position.y>1.75&&position.y<6.8&&spot.halfWidth<1.40);
   if(dry&&!onArchDeck){position.y+=max(continuumGroundLift(position.xz),-0.55);}
   let centerY=select(${(BODY_HEIGHT_M * 0.5).toFixed(3)},1.40,isMounted&&fate.mode==ABOUT);
   let relative=position+vec3f(0.0,centerY,0.0)-F.camPos.xyz;

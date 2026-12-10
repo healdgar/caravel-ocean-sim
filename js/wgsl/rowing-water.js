@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 import {FRAME_WGSL,CASCADES} from './common.js';
+import {TIDE_STATE_STUB} from './celestial.js';
 
 // Previous displacements are reprojected at the SAME material coordinate q.
 // The grid may move/rotate with its ship; that motion never enters dD(q)/dt.
 // This is a near-surface linear orbital approximation, not a depth-resolved
 // velocity solver. Visual horizontal choppiness is divided out when available.
-export const ROWING_WATER_QUERY=FRAME_WGSL+/* wgsl */ `
+export const ROWING_WATER_QUERY=FRAME_WGSL+TIDE_STATE_STUB+/* wgsl */ `
 struct RowingWaterQuery {
   domain:vec4f,previousDomain:vec4f,axes:vec4f,previousAxes:vec4f,
   step:vec4f, // dt, valid previous field, current chop, previous chop
@@ -53,6 +54,6 @@ fn rowingWaterPast(q:vec2f)->vec4f {
   }
   // A zero-chop non-flat field retains actual vertical motion and contact.
   // Its unrecoverable horizontal component is explicitly reported as omitted.
-  rowingWaterOutput[index]=vec4f(current.y+rowingWaterExtra(p),velocity);
+  rowingWaterOutput[index]=vec4f(seaLevel()+current.y+rowingWaterExtra(p),velocity);
 }
 `;

@@ -3,6 +3,7 @@
 // and crisp glittering ballistic droplet arcs driven directly by 2D SWE emitters (zero CPU per-frame loop,
 // zero paper ribbons, zero polygonal ice facets, zero round smoke puffs).
 import { FRAME_WGSL, ATMO_CORE_WGSL, NOISE_WGSL } from './common.js';
+import { TIDE_STATE_STUB } from './celestial.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
 import { SHALLOW_WATER_LIMITS } from './shallow-water.js';
 import { LIQUID_CHUNK_VERTS, LIQUID_CHUNK_WGSL } from './liquid-chunks.js';
@@ -344,7 +345,7 @@ fn curlFS(in: CurlVSOut) -> @location(0) vec4f {
 `;
 
 // ---- 3. 100% Crisp Glittering Ballistic Water Droplet Arcs (Zero Round Smoke/Mist Pancakes!) ----
-export const SURF_SPRAY_UPDATE_WGSL = FRAME_WGSL + NOISE_WGSL + SURF_SPAWN_STRUCT + /* wgsl */ `
+export const SURF_SPRAY_UPDATE_WGSL = FRAME_WGSL + TIDE_STATE_STUB + NOISE_WGSL + SURF_SPAWN_STRUCT + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<uniform> C: SprayControl;
 @group(0) @binding(2) var<storage, read> spawnCount: array<u32, 1>;
@@ -372,7 +373,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let frame = u32(max(0.0, C.step.z) + 0.5);
   if (p.velLife.w > 0.0) {
     let age = p.posAge.w + dt;
-    if (age >= p.velLife.w || p.posAge.y < -2.5) {
+    if (age >= p.velLife.w || p.posAge.y < seaLevel() - 2.5) {
       p.velLife.w = 0.0;
     } else {
       let wind = vec3f(F.windP[0].x, 0.0, F.windP[0].y) * F.windP[0].z * 0.26;

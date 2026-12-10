@@ -321,8 +321,13 @@ fn boulderContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   albedo=clamp(albedo*(1.0+edgeCurv*0.26),vec3f(0.008),vec3f(0.95));
   var roughness=clamp(rock.roughness+npbr.roughDelta,0.18,0.96);
 
-  // 2. Warm hillside moss & pale golden-sage lichen on sky-facing shelves above the salt-spray zone.
-  let aboveSpray=smoothstep(2.0,5.8,world.y);
+  // 2. Warm hillside moss & pale golden-sage lichen on sky-facing shelves above the high-water salt-spray zone.
+  let tideB=tideState();
+  let tideY=tideB.x;
+  let tideHi=max(tideB.z,0.35);
+  let tideLo=min(tideB.w,-0.35);
+  let ebbB=select(tideY,mix(tideY,tideHi,clamp(-tideB.y/0.35,0.0,0.92)),tideB.y<-0.01);
+  let aboveSpray=smoothstep(tideHi+1.6,tideHi+5.4,world.y);
   let skyShelf=smoothstep(0.46,0.86,max(n.y,0.0));
   let lichenTone=boulderRockNoise3(world*1.35+vec3f(11.3,2.7,7.9));
   let mossPatch=smoothstep(0.34,0.74,rock.mossNoise*0.75+rock.crack*0.30);
@@ -331,8 +336,8 @@ fn boulderContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   albedo=mix(albedo,mossCol,mossMask*0.64);
   roughness=mix(roughness,0.92,mossMask*0.64);
 
-  // 3. Subtle salt-spray mineral patina in the coastal splash belt (world.y 0.35..2.0 m) — matte mottled stone, never bright white crack lines.
-  let sprayBand=smoothstep(0.35,0.85,world.y)*(1.0-smoothstep(1.45,2.10,world.y));
+  // 3. Subtle salt-spray mineral patina above the spring high-water splash belt — matte mottled stone, never bright white crack lines.
+  let sprayBand=smoothstep(tideHi+0.10,tideHi+0.65,world.y)*(1.0-smoothstep(tideHi+1.25,tideHi+1.95,world.y));
   let sprayMask=sprayBand*smoothstep(0.46,0.82,rock.mossNoise*0.85+0.15)*(0.45+0.55*max(n.y,0.0));
   albedo=mix(albedo,vec3f(0.46,0.45,0.42)*(0.78+v.lit.x*0.24),sprayMask*0.26);
   roughness=mix(roughness,0.92,sprayMask*0.30);
@@ -341,16 +346,16 @@ fn boulderContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   albedo=mix(albedo,soil*0.72,rootMask*0.42);
   roughness=mix(roughness,0.93,rootMask*0.42);
 
-  // 4. Wet dark glossy tidal skirt coupled to actual coastal swell & wind-sea splash height,
-  //    plus cold North Atlantic speckled barnacle belt & olive-bronze rockweed holdfast patina.
+  // 4. Wet dark glossy tidal skirt coupled to live astronomical tide + receding ebb wetness + swell splash height,
+  //    plus cold North Atlantic speckled barnacle belt & olive-bronze rockweed holdfast patina across [tideLo..tideHi].
   let seaSplashH=clamp(select(0.75,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.05,0.35,3.2);
   let tideTop=mix(0.68,2.35,clamp((seaSplashH-0.35)/2.2,0.0,1.0))+(rock.mossNoise-0.5)*0.28;
-  let tidal=1.0-smoothstep(0.16,tideTop,world.y);
+  let tidal=1.0-smoothstep(min(tideY,ebbB)+0.16,max(tideY+tideTop,ebbB+0.48),world.y);
   let coldCoast=smoothstep(0.42,0.82,rainWeather().w);
   let barnacleSpeck=boulderRockNoise3(world*4.8+vec3f(3.1,7.4,-2.6));
-  let algaeBand=coldCoast*smoothstep(0.22,0.65,world.y)*(1.0-smoothstep(1.15,1.85,world.y))*smoothstep(0.32,0.76,rock.mossNoise*0.8+rock.crack*0.35)*(0.45+0.55*max(n.y,0.0));
-  let wrackZone=coldCoast*(1.0-smoothstep(0.08,0.92,world.y))*smoothstep(-0.65,-0.05,world.y)*smoothstep(0.28,0.72,rock.mossNoise*0.85+0.15);
-  let barnacleZone=coldCoast*smoothstep(0.22,0.52,world.y)*(1.0-smoothstep(0.78,1.15,world.y))*smoothstep(0.52,0.84,barnacleSpeck)*(0.5+0.5*max(n.y,0.0));
+  let algaeBand=coldCoast*smoothstep(tideLo+0.15,tideLo+0.60,world.y)*(1.0-smoothstep(tideHi+0.25,tideHi+1.05,world.y))*smoothstep(0.32,0.76,rock.mossNoise*0.8+rock.crack*0.35)*(0.45+0.55*max(n.y,0.0));
+  let wrackZone=coldCoast*(1.0-smoothstep(tideHi-0.15,tideHi+0.48,world.y))*smoothstep(tideLo-0.55,tideLo+0.05,world.y)*smoothstep(0.28,0.72,rock.mossNoise*0.85+0.15);
+  let barnacleZone=coldCoast*smoothstep(tideHi-0.45,tideHi-0.05,world.y)*(1.0-smoothstep(tideHi+0.35,tideHi+0.78,world.y))*smoothstep(0.52,0.84,barnacleSpeck)*(0.5+0.5*max(n.y,0.0));
   albedo=mix(albedo,vec3f(0.44,0.44,0.41),barnacleZone*0.26);
   albedo=mix(albedo,vec3f(0.026,0.068,0.016)*(0.74+v.lit.x*0.30),algaeBand*0.52);
   let wrackTint=mix(vec3f(0.038,0.048,0.016),vec3f(0.082,0.036,0.020),smoothstep(0.35,0.75,barnacleSpeck));

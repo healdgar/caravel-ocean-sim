@@ -168,7 +168,7 @@ fn landCraterPit(world:vec3f,ground:vec3f,dx:vec3f,dy:vec3f)->LandPit{
   let e=vec2f(texel,0.0);
   let gradient=vec2f(landCraterHeight(spot.uv+e.xy,spot.layer)-landCraterHeight(spot.uv-e.xy,spot.layer),landCraterHeight(spot.uv+e.yx,spot.layer)-landCraterHeight(spot.uv-e.yx,spot.layer))/(2.0*${CELL});
   let tilt=ground.xz/max(ground.y,.05);
-  let pool=1.0-smoothstep(0.0,.03,world.y);
+  let pool=1.0-smoothstep(0.0,.03,world.y-seaLevel());
   let normal=normalize(mix(vec3f(tilt.x-gradient.x,1.0,tilt.y-gradient.y),vec3f(0.0,1.0,0.0),pool));
   // Walk the height toward the sun, closely at first. The land's light bake knows nothing this small.
   var sun=1.0;

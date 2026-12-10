@@ -11,7 +11,8 @@ import {PART_ASSEMBLY_POSE_UPDATE} from './wgsl/part-assembly.js';
 import {SHIP_FRACTURE_POSE_UPDATE} from './wgsl/ship-fracture.js';
 import {createAstronomyClock,writeAstronomyFrame,celestialNavigationSight} from './astronomy.js';
 import {createCelestialRenderer} from './celestial.js';
-import {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_FRAME_FLOATS,FRAME_WEATHER,FRAME_SNOW} from './wgsl/celestial.js';
+import {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_FRAME_FLOATS,FRAME_WEATHER,FRAME_SNOW,FRAME_TIDE} from './wgsl/celestial.js';
+import {evaluateTide,computeTideTable,parseTideOverride} from './tides.js';
 import { createSailingInstruments } from './instruments.js';
 import { ECON_BOARD_DAY_MS, bindEconSimControls, controlIcon, createHelmControls, keyIsForField } from './controls.js';
 import { createSceneAudio, townWalkerStride } from './audio.js';
@@ -239,6 +240,8 @@ if (urlGameState) {
   }
 }
 const astronomy=createAstronomyClock(qs,{x:Number(qs.get('boatX'))||0,z:Number(qs.get('boatZ'))||0});
+let tideOverride=parseTideOverride(qs.get('tide'));
+let liveTide=evaluateTide(astronomy.anchor.latitude,astronomy.anchor.longitude,Date.parse(astronomy.state?.date)||Date.now(),{override:tideOverride});
 const SHIP_ID=READY_SHIPS.some(model=>model.id===qs.get('ship'))?qs.get('ship'):(BROADSIDE_SCENARIO?'victory':'nina');
 const rawLat=qs.has('lat')?Number(qs.get('lat')):qs.has('latitude')?Number(qs.get('latitude')):NaN;
 const rawLon=qs.has('lon')?Number(qs.get('lon')):qs.has('longitude')?Number(qs.get('longitude')):NaN;
@@ -1251,7 +1254,7 @@ async function main() {
 
   // Water height under the inspection camera; optics use it as a coarse host
   // scheduling hint. The inspection camera may cross the surface freely.
-  let waterH=0;
+  let waterH=liveTide.heightM;
   for(const vessel of vessels){
     const output=mkBuf(64,GU.STORAGE|GU.COPY_SRC,vessel.id+' probe output');
     const read=mkBuf(64,GU.MAP_READ|GU.COPY_DST,vessel.id+' probe read');
@@ -1651,7 +1654,7 @@ async function main() {
   const ASHORE_3P_DIST_M=3.65,ASHORE_3P_SIDE_M=0.52,ASHORE_3P_PIVOT_M=1.68;
   const ashore={on:false,x:0,z:0,thirdPerson:true,solids:null,solidsOf:null,prevX:NaN,prevZ:NaN};
   function ashoreOpen(x,z){
-    if(!terrain||!(terrain.groundSample(x,z)>=ASHORE_DRY_M))return false;
+    if(!terrain||!(terrain.groundSample(x,z)>=(liveTide?.heightM??0)+ASHORE_DRY_M))return false;
     const port=terrain.port,offset=terrain.getWorldOffset(),lx=x-offset.x,lz=z-offset.z;
     if(ashore.solidsOf!==port){ashore.solidsOf=port;ashore.solids=townSolids(port,ASHORE_BODY_M,{includeFurniture:true});}
     return !ashore.solids(lx,lz)&&!terrain.cityTargets?.inside(lx,lz,ASHORE_BODY_M);
@@ -1686,7 +1689,7 @@ async function main() {
     cam.y=snap?targetY:cam.y+(targetY-cam.y)*blend;
   }
   const activeLandViews=terrain?.views??LANDFALL_VIEWS;
-  if(LAND_STAGE){const view=activeLandViews[LAND_STAGE]??LANDFALL_VIEWS[LAND_STAGE];Object.assign(cam,view);cam.yaw=view.yaw*D2R;cam.pitch=view.pitch*D2R;cam.speed=4.2;}
+  if(LAND_STAGE){const view=activeLandViews[LAND_STAGE]??LANDFALL_VIEWS[LAND_STAGE]??activeLandViews.coast??LANDFALL_VIEWS.coast;if(view){Object.assign(cam,view);cam.yaw=view.yaw*D2R;cam.pitch=view.pitch*D2R;cam.speed=4.2;}}
   if (qs.get('cam')) {
     const v = qs.get('cam').split(',').map(Number);
     if (v.length >= 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])) {
@@ -2727,13 +2730,15 @@ async function main() {
   function sphereHit(x0, z0, size, r) {
     const dx = Math.max(x0 - ccx, 0, ccx - (x0 + size));
     const dz = Math.max(z0 - ccz, 0, ccz - (z0 + size));
-    const dy = Math.max(-HB - ccy, 0, ccy - HB);
+    const ty = liveTide?.heightM ?? 0;
+    const dy = Math.max(ty - HB - ccy, 0, ccy - (ty + HB));
     return dx * dx + dy * dy + dz * dz <= r * r;
   }
   function inFrustum(x0, z0, size) {
     const minx = x0 - XB - ccx, maxx = x0 + size + XB - ccx;
     const minz = z0 - XB - ccz, maxz = z0 + size + XB - ccz;
-    const miny = -HB - ccy, maxy = HB - ccy;
+    const ty = liveTide?.heightM ?? 0;
+    const miny = ty - HB - ccy, maxy = ty + HB - ccy;
     for (let p = 0; p < 16; p += 4) {
       const a = planes[p], b = planes[p + 1], c = planes[p + 2], d = planes[p + 3];
       const px = a > 0 ? maxx : minx, py = b > 0 ? maxy : miny, pz = c > 0 ? maxz : minz;
@@ -2953,6 +2958,9 @@ async function main() {
     // and the snow falling, mm of water an hour (js/wgsl/celestial.js FRAME_SNOW).
     for(let k=0;k<4;k++)f[FRAME_SNOW+k]=snowCover.bands[k].depth;
     f[FRAME_SNOW+4]=snowCover.fresh;f[FRAME_SNOW+5]=snowCover.wet;f[FRAME_SNOW+6]=snowCover.airC??10;f[FRAME_SNOW+7]=snowCover.falling;
+    // Live astronomical harmonic tide state (js/tides.js, js/wgsl/celestial.js FRAME_TIDE):
+    // [live sea level (m rel MSL), vertical rate (m/hr), local spring high water (m), spring low water (m)].
+    f[FRAME_TIDE]=liveTide.heightM;f[FRAME_TIDE+1]=liveTide.rateMph;f[FRAME_TIDE+2]=liveTide.highWaterM;f[FRAME_TIDE+3]=liveTide.lowWaterM;
     clearFireLights(f);
     if (!Number.isFinite(f[68]) || !(f[68] > 0)) f[68] = 1.0;
     device.queue.writeBuffer(frameUBO, 0, f);
@@ -5318,6 +5326,126 @@ async function main() {
   for(const [key,label,min,max,value] of [['latitude','Latitude (north +)',-90,90,astronomy.anchor.latitude],['longitude','Longitude (east +)',-180,180,astronomy.anchor.longitude],['rate','Sky clock rate',0,3600,astronomy.rate]]){const input=document.createElement('input');input.type='number';input.min=min;input.max=max;input.step=key==='rate'?'1':'.001';input.value=value;input.id='astronomy-'+key;astroInputs[key]=input;astroControl(label,input);}
   for(const [key,label] of [['stars','Stars'],['constellations','Constellation guide lines']]){const input=document.createElement('input');input.type='checkbox';input.checked=astronomy[key];input.id='astronomy-'+key;astroInputs[key]=input;astroControl(label,input);}
   const astroStatus=document.createElement('p');astroStatus.id='astronomy-status';astronomyControls.append(astroStatus);
+  const tideBox=document.createElement('div');tideBox.id='tide-table-box';
+  tideBox.innerHTML=`<div class="tide-head"><span class="tide-station" id="tide-station"></span><span class="tide-regime" id="tide-regime"></span></div>
+    <div class="tide-live"><span class="tide-height" id="tide-height"></span><span class="tide-rate" id="tide-rate"></span></div>
+    <svg class="tide-svg" id="tide-svg" viewBox="0 0 240 64" preserveAspectRatio="none" aria-label="24-hour harmonic tide curve"></svg>
+    <div class="tide-events" id="tide-events"></div>
+    <div class="tide-mode-bar" role="group" aria-label="Tide override">
+      <button type="button" data-tide="auto">Auto</button>
+      <button type="button" data-tide="low">Low</button>
+      <button type="button" data-tide="mid">Mid</button>
+      <button type="button" data-tide="high">High</button>
+    </div>`;
+  astronomyControls.append(tideBox);
+  const tideStationEl=tideBox.querySelector('#tide-station');
+  const tideRegimeEl=tideBox.querySelector('#tide-regime');
+  const tideHeightEl=tideBox.querySelector('#tide-height');
+  const tideRateEl=tideBox.querySelector('#tide-rate');
+  const tideSvgEl=tideBox.querySelector('#tide-svg');
+  const tideEventsEl=tideBox.querySelector('#tide-events');
+  const tideModeButtons=Array.from(tideBox.querySelectorAll('button[data-tide]'));
+  let lastTideUiKey='';
+  let cachedTideTable=null;
+  function getActiveTideGeo(){
+    const lat=Number.isFinite(terrain?.region?.lat)?terrain.region.lat:(Number(astronomy.state?.observer?.latitude??astronomy.anchor.latitude)||0);
+    const lon=Number.isFinite(terrain?.region?.lon)?terrain.region.lon:(Number(astronomy.state?.observer?.longitude??astronomy.anchor.longitude)||0);
+    const ms=typeof gameDateMs==='function'?gameDateMs():Date.parse(astronomy.state?.date);
+    return {lat,lon,dateMs:Number.isFinite(ms)?ms:Date.now()};
+  }
+  function formatTideLocalTime(ms,lon){
+    const local=new Date(ms+(lon/15)*3600000);
+    return `${String(local.getUTCHours()).padStart(2,'0')}:${String(local.getUTCMinutes()).padStart(2,'0')}`;
+  }
+  function renderTideTableUI(geo){
+    if(!tideSvgEl)return;
+    const key=`${geo.lat.toFixed(2)},${geo.lon.toFixed(2)},${Math.floor(geo.dateMs/120000)},${String(tideOverride)}`;
+    if(key===lastTideUiKey)return;
+    lastTideUiKey=key;
+    const startMs=geo.dateMs-6*3600000;
+    const table=computeTideTable(geo.lat,geo.lon,geo.dateMs,24);
+    cachedTideTable=table;
+    const regName=liveTide.regime==='semidiurnal'?'Semidiurnal':liveTide.regime==='diurnal'?'Diurnal':liveTide.regime==='microtidal'?'Microtidal':'Mixed';
+    const phaseName=liveTide.springNeap==='spring'?'Spring':liveTide.springNeap==='neap'?'Neap':'Moderate';
+    if(tideStationEl)tideStationEl.textContent=liveTide.stationName;
+    if(tideRegimeEl)tideRegimeEl.textContent=`${regName} · ${phaseName} (${liveTide.springRangeM.toFixed(1)} m)`;
+    const signH=liveTide.heightM>=0?'+':'';
+    const arrowT=liveTide.state==='rising'?'▲':liveTide.state==='falling'?'▼':liveTide.state==='high-slack'?'▲':liveTide.state==='low-slack'?'▼':'●';
+    const stateLabel=liveTide.state==='rising'?'Flood':liveTide.state==='falling'?'Ebb':liveTide.state==='high-slack'?'High':liveTide.state==='low-slack'?'Low':'Slack';
+    if(tideHeightEl)tideHeightEl.textContent=`${signH}${liveTide.heightM.toFixed(2)} m ${arrowT} ${stateLabel}`;
+    const signR=liveTide.rateMph>=0?'+':'';
+    const activeMode=tideOverride?.mode??'auto';
+    if(tideRateEl)tideRateEl.textContent=!tideOverride?`${signR}${liveTide.rateMph.toFixed(2)} m/h`:`Manual: ${activeMode.toUpperCase()}`;
+    const spanMax=Math.max(0.5,liveTide.highWaterM*1.18,Math.abs(liveTide.lowWaterM)*1.18,Math.abs(liveTide.heightM)*1.12);
+    const W=240,H=64,padY=7;
+    const mapY=h=>H*0.5-(h/spanMax)*(H*0.5-padY);
+    const mapX=ms=>((ms-startMs)/(24*3600000))*W;
+    const pts=table.curve.map(pt=>`${mapX(pt.timeMs).toFixed(1)},${mapY(pt.heightM).toFixed(1)}`).join(' ');
+    const areaPts=`0,${H} ${pts} ${W},${H}`;
+    const nowX=mapX(geo.dateMs).toFixed(1);
+    const nowY=mapY(liveTide.heightM).toFixed(1);
+    const zeroY=mapY(0).toFixed(1);
+    const dots=table.events.map(ev=>`<circle cx="${mapX(ev.timeMs).toFixed(1)}" cy="${mapY(ev.heightM).toFixed(1)}" r="2.6" fill="${ev.type==='HW'?'#9fe4f0':'#e6c48a'}"/>`).join('');
+    tideSvgEl.innerHTML=`<line x1="0" y1="${zeroY}" x2="${W}" y2="${zeroY}" stroke="#ffffff33" stroke-dasharray="3,3" stroke-width="1"/>
+      <polygon points="${areaPts}" fill="rgba(78,184,210,0.22)"/>
+      <polyline points="${pts}" fill="none" stroke="#8fd8e8" stroke-width="1.8" stroke-linejoin="round"/>
+      ${dots}
+      <line x1="${nowX}" y1="2" x2="${nowX}" y2="${H-2}" stroke="#f6d48d" stroke-width="1.2" stroke-opacity="0.75"/>
+      <circle cx="${nowX}" cy="${nowY}" r="3.6" fill="#f6d48d" stroke="#13222b" stroke-width="1.2"/>
+      <text x="4" y="10" fill="#9fb5c2" font-size="8.5">+${spanMax.toFixed(1)}m</text>
+      <text x="4" y="${H-3}" fill="#9fb5c2" font-size="8.5">-${spanMax.toFixed(1)}m</text>`;
+    const upcoming=table.events.filter(ev=>ev.timeMs>=geo.dateMs-15*60000).slice(0,4);
+    const shown=upcoming.length?upcoming:table.events.slice(0,4);
+    if(tideEventsEl){
+      tideEventsEl.innerHTML=shown.map(ev=>{
+        const sgn=ev.heightM>=0?'+':'';
+        return `<span class="${ev.type==='HW'?'tide-hw':'tide-lw'}">${ev.type} ${formatTideLocalTime(ev.timeMs,geo.lon)} (${sgn}${ev.heightM.toFixed(2)}m)</span>`;
+      }).join('');
+    }
+    for(const btn of tideModeButtons){
+      btn.setAttribute('aria-pressed',String(btn.dataset.tide===activeMode));
+    }
+  }
+  function refreshTideState(forceUi=false){
+    const geo=getActiveTideGeo();
+    const prevY=liveTide?.heightM??0;
+    liveTide=evaluateTide(geo.lat,geo.lon,geo.dateMs,{override:tideOverride});
+    if(terrain)terrain.tideY=liveTide.heightM;
+    boat.tide=liveTide;
+    if(terrain?.height){
+      const bedH=terrain.height(boat.x,boat.z);
+      boat.liveDepthM=Number.isFinite(bedH)?(liveTide.heightM-bedH):undefined;
+    }else{
+      boat.liveDepthM=undefined;
+    }
+    const deltaY=liveTide.heightM-prevY;
+    if(Math.abs(deltaY)>0.35){
+      waterH=liveTide.heightM;
+      for(const v of vessels){
+        const b=v?.boat;
+        if(b&&!b.damage?.settledWreck){
+          if(Number.isFinite(b.target?.heave))b.target.heave+=deltaY;
+          if(Number.isFinite(b.heave))b.heave+=deltaY;
+        }
+      }
+      envFull=true;
+    }
+    if(forceUi)lastTideUiKey='';
+    renderTideTableUI(geo);
+  }
+  for(const btn of tideModeButtons){
+    btn.onclick=()=>{
+      tideOverride=parseTideOverride(btn.dataset.tide);
+      refreshTideState(true);
+    };
+  }
+  window.oceanTides={
+    get current(){return liveTide;},
+    get override(){return tideOverride;},
+    setOverride(value){tideOverride=parseTideOverride(value);refreshTideState(true);return liveTide;},
+    table(hours=24){const g=getActiveTideGeo();return computeTideTable(g.lat,g.lon,g.dateMs,{hours});},
+  };
+  refreshTideState(true);
   const skyHelp=document.createElement('p');skyHelp.textContent='Use Time of day & Time of year for astronomical Sun, Moon & stars at this latitude/longitude, or Sun elevation & azimuth for direct manual angles.';astronomyControls.append(skyHelp);
   const landfallMirrorSliders={};
   function showSunSliders(){
@@ -5378,6 +5506,7 @@ async function main() {
           terrain?.setCalendar?.(nextMs,typeof landClimate==='function'?landClimate():null);
         }
       }
+      if(typeof refreshTideState==='function')refreshTideState(true);
       astroStatus.textContent=astronomy.mode==='astronomy'?'Real Sun/Moon directions; sky clock is separate from wave simulation.':'Manual Sun controls active.';
     }catch(error){astroStatus.textContent=error.message;}
   }
@@ -7423,6 +7552,7 @@ async function main() {
       }
     }
     boat.astronomy=astronomy.state;
+    refreshTideState((frameIndex&31)===0);
     if(voyageCtl?.active&&!voyageCtl.voyage?.passive&&(frameIndex&7)===0)syncAstronomySliders(true);
     followSnow();
     followWorldSky(dt,now/1000);
@@ -7497,7 +7627,7 @@ async function main() {
       updateHullHoleEffects(v,ship,dt);
       ship.crewEvents??=crewSeaEvents(v);
       fleetHullData.set(data.subarray(0,24),index*24);
-      v.shadows.update(data,frameF.subarray(frameF[115]>.5?96:32,frameF[115]>.5?99:35),ship.showProw&&!v.entirelySubmerged&&qs.get('shadows')!=='0');
+      v.shadows.update(data,frameF.subarray(frameF[115]>.5?96:32,frameF[115]>.5?99:35),ship.showProw&&!v.entirelySubmerged&&qs.get('shadows')!=='0',liveTide.heightM);
       if(!index&&dmg?.sunk&&!playerWreckRaised){playerWreckRaised=true;voyageCtl?.presentShipwreck?.();}
       // Paused frames keep the last pose, but a ship opened paused must still show its crew.
       if((!index||followerEnabled)&&vesselHasVisibleCrew(v)){
@@ -7589,6 +7719,7 @@ async function main() {
       swellDirScratch[0]=sdx;swellDirScratch[1]=sdz;
       surfaceWavesOptsScratch.coastalWindow=terrain?.coastalField?.window??null;
       surfaceWavesOptsScratch.swellHs=swellHs;surfaceWavesOptsScratch.swellLen=swellLen;surfaceWavesOptsScratch.windSpeed=P.windSpeed;
+      surfaceWavesOptsScratch.tideY=liveTide.heightM;
       surfaceWaves.update(waveCenter,dt,false,undefined,surfaceWavesOptsScratch);
     }
     if(boardLife?.state==='alive'&&terrain?.tradeVessels&&(frameIndex%30)===0){
@@ -7647,7 +7778,7 @@ async function main() {
     // CPU readback delay. High aerial and deck views pay no additional render pass.
     const maxWaveCrest=1.35*P.swellHs+0.018*P.windSpeed*P.windSpeed+0.85;
     // The same crest bounds what the water's captures draw: nothing wholly above it is under the sea.
-    waterOptics?.setSeaCrest?.(maxWaveCrest);
+    waterOptics?.setSeaCrest?.(maxWaveCrest,liveTide.heightM);
     const cameraMediumBand=cam.y<waterH+maxWaveCrest;
     if (nodeCount) device.queue.writeBuffer(instBuf, 0, instData, 0, nodeCount * 4);
 
@@ -7664,7 +7795,7 @@ async function main() {
       const camGroundDist=Math.max(0,terrainCamera.y-Math.max(0,Number.isFinite(camGroundY)?camGroundY:0));
       const landShadowRadius=Math.min(340,165+camGroundDist*0.9);
       const landShadowSun=frameF.subarray(frameF[115]>0.5?96:32,frameF[115]>0.5?99:35);
-      landShadows.update(terrainCamera,camGroundY,landShadowSun,landShadowRadius,qs.get('shadows')!=='0',terrain.groundSample);
+      landShadows.update(terrainCamera,camGroundY,landShadowSun,landShadowRadius,qs.get('shadows')!=='0',terrain.groundSample,liveTide.heightM);
     }
     terrain?.prepare(terrainCamera,frameF);
     const enc = device.createCommandEncoder();

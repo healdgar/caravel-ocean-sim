@@ -12,6 +12,7 @@ import { WORKS_BRIDGE, WORKS_WHEEL } from './old-world-works.js';
 import { NATIVE_PALISADE } from './native-works.js';
 import { FORT_RECORDS } from './fort-records.js';
 import { layBoardWaterfront } from './board-waterfront.js';
+import { regionalTideEnvelope } from './tides.js';
 import { layPlaceLandmarks } from './place-landmarks.js';
 import { ANIMAL_TYPE } from './animal-continuum.js';
 import { buildWildlifeFromBoard } from './wildlife-ecology.js';
@@ -1449,10 +1450,11 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const shoreField = distanceTo(wet, grid.n, grid.step), shoreAt = (x, z) => fieldAt(shoreField, grid, x, z);
   const indig = port?.indigenousSettlement ?? null;
   const sovereign = Boolean(port?.sovereignPolity || indig?.isSovereignPolity);
+  const tideEnv = regionalTideEnvelope(region?.lat ?? 38.7, region?.lon ?? -9.1);
   const waterfront = [], quaysOf = places.map(() => []);
   places.forEach((place, at) => {
     if (at > 0 && !place.harbour) return;
-    for (const record of layBoardWaterfront({ place, seat: at === 0, sovereign: at === 0 && sovereign, heightAt, inlandAt: shoreAt, inside, taken, channelUnder, keep, occupy, pushBlock, pushTyped, typedTypes, rr })) {
+    for (const record of layBoardWaterfront({ place, seat: at === 0, sovereign: at === 0 && sovereign, springHighWaterM: tideEnv.springHighWaterM, heightAt, inlandAt: shoreAt, inside, taken, channelUnder, keep, occupy, pushBlock, pushTyped, typedTypes, rr })) {
       waterfront.push({ ...record, place: place.name, seat: at === 0 });
       if (record.kind === 'quay') quaysOf[at].push(record);
     }
