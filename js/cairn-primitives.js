@@ -1091,8 +1091,8 @@ export const CAIRN_ARCHITECTURAL_TEMPLATES = {
           },
           {
             primitive: 'box',
-            from: [-1.55, 2.72, -0.18],
-            to: [1.55, 3.04, 0.18],
+            from: [-2.05, 2.72, -0.18],
+            to: [2.05, 3.04, 0.18],
             material: 'timber',
           },
           {
@@ -1384,12 +1384,19 @@ export const CAIRN_ARCHITECTURAL_TEMPLATES = {
         topInset: 0.24,
         material: 'limestone',
       },
-      // Bastion upper esplanade deck sitting flush on top of the casemate (y = 5.8..6.4)
+      // Bastion upper esplanade deck sitting flush on top of the casemate & seaward prow (y = 5.8..6.4)
       {
         primitive: 'box',
         partGroup: 'bastion_terreplein_deck',
         from: [-7.4, 5.8, -9.6],
         to: [7.4, 6.4, 2.0],
+        material: 'cobble',
+      },
+      {
+        primitive: 'box',
+        partGroup: 'bastion_terreplein_deck',
+        from: [-4.9, 5.8, -12.7],
+        to: [4.9, 6.4, -9.6],
         material: 'cobble',
       },
       // Voxel-crenellated bastion parapet merlons (sitting flush at y = 6.4)

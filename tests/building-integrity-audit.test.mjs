@@ -4,7 +4,7 @@
 // Prevents any future building from shipping with floating air islands, ungrounded walls, or NaN geometry.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CITY_FAMILIES, CITY_TYPES_SLIGHT, compileCityBuildingType, cityTypeTarget } from '../js/old-world-buildings.js';
+import { CITY_BUILDING_TYPES, CITY_TYPES_SLIGHT, compileCityBuildingType, cityTypeTarget } from '../js/old-world-buildings.js';
 import { buildCityTypeGeometry, CAIRN_ARCHITECTURAL_TEMPLATES } from '../js/coastal-world.js';
 
 function ptSegDistSq(px, py, pz, ax, ay, az, bx, by, bz) {
@@ -177,36 +177,18 @@ export function auditBuildingConnectivity(verts, inds) {
   return { minY, maxY, nanCount, badNormals, floatingAir };
 }
 
-// Known pre-existing floating building defects from the initial audit — NO new building may add
-// floating islands, and no listed building may exceed its baseline count. Remove entries as fixed.
-const KNOWN_FLOATING_BUILDINGS = Object.freeze({
-  'city:514:city_customhouse': 4,
-  'city:519:city_gun_tower': 3,
-  'cairn:torre_de_belem_manuelina': 3,
-  'city:554:city_ruin': 2,
-  'cairn:catedral_basilica': 2,
-  'city:153:city_house': 1,
-  'city:512:city_slipway': 1,
-  'city:522:city_watermill': 1,
-  'city:527:city_dovecote': 1,
-  'city:575:native_sweat_lodge': 1,
-});
-
-test('all 112 canonical city families and 7 Cairn templates stay grounded with foundation skirts, valid normals, and zero new floating air islands', () => {
-  const newFloating = [], worseFloating = [], badGeometry = [];
+test('all 637 city building types (every family and size) and 7 Cairn templates stay grounded with foundation skirts, valid normals, and zero floating air islands', () => {
+  const floating = [], badGeometry = [];
   const check = (label, verts, inds, slight) => {
     const res = auditBuildingConnectivity(verts, inds);
     if (res.nanCount > 0 || res.badNormals > 0) badGeometry.push(`${label}: nan=${res.nanCount} badNormals=${res.badNormals}`);
     if (res.minY > 0.05) badGeometry.push(`${label}: ungrounded minY=${res.minY.toFixed(2)}m`);
     if (!slight && res.minY > -0.20) badGeometry.push(`${label}: missing hillside foundation skirt (minY=${res.minY.toFixed(2)}m)`);
     if (res.floatingAir.length > 0) {
-      const cap = KNOWN_FLOATING_BUILDINGS[label];
-      if (cap === undefined) newFloating.push(`${label}: ${res.floatingAir.length} floating air islands (worst ${Math.max(...res.floatingAir.map((f) => f.gapM))}m)`);
-      else if (res.floatingAir.length > cap) worseFloating.push(`${label}: ${cap} -> ${res.floatingAir.length}`);
+      floating.push(`${label}: ${res.floatingAir.length} floating air islands (worst ${Math.max(...res.floatingAir.map((f) => f.gapM))}m)`);
     }
   };
-  for (const fam of CITY_FAMILIES) {
-    const type = fam.canonical;
+  for (let type = 0; type < CITY_BUILDING_TYPES.length; type++) {
     const compiled = compileCityBuildingType(type, buildCityTypeGeometry);
     const tgt = cityTypeTarget(type);
     check(`city:${type}:${tgt.prefabId}`, compiled.source.vertices, compiled.source.indices, CITY_TYPES_SLIGHT.has(type));
@@ -220,6 +202,5 @@ test('all 112 canonical city families and 7 Cairn templates stay grounded with f
     check(`cairn:${id}`, built.vertices, built.indices, false);
   }
   assert.deepEqual(badGeometry, [], `Building grounding/normal violations:\n${badGeometry.join('\n')}`);
-  assert.deepEqual(newFloating, [], `New buildings with floating air islands:\n${newFloating.join('\n')}`);
-  assert.deepEqual(worseFloating, [], `Existing buildings whose floating islands got worse:\n${worseFloating.join('\n')}`);
+  assert.deepEqual(floating, [], `Buildings with floating air islands (>= 6 cm):\n${floating.join('\n')}`);
 });

@@ -117,11 +117,13 @@ function coconuts(mesh, rng, crown, count) {
 }
 
 function growRoyalPalm() {
-  const rng = random(11), height = 13.6, mesh = new Mesh(), leaves = new Mesh(), leafIndices = [];
+  const rng = random(11), trunkH = 13.6, mesh = new Mesh(), leaves = new Mesh(), leafIndices = [];
   const SHAFT = 0.74, RINGS = 28, rings = [];
   const pale = [0.88, 0.86, 0.8], shaftColour = [0.34, 0.6, 0.2];
+  // Subterranean root collar so steep tropical coastal slopes never expose a floating trunk underside.
+  rings.push({ at: [0, -0.45, 0], radius: 0.42, colour: pale });
   for (let r = 0; r <= RINGS; r++) {
-    const t = r / RINGS, y = t * height * 0.9;
+    const t = r / RINGS, y = t * trunkH * 0.9;
     const bulge = 0.07 * Math.exp(-(((t - 0.5) / 0.22) ** 2));
     const radius = t < SHAFT ? 0.2 + bulge + 0.16 * Math.exp(-y / 0.7) : 0.19 - 0.12 * ((t - SHAFT) / (1 - SHAFT));
     const lean = [0.06 * Math.sin(t * 2.4), y, 0.04 * Math.sin(t * 1.7)];
@@ -133,14 +135,19 @@ function growRoyalPalm() {
     const age = f / (FRONDS - 1), elevation = (78 - 88 * age) * (Math.PI / 180);
     frond({ mesh }, { mesh: leaves }, leafIndices, rng, add(crown, [0, -0.5 * age, 0]), f * GOLDEN, elevation, { frondLength: 3.7, droop: 1.15, rachisRadius: 0.055, leafletPairs: 78, leafletLength: 0.82, leafletWidth: 0.05, leafletSag: 0.5, plumes: true }, age);
   }
-  return { mesh, leaves, leafIndices, height, crownRadius: 3.9, basalRadius: 0.36, far: { crownLow: height * 0.72, crownHigh: height * 1.1, crownRadius: 3.9, trunkRadius: 0.26, trunkHeight: height * 0.86, flare: 1.12 } };
+  let maxY = trunkH;
+  for (const m of [mesh, leaves]) for (let i = 1; i < m.vertices.length; i += STRIDE) if (m.vertices[i] > maxY) maxY = m.vertices[i];
+  return { mesh, leaves, leafIndices, height: +maxY.toFixed(2), crownRadius: 3.9, basalRadius: 0.36, far: { crownLow: trunkH * 0.72, crownHigh: trunkH * 1.1, crownRadius: 3.9, trunkRadius: 0.26, trunkHeight: trunkH * 0.86, flare: 1.12 } };
 }
 
 function growCoconut() {
-  const rng = random(23), height = 10.4, mesh = new Mesh(), leaves = new Mesh(), leafIndices = [];
+  const rng = random(23), trunkH = 10.4, mesh = new Mesh(), leaves = new Mesh(), leafIndices = [];
   const RINGS = 40, rings = [];
+  // Subterranean cylindrical root collar continuing straight down from ground level so steep slopes
+  // never expose a floating trunk base without distorting the flared basal profile above y = 0.
+  rings.push({ at: [0, -0.35, 0], radius: 0.414, colour: [0.85, 0.78, 0.68] });
   for (let r = 0; r <= RINGS; r++) {
-    const t = r / RINGS, y = t * height;
+    const t = r / RINGS, y = t * trunkH;
     const ringScar = r % 2 ? 1 : 1.035;
     const radius = (0.13 + 0.05 * (1 - t) + 0.22 * Math.exp(-y / 0.55)) * ringScar;
     const shade = r % 2 ? 1 : 0.8;
@@ -154,7 +161,9 @@ function growCoconut() {
     const age = f / (FRONDS - 1), elevation = (70 - 95 * age) * (Math.PI / 180);
     frond({ mesh }, { mesh: leaves }, leafIndices, rng, add(crown, [0, -0.35 * age, 0]), f * GOLDEN, elevation, { frondLength: 4.5, droop: 1.45, rachisRadius: 0.05, leafletPairs: 62, leafletLength: 0.92, leafletWidth: 0.055, leafletSag: 0.85, plumes: false }, age);
   }
-  return { mesh, leaves, leafIndices, height, crownRadius: 4.8, basalRadius: 0.34, far: { crownLow: height * 0.62, crownHigh: height * 1.08, crownRadius: 4.2, trunkRadius: 0.2, trunkHeight: height * 0.9, flare: 1.12 } };
+  let maxY = trunkH;
+  for (const m of [mesh, leaves]) for (let i = 1; i < m.vertices.length; i += STRIDE) if (m.vertices[i] > maxY) maxY = m.vertices[i];
+  return { mesh, leaves, leafIndices, height: +maxY.toFixed(2), crownRadius: 4.8, basalRadius: 0.34, far: { crownLow: trunkH * 0.62, crownHigh: trunkH * 1.08, crownRadius: 4.2, trunkRadius: 0.2, trunkHeight: trunkH * 0.9, flare: 1.12 } };
 }
 
 // A limb or twig: a curving path, bent by a pull upward and a little wander, as a tapered tube.
@@ -188,16 +197,19 @@ const sabaManifest = JSON.parse(fs.readFileSync('assets/forest-scenery/saba/mani
 const sabaVertices = asFloats(zlib.gunzipSync(fs.readFileSync('assets/forest-scenery/saba/vertices.bin.gz')));
 const sabaIndices = asWords(zlib.gunzipSync(fs.readFileSync('assets/forest-scenery/saba/indices.bin.gz')));
 
-// Extracts a baked forestmodeler broadleaf tree from the Saba pack, retaining its primary trunk & limb
-// tube components intact (so trunk ring topology is 100% preserved) and subsampling its 12-index leaflets.
-function bakeFromSaba(protoIndex, maxWoodComponents, leafStep, leafInflate, woodTint = [1, 1, 1], leafTint = [1, 1, 1]) {
+// Extracts a baked forestmodeler broadleaf tree from the Saba pack, growing a physically connected
+// trunk + bough + branch skeleton (zero detached limbs) and only keeping leaflets attached within
+// `maxLeafWoodDist` metres of kept wood so zero leaves ever float in empty sky.
+function bakeFromSaba(protoIndex, maxWoodComponents, targetLeaflets, leafInflate, woodTint = [1, 1, 1], leafTint = [1, 1, 1], opts = {}) {
+  const { maxLeafWoodDist = 0.70, clearTrunkBelowY = 0, clearTrunkMaxR = 0.55 } = opts;
   const p = sabaManifest.prototypes[protoIndex];
   const mesh = new Mesh(), leaves = new Mesh(), leafIndices = [], farMesh = new Mesh();
   const woodIndices = sabaIndices.subarray(p.wood.firstIndex, p.wood.firstIndex + p.wood.indexCount);
 
-  // Weld wood positions to identify connected tube components and keep the thickest/largest trunk & limb tubes intact
+  // Weld wood positions to identify connected tube components
   const posKeyToId = new Map();
   const triWeld = new Uint32Array(woodIndices.length);
+  const weldPos = [];
   let weldCount = 0;
   for (let i = 0; i < woodIndices.length; i++) {
     const at = woodIndices[i] * STRIDE;
@@ -206,6 +218,7 @@ function bakeFromSaba(protoIndex, maxWoodComponents, leafStep, leafInflate, wood
     if (wid === undefined) {
       wid = weldCount++;
       posKeyToId.set(key, wid);
+      weldPos.push([sabaVertices[at], sabaVertices[at + 1], sabaVertices[at + 2]]);
     }
     triWeld[i] = wid;
   }
@@ -236,13 +249,70 @@ function bakeFromSaba(protoIndex, maxWoodComponents, leafStep, leafInflate, wood
     }
     comps.push(list);
   }
-  const keepComps = new Set(
-    comps
-      .map((c, idx) => ({ idx, len: c.length }))
-      .sort((a, b) => b.len - a.len)
-      .slice(0, maxWoodComponents)
-      .map((c) => c.idx)
-  );
+
+  // Grow a rooted, physically connected branch hierarchy (sorted largest-first) up to maxWoodComponents.
+  const CELL = 0.25;
+  const woodGrid = new Map();
+  const indexWoodVerts = (list) => {
+    for (const wid of list) {
+      const pos = weldPos[wid];
+      const k = `${Math.floor(pos[0] / CELL)},${Math.floor(pos[1] / CELL)},${Math.floor(pos[2] / CELL)}`;
+      let bucket = woodGrid.get(k);
+      if (!bucket) { bucket = []; woodGrid.set(k, bucket); }
+      bucket.push(pos);
+    }
+  };
+  const nearKeptWood = (x, y, z, rad) => {
+    const r2 = rad * rad;
+    const cr = Math.ceil(rad / CELL);
+    const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL), gz = Math.floor(z / CELL);
+    for (let dx = -cr; dx <= cr; dx++) {
+      for (let dy = -cr; dy <= cr; dy++) {
+        for (let dz = -cr; dz <= cr; dz++) {
+          const bucket = woodGrid.get(`${gx + dx},${gy + dy},${gz + dz}`);
+          if (!bucket) continue;
+          for (let i = 0; i < bucket.length; i++) {
+            const q = bucket[i];
+            const d2 = (x - q[0]) ** 2 + (y - q[1]) ** 2 + (z - q[2]) ** 2;
+            if (d2 <= r2) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+  const compOk = (list) => {
+    if (clearTrunkBelowY <= 0) return true;
+    for (const wid of list) {
+      const [x, y, z] = weldPos[wid];
+      if (y >= 0 && y < clearTrunkBelowY && Math.hypot(x, z) >= clearTrunkMaxR) return false;
+    }
+    return true;
+  };
+  const sortedComps = comps.map((list, idx) => ({ idx, list })).sort((a, b) => b.list.length - a.list.length);
+  const keepComps = new Set();
+  for (let i = 0; i < sortedComps.length && keepComps.size < maxWoodComponents; i++) {
+    const { idx, list } = sortedComps[i];
+    if (!compOk(list)) continue;
+    const minY = list.reduce((m, wid) => Math.min(m, weldPos[wid][1]), Infinity);
+    if (keepComps.size === 0 || (i < 24 && minY < 0.05)) {
+      keepComps.add(idx);
+      indexWoodVerts(list);
+    }
+  }
+  let added = true;
+  while (added && keepComps.size < maxWoodComponents) {
+    added = false;
+    for (let i = 0; i < sortedComps.length && keepComps.size < maxWoodComponents; i++) {
+      const { idx, list } = sortedComps[i];
+      if (keepComps.has(idx) || !compOk(list)) continue;
+      if (list.some((wid) => { const pos = weldPos[wid]; return nearKeptWood(pos[0], pos[1], pos[2], 0.22); })) {
+        keepComps.add(idx);
+        indexWoodVerts(list);
+        added = true;
+      }
+    }
+  }
 
   const woodRemap = new Map();
   let maxWoodY = 0;
@@ -271,10 +341,13 @@ function bakeFromSaba(protoIndex, maxWoodComponents, leafStep, leafInflate, wood
     }
   }
 
+  // Keep only leaflets physically anchored within maxLeafWoodDist of the kept wood skeleton,
+  // striding evenly across attached leaflets to hit targetLeaflets with zero floating crown tufts.
   let maxLeafY = 0, maxCrownR = 1.0;
   const leafRange = sabaIndices.subarray(p.leaf.firstIndex, p.leaf.firstIndex + p.leaf.indexCount);
   const totalLeaflets = (leafRange.length / 12) | 0;
-  for (let l = 0; l < totalLeaflets; l += leafStep) {
+  const attachedLeaflets = [];
+  for (let l = 0; l < totalLeaflets; l++) {
     const base = l * 12;
     const origVerts = [
       leafRange[base + 0],
@@ -291,6 +364,14 @@ function bakeFromSaba(protoIndex, maxWoodComponents, leafStep, leafInflate, wood
       cy += sabaVertices[at + 1] / 6;
       cz += sabaVertices[at + 2] / 6;
     }
+    if (cy < 0) continue;
+    if (!nearKeptWood(cx, cy, cz, maxLeafWoodDist)) continue;
+    attachedLeaflets.push({ origVerts, cx, cy, cz });
+  }
+  const countOut = Math.min(attachedLeaflets.length, targetLeaflets);
+  for (let k = 0; k < countOut; k++) {
+    const pick = attachedLeaflets[Math.floor((k * attachedLeaflets.length) / countOut)];
+    const { origVerts, cx, cy, cz } = pick;
     const newVerts = origVerts.map((vIdx) => {
       const at = vIdx * STRIDE;
       const pos = [
@@ -349,11 +430,11 @@ function bakeFromSaba(protoIndex, maxWoodComponents, leafStep, leafInflate, wood
 }
 
 function growCeiba() {
-  return bakeFromSaba(0, 12, 18, 1.55, [0.95, 0.94, 0.88], [0.98, 1.02, 0.94]);
+  return bakeFromSaba(0, 90, 4400, 1.50, [0.95, 0.94, 0.88], [0.98, 1.02, 0.94], { maxLeafWoodDist: 0.70, clearTrunkBelowY: 2.0, clearTrunkMaxR: 0.55 });
 }
 
 function growMangrove() {
-  return bakeFromSaba(2, 16, 5, 1.35, [0.96, 0.88, 0.80], [0.96, 1.0, 0.92]);
+  return bakeFromSaba(2, 48, 3900, 1.35, [0.96, 0.88, 0.80], [0.96, 1.0, 0.92], { maxLeafWoodDist: 0.55 });
 }
 
 const grown = { royal_palm: growRoyalPalm(), palm: growCoconut(), ceiba: growCeiba(), mangrove: growMangrove() };

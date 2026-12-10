@@ -3983,9 +3983,9 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
         emitBox(toWorld, -hw + 0.6, hw - 0.6, deckBottom - 1.65, deckBottom - 1.32, z - 0.14, z + 0.14, 10, 0.56, true);
         if (b % 2 === 0) {
           beginSection('mooring_bollards');
-          emitCylinder(toWorld, -hw + 0.78, z, yTop + 0.26, yTop + 0.94, 0.20, 0.22, 8, 10, 0.68, true);
+          emitCylinder(toWorld, -hw + 0.78, z, yTop - 0.04, yTop + 0.94, 0.20, 0.22, 8, 10, 0.68, true);
           emitCylinder(toWorld, -hw + 0.78, z, yTop + 0.94, yTop + 1.04, 0.24, 0.21, 8, 18, 0.64, true);
-          emitCylinder(toWorld, hw - 0.78, z, yTop + 0.26, yTop + 0.94, 0.20, 0.22, 8, 10, 0.68, true);
+          emitCylinder(toWorld, hw - 0.78, z, yTop - 0.04, yTop + 0.94, 0.20, 0.22, 8, 10, 0.68, true);
           emitCylinder(toWorld, hw - 0.78, z, yTop + 0.94, yTop + 1.04, 0.24, 0.21, 8, 18, 0.64, true);
         }
       }
@@ -4132,13 +4132,23 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
         emitFacadeBayZ(toWorld, -hw, -1, yPlinth, yMid, yTop, bz, true, false);
         emitFacadeBayZ(toWorld, hw, 1, yPlinth, yMid, yTop, bz, true, false);
       }
-      // Iterate end-wall window bays along X
+      // Waterfront colonnaded loggia piers supporting the overhanging upper floor at z = -hl
       const baysX = snapBays(inst.width - 1.6, 4.0, 2);
       const baySpanX = (inst.width - 1.6) / baysX;
+      beginSection('loggia_arcade_piers');
+      emitBox(toWorld, -hw, -hw + 0.72, yPlinth, yMid, -hl, -hl + 0.72, 11, 0.86, true);
+      emitBox(toWorld, hw - 0.72, hw, yPlinth, yMid, -hl, -hl + 0.72, 11, 0.86, true);
+      for (let k = 1; k < baysX; k++) {
+        const px = -hw + 0.8 + k * baySpanX;
+        emitCylinder(toWorld, px, -hl + 0.36, yPlinth, yMid - 0.14, 0.28, 0.24, 8, 11, 0.88, true);
+        emitBox(toWorld, px - 0.36, px + 0.36, yMid - 0.24, yMid, -hl, -hl + 0.72, 11, 0.86, true);
+      }
+      // Iterate end-wall window bays along X: upper bays on -hl, ground rejas recessed inside loggia wall (-hl + loggiaD)
       for (let bxIdx = 0; bxIdx < baysX; bxIdx++) {
         const bx = -hw + 0.8 + (bxIdx + 0.5) * baySpanX;
-        emitFacadeBayX(toWorld, -hl, -1, yPlinth, yMid, yTop, bx, true);
-        emitFacadeBayX(toWorld, hl, 1, yPlinth, yMid, yTop, bx, true);
+        emitFacadeBayX(toWorld, -hl, -1, yPlinth, yMid, yTop, bx, true, false);
+        emitFacadeBayX(toWorld, -hl + loggiaD, -1, yPlinth, yMid, yTop, bx, false, true);
+        emitFacadeBayX(toWorld, hl, 1, yPlinth, yMid, yTop, bx, true, true);
       }
       emitBalustradeZ(toWorld, -hw, -1, yMid + 0.08, -hl + 0.8, hl - 0.8);
       emitBalustradeZ(toWorld, hw, 1, yMid + 0.08, -hl + 0.8, hl - 0.8);
@@ -4232,12 +4242,12 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
       const yKeel = ySlip + 0.68;
       const yMidWaist = yKeel + 2.55;
       beginSection('caravel_keel_and_posts');
-      emitBox(toWorld, -0.24, 0.24, ySlip + 0.52, yKeel + 0.36, -hullHL * 0.94, hullHL * 0.94, 10, 0.64, true);
+      emitBox(toWorld, -0.24, 0.24, ySlip + 0.52, yKeel + 0.36, -hullHL - 0.15, hullHL + 0.10, 10, 0.64, true);
       // Curved stempost & rising bowsprit stub at bow (-Z)
-      emitBox(toWorld, -0.22, 0.22, yKeel + 0.15, yMidWaist + 1.25, -hullHL - 0.55, -hullHL + 0.45, 10, 0.72, false, 0.10);
+      emitBox(toWorld, -0.22, 0.22, yKeel - 0.04, yMidWaist + 1.25, -hullHL - 0.55, -hullHL + 0.45, 10, 0.72, false, 0.10);
       emitBox(toWorld, -0.14, 0.14, yMidWaist + 0.85, yMidWaist + 1.65, -hullHL - 2.15, -hullHL - 0.15, 10, 0.76, true);
       // Raked sternpost & tapered round-tuck upper stern transom at stern (+Z)
-      emitBox(toWorld, -0.22, 0.22, yKeel + 0.10, yMidWaist + 1.55, hullHL - 0.45, hullHL + 0.28, 10, 0.70, true);
+      emitBox(toWorld, -0.22, 0.22, yKeel - 0.04, yMidWaist + 1.55, hullHL - 0.45, hullHL + 0.28, 10, 0.70, true);
       emitBox(toWorld, -hullHW * 0.48, hullHW * 0.48, yKeel + 1.35, yMidWaist + 1.65, hullHL - 0.36, hullHL + 0.18, 10, 0.74, true, 0.14);
 
       // Continuous carvel-planked lower hull (garboard, bilge & lower wale strakes) + curved futtock ribs (cuadernas) & diagonal bilge shores
@@ -4333,13 +4343,13 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
       // A-frame timber sheerlegs hoist, pitch cauldron on masonry hearth & stacked seasoning oak planks beside the slipway
       beginSection('sheerlegs_crane_and_pitch_cauldron');
       const shZ = hl * 0.72;
-      emitLatheTube(toWorld, [-2.1, ySlip, shZ + 0.6], [0, ySlip + 6.2, shZ - 0.4], [[0, 0.15, 1], [1, 0.11, 1]], 6, 10, 0.74, true);
-      emitLatheTube(toWorld, [2.1, ySlip, shZ + 0.6], [0, ySlip + 6.2, shZ - 0.4], [[0, 0.15, 1], [1, 0.11, 1]], 6, 10, 0.74, true);
-      emitLatheTube(toWorld, [0, ySlip, shZ + 2.4], [0, ySlip + 6.2, shZ - 0.4], [[0, 0.13, 1], [1, 0.10, 1]], 6, 10, 0.70, true);
-      emitCylinder(toWorld, -hw + 1.05, hl * 0.52, ySlip, ySlip + 0.42, 0.76, 0.74, 8, 11, 0.80, true);
-      emitCylinder(toWorld, -hw + 1.05, hl * 0.52, ySlip + 0.42, ySlip + 1.12, 0.62, 0.72, 10, 18, 0.66, true);
-      emitBox(toWorld, hw - 1.55, hw - 0.45, ySlip, ySlip + 0.36, -hl * 0.42, hl * 0.32, 10, 0.74, true);
-      emitBox(toWorld, hw - 1.45, hw - 0.55, ySlip + 0.38, ySlip + 0.72, -hl * 0.36, hl * 0.26, 10, 0.78, true);
+      emitLatheTube(toWorld, [-2.1, ySlip - 0.14, shZ + 0.6], [0, ySlip + 6.2, shZ - 0.4], [[0, 0.15, 1], [1, 0.11, 1]], 6, 10, 0.74, true);
+      emitLatheTube(toWorld, [2.1, ySlip - 0.14, shZ + 0.6], [0, ySlip + 6.2, shZ - 0.4], [[0, 0.15, 1], [1, 0.11, 1]], 6, 10, 0.74, true);
+      emitLatheTube(toWorld, [0, ySlip - 0.14, shZ + 2.4], [0, ySlip + 6.2, shZ - 0.4], [[0, 0.13, 1], [1, 0.10, 1]], 6, 10, 0.70, true);
+      emitCylinder(toWorld, -hw + 1.05, hl * 0.52, ySlip - 0.14, ySlip + 0.42, 0.76, 0.74, 8, 11, 0.80, true);
+      emitCylinder(toWorld, -hw + 1.05, hl * 0.52, ySlip + 0.40, ySlip + 1.12, 0.62, 0.72, 10, 18, 0.66, true);
+      emitBox(toWorld, hw - 1.55, hw - 0.45, ySlip - 0.14, ySlip + 0.36, -hl * 0.42, hl * 0.32, 10, 0.74, true);
+      emitBox(toWorld, hw - 1.45, hw - 0.55, ySlip + 0.34, ySlip + 0.72, -hl * 0.36, hl * 0.26, 10, 0.78, true);
     } else if (inst.prefabId === 'open_lonja_loggia') {
       // A merchants' exchange: an open stone arcade on Tuscan columns all round, under an entablature and a hipped roof.
       const yPlinth = yGround + 0.85;

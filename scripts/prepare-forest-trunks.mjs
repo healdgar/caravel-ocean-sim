@@ -243,7 +243,10 @@ function simplify(chain, tolerance = RING_TOLERANCE_M) {
 export function measureTrunkShape(prototype, vertices, indices, { minRadius = TRUNK_SHAPE_MIN_RADIUS_M, stemRadius = TRUNK_STEM_MIN_RADIUS_M } = {}) {
   const wood = weldForestWood(prototype, vertices, indices), rings = forestWoodRings(wood);
   const rise = (chain) => Math.max(...chain.map((r) => r.centre[1])), foot = (chain) => Math.min(...chain.map((r) => r.centre[1]));
-  const stemsAll = trunkChains(rings, stemRadius).filter((chain) => foot(chain) < Math.max(1.5, prototype.high[1] * 0.12));
+  // Rings under the soil line are submerged below terrain (and pressed flat by the shader); only above-ground
+  // wood can intercept a ball in flight.
+  const aboveSoil = rings.filter((ring) => ring.centre[1] >= -0.02);
+  const stemsAll = trunkChains(aboveSoil, stemRadius).filter((chain) => foot(chain) < Math.max(1.5, prototype.high[1] * 0.12));
   const top = Math.max(0, ...stemsAll.map(rise));
   const stems = stemsAll.filter((chain) => rise(chain) >= top * 0.45);
   const onStem = new Set(stems.flatMap((chain) => chain.map((r) => r.id)));

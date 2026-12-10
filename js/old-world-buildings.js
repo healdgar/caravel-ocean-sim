@@ -233,7 +233,7 @@ function houseSpec({ name, storeys, bays, depth, ridge, manner = 'plain', seed =
     }
   }
   const C = R.chimney, cx = C.side > 0 ? hw - 0.8 - C.wide : -hw + 0.8, top = height + 0.36 * depth / 2 + C.rise;
-  box('chimney', [cx, height + 0.2, hd - C.back - C.wide], [cx + C.wide, top, hd - C.back], 'stucco');
+  box('chimney', [cx, height - 0.55, hd - C.back - C.wide], [cx + C.wide, top, hd - C.back], 'stucco');
   if (C.cap) box('chimney', [cx - 0.08, top, hd - C.back - C.wide - 0.08], [cx + C.wide + 0.08, top + 0.1, hd - C.back + 0.08], 'limestone');
   return { schemaVersion: '0.4', name, width: front, length: depth, height, foundationDepth: FOOTING_M, materialKind: 12, roofPitch: 2, waterfront: false, manner, primitives };
 }

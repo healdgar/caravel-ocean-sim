@@ -63,8 +63,9 @@ const WORKS_WATERMILL = (() => {
     // inner one to the wall.
     { primitive: 'group', name: 'mill_wheel', position: [wx, W.axle, 0.5], rotation: [0, 0, -90], children: [
       { primitive: 'cylinder', name: 'wheel_shroud', base: [0, W.half - 0.2, 0], height: 0.2, radius: 1.95, segments: 12, material: 'dark_wood' },
-      { primitive: 'cylinder', name: 'wheel_axle', base: [0, -W.half - 0.25, 0], height: 2 * W.half + 0.75, radius: 0.24, segments: 6, material: 'oak' },
-      ...Array.from({ length: 8 }, (_, k) => ({ primitive: 'group', name: 'wheel_paddles', rotation: [0, 45 * k, 0], children: [worksBox('wheel_paddle', [1.2, -W.half + 0.2, -0.04], [W.reach, W.half - 0.2, 0.04], 'wood')] })),
+      { primitive: 'cylinder', name: 'wheel_axle', base: [0, -W.half - 0.65, 0], height: 2 * W.half + 1.15, radius: 0.24, segments: 6, material: 'oak' },
+      ...Array.from({ length: 4 }, (_, k) => ({ primitive: 'group', name: 'wheel_spokes', rotation: [0, 45 * k, 0], children: [worksBox('wheel_spoke', [-1.95, -W.half + 0.08, -0.06], [1.95, W.half - 0.08, 0.06], 'oak')] })),
+      ...Array.from({ length: 8 }, (_, k) => ({ primitive: 'group', name: 'wheel_paddles', rotation: [0, 45 * k, 0], children: [worksBox('wheel_paddle', [1.2, -W.half + 0.08, -0.04], [W.reach, W.half - 0.08, 0.04], 'wood')] })),
     ] },
     { primitive: 'group', name: 'mill_wheel', position: [wx, W.axle, 0.5], rotation: [0, 0, 90], children: [
       { primitive: 'cylinder', name: 'wheel_shroud', base: [0, W.half - 0.2, 0], height: 0.2, radius: 1.95, segments: 12, material: 'dark_wood' },
@@ -125,7 +126,7 @@ const WORKS_DOVECOTE = worksSpec('Pombal (dovecote)', 6, 6, 7, 12, [
   { primitive: 'cylinder', name: 'dovecote_tower', base: [0, 0, 0], height: 5.4, radius: 2.5, radiusTop: 2.3, segments: 12, material: 'stucco' },
   { primitive: 'cylinder', name: 'dovecote_ledge', base: [0, 3.9, 0], height: 0.14, radius: 2.72, segments: 12, material: 'limestone' },
   worksBox('dovecote_door', [-0.4, 0, -2.56], [0.4, 1.6, -2.2], 'recess'),
-  ...[-0.9, -0.3, 0.3, 0.9].map((x) => worksBox('dovecote_holes', [x - 0.12, 4.3, -2.42], [x + 0.12, 4.6, -2.0], 'recess')),
+  ...[-24, -8, 8, 24].map((deg) => ({ primitive: 'group', name: 'dovecote_holes', rotation: [0, deg, 0], children: [worksBox('dovecote_hole', [-0.12, 4.10, -2.38], [0.12, 4.44, -2.02], 'recess')] })),
   { primitive: 'cone', name: 'dovecote_roof', base: [0, 5.4, 0], height: 1.6, radius: 2.75, radiusTop: 0.5, segments: 12, material: 'roof_tile' },
   { primitive: 'cylinder', name: 'dovecote_lantern', base: [0, 7, 0], height: 0.5, radius: 0.45, segments: 8, material: 'timber' },
   { primitive: 'cone', name: 'dovecote_cap', base: [0, 7.5, 0], height: 0.45, radius: 0.7, radiusTop: 0.08, segments: 8, material: 'roof_tile' },
@@ -332,7 +333,7 @@ const WORKS_RUIN = [2, 3, 4].flatMap((bays) => WORKS_HOUSE_DEPTHS.map((depth) =>
     ...broken('ruin_front', -hw, -hd, hw, -hd + th), ...broken('ruin_back', -hw, hd - th, hw, hd),
     ...broken('ruin_left', -hw, -hd + th, -hw + th, hd - th), ...broken('ruin_right', hw - th, -hd + th, hw, hd - th),
     worksBox('ruin_door', [-0.55, 0, -hd - 0.02], [0.55, 2.0, -hd + th + 0.02], 'recess'),
-    ...[[-0.55, -0.35, 28], [0.15, 0.2, -22], [0.52, -0.5, 40]].map(([x, z, tilt], k) => ({ primitive: 'group', name: 'ruin_beams', position: [x * hw, 0.2, z * hd], rotation: [0, 35 * k, tilt], children: [worksBox('charred_beam', [-0.1, 0, -0.1], [0.1, 3.4, 0.1], 'dark_wood')] })),
+    ...[[-0.55, -0.35, 28], [0.15, 0.2, -22], [0.52, -0.5, 40]].map(([x, z, tilt], k) => ({ primitive: 'group', name: 'ruin_beams', position: [x * hw, 0.0, z * hd], rotation: [0, 35 * k, tilt], children: [worksBox('charred_beam', [-0.1, -0.25, -0.1], [0.1, 3.4, 0.1], 'dark_wood')] })),
     ...[[-0.35, 0.4, 1.2, 0.5], [0.38, 0.55, 0.9, 0.4], [0.05, -0.48, 1.4, 0.6], [-0.65, -0.05, 0.8, 0.45]].map(([x, z, w, h]) => worksBox('ruin_fallen', [x * hw - w / 2, 0, z * hd - w / 2], [x * hw + w / 2, h, z * hd + w / 2], 'stone')),
   ]);
 }));

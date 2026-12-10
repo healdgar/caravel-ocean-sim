@@ -40,24 +40,24 @@
   },
   "files": {
     "vertices.bin": {
-      "bytes": 5787208,
-      "sha256": "e9df13166329797db6ddf89839778aa126c82fedc3070a47630e69ee85f6d007",
+      "bytes": 7213024,
+      "sha256": "3eef38430baa0b67b5b8a6751763edb194f912d322f9f217bd2932b2774fc978",
       "gzip": {
         "file": "vertices.bin.gz",
-        "bytes": 2008426,
-        "sha256": "7fe1cfe99b87e94b6c95f078c5a6f30888cdecbaec8ec3d8785d45aa5262a45c"
+        "bytes": 2573375,
+        "sha256": "b0a350ca7e983d307f636ddb245129bce591585890e8fd2f8e7d80d3a9795de0"
       },
-      "vertexCount": 103343
+      "vertexCount": 128804
     },
     "indices.bin": {
-      "bytes": 1084428,
-      "sha256": "eb385ff490bdbc2b44d370facaf73de6516ef1b4084bb725ad9312580f059e9f",
+      "bytes": 1574628,
+      "sha256": "f9d8a656fb342889ab56d61137c24fbc7e8deece0e477caf9daa455429b351f1",
       "gzip": {
         "file": "indices.bin.gz",
-        "bytes": 272424,
-        "sha256": "33925b5a65cc26818e01489d90c9ce41ffcf14d8fb6fcfd894cbd0a3fb91f573"
+        "bytes": 377717,
+        "sha256": "ba806c5d9ea7b0de53fd598576e04c0f70133a540b5f07708776094aa574d27a"
       },
-      "indexCount": 271107
+      "indexCount": 393657
     },
     "roots.bin": {
       "bytes": 1344,
@@ -75,11 +75,11 @@
       "id": 0,
       "species": "royal_palm",
       "age": 24,
-      "heightMetres": 13.6,
+      "heightMetres": 14.52,
       "crownRadiusMetres": 3.9,
       "low": [
         -2.779347257297923,
-        -0.22451602684070793,
+        -0.45,
         -3.416525083438296
       ],
       "high": [
@@ -89,22 +89,22 @@
       ],
       "centre": [
         0.25087744139257806,
-        11.486226835064494,
+        11.373484848484848,
         -0.16134756664937266
       ],
-      "radius": 12.526768967615936,
+      "radius": 12.632230062531033,
       "firstRoot": 0,
       "rootCount": 16,
       "wood": {
         "firstIndex": 0,
-        "indexCount": 6624
+        "indexCount": 6696
       },
       "leaf": {
-        "firstIndex": 6624,
+        "firstIndex": 6696,
         "indexCount": 29952
       },
       "far": {
-        "firstIndex": 36576,
+        "firstIndex": 36648,
         "indexCount": 132
       },
       "nativeMaterials": [
@@ -260,11 +260,11 @@
       "id": 1,
       "species": "palm",
       "age": 24,
-      "heightMetres": 10.4,
+      "heightMetres": 12.41,
       "crownRadiusMetres": 4.8,
       "low": [
         -3.5074550491998435,
-        -0.23967906832695013,
+        -0.35,
         -3.728991204840261
       ],
       "high": [
@@ -274,22 +274,22 @@
       ],
       "centre": [
         0.6390284769471131,
-        8.654402890078948,
+        8.599242424242423,
         0.17354750320720802
       ],
-      "radius": 10.560673647228107,
+      "radius": 10.60717087485053,
       "firstRoot": 16,
       "rootCount": 6,
       "wood": {
-        "firstIndex": 36708,
-        "indexCount": 11472
+        "firstIndex": 36780,
+        "indexCount": 11532
       },
       "leaf": {
-        "firstIndex": 48180,
+        "firstIndex": 48312,
         "indexCount": 38688
       },
       "far": {
-        "firstIndex": 86868,
+        "firstIndex": 87000,
         "indexCount": 132
       },
       "nativeMaterials": [
@@ -445,8 +445,8 @@
       "id": 2,
       "species": "ceiba",
       "age": 24,
-      "heightMetres": 17.781734673182168,
-      "crownRadiusMetres": 11.327541630518017,
+      "heightMetres": 17.76736831665039,
+      "crownRadiusMetres": 11.599381008625958,
       "low": [
         -23.698659896850586,
         -0.9950469732284546,
@@ -454,27 +454,27 @@
       ],
       "high": [
         25.642499923706055,
-        17.781734673182168,
+        17.76736831665039,
         22.201820373535156
       ],
       "centre": [
         0.9719200134277344,
-        8.393343849976857,
+        8.386160671710968,
         -1.6963300704956055
       ],
-      "radius": 35.6075973635431,
+      "radius": 35.605704102466866,
       "firstRoot": 22,
       "rootCount": 2,
       "wood": {
-        "firstIndex": 87000,
-        "indexCount": 66813
+        "firstIndex": 87132,
+        "indexCount": 177459
       },
       "leaf": {
-        "firstIndex": 153813,
-        "indexCount": 50652
+        "firstIndex": 264591,
+        "indexCount": 52800
       },
       "far": {
-        "firstIndex": 204465,
+        "firstIndex": 317391,
         "indexCount": 132
       },
       "nativeMaterials": [
@@ -623,15 +623,15 @@
       ],
       "geometryErrorSupported": false,
       "unverifiedGeometryErrorMetres": 11.7473,
-      "crownRadius": 11.327541630518017,
+      "crownRadius": 11.599381008625958,
       "basalRadius": 0.44
     },
     {
       "id": 3,
       "species": "mangrove",
       "age": 24,
-      "heightMetres": 7.165916959444682,
-      "crownRadiusMetres": 5.35661623761952,
+      "heightMetres": 7.073445212841034,
+      "crownRadiusMetres": 5.277783305324113,
       "low": [
         -13.841879844665527,
         -0.2625058889389038,
@@ -639,27 +639,27 @@
       ],
       "high": [
         14.028639793395996,
-        7.165916959444682,
+        7.14514684677124,
         14.078749656677246
       ],
       "centre": [
         0.09337997436523438,
-        3.451705535252889,
+        3.441320478916168,
         0.012479782104492188
       ],
-      "radius": 20.145639252994755,
+      "radius": 20.143727166823542,
       "firstRoot": 24,
       "rootCount": 4,
       "wood": {
-        "firstIndex": 204597,
-        "indexCount": 20586
+        "firstIndex": 317523,
+        "indexCount": 29202
       },
       "leaf": {
-        "firstIndex": 225183,
-        "indexCount": 45792
+        "firstIndex": 346725,
+        "indexCount": 46800
       },
       "far": {
-        "firstIndex": 270975,
+        "firstIndex": 393525,
         "indexCount": 132
       },
       "nativeMaterials": [
@@ -808,7 +808,7 @@
       ],
       "geometryErrorSupported": false,
       "unverifiedGeometryErrorMetres": 6.652,
-      "crownRadius": 5.35661623761952,
+      "crownRadius": 5.277783305324113,
       "basalRadius": 0.44
     }
   ],

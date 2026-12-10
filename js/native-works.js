@@ -106,7 +106,7 @@ const NATIVE_CHARNEL_HOUSE = nativeSpec('Charnel house (Powhatan: a vault of mat
 const NATIVE_SWEAT_LODGE = nativeSpec('Sweat lodge (a small dome of bark, its stones heated at the door)', 2.2, 2.2, 0.8, 17, [
   nativeFoot(1.1, 1.1),
   ...nativeDome('sweat_lodge', 1.1, 1.1, 1.75, 'bark', 4),
-  { primitive: 'cone', name: 'sweat_stones', base: [0.8, 0.1, -1.55], height: 0.35, radius: 0.4, radiusTop: 0.12, segments: 6, material: 'stone' },
+  { primitive: 'cone', name: 'sweat_stones', base: [0.8, -0.06, -1.55], height: 0.48, radius: 0.42, radiusTop: 0.12, segments: 6, material: 'stone' },
 ]);
 
 /* ---- the Taíno ---- */

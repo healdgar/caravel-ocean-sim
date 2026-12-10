@@ -139,3 +139,57 @@ test('all 33 forest tree prototypes across 4 biomes have grounded trunks, real w
     }
   }
 });
+
+test('subtropical trees keep every leaflet attached to wood (<= 0.90 m), subterranean root collars (<= -0.20 m), and accurate manifest heightMetres', () => {
+  const dir = path.join(ROOT, 'assets/forest-scenery/subtropical');
+  const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  const rawV = zlib.gunzipSync(fs.readFileSync(path.join(dir, 'vertices.bin.gz')));
+  const rawI = zlib.gunzipSync(fs.readFileSync(path.join(dir, 'indices.bin.gz')));
+  const V = new Float32Array(rawV.buffer, rawV.byteOffset, rawV.byteLength / 4);
+  const I = new Uint32Array(rawI.buffer, rawI.byteOffset, rawI.byteLength / 4);
+  const CELL = 0.25;
+
+  for (const p of man.prototypes) {
+    const grid = new Map();
+    let woodMinY = Infinity, meshMaxY = -Infinity;
+    for (let i = p.wood.firstIndex; i < p.wood.firstIndex + p.wood.indexCount; i++) {
+      const a = I[i] * 14, x = V[a], y = V[a + 1], z = V[a + 2];
+      if (y < woodMinY) woodMinY = y;
+      if (y > meshMaxY) meshMaxY = y;
+      const k = `${Math.floor(x / CELL)},${Math.floor(y / CELL)},${Math.floor(z / CELL)}`;
+      let b = grid.get(k);
+      if (!b) { b = []; grid.set(k, b); }
+      b.push([x, y, z]);
+    }
+    assert.ok(woodMinY <= -0.20, `subtropical/${p.species} needs subterranean root collar <= -0.20 m (got ${woodMinY.toFixed(2)} m)`);
+
+    let maxLeafDist = 0, detached = 0;
+    for (let i = p.leaf.firstIndex; i < p.leaf.firstIndex + p.leaf.indexCount; i += 12) {
+      let cx = 0, cy = 0, cz = 0;
+      const vs = [I[i], I[i + 1], I[i + 2], I[i + 5], I[i + 8], I[i + 11]];
+      for (const v of vs) {
+        const a = v * 14;
+        cx += V[a] / 6; cy += V[a + 1] / 6; cz += V[a + 2] / 6;
+        if (V[a + 1] > meshMaxY) meshMaxY = V[a + 1];
+      }
+      const gx = Math.floor(cx / CELL), gy = Math.floor(cy / CELL), gz = Math.floor(cz / CELL);
+      let best2 = Infinity;
+      for (let rad = 1; rad <= 6 && best2 > (rad * CELL) ** 2; rad++) {
+        for (let dx = -rad; dx <= rad; dx++) for (let dy = -rad; dy <= rad; dy++) for (let dz = -rad; dz <= rad; dz++) {
+          if (rad > 1 && Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) !== rad) continue;
+          const b = grid.get(`${gx + dx},${gy + dy},${gz + dz}`);
+          if (!b) continue;
+          for (const q of b) {
+            const d2 = (cx - q[0]) ** 2 + (cy - q[1]) ** 2 + (cz - q[2]) ** 2;
+            if (d2 < best2) best2 = d2;
+          }
+        }
+      }
+      const d = Math.sqrt(best2);
+      if (d > maxLeafDist) maxLeafDist = d;
+      if (d > 0.90) detached++;
+    }
+    assert.equal(detached, 0, `subtropical/${p.species} has ${detached} leaflets > 0.90 m from wood (max ${maxLeafDist.toFixed(2)} m)`);
+    assert.ok(Math.abs(p.heightMetres - meshMaxY) <= 0.15, `subtropical/${p.species} heightMetres=${p.heightMetres} drifted from mesh maxY=${meshMaxY.toFixed(2)}`);
+  }
+});
