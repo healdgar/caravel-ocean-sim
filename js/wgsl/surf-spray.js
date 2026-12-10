@@ -306,11 +306,11 @@ fn curlFS(in: CurlVSOut) -> @location(0) vec4f {
   let Fh = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, Hv), 0.0, 1.0), 5.0);
   let spec = sunE * (Fh * pow(NdH, 120.0) * 1.85) * step(0.0, Ld.y);
 
-  // Match shallow aerated coastal aqua-turquoise water body (prevents dark cobalt blobs rising out of pale aqua rock/beach surf!)
+  // Match local coastal water optics (tropical aqua vs cold Maine bottle-green vs estuarine olive-slate)
   let toSun = pow(clamp(dot(-V, Ld), 0.0, 1.0), 3.2);
   let thinEdge = 1.0 - hit.thickness * 0.65;
-  let coastWaterCol = mix(F.waterCol.rgb, vec3f(0.085, 0.265, 0.280), 0.72);
-  let sssTint = mix(F.sssCol.rgb, vec3f(0.08, 0.36, 0.34), 0.45);
+  let coastWaterCol = mix(F.waterCol.rgb * 1.45, F.sssCol.rgb * 1.25, 0.48);
+  let sssTint = F.sssCol.rgb * 1.45;
   var body = coastWaterCol * (skyHemi * 1.58 + sunE * max(Ld.y, 0.0) * 0.82 + moonE * max(lunarDirection().y, 0.0) * 0.75);
   let sssWeight = clamp(F.sssCol.w, 0.05, 0.35) * (0.18 + 0.78 * toSun) * (0.35 + 0.65 * thinEdge);
   body += sssTint * sunE * sssWeight;

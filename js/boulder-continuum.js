@@ -1057,6 +1057,11 @@ export function createBoulderField({
   const bySlot = new Map();
   const grid = new Map();
   const fracturedByKey = new Map();
+  let archetypePool = null;
+  const pickArchetype = (seed, grp) => {
+    const raw = rockArchetypeFromSeed(seed, grp);
+    return archetypePool && archetypePool.length ? (archetypePool[raw % archetypePool.length] % ROCK_ARCHETYPES) : raw;
+  };
   const cellKey = (cx, cz) => (cx + 65536) * 131072 + (cz + 65536);
   const coordKey = (x, z, seed) => `${Math.round(x * 20)}:${Math.round(z * 20)}:${Math.round(seed * 10000)}`;
 
@@ -1156,6 +1161,7 @@ export function createBoulderField({
 
   return {
     get size() { return bySlot.size; },
+    setArchetypePool(pool) { archetypePool = Array.isArray(pool) && pool.length ? pool : null; },
     setInstances(slot, floats, slotGroups) {
       const count = Math.min(Math.floor(floats.length / SOURCE_INSTANCE_FLOATS), slotGroups.length);
       for (let i = 0; i < count; i++) {
@@ -1177,7 +1183,7 @@ export function createBoulderField({
           addGrid(existingFractured);
           continue;
         }
-        const archetype = rockArchetypeFromSeed(seed, grp);
+        const archetype = pickArchetype(seed, grp);
         const basis = boulderBasisFromInstance(x, y, z, radius, height, seed, sx, sz);
         const boundRadius = Math.hypot(radius * 1.05, height * 0.85) + 0.15;
         const center = boulderLocalToWorldPoint(basis, 0, 0.28, 0);
@@ -1474,13 +1480,18 @@ export function createBoulderContinuum({ device, atlas, programs, view, frame, s
   const slotRecord = new Int32Array(capacity).fill(-1), recordSlot = new Int32Array(capacity).fill(-1);
   const stretches = new Float32Array(Math.max(1, capacity) * 4);
   let count = 0, dirtyFrom = Infinity, dirtyTo = -1, shiftX = 0, shiftZ = 0;
+  let archetypePool = null;
+  const pickArchetype = (seed, group) => {
+    const raw = rockArchetypeFromSeed(seed, group);
+    return archetypePool && archetypePool.length ? (archetypePool[raw % archetypePool.length] % ROCK_ARCHETYPES) : raw;
+  };
   const touch = (r) => { dirtyFrom = Math.min(dirtyFrom, r); dirtyTo = Math.max(dirtyTo, r); };
   const add = (slot, x, y, z, radius, height, seed, sx, sz, group) => {
     const basis = boulderBasisFromInstance(x, y, z, radius, height, seed, sx, sz), r = count++;
     slotRecord[slot] = r; recordSlot[r] = slot;
     stretches.set([radius, height, radius, 0], r * 4);
     scene.place(r, {
-      position: [x, y, z], turn: boulderTurn(basis), type: rockArchetypeFromSeed(seed, group), flags: CONTINUUM_STRETCHED | CONTINUUM_GROUNDED,
+      position: [x, y, z], turn: boulderTurn(basis), type: pickArchetype(seed, group), flags: CONTINUUM_STRETCHED | CONTINUUM_GROUNDED,
       pose: r, seed: Math.floor(seed * 0xffffffff) >>> 0, identity: seed,
     });
     touch(r);
@@ -1555,6 +1566,10 @@ export function createBoulderContinuum({ device, atlas, programs, view, frame, s
     setWorldOffset(x = 0, z = 0) {
       shiftX = Number.isFinite(x) ? x : 0; shiftZ = Number.isFinite(z) ? z : 0;
       scene.setWorldOffset(shiftX, shiftZ);
+    },
+    setArchetypePool(pool) {
+      archetypePool = Array.isArray(pool) && pool.length ? pool : null;
+      field.setArchetypePool(archetypePool);
     },
     setAim(fall) { scene.setAim(fall); },
     get hasCards() { return scene.hasCards; },

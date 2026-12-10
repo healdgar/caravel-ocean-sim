@@ -1,0 +1,578 @@
+// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
+// Underwater Marine Flora Continuum (corals, kelps, seaweeds, seagrasses — AGENTS.md rules 1-3):
+//   - 16 Forestmodeler-grown physical 3D prototypes (8 species x 2 genetic seeds: staghorn coral, table coral,
+//     brain coral, gorgonian sea fan, giant kelp, bull oarweed, bladderwrack seaweed, turtle seagrass)
+//     baked into one CONTINUUM_ATLAS_VERSION=3 atlas with Nano Banana 3 2K PBR albedo/normal/roughness/translucency.
+//   - 100% GPU seabed placement & Airy wave-orbital surge motion, rendered into BOTH submergedPass (visible through
+//     refracted crystal-clear ocean with caustics from above water!) AND mainPass after ocean.depthPipe (full-res
+//     4x MSAA underwater camera, zero above-water fragment cost via hardware Early-Z!).
+import { requestOnce } from './gpu-program-cache.js';
+import {
+  CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER,
+  continuumFloatWord, continuumRoom, loadContinuumAtlas, packContinuumBody, packContinuumUV,
+} from './continuum-format.js';
+import {
+  createContinuumScene, requestContinuumAtlas, requestContinuumPrograms, requestContinuumView,
+  requestContinuumCapture, continuumCaptureDraw,
+} from './continuum-scene.js';
+import { LAND_SHADOW_FORMAT } from './shadows.js';
+import { continuumGroundView } from './continuum-ground.js';
+import { CASCADES } from './wgsl/common.js';
+import {
+  MARINE_FLORA_POSE, MARINE_FLORA_CFG_BYTES, MARINE_FLORA_STOOD_BYTES,
+  MARINE_FLORA_LAND_BINDINGS, MARINE_FLORA_SPEC, marineFloraStandWGSL,
+} from './wgsl/marine-flora.js';
+
+export const MARINE_FLORA_FORMAT = 'waterworld.marine-flora';
+export const MARINE_FLORA_VERSION = CONTINUUM_ATLAS_VERSION;
+
+export const MARINE_FLORA_TYPES = Object.freeze([
+  'staghorn-a', 'staghorn-b',
+  'table-a', 'table-b',
+  'brain-a', 'brain-b',
+  'seafan-a', 'seafan-b',
+  'kelp-a', 'kelp-b',
+  'oarweed-a', 'oarweed-b',
+  'wrack-a', 'wrack-b',
+  'seagrass-a', 'seagrass-b',
+  'knotted-a', 'knotted-b',
+]);
+
+export const MARINE_FLORA_LAYERS = 9;
+export const MARINE_FLORA_GRID = Object.freeze([3, 3]); // 3x3 grid of 512x512 tiles = 1536x1536
+
+// Quoted verbatim so build.mjs discovers, hashes, and publishes all files automatically.
+export const MARINE_FLORA_ASSETS = Object.freeze({
+  'manifest.json': 'assets/marine-flora/manifest.json',
+  'atlas.bin.gz': 'assets/marine-flora/atlas.bin.gz',
+  'marine-albedo.webp': 'assets/marine-flora/marine-albedo.webp',
+  'marine-detail.webp': 'assets/marine-flora/marine-detail.webp',
+});
+
+const MARINE_FLORA_DESKTOP = Object.freeze({ gridSide: 84, cellM: 0.72, maxDist: 46.0, fadeStart: 35.0, capacity: 5120 });
+const MARINE_FLORA_MOBILE = Object.freeze({ gridSide: 56, cellM: 0.90, maxDist: 36.0, fadeStart: 27.0, capacity: 2048 });
+
+const marineUnit = (v, bits) => Math.max(0, Math.min((1 << bits) - 1, Math.round(Math.max(0, Math.min(1, v)) * ((1 << bits) - 1))));
+
+export function packMarineFloraColour(colour, alpha = 1) {
+  const root = colour.map((c) => Math.sqrt(Math.max(0, c)));
+  return (marineUnit(root[0], 8) | (marineUnit(root[1], 8) << 8) | (marineUnit(root[2], 8) << 16) | (marineUnit(alpha, 8) << 24)) >>> 0;
+}
+
+export function packMarineFloraVertex({ colour, along, organ = 3 }) {
+  const high = (marineUnit(along, 8) | ((organ & 7) << 8)) >>> 0;
+  const word = packMarineFloraColour(colour, 1);
+  return { high, word };
+}
+
+export function packMarineFloraBody({ triangles, high, word, uv, wind, farWind, uvLow, uvScale, layer, isRigid, translucency, meanColour }, baked) {
+  const corner = baked.welded.corner;
+  const metaWord = ((layer & 15) | ((isRigid ? 1 : 0) << 8) | (marineUnit(translucency, 8) << 16)) >>> 0;
+  const normUV = (src) => [
+    Math.max(0, Math.min(1, (uv[src * 2] - uvLow[0]) / Math.max(uvScale[0], 1e-4))),
+    Math.max(0, Math.min(1, (uv[src * 2 + 1] - uvLow[1]) / Math.max(uvScale[1], 1e-4))),
+  ];
+  return packContinuumBody({
+    triangles,
+    material: [
+      metaWord,
+      packMarineFloraColour(meanColour, 1),
+      continuumFloatWord(uvLow[0]),
+      continuumFloatWord(uvLow[1]),
+      continuumFloatWord(uvScale[0]),
+      continuumFloatWord(uvScale[1]),
+    ],
+    vertex: (v) => {
+      const src = corner ? corner[v] : v;
+      return { high: high[src], word: word[src] };
+    },
+    streams: {
+      uv: (v) => [packContinuumUV(normUV(corner ? corner[v] : v))],
+      wind: (v) => [wind[corner ? corner[v] : v]],
+    },
+    farStreams: {
+      wind: (i) => [farWind[i]],
+    },
+  }, baked);
+}
+
+export function validateMarineFlora(manifest) {
+  if (manifest?.format !== MARINE_FLORA_FORMAT || manifest.version !== MARINE_FLORA_VERSION) {
+    throw Error('Invalid marine flora manifest: rebake with scripts/prepare-marine-flora.mjs');
+  }
+  const { types, atlas } = manifest;
+  if (!Array.isArray(types) || types.length !== MARINE_FLORA_TYPES.length) {
+    throw Error(`Marine flora needs ${MARINE_FLORA_TYPES.length} prototypes, got ${types?.length}`);
+  }
+  types.forEach((t, id) => {
+    if (t.id !== id || t.name !== MARINE_FLORA_TYPES[id]) throw Error(`Marine flora prototype ${id} mismatch`);
+    if (!(t.clusters > 0) || !(t.chain?.baseTriangles >= 4) || !(t.chain.steps >= 1 && t.chain.steps < CONTINUUM_NEVER)) {
+      throw Error(`Marine flora prototype ${t.name} is incomplete`);
+    }
+    if (!(t.height > 0) || !(t.span > 0)) throw Error(`Marine flora prototype ${t.name} missing height/span`);
+  });
+  if (!(atlas?.words > CONTINUUM_HEADER_WORDS) || atlas.bytes !== atlas.words * 4 || !/^[0-9a-f]{64}$/.test(atlas.sha256 ?? '') || !atlas.gzip?.file) {
+    throw Error('Marine flora atlas metadata is malformed');
+  }
+  return manifest;
+}
+
+export function loadMarineFlora({ assets = MARINE_FLORA_ASSETS, fetchAsset = fetch } = {}) {
+  return loadContinuumAtlas({ assets, validate: validateMarineFlora, label: 'marine flora', fetchAsset });
+}
+
+export function requestMarineFloraAtlas(device) {
+  return requestContinuumAtlas(device, 'marine flora', () => loadMarineFlora());
+}
+
+// 100% GPU WebKit/iOS-safe 4x2 tile-grid slicer & linear-space mipmap generator (zero Canvas2D premultiplication!).
+// Unpacks [128..255] safe-alpha translucency & roughness back to [0..1] and converts sRGB albedo -> rgba16float linear.
+const MARINE_SURFACE_INIT_WGSL = /* wgsl */ `
+@group(0) @binding(0) var marineInitAlbedo: texture_2d<f32>;
+@group(0) @binding(1) var marineInitDetail: texture_2d<f32>;
+@group(0) @binding(2) var marineInitColourOut: texture_storage_2d_array<rgba16float, write>;
+@group(0) @binding(3) var marineInitDetailOut: texture_storage_2d_array<rgba8unorm, write>;
+@group(0) @binding(4) var<uniform> marineInitParams: vec4u;
+fn marineSrgbToLin(c: vec3f) -> vec3f {
+  return select(pow((c + vec3f(0.055)) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+}
+fn marineUnpackSafeAlpha(a: f32) -> f32 {
+  return clamp((a - 128.0 / 255.0) * (255.0 / 127.0), 0.0, 1.0);
+}
+@compute @workgroup_size(8, 8, 1) fn marineSurfaceInit(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(marineInitColourOut);
+  if (any(id.xy >= size) || id.z >= marineInitParams.w) { return; }
+  let cols = max(marineInitParams.x, 1u);
+  let tile = i32(marineInitParams.y);
+  let step = max(i32(marineInitParams.z), 1);
+  let layer = i32(id.z);
+  let origin = vec2i((layer % i32(cols)) * tile, (layer / i32(cols)) * tile);
+  let base = origin + vec2i(id.xy) * step;
+  let hi = origin + vec2i(tile - 1);
+  var colSum = vec4f(0.0);
+  var nrmSum = vec3f(0.0);
+  var rghSum = 0.0;
+  for (var dy = 0; dy < step; dy++) {
+    for (var dx = 0; dx < step; dx++) {
+      let q = min(base + vec2i(dx, dy), hi);
+      let c = textureLoad(marineInitAlbedo, q, 0);
+      let d = textureLoad(marineInitDetail, q, 0);
+      colSum += vec4f(marineSrgbToLin(c.rgb), marineUnpackSafeAlpha(c.a));
+      nrmSum += normalize(d.xyz * 2.0 - 1.0);
+      rghSum += marineUnpackSafeAlpha(d.a);
+    }
+  }
+  let inv = 1.0 / f32(step * step);
+  let nAvg = normalize(nrmSum + vec3f(0.0, 0.0, 1e-4));
+  textureStore(marineInitColourOut, vec2i(id.xy), layer, colSum * inv);
+  textureStore(marineInitDetailOut, vec2i(id.xy), layer, vec4f((nAvg * 127.0 + vec3f(128.0)) / 255.0, rghSum * inv));
+}
+`;
+
+const MARINE_SURFACE_MIPS_WGSL = /* wgsl */ `
+@group(0) @binding(0) var marineMipAlbedo: texture_2d_array<f32>;
+@group(0) @binding(1) var marineMipDetail: texture_2d_array<f32>;
+@group(0) @binding(2) var marineMipColourOut: texture_storage_2d_array<rgba16float, write>;
+@group(0) @binding(3) var marineMipDetailOut: texture_storage_2d_array<rgba8unorm, write>;
+@compute @workgroup_size(8, 8, 1) fn marineSurfaceMips(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(marineMipColourOut);
+  if (any(id.xy >= size) || id.z >= textureNumLayers(marineMipColourOut)) { return; }
+  let edge = vec2i(textureDimensions(marineMipAlbedo)) - 1;
+  let p = vec2i(id.xy) * 2;
+  let layer = i32(id.z);
+  var col = vec4f(0.0);
+  var nrm = vec3f(0.0);
+  var rgh = 0.0;
+  for (var y = 0; y < 2; y++) {
+    for (var x = 0; x < 2; x++) {
+      let q = min(p + vec2i(x, y), edge);
+      col += textureLoad(marineMipAlbedo, q, layer, 0);
+      let d = textureLoad(marineMipDetail, q, layer, 0);
+      nrm += d.xyz * (255.0 / 127.0) - vec3f(128.0 / 127.0);
+      rgh += d.a;
+    }
+  }
+  let nAvg = normalize(nrm + vec3f(0.0, 0.0, 1e-4));
+  textureStore(marineMipColourOut, vec2i(id.xy), layer, col * 0.25);
+  textureStore(marineMipDetailOut, vec2i(id.xy), layer, vec4f((nAvg * 127.0 + vec3f(128.0)) / 255.0, rgh * 0.25));
+}
+`;
+
+export function requestMarineFloraTextures(device, shader, isMobile = false) {
+  return requestOnce(device, isMobile ? 'marine flora PBR textures mobile' : 'marine flora PBR textures', async () => {
+    const [cols, rows] = MARINE_FLORA_GRID;
+    const decodeBitmap = async (url) => {
+      const res = await fetch(url);
+      if (!res.ok) throw Error(`Failed to fetch ${url} (${res.status})`);
+      const blob = await res.blob();
+      try {
+        return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+      } catch {
+        return await createImageBitmap(blob);
+      }
+    };
+    const [initPipe, mipPipe, albBmp, detBmp] = await Promise.all([
+      shader(MARINE_SURFACE_INIT_WGSL, 'marine flora surface init').then((module) => (
+        device.createComputePipelineAsync({ label: 'marine surface init', layout: 'auto', compute: { module, entryPoint: 'marineSurfaceInit' } })
+      )),
+      shader(MARINE_SURFACE_MIPS_WGSL, 'marine flora surface mipmaps').then((module) => (
+        device.createComputePipelineAsync({ label: 'marine surface mips', layout: 'auto', compute: { module, entryPoint: 'marineSurfaceMips' } })
+      )),
+      decodeBitmap(MARINE_FLORA_ASSETS['marine-albedo.webp']),
+      decodeBitmap(MARINE_FLORA_ASSETS['marine-detail.webp']),
+    ]);
+
+    const tileSize = Math.floor(albBmp.width / cols);
+    const step = isMobile && tileSize >= 256 ? 2 : 1;
+    const outSize = tileSize / step;
+    const levels = 1 + Math.floor(Math.log2(outSize));
+    const T = GPUTextureUsage;
+    const B = GPUBufferUsage;
+    const rawAlb = device.createTexture({ label: 'marine raw albedo', size: [albBmp.width, albBmp.height], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+    const rawDet = device.createTexture({ label: 'marine raw detail', size: [detBmp.width, detBmp.height], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+    device.queue.copyExternalImageToTexture({ source: albBmp }, { texture: rawAlb }, [albBmp.width, albBmp.height]);
+    device.queue.copyExternalImageToTexture({ source: detBmp }, { texture: rawDet }, [detBmp.width, detBmp.height]);
+    albBmp.close?.();
+    detBmp.close?.();
+
+    const paramsBuf = device.createBuffer({ label: 'marine init params', size: 16, usage: B.UNIFORM | B.COPY_DST });
+    device.queue.writeBuffer(paramsBuf, 0, new Uint32Array([cols, tileSize, step, MARINE_FLORA_LAYERS]));
+
+    const albedoTex = device.createTexture({ label: 'marine flora albedo', size: [outSize, outSize, MARINE_FLORA_LAYERS], format: 'rgba16float', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
+    const detailTex = device.createTexture({ label: 'marine flora detail', size: [outSize, outSize, MARINE_FLORA_LAYERS], format: 'rgba8unorm', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
+    const mipView = (tex, level) => tex.createView({ dimension: '2d-array', baseMipLevel: level, mipLevelCount: 1 });
+
+    const encoder = device.createCommandEncoder({ label: 'marine flora surface mips' });
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(initPipe);
+    pass.setBindGroup(0, device.createBindGroup({
+      layout: initPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: rawAlb.createView() },
+        { binding: 1, resource: rawDet.createView() },
+        { binding: 2, resource: mipView(albedoTex, 0) },
+        { binding: 3, resource: mipView(detailTex, 0) },
+        { binding: 4, resource: { buffer: paramsBuf } },
+      ],
+    }));
+    pass.dispatchWorkgroups(Math.ceil(outSize / 8), Math.ceil(outSize / 8), MARINE_FLORA_LAYERS);
+    pass.setPipeline(mipPipe);
+    for (let level = 1; level < levels; level++) {
+      pass.setBindGroup(0, device.createBindGroup({
+        layout: mipPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: mipView(albedoTex, level - 1) },
+          { binding: 1, resource: mipView(detailTex, level - 1) },
+          { binding: 2, resource: mipView(albedoTex, level) },
+          { binding: 3, resource: mipView(detailTex, level) },
+        ],
+      }));
+      const w = Math.max(1, outSize >> level);
+      pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(w / 8), MARINE_FLORA_LAYERS);
+    }
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    device.queue.onSubmittedWorkDone().finally(() => {
+      rawAlb.destroy();
+      rawDet.destroy();
+      paramsBuf.destroy();
+    });
+
+    const repeatSampler = device.createSampler({
+      label: 'marine flora repeat sampler',
+      addressModeU: 'repeat',
+      addressModeV: 'repeat',
+      magFilter: 'linear',
+      minFilter: 'linear',
+      mipmapFilter: 'linear',
+      maxAnisotropy: 4,
+    });
+    return {
+      albedoTex,
+      detailTex,
+      albedoView: albedoTex.createView({ dimension: '2d-array' }),
+      detailView: detailTex.createView({ dimension: '2d-array' }),
+      repeatSampler,
+    };
+  });
+}
+
+export function requestMarineFloraStandPrograms(device, shader) {
+  return requestOnce(device, 'marine flora stand', async () => {
+    const C = GPUShaderStage.COMPUTE;
+    const buf = (binding, type) => ({ binding, visibility: C, buffer: { type } });
+    const tex = (binding, sampleType, viewDimension = '2d') => ({ binding, visibility: C, texture: { sampleType, viewDimension } });
+    const samp = (binding, type = 'filtering') => ({ binding, visibility: C, sampler: { type } });
+    const resetLayout = device.createBindGroupLayout({
+      label: 'marine flora reset',
+      entries: [buf(11, 'storage')],
+    });
+    const standLayout = device.createBindGroupLayout({
+      label: 'marine flora stand',
+      entries: [
+        buf(0, 'uniform'), buf(1, 'uniform'), tex(2, 'unfilterable-float'),
+        buf(3, 'uniform'), buf(4, 'read-only-storage'),
+        tex(5, 'float'), samp(6), tex(7, 'unfilterable-float', '2d-array'),
+        buf(8, 'uniform'), buf(9, 'storage'), buf(10, 'storage'), buf(11, 'storage'),
+        tex(12, 'float', '2d-array'), samp(13), tex(14, 'float'),
+      ],
+    });
+    const module = await shader(marineFloraStandWGSL(), 'marine flora stand');
+    const reset = await device.createComputePipelineAsync({
+      label: 'marine flora reset',
+      layout: device.createPipelineLayout({ label: 'marine flora reset', bindGroupLayouts: [resetLayout] }),
+      compute: { module, entryPoint: 'marineFloraReset' },
+    });
+    const stand = await device.createComputePipelineAsync({
+      label: 'marine flora stand',
+      layout: device.createPipelineLayout({ label: 'marine flora stand', bindGroupLayouts: [standLayout] }),
+      compute: { module, entryPoint: 'marineFloraStand' },
+    });
+    return { resetLayout, standLayout, reset, stand };
+  });
+}
+
+// Runtime GPU underwater marine flora continuum manager owned by terrain.js.
+export async function createMarineFlora({
+  device,
+  shader,
+  landUBO,
+  elevationView,
+  nearDomain,
+  nearElevation,
+  coastalField = null,
+  oceanBridge = null,
+  rockyShoreMask = null,
+  rockyShoreSize = 0,
+  resources,
+  clouds,
+  waterOptics = null,
+  format = 'rgba16float',
+  samples = 4,
+  shadowFormat = LAND_SHADOW_FORMAT,
+  isMobile = false,
+}) {
+  const [atlas, textures] = await Promise.all([
+    requestMarineFloraAtlas(device),
+    requestMarineFloraTextures(device, shader, isMobile),
+  ]);
+  const pages = atlas.pages.length;
+  const resolvedWO = await Promise.resolve(waterOptics).catch(() => null);
+  const [programs, view, standPrograms, capture] = await Promise.all([
+    requestContinuumPrograms({ device, shader, shadowFormat, pages }),
+    requestContinuumView({ device, shader, material: MARINE_FLORA_SPEC, format, samples, shadowFormat, pages }),
+    requestMarineFloraStandPrograms(device, shader),
+    resolvedWO?.captureComposed ? requestContinuumCapture(resolvedWO, MARINE_FLORA_SPEC, pages).catch((e) => { console.error('marine flora capture', e); return null; }) : Promise.resolve(null),
+  ]);
+
+  const preset = isMobile ? MARINE_FLORA_MOBILE : MARINE_FLORA_DESKTOP;
+  const { capacity, gridSide, cellM, maxDist, fadeStart } = preset;
+  const typeCounts = Array.from({ length: atlas.types.length }, () => Math.ceil(capacity / atlas.types.length));
+  const { room } = continuumRoom(atlas.types, typeCounts);
+
+  const land0 = new Map(resources);
+  const frame = land0.get(0)?.buffer;
+  const shadowUniform = land0.get(19)?.buffer;
+  if (!frame || !shadowUniform) throw Error('Marine flora requires frame & landShadow uniforms');
+
+  const B = GPUBufferUsage;
+  const mkBuf = (label, size, usage, data = null) => {
+    const b = device.createBuffer({ label, size: Math.max(16, size), usage });
+    if (data?.byteLength) device.queue.writeBuffer(b, 0, data);
+    return b;
+  };
+
+  // 1x1 fallback shelter, sea displacement & rockyShoreMask textures if not attached yet
+  const fbShelter = device.createTexture({ label: 'marine flora fallback shelter', size: [1, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const fbShelterView = fbShelter.createView();
+  const fbSeaDisp = device.createTexture({ label: 'marine flora fallback sea disp', size: [1, 1, CASCADES], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const fbSeaDispView = fbSeaDisp.createView({ dimension: '2d-array' });
+  const fbRocky = device.createTexture({ label: 'marine flora fallback rocky shore', size: [1, 1], format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: fbRocky }, new Uint8Array([0]), { bytesPerRow: 1 }, [1, 1]);
+  const fbRockyView = fbRocky.createView();
+  const fbSamp = device.createSampler({ label: 'marine flora fallback samp', magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
+  let destroyed = false;
+  let rockyTex = null;
+  let rockyView = fbRockyView;
+  let hasRockyMask = false;
+  function uploadRockyShore(mask, side) {
+    if (destroyed) return;
+    if (mask?.byteLength && side > 0 && mask.byteLength >= side * side) {
+      if (!rockyTex || rockyTex.width !== side || rockyTex.height !== side) {
+        rockyTex?.destroy();
+        rockyTex = device.createTexture({ label: 'marine flora rocky shore mask', size: [side, side], format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+        rockyView = rockyTex.createView();
+      }
+      device.queue.writeTexture({ texture: rockyTex }, mask, { bytesPerRow: side }, [side, side]);
+      hasRockyMask = true;
+    } else {
+      rockyView = fbRockyView;
+      hasRockyMask = false;
+    }
+  }
+  uploadRockyShore(rockyShoreMask, rockyShoreSize);
+
+  const scene = createContinuumScene({
+    device,
+    atlas,
+    programs,
+    capacity,
+    room,
+    view,
+    poseRoom: capacity * MARINE_FLORA_POSE,
+    frame,
+    shadowUniform,
+    samples,
+    label: 'marine flora',
+    written: true,
+    profile: 'marineFlora',
+  });
+  scene.setCount(capacity);
+  scene.setShadows(false);
+
+  const stoodBuf = mkBuf('marine flora stood', MARINE_FLORA_STOOD_BYTES, B.STORAGE | B.COPY_SRC | B.INDIRECT);
+  const cfgData = new ArrayBuffer(MARINE_FLORA_CFG_BYTES);
+  const cfgF = new Float32Array(cfgData), cfgU = new Uint32Array(cfgData);
+  const countsFlags = () => (oceanBridge?.dispView ? 1 : 0) | (hasRockyMask ? 2 : 0);
+  cfgF.set([cellM, gridSide * 0.5, maxDist, fadeStart], 0);
+  cfgU.set([capacity, gridSide, coastalField ? 1 : 0, countsFlags()], 4);
+  const win = coastalField?.window ?? [0, 0, 6144, 0.5];
+  cfgF.set([win[0], win[1], win[2], win[3]], 8);
+  for (let i = 0; i < Math.min(20, atlas.manifest.types.length); i++) {
+    cfgF[12 + i] = atlas.manifest.types[i].height ?? 0.5;
+    cfgF[32 + i] = atlas.manifest.types[i].span ?? 0.8;
+    cfgF[52 + i] = atlas.manifest.types[i].swayScale ?? 0.0;
+  }
+  const cfgBuf = mkBuf('marine flora cfg', MARINE_FLORA_CFG_BYTES, B.UNIFORM | B.COPY_DST, new Uint8Array(cfgData));
+
+  const resetGroup = device.createBindGroup({
+    label: 'marine flora reset',
+    layout: standPrograms.resetLayout,
+    entries: [{ binding: 11, resource: { buffer: stoodBuf } }],
+  });
+
+  const cloudGroup = clouds.bindVolume(view.pipeline, 'shadow');
+  const cloudBinder = { bind: (pipeline) => clouds.bindVolume(pipeline, 'shadow') };
+
+  let curResources = resources;
+  let curLandUBO = landUBO;
+  let curElevationView = elevationView;
+  let curNearDomain = nearDomain;
+  let curNearElevation = nearElevation;
+  let curCoastal = coastalField;
+  let standGroup = null;
+  let sceneGroup = null;
+  let underDraw = null;
+
+  function buildGroups() {
+    if (destroyed || !curElevationView || !curLandUBO) return;
+    const land = new Map(curResources);
+    standGroup = device.createBindGroup({
+      label: 'marine flora stand',
+      layout: standPrograms.standLayout,
+      entries: [
+        { binding: 0, resource: land.get(0) },
+        { binding: 1, resource: { buffer: curLandUBO } },
+        { binding: 2, resource: curElevationView },
+        { binding: 3, resource: { buffer: curNearDomain } },
+        { binding: 4, resource: { buffer: curNearElevation } },
+        { binding: 5, resource: curCoastal?.shelterView ?? fbShelterView },
+        { binding: 6, resource: curCoastal?.sampler ?? fbSamp },
+        { binding: 7, resource: continuumGroundView(device) },
+        { binding: 8, resource: { buffer: cfgBuf } },
+        { binding: 9, resource: { buffer: scene.records } },
+        { binding: 10, resource: { buffer: scene.poses } },
+        { binding: 11, resource: { buffer: stoodBuf } },
+        { binding: 12, resource: oceanBridge?.dispView ?? fbSeaDispView },
+        { binding: 13, resource: oceanBridge?.simSampler ?? fbSamp },
+        { binding: 14, resource: rockyView },
+      ],
+    });
+
+    const ownView = new Map([
+      [10, textures.albedoView],
+      [11, textures.detailView],
+      [12, textures.repeatSampler],
+    ]);
+    const viewEntries = [...MARINE_FLORA_LAND_BINDINGS, 10, 11, 12].map((b) => ({
+      binding: b,
+      resource: ownView.get(b) ?? land.get(b),
+    }));
+    sceneGroup = device.createBindGroup({
+      label: 'marine flora view',
+      layout: view.pipeline.getBindGroupLayout(0),
+      entries: viewEntries,
+    });
+    underDraw = capture ? continuumCaptureDraw(capture, viewEntries, cloudBinder) : null;
+  }
+  buildGroups();
+
+  const gx = Math.ceil(gridSide / 8), gy = Math.ceil(gridSide / 8);
+
+  return {
+    atlas,
+    scene,
+    stats: {
+      prototypes: atlas.manifest.types.length,
+      atlasBytes: atlas.atlasBytes,
+      capacity,
+      gridSide,
+      maxDist,
+    },
+    rebind({ resources: nextRes, landUBO: nextLand, elevationView: nextElev, nearDomain: nextND, nearElevation: nextNE, coastalField: nextCoast } = {}) {
+      if (nextRes) curResources = nextRes;
+      if (nextLand) curLandUBO = nextLand;
+      if (nextElev) curElevationView = nextElev;
+      if (nextND) curNearDomain = nextND;
+      if (nextNE) curNearElevation = nextNE;
+      if (nextCoast !== undefined) curCoastal = nextCoast;
+      buildGroups();
+    },
+    setRockyShore(mask, side) {
+      uploadRockyShore(mask, side);
+      cfgU[7] = countsFlags();
+      device.queue.writeBuffer(cfgBuf, 16, cfgData, 16, 16);
+      buildGroups();
+    },
+    setWorldOffset(x, z) { scene.setWorldOffset(x, z); },
+    setAim(fall) { scene.setAim(fall); },
+    encode(pass) {
+      if (destroyed || !standGroup) return;
+      if (curCoastal?.window) {
+        const w = curCoastal.window;
+        if (cfgF[8] !== w[0] || cfgF[9] !== w[1] || cfgF[10] !== w[2] || cfgF[11] !== w[3] || cfgU[6] !== 1) {
+          cfgU[6] = 1;
+          cfgF.set([w[0], w[1], w[2], w[3]], 8);
+          device.queue.writeBuffer(cfgBuf, 16, cfgData, 16, 32);
+        }
+      }
+      pass.setPipeline(standPrograms.reset);
+      pass.setBindGroup(0, resetGroup);
+      pass.dispatchWorkgroups(1);
+      pass.setPipeline(standPrograms.stand);
+      pass.setBindGroup(0, standGroup);
+      pass.dispatchWorkgroups(gx, gy);
+      scene.encode(pass, { buffer: stoodBuf });
+    },
+    draw(pass) {
+      if (destroyed || !sceneGroup) return;
+      scene.draw(pass, sceneGroup, cloudGroup);
+    },
+    drawSubmerged(pass, above = false) {
+      // Strictly submerged benthic flora: skip above-water Snell window pass cleanly!
+      if (destroyed || above || !underDraw) return;
+      underDraw.draw(pass, [scene], false);
+    },
+    continuumDraws() { return destroyed ? [] : scene.continuumDraws(); },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      scene.destroy();
+      fbShelter.destroy();
+      fbSeaDisp.destroy();
+      fbRocky.destroy();
+      rockyTex?.destroy();
+      for (const b of [stoodBuf, cfgBuf]) b.destroy();
+    },
+  };
+}

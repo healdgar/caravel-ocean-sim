@@ -73,7 +73,7 @@ import { islandCoordinates } from './terrain-model.js';
 import { greatCircleKm } from './voyage/ocean-climate.js';
 import { createGPUProfiler, createFrameStages } from './profiler.js';
 import { createWorldDebugUI } from './debug-world.js';
-import { deepSeaColour } from './sea-colour.js';
+import { deepSeaColour, coastalCdom, seaSubsurfaceColour } from './sea-colour.js';
 import { measureIsolatedGPUStage } from './gpu-benchmark.js';
 import { createAdaptiveResolution, createAdaptivePolygons, POLYGON_COMFORT } from './resolution.js';
 import { continuumPixelError, setContinuumPixelError, aimContinuumPixelError, stepContinuumPixelError } from './continuum-core.js';
@@ -2926,20 +2926,29 @@ async function main() {
     f[72] = P.haze; f[73] = Math.max(cam.y, 10) * 0.001;
     const strike=weather.strike,dx=strike?strike.x-cam.x:0,dz=strike?strike.z-cam.z:1,range=Math.hypot(dx,dz)||1;
     f[74]=dx/range;f[75]=dz/range;
-    // deep water body scatter colour for this latitude, unresolved slope variance
-    const seaColour=deepSeaColour(seaLatitude());
-    f[76] = seaColour[0] * P.turbidity; f[77] = seaColour[1] * P.turbidity; f[78] = seaColour[2] * P.turbidity;
+    // deep water body scatter colour for this latitude & bio-optical CDOM load, unresolved slope variance
+    const seaLat = seaLatitude();
+    const coastArchetype = terrain?.coastalArchetype ?? '';
+    const seaColour = deepSeaColour(seaLat);
+    const seaCdom = terrain?.cdom ?? coastalCdom(seaLat, coastArchetype);
+    const sssCol = seaSubsurfaceColour(seaLat, coastArchetype);
+    const cdomBlueDamp = Math.exp(-seaCdom * 0.62);
+    const cdomGreenDamp = Math.exp(-seaCdom * 0.16);
+    const cdomRedLift = 1 + seaCdom * 0.22;
+    f[76] = seaColour[0] * P.turbidity * cdomRedLift;
+    f[77] = seaColour[1] * P.turbidity * cdomGreenDamp;
+    f[78] = seaColour[2] * P.turbidity * cdomBlueDamp;
     // Rain's rings and splashes roughen the sea below what the cascades resolve, and its glitter spreads and dulls.
     f[79] = 0.0024 * (1 + 1.5 * weather.falling);
-    f[80] = 0.030; f[81] = 0.105; f[82] = 0.100; f[83] = 2.6;
+    f[80] = sssCol[0]; f[81] = sssCol[1]; f[82] = sssCol[2]; f[83] = Math.max(1.75, 2.6 - seaCdom * 0.65);
     f[84] = 0.45; f[85] = 1.0; f[86] = Math.min(1,P.foam);
     f[88] = (5.802e-3 + 4.40e-3 * P.haze) * 1e-3;
     f[89] = (13.558e-3 + 4.40e-3 * P.haze) * 1e-3;
     f[90] = (33.1e-3 + 4.40e-3 * P.haze) * 1e-3;
     f[91] = 3.2e-5;
     f[92]=weather.intensity;f[93]=weather.type;f[94]=weather.flash;f[95]=weather.time;
-    // What the rain has left on what it falls on (js/wgsl/rain-surface.js).
-    f[FRAME_WEATHER]=weather.film;f[FRAME_WEATHER+1]=weather.pool;f[FRAME_WEATHER+2]=weather.falling;f[FRAME_WEATHER+3]=0;
+    // What the rain has left on what it falls on (js/wgsl/rain-surface.js), plus coastal CDOM bio-optical load in .w.
+    f[FRAME_WEATHER]=weather.film;f[FRAME_WEATHER+1]=weather.pool;f[FRAME_WEATHER+2]=weather.falling;f[FRAME_WEATHER+3]=seaCdom;
     // The snow lying at each of the pack's heights, m, and its surface: how fresh, how wet, the air at sea level, °C,
     // and the snow falling, mm of water an hour (js/wgsl/celestial.js FRAME_SNOW).
     for(let k=0;k<4;k++)f[FRAME_SNOW+k]=snowCover.bands[k].depth;

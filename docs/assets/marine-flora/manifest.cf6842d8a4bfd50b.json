@@ -1,0 +1,395 @@
+{
+  "format": "waterworld.marine-flora",
+  "version": 3,
+  "generator": "forestmodeler:gardenplans.marine + scripts/prepare-marine-flora.mjs",
+  "atlas": {
+    "words": 1405672,
+    "bytes": 5622688,
+    "sha256": "2282e05181ea1f72f2b7806174334f97d8dbe8d518ff4dadb242b127d784a707",
+    "gzip": {
+      "file": "atlas.bin.gz",
+      "bytes": 2465927,
+      "sha256": "50ec64b2e6ad30b6cfb0c99dfd86de278d4f14daf9fc8c9e062e5c17135f7296"
+    }
+  },
+  "types": [
+    {
+      "id": 0,
+      "name": "staghorn-a",
+      "species": "staghorn_coral",
+      "speciesName": "AcroporaCervicornis",
+      "layer": 0,
+      "isRigid": true,
+      "triangles": 3900,
+      "clusters": 62,
+      "height": 0.9431,
+      "span": 1.2449,
+      "swayScale": 0,
+      "translucency": 0.06,
+      "minDepthM": 0.8,
+      "maxDepthM": 22,
+      "substrateRock": 0.95,
+      "chain": {
+        "baseTriangles": 3830,
+        "steps": 1898
+      }
+    },
+    {
+      "id": 1,
+      "name": "staghorn-b",
+      "species": "staghorn_coral",
+      "speciesName": "AcroporaCervicornis",
+      "layer": 0,
+      "isRigid": true,
+      "triangles": 3900,
+      "clusters": 64,
+      "height": 0.9807,
+      "span": 1.1332,
+      "swayScale": 0,
+      "translucency": 0.06,
+      "minDepthM": 0.8,
+      "maxDepthM": 22,
+      "substrateRock": 0.95,
+      "chain": {
+        "baseTriangles": 3392,
+        "steps": 1691
+      }
+    },
+    {
+      "id": 2,
+      "name": "table-a",
+      "species": "table_coral",
+      "speciesName": "AcroporaHyacinthus",
+      "layer": 1,
+      "isRigid": true,
+      "triangles": 3204,
+      "clusters": 53,
+      "height": 0.4614,
+      "span": 1.8997,
+      "swayScale": 0,
+      "translucency": 0.04,
+      "minDepthM": 1,
+      "maxDepthM": 20,
+      "substrateRock": 0.95,
+      "chain": {
+        "baseTriangles": 1824,
+        "steps": 909
+      }
+    },
+    {
+      "id": 3,
+      "name": "table-b",
+      "species": "table_coral",
+      "speciesName": "AcroporaHyacinthus",
+      "layer": 1,
+      "isRigid": true,
+      "triangles": 3204,
+      "clusters": 53,
+      "height": 0.4282,
+      "span": 1.6458,
+      "swayScale": 0,
+      "translucency": 0.04,
+      "minDepthM": 1,
+      "maxDepthM": 20,
+      "substrateRock": 0.95,
+      "chain": {
+        "baseTriangles": 3812,
+        "steps": 1903
+      }
+    },
+    {
+      "id": 4,
+      "name": "brain-a",
+      "species": "brain_coral",
+      "speciesName": "DiploriaLabyrinthiformis",
+      "layer": 2,
+      "isRigid": true,
+      "triangles": 5040,
+      "clusters": 81,
+      "height": 0.3262,
+      "span": 1.2746,
+      "swayScale": 0,
+      "translucency": 0.02,
+      "minDepthM": 0.8,
+      "maxDepthM": 24,
+      "substrateRock": 0.92,
+      "chain": {
+        "baseTriangles": 1394,
+        "steps": 694
+      }
+    },
+    {
+      "id": 5,
+      "name": "brain-b",
+      "species": "brain_coral",
+      "speciesName": "DiploriaLabyrinthiformis",
+      "layer": 2,
+      "isRigid": true,
+      "triangles": 5040,
+      "clusters": 81,
+      "height": 0.3243,
+      "span": 1.2753,
+      "swayScale": 0,
+      "translucency": 0.02,
+      "minDepthM": 0.8,
+      "maxDepthM": 24,
+      "substrateRock": 0.92,
+      "chain": {
+        "baseTriangles": 3912,
+        "steps": 1953
+      }
+    },
+    {
+      "id": 6,
+      "name": "seafan-a",
+      "species": "sea_fan",
+      "speciesName": "GorgoniaVentalina",
+      "layer": 3,
+      "isRigid": false,
+      "triangles": 2811,
+      "clusters": 48,
+      "height": 0.9322,
+      "span": 1.2382,
+      "swayScale": 0.1473,
+      "translucency": 0.18,
+      "minDepthM": 1.2,
+      "maxDepthM": 24,
+      "substrateRock": 0.94,
+      "chain": {
+        "baseTriangles": 912,
+        "steps": 421
+      }
+    },
+    {
+      "id": 7,
+      "name": "seafan-b",
+      "species": "sea_fan",
+      "speciesName": "GorgoniaVentalina",
+      "layer": 3,
+      "isRigid": false,
+      "triangles": 2779,
+      "clusters": 48,
+      "height": 0.9478,
+      "span": 1.4703,
+      "swayScale": 0.1488,
+      "translucency": 0.18,
+      "minDepthM": 1.2,
+      "maxDepthM": 24,
+      "substrateRock": 0.94,
+      "chain": {
+        "baseTriangles": 1032,
+        "steps": 466
+      }
+    },
+    {
+      "id": 8,
+      "name": "kelp-a",
+      "species": "giant_kelp",
+      "speciesName": "MacrocystisPyrifera",
+      "layer": 4,
+      "isRigid": false,
+      "triangles": 6744,
+      "clusters": 118,
+      "height": 4.6315,
+      "span": 2.1371,
+      "swayScale": 0.55,
+      "translucency": 0.82,
+      "minDepthM": 1.8,
+      "maxDepthM": 26,
+      "substrateRock": 0.9,
+      "chain": {
+        "baseTriangles": 2522,
+        "steps": 1258
+      }
+    },
+    {
+      "id": 9,
+      "name": "kelp-b",
+      "species": "giant_kelp",
+      "speciesName": "MacrocystisPyrifera",
+      "layer": 4,
+      "isRigid": false,
+      "triangles": 6732,
+      "clusters": 119,
+      "height": 4.3115,
+      "span": 2.3148,
+      "swayScale": 0.55,
+      "translucency": 0.82,
+      "minDepthM": 1.8,
+      "maxDepthM": 26,
+      "substrateRock": 0.9,
+      "chain": {
+        "baseTriangles": 2874,
+        "steps": 1431
+      }
+    },
+    {
+      "id": 10,
+      "name": "oarweed-a",
+      "species": "bull_oarweed",
+      "speciesName": "LaminariaDigitata",
+      "layer": 5,
+      "isRigid": false,
+      "triangles": 1362,
+      "clusters": 23,
+      "height": 2.1499,
+      "span": 2.594,
+      "swayScale": 0.62,
+      "translucency": 0.68,
+      "minDepthM": 0.8,
+      "maxDepthM": 16,
+      "substrateRock": 0.92,
+      "chain": {
+        "baseTriangles": 3146,
+        "steps": 1568
+      }
+    },
+    {
+      "id": 11,
+      "name": "oarweed-b",
+      "species": "bull_oarweed",
+      "speciesName": "LaminariaDigitata",
+      "layer": 5,
+      "isRigid": false,
+      "triangles": 1362,
+      "clusters": 23,
+      "height": 2.2633,
+      "span": 2.1374,
+      "swayScale": 0.62,
+      "translucency": 0.68,
+      "minDepthM": 0.8,
+      "maxDepthM": 16,
+      "substrateRock": 0.92,
+      "chain": {
+        "baseTriangles": 2934,
+        "steps": 1456
+      }
+    },
+    {
+      "id": 12,
+      "name": "wrack-a",
+      "species": "bladderwrack",
+      "speciesName": "FucusVesiculosus",
+      "layer": 6,
+      "isRigid": false,
+      "triangles": 2134,
+      "clusters": 42,
+      "height": 0.7294,
+      "span": 0.8388,
+      "swayScale": 0.3007,
+      "translucency": 0.72,
+      "minDepthM": 0.3,
+      "maxDepthM": 6.5,
+      "substrateRock": 0.88,
+      "chain": {
+        "baseTriangles": 1180,
+        "steps": 587
+      }
+    },
+    {
+      "id": 13,
+      "name": "wrack-b",
+      "species": "bladderwrack",
+      "speciesName": "FucusVesiculosus",
+      "layer": 6,
+      "isRigid": false,
+      "triangles": 2134,
+      "clusters": 43,
+      "height": 0.6668,
+      "span": 0.8142,
+      "swayScale": 0.286,
+      "translucency": 0.72,
+      "minDepthM": 0.3,
+      "maxDepthM": 6.5,
+      "substrateRock": 0.88,
+      "chain": {
+        "baseTriangles": 1280,
+        "steps": 637
+      }
+    },
+    {
+      "id": 14,
+      "name": "seagrass-a",
+      "species": "turtle_seagrass",
+      "speciesName": "ThalassiaTestudinum",
+      "layer": 7,
+      "isRigid": false,
+      "triangles": 2880,
+      "clusters": 52,
+      "height": 0.6533,
+      "span": 0.9375,
+      "swayScale": 0.3536,
+      "translucency": 0.78,
+      "minDepthM": 0.4,
+      "maxDepthM": 11,
+      "substrateRock": 0.1,
+      "chain": {
+        "baseTriangles": 2168,
+        "steps": 1081
+      }
+    },
+    {
+      "id": 15,
+      "name": "seagrass-b",
+      "species": "turtle_seagrass",
+      "speciesName": "ThalassiaTestudinum",
+      "layer": 7,
+      "isRigid": false,
+      "triangles": 2880,
+      "clusters": 52,
+      "height": 0.5958,
+      "span": 1.0281,
+      "swayScale": 0.3368,
+      "translucency": 0.78,
+      "minDepthM": 0.4,
+      "maxDepthM": 11,
+      "substrateRock": 0.1,
+      "chain": {
+        "baseTriangles": 2042,
+        "steps": 1016
+      }
+    },
+    {
+      "id": 16,
+      "name": "knotted-a",
+      "species": "knotted_wrack",
+      "speciesName": "AscophyllumNodosum",
+      "layer": 8,
+      "isRigid": false,
+      "triangles": 13830,
+      "clusters": 257,
+      "height": 0.9682,
+      "span": 1.0697,
+      "swayScale": 0.4663,
+      "translucency": 0.58,
+      "minDepthM": 0,
+      "maxDepthM": 3.2,
+      "substrateRock": 0.98,
+      "chain": {
+        "baseTriangles": 2386,
+        "steps": 1179
+      }
+    },
+    {
+      "id": 17,
+      "name": "knotted-b",
+      "species": "knotted_wrack",
+      "speciesName": "AscophyllumNodosum",
+      "layer": 8,
+      "isRigid": false,
+      "triangles": 13830,
+      "clusters": 256,
+      "height": 0.9395,
+      "span": 1.1325,
+      "swayScale": 0.4575,
+      "translucency": 0.58,
+      "minDepthM": 0,
+      "maxDepthM": 3.2,
+      "substrateRock": 0.98,
+      "chain": {
+        "baseTriangles": 2956,
+        "steps": 1473
+      }
+    }
+  ]
+}

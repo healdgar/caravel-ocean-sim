@@ -265,7 +265,7 @@ export function buildMeadowCoverMap({
   const step = span / size, invStep = size / span, invSpan = 1 / span;
   const maskSize = region.biomeSize || Math.round(Math.sqrt(biome?.length || 0)) || 512;
   const hasBiome = biome instanceof Uint8Array && biome.length === maskSize * maskSize;
-  const dry = beaches?.drySandMask, swash = beaches?.swashMask;
+  const dry = beaches?.drySandMask, swash = beaches?.swashMask, rockyShore = beaches?.rockyShoreMask;
   const hGridN = region.size || Math.round(Math.sqrt(heights.length));
   const hasFastHeights = hGridN >= 2 && heights.length >= hGridN * hGridN;
   const inside = span * 0.5 - 0.01;
@@ -311,7 +311,8 @@ export function buildMeadowCoverMap({
 
       const dryFade = dry ? 1.0 - smooth01(48, 120, dry[cell]) : 1.0;
       const swashFade = swash ? 1.0 - smooth01(16, 60, swash[cell]) : 1.0;
-      if (dryFade * swashFade <= 0.005) continue;
+      const rockFade = rockyShore ? 1.0 - smooth01(68, 145, rockyShore[cell]) : 1.0;
+      if (dryFade * swashFade * rockFade <= 0.005) continue;
 
       let urbanFade = 1.0;
       if (townLattice >= 2) {

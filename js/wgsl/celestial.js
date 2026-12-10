@@ -18,7 +18,7 @@ export const CELESTIAL_FRAME_WGSL=FRAME_WGSL.replace(/};\s*$/,`
   moonSun:vec4f,       // Moon-to-Sun direction, Lambert disc integral
   celestial:vec4f,     // astronomy enabled, stars, constellations, lunar shadow map
   starRotation:mat4x4f,// J2000 catalogue to local geographic horizon
-  weather:vec4f,       // what the rain leaves: surface film, standing water, rain falling on surfaces, unused
+  weather:vec4f,       // what the rain leaves: surface film, standing water, rain falling on surfaces, coastal CDOM+chlorophyll index
   snowDepth:vec4f,     // the snow lying, m, at 0, 400, 1000 and 2000 m above the sea
   snow:vec4f,          // its surface: fresh (1 new, 0 old), wet, the air at sea level °C, snow falling mm of water an hour
 };`);
@@ -29,6 +29,9 @@ const RAIN_WEATHER_REAL=`fn rainWeather()->vec4f{return F.weather;}`;
 // The snow lying (js/wgsl/snow-surface.js): none where a shader is built without the production Frame.
 export const SNOW_WEATHER_STUB=`fn snowLying()->vec4f{return vec4f(0.0);}\nfn snowSurfaceState()->vec4f{return vec4f(0.0,0.0,10.0,0.0);}`;
 const SNOW_WEATHER_REAL=`fn snowLying()->vec4f{return F.snowDepth;}\nfn snowSurfaceState()->vec4f{return F.snow;}`;
+// Bio-optical CDOM + coastal phytoplankton index (F.weather.w): zero in isolated Case-1 unit tests, live in production.
+export const WATER_BIO_OPTICS_STUB=`fn waterBioCdom()->f32{return 0.0;}`;
+const WATER_BIO_OPTICS_REAL=`fn waterBioCdom()->f32{return max(F.weather.w,0.0);}`;
 
 // No lunar bindings leak into legacy isolated tests. Production replaces this
 // exact block, not heuristic fragments or otherwise unused uniform components.
@@ -111,6 +114,7 @@ export function withCelestialFrame(source){
     source=source.replaceAll(FRAME_WGSL,CELESTIAL_FRAME_WGSL);
     if(source.includes(RAIN_WEATHER_STUB))source=source.replaceAll(RAIN_WEATHER_STUB,RAIN_WEATHER_REAL);
     if(source.includes(SNOW_WEATHER_STUB))source=source.replaceAll(SNOW_WEATHER_STUB,SNOW_WEATHER_REAL);
+    if(source.includes(WATER_BIO_OPTICS_STUB))source=source.replaceAll(WATER_BIO_OPTICS_STUB,WATER_BIO_OPTICS_REAL);
   }
   if(source.includes(CELESTIAL_LIGHT_STUB))source=source.replaceAll(CELESTIAL_LIGHT_STUB,CELESTIAL_LIGHT_REAL);
   return source;

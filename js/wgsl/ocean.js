@@ -376,7 +376,7 @@ ${OCEAN_HULL_MASK}
     let bowThin = smoothstep(0.04, 0.42, wkC.x) * (0.20 + 0.80 * pow(toSun, 2.8)) * exp(-dist / 220.0);
     body += F.sssCol.rgb * mix(waterSun, sunE, 0.65) * (F.sssCol.w * 0.48 * bowThin);
   }
-  ${coast ? 'if (cws.curlPhase > 0.02) { let curlBack = (0.22 + 0.78 * pow(toSun, 2.6)) * cws.curlPhase * exp(-dist / 360.0); body += mix(F.sssCol.rgb, vec3f(0.05, 0.32, 0.28), 0.40) * mix(waterSun, sunE, 0.65) * (F.sssCol.w * 0.58 * curlBack); }' : ''}
+  ${coast ? 'if (cws.curlPhase > 0.02) { let curlBack = (0.22 + 0.78 * pow(toSun, 2.6)) * cws.curlPhase * exp(-dist / 360.0); body += mix(F.sssCol.rgb, vec3f(0.05, 0.32, 0.28), 0.40 * coastalWindow.w) * mix(waterSun, sunE, 0.65) * (F.sssCol.w * 0.58 * curlBack); }' : ''}
 
   // ---- foam ----
   // persistent foam from the world-space clipmaps (near: fine, far: coarse), plus
@@ -408,9 +408,9 @@ ${OCEAN_HULL_MASK}
   let bowCrestCell = smoothstep(0.26, 0.74, wkC.w * 0.85 + max(0.0, wkC.x - 0.14) * 0.90) * smoothstep(0.26, 0.78, pat * 0.60 + bub * 0.40);
   foamMask = max(foamMask, bowCrestCell * 0.80);
   ${coast ? 'let shoreCell = smoothstep(0.24, 0.82, pat * 0.56 + bub * 0.44); foamMask = max(foamMask, shoreBreak * shoreCell * (0.58 + 0.42 * shoreBreak));' : ''}
-  // submerged bubbles brighten and tint the water just beneath foam
+  // submerged bubbles brighten and tint the water just beneath foam (climate-calibrated via F.sssCol)
   body += F.sssCol.rgb * (waterSun * 0.05 + ambient * 0.35) * clamp(cover, 0.0, 1.0);
-  body += vec3f(0.10, 0.32, 0.30) * skyUp * fwl.g * 0.35;
+  body += F.sssCol.rgb * (2.2 * skyUp * fwl.g * 0.35);
   // bubbly brightness variation inside the foam
   let foamAlb = vec3f(0.82, 0.87, 0.92) * (0.78 + 0.3 * bub);
   // diffuse: albedo * (sky irradiance / pi + sun * cos / pi); sky dominates at sunset

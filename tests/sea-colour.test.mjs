@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {deepSeaColour,coastalClarity,coastalTurbidityScale} from '../js/sea-colour.js';
+import {deepSeaColour,coastalClarity,coastalTurbidityScale,coastalCdom,seaSubsurfaceColour} from '../js/sea-colour.js';
 
 const blueOverGreen=([,g,b])=>b/g;
 
@@ -35,4 +35,17 @@ test('clear coasts show the bed through far more water than murky ones',()=>{
   const tropical=coastalTurbidityScale(18,'volcanic-island'),temperate=coastalTurbidityScale(50,'volcanic-island'),estuary=coastalTurbidityScale(18,'estuary-harbor');
   assert.ok(tropical<temperate&&temperate<estuary,`${tropical} ${temperate} ${estuary}`);
   assert.equal(temperate,1);
+});
+
+test('cold northern coasts and estuaries carry CDOM tannins and darker bottle-green subsurface scatter',()=>{
+  assert.equal(coastalCdom(18,'volcanic-island'),0,'clear tropical reefs carry negligible CDOM');
+  const maine=coastalCdom(44.33,'headland-bay');
+  const lisbon=coastalCdom(38.71,'estuary-bay');
+  const tropEstuary=coastalCdom(18,'river-mouth');
+  assert.ok(maine>=0.75&&maine<=1.0,`Downeast Maine CDOM should be high, got ${maine}`);
+  assert.ok(lisbon>maine,`estuaries add extra riverine CDOM/silt: ${lisbon} vs ${maine}`);
+  assert.ok(tropEstuary>=0.85,`tropical river mouths still carry CDOM: ${tropEstuary}`);
+  const sssTrop=seaSubsurfaceColour(18,'volcanic-island');
+  const sssMaine=seaSubsurfaceColour(44.33,'headland-bay');
+  assert.ok(sssMaine[2]<sssTrop[2]*0.5&&sssMaine[1]>sssMaine[2],'Maine wave subsurface scatter shifts to cold bottle-green');
 });

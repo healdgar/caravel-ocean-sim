@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT.
+import { WATER_BIO_OPTICS_STUB } from './celestial.js';
 
-// Shared air/water interface. Coefficients approximate clear blue-green water
-// plus a neutral suspended-particle load; turbidity is an authored parameter.
-export const WATER_OPTICS=/* wgsl */ `
+// Shared air/water interface. Pure water + neutral particulates absorb red before green and blue;
+// Case-2 coastal CDOM (humic tannins) + phytoplankton add steep blue-peaked absorption so cold
+// northern coasts (Maine, Bay of Fundy) and estuaries turn authentic bottle-green / dark slate.
+export const WATER_OPTICS=WATER_BIO_OPTICS_STUB+'\n'+/* wgsl */ `
 const WATER_REFRACTIVE_INDEX:f32=1.333;
 fn waterFresnel(c:f32)->f32 {
   let cosine=clamp(c,0.0,1.0);
@@ -20,9 +22,16 @@ fn waterInteriorFresnel(c:f32)->f32 {
   let parallel=(cosine-WATER_REFRACTIVE_INDEX*transmitted)/max(cosine+WATER_REFRACTIVE_INDEX*transmitted,.000001);
   return clamp(.5*(perpendicular*perpendicular+parallel*parallel),0.0,1.0);
 }
+fn waterExtinctionBio(turbidity:f32,cdom:f32)->vec3f {
+  let t=max(turbidity,0.0);
+  let c=max(cdom,0.0);
+  return vec3f(.20,.065,.035)+t*vec3f(.11,.095,.085)+c*vec3f(.44,.34,1.02);
+}
+fn waterTransmittanceBio(path:f32,turbidity:f32,cdom:f32)->vec3f {
+  return exp(-waterExtinctionBio(turbidity,cdom)*max(path,0.0));
+}
 fn waterTransmittance(path:f32,turbidity:f32)->vec3f {
-  let extinction=vec3f(.20,.065,.035)+max(turbidity,0.0)*vec3f(.11,.095,.085);
-  return exp(-extinction*max(path,0.0));
+  return waterTransmittanceBio(path,turbidity,0.0);
 }
 fn waterRefract(view:vec3f,normal:vec3f)->vec3f {
   let v=normalize(view);var n=normalize(normal);
@@ -154,7 +163,7 @@ fn waterTransmission(world:vec3f,normal:vec3f,body:vec3f)->vec3f {
   if(hit.valid<.5){return body;}
   let edge=min(min(hit.uv.x,1.0-hit.uv.x),min(hit.uv.y,1.0-hit.uv.y));
   let available=smoothstep(0.0,.025,edge);
-  let transmission=waterTransmittance(hit.path,optics.x)*available;
+  let transmission=waterTransmittanceBio(hit.path,optics.x,waterBioCdom())*available;
   return mix(body,hit.source.rgb,transmission);
 }
 `;

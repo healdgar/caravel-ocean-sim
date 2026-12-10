@@ -25,7 +25,7 @@ export function seedVegetation(region,sampleHeight,mask){
 // Authored local ground cover: the rocks lying about the land, drawn by the boulder continuum
 // (js/boulder-continuum.js); its grass is the meadow's (js/meadow-grass.js). Region-resident patch bounds are
 // cheap; a patch's rocks are worked out when it comes into range.
-export const GROUND_COVER=Object.freeze({patchSpan:64,rocksPerPatch:3,maxExtent:5.1});
+export const GROUND_COVER=Object.freeze({patchSpan:64,rocksPerPatch:36,maxExtent:5.2});
 export const ROCK_ARCHETYPES=6;
 export function createGroundCoverPatches(region,sampleHeight,extraHeightBounds=null){
   const span=GROUND_COVER.patchSpan,count=Math.ceil(region.span/span),patches=[];
@@ -38,7 +38,7 @@ export function createGroundCoverPatches(region,sampleHeight,extraHeightBounds=n
       const h=sampleHeight(x+span*u/divisions,z+span*v/divisions);low=Math.min(low,h);high=Math.max(high,h);
     }
     const extra=extraHeightBounds?.(x,z,span);if(extra){low=Math.min(low,extra.low);high=Math.max(high,extra.high);}
-    if(high<1||low>855)continue;
+    if(high<-0.6||low>855)continue;
     const id=patches.length,r=GROUND_COVER.maxExtent;
     patches.push({id,seed:(region.vegetationSeed??47231)^Math.imul(i+1,73856093)^Math.imul(j+1,19349663),x,z,ids:[id],
       centre:[x+span*.5,(low+high)*.5,z+span*.5],radius:Math.hypot(span*.5+r,(high-low)*.5+r,span*.5+r),instances:null});
@@ -50,12 +50,50 @@ export function rockArchetypeFromSeed(seed,group=seed>.5?1:0){
   return Math.max(0,Math.min(ROCK_ARCHETYPES-1,Math.floor((f-Math.floor(f))*ROCK_ARCHETYPES)));
 }
 // A patch's rocks, in two groups by their seed: root x, y, z, radius, height, seed and the ground's slope x, z.
-export function groundCoverInstances(patch,sampleHeight,mayLieAt=null){
+export function groundCoverInstances(patch,sampleHeight,mayLieAt=null,rockinessAt=null){
   if(patch.instances)return patch.instances;
   const rand=random(patch.seed),groups=[[],[]],span=GROUND_COVER.patchSpan;
+  // Quick corner/center check: only spend waterline retries on patches that actually cross the coastal rim (-4..+14 m)
+  const hC=sampleHeight(patch.x+span*.5,patch.z+span*.5);
+  const h00=sampleHeight(patch.x,patch.z),h10=sampleHeight(patch.x+span,patch.z);
+  const h01=sampleHeight(patch.x,patch.z+span),h11=sampleHeight(patch.x+span,patch.z+span);
+  const patchHasCoast=Math.min(hC,h00,h10,h01,h11)<7.5&&Math.max(hC,h00,h10,h01,h11)>-2.0;
   for(let i=0;i<GROUND_COVER.rocksPerPatch;i++){
-    const u=rand(),v=rand(),density=rand(),seed=rand(),size=rand(),tall=rand();
-    const x=patch.x+u*span,z=patch.z+v*span,h=sampleHeight(x,z);
+    let u=rand(),v=rand();
+    const density=rand(),seed=rand(),size=rand(),tall=rand();
+    let x=patch.x+u*span,z=patch.z+v*span,h=sampleHeight(x,z);
+    const coastalSlot=i>=3;
+    if(coastalSlot){
+      if(!patchHasCoast)continue;
+      // Physical 3D coastal bedrock slabs & glacial erratic boulders along rocky headlands (-0.85 m .. +5.4 m).
+      // Retry up to 5 deterministic samples inside a coastal patch so rocky headlands armor densely with real 3D rock!
+      const isSlab=i>=19;
+      const maxH=isSlab?5.4:3.6;
+      let placed=false;
+      for(let attempt=0;attempt<6;attempt++){
+        if(attempt>0){u=rand();v=rand();x=patch.x+u*span;z=patch.z+v*span;h=sampleHeight(x,z);}
+        if(h<-0.85||h>maxH||(mayLieAt&&!mayLieAt(x,z)))continue;
+        const rocky=rockinessAt?rockinessAt(x,z):-1;
+        if(rocky>=0&&rocky<(isSlab?0.28:0.20))continue;
+        placed=true;break;
+      }
+      if(!placed)continue;
+      const sx=(sampleHeight(x+.5,z)-sampleHeight(x-.5,z)),sz=(sampleHeight(x,z+.5)-sampleHeight(x,z-.5)),slope=Math.hypot(sx,sz);
+      const rocky=rockinessAt?rockinessAt(x,z):-1;
+      const maxCoastalSlope=isSlab?0.74:0.86;
+      if(rocky>=0){
+        if(rocky<0.20||slope>maxCoastalSlope)continue;
+        const prob=Math.min(0.98,0.40+rocky*0.58+slope*0.22);
+        if(density>prob)continue;
+      }else{
+        if(slope<0.18||slope>maxCoastalSlope||density>0.55+slope*0.35)continue;
+      }
+      const whaleback=isSlab?1.80:1.05;
+      const radius=Math.min(4.85,(0.95+size*2.25)*whaleback);
+      const height=Math.min(2.40,Math.max(0.44,radius*(isSlab?(0.20+tall*0.18):(0.40+tall*0.28))));
+      groups[seed>.5?1:0].push(x,h-(isSlab?0.28:0.16),z,radius,height,seed,sx,sz);
+      continue;
+    }
     if(h<5||h>855||(mayLieAt&&!mayLieAt(x,z)))continue;
     const sx=(sampleHeight(x+.5,z)-sampleHeight(x-.5,z)),sz=(sampleHeight(x,z+.5)-sampleHeight(x,z-.5)),slope=Math.hypot(sx,sz);
     if(slope>1.8||density>.35+slope*.3)continue;

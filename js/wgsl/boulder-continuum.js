@@ -155,13 +155,13 @@ fn boulderRockSurface(p:vec3f,baseN:vec3f,stone:vec4f,facetLight:f32,localY:f32,
     baseRough=0.68;
     strataTint=vec3f(0.84,0.88,0.94);
   }else if(idx==4u){
-    // Weathered Grey Slate / Schist: tight dipping foliation laminations + silvery mica.
+    // Glaciated Striated Schist / Gneiss (Maine, Scotland, Norway): bold dipping foliation bands + salmon pegmatite veins.
     strataAxis=normalize(vec3f(0.68,0.70,-0.22));
-    strataFreq=5.4;
-    strataAmp=0.34;
+    strataFreq=6.2;
+    strataAmp=0.46;
     speckleAmp=0.22;
-    baseRough=0.70;
-    strataTint=vec3f(0.90,0.94,1.02);
+    baseRough=0.66;
+    strataTint=vec3f(0.86,0.92,1.02);
   }else if(idx==5u){
     // Fractured Dolmen / Moorland Gritstone: coarse bedding + heavy weathered joints.
     strataAxis=vec3f(0.06,0.996,0.05);
@@ -219,6 +219,16 @@ fn boulderRockSurface(p:vec3f,baseN:vec3f,stone:vec4f,facetLight:f32,localY:f32,
   let heightLift=0.80+0.22*clamp((localY+0.24)/1.04,0.0,1.0);
   var col=stone.rgb*facetShade*heightLift;
   col*=mix(vec3f(1.0-strataAmp*0.58),strataTint*(1.0+strataAmp*0.24),strataVal);
+  // Striated gneiss/schist (idx 4) & glaciated granite (idx 0): intercalated warm salmon-pink pegmatite bands + dark biotite layers
+  if(idx==4u){
+    let veinBand=smoothstep(0.62,0.88,bandNoise*0.75+macroFbm*0.35);
+    let darkBand=smoothstep(0.36,0.12,bandNoise);
+    col=mix(col,col*vec3f(0.56,0.62,0.70),darkBand*0.65);
+    col=mix(col,vec3f(0.22,0.155,0.118)*(0.74+0.36*facetLight),veinBand*0.55);
+  }else if(idx==0u){
+    let feldBand=smoothstep(0.56,0.86,macroFbm*0.65+bandNoise*0.35);
+    col=mix(col,col*vec3f(1.22,1.02,0.94),feldBand*0.48);
+  }
   col*=mix(0.76,1.18,macroFbm);
   col*=speckleMod;
   // Crisp darkened weathering fissure crevices.
@@ -302,8 +312,11 @@ fn boulderContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let sunlight=textureSampleLevel(landLight,sampC,uv,0.0);
 
   // 1. Grounded soil-skirt blending & Neural PBR close-up rock micro-albedo + chipped arris wear.
+  // On bright chalk cliffs (soil luma > 0.32), limestone/chalk boulders naturally take pale chalk coloration!
   let rootMask=1.0-smoothstep(-0.22,0.16,v.lit.y);
-  var albedo=mix(rock.albedo,soil,0.14);
+  let soilLuma=dot(soil,vec3f(0.299,0.587,0.114));
+  let isChalkSoil=smoothstep(0.30,0.48,soilLuma)*select(0.0,1.0,u32(floor(v.stone.w*6.0))==1u);
+  var albedo=mix(rock.albedo,soil,mix(0.14,0.68,isChalkSoil));
   albedo=clamp(albedo*npbr.albedoMul,vec3f(0.008),vec3f(0.95));
   albedo=clamp(albedo*(1.0+edgeCurv*0.26),vec3f(0.008),vec3f(0.95));
   var roughness=clamp(rock.roughness+npbr.roughDelta,0.18,0.96);
@@ -318,22 +331,32 @@ fn boulderContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   albedo=mix(albedo,mossCol,mossMask*0.64);
   roughness=mix(roughness,0.92,mossMask*0.64);
 
-  // 3. Salt-spray white mineral crust in the coastal splash belt (world.y 0.3..2.2 m).
-  let sprayBand=smoothstep(0.28,0.78,world.y)*(1.0-smoothstep(1.55,2.25,world.y));
-  let sprayMask=sprayBand*smoothstep(0.36,0.74,rock.mossNoise*0.62+rock.crack*0.58)*(0.48+0.52*max(n.y,0.0));
-  albedo=mix(albedo,vec3f(0.66,0.65,0.61)*(0.74+v.lit.x*0.26),sprayMask*0.56);
-  roughness=mix(roughness,0.90,sprayMask*0.56);
+  // 3. Subtle salt-spray mineral patina in the coastal splash belt (world.y 0.35..2.0 m) — matte mottled stone, never bright white crack lines.
+  let sprayBand=smoothstep(0.35,0.85,world.y)*(1.0-smoothstep(1.45,2.10,world.y));
+  let sprayMask=sprayBand*smoothstep(0.46,0.82,rock.mossNoise*0.85+0.15)*(0.45+0.55*max(n.y,0.0));
+  albedo=mix(albedo,vec3f(0.46,0.45,0.42)*(0.78+v.lit.x*0.24),sprayMask*0.26);
+  roughness=mix(roughness,0.92,sprayMask*0.30);
 
   // Grounded soil skirt overrides moss/salt right where the boulder meets dirt/sand.
-  albedo=mix(albedo,soil*0.72,rootMask*0.50);
-  roughness=mix(roughness,0.93,rootMask*0.50);
+  albedo=mix(albedo,soil*0.72,rootMask*0.42);
+  roughness=mix(roughness,0.93,rootMask*0.42);
 
-  // 4. Wet dark glossy tidal skirt coupled to actual coastal swell & wind-sea splash height.
+  // 4. Wet dark glossy tidal skirt coupled to actual coastal swell & wind-sea splash height,
+  //    plus cold North Atlantic speckled barnacle belt & olive-bronze rockweed holdfast patina.
   let seaSplashH=clamp(select(0.75,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.05,0.35,3.2);
   let tideTop=mix(0.68,2.35,clamp((seaSplashH-0.35)/2.2,0.0,1.0))+(rock.mossNoise-0.5)*0.28;
   let tidal=1.0-smoothstep(0.16,tideTop,world.y);
+  let coldCoast=smoothstep(0.42,0.82,rainWeather().w);
+  let barnacleSpeck=boulderRockNoise3(world*4.8+vec3f(3.1,7.4,-2.6));
+  let algaeBand=coldCoast*smoothstep(0.22,0.65,world.y)*(1.0-smoothstep(1.15,1.85,world.y))*smoothstep(0.32,0.76,rock.mossNoise*0.8+rock.crack*0.35)*(0.45+0.55*max(n.y,0.0));
+  let wrackZone=coldCoast*(1.0-smoothstep(0.08,0.92,world.y))*smoothstep(-0.65,-0.05,world.y)*smoothstep(0.28,0.72,rock.mossNoise*0.85+0.15);
+  let barnacleZone=coldCoast*smoothstep(0.22,0.52,world.y)*(1.0-smoothstep(0.78,1.15,world.y))*smoothstep(0.52,0.84,barnacleSpeck)*(0.5+0.5*max(n.y,0.0));
+  albedo=mix(albedo,vec3f(0.44,0.44,0.41),barnacleZone*0.26);
+  albedo=mix(albedo,vec3f(0.026,0.068,0.016)*(0.74+v.lit.x*0.30),algaeBand*0.52);
+  let wrackTint=mix(vec3f(0.038,0.048,0.016),vec3f(0.082,0.036,0.020),smoothstep(0.35,0.75,barnacleSpeck));
+  albedo=mix(albedo,wrackTint*(0.74+v.lit.x*0.34),wrackZone*0.74);
   albedo*=mix(1.0,0.44,tidal);
-  roughness=mix(roughness,0.16,tidal);
+  roughness=mix(roughness,0.16,max(tidal,wrackZone*0.85));
   // What the rain leaves on the rock: its moss drinks it, the bare stone takes a film (js/wgsl/rain-surface.js).
   let rained=rainWetSurface(albedo,roughness,n,world,worldFoot,mix(0.3,0.8,mossMask),1.0,0.0,tidal);
   albedo=rained.albedo;roughness=rained.roughness;

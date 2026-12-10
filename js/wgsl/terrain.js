@@ -8,6 +8,7 @@ import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './shadows.js';
 import { CONTINUUM_CORE_WGSL } from '../continuum-core.js';
 import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { ssrBindingsWGSL } from './ssr.js';
+import { GEOLOGY_UNPACK_WGSL } from '../geology.js';
 
 // Procedurals need their sampling rate in material coordinates, just as image
 // textures need mip/anisotropic footprints. See pbr-book.org/4ed/Textures_and_Materials/Texture_Sampling_and_Antialiasing.
@@ -625,6 +626,8 @@ fn coastalBody(body:vec3f,bed:f32)->vec3f{
   // Deep blue gives way with depth. Over clear tropical sand it runs through turquoise to pale
   // aqua at 2-8 m, while fading out in ultra-shallow edges (< 1.5 m) so waterTransmission refracts
   // the real submerged golden sand without an artificial neon-cyan moat ring around sandbars!
+  // On cold CDOM-rich northern coasts (Gulf of Maine, Bay of Fundy, North Atlantic) and estuaries,
+  // humic tannins + phytoplankton shift nearshore body scatter into dark cold spruce-emerald / olive-slate.
   let clarity=coastalWindow.w;
   let light=(sunIlluminance()*max(F.sunDir.y,0.0)+lunarIlluminance()*max(lunarDirection().y,0.0))/PI+skyAtmo(vec3f(0,1,0));
   let shallowFade=smoothstep(-0.18,-2.2,bed);
@@ -632,7 +635,14 @@ fn coastalBody(body:vec3f,bed:f32)->vec3f{
   let sand=smoothstep(-8.5,-1.6,bed)*shallowFade;
   var col=mix(body,vec3f(0.014,0.145,0.195)*light,shelf*0.76*clarity);
   col=mix(col,vec3f(0.072,0.255,0.245)*light,sand*0.36*clarity);
-  return mix(col,vec3f(0.030,0.082,0.072)*light,smoothstep(-12.0,-1.0,bed)*shallowFade*0.42*(1.0-clarity));
+  let coldShelf=smoothstep(-42.0,-3.5,bed);
+  let coldCove=smoothstep(-14.0,-0.40,bed)*smoothstep(-0.08,-1.1,bed);
+  let bgRatio=F.waterCol.b/max(F.waterCol.g,1e-4);
+  let murkyT=1.0-smoothstep(1.15,1.85,bgRatio);
+  let coldDeepCol=mix(vec3f(0.0048,0.0165,0.0155),vec3f(0.0095,0.0175,0.0115),murkyT)*light;
+  let coldShallowCol=mix(vec3f(0.0085,0.0225,0.0150),vec3f(0.0210,0.0255,0.0135),murkyT)*light;
+  col=mix(col,coldDeepCol,coldShelf*0.64*(1.0-clarity));
+  return mix(col,coldShallowCol,coldCove*0.54*(1.0-clarity));
 }
 // Enriched surf-zone optical body: backlit translucent emerald-jade curling barrels, rock-crash micro-bubble
 // plumes, and substrate-aware suspended sand/mud sediment swirls dragged seaward by backwash drainage!
@@ -642,14 +652,14 @@ fn coastalBodySurf(body:vec3f,p:vec2f,cws:CoastalWaveState,sweVel:vec2f)->vec3f{
   let clarity=coastalWindow.w;
   let light=(sunIlluminance()*max(F.sunDir.y,0.0)+lunarIlluminance()*max(lunarDirection().y,0.0))/PI+skyAtmo(vec3f(0,1,0));
   let t=F.camPos.w;
-  // 1. Subtle natural backlit emerald-teal glow inside thin curling wave faces (never artificial neon mint!)
+  // 1. Subtle natural backlit emerald-jade glow inside thin curling wave faces (bottle-green on cold coasts, aqua in tropics)
   if(cws.curlPhase>0.02){
-    let emerald=mix(F.waterCol.rgb*1.35,mix(vec3f(0.026,0.135,0.125),vec3f(0.036,0.205,0.190),clarity),0.65)*light;
+    let emerald=mix(F.waterCol.rgb*1.35,mix(vec3f(0.012,0.052,0.036),vec3f(0.036,0.205,0.190),clarity),0.65)*light;
     col=mix(col,emerald,clamp(cws.curlPhase*0.42,0.0,0.46));
   }
   // 2. Subtle aerated seawater tint strictly at the active rock impact collar
   if(cws.rockImpact>0.02){
-    let bubbleTint=mix(F.waterCol.rgb*1.45,mix(vec3f(0.065,0.145,0.165),vec3f(0.095,0.220,0.240),clarity),0.55)*light;
+    let bubbleTint=mix(F.waterCol.rgb*1.45,mix(vec3f(0.024,0.056,0.052),vec3f(0.095,0.220,0.240),clarity),0.55)*light;
     col=mix(col,bubbleTint,clamp(cws.rockImpact*0.36,0.0,0.40));
   }
   // 3. Suspended sand / mud / silt plumes dragged seaward by backwash & churning in the surf trough
@@ -1098,13 +1108,20 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let crownN2=landFilteredNoise(world.xz*0.046+vec2f(-grain*0.45,grain*0.65),crownW2);
     gd=groundDetailAt(world,dx,dy,vec2f(grain,crownN2),vec2f(crownN2,crownN1));
     let breakup=gd.big.a*.8+gd.mid.a*.55+gd.fine.r*.22+gd.mid.r*.18;
-    let rocky=groundDetailEdge(rocky,breakup,gd.near);
+    // Negative kind.y encodes geomorphic/satellite rocky coastal bedrock headlands & glaciated granite ledges!
+    let coastRockRaw=select(0.0,clamp((-in.kind.y-0.02)/0.98,0.0,1.0),in.kind.x<0.5&&in.kind.y<-0.015);
+    let coastRock=groundDetailEdge(coastRockRaw,breakup,gd.near);
+    let rocky=max(groundDetailEdge(rocky,breakup,gd.near),coastRock);
     let canopyWeight=smoothstep(0.14,0.62,vegetation)*(1.0-rocky*0.85);
     // The crowns painted on far forest give way to the floor beneath them, where the real trees stand.
     let crownKeep=1.0-gd.near;
-    // Bare slopes below about 60 degrees rest as loose stone; only steeper faces show bedding.
-    let cliff=groundDetailEdge(smoothstep(.40,.62,1.0-n.y+grain*.05),breakup,gd.near);
-    let screeWeight=groundDetailEdge(smoothstep(.10,.30,1.0-n.y+grain*.07),breakup,gd.near)*(1.0-canopyWeight)*(1.0-cliff*.55);
+    // Bare slopes below about 60 degrees rest as loose stone; only steeper faces (or glaciated granite ledges) show bedding.
+    let geo=unpackGeologyCode(nearTerrain.grid.w);
+    let cliff=max(groundDetailEdge(smoothstep(.34,.58,1.0-n.y+grain*.05),breakup,gd.near),coastRock*0.48);
+    // Steep coastal sea cliffs (Scotland gneiss, Dover chalk, basalt, sandstone) carry exposed local bedrock all the way up!
+    let cliffGeoRock=cliff*geo.enabled*smoothstep(0.10,0.34,1.0-n.y)*select(1.0,0.25,geo.style==7u);
+    let geoRock=max(coastRock,cliffGeoRock);
+    let screeWeight=groundDetailEdge(smoothstep(.10,.30,1.0-n.y+grain*.07),breakup,gd.near)*(1.0-canopyWeight)*(1.0-cliff*.55)*(1.0-geoRock*0.96);
     // Up close the detail texture has the stones, so this search, the dearest thing on the land, need not run.
     let screeFarFade=1.0-smoothstep(0.35,0.85,footprint);
     var scree=vec3f(0.0,1.0,0.0);
@@ -1113,7 +1130,7 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let sandEdge=groundDetailEdge(select(0.0,clamp((in.kind.y-0.02)/0.98,0.0,1.0),in.kind.x<0.5&&in.kind.y>0.015),gd.big.a*1.4+gd.mid.r*.2+gd.fine.r*.3,gd.near);
     let coastSand=mix(select(0.0,clamp((in.kind.y-0.02)/0.98,0.0,1.0),in.kind.x<0.5&&in.kind.y>0.015),sandEdge,smoothstep(.05,.2,(source.g-max(source.r,source.b))/max(source.g,.02)));
     var sandWet=0.0;
-    let groundCover=landGroundCover(source,1.0-n.y,cliff,crownN1,crownN2,grain,scree.x,world.y,(1.0-canopyWeight)*(1.0-coastSand),nearGround);
+    let groundCover=landGroundCover(source,1.0-n.y,cliff,crownN1,crownN2,grain,scree.x,world.y,(1.0-canopyWeight)*(1.0-coastSand)*(1.0-geoRock*0.96),nearGround);
     source=groundCover.rgb;
     // Single stones dissolve with distance into tone, so far slopes never read as masonry.
     let screeNear=1.0-smoothstep(.04,.45,footprint);
@@ -1153,6 +1170,9 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     var cragFacet=0.0;
     var drainRelief=0.0;
     var shoreFoamTrace=0.0;
+    var striaRelief=0.0;
+    var striaCreviceAO=0.0;
+    var striaPoolMask=0.0;
     let tSw=F.camPos.w;
     let swHs=clamp(select(0.95,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.045,0.25,3.2);
     let swLen=clamp(select(95.0,F.cascL[1].w,F.cascL[1].w>1.0),30.0,300.0);
@@ -1191,11 +1211,14 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
       let wrack=exp(-(wrackD*wrackD))*gentle*beachSand;
       let shoalZone=(1.0-smoothstep(-5.5,0.14,world.y))*gentle*beachSand;
       let shellGrit=max(0.0,pores-0.25)*landDetailWeight(materialWidth*5.4)*0.08*(1.0-waterFilm*0.7);
-      let dryCoralSand=vec3f(0.57,0.47,0.32)*(1.0+stoneRaw*0.06+pores*0.035+shellGrit);
-      let dampSand=vec3f(0.32,0.25,0.175)*(1.0+stoneRaw*0.04+pores*0.03);
-      let wetSwashSand=vec3f(0.20,0.16,0.11)*(1.0+pores*0.02);
+      // Climate-aware coastal sand: warm golden-coral sand on tropical/Mediterranean/outwash coasts,
+      // cool weathered quartz-granite shingle on cold glaciated northern pocket coves (never neon orange in Maine!).
+      let coldShingle=smoothstep(0.45,0.88,rainWeather().w)*geo.glaciated*select(1.0,0.25,geo.style==7u);
+      let dryCoralSand=mix(vec3f(0.57,0.47,0.32),vec3f(0.28,0.26,0.23),coldShingle)*(1.0+stoneRaw*0.06+pores*0.035+shellGrit);
+      let dampSand=mix(vec3f(0.32,0.25,0.175),vec3f(0.16,0.15,0.135),coldShingle)*(1.0+stoneRaw*0.04+pores*0.03);
+      let wetSwashSand=mix(vec3f(0.20,0.16,0.11),vec3f(0.105,0.100,0.092),coldShingle)*(1.0+pores*0.02);
       let wrackTint=vec3f(0.13,0.11,0.07)*(1.0+stoneRaw*0.18);
-      let shoalSand=vec3f(0.32,0.26,0.18)*(1.0+stoneRaw*0.05);
+      let shoalSand=mix(vec3f(0.32,0.26,0.18),vec3f(0.11,0.115,0.105),coldShingle)*(1.0+stoneRaw*0.05);
       // Organic curved backwash drainage rills strictly inside the active wet swash band (zero lines on dry sand!)
       let rillWarp=blockNoise*1.45+stoneRaw*0.75;
       let rillA=landFilteredNoise(vec2f(sAlong*0.58+rillWarp,sCross*0.24-tSw*0.85),footprint*0.65);
@@ -1215,6 +1238,126 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
       let rimBand=smoothstep(swashRunup-0.30,swashRunup-0.04,coastY)*(1.0-smoothstep(swashRunup-0.02,swashRunup+0.10,coastY))*gentle*beachSand;
       let drainFil=smoothstep(0.38,0.78,rillA*0.6+rillB*0.4)*waterFilm*swashDrain;
       shoreFoamTrace=max(shoreFoamTrace,clamp(rimBand*smoothstep(0.05,0.62,rillB+0.25)*0.34+drainFil*0.28,0.0,0.44)*smoothstep(0.45,1.25,swHs));
+    }
+    if(geoRock>0.01){
+      // Live global geology-driven coastal bedrock & sea cliffs (Macrostrat v2 + Pleistocene glaciation):
+      // Monotonic gently-warped incommensurate-frequency dipping strata (ZERO looping contour worms & ZERO regular plowed rows!)
+      // matching real glacially scoured Pemaquid Point schist/gneiss, Lewisian gneiss Scotland, Acadia Cadillac granite,
+      // Dover white chalk with horizontal flint seams, Iceland/Saba basalt, and Fundy red sandstone.
+      let coldCoast=max(smoothstep(0.40,0.82,rainWeather().w),geo.glaciated*0.85);
+      let isMeta=(geo.enabled>0.5&&geo.style==1u)||(geo.enabled<0.5&&coldCoast>0.45);
+      let isGranite=geo.enabled>0.5&&geo.style==2u;
+      let isBasalt=geo.enabled>0.5&&geo.style==3u;
+      let isChalk=geo.enabled>0.5&&geo.style==4u;
+      let isRedSand=geo.enabled>0.5&&geo.style==6u;
+      let striaAmt=select(select(0.38,0.88,coldCoast>0.45),max(geo.striation,select(0.28,0.72,isMeta)),geo.enabled>0.5);
+      let sDir=geo.strikeDir;
+      let dPerp=vec2f(-sDir.y,sDir.x);
+      let uStrike=dot(world.xz,sDir);
+      // Monotonic dipping foliation plane (~42 deg dip into the sea) with organic tectonic undulation (|dw/du| << 1, never loops!)
+      let uDipBase=dot(world.xz,dPerp)*0.68+world.y*0.73;
+      let warpA=landFilteredNoise(vec2f(uStrike*0.036,uDipBase*0.030),footprint*0.04)*1.55;
+      let warpB=landFilteredNoise(vec2f(uStrike*0.13-5.3,uDipBase*0.10+3.1),footprint*0.13)*0.48;
+      let uDip=uDipBase+warpA+warpB;
+      // 1D incommensurate-frequency geological stratification along uDip modulated by organic rock breakup
+      let wB1=landDetailWeight(footprint*0.28);
+      let wB2=landDetailWeight(footprint*0.78);
+      let wB3=landDetailWeight(footprint*1.95);
+      let s1=sin(uDip*1.17)*wB1;
+      let s2=sin(uDip*2.71+1.3)*wB1;
+      let s3=sin(uDip*5.83-0.7)*wB2;
+      let s4=sin(uDip*12.4+2.1)*wB3;
+      let strataSignal=s1*0.42+s2*0.30+s3*0.18+s4*0.10;
+      let strikeGrain=landFilteredNoise(vec2f(uStrike*0.18,uDip*0.85),footprint*0.55);
+      let fineGrainR=landFilteredNoise(vec2f(uStrike*0.65-4.1,uDip*2.95+7.2),footprint*2.1);
+      // Craggy parallel bedding cleavage crevices broken naturally along strike (never ruler-straight plank lines!)
+      let seamAlign=abs(s1*0.55+s2*0.45+strikeGrain*0.24);
+      let beddingCrack=(1.0-smoothstep(0.015,0.11,seamAlign))*smoothstep(-0.20,0.45,s3+strikeGrain*0.45+0.20)*wB1;
+      let fineLaminaCrack=(1.0-smoothstep(0.02,0.13,abs(s3*0.65+s4*0.35+fineGrainR*0.20)))*wB2*0.50;
+      let crossRaw=sin(uStrike*0.62+landFilteredNoise(vec2f(uStrike*0.09,uDip*0.09),footprint*0.1)*1.8);
+      let crossCrack=(1.0-smoothstep(0.015,0.09,abs(crossRaw)))*smoothstep(0.10,0.65,strikeGrain+0.35)*wB1*0.50;
+      let furrow=clamp(max(beddingCrack*0.92,max(fineLaminaCrack,crossCrack))*striaAmt,0.0,1.0);
+      // Stepped dipping cleavage ledges & angular broken rock shelves
+      let stepLedge=(smoothstep(-0.32,0.36,s1*0.6+s2*0.4)-0.5)*wB1+(smoothstep(-0.25,0.28,s3)-0.5)*0.45*wB2;
+      // Distinct dipping salmon-pink / buff pegmatite granite dikes & bands (matching Pemaquid Point & Lewisian gneiss!)
+      let dikeWave=sin(uDip*0.68+uStrike*0.09+warpA*1.6)*0.55+landFilteredNoise(vec2f(uStrike*0.07+13.1,uDip*0.26+2.4),footprint*0.24)*0.65;
+      let pinkVein=smoothstep(0.30,0.72,dikeWave)*(0.62+0.38*smoothstep(-0.3,0.4,s3));
+      let ochrePatch=smoothstep(0.08,0.58,landFilteredNoise(vec2f(uStrike*0.065+4.2,uDip*0.22-8.1),footprint*0.20));
+      var dryBedrock=vec3f(0.145,0.138,0.128);
+      if(isMeta){
+        // Pemaquid Point ME & Lewisian Scotland: sunlit blue-charcoal / steel-slate gneiss + warm salmon-pink & ochre pegmatite
+        let darkSchist=vec3f(0.048,0.056,0.068);
+        let slateGneiss=vec3f(0.118,0.126,0.138);
+        let quartzStreak=vec3f(0.205,0.210,0.212);
+        let pinkPegmatite=vec3f(0.245,0.168,0.122);
+        let buffOchre=vec3f(0.205,0.146,0.092);
+        let bandT=clamp(0.48+0.46*strataSignal+0.14*strikeGrain+0.08*fineGrainR,0.0,1.0);
+        var metaCol=mix(darkSchist,slateGneiss,bandT);
+        metaCol=mix(metaCol,quartzStreak,smoothstep(0.70,0.92,bandT)*0.45);
+        if(geo.veinStyle==2u){
+          metaCol=mix(metaCol,vec3f(0.28,0.28,0.26),pinkVein*0.46);
+        }else{
+          metaCol=mix(metaCol,pinkPegmatite,pinkVein*0.68);
+          metaCol=mix(metaCol,buffOchre,ochrePatch*smoothstep(-0.08,0.38,stepLedge+0.25)*0.42);
+        }
+        dryBedrock=metaCol;
+      }else if(isGranite){
+        // Acadia / Cadillac Mountain pink-grey coastal granite: cool slate-grey + warm pink feldspar ledges
+        let darkGran=vec3f(0.072,0.076,0.082);
+        let greyGran=vec3f(0.145,0.140,0.136);
+        let pinkGran=vec3f(0.235,0.168,0.134);
+        let bandT=clamp(0.50+0.38*strataSignal+0.16*strikeGrain,0.0,1.0);
+        dryBedrock=mix(darkGran,greyGran,bandT);
+        dryBedrock=mix(dryBedrock,pinkGran,clamp(0.18+0.62*pinkVein,0.0,0.78));
+      }else if(isChalk){
+        // Dover / Normandy bright creamy white chalk cliffs with crisp horizontal dark flint nodule seams
+        let flintHarm=abs(sin(world.y*1.45+warpA*0.28));
+        let flintSeam=(1.0-smoothstep(0.02,0.085,flintHarm))*wB1;
+        let chalkTone=mix(vec3f(0.46,0.45,0.41),vec3f(0.62,0.61,0.56),clamp(0.5+0.38*strataSignal+0.18*strikeGrain,0.0,1.0));
+        dryBedrock=mix(chalkTone,vec3f(0.15,0.16,0.16),flintSeam*0.38);
+      }else if(isRedSand){
+        // Old Red Sandstone / Bay of Fundy rich terracotta-ochre cross-bedded cliffs
+        let terraA=vec3f(0.215,0.096,0.055);
+        let terraB=vec3f(0.135,0.062,0.038);
+        let buffBand=vec3f(0.245,0.166,0.098);
+        dryBedrock=mix(mix(terraB,terraA,clamp(0.5+0.44*strataSignal+0.12*strikeGrain,0.0,1.0)),buffBand,pinkVein*0.32);
+      }else if(isBasalt){
+        // Volcanic dark charcoal basalt with subtle mineral dust
+        let basaltDark=vec3f(0.038,0.042,0.048);
+        let basaltDust=vec3f(0.088,0.084,0.078);
+        dryBedrock=mix(basaltDark,basaltDust,clamp(0.32+0.42*ochrePatch+0.22*fineGrainR,0.0,1.0));
+      }else{
+        // Warm layered Mediterranean / continental limestone & sandstone headlands
+        let limeA=vec3f(0.210,0.190,0.154);
+        let limeB=vec3f(0.138,0.126,0.102);
+        dryBedrock=mix(limeB,limeA,clamp(0.5+0.42*strataSignal+0.15*strikeGrain,0.0,1.0));
+      }
+      // Clean dark crevices strictly along parallel cleavage seams (never muddy overall black!)
+      dryBedrock*=1.0-furrow*0.58;
+      // Small trapped rain/spray tide pools tucked inside flat upper-ledge dip hollows
+      let flatTrough=smoothstep(0.62,0.88,n.y)*smoothstep(0.32,0.78,beddingCrack)*smoothstep(0.65,3.8,world.y)*(1.0-smoothstep(4.2,7.5,world.y));
+      let poolNoise=smoothstep(0.28,0.70,landFilteredNoise(vec2f(uStrike*0.16-1.9,uDip*0.30+5.1),footprint*0.24));
+      let tidePool=flatTrough*poolNoise*geo.glaciated*coastRock;
+      // Authentic North Atlantic intertidal biological zonation (natural patchy moss-emerald & mahogany surge crust)
+      let tideBand=1.0-smoothstep(-0.08,rockSplashTop*0.80,world.y);
+      let algaeClump=smoothstep(0.06,0.52,landFilteredNoise(world.xz*0.095+vec2f(3.2,-7.8),footprint*0.11));
+      let midAlgaeElev=smoothstep(0.15,0.55,world.y)*(1.0-smoothstep(1.10,1.95,world.y));
+      let algaeSeep=coldCoast*midAlgaeElev*algaeClump*smoothstep(-0.15,0.45,beddingCrack*0.50+ochrePatch*0.55);
+      let emeraldAlgae=mix(vec3f(0.024,0.062,0.016),vec3f(0.048,0.098,0.024),clamp(0.5+0.5*fineGrainR,0.0,1.0));
+      let surgeElev=smoothstep(-0.75,-0.08,world.y)*(1.0-smoothstep(0.15,0.95,world.y));
+      let surgePatch=coldCoast*surgeElev*smoothstep(0.10,0.70,0.38+0.48*ochrePatch+0.30*beddingCrack);
+      let surgeCol=mix(vec3f(0.038,0.048,0.015),vec3f(0.088,0.036,0.020),smoothstep(0.32,0.74,pinkVein*0.65+0.35*ochrePatch));
+      var ledgeTint=mix(dryBedrock,dryBedrock*0.46,tideBand*0.85);
+      ledgeTint=mix(ledgeTint,emeraldAlgae,algaeSeep*0.62);
+      ledgeTint=mix(ledgeTint,surgeCol,surgePatch*0.76);
+      ledgeTint=mix(ledgeTint,vec3f(0.024,0.036,0.044),tidePool*0.78);
+      baseSource=mix(baseSource,ledgeTint,geoRock*0.95);
+      swashGloss=max(swashGloss,max(geoRock*tideBand*0.86,max(algaeSeep*0.62*coastRock,tidePool*0.96)));
+      striaPoolMask=tidePool;
+      striaCreviceAO=furrow*geoRock;
+      // Crisp 3D dipping rib + parallel bedding furrow relief fed into landFilteredBump!
+      let ribBump=(stepLedge*0.115+strataSignal*0.048+fineGrainR*0.014-furrow*0.095)*striaAmt*(1.0-tidePool*0.92);
+      striaRelief=ribBump*geoRock;
     }
     let isRiverBank=in.kind.x>1.5&&in.kind.x<2.5;
     if(isRiverBank){
@@ -1252,9 +1395,10 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let crownGap=clamp(0.42-crownSmooth,0.0,0.42)*landDetailWeight(crownW1)*effCanopy*crownKeep;
     let crownBumpFade=1.0-smoothstep(0.35,1.4,footprint);
     let canopyTone=mix(vec3f(1.0),vec3f(1.0+crownN2*0.09,1.0+crownBillow*0.14,1.0-crownN2*0.06),effCanopy);
-    albedo=baseSource*rockTone*canopyTone*(1.0+screeTone*rockKeep+blocks*.15+stone*0.11+cliffStrata*0.075+ledgeStep*0.06+cragFacet*0.05+pores*(0.055-beachSand*0.025)+sandRipple+crownBillow*0.20-crownGap*0.42-(fissure*.085+coarseFissure*.095)*rocky)*(1.0-basalWetRock*0.34);
+    let isoRockMod=1.0-geoRock*0.82;
+    albedo=baseSource*rockTone*canopyTone*(1.0+screeTone*rockKeep+(blocks*.15+stone*0.11+cliffStrata*0.075+ledgeStep*0.06+cragFacet*0.05)*isoRockMod+pores*(0.055-beachSand*0.025)*isoRockMod+sandRipple+crownBillow*0.20-crownGap*0.42-(fissure*.085+coarseFissure*.095)*rocky*isoRockMod)*(1.0-basalWetRock*0.34*(1.0-geoRock*0.55));
     let soil=stone*(0.025+vegetation*0.012)+pores*(0.006+vegetation*0.006)+sandRipple*0.42+(crownBillow*0.42-crownGap*0.32)*crownBumpFade+drainRelief;
-    let rockRelief=stone*0.15+blocks*.24+cliffStrata*0.048+ledgeStep*0.042+cragFacet*0.035-fissure*0.075-coarseFissure*.11+drainRelief;
+    let rockRelief=(stone*0.15+blocks*.24+cliffStrata*0.048+ledgeStep*0.042+cragFacet*0.035-fissure*0.075-coarseFissure*.11)*isoRockMod+striaRelief+drainRelief;
     relief=screeRelief*rockKeep+mix(soil,rockRelief,rocky*rockKeep);
     // Thin receding swash foam lace clinging to wet beach sand & wave-drenched coastal rocks
     if(shoreFoamTrace>0.01){
@@ -1283,17 +1427,17 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     // Item 4: Canopy-floor contact AO under dense forests beyond the real-time shadow-map range (260 m).
     let farCanopyAO=effCanopy*(1.0-landShadowCoverage(world));
     albedo*=1.0-farCanopyAO*0.24;
-    ambientVisibility*=(1.0-crownGap*0.38)*(1.0-(fissure*0.22+coarseFissure*0.25)*rocky)*(1.0-farCanopyAO*0.44);
+    ambientVisibility*=(1.0-crownGap*0.38)*(1.0-(fissure*0.22+coarseFissure*0.25)*rocky)*(1.0-striaCreviceAO*0.42)*(1.0-farCanopyAO*0.44);
     surfaceWet=max(swashGloss,basalWetRock*0.82);
-    let baseRough=mix(0.89+vegetation*0.03-effCanopy*0.05+pores*0.055-rocky*0.09,0.76+pores*0.03,beachSand);
-    roughness=clamp(mix(baseRough,mix(0.18,0.045,waterFilm),surfaceWet),0.045,0.98);
+    let baseRough=mix(0.89+vegetation*0.03-effCanopy*0.05+pores*0.055-rocky*0.09-coastRock*0.08*geo.glaciated,0.76+pores*0.03,beachSand);
+    roughness=clamp(mix(baseRough,mix(0.18,0.045,max(waterFilm,striaPoolMask)),surfaceWet),0.045,0.98);
     if(shoreFoamTrace>0.05){roughness=mix(roughness,0.52,shoreFoamTrace*0.65);}
     canopyBackscatter=effCanopy*0.18;
     if(gd.near>0.0){
       let look=groundDetailLook(gd,albedo,world,n,dx,dy,groundCover.a,coastSand,rocky,cliff,screeWeight,canopyWeight,sandWet);
-      albedo=look.albedo;
+      albedo=mix(look.albedo,albedo,geoRock*0.94);
       // Wet ground is glossy, and a bumped normal on it is exactly what makes sun glints flash. It stays smooth.
-      relief+=look.relief*(1.0-smoothstep(.12,.45,max(surfaceWet,(1.0-smoothstep(.35,2.2,world.y))*.45)));
+      relief+=look.relief*(1.0-geoRock*0.84)*(1.0-smoothstep(.12,.45,max(surfaceWet,(1.0-smoothstep(.35,2.2,world.y))*.45)));
     }
     let windMask=clamp(groundCover.a,0.0,1.0)*(1.0-effCanopy)*(1.0-rocky)*(1.0-beachSand)*select(1.0,0.0,isRiverBank);
     let waveWeight=windMask*landDetailWeight(footprint/26.0)*(1.0-smoothstep(1400.0,2350.0,distance(world,F.camPos.xyz)));
@@ -1868,7 +2012,7 @@ struct NearLand {domain:vec4f,grid:vec4f};
 @group(0) @binding(13) var nearAlbedo:texture_2d<f32>;
 @group(0) @binding(14) var townField:texture_2d<f32>;
 @group(0) @binding(15) var<uniform> townWindow:vec4f;
-` + ssrBindingsWGSL(0, 27, 28, 'sampC') + TERRAIN_FILTERING + TERRAIN_NEAR_MATERIAL + GROUND_DETAIL_RENDER + /* wgsl */ `
+` + ssrBindingsWGSL(0, 27, 28, 'sampC') + TERRAIN_FILTERING + TERRAIN_NEAR_MATERIAL + GROUND_DETAIL_RENDER + GEOLOGY_UNPACK_WGSL + /* wgsl */ `
 fn landOpaque(in:LandVertex)->vec4f{return landSurface(in,LandPit(vec3f(0.0),-1.0,vec3f(0.0),0.0,1.0,1.0,0.0,1.0,0.0));}
 fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   let world=in.world;

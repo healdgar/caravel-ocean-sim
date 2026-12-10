@@ -50,10 +50,11 @@ fn waterCausticFactorFiltered(receiver:vec3f,surfaceY:f32,pixelFootprint:f32)->v
   let sky=skyAtmo(vec3f(0,1,0));
   let direct=dot(light,vec3f(.2126,.7152,.0722));
   let diffuse=dot(sky,vec3f(.2126,.7152,.0722));
+  let cdom=waterBioCdom();
   let strength=smoothstep(.015,.15,causticSourceDirection().y)*direct/max(direct+diffuse*3.0,.00000001)
-    *smoothstep(.035,.25,depth)*exp(-depth*(.045+max(optics.x,0.0)*.07))*(1.0-smoothstep(20.0,40.0,depth));
+    *smoothstep(.035,.25,depth)*exp(-depth*(.045+max(optics.x,0.0)*.07+cdom*.52))*(1.0-smoothstep(20.0,40.0,depth));
   if(strength<.0001){return vec3f(1);}
-  let beam=max(.035,depth*(.018+min(max(optics.x,0.0),4.0)*.006));
+  let beam=max(.035,depth*(.018+min(max(optics.x,0.0),4.0)*.006+cdom*.042));
   let footprint=max(beam,pixelFootprint*1.25);
   let flat=refract(-normalize(causticSourceDirection()),vec3f(0,1,0),1.0/WATER_REFRACTIVE_INDEX);
   var entry=receiver.xz-depth*flat.xz/max(-flat.y,.15);
@@ -82,19 +83,22 @@ fn waterCausticFactor(receiver:vec3f,surfaceY:f32)->vec3f {
 // The light and viewing legs share spectral extinction. Above-surface samples
 // cannot contribute, and every channel is bounded by the removed view energy.
 export const UNDERWATER_SCATTER=/* wgsl */ `
-fn underwaterLightIntegral(path:f32,eyeDepth:f32,rayY:f32,lightCos:f32,turbidity:f32)->vec3f {
+fn underwaterLightIntegralBio(path:f32,eyeDepth:f32,rayY:f32,lightCos:f32,turbidity:f32,cdom:f32)->vec3f {
   var waterPath=max(path,0.0);
   if(rayY>0.00001){waterPath=min(waterPath,max(eyeDepth,0.0)/rayY);}
   let cosine=max(lightCos,.05);let depth=max(eyeDepth,0.0);
-  let start=waterTransmittance(depth/cosine,turbidity);
-  let end=waterTransmittance(waterPath,turbidity)*waterTransmittance(max(0.0,depth-rayY*waterPath)/cosine,turbidity);
+  let start=waterTransmittanceBio(depth/cosine,turbidity,cdom);
+  let end=waterTransmittanceBio(waterPath,turbidity,cdom)*waterTransmittanceBio(max(0.0,depth-rayY*waterPath)/cosine,turbidity,cdom);
   let coefficient=1.0-rayY/cosine;
   var integral=vec3f(0);
   if(abs(coefficient)<.001){
-    let extinction=vec3f(.20,.065,.035)+max(turbidity,0.0)*vec3f(.11,.095,.085);
-    integral=extinction*waterPath*waterTransmittance(depth/cosine+coefficient*waterPath*.5,turbidity);
+    let extinction=waterExtinctionBio(turbidity,cdom);
+    integral=extinction*waterPath*waterTransmittanceBio(depth/cosine+coefficient*waterPath*.5,turbidity,cdom);
   }else{integral=(start-end)/coefficient;}
-  return clamp(integral,vec3f(0),vec3f(1)-waterTransmittance(waterPath,turbidity));
+  return clamp(integral,vec3f(0),vec3f(1)-waterTransmittanceBio(waterPath,turbidity,cdom));
+}
+fn underwaterLightIntegral(path:f32,eyeDepth:f32,rayY:f32,lightCos:f32,turbidity:f32)->vec3f {
+  return underwaterLightIntegralBio(path,eyeDepth,rayY,lightCos,turbidity,0.0);
 }
 fn underwaterPhase(cosine:f32)->f32 {
   // Both lobes integrate to one. An additive unnormalised solar pedestal made
@@ -172,22 +176,32 @@ fn underwaterSceneDistance(pixel:vec2i,ray:vec3f)->f32 {
   let distance=underwaterSceneDistance(pixel,ray);
   var path=select(120.0,min(distance,120.0),distance>=0.0);
   var radiance=select(vec3f(0),original.rgb,distance>=0.0);
-  let raw=textureLoad(rawSubmerged,pixel*vec2i(textureDimensions(rawSubmerged))/vec2i(textureDimensions(hdrSource)),0);
+  let rawDim=vec2i(textureDimensions(rawSubmerged));
+  let hdrDim=vec2i(textureDimensions(hdrSource));
+  let raw=textureLoad(rawSubmerged,pixel*rawDim/hdrDim,0);
   let forwardDepth=path*dot(ray,normalize(F.camFwd.xyz));
-  // Capture also contains seabed omitted by the ordinary air-side terrain
-  // draw. A captured solid may precede the ordinary depth (or fill clear depth),
-  // but must never shine through a closer surface or an opaque air object.
-  let receiverVisible=raw.a>0.0&&(distance<0.0||raw.a<=forwardDepth+max(.08,forwardDepth*.005));
-  if(receiverVisible){path=min(120.0,raw.a/max(dot(ray,normalize(F.camFwd.xyz)),.001));}
+  // Prefer full-resolution 4x MSAA hdrSource whenever rawSubmerged is half-res and the main pass
+  // already drew this submerged solid (avoiding 2x2 pixelation on coral/kelp/seabed); when rawSubmerged
+  // is full-resolution (or closer than main depth), prefer unfogged rawSubmerged directly.
+  let depthTol=max(0.22,forwardDepth*0.035);
+  let mainSubmerged=distance>=0.0&&((F.camPos.y+ray.y*path)<surfaceY-0.02);
+  let rawCloser=raw.a>0.0&&(distance<0.0||raw.a<forwardDepth-depthTol);
+  let rawMatchesMain=raw.a>0.0&&distance>=0.0&&abs(raw.a-forwardDepth)<=depthTol;
+  let rawFullRes=all(rawDim==hdrDim);
+  let useRaw=rawCloser||(rawFullRes&&rawMatchesMain);
+  let receiverVisible=useRaw||(!rawFullRes&&(rawMatchesMain||(mainSubmerged&&(raw.a>0.0||ray.y<=0.02))));
+  if(rawCloser){path=min(120.0,raw.a/max(dot(ray,normalize(F.camFwd.xyz)),.001));}
   let receiver=F.camPos.xyz+ray*path;
   let endDepth=max(0.0,surfaceY-receiver.y);
   if(receiverVisible){
-    radiance=raw.rgb*waterCausticFactorFiltered(receiver,surfaceY,waterCausticPixelFootprint(receiver));
+    let baseRgb=select(original.rgb,raw.rgb,useRaw);
+    radiance=baseRgb*waterCausticFactorFiltered(receiver,surfaceY,waterCausticPixelFootprint(receiver));
   }
   let lightDown=refract(-normalize(causticSourceDirection()),vec3f(0,1,0),1.0/WATER_REFRACTIVE_INDEX);
   let lightCos=max(-lightDown.y,.25);
-  if(receiverVisible){radiance*=waterTransmittance(endDepth/lightCos,optics.x);}
-  let transmission=waterTransmittance(path,optics.x);
+  let bioCdom=waterBioCdom();
+  if(receiverVisible){radiance*=waterTransmittanceBio(endDepth/lightCos,optics.x,bioCdom);}
+  let transmission=waterTransmittanceBio(path,optics.x,bioCdom);
   // Analytic single scattering avoids depth-dependent four-stratum brightness
   // jumps. The water has no emissive term; sky and refracted sunlight supply it.
   let sun=sunIlluminance()*sunVis[0]*smoothstep(0.0,.05,F.sunDir.y)*(1.0-waterFresnel(max(F.sunDir.y,0.0)));
@@ -203,9 +217,9 @@ fn underwaterSceneDistance(pixel:vec2i,ray:vec3f)->f32 {
   let moonDown=refract(-lunarDirection(),vec3f(0,1,0),1.0/WATER_REFRACTIVE_INDEX);let moonCos=max(-moonDown.y,.25);
   let moon=lunarIlluminance()*sunVis[1]*(1.0-waterFresnel(max(lunarDirection().y,0.0)));
   let scatterAlbedo=clamp(F.waterCol.rgb,vec3f(0),vec3f(.85));
-  let scatter=scatterAlbedo*(sky*1.4*underwaterLightIntegral(path,eyeDepth,ray.y,.65,optics.x)
-    +sun*solarShadowVisibility(sunShadow)*underwaterPhase(dot(ray,normalize(-refract(-normalize(F.sunDir.xyz),vec3f(0,1,0),1.0/WATER_REFRACTIVE_INDEX))))*underwaterLightIntegral(path,eyeDepth,ray.y,lightCos,optics.x)
-    +moon*lunarShadowVisibility(sunShadow)*underwaterPhase(dot(ray,normalize(-moonDown)))*underwaterLightIntegral(path,eyeDepth,ray.y,moonCos,optics.x));
+  let scatter=scatterAlbedo*(sky*1.4*underwaterLightIntegralBio(path,eyeDepth,ray.y,.65,optics.x,bioCdom)
+    +sun*solarShadowVisibility(sunShadow)*underwaterPhase(dot(ray,normalize(-refract(-normalize(F.sunDir.xyz),vec3f(0,1,0),1.0/WATER_REFRACTIVE_INDEX))))*underwaterLightIntegralBio(path,eyeDepth,ray.y,lightCos,optics.x,bioCdom)
+    +moon*lunarShadowVisibility(sunShadow)*underwaterPhase(dot(ray,normalize(-moonDown)))*underwaterLightIntegralBio(path,eyeDepth,ray.y,moonCos,optics.x,bioCdom));
   let outRgb=max(vec3f(0),radiance*transmission+scatter);
   let r=outRgb.x;let g=outRgb.y;let b=outRgb.z;
   if(!(r==r)||!(g==g)||!(b==b)||!uwScalarFinite(r)||!uwScalarFinite(g)||!uwScalarFinite(b)){return original;}

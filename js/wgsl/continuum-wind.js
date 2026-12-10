@@ -40,7 +40,7 @@
 import { CONTINUUM_KIND, CONTINUUM_HEADER, CONTINUUM_TYPE, CONTINUUM_STREAMS } from '../continuum-format.js';
 import { defineContinuumKind } from './continuum-kinds.js';
 
-export const CONTINUUM_WIND_FORM = Object.freeze({ STANDING: 0, DRAPED: 1, FELLED: 2, WOUNDED: 3 });
+export const CONTINUUM_WIND_FORM = Object.freeze({ STANDING: 0, DRAPED: 1, FELLED: 2, WOUNDED: 3, BUOYANT: 4 });
 // The pose data an instance of the kind takes, in vec4f; a draped one takes one more.
 export const CONTINUUM_WIND_POSE = 3;
 export const CONTINUUM_WIND_DRAPED_POSE = 4;
@@ -289,10 +289,84 @@ fn continuumWindSward(record:ContinuumRecord,data:u32,vertex:u32,word:u32,p:Cont
   out.position.y+=continuumWindDrape(record,data,p.position.xz);
   return out;
 }
+// Buoyant submerged marine flora (kelp, gas-bladdered seaweed, seagrass, sea fans) AND Downeast Maine /
+// Bay of Fundy intertidal rockweed (Ascophyllum nodosum & Fucus vesiculosus clinging to waterline rocks):
+//   - Underwater (submerge -> 1): sways gently in wave-orbital surge and folds smoothly flat beneath the live
+//     moving wave surface (conserving arc length so buoyant fronds float on waves and never stick into dry air).
+//   - Intertidal rockweed exposed above the live wave (push.w < 0, submerge -> 0): gravity pulls the heavy wet
+//     gas-bladdered fronds straight downhill, draping & clinging tightly against the wet granite rock face,
+//     then buoyantly lifting off the rock into the surge whenever an incoming wave floods the ledge!
+fn continuumWindBuoyant(record:ContinuumRecord,data:u32,vertex:u32,word:u32,p:ContinuumPosed)->ContinuumPosed {
+  var out=p;
+  var along=0.55;
+  if(vertex!=CONTINUUM_NO_VERTEX){along=f32(continuumPointAt(continuumTypeOf(record),vertex).high&255u)/255.0;}
+  let sway=f32(word&65535u)/65535.0;
+  let plant=f32(word>>16u)/65535.0*6.2831853;
+  let ceilInfo=continuumPoses[data];      // x=waterCeilingLocal, y=waveSlopeLocalX, z=waveSlopeLocalZ, w=BUOYANT
+  let dh=continuumPoses[data+1u];         // 4-corner rock/seabed drape heights
+  let push=continuumPoses[data+2u];       // xz=orbital surge local, w>=0 subtidal phase / w<0 intertidal rockweed
+  let stream=continuumPoses[data+3u];     // xy=unit stream dir local, z=scaleY/scaleXZ, w=canopySlack
+  let stretch=continuumStretch(record);
+  let flex=smoothstep(0.03,0.72,along);
+  let t=F.camPos.w;
+  let isIntertidal=push.w<0.0;
+  let ph=abs(push.w);
+  let ripple=vec2f(sin(t*1.45+plant+p.position.y*1.5+ph),cos(t*1.12+plant*1.7+p.position.y*1.1))*0.048*sway*flex/max(stretch.x,0.35);
+  let movedXZ=push.xz*(sway*flex)+ripple;
+  let hRest=max(p.position.y,0.0);
+  let leaning=clamp(length(movedXZ*stretch.xz)/max(hRest*stretch.y,0.08),0.0,0.84);
+  let drop=hRest*(1.0-sqrt(max(0.18,1.0-leaning*leaning)))*flex;
+  var posFloat=vec3f(p.position.x+movedXZ.x,p.position.y-drop+continuumWindDrape(record,data,p.position.xz),p.position.z+movedXZ.y);
+  var nrmFloat=p.normal;
+  // Arc-length-conserving buoyant surface lay-flat bend: smoothly approaches ceilY from below and streams horizontally
+  // along the tilted wave surface so kelp & gas-bladdered seaweed ride wave crests and lay flat across wave troughs!
+  let ceilY=ceilInfo.x+ceilInfo.y*posFloat.x+ceilInfo.z*posFloat.z;
+  let softZone=0.26/max(stretch.y,0.22);
+  let rawOver=posFloat.y-(ceilY-softZone);
+  if(rawOver>0.0){
+    let fold=(rawOver*rawOver)/(rawOver+softZone);
+    let deltaXZ=stream.xy*(fold*stream.z);
+    posFloat.x+=deltaXZ.x;
+    posFloat.z+=deltaXZ.y;
+    let ceilAt=ceilInfo.x+ceilInfo.y*posFloat.x+ceilInfo.z*posFloat.z;
+    posFloat.y=ceilAt-softZone+(rawOver*softZone)/(rawOver+softZone)-0.025*fold;
+    let layBlend=clamp(fold/max(softZone*1.1,0.05),0.0,0.85);
+    let waveN=normalize(vec3f(-ceilInfo.y,1.0,-ceilInfo.z));
+    nrmFloat=normalize(mix(p.normal,waveN,layBlend));
+  }
+  if(!isIntertidal){
+    out.position=posFloat;
+    out.normal=nrmFloat;
+    return out;
+  }
+  // Intertidal granite-ledge gravity drape: when exposed above the live wave, heavy wet rockweed forms a thick
+  // 3D mounded curtain clinging straight downhill along the wet granite face (zero terrain clipping!); when a
+  // wave surges over the rock, its buoyant beaded air bladders smoothly lift it off the rock into posFloat!
+  let spanLocal=max(continuumTypeF(continuumTypeOf(record),${CONTINUUM_TYPE.span}u),0.15);
+  let rockGrad=vec2f(0.5*(dh.y-dh.x+dh.w-dh.z),0.5*(dh.z-dh.x+dh.w-dh.y))/spanLocal;
+  let gradWorld=rockGrad*(stretch.y/max(stretch.x,0.12));
+  let gMag=length(gradWorld);
+  let downDir=select(stream.xy,-gradWorld/max(gMag,1e-4),gMag>0.05);
+  let downDist=(hRest*stream.z)/sqrt(1.0+gMag*gMag);
+  // Keep full 3D bushy volume across the rock while cascading smoothly downhill along the wet granite slope
+  let drapeXZ=p.position.xz*0.86+downDir*(downDist*0.92);
+  let matThick=(0.11+0.14*smoothstep(0.0,0.45,hRest)*(1.0-0.45*smoothstep(0.55,1.0,along)))/max(stretch.y,0.25);
+  let drapeY=dot(rockGrad,drapeXZ)+matThick+max(p.position.y,0.0)*0.12;
+  let posDrape=vec3f(drapeXZ.x,drapeY,drapeXZ.y);
+  let rockN=normalize(vec3f(-rockGrad.x,1.0,-rockGrad.y));
+  let nrmDrape=normalize(mix(p.normal,rockN,0.40));
+  let ceilDrape=ceilInfo.x+ceilInfo.y*drapeXZ.x+ceilInfo.z*drapeXZ.y;
+  let wetCover=(ceilDrape-drapeY)*stretch.y;
+  let submerge=smoothstep(-0.04,0.34,wetCover);
+  out.position=mix(posDrape,posFloat,submerge);
+  out.normal=normalize(mix(nrmDrape,nrmFloat,submerge));
+  return out;
+}
 fn continuumWindPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:ContinuumPosed)->ContinuumPosed {
   let form=u32(round(continuumPoses[data].w));let held=continuumPoses[data+1u];
   let word=continuumStreamWord(${CONTINUUM_HEADER.wind}u,${wind.bit}u,${wind.words}u,vertex,0u);
   if(form==${F.DRAPED}u){return continuumWindSward(record,data,vertex,word,p);}
+  if(form==${F.BUOYANT}u){return continuumWindBuoyant(record,data,vertex,word,p);}
   var out=p;
   // A leaf of its clusters out of season is not there (its far body's crown thins as a whole, by its material).
   if((word>>31u)!=0u&&record.spare.y!=0u&&vertex<continuumType(continuumTypeOf(record),${CONTINUUM_TYPE.chainVertices}u)){
@@ -318,6 +392,12 @@ fn continuumWindSphere(record:ContinuumRecord,data:u32,part:u32,sphere:vec4f)->v
     s=vec4f(s.x,s.y+at,s.z,s.w+max(max(abs(held.x-at),abs(held.y-at)),max(abs(held.z-at),abs(held.w-at))));
     // Its tips lean by its gust and flutter (a tenth of it at most) and its push.
     return vec4f(s.xyz,s.w+abs(gust.y)*1.1+length(continuumPoses[data+2u].xyz));
+  }
+  if(form==${F.BUOYANT}u){
+    let at=continuumWindDrape(record,data,s.xz);
+    let slack=max(continuumPoses[data+3u].w,0.25);
+    s=vec4f(s.x,s.y+at,s.z,s.w+max(max(abs(held.x-at),abs(held.y-at)),max(abs(held.z-at),abs(held.w-at))));
+    return vec4f(s.xyz,s.w+length(continuumPoses[data+2u].xyz)+slack);
   }
   if(form==${F.FELLED}u){
     if(part!=CONTINUUM_WHOLE){

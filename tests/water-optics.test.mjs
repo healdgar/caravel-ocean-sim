@@ -85,6 +85,41 @@ struct OpticalAnswer {transmission:vec4f,ray:vec4f};
   assert.ok(Math.abs(left[0])>.05&&Math.abs(left[0]+right[0])<1e-6,'opposite ripple slopes displace submerged silhouettes oppositely');
 });
 
+test('CDOM-rich cold northern water absorbs blue faster than green and cuts Secchi visibility sharply',{timeout:120000},async()=>{
+  const result=await probePage(async()=>{
+    const {WATER_OPTICS}=await import('/js/wgsl/water-optics.js');
+    const device=await(await navigator.gpu.requestAdapter()).requestDevice(),errors=[];device.onuncapturederror=e=>errors.push(e.error.message);
+    const probes=[
+      {name:'tropical3m',path:3.0,turbidity:0.48,cdom:0.0},
+      {name:'maine3m',path:3.0,turbidity:1.60,cdom:0.88},
+      {name:'fundy3m',path:3.0,turbidity:2.40,cdom:1.25},
+    ];
+    const B=GPUBufferUsage,inBuf=device.createBuffer({size:probes.length*16,usage:B.STORAGE|B.COPY_DST});
+    device.queue.writeBuffer(inBuf,0,new Float32Array(probes.flatMap(p=>[p.path,p.turbidity,p.cdom,0])));
+    const outBuf=device.createBuffer({size:probes.length*16,usage:B.STORAGE|B.COPY_SRC}),read=device.createBuffer({size:probes.length*16,usage:B.COPY_DST|B.MAP_READ});
+    const module=device.createShaderModule({code:WATER_OPTICS+`
+@group(0)@binding(0)var<storage,read>probes:array<vec4f>;
+@group(0)@binding(1)var<storage,read_write>answers:array<vec4f>;
+@compute @workgroup_size(16)fn main(@builtin(global_invocation_id)i:vec3u){
+  if(i.x>=arrayLength(&probes)){return;}
+  let p=probes[i.x];
+  answers[i.x]=vec4f(waterTransmittanceBio(p.x,p.y,p.z),0.0);
+}`});
+    errors.push(...(await module.getCompilationInfo()).messages.filter(m=>m.type==='error').map(m=>m.message));
+    const pipe=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
+    const grp=device.createBindGroup({layout:pipe.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:inBuf}},{binding:1,resource:{buffer:outBuf}}]});
+    const enc=device.createCommandEncoder(),pass=enc.beginComputePass();pass.setPipeline(pipe);pass.setBindGroup(0,grp);pass.dispatchWorkgroups(1);pass.end();
+    enc.copyBufferToBuffer(outBuf,0,read,0,probes.length*16);device.queue.submit([enc.finish()]);
+    await read.mapAsync(GPUMapMode.READ);const vals=Array.from(new Float32Array(read.getMappedRange()));read.unmap();device.destroy();
+    return {errors,byName:Object.fromEntries(probes.map((p,i)=>[p.name,vals.slice(i*4,i*4+3)]))};
+  });
+  assert.deepEqual(result.errors,[]);
+  const {tropical3m,maine3m,fundy3m}=result.byName;
+  assert.ok(tropical3m[2]>tropical3m[1]&&tropical3m[1]>tropical3m[0]&&tropical3m[2]>0.70,'tropical 3m water stays crystal blue-green');
+  assert.ok(maine3m[1]>maine3m[2]&&maine3m[1]<0.28&&maine3m[2]<0.08,`Downeast Maine 3m water absorbs blue faster than green (bottle-green slate): ${maine3m}`);
+  assert.ok(fundy3m[1]<maine3m[1]&&fundy3m[1]<0.13&&fundy3m[2]<0.02,`Bay of Fundy / turbid estuary 3m visibility drops even further: ${fundy3m}`);
+});
+
 test('the production water compositor bends silhouettes and suppresses them through depth and turbidity without sampling foreground',{timeout:120000},async()=>{
   const result=await probePage(async()=>{
     const {FRAME_WGSL}=await import('/js/wgsl/common.js'),{WATER_TRANSMISSION}=await import('/js/wgsl/water-optics.js');

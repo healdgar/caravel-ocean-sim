@@ -5,6 +5,7 @@
 // ground is its board's (js/old-world.js), drawn as the city atlas's types (buildCityTypeGeometry builds each one).
 
 import { waterworldApiBase } from './version.js';
+import { estimateGlobalGeologyProfile, fetchPublicGeologyProfile } from './geology.js';
 import { layTownStreets, paveCityStreets, streetEdgeAt } from './town-streets.js';
 import { layPortProps, layUrbanClutter, pierBentStations, pierBrowStations, pierCraneStation } from './port-props.js';
 import { emitTripoHarborCrane, emitTripoDockCleat } from './tripo-pier-assets.js';
@@ -2037,6 +2038,7 @@ export function resolveGlobalCoastalRegion(spec = 'cartagena') {
     shoreBearing,
     seawardBearing,
     peakElevationMetres,
+    ...(spec.geology ? { geology: spec.geology } : {}),
     span,
     size,
     biomeSize,
@@ -2305,11 +2307,22 @@ function sampleSatelliteEquirectangular(satelliteData, u, v) {
   const maxC = Math.max(r, g, b);
   const minC = Math.min(r, g, b);
   const chroma = (maxC - minC) / Math.max(1, maxC);
+  // Exposed coastal bedrock, granite headlands, pink/grey Acadia ledges & dark wet basalt/slate
+  // (low vegetation greenness, low warm-sand saturation, distinct from blue open ocean water)
+  const notWater = r >= b * 0.86 || luma > 78;
+  const rockChroma =
+    notWater && greenness < 0.26 && luma >= 24 && luma <= 188
+      ? coastalSmoothstep(0.26, 0.04, greenness) *
+        coastalSmoothstep(0.38, 0.14, chroma) *
+        coastalSmoothstep(0.55, 0.15, sandChroma) *
+        coastalSmoothstep(24, 50, luma) *
+        coastalSmoothstep(190, 148, luma)
+      : 0;
   // Modern urban concrete/asphalt/roof detection on non-vegetated inland pixels
   const isUrban =
     greenness < 0.14 &&
     (chroma < 0.25 || b >= g * 0.96 || (minC > 114 && maxC - minC < 52) || (r > g * 1.22 && luma > 96));
-  return { r, g, b, luma, localLuma, greenness, sandChroma, isUrban };
+  return { r, g, b, luma, localLuma, greenness, sandChroma, rockChroma, isUrban };
 }
 
 function coastalSampleClamped(heights, x, z, region) {
@@ -2528,6 +2541,7 @@ export function synthesizeCoastalBeaches(
 ) {
   const region = resolveGlobalCoastalRegion(regionSpec);
   const prov = resolveGeographicCoastalProvince(region);
+  const geology = region.geology ?? estimateGlobalGeologyProfile(region);
   const naturalHeights = rawHeights ?? heights;
   const m = region.biomeSize;
   const n = region.size;
@@ -2536,12 +2550,30 @@ export function synthesizeCoastalBeaches(
   const { distWater, step } = distInfo;
   const swashMask = new Uint8Array(m * m);
   const drySandMask = new Uint8Array(m * m);
+  const rockyShoreMask = new Uint8Array(m * m);
   let beachCellCount = 0;
   const cells = [];
   const baseBeachInland = Math.max(prov.maxInlandM, step * 2.15);
   const satWideBeachInland = Math.max(prov.maxInlandM * 1.45, step * 2.55);
   const maxSwashInland = Math.max(36, step * 1.45);
+  const maxRockInland = Math.max(58, step * 2.55);
   const coarseBermBoost = Math.max(0, (step - 16) * 0.075);
+  const provRockFallback =
+    prov.province === 'glaciated-rocky'
+      ? 0.86
+      : prov.province === 'volcanic-steep'
+        ? 0.88
+        : prov.province === 'barrier-strandplain'
+          ? 0.04
+          : 0.26;
+  // Live global geology (Macrostrat v2 + global LGM glaciation) governs headland bedrock exposure directly:
+  // exposed granite/gneiss/schist/basalt/chalk headlands stay boldly rocky while thick glacial outwash & alluvial
+  // basins (Cape Cod, Mississippi Delta, Kyoto alluvium) stay sandy/silty.
+  const geoRockBase =
+    geology.source === 'macrostrat-v2'
+      ? geology.rockHeadlandBias
+      : Math.max(geology.rockHeadlandBias * 0.95, provRockFallback);
+  const rockSeed = ((region?.vegetationSeed ?? 47231) ^ 0x4a2f7b19) >>> 0;
 
   for (let j = 0; j < m; j++) {
     const v = (j + 0.5) / m;
@@ -2578,7 +2610,55 @@ export function synthesizeCoastalBeaches(
         portPlacement,
         step
       );
+
+      // Rocky headland, glacially scoured granite ledge, full sea-cliff & satellite bare-rock extrapolation mask
+      // (compensates for 16-30m DEM smoothing of coastal rock ledges on Maine/Scotland/Nordic/chalk/volcanic shores).
+      const onRockPad = Boolean(portPlacement && h > 0.95 && !portClearanceEnvelope(portPlacement, x, z, 14));
+      const isSeaCliffFace = slope >= 0.24 && h >= -2.5 && h <= 185.0 && inlandM <= 190.0;
+      if (!onRockPad && ((h >= -7.5 && h <= 14.0 && inlandM <= maxRockInland) || isSeaCliffFace)) {
+        const rx = x - (region?.x ?? 0);
+        const rz = z - (region?.z ?? 0);
+        const ledgeNoise = coastalFbm2D(rx * 0.0038 + 4.1, rz * 0.0038 - 2.9, rockSeed, 3);
+        const shoreProximity = coastalSmoothstep(maxRockInland, 8, inlandM);
+        const elevBand = coastalSmoothstep(-7.5, -2.5, h) * coastalSmoothstep(14.0, 2.8, h);
+        const minRockSlope = geoRockBase > 0.6 ? 0.035 : 0.14;
+        const slopeRock = coastalSmoothstep(minRockSlope, minRockSlope + 0.16, slope);
+        // Seaward headland convexity: exposed ledges where adjacent terrain drops rapidly to deeper sea
+        const outX = slope > 1e-4 ? -sx / slope : 0;
+        const outZ = slope > 1e-4 ? -sz / slope : 0;
+        const hOff = slope > 1e-4 ? coastalSampleClamped(naturalHeights, x + outX * 36, z + outZ * 36, region) : h;
+        const headlandExp = coastalSmoothstep(-0.3, -3.6, hOff);
+        let rocky =
+          geoRockBase *
+          (0.50 + 0.50 * Math.max(slopeRock, headlandExp * 0.85)) *
+          (0.80 + 0.30 * ledgeNoise) *
+          shoreProximity *
+          elevBand;
+        // Steep coastal cliffs & bluffs carry exposed bedrock ALL THE WAY UP the cliff face (Dover chalk, Scottish gneiss, basalt cliffs!)
+        const cliffProx = coastalSmoothstep(190.0, 24.0, inlandM);
+        const cliffRock = coastalSmoothstep(0.24, 0.48, slope) * cliffProx * (geoRockBase > 0.12 ? 0.98 : 0.48);
+        rocky = Math.max(rocky, cliffRock);
+        // Real satellite Earth-observation bare rock extrapolation boosts rocky headlands directly
+        if (sat && sat.rockChroma > 0.18) {
+          rocky = Math.max(rocky, coastalSmoothstep(0.18, 0.62, sat.rockChroma) * shoreProximity * elevBand);
+        }
+        // Genuine pocket sandy beaches suppress bedrock outcrops cleanly (leaving Sand Beach, Cape Cod etc. sandy!)
+        const sandSuppressGain = Math.max(0.40, Math.min(0.96, (geoRockBase > 0.65 ? 0.56 : 0.90) + geology.sandSupplyBias * 0.45));
+        const sandSuppress = geoWeight * coastalSmoothstep(0.16, 0.05, slope) * sandSuppressGain;
+        rocky *= Math.max(0, 1 - sandSuppress);
+        // Preserve thick green inland forest above the splash zone unless steep sea cliff or satellite-bare
+        if (sat && sat.greenness > 0.38 && h > 2.4 && slope < 0.28) {
+          rocky *= coastalSmoothstep(0.68, 0.30, sat.greenness);
+        }
+        rockyShoreMask[idx] = Math.max(0, Math.min(255, Math.round(rocky * 255)));
+      }
+
       if (geoWeight <= 0.02) continue;
+      // Suppress beach sand/swash masks cleanly where solid bedrock headland dominates (eliminates orange sand bleeding across rocky Maine/Scottish ledges!)
+      const rockMaskVal = rockyShoreMask[idx] / 255;
+      const rockSuppress = 1 - coastalSmoothstep(0.24, 0.58, rockMaskVal);
+      if (rockSuppress <= 0.02) continue;
+      const effGeoWeight = geoWeight * rockSuppress;
       const maxBeachInland = sat && !sat.isUrban && sat.sandChroma > 0.35 ? satWideBeachInland : baseBeachInland;
       const maxBerm =
         (sat && !sat.isUrban && sat.sandChroma > 0.35 ? prov.maxBermElev + 1.1 : prov.maxBermElev) + coarseBermBoost;
@@ -2587,7 +2667,7 @@ export function synthesizeCoastalBeaches(
       if (h >= -1.2 && h <= 1.35 && slope < prov.maxSlope + 0.02 && inlandM <= maxSwashInland) {
         const swash = Math.round(
           255 *
-            geoWeight *
+            effGeoWeight *
             (1 - Math.abs(h - 0.1) / 1.35) *
             Math.max(0, 1 - slope / (prov.maxSlope + 0.02)) *
             coastalSmoothstep(maxSwashInland, maxSwashInland * 0.32, inlandM)
@@ -2599,7 +2679,7 @@ export function synthesizeCoastalBeaches(
         const shoreFade = coastalSmoothstep(maxBeachInland, maxBeachInland * 0.34, inlandM);
         const sand = Math.round(
           255 *
-            geoWeight *
+            effGeoWeight *
             coastalSmoothstep(maxBerm, Math.min(1.05, maxBerm * 0.45), h) *
             Math.max(0, 1 - slope / prov.maxSlope) *
             shoreFade
@@ -2618,6 +2698,7 @@ export function synthesizeCoastalBeaches(
   return {
     swashMask,
     drySandMask,
+    rockyShoreMask,
     bermElevation: prov.maxBermElev,
     province: prov.province,
     beachCellCount,
@@ -4542,6 +4623,20 @@ export function synthesizeCoastalAlbedo(
   const isMediterranean = climateZone === 'mediterranean';
   const isTemperate = climateZone === 'temperate' || climateZone === 'boreal';
   const isArid = climateZone === 'arid';
+  const coastProv = resolveGeographicCoastalProvince(region);
+  const geology = region.geology ?? estimateGlobalGeologyProfile(region);
+  const geoStyle = geology.bedrockStyle;
+  const isGlaciatedRocky = coastProv.province === 'glaciated-rocky' || geology.glaciated >= 0.55;
+  const isVolcanicCoast = geoStyle === 'volcanic-basalt' || coastProv.province === 'volcanic-steep' || region.coastalArchetype === 'volcanic-island';
+  const isChalkCoast = geoStyle === 'chalk';
+  const isStriatedMeta = geoStyle === 'striated-metamorphic';
+  const isGraniticCoast = geoStyle === 'granitic';
+  const isRedSandstone = geoStyle === 'red-sandstone';
+  // Cold northern / glaciated / estuarine seabeds are dark wet granite cobble & kelp-shelf silt, never bright Bahamas cyan sand!
+  const coldBed = Math.max(
+    coastalSmoothstep(24, 40, Math.abs(region.latitude ?? 18)),
+    isGlaciatedRocky || coastProv.province === 'estuarine-riverine' ? 0.94 : 0
+  ) * (isChalkCoast ? 0.28 : 1);
 
   for (let j = 0; j < size; j++) {
     const v = (j + 0.5) / size;
@@ -4556,9 +4651,15 @@ export function synthesizeCoastalAlbedo(
       const sandNoise = (coastalFbm2D(u * 22 + 3.1, v * 22 - 1.7, seed, 3) - 0.5) * 2;
       if (h <= -0.45) {
         const shallow = coastalSmoothstep(-26, -0.6, h);
-        const shoalR = 26 + shallow * 116 + sandNoise * 5;
-        const shoalG = 56 + shallow * 112 + sandNoise * 5;
-        const shoalB = 72 + shallow * 76 + sandNoise * 4;
+        const tropR = 26 + shallow * 116 + sandNoise * 5;
+        const tropG = 56 + shallow * 112 + sandNoise * 5;
+        const tropB = 72 + shallow * 76 + sandNoise * 4;
+        const coldR = 12 + shallow * 26 + sandNoise * 4;
+        const coldG = 22 + shallow * 24 + sandNoise * 4;
+        const coldB = 22 + shallow * 14 + sandNoise * 3;
+        const shoalR = tropR * (1 - coldBed) + coldR * coldBed;
+        const shoalG = tropG * (1 - coldBed) + coldG * coldBed;
+        const shoalB = tropB * (1 - coldBed) + coldB * coldBed;
         const outIdx = (j * size + i) * 4;
         rgba[outIdx] = Math.max(0, Math.min(255, Math.round(shoalR)));
         rgba[outIdx + 1] = Math.max(0, Math.min(255, Math.round(shoalG)));
@@ -4648,15 +4749,36 @@ export function synthesizeCoastalAlbedo(
       const jointShadow = Math.max(0, Math.abs((fineGrain / 7) + sandNoise * 0.5) - 0.55);
       const basalSplash = coastalSmoothstep(2.4, 0.2, h) * coastalSmoothstep(36, 8, inlandM);
       const rockShade = (1 + strataBand * 0.14 - jointShadow * 0.22) * (1 - basalSplash * 0.34);
-      const isVolcanic = region.coastalArchetype === 'volcanic-island';
+      const isVolcanic = isVolcanicCoast;
       const volcanicWarmth =
-        (isVolcanic ? 0.68 : 0.32) *
+        (isVolcanic ? 0.55 : 0.28) *
         coastalSmoothstep(280, 24, h) *
         Math.max(0, 0.55 + 0.45 * canopyMottle);
-      const rockBaseLuma = isVolcanic ? 88 : 114;
-      const rockR = (rockBaseLuma + volcanicWarmth * 28 + sandNoise * 11 + strataBand * 10 + fineGrain * 0.65) * rockShade;
-      const rockG = (rockBaseLuma - 12 - volcanicWarmth * 6 + sandNoise * 9 + strataBand * 6 + fineGrain * 0.55) * rockShade;
-      const rockB = (rockBaseLuma - 22 - volcanicWarmth * 14 + sandNoise * 8 - strataBand * 4 + fineGrain * 0.50) * rockShade;
+      let rockR, rockG, rockB;
+      if (isChalkCoast) {
+        rockR = (212 + sandNoise * 7 + strataBand * 6 + fineGrain * 0.45) * rockShade;
+        rockG = (210 + sandNoise * 7 + strataBand * 5 + fineGrain * 0.42) * rockShade;
+        rockB = (198 + sandNoise * 6 + strataBand * 4 + fineGrain * 0.40) * rockShade;
+      } else if (isStriatedMeta) {
+        const veinHint = Math.max(0, 0.5 + 0.5 * canopyMottle);
+        rockR = (66 + veinHint * 48 + sandNoise * 9 + strataBand * 9 + fineGrain * 0.55) * rockShade;
+        rockG = (70 + veinHint * 30 + sandNoise * 8 + strataBand * 7 + fineGrain * 0.50) * rockShade;
+        rockB = (76 + veinHint * 16 + sandNoise * 7 + strataBand * 6 + fineGrain * 0.48) * rockShade;
+      } else if (isGraniticCoast) {
+        const pinkHint = Math.max(0, 0.5 + 0.5 * canopyMottle);
+        rockR = (114 + pinkHint * 30 + sandNoise * 10 + strataBand * 8 + fineGrain * 0.58) * rockShade;
+        rockG = (104 + pinkHint * 14 + sandNoise * 9 + strataBand * 6 + fineGrain * 0.54) * rockShade;
+        rockB = (98 + pinkHint * 8 + sandNoise * 8 + strataBand * 5 + fineGrain * 0.50) * rockShade;
+      } else if (isRedSandstone) {
+        rockR = (146 + sandNoise * 10 + strataBand * 12 + fineGrain * 0.55) * rockShade;
+        rockG = (88 + sandNoise * 8 + strataBand * 7 + fineGrain * 0.48) * rockShade;
+        rockB = (62 + sandNoise * 6 + strataBand * 4 + fineGrain * 0.42) * rockShade;
+      } else {
+        const rockBaseLuma = isVolcanic ? 72 : 114;
+        rockR = (rockBaseLuma + volcanicWarmth * 24 + sandNoise * 11 + strataBand * 10 + fineGrain * 0.65) * rockShade;
+        rockG = (rockBaseLuma - 10 - volcanicWarmth * 5 + sandNoise * 9 + strataBand * 6 + fineGrain * 0.55) * rockShade;
+        rockB = (rockBaseLuma - 16 - volcanicWarmth * 12 + sandNoise * 8 - strataBand * 4 + fineGrain * 0.50) * rockShade;
+      }
 
       let r = forestR * (1 - cliffWeight) + rockR * cliffWeight;
       let g = forestG * (1 - cliffWeight) + rockG * cliffWeight;
@@ -4730,8 +4852,9 @@ export function synthesizeCoastalAlbedo(
       const bIdx = bj * mBeach + bi;
       const maskDry = beachData?.drySandMask ? beachData.drySandMask[bIdx] / 255 : 0;
       const maskSwash = beachData?.swashMask ? beachData.swashMask[bIdx] / 255 : 0;
+      const maskRocky = beachData?.rockyShoreMask ? beachData.rockyShoreMask[bIdx] / 255 : 0;
       const onBuildingPad = Boolean(portPlacement && h > 0.95 && !portClearanceEnvelope(portPlacement, x, z, 14));
-      const geoBeachWeight = onBuildingPad ? 0 : Math.max(maskDry, maskSwash * 0.85);
+      const geoBeachWeight = onBuildingPad ? 0 : Math.max(maskDry, maskSwash * 0.85) * (1 - maskRocky * 0.88);
       const gentleSlope = coastalSmoothstep(0.22, 0.07, slope);
       const shoreBand = coastalSmoothstep(54, 14, inlandM);
       const cuspWave = Math.sin(x * 0.042 - z * 0.031 + sandNoise * 1.6) * 0.24;
@@ -4744,9 +4867,10 @@ export function synthesizeCoastalAlbedo(
         gentleSlope *
         shoreBand;
       if (drySandWeight > 0) {
-        const dryR = 217 + sandNoise * 8 + bermRipple + fineGrain * 0.72;
-        const dryG = 198 + sandNoise * 7 + bermRipple * 0.9 + fineGrain * 0.62;
-        const dryB = 160 + sandNoise * 6 + bermRipple * 0.7 + fineGrain * 0.52;
+        // Cold northern pocket beaches are cool grey-buff glacial shingle/cobble rather than bright tropical yellow sand
+        const dryR = (217 - coldBed * 62) + sandNoise * 8 + bermRipple + fineGrain * 0.72;
+        const dryG = (198 - coldBed * 52) + sandNoise * 7 + bermRipple * 0.9 + fineGrain * 0.62;
+        const dryB = (160 - coldBed * 28) + sandNoise * 6 + bermRipple * 0.7 + fineGrain * 0.52;
         r = r * (1 - drySandWeight) + dryR * drySandWeight;
         g = g * (1 - drySandWeight) + dryG * drySandWeight;
         b = b * (1 - drySandWeight) + dryB * drySandWeight;
@@ -4762,9 +4886,9 @@ export function synthesizeCoastalAlbedo(
         coastalSmoothstep(42, 14, inlandM);
       if (dampWeight > 0) {
         const wrackBand = Math.max(0, 1 - Math.abs(h - (swashCrest + 0.88)) / 0.24) * Math.max(0, sandNoise + 0.35);
-        const dampR = 172 - wrackBand * 26 + fineGrain * 0.55;
-        const dampG = 154 - wrackBand * 22 + fineGrain * 0.50;
-        const dampB = 120 - wrackBand * 18 + fineGrain * 0.42;
+        const dampR = (172 - coldBed * 68) - wrackBand * 26 + fineGrain * 0.55;
+        const dampG = (154 - coldBed * 54) - wrackBand * 22 + fineGrain * 0.50;
+        const dampB = (120 - coldBed * 32) - wrackBand * 18 + fineGrain * 0.42;
         r = r * (1 - dampWeight * 0.75) + dampR * (dampWeight * 0.75);
         g = g * (1 - dampWeight * 0.75) + dampG * (dampWeight * 0.75);
         b = b * (1 - dampWeight * 0.75) + dampB * (dampWeight * 0.75);
@@ -4777,21 +4901,91 @@ export function synthesizeCoastalAlbedo(
         coastalSmoothstep(0.22, 0.07, slope) *
         coastalSmoothstep(34, 12, inlandM);
       if (swashWeight > 0) {
-        const wetR = 138 + fineGrain * 0.45;
-        const wetG = 126 + fineGrain * 0.42;
-        const wetB = 102 + fineGrain * 0.38;
+        const wetR = (138 - coldBed * 66) + fineGrain * 0.45;
+        const wetG = (126 - coldBed * 54) + fineGrain * 0.42;
+        const wetB = (102 - coldBed * 36) + fineGrain * 0.38;
         r = r * (1 - swashWeight) + wetR * swashWeight;
         g = g * (1 - swashWeight) + wetG * swashWeight;
         b = b * (1 - swashWeight) + wetB * swashWeight;
       }
 
+      // Geomorphic, Macrostrat geology & satellite-extrapolated rocky headlands & dipping intertidal ledges
+      if (maskRocky > 0.04) {
+        const intertidalWet = coastalSmoothstep(1.45, -0.15, h);
+        const midAlgaeBand = coastalSmoothstep(0.15, 0.72, h) * coastalSmoothstep(1.85, 0.95, h);
+        const splashZone = coastalSmoothstep(3.4, 0.95, h) * (1 - intertidalWet);
+        const pinkFeldspar = Math.max(0, 0.5 + 0.5 * canopyMottle);
+        const strikeC = Math.cos(geology.strikeAngleRad ?? 0.62);
+        const strikeS = Math.sin(geology.strikeAngleRad ?? 0.62);
+        const dipCoord = (x * -strikeS + z * strikeC) * 0.24 + h * 0.42 + sandNoise * 1.1;
+        const striaBand = 0.5 + 0.5 * Math.sin(dipCoord);
+        let ledgeR, ledgeG, ledgeB;
+        if (isStriatedMeta) {
+          // Glaciated striated metamorphic schist/gneiss (Pemaquid Point ME, Lewisian Scotland, Norway):
+          // alternating dark blue-charcoal slate-grey layers & warm pink-buff pegmatite granite veins.
+          const vein = coastalSmoothstep(0.64, 0.90, striaBand * 0.68 + pinkFeldspar * 0.38);
+          const dryR = 68 + vein * 72 + sandNoise * 8 + fineGrain * 0.55;
+          const dryG = 72 + vein * 48 + sandNoise * 7 + fineGrain * 0.50;
+          const dryB = 78 + vein * 28 + sandNoise * 7 + fineGrain * 0.48;
+          const wetR = 32 + vein * 22 + sandNoise * 5;
+          const wetG = 40 + vein * 14 + sandNoise * 5;
+          const wetB = 34 + vein * 8 + sandNoise * 4;
+          const algMix = midAlgaeBand * (0.28 + 0.40 * (1 - striaBand));
+          ledgeR = dryR * (1 - intertidalWet) + wetR * intertidalWet;
+          ledgeG = dryG * (1 - intertidalWet) + wetG * intertidalWet;
+          ledgeB = dryB * (1 - intertidalWet) + wetB * intertidalWet;
+          ledgeR = ledgeR * (1 - algMix * 0.45) + 46 * (algMix * 0.45);
+          ledgeG = ledgeG * (1 - algMix * 0.45) + 78 * (algMix * 0.45);
+          ledgeB = ledgeB * (1 - algMix * 0.45) + 34 * (algMix * 0.45);
+        } else if (isGraniticCoast || isGlaciatedRocky) {
+          // Downeast / Acadia pink-grey Cadillac granite & dark olive-charcoal wet rockweed apron
+          const dryGranR = 122 + pinkFeldspar * 28 + sandNoise * 10 + fineGrain * 0.72;
+          const dryGranG = 110 + pinkFeldspar * 14 + sandNoise * 9 + fineGrain * 0.65;
+          const dryGranB = 104 + pinkFeldspar * 8 + sandNoise * 8 + fineGrain * 0.60;
+          const wetLedgeR = 36 + sandNoise * 6 + fineGrain * 0.35;
+          const wetLedgeG = 44 + sandNoise * 6 + fineGrain * 0.38;
+          const wetLedgeB = 34 + sandNoise * 5 + fineGrain * 0.32;
+          const midSplash = splashZone * 0.32;
+          ledgeR = dryGranR * (1 - intertidalWet) * (1 - midSplash) + 74 * midSplash + wetLedgeR * intertidalWet;
+          ledgeG = dryGranG * (1 - intertidalWet) * (1 - midSplash) + 76 * midSplash + wetLedgeG * intertidalWet;
+          ledgeB = dryGranB * (1 - intertidalWet) * (1 - midSplash) + 72 * midSplash + wetLedgeB * intertidalWet;
+        } else if (isChalkCoast) {
+          ledgeR = (206 - intertidalWet * 52) + sandNoise * 6 + fineGrain * 0.45;
+          ledgeG = (204 - intertidalWet * 46) + sandNoise * 6 + fineGrain * 0.42;
+          ledgeB = (194 - intertidalWet * 42) + sandNoise * 5 + fineGrain * 0.40;
+        } else if (isRedSandstone) {
+          ledgeR = (144 - intertidalWet * 66) + striaBand * 18 + sandNoise * 8 + fineGrain * 0.55;
+          ledgeG = (88 - intertidalWet * 42) + striaBand * 10 + sandNoise * 6 + fineGrain * 0.48;
+          ledgeB = (62 - intertidalWet * 32) + striaBand * 6 + sandNoise * 5 + fineGrain * 0.42;
+        } else if (isVolcanicCoast) {
+          ledgeR = (54 - intertidalWet * 28) + sandNoise * 6 + fineGrain * 0.42;
+          ledgeG = (54 - intertidalWet * 26) + sandNoise * 6 + fineGrain * 0.40;
+          ledgeB = (58 - intertidalWet * 24) + sandNoise * 5 + fineGrain * 0.38;
+        } else {
+          ledgeR = (128 - intertidalWet * 64) + striaBand * 12 + sandNoise * 8 + fineGrain * 0.55;
+          ledgeG = (120 - intertidalWet * 58) + striaBand * 10 + sandNoise * 8 + fineGrain * 0.52;
+          ledgeB = (106 - intertidalWet * 52) + striaBand * 8 + sandNoise * 7 + fineGrain * 0.48;
+        }
+        const rockMix = Math.min(1, maskRocky * (0.82 + 0.18 * intertidalWet));
+        r = r * (1 - rockMix) + ledgeR * rockMix;
+        g = g * (1 - rockMix) + ledgeG * rockMix;
+        b = b * (1 - rockMix) + ledgeB * rockMix;
+      }
+
       // Submerged coral sand shallows & offshore seabed transition (h < 0.15m)
+      // Respect coldBed & rocky headlands so cold Maine/Scottish rocky waterlines never get painted tropical cyan!
       if (h < 0.15) {
-        const subWeight = coastalSmoothstep(0.15, -0.45, h);
+        const subWeight = coastalSmoothstep(0.15, -0.45, h) * (1 - maskRocky * 0.65);
         const shallow = coastalSmoothstep(-26, -0.6, h);
-        const shoalR = 26 + shallow * 116 + sandNoise * 5;
-        const shoalG = 56 + shallow * 112 + sandNoise * 5;
-        const shoalB = 72 + shallow * 76 + sandNoise * 4;
+        const tropR = 26 + shallow * 116 + sandNoise * 5;
+        const tropG = 56 + shallow * 112 + sandNoise * 5;
+        const tropB = 72 + shallow * 76 + sandNoise * 4;
+        const coldR = 12 + shallow * 26 + sandNoise * 4;
+        const coldG = 22 + shallow * 24 + sandNoise * 4;
+        const coldB = 22 + shallow * 14 + sandNoise * 3;
+        const shoalR = tropR * (1 - coldBed) + coldR * coldBed;
+        const shoalG = tropG * (1 - coldBed) + coldG * coldBed;
+        const shoalB = tropB * (1 - coldBed) + coldB * coldBed;
         r = r * (1 - subWeight) + shoalR * subWeight;
         g = g * (1 - subWeight) + shoalG * subWeight;
         b = b * (1 - subWeight) + shoalB * subWeight;
@@ -5127,12 +5321,14 @@ export function buildCoastalMesh(
     const slopeNat = Math.hypot(sxNat, szNat);
     const onBuildingPad = Boolean(portPlacement && h > 0.95 && !portClearanceEnvelope(portPlacement, x, z, 14));
     let sandWeight = 0;
+    let rockyWeight = 0;
     if (!onBuildingPad) {
       if (beaches?.drySandMask && beaches?.swashMask) {
         const bi = Math.min(m - 1, Math.max(0, Math.floor(u * m)));
         const bj = Math.min(m - 1, Math.max(0, Math.floor(v * m)));
         const bIdx = bj * m + bi;
-        sandWeight = Math.max(beaches.drySandMask[bIdx], beaches.swashMask[bIdx]) / 255;
+        rockyWeight = beaches.rockyShoreMask ? beaches.rockyShoreMask[bIdx] / 255 : 0;
+        sandWeight = (Math.max(beaches.drySandMask[bIdx], beaches.swashMask[bIdx]) / 255) * Math.max(0, 1 - rockyWeight * 0.92);
       } else {
         const geo = evaluateGeographicBeachFactor(
           region,
@@ -5155,10 +5351,12 @@ export function buildCoastalMesh(
           coastalSmoothstep(maxMeshBeachInland, maxMeshBeachInland * 0.28, inlandM);
       }
     }
-    // Encode 0.02 + 0.98 * sandWeight in kind.y so the WGSL terrain shader recognizes
-    // procedural coastal terrain (kind.y > 0.015) while keeping Saba (kind.y = 0) untouched.
-    const encodedSand = Math.min(1, 0.02 + 0.98 * sandWeight);
-    return [x, h, z, dx / length, 1 / length, dz / length, 0, encodedSand];
+    // Encode +[0.02..1.0] for procedural sandy coast, -[0.02..1.0] for rocky bedrock headlands/granite ledges,
+    // and 0 for Saba so TERRAIN_LAND applies granite strata/fracture/wet-tidal rock instead of tan soil/sand!
+    const encodedKindY = rockyWeight > sandWeight && rockyWeight > 0.14
+      ? -Math.min(1, 0.02 + 0.98 * rockyWeight)
+      : Math.min(1, 0.02 + 0.98 * sandWeight);
+    return [x, h, z, dx / length, 1 / length, dz / length, 0, encodedKindY];
   };
 
   for (let j = 0; j < n; j++) {
@@ -6897,11 +7095,19 @@ export async function upgradeProceduralPackWithRealDEM(
             timeoutMs: Math.min(timeoutMs, 9000),
           }).catch(() => null)
         : Promise.resolve(pack.regionalDem ?? null);
+    const geologyPromise =
+      !isNeighborSection && !fetchTile && typeof fetch === 'function'
+        ? fetchPublicGeologyProfile(region.latitude, region.longitude, {
+            region,
+            timeoutMs: Math.min(timeoutMs, 3500),
+          }).catch(() => null)
+        : Promise.resolve(pack.geology ?? region.geology ?? null);
 
-    const [loaded, satLoaded, regionalDemLoaded] = await Promise.all([
+    const [loaded, satLoaded, regionalDemLoaded, initialGeology] = await Promise.all([
       Promise.all(tilePromises),
       satPromises.length ? Promise.all(satPromises) : Promise.resolve([]),
       regionalDemPromise,
+      geologyPromise,
     ]);
     clearTimeout(timer);
 
@@ -7037,6 +7243,34 @@ export async function upgradeProceduralPackWithRealDEM(
       });
       pack.region = region;
     }
+
+    // Resolve real global bedrock + surficial geology (Macrostrat v2): if the coastal anchor landed on water
+    // or solely thin surficial drift (e.g. Pemaquid lighthouse tip, Milford Sound fiord), probe the real DEM
+    // inland land centroid so every continental & major island coast resolves its true bedrock lithology.
+    let resolvedGeology = initialGeology ?? pack.geology ?? region.geology ?? null;
+    if (!isNeighborSection && !fetchTile && typeof fetch === 'function' && landCount > 25) {
+      const needsInlandProbe =
+        !resolvedGeology ||
+        resolvedGeology.source !== 'macrostrat-v2' ||
+        (resolvedGeology.units?.length > 0 &&
+          resolvedGeology.units.every((u) => /\b(drift|water|till|surficial)\b/i.test(String(u))));
+      if (needsInlandProbe) {
+        const landMeanX = sumLandX / landCount;
+        const landMeanZ = sumLandZ / landCount;
+        const inlandLat = region.latitude - landMeanZ / 111195;
+        const inlandLon = region.longitude + landMeanX / (111195 * cosLat);
+        const inlandGeo = await fetchPublicGeologyProfile(region.latitude, region.longitude, {
+          region,
+          inlandPoint: { lat: inlandLat, lon: inlandLon },
+          timeoutMs: Math.min(timeoutMs, 2800),
+        }).catch(() => null);
+        if (inlandGeo) resolvedGeology = inlandGeo;
+      }
+    }
+    if (!resolvedGeology) resolvedGeology = estimateGlobalGeologyProfile(region);
+    region = Object.freeze({ ...region, geology: resolvedGeology });
+    pack.region = region;
+    pack.geology = resolvedGeology;
 
     // Co-register satellite imagery from Web Mercator tiles to the local equirectangular grid
     let satelliteData = null;

@@ -1,14 +1,20 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // The colour of the sea by where you are. Open water is blue almost everywhere: bluest in the clear
 // low-latitude gyres, turning greyer and greener at high latitudes. Turquoise belongs only over
-// pale shallow sand in clear tropical water, and rivers leave estuaries murky at any latitude.
+// pale shallow sand in clear tropical water; cold northern coasts (Gulf of Maine, Bay of Fundy,
+// North Atlantic) carry CDOM humic tannins and phytoplankton that absorb blue faster than green,
+// and rivers leave estuaries murky at any latitude.
 const SEA_DEEP_TROPICS = [0.0010, 0.0100, 0.0400];
-const SEA_DEEP_TEMPERATE = [0.0016, 0.0105, 0.0280];
-const SEA_DEEP_HIGH = [0.0030, 0.0120, 0.0160];
+const SEA_DEEP_TEMPERATE = [0.0014, 0.0088, 0.0218];
+const SEA_DEEP_HIGH = [0.0018, 0.0074, 0.0084];
+const SEA_SSS_TROPICS = [0.026, 0.118, 0.112];
+const SEA_SSS_COLD = [0.012, 0.056, 0.036];
+const SEA_SSS_MURKY = [0.022, 0.048, 0.026];
 const SEA_TEMPERATE_LATITUDE = 38;
 const SEA_HIGH_LATITUDE = 62;
 const SEA_TROPICS_END = 24;
 const SEA_SUBTROPICS_END = 36;
+const SEA_COLD_CDOM_LATITUDE = 46;
 const SEA_CLEAREST_TURBIDITY = 0.3;
 const SEA_MURKY_TURBIDITY = 1.5;
 const MURKY_COASTS = /estuary|river|harbor-channel/;
@@ -31,4 +37,20 @@ export function coastalClarity(latitude, archetype = '') {
 export function coastalTurbidityScale(latitude, archetype = '') {
   if (MURKY_COASTS.test(archetype)) return SEA_MURKY_TURBIDITY;
   return 1 + (SEA_CLEAREST_TURBIDITY - 1) * coastalClarity(latitude, archetype);
+}
+// Bio-optical CDOM (humic tannins) + coastal phytoplankton index [0..1.4]: 0 in clear tropical
+// Case-1 waters, rising across productive cold northern shelves (Maine, Nova Scotia, North Sea)
+// and highest in river estuaries and macro-tidal basins where blue light is absorbed faster than green.
+export function coastalCdom(latitude, archetype = '') {
+  const latCdom = 0.90 * seaStep(SEA_TROPICS_END, SEA_COLD_CDOM_LATITUDE, Math.abs(latitude));
+  if (MURKY_COASTS.test(archetype)) return Math.min(1.40, Math.max(latCdom + 0.42, 0.90));
+  return latCdom;
+}
+// Subsurface scattering tint of thin backlit wave crests & aerated surf by climate/bio-optics.
+export function seaSubsurfaceColour(latitude, archetype = '') {
+  const clarity = coastalClarity(latitude, archetype);
+  const cdom = coastalCdom(latitude, archetype);
+  const coldOrTrop = seaMix(SEA_SSS_COLD, SEA_SSS_TROPICS, clarity);
+  const murkyT = seaStep(0.85, 1.30, cdom);
+  return seaMix(coldOrTrop, SEA_SSS_MURKY, murkyT);
 }
