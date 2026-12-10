@@ -4,13 +4,13 @@ import { HULL_PROFILE } from './hull.js';
 // Local hull response and spray. Bounded visual approximation, not a fluid solver.
 import { FRAME_WGSL, CASCADES, ATMO_CORE_WGSL, NOISE_WGSL } from './common.js';
 import { SHADOW_SAMPLE } from './shadows.js';
+import { LIQUID_CHUNK_VERTS, LIQUID_CHUNK_WGSL } from './liquid-chunks.js';
 
 export const WAKE_SIZE = 256;
 export const SPRAY_COUNT = 4096;
 export const SHEET_COUNT = 192;
-export const SHEET_SEGS_U = 10;
-export const SHEET_SEGS_Q = 12;
-export const SHEET_VERTS = SHEET_SEGS_U * SHEET_SEGS_Q * 6;
+export const SHEET_CHUNKS_PER_SLOT = 6;
+export const SHEET_VERTS = SHEET_CHUNKS_PER_SLOT * LIQUID_CHUNK_VERTS;
 // The first 32 contacts launch bow spray; eight aft contacts drive the stern wake.
 // Optional trailing 32 records retain separately gated bow modest-contact audio events.
 export const CONTACT_COUNT = 40;
@@ -400,25 +400,24 @@ export const SHEET_UPDATE = FRAME_WGSL + INTERACTION_TYPES + /* wgsl */ `
   if(i>=${SHEET_COUNT}u){return;}
   var s=sheets[i]; let dt=I.previous.z;
   if(I.motion.y<0.5 || I.previous.w>0.5){sheets[i].velocity.w=0.0;return;}
-  // Slots 0..31: continuous 3D curling bow-mustache wave segments anchored seamlessly along port (0..15)
-  // and starboard (16..31) forebody waterline contacts. Uses velocity.w < 0 to signal curling-ribbon mode
-  // (keeps WET_DEPOSIT gated strictly to detached airborne crash sheets with velocity.w > 0).
+  // Slots 0..31: continuous 3D chunky liquid crest blobs tumbling directly out of the bent ocean bow wave
+  // along port (0..15) and starboard (16..31) forebody waterline contacts. Uses velocity.w < 0 to signal
+  // continuous underway bow-crest mode (keeps WET_DEPOSIT and flat-water tests gated strictly to velocity.w > 0).
   if(i<32u){
-    let sideBase=(i/16u)*16u;
     let localIdx=i%16u;
     if(localIdx>=15u){sheets[i].velocity.w=0.0;return;}
     let c0=contacts[i];
     let c1=contacts[i+1u];
     let wet=min(c0.flow.w,c1.flow.w);
     let speed=max(I.motion.x,0.0);
-    let headway=smoothstep(0.85,3.2,speed);
+    let headway=smoothstep(1.35,4.2,speed);
     let uFrac=(f32(localIdx)+0.5)/15.0;
-    // Bow mustache blooms strongly right off the cutwater stem & forward bow flare, tapering smoothly aft
-    let bowEnv=smoothstep(0.08,0.42,uFrac)*(1.0-0.12*smoothstep(0.90,1.0,uFrac));
+    // Focus chunky overturning bow-crest water right along the active bow stem & fore-shoulder
+    let bowEnv=smoothstep(0.14,0.48,uFrac)*(1.0-0.15*smoothstep(0.92,1.0,uFrac));
     let drive=0.5*(c0.point.w+c1.point.w);
     let impact=max(c0.axis.w,c1.axis.w);
     let surge=max(0.0,0.5*(c0.state.z+c1.state.z));
-    let curlStrength=clamp(wet*headway*bowEnv*(0.32+clamp(speed/5.8,0.0,1.25)*0.65+drive*1.05+impact*0.55+surge*0.28),0.0,1.7);
+    let curlStrength=clamp(wet*headway*bowEnv*(0.30+clamp(speed/5.6,0.0,1.25)*0.65+drive*0.95+impact*0.50+surge*0.24),0.0,1.5);
     if(curlStrength<=0.02){
       sheets[i].velocity.w=0.0;
       return;
@@ -429,25 +428,21 @@ export const SHEET_UPDATE = FRAME_WGSL + INTERACTION_TYPES + /* wgsl */ `
     let tangDir=spanVec/spanLen;
     let outAxis=normalize(c0.axis.xyz+c1.axis.xyz+vec3f(1e-5,0.0,0.0));
     let hullScale=clamp(I.phase.z,0.55,3.2);
-    // Physical curling tube radius & shoulder throw scale with vessel speed, bow entry, and wave surge
-    let curlRadius=clamp((0.15+speed*0.068+drive*0.42+impact*0.28+surge*0.12)*sqrt(hullScale)*mix(0.55,1.22,uFrac),0.12,1.32);
-    // origin.xyz = segment center, origin.w = animated phase clock
-    // velocity.xyz = outward peel vector * throw, velocity.w = -curlStrength (negative = continuous curling bow wave)
-    // axis.xyz = outward hull normal, axis.w = curlRadius
-    // tangent.xyz = along-hull unit tangent, tangent.w = half segment span (overlapped slightly for seamless ribbon)
-    s.origin=vec4f(mid+vec3f(0.0,-0.04,0.0),I.phase.x);
-    s.velocity=vec4f(outAxis*(curlRadius*1.45)+vec3f(0.0,curlRadius*0.92,0.0),-curlStrength);
-    s.axis=vec4f(outAxis,curlRadius);
-    s.tangent=vec4f(tangDir,spanLen*0.64);
+    // Physical 3D water-chunk scale & shoulder throw rooted right on top of the bent ocean crest (zero air gap!)
+    let chunkScale=clamp((0.10+speed*0.036+drive*0.24+impact*0.16+surge*0.06)*sqrt(hullScale)*mix(0.58,1.18,uFrac),0.08,0.46);
+    s.origin=vec4f(mid+vec3f(0.0,-0.02,0.0),I.phase.x);
+    s.velocity=vec4f(outAxis*(0.38+speed*0.10)+vec3f(0.0,0.18+chunkScale*0.62,0.0),-curlStrength);
+    s.axis=vec4f(outAxis,chunkScale);
+    s.tangent=vec4f(tangDir,spanLen*0.56);
     sheets[i]=s;
     return;
   }
-  // Slots 32..191: detached crashing & curling bow splash sheets bursting off the flared planking!
+  // Slots 32..191: detached crashing 3D liquid-chunk bursts peeling low & heavily off the flared bow!
   s.origin.w+=dt;
   if(s.velocity.w>0.0){
-    let t=s.origin.w*0.82;
+    let t=s.origin.w*0.85;
     let p=s.origin.xyz+s.velocity.xyz*t-vec3f(0.0,4.905*t*t,0.0);
-    let landed=t>0.18 && s.velocity.y-9.81*t<0.0 && p.y<interactionSea(p.xz);
+    let landed=t>0.14 && s.velocity.y-9.81*t<0.0 && p.y<interactionSea(p.xz);
     if(s.origin.w>s.velocity.w || landed){
       if(landed){for(var j=-2;j<=2;j++){
         let at=p.xz+s.tangent.xz*f32(j)*s.tangent.w*.6;
@@ -466,21 +461,22 @@ export const SHEET_UPDATE = FRAME_WGSL + INTERACTION_TYPES + /* wgsl */ `
   let speed=max(I.motion.x,0.0);
   let uBow=f32(ci%16u)/15.0;
   let slamFire=(ci%2u==0u) && c.state.y<0.002 && (u32(c.state.w)%5u)==sub && c.axis.w>0.08;
-  // Also fire curling/crashing bow shoulder sheets when cutting briskly into actual oncoming waves
+  // Also fire chunky breaking bow-shoulder bursts when cutting briskly into actual oncoming waves
   // (strictly gated by positive wave-rise closing velocity c.state.z so mirror-flat water stays serene!)
   let waveRise=max(c.state.z,neighbor.state.z);
   let waveSliceEnergy=c.flow.w*smoothstep(1.8,5.0,speed)*smoothstep(0.32,0.95,uBow)*smoothstep(0.22,1.15,waveRise)*(0.65+c.point.w*0.95);
   let sliceSeed=interactionRandom(i*1733u+u32(I.phase.y)*4999u);
   let sliceFire=(s.velocity.w<=0.0) && waveSliceEnergy>0.22 && sliceSeed<(1.0-exp(-waveSliceEnergy*3.2*dt));
   if(slamFire || sliceFire){
-    let energy=max(c.axis.w,waveSliceEnergy*1.15);
+    let energy=clamp(max(c.axis.w,waveSliceEnergy*1.15),0.0,2.2);
     let hullScale=clamp(I.phase.z,0.6,2.8);
-    let lift=mix(1.4,2.4,uBow)+sqrt(energy)*(2.8+0.6*sqrt(hullScale));
-    let outBoost=c.axis.xyz*(0.8+sqrt(energy)*1.65+speed*0.18);
-    s.origin=vec4f(mix(c.point.xyz,neighbor.point.xyz,.5)+vec3f(0.0,0.05,0.0),0.001);
-    s.velocity=vec4f(c.flow.xyz*0.85+outBoost+vec3f(0.0,lift,0.0),0.72+sqrt(energy)*0.42);
+    // Heavy liquid launch: peaks 0.3..1.1 m above the waterline off the bow flare (NEVER floating 5 m into the clouds!)
+    let lift=mix(0.78,1.42,uBow)+sqrt(energy)*(1.22+0.24*sqrt(hullScale));
+    let outBoost=c.axis.xyz*(0.85+sqrt(energy)*1.38+speed*0.14);
+    s.origin=vec4f(mix(c.point.xyz,neighbor.point.xyz,.5)+vec3f(0.0,0.02,0.0),0.001);
+    s.velocity=vec4f(c.flow.xyz*0.64+outBoost+vec3f(0.0,lift,0.0),0.48+sqrt(energy)*0.28);
     s.axis=vec4f(c.axis.xyz,energy);
-    s.tangent=vec4f(normalize(vec3f(-c.axis.z,0.0,c.axis.x)),clamp(distance(c.point.xyz,neighbor.point.xyz)*1.55,.42,1.65));
+    s.tangent=vec4f(normalize(vec3f(-c.axis.z,0.0,c.axis.x)),clamp(distance(c.point.xyz,neighbor.point.xyz)*1.20,.32,1.15));
   }
   sheets[i]=s;
 }
@@ -538,24 +534,25 @@ export const SPRAY_UPDATE = FRAME_WGSL + WAKE_SAMPLE + /* wgsl */ `
   let rate=max(slamRate,curlRate);
   if (rate <= 0.001 || r1 > 1.0 - exp(-rate * dt)) { return; }
   let isCurlEmit = slamRate < curlRate;
-  let energy = max(slamEnergy, curlEnergy * 0.85);
-  let mist = select(0.0, 1.0, (i % 7u) != 0u);
-  let life = mix(0.48+r2*0.32,0.72+r2*0.68,mist);
-  let lift = select(1.1+sqrt(energy)*(2.6+r1*1.6), 0.75+sqrt(energy)*(1.5+r1*1.1), isCurlEmit);
-  let outPush = contact.axis.xyz * select(0.35+r1*0.45, 0.85+r1*0.95+speed*0.12, isCurlEmit);
-  let velocity = contact.flow.xyz * (0.62 + r2 * 0.35) + outPush + vec3f(0.0, lift, 0.0);
-  // Fragmenting sheet lips and curling mustache crests emit spray & mist outward off the hull
-  let flight=select(min(.38,contact.state.y*.65), 0.04+r2*0.08, isCurlEmit);
+  let energy = clamp(max(slamEnergy, curlEnergy * 0.85), 0.0, 2.2);
+  // 100% crisp sparkling water droplets & fine splash streaks (zero fuzzy grey mist balls!)
+  let mist = 0.0;
+  let life = 0.38 + r2 * 0.34;
+  let lift = select(0.9+sqrt(energy)*(1.55+r1*1.05), 0.55+sqrt(energy)*(1.05+r1*0.75), isCurlEmit);
+  let outPush = contact.axis.xyz * select(0.35+r1*0.45, 0.72+r1*0.82+speed*0.10, isCurlEmit);
+  let velocity = contact.flow.xyz * (0.58 + r2 * 0.32) + outPush + vec3f(0.0, lift, 0.0);
+  // Fragmenting chunky crests emit crisp sparkling droplets outward off the bow shoulder
+  let flight=select(min(.26,contact.state.y*.52), 0.03+r2*0.06, isCurlEmit);
   let p=mix(contact.point.xyz,neighbor.point.xyz,r2)+velocity*flight-vec3f(0,4.905*flight*flight,0)
-    +contact.axis.xyz*(select(.14+r1*.24, .38+r1*.55, isCurlEmit))+vec3f(0,.16+r1*.18,0);
+    +contact.axis.xyz*(select(.12+r1*.20, .28+r1*.42, isCurlEmit))+vec3f(0,.10+r1*.14,0);
   drops[i].position = vec4f(p, life);
   drops[i].velocity = vec4f(velocity, life);
-  drops[i].shape = vec4f(mix(0.014+r0*0.022,0.24+r0*0.38,mist),r2,mist,energy);
+  drops[i].shape = vec4f(0.015 + r0 * 0.030, r2, mist, energy);
 }
 `;
 
 // Both populations share the ocean's sky/sun illumination and reverse-Z depth buffer.
-export const WATER_EFFECTS = FRAME_WGSL + ATMO_CORE_WGSL + NOISE_WGSL + INTERACTION_TYPES + SHADOW_SAMPLE + CELESTIAL_LIGHT_STUB + /* wgsl */ `
+export const WATER_EFFECTS = FRAME_WGSL + ATMO_CORE_WGSL + NOISE_WGSL + INTERACTION_TYPES + SHADOW_SAMPLE + CELESTIAL_LIGHT_STUB + LIQUID_CHUNK_WGSL + /* wgsl */ `
 fn camR()->f32{return RG+F.atmo.y;}
 fn sampleTrans(r:f32,mu:f32)->vec3f{return textureSampleLevel(transLUT,effectSamp,transRMuToUV(r,mu),0).rgb;}
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -566,59 +563,100 @@ fn sampleTrans(r:f32,mu:f32)->vec3f{return textureSampleLevel(transLUT,effectSam
 @group(0) @binding(5) var effectSamp: sampler;
 @group(0) @binding(6) var transLUT: texture_2d<f32>;
 @group(0) @binding(7) var<storage,read> sunVis:array<f32,4>;
-struct EffectVertex { @builtin(position) position: vec4f, @location(0) world: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, @location(3) data: vec4f };
-fn sheetPoint(s: Sheet, u: f32, q: f32) -> vec3f {
-  if (s.velocity.w < 0.0) {
-    // Continuous 3D curling bow-mustache wave rolling outward from the cutwater planking!
-    let strength = -s.velocity.w;
-    let R = max(s.axis.w, 0.12);
-    let phase = s.origin.w * 4.8 + u * 2.2 + s.origin.x * 0.45 + s.origin.z * 0.35;
-    let ripple = (0.5 + 0.5 * sin(phase)) * 0.16 + 0.08 * sin(phase * 2.1 + q * 4.5);
-    // Smooth hollow cylindrical curl: rises up the planking (q=0..0.35), arches outward (q=0.35..0.75), plunges down (q=0.75..1.0)!
-    let curlAngle = mix(2.35, 3.35, clamp(strength * 0.72, 0.0, 1.0));
-    let phi = q * curlAngle;
-    let outDist = (1.0 - cos(phi)) * R * (1.08 + ripple * 0.55) + q * R * 0.38;
-    let upDist = sin(phi) * R * (0.94 + ripple * 0.45) + (1.0 - q) * R * 0.14 - q * q * R * 0.42;
-    // Slight sweep aft as the curling shoulder peels away from the stem
-    let aftSweep = -q * q * R * 0.48;
-    return s.origin.xyz
-      + s.tangent.xyz * (u * s.tangent.w + aftSweep)
-      + s.axis.xyz * outDist
-      + vec3f(0.0, upDist, 0.0);
-  }
-  // Detached crashing bow sheet bursting off the flared planking and curling outward at the top lip!
-  let t=s.origin.w*(0.30+0.70*q)*(1.0+0.07*sin(u*4.5+s.origin.x*2.0));
-  let fan=s.tangent.w*(0.62+q*1.15)*(1.0+t*1.65);
-  let arch=(1.0-u*u);
-  let lipPhi=smoothstep(0.35,1.0,q)*2.25;
-  let lipCurlOut=s.axis.xyz*((1.0-cos(lipPhi))*arch*clamp(s.axis.w,0.2,1.6)*0.42);
-  let lipCurlY=(sin(lipPhi)*0.24-smoothstep(0.68,1.0,q)*0.28)*arch*clamp(s.axis.w,0.2,1.6);
-  return s.origin.xyz+s.velocity.xyz*t-vec3f(0.0,4.905*t*t-lipCurlY,0.0)+lipCurlOut+s.tangent.xyz*u*fan+vec3f(I.motion.z,0,I.motion.w)*(.10*t*t*q);
-}
+struct EffectVertex {
+  @builtin(position) position: vec4f,
+  @location(0) localPos: vec3f,
+  @location(1) @interpolate(flat) camLocal: vec3f,
+  @location(2) @interpolate(flat) center: vec3f,
+  @location(3) @interpolate(flat) axes: vec3f,
+  @location(4) @interpolate(flat) dirFoam: vec4f, // outDir.x, outDir.z, foamBias, boil
+  @location(5) @interpolate(flat) data: vec4f,    // strength, lifeFrac, seed, tear
+};
+
 @vertex fn sheetVS(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> EffectVertex {
-  let s=sheets[i];
-  var o:EffectVertex;
-  if(abs(s.velocity.w)<=0.0001){
-    o.position=vec4f(2,2,0,1);o.world=vec3f(0);o.normal=vec3f(0,1,0);o.uv=vec2f(0);o.data=vec4f(0);
+  let s = sheets[i];
+  var o: EffectVertex;
+  if (abs(s.velocity.w) <= 0.0001) {
+    o.position = vec4f(2, 2, 0, 1); o.localPos = vec3f(0); o.camLocal = vec3f(0); o.center = vec3f(0);
+    o.axes = vec3f(1); o.dirFoam = vec4f(0); o.data = vec4f(0);
     return o;
   }
-  let corners=array<vec2u,6>(vec2u(0,0),vec2u(1,0),vec2u(1,1),vec2u(0,0),vec2u(1,1),vec2u(0,1));
-  let cell=vi/6u; let corner=corners[vi%6u];
-  let u=f32(cell/${SHEET_SEGS_Q}u+corner.x)/f32(${SHEET_SEGS_U}u)*2.0-1.0;
-  let q=f32(cell%${SHEET_SEGS_Q}u+corner.y)/f32(${SHEET_SEGS_Q}u);
-  let p=sheetPoint(s,u,q);
-  let a=sheetPoint(s,u+0.02,q)-sheetPoint(s,u-0.02,q);
-  let b=sheetPoint(s,u,q+0.02)-sheetPoint(s,u,q-0.02);
-  let crossN=cross(a,b);
-  let isCurl=s.velocity.w<0.0;
-  o.position=F.viewProj*vec4f(p-F.camPos.xyz,1.0);
-  o.world=p; o.normal=crossN/max(length(crossN),0.0001); o.uv=vec2f(u*0.5+0.5,q);
-  o.data=vec4f(
-    select(s.axis.w,-s.velocity.w,isCurl),
-    select(s.origin.w/max(s.velocity.w,0.001),0.25,isCurl),
-    f32(i),
-    select(0.0,1.0,isCurl)
-  );
+  let chunkIdx = vi / ${LIQUID_CHUNK_VERTS}u;
+  let localVi = vi % ${LIQUID_CHUNK_VERTS}u;
+  let cSeedU = i * 37u + chunkIdx * 131u + 17u;
+  let h0 = liquidChunkHash(cSeedU);
+  let h1 = liquidChunkHash(cSeedU + 1u);
+  let h2 = liquidChunkHash(cSeedU + 2u);
+  let h3 = liquidChunkHash(cSeedU + 3u);
+  let h4 = liquidChunkHash(cSeedU + 4u);
+  let isCurl = s.velocity.w < 0.0;
+  let outDir = normalize(vec3f(s.axis.x, 0.0, s.axis.z) + vec3f(1e-5, 0.0, 0.0));
+  let upDir = vec3f(0.0, 1.0, 0.0);
+  // Guaranteed right-handed orthonormal frame: cross(orthoTang, upDir) == +outDir!
+  let orthoTang = vec3f(outDir.z, 0.0, -outDir.x);
+  let hullTang = normalize(s.tangent.xyz + vec3f(0.0, 0.0, 1e-5));
+  let sizeTier = select(select(1.08, 0.78, chunkIdx >= 2u), 0.52, chunkIdx >= 4u);
+
+  var center = vec3f(0.0);
+  var axes = vec3f(0.24);
+  var lifeFrac = 0.5;
+  var foamBias = 0.45;
+  var strength = 0.0;
+  var boil = 0.0;
+  var tear = 0.35;
+
+  if (isCurl) {
+    // Continuous chunky volumetric water masses churning directly out of the bent ocean bow shoulder!
+    strength = -s.velocity.w;
+    let R = clamp(s.axis.w, 0.10, 0.52);
+    let cycleRate = 1.65 + h0 * 0.95;
+    let uPhase = fract(s.origin.w * cycleRate + h1 + f32(chunkIdx) * 0.17);
+    let env = sin(uPhase * 3.14159265);
+    let along = (h2 - 0.5) * s.tangent.w * 2.15;
+    // Rooted directly inside the bent ocean crest (zero gap!) rolling outward 0.06..0.72 m
+    let outThrow = (0.06 + uPhase * (0.85 + 0.50 * h3)) * R * 1.60;
+    let upArc = -0.04 + sin(uPhase * 3.14159265) * R * (0.72 + 0.38 * h4) - uPhase * uPhase * R * 0.34;
+    let aftDrift = -uPhase * R * 0.48;
+    center = s.origin.xyz + hullTang * (along + aftDrift) + outDir * outThrow + vec3f(0.0, upArc, 0.0);
+    // Bounding box half-extents (~1.8x larger than SDF core radius so organic liquid tendrils never clip!)
+    let baseR = R * sizeTier * (0.72 + 0.72 * env) * (0.82 + 0.36 * h3) * 1.65;
+    axes = vec3f(baseR * (1.35 + 0.30 * h0), baseR * (0.78 + 0.24 * h4), baseR * (0.98 + 0.25 * h2));
+    lifeFrac = uPhase;
+    foamBias = clamp(0.24 + uPhase * 0.56 + select(0.0, 0.18, chunkIdx >= 4u), 0.0, 1.0);
+    boil = uPhase * 3.2 + s.origin.w * 1.4;
+    tear = clamp(0.25 + uPhase * 0.65, 0.0, 1.0);
+  } else {
+    // Detached wave-impact chunky volumetric liquid bursts arcing heavily off the bow flare!
+    strength = s.axis.w;
+    let life = max(s.velocity.w, 0.01);
+    lifeFrac = clamp(s.origin.w / life, 0.0, 1.0);
+    let tFlight = s.origin.w * mix(0.76, 1.05, h0);
+    let alongSpread = (h1 - 0.5) * s.tangent.w * (1.35 + tFlight * 1.45);
+    let outSpread = (h2 - 0.25) * (0.26 + tFlight * 0.60);
+    let vSub = s.velocity.xyz * mix(0.84, 1.12, h3) + hullTang * ((h1 - 0.5) * 1.15) + vec3f(0.0, (h4 - 0.45) * 0.50, 0.0);
+    let windPush = vec3f(I.motion.z, 0.0, I.motion.w) * (0.06 * tFlight * tFlight);
+    center = s.origin.xyz + vSub * tFlight - vec3f(0.0, 4.905 * tFlight * tFlight, 0.0)
+      + hullTang * alongSpread + outDir * outSpread + windPush;
+    let sizeEnv = smoothstep(0.0, 0.12, lifeFrac) * (1.0 - smoothstep(0.66, 1.0, lifeFrac));
+    let baseR = clamp((0.12 + sqrt(strength) * 0.20) * sizeTier * (0.78 + 0.44 * h2), 0.10, 0.52) * (0.70 + 0.30 * sizeEnv);
+    axes = vec3f(baseR * (1.28 + 0.30 * h0), baseR * (0.86 + 0.28 * h4), baseR * (1.00 + 0.28 * h3));
+    foamBias = clamp(0.28 + lifeFrac * 0.58 + select(0.0, 0.18, chunkIdx >= 4u), 0.0, 1.0);
+    boil = tFlight * 3.8 + h1 * 4.0;
+    tear = clamp(0.28 + lifeFrac * 0.72, 0.0, 1.0);
+  }
+
+  let cubePos = liquidChunkCubePos(localVi);
+  let worldPos = center + orthoTang * (cubePos.x * axes.x) + upDir * (cubePos.y * axes.y) + outDir * (cubePos.z * axes.z);
+  let camRel = F.camPos.xyz - center;
+  let camLocal = vec3f(dot(camRel, orthoTang), dot(camRel, upDir), dot(camRel, outDir)) / max(axes, vec3f(0.02));
+
+  o.position = F.viewProj * vec4f(worldPos - F.camPos.xyz, 1.0);
+  o.localPos = cubePos;
+  o.camLocal = camLocal;
+  o.center = center;
+  o.axes = axes;
+  o.dirFoam = vec4f(outDir.x, outDir.z, foamBias, boil);
+  o.data = vec4f(strength, lifeFrac, f32(cSeedU % 997u) * 0.13, tear);
   return o;
 }
 @vertex fn dropVS(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> EffectVertex {
@@ -626,70 +664,114 @@ fn sheetPoint(s: Sheet, u: f32, q: f32) -> vec3f {
   let d = drops[i];
   let age = clamp(1.0 - d.position.w / max(0.01, d.velocity.w), 0.0, 1.0);
   let distanceToEye = distance(d.position.xyz, F.camPos.xyz);
-  let size = min(d.shape.x * mix(1.0, 1.0 + age * 2.4, d.shape.z), distanceToEye * length(F.camUp.xyz) * mix(2.2, 70.0, d.shape.z) / F.screen.y);
+  let size = min(d.shape.x * mix(1.15, 0.72, age), distanceToEye * length(F.camUp.xyz) * 2.4 / F.screen.y);
   let uv = corners[vi];
   let right = normalize(F.camRight.xyz); let up = normalize(F.camUp.xyz);
   let projected = vec2f(dot(d.velocity.xyz, right), dot(d.velocity.xyz, up));
   let direction = (projected + vec2f(0.0, 0.001)) / max(length(projected + vec2f(0.0, 0.001)), 0.001);
-  let stretch = mix(1.25 + min(2.2, length(projected) * 0.12), 1.0, d.shape.z);
+  let stretch = 1.45 + min(2.6, length(projected) * 0.16);
   let offset = direction * uv.y * stretch + vec2f(direction.y, -direction.x) * uv.x;
   let p = d.position.xyz + (right * offset.x + up * offset.y) * size;
   var o: EffectVertex;
   o.position = F.viewProj * vec4f(p - F.camPos.xyz, 1.0);
-  o.world = p; o.normal = vec3f(0,1,0); o.uv = uv;
+  o.localPos = vec3f(uv, 0.0);
+  o.camLocal = vec3f(0.0);
+  o.center = p;
+  o.axes = vec3f(size);
+  o.dirFoam = vec4f(0.0);
   o.data = vec4f(select(0.0, smoothstep(0.35, 1.2, distanceToEye), d.position.w > 0.0), age, d.shape.z, d.shape.y);
   return o;
 }
 fn sprayLight(p: vec3f) -> vec3f {
-  let sky = textureSampleLevel(envCube, effectSamp, vec3f(0,1,0), 5.0).rgb;
+  let skyUp = textureSampleLevel(envCube, effectSamp, vec3f(0,1,0), 5.0).rgb;
+  let skyHemi = skyUp * 0.4 + 0.15 * (
+    textureSampleLevel(envCube, effectSamp, vec3f(0.94, 0.34, 0.0), 4.0).rgb +
+    textureSampleLevel(envCube, effectSamp, vec3f(-0.94, 0.34, 0.0), 4.0).rgb +
+    textureSampleLevel(envCube, effectSamp, vec3f(0.0, 0.34, 0.94), 4.0).rgb +
+    textureSampleLevel(envCube, effectSamp, vec3f(0.0, 0.34, -0.94), 4.0).rgb);
   let shadowSample = vesselShadow(p,vec3f(0,1,0));
   let sun = textureSampleLevel(transLUT, effectSamp, transRMuToUV(RG + F.atmo.y, F.sunDir.y), 0.0).rgb * F.sunDir.w * sunVis[0] * step(0.0,F.sunDir.y)*solarShadowVisibility(shadowSample);
   let view = normalize(F.camPos.xyz - p);
-  let scatter = pow(max(dot(-view, F.sunDir.xyz), 0.0), 8.0);
+  let scatter = pow(max(dot(-view, F.sunDir.xyz), 0.0), 6.0);
   let moon=lunarIlluminance()*sunVis[1]*lunarShadowVisibility(shadowSample);
-  return sky * 0.92 + sun * (0.20 + scatter * 0.72)+moon*(.16+.65*pow(max(dot(-view,lunarDirection()),0.0),8.0))+vec3f(.65,.78,1.0)*F.reserved.z*1.5;
+  return skyHemi * 1.15 + sun * (0.26 + scatter * 0.90)+moon*(.18+.65*pow(max(dot(-view,lunarDirection()),0.0),6.0))+vec3f(.65,.78,1.0)*F.reserved.z*1.5;
 }
 @fragment fn sheetFS(o: EffectVertex) -> @location(0) vec4f {
   if (o.data.x <= 0.005) { return vec4f(0.0); }
-  var n = normalize(o.normal + vec3f(0.0, 0.0001, 0.0));
-  let view = normalize(F.camPos.xyz - o.world);
-  if (dot(n, view) < 0.0) { n = -n; }
-  let isCurl = o.data.w > 0.5;
-  let reflected = textureSampleLevel(envCube, effectSamp, reflect(-view, n), 1.1).rgb;
-  let flowT = select(-o.data.y * 1.8, -F.camPos.w * 2.8, isCurl);
-  let noiseA = clamp(0.5 + gnoise(o.uv * vec2f(8.0, 5.5) + vec2f(o.data.z * 1.9, flowT)), 0.0, 1.0);
-  let noiseB = clamp(0.5 + gnoise(o.uv * vec2f(17.0, 12.0) + vec2f(-o.data.z * 3.1, flowT * 1.6)), 0.0, 1.0);
-  let turb = noiseA * 0.65 + noiseB * 0.35;
-  // Dense aerated whitewater foam rolling over the curling lip while keeping lower arch sleek emerald-teal glass!
-  let lipStart = select(0.48, 0.44, isCurl);
-  let foam = clamp(smoothstep(lipStart, 0.90, o.uv.y + (turb - 0.5) * 0.36) * (0.68 + 0.42 * turb), 0.0, 1.0);
-  let fresnel = 0.04 + 0.82 * pow(clamp(1.0 - abs(dot(n, view)), 0.0, 1.0), 4.5);
-  let sp = sprayLight(o.world);
-  let toSun = pow(clamp(dot(-view, F.sunDir.xyz), 0.0, 1.0), 3.0);
-  // Translucent emerald-teal subsurface glow inside the curving bow arch wall
-  let emerald = mix(F.waterCol.rgb, vec3f(0.055, 0.34, 0.32), 0.58 + 0.32 * toSun);
-  let liquid = emerald * sp * (0.62 + 0.55 * toSun) * (1.0 - fresnel) + reflected * (0.35 + fresnel);
-  let foamColor = sp * vec3f(0.92, 0.96, 0.99) * (0.85 + 0.25 * noiseB);
-  let color = mix(liquid, foamColor, foam);
-  let ends = select(
-    smoothstep(0.0, 0.16, o.uv.x) * (1.0 - smoothstep(0.84, 1.0, o.uv.x)),
-    smoothstep(0.0, 0.12, o.uv.x) * (1.0 - smoothstep(0.88, 1.0, o.uv.x)),
-    isCurl
-  );
-  let holes = select(
-    mix(1.0, smoothstep(0.24, 0.60, turb), smoothstep(0.26, 0.85, o.data.y) * smoothstep(0.25, 0.92, o.uv.y)),
-    mix(1.0, smoothstep(0.20, 0.62, turb), smoothstep(0.62, 0.98, o.uv.y)),
-    isCurl
-  );
-  let fade = select(smoothstep(0.0, 0.08, o.data.y) * (1.0 - smoothstep(0.55, 1.0, o.data.y)), 1.0, isCurl);
-  let rim = smoothstep(0.0, 0.10, o.uv.y) * (1.0 - smoothstep(0.76 + turb * 0.20, 1.02, o.uv.y));
-  let baseAlpha = select(0.36 + foam * 0.52, 0.54 + foam * 0.42, isCurl);
-  let alpha = clamp(smoothstep(0.05, 0.34, o.data.x) * ends * rim * holes * fade * baseAlpha * I.motion.y, 0.0, 0.94);
+  let dist = distance(o.center, F.camPos.xyz);
+  if (dist > 260.0 || dist < 0.25) { return vec4f(0.0); }
+
+  // Ray-march 3D smooth-metaball + 3-octave gyroid liquid chunk volume in local [-1, 1]^3 space!
+  let rdLocal = normalize(o.localPos - o.camLocal);
+  let hit = liquidChunkRaymarch(o.camLocal, rdLocal, o.data.z, o.data.w, o.dirFoam.w);
+  if (hit.cov <= 0.005) { return vec4f(0.0); }
+
+  let outDir = vec3f(o.dirFoam.x, 0.0, o.dirFoam.y);
+  let upDir = vec3f(0.0, 1.0, 0.0);
+  let orthoTang = vec3f(outDir.z, 0.0, -outDir.x);
+  let hitWorld = o.center + orthoTang * (hit.localPos.x * o.axes.x) + upDir * (hit.localPos.y * o.axes.y) + outDir * (hit.localPos.z * o.axes.z);
+  let nScaled = hit.localNrm / max(o.axes, vec3f(0.02));
+  var N = normalize(orthoTang * nScaled.x + upDir * nScaled.y + outDir * nScaled.z);
+  let V = normalize(F.camPos.xyz - hitWorld);
+  if (dot(N, V) < 0.0) { N = -N; }
+  let NdV = clamp(dot(N, V), 0.0, 1.0);
+  let Ld = F.sunDir.xyz;
+
+  // Exact ocean-matched sunset/noon sky hemisphere, Fresnel sky reflection, and crisp wet sun specular glints!
+  let skyUp = textureSampleLevel(envCube, effectSamp, vec3f(0.0, 1.0, 0.0), 5.0).rgb;
+  let skyHemi = skyUp * 0.4 + 0.15 * (
+    textureSampleLevel(envCube, effectSamp, vec3f(0.94, 0.34, 0.0), 4.0).rgb +
+    textureSampleLevel(envCube, effectSamp, vec3f(-0.94, 0.34, 0.0), 4.0).rgb +
+    textureSampleLevel(envCube, effectSamp, vec3f(0.0, 0.34, 0.94), 4.0).rgb +
+    textureSampleLevel(envCube, effectSamp, vec3f(0.0, 0.34, -0.94), 4.0).rgb);
+  let shadowSample = vesselShadow(hitWorld, N);
+  let sunE = textureSampleLevel(transLUT, effectSamp, transRMuToUV(RG + F.atmo.y, F.sunDir.y), 0.0).rgb * F.sunDir.w * sunVis[0] * step(0.0, Ld.y) * solarShadowVisibility(shadowSample);
+  let moonE = lunarIlluminance() * sunVis[1] * step(0.0, lunarDirection().y) * lunarShadowVisibility(shadowSample);
+
+  var R = reflect(-V, N);
+  R.y = abs(R.y) * 0.4 + max(R.y, 0.0) * 0.6;
+  R = normalize(R);
+  let refl = textureSampleLevel(envCube, effectSamp, R, 1.1).rgb;
+  let xF = 1.0 - NdV;
+  let Fr = 0.02 + 0.98 * (xF * xF * xF * xF * xF);
+
+  let hvRaw = V + Ld;
+  let Hv = select(vec3f(0.0, 1.0, 0.0), normalize(hvRaw), length(hvRaw) > 1e-5);
+  let NdH = max(dot(N, Hv), 0.0);
+  let Fh = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, Hv), 0.0, 1.0), 5.0);
+  let spec = sunE * (Fh * pow(NdH, 120.0) * 1.85) * step(0.0, Ld.y);
+
+  // Exact ocean-calibrated Beer-Lambert translucent liquid interior (matched to OCEAN_FS F.sssCol.w scale — zero neon glow!)
+  let toSun = pow(clamp(dot(-V, Ld), 0.0, 1.0), 3.2);
+  let thinEdge = 1.0 - hit.thickness * 0.65;
+  var body = F.waterCol.rgb * (skyHemi * 1.55 + sunE * max(Ld.y, 0.0) * 0.78 + moonE * max(lunarDirection().y, 0.0) * 0.75);
+  let sssWeight = clamp(F.sssCol.w, 0.05, 0.35) * (0.14 + 0.75 * toSun) * (0.35 + 0.65 * thinEdge);
+  body += F.sssCol.rgb * sunE * sssWeight;
+  let liquidCol = body * (1.0 - Fr) + refl * Fr + spec;
+
+  // High-contrast wet-water vs aerated whitewater foam marbling: dark glossy translucent liquid pockets with crisp white froth!
+  let ridgeFoam = clamp(o.dirFoam.z * 0.48 + max(N.y, 0.0) * 0.22 + hit.turb * 0.68, 0.0, 1.0);
+  let foamMask = smoothstep(0.42, 0.80, ridgeFoam);
+  let foamAlb = vec3f(0.84, 0.88, 0.92) * (0.72 + 0.34 * clamp(hit.turb * 0.75 + 0.5, 0.0, 1.0));
+  let foamAmb = skyHemi * 1.0 + skyUp * 0.3;
+  let foamAmbN = mix(foamAmb, vec3f(dot(foamAmb, vec3f(0.2126, 0.7152, 0.0722))), 0.82);
+  let NdL = max(dot(N, Ld), 0.0);
+  let foamLit = foamAlb * ((sunE * (0.12 + 0.42 * NdL + 0.18 * toSun) + moonE * 0.28) * 0.32 + foamAmbN * 1.48);
+  let color = mix(liquidCol, foamLit, foamMask * 0.94);
+
+  let lifeFade = smoothstep(0.0, 0.14, o.data.y) * (1.0 - smoothstep(0.64, 1.0, o.data.y));
+  let distFade = 1.0 - smoothstep(145.0, 245.0, dist);
+  // Genuine liquid translucency: clear glossy water pockets (alpha 0.32..0.62) contrasting with crisp frothy crests (0.86..0.94)
+  let beerAlpha = 1.0 - exp(-mix(0.45, 2.25, hit.thickness) * mix(0.75, 1.65, foamMask));
+  let optDens = clamp(max(beerAlpha, Fr * 0.58 + foamMask * 0.68), 0.22, 0.94);
+  let alpha = clamp(hit.cov * optDens * lifeFade * distFade * smoothstep(0.04, 0.28, o.data.x) * I.motion.y, 0.0, 0.94);
+  if (alpha <= 0.004) { return vec4f(0.0); }
   return vec4f(color * alpha, alpha);
 }
 @fragment fn dropFS(o: EffectVertex) -> @location(0) vec4f {
-  let r2 = dot(o.uv, o.uv);
-  let alpha = exp(-r2 * mix(3.4, 2.3, o.data.z)) * (1.0 - smoothstep(0.65, 1.0, r2)) * (1.0 - smoothstep(0.52, 1.0, o.data.y)) * mix(0.42, 0.082, o.data.z) * o.data.x * I.motion.y;
-  return vec4f(sprayLight(o.world) * alpha, alpha);
+  let r2 = dot(o.localPos.xy, o.localPos.xy);
+  if (r2 >= 1.0) { return vec4f(0.0); }
+  let alpha = exp(-r2 * 4.8) * (1.0 - smoothstep(0.60, 1.0, r2)) * (1.0 - smoothstep(0.50, 1.0, o.data.y)) * 0.72 * o.data.x * I.motion.y;
+  return vec4f(sprayLight(o.center) * alpha, alpha);
 }
 `;

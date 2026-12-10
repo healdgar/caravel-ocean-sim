@@ -12,7 +12,7 @@ export function requestWaterEffectPipelines({ device, shader }) {
     fragment: { module, entryPoint: kind + 'FS', targets: [{ format: 'rgba16float', blend: {
       color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
     } }] },
-    primitive: { topology: 'triangle-list', cullMode: 'none' },
+    primitive: { topology: 'triangle-list', cullMode: kind === 'sheet' ? 'back' : 'none' },
     depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' }, multisample: { count: 4 },
   })))));
 }

@@ -1,19 +1,18 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
-// Tier 3 GPU physical 3D breaking-wave curling lips, rock/cliff/seawall crashing sheets,
-// and volumetric 3D sunlit mist ellipsoids + ballistic droplet arcs driven directly by 2D SWE
-// emitters (zero CPU per-frame loop, zero flat billboard cards).
+// Tier 3 GPU volumetric ray-marched 3D chunky translucent breaking-wave crests, rocky cliff / seawall crashes,
+// and crisp glittering ballistic droplet arcs driven directly by 2D SWE emitters (zero CPU per-frame loop,
+// zero paper ribbons, zero polygonal ice facets, zero round smoke puffs).
 import { FRAME_WGSL, ATMO_CORE_WGSL, NOISE_WGSL } from './common.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
-import { SPINDRIFT_VOLUME } from './spindrift.js';
 import { SHALLOW_WATER_LIMITS } from './shallow-water.js';
+import { LIQUID_CHUNK_VERTS, LIQUID_CHUNK_WGSL } from './liquid-chunks.js';
 
 export const SURF_SPRAY_COUNT = SHALLOW_WATER_LIMITS.sprayParticles;
 export const SURF_SPRAY_STRIDE = 64; // 4 x vec4f per particle
 export const SURF_CURL_COUNT = SHALLOW_WATER_LIMITS.curlSheets;
-export const SURF_CURL_STRIDE = 64; // 4 x vec4f per 3D curling breaker / rock-crash sheet
-export const SURF_CURL_SEGS_U = 12;
-export const SURF_CURL_SEGS_Q = 10;
-export const SURF_CURL_VERTS = SURF_CURL_SEGS_U * SURF_CURL_SEGS_Q * 6;
+export const SURF_CURL_STRIDE = 64; // 4 x vec4f per 3D volumetric breaking-crest / rock-crash cluster
+export const SURF_CURL_CHUNKS = 8;
+export const SURF_CURL_VERTS = SURF_CURL_CHUNKS * LIQUID_CHUNK_VERTS;
 
 const SURF_SPAWN_STRUCT = /* wgsl */ `
 struct SprayControl {
@@ -21,7 +20,7 @@ struct SprayControl {
 };
 struct SweSpraySpawn {
   posEnergy: vec4f, // wx, wy, wz, energy
-  velKind: vec4f,   // u, v, upSpeed, kind (1=beach plunging curl, 2=rock/cliff/seawall crash)
+  velKind: vec4f,   // u, v, upSpeed, kind (1=beach plunging crest, 2=rock/cliff/seawall crash)
   dirScale: vec4f,  // shoreDirX, shoreDirZ, ampM, widthM
 };
 struct SurfCurl {
@@ -34,11 +33,11 @@ struct SprayParticle {
   posAge: vec4f,    // x, y, z, age
   velLife: vec4f,   // vx, vy, vz, life (<= 0 means vacant)
   info: vec4f,      // size, energy, seed, kind
-  extra: vec4f,     // isDrop (0=volumetric 3D mist, 1=ballistic droplet), dirX, dirZ, spread
+  extra: vec4f,     // isDrop (1=ballistic droplet), dirX, dirZ, spread
 };
 `;
 
-// ---- 1. Physical 3D Curling Wave Lips & Rock-Crash Plume Sheets (Compute Update) ----
+// ---- 1. Physical 3D Breaking-Crest & Rock-Crash Volumetric Liquid-Chunk Pool (Compute Update) ----
 export const SURF_CURL_UPDATE_WGSL = FRAME_WGSL + NOISE_WGSL + SURF_SPAWN_STRUCT + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<uniform> C: SprayControl;
@@ -79,28 +78,28 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let nSpawns = min(spawnCount[0], ${SHALLOW_WATER_LIMITS.spraySpawns}u);
     if (nSpawns > 0u) {
       let baseSeed = (idx * 2654435761u) ^ (frame * 1597334677u);
-      // Stagger spawns smoothly across the pool so individual peeling curls & rock bursts stay distinct
-      if (curlRand(baseSeed) < 0.075) {
+      // Generous staggered spawn rate so breaking wave lines & rock crashes knit into lush chunky crests!
+      if (curlRand(baseSeed) < 0.22) {
         let sIdx = pcgHash(baseSeed + 11u) % nSpawns;
         let sp = spawns[sIdx];
         let kind = sp.velKind.w;
-        if (kind > 0.5 && sp.posEnergy.w > 0.32) {
+        if (kind > 0.5 && sp.posEnergy.w > 0.30) {
           let r1 = curlRand(baseSeed + 19u);
           let r2 = curlRand(baseSeed + 31u);
           let r3 = curlRand(baseSeed + 47u);
           let isRock = kind > 1.5;
           let dir2 = normalize(sp.dirScale.xy + vec2f(1e-5, 0.0));
           let tang = vec2f(-dir2.y, dir2.x);
-          let jitterAlong = (r1 - 0.5) * sp.dirScale.w * 0.45;
+          let jitterAlong = (r1 - 0.5) * sp.dirScale.w * 0.50;
           let origin = vec3f(
             sp.posEnergy.x + tang.x * jitterAlong,
-            sp.posEnergy.y - select(0.10, 0.22, isRock),
+            sp.posEnergy.y - select(0.08, 0.12, isRock),
             sp.posEnergy.z + tang.y * jitterAlong
           );
-          let life = select(mix(0.85, 1.45, r2), mix(0.72, 1.28, r2), isRock);
-          let ampM = sp.dirScale.z * mix(0.80, 1.15, r3);
-          let widthM = sp.dirScale.w * mix(0.75, 1.15, r1);
-          let peelBias = (r2 - 0.5) * 0.48;
+          let life = select(mix(0.85, 1.42, r2), mix(0.68, 1.22, r2), isRock);
+          let ampM = sp.dirScale.z * mix(0.82, 1.18, r3);
+          let widthM = sp.dirScale.w * mix(0.78, 1.18, r1);
+          let peelBias = (r2 - 0.5) * 0.45;
           c = SurfCurl(
             vec4f(origin, 0.001),
             vec4f(sp.velKind.x, sp.velKind.z, sp.velKind.y, life),
@@ -116,8 +115,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
-// ---- 2. Physical 3D Curling Wave Lips & Rock-Crash Plume Sheets (3D Parametric Mesh Render) ----
-export const SURF_CURL_RENDER_WGSL = FRAME_WGSL + ATMO_CORE_WGSL + SURF_SPAWN_STRUCT + /* wgsl */ `
+// ---- 2. Volumetric 3D Ray-Marched Chunky Translucent Breaking Crests & Rock Crashes (Render) ----
+export const SURF_CURL_RENDER_WGSL = FRAME_WGSL + ATMO_CORE_WGSL + SURF_SPAWN_STRUCT + LIQUID_CHUNK_WGSL + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var transLUT: texture_2d<f32>;
 @group(0) @binding(2) var skyLUT: texture_2d<f32>;
@@ -128,69 +127,13 @@ export const SURF_CURL_RENDER_WGSL = FRAME_WGSL + ATMO_CORE_WGSL + SURF_SPAWN_ST
 
 struct CurlVSOut {
   @builtin(position) pos: vec4f,
-  @location(0) rel: vec3f,
-  @location(1) normal: vec3f,
-  @location(2) uv: vec2f,       // u in [0,1] along crest, q in [0,1] base to plunging tip
-  @location(3) params: vec4f,   // lifeFrac, energy, seed, kind
+  @location(0) localPos: vec3f,
+  @location(1) @interpolate(flat) camLocal: vec3f,
+  @location(2) @interpolate(flat) center: vec3f,
+  @location(3) @interpolate(flat) axes: vec3f,
+  @location(4) @interpolate(flat) dirFoam: vec4f, // shore.x, shore.z, foamBias, boil
+  @location(5) @interpolate(flat) params: vec4f,  // lifeFrac, energy, seed, tear
 };
-
-fn surfCurlPoint(c: SurfCurl, uSigned: f32, q: f32) -> vec3f {
-  let age = c.originAge.w;
-  let life = max(c.velLife.w, 0.01);
-  let tNorm = clamp(age / life, 0.0, 1.0);
-  let shore = normalize(c.dirAmp.xy + vec2f(1e-5, 0.0));
-  let tang = vec2f(-shore.y, shore.x);
-  let amp = c.dirAmp.z;
-  let halfW = c.dirAmp.w * 0.5;
-  let isRock = c.params.z > 1.5;
-  let archProfile = max(0.0, 1.0 - uSigned * uSigned);
-  let edgeArch = pow(archProfile, 0.58);
-  let ripple = 0.08 * sin(uSigned * 7.5 + c.params.y + q * 4.0) * amp;
-
-  if (!isRock) {
-    // Physical 3D plunging beach barrel:
-    // Advances shoreward at phase speed while curling over through a hollow 175 deg cylindrical arch and plunging down!
-    let peelT = clamp(tNorm + uSigned * c.params.w * 0.45, 0.0, 1.0);
-    let advDist = length(c.velLife.xz) * age * 0.72;
-    let baseCenter = c.originAge.xyz + vec3f(shore.x, 0.0, shore.y) * advDist;
-    // Radius grows as crest peaks, then collapses as the barrel plunges into the bore
-    let R = amp * (0.48 + 0.52 * sin(peelT * 2.35)) * (0.45 + 0.55 * edgeArch);
-    // Total curl angle increases smoothly from rising lip (95 deg) -> full hollow barrel (195 deg) -> plunging impact (230 deg)
-    let curlAngle = mix(1.55, 3.85, smoothstep(0.0, 0.85, peelT));
-    let phi = q * curlAngle;
-    // Hollow tube cross-section: starts embedded behind crest (-shore), rises up (+Y), pitches forward (+shore), hooks down!
-    let fwd = (1.0 - cos(phi)) * R * 1.18 + q * peelT * amp * 0.55;
-    let up = sin(phi) * R * 1.02 + (1.0 - q) * amp * 0.16 - q * q * peelT * peelT * amp * 0.85;
-    // Slight natural seaward bow at ends of the peeling crest
-    let bow = -uSigned * uSigned * halfW * 0.14;
-    let along = uSigned * halfW * (0.92 + 0.24 * peelT);
-    let windDrift = vec3f(F.windP[0].x, 0.0, F.windP[0].y) * (F.windP[0].z * 0.045 * age * q * q);
-    return baseCenter
-      + vec3f(tang.x * along + shore.x * (fwd + bow), up + ripple * q, tang.y * along + shore.y * (fwd + bow))
-      + windDrift;
-  } else {
-    // Physical 3D steep rock / cliff / seawall crashing splash crown:
-    // Organic domed & feathered splash fan shooting upward from impact, arching seaward under gravity, and shattering!
-    let finger = 0.72 + 0.28 * sin(uSigned * 11.0 + c.params.y * 1.7) * cos(uSigned * 5.0 - c.params.y);
-    let tFlight = age * (0.28 + 0.72 * q) * (0.90 + 0.16 * finger);
-    // Taper fan smoothly into an arched dome/crown (never a rectangular column!)
-    let crownTaper = sin(clamp(q * 0.92 + 0.08, 0.0, 1.0) * 3.14159);
-    let spreadFan = uSigned * halfW * (0.28 + 0.58 * crownTaper + 0.24 * tNorm);
-    let outFlare = (0.35 + 1.15 * q) * (0.35 + 0.65 * edgeArch);
-    // Launch velocity: tapered strongly at sides so outer tendrils stay low while center plume spikes upward
-    let vy0 = c.velLife.y * (0.35 + 0.75 * edgeArch * finger);
-    let vx0 = c.velLife.x * outFlare + tang.x * uSigned * (0.8 + c.params.x * 0.75);
-    let vz0 = c.velLife.z * outFlare + tang.y * uSigned * (0.8 + c.params.x * 0.75);
-    let windPush = vec3f(F.windP[0].x, 0.0, F.windP[0].y) * (F.windP[0].z * 0.14 * tFlight * tFlight * q);
-    let ballPos = c.originAge.xyz
-      + vec3f(vx0 * tFlight, vy0 * tFlight - 4.85 * tFlight * tFlight, vz0 * tFlight)
-      + vec3f(tang.x * spreadFan, ripple * (0.4 + 0.6 * q), tang.y * spreadFan)
-      + windPush;
-    // Arch upper splash lip seaward into an overturning falling curtain
-    let crownCurl = sin(q * 3.14159) * edgeArch * amp * 0.55;
-    return ballPos - vec3f(shore.x, 0.0, shore.y) * crownCurl;
-  }
-}
 
 @vertex
 fn curlVS(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> CurlVSOut {
@@ -198,38 +141,97 @@ fn curlVS(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> C
   let c = curls[ii];
   if (c.velLife.w <= 0.0 || c.originAge.w >= c.velLife.w) {
     o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
-    o.rel = vec3f(0.0);
-    o.normal = vec3f(0.0, 1.0, 0.0);
-    o.uv = vec2f(0.0);
-    o.params = vec4f(0.0);
+    o.localPos = vec3f(0.0); o.camLocal = vec3f(0.0); o.center = vec3f(0.0);
+    o.axes = vec3f(1.0); o.dirFoam = vec4f(0.0); o.params = vec4f(0.0);
     return o;
   }
 
-  let corners = array<vec2u, 6>(
-    vec2u(0u, 0u), vec2u(1u, 0u), vec2u(1u, 1u),
-    vec2u(0u, 0u), vec2u(1u, 1u), vec2u(0u, 1u)
-  );
-  let cell = vi / 6u;
-  let corner = corners[vi % 6u];
-  let iu = cell / ${SURF_CURL_SEGS_Q}u;
-  let iq = cell % ${SURF_CURL_SEGS_Q}u;
-  let u01 = f32(iu + corner.x) / f32(${SURF_CURL_SEGS_U}u);
-  let uSigned = u01 * 2.0 - 1.0;
-  let q = f32(iq + corner.y) / f32(${SURF_CURL_SEGS_Q}u);
+  let chunkIdx = vi / ${LIQUID_CHUNK_VERTS}u;
+  let localVi = vi % ${LIQUID_CHUNK_VERTS}u;
+  let cSeedU = ii * 43u + chunkIdx * 157u + u32(c.params.y * 13.0);
+  let h0 = liquidChunkHash(cSeedU);
+  let h1 = liquidChunkHash(cSeedU + 1u);
+  let h2 = liquidChunkHash(cSeedU + 2u);
+  let h3 = liquidChunkHash(cSeedU + 3u);
+  let h4 = liquidChunkHash(cSeedU + 4u);
 
-  let p = surfCurlPoint(c, uSigned, q);
-  let du = surfCurlPoint(c, uSigned + 0.02, q) - surfCurlPoint(c, uSigned - 0.02, q);
-  let dq = surfCurlPoint(c, uSigned, q + 0.02) - surfCurlPoint(c, uSigned, q - 0.02);
-  let rawN = cross(du, dq);
-  let nrm = rawN / max(length(rawN), 1e-4);
+  let age = c.originAge.w;
+  let life = max(c.velLife.w, 0.01);
+  let tNorm = clamp(age / life, 0.0, 1.0);
+  let shore2 = normalize(c.dirAmp.xy + vec2f(1e-5, 0.0));
+  // Guaranteed right-handed orthonormal frame: cross(tang3, up3) == +shore3!
+  let up3 = vec3f(0.0, 1.0, 0.0);
+  let shore3 = vec3f(shore2.x, 0.0, shore2.y);
+  let tang3 = vec3f(shore2.y, 0.0, -shore2.x);
+  let amp = clamp(c.dirAmp.z, 0.24, 0.96);
+  let halfW = c.dirAmp.w * 0.5;
+  let isRock = c.params.z > 1.5;
+  // Overlapping multi-scale chunk hierarchy: heavy inner tumbling cores + flanking lobes + bursting crest chunks
+  let sizeTier = select(select(1.12, 0.82, chunkIdx >= 3u), 0.56, chunkIdx >= 6u);
 
-  let rel = p - F.camPos.xyz;
+  var center = vec3f(0.0);
+  var axes = vec3f(0.45);
+  var foamBias = 0.5;
+  var effLife = tNorm;
+  var boil = 0.0;
+  var tear = 0.35;
+
+  if (!isRock) {
+    // Cohesive, chunky breaking beach wave crest: 8 overlapping volumetric organic water masses pitching over the bent crest!
+    let alongFrac = (f32(chunkIdx) / 7.0 - 0.5) * 1.80 + (h0 - 0.5) * 0.36;
+    let peelT = clamp(tNorm + alongFrac * c.params.w * 0.30 + (h1 - 0.5) * 0.12, 0.0, 1.0);
+    effLife = peelT;
+    let advDist = length(c.velLife.xz) * age * 0.72;
+    let curlAngle = mix(0.55, 3.05, smoothstep(0.0, 0.92, peelT));
+    let R = amp * (0.55 + 0.50 * sin(peelT * 2.40));
+    // Overturning plunge trajectory rooted inside the bent crest lip, pitching forward & collapsing into the bore
+    let fwd = (1.0 - cos(curlAngle)) * R * (0.95 + 0.30 * h2) + peelT * amp * 0.52;
+    let up = sin(curlAngle) * R * (0.78 + 0.24 * h3) - peelT * peelT * amp * 0.65 - 0.08;
+    let along = alongFrac * halfW * (0.88 + 0.20 * peelT);
+    let windDrift = vec3f(F.windP[0].x, 0.0, F.windP[0].y) * (F.windP[0].z * 0.028 * age * peelT);
+    center = c.originAge.xyz + shore3 * (advDist + fwd) + tang3 * along + vec3f(0.0, up, 0.0) + windDrift;
+    let env = smoothstep(0.0, 0.16, peelT) * (1.0 - smoothstep(0.68, 1.0, peelT));
+    let baseR = clamp(amp * 0.85 * sizeTier * (0.82 + 0.38 * h4), 0.22, 0.95) * (0.68 + 0.32 * env);
+    // Elongated along the breaking crest so adjacent organic SDF chunks knit into a chunky rolling wave lip!
+    axes = vec3f(baseR * (1.50 + 0.32 * h0), baseR * (0.74 + 0.24 * h3), baseR * (1.02 + 0.28 * h2));
+    foamBias = clamp(0.24 + peelT * 0.66 + select(0.0, 0.18, chunkIdx >= 6u), 0.0, 1.0);
+    boil = peelT * 3.6 + h1 * 4.0;
+    tear = clamp(0.24 + peelT * 0.70, 0.0, 1.0);
+  } else {
+    // Dynamic rocky cliff / boulder / seawall crash: 8 overlapping volumetric water masses bursting upward & arching seaward!
+    let tFlight = age * mix(0.72, 1.06, h0);
+    let alongSpread = ((f32(chunkIdx) / 7.0 - 0.5) * 1.55 + (h1 - 0.5) * 0.42) * halfW * (0.50 + 0.48 * tNorm);
+    let centerArch = 1.0 - clamp(abs(f32(chunkIdx) / 7.0 - 0.5) * 1.25, 0.0, 0.68);
+    let vy0 = c.velLife.y * (0.52 + 0.62 * centerArch) * mix(0.76, 1.20, h2);
+    let vx0 = c.velLife.x * mix(0.62, 1.22, h3) + tang3.x * ((h1 - 0.5) * 1.55);
+    let vz0 = c.velLife.z * mix(0.62, 1.22, h3) + tang3.z * ((h1 - 0.5) * 1.55);
+    let windPush = vec3f(F.windP[0].x, 0.0, F.windP[0].y) * (F.windP[0].z * 0.08 * tFlight * tFlight);
+    center = c.originAge.xyz
+      + vec3f(vx0 * tFlight, vy0 * tFlight - 4.905 * tFlight * tFlight, vz0 * tFlight)
+      + tang3 * alongSpread - shore3 * (0.14 + 0.32 * tNorm * h4) + windPush;
+    let env = smoothstep(0.0, 0.12, tNorm) * (1.0 - smoothstep(0.64, 1.0, tNorm));
+    let baseR = clamp(amp * 0.88 * sizeTier * (0.80 + 0.42 * h4), 0.20, 0.92) * (0.64 + 0.36 * env);
+    // Vertically stretched tearing splash columns & lobes shooting up the basalt wall!
+    axes = vec3f(baseR * (1.12 + 0.30 * h0), baseR * (1.32 + 0.36 * h2), baseR * (0.98 + 0.28 * h3));
+    foamBias = clamp(0.32 + tNorm * 0.60 + select(0.0, 0.18, chunkIdx >= 6u), 0.0, 1.0);
+    boil = tFlight * 4.2 + h2 * 4.0;
+    tear = clamp(0.30 + tNorm * 0.70, 0.0, 1.0);
+  }
+
+  let cubePos = liquidChunkCubePos(localVi);
+  let worldPos = center + tang3 * (cubePos.x * axes.x) + up3 * (cubePos.y * axes.y) + shore3 * (cubePos.z * axes.z);
+  let camRel = F.camPos.xyz - center;
+  let camLocal = vec3f(dot(camRel, tang3), dot(camRel, up3), dot(camRel, shore3)) / max(axes, vec3f(0.02));
+
+  let rel = worldPos - F.camPos.xyz;
   let curved = earthCurve(rel, F.camPos.y);
   o.pos = F.viewProj * vec4f(curved, 1.0);
-  o.rel = rel;
-  o.normal = nrm;
-  o.uv = vec2f(u01, q);
-  o.params = vec4f(clamp(c.originAge.w / max(c.velLife.w, 0.01), 0.0, 1.0), c.params.x, c.params.y, c.params.z);
+  o.localPos = cubePos;
+  o.camLocal = camLocal;
+  o.center = center;
+  o.axes = axes;
+  o.dirFoam = vec4f(shore2.x, shore2.y, foamBias, boil);
+  o.params = vec4f(effLife, c.params.x, f32(cSeedU % 997u) * 0.13, tear);
   return o;
 }
 
@@ -238,65 +240,80 @@ fn curlFS(in: CurlVSOut) -> @location(0) vec4f {
   let lifeFrac = in.params.x;
   let energy = in.params.y;
   let seed = in.params.z;
-  let isRock = in.params.w > 1.5;
-  let dist = length(in.rel);
-  if (energy <= 0.02 || dist > 300.0) { return vec4f(0.0); }
+  let tear = in.params.w;
+  let dist = distance(in.center, F.camPos.xyz);
+  if (energy <= 0.02 || dist > 300.0 || dist < 0.25) { return vec4f(0.0); }
 
-  let V = normalize(-in.rel);
-  var N = normalize(in.normal + vec3f(0.0, 1e-4, 0.0));
+  // Ray-march 3D smooth-metaball + 3-octave gyroid liquid volume in local [-1, 1]^3 space!
+  let rdLocal = normalize(in.localPos - in.camLocal);
+  let hit = liquidChunkRaymarch(in.camLocal, rdLocal, seed, tear, in.dirFoam.w);
+  if (hit.cov <= 0.005) { return vec4f(0.0); }
+
+  let shore3 = vec3f(in.dirFoam.x, 0.0, in.dirFoam.y);
+  let up3 = vec3f(0.0, 1.0, 0.0);
+  let tang3 = vec3f(in.dirFoam.y, 0.0, -in.dirFoam.x);
+  let hitWorld = in.center + tang3 * (hit.localPos.x * in.axes.x) + up3 * (hit.localPos.y * in.axes.y) + shore3 * (hit.localPos.z * in.axes.z);
+  let nScaled = hit.localNrm / max(in.axes, vec3f(0.02));
+  var N = normalize(tang3 * nScaled.x + up3 * nScaled.y + shore3 * nScaled.z);
+  let V = normalize(F.camPos.xyz - hitWorld);
   if (dot(N, V) < 0.0) { N = -N; }
+  let NdV = clamp(dot(N, V), 0.0, 1.0);
   let Ld = F.sunDir.xyz;
 
-  // Multi-scale turbulent aerated water & breaking-lip breakup noise
-  let flowUV = in.uv * vec2f(8.5, 5.5) + vec2f(seed * 0.37, -lifeFrac * 2.6);
-  let n1 = 0.5 + 0.5 * gnoise(flowUV);
-  let n2 = 0.5 + 0.5 * gnoise(flowUV * 2.4 + vec2f(4.3, -1.9));
-  let turb = clamp(n1 * 0.65 + n2 * 0.35, 0.0, 1.0);
-
-  // Sun, moon, and hemisphere sky lighting matching ocean optics
+  // Exact ocean-matched sunset/noon sky hemisphere, Fresnel reflection, and crisp wet sun specular glints!
   let sunE = sunIlluminance() * sunVis[0] * step(0.0, Ld.y);
   let moonE = lunarIlluminance() * sunVis[1] * step(0.0, lunarDirection().y);
   let skyUp = skyAtmo(vec3f(0.0, 1.0, 0.0));
-  let R = reflect(-V, N);
-  let refl = skyAtmo(normalize(vec3f(R.x, max(R.y, 0.03), R.z)));
-  let NdV = clamp(dot(N, V), 0.0, 1.0);
-  let Fr = 0.03 + 0.90 * pow(1.0 - NdV, 4.5);
+  let skyHemi = skyUp * 0.40 + 0.15 * (
+    skyAtmo(vec3f(0.94, 0.34, 0.0)) + skyAtmo(vec3f(-0.94, 0.34, 0.0)) +
+    skyAtmo(vec3f(0.0, 0.34, 0.94)) + skyAtmo(vec3f(0.0, 0.34, -0.94)));
 
-  // Backlit emerald-jade subsurface glow through the thin curving liquid wall
-  let toSun = pow(clamp(dot(-V, Ld), 0.0, 1.0), 3.0);
-  let thinWall = (1.0 - smoothstep(0.65, 1.0, in.uv.y)) * (0.45 + 0.55 * sin(in.uv.y * 3.14159));
-  let bodyCol = mix(vec3f(0.015, 0.14, 0.18), vec3f(0.055, 0.38, 0.34), thinWall * (0.45 + 0.55 * toSun))
-    * (skyUp * 1.45 + sunE * (0.35 + 0.95 * toSun) + moonE * 0.45);
-  let liquidCol = bodyCol * (1.0 - Fr) + refl * Fr;
+  var R = reflect(-V, N);
+  R.y = abs(R.y) * 0.4 + max(R.y, 0.0) * 0.6;
+  R = normalize(R);
+  let refl = skyAtmo(R);
+  let xF = 1.0 - NdV;
+  let Fr = 0.02 + 0.98 * (xF * xF * xF * xF * xF);
 
-  // Dense sunlit aerated whitewater foam on the plunging curling lip (q > 0.56) while keeping
-  // the rising hollow curve (q < 0.52) sleek translucent sea-emerald glass!
-  let lipStart = select(0.54, 0.32, isRock);
-  let lipFoam = smoothstep(lipStart, 0.92, in.uv.y + (turb - 0.5) * 0.36 + lifeFrac * 0.22);
-  let foamAlb = vec3f(0.84, 0.89, 0.93) * (0.76 + 0.32 * n2);
+  let hvRaw = V + Ld;
+  let Hv = select(vec3f(0.0, 1.0, 0.0), normalize(hvRaw), length(hvRaw) > 1e-5);
+  let NdH = max(dot(N, Hv), 0.0);
+  let Fh = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, Hv), 0.0, 1.0), 5.0);
+  let spec = sunE * (Fh * pow(NdH, 120.0) * 1.85) * step(0.0, Ld.y);
+
+  // Exact ocean-calibrated Beer-Lambert translucent liquid interior (matched to OCEAN_FS F.sssCol.w scale — zero neon glow!)
+  let toSun = pow(clamp(dot(-V, Ld), 0.0, 1.0), 3.2);
+  let thinEdge = 1.0 - hit.thickness * 0.65;
+  let sssTint = mix(F.sssCol.rgb, vec3f(0.045, 0.28, 0.25), 0.35);
+  var body = F.waterCol.rgb * (skyHemi * 1.55 + sunE * max(Ld.y, 0.0) * 0.78 + moonE * max(lunarDirection().y, 0.0) * 0.75);
+  let sssWeight = clamp(F.sssCol.w, 0.05, 0.35) * (0.14 + 0.75 * toSun) * (0.35 + 0.65 * thinEdge);
+  body += sssTint * sunE * sssWeight;
+  let liquidCol = body * (1.0 - Fr) + refl * Fr + spec;
+
+  // High-contrast wet-water vs aerated whitewater foam marbling: glossy translucent sea-water bellies with crisp white froth ridges!
+  let ridgeFoam = clamp(in.dirFoam.z * 0.50 + max(N.y, 0.0) * 0.22 + hit.turb * 0.68, 0.0, 1.0);
+  let foamMask = smoothstep(0.40, 0.78, ridgeFoam);
+  let foamAlb = vec3f(0.84, 0.88, 0.92) * (0.72 + 0.34 * clamp(hit.turb * 0.75 + 0.5, 0.0, 1.0));
+  let foamAmb = skyHemi * 1.0 + skyUp * 0.3;
+  let foamAmbN = mix(foamAmb, vec3f(dot(foamAmb, vec3f(0.2126, 0.7152, 0.0722))), 0.82);
   let NdL = max(dot(N, Ld), 0.0);
-  let foamLit = foamAlb * ((sunE * (0.24 + 0.48 * NdL + 0.40 * toSun) + moonE * 0.32) * 0.38 + skyUp * 1.25);
-  let surfaceCol = mix(liquidCol, foamLit, clamp(lipFoam * select(0.92, 0.95, isRock), 0.0, 0.95));
+  let foamLit = foamAlb * ((sunE * (0.12 + 0.42 * NdL + 0.18 * toSun) + moonE * 0.28) * 0.32 + foamAmbN * 1.48);
+  let surfaceCol = mix(liquidCol, foamLit, foamMask * 0.94);
 
-  // Smooth organic feathered edges & shredded water tendrils (zero rectangular curtain edges!)
-  let uEdge = smoothstep(0.0, 0.28, in.uv.x) * (1.0 - smoothstep(0.72, 1.0, in.uv.x));
-  let ends = pow(uEdge, select(1.4, 1.8, isRock));
-  let baseFade = smoothstep(0.0, 0.16, in.uv.y);
-  let tipTear = 1.0 - smoothstep(select(0.62, 0.45, isRock) + turb * 0.34, 0.98, in.uv.y);
-  let rockTendrils = select(1.0, smoothstep(0.28, 0.72, turb * 0.75 + (1.0 - in.uv.y) * 0.35), isRock);
-  let shatter = mix(1.0, smoothstep(0.26, 0.70, turb), smoothstep(0.28, 0.90, lifeFrac) * smoothstep(0.18, 0.88, in.uv.y));
-  let lifeEnv = smoothstep(0.0, 0.15, lifeFrac) * (1.0 - smoothstep(0.55, 1.0, lifeFrac));
-  let distFade = 1.0 - smoothstep(160.0, 270.0, dist);
-  let density = select(mix(0.46, 0.78, lipFoam), mix(0.22, 0.62, lipFoam), isRock);
-  let alpha = clamp(ends * baseFade * tipTear * rockTendrils * shatter * lifeEnv * distFade * density * clamp(energy * 0.85, 0.30, 0.90), 0.0, 0.82);
-  if (alpha <= 0.003) { return vec4f(0.0); }
+  let lifeEnv = smoothstep(0.0, 0.14, lifeFrac) * (1.0 - smoothstep(0.64, 1.0, lifeFrac));
+  let distFade = 1.0 - smoothstep(170.0, 285.0, dist);
+  // Genuine liquid translucency: glossy translucent water belly (0.32..0.62) contrasting with crisp frothy crests (0.86..0.94)
+  let beerAlpha = 1.0 - exp(-mix(0.45, 2.25, hit.thickness) * mix(0.75, 1.65, foamMask));
+  let optDens = clamp(max(beerAlpha, Fr * 0.58 + foamMask * 0.68), 0.22, 0.94);
+  let alpha = clamp(hit.cov * optDens * lifeEnv * distFade * clamp(energy * 0.95, 0.45, 1.0), 0.0, 0.94);
+  if (alpha <= 0.004) { return vec4f(0.0); }
 
-  let col = surfaceAir(surfaceCol, in.rel + F.camPos.xyz);
+  let col = surfaceAir(surfaceCol, hitWorld);
   return vec4f(col * alpha, alpha);
 }
 `;
 
-// ---- 3. Volumetric 3D Sunlit Mist Ellipsoids & Ballistic Droplet Arcs (Compute Update) ----
+// ---- 3. 100% Crisp Glittering Ballistic Water Droplet Arcs (Zero Round Smoke/Mist Pancakes!) ----
 export const SURF_SPRAY_UPDATE_WGSL = FRAME_WGSL + NOISE_WGSL + SURF_SPAWN_STRUCT + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<uniform> C: SprayControl;
@@ -328,26 +345,22 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (age >= p.velLife.w || p.posAge.y < -2.5) {
       p.velLife.w = 0.0;
     } else {
-      let isDrop = p.extra.x > 0.5;
-      let wind = vec3f(F.windP[0].x, 0.0, F.windP[0].y) * F.windP[0].z * select(0.58, 0.25, isDrop);
-      let drag = select(1.85, 0.45, isDrop);
+      let wind = vec3f(F.windP[0].x, 0.0, F.windP[0].y) * F.windP[0].z * 0.26;
       var vel = p.velLife.xyz;
-      vel.x += (wind.x - vel.x) * min(1.0, drag * dt);
-      vel.z += (wind.z - vel.z) * min(1.0, drag * dt);
-      // Mist plumes loft and settle softly; heavy water droplets follow true ballistic gravity
-      vel.y -= select(4.2, 9.6, isDrop) * dt;
+      vel.x += (wind.x - vel.x) * min(1.0, 0.42 * dt);
+      vel.z += (wind.z - vel.z) * min(1.0, 0.42 * dt);
+      vel.y -= 9.6 * dt;
       p.posAge = vec4f(p.posAge.xyz + vel * dt, age);
       p.velLife = vec4f(vel, p.velLife.w);
     }
   }
 
-  // Respawn vacant particles directly from GPU-emitted beach curling lips & explosive rock crashes
   if (p.velLife.w <= 0.0) {
     let nSpawns = min(spawnCount[0], ${SHALLOW_WATER_LIMITS.spraySpawns}u);
     if (nSpawns > 0u) {
       let baseSeed = (idx * 1664525u) ^ (frame * 1013904223u);
       let chance = spRand(baseSeed);
-      if (chance < 0.14) {
+      if (chance < 0.18) {
         let sIdx = pcgHash(baseSeed + 7u) % nSpawns;
         let sp = spawns[sIdx];
         let r1 = spRand(baseSeed + 19u) - 0.5;
@@ -356,36 +369,26 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let r4 = spRand(baseSeed + 61u);
         let r5 = spRand(baseSeed + 79u);
         let isRock = sp.velKind.w > 1.5;
-        // 50% crisp glittering arcing ballistic water droplets, 50% delicate wispy translucent sea-mist ellipsoids
-        let isDrop = select(0.0, 1.0, (idx & 1u) == 0u);
         let dir2 = normalize(sp.dirScale.xy + vec2f(1e-5, 0.0));
         let tang = vec2f(-dir2.y, dir2.x);
         let alongOff = r1 * sp.dirScale.w * 0.55;
-        let crossOff = r2 * select(0.75, 1.05, isRock);
+        let crossOff = r2 * select(0.65, 0.90, isRock);
         let pos = vec3f(
           sp.posEnergy.x + tang.x * alongOff + dir2.x * crossOff,
-          sp.posEnergy.y + 0.10 + r3 * select(0.32, 0.65, isRock),
+          sp.posEnergy.y + 0.06 + r3 * select(0.28, 0.55, isRock),
           sp.posEnergy.z + tang.y * alongOff + dir2.y * crossOff
         );
-        let spreadFan = (r5 - 0.5) * select(1.5, 3.0, isRock);
-        let vx = sp.velKind.x * mix(0.55, 1.20, r4) + tang.x * spreadFan + dir2.x * (r2 * 1.2);
-        let vz = sp.velKind.y * mix(0.55, 1.20, r4) + tang.y * spreadFan + dir2.y * (r2 * 1.2);
-        let vy = sp.velKind.z * mix(0.42, 1.12, r4) * select(1.0, 1.18, isDrop > 0.5);
-        let life = select(
-          select(mix(0.65, 1.25, r3), mix(0.85, 1.65, r3), isRock),
-          select(mix(0.45, 0.95, r3), mix(0.65, 1.35, r3), isRock),
-          isDrop > 0.5
-        );
-        let size = select(
-          select(mix(0.18, 0.44, r4), mix(0.28, 0.72, r4), isRock),
-          select(mix(0.022, 0.052, r4), mix(0.032, 0.072, r4), isRock),
-          isDrop > 0.5
-        ) * clamp(sp.posEnergy.w * 0.75, 0.50, 1.15);
+        let spreadFan = (r5 - 0.5) * select(1.6, 3.0, isRock);
+        let vx = sp.velKind.x * mix(0.55, 1.25, r4) + tang.x * spreadFan + dir2.x * (r2 * 1.2);
+        let vz = sp.velKind.y * mix(0.55, 1.25, r4) + tang.y * spreadFan + dir2.y * (r2 * 1.2);
+        let vy = sp.velKind.z * mix(0.50, 1.32, r4);
+        let life = select(mix(0.42, 0.92, r3), mix(0.58, 1.22, r3), isRock);
+        let size = select(mix(0.018, 0.048, r4), mix(0.022, 0.060, r4), isRock) * clamp(sp.posEnergy.w * 0.80, 0.52, 1.18);
         p = SprayParticle(
           vec4f(pos, 0.0),
           vec4f(vx, vy, vz, life),
           vec4f(size, sp.posEnergy.w, r3 * 83.0, sp.velKind.w),
-          vec4f(isDrop, dir2.x, dir2.y, sp.dirScale.w)
+          vec4f(1.0, dir2.x, dir2.y, sp.dirScale.w)
         );
       }
     }
@@ -395,8 +398,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
-// ---- 4. Volumetric 3D Ray-Marched Mist Ellipsoids + Ballistic Droplet Streaks (Render) ----
-export const SURF_SPRAY_RENDER_WGSL = FRAME_WGSL + ATMO_CORE_WGSL + SPINDRIFT_VOLUME + SURF_SPAWN_STRUCT + /* wgsl */ `
+// ---- 4. Crisp Velocity-Stretched Ballistic Droplet Streaks (Render — Zero Round Mist Ovals!) ----
+export const SURF_SPRAY_RENDER_WGSL = FRAME_WGSL + ATMO_CORE_WGSL + SURF_SPAWN_STRUCT + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var transLUT: texture_2d<f32>;
 @group(0) @binding(2) var skyLUT: texture_2d<f32>;
@@ -407,12 +410,9 @@ export const SURF_SPRAY_RENDER_WGSL = FRAME_WGSL + ATMO_CORE_WGSL + SPINDRIFT_VO
 
 struct SprayVSOut {
   @builtin(position) pos: vec4f,
-  @location(0) ray: vec3f,
-  @location(1) @interpolate(flat) center: vec3f,
-  @location(2) @interpolate(flat) radii: vec3f,
-  @location(3) uv: vec2f,
-  @location(4) @interpolate(flat) params: vec4f, // alpha, seed, ageFrac, isDrop
-  @location(5) @interpolate(flat) light: vec3f,
+  @location(0) uv: vec2f,
+  @location(1) @interpolate(flat) alpha: f32,
+  @location(2) @interpolate(flat) light: vec3f,
 };
 
 @vertex
@@ -422,20 +422,16 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Spray
   let life = p.velLife.w;
   if (life <= 0.0 || p.posAge.w >= life) {
     o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
-    o.ray = vec3f(0.0); o.center = vec3f(0.0); o.radii = vec3f(1.0);
-    o.uv = vec2f(0.0); o.params = vec4f(0.0); o.light = vec3f(0.0);
+    o.uv = vec2f(0.0); o.alpha = 0.0; o.light = vec3f(0.0);
     return o;
   }
 
   let u = clamp(p.posAge.w / life, 0.0, 1.0);
-  let isDrop = p.extra.x > 0.5;
-  let isRock = p.info.w > 1.5;
   let rel = p.posAge.xyz - F.camPos.xyz;
   let dist = length(rel);
   if (dist > 310.0 || dist < 0.30) {
     o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
-    o.ray = vec3f(0.0); o.center = vec3f(0.0); o.radii = vec3f(1.0);
-    o.uv = vec2f(0.0); o.params = vec4f(0.0); o.light = vec3f(0.0);
+    o.uv = vec2f(0.0); o.alpha = 0.0; o.light = vec3f(0.0);
     return o;
   }
 
@@ -446,99 +442,42 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Spray
   let c = corners[vi];
   let right = normalize(F.camRight.xyz);
   let up = normalize(F.camUp.xyz);
-  let fwd = normalize(F.camFwd.xyz);
 
-  let fadeIn = smoothstep(0.0, 0.12, u);
-  let fadeOut = 1.0 - smoothstep(0.36, 1.0, u);
+  let fadeIn = smoothstep(0.0, 0.10, u);
+  let fadeOut = 1.0 - smoothstep(0.38, 1.0, u);
   let distFade = 1.0 - smoothstep(180.0, 295.0, dist);
   let curvedCenter = earthCurve(rel, F.camPos.y);
 
-  // Sun/moon Mie forward scattering + cool sky dome ambient
   let V = normalize(-rel);
   let Ld = F.sunDir.xyz;
   let sunE = sunIlluminance() * sunVis[0] * step(0.0, Ld.y);
   let moonE = lunarIlluminance() * sunVis[1] * step(0.0, lunarDirection().y);
   let skyCol = skyAtmo(vec3f(0.0, 0.72, 0.68));
-  let mie = phaseMie(dot(-V, Ld), 0.52);
-  let moonMie = phaseMie(dot(-V, lunarDirection()), 0.52);
-  let rawLit = (sunE * (0.24 + 0.72 * mie) + moonE * (0.24 + 0.72 * moonMie) + skyCol * 1.18) * vec3f(0.90, 0.94, 0.97);
+  let mie = phaseMie(dot(-V, Ld), 0.60);
+  let moonMie = phaseMie(dot(-V, lunarDirection()), 0.60);
+  let rawLit = (sunE * (0.28 + 0.92 * mie) + moonE * (0.24 + 0.72 * moonMie) + skyCol * 1.15) * vec3f(0.90, 0.94, 0.97);
   o.light = surfaceAir(rawLit, p.posAge.xyz);
 
-  if (isDrop) {
-    // Crisp velocity-stretched ballistic water droplet streaks arcing off breaking lips & crashing rocks
-    let size = p.info.x * mix(1.15, 0.70, u);
-    let projV = vec2f(dot(p.velLife.xyz, right), dot(p.velLife.xyz, up));
-    let vLen = length(projV);
-    let dir2 = select(vec2f(0.0, 1.0), projV / vLen, vLen > 0.05);
-    let stretch = clamp(1.4 + vLen * 0.22, 1.4, 4.2);
-    let off = dir2 * (c.y * stretch) + vec2f(dir2.y, -dir2.x) * c.x;
-    let worldPos = curvedCenter + (right * off.x + up * off.y) * size;
-    o.pos = F.viewProj * vec4f(worldPos, 1.0);
-    o.ray = worldPos;
-    o.center = curvedCenter;
-    o.radii = vec3f(size);
-    o.uv = c;
-    let alpha = fadeIn * fadeOut * distFade * clamp(p.info.y * 0.55, 0.25, 0.78);
-    o.params = vec4f(alpha, p.info.z, u, 1.0);
-  } else {
-    // True 3D ray-marched airy sea-mist ellipsoid aligned strictly to viewDir = normalize(curvedCenter)
-    // so wide-FOV screen-edge ellipsoids NEVER clip against their bounding quad!
-    let grow = 0.65 + 1.35 * sqrt(u);
-    let rHoriz = p.info.x * grow * select(1.45, 1.55, isRock);
-    let rVert = p.info.x * grow * select(0.85, 1.20, isRock);
-    let radii = vec3f(rHoriz, rVert, rHoriz);
-    let maxR = max(rHoriz, rVert);
-    let vDir = normalize(curvedCenter);
-    let qRight = normalize(cross(vDir, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-5, 0.0, 0.0));
-    let qUp = cross(qRight, vDir);
-    let pad = (dist / max(dist - maxR, 0.25)) * 1.25;
-    let ray = curvedCenter + qRight * (c.x * maxR * pad) + qUp * (c.y * maxR * pad) - vDir * maxR;
-    o.pos = F.viewProj * vec4f(ray, 1.0);
-    o.ray = ray;
-    o.center = curvedCenter;
-    o.radii = radii;
-    o.uv = c;
-    let alpha = fadeIn * fadeOut * distFade * clamp(p.info.y * select(0.11, 0.14, isRock), 0.035, 0.16);
-    o.params = vec4f(alpha, p.info.z, u, 0.0);
-  }
+  let size = p.info.x * mix(1.18, 0.65, u);
+  let projV = vec2f(dot(p.velLife.xyz, right), dot(p.velLife.xyz, up));
+  let vLen = length(projV);
+  let dir2 = select(vec2f(0.0, 1.0), projV / vLen, vLen > 0.05);
+  let stretch = clamp(1.6 + vLen * 0.28, 1.6, 4.8);
+  let off = dir2 * (c.y * stretch) + vec2f(dir2.y, -dir2.x) * c.x;
+  let worldPos = curvedCenter + (right * off.x + up * off.y) * size;
+  o.pos = F.viewProj * vec4f(worldPos, 1.0);
+  o.uv = c;
+  o.alpha = fadeIn * fadeOut * distFade * clamp(p.info.y * 0.74, 0.38, 0.88);
   return o;
 }
 
 @fragment
 fn fs(in: SprayVSOut) -> @location(0) vec4f {
-  let alphaIn = in.params.x;
-  if (alphaIn <= 0.002) { return vec4f(0.0); }
-
-  if (in.params.w > 0.5) {
-    // Ballistic droplet streak
-    let r2 = dot(in.uv, in.uv);
-    if (r2 >= 1.0) { return vec4f(0.0); }
-    let core = exp(-r2 * 3.8) * (1.0 - smoothstep(0.65, 1.0, r2));
-    let a = clamp(core * alphaIn, 0.0, 0.82);
-    return vec4f(in.light * a, a);
-  }
-
-  // 3D ray-marched feathery sea-mist ellipsoid (isotropic turbulent breakup, zero stripes, zero quad clipping)
-  let rayDir = normalize(in.ray);
-  let invR = 1.0 / max(in.radii, vec3f(0.02));
-  let oLocal = -in.center * invR;
-  let dLocal = rayDir * invR;
-  let span = mistInterval(oLocal, dLocal);
-  if (span.y <= span.x + 1e-4) { return vec4f(0.0); }
-  let stepLen = (span.y - span.x) / 3.0;
-  var density = 0.0;
-  let seed = in.params.y;
-  let age = in.params.z * 2.4;
-  for (var i = 0u; i < 3u; i++) {
-    let sp = oLocal + dLocal * (span.x + (f32(i) + 0.5) * stepLen);
-    let radial = max(0.0, 1.0 - dot(sp, sp));
-    let nA = gnoise(vec2f(sp.x * 1.9 + sp.z * 1.1, sp.y * 1.9 - sp.z * 0.9 - age * 0.45) + seed);
-    let nB = gnoise(vec2f(sp.z * 2.8 - sp.x * 1.4, sp.y * 2.5 + age * 0.35) + seed * 1.7);
-    let wisp = smoothstep(-0.35, 0.55, nA * 0.65 + nB * 0.35);
-    density += radial * radial * radial * (0.25 + 0.75 * wisp);
-  }
-  let a = clamp((1.0 - exp(-density * stepLen * 1.45)) * alphaIn, 0.0, 0.42);
-  if (a <= 0.002) { return vec4f(0.0); }
+  if (in.alpha <= 0.002) { return vec4f(0.0); }
+  let r2 = dot(in.uv, in.uv);
+  if (r2 >= 1.0) { return vec4f(0.0); }
+  let core = exp(-r2 * 4.8) * (1.0 - smoothstep(0.60, 1.0, r2));
+  let a = clamp(core * in.alpha, 0.0, 0.88);
   return vec4f(in.light * a, a);
 }
 `;

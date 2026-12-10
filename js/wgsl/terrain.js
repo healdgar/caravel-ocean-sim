@@ -461,21 +461,21 @@ fn coastalWaveState(p:vec2f)->CoastalWaveState{
   if(bedSmooth>-22.0 && bedSmooth<1.35 && seawardExposure>0.05 && hsTotal>0.05 && beachFactor>0.02){
     // Snell's law refraction: ocean-floor drag delays phase in the shallows (+shoreDir), bending crests parallel to the shore.
     let hNorm=clamp(h/16.0,0.0,1.0);
-    let dragLag=4.8*beachFactor*(1.0-sqrt(hNorm+0.014));
+    let dragLag=3.6*beachFactor*(1.0-sqrt(hNorm+0.032));
     let peelMod=gnoise(p*0.0055)*0.62+gnoise(p*0.019-shoreDir*F.camPos.w*0.06)*0.22;
     let psi=dot(relP,swellProp)*k0+dragLag-F.camPos.w*omega+peelMod;
-    let kShoal=4.8*beachFactor*clamp(gLen,0.022,0.13)/(32.0*sqrt(hNorm+0.014));
+    let kShoal=3.6*beachFactor*clamp(gLen,0.020,0.11)/(32.0*sqrt(hNorm+0.032));
     let kLocal=swellProp*k0+shoreDir*kShoal;
     let propDir=normalize(kLocal);
     // Shoaling & surf-zone 3D breaker envelope: steepens sharply over the sandbar and surges up the foreshore.
     let shoalIn=1.0-smoothstep(5.5,20.0,h);
-    let boreSust=mix(0.28,1.0,smoothstep(0.05,breakDepth,h))*(1.0-smoothstep(0.05,0.95,bedNear));
+    let boreSust=mix(0.26,1.0,smoothstep(0.08,breakDepth,h))*(1.0-smoothstep(0.04,0.88,bedNear));
     let groupEnv=0.76+0.24*sin(psi*0.27-F.camPos.w*0.21+gnoise(p*0.0035)*1.4);
     let waveAmp=clamp(0.64*hsTotal,0.0,1.45)*seawardExposure*beachFactor*shoalIn*boreSust*groupEnv;
-    // Bottom-drag asymmetry + cnoidal sharpening: trough stalls while crest overtakes it and pitches violently forward.
+    // Bottom-drag asymmetry + cnoidal sharpening: trough stalls while crest overtakes it and pitches forward.
     let shoalT=1.0-smoothstep(1.1,11.5,h);
-    let skewAlpha=mix(0.24,0.92,shoalT);
-    let cnoidalGamma=mix(0.12,0.46,shoalT);
+    let skewAlpha=mix(0.24,0.88,shoalT);
+    let cnoidalGamma=mix(0.12,0.44,shoalT);
     let sinPsi=sin(psi);
     let cosPsi=cos(psi);
     let theta=psi-skewAlpha*cosPsi;
@@ -488,47 +488,46 @@ fn coastalWaveState(p:vec2f)->CoastalWaveState{
     let dWaveDpsi=-(sinT+2.0*cnoidalGamma*sin2T)*dThetaDpsi;
     var boreHeight=waveAmp*waveProfile;
     let pitchFactor=shoalT*(1.0-smoothstep(-0.04,0.72,bedNear));
-    var horizSurge=waveAmp*(0.82+0.78*pitchFactor)*(sin(theta+0.38)+0.34*cnoidalGamma*sin(2.0*theta+0.48));
+    // Damp horizontal fold cleanly near ultra-shallow sandbars & channels so CDLOD triangles never fold over or stripe!
+    let foldSafe=smoothstep(-0.28,-1.55,bed);
+    var horizSurge=waveAmp*(0.70+0.60*pitchFactor)*(sin(theta+0.36)+0.28*cnoidalGamma*sin(2.0*theta+0.45))*foldSafe;
     // True 3D plunging/curling overhang right at the breaker bar:
-    // upper crest pitches forward past the steep hollow wall (dx/dpsi < -1) and hooks downward at the lip tip!
-    let plungeBand=smoothstep(breakDepth*1.55,breakDepth*0.78,h)*smoothstep(0.18,breakDepth*0.42,h)*(1.0-smoothstep(-0.08,0.42,bedNear));
-    let crestArch=smoothstep(0.24,0.96,cos(theta-0.12));
-    let lipTip=smoothstep(0.45,0.97,cos(theta-0.46))*smoothstep(-0.15,0.75,sinT+0.25);
+    let plungeBand=smoothstep(breakDepth*1.52,breakDepth*0.76,h)*smoothstep(0.22,breakDepth*0.44,h)*(1.0-smoothstep(-0.08,0.40,bedNear));
+    let crestArch=smoothstep(0.28,0.96,cos(theta-0.12));
+    let lipTip=smoothstep(0.48,0.97,cos(theta-0.44))*smoothstep(-0.15,0.75,sinT+0.25);
     let curlStr=clamp(energyMask*seawardExposure*beachFactor*plungeBand*groupEnv,0.0,1.0);
-    // Forward overhanging fold + crisp crest lift + downward hook (bounded so CDLOD mesh stays silky-smooth with zero jagged fold edges!)
-    let curlForward=waveAmp*0.86*plungeBand*pow(crestArch,1.45);
-    let curlLift=waveAmp*0.34*plungeBand*pow(crestArch,1.8)*(1.0-0.50*lipTip);
-    let curlHook=-waveAmp*0.22*plungeBand*lipTip;
+    let curlForward=waveAmp*0.76*plungeBand*pow(crestArch,1.5)*foldSafe;
+    let curlLift=waveAmp*0.36*plungeBand*pow(crestArch,1.8)*(1.0-0.48*lipTip);
+    let curlHook=-waveAmp*0.20*plungeBand*lipTip;
     horizSurge+=curlForward;
     boreHeight+=curlLift+curlHook;
     // Asymmetric swash run-up (fast bore up-beach) vs backwash drainage (sustained draw-down seaward)
     let swashEnv=smoothstep(-3.6,-0.25,bedNear)*(1.0-smoothstep(0.15,1.05,bedNear));
-    let boreSurge=smoothstep(0.05,0.88,cos(theta-0.30));
-    let backDrain=smoothstep(0.05,0.82,-cos(theta+0.22));
+    let boreSurge=smoothstep(0.10,0.90,cos(theta-0.30));
+    let backDrain=smoothstep(0.08,0.84,-cos(theta+0.22));
     let swashLift=waveAmp*0.42*swashEnv*(boreSurge*0.85-backDrain*0.28);
     boreHeight+=swashLift;
     dispOffset+=vec3f(propDir.x*horizSurge,boreHeight,propDir.y*horizSurge);
-    // Steep concave hollow wall slope inside the curling face so Fresnel/SSS catch the barrel curvature
-    let curlWallSlope=curlStr*crestArch*1.25;
+    let curlWallSlope=curlStr*crestArch*1.28;
     extraSlope+=kLocal*(waveAmp*dWaveDpsi*1.45)-propDir*curlWallSlope;
     curlPhase=clamp(curlStr*max(crestArch*0.85,lipTip*1.15),0.0,1.0);
     swashFlow=clamp((boreSurge-backDrain*1.15)*swashEnv*seawardExposure*energyMask, -1.0, 1.0);
-    // Crashing breaker lip foam, tumbling roller bore, and lacy receding backwash rim
-    let frontFace=smoothstep(0.42,0.94,cos(theta-0.48));
-    let breakBand=smoothstep(breakDepth+1.8,breakDepth*0.62,h)*(1.0-smoothstep(0.02,0.62,bedNear));
-    let crestBreak=frontFace*breakBand*(0.85+0.35*lipTip);
-    let rollerPhase=smoothstep(0.18,0.88,cos(theta+0.08));
-    let innerSurf=smoothstep(breakDepth*1.05,0.30,h)*(1.0-smoothstep(0.06,0.68,bedNear));
-    let rollerTex=0.45+0.55*gnoise(p*0.22-propDir*F.camPos.w*0.48);
+    // Distinct breaking wave crests separated by clear glassy & sediment-swirled troughs (NEVER one opaque white snowbank!)
+    let frontFace=pow(max(0.0,cos(theta-0.38)),3.6);
+    let breakBand=smoothstep(breakDepth+1.4,breakDepth*0.60,h)*smoothstep(0.10,0.52,h)*(1.0-smoothstep(0.02,0.50,bedNear));
+    let crestBreak=frontFace*breakBand*(0.92+0.34*lipTip);
+    // Delicate cellular foam lace briefly trailing a broken crest — keeps troughs dark, glossy, and transparent
+    let rollerPhase=pow(max(0.0,cos(theta+0.24)),2.4);
+    let innerSurf=smoothstep(breakDepth*0.92,0.22,h)*(1.0-smoothstep(0.02,0.54,bedNear));
+    let rollerTex=smoothstep(0.16,0.78,gnoise(p*0.28-propDir*F.camPos.w*0.55)*0.65+gnoise(p*0.72+vec2f(3.7,-2.1))*0.35);
     let rollerWake=rollerPhase*innerSurf*rollerTex;
-    let swashZone=smoothstep(-1.05,-0.02,bedNear)*(1.0-smoothstep(0.10,0.72,bedNear));
-    let swashPulse=smoothstep(0.28,0.92,cos(theta-0.28));
-    let swashEdge=swashZone*(0.14+0.78*swashPulse);
-    let backwashLace=swashZone*backDrain*smoothstep(0.18,0.78,gnoise(p*0.55+propDir*F.camPos.w*0.95));
-    breakFoam=clamp(energyMask*seawardExposure*beachFactor*groupEnv*(crestBreak*0.92+rollerWake*0.38+swashEdge*0.44+backwashLace*0.28),0.0,0.95);
-    // Suspended sand/mud sediment churned in the breaker trough and dragged seaward by backwash!
-    let sedZone=smoothstep(breakDepth*1.55,0.28,h)*(1.0-smoothstep(0.08,0.78,bedNear))*(1.0-rockFactor*0.85);
-    let sedDrainBoost=0.65+0.85*backDrain+0.45*crestBreak;
+    let swashZone=smoothstep(-0.85,-0.02,bedNear)*(1.0-smoothstep(0.08,0.52,bedNear));
+    let swashPulse=pow(max(0.0,cos(theta-0.24)),3.0);
+    let swashEdge=swashZone*swashPulse*(0.35+0.65*rollerTex);
+    breakFoam=clamp(energyMask*seawardExposure*beachFactor*groupEnv*(crestBreak*0.96+rollerWake*0.24+swashEdge*0.34),0.0,0.96);
+    // Suspended sand/mud sediment churned in the breaker trough and dragged seaward by receding backwash!
+    let sedZone=smoothstep(breakDepth*1.55,0.28,h)*(1.0-smoothstep(0.06,0.72,bedNear))*(1.0-rockFactor*0.85);
+    let sedDrainBoost=0.55+0.95*backDrain+0.45*crestBreak;
     let sedSwirl=0.50+0.50*gnoise(p*0.14+swellProp*F.camPos.w*0.52+vec2f(gnoise(p*0.075)*2.0,0.0));
     sediment=clamp(energyMask*seawardExposure*beachFactor*sedZone*sedDrainBoost*(0.52+0.48*sedSwirl)*groupEnv,0.0,1.0);
   }
@@ -606,13 +605,14 @@ fn coastalRefractSlope(p:vec2f,sl:vec2f,cws:CoastalWaveState)->vec2f{
 fn coastalBreakerFoam(p:vec2f,height:f32,sl:vec2f,cws:CoastalWaveState)->f32{
   let bed=cws.bed;
   if(bed<=-18.0 || bed>=1.2){return cws.breakFoam;}
-  let h=max(0.08,-bed);
+  let h=max(0.12,-bed);
   let frontSlope=max(0.0,-dot(sl,cws.shoreDir));
-  let dragRatio=max(0.0,height+0.14)/max(h,0.42);
-  let depthBreak=smoothstep(0.16,0.52,dragRatio)*smoothstep(0.08,0.28,frontSlope)*smoothstep(-13.5,-0.4,bed)*(1.0-smoothstep(0.02,0.75,bed));
-  let curlLip=cws.curlPhase*smoothstep(0.12,0.68,frontSlope+cws.curlPhase*0.45)*0.95;
-  let rockBoil=cws.rockImpact*0.92;
-  return clamp(max(max(cws.breakFoam,max(curlLip,rockBoil)),depthBreak*clamp(cws.swellScale*1.18,0.0,1.0)),0.0,1.0);
+  let dragRatio=max(0.0,height+0.04)/max(h,0.52);
+  let expGate=smoothstep(0.26,0.72,cws.swellScale);
+  let depthBreak=smoothstep(0.32,0.72,dragRatio)*smoothstep(0.18,0.44,frontSlope)*smoothstep(-12.0,-0.45,bed)*(1.0-smoothstep(0.02,0.58,bed))*expGate;
+  let curlLip=cws.curlPhase*smoothstep(0.16,0.68,frontSlope+cws.curlPhase*0.42)*0.94;
+  let rockBoil=cws.rockImpact*0.90;
+  return clamp(max(max(cws.breakFoam,max(curlLip,rockBoil)),depthBreak),0.0,1.0);
 }
 `;
 export const COASTAL_WATER = COASTAL_WAVE_CORE + /* wgsl */ `
@@ -621,14 +621,16 @@ export const COASTAL_WATER = COASTAL_WAVE_CORE + /* wgsl */ `
 fn coastalBody(body:vec3f,bed:f32)->vec3f{
   if(bed<=-58.0){return body;}
   // Deep blue gives way with depth. Over clear tropical sand it runs through turquoise to pale
-  // aqua, as the sand starts to show through. Elsewhere shallows only turn a dull grey-green.
+  // aqua at 2-8 m, while fading out in ultra-shallow edges (< 1.5 m) so waterTransmission refracts
+  // the real submerged golden sand without an artificial neon-cyan moat ring around sandbars!
   let clarity=coastalWindow.w;
   let light=(sunIlluminance()*max(F.sunDir.y,0.0)+lunarIlluminance()*max(lunarDirection().y,0.0))/PI+skyAtmo(vec3f(0,1,0));
-  let shelf=smoothstep(-30.0,-7.0,bed);
-  let sand=smoothstep(-8.0,-0.6,bed);
-  var col=mix(body,vec3f(0.014,0.150,0.205)*light,shelf*0.82*clarity);
-  col=mix(col,vec3f(0.085,0.300,0.285)*light,sand*0.42*clarity);
-  return mix(col,vec3f(0.030,0.082,0.072)*light,smoothstep(-12.0,-1.0,bed)*0.45*(1.0-clarity));
+  let shallowFade=smoothstep(-0.18,-2.2,bed);
+  let shelf=smoothstep(-30.0,-7.0,bed)*smoothstep(-0.15,-1.6,bed);
+  let sand=smoothstep(-8.5,-1.6,bed)*shallowFade;
+  var col=mix(body,vec3f(0.014,0.145,0.195)*light,shelf*0.76*clarity);
+  col=mix(col,vec3f(0.072,0.255,0.245)*light,sand*0.36*clarity);
+  return mix(col,vec3f(0.030,0.082,0.072)*light,smoothstep(-12.0,-1.0,bed)*shallowFade*0.42*(1.0-clarity));
 }
 // Enriched surf-zone optical body: backlit translucent emerald-jade curling barrels, rock-crash micro-bubble
 // plumes, and substrate-aware suspended sand/mud sediment swirls dragged seaward by backwash drainage!
@@ -658,12 +660,12 @@ fn coastalBodySurf(body:vec3f,p:vec2f,cws:CoastalWaveState,sweVel:vec2f)->vec3f{
     let warp=vec2f(gnoise(q*0.14+vec2f(3.1,7.4)),gnoise(q*0.14+vec2f(-5.2,2.8)))*2.8;
     let billow=0.50+0.50*gnoise((q+warp)*0.24);
     let fineSilt=0.50+0.50*gnoise((q+warp*0.55)*0.72-flowAdv*(t*0.42));
-    let plume=clamp(sedAmt*(0.48+0.52*smoothstep(0.14,0.84,billow*0.64+fineSilt*0.36)),0.0,0.92);
-    // Rich wet golden-ochre sand plumes on beaches vs earthy umber-silt mud plumes on estuary/temperate coasts
-    let sandCloud=vec3f(0.42,0.32,0.17)*light;
-    let mudCloud=vec3f(0.22,0.155,0.088)*light;
-    let sedCol=mix(mudCloud,sandCloud,smoothstep(0.25,0.82,clarity))*(0.78+0.38*fineSilt);
-    col=mix(col,sedCol,plume*0.88);
+    let plume=clamp(sedAmt*(0.52+0.48*smoothstep(0.12,0.82,billow*0.64+fineSilt*0.36)),0.0,0.94);
+    // Rich wet golden-ochre sand plumes dragged seaward on beaches vs earthy umber-silt mud plumes on estuary coasts
+    let sandCloud=vec3f(0.46,0.34,0.17)*light;
+    let mudCloud=vec3f(0.21,0.145,0.080)*light;
+    let sedCol=mix(mudCloud,sandCloud,smoothstep(0.25,0.82,clarity))*(0.74+0.42*fineSilt);
+    col=mix(col,sedCol,plume*0.92);
   }
   return col;
 }
@@ -671,17 +673,17 @@ fn coastalSwash(color:vec3f,p:vec2f,bed:f32,height:f32,foamLight:vec3f)->vec3f{
   if(bed<=-58.0){return color;}
   let depth=height-bed;
   let t=F.camPos.w;
-  let lace=0.45+0.55*gnoise(p*0.42+vec2f(t*0.12,-t*0.09));
-  let fineLace=0.45+0.55*gnoise(p*1.65-vec2f(t*0.18,t*0.11));
-  let swashA=(1.0-smoothstep(0.02,0.34,abs(depth-0.04*sin(t*1.35+p.x*0.08))))*smoothstep(-0.22,0.36,height)*lace;
-  let swashB=(1.0-smoothstep(0.02,0.22,abs(depth-0.28+0.10*sin(t*1.05+p.y*0.09+1.7))))*smoothstep(-0.15,0.42,height)*fineLace*0.65;
-  let swashRim=clamp(max(swashA,swashB*(0.55+0.45*lace)),0.0,1.0);
-  return mix(color,foamLight,swashRim*0.58);
+  // Subtle broken bubbly hairline strictly when surface waves actually surge above mean water (zero static sandbar rings!)
+  let lace=smoothstep(0.24,0.82,0.5+0.5*gnoise(p*0.72+vec2f(t*0.14,-t*0.10)))*smoothstep(0.20,0.80,0.5+0.5*gnoise(p*2.1-vec2f(t*0.20,t*0.12)));
+  let edgeRim=(1.0-smoothstep(0.01,0.15,abs(depth)))*smoothstep(0.06,0.38,height)*lace;
+  return mix(color,foamLight,clamp(edgeRim*0.28,0.0,0.28));
 }
 // Directional swash bore + seaward-draining backwash lacy foam filaments + rocky boil rim.
+// Strictly gated by real wave activity so calm coves, sheltered harbors, and leeward sandbars stay ring-free!
 fn coastalSwashRich(color:vec3f,p:vec2f,cws:CoastalWaveState,height:f32,foamLight:vec3f,sweVel:vec2f)->vec3f{
   if(cws.bed<=-58.0){return color;}
-  var col=coastalSwash(color,p,cws.bed,height,foamLight);
+  let waveAct=smoothstep(0.14,0.52,max(max(cws.breakFoam,cws.rockImpact),abs(cws.swashFlow)));
+  if(waveAct<=0.005){return color;}
   let depth=height-cws.bed;
   let t=F.camPos.w;
   let windP=normalize(F.windP[0].xy+vec2f(1e-5,0.0));
@@ -692,24 +694,23 @@ fn coastalSwashRich(color:vec3f,p:vec2f,cws:CoastalWaveState,height:f32,foamLigh
   let alongC=dot(p,swT);
   let backMag=clamp(-cws.swashFlow+max(0.0,-dot(sweVel,cws.shoreDir))*0.45,0.0,1.2);
   let runupMag=clamp(cws.swashFlow+max(0.0,dot(sweVel,cws.shoreDir))*0.35,0.0,1.2);
-  let shallowBand=(1.0-smoothstep(0.03,0.68,abs(depth)))*smoothstep(-2.0,0.05,cws.bed);
-  // Crisp leading bore foam lip pushing up the beach face, broken up with organic bubbly lace
-  let boreTex=smoothstep(0.05,0.78,0.5+0.5*gnoise(vec2f(alongC*0.65,crossC*0.95-t*1.35)));
-  let boreRim=shallowBand*smoothstep(0.18,0.78,runupMag)*(1.0-smoothstep(0.04,0.38,depth))*boreTex;
-  // Lacy spiderweb foam filaments draining seaward down-slope, leaving clear windows to see dragged sand/mud underneath!
+  let shallowBand=(1.0-smoothstep(0.02,0.42,abs(depth)))*smoothstep(-1.6,0.04,cws.bed);
+  // Narrow, broken, rhythmic leading bore foam lip pushing up an exposed beach face
+  let boreTex=smoothstep(0.22,0.82,0.5+0.5*gnoise(vec2f(alongC*0.72,crossC*1.05-t*1.45)));
+  let boreRim=shallowBand*smoothstep(0.32,0.84,runupMag)*(1.0-smoothstep(0.03,0.26,depth))*boreTex*waveAct;
+  // Open lacy spiderweb foam veins draining seaward down-slope, leaving wide windows to see dragged sand/mud underneath!
   let warpD=gnoise(p*0.24)*1.4;
   let drainUV=vec2f(alongC*0.95+warpD,crossC*0.32+t*1.25);
-  let drainStreaks=smoothstep(0.24,0.76,gnoise(drainUV)+0.42*gnoise(drainUV*2.3+vec2f(4.7,-1.9)));
-  let drainBand=smoothstep(-1.9,-0.02,cws.bed)*(1.0-smoothstep(0.05,0.62,cws.bed))*smoothstep(0.10,0.62,backMag);
-  let drainWeb=drainBand*drainStreaks*0.52;
+  let drainStreaks=smoothstep(0.32,0.82,gnoise(drainUV)+0.42*gnoise(drainUV*2.3+vec2f(4.7,-1.9)));
+  let drainBand=smoothstep(-1.8,-0.02,cws.bed)*(1.0-smoothstep(0.04,0.52,cws.bed))*smoothstep(0.16,0.68,backMag)*waveAct;
+  let drainWeb=drainBand*drainStreaks*0.36;
   // Sandy/muddy foam tinting in turbid beach backwash (foam picks up golden-silt warmth at the wet rim)
   let clarity=coastalWindow.w;
   let siltFoamTint=mix(vec3f(0.80,0.73,0.62),vec3f(0.93,0.88,0.78),clarity);
-  let tintedFoam=mix(foamLight,foamLight*siltFoamTint,clamp(cws.sediment*0.55,0.0,0.55));
-  let rockRim=cws.rockImpact*(1.0-smoothstep(0.08,1.15,max(depth,0.0)))*smoothstep(0.10,0.78,0.5+0.5*gnoise(p*0.65-swP*t*0.9));
-  let extraFoam=clamp(max(max(boreRim*0.76,drainWeb),rockRim*0.74),0.0,0.86);
-  col=mix(col,tintedFoam,extraFoam);
-  return col;
+  let tintedFoam=mix(foamLight,foamLight*siltFoamTint,clamp(cws.sediment*0.58,0.0,0.58));
+  let rockRim=cws.rockImpact*(1.0-smoothstep(0.06,1.05,max(depth,0.0)))*smoothstep(0.16,0.80,0.5+0.5*gnoise(p*0.65-swP*t*0.9));
+  let extraFoam=clamp(max(max(boreRim*0.56,drainWeb),rockRim*0.68),0.0,0.78);
+  return mix(color,tintedFoam,extraFoam);
 }
 `;
 // Coastal wave physics (coastalWaveState, coastalRefractDisp, coastalRefractSlope) for GPU compute passes
@@ -1192,7 +1193,7 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
       let dampSand=vec3f(0.32,0.25,0.175)*(1.0+stoneRaw*0.04+pores*0.03);
       let wetSwashSand=vec3f(0.20,0.16,0.11)*(1.0+pores*0.02);
       let wrackTint=vec3f(0.13,0.11,0.07)*(1.0+stoneRaw*0.18);
-      let shoalSand=vec3f(0.20,0.34,0.32)*(1.0+stoneRaw*0.05);
+      let shoalSand=vec3f(0.32,0.26,0.18)*(1.0+stoneRaw*0.05);
       // Organic curved backwash drainage rills strictly inside the active wet swash band (zero lines on dry sand!)
       let rillWarp=blockNoise*1.45+stoneRaw*0.75;
       let rillA=landFilteredNoise(vec2f(sAlong*0.58+rillWarp,sCross*0.24-tSw*0.85),footprint*0.65);
@@ -1205,13 +1206,13 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
       baseSource=mix(baseSource,wetSwashSand,waterFilm*0.92);
       baseSource=mix(baseSource,slurryStreak,rillFlow*0.42);
       baseSource=mix(baseSource,wrackTint,wrack*0.48);
-      baseSource=mix(baseSource,shoalSand,shoalZone*0.75);
+      baseSource=mix(baseSource,shoalSand,shoalZone*0.68);
       swashGloss=max(capillaryZone*0.60,max(waterFilm*0.96,rillFlow*0.96));
       sandWet=max(capillaryZone,waterFilm);
       drainRelief+=(rillA*0.0042+rillB*0.0024)*drainMask*(1.0-smoothstep(0.15,1.2,footprint));
-      let rimBand=smoothstep(swashRunup-0.42,swashRunup-0.04,coastY)*(1.0-smoothstep(swashRunup-0.02,swashRunup+0.14,coastY))*gentle*beachSand;
-      let drainFil=smoothstep(0.32,0.74,rillA*0.6+rillB*0.4)*waterFilm*swashDrain;
-      shoreFoamTrace=max(shoreFoamTrace,clamp(rimBand*(0.42+0.58*smoothstep(-0.1,0.5,rillB))+drainFil*0.38,0.0,0.72));
+      let rimBand=smoothstep(swashRunup-0.30,swashRunup-0.04,coastY)*(1.0-smoothstep(swashRunup-0.02,swashRunup+0.10,coastY))*gentle*beachSand;
+      let drainFil=smoothstep(0.38,0.78,rillA*0.6+rillB*0.4)*waterFilm*swashDrain;
+      shoreFoamTrace=max(shoreFoamTrace,clamp(rimBand*smoothstep(0.05,0.62,rillB+0.25)*0.34+drainFil*0.28,0.0,0.44)*smoothstep(0.45,1.25,swHs));
     }
     let isRiverBank=in.kind.x>1.5&&in.kind.x<2.5;
     if(isRiverBank){

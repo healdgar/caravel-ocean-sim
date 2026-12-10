@@ -1,8 +1,8 @@
 {
   "version": "1.0.1184",
   "build": 1184,
-  "commit": "cd4b3c9e",
+  "commit": "b8073c80",
   "branch": "main",
-  "dirty": false,
-  "builtAt": "2026-12-10T06:28:27.699Z"
+  "dirty": true,
+  "builtAt": "2026-12-10T07:04:44.754Z"
 }

@@ -9,7 +9,7 @@ export const SHALLOW_WATER_LIMITS = Object.freeze({
   hulls: 24,
   spraySpawns: 256,
   sprayParticles: 6144,
-  curlSheets: 192,
+  curlSheets: 256,
 });
 
 // The longest substep the solver takes: its fluxes are explicit, and at the 0.5 m cell and the 4.6 m/s it caps a wave
@@ -595,17 +595,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let crestHit = smoothstep(0.42, 0.95, cos(psiIn - 0.12));
         let wallZone = smoothstep(7.6, 0.45, h0) * smoothstep(-1.6, 0.15, h0);
         let rockEnergy = clamp((crestHit * 0.92 + surfBreak * 0.45) * exposure * wallZone * clamp(hsCoast / 1.15, 0.42, 1.65), 0.0, 1.6);
-        if (rockEnergy > 0.35 && seed > 0.985) {
+        if (rockEnergy > 0.32 && seed > 0.972) {
           let slot = atomicAdd(&sprayCount, 1u);
           if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
-            let upVel = mix(2.6, 6.2, clamp(rockEnergy * 0.68, 0.0, 1.0));
-            let ampM = clamp(0.55 + hsCoast * 0.40 * rockEnergy, 0.55, 1.75);
-            let widthM = clamp(2.2 + hsCoast * 1.15, 2.2, 5.2);
-            // Spray rebounds slightly seaward (-shoreDir) and arches skyward up the cliff wall
-            let vx = uNew * 0.30 - shoreDir.x * (0.95 + rockEnergy * 1.35);
-            let vz = vNew * 0.30 - shoreDir.y * (0.95 + rockEnergy * 1.35);
+            let upVel = mix(2.2, 4.8, clamp(rockEnergy * 0.68, 0.0, 1.0));
+            let ampM = clamp(0.36 + hsCoast * 0.26 * rockEnergy, 0.34, 1.05);
+            let widthM = clamp(2.0 + hsCoast * 1.05, 2.0, 4.6);
+            // Spray rebounds slightly seaward (-shoreDir) and arches naturally up the cliff wall
+            let vx = uNew * 0.30 - shoreDir.x * (0.85 + rockEnergy * 1.15);
+            let vz = vNew * 0.30 - shoreDir.y * (0.85 + rockEnergy * 1.15);
             spraySpawns[slot] = SweSpraySpawn(
-              vec4f(p.x, waterY + max(0.0, etaNew) + 0.12, p.y, rockEnergy),
+              vec4f(p.x, waterY + max(0.0, etaNew) + 0.08, p.y, rockEnergy),
               vec4f(vx, vz, upVel, 2.0),
               vec4f(shoreDir.x, shoreDir.y, ampM, widthM)
             );
@@ -617,22 +617,22 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let breakDepth = clamp(1.4 + 1.42 * hsCoast * exposure, 1.6, 6.2);
         let plungeWin = smoothstep(breakDepth * 1.38, breakDepth * 0.72, hSmooth) * smoothstep(0.28, breakDepth * 0.48, hSmooth);
         let hNorm = clamp(hSmooth / 16.0, 0.0, 1.0);
-        let dragLag = 4.8 * (1.0 - rockMask) * (1.0 - sqrt(hNorm + 0.014));
+        let dragLag = 3.6 * (1.0 - rockMask) * (1.0 - sqrt(hNorm + 0.032));
         let psi = dot(p, swellDir) * k0 + dragLag - t * omega;
         let theta = psi - 0.85 * cos(psi);
-        let lipHit = smoothstep(0.68, 0.97, cos(theta - 0.34));
-        let curlEnergy = clamp((lipHit * plungeWin * 0.95 + surfBreak * 0.45) * exposure * clamp(hsCoast / 1.2, 0.35, 1.4), 0.0, 1.4);
-        if (curlEnergy > 0.38 && seed > 0.989) {
+        let lipHit = smoothstep(0.70, 0.98, cos(theta - 0.34));
+        let curlEnergy = clamp((lipHit * plungeWin * 0.95 + surfBreak * 0.40) * exposure * clamp(hsCoast / 1.2, 0.35, 1.4), 0.0, 1.4);
+        if (curlEnergy > 0.34 && seed > 0.976) {
           let slot = atomicAdd(&sprayCount, 1u);
           if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
             let cPhase = sqrt(SWE_G * clamp(hSmooth, 0.4, 3.8));
-            let vx = shoreDir.x * cPhase * 0.78 + uNew * 0.25;
-            let vz = shoreDir.y * cPhase * 0.78 + vNew * 0.25;
-            let upVel = mix(1.2, 2.9, clamp(curlEnergy * 0.65, 0.0, 1.0));
-            let ampM = clamp(0.32 + hsCoast * 0.24 * curlEnergy, 0.32, 0.96);
-            let widthM = clamp(2.8 + hsCoast * 1.45, 2.8, 6.2);
+            let vx = shoreDir.x * cPhase * 0.76 + uNew * 0.25;
+            let vz = shoreDir.y * cPhase * 0.76 + vNew * 0.25;
+            let upVel = mix(0.95, 2.25, clamp(curlEnergy * 0.65, 0.0, 1.0));
+            let ampM = clamp(0.32 + hsCoast * 0.24 * curlEnergy, 0.32, 0.90);
+            let widthM = clamp(2.8 + hsCoast * 1.35, 2.8, 5.8);
             spraySpawns[slot] = SweSpraySpawn(
-              vec4f(p.x, waterY + max(0.0, etaNew) + ampM * 0.16, p.y, curlEnergy),
+              vec4f(p.x, waterY + max(0.0, etaNew) + ampM * 0.14, p.y, curlEnergy),
               vec4f(vx, vz, upVel, 1.0),
               vec4f(shoreDir.x, shoreDir.y, ampM, widthM)
             );

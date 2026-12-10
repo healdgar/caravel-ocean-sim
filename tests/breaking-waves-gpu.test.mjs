@@ -23,11 +23,13 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
     const result = await page.evaluate(async () => {
       const { COASTAL_FIELD_BAKE, COASTAL_WATER, coastalWaterComputeWGSL, TERRAIN_LAND, COASTAL_FIELD_SPAN_M } = await import('/js/wgsl/terrain.js');
       const { createOpticalOcean, withFleetHullCount, createSceneHeightProbe } = await import('/js/wgsl/ocean.js');
+      const { withPooledFleetWakes } = await import('/js/wgsl/fleet-wakes.js');
       const { withCachedOceanLighting } = await import('/js/wgsl/ocean-lighting.js');
       const { INLAND_WATER_WGSL } = await import('/js/wgsl/inland-water.js');
       const { SHALLOW_WATER_ENV_WGSL, SHALLOW_WATER_STEP_WGSL } = await import('/js/wgsl/shallow-water.js');
       const { SURF_CURL_UPDATE_WGSL, SURF_CURL_RENDER_WGSL, SURF_SPRAY_UPDATE_WGSL, SURF_SPRAY_RENDER_WGSL } = await import('/js/wgsl/surf-spray.js');
       const { SHEET_COUNT, SPRAY_COUNT, WATER_CONTACTS, WAKE_UPDATE, SHEET_UPDATE, SPRAY_UPDATE, WATER_EFFECTS } = await import('/js/wgsl/interaction.js');
+      const { LIQUID_CHUNK_VERTS, LIQUID_CHUNK_WGSL } = await import('/js/wgsl/liquid-chunks.js');
       const { createWaterInteraction } = await import('/js/interaction.js');
       const { FRAME_WGSL, ATMO_CORE_WGSL, NOISE_WGSL } = await import('/js/wgsl/common.js');
       const { SKY_RENDER_FUNCS } = await import('/js/wgsl/sky.js');
@@ -50,7 +52,7 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
       };
 
       // 1. Validate WGSL compilation across all modified shaders
-      const oceanCode = withCachedOceanLighting(withFleetHullCount(createOpticalOcean(COASTAL_WATER, true, true, true, true), 2));
+      const oceanCode = withCachedOceanLighting(withPooledFleetWakes(withFleetHullCount(createOpticalOcean(COASTAL_WATER, true, true, true, true), 2), 2));
       await Promise.all([
         compile(COASTAL_FIELD_BAKE, 'COASTAL_FIELD_BAKE'),
         compile(TERRAIN_LAND, 'TERRAIN_LAND'),
@@ -147,7 +149,7 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
         await readBuf.mapAsync(GPUMapMode.READ);
         const raw = new Float32Array(readBuf.getMappedRange().slice(0));
         readBuf.unmap();
-        let maxCurl = 0, maxSwash = -9, minSwash = 9, maxRock = 0, maxSed = 0, maxFoam = 0, maxHeave = 0, maxSurgeX = 0;
+        let maxCurl = 0, maxSwash = -9, minSwash = 9, maxRock = 0, maxSed = 0, maxFoam = 0, minFoam = 9, maxHeave = 0, maxSurgeX = 0;
         for (let i = 0; i < 32; i++) {
           const a = i * 8;
           maxCurl = Math.max(maxCurl, raw[a]);
@@ -156,15 +158,57 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
           maxRock = Math.max(maxRock, raw[a + 2]);
           maxSed = Math.max(maxSed, raw[a + 3]);
           maxFoam = Math.max(maxFoam, raw[a + 4]);
+          minFoam = Math.min(minFoam, raw[a + 4]);
           maxSurgeX = Math.max(maxSurgeX, Math.abs(raw[a + 5]));
           maxHeave = Math.max(maxHeave, Math.abs(raw[a + 6]));
         }
-        return { maxCurl, maxSwash, minSwash, maxRock, maxSed, maxFoam, maxSurgeX, maxHeave };
+        return { maxCurl, maxSwash, minSwash, maxRock, maxSed, maxFoam, minFoam, maxSurgeX, maxHeave };
       }
 
       const beach = await evalRegime({ transmit: 1.0, bed: -1.6, bedNear: -1.4, bedSmooth: -2.2, gx: 0.06, gFine: 0.06 });
       const rocks = await evalRegime({ transmit: 1.0, bed: -1.2, bedNear: -1.0, bedSmooth: -2.0, gx: 0.45, gFine: 0.65 });
       const harbor = await evalRegime({ transmit: 0.03, bed: -1.6, bedNear: -1.4, bedSmooth: -2.2, gx: 0.06, gFine: 0.06 });
+      const calmSandbar = await evalRegime({ transmit: 0.03, bed: -0.22, bedNear: -0.20, bedSmooth: -0.30, gx: 0.04, gFine: 0.04 });
+
+      // 2b. Verify all 12 triangles of LIQUID_CHUNK_WGSL bounding cube have outward CCW winding
+      //     AND ray-marching the center hits the 3D volumetric organic liquid chunk cleanly!
+      const chunkPipe = await computePipe(LIQUID_CHUNK_WGSL + /* wgsl */ `
+        @group(0) @binding(0) var<storage, read_write> triDots: array<f32, 16>;
+        @compute @workgroup_size(16) fn main(@builtin(global_invocation_id) id: vec3u) {
+          let t = id.x;
+          if (t < 12u) {
+            let a = liquidChunkCubePos(t * 3u);
+            let b = liquidChunkCubePos(t * 3u + 1u);
+            let c = liquidChunkCubePos(t * 3u + 2u);
+            let n = cross(b - a, c - a);
+            triDots[t] = dot(n, a + b + c);
+          } else if (t == 12u) {
+            let hit = liquidChunkRaymarch(vec3f(0.0, 0.0, 2.2), vec3f(0.0, 0.0, -1.0), 1.37, 0.35, 0.5);
+            triDots[12] = hit.cov;
+            triDots[13] = hit.localNrm.z;
+            triDots[14] = hit.thickness;
+            let miss = liquidChunkRaymarch(vec3f(2.0, 2.0, 2.2), vec3f(0.0, 0.0, -1.0), 1.37, 0.35, 0.5);
+            triDots[15] = miss.cov;
+          }
+        }
+      `, 'liquid chunk volumetric raymarch');
+      const chunkOut = device.createBuffer({ size: 16 * 4, usage: B.STORAGE | B.COPY_SRC });
+      const chunkRead = device.createBuffer({ size: 16 * 4, usage: B.MAP_READ | B.COPY_DST });
+      {
+        const enc = device.createCommandEncoder();
+        const cp = enc.beginComputePass();
+        cp.setPipeline(chunkPipe);
+        cp.setBindGroup(0, device.createBindGroup({ layout: chunkPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: chunkOut } }] }));
+        cp.dispatchWorkgroups(1);
+        cp.end();
+        enc.copyBufferToBuffer(chunkOut, 0, chunkRead, 0, 16 * 4);
+        device.queue.submit([enc.finish()]);
+      }
+      await chunkRead.mapAsync(GPUMapMode.READ);
+      const chunkRaw = Array.from(new Float32Array(chunkRead.getMappedRange().slice(0)));
+      chunkRead.unmap(); chunkOut.destroy(); chunkRead.destroy();
+      const minChunkDot = Math.min(...chunkRaw.slice(0, 12));
+      const chunkHit = { cov: chunkRaw[12], nrmZ: chunkRaw[13], thickness: chunkRaw[14], missCov: chunkRaw[15] };
 
       // 3. Test Ship Bow Continuous Curling Mustache + Wave-Encounter Crashing Sheets (preserving flat-water serenity!)
       const hullUBO = device.createBuffer({ size: 96, usage: B.UNIFORM | B.COPY_DST });
@@ -193,13 +237,16 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
         await stg.mapAsync(GPUMapMode.READ);
         const arr = new Float32Array(stg.getMappedRange().slice(0));
         stg.unmap(); stg.destroy();
-        let curlCount = 0, crashCount = 0;
+        let curlCount = 0, crashCount = 0, maxCrashVy = 0;
         for (let i = 0; i < SHEET_COUNT; i++) {
           const vw = arr[i * 16 + 7];
           if (vw < -0.01) curlCount++;
-          else if (vw > 0.01) crashCount++;
+          else if (vw > 0.01) {
+            crashCount++;
+            maxCrashVy = Math.max(maxCrashVy, arr[i * 16 + 5]);
+          }
         }
-        return { curlCount, crashCount };
+        return { curlCount, crashCount, maxCrashVy };
       };
       const stepBoat = (steps, dt = 1 / 30) => {
         for (let k = 0; k < steps; k++) {
@@ -231,28 +278,33 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
       const bowWaveCrash = await readSheets();
 
       device.destroy();
-      return { errors, beach, rocks, harbor, bowRest, bowFlatMoving, bowWaveCrash };
+      return { errors, beach, rocks, harbor, calmSandbar, minChunkDot, chunkHit, bowRest, bowFlatMoving, bowWaveCrash };
     });
 
     assert.deepEqual(result.errors, [], 'zero WebGPU validation errors');
-    // Sandy exposed beach checks
+    assert.ok(result.minChunkDot > 0.01, `expected all 12 triangles of 3D bounding cube to have outward CCW winding, got minDot=${result.minChunkDot}`);
+    assert.ok(result.chunkHit.cov > 0.9 && result.chunkHit.nrmZ > 0.2 && result.chunkHit.thickness > 0.1 && result.chunkHit.missCov === 0, `expected valid ray-marched liquid chunk hit & clean miss, got ${JSON.stringify(result.chunkHit)}`);
+    // Sandy exposed beach checks: distinct breaking crests separated by glassy troughs (no solid white snowbank!)
     assert.ok(result.beach.maxCurl > 0.25, `expected beach 3D curling lip > 0.25, got ${result.beach.maxCurl}`);
     assert.ok(result.beach.maxSwash > 0.15 && result.beach.minSwash < -0.15, `expected bidirectional swash run-up and seaward backwash drainage, got [${result.beach.minSwash}, ${result.beach.maxSwash}]`);
     assert.ok(result.beach.maxSed > 0.20, `expected dragged sand/mud sediment load on exposed beach > 0.20, got ${result.beach.maxSed}`);
     assert.ok(result.beach.maxFoam > 0.30, `expected breaking beach foam > 0.30, got ${result.beach.maxFoam}`);
+    assert.ok(result.beach.minFoam < 0.12, `expected clear glassy troughs between breaking crests (minFoam < 0.12), got ${result.beach.minFoam}`);
     // Steep rocky cliff checks
     assert.ok(result.rocks.maxRock > 0.30, `expected steep rocky cliff clapotis impact > 0.30, got ${result.rocks.maxRock}`);
     assert.ok(result.rocks.maxHeave > 0.20, `expected vertical wave heave on rocky cliff > 0.20 m, got ${result.rocks.maxHeave}`);
     assert.ok(result.rocks.maxFoam > 0.35, `expected crashing whitewater boil on rocky cliff > 0.35, got ${result.rocks.maxFoam}`);
     assert.ok(result.rocks.maxSed < 0.05, `expected clean rocky cliff boil without mud sediment (< 0.05), got ${result.rocks.maxSed}`);
-    // Calm sheltered harbor check
-    assert.ok(result.harbor.maxCurl < 0.02 && result.harbor.maxRock < 0.02 && result.harbor.maxSed < 0.02, `expected calm sheltered harbor, got ${JSON.stringify(result.harbor)}`);
-    // Ship bow curling & crashing checks
-    assert.equal(result.bowRest.curlCount, 0, 'moored ship has zero curling bow mustache');
-    assert.equal(result.bowRest.crashCount, 0, 'moored ship has zero crashing bow sheets');
-    assert.ok(result.bowFlatMoving.curlCount >= 20, `expected >= 20 continuous curling bow mustache segments underway, got ${result.bowFlatMoving.curlCount}`);
-    assert.equal(result.bowFlatMoving.crashCount, 0, 'mirror-flat headway must not launch detached impact crash sheets');
-    assert.ok(result.bowWaveCrash.curlCount >= 20 && result.bowWaveCrash.crashCount > 0, `expected curling + crashing bow sheets in oncoming waves, got ${JSON.stringify(result.bowWaveCrash)}`);
+    // Calm sheltered harbor & leeward sandbar checks (zero static white contour rings!)
+    assert.ok(result.harbor.maxCurl < 0.02 && result.harbor.maxRock < 0.02 && result.harbor.maxSed < 0.02 && result.harbor.maxFoam < 0.02, `expected calm sheltered harbor, got ${JSON.stringify(result.harbor)}`);
+    assert.ok(result.calmSandbar.maxFoam < 0.02 && result.calmSandbar.maxCurl < 0.02, `expected zero static white rings on calm sandbar, got ${JSON.stringify(result.calmSandbar)}`);
+    // Ship bow 3D chunky crest & low heavy wave-crash checks
+    assert.equal(result.bowRest.curlCount, 0, 'moored ship has zero curling bow chunks');
+    assert.equal(result.bowRest.crashCount, 0, 'moored ship has zero crashing bow bursts');
+    assert.ok(result.bowFlatMoving.curlCount >= 20, `expected >= 20 continuous bow-crest chunk clusters underway, got ${result.bowFlatMoving.curlCount}`);
+    assert.equal(result.bowFlatMoving.crashCount, 0, 'mirror-flat headway must not launch detached impact crash bursts');
+    assert.ok(result.bowWaveCrash.curlCount >= 20 && result.bowWaveCrash.crashCount > 0, `expected bow-crest + crashing bow chunks in oncoming waves, got ${JSON.stringify(result.bowWaveCrash)}`);
+    assert.ok(result.bowWaveCrash.maxCrashVy < 4.5, `expected low realistic heavy-water bow arcs (< 4.5 m/s, no sky eyebrows!), got ${result.bowWaveCrash.maxCrashVy}`);
   } finally {
     await browser?.close();
     server.close();
