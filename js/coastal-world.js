@@ -2318,11 +2318,20 @@ function sampleSatelliteEquirectangular(satelliteData, u, v) {
         coastalSmoothstep(24, 50, luma) *
         coastalSmoothstep(190, 148, luma)
       : 0;
-  // Modern urban concrete/asphalt/roof detection on non-vegetated inland pixels
+  // Unmistakable open ocean / deep bay satellite water (strong red absorption -> B > R + 6, dark luma;
+  // never matches dark evergreen spruce/pine where B <= R + 2 or grey coastal granite where |B - R| <= 5).
+  const isOpenWater =
+    luma < 84 &&
+    r < 64 &&
+    g < 96 &&
+    b > r + 6 &&
+    b >= g * 0.86;
+  // Modern urban concrete/asphalt/roof detection on non-vegetated inland pixels (never open ocean water!)
   const isUrban =
+    !isOpenWater &&
     greenness < 0.14 &&
     (chroma < 0.25 || b >= g * 0.96 || (minC > 114 && maxC - minC < 52) || (r > g * 1.22 && luma > 96));
-  return { r, g, b, luma, localLuma, greenness, sandChroma, rockChroma, isUrban };
+  return { r, g, b, luma, localLuma, greenness, sandChroma, rockChroma, isUrban, isOpenWater };
 }
 
 function coastalSampleClamped(heights, x, z, region) {
@@ -4515,7 +4524,8 @@ export function synthesizeCoastalBiome(regionSpec, heights, beaches = null, port
   const mask = new Uint8Array(m * m);
 
   const is1550Ortho = Boolean(satelliteData?.is1550Orthophoto);
-  const minTreeElev = is1550Ortho ? 1.1 : 1.15;
+  const isTropBiome = region.climate === 'tropical' || region.climate === 'subtropical';
+  const minTreeElev = is1550Ortho ? 1.1 : isTropBiome ? 1.15 : 1.55;
   // Long-settled country bears what its people grow, not what a satellite sees there today.
   const country = portPlacement?._resolvedCountry ?? oldWorldCountry(region, heights, portPlacement);
 
@@ -4579,16 +4589,20 @@ export function synthesizeCoastalBiome(regionSpec, heights, beaches = null, port
           // Combine 2026 satellite spectral excess-green index with 1550s historical reforestation
           // of modern urban concrete/roofs so natural bare rocky cliffs/talus stay open while cities revert to jungle.
           const satGreen = Math.min(1, sat.greenness * 1.25);
-          const isBareRockOrTalus =
-            !sat.isUrban && sat.greenness < 0.065 && (sat.r >= sat.g * 0.98 || slope > 0.34);
-          const restoredUrban =
-            sat.isUrban && h > 1.6 && slope < 0.55 && sat.sandChroma < 0.35
-              ? (0.76 + 0.22 * patchNoise) * moisture
-              : 0;
-          const naturalVeg = isBareRockOrTalus
-            ? satGreen * 0.35
-            : Math.max(satGreen, proceduralVeg * (slope > 0.36 ? 0.45 : 0.78));
-          vegProb = Math.max(naturalVeg, restoredUrban) * coastalSmoothstep(0.84, 0.32, slope);
+          if (sat.isOpenWater && h < 3.5) {
+            vegProb = 0;
+          } else {
+            const isBareRockOrTalus =
+              !sat.isUrban && sat.greenness < 0.065 && (sat.r >= sat.g * 0.98 || slope > 0.34);
+            const restoredUrban =
+              sat.isUrban && h > 1.6 && slope < 0.55 && sat.sandChroma < 0.35
+                ? (0.76 + 0.22 * patchNoise) * moisture
+                : 0;
+            const naturalVeg = isBareRockOrTalus
+              ? satGreen * 0.35
+              : Math.max(satGreen, proceduralVeg * (slope > 0.36 ? 0.45 : 0.78));
+            vegProb = Math.max(naturalVeg, restoredUrban) * coastalSmoothstep(0.84, 0.32, slope);
+          }
         }
       }
       mask[idx] = Math.max(0, Math.min(255, Math.round(255 * vegProb)));
@@ -6815,6 +6829,60 @@ export function despikeCoastalDem(dem, cols, rows, stepM = 16, refDem = null) {
   return { repairedComponents, slopeRelaxed, refReplaced };
 }
 
+// Remove vertical coastal tidal-datum shelves (+0.3..+2.55 m flat open ocean in AWS Terrarium / USGS 3DEP / NED
+// along high-tide coasts like the Gulf of Maine, Bay of Fundy, Alaska, and Scotland) using sea-connected flood-fill
+// against co-registered satellite open-water pixels. Never drowns inland lakes, forests, beaches, or rocky islands.
+export function drownTerrariumOceanDatumOffset(rawDem, n, span, satelliteData) {
+  if (!rawDem || !satelliteData?.rgba || !(n > 2)) return 0;
+  const step = span / Math.max(1, n - 1);
+  const inv2Step = 1 / Math.max(1e-3, 2 * step);
+  const candidate = new Uint8Array(n * n);
+  for (let j = 0; j < n; j++) {
+    const v = j / (n - 1);
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i;
+      const h = rawDem[k];
+      if (!(h > 0.25 && h <= 2.55)) continue;
+      const hl = rawDem[j * n + Math.max(0, i - 1)];
+      const hr = rawDem[j * n + Math.min(n - 1, i + 1)];
+      const hd = rawDem[Math.max(0, j - 1) * n + i];
+      const hu = rawDem[Math.min(n - 1, j + 1) * n + i];
+      const slope = Math.hypot((hr - hl) * inv2Step, (hu - hd) * inv2Step);
+      if (slope > 0.15) continue;
+      const sat = sampleSatelliteEquirectangular(satelliteData, i / (n - 1), v);
+      if (sat?.isOpenWater) candidate[k] = 1;
+    }
+  }
+  const visited = new Uint8Array(n * n);
+  const q = [];
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i;
+      const onEdge = i === 0 || i === n - 1 || j === 0 || j === n - 1;
+      if (rawDem[k] <= 0.25 || (onEdge && candidate[k])) {
+        visited[k] = 1;
+        q.push(k);
+      }
+    }
+  }
+  for (let head = 0; head < q.length; head++) {
+    const cur = q[head];
+    const cx = cur % n, cy = (cur / n) | 0;
+    if (cx > 0 && !visited[cur - 1] && candidate[cur - 1]) { visited[cur - 1] = 1; q.push(cur - 1); }
+    if (cx + 1 < n && !visited[cur + 1] && candidate[cur + 1]) { visited[cur + 1] = 1; q.push(cur + 1); }
+    if (cy > 0 && !visited[cur - n] && candidate[cur - n]) { visited[cur - n] = 1; q.push(cur - n); }
+    if (cy + 1 < n && !visited[cur + n] && candidate[cur + n]) { visited[cur + n] = 1; q.push(cur + n); }
+  }
+  let drowned = 0;
+  for (let k = 0; k < n * n; k++) {
+    if (candidate[k] && visited[k]) {
+      rawDem[k] = -0.5;
+      drowned++;
+    }
+  }
+  return drowned;
+}
+
 export function drownDemCoastalRinging(rawDem, n, maxDem, landCount) {
   const coreThresh = maxDem > 240 ? 5.2 : 2.4;
   const minComponentCells = Math.max(48, Math.min(180, Math.floor(landCount * 0.015)));
@@ -7325,6 +7393,10 @@ export async function upgradeProceduralPackWithRealDEM(
     } else {
       for (const item of satLoaded) item?.bmp?.close?.();
     }
+
+    // Remove AWS Terrarium / 3DEP coastal tidal-datum shelves (+0.3..+2.55 m flat open ocean in satellite imagery)
+    // so open ocean bays (Gulf of Maine, Bay of Fundy, Scotland, Alaska) never become low land with trees standing in water.
+    if (satelliteData) drownTerrariumOceanDatumOffset(rawDem, n, span, satelliteData);
 
     // Ringing round a steep island, where the region says its elevation data has it.
     if (!isNeighborSection && region.steepIslandDem && maxDem > 120) drownDemCoastalRinging(rawDem, n, maxDem, landCount);

@@ -49,8 +49,16 @@ export const MARINE_FLORA_ASSETS = Object.freeze({
   'marine-detail.webp': 'assets/marine-flora/marine-detail.webp',
 });
 
-const MARINE_FLORA_DESKTOP = Object.freeze({ gridSide: 84, cellM: 0.72, maxDist: 46.0, fadeStart: 35.0, capacity: 5120 });
-const MARINE_FLORA_MOBILE = Object.freeze({ gridSide: 56, cellM: 0.90, maxDist: 36.0, fadeStart: 27.0, capacity: 2048 });
+const MARINE_FLORA_DESKTOP = Object.freeze({
+  gridSide: 88, cellM: 0.72, maxDist: 50.0, fadeStart: 36.0,
+  farCellM: 3.55, farMaxDist: 195.0, farFadeStart: 135.0,
+  capacity: 7168,
+});
+const MARINE_FLORA_MOBILE = Object.freeze({
+  gridSide: 58, cellM: 0.88, maxDist: 38.0, fadeStart: 27.0,
+  farCellM: 3.40, farMaxDist: 130.0, farFadeStart: 92.0,
+  capacity: 2560,
+});
 
 const marineUnit = (v, bits) => Math.max(0, Math.min((1 << bits) - 1, Math.round(Math.max(0, Math.min(1, v)) * ((1 << bits) - 1))));
 
@@ -350,6 +358,7 @@ export async function createMarineFlora({
   format = 'rgba16float',
   samples = 4,
   shadowFormat = LAND_SHADOW_FORMAT,
+  shadowUniform: casterShadowUniform = null,
   isMobile = false,
 }) {
   const [atlas, textures] = await Promise.all([
@@ -366,13 +375,13 @@ export async function createMarineFlora({
   ]);
 
   const preset = isMobile ? MARINE_FLORA_MOBILE : MARINE_FLORA_DESKTOP;
-  const { capacity, gridSide, cellM, maxDist, fadeStart } = preset;
+  const { capacity, gridSide, cellM, maxDist, fadeStart, farCellM, farMaxDist, farFadeStart } = preset;
   const typeCounts = Array.from({ length: atlas.types.length }, () => Math.ceil(capacity / atlas.types.length));
   const { room } = continuumRoom(atlas.types, typeCounts);
 
   const land0 = new Map(resources);
   const frame = land0.get(0)?.buffer;
-  const shadowUniform = land0.get(19)?.buffer;
+  const shadowUniform = casterShadowUniform ?? land0.get(19)?.buffer;
   if (!frame || !shadowUniform) throw Error('Marine flora requires frame & landShadow uniforms');
 
   const B = GPUBufferUsage;
@@ -435,13 +444,14 @@ export async function createMarineFlora({
   const cfgF = new Float32Array(cfgData), cfgU = new Uint32Array(cfgData);
   const countsFlags = () => (oceanBridge?.dispView ? 1 : 0) | (hasRockyMask ? 2 : 0);
   cfgF.set([cellM, gridSide * 0.5, maxDist, fadeStart], 0);
-  cfgU.set([capacity, gridSide, coastalField ? 1 : 0, countsFlags()], 4);
+  cfgF.set([farCellM, gridSide * 0.5, farMaxDist, farFadeStart], 4);
+  cfgU.set([capacity, gridSide, coastalField ? 1 : 0, countsFlags()], 8);
   const win = coastalField?.window ?? [0, 0, 6144, 0.5];
-  cfgF.set([win[0], win[1], win[2], win[3]], 8);
+  cfgF.set([win[0], win[1], win[2], win[3]], 12);
   for (let i = 0; i < Math.min(20, atlas.manifest.types.length); i++) {
-    cfgF[12 + i] = atlas.manifest.types[i].height ?? 0.5;
-    cfgF[32 + i] = atlas.manifest.types[i].span ?? 0.8;
-    cfgF[52 + i] = atlas.manifest.types[i].swayScale ?? 0.0;
+    cfgF[16 + i] = atlas.manifest.types[i].height ?? 0.5;
+    cfgF[36 + i] = atlas.manifest.types[i].span ?? 0.8;
+    cfgF[56 + i] = atlas.manifest.types[i].swayScale ?? 0.0;
   }
   const cfgBuf = mkBuf('marine flora cfg', MARINE_FLORA_CFG_BYTES, B.UNIFORM | B.COPY_DST, new Uint8Array(cfgData));
 
@@ -517,7 +527,7 @@ export async function createMarineFlora({
       atlasBytes: atlas.atlasBytes,
       capacity,
       gridSide,
-      maxDist,
+      maxDist: farMaxDist,
     },
     rebind({ resources: nextRes, landUBO: nextLand, elevationView: nextElev, nearDomain: nextND, nearElevation: nextNE, coastalField: nextCoast } = {}) {
       if (nextRes) curResources = nextRes;
@@ -530,8 +540,8 @@ export async function createMarineFlora({
     },
     setRockyShore(mask, side) {
       uploadRockyShore(mask, side);
-      cfgU[7] = countsFlags();
-      device.queue.writeBuffer(cfgBuf, 16, cfgData, 16, 16);
+      cfgU[11] = countsFlags();
+      device.queue.writeBuffer(cfgBuf, 32, cfgData, 32, 16);
       buildGroups();
     },
     setWorldOffset(x, z) { scene.setWorldOffset(x, z); },
@@ -540,10 +550,10 @@ export async function createMarineFlora({
       if (destroyed || !standGroup) return;
       if (curCoastal?.window) {
         const w = curCoastal.window;
-        if (cfgF[8] !== w[0] || cfgF[9] !== w[1] || cfgF[10] !== w[2] || cfgF[11] !== w[3] || cfgU[6] !== 1) {
-          cfgU[6] = 1;
-          cfgF.set([w[0], w[1], w[2], w[3]], 8);
-          device.queue.writeBuffer(cfgBuf, 16, cfgData, 16, 32);
+        if (cfgF[12] !== w[0] || cfgF[13] !== w[1] || cfgF[14] !== w[2] || cfgF[15] !== w[3] || cfgU[10] !== 1) {
+          cfgU[10] = 1;
+          cfgF.set([w[0], w[1], w[2], w[3]], 12);
+          device.queue.writeBuffer(cfgBuf, 32, cfgData, 32, 32);
         }
       }
       pass.setPipeline(standPrograms.reset);
@@ -551,7 +561,7 @@ export async function createMarineFlora({
       pass.dispatchWorkgroups(1);
       pass.setPipeline(standPrograms.stand);
       pass.setBindGroup(0, standGroup);
-      pass.dispatchWorkgroups(gx, gy);
+      pass.dispatchWorkgroups(gx, gy, 2);
       scene.encode(pass, { buffer: stoodBuf });
     },
     draw(pass) {

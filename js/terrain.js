@@ -1,6 +1,6 @@
 import { ISLAND, decodeIsland, decodeBiome, terrainSample, terrainSurfaceSample, constrainIslandMotion, safeLandfallStart, SPANISH_MAIN_1550_REGIONS, HISTORICAL_COLONIAL_PORTS, resolveColonialEra, generateProceduralCoastalPack, upgradeProceduralPackWithRealDEM } from './terrain-model.js';
 import { GROUND_COVER, createGroundCoverPatches, groundCoverInstances } from './vegetation.js';
-import { TERRAIN_FINISH_ONLY, TERRAIN_LAND, TERRAIN_CITY, TERRAIN_LIGHT, COASTAL_FIELD_BAKE } from './wgsl/terrain.js';
+import { TERRAIN_FINISH_ONLY, TERRAIN_LAND, TERRAIN_CITY, TERRAIN_LIGHT, COASTAL_FIELD_BAKE, withCoastalRockLand } from './wgsl/terrain.js';
 import { stripSSRWGSL } from './wgsl/ssr.js';
 import { GROUND_DETAIL_BAKE } from './wgsl/ground-detail.js';
 import { createCoastalField } from './coastal-field.js';
@@ -434,7 +434,7 @@ export function retargetForestPackToProcedural(
       if (secWaterAt?.(x, z) || secCityBlocked?.(x, z)) return -1;
 
       const gy = sampleSecGround(x, z);
-      const minGy = hasMangrove ? 0.35 : 0.75;
+      const minGy = hasMangrove ? 0.35 : 1.55;
       if (!Number.isFinite(gy) || gy < minGy || gy > 845) return -1;
       const sx = (sampleSecGround(x + 2, z) - sampleSecGround(x - 2, z)) * 0.25;
       const sz = (sampleSecGround(x, z + 2) - sampleSecGround(x, z - 2)) * 0.25;
@@ -620,7 +620,7 @@ export function retargetForestPackToProcedural(
         }
       }
 
-      const rimMinGy = proto.species === 'mangrove' ? 0.08 : 0.45;
+      const rimMinGy = proto.species === 'mangrove' ? 0.08 : 1.05;
       const rimCheckR = Math.min(4.5, crownR * 0.20);
       if (
         sampleSecGround(x + rimCheckR, z) < rimMinGy ||
@@ -853,10 +853,10 @@ export function retargetForestPackToProcedural(
       }
       if (waterAt?.(x, z) || cityBlocked?.(x, z)) return;
       const gy = ground(x, z);
-      if (!Number.isFinite(gy) || gy < (hasMangrove ? 0.35 : 0.75) || gy > 845) return;
+      if (!Number.isFinite(gy) || gy < (hasMangrove ? 0.35 : 1.55) || gy > 845) return;
       const slope = Math.hypot(ground(x + 2, z) - ground(x - 2, z), ground(x, z + 2) - ground(x, z - 2)) * 0.25;
       if (!Number.isFinite(slope) || slope > 0.84 || (gy < 6 && slope > 0.48)) return;
-      const rim = Math.min(4.5, (proto.crownRadius ?? proto.crownRadiusMetres ?? 8.5) * scale * 0.2), rimMinGy = proto.species === 'mangrove' ? 0.08 : 0.45;
+      const rim = Math.min(4.5, (proto.crownRadius ?? proto.crownRadiusMetres ?? 8.5) * scale * 0.2), rimMinGy = proto.species === 'mangrove' ? 0.08 : 1.05;
       if (ground(x + rim, z) < rimMinGy || ground(x - rim, z) < rimMinGy || ground(x, z + rim) < rimMinGy || ground(x, z - rim) < rimMinGy) return;
       const sink = Math.min(1.6, 0.22 + 0.68 * (proto.basalRadius ?? 1.2) * scale * slope);
       const tint = 0.92 + ((seed >>> 8) & 0xffff) / 65536 * 0.16;
@@ -1102,8 +1102,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   const landSource=withNeuralPbrLand(TERRAIN_LAND);
   const citySource=withNeuralPbrCity(TERRAIN_CITY);
   // The land itself, every piece cut by its own quadtree and drawn as a heightfield of the one family's programs
-  // (js/land-continuum.js, js/wgsl/land-continuum.js): its view, and under water the captures' coarser cut.
-  const landMaterial=landContinuumMaterial(landSource);
+  // (js/land-continuum.js, js/wgsl/land-continuum.js): its view (with Nano Banana 3 2K coastal bedrock PBR, 16/16
+  // sampled textures), and under water the captures' coarser cut (14+2 = 16/16 sampled textures).
+  const landMaterial=landContinuumMaterial(withCoastalRockLand(landSource));
   // Submerged refraction capture runs before waterCopy exists and adds 2 sea-cut textures; omit SSR so capture stays <= 16 textures.
   const landCaptureMaterial=landContinuumMaterial(stripSSRWGSL(landSource));
   // A city's buildings, through the one continuum: the city's material, shaded by the land's own surfaces, in a view
@@ -1624,7 +1625,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     }
     forest.setPushers('hull',pressHullsScratch);
   }
-  const LAND_BIND_IDS=new Set([0,1,2,3,4,5,6,7,8,9,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28]);
+  const LAND_BIND_IDS=new Set([0,1,2,3,4,5,6,7,8,9,10,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28]);
   const LAND_CAPTURE_BIND_IDS=new Set([0,1,2,3,4,5,6,7,8,9,12,13,14,15,16,17,19,20,21,22,23,24,25,26]);
   const CITY_BIND_IDS=new Set([0,1,2,3,4,5,6,8,13,17,18,19,20,21,22,23,24,25,26]);
   const landEntries=entries=>entries.filter(([b])=>LAND_BIND_IDS.has(b));
@@ -1732,7 +1733,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     grovePack=forestPack&&proceduralPack?await (grovePromise??startGroveLoad()):null;
     if(terrainDisposed)return null;
     const activeForestPack=proceduralPack&&forestPack?retargetForestPackToProcedural(forestPack,proceduralPack,baseGroundSample,{isMobile,maxRootCapacity:streamMaxRoots,climateProfile:activeClimate,stand:grovePack,rootCapacity,near:forestNear,owner:forestOwner}):forestPack;
-    const made=activeForestPack?await createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat:activeLandShadows.format,terrainSource:TERRAIN_FINISH_ONLY,pack:activeForestPack,groundSample:proceduralPack?null:groundSample,savedStrikes:portDamage?.forestStrikes?.(forestStrikeKey)??null,strikeOrigin:{x:activeRegion.x??0,z:activeRegion.z??0},onStrikesChanged:trees=>portDamage?.setForestStrikes?.(forestStrikeKey,trees),isMobile}).catch(error=>{forestFailure=error.message;console.error('forest continuum',error);return null;}):null;
+    const made=activeForestPack?await createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,terrainSource:TERRAIN_FINISH_ONLY,pack:activeForestPack,groundSample:proceduralPack?null:groundSample,savedStrikes:portDamage?.forestStrikes?.(forestStrikeKey)??null,strikeOrigin:{x:activeRegion.x??0,z:activeRegion.z??0},onStrikesChanged:trees=>portDamage?.setForestStrikes?.(forestStrikeKey,trees),isMobile}).catch(error=>{forestFailure=error.message;console.error('forest continuum',error);return null;}):null;
     if(terrainDisposed){made?.destroy?.();return null;}
     forest=made;
     if(forest)meadowTrees=meadowTreesOf(activeForestPack);
@@ -1990,7 +1991,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     rec._meadowPending=true;
     createSectionMeadowGrass(rec,{
       device,shader,pack:loadedMeadowPack,nearDomain,clouds,format,samples,
-      shadowFormat:activeLandShadows.format,waterOptics:waterOpticsResolvedPromise,isMobile,worldOffset,trees:meadowTrees,dateMs:meadowDateMs,climate:meadowClimate,
+      shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,waterOptics:waterOpticsResolvedPromise,isMobile,worldOffset,trees:meadowTrees,dateMs:meadowDateMs,climate:meadowClimate,
     }).then(m=>{
       rec._meadowPending=false;
       if(terrainDisposed||loadedSections.get(rec.key)!==rec){m?.destroy?.();return;}
@@ -2004,7 +2005,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     const meadowPack=await (meadowPromise??startMeadowLoad());
     if(!meadowPack||terrainDisposed)return null;
     try{
-      const made=await createMeadowGrass({device,shader,pack:meadowPack,region:activeRegion,heights,biome,beaches:proceduralPack?.beaches??null,port:proceduralPack?.port??null,city:proceduralPack?.city??null,board:proceduralPack?.board??null,inlandWater:proceduralPack?.inlandWater??null,elevation,nearDomain,resources:nearResources,clouds,format,samples,shadowFormat:activeLandShadows.format,waterOptics:waterOpticsResolvedPromise,isMobile,worldOffset,trees:meadowTrees,dateMs:meadowDateMs,climate:meadowClimate});
+      const made=await createMeadowGrass({device,shader,pack:meadowPack,region:activeRegion,heights,biome,beaches:proceduralPack?.beaches??null,port:proceduralPack?.port??null,city:proceduralPack?.city??null,board:proceduralPack?.board??null,inlandWater:proceduralPack?.inlandWater??null,elevation,nearDomain,resources:nearResources,clouds,format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,waterOptics:waterOpticsResolvedPromise,isMobile,worldOffset,trees:meadowTrees,dateMs:meadowDateMs,climate:meadowClimate});
       loadedMeadowPack=meadowPack;
       if(terrainDisposed){made?.destroy?.();return null;}
       meadowGrass=made;
@@ -2023,7 +2024,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       rockyShoreMask:proceduralPack?.beaches?.rockyShoreMask??null,
       rockyShoreSize:activeRegion?.biomeSize??0,
       resources:nearResources,clouds,waterOptics:waterOpticsResolvedPromise,
-      format,samples,shadowFormat:activeLandShadows.format,isMobile,
+      format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,isMobile,
     }).then(made=>{
       if(terrainDisposed){made?.destroy?.();return null;}
       made.setWorldOffset(worldOffset.x,worldOffset.z);

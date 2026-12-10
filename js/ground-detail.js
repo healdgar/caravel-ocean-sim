@@ -8,6 +8,101 @@ export const ARCH_MIPS = 9; // Full 256 -> 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 
 export const ARCH_LAYER_STRIDE = 87381; // sum_{k=0..8} (256 >> k)^2 = 87360 + 16 + 4 + 1
 const ARCH_SRGB_TO_LIN = Float32Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
 
+// Quoted verbatim so build.mjs discovers, hashes, and publishes Nano Banana 3 2K coastal bedrock PBR atlases.
+export const COASTAL_ROCK_ASSETS = Object.freeze({
+  'coastal-rock-albedo.webp': 'assets/coastal-rock/coastal-rock-albedo.webp',
+  'coastal-rock-detail.webp': 'assets/coastal-rock/coastal-rock-detail.webp',
+});
+export const COASTAL_ROCK_SIZE = 512;
+export const COASTAL_ROCK_LAYERS = 8; // 4 geological rock families x (even=sRGB albedo+roughness, odd=OpenGL normal+AO)
+export const COASTAL_ROCK_MIPS = 10;  // 512 -> 256 -> 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1
+
+// 100% GPU WebKit/iOS-safe 2x2 coastal rock PBR slicer (unpacks [128..255] safe-alpha roughness & AO cleanly).
+const COASTAL_ROCK_INIT_WGSL = /* wgsl */ `
+@group(0) @binding(0) var rockRawAlb: texture_2d<f32>;
+@group(0) @binding(1) var rockRawDet: texture_2d<f32>;
+@group(0) @binding(2) var rockOut: texture_storage_2d_array<rgba8unorm, write>;
+@group(0) @binding(3) var<uniform> rockParams: vec4u;
+fn unpackSafeA(a: f32) -> f32 { return clamp((a - 128.0 / 255.0) * (255.0 / 127.0), 0.0, 1.0); }
+@compute @workgroup_size(8, 8, 1) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(rockOut);
+  if (any(id.xy >= sz) || id.z >= 8u) { return; }
+  let rockIdx = i32(id.z >> 1u);
+  let isNormal = (id.z & 1u) == 1u;
+  let tile = i32(rockParams.x);
+  let step = max(i32(rockParams.y), 1);
+  let origin = vec2i((rockIdx & 1) * tile, (rockIdx >> 1) * tile);
+  let base = origin + vec2i(id.xy) * step;
+  let hi = origin + vec2i(tile - 1);
+  if (isNormal) {
+    var nSum = vec3f(0.0);
+    var aoSum = 0.0;
+    for (var dy = 0; dy < step; dy++) {
+      for (var dx = 0; dx < step; dx++) {
+        let d = textureLoad(rockRawDet, min(base + vec2i(dx, dy), hi), 0);
+        nSum += normalize(d.xyz * 2.0 - 1.0);
+        aoSum += unpackSafeA(d.a);
+      }
+    }
+    let inv = 1.0 / f32(step * step);
+    let nAvg = normalize(nSum + vec3f(0.0, 0.0, 1e-4));
+    textureStore(rockOut, vec2i(id.xy), i32(id.z), vec4f(nAvg * 0.5 + 0.5, aoSum * inv));
+  } else {
+    var linSum = vec3f(0.0);
+    var rghSum = 0.0;
+    for (var dy = 0; dy < step; dy++) {
+      for (var dx = 0; dx < step; dx++) {
+        let c = textureLoad(rockRawAlb, min(base + vec2i(dx, dy), hi), 0);
+        linSum += pow(max(c.rgb, vec3f(0.0)), vec3f(2.2));
+        rghSum += unpackSafeA(c.a);
+      }
+    }
+    let inv = 1.0 / f32(step * step);
+    let srgb = pow(clamp(linSum * inv, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
+    textureStore(rockOut, vec2i(id.xy), i32(id.z), vec4f(srgb, rghSum * inv));
+  }
+}
+`;
+
+// Energy-preserving linear-light mipmap generator for even albedo layers + renormalized normals for odd layers.
+const COASTAL_ROCK_MIPS_WGSL = /* wgsl */ `
+@group(0) @binding(0) var rockMipSrc: texture_2d_array<f32>;
+@group(0) @binding(1) var rockMipDst: texture_storage_2d_array<rgba8unorm, write>;
+@compute @workgroup_size(8, 8, 1) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let sz = textureDimensions(rockMipDst);
+  if (any(id.xy >= sz) || id.z >= 8u) { return; }
+  let edge = vec2i(textureDimensions(rockMipSrc)) - 1;
+  let p = vec2i(id.xy) * 2;
+  let layer = i32(id.z);
+  let isNormal = (id.z & 1u) == 1u;
+  if (isNormal) {
+    var nSum = vec3f(0.0);
+    var aSum = 0.0;
+    for (var y = 0; y < 2; y++) {
+      for (var x = 0; x < 2; x++) {
+        let d = textureLoad(rockMipSrc, min(p + vec2i(x, y), edge), layer, 0);
+        nSum += d.xyz * 2.0 - 1.0;
+        aSum += d.a;
+      }
+    }
+    let nAvg = normalize(nSum + vec3f(0.0, 0.0, 1e-4));
+    textureStore(rockMipDst, vec2i(id.xy), layer, vec4f(nAvg * 0.5 + 0.5, aSum * 0.25));
+  } else {
+    var lSum = vec3f(0.0);
+    var aSum = 0.0;
+    for (var y = 0; y < 2; y++) {
+      for (var x = 0; x < 2; x++) {
+        let c = textureLoad(rockMipSrc, min(p + vec2i(x, y), edge), layer, 0);
+        lSum += pow(max(c.rgb, vec3f(0.0)), vec3f(2.2));
+        aSum += c.a;
+      }
+    }
+    let srgb = pow(clamp(lSum * 0.25, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
+    textureStore(rockMipDst, vec2i(id.xy), layer, vec4f(srgb, aSum * 0.25));
+  }
+}
+`;
+
 // Nothing in the bake depends on the port, so every terrain on a device takes the same one: a second
 // landfall fetches, decodes, mips and bakes nothing. A terrain's dispose() leaves it standing for the
 // next, and it goes with the device. flatten() therefore flattens it for every terrain that follows.
@@ -153,10 +248,99 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
   }
   const archTextureView = archTexture.createView({ dimension: '2d-array' });
 
+  // Nano Banana 3 2K Coastal Bedrock PBR texture array (4 geological families x Albedo+Roughness & OpenGL Normal+AO).
+  const coastalRockTexture = device.createTexture({
+    label: 'Nano Banana 3 coastal bedrock PBR array',
+    size: [COASTAL_ROCK_SIZE, COASTAL_ROCK_SIZE, COASTAL_ROCK_LAYERS],
+    format: 'rgba8unorm',
+    mipLevelCount: COASTAL_ROCK_MIPS,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  let coastalRockLoaded = false;
+  if (typeof fetch === 'function' && typeof createImageBitmap === 'function') {
+    try {
+      const resolveUrl = (p) => (typeof location !== 'undefined' ? p : new URL('../' + p, import.meta.url).href);
+      const decodeRockBmp = async (p) => {
+        const r = await fetch(resolveUrl(p));
+        if (!r.ok) return null;
+        const blob = await r.blob();
+        try { return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
+        catch { return await createImageBitmap(blob); }
+      };
+      const [albBmp, detBmp] = await Promise.all([
+        decodeRockBmp(COASTAL_ROCK_ASSETS['coastal-rock-albedo.webp']),
+        decodeRockBmp(COASTAL_ROCK_ASSETS['coastal-rock-detail.webp']),
+      ]);
+      if (albBmp && detBmp && albBmp.width >= 512 && detBmp.width >= 512) {
+        const [rockInitPipe, rockMipPipe] = await Promise.all([
+          computePipe(COASTAL_ROCK_INIT_WGSL, 'coastal rock init'),
+          computePipe(COASTAL_ROCK_MIPS_WGSL, 'coastal rock mips'),
+        ]);
+        const T = GPUTextureUsage;
+        const rawAlb = device.createTexture({ label: 'coastal rock raw alb', size: [albBmp.width, albBmp.height], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+        const rawDet = device.createTexture({ label: 'coastal rock raw det', size: [detBmp.width, detBmp.height], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+        device.queue.copyExternalImageToTexture({ source: albBmp }, { texture: rawAlb }, [albBmp.width, albBmp.height]);
+        device.queue.copyExternalImageToTexture({ source: detBmp }, { texture: rawDet }, [detBmp.width, detBmp.height]);
+        const tile = Math.floor(albBmp.width / 2);
+        const step = Math.max(1, Math.floor(tile / COASTAL_ROCK_SIZE));
+        const paramsBuf = device.createBuffer({ label: 'coastal rock params', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(paramsBuf, 0, new Uint32Array([tile, step, 0, 0]));
+        const rMipView = (level) => coastalRockTexture.createView({ dimension: '2d-array', baseMipLevel: level, mipLevelCount: 1 });
+        const rEnc = device.createCommandEncoder({ label: 'coastal rock pbr mips' });
+        const rPass = rEnc.beginComputePass();
+        rPass.setPipeline(rockInitPipe);
+        rPass.setBindGroup(0, device.createBindGroup({
+          layout: rockInitPipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: rawAlb.createView() },
+            { binding: 1, resource: rawDet.createView() },
+            { binding: 2, resource: rMipView(0) },
+            { binding: 3, resource: { buffer: paramsBuf } },
+          ],
+        }));
+        rPass.dispatchWorkgroups(Math.ceil(COASTAL_ROCK_SIZE / 8), Math.ceil(COASTAL_ROCK_SIZE / 8), COASTAL_ROCK_LAYERS);
+        rPass.setPipeline(rockMipPipe);
+        for (let m = 1; m < COASTAL_ROCK_MIPS; m++) {
+          rPass.setBindGroup(0, device.createBindGroup({
+            layout: rockMipPipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: rMipView(m - 1) },
+              { binding: 1, resource: rMipView(m) },
+            ],
+          }));
+          const sz = Math.max(1, COASTAL_ROCK_SIZE >> m);
+          rPass.dispatchWorkgroups(Math.ceil(sz / 8), Math.ceil(sz / 8), COASTAL_ROCK_LAYERS);
+        }
+        rPass.end();
+        device.queue.submit([rEnc.finish()]);
+        device.queue.onSubmittedWorkDone().finally(() => { rawAlb.destroy(); rawDet.destroy(); paramsBuf.destroy(); });
+        coastalRockLoaded = true;
+      }
+      albBmp?.close?.();
+      detBmp?.close?.();
+    } catch {
+      // Keep neutral fallback in isolated headless unit tests without asset routes
+    }
+  }
+  if (!coastalRockLoaded) {
+    const neutralAlb = new Uint8Array([102, 100, 96, 208]);
+    const neutralNrm = new Uint8Array([128, 128, 255, 232]);
+    for (let layer = 0; layer < COASTAL_ROCK_LAYERS; layer++) {
+      const px = (layer & 1) === 0 ? neutralAlb : neutralNrm;
+      for (let m = 0; m < COASTAL_ROCK_MIPS; m++) {
+        const sz = COASTAL_ROCK_SIZE >> m;
+        const fill = new Uint8Array(sz * sz * 4);
+        for (let i = 0; i < fill.length; i += 4) { fill[i] = px[0]; fill[i + 1] = px[1]; fill[i + 2] = px[2]; fill[i + 3] = px[3]; }
+        device.queue.writeTexture({ texture: coastalRockTexture, mipLevel: m, origin: [0, 0, layer] }, fill, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+      }
+    }
+  }
+  const coastalRockTextureView = coastalRockTexture.createView({ dimension: '2d-array' });
+
   const sampler = device.createSampler({ label: 'ground detail', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 });
   return {
-    texture, archTexture, archTextureView,
-    resources: [[16, texture.createView()], [17, sampler], [18, archTextureView]],
+    texture, archTexture, archTextureView, coastalRockTexture, coastalRockTextureView,
+    resources: [[10, coastalRockTextureView], [16, texture.createView()], [17, sampler], [18, archTextureView]],
     // What the land looks like with none of this. For tests and for looking into what went wrong.
     flatten() {
       const texel = GROUND_DETAIL_MEAN.map((v) => Math.round(v * 255));
@@ -165,6 +349,6 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
         device.queue.writeTexture({ texture, mipLevel: m }, new Uint8Array(size * size * 4).map((_, i) => texel[i & 3]), { bytesPerRow: size * 4 }, [size, size]);
       }
     },
-    dispose() { texture.destroy(); archTexture.destroy(); },
+    dispose() { texture.destroy(); archTexture.destroy(); coastalRockTexture.destroy(); },
   };
 }

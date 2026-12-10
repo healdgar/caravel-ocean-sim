@@ -4072,7 +4072,10 @@ async function main() {
         const v=voyageCtl.voyage;
         // A scene opened on another year starts in its spring. A career come into port keeps the day it has reached:
         // the year in its address only chooses which towns stand yet.
-        if(!resumedCareer&&terrain?.region?.year&&terrain.region.year!==1550&&!qs.has('astroDate')&&!urlGameState?.voyage?.dateMs){
+        if(!resumedCareer&&qs.has('astroDate')&&!urlGameState?.voyage?.dateMs){
+          const qAstroMs=Date.parse(qs.get('astroDate'));
+          if(Number.isFinite(qAstroMs))v.dateMs=qAstroMs;
+        }else if(!resumedCareer&&terrain?.region?.year&&terrain.region.year!==1550&&!qs.has('astroDate')&&!urlGameState?.voyage?.dateMs){
           v.dateMs=Date.UTC(terrain.region.year,2,24,12,0,0);
         }
         const qLat=Number(qs.get('lat')),qLon=Number(qs.get('lon'));
@@ -5352,8 +5355,33 @@ async function main() {
       showSunSliders();
     }
   }
-  function applyAstronomy(values,syncSunAngles=false){try{astronomy.set(values,boat);envFull=true;syncAstronomySliders(syncSunAngles);astroStatus.textContent=astronomy.mode==='astronomy'?'Real Sun/Moon directions; sky clock is separate from wave simulation.':'Manual Sun controls active.';}catch(error){astroStatus.textContent=error.message;}}
-  astronomy.setDate=d=>applyAstronomy({mode:'astronomy',date:(d instanceof Date?d:new Date(d)).toISOString()},true);
+  function applyAstronomy(values,syncSunAngles=false,{syncVoyageCalendar=true}={}){
+    try{
+      astronomy.set(values,boat);
+      envFull=true;
+      syncAstronomySliders(syncSunAngles);
+      // Keep the game's calendar (snowpack, forest phenology, meadow curing, crew winter attire, and voyage clock)
+      // synchronized globally whenever the user moves Time of year, Time of day, or skyDate at ANY location on Earth!
+      if(syncVoyageCalendar&&values&&Object.hasOwn(values,'date')){
+        const nextMs=Date.parse(astronomy.state?.date);
+        if(Number.isFinite(nextMs)){
+          if(voyageCtl?.voyage){
+            const prevMs=voyageCtl.voyage.dateMs;
+            voyageCtl.voyage.dateMs=nextMs;
+            if(!Number.isFinite(prevMs)||Math.abs(nextMs-prevMs)>18*3600000){
+              snowCover.dateMs=NaN;
+            }
+          }else{
+            snowCover.dateMs=NaN;
+          }
+          if(typeof followSnow==='function')followSnow();
+          terrain?.setCalendar?.(nextMs,typeof landClimate==='function'?landClimate():null);
+        }
+      }
+      astroStatus.textContent=astronomy.mode==='astronomy'?'Real Sun/Moon directions; sky clock is separate from wave simulation.':'Manual Sun controls active.';
+    }catch(error){astroStatus.textContent=error.message;}
+  }
+  astronomy.setDate=d=>applyAstronomy({mode:'astronomy',date:(d instanceof Date?d:new Date(d)).toISOString()},true,{syncVoyageCalendar:false});
   timeOfDayInput.addEventListener('input',()=>{
     const hrs=Number(timeOfDayInput.value);
     const dec=getLocalAstroDecomp();

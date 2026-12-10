@@ -10,6 +10,7 @@ import {
   packGeologyFloat,
   unpackGeologyFloat,
 } from '../js/geology.js';
+import { drownTerrariumOceanDatumOffset } from '../js/coastal-world.js';
 
 test('Pleistocene glaciation model captures global LGM ice sheets accurately', () => {
   assert.ok(estimatePleistoceneGlaciation(43.836, -69.506) > 0.85, 'Maine coast glaciated');
@@ -133,13 +134,20 @@ test('Macrostrat classifier reproduces real global geology across Maine, Scotlan
   assert.equal(capeCod.bedrockStyle, 'alluvial-soft', 'thick glacial outwash sand buries basement on Cape Cod');
   assert.ok(capeCod.rockHeadlandBias < 0.15, 'Cape Cod stays sandy, not rocky granite');
 
-  // 5. Dover, UK: White Chalk Subgroup
+  // 5. Dover, UK: White Chalk Subgroup & Macrostrat small-scale "Late Cretaceous limestone"
   const dover = classifyMacrostratUnits(
     [{ source_id: 23, scale: 'medium', name: 'White Chalk Subgroup', t_age: 66, b_age: 100.5, lith: 'chalk', descrip: '' }],
     { latitude: 51.13, longitude: 1.32 }
   );
   assert.equal(dover.bedrockStyle, 'chalk');
   assert.ok(dover.coastalTurbidityBoost >= 0.2);
+
+  const doverMacro = classifyMacrostratUnits(
+    [{ source_id: 147, scale: 'small', name: 'Late Cretaceous limestone', t_age: 66, b_age: 100.5, lith: 'limestone', descrip: '' }],
+    { latitude: 51.132, longitude: 1.355 }
+  );
+  assert.equal(doverMacro.bedrockStyle, 'chalk', 'northern European Late Cretaceous limestone maps to chalk');
+  assert.equal(doverMacro.bedrockStyleCode, GEOLOGY_BEDROCK_STYLES.chalk);
 
   // 6. Vik, Iceland & young Pleistocene basalt at any latitude (e.g. Galapagos 0.5S, 90.5W): consolidated volcanic bedrock, never surficial!
   const iceland = classifyMacrostratUnits(
@@ -197,4 +205,35 @@ test('fetchPublicGeologyProfile falls back cleanly when water-only coastal point
   assert.equal(calls.length, 2, 'probed inland after shoreline hit water polygon');
   assert.equal(prof.source, 'macrostrat-v2');
   assert.equal(prof.bedrockStyle, 'striated-metamorphic');
+});
+
+test('drownTerrariumOceanDatumOffset drowns sea-connected lifted ocean shelves without touching forest or inland lakes', () => {
+  const n = 16;
+  const span = 1600;
+  const rawDem = new Float32Array(n * n);
+  const rgba = new Uint8Array(n * n * 4);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i;
+      let r = 28, g = 52, b = 30; // dark spruce forest
+      if (i <= 4) {
+        rawDem[k] = -2.0; // real open ocean
+        r = 18; g = 40; b = 68;
+      } else if (i <= 8) {
+        rawDem[k] = 1.15; // lifted AWS Terrarium tidal datum ocean shelf!
+        r = 22; g = 46; b = 74;
+      } else if (i === 14 && j === 8) {
+        rawDem[k] = 1.15; // isolated inland pond surrounded by forest (must NOT be drowned!)
+        r = 18; g = 40; b = 68;
+      } else {
+        rawDem[k] = 1.45; // flat forested shore
+      }
+      rgba[k * 4] = r; rgba[k * 4 + 1] = g; rgba[k * 4 + 2] = b; rgba[k * 4 + 3] = 255;
+    }
+  }
+  const drowned = drownTerrariumOceanDatumOffset(rawDem, n, span, { size: n, rgba });
+  assert.equal(drowned, 4 * n, 'drowns every sea-connected lifted open-water shelf cell');
+  assert.equal(rawDem[8 * n + 6], -0.5, 'lifted ocean shelf cell drowned to -0.5 m');
+  assert.ok(Math.abs(rawDem[8 * n + 11] - 1.45) < 1e-5, 'dark spruce coastal forest stays dry');
+  assert.ok(Math.abs(rawDem[8 * n + 14] - 1.15) < 1e-5, 'isolated inland pond stays untouched');
 });

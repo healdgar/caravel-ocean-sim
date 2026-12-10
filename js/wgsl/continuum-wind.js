@@ -339,22 +339,35 @@ fn continuumWindBuoyant(record:ContinuumRecord,data:u32,vertex:u32,word:u32,p:Co
     out.normal=nrmFloat;
     return out;
   }
-  // Intertidal granite-ledge gravity drape: when exposed above the live wave, heavy wet rockweed forms a thick
-  // 3D mounded curtain clinging straight downhill along the wet granite face (zero terrain clipping!); when a
-  // wave surges over the rock, its buoyant beaded air bladders smoothly lift it off the rock into posFloat!
+  // Intertidal granite-ledge receding-tide combing & gravity drape:
+  //   - Anchored at the holdfast (along -> 0), receding water pulls every sprig downslope into relatively aligned
+  //     parallel wet ribbons clinging tightly to the granite face (folding upslope/sideways fronds smoothly downhill
+  //     along the tide-drainage flow downDir instead of radiating in random 360-deg starburst directions).
+  //   - When an incoming wave or high tide floods over the rock (submerge -> 1), the beaded air bladders buoyantly
+  //     lift the fronds off the stone and open them back into floating 3D surge motion (posFloat)!
   let spanLocal=max(continuumTypeF(continuumTypeOf(record),${CONTINUUM_TYPE.span}u),0.15);
   let rockGrad=vec2f(0.5*(dh.y-dh.x+dh.w-dh.z),0.5*(dh.z-dh.x+dh.w-dh.y))/spanLocal;
   let gradWorld=rockGrad*(stretch.y/max(stretch.x,0.12));
   let gMag=length(gradWorld);
-  let downDir=select(stream.xy,-gradWorld/max(gMag,1e-4),gMag>0.05);
-  let downDist=(hRest*stream.z)/sqrt(1.0+gMag*gMag);
-  // Keep full 3D bushy volume across the rock while cascading smoothly downhill along the wet granite slope
-  let drapeXZ=p.position.xz*0.86+downDir*(downDist*0.92);
-  let matThick=(0.11+0.14*smoothstep(0.0,0.45,hRest)*(1.0-0.45*smoothstep(0.55,1.0,along)))/max(stretch.y,0.25);
-  let drapeY=dot(rockGrad,drapeXZ)+matThick+max(p.position.y,0.0)*0.12;
+  let localDown=select(stream.xy,-gradWorld/max(gMag,1e-4),gMag>0.06);
+  // Coherent receding-tide pull: blends the macro seaward drainage direction (stream.xy) with fine rock downslope.
+  let downDir=normalize(stream.xy*0.62+localDown*(0.38*smoothstep(0.04,0.22,gMag))+vec2f(1e-5,0.0));
+  let acrossDir=vec2f(-downDir.y,downDir.x);
+  // Decompose each frond's rest offset around the holdfast into downslope vs lateral components and comb parallel!
+  let alongDown=dot(p.position.xz,downDir);
+  let acrossVal=dot(p.position.xz,acrossDir);
+  let combW=smoothstep(0.04,0.68,along);
+  let combedAcross=acrossVal*mix(0.62,0.24,combW)+sin(plant+along*2.8)*(0.055*combW);
+  // Redirect upslope branches (-alongDown) & vertical stem arc length downslope along downDir, pinned at holdfast.
+  let downRun=(hRest*stream.z)/sqrt(1.0+gMag*gMag);
+  let combedDown=max(alongDown,0.0)*0.68+max(-alongDown,0.0)*0.58+downRun*0.88;
+  let drapeXZ=downDir*combedDown+acrossDir*combedAcross;
+  let holdfastSeat=smoothstep(0.0,0.16,along);
+  let matThick=(0.015+0.075*holdfastSeat*(1.0-0.45*smoothstep(0.45,1.0,along)))/max(stretch.y,0.25);
+  let drapeY=dot(rockGrad,drapeXZ)+matThick+max(p.position.y,0.0)*0.06;
   let posDrape=vec3f(drapeXZ.x,drapeY,drapeXZ.y);
   let rockN=normalize(vec3f(-rockGrad.x,1.0,-rockGrad.y));
-  let nrmDrape=normalize(mix(p.normal,rockN,0.40));
+  let nrmDrape=normalize(mix(p.normal,rockN,0.52));
   let ceilDrape=ceilInfo.x+ceilInfo.y*drapeXZ.x+ceilInfo.z*drapeXZ.y;
   let wetCover=(ceilDrape-drapeY)*stretch.y;
   let submerge=smoothstep(-0.04,0.34,wetCover);

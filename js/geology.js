@@ -511,7 +511,14 @@ export function classifyMacrostratUnits(rawUnits, regionSpec = {}) {
     const bandedMatch = /\b(thin-banded|banded|foliated|laminated|schistose|gneissic|vein|pegmatite|amphibolite facies|greenschist facies)\b/.test(text);
     const granMatch = /\b(granite|granitic|granodiorite|monzogranite|pluton|plutonic|gabbro|gabbronorite|diorite|tonalite|syenite|pegmatite|intrusive)\b/.test(text);
     const volcMatch = /\b(basalt|andesite|rhyolite|tuff|tuff-breccia|pyroclastic|agglomerate|lava|volcanic|mafic volcanic|diabase|dolerite|ignimbrite|scoria)\b/.test(text);
-    const chalkMatch = /\bchalk\b/.test(text);
+    const chalkMatch =
+      /\bchalk\b/.test(text) ||
+      (/\b(late\s+cretaceous|upper\s+cretaceous)\b/.test(text) &&
+        /\blimestone\b/.test(text) &&
+        lat >= 47 &&
+        lat <= 56 &&
+        lon >= -5 &&
+        lon <= 16);
     const redSandMatch = /\b(old red sandstone|new red sandstone|redbed|red sandstone|arkose)\b/.test(text) || (/\b(sandstone|conglomerate)\b/.test(text) && /\b(permian|triassic|reddish|iron-rich)\b/.test(text));
     const limeSedMatch = /\b(limestone|dolomite|dolostone|carbonate|marble|marl|sandstone|siltstone|shale|mudstone|siliciclastic|wacke|chert|conglomerate|sedimentary|flysch)\b/.test(text);
 

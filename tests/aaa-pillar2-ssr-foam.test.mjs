@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { WATER_FILTER_HIZ_MIP0, WATER_FILTER_HIZ_MIP, ssrBindingsWGSL, stripSSRWGSL } from '../js/wgsl/ssr.js';
 import { createOpticalOcean, withFleetHullCount } from '../js/wgsl/ocean.js';
 import { INLAND_WATER_WGSL } from '../js/wgsl/inland-water.js';
-import { COASTAL_WATER, TERRAIN_LAND, TERRAIN_CITY } from '../js/wgsl/terrain.js';
+import { COASTAL_WATER, TERRAIN_LAND, TERRAIN_CITY, withCoastalRockLand } from '../js/wgsl/terrain.js';
 
 function countFragmentSampledTextures(wgsl, vertexOnlyNames = []) {
   const skip = new Set(vertexOnlyNames);
@@ -52,6 +52,8 @@ test('Pillar 2: coastalOcean, inlandWater, and TERRAIN_LAND all wire Hi-Z SSR wh
   assert.match(TERRAIN_LAND, /landWetSSR=ssrTrace\(/);
   const landFragTex = countFragmentSampledTextures(TERRAIN_LAND);
   assert.ok(landFragTex.size <= 16, `TERRAIN_LAND fragment sampled textures ${landFragTex.size} must be <= 16`);
+  const landRockFragTex = countFragmentSampledTextures(withCoastalRockLand(TERRAIN_LAND));
+  assert.ok(landRockFragTex.size <= 16, `withCoastalRockLand(TERRAIN_LAND) fragment sampled textures ${landRockFragTex.size} must be <= 16`);
   const landCaptureTex = countFragmentSampledTextures(stripSSRWGSL(TERRAIN_LAND));
   assert.ok(landCaptureTex.size + 2 <= 16, `TERRAIN_LAND submerged capture (${landCaptureTex.size} + 2 sea-cut) must be <= 16`);
   // Verify stripSSRWGSL survives build.mjs WGSL minification (comments & spaces stripped).
@@ -62,7 +64,16 @@ test('Pillar 2: coastalOcean, inlandWater, and TERRAIN_LAND all wire Hi-Z SSR wh
 
   assert.match(TERRAIN_CITY, /landWetSSR=vec4f\(0\.0\);/);
   assert.ok(!TERRAIN_CITY.includes('var ssrSceneTex'), 'TERRAIN_CITY keeps card baking lean with zero extra SSR texture');
-  assert.match(COASTAL_WATER, /let swashB=/, 'coastalSwash renders multi-ripple receding lacy foam');
+  assert.match(COASTAL_WATER, /fn coastalSwashRich\(/, 'coastalSwashRich renders surf-driven swash & lacy foam');
+  assert.match(COASTAL_WATER, /let drainStreaks=/, 'coastalSwashRich renders receding drain streaks');
+});
+
+test('Pillar 2: forest, meadow, and marine flora bind per-cascade activeLandShadows.uniform (never hardcoded farUniform)', () => {
+  const terrainSrc = fs.readFileSync(new URL('../js/terrain.js', import.meta.url), 'utf8');
+  assert.match(terrainSrc, /createForestRenderer\(\{[^}]*shadowUniform:activeLandShadows\.uniform/);
+  assert.match(terrainSrc, /createMeadowGrass\(\{[^}]*shadowUniform:activeLandShadows\.uniform/);
+  assert.match(terrainSrc, /createSectionMeadowGrass\(rec,\{[^}]*shadowUniform:activeLandShadows\.uniform/);
+  assert.match(terrainSrc, /createMarineFlora\(\{[^}]*shadowUniform:activeLandShadows\.uniform/);
 });
 
 test('Pillar 2: build.mjs, terrain.js, inland-water.js, and main.js wire Hi-Z SSR pyramid end to end', () => {

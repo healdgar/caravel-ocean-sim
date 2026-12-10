@@ -600,7 +600,7 @@ export function forestPackRoots(pack){
 // near or pushed, its own, stepped by the wind pass) and what shot has done to it; the one cut (js/continuum-scene.js)
 // cuts each at the scene's one pixel error and draws it with the forest's material, and casts its shadow. Nothing here
 // selects, lists or draws a tree of its own.
-export async function createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat,terrainSource,pack,groundSample,
+export async function createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat,shadowUniform:casterShadowUniform=null,terrainSource,pack,groundSample,
   savedStrikes=null,strikeOrigin={x:0,z:0},onStrikesChanged=null,isMobile=false}){
   if(samples<2)throw Error('Forest leaf coverage requires MSAA');
   const m=pack.manifest,allocated=[],B=GPUBufferUsage,P=m.prototypes.length;
@@ -608,7 +608,9 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
   const abort=new AbortController();
   let destroyed=false,surfaces=null,roots=null,scene=null,standGroup=null,blockGroup=null,blocksBuf=null,blockListBuf=null,blockCapacity=0,blocksDirty=true;
   const query=typeof location==='undefined'?new URLSearchParams():new URLSearchParams(location.search);
-  const shadowUniform=resources.find(([id])=>id===19)?.[1].buffer;
+  // Use the active per-cascade caster uniform (landShadows.uniform, swapped between nearUniform and farUniform by
+  // landShadows.encode) so the near cascade never projects the 370 m far-cascade forest shrunk 5x into the 76 m near map!
+  const shadowUniform=casterShadowUniform??resources.find(([id])=>id===19)?.[1].buffer;
   if(!shadowUniform)throw Error('The forest is lit and cut by the land\'s shadow map, and there is none');
   // The GPU lets a buffer go once the work already given it is done.
   const retire=items=>{const drop=()=>{for(const b of items)b?.destroy();};if(typeof device.queue?.onSubmittedWorkDone==='function')device.queue.onSubmittedWorkDone().then(drop,drop);else drop();};

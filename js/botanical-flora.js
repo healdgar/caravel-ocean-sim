@@ -153,6 +153,7 @@ export async function createBotanicalFlora({
   format = 'rgba16float',
   samples = 4,
   shadowFormat = LAND_SHADOW_FORMAT,
+  shadowUniform: casterShadowUniform = null,
   isMobile = false,
   isSecondary = false,
   day = 90,
@@ -174,7 +175,7 @@ export async function createBotanicalFlora({
 
   const land0 = new Map(resources);
   const frame = land0.get(0)?.buffer;
-  const shadowUniform = land0.get(19)?.buffer;
+  const shadowUniform = casterShadowUniform ?? land0.get(19)?.buffer;
   if (!frame || !shadowUniform) throw Error('Botanical flora requires frame & landShadow uniforms');
 
   const B = GPUBufferUsage;

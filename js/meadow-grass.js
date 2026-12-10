@@ -829,6 +829,7 @@ export async function createMeadowGrass({
   format = 'rgba16float',
   samples = 4,
   shadowFormat = LAND_SHADOW_FORMAT,
+  shadowUniform = null,
   waterOptics = null,
   isMobile = false,
   isSecondary = false,
@@ -1192,7 +1193,7 @@ export async function createMeadowGrass({
     createBotanicalFlora({
       device, shader, swardName, cfgBuf, nearDomain, elevationView, coverView, groundView, wakeBuf,
       craterLookupView: initCL, craterFieldView: initCF, resources: activeResources, clouds, format, samples,
-      shadowFormat, isMobile, isSecondary, day, climate: litterClimate, latitude: latitude(),
+      shadowFormat, shadowUniform, isMobile, isSecondary, day, climate: litterClimate, latitude: latitude(),
     }).then((made) => {
       if (destroyed) { made?.destroy?.(); return; }
       botanicalFlora = made;

@@ -468,7 +468,7 @@ export function createCoastalOcean(coast,depthFirst){
 // composes every submerged solid through this shared optical path.
 export function createOpticalOcean(coast='',depthFirst=true,surfaceWaves=false,cameraProbe=false,cloudShadows=false){
   const transmission=WATER_TRANSMISSION.replace('mix(body,hit.source.rgb,transmission)',
-    'mix(body,hit.source.rgb*waterCausticFactorFiltered(waterSourcePosition(hit.uv,hit.source.a),world.y,waterCausticPixelFootprint(waterSourcePosition(hit.uv,hit.source.a))),transmission)');
+    'mix(body,hit.source.rgb*waterTransmittanceBio(max(0.0,world.y-waterSourcePosition(hit.uv,hit.source.a).y)/max(-refract(-normalize(causticSourceDirection()),vec3f(0.0,1.0,0.0),1.0/WATER_REFRACTIVE_INDEX).y,0.25),optics.x,waterBioCdom())*waterCausticFactorFiltered(waterSourcePosition(hit.uv,hit.source.a),world.y,waterCausticPixelFootprint(waterSourcePosition(hit.uv,hit.source.a))),transmission)');
   const code=oceanSource(coast,surfaceWaves,cloudShadows)+transmission+WATER_AIR_TRANSMISSION
     +waterCausticFunctions({surfaceWaves,seaShadow:true})+UNDERWATER_INTERFACE
     +(cameraProbe?'\n@group(3)@binding(3)var<storage,read>cameraSea:array<f32,16>;\n':'')
@@ -485,8 +485,9 @@ export function createOpticalOcean(coast='',depthFirst=true,surfaceWaves=false,c
       `if(${cameraProbe?'cameraSea[9]==cameraSea[9]&&F.camPos.y==F.camPos.y&&F.camPos.y<cameraSea[9]-.005':'optics.w>.5&&optics.z==optics.z&&F.camPos.y==F.camPos.y&&F.camPos.y<optics.z-.005'}){
     return vec4f(underwaterBoundary(in.rel+F.camPos.xyz,nrm,V,skyHemi,foamMask,foamLit),1);
   }
-  if (dist < 260.0 && Fr < 0.94) {
-    let transBody = waterTransmission(in.rel + F.camPos.xyz, nrm, body);
+  if (dist < 560.0 && Fr < 0.95) {
+    let transReach = 1.0 - smoothstep(380.0, 560.0, dist);
+    let transBody = mix(body, waterTransmission(in.rel + F.camPos.xyz, nrm, body), transReach);
     ${coast ? 'body = mix(transBody, body, clamp(cws.sediment * 0.72 + cws.rockImpact * 0.45, 0.0, 0.85));' : 'body = transBody;'}
   }
   if (optics.y > 0.5 && dist < 190.0) {
