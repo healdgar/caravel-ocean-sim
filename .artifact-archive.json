@@ -1,0 +1,22 @@
+{
+  "remote": "gdrive:repo-artifacts/waterworld",
+  "paths": [
+    ".tripo",
+    ".meshy",
+    ".audio",
+    "shots",
+    "assets/ground-cover/portugal/meadows",
+    "assets/ground-cover/tropical/meadows",
+    "assets/ground-cover/portugal/meadows-gpu/atlas.bin.gz",
+    "assets/ground-cover/tropical/meadows-gpu/atlas.bin.gz",
+    "assets/forest-scenery/northern/vertices.bin.gz",
+    "assets/forest-scenery/northern/indices.bin.gz",
+    "assets/forest-scenery/portugal/vertices.bin.gz",
+    "assets/forest-scenery/portugal/indices.bin.gz"
+  ],
+  "excludeDirs": [
+    ".cloudflare",
+    ".cloudflare-test",
+    "docs"
+  ]
+}
