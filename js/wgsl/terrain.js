@@ -491,14 +491,14 @@ fn coastalWaveState(p:vec2f)->CoastalWaveState{
     // Damp horizontal fold cleanly near ultra-shallow sandbars & channels so CDLOD triangles never fold over or stripe!
     let foldSafe=smoothstep(-0.28,-1.55,bed);
     var horizSurge=waveAmp*(0.70+0.60*pitchFactor)*(sin(theta+0.36)+0.28*cnoidalGamma*sin(2.0*theta+0.45))*foldSafe;
-    // True 3D plunging/curling overhang right at the breaker bar:
-    let plungeBand=smoothstep(breakDepth*1.52,breakDepth*0.76,h)*smoothstep(0.22,breakDepth*0.44,h)*(1.0-smoothstep(-0.08,0.40,bedNear));
-    let crestArch=smoothstep(0.28,0.96,cos(theta-0.12));
-    let lipTip=smoothstep(0.48,0.97,cos(theta-0.44))*smoothstep(-0.15,0.75,sinT+0.25);
+    // True 3D continuous plunging/curling overhang right on the 6.25 cm ocean mesh (zero disconnected blobs!):
+    let plungeBand=smoothstep(breakDepth*1.52,breakDepth*0.74,h)*smoothstep(0.24,breakDepth*0.44,h)*(1.0-smoothstep(-0.08,0.40,bedNear));
+    let crestArch=smoothstep(0.24,0.96,cos(theta-0.12));
+    let lipTip=smoothstep(0.46,0.97,cos(theta-0.44))*smoothstep(-0.15,0.75,sinT+0.25);
     let curlStr=clamp(energyMask*seawardExposure*beachFactor*plungeBand*groupEnv,0.0,1.0);
-    let curlForward=waveAmp*0.76*plungeBand*pow(crestArch,1.5)*foldSafe;
-    let curlLift=waveAmp*0.36*plungeBand*pow(crestArch,1.8)*(1.0-0.48*lipTip);
-    let curlHook=-waveAmp*0.20*plungeBand*lipTip;
+    let curlForward=waveAmp*1.02*plungeBand*pow(crestArch,1.45)*foldSafe;
+    let curlLift=waveAmp*0.46*plungeBand*pow(crestArch,1.65)*(1.0-0.50*lipTip);
+    let curlHook=-waveAmp*0.24*plungeBand*lipTip;
     horizSurge+=curlForward;
     boreHeight+=curlLift+curlHook;
     // Asymmetric swash run-up (fast bore up-beach) vs backwash drainage (sustained draw-down seaward)
@@ -539,8 +539,8 @@ fn coastalWaveState(p:vec2f)->CoastalWaveState{
     let directHit=clamp(dot(swellProp,shoreDir),0.0,1.0);
     let rockAlign=clamp(0.14+0.86*directHit,0.14,1.0);
     let flatBoost=0.40+0.85*directHit*directHit;
-    let rockFoot=smoothstep(-18.0,-0.8,bed)*(1.0-smoothstep(0.85,3.2,bed));
-    let rockNear=smoothstep(-8.0,-0.25,bed)*(1.0-smoothstep(0.65,2.6,bed));
+    let rockFoot=smoothstep(-14.0,-0.4,bed)*(1.0-smoothstep(0.85,3.2,bed));
+    let rockContact=smoothstep(-3.6,-0.08,bed)*(1.0-smoothstep(0.85,2.8,bed));
     let kR=clamp(k0*1.12,0.06,0.115);
     let omegaR=omega*1.05;
     let hRockNorm=clamp(h/12.0,0.0,1.0);
@@ -549,24 +549,25 @@ fn coastalWaveState(p:vec2f)->CoastalWaveState{
     let psiIn=dot(relP,swellProp)*kR+dragRock-F.camPos.w*omegaR+rockPeel;
     let psiRef=-dot(relP,swellProp)*kR*1.08-dragRock*1.35-F.camPos.w*omegaR*1.06+rockPeel*0.65;
     let rockEnv=0.72+0.28*sin(psiIn*0.29-F.camPos.w*0.24+gnoise(p*0.007)*1.4);
-    let rockAmp=clamp(0.52*hsTotal,0.0,1.35)*seawardExposure*rockFactor*rockAlign*rockFoot*rockEnv;
-    // Standing clapotis pile-up scaled by directness + smooth surge against the cliff face + reflected back-swell
-    let incCrest=pow(max(0.0,cos(psiIn)),2.0);
+    let rockAmp=clamp(0.56*hsTotal,0.0,1.45)*seawardExposure*rockFactor*rockAlign*rockFoot*rockEnv;
+    // Standing clapotis pile-up scaled by directness + real continuous ocean-mesh climb right up the cliff wall!
+    let incCrest=pow(max(0.0,cos(psiIn)),2.2);
     let incWave=cos(psiIn)+0.22*cos(2.0*psiIn);
-    let refWave=0.34*cos(psiRef)*smoothstep(-11.0,-0.6,bed)*flatBoost;
-    let wallHeave=rockAmp*(incWave*0.62+refWave*0.36+incCrest*0.68*rockNear*flatBoost);
-    let wallPush=rockAmp*(sin(psiIn)*0.36-0.20*sin(psiRef));
+    let refWave=0.34*cos(psiRef)*smoothstep(-10.0,-0.5,bed)*flatBoost;
+    let wallHeave=rockAmp*(incWave*0.56+refWave*0.34+incCrest*1.15*rockContact*flatBoost);
+    let wallPush=rockAmp*(sin(psiIn)*0.34-0.20*sin(psiRef));
     dispOffset+=vec3f(shoreDir.x*wallPush,wallHeave,shoreDir.y*wallPush);
     extraSlope+=swellProp*(rockAmp*kR*(-sin(psiIn)*1.05+0.55*sin(psiRef)));
-    let crashPulse=smoothstep(0.18,0.92,cos(psiIn-0.16));
-    let crashBoil=clamp(energyMask*seawardExposure*rockFactor*rockAlign*rockEnv*rockNear*(0.24+0.92*crashPulse*flatBoost),0.0,1.0);
-    let rockTex=0.52+0.48*gnoise(p*0.28-swellProp*F.camPos.w*0.60);
-    let rockCollar=clamp(energyMask*seawardExposure*rockFactor*rockAlign*rockFoot*(crashPulse*0.86*flatBoost+0.22*rockNear)*rockTex,0.0,0.94);
+    // Crisp wave-pulsed lacy whitewater collar tightly anchored at the rock waterline (zero offshore snowfield!)
+    let crashPulse=pow(max(0.0,cos(psiIn-0.14)),2.6);
+    let rockLace=smoothstep(0.22,0.80,0.5+0.5*(gnoise(p*0.42-swellProp*F.camPos.w*0.55)*0.62+gnoise(p*1.12+vec2f(2.7,-4.3))*0.38));
+    let crashBoil=clamp(energyMask*seawardExposure*rockFactor*rockAlign*rockEnv*rockContact*(0.04+1.15*crashPulse*flatBoost)*mix(0.45,1.0,rockLace),0.0,1.0);
+    let rockCollar=clamp(energyMask*seawardExposure*rockFactor*rockAlign*rockContact*(crashPulse*0.92*flatBoost+0.12*rockLace)*rockLace,0.0,0.92);
     rockImpact=max(rockImpact,crashBoil);
     breakFoam=max(breakFoam,rockCollar);
-    let rockDrain=smoothstep(0.10,0.86,-cos(psiIn+0.25))*rockNear*seawardExposure*energyMask*rockFactor;
-    swashFlow=select(swashFlow,clamp(crashPulse*rockNear-rockDrain,-1.0,1.0),rockFactor>0.45);
-    curlPhase=max(curlPhase,crashBoil*0.48);
+    let rockDrain=smoothstep(0.10,0.86,-cos(psiIn+0.25))*rockContact*seawardExposure*energyMask*rockFactor;
+    swashFlow=select(swashFlow,clamp(crashPulse*rockContact-rockDrain,-1.0,1.0),rockFactor>0.45);
+    curlPhase=max(curlPhase,crashBoil*0.42);
   }
   let leeWeight=(1.0-rawTransmit)*(1.0-smoothstep(-0.85,0.25,bed))*mix(0.45,1.0,fetchFactor)*clamp(hsTotal/0.8,0.0,1.0);
   if(leeWeight>0.02){
@@ -612,7 +613,7 @@ fn coastalBreakerFoam(p:vec2f,height:f32,sl:vec2f,cws:CoastalWaveState)->f32{
   let expGate=smoothstep(0.26,0.72,cws.swellScale);
   let depthBreak=smoothstep(0.32,0.72,dragRatio)*smoothstep(0.18,0.44,frontSlope)*smoothstep(-12.0,-0.45,bed)*(1.0-smoothstep(0.02,0.58,bed))*expGate;
   let curlLip=cws.curlPhase*smoothstep(0.16,0.68,frontSlope+cws.curlPhase*0.42)*0.94;
-  let rockBoil=cws.rockImpact*0.90;
+  let rockBoil=cws.rockImpact*0.72;
   return clamp(max(max(cws.breakFoam,max(curlLip,rockBoil)),depthBreak),0.0,1.0);
 }
 `;
@@ -641,15 +642,15 @@ fn coastalBodySurf(body:vec3f,p:vec2f,cws:CoastalWaveState,sweVel:vec2f)->vec3f{
   let clarity=coastalWindow.w;
   let light=(sunIlluminance()*max(F.sunDir.y,0.0)+lunarIlluminance()*max(lunarDirection().y,0.0))/PI+skyAtmo(vec3f(0,1,0));
   let t=F.camPos.w;
-  // 1. Translucent backlit emerald-teal glow inside thin curling wave faces
+  // 1. Subtle natural backlit emerald-teal glow inside thin curling wave faces (never artificial neon mint!)
   if(cws.curlPhase>0.02){
-    let emerald=mix(vec3f(0.038,0.220,0.195),vec3f(0.060,0.365,0.330),clarity)*light;
-    col=mix(col,emerald,clamp(cws.curlPhase*0.62,0.0,0.68));
+    let emerald=mix(F.waterCol.rgb*1.35,mix(vec3f(0.026,0.135,0.125),vec3f(0.036,0.205,0.190),clarity),0.65)*light;
+    col=mix(col,emerald,clamp(cws.curlPhase*0.42,0.0,0.46));
   }
-  // 2. Clean aerated turquoise-white micro-bubble boil around crashing rocks & cliffs
+  // 2. Subtle aerated seawater tint strictly at the active rock impact collar
   if(cws.rockImpact>0.02){
-    let bubbleTint=mix(vec3f(0.14,0.28,0.29),vec3f(0.24,0.44,0.45),clarity)*light;
-    col=mix(col,bubbleTint,clamp(cws.rockImpact*0.58,0.0,0.62));
+    let bubbleTint=mix(F.waterCol.rgb*1.45,mix(vec3f(0.065,0.145,0.165),vec3f(0.095,0.220,0.240),clarity),0.55)*light;
+    col=mix(col,bubbleTint,clamp(cws.rockImpact*0.36,0.0,0.40));
   }
   // 3. Suspended sand / mud / silt plumes dragged seaward by backwash & churning in the surf trough
   let backVel=max(0.0,-dot(sweVel,cws.shoreDir));

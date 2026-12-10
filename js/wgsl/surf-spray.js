@@ -93,10 +93,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
           let jitterAlong = (r1 - 0.5) * sp.dirScale.w * 0.50;
           let origin = vec3f(
             sp.posEnergy.x + tang.x * jitterAlong,
-            sp.posEnergy.y - select(0.08, 0.12, isRock),
+            sp.posEnergy.y - select(0.12, 0.24, isRock),
             sp.posEnergy.z + tang.y * jitterAlong
           );
-          let life = select(mix(0.85, 1.42, r2), mix(0.68, 1.22, r2), isRock);
+          let life = select(mix(0.85, 1.42, r2), mix(0.48, 0.88, r2), isRock);
           let ampM = sp.dirScale.z * mix(0.82, 1.18, r3);
           let widthM = sp.dirScale.w * mix(0.78, 1.18, r1);
           let peelBias = (r2 - 0.5) * 0.45;
@@ -200,25 +200,30 @@ fn curlVS(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> C
     boil = peelT * 3.4 + h1 * 4.0;
     tear = clamp(0.10 + breakStage * 0.80, 0.10, 0.92);
   } else if (isRockShoot) {
-    // Kind 2: Flat-on / angled rock wall vertical shoot! Launches skyward along exact rock wall/ramp momentum,
-    // starting as a thick glossy cohesive water column and shattering at apex into chunky whitewater & droplets!
-    let tFlight = age * mix(0.74, 1.08, h0);
-    let alongSpread = ((f32(chunkIdx) / 7.0 - 0.5) * 1.45 + (h1 - 0.5) * 0.42) * halfW * (0.45 + 0.52 * tNorm);
-    let centerArch = 1.0 - clamp(abs(f32(chunkIdx) / 7.0 - 0.5) * 1.25, 0.0, 0.65);
-    let vy0 = c.velLife.y * (0.55 + 0.60 * centerArch) * mix(0.78, 1.22, h2);
-    let vx0 = c.velLife.x * mix(0.65, 1.25, h3) + tang3.x * ((h1 - 0.5) * 1.35);
-    let vz0 = c.velLife.z * mix(0.65, 1.25, h3) + tang3.z * ((h1 - 0.5) * 1.35);
-    let windPush = vec3f(F.windP[0].x, 0.0, F.windP[0].y) * (F.windP[0].z * 0.08 * tFlight * tFlight);
+    // Kind 2: Flat-on / angled cliff impact base sheet! Compact, thin, porous tearing water tongues hugging the
+    // rock waterline and rapidly atomizing upward into the tall explosive droplet spray curtain (NEVER 5 m meringue blobs!).
+    let tFlight = age * mix(0.72, 1.04, h0);
+    let alongSpread = ((f32(chunkIdx) / 7.0 - 0.5) * 1.40 + (h1 - 0.5) * 0.42) * halfW * (0.38 + 0.42 * tNorm);
+    let centerArch = 1.0 - clamp(abs(f32(chunkIdx) / 7.0 - 0.5) * 1.35, 0.0, 0.72);
+    // Coherent liquid base climbs moderately along the rock face; tall 4..8 m skyward plume is carried by ballistic spray streaks!
+    let vy0 = min(c.velLife.y * 0.52, 3.8) * (0.45 + 0.65 * centerArch) * mix(0.76, 1.18, h2);
+    let vx0 = c.velLife.x * mix(0.45, 0.90, h3) + tang3.x * ((h1 - 0.5) * 0.90);
+    let vz0 = c.velLife.z * mix(0.45, 0.90, h3) + tang3.z * ((h1 - 0.5) * 0.90);
+    let windPush = vec3f(F.windP[0].x, 0.0, F.windP[0].y) * (F.windP[0].z * 0.05 * tFlight * tFlight);
     center = c.originAge.xyz
       + vec3f(vx0 * tFlight, vy0 * tFlight - 4.905 * tFlight * tFlight, vz0 * tFlight)
-      + tang3 * alongSpread - shore3 * (0.12 + 0.30 * tNorm * h4) + windPush;
-    let env = smoothstep(0.0, 0.12, tNorm) * (1.0 - smoothstep(0.66, 1.0, tNorm));
-    let baseR = clamp(amp * 1.12 * sizeTier * (0.82 + 0.44 * h4), 0.24, 1.24) * (0.66 + 0.34 * env);
-    axes = vec3f(baseR * (1.16 + 0.30 * h0), baseR * (1.58 + 0.44 * h2), baseR * (1.02 + 0.28 * h3));
-    let shatterStage = smoothstep(0.14, 0.66, tNorm + select(0.0, 0.16, chunkIdx >= 6u));
-    foamBias = clamp(0.32 + shatterStage * 0.66, 0.0, 0.98);
-    boil = tFlight * 4.4 + h2 * 4.0;
-    tear = clamp(0.22 + shatterStage * 0.76, 0.22, 0.98);
+      + tang3 * alongSpread + shore3 * (0.14 - 0.24 * tNorm * h4) + windPush;
+    let env = smoothstep(0.0, 0.14, tNorm) * (1.0 - smoothstep(0.48, 1.0, tNorm));
+    let baseR = clamp(amp * 0.58 * sizeTier * (0.72 + 0.42 * h4), 0.14, 0.52) * (0.64 + 0.36 * env);
+    // Thin ragged splash sheet hugging the rock wall (narrow in shore3 depth, stretched gently along wall & upward)
+    axes = vec3f(baseR * (1.05 + 0.32 * h0), baseR * (1.12 + 0.36 * h2), baseR * (0.54 + 0.22 * h3));
+    let shatterStage = smoothstep(0.08, 0.58, tNorm + select(0.0, 0.16, chunkIdx >= 6u));
+    // Translucent seawater tearing into lacy foam streaks (never opaque solid white snow lumps!)
+    foamBias = clamp(0.18 + shatterStage * 0.54, 0.0, 0.76);
+    boil = tFlight * 5.2 + h2 * 4.0;
+    tear = clamp(0.42 + shatterStage * 0.56, 0.42, 0.98);
+    // Dissolve coherent base rapidly as it shatters into ballistic spray droplets above!
+    effLife = clamp(tNorm * 1.18, 0.0, 1.0);
   } else {
     // Kind 3: Oblique rock-prow / flank bow-parting wave (EXACT same physics as a ship bow parting a wave!):
     // Sleek, low, glassy-rolling shoulder streaming tangentially past the exact 0.5 m rock contour!
@@ -323,13 +328,14 @@ fn curlFS(in: CurlVSOut) -> @location(0) vec4f {
   let foamLit = foamAlb * ((sunE * (0.12 + 0.42 * NdL + 0.18 * toSun) + moonE * 0.28) * 0.32 + foamAmbN * 1.48);
   let surfaceCol = mix(liquidCol, foamLit, foamMask * 0.94);
 
-  let lifeEnv = smoothstep(0.0, 0.14, lifeFrac) * (1.0 - smoothstep(0.64, 1.0, lifeFrac));
+  let lifeEnv = smoothstep(0.0, 0.14, lifeFrac) * (1.0 - smoothstep(0.56, 1.0, lifeFrac));
   let distFade = 1.0 - smoothstep(170.0, 285.0, dist);
-  // Soft silhouette melt on glassy rolls prevents outlined bubble halos while frothy crests stay crisp & solid!
-  let rimMelt = smoothstep(0.0, 0.34, NdV + foamMask * 0.48);
-  let beerAlpha = 1.0 - exp(-mix(0.42, 2.25, hit.thickness) * mix(0.72, 1.68, foamMask));
-  let optDens = clamp(max(beerAlpha, Fr * mix(0.36, 0.62, foamMask) + foamMask * 0.72), 0.18, 0.94);
-  let alpha = clamp(hit.cov * rimMelt * optDens * lifeEnv * distFade * clamp(energy * 0.98, 0.45, 1.0), 0.0, 0.94);
+  // Soft silhouette + base water-surface melt prevents both bubble outlines AND sharp flat cut-offs on the water plane!
+  let rimMelt = smoothstep(0.0, 0.38, NdV + foamMask * 0.36);
+  let baseMelt = smoothstep(-0.96, -0.32, hit.localPos.y);
+  let beerAlpha = 1.0 - exp(-mix(0.38, 1.95, hit.thickness) * mix(0.68, 1.48, foamMask));
+  let optDens = clamp(max(beerAlpha, Fr * mix(0.34, 0.56, foamMask) + foamMask * 0.64), 0.16, 0.86);
+  let alpha = clamp(hit.cov * rimMelt * baseMelt * optDens * lifeEnv * distFade * clamp(energy * 0.95, 0.42, 1.0), 0.0, 0.86);
   if (alpha <= 0.004) { return vec4f(0.0); }
 
   let col = surfaceAir(surfaceCol, hitWorld);
@@ -384,35 +390,45 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (nSpawns > 0u) {
       let baseSeed = (idx * 1664525u) ^ (frame * 1013904223u);
       let chance = spRand(baseSeed);
-      if (chance < 0.18) {
-        let sIdx = pcgHash(baseSeed + 7u) % nSpawns;
-        let sp = spawns[sIdx];
+      let sIdx = pcgHash(baseSeed + 7u) % nSpawns;
+      let sp = spawns[sIdx];
+      let isRockShoot = sp.velKind.w > 1.5 && sp.velKind.w < 2.5;
+      let isRockPart = sp.velKind.w > 2.5;
+      // Rich layered cliff-impact spray curtains (feathery translucent plumes + sparkling droplets); subtle lip spindrift on steep beach crests!
+      let emitProb = select(select(0.07, 0.08, isRockPart), 0.56, isRockShoot);
+      if (chance < emitProb) {
         let r1 = spRand(baseSeed + 19u) - 0.5;
         let r2 = spRand(baseSeed + 31u) - 0.5;
         let r3 = spRand(baseSeed + 47u);
         let r4 = spRand(baseSeed + 61u);
         let r5 = spRand(baseSeed + 79u);
-        let isRockShoot = sp.velKind.w > 1.5 && sp.velKind.w < 2.5;
+        let r6 = spRand(baseSeed + 97u);
         let dir2 = normalize(sp.dirScale.xy + vec2f(1e-5, 0.0));
         let tang = vec2f(-dir2.y, dir2.x);
-        let alongOff = r1 * sp.dirScale.w * 0.55;
-        let crossOff = r2 * select(0.65, 0.90, isRockShoot);
+        let alongOff = r1 * sp.dirScale.w * 0.58;
+        let crossOff = r2 * select(0.32, 0.45, isRockShoot);
         let pos = vec3f(
           sp.posEnergy.x + tang.x * alongOff + dir2.x * crossOff,
-          sp.posEnergy.y + 0.06 + r3 * select(0.24, 0.55, isRockShoot),
+          sp.posEnergy.y + 0.02 + r3 * select(0.12, 0.36, isRockShoot),
           sp.posEnergy.z + tang.y * alongOff + dir2.y * crossOff
         );
-        let spreadFan = (r5 - 0.5) * select(1.4, 3.0, isRockShoot);
-        let vx = sp.velKind.x * mix(0.55, 1.25, r4) + tang.x * spreadFan + dir2.x * (r2 * 1.2);
-        let vz = sp.velKind.y * mix(0.55, 1.25, r4) + tang.y * spreadFan + dir2.y * (r2 * 1.2);
-        let vy = sp.velKind.z * mix(0.50, 1.32, r4);
-        let life = select(mix(0.40, 0.88, r3), mix(0.58, 1.25, r3), isRockShoot);
-        let size = select(mix(0.018, 0.044, r4), mix(0.022, 0.060, r4), isRockShoot) * clamp(sp.posEnergy.w * 0.80, 0.52, 1.18);
+        // For rock shoots: 42% feathered translucent upward spray-curtain wisps, 58% crisp glittering ballistic droplets!
+        let isCurtain = isRockShoot && r6 > 0.58;
+        let spreadFan = (r5 - 0.5) * select(1.0, select(2.6, 1.85, isCurtain), isRockShoot);
+        let vx = sp.velKind.x * mix(0.35, 1.15, r4) + tang.x * spreadFan + dir2.x * (r2 * 0.65);
+        let vz = sp.velKind.y * mix(0.35, 1.15, r4) + tang.y * spreadFan + dir2.y * (r2 * 0.65);
+        let vy = sp.velKind.z * select(mix(0.42, 1.00, r4), mix(0.45, 1.42, r4), isRockShoot) * select(1.0, 0.88, isCurtain);
+        let life = select(mix(0.28, 0.58, r3), select(mix(0.65, 1.40, r3), mix(0.75, 1.55, r3), isCurtain), isRockShoot);
+        let size = select(
+          select(mix(0.010, 0.022, r4), mix(0.018, 0.044, r4), isRockShoot),
+          mix(0.18, 0.44, r4),
+          isCurtain
+        ) * clamp(sp.posEnergy.w * 0.85, 0.50, 1.25);
         p = SprayParticle(
           vec4f(pos, 0.0),
           vec4f(vx, vy, vz, life),
-          vec4f(size, sp.posEnergy.w, r3 * 83.0, sp.velKind.w),
-          vec4f(1.0, dir2.x, dir2.y, sp.dirScale.w)
+          vec4f(size, sp.posEnergy.w, r3 * 97.0 + r5 * 31.0, sp.velKind.w),
+          vec4f(select(1.0, 2.0, isCurtain), dir2.x, dir2.y, sp.dirScale.w)
         );
       }
     }
@@ -422,7 +438,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
-// ---- 4. Crisp Velocity-Stretched Ballistic Droplet Streaks (Render — Zero Round Mist Ovals!) ----
+// ---- 4. Feathered Translucent Cliff Spray Curtains & Crisp Ballistic Droplet Arcs (Render) ----
 export const SURF_SPRAY_RENDER_WGSL = FRAME_WGSL + ATMO_CORE_WGSL + SURF_SPAWN_STRUCT + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var transLUT: texture_2d<f32>;
@@ -435,7 +451,7 @@ export const SURF_SPRAY_RENDER_WGSL = FRAME_WGSL + ATMO_CORE_WGSL + SURF_SPAWN_S
 struct SprayVSOut {
   @builtin(position) pos: vec4f,
   @location(0) uv: vec2f,
-  @location(1) @interpolate(flat) alpha: f32,
+  @location(1) @interpolate(flat) spParams: vec4f, // alpha, isCurtain, seed, ageFrac
   @location(2) @interpolate(flat) light: vec3f,
 };
 
@@ -446,7 +462,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Spray
   let life = p.velLife.w;
   if (life <= 0.0 || p.posAge.w >= life) {
     o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
-    o.uv = vec2f(0.0); o.alpha = 0.0; o.light = vec3f(0.0);
+    o.uv = vec2f(0.0); o.spParams = vec4f(0.0); o.light = vec3f(0.0);
     return o;
   }
 
@@ -455,7 +471,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Spray
   let dist = length(rel);
   if (dist > 310.0 || dist < 0.30) {
     o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
-    o.uv = vec2f(0.0); o.alpha = 0.0; o.light = vec3f(0.0);
+    o.uv = vec2f(0.0); o.spParams = vec4f(0.0); o.light = vec3f(0.0);
     return o;
   }
 
@@ -467,8 +483,10 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Spray
   let right = normalize(F.camRight.xyz);
   let up = normalize(F.camUp.xyz);
 
-  let fadeIn = smoothstep(0.0, 0.10, u);
-  let fadeOut = 1.0 - smoothstep(0.38, 1.0, u);
+  let isCurtain = p.extra.x > 1.5;
+  let isRockDrop = p.info.w > 1.5 && p.info.w < 2.5;
+  let fadeIn = smoothstep(0.0, select(0.10, 0.14, isCurtain), u);
+  let fadeOut = 1.0 - smoothstep(select(0.38, 0.30, isCurtain), 1.0, u);
   let distFade = 1.0 - smoothstep(180.0, 295.0, dist);
   let curvedCenter = earthCurve(rel, F.camPos.y);
 
@@ -477,31 +495,51 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Spray
   let sunE = sunIlluminance() * sunVis[0] * step(0.0, Ld.y);
   let moonE = lunarIlluminance() * sunVis[1] * step(0.0, lunarDirection().y);
   let skyCol = skyAtmo(vec3f(0.0, 0.72, 0.68));
-  let mie = phaseMie(dot(-V, Ld), 0.60);
-  let moonMie = phaseMie(dot(-V, lunarDirection()), 0.60);
-  let rawLit = (sunE * (0.28 + 0.92 * mie) + moonE * (0.24 + 0.72 * moonMie) + skyCol * 1.15) * vec3f(0.90, 0.94, 0.97);
+  let mie = phaseMie(dot(-V, Ld), select(0.60, 0.45, isCurtain));
+  let moonMie = phaseMie(dot(-V, lunarDirection()), 0.55);
+  let rawLit = (sunE * (0.28 + 0.88 * mie) + moonE * (0.24 + 0.70 * moonMie) + skyCol * 1.18) * vec3f(0.90, 0.94, 0.97);
   o.light = surfaceAir(rawLit, p.posAge.xyz);
 
-  let size = p.info.x * mix(1.18, 0.65, u);
+  // Curtains expand smoothly as they billow upward & shatter; droplets stay crisp with natural short motion streaks (no needles!)
+  let size = p.info.x * select(mix(1.10, 0.62, u), mix(0.85, 2.35, sqrt(u)), isCurtain);
   let projV = vec2f(dot(p.velLife.xyz, right), dot(p.velLife.xyz, up));
   let vLen = length(projV);
   let dir2 = select(vec2f(0.0, 1.0), projV / vLen, vLen > 0.05);
-  let stretch = clamp(1.6 + vLen * 0.28, 1.6, 4.8);
-  let off = dir2 * (c.y * stretch) + vec2f(dir2.y, -dir2.x) * c.x;
+  let stretch = select(clamp(1.25 + vLen * 0.16, 1.25, 2.65), clamp(1.35 + vLen * 0.16, 1.35, 2.40), isCurtain);
+  let off = dir2 * (c.y * stretch) + vec2f(dir2.y, -dir2.x) * (c.x * select(0.95, 0.88, isCurtain));
   let worldPos = curvedCenter + (right * off.x + up * off.y) * size;
   o.pos = F.viewProj * vec4f(worldPos, 1.0);
   o.uv = c;
-  o.alpha = fadeIn * fadeOut * distFade * clamp(p.info.y * 0.74, 0.38, 0.88);
+  let baseAlpha = select(0.42, select(0.76, 0.34, isCurtain), isRockDrop);
+  let a = fadeIn * fadeOut * distFade * clamp(p.info.y * baseAlpha, 0.14, select(0.48, select(0.82, 0.40, isCurtain), isRockDrop));
+  o.spParams = vec4f(a, select(0.0, 1.0, isCurtain), p.info.z, u);
   return o;
 }
 
 @fragment
 fn fs(in: SprayVSOut) -> @location(0) vec4f {
-  if (in.alpha <= 0.002) { return vec4f(0.0); }
+  let baseA = in.spParams.x;
+  if (baseA <= 0.002) { return vec4f(0.0); }
   let r2 = dot(in.uv, in.uv);
   if (r2 >= 1.0) { return vec4f(0.0); }
-  let core = exp(-r2 * 4.8) * (1.0 - smoothstep(0.60, 1.0, r2));
-  let a = clamp(core * in.alpha, 0.0, 0.88);
+  if (in.spParams.y > 0.5) {
+    // Torn feathery water-spray curtain: multi-octave anisotropic upward wisps & open gaps (zero smooth ovals, zero solid blobs!)
+    let seed = in.spParams.z;
+    let u = in.spParams.w;
+    let p = vec2f(in.uv.x * 3.1 + seed * 0.73, in.uv.y * 1.85 - u * 2.4 + seed * 1.19);
+    let n1 = 0.5 + 0.5 * gnoise(p);
+    let n2 = 0.5 + 0.5 * gnoise(p * 2.35 + vec2f(n1 * 1.4, -n1 * 1.1));
+    let n3 = 0.5 + 0.5 * gnoise(p * 5.2 + vec2f(-2.1, 3.7));
+    let wisp = smoothstep(0.32 + u * 0.14, 0.84, n1 * 0.48 + n2 * 0.34 + n3 * 0.18);
+    let radEnv = (1.0 - smoothstep(0.18, 1.0, r2));
+    // Subtle sunlit top vs cool shadowed base inside the spray fan
+    let shade = mix(0.84, 1.06, clamp(in.uv.y * 0.45 + 0.55 + n2 * 0.25, 0.0, 1.0));
+    let a = clamp(wisp * radEnv * baseA, 0.0, 0.46);
+    if (a <= 0.004) { return vec4f(0.0); }
+    return vec4f(in.light * shade * a, a);
+  }
+  let core = exp(-r2 * 4.4) * (1.0 - smoothstep(0.58, 1.0, r2));
+  let a = clamp(core * baseA, 0.0, 0.84);
   return vec4f(in.light * a, a);
 }
 `;

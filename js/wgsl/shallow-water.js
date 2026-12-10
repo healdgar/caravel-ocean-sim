@@ -588,19 +588,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     smoothstep(0.55, 1.9, abs(omegaC)) * smoothstep(0.55, 1.65, ambSpeed) * smoothstep(0.04, 0.72, obsProx) * 0.72,
     isRiver
   );
-  // Shallow ocean wave breaking ONLY on genuinely exposed surf coasts (rawTransmit > 0.32)
-  let breakRatio = select(0.0, max(0.0, etaNew) / max(h0, 0.24), !isRiver && h0 > -0.15 && h0 < 4.2);
+  // Shallow ocean wave breaking strictly on exposed shallow surf & rock contact (never whitening deep cliff water!)
+  let breakRatio = select(0.0, max(0.0, etaNew) / max(h0, 0.28), !isRiver && h0 > -0.15 && h0 < 2.2);
   let surfBreak = select(
     0.0,
-    (smoothstep(0.28, 0.72, breakRatio) + smoothstep(0.26, 0.68, slopeMag) * smoothstep(4.2, 0.30, h0)) * exposureFoam,
-    !isRiver && h0 > -0.25 && h0 < 4.6
+    (smoothstep(0.38, 0.82, breakRatio) + smoothstep(0.32, 0.74, slopeMag) * smoothstep(2.2, 0.25, h0)) * exposureFoam,
+    !isRiver && h0 > -0.20 && h0 < 2.4
   );
 
-  let foamGen = (pierCollar * 1.95 + shoulderShear * 1.45 + surfBreak * 2.4) * dt;
-  let foamDecay = select(0.44, 0.46, isRiver);
+  let foamGen = (pierCollar * 1.95 + shoulderShear * 1.45 + surfBreak * 1.65) * dt;
+  let foamDecay = select(0.62, 0.46, isRiver);
   foamNew = clamp(foamNew * exp(-foamDecay * dt) + foamGen, 0.0, 1.0);
   // Calm sheltered harbors and deep open sea clear foam cleanly
-  if (!isRiver && (h0 > 12.0 || exposureFoam < 0.05)) { foamNew *= exp(-3.5 * dt); }
+  if (!isRiver && (h0 > 5.0 || exposureFoam < 0.05)) { foamNew *= exp(-3.5 * dt); }
 
   // 9. Tier 3 GPU Physical Breaking Wave & Exact 3D Rock-Shape Impact Emitters:
   //    Uses the EXACT 0.5 m rock surface normal (rockOutH, rockN3.y) + planform curvature (convex prow vs concave gully)
@@ -639,7 +639,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       let frameSeed = u32(t * 60.0);
       let seed = sweHash(q, frameSeed);
 
-      if (isRockOrWall && h0 > -1.4 && h0 < 10.5 && (nearSolid || h0 < 5.5)) {
+      // Strict waterline rock-contact gate: NEVER spawn rock splashes out in open water above submerged slopes!
+      // Exposed dry rock or solid obstacle MUST exist within 0.5..1.5 m directly shoreward along shoreDir.
+      let envA1 = loadEnv(q + vec2i(round(shoreDir * 1.0)), size);
+      let envA2 = loadEnv(q + vec2i(round(shoreDir * 2.0)), size);
+      let envA3 = loadEnv(q + vec2i(round(shoreDir * 3.0)), size);
+      let rockAtWall = nearSolid || envA1.x < 0.28 || envA2.x < 0.12 || envA3.x < -0.04 || envA1.w > 0.45 || envA2.w > 0.45;
+
+      if (isRockOrWall && rockAtWall && h0 > -0.70 && h0 < 2.25) {
         // Measure local 0.5 m rock planform curvature along ±1.5 m tangent flanks:
         // concave gully (+curv) funnels waves & shoots higher; convex rock prow (-curv) parts waves like a ship bow!
         let tOff = vec2i(round(rockTang * 3.0));
@@ -653,7 +660,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let kR = clamp(k0 * 1.12, 0.06, 0.115);
         let omegaR = omega * 1.05;
         let psiIn = dot(p, swellDir) * kR - t * omegaR;
-        let crestWave = smoothstep(0.32, 0.96, cos(psiIn - 0.10));
+        let crestWave = smoothstep(0.46, 0.98, cos(psiIn - 0.10));
         // Physical incoming wave velocity scales directly with sqrt(g * Hs) + live SWE momentum!
         let waveSpeed = sqrt(SWE_G * clamp(hsCoast, 0.15, 4.4)) * (0.45 + 0.55 * crestWave);
         let vWave = swellDir * waveSpeed * 0.72 + vec2f(uNew, vNew) * 0.55;
@@ -662,9 +669,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let vMag = max(length(vWave), 0.25);
         let flatness = clamp(vNormal / vMag, 0.0, 1.0);
         let parting = clamp(abs(vTang) / vMag, 0.0, 1.0);
-        let wallZone = smoothstep(9.5, 0.35, h0) * smoothstep(-1.2, 0.20, h0);
+        let wallZone = smoothstep(2.35, 0.20, h0) * smoothstep(-0.70, 0.04, h0);
         let waveScale = clamp(hsCoast / 1.35, 0.20, 2.20);
-        let baseImpact = clamp((crestWave * 0.88 + surfBreak * 0.42 + max(0.0, etaNew) * 0.85) * rawTransmit * wallZone * waveScale, 0.0, 2.0);
+        let baseImpact = clamp((crestWave * 0.92 + surfBreak * 0.30 + max(0.0, etaNew) * 0.85) * rawTransmit * wallZone * waveScale, 0.0, 2.0);
+        // Anchor spawn flush against the rock waterline contact rather than floating seaward in front of the cliff!
+        let contactStep = clamp(max(0.0, h0) / max(slope05, 0.45), 0.0, 1.15);
+        let hitP = p + shoreDir * contactStep;
 
         // Split by rock geometry & incidence angle:
         // (a) Flat-on / angled direct hit on steep face or concave pocket -> shoots water UP along rock face!
@@ -672,38 +682,38 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let flatScore = flatness * (0.78 + 0.45 * concaveFocus) * (0.45 + 0.55 * wallSteep);
         let partScore = parting * (0.78 + 0.55 * prowSharp);
 
-        if (flatScore >= partScore && flatness > 0.44 && baseImpact > 0.26 && seed > 0.968) {
+        if (flatScore >= partScore && flatness > 0.44 && baseImpact > 0.24 && seed > 0.945) {
           let slot = atomicAdd(&sprayCount, 1u);
           if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
             // Angled rock ramp (n_y in 0.2..0.7) launches higher than a flat terrace; scales strictly with vNormal ~ sqrt(g*Hs)!
-            let rampBoost = 0.78 + 0.56 * sin(clamp(rockN3.y, 0.05, 0.92) * 3.14159);
-            let upVel = clamp(vNormal * (0.65 + 1.05 * flatness * flatness) * rampBoost * (1.0 + 0.45 * concaveFocus), 0.75, 7.8);
-            let ampM = clamp((0.26 + 0.26 * hsCoast) * (0.65 + 0.55 * flatness), 0.24, 1.25);
-            let widthM = clamp(1.6 + hsCoast * 0.95, 1.6, 4.4);
-            // Rebounds seaward along rockOutH + carries any oblique tangential momentum along rockTang
-            let vx = rockOutH.x * (0.55 + vNormal * 0.48 * wallSteep) + rockTang.x * (vTang * 0.30);
-            let vz = rockOutH.y * (0.55 + vNormal * 0.48 * wallSteep) + rockTang.y * (vTang * 0.30);
+            let rampBoost = 0.80 + 0.56 * sin(clamp(rockN3.y, 0.05, 0.92) * 3.14159);
+            let upVel = clamp(vNormal * (0.70 + 1.12 * flatness * flatness) * rampBoost * (1.0 + 0.45 * concaveFocus), 0.80, 8.4);
+            let ampM = clamp((0.22 + 0.22 * hsCoast) * (0.65 + 0.55 * flatness), 0.20, 0.95);
+            let widthM = clamp(1.6 + hsCoast * 0.85, 1.6, 3.8);
+            // Rebounds gently seaward along rockOutH + carries oblique tangential momentum along rockTang
+            let vx = rockOutH.x * (0.45 + vNormal * 0.40 * wallSteep) + rockTang.x * (vTang * 0.28);
+            let vz = rockOutH.y * (0.45 + vNormal * 0.40 * wallSteep) + rockTang.y * (vTang * 0.28);
             spraySpawns[slot] = SweSpraySpawn(
-              vec4f(p.x, waterY + max(0.0, etaNew) + 0.06, p.y, clamp(baseImpact * (0.65 + 0.55 * flatness), 0.25, 1.8)),
+              vec4f(hitP.x, waterY + max(0.0, etaNew) + 0.04, hitP.y, clamp(baseImpact * (0.72 + 0.58 * flatness), 0.28, 1.9)),
               vec4f(vx, vz, upVel, 2.0),
               vec4f(shoreDir.x, shoreDir.y, ampM, widthM)
             );
           }
-        } else if (parting > 0.36 && baseImpact > 0.24 && seed > 0.972) {
+        } else if (parting > 0.36 && baseImpact > 0.24 && seed > 0.968) {
           // Oblique rock-prow / flank bow-parting wave (kind = 3.0): sleek glassy shoulder streaming tangentially past the rock!
           let slot = atomicAdd(&sprayCount, 1u);
           if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
             let tSign = select(-1.0, 1.0, vTang >= 0.0);
             let partSpeed = clamp(abs(vTang) * 0.85 + vNormal * 0.45, 0.8, 4.2);
-            let vx = rockTang.x * tSign * partSpeed + rockOutH.x * (0.45 + vNormal * 0.45);
-            let vz = rockTang.y * tSign * partSpeed + rockOutH.y * (0.45 + vNormal * 0.45);
-            let upVel = clamp(0.55 + vNormal * 0.65, 0.45, 2.3);
-            let ampM = clamp((0.22 + 0.18 * hsCoast) * (0.72 + 0.35 * parting), 0.20, 0.82);
-            let widthM = clamp(2.0 + hsCoast * 1.10, 2.0, 4.8);
+            let vx = rockTang.x * tSign * partSpeed + rockOutH.x * (0.38 + vNormal * 0.38);
+            let vz = rockTang.y * tSign * partSpeed + rockOutH.y * (0.38 + vNormal * 0.38);
+            let upVel = clamp(0.50 + vNormal * 0.60, 0.40, 2.1);
+            let ampM = clamp((0.20 + 0.16 * hsCoast) * (0.72 + 0.35 * parting), 0.18, 0.72);
+            let widthM = clamp(1.8 + hsCoast * 0.95, 1.8, 4.2);
             // Encode tangential flow direction in dirScale.xy so the 3D rolling shoulder stretches along the rock flank!
             let flowDir = normalize(vec2f(vx, vz) + vec2f(1e-5, 0.0));
             spraySpawns[slot] = SweSpraySpawn(
-              vec4f(p.x, waterY + max(0.0, etaNew) + 0.04, p.y, clamp(baseImpact * 0.85, 0.22, 1.5)),
+              vec4f(hitP.x, waterY + max(0.0, etaNew), hitP.y, clamp(baseImpact * 0.85, 0.22, 1.5)),
               vec4f(vx, vz, upVel, 3.0),
               vec4f(flowDir.x, flowDir.y, ampM, widthM)
             );
@@ -723,7 +733,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
           let theta = psi - 0.85 * cos(psi);
           let lipHit = smoothstep(0.70, 0.98, cos(theta - 0.36));
           let curlEnergy = clamp((lipHit * plungeWin * 0.95 + surfBreak * 0.40) * exposure * clamp(hsCoast / 1.25, 0.22, 1.6), 0.0, 1.6);
-          if (curlEnergy > 0.32 && seed > 0.976) {
+          // Only emit delicate offshore wind-whipped lip spindrift on genuinely steep pitching beach crests (zero shallow confetti!)
+          if (curlEnergy > 0.56 && lipHit > 0.42 && seed > 0.986) {
             let slot = atomicAdd(&sprayCount, 1u);
             if (slot < ${SHALLOW_WATER_LIMITS.spraySpawns}u) {
               let cPhase = sqrt(SWE_G * clamp(hSmooth, 0.4, 3.8));

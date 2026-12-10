@@ -774,11 +774,12 @@ fn sprayLight(p: vec3f) -> vec3f {
   let lifeFracVal = o.data.y;
   let lifeFade = smoothstep(0.0, 0.14, lifeFracVal) * (1.0 - smoothstep(0.64, 1.0, lifeFracVal));
   let distFade = 1.0 - smoothstep(145.0, 245.0, dist);
-  // Soft silhouette melt on un-foamed glassy water prevents "outlined bubble" rings so glassy rolls blend seamlessly!
-  let rimMelt = smoothstep(0.0, 0.34, NdV + foamMask * 0.48);
+  // Soft silhouette + base water-surface melt prevents both bubble outlines AND sharp flat cut-offs on the ocean surface!
+  let rimMelt = smoothstep(0.0, 0.36, NdV + foamMask * 0.42);
+  let baseMelt = smoothstep(-0.96, -0.34, hit.localPos.y);
   let beerAlpha = 1.0 - exp(-mix(0.42, 2.25, hit.thickness) * mix(0.72, 1.68, foamMask));
   let optDens = clamp(max(beerAlpha, Fr * mix(0.36, 0.62, foamMask) + foamMask * 0.72), 0.18, 0.94);
-  let alpha = clamp(hit.cov * rimMelt * optDens * lifeFade * distFade * smoothstep(0.04, 0.28, o.data.x) * I.motion.y, 0.0, 0.94);
+  let alpha = clamp(hit.cov * rimMelt * baseMelt * optDens * lifeFade * distFade * smoothstep(0.04, 0.28, o.data.x) * I.motion.y, 0.0, 0.94);
   if (alpha <= 0.004) { return vec4f(0.0); }
   return vec4f(color * alpha, alpha);
 }

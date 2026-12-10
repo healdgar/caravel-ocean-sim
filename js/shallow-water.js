@@ -668,9 +668,8 @@ export async function createShallowWater({
 
   function encodeSprayUpdate(pass) {
     if (destroyed || !active) return;
-    pass.setPipeline(curlUpdatePipe);
-    pass.setBindGroup(0, curlUpdateGroup);
-    pass.dispatchWorkgroups(Math.ceil(SURF_CURL_COUNT / 64), 1, 1);
+    // Continuous breaking waves live natively on the 6.25cm 3D ocean mesh (OCEAN_VS + OCEAN_FS);
+    // SWE emitters feed crisp velocity-stretched ballistic water spray & rock-impact curtains only!
     pass.setPipeline(sprayUpdatePipe);
     pass.setBindGroup(0, sprayUpdateGroup);
     pass.dispatchWorkgroups(Math.ceil(SURF_SPRAY_COUNT / 64), 1, 1);
@@ -679,9 +678,6 @@ export async function createShallowWater({
 
   function drawSpray(pass) {
     if (destroyed || !active) return;
-    pass.setPipeline(curlRenderPipe);
-    pass.setBindGroup(0, curlRenderGroup);
-    pass.draw(SURF_CURL_VERTS, SURF_CURL_COUNT, 0, 0);
     pass.setPipeline(sprayRenderPipe);
     pass.setBindGroup(0, sprayRenderGroup);
     pass.draw(6, SURF_SPRAY_COUNT, 0, 0);

@@ -265,7 +265,13 @@ fn foamPattern(xz: vec2f, t: f32) -> f32 {
   // the rings of the rain's drops near the eye; beyond, its pitting rides the unresolved variance (F.waterCol.w)
   var sl = vec2f(s.x / jx, s.y / jz) + wakeSlope + rainRings(wp, rainWeather().z, F.reserved.w, length(ddxz) + length(ddyz));
   ${coast?'sl = coastalRefractSlope(xz, sl, cws) + cws.extraSlope;':''}
-  let nrm = normalize(vec3f(-sl.x, 1.0, -sl.y));
+  var nrm = normalize(vec3f(-sl.x, 1.0, -sl.y));
+  ${coast ? `// True 3D steep/curling normal on continuous plunging beach crests (tilts face toward vertical/overhanging lip!)
+  let beachCurlN = cws.curlPhase * (1.0 - cws.rockFactor);
+  if (beachCurlN > 0.01) {
+    let forwardN = vec3f(cws.shoreDir.x, 0.14, cws.shoreDir.y);
+    nrm = normalize(mix(nrm, normalize(forwardN), clamp(beachCurlN * 0.62, 0.0, 0.64)));
+  }` : ''}
   // specular anti-aliasing: slope variation across the pixel widens the lobe
   let dsx = dpdx(sl);
   let dsy = dpdy(sl);
@@ -388,7 +394,7 @@ ${OCEAN_HULL_MASK}
   // aged foam breaks into wind-aligned streaks; fresh crest foam stays dense
   let freshK = clamp(fwl.g * 2.0 + fresh, 0.0, 1.0);
   cover *= mix(mix(0.35,1.0,smoothstep(0.25,0.75,streak)), 1.0, freshK);
-  ${coast ? 'let shoreBreak = max(coastalBreakerFoam(xz, effHeight, sl, cws), sweCoastFoam * 0.68); cover = max(cover, shoreBreak * 0.88);' : ''}
+  ${coast ? 'let shoreBreak = max(coastalBreakerFoam(xz, effHeight, sl, cws), sweCoastFoam * 0.52); cover = max(cover, shoreBreak * 0.78);' : ''}
   // soft threshold: thin foam is a translucent film, dense foam is opaque white
   // dense foam has crisp edges, thin decaying foam a soft translucent margin
   let soft = 0.04 + 0.14 * (1.0 - clamp(cover, 0.0, 1.0));
@@ -401,7 +407,7 @@ ${OCEAN_HULL_MASK}
   // Keep inner rising bow shoulder glassy; concentrate frothy breaking foam along the outer overturning ridge!
   let bowCrestCell = smoothstep(0.26, 0.74, wkC.w * 0.85 + max(0.0, wkC.x - 0.14) * 0.90) * smoothstep(0.26, 0.78, pat * 0.60 + bub * 0.40);
   foamMask = max(foamMask, bowCrestCell * 0.80);
-  ${coast ? 'let shoreCell = smoothstep(0.18, 0.78, pat * 0.60 + bub * 0.40); foamMask = max(foamMask, shoreBreak * mix(shoreCell * 0.62, 0.28 + 0.72 * shoreCell, shoreBreak));' : ''}
+  ${coast ? 'let shoreCell = smoothstep(0.24, 0.82, pat * 0.56 + bub * 0.44); foamMask = max(foamMask, shoreBreak * shoreCell * (0.58 + 0.42 * shoreBreak));' : ''}
   // submerged bubbles brighten and tint the water just beneath foam
   body += F.sssCol.rgb * (waterSun * 0.05 + ambient * 0.35) * clamp(cover, 0.0, 1.0);
   body += vec3f(0.10, 0.32, 0.30) * skyUp * fwl.g * 0.35;
@@ -488,12 +494,13 @@ export function createOpticalOcean(coast='',depthFirst=true,surfaceWaves=false,c
     if (cSrc.a > 0.01) {
       let surfZ = dot(in.rel, normalize(F.camFwd.xyz));
       let cDepth = cSrc.a - surfZ;
-      ${coast ? `let collarWave = clamp(cws.rockImpact * 1.35 + cws.curlPhase * 0.42 + cws.breakFoam * 0.28, 0.0, 1.0);
-      let collarRange = mix(0.12, 1.15, clamp(cws.rockImpact * 1.15, 0.0, 1.0));
+      ${coast ? `let cliffPulse = cws.rockFactor * smoothstep(0.22, 0.72, cws.swellScale) * (0.28 + 0.72 * smoothstep(-0.12, 0.45, effHeight));
+      let collarWave = clamp(max(cws.rockImpact * 1.35 + cws.curlPhase * 0.42 + cws.breakFoam * 0.28, cliffPulse * 0.88), 0.0, 1.0);
+      let collarRange = mix(0.16, 1.45, clamp(max(cws.rockImpact * 1.15, cliffPulse), 0.0, 1.0));
       if (collarWave > 0.04 && cDepth > 0.005 && cDepth < collarRange) {
         let lap = 0.55 + 0.45 * sin(F.camPos.w * 2.5 + wp.x * 0.48 - wp.y * 0.38);
-        let collar = (1.0 - smoothstep(0.03, collarRange * 0.85, cDepth)) * smoothstep(0.24, 0.78, pat * 0.62 + bub * 0.38) * (0.72 + 0.28 * lap);
-        foamMask = max(foamMask, collar * collarWave * 0.90 * (1.0 - smoothstep(130.0, 190.0, dist)));
+        let collar = (1.0 - smoothstep(0.03, collarRange * 0.88, cDepth)) * smoothstep(0.20, 0.74, pat * 0.60 + bub * 0.40) * (0.72 + 0.28 * lap);
+        foamMask = max(foamMask, collar * collarWave * 0.92 * (1.0 - smoothstep(130.0, 190.0, dist)));
       }` : `if (cDepth > 0.005 && cDepth < 0.85) {
         let lap = 0.55 + 0.45 * sin(F.camPos.w * 2.2 + in.xz.x * 0.45 - in.xz.y * 0.35);
         let collar = (1.0 - smoothstep(0.06, 0.72, cDepth)) * (0.48 + 0.52 * smoothstep(0.24, 0.76, pat * 0.65 + bub * 0.35)) * (0.72 + 0.28 * lap);

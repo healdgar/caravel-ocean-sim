@@ -93,22 +93,23 @@ fn liquidChunkSDF(pIn: vec3f, seed: f32, tear: f32, boil: f32) -> vec2f {
   let c3 = vec3f(0.12 * sin(ph * 2.1), 0.26, -0.15 * cos(ph * 1.9));
   let c4 = vec3f(-0.16 * sin(ph * 1.5), 0.22, 0.20 * cos(ph * 2.3));
   let c5 = vec3f(0.24 * sin(ph * 2.7), -0.18, 0.24 * cos(ph * 1.4));
-  let shrink = mix(0.96, 0.68, tear);
+  let shrink = mix(0.96, 0.56, tear);
   let d0 = length(p - c0) - 0.35 * shrink;
   let d1 = length(p - c1) - 0.24 * shrink;
   let d2 = length(p - c2) - 0.23 * shrink;
   let d3 = length(p - c3) - 0.18 * shrink;
   let d4 = length(p - c4) - 0.16 * shrink;
   let d5 = length(p - c5) - 0.14 * shrink;
-  // Smooth continuous liquid union (k = 0.22) for glassy rolling water -> tight crevices (k = 0.09) for shattered chunks!
-  let kMain = mix(0.22, 0.10, tear);
-  let kSub = mix(0.18, 0.09, tear);
+  // Smooth continuous liquid union (k = 0.22) for glassy rolling water -> tight tattered crevices (k = 0.075) for tearing splash shreds!
+  let kMain = mix(0.22, 0.08, tear);
+  let kSub = mix(0.18, 0.075, tear);
   var baseD = liquidSmin(liquidSmin(d0, d1, kMain), liquidSmin(d2, d3, kSub), kSub);
   baseD = liquidSmin(baseD, liquidSmin(d4, d5, kSub), kSub);
   let boxGuard = smoothstep(0.97, 0.56, length(pIn));
   let turb = liquidTurb3(p, seed, boil);
-  // Low tear = sleek smooth glassy liquid curve; high tear = jagged tearing watery chunks & tendrils!
-  let disp = turb * mix(0.055, 0.31, tear) * boxGuard;
+  // Low tear = sleek smooth glassy liquid curve; high tear = perforated tearing liquid ligaments with open sky visible through holes!
+  let holeBias = max(0.0, tear - 0.48) * 0.22;
+  let disp = (turb - holeBias) * mix(0.055, 0.36, tear) * boxGuard;
   return vec2f(baseD - disp, turb);
 }
 

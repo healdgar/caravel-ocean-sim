@@ -332,7 +332,7 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
 
       const sampleRockWave = async (swellHs) => {
         swe.reset();
-        let flatSpawns = 0, partSpawns = 0, maxFlatUp = 0, maxPartUp = 0;
+        let flatSpawns = 0, partSpawns = 0, maxFlatUp = 0, maxPartUp = 0, maxOffshoreDist = 0;
         const cntRead = device.createBuffer({ size: 4, usage: B.MAP_READ | B.COPY_DST });
         const spRead = device.createBuffer({ size: 256 * 48, usage: B.MAP_READ | B.COPY_DST });
         // Sweep across a full wave period (~4.5 s at dt=1/16) so both flat-on crests and oblique prow flanks fire!
@@ -354,14 +354,20 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
             const arr = new Float32Array(spRead.getMappedRange().slice(0));
             cntRead.unmap(); spRead.unmap();
             for (let k = 0; k < n; k++) {
+              const wx = arr[k * 12 + 0], wz = arr[k * 12 + 2];
               const up = arr[k * 12 + 6], kind = arr[k * 12 + 7];
+              // Signed distance to exposed dry rock (signedLand = 0 on flat wall x=10 or oblique cheek)
+              const flatWall = wx - 10.0;
+              const cheekWall = (wx - 10.0) * 0.35 + (24.0 - Math.abs(wz)) * 0.94;
+              const signedLand = Math.abs(wz) < 16.0 ? flatWall : Math.min(flatWall, cheekWall);
+              if (kind > 1.5) maxOffshoreDist = Math.max(maxOffshoreDist, Math.max(0, -signedLand));
               if (kind > 1.5 && kind < 2.5) { flatSpawns++; maxFlatUp = Math.max(maxFlatUp, up); }
               else if (kind > 2.5) { partSpawns++; maxPartUp = Math.max(maxPartUp, up); }
             }
           }
         }
         cntRead.destroy(); spRead.destroy();
-        return { flatSpawns, partSpawns, maxFlatUp, maxPartUp };
+        return { flatSpawns, partSpawns, maxFlatUp, maxPartUp, maxOffshoreDist };
       };
       const rockSmallWave = await sampleRockWave(0.65);
       const rockBigWave = await sampleRockWave(2.8);
@@ -382,10 +388,11 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
     assert.ok(result.beach.maxSed > 0.20, `expected dragged sand/mud sediment load on exposed beach > 0.20, got ${result.beach.maxSed}`);
     assert.ok(result.beach.maxFoam > 0.30, `expected breaking beach foam > 0.30, got ${result.beach.maxFoam}`);
     assert.ok(result.beach.minFoam < 0.12, `expected clear glassy troughs between breaking crests (minFoam < 0.12), got ${result.beach.minFoam}`);
-    // Steep rocky cliff checks
+    // Steep rocky cliff checks (pulsed foam at contact, clear glossy troughs between waves — NEVER a flat white snowfield!)
     assert.ok(result.rocks.maxRock > 0.30, `expected steep rocky cliff clapotis impact > 0.30, got ${result.rocks.maxRock}`);
     assert.ok(result.rocks.maxHeave > 0.20, `expected vertical wave heave on rocky cliff > 0.20 m, got ${result.rocks.maxHeave}`);
-    assert.ok(result.rocks.maxFoam > 0.35, `expected crashing whitewater boil on rocky cliff > 0.35, got ${result.rocks.maxFoam}`);
+    assert.ok(result.rocks.maxFoam > 0.30, `expected crashing whitewater boil on rocky cliff > 0.30, got ${result.rocks.maxFoam}`);
+    assert.ok(result.rocks.minFoam < 0.14, `expected glossy clear water troughs between cliff waves (minFoam < 0.14), got ${result.rocks.minFoam}`);
     assert.ok(result.rocks.maxSed < 0.05, `expected clean rocky cliff boil without mud sediment (< 0.05), got ${result.rocks.maxSed}`);
     // Calm sheltered harbor & leeward sandbar checks (zero static white contour rings!)
     assert.ok(result.harbor.maxCurl < 0.02 && result.harbor.maxRock < 0.02 && result.harbor.maxSed < 0.02 && result.harbor.maxFoam < 0.02, `expected calm sheltered harbor, got ${JSON.stringify(result.harbor)}`);
@@ -402,6 +409,7 @@ test('coastal 3D curling breakers, rocky cliff clapotis, backwash sediment, and 
     assert.ok(result.rockBigWave.partSpawns > 0, `expected oblique rock-prow bow-parting waves (kind=3) in 2.8m swell, got ${JSON.stringify(result.rockBigWave)}`);
     assert.ok(result.rockBigWave.maxFlatUp > result.rockBigWave.maxPartUp * 1.35, `expected flat-on vertical rock shoot (${result.rockBigWave.maxFlatUp}) to shoot significantly higher than oblique rock-prow parting (${result.rockBigWave.maxPartUp})`);
     assert.ok(result.rockBigWave.maxFlatUp > result.rockSmallWave.maxFlatUp * 1.45, `expected vertical shoot speed to scale physically with wave height (0.65m=${result.rockSmallWave.maxFlatUp} vs 2.8m=${result.rockBigWave.maxFlatUp})`);
+    assert.ok(result.rockBigWave.maxOffshoreDist <= 2.5, `expected rock splashes anchored strictly AT the exposed rock waterline (<= 2.5 m), never detached out in open sea, got maxOffshoreDist=${result.rockBigWave.maxOffshoreDist} m`);
   } finally {
     await browser?.close();
     server.close();
