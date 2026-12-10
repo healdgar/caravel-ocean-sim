@@ -8,7 +8,7 @@ import {buildCityTypeGeometry} from '../js/coastal-world.js';
 import {BAKED_BOARDS} from '../js/board-model.js';
 import {oldWorldCountry,registerBakedBoard} from '../js/old-world.js';
 import {CITY_BLOCK_FLOATS} from '../js/old-world-city.js';
-import {CITY_BUILDING_TYPES,CITY_HOUSE_TYPES,CITY_TYPE,CITY_TYPED_FLOATS,CITY_TYPED_ROOF,cityFamilyOf,cityHouseType,cityTypeTarget,compileCityBuildingTypes} from '../js/old-world-buildings.js';
+import {CITY_BUILDING_TYPES,CITY_HOUSE_TYPES,CITY_TYPE,CITY_TYPES_PASSABLE,CITY_TYPED_FLOATS,CITY_TYPED_ROOF,cityFamilyOf,cityHouseType,cityTypeTarget,compileCityBuildingTypes} from '../js/old-world-buildings.js';
 import {createCityTargets,standCityBuildingMesh} from '../js/city-targets.js';
 import {applyBuildingFractureEvents,buildingFractureStateOf,buildingKindWithYaw,buildingReach,prepareBuildingFracture} from '../js/building-fracture.js';
 import {applyBuildingImpactDamage,buildingStruckFabric,classifyBuildingMaterial,sweepBuildingSegment} from '../js/gunnery-control.js';
@@ -184,7 +184,7 @@ test('a struck city building breaks up as a port building does, and is put back 
 test('whoever walks the city is told where its buildings stand: within their walls, not in the street beside',()=>{
   const targets=createCityTargets({city:plan,types:typeOf,port:freshPort()});
   let asked=0,streets=0;
-  const solid=[];for(let i=0;i<plan.typedCount;i++)if(plan.typedBlocks[i*2+1]>0)solid.push(i);
+  const solid=[];for(let i=0;i<plan.typedCount;i++){const tid=plan.typedTypes[i];if(plan.typedBlocks[i*2+1]>0&&!CITY_TYPES_PASSABLE.has(tid)&&cityFamilyOf(tid).key!=='GATE')solid.push(i);}
   for(let k=0;k<solid.length&&asked<40;k+=Math.max(1,Math.floor(solid.length/40))){
     const i=solid[k],t=record(i),source=types[plan.typedTypes[i]].source;asked++;
     // The middle of its floor is within it, however it is turned.

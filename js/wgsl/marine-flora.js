@@ -603,7 +603,11 @@ fn marineFloraShade(v: ContinuumVarying, front: bool) -> vec4f {
   let subDepth = max(0.0, seaY - world.y);
   let subMask = smoothstep(0.0, 0.22, subDepth);
   let exposedWet = smoothstep(-0.08, 0.14, world.y - seaY) * select(1.0, 0.0, isRigid);
-  let subTone = select(vec3f(0.56, 0.60, 0.44), vec3f(0.46, 0.43, 0.38), isRigid);
+  let camSub = smoothstep(0.04, -0.18, F.camPos.y - seaY);
+  let subToneAbove = select(vec3f(0.56, 0.60, 0.44), vec3f(0.46, 0.43, 0.38), isRigid);
+  // Above water, reefs read richly darker against pale turquoise sand; once the camera dives underwater,
+  // underwaterMedium already applies spectral attenuation & volume scatter, so avoid double-darkening flora.
+  let subTone = mix(subToneAbove, select(vec3f(0.84, 0.86, 0.72), vec3f(0.78, 0.76, 0.72), isRigid), camSub);
   let wetTone = mix(subTone, vec3f(0.36, 0.40, 0.22), exposedWet);
   let baseAlb = select(v.colour, mix(texLin, texLin * v.colour, 0.52), isCluster) * instTint * wetTone;
   // Deep canopy/branch & coral-crevice self-shadowing AO (roots, underside plates & inner branches hold rich dark shadow)
@@ -630,7 +634,7 @@ fn marineFloraShade(v: ContinuumVarying, front: bool) -> vec4f {
   let skyLight = textureSampleLevel(envCube, sampC, normalize(vec3f(n.x * 0.35, max(n.y, 0.32), n.z * 0.35)), 5.0).rgb;
   let airSkyFactor = mix(0.45, 0.96, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
   let uwZenith = pow(clamp(n.y, 0.0, 1.0), 1.45);
-  let uwSkyFactor = mix(0.07, 0.38, uwZenith);
+  let uwSkyFactor = mix(mix(0.07, 0.38, uwZenith), mix(0.22, 0.56, uwZenith), camSub);
   let skyFactor = mix(airSkyFactor, uwSkyFactor, subMask);
   let cavityBounce = vec3f(0.035, 0.055, 0.052) * (1.0 - max(n.y, 0.0)) * subMask;
   let ambient = (skyLight * skyFactor + cavityBounce) * ao;

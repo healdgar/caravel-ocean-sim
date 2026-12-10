@@ -262,7 +262,9 @@ export async function createBoardArmies({
     if (typeof groundAt === 'function') groundSampler = groundAt;
     const obstacles = Array.isArray(furniture) ? furniture : [];
     const hitSolid = (x, z, pad = 1.2) => {
-      if (!solids || typeof solids.near !== 'function') return false;
+      if (!solids) return false;
+      if (typeof solids === 'function' && solids(x, z, pad)) return true;
+      if (typeof solids.near !== 'function') return false;
       const near = solids.near(x, z, pad + 6);
       for (let i = 0; i < near.length; i++) {
         const b = near[i];
@@ -285,7 +287,7 @@ export async function createBoardArmies({
     };
     const pushClearOfObstacles = (x, z, pad = 2.2) => {
       let rx = x, rz = z;
-      for (let pass = 0; pass < 3; pass++) {
+      for (let pass = 0; pass < 4; pass++) {
         let hit = false;
         for (let i = 0; i < obstacles.length; i++) {
           const o = obstacles[i];
@@ -300,7 +302,14 @@ export async function createBoardArmies({
             hit = true;
           }
         }
-        if (solids && typeof solids.near === 'function') {
+        if (solids && typeof solids.hitAt === 'function') {
+          const sh = solids.hitAt(rx, rz, pad);
+          if (sh) {
+            rx += sh.nx * (sh.pen + 0.45);
+            rz += sh.nz * (sh.pen + 0.45);
+            hit = true;
+          }
+        } else if (solids && typeof solids.near === 'function') {
           const near = solids.near(rx, rz, pad + 6);
           for (let i = 0; i < near.length; i++) {
             const b = near[i];

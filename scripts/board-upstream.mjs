@@ -1106,6 +1106,45 @@ export const BOARD_UPSTREAM_PENDING = Object.freeze([
       '  }\n' +
       '  climateWeatherDay(w,si);\n',
   },
+  {
+    id: 'historical-street-hierarchy',
+    runtimeHook: 'applyHistoricalStreetWidths',
+    runtimeShim: 'applyHistoricalStreetWidths',
+    why: 'Sixteenth-century European cities did not run 7-18 m wide boulevards everywhere: main thoroughfares were 4.5-6 m wide, residential streets 2.6-3.8 m, and medieval closes/alleys 1.5-2.3 m with houses standing flush on the street edge rather than 0.8 m back. Normalising street half-widths by kind and tightening street frontage pad lets cities pack true historical housing density.',
+    unmirrored: 'streetFootprintOverlap default pad tightened from 0.8 to 0.38 m for newly laid urban lots; runtime.js mirrors streetHalfWidthOf byte-for-byte and applies it live when exporting/normalising settlement streets.',
+    find: 'function streetFootprintOverlap(f,g,pad=0.8){ // segment against the road-width-expanded, rotated building footprint',
+    replace:
+      'function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: narrower thoroughfares, tight residential lanes and medieval alleys/closes\n' +
+      '  const h=Number.isFinite(hw)&&hw>0?hw:1.8;\n' +
+      "  if(kind==='mstreet')return Math.min(h,isCap?5.0:4.0);\n" +
+      "  if(kind==='road')return Math.min(h,isCap?2.85:2.65);\n" +
+      "  if(kind==='grid'||kind==='street')return Math.min(h,isCap?2.35:2.15);\n" +
+      "  if(kind==='wallst')return Math.min(h,2.25);\n" +
+      "  if(kind==='quay')return Math.min(h,2.95);\n" +
+      "  if(kind==='alley')return Math.max(0.75,Math.min(h*0.70,1.05));\n" +
+      "  if(kind==='lane')return h>=2.0?Math.max(1.30,Math.min(h*0.62,1.85)):Math.max(0.85,Math.min(h*0.74,1.15));\n" +
+      '  return Math.max(0.75,Math.min(h,2.6));\n' +
+      '}\n' +
+      'function streetFootprintOverlap(f,g,pad=0.38){ // segment against the road-width-expanded, rotated building footprint',
+  },
+  {
+    id: 'historical-lane-density',
+    runtimeHook: 'applyHistoricalStreetWidths',
+    runtimeShim: 'applyHistoricalStreetWidths',
+    why: 'Tighten founding street half-widths (HW/RHW), side-lane widths, and alley spacing so newly founded settlements form dense 1550 street grids and narrow closes instead of wide modern road corridors.',
+    unmirrored: 'Founding-time layoutSettlement constants (HW/RHW, addStreet normalisation, close spacing crowd(26,16)/crowd(11,8), close half-width 0.95 m, burgher setback 0.4 m); runtime.js runs applyHistoricalStreetWidths on already-frozen saves.',
+    find: ':isCap?3.4:isTown?3:2.4,RHW=saved?saved.RHW:isVil?3.2:4;',
+    replace: ':isCap?2.45:isTown?2.15:1.8,RHW=saved?saved.RHW:isVil?2.4:2.85;',
+  },
+  {
+    id: 'historical-alley-spacing',
+    runtimeHook: 'applyHistoricalStreetWidths',
+    runtimeShim: 'applyHistoricalStreetWidths',
+    why: 'Narrow organic urban side lanes (0.66 * HW instead of 0.78 * HW) so residential cross-lanes stay authentically narrow and allow higher 1550 housing density.',
+    unmirrored: 'Founding-time organic lane width factor inside layoutSettlement; runtime.js runs applyHistoricalStreetWidths on already-frozen saves.',
+    find: '      const side=rr()<0.5?1:-1,hd=Math.atan2(o.tz,o.tx)+side*Math.PI/2+(rr()-0.5)*0.5,len=40+rr()*120,hw=HW*0.78;',
+    replace: '      const side=rr()<0.5?1:-1,hd=Math.atan2(o.tz,o.tx)+side*Math.PI/2+(rr()-0.5)*0.5,len=36+rr()*110,hw=HW*0.66;',
+  },
 ]);
 
 // Complete upstream copy-back set (applied + staged) for upstreaming into Castle and Commons.

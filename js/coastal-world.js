@@ -6242,6 +6242,8 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
     port.riverCut = country.riverCut ?? null;
   }
   const cityPlan = country?.plan ?? null;
+  const builtCity = oldWorldCityOf(cityPlan);
+  if (port) port.city = builtCity;
   // A founded country names who mans its seat; the port's forts are manned from that roll.
   if (country?.watch) port.watch = country.watch;
   // The forts, batteries and watchtowers of its board, as built: their guns and posts are manned from its watch.
@@ -6286,7 +6288,7 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
     mesh,
     beaches,
     port,
-    city: oldWorldCityOf(cityPlan),
+    city: builtCity,
     // Where Castle and Commons' model founded this coast: what the GPU stamps onto the ground's colours.
     board: country?.board ?? null,
     inlandWater: country?.inlandWater ?? null,

@@ -2683,6 +2683,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     }else{
       proceduralPack.board=upgradedPack.board??null;
       proceduralPack.city=upgradedPack.city??null;
+      if(upgradedPack.port)upgradedPack.port.city=upgradedPack.city??null;
+      if(proceduralPack.port)proceduralPack.port.city=proceduralPack.city??null;
       // The city is laid out again on the new ground, whole; what was shot down is put back from the record.
       portDamage?.capture(proceduralPack?.port);
       cityStruckIndices.clear();cityHitIndices.clear();
@@ -2891,8 +2893,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     // Capture current building & prop damage before board fabric replacement mutates portObj.props or destroys fractures.
     portDamage?.capture(portObj);
     device.queue.writeTexture({texture:elevation},heights,{bytesPerRow:activeRegion.size*4},[activeRegion.size,activeRegion.size]);
+    const nextBaseCity=oldWorldCityOf(country.plan);
     if(portObj){
       portObj._resolvedCountry=country;
+      portObj.city=nextBaseCity;
       portObj.country={
         board:country.board??null,
         places:country.places??null,
@@ -2926,7 +2930,6 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       }
       rebindNearTownField(portObj.streets);
     }
-    const nextBaseCity=oldWorldCityOf(country.plan);
     proceduralPack.board=country.board??null;
     proceduralPack.inlandWater=country.inlandWater??null;
     proceduralPack.city=nextBaseCity;

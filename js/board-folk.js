@@ -6,7 +6,7 @@
 // age, calling, what it is about and where it lives, so that whoever is seen can be asked after by name.
 import {
   ROUTE_STEP_M, WALKER_VENDOR_FLAG, WALKER_WORDS, buildMarketVendorSeeds,
-  detourPolylineAroundFurniture, furnitureObstacleHitAt, packRouteHalfWidthSlope, prepareFurnitureObstacles,
+  detourPolylineAroundFurniture, detourPolylineAroundSolids, furnitureObstacleHitAt, packRouteHalfWidthSlope, prepareFurnitureObstacles,
 } from './town-streets.js';
 import { buildStreetMountSeeds, STREET_MOUNT_FLAG } from './herds.js';
 
@@ -56,8 +56,8 @@ export function isMountedSoul(person, { indigenous = false, crowdCount = 0, rout
 // some run through them: where `blocked(x, z)` says a point stands in one, the way is walked only along its
 // longest stretch in the open, and whoever takes it goes in at that building's wall. Returns the samples (none for
 // a way too short to walk), whether they begin at the door, and whether they reach the far end.
-const LATERAL_PROBE_STRIDE = 4; // 4 * 1.25 m = 5.0 m between full cross-street probes (endpoints & deck/bridge transitions exact)
-const LATERAL_DISTS = Object.freeze([0.75, 1.20, 1.65, 2.10, 2.50]);
+const LATERAL_PROBE_STRIDE = 4; // 4 * 1.25 m = 5.0 m when no city walls; exact per-sample when city buildings are present
+const LATERAL_DISTS = Object.freeze([0.30, 0.60, 0.95, 1.35, 1.85, 2.50, 3.40, 4.50]);
 
 function isWaterBlockedPoint(wx, wz, wy, inlandWaterAt) {
   if (!Number.isFinite(wy) || wy < 0.25) return true;
@@ -73,38 +73,63 @@ function isWaterBlockedPoint(wx, wz, wy, inlandWaterAt) {
   return false;
 }
 
-function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = null, inlandWaterAt = null, { furniturePrep = null, personId = 0, obstacleMargin = 0.72 } = {}) {
+function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = null, inlandWaterAt = null, { furniturePrep = null, personId = 0, obstacleMargin = 0.72, solidsExtraMargin = 0 } = {}) {
   const samples = [];
+  const hasCitySolids = Boolean(blocked?.hasCity);
+  const sEx = hasCitySolids && solidsExtraMargin > 0 ? solidsExtraMargin : 0;
+  const hitSolid = (wx, wz) => Boolean(blocked?.(wx, wz, sEx));
+  const solidsId = blocked?.id ?? 0;
   let workRoute = route;
-  if (furniturePrep && route.length >= 4) {
-    const rawPts = [];
-    for (let k = 0; k < route.length; k += 2) rawPts.push([origin.x + route[k], origin.z + route[k + 1]]);
-    const detoured = detourPolylineAroundFurniture(rawPts, furniturePrep, {
-      margin: obstacleMargin,
-      trimTermini: false,
-      reanchorTermini: true,
-      staggerSeed: folkRoll(personId, 47),
-      isWetOrBlocked: (wx, wz) => {
-        if (blocked?.(wx, wz)) return true;
-        if (bridgeAt?.(wx, wz)) return false;
-        const wy = heightAt(wx, wz);
-        if (onDeckAt?.(wx, wz)) return !Number.isFinite(wy) || wy < 0.25;
-        return isWaterBlockedPoint(wx, wz, wy, inlandWaterAt);
-      },
-      preservePoint: bridgeAt ? (wx, wz) => Boolean(bridgeAt(wx, wz)) : null,
-    });
-    if (detoured && detoured !== rawPts && detoured.length >= 2) {
-      workRoute = new Array(detoured.length * 2);
-      for (let k = 0; k < detoured.length; k++) {
-        workRoute[k * 2] = detoured[k][0] - origin.x;
-        workRoute[k * 2 + 1] = detoured[k][1] - origin.z;
+  if ((hasCitySolids || furniturePrep) && route.length >= 4) {
+    let workPts = [];
+    for (let k = 0; k < route.length; k += 2) workPts.push([origin.x + route[k], origin.z + route[k + 1]]);
+    const preserveBridge = bridgeAt ? (wx, wz) => Boolean(bridgeAt(wx, wz)) : null;
+    const wetOnly = (wx, wz) => {
+      if (bridgeAt?.(wx, wz)) return false;
+      const wy = heightAt(wx, wz);
+      if (onDeckAt?.(wx, wz)) return !Number.isFinite(wy) || wy < 0.25;
+      return isWaterBlockedPoint(wx, wz, wy, inlandWaterAt);
+    };
+    const origPts = workPts;
+    if (hasCitySolids) {
+      workPts = detourPolylineAroundSolids(workPts, blocked, {
+        extraMargin: sEx,
+        isWetOrBlocked: (wx, wz) => {
+          if (furniturePrep && furnitureObstacleHitAt(furniturePrep, wx, wz, Math.max(0.35, obstacleMargin * 0.65))) return true;
+          return wetOnly(wx, wz);
+        },
+        preservePoint: preserveBridge,
+        trimTermini: false,
+        exitTermini: true,
+        cellM: 1.5,
+        padM: 32,
+      });
+    }
+    if (furniturePrep && workPts.length >= 2) {
+      workPts = detourPolylineAroundFurniture(workPts, furniturePrep, {
+        margin: obstacleMargin,
+        trimTermini: false,
+        reanchorTermini: true,
+        staggerSeed: folkRoll(personId, 47),
+        isWetOrBlocked: (wx, wz) => {
+          if (hitSolid(wx, wz)) return true;
+          return wetOnly(wx, wz);
+        },
+        preservePoint: preserveBridge,
+      });
+    }
+    if (workPts && workPts !== origPts && workPts.length >= 2) {
+      workRoute = new Array(workPts.length * 2);
+      for (let k = 0; k < workPts.length; k++) {
+        workRoute[k * 2] = workPts[k][0] - origin.x;
+        workRoute[k * 2 + 1] = workPts[k][1] - origin.z;
       }
     }
   }
   let length = 0;
   for (let k = 2; k < workRoute.length; k += 2) length += Math.hypot(workRoute[k] - workRoute[k - 2], workRoute[k + 1] - workRoute[k - 1]);
   const walked = Math.min(length, FOLK_WAY_MOST_M), count = Math.floor(walked / ROUTE_STEP_M) + 1;
-  if (count < 3) return { route, samples, fromDoor: true, whole: length <= FOLK_WAY_MOST_M, cut: false, furnId: furniturePrep?.id ?? 0 };
+  if (count < 3) return { route, samples, fromDoor: true, whole: length <= FOLK_WAY_MOST_M, cut: false, furnId: furniturePrep?.id ?? 0, solidsId };
   const points = new Float64Array(count * 2);
   const rawYs = new Float64Array(count);
   const rawDecks = new Uint8Array(count);
@@ -136,7 +161,12 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     }
     points[i * 2] = x;
     points[i * 2 + 1] = z;
-    let ptBlocked = Boolean(blocked?.(x, z));
+    let ptBlocked = !br && (hitSolid(x, z) || Boolean(furniturePrep && furnitureObstacleHitAt(furniturePrep, x, z, 0.22)));
+    if (!ptBlocked && !br && i > run && hasCitySolids) {
+      // Guard midpoints between consecutive 1.25 m samples so no step bridges across a sharp wall corner.
+      const mx = 0.5 * (points[(i - 1) * 2] + x), mz = 0.5 * (points[(i - 1) * 2 + 1] + z);
+      if (!bridgeAt?.(mx, mz) && (hitSolid(mx, mz) || Boolean(furniturePrep && furnitureObstacleHitAt(furniturePrep, mx, mz, 0.22)))) ptBlocked = true;
+    }
     let y0 = NaN;
     let dFlag = 0;
     if (!ptBlocked) {
@@ -155,7 +185,7 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     rawDecks[i] = dFlag;
     if (ptBlocked) run = i + 1; else if (i - run > to - from) { from = run; to = i; }
   }
-  if (to - from < 2) return { route, samples, fromDoor: false, whole: false, cut: true };
+  if (to - from < 2) return { route, samples, fromDoor: false, whole: false, cut: true, furnId: furniturePrep?.id ?? 0, solidsId };
   const nWalk = to - from + 1;
   const ys = new Float64Array(nWalk);
   const deckFlags = onDeckAt || bridgesAt ? new Uint8Array(nWalk) : null;
@@ -165,8 +195,55 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     if (deckFlags) deckFlags[k] = rawDecks[idx];
   }
   const hasBlocked = typeof blocked === 'function' || typeof inlandWaterAt === 'function' || Boolean(furniturePrep);
+  // Gently center off-deck city samples away from hugging one facade when the opposite side of the street is open.
+  if (hasCitySolids && nWalk >= 4) {
+    const shiftX = new Float64Array(nWalk);
+    const shiftZ = new Float64Array(nWalk);
+    for (let k = 1; k < nWalk - 1; k++) {
+      if (deckFlags && deckFlags[k] !== 0) continue;
+      const idx = from + k;
+      const x = points[idx * 2], z = points[idx * 2 + 1], y0 = ys[k];
+      const i0 = Math.max(from, idx - 2), i1 = Math.min(to, idx + 2);
+      const dx = points[i1 * 2] - points[i0 * 2], dz = points[i1 * 2 + 1] - points[i0 * 2 + 1];
+      const len = Math.hypot(dx, dz) || 1;
+      const rx = dz / len, rz = -dx / len;
+      const wallDist = (sign) => {
+        for (const d of [0.35, 0.70, 1.15, 1.65, 2.20]) {
+          const px = x + rx * sign * d, pz = z + rz * sign * d;
+          if (hitSolid(px, pz) || (furniturePrep && furnitureObstacleHitAt(furniturePrep, px, pz, 0.32))) return d - 0.35;
+          const py = heightAt(px, pz);
+          if (isWaterBlockedPoint(px, pz, py, inlandWaterAt) || Math.abs(py - y0) > 0.70) return d - 0.35;
+        }
+        return 2.20;
+      };
+      const cPos = wallDist(1), cNeg = wallDist(-1);
+      if (Math.min(cPos, cNeg) < 0.55 && Math.abs(cPos - cNeg) > 0.45) {
+        const move = Math.max(-0.65, Math.min(0.65, (cPos - cNeg) * 0.42));
+        shiftX[k] = rx * move;
+        shiftZ[k] = rz * move;
+      }
+    }
+    for (let k = 1; k < nWalk - 1; k++) {
+      const sx = 0.5 * shiftX[k] + 0.25 * (shiftX[k - 1] + shiftX[k + 1]);
+      const sz = 0.5 * shiftZ[k] + 0.25 * (shiftZ[k - 1] + shiftZ[k + 1]);
+      if (sx * sx + sz * sz < 1e-4) continue;
+      const idx = from + k;
+      const nx = points[idx * 2] + sx, nz = points[idx * 2 + 1] + sz;
+      if (hitSolid(nx, nz) || (furniturePrep && furnitureObstacleHitAt(furniturePrep, nx, nz, 0.32))) continue;
+      const ny = heightAt(nx, nz);
+      if (isWaterBlockedPoint(nx, nz, ny, inlandWaterAt) || Math.abs(ny - ys[k]) > 0.65) continue;
+      const px = points[(idx - 1) * 2], pz = points[(idx - 1) * 2 + 1];
+      const qx = points[(idx + 1) * 2], qz = points[(idx + 1) * 2 + 1];
+      if (hitSolid(0.5 * (px + nx), 0.5 * (pz + nz)) || hitSolid(0.5 * (nx + qx), 0.5 * (nz + qz))) continue;
+      points[idx * 2] = nx;
+      points[idx * 2 + 1] = nz;
+      ys[k] = ny;
+    }
+  }
   // Measure real walkable lateral half-width AND cross-street terrain slope so villagers & street mounts
-  // stand flush on sloped hillside cobblestones even when offset laterally from the street centerline.
+  // stand flush on sloped hillside cobblestones and never steer laterally into flanking building walls.
+  const maxHalfW = hasCitySolids ? 4.50 : 2.25;
+  const wallInset = hasCitySolids ? 0.14 : 0.22;
   const measureLateral = (k) => {
     const idx = from + k, y0 = ys[k];
     const dFlag = deckFlags ? deckFlags[k] : 0;
@@ -182,11 +259,12 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     const len = Math.hypot(dx, dz) || 1;
     const rx = dz / len, rz = -dx / len;
     const probeSide = (sign) => {
-      let clear = FOLK_LANE_M, sampleD = 0, sampleY = y0, waterNear = false;
+      let clear = 0, sampleD = 0, sampleY = y0, waterNear = false;
       for (let d = 0; d < LATERAL_DISTS.length; d++) {
         const dist = LATERAL_DISTS[d];
+        if (!hasCitySolids && dist > 2.55) break;
         const px = x + rx * sign * dist, pz = z + rz * sign * dist;
-        if (blocked?.(px, pz) || (furniturePrep && furnitureObstacleHitAt(furniturePrep, px, pz, 0.28))) break;
+        if (hitSolid(px, pz) || (furniturePrep && furnitureObstacleHitAt(furniturePrep, px, pz, 0.62))) break;
         const py = heightAt(px, pz);
         if (!onDeck && isWaterBlockedPoint(px, pz, py, inlandWaterAt)) {
           if (d === 0) waterNear = true;
@@ -196,19 +274,20 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
           if (d === 0 && (!Number.isFinite(py) || py < 0.25)) waterNear = true;
           break;
         }
-        clear = dist - 0.25;
+        clear = Math.max(0, dist - wallInset);
         sampleD = dist;
         sampleY = py;
       }
-      if (waterNear && sampleD === 0) clear = 0.15;
+      if (waterNear && sampleD === 0) clear = Math.min(clear, 0.12);
       return { clear, sampleD, sampleY };
     };
     const pos = probeSide(1), neg = probeSide(-1);
-    const hw = Math.max(0.15, Math.min(2.25, Math.min(pos.clear, neg.clear)));
+    const minHw = hasCitySolids ? 0.0 : 0.15;
+    const hw = Math.max(minHw, Math.min(maxHalfW, Math.min(pos.clear, neg.clear)));
     // Rigid stone quays, piers, and bridges are flat architectural decks (zero cross-slope, zero terrain ground-lift).
-    if (onDeck) return { hw: Math.max(FOLK_LANE_M, hw), slope: 0, onDeck: true };
+    if (onDeck) return { hw: Math.max(hasCitySolids ? 0.15 : FOLK_LANE_M, hw), slope: 0, onDeck: true };
     // Measure cross-street slope right at the walker's actual walkable half-width so curbs/terraces beyond hw never skew footing.
-    const probeD = Math.min(hw, 1.65);
+    const probeD = Math.min(Math.max(hw, 0.35), 1.65);
     const pxPos = x + rx * probeD, pzPos = z + rz * probeD;
     const pxNeg = x - rx * probeD, pzNeg = z - rz * probeD;
     const yPos = heightAt(pxPos, pzPos);
@@ -220,13 +299,93 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
       : (pos.sampleD + neg.sampleD > 0.2 ? (pos.sampleY - neg.sampleY) / (pos.sampleD + neg.sampleD) : 0);
     return { hw, slope, onDeck: false };
   };
-  // Sample lateral clearance/slope at anchor points every LATERAL_PROBE_STRIDE steps (plus endpoints & any
-  // bridge/deck transitions) and linearly interpolate in between — ~4x fewer probes with exact deck/bridge edges.
+  // Sample exact wall-to-wall clearance per sample when city buildings are present (with Lipschitz funnel taper
+  // and exact GPU midpoint chord verification so neither vertices nor interpolated segments ever clip a corner),
+  // or every LATERAL_PROBE_STRIDE steps on open non-city routes.
   if (!hasBlocked) {
     for (let k = 0; k < nWalk; k++) {
       const idx = from + k;
       const lat = measureLateral(k);
       samples.push(points[idx * 2], ys[k], points[idx * 2 + 1], packRouteHalfWidthSlope(lat.hw, lat.slope, lat.onDeck));
+    }
+  } else if (hasCitySolids) {
+    const hws = new Float32Array(nWalk);
+    const slopes = new Float32Array(nWalk);
+    const onDecks = new Uint8Array(nWalk);
+    for (let k = 0; k < nWalk; k++) {
+      const lat = measureLateral(k);
+      hws[k] = lat.hw;
+      slopes[k] = lat.slope;
+      onDecks[k] = lat.onDeck ? 1 : 0;
+    }
+    // 1. Lipschitz corridor taper: smoothly funnel walkers inward before narrow alleys, corners, and gate piers.
+    const TAPER_PER_STEP = 0.42;
+    for (let k = 1; k < nWalk; k++) {
+      const lim = hws[k - 1] + TAPER_PER_STEP;
+      if (hws[k] > lim) hws[k] = lim;
+    }
+    for (let k = nWalk - 2; k >= 0; k--) {
+      const lim = hws[k + 1] + TAPER_PER_STEP;
+      if (hws[k] > lim) hws[k] = lim;
+    }
+    // 2. Exact GPU wayHeading verification at every sample AND interpolated midpoint (frac = 0.5):
+    // shrinks local hw cleanly whenever a sharp turn rotates the perpendicular across a nearby building corner.
+    const hitSolidOrFurn = (px, pz) => hitSolid(px, pz) || Boolean(furniturePrep && furnitureObstacleHitAt(furniturePrep, px, pz, 0.62));
+    const clampClearAt = (px, pz, rx, rz, curHw) => {
+      if (curHw <= 0.01) return curHw;
+      let clear = 0;
+      const step = 0.20;
+      for (let d = step; ; d += step) {
+        const probe = Math.min(d, curHw);
+        if (hitSolidOrFurn(px + rx * probe, pz + rz * probe) || hitSolidOrFurn(px - rx * probe, pz - rz * probe)) {
+          return Math.max(0, clear - 0.04);
+        }
+        clear = probe;
+        if (probe >= curHw - 1e-4) break;
+      }
+      return curHw;
+    };
+    const lastIdx = to;
+    for (let k = 0; k < nWalk; k++) {
+      const idx = from + k;
+      const onBridgeK = onDecks[k] && deckFlags?.[k] === 2;
+      const i0 = Math.max(from, idx - 2), i1 = Math.min(lastIdx, idx + 3);
+      const dx0 = points[i1 * 2] - points[i0 * 2], dz0 = points[i1 * 2 + 1] - points[i0 * 2 + 1];
+      const l0 = Math.hypot(dx0, dz0) || 1;
+      const rx0 = dz0 / l0, rz0 = -dx0 / l0;
+      if (!onBridgeK) {
+        const safe0 = clampClearAt(points[idx * 2], points[idx * 2 + 1], rx0, rz0, hws[k]);
+        if (safe0 < hws[k]) hws[k] = safe0;
+      }
+      if (k + 1 < nWalk && !(onBridgeK && onDecks[k + 1] && deckFlags?.[k + 1] === 2)) {
+        let mhw = 0.5 * (hws[k] + hws[k + 1]);
+        if (mhw > 0.02) {
+          const mx = 0.5 * (points[idx * 2] + points[(idx + 1) * 2]);
+          const mz = 0.5 * (points[idx * 2 + 1] + points[(idx + 1) * 2 + 1]);
+          // Check both the exact GPU wayHeading at idx (k-2..k+3), averaged chord (k-2..k+4), and compact chord (k-1..k+2).
+          let safeM = clampClearAt(mx, mz, rx0, rz0, mhw);
+          if (safeM > 0.02) {
+            const j0 = Math.max(from, idx - 1), j1 = Math.min(lastIdx, idx + 4);
+            const dx1 = points[j1 * 2] - points[j0 * 2], dz1 = points[j1 * 2 + 1] - points[j0 * 2 + 1];
+            const mdx = 0.5 * (dx0 + dx1), mdz = 0.5 * (dz0 + dz1), ml = Math.hypot(mdx, mdz) || 1;
+            safeM = Math.min(safeM, clampClearAt(mx, mz, mdz / ml, -mdx / ml, safeM));
+          }
+          if (safeM > 0.02) {
+            const c0 = Math.max(from, idx - 1), c1 = Math.min(lastIdx, idx + 2);
+            const cdx = points[c1 * 2] - points[c0 * 2], cdz = points[c1 * 2 + 1] - points[c0 * 2 + 1];
+            const cl = Math.hypot(cdx, cdz) || 1;
+            safeM = Math.min(safeM, clampClearAt(mx, mz, cdz / cl, -cdx / cl, safeM));
+          }
+          if (safeM < mhw) {
+            if (hws[k] > safeM) hws[k] = safeM;
+            if (hws[k + 1] > safeM) hws[k + 1] = safeM;
+          }
+        }
+      }
+    }
+    for (let k = 0; k < nWalk; k++) {
+      const idx = from + k;
+      samples.push(points[idx * 2], ys[k], points[idx * 2 + 1], packRouteHalfWidthSlope(hws[k], slopes[k], onDecks[k] !== 0));
     }
   } else {
     let anchorK = 0;
@@ -274,7 +433,7 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
       samples.push(points[idx * 2], ys[k], points[idx * 2 + 1], packRouteHalfWidthSlope(lat.hw, lat.slope, lat.onDeck));
     }
   }
-  return { route, samples, fromDoor: from === 0, whole: to === count - 1 && length <= FOLK_WAY_MOST_M, cut: from > 0 || to < count - 1, furnId: furniturePrep?.id ?? 0 };
+  return { route, samples, fromDoor: from === 0, whole: to === count - 1 && length <= FOLK_WAY_MOST_M, cut: from > 0 || to < count - 1, furnId: furniturePrep?.id ?? 0, solidsId };
 }
 const sameWay = (a, b) => a.length === b.length && a.every((v, k) => v === b[k]);
 
@@ -306,12 +465,24 @@ function prepareFolkState({ plan: asked, origin, heightAt, base = null, kept = n
 function stepFolkPerson(state, person) {
   const before = state.kept?.get(person.id);
   const wantFurnId = state.furniturePrep?.id ?? 0;
-  const way = before && (before.furnId ?? 0) === wantFurnId && sameWay(before.route, person.route)
+  const wantSolidsId = state.blocked?.id ?? 0;
+  let estLen = 0;
+  for (let k = 2; k < person.route.length; k += 2) {
+    estLen += Math.hypot(person.route[k] - person.route[k - 2], person.route[k + 1] - person.route[k - 1]);
+  }
+  const willMount = isMountedSoul(person, {
+    indigenous: state.isIndigenous,
+    crowdCount: state.plan.people.length + state.own,
+    routeMetres: Math.min(estLen, FOLK_WAY_MOST_M),
+    onPier: false,
+  });
+  const way = before && (before.furnId ?? 0) === wantFurnId && (before.solidsId ?? 0) === wantSolidsId && sameWay(before.route, person.route)
     ? before
     : folkWay(person.route, state.origin, state.heightAt, state.blocked, state.onDeckAt, state.bridgeAt, state.inlandWaterAt, {
         furniturePrep: state.furniturePrep,
         personId: person.id ?? 0,
-        obstacleMargin: person.mounted ? 1.35 : 1.05,
+        obstacleMargin: willMount ? 1.35 : 1.05,
+        solidsExtraMargin: willMount ? 0.25 : 0,
       });
   state.taken?.set(person.id, way);
   const first = state.samples.length / 4, count = way.samples.length / 4;

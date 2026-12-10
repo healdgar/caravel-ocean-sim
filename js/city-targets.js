@@ -9,7 +9,10 @@
 // Nothing here runs unless a shot is in the air or being aimed, and then only for the buildings on its line.
 import { noteBuildingMesh } from './building-fracture.js';
 import { portWorkOfPiece } from './fort-plan.js';
-import { CITY_BUILDING_TYPES, CITY_TYPED_FLOATS, CITY_TYPES_BRIDGES, CITY_TYPES_SLIGHT, CITY_TYPES_STONE_SLIGHT, cityTypeTarget } from './old-world-buildings.js';
+import {
+  CITY_BUILDING_TYPES, CITY_TYPED_FLOATS, CITY_TYPES_PASSABLE, CITY_TYPES_SLIGHT,
+  CITY_TYPES_STONE_SLIGHT, cityTypeGroundSolids, cityTypeTarget, pointInGroundSolid,
+} from './old-world-buildings.js';
 
 const CITY_TARGET_CELL_M = 32;
 // How far a type's builder may stand anything past its plot (a church's towers beside its nave, eaves, a portal).
@@ -170,19 +173,25 @@ export function createCityTargets({ city, types, port, onStruck = null }) {
 
   return {
     count,
-    // Whether a point of the ground stands within one of the city's buildings, or within `margin` (a metre at most)
-    // of its walls: for whoever walks its streets.
+    // Whether a point of the ground stands within one of the city's solid buildings, or within `margin`
+    // of its ground-level walls: for whoever walks its streets. Leaves gate archways and walkable decks open.
     inside(x, z, margin = 0.35) {
       if (!count) return false;
       if (!grid) layOut();
       const list = grid.get(cellKey(Math.floor(x / CITY_TARGET_CELL_M), Math.floor(z / CITY_TARGET_CELL_M)));
       if (!list) return false;
       for (const index of list) {
-        if (CITY_TYPES_BRIDGES.has(kinds[index]) || CITY_TYPES_SLIGHT.has(kinds[index])) continue;
-        const o = index * F, dx = x - typed[o], dz = z - typed[o + 2], T = CITY_BUILDING_TYPES[kinds[index]];
-        if (Math.hypot(dx, dz) > Math.hypot(T.width, T.length) / 2 + CITY_TARGET_REACH_M + margin) continue;
-        const source = typeOf(index).source, c = turns[index * 2], s = turns[index * 2 + 1], lx = dx * c - dz * s, lz = dx * s + dz * c;
-        if (lx >= source.min[0] - margin && lx <= source.max[0] + margin && lz >= source.min[2] - margin && lz <= source.max[2] + margin) return true;
+        const typeId = kinds[index];
+        if (CITY_TYPES_PASSABLE.has(typeId)) continue;
+        const solid = cityTypeGroundSolids(typeId);
+        if (!solid.shapes.length) continue;
+        const o = index * F, dx = x - typed[o], dz = z - typed[o + 2];
+        const rLim = solid.reach + margin;
+        if (dx * dx + dz * dz > rLim * rLim) continue;
+        const c = turns[index * 2], s = turns[index * 2 + 1], lx = dx * c - dz * s, lz = dx * s + dz * c;
+        for (let k = 0; k < solid.shapes.length; k++) {
+          if (pointInGroundSolid(solid.shapes[k], lx, lz, margin)) return true;
+        }
       }
       return false;
     },

@@ -239,13 +239,13 @@ export function boardStampTables(board) {
       }
     }
   }
-  for (const road of board.roads) line(road, 3.4, BOARD_ROAD_TINT, 1);
-  for (let k = 0; k < board.lanes.length; k += 4) way(ox + board.lanes[k], oz + board.lanes[k + 1], ox + board.lanes[k + 2], oz + board.lanes[k + 3], 1.15, BOARD_LANE_TINT);
+  for (const road of board.roads) line(road, 2.25, BOARD_ROAD_TINT, 1);
+  for (let k = 0; k < board.lanes.length; k += 4) way(ox + board.lanes[k], oz + board.lanes[k + 1], ox + board.lanes[k + 2], oz + board.lanes[k + 3], 0.85, BOARD_LANE_TINT);
   for (const street of board.streets) {
     const isRoad = street.kind === 'road', isQuay = street.kind === 'quay';
     const isUnpaved = street.paved != null && street.paved < 0.55;
     const colour = isRoad ? BOARD_ROAD_TINT : isQuay ? BOARD_QUAY_TINT : isUnpaved ? BOARD_LANE_TINT : BOARD_STREET_TINT;
-    const half = isRoad ? Math.max(street.hw, 3.0) : isQuay ? Math.max(street.hw, 3.4) : street.hw;
+    const half = isQuay ? Math.max(street.hw, 2.6) : street.hw;
     line(street.pts, half, colour);
   }
   for (const br of board.bridges ?? []) {

@@ -217,6 +217,19 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
   if(c>0)W.snowpack=Math.max(0,W.snowpack-1.2*c);
 }
 //>>pending:climate-weather-day
+//<<pending:historical-street-hierarchy
+function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: narrower thoroughfares, tight residential lanes and medieval alleys/closes
+  const h=Number.isFinite(hw)&&hw>0?hw:1.8;
+  if(kind==='mstreet')return Math.min(h,isCap?5.0:4.0);
+  if(kind==='road')return Math.min(h,isCap?2.85:2.65);
+  if(kind==='grid'||kind==='street')return Math.min(h,isCap?2.35:2.15);
+  if(kind==='wallst')return Math.min(h,2.25);
+  if(kind==='quay')return Math.min(h,2.95);
+  if(kind==='alley')return Math.max(0.75,Math.min(h*0.70,1.05));
+  if(kind==='lane')return h>=2.0?Math.max(1.30,Math.min(h*0.62,1.85)):Math.max(0.85,Math.min(h*0.74,1.15));
+  return Math.max(0.75,Math.min(h,2.6));
+}
+//>>pending:historical-street-hierarchy
     return {
       openingMarketListing: theirs.openingMarketListing ?? openingMarketListing,
       openingTradeBackdate: theirs.openingTradeBackdate ?? openingTradeBackdate,
@@ -230,6 +243,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       ferryCrossings: theirs.ferryCrossings ?? ferryCrossings,
       climateDayC: theirs.climateDayC ?? climateDayC,
       climateWeatherDay: theirs.climateWeatherDay ?? climateWeatherDay,
+      streetHalfWidthOf: theirs.streetHalfWidthOf ?? streetHalfWidthOf,
     };
   })({
     openingMarketListing: typeof openingMarketListing === 'function' ? openingMarketListing : null,
@@ -244,7 +258,9 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
     ferryCrossings: typeof ferryCrossings === 'function' ? ferryCrossings : null,
     climateDayC: typeof climateDayC === 'function' ? climateDayC : null,
     climateWeatherDay: typeof climateWeatherDay === 'function' ? climateWeatherDay : null,
+    streetHalfWidthOf: typeof streetHalfWidthOf === 'function' ? streetHalfWidthOf : null,
   });
+  const applyHistoricalStreetWidths = (kind, hw, isCap) => BOARD_STAGED.streetHalfWidthOf(kind, hw, isCap);
   // Whether the program lays the day's rain or snow by the realm's climate itself (staged passage 'climate-weather-day').
   const PROGRAM_LAYS_CLIMATE_WEATHER = typeof climateWeatherDay === 'function';
 
@@ -2639,7 +2655,7 @@ function climateWeatherDay(w,si){ // the day's rain or snow and the snow lying: 
       works: (Array.isArray(s.forts) ? s.forts : []).map((k) => ({ kind: k.kind, form: k.form || k.kind, name: k.name, x: r1(k.x), z: r1(k.z), w: r1(k.w), d: r1(k.d), turn: r3(k.rot), face: k.face == null ? null : r3(k.face),
         role: k.role || '', side: k.side || '', from: k.from ?? null, until: k.until ?? null,
         ...(k.round ? { round: true } : {}), ...(k.battery ? { battery: true } : {}), ...(k.earth ? { earth: true } : {}), ...(k.castle ? { castle: true } : {}) })),
-      streets: s.streets.filter((t) => !t.hidden && !t.gone && t.kind !== 'edge' && t.pts.length > 1).map((t) => ({ kind: t.kind, half: r1(t.hw), points: line(t.pts) })),
+      streets: s.streets.filter((t) => !t.hidden && !t.gone && t.kind !== 'edge' && t.pts.length > 1).map((t) => ({ kind: t.kind, half: r1(applyHistoricalStreetWidths(t.kind, t.hw, s.kind === 'capital')), points: line(t.pts) })),
       squares: (s.places || []).map((p) => ({ kind: p.kind || 'market', x: r1(p.x), z: r1(p.z), rad: list(p.r) })),
       past: (s.history || []).filter((h) => h.ad !== undefined).map((h) => [h.ad, h.t]),
       // Who mans it: whoever holds it, the hosts within it and the first of its watch, by name (`watch`).

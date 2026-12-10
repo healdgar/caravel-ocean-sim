@@ -194,7 +194,9 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
     if(gunnery.state?.guns?.some(g=>g.stage!=='secured'))return true;
     const portProj=battleContext?.getPortGunnery?.()?.projectiles;
     if(portProj&&portProj.length>0)return true;
-    if((boat.damage?.hits??0)>0)return true;
+    // Only real enemy combat damage (cannon/arrow hits), never grounding or dock/hull crashes,
+    // should auto-open Battle Quarters and trigger broadside cannon aiming arcs.
+    if((boat.damage?.combatHits??0)>0)return true;
     return false;
   }
 

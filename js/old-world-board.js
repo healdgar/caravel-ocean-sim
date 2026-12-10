@@ -566,6 +566,20 @@ export function buildHerdsFromBoardPlaces({
   return herdFloats.length ? new Float32Array(herdFloats) : null;
 }
 
+// Authentic 1550-era urban street hierarchy: narrower main arteries (4.5-6 m), residential lanes (2.6-3.7 m),
+// and tight medieval alleys/closes (1.5-2.3 m) instead of uniform wide modern boulevards.
+export function historicalStreetHalfWidth(kind, rawHalf, isCap = false) {
+  const h = Number.isFinite(rawHalf) && rawHalf > 0 ? rawHalf : 1.8;
+  if (kind === 'mstreet') return Math.min(h, isCap ? 5.0 : 4.0);
+  if (kind === 'road') return Math.min(h, isCap ? 2.85 : 2.65);
+  if (kind === 'grid' || kind === 'street') return Math.min(h, isCap ? 2.35 : 2.15);
+  if (kind === 'wallst') return Math.min(h, 2.25);
+  if (kind === 'quay') return Math.min(h, 2.95);
+  if (kind === 'alley') return Math.max(0.75, Math.min(h * 0.70, 1.05));
+  if (kind === 'lane') return h >= 2.0 ? Math.max(1.30, Math.min(h * 0.62, 1.85)) : Math.max(0.85, Math.min(h * 0.74, 1.15));
+  return Math.max(0.75, Math.min(h, 2.6));
+}
+
 export function layBoardCountry({ baked, region, grid, heights = null, heightAt, port, wet, LAND, fieldAt, distanceTo }) {
   const started = typeof performance === 'object' ? performance.now() : 0;
   const board = baked.board, ox = region.x, oz = region.z, half = region.span / 2;
@@ -928,10 +942,11 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   };
   places.forEach((place, at) => {
     let maxR = 0;
+    const isCapPlace = place.kind === 'capital';
     place.streets.forEach((street, rawIndex) => {
       const rawPts = [];
       for (let k = 0; k < street.points.length; k += 2) rawPts.push([ox + street.points[k], oz + street.points[k + 1]]);
-      const hw = Math.max(1.2, street.half);
+      const hw = historicalStreetHalfWidth(street.kind, street.half, isCapPlace);
       const pieces = clipWayPolyline(rawPts, { hw, clipWalls: true, minArcM: 2.5 });
       for (const pts of pieces) {
         let pavedSum = 0;
@@ -1508,7 +1523,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   for (let w = 0; w + 2 < (works.wheels?.length ?? 0); w += 3) wheelOf.set(works.wheels[w], [ox + works.wheels[w + 1], oz + works.wheels[w + 2]]);
   const built = { thatched: 0, native: 0, palisade: palisadeLengths, roadBridges: 0, dams: 0, windmills: 0, watermills: 0, wheels: 0, stores: 0, sheds: 0, halls: 0, others: 0, ruins: 0, fences: 0, bridges: 0, yards: 0, graves: 0, cairns: 0, tents: 0, standards: 0, scaffolds: 0 };
   // The wash of a house, its own from where it stands in the model's list.
-  const washOf = (k) => { const hue = form[k * 3 + 2]; return BOARD_HOUSE_TINTS[Math.floor(boardHashUnit(k, 23) * BOARD_HOUSE_TINTS.length)] + 0.2 + 0.75 * (hue > 0 && hue < 1 ? hue : boardHashUnit(k, 31)); };
+  const washOf = (k) => { const hue = k < count ? form[k * 3 + 2] : -1; return BOARD_HOUSE_TINTS[Math.floor(boardHashUnit(k, 23) * BOARD_HOUSE_TINTS.length)] + 0.2 + 0.75 * (hue > 0 && hue < 1 ? hue : boardHashUnit(k, 31)); };
   // A thing of the street: a type stood as it is written, with no block of its own; of its family, the one as broad
   // as `across` if that is asked.
   const furnish = (type, x, y, z, yaw, paint, tone, across = null) => pushTyped(cityVariant(type, across), x, y, z, yaw, paint + 0.3 + 0.65 * tone, 0);
@@ -1567,7 +1582,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     pushTyped(type, at.x, base.floor, at.z, at.yaw, tone);
     occupy(at); houses++;
     const house = typedTypes.length - 1;
-    if (toStreet) standFront(k, at, base.floor, T.height, extraMural);
+    if (toStreet && k < count) standFront(k, at, base.floor, T.height, extraMural);
     if (typedTypes.length - 1 > house) attached.set(house, typedTypes.length - 1 - house);
   };
   // A church on its plot, its length running back from its door: of the breadths and nave bays it is built in, the
@@ -1782,6 +1797,26 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         }
         if (hitsRiverCorridor(f, 0)) { dropped.wet++; continue; }
         if (wc.clearance < -0.95 || (wc.roadHit && wc.clearance < -0.45)) { dropped.port++; continue; }
+      } else if (
+        (fx || fz)
+        && wc.clearance > 0.55 && wc.clearance < 2.65
+        && (arch === 'burgher' || arch === 'shop' || arch === 'house' || arch === 'bakery' || arch === 'tavern' || arch === 'smithy' || arch === 'inn')
+        && (places[place]?.kind === 'capital' || places[place]?.kind === 'town')
+        && !places[place]?.earthen
+      ) {
+        // Pull street-facing urban houses cleanly up to the narrowed 1550 street line so cobble canyons stay tight.
+        const stepFwd = Math.min(1.55, wc.clearance - 0.24);
+        const fxDir = -Math.sin(yaw), fzDir = -Math.cos(yaw);
+        const cx = bx + fxDir * stepFwd, cz = bz + fzDir * stepFwd;
+        if (inside(cx, cz, 12) && heightAt(cx, cz) >= BOARD_DRY_M && !inSquare(cx, cz, Math.max(front, depth) * 0.5 + 1.5)) {
+          const cand = footprint(cx, cz, front, depth, yaw);
+          if (!taken(cand, 0.65) && !overlapsPlaced(cand, 0.16) && !hitsRiverCorridor(cand, 0)) {
+            const nextWc = wayClearance(cand);
+            if (nextWc.clearance >= 0.20 && nextWc.clearance < wc.clearance - 0.12) {
+              bx = cx; bz = cz; f = cand; wc = nextWc;
+            }
+          }
+        }
       }
     } else if (keepClearOfWater && hitsRiverCorridor(f, -1.0)) {
       dropped.wet++;
@@ -1834,6 +1869,77 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
   }
   markStood(-1);
+
+  /* ---- dense 1550 urban rowhouse infill along narrowed city streets & medieval lanes ---- */
+  {
+    const INFILL_STREET_KINDS = new Set(['grid', 'street', 'wallst', 'mstreet', 'road', 'lane']);
+    let synthK = count + 17;
+    const placeInfillCount = new Int32Array(places.length);
+    const placeInfillCap = places.map((pl) => {
+      if (!pl || pl.earthen || !(pl.paved > 0)) return 0;
+      if (pl.kind === 'capital') return 1800;
+      if (pl.kind === 'town') return 550;
+      return 0;
+    });
+    const nearAnyGate = (x, z, pad) => gates.some((g) => Math.hypot(g.x - x, g.z - z) < (g.half || 3.2) + pad);
+    for (let si = 0; si < streets.length; si++) {
+      const st = streets[si];
+      if (!INFILL_STREET_KINDS.has(st.kind)) continue;
+      const at = st.place;
+      const cap = placeInfillCap[at] || 0;
+      if (cap <= 0 || placeInfillCount[at] >= cap) continue;
+      const pl = places[at];
+      const pts = st.pts;
+      if (!pts || pts.length < 2) continue;
+      const maxUrbanR = Math.max(45, (pl.paved || 0) * 0.86);
+      for (let pi = 1; pi < pts.length; pi++) {
+        if (placeInfillCount[at] >= cap) break;
+        const [ax, az] = pts[pi - 1], [bx, bz] = pts[pi];
+        const dx = bx - ax, dz = bz - az, segL = Math.hypot(dx, dz);
+        if (segL < 5.5) continue;
+        const ux = dx / segL, uz = dz / segL;
+        for (let t = 2.4; t <= segL - 2.4; t += 4.6) {
+          if (placeInfillCount[at] >= cap) break;
+          const mx = ax + ux * t, mz = az + uz * t;
+          const distCenter = Math.hypot(mx - pl.x, mz - pl.z);
+          if (distCenter > maxUrbanR) continue;
+          const wallR = placeWallRadiusAt(pl, mx, mz);
+          if (pl.wall?.rad?.length && distCenter > wallR * 0.94) continue;
+          for (const side of [-1, 1]) {
+            if (placeInfillCount[at] >= cap) break;
+            const k = synthK++;
+            const nx = -uz * side, nz = ux * side;
+            const w = 4.2 + boardHashUnit(k, 11) * 1.9;
+            const d = 5.2 + boardHashUnit(k, 17) * 2.1;
+            const set = st.hw + d * 0.5 + 0.24;
+            const cx = mx + nx * set, cz = mz + nz * set;
+            if (!inside(cx, cz, 14) || heightAt(cx, cz) < BOARD_DRY_M + 0.35) continue;
+            const rad = Math.max(w, d) * 0.5;
+            if (inSquare(cx, cz, rad + 2.4)) continue;
+            if (hitsClosedWall(cx, cz, rad + 2.8) || nearAnyGate(cx, cz, rad + 5.5)) continue;
+            // Face the street: local -Z front points along (-nx, -nz) back toward the street centerline.
+            const yaw = Math.atan2(nx, nz);
+            const cand = footprint(cx, cz, w, d, yaw);
+            if (hitsRiverCorridor(cand, 0.7)) continue;
+            if (taken(cand, 1.1) || overlapsPlaced(cand, 0.18)) continue;
+            const wc = wayClearance(cand);
+            if (wc.clearance < 0.22) continue;
+            const royalProximity = nearRoyalOrKeep(cx, cz);
+            const nearFrac = pl.reach > 0 ? Math.max(0, 1 - distCenter / pl.reach) : 0.4;
+            const roll = boardHashUnit(k, 59);
+            let storeys = 2;
+            if (royalProximity) storeys = roll < 0.45 ? 4 : 3;
+            else if (at === 0 && nearFrac > 0.65) storeys = roll < 0.14 ? 4 : roll < 0.62 ? 3 : 2;
+            else if (nearFrac > 0.35) storeys = roll < 0.42 ? 3 : 2;
+            const beforeHouses = houses;
+            standHouse(k, cand, Math.min(CITY_HOUSE_STOREYS, storeys), true, true, { extraMural: false, royalProximity });
+            if (houses > beforeHouses) placeInfillCount[at]++;
+          }
+        }
+      }
+    }
+    markStood(-1);
+  }
 
   /* ---- post-building street cleanup: retire redundant C&C quay stripes & orphan dead-end alleys ---- */
   {
@@ -2103,13 +2209,13 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         run = [];
         continue;
       }
-      run.push([px, pz, 5.2, 0.48]);
+      run.push([px, pz, 4.4, 0.48]);
     }
     if (run.length >= 2) paving.push({ points: run });
   }
   for (const [ax, az, bx, bz] of sanitizedLanes) {
     if (inside(ax, az, 4) && inside(bx, bz, 4)) {
-      paving.push({ points: [[ax, az, 2.3, 0.22], [bx, bz, 2.3, 0.22]] });
+      paving.push({ points: [[ax, az, 1.7, 0.22], [bx, bz, 1.7, 0.22]] });
     }
   }
 

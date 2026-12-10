@@ -908,13 +908,194 @@ export function cityVariant(type, across = null, along = null, up = null) {
 export const CITY_TYPES_OVERHEAD = Object.freeze(new Set(cityFamilyTypes('PENTICE', 'SIGN', 'SIGN_PICTURE', 'ALE_STAKE')));
 // Bridges are destructible gunnery targets whose intact spans let walkers and caravans cross rivers cleanly.
 export const CITY_TYPES_BRIDGES = Object.freeze(new Set(cityFamilyTypes('FOOTBRIDGE', 'STONE_BRIDGE', 'STONE_BRIDGE_SPAN', 'FOOTBRIDGE_RAMP', 'STONE_BRIDGE_RAMP')));
+// Walkable architectural decks: people and vehicles travel ON top of these (quay seaward parapets are handled in townSolids).
+export const CITY_TYPES_WALKABLE_DECKS = Object.freeze(new Set(cityFamilyTypes('WHARF', 'QUAY', 'QUAY_ARCH', 'QUAY_TURN', 'PIER', 'CANOE_LANDING')));
+// Street furniture already registered in port.furniture for smooth arc detouring & GPU worldBodies avoidance.
+export const CITY_TYPES_FURNITURE = Object.freeze(new Set(cityFamilyTypes('STALL', 'MARKET_CROSS', 'WELL')));
 // What stands in or over the water, never on the ground the land draws.
 export const CITY_TYPES_WATERSIDE = Object.freeze(new Set([...cityFamilyTypes('WHARF', 'WATERMILL', 'QUAY', 'QUAY_ARCH', 'QUAY_TURN', 'PIER', 'TORRE_BELEM', 'CANOE_LANDING'), ...CITY_TYPES_BRIDGES]));
 // What is too slight to be laid as a gun's target or to stop anyone walking: what hangs overhead, a fence,
 // graves, a cairn, a standard, a work's guns (silenced with their work, js/port-damage.js).
 export const CITY_TYPES_SLIGHT = Object.freeze(new Set([...CITY_TYPES_OVERHEAD, ...cityFamilyTypes('FENCE_RAIL', 'FENCE_POST', 'FENCE_STONE', 'GRAVES', 'CAIRN', 'STANDARD', 'GUN')]));
+// Everything walkers, horses, carts and the captain can walk through or across without hitting masonry.
+export const CITY_TYPES_PASSABLE = Object.freeze(new Set([...CITY_TYPES_BRIDGES, ...CITY_TYPES_SLIGHT, ...CITY_TYPES_WALKABLE_DECKS]));
 // Of those, what is stone standing on the ground in its own right, and shatters when struck.
 export const CITY_TYPES_STONE_SLIGHT = Object.freeze(new Set(cityFamilyTypes('CAIRN', 'FENCE_STONE', 'GRAVES')));
+
+// Exact ground-level (pedestrian/rider height y in [0, 2.3 m]) 2D solid shapes in each type's local frame.
+// Used as the single physical walking/riding truth across cityTargets.inside(), townSolids(), boardFolkStreets,
+// caravan sanitization, and boardArmies — leaving city gate archways open, skipping upper-floor jetties/eaves,
+// and capturing protruding church bell towers, angled bastions, corner bastions, and round artillery towers.
+const groundSolidsCache = new Array(cityTypes.length);
+export function cityTypeGroundSolids(typeId) {
+  if (!(typeId >= 0 && typeId < cityTypes.length)) return EMPTY_GROUND_SOLIDS;
+  const cached = groundSolidsCache[typeId];
+  if (cached) return cached;
+  if (CITY_TYPES_PASSABLE.has(typeId)) {
+    groundSolidsCache[typeId] = EMPTY_GROUND_SOLIDS;
+    return EMPTY_GROUND_SOLIDS;
+  }
+  const T = cityTypes[typeId];
+  const fam = cityFamilyOf(typeId).key;
+  const hw = (T.width || 0) * 0.5;
+  const hd = (T.length || 0) * 0.5;
+  let shapes;
+  if (fam === 'GATE') {
+    const h = CITY_GATE.span * 0.5, t = CITY_GATE.thick * 0.5, pw = 1.1;
+    shapes = [
+      Object.freeze({ kind: 'box', minX: -h, maxX: -h + pw, minZ: -t, maxZ: t }),
+      Object.freeze({ kind: 'box', minX: h - pw, maxX: h, minZ: -t, maxZ: t }),
+    ];
+  } else if (fam === 'CHURCH_LEFT' || fam === 'CHURCH_RIGHT' || fam === 'CHURCH_GREAT') {
+    shapes = [Object.freeze({ kind: 'box', minX: -hw, maxX: hw, minZ: -hd, maxZ: hd })];
+    for (const p of T.primitives ?? []) {
+      if (p?.primitive === 'group' && (p.name === 'bell_tower_left' || p.name === 'bell_tower_right') && Array.isArray(p.position)) {
+        const baseBox = p.children?.[0];
+        if (baseBox?.from && baseBox?.to) {
+          const ox = p.position[0] || 0, oz = p.position[2] || 0;
+          shapes.push(Object.freeze({
+            kind: 'box',
+            minX: ox + baseBox.from[0],
+            maxX: ox + baseBox.to[0],
+            minZ: oz + baseBox.from[2],
+            maxZ: oz + baseBox.to[2],
+          }));
+        }
+      }
+    }
+  } else if (fam === 'BASTION') {
+    const W = hw;
+    const a = W / Math.SQRT2;
+    shapes = [
+      Object.freeze({ kind: 'box', minX: 0, maxX: W, minZ: -W, maxZ: W }),
+      Object.freeze({ kind: 'rot45', cx: 0, cz: 0, half: a }),
+    ];
+  } else if (fam === 'CORNER_BASTION') {
+    const plinth = T.primitives?.find((p) => p?.primitive === 'prism' && Array.isArray(p.points));
+    if (plinth) {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [px, pz] of plinth.points) {
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+      }
+      shapes = [Object.freeze({ kind: 'poly', pts: Object.freeze(plinth.points.map((pt) => Object.freeze([pt[0], pt[1]]))), minX, maxX, minZ, maxZ })];
+    } else {
+      shapes = [Object.freeze({ kind: 'box', minX: -hw, maxX: hw, minZ: -hd, maxZ: hd })];
+    }
+  } else if (fam === 'GUN_TOWER_ROUND') {
+    const plinth = T.primitives?.find((p) => p?.primitive === 'cylinder' && Number.isFinite(p.radius));
+    const r = plinth ? plinth.radius : hw;
+    shapes = [Object.freeze({ kind: 'circle', cx: 0, cz: 0, r })];
+  } else if (fam === 'HOUSE') {
+    // Ground-floor footprint (includes ground-level shop counter on 'loja' shops, ignores upper-story jetties & roof eaves).
+    const minZ = T.manner === 'loja' ? -hd - 0.34 : -hd;
+    shapes = [Object.freeze({ kind: 'box', minX: -hw, maxX: hw, minZ, maxZ: hd })];
+  } else if (hw > 1e-4 && hd > 1e-4) {
+    shapes = [Object.freeze({ kind: 'box', minX: -hw, maxX: hw, minZ: -hd, maxZ: hd })];
+  } else {
+    shapes = EMPTY_GROUND_SOLIDS;
+  }
+  const reach = shapes.reduce((best, sh) => {
+    if (sh.kind === 'circle') return Math.max(best, Math.hypot(sh.cx, sh.cz) + sh.r);
+    if (sh.kind === 'rot45') return Math.max(best, Math.hypot(sh.cx, sh.cz) + sh.half * Math.SQRT2);
+    return Math.max(best, Math.hypot(Math.max(Math.abs(sh.minX), Math.abs(sh.maxX)), Math.max(Math.abs(sh.minZ), Math.abs(sh.maxZ))));
+  }, 0);
+  const res = Object.freeze({ shapes: Object.freeze(shapes), reach, isFurniture: CITY_TYPES_FURNITURE.has(typeId), isStall: fam === 'STALL' });
+  groundSolidsCache[typeId] = res;
+  return res;
+}
+const EMPTY_GROUND_SOLIDS = Object.freeze({ shapes: Object.freeze([]), reach: 0, isFurniture: false, isStall: false });
+
+const SQRT1_2 = Math.SQRT1_2;
+function pointInPoly2D(pts, x, z) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0], zi = pts[i][1], xj = pts[j][0], zj = pts[j][1];
+    if (((zi > z) !== (zj > z)) && (x < ((xj - xi) * (z - zi)) / (zj - zi) + xi)) inside = !inside;
+  }
+  return inside;
+}
+function polySignedDist2D(pts, x, z) {
+  let bestD2 = Infinity, bestNx = 1, bestNz = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const ax = pts[j][0], az = pts[j][1], bx = pts[i][0], bz = pts[i][1];
+    const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+    const t = l2 > 1e-12 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+    const px = ax + dx * t, pz = az + dz * t;
+    const rx = x - px, rz = z - pz, d2 = rx * rx + rz * rz;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      const d = Math.sqrt(d2);
+      if (d > 1e-6) { bestNx = rx / d; bestNz = rz / d; }
+      else if (l2 > 1e-12) { const inv = 1 / Math.sqrt(l2); bestNx = dz * inv; bestNz = -dx * inv; }
+    }
+  }
+  const inside = pointInPoly2D(pts, x, z);
+  const dist = Math.sqrt(bestD2);
+  return { signed: inside ? -dist : dist, nx: inside ? -bestNx : bestNx, nz: inside ? -bestNz : bestNz };
+}
+
+// Local-space point containment and closest outward push vector against one shape from cityTypeGroundSolids().
+export function pointInGroundSolid(sh, lx, lz, margin = 0) {
+  if (sh.kind === 'box') {
+    return lx >= sh.minX - margin && lx <= sh.maxX + margin && lz >= sh.minZ - margin && lz <= sh.maxZ + margin;
+  }
+  if (sh.kind === 'circle') {
+    const dx = lx - sh.cx, dz = lz - sh.cz, r = sh.r + margin;
+    return dx * dx + dz * dz <= r * r;
+  }
+  if (sh.kind === 'rot45') {
+    const dx = lx - sh.cx, dz = lz - sh.cz;
+    const u = (dx - dz) * SQRT1_2, v = (dx + dz) * SQRT1_2;
+    const h = sh.half + margin;
+    return Math.abs(u) <= h && Math.abs(v) <= h;
+  }
+  if (sh.kind === 'poly') {
+    if (lx < sh.minX - margin || lx > sh.maxX + margin || lz < sh.minZ - margin || lz > sh.maxZ + margin) return false;
+    return polySignedDist2D(sh.pts, lx, lz).signed <= margin;
+  }
+  return false;
+}
+
+export function groundSolidHitLocal(sh, lx, lz, margin = 0) {
+  if (sh.kind === 'box') {
+    const cx = 0.5 * (sh.minX + sh.maxX), cz = 0.5 * (sh.minZ + sh.maxZ);
+    const hx = 0.5 * (sh.maxX - sh.minX) + margin, hz = 0.5 * (sh.maxZ - sh.minZ) + margin;
+    const dx = lx - cx, dz = lz - cz;
+    const penX = hx - Math.abs(dx), penZ = hz - Math.abs(dz);
+    if (penX < 0 || penZ < 0) return null;
+    if (penX <= penZ) return { pen: penX, nx: dx >= 0 ? 1 : -1, nz: 0 };
+    return { pen: penZ, nx: 0, nz: dz >= 0 ? 1 : -1 };
+  }
+  if (sh.kind === 'circle') {
+    const dx = lx - sh.cx, dz = lz - sh.cz, r = sh.r + margin;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > r * r) return null;
+    const d = Math.sqrt(d2);
+    return { pen: r - d, nx: d > 1e-5 ? dx / d : 1, nz: d > 1e-5 ? dz / d : 0 };
+  }
+  if (sh.kind === 'rot45') {
+    const dx = lx - sh.cx, dz = lz - sh.cz;
+    const u = (dx - dz) * SQRT1_2, v = (dx + dz) * SQRT1_2;
+    const h = sh.half + margin;
+    const penU = h - Math.abs(u), penV = h - Math.abs(v);
+    if (penU < 0 || penV < 0) return null;
+    if (penU <= penV) {
+      const s = u >= 0 ? 1 : -1;
+      return { pen: penU, nx: s * SQRT1_2, nz: -s * SQRT1_2 };
+    }
+    const s = v >= 0 ? 1 : -1;
+    return { pen: penV, nx: s * SQRT1_2, nz: s * SQRT1_2 };
+  }
+  if (sh.kind === 'poly') {
+    if (lx < sh.minX - margin || lx > sh.maxX + margin || lz < sh.minZ - margin || lz > sh.maxZ + margin) return null;
+    const res = polySignedDist2D(sh.pts, lx, lz);
+    const pen = margin - res.signed;
+    if (pen < 0) return null;
+    return { pen, nx: res.nx, nz: res.nz };
+  }
+  return null;
+}
 // The paints a front's cloth and boards take, as tints of the land shader's limewash: after its five washes.
 // After them, the leaf a sign's picture may be laid in: gold, silver and bronze.
 export const CITY_PAINT = Object.freeze({ LINEN: 1, RED: 5, BLUE: 6, GOLD: 7, GREEN: 8, BROWN: 9, DARK: 10, GILT: 11, SILVER: 12, BRONZE: 13 });

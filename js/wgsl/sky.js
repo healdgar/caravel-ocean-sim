@@ -257,8 +257,11 @@ fn overcastZenith(rain:f32)->vec3f {
 // distant harbors, estuaries, and coastal ridges into layered aerial perspective while keeping
 // close-ups (< 140 m) and high mountain crests crystal clear.
 fn surfaceAir(color:vec3f,world:vec3f)->vec3f {
-  let delta=world-F.camPos.xyz;let d=length(delta);
   let seaY=seaLevel();
+  // When the camera is submerged, underwaterMedium handles all water-column extinction and scattering once:
+  // skip atmospheric air haze here so main-pass seabed/terrain/flora are never double-filtered.
+  if(F.camPos.y<seaY-0.005){return color;}
+  let delta=world-F.camPos.xyz;let d=length(delta);
   let y0=max(0.0,F.camPos.y-seaY);
   let y1=max(0.0,world.y-seaY);
   let dyM=(y1-y0)/210.0;

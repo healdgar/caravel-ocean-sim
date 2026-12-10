@@ -829,5 +829,5 @@ test('Fix #8: tendCaravans roadCaravanFingerprint skips unchanged rosters and in
   const mainSrc = await fs.readFile(path.join(ROOT, 'js/main.js'), 'utf8');
   assert.match(mainSrc, /const roadFp=roadCaravanFingerprint\(combinedRoad,origin,bridges/);
   assert.match(mainSrc, /const roadChanged=caravanPlan\.seen!==herds\|\|caravanPlan\.roadPort!==port\|\|caravanPlan\.roadFp!==roadFp;/);
-  assert.match(mainSrc, /if\(roadChanged\)\{[\s\S]*herds\.setCaravans\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt(?:,furniture)?\}\)[\s\S]*caravanPeopleWaySeeds\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt,(?:furniture,)?indigenous\}\)[\s\S]*applyPortStreets\(port\)[\s\S]*caravanPlan\.roadFp=roadFp;/);
+  assert.match(mainSrc, /if\(roadChanged\)\{[\s\S]*herds\.setCaravans\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt(?:,furniture)?(?:,solids)?\}\)[\s\S]*caravanPeopleWaySeeds\(combinedRoad,origin,bridges,\{heightAt,inlandWaterAt,bridgeAt,(?:furniture,)?(?:solids,)?indigenous\}\)[\s\S]*applyPortStreets\(port\)[\s\S]*caravanPlan\.roadFp=roadFp;/);
 });

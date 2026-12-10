@@ -384,6 +384,9 @@ export function createVesselDamageState(boat) {
     superstructureDamageJoules: 0,
     rigDamageJoules: 0,
     hits: 0,
+    combatHits: 0,
+    collisionHits: 0,
+    groundingHits: 0,
     hullHits: 0,
     superstructureHits: 0,
     rigHits: 0,
@@ -553,6 +556,7 @@ function strikeCrewBodyWithBall(targetBoat, hit, projectile, direction) {
   recordCrewWound(s, wasFallen || s.ballHits >= 2 ? 'ball-maim' : 'ball', hit.point, direction, roll);
   const damage = createVesselDamageState(targetBoat);
   damage.hits = (damage.hits ?? 0) + 1;
+  damage.combatHits = (damage.combatHits ?? 0) + 1;
   if (s.overboard && !s.overboard.gone) {
     const wasAliveSwimmer = Boolean(s.overboard.alive);
     s.overboard.alive = false;
@@ -1308,6 +1312,7 @@ export function applyArrowImpact(targetBoat, event) {
   if (event?.hitZone === 'anchor') return null;
   const damage = createVesselDamageState(targetBoat);
   damage.hits = (damage.hits ?? 0) + 1;
+  damage.combatHits = (damage.combatHits ?? 0) + 1;
   const c = damage.crewCasualties;
   const hitZone = event.hitZone ?? 'hull';
   const roll = (damage.hits * 0.6180339887 + (event.shotId ?? 0) * 0.7548776662) % 1;
@@ -1395,6 +1400,7 @@ export function applyShipImpactDamage(targetBoat, event) {
     event.hitZone !== 'rigging' &&
     (isSuperstructurePartId(hitPartId) || (designPt != null && designPt[1] >= 1.42));
   damage.hits++;
+  damage.combatHits = (damage.combatHits ?? 0) + 1;
   if (event.hitZone === 'rigging') {
     damage.rigHits++;
     damage.sailRips = (damage.sailRips ?? 0) + 1;
@@ -5243,6 +5249,7 @@ function applySingleVesselCollisionDamage(targetBoat, otherBoat, contact, { isBo
   const hullEnergy = rawEnergy * (isRammedBeam ? 1.55 : isBowImpact ? 0.95 : 1.15) * massFactor;
 
   damage.hits = (damage.hits ?? 0) + 1;
+  damage.collisionHits = (damage.collisionHits ?? 0) + 1;
   damage.hullHits = (damage.hullHits ?? 0) + 1;
   damage.hullDamageJoules = (damage.hullDamageJoules ?? 0) + hullEnergy;
   damage.hullIntegrity = Math.max(0, 1 - damage.hullDamageJoules / damage.maxHullEnergy);

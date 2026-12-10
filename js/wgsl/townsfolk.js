@@ -480,7 +480,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       let init=rawInit&&rawDt>=0.0&&rawDt<1.5;
       let dt=select(0.0,min(rawDt,0.10),init);
       let baseCenter=wayAtOffset(w,metres,0.0);
-      let halfW=max(baseCenter.halfWidth,0.12);
+      let halfW=max(baseCenter.halfWidth,0.0);
       let prefLatM=going*w.side*halfW;
       // Keep lane continuous across open-air turnarounds so walkers steer smoothly to the new right-hand side instead of teleporting!
       let turnedAround=init&&(fate.going*going<0.0);
@@ -637,12 +637,12 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       moveFrac=max(moveFrac,escape);
       let effPushFwd=select(pushFwdM*(1.0-escape),pushFwdM,hardBlocked);
       let onRigidDeck=baseCenter.onDeck>0.5;
-      let maxLat=select(max(halfW,select(halfW,4.6,sawStatic)),halfW,onRigidDeck);
+      let maxLat=select(halfW,max(0.0,halfW-0.06),onRigidDeck);
       let wantRightM=clamp(prefRightM+clamp(steerRightM,-maxLat*1.30,maxLat*1.30),-maxLat,maxLat);
       let maxStep=dt*select(1.75,2.6,sawStatic||hardBlocked);
-      // Smooth rate-limited lateral steering & dt-bounded penetration separation eliminate frame-to-frame bounce.
+      // Smooth rate-limited lateral steering & dt-bounded penetration separation strictly inside physical wall-to-wall halfW.
       let smoothRightM=curRightM+clamp((wantRightM-curRightM)*(1.0-exp(-dt*5.5)),-maxStep,maxStep);
-      let latBound=select(max(maxLat,abs(curRightM)-maxStep),halfW,onRigidDeck);
+      let latBound=maxLat;
       let maxPushLat=dt*select(2.0,3.6,sawStatic||hardBlocked);
       let finalRightM=clamp(smoothRightM+clamp(pushRightM,-maxPushLat,maxPushLat),-latBound,latBound);
       let finalLatM=finalRightM*going;

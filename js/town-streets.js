@@ -5,6 +5,10 @@
 // or a path. The town's own streets are its board's (paveCityStreets); a road leaves for the country only where the
 // board lays none. The result is immutable: a distance field the land shader reads, and routes a compute pass walks.
 
+import {
+  CITY_TYPED_FLOATS, CITY_TYPES_PASSABLE, cityTypeGroundSolids, groundSolidHitLocal, pointInGroundSolid,
+} from './old-world-buildings.js';
+
 const CELL_M = 2;
 // A deck that butts onto another, as a pier's head mole does, can be walked from one to the other.
 const DECK_RUNS_ON_M = 1;
@@ -340,22 +344,29 @@ function worldToLocal(inst, x, z) {
   const c = Math.cos(inst.yaw ?? 0), s = Math.sin(inst.yaw ?? 0), dx = x - inst.x, dz = z - inst.z;
   return { lx: dx * c - dz * s, lz: dx * s + dz * c };
 }
-// Whether a point stands inside one of the waterfront's solid works: `townSolids(port)` answers a test of it. A
-// quay or mole is walked on; a slipway or careening shed is walked round. The works are sorted into squares once,
-// since every point of every way the people of a founded board take is asked (js/board-folk.js).
+// Unified physical 2D ground-solid index for a port: waterfront works (quay parapets minus pier gangways,
+// slipways, careening sheds), all solid 3D city/village/castle buildings (houses, churches + bell towers, keeps,
+// wall curtains, bastions, towers, gate piers — leaving gate archways and walkable decks open), and optionally
+// market furniture. Shared by villagers, street mounts, road caravans/riders, armies, and the ashore captain.
 const SOLIDS_SQUARE_M = 24;
-export function townSolids(port, margin = 0.8, { includeFurniture = false } = {}) {
+let nextTownSolidsId = 1;
+export function townSolids(port, margin = 0.8, { includeFurniture = false, includeCity = true, city = null, cityMargin = null } = {}) {
   const squares = new Map(), square = (i, j) => (i + 32768) * 65536 + (j + 32768);
   const pierEntries = [];
-  const addBox = (cx, cz, yaw, hw, hl, quayParapet = false) => {
-    const reach = Math.hypot(hw, hl);
-    const entry = { x: cx, z: cz, c: Math.cos(yaw), s: Math.sin(yaw), hw, hl, quayParapet };
-    for (let i = Math.floor((cx - reach) / SOLIDS_SQUARE_M); i <= Math.floor((cx + reach) / SOLIDS_SQUARE_M); i++) {
-      for (let j = Math.floor((cz - reach) / SOLIDS_SQUARE_M); j <= Math.floor((cz + reach) / SOLIDS_SQUARE_M); j++) {
+  const effCityMargin = Number.isFinite(cityMargin) ? Math.max(0, cityMargin) : Math.min(margin, 0.35);
+  const indexEntry = (entry, cx, cz, reach) => {
+    const r = reach + 2.5;
+    for (let i = Math.floor((cx - r) / SOLIDS_SQUARE_M); i <= Math.floor((cx + r) / SOLIDS_SQUARE_M); i++) {
+      for (let j = Math.floor((cz - r) / SOLIDS_SQUARE_M); j <= Math.floor((cz + r) / SOLIDS_SQUARE_M); j++) {
         const at = square(i, j), list = squares.get(at);
         if (list) list.push(entry); else squares.set(at, [entry]);
       }
     }
+  };
+  const addBox = (cx, cz, yaw, hw, hl, quayParapet = false) => {
+    const reach = Math.hypot(hw, hl);
+    const entry = { kind: 'box', x: cx, z: cz, c: Math.cos(yaw), s: Math.sin(yaw), hw, hl, reach, quayParapet };
+    indexEntry(entry, cx, cz, reach);
   };
   for (const inst of port?.waterfront ?? []) {
     if (!Number.isFinite(inst.x) || !Number.isFinite(inst.z) || !(inst.width > 0) || !(inst.length > 0)) continue;
@@ -382,6 +393,31 @@ export function townSolids(port, margin = 0.8, { includeFurniture = false } = {}
       addBox(f.x, f.z, f.yaw ?? 0, f.width * 0.5 + margin, f.length * 0.5 + margin, false);
     }
   }
+  let cityIndexed = 0;
+  const cityData = includeCity ? (city ?? port?.city ?? port?.country?.city ?? null) : null;
+  if (cityData?.typed && cityData?.typedTypes && cityData.typedCount > 0) {
+    const typed = cityData.typed, kinds = cityData.typedTypes, count = cityData.typedCount;
+    const F = CITY_TYPED_FLOATS;
+    for (let idx = 0; idx < count; idx++) {
+      const typeId = kinds[idx];
+      if (CITY_TYPES_PASSABLE.has(typeId)) continue;
+      const solid = cityTypeGroundSolids(typeId);
+      if (!solid.shapes.length) continue;
+      // Solid masonry landmarks (market crosses, wells) always stay solid; stalls remain gated by includeFurniture
+      // so behind-counter market stall vendor placement isn't blocked by its own booth.
+      if (!includeFurniture && solid.isStall) continue;
+      const o = idx * F;
+      const cx = typed[o], cz = typed[o + 2], yaw = typed[o + 3];
+      if (!Number.isFinite(cx) || !Number.isFinite(cz)) continue;
+      const reach = solid.reach + effCityMargin;
+      const entry = {
+        kind: 'city', x: cx, z: cz, c: Math.cos(yaw), s: Math.sin(yaw),
+        shapes: solid.shapes, reach, baseMargin: effCityMargin,
+      };
+      indexEntry(entry, cx, cz, reach);
+      cityIndexed++;
+    }
+  }
   const onPierGangway = (x, z) => {
     for (let i = 0; i < pierEntries.length; i++) {
       const p = pierEntries[i], dx = x - p.x, dz = z - p.z;
@@ -389,18 +425,140 @@ export function townSolids(port, margin = 0.8, { includeFurniture = false } = {}
     }
     return false;
   };
-  return (x, z) => {
+  const testPoint = (x, z, extraMargin = 0) => {
     const list = squares.get(square(Math.floor(x / SOLIDS_SQUARE_M), Math.floor(z / SOLIDS_SQUARE_M)));
     if (!list) return false;
-    for (const { x: cx, z: cz, c, s, hw, hl, quayParapet } of list) {
-      const dx = x - cx, dz = z - cz;
-      if (Math.abs(dx * c - dz * s) <= hw && Math.abs(dx * s + dz * c) <= hl) {
-        if (quayParapet && pierEntries.length && onPierGangway(x, z)) continue;
-        return true;
+    const ex = extraMargin > 0 ? extraMargin : 0;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      const dx = x - e.x, dz = z - e.z;
+      const rLim = e.reach + ex;
+      if (dx * dx + dz * dz > rLim * rLim) continue;
+      const lx = dx * e.c - dz * e.s, lz = dx * e.s + dz * e.c;
+      if (e.kind === 'box') {
+        if (Math.abs(lx) <= e.hw + ex && Math.abs(lz) <= e.hl + ex) {
+          if (e.quayParapet && pierEntries.length && onPierGangway(x, z)) continue;
+          return true;
+        }
+      } else {
+        const m = e.baseMargin + ex;
+        const shapes = e.shapes;
+        for (let k = 0; k < shapes.length; k++) {
+          if (pointInGroundSolid(shapes[k], lx, lz, m)) return true;
+        }
       }
     }
     return false;
   };
+  testPoint.hitAt = (x, z, extraMargin = 0) => {
+    const list = squares.get(square(Math.floor(x / SOLIDS_SQUARE_M), Math.floor(z / SOLIDS_SQUARE_M)));
+    if (!list) return null;
+    const ex = extraMargin > 0 ? extraMargin : 0;
+    let worst = null;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      const dx = x - e.x, dz = z - e.z;
+      const rLim = e.reach + ex;
+      if (dx * dx + dz * dz > rLim * rLim) continue;
+      const lx = dx * e.c - dz * e.s, lz = dx * e.s + dz * e.c;
+      if (e.kind === 'box') {
+        const hx = e.hw + ex, hz = e.hl + ex;
+        const penX = hx - Math.abs(lx), penZ = hz - Math.abs(lz);
+        if (penX < 0 || penZ < 0) continue;
+        if (e.quayParapet && pierEntries.length && onPierGangway(x, z)) continue;
+        let lnx = 0, lnz = 0, pen = 0;
+        if (penX <= penZ) { pen = penX; lnx = lx >= 0 ? 1 : -1; }
+        else { pen = penZ; lnz = lz >= 0 ? 1 : -1; }
+        if (!worst || pen > worst.pen) {
+          worst = { pen, nx: lnx * e.c + lnz * e.s, nz: -lnx * e.s + lnz * e.c, entry: e };
+        }
+      } else {
+        const m = e.baseMargin + ex;
+        const shapes = e.shapes;
+        for (let k = 0; k < shapes.length; k++) {
+          const hit = groundSolidHitLocal(shapes[k], lx, lz, m);
+          if (hit && (!worst || hit.pen > worst.pen)) {
+            worst = {
+              pen: hit.pen,
+              nx: hit.nx * e.c + hit.nz * e.s,
+              nz: -hit.nx * e.s + hit.nz * e.c,
+              entry: e,
+            };
+          }
+        }
+      }
+    }
+    return worst;
+  };
+  testPoint.segmentHits = (ax, az, bx, bz, extraMargin = 0, stepM = 0.8) => {
+    const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
+    const steps = Math.max(1, Math.ceil(len / stepM));
+    for (let s = 0; s <= steps; s++) {
+      const u = s / steps;
+      if (testPoint(ax + dx * u, az + dz * u, extraMargin)) return true;
+    }
+    return false;
+  };
+  testPoint.near = (x, z, radius = 12) => {
+    const out = [];
+    const seen = new Set();
+    const c0 = Math.floor((x - radius) / SOLIDS_SQUARE_M), c1 = Math.floor((x + radius) / SOLIDS_SQUARE_M);
+    const r0 = Math.floor((z - radius) / SOLIDS_SQUARE_M), r1 = Math.floor((z + radius) / SOLIDS_SQUARE_M);
+    for (let ci = c0; ci <= c1; ci++) {
+      for (let cj = r0; cj <= r1; cj++) {
+        const list = squares.get(square(ci, cj));
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const e = list[i];
+          if (seen.has(e)) continue;
+          seen.add(e);
+          const dx = x - e.x, dz = z - e.z, rLim = e.reach + radius;
+          if (dx * dx + dz * dz > rLim * rLim) continue;
+          if (e.kind === 'box') {
+            out.push({ x: e.x, z: e.z, hx: e.hw, hz: e.hl, c: e.c, s: e.s });
+          } else {
+            for (let k = 0; k < e.shapes.length; k++) {
+              const sh = e.shapes[k];
+              if (sh.kind === 'box') {
+                const lcx = 0.5 * (sh.minX + sh.maxX), lcz = 0.5 * (sh.minZ + sh.maxZ);
+                out.push({
+                  x: e.x + lcx * e.c + lcz * e.s,
+                  z: e.z - lcx * e.s + lcz * e.c,
+                  hx: 0.5 * (sh.maxX - sh.minX) + e.baseMargin,
+                  hz: 0.5 * (sh.maxZ - sh.minZ) + e.baseMargin,
+                  c: e.c, s: e.s,
+                });
+              } else if (sh.kind === 'circle') {
+                out.push({
+                  x: e.x + sh.cx * e.c + sh.cz * e.s,
+                  z: e.z - sh.cx * e.s + sh.cz * e.c,
+                  hx: sh.r + e.baseMargin, hz: sh.r + e.baseMargin, c: e.c, s: e.s,
+                });
+              } else if (sh.kind === 'rot45') {
+                const c45 = (e.c - e.s) * Math.SQRT1_2, s45 = (e.s + e.c) * Math.SQRT1_2;
+                out.push({ x: e.x, z: e.z, hx: sh.half + e.baseMargin, hz: sh.half + e.baseMargin, c: c45, s: s45 });
+              } else if (sh.kind === 'poly') {
+                const lcx = 0.5 * (sh.minX + sh.maxX), lcz = 0.5 * (sh.minZ + sh.maxZ);
+                out.push({
+                  x: e.x + lcx * e.c + lcz * e.s,
+                  z: e.z - lcx * e.s + lcz * e.c,
+                  hx: 0.5 * (sh.maxX - sh.minX) + e.baseMargin,
+                  hz: 0.5 * (sh.maxZ - sh.minZ) + e.baseMargin,
+                  c: e.c, s: e.s,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+    return out;
+  };
+  testPoint.id = nextTownSolidsId++;
+  testPoint.hasCity = cityIndexed > 0;
+  testPoint.cityCount = cityIndexed;
+  testPoint.cityMargin = effCityMargin;
+  return testPoint;
 }
 
 // ---- Shared Market Furniture Obstacle Index, Smooth Detour & Stall Vendor Placement ----
@@ -840,6 +998,381 @@ export function detourPolylineAroundFurniture(pointsXZ, furnitureOrPrep, {
       }
     }
     out.push(fine[i]);
+  }
+  return out;
+}
+
+// Route a world-space polyline `[[x, z], ...]` cleanly clear of 3D city buildings, walls, bastions,
+// church towers, and waterfront solids (from `townSolids()`):
+//   1. Zero-allocation fast path when no segment intersects any solid.
+//   2. Cleanly steps blocked start/end house centers out onto the street doorway (or trims caravan termini).
+//   3. Resolves narrow-alley lateral wall clips via fast normal push-out (Pass 1), and full building/bastion/wall
+//      intersections via a bounded lazy-evaluated local 2D A* grid with diagonal corner-guard, wall-centering cost
+//      bias, and line-of-sight string-pulling (Pass 2).
+const SOLID_ASTAR_DIRS = Object.freeze([
+  [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+  [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2],
+]);
+export function detourPolylineAroundSolids(pointsXZ, solids, {
+  extraMargin = 0,
+  isWetOrBlocked = null,
+  preservePoint = null,
+  trimTermini = false,
+  exitTermini = true,
+  minTrimRemainM = 10,
+  cellM = 1.0,
+  padM = 40,
+  maxAStarSpans = 10,
+  maxPops = 8000,
+} = {}) {
+  if (typeof solids !== 'function' || !pointsXZ || pointsXZ.length < 2) return pointsXZ;
+  const ex = extraMargin > 0 ? extraMargin : 0;
+  const hitSolid = (x, z) => !preservePoint?.(x, z) && Boolean(solids(x, z, ex));
+  const isBlocked = (x, z) => {
+    if (preservePoint?.(x, z)) return false;
+    if (solids(x, z, ex)) return true;
+    return Boolean(isWetOrBlocked?.(x, z));
+  };
+  const segHitsSolid = (ax, az, bx, bz, step = 0.85) => {
+    const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
+    const steps = Math.max(1, Math.ceil(len / step));
+    for (let s = 0; s <= steps; s++) {
+      const u = s / steps;
+      if (hitSolid(ax + dx * u, az + dz * u)) return true;
+    }
+    return false;
+  };
+  const segClear = (ax, az, bx, bz, step = 0.7) => {
+    const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
+    const steps = Math.max(1, Math.ceil(len / step));
+    for (let s = 0; s <= steps; s++) {
+      const u = s / steps;
+      if (isBlocked(ax + dx * u, az + dz * u)) return false;
+    }
+    return true;
+  };
+
+  // 1. Fast path: verify whether any segment touches a solid building/wall at all.
+  let anyHit = false;
+  for (let i = 0; i < pointsXZ.length - 1; i++) {
+    const a = pointsXZ[i], b = pointsXZ[i + 1];
+    if (segHitsSolid(a[0], a[1], b[0], b[1], 1.0)) { anyHit = true; break; }
+  }
+  if (!anyHit) return pointsXZ;
+
+  // 2. Subdivide only segments near/hitting solids to <= 1.25 m so building boundaries & doorways are sharp.
+  const pts = [[pointsXZ[0][0], pointsXZ[0][1]]];
+  for (let i = 0; i < pointsXZ.length - 1; i++) {
+    const a = pointsXZ[i], b = pointsXZ[i + 1];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 0.04) continue;
+    const hitSeg = segHitsSolid(a[0], a[1], b[0], b[1], 1.0);
+    if (hitSeg && len > 1.35) {
+      const steps = Math.ceil(len / 1.25);
+      for (let s = 1; s < steps; s++) {
+        const u = s / steps;
+        pts.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
+      }
+    }
+    pts.push([b[0], b[1]]);
+  }
+  if (pts.length < 2) return pointsXZ;
+
+  // Helper: find nearest unobstructed doorway/street point around a blocked house/destination center.
+  const findDoorExit = (px, pz, towardX, towardZ) => {
+    if (typeof solids.hitAt === 'function') {
+      let cx = px, cz = pz;
+      for (let it = 0; it < 4; it++) {
+        const h = solids.hitAt(cx, cz, ex);
+        if (!h) break;
+        cx += h.nx * (h.pen + 0.35);
+        cz += h.nz * (h.pen + 0.35);
+      }
+      if (!isBlocked(cx, cz) && Math.hypot(cx - px, cz - pz) <= 14) return [cx, cz];
+    }
+    const baseAng = Math.atan2(towardZ - pz, towardX - px);
+    const angleOffsets = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 2.0, -2.0, 2.6, -2.6, Math.PI];
+    for (const rad of [2.0, 3.8, 5.8, 8.0, 10.5, 13.5]) {
+      for (let a = 0; a < angleOffsets.length; a++) {
+        const ang = baseAng + angleOffsets[a];
+        const tx = px + Math.cos(ang) * rad, tz = pz + Math.sin(ang) * rad;
+        if (!isBlocked(tx, tz)) return [tx, tz];
+      }
+    }
+    return null;
+  };
+
+  // 3. Handle blocked start / end termini cleanly.
+  let work = pts;
+  if (trimTermini) {
+    // Caravans/riders: trim start/end points that sit inside buildings back to clear road edges.
+    const trimSide = (arr, fromEnd) => {
+      if (arr.length < 2) return arr;
+      const working = fromEnd ? arr.slice() : arr.slice().reverse();
+      let total = 0;
+      for (let i = 1; i < working.length; i++) total += Math.hypot(working[i][0] - working[i - 1][0], working[i][1] - working[i - 1][1]);
+      const budget = Math.max(0, total - minTrimRemainM);
+      let trimmed = 0;
+      while (working.length >= 2 && trimmed < budget) {
+        const tip = working[working.length - 1];
+        if (!hitSolid(tip[0], tip[1])) break;
+        const prev = working[working.length - 2];
+        const d = Math.hypot(tip[0] - prev[0], tip[1] - prev[1]);
+        if (trimmed + d > budget) break;
+        trimmed += d;
+        working.pop();
+      }
+      return fromEnd ? working : working.reverse();
+    };
+    work = trimSide(work, true);
+    work = trimSide(work, false);
+  } else if (exitTermini) {
+    // Walkers: step cleanly out of the starting building and stop outside the destination building's wall.
+    if (work.length >= 2 && hitSolid(work[0][0], work[0][1])) {
+      let walked = 0, firstOpen = -1;
+      for (let i = 1; i < work.length; i++) {
+        walked += Math.hypot(work[i][0] - work[i - 1][0], work[i][1] - work[i - 1][1]);
+        if (!isBlocked(work[i][0], work[i][1])) { firstOpen = i; break; }
+        if (walked > 22) break;
+      }
+      if (firstOpen > 0 && walked <= 18) {
+        work = work.slice(firstOpen);
+      } else {
+        const nextPt = work[Math.min(work.length - 1, 4)];
+        const exitPt = findDoorExit(work[0][0], work[0][1], nextPt[0], nextPt[1]);
+        if (exitPt) work[0] = exitPt;
+      }
+    }
+    if (work.length >= 2 && hitSolid(work[work.length - 1][0], work[work.length - 1][1])) {
+      let walked = 0, lastOpen = -1;
+      for (let i = work.length - 2; i >= 0; i--) {
+        walked += Math.hypot(work[i + 1][0] - work[i][0], work[i + 1][1] - work[i][1]);
+        if (!isBlocked(work[i][0], work[i][1])) { lastOpen = i; break; }
+        if (walked > 22) break;
+      }
+      if (lastOpen >= 0 && walked <= 18) {
+        work = work.slice(0, lastOpen + 1);
+      } else {
+        const prevPt = work[Math.max(0, work.length - 5)];
+        const tip = work[work.length - 1];
+        const exitPt = findDoorExit(tip[0], tip[1], prevPt[0], prevPt[1]);
+        if (exitPt) work[work.length - 1] = exitPt;
+      }
+    }
+  }
+  if (work.length < 2) return work;
+
+  // Local bounded 2D A* detour from clear point A to clear point B around intervening solids.
+  const runLocalAStar = (ax, az, bx, bz, spanPts) => {
+    let minX = Math.min(ax, bx), maxX = Math.max(ax, bx);
+    let minZ = Math.min(az, bz), maxZ = Math.max(az, bz);
+    for (let i = 0; i < spanPts.length; i++) {
+      const p = spanPts[i];
+      if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minZ) minZ = p[1]; if (p[1] > maxZ) maxZ = p[1];
+    }
+    minX -= padM; maxX += padM;
+    minZ -= padM; maxZ += padM;
+    const spanMax = Math.max(maxX - minX, maxZ - minZ);
+    const step = Math.max(cellM, spanMax / 60);
+    const nx = Math.min(65, Math.ceil((maxX - minX) / step) + 1);
+    const nz = Math.min(65, Math.ceil((maxZ - minZ) / step) + 1);
+    const total = nx * nz;
+    const state = new Int8Array(total); // 0 unseen, 1 clear, 2 nearWall, -1 blocked
+    const cellX = (i) => minX + i * step;
+    const cellZ = (j) => minZ + j * step;
+    const evalCell = (i, j) => {
+      if (i < 0 || j < 0 || i >= nx || j >= nz) return -1;
+      const c = j * nx + i;
+      const cur = state[c];
+      if (cur !== 0) return cur;
+      const wx = cellX(i), wz = cellZ(j);
+      if (isBlocked(wx, wz)) { state[c] = -1; return -1; }
+      const nearWall = !preservePoint?.(wx, wz) && Boolean(solids(wx, wz, ex + 0.75));
+      state[c] = nearWall ? 2 : 1;
+      return state[c];
+    };
+    const snapCell = (wx, wz) => {
+      const ci = Math.max(0, Math.min(nx - 1, Math.round((wx - minX) / step)));
+      const cj = Math.max(0, Math.min(nz - 1, Math.round((wz - minZ) / step)));
+      if (evalCell(ci, cj) > 0 && segClear(wx, wz, cellX(ci), cellZ(cj), 0.5)) return cj * nx + ci;
+      let best = -1, bestD = Infinity;
+      for (let r = 1; r <= 3 && best < 0; r++) {
+        for (let dj = -r; dj <= r; dj++) {
+          for (let di = -r; di <= r; di++) {
+            if (Math.abs(di) !== r && Math.abs(dj) !== r) continue;
+            if (evalCell(ci + di, cj + dj) > 0) {
+              const cx = cellX(ci + di), cz = cellZ(cj + dj);
+              if (!segClear(wx, wz, cx, cz, 0.5)) continue;
+              const d = Math.hypot(cx - wx, cz - wz);
+              if (d < bestD) { bestD = d; best = (cj + dj) * nx + (ci + di); }
+            }
+          }
+        }
+      }
+      return best;
+    };
+    const startC = snapCell(ax, az), goalC = snapCell(bx, bz);
+    if (startC < 0 || goalC < 0) return null;
+    if (startC === goalC) return segClear(ax, az, bx, bz) ? [[ax, az], [bx, bz]] : null;
+
+    const gCost = new Float32Array(total).fill(Infinity);
+    const parent = new Int32Array(total).fill(-1);
+    const closed = new Uint8Array(total);
+    const heap = new CostHeap();
+    const goalI = goalC % nx, goalJ = Math.floor(goalC / nx);
+    const goalX = cellX(goalI), goalZ = cellZ(goalJ);
+    gCost[startC] = 0;
+    heap.push(Math.hypot(cellX(startC % nx) - goalX, cellZ(Math.floor(startC / nx)) - goalZ), startC);
+    let pops = 0, found = false;
+    while (heap.size && pops++ < maxPops) {
+      const c = heap.pop();
+      if (closed[c]) continue;
+      closed[c] = 1;
+      if (c === goalC) { found = true; break; }
+      const ci = c % nx, cj = Math.floor(c / nx), gc = gCost[c];
+      const cwx = cellX(ci), cwz = cellZ(cj);
+      for (let d = 0; d < 8; d++) {
+        const [di, dj, mul] = SOLID_ASTAR_DIRS[d];
+        const ni = ci + di, nj = cj + dj;
+        const st = evalCell(ni, nj);
+        if (st <= 0) continue;
+        // Strict corner-cutting guard on diagonals AND midpoint check so A* never steps across thin wall corners.
+        if (mul > 1 && (evalCell(ci + di, cj) <= 0 || evalCell(ci, cj + dj) <= 0)) continue;
+        const nwx = cellX(ni), nwz = cellZ(nj);
+        if (isBlocked(0.5 * (cwx + nwx), 0.5 * (cwz + nwz))) continue;
+        const nc = nj * nx + ni;
+        if (closed[nc]) continue;
+        const moveCost = step * mul * (st === 2 ? 1.55 : 1.0);
+        const ng = gc + moveCost;
+        if (ng < gCost[nc]) {
+          gCost[nc] = ng;
+          parent[nc] = c;
+          const h = Math.hypot(nwx - goalX, nwz - goalZ);
+          heap.push(ng + h * 1.05, nc);
+        }
+      }
+    }
+    if (!found) return null;
+
+    // Reconstruct grid path and greedily string-pull visible segments to eliminate grid staircasing.
+    const rawPath = [];
+    for (let c = goalC; c !== -1; c = parent[c]) rawPath.push([cellX(c % nx), cellZ(Math.floor(c / nx))]);
+    rawPath.reverse();
+    const chain = [[ax, az], ...rawPath, [bx, bz]];
+    const pulled = [chain[0]];
+    let curIdx = 0;
+    while (curIdx < chain.length - 1) {
+      let farIdx = curIdx + 1;
+      const cur = chain[curIdx];
+      const maxJump = Math.min(chain.length - 1, curIdx + 24);
+      for (let j = maxJump; j > curIdx + 1; j--) {
+        if (segClear(cur[0], cur[1], chain[j][0], chain[j][1], 0.65)) {
+          farIdx = j;
+          break;
+        }
+      }
+      pulled.push(chain[farIdx]);
+      curIdx = farIdx;
+    }
+    // Reject absurd detours (e.g. circling half a walled city when a gate wasn't within reach).
+    const directD = Math.hypot(bx - ax, bz - az);
+    let pathLen = 0;
+    for (let i = 1; i < pulled.length; i++) pathLen += Math.hypot(pulled[i][0] - pulled[i - 1][0], pulled[i][1] - pulled[i - 1][1]);
+    if (pathLen > Math.max(160, directD * 5.0)) return null;
+    // Verify every segment of pulled path is clear of solids.
+    for (let i = 1; i < pulled.length; i++) {
+      if (segHitsSolid(pulled[i - 1][0], pulled[i - 1][1], pulled[i][0], pulled[i][1], 0.65)) return null;
+    }
+    return pulled;
+  };
+
+  // 4. Resolve interior blocked spans (first via fast normal push-out, then via local A*).
+  const out = [];
+  let astarUsed = 0;
+  let i = 0;
+  while (i < work.length) {
+    if (!hitSolid(work[i][0], work[i][1])) {
+      // Also guard chords between two clear vertices that nick a building corner.
+      if (out.length > 0 && segHitsSolid(out[out.length - 1][0], out[out.length - 1][1], work[i][0], work[i][1], 0.7)) {
+        const prev = out[out.length - 1], cur = work[i];
+        const det = astarUsed < maxAStarSpans ? runLocalAStar(prev[0], prev[1], cur[0], cur[1], [prev, cur]) : null;
+        if (det && det.length >= 2) {
+          astarUsed++;
+          for (let k = 1; k < det.length; k++) out.push(det[k]);
+          i++;
+          continue;
+        }
+      }
+      out.push(work[i]);
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j + 1 < work.length && hitSolid(work[j + 1][0], work[j + 1][1])) j++;
+    const hasBefore = out.length > 0;
+    const hasAfter = j + 1 < work.length;
+    if (hasBefore && hasAfter) {
+      const A = out[out.length - 1];
+      const B = work[j + 1];
+      const span = work.slice(i, j + 1);
+      // Pass 1: Fast lateral push-out along exact outward solid normal (handles narrow-alley offsets cleanly).
+      let nudgedOk = typeof solids.hitAt === 'function';
+      const nudged = nudgedOk ? new Array(span.length) : null;
+      if (nudgedOk) {
+        for (let s = 0; s < span.length; s++) {
+          let nx = span[s][0], nz = span[s][1];
+          let moved = 0;
+          for (let it = 0; it < 3; it++) {
+            const h = solids.hitAt(nx, nz, ex);
+            if (!h) break;
+            const d = h.pen + 0.30;
+            nx += h.nx * d;
+            nz += h.nz * d;
+            moved += d;
+            if (moved > 4.2) { nudgedOk = false; break; }
+          }
+          if (!nudgedOk || isBlocked(nx, nz)) { nudgedOk = false; break; }
+          nudged[s] = [nx, nz];
+        }
+        if (nudgedOk) {
+          let prevP = A;
+          for (let s = 0; s < nudged.length; s++) {
+            if (segHitsSolid(prevP[0], prevP[1], nudged[s][0], nudged[s][1], 0.7)) { nudgedOk = false; break; }
+            prevP = nudged[s];
+          }
+          if (nudgedOk && segHitsSolid(prevP[0], prevP[1], B[0], B[1], 0.7)) nudgedOk = false;
+        }
+      }
+      if (nudgedOk) {
+        // Gentle 1-pass smoothing on nudged points only where segments stay 100% clear.
+        for (let s = 0; s < nudged.length; s++) {
+          const p0 = s === 0 ? A : nudged[s - 1];
+          const p2 = s === nudged.length - 1 ? B : nudged[s + 1];
+          const mx = 0.5 * nudged[s][0] + 0.25 * (p0[0] + p2[0]);
+          const mz = 0.5 * nudged[s][1] + 0.25 * (p0[1] + p2[1]);
+          if (!isBlocked(mx, mz) && !segHitsSolid(p0[0], p0[1], mx, mz, 0.7) && !segHitsSolid(mx, mz, p2[0], p2[1], 0.7)) {
+            nudged[s] = [mx, mz];
+          }
+        }
+        for (let s = 0; s < nudged.length; s++) out.push(nudged[s]);
+        i = j + 1;
+        continue;
+      }
+      // Pass 2: Local 2D A* detour around the blocking building(s), bastion, or wall.
+      if (astarUsed < maxAStarSpans) {
+        const det = runLocalAStar(A[0], A[1], B[0], B[1], span);
+        if (det && det.length >= 2) {
+          astarUsed++;
+          for (let k = 1; k < det.length - 1; k++) out.push(det[k]);
+          i = j + 1;
+          continue;
+        }
+      }
+    }
+    // Pass 3: Unresolved barrier — keep blocked points so caller's longest-open-run filter cuts cleanly at the wall.
+    for (let k = i; k <= j; k++) out.push(work[k]);
+    i = j + 1;
   }
   return out;
 }
@@ -1501,6 +2034,12 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
     }
   };
   stampObstaclesOnGrid(grid, 0.8);
+  const citySolids = port?.city ? townSolids(port, 0.8, { includeFurniture: true, cityMargin: 0.45 }) : null;
+  if (citySolids?.hasCity) {
+    for (let c = 0; c < grid.count; c++) {
+      if (Number.isFinite(grid.cost[c]) && citySolids(grid.x(c), grid.z(c))) grid.cost[c] = Infinity;
+    }
+  }
   const decks = [];
   const solid = (inst, c, margin) => {
     const { lx, lz } = worldToLocal(inst, grid.x(c), grid.z(c));
@@ -1826,13 +2365,30 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
     const raw = [[a.inside.x, a.inside.z], [a.outside.x, a.outside.z]];
     for (const c of cells) raw.push([wayX[c] || grid.x(c), wayZ[c] || grid.z(c)]);
     raw.push([b.outside.x, b.outside.z], [b.inside.x, b.inside.z]);
-    // Ease the corners where one way meets another, keeping both doors where they are.
+    // Ease the corners where one way meets another, keeping both doors where they are and never clipping 3D buildings.
     const eased = raw.map((point, k) => {
       if (k < 2 || k >= raw.length - 2) return point;
       const prev = raw[k - 1], next = raw[k + 1];
-      return [(prev[0] + 2 * point[0] + next[0]) * 0.25, (prev[1] + 2 * point[1] + next[1]) * 0.25];
+      const mx = (prev[0] + 2 * point[0] + next[0]) * 0.25, mz = (prev[1] + 2 * point[1] + next[1]) * 0.25;
+      if (citySolids?.hasCity && citySolids(mx, mz)) return point;
+      return [mx, mz];
     });
-    const line = resample(eased, ROUTE_STEP_M);
+    let line = resample(eased, ROUTE_STEP_M);
+    if (citySolids?.hasCity && line.length >= 2) {
+      const detLine = detourPolylineAroundSolids(line, citySolids, {
+        extraMargin: 0,
+        isWetOrBlocked: (wx, wz) => surfaceAt(wx, wz) < 0.25,
+        preservePoint: (wx, wz) => Boolean(bridgeAt(wx, wz)) || decks.some(({ inst }) => {
+          const { lx, lz } = worldToLocal(inst, wx, wz);
+          return Math.abs(lx) <= inst.width * 0.5 + 0.16 && Math.abs(lz) <= inst.length * 0.5 + 0.18;
+        }),
+        trimTermini: false,
+        exitTermini: true,
+        cellM: 1.5,
+        padM: 28,
+      });
+      if (detLine && detLine !== line && detLine.length >= 2) line = resample(detLine, ROUTE_STEP_M);
+    }
     const first = routeSamples.length / 4;
     const heights = line.map(([x, z]) => surfaceAt(x, z));
     // Smooth only across abrupt ground-to-deck steps so hillside streets stay flush with the real ground instead of
@@ -1854,7 +2410,26 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
       }
       return sum / weight;
     });
-    for (let k = 0; k < line.length; k++) {
+    const nLine = line.length;
+    const onDecks = new Uint8Array(nLine);
+    const laneHalfWs = new Float32Array(nLine);
+    const rxs = new Float32Array(nLine);
+    const rzs = new Float32Array(nLine);
+    const probeClear = (px, pz, rx, rz, maxHw) => {
+      if (maxHw <= 0.01) return 0;
+      let clear = 0;
+      const step = 0.25;
+      for (let d = step; ; d += step) {
+        const probe = Math.min(d, maxHw);
+        if (citySolids(px + rx * probe, pz + rz * probe) || citySolids(px - rx * probe, pz - rz * probe)) {
+          return Math.max(0, clear - 0.05);
+        }
+        clear = probe;
+        if (probe >= maxHw - 1e-4) break;
+      }
+      return maxHw;
+    };
+    for (let k = 0; k < nLine; k++) {
       const [x, z] = line[k];
       const c = grid.at(x, z);
       const streetHalfW = c >= 0 && onWay[c] ? Math.min(Math.max(widthOf(c) * 0.5, 1.35), roomOf(c)) : narrowest * 0.5;
@@ -1875,14 +2450,63 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
         deckMargin = Math.max(deckMargin, Math.max(0.32, br.halfWidth - br.across - 0.12));
       }
       const onDeck = deckMargin >= 0;
-      const laneHalfW = onDeck ? Math.min(deckMargin, 2.25) : Math.max(0.35, streetHalfW - 0.35);
-      // Measure cross-street terrain slope on land so walkers offset laterally on hillside streets stand flush on the ground.
+      onDecks[k] = onDeck ? 1 : 0;
+      let laneHalfW = onDeck ? Math.min(deckMargin, 2.25) : Math.max(0.35, streetHalfW - 0.35);
+      const k0 = Math.max(0, k - 2), k1 = Math.min(nLine - 1, k + 3);
+      const dx = line[k1][0] - line[k0][0], dz = line[k1][1] - line[k0][1];
+      const len = Math.hypot(dx, dz) || 1;
+      const rx = dz / len, rz = -dx / len;
+      rxs[k] = rx; rzs[k] = rz;
+      if (!onDeck && citySolids?.hasCity && laneHalfW > 0.02) {
+        laneHalfW = probeClear(x, z, rx, rz, laneHalfW);
+        // Guard against chord-angle shifts near corners or trimmed walker endpoints (k-1..k+1, k..k+3, k-2..k).
+        for (const [a, b] of [
+          [Math.max(0, k - 1), Math.min(nLine - 1, k + 1)],
+          [k, Math.min(nLine - 1, k + 3)],
+          [Math.max(0, k - 2), k],
+        ]) {
+          if (laneHalfW <= 0.02 || a === b) continue;
+          const sdx = line[b][0] - line[a][0], sdz = line[b][1] - line[a][1];
+          const sLen = Math.hypot(sdx, sdz);
+          if (sLen > 1e-4) laneHalfW = probeClear(x, z, sdz / sLen, -sdx / sLen, laneHalfW);
+        }
+      }
+      laneHalfWs[k] = laneHalfW;
+    }
+    if (citySolids?.hasCity && nLine >= 2) {
+      // Forward/backward Lipschitz corridor taper (0.42 m/step) so wide plazas narrow smoothly before corners.
+      for (let k = 1; k < nLine; k++) {
+        if (!onDecks[k] && !onDecks[k - 1]) laneHalfWs[k] = Math.min(laneHalfWs[k], laneHalfWs[k - 1] + 0.42);
+      }
+      for (let k = nLine - 2; k >= 0; k--) {
+        if (!onDecks[k] && !onDecks[k + 1]) laneHalfWs[k] = Math.min(laneHalfWs[k], laneHalfWs[k + 1] + 0.42);
+      }
+      // Midpoint (frac = 0.5) wall-clearance guard matching GPU wayHeading(j0 = k-1, j1 = k+2).
+      for (let k = 0; k < nLine - 1; k++) {
+        if (onDecks[k] || onDecks[k + 1]) continue;
+        const mhw = 0.5 * (laneHalfWs[k] + laneHalfWs[k + 1]);
+        if (mhw <= 0.02) continue;
+        const mx = 0.5 * (line[k][0] + line[k + 1][0]), mz = 0.5 * (line[k][1] + line[k + 1][1]);
+        const j0 = Math.max(0, k - 1), j1 = Math.min(nLine - 1, k + 2);
+        const mdx = line[j1][0] - line[j0][0], mdz = line[j1][1] - line[j0][1];
+        const mLen = Math.hypot(mdx, mdz) || 1;
+        const clearMid = Math.min(
+          probeClear(mx, mz, mdz / mLen, -mdx / mLen, mhw),
+          probeClear(mx, mz, rxs[k], rzs[k], mhw),
+        );
+        if (clearMid < mhw) {
+          laneHalfWs[k] = Math.min(laneHalfWs[k], clearMid);
+          laneHalfWs[k + 1] = Math.min(laneHalfWs[k + 1], clearMid);
+        }
+      }
+    }
+    for (let k = 0; k < nLine; k++) {
+      const [x, z] = line[k];
+      const onDeck = onDecks[k] !== 0;
+      const laneHalfW = laneHalfWs[k];
       let crossSlope = 0;
       if (!onDeck && laneHalfW > 0.30) {
-        const k0 = Math.max(0, k - 2), k1 = Math.min(line.length - 1, k + 3);
-        const dx = line[k1][0] - line[k0][0], dz = line[k1][1] - line[k0][1];
-        const len = Math.hypot(dx, dz) || 1;
-        const rx = dz / len, rz = -dx / len;
+        const rx = rxs[k], rz = rzs[k];
         const probeD = Math.min(laneHalfW, 1.8);
         const yPos = surfaceAt(x + rx * probeD, z + rz * probeD);
         const yNeg = surfaceAt(x - rx * probeD, z - rz * probeD);

@@ -125,7 +125,12 @@ fn underwaterBoundary(world:vec3f,normal:vec3f,view:vec3f,skyHemi:vec3f,foam:f32
     let sky=textureSampleLevel(envCube,sampR,normalize(vec3f(dir.x,max(dir.y,.0005),dir.z)),0.0).rgb+sunDisk(dir)*sunVis[0]+lunarDisk(dir)*sunVis[1];
     transmitted=waterAirTransmission(world,dir,sky)*(1.0-reflectance);
   }
-  let reflected=F.waterCol.rgb*(skyHemi*1.5+(sunIlluminance()*sunVis[0]*max(F.sunDir.y,0.0)+lunarIlluminance()*sunVis[1]*max(lunarDirection().y,0.0))*.22);
+  // Blend deep ocean tint with climate-calibrated coastal subsurface scatter (when present) so TIR under
+  // shallow waves shimmers luminous turquoise/emerald matching the above-water view instead of near-black navy.
+  let tirHasSSS=clamp(dot(F.sssCol.rgb,vec3f(1.0))*20.0,0.0,1.0);
+  let tirDepth=max(0.0,world.y-F.camPos.y);
+  let tirCol=mix(F.waterCol.rgb,max(F.waterCol.rgb*2.0,F.sssCol.rgb*1.85),0.82*exp(-tirDepth*0.045)*tirHasSSS);
+  let reflected=tirCol*(skyHemi*1.5+(sunIlluminance()*sunVis[0]*max(F.sunDir.y,0.0)+lunarIlluminance()*sunVis[1]*max(lunarDirection().y,0.0))*mix(.22,.34,tirHasSSS));
   let bubbles=foamLight*.3+skyHemi*.06;
   return mix(transmitted+reflected*reflectance,bubbles,clamp(foam*.85,0.0,.95));
 }
@@ -200,10 +205,18 @@ fn underwaterSceneDistance(pixel:vec2i,ray:vec3f)->f32 {
   let lightDown=refract(-normalize(causticSourceDirection()),vec3f(0,1,0),1.0/WATER_REFRACTIVE_INDEX);
   let lightCos=max(-lightDown.y,.25);
   let bioCdom=waterBioCdom();
-  if(receiverVisible){radiance*=waterTransmittanceBio(endDepth/lightCos,optics.x,bioCdom);}
-  let transmission=waterTransmittanceBio(path,optics.x,bioCdom);
-  // Analytic single scattering avoids depth-dependent four-stratum brightness
-  // jumps. The water has no emissive term; sky and refracted sunlight supply it.
+  // Pure water absorbs without particulate scatter (preserving exact pure-water Beer law at turbidity=0);
+  // particulate turbidity & CDOM scatter strongly forward (Mobley/Jerlov), so diffuse downwelling Kd and
+  // wide-angle underwater sightlines attenuate gentler than collimated beam c, aligning underwater clarity
+  // with what is visible from above the surface without washing out contrast in milky veil.
+  let downTurb=optics.x*0.22;
+  let downCdom=bioCdom*0.28;
+  let viewTurb=optics.x*0.24;
+  let viewCdom=bioCdom*0.30;
+  if(receiverVisible){radiance*=waterTransmittanceBio(endDepth/lightCos,downTurb,downCdom);}
+  let transmission=waterTransmittanceBio(path,viewTurb,viewCdom);
+  // Analytic volume scattering using climate-calibrated coastal SSS + deep ocean albedo so shallow tropical
+  // reefs glow crisp jewel-tone turquoise and northern kelp coasts glow clear emerald (never pitch-black or milky).
   let sun=sunIlluminance()*sunVis[0]*smoothstep(0.0,.05,F.sunDir.y)*(1.0-waterFresnel(max(F.sunDir.y,0.0)));
   let sky=skyAtmo(vec3f(0,1,0));
   let towardLight=normalize(-lightDown);
@@ -216,10 +229,17 @@ fn underwaterSceneDistance(pixel:vec2i,ray:vec3f)->f32 {
   let sunShadow=${shadows?'vesselShadow(vec3f(entry.x,surfaceY,entry.y),vec3f(0,1,0))':'vec3f(1)'};
   let moonDown=refract(-lunarDirection(),vec3f(0,1,0),1.0/WATER_REFRACTIVE_INDEX);let moonCos=max(-moonDown.y,.25);
   let moon=lunarIlluminance()*sunVis[1]*(1.0-waterFresnel(max(lunarDirection().y,0.0)));
-  let scatterAlbedo=clamp(F.waterCol.rgb,vec3f(0),vec3f(.85));
-  let scatter=scatterAlbedo*(sky*1.4*underwaterLightIntegralBio(path,eyeDepth,ray.y,.65,optics.x,bioCdom)
-    +sun*solarShadowVisibility(sunShadow)*underwaterPhase(dot(ray,normalize(-refract(-normalize(F.sunDir.xyz),vec3f(0,1,0),1.0/WATER_REFRACTIVE_INDEX))))*underwaterLightIntegralBio(path,eyeDepth,ray.y,lightCos,optics.x,bioCdom)
-    +moon*lunarShadowVisibility(sunShadow)*underwaterPhase(dot(ray,normalize(-moonDown)))*underwaterLightIntegralBio(path,eyeDepth,ray.y,moonCos,optics.x,bioCdom));
+  let hasSSS=clamp(dot(F.sssCol.rgb,vec3f(1.0))*20.0,0.0,1.0);
+  let shallowGlow=exp(-eyeDepth*0.038);
+  let coastalScatter=max(F.waterCol.rgb*1.6,F.sssCol.rgb*1.12);
+  let scatterAlbedo=clamp(mix(F.waterCol.rgb,mix(F.waterCol.rgb*1.35,coastalScatter,0.78*shallowGlow),hasSSS),vec3f(0),vec3f(.85));
+  let sunCosUW=dot(ray,normalize(-refract(-normalize(F.sunDir.xyz),vec3f(0,1,0),1.0/WATER_REFRACTIVE_INDEX)));
+  // Combine directional single-scatter lobe with moderate diffuse multiple-scattering fill so water stays rich & clear.
+  let sunPhaseDir=underwaterPhase(sunCosUW);
+  let sunScatterPhase=mix(sunPhaseDir,sunPhaseDir*0.62+(1.0/(4.0*PI))*0.92*(0.30+0.70*shallowGlow),hasSSS);
+  let scatter=scatterAlbedo*(sky*mix(1.4,1.35,hasSSS)*underwaterLightIntegralBio(path,eyeDepth,ray.y,.65,viewTurb,viewCdom)
+    +sun*solarShadowVisibility(sunShadow)*sunScatterPhase*underwaterLightIntegralBio(path,eyeDepth,ray.y,lightCos,viewTurb,viewCdom)
+    +moon*lunarShadowVisibility(sunShadow)*underwaterPhase(dot(ray,normalize(-moonDown)))*underwaterLightIntegralBio(path,eyeDepth,ray.y,moonCos,viewTurb,viewCdom));
   let outRgb=max(vec3f(0),radiance*transmission+scatter);
   let r=outRgb.x;let g=outRgb.y;let b=outRgb.z;
   if(!(r==r)||!(g==g)||!(b==b)||!uwScalarFinite(r)||!uwScalarFinite(g)||!uwScalarFinite(b)){return original;}

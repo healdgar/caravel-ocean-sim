@@ -1652,11 +1652,12 @@ async function main() {
   // river's bed.
   const ASHORE_EYE_M=1.68,ASHORE_WALK_MS=1.5,ASHORE_RUN_MS=4.2,ASHORE_DRY_M=0.35,ASHORE_BODY_M=0.35;
   const ASHORE_3P_DIST_M=3.65,ASHORE_3P_SIDE_M=0.52,ASHORE_3P_PIVOT_M=1.68;
-  const ashore={on:false,x:0,z:0,thirdPerson:true,solids:null,solidsOf:null,prevX:NaN,prevZ:NaN};
+  const ashore={on:false,x:0,z:0,thirdPerson:true,solids:null,solidsOf:null,solidsCity:null,prevX:NaN,prevZ:NaN};
   function ashoreOpen(x,z){
     if(!terrain||!(terrain.groundSample(x,z)>=(liveTide?.heightM??0)+ASHORE_DRY_M))return false;
     const port=terrain.port,offset=terrain.getWorldOffset(),lx=x-offset.x,lz=z-offset.z;
-    if(ashore.solidsOf!==port){ashore.solidsOf=port;ashore.solids=townSolids(port,ASHORE_BODY_M,{includeFurniture:true});}
+    const cityRef=port?.city??null;
+    if(ashore.solidsOf!==port||ashore.solidsCity!==cityRef){ashore.solidsOf=port;ashore.solidsCity=cityRef;ashore.solids=townSolids(port,ASHORE_BODY_M,{includeFurniture:true,cityMargin:ASHORE_BODY_M});}
     return !ashore.solids(lx,lz)&&!terrain.cityTargets?.inside(lx,lz,ASHORE_BODY_M);
   }
   function placeAshoreCamera(dt,snap=false){
@@ -6231,7 +6232,8 @@ async function main() {
     boardLife.folk('all',{focus:{x,z},most:FOLK_MOST,others:base.people}).then(async plan=>{
       if(terrain?.port!==port||townsfolk.port!==port)return;
       const began=performance.now();
-      if(folkPlan.keptFor!==base){folkPlan.keptFor=base;folkPlan.kept.clear();folkPlan.solids=townSolids(port);}
+      const cityRef=port?.city??null;
+      if(folkPlan.keptFor!==base||folkPlan.solidsCity!==cityRef){folkPlan.keptFor=base;folkPlan.solidsCity=cityRef;folkPlan.kept.clear();folkPlan.solids=townSolids(port,0.8,{cityMargin:0.35});}
       // Whoever stands a post of the port's forts today walks no street.
       const garrison=port.garrison,posted=garrison?.watch?garrison.posted??=new Set(garrison.soldiers.map(s=>s.soul?.id).filter(id=>id!=null)):null,away=firstMate?new Set([...(posted??[]),firstMate.id]):posted;
       const bridges=terrain.bridges??[];
@@ -6257,7 +6259,7 @@ async function main() {
   // form puts it (the share of its road its days have run). They are asked again when the model's day turns and laid as
   // seeds of the herds' GPU pass; the frame only tells that pass the day, with its fraction, and how fast days pass.
   const CARAVAN_CHECK_FRAMES=45,CARAVAN_WAIT_MS=4000;
-  const caravanPlan={asking:false,day:-1,at:-Infinity,frames:0,count:0,seen:null,lastMs:NaN,lastDay:NaN,rate:0,lastList:[],origin:{x:0,z:0},roadFp:'',roadPort:null,samplerTerrain:null,samplerBridges:null,samplerOffX:NaN,samplerOffZ:NaN,heightAt:null,inlandWaterAt:null,bridgeAt:null};
+  const caravanPlan={asking:false,day:-1,at:-Infinity,frames:0,count:0,seen:null,lastMs:NaN,lastDay:NaN,rate:0,lastList:[],origin:{x:0,z:0},roadFp:'',roadPort:null,solidsPort:null,solidsCity:null,solids:null,samplerTerrain:null,samplerBridges:null,samplerOffX:NaN,samplerOffZ:NaN,heightAt:null,inlandWaterAt:null,bridgeAt:null};
   function tendCaravans(now){
     const fastEcon=isEconFastForward();
     const urgentMaritime=Boolean(terrain?.tradeVessels?.consumeDirtySync?.());
@@ -6291,7 +6293,14 @@ async function main() {
       const port=terrain?.port;
       const indigenous=port?portFolkCulture(port)!=null:false;
       const furniture=port?.furniture??null;
-      const roadFp=roadCaravanFingerprint(combinedRoad,origin,bridges,{indigenous,offsetX:offset.x,offsetZ:offset.z,furniture});
+      const carCityRef=port?.city??null;
+      if(caravanPlan.solidsPort!==port||caravanPlan.solidsCity!==carCityRef){
+        caravanPlan.solidsPort=port??null;
+        caravanPlan.solidsCity=carCityRef;
+        caravanPlan.solids=port?townSolids(port,0.8,{cityMargin:0.55}):null;
+      }
+      const solids=caravanPlan.solids;
+      const roadFp=roadCaravanFingerprint(combinedRoad,origin,bridges,{indigenous,offsetX:offset.x,offsetZ:offset.z,furniture,solids});
       const roadChanged=caravanPlan.seen!==herds||caravanPlan.roadPort!==port||caravanPlan.roadFp!==roadFp;
       if(roadChanged){
         if(caravanPlan.samplerTerrain!==terrain||caravanPlan.samplerBridges!==bridges||caravanPlan.samplerOffX!==offset.x||caravanPlan.samplerOffZ!==offset.z){
@@ -6305,11 +6314,11 @@ async function main() {
           caravanPlan.bridgeAt=(px,pz)=>bridgeSurfaceAt(px,pz,bridges,{captureMargin:1.8});
         }
         const {heightAt,inlandWaterAt,bridgeAt}=caravanPlan;
-        herds.setCaravans(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,furniture});
+        herds.setCaravans(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,furniture,solids});
         if(port){
           if(!port.streetsOwn&&port.streets)port.streetsOwn=port.streets;
           const caravanPeople=typeof caravanPeopleWaySeeds==='function'
-            ?caravanPeopleWaySeeds(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,furniture,indigenous})
+            ?caravanPeopleWaySeeds(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,furniture,solids,indigenous})
             :null;
           const nextCaravanPeople=caravanPeople?.people>0?caravanPeople:null;
           const hadCaravanPeople=Boolean(port.caravanPeople?.people>0);
@@ -6347,7 +6356,7 @@ async function main() {
         groundAt:(x,z)=>terrain.surfaceHeight(x+off.x,z+off.z),
         places:terrain?.port?.country?.places??null,
         furniture:terrain?.port?.furniture??null,
-        solids:terrain?.port?townSolids(terrain.port):null,
+        solids:terrain?.port?townSolids(terrain.port,0.8,{includeFurniture:true,cityMargin:0.45}):null,
         // The dress of the land's own peoples, for the hosts of their earthen towns.
         indigenousCulture:terrain?.port?.indigenousSettlement?.cultureId??resolveIndigenousCultureRegion(region.latitude,region.longitude)?.id??null,
       });

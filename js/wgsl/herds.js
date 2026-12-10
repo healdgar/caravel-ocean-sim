@@ -636,7 +636,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let w1 = select(vec2f(f32(v1 & 511u) * 0.01, f32((v1 >> 9u) & 2047u) * 0.001 - 0.5), vec2f(s1.w, 0.0), s1.w < 16.0);
       streetMountOnDeck = ((s0.w >= 16.0 && (v0 >> 20u) != 0u) || (s1.w >= 16.0 && (v1 >> 20u) != 0u));
       let ws = mix(w0, w1, sFrac);
-      streetMountHalfW = max(ws.x, select(0.45, 0.25, streetMountOnDeck));
+      streetMountHalfW = max(ws.x, 0.0);
       streetMountCrossSlope = ws.y;
       streetMountCenterY = hereXYZ.y;
       streetMountCenterXZ = hereXYZ.xz;
@@ -715,7 +715,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let bridgeBehind = herdRouteAt(routeHeader, max(0.0, rolled - 3.5)).deckY > 0.25;
     nearRouteBridge = routeDeckY > 0.25 || bridgeAhead || bridgeBehind;
 
-    var lateral = seed.traits.w + wander * 1.1 * sin(t * 0.13 + phase * 7.0);
+    var lateral = seed.traits.w + wander * 0.55 * sin(t * 0.13 + phase * 7.0);
     if (routeDeckY > 0.25) {
       lateral = clamp(lateral, -0.78, 0.78);
     } else if (nearRouteBridge) {
@@ -1019,17 +1019,17 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       }
 
       let maxLat = select(
-        max(streetMountHalfW, select(0.55, ${HERD_MOUNT_AVOID_ASIDE_M.toFixed(1)}, sawStatic)),
-        max(0.22, streetMountHalfW - 0.08),
+        streetMountHalfW,
+        max(0.0, streetMountHalfW - 0.08),
         streetMountOnDeck
       );
       let wantRightM = clamp(prefRightM + clamp(steerRightM, -maxLat * 1.35, maxLat * 1.35), -maxLat, maxLat);
       let latRate = select(1.75, 3.2, sawStatic || abs(pushRightM) > 0.05);
       let maxLatStep = dt * latRate;
-      // Eased toward where it would be, never stepped past it; push impulse is strictly dt-rate-limited so
-      // overlapping bodies separate smoothly over frames with zero violent teleport or ping-pong bounce.
+      // Eased toward where it would be, strictly clamped inside each sample's physical wall-to-wall clearance so
+      // horses never steer sideways into flanking houses or gate piers while still keeping full room on open plazas.
       let smoothRightM = curRightM + clamp((wantRightM - curRightM) * (1.0 - exp(-dt * 5.5)), -maxLatStep, maxLatStep);
-      let latBound = select(max(maxLat, abs(curRightM) - maxLatStep), maxLat, streetMountOnDeck);
+      let latBound = maxLat;
       let maxPushStep = dt * select(2.2, 3.8, sawStatic);
       let finalRightM = clamp(smoothRightM + clamp(pushRightM, -maxPushStep, maxPushStep), -latBound, latBound);
       let newLat = finalRightM * streetMountGoing;

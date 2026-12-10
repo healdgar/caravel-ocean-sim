@@ -12,7 +12,7 @@ import { requestContinuumPrograms, requestContinuumView } from './continuum-scen
 import { LAND_SHADOW_FORMAT } from './shadows.js';
 import {
   ROUTE_STEP_M, WALKER_WORDS, bridgeSurfaceAt, bridgeDeckYAt,
-  detourPolylineAroundFurniture, packRouteHalfWidthSlope, prepareFurnitureObstacles, unpackRouteHalfWidthSlope,
+  detourPolylineAroundFurniture, detourPolylineAroundSolids, packRouteHalfWidthSlope, prepareFurnitureObstacles, unpackRouteHalfWidthSlope,
 } from './town-streets.js';
 import { continuumGroundView } from './continuum-ground.js';
 import { MAX_MOUNT_POSES, worldBodiesForDevice } from './world-bodies.js';
@@ -360,6 +360,8 @@ function getSanitizedCaravanRoute(points, origin, bridges, {
   collapseState = null,
   furniturePrep = null,
   furnitureMargin = 1.85,
+  solids = null,
+  solidsExtraMargin = 0,
   staggerSlot = 0,
 } = {}) {
   const n = Math.floor((points?.length ?? 0) / 2);
@@ -369,7 +371,8 @@ function getSanitizedCaravanRoute(points, origin, bridges, {
   const ptsFp = pointsGeometryFingerprint(points);
   const ox = origin?.x ?? 0, oz = origin?.z ?? 0;
   const fKey = furniturePrep ? `${furniturePrep.id}:${furniturePrep.len}:${Math.round(furnitureMargin * 100)}:${staggerSlot}` : '0';
-  const cacheKey = `${ptsFp}|${Math.round(ox * 100)},${Math.round(oz * 100)}|${Math.round(marginFromRail * 100)}|b${effPrep ? `${effPrep.id}:${effPrep.len}:${effCollapse.sig}` : '0'}|f${fKey}|h${cacheObjId(heightAt)}|w${cacheObjId(inlandWaterAt)}|a${cacheObjId(bridgeAt)}`;
+  const sKey = typeof solids === 'function' ? `${solids.id ?? cacheObjId(solids)}:${Math.round(solidsExtraMargin * 100)}` : '0';
+  const cacheKey = `${ptsFp}|${Math.round(ox * 100)},${Math.round(oz * 100)}|${Math.round(marginFromRail * 100)}|b${effPrep ? `${effPrep.id}:${effPrep.len}:${effCollapse.sig}` : '0'}|f${fKey}|s${sKey}|h${cacheObjId(heightAt)}|w${cacheObjId(inlandWaterAt)}|a${cacheObjId(bridgeAt)}`;
   if (SANITIZED_ROUTE_CACHE.has(cacheKey)) {
     const hit = SANITIZED_ROUTE_CACHE.get(cacheKey);
     // Refresh LRU order
@@ -386,6 +389,8 @@ function getSanitizedCaravanRoute(points, origin, bridges, {
     collapseState: effCollapse,
     furniturePrep,
     furnitureMargin,
+    solids,
+    solidsExtraMargin,
     staggerSlot,
   });
   if (SANITIZED_ROUTE_CACHE.size >= SANITIZED_ROUTE_CACHE_MAX) {
@@ -397,7 +402,8 @@ function getSanitizedCaravanRoute(points, origin, bridges, {
 
 // Sanitize a caravan polyline: subdivide finely near bridges and rivers, truncate at collapsed bridges, snap bridge
 // waypoints cleanly onto the bridge centerline inside handrails, insert exact bridge entry/exit boundary samples
-// (preventing 0 <-> deckY ramp sweeping beneath planks), and reject unbridged off-bridge wet/elevated-river runs.
+// (preventing 0 <-> deckY ramp sweeping beneath planks), detour cleanly around 3D city buildings/walls/bastions
+// and market furniture, and reject unbridged off-bridge wet/elevated-river runs.
 function buildSanitizedCaravanRoute(points, origin, bridges, {
   heightAt = null,
   inlandWaterAt = null,
@@ -407,6 +413,8 @@ function buildSanitizedCaravanRoute(points, origin, bridges, {
   collapseState = null,
   furniturePrep = null,
   furnitureMargin = 1.85,
+  solids = null,
+  solidsExtraMargin = 0,
   staggerSlot = 0,
 } = {}) {
   const effPrep = prep !== null ? prep : prepareBridges(bridges);
@@ -567,6 +575,31 @@ function buildSanitizedCaravanRoute(points, origin, bridges, {
   }
 
   let kept = evaluated.slice(bestFrom, bestTo + 1);
+  const preserveBridge = hasBridges ? (wx, wz) => Boolean(bridgeCorridorAt(wx, wz, effPrep, bridgeAt)) : null;
+  const wetCheck = checkWater
+    ? (wx, wz) => {
+        if (hasBridges && bridgeCorridorAt(wx, wz, effPrep, bridgeAt)) return false;
+        return isOffBridgeWet(wx, wz, heightAt, inlandWaterAt);
+      }
+    : null;
+  // Route road caravans/wagons/riders cleanly around 3D city buildings, bastions, churches, and wall curtains.
+  if (typeof solids === 'function' && kept.length >= 2) {
+    const rawXZ = kept.map((e) => [e.x, e.z]);
+    const detouredXZ = detourPolylineAroundSolids(rawXZ, solids, {
+      extraMargin: solidsExtraMargin,
+      isWetOrBlocked: wetCheck,
+      preservePoint: preserveBridge,
+      trimTermini: true,
+      exitTermini: false,
+      minTrimRemainM: 12,
+      cellM: 2.0,
+      padM: 58,
+      maxAStarSpans: 12,
+    });
+    if (detouredXZ && detouredXZ !== rawXZ && detouredXZ.length >= 2) {
+      kept = detouredXZ.map(([wx, wz]) => evalPoint(wx, wz, hasBridges ? -1 : 0));
+    }
+  }
   // Route road caravans/riders smoothly clear of market crosses, wells, and market stalls, trimming termini
   // back to unobstructed open market staging edges instead of driving into the stone cross or stalls.
   if (furniturePrep && kept.length >= 2) {
@@ -576,17 +609,40 @@ function buildSanitizedCaravanRoute(points, origin, bridges, {
       trimTermini: true,
       reanchorTermini: false,
       staggerSeed: (staggerSlot + 0.5) / 4,
-      isWetOrBlocked: checkWater
-        ? (wx, wz) => {
-            if (hasBridges && bridgeCorridorAt(wx, wz, effPrep, bridgeAt)) return false;
-            return isOffBridgeWet(wx, wz, heightAt, inlandWaterAt);
-          }
-        : null,
-      preservePoint: hasBridges ? (wx, wz) => Boolean(bridgeCorridorAt(wx, wz, effPrep, bridgeAt)) : null,
+      isWetOrBlocked: (wx, wz) => {
+        if (typeof solids === 'function' && !preserveBridge?.(wx, wz) && solids(wx, wz, solidsExtraMargin)) return true;
+        return wetCheck ? wetCheck(wx, wz) : false;
+      },
+      preservePoint: preserveBridge,
       minTrimRemainM: 12,
     });
     if (detouredXZ && detouredXZ !== rawXZ && detouredXZ.length >= 2) {
       kept = detouredXZ.map(([wx, wz]) => evalPoint(wx, wz, hasBridges ? -1 : 0));
+    }
+  }
+  // Final hard guarantee: if any unbridgeable solid barrier remains on the road, keep the longest open dry stretch.
+  if (typeof solids === 'function' && kept.length >= 2) {
+    let anySolid = false;
+    for (let i = 0; i < kept.length; i++) {
+      if (!kept[i].onBridge && solids(kept[i].x, kept[i].z, solidsExtraMargin)) { anySolid = true; break; }
+      if (i > 0 && !kept[i].onBridge && !kept[i - 1].onBridge) {
+        const mx = 0.5 * (kept[i - 1].x + kept[i].x), mz = 0.5 * (kept[i - 1].z + kept[i].z);
+        if (solids(mx, mz, solidsExtraMargin)) { anySolid = true; break; }
+      }
+    }
+    if (anySolid) {
+      let sFrom = 0, sTo = -1, sRun = 0;
+      for (let i = 0; i < kept.length; i++) {
+        let hit = !kept[i].onBridge && solids(kept[i].x, kept[i].z, solidsExtraMargin);
+        if (!hit && i > sRun && !kept[i].onBridge && !kept[i - 1].onBridge) {
+          const mx = 0.5 * (kept[i - 1].x + kept[i].x), mz = 0.5 * (kept[i - 1].z + kept[i].z);
+          if (solids(mx, mz, solidsExtraMargin)) hit = true;
+        }
+        if (hit) sRun = i + 1;
+        else if (i - sRun > sTo - sFrom) { sFrom = sRun; sTo = i; }
+      }
+      if (sTo - sFrom < 1) return null;
+      kept = kept.slice(sFrom, sTo + 1);
     }
   }
 
@@ -747,6 +803,7 @@ export function caravanHerdSeeds(list, origin, bridges = null, options = null) {
   const inlandWaterAt = typeof opts?.inlandWaterAt === 'function' ? opts.inlandWaterAt : null;
   const bridgeAt = typeof opts?.bridgeAt === 'function' ? opts.bridgeAt : null;
   const furniturePrep = prepareFurnitureObstacles(opts?.furniture ?? null);
+  const solids = typeof opts?.solids === 'function' ? opts.solids : null;
   const prep = prepareBridges(brList);
   const collapseState = bridgesCollapseState(prep);
 
@@ -770,6 +827,8 @@ export function caravanHerdSeeds(list, origin, bridges = null, options = null) {
       collapseState,
       furniturePrep,
       furnitureMargin: isRider ? 1.15 : 1.95,
+      solids,
+      solidsExtraMargin: isRider ? 0.15 : 0.45,
       staggerSlot,
     });
     if (!sanitized) continue;
@@ -803,10 +862,11 @@ export function caravanHerdSeeds(list, origin, bridges = null, options = null) {
     const isGenuineDrove = drove !== undefined && (c.drove === true || (c.drove !== false && (c.qty ?? 0) >= 6 && !c.carts));
     if (isGenuineDrove) {
       const head = Math.max(6, Math.min(CARAVAN_DROVE_MOST, Math.round(c.qty || 6)));
+      const droveSpread = solids ? 2.4 : 4.2;
       for (let k = 0; k < head; k++) {
         const u = caravanHash(key, k * 3 + 1), w = caravanHash(key, k * 3 + 2);
         if (k === 0) linkSlots.set(`${baseLinkKey}:d0`, seeds.length / HERD_SEED_FLOATS);
-        seeds.push(header, 1.2 + k * 1.5 + u * 1.2, roamSentinel, caravanHash(key, k * 3 + 3), 1 + w, 0.9 + u * 0.2, drove, (w - 0.5) * 4.2);
+        seeds.push(header, 1.2 + k * 1.5 + u * 1.2, roamSentinel, caravanHash(key, k * 3 + 3), 1 + w, 0.9 + u * 0.2, drove, (w - 0.5) * droveSpread);
       }
       continue;
     }
@@ -907,7 +967,7 @@ export function buildStreetMountSeeds(streets, { originOffset = { x: 0, z: 0 }, 
 // Build standalone coupled townsfolk way samples + walkers (`CLIP_RIDE`) + matching street-mount horse seeds for mounted
 // road envoys/travellers, snapping bridges cleanly inside handrails, packing `onDeck` properly via
 // `packRouteHalfWidthSlope`, and rejecting unbridged elevated-river points when `inlandWaterAt` is provided.
-export function caravanRiderWaySeeds(list, origin, bridges = null, { heightAt = null, inlandWaterAt = null, bridgeAt = null, furniture = null, indigenous = false } = {}) {
+export function caravanRiderWaySeeds(list, origin, bridges = null, { heightAt = null, inlandWaterAt = null, bridgeAt = null, furniture = null, solids = null, indigenous = false } = {}) {
   if (indigenous) {
     return {
       samples: new Float32Array(0),
@@ -934,6 +994,8 @@ export function caravanRiderWaySeeds(list, origin, bridges = null, { heightAt = 
       collapseState,
       furniturePrep,
       furnitureMargin: 1.15,
+      solids,
+      solidsExtraMargin: 0.15,
       staggerSlot: Math.abs(key) & 3,
     });
     if (!sanitized) continue;
@@ -997,7 +1059,7 @@ export function caravanRiderWaySeeds(list, origin, bridges = null, { heightAt = 
 // we share cached sanitized routes with `caravanHerdSeeds` and emit compact 2-point start/end anchor samples (`count = 2 >= 2`)
 // per unique road instead of running dense 1.25 m ground-height sweeps.
 // Merge into `port.streets` with `mergeStreetPeople(port.streetsTown, caravanPeople)` before `townsfolk.refresh(port)`.
-export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt = null, inlandWaterAt = null, bridgeAt = null, furniture = null, indigenous = false } = {}) {
+export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt = null, inlandWaterAt = null, bridgeAt = null, furniture = null, solids = null, indigenous = false } = {}) {
   if (indigenous) {
     return {
       samples: new Float32Array(0),
@@ -1033,6 +1095,8 @@ export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt =
       collapseState,
       furniturePrep,
       furnitureMargin: isRider ? 1.15 : 1.95,
+      solids,
+      solidsExtraMargin: isRider ? 0.15 : 0.45,
       staggerSlot: Math.abs(key) & 3,
     });
     if (!sanitized) continue;
@@ -1196,10 +1260,11 @@ export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt =
 // Compact fingerprint of road-relevant caravan inputs (`cart` + `rider` entries, origin, world offset,
 // indigenous flag, and live bridge-collapse state) so `tendCaravans` skips redundant `herds.setCaravans`,
 // `caravanPeopleWaySeeds`, and `applyPortStreets` rebuilds whenever the road roster did not change.
-export function roadCaravanFingerprint(list, origin, bridges = null, { indigenous = false, offsetX = 0, offsetZ = 0, furniture = null } = {}) {
+export function roadCaravanFingerprint(list, origin, bridges = null, { indigenous = false, offsetX = 0, offsetZ = 0, furniture = null, solids = null } = {}) {
   const prep = prepareBridges(bridges);
   const collapse = bridgesCollapseState(prep);
   const fPrep = prepareFurnitureObstacles(furniture);
+  const sKey = typeof solids === 'function' ? `${solids.id ?? cacheObjId(solids)}` : '0';
   const ox = origin?.x ?? 0, oz = origin?.z ?? 0;
   let h1 = 2166136261 >>> 0;
   let h2 = 0x9e3779b9 >>> 0;
@@ -1246,7 +1311,7 @@ export function roadCaravanFingerprint(list, origin, bridges = null, { indigenou
   }
   h1 = (h1 ^ (h1 >>> 16)) >>> 0;
   h2 = (h2 ^ (h2 >>> 15)) >>> 0;
-  return `${Math.round(ox * 100)},${Math.round(oz * 100)}|${Math.round((offsetX || 0) * 100)},${Math.round((offsetZ || 0) * 100)}|${indigenous ? 1 : 0}|${prep ? `${prep.id}:${prep.len}:${collapse.sig}` : '0'}|${fPrep ? `${fPrep.id}:${fPrep.len}` : '0'}|${roadCount}:${h1.toString(36)}:${h2.toString(36)}`;
+  return `${Math.round(ox * 100)},${Math.round(oz * 100)}|${Math.round((offsetX || 0) * 100)},${Math.round((offsetZ || 0) * 100)}|${indigenous ? 1 : 0}|${prep ? `${prep.id}:${prep.len}:${collapse.sig}` : '0'}|${fPrep ? `${fPrep.id}:${fPrep.len}` : '0'}|s${sKey}|${roadCount}:${h1.toString(36)}:${h2.toString(36)}`;
 }
 
 // Merge `extra` walkers (e.g. `caravanPeopleWaySeeds`) cleanly into a `streets` object without mutating inputs.
