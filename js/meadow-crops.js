@@ -10,6 +10,7 @@
 // does and not at the map's texels; b the way its strips run (0 to pi); a how thick the litter lies, read smoothly.
 import { OLD_WORLD_LAND } from './old-world.js';
 import { CROFT_PATH_HALF, CROFT_SUBPLOT, croftSubplotAt } from './croft-layout.js';
+import { createFrameYieldBudget } from './task-yield.js';
 
 // A species of a sward: its share of its mix, height and width (m), colour at the foot and tip (linear), how far it
 // droops at rest and how stiff it stands; the shares bearing a head (its colour and length along the blade), dry and
@@ -404,16 +405,38 @@ function meadowLitterOf(proto) {
   return { slot, crown, weight };
 }
 
+function meadowSectionOverlapsRegion(section, region) {
+  const sr = section?.region;
+  if (!sr || !Number.isFinite(sr.x) || !Number.isFinite(sr.z) || !Number.isFinite(sr.span)) return true;
+  const maxD = (region.span + sr.span) * 0.5 + 24;
+  return Math.abs(sr.x - region.x) <= maxD && Math.abs(sr.z - region.z) <= maxD;
+}
+
+export function meadowTreesOverlapParts(region, trees) {
+  if (!region || !trees?.sections) return [];
+  const out = [];
+  for (const section of trees.sections) {
+    if (!meadowSectionOverlapsRegion(section, region)) continue;
+    for (const part of section.parts ?? []) {
+      if (part?.length >= 12) out.push(part);
+    }
+  }
+  return out;
+}
+
 // Which of the forest's trees stand on a region, as a signature: when it is unchanged the litter is too.
 export function meadowTreesSignature(region, trees) {
   if (!region || !trees?.sections) return '';
   const half = region.span * 0.5 + 20;
   let count = 0, sum = 0;
-  for (const section of trees.sections) for (const part of section.parts ?? []) {
-    for (let k = 0; k + 11 < part.length; k += 12) {
-      const x = part[k], z = part[k + 2];
-      if (Math.abs(x - region.x) > half || Math.abs(z - region.z) > half || part[k + 1] < -100) continue;
-      count++; sum += x * 0.37 + z * 0.61 + part[k + 3];
+  for (const section of trees.sections) {
+    if (!meadowSectionOverlapsRegion(section, region)) continue;
+    for (const part of section.parts ?? []) {
+      for (let k = 0; k + 11 < part.length; k += 12) {
+        const x = part[k], z = part[k + 2];
+        if (Math.abs(x - region.x) > half || Math.abs(z - region.z) > half || part[k + 1] < -100) continue;
+        count++; sum += x * 0.37 + z * 0.61 + part[k + 3];
+      }
     }
   }
   return `${count}:${sum.toFixed(2)}`;
@@ -421,43 +444,74 @@ export function meadowTreesSignature(region, trees) {
 
 // The litter under every tree standing on the region, laid into a ground map's high bits of r (whose litter) and a
 // (how thick): where crowns overlap, the thickest.
-export function layMeadowLitter(map, { region, size, trees }) {
-  if (!region || !trees?.sections || !trees?.prototypes) return 0;
-  const span = region.span, x0 = region.x - span * 0.5, z0 = region.z - span * 0.5, step = span / size, inv = size / span;
-  const kinds = trees.prototypes.map(meadowLitterOf);
+function layMeadowLitterPartRange(map, part, kStart, kEnd, x0, z0, step, inv, size, kinds) {
   let laid = 0;
-  for (const section of trees.sections) for (const part of section.parts ?? []) {
-    for (let k = 0; k + 11 < part.length; k += 12) {
-      const x = part[k], y = part[k + 1], z = part[k + 2], scale = part[k + 3], kind = kinds[part[k + 8] | 0];
-      if (!kind || !(scale > 0) || y < -100) continue;
-      const reach = Math.max(1.2, Math.min(16, kind.crown * scale * 0.9)) * 1.12;
-      // The amount is read smoothly and the kind at the nearest texel, so the texels a step beyond the litter take
-      // its kind where none lies: where the amount fades out, the kind is still the litter's.
-      const outer = reach + 1.5 * step;
-      const i0 = Math.max(0, Math.floor((x - outer - x0) * inv)), i1 = Math.min(size - 1, Math.floor((x + outer - x0) * inv));
-      const j0 = Math.max(0, Math.floor((z - outer - z0) * inv)), j1 = Math.min(size - 1, Math.floor((z + outer - z0) * inv));
-      if (i0 > i1 || j0 > j1) continue;
-      const inv2 = 1 / (reach * reach), rim = (outer * outer) * inv2, slotBits = kind.slot << 4;
-      for (let j = j0; j <= j1; j++) {
-        const dz = z0 + (j + 0.5) * step - z, dz2 = dz * dz * inv2;
-        if (dz2 >= rim) continue;
-        for (let i = i0; i <= i1; i++) {
-          const dx = x0 + (i + 0.5) * step - x, d2 = dx * dx * inv2 + dz2;
-          if (d2 >= rim) continue;
-          const o = (j * size + i) * 4;
-          if (d2 >= 1) {
-            if (map[o + 3] === 0) map[o] = (map[o] & 15) | slotBits;
-            continue;
-          }
-          const f = 1 - d2, b = Math.round(f * Math.sqrt(f) * kind.weight * 255);
-          if (b > map[o + 3]) {
-            if (map[o + 3] === 0) laid++;
-            map[o + 3] = b;
-            map[o] = (map[o] & 15) | slotBits;
-          }
+  for (let k = kStart; k < kEnd; k += 12) {
+    const x = part[k], y = part[k + 1], z = part[k + 2], scale = part[k + 3], kind = kinds[part[k + 8] | 0];
+    if (!kind || !(scale > 0) || y < -100) continue;
+    const reach = Math.max(1.2, Math.min(16, kind.crown * scale * 0.9)) * 1.12;
+    const outer = reach + 1.5 * step;
+    const i0 = Math.max(0, Math.floor((x - outer - x0) * inv)), i1 = Math.min(size - 1, Math.floor((x + outer - x0) * inv));
+    const j0 = Math.max(0, Math.floor((z - outer - z0) * inv)), j1 = Math.min(size - 1, Math.floor((z + outer - z0) * inv));
+    if (i0 > i1 || j0 > j1) continue;
+    const inv2 = 1 / (reach * reach), rim = (outer * outer) * inv2, slotBits = kind.slot << 4;
+    for (let j = j0; j <= j1; j++) {
+      const dz = z0 + (j + 0.5) * step - z, dz2 = dz * dz * inv2;
+      if (dz2 >= rim) continue;
+      for (let i = i0; i <= i1; i++) {
+        const dx = x0 + (i + 0.5) * step - x, d2 = dx * dx * inv2 + dz2;
+        if (d2 >= rim) continue;
+        const o = (j * size + i) * 4;
+        if (d2 >= 1) {
+          if (map[o + 3] === 0) map[o] = (map[o] & 15) | slotBits;
+          continue;
+        }
+        const f = 1 - d2, b = Math.round(f * Math.sqrt(f) * kind.weight * 255);
+        if (b > map[o + 3]) {
+          if (map[o + 3] === 0) laid++;
+          map[o + 3] = b;
+          map[o] = (map[o] & 15) | slotBits;
         }
       }
     }
   }
   return laid;
+}
+
+export function layMeadowLitter(map, { region, size, trees }) {
+  if (!region || !trees?.sections || !trees?.prototypes) return 0;
+  const span = region.span, x0 = region.x - span * 0.5, z0 = region.z - span * 0.5, step = span / size, inv = size / span;
+  const kinds = trees.prototypes.map(meadowLitterOf);
+  let laid = 0;
+  for (const section of trees.sections) {
+    if (!meadowSectionOverlapsRegion(section, region)) continue;
+    for (const part of section.parts ?? []) {
+      const limit = part.length - (part.length % 12);
+      if (limit > 0) laid += layMeadowLitterPartRange(map, part, 0, limit, x0, z0, step, inv, size, kinds);
+    }
+  }
+  return laid;
+}
+
+export async function layMeadowLitterAsync(map, { region, size, trees, isCancelled = () => false, budgetMs = 4 } = {}) {
+  if (!region || !trees?.sections || !trees?.prototypes) return 0;
+  const span = region.span, x0 = region.x - span * 0.5, z0 = region.z - span * 0.5, step = span / size, inv = size / span;
+  const kinds = trees.prototypes.map(meadowLitterOf);
+  const pause = createFrameYieldBudget({ budgetMs });
+  const CHUNK_FLOATS = 1024 * 12;
+  let laid = 0;
+  for (const section of trees.sections) {
+    if (isCancelled()) return -1;
+    if (!meadowSectionOverlapsRegion(section, region)) continue;
+    for (const part of section.parts ?? []) {
+      const limit = part.length - (part.length % 12);
+      for (let k = 0; k < limit; k += CHUNK_FLOATS) {
+        if (isCancelled()) return -1;
+        laid += layMeadowLitterPartRange(map, part, k, Math.min(limit, k + CHUNK_FLOATS), x0, z0, step, inv, size, kinds);
+        const wait = pause();
+        if (wait) await wait;
+      }
+    }
+  }
+  return isCancelled() ? -1 : laid;
 }

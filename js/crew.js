@@ -2762,6 +2762,8 @@ export async function createFortSoldiers({
   let drawEnabled = false;
   let sampleTick = 0;
   let posesDirty = true;
+  let worldOffsetX = 0, worldOffsetZ = 0;
+  const localCamScratch = { x: 0, y: 0, z: 0, zoom: 1, fov: 55 };
 
   function syncPort(nextPort) {
     activePort = nextPort;
@@ -2785,9 +2787,9 @@ export async function createFortSoldiers({
       fetchCulture(archetype).then(came => { if (came && activePort === nextPort && garrison) { came.forEach((body, k) => Object.assign(batches[2 + k], continuumVariant(batches[2 + k], body))); posesDirty = true; assignSlots(); } });
     }
     reach = garrisonReach(garrison);
-    hullData[16] = garrison.origin[0];
+    hullData[16] = garrison.origin[0] + worldOffsetX;
     hullData[17] = garrison.origin[1];
-    hullData[18] = garrison.origin[2];
+    hullData[18] = garrison.origin[2] + worldOffsetZ;
     device.queue.writeBuffer(fortHullUBO, 0, hullData);
     assignSlots();
   }
@@ -2831,26 +2833,46 @@ export async function createFortSoldiers({
     get state() { return garrison; },
     setPort(nextPort) { syncPort(nextPort); },
     // `dateMs` is the game's date, by which a fallen soldier's day on the ground is counted.
-    update(nextPort, dt, wind = 0, camera = null, stepSimulation = true, dateMs = null) {
+    update(nextPort, dt, wind = 0, camera = null, stepSimulation = true, dateMs = null, worldOffset = null) {
+      const nextOx = Number.isFinite(worldOffset?.x) ? worldOffset.x : 0;
+      const nextOz = Number.isFinite(worldOffset?.z) ? worldOffset.z : 0;
+      const offsetChanged = nextOx !== worldOffsetX || nextOz !== worldOffsetZ;
+      if (offsetChanged) {
+        worldOffsetX = nextOx;
+        worldOffsetZ = nextOz;
+      }
       if (nextPort !== activePort || (nextPort && nextPort.garrison && nextPort.garrison !== garrison)) {
         syncPort(nextPort);
+      } else if (offsetChanged && garrison) {
+        hullData[16] = garrison.origin[0] + worldOffsetX;
+        hullData[18] = garrison.origin[2] + worldOffsetZ;
+        device.queue.writeBuffer(fortHullUBO, 64, hullData, 16, 4);
       }
       if (!garrison || !garrison.soldiers.length) {
         drawEnabled = false;
         return;
       }
-      if (camera && Number.isFinite(camera.x) && Number.isFinite(camera.z) && !garrisonWithinSight(garrison, camera, reach)) {
+      let localCam = camera;
+      if (camera && Number.isFinite(camera.x) && Number.isFinite(camera.z) && (worldOffsetX !== 0 || worldOffsetZ !== 0)) {
+        localCamScratch.x = camera.x - worldOffsetX;
+        localCamScratch.y = camera.y ?? 0;
+        localCamScratch.z = camera.z - worldOffsetZ;
+        localCamScratch.zoom = camera.zoom;
+        localCamScratch.fov = camera.fov;
+        localCam = localCamScratch;
+      }
+      if (localCam && Number.isFinite(localCam.x) && Number.isFinite(localCam.z) && !garrisonWithinSight(garrison, localCam, reach)) {
         drawEnabled = false;
         return;
       }
       if (stepSimulation && dt > 0) stepFortGarrison(garrison, dt, wind, dateMs);
       let minDist = Infinity;
       let anyVisible = false;
-      if (camera && Number.isFinite(camera.x) && Number.isFinite(camera.z)) {
+      if (localCam && Number.isFinite(localCam.x) && Number.isFinite(localCam.z)) {
         for (const s of garrison.soldiers) {
           if (!s.visible) continue;
           anyVisible = true;
-          const d = Math.hypot(s.position[0] - camera.x, (s.position[1] ?? 0) - (camera.y ?? 0), s.position[2] - camera.z);
+          const d = Math.hypot(s.position[0] - localCam.x, (s.position[1] ?? 0) - (localCam.y ?? 0), s.position[2] - localCam.z);
           if (d < minDist) minDist = d;
         }
       } else {
@@ -2894,7 +2916,7 @@ export async function createFortSoldiers({
           b.actors[offset + 23] = 1 + scorchAmt * 0.42;
           b.actors[offset + 27] = crewBodyKind(s, own) + bandageSeed;
           // Only someone close enough to see their hands needs a skeleton solved for them.
-          const away = camera ? Math.hypot(s.position[0] - camera.x, (s.position[1] ?? 0) - (camera.y ?? 0), s.position[2] - camera.z) / crewLensZoom(camera) : 0;
+          const away = localCam ? Math.hypot(s.position[0] - localCam.x, (s.position[1] ?? 0) - (localCam.y ?? 0), s.position[2] - localCam.z) / crewLensZoom(localCam) : 0;
           const stirred = !s._poseReady && s.poseWasReady !== false;
           s.poseWasReady = s._poseReady;
           if (crewClipOnly(away, s)) {

@@ -200,7 +200,7 @@ export function stepVoyage(voyage, realDt, { boat, weatherIntervalMs = 15 * 6000
   realDt = Math.min(realDt, 0.25);
   // Ease the effective rate toward min(tier, governor) so the sky never jerks.
   const target = Math.min(warpTier(voyage.tier).rate, voyage.warpCap ?? 3600);
-  const k = 1 - Math.exp(-realDt * (target < voyage.rate ? 4 : 1.2));
+  const k = 1 - Math.exp(-realDt * (target < voyage.rate ? 4 : 2.2));
   voyage.rate = voyage.rate + (target - voyage.rate) * k;
   if (Math.abs(voyage.rate - target) < 0.5) voyage.rate = target;
   const gameDt = realDt * voyage.rate;

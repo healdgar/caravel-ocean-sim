@@ -377,9 +377,9 @@ export function pilotDropPoint(lat, lon, shoreBearing, coastIndex, { marginKm = 
 
 // How far short of danger warp must stop: room to turn, and minutes of real sailing to do it in.
 const WARP_STANDOFF_MIN_M = 800;
-const WARP_STANDOFF_SECONDS = 240;
-const WARP_BRAKE_SECONDS = 2;
-const WARP_LAST_SECONDS = 20;
+const WARP_STANDOFF_SECONDS = 150;
+const WARP_BRAKE_SECONDS = 1.0;
+const WARP_LAST_SECONDS = 10;
 // The zoom-6 map can be kilometres out, so where it is all there is, warp stops further off.
 export const WARP_MAP_COAST_STOP_KM = 4;
 export function warpStandoffM(groundSpeed = 3) {
@@ -434,13 +434,14 @@ export function approachStage({ coastKm = Infinity, sightKm = 40, visible = fals
  * call the sighting before land rises above the horizon. `groundSpeed` in m/s.
  */
 export function approachWarpCap({ coastKm = Infinity, sightKm = 40, groundSpeed = 3, leadSeconds = 25, stage = 'open', demComplete = true } = {}) {
-  if (stage === 'inshore') return 1;
-  if (stage === 'sighting') return 30;
+  // Inshore and sighting speeds are governed by live 3D shoal/shore distance rather than a flat low crawl cap.
+  if (stage === 'inshore') return 360;
+  if (stage === 'sighting') return 360;
   const speed = Math.max(0.5, groundSpeed);
-  // Unknown DEM coverage near land: be conservative so a missing island can't be skipped.
-  const margin = demComplete ? 8 : 25;
+  // Unknown DEM coverage near land: keep a safety cushion without crawling tens of kilometres offshore.
+  const margin = demComplete ? 8 : 16;
   const remaining = Math.max(0, (coastKm - sightKm - margin) * 1000);
-  return approachClamp(remaining / (speed * leadSeconds), 30, 3600);
+  return approachClamp(remaining / (speed * leadSeconds), 120, 3600);
 }
 
 /**

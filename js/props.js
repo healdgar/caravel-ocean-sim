@@ -58,6 +58,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
   let pigment = device.createTexture({ label: 'prop pigments (none yet)', size: [1, 1, 1], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING });
   let ready = null, sceneGroup = null, kit = null, kitLoading = null, unavailable = false, activePort = null, scene = null, clutter = null, shot = null, frameCount = 0, destroyed = false;
   let shotPlaced = null, submerged = null, under = null;
+  let worldOffsetX = 0, worldOffsetZ = 0;
   let cardResources = resources, cardClouds = clouds, propCards = null, cardsBaking = false;
 
   function maybeBakeCards() {
@@ -208,6 +209,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     }
     cont.send(0, resolved.length);
     cont.setCount(resolved.length);
+    cont.setWorldOffset(worldOffsetX, worldOffsetZ);
     clutter = cont;
   }
 
@@ -250,6 +252,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     device.queue.writeBuffer(records, 0, recordData);
     continuum.send(0, placed.length);
     continuum.setCount(placed.length);
+    continuum.setWorldOffset(worldOffsetX, worldOffsetZ);
     if (propCards?.bindings) continuum.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
   }
 
@@ -312,12 +315,28 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     shot: { place: placeShot },
     // The continuum's scenes, for reading back: the port's props and the shot.
     get continuum() { return { props: scene?.continuum ?? null, shot }; },
-    follow(ports, camera) {
+    setWorldOffset(x = 0, z = 0) {
+      const nx = Number.isFinite(x) ? x : 0, nz = Number.isFinite(z) ? z : 0;
+      if (nx === worldOffsetX && nz === worldOffsetZ) return;
+      worldOffsetX = nx; worldOffsetZ = nz;
+      scene?.continuum.setWorldOffset(nx, nz);
+      clutter?.setWorldOffset(nx, nz);
+    },
+    follow(ports, camera, worldOffset = null) {
+      if (worldOffset) {
+        const nx = Number.isFinite(worldOffset.x) ? worldOffset.x : 0;
+        const nz = Number.isFinite(worldOffset.z) ? worldOffset.z : 0;
+        if (nx !== worldOffsetX || nz !== worldOffsetZ) {
+          worldOffsetX = nx; worldOffsetZ = nz;
+          scene?.continuum.setWorldOffset(nx, nz);
+          clutter?.setWorldOffset(nx, nz);
+        }
+      }
       if (frameCount++ % PROP_CHECK_FRAMES || unavailable) return;
       let best = null, bestDistance = PROP_REACH_M;
       for (const port of ports ?? []) {
         if (!port?.props?.length && !port?.urbanClutter?.length) continue;
-        const d = Math.hypot(port.center.x - camera.x, port.center.z - camera.z);
+        const d = Math.hypot((port.center.x + worldOffsetX) - camera.x, (port.center.z + worldOffsetZ) - camera.z);
         if (d < bestDistance) { bestDistance = d; best = port; }
       }
       if (best && !kit && best.props?.length) loadKit();

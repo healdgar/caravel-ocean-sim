@@ -562,27 +562,66 @@ export function buildVineyardInstancesFromBoard({
   }
   const hasCityGround = typeof city?.groundAt === 'function';
 
-  const blockedByBuilt = (x, z, localSegs = waySegs, localSquares = squares, localOBBs = obbs) => {
+  // 64 m spatial hash buckets for O(1) built-area exclusion tests (waySegs, squares, OBBs) so large cities
+  // like 1550 Lisbon never perform O(N_orchards * N_buildings) linear scans during startup or streaming.
+  const EX_CELL = 64;
+  const exKey = (cx, cz) => `${cx},${cz}`;
+  const segGrid = new Map(), sqGrid = new Map(), obbGrid = new Map();
+  const insertBox = (grid, minX, maxX, minZ, maxZ, item) => {
+    const c0 = Math.floor(minX / EX_CELL), c1 = Math.floor(maxX / EX_CELL);
+    const r0 = Math.floor(minZ / EX_CELL), r1 = Math.floor(maxZ / EX_CELL);
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const k = exKey(c, r);
+      let bucket = grid.get(k);
+      if (!bucket) { bucket = []; grid.set(k, bucket); }
+      bucket.push(item);
+    }
+  };
+  for (let i = 0; i < waySegs.length; i++) {
+    const s = waySegs[i], pad = s[4];
+    insertBox(segGrid, Math.min(s[0], s[2]) - pad, Math.max(s[0], s[2]) + pad, Math.min(s[1], s[3]) - pad, Math.max(s[1], s[3]) + pad, s);
+  }
+  for (let i = 0; i < squares.length; i++) {
+    const sq = squares[i], r = sq[2];
+    insertBox(sqGrid, sq[0] - r, sq[0] + r, sq[1] - r, sq[1] + r, sq);
+  }
+  for (let i = 0; i < obbs.length; i++) {
+    const b = obbs[i], r = b[6];
+    insertBox(obbGrid, b[0] - r, b[0] + r, b[1] - r, b[1] + r, b);
+  }
+
+  const blockedByBuilt = (x, z, localSegs = null, localSquares = null, localOBBs = null) => {
     if (hasCityGround) {
       const cg = city.groundAt(x, z);
       if (cg === CITY_GROUND.STREET || cg === CITY_GROUND.SQUARE || cg === CITY_GROUND.HOUSE || cg === CITY_GROUND.CASTLE) return true;
     }
-    for (let i = 0; i < localSegs.length; i++) {
-      const s = localSegs[i];
-      if (vineyardDistSqToSegment2D(x, z, s[0], s[1], s[2], s[3]) < s[4] * s[4]) return true;
+    const useGrid = localSegs === null && localSquares === null && localOBBs === null;
+    const cellKey = useGrid ? exKey(Math.floor(x / EX_CELL), Math.floor(z / EX_CELL)) : null;
+    const segs = useGrid ? segGrid.get(cellKey) : localSegs;
+    if (segs) {
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        if (vineyardDistSqToSegment2D(x, z, s[0], s[1], s[2], s[3]) < s[4] * s[4]) return true;
+      }
     }
-    for (let i = 0; i < localSquares.length; i++) {
-      const sq = localSquares[i];
-      const dx = x - sq[0], dz = z - sq[1];
-      if (dx * dx + dz * dz < sq[3]) return true;
+    const sqs = useGrid ? sqGrid.get(cellKey) : localSquares;
+    if (sqs) {
+      for (let i = 0; i < sqs.length; i++) {
+        const sq = sqs[i];
+        const dx = x - sq[0], dz = z - sq[1];
+        if (dx * dx + dz * dz < sq[3]) return true;
+      }
     }
-    for (let i = 0; i < localOBBs.length; i++) {
-      const b = localOBBs[i];
-      const dx = x - b[0], dz = z - b[1];
-      if (Math.abs(dx) > b[6] || Math.abs(dz) > b[6]) continue;
-      const lx = dx * b[2] + dz * b[3];
-      const lz = -dx * b[3] + dz * b[2];
-      if (Math.abs(lx) < b[4] && Math.abs(lz) < b[5]) return true;
+    const boxes = useGrid ? obbGrid.get(cellKey) : localOBBs;
+    if (boxes) {
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        const dx = x - b[0], dz = z - b[1];
+        if (Math.abs(dx) > b[6] || Math.abs(dz) > b[6]) continue;
+        const lx = dx * b[2] + dz * b[3];
+        const lz = -dx * b[3] + dz * b[2];
+        if (Math.abs(lx) < b[4] && Math.abs(lz) < b[5]) return true;
+      }
     }
     return false;
   };
@@ -692,6 +731,7 @@ export function buildVineyardInstancesFromBoard({
   }
   const treeBudget = maxInstances < VINEYARD_MAX_INSTANCES ? Math.max(256, Math.floor(maxInstances * 0.55)) : maxInstances;
 
+  const orchardPointsPreChecked = !Array.isArray(orchardPoints) && typeof orchardGridFn === 'function';
   for (let i = 0; i < treePoints.length; i++) {
     const pt = treePoints[i];
     if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) continue;
@@ -699,7 +739,7 @@ export function buildVineyardInstancesFromBoard({
     if (!candidates || !candidates.length || pt.species === 'grapevine' || pt.species === 'vine') continue;
     if (!insideBounds(pt.x, pt.z)) continue;
     if (instances.length >= treeBudget) { clipped = true; break; }
-    if (blockedByBuilt(pt.x, pt.z)) continue;
+    if (!orchardPointsPreChecked && blockedByBuilt(pt.x, pt.z)) continue;
     const gy = groundAt(pt.x, pt.z);
     if (!Number.isFinite(gy) || gy < 0.85) continue;
     const sx = (groundAt(pt.x + 1, pt.z) - groundAt(pt.x - 1, pt.z)) * 0.5;

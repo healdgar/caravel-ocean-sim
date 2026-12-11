@@ -7,7 +7,7 @@
 //   identity.w (float 11)  0 whole; above 0 wounded, FOREST_WOUND_* below; below 0 felled, minus the time the fall began.
 //   identity.y (float 9)   Once felled, where it broke and which way it fell, FOREST_FALL_* below. Until then, its sink.
 import { FOREST_TRUNK_SHAPES } from './forest-trunk-shapes.js';
-import { createTaskYieldBudget } from './task-yield.js';
+import { createFrameYieldBudget } from './task-yield.js';
 
 const TRUNK_ROOT_FLOATS = 12;
 const TRUNK_ROOT_SCALE = 3, TRUNK_ROOT_YAW = 4, TRUNK_ROOT_TINT = 5, TRUNK_ROOT_PROTOTYPE = 8, TRUNK_ROOT_FALL = 9, TRUNK_ROOT_STRUCK = 11;
@@ -178,7 +178,16 @@ export function* prepareForestTrunkGridSteps(roots, count, speciesOf) {
   const placed = new Uint32Array(size), sorted = new Float32Array(n * TRUNK_TREE_FLOATS), sortedRoot = new Uint32Array(n), sortedShape = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const h = slotOf(cells[i * 2], cells[i * 2 + 1]), to = starts[h] + placed[h]++;
-    sorted.set(tree.subarray(i * TRUNK_TREE_FLOATS, (i + 1) * TRUNK_TREE_FLOATS), to * TRUNK_TREE_FLOATS);
+    const src = i * TRUNK_TREE_FLOATS, dst = to * TRUNK_TREE_FLOATS;
+    sorted[dst] = tree[src];
+    sorted[dst + 1] = tree[src + 1];
+    sorted[dst + 2] = tree[src + 2];
+    sorted[dst + 3] = tree[src + 3];
+    sorted[dst + 4] = tree[src + 4];
+    sorted[dst + 5] = tree[src + 5];
+    sorted[dst + 6] = tree[src + 6];
+    sorted[dst + 7] = tree[src + 7];
+    sorted[dst + 8] = tree[src + 8];
     sortedRoot[to] = rootOf[i];
     sortedShape[to] = shapeOf[i];
     if ((i & (TRUNK_TREES_PER_STEP - 1)) === 0) yield;
@@ -194,7 +203,7 @@ export function buildForestTrunkGrid(roots, count, speciesOf) {
 }
 
 export async function buildForestTrunkGridAsync(roots, count, speciesOf, { isCancelled = () => false } = {}) {
-  const steps = prepareForestTrunkGridSteps(roots, count, speciesOf), pause = createTaskYieldBudget();
+  const steps = prepareForestTrunkGridSteps(roots, count, speciesOf), pause = createFrameYieldBudget({ budgetMs: 4 });
   for (;;) {
     if (isCancelled()) return null;
     const next = steps.next();

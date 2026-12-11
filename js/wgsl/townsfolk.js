@@ -70,7 +70,8 @@ export const TOWNSFOLK_WALK = FRAME_WGSL + RAIN_WEATHER_STUB + TIDE_STATE_STUB +
 struct Walker {first:u32,count:u32,phase:f32,speed:f32,side:f32,pauseAt:f32,pauseFor:f32,indoors:f32,length:f32,abroad:f32,look:u32,flags:u32};
 // second: the first slot of the second body's people; ride: each body's frames of the ride clip, 16 bits each;
 // caps: (activeCapBody0, activeCapBody1, totalPeople, 0). hours stays at word 26 of the block.
-struct TownCrowd {clips:array<vec4u,6>,second:u32,looks:u32,hours:f32,ride:u32,caps:vec4u};
+// worldOffset: (ox, oz, 0, 0) floating-origin shift from unshifted port coordinates into camera-world coordinates.
+struct TownCrowd {clips:array<vec4u,6>,second:u32,looks:u32,hours:f32,ride:u32,caps:vec4u,worldOffset:vec4f};
 struct TownShot {start:vec3f,strike:f32,end:vec3f,blast:f32,reach:f32,seed:f32,padding:vec2f};
 struct TownShots {count:u32,list:array<TownShot,${TOWN_SHOT_LIMIT}>};
 // lane: how far aside of their way's centreline they are, in metres toward its right hand going out along it. It is
@@ -588,7 +589,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
         for(var bi=bStart;bi<bEnd;bi++){
           let ob=worldBodies[bi];
           if(ob.pos.w<=0.01){continue;}
-          let dXZ=ob.pos.xz-baseSpot.position.xz;
+          let obXZ=ob.pos.xz-crowd.worldOffset.xy;
+          let dXZ=obXZ-baseSpot.position.xz;
           if(abs(dXZ.x)>6.5||abs(dXZ.y)>6.5||abs(ob.pos.y-baseSpot.position.y)>2.5){continue;}
           let oFlags=u32(ob.dir.w+0.5);
           if((oFlags&WB_FLAG_ACTIVE)==0u){continue;}
@@ -597,7 +599,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
           let isVeh=(oFlags&WB_FLAG_VEHICLE)!=0u;
           let isMount=(oFlags&WB_FLAG_MOUNT)!=0u;
           let obDir=vec2f(sin(ob.dir.x),cos(ob.dir.x));
-          let ct=wbCapsuleContact(baseSpot.position.xz,facing0,0.0,rSelf,ob.pos.xz,obDir,ob.dir.y,ob.pos.w);
+          let ct=wbCapsuleContact(baseSpot.position.xz,facing0,0.0,rSelf,obXZ,obDir,ob.dir.y,ob.pos.w);
           let sep=ct.xy;
           let gap=ct.z;
           let pen=ct.w;
@@ -856,13 +858,16 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     }
   }
   if(hidden){return;}
+  // Shift from unshifted port coordinates into live camera-world space (matches terrain worldOffset during warp).
+  let worldPos=vec3f(position.x+crowd.worldOffset.x,position.y,position.z+crowd.worldOffset.y);
   // Drawn on the ground the land draws there (js/continuum-ground.js) where they walk natural terrain; never on rigid
   // architectural decks (stone quays, timber piers, or masonry bridges) nor in the sea.
-  let dry=position.y>seaLevel()-0.02;
-  let onArchDeck=mountPosApplied||spot.onDeck>0.5||((w.flags&8u)!=0u&&position.y>1.75&&position.y<6.8&&spot.halfWidth<1.40);
-  if(dry&&!onArchDeck){position.y+=max(continuumGroundLift(position.xz),-0.55);}
+  let dry=worldPos.y>seaLevel()-0.02;
+  let onArchDeck=mountPosApplied||spot.onDeck>0.5||((w.flags&8u)!=0u&&worldPos.y>1.75&&worldPos.y<6.8&&spot.halfWidth<1.40);
+  var placedPos=worldPos;
+  if(dry&&!onArchDeck){placedPos.y+=max(continuumGroundLift(worldPos.xz),-0.55);}
   let centerY=select(${(BODY_HEIGHT_M * 0.5).toFixed(3)},1.40,isMounted&&fate.mode==ABOUT);
-  let relative=position+vec3f(0.0,centerY,0.0)-F.camPos.xyz;
+  let relative=placedPos+vec3f(0.0,centerY,0.0)-F.camPos.xyz;
   // Those out of sight are kept only for the shadow they may cast into it, and are never drawn themselves.
   let boundR=select(select(${BODY_BOUND_M.toFixed(2)},1.95,isMounted),${LYING_BOUND_M.toFixed(2)},fate.mode>=FALLING);
   let seen=inFrustum(relative,boundR);
@@ -939,7 +944,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   }
   let c=cos(heading)*bodyScale;let s=sin(heading)*bodyScale;
   // Turned by their heading about the vertical and scaled by their base height (children 0.64..0.82, adults 0.92..1.09).
-  let transform=mat4x4f(vec4f(c,0.0,-s,0.0),vec4f(0.0,bodyScale,0.0,0.0),vec4f(s,0.0,c,0.0),vec4f(position,1.0));
+  let transform=mat4x4f(vec4f(c,0.0,-s,0.0),vec4f(0.0,bodyScale,0.0,0.0),vec4f(s,0.0,c,0.0),vec4f(placedPos,1.0));
   // The fallen and the hurt are cut finer, mounted riders carry bit 0, bits 8..14 carry their age, and anyone in the sea is wet through.
   let important=select(0u,${CREW_CONTINUUM_ORDER_IMPORTANT}u,fate.mode>=FALLING||dmgCode>0u)|select(0u,${CREW_CONTINUUM_ORDER_MOUNTED}u,isMounted)|(shownAge<<8u);
   let wet=select(0u,${TOWNSFOLK_SEA_MOISTURE}u,!dry);

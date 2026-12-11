@@ -632,7 +632,24 @@ export function prepareFurnitureObstacles(furniture) {
     }
     rings.push({ cx: it.x, cz: it.z, crossR: it.reach, outerR, stallCount, cross: it });
   }
-  const prep = { id: nextFurniturePrepId++, len: furniture.length, items, rings, minX, maxX, minZ, maxZ };
+  // 24 m spatial hash grid so furnitureObstacleHitAt is O(1) across large 1550 cities like Lisbon.
+  const cellSize = 24;
+  const grid = new Map();
+  let maxReach = 0;
+  for (let i = 0; i < items.length; i++) {
+    const o = items[i];
+    if (o.reach > maxReach) maxReach = o.reach;
+    const pad = o.reach + 2.0;
+    const c0 = Math.floor((o.x - pad) / cellSize), c1 = Math.floor((o.x + pad) / cellSize);
+    const r0 = Math.floor((o.z - pad) / cellSize), r1 = Math.floor((o.z + pad) / cellSize);
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const key = `${c},${r}`;
+      let bucket = grid.get(key);
+      if (!bucket) { bucket = []; grid.set(key, bucket); }
+      bucket.push(o);
+    }
+  }
+  const prep = { id: nextFurniturePrepId++, len: furniture.length, items, rings, minX, maxX, minZ, maxZ, cellSize, grid, maxReach };
   FURNITURE_PREP_CACHE.set(furniture, prep);
   return prep;
 }
@@ -659,9 +676,14 @@ export function furnitureObstacleHitAt(furnitureOrPrep, px, pz, margin = 0.6) {
   const prep = furnitureOrPrep?.items ? furnitureOrPrep : prepareFurnitureObstacles(furnitureOrPrep);
   if (!prep) return null;
   if (px < prep.minX - margin || px > prep.maxX + margin || pz < prep.minZ - margin || pz > prep.maxZ + margin) return null;
+  let list = prep.items;
+  if (prep.grid && margin <= 2.0) {
+    list = prep.grid.get(`${Math.floor(px / prep.cellSize)},${Math.floor(pz / prep.cellSize)}`);
+    if (!list) return null;
+  }
   let worst = null;
-  for (let i = 0; i < prep.items.length; i++) {
-    const obs = prep.items[i];
+  for (let i = 0; i < list.length; i++) {
+    const obs = list[i];
     if (Math.abs(px - obs.x) > obs.reach + margin || Math.abs(pz - obs.z) > obs.reach + margin) continue;
     const chk = furnitureCapsuleCheck(obs, px, pz, margin);
     if (chk.hit && (!worst || chk.pen > worst.pen)) {

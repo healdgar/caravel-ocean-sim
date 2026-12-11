@@ -1108,3 +1108,75 @@ test('a date set backward does not stop the track or the weather', () => {
   assert.ok(voyage.trueTrack.length > points + 5, `the track goes on being drawn (${voyage.trueTrack.length - points} new points in ten hours)`);
   assert.ok(voyage.weatherSampleMs <= voyage.dateMs && voyage.dateMs - voyage.weatherSampleMs < 3600000, 'and the weather is sampled on her new calendar');
 });
+
+test('near-land warp slides land via worldOffset without skipping boat across waves, committing once on deck 1x', async () => {
+  let commits = 0;
+  const mockTerrain = {
+    region: { x: 0, z: 0, span: 8192, latitude: 38.707, longitude: -9.136, name: 'Lisboa' },
+    worldOffset: { x: 0, z: 0 },
+    ports: [],
+    height(x, z) {
+      const lx = x - this.worldOffset.x;
+      const lz = z - this.worldOffset.z;
+      // Land bank 2.5 km north of the ship; deep channel to the west.
+      return lz < -2500 ? 45 : -35;
+    },
+    setWorldOffset(x, z) { this.worldOffset.x = x; this.worldOffset.z = z; },
+    commitWorldOffset({ boat: b, camera: c }) {
+      commits++;
+      b.x -= this.worldOffset.x;
+      b.z -= this.worldOffset.z;
+      if (c) { c.x -= this.worldOffset.x; c.z -= this.worldOffset.z; }
+      this.worldOffset.x = 0;
+      this.worldOffset.z = 0;
+    },
+  };
+  const boat = {
+    x: 0,
+    z: 0,
+    heading: 270, // sailing west parallel to the coast
+    length: 22,
+    beam: 6,
+    surgeVelocity: 4.5,
+    leewayVelocity: 0,
+    modelId: 'nina',
+    hydrodynamics: { draft: 2.0 },
+  };
+  const cam = { x: 0, z: 25, y: 8 };
+  const P = { windSpeed: 7, windDir: 180, swellHs: 1, swellDir: 0, swellLength: 80, clouds: 0.3, rain: 0, thunder: 0, haze: 1, cloudBase: 1.2, cloudDepth: 1.8, cloudDensity: 1, cloudAnvil: 0.05 };
+
+  const ctrl = createVoyageController({
+    boat,
+    P,
+    getTerrain: () => mockTerrain,
+    getCamera: () => cam,
+    loadLandRings: () => Promise.resolve([]),
+    loadTile: () => Promise.resolve(null),
+  });
+  await chartsAboard();
+  ctrl.start({ lat: 38.68, lon: -9.14, compassCourse: 270 });
+  ctrl.setWarp('watch');
+
+  let maxStepBoatDelta = 0;
+  for (let i = 0; i < 40; i++) {
+    const prevX = boat.x, prevZ = boat.z;
+    // Simulate 1x real-time wave/hull motion (4.5 m/s * 0.05s = 0.225 m west)
+    boat.x -= 0.225;
+    cam.x -= 0.225;
+    ctrl.update(0.05, i * 50);
+    const d = Math.hypot(boat.x - prevX, boat.z - prevZ);
+    if (d > maxStepBoatDelta) maxStepBoatDelta = d;
+  }
+
+  assert.equal(commits, 0, 'active near-land warp never commits worldOffset mid-warp (no wave skipping)');
+  assert.ok(maxStepBoatDelta < 0.5, `boat stays riding 1x ocean waves every frame (maxStep=${maxStepBoatDelta.toFixed(3)}m)`);
+  assert.ok(Math.hypot(mockTerrain.worldOffset.x, mockTerrain.worldOffset.z) > 150, `land slides briskly past via worldOffset (${mockTerrain.worldOffset.x.toFixed(1)}m)`);
+  assert.ok(mockTerrain.worldOffset.x > 150, 'sailing west slides land eastward (+X)');
+
+  // Drop back to 1x deck watch: worldOffset commits cleanly once
+  ctrl.setWarp('deck');
+  ctrl.update(0.05, 40 * 50);
+  assert.equal(commits, 1, 'dropping to 1x deck watch commits worldOffset cleanly once');
+  assert.equal(mockTerrain.worldOffset.x, 0, 'worldOffset.x resets to 0 on deck watch');
+  assert.equal(mockTerrain.worldOffset.z, 0, 'worldOffset.z resets to 0 on deck watch');
+});

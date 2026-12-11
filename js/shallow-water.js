@@ -540,6 +540,8 @@ export async function createShallowWater({
       coastalWin[1] = SWE_FINITE(coastalWindow[1], 0);
       coastalWin[2] = SWE_FINITE(coastalWindow[2], 2048);
     }
+    const coastalShiftX = coastalWindow && coastalWindow.length >= 6 ? SWE_FINITE(coastalWindow[4], 0) : 0;
+    const coastalShiftZ = coastalWindow && coastalWindow.length >= 6 ? SWE_FINITE(coastalWindow[5], 0) : 0;
 
     const cx = domains[0], cz = domains[1], extent = domains[2], dx = domains[3];
     const gridShifted = !Number.isFinite(lastGridCx) || cx !== lastGridCx || cz !== lastGridCz;
@@ -623,7 +625,7 @@ export async function createShallowWater({
       coastalWin[0], coastalWin[1], coastalWin[2], coastalWin[3],
       dt, time, sdx, sdz,
       SWE_CLAMP(swellHs, 0, 3.5), k0, omega, SWE_CLAMP(windSpeed, 0, 24),
-      liveTideY, 0, 0, 0,
+      liveTideY, coastalShiftX, coastalShiftZ, 0,
     ]);
     if (needEnvDispatch) {
       device.queue.writeBuffer(envUniform, 0, uData);

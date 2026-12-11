@@ -6270,8 +6270,39 @@ async function main() {
       :townStreets;
     townsfolk?.refresh?.(port);
   }
+  // During fast voyage warp (>10x) or far offshore (>7 km from the port's base region), defer heavy port-interior
+  // board-worker snapshots (townsfolk routes, caravan detours, armies, pasture herds) so Worker.onmessage never
+  // hitches ocean sailing or landfall streaming; stagger their catch-up cleanly once slowing/closing the coast.
+  let boardDetailWasDeferred=false;
+  function isBoardDetailDeferred(){
+    if(isEconFastForward()){boardDetailWasDeferred=false;return false;}
+    let deferred=(voyageCtl?.voyage?.rate??1)>10;
+    if(!deferred){
+      const reg=terrain?.baseRegion;
+      if(reg){
+        const off=terrain.getWorldOffset?.()??{x:0,z:0};
+        const dx=frameF[16]-(reg.x+off.x),dz=frameF[18]-(reg.z+off.z);
+        if(Math.hypot(dx,dz)>7000)deferred=true;
+      }
+    }
+    if(deferred){
+      boardDetailWasDeferred=true;
+      return true;
+    }
+    if(boardDetailWasDeferred){
+      boardDetailWasDeferred=false;
+      const t=performance.now();
+      // Stagger wake-up across separate seconds so caravans, folk, armies, and herds never collide on frame 0 of deck watch.
+      folkPlan.at=t-FOLK_DAY_WAIT_MS+700;
+      caravanPlan.at=t-CARAVAN_WAIT_MS+1600;
+      armyPlan.at=t-ARMY_WAIT_MS+2600;
+      herdPlan.at=t-5000+3400;
+    }
+    return false;
+  }
   function tendFolk(now){
     const fastEcon=isEconFastForward();
+    if(isBoardDetailDeferred())return;
     const checkEvery=fastEcon?8:FOLK_CHECK_FRAMES;
     const dayWaitMs=fastEcon?350:FOLK_DAY_WAIT_MS;
     if(folkPlan.frames++%checkEvery||folkPlan.asking||boardLife?.state!=='alive')return;
@@ -6322,6 +6353,7 @@ async function main() {
   const caravanPlan={asking:false,day:-1,at:-Infinity,frames:0,count:0,seen:null,lastMs:NaN,lastDay:NaN,rate:0,lastList:[],origin:{x:0,z:0},roadFp:'',roadPort:null,solidsPort:null,solidsCity:null,solids:null,samplerTerrain:null,samplerBridges:null,samplerOffX:NaN,samplerOffZ:NaN,heightAt:null,inlandWaterAt:null,bridgeAt:null};
   function tendCaravans(now){
     const fastEcon=isEconFastForward();
+    if(isBoardDetailDeferred())return;
     const urgentMaritime=Boolean(terrain?.tradeVessels?.consumeDirtySync?.());
     if(urgentMaritime&&boardLife?.state==='alive'&&terrain?.tradeVessels){
       boardLife.setMaritimeReport?.(terrain.tradeVessels.getMaritimeReport());
@@ -6360,17 +6392,19 @@ async function main() {
         caravanPlan.solids=port?townSolids(port,0.8,{cityMargin:0.55}):null;
       }
       const solids=caravanPlan.solids;
-      const roadFp=roadCaravanFingerprint(combinedRoad,origin,bridges,{indigenous,offsetX:offset.x,offsetZ:offset.z,furniture,solids});
+      // Caravans live in terrain-local coordinates (origin = baseRegion); keep roadCaravanFingerprint invariant to
+      // GPU worldOffset so sliding land under warp never busts the caravan route cache.
+      const roadFp=roadCaravanFingerprint(combinedRoad,origin,bridges,{indigenous,offsetX:0,offsetZ:0,furniture,solids});
       const roadChanged=caravanPlan.seen!==herds||caravanPlan.roadPort!==port||caravanPlan.roadFp!==roadFp;
       if(roadChanged){
-        if(caravanPlan.samplerTerrain!==terrain||caravanPlan.samplerBridges!==bridges||caravanPlan.samplerOffX!==offset.x||caravanPlan.samplerOffZ!==offset.z){
+        if(caravanPlan.samplerTerrain!==terrain||caravanPlan.samplerBridges!==bridges){
           caravanPlan.samplerTerrain=terrain;
           caravanPlan.samplerBridges=bridges;
-          caravanPlan.samplerOffX=offset.x;
-          caravanPlan.samplerOffZ=offset.z;
-          const offX=offset.x,offZ=offset.z,tRef=terrain;
-          caravanPlan.heightAt=(px,pz)=>tRef.groundSample(px+offX,pz+offZ);
-          caravanPlan.inlandWaterAt=(px,pz)=>tRef.inlandWaterAt?.(px+offX,pz+offZ)??null;
+          caravanPlan.samplerOffX=0;
+          caravanPlan.samplerOffZ=0;
+          const tRef=terrain;
+          caravanPlan.heightAt=(px,pz)=>{const w=tRef.getWorldOffset?.()??{x:0,z:0};return tRef.groundSample(px+w.x,pz+w.z);};
+          caravanPlan.inlandWaterAt=(px,pz)=>{const w=tRef.getWorldOffset?.()??{x:0,z:0};return tRef.inlandWaterAt?.(px+w.x,pz+w.z)??null;};
           caravanPlan.bridgeAt=(px,pz)=>bridgeSurfaceAt(px,pz,bridges,{captureMargin:1.8});
         }
         const {heightAt,inlandWaterAt,bridgeAt}=caravanPlan;
@@ -6399,6 +6433,7 @@ async function main() {
   const armyPlan={asking:false,day:-1,at:-Infinity,frames:0,seen:null};
   function tendArmies(now){
     const fastEcon=isEconFastForward();
+    if(isBoardDetailDeferred())return;
     const checkEvery=fastEcon?10:ARMY_CHECK_FRAMES;
     const waitMs=fastEcon?350:ARMY_WAIT_MS;
     if(!boardArmies||!terrain?.baseRegion||boardLife?.state!=='alive'||armyPlan.asking)return;
@@ -6428,6 +6463,7 @@ async function main() {
   // Real pasture livestock from Castle & Commons (`s.stores` / `s._owners`), synced without rebuilding the city.
   const herdPlan={asking:false,day:-1,at:-Infinity,frames:0,seen:null,count:0};
   function tendHerds(now){
+    if(isBoardDetailDeferred())return;
     const herds=terrain?.herds;
     if(!herds||!terrain?.syncHerdsFromBoard||boardLife?.state!=='alive'||herdPlan.asking)return;
     if(herdPlan.seen===herds&&boardLife.day===herdPlan.day)return;
@@ -7740,6 +7776,8 @@ async function main() {
         onEvent:event=>showShoreShot('port-',event),
       });
     }
+    const tWoFrame=terrain?.getWorldOffset?.(frameWoScratch)??frameWoScratch;
+    if(!terrain?.getWorldOffset){tWoFrame.x=0;tWoFrame.z=0;}
     const windVec=frameWind;
     if(!castleDuel.active){
       portGunnery?.update(dt,windVec,gameDateMs());
@@ -7747,14 +7785,14 @@ async function main() {
       if(isWebKit&&freeFiring&&!gunEffects)ensureGunneryDeferred();
       freeCannon.update(dt,{firing:freeFiring,eye:[cam.x,cam.y,cam.z],
         forward:[Math.cos(cam.pitch)*Math.sin(cam.yaw),Math.sin(cam.pitch),-Math.cos(cam.pitch)*Math.cos(cam.yaw)],wind:windVec});
-      fortSoldiers?.update(terrain?.port??null,dt,P.windSpeed,cam,!portGunnery,gameDateMs());
+      fortSoldiers?.update(terrain?.port??null,dt,P.windSpeed,cam,!portGunnery,gameDateMs(),tWoFrame);
     }else{
       fortSoldiers?.update(castleDuel.port,dt,P.windSpeed,cam,false);
     }
     tendMate(dt);
-    townsfolk?.follow(terrain?.ports,cam);tendFolk(now);tendCaravans(now);tendArmies(now);tendHerds(now);
-    boardArmies?.update(dt,cam,terrain?.getWorldOffset?.(frameWoScratch));
-    props?.follow(terrain?.ports,cam);
+    townsfolk?.follow(terrain?.ports,cam,tWoFrame);tendFolk(now);tendCaravans(now);tendArmies(now);tendHerds(now);
+    boardArmies?.update(dt,cam,tWoFrame);
+    props?.follow(terrain?.ports,cam,tWoFrame);
     terrain?.updatePortDamage?.(simTime);
     const tvStorm=Boolean((weather?.intensity??0)>0.55||P.windSpeed>=15);
     avoidVesselsScratch.length=0;
@@ -7770,11 +7808,15 @@ async function main() {
       const tBridges=terrain?.bridges??[];
       const tReaches=terrain?.port?.country?.riverReaches??[];
       const tWaterfront=terrain?.port?.country?.waterfront??terrain?.port?.waterfront??[];
-      const tWo=terrain?.getWorldOffset?.(frameWoScratch)??frameWoScratch;
-      if(!terrain?.getWorldOffset){tWo.x=0;tWo.z=0;}
+      const tWo=tWoFrame;
       let collapsedMask=0;
       for(let bi=0;bi<tBridges.length&&bi<30;bi++)if(tBridges[bi]?.collapsed)collapsedMask|=(1<<bi);
-      const sweKey=`${terrain?.region?.id??''}|${tBridges.length}|${collapsedMask}|${tReaches.length}|${tWaterfront.length}|${Math.round(tWo.x)}|${Math.round(tWo.z)}|${Boolean(terrain?.coastalField)}`;
+      const hasSweGeom=tBridges.length>0||tReaches.length>0||tWaterfront.length>0;
+      const sweWarping=(voyageCtl?.voyage?.rate??1)>1.05;
+      const sweWoSnap=!hasSweGeom?0:(sweWarping?64:1);
+      const sweWoX=sweWoSnap?Math.round(tWo.x/sweWoSnap)*sweWoSnap:0;
+      const sweWoZ=sweWoSnap?Math.round(tWo.z/sweWoSnap)*sweWoSnap:0;
+      const sweKey=`${terrain?.region?.id??''}|${tBridges.length}|${collapsedMask}|${tReaches.length}|${tWaterfront.length}|${sweWoX}|${sweWoZ}|${Boolean(terrain?.coastalField)}`;
       if(sweKey!==lastSweWorldKey){
         lastSweWorldKey=sweKey;
         shallowWater.setWorld({bridges:tBridges,riverReaches:tReaches,waterfront:tWaterfront,coastalField:terrain?.coastalField??null,worldOffset:{x:tWo.x,z:tWo.z}});

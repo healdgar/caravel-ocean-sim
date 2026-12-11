@@ -9,6 +9,7 @@ import { terrainSurfaceSample } from './terrain-model.js';
 import { portClearanceEnvelope, PLANT_STREET_GAP_M } from './coastal-world.js';
 import { streetEdgeAt } from './town-streets.js';
 import { createInlandWaterSampler } from './inland-water.js';
+import { createFrameYieldBudget } from './task-yield.js';
 
 // A pack bakes this many groves that stand beside each other in any order.
 export const FOREST_GROVE_VARIANTS = 4;
@@ -74,51 +75,111 @@ export async function loadForestGroves({ assets, fetchAsset = fetch, signal } = 
 // in a town, or a few squares outside a wood; half at a wood's edge; and all of it three squares inside. They
 // are the rules by which js/terrain.js plants a tree, so a grove ends where planted trees would, and its
 // mantle thins over the squares before that edge. The second byte is forestGroveOccupy's.
-export function forestGroveCover({ region, heights, biome, beaches = null, port = null, mangrove = false, size }) {
+function createFastGroveGroundSampler(heights, region) {
+  const n = region.size, span = region.span, half = span * 0.5;
+  const rx = region.x, rz = region.z, minX = rx - half + 0.01, maxX = rx + half - 0.01, minZ = rz - half + 0.01, maxZ = rz + half - 0.01;
+  const x0 = rx - half, z0 = rz - half, scale = (n - 1) / span, nMax = n - 2;
+  return (x, z) => {
+    const cx = x < minX ? minX : (x > maxX ? maxX : x);
+    const cz = z < minZ ? minZ : (z > maxZ ? maxZ : z);
+    const gx = (cx - x0) * scale, gz = (cz - z0) * scale;
+    let ix = gx | 0, iz = gz | 0;
+    if (ix < 0) ix = 0; else if (ix > nMax) ix = nMax;
+    if (iz < 0) iz = 0; else if (iz > nMax) iz = nMax;
+    const fx = gx - ix, fz = gz - iz, k = iz * n + ix;
+    return fx + fz <= 1
+      ? heights[k] + fx * (heights[k + 1] - heights[k]) + fz * (heights[k + n] - heights[k])
+      : heights[k + n + 1] + (1 - fx) * (heights[k + n] - heights[k + n + 1]) + (1 - fz) * (heights[k + 1] - heights[k + n + 1]);
+  };
+}
+
+function createForestGroveCoverBuilder({ region, heights, biome, beaches = null, port = null, mangrove = false, size }) {
   const span = region.span, x0 = region.x - span / 2, z0 = region.z - span / 2, step = span / size, mask = region.biomeSize;
   const cover = new Uint8Array(size * size * 2);
-  if (!(biome instanceof Uint8Array) || biome.length !== mask * mask) return cover;
+  if (!(biome instanceof Uint8Array) || biome.length !== mask * mask) {
+    return { cover, totalRows: 0, runRows() {}, runBlurPass() {}, runWaterPass() {} };
+  }
   const dry = beaches?.drySandMask, swash = beaches?.swashMask, lowest = mangrove ? 0.32 : 0.75;
-  const inside = span / 2 - 0.01;
-  const ground = (x, z) => terrainSurfaceSample(heights, Math.max(region.x - inside, Math.min(region.x + inside, x)), Math.max(region.z - inside, Math.min(region.z + inside, z)), region);
+  const ground = heights && region?.size ? createFastGroveGroundSampler(heights, region) : ((x, z) => terrainSurfaceSample(heights, x, z, region));
   const town = port?.clearRadius > 0 ? port : null;
   const pad = town ? (town.hasIndigenousSettlement ? 8.5 : 10) : 0;
   const cleared = town && !town.hasIndigenousSettlement ? (town.clearRadius * 0.38) ** 2 : 0;
   const waterWide = port?.country ? createInlandWaterSampler(port.country, { margin: 8.0 }) : null;
-  for (let j = 0; j < size; j++) {
-    const z = z0 + (j + 0.5) * step, row = Math.min(mask - 1, Math.floor((j + 0.5) * mask / size)) * mask;
-    for (let i = 0; i < size; i++) {
-      const cell = row + Math.min(mask - 1, Math.floor((i + 0.5) * mask / size)), marked = biome[cell];
-      if (marked < 42 || (dry && dry[cell] > 110) || (swash && swash[cell] > 64)) continue;
-      const x = x0 + (i + 0.5) * step, y = ground(x, z);
-      if (!(y >= lowest) || y > 845) continue;
-      if (waterWide?.(x, z)) continue;
-      const slope = Math.hypot(ground(x + 2, z) - ground(x - 2, z), ground(x, z + 2) - ground(x, z - 2)) * 0.25;
-      if (!(slope <= 0.84) || (y < 24 && slope > 0.36)) continue;
-      if (town && (!portClearanceEnvelope(town, x, z, pad) || (x - town.center.x) ** 2 + (z - town.center.z) ** 2 < cleared || streetEdgeAt(town.streets, x, z) < PLANT_STREET_GAP_M)) continue;
-      // Ground marked thinly is a wood's margin: scrub, then trees.
-      cover[(j * size + i) * 2] = marked >= 108 ? 255 : Math.round((marked - 41) / 67 * 255);
-    }
-  }
-  // Each square takes in its neighbours four times over, so the edge of a wood is a slope and not a step.
-  const line = new Float32Array(size);
-  for (let pass = 0; pass < 4; pass++) for (const stride of [2, size * 2]) for (let row = 0; row < size; row++) {
-    const first = stride === 2 ? row * size * 2 : row * 2;
-    for (let k = 0; k < size; k++) line[k] = cover[first + k * stride];
-    for (let k = 0; k < size; k++) cover[first + k * stride] = Math.round((line[Math.max(0, k - 1)] + line[k] + line[Math.min(size - 1, k + 1)]) / 3);
-  }
-  if (port?.country) {
-    const waterChannel = createInlandWaterSampler(port.country, { margin: 3.5 });
-    if (waterChannel) {
-      for (let j = 0; j < size; j++) {
-        const z = z0 + (j + 0.5) * step;
-        for (let i = 0; i < size; i++) {
-          if (waterChannel(x0 + (i + 0.5) * step, z)) cover[(j * size + i) * 2] = 0;
-        }
+  const runRows = (jStart, jEnd) => {
+    for (let j = jStart; j < jEnd; j++) {
+      const z = z0 + (j + 0.5) * step, row = Math.min(mask - 1, Math.floor((j + 0.5) * mask / size)) * mask;
+      for (let i = 0; i < size; i++) {
+        const cell = row + Math.min(mask - 1, Math.floor((i + 0.5) * mask / size)), marked = biome[cell];
+        if (marked < 42 || (dry && dry[cell] > 110) || (swash && swash[cell] > 64)) continue;
+        const x = x0 + (i + 0.5) * step, y = ground(x, z);
+        if (!(y >= lowest) || y > 845) continue;
+        if (waterWide?.(x, z)) continue;
+        const slope = Math.hypot(ground(x + 2, z) - ground(x - 2, z), ground(x, z + 2) - ground(x, z - 2)) * 0.25;
+        if (!(slope <= 0.84) || (y < 24 && slope > 0.36)) continue;
+        if (town && (!portClearanceEnvelope(town, x, z, pad) || (x - town.center.x) ** 2 + (z - town.center.z) ** 2 < cleared || streetEdgeAt(town.streets, x, z) < PLANT_STREET_GAP_M)) continue;
+        cover[(j * size + i) * 2] = marked >= 108 ? 255 : Math.round((marked - 41) / 67 * 255);
       }
     }
+  };
+  const line = new Float32Array(size);
+  const runBlurPass = (stride) => {
+    for (let row = 0; row < size; row++) {
+      const first = stride === 2 ? row * size * 2 : row * 2;
+      for (let k = 0; k < size; k++) line[k] = cover[first + k * stride];
+      for (let k = 0; k < size; k++) cover[first + k * stride] = Math.round((line[Math.max(0, k - 1)] + line[k] + line[Math.min(size - 1, k + 1)]) / 3);
+    }
+  };
+  const waterChannel = port?.country ? createInlandWaterSampler(port.country, { margin: 3.5 }) : null;
+  const runWaterRows = (jStart, jEnd) => {
+    if (!waterChannel) return;
+    for (let j = jStart; j < jEnd; j++) {
+      const z = z0 + (j + 0.5) * step;
+      for (let i = 0; i < size; i++) {
+        if (waterChannel(x0 + (i + 0.5) * step, z)) cover[(j * size + i) * 2] = 0;
+      }
+    }
+  };
+  return { cover, totalRows: size, hasWaterChannel: Boolean(waterChannel), runRows, runBlurPass, runWaterRows };
+}
+
+export function forestGroveCover(opts) {
+  const b = createForestGroveCoverBuilder(opts);
+  if (b.totalRows === 0) return b.cover;
+  b.runRows(0, b.totalRows);
+  for (let pass = 0; pass < 4; pass++) { b.runBlurPass(2); b.runBlurPass(opts.size * 2); }
+  if (b.hasWaterChannel) b.runWaterRows(0, b.totalRows);
+  return b.cover;
+}
+
+export async function forestGroveCoverAsync(opts, { isCancelled = () => false, budgetMs = 4.5 } = {}) {
+  const b = createForestGroveCoverBuilder(opts);
+  if (b.totalRows === 0) return b.cover;
+  const pause = createFrameYieldBudget({ budgetMs });
+  for (let j = 0; j < b.totalRows; j += 16) {
+    if (isCancelled()) return null;
+    b.runRows(j, Math.min(b.totalRows, j + 16));
+    const wait = pause();
+    if (wait) await wait;
   }
-  return cover;
+  for (let pass = 0; pass < 4; pass++) {
+    if (isCancelled()) return null;
+    b.runBlurPass(2);
+    let wait = pause();
+    if (wait) await wait;
+    if (isCancelled()) return null;
+    b.runBlurPass(opts.size * 2);
+    wait = pause();
+    if (wait) await wait;
+  }
+  if (b.hasWaterChannel) {
+    for (let j = 0; j < b.totalRows; j += 32) {
+      if (isCancelled()) return null;
+      b.runWaterRows(j, Math.min(b.totalRows, j + 32));
+      const wait = pause();
+      if (wait) await wait;
+    }
+  }
+  return isCancelled() ? null : b.cover;
 }
 
 // Marks, in a cover's second byte, how much of each square planted trees have: all of it at a trunk,
@@ -170,12 +231,11 @@ const groveHash = (a, b) => {
 // says the wood stands. visit(x, z, kind, scale, yaw, seed) is told each; the section's own rules for a tree
 // (js/terrain.js) say whether it is planted. A grove's square holds its trees whole, so a tree is visited by
 // the one square it stands in, and any grove beside any other keeps its trees apart.
-export function forestGroveTrees({ stand, cover, size, region, harbour, visit }) {
+function visitForestGroveTileRow(tj, side, { stand, cover, size, region, harbour, visit }) {
   const m = stand.manifest, tile = m.tileMetres, trees = stand.trees, span = region.span;
-  const x0 = region.x - span / 2, z0 = region.z - span / 2, side = Math.ceil(span / tile - 1e-6), per = size / span * tile;
+  const x0 = region.x - span / 2, z0 = region.z - span / 2, per = size / span * tile;
   const harbourShare = m.harbourHeight ?? FOREST_GROVE_HARBOUR_HEIGHT;
-  for (let tj = 0; tj < side; tj++) for (let ti = 0; ti < side; ti++) {
-    // A square with no wood in its cover holds no tree.
+  for (let ti = 0; ti < side; ti++) {
     const a0 = Math.max(0, Math.floor(ti * per)), a1 = Math.min(size, Math.ceil((ti + 1) * per)), b0 = Math.max(0, Math.floor(tj * per)), b1 = Math.min(size, Math.ceil((tj + 1) * per));
     let wooded = false;
     search: for (let j = b0; j < b1; j++) for (let i = a0; i < a1; i++) {
@@ -195,11 +255,27 @@ export function forestGroveTrees({ stand, cover, size, region, harbour, visit })
       const mantle = FOREST_GROVE_MANTLE + (1 - FOREST_GROVE_MANTLE) * groveSmoothstep(FOREST_GROVE_STANDS, 1, standing);
       const inland = groveSmoothstep(FOREST_GROVE_INLAND_METRES[0], FOREST_GROVE_INLAND_METRES[1], Math.hypot(x - harbour.x, z - harbour.z));
       const seed = groveHash(groveHash(placeX, placeZ), id);
-      // The same grove laid twice is turned differently tree by tree, so no square repeats another.
       const yaw = (trees[at + 2] + seed / 4294967296 * Math.PI * 2) % (Math.PI * 2);
       visit(x, z, trees[at + 4] | 0, scale * mantle * (harbourShare + (1 - harbourShare) * inland), yaw, seed);
     }
   }
+}
+
+export function forestGroveTrees(opts) {
+  const side = Math.ceil(opts.region.span / opts.stand.manifest.tileMetres - 1e-6);
+  for (let tj = 0; tj < side; tj++) visitForestGroveTileRow(tj, side, opts);
+}
+
+export async function forestGroveTreesAsync(opts, { isCancelled = () => false, budgetMs = 4.5 } = {}) {
+  const side = Math.ceil(opts.region.span / opts.stand.manifest.tileMetres - 1e-6);
+  const pause = createFrameYieldBudget({ budgetMs });
+  for (let tj = 0; tj < side; tj++) {
+    if (isCancelled()) return false;
+    visitForestGroveTileRow(tj, side, opts);
+    const wait = pause();
+    if (wait) await wait;
+  }
+  return !isCancelled();
 }
 
 // What tells one state of a section's ground from another, so that its grove is planted again only when its

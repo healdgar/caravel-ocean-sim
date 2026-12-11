@@ -4620,7 +4620,12 @@ export function synthesizeCoastalBiome(regionSpec, heights, beaches = null, port
   return mask;
 }
 
-export function synthesizeCoastalAlbedo(
+const coastalYieldFrame = () =>
+  typeof requestAnimationFrame === 'function'
+    ? new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+    : Promise.resolve();
+
+function createCoastalAlbedoSynthesizer(
   regionSpec,
   heights,
   beaches = null,
@@ -4661,7 +4666,8 @@ export function synthesizeCoastalAlbedo(
     isGlaciatedRocky || coastProv.province === 'estuarine-riverine' ? 0.94 : 0
   ) * (isChalkCoast ? 0.28 : 1);
 
-  for (let j = 0; j < size; j++) {
+  const runRows = (jStart, jEnd) => {
+  for (let j = jStart; j < jEnd; j++) {
     const v = (j + 0.5) / size;
     const z = region.z + (v - 0.5) * span;
     const gj = Math.min(n - 1, Math.max(0, Math.round(v * (n - 1))));
@@ -5021,7 +5027,45 @@ export function synthesizeCoastalAlbedo(
       rgba[outIdx + 3] = 255;
     }
   }
-  return rgba;
+  };
+  return { rgba, size, runRows };
+}
+
+export function synthesizeCoastalAlbedo(
+  regionSpec,
+  heights,
+  beaches = null,
+  portPlacement = null,
+  biome = null,
+  satelliteData = null,
+  shoreDist = null
+) {
+  const synth = createCoastalAlbedoSynthesizer(regionSpec, heights, beaches, portPlacement, biome, satelliteData, shoreDist);
+  synth.runRows(0, synth.size);
+  return synth.rgba;
+}
+
+export async function synthesizeCoastalAlbedoAsync(
+  regionSpec,
+  heights,
+  beaches = null,
+  portPlacement = null,
+  biome = null,
+  satelliteData = null,
+  shoreDist = null,
+  { sliceMs = 8 } = {}
+) {
+  const synth = createCoastalAlbedoSynthesizer(regionSpec, heights, beaches, portPlacement, biome, satelliteData, shoreDist);
+  const canYield = typeof requestAnimationFrame === 'function';
+  let t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+  for (let j = 0; j < synth.size; j += 32) {
+    synth.runRows(j, Math.min(synth.size, j + 32));
+    if (canYield && j + 32 < synth.size && typeof performance !== 'undefined' && performance.now() - t0 >= sliceMs) {
+      await coastalYieldFrame();
+      t0 = performance.now();
+    }
+  }
+  return synth.rgba;
 }
 
 // Coconut palm (Cocos nucifera L.) genome profile matching Forestmodeler's
@@ -6305,6 +6349,149 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
   return pack;
 }
 
+async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSource, satelliteData, climateProfile) {
+  const { region } = pack;
+  const surveyHeights = pack.skipPortPlacement ? null : new Float32Array(heights);
+  const country = pack.skipPortPlacement ? null : oldWorldCountry(region, heights, port);
+  if (port) port._resolvedCountry = country;
+  if (country) {
+    port.country = {
+      board: country.board ?? null,
+      places: country.places ?? null,
+      riverReaches: country.riverReaches ?? null,
+      ponds: country.ponds ?? null,
+      bridges: country.bridges ?? null,
+      rebuildHerds: country.rebuildHerds ?? null,
+    };
+    port.riverCut = country.riverCut ?? null;
+  }
+  const cityPlan = country?.plan ?? null;
+  const builtCity = oldWorldCityOf(cityPlan);
+  if (port) port.city = builtCity;
+  if (country?.watch) port.watch = country.watch;
+  port.works = country?.works ?? [];
+  port.circuits = country?.circuits ?? [];
+  port.furniture = country?.furniture ?? [];
+  await coastalYieldFrame();
+  if (!pack.skipPortPlacement) {
+    settlePortOnWaterfront(port, heights, region, country?.waterfront ?? []);
+    const suppressSyntheticCountryRoads = Boolean(boardTownHeld(region));
+    const streetObstacles = country ? {
+      lots: cityPlan?.lots ?? null,
+      rivers: country.board?.rivers ?? null,
+      origin: country.board?.origin ?? null,
+      wallCurtains: country.wallCurtains ?? null,
+      gates: cityPlan?.gates ?? null,
+    } : null;
+    port.streets = layTownStreets(port, (x, z) => terrainSurfaceSample(heights, x, z, region), {
+      suppressSyntheticCountryRoads,
+      obstacles: streetObstacles,
+    });
+    await coastalYieldFrame();
+    port.props = layPortProps(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
+    port.urbanClutter = layUrbanClutter(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
+  }
+  if (cityPlan?.paving?.length) port.streets = paveCityStreets(port.streets, cityPlan.paving);
+  await coastalYieldFrame();
+  const shoreDist = computeCoastalShoreDistances(heights, region.size, region.span, 0.25);
+  const beaches = synthesizeCoastalBeaches(region, heights, satelliteData, shoreDist, {
+    rawHeights: pack.rawHeights,
+    portPlacement: port,
+  });
+  await coastalYieldFrame();
+  const mesh = buildCoastalMesh(region, heights, beaches, shoreDist, port, pack.rawHeights);
+  await coastalYieldFrame();
+  const biome = synthesizeCoastalBiome(region, heights, beaches, port, satelliteData);
+  await coastalYieldFrame();
+  const albedo = await synthesizeCoastalAlbedoAsync(region, heights, beaches, port, biome, satelliteData, shoreDist);
+  await coastalYieldFrame();
+  const vegetation = seedCoastalVegetation(region, heights, biome, beaches, port, 5, shoreDist);
+  if (port && !pack.skipPortPlacement && vegetation.palms?.length >= 8) port.palms = vegetation.palms;
+  const views = pack.skipPortPlacement ? null : createCoastalViews(region, heights, port);
+
+  Object.assign(pack, {
+    region,
+    heights,
+    mesh,
+    beaches,
+    port,
+    city: builtCity,
+    board: country?.board ?? null,
+    inlandWater: country?.inlandWater ?? null,
+    herds: country?.herds ?? null,
+    surveyHeights: country?.board ? surveyHeights : null,
+    biome,
+    albedo,
+    vegetation,
+    views,
+    elevationSource,
+    climateProfile,
+    groundOnly: null,
+  });
+  return pack;
+}
+
+async function finalizeProceduralCoastalPackAsync(
+  pack,
+  heights,
+  elevationSource = 'procedural-geomorphology',
+  satelliteData = null,
+  preserveRealCoast = false,
+  groundOnly = false
+) {
+  const { region } = pack;
+  if (!pack.skipPortPlacement && !pack.taperOuterBorders) {
+    const dirs = detectCoastalContinuationDirs(heights, region.size, region.shoreBearing, {
+      seawardBearing: region.seawardBearing,
+    });
+    const dirSet = new Set(dirs.map((d) => `${d.dx},${d.dz}`));
+    const autoConnected = pack.connectedEdges || {
+      west: dirSet.has('-1,0'),
+      east: dirSet.has('1,0'),
+      north: dirSet.has('0,-1'),
+      south: dirSet.has('0,1'),
+    };
+    pack.connectedEdges = autoConnected;
+    prepareSectionConnectedBorders(heights, region.size, autoConnected);
+  }
+  pack.rawHeights = new Float32Array(heights);
+  smoothCoastlineAndForeshoreBeaches(heights, region, {
+    connectedEdges: pack.connectedEdges || null,
+    taperOuterBorders: Boolean(pack.taperOuterBorders),
+  });
+  await coastalYieldFrame();
+  const port = pack.skipPortPlacement
+    ? {
+        regionId: region.id,
+        name: region.name,
+        era: 1550,
+        center: { x: region.x, z: region.z, elevation: 2.5, shoreAlong: 0 },
+        berth: { x: region.x, z: region.z, depth: 8, heading: region.shoreBearing ?? 112 },
+        clearRadius: 0,
+        instances: [],
+      }
+    : placeCoastalPort(region, heights, { coastIsReal: pack.coastIsReal ?? /terrarium/.test(elevationSource) });
+  if (!pack.skipPortPlacement) {
+    smoothCoastlineAndForeshoreBeaches(heights, region, {
+      preservePortCore: port,
+      connectedEdges: pack.connectedEdges || null,
+      taperOuterBorders: Boolean(pack.taperOuterBorders),
+    });
+  }
+  const climateProfile = pack.climateProfile ?? estimateLocalClimateProfile(region.latitude, region.longitude, region);
+  if (groundOnly) {
+    return Object.assign(pack, { region, heights, port, elevationSource, climateProfile, groundOnly: { elevationSource, satelliteData } });
+  }
+  await coastalYieldFrame();
+  return dressProceduralCoastalPackAsync(pack, heights, port, elevationSource, satelliteData, climateProfile);
+}
+
+export async function completeProceduralCoastalPackAsync(pack) {
+  const pending = pack?.groundOnly;
+  if (!pending) return pack;
+  return dressProceduralCoastalPackAsync(pack, pack.heights, pack.port, pending.elevationSource, pending.satelliteData, pack.climateProfile);
+}
+
 // The port's waterfront as its board laid it (js/board-waterfront.js): the seat's moles take her alongside, a line's
 // reach from the nearest of them (settleDockBerth, which dredges mud and never land), and the port reaches as far as
 // its works and its waterfront do.
@@ -7443,7 +7630,13 @@ export async function upgradeProceduralPackWithRealDEM(
     const heights = new Float32Array(n * n);
     const sharpenSteepRelief = Boolean(region.steepIslandDem) && maxDem > 240;
     const seed = (region.vegetationSeed ?? coastalHashCoords(region.latitude, region.longitude)) >>> 0;
+    const canYieldDem = typeof requestAnimationFrame === 'function';
+    let demSliceT0 = typeof performance !== 'undefined' ? performance.now() : 0;
     for (let j = 0; j < n; j++) {
+      if (canYieldDem && j > 0 && (j & 63) === 0 && typeof performance !== 'undefined' && performance.now() - demSliceT0 >= 8) {
+        await coastalYieldFrame();
+        demSliceT0 = performance.now();
+      }
       const z = region.z + (j / (n - 1) - 0.5) * span;
       for (let i = 0; i < n; i++) {
         const k = j * n + i;
@@ -7494,7 +7687,7 @@ export async function upgradeProceduralPackWithRealDEM(
       }
     }
 
-    finalizeProceduralCoastalPack(
+    await finalizeProceduralCoastalPackAsync(
       pack,
       heights,
       `aws-terrarium-srtm-z${zoom}`,
@@ -7547,7 +7740,7 @@ export function canonicalCoastalCellId(regionSpec) {
   };
 }
 
-export function build1550HistoricalTerritoryPack(basePack, options = {}) {
+function create1550TerritoryBuilder(basePack, options = {}) {
   const baseRegion = resolveGlobalCoastalRegion(basePack.region);
   const satSource = options.orthophoto1550 || basePack.satelliteData || null;
   const hasDedicated1550Ortho = Boolean(options.orthophoto1550);
@@ -7563,10 +7756,12 @@ export function build1550HistoricalTerritoryPack(basePack, options = {}) {
   let cachedShoreDist1550 = null;
   let lowCoastalCells = 0;
   let reclaimedCellsCarved = 0;
+  let baseHeights = null, distWater = null, step = 1, carvedDem = null;
 
-  if (!heights1550) {
+  const initHeights = () => {
+    if (heights1550) return;
     const rawBaseHeights = basePack.surveyHeights ?? basePack.heights;
-    let baseHeights = rawBaseHeights;
+    baseHeights = rawBaseHeights;
     if (rawBaseHeights && Math.abs(region.span - baseRegion.span) > 1.0) {
       baseHeights = new Float32Array(n * n);
       for (let j = 0; j < n; j++) {
@@ -7578,15 +7773,14 @@ export function build1550HistoricalTerritoryPack(basePack, options = {}) {
       }
     }
     const baseShoreDist = computeCoastalShoreDistances(baseHeights, n, span, 0.25);
-    const { distWater, step } = baseShoreDist;
+    distWater = baseShoreDist.distWater;
+    step = baseShoreDist.step;
+    carvedDem = new Float32Array(n * n);
+  };
 
-    // Step 1: Hybrid 1550 Geomorphic Reconstruction
-    // - Lock natural hills & headlands (h > 7.5m, e.g. El Morro bluff) and add canopy/bluff micro-relief.
-    // - Carve 20th-century low-lying coastal landfill (modern piers, container yards, airport runways at 0.15m..6.2m)
-    //   back into 1550s winding tidal mangrove estuaries, lagoons, and shoals.
-    const carvedDem = new Float32Array(n * n);
-
-    for (let j = 0; j < n; j++) {
+  const runCarveRows = (jStart, jEnd) => {
+    if (heights1550) return;
+    for (let j = jStart; j < jEnd; j++) {
       const v = j / (n - 1);
       const z = region.z + (v - 0.5) * span;
       for (let i = 0; i < n; i++) {
@@ -7676,8 +7870,11 @@ export function build1550HistoricalTerritoryPack(basePack, options = {}) {
         }
       }
     }
+  };
 
-    // Step 2: Recompute 1550 coastal bathymetry skirt + turquoise coral-reef shoal benches
+  // Step 2: Recompute 1550 coastal bathymetry skirt + turquoise coral-reef shoal benches
+  const runBathy = () => {
+    if (heights1550) return;
     cachedShoreDist1550 = computeCoastalShoreDistances(carvedDem, n, span, 0.25);
     const shoreDist1550 = cachedShoreDist1550;
     heights1550 = new Float32Array(n * n);
@@ -7705,15 +7902,23 @@ export function build1550HistoricalTerritoryPack(basePack, options = {}) {
         }
       }
     }
-  }
+  };
+
   // Step 3: Build 100% De-Urbanized 1550 Orthophoto Imagery Seed
   let sat1550 = satSource ? { ...satSource, is1550Orthophoto: hasDedicated1550Ortho } : null;
-  if (satSource && !hasDedicated1550Ortho) {
-    const shoreDist1550 = cachedShoreDist1550 || computeCoastalShoreDistances(heights1550, n, span, 0.25);
-    const prov1550 = resolveGeographicCoastalProvince(region);
-    const sz = satSource.size;
-    const rgba1550 = new Uint8ClampedArray(satSource.rgba.length);
-    for (let j = 0; j < sz; j++) {
+  let satShoreDist = null, prov1550 = null, satSz = 0, rgba1550 = null;
+  const initDeurban = () => {
+    if (!satSource || hasDedicated1550Ortho) return 0;
+    satShoreDist = cachedShoreDist1550 || computeCoastalShoreDistances(heights1550, n, span, 0.25);
+    prov1550 = resolveGeographicCoastalProvince(region);
+    satSz = satSource.size;
+    rgba1550 = new Uint8ClampedArray(satSource.rgba.length);
+    return satSz;
+  };
+  const runDeurbanRows = (jStart, jEnd) => {
+    if (!rgba1550) return;
+    const sz = satSz, shoreDist1550 = satShoreDist;
+    for (let j = jStart; j < jEnd; j++) {
       const v = (j + 0.5) / sz;
       const z = region.z + (v - 0.5) * span;
       const gj = Math.min(n - 1, Math.max(0, Math.round(v * (n - 1))));
@@ -7765,55 +7970,121 @@ export function build1550HistoricalTerritoryPack(basePack, options = {}) {
         }
       }
     }
-    sat1550 = {
-      rgba: rgba1550,
-      size: sz,
-      lowLuma: satSource.lowLuma,
-      lowSize: satSource.lowSize,
-    };
-  }
+  };
+  const finishDeurban = () => {
+    if (rgba1550) {
+      sat1550 = {
+        rgba: rgba1550,
+        size: satSz,
+        lowLuma: satSource.lowLuma,
+        lowSize: satSource.lowSize,
+      };
+    }
+  };
 
-  const upgradedPack = {
+  const makePack = () => ({
     ...basePack,
     region,
     satelliteData: sat1550,
     // Heights that came from the territory cache are only ever real elevation.
     coastIsReal: Boolean(options.precomputedHeights1550) || (basePack.coastIsReal ?? /terrarium|1550/.test(basePack.elevationSource ?? '')),
+  });
+  const attachMeta = (upgradedPack) => {
+    const cellInfo = canonicalCoastalCellId(region);
+    const restoredEstuaryPct =
+      lowCoastalCells > 0
+        ? Math.max(4.5, Math.min(48.0, Number(((reclaimedCellsCarved / lowCoastalCells) * 100).toFixed(1))))
+        : 12.4;
+    upgradedPack.territory1550 = {
+      schemaVersion: 2,
+      cellId: cellInfo.cellId,
+      name: cellInfo.name,
+      coordLabel: cellInfo.coordLabel,
+      span: region.span,
+      metersPerPixel,
+      year: region.year ?? 1550,
+      eraId: region.eraId ?? 'conquistador-1550',
+      settlementKind: region.settlementKind,
+      hasColonialPort: Boolean(region.hasColonialPort),
+      colonyStage: region.colonyGrowth?.stage || (region.hasColonialPort ? 'settlement' : 'wilderness'),
+      restoredEstuaryPct,
+      reclaimedCellsCarved,
+      palmCount: upgradedPack.vegetation?.stats?.palmCount ?? 0,
+      beachCellCount: upgradedPack.beaches?.beachCellCount ?? 0,
+      hasOrthophoto1550: hasDedicated1550Ortho,
+      baseElevationSource: basePack.elevationSource || 'procedural-geomorphology',
+      discoveredAt: options.discoveredAt || new Date().toISOString(),
+    };
+    return upgradedPack;
   };
-  finalizeProceduralCoastalPack(
-    upgradedPack,
-    heights1550,
-    hasDedicated1550Ortho ? 'ai-1550-orthophoto-srtm-hybrid' : 'hybrid-1550-estuary-srtm',
-    sat1550,
-    true
-  );
+  return {
+    n,
+    get hasPrecomputedHeights() { return Boolean(heights1550); },
+    get heights1550() { return heights1550; },
+    get sat1550() { return sat1550; },
+    elevationSource: hasDedicated1550Ortho ? 'ai-1550-orthophoto-srtm-hybrid' : 'hybrid-1550-estuary-srtm',
+    initHeights,
+    runCarveRows,
+    runBathy,
+    initDeurban,
+    runDeurbanRows,
+    finishDeurban,
+    makePack,
+    attachMeta,
+  };
+}
 
-  const cellInfo = canonicalCoastalCellId(region);
-  const restoredEstuaryPct =
-    lowCoastalCells > 0
-      ? Math.max(4.5, Math.min(48.0, Number(((reclaimedCellsCarved / lowCoastalCells) * 100).toFixed(1))))
-      : 12.4;
-  upgradedPack.territory1550 = {
-    schemaVersion: 2,
-    cellId: cellInfo.cellId,
-    name: cellInfo.name,
-    coordLabel: cellInfo.coordLabel,
-    span: region.span,
-    metersPerPixel,
-    year: region.year ?? 1550,
-    eraId: region.eraId ?? 'conquistador-1550',
-    settlementKind: region.settlementKind,
-    hasColonialPort: Boolean(region.hasColonialPort),
-    colonyStage: region.colonyGrowth?.stage || (region.hasColonialPort ? 'settlement' : 'wilderness'),
-    restoredEstuaryPct,
-    reclaimedCellsCarved,
-    palmCount: upgradedPack.vegetation?.stats?.palmCount ?? 0,
-    beachCellCount: upgradedPack.beaches?.beachCellCount ?? 0,
-    hasOrthophoto1550: hasDedicated1550Ortho,
-    baseElevationSource: basePack.elevationSource || 'procedural-geomorphology',
-    discoveredAt: options.discoveredAt || new Date().toISOString(),
-  };
-  return upgradedPack;
+export function build1550HistoricalTerritoryPack(basePack, options = {}) {
+  const b = create1550TerritoryBuilder(basePack, options);
+  if (!b.hasPrecomputedHeights) {
+    b.initHeights();
+    b.runCarveRows(0, b.n);
+    b.runBathy();
+  }
+  const satSz = b.initDeurban();
+  if (satSz > 0) {
+    b.runDeurbanRows(0, satSz);
+    b.finishDeurban();
+  }
+  const upgradedPack = b.makePack();
+  finalizeProceduralCoastalPack(upgradedPack, b.heights1550, b.elevationSource, b.sat1550, true);
+  return b.attachMeta(upgradedPack);
+}
+
+export async function build1550HistoricalTerritoryPackAsync(basePack, options = {}) {
+  const b = create1550TerritoryBuilder(basePack, options);
+  const canYield = typeof requestAnimationFrame === 'function';
+  if (!b.hasPrecomputedHeights) {
+    b.initHeights();
+    if (canYield) await coastalYieldFrame();
+    let t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    for (let j = 0; j < b.n; j += 32) {
+      b.runCarveRows(j, Math.min(b.n, j + 32));
+      if (canYield && j + 32 < b.n && typeof performance !== 'undefined' && performance.now() - t0 >= 8) {
+        await coastalYieldFrame();
+        t0 = performance.now();
+      }
+    }
+    if (canYield) await coastalYieldFrame();
+    b.runBathy();
+    if (canYield) await coastalYieldFrame();
+  }
+  const satSz = b.initDeurban();
+  if (satSz > 0) {
+    let t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    for (let j = 0; j < satSz; j += 32) {
+      b.runDeurbanRows(j, Math.min(satSz, j + 32));
+      if (canYield && j + 32 < satSz && typeof performance !== 'undefined' && performance.now() - t0 >= 8) {
+        await coastalYieldFrame();
+        t0 = performance.now();
+      }
+    }
+    b.finishDeurban();
+    if (canYield) await coastalYieldFrame();
+  }
+  const upgradedPack = b.makePack();
+  await finalizeProceduralCoastalPackAsync(upgradedPack, b.heights1550, b.elevationSource, b.sat1550, true);
+  return b.attachMeta(upgradedPack);
 }
 
 export function encode1550TerritoryCachePayload(upgradedPack) {
@@ -7841,7 +8112,7 @@ export function encode1550TerritoryCachePayload(upgradedPack) {
   return new Uint8Array(buf);
 }
 
-export function apply1550TerritoryCachePayload(basePack, payloadBytes, orthophoto1550 = null) {
+function decode1550TerritoryCachePayload(basePack, payloadBytes) {
   const bytes = payloadBytes instanceof Uint8Array ? payloadBytes : new Uint8Array(payloadBytes);
   if (bytes.byteLength < 16) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -7860,7 +8131,6 @@ export function apply1550TerritoryCachePayload(basePack, payloadBytes, orthophot
     meta = JSON.parse(new TextDecoder().decode(bytes.subarray(16 + heightsBytes, 16 + heightsBytes + metaLen)));
   } catch { /* ignore malformed meta */ }
 
-  // Reject unverified legacy R2 cache entries that were baked from synthetic procedural fallback before real-DEM verification
   const isVerifiedCache = Boolean(
     meta.curated1550 ||
     meta.baseElevationSource?.startsWith('aws-terrarium') ||
@@ -7870,13 +8140,11 @@ export function apply1550TerritoryCachePayload(basePack, payloadBytes, orthophot
   if (!isVerifiedCache) return null;
 
   const region = resolveGlobalCoastalRegion(basePack.region);
-  // Reject legacy v1 cached heightfields for wilderness anchorages (which had a pre-flattened Plaza Mayor pad baked in)
   if (region.hasColonialPort === false && (meta.schemaVersion ?? 1) < 2 && !meta.curated1550) {
     return null;
   }
   let heights1550 = decodedHeights;
   if (n !== region.size) {
-    // Bilinear resample if cached grid size differs (e.g. PC 513 vs Mobile 257)
     heights1550 = new Float32Array(region.size * region.size);
     for (let j = 0; j < region.size; j++) {
       const fy = (j / (region.size - 1)) * (n - 1);
@@ -7890,11 +8158,10 @@ export function apply1550TerritoryCachePayload(basePack, payloadBytes, orthophot
       }
     }
   }
-  const built = build1550HistoricalTerritoryPack(basePack, {
-    orthophoto1550,
-    discoveredAt: meta.discoveredAt,
-    precomputedHeights1550: heights1550,
-  });
+  return { heights1550, meta };
+}
+
+function merge1550TerritoryCacheMeta(built, meta) {
   built.territory1550 = {
     ...built.territory1550,
     ...meta,
@@ -7907,6 +8174,28 @@ export function apply1550TerritoryCachePayload(basePack, payloadBytes, orthophot
     colonyStage: built.region.colonyGrowth?.stage || (built.region.hasColonialPort ? 'settlement' : 'wilderness'),
   };
   return built;
+}
+
+export function apply1550TerritoryCachePayload(basePack, payloadBytes, orthophoto1550 = null) {
+  const decoded = decode1550TerritoryCachePayload(basePack, payloadBytes);
+  if (!decoded) return null;
+  const built = build1550HistoricalTerritoryPack(basePack, {
+    orthophoto1550,
+    discoveredAt: decoded.meta.discoveredAt,
+    precomputedHeights1550: decoded.heights1550,
+  });
+  return merge1550TerritoryCacheMeta(built, decoded.meta);
+}
+
+async function apply1550TerritoryCachePayloadAsync(basePack, payloadBytes, orthophoto1550 = null) {
+  const decoded = decode1550TerritoryCachePayload(basePack, payloadBytes);
+  if (!decoded) return null;
+  const built = await build1550HistoricalTerritoryPackAsync(basePack, {
+    orthophoto1550,
+    discoveredAt: decoded.meta.discoveredAt,
+    precomputedHeights1550: decoded.heights1550,
+  });
+  return merge1550TerritoryCacheMeta(built, decoded.meta);
 }
 
 export async function runLandfallDiscoveryPipeline(basePack, {
@@ -8030,12 +8319,12 @@ export async function runLandfallDiscoveryPipeline(basePack, {
     ]);
     if (packBuf) {
       try {
-        upgradedPack = apply1550TerritoryCachePayload(basePack, packBuf, orthophoto1550);
+        upgradedPack = await apply1550TerritoryCachePayloadAsync(basePack, packBuf, orthophoto1550);
       } catch { /* fallback to local rebuild */ }
     }
     if (!upgradedPack) {
       await ensureBaseDem();
-      upgradedPack = build1550HistoricalTerritoryPack(basePack, { orthophoto1550, discoveredAt });
+      upgradedPack = await build1550HistoricalTerritoryPackAsync(basePack, { orthophoto1550, discoveredAt });
     }
     const cachedRegionalDem = basePack.regionalDem || (await regionalDemPromise);
     if (cachedRegionalDem) {
@@ -8084,7 +8373,7 @@ export async function runLandfallDiscoveryPipeline(basePack, {
   });
 
   await new Promise((resolve) => setTimeout(resolve, 16));
-  const upgradedPack = build1550HistoricalTerritoryPack(basePack, { orthophoto1550, discoveredAt });
+  const upgradedPack = await build1550HistoricalTerritoryPackAsync(basePack, { orthophoto1550, discoveredAt });
   const liveRegionalDem = basePack.regionalDem || (await regionalDemPromise);
   if (liveRegionalDem) {
     basePack.regionalDem = liveRegionalDem;
@@ -9315,6 +9604,7 @@ export async function generateCoastalNeighborSection(
   sectionPack.port = port;
   sectionPack.isRealDemSection = isRealDemSection;
 
+  await coastalYieldFrame();
   const shoreDist = computeCoastalShoreDistances(stitched, size, span, 0.25);
   const beaches = synthesizeCoastalBeaches(sectionRegion, stitched, null, shoreDist);
   const mesh = buildCoastalMesh(sectionRegion, stitched, beaches, shoreDist, null, rawHeights, {
@@ -9323,8 +9613,9 @@ export async function generateCoastalNeighborSection(
     secZ,
     isMock: false,
   });
+  await coastalYieldFrame();
   const biome = synthesizeCoastalBiome(sectionRegion, stitched, beaches, port, null);
-  const albedo = synthesizeCoastalAlbedo(
+  const albedo = await synthesizeCoastalAlbedoAsync(
     sectionRegion,
     stitched,
     beaches,
@@ -9333,6 +9624,7 @@ export async function generateCoastalNeighborSection(
     null,
     shoreDist
   );
+  await coastalYieldFrame();
   const vegetation = skipStaticPalms
     ? { trees: new Float32Array(0), palms: new Float32Array(0), treeCount: 0, palmCount: 0 }
     : seedCoastalVegetation(sectionRegion, stitched, biome, beaches, port, 5, shoreDist);

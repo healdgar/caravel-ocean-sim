@@ -8030,7 +8030,7 @@ export async function createTradeVessels({
   const coastalFallbackView = coastalFallbackTex ? coastalFallbackTex.createView() : null;
   const coastalWindowFallbackBuffer = coastalField?.waterGroup ? null : device.createBuffer({
     label: 'trade vessel coastal window fallback',
-    size: 16,
+    size: 32,
     usage: U_UNIFORM | U_COPY_DST,
   });
   const waveRepeatSampler = oceanBridge?.simSampler ?? device.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', magFilter: 'linear', minFilter: 'linear' });

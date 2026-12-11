@@ -22,7 +22,7 @@ import { LAND_CRATER_TILE_M } from './wgsl/land-craters.js';
 import { streetEdgeAt, unpackRouteHalfWidthSlope } from './town-streets.js';
 import { MEADOW_MIX_ROLES } from './meadow-continuum.js';
 import {
-  meadowSpecies, MEADOW_SHAPE, MEADOW_GROUND_MIX, meadowCropMixes, meadowLitterMixes, meadowGrowthDay, bakeMeadowGroundFields, layMeadowLitter, meadowTreesSignature, MEADOW_LITTER,
+  meadowSpecies, MEADOW_SHAPE, MEADOW_GROUND_MIX, meadowCropMixes, meadowLitterMixes, meadowGrowthDay, bakeMeadowGroundFields, layMeadowLitter, layMeadowLitterAsync, meadowTreesSignature, meadowTreesOverlapParts, MEADOW_LITTER,
 } from './meadow-crops.js';
 import { meadowSeasonalWildMixes } from './meadow-phenology.js';
 import { createBotanicalFlora } from './botanical-flora.js';
@@ -1011,20 +1011,54 @@ export async function createMeadowGrass({
   let active = false;
   let destroyed = false;
   // The furlongs' crops, set out once a board and region; the litter is laid over a copy whenever the trees change.
-  let fields = null, fieldsOf = null, treesOf = null, fieldTexels = 0, litterTexels = 0;
-  function layGround(force = false) {
+  let fields = null, fieldsOf = null, treesOf = null, lastParts = null, litterEpoch = 0, fieldTexels = 0, litterTexels = 0;
+  function samePartList(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function layGround(force = false, { asyncLitter = false } = {}) {
     const tropical = coast;
+    let fieldsRebuilt = false;
     if (!fields || fieldsOf?.board !== curBoard || fieldsOf?.region !== curRegion) {
       fields = bakeMeadowGroundFields({ region: curRegion, board: curBoard, size: groundSize, tropical });
       fieldsOf = { board: curBoard, region: curRegion };
       let n = 0;
       for (let i = 0; i < fields.length; i += 4) if (fields[i] !== 0) n++;
       fieldTexels = n;
+      fieldsRebuilt = true;
       force = true;
+      lastParts = null;
     }
+    const overlapParts = meadowTreesOverlapParts(curRegion, curTrees);
+    if (!force && samePartList(overlapParts, lastParts)) return;
     const signature = meadowTreesSignature(curRegion, curTrees);
-    if (!force && signature === treesOf) return;
+    if (!force && signature === treesOf) {
+      lastParts = overlapParts;
+      return;
+    }
     treesOf = signature;
+    lastParts = overlapParts;
+    if (asyncLitter && overlapParts.length > 0 && typeof globalThis.requestAnimationFrame === 'function') {
+      if (fieldsRebuilt) {
+        device.queue.writeTexture({ texture: groundTexture }, fields, { bytesPerRow: groundSize * 4 }, [groundSize, groundSize]);
+      }
+      const myEpoch = ++litterEpoch;
+      const snapRegion = curRegion, snapTrees = curTrees;
+      const map = fields.slice();
+      layMeadowLitterAsync(map, {
+        region: snapRegion,
+        size: groundSize,
+        trees: snapTrees,
+        isCancelled: () => destroyed || myEpoch !== litterEpoch,
+      }).then((laid) => {
+        if (destroyed || myEpoch !== litterEpoch || laid < 0) return;
+        litterTexels = laid;
+        device.queue.writeTexture({ texture: groundTexture }, map, { bytesPerRow: groundSize * 4 }, [groundSize, groundSize]);
+      }).catch(() => {});
+      return;
+    }
+    ++litterEpoch;
     const map = fields.slice();
     litterTexels = layMeadowLitter(map, { region: curRegion, size: groundSize, trees: curTrees });
     device.queue.writeTexture({ texture: groundTexture }, map, { bytesPerRow: groundSize * 4 }, [groundSize, groundSize]);
@@ -1168,7 +1202,7 @@ export async function createMeadowGrass({
   // The trees whose litter lies under them, when they are planted or move.
   function setTrees(nextTrees) {
     curTrees = nextTrees;
-    if (!destroyed) layGround();
+    if (!destroyed) layGround(false, { asyncLitter: true });
   }
   // The wild sward, crops, litter and 3D botanical flora as they stand on the game's date & climate.
   function setCalendar(nextDateMs, nextClimate = litterClimate) {

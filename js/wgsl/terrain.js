@@ -321,8 +321,8 @@ export const COASTAL_FIELD_BAKE = FRAME_WGSL + TIDE_STATE_STUB + /* wgsl */ `
 ` + LAND_SAMPLING + /* wgsl */ `
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id:vec3u){
   let tile=tiles[id.z];
-  // Subtract worldOffset (nearTerrain.grid.yz) so world-shifted coastal tiles sample unshifted land elevation accurately.
-  let p=tile.xy+(vec2f(id.xy)+0.5)*${COASTAL_FIELD_TEXEL_M.toFixed(1)}-nearTerrain.grid.yz;
+  // Tiles bake directly in unshifted terrain coordinates so worldOffset sliding never invalidates cached shelter/slope tiles.
+  let p=tile.xy+(vec2f(id.xy)+0.5)*${COASTAL_FIELD_TEXEL_M.toFixed(1)};
   let at=vec2i(tile.zw)+vec2i(id.xy);
   let tideY=seaLevel();
   let bed=landHeight(p);
@@ -388,7 +388,8 @@ export const COASTAL_WAVE_CORE = /* wgsl */ `
 @group(2) @binding(0) var coastalShelter:texture_2d<f32>;
 @group(2) @binding(1) var coastalSlope:texture_2d<f32>;
 @group(2) @binding(2) var coastalSampler:sampler;
-@group(2) @binding(3) var<uniform> coastalWindow:vec4f;
+struct CoastalWindowData { bounds: vec4f, shift: vec4f };
+@group(2) @binding(3) var<uniform> coastalWindowU: CoastalWindowData;
 struct CoastalWaveState {
   swellScale: f32,
   chopScale: f32,
@@ -406,9 +407,9 @@ struct CoastalWaveState {
 };
 fn coastalWaveState(p:vec2f)->CoastalWaveState{
   // Beyond the baked window lies open water. The rim fades so tiles coming into range never show.
-  let offset=abs(p-coastalWindow.xy);
-  let inside=1.0-smoothstep(coastalWindow.z-1500.0,coastalWindow.z-800.0,max(offset.x,offset.y));
-  let uv=p/${COASTAL_FIELD_SPAN_M}.0;
+  let offset=abs(p-coastalWindowU.bounds.xy);
+  let inside=1.0-smoothstep(coastalWindowU.bounds.z-1500.0,coastalWindowU.bounds.z-800.0,max(offset.x,offset.y));
+  let uv=(p-coastalWindowU.shift.xy)/${COASTAL_FIELD_SPAN_M}.0;
   let tideY=seaLevel();
   let shelter=textureSampleLevel(coastalShelter,coastalSampler,uv,0.0);
   let bed=mix(-120.0,shelter.z-tideY,inside);
@@ -631,7 +632,7 @@ fn coastalBody(body:vec3f,bed:f32)->vec3f{
   // the real submerged golden sand without an artificial neon-cyan moat ring around sandbars!
   // On cold CDOM-rich northern coasts (Gulf of Maine, Bay of Fundy, North Atlantic) and estuaries,
   // humic tannins + phytoplankton shift nearshore body scatter into dark cold spruce-emerald / olive-slate.
-  let clarity=coastalWindow.w;
+  let clarity=coastalWindowU.bounds.w;
   let light=(sunIlluminance()*max(F.sunDir.y,0.0)+lunarIlluminance()*max(lunarDirection().y,0.0))/PI+skyAtmo(vec3f(0,1,0));
   let shallowFade=smoothstep(-0.18,-2.2,bed);
   let shelf=smoothstep(-30.0,-7.0,bed)*smoothstep(-0.15,-1.6,bed);
@@ -652,7 +653,7 @@ fn coastalBody(body:vec3f,bed:f32)->vec3f{
 fn coastalBodySurf(body:vec3f,p:vec2f,cws:CoastalWaveState,sweVel:vec2f)->vec3f{
   var col=coastalBody(body,cws.bed);
   if(cws.bed<=-32.0){return col;}
-  let clarity=coastalWindow.w;
+  let clarity=coastalWindowU.bounds.w;
   let light=(sunIlluminance()*max(F.sunDir.y,0.0)+lunarIlluminance()*max(lunarDirection().y,0.0))/PI+skyAtmo(vec3f(0,1,0));
   let t=F.camPos.w;
   // 1. Subtle natural backlit emerald-jade glow inside thin curling wave faces (bottle-green on cold coasts, aqua in tropics)
@@ -720,7 +721,7 @@ fn coastalSwashRich(color:vec3f,p:vec2f,cws:CoastalWaveState,height:f32,foamLigh
   let drainBand=smoothstep(-1.8,-0.02,cws.bed)*(1.0-smoothstep(0.04,0.52,cws.bed))*smoothstep(0.16,0.68,backMag)*waveAct;
   let drainWeb=drainBand*drainStreaks*0.36;
   // Sandy/muddy foam tinting in turbid beach backwash (foam picks up golden-silt warmth at the wet rim)
-  let clarity=coastalWindow.w;
+  let clarity=coastalWindowU.bounds.w;
   let siltFoamTint=mix(vec3f(0.80,0.73,0.62),vec3f(0.93,0.88,0.78),clarity);
   let tintedFoam=mix(foamLight,foamLight*siltFoamTint,clamp(cws.sediment*0.58,0.0,0.58));
   let rockRim=cws.rockImpact*(1.0-smoothstep(0.06,1.05,max(depth,0.0)))*smoothstep(0.16,0.80,0.5+0.5*gnoise(p*0.65-swP*t*0.9));

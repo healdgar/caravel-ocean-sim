@@ -38,7 +38,8 @@ export async function createCoastalField({ device, computePipe, frameUBO, land, 
   const sampler = device.createSampler({ label: 'coastal field', magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
   const tileData = new Float32Array(TILE_COUNT * 4);
   const tiles = device.createBuffer({ label: 'coastal field tiles', size: tileData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-  const windowData = new Float32Array([0, 0, COASTAL_FIELD_SPAN_M / 2, 0]);
+  // [0..3] = worldCentreX, worldCentreZ, halfSpan, clarity; [4..5] = worldOffsetX, worldOffsetZ (baked texels live in unshifted terrain space).
+  const windowData = new Float32Array([0, 0, COASTAL_FIELD_SPAN_M / 2, 0, 0, 0, 0, 0]);
   const windowUniform = device.createBuffer({ label: 'coastal field window', size: windowData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const group = device.createBindGroup({ label: 'coastal field bake', layout: pipeline.getBindGroupLayout(0), entries: [
     { binding: 0, resource: { buffer: frameUBO } }, { binding: 1, resource: { buffer: land } }, { binding: 2, resource: elevationView },
@@ -47,6 +48,7 @@ export async function createCoastalField({ device, computePipe, frameUBO, land, 
   ] });
   const state = createCoastalFieldState();
   let swellX = 0, swellZ = 0, windowX = NaN, windowZ = NaN, lastTideY = 0;
+  let shiftX = 0, shiftZ = 0, lastBakedGen = -1;
   const shelterView = shelter.createView();
   const slopeView = slope.createView();
   return {
@@ -58,6 +60,19 @@ export async function createCoastalField({ device, computePipe, frameUBO, land, 
     terrainSources: { land, elevationView, nearDomain, nearElevation },
     // The ground changed: everything baked from it is stale.
     invalidate() { state.generation++; },
+    // World-offset shift: baked tiles live in unshifted terrain space, so sliding land needs zero full-grid rebakes.
+    setWorldOffset(x = 0, z = 0) {
+      const nx = Number.isFinite(x) ? x : 0, nz = Number.isFinite(z) ? z : 0;
+      if (nx === shiftX && nz === shiftZ) return;
+      shiftX = nx; shiftZ = nz;
+      if (Number.isFinite(windowX) && Number.isFinite(windowZ)) {
+        windowData[0] = windowX + shiftX;
+        windowData[1] = windowZ + shiftZ;
+      }
+      windowData[4] = shiftX;
+      windowData[5] = shiftZ;
+      device.queue.writeBuffer(windowUniform, 0, windowData);
+    },
     // How clear this coast's shallows run, which the water's colour reads alongside the window.
     setClarity(clarity) { windowData[3] = clarity; device.queue.writeBuffer(windowUniform, 0, windowData); },
     encode(pass, frame) {
@@ -66,15 +81,19 @@ export async function createCoastalField({ device, computePipe, frameUBO, land, 
       if (nextX * swellX + nextZ * swellZ < Math.cos(SWELL_TOLERANCE_RADIANS)) { swellX = nextX; swellZ = nextZ; state.generation++; }
       const tideY = frame.length > 144 ? (frame[144] || 0) : 0;
       if (Math.abs(tideY - lastTideY) > 0.25) { lastTideY = tideY; state.generation++; }
-      const { stale, centreX, centreZ } = coastalFieldStaleTiles(state, frame[16], frame[18]);
-      if (centreX !== windowX || centreZ !== windowZ) {
+      const { stale, centreX, centreZ } = coastalFieldStaleTiles(state, frame[16] - shiftX, frame[18] - shiftZ);
+      const worldCentreX = centreX + shiftX, worldCentreZ = centreZ + shiftZ;
+      if (centreX !== windowX || centreZ !== windowZ || windowData[0] !== worldCentreX || windowData[1] !== worldCentreZ) {
         windowX = centreX; windowZ = centreZ;
-        windowData[0] = centreX; windowData[1] = centreZ;
+        windowData[0] = worldCentreX; windowData[1] = worldCentreZ;
+        windowData[4] = shiftX; windowData[5] = shiftZ;
         device.queue.writeBuffer(windowUniform, 0, windowData);
       }
       if (!stale.length) return;
-      // Arriving somewhere new is rebaked at once. Sailing on spreads the work over frames.
-      const count = stale.length > TILE_COUNT / 4 ? stale.length : Math.min(stale.length, TILES_PER_FRAME);
+      // First bake or true terrain/swell invalidation rebakes cleanly; smooth sailing/warping spreads new rim tiles across frames.
+      const fullReset = lastBakedGen < 0 || (state.generation !== lastBakedGen && stale.length > TILE_COUNT / 4);
+      const count = fullReset ? stale.length : Math.min(stale.length, TILES_PER_FRAME);
+      if (fullReset || stale.length <= count) lastBakedGen = state.generation;
       for (let i = 0; i < count; i++) {
         const { slot, x, z } = stale[i], at = i * 4;
         state.ownerX[slot] = x; state.ownerZ[slot] = z; state.bakedGeneration[slot] = state.generation;

@@ -20,6 +20,7 @@ import {
 import { continuumGroundField, continuumGroundForget, CONTINUUM_GROUND_TEXELS, CONTINUUM_GROUND_CUTS, CONTINUUM_GROUND_LEVELS } from './continuum-ground.js';
 import { continuumPixelError } from './continuum-core.js';
 import { continuumProfile } from './continuum-profiles.js';
+import { createFrameYieldBudget } from './task-yield.js';
 
 // How much a parent's error stands above its children's, so that a parent and its child are never both drawn.
 const LAND_CONTINUUM_RISE = 1.01;
@@ -47,7 +48,7 @@ const landFround = Math.fround;
  * Returns the lattice records, the node records and the piece's numbers, the nodes in finest units
  * (landContinuumFinest); the lattice's own units are worked in here and in the helpers it returns, nowhere else.
  */
-export function bakeLandContinuumPiece(spec) {
+function* bakeLandContinuumPieceSteps(spec, cooperative = false) {
   const { n, cell, heights, kind = null, window = null } = spec;
   const fine = window ? window.cell : cell, shiftF = landLog2(fine), bs = landLog2(cell / fine);
   const N = (n - 1) << bs, T = landLog2(N);
@@ -77,24 +78,130 @@ export function bakeLandContinuumPiece(spec) {
   const error = new Float32Array(total), low = new Float32Array(total).fill(Infinity), high = new Float32Array(total).fill(-Infinity);
   const leaf = new Uint8Array(total);
   // Each node's error: the most the ground departs from its level's triangles anywhere in it, its edges included.
-  for (const L of levels) {
-    const s = 1 << L.level, cellsAcross = N / s;
-    points(L.level, (x, z) => {
-      const cx = Math.min(Math.floor(x / s), cellsAcross - 1), cz = Math.min(Math.floor(z / s), cellsAcross - 1);
-      const a = (x - cx * s) / s, b = (z - cz * s) / s, x0 = cx * s, z0 = cz * s;
+  const accumulatePoint = (L, s, cellsAcross, x, z, height, line) => {
+    const departure = Math.abs(height - line);
+    const ext = L.extent, side = L.side, first = L.first;
+    let ix = Math.floor(x / ext);
+    if (ix >= side) ix = side - 1;
+    let iz = Math.floor(z / ext);
+    if (iz >= side) iz = side - 1;
+    const xDual = x % ext === 0 && ix > 0 && x < N;
+    const zDual = z % ext === 0 && iz > 0 && z < N;
+    let k = first + iz * side + ix;
+    if (departure > error[k]) error[k] = departure;
+    if (height < low[k]) low[k] = height;
+    if (height > high[k]) high[k] = height;
+    if (xDual) {
+      const k2 = k - 1;
+      if (departure > error[k2]) error[k2] = departure;
+      if (height < low[k2]) low[k2] = height;
+      if (height > high[k2]) high[k2] = height;
+    }
+    if (zDual) {
+      const k3 = k - side;
+      if (departure > error[k3]) error[k3] = departure;
+      if (height < low[k3]) low[k3] = height;
+      if (height > high[k3]) high[k3] = height;
+      if (xDual) {
+        const k4 = k3 - 1;
+        if (departure > error[k4]) error[k4] = departure;
+        if (height < low[k4]) low[k4] = height;
+        if (height > high[k4]) high[k4] = height;
+      }
+    }
+  };
+  const runErrorLevel = (L, rowStart, rowEnd) => {
+    const s = 1 << L.level, invS = 1 / s, cellsAcross = N >> L.level;
+    if (wn === 0 && bs === 0) {
+      // Unwindowed fast path: direct heights[z * n + x] indexing with zero closures or allocations.
+      const ext = L.extent, side = L.side, first = L.first, extMask = ext - 1;
+      for (let z = rowStart; z < rowEnd; z++) {
+        let cz = z >> L.level;
+        if (cz >= cellsAcross) cz = cellsAcross - 1;
+        const z0 = cz << L.level;
+        const b = (z - z0) * invS;
+        const rowZ = z * n, rowZ0 = z0 * n, rowZ1 = (z0 + s) * n;
+        let iz = Math.floor(z / ext);
+        if (iz >= side) iz = side - 1;
+        const zDual = (z & extMask) === 0 && iz > 0 && z < N;
+        const firstIz = first + iz * side;
+        for (let x = 0; x < n; x++) {
+          let cx = x >> L.level;
+          if (cx >= cellsAcross) cx = cellsAcross - 1;
+          const x0 = cx << L.level;
+          const a = (x - x0) * invS;
+          let line;
+          if (a + b <= 1) {
+            const h00 = heights[rowZ0 + x0];
+            line = h00 + a * (heights[rowZ0 + x0 + s] - h00) + b * (heights[rowZ1 + x0] - h00);
+          } else {
+            const h11 = heights[rowZ1 + x0 + s];
+            line = h11 + (1 - a) * (heights[rowZ1 + x0] - h11) + (1 - b) * (heights[rowZ0 + x0 + s] - h11);
+          }
+          const height = heights[rowZ + x];
+          const departure = Math.abs(height - line);
+          let ix = Math.floor(x / ext);
+          if (ix >= side) ix = side - 1;
+          const xDual = (x & extMask) === 0 && ix > 0 && x < N;
+          const k = firstIz + ix;
+          if (departure > error[k]) error[k] = departure;
+          if (height < low[k]) low[k] = height;
+          if (height > high[k]) high[k] = height;
+          if (xDual) {
+            const k2 = k - 1;
+            if (departure > error[k2]) error[k2] = departure;
+            if (height < low[k2]) low[k2] = height;
+            if (height > high[k2]) high[k2] = height;
+          }
+          if (zDual) {
+            const k3 = k - side;
+            if (departure > error[k3]) error[k3] = departure;
+            if (height < low[k3]) low[k3] = height;
+            if (height > high[k3]) high[k3] = height;
+            if (xDual) {
+              const k4 = k3 - 1;
+              if (departure > error[k4]) error[k4] = departure;
+              if (height < low[k4]) low[k4] = height;
+              if (height > high[k4]) high[k4] = height;
+            }
+          }
+        }
+      }
+      return;
+    }
+    const visitPt = (x, z) => {
+      const cx = Math.min(x >> L.level, cellsAcross - 1), cz = Math.min(z >> L.level, cellsAcross - 1);
+      const x0 = cx << L.level, z0 = cz << L.level;
+      const a = (x - x0) * invS, b = (z - z0) * invS;
       const line = a + b <= 1
         ? h(x0, z0) + a * (h(x0 + s, z0) - h(x0, z0)) + b * (h(x0, z0 + s) - h(x0, z0))
         : h(x0 + s, z0 + s) + (1 - a) * (h(x0, z0 + s) - h(x0 + s, z0 + s)) + (1 - b) * (h(x0 + s, z0) - h(x0 + s, z0 + s));
-      const height = h(x, z), departure = Math.abs(height - line);
-      const ix = Math.min(Math.floor(x / L.extent), L.side - 1), iz = Math.min(Math.floor(z / L.extent), L.side - 1);
-      const xs = x % L.extent === 0 && ix > 0 && x < N ? [ix - 1, ix] : [ix], zs = z % L.extent === 0 && iz > 0 && z < N ? [iz - 1, iz] : [iz];
-      for (const jz of zs) for (const jx of xs) {
-        const k = L.first + jz * L.side + jx;
-        if (departure > error[k]) error[k] = departure;
-        if (height < low[k]) low[k] = height;
-        if (height > high[k]) high[k] = height;
+      accumulatePoint(L, s, cellsAcross, x, z, h(x, z), line);
+    };
+    if (rowStart === 0 && rowEnd === n) {
+      points(L.level, visitPt);
+    } else {
+      if (L.level >= bs) {
+        for (let j = rowStart; j < rowEnd; j++) for (let i = 0; i < n; i++) {
+          const x = i << bs, z = j << bs;
+          if (!windowed(x, z)) visitPt(x, z);
+        }
       }
-    });
+      if (wn > 0 && rowEnd >= n) {
+        for (let j = 0; j <= wn; j++) for (let i = 0; i <= wn; i++) visitPt(wx + i, wz + j);
+      }
+    }
+  };
+  for (const L of levels) {
+    if (cooperative) {
+      const band = 32;
+      for (let r = 0; r < n; r += band) {
+        runErrorLevel(L, r, Math.min(n, r + band));
+        yield;
+      }
+    } else {
+      runErrorLevel(L, 0, n);
+    }
   }
   // Children, and each parent's error above all of theirs.
   const children = (L, ix, iz) => {
@@ -158,16 +265,46 @@ export function bakeLandContinuumPiece(spec) {
       return t % L.extent === 0 && i > 0 ? Math.min(row[i], row[i - 1]) : row[i];
     }
     for (let up = level + 1; up <= T; up++) {
-      const L = levels[up], ix = Math.min(Math.floor(x / L.extent), L.side - 1), iz = Math.min(Math.floor(z / L.extent), L.side - 1);
-      const xs = x % L.extent === 0 && ix > 0 ? [ix - 1, ix] : [ix], zs = z % L.extent === 0 && iz > 0 ? [iz - 1, iz] : [iz];
+      const L = levels[up], ext = L.extent, side = L.side, first = L.first;
+      let ix = Math.floor(x / ext);
+      if (ix >= side) ix = side - 1;
+      let iz = Math.floor(z / ext);
+      if (iz >= side) iz = side - 1;
+      const xDual = x % ext === 0 && ix > 0;
+      const zDual = z % ext === 0 && iz > 0;
       let least = Infinity;
-      for (const jz of zs) for (const jx of xs) if (exists(L, jx, jz)) least = Math.min(least, error[L.first + jz * L.side + jx]);
+      if (exists(L, ix, iz)) { const e0 = error[first + iz * side + ix]; if (e0 < least) least = e0; }
+      if (xDual && exists(L, ix - 1, iz)) { const e1 = error[first + iz * side + ix - 1]; if (e1 < least) least = e1; }
+      if (zDual && exists(L, ix, iz - 1)) { const e2 = error[first + (iz - 1) * side + ix]; if (e2 < least) least = e2; }
+      if (xDual && zDual && exists(L, ix - 1, iz - 1)) { const e3 = error[first + (iz - 1) * side + ix - 1]; if (e3 < least) least = e3; }
       if (least < Infinity) return least;
     }
     return 0;
   };
   // Every point, the coarse lattice's as well as the window's: from level bs, the coarse lattice's finest, up.
-  points(bs, (x, z) => { lattice[at(x, z) + 2] = waits(x, z); });
+  if (cooperative) {
+    const band = 32;
+    for (let j0 = 0; j0 < n; j0 += band) {
+      const jEnd = Math.min(n, j0 + band);
+      for (let j = j0; j < jEnd; j++) for (let i = 0; i < n; i++) {
+        const x = i << bs, z = j << bs;
+        if (!windowed(x, z)) lattice[at(x, z) + 2] = waits(x, z);
+      }
+      yield;
+    }
+    if (wn > 0) {
+      for (let j0 = 0; j0 <= wn; j0 += band) {
+        const jEnd = Math.min(wn + 1, j0 + band);
+        for (let j = j0; j < jEnd; j++) for (let i = 0; i <= wn; i++) {
+          const x = wx + i, z = wz + j;
+          lattice[at(x, z) + 2] = waits(x, z);
+        }
+        yield;
+      }
+    }
+  } else {
+    points(bs, (x, z) => { lattice[at(x, z) + 2] = waits(x, z); });
+  }
   // Every lattice point within a world rectangle, by the float its record starts at.
   const forPoints = (rect, visit) => {
     const ux = (w) => ((w - grid.x0) / grid.g - spec.gx) / fine, uz = (w) => ((w - grid.z0) / grid.g - spec.gz) / fine;
@@ -240,6 +377,25 @@ export function bakeLandContinuumPiece(spec) {
   };
   for (const m of spec.marks ?? []) landContinuumDig(baked, m);
   return baked;
+}
+
+export function bakeLandContinuumPiece(spec) {
+  const steps = bakeLandContinuumPieceSteps(spec, false);
+  let next;
+  do { next = steps.next(); } while (!next.done);
+  return next.value;
+}
+
+export async function bakeLandContinuumPieceAsync(spec, { isCancelled = () => false, budgetMs = 4.5 } = {}) {
+  const steps = bakeLandContinuumPieceSteps(spec, true);
+  const pause = createFrameYieldBudget({ budgetMs });
+  for (;;) {
+    if (isCancelled()) return null;
+    const next = steps.next();
+    if (next.done) return next.value;
+    const wait = pause();
+    if (wait) await wait;
+  }
 }
 
 // A node more, a child of `parent` at its level and corner (finest units): a leaf, its sphere round the lattice's

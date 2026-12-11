@@ -9,7 +9,7 @@ import { regionalTideEnvelope } from './tides.js';
 import {loadTerrainNear,terrainNearSample,terrainNearPatchBounds,sampleTerrainNear} from './terrain-near.js';
 import {chooseForestSurfaceCodec} from './forest-surfaces.js';
 import {loadForestScenery,createForestRenderer,forestRootCapacity,FOREST_ASSETS,SUBTROPICAL_FOREST_ASSETS,PORTUGAL_FOREST_ASSETS,NORTHERN_FOREST_ASSETS} from './forest-scenery.js';
-import {loadForestGroves,forestGroveCover,forestGroveOccupy,forestGroveTrees,forestGroveStamp,PORTUGAL_FOREST_GROVE_ASSETS,SUBTROPICAL_FOREST_GROVE_ASSETS,NORTHERN_FOREST_GROVE_ASSETS} from './forest-groves.js';
+import {loadForestGroves,forestGroveCover,forestGroveCoverAsync,forestGroveOccupy,forestGroveTrees,forestGroveTreesAsync,forestGroveStamp,PORTUGAL_FOREST_GROVE_ASSETS,SUBTROPICAL_FOREST_GROVE_ASSETS,NORTHERN_FOREST_GROVE_ASSETS} from './forest-groves.js';
 import {foreshorePalmPlacement} from './forest-trunks.js';
 import {createPortFractures} from './building-fracture.js';
 import {bridgeDeckYAt,bridgeSurfaceAt,layTownStreets,paveCityStreets,streetEdgeAt,waterfrontDeckYAt} from './town-streets.js';
@@ -34,7 +34,7 @@ import {requestContinuumCardRenderer,createContinuumCardSceneBindings,bakeContin
 import {createCityTargets} from './city-targets.js';
 import {createLandCraterLedger,createLandCraters,requestLandCraterPipelines,landCraterSize,landCraterMark} from './land-craters.js';
 import {createLandBanks} from './land-banks.js';
-import {bakeLandContinuumPiece,landContinuumSeams,requestLandContinuumPipelines,createLandContinuum} from './land-continuum.js';
+import {bakeLandContinuumPiece,bakeLandContinuumPieceAsync,landContinuumSeams,requestLandContinuumPipelines,createLandContinuum} from './land-continuum.js';
 import {landContinuumMaterial} from './wgsl/land-continuum.js';
 import {sharedGroundDetail} from './ground-detail.js';
 import {sharedNeuralPbrBank} from './neural-pbr.js';
@@ -54,6 +54,7 @@ import {
   PLANT_STREET_GAP_M,
   runLandfallDiscoveryPipeline,
   completeProceduralCoastalPack,
+  completeProceduralCoastalPackAsync,
   build1550HistoricalTerritoryPack,
   detectCoastalContinuationDirs,
   prepareSectionConnectedBorders,
@@ -115,7 +116,7 @@ const SPECIES_VETERAN_AFFINITY = Object.freeze({
   larch: 0.90,
 });
 
-export function retargetForestPackToProcedural(
+function createForestRetargeter(
   forestPack,
   proceduralPack,
   groundSample = (x, z) => terrainSurfaceSample(proceduralPack.heights, x, z, proceduralPack.region),
@@ -138,10 +139,13 @@ export function retargetForestPackToProcedural(
   const densityMul = Math.max(0.65, Math.min(1.38, activeClimate.canopyDensityMultiplier ?? 1.0));
   const effectiveMaxCapacity =
     maxRootCapacity ?? (extraSections.length > 0 ? (isMobile ? 24000 : 112000) : (isMobile ? 16000 : 64000));
+  // Keep center section's root budget stable across streaming arrivals so its planted & grove caches stay 100% warm.
   const reservedExtra =
-    extraSections.length > 0
-      ? Math.min(Math.round(effectiveMaxCapacity * 0.34), extraSections.length * (isMobile ? 2400 : 11000))
-      : 0;
+    maxRootCapacity != null
+      ? Math.round(effectiveMaxCapacity * 0.34)
+      : extraSections.length > 0
+        ? Math.min(Math.round(effectiveMaxCapacity * 0.34), extraSections.length * (isMobile ? 2400 : 11000))
+        : 0;
   const baseMaxRoots = Math.max(64, effectiveMaxCapacity - reservedExtra);
 
   // Build cumulative probability tables per habitat zone (coastal strand, lagoon/mangrove, upland forest)
@@ -823,22 +827,33 @@ export function retargetForestPackToProcedural(
   // (rootChunks).
   const groveKey = (secPack, planted) => `${forestGroveStamp(secPack, planted)}:${activeClimate.koppenCode ?? activeClimate.climate}:${protoCount}:${isMobile ? 1 : 0}`;
   const groveCount = (secPack, planted) => cachedFor(secPack._cachedForestGrove, groveKey(secPack, planted))?.count ?? null;
-  const groveSection = (secPack, planted) => {
-    const region = secPack.region, heights = secPack.heights, port = secPack.port, plantedFlat = planted;
-    const key = groveKey(secPack, planted);
-    const cachedGrove = cachedFor(secPack._cachedForestGrove, key);
-    if (cachedGrove?.roots) return cachedGrove.roots;
+  const makeGroveContext = (secPack, planted) => {
+    const region = secPack.region, heights = secPack.heights, port = secPack.port;
     const span = region.span ?? 8192, x0 = region.x - span * 0.5, z0 = region.z - span * 0.5, borderMargin = 0.05;
     const size = secPack === proceduralPack ? (isMobile ? 512 : 1024) : (isMobile ? 256 : 512);
-    const cover = forestGroveCover({ region: { ...region, span }, heights, biome: secPack.biome, beaches: secPack.beaches, port, mangrove: hasMangrove, size });
-    forestGroveOccupy(cover, size, { ...region, span }, plantedFlat, groveReach);
     const country = port?._resolvedCountry ?? oldWorldCountry(region, heights, port);
     const waterAt = createInlandWaterSampler(port?.country ?? country, { margin: 3.8 });
     const cityBlocked = buildCityBlockTester(secPack.city ?? country?.plan, 2.6);
-    const half = span * 0.5 - 0.01;
-    const ground = (wx, wz) => heights && region?.size
-      ? terrainSurfaceSample(heights, Math.max(region.x - half, Math.min(region.x + half, wx)), Math.max(region.z - half, Math.min(region.z + half, wz)), region)
-      : groundSample(wx, wz);
+    let ground;
+    if (heights && region?.size) {
+      const gn = region.size, gHalf = span * 0.5, rx = region.x, rz = region.z;
+      const gMinX = rx - gHalf + 0.01, gMaxX = rx + gHalf - 0.01, gMinZ = rz - gHalf + 0.01, gMaxZ = rz + gHalf - 0.01;
+      const gScale = (gn - 1) / span, gnMax = gn - 2;
+      ground = (wx, wz) => {
+        const cx = wx < gMinX ? gMinX : (wx > gMaxX ? gMaxX : wx);
+        const cz = wz < gMinZ ? gMinZ : (wz > gMaxZ ? gMaxZ : wz);
+        const gx = (cx - x0) * gScale, gz = (cz - z0) * gScale;
+        let ix = gx | 0, iz = gz | 0;
+        if (ix < 0) ix = 0; else if (ix > gnMax) ix = gnMax;
+        if (iz < 0) iz = 0; else if (iz > gnMax) iz = gnMax;
+        const fx = gx - ix, fz = gz - iz, k = iz * gn + ix;
+        return fx + fz <= 1
+          ? heights[k] + fx * (heights[k + 1] - heights[k]) + fz * (heights[k + gn] - heights[k])
+          : heights[k + gn + 1] + (1 - fx) * (heights[k + gn] - heights[k + gn + 1]) + (1 - fz) * (heights[k + 1] - heights[k + gn + 1]);
+      };
+    } else {
+      ground = groundSample;
+    }
     const isTrop = ['tropical', 'subtropical'].includes(activeClimate.climate) || ['tropical', 'subtropical'].includes(region.climate);
     const groveSpringHi = regionalTideEnvelope(region?.lat ?? 0, region?.lon ?? 0).springHighWaterM;
     const groveMinGy = hasMangrove ? Math.max(0.35, groveSpringHi * 0.35) : Math.max(1.55, groveSpringHi + 0.55);
@@ -846,7 +861,7 @@ export function retargetForestPackToProcedural(
     const climateTint = activeClimate.foliageTint ?? (isTrop ? [0.78, 1.12, 0.68] : [1.0, 1.0, 1.0]);
     const harbour = port?.center ?? proceduralPack.port?.center ?? proceduralPack.region;
     const out = rootChunks();
-    forestGroveTrees({ stand, cover, size, region: { ...region, span }, harbour, visit(x, z, kind, scale, yaw, seed) {
+    const visit = (x, z, kind, scale, yaw, seed) => {
       const proto = forestPack.manifest.prototypes[kind];
       if (!proto) return;
       if (x <= x0 + borderMargin || x >= x0 + span - borderMargin || z <= z0 + borderMargin || z >= z0 + span - borderMargin) return;
@@ -868,9 +883,39 @@ export function retargetForestPackToProcedural(
       const sink = Math.min(1.6, 0.22 + 0.68 * (proto.basalRadius ?? 1.2) * scale * slope);
       const tint = 0.92 + ((seed >>> 8) & 0xffff) / 65536 * 0.16;
       out.push(x, gy - sink, z, scale, yaw, tint * climateTint[0], tint * climateTint[1], tint * climateTint[2], kind, sink, rootIdentityZ, 0);
-    } });
-    const roots = out.finish();
-    secPack._cachedForestGrove = { key, owner, roots, count: out.count };
+    };
+    return { region, heights, port, plantedFlat: planted, span, size, harbour, out, visit };
+  };
+  const groveSection = (secPack, planted) => {
+    const key = groveKey(secPack, planted);
+    const cachedGrove = cachedFor(secPack._cachedForestGrove, key);
+    if (cachedGrove?.roots) return cachedGrove.roots;
+    const ctx = makeGroveContext(secPack, planted);
+    const cover = forestGroveCover({ region: { ...ctx.region, span: ctx.span }, heights: ctx.heights, biome: secPack.biome, beaches: secPack.beaches, port: ctx.port, mangrove: hasMangrove, size: ctx.size });
+    forestGroveOccupy(cover, ctx.size, { ...ctx.region, span: ctx.span }, ctx.plantedFlat, groveReach);
+    forestGroveTrees({ stand, cover, size: ctx.size, region: { ...ctx.region, span: ctx.span }, harbour: ctx.harbour, visit: ctx.visit });
+    const roots = ctx.out.finish();
+    secPack._cachedForestGrove = { key, owner, roots, count: ctx.out.count };
+    return roots;
+  };
+  const groveSectionAsync = async (secPack, planted, isCancelled) => {
+    const key = groveKey(secPack, planted);
+    const cachedGrove = cachedFor(secPack._cachedForestGrove, key);
+    if (cachedGrove?.roots) return cachedGrove.roots;
+    const ctx = makeGroveContext(secPack, planted);
+    const cover = await forestGroveCoverAsync(
+      { region: { ...ctx.region, span: ctx.span }, heights: ctx.heights, biome: secPack.biome, beaches: secPack.beaches, port: ctx.port, mangrove: hasMangrove, size: ctx.size },
+      { isCancelled: () => Boolean(isCancelled?.()), budgetMs: 4.5 }
+    );
+    if (!cover || isCancelled?.()) return null;
+    forestGroveOccupy(cover, ctx.size, { ...ctx.region, span: ctx.span }, ctx.plantedFlat, groveReach);
+    const ok = await forestGroveTreesAsync(
+      { stand, cover, size: ctx.size, region: { ...ctx.region, span: ctx.span }, harbour: ctx.harbour, visit: ctx.visit },
+      { isCancelled: () => Boolean(isCancelled?.()), budgetMs: 4.5 }
+    );
+    if (!ok || isCancelled?.()) return null;
+    const roots = ctx.out.finish();
+    secPack._cachedForestGrove = { key, owner, roots, count: ctx.out.count };
     return roots;
   };
 
@@ -879,83 +924,123 @@ export function retargetForestPackToProcedural(
   // its grove, as many as the device's roots hold (rootCapacity, js/forest-scenery.js forestRootCapacity): the first
   // that does not fit is let go with every one beyond it, whole, and planted again when it is nearer.
   const sectionPacks = [proceduralPack, ...(Array.isArray(extraSections) ? extraSections : [])];
-  const plantedOf = new Map();
-  let plantedTotal = 0;
-  plantedOf.set(proceduralPack, plantSection(proceduralPack, baseMaxRoots));
-  plantedTotal += plantedOf.get(proceduralPack).length / 12;
   const perSecBudget = isMobile ? 2600 : 15000;
-  for (const sec of sectionPacks.slice(1)) {
-    const remaining = effectiveMaxCapacity - plantedTotal;
-    // Once the planted budget is spent a section plants none of its own, but its wood is still a grove.
-    const planted = remaining < 64 ? new Float32Array(0) : plantSection(sec, Math.min(perSecBudget, remaining));
-    plantedOf.set(sec, planted);
-    plantedTotal += planted.length / 12;
-  }
 
-  const basePort = proceduralPack.port ?? null;
-  const baseWaterAt = createInlandWaterSampler(basePort?.country ?? basePort?._resolvedCountry ?? null, { margin: 3.8 });
-  const baseCityBlocked = buildCityBlockTester(proceduralPack.city ?? basePort?._resolvedCountry?.plan, 2.6);
-  const isBaseClearForTree = (px, pz) => {
-    if (baseWaterAt?.(px, pz) || baseCityBlocked?.(px, pz)) return false;
-    if (basePort && (basePort.clearRadius > 0 || basePort.waterfront?.length > 0)) {
-      const envPad = basePort.hasIndigenousSettlement ? 8.5 : 10;
-      if (!portClearanceEnvelope(basePort, px, pz, envPad)) return false;
-      if (!basePort.hasIndigenousSettlement && basePort.clearRadius > 0 &&
-          Math.hypot(px - basePort.center.x, pz - basePort.center.z) < basePort.clearRadius * 0.38) return false;
-      if (streetEdgeAt(basePort.streets, px, pz) < PLANT_STREET_GAP_M) return false;
+  const finishBuild = (plantedOf, plantedTotal, mainGrove, groveList) => {
+    const basePort = proceduralPack.port ?? null;
+    const baseWaterAt = createInlandWaterSampler(basePort?.country ?? basePort?._resolvedCountry ?? null, { margin: 3.8 });
+    const baseCityBlocked = buildCityBlockTester(proceduralPack.city ?? basePort?._resolvedCountry?.plan, 2.6);
+    const isBaseClearForTree = (px, pz) => {
+      if (baseWaterAt?.(px, pz) || baseCityBlocked?.(px, pz)) return false;
+      if (basePort && (basePort.clearRadius > 0 || basePort.waterfront?.length > 0)) {
+        const envPad = basePort.hasIndigenousSettlement ? 8.5 : 10;
+        if (!portClearanceEnvelope(basePort, px, pz, envPad)) return false;
+        if (!basePort.hasIndigenousSettlement && basePort.clearRadius > 0 &&
+            Math.hypot(px - basePort.center.x, pz - basePort.center.z) < basePort.clearRadius * 0.38) return false;
+        if (streetEdgeAt(basePort.streets, px, pz) < PLANT_STREET_GAP_M) return false;
+      }
+      return true;
+    };
+
+    const coastTrees = rootChunks();
+    if (plantedTotal === 0 && !(rootsIn(mainGrove) > 0)) {
+      const sources = [
+        ...(proceduralPack.vegetation?.scrub || []),
+        ...(proceduralPack.vegetation?.upland || []),
+      ];
+      for (let i = 0; i < sources.length; i += 8) {
+        const x = sources[i], z = sources[i + 2];
+        if (!isBaseClearForTree(x, z)) continue;
+        const legacyScale = sources[i + 3], yaw = sources[i + 4];
+        const gy = groundSample(x, z);
+        if (!Number.isFinite(gy) || gy < 2.0) continue;
+        const sx = (groundSample(x + 1, z) - groundSample(x - 1, z)) * 0.5;
+        const sz = (groundSample(x, z + 1) - groundSample(x, z - 1)) * 0.5;
+        const slope = Math.hypot(sx, sz);
+        if (!Number.isFinite(slope) || slope > 1.08) continue;
+        const hash = ((Math.sin(x * 0.071 + z * 0.113 + yaw) * 43758.5453) % 1 + 1) % 1;
+        const protoId = Math.min(protoCount - 1, Math.floor(hash * protoCount));
+        const scale = Math.max(0.90, Math.min(1.36, 0.72 + legacyScale * 0.085));
+        const tint = 0.92 + ((hash * 7.3) % 0.16);
+        const basal = forestPack.manifest.prototypes[protoId].basalRadius ?? 1.2;
+        const sink = Math.min(1.6, 0.22 + 0.68 * basal * scale * slope);
+        coastTrees.push(x, gy - sink, z, scale, yaw, tint, tint, tint, protoId, sink, -2, 0);
+      }
     }
-    return true;
+    const coconutId = forestPack.manifest.prototypes.findIndex((p) => p.species === 'palm');
+    const foreshore = proceduralPack.vegetation?.palms;
+    if (coconutId >= 0 && foreshore?.length) {
+      const basal = forestPack.manifest.prototypes[coconutId].basalRadius ?? 0.3;
+      for (let i = 0; i < foreshore.length && i < FORESHORE_PALMS_MAX * 8; i += 8) {
+        const x = foreshore[i], z = foreshore[i + 2], shape = foreshore[i + 5], seaX = -foreshore[i + 6], seaZ = -foreshore[i + 7];
+        if (!isBaseClearForTree(x, z)) continue;
+        const gy = groundSample(x, z);
+        if (!Number.isFinite(gy) || gy < 1.2) continue;
+        const fsx = (groundSample(x + 2, z) - groundSample(x - 2, z)) * 0.25;
+        const fsz = (groundSample(x, z + 2) - groundSample(x, z - 2)) * 0.25;
+        const fSlope = Math.hypot(fsx, fsz);
+        if (fSlope > 0.34) continue;
+        const { scale, sink: baseSink, yaw } = foreshorePalmPlacement(shape, seaX, seaZ, basal);
+        const sink = Math.max(baseSink, 0.22 + 0.68 * basal * scale * fSlope);
+        const tint = 0.94 + shape * 0.12;
+        coastTrees.push(x, gy - sink, z, scale, yaw, tint, tint, tint, coconutId, sink, -2, 0);
+      }
+    }
+    const coastExtras = coastTrees.finish();
+
+    const sections = [];
+    let total = 0, groveTotal = 0, residentPlanted = 0, sectionsReleased = 0, letGo = false;
+    const release = (secPack) => {
+      sectionsReleased++;
+      const cached = secPack._cachedForestGrove;
+      if (cached?.roots) secPack._cachedForestGrove = { ...cached, roots: null };
+    };
+    for (const entry of groveList) {
+      const { secPack, index, grove } = entry;
+      if (letGo || entry.released) { release(secPack); continue; }
+      const planted = plantedOf.get(secPack);
+      const own = index === 0 ? coastExtras : [];
+      const count = planted.length / 12 + rootsIn(own) + rootsIn(grove);
+      if (total + count > rootCapacity) { letGo = true; release(secPack); continue; }
+      total += count;
+      residentPlanted += planted.length / 12;
+      groveTotal += rootsIn(grove);
+      const r = secPack.region;
+      sections.push({ key: index === 0 ? 'coast' : `${r.x},${r.z}`, region: r, parts: [planted, ...(grove ?? []), ...own].filter((part) => part.length > 0) });
+    }
+    if (total === 0) {
+      sections.push({ key: 'sentinel', parts: [new Float32Array([proceduralPack.region.x, -500, proceduralPack.region.z, 0, 0, 1, 1, 1, 0, 0, -2, 0])] });
+      total = 1;
+    }
+    const kinds = new Uint32Array(protoCount);
+    for (const section of sections) for (const part of section.parts) for (let k = 8; k < part.length; k += 12) {
+      const kind = part[k] | 0;
+      if (kind >= 0 && kind < protoCount) kinds[kind]++;
+    }
+    let firstRoot = 0;
+    const prototypes = forestPack.manifest.prototypes.map((p, id) => {
+      const next = { ...p, firstRoot, rootCount: kinds[id] };
+      firstRoot += kinds[id];
+      return next;
+    });
+    return {
+      ...forestPack,
+      roots: null,
+      sections,
+      maxRootCapacity: effectiveMaxCapacity,
+      rootCapacity,
+      plantedRoots: residentPlanted,
+      groveRoots: groveTotal,
+      sectionsResident: sections.length,
+      sectionsReleased,
+      climateProfile: activeClimate,
+      manifest: {
+        ...forestPack.manifest,
+        rootCount: total,
+        prototypes,
+      },
+    };
   };
-
-  // The coast's own section also holds its foreshore palms and, where nothing else would stand, the scrub its land
-  // cover names.
-  const coastTrees = rootChunks();
-  const mainGrove = stand ? groveSection(proceduralPack, plantedOf.get(proceduralPack)) : null;
-  if (plantedTotal === 0 && !(rootsIn(mainGrove) > 0)) {
-    const sources = [
-      ...(proceduralPack.vegetation?.scrub || []),
-      ...(proceduralPack.vegetation?.upland || []),
-    ];
-    for (let i = 0; i < sources.length; i += 8) {
-      const x = sources[i], z = sources[i + 2];
-      if (!isBaseClearForTree(x, z)) continue;
-      const legacyScale = sources[i + 3], yaw = sources[i + 4];
-      const gy = groundSample(x, z);
-      if (!Number.isFinite(gy) || gy < 2.0) continue;
-      const sx = (groundSample(x + 1, z) - groundSample(x - 1, z)) * 0.5;
-      const sz = (groundSample(x, z + 1) - groundSample(x, z - 1)) * 0.5;
-      const slope = Math.hypot(sx, sz);
-      if (!Number.isFinite(slope) || slope > 1.08) continue;
-      const hash = ((Math.sin(x * 0.071 + z * 0.113 + yaw) * 43758.5453) % 1 + 1) % 1;
-      const protoId = Math.min(protoCount - 1, Math.floor(hash * protoCount));
-      const scale = Math.max(0.90, Math.min(1.36, 0.72 + legacyScale * 0.085));
-      const tint = 0.92 + ((hash * 7.3) % 0.16);
-      const basal = forestPack.manifest.prototypes[protoId].basalRadius ?? 1.2;
-      const sink = Math.min(1.6, 0.22 + 0.68 * basal * scale * slope);
-      coastTrees.push(x, gy - sink, z, scale, yaw, tint, tint, tint, protoId, sink, -2, 0);
-    }
-  }
-  // The foreshore fringe, leaning out over the sea as coconuts do.
-  const coconutId = forestPack.manifest.prototypes.findIndex((p) => p.species === 'palm');
-  const foreshore = proceduralPack.vegetation?.palms;
-  if (coconutId >= 0 && foreshore?.length) {
-    const basal = forestPack.manifest.prototypes[coconutId].basalRadius ?? 0.3;
-    for (let i = 0; i < foreshore.length && i < FORESHORE_PALMS_MAX * 8; i += 8) {
-      const x = foreshore[i], z = foreshore[i + 2], shape = foreshore[i + 5], seaX = -foreshore[i + 6], seaZ = -foreshore[i + 7];
-      if (!isBaseClearForTree(x, z)) continue;
-      const gy = groundSample(x, z);
-      if (!Number.isFinite(gy) || gy < 1.2) continue;
-      const fsx = (groundSample(x + 2, z) - groundSample(x - 2, z)) * 0.25;
-      const fsz = (groundSample(x, z + 2) - groundSample(x, z - 2)) * 0.25;
-      const fSlope = Math.hypot(fsx, fsz);
-      if (fSlope > 0.34) continue;
-      const { scale, sink: baseSink, yaw } = foreshorePalmPlacement(shape, seaX, seaZ, basal);
-      const sink = Math.max(baseSink, 0.22 + 0.68 * basal * scale * fSlope);
-      const tint = 0.94 + shape * 0.12;
-      coastTrees.push(x, gy - sink, z, scale, yaw, tint, tint, tint, coconutId, sink, -2, 0);
-    }
-  }
-  const coastExtras = coastTrees.finish();
 
   const centre = near && Number.isFinite(near.x) && Number.isFinite(near.z) ? near : proceduralPack.region;
   const distanceTo = (secPack) => {
@@ -964,66 +1049,102 @@ export function retargetForestPackToProcedural(
   };
   const ordered = sectionPacks.map((secPack, index) => ({ secPack, index, distance: distanceTo(secPack) }))
     .sort((a, b) => a.distance - b.distance || a.index - b.index);
-  const sections = [];
-  let total = 0, groveTotal = 0, residentPlanted = 0, sectionsReleased = 0, letGo = false;
-  const release = (secPack) => {
-    sectionsReleased++;
-    const cached = secPack._cachedForestGrove;
-    if (cached?.roots) secPack._cachedForestGrove = { ...cached, roots: null };
-  };
-  for (const { secPack, index } of ordered) {
-    if (letGo) { release(secPack); continue; }
-    const planted = plantedOf.get(secPack);
-    const own = index === 0 ? coastExtras : [];
-    let count = planted.length / 12 + rootsIn(own);
-    let grove = null;
-    if (stand) {
-      // A section let go before says how large its grove is without being planted again.
-      const known = index === 0 ? null : groveCount(secPack, planted);
-      if (known !== null && total + count + known > rootCapacity) { letGo = true; release(secPack); continue; }
-      grove = index === 0 ? mainGrove : groveSection(secPack, planted);
-      count += rootsIn(grove);
+
+  const runSync = () => {
+    const plantedOf = new Map();
+    let plantedTotal = 0;
+    plantedOf.set(proceduralPack, plantSection(proceduralPack, baseMaxRoots));
+    plantedTotal += plantedOf.get(proceduralPack).length / 12;
+    for (const sec of sectionPacks.slice(1)) {
+      const remaining = effectiveMaxCapacity - plantedTotal;
+      const planted = remaining < 64 ? new Float32Array(0) : plantSection(sec, Math.min(perSecBudget, remaining));
+      plantedOf.set(sec, planted);
+      plantedTotal += planted.length / 12;
     }
-    if (total + count > rootCapacity) { letGo = true; release(secPack); continue; }
-    total += count;
-    residentPlanted += planted.length / 12;
-    groveTotal += rootsIn(grove);
-    const r = secPack.region;
-    sections.push({ key: index === 0 ? 'coast' : `${r.x},${r.z}`, parts: [planted, ...(grove ?? []), ...own].filter((part) => part.length > 0) });
-  }
-  // A coast with no tree at all keeps one root out of sight below the land.
-  if (total === 0) {
-    sections.push({ key: 'sentinel', parts: [new Float32Array([proceduralPack.region.x, -500, proceduralPack.region.z, 0, 0, 1, 1, 1, 0, 0, -2, 0])] });
-    total = 1;
-  }
-  const kinds = new Uint32Array(protoCount);
-  for (const section of sections) for (const part of section.parts) for (let k = 8; k < part.length; k += 12) {
-    const kind = part[k] | 0;
-    if (kind >= 0 && kind < protoCount) kinds[kind]++;
-  }
-  let firstRoot = 0;
-  const prototypes = forestPack.manifest.prototypes.map((p, id) => {
-    const next = { ...p, firstRoot, rootCount: kinds[id] };
-    firstRoot += kinds[id];
-    return next;
-  });
-  return {
-    ...forestPack,
-    roots: null,
-    sections,
-    maxRootCapacity: effectiveMaxCapacity,
-    rootCapacity,
-    plantedRoots: residentPlanted,
-    groveRoots: groveTotal,
-    sectionsResident: sections.length,
-    sectionsReleased,
-    climateProfile: activeClimate,
-    manifest: {
-      ...forestPack.manifest,
-      rootCount: total,
-      prototypes,
-    },
+    const mainGrove = stand ? groveSection(proceduralPack, plantedOf.get(proceduralPack)) : null;
+    const groveList = [];
+    let estTotal = 0, estLetGo = false;
+    for (const { secPack, index } of ordered) {
+      if (estLetGo) { groveList.push({ secPack, index, grove: null, released: true }); continue; }
+      const planted = plantedOf.get(secPack);
+      const countBase = planted.length / 12;
+      let grove = null;
+      if (stand) {
+        const known = index === 0 ? null : groveCount(secPack, planted);
+        if (known !== null && estTotal + countBase + known > rootCapacity) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
+        grove = index === 0 ? mainGrove : groveSection(secPack, planted);
+      }
+      const c = countBase + rootsIn(grove);
+      if (estTotal + c > rootCapacity) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
+      estTotal += c;
+      groveList.push({ secPack, index, grove, released: false });
+    }
+    return finishBuild(plantedOf, plantedTotal, mainGrove, groveList);
   };
+
+  const runAsync = async (isCancelled = null) => {
+    const yieldFrame = () => typeof requestAnimationFrame === 'function'
+      ? new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))
+      : Promise.resolve();
+    const plantedOf = new Map();
+    let plantedTotal = 0;
+    const wasBaseCached = Boolean(proceduralPack._cachedForestPlanted);
+    plantedOf.set(proceduralPack, plantSection(proceduralPack, baseMaxRoots));
+    plantedTotal += plantedOf.get(proceduralPack).length / 12;
+    if (!wasBaseCached) await yieldFrame();
+    if (isCancelled?.()) return null;
+    for (const sec of sectionPacks.slice(1)) {
+      const remaining = effectiveMaxCapacity - plantedTotal;
+      const wasCached = Boolean(sec._cachedForestPlanted);
+      const planted = remaining < 64 ? new Float32Array(0) : plantSection(sec, Math.min(perSecBudget, remaining));
+      plantedOf.set(sec, planted);
+      plantedTotal += planted.length / 12;
+      if (!wasCached && planted.length > 0) await yieldFrame();
+      if (isCancelled?.()) return null;
+    }
+    const mainGrove = stand ? await groveSectionAsync(proceduralPack, plantedOf.get(proceduralPack), isCancelled) : null;
+    if (isCancelled?.()) return null;
+    const groveList = [];
+    let estTotal = 0, estLetGo = false;
+    for (const { secPack, index } of ordered) {
+      if (estLetGo) { groveList.push({ secPack, index, grove: null, released: true }); continue; }
+      const planted = plantedOf.get(secPack);
+      const countBase = planted.length / 12;
+      let grove = null;
+      if (stand) {
+        const known = index === 0 ? null : groveCount(secPack, planted);
+        if (known !== null && estTotal + countBase + known > rootCapacity) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
+        grove = index === 0 ? mainGrove : await groveSectionAsync(secPack, planted, isCancelled);
+        if (isCancelled?.()) return null;
+      }
+      const c = countBase + rootsIn(grove);
+      if (estTotal + c > rootCapacity) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
+      estTotal += c;
+      groveList.push({ secPack, index, grove, released: false });
+    }
+    return finishBuild(plantedOf, plantedTotal, mainGrove, groveList);
+  };
+
+  return { runSync, runAsync };
+}
+
+export function retargetForestPackToProcedural(
+  forestPack,
+  proceduralPack,
+  groundSample = (x, z) => terrainSurfaceSample(proceduralPack.heights, x, z, proceduralPack.region),
+  options = {}
+) {
+  return createForestRetargeter(forestPack, proceduralPack, groundSample, options).runSync();
+}
+
+export async function retargetForestPackToProceduralAsync(
+  forestPack,
+  proceduralPack,
+  groundSample = (x, z) => terrainSurfaceSample(proceduralPack.heights, x, z, proceduralPack.region),
+  options = {},
+  isCancelled = null
+) {
+  return createForestRetargeter(forestPack, proceduralPack, groundSample, options).runAsync(isCancelled);
 }
 
 // Ground cover is resident within this range of the camera, and leaves it a little further out.
@@ -1181,12 +1302,17 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   const tropicalSward=forestMixParam?useSubtropicalForest:activeClimate.forestPackKind==='subtropical';
   // The sward is a table of species (js/meadow-grass.js MEADOW_SWARDS): its blades are made on the GPU, nothing loaded.
   const startMeadowLoad=()=>Promise.resolve({sward:tropicalSward?'tropical':'portugal'});
+  const terrainYieldFrame=()=>typeof requestAnimationFrame==='function'?new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0))):Promise.resolve();
+  const isLateSpawn=Boolean(options?.lateSpawn);
+  const lateYield=()=>isLateSpawn?terrainYieldFrame():Promise.resolve();
   // On desktop, prefetch forest/groves/meadow in parallel with city/land for minimal latency.
-  // On mobile, serialize heavy continuum atlas decompressions (city -> forest -> meadow) to prevent Jetsam OOM spikes.
-  const forestPromise=isMobile?null:startForestLoad();
-  const grovePromise=isMobile?null:startGroveLoad();
-  const meadowPromise=isMobile?null:startMeadowLoad();
-  const autoCurated1550=isKnownSpanishMain&&search.get('discover')!=='1'&&search.get('era')!=='2026'&&search.get('realDEM')!=='off';
+  // On mobile or during live-voyage lateSpawn, stagger heavy continuum builds so open-ocean frames never hitch.
+  const forestPromise=(isMobile||isLateSpawn)?null:startForestLoad();
+  const grovePromise=(isMobile||isLateSpawn)?null:startGroveLoad();
+  const meadowPromise=(isMobile||isLateSpawn)?null:startMeadowLoad();
+  // During a live voyage (lateSpawn), run the 1550 discovery/DEM pipeline once up front (frame-sliced) instead of
+  // building a full 2026 DEM pack and throwing it away to rebuild a 1550 pack 120 ms later.
+  const autoCurated1550=(isKnownSpanishMain||isLateSpawn)&&search.get('discover')!=='1'&&search.get('era')!=='2026'&&search.get('realDEM')!=='off';
   const useRealDEM=useProcedural&&search.get('realDEM')!=='off'&&!autoCurated1550;
   const proceduralGridOpts=isMobile
     ?{size:257,biomeSize:256,albedoSize:512,vegetationCandidates:12000,deferSynthesis:useRealDEM||autoCurated1550}
@@ -1224,7 +1350,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         }
       }catch{/* fallback below */}
       // The pipeline leaves its base as ground and port alone. Had it failed past that, the land is dressed here.
-      if(proceduralPack.heights)completeProceduralCoastalPack(proceduralPack);
+      if(proceduralPack.heights)await completeProceduralCoastalPackAsync(proceduralPack);
     }
     if(!proceduralPack.heights){
       if(useRealDEM){
@@ -1439,7 +1565,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     coastalField?.invalidate();
   }
   let coastalField=null;
+  await lateYield();
   updateRegionalElevationGrid();
+  await lateYield();
   const uniform=buffer(new Float32Array([activeRegion.x,activeRegion.z,activeRegion.span,proceduralPack?0.22:1]),GPUBufferUsage.UNIFORM,'land domain');
   const elevation=device.createTexture({label:'island elevation',size:[activeRegion.size,activeRegion.size],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
   device.queue.writeTexture({texture:elevation},heights,{bytesPerRow:activeRegion.size*4},[activeRegion.size,activeRegion.size]);
@@ -1586,7 +1714,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     if(Number.isFinite(localCam.x)&&Number.isFinite(localCam.z)){
       forestNear=localCam;
       vineyardNear=localCam;
-      if(forestSectionsReleased>0&&forestHeldAt&&Math.hypot(localCam.x-forestHeldAt.x,localCam.z-forestHeldAt.z)>(activeRegion.span??8192)*0.25)rebuildNeighborTreeInstances();
+      if(forestSectionsReleased>0&&forestHeldAt&&Math.hypot(localCam.x-forestHeldAt.x,localCam.z-forestHeldAt.z)>(activeRegion.span??8192)*0.25)scheduleNeighborTreeRebuild();
       if(vineyardContinuum&&vineyardClipped&&vineyardHeldAt&&Math.hypot(localCam.x-vineyardHeldAt.x,localCam.z-vineyardHeldAt.z)>450){
         populateVineyards(proceduralPack?.board??null,null,null,{focus:localCam});
       }
@@ -1722,7 +1850,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     }).catch(error=>console.error('City octahedral card bake failed:',error));
   };
   // The coast is not presented until its city has landed.
+  await lateYield();
   await setCityBuildings(proceduralPack);
+  await lateYield();
   clouds=await cloudsResolvedPromise;waterOptics=await waterOpticsResolvedPromise;
   // Stream the 62 MiB forest continuum + 112k root placement asynchronously right after Frame 0 so initial load
   // reveals the harbor, ships, terrain and city immediately while trees stream in cleanly behind it.
@@ -1739,13 +1869,17 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   let meadowTrees=null,meadowDateMs=null,meadowClimate=null;
   const forestReadyPromise=(async()=>{
     if(sceneryGate)await sceneryGate;
+    if(isLateSpawn){await terrainYieldFrame();await terrainYieldFrame();}
     if(terrainDisposed)return null;
     forestPack=await (forestPromise??startForestLoad());
     if(terrainDisposed)return null;
     grovePack=forestPack&&proceduralPack?await (grovePromise??startGroveLoad()):null;
     if(terrainDisposed)return null;
-    const activeForestPack=proceduralPack&&forestPack?retargetForestPackToProcedural(forestPack,proceduralPack,baseGroundSample,{isMobile,maxRootCapacity:streamMaxRoots,climateProfile:activeClimate,stand:grovePack,rootCapacity,near:forestNear,owner:forestOwner}):forestPack;
-    const made=activeForestPack?await createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,terrainSource:TERRAIN_FINISH_ONLY,pack:activeForestPack,groundSample:proceduralPack?null:groundSample,savedStrikes:portDamage?.forestStrikes?.(forestStrikeKey)??null,strikeOrigin:{x:activeRegion.x??0,z:activeRegion.z??0},onStrikesChanged:trees=>portDamage?.setForestStrikes?.(forestStrikeKey,trees),isMobile}).catch(error=>{forestFailure=error.message;console.error('forest continuum',error);return null;}):null;
+    const activeForestPack=proceduralPack&&forestPack
+      ?await retargetForestPackToProceduralAsync(forestPack,proceduralPack,baseGroundSample,{isMobile,maxRootCapacity:streamMaxRoots,climateProfile:activeClimate,stand:grovePack,rootCapacity,near:forestNear,owner:forestOwner},()=>terrainDisposed)
+      :forestPack;
+    if(terrainDisposed||!activeForestPack)return null;
+    const made=await createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,terrainSource:TERRAIN_FINISH_ONLY,pack:activeForestPack,groundSample:proceduralPack?null:groundSample,savedStrikes:portDamage?.forestStrikes?.(forestStrikeKey)??null,strikeOrigin:{x:activeRegion.x??0,z:activeRegion.z??0},onStrikesChanged:trees=>portDamage?.setForestStrikes?.(forestStrikeKey,trees),isMobile}).catch(error=>{forestFailure=error.message;console.error('forest continuum',error);return null;});
     if(terrainDisposed){made?.destroy?.();return null;}
     forest=made;
     if(forest)meadowTrees=meadowTreesOf(activeForestPack);
@@ -1824,11 +1958,19 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   };
   // A piece new, changed or gone (null): it and the neighbours whose shared edges follow it are baked again. Until
   // then it draws its old ground with its new textures, since the old ones go; one gone goes at once.
+  const landVersions=new Map();
+  let landBakeActive=false,landBakeEpoch=0;
   function landPiece(key,spec){
     if(spec){landSpecs.set(key,{...spec,order:landSpecs.get(key)?.order??landOrder++});landContinuum?.rebind(key,spec.land(),spec.captureLand());}
     else{landSpecs.delete(key);landContinuum?.remove(key);}
     const [sx,sz]=key.split(',').map(Number);
-    for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){const near=`${sx+dx},${sz+dz}`;if(near===key||landSpecs.has(near))landDirty.add(near);}
+    for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+      const near=`${sx+dx},${sz+dz}`;
+      if(near===key||landSpecs.has(near)){
+        landDirty.add(near);
+        landVersions.set(near,(landVersions.get(near)??0)+1);
+      }
+    }
   }
   // What lies on the lattice finer than it, as the land's cut keeps it: every pit shot has dug and the coast's river
   // banks, the same figures the GPU reads (landCraterWaits, landBankWaits).
@@ -1840,13 +1982,57 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       gx:spec.sx*1024,gz:spec.sz*1024,edges:seam?.edges,grid:landGrid,marks:[...craterLedger.records.map(landCraterMark),...(landBanks.mark?[landBanks.mark]:[])]});
     landContinuum.set(key,baked,{gx:spec.sx*1024,gz:spec.sz*1024,land:spec.land(),captureLand:spec.captureLand(),near:spec.near});
   }
-  // One piece a frame, the nearest the camera first.
-  function landFlush(){
-    if(!landContinuum||!landDirty.size)return;
+  function pickNearestDirtyLand(){
     const cam=lastCamera?{x:lastCamera.x-worldOffset.x,z:lastCamera.z-worldOffset.z}:{x:activeRegion.x,z:activeRegion.z};
     const away=key=>{const [sx,sz]=key.split(',').map(Number);return Math.hypot(activeRegion.x+sx*activeRegion.span-cam.x,activeRegion.z+sz*activeRegion.span-cam.z);};
-    const key=[...landDirty].sort((a,b)=>away(a)-away(b))[0];
-    landDirty.delete(key);landBake(key);
+    return [...landDirty].sort((a,b)=>away(a)-away(b))[0];
+  }
+  function pumpLandBakeAsync(){
+    if(landBakeActive||terrainDisposed||!landContinuum||!landDirty.size)return;
+    landBakeActive=true;
+    const myEpoch=landBakeEpoch;
+    (async()=>{
+      try{
+        while(!terrainDisposed&&myEpoch===landBakeEpoch&&landContinuum&&landDirty.size){
+          const key=pickNearestDirtyLand();
+          if(!key)break;
+          landDirty.delete(key);
+          const spec=landSpecs.get(key);
+          if(!spec){landContinuum.remove(key);continue;}
+          const ver=landVersions.get(key)??0;
+          const seam=spec.window?null:landContinuumSeams(landSpecs,key);
+          const baked=await bakeLandContinuumPieceAsync({
+            n:spec.n,cell:spec.cell,heights:seam?seam.heights:spec.heights,kind:spec.kind,window:spec.window,
+            gx:spec.sx*1024,gz:spec.sz*1024,edges:seam?.edges,grid:landGrid,
+            marks:[...craterLedger.records.map(landCraterMark),...(landBanks.mark?[landBanks.mark]:[])],
+          },{isCancelled:()=>terrainDisposed||myEpoch!==landBakeEpoch||!landContinuum||(landVersions.get(key)??0)!==ver,budgetMs:4.5});
+          if(!baked||terrainDisposed||myEpoch!==landBakeEpoch||!landContinuum)continue;
+          if((landVersions.get(key)??0)!==ver)continue;
+          const curSpec=landSpecs.get(key);
+          if(curSpec)landContinuum.set(key,baked,{gx:curSpec.sx*1024,gz:curSpec.sz*1024,land:curSpec.land(),captureLand:curSpec.captureLand(),near:curSpec.near});
+        }
+      }finally{
+        landBakeActive=false;
+        if(!terrainDisposed&&myEpoch===landBakeEpoch&&landContinuum&&landDirty.size)pumpLandBakeAsync();
+      }
+    })();
+  }
+  // Bake the very first '0,0' piece synchronously so frame 1 renders land immediately; bake all subsequent
+  // neighbor/mock/restitch/upgrade pieces cleanly off-frame in <= 4.5 ms slices so frame() never hitches.
+  function landFlush(){
+    if(!landContinuum||!landDirty.size)return;
+    if((landContinuum.pieces?.size??0)===0&&landDirty.has('0,0')){
+      landDirty.delete('0,0');
+      landBake('0,0');
+    }
+    if(landDirty.size){
+      if(typeof requestAnimationFrame==='function'){
+        pumpLandBakeAsync();
+      }else{
+        const key=pickNearestDirtyLand();
+        if(key){landDirty.delete(key);landBake(key);}
+      }
+    }
   }
   // A coast's river banks, which the board meshes finer than the lattice (riverCut), laid into the land with its centre.
   const landBanks=createLandBanks({device,isMobile});
@@ -1907,6 +2093,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   const startTradeVessels=()=>proceduralPack?createTradeVessels({device,format,samples,shader,computePipe,oceanBridge,coastalField,resources:nearResources,clouds,shadowUniform:activeLandShadows.uniform,shadowFormat:activeLandShadows.format,sharedCrew:pendingTradeSharedCrew,submerged:submerged??null,isMobile}).then(tv=>{
     if(terrainDisposed){tv?.destroy?.();return null;}
     tradeVessels=tv;
+    tradeVessels.setWorldOffset?.(worldOffset.x,worldOffset.z);
     if(tradeVessels&&pendingTradeSharedCrew)tradeVessels.setSharedCrew?.(pendingTradeSharedCrew);
     if(tradeVessels&&proceduralPack?.port?.country?.board){
       tradeVessels.setTraffic(null,activeRegion,proceduralPack.port.country.riverReaches??[],proceduralPack.port.country.places??[],{heights,region:activeRegion,port:proceduralPack.port,bridges:proceduralPack.port.country.bridges??[],inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx-worldOffset.x,wz-worldOffset.z):null});
@@ -1943,15 +2130,14 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         return made;
       }).catch(error=>{console.error('boulder continuum',error);return null;}),
     proceduralPack?createInlandWater({device,shader,format,samples,resources:nearResources,clouds,coastalField,oceanBridge,initialGeometry:proceduralPack.inlandWater??null}):Promise.resolve(null),
-    isMobile?Promise.resolve(null):startHerds(),
-    isMobile?Promise.resolve(null):startTradeVessels(),
+    isMobile||isLateSpawn?Promise.resolve(null):startHerds(),
+    isMobile||isLateSpawn?Promise.resolve(null):startTradeVessels(),
   ]);
   boulderContinuum=boulderRes;
   boulderContinuum?.setArchetypePool?.(activeGeology().boulderArchetypes);
   let inlandWater=inlandWaterRes;
   // Physical 3D cultivated botanicals (vineyards, apple/fig orchards, olive groves): on desktop start immediately
-  // alongside meadow grass; on mobile serialize inside sceneryReady (compact mobile atlas, 2x2 GPU-downsampled
-  // surfaces, 20k nearest-first capacity, and 32px batch-1 cards) to stay cleanly inside iOS Safari's Jetsam ceiling.
+  // alongside meadow grass; on mobile or live-voyage lateSpawn stagger inside sceneryReady so frames stay smooth.
   const startVineyards=()=>{
     if(terrainDisposed||tropicalSward)return Promise.resolve(null);
     return Promise.all([
@@ -1993,7 +2179,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       return made;
     }).catch(error=>{console.error('vineyard continuum',error);return null;});
   };
-  if(!isMobile)startVineyards();
+  if(!isMobile&&!isLateSpawn)startVineyards();
   let meadowGrass=null,loadedMeadowPack=null;
   const meadowGrassStats={loaded:false,error:meadowFailure};
   const attachSectionMeadow=(rec)=>{
@@ -2013,6 +2199,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   };
   const meadowReadyPromise=(async()=>{
     if(isMobile){await forestReadyPromise;await mobilePause(250);}
+    else if(isLateSpawn){await forestReadyPromise;await terrainYieldFrame();}
     if(terrainDisposed)return null;
     const meadowPack=await (meadowPromise??startMeadowLoad());
     if(!meadowPack||terrainDisposed)return null;
@@ -2045,18 +2232,19 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       return made;
     }).catch(error=>{console.error('marine flora continuum',error);return null;});
   };
-  const marineFloraReadyPromise=isMobile?Promise.resolve(null):startMarineFlora();
+  const marineFloraReadyPromise=(isMobile||isLateSpawn)?Promise.resolve(null):startMarineFlora();
   const sceneryReady=Promise.all([forestReadyPromise,meadowReadyPromise,marineFloraReadyPromise]).then(async()=>{
     // The forest and the meadow ready, whichever first: the litter under the trees.
     if(!terrainDisposed&&meadowTrees){meadowGrass?.setTrees?.(meadowTrees);for(const sec of loadedSections.values())sec.meadowGrass?.setTrees?.(meadowTrees);}
-    if(isMobile&&!terrainDisposed){
-      await mobilePause(250);
+    if((isMobile||isLateSpawn)&&!terrainDisposed){
+      const stepPause=isMobile?()=>mobilePause(250):terrainYieldFrame;
+      await stepPause();
       if(!terrainDisposed&&!vineyardContinuum)await startVineyards();
-      await mobilePause(200);
+      await stepPause();
       if(!terrainDisposed&&!marineFlora)await startMarineFlora();
-      await mobilePause(250);
+      await stepPause();
       if(!terrainDisposed&&!herds)await startHerds();
-      await mobilePause(250);
+      await stepPause();
       if(!terrainDisposed&&!tradeVessels)await startTradeVessels();
     }
     return true;
@@ -2239,6 +2427,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   function restitchNeighborSection(adjRec){
     if(!adjRec?.rawHeights||!proceduralPack)return;
     const sReg=adjRec.region;
+    const prevConn=adjRec.connectedEdges;
     restitchCoastalSection(
       adjRec,
       {...proceduralPack,region:activeRegion,heights,rawHeights:proceduralPack.rawHeights||heights},
@@ -2249,6 +2438,11 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     if(adjRec.mesh?.vertices){adjRec.landKind=landKind(adjRec.mesh.vertices,Math.round(Math.sqrt(adjRec.heights.length)));adjRec.mesh=null;}
     landPiece(adjRec.key,landSectionSpec(adjRec));
     craters?.invalidate(sReg);
+    const connSame=Boolean(prevConn&&adjRec.connectedEdges
+      &&prevConn.west===adjRec.connectedEdges.west&&prevConn.east===adjRec.connectedEdges.east
+      &&prevConn.north===adjRec.connectedEdges.north&&prevConn.south===adjRec.connectedEdges.south);
+    // Skip expensive full biome/albedo/mip re-synthesis for temporary mock shells whose connected edges did not change.
+    if(adjRec.isMock&&connSame)return;
     adjRec.biome=synthesizeCoastalBiome(sReg,adjRec.heights,adjRec.beaches,adjRec.port,null);
     device.queue.writeTexture({texture:adjRec.biomeTexture},adjRec.biome,{bytesPerRow:sReg.biomeSize},[sReg.biomeSize,sReg.biomeSize]);
     const rebuiltAlbedo=synthesizeCoastalAlbedo(sReg,adjRec.heights,adjRec.beaches,adjRec.port,adjRec.biome,null);
@@ -2257,6 +2451,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     adjRec.meadowGrass?.sync?.({region:sReg,heights:adjRec.heights,biome:adjRec.biome,beaches:adjRec.beaches,port:adjRec.port});
   }
 
+  let treeRebuildTimer=null,treeRebuildEpoch=0,treeRebuildRunning=false,treeRebuildQueued=false;
   function rebuildNeighborTreeInstances(){
     if(terrainDisposed||!proceduralPack)return;
     updateRegionalElevationGrid();
@@ -2265,7 +2460,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       proceduralPack.region=activeRegion;
       proceduralPack.heights=heights;
       proceduralPack.biome=biome;
-      proceduralPack._cachedForestPlanted=null;
+      // Do NOT clear proceduralPack._cachedForestPlanted here: center section trees stay cached across neighbor streaming!
       const nextForestPack=retargetForestPackToProcedural(
         forestPack,
         proceduralPack,
@@ -2283,6 +2478,55 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     if(vineyardContinuum&&proceduralPack?.board&&!tropicalSward){
       populateVineyards(proceduralPack.board,null,null,{focus:vineyardNear??activeRegion});
     }
+  }
+  function scheduleNeighborTreeRebuild(delayMs=120){
+    if(terrainDisposed||!proceduralPack)return;
+    if(treeRebuildTimer!==null){clearTimeout(treeRebuildTimer);treeRebuildTimer=null;}
+    if(treeRebuildRunning){treeRebuildQueued=true;return;}
+    treeRebuildTimer=setTimeout(()=>{
+      treeRebuildTimer=null;
+      if(terrainDisposed||!proceduralPack)return;
+      const myRun=++treeRebuildEpoch;
+      treeRebuildRunning=true;
+      treeRebuildQueued=false;
+      (async()=>{
+        try{
+          updateRegionalElevationGrid();
+          await terrainYieldFrame();
+          if(terrainDisposed||myRun!==treeRebuildEpoch)return;
+          if(forest&&forestPack){
+            const extraSections=Array.from(loadedSections.values());
+            proceduralPack.region=activeRegion;
+            proceduralPack.heights=heights;
+            proceduralPack.biome=biome;
+            const nextForestPack=await retargetForestPackToProceduralAsync(
+              forestPack,
+              proceduralPack,
+              baseGroundSample,
+              {isMobile,extraSections,maxRootCapacity:streamMaxRoots,climateProfile:activeClimate,stand:grovePack,rootCapacity,near:forestNear,owner:forestOwner},
+              ()=>terrainDisposed||myRun!==treeRebuildEpoch
+            );
+            if(!nextForestPack||terrainDisposed||myRun!==treeRebuildEpoch)return;
+            forest.updatePack(nextForestPack);
+            meadowTrees=meadowTreesOf(nextForestPack);
+            meadowGrass?.setTrees?.(meadowTrees);
+            for(const sec of loadedSections.values())sec.meadowGrass?.setTrees?.(meadowTrees);
+            if(grovePack)Object.assign(forestStats.groves,forestHeld(nextForestPack));
+            forestSectionsReleased=nextForestPack.sectionsReleased??0;forestHeldAt=forestNear??activeRegion;
+            lastCamera=null;
+          }
+          if(vineyardContinuum&&proceduralPack?.board&&!tropicalSward){
+            await terrainYieldFrame();
+            if(!terrainDisposed&&myRun===treeRebuildEpoch){
+              populateVineyards(proceduralPack.board,null,null,{focus:vineyardNear??activeRegion});
+            }
+          }
+        }finally{
+          treeRebuildRunning=false;
+          if(treeRebuildQueued&&!terrainDisposed){treeRebuildQueued=false;scheduleNeighborTreeRebuild(80);}
+        }
+      })();
+    },delayMs);
   }
 
   function rebindNearTownField(streets){
@@ -2396,13 +2640,19 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
             queuedSections.delete(key);
             portsDirty=true;
             craters?.invalidate(rec.region);
+            await terrainYieldFrame();
+            if(myEpoch!==sectionEpoch||terrainDisposed)break;
             for(const [dx,dz] of [[-1,0],[1,0],[0,-1],[0,1]]){
               const adj=loadedSections.get(`${secX+dx},${secZ+dz}`);
-              if(adj)restitchNeighborSection(adj);
+              if(adj){
+                restitchNeighborSection(adj);
+                await terrainYieldFrame();
+                if(myEpoch!==sectionEpoch||terrainDisposed)break;
+              }
             }
             streamedCount++;
             if(streamedCount===4||sectionQueue.length===0){
-              rebuildNeighborTreeInstances();
+              scheduleNeighborTreeRebuild(80);
               lastTreeRebuildCount=streamedCount;
             }
           }else{
@@ -2412,10 +2662,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
           if(existing?.isMock&&loadedSections.get(key)===existing)existing.state='mocked';
           queuedSections.delete(key);
         }
-        await new Promise(r=>setTimeout(r,20));
+        await terrainYieldFrame();
       }
       if(myEpoch===sectionEpoch&&streamedCount>lastTreeRebuildCount){
-        rebuildNeighborTreeInstances();
+        scheduleNeighborTreeRebuild(80);
       }
       sectionStreamBusy=false;
       if(myEpoch===sectionEpoch&&sectionQueue.length)return processSectionStreamQueue();
@@ -2439,8 +2689,44 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     return true;
   }
 
+  const pendingMockQueue=[];
+  const pendingMockKeys=new Set();
+  let mockQueueBusy=false;
+  function enqueueMockSection(secX,secZ){
+    if(terrainDisposed||!proceduralPack||(secX===0&&secZ===0))return false;
+    if(Math.abs(secX)>4||Math.abs(secZ)>4)return false;
+    const key=`${secX},${secZ}`;
+    if(loadedSections.has(key)||pendingMockKeys.has(key))return false;
+    pendingMockKeys.add(key);
+    pendingMockQueue.push({secX,secZ});
+    if(!mockQueueBusy){
+      mockQueueBusy=true;
+      const myEpoch=sectionEpoch;
+      (async()=>{
+        let added=0;
+        try{
+          while(pendingMockQueue.length&&!terrainDisposed&&myEpoch===sectionEpoch){
+            const item=pendingMockQueue.shift();
+            const k=`${item.secX},${item.secZ}`;
+            pendingMockKeys.delete(k);
+            if(!loadedSections.has(k)){
+              ensureMockSection(item.secX,item.secZ,{rebuildTrees:false});
+              added++;
+              await terrainYieldFrame();
+            }
+          }
+        }finally{
+          mockQueueBusy=false;
+          if(added>0&&!terrainDisposed&&myEpoch===sectionEpoch)scheduleNeighborTreeRebuild(320);
+        }
+      })();
+    }
+    return true;
+  }
+
   function seedInitialCoastalSections(){
     if(terrainDisposed||!proceduralPack)return;
+    const myEpoch=sectionEpoch;
     let dirs;
     if(proceduralPack.regionalDem?.heights?.length){
       dirs=[];
@@ -2481,21 +2767,26 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         craters?.invalidate(activeRegion);
       }
     }
-    let addedMocks=0;
     for(const {dx,dz} of dirs){
       if((dx!==0||dz!==0)&&Math.abs(dx)<=4&&Math.abs(dz)<=4)plannedSections.add(`${dx},${dz}`);
     }
-    try{
-      for(const {dx,dz} of dirs){
-        if(!loadedSections.has(`${dx},${dz}`)){
-          ensureMockSection(dx,dz,{rebuildTrees:false});
-          addedMocks++;
+    // Spread mock section synthesis across rendered frames (1 section per frame) instead of blocking one frame for 1+ seconds.
+    (async()=>{
+      let addedMocks=0;
+      try{
+        for(const {dx,dz} of dirs){
+          if(terrainDisposed||myEpoch!==sectionEpoch)return;
+          if(!loadedSections.has(`${dx},${dz}`)){
+            ensureMockSection(dx,dz,{rebuildTrees:false});
+            addedMocks++;
+            await terrainYieldFrame();
+          }
         }
+      }finally{
+        if(myEpoch===sectionEpoch)plannedSections.clear();
       }
-    }finally{
-      plannedSections.clear();
-    }
-    if(addedMocks||bordersModified)rebuildNeighborTreeInstances();
+      if(!terrainDisposed&&myEpoch===sectionEpoch&&(addedMocks||bordersModified))scheduleNeighborTreeRebuild(320);
+    })();
   }
 
   function resetStreamedSections(){
@@ -2503,16 +2794,18 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     sectionQueue.length=0;
     queuedSections.clear();
     plannedSections.clear();
+    pendingMockQueue.length=0;
+    pendingMockKeys.clear();
     activeQueuePromise=null;
     for(const rec of loadedSections.values())destroySectionRecord(rec);
     loadedSections.clear();
     portsDirty=true;
     lastStreamCheckCam={x:NaN,z:NaN};
-    rebuildNeighborTreeInstances();
+    scheduleNeighborTreeRebuild(120);
     seedInitialCoastalSections();
   }
 
-  function enterPlayerPosition(lx,lz,{deferProcess=false}={}){
+  function enterPlayerPosition(lx,lz,{deferProcess=false,syncMocks=false}={}){
     if(terrainDisposed||!proceduralPack||!Number.isFinite(lx)||!Number.isFinite(lz)){
       return {parcelsGrown:0,sectionsQueued:0,mocksSeeded:0};
     }
@@ -2552,22 +2845,27 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
           const nKey=`${nx},${nz}`;
           const adjInMosaic=Boolean(proceduralPack.regionalDem)||(Math.abs(nx)<=2&&Math.abs(nz)<=2);
           if(!loadedSections.has(nKey)&&!queuedSections.has(nKey)&&(adjInMosaic||doesNeighborBorderHaveLand(nx,nz))){
-            ensureMockSection(nx,nz,{rebuildTrees:false});
-            addedMocks++;
+            if(syncMocks){
+              ensureMockSection(nx,nz,{rebuildTrees:false});
+              addedMocks++;
+            }else if(enqueueMockSection(nx,nz)){
+              addedMocks++;
+            }
           }
         }
       }
     }
-    if(addedMocks)rebuildNeighborTreeInstances();
+    if(syncMocks&&addedMocks)scheduleNeighborTreeRebuild(80);
     return {parcelsGrown,sectionsQueued,mocksSeeded:addedMocks};
   }
 
   checkPlayerFrontierEntry=camera=>{
     if(!proceduralPack||!camera||!Number.isFinite(camera.playerX)||!Number.isFinite(camera.playerZ))return;
     const lx=camera.playerX-worldOffset.x,lz=camera.playerZ-worldOffset.z;
-    if(Math.hypot(lx-lastStreamCheckCam.x,lz-lastStreamCheckCam.z)<48)return;
+    if(Math.hypot(lx-activeRegion.x,lz-activeRegion.z)>activeRegion.span*3.8)return;
+    if(Math.hypot(lx-lastStreamCheckCam.x,lz-lastStreamCheckCam.z)<140)return;
     lastStreamCheckCam={x:lx,z:lz};
-    enterPlayerPosition(lx,lz);
+    enterPlayerPosition(lx,lz,{syncMocks:false});
   };
 
   const whenStartupSettled=(fn,delayMs=60)=>{
@@ -2657,7 +2955,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       centerLandKind=upgradedPack.landKind;
     }
     // A coast laid out wider or narrower puts every piece of land on another grid.
-    if(landGrid.g!==activeRegion.span/1024){landGrid=landGridFor();landContinuum?.regrid(landGrid);for(const key of landSpecs.keys())landDirty.add(key);}
+    if(landGrid.g!==activeRegion.span/1024){landBakeEpoch++;landGrid=landGridFor();landContinuum?.regrid(landGrid);for(const key of landSpecs.keys())landDirty.add(key);}
     landCentre(proceduralPack.port?.riverCut);
     rebindNearTownField(upgradedPack.port?.streets);
     inlandWaterSampler=createInlandWaterSampler(upgradedPack.port?.country??null);
@@ -3112,7 +3410,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
           }
           const lx=x-worldOffset.x,lz=z-worldOffset.z;
           lastStreamCheckCam={x:lx,z:lz};
-          const out=enterPlayerPosition(lx,lz,{deferProcess:true});
+          const out=enterPlayerPosition(lx,lz,{deferProcess:true,syncMocks:true});
           const pending=sectionQueue.length?processSectionStreamQueue():activeQueuePromise;
           if(pending)await pending;
           return out;
@@ -3317,12 +3615,15 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       worldOffset.x=nx;worldOffset.z=nz;
       cityContinuum?.setWorldOffset(nx,nz);forest?.setWorldOffset(nx,nz);
       boulderContinuum?.setWorldOffset(nx,nz);vineyardContinuum?.setWorldOffset(nx,nz);meadowGrass?.setWorldOffset(nx,nz);marineFlora?.setWorldOffset(nx,nz);
-      for(const sec of loadedSections.values())sec.meadowGrass?.setWorldOffset?.(nx,nz);
+      portFractures?.setWorldOffset?.(nx,nz);
+      for(const sec of loadedSections.values()){
+        sec.meadowGrass?.setWorldOffset?.(nx,nz);
+        sec.portFractures?.setWorldOffset?.(nx,nz);
+      }
       landContinuum?.setWorldOffset(nx,nz);
       tradeVessels?.setWorldOffset?.(nx,nz);
+      coastalField?.setWorldOffset?.(nx,nz);
       writeNearDomainUniform();
-      coastalField?.invalidate?.();
-      continuumHiZReset?.(device);
     },
     getWorldOffset(out=null){
       if(out){out.x=worldOffset.x;out.z=worldOffset.z;return out;}
@@ -3366,12 +3667,16 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       worldOffset.x=0;worldOffset.z=0;
       cityContinuum?.setWorldOffset(0,0);forest?.setWorldOffset(0,0);
       boulderContinuum?.setWorldOffset(0,0);vineyardContinuum?.setWorldOffset(0,0);meadowGrass?.setWorldOffset(0,0);marineFlora?.setWorldOffset(0,0);
-      for(const sec of loadedSections.values())sec.meadowGrass?.setWorldOffset?.(0,0);
+      portFractures?.setWorldOffset?.(0,0);
+      for(const sec of loadedSections.values()){
+        sec.meadowGrass?.setWorldOffset?.(0,0);
+        sec.portFractures?.setWorldOffset?.(0,0);
+      }
       landContinuum?.setWorldOffset(0,0);
       tradeVessels?.setWorldOffset?.(0,0);
       tradeVessels?.resetWaves?.();
+      coastalField?.setWorldOffset?.(0,0);
       writeNearDomainUniform();
-      coastalField?.invalidate?.();
       continuumHiZReset?.(device);
       lastCamera=null;
       return {dx,dz};
@@ -3380,11 +3685,13 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       // Real-terrain upgrades and streamed sections can still arrive after this.
       terrainDisposed=true;
       continuumHiZReset?.(device);
-      sectionEpoch++;sectionQueue.length=0;queuedSections.clear();plannedSections.clear();
+      if(treeRebuildTimer!==null){clearTimeout(treeRebuildTimer);treeRebuildTimer=null;}
+      treeRebuildEpoch++;
+      sectionEpoch++;sectionQueue.length=0;queuedSections.clear();plannedSections.clear();pendingMockQueue.length=0;pendingMockKeys.clear();
       // destroySectionRecord captures each streamed section's portDamage before tearing down its portFractures.
       for(const rec of loadedSections.values())destroySectionRecord(rec);
       loadedSections.clear();
-      landContinuum?.destroy();landContinuum=null;landSpecs.clear();landDirty.clear();
+      landBakeEpoch++;landContinuum?.destroy();landContinuum=null;landSpecs.clear();landDirty.clear();landVersions.clear();
       portDamage?.capture(proceduralPack?.port);
       craters?.dispose();landBanks.destroy();
       portFractures?.destroy();

@@ -36,9 +36,10 @@ const PORT_REACH_M = 5200;
 const PORT_OFFSHORE_CULL_M = 5000;
 const PORT_CHECK_FRAMES = 45;
 const MOBILE_SHARE = 0.4;
-const CROWD_UNIFORM_WORDS = 32;
+const CROWD_UNIFORM_WORDS = 36;
 // Where in that block the pass reads the date, in hours, and how far it must move on before it is sent again.
 const CROWD_HOURS_WORD = 26;
+const CROWD_WORLD_OFFSET_WORD = 32;
 const TOWN_CALENDAR_STEP_HOURS = 0.25;
 // How many towns' people are remembered as they were left.
 const TOWN_FATES_KEPT = 8;
@@ -221,15 +222,17 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
   };
 
   let activePort = null, crowd = null, frameCount = 0, lastCameraX = NaN, lastCameraZ = NaN;
+  let worldOffsetX = 0, worldOffsetZ = 0;
   const portDistanceTo = (port, x, z) => {
+    const lx = x - worldOffsetX, lz = z - worldOffsetZ;
     const c = port?.center;
-    let best = c && Number.isFinite(c.x) && Number.isFinite(c.z) ? Math.hypot(c.x - x, c.z - z) : Infinity;
+    let best = c && Number.isFinite(c.x) && Number.isFinite(c.z) ? Math.hypot(c.x - lx, c.z - lz) : Infinity;
     const places = port?.country?.places;
     if (Array.isArray(places)) {
       for (let i = 0; i < places.length; i++) {
         const p = places[i];
         if (p && Number.isFinite(p.x) && Number.isFinite(p.z)) {
-          const d = Math.hypot(p.x - x, p.z - z);
+          const d = Math.hypot(p.x - lx, p.z - lz);
           if (d < best) best = d;
         }
       }
@@ -456,10 +459,13 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const counts = device.createBuffer({ label: 'townsfolk counts', size: TOWNSFOLK_COUNTS_BUFFER_WORDS * 4, usage: B.STORAGE | B.INDIRECT | B.COPY_DST });
     device.queue.writeBuffer(counts, 0, countWords);
     const crowdWords = new Uint32Array(CROWD_UNIFORM_WORDS);
+    const crowdFloats = new Float32Array(crowdWords.buffer);
     for (let m = 0; m < MODELS; m++) crowdWords.set(rigsOfTown[m].clips.subarray(0, 12), m * 12);
     crowdWords[24] = firsts[1]; crowdWords[25] = TOWNSFOLK_LOOKS;
     crowdWords[27] = ((rigsOfTown[0]?.rideFrames ?? 0) & 0xffff) | (((rigsOfTown[1]?.rideFrames ?? 0) & 0xffff) << 16);
     crowdWords[28] = activeCapacity[0]; crowdWords[29] = activeCapacity[1]; crowdWords[30] = people; crowdWords[31] = 0;
+    crowdFloats[CROWD_WORLD_OFFSET_WORD] = worldOffsetX;
+    crowdFloats[CROWD_WORLD_OFFSET_WORD + 1] = worldOffsetZ;
     const uniform = buffer('townsfolk crowd', crowdWords, B.UNIFORM);
     const shots = device.createBuffer({ label: 'townsfolk shots', size: TOWN_SHOTS_WORDS * 4, usage: B.UNIFORM | B.COPY_DST });
     const fateRecord = fatesFor(port, people), fates = fateRecord.buffer;
@@ -499,7 +505,29 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     // Whichever town with ways is nearest the eye, once in a while.
     // The share of each town's people that is drawn, for whoever must agree with the picture: their footsteps.
     share: isMobile ? MOBILE_SHARE : 1,
-    follow(ports, camera) {
+    setWorldOffset(x = 0, z = 0) {
+      const nx = Number.isFinite(x) ? x : 0, nz = Number.isFinite(z) ? z : 0;
+      if (nx === worldOffsetX && nz === worldOffsetZ) return;
+      worldOffsetX = nx; worldOffsetZ = nz;
+      if (crowd) {
+        crowd.crowdHours[CROWD_WORLD_OFFSET_WORD] = nx;
+        crowd.crowdHours[CROWD_WORLD_OFFSET_WORD + 1] = nz;
+        device.queue.writeBuffer(crowd.uniform, CROWD_WORLD_OFFSET_WORD * 4, crowd.crowdWords, CROWD_WORLD_OFFSET_WORD, 4);
+      }
+    },
+    follow(ports, camera, worldOffset = null) {
+      if (worldOffset) {
+        const nx = Number.isFinite(worldOffset.x) ? worldOffset.x : 0;
+        const nz = Number.isFinite(worldOffset.z) ? worldOffset.z : 0;
+        if (nx !== worldOffsetX || nz !== worldOffsetZ) {
+          worldOffsetX = nx; worldOffsetZ = nz;
+          if (crowd) {
+            crowd.crowdHours[CROWD_WORLD_OFFSET_WORD] = nx;
+            crowd.crowdHours[CROWD_WORLD_OFFSET_WORD + 1] = nz;
+            device.queue.writeBuffer(crowd.uniform, CROWD_WORLD_OFFSET_WORD * 4, crowd.crowdWords, CROWD_WORLD_OFFSET_WORD, 4);
+          }
+        }
+      }
       if (camera && Number.isFinite(camera.x) && Number.isFinite(camera.z)) {
         lastCameraX = camera.x;
         lastCameraZ = camera.z;

@@ -735,7 +735,7 @@ export function createVoyageController(cfg) {
         const brg = it.bearing ?? boat.heading;
         orderCourse(helmsman, voyageWrap360(brg - voyage.variation), { beat: false });
         voyage.compassCourse = helmsman.compassCourse;
-        setWarp('watch');
+        setWarp('passage');
       } else if (choiceId === 'chart') {
         emit('open-chart');
       }
@@ -811,15 +811,56 @@ export function createVoyageController(cfg) {
     }
   }
   let lastStepRate = 1;
+  // Commit accumulated floating-origin worldOffset once when returning to 1× real time (never per-frame during warp,
+  // so boat.x/z stays riding the 1× ocean waves smoothly while only the land slides past).
+  function commitPendingWorldOffset(t = getTerrain()) {
+    if (!t || approach.committed || typeof t.commitWorldOffset !== 'function') return false;
+    if (Math.hypot(approach.offset.x, approach.offset.z) < 0.05) {
+      approach.committed = true;
+      return false;
+    }
+    const preCommitX = boat.x, preCommitZ = boat.z;
+    const cam = cfg.getCamera?.() ?? null;
+    t.commitWorldOffset({
+      boat,
+      camera: cam,
+      vessels: cfg.getVessels?.() ?? null,
+      marineLife: cfg.getMarineLife?.() ?? null,
+      dolphins: cfg.getDolphins?.() ?? null,
+      anchor: cfg.getAnchor?.() ?? null,
+      dockingBoarding: cfg.getDockingBoarding?.() ?? null,
+    });
+    approach.offset = { x: 0, z: 0 };
+    approach.committed = true;
+    approach.lastBoat = { x: boat.x, z: boat.z };
+    const baseReg = t.baseRegion ?? t.region;
+    const span = t.region?.span ?? 8192;
+    const distM = baseReg ? Math.hypot(boat.x - (baseReg.x ?? 0), boat.z - (baseReg.z ?? 0)) : Infinity;
+    if (distM < span * COAST_REACH_SPANS && typeof t.constrain === 'function') {
+      const postCommitX = boat.x, postCommitZ = boat.z;
+      const constrained = t.constrain(boat, preCommitX, preCommitZ, { warpStep: true });
+      if (constrained || Math.hypot(boat.x - postCommitX, boat.z - postCommitZ) > 1e-3) {
+        if (cam) {
+          cam.x += boat.x - postCommitX;
+          cam.z += boat.z - postCommitZ;
+        }
+      }
+    }
+    return true;
+  }
   // Warp ends here. A hull that was racing has all sail struck as it does, so she lies safe
   // even if nobody takes the helm straight away. A warp that never began changes nothing else.
   function stopWarpForDanger(text) {
-    if (voyage.rate <= 1.05 && voyage.tier === 'deck') return;
+    if (voyage.rate <= 1.05 && voyage.tier === 'deck') {
+      commitPendingWorldOffset(getTerrain());
+      return;
+    }
     const wasRacing = voyage.rate > 1.5 || lastStepRate > 1.5;
     setWarpTier(voyage, 'deck');
     voyage.rate = 1;
     voyage.targetRate = 1;
     voyage.warpCap = 1;
+    commitPendingWorldOffset(getTerrain());
     if (wasRacing && voyage.canvas !== 'furl') orderCanvas('furl');
     addLog(voyage, text, 'order');
     showToast(wasRacing ? `${text} Warp is off and all sail struck. Make sail and take the helm to work her clear.` : `${text} No warp here: take the helm.`, 9);
@@ -890,6 +931,7 @@ export function createVoyageController(cfg) {
       runApproach(getTerrain()).catch(() => {});
     }
     voyage.rate = Math.min(warpTier(voyage.tier).rate, voyage.warpCap ?? 3600);
+    if (voyage.rate <= 1.05) commitPendingWorldOffset(getTerrain());
     updateHud();
     emit('change');
   }
@@ -1291,48 +1333,74 @@ export function createVoyageController(cfg) {
         const hullSpeed = Math.hypot(boat.surgeVelocity ?? 0, boat.leewayVelocity ?? 0);
         const warpStopM = warpStandoffM(hullSpeed);
         const portsList = activeTerrain.ports ?? (activeTerrain.port ? [activeTerrain.port] : null);
-        const steps = Math.max(1, Math.min(2000, Math.ceil(extraDist / 6)));
+        const curWo = activeTerrain.getWorldOffset?.() ?? approach.offset;
+        const woX = curWo?.x ?? 0, woZ = curWo?.z ?? 0;
         const shoalAt = (h) => h > minSafeBed && (startBed <= minSafeBed || h > startBed + 0.05);
+        const hasNearbyPort = Boolean(portsList?.length && portsList.some((p) => {
+          const cx = (p?.center?.x ?? p?.berth?.x ?? NaN) + woX;
+          const cz = (p?.center?.z ?? p?.berth?.z ?? NaN) + woZ;
+          return Number.isFinite(cx) && Number.isFinite(cz) && Math.hypot(cx - boat.x, cz - boat.z) < extraDist + 2400;
+        }));
         let struckInStep = false;
+        const probeAt = (wx, wz, dX, dZ, checkStructure) => {
+          const hKeel = activeTerrain.height(wx, wz);
+          const hBow = activeTerrain.height(wx + dX * bowLead, wz + dZ * bowLead);
+          let h = Math.max(hKeel, hBow);
+          let hitStructure = false;
+          if (activeTerrain.region && (checkStructure || h > minSafeBed - 3.5)) {
+            const probeContact = probeHullBottomContact(
+              null,
+              boat,
+              wx,
+              wz,
+              activeTerrain.region,
+              (px, pz) => activeTerrain.height(px, pz),
+              { ports: portsList, worldOffset: curWo }
+            );
+            if (Number.isFinite(probeContact.worstBed)) h = Math.max(h, probeContact.worstBed);
+            hitStructure = Boolean(probeContact.hitStructure);
+          }
+          return hitStructure || shoalAt(h);
+        };
         const traceRay = (rx, rz) => {
           const rDist = Math.hypot(rx, rz) || 1;
           const dX = rx / rDist, dZ = rz / rDist;
           const standoffM = warping ? warpStopM : contactStandoffM;
-          for (let k = 1; k <= steps; k++) {
-            const frac = k / steps;
-            const wx = boat.x + rx * frac, wz = boat.z + rz * frac;
-            activeTerrain.ensureSectionAt?.(wx, wz);
-            const hKeel = activeTerrain.height(wx, wz);
-            const hBow = activeTerrain.height(wx + dX * bowLead, wz + dZ * bowLead);
-            let h = Math.max(hKeel, hBow);
-            let hitStructure = false;
-            if (activeTerrain.region) {
-              const probeContact = probeHullBottomContact(
-                null,
-                boat,
-                wx,
-                wz,
-                activeTerrain.region,
-                (px, pz) => activeTerrain.height(px, pz),
-                { ports: portsList }
-              );
-              if (Number.isFinite(probeContact.worstBed)) {
-                h = Math.max(h, probeContact.worstBed);
-              }
-              hitStructure = Boolean(probeContact.hitStructure);
+          // Adaptive coarse-to-fine sweep: <= 64 coarse probes per frame, refining at 6 m resolution only near shoals/ports.
+          const coarseStep = hasNearbyPort ? Math.max(12, Math.min(36, rDist / 48)) : Math.max(24, Math.min(80, rDist / 48));
+          const coarseSteps = Math.max(1, Math.min(64, Math.ceil(rDist / coarseStep)));
+          let lastReqDist = -500;
+          for (let k = 1; k <= coarseSteps; k++) {
+            const distK = (k / coarseSteps) * rDist;
+            const wx = boat.x + dX * distK, wz = boat.z + dZ * distK;
+            if (distK - lastReqDist >= 500) {
+              activeTerrain.ensureSectionAt?.(wx, wz);
+              lastReqDist = distK;
             }
-            if (hitStructure || shoalAt(h)) {
+            if (probeAt(wx, wz, dX, dZ, hasNearbyPort)) {
+              const prevDist = ((k - 1) / coarseSteps) * rDist;
+              let hitDist = distK;
+              for (let fd = prevDist + 6; fd < distK; fd += 6) {
+                if (probeAt(boat.x + dX * fd, boat.z + dZ * fd, dX, dZ, true)) {
+                  hitDist = fd;
+                  break;
+                }
+              }
               struckInStep = true;
-              const clearDist = Math.max(0, ((k - 1) / steps) * rDist - standoffM);
+              const clearDist = Math.max(0, hitDist - 6 - standoffM);
               return clearDist / rDist;
             }
           }
           // Warp must also leave her room beyond the step to stop and turn.
           if (warping) {
-            for (let d = rDist + 24; d <= rDist + standoffM; d += 24) {
+            const lookStep = Math.max(36, Math.min(96, standoffM / 12));
+            for (let d = rDist + lookStep; d <= rDist + standoffM; d += lookStep) {
               const wx = boat.x + dX * d, wz = boat.z + dZ * d;
-              activeTerrain.ensureSectionAt?.(wx, wz);
-              if (shoalAt(activeTerrain.height(wx, wz))) return Math.max(0, d - 24 - standoffM) / rDist;
+              if (d - lastReqDist >= 500) {
+                activeTerrain.ensureSectionAt?.(wx, wz);
+                lastReqDist = d;
+              }
+              if (shoalAt(activeTerrain.height(wx, wz))) return Math.max(0, d - lookStep - standoffM) / rDist;
             }
           }
           return 1;
@@ -1376,31 +1444,14 @@ export function createVoyageController(cfg) {
         activeTerrain.setWorldOffset(approach.offset.x, approach.offset.z);
         approach.committed = false;
       }
-      if (!approach.committed && typeof activeTerrain.commitWorldOffset === 'function' && Math.hypot(approach.offset.x, approach.offset.z) >= 0.05) {
-        const preCommitX = boat.x, preCommitZ = boat.z;
-        const cam = cfg.getCamera?.() ?? null;
-        activeTerrain.commitWorldOffset({
-          boat,
-          camera: cam,
-          vessels: cfg.getVessels?.() ?? null,
-          marineLife: cfg.getMarineLife?.() ?? null,
-          dolphins: cfg.getDolphins?.() ?? null,
-          anchor: cfg.getAnchor?.() ?? null,
-          dockingBoarding: cfg.getDockingBoarding?.() ?? null,
-        });
-        approach.offset = { x: 0, z: 0 };
-        approach.committed = true;
-        if (tDist < span * COAST_REACH_SPANS && typeof activeTerrain.constrain === 'function') {
-          const postCommitX = boat.x, postCommitZ = boat.z;
-          const constrained = activeTerrain.constrain(boat, preCommitX, preCommitZ, { warpStep: true });
-          if (constrained || Math.hypot(boat.x - postCommitX, boat.z - postCommitZ) > 1e-3) {
-            if (cam) {
-              cam.x += boat.x - postCommitX;
-              cam.z += boat.z - postCommitZ;
-            }
-            if (prevRate > 1.05 || voyage.rate > 1.05) stopWarpForDanger('Shoal water ahead.');
-          }
-        }
+      // Keep boat.x/z riding the 1× ocean waves continuously while warping; only commit accumulated worldOffset once
+      // when returning to 1× deck watch (or if offset exceeds a huge 180 km float-precision safety ceiling).
+      const shouldCommitNow = !approach.committed && (
+        voyage.rate <= 1.05 ||
+        Math.hypot(approach.offset.x, approach.offset.z) >= 180000
+      );
+      if (shouldCommitNow) {
+        commitPendingWorldOffset(activeTerrain);
       }
       // Keep lat/lon strictly locked to the 3D coastal terrain while inside the pack (`activeTerrain.region` already includes worldOffset).
       if (regionLatLon && activeTerrain.region && tDist < span * 1.5) {
@@ -1451,8 +1502,8 @@ export function createVoyageController(cfg) {
 
     scanTimer -= dt;
     const fastNearCoast = voyage.rate > 60 && (approach.coastKm < 180 || Boolean(activeTerrain));
-    if ((scanTimer <= 0 || fastNearCoast || approach.forceCoastLatLon) && !voyage.passive) {
-      scanTimer = fastNearCoast ? 0.08 : 0.5;
+    if ((scanTimer <= 0 || approach.forceCoastLatLon) && !voyage.passive) {
+      scanTimer = fastNearCoast ? 0.18 : 0.5;
       runApproach(activeTerrain);
     }
     if (toastTimer > 0) {
@@ -1515,10 +1566,10 @@ export function createVoyageController(cfg) {
     if (events.length) emit('change');
   }
 
-  // Always false, so it can sit in the sighting test: builds the coast along a bearing.
+  // Always false, so it can sit in the sighting test: asynchronously queues coast sections along a bearing without blocking rAF.
   function requestCoastToward(terrain, bearing) {
     const rad = (bearing * Math.PI) / 180, sx = Math.sin(rad), sz = -Math.cos(rad), span = terrain.region?.span ?? 8192;
-    const req = terrain.ensureMockAt ?? terrain.ensureSectionAt;
+    const req = terrain.ensureSectionAt ?? terrain.ensureMockAt;
     for (let d = span * 0.5; d <= 34000; d += span * 0.5) req?.call(terrain, boat.x + sx * d, boat.z + sz * d);
     return false;
   }
@@ -1612,7 +1663,7 @@ export function createVoyageController(cfg) {
     let landAheadIn3D = false;
     if (terrain && typeof terrain.height === 'function' && mapLandAhead) {
       const at = regionLocalOrigin({ shipLat: lat, shipLon: lon, shipX: boat.x, shipZ: boat.z, regionLat: mapLandAhead.lat, regionLon: mapLandAhead.lon });
-      (terrain.ensureMockAt ?? terrain.ensureSectionAt)?.call(terrain, at.x, at.z);
+      (terrain.ensureSectionAt ?? terrain.ensureMockAt)?.call(terrain, at.x, at.z);
       // Built coast outranks the coarse map. Only built or mocked coast can establish the silhouette, and the map's cell
       // can sit kilometres from the shore, so a section with no land at that point still counts.
       const covAt = terrain.coverageAt?.(at.x, at.z) ?? 'known';
@@ -1629,9 +1680,29 @@ export function createVoyageController(cfg) {
       (forceCoast || fwdCoastKm < 65) &&
       greatCircleKm(fwdTargetForMismatch.lat, fwdTargetForMismatch.lon, terrain.region.latitude, terrain.region.longitude) > 16
     );
+    // Never dispose a coast just because an outer headland lies >16 km from the port centre if:
+    // (a) resolveLandfallRegion resolves to the SAME region (.id / .key / within 12 km), or
+    // (b) the forward shore already sits inside this terrain's own 9×9 streaming grid (~4.2 spans), unless
+    //     we are still well offshore (>22 km) and upgrading an uncharted coast to a curated historical port.
+    let mismatchResolvesSameRegion = false;
+    if (forwardCoastMismatch && fwdTargetForMismatch && !forceCoast) {
+      const targetKmFromRegion = greatCircleKm(fwdTargetForMismatch.lat, fwdTargetForMismatch.lon, terrain.region.latitude, terrain.region.longitude);
+      const gridReachKm = ((terrain.region?.span ?? 8192) * 4.2) / 1000;
+      const resolved = resolveLandfallRegion(fwdTargetForMismatch.lat, fwdTargetForMismatch.lon);
+      const sameId = Boolean(
+        (resolved?.id && terrain.region?.id && resolved.id === terrain.region.id) ||
+        (resolved?.key && terrain.region?.key && resolved.key === terrain.region.key)
+      );
+      const samePos = Number.isFinite(resolved?.latitude) && Number.isFinite(resolved?.longitude)
+        && greatCircleKm(resolved.latitude, resolved.longitude, terrain.region.latitude, terrain.region.longitude) < 12;
+      const upgradingUnchartedToCurated = Boolean(!terrain.region?.id && resolved?.id && fwdCoastKm > 22);
+      if (sameId || samePos || (targetKmFromRegion <= gridReachKm && !upgradingUnchartedToCurated)) {
+        mismatchResolvesSameRegion = true;
+      }
+    }
     // Never drop a coast she is still beside, nor swap for one that would land her in the same
     // place: a large island's far shore can lie further from its centre than the test above allows.
-    const mismatchWorthAct = forwardCoastMismatch && (
+    const mismatchWorthAct = forwardCoastMismatch && !mismatchResolvesSameRegion && (
       !approach.spawnedAt || greatCircleKm(lat, lon, approach.spawnedAt.lat, approach.spawnedAt.lon) > 15
     ) && !coastLiesAlongside(terrain, 8000);
     const shouldDispose = isDepartureTerrain
@@ -1674,32 +1745,30 @@ export function createVoyageController(cfg) {
       const minBed = -Math.max(2.2, draft * 1.15);
       const startBed = terrain.height(boat.x, boat.z);
       const portsList = terrain.ports ?? (terrain.port ? [terrain.port] : null);
+      const curWo = terrain.getWorldOffset?.() ?? approach.offset;
       const rad = (courseDeg * Math.PI) / 180, sinC = Math.sin(rad), cosC = Math.cos(rad);
       const reach = warpStandoffM(ground) + 3500;
       let hazardM = Infinity, unbuiltM = Infinity;
       // A corridor as wide as she needs, out past the distance warp must stop at.
       for (let d = 40; d <= reach && !Number.isFinite(hazardM); d += d < 1000 ? 40 : d < 3000 ? 80 : 160) {
         const px = boat.x + sinC * d, pz = boat.z - cosC * d;
-        // Water not built yet reads as deep. Ask for it, and do not outrun it.
+        // Water not built yet reads as deep. Queue asynchronously without braking prematurely far offshore.
         const cov = terrain.coverageAt?.(px, pz);
-        if (d > 450) {
-          if (cov === 'pending') {
-            (terrain.ensureMockAt ?? terrain.ensureSectionAt)?.call(terrain, px, pz);
-            unbuiltM = d;
-            break;
-          }
-        } else if (cov === 'pending' || cov === 'mocked') {
+        if (cov === 'pending') {
           terrain.ensureSectionAt?.(px, pz);
-          if (cov === 'pending') {
+          if (d <= 2200 || !scan.complete || fwdCoastKm < 14) {
             unbuiltM = d;
             break;
           }
+          continue;
+        } else if (d <= 450 && cov === 'mocked') {
+          terrain.ensureSectionAt?.(px, pz);
         }
         for (const side of [0, 60, -60]) {
           let h = terrain.height(px + cosC * side, pz + sinC * side);
           let hitStructure = false;
           if (side === 0 && d <= 600 && terrain.region) {
-            const probeContact = probeHullBottomContact(null, boat, px, pz, terrain.region, (qx, qz) => terrain.height(qx, qz), { ports: portsList });
+            const probeContact = probeHullBottomContact(null, boat, px, pz, terrain.region, (qx, qz) => terrain.height(qx, qz), { ports: portsList, worldOffset: curWo });
             if (Number.isFinite(probeContact.worstBed)) h = Math.max(h, probeContact.worstBed);
             hitStructure = Boolean(probeContact.hitStructure);
           }
@@ -1707,7 +1776,9 @@ export function createVoyageController(cfg) {
         }
       }
       localWarpCap = warpCapForHazard(hazardM, ground);
-      unbuiltWarpCap = warpCapForHazard(unbuiltM + warpStandoffM(ground), ground);
+      unbuiltWarpCap = Number.isFinite(unbuiltM)
+        ? warpCapForHazard(unbuiltM + warpStandoffM(ground) + 1200, ground)
+        : 3600;
     }
 
     let mapCoastStop = false;
@@ -1716,13 +1787,13 @@ export function createVoyageController(cfg) {
       // rather than the 2.4 km/px zoom-6 DEM which blurs river mouths.
       voyage.warpCap = localWarpCap;
     } else if (approach.suppressLandHo || approach.landHoCalled) {
-      // Departing beyond the pack or player already acknowledged Land Ho: govern down when land lies ahead.
+      // Departing beyond the pack or player already acknowledged Land Ho: govern down only as land gets close ahead.
       const fwdTarget = scan.forwardNearest ?? (!scan.complete ? indexForward : null);
       const bowDiff = fwdTarget
         ? Math.abs((((fwdTarget.bearing - courseDeg + 540) % 360) - 180))
         : 180;
-      if (bowDiff <= (approach.suppressLandHo ? 22 : 45) && fwdCoastKm < 35 && !landAheadIn3D) {
-        voyage.warpCap = Math.max(1, Math.min(3600, ((fwdCoastKm - WARP_MAP_COAST_STOP_KM) * 1000) / (Math.max(0.8, ground) * 5)));
+      if (bowDiff <= (approach.suppressLandHo ? 22 : 45) && fwdCoastKm < 24 && !landAheadIn3D) {
+        voyage.warpCap = Math.max(1, Math.min(3600, ((fwdCoastKm - WARP_MAP_COAST_STOP_KM) * 1000) / (Math.max(0.8, ground) * 1.8)));
         mapCoastStop = fwdCoastKm <= WARP_MAP_COAST_STOP_KM;
       } else {
         voyage.warpCap = 3600;
@@ -1730,20 +1801,20 @@ export function createVoyageController(cfg) {
     } else if (!Number.isFinite(fwdCoastKm)) {
       voyage.warpCap = 3600;
     } else if (terrain && !isDepartureTerrain && terrainDistM > 18000) {
-      const distToVisualM = Math.max(0, Math.min(terrainDistM, fwdCoastKm * 1000) - 14000);
-      voyage.warpCap = Math.max(60, Math.min(1800, distToVisualM / (Math.max(1, ground) * 1.5)));
+      const distToVisualM = Math.max(0, Math.min(terrainDistM, fwdCoastKm * 1000) - 10000);
+      voyage.warpCap = Math.max(300, Math.min(3600, distToVisualM / (Math.max(1, ground) * 0.85)));
     } else {
       voyage.warpCap = approachWarpCap({
         coastKm: fwdCoastKm,
-        sightKm: Math.min(approach.sightKm, 18),
+        sightKm: Math.min(approach.sightKm, 16),
         groundSpeed: ground,
-        leadSeconds: 6,
+        leadSeconds: 2.5,
         stage: approach.stage,
         demComplete: scan.complete,
       });
     }
-    if (approach.spawning && fwdCoastKm < 60) {
-      voyage.warpCap = Math.min(voyage.warpCap, fwdCoastKm < 35 ? 1 : 30);
+    if (approach.spawning && fwdCoastKm < 36) {
+      voyage.warpCap = Math.min(voyage.warpCap, fwdCoastKm < 10 ? 1 : fwdCoastKm < 20 ? 120 : 600);
     }
     voyage.warpCap = Math.min(voyage.warpCap, localWarpCap, unbuiltWarpCap);
     // Neither the coastline nor the soundings round her have arrived: she does not run blind.
@@ -1757,13 +1828,13 @@ export function createVoyageController(cfg) {
     // The clock eases down over a second, which at full warp would be kilometres.
     if (voyage.rate > voyage.warpCap) voyage.rate = voyage.warpCap;
 
-    // Stream the coastal terrain before the land tops the horizon (never while departure suppression is active).
+    // Stream the coastal terrain well before land tops the horizon (never while departure suppression is active).
     const wantSpawn = Boolean(
       !approach.suppressLandHo &&
       spawnTerrain &&
       !approach.spawning &&
       !terrain &&
-      (forceCoast || approach.stage === 'preload' || approach.stage === 'sighting' || (fwdLand && fwdCoastKm < 95))
+      (forceCoast || approach.stage === 'preload' || approach.stage === 'sighting' || (fwdLand && fwdCoastKm < 110))
     );
     if (wantSpawn) {
       const landmark = forceCoast ?? fwdLand ?? scan.visible ?? scan.highest ?? scan.nearest ?? indexForward;
@@ -1789,20 +1860,9 @@ export function createVoyageController(cfg) {
             const baseZ = t.baseRegion?.z ?? t.region?.z ?? placement.z;
             approach.offset = { x: now.x - baseX, z: now.z - baseZ };
             t.setWorldOffset?.(approach.offset.x, approach.offset.z);
-            if (typeof t.commitWorldOffset === 'function') {
-              t.commitWorldOffset({
-                boat,
-                camera: cfg.getCamera?.() ?? null,
-                vessels: cfg.getVessels?.() ?? null,
-                marineLife: cfg.getMarineLife?.() ?? null,
-                dolphins: cfg.getDolphins?.() ?? null,
-                anchor: cfg.getAnchor?.() ?? null,
-                dockingBoarding: cfg.getDockingBoarding?.() ?? null,
-              });
-              approach.offset = { x: 0, z: 0 };
-              approach.committed = true;
-            } else {
-              approach.committed = false;
+            approach.committed = false;
+            if (voyage.rate <= 1.05) {
+              commitPendingWorldOffset(t);
             }
             const postBase = t.baseRegion ?? t.region;
             const postDistM = postBase
@@ -1878,15 +1938,16 @@ export function createVoyageController(cfg) {
           choices: landHoChoices(Boolean(night)),
           log: `Land sighted ${call}, bearing ${bearingWords}.`,
         }, 'deck');
+        commitPendingWorldOffset(terrain);
         showCallout(voyage.interrupt);
         emit('land-ho', sighted);
       } else {
-        const distToVisualM = Math.max(0, Math.min(terrainDistM, fwdCoastKm * 1000) - 14000);
-        // Mountains show from far beyond where the coast is built, so run on until it is in range.
+        const distToVisualM = Math.max(0, Math.min(terrainDistM, fwdCoastKm * 1000) - 10000);
+        // Mountains show from far beyond where the coast is built, so run briskly until it is in range.
         const toSpawnM = (fwdCoastKm - 95) * 1000;
         const closeCap = terrain
-          ? Math.max(60, Math.min(1800, distToVisualM / (Math.max(1, ground) * 1.5)))
-          : Math.max(30, Math.min(3600, toSpawnM / (Math.max(1, ground) * 6)));
+          ? Math.max(300, Math.min(3600, distToVisualM / (Math.max(1, ground) * 0.85)))
+          : Math.max(180, Math.min(3600, toSpawnM / (Math.max(1, ground) * 2.5)));
         voyage.warpCap = Math.min(voyage.warpCap, closeCap);
       }
     } else if (!sighted && fwdCoastKm > approach.sightKm + 30) {

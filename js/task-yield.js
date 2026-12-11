@@ -21,3 +21,14 @@ export function createTaskYieldBudget({budgetMs=8,now=()=>performance.now(),yiel
     return Promise.resolve(yieldTask()).then(()=>{deadline=now()+budgetMs;});
   };
 }
+// Wait until the next animation frame when visible in a browser so background streaming
+// cannot starve paint with back-to-back scheduler.yield()/MessageChannel slices.
+export function yieldAnimationFrame(){
+  if(typeof globalThis.requestAnimationFrame==='function'&&globalThis.document?.visibilityState!=='hidden'){
+    return new Promise((resolve)=>globalThis.requestAnimationFrame(()=>resolve()));
+  }
+  return yieldCooperativeTask();
+}
+export function createFrameYieldBudget({budgetMs=4.5,now=()=>performance.now()}={}){
+  return createTaskYieldBudget({budgetMs,now,yieldTask:yieldAnimationFrame});
+}

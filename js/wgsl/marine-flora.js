@@ -204,7 +204,7 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
   // Sample coastal wave exposure (shelter.x)
   var rawTransmit = 0.65;
   if (marineCfg.counts.z != 0u) {
-    let sh = textureSampleLevel(coastalShelter, coastalSamp, worldPos.xz / ${COASTAL_FIELD_SPAN_M}.0, 0.0);
+    let sh = textureSampleLevel(coastalShelter, coastalSamp, at / ${COASTAL_FIELD_SPAN_M}.0, 0.0);
     let offC = abs(worldPos.xz - marineCfg.region.xy);
     let inC = 1.0 - smoothstep(marineCfg.region.z - 600.0, marineCfg.region.z - 80.0, max(offC.x, offC.y));
     rawTransmit = mix(0.65, sh.x, inC);

@@ -25,7 +25,7 @@ struct SweUniform {
   coastalWin: vec4f,    // coastalCenterX, coastalCenterZ, coastalHalfSpan, fieldSpanM
   forcing: vec4f,       // dt, time, swellDirX, swellDirZ
   seaParams: vec4f,     // swellHs, swellK0, swellOmega, windSpeed
-  tide: vec4f,          // x=live sea level (m rel MSL), y/z/w reserved
+  tide: vec4f,          // x=live sea level (m rel MSL), yz=coastal worldOffset (m), w reserved
 };
 struct SweObstacle {
   posDir: vec4f,        // cx, cz, ux, uz (unit orientation)
@@ -112,7 +112,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (hasCoast) {
     let off = abs(p - sweU.coastalWin.xy);
     let inside = 1.0 - smoothstep(sweU.coastalWin.z - 220.0, sweU.coastalWin.z - 20.0, max(off.x, off.y));
-    let uv = p / max(sweU.coastalWin.w, 1.0);
+    let uv = (p - sweU.tide.yz) / max(sweU.coastalWin.w, 1.0);
     let sh = textureSampleLevel(coastalShelter, coastalSamp, uv, 0.0);
     var bed = mix(-40.0, sh.z, inside);
     if (hasDEM && inside > 0.05) {
@@ -615,7 +615,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let p = (vec2f(q) + 0.5 - vec2f(size) * 0.5) * dx + sweU.domain.xy;
     let offC = abs(p - sweU.coastalWin.xy);
     let inCoast = 1.0 - smoothstep(sweU.coastalWin.z - 220.0, sweU.coastalWin.z - 20.0, max(offC.x, offC.y));
-    let slSample = textureSampleLevel(coastalSlope, coastalSamp, p / max(sweU.coastalWin.w, 1.0), 0.0);
+    let slSample = textureSampleLevel(coastalSlope, coastalSamp, (p - sweU.tide.yz) / max(sweU.coastalWin.w, 1.0), 0.0);
     let gxCoarse = slSample.y * inCoast;
     let gzCoarse = slSample.z * inCoast;
     let gCoarse = length(vec2f(gxCoarse, gzCoarse));
