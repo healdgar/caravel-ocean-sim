@@ -68,6 +68,7 @@ import { createTerrain } from './terrain.js';
 import { COASTAL_WATER, coastalWaterComputeWGSL } from './wgsl/terrain.js';
 import { ISLAND, LANDFALL_VIEWS, SPANISH_MAIN_1550_REGIONS, HISTORICAL_COLONIAL_PORTS, findHistoricalColonialPort } from './terrain-model.js';
 import { createLandfallUI, LANDFALL_WEATHER, LANDFALL_SEA, coastalSeaForRegion, landfallCameraYaw, loadIndigenousSovereigntyFromStorage, getActiveIndigenousSovereigntyState, setActiveIndigenousSovereigntyState, serializeIndigenousSovereignty, restoreIndigenousSovereignty, applyIndigenousSupportAction } from './landfall.js';
+import { isFreeWarpAllowed, createWarpPanelUI, mountWarpBox, resolveWarpQuery, resolveWaterWarpTarget, buildWarpURL } from './warp.js';
 import { createVoyageController } from './voyage/voyage-controller.js';
 import { createChartDrawer } from './voyage/chart-drawer.js';
 import { islandCoordinates } from './terrain-model.js';
@@ -255,10 +256,11 @@ const hasFallbackLandfallCoords=!hasExplicitLatLon&&Number.isFinite(rawLat)&&Num
 const HAS_CUSTOM_COORDS=hasExplicitLatLon||hasFallbackLandfallCoords;
 const IS_HEADLESS_TEST=qs.has('w')||qs.has('h')||qs.has('shot')||Boolean(window.victoryCheck)||Boolean(window.check);
 const CASTLES_SCENARIO=qs.get('castles')==='1'||qs.get('mode')==='castles';
-const DEFAULT_LISBON_DOCK=!BROADSIDE_SCENARIO&&!CASTLES_SCENARIO&&!IS_HEADLESS_TEST&&qs.get('ocean')!=='1'&&!qs.has('landfall')&&!qs.has('region')&&!HAS_CUSTOM_COORDS&&!qs.has('cam')&&!qs.has('boatX')&&!qs.has('boatZ');
-const HAS_COASTAL_REGION=(qs.has('region')&&qs.get('region')!=='saba')||HAS_CUSTOM_COORDS||DEFAULT_LISBON_DOCK;
+const EXPLICIT_OCEAN=qs.get('ocean')==='1';
+const DEFAULT_LISBON_DOCK=!BROADSIDE_SCENARIO&&!CASTLES_SCENARIO&&!IS_HEADLESS_TEST&&!EXPLICIT_OCEAN&&!qs.has('landfall')&&!qs.has('region')&&!HAS_CUSTOM_COORDS&&!qs.has('cam')&&!qs.has('boatX')&&!qs.has('boatZ');
+const HAS_COASTAL_REGION=!EXPLICIT_OCEAN&&((qs.has('region')&&qs.get('region')!=='saba')||HAS_CUSTOM_COORDS||DEFAULT_LISBON_DOCK);
 const VALID_LAND_STAGES=new Set([...Object.keys(LANDFALL_VIEWS),'harbor','dock']);
-const LAND_STAGE=(qs.has('landfall')||HAS_COASTAL_REGION)?(VALID_LAND_STAGES.has(qs.get('landfall'))?qs.get('landfall'):DEFAULT_LISBON_DOCK?'dock':HAS_COASTAL_REGION?'coast':'approach'):null;
+const LAND_STAGE=EXPLICIT_OCEAN?null:(qs.has('landfall')||HAS_COASTAL_REGION)?(VALID_LAND_STAGES.has(qs.get('landfall'))?qs.get('landfall'):DEFAULT_LISBON_DOCK?'dock':HAS_COASTAL_REGION?'coast':'approach'):null;
 const LAND_WEATHER=Object.hasOwn(LANDFALL_WEATHER,qs.get('weather'))?qs.get('weather'):'clear';
 const DBG = Number(qs.get('dbg')) || 0;
 // Depth-first visibility avoids costly hidden-water shading; keep an A/B fallback.
@@ -1744,10 +1746,11 @@ async function main() {
   boat.heave=-boat.hydrodynamics.sinkage;
   if(BROADSIDE_SCENARIO)boat.surgeVelocity=boat.speed*KNOT_TO_MPS;
   if(terrain&&LAND_STAGE){
-    const start=terrain.safeStart({x:boat.x,z:boat.z,heading:boat.heading},boat);boat.x=start.x;boat.z=start.z;
     if(!qs.has('boatX')&&!qs.has('boatZ')&&!qs.has('cam')&&Number.isFinite(terrain.views?.[LAND_STAGE]?.heading)){
       boat.heading=terrain.views[LAND_STAGE].heading;
     }
+    const start=terrain.safeStart({x:boat.x,z:boat.z,heading:boat.heading},boat);boat.x=start.x;boat.z=start.z;
+    if(boat.enabled){cam.x=boat.x;cam.z=boat.z;}
     if(terrain.region&&!qs.has('astroLat')&&!qs.has('astroLon')){
       try{astronomy.set({latitude:terrain.region.latitude,longitude:terrain.region.longitude},boat);}catch{/* ignore */}
     }
@@ -2378,6 +2381,7 @@ async function main() {
     if (e.key === '?' && !e.repeat) { keyList.hidden = !keyList.hidden; e.preventDefault(); return; }
     if (voyageCtl?.onKey(e)) { e.preventDefault(); return; }
     if (e.code === 'KeyM' && !e.repeat && chartDrawer) { chartDrawer.toggle(); e.preventDefault(); return; }
+    if (e.code === 'KeyL' && !e.repeat && warpUI && freeWarpAllowed()) { warpUI.toggle(); e.preventDefault(); return; }
     if (e.code === 'KeyY' && !e.repeat && typeof triggerHailNearby === 'function') { triggerHailNearby(); e.preventDefault(); return; }
     if (e.code === 'KeyE' && !e.repeat && ashore.on && typeof triggerAshoreInteract === 'function') { triggerAshoreInteract(); e.preventDefault(); return; }
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code) || (boat.enabled && ['KeyA','KeyD','KeyW','KeyS','KeyQ','KeyE','KeyX'].includes(e.code))) e.preventDefault();
@@ -2976,9 +2980,11 @@ async function main() {
   // --------------------------------------------------------------------------------------
   // UI
   // --------------------------------------------------------------------------------------
+  const freeWarpAllowed = () => isFreeWarpAllowed({ search: qs });
+  let warpUI = null;
   const panel = document.getElementById('panel');
   function setPanelOpen(open) {
-    if(open){setPerformanceOpen(false);setCaptainOpen(false);landfallUI.close();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);}
+    if(open){setPerformanceOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);}
     panel.classList.toggle('hidden', !open);
     document.body.classList.toggle('sea-settings-open', open);
     seaSettingsButton.setAttribute('aria-expanded', String(open));
@@ -2998,7 +3004,7 @@ async function main() {
   collapseBoat.onclick = () => {setBoatOpen(false);shipSettingsButton.focus();};
   boatPanel.querySelector('.panel-header').append(collapseBoat);
   function setBoatOpen(open){
-    if(open){setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();setCameraOpen(false);setShareOpen(false);}
+    if(open){setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();setCameraOpen(false);setShareOpen(false);}
     boatPanel.hidden=!open;shipSettingsButton.setAttribute('aria-expanded',String(open));document.body.classList.toggle('ship-settings-open',open);
     if(open)collapseBoat.focus({preventScroll:true});
   }
@@ -3079,7 +3085,7 @@ async function main() {
   cameraClose.onclick=()=>{setCameraOpen(false);cameraButton.focus();};cameraPanel.querySelector('.panel-header').append(cameraClose);
   panel.before(cameraPanel);
   function setCameraOpen(open){
-    if(open){setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();setBoatOpen(false);setShareOpen(false);}
+    if(open){setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setShareOpen(false);}
     cameraPanel.hidden=!open;cameraButton.setAttribute('aria-expanded',String(open));document.body.classList.toggle('camera-open',open);
     if(open)cameraClose.focus({preventScroll:true});
   }
@@ -3137,7 +3143,7 @@ async function main() {
   captainHide.onclick=()=>{setCaptainOpen(false);captainButton.focus();};captainPanel.querySelector('.panel-header').append(captainHide);
   function setCaptainOpen(open){
     captainPanel.hidden=!open;document.body.classList.toggle('captain-open',open);captainButton.setAttribute('aria-expanded',String(open));
-    if(open){setPerformanceOpen(false);setPanelOpen(false);landfallUI.close();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);if(document.pointerLockElement)document.exitPointerLock();captainHide.focus({preventScroll:true});}
+    if(open){setPerformanceOpen(false);setPanelOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);if(document.pointerLockElement)document.exitPointerLock();captainHide.focus({preventScroll:true});}
   }
   captainButton.onclick=()=>setCaptainOpen(captainPanel.hidden);
   addEventListener('keydown',e=>{if(e.key==='Escape'&&!captainPanel.hidden)captainHide.click();});
@@ -3555,7 +3561,7 @@ async function main() {
   } catch {}
   shareButton.onclick = async () => {
     const url = createShareLink(location.href, P, boat, cameraMode, buildShareCameraPayload());
-    setPanelOpen(false);setBoatOpen(false);setCaptainOpen(false);setCameraOpen(false);landfallUI.close();
+    setPanelOpen(false);setBoatOpen(false);setCaptainOpen(false);setCameraOpen(false);landfallUI.close();warpUI?.close?.();
     setShareOpen(true); shareInput.value = url;
     // Also leave a shareable address in the browser if clipboard access is unavailable.
     try { history.replaceState(null, '', url); lastUrlSyncMs = performance.now(); } catch { /* standalone file */ }
@@ -3605,8 +3611,21 @@ async function main() {
       envFull=true;
     }
   });
+  const shouldProtectSavedCareerForWarp = () => Boolean(careerStore.has());
   const landfallUI=createLandfallUI({dock:cameraDock,active:!!terrain,stage:LAND_STAGE,weather:LAND_WEATHER,region:terrain?.region??undefined,
     discovery:terrain?.discovery??null,onUpgradeApplied:()=>{envFull=true;},
+    isWarpAllowed:freeWarpAllowed,
+    mountWarp:(slot,opts)=>mountWarpBox(slot,{
+      ...opts,
+      isAllowed:freeWarpAllowed,
+      shouldProtectSavedCareer:shouldProtectSavedCareerForWarp,
+    }),
+    onWarpCoords:async (lat,lon,{stage:s,weather:w,year:y})=>{
+      if(!freeWarpAllowed())return;
+      const resolved=await resolveWaterWarpTarget({latitude:lat,longitude:lon,kind:'coord'});
+      const url=buildWarpURL(location.href,resolved,{stage:s||'coast',weather:w||LAND_WEATHER,year:y,protectSavedCareer:shouldProtectSavedCareerForWarp()});
+      location.assign(url.href);
+    },
     onIndigenousAction:res=>{
       sceneAudio.event?.({
         type:'indigenous-voice',
@@ -3627,9 +3646,44 @@ async function main() {
       updateCrewUI();
       syncBrowserUrlState(performance.now(),true);
     },
-    onOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);},
+    onOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);warpUI?.close?.();},
     getPosition:()=>boat,onWeather:settings=>{Object.assign(P,settings);setSkyByHand(true);if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}for(const k of ['sunElev','sunAzim']){const m=landfallMirrorSliders[k];if(m&&P[k]!==undefined){m.input.value=String(P[k]);m.output.textContent=String(P[k]);}}needSpectrum=true;envFull=true;}});
   controlIcon(cameraDock.querySelector('#landfall-button'),'map','Landfall');
+  warpUI=createWarpPanelUI({
+    dock:cameraDock,
+    beforeEl:cameraDock.querySelector('#landfall-button'),
+    iconFn:controlIcon,
+    isAllowed:freeWarpAllowed,
+    getCurrentGeo:()=>{
+      if(terrain?.region){
+        const c=islandCoordinates(boat.x,boat.z,terrain.region);
+        return {latitude:c.latitude,longitude:c.longitude,name:terrain.region.name};
+      }
+      const o=astronomy.state?.observer;
+      return {
+        latitude:o?.latitude??astronomy.anchor.latitude,
+        longitude:o?.longitude??astronomy.anchor.longitude,
+        name:qs.get('regionName')||'Open Ocean',
+      };
+    },
+    getYear:()=>terrain?.region?.year,
+    getWeather:()=>LAND_WEATHER,
+    getStage:()=>LAND_STAGE==='dock'?'coast':(LAND_STAGE||'coast'),
+    shouldProtectSavedCareer:shouldProtectSavedCareerForWarp,
+    onOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);landfallUI.close();},
+  });
+  window.oceanWarp=async (query,opts={})=>{
+    if(!freeWarpAllowed())throw new Error('Free warp is locked while this game is active.');
+    const resolved=await resolveWarpQuery(query,{year:opts.year??terrain?.region?.year});
+    const url=buildWarpURL(location.href,resolved,{
+      stage:opts.stage||'coast',
+      weather:opts.weather||LAND_WEATHER,
+      year:opts.year??terrain?.region?.year,
+      protectSavedCareer:shouldProtectSavedCareerForWarp(),
+    });
+    if(!opts.dryRun)location.assign(url.href);
+    return {resolved,url:url.href};
+  };
   cameraDock.append(seaSettingsButton,shipSettingsButton,shareButton);
   // ---------------------------------------------------------------- Chart Course voyage
   {
@@ -3793,7 +3847,7 @@ async function main() {
     };
     voyageCtl=createVoyageController({
       boat,P,astronomy,hudParent:document.body,dock:cameraDock,storage:careerStore.voyageStorage,
-      onHudOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);},
+      onHudOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);},
       onCallout:()=>{if(chartDrawer?.isOpen)chartDrawer.close();},
       getTerrain:()=>terrain,
       getCamera:()=>cam,
@@ -4103,6 +4157,11 @@ async function main() {
         if(!qs.has('astroDate')&&Number.isFinite(v.dateMs)&&v.true){
           try{
             astronomy.set({date:new Date(v.dateMs).toISOString(),latitude:v.true.lat,longitude:v.true.lon},boat);
+            boat.astronomy=astronomy.state;
+          }catch{/* ignore */}
+        }else if(!terrain&&Number.isFinite(qLat)&&Number.isFinite(qLon)&&!qs.has('astroLat')&&!qs.has('astroLon')){
+          try{
+            astronomy.set({latitude:qLat,longitude:qLon},boat);
             boat.astronomy=astronomy.state;
           }catch{/* ignore */}
         }
@@ -4871,7 +4930,7 @@ async function main() {
   performanceClose.onclick=()=>{setPerformanceOpen(false);performanceButton.focus();};performancePanel.querySelector('.panel-header').append(performanceClose);
   performanceButton.onclick=()=>{
     const open=performancePanel.hidden;
-    if(open){setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);landfallUI.close();if(document.pointerLockElement)document.exitPointerLock();}
+    if(open){setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);landfallUI.close();warpUI?.close?.();if(document.pointerLockElement)document.exitPointerLock();}
     setPerformanceOpen(open);
   };
   pauseButton=controlIcon(document.createElement('button'),simPaused?'play':'pause','Pause simulation');
@@ -4889,6 +4948,7 @@ async function main() {
     if(!panel.classList.contains('hidden'))hideSea.click();
     if(!sharePanel.hidden)closeShare.click();
     if(!performancePanel.hidden)performanceClose.click();
+    if(warpUI?.isOpen?.())warpUI.close();
   });
   // Keep controls in the visible viewport, including browser bars and keyboards.
   const layoutControls=()=>{
@@ -4919,7 +4979,7 @@ async function main() {
     ship:[['Drag  ↑ ↓ ← →','Orbit the ship'],['Shift-drag','Pan'],['Wheel','Zoom'],['B','Go aboard']],
     free:[['Drag  ↑ ↓ ← →','Look about'],['W A S D','Fly'],['Space  E','Up'],['Q  C','Down'],['Wheel','Flying speed'],['Hold F','Fire the cannon'],['B','Go aboard']],
   };
-  const SHIP_KEYS=[['[  ]','Alter course a point (with Shift, a degree)'],['K','Keep her so: the helmsman holds this heading'],['T','Tack'],['N','Take celestial sight (Polaris / noon Sun)'],['Y','Hail nearby passing ship'],[',  .','Slower, faster time'],['P','Pause'],['M','Chart'],['H','Sea settings'],['Enter','Answer a hail with its first choice'],['Esc','Close a panel'],['?','This list']];
+  const SHIP_KEYS=[['[  ]','Alter course a point (with Shift, a degree)'],['K','Keep her so: the helmsman holds this heading'],['T','Tack'],['N','Take celestial sight (Polaris / noon Sun)'],['Y','Hail nearby passing ship'],[',  .','Slower, faster time'],['P','Pause'],['M','Chart'],['L','Warp to place or coordinates'],['H','Sea settings'],['Enter','Answer a hail with its first choice'],['Esc','Close a panel'],['?','This list']];
   const GUN_KEYS=[['F','Ready the battery, then fire it']];
   const REHEARSAL_KEYS=[['Shift+F','Fire at once, skipping the drill'],['G','The other ship fires back']];
   const updateHelp = (flashHint=false) => {

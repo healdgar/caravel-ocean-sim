@@ -7,6 +7,7 @@ const CONTROL_ICONS = {
   camera:'<rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="4"/><path d="m8 6 1-3h6l1 3"/>',
   captain:'<path d="M4 9c0-6 16-6 16 0l-2 5H6Z"/><path d="M6 14v3c3 3 9 3 12 0v-3M9 10h6"/>',
   map:'<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2ZM9 3v16M15 5v16"/>',
+  warp:'<path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Z"/><circle cx="12" cy="11" r="2.2"/>',
   chart:'<path d="M12 3.5V6M12 6 6.5 20.5M12 6l5.5 14.5M8.6 15h6.8"/><circle cx="12" cy="6" r="1.5"/>',
   voyage:'<path d="M6.5 3h11M6.5 21h11M8 3v3.5c0 2.5 8 3 8 5.5s-8 3-8 5.5V21M16 3v3.5c0 2.5-8 3-8 5.5s8 3 8 5.5V21"/>',
   weather:'<path d="M7 16a4 4 0 1 1 1-8 5 5 0 0 1 9 1 3.5 3.5 0 1 1 1 7ZM8 19l-1 2M13 19l-1 2M18 19l-1 2"/>',

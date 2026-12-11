@@ -6394,23 +6394,29 @@ async function loadCoastlineRingsForSnap(fetchFn) {
 export function snapCoordinateToCoastlineRings(lat, lon, rings, maxDeg = 3.5) {
   if (!Array.isArray(rings) || rings.length === 0) return null;
   const cosLat = Math.max(0.1, Math.cos(lat * COASTAL_DEG_TO_RAD));
+  const useGlobalMetric = !Number.isFinite(maxDeg) || maxDeg > 10;
   let bestLat = lat, bestLon = lon, bestScore = Infinity;
   for (const ring of rings) {
     if (!Array.isArray(ring) || ring.length < 2) continue;
     for (let i = 0; i < ring.length - 1; i++) {
       const [x0, y0] = ring[i];
       const [x1, y1] = ring[i + 1];
+      if (Math.abs(x1 - x0) > 180) continue; // skip antimeridian wrap segment
       const dx = x1 - x0, dy = y1 - y0;
       const lenSq = dx * dx + dy * dy;
-      const t = lenSq > 1e-12 ? Math.max(0, Math.min(1, ((lon - x0) * dx + (lat - y0) * dy) / lenSq)) : 0;
+      const refLon = lon + ((((x0 - lon) + 540) % 360) - 180) - (x0 - lon);
+      const t = lenSq > 1e-12 ? Math.max(0, Math.min(1, ((refLon - x0) * dx + (lat - y0) * dy) / lenSq)) : 0;
       const px = x0 + t * dx;
       const py = y0 + t * dy;
-      const dLon = (px - lon) * cosLat;
+      const rawDLon = ((((px - lon) + 540) % 360) - 180);
+      const midCos = useGlobalMetric ? Math.max(0.1, Math.cos(((lat + py) * 0.5) * COASTAL_DEG_TO_RAD)) : cosLat;
+      const dLon = rawDLon * midCos;
       const dLat = py - lat;
       const degDist = Math.hypot(dLon, dLat);
       if (degDist > maxDeg) continue;
-      // Weight latitude 2.4x so inland clicks on a peninsula snap East/West to the coast at the same latitude
-      const score = Math.hypot(dLon, dLat * 2.4);
+      // Local clicks weight latitude 2.4x so peninsula clicks snap East/West at the same latitude;
+      // global inland snaps (maxDeg > 10) use true isotropic distance to the nearest ocean coast.
+      const score = useGlobalMetric ? degDist : Math.hypot(dLon, dLat * 2.4);
       if (score < bestScore) {
         bestScore = score;
         bestLat = Number(py.toFixed(4));
@@ -6463,18 +6469,18 @@ export async function findNearestCoastlineInRealDEM(lat, lon, fetchFn = null, _t
     }
     const cx = (fx - tx0) * 256;
     const cy = (fy - ty0) * 256;
-    let bestPx = -1, bestPy = -1, bestScore = Infinity;
+    let bestPx = -1, bestPy = -1, bestScore = Infinity, bestWaterDx = 0, bestWaterDy = 0;
     for (let py = 4; py < h - 4; py++) {
       for (let px = 4; px < w - 4; px++) {
         const e = elev[py * w + px];
         if (e <= 0.35 || e > 250) continue;
         // Require adjacent sea-level water (<= 0.05m) AND open water 3 pixels (~1.6km) further in that direction
-        const hasWater =
-          (elev[py * w + (px - 1)] <= 0.05 && elev[py * w + (px - 3)] <= 0.0) ||
-          (elev[py * w + (px + 1)] <= 0.05 && elev[py * w + (px + 3)] <= 0.0) ||
-          (elev[(py - 1) * w + px] <= 0.05 && elev[(py - 3) * w + px] <= 0.0) ||
-          (elev[(py + 1) * w + px] <= 0.05 && elev[(py + 3) * w + px] <= 0.0);
-        if (!hasWater) continue;
+        let wdx = 0, wdy = 0;
+        if (elev[py * w + (px - 1)] <= 0.05 && elev[py * w + (px - 3)] <= 0.0) wdx -= 1;
+        if (elev[py * w + (px + 1)] <= 0.05 && elev[py * w + (px + 3)] <= 0.0) wdx += 1;
+        if (elev[(py - 1) * w + px] <= 0.05 && elev[(py - 3) * w + px] <= 0.0) wdy -= 1;
+        if (elev[(py + 1) * w + px] <= 0.05 && elev[(py + 3) * w + px] <= 0.0) wdy += 1;
+        if (wdx === 0 && wdy === 0) continue;
         const dx = px - cx;
         const dy = (py - cy) * 2.0; // Prefer East/West coast snap at the same latitude
         const score = dx * dx + dy * dy;
@@ -6482,6 +6488,8 @@ export async function findNearestCoastlineInRealDEM(lat, lon, fetchFn = null, _t
           bestScore = score;
           bestPx = px;
           bestPy = py;
+          bestWaterDx = wdx;
+          bestWaterDy = wdy;
         }
       }
     }
@@ -6491,7 +6499,15 @@ export async function findNearestCoastlineInRealDEM(lat, lon, fetchFn = null, _t
       const outLon = (outTileX / nTiles) * 360 - 180;
       const nMerc = Math.PI - (2 * Math.PI * outTileY) / nTiles;
       const outLat = Math.atan(0.5 * (Math.exp(nMerc) - Math.exp(-nMerc))) * COASTAL_RAD_TO_DEG;
-      return { latitude: Number(outLat.toFixed(4)), longitude: Number(outLon.toFixed(4)) };
+      const shoreBearing =
+        bestWaterDx !== 0 || bestWaterDy !== 0
+          ? Math.round(((Math.atan2(-bestWaterDx, bestWaterDy) * COASTAL_RAD_TO_DEG) % 360 + 360) % 360)
+          : undefined;
+      return {
+        latitude: Number(outLat.toFixed(4)),
+        longitude: Number(outLon.toFixed(4)),
+        ...(shoreBearing !== undefined ? { shoreBearing } : {}),
+      };
     }
     // If user typed a positive longitude (e.g. 81.312 instead of -81.312 for 81.312°W) that landed in landlocked Eurasia, try -lon!
     if (!_triedWest && lon > 30 && lon < 130 && lat > 5 && lat < 50) {
@@ -7261,10 +7277,14 @@ export async function upgradeProceduralPackWithRealDEM(
     // Ground that holds its river is its river port's, and stays where its city is.
     if (!isNeighborSection && !river && (landRatio < 0.02 || landRatio > 0.94) && !_snapAttempted && !fetchTile && typeof fetch === 'function') {
       for (const item of satLoaded) item?.bmp?.close?.();
-      let snapped = await findNearestCoastlineInRealDEM(region.latitude, region.longitude, fetch);
+      let snapped = await findNearestCoastlineInRealDEM(region.latitude, region.longitude, fetch, true);
       if (!snapped) {
         const rings = await loadCoastlineRingsForSnap(fetch);
-        snapped = snapCoordinateToCoastlineRings(region.latitude, region.longitude, rings, 3.5);
+        snapped = snapCoordinateToCoastlineRings(region.latitude, region.longitude, rings, landRatio > 0.94 ? Infinity : 3.5);
+        if (snapped && landRatio > 0.94) {
+          const refined = await findNearestCoastlineInRealDEM(snapped.latitude, snapped.longitude, fetch, true);
+          if (refined) snapped = refined;
+        }
       }
       if (snapped && (Math.abs(snapped.latitude - region.latitude) > 1e-3 || Math.abs(snapped.longitude - region.longitude) > 1e-3)) {
         pack.region = resolveGlobalCoastalRegion({

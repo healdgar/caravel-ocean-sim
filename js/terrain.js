@@ -1203,7 +1203,11 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       latitude:targetLat,
       longitude:targetLon,
       year:resolvedYear,
-      ...(Number.isFinite(explicitObj?.shoreBearing)?{shoreBearing:Number(explicitObj.shoreBearing)}:{}),
+      ...(Number.isFinite(explicitObj?.shoreBearing)
+        ? { shoreBearing: Number(explicitObj.shoreBearing) }
+        : (!ignoreSearchLocation && search.has('shoreBearing') && Number.isFinite(Number(search.get('shoreBearing')))
+          ? { shoreBearing: Number(search.get('shoreBearing')) }
+          : {})),
       ...(placedX!==undefined?{x:placedX}:{}),
       ...(placedZ!==undefined?{z:placedZ}:{}),
     };

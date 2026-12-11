@@ -25,7 +25,7 @@ export const TIDE_CONSTITUENTS = Object.freeze([
 // Curated global harmonic station anchors:
 // [name, lat, lon, radiusKm, [M2a, M2g, S2a, S2g, N2a, N2g, K2a, K2g, K1a, K1g, O1a, O1g]]
 // Amplitudes in metres (relative to MSL); phases G in degrees Greenwich epoch (UTC).
-const TIDE_STATIONS = [
+export const TIDE_STATIONS = [
   // --- Bay of Fundy & Gulf of Maine (North America's highest tides -> Downeast rocky headlands) ---
   ['Burntcoat Head (Minas Basin)', 45.31, -63.80, 95, [5.48, 86, 0.86, 132, 1.06, 58, 0.24, 130, 0.16, 148, 0.12, 128]],
   ['Saint John (Bay of Fundy)', 45.26, -66.06, 125, [3.04, 83, 0.50, 123, 0.62, 56, 0.14, 121, 0.15, 138, 0.11, 118]],

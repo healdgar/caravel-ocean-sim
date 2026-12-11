@@ -376,7 +376,7 @@ export function scenarioStageURL(href, scenarioOrId, fallbackStage = 'coast', fa
   return url;
 }
 
-export function createLandfallUI({dock,active,stage,weather,region=ISLAND,discovery=null,onUpgradeApplied=null,onIndigenousAction=null,onWeather,onOpen,getPosition}){
+export function createLandfallUI({dock,active,stage,weather,region=ISLAND,discovery=null,onUpgradeApplied=null,onIndigenousAction=null,onWeather,onOpen,getPosition,mountWarp=null,onWarpCoords=null,isWarpAllowed=null}){
   const button=document.createElement('button');button.textContent='Landfall';button.id='landfall-button';
   button.setAttribute('aria-controls','landfall-panel');button.setAttribute('aria-expanded','false');
   const panel=document.createElement('section');panel.id='landfall-panel';panel.hidden=true;
@@ -401,6 +401,7 @@ export function createLandfallUI({dock,active,stage,weather,region=ISLAND,discov
     <div id="landfall-discovery-card" hidden></div>
     <div id="landfall-indigenous-sovereignty" hidden></div>
     <div class="landfall-destinations" style="display:grid;gap:6px;margin:8px 0">
+      <div class="landfall-warp-group" id="landfall-warp-group" hidden><span>Warp to Place or Coordinates (on water)</span><div id="landfall-warp-slot"></div></div>
       <label style="display:grid;gap:4px"><span>Scenario / Region / Colonial Port (1492–1689)</span><select id="landfall-region" aria-label="Coastal region"></select></label>
       <div style="display:grid;grid-template-columns:1fr 92px;gap:6px;align-items:end">
         <label style="display:grid;gap:2px"><span>Historical Era</span><select id="landfall-era" aria-label="Historical era"></select></label>
@@ -536,10 +537,42 @@ export function createLandfallUI({dock,active,stage,weather,region=ISLAND,discov
   panel.querySelector('#landfall-goto').onclick=()=>{
     const lat=Number(latInput.value),lon=Number(lonInput.value);
     if(!Number.isFinite(lat)||!Number.isFinite(lon))return;
+    if(typeof onWarpCoords==='function'){
+      onWarpCoords(lat,lon,{stage:stage||'coast',weather,year:getSelectedYear()});
+      return;
+    }
     location.assign(coastalRegionStageURL(location.href,{latitude:lat,longitude:lon},stage||'coast',weather,getSelectedYear()).href);
   };
+  let landfallWarpBox=null;
+  if(typeof mountWarp==='function'){
+    const warpGroup=panel.querySelector('#landfall-warp-group');
+    const warpSlot=panel.querySelector('#landfall-warp-slot');
+    if(warpGroup&&warpSlot){
+      warpGroup.hidden=false;
+      landfallWarpBox=mountWarp(warpSlot,{
+        idPrefix:'landfall-warp',
+        getYear:()=>getSelectedYear(),
+        getWeather:()=>weather,
+        getStage:()=>stage==='dock'?'coast':(stage||'coast'),
+        onCoordinatePreview:(lat,lon)=>{
+          latInput.value=Number(lat).toFixed(3);
+          lonInput.value=Number(lon).toFixed(3);
+        },
+      });
+    }
+  }
+  const syncLandfallWarpLock=()=>{
+    if(typeof isWarpAllowed!=='function')return;
+    const allowed=Boolean(isWarpAllowed());
+    latInput.disabled=!allowed;
+    lonInput.disabled=!allowed;
+    const gotoBtn=panel.querySelector('#landfall-goto');
+    if(gotoBtn)gotoBtn.disabled=!allowed;
+    landfallWarpBox?.refreshLockState?.();
+  };
+  syncLandfallWarpLock();
   const setOpen=open=>{panel.hidden=!open;button.setAttribute('aria-expanded',String(open));document.body.classList.toggle('landfall-open',open);
-    if(open){onOpen();if(document.pointerLockElement)document.exitPointerLock();panel.querySelector('.panel-header button').focus({preventScroll:true});}};
+    if(open){onOpen();syncLandfallWarpLock();if(document.pointerLockElement)document.exitPointerLock();(landfallWarpBox?.input&&!landfallWarpBox.input.disabled?landfallWarpBox.input:panel.querySelector('.panel-header button')).focus({preventScroll:true});}};
   button.onclick=()=>setOpen(panel.hidden);panel.querySelector('.panel-header button').onclick=()=>setOpen(false);
   addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){setOpen(false);button.focus();}});
   const stageButtons=[
