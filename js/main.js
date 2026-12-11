@@ -861,7 +861,7 @@ async function main() {
     // (js/vessel-continuum.js), which reads her posed vertices and her own copy of the assembly. Its buffers are named
     // for her model and row ('<model> vessel <id> continuum draws'), so a frame's indirect draws say which ship they are.
     const continuum=createVesselContinuum({device,programs:render.programs,body:render.body,asset,pose,frame:frameUBO,shadows,
-      identity:index+1,samples:MSAA,label:`${asset.model.id} vessel ${spec.id}`});
+      holesUBO,vertexBuffer,identity:index+1,samples:MSAA,label:`${asset.model.id} vessel ${spec.id}`});
     shadows.castWith((pass,cloth)=>continuum.cast(pass,cloth));
     vessels.push({...spec,boat:null,asset,render,hullUBO,holesUBO,hullData,mesh,vertexBuffer,pose,wetness,wetnessConnected:false,shadows,crew,interaction,
       rowingWater,continuum,ownGroups:new Map(),recoilMap});

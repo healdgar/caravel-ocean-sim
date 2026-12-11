@@ -14,6 +14,7 @@ import { requestContinuumPrograms, requestContinuumView, requestContinuumCapture
 import { SHIP_CONTINUUM_MATERIAL, loadShipContinuum, shipContinuumTurn } from './ship-continuum.js';
 import { SHIP_RIDER_HEADER } from './wgsl/ship-kinds.js';
 import { CANVAS_OPTICS } from './wgsl/vessel.js';
+import { HULL_HOLE_LIMIT, HULL_CRATER_LIMIT, NOISE_WGSL } from './wgsl/common.js';
 import { vesselShadingWGSL, vesselFarPreludeWGSL } from './wgsl/caravel.js';
 import { withNeuralPbrVessel } from './wgsl/neural-pbr.js';
 import { VESSEL_COLOURS_MATERIAL } from './wgsl/ship-colours.js';
@@ -29,7 +30,7 @@ const vesselContinuumPrelude = (capture, damaged = true) => () => {
     + `@group(0) @binding(${VESSEL_CONTINUUM_ASSEMBLY}) var<storage,read> vesselAssembly:array<f32>;\n`);
 };
 
-const vesselContinuumWGSL = (damaged = true, fnName = 'vesselContinuum') => () => /* wgsl */`
+const vesselContinuumWGSL = (damaged = true, fnName = 'vesselContinuum', capture = false) => () => /* wgsl */`
 fn vesselAir(colour:vec3f,world:vec3f)->vec3f { return continuumAir(colour,world); }
 // What a corner hands her fragments. A cluster corner is a vertex of her assembly as she now is (her rest place, normal,
 // material, UV and wetness) or a line vertex of her detail layer as her pose pass laid it; her colours' cloth wears the
@@ -69,7 +70,7 @@ fn vesselContinuumBoat(v:ContinuumVarying)->BoatVertex {
   b.normalLocal=v.normalLocal;b.uv=v.uv;b.wet=v.wet;b.damage=v.damage;
   return b;
 }
-// Her far body and splat, lit by their own colour as her timber is lit. A splat faces the eye however it is wound.
+${capture ? `// Her far body and splat, lit by their own colour as her timber is lit. A splat faces the eye however it is wound.
 // Her coarse far body already carries baked directional occlusion and backlit sail transmission in v.optics; do not
 // self-shadow it against its own voxelized solidShadow map (matching trade-vessels.js tvFarShade).
 fn vesselContinuumFarShade(v:ContinuumVarying,front:bool)->vec4f {
@@ -90,18 +91,95 @@ fn vesselContinuumFarShade(v:ContinuumVarying,front:bool)->vec4f {
   if(F.screen.x< -1.0){col+=vesselShadow(v.world,n);}
   return vec4f(continuumAir(col,v.world),1.0);
 }
-// Both shades in uniform control flow (her timber's takes derivatives), the one drawn chosen. Under water the capture
-// keeps her samples by her mask as her view does (js/wgsl/continuum-cut.js), so her holes read from below as above.
+` : ''}// Cluster shading (main view splits lists 2..3 into viewFar so damaged clusters never carry far-body register weight;
+// underwater capture keeps far-body fallback in one pass).
 fn ${fnName}Shade(v:ContinuumVarying,front:bool)->vec4f {
   let near=vesselShade(vesselContinuumBoat(v),front);
-  ${damaged ? 'if(v.coverage.x==CONTINUUM_CLUSTER_ENTRY){return near;}\n  return vesselContinuumFarShade(v,front);' : 'if(F.screen.x< -1.0){return near+vec4f(hullDamage.scale.xxx,0.0);}\n  return near;'}
+  ${capture ? 'if(v.coverage.x==CONTINUUM_CLUSTER_ENTRY){return near;}\n  return vesselContinuumFarShade(v,front);' : (damaged ? 'return near;' : 'if(F.screen.x< -1.0){return near+vec4f(hullDamage.scale.xxx,0.0);}\n  return near;')}
 }
 ${damaged ? `// The samples a holed vessel's clusters keep: none where shot has holed her timber, parted her rope or torn her canvas.
 fn ${fnName}Mask(v:ContinuumVarying,front:bool)->u32 {
-  let holed=(v.coverage.x==CONTINUUM_CLUSTER_ENTRY)&&continuumFlagged(continuumRecords[0u],CONTINUUM_DAMAGED);
-  return select(0xffffffffu,select(0u,0xffffffffu,vesselSurvives(vesselContinuumBoat(v))),holed);
+  if(v.coverage.x!=CONTINUUM_CLUSTER_ENTRY||!continuumFlagged(continuumRecords[0u],CONTINUUM_DAMAGED)){return 0xffffffffu;}
+  return select(0u,0xffffffffu,vesselSurvives(vesselContinuumBoat(v)));
 }` : ''}
 `;
+
+// In-pass TBDR masked visibility prepass for damaged ships (AGENTS.md rule 2): runs only lightweight hole/rope/tear
+// survival tests (zero textures, zero lighting) with writeMask: 0 so vesselShade executes at depthCompare: 'equal'
+// with zero @builtin(sample_mask) and full hardware Early-Z/HSR.
+const VESSEL_CONTINUUM_VISIBILITY_MASK = Object.freeze({
+  prelude: () => NOISE_WGSL + /* wgsl */`
+struct VesselVisCrater { at:vec3f, packed:u32 };
+struct VesselVisDamage { scale:vec4f, level:vec4f, holes:array<vec4f,${HULL_HOLE_LIMIT}>, flows:array<vec4f,${HULL_HOLE_LIMIT}>, craters:array<VesselVisCrater,${HULL_CRATER_LIMIT}> };
+@group(2) @binding(0) var<uniform> vesselVisDamage:VesselVisDamage;
+@group(2) @binding(1) var<storage,read> vesselVisAssembly:array<f32>;
+`,
+  own: true,
+  varyings: [['local', 'vec3f'], ['uv', 'vec2f'], ['damage', 'f32'], ['material', 'u32', true]],
+  wgsl: () => /* wgsl */`
+fn vesselContinuumVisibilityVarying(s:ContinuumSurface,v:ptr<function,ContinuumVisibilityVarying>) {
+  (*v).local=vec3f(0.0);(*v).uv=vec2f(0.5);(*v).damage=0.0;(*v).material=0u;
+  if(s.what!=CONTINUUM_CLUSTER_ENTRY||s.vertex==CONTINUUM_NO_VERTEX){return;}
+  let data=continuumKindData(s.record);
+  let head=continuumPoses[data];
+  let word=shipRiderWord(s.vertex);
+  if((word&SHIP_RIDER_LINE)!=0u){
+    let at=u32(head.z)+(word&0x3fffffffu)*3u;
+    let r0=continuumPoses[at];let r1=continuumPoses[at+1u];let r2=continuumPoses[at+2u];
+    (*v).local=r0.xyz;(*v).uv=vec2f(r0.w,r1.w);(*v).material=u32(max(r2.x,0.0));
+    return;
+  }
+  let o=word*9u;
+  (*v).local=vec3f(vesselVisAssembly[o],vesselVisAssembly[o+1u],vesselVisAssembly[o+2u]);
+  let n=vec3f(vesselVisAssembly[o+3u],vesselVisAssembly[o+4u],vesselVisAssembly[o+5u]);
+  (*v).uv=vec2f(vesselVisAssembly[o+7u],vesselVisAssembly[o+8u]);
+  var material=u32(max(vesselVisAssembly[o+6u],0.0));
+  let colours=continuumPoses[u32(head.x)+word*u32(head.y)].w;
+  if(colours>0.5){material=${VESSEL_COLOURS_MATERIAL}u+u32(round(colours));}
+  (*v).material=material;
+  (*v).damage=max(s.wear,shipDamageOf(n));
+}
+fn vesselVisWood(m:u32)->bool {
+  return m==0u||m==1u||m==5u||m==6u||m==7u||m==10u||m==14u||m==15u||m==16u||m==17u||m==18u||m==20u||m==21u||m==23u||m==24u||m==26u;
+}
+fn vesselVisInHole(p:vec3f)->bool {
+  let count=min(u32(vesselVisDamage.scale.w),${HULL_HOLE_LIMIT}u);
+  if(count==0u){return false;}
+  let metres=p*vesselVisDamage.scale.xyz;
+  for(var i=0u;i<count;i++){
+    let hole=vesselVisDamage.holes[i];
+    let d=metres-hole.xyz;
+    if(abs(d.x)>1.2){continue;}
+    let distance=length(d.yz*vec2f(1.0,.82));
+    if(distance>hole.w*1.8+.08){continue;}
+    let around=d.yz/max(length(d.yz),.0001);
+    let ragged=.84+.55*gnoise(around*1.7+hole.xz*9.0)+.2*gnoise(vec2f(metres.z*22.0,metres.y*48.0));
+    if(distance<hole.w*ragged){return true;}
+  }
+  return false;
+}
+fn vesselVisCanvasTorn(uv:vec2f,p:vec3f,material:u32,damage:f32)->bool {
+  let warpTear=gnoise(vec2f(uv.x*42.0+floor(uv.x*10.0)*3.7,uv.y*8.5));
+  let shotTear=gnoise(vec2f(uv.x*16.0+p.x*2.1,uv.y*16.0+p.y*1.9));
+  let threadFray=gnoise(vec2f(uv.x*170.0,uv.y*55.0));
+  let seamWeakness=(1.0-smoothstep(0.0,0.14,abs(fract(uv.x*10.0)-0.5)))*0.18;
+  let squareEdge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
+  let triangleEdge=min(min(uv.x,uv.y),(1.0-uv.x-uv.y)*0.70710678);
+  let keepRim=(1.0-smoothstep(0.0,0.035,select(squareEdge,triangleEdge,material==13u)))*0.35;
+  let value=warpTear*0.48+shotTear*0.34+threadFray*0.18+seamWeakness-keepRim;
+  let threshold=clamp(0.96-damage*0.56,0.24,0.92);
+  return value>threshold;
+}
+fn vesselContinuumVisibilityMask(v:ContinuumVisibilityVarying,front:bool)->u32 {
+  if(v.coverage.x!=CONTINUUM_CLUSTER_ENTRY||!continuumFlagged(continuumRecords[0u],CONTINUUM_DAMAGED)){return 0xffffffffu;}
+  let m=v.material;
+  if(u32(vesselVisDamage.scale.w)>0u && vesselVisWood(m) && vesselVisInHole(v.local)){return 0u;}
+  if((m==2u||m==12u||m==19u) && v.damage>0.58 && gnoise(vec2f((v.local.x+v.local.z)*32.0,v.local.y*48.0))>1.18-v.damage*0.65){return 0u;}
+  if((m==9u||m==13u) && v.damage>0.04 && vesselVisCanvasTorn(v.uv,v.local,m,v.damage)){return 0u;}
+  return 0xffffffffu;
+}
+`,
+});
 
 // Her shadow (js/wgsl/continuum-cut.js, a material's shadow): her canvas apart from the rest, its depth into her canvas
 // map with what it lets through of the sun, by its weave, seams and hems and how wet it is (js/wgsl/vessel.js
@@ -143,10 +221,12 @@ const vesselContinuumMaterial = (capture, damaged = true) => {
   return Object.freeze({
     name: fnName, prelude: vesselContinuumPrelude(capture, damaged), core: false, data: Object.freeze({ group: 2, binding: 0 }),
     varyings: [['local', 'vec3f'], ['normalLocal', 'vec3f'], ['uv', 'vec2f'], ['wet', 'vec2f'], ['damage', 'f32'], ['colour', 'vec3f'], ['material', 'u32', true]],
-    wgsl: vesselContinuumWGSL(damaged, fnName),
+    wgsl: vesselContinuumWGSL(damaged, fnName, capture),
     salt: 7,
     // Sails, planking and her lines are open shells, lit from whichever side is seen.
-    cullMode: 'none', air: true, capture: true, mask: damaged, visibility: !capture, shadow: capture ? null : (damaged ? VESSEL_CONTINUUM_SHADOW : null),
+    cullMode: 'none', air: true, capture: true, mask: damaged, visibility: !capture,
+    visibilityMask: !capture && damaged ? VESSEL_CONTINUUM_VISIBILITY_MASK : null,
+    shadow: capture ? null : (damaged ? VESSEL_CONTINUUM_SHADOW : null),
   });
 };
 const VESSEL_CONTINUUM_FAR_MATERIAL = Object.freeze({
@@ -219,7 +299,7 @@ export function loadVesselContinuumBody(device, asset, { fetchAsset = fetch } = 
  * (js/vessel-pose.js), `frame` the frame's uniform buffer, `shadows` her own shadow (js/shadows.js createVesselShadows),
  * whose frame her coarse cut is cut to and cast by.
  */
-export function createVesselContinuum({ device, programs, body, asset, pose, frame, shadows, identity, samples = 4, label = 'vessel' }) {
+export function createVesselContinuum({ device, programs, body, asset, pose, frame, shadows, holesUBO = null, vertexBuffer = null, identity, samples = 4, label = 'vessel' }) {
   const { runtime } = asset.model, types = body.types;
   if (types.length !== 1 || body.manifest.source.indices !== asset.indices.length) throw Error(`${label} continuum holds another assembly`);
   const { room } = continuumRoom(types, [1]);
@@ -234,8 +314,12 @@ export function createVesselContinuum({ device, programs, body, asset, pose, fra
   let sent = '';
   let shown = false;
   const shadowOwn = [{ binding: 0, resource: { buffer: shadows.wetness.moisture } }, { binding: 1, resource: { buffer: shadows.wetness.lookup } }];
+  const visibilityOwn = holesUBO && vertexBuffer
+    ? [{ binding: 0, resource: { buffer: holesUBO } }, { binding: 1, resource: { buffer: vertexBuffer } }]
+    : null;
   const capture = { draw: null, key: null };
   let intactData = null;
+  let damagedData = null;
   let farData = null;
   return {
     scene,
@@ -264,22 +348,31 @@ export function createVesselContinuum({ device, programs, body, asset, pose, fra
     },
     get damaged() { return scene.flagged(0, CONTINUUM_DAMAGED); },
     // The scene pass: her clusters, lines, far body and splat, each keeping its own samples. `groups(pipeline)` gives
-    // her own resources and lighting, groups 0 and 1. Intact ships use the lean pureEqual intact pipeline without
-    // crater/shatter register overhead; damaged ships switch seamlessly to the masked damaged pipeline.
+    // her own resources and lighting, groups 0 and 1. Both intact and damaged ships lay per-sample depth first (intact
+    // unmasked; damaged masked for holes/parted ropes/torn sails) so cluster shading always runs at depthCompare: 'equal'
+    // with zero @builtin(sample_mask) and full hardware Early-Z/HSR, while far body and splat route to viewFar.
     draw(pass, groups) {
       if (!shown) return;
-      if (!this.damaged && programs.viewIntact?.pipeline && programs.viewFar?.pipeline) {
-        scene.drawVisibility(pass);
-        const intactPipe = programs.viewIntact.pipeline;
-        intactData ??= scene.dataGroup(intactPipe, programs.viewIntact.material);
-        const [own, lighting] = groups(intactPipe, false);
-        pass.setPipeline(intactPipe);
-        pass.setBindGroup(0, own); pass.setBindGroup(1, lighting); pass.setBindGroup(2, intactData);
-        for (let index = 0; index < 2; index++) {
-          const [at, n] = scene.lists[index];
-          pass.setVertexBuffer(0, scene.list, at * 8, n * 8);
-          pass.drawIndirect(scene.draws, index * 16);
-        }
+      const isDamaged = this.damaged;
+      if (isDamaged) {
+        scene.drawVisibility(pass, { own: visibilityOwn });
+      } else {
+        scene.drawVisibility(pass, { program: programs.viewIntact?.visibility ?? programs.view.visibility });
+      }
+      const clusterView = !isDamaged && programs.viewIntact?.pipeline ? programs.viewIntact : programs.view;
+      const clusterPipe = clusterView.pipeline;
+      const clusterData = isDamaged
+        ? (damagedData ??= scene.dataGroup(clusterPipe, clusterView.material))
+        : (intactData ??= scene.dataGroup(clusterPipe, clusterView.material));
+      const [own, lighting] = groups(clusterPipe, false);
+      pass.setPipeline(clusterPipe);
+      pass.setBindGroup(0, own); pass.setBindGroup(1, lighting); pass.setBindGroup(2, clusterData);
+      for (let index = 0; index < 2; index++) {
+        const [at, n] = scene.lists[index];
+        pass.setVertexBuffer(0, scene.list, at * 8, n * 8);
+        pass.drawIndirect(scene.draws, index * 16);
+      }
+      if (programs.viewFar?.pipeline) {
         const farPipe = programs.viewFar.pipeline;
         farData ??= scene.dataGroup(farPipe, programs.viewFar.material);
         const [farOwn, farLighting] = groups(farPipe, true);
@@ -290,10 +383,7 @@ export function createVesselContinuum({ device, programs, body, asset, pose, fra
           pass.setVertexBuffer(0, scene.list, at * 8, n * 8);
           pass.drawIndirect(scene.draws, index * 16);
         }
-        return;
       }
-      const [own, lighting] = groups(programs.view.pipeline, false);
-      scene.draw(pass, own, lighting);
     },
     // Her shadow (js/shadows.js castWith): her coarse cut, all but her canvas into her solid map and her canvas, with
     // what it lets through, into her canvas map.

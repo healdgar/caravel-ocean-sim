@@ -2,7 +2,7 @@
 // Ocean-going merchant ships (cogs, carracks, caravels, harbor barques) and inland river trade barges
 // built from the canonical boat-part system (ship-mesh, ship-part-taxonomy, part-assembly, ship-fracture,
 // ship-collider) with real oak/canvas PBR optics and full cannon destructibility.
-import { FRAME_WGSL, ATMO_CORE_WGSL, CASCADES, HULL_HOLE_LIMIT, HULL_CRATER_LIMIT } from './wgsl/common.js';
+import { FRAME_WGSL, ATMO_CORE_WGSL, CASCADES, HULL_HOLE_LIMIT, HULL_CRATER_LIMIT, NOISE_WGSL } from './wgsl/common.js';
 import { coastalWaterComputeWGSL } from './wgsl/terrain.js';
 import { RAIN_WEATHER_STUB } from './wgsl/celestial.js';
 import { SKY_RENDER_FUNCS } from './wgsl/sky.js';
@@ -6924,7 +6924,10 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
   let tvSlot = in.ids.z;
   if (tvSlot > 0u) {
     let slot = min(tvSlot - 1u, arrayLength(&hullDamage) - 1u);
-    let holeRim = select(0.0, max(hullHoleRim(slot, p), 0.0), isWoodMat(m) && u32(hullDamage[slot].scale.w) > 0u);
+    var holeRim = 0.0;
+    if (isWoodMat(m) && u32(hullDamage[slot].scale.w) > 0u) {
+      holeRim = max(hullHoleRim(slot, p), 0.0);
+    }
     if (holeRim > 0.0) {
       let splinter = 0.58 + 0.85 * gnoise(vec2f(p.z * 90.0, p.y * 140.0));
       albedo = mix(albedo, vec3f(0.45, 0.32, 0.19) * splinter, holeRim);
@@ -7010,13 +7013,13 @@ fn tvFarShade(in: ContinuumVarying, front: bool) -> vec4f {
   return vec4f(continuumAir(rained.albedo * amb * 0.82 + direct + spec + envSpec + moonLit, in.world), 1.0);
 }
 
-// Both shades in uniform control flow (the clusters' samples the oak and takes derivatives), the one drawn chosen.
+// Cluster shading runs in uniform control flow (sampling oak and derivatives); far-body / splat only runs past the cluster cut.
 // Under water the capture keeps her samples by her mask as her view does (js/wgsl/continuum-cut.js), so her holes
 // read from below as from above.
 fn tradeVesselContinuumShade(in: ContinuumVarying, front: bool) -> vec4f {
   let near = tvShadeFragment(in, front);
-  let far = tvFarShade(in, front);
-  return select(near, far, in.coverage.x != CONTINUUM_CLUSTER_ENTRY);
+  if (in.coverage.x == CONTINUUM_CLUSTER_ENTRY) { return near; }
+  return tvFarShade(in, front);
 }
 
 // The samples a damaged vessel's clusters keep: none where shot has holed her timber, parted her rope or torn her canvas.
@@ -7026,7 +7029,7 @@ fn tradeVesselContinuumMask(in: ContinuumVarying, front: bool) -> u32 {
   let slot = min(tvSlot - 1u, arrayLength(&hullDamage) - 1u);
   let m = in.ids.x;
   let dmg = in.state.x;
-  if (isWoodMat(m) && hullHoleRim(slot, in.local) < 0.0) { return 0u; }
+  if (isWoodMat(m) && u32(hullDamage[slot].scale.w) > 0u && hullHoleRim(slot, in.local) < 0.0) { return 0u; }
   if (isRopeMat(m) && ropeParted(in.local, dmg)) { return 0u; }
   if (isSailMat(m) && dmg > 0.04 && canvasTearMask(in.uv, in.local, m, dmg) > 0.0) { return 0u; }
   return 0xffffffffu;
@@ -7127,13 +7130,93 @@ fn tradeVesselContinuumCardBake(v:ContinuumCardBakeVarying,front:bool)->Continuu
 `,
 });
 
+// In-pass TBDR masked visibility prepass for trade vessels (AGENTS.md rule 2): intact vessels short-circuit in the
+// vertex stage and return 0xffffffffu immediately; damaged vessels evaluate only hole/rope/tear survival (zero textures,
+// zero lighting) with writeMask: 0 so main shading runs at depthCompare: 'equal' with zero @builtin(sample_mask).
+const TRADE_VESSEL_CONTINUUM_VISIBILITY_MASK = Object.freeze({
+  prelude: () => NOISE_WGSL + /* wgsl */`
+struct TvVisCrater { at: vec3f, packed: u32 };
+struct TvVisDamage {
+  scale: vec4f,
+  level: vec4f,
+  holes: array<vec4f, ${HULL_HOLE_LIMIT}>,
+  flows: array<vec4f, ${HULL_HOLE_LIMIT}>,
+  craters: array<TvVisCrater, ${HULL_CRATER_LIMIT}>,
+};
+@group(2) @binding(0) var<storage, read> tvVisHullDamage: array<TvVisDamage>;
+`,
+  own: true,
+  varyings: [['local', 'vec3f'], ['uv', 'vec2f'], ['dmg', 'f32'], ['ids', 'vec2u', true]],
+  wgsl: () => /* wgsl */`
+fn tradeVesselContinuumVisibilityVarying(s: ContinuumSurface, v: ptr<function, ContinuumVisibilityVarying>) {
+  let identity = u32(max(bitcast<f32>(s.record.spare.x), 0.0));
+  let tvSlot = identity >> 16u;
+  (*v).local = vec3f(0.0);
+  (*v).uv = vec2f(0.5);
+  (*v).dmg = 0.0;
+  (*v).ids = vec2u(0u, tvSlot);
+  if (tvSlot == 0u || s.what != CONTINUUM_CLUSTER_ENTRY || s.vertex == CONTINUUM_NO_VERTEX) { return; }
+  let designScale = max(vec3f(continuumTypeF(s.model, ${SHIP_CONTINUUM_MATERIAL.designScale}u), continuumTypeF(s.model, ${SHIP_CONTINUUM_MATERIAL.designScale + 1}u), continuumTypeF(s.model, ${SHIP_CONTINUUM_MATERIAL.designScale + 2}u)), vec3f(1e-4));
+  let rides = shipRiderVertex(s.vertex);
+  let ridden = continuumPointAt(s.model, rides);
+  let material = bitcast<f32>(ridden.word);
+  (*v).local = ridden.position / designScale;
+  (*v).uv = continuumUV(rides);
+  (*v).dmg = s.wear;
+  (*v).ids = vec2u(u32(max(0.0, floor(material))), tvSlot);
+}
+fn tvVisWood(m: u32) -> bool {
+  return m == 0u || m == 1u || m == 5u || m == 6u || m == 7u || m == 10u || m == 14u || m == 15u || m == 16u || m == 17u || m == 18u || m == 28u;
+}
+fn tvVisInHole(slot: u32, p: vec3f) -> bool {
+  let holes = min(u32(tvVisHullDamage[slot].scale.w), ${HULL_HOLE_LIMIT}u);
+  if (holes == 0u) { return false; }
+  let metres = p * tvVisHullDamage[slot].scale.xyz;
+  for (var i = 0u; i < holes; i++) {
+    let hole = tvVisHullDamage[slot].holes[i];
+    let d = metres - hole.xyz;
+    if (abs(d.x) > 1.2) { continue; }
+    let distance = length(d.yz * vec2f(1.0, 0.82));
+    if (distance > hole.w * 1.8 + 0.08) { continue; }
+    let around = d.yz / max(length(d.yz), 0.0001);
+    let ragged = 0.84 + 0.55 * gnoise(around * 1.7 + hole.xz * 9.0) + 0.2 * gnoise(vec2f(metres.z * 22.0, metres.y * 48.0));
+    if (distance < hole.w * ragged) { return true; }
+  }
+  return false;
+}
+fn tvVisCanvasTorn(uv: vec2f, p: vec3f, mat: u32, dmg: f32) -> bool {
+  let warpTear = gnoise(vec2f(uv.x * 42.0 + floor(uv.x * 10.0) * 3.7, uv.y * 8.5));
+  let shotTear = gnoise(vec2f(uv.x * 16.0 + p.x * 2.1, uv.y * 16.0 + p.y * 1.9));
+  let fray = gnoise(vec2f(uv.x * 170.0, uv.y * 55.0));
+  let sqEdge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+  let triEdge = min(min(uv.x, uv.y), (1.0 - uv.x - uv.y) * 0.70710678);
+  let keepRim = (1.0 - smoothstep(0.0, 0.035, select(sqEdge, triEdge, mat == 13u))) * 0.35;
+  let val = warpTear * 0.48 + shotTear * 0.34 + fray * 0.18 - keepRim;
+  let thr = clamp(0.96 - dmg * 0.56, 0.24, 0.92);
+  return val > thr;
+}
+fn tradeVesselContinuumVisibilityMask(v: ContinuumVisibilityVarying, front: bool) -> u32 {
+  let tvSlot = v.ids.y;
+  if (tvSlot == 0u || v.coverage.x != CONTINUUM_CLUSTER_ENTRY) { return 0xffffffffu; }
+  let slot = min(tvSlot - 1u, arrayLength(&tvVisHullDamage) - 1u);
+  let m = v.ids.x;
+  let dmg = v.dmg;
+  if (tvVisWood(m) && tvVisInHole(slot, v.local)) { return 0u; }
+  if ((m == 2u || m == 12u || m == 19u) && dmg > 0.58 && gnoise(vec2f((v.local.x + v.local.z) * 32.0, v.local.y * 48.0)) > 1.18 - dmg * 0.65) { return 0u; }
+  if ((m == 9u || m == 13u) && dmg > 0.04 && tvVisCanvasTorn(v.uv, v.local, m, dmg)) { return 0u; }
+  return 0xffffffffu;
+}
+`,
+});
+
 export const TRADE_VESSEL_CONTINUUM_MATERIAL = Object.freeze({
   name: 'tradeVesselContinuum', prelude: tradeVesselContinuumPreludeWGSL, core: false, data: Object.freeze({ group: 2, binding: 0 }),
   varyings: [['local', 'vec3f'], ['normalLocal', 'vec3f'], ['uv', 'vec2f'], ['state', 'vec3f'], ['colour', 'vec3f'], ['ids', 'vec4u', true], ['turn', 'vec4f', true]],
   wgsl: () => (tradeVesselContinuumShading ??= withNeuralPbrTradeVessels(tradeVesselContinuumRawWGSL())),
   salt: 5,
   // Sails, awnings and planking are open shells, lit from whichever side is seen.
-  cullMode: 'none', air: true, capture: true, mask: true, shadow: TRADE_VESSEL_CONTINUUM_SHADOW,
+  cullMode: 'none', air: true, capture: true, mask: true, visibility: true,
+  visibilityMask: TRADE_VESSEL_CONTINUUM_VISIBILITY_MASK, shadow: TRADE_VESSEL_CONTINUUM_SHADOW,
   cardBake: TRADE_VESSEL_CARD_BAKE,
 });
 
@@ -8054,6 +8137,7 @@ export async function createTradeVessels({
   }
   // Each slot's hull damage (js/hull-flood.js), which her material scars and holes her by: one for every vessel.
   const hullDamageBuffer = device.createBuffer({ label: 'trade vessel hull damage', size: Math.max(1, fleetCapacity) * HULL_DAMAGE_UNIFORM_BYTES, usage: U_STORAGE | U_COPY_DST });
+  const visibilityOwn = [{ binding: 0, resource: { buffer: hullDamageBuffer } }];
 
   // One scene of the one cut holds every vessel, each list's room as any mix of the archetypes may fill it.
   const { room } = continuumRoom(atlas.types, atlas.types.map(() => MAX_TRADE_VESSELS));
@@ -11059,9 +11143,9 @@ export async function createTradeVessels({
       if (!hasSimClock || Number.isFinite(elapsedSec)) {
         updateAllVessels(0, t, null, false, lastEnv);
       }
-      // Opaque, with no discard: every vessel, whole or damaged, in the view's four lists by one pipeline, each keeping
-      // the samples that are its own across a handoff, and a damaged one's holes, parted rope and torn canvas masked out.
-      scene.draw(pass, sceneGroup, shadeGroup);
+      // Opaque, with no discard: masked visibility prepass lays exact per-sample depth (with damaged holes/tears cut),
+      // then shading runs at depthCompare: 'equal' with zero @builtin(sample_mask) and full hardware Early-Z/HSR.
+      scene.draw(pass, sceneGroup, shadeGroup, visibilityOwn);
 
       // Deck hands, opaque with the rest: no discard, so the GPU shades only what shows.
       if (crewEncoded && deckCompany) {

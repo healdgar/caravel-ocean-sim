@@ -201,9 +201,11 @@ fn vesselClothEdge(uv:vec2f,material:u32)->f32 {
 ${damaged?`// A ball leaves a ragged opening, torn further along the run of the planks. How far into its
 // splintered margin this point lies, or below zero inside the hole itself.
 fn hullHoleRim(p:vec3f)->f32 {
+  let count=min(u32(hullDamage.scale.w),${HULL_HOLE_LIMIT}u);
+  if(count==0u){return 0.0;}
   var rim=0.0;
   let metres=p*hullDamage.scale.xyz;
-  for(var i=0u;i<u32(hullDamage.scale.w);i++){
+  for(var i=0u;i<count;i++){
     let hole=hullDamage.holes[i];
     // Measured across her side only: the planks around a hole have been stove in well inboard of it.
     let d=metres-hole.xyz;
@@ -234,13 +236,220 @@ fn canvasTear(uv:vec2f,p:vec3f,material:u32,damage:f32)->CanvasTear {
 // What of a damaged ship survives: false where a hole, parted rope or torn canvas has taken her surface away, which
 // is then never drawn: masked out of the view's samples, and left out of the water's single-sampled capture.
 fn vesselSurvives(in:BoatVertex)->bool {
-  if(vesselWoodMaterial(in.material,vesselPainted(in.material)) && hullHoleRim(in.local)<0.0){return false;}
+  if(u32(hullDamage.scale.w)>0u && vesselWoodMaterial(in.material,vesselPainted(in.material)) && hullHoleRim(in.local)<0.0){return false;}
   if((in.material==2u || in.material==12u || in.material==19u) && ropeParted(in.local,in.damage)){return false;}
   if((in.material==9u || in.material==13u) && in.damage>0.04){
     let tear=canvasTear(in.uv,in.local,in.material,in.damage);
     if(tear.value>tear.threshold){return false;}
   }
   return true;
+}
+struct VesselCraterHit { albedo:vec3f, rough:f32, metal:f32, normal:vec3f, lightMul:f32, maxRim:f32 };
+fn vesselApplyCraterDamage(p:vec3f, normalLocal:vec3f, material:u32, isWood:bool, paintedWood:bool, damage:f32, timber:vec3f, albedoIn:vec3f, roughIn:f32, metalIn:f32, nIn:vec3f) -> VesselCraterHit {
+  var albedo = albedoIn;
+  var rough = roughIn;
+  var metal = metalIn;
+  var n = nIn;
+  var craterLightMul = 1.0;
+  var maxRim = 0.0;
+  let craterCount = min(u32(hullDamage.level.w), ${HULL_CRATER_LIMIT}u);
+  let isSternSurface = p.z > 4.2 && (isWood || paintedWood || material == 11u || material == 25u);
+  let isSuperstructureWall = p.y > 0.45 && (isWood || paintedWood || material == 11u) && abs(normalLocal.y) < 0.68;
+  let canCrater = ((isWood || paintedWood || material == 22u) && abs(p.x) > 0.22 && abs(normalLocal.x) > 0.16) || isSternSurface || isSuperstructureWall;
+  if (craterCount > 0u && canCrater) {
+    let strakeH = 0.054;
+    let strakeRow = floor(p.y / strakeH);
+    let strakeFract = fract(p.y / strakeH);
+    let strakeSeamDist = abs(strakeFract - 0.5);
+    var noiseReady = false;
+    var splFine = 0.0;
+    var splMed = 0.0;
+    var toothWave = 0.0;
+    var splinterJag = 0.0;
+    var maxPocket = 0.0;
+    var maxBreach = 0.0;
+    var bestDy = 0.0;
+    var bestDz = 0.0;
+    var bestCr = 0.068;
+    var bestHits = 1.0;
+    var bestDepth = 0.18;
+
+    for (var ci = 0u; ci < craterCount; ci++) {
+      let crater = hullDamage.craters[ci];
+      let cx = crater.at.x;
+      let cy = crater.at.y;
+      let dy = p.y - cy;
+      if (abs(dy) > 0.32) { continue; }
+      let cz = crater.at.z;
+      let isSternCrater = cz > 4.2 && p.z > 4.2;
+      let isTransverseWall = abs(normalLocal.z) > 0.45 && abs(p.z - cz) < 0.34;
+      let isCenterSuperstructure = p.y > 0.45 && abs(cx) < 0.75 && abs(p.x - cx) < 0.45;
+      if (!isSternCrater && !isTransverseWall && !isCenterSuperstructure && cx * p.x <= 0.0) { continue; }
+      if ((isSternCrater || isTransverseWall) && abs(p.x - cx) > 0.45) { continue; }
+      let dz = select(p.z - cz, p.x - cx, (isSternCrater || isTransverseWall) && abs(normalLocal.z) > 0.45);
+      if (abs(dz) > 0.46) { continue; }
+      if (!noiseReady) {
+        splFine = gnoise(vec2f(p.z * 44.0, p.y * 240.0));
+        splMed = gnoise(vec2f(p.z * 18.0 + strakeRow * 4.3, p.y * 92.0));
+        toothWave = gnoise(vec2f(strakeRow * 19.3 + floor(p.z * 8.0) * 7.1, p.y * 360.0));
+        splinterJag = (splFine - 0.48) * 0.46 + (toothWave - 0.48) * 0.42;
+        noiseReady = true;
+      }
+
+      let w3 = crater.packed;
+      let cr = max(0.052, f32(w3 & 0xFFFu) / 4000.0);
+      let cDepth = f32((w3 >> 12u) & 0xFFFu) / 1000.0;
+      let cHits = f32(max(1u, (w3 >> 24u) & 0xFFu));
+
+      let crRowHash = fract(sin(strakeRow * 73.1 + floor(cz * 11.0) * 19.7) * 15731.3) - 0.5;
+      let rowCenterY = (strakeRow + 0.5) * strakeH;
+      let ayRaw = abs(dy) / (cr * 0.88);
+      let ayQuant = abs(rowCenterY - cy) / (cr * 0.88);
+      let ayStepped = mix(ayRaw, ayQuant, 0.52);
+      let azRaw = abs(dz - crRowHash * cr * 0.44) / (cr * (1.22 + abs(crRowHash) * 0.42));
+      let azJagged = max(0.0, azRaw - splinterJag * 0.48);
+      let dPlank = max(ayStepped * 0.96, azJagged * 0.88 + ayStepped * 0.24);
+
+      let seamReach = 1.45 + min(0.75, (cHits - 1.0) * 0.25);
+      let seamSplit = smoothstep(0.37, 0.48, strakeSeamDist) * (1.0 - smoothstep(0.50, seamReach, azRaw)) * (1.0 - smoothstep(0.28, 0.96, ayRaw));
+      let rimW = max(seamSplit * 0.90, 1.0 - smoothstep(0.66, 1.18, dPlank));
+      if (rimW > maxRim) {
+        maxRim = rimW;
+        bestDy = dy;
+        bestDz = dz;
+        bestCr = cr;
+        bestHits = max(bestHits, cHits);
+        bestDepth = max(bestDepth, cDepth);
+      }
+      let pocketW = 1.0 - smoothstep(0.56, 0.74, dPlank);
+      if (pocketW > maxPocket) {
+        maxPocket = pocketW;
+        bestDy = dy;
+        bestDz = dz;
+        bestCr = cr;
+        bestHits = max(bestHits, cHits);
+        bestDepth = max(bestDepth, cDepth);
+      }
+      let penetrated = cDepth >= 0.22 || cHits >= 1.5;
+      let coreOpen = select(0.16, min(0.64, 0.38 + (cHits - 1.0) * 0.09), penetrated);
+      let breachW = 1.0 - smoothstep(coreOpen - 0.12, coreOpen + 0.08, dPlank + (splFine - 0.5) * 0.18);
+      if (breachW > maxBreach) {
+        maxBreach = breachW;
+        bestHits = max(bestHits, cHits);
+        bestDepth = max(bestDepth, cDepth);
+      }
+    }
+
+    if (maxRim > 0.01 && material != 11u) {
+      let seamDark = smoothstep(0.38, 0.49, strakeSeamDist);
+      let grainTone = clamp(0.44 + 0.82 * splFine + 0.36 * (splMed - 0.5), 0.18, 1.38);
+      let freshOak = mix(vec3f(0.26, 0.15, 0.065), vec3f(0.76, 0.52, 0.25), clamp(grainTone * 0.78, 0.0, 1.0)) * (1.0 - 0.62 * seamDark);
+      let stripPaint = smoothstep(0.08, 0.34, maxRim);
+      albedo = mix(albedo, freshOak, stripPaint);
+      rough = clamp(rough + stripPaint * 0.15, 0.04, 0.98);
+      metal *= 1.0 - stripPaint * 0.92;
+
+      let bevelBand = stripPaint * (1.0 - maxPocket * 0.80);
+      let dyNorm = clamp(bestDy / max(bestCr, 0.05), -1.25, 1.25);
+      let dzNorm = clamp(bestDz / max(bestCr, 0.05), -1.25, 1.25);
+      var localDeltaN = vec3f(
+        -sign(p.x) * 0.35 * bevelBand,
+        (-dyNorm * 0.95 + (splFine - 0.5) * 0.55) * bevelBand,
+        (-dzNorm * 0.82 + (toothWave - 0.5) * 0.45) * bevelBand
+      );
+
+      if (maxPocket > 0.01) {
+        let ribCoord = (p.z + 0.025) / 0.132;
+        let ribFract = fract(ribCoord);
+        let ribSigned = (ribFract - 0.5) * 2.0;
+        let isRib = 1.0 - smoothstep(0.56, 0.68, abs(ribSigned));
+        let ribEdgeShadow = smoothstep(0.45, 0.68, abs(ribSigned)) * isRib;
+        let ribGrain = gnoise(vec2f(p.z * 230.0, p.y * 32.0));
+        let futtockOak = mix(vec3f(0.24, 0.14, 0.06), vec3f(0.54, 0.35, 0.16), clamp(0.36 + 0.78 * ribGrain, 0.0, 1.0)) * (1.0 - 0.35 * ribEdgeShadow);
+        let ceilingSeam = smoothstep(0.38, 0.49, abs(fract(p.y / 0.068) - 0.5));
+        let backingCeiling = mix(vec3f(0.14, 0.082, 0.036), vec3f(0.32, 0.19, 0.085), clamp(0.35 + 0.65 * splFine, 0.0, 1.0)) * (1.0 - 0.55 * ceilingSeam);
+        let lipShadow = clamp(smoothstep(-0.18, 0.48, dyNorm) * 0.42 + smoothstep(0.38, 0.82, abs(dzNorm)) * 0.20, 0.0, 0.54);
+        let frameTimber = mix(backingCeiling, futtockOak, isRib) * (1.0 - lipShadow);
+
+        let ribStumpJag = (ribGrain - 0.45) * 0.28 + (toothWave - 0.5) * 0.22;
+        let isPenetrated = bestDepth >= 0.22 || bestHits >= 1.5;
+        let ribFractured = select(
+          (1.0 - isRib) * 0.45,
+          smoothstep(0.14, 0.46, maxBreach - isRib * 0.12 + ribStumpJag),
+          isPenetrated
+        );
+        let cavityMask = clamp(maxBreach * ribFractured, 0.0, 1.0);
+        let innerKnee = gnoise(vec2f((p.z + p.y) * 28.0, (p.y - p.z) * 28.0));
+        let innerStructure = mix(vec3f(0.042, 0.026, 0.012), vec3f(0.16, 0.095, 0.042), clamp(0.25 + 0.75 * innerKnee, 0.0, 1.0));
+        let deepCavity = mix(innerStructure, vec3f(0.018, 0.012, 0.006), clamp((bestDepth - 0.20) * 1.4 + (bestHits - 1.0) * 0.24, 0.0, 0.78));
+        let pocketColor = mix(frameTimber, deepCavity, cavityMask);
+
+        albedo = mix(albedo, pocketColor, maxPocket);
+        rough = mix(rough, 0.94, maxPocket);
+        craterLightMul = mix(1.0, mix(0.76, 0.24, cavityMask), maxPocket);
+
+        let ribBevelZ = -ribSigned * isRib * (1.0 - cavityMask * 0.7) * 0.75;
+        let stumpBevelY = -dyNorm * (0.45 + 0.40 * cavityMask);
+        localDeltaN += vec3f(-sign(p.x) * 0.42 * maxPocket, stumpBevelY * maxPocket, ribBevelZ * maxPocket);
+      }
+      n = normalize(n + rotateHull(localDeltaN));
+    }
+  } else {
+    let dmg = clamp(damage, 0.0, 1.5);
+    if (dmg > 0.01 && material != 11u) {
+      let splNoise = gnoise(vec2f(p.z * 22.0 + p.y * 7.0, p.y * 54.0 - p.x * 19.0));
+      let splFine = gnoise(vec2f(p.z * 95.0, p.y * 185.0 + splNoise * 4.5));
+      let strakeSplit = smoothstep(0.32, 0.48, abs(fract(p.y * 14.0 + splNoise * 0.25) - 0.5));
+      let rawOak = mix(timber * vec3f(1.38, 0.98, 0.56), vec3f(0.68, 0.48, 0.23), 0.45) * (0.72 + 0.52 * splFine) * (1.0 - 0.45 * strakeSplit);
+      let stripPaint = smoothstep(0.08, 0.34, dmg + splNoise * 0.12);
+      if (isWood || paintedWood) {
+        albedo = mix(albedo, rawOak, stripPaint);
+      }
+      let rimScorch = smoothstep(0.06, 0.22, dmg) * (1.0 - smoothstep(0.28, 0.55, dmg));
+      albedo *= mix(1.0, 0.52, rimScorch);
+      let deepCavity = smoothstep(0.55, 1.35, dmg + splNoise * 0.10);
+      let charredInterior = rawOak * 0.18 + vec3f(0.028, 0.020, 0.014);
+      albedo = mix(albedo, charredInterior, deepCavity * 0.88);
+      rough = clamp(rough + stripPaint * 0.18, 0.04, 0.99);
+      metal *= 1.0 - stripPaint * 0.85;
+    }
+  }
+  return VesselCraterHit(albedo, rough, metal, n, craterLightMul, maxRim);
+}
+struct VesselWindowShatter { albedo:vec3f, rough:f32, metal:f32, normal:vec3f, lightMul:f32, holeMask:f32, shardRim:f32 };
+fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMask:f32, albedoIn:vec3f, roughIn:f32, metalIn:f32, nIn:vec3f, lightMulIn:f32) -> VesselWindowShatter {
+  let sashU = select(p.z * 34.0, p.x * 36.0, abs(normalLocal.z) > 0.45);
+  let sashV = p.y * 28.0;
+  let paneCoord = vec2f(sashU, sashV);
+  let paneId = floor(paneCoord);
+  let paneUV = fract(paneCoord) - vec2f(0.5);
+  let paneHash = fract(sin(dot(paneId, vec2f(127.1, 311.7))) * 43758.5453);
+  let angle = select(0.0, atan2(paneUV.y, paneUV.x), dot(paneUV, paneUV) > 1e-8);
+  let shardRay = sin(angle * 7.0 + paneHash * 18.0) * 0.55 + cos(angle * 13.0 - paneHash * 29.0) * 0.45;
+  let radialDist = length(paneUV * vec2f(1.08, 0.94));
+  let paneBreakSeverity = winDmg + (paneHash - 0.38) * 0.42;
+  let holeRadius = clamp((paneBreakSeverity - 0.18) * 0.62, 0.0, 0.52);
+  let jaggedBoundary = holeRadius * (0.72 + 0.34 * shardRay);
+  let windowHoleMask = windowPaneMask * (1.0 - smoothstep(jaggedBoundary - 0.045, jaggedBoundary + 0.035, radialDist));
+  let radialCrack = 1.0 - smoothstep(0.0, 0.085, abs(sin(angle * 6.0 + paneHash * 12.0 + radialDist * 4.5)));
+  let ringCrack = 1.0 - smoothstep(0.0, 0.06, abs(fract(radialDist * 5.5 + shardRay * 0.22) - 0.5));
+  let shardRimBand = windowPaneMask * (1.0 - windowHoleMask) * smoothstep(0.04, 0.45, paneBreakSeverity);
+  let crackTrace = clamp((radialCrack * 0.72 + ringCrack * 0.48) * shardRimBand, 0.0, 1.0);
+  let edgeBevel = windowPaneMask * (1.0 - windowHoleMask) * (1.0 - smoothstep(jaggedBoundary, jaggedBoundary + 0.14, radialDist)) * step(0.04, holeRadius);
+  let windowShardRim = clamp(edgeBevel + crackTrace * 0.75, 0.0, 1.0);
+  let frostedShard = mix(vec3f(0.58, 0.68, 0.72), vec3f(0.92, 0.96, 0.98), clamp(edgeBevel * 1.2 + shardRay * 0.3, 0.0, 1.0));
+  let darkCabinVoid = vec3f(0.008, 0.006, 0.005);
+  let albedo = mix(mix(albedoIn, frostedShard, windowShardRim * 0.88), darkCabinVoid, windowHoleMask);
+  let rough = mix(mix(roughIn, 0.18, windowShardRim), 0.98, windowHoleMask);
+  let metal = mix(metalIn, 0.0, max(windowHoleMask, windowShardRim * 0.5));
+  let lightMul = mix(lightMulIn, 0.12, windowHoleMask);
+  let shardTilt = vec3f(
+    cos(angle * 5.0 + paneHash * 9.0) * 0.48 * windowShardRim,
+    sin(angle * 5.0 - paneHash * 7.0) * 0.48 * windowShardRim,
+    0.22 * windowShardRim
+  );
+  let n = normalize(nIn + rotateHull(shardTilt));
+  return VesselWindowShatter(albedo, rough, metal, n, lightMul, windowHoleMask, windowShardRim);
 }
 `:''}fn vesselShade(in: BoatVertex, front: bool) -> vec4f {
   let p = in.local;
@@ -363,7 +572,8 @@ fn vesselSurvives(in:BoatVertex)->bool {
   }
   ${damaged?`// Timber stands raw and splintered around a hole, and whatever is seen through it lies in the dark of the hold.
   let holedTimber=u32(hullDamage.scale.w)>0u && vesselWoodMaterial(in.material,paintedWood);
-  let holeRim=select(0.0,max(hullHoleRim(p),0.0),holedTimber);
+  var holeRim=0.0;
+  if(holedTimber){holeRim=max(hullHoleRim(p),0.0);}
 `:''}  let triArea=length(triangleNormal);
   let bumpConf=smoothstep(0.08,0.25,abs(det)/max(triArea,1e-12));
   let safeInvDet=sign(det)/max(abs(det),max(triArea*0.08,0.000001));
@@ -665,219 +875,28 @@ fn vesselSurvives(in:BoatVertex)->bool {
   }
   var craterLightMul = 1.0;
   ${damaged?`
-  let craterCount = u32(hullDamage.level.w);
-  let isSternSurface = p.z > 4.2 && (isWood || paintedWood || in.material == 11u || in.material == 25u);
-  let isSuperstructureWall = p.y > 0.45 && (isWood || paintedWood || in.material == 11u) && abs(in.normalLocal.y) < 0.68;
-  let canCrater = ((isWood || paintedWood || in.material == 22u) && abs(p.x) > 0.22 && abs(in.normalLocal.x) > 0.16) || isSternSurface || isSuperstructureWall;
   var maxRim = 0.0;
-  var maxPocket = 0.0;
-  var maxBreach = 0.0;
-  if (craterCount > 0u && canCrater) {
-    let strakeH = 0.054;
-    let strakeRow = floor(p.y / strakeH);
-    let strakeFract = fract(p.y / strakeH);
-    let strakeSeamDist = abs(strakeFract - 0.5);
-    var noiseReady = false;
-    var splFine = 0.0;
-    var splMed = 0.0;
-    var toothWave = 0.0;
-    var splinterJag = 0.0;
-
-    var bestDy = 0.0;
-    var bestDz = 0.0;
-    var bestCr = 0.068;
-    var bestHits = 1.0;
-    var bestDepth = 0.18;
-
-    for (var ci = 0u; ci < craterCount; ci++) {
-      let crater = hullDamage.craters[ci];
-      let cx = crater.at.x;
-      let cy = crater.at.y;
-      let dy = p.y - cy;
-      if (abs(dy) > 0.32) { continue; }
-      let cz = crater.at.z;
-      let isSternCrater = cz > 4.2 && p.z > 4.2;
-      let isTransverseWall = abs(in.normalLocal.z) > 0.45 && abs(p.z - cz) < 0.34;
-      let isCenterSuperstructure = p.y > 0.45 && abs(cx) < 0.75 && abs(p.x - cx) < 0.45;
-      if (!isSternCrater && !isTransverseWall && !isCenterSuperstructure && cx * p.x <= 0.0) { continue; }
-      if ((isSternCrater || isTransverseWall) && abs(p.x - cx) > 0.45) { continue; }
-      let dz = select(p.z - cz, p.x - cx, (isSternCrater || isTransverseWall) && abs(in.normalLocal.z) > 0.45);
-      if (abs(dz) > 0.46) { continue; }
-      if (!noiseReady) {
-        splFine = gnoise(vec2f(p.z * 44.0, p.y * 240.0));
-        splMed = gnoise(vec2f(p.z * 18.0 + strakeRow * 4.3, p.y * 92.0));
-        toothWave = gnoise(vec2f(strakeRow * 19.3 + floor(p.z * 8.0) * 7.1, p.y * 360.0));
-        splinterJag = (splFine - 0.48) * 0.46 + (toothWave - 0.48) * 0.42;
-        noiseReady = true;
-      }
-
-      let w3 = crater.packed;
-      let cr = max(0.052, f32(w3 & 0xFFFu) / 4000.0);
-      let cDepth = f32((w3 >> 12u) & 0xFFFu) / 1000.0;
-      let cHits = f32(max(1u, (w3 >> 24u) & 0xFFu));
-
-      // Stair-stepped horizontal strake fracture: each plank course snaps at a staggered
-      // fore/aft offset with sharp horizontal splinter fingers projecting into the break.
-      let crRowHash = fract(sin(strakeRow * 73.1 + floor(cz * 11.0) * 19.7) * 15731.3) - 0.5;
-      let rowCenterY = (strakeRow + 0.5) * strakeH;
-      let ayRaw = abs(dy) / (cr * 0.88);
-      let ayQuant = abs(rowCenterY - cy) / (cr * 0.88);
-      let ayStepped = mix(ayRaw, ayQuant, 0.52);
-      let azRaw = abs(dz - crRowHash * cr * 0.44) / (cr * (1.22 + abs(crRowHash) * 0.42));
-      let azJagged = max(0.0, azRaw - splinterJag * 0.48);
-      let dPlank = max(ayStepped * 0.96, azJagged * 0.88 + ayStepped * 0.24);
-
-      let seamReach = 1.45 + min(0.75, (cHits - 1.0) * 0.25);
-      let seamSplit = smoothstep(0.37, 0.48, strakeSeamDist) * (1.0 - smoothstep(0.50, seamReach, azRaw)) * (1.0 - smoothstep(0.28, 0.96, ayRaw));
-      let rimW = max(seamSplit * 0.90, 1.0 - smoothstep(0.66, 1.18, dPlank));
-      if (rimW > maxRim) {
-        maxRim = rimW;
-        bestDy = dy;
-        bestDz = dz;
-        bestCr = cr;
-        bestHits = max(bestHits, cHits);
-        bestDepth = max(bestDepth, cDepth);
-      }
-      let pocketW = 1.0 - smoothstep(0.56, 0.74, dPlank);
-      if (pocketW > maxPocket) {
-        maxPocket = pocketW;
-        bestDy = dy;
-        bestDz = dz;
-        bestCr = cr;
-        bestHits = max(bestHits, cHits);
-        bestDepth = max(bestDepth, cDepth);
-      }
-      let penetrated = cDepth >= 0.22 || cHits >= 1.5;
-      let coreOpen = select(0.16, min(0.64, 0.38 + (cHits - 1.0) * 0.09), penetrated);
-      let breachW = 1.0 - smoothstep(coreOpen - 0.12, coreOpen + 0.08, dPlank + (splFine - 0.5) * 0.18);
-      if (breachW > maxBreach) {
-        maxBreach = breachW;
-        bestHits = max(bestHits, cHits);
-        bestDepth = max(bestDepth, cDepth);
-      }
-    }
-
-    if (maxRim > 0.01 && in.material != 11u) {
-      let seamDark = smoothstep(0.38, 0.49, strakeSeamDist);
-      let grainTone = clamp(0.44 + 0.82 * splFine + 0.36 * (splMed - 0.5), 0.18, 1.38);
-      let freshOak = mix(vec3f(0.26, 0.15, 0.065), vec3f(0.76, 0.52, 0.25), clamp(grainTone * 0.78, 0.0, 1.0)) * (1.0 - 0.62 * seamDark);
-      let stripPaint = smoothstep(0.08, 0.34, maxRim);
-      albedo = mix(albedo, freshOak, stripPaint);
-      rough = clamp(rough + stripPaint * 0.15, 0.04, 0.98);
-      metal *= 1.0 - stripPaint * 0.92;
-
-      // 3D beveled outer plank thickness: upper broken plank edge faces down into shadow,
-      // lower broken plank edge faces up to catch bright sunlight, splinter tips catch grazing light.
-      let bevelBand = stripPaint * (1.0 - maxPocket * 0.80);
-      let dyNorm = clamp(bestDy / max(bestCr, 0.05), -1.25, 1.25);
-      let dzNorm = clamp(bestDz / max(bestCr, 0.05), -1.25, 1.25);
-      var localDeltaN = vec3f(
-        -sign(p.x) * 0.35 * bevelBand,
-        (-dyNorm * 0.95 + (splFine - 0.5) * 0.55) * bevelBand,
-        (-dzNorm * 0.82 + (toothWave - 0.5) * 0.45) * bevelBand
-      );
-
-      if (maxPocket > 0.01) {
-        // Layer 2: Recessed vertical English oak futtock framing ribs (62% fill) and
-        // horizontal inner ceiling boards behind the ribs.
-        let ribCoord = (p.z + 0.025) / 0.132;
-        let ribFract = fract(ribCoord);
-        let ribSigned = (ribFract - 0.5) * 2.0;
-        let isRib = 1.0 - smoothstep(0.56, 0.68, abs(ribSigned));
-        let ribEdgeShadow = smoothstep(0.45, 0.68, abs(ribSigned)) * isRib;
-        let ribGrain = gnoise(vec2f(p.z * 230.0, p.y * 32.0));
-        let futtockOak = mix(vec3f(0.24, 0.14, 0.06), vec3f(0.54, 0.35, 0.16), clamp(0.36 + 0.78 * ribGrain, 0.0, 1.0)) * (1.0 - 0.35 * ribEdgeShadow);
-        let ceilingSeam = smoothstep(0.38, 0.49, abs(fract(p.y / 0.068) - 0.5));
-        let backingCeiling = mix(vec3f(0.14, 0.082, 0.036), vec3f(0.32, 0.19, 0.085), clamp(0.35 + 0.65 * splFine, 0.0, 1.0)) * (1.0 - 0.55 * ceilingSeam);
-        let lipShadow = clamp(smoothstep(-0.18, 0.48, dyNorm) * 0.42 + smoothstep(0.38, 0.82, abs(dzNorm)) * 0.20, 0.0, 0.54);
-        let frameTimber = mix(backingCeiling, futtockOak, isRib) * (1.0 - lipShadow);
-
-        // Layer 3: Spent/grazing shots (bestDepth < 0.22 && bestHits < 1.5) dent/splinter the outer
-        // planking while leaving the vertical futtock ribs intact; point-blank hits (bestDepth >= 0.22)
-        // punch a central through-breach into the dark gun-deck interior, and 2nd/3rd+ hits tear the
-        // breach wider across multiple strakes and framing ribs.
-        let ribStumpJag = (ribGrain - 0.45) * 0.28 + (toothWave - 0.5) * 0.22;
-        let isPenetrated = bestDepth >= 0.22 || bestHits >= 1.5;
-        let ribFractured = select(
-          (1.0 - isRib) * 0.45,
-          smoothstep(0.14, 0.46, maxBreach - isRib * 0.12 + ribStumpJag),
-          isPenetrated
-        );
-        let cavityMask = clamp(maxBreach * ribFractured, 0.0, 1.0);
-        let innerKnee = gnoise(vec2f((p.z + p.y) * 28.0, (p.y - p.z) * 28.0));
-        let innerStructure = mix(vec3f(0.042, 0.026, 0.012), vec3f(0.16, 0.095, 0.042), clamp(0.25 + 0.75 * innerKnee, 0.0, 1.0));
-        let deepCavity = mix(innerStructure, vec3f(0.018, 0.012, 0.006), clamp((bestDepth - 0.20) * 1.4 + (bestHits - 1.0) * 0.24, 0.0, 0.78));
-        let pocketColor = mix(frameTimber, deepCavity, cavityMask);
-
-        albedo = mix(albedo, pocketColor, maxPocket);
-        rough = mix(rough, 0.94, maxPocket);
-        craterLightMul = mix(1.0, mix(0.76, 0.24, cavityMask), maxPocket);
-
-        let ribBevelZ = -ribSigned * isRib * (1.0 - cavityMask * 0.7) * 0.75;
-        let stumpBevelY = -dyNorm * (0.45 + 0.40 * cavityMask);
-        localDeltaN += vec3f(-sign(p.x) * 0.42 * maxPocket, stumpBevelY * maxPocket, ribBevelZ * maxPocket);
-      }
-      n = normalize(n + rotateHull(localDeltaN));
-    }
-  } else {
-    let dmg=clamp(in.damage,0.0,1.5);
-    if(dmg>0.01 && in.material != 11u){
-      let splNoise=gnoise(vec2f(p.z*22.0+p.y*7.0,p.y*54.0-p.x*19.0));
-      let splFine=gnoise(vec2f(p.z*95.0,p.y*185.0+splNoise*4.5));
-      let strakeSplit=smoothstep(0.32,0.48,abs(fract(p.y*14.0+splNoise*0.25)-0.5));
-      let rawOak=mix(timber*vec3f(1.38,0.98,0.56),vec3f(0.68,0.48,0.23),0.45)*(0.72+0.52*splFine)*(1.0-0.45*strakeSplit);
-      let stripPaint=smoothstep(0.08,0.34,dmg+splNoise*0.12);
-      if(isWood || paintedWood){
-        albedo=mix(albedo,rawOak,stripPaint);
-      }
-      let rimScorch=smoothstep(0.06,0.22,dmg)*(1.0-smoothstep(0.28,0.55,dmg));
-      albedo*=mix(1.0,0.52,rimScorch);
-      let deepCavity=smoothstep(0.55,1.35,dmg+splNoise*0.10);
-      let charredInterior=rawOak*0.18+vec3f(0.028,0.020,0.014);
-      albedo=mix(albedo,charredInterior,deepCavity*0.88);
-      rough=clamp(rough+stripPaint*0.18,0.04,0.99);
-      metal*=1.0-stripPaint*0.85;
-    }
+  if (u32(hullDamage.level.w) > 0u || in.damage > 0.01) {
+    let craterHit = vesselApplyCraterDamage(p, in.normalLocal, in.material, isWood, paintedWood, in.damage, timber, albedo, rough, metal, n);
+    albedo = craterHit.albedo;
+    rough = craterHit.rough;
+    metal = craterHit.metal;
+    n = craterHit.normal;
+    craterLightMul = craterHit.lightMul;
+    maxRim = craterHit.maxRim;
   }
-
   // Unified stern & quarter-gallery window glass shattering (driven by both vertex damage and hull craters)
   if (in.material == 11u) {
     let winDmg = max(clamp(in.damage, 0.0, 1.5), maxRim * 1.35);
     if (winDmg > 0.04) {
-      let sashU = select(p.z * 34.0, p.x * 36.0, abs(in.normalLocal.z) > 0.45);
-      let sashV = p.y * 28.0;
-      let paneCoord = vec2f(sashU, sashV);
-      let paneId = floor(paneCoord);
-      let paneUV = fract(paneCoord) - vec2f(0.5);
-      let paneHash = fract(sin(dot(paneId, vec2f(127.1, 311.7))) * 43758.5453);
-      let angle = select(0.0, atan2(paneUV.y, paneUV.x), dot(paneUV, paneUV) > 1e-8);
-      // Angular jagged triangular glass teeth clinging to the muntin putty frame
-      let shardRay = sin(angle * 7.0 + paneHash * 18.0) * 0.55 + cos(angle * 13.0 - paneHash * 29.0) * 0.45;
-      let radialDist = length(paneUV * vec2f(1.08, 0.94));
-      let paneBreakSeverity = winDmg + (paneHash - 0.38) * 0.42;
-      let holeRadius = clamp((paneBreakSeverity - 0.18) * 0.62, 0.0, 0.52);
-      let jaggedBoundary = holeRadius * (0.72 + 0.34 * shardRay);
-      windowHoleMask = windowPaneMask * (1.0 - smoothstep(jaggedBoundary - 0.045, jaggedBoundary + 0.035, radialDist));
-      // Spiderweb radial & concentric stress cracks in surviving glass shards
-      let radialCrack = 1.0 - smoothstep(0.0, 0.085, abs(sin(angle * 6.0 + paneHash * 12.0 + radialDist * 4.5)));
-      let ringCrack = 1.0 - smoothstep(0.0, 0.06, abs(fract(radialDist * 5.5 + shardRay * 0.22) - 0.5));
-      let shardRimBand = windowPaneMask * (1.0 - windowHoleMask) * smoothstep(0.04, 0.45, paneBreakSeverity);
-      let crackTrace = clamp((radialCrack * 0.72 + ringCrack * 0.48) * shardRimBand, 0.0, 1.0);
-      let edgeBevel = windowPaneMask * (1.0 - windowHoleMask) * (1.0 - smoothstep(jaggedBoundary, jaggedBoundary + 0.14, radialDist)) * step(0.04, holeRadius);
-      windowShardRim = clamp(edgeBevel + crackTrace * 0.75, 0.0, 1.0);
-      let frostedShard = mix(vec3f(0.58, 0.68, 0.72), vec3f(0.92, 0.96, 0.98), clamp(edgeBevel * 1.2 + shardRay * 0.3, 0.0, 1.0));
-      let darkCabinVoid = vec3f(0.008, 0.006, 0.005);
-      albedo = mix(mix(albedo, frostedShard, windowShardRim * 0.88), darkCabinVoid, windowHoleMask);
-      rough = mix(mix(rough, 0.18, windowShardRim), 0.98, windowHoleMask);
-      metal = mix(metal, 0.0, max(windowHoleMask, windowShardRim * 0.5));
-      craterLightMul = mix(1.0, 0.12, windowHoleMask);
-      // Tilt surviving shard normals so broken glass teeth glint sharply in sunlight/candlelight
-      let shardTilt = vec3f(
-        cos(angle * 5.0 + paneHash * 9.0) * 0.48 * windowShardRim,
-        sin(angle * 5.0 - paneHash * 7.0) * 0.48 * windowShardRim,
-        0.22 * windowShardRim
-      );
-      n = normalize(n + rotateHull(shardTilt));
+      let ws = vesselApplyWindowShatter(p, in.normalLocal, winDmg, windowPaneMask, albedo, rough, metal, n, craterLightMul);
+      albedo = ws.albedo;
+      rough = ws.rough;
+      metal = ws.metal;
+      n = ws.normal;
+      craterLightMul = ws.lightMul;
+      windowHoleMask = ws.holeMask;
+      windowShardRim = ws.shardRim;
     }
   }
   `:''}
@@ -923,7 +942,7 @@ fn vesselSurvives(in:BoatVertex)->bool {
     // to automatic layout reflection, matching the capture fog bypass pattern.
     sky=textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),${ENV_MIPS - 1}.0).rgb;
     reflected=waterLight(in.world,reflect(-v,n),rough,oceanY);
-    bounce=${damaged?'waterLight(in.world,normalize(vec3f(n.x,-0.65,n.z)),0.9,oceanY)':'textureSampleLevel(envCube,sampC,normalize(vec3f(n.x,-0.65,n.z)),7.2).rgb'};
+    bounce=textureSampleLevel(envCube,sampC,normalize(vec3f(n.x,-0.65,n.z)),7.2).rgb;
   }
   let skyVisibility=0.5+0.5*n.y;
   let ambient=vesselAmbient(n,sky,bounce);

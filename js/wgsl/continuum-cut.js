@@ -1245,13 +1245,21 @@ struct ContinuumShadowMask { @builtin(sample_mask) mask:u32 };
 `;
 }
 
-const continuumVisibilityWGSL = () => /* wgsl */`
+const continuumVisibilityWGSL = (material = null) => {
+  const hook = material?.visibilityMask ?? null, name = material?.name;
+  const maskExpr = hook
+    ? `let baseMask=continuumMask(v.coverage,v.position.xy,continuumView.counts.w&0x7fffffffu,v.splatCorner);\n  if(baseMask==0u){return ContinuumVisibilityOut(vec4f(0.0),0u);}\n  return ContinuumVisibilityOut(vec4f(0.0),baseMask&${name}VisibilityMask(v,front));`
+    : `return ContinuumVisibilityOut(vec4f(0.0), continuumMask(v.coverage,v.position.xy,continuumView.counts.w&0x7fffffffu,v.splatCorner));`;
+  return /* wgsl */`
 @group(0) @binding(0) var<uniform> F:Frame;
+${hook?.prelude ? hook.prelude() : ''}
 struct ContinuumVisibilityVarying {
   @invariant @builtin(position) position:vec4f,
   @location(0) @interpolate(flat) coverage:vec4u,
-  @location(1) splatCorner:vec2f
+  @location(1) splatCorner:vec2f,
+${hook?.varyings ? continuumVaryingFields(hook.varyings, 2) : ''}
 };
+${hook ? hook.wgsl() : ''}
 @vertex fn continuumVisibilityVS(@builtin(vertex_index) vertex:u32,listed:ContinuumEntry)->ContinuumVisibilityVarying {
   let touched=continuumBindings();
   let instance=listed.entry.x;let what=listed.entry.y>>28u;let item=listed.entry.y&0x0fffffffu;
@@ -1272,15 +1280,16 @@ struct ContinuumVisibilityVarying {
   out.position=continuumClipPulled(s.world+vec3f(touched),pull);
   out.coverage=vec4u(what,select(state.x&65535u,continuumClusterYield(instance,state.x&65535u),what==CONTINUUM_CLUSTER_ENTRY),record.tag.z,continuumView.counts.y);
   out.splatCorner=select(vec2f(0.0),s.corner,what==CONTINUUM_SPLAT_ENTRY);
-  return out;
+  ${hook ? `${name}VisibilityVarying(s,&out);\n  ` : ''}return out;
 }
 // Return a struct carrying @location(0) vec4f alongside @builtin(sample_mask) u32: Safari/WebKit WebGPU
 // rejects a bare scalar u32 return type (MTLDataTypeUInt=33) when targets[0] is rgba16float (115), even with writeMask: 0.
 struct ContinuumVisibilityOut { @location(0) colour:vec4f, @builtin(sample_mask) mask:u32 };
-@fragment fn continuumVisibilityFS(v:ContinuumVisibilityVarying)->ContinuumVisibilityOut {
-  return ContinuumVisibilityOut(vec4f(0.0), continuumMask(v.coverage,v.position.xy,continuumView.counts.w&0x7fffffffu,v.splatCorner));
+@fragment fn continuumVisibilityFS(v:ContinuumVisibilityVarying${hook ? ',@builtin(front_facing) front:bool' : ''})->ContinuumVisibilityOut {
+  ${maskExpr}
 }
 `;
+};
 
 // Relightable octahedral G-buffer card baker (AGENTS.md rule 3): renders each type's level-0 clusters from 36 biased
 // hemi-octahedral orthographic views into a 4x MSAA G-buffer (albedo + view-tangent normal + depth + material flag)
@@ -1376,7 +1385,7 @@ export function continuumModuleWGSL({ pass, material = null, capture = null, pag
   }
   if (pass === 'visibility') {
     return FRAME_WGSL + CONTINUUM_CORE_WGSL + continuumDataWGSL(1, 0, 'read', paging) + continuumCommonWGSL(paging) + continuumKindsWGSL() + continuumTouchWGSL(paging)
-      + CONTINUUM_SPLAT + CONTINUUM_SURFACE + continuumVisibilityWGSL();
+      + CONTINUUM_SPLAT + CONTINUUM_SURFACE + continuumVisibilityWGSL(material);
   }
   if (pass === 'shadow') {
     if (material && !material.shadow) throw Error(`The ${material.name} material casts as the kernel does: draw its shadow with the kernel's program`);

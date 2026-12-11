@@ -126,18 +126,20 @@ export async function requestContinuumPrograms({ device, shader, shadowFormat, p
 
 // In-pass TBDR visibility prepass (AGENTS.md rule 2): lays exact per-sample depth with @builtin(sample_mask) and
 // writeMask: 0 so the main material shader can run at depthCompare: 'equal' with zero sample_mask and full hardware HSR.
-function requestContinuumVisibility({ device, shader, format, samples, cullMode, paging }) {
-  return requestOnce(device, `continuum visibility ${format} ${samples} ${cullMode}${paging.pages > 1 ? ` ${paging.pages} pages` : ''}`, async () => {
-    const module = await shader(continuumModuleWGSL({ pass: 'visibility', paging }), 'continuum visibility');
+function requestContinuumVisibility({ device, shader, material = null, format, samples, cullMode, paging }) {
+  const hook = material?.visibilityMask ?? null;
+  const tag = hook ? `${material.name} visibility` : 'continuum visibility';
+  return requestOnce(device, `${tag} ${format} ${samples} ${cullMode}${paging.pages > 1 ? ` ${paging.pages} pages` : ''}`, async () => {
+    const module = await shader(continuumModuleWGSL({ pass: 'visibility', material: hook ? material : null, paging }), tag);
     const pipeline = await device.createRenderPipelineAsync({
-      label: 'continuum visibility', layout: 'auto',
+      label: tag, layout: 'auto',
       vertex: { module, entryPoint: 'continuumVisibilityVS', buffers: CONTINUUM_ENTRY_LAYOUT },
       fragment: { module, entryPoint: 'continuumVisibilityFS', targets: [{ format, writeMask: 0 }] },
       primitive: { topology: 'triangle-list', cullMode },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
       multisample: { count: samples },
     });
-    return { pipeline };
+    return { pipeline, own: Boolean(hook?.own) };
   });
 }
 
@@ -151,10 +153,10 @@ export async function requestContinuumView({ device, shader, material, format, s
   return requestOnce(device, `continuum view ${material.name} ${format} ${samples}${paging.pages > 1 ? ` ${paging.pages} pages` : ''}`, async () => {
     const parts = !material.shadow ? [] : material.shadow.canvas ? ['solid', 'canvas'] : ['whole'];
     const useVisibility = Boolean(material.visibility && !material.heightfield);
-    const pureEqual = useVisibility && !material.mask && !material.coverage;
+    const pureEqual = useVisibility && ((!material.mask && !material.coverage) || Boolean(material.visibilityMask));
     const [module, visibility, ...cast] = await Promise.all([
       shader(continuumModuleWGSL({ pass: 'view', material, paging }), `${material.name} view`),
-      useVisibility ? requestContinuumVisibility({ device, shader, format, samples, cullMode: material.cullMode, paging }) : Promise.resolve(null),
+      useVisibility ? requestContinuumVisibility({ device, shader, material, format, samples, cullMode: material.cullMode, paging }) : Promise.resolve(null),
       ...parts.map((part) => requestContinuumShadow({ device, shader, material, part, shadowFormat, paging })),
     ]);
     const makePipe = (equal) => device.createRenderPipelineAsync({
@@ -363,9 +365,20 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
   };
   const drawn = view ? dataGroupFor(view.pipeline, view.material) : null;
   const equalDrawn = view?.equalPipeline && view.equalPipeline !== view.pipeline ? dataGroupFor(view.equalPipeline, view.material) : drawn;
-  const visibilityGroups = view?.visibility
-    ? { frame: group(view.visibility.pipeline.getBindGroupLayout(0), [[0, frame]]), data: group(view.visibility.pipeline.getBindGroupLayout(1), dataAt(0)) }
-    : null;
+  const visibilityGroups = new Map();
+  const visibilityGroupsFor = (program, own) => {
+    let groups = visibilityGroups.get(program);
+    if (!groups) {
+      groups = { frame: group(program.pipeline.getBindGroupLayout(0), [[0, frame]]), data: group(program.pipeline.getBindGroupLayout(1), dataAt(0)), own: null, from: null };
+      visibilityGroups.set(program, groups);
+    }
+    if (program.own && groups.from !== own) {
+      if (!own) throw Error(`The ${label} scene's visibility needs its material's own bindings`);
+      groups.own = device.createBindGroup({ layout: program.pipeline.getBindGroupLayout(2), entries: own });
+      groups.from = own;
+    }
+    return groups;
+  };
   // Each shadow program's groups: the frame's two uniforms, the data, and its material's own (`own`, from its family).
   const shadowGroups = new Map();
   const shadowGroupsFor = (program, own) => {
@@ -499,16 +512,21 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
       pass.setPipeline(P.select);
       pass.dispatchWorkgroups(Math.min(groups, CONTINUUM_ROW), Math.ceil(groups / CONTINUUM_ROW));
     },
-    drawVisibility(pass) {
-      if (destroyed || !count || !visibilityGroups) return;
-      pass.setPipeline(view.visibility.pipeline);
-      pass.setBindGroup(0, visibilityGroups.frame); pass.setBindGroup(1, visibilityGroups.data);
+    drawVisibility(pass, options = null) {
+      if (destroyed || !count) return;
+      const opts = Array.isArray(options) ? { own: options } : (options ?? {});
+      const program = opts.program ?? view?.visibility;
+      if (!program) return;
+      const groups = visibilityGroupsFor(program, opts.own ?? null);
+      pass.setPipeline(program.pipeline);
+      pass.setBindGroup(0, groups.frame); pass.setBindGroup(1, groups.data);
+      if (program.own) pass.setBindGroup(2, groups.own);
       const limit = cards ? CONTINUUM_VIEW_LISTS - 1 : CONTINUUM_VIEW_LISTS;
       for (let index = 0; index < limit; index++) drawList(pass, index);
     },
-    drawEqual(pass, sceneGroup, second) {
+    drawEqual(pass, sceneGroup, second, visibilityOwn = null) {
       if (destroyed || !count || !equalDrawn || !view?.equalPipeline) return;
-      if (visibilityGroups) scene.drawVisibility(pass);
+      if (view?.visibility) scene.drawVisibility(pass, visibilityOwn);
       pass.setPipeline(view.equalPipeline);
       pass.setBindGroup(0, sceneGroup); pass.setBindGroup(1, second); pass.setBindGroup(view.material.data.group, equalDrawn);
       const limit = cards ? CONTINUUM_VIEW_LISTS - 1 : CONTINUUM_VIEW_LISTS;
@@ -519,9 +537,9 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
     // The view's four lists, one pipeline (with in-pass visibility first when the material is pure visibility-equal,
     // and the shared octahedral card pipeline for list 3 when cards are attached).
     // `sceneGroup` and `second` are the material's groups 0 and 1.
-    draw(pass, sceneGroup, second) {
+    draw(pass, sceneGroup, second, visibilityOwn = null) {
       if (destroyed || !count || !drawn) return;
-      if (view.pureEqual && visibilityGroups) scene.drawVisibility(pass);
+      if (view.pureEqual && view.visibility) scene.drawVisibility(pass, visibilityOwn);
       pass.setPipeline(view.pipeline);
       pass.setBindGroup(0, sceneGroup); pass.setBindGroup(1, second); pass.setBindGroup(view.material.data.group, drawn);
       const limit = cards ? CONTINUUM_VIEW_LISTS - 1 : CONTINUUM_VIEW_LISTS;
