@@ -193,6 +193,119 @@ export default {
       return handleDmApi(request, env, ctx, { apiBase: BASE + '/api/dm/', keyPrefix: KEY_PREFIX });
     }
 
+    // Character-grounded Gemini 3.8 Flash TTS API (with R2 WAV cache so repeated lines cost $0 and 0 ms)
+    if (url.pathname === BASE + '/api/tts' && request.method === 'POST') {
+      const ttsCors = { 'Access-Control-Allow-Origin': '*', 'X-Robots-Tag': ROBOTS_HEADER };
+      let body;
+      try { body = await request.json(); }
+      catch { return new Response(JSON.stringify({ error: 'Invalid JSON' }), { status: 400, headers: { ...ttsCors, 'Content-Type': 'application/json' } }); }
+      const text = String(body?.text ?? '').trim().slice(0, 1200);
+      if (!text) return new Response(JSON.stringify({ error: 'Missing text' }), { status: 400, headers: { ...ttsCors, 'Content-Type': 'application/json' } });
+      const allowedVoices = new Set(['Charon', 'Orus', 'Fenrir', 'Iapetus', 'Algieba', 'Puck', 'Achird', 'Umbriel', 'Aoede', 'Kore', 'Gacrux', 'Zephyr', 'Leda', 'Vindemiatrix', 'Despina', 'Callirrhoe']);
+      const voice = allowedVoices.has(body?.voice) ? body.voice : 'Charon';
+      const style = String(body?.style ?? '').trim().slice(0, 420);
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('v1|gemini-3.8-flash-tts|' + voice + '|' + style + '|' + text));
+      const hashHex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+      const r2Key = KEY_PREFIX + 'tts/' + hashHex + '.wav';
+      if (env.LANDFALL_CACHE) {
+        const cached = await env.LANDFALL_CACHE.get(r2Key);
+        if (cached) {
+          return new Response(cached.body, {
+            status: 200,
+            headers: { ...ttsCors, 'Content-Type': 'audio/wav', 'Cache-Control': 'public, max-age=604800', 'X-TTS-Cache': 'hit' },
+          });
+        }
+      }
+      if (!env.GEMINI_API_KEY) {
+        return new Response(JSON.stringify({ error: 'TTS not configured', fallback: true }), { status: 503, headers: { ...ttsCors, 'Content-Type': 'application/json' } });
+      }
+      const part = style ? { text, speechMetadata: { style } } : { text };
+      const up = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [part] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+          },
+        }),
+      });
+      if (!up.ok) {
+        return new Response(JSON.stringify({ error: 'TTS upstream ' + up.status, fallback: true }), { status: 502, headers: { ...ttsCors, 'Content-Type': 'application/json' } });
+      }
+      const data = await up.json();
+      const inline = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      if (!inline?.data) {
+        return new Response(JSON.stringify({ error: 'TTS response missing audio', fallback: true }), { status: 502, headers: { ...ttsCors, 'Content-Type': 'application/json' } });
+      }
+      const binStr = atob(inline.data);
+      const wav = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) wav[i] = binStr.charCodeAt(i);
+      if (env.LANDFALL_CACHE) {
+        ctx.waitUntil(env.LANDFALL_CACHE.put(r2Key, wav, { httpMetadata: { contentType: 'audio/wav' } }));
+      }
+      return new Response(wav, {
+        status: 200,
+        headers: { ...ttsCors, 'Content-Type': inline.mimeType || 'audio/wav', 'Cache-Control': 'public, max-age=604800', 'X-TTS-Cache': 'miss' },
+      });
+    }
+
+    // Short-lived single-use ephemeral auth token for browser Gemini 4 Live NPC voice conversations (API key never leaves Worker)
+    if (url.pathname === BASE + '/api/live-token' && request.method === 'POST') {
+      const liveCors = { 'Access-Control-Allow-Origin': '*', 'X-Robots-Tag': ROBOTS_HEADER, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+      let body;
+      try { body = await request.json(); }
+      catch { return new Response(JSON.stringify({ error: 'Invalid JSON' }), { status: 400, headers: liveCors }); }
+      if (!env.GEMINI_API_KEY) {
+        return new Response(JSON.stringify({ error: 'Gemini Live not configured' }), { status: 503, headers: liveCors });
+      }
+      const allowedVoices = new Set(['Charon', 'Orus', 'Fenrir', 'Iapetus', 'Algieba', 'Puck', 'Achird', 'Umbriel', 'Aoede', 'Kore', 'Gacrux', 'Zephyr', 'Leda', 'Vindemiatrix', 'Despina', 'Callirrhoe']);
+      const voice = allowedVoices.has(body?.voice) ? body.voice : 'Charon';
+      const systemText = String(body?.systemInstruction ?? '').trim().slice(0, 10000);
+      const decls = Array.isArray(body?.tools) ? body.tools.slice(0, 16).map((t) => {
+        const name = String(t?.name ?? '').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64);
+        const description = String(t?.description ?? '').trim().slice(0, 480);
+        if (!name || !description) return null;
+        const d = { name, description, behavior: 'NON_BLOCKING' };
+        if (t?.parameters && typeof t.parameters === 'object') d.parameters = t.parameters;
+        return d;
+      }).filter(Boolean) : [];
+      const now = Date.now();
+      const expireTime = new Date(now + 20 * 60 * 1000).toISOString();
+      const newSessionExpireTime = new Date(now + 2 * 60 * 1000).toISOString();
+      const setup = {
+        model: 'models/gemini-4-live',
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+        },
+        inputAudioTranscription: {},
+        outputAudioTranscription: {},
+      };
+      if (systemText) setup.systemInstruction = { parts: [{ text: systemText }] };
+      if (decls.length) setup.tools = [{ functionDeclarations: decls }];
+      const up = await fetch('https://generativelanguage.googleapis.com/v1beta/auth_tokens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+        body: JSON.stringify({ uses: 1, expireTime, newSessionExpireTime, bidiGenerateContentSetup: setup }),
+      });
+      if (!up.ok) {
+        return new Response(JSON.stringify({ error: 'Live token upstream ' + up.status }), { status: 502, headers: liveCors });
+      }
+      const data = await up.json();
+      if (!data?.name) {
+        return new Response(JSON.stringify({ error: 'Live token missing name' }), { status: 502, headers: liveCors });
+      }
+      return new Response(JSON.stringify({
+        token: data.name,
+        model: 'models/gemini-4-live',
+        wsUrl: 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained',
+        voice,
+        expiresAt: expireTime,
+      }), { status: 200, headers: liveCors });
+    }
+
     // Shared 1550 Historical Landfall Discovery & Cache API (backed by Cloudflare R2)
     if (url.pathname.startsWith(BASE + '/api/') && env.LANDFALL_CACHE) {
       const apiPath = url.pathname.slice(BASE.length);

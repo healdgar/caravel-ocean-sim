@@ -29,7 +29,7 @@ import { createCrewClipPipeline, createCrewClipBatch, createCrewTurnPipeline, cr
 import { createCrewSolver, createCrewSolveBatch, createCrewArrowPipeline, createCrewArrowBatch, resolveCrewWoundsOnSkeleton } from './crew-solve.js';
 import { crewComponentMaskForActor, packCrewFaceW } from './crew-components.js';
 import { CREW_JOINT_COUNT, CREW_SLOT } from './crew-skeleton.js';
-import { CREW_CONTINUUM_AGE_SHIFT, CREW_CONTINUUM_ORDER_IMPORTANT, createCrewContinuumBatch, loadCrewContinuumBodies, requestCrewContinuumPipelines } from './crew-continuum-draw.js';
+import { CREW_CONTINUUM_AGE_SHIFT, CREW_CONTINUUM_IDENTITY_SHIFT, CREW_CONTINUUM_ORDER_IMPORTANT, createCrewContinuumBatch, loadCrewContinuumBodies, requestCrewContinuumPipelines } from './crew-continuum-draw.js';
 
 // Authored, disjoint stations keep a full company clear of stairs and masts.
 // Policies choose intent. The executor alone changes position and animation.
@@ -522,7 +522,9 @@ function stepProceduralDeckhand(s,boat,dt,wind,company){
     s.position.set([s.x*boat.beam/3.6,crewDeckHeight(boat,s.z,s.x)*vesselVerticalScale(boat)+.028,s.z*boat.length/12]);
     const seat=seated.seat,feet=seated.feet;s.moisturePoints=[feet[0].map((v,i)=>(v+feet[1][i])*.5),seat.map((v,i)=>v+(i===1?.10:0)),seat.map((v,i)=>v+(i===1?.50:0)),seat.map((v,i)=>v+(i===1?.95:0))];
   }else{
-    const moving=isDown?false:crewStepInboard(s,boat,dt)||crewPatrolMotion(s,boat,dt,company);
+    const engaged=!isDown&&Number.isFinite(s.engageYaw)&&!s.roles?.includes('helmsman');
+    const moving=isDown?false:crewStepInboard(s,boat,dt)||(engaged?false:crewPatrolMotion(s,boat,dt,company));
+    if(engaged&&!moving)s.yaw=crewTurnTowards(s.yaw,s.engageYaw,dt,4.5);
     s.walk+=(Number(moving)-s.walk)*(1-Math.exp(-dt*8));s.moisturePoints=null;
     const proneLift=isDown?0.11*Math.abs(Math.sin(s.climbPitch??0)):0;
     s.position.set([s.x*boat.beam/3.6,(s.navigationY??crewDeckHeight(boat,s.z,s.x))*vesselVerticalScale(boat)+.028+proneLift,s.z*boat.length/12]);
@@ -546,9 +548,13 @@ export function stepDeckhand(s,boat,dt,wind=0,company=null) {
     if(o.hazard)s.intent='brace';
   }
   // Preserve human proportions when resizing the hull; do not squeeze a person
-  // through a walkway narrower than their shoulders.
-  s.visible=!s.obliterated&&boat.beam>=(s.company?3.2:2.8)&&boat.length>=(s.company?10.5:8);
-  const moving=isDown?false:crewStepInboard(s,boat,dt)||crewPatrolMotion(s,boat,dt,company),lengthScale=boat.length/12;
+  // through a walkway narrower than their shoulders. A vacant First Mate billet stays empty until recruited ashore.
+  const mateVacant=Boolean(boat.mateVacant&&s.role==='Mate');
+  s.visible=!s.obliterated&&!s.vacant&&!mateVacant&&boat.beam>=(s.company?3.2:2.8)&&boat.length>=(s.company?10.5:8);
+  if(mateVacant||s.vacant){s.job=null;s.walk=0;}
+  const engaged=!isDown&&Number.isFinite(s.engageYaw)&&s.role!=='Helmsman';
+  const moving=isDown?false:crewStepInboard(s,boat,dt)||(engaged?false:crewPatrolMotion(s,boat,dt,company)),lengthScale=boat.length/12;
+  if(engaged&&!moving)s.yaw=crewTurnTowards(s.yaw,s.engageYaw,dt,4.5);
   const blend=1-Math.exp(-dt*8);s.walk+=(Number(moving)-s.walk)*blend;s.brace+=(Number(s.intent==='brace')-s.brace)*blend;
   if((boat.modelId==='victory'||ADDITIONAL_DESIGNS[boat.modelId])&&s.role!=='Helmsman'){
     const width=Math.max(0,modelDeckWidth(boat,s.z)-.34/(boat.beam/3.6));s.x=Math.max(-width,Math.min(width,s.x));
@@ -651,9 +657,13 @@ const CREW_POST_LEAST_AGE=16;
 // A person's age in years as the model knows it (the roll a port's posts are manned from gives each soul's), for the
 // order's age bits; 0 where no model says, and the stand then draws a hand, soldier or mate of working age.
 const crewContinuumAge=s=>{const age=s.soul?.age;return Number.isFinite(age)&&age>0?Math.min(127,Math.max(CREW_POST_LEAST_AGE,Math.round(age))):0;};
-// What the cut is told of a person: cut finer while hurt or falling, and their own age where the model knows it, so
-// the stand (js/wgsl/crew-continuum.js) draws them at that age and guesses nothing.
-const crewContinuumOrder=s=>(s.casualtyState==='wounded'||s.casualtyState==='fallen'||s.pendingWounds?.length||s.stuckArrows?.length||(s.knockdownTimer??0)>0?CREW_CONTINUUM_ORDER_IMPORTANT:0)|(crewContinuumAge(s)<<CREW_CONTINUUM_AGE_SHIFT);
+// What the cut is told of a person: cut finer while hurt, falling or speaking, their own age where the model knows it,
+// and an optional stable 23-bit face/speaker identity (so CrewFaceUniform targets the exact speaking individual).
+const crewContinuumOrder=s=>{
+  const important=s.casualtyState==='wounded'||s.casualtyState==='fallen'||s.pendingWounds?.length||s.stuckArrows?.length||(s.knockdownTimer??0)>0||Boolean(s.faceSpeaking);
+  const idWord=Number.isInteger(s.faceIdentity)&&s.faceIdentity>=0?(((s.faceIdentity+1)&0x7fffff)<<CREW_CONTINUUM_IDENTITY_SHIFT):0;
+  return ((important?CREW_CONTINUUM_ORDER_IMPORTANT:0)|(crewContinuumAge(s)<<CREW_CONTINUUM_AGE_SHIFT)|idWord)>>>0;
+};
 // The bodies a company or garrison wears, and the programs that cut and draw them. People are drawn through nothing
 // else: a body that is not baked fails the load, naming its missing files and how to bake them.
 function loadCrewContinuum({device,shader,format,samples,waterOptics},ids){
@@ -2170,10 +2180,11 @@ export function garrisonEnlist(s, person) {
   const identity = faces[Math.abs(person.id | 0) % faces.length], look = CREW_APPEARANCES[identity.id];
   Object.assign(s, { soul: person, name: person.name, sex, identityId: identity.id, skin: crewLinearColour(look.skin), hair: crewLinearColour(look.hair), face: [...look.face] });
   const idx = s.crewIndex ?? 0;
-  const fullComp = crewComponentMaskForActor(s, idx, { garrison: true });
+  const isGarrison = Boolean(s.garrison);
+  const fullComp = crewComponentMaskForActor(s, idx, { garrison: isGarrison });
   const isCap = isCaptainActor(s);
   const reconciled = reconcileColonialGroomAndComp(
-    colonialGroomMask(sex, idx, { isCaptain: isCap, isSoldier: true }),
+    colonialGroomMask(sex, idx, { isCaptain: isCap, isSoldier: isGarrison }),
     fullComp,
     sex,
     { isCaptain: isCap, seed: idx },
@@ -2591,7 +2602,8 @@ export function stepFortGarrison(garrison, dt = 0, wind = 0, dateMs = null) {
       }
     }
 
-    if (!isDown && !underFire && !working && s.routeZ && Math.abs(s.routeZ[1] - s.routeZ[0]) > 0.05) {
+    const engagedWatch = !isDown && Number.isFinite(s.engageYaw);
+    if (!isDown && !underFire && !working && !engagedWatch && s.routeZ && Math.abs(s.routeZ[1] - s.routeZ[0]) > 0.05) {
       if (s.wait > 0) {
         s.wait = Math.max(0, s.wait - dt);
       } else {
@@ -2614,7 +2626,7 @@ export function stepFortGarrison(garrison, dt = 0, wind = 0, dateMs = null) {
       }
     }
 
-    const desiredYaw = (s.localYaw ?? 0) + (inst?.yaw ?? 0);
+    const desiredYaw = engagedWatch ? s.engageYaw : ((s.localYaw ?? 0) + (inst?.yaw ?? 0));
     const yawDiff = Math.abs(Math.atan2(Math.sin(desiredYaw - s.yaw), Math.cos(desiredYaw - s.yaw)));
 
     if (!moving && !underFire && !working && s.walk < 1e-4 && s.brace < 1e-4 && s.work < 1e-4 && yawDiff < 1e-3 && s._poseReady) {

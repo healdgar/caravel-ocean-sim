@@ -300,13 +300,30 @@ export function crewContinuumMissingMessage(missing) {
     + ` (scripts/fit-crew-body.py --textured --full-texture), or copy a baked assets/crew/continuum/ into this checkout.`;
 }
 
-// A body's rig as its stand reads it (js/wgsl/crew-continuum.js), CREW_CONTINUUM_RIG_VEC4S vec4f: [joints, pose slack,
-// 0, 0], then the sphere about each joint's points at rest (a radius below 0: a joint that carries none).
-export const CREW_CONTINUUM_RIG_VEC4S = 1 + CREW_JOINT_COUNT;
-export function crewContinuumRig(manifest) {
+// A body's rig as its stand reads it (js/wgsl/crew-continuum.js), CREW_CONTINUUM_RIG_VEC4S vec4f:
+//   [0]               [joints, pose slack, 0, 0]
+//   [1 .. N]          the sphere about each joint's points at rest (a radius below 0: a joint that carries none)
+//   [1 + N .. 1+N+12] the 13 facial joints' exact bind-space rest pivots (FACIAL_C_Jaw .. FACIAL_R_Brow)
+export const CREW_FACIAL_JOINT_FIRST = CREW_SLOT.FACIAL_C_Jaw;
+export const CREW_FACIAL_JOINT_COUNT = 13;
+export const CREW_CONTINUUM_RIG_VEC4S = 1 + CREW_JOINT_COUNT + CREW_FACIAL_JOINT_COUNT;
+export function crewContinuumRig(manifest, restPlaces = null) {
   const table = new Float32Array(CREW_CONTINUUM_RIG_VEC4S * 4);
   table.set([CREW_JOINT_COUNT, manifest.rig.slack, 0, 0], 0);
   manifest.rig.spheres.forEach((sphere, j) => table.set(sphere, (1 + j) * 4));
+  for (let i = 0; i < CREW_FACIAL_JOINT_COUNT; i++) {
+    const slot = CREW_FACIAL_JOINT_FIRST + i;
+    const dst = (1 + CREW_JOINT_COUNT + i) * 4;
+    if (restPlaces && restPlaces.length >= (slot + 1) * 4) {
+      table[dst] = restPlaces[slot * 4];
+      table[dst + 1] = restPlaces[slot * 4 + 1];
+      table[dst + 2] = restPlaces[slot * 4 + 2];
+      table[dst + 3] = 1;
+    } else {
+      const sph = manifest.rig.spheres[slot];
+      if (sph) table.set([sph[0], sph[1], sph[2], 1], dst);
+    }
+  }
   return table;
 }
 // What a body's material reads of it (js/wgsl/crew-continuum.js crewWear), CREW_CONTINUUM_WEAR_VEC4S vec4f: each

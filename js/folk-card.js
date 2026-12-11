@@ -86,14 +86,19 @@ export function folkSoulOfTitle(id, title) {
  * they are in sight, or ''. `show(soul, doing)` opens it on them; kin named on the card can be asked after in turn.
  * `extra(soul, el)` may add to an opened card (the storyteller's place to speak to them, js/storyteller.js).
  */
-export function createFolkCard({ person, whereabouts = () => '', documentRef = document, extra = null }) {
+export function createFolkCard({ person, whereabouts = () => '', documentRef = document, extra = null, onClose = null }) {
   const el = documentRef.createElement('aside');
   el.id = 'folk-card'; el.hidden = true; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Townsperson');
   documentRef.body.append(el);
   const make = (tag, className, text) => { const node = documentRef.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
   let asked = 0;
-  const hide = () => { el.hidden = true; asked++; };
-  async function show(soul, doing = '') {
+  const hide = () => {
+    const wasOpen = !el.hidden;
+    el.hidden = true;
+    asked++;
+    if (wasOpen) { try { onClose?.(); } catch (fault) { console.error(fault); } }
+  };
+  async function show(soul, doing = '', options = null) {
     const mine = ++asked;
     el.replaceChildren();
     const close = make('button', 'folk-close', '×'); close.type = 'button'; close.setAttribute('aria-label', 'Close'); close.addEventListener('click', hide);
@@ -101,7 +106,12 @@ export function createFolkCard({ person, whereabouts = () => '', documentRef = d
     const said = make('p', 'folk-said', '…');
     el.append(close, make('h2', '', soul.name), make('p', 'folk-what', [age, soul.role, doing].filter(Boolean).join(' · ')), said);
     el.hidden = false;
-    const more = (parsed = null, raw = null) => { try { extra?.(soul, el, parsed, raw); } catch (fault) { console.error(fault); } };
+    const more = (parsed = null, raw = null) => { try { extra?.(soul, el, parsed, raw, options); } catch (fault) { console.error(fault); } };
+    if (options?.localSpeech) {
+      said.textContent = '“' + options.localSpeech + '”';
+      more(null, null);
+      return;
+    }
     let answer;
     // Someone the model cannot answer for here (the mate, far from the port they were born in) can still be spoken to.
     try { answer = await person(soul.id); } catch (error) { if (mine === asked) { said.textContent = 'They have nothing to say just now.'; more(null, null); } return; }

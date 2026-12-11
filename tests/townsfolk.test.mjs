@@ -244,5 +244,5 @@ test('rain wets people ashore, and nothing else in the frame does', () => {
 test('the fallen are counted off by the calendar, since the frame clock runs round every ten minutes', () => {
   assert.doesNotMatch(TOWNSFOLK_WALK, /age>=86400/, 'an age on the frame clock never reaches a day');
   assert.match(TOWNSFOLK_WALK, /fate\.mode==DOWN&&abs\(crowd\.hours-fate\.clock\)>=24\.0/);
-  assert.match(TOWNSFOLK_WALK, /struct TownCrowd \{clips:array<vec4u,6>,second:u32,looks:u32,hours:f32,ride:u32,caps:vec4u,worldOffset:vec4f\};/, 'the hour is word 26 of the block');
+  assert.match(TOWNSFOLK_WALK, /struct TownCrowd \{clips:array<vec4u,6>,second:u32,looks:u32,hours:f32,ride:u32,caps:vec4u,worldOffset:vec4f,engage:vec4f\};/, 'the hour is word 26 of the block');
 });

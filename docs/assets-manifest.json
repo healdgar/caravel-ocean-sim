@@ -189,6 +189,21 @@
     "bytes": 942824,
     "sha256": "95e4c709958fe33b04390197996d35b6bb16fea9504ea91168378bfce539ba3e"
   },
+  "assets/world/saba/height.bin": {
+    "url": "assets/world/saba/height.44a7a266ceebe8c9.bin",
+    "bytes": 526338,
+    "sha256": "44a7a266ceebe8c920fbe0fb8a3aa0b159dd89660ccfce37791861615ed93b28"
+  },
+  "assets/world/saba/albedo.png": {
+    "url": "assets/world/saba/albedo.ad19953a2635b227.png",
+    "bytes": 721715,
+    "sha256": "ad19953a2635b2270cc2a5ecca8ed93d16fda09d41a7689c25de4b6ebd4a8ef5"
+  },
+  "assets/world/saba/biome.bin": {
+    "url": "assets/world/saba/biome.a1f4077874c02161.bin",
+    "bytes": 262144,
+    "sha256": "a1f4077874c02161181aa49b2ec43db987897912d8619939a9f96b8c2e80a953"
+  },
   "assets/audio/voices/crew-ines.mp3": {
     "url": "assets/audio/voices/crew-ines.1caae9b50de9e4ec.mp3",
     "bytes": 14402,
@@ -308,21 +323,6 @@
     "url": "assets/world/saba/manifest.2697c31e9c5d8c95.json",
     "bytes": 4754,
     "sha256": "2697c31e9c5d8c957567fc8bf2217b40812fb32aadfa1d1a706b5a984710a89d"
-  },
-  "assets/world/saba/height.bin": {
-    "url": "assets/world/saba/height.44a7a266ceebe8c9.bin",
-    "bytes": 526338,
-    "sha256": "44a7a266ceebe8c920fbe0fb8a3aa0b159dd89660ccfce37791861615ed93b28"
-  },
-  "assets/world/saba/albedo.png": {
-    "url": "assets/world/saba/albedo.ad19953a2635b227.png",
-    "bytes": 721715,
-    "sha256": "ad19953a2635b2270cc2a5ecca8ed93d16fda09d41a7689c25de4b6ebd4a8ef5"
-  },
-  "assets/world/saba/biome.bin": {
-    "url": "assets/world/saba/biome.a1f4077874c02161.bin",
-    "bytes": 262144,
-    "sha256": "a1f4077874c02161181aa49b2ec43db987897912d8619939a9f96b8c2e80a953"
   },
   "assets/boards/lisbon-1550.json": {
     "url": "assets/boards/lisbon-1550.aaabaf52c686873d.json",
@@ -794,85 +794,10 @@
     "bytes": 5181222,
     "sha256": "2045093be4b7124d362be032dfcaa086147173893bd71912cd528d5bc9f4f080"
   },
-  "assets/props/cleat.glb": {
-    "url": "assets/props/cleat.43180ec2b333ce1b.glb",
-    "bytes": 60008,
-    "sha256": "43180ec2b333ce1b89efe3d225786ff7e6e40af040a01f76fb67bd5ae465fa29"
-  },
-  "assets/props/jetty-weathered.glb": {
-    "url": "assets/props/jetty-weathered.6c5fe79b108effc6.glb",
-    "bytes": 134100,
-    "sha256": "6c5fe79b108effc665313562048f5e5ece1c7061cd6ddfdfc0f2bbffa2fa48ba"
-  },
-  "assets/props/jetty-planked.glb": {
-    "url": "assets/props/jetty-planked.c8015f5c74ddbd43.glb",
-    "bytes": 181268,
-    "sha256": "c8015f5c74ddbd435cae3b08157e35cbcc79aac46bdc2d30c28f9f5ad984fb28"
-  },
   "assets/world/hyg-stars.bin": {
     "url": "assets/world/hyg-stars.e648341c03cb753b.bin",
     "bytes": 42975,
     "sha256": "e648341c03cb753b6db4f013e3bed98c8540d7f834a095a851305540c3e3868b"
-  },
-  "assets/audio/wind-steady.mp3": {
-    "url": "assets/audio/wind-steady.e5c687baf7da295c.mp3",
-    "bytes": 270254,
-    "sha256": "e5c687baf7da295c2cdf9801661e137e9979eb2a73685613985c68c6c6f87cd8"
-  },
-  "assets/audio/wind-strong.mp3": {
-    "url": "assets/audio/wind-strong.56421dacb176cb95.mp3",
-    "bytes": 202612,
-    "sha256": "56421dacb176cb95c77c62bbf5ae8e41cfb108382b507822aa556173b47aa1e7"
-  },
-  "assets/audio/hull-wash.mp3": {
-    "url": "assets/audio/hull-wash.bb2c234525ac4d5c.mp3",
-    "bytes": 256935,
-    "sha256": "bb2c234525ac4d5cb1aa6c36143a9529ddccb5956e4546181242d0bd0d7368c6"
-  },
-  "assets/audio/hull-slap.mp3": {
-    "url": "assets/audio/hull-slap.f0d0cabc5576da3a.mp3",
-    "bytes": 13132,
-    "sha256": "f0d0cabc5576da3a7a04a9cff3e34654c416ba18f5bc1ad40f7b636b299dfaba"
-  },
-  "assets/audio/timber-creak.mp3": {
-    "url": "assets/audio/timber-creak.0e2aaec4bed48c5a.mp3",
-    "bytes": 63125,
-    "sha256": "0e2aaec4bed48c5a7c2a07b32917bfe5ac2f286e61611abf335f03944fce7387"
-  },
-  "assets/audio/thunder-distant.mp3": {
-    "url": "assets/audio/thunder-distant.a5884234cd5d404e.mp3",
-    "bytes": 148969,
-    "sha256": "a5884234cd5d404e6fab8eba6eddc77ebaaa2c00f7cc28e0cf022446c5853922"
-  },
-  "assets/audio/thunder-near.mp3": {
-    "url": "assets/audio/thunder-near.ce557033ee143129.mp3",
-    "bytes": 91232,
-    "sha256": "ce557033ee143129bd22e3de617be6f2cd3832c2b91d96650837857169fb6fa0"
-  },
-  "assets/audio/rain-light.mp3": {
-    "url": "assets/audio/rain-light.1077c883788d141b.mp3",
-    "bytes": 307739,
-    "sha256": "1077c883788d141bf1132af3da44239711fd0a1f5863277f82e236f7469f7c20"
-  },
-  "assets/audio/rain-heavy.mp3": {
-    "url": "assets/audio/rain-heavy.508a899866b27ab3.mp3",
-    "bytes": 256126,
-    "sha256": "508a899866b27ab38f6b1a210a42713986d41f3c09a3dbf1e8169fc9c7e11065"
-  },
-  "assets/audio/sleet-deck.mp3": {
-    "url": "assets/audio/sleet-deck.23e74f7d5fa89933.mp3",
-    "bytes": 239745,
-    "sha256": "23e74f7d5fa89933780ce0b9adfdce979c7b909912d7a7fc8abc62bd438511d3"
-  },
-  "assets/audio/hail-deck.mp3": {
-    "url": "assets/audio/hail-deck.07c97e2064531473.mp3",
-    "bytes": 249033,
-    "sha256": "07c97e2064531473ebb76651449081137e250fea93c9bec8533052ebb015a84c"
-  },
-  "assets/audio/gull-near.mp3": {
-    "url": "assets/audio/gull-near.a2a807fee4338ec1.mp3",
-    "bytes": 17019,
-    "sha256": "a2a807fee4338ec1e14880d9af500273f984fc070feb9f588db20970dc44d291"
   },
   "assets/audio/world/scream-male.mp3": {
     "url": "assets/audio/world/scream-male.42cbb0dd3121143d.mp3",
@@ -1114,10 +1039,405 @@
     "bytes": 17842,
     "sha256": "80d34d7d222a5ab206874dbe821bc78e36d8c1f5b14408d69dcf220cb6e986b0"
   },
+  "assets/audio/wind-steady.mp3": {
+    "url": "assets/audio/wind-steady.e5c687baf7da295c.mp3",
+    "bytes": 270254,
+    "sha256": "e5c687baf7da295c2cdf9801661e137e9979eb2a73685613985c68c6c6f87cd8"
+  },
+  "assets/audio/wind-strong.mp3": {
+    "url": "assets/audio/wind-strong.56421dacb176cb95.mp3",
+    "bytes": 202612,
+    "sha256": "56421dacb176cb95c77c62bbf5ae8e41cfb108382b507822aa556173b47aa1e7"
+  },
+  "assets/audio/hull-wash.mp3": {
+    "url": "assets/audio/hull-wash.bb2c234525ac4d5c.mp3",
+    "bytes": 256935,
+    "sha256": "bb2c234525ac4d5cb1aa6c36143a9529ddccb5956e4546181242d0bd0d7368c6"
+  },
+  "assets/audio/hull-slap.mp3": {
+    "url": "assets/audio/hull-slap.f0d0cabc5576da3a.mp3",
+    "bytes": 13132,
+    "sha256": "f0d0cabc5576da3a7a04a9cff3e34654c416ba18f5bc1ad40f7b636b299dfaba"
+  },
+  "assets/audio/timber-creak.mp3": {
+    "url": "assets/audio/timber-creak.0e2aaec4bed48c5a.mp3",
+    "bytes": 63125,
+    "sha256": "0e2aaec4bed48c5a7c2a07b32917bfe5ac2f286e61611abf335f03944fce7387"
+  },
+  "assets/audio/thunder-distant.mp3": {
+    "url": "assets/audio/thunder-distant.a5884234cd5d404e.mp3",
+    "bytes": 148969,
+    "sha256": "a5884234cd5d404e6fab8eba6eddc77ebaaa2c00f7cc28e0cf022446c5853922"
+  },
+  "assets/audio/thunder-near.mp3": {
+    "url": "assets/audio/thunder-near.ce557033ee143129.mp3",
+    "bytes": 91232,
+    "sha256": "ce557033ee143129bd22e3de617be6f2cd3832c2b91d96650837857169fb6fa0"
+  },
+  "assets/audio/rain-light.mp3": {
+    "url": "assets/audio/rain-light.1077c883788d141b.mp3",
+    "bytes": 307739,
+    "sha256": "1077c883788d141bf1132af3da44239711fd0a1f5863277f82e236f7469f7c20"
+  },
+  "assets/audio/rain-heavy.mp3": {
+    "url": "assets/audio/rain-heavy.508a899866b27ab3.mp3",
+    "bytes": 256126,
+    "sha256": "508a899866b27ab38f6b1a210a42713986d41f3c09a3dbf1e8169fc9c7e11065"
+  },
+  "assets/audio/sleet-deck.mp3": {
+    "url": "assets/audio/sleet-deck.23e74f7d5fa89933.mp3",
+    "bytes": 239745,
+    "sha256": "23e74f7d5fa89933780ce0b9adfdce979c7b909912d7a7fc8abc62bd438511d3"
+  },
+  "assets/audio/hail-deck.mp3": {
+    "url": "assets/audio/hail-deck.07c97e2064531473.mp3",
+    "bytes": 249033,
+    "sha256": "07c97e2064531473ebb76651449081137e250fea93c9bec8533052ebb015a84c"
+  },
+  "assets/audio/gull-near.mp3": {
+    "url": "assets/audio/gull-near.a2a807fee4338ec1.mp3",
+    "bytes": 17019,
+    "sha256": "a2a807fee4338ec1e14880d9af500273f984fc070feb9f588db20970dc44d291"
+  },
+  "assets/props/cleat.glb": {
+    "url": "assets/props/cleat.43180ec2b333ce1b.glb",
+    "bytes": 60008,
+    "sha256": "43180ec2b333ce1b89efe3d225786ff7e6e40af040a01f76fb67bd5ae465fa29"
+  },
+  "assets/props/jetty-weathered.glb": {
+    "url": "assets/props/jetty-weathered.6c5fe79b108effc6.glb",
+    "bytes": 134100,
+    "sha256": "6c5fe79b108effc665313562048f5e5ece1c7061cd6ddfdfc0f2bbffa2fa48ba"
+  },
+  "assets/props/jetty-planked.glb": {
+    "url": "assets/props/jetty-planked.c8015f5c74ddbd43.glb",
+    "bytes": 181268,
+    "sha256": "c8015f5c74ddbd435cae3b08157e35cbcc79aac46bdc2d30c28f9f5ad984fb28"
+  },
+  "assets/vineyard-continuum/manifest.json": {
+    "url": "assets/vineyard-continuum/manifest.e03b2cf3eb671583.json",
+    "bytes": 82956,
+    "sha256": "e03b2cf3eb6715836246e289ea7e0ed386c8299e1839519cf88260d13b1146d3"
+  },
+  "assets/vineyard-continuum/atlas.bin.gz": {
+    "url": "assets/vineyard-continuum/atlas.bin.37577351ea2abfca.gz",
+    "bytes": 13839570,
+    "sha256": "37577351ea2abfca44b61d73ca6661f984ac25d3d821a9350bb4b2b4017ea378"
+  },
+  "assets/vineyard-continuum/bark-albedo.webp": {
+    "url": "assets/vineyard-continuum/bark-albedo.84f8e46f28305386.webp",
+    "bytes": 1072360,
+    "sha256": "84f8e46f2830538676a3dd86f88e8756c756101be67309dc430c06a1516f0e06"
+  },
+  "assets/vineyard-continuum/bark-detail.webp": {
+    "url": "assets/vineyard-continuum/bark-detail.6bb8cbd9f1127303.webp",
+    "bytes": 2613816,
+    "sha256": "6bb8cbd9f11273036ca59d8b04343aaabb3b3cdfb6939ad60f63829271fbbd41"
+  },
+  "assets/vineyard-continuum/leaf-albedo.png": {
+    "url": "assets/vineyard-continuum/leaf-albedo.f95c09184e5f59b6.png",
+    "bytes": 337653,
+    "sha256": "f95c09184e5f59b6dd0bb12b3cf1d833944714f4ca7780177745a69d0bb559ec"
+  },
+  "assets/vineyard-continuum/leaf-detail.png": {
+    "url": "assets/vineyard-continuum/leaf-detail.bfe6f458176a9f02.png",
+    "bytes": 335464,
+    "sha256": "bfe6f458176a9f02b6e3761e72756d9cc374eec18350d33049ee791dee95bd36"
+  },
+  "assets/mobile-continuum/vineyard/manifest.json": {
+    "url": "assets/mobile-continuum/vineyard/manifest.e508e766a5ff73d5.json",
+    "bytes": 109125,
+    "sha256": "e508e766a5ff73d5b226e0e0db735176948dac7d4712c53eee29d70dceea9a28"
+  },
+  "assets/mobile-continuum/vineyard/atlas.bin.gz": {
+    "url": "assets/mobile-continuum/vineyard/atlas.bin.6dbc80e87080d909.gz",
+    "bytes": 3931274,
+    "sha256": "6dbc80e87080d90991e04c0e482619b9e2ac5b532fd2f54630572cac38edf01e"
+  },
   "assets/wildlife/whale.glb": {
     "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
     "bytes": 8319500,
     "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
+  },
+  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
+    "url": "assets/neural-pbr/neural-pbr-latents.bin.deda697d44bac595.gz",
+    "bytes": 456603,
+    "sha256": "deda697d44bac59572b69a6b9440a9903d1dca47216825be248fc4f7f98fa666"
+  },
+  "assets/ships/continuum/trade-cog-underway/manifest.json": {
+    "url": "assets/ships/continuum/trade-cog-underway/manifest.e3631a1104fb4a6d.json",
+    "bytes": 3214,
+    "sha256": "e3631a1104fb4a6ddfcf0fdd2c5803f70c53468af9bb30b4d48e4f948edc3e0b"
+  },
+  "assets/ships/continuum/trade-cog-underway/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-underway/body.bin.ce7ca6ef9b40224d.gz",
+    "bytes": 1104149,
+    "sha256": "ce7ca6ef9b40224d59d7fe303c20ba1bc8e734ce9a8026f300c35551ef8030f0"
+  },
+  "assets/ships/continuum/trade-cog-underway/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-underway/vertices.bin.836a89edfb4ccdd0.gz",
+    "bytes": 739091,
+    "sha256": "836a89edfb4ccdd07d4023e4b08b916efa291f1cf9d0ae1c7ef0df0e34acc9f9"
+  },
+  "assets/ships/continuum/trade-cog-underway/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-underway/shards.bin.43f6e291813c2999.gz",
+    "bytes": 5623,
+    "sha256": "43f6e291813c29999434a310a8428663c771962f562c898b4885d6c607a3913d"
+  },
+  "assets/ships/continuum/trade-cog-anchored/manifest.json": {
+    "url": "assets/ships/continuum/trade-cog-anchored/manifest.ff494b80bacf1996.json",
+    "bytes": 3155,
+    "sha256": "ff494b80bacf19966d9cf54100c12126e898e4705cc9c5c3a41b78c83b2b882d"
+  },
+  "assets/ships/continuum/trade-cog-anchored/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-anchored/body.bin.aa03e7a65dbde89a.gz",
+    "bytes": 1032529,
+    "sha256": "aa03e7a65dbde89a5bc08c829b3a10e412ee9847ca571e6db9c2a621a2f6a927"
+  },
+  "assets/ships/continuum/trade-cog-anchored/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-anchored/vertices.bin.e7c81b771aa393b3.gz",
+    "bytes": 691857,
+    "sha256": "e7c81b771aa393b3d1c080c56b315e042f90c83799efbdeb7eae94589040ff5a"
+  },
+  "assets/ships/continuum/trade-cog-anchored/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-anchored/shards.bin.eed527153bf5e408.gz",
+    "bytes": 5576,
+    "sha256": "eed527153bf5e4080024596ea8419694dec5484983a6e5c0f06ec07a9256a2a7"
+  },
+  "assets/ships/continuum/trade-carrack-underway/manifest.json": {
+    "url": "assets/ships/continuum/trade-carrack-underway/manifest.ab1876d115b0e003.json",
+    "bytes": 3225,
+    "sha256": "ab1876d115b0e0033c2929758fe72423219ae4c93669dbe338d68037573d29c6"
+  },
+  "assets/ships/continuum/trade-carrack-underway/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-underway/body.bin.0ed8a3fd4699318c.gz",
+    "bytes": 1238838,
+    "sha256": "0ed8a3fd4699318cc46f4de49cc659406dd2123a55c36b5cdde5be92c7e3be08"
+  },
+  "assets/ships/continuum/trade-carrack-underway/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-underway/vertices.bin.2d35d9f4f37adf8c.gz",
+    "bytes": 821909,
+    "sha256": "2d35d9f4f37adf8c1451c037d8dab85465ce935970854aceceaab28e876d1dc4"
+  },
+  "assets/ships/continuum/trade-carrack-underway/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-underway/shards.bin.91e24769176bdc19.gz",
+    "bytes": 5955,
+    "sha256": "91e24769176bdc192c1bdc0952b7411d6e8f2061310586fb6e128126c139f9da"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/manifest.json": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/manifest.a380a0d61a9f2991.json",
+    "bytes": 3164,
+    "sha256": "a380a0d61a9f2991964065d245bbacd8f0d7e168f51e1fbfc83b31a19ad18030"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/body.bin.bc8a2065d99b83dc.gz",
+    "bytes": 1127763,
+    "sha256": "bc8a2065d99b83dca953551f0ce606c9febb941bc4b1a0e0ddc60480760273ad"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/vertices.bin.a7f22e5075c07820.gz",
+    "bytes": 745536,
+    "sha256": "a7f22e5075c0782056435c3d65c32dd729433a95c04943ebe1df3afdc96de5dc"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/shards.bin.da9b3b4460b39567.gz",
+    "bytes": 5894,
+    "sha256": "da9b3b4460b39567391dfeb75eb9c0a78471920341ed245d003c508ca4e5688b"
+  },
+  "assets/ships/continuum/trade-river-barge/manifest.json": {
+    "url": "assets/ships/continuum/trade-river-barge/manifest.53665be2f4faa0d8.json",
+    "bytes": 2941,
+    "sha256": "53665be2f4faa0d838674a8f435b88cfed9d1b6adb409bd3d3ac677bf3cac7a9"
+  },
+  "assets/ships/continuum/trade-river-barge/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-river-barge/body.bin.84dd2bf5399e8bc6.gz",
+    "bytes": 684810,
+    "sha256": "84dd2bf5399e8bc6d43f740ae1453b48a73c31e3427da55c253b115f547d8671"
+  },
+  "assets/ships/continuum/trade-river-barge/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-river-barge/vertices.bin.e85acd8df916608b.gz",
+    "bytes": 397707,
+    "sha256": "e85acd8df916608b80c3f88755995a130493f27571fc0fc944d4eea4bb934acc"
+  },
+  "assets/ships/continuum/trade-river-barge/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-river-barge/shards.bin.0ab0be0c3438eace.gz",
+    "bytes": 2026,
+    "sha256": "0ab0be0c3438eacef552cd528aa9d7e2c6ea220a97edd18af9ba9cefc16aa047"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/manifest.json": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/manifest.ccf3de319495606f.json",
+    "bytes": 3241,
+    "sha256": "ccf3de319495606f5ed8efa63c9fc989636aff0d0c2dce6a549ab37dc18698ec"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/body.bin.064eef25f7ebdbfe.gz",
+    "bytes": 1390333,
+    "sha256": "064eef25f7ebdbfe7faacab326a43bc4294323cdcb5da0e2ba34fbfc8e03afbb"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/vertices.bin.c523d968a11b1393.gz",
+    "bytes": 839319,
+    "sha256": "c523d968a11b139321bb2fa5d9770e7dfd18b5a6b0c748ebb2d9fd130ec8d9f4"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/shards.bin.1893d01c75876642.gz",
+    "bytes": 7471,
+    "sha256": "1893d01c7587664233a1d21b3b1005bcbbd47142a185eaa15f8486fa2d8dd414"
+  },
+  "assets/ships/continuum/trade-harbor-barque/manifest.json": {
+    "url": "assets/ships/continuum/trade-harbor-barque/manifest.fd2f9307ca78d45e.json",
+    "bytes": 3208,
+    "sha256": "fd2f9307ca78d45ef9a3da642b59a5a250d0227a8fbac56310bab4ccca07b4ad"
+  },
+  "assets/ships/continuum/trade-harbor-barque/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-harbor-barque/body.bin.95c07dd980b2c8c0.gz",
+    "bytes": 972453,
+    "sha256": "95c07dd980b2c8c06fb9e51b89fcd056b9712652da3bdab88024cb0c489907bf"
+  },
+  "assets/ships/continuum/trade-harbor-barque/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-harbor-barque/vertices.bin.c664fb7f336ac208.gz",
+    "bytes": 596724,
+    "sha256": "c664fb7f336ac2081cbc68af0e620ac4b7001763c460cc3c419d434820434b84"
+  },
+  "assets/ships/continuum/trade-harbor-barque/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-harbor-barque/shards.bin.9528304889c411ca.gz",
+    "bytes": 7047,
+    "sha256": "9528304889c411cad0ce549ccbe9fc0a48a494878c13a22ad83f2dd86b97024b"
+  },
+  "assets/ships/continuum/player-victory/manifest.json": {
+    "url": "assets/ships/continuum/player-victory/manifest.10d9438ef664de47.json",
+    "bytes": 2977,
+    "sha256": "10d9438ef664de47cbc19c67c5c6e86e54bce3805ffdf479858e137e8fb78209"
+  },
+  "assets/ships/continuum/player-victory/body.bin.gz": {
+    "url": "assets/ships/continuum/player-victory/body.bin.3d451f5405b8fe2c.gz",
+    "bytes": 1785729,
+    "sha256": "3d451f5405b8fe2c88b894c40867df1261d45f65ceb1adc2575cc3ad3423da4d"
+  },
+  "assets/ships/continuum/player-victory/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-victory/corners.bin.3675630ee384db92.gz",
+    "bytes": 355606,
+    "sha256": "3675630ee384db92935a19f5fb80c9aae7582fda5ebdf574022a94a902787542"
+  },
+  "assets/ships/continuum/player-nina/manifest.json": {
+    "url": "assets/ships/continuum/player-nina/manifest.86028331070c1c10.json",
+    "bytes": 2937,
+    "sha256": "86028331070c1c107a6a43b5f06d350655abbd07f0d1d6d3e058d73ef5b092d4"
+  },
+  "assets/ships/continuum/player-nina/body.bin.gz": {
+    "url": "assets/ships/continuum/player-nina/body.bin.7046ed062fabcbe0.gz",
+    "bytes": 1332913,
+    "sha256": "7046ed062fabcbe0b6be97e3177f8abbef9686839332c70849d596d92684750a"
+  },
+  "assets/ships/continuum/player-nina/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-nina/corners.bin.a5739ccb46ab40ad.gz",
+    "bytes": 255335,
+    "sha256": "a5739ccb46ab40ade45697793df1c269f8baeb01298e82ee0e63f1ead5a64555"
+  },
+  "assets/ships/continuum/player-pinta/manifest.json": {
+    "url": "assets/ships/continuum/player-pinta/manifest.effb0ea95d3e506f.json",
+    "bytes": 2912,
+    "sha256": "effb0ea95d3e506ffc39b99565e4cd921bf483a66cdf2540d0181c39d83355b8"
+  },
+  "assets/ships/continuum/player-pinta/body.bin.gz": {
+    "url": "assets/ships/continuum/player-pinta/body.bin.232747cbfc4893df.gz",
+    "bytes": 1055292,
+    "sha256": "232747cbfc4893dffcc176a9544d87c168b9c87ea7bcedc38bf1622079d8f086"
+  },
+  "assets/ships/continuum/player-pinta/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-pinta/corners.bin.6da2ee5496d82259.gz",
+    "bytes": 188172,
+    "sha256": "6da2ee5496d822590020cd601d5da54ed1d092fc58d3365d92cdb4038ecc78d8"
+  },
+  "assets/ships/continuum/player-santa-maria/manifest.json": {
+    "url": "assets/ships/continuum/player-santa-maria/manifest.b837244a3ce34ba5.json",
+    "bytes": 2939,
+    "sha256": "b837244a3ce34ba52cf5cd0ee6b9c70f68926ad9e5794b0a56c0f779489bbdad"
+  },
+  "assets/ships/continuum/player-santa-maria/body.bin.gz": {
+    "url": "assets/ships/continuum/player-santa-maria/body.bin.ab553b81764ac7c1.gz",
+    "bytes": 1185505,
+    "sha256": "ab553b81764ac7c165b99540d828fa53ac2552952d62b41833a9139ff338eb25"
+  },
+  "assets/ships/continuum/player-santa-maria/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-santa-maria/corners.bin.c06128e7f21339b5.gz",
+    "bytes": 220530,
+    "sha256": "c06128e7f21339b5707b3c633d981dcea8e6dce06d448526b70195789e00892c"
+  },
+  "assets/ships/continuum/player-oseberg/manifest.json": {
+    "url": "assets/ships/continuum/player-oseberg/manifest.778cd0d4d6aa2d17.json",
+    "bytes": 2735,
+    "sha256": "778cd0d4d6aa2d175d5572eede8dc5df745588876c49db9d9e29b5facf518f0e"
+  },
+  "assets/ships/continuum/player-oseberg/body.bin.gz": {
+    "url": "assets/ships/continuum/player-oseberg/body.bin.b70c20f1599e23ac.gz",
+    "bytes": 1253904,
+    "sha256": "b70c20f1599e23ac82825b65af7b1f62cf6682fbeae68afb2511f5fb4a6454ef"
+  },
+  "assets/ships/continuum/player-oseberg/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-oseberg/corners.bin.303b7d956903e496.gz",
+    "bytes": 203373,
+    "sha256": "303b7d956903e4966ca36fde40fdc33eb34cfe49b5f5b215ddf7028ca5d787ae"
+  },
+  "assets/ships/continuum/player-lusoria/manifest.json": {
+    "url": "assets/ships/continuum/player-lusoria/manifest.3af32fcf21341a64.json",
+    "bytes": 2734,
+    "sha256": "3af32fcf21341a641db256cf9e0254b6a8c6c47e1b6abc0c61383a03eec575f1"
+  },
+  "assets/ships/continuum/player-lusoria/body.bin.gz": {
+    "url": "assets/ships/continuum/player-lusoria/body.bin.b052a19b6b6f143c.gz",
+    "bytes": 738628,
+    "sha256": "b052a19b6b6f143cb531ad3ef5cffc74cde2737cf0bb2e4c2cca9873b2c35fe7"
+  },
+  "assets/ships/continuum/player-lusoria/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-lusoria/corners.bin.0e1e1a7986e682a5.gz",
+    "bytes": 110905,
+    "sha256": "0e1e1a7986e682a5907f8a72f1205a7a571d93cb31315287098ccae939a23bcf"
+  },
+  "assets/ships/continuum/player-taino-canoe/manifest.json": {
+    "url": "assets/ships/continuum/player-taino-canoe/manifest.edfe57acdb4ffb43.json",
+    "bytes": 2304,
+    "sha256": "edfe57acdb4ffb43193acc04c7653760f32f722e4eb96764a4b496f89b847886"
+  },
+  "assets/ships/continuum/player-taino-canoe/body.bin.gz": {
+    "url": "assets/ships/continuum/player-taino-canoe/body.bin.56fd7769a615e336.gz",
+    "bytes": 637394,
+    "sha256": "56fd7769a615e336f3cd39fd5ef4fe72c87da344e3394ac07d55895a82772227"
+  },
+  "assets/ships/continuum/player-taino-canoe/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-taino-canoe/corners.bin.c72a6105e13fa546.gz",
+    "bytes": 89087,
+    "sha256": "c72a6105e13fa546711328879200a641ed6d21497f5d70bf31d8fe124b26005a"
+  },
+  "assets/ships/continuum/player-flying-cloud/manifest.json": {
+    "url": "assets/ships/continuum/player-flying-cloud/manifest.0aa044e603ab120c.json",
+    "bytes": 2911,
+    "sha256": "0aa044e603ab120c73caddaa584acc6dcab2aac04c44c83976450fbe478840f8"
+  },
+  "assets/ships/continuum/player-flying-cloud/body.bin.gz": {
+    "url": "assets/ships/continuum/player-flying-cloud/body.bin.2f0530af8b0e4444.gz",
+    "bytes": 1654393,
+    "sha256": "2f0530af8b0e4444ceda3e964a1b36c91afea24cc9cfd73869641235d822ae2f"
+  },
+  "assets/ships/continuum/player-flying-cloud/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-flying-cloud/corners.bin.37874ef7da872abd.gz",
+    "bytes": 305123,
+    "sha256": "37874ef7da872abd04ad58527db8e622a7d85e5549069997717a37d0976c2f73"
+  },
+  "assets/ships/continuum/player-gipsy-moth-iv/manifest.json": {
+    "url": "assets/ships/continuum/player-gipsy-moth-iv/manifest.1c753ec1f067fbae.json",
+    "bytes": 2815,
+    "sha256": "1c753ec1f067fbae85083c96f88b4b3e0c440cfce2abc4a5a86fd8e8e707d86e"
+  },
+  "assets/ships/continuum/player-gipsy-moth-iv/body.bin.gz": {
+    "url": "assets/ships/continuum/player-gipsy-moth-iv/body.bin.97150dbcf132136f.gz",
+    "bytes": 602594,
+    "sha256": "97150dbcf132136ffbe374f03753f545cb1c46c41acac83136e8861e58e55b6d"
+  },
+  "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.7713d7bf93768fa7.gz",
+    "bytes": 93575,
+    "sha256": "7713d7bf93768fa788e6ec698a293493693b205a19c2fe6f8b1d485cf6abcfd8"
   },
   "assets/animal-continuum/manifest.json": {
     "url": "assets/animal-continuum/manifest.8e6552a17f742ecc.json",
@@ -1229,305 +1549,325 @@
     "bytes": 483716,
     "sha256": "b8a2d9ae138570310fa39f572ac164f7582f6d740aaf87c9c9b75743e9148641"
   },
+  "assets/crew/hair-continuum/manifest.json": {
+    "url": "assets/crew/hair-continuum/manifest.52031d51a4c8dd3f.json",
+    "bytes": 11615,
+    "sha256": "52031d51a4c8dd3fe9d887ead68b513b4ade5243e1cb7b0b1a45584587a5fb77"
+  },
+  "assets/crew/hair-continuum/atlas.bin.gz": {
+    "url": "assets/crew/hair-continuum/atlas.bin.d09945fc3b2eaade.gz",
+    "bytes": 19344634,
+    "sha256": "d09945fc3b2eaade1c83658c5d14fd0665d884b12361303f3aa56f61c794c076"
+  },
+  "assets/mobile-continuum/hair/manifest.json": {
+    "url": "assets/mobile-continuum/hair/manifest.b199c01d6e897e64.json",
+    "bytes": 14380,
+    "sha256": "b199c01d6e897e64dc5098a95fc72a87ca62d5d0a50b55dfe9378c157293c887"
+  },
+  "assets/mobile-continuum/hair/atlas.bin.gz": {
+    "url": "assets/mobile-continuum/hair/atlas.bin.a82f413ac1b96e27.gz",
+    "bytes": 3799144,
+    "sha256": "a82f413ac1b96e27052e6c0a1d673c5dadfefd5e92641772ca0324914284c163"
+  },
   "assets/crew/continuum/sailor-male/manifest.json": {
-    "url": "assets/crew/continuum/sailor-male/manifest.e23ff1de39274f83.json",
-    "bytes": 14296,
-    "sha256": "e23ff1de39274f832529e368888882278a6c4c92f7d8fd2a025dfb692e9466fb"
+    "url": "assets/crew/continuum/sailor-male/manifest.46e6870c4145bbf3.json",
+    "bytes": 14290,
+    "sha256": "46e6870c4145bbf3e12277f9da69885d644d018cd51bf2c36773f72f5669841e"
   },
   "assets/crew/continuum/sailor-male/body.glb": {
-    "url": "assets/crew/continuum/sailor-male/body.41cf33789b01fd6d.glb",
-    "bytes": 975032,
-    "sha256": "41cf33789b01fd6dbce3a7a546d922a3aeaa6e1d38ed15cf4d779ad8baea7992"
+    "url": "assets/crew/continuum/sailor-male/body.6fca4d4d44419c24.glb",
+    "bytes": 975528,
+    "sha256": "6fca4d4d44419c24392b16717deecece3ef0d867320be4e3a0e49bcb7ab90431"
   },
   "assets/crew/continuum/sailor-male/atlas.bin.gz": {
-    "url": "assets/crew/continuum/sailor-male/atlas.bin.7fd6ad8e41bafdd6.gz",
-    "bytes": 36466834,
-    "sha256": "7fd6ad8e41bafdd6ba97060f7dc4c8ddf2985aa43b1fb7800bd12f1e48b027e4"
+    "url": "assets/crew/continuum/sailor-male/atlas.bin.e2ab2bea3bd919a5.gz",
+    "bytes": 36530128,
+    "sha256": "e2ab2bea3bd919a515f0d49687e421b8e6bb3858c3c5920860d25d92cc177559"
   },
   "assets/crew/continuum/sailor-male/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/sailor-male/albedo.bc7.bin.e117240cf99228be.gz",
-    "bytes": 10293256,
-    "sha256": "e117240cf99228bedd5b8c51d246abd9fe1920a4fadfe4c761c64fb7e7380f31"
+    "url": "assets/crew/continuum/sailor-male/albedo.bc7.bin.809f1db983fd0866.gz",
+    "bytes": 10823633,
+    "sha256": "809f1db983fd0866216226f4982f48925c9d398d0fac47f12433af25e775bea0"
   },
   "assets/crew/continuum/sailor-male/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/sailor-male/albedo.astc.bin.9530fe39bf14de88.gz",
-    "bytes": 10916928,
-    "sha256": "9530fe39bf14de8816417ddeab853287473f5f2d446c1f117006741ad472871b"
+    "url": "assets/crew/continuum/sailor-male/albedo.astc.bin.ac25e153c62bbdf3.gz",
+    "bytes": 11480590,
+    "sha256": "ac25e153c62bbdf316e1dd69612e7cf6f76f8d085e50cdb935acdd88b4562603"
   },
   "assets/crew/continuum/villager-female/manifest.json": {
-    "url": "assets/crew/continuum/villager-female/manifest.9487ab635e11fffc.json",
-    "bytes": 14339,
-    "sha256": "9487ab635e11fffcd2780c51a4edd63ce4f8b99dd5da2991195b4741854b9089"
+    "url": "assets/crew/continuum/villager-female/manifest.7646c1b47dd4505b.json",
+    "bytes": 14192,
+    "sha256": "7646c1b47dd4505b19239268cd15db85d31717176cabd4193b4aa2acdc561832"
   },
   "assets/crew/continuum/villager-female/body.glb": {
-    "url": "assets/crew/continuum/villager-female/body.65ae87329f3acc9d.glb",
-    "bytes": 975016,
-    "sha256": "65ae87329f3acc9dafada884917f331cee2a2db6d85888714b132d3856e0029a"
+    "url": "assets/crew/continuum/villager-female/body.8f06bdd272d23cc7.glb",
+    "bytes": 975448,
+    "sha256": "8f06bdd272d23cc747e77e721d786cbc76dbbd979ab8d9a17b8e089948a244bf"
   },
   "assets/crew/continuum/villager-female/atlas.bin.gz": {
-    "url": "assets/crew/continuum/villager-female/atlas.bin.a1b291308bbb1944.gz",
-    "bytes": 35073431,
-    "sha256": "a1b291308bbb1944dfe74831adf525c9a1579f4323254b2ca6d9928a6087bcbc"
+    "url": "assets/crew/continuum/villager-female/atlas.bin.54b06dffcab836e2.gz",
+    "bytes": 35123337,
+    "sha256": "54b06dffcab836e244c67f2432496a867e4f6ad85f642dc8c375a1d45ba8c73c"
   },
   "assets/crew/continuum/villager-female/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/villager-female/albedo.bc7.bin.61e16ff95829726f.gz",
-    "bytes": 9418676,
-    "sha256": "61e16ff95829726f21ba7e8e3f0387af38aef8b1e0ecf51062c19bdabc43b6d3"
+    "url": "assets/crew/continuum/villager-female/albedo.bc7.bin.9697ab96b4ecaf84.gz",
+    "bytes": 9862835,
+    "sha256": "9697ab96b4ecaf842cb50f6d20a411d132a34da5e5d57032ff2ffb75d06919d4"
   },
   "assets/crew/continuum/villager-female/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/villager-female/albedo.astc.bin.bbf9de3e55d8694f.gz",
-    "bytes": 10098457,
-    "sha256": "bbf9de3e55d8694f4840c24e2ac343b94fe14a01b02840c41c5a205bac47dc25"
+    "url": "assets/crew/continuum/villager-female/albedo.astc.bin.c3c77b7f4e1346e4.gz",
+    "bytes": 10561411,
+    "sha256": "c3c77b7f4e1346e4432fca6264ee74578a0dc4926e8e1ddc98e89d7125685ed1"
   },
   "assets/crew/continuum/captain/manifest.json": {
-    "url": "assets/crew/continuum/captain/manifest.9bc0bd5ac553dee8.json",
-    "bytes": 13585,
-    "sha256": "9bc0bd5ac553dee878a55d8e36992a7290b40d1e59de5a2e735729788da93e5e"
+    "url": "assets/crew/continuum/captain/manifest.12f67a6cf42bee89.json",
+    "bytes": 13393,
+    "sha256": "12f67a6cf42bee893e91447250110bc456def4968aacb06b1d274032b6ef1607"
   },
   "assets/crew/continuum/captain/body.glb": {
-    "url": "assets/crew/continuum/captain/body.40e7245dd9da0e24.glb",
-    "bytes": 982592,
-    "sha256": "40e7245dd9da0e2463060cd823f6a253d5c5b2727f8abd009005adf90bac3f44"
+    "url": "assets/crew/continuum/captain/body.56c35be43a2557e9.glb",
+    "bytes": 983088,
+    "sha256": "56c35be43a2557e99ad6a8f0ff2c0f07b89d1fd0919f7b6d708b5deeab1d903b"
   },
   "assets/crew/continuum/captain/atlas.bin.gz": {
-    "url": "assets/crew/continuum/captain/atlas.bin.973d0094219c9ba0.gz",
-    "bytes": 9252461,
-    "sha256": "973d0094219c9ba0488c9bf022b403d62c05e13de3525227995f8c15ddd1a35f"
+    "url": "assets/crew/continuum/captain/atlas.bin.a7213f5a9e907d03.gz",
+    "bytes": 9293811,
+    "sha256": "a7213f5a9e907d031851f4d9109323471e956f55ff07b5308a7ed5583f2faa18"
   },
   "assets/crew/continuum/captain/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/captain/albedo.bc7.bin.aaa014faedf3dea4.gz",
-    "bytes": 9388973,
-    "sha256": "aaa014faedf3dea45421c6b26a05b8cde2974321f33389c1b5a44f43ebbf19f8"
+    "url": "assets/crew/continuum/captain/albedo.bc7.bin.0c0190d173959e92.gz",
+    "bytes": 9790425,
+    "sha256": "0c0190d173959e925583d2a2c548522441598ae65ff44b86023de4277308d63a"
   },
   "assets/crew/continuum/captain/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/captain/albedo.astc.bin.34904e6ef9a87b5a.gz",
-    "bytes": 9935612,
-    "sha256": "34904e6ef9a87b5a55e65085a06d94a6959ba9ab3b6bc4b18dc74932b30629a3"
+    "url": "assets/crew/continuum/captain/albedo.astc.bin.0ff61e68c66e217d.gz",
+    "bytes": 10350137,
+    "sha256": "0ff61e68c66e217dbc41148b24a11d8902d731918df0b655105b38ff23e6bd46"
   },
   "assets/crew/continuum/soldier/manifest.json": {
-    "url": "assets/crew/continuum/soldier/manifest.08471f1b95d939a2.json",
-    "bytes": 14127,
-    "sha256": "08471f1b95d939a23f86c97520e6527e0b4954161cfdd0c627acf93eff502e7a"
+    "url": "assets/crew/continuum/soldier/manifest.8737a9837532f501.json",
+    "bytes": 14148,
+    "sha256": "8737a9837532f5017138f8e46f5d0501313439a0fa886d2cc945f110b8a9519b"
   },
   "assets/crew/continuum/soldier/body.glb": {
-    "url": "assets/crew/continuum/soldier/body.d172f2d19af8dd71.glb",
-    "bytes": 974900,
-    "sha256": "d172f2d19af8dd715a675bc45ef1dec66d0ea0da4c29e0eb268461d15e027523"
+    "url": "assets/crew/continuum/soldier/body.8cdf0264152b6bef.glb",
+    "bytes": 975332,
+    "sha256": "8cdf0264152b6bef915108848246982f3e8efa3b68e529ad0cb3090fea51a57a"
   },
   "assets/crew/continuum/soldier/atlas.bin.gz": {
-    "url": "assets/crew/continuum/soldier/atlas.bin.4530c963efe2cf54.gz",
-    "bytes": 35724566,
-    "sha256": "4530c963efe2cf54ffcb6ea51dadb947013a2099dc79e16790272f9d43227c0f"
+    "url": "assets/crew/continuum/soldier/atlas.bin.77dd4f4cf06f0d3c.gz",
+    "bytes": 35790816,
+    "sha256": "77dd4f4cf06f0d3c3466a464da26b39e9994877284d418a468a195ae8634870e"
   },
   "assets/crew/continuum/soldier/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/soldier/albedo.bc7.bin.21ba992a00dab74f.gz",
-    "bytes": 9714287,
-    "sha256": "21ba992a00dab74f1a6825c6b53376b4b17580513b906c4513dc3f16ba8d304e"
+    "url": "assets/crew/continuum/soldier/albedo.bc7.bin.a484214a6e4b9dd0.gz",
+    "bytes": 10147086,
+    "sha256": "a484214a6e4b9dd0df46540baf34d518ec2cedf466d9ffdfaa17d39f8d57df18"
   },
   "assets/crew/continuum/soldier/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/soldier/albedo.astc.bin.1300e7cf1792e865.gz",
-    "bytes": 10329586,
-    "sha256": "1300e7cf1792e8658c46f4e8bed8b6eeb611ab5ce685a9120d52bdb9f3adbd13"
+    "url": "assets/crew/continuum/soldier/albedo.astc.bin.ef23487435e0b459.gz",
+    "bytes": 10784164,
+    "sha256": "ef23487435e0b459ba3d2bd077a5fe476383901409c2b0e72c63a0b9e68a7dd6"
   },
   "assets/crew/continuum/algonquian-male/manifest.json": {
-    "url": "assets/crew/continuum/algonquian-male/manifest.92bb5108121f2cce.json",
-    "bytes": 14206,
-    "sha256": "92bb5108121f2cce0b901aba7c64322f6a30cb8d19c46f21b259dafec6a0c03d"
+    "url": "assets/crew/continuum/algonquian-male/manifest.ee537cc567633f2d.json",
+    "bytes": 14084,
+    "sha256": "ee537cc567633f2d7c72bb06aaef92b17fb4151666972381d74cabbdba158123"
   },
   "assets/crew/continuum/algonquian-male/body.glb": {
-    "url": "assets/crew/continuum/algonquian-male/body.e989a2e129f72ba4.glb",
-    "bytes": 974612,
-    "sha256": "e989a2e129f72ba4ed9a7cdc4ef49f640b12f0652d35118eb2fc71914c122dad"
+    "url": "assets/crew/continuum/algonquian-male/body.6e4729ccd28eb4ba.glb",
+    "bytes": 975048,
+    "sha256": "6e4729ccd28eb4ba615d1eabfd3de572b5b7383261cbb5937492d4542c1b48f4"
   },
   "assets/crew/continuum/algonquian-male/atlas.bin.gz": {
-    "url": "assets/crew/continuum/algonquian-male/atlas.bin.e4f69566042eef88.gz",
-    "bytes": 36467158,
-    "sha256": "e4f69566042eef88d28005c6ae6fc2dab4a8c98ae5afbcda1c08cd5561325c4c"
+    "url": "assets/crew/continuum/algonquian-male/atlas.bin.ebc3f87891751d19.gz",
+    "bytes": 36482092,
+    "sha256": "ebc3f87891751d19320b4ec0973d26b811f6cb9ecd32fc09e013696e05767ab8"
   },
   "assets/crew/continuum/algonquian-male/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/algonquian-male/albedo.bc7.bin.e9243a226aa62734.gz",
-    "bytes": 10125453,
-    "sha256": "e9243a226aa62734c8c6842a864932301ceee575eb395a5056646c00cca59115"
+    "url": "assets/crew/continuum/algonquian-male/albedo.bc7.bin.ecce5106738a0740.gz",
+    "bytes": 10637160,
+    "sha256": "ecce5106738a0740b736a9d01d28e549b344840cc8d77e65fee9ecbe6041117b"
   },
   "assets/crew/continuum/algonquian-male/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/algonquian-male/albedo.astc.bin.1360356fce982c74.gz",
-    "bytes": 10739255,
-    "sha256": "1360356fce982c74e2079140279ecb6388d573f5e6c6f2db995c080432fc9ea2"
+    "url": "assets/crew/continuum/algonquian-male/albedo.astc.bin.a5fe6829f07e9b73.gz",
+    "bytes": 11279992,
+    "sha256": "a5fe6829f07e9b73385f96827ecc0292e55477af2602c8ebb6ebfc6acad223f4"
   },
   "assets/crew/continuum/algonquian-female/manifest.json": {
-    "url": "assets/crew/continuum/algonquian-female/manifest.d7d2227dc874ba14.json",
-    "bytes": 14185,
-    "sha256": "d7d2227dc874ba1437ce9a374c9e70ecd97c5b8f87bbc1dbc625a626a7ec8535"
+    "url": "assets/crew/continuum/algonquian-female/manifest.8c10138b2cef81ac.json",
+    "bytes": 14205,
+    "sha256": "8c10138b2cef81ac2dd6640324337a068b34864fe875afe65f03bcfcc234c359"
   },
   "assets/crew/continuum/algonquian-female/body.glb": {
-    "url": "assets/crew/continuum/algonquian-female/body.a60b07ae7b614721.glb",
-    "bytes": 974536,
-    "sha256": "a60b07ae7b6147218ca8b63ac1daae63a6a351a55d91fbf38f9d9f736688795e"
+    "url": "assets/crew/continuum/algonquian-female/body.68b45ae0191ffe9c.glb",
+    "bytes": 975444,
+    "sha256": "68b45ae0191ffe9c142ad8f5f762f6ccca189d722c58ae3f9ac1f34815f62281"
   },
   "assets/crew/continuum/algonquian-female/atlas.bin.gz": {
-    "url": "assets/crew/continuum/algonquian-female/atlas.bin.6d8c2b3d3025c3f4.gz",
-    "bytes": 35665689,
-    "sha256": "6d8c2b3d3025c3f4ddec3a888db657c79d3f2b0626d8e8b49ef0a914e04a9faf"
+    "url": "assets/crew/continuum/algonquian-female/atlas.bin.0a7d115ca7a66b2f.gz",
+    "bytes": 35728932,
+    "sha256": "0a7d115ca7a66b2f881bc327d6844b3f672e944942869627be0325f92a36e648"
   },
   "assets/crew/continuum/algonquian-female/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/algonquian-female/albedo.bc7.bin.d03391e643274c45.gz",
-    "bytes": 10270084,
-    "sha256": "d03391e643274c451f207830388d00264a8941e590707d124864aecbf472d677"
+    "url": "assets/crew/continuum/algonquian-female/albedo.bc7.bin.bdce6d671161e470.gz",
+    "bytes": 10831243,
+    "sha256": "bdce6d671161e470855e47ee4705621a049f1bb7e56643b31f3d21a0a99d2ff0"
   },
   "assets/crew/continuum/algonquian-female/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/algonquian-female/albedo.astc.bin.3ff4e11dffbd3f35.gz",
-    "bytes": 10835734,
-    "sha256": "3ff4e11dffbd3f35cdd17e4bd0b9e9ae15b6da799f39d0e7982e508d5e847f95"
+    "url": "assets/crew/continuum/algonquian-female/albedo.astc.bin.fdd28176308226da.gz",
+    "bytes": 11430601,
+    "sha256": "fdd28176308226da8f0dbd8088271ef930e109f6a98518624573cf9d9cf8edfa"
   },
   "assets/crew/continuum/caribbean-male/manifest.json": {
-    "url": "assets/crew/continuum/caribbean-male/manifest.e29351f283d28648.json",
-    "bytes": 14271,
-    "sha256": "e29351f283d28648e17bed630f27a60224b2878bb86baee238a51105b18deca2"
+    "url": "assets/crew/continuum/caribbean-male/manifest.56902ddd7e3beeb4.json",
+    "bytes": 13874,
+    "sha256": "56902ddd7e3beeb4711ccf908b1235f642c8bf45bd0a609c0b1167c6bc56de5e"
   },
   "assets/crew/continuum/caribbean-male/body.glb": {
-    "url": "assets/crew/continuum/caribbean-male/body.d8f82e30c502a1d8.glb",
-    "bytes": 973212,
-    "sha256": "d8f82e30c502a1d82dbb4557b43ba5e43373fd87d832367e1fe6120c411a3eb7"
+    "url": "assets/crew/continuum/caribbean-male/body.2f1fb3697a02dc78.glb",
+    "bytes": 973636,
+    "sha256": "2f1fb3697a02dc78de7034049a7f8b2b9201e02864e412f4e5feb113fbe7e5eb"
   },
   "assets/crew/continuum/caribbean-male/atlas.bin.gz": {
-    "url": "assets/crew/continuum/caribbean-male/atlas.bin.ab9a2931901dbfd9.gz",
-    "bytes": 36572249,
-    "sha256": "ab9a2931901dbfd9fa71d5ee0cead737bdc9819553aae2e5d1b65f365a583613"
+    "url": "assets/crew/continuum/caribbean-male/atlas.bin.0fd0da1cc5ff45ab.gz",
+    "bytes": 36610496,
+    "sha256": "0fd0da1cc5ff45ab6abf78639d793825a8bf6ce027742cd271363f31e7e96f31"
   },
   "assets/crew/continuum/caribbean-male/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/caribbean-male/albedo.bc7.bin.8143bd480d425dc2.gz",
-    "bytes": 9168055,
-    "sha256": "8143bd480d425dc2db8ec79c580b3c311b42f4253236d18022efd606aa8630d0"
+    "url": "assets/crew/continuum/caribbean-male/albedo.bc7.bin.978a6d458865beec.gz",
+    "bytes": 9582974,
+    "sha256": "978a6d458865beec6220fda8cc0ece5a629f3af123cbf7cd02377181bfb6e0fb"
   },
   "assets/crew/continuum/caribbean-male/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/caribbean-male/albedo.astc.bin.ad9b22aaa90823c9.gz",
-    "bytes": 9870611,
-    "sha256": "ad9b22aaa90823c90005009fd66562da3e730d257d96b9eb34a15ef59d95f39f"
+    "url": "assets/crew/continuum/caribbean-male/albedo.astc.bin.fb77a269960d4b2c.gz",
+    "bytes": 10298363,
+    "sha256": "fb77a269960d4b2c09513d578f7953f6fab23bfd617611855f47433c1c0fc471"
   },
   "assets/crew/continuum/caribbean-female/manifest.json": {
-    "url": "assets/crew/continuum/caribbean-female/manifest.87211de3b20da8e4.json",
-    "bytes": 14133,
-    "sha256": "87211de3b20da8e45fbdc573a1991d65471caa635903fd0d5fa434f393ee8fa6"
+    "url": "assets/crew/continuum/caribbean-female/manifest.fa2fb367bf0781ae.json",
+    "bytes": 14139,
+    "sha256": "fa2fb367bf0781aebaae5cff114b15f971d810af8499cc35f1a5641862f03209"
   },
   "assets/crew/continuum/caribbean-female/body.glb": {
-    "url": "assets/crew/continuum/caribbean-female/body.04b88ac89023c1a1.glb",
-    "bytes": 974380,
-    "sha256": "04b88ac89023c1a129b7af1211fe908707bdfee121d1464b7cad9016fd46fa7e"
+    "url": "assets/crew/continuum/caribbean-female/body.05d08c4fcb9d6156.glb",
+    "bytes": 974812,
+    "sha256": "05d08c4fcb9d6156446028a7ccc82c9f1f2d909de1c5d1d3769a56c108ba515b"
   },
   "assets/crew/continuum/caribbean-female/atlas.bin.gz": {
-    "url": "assets/crew/continuum/caribbean-female/atlas.bin.f5135805b6c19b4d.gz",
-    "bytes": 36520460,
-    "sha256": "f5135805b6c19b4d5379944259901eb8c5b2a4d2035392fc92f8a248280ecc17"
+    "url": "assets/crew/continuum/caribbean-female/atlas.bin.4771399db5d8105f.gz",
+    "bytes": 36550231,
+    "sha256": "4771399db5d8105ff75be8009b9e6a5227a65246d1a41a3a82e37856a5e9c056"
   },
   "assets/crew/continuum/caribbean-female/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/caribbean-female/albedo.bc7.bin.6c1d136d62ba6d28.gz",
-    "bytes": 10288995,
-    "sha256": "6c1d136d62ba6d281e9d06ad4edae5816324f7df2fced16cf51fa6ac5690f839"
+    "url": "assets/crew/continuum/caribbean-female/albedo.bc7.bin.2860ad164ee1a131.gz",
+    "bytes": 10706849,
+    "sha256": "2860ad164ee1a131573671eb0d95b1cce901da065b4912d0e845eda170009601"
   },
   "assets/crew/continuum/caribbean-female/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/caribbean-female/albedo.astc.bin.7ca9bf3a5a6bd3c7.gz",
-    "bytes": 10869092,
-    "sha256": "7ca9bf3a5a6bd3c7a61701aff1de0e668c62955ff9c413210a4239c10d9d06a7"
+    "url": "assets/crew/continuum/caribbean-female/albedo.astc.bin.78766962ee4e2aa5.gz",
+    "bytes": 11303196,
+    "sha256": "78766962ee4e2aa5f0254bdb9ba7344ca223ac012e26b66b558dd872ff7c565b"
   },
   "assets/crew/continuum/maya-male/manifest.json": {
-    "url": "assets/crew/continuum/maya-male/manifest.6c22b2a8c7d1a805.json",
-    "bytes": 14285,
-    "sha256": "6c22b2a8c7d1a8054a40797093401adb74d28d153135dc8860e7ce3657cf4ec8"
+    "url": "assets/crew/continuum/maya-male/manifest.e5025613d0736180.json",
+    "bytes": 14306,
+    "sha256": "e5025613d0736180fa7cb74c938eacc1be7063c2bd52adf293f2b43b59ae4efe"
   },
   "assets/crew/continuum/maya-male/body.glb": {
-    "url": "assets/crew/continuum/maya-male/body.b9dfbe9271ef3cf2.glb",
-    "bytes": 974412,
-    "sha256": "b9dfbe9271ef3cf2368330ec5a5af71dc5e6546cb1d7be6c9077fed8878d130c"
+    "url": "assets/crew/continuum/maya-male/body.33c30df5a7bd2507.glb",
+    "bytes": 974860,
+    "sha256": "33c30df5a7bd2507742824688652e718b24d4a69f0353323284338714f89860c"
   },
   "assets/crew/continuum/maya-male/atlas.bin.gz": {
-    "url": "assets/crew/continuum/maya-male/atlas.bin.dee9bd028b3bbdbf.gz",
-    "bytes": 35450640,
-    "sha256": "dee9bd028b3bbdbf95d4a8a4858c4a1b47432d0dd9042c31f0650e1e83737613"
+    "url": "assets/crew/continuum/maya-male/atlas.bin.d3e9a5ad0d38d9e6.gz",
+    "bytes": 35487157,
+    "sha256": "d3e9a5ad0d38d9e60dfa1565951a05f2921527e8d4d2ff5dac075d27c5687852"
   },
   "assets/crew/continuum/maya-male/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/maya-male/albedo.bc7.bin.02d9fd7f7cc44bbe.gz",
-    "bytes": 10098241,
-    "sha256": "02d9fd7f7cc44bbe6030f6f05ccb3cc9cbb85789e64310a3cc3218b3956cbd75"
+    "url": "assets/crew/continuum/maya-male/albedo.bc7.bin.01cd20f218bba40f.gz",
+    "bytes": 10600181,
+    "sha256": "01cd20f218bba40f186821564976399bc13a105ec76ca34bd19c841669413c3f"
   },
   "assets/crew/continuum/maya-male/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/maya-male/albedo.astc.bin.49ec768d7e912cf2.gz",
-    "bytes": 10604412,
-    "sha256": "49ec768d7e912cf2d80cbab1d5fefb4d89fb4e070e54a0b7a55bb3e2861af7f9"
+    "url": "assets/crew/continuum/maya-male/albedo.astc.bin.052c767b2e6edb31.gz",
+    "bytes": 11132713,
+    "sha256": "052c767b2e6edb31c9578bfc85adba00babae785302594888a5f81c507f0592a"
   },
   "assets/crew/continuum/maya-female/manifest.json": {
-    "url": "assets/crew/continuum/maya-female/manifest.83b396757601b11f.json",
-    "bytes": 14103,
-    "sha256": "83b396757601b11f1c6ee0bcbf8a3b3c23a7573bde5d75295c776dbc3e541a89"
+    "url": "assets/crew/continuum/maya-female/manifest.e9b8b136bc4e7266.json",
+    "bytes": 14115,
+    "sha256": "e9b8b136bc4e72661bdb897d4da75c7c4f70d4b97ff97a41c52bc4d492becddd"
   },
   "assets/crew/continuum/maya-female/body.glb": {
-    "url": "assets/crew/continuum/maya-female/body.f15ea92765c25bbb.glb",
-    "bytes": 975212,
-    "sha256": "f15ea92765c25bbb236c38c00fa130c541cdcd3f901a71f2543855ec052e06cc"
+    "url": "assets/crew/continuum/maya-female/body.3b4d326e64914ce2.glb",
+    "bytes": 975772,
+    "sha256": "3b4d326e64914ce22f19e5a1c673f7ed5dd8d86ea10bcff930cf9a3cb007b852"
   },
   "assets/crew/continuum/maya-female/atlas.bin.gz": {
-    "url": "assets/crew/continuum/maya-female/atlas.bin.04c28410a5f2830f.gz",
-    "bytes": 35206666,
-    "sha256": "04c28410a5f2830f2b4a42701de49a2998417f62e84f04a5ce584ae6ac2cf0f9"
+    "url": "assets/crew/continuum/maya-female/atlas.bin.9e1890d44e2dab89.gz",
+    "bytes": 35250776,
+    "sha256": "9e1890d44e2dab89821c46ad9591ef41fd9fc9d0a0564443c9bd6a1468818941"
   },
   "assets/crew/continuum/maya-female/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/maya-female/albedo.bc7.bin.b977e7fa896ef070.gz",
-    "bytes": 10642592,
-    "sha256": "b977e7fa896ef070070eaa26238407f5516a5fa698e276c3800872c5c126e9e8"
+    "url": "assets/crew/continuum/maya-female/albedo.bc7.bin.6c9b1bca261ae68e.gz",
+    "bytes": 11071559,
+    "sha256": "6c9b1bca261ae68e44dcce5f44c591da7d71599e71c315014539fe646b202608"
   },
   "assets/crew/continuum/maya-female/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/maya-female/albedo.astc.bin.3bc31146d6a48263.gz",
-    "bytes": 11219376,
-    "sha256": "3bc31146d6a482638677f210b194c24c054767b97145d7d5c0d5bd5e51d815c7"
+    "url": "assets/crew/continuum/maya-female/albedo.astc.bin.f6120f133f510b1b.gz",
+    "bytes": 11667714,
+    "sha256": "f6120f133f510b1b946c554271b377d3572159b88382201d7179458cc458fd31"
   },
   "assets/crew/continuum/andean-male/manifest.json": {
-    "url": "assets/crew/continuum/andean-male/manifest.3e05b088c337e744.json",
-    "bytes": 14210,
-    "sha256": "3e05b088c337e744e2807ff5b850c35b9f589b6f419b9040f63c300f186c4cff"
+    "url": "assets/crew/continuum/andean-male/manifest.3960307c0ae62f5d.json",
+    "bytes": 14147,
+    "sha256": "3960307c0ae62f5d2c91af42c5aa534359d96f27788ddd3464fcb5b6cf15330a"
   },
   "assets/crew/continuum/andean-male/body.glb": {
-    "url": "assets/crew/continuum/andean-male/body.5edf989b685d1259.glb",
-    "bytes": 974392,
-    "sha256": "5edf989b685d1259355674cdbee15fa802e0edf8d5c2cddd573beba87b9a75c2"
+    "url": "assets/crew/continuum/andean-male/body.02676ebbeda51cc5.glb",
+    "bytes": 974832,
+    "sha256": "02676ebbeda51cc5da340a58e0eb5e9d7119375d1bf1edfac3e4ad01eef2d0e0"
   },
   "assets/crew/continuum/andean-male/atlas.bin.gz": {
-    "url": "assets/crew/continuum/andean-male/atlas.bin.254b9ae4ff9cc283.gz",
-    "bytes": 36503288,
-    "sha256": "254b9ae4ff9cc2833ef89ef7c5282bcbb5617681686da156ac3c767a869075b2"
+    "url": "assets/crew/continuum/andean-male/atlas.bin.45b7feef93f0eed8.gz",
+    "bytes": 36602902,
+    "sha256": "45b7feef93f0eed8cf830848fa91989c3080d1074b38e28addcf90b53fe0da78"
   },
   "assets/crew/continuum/andean-male/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/andean-male/albedo.bc7.bin.db70b347e0bd8acd.gz",
-    "bytes": 9875296,
-    "sha256": "db70b347e0bd8acd1242b5ea14f7e0a1c2d432c8fec035a684916ce01873e237"
+    "url": "assets/crew/continuum/andean-male/albedo.bc7.bin.ab22b67867dbd1e8.gz",
+    "bytes": 10337747,
+    "sha256": "ab22b67867dbd1e80f54ec49cc7a13ba32dbb983cf0f420e8b6ca721f37d45fd"
   },
   "assets/crew/continuum/andean-male/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/andean-male/albedo.astc.bin.3ff68990fc9f252c.gz",
-    "bytes": 10421485,
-    "sha256": "3ff68990fc9f252c7e0f5fbe77a264bd4ff1c0598df4b5b398af99b59638aa81"
+    "url": "assets/crew/continuum/andean-male/albedo.astc.bin.2691ad89bc41f0a9.gz",
+    "bytes": 10908791,
+    "sha256": "2691ad89bc41f0a9cfe7d0cd2e760c407382f2a79442eab9cc60305e9df5b876"
   },
   "assets/crew/continuum/andean-female/manifest.json": {
-    "url": "assets/crew/continuum/andean-female/manifest.264577cd69eedbb8.json",
-    "bytes": 14161,
-    "sha256": "264577cd69eedbb8cf00750a127f402a5060b030613a32221aae414e933d0c7d"
+    "url": "assets/crew/continuum/andean-female/manifest.da7b2f569f8083ab.json",
+    "bytes": 14175,
+    "sha256": "da7b2f569f8083abfabd087e93690382e1c126efa76c7dab33a69787629cafe7"
   },
   "assets/crew/continuum/andean-female/body.glb": {
-    "url": "assets/crew/continuum/andean-female/body.3b1451b8d7919150.glb",
-    "bytes": 974952,
-    "sha256": "3b1451b8d7919150d2c8683bba923d52029cb1a3717c0ad67040c7a53036d85c"
+    "url": "assets/crew/continuum/andean-female/body.6bd288fb1ed7513c.glb",
+    "bytes": 975380,
+    "sha256": "6bd288fb1ed7513cf8f6230e9982063300852ecb917c23b34582b1c7c65d6493"
   },
   "assets/crew/continuum/andean-female/atlas.bin.gz": {
-    "url": "assets/crew/continuum/andean-female/atlas.bin.8ef44a9374dc5193.gz",
-    "bytes": 35062737,
-    "sha256": "8ef44a9374dc5193c4460224afed2aa7edc63aef858017825e0ab91b8aa1ee3e"
+    "url": "assets/crew/continuum/andean-female/atlas.bin.3889fed15e753538.gz",
+    "bytes": 35100037,
+    "sha256": "3889fed15e753538e9715d0c80df84e5ee70b246c4219f8bbcb43192f273db92"
   },
   "assets/crew/continuum/andean-female/albedo.bc7.bin.gz": {
-    "url": "assets/crew/continuum/andean-female/albedo.bc7.bin.dd39a1ae21804bbc.gz",
-    "bytes": 9100682,
-    "sha256": "dd39a1ae21804bbce097ebd7e61e60be96b86d729012c200ed63e7fdfc5c94ff"
+    "url": "assets/crew/continuum/andean-female/albedo.bc7.bin.5f5d385145d036cd.gz",
+    "bytes": 9562014,
+    "sha256": "5f5d385145d036cd0e0a3285fabe760421fe7c561e73fa407bd23291517b9235"
   },
   "assets/crew/continuum/andean-female/albedo.astc.bin.gz": {
-    "url": "assets/crew/continuum/andean-female/albedo.astc.bin.14aa103744b6d450.gz",
-    "bytes": 9715533,
-    "sha256": "14aa103744b6d450d2cc8609d8141e84db4b2b3d625d0aaa017c85dbfffee1c7"
+    "url": "assets/crew/continuum/andean-female/albedo.astc.bin.77e345e27312a7a6.gz",
+    "bytes": 10195511,
+    "sha256": "77e345e27312a7a63ec31b3414f932c792db8c359821b30c5f7f1b8c57e9dd71"
   },
   "assets/crew/wardrobe/algonquian-male-robe/manifest.json": {
     "url": "assets/crew/wardrobe/algonquian-male-robe/manifest.8cb1f1ab79534e4d.json",
@@ -1650,264 +1990,314 @@
     "sha256": "d4d303ca6a0446cb0122d66aa438c9658d821a30a01735ffb2fa2b7742ac84bc"
   },
   "assets/mobile-continuum/crew/sailor-male/manifest.json": {
-    "url": "assets/mobile-continuum/crew/sailor-male/manifest.4439695efe02e67e.json",
-    "bytes": 15512,
-    "sha256": "4439695efe02e67e223221366834272a2bb408752427cc2a325cd16cc705b3b2"
+    "url": "assets/mobile-continuum/crew/sailor-male/manifest.5b558d2750727581.json",
+    "bytes": 15506,
+    "sha256": "5b558d27507275815cd1055b88a83d9b3ebb2b915b65463f283390c713572984"
   },
   "assets/mobile-continuum/crew/sailor-male/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/sailor-male/atlas.bin.ebfa13798808acf1.gz",
-    "bytes": 730162,
-    "sha256": "ebfa13798808acf1122b815e5f9e3dcd926df000cbcbaf9c696ec05da45e7999"
+    "url": "assets/mobile-continuum/crew/sailor-male/atlas.bin.f511dca8e27ecdaa.gz",
+    "bytes": 748667,
+    "sha256": "f511dca8e27ecdaa5a51dba4831d198527e0e4ae73389b2155f610a6ca9fc2b2"
   },
   "assets/mobile-continuum/crew/sailor-male/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/sailor-male/albedo.bc7.bin.ba4c79693d3dfe97.gz",
-    "bytes": 780608,
-    "sha256": "ba4c79693d3dfe97a621c6b31e461e7f865a14f6210a0e6f3141c56ab3cda56b"
+    "url": "assets/mobile-continuum/crew/sailor-male/albedo.bc7.bin.e127972261c7641e.gz",
+    "bytes": 837560,
+    "sha256": "e127972261c7641ec0a407c8aeefcde98f4dfc911abe1843defa17e8f5951294"
   },
   "assets/mobile-continuum/crew/sailor-male/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/sailor-male/albedo.astc.bin.8233ffd27839a798.gz",
-    "bytes": 825038,
-    "sha256": "8233ffd27839a798abbf1d3d401747c20219dbb118fe02406eeef4ece70e3ec9"
+    "url": "assets/mobile-continuum/crew/sailor-male/albedo.astc.bin.def590e360a6cc6c.gz",
+    "bytes": 886504,
+    "sha256": "def590e360a6cc6c211c5b06291f94fe64e91ddeb795e8c3471fd7db835e9f1c"
   },
   "assets/mobile-continuum/crew/villager-female/manifest.json": {
-    "url": "assets/mobile-continuum/crew/villager-female/manifest.b8caf846b227d7ad.json",
-    "bytes": 15554,
-    "sha256": "b8caf846b227d7ada8977901e3d47b6930e5ded85642e87e683bf8b106d843a1"
+    "url": "assets/mobile-continuum/crew/villager-female/manifest.62f7b560acaaf7af.json",
+    "bytes": 15521,
+    "sha256": "62f7b560acaaf7afd9a3a9658d03a81994eea3d4f09389d21844619b45109c06"
   },
   "assets/mobile-continuum/crew/villager-female/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/villager-female/atlas.bin.e3d33bb51949b746.gz",
-    "bytes": 716683,
-    "sha256": "e3d33bb51949b7469595fa2518fd4026279e65b8d07d15e6ff02a5a248c8c1c8"
+    "url": "assets/mobile-continuum/crew/villager-female/atlas.bin.822ea2ed9db4e2c1.gz",
+    "bytes": 714362,
+    "sha256": "822ea2ed9db4e2c19222178f0d6a3b38b35576e7fae9e5c209a1ee60ad17e07c"
   },
   "assets/mobile-continuum/crew/villager-female/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/villager-female/albedo.bc7.bin.3b0f73addc315804.gz",
-    "bytes": 755099,
-    "sha256": "3b0f73addc3158041931277dc77bf0a0d42d760985610e81bad36561a0c94069"
+    "url": "assets/mobile-continuum/crew/villager-female/albedo.bc7.bin.cefe68a33f0aaad1.gz",
+    "bytes": 805624,
+    "sha256": "cefe68a33f0aaad127e9c5fe00f1ad8e58a9bba12c829f953b9cfe2c2e27816e"
   },
   "assets/mobile-continuum/crew/villager-female/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/villager-female/albedo.astc.bin.fa6dc33f0474486f.gz",
-    "bytes": 802146,
-    "sha256": "fa6dc33f0474486f053feb4ffaca8987113cc546601cd0df57a3793d32464aa2"
+    "url": "assets/mobile-continuum/crew/villager-female/albedo.astc.bin.8bc0fa18d18c509f.gz",
+    "bytes": 857167,
+    "sha256": "8bc0fa18d18c509ff9200602fefba0b96ebaa311aadaafee2ac7d2324058e71c"
   },
   "assets/mobile-continuum/crew/captain/manifest.json": {
-    "url": "assets/mobile-continuum/crew/captain/manifest.be3603f50c0b035b.json",
-    "bytes": 14810,
-    "sha256": "be3603f50c0b035bed5ef8c19f06421030ab071dfc943f5716846a6dd571e57e"
+    "url": "assets/mobile-continuum/crew/captain/manifest.0f7d03318c05cabe.json",
+    "bytes": 14739,
+    "sha256": "0f7d03318c05cabec57fceba43027f234519f2ee1b379b948765bd2e854be7f3"
   },
   "assets/mobile-continuum/crew/captain/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/captain/atlas.bin.2e2df43f29236a31.gz",
-    "bytes": 685860,
-    "sha256": "2e2df43f29236a31832f3bd5fbc9f1417fccc51b1d1d3a6ed33a0bf91be4783c"
+    "url": "assets/mobile-continuum/crew/captain/atlas.bin.29f78d9b47e369cd.gz",
+    "bytes": 691984,
+    "sha256": "29f78d9b47e369cd8edfe7e252ef89aaf156978cb36cc36c89b379c6afe67619"
   },
   "assets/mobile-continuum/crew/captain/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/captain/albedo.bc7.bin.eec9849f50b303c3.gz",
-    "bytes": 683501,
-    "sha256": "eec9849f50b303c38fb81a758ff58c3ddfb33c7b4b13f02dfa22c322c2927ad8"
+    "url": "assets/mobile-continuum/crew/captain/albedo.bc7.bin.82a3aa5edf8c2aa1.gz",
+    "bytes": 731659,
+    "sha256": "82a3aa5edf8c2aa1b037c93de536dfcb2d3f2d5dd4f2b26fcb56e8644261b9d0"
   },
   "assets/mobile-continuum/crew/captain/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/captain/albedo.astc.bin.265074b28bce17d3.gz",
-    "bytes": 718307,
-    "sha256": "265074b28bce17d311d454d7ea8cadbc1f5807bb6bce06b8aeab50e7a57476a7"
+    "url": "assets/mobile-continuum/crew/captain/albedo.astc.bin.0275cd20f6ca6a15.gz",
+    "bytes": 770268,
+    "sha256": "0275cd20f6ca6a1544c3aee3ba9323ef9a3cd0b19034bc7d72249024583de15e"
   },
   "assets/mobile-continuum/crew/soldier/manifest.json": {
-    "url": "assets/mobile-continuum/crew/soldier/manifest.12ce2db10278d412.json",
-    "bytes": 15458,
-    "sha256": "12ce2db10278d4126ca2c717ca7f6cc149751acf31ba19ed8813a9953a292665"
+    "url": "assets/mobile-continuum/crew/soldier/manifest.98939ef3b26e02ef.json",
+    "bytes": 15475,
+    "sha256": "98939ef3b26e02ef16e430392ce618d11d38eadaf53901f8ae99f8a62501828e"
   },
   "assets/mobile-continuum/crew/soldier/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/soldier/atlas.bin.5cb6b8daa1400867.gz",
-    "bytes": 719952,
-    "sha256": "5cb6b8daa14008674d38a02912e46b894c410b16d0d0810130c20504fe9d5aed"
+    "url": "assets/mobile-continuum/crew/soldier/atlas.bin.02cd9b0a288c4531.gz",
+    "bytes": 719881,
+    "sha256": "02cd9b0a288c45318bf98c1a5482c8d909b178eb6750e423a75a8a33376bf9cd"
   },
   "assets/mobile-continuum/crew/soldier/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/soldier/albedo.bc7.bin.19cd72a95590f47d.gz",
-    "bytes": 756887,
-    "sha256": "19cd72a95590f47db8c9da2fb0621cfaf42b2d8fefb523ee8ce0a9af99f2da52"
+    "url": "assets/mobile-continuum/crew/soldier/albedo.bc7.bin.ec5e2f3dca6c5f86.gz",
+    "bytes": 808370,
+    "sha256": "ec5e2f3dca6c5f86dee420c3d5de11f861b848c43f8dada105a9d3b307121656"
   },
   "assets/mobile-continuum/crew/soldier/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/soldier/albedo.astc.bin.a789f7b23b8922d7.gz",
-    "bytes": 801042,
-    "sha256": "a789f7b23b8922d773beed2b6807e0c95892aa9651df8533b9a28b0a847fcddf"
+    "url": "assets/mobile-continuum/crew/soldier/albedo.astc.bin.07cbdb859de0a277.gz",
+    "bytes": 856457,
+    "sha256": "07cbdb859de0a27727c4f687c739ea4f1ab3fdae76093596df22712e63e8fb7b"
   },
   "assets/mobile-continuum/crew/algonquian-male/manifest.json": {
-    "url": "assets/mobile-continuum/crew/algonquian-male/manifest.63ede0adfa48c7c7.json",
-    "bytes": 15372,
-    "sha256": "63ede0adfa48c7c79d1d6d97c412854bf5bcb8647590a81b2c7546801bd499d4"
+    "url": "assets/mobile-continuum/crew/algonquian-male/manifest.4e7e5ca9dad77abc.json",
+    "bytes": 15382,
+    "sha256": "4e7e5ca9dad77abc4f825c25c043a80344c39c7af3ef8b67757d34418dc7f7b2"
   },
   "assets/mobile-continuum/crew/algonquian-male/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/algonquian-male/atlas.bin.fb299c1cae43f1c1.gz",
-    "bytes": 762795,
-    "sha256": "fb299c1cae43f1c1a35c379c225b7b18960543167c7461d736322e67264b0b92"
+    "url": "assets/mobile-continuum/crew/algonquian-male/atlas.bin.80d18791b12ed79c.gz",
+    "bytes": 753555,
+    "sha256": "80d18791b12ed79c09a2a84e2a5cbaf11ba693ff68ce4c5d143960b9509747e9"
   },
   "assets/mobile-continuum/crew/algonquian-male/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/algonquian-male/albedo.bc7.bin.c27e624d102d5d04.gz",
-    "bytes": 815132,
-    "sha256": "c27e624d102d5d04c9c3c104c6d7b2404575014193feb0efb7f6b06bd5150854"
+    "url": "assets/mobile-continuum/crew/algonquian-male/albedo.bc7.bin.63085cb060d00b6f.gz",
+    "bytes": 868391,
+    "sha256": "63085cb060d00b6f96d68850e6eceaa7759dbacd63f49a62d1ca91cba56199cd"
   },
   "assets/mobile-continuum/crew/algonquian-male/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/algonquian-male/albedo.astc.bin.53ac45e960ee8826.gz",
-    "bytes": 860096,
-    "sha256": "53ac45e960ee8826773652c81b54b67057210e625e7b4c44b65ff13a72263f50"
+    "url": "assets/mobile-continuum/crew/algonquian-male/albedo.astc.bin.ea8c81dd3fa01782.gz",
+    "bytes": 917512,
+    "sha256": "ea8c81dd3fa01782284dbf2047a014bc6a194856b92ea602b3f8fdc26eddca22"
   },
   "assets/mobile-continuum/crew/algonquian-female/manifest.json": {
-    "url": "assets/mobile-continuum/crew/algonquian-female/manifest.89d08981181485cc.json",
-    "bytes": 15511,
-    "sha256": "89d08981181485ccd0f212afbcc17c10d52593fcfaa314daf2bb03bbcaef9d02"
+    "url": "assets/mobile-continuum/crew/algonquian-female/manifest.6f69baf7c59b2391.json",
+    "bytes": 15534,
+    "sha256": "6f69baf7c59b239183d8e6ca72ab7f3b2edc9783ca5eb2307da016c2c1042f00"
   },
   "assets/mobile-continuum/crew/algonquian-female/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/algonquian-female/atlas.bin.0fdd54258288f767.gz",
-    "bytes": 738278,
-    "sha256": "0fdd54258288f767906633db4dab9ff300080c2377e38713e6cdcc6a9f968840"
+    "url": "assets/mobile-continuum/crew/algonquian-female/atlas.bin.8118fc863b38ba77.gz",
+    "bytes": 740803,
+    "sha256": "8118fc863b38ba77e4a1b3299aebc83d64f8b3960689d69c2bc2ce87a974496e"
   },
   "assets/mobile-continuum/crew/algonquian-female/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/algonquian-female/albedo.bc7.bin.7423e966e4029603.gz",
-    "bytes": 800769,
-    "sha256": "7423e966e40296037541ae1aa4460fb023803dea732941a48a4fc047ba3ddd15"
+    "url": "assets/mobile-continuum/crew/algonquian-female/albedo.bc7.bin.eb9df236c83042c7.gz",
+    "bytes": 858047,
+    "sha256": "eb9df236c83042c7298cccb8df3b78924234b94c20e9d98af38e61c517428e1a"
   },
   "assets/mobile-continuum/crew/algonquian-female/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/algonquian-female/albedo.astc.bin.12d69204c0eb5641.gz",
-    "bytes": 843549,
-    "sha256": "12d69204c0eb56414fba95d37fd0453588fe1db27c354b5d8952889681ffcd25"
+    "url": "assets/mobile-continuum/crew/algonquian-female/albedo.astc.bin.16065b03fe18831c.gz",
+    "bytes": 904973,
+    "sha256": "16065b03fe18831cb75a19ba1f5c897eb9f028a77cf63e00bb565749b8510eb8"
   },
   "assets/mobile-continuum/crew/caribbean-male/manifest.json": {
-    "url": "assets/mobile-continuum/crew/caribbean-male/manifest.3d1b5a34c63f28c5.json",
-    "bytes": 15485,
-    "sha256": "3d1b5a34c63f28c5720f19fe60c510d51c04842a58f127a6a3b2928a8c54035d"
+    "url": "assets/mobile-continuum/crew/caribbean-male/manifest.85ab1bae465a25b1.json",
+    "bytes": 15288,
+    "sha256": "85ab1bae465a25b1a1c7f23a3ab53b54d2e8d28be39e61392ad799c003fe5494"
   },
   "assets/mobile-continuum/crew/caribbean-male/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/caribbean-male/atlas.bin.6cd37d0fe21e331d.gz",
-    "bytes": 749003,
-    "sha256": "6cd37d0fe21e331dec7fa23d7453f01b7925fb036a793092e94af0e286ac02ce"
+    "url": "assets/mobile-continuum/crew/caribbean-male/atlas.bin.93ffb4378fff8ff6.gz",
+    "bytes": 774159,
+    "sha256": "93ffb4378fff8ff62476fb42dd339d46c36c9c8d80f7acea31e776b48fc75bf1"
   },
   "assets/mobile-continuum/crew/caribbean-male/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/caribbean-male/albedo.bc7.bin.2081427d0e61a2ab.gz",
-    "bytes": 780433,
-    "sha256": "2081427d0e61a2ab63cc2d3244549bb05fcb51c5a13152915d7caea3d97ef6f7"
+    "url": "assets/mobile-continuum/crew/caribbean-male/albedo.bc7.bin.8c6eaa50da2e54b8.gz",
+    "bytes": 829328,
+    "sha256": "8c6eaa50da2e54b87285aeaefa5a2c2cd6ef0d1077d5573f4d5efcc2b3666ce6"
   },
   "assets/mobile-continuum/crew/caribbean-male/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/caribbean-male/albedo.astc.bin.1ca2e79b09987c3b.gz",
-    "bytes": 833367,
-    "sha256": "1ca2e79b09987c3b0dd759803d400c953989d6c5a0ead365d1c752f073918507"
+    "url": "assets/mobile-continuum/crew/caribbean-male/albedo.astc.bin.e7115864689338b7.gz",
+    "bytes": 886356,
+    "sha256": "e7115864689338b7559240c92e28df81c7e1cce28911f72769d80c56a988f60c"
   },
   "assets/mobile-continuum/crew/caribbean-female/manifest.json": {
-    "url": "assets/mobile-continuum/crew/caribbean-female/manifest.482a758afe9e361d.json",
-    "bytes": 15457,
-    "sha256": "482a758afe9e361dbaedbe1338ca383ff2d29ce78556d8369cbe4c7364720d48"
+    "url": "assets/mobile-continuum/crew/caribbean-female/manifest.70052470df54c7fd.json",
+    "bytes": 15470,
+    "sha256": "70052470df54c7fdde095343c2dc437b5465e37cb8c89a34f8a6a5d9897502d1"
   },
   "assets/mobile-continuum/crew/caribbean-female/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/caribbean-female/atlas.bin.2c9f923a20ff1137.gz",
-    "bytes": 724735,
-    "sha256": "2c9f923a20ff113793050209b523a98d34a2d45574b52585f9ca509491409fcb"
+    "url": "assets/mobile-continuum/crew/caribbean-female/atlas.bin.8becd8185115c115.gz",
+    "bytes": 731067,
+    "sha256": "8becd8185115c11541670a3a45c127721a9f5ac2e5fee88b27c06ac91ce6fd7a"
   },
   "assets/mobile-continuum/crew/caribbean-female/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/caribbean-female/albedo.bc7.bin.b37a50a89b0c259f.gz",
-    "bytes": 802326,
-    "sha256": "b37a50a89b0c259f47bcf0e7638545f1ac1e9636564524faa3c400bf1222543e"
+    "url": "assets/mobile-continuum/crew/caribbean-female/albedo.bc7.bin.92f946be0ebd4214.gz",
+    "bytes": 852766,
+    "sha256": "92f946be0ebd42140e1c515c213ea2cce10feecce68359781c291131c1997e9f"
   },
   "assets/mobile-continuum/crew/caribbean-female/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/caribbean-female/albedo.astc.bin.a002c6370a73b47f.gz",
-    "bytes": 840245,
-    "sha256": "a002c6370a73b47f3ee5cc36b70b95b9c507ad12ce4b08fef391d116e84006d3"
+    "url": "assets/mobile-continuum/crew/caribbean-female/albedo.astc.bin.070c174b9eae45de.gz",
+    "bytes": 894610,
+    "sha256": "070c174b9eae45de7ac6c741fa8adb79e6c3e1abcbf2e30579c335edb4b06d65"
   },
   "assets/mobile-continuum/crew/maya-male/manifest.json": {
-    "url": "assets/mobile-continuum/crew/maya-male/manifest.9a9d1e1023affc38.json",
-    "bytes": 15496,
-    "sha256": "9a9d1e1023affc38fcca3adc6fdce9c3b90eda35ba5196c7ac9a8e90c4570858"
+    "url": "assets/mobile-continuum/crew/maya-male/manifest.9da4d65ea4e946d3.json",
+    "bytes": 15523,
+    "sha256": "9da4d65ea4e946d32eac15388175e6ec619215917952d5c5efe5bf78fc821062"
   },
   "assets/mobile-continuum/crew/maya-male/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/maya-male/atlas.bin.a6a126117df32cd9.gz",
-    "bytes": 750442,
-    "sha256": "a6a126117df32cd9a563ab880c0156dbe17615ec3a5b3563c57ae6ba9ff1d934"
+    "url": "assets/mobile-continuum/crew/maya-male/atlas.bin.573f2582823df81a.gz",
+    "bytes": 759037,
+    "sha256": "573f2582823df81ae54a07767bb29e24cf673f742ad92ac861a30ac199479ec9"
   },
   "assets/mobile-continuum/crew/maya-male/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/maya-male/albedo.bc7.bin.89b2bd902193bfad.gz",
-    "bytes": 810306,
-    "sha256": "89b2bd902193bfad47d348e56302531bab3585f4adbda3bc61813415d57a28d4"
+    "url": "assets/mobile-continuum/crew/maya-male/albedo.bc7.bin.ae45299097af3077.gz",
+    "bytes": 863325,
+    "sha256": "ae45299097af3077e8361c326e925bcd2815134fbf1d69ad2de63bef96f9a6eb"
   },
   "assets/mobile-continuum/crew/maya-male/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/maya-male/albedo.astc.bin.d6b7b87bc795d7f7.gz",
-    "bytes": 847522,
-    "sha256": "d6b7b87bc795d7f7f863774d666e3342e3adc7cfa5a6c48339e2ca77fbbe7745"
+    "url": "assets/mobile-continuum/crew/maya-male/albedo.astc.bin.7dcce08c85573005.gz",
+    "bytes": 904919,
+    "sha256": "7dcce08c85573005ffdcf295cae805c6e506307f3c9c4ece59437ddfd44196f0"
   },
   "assets/mobile-continuum/crew/maya-female/manifest.json": {
-    "url": "assets/mobile-continuum/crew/maya-female/manifest.a20117a0d063c9db.json",
-    "bytes": 15429,
-    "sha256": "a20117a0d063c9dbc66a0c37f8c0cf755855a02e74f6a6c5e0e7e22c5925afdb"
+    "url": "assets/mobile-continuum/crew/maya-female/manifest.fbbec143dc44e577.json",
+    "bytes": 15445,
+    "sha256": "fbbec143dc44e577508e6ab126e9a55f1a76479d73b3d48635fea72a67cca7ea"
   },
   "assets/mobile-continuum/crew/maya-female/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/maya-female/atlas.bin.c589b388dd6d6497.gz",
-    "bytes": 696923,
-    "sha256": "c589b388dd6d649735ca2a72b7e2e67bcc44111451652531d3fe753bacb586f4"
+    "url": "assets/mobile-continuum/crew/maya-female/atlas.bin.529a250fb40e576a.gz",
+    "bytes": 695923,
+    "sha256": "529a250fb40e576acd20d176e2a7ff5ac78f4dcb3937d28a8e2a1519db34b7f9"
   },
   "assets/mobile-continuum/crew/maya-female/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/maya-female/albedo.bc7.bin.825110c6632d3bae.gz",
-    "bytes": 795645,
-    "sha256": "825110c6632d3baedb3fa1b891b6b4d750c0b7e50f4d653cb57954ebb69b1ba5"
+    "url": "assets/mobile-continuum/crew/maya-female/albedo.bc7.bin.f6085e45199431db.gz",
+    "bytes": 847156,
+    "sha256": "f6085e45199431db5555f8f1e78024f7f84b35c17755def9d47f388eecca94cf"
   },
   "assets/mobile-continuum/crew/maya-female/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/maya-female/albedo.astc.bin.e39c2e08c11ed380.gz",
-    "bytes": 834659,
-    "sha256": "e39c2e08c11ed38066f63fd60b4f2359ecbdfbd58ab9b9f87532fd511c34d852"
+    "url": "assets/mobile-continuum/crew/maya-female/albedo.astc.bin.0f655315a7067e87.gz",
+    "bytes": 890537,
+    "sha256": "0f655315a7067e87a391049ee3f0725c717eebb995da42f0a2ac28024ef5c1eb"
   },
   "assets/mobile-continuum/crew/andean-male/manifest.json": {
-    "url": "assets/mobile-continuum/crew/andean-male/manifest.08b5616d570a9f01.json",
-    "bytes": 15397,
-    "sha256": "08b5616d570a9f01a5cd84f2d26588c22aa3b0520c00359b75a139c8c7b2c7fd"
+    "url": "assets/mobile-continuum/crew/andean-male/manifest.a7d5429f69c574bd.json",
+    "bytes": 15475,
+    "sha256": "a7d5429f69c574bd2b4ff4d74394379f9b8a3e62a549fbed8becab5e98d98f38"
   },
   "assets/mobile-continuum/crew/andean-male/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/andean-male/atlas.bin.4c437fb60d599370.gz",
-    "bytes": 743530,
-    "sha256": "4c437fb60d5993705ec47add678aadea57d44f92ea2aee678dce5e7f50073d1f"
+    "url": "assets/mobile-continuum/crew/andean-male/atlas.bin.6aed51d095078254.gz",
+    "bytes": 753097,
+    "sha256": "6aed51d095078254c6a30753908f05e49c807294d18c9110fd48aea86f0d0077"
   },
   "assets/mobile-continuum/crew/andean-male/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/andean-male/albedo.bc7.bin.715fb3d29b74472d.gz",
-    "bytes": 762911,
-    "sha256": "715fb3d29b74472d995172864730531575980a8b216ad020607e6728ace333a7"
+    "url": "assets/mobile-continuum/crew/andean-male/albedo.bc7.bin.1f4ff2c83c248485.gz",
+    "bytes": 815849,
+    "sha256": "1f4ff2c83c248485bcf8373c4ae2904095d085e6d1ff0e536510ad9d2b8d8133"
   },
   "assets/mobile-continuum/crew/andean-male/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/andean-male/albedo.astc.bin.5dbfffa46f11d0c8.gz",
-    "bytes": 804558,
-    "sha256": "5dbfffa46f11d0c807a30b90d138377b15e7bfe57f5b1da058044e992a4ed152"
+    "url": "assets/mobile-continuum/crew/andean-male/albedo.astc.bin.5cfaad5858f520d8.gz",
+    "bytes": 861486,
+    "sha256": "5cfaad5858f520d86e9416069f2756172008450ce9f579ca0769989120462b9c"
   },
   "assets/mobile-continuum/crew/andean-female/manifest.json": {
-    "url": "assets/mobile-continuum/crew/andean-female/manifest.c61bb10a9454c4c5.json",
-    "bytes": 15490,
-    "sha256": "c61bb10a9454c4c58455b3ddf68a3fab985abdaec75b924a3a217c9b07d4b5a6"
+    "url": "assets/mobile-continuum/crew/andean-female/manifest.90f8aaf0cb611c27.json",
+    "bytes": 15508,
+    "sha256": "90f8aaf0cb611c275b5fc5303f8693786fba3e16751277a1e3eea607cd53d08c"
   },
   "assets/mobile-continuum/crew/andean-female/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/crew/andean-female/atlas.bin.43259612a64894bf.gz",
-    "bytes": 708977,
-    "sha256": "43259612a64894bf768117993cddc5d54b58daae04b51581980c7fcbc9a60e91"
+    "url": "assets/mobile-continuum/crew/andean-female/atlas.bin.e2701228b853fba0.gz",
+    "bytes": 721307,
+    "sha256": "e2701228b853fba056ad3a4c98d9f182491576ec71798641b56aef8d2cdf2252"
   },
   "assets/mobile-continuum/crew/andean-female/albedo.bc7.bin.gz": {
-    "url": "assets/mobile-continuum/crew/andean-female/albedo.bc7.bin.9a33541f36282a3b.gz",
-    "bytes": 718149,
-    "sha256": "9a33541f36282a3b38a06c52d95ba8739bb7a335b59c77977ab48730154d3423"
+    "url": "assets/mobile-continuum/crew/andean-female/albedo.bc7.bin.d8e0446c69b2838a.gz",
+    "bytes": 769581,
+    "sha256": "d8e0446c69b2838a3f1704901f12afca54e812352cedba723cdc4829f1f0d458"
   },
   "assets/mobile-continuum/crew/andean-female/albedo.astc.bin.gz": {
-    "url": "assets/mobile-continuum/crew/andean-female/albedo.astc.bin.10c211995fc52be2.gz",
-    "bytes": 756653,
-    "sha256": "10c211995fc52be225a5ef08a0cc5036255437392b688fbc2621516137e70fa0"
+    "url": "assets/mobile-continuum/crew/andean-female/albedo.astc.bin.03893dc8f996bb51.gz",
+    "bytes": 811613,
+    "sha256": "03893dc8f996bb51d6de8dd427bba4a4dd8ea3121b02d0bcb5089a8c4da66cf1"
   },
-  "assets/crew/hair-continuum/manifest.json": {
-    "url": "assets/crew/hair-continuum/manifest.52031d51a4c8dd3f.json",
-    "bytes": 11615,
-    "sha256": "52031d51a4c8dd3fe9d887ead68b513b4ade5243e1cb7b0b1a45584587a5fb77"
+  "assets/neural-pbr/neural-light-weights.bin": {
+    "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
+    "bytes": 12480,
+    "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
   },
-  "assets/crew/hair-continuum/atlas.bin.gz": {
-    "url": "assets/crew/hair-continuum/atlas.bin.d09945fc3b2eaade.gz",
-    "bytes": 19344634,
-    "sha256": "d09945fc3b2eaade1c83658c5d14fd0665d884b12361303f3aa56f61c794c076"
+  "assets/board/game.js": {
+    "url": "assets/board/game.225aeb85112bd8be.js",
+    "bytes": 3660415,
+    "sha256": "225aeb85112bd8be61c7e0e0cf47498833461296f0effe8f82aa8df1ccf7277c"
   },
-  "assets/mobile-continuum/hair/manifest.json": {
-    "url": "assets/mobile-continuum/hair/manifest.b199c01d6e897e64.json",
-    "bytes": 14380,
-    "sha256": "b199c01d6e897e64dc5098a95fc72a87ca62d5d0a50b55dfe9378c157293c887"
+  "assets/board/runtime.js": {
+    "url": "assets/board/runtime.e2227d3520ea5147.js",
+    "bytes": 217831,
+    "sha256": "e2227d3520ea5147f6490c177840574865914aaf22fe5453a7f7b839aba8bf94"
   },
-  "assets/mobile-continuum/hair/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/hair/atlas.bin.a82f413ac1b96e27.gz",
-    "bytes": 3799144,
-    "sha256": "a82f413ac1b96e27052e6c0a1d673c5dadfefd5e92641772ca0324914284c163"
+  "assets/boards/partner-ports-1550.json": {
+    "url": "assets/boards/partner-ports-1550.c2f3349eda0fa2dc.json",
+    "bytes": 712248,
+    "sha256": "c2f3349eda0fa2dcabfa1b585137a50929a621a74bbe2016226c5eda55a4f55a"
+  },
+  "assets/prop-continuum/manifest.json": {
+    "url": "assets/prop-continuum/manifest.4408237b562d42d4.json",
+    "bytes": 24575,
+    "sha256": "4408237b562d42d4c2b01d840a9499f065d9002247679c4aca0f826533b53eda"
+  },
+  "assets/prop-continuum/atlas.bin.gz": {
+    "url": "assets/prop-continuum/atlas.bin.647ddeb41b984c76.gz",
+    "bytes": 427388,
+    "sha256": "647ddeb41b984c76963c8fa535122960c46601cdd525718b8c567263bfa1ced0"
+  },
+  "assets/marine-flora/manifest.json": {
+    "url": "assets/marine-flora/manifest.cf6842d8a4bfd50b.json",
+    "bytes": 8953,
+    "sha256": "cf6842d8a4bfd50b4a7c7a529fe152ee7af92b818f2003b2bb4d523d123b2ce9"
+  },
+  "assets/marine-flora/atlas.bin.gz": {
+    "url": "assets/marine-flora/atlas.bin.50ec64b2e6ad30b6.gz",
+    "bytes": 2465927,
+    "sha256": "50ec64b2e6ad30b6cfb0c99dfd86de278d4f14daf9fc8c9e062e5c17135f7296"
+  },
+  "assets/marine-flora/marine-albedo.webp": {
+    "url": "assets/marine-flora/marine-albedo.e6b2e45d1fc67b8c.webp",
+    "bytes": 1809852,
+    "sha256": "e6b2e45d1fc67b8c0c04a3c39416e1940af1c28d562f6a4650d62cadc27d807d"
+  },
+  "assets/marine-flora/marine-detail.webp": {
+    "url": "assets/marine-flora/marine-detail.cf92b6ef82fa1910.webp",
+    "bytes": 2077084,
+    "sha256": "cf92b6ef82fa1910c06058200d760d837d929c1774db0017ad4c09c263eef3d9"
+  },
+  "assets/world/saba/wells-bay/manifest.json": {
+    "url": "assets/world/saba/wells-bay/manifest.ea96929e0544074f.json",
+    "bytes": 4302,
+    "sha256": "ea96929e0544074f31dd5676fc7ffae37203fc3121e6f164295b5a29e2a5c938"
+  },
+  "assets/world/saba/wells-bay/height.bin": {
+    "url": "assets/world/saba/wells-bay/height.f96f6c800a76b668.bin",
+    "bytes": 1052676,
+    "sha256": "f96f6c800a76b668e5bbf2b2cbe79ea31ad30a09c97a2a0dfc58e6979080e768"
+  },
+  "assets/world/saba/wells-bay/measured.bin": {
+    "url": "assets/world/saba/wells-bay/measured.860ac988318ebd60.bin",
+    "bytes": 263169,
+    "sha256": "860ac988318ebd60cd392a6d0f5bc17b6697ca5d659bef84229754e64df5893b"
+  },
+  "assets/world/saba/wells-bay/albedo.png": {
+    "url": "assets/world/saba/wells-bay/albedo.40f4ab5de9b803a3.png",
+    "bytes": 1063137,
+    "sha256": "40f4ab5de9b803a3331cd4fe56e38526bc46cd5040ebf8aa03d142b34b27b5d1"
   },
   "assets/forest-scenery/saba/manifest.json": {
     "url": "assets/forest-scenery/saba/manifest.3c09ab2e0678efd7.json",
@@ -3194,26 +3584,6 @@
     "bytes": 101745,
     "sha256": "9a522e461792d36b43183459d6a0a691cacb64a2e17e9af0dfb96043f317a428"
   },
-  "assets/marine-flora/manifest.json": {
-    "url": "assets/marine-flora/manifest.cf6842d8a4bfd50b.json",
-    "bytes": 8953,
-    "sha256": "cf6842d8a4bfd50b4a7c7a529fe152ee7af92b818f2003b2bb4d523d123b2ce9"
-  },
-  "assets/marine-flora/atlas.bin.gz": {
-    "url": "assets/marine-flora/atlas.bin.50ec64b2e6ad30b6.gz",
-    "bytes": 2465927,
-    "sha256": "50ec64b2e6ad30b6cfb0c99dfd86de278d4f14daf9fc8c9e062e5c17135f7296"
-  },
-  "assets/marine-flora/marine-albedo.webp": {
-    "url": "assets/marine-flora/marine-albedo.e6b2e45d1fc67b8c.webp",
-    "bytes": 1809852,
-    "sha256": "e6b2e45d1fc67b8c0c04a3c39416e1940af1c28d562f6a4650d62cadc27d807d"
-  },
-  "assets/marine-flora/marine-detail.webp": {
-    "url": "assets/marine-flora/marine-detail.cf92b6ef82fa1910.webp",
-    "bytes": 2077084,
-    "sha256": "cf92b6ef82fa1910c06058200d760d837d929c1774db0017ad4c09c263eef3d9"
-  },
   "assets/forest-scenery/portugal/groves/manifest.json": {
     "url": "assets/forest-scenery/portugal/groves/manifest.5f6b8e92ea3467f0.json",
     "bytes": 680,
@@ -3268,376 +3638,6 @@
     "url": "assets/boulder-continuum/atlas.bin.18286b367ad3cadd.gz",
     "bytes": 120303,
     "sha256": "18286b367ad3caddc6e08e553b7ba863225c0e550068dfd5ecda899cbbd1a9da"
-  },
-  "assets/world/saba/wells-bay/manifest.json": {
-    "url": "assets/world/saba/wells-bay/manifest.ea96929e0544074f.json",
-    "bytes": 4302,
-    "sha256": "ea96929e0544074f31dd5676fc7ffae37203fc3121e6f164295b5a29e2a5c938"
-  },
-  "assets/world/saba/wells-bay/height.bin": {
-    "url": "assets/world/saba/wells-bay/height.f96f6c800a76b668.bin",
-    "bytes": 1052676,
-    "sha256": "f96f6c800a76b668e5bbf2b2cbe79ea31ad30a09c97a2a0dfc58e6979080e768"
-  },
-  "assets/world/saba/wells-bay/measured.bin": {
-    "url": "assets/world/saba/wells-bay/measured.860ac988318ebd60.bin",
-    "bytes": 263169,
-    "sha256": "860ac988318ebd60cd392a6d0f5bc17b6697ca5d659bef84229754e64df5893b"
-  },
-  "assets/world/saba/wells-bay/albedo.png": {
-    "url": "assets/world/saba/wells-bay/albedo.40f4ab5de9b803a3.png",
-    "bytes": 1063137,
-    "sha256": "40f4ab5de9b803a3331cd4fe56e38526bc46cd5040ebf8aa03d142b34b27b5d1"
-  },
-  "assets/vineyard-continuum/manifest.json": {
-    "url": "assets/vineyard-continuum/manifest.e03b2cf3eb671583.json",
-    "bytes": 82956,
-    "sha256": "e03b2cf3eb6715836246e289ea7e0ed386c8299e1839519cf88260d13b1146d3"
-  },
-  "assets/vineyard-continuum/atlas.bin.gz": {
-    "url": "assets/vineyard-continuum/atlas.bin.37577351ea2abfca.gz",
-    "bytes": 13839570,
-    "sha256": "37577351ea2abfca44b61d73ca6661f984ac25d3d821a9350bb4b2b4017ea378"
-  },
-  "assets/vineyard-continuum/bark-albedo.webp": {
-    "url": "assets/vineyard-continuum/bark-albedo.84f8e46f28305386.webp",
-    "bytes": 1072360,
-    "sha256": "84f8e46f2830538676a3dd86f88e8756c756101be67309dc430c06a1516f0e06"
-  },
-  "assets/vineyard-continuum/bark-detail.webp": {
-    "url": "assets/vineyard-continuum/bark-detail.6bb8cbd9f1127303.webp",
-    "bytes": 2613816,
-    "sha256": "6bb8cbd9f11273036ca59d8b04343aaabb3b3cdfb6939ad60f63829271fbbd41"
-  },
-  "assets/vineyard-continuum/leaf-albedo.png": {
-    "url": "assets/vineyard-continuum/leaf-albedo.f95c09184e5f59b6.png",
-    "bytes": 337653,
-    "sha256": "f95c09184e5f59b6dd0bb12b3cf1d833944714f4ca7780177745a69d0bb559ec"
-  },
-  "assets/vineyard-continuum/leaf-detail.png": {
-    "url": "assets/vineyard-continuum/leaf-detail.bfe6f458176a9f02.png",
-    "bytes": 335464,
-    "sha256": "bfe6f458176a9f02b6e3761e72756d9cc374eec18350d33049ee791dee95bd36"
-  },
-  "assets/mobile-continuum/vineyard/manifest.json": {
-    "url": "assets/mobile-continuum/vineyard/manifest.e508e766a5ff73d5.json",
-    "bytes": 109125,
-    "sha256": "e508e766a5ff73d5b226e0e0db735176948dac7d4712c53eee29d70dceea9a28"
-  },
-  "assets/mobile-continuum/vineyard/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/vineyard/atlas.bin.6dbc80e87080d909.gz",
-    "bytes": 3931274,
-    "sha256": "6dbc80e87080d90991e04c0e482619b9e2ac5b532fd2f54630572cac38edf01e"
-  },
-  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
-    "url": "assets/neural-pbr/neural-pbr-latents.bin.deda697d44bac595.gz",
-    "bytes": 456603,
-    "sha256": "deda697d44bac59572b69a6b9440a9903d1dca47216825be248fc4f7f98fa666"
-  },
-  "assets/neural-pbr/neural-light-weights.bin": {
-    "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
-    "bytes": 12480,
-    "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
-  },
-  "assets/ships/continuum/trade-cog-underway/manifest.json": {
-    "url": "assets/ships/continuum/trade-cog-underway/manifest.e3631a1104fb4a6d.json",
-    "bytes": 3214,
-    "sha256": "e3631a1104fb4a6ddfcf0fdd2c5803f70c53468af9bb30b4d48e4f948edc3e0b"
-  },
-  "assets/ships/continuum/trade-cog-underway/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-underway/body.bin.ce7ca6ef9b40224d.gz",
-    "bytes": 1104149,
-    "sha256": "ce7ca6ef9b40224d59d7fe303c20ba1bc8e734ce9a8026f300c35551ef8030f0"
-  },
-  "assets/ships/continuum/trade-cog-underway/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-underway/vertices.bin.836a89edfb4ccdd0.gz",
-    "bytes": 739091,
-    "sha256": "836a89edfb4ccdd07d4023e4b08b916efa291f1cf9d0ae1c7ef0df0e34acc9f9"
-  },
-  "assets/ships/continuum/trade-cog-underway/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-underway/shards.bin.43f6e291813c2999.gz",
-    "bytes": 5623,
-    "sha256": "43f6e291813c29999434a310a8428663c771962f562c898b4885d6c607a3913d"
-  },
-  "assets/ships/continuum/trade-cog-anchored/manifest.json": {
-    "url": "assets/ships/continuum/trade-cog-anchored/manifest.ff494b80bacf1996.json",
-    "bytes": 3155,
-    "sha256": "ff494b80bacf19966d9cf54100c12126e898e4705cc9c5c3a41b78c83b2b882d"
-  },
-  "assets/ships/continuum/trade-cog-anchored/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-anchored/body.bin.aa03e7a65dbde89a.gz",
-    "bytes": 1032529,
-    "sha256": "aa03e7a65dbde89a5bc08c829b3a10e412ee9847ca571e6db9c2a621a2f6a927"
-  },
-  "assets/ships/continuum/trade-cog-anchored/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-anchored/vertices.bin.e7c81b771aa393b3.gz",
-    "bytes": 691857,
-    "sha256": "e7c81b771aa393b3d1c080c56b315e042f90c83799efbdeb7eae94589040ff5a"
-  },
-  "assets/ships/continuum/trade-cog-anchored/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-anchored/shards.bin.eed527153bf5e408.gz",
-    "bytes": 5576,
-    "sha256": "eed527153bf5e4080024596ea8419694dec5484983a6e5c0f06ec07a9256a2a7"
-  },
-  "assets/ships/continuum/trade-carrack-underway/manifest.json": {
-    "url": "assets/ships/continuum/trade-carrack-underway/manifest.ab1876d115b0e003.json",
-    "bytes": 3225,
-    "sha256": "ab1876d115b0e0033c2929758fe72423219ae4c93669dbe338d68037573d29c6"
-  },
-  "assets/ships/continuum/trade-carrack-underway/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-underway/body.bin.0ed8a3fd4699318c.gz",
-    "bytes": 1238838,
-    "sha256": "0ed8a3fd4699318cc46f4de49cc659406dd2123a55c36b5cdde5be92c7e3be08"
-  },
-  "assets/ships/continuum/trade-carrack-underway/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-underway/vertices.bin.2d35d9f4f37adf8c.gz",
-    "bytes": 821909,
-    "sha256": "2d35d9f4f37adf8c1451c037d8dab85465ce935970854aceceaab28e876d1dc4"
-  },
-  "assets/ships/continuum/trade-carrack-underway/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-underway/shards.bin.91e24769176bdc19.gz",
-    "bytes": 5955,
-    "sha256": "91e24769176bdc192c1bdc0952b7411d6e8f2061310586fb6e128126c139f9da"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/manifest.json": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/manifest.a380a0d61a9f2991.json",
-    "bytes": 3164,
-    "sha256": "a380a0d61a9f2991964065d245bbacd8f0d7e168f51e1fbfc83b31a19ad18030"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/body.bin.bc8a2065d99b83dc.gz",
-    "bytes": 1127763,
-    "sha256": "bc8a2065d99b83dca953551f0ce606c9febb941bc4b1a0e0ddc60480760273ad"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/vertices.bin.a7f22e5075c07820.gz",
-    "bytes": 745536,
-    "sha256": "a7f22e5075c0782056435c3d65c32dd729433a95c04943ebe1df3afdc96de5dc"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/shards.bin.da9b3b4460b39567.gz",
-    "bytes": 5894,
-    "sha256": "da9b3b4460b39567391dfeb75eb9c0a78471920341ed245d003c508ca4e5688b"
-  },
-  "assets/ships/continuum/trade-river-barge/manifest.json": {
-    "url": "assets/ships/continuum/trade-river-barge/manifest.53665be2f4faa0d8.json",
-    "bytes": 2941,
-    "sha256": "53665be2f4faa0d838674a8f435b88cfed9d1b6adb409bd3d3ac677bf3cac7a9"
-  },
-  "assets/ships/continuum/trade-river-barge/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-river-barge/body.bin.84dd2bf5399e8bc6.gz",
-    "bytes": 684810,
-    "sha256": "84dd2bf5399e8bc6d43f740ae1453b48a73c31e3427da55c253b115f547d8671"
-  },
-  "assets/ships/continuum/trade-river-barge/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-river-barge/vertices.bin.e85acd8df916608b.gz",
-    "bytes": 397707,
-    "sha256": "e85acd8df916608b80c3f88755995a130493f27571fc0fc944d4eea4bb934acc"
-  },
-  "assets/ships/continuum/trade-river-barge/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-river-barge/shards.bin.0ab0be0c3438eace.gz",
-    "bytes": 2026,
-    "sha256": "0ab0be0c3438eacef552cd528aa9d7e2c6ea220a97edd18af9ba9cefc16aa047"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/manifest.json": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/manifest.e95d9fbf6eaad56f.json",
-    "bytes": 3241,
-    "sha256": "e95d9fbf6eaad56f9784cf0ebc6d64617687c2d6695eb610b10ba0340bfc142c"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/body.bin.25c1113ac316bbc5.gz",
-    "bytes": 1390244,
-    "sha256": "25c1113ac316bbc5dda8175cd43ecf46a9a0db2f1abe6494e70b4e26d886dcbb"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/vertices.bin.8772543a8be70a5a.gz",
-    "bytes": 839301,
-    "sha256": "8772543a8be70a5ad3ac82fa2436bd84a494a2fcec29ae8ffd53795fde6dc0c4"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/shards.bin.df69781c2135eaf2.gz",
-    "bytes": 7470,
-    "sha256": "df69781c2135eaf24e9ba37416f9b0176df15e6bf964f64ebd000f9a37cfe56f"
-  },
-  "assets/ships/continuum/trade-harbor-barque/manifest.json": {
-    "url": "assets/ships/continuum/trade-harbor-barque/manifest.fd2f9307ca78d45e.json",
-    "bytes": 3208,
-    "sha256": "fd2f9307ca78d45ef9a3da642b59a5a250d0227a8fbac56310bab4ccca07b4ad"
-  },
-  "assets/ships/continuum/trade-harbor-barque/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-harbor-barque/body.bin.95c07dd980b2c8c0.gz",
-    "bytes": 972453,
-    "sha256": "95c07dd980b2c8c06fb9e51b89fcd056b9712652da3bdab88024cb0c489907bf"
-  },
-  "assets/ships/continuum/trade-harbor-barque/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-harbor-barque/vertices.bin.c664fb7f336ac208.gz",
-    "bytes": 596724,
-    "sha256": "c664fb7f336ac2081cbc68af0e620ac4b7001763c460cc3c419d434820434b84"
-  },
-  "assets/ships/continuum/trade-harbor-barque/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-harbor-barque/shards.bin.9528304889c411ca.gz",
-    "bytes": 7047,
-    "sha256": "9528304889c411cad0ce549ccbe9fc0a48a494878c13a22ad83f2dd86b97024b"
-  },
-  "assets/ships/continuum/player-victory/manifest.json": {
-    "url": "assets/ships/continuum/player-victory/manifest.10d9438ef664de47.json",
-    "bytes": 2977,
-    "sha256": "10d9438ef664de47cbc19c67c5c6e86e54bce3805ffdf479858e137e8fb78209"
-  },
-  "assets/ships/continuum/player-victory/body.bin.gz": {
-    "url": "assets/ships/continuum/player-victory/body.bin.3d451f5405b8fe2c.gz",
-    "bytes": 1785729,
-    "sha256": "3d451f5405b8fe2c88b894c40867df1261d45f65ceb1adc2575cc3ad3423da4d"
-  },
-  "assets/ships/continuum/player-victory/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-victory/corners.bin.3675630ee384db92.gz",
-    "bytes": 355606,
-    "sha256": "3675630ee384db92935a19f5fb80c9aae7582fda5ebdf574022a94a902787542"
-  },
-  "assets/ships/continuum/player-nina/manifest.json": {
-    "url": "assets/ships/continuum/player-nina/manifest.e26586c33ec07def.json",
-    "bytes": 2937,
-    "sha256": "e26586c33ec07def0fe0f4cda0a26f4c3ec680c7aa8ebb09f16576349b917920"
-  },
-  "assets/ships/continuum/player-nina/body.bin.gz": {
-    "url": "assets/ships/continuum/player-nina/body.bin.63745ddd0d666b8a.gz",
-    "bytes": 1332724,
-    "sha256": "63745ddd0d666b8a819ab7965c5c85971c2a3b8136f1301b94f6a9432750d12f"
-  },
-  "assets/ships/continuum/player-nina/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-nina/corners.bin.a5739ccb46ab40ad.gz",
-    "bytes": 255335,
-    "sha256": "a5739ccb46ab40ade45697793df1c269f8baeb01298e82ee0e63f1ead5a64555"
-  },
-  "assets/ships/continuum/player-pinta/manifest.json": {
-    "url": "assets/ships/continuum/player-pinta/manifest.effb0ea95d3e506f.json",
-    "bytes": 2912,
-    "sha256": "effb0ea95d3e506ffc39b99565e4cd921bf483a66cdf2540d0181c39d83355b8"
-  },
-  "assets/ships/continuum/player-pinta/body.bin.gz": {
-    "url": "assets/ships/continuum/player-pinta/body.bin.232747cbfc4893df.gz",
-    "bytes": 1055292,
-    "sha256": "232747cbfc4893dffcc176a9544d87c168b9c87ea7bcedc38bf1622079d8f086"
-  },
-  "assets/ships/continuum/player-pinta/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-pinta/corners.bin.6da2ee5496d82259.gz",
-    "bytes": 188172,
-    "sha256": "6da2ee5496d822590020cd601d5da54ed1d092fc58d3365d92cdb4038ecc78d8"
-  },
-  "assets/ships/continuum/player-santa-maria/manifest.json": {
-    "url": "assets/ships/continuum/player-santa-maria/manifest.b837244a3ce34ba5.json",
-    "bytes": 2939,
-    "sha256": "b837244a3ce34ba52cf5cd0ee6b9c70f68926ad9e5794b0a56c0f779489bbdad"
-  },
-  "assets/ships/continuum/player-santa-maria/body.bin.gz": {
-    "url": "assets/ships/continuum/player-santa-maria/body.bin.ab553b81764ac7c1.gz",
-    "bytes": 1185505,
-    "sha256": "ab553b81764ac7c165b99540d828fa53ac2552952d62b41833a9139ff338eb25"
-  },
-  "assets/ships/continuum/player-santa-maria/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-santa-maria/corners.bin.c06128e7f21339b5.gz",
-    "bytes": 220530,
-    "sha256": "c06128e7f21339b5707b3c633d981dcea8e6dce06d448526b70195789e00892c"
-  },
-  "assets/ships/continuum/player-oseberg/manifest.json": {
-    "url": "assets/ships/continuum/player-oseberg/manifest.778cd0d4d6aa2d17.json",
-    "bytes": 2735,
-    "sha256": "778cd0d4d6aa2d175d5572eede8dc5df745588876c49db9d9e29b5facf518f0e"
-  },
-  "assets/ships/continuum/player-oseberg/body.bin.gz": {
-    "url": "assets/ships/continuum/player-oseberg/body.bin.b70c20f1599e23ac.gz",
-    "bytes": 1253904,
-    "sha256": "b70c20f1599e23ac82825b65af7b1f62cf6682fbeae68afb2511f5fb4a6454ef"
-  },
-  "assets/ships/continuum/player-oseberg/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-oseberg/corners.bin.303b7d956903e496.gz",
-    "bytes": 203373,
-    "sha256": "303b7d956903e4966ca36fde40fdc33eb34cfe49b5f5b215ddf7028ca5d787ae"
-  },
-  "assets/ships/continuum/player-lusoria/manifest.json": {
-    "url": "assets/ships/continuum/player-lusoria/manifest.3af32fcf21341a64.json",
-    "bytes": 2734,
-    "sha256": "3af32fcf21341a641db256cf9e0254b6a8c6c47e1b6abc0c61383a03eec575f1"
-  },
-  "assets/ships/continuum/player-lusoria/body.bin.gz": {
-    "url": "assets/ships/continuum/player-lusoria/body.bin.b052a19b6b6f143c.gz",
-    "bytes": 738628,
-    "sha256": "b052a19b6b6f143cb531ad3ef5cffc74cde2737cf0bb2e4c2cca9873b2c35fe7"
-  },
-  "assets/ships/continuum/player-lusoria/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-lusoria/corners.bin.0e1e1a7986e682a5.gz",
-    "bytes": 110905,
-    "sha256": "0e1e1a7986e682a5907f8a72f1205a7a571d93cb31315287098ccae939a23bcf"
-  },
-  "assets/ships/continuum/player-taino-canoe/manifest.json": {
-    "url": "assets/ships/continuum/player-taino-canoe/manifest.edfe57acdb4ffb43.json",
-    "bytes": 2304,
-    "sha256": "edfe57acdb4ffb43193acc04c7653760f32f722e4eb96764a4b496f89b847886"
-  },
-  "assets/ships/continuum/player-taino-canoe/body.bin.gz": {
-    "url": "assets/ships/continuum/player-taino-canoe/body.bin.56fd7769a615e336.gz",
-    "bytes": 637394,
-    "sha256": "56fd7769a615e336f3cd39fd5ef4fe72c87da344e3394ac07d55895a82772227"
-  },
-  "assets/ships/continuum/player-taino-canoe/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-taino-canoe/corners.bin.c72a6105e13fa546.gz",
-    "bytes": 89087,
-    "sha256": "c72a6105e13fa546711328879200a641ed6d21497f5d70bf31d8fe124b26005a"
-  },
-  "assets/ships/continuum/player-flying-cloud/manifest.json": {
-    "url": "assets/ships/continuum/player-flying-cloud/manifest.0aa044e603ab120c.json",
-    "bytes": 2911,
-    "sha256": "0aa044e603ab120c73caddaa584acc6dcab2aac04c44c83976450fbe478840f8"
-  },
-  "assets/ships/continuum/player-flying-cloud/body.bin.gz": {
-    "url": "assets/ships/continuum/player-flying-cloud/body.bin.2f0530af8b0e4444.gz",
-    "bytes": 1654393,
-    "sha256": "2f0530af8b0e4444ceda3e964a1b36c91afea24cc9cfd73869641235d822ae2f"
-  },
-  "assets/ships/continuum/player-flying-cloud/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-flying-cloud/corners.bin.37874ef7da872abd.gz",
-    "bytes": 305123,
-    "sha256": "37874ef7da872abd04ad58527db8e622a7d85e5549069997717a37d0976c2f73"
-  },
-  "assets/ships/continuum/player-gipsy-moth-iv/manifest.json": {
-    "url": "assets/ships/continuum/player-gipsy-moth-iv/manifest.1c753ec1f067fbae.json",
-    "bytes": 2815,
-    "sha256": "1c753ec1f067fbae85083c96f88b4b3e0c440cfce2abc4a5a86fd8e8e707d86e"
-  },
-  "assets/ships/continuum/player-gipsy-moth-iv/body.bin.gz": {
-    "url": "assets/ships/continuum/player-gipsy-moth-iv/body.bin.97150dbcf132136f.gz",
-    "bytes": 602594,
-    "sha256": "97150dbcf132136ffbe374f03753f545cb1c46c41acac83136e8861e58e55b6d"
-  },
-  "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.7713d7bf93768fa7.gz",
-    "bytes": 93575,
-    "sha256": "7713d7bf93768fa788e6ec698a293493693b205a19c2fe6f8b1d485cf6abcfd8"
-  },
-  "assets/prop-continuum/manifest.json": {
-    "url": "assets/prop-continuum/manifest.4408237b562d42d4.json",
-    "bytes": 24575,
-    "sha256": "4408237b562d42d4c2b01d840a9499f065d9002247679c4aca0f826533b53eda"
-  },
-  "assets/prop-continuum/atlas.bin.gz": {
-    "url": "assets/prop-continuum/atlas.bin.647ddeb41b984c76.gz",
-    "bytes": 427388,
-    "sha256": "647ddeb41b984c76963c8fa535122960c46601cdd525718b8c567263bfa1ced0"
-  },
-  "assets/board/game.js": {
-    "url": "assets/board/game.225aeb85112bd8be.js",
-    "bytes": 3660415,
-    "sha256": "225aeb85112bd8be61c7e0e0cf47498833461296f0effe8f82aa8df1ccf7277c"
-  },
-  "assets/board/runtime.js": {
-    "url": "assets/board/runtime.e2227d3520ea5147.js",
-    "bytes": 217831,
-    "sha256": "e2227d3520ea5147f6490c177840574865914aaf22fe5453a7f7b839aba8bf94"
-  },
-  "assets/boards/partner-ports-1550.json": {
-    "url": "assets/boards/partner-ports-1550.c2f3349eda0fa2dc.json",
-    "bytes": 712248,
-    "sha256": "c2f3349eda0fa2dcabfa1b585137a50929a621a74bbe2016226c5eda55a4f55a"
   },
   "assets/continuum/bake-worker.js": {
     "url": "assets/continuum/bake-worker.a69dea96db818a1c.js",

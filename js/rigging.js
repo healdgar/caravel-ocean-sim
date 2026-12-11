@@ -74,7 +74,11 @@ export function standingRiggingLines(){
   add('forestay',0,0,[0,1.9,-8.1],mastPoint(0,RIG_MASTS[0].height*.895),.036,.0288,12);
   for(const side of [-1,1])for(const [mast,m] of RIG_MASTS.entries()){
     for(const direction of [-1,1]){
-      const z=Math.max(-5.8,Math.min(5.35,m.z+direction*1.3));
+      // Keep main-deck mast stays forward of the quarterdeck break, matching
+      // shroudGeometry so the mainmast aft running stay does not cut across
+      // the captain's quarterdeck sightline.
+      const maxZ=m.z<QUARTERDECK_START?QUARTERDECK_START-.14:5.35;
+      const z=Math.max(-5.8,Math.min(maxZ,m.z+direction*1.3));
       const head=mastPoint(mast,m.height*(mast===0?.89:.94));head[0]=side*.068;
       add('stay',mast,side,[side*(deckHalfWidth(z)-.04),vesselDeck(z)+.03,z],head,.024);
     }

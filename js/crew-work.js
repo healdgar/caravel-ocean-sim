@@ -661,7 +661,7 @@ function assignGunCrew(company,boat,needs=null,maneuver=false){
   const guns=boat.gunnery?.guns;
   if(!guns)return;
   const offline=g=>Boolean(g.disabledByScale||g.dismounted);
-  const fit=s=>!['ines','pedro'].includes(s.id)&&s.casualtyState!=='fallen'&&!(s.knockdownTimer>0);
+  const fit=s=>!['ines','pedro'].includes(s.id)&&!s.vacant&&!(boat.mateVacant&&s.role==='Mate')&&s.casualtyState!=='fallen'&&!(s.knockdownTimer>0);
   const ableHands=company.crew.filter(fit).length;
   const weather=guns.filter(crewServesGun),baseLimit=boat.modelId==='victory'?4:2;
   const limit=Math.max(0,Math.min(baseLimit,Math.floor(ableHands/2)));
@@ -764,7 +764,7 @@ export function manGunStationsImmediate(company,boat){
   // Hands placed at the guns need no route, and those still at the sheets stay there.
   company.gunRouteFailSince?.clear();company.gunAbstractCrew?.clear();
   const sails=sailingState(boat),needs=crewSailWorkNeeded(boat,sails,.008);
-  const available=company.crew.filter(s=>!['ines','pedro'].includes(s.id)&&s.casualtyState!=='fallen'&&!(s.knockdownTimer>0)&&!crewNeededAtSail(s,needs,Boolean(sails.maneuver)));
+  const available=company.crew.filter(s=>!['ines','pedro'].includes(s.id)&&!s.vacant&&!(boat.mateVacant&&s.role==='Mate')&&s.casualtyState!=='fallen'&&!(s.knockdownTimer>0)&&!crewNeededAtSail(s,needs,Boolean(sails.maneuver)));
   for(const s of available){s.job=null;s.navigationPath=null;s.navigationKey=null;}
   for(const gun of ordered)for(const role of['loader','tackle']){
     const station=crewGunStation(gun,role,boat),world=physical(station,boat);
@@ -970,7 +970,7 @@ function assignProceduralCrewWork(company,boat){
   const controls=crewWorkControls.map((name,index)=>({name,index,surfaces:d.surfaces.filter(s=>s.controlGroup===name)})).filter(c=>c.surfaces.length);
   boat.crewSailRate??=new Float64Array(3);boat.crewRigRate??=new Float64Array(3);boat.crewSailRate.fill(0);boat.crewRigRate.fill(0);
   for(const s of company.crew){
-    if(s.casualtyState==='fallen'){s.job=null;continue;}
+    if(s.casualtyState==='fallen'||s.vacant||(boat.mateVacant&&s.role==='Mate')){s.job=null;continue;}
     const j=s.job;if(!j)continue;
     if(crewMastJobLost(s,boat,company))continue;
     if(j.kind==='rig'&&j.stage==='descending'&&Math.abs(sailCanvasTarget(boat,j.control)-sails.set[j.control])>1e-6){
@@ -1023,7 +1023,7 @@ export function assignCrewWork(company,boat) {
   assignGunCrew(company,boat,needs,Boolean(sails.maneuver));
   for(const s of company.crew){
     s.home??=[s.x,s.z];
-    if(s.casualtyState==='fallen'){s.job=null;continue;}
+    if(s.casualtyState==='fallen'||s.vacant||(boat.mateVacant&&s.role==='Mate')){s.job=null;continue;}
     if(boat.damage?.surrendered)continue;
     // With the guns manned, only the sail hands (and only for canvas that still
     // needs setting/taking in) leave the battery; lookout and hatch work wait.
@@ -1150,7 +1150,7 @@ export function stepCrewWork(s,company,boat,dt) {
     s.intent=o.hazard||choice==='brace'?'brace':choice==='standby'?'standby':'work';s.decisionIn=.5;
   }
   const active=s.intent==='work';let moving=false;
-  if(!hasExtendedCrewModel(boat.modelId))s.visible=!s.obliterated&&boat.beam>=3.2&&boat.length>=10.5;
+  if(!hasExtendedCrewModel(boat.modelId))s.visible=!s.obliterated&&!s.vacant&&!(boat.mateVacant&&s.role==='Mate')&&boat.beam>=3.2&&boat.length>=10.5;
   if(active){
     j.elapsed+=dt;
     if(j.kind==='gunnery'&&j.stage==='working'){

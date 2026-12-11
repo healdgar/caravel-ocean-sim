@@ -136,7 +136,7 @@ function readFit(file) {
   CREW_JOINT_NAMES.forEach((name, slot) => {
     if (animator.names[animator.joints[slot]] !== name) throw Error(`${file}: joint ${slot} is ${animator.names[animator.joints[slot]]}, not ${name}`);
   });
-  return { asset, animator, position, normal, uv, joints, weights, region, wind, index, picture, mime: image.mimeType ?? 'image/jpeg', has3DEyeballs: Boolean(g.extras?.has3DEyeballs), sha256: createHash('sha256').update(bytes).digest('hex') };
+  return { asset, animator, position, normal, uv, joints, weights, region, wind, index, picture, mime: image.mimeType ?? 'image/jpeg', has3DEyeballs: Boolean(g.extras?.has3DEyeballs), has3DMouth: Boolean(g.extras?.has3DMouth), sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
 // The joint a point answers to most.
@@ -160,6 +160,24 @@ function strongest(fit, v) {
 const SKIN_ROUNDS = 8, SKIN_PASSES = 8;
 function continuousSkin(fit, rounds = SKIN_ROUNDS, passes = SKIN_PASSES) {
   const count = fit.position.length / 3, remap = MeshoptSimplifier.generatePositionRemap(fit.position, 3), start = new Uint32Array(count + 1);
+  // When surgical 3D mouth & facial weights are authored (scripts/add-crew-mouths.py), preserve head/facial
+  // vertices verbatim so 64-ring body diffusion never bleeds jaw weights across the parted lip seam or onto eyeballs.
+  let savedFacial = null;
+  if (fit.has3DMouth) {
+    const mask = new Uint8Array(count);
+    let nSaved = 0;
+    for (let v = 0; v < count; v++) {
+      let hasFace = false;
+      for (let k = 0; k < 4; k++) {
+        const j = fit.joints[v * 4 + k], w = fit.weights[v * 4 + k];
+        if (w > 1e-4 && j >= 10 && j <= 22) { hasFace = true; break; }
+      }
+      if (hasFace) { mask[v] = 1; nSaved++; }
+    }
+    if (nSaved > 0) {
+      savedFacial = { mask, joints: fit.joints.slice(), weights: fit.weights.slice() };
+    }
+  }
   const edges = (each) => {
     for (let t = 0; t < fit.index.length; t += 3) for (let k = 0; k < 3; k++) {
       const a = remap[fit.index[t + k]], b = remap[fit.index[t + (k + 1) % 3]];
@@ -214,6 +232,14 @@ function continuousSkin(fit, rounds = SKIN_ROUNDS, passes = SKIN_PASSES) {
         fit.joints[v * 4 + k] = w > 0 ? heaviestJoint[r + k] : heaviestJoint[r];
         fit.weights[v * 4 + k] = w;
       }
+    }
+  }
+  if (savedFacial) {
+    const { mask, joints, weights } = savedFacial;
+    for (let v = 0; v < count; v++) {
+      if (!mask[v]) continue;
+      fit.joints.set(joints.subarray(v * 4, v * 4 + 4), v * 4);
+      fit.weights.set(weights.subarray(v * 4, v * 4 + 4), v * 4);
     }
   }
 }
@@ -835,7 +861,7 @@ async function bake(entry) {
     // The streams of the format before this one, which nothing reads now.
     for (const old of ['vertices.bin.gz', 'indices.bin.gz', 'clusters.bin.gz', 'chain.bin.gz']) fs.rmSync(path.join(dir, old), { force: true });
     const manifest = {
-      format: CREW_CONTINUUM_FORMAT, version: CREW_CONTINUUM_VERSION, id: entry.id, sex: entry.sex, ...(garment ? { wearer: entry.wearer, kind: entry.kind } : { role: entry.role }), ...(fit.has3DEyeballs ? { has3DEyeballs: true } : {}), generator: 'scripts/prepare-crew-continuum.mjs',
+      format: CREW_CONTINUUM_FORMAT, version: CREW_CONTINUUM_VERSION, id: entry.id, sex: entry.sex, ...(garment ? { wearer: entry.wearer, kind: entry.kind } : { role: entry.role }), ...(fit.has3DEyeballs ? { has3DEyeballs: true } : {}), ...(fit.has3DMouth ? { has3DMouth: true } : {}), generator: 'scripts/prepare-crew-continuum.mjs',
       source: { file: path.basename(file), sha256: fit.sha256, vertices: fitCount, triangles: fit.index.length / 3 },
       atlas: { words: atlas.length, headerWords: CONTINUUM_HEADER_WORDS, bytes: atlas.byteLength, sha256: files['atlas.bin'].sha256, gzip: files['atlas.bin'].gzip },
       pieces: CREW_CONTINUUM_PIECES, regions: CREW_CONTINUUM_REGIONS, regionMedians: surface.medians,

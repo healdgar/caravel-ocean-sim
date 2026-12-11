@@ -20,13 +20,67 @@ import {
 } from './crew-continuum.js';
 import { HAIR_BODY_ANCHORS, HAIR_REF_ANCHORS, hairContinuumFitWordsFor, hairContinuumShiftsFor, loadHairContinuum } from './hair-continuum.js';
 import {
-  CREW_CONTINUUM_MATERIAL, CREW_CONTINUUM_POSE_VEC4S, HAIR_CONTINUUM_MATERIAL,
+  CREW_CONTINUUM_MATERIAL, CREW_CONTINUUM_POSE_VEC4S, CREW_FACE_SPEAKER_MATE_ID, CREW_FACE_UNIFORM_FLOATS, HAIR_CONTINUUM_MATERIAL,
   crewContinuumGarmentStandWGSL, crewContinuumHairStandWGSL, crewContinuumPoseWGSL, crewContinuumStandWGSL,
 } from './wgsl/crew-continuum.js';
 import { CREW_JOINT_COUNT } from './crew-skeleton.js';
 
 // What the GPU is told of a person, beside their joints and actor record (the batch's orders).
-export { CREW_CONTINUUM_AGE_SHIFT, CREW_CONTINUUM_ORDER_IMPORTANT } from './wgsl/crew-continuum.js';
+export { CREW_CONTINUUM_AGE_SHIFT, CREW_CONTINUUM_IDENTITY_SHIFT, CREW_CONTINUUM_ORDER_IMPORTANT, CREW_FACE_SPEAKER_MATE_ID } from './wgsl/crew-continuum.js';
+
+// Shared per-device uniform buffer driving live facial expressions, blinking, gaze, squint & lip-sync across ALL humans.
+const crewFaceUniforms = new WeakMap();
+const crewFaceScratch = new ArrayBuffer(CREW_FACE_UNIFORM_FLOATS * 4);
+const crewFaceF32 = new Float32Array(crewFaceScratch);
+const crewFaceU32 = new Uint32Array(crewFaceScratch);
+export function crewFaceUniform(device) {
+  let buf = crewFaceUniforms.get(device);
+  if (!buf) {
+    buf = device.createBuffer({ label: 'crew continuum face uniform', size: CREW_FACE_UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(buf, 0, new Float32Array(CREW_FACE_UNIFORM_FLOATS));
+    crewFaceUniforms.set(device, buf);
+  }
+  return buf;
+}
+export function setCrewFaceState(device, state = null) {
+  if (!device) return;
+  const buf = crewFaceUniform(device);
+  crewFaceF32.fill(0);
+  if (state) {
+    const cam = state.cam;
+    if (cam) {
+      crewFaceF32[0] = cam[0] ?? 0; crewFaceF32[1] = cam[1] ?? 0; crewFaceF32[2] = cam[2] ?? 0;
+    }
+    crewFaceF32[3] = Number.isFinite(state.time) ? state.time : 0;
+    crewFaceF32[4] = Number.isFinite(state.moodBias) ? state.moodBias : 0;
+    crewFaceF32[5] = Number.isFinite(state.windSquint) ? state.windSquint : 0;
+    crewFaceF32[6] = Number.isFinite(state.battleGrit) ? state.battleGrit : 0;
+    const writeSpeaker = (spk, baseU32, slotIdx) => {
+      if (!spk || !spk.active) return;
+      crewFaceU32[baseU32] = (spk.identity >>> 0);
+      crewFaceU32[baseU32 + 1] = spk.active >>> 0;
+      const v = spk.viseme ?? {};
+      crewFaceF32[baseU32 + 4] = v.jawOpen ?? 0;
+      crewFaceF32[baseU32 + 5] = v.lipRound ?? 0;
+      crewFaceF32[baseU32 + 6] = v.lipSpread ?? 0;
+      crewFaceF32[baseU32 + 7] = v.lipPress ?? 0;
+      const e = spk.expr ?? {};
+      crewFaceF32[baseU32 + 8] = e.smile ?? 0;
+      crewFaceF32[baseU32 + 9] = e.frown ?? 0;
+      crewFaceF32[baseU32 + 10] = e.browRaise ?? 0;
+      crewFaceF32[baseU32 + 11] = e.browFurrow ?? 0;
+      crewFaceF32[32 + slotIdx] = spk.nod ?? 0;
+      crewFaceF32[34 + slotIdx] = spk.gazeWeight ?? 1.0;
+      crewFaceF32[36 + slotIdx] = spk.squint ?? 0;
+      crewFaceF32[38 + slotIdx] = spk.tilt ?? 0;
+      crewFaceF32[40 + slotIdx * 2] = spk.gazeOffX ?? 0;
+      crewFaceF32[41 + slotIdx * 2] = spk.gazeOffY ?? 0;
+    };
+    writeSpeaker(state.speaker0, 8, 0);
+    writeSpeaker(state.speaker1, 20, 1);
+  }
+  device.queue.writeBuffer(buf, 0, crewFaceScratch);
+}
 
 // Which body each person wears (the owner's choice of 2026-11-17): hands by sex, captains, soldiers, and each
 // indigenous culture its own pair.
@@ -160,9 +214,10 @@ async function openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha
   const hAnc = HAIR_BODY_ANCHORS[id];
   const hRef = hAnc ? HAIR_REF_ANCHORS[hAnc.sex] : null;
   const headMetrics = hRef ? { crownY: hRef.crownY + hAnc.scalp[1], midZ: hRef.midZ + hAnc.scalp[2] } : null;
+  const restPlaces = standIn?.animator ? crewContinuumRestPlaces(standIn.animator) : null;
   return {
     id, manifest, standIn, words: continuumAtlasMetaWords(words), types: uploadedAtlas.types, atlas: uploadedAtlas,
-    rig: uniform(`crew continuum ${id} rig`, crewContinuumRig(manifest)), wear: uniform(`crew continuum ${id} wear`, crewContinuumWear(manifest, headMetrics)),
+    rig: uniform(`crew continuum ${id} rig`, crewContinuumRig(manifest, restPlaces)), wear: uniform(`crew continuum ${id} wear`, crewContinuumWear(manifest, headMetrics)),
     texture, albedo: texture.createView(),
     sampler: device.createSampler({ label: `crew continuum ${id} picture`, magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', maxAnisotropy: 8 }),
     triangles: manifest.source.triangles,
@@ -331,6 +386,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       ...[frame, hull, bones, actor, orders, run, s.records, s.poses, b.rig, counted?.buffer ?? orders].map((buffer, binding) => ({ binding, resource: { buffer } }))
         .filter(({ binding }) => ground || binding > 0),
       ...(ground ? [{ binding: 10, resource: continuumGroundView(device) }] : []),
+      { binding: 11, resource: { buffer: crewFaceUniform(device) } },
     ],
   });
   let standGroup = buildStandGroup(activeBody, scene);

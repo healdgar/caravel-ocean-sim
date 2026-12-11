@@ -28,10 +28,12 @@ import {
 } from './ocean-climate.js';
 import { compassPointName, compassPointWords, formatLatitude } from './compass.js';
 import { boatForwardSpeed } from '../boat.js';
+import { createChartSketches, normalizeChartSketches } from './chart-sketch.js';
 
 const PASSAGE_RAD = Math.PI / 180;
 const passageClamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const passageWrap360 = (d) => ((d % 360) + 360) % 360;
+const passageWrapLon = (d) => ((((d + 180) % 360) + 360) % 360) - 180;
 
 /** Spanish legua used by Casa de Contratación pilots: 17½ leagues to a degree of latitude. */
 export const NM_PER_LEAGUE = 60 / 17.5;
@@ -95,6 +97,9 @@ export function createVoyage({
     crew,
     departure: { name: departureName, lat, lon, dateMs },
     destination,
+    waypoints: [],
+    followingWaypoints: false,
+    sketches: createChartSketches(),
     startMs: dateMs,
     dateMs,
     tier: 'deck',
@@ -176,6 +181,81 @@ export function addLog(voyage, text, kind = 'entry') {
 }
 export function addMark(voyage, mark) {
   voyage.marks.push({ dateMs: voyage.dateMs, ...mark });
+}
+
+/** Sanitize a waypoint array loaded from UI or saved state. */
+export function normalizeWaypoints(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (let i = 0; i < list.length && out.length < 32; i++) {
+    const w = list[i];
+    if (!w || !Number.isFinite(w.lat) || !Number.isFinite(w.lon)) continue;
+    out.push({
+      id: typeof w.id === 'string' && w.id ? w.id : `wp-${i + 1}`,
+      lat: passageClamp(w.lat, -85, 85),
+      lon: passageWrapLon(w.lon),
+      name: typeof w.name === 'string' && w.name.trim() ? w.name.trim() : null,
+      kind: typeof w.kind === 'string' ? w.kind : null,
+    });
+  }
+  return out;
+}
+
+export function addWaypoint(voyage, wp) {
+  if (!voyage || !wp || !Number.isFinite(wp.lat) || !Number.isFinite(wp.lon)) return null;
+  if (!Array.isArray(voyage.waypoints)) voyage.waypoints = [];
+  if (voyage.waypoints.length >= 32) return null;
+  const seq = (voyage._wpSeq = (voyage._wpSeq ?? voyage.waypoints.length) + 1);
+  const entry = {
+    id: typeof wp.id === 'string' && wp.id ? wp.id : `wp-${seq}`,
+    lat: passageClamp(wp.lat, -85, 85),
+    lon: passageWrapLon(wp.lon),
+    name: typeof wp.name === 'string' && wp.name.trim() ? wp.name.trim() : null,
+    kind: typeof wp.kind === 'string' ? wp.kind : null,
+  };
+  voyage.waypoints.push(entry);
+  return entry;
+}
+
+export function moveWaypoint(voyage, index, { lat, lon } = {}) {
+  if (!voyage || !Array.isArray(voyage.waypoints)) return null;
+  const wp = voyage.waypoints[index];
+  if (!wp || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  wp.lat = passageClamp(lat, -85, 85);
+  wp.lon = passageWrapLon(lon);
+  return wp;
+}
+
+export function removeWaypoint(voyage, index) {
+  if (!voyage || !Array.isArray(voyage.waypoints)) return null;
+  if (index < 0 || index >= voyage.waypoints.length) return null;
+  const [removed] = voyage.waypoints.splice(index, 1);
+  if (voyage.waypoints.length === 0) voyage.followingWaypoints = false;
+  return removed;
+}
+
+export function clearWaypoints(voyage) {
+  if (!voyage) return;
+  voyage.waypoints = [];
+  voyage.followingWaypoints = false;
+}
+
+export function setWaypoints(voyage, list) {
+  if (!voyage) return [];
+  voyage.waypoints = normalizeWaypoints(list);
+  if (voyage.waypoints.length === 0) voyage.followingWaypoints = false;
+  return voyage.waypoints;
+}
+
+export function advanceWaypoint(voyage) {
+  if (!voyage || !Array.isArray(voyage.waypoints) || voyage.waypoints.length === 0) {
+    if (voyage) voyage.followingWaypoints = false;
+    return { reached: null, next: null };
+  }
+  const reached = voyage.waypoints.shift();
+  const next = voyage.waypoints[0] ?? null;
+  if (!next) voyage.followingWaypoints = false;
+  return { reached, next };
 }
 
 /** Ground-referenced hull velocity (east, north m/s) from the live vessel. */
@@ -462,6 +542,9 @@ export function voyageSnapshot(voyage) {
     courseCompass: voyage.compassCourse,
     courseTrue: passageWrap360(voyage.compassCourse + voyage.pilot.variationEstimate),
     destination: voyage.destination,
+    waypoints: Array.isArray(voyage.waypoints) ? voyage.waypoints.map((w) => ({ ...w })) : [],
+    followingWaypoints: Boolean(voyage.followingWaypoints && voyage.waypoints?.length),
+    sketches: voyage.sketches ?? null,
     marks: voyage.marks,
     discoveries: voyage.discoveries ?? [],
     warp: voyage.rate,
@@ -493,6 +576,9 @@ export function restoreVoyage(json) {
   v.interrupt = null;
   v.rate = 1;
   v.tier = 'deck';
+  v.waypoints = normalizeWaypoints(v.waypoints);
+  v.followingWaypoints = Boolean(v.followingWaypoints && v.waypoints.length > 0);
+  v.sketches = normalizeChartSketches(v.sketches);
   return v;
 }
 

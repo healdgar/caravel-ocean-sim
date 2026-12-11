@@ -62,6 +62,26 @@ fn dofAutoFocusZ(dims: vec2i) -> f32 {
   return clamp(dofLinearZ(dBest), 12.0, 1800.0);
 }
 
+fn dofAutoFocusDialogue(dims: vec2i, hintZ: f32) -> f32 {
+  // Sample the actual rendered depth buffer in the central conversational zone so CPU/GPU
+  // stride clock drift can never pull focus behind or in front of the person you are facing.
+  let cx = dims.x / 2;
+  let cy = dims.y / 2;
+  let rx = max(8, dims.x / 10);
+  let ry = max(8, dims.y / 10);
+  var bestZ = hintZ;
+  for (var oy = -1; oy <= 1; oy++) {
+    for (var ox = -1; ox <= 1; ox++) {
+      let d = dofLoadDepth(vec2i(cx + ox * rx, cy + oy * ry), dims);
+      let z = dofLinearZ(d);
+      if (z >= 0.55 && z <= max(hintZ + 2.5, 6.0)) {
+        bestZ = min(bestZ, z);
+      }
+    }
+  }
+  return clamp(bestZ, 0.6, 18.0);
+}
+
 fn dofSignedCoC(z: f32, focusZ: f32, uv: vec2f) -> f32 {
   let maxR = DP.lens.z;
   let ap = DP.lens.y;
@@ -73,14 +93,14 @@ fn dofSignedCoC(z: f32, focusZ: f32, uv: vec2f) -> f32 {
     let rimBlur = smoothstep(0.32, 0.52, rad) * DP.mode.w;
     return clamp(select(rimBlur, fgCoc, abs(fgCoc) > rimBlur), -maxR, maxR);
   }
-  // Dialogue portrait mode: clean focus plane around speaker, creamy background & very-near foreground bokeh.
-  let deadZone = max(0.45, focusZ * 0.18);
+  // Dialogue portrait mode: everything from camera up through the speaker (+ wide depth margin)
+  // stays bit-for-bit tack-sharp (zero foreground blur), while only the distant background yields gently.
+  let deadZone = max(1.8, focusZ * 0.40);
   let delta = z - focusZ;
-  if (abs(delta) <= deadZone) { return 0.0; }
-  let signedDelta = delta - sign(delta) * deadZone;
-  let scale = select(DP.mode.y, DP.mode.z, signedDelta > 0.0);
-  let coc = (signedDelta / max(z, 0.35)) * ap * scale;
-  return clamp(coc, -maxR, maxR);
+  if (delta <= deadZone) { return 0.0; }
+  let signedDelta = delta - deadZone;
+  let coc = (signedDelta / max(z, 0.35)) * ap * DP.mode.z;
+  return clamp(coc, 0.0, maxR);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -97,7 +117,11 @@ fn opticalDoF(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   let uv = (vec2f(px) + 0.5) * DP.dims.zw;
-  let focusZ = select(DP.lens.x, dofAutoFocusZ(dims), DP.lens.x <= 0.0);
+  let focusZ = select(
+    select(dofAutoFocusDialogue(dims, DP.lens.x), DP.lens.x, DP.mode.x > 0.5),
+    dofAutoFocusZ(dims),
+    DP.lens.x <= 0.0
+  );
   let z0 = dofLinearZ(dofLoadDepth(px, dims));
   let coc0 = dofSignedCoC(z0, focusZ, uv) * strength;
   let absCoc0 = abs(coc0);

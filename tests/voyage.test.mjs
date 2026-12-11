@@ -44,6 +44,10 @@ import {
   voyageSnapshot,
   serializeVoyage,
   restoreVoyage,
+  addWaypoint,
+  moveWaypoint,
+  removeWaypoint,
+  clearWaypoints,
   createWeatherDriver,
   WARP_TIERS,
 } from '../js/voyage/passage.js';
@@ -1179,4 +1183,56 @@ test('near-land warp slides land via worldOffset without skipping boat across wa
   assert.equal(commits, 1, 'dropping to 1x deck watch commits worldOffset cleanly once');
   assert.equal(mockTerrain.worldOffset.x, 0, 'worldOffset.x resets to 0 on deck watch');
   assert.equal(mockTerrain.worldOffset.z, 0, 'worldOffset.z resets to 0 on deck watch');
+});
+
+test('charted multi-leg waypoints persist and autopilot steers leg-by-leg before dropping warp on final arrival', async () => {
+  const v0 = createVoyage({ lat: 38.68, lon: -9.20, compassCourse: 270 });
+  const wp1 = addWaypoint(v0, { lat: 38.68, lon: -9.25, name: 'Cape Clearing' });
+  const wp2 = addWaypoint(v0, { lat: 38.63, lon: -9.25, name: 'South Channel' });
+  assert.equal(v0.waypoints.length, 2);
+  moveWaypoint(v0, 0, { lat: 38.68, lon: -9.24 });
+  assert.ok(Math.abs(v0.waypoints[0].lon - (-9.24)) < 1e-6);
+  const restored = restoreVoyage(serializeVoyage(v0));
+  assert.equal(restored.waypoints.length, 2);
+  assert.equal(restored.waypoints[0].name, wp1.name);
+  assert.equal(restored.waypoints[1].name, wp2.name);
+  removeWaypoint(restored, 1);
+  assert.equal(restored.waypoints.length, 1);
+  clearWaypoints(restored);
+  assert.equal(restored.waypoints.length, 0);
+
+  // Live controller leg-following test: leg 1 west -> leg 2 south
+  const boat = { x: 0, z: 0, heading: 270, length: 20, beam: 6, surgeVelocity: 5.0, leewayVelocity: 0, modelId: 'nina', hydrodynamics: { draft: 2.0 } };
+  const P = { windSpeed: 7, windDir: 180, swellHs: 1, swellDir: 0, swellLength: 80, clouds: 0.2, rain: 0, thunder: 0, haze: 1, cloudBase: 1.2, cloudDepth: 1.8, cloudDensity: 1, cloudAnvil: 0.05 };
+  const ctrl = createVoyageController({
+    boat,
+    P,
+    loadLandRings: () => Promise.resolve([]),
+    loadTile: () => Promise.resolve(null),
+  });
+  await chartsAboard();
+  ctrl.start({ lat: 38.68, lon: -9.20, compassCourse: 270 });
+  ctrl.setWaypoints([
+    { lat: 38.68, lon: -9.23, name: 'WP 1' },
+    { lat: 38.65, lon: -9.23, name: 'WP 2' },
+  ], { engage: true });
+  assert.equal(ctrl.voyage.followingWaypoints, true);
+  assert.equal(ctrl.voyage.waypoints.length, 2);
+  ctrl.setWarp('watch');
+
+  // Sail west until WP 1 is passed -> should automatically turn south toward WP 2!
+  let turnedSouth = false;
+  for (let i = 0; i < 600; i++) {
+    // Follow ordered course smoothly in the headless test
+    boat.heading = (ctrl.helmsman.compassCourse + ctrl.voyage.variation + 360) % 360;
+    ctrl.update(0.1, i * 100);
+    if (ctrl.voyage.waypoints.length === 1 && Math.abs(((boat.heading - 180 + 540) % 360) - 180) < 15) {
+      turnedSouth = true;
+    }
+    if (!ctrl.voyage.followingWaypoints && ctrl.voyage.waypoints.length === 0) break;
+  }
+  assert.equal(turnedSouth, true, 'automatically advanced from WP 1 (west) to WP 2 (south)');
+  assert.equal(ctrl.voyage.waypoints.length, 0, 'completed all charted waypoints');
+  assert.equal(ctrl.voyage.followingWaypoints, false);
+  assert.equal(ctrl.voyage.tier, 'deck', 'dropped warp to deck watch upon reaching final waypoint');
 });

@@ -1,0 +1,338 @@
+// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
+// Unit tests for the unified GPU facial expression & lip-sync rig, character-grounded Gemini 3.8 Flash TTS
+// voice/accent director, acoustic viseme & micro-expression engine, and dev server /api/tts validation.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { readFileSync } from 'node:fs';
+import { CREW_CONTINUUM_BODIES } from '../js/crew-continuum.js';
+import {
+  TTS_ALLOWED_VOICES,
+  resolveMotherTongue,
+  classifySpeechEmotion,
+  buildCharacterVoiceProfile,
+  buildTextVisemeTrack,
+  analyzeSpeechSpectrum,
+  createFacialSpeech,
+} from '../js/facial-speech.js';
+import {
+  buildNpcLiveInstruction,
+  buildNpcLiveTools,
+  classifyNpcVoiceAuthority,
+  downsampleFloat32ToInt16Base64,
+  decodePcm24kBase64ToFloat32,
+  createGeminiLiveController,
+} from '../js/gemini-live.js';
+import { TOWNSFOLK_WALK } from '../js/wgsl/townsfolk.js';
+import {
+  CREW_CONTINUUM_MATERIAL,
+  CREW_FACE_SPEAKER_MATE_ID,
+  CREW_FACE_UNIFORM_FLOATS,
+  crewContinuumStandWGSL,
+} from '../js/wgsl/crew-continuum.js';
+import { CREW_CONTINUUM_RIG_VEC4S, crewContinuumRig } from '../js/crew-continuum.js';
+import { CREW_JOINT_COUNT, CREW_SLOT } from '../js/crew-skeleton.js';
+import { createDevServer } from '../server.mjs';
+
+test('character voice director grounds voice and accent in gender, age, mother tongue, role and experience', () => {
+  const lisbonMate = buildCharacterVoiceProfile(
+    {
+      id: 4821, name: 'Millán Bueno', sex: 'm', age: 41, role: 'boatman', port: 'Lisboa',
+      about: { nature: 'steady, proud', learning: 'skilled craft' },
+    },
+    { now: { voyage: { daysOut: 18 } } },
+    classifySpeechEmotion('The wind is fresh from the southwest, captain. She has it on the quarter: her best point.'),
+  );
+  assert.ok(TTS_ALLOWED_VOICES.includes(lisbonMate.voice), `valid voice: ${lisbonMate.voice}`);
+  assert.match(lisbonMate.style, /41-year-old man from Lisboa/i);
+  assert.match(lisbonMate.style, /Portuguese/i);
+  assert.match(lisbonMate.style, /boatman/i);
+  assert.match(lisbonMate.style, /skilled craft/i);
+  assert.match(lisbonMate.style, /18 days out at sea/i);
+  assert.match(lisbonMate.style, /steady, proud/i);
+
+  // Female Scottish mate gets a distinct female voice + Scots accent
+  const leithMate = buildCharacterVoiceProfile(
+    { id: 91, name: 'Mairi Fraser', sex: 'f', age: 23, role: 'fisher', port: 'Leith' },
+    {},
+    classifySpeechEmotion('There is pestilence in the town: I would not linger.'),
+  );
+  assert.ok(['Zephyr', 'Leda', 'Despina', 'Callirrhoe', 'Aoede', 'Kore'].includes(leithMate.voice), `female voice: ${leithMate.voice}`);
+  assert.match(leithMate.style, /23-year-old woman from Leith/i);
+  assert.match(leithMate.style, /Scots|Scottish/i);
+  assert.match(leithMate.style, /grave/i);
+
+  // Indigenous Algonquian mate gets respectful woodlands cadence from cultureId
+  const abenakiMate = buildCharacterVoiceProfile(
+    { id: 77, name: 'Taignoagny', sex: 'm', age: 29, role: 'hunter', port: 'Stadacona', people: 'abenaki-algonquian' },
+    {},
+  );
+  assert.equal(resolveMotherTongue({ people: 'abenaki-algonquian' }), 'algonquian');
+  assert.match(abenakiMate.style, /Algonquian/i);
+
+  // Deterministic voice choice for the same character across repeated calls
+  const again = buildCharacterVoiceProfile(
+    { id: 4821, name: 'Millán Bueno', sex: 'm', age: 41, role: 'boatman', port: 'Lisboa' },
+    {},
+  );
+  assert.equal(again.voice, lisbonMate.voice);
+});
+
+test('sentiment classifier drives frown/furrow on warnings, Duchenne smile/squint on warmth, and brow lift on briefings', () => {
+  const warning = classifySpeechEmotion('There is pestilence in the town: I would not linger. The water is the worry.');
+  assert.equal(warning.mood, 'grave');
+  assert.ok(warning.frown > 0.4 && warning.browFurrow > 0.5 && warning.smile === 0);
+
+  const warm = classifySpeechEmotion('Aye, captain. She has it on the quarter: her best point, and a fair wind home!');
+  assert.ok(warm.mood === 'warm' || warm.mood === 'amused');
+  assert.ok(warm.smile > 0.45, 'warm smile engaged');
+  assert.ok(warm.squint > 0.30, 'Duchenne cheek-tension eye squint engaged');
+  assert.equal(warm.frown, 0);
+
+  const brief = classifySpeechEmotion('By my reckoning we are in 38° 42′ N, 9° 08′ W, captain. Lisboa bears northeast.');
+  assert.equal(brief.mood, 'alert');
+  assert.ok(brief.browRaise > 0.25);
+});
+
+test('text viseme track separates bilabial closures from open vowels and speech spectrum produces bounded visemes', () => {
+  const track = buildTextVisemeTrack('By my reckoning, boom! Port helm.');
+  assert.ok(track.events.length > 10 && track.durationSec > 1.0);
+  assert.ok(track.events.some((e) => e.press > 0.7 && e.jaw < 0.05), 'bilabial M/B/P closes lips cleanly');
+  assert.ok(track.events.some((e) => e.round > 0.5), 'rounded O/U vowels detected');
+  assert.ok(track.events.some((e) => e.pause), 'punctuation pauses close mouth');
+
+  const silence = analyzeSpeechSpectrum(new Uint8Array(256), new Uint8Array(512).fill(128));
+  assert.equal(silence.jawOpen, 0);
+  const loudFreq = new Uint8Array(256);
+  for (let i = 3; i < 25; i++) loudFreq[i] = 210; // strong vowel formants
+  const loudTime = new Uint8Array(512);
+  for (let i = 0; i < 512; i++) loudTime[i] = Math.round(128 + 90 * Math.sin(i * 0.25));
+  const voiced = analyzeSpeechSpectrum(loudFreq, loudTime, 48000);
+  assert.ok(voiced.jawOpen > 0.45 && voiced.jawOpen <= 0.85, `bounded jawOpen: ${voiced.jawOpen}`);
+  assert.ok(voiced.stress > 0.3);
+});
+
+test('createFacialSpeech gracefully falls back to text visemes and drives eyebrows/squint when TTS is offline', async () => {
+  const speech = createFacialSpeech({
+    fetchFn: async () => ({ ok: false, status: 503 }),
+    enabled: true,
+  });
+  const res = await speech.speak({
+    speakerIdentity: CREW_FACE_SPEAKER_MATE_ID,
+    text: 'Aye, captain! Fair wind and a quiet town ahead.',
+    character: { id: 1, name: 'Tomás', sex: 'm', age: 38, role: 'first mate', port: 'Lisboa' },
+    nowSec: 10.0,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.mode, 'fallback-text');
+  let maxJaw = 0, maxSmile = 0, maxSquint = 0, maxBrow = 0;
+  for (let i = 0; i < 60; i++) {
+    const s = speech.sample(10.0 + i * (1 / 30), 1 / 30);
+    assert.ok(s && s.identity === CREW_FACE_SPEAKER_MATE_ID);
+    maxJaw = Math.max(maxJaw, s.viseme.jawOpen);
+    maxSmile = Math.max(maxSmile, s.expr.smile);
+    maxSquint = Math.max(maxSquint, s.squint);
+    maxBrow = Math.max(maxBrow, s.expr.browRaise);
+  }
+  assert.ok(maxJaw > 0.25, `jaw moves during speech (${maxJaw})`);
+  assert.ok(maxSmile > 0.4, `smile engaged (${maxSmile})`);
+  assert.ok(maxSquint > 0.25, `cheek-tension squint engaged (${maxSquint})`);
+  assert.ok(maxBrow > 0.20, `eyebrows active during speech (${maxBrow})`);
+});
+
+test('GPU facial rig WGSL, rig pivot table, and oral-cavity shading honor TBDR & Pillar 4 contracts', () => {
+  const ashore = crewContinuumStandWGSL(true);
+  const afloat = crewContinuumStandWGSL(false);
+  for (const wgsl of [ashore, afloat]) {
+    assert.match(wgsl, /struct\s+CrewFaceUniform/);
+    assert.match(wgsl, /@binding\(11\)\s+var<uniform>\s+crewStandFace:CrewFaceUniform;/);
+    assert.match(wgsl, /crewStandFaceW/);
+    assert.match(wgsl, /j>=10u&&j<=22u/);
+    // Count storage buffers in compute stand: must remain <= 8 (AGENTS.md rule 2)
+    const storageCount = (wgsl.match(/var<storage,/g) || []).length;
+    assert.ok(storageCount <= 8, `storage buffers (${storageCount}) <= 8`);
+    // Explicit speaker identity guard so untagged deckhands never mirror a townsperson's speech
+    assert.match(wgsl, /let\s+isSpk0\s*=\s*idRaw0!=0u&&/);
+  }
+  // Afloat stand MUST remain Frame-binding-free (Pillar 4 contract)
+  assert.ok(!/@binding\(0\)\s+var<uniform>\s+F:Frame;/.test(afloat));
+  assert.equal(CREW_FACE_UNIFORM_FLOATS, 44);
+
+  const mat = CREW_CONTINUUM_MATERIAL.wgsl();
+  assert.match(mat, /let\s+inMouthUV\s*=/);
+  assert.match(mat, /let\s+isTeeth\s*=/);
+  assert.ok(!/\bdiscard\b/.test(mat.replace(/\/\/[^\n]*/g, '')), 'zero discard in fragment shader');
+
+  // Rig uniform includes exact 13 facial joint rest pivots right after the 93 joint spheres
+  assert.equal(CREW_CONTINUUM_RIG_VEC4S, 1 + CREW_JOINT_COUNT + 13);
+  const fakeManifest = {
+    rig: { slack: 0.25, spheres: Array.from({ length: CREW_JOINT_COUNT }, (_, j) => [j * 0.01, 1.5, 0.02, 0.1]) },
+  };
+  const restPlaces = new Float32Array(CREW_JOINT_COUNT * 4);
+  restPlaces.set([0.005, 1.602, 0.041, 1], CREW_SLOT.FACIAL_C_Jaw * 4);
+  const rig = crewContinuumRig(fakeManifest, restPlaces);
+  assert.equal(rig.length, CREW_CONTINUUM_RIG_VEC4S * 4);
+  const jawPivotOff = (1 + CREW_JOINT_COUNT) * 4;
+  assert.ok(Math.abs(rig[jawPivotOff] - 0.005) < 1e-6);
+  assert.ok(Math.abs(rig[jawPivotOff + 1] - 1.602) < 1e-6);
+  assert.ok(Math.abs(rig[jawPivotOff + 2] - 0.041) < 1e-6);
+});
+
+test('dev server /api/tts rejects empty text and malformed JSON cleanly', async () => {
+  const srv = createDevServer();
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+  const post = (body) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: '/api/tts', method: 'POST', headers: { 'Content-Type': 'application/json' } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString() }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+  try {
+    const badJson = await post('not-json');
+    assert.equal(badJson.status, 400);
+    const empty = await post(JSON.stringify({ text: '   ' }));
+    assert.equal(empty.status, 400);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test('all 12 human continuum bodies carry physical 3D eyeballs and physical 3D mouths', () => {
+  assert.equal(CREW_CONTINUUM_BODIES.length, 12);
+  for (const { id } of CREW_CONTINUUM_BODIES) {
+    const manifest = JSON.parse(readFileSync(`assets/crew/continuum/${id}/manifest.json`, 'utf8'));
+    assert.equal(manifest.has3DEyeballs, true, `${id} must have physical 3D eyeballs`);
+    assert.equal(manifest.has3DMouth, true, `${id} must have physical 3D mouth, teeth & tongue`);
+  }
+});
+
+test('Gemini 4 Live persona grounding, PCM codecs, non-blocking tools, and live facial stream', async () => {
+  const { profile, systemInstruction } = buildNpcLiveInstruction({
+    character: { id: 77, name: 'Inês Ferreira', sex: 'f', age: 29, role: 'cooper', port: 'Lisboa' },
+    card: {
+      facts: { Home: 'Alfama quarter', Husband: 'Diogo', Living: 'about 14 crowns a year' },
+      household: [{ name: 'Inês Ferreira', age: 29, place: 'wife' }, { name: 'Diogo', age: 33, place: 'husband' }],
+      skills: [{ skill: 'cooperage', ability: 'skilled' }],
+      nature: 'sharp-witted and warm',
+      life: ['Born spring 1521, AD 1521'],
+    },
+    doing: 'walking toward the Ribeira quay',
+    worldContext: { town: { name: 'Lisboa', ruler: 'King João III' }, now: { date: 'May 1550', stores: { waterDays: 12, foodDays: 14 } } },
+  });
+  assert.equal(profile.sex, 'female');
+  assert.equal(profile.tongue, 'European Portuguese');
+  assert.match(systemInstruction, /Inês Ferreira/);
+  assert.match(systemInstruction, /Alfama quarter/);
+  assert.match(systemInstruction, /sharp-witted and warm/);
+  assert.match(systemInstruction, /King João III/);
+  assert.match(systemInstruction, /Iberian Portuguese accent/);
+
+  // Role-gated voice authority & tool sets:
+  // 1. First Mate: ALL navigation, mooring/cast-off, turning, waypoints, time warp, sights, views & gunnery
+  const mateAuth = classifyNpcVoiceAuthority({ role: 'First mate', isFirstMate: true, hasLivePort: true });
+  assert.equal(mateAuth.kind, 'first-mate');
+  assert.equal(mateAuth.canNavigate, true);
+  assert.equal(mateAuth.canWarp, true);
+  const mateTools = buildNpcLiveTools({ authority: mateAuth });
+  const mateToolNames = new Set(mateTools.map((t) => t.name));
+  for (const req of ['get_world_status', 'cast_off_or_dock', 'set_sail_trim', 'steer_helm', 'navigate_to_place', 'set_time_warp', 'take_celestial_sight', 'open_or_close_view']) {
+    assert.ok(mateToolNames.has(req), `First Mate should have tool ${req}`);
+  }
+  for (const t of mateTools) assert.equal(t.behavior, 'NON_BLOCKING');
+
+  // 2. Regular Crew Mate (Sailmaker / Boatswain / Carpenter / Helmsman): specific job ONLY, NEVER ship navigation or warp!
+  const sailmakerAuth = classifyNpcVoiceAuthority({ role: 'Sailmaker', isCrew: true });
+  assert.equal(sailmakerAuth.kind, 'crew');
+  assert.equal(sailmakerAuth.canSails, true);
+  assert.equal(sailmakerAuth.canNavigate, false);
+  assert.equal(sailmakerAuth.canWarp, false);
+  const sailTools = new Set(buildNpcLiveTools({ authority: sailmakerAuth }).map((t) => t.name));
+  assert.ok(sailTools.has('set_sail_trim'));
+  assert.ok(!sailTools.has('navigate_to_place'), 'regular crew cannot navigate ship');
+  assert.ok(!sailTools.has('set_time_warp'), 'regular crew cannot warp passage');
+
+  const carpenterAuth = classifyNpcVoiceAuthority({ role: 'Carpenter', isCrew: true });
+  const carpTools = new Set(buildNpcLiveTools({ authority: carpenterAuth }).map((t) => t.name));
+  assert.ok(carpTools.has('ship_maintenance'));
+  assert.ok(!carpTools.has('navigate_to_place'));
+
+  // 3. Ashore Merchant / Tradesperson: verbal buy/sell cargo + provisions + First Mate town leads!
+  const merchantAuth = classifyNpcVoiceAuthority({ role: 'spicer', hasLivePort: true, isAshore: true, canRecruitMate: true });
+  assert.equal(merchantAuth.canTrade, true);
+  assert.equal(merchantAuth.canNavigate, false);
+  const merchTools = new Set(buildNpcLiveTools({ authority: merchantAuth }).map((t) => t.name));
+  assert.ok(merchTools.has('trade_cargo'));
+  assert.ok(merchTools.has('buy_provisions'));
+  assert.ok(merchTools.has('get_port_market'));
+  assert.ok(merchTools.has('get_first_mate_leads'));
+  assert.ok(merchTools.has('sign_on_as_first_mate'));
+
+  // 4. First Mate leads injected into townsfolk instructions when no First Mate recruited yet
+  const leadPrompt = buildNpcLiveInstruction({
+    character: { id: 9, name: 'Vasco', sex: 'm', age: 40, role: 'taverner', port: 'Lisboa' },
+    authority: classifyNpcVoiceAuthority({ role: 'taverner', hasLivePort: true, isAshore: true }),
+    worldContext: {
+      hasFirstMate: false,
+      mateLeads: [{ id: 55, name: 'Diogo Martins', age: 31, role: 'boatman', home: 'Ribeira', onStreet: true, summary: 'steady · skilled reckoning' }],
+    },
+  }).systemInstruction;
+  assert.match(leadPrompt, /Diogo Martins/);
+  assert.match(leadPrompt, /First Mate prospects/);
+
+  // 48 kHz -> 16 kHz Int16LE base64 downsampler + 24 kHz decoder roundtrip
+  const pcmIn = new Float32Array(480);
+  for (let i = 0; i < pcmIn.length; i++) pcmIn[i] = Math.sin((i / 48) * Math.PI * 2) * 0.5;
+  const b64 = downsampleFloat32ToInt16Base64(pcmIn, 48000, 16000);
+  assert.ok(b64.length > 0);
+  const decoded = decodePcm24kBase64ToFloat32(b64);
+  assert.equal(decoded.length, 160);
+  assert.ok(Math.max(...decoded.map(Math.abs)) > 0.45);
+
+  // Live stream mode in createFacialSpeech drives attentive listening + dynamic emotion
+  const fs = createFacialSpeech({ fetchFn: null, enabled: false });
+  fs.beginLiveStream({ speakerIdentity: 42, character: { name: 'Inês', sex: 'f', age: 29, port: 'Lisboa' } });
+  fs.updateLiveStream({ listening: true, speaking: false });
+  const listen = fs.sample(1.0, 0.05);
+  assert.equal(listen.identity, 42);
+  assert.equal(listen.active, 2);
+  assert.ok(listen.expr.browRaise > 0.05, 'attentive brow raise while listening');
+  fs.updateLiveStream({ transcriptDelta: 'Ha! Good fortune and fair wind, captain!', speaking: false });
+  const warm = fs.sample(1.3, 0.1);
+  assert.ok(warm.expr.smile > 0.15, 'live transcript updates smile emotion');
+  fs.endLiveStream();
+
+  // GPU townsfolk stop-and-face engagement contract in WGSL
+  assert.match(TOWNSFOLK_WALK, /engage:vec4f/);
+  assert.match(TOWNSFOLK_WALK, /let\s+isEngaged\s*=/);
+  assert.match(TOWNSFOLK_WALK, /fate\.clock-=dt/);
+
+  // Controller rejects missing transport cleanly
+  const ctrl = createGeminiLiveController({ fetchFn: null, WebSocketCtor: null });
+  const bad = await ctrl.connect({ speakerIdentity: 1, character: { name: 'Test' } });
+  assert.equal(bad.ok, false);
+});
+
+test('dev server /api/live-token validates malformed JSON cleanly', async () => {
+  const srv = createDevServer();
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+  const post = (body) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: '/api/live-token', method: 'POST', headers: { 'Content-Type': 'application/json' } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString() }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+  try {
+    const badJson = await post('{broken');
+    assert.equal(badJson.status, 400);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});

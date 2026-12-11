@@ -19,6 +19,12 @@ import {
   clearInterrupt,
   addLog,
   addMark,
+  addWaypoint,
+  moveWaypoint,
+  removeWaypoint,
+  clearWaypoints,
+  setWaypoints,
+  advanceWaypoint,
   voyageSnapshot,
   serializeVoyage,
   restoreVoyage,
@@ -54,6 +60,8 @@ import {
 import { compassPointName, relativeBearingCall, formatLatitude, formatLongitude } from './compass.js';
 import { formatJulianDate, localSolarHours, greatCircleKm, initialBearing, windDescription } from './ocean-climate.js';
 import { createEncounterDirector, describeEncounterThroughSpyglass } from './encounters.js';
+import { createChartSketches, sketchSurveyAroundShip, recordSketchedShoal } from './chart-sketch.js';
+import { rhumbBearing, rhumbDistanceNm } from './chart-drawer.js';
 import { controlIcon, keyIsForField } from '../controls.js';
 import { probeHullBottomContact } from '../terrain-model.js';
 import { computeAstronomy } from '../astronomy.js';
@@ -151,6 +159,7 @@ export function createVoyageController(cfg) {
   let listeners = new Set();
   let lastPersist = 0;
   let scanTimer = 0;
+  let sketchTimer = 0;
   let toastTimer = 0;
   let lastAdvice = null;
   let manualHelm = false;
@@ -935,9 +944,10 @@ export function createVoyageController(cfg) {
     updateHud();
     emit('change');
   }
-  function orderCompassCourse(compassDeg, { beat } = {}) {
+  function orderCompassCourse(compassDeg, { beat, keepWaypoints = false } = {}) {
     promoteActive();
     setHudVisible(true);
+    if (!keepWaypoints && voyage) voyage.followingWaypoints = false;
     orderCourse(helmsman, compassDeg, { beat: beat ?? helmsman.beat });
     voyage.compassCourse = helmsman.compassCourse;
     manualHelm = false;
@@ -972,6 +982,172 @@ export function createVoyageController(cfg) {
       };
     }
     orderCompassCourse(compass);
+  }
+  function steerTowardActiveWaypoint({ logOrder = false } = {}) {
+    if (!voyage || !Array.isArray(voyage.waypoints) || voyage.waypoints.length === 0) return false;
+    const wp = voyage.waypoints[0];
+    const navPos = voyage.dr ?? voyage.true;
+    const brgTrue = rhumbBearing(navPos.lat, navPos.lon, wp.lat, wp.lon);
+    const compass = voyageWrap360(brgTrue - (voyage.pilot?.variationEstimate ?? voyage.variation ?? 0));
+    orderCourse(helmsman, compass, { beat: helmsman.beat });
+    voyage.compassCourse = helmsman.compassCourse;
+    manualHelm = false;
+    if (logOrder) {
+      const distNm = rhumbDistanceNm(navPos.lat, navPos.lon, wp.lat, wp.lon);
+      const label = wp.name || 'Waypoint 1';
+      addLog(voyage, `Sailing charted route: steering ${compassPointName(brgTrue)} toward ${label} (${distNm < 10 ? distNm.toFixed(1) : Math.round(distNm)} nm, ${voyage.waypoints.length} leg${voyage.waypoints.length === 1 ? '' : 's'}).`, 'order');
+    }
+    return true;
+  }
+  function sailWaypoints() {
+    if (!voyage) start({ passive: false });
+    if (!voyage || !Array.isArray(voyage.waypoints) || voyage.waypoints.length === 0) return false;
+    promoteActive();
+    setHudVisible(true);
+    voyage.followingWaypoints = true;
+    const last = voyage.waypoints[voyage.waypoints.length - 1];
+    if (last && !voyage.destination) {
+      voyage.destination = { lat: last.lat, lon: last.lon, name: last.name || `Waypoint ${voyage.waypoints.length}`, kind: last.kind ?? 'waypoint', charterId: null, radiusNm: 0 };
+    }
+    steerTowardActiveWaypoint({ logOrder: true });
+    persistNow();
+    updateHud();
+    emit('change');
+    return true;
+  }
+  function setChartWaypoints(list, { engage = false } = {}) {
+    if (!voyage) start({ passive: true });
+    setWaypoints(voyage, list);
+    if (engage && voyage.waypoints.length > 0) {
+      return sailWaypoints();
+    }
+    if (voyage.followingWaypoints && voyage.waypoints.length > 0) {
+      steerTowardActiveWaypoint({ logOrder: false });
+    }
+    persistNow();
+    updateHud();
+    emit('change');
+    return voyage.waypoints;
+  }
+  function addChartWaypoint(wp, { engage = false } = {}) {
+    if (!voyage) start({ passive: true });
+    const added = addWaypoint(voyage, wp);
+    if (!added) return null;
+    if (engage) sailWaypoints();
+    else {
+      persistNow();
+      updateHud();
+      emit('change');
+    }
+    return added;
+  }
+  function moveChartWaypoint(index, coords) {
+    if (!voyage) return null;
+    const moved = moveWaypoint(voyage, index, coords);
+    if (!moved) return null;
+    if (voyage.followingWaypoints && index === 0) steerTowardActiveWaypoint({ logOrder: false });
+    persistNow();
+    updateHud();
+    emit('change');
+    return moved;
+  }
+  function removeChartWaypoint(index) {
+    if (!voyage) return null;
+    const removed = removeWaypoint(voyage, index);
+    if (!removed) return null;
+    if (voyage.followingWaypoints && voyage.waypoints.length > 0 && index === 0) {
+      steerTowardActiveWaypoint({ logOrder: false });
+    }
+    persistNow();
+    updateHud();
+    emit('change');
+    return removed;
+  }
+  function clearChartWaypoints() {
+    if (!voyage) return;
+    clearWaypoints(voyage);
+    persistNow();
+    updateHud();
+    emit('change');
+  }
+  function surveySketchesNow({ maxCells = 4 } = {}) {
+    if (!voyage) return 0;
+    if (!voyage.sketches) voyage.sketches = createChartSketches();
+    const updated = sketchSurveyAroundShip(voyage.sketches, {
+      lat: voyage.true.lat,
+      lon: voyage.true.lon,
+      eyeM: lookoutEyeHeight(boat.modelId),
+      terrain: getTerrain(),
+      probe,
+      nowMs: voyage.dateMs,
+      maxCellsPerCall: maxCells,
+    });
+    if (updated > 0) emit('change');
+    return updated;
+  }
+  function segmentCpaNm(prevPos, curPos, target) {
+    const cosLat = Math.max(0.1, Math.cos(target.lat * Math.PI / 180));
+    const ax = ((((prevPos.lon - target.lon + 180) % 360) + 360) % 360 - 180) * 60 * cosLat;
+    const ay = (prevPos.lat - target.lat) * 60;
+    const bx = ((((curPos.lon - target.lon + 180) % 360) + 360) % 360 - 180) * 60 * cosLat;
+    const by = (curPos.lat - target.lat) * 60;
+    const vx = bx - ax, vy = by - ay, len2 = vx * vx + vy * vy;
+    const t = len2 > 1e-12 ? Math.max(0, Math.min(1, -(ax * vx + ay * vy) / len2)) : 1;
+    return Math.hypot(ax + vx * t, ay + vy * t);
+  }
+  function stepWaypointGuidance(prevNav, stepDistNm, activeTerrain) {
+    if (!voyage || !voyage.followingWaypoints || !Array.isArray(voyage.waypoints) || voyage.waypoints.length === 0) return;
+    if (pursuit.active) return;
+    const navPos = voyage.dr ?? voyage.true;
+    // Allow advancing through close waypoints cleanly without infinite loops.
+    for (let guard = 0; guard < 4 && voyage.waypoints.length > 0; guard++) {
+      const wp = voyage.waypoints[0];
+      const distNm = rhumbDistanceNm(navPos.lat, navPos.lon, wp.lat, wp.lon);
+      const cpaNm = Math.min(distNm, segmentCpaNm(prevNav, navPos, wp));
+      const arriveNm = Math.max(0.25, Math.min(2.2, stepDistNm * 1.15));
+      if (cpaNm <= arriveNm) {
+        const { reached, next } = advanceWaypoint(voyage);
+        const reachedLabel = reached?.name || 'waypoint';
+        if (next) {
+          const nextBrg = rhumbBearing(navPos.lat, navPos.lon, next.lat, next.lon);
+          const nextDistNm = rhumbDistanceNm(navPos.lat, navPos.lon, next.lat, next.lon);
+          const compass = voyageWrap360(nextBrg - (voyage.pilot?.variationEstimate ?? voyage.variation ?? 0));
+          orderCourse(helmsman, compass, { beat: helmsman.beat });
+          voyage.compassCourse = helmsman.compassCourse;
+          manualHelm = false;
+          const nextLabel = next.name || 'next waypoint';
+          const msg = `Passed ${reachedLabel} — altering course to ${compassPointName(nextBrg)} for ${nextLabel} (${nextDistNm < 10 ? nextDistNm.toFixed(1) : Math.round(nextDistNm)} nm).`;
+          addLog(voyage, msg, 'order');
+          showToast(msg, 6);
+          persistNow();
+          emit('change');
+          continue;
+        }
+        // Final waypoint reached: drop warp back to deck watch so the captain doesn't overshoot.
+        if (voyage.rate > 1.05 || voyage.tier !== 'deck') {
+          setWarpTier(voyage, 'deck');
+          voyage.rate = 1;
+          commitPendingWorldOffset(activeTerrain);
+        }
+        const msg = `Reached final waypoint (${reachedLabel}) — deck watch resumed.`;
+        addLog(voyage, msg, 'order');
+        showToast(msg, 7);
+        persistNow();
+        emit('change');
+        return;
+      }
+      // Keep active leg heading locked onto the waypoint if current/leeway/hazard-avoidance drifted us off-rhumb.
+      if (!manualHelm && helmsman.engaged) {
+        const brgTrue = rhumbBearing(navPos.lat, navPos.lon, wp.lat, wp.lon);
+        const desiredCompass = voyageWrap360(brgTrue - (voyage.pilot?.variationEstimate ?? voyage.variation ?? 0));
+        const deltaC = Math.abs(((desiredCompass - helmsman.compassCourse + 540) % 360) - 180);
+        if (deltaC >= 2.0) {
+          helmsman.compassCourse = desiredCompass;
+          voyage.compassCourse = desiredCompass;
+        }
+      }
+      break;
+    }
   }
   function alterCourse(deltaDeg) {
     if (!voyage) return;
@@ -1032,6 +1208,7 @@ export function createVoyageController(cfg) {
     manualHelm = passive;
     encounterDirector = createEncounterDirector({ seed: voyage.seed ^ 0x1550cafe });
     attachExistingTerrain();
+    surveySketchesNow({ maxCells: 6 });
     addLog(voyage, `${formatJulianDate(voyage.dateMs)}. Weighed anchor at ${geo.name} and stood out to sea. Variation by the needle ${Math.abs(voyage.pilot.variationEstimate)}° ${voyage.pilot.variationEstimate >= 0 ? 'NE' : 'NW'}.`, 'departure');
     beginScene({ showHud: opts.showHud ?? true, passive });
     updateHud();
@@ -1108,6 +1285,7 @@ export function createVoyageController(cfg) {
       if (voyage.passive) helmsman.engaged = wasEngaged;
     }
     attachExistingTerrain();
+    surveySketchesNow({ maxCells: 6 });
     syncAstronomy();
     updateHud();
   }
@@ -1187,6 +1365,12 @@ export function createVoyageController(cfg) {
 
   function update(dt, now = typeof performance !== 'undefined' ? performance.now() : 0) {
     if (!voyage || !(dt > 0)) return { spectrum: false, env: false };
+    if (boat.aground || boat.shoalScraping) {
+      if (!voyage.sketches) voyage.sketches = createChartSketches();
+      if (recordSketchedShoal(voyage.sketches, voyage.true.lat, voyage.true.lon, { depthM: -(boat.hydrodynamics?.draft ?? 2.0), nowMs: voyage.dateMs })) {
+        emit('change');
+      }
+    }
     // Time must not race past a ship that has taken the ground, is moored fast, or rides at anchor.
     if (voyage.rate > 1.05 && (boat.aground || boat.coastBlocked || boat.shoalScraping || (boat.mooringRestraint ?? 0) > 0.08 || boat.anchorDeployed)) {
       setWarp('deck');
@@ -1417,7 +1601,11 @@ export function createVoyageController(cfg) {
           if (struckInStep && safeFrac < 0.08) {
             boat.surgeVelocity = Math.min(boat.surgeVelocity ?? 0, 0.6);
           }
-          if (prevRate > 1.05 || voyage.rate > 1.05) stopWarpForDanger('Shoal water ahead.');
+          if (prevRate > 1.05 || voyage.rate > 1.05) {
+            if (!voyage.sketches) voyage.sketches = createChartSketches();
+            recordSketchedShoal(voyage.sketches, voyage.true.lat, voyage.true.lon, { depthM: -(boat.hydrodynamics?.draft ?? 2.0), nowMs: voyage.dateMs });
+            stopWarpForDanger('Shoal water ahead.');
+          }
         }
       }
       let sx = -stepExtraX * safeFrac, sz = -stepExtraZ * safeFrac;
@@ -1484,6 +1672,16 @@ export function createVoyageController(cfg) {
 
     // Active 3D ship pursuit: steer toward target and stop time dilation at battle range
     stepEncounterPursuit(dt);
+
+    // Multi-leg charted waypoint guidance: steer toward active waypoint and advance legs smoothly on arrival.
+    stepWaypointGuidance(prevDr, Math.hypot(eastM, northM) / 1852, activeTerrain);
+
+    // Progressive captain's chart sketching (runs in both free-sail and active voyages at low budget).
+    sketchTimer -= dt;
+    if (sketchTimer <= 0) {
+      sketchTimer = voyage.rate > 30 ? 0.35 : 0.9;
+      surveySketchesNow({ maxCells: voyage.rate > 30 ? 4 : 3 });
+    }
 
     // Weather follows the voyage clock when the voyage is actively engaged.
     const w = voyage.passive
@@ -1821,6 +2019,8 @@ export function createVoyageController(cfg) {
     if (coastIndexPending && !scan.complete) voyage.warpCap = 1;
     // Warp reached its stopping distance: end it, rather than leave it ready to run on.
     if (localWarpCap <= 1 && warpTier(voyage.tier).rate > 1) {
+      if (!voyage.sketches) voyage.sketches = createChartSketches();
+      recordSketchedShoal(voyage.sketches, voyage.true.lat, voyage.true.lon, { depthM: -(boat.hydrodynamics?.draft ?? 2.0), nowMs: voyage.dateMs });
       stopWarpForDanger('Shoal water ahead.');
     } else if (mapCoastStop && warpTier(voyage.tier).rate > 1) {
       stopWarpForDanger('Land close ahead.');
@@ -1888,6 +2088,7 @@ export function createVoyageController(cfg) {
             terrainDistM = postDistM;
             approach.lastBoat = { x: boat.x, z: boat.z };
             void spawnStart;
+            surveySketchesNow({ maxCells: 6 });
             emit('terrain', t);
           }
         } catch (err) {
@@ -1922,6 +2123,7 @@ export function createVoyageController(cfg) {
         const rel = sighted.bearing - boat.heading;
         const call = relativeBearingCall(rel);
         addMark(voyage, { kind: 'land', lat: sighted.lat, lon: sighted.lon, label: 'Land sighted' });
+        surveySketchesNow({ maxCells: 6 });
         const leaguesOff = Math.max(1, Math.round(Math.min(sighted.distanceKm, Number.isFinite(fwdCoastKm) ? fwdCoastKm : sighted.distanceKm) / 1.852 / NM_PER_LEAGUE));
         const night = nightSight();
         const bearingWords = `${compassPointName(sighted.bearing - voyage.variation)} by the compass`;
@@ -2003,7 +2205,15 @@ export function createVoyageController(cfg) {
     const cap = Math.round(voyage.rate);
     const capped = voyage.warpCap < warpTier(voyage.tier).rate - 1;
     r.querySelector('.voyage-warp').dataset.rate = `${cap}×${capped ? ' · land near' : ''}`;
-    r.querySelector('.voyage-course').textContent = `${compassPointName(helmsman.compassCourse)} (${Math.round(helmsman.compassCourse)}°) by compass · heading ${compassPointName(boat.heading - voyage.variation)}`;
+    const wpTag = voyage.followingWaypoints && voyage.waypoints?.length
+      ? (() => {
+          const wp = voyage.waypoints[0];
+          const navPos = voyage.dr ?? voyage.true;
+          const d = rhumbDistanceNm(navPos.lat, navPos.lon, wp.lat, wp.lon);
+          return ` · ${wp.name || 'WP 1'} (${d < 10 ? d.toFixed(1) : Math.round(d)} nm, ${voyage.waypoints.length} left)`;
+        })()
+      : '';
+    r.querySelector('.voyage-course').textContent = `${compassPointName(helmsman.compassCourse)} (${Math.round(helmsman.compassCourse)}°) by compass · heading ${compassPointName(boat.heading - voyage.variation)}${wpTag}`;
     const posEl = r.querySelector('.voyage-pos');
     if (posEl) posEl.textContent = `${formatLatitude(voyage.dr.lat)} · ${formatLongitude(voyage.dr.lon)}`;
     r.querySelector('.voyage-helmsman').textContent = manualHelm ? 'Helm: by hand' : `Helmsman: ${helmsman.status}`;
@@ -2090,6 +2300,13 @@ export function createVoyageController(cfg) {
     orderCompassCourse,
     setDestination,
     layCourse,
+    setWaypoints: setChartWaypoints,
+    addWaypoint: addChartWaypoint,
+    moveWaypoint: moveChartWaypoint,
+    removeWaypoint: removeChartWaypoint,
+    clearWaypoints: clearChartWaypoints,
+    sailWaypoints,
+    surveyChart: (opts) => surveySketchesNow(opts),
     alterCourse,
     keepHerSo,
     tack,

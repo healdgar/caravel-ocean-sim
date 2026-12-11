@@ -23,6 +23,10 @@ export const CREW_CONTINUUM_ORDER_IMPORTANT = 2;  // wounded, spoken to or aimed
 export const CREW_CONTINUUM_AGE_SHIFT = 2;        // bits 2..8: exact board age in years (0 = fallback deterministic life stage)
 export const CREW_CONTINUUM_IDENTITY_SHIFT = 9;   // bits 9..31: stable person identity + 1 (8.3M unique IDs)
 export const CREW_STAND_FLAG_CLOTHED = 4;         // run.flags bit 2: garments drawn over the body (gates its under-cloth inset); no batch sets it now
+// Reserved 23-bit speaker identity for the captain's First Mate (shared ashore & aboard so one speaker target works seamlessly).
+export const CREW_FACE_SPEAKER_MATE_ID = 0x3F0001;
+// Shared per-device GPU facial expression, gaze, blink & lip-sync uniform (11 vec4 = 176 bytes).
+export const CREW_FACE_UNIFORM_FLOATS = 44;
 // A person's pose data in its scene's pose buffer: the SKINNED kind's head, then every joint's rows and posed sphere.
 export const CREW_CONTINUUM_POSE_VEC4S = skinnedPoseVec4s(CREW_JOINT_COUNT);
 // How far a severed person's points may stray from their joints' bounds: a forearm, shin or head drawn in to its stump
@@ -146,6 +150,19 @@ export function crewContinuumStandWGSL(ground) {
 struct CrewStandHull { right:vec4f, up:vec4f, forward:vec4f, size:vec4f, origin:vec4f };
 struct CrewStandActor { transform:mat4x4f, shirt:vec4f, trousers:vec4f, skin:vec4f, hair:vec4f, face:vec4f };
 struct CrewStandRun { first:u32, count:u32, counted:u32, flags:u32 };
+struct CrewFaceUniform {
+  cam:vec4f,       // xyz camera world pos, w time seconds
+  global:vec4f,    // x moodBias, y windSquint, z battleGrit, w unused
+  speaker0:vec4u,  // x identity, y active (1=speaking, 2=expr-only), z/w unused
+  viseme0:vec4f,   // x jawOpen, y lipRound, z lipSpread, w lipPress
+  expr0:vec4f,     // x smile, y frown, z browRaise, w browFurrow
+  speaker1:vec4u,
+  viseme1:vec4f,
+  expr1:vec4f,
+  focus:vec4f,     // x nod0 rad, y nod1 rad, z gazeWeight0, w gazeWeight1
+  extras:vec4f,    // x squint0, y squint1, z tilt0 rad, w tilt1 rad
+  gazeOff:vec4f,   // xy gaze offset 0 (yaw,pitch rad), zw gaze offset 1
+};
 ${ground ? '@group(0) @binding(0) var<uniform> F:Frame;' : ''}
 @group(0) @binding(1) var<uniform> crewStandHull:CrewStandHull;
 @group(0) @binding(2) var<storage,read> crewStandJoints:array<mat4x4f>;
@@ -156,11 +173,13 @@ ${ground ? '@group(0) @binding(0) var<uniform> F:Frame;' : ''}
 @group(0) @binding(7) var<storage,read_write> skinnedPoses:array<vec4f>;
 @group(0) @binding(8) var<uniform> crewStandRig:array<vec4f,${CREW_CONTINUUM_RIG_VEC4S}>;
 @group(0) @binding(9) var<storage,read> crewStandCounted:array<u32>;
-var<workgroup> crewStandSevered:atomic<u32>;${ground ? `
-var<workgroup> crewStandGround:vec4f;
-var<workgroup> crewStandGNorm:vec4f;
+@group(0) @binding(11) var<uniform> crewStandFace:CrewFaceUniform;
+var<workgroup> crewStandSevered:atomic<u32>;
 var<workgroup> crewStandAxes:array<vec4f,4>;
-var<workgroup> crewStandLegPivots:array<vec4f,6>;
+// Facial rig workgroup scratch: [0]=viseme(jaw,round,spread,press), [1]=expr(smile,frown,browUp,browFurrow),
+// [2]=eye/lid(blink,squint,eyeYaw,eyePitch), [3]=head(nod,tilt,faceWeight,0), [4]=headMat cols 0..3.
+var<workgroup> crewStandFaceW:array<vec4f,4>;
+var<workgroup> crewStandHeadM:mat4x4f;
 fn crewStandRotAxis(axis:vec3f,ang:f32)->mat3x3f {
   let c=cos(ang);let s=sin(ang);let t=1.0-c;
   let x=axis.x;let y=axis.y;let z=axis.z;
@@ -170,6 +189,38 @@ fn crewStandRotAxis(axis:vec3f,ang:f32)->mat3x3f {
     vec3f(t*x*z+s*y,t*y*z-s*x,t*z*z+c)
   );
 }
+fn crewStandFaceHash(v:u32)->f32 {
+  var h=v*0x9e3779b1u+0x85ebca6bu;
+  h=(h^(h>>15u))*0x2c1b3c6du;
+  return f32((h^(h>>13u))&65535u)*(1.0/65536.0);
+}
+fn crewStandBlinkPulse(t:f32)->f32 {
+  if(t<0.0||t>0.160){return 0.0;}
+  if(t<0.055){let x=t/0.055;return x*x*(3.0-2.0*x);}
+  if(t<0.080){return 1.0;}
+  let x=1.0-(t-0.080)/0.080;
+  return x*x*(3.0-2.0*x);
+}
+fn crewStandBlink(time:f32,seed:u32)->f32 {
+  let tSafe=max(time,0.0);
+  let period=3.2+2.6*crewStandFaceHash(seed*73u+11u);
+  let phase=tSafe+period*crewStandFaceHash(seed*157u+29u);
+  let cycle=u32(floor(phase/period));
+  let localT=phase-f32(cycle)*period;
+  let t1=localT-(0.15+0.45*crewStandFaceHash(seed*211u+cycle*37u+5u));
+  var b=crewStandBlinkPulse(t1);
+  if(crewStandFaceHash(seed*313u+cycle*59u+19u)<0.18){b=max(b,crewStandBlinkPulse(t1-0.230));}
+  return b;
+}
+fn crewStandMatTrans(d:vec3f)->mat4x4f {
+  return mat4x4f(vec4f(1.0,0.0,0.0,0.0),vec4f(0.0,1.0,0.0,0.0),vec4f(0.0,0.0,1.0,0.0),vec4f(d,1.0));
+}
+fn crewStandMatPivot(R:mat3x3f,p:vec3f)->mat4x4f {
+  return mat4x4f(vec4f(R[0],0.0),vec4f(R[1],0.0),vec4f(R[2],0.0),vec4f(p-R*p,1.0));
+}${ground ? `
+var<workgroup> crewStandGround:vec4f;
+var<workgroup> crewStandGNorm:vec4f;
+var<workgroup> crewStandLegPivots:array<vec4f,6>;
 fn crewStandTiltUp(nTarget:vec3f)->mat3x3f {
   let axis=vec3f(nTarget.z,0.0,-nTarget.x);
   let sLen=length(axis);
@@ -194,20 +245,26 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     }
   }
   workgroupBarrier();
-  let severed=atomicLoad(&crewStandSevered)!=0u;${ground ? `
-  if(lane==0u){
+  let severed=atomicLoad(&crewStandSevered)!=0u;
+  if(lane==0u){${ground ? `
     crewStandGround=vec4f(0.0);
-    crewStandGNorm=vec4f(0.0,1.0,0.0,0.0);
+    crewStandGNorm=vec4f(0.0,1.0,0.0,0.0);` : ''}
     crewStandAxes[0]=vec4f(1.0,0.0,0.0,0.0);
     crewStandAxes[1]=vec4f(0.0,0.0,1.0,0.0);
     crewStandAxes[2]=vec4f(0.0,1.45,0.0,0.0);
     crewStandAxes[3]=vec4f(0.0);
+    crewStandFaceW[0]=vec4f(0.0);
+    crewStandFaceW[1]=vec4f(0.0);
+    crewStandFaceW[2]=vec4f(0.0);
+    crewStandFaceW[3]=vec4f(0.0);
+    crewStandHeadM=mat4x4f(vec4f(1.0,0.0,0.0,0.0),vec4f(0.0,1.0,0.0,0.0),vec4f(0.0,0.0,1.0,0.0),vec4f(0.0,0.0,0.0,1.0));
     if(!gone){
-      let liftC=continuumGroundLift(place.xz);
+      let liftC=${ground ? 'continuumGroundLift(place.xz)' : '0.0'};
       let orders0=crewStandOrders[min(person,arrayLength(&crewStandOrders)-1u)];
       let isMounted0=(orders0&${CREW_CONTINUUM_ORDER_MOUNTED}u)!=0u;
       let isImportant0=(orders0&${CREW_CONTINUUM_ORDER_IMPORTANT}u)!=0u;
-      let identity0=select(slot,(orders0>>${CREW_CONTINUUM_IDENTITY_SHIFT}u)-1u,(orders0>>${CREW_CONTINUUM_IDENTITY_SHIFT}u)!=0u);
+      let idRaw0=orders0>>${CREW_CONTINUUM_IDENTITY_SHIFT}u;
+      let identity0=select(slot,idRaw0-1u,idRaw0!=0u);
       let female0=actor.skin.w>0.5&&actor.skin.w<1.5;
       let over0=1.0/scale;
       let rawFwd=crewStandTurn(T[2].xyz);
@@ -218,26 +275,29 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       crewStandAxes[1]=vec4f(fwdW,0.0);
       let rNeck=select(vec3f(0.0,1.4763,-0.0599),vec3f(0.0,1.4176,-0.0633),female0);
       let rHead=select(vec3f(0.0,1.5797,-0.0323),vec3f(0.0,1.5235,-0.0434),female0);
+      crewStandHeadM=crewStandJoints[slot*${N}u+${CREW_SLOT.head}u];
+      let pNeck=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.neck_01}u]*vec4f(rNeck,1.0))).xyz-T[3].xyz)*over0;
+      let pHead=crewStandTurn((T*(crewStandHeadM*vec4f(rHead,1.0))).xyz-T[3].xyz)*over0;
+      crewStandAxes[2]=vec4f(pNeck,0.0);
+      let camW=${ground ? 'F.camPos.xyz' : 'crewStandFace.cam.xyz'};
+      let timeNow=${ground ? 'F.camPos.w' : 'crewStandFace.cam.w'};
+      let distCam=length(camW-(place+vec3f(0.0,liftC+1.45*scale,0.0)));
+      var pelvisDrop=0.0;var plantL=0.0;var plantR=0.0;${ground ? `
       let rHipL=select(vec3f(0.0965,0.8970,-0.0116),vec3f(0.0927,0.9078,-0.0434),female0);
       let rKneeL=select(vec3f(0.1379,0.5108,-0.0048),vec3f(0.0927,0.5039,-0.0500),female0);
       let rAnkL=select(vec3f(0.1862,0.1247,-0.0875),vec3f(0.0927,0.1000,-0.0765),female0);
       let rHipR=select(vec3f(-0.0965,0.8970,-0.0116),vec3f(-0.0927,0.9078,-0.0434),female0);
       let rKneeR=select(vec3f(-0.1310,0.5108,-0.0048),vec3f(-0.0927,0.5039,-0.0500),female0);
       let rAnkR=select(vec3f(-0.1793,0.1247,-0.0875),vec3f(-0.0927,0.1000,-0.0765),female0);
-      let pNeck=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.neck_01}u]*vec4f(rNeck,1.0))).xyz-T[3].xyz)*over0;
-      let pHead=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.head}u]*vec4f(rHead,1.0))).xyz-T[3].xyz)*over0;
       let pHipL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.thigh_l}u]*vec4f(rHipL,1.0))).xyz-T[3].xyz)*over0;
       let pKneeL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.calf_l}u]*vec4f(rKneeL,1.0))).xyz-T[3].xyz)*over0;
       let pAnkL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.foot_l}u]*vec4f(rAnkL,1.0))).xyz-T[3].xyz)*over0;
       let pHipR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.thigh_r}u]*vec4f(rHipR,1.0))).xyz-T[3].xyz)*over0;
       let pKneeR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.calf_r}u]*vec4f(rKneeR,1.0))).xyz-T[3].xyz)*over0;
       let pAnkR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.foot_r}u]*vec4f(rAnkR,1.0))).xyz-T[3].xyz)*over0;
-      crewStandAxes[2]=vec4f(pNeck,0.0);
       crewStandLegPivots[0]=vec4f(pHipL,0.0);crewStandLegPivots[1]=vec4f(pKneeL,0.0);crewStandLegPivots[2]=vec4f(pAnkL,0.0);
       crewStandLegPivots[3]=vec4f(pHipR,0.0);crewStandLegPivots[4]=vec4f(pKneeR,0.0);crewStandLegPivots[5]=vec4f(pAnkR,0.0);
-      let distCam=length(F.camPos.xyz-(place+vec3f(0.0,liftC+1.3*scale,0.0)));
-      var pelvisDrop=0.0;var footLiftL=0.0;var footLiftR=0.0;
-      var plantL=0.0;var plantR=0.0;var ikW=0.0;var gNorm=vec3f(0.0,1.0,0.0);
+      var footLiftL=0.0;var footLiftR=0.0;var ikW=0.0;var gNorm=vec3f(0.0,1.0,0.0);
       if(!isMounted0&&!severed&&distCam<48.0){
         let liftL=continuumGroundLift(place.xz+pAnkL.xz*scale);
         let liftR=continuumGroundLift(place.xz+pAnkR.xz*scale);
@@ -255,42 +315,162 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
         let hz=continuumGroundLift(place.xz+vec2f(0.0,0.24))-continuumGroundLift(place.xz-vec2f(0.0,0.24));
         gNorm=normalize(vec3f(clamp(-hx/0.48,-0.42,0.42),1.0,clamp(-hz/0.48,-0.42,0.42)));
       }
+      crewStandGround=vec4f(liftC,pelvisDrop,footLiftL,footLiftR);
+      crewStandGNorm=vec4f(gNorm,ikW);` : ''}
+      // Unified GPU facial expression, eye-contact, brow/cheek squint & lip-sync state for EVERY human!
+      // Require an explicit encoded identity (idRaw0 != 0) so untagged deckhands never mirror a townsperson's speech.
+      let isSpk0=idRaw0!=0u&&crewStandFace.speaker0.y>0u&&identity0==crewStandFace.speaker0.x;
+      let isSpk1=idRaw0!=0u&&crewStandFace.speaker1.y>0u&&identity0==crewStandFace.speaker1.x;
+      let isSpeaker=isSpk0||isSpk1;
       var lookYaw=0.0;var lookPitch=0.0;
-      if(!severed&&distCam<6.4&&distCam>0.55){
+      var eyeYaw=0.0;var eyePitch=0.0;
+      var frontCam=0.0;
+      let lookReach=select(6.4,12.0,isSpeaker);
+      if(!severed&&distCam<lookReach&&distCam>0.35){
         let pHeadW=place+vec3f(0.0,liftC+pelvisDrop*scale,0.0)+pHead*scale;
-        let toCam=F.camPos.xyz-pHeadW;
+        let toCam=camW-pHeadW;
         let toLen=length(toCam);
-        if(toLen>0.35){
+        if(toLen>0.25){
           let toDir=toCam/toLen;
           let frontDot=dot(toDir,fwdW);
-          let lookFade=(1.0-smoothstep(3.8,6.2,distCam))*smoothstep(0.25,0.58,frontDot);
-          let idlePulse=select(0.55+0.45*sin(F.camPos.w*0.42+f32(identity0&255u)*1.73),1.0,isImportant0);
-          lookYaw=clamp(atan2(dot(toDir,leftW),max(frontDot,0.05)),-0.46,0.46)*lookFade*idlePulse;
-          lookPitch=clamp(asin(clamp(toDir.y,-0.45,0.45)),-0.24,0.22)*lookFade*idlePulse;
+          frontCam=smoothstep(0.20,0.65,frontDot);
+          let lookFade=(1.0-smoothstep(select(3.8,8.0,isSpeaker),lookReach,distCam))*smoothstep(0.25,0.58,frontDot);
+          let spkGaze=select(1.0,select(crewStandFace.focus.w,crewStandFace.focus.z,isSpk0),isSpeaker);
+          let idlePulse=select(0.55+0.45*sin(timeNow*0.42+f32(identity0&255u)*1.73),1.0,isImportant0||isSpeaker);
+          let rawYaw=atan2(dot(toDir,leftW),max(frontDot,0.05));
+          let rawPitch=asin(clamp(toDir.y,-0.45,0.45));
+          lookYaw=clamp(rawYaw,-0.46,0.46)*lookFade*idlePulse*spkGaze;
+          lookPitch=clamp(rawPitch,-0.24,0.22)*lookFade*idlePulse*spkGaze;
+          // Physical eyeball tracking finishes the residual angle toward the player camera (+ subtle conversational glance)
+          let resYaw=clamp(rawYaw-lookYaw,-0.24,0.24)*lookFade*spkGaze;
+          let resPitch=clamp(rawPitch-lookPitch,-0.14,0.14)*lookFade*spkGaze;
+          eyeYaw=resYaw;eyePitch=resPitch;
         }
       }
-      crewStandGround=vec4f(liftC,pelvisDrop,footLiftL,footLiftR);
-      crewStandGNorm=vec4f(gNorm,ikW);
+      let faceWeight=(1.0-smoothstep(14.0,22.0,distCam))*select(1.0,0.0,severed);
+      if(faceWeight>0.001){
+        let seedH=crewStandFaceHash(identity0*97u+13u);
+        let woundAmt=select(clamp(actor.shirt.w/0.45,0.0,1.0),0.0,actor.shirt.w>0.5);
+        // Baseline human living micro-expressions: subtle breath, wind/sun squint, battle grit, friendly close-up warmth
+        var viseme=vec4f(0.0);
+        var expr=vec4f(0.0);
+        var squint=clamp(crewStandFace.global.y*0.52+crewStandFace.global.z*0.24,0.0,0.75);
+        var nod=0.0;var tilt=0.0;
+        if(woundAmt>0.05){
+          // Wounded sailors/soldiers grimace naturally in pain
+          expr.y=max(expr.y,woundAmt*0.72);
+          expr.w=max(expr.w,woundAmt*0.80);
+          viseme.x=max(viseme.x,woundAmt*0.18);
+          squint=max(squint,woundAmt*0.55);
+        }else if(!isSpeaker){
+          // Subtle warm ambient life when close & facing the player (no frozen wax faces!)
+          let mood=crewStandFace.global.x;
+          let wave=0.5+0.5*sin(timeNow*0.55+seedH*6.28318);
+          let warmClose=(1.0-smoothstep(2.2,5.0,distCam))*frontCam;
+          expr.x=clamp(max(0.0,mood)*0.32+warmClose*(0.16+0.12*seedH)*wave,0.0,0.45);
+          expr.y=clamp(max(0.0,-mood)*0.45+crewStandFace.global.z*0.30,0.0,0.65);
+          expr.z=clamp(warmClose*0.12*wave,0.0,0.25);
+          expr.w=clamp(max(0.0,-mood)*0.40+crewStandFace.global.z*0.42+crewStandFace.global.y*0.25,0.0,0.70);
+        }
+        // Subtle idle micro-saccades for physical 3D eyeballs
+        let sacCyc=u32(floor((timeNow+seedH*3.5)/3.1));
+        let sacX=(crewStandFaceHash(identity0*241u+sacCyc*43u+3u)-0.5)*0.11;
+        let sacY=(crewStandFaceHash(identity0*277u+sacCyc*61u+9u)-0.5)*0.05;
+        eyeYaw=clamp(eyeYaw+sacX*(1.0-frontCam*0.65),-0.24,0.24);
+        eyePitch=clamp(eyePitch+sacY*(1.0-frontCam*0.65),-0.14,0.14);
+        if(isSpk0){
+          viseme=crewStandFace.viseme0;
+          expr=crewStandFace.expr0;
+          nod=crewStandFace.focus.x;
+          squint=max(squint,crewStandFace.extras.x);
+          tilt=crewStandFace.extras.z;
+          eyeYaw=clamp(eyeYaw+crewStandFace.gazeOff.x,-0.26,0.26);
+          eyePitch=clamp(eyePitch+crewStandFace.gazeOff.y,-0.15,0.15);
+        }else if(isSpk1){
+          viseme=crewStandFace.viseme1;
+          expr=crewStandFace.expr1;
+          nod=crewStandFace.focus.y;
+          squint=max(squint,crewStandFace.extras.y);
+          tilt=crewStandFace.extras.w;
+          eyeYaw=clamp(eyeYaw+crewStandFace.gazeOff.z,-0.26,0.26);
+          eyePitch=clamp(eyePitch+crewStandFace.gazeOff.w,-0.15,0.15);
+        }
+        // Real human Duchenne smile / laugh cheek-tension eye-squint coupling!
+        squint=clamp(squint+expr.x*0.48+expr.w*0.28,0.0,1.0);
+        let blinkT=crewStandBlink(timeNow,identity0);
+        crewStandFaceW[0]=viseme*faceWeight;
+        crewStandFaceW[1]=expr*faceWeight;
+        crewStandFaceW[2]=vec4f(blinkT*faceWeight,squint*faceWeight,eyeYaw*faceWeight,eyePitch*faceWeight);
+        crewStandFaceW[3]=vec4f(nod*faceWeight,tilt*faceWeight,faceWeight,0.0);
+      }
       crewStandAxes[3]=vec4f(lookYaw,lookPitch,plantL,plantR);
     }
   }
-  workgroupBarrier();` : ''}
+  workgroupBarrier();
   let at=person*${CREW_CONTINUUM_POSE_VEC4S}u;
   let slack=crewStandRig[0].y+${ground ? '0.14' : '0.08'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed);
   if(!gone){
-    let over=1.0/scale;${ground ? `
+    let over=1.0/scale;
     let leftW=crewStandAxes[0].xyz;let fwdW=crewStandAxes[1].xyz;let pNeck=crewStandAxes[2].xyz;
-    let lookYaw=crewStandAxes[3].x;let lookPitch=crewStandAxes[3].y;let plantL=crewStandAxes[3].z;let plantR=crewStandAxes[3].w;
+    let lookYaw=crewStandAxes[3].x;let lookPitch=crewStandAxes[3].y+crewStandFaceW[3].x;let headTilt=crewStandFaceW[3].y;
+    let faceActive=crewStandFaceW[3].z>0.001;
+    let vis=crewStandFaceW[0];let expF=crewStandFaceW[1];let eyeF=crewStandFaceW[2];${ground ? `
+    let plantL=crewStandAxes[3].z;let plantR=crewStandAxes[3].w;
     let footLiftL=crewStandGround.z;let footLiftR=crewStandGround.w;let gNorm=crewStandGNorm.xyz;` : ''}
     for(var j=lane;j<${N}u;j+=64u){
-      let A=T*crewStandJoints[slot*${N}u+j];
+      var J=crewStandJoints[slot*${N}u+j];
+      // Universal hierarchical GPU facial rig across ALL 13 FACIAL_* joints (slots 10..22):
+      // jaw pitch (+ beard/teeth/tongue), lip visemes, smile/frown corners, physical eyeball gaze,
+      // Duchenne cheek-tension eyelid squint, synchronized blinking, and speech-driven brows!
+      if(faceActive&&j>=10u&&j<=22u){
+        let pJaw=crewStandRig[1u+${N}u].xyz;
+        let jawAng=clamp(vis.x,0.0,1.0)*0.22;
+        let Mjaw=crewStandMatPivot(crewStandRotAxis(vec3f(1.0,0.0,0.0),jawAng),pJaw);
+        var D=mat4x4f(vec4f(1.0,0.0,0.0,0.0),vec4f(0.0,1.0,0.0,0.0),vec4f(0.0,0.0,1.0,0.0),vec4f(0.0,0.0,0.0,1.0));
+        if(j==10u){
+          D=Mjaw;
+        }else if(j==11u){
+          D=Mjaw*crewStandMatTrans(vec3f(0.0,-vis.x*0.0008-expF.x*0.0010+expF.y*0.0010+vis.w*0.0022,vis.y*0.0028-vis.w*0.0012));
+        }else if(j==12u){
+          D=crewStandMatTrans(vec3f(0.0,expF.x*0.0036+vis.x*0.0022-expF.y*0.0008-vis.w*0.0020,vis.y*0.0030+expF.x*0.0006-vis.w*0.0010));
+        }else if(j==13u||j==14u){
+          let sgn=select(-1.0,1.0,j==13u);
+          let dx=sgn*(expF.x*0.0056+vis.z*0.0030-expF.y*0.0018-vis.y*0.0026);
+          let dy=expF.x*0.0080-expF.y*0.0060-vis.x*0.0012;
+          let dz=-expF.x*0.0050-vis.z*0.0018+vis.y*0.0030;
+          D=crewStandMatTrans(vec3f(dx,dy,dz));
+        }else if(j==15u||j==16u){
+          let pEye=crewStandRig[1u+${N}u+(j-10u)].xyz;
+          let Re=crewStandRotAxis(vec3f(0.0,1.0,0.0),eyeF.z)*crewStandRotAxis(vec3f(1.0,0.0,0.0),-eyeF.w);
+          D=crewStandMatPivot(Re,pEye);
+        }else if(j==17u||j==19u){
+          // Upper eyelid: live blink + Duchenne/wind/furrow squint + surprise brow lift (+Z keeps lid strictly outside sclera)
+          let dyU=-eyeF.x*0.0024-eyeF.y*0.0014-expF.w*0.0013+expF.z*0.0014;
+          let dzU=eyeF.x*0.0008+eyeF.y*0.0005;
+          D=crewStandMatTrans(vec3f(0.0,dyU,dzU));
+        }else if(j==18u||j==20u){
+          // Lower eyelid: Duchenne smile/laugh cheek-tension lift + wind squint (+Z glides cleanly in front of sclera!)
+          let dyL=expF.x*0.0012+eyeF.y*0.0010+eyeF.x*0.0005;
+          let dzL=(expF.x+eyeF.y+eyeF.x)*0.00045;
+          D=crewStandMatTrans(vec3f(0.0,dyL,dzL));
+        }else if(j==21u||j==22u){
+          // Brows: expressive speech-stress raise, worry/anger furrow knit, squint compression
+          let sgn=select(-1.0,1.0,j==21u);
+          let dxB=-sgn*expF.w*0.0034;
+          let dyB=expF.z*0.0054-expF.w*0.0044-eyeF.y*0.0014;
+          let dzB=expF.w*0.0014;
+          D=crewStandMatTrans(vec3f(dxB,dyB,dzB));
+        }
+        J=crewStandHeadM*D;
+      }
+      let A=T*J;
       var x=crewStandTurn(A[0].xyz)*over;var y=crewStandTurn(A[1].xyz)*over;var z=crewStandTurn(A[2].xyz)*over;
-      var t=crewStandTurn(A[3].xyz-T[3].xyz)*over;${ground ? `
-      if(j>=${CREW_SLOT.neck_01}u&&j<=22u&&(abs(lookYaw)>1e-4||abs(lookPitch)>1e-4)){
+      var t=crewStandTurn(A[3].xyz-T[3].xyz)*over;
+      if(j>=${CREW_SLOT.neck_01}u&&j<=22u&&(abs(lookYaw)>1e-4||abs(lookPitch)>1e-4||abs(headTilt)>1e-4)){
         let w=select(1.0,select(0.35,0.68,j==${CREW_SLOT.neck_02}u),j<${CREW_SLOT.head}u);
-        let Q=crewStandRotAxis(vec3f(0.0,1.0,0.0),lookYaw*w)*crewStandRotAxis(leftW,-lookPitch*w);
+        let Q=crewStandRotAxis(vec3f(0.0,1.0,0.0),lookYaw*w)*crewStandRotAxis(leftW,-lookPitch*w)*crewStandRotAxis(fwdW,headTilt*w);
         x=Q*x;y=Q*y;z=Q*z;t=Q*(t-pNeck)+pNeck;
-      }else if(j>=${CREW_SLOT.thigh_l}u&&j<=${CREW_SLOT.ball_l}u&&(footLiftL>1e-4||plantL>1e-4)){
+      }${ground ? `else if(j>=${CREW_SLOT.thigh_l}u&&j<=${CREW_SLOT.ball_l}u&&(footLiftL>1e-4||plantL>1e-4)){
         let pHip=crewStandLegPivots[0].xyz;let pKnee=crewStandLegPivots[1].xyz;let pAnk=crewStandLegPivots[2].xyz;
         let L1=max(length(pKnee-pHip),0.25);let L2=max(length(pAnk-pKnee),0.25);
         let ang=acos(clamp(1.0-footLiftL/max(L1+L2,0.5),0.72,1.0));
@@ -629,8 +809,13 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let has3DEyes=!hasBakedCloth||crewWear[10u].w< -0.5;
   let inEyeUV=v.uv.x>=0.130&&v.uv.x<=0.370&&v.uv.y>=0.775&&v.uv.y<=1.000&&v.bodyPos.y>1.30;
   let isEye=has3DEyes&&!isGarment&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&v.look.y==0u&&(!hasBakedCloth||inEyeUV);
-  // Subtle conjugate eye micro-gaze offset (constant per actor across eyeball triangles, preserving mip derivatives).
-  let gazeUV=crewEyeGaze(F.camPos.w,v.coverage.z);
+  // Physical 3D oral cavity, upper/lower dental arches & tongue live in the reserved free bottom-right strip
+  // u in [0.455, 0.965], v in [0.785, 0.995] (scripts/add-crew-mouths.py): shaded with recessed oral AO & moist enamel sheen!
+  let inMouthUV=v.uv.x>=0.455&&v.uv.x<=0.965&&v.uv.y>=0.785&&v.uv.y<=0.995&&v.bodyPos.y>1.25;
+  let isMouth=!isGarment&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&v.look.y==0u&&inMouthUV;
+  let isTeeth=isMouth&&v.uv.x<=0.648;
+  // Subtle micro-gaze UV tremor (primary conjugate eye tracking now rotates the real 3D FACIAL_L/R_Eye spheres in crewContinuumStand!)
+  let gazeUV=crewEyeGaze(F.camPos.w,v.coverage.z)*0.35;
   let eyeSampleUV=clamp(v.uv-gazeUV,vec2f(0.135,0.778),vec2f(0.365,0.998));
   let sampleUV=select(v.uv,eyeSampleUV,isEye);
   // Read in uniform control flow; worn only by the full body.
@@ -701,6 +886,13 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let eyeHVec=eyeSun+eyeView;
   let eyeH=select(eyeN,normalize(eyeHVec),dot(eyeHVec,eyeHVec)>1e-6);
   let eyeNdh=max(dot(eyeN,eyeH),0.0);
+  if(isMouth){
+    // Recessed oral-cavity ambient & direct shadowing keeps teeth & tongue nestled naturally inside the mouth
+    // (warm grounded ivory under lip shade — never glowing white in noon sun — with a subtle moist enamel glint!).
+    let oralAO=select(0.46,0.68,isTeeth);
+    let mouthSpec=select(0.0,min(pow(max(eyeNdh,1e-4),96.0)*0.22*eyeNdl,0.28),isTeeth);
+    skinLit=skinLit*oralAO+eyeDirect*vec3f(mouthSpec)*0.55;
+  }
   // Legacy painted-eye bodies without 3D eyeballs: subtle wet-cornea catchlight strictly inside the eye opening.
   if(hasBakedCloth&&!isGarment&&!has3DEyes&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&(v.look.y==0u||v.look.y==3u)){
     let femaleE=actor.skin.w>0.5&&actor.skin.w<1.5;

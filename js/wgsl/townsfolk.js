@@ -71,7 +71,8 @@ struct Walker {first:u32,count:u32,phase:f32,speed:f32,side:f32,pauseAt:f32,paus
 // second: the first slot of the second body's people; ride: each body's frames of the ride clip, 16 bits each;
 // caps: (activeCapBody0, activeCapBody1, totalPeople, 0). hours stays at word 26 of the block.
 // worldOffset: (ox, oz, 0, 0) floating-origin shift from unshifted port coordinates into camera-world coordinates.
-struct TownCrowd {clips:array<vec4u,6>,second:u32,looks:u32,hours:f32,ride:u32,caps:vec4u,worldOffset:vec4f};
+// engage: (walkerIdx+1, targetWorldX, targetWorldZ, active) so an engaged citizen halts, freezes schedule clock, and turns to face the captain.
+struct TownCrowd {clips:array<vec4u,6>,second:u32,looks:u32,hours:f32,ride:u32,caps:vec4u,worldOffset:vec4f,engage:vec4f};
 struct TownShot {start:vec3f,strike:f32,end:vec3f,blast:f32,reach:f32,seed:f32,padding:vec2f};
 struct TownShots {count:u32,list:array<TownShot,${TOWN_SHOT_LIMIT}>};
 // lane: how far aside of their way's centreline they are, in metres toward its right hand going out along it. It is
@@ -194,6 +195,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let isMounted=(w.flags&16u)!=0u;
   let isCaravanPose=(w.flags&32u)!=0u;
   let isVendor=(w.flags&WALKER_VENDOR_BIT)!=0u;
+  let isEngaged=crowd.engage.w>0.5&&crowd.engage.x>0.5&&(id.x+1u)==u32(crowd.engage.x+0.5);
+  let engageXZ=crowd.engage.yz-crowd.worldOffset.xy;
   if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
   if(fate.mode!=ABOUT){
     intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
@@ -257,7 +260,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     return;
   }
   let stopAt=walking*w.pauseAt;
-  let stopped=arrived||(w.pauseFor>0.0&&inLeg>=stopAt&&inLeg<stopAt+w.pauseFor);
+  let isEngagedI=crowd.engage.w>0.5&&crowd.engage.x>0.5&&(id.x+1u)==u32(crowd.engage.x+0.5);
+  let stopped=isEngagedI||arrived||(w.pauseFor>0.0&&inLeg>=stopAt&&inLeg<stopAt+w.pauseFor);
   let walked=min(w.length,(min(inLeg,stopAt)+max(0.0,inLeg-stopAt-w.pauseFor))*w.speed);
   let metres=select(walked,w.length-walked,back);
   let going=select(1.0,-1.0,back);
@@ -328,6 +332,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let isMounted=(w.flags&16u)!=0u;
   let isCaravanPose=(w.flags&32u)!=0u;
   let isVendor=(w.flags&WALKER_VENDOR_BIT)!=0u;
+  let isEngaged=crowd.engage.w>0.5&&crowd.engage.x>0.5&&(id.x+1u)==u32(crowd.engage.x+0.5);
+  let engageXZ=crowd.engage.yz-crowd.worldOffset.xy;
   // latM: where they are aside of their way, as fate.lane keeps it (metres toward the way's right hand).
   var metres=fate.along;var going=fate.going;var latM=fate.lane;var walked=0.0;var ran=0.0;var stopped=false;var hidden=false;
   var mountPosApplied=false;var bodyHeading=0.0;var useBodyHeading=false;
@@ -408,6 +414,13 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
           }
         }
       }
+      if(isEngaged){
+        let dEng=engageXZ-vPos.xz;
+        if(dot(dEng,dEng)>0.01){
+          let eYaw=atan2(dEng.x,dEng.y);
+          targetYaw=baseYaw+clamp(turnTo(baseYaw,eYaw),-1.35,1.35);
+        }
+      }
       let rawInitV=(fate.how&1u)!=0u;
       let rawDtV=select(0.0,secondsSince(fate.since,time),rawInitV);
       let initV=rawInitV&&rawDtV>=0.0&&rawDtV<1.5;
@@ -444,9 +457,9 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     let turn=fract((time+clk)/(2.0*leg)+w.phase)*2.0*leg;
     let back=turn>=leg;
     let inLeg=turn-select(0.0,leg,back);
-    // At the end of the leg they go indoors, unless where they went is in the open.
+    // At the end of the leg they go indoors, unless where they went is in the open or they are actively engaged with the captain.
     let arrived=inLeg>=walking+w.pauseFor;
-    if(arrived&&((w.flags>>select(2u,1u,back))&1u)==0u){
+    if(!isEngaged&&arrived&&((w.flags>>select(2u,1u,back))&1u)==0u){
       if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
       return;
     }
@@ -651,7 +664,12 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       let latVel=select(0.0,(finalRightM-curRightM)/max(dt,0.016),dt>1e-4);
       // Persist any backward contact yield into fate.clock so metres never snaps forward again on the next frame!
       let backStep=select(0.0,clamp(effPushFwd,-dt*1.35,0.0),dt>0.0);
-      if(!stopped&&dt>0.0){
+      if(isEngaged){
+        // Halt in place and freeze the route schedule clock so the citizen faces the captain and resumes seamlessly after talking.
+        if(dt>0.0){fate.clock-=dt;}
+        stopped=true;
+        moveFrac=0.0;
+      }else if(!stopped&&dt>0.0){
         if(moveFrac<0.995){fate.clock-=dt*(1.0-moveFrac);}
         if(backStep<-1e-4){
           fate.clock+=backStep/max(w.speed,0.25);
@@ -669,10 +687,14 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       let travelVec=facing0*max(0.45,w.speed*moveFrac)+right0*effLatVel;
       let steerYaw=select(baseYaw,atan2(travelVec.x,travelVec.y),!stopped);
       let squeezeAmt=select(0.0,clamp(1.0-max(minCloseGap,0.0)/0.48,0.0,1.0),!stopped&&minCloseGap<0.48);
-      let targetYaw=steerYaw-closeSide*0.38*squeezeAmt;
+      var targetYaw=steerYaw-closeSide*0.38*squeezeAmt;
+      if(isEngaged){
+        let toEng=engageXZ-spot.position.xz;
+        if(dot(toEng,toEng)>0.01){targetYaw=atan2(toEng.x,toEng.y);}
+      }
       let prevYaw=select(baseYaw,fate.heading,init);
-      let maxTurn=dt*3.2;
-      bodyHeading=prevYaw+clamp(turnTo(prevYaw,targetYaw)*(1.0-exp(-dt*7.5)),-maxTurn,maxTurn);
+      let maxTurn=dt*select(3.2,4.8,isEngaged);
+      bodyHeading=prevYaw+clamp(turnTo(prevYaw,targetYaw)*(1.0-exp(-dt*select(7.5,9.0,isEngaged))),-maxTurn,maxTurn);
       useBodyHeading=true;
       latM=finalLatM;
       fate.since=time;
@@ -925,7 +947,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let totalCap=crowd.caps.x+crowd.caps.y;
   let isDense=bodyCap>0u&&crowd.caps.z>totalCap;
   let distCam=length(relative);
-  let isPriority=distCam<95.0||isMounted||isCaravanPose||isVendor||fate.mode>=FALLING||dmgCode>0u;
+  let isPriority=distCam<95.0||isMounted||isCaravanPose||isVendor||isEngaged||fate.mode>=FALLING||dmgCode>0u;
   if(isDense&&!isPriority){
     let capRatio=f32(totalCap)/max(f32(crowd.caps.z),1.0);
     let farFade=1.0-smoothstep(95.0,220.0,distCam);
@@ -946,7 +968,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   // Turned by their heading about the vertical and scaled by their base height (children 0.64..0.82, adults 0.92..1.09).
   let transform=mat4x4f(vec4f(c,0.0,-s,0.0),vec4f(0.0,bodyScale,0.0,0.0),vec4f(s,0.0,c,0.0),vec4f(placedPos,1.0));
   // The fallen and the hurt are cut finer, mounted riders carry bit 0, bits 8..14 carry their age, and anyone in the sea is wet through.
-  let important=select(0u,${CREW_CONTINUUM_ORDER_IMPORTANT}u,fate.mode>=FALLING||dmgCode>0u)|select(0u,${CREW_CONTINUUM_ORDER_MOUNTED}u,isMounted)|(shownAge<<8u);
+  let important=select(0u,${CREW_CONTINUUM_ORDER_IMPORTANT}u,fate.mode>=FALLING||dmgCode>0u||isEngaged)|select(0u,${CREW_CONTINUUM_ORDER_MOUNTED}u,isMounted)|(shownAge<<8u);
   let wet=select(0u,${TOWNSFOLK_SEA_MOISTURE}u,!dry);
   placed[select(0u,crowd.second,model==1u)+kept]=CrewPlaced(transform,vec4u(first+whole,first+after,first+whole,model*crowd.looks+w.look%crowd.looks),vec4f(blend,0.0,0.0,0.0),vec4u(id.x,dmgCode,important,wet));
 }

@@ -457,7 +457,7 @@ export function showOpeningLogCard(parent, { portName = 'Lisbon', purse = 400, c
       careerEl('span', { class: 'opening-log-kicker', text: `CAPTAIN’S LOG · ${portName.toUpperCase()}, 1550` }),
       careerEl('button', { type: 'button', class: 'opening-log-close', 'aria-label': 'Dismiss log', text: '✕', onclick: dismiss })),
     careerEl('h2', { id: 'opening-log-title', text: 'A Master Without a Patron' }),
-    careerEl('p', { class: 'opening-log-body', text: `Your caravel lies fast alongside Ribeira das Naus. Your chest holds ${careerMoney(currency, purse)}, crew wages fall due in thirty days, and you have no First Mate yet. Walk the town to meet citizens (click or press E to speak & recruit), or call on the Harbour Master for your first charter.` }),
+    careerEl('p', { class: 'opening-log-body', text: `Your caravel lies fast alongside Ribeira das Naus. Your chest holds ${careerMoney(currency, purse)}, crew wages fall due in thirty days, and your quarterdeck has no First Mate yet. Go ashore, talk with townsfolk and taverners to follow leads and rumours to the best mariner in port, and recruit them to serve as your First Mate.` }),
     careerEl('div', { class: 'opening-log-actions' },
       onWalkTown ? careerButton('Walk the town', 'opening-walk', false, () => { dismiss(); onWalkTown(); }, 'port-primary') : null,
       onPortBusiness ? careerButton('Harbour Master & Market', 'opening-port', false, () => { dismiss(); onPortBusiness(); }) : null,

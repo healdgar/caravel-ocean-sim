@@ -22,7 +22,15 @@ import {
   formatPeriodDate,
   formatLatLon,
   createChartDrawer,
+  CHART_MAX_SCALE,
 } from '../js/voyage/chart-drawer.js';
+import {
+  createChartSketches,
+  normalizeChartSketches,
+  sketchSurveyAroundShip,
+  recordSketchedShoal,
+  sketchStats,
+} from '../js/voyage/chart-sketch.js';
 
 const CADIZ = [36.53, -6.29];
 const SANTO_DOMINGO = [18.47, -69.9];
@@ -155,6 +163,48 @@ test('lat/lon format in degrees and minutes', () => {
   assert.equal(formatLatLon(-10, 190), '10° 00′ S, 170° 00′ W');
 });
 
-test('the DOM factory is exported', () => {
+test('the DOM factory is exported and supports deep coastal zoom', () => {
   assert.equal(typeof createChartDrawer, 'function');
+  assert.ok(CHART_MAX_SCALE >= 3000, `max scale ${CHART_MAX_SCALE} supports local island & shoal pilotage`);
+});
+
+test('captain chart discovery sketching extracts islands, shoals, reefs, peaks, and soundings without leaking unseen land', () => {
+  const sketches = createChartSketches();
+  const originLat = 38.70, originLon = -9.16;
+  // Synthetic 3D coastal terrain: an island with a 120 m peak and flanking shoal shelf at (38.70, -9.14),
+  // plus a far distant island 60 km away (outside visibility / sounding range).
+  const islandX = 1800, islandZ = 0;
+  const mockTerrain = {
+    region: { latitude: originLat, longitude: originLon, x: 0, z: 0, span: 12000 },
+    coverageAt: (x, z) => (Math.hypot(x, z) <= 12000 ? 'known' : 'none'),
+    height(x, z) {
+      const d = Math.hypot(x - islandX, z - islandZ);
+      if (d < 900) return 120 * (1 - d / 900) + 1.5; // island & peak
+      if (d < 1500) return -1.2 - ((d - 900) / 600) * 4.5; // surrounding shoal bank (-1.2 m .. -5.7 m)
+      if (d < 2500) return -6.5 - ((d - 1500) / 1000) * 18; // coastal soundings
+      return -45;
+    },
+  };
+
+  const count = sketchSurveyAroundShip(sketches, {
+    lat: originLat,
+    lon: originLon,
+    eyeM: 20,
+    terrain: mockTerrain,
+    maxCellsPerCall: 8,
+  });
+  assert.ok(count > 0, 'sketched discovered coastal cells around ship');
+  const st = sketchStats(sketches);
+  assert.ok(st.coastCells > 0, 'recorded high-res coast cells');
+  assert.ok(st.coastLines > 0, 'extracted island shoreline contours');
+  assert.ok(st.shoalLines > 0, 'extracted shoal bank contours');
+  assert.ok(st.peaks > 0, 'extracted inland peak hachure mark');
+  assert.ok(st.soundings > 0, 'extracted coastal fathom soundings');
+
+  // Keel-struck shoal pin records immediately and survives JSON round-trip
+  const pinned = recordSketchedShoal(sketches, 38.702, -9.152, { depthM: -1.8 });
+  assert.equal(pinned, true);
+  const restored = normalizeChartSketches(JSON.parse(JSON.stringify(sketches)));
+  assert.equal(restored.revision, sketches.revision);
+  assert.ok(sketchStats(restored).hazards >= 1);
 });

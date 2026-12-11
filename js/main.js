@@ -38,7 +38,7 @@ import { resetActiveIndigenousSovereigntyState } from './indigenous-sovereignty.
 import { coastalRegionStageURL } from './landfall.js';
 import { showCareerPrompt, showSceneNotice, showPortPanel, showOpeningLogCard, showForageCard, showCareerEnding, createMissionTracker, careerMoney } from './career-ui.js';
 import { charterActiveObjective, charterDistanceNm, charterBearingDeg } from './career-charters.js';
-import { compassPointName } from './voyage/compass.js';
+import { COMPASS_POINTS_32, compassPointName } from './voyage/compass.js';
 import { NEW_WORLD_ERA } from './career-era.js';
 import { FLEET_MAX_CONSORTS, applyRefitsToBoat, isCrownHostile, crownFromShipColors, prizeIntegrityBonus, canForageAtSite, computeForageYield } from './career-fleet-standing.js';
 import { createCareerPort } from './career-port.js';
@@ -59,7 +59,7 @@ import { createDolphinControls } from './dolphin-ui.js';
 import { createDeferredMarineLife } from './marine-loader.js';
 import { createMarineControls } from './marine-ui.js';
 import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WEATHER_TYPES, climateAirTempC, climateDayTempC, precipitationAt, createSnowpack, stepSnowpack, settleSnowpack, serializeSnowpack, restoreSnowpack } from './weather-state.js';
-import { setCrewContinuumAir } from './crew-continuum-draw.js';
+import { CREW_FACE_SPEAKER_MATE_ID, setCrewContinuumAir, setCrewFaceState } from './crew-continuum-draw.js';
 import { createWeatherRenderer, requestWeatherPipelines } from './weather.js';
 import { writeLateenUniform, yardTransferAvailable } from './lateen.js';
 import { packRopeChainUniform } from './rope-wave.js';
@@ -70,7 +70,7 @@ import { ISLAND, LANDFALL_VIEWS, SPANISH_MAIN_1550_REGIONS, HISTORICAL_COLONIAL_
 import { createLandfallUI, LANDFALL_WEATHER, LANDFALL_SEA, coastalSeaForRegion, landfallCameraYaw, loadIndigenousSovereigntyFromStorage, getActiveIndigenousSovereigntyState, setActiveIndigenousSovereigntyState, serializeIndigenousSovereignty, restoreIndigenousSovereignty, applyIndigenousSupportAction } from './landfall.js';
 import { isFreeWarpAllowed, createWarpPanelUI, mountWarpBox, resolveWarpQuery, resolveWaterWarpTarget, buildWarpURL } from './warp.js';
 import { createVoyageController } from './voyage/voyage-controller.js';
-import { createChartDrawer } from './voyage/chart-drawer.js';
+import { createChartDrawer, rhumbBearing, rhumbDistanceNm } from './voyage/chart-drawer.js';
 import { islandCoordinates } from './terrain-model.js';
 import { greatCircleKm } from './voyage/ocean-climate.js';
 import { createGPUProfiler, createFrameStages } from './profiler.js';
@@ -120,7 +120,7 @@ import {getShipParts} from './ship-parts.js';
 import {ARCHETYPE_SCALE_PRESETS, computeArchetypeScaleSpec} from './ship-part-taxonomy.js';
 import {vesselVerticalScale} from './hull.js';
 import { crewWorkLabel, manGunStationsImmediate } from './crew-work.js';
-import { createCrew, createFortSoldiers, requestCrewPipelines, CAPTAIN_ORDERS, reviveCompany } from './crew.js';
+import { createCrew, createFortSoldiers, requestCrewPipelines, CAPTAIN_ORDERS, reviveCompany, garrisonEnlist } from './crew.js';
 import { createTownsfolk, requestTownsfolkPipelines } from './townsfolk.js';
 import { createBoardArmies } from './board-armies.js';
 import { createBoardLife } from './board-life.js';
@@ -130,6 +130,8 @@ import { boardFolkStreets, boardFolkStreetsAsync, folkDoing, watchDoing } from '
 import { createFolkCard, folkCardFacts, folkSoulOfTitle } from './folk-card.js';
 import { createBuildingCard } from './building-card.js';
 import { createStoryteller, mateShortlist, storytellerScene } from './storyteller.js';
+import { createFacialSpeech } from './facial-speech.js';
+import { buildNpcLiveTools, classifyNpcVoiceAuthority, createGeminiLiveController } from './gemini-live.js';
 import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
@@ -1625,7 +1627,7 @@ async function main() {
   const LOOP = SIM_CLOCK_LOOP_S;  // s, spectrum time loop (frequencies quantised to it)
   let needSpectrum = true, envFull = true;
   // Chart Course voyage (covert time warp); created once the dock/UI exists.
-  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
+  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
   let sessionIntelLedger = normalizeIntelLedger(continuedCareer?.career?.intelLedger);
   const boardHistoricalLog = [];
   let skySun = NaN, skyHaze = NaN, skyHeight = NaN;
@@ -2383,6 +2385,8 @@ async function main() {
     if (e.code === 'KeyM' && !e.repeat && chartDrawer) { chartDrawer.toggle(); e.preventDefault(); return; }
     if (e.code === 'KeyL' && !e.repeat && warpUI && freeWarpAllowed()) { warpUI.toggle(); e.preventDefault(); return; }
     if (e.code === 'KeyY' && !e.repeat && typeof triggerHailNearby === 'function') { triggerHailNearby(); e.preventDefault(); return; }
+    if (e.code === 'KeyU' && !e.repeat && typeof setDiegeticMode === 'function') { setDiegeticMode(!document.body.classList.contains('diegetic-mode')); e.preventDefault(); return; }
+    if (e.code === 'KeyC' && !e.repeat && typeof converseLiveNearest === 'function') { converseLiveNearest(); e.preventDefault(); return; }
     if (e.code === 'KeyE' && !e.repeat && ashore.on && typeof triggerAshoreInteract === 'function') { triggerAshoreInteract(); e.preventDefault(); return; }
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code) || (boat.enabled && ['KeyA','KeyD','KeyW','KeyS','KeyQ','KeyE','KeyX'].includes(e.code))) e.preventDefault();
     keys[e.code] = true;
@@ -4099,6 +4103,15 @@ async function main() {
       onSetDestination:target=>{
         if(voyageCtl.active)voyageCtl.setDestination(target);
       },
+      onWaypointsChange:list=>{
+        voyageCtl?.setWaypoints?.(list);
+      },
+      onSailWaypoints:()=>{
+        voyageCtl?.sailWaypoints?.();
+      },
+      onOpen:()=>{
+        voyageCtl?.surveyChart?.({maxCells:8});
+      },
       onPlotCharter:c=>plotCharterCourse(c,{openChart:false,focusOpen:true}),
       onTakeSight:()=>voyageCtl?.takeSight?.(),
       onWarp:id=>{if(!voyageCtl.active)voyageCtl.start();voyageCtl.setWarp(id);},
@@ -4256,6 +4269,8 @@ async function main() {
         onContinue:continueSavedVoyage,
         onNewVoyage:()=>{
           eraseSavedCareer();careerStore.claim();careerPort?.reset();portDamage.clear();
+          firstMate=null;boat.mateVacant=true;try{sessionStorage.removeItem('waterworld.mate');}catch{/* ignore */}
+          storyteller?.refresh?.();
         },
       });
     }
@@ -4605,17 +4620,17 @@ async function main() {
         const soul=streets.souls[i];if(!soul)continue;
         const stride=folkWalker(streets,i);if(!stride)continue;
         const d=Math.hypot(stride.position.x-ashore.x,stride.position.z-ashore.z);
-        consider({kind:'person',soul,doing:folkAbout(streets,i,stride)},d,stride.position.x,stride.position.z,14);
+        consider({kind:'person',index:i,soul,doing:folkAbout(streets,i,stride)},d,stride.position.x,stride.position.z,14);
       }
       for(const s of watchSeen()??[]){
         if(!s?.soul||s.visible===false||s.casualtyState==='fallen')continue;
         const d=Math.hypot(s.position[0]-ashore.x,s.position[2]-ashore.z);
-        consider({kind:'person',soul:s.soul,doing:watchDoing(s)},d,s.position[0],s.position[2],14);
+        consider({kind:'person',post:s,soul:s.soul,doing:watchDoing(s)},d,s.position[0],s.position[2],14);
       }
       if(mateAshore?.figure?.visible&&mateAshore.figure.soul){
         const mf=mateAshore.figure;
         const d=Math.hypot(mf.position[0]-ashore.x,mf.position[2]-ashore.z);
-        consider({kind:'person',soul:mf.soul,doing:mateDoing(mateAshore)},d,mf.position[0],mf.position[2],12);
+        consider({kind:'person',mate:true,soul:mf.soul,doing:mateDoing(mateAshore)},d,mf.position[0],mf.position[2],12);
       }
       // If no citizen is within easy speaking distance, offer to inspect the building directly ahead.
       if(!best){
@@ -4668,7 +4683,12 @@ async function main() {
       if(target.kind==='person'){
         storyAsked={id:target.soul.id,name:target.soul.name};
         buildingCard.hide();
-        folkCard.show(target.soul,target.doing);
+        engageNpcFromTarget(target);
+        if(document.body.classList.contains('diegetic-mode') && typeof startDiegeticLiveWithTarget==='function'){
+          startDiegeticLiveWithTarget(target);
+        }else{
+          folkCard.show(target.soul,target.doing);
+        }
         return true;
       }
       if(target.kind==='building'){
@@ -4742,6 +4762,15 @@ async function main() {
       ashore.on=true;
       placeAshoreCamera(0,true);
       updateHelp(true);updateAshoreHud();updatePortCall();
+    };
+    toggleShoreWalkRef=()=>shoreWalkButton.onclick();
+    pilotInRef=()=>{
+      const port=pilotablePort();
+      if(!port)return false;
+      careerPort.hirePilot();
+      voyageCtl.logExternal?.(`A pilot brought us in to ${port.name}.`,'order');
+      reloadAtPort(port,null,{pilotIn:true});
+      return true;
     };
     // Where the captain is: aboard or ashore, feet and camera eye, and 3rd/1st-person toggle.
     window.oceanCaptain={
@@ -4937,7 +4966,41 @@ async function main() {
   pauseButton.id='pause-toggle';pauseButton.title=simPaused?'Resume simulation (P)':'Pause simulation (P)';
   pauseButton.setAttribute('aria-pressed',String(simPaused));
   pauseButton.onclick=()=>setSimPaused(!simPaused);
-  cameraDock.append(pauseButton,performanceButton);
+  const cleanViewBtn=document.createElement('button');
+  cleanViewBtn.id='clean-view-toggle';cleanViewBtn.type='button';cleanViewBtn.className='icon-button';
+  cleanViewBtn.title='Hide buttons & grids — voice-first immersion (U)';
+  cleanViewBtn.setAttribute('aria-label','Hide buttons and HUD for voice-first immersion');
+  cleanViewBtn.setAttribute('aria-pressed','false');
+  cleanViewBtn.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const diegeticRestorePill=document.createElement('button');
+  diegeticRestorePill.id='diegetic-restore-pill';diegeticRestorePill.type='button';
+  diegeticRestorePill.textContent='U · Show controls · C · Speak';
+  diegeticRestorePill.title='Restore HUD buttons & dashboards (U)';
+  document.body.append(diegeticRestorePill);
+  const diegeticVoiceBar=document.createElement('aside');
+  diegeticVoiceBar.id='diegetic-voice-bar';diegeticVoiceBar.hidden=true;
+  diegeticVoiceBar.setAttribute('aria-label','Live voice conversation');
+  diegeticVoiceBar.innerHTML='<div class="dvb-head"><span class="dvb-who"></span><button type="button" class="dvb-mic">Mic</button><button type="button" class="dvb-ui">Show UI</button><button type="button" class="dvb-end">End</button></div><p class="dvb-line"></p><form class="dvb-form"><input type="text" maxlength="280" placeholder="Speak aloud or type…"/><button type="submit">Say</button></form>';
+  document.body.append(diegeticVoiceBar);
+  setDiegeticMode=on=>{
+    const next=Boolean(on);
+    document.body.classList.toggle('diegetic-mode',next);
+    cleanViewBtn.setAttribute('aria-pressed',String(next));
+    if(next){
+      setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);setPerformanceOpen(false);
+      landfallUI?.close?.();warpUI?.close?.();
+      if(folkCard?.open)folkCard.hide();
+      buildingCard?.hide?.();
+      document.getElementById('career-opening-card')?.remove();
+    }
+    window.oceanDiegeticMode=next;
+    return next;
+  };
+  cleanViewBtn.onclick=()=>setDiegeticMode(!document.body.classList.contains('diegetic-mode'));
+  diegeticRestorePill.onclick=()=>setDiegeticMode(false);
+  diegeticVoiceBar.querySelector('.dvb-ui').onclick=()=>setDiegeticMode(false);
+  window.setDiegeticMode=setDiegeticMode;
+  cameraDock.append(cleanViewBtn,pauseButton,performanceButton);
   panel.before(cameraDock);
   addEventListener('keydown',e=>{
     if(e.key!=='Escape')return;
@@ -6268,6 +6331,18 @@ async function main() {
     port.streets=port.caravanPeople?.people>0&&typeof mergeStreetPeople==='function'
       ?mergeStreetPeople(townStreets,port.caravanPeople,{prepend:true})
       :townStreets;
+    // Keep any engaged townsperson locked by soul.id if caravan merges or street refreshes shift walker indices!
+    if(engagedNpc?.kind==='town'&&engagedNpc.soul?.id!=null&&port.streets?.souls){
+      const nextIdx=port.streets.souls.findIndex(s=>s?.id===engagedNpc.soul.id);
+      if(nextIdx>=0){
+        const prevId=engagedNpc.speakerIdentity;
+        engagedNpc.walkerIndex=nextIdx;
+        engagedNpc.speakerIdentity=nextIdx>>>0;
+        if(facialSpeech.active&&facialSpeech.active.identity===prevId)facialSpeech.setActiveIdentity(engagedNpc.speakerIdentity);
+        const focusX=ashore.on?ashore.x:cam.x, focusZ=ashore.on?ashore.z:cam.z;
+        townsfolk?.setEngaged?.(nextIdx,focusX,focusZ);
+      }
+    }
     townsfolk?.refresh?.(port);
   }
   // During fast voyage warp (>10x) or far offshore (>7 km from the port's base region), defer heavy port-interior
@@ -6589,29 +6664,49 @@ async function main() {
   const armyFolkOnScreen=(s,rect,off)=>s.soul&&s.visible!==false?folkStandsAt(s.position[0]+off.x,s.position[1],s.position[2]+off.z,rect):null;
   const shipFolkSeen=()=>{const vs=terrain?.tradeVessels?.locate?.();if(!vs?.length)return null;const out=[];for(const v of vs)for(const d of v.deckPeople??[])out.push(d);return out.length?out:null;};
   const shipFolkOnScreen=(d,rect,off)=>d.soul?folkStandsAt(d.x+off.x,d.y,d.z+off.z,rect):null;
-  const anyFolkActive=()=>Boolean(folkSeen()||watchSeen()||armyFolkSeen()||mateAshore?.figure?.visible||(terrain?.tradeVessels?.count??0)>0||ashore.on);
+  const ownDeckCrewWorld=s=>{
+    const hd=vessels[0]?.hullData;if(!hd||!s?.position)return null;
+    const x=s.position[0],y=s.position[1],z=s.position[2];
+    return [hd[16]+hd[0]*x+hd[4]*y-hd[8]*z,hd[17]+hd[1]*x+hd[5]*y-hd[9]*z,hd[18]+hd[2]*x+hd[6]*y-hd[10]*z];
+  };
+  const ownDeckCrewSeen=()=>ashore.on?null:(vessels[0]?.crew?.state?.crew??null);
+  const anyFolkActive=()=>Boolean(folkSeen()||watchSeen()||armyFolkSeen()||mateAshore?.figure?.visible||ownDeckCrewSeen()?.length||(terrain?.tradeVessels?.count??0)>0||ashore.on);
   const folkAbout=(streets,index,stride)=>folkDoing(streets.souls[index],stride,streets.walkers[index*WALKER_WORDS+8]);
   // Whoever is under a point of the window, of those who stand tall enough there to be made out. Of several within
   // reach of it, the one nearer the eye is meant unless another is much nearer the point: whoever stands in front
   // hides those behind (a wall between is not known here).
   function folkUnder(clientX,clientY){
-    const streets=folkSeen(),posts=watchSeen(),armies=armyFolkSeen(),decks=shipFolkSeen();
-    if(!streets&&!posts&&!armies&&!decks&&!mateAshore?.figure?.visible)return null;
+    const streets=folkSeen(),posts=watchSeen(),armies=armyFolkSeen(),decks=shipFolkSeen(),ownCrew=ownDeckCrewSeen();
+    if(!streets&&!posts&&!armies&&!decks&&!ownCrew?.length&&!mateAshore?.figure?.visible)return null;
     const rect=canvas.getBoundingClientRect(),px=clientX-rect.left,py=clientY-rect.top,count=streets?Math.min(streets.souls.length,townsfolk.people):0;
     const off=terrain?.getWorldOffset?.()??{x:0,z:0};
-    let best=-1,post=null,armyHit=null,shipHit=null,least=Infinity;
+    let best=-1,post=null,armyHit=null,shipHit=null,deckHit=null,deckIdx=-1,least=Infinity;
     const nearer=seen=>{
       if(!seen||seen.tall<FOLK_LEAST_PX)return false;
       const reach=Math.max(FOLK_REACH_PX,seen.tall*.6), d=Math.hypot(seen.x-px,seen.y-py)/reach,score=seen.depth*(.5+d);
       if(!(d<1&&score<least))return false;
       least=score;return true;
     };
-    for(let i=0;i<count;i++)if(nearer(folkOnScreen(streets,i,rect))){best=i;post=null;armyHit=null;shipHit=null;}
-    for(const s of posts??[])if(nearer(watchOnScreen(s,rect))){post=s;armyHit=null;shipHit=null;}
-    for(const a of armies??[])if(nearer(armyFolkOnScreen(a,rect,off))){armyHit=a;post=null;shipHit=null;}
-    for(const d of decks??[])if(nearer(shipFolkOnScreen(d,rect,off))){shipHit=d;post=null;armyHit=null;}
+    for(let i=0;i<count;i++)if(nearer(folkOnScreen(streets,i,rect))){best=i;post=null;armyHit=null;shipHit=null;deckHit=null;}
+    for(const s of posts??[])if(nearer(watchOnScreen(s,rect))){post=s;armyHit=null;shipHit=null;deckHit=null;}
+    for(const a of armies??[])if(nearer(armyFolkOnScreen(a,rect,off))){armyHit=a;post=null;shipHit=null;deckHit=null;}
+    for(const d of decks??[])if(nearer(shipFolkOnScreen(d,rect,off))){shipHit=d;post=null;armyHit=null;deckHit=null;}
+    for(let ci=0;ci<(ownCrew?.length??0);ci++){
+      const s=ownCrew[ci];
+      if(!s||s.visible===false||s.vacant||(s.role==='Mate'&&!firstMate)||s.casualtyState==='fallen'||s.role==='Captain'||s.roles?.includes('captain'))continue;
+      const w=ownDeckCrewWorld(s);if(!w)continue;
+      if(nearer(folkStandsAt(w[0],w[1],w[2],rect))){deckHit=s;deckIdx=ci;best=-1;post=null;armyHit=null;shipHit=null;}
+    }
     const mate=mateAshore?.figure;
     if(mate?.visible&&nearer(folkStandsAt(mate.position[0],mate.position[1],mate.position[2],rect)))return {mate:true,soul:mate.soul,doing:mateDoing(mateAshore)};
+    if(deckHit){
+      const isMate=deckHit.role==='Mate';
+      const soul=isMate&&firstMate
+        ?{id:firstMate.id,name:firstMate.name,age:firstMate.age,sex:firstMate.sex,role:firstMate.role||'First mate'}
+        :{id:-(deckIdx+1),name:deckHit.name||deckHit.role||'Sailor',age:deckHit.soul?.age??(isMate?36:28),sex:deckHit.sex==='female'?'f':'m',role:isMate?'First mate':(deckHit.role||'Deckhand')};
+      const doing=isMate?'standing watch as your first mate aboard ship':`standing ${String(deckHit.role||'deck').toLowerCase()} watch aboard ${voyageCtl?.voyage?.shipName||'your vessel'}`;
+      return {deck:deckHit,deckIndex:deckIdx,soul,doing};
+    }
     if(shipHit)return {ship:shipHit,soul:shipHit.soul,doing:shipHit.doing};
     if(armyHit)return {army:armyHit,soul:armyHit.soul,doing:`Serving in ${armyHit.hostName}${armyHit.state&&armyHit.state!=='idle'?' ('+armyHit.state+')':''}`};
     if(post)return {post,soul:post.soul,doing:watchDoing(post)};
@@ -6628,6 +6723,142 @@ async function main() {
     const post=watchSeen()?.find(s=>s.soul?.id===id);
     return post?watchDoing(post):firstMate?.id===id?mateDoing(mateAshore):'';
   }
+  // Unified engagement controller: halts and turns any engaged human (townsperson on GPU, fort watch, ship deckhand,
+  // or First Mate) to face the captain while conversing, and cleanly releases them when done or walking away.
+  let engagedNpc=null;
+  let liveSessionScope=null; // 'mate-bar' | 'folk-card' | null
+  let folkLiveUi=null;
+  function releaseEngagedNpc({ keepLive = false } = {}){
+    const prev=engagedNpc;
+    engagedNpc=null;
+    if(prev?.actor){
+      prev.actor.engageYaw=NaN;
+      prev.actor.faceSpeaking=false;
+    }
+    townsfolk?.setEngaged?.(-1);
+    if(!keepLive && liveSessionScope==='folk-card' && geminiLive?.active){
+      geminiLive.disconnect();
+      liveSessionScope=null;
+    }
+  }
+  function engageNpcFromTarget(found){
+    releaseEngagedNpc({ keepLive: false });
+    if(!found)return null;
+    const focusX=ashore.on?ashore.x:cam.x, focusZ=ashore.on?ashore.z:cam.z;
+    if(Number.isInteger(found.index)&&found.index>=0){
+      const streets=folkSeen();
+      const stride=streets&&found.index<townsfolk.people?folkWalker(streets,found.index):null;
+      const frozenLocalPos=stride?[stride.position.x,stride.position.y,stride.position.z]:null;
+      engagedNpc={kind:'town',walkerIndex:found.index,soul:found.soul,doing:found.doing,speakerIdentity:found.index>>>0,frozenLocalPos};
+      townsfolk?.setEngaged?.(found.index,focusX,focusZ);
+      return engagedNpc;
+    }
+    if(found.post){
+      const watchList=watchSeen()??[];
+      const wIdx=Math.max(0,watchList.indexOf(found.post));
+      if(!(Number.isInteger(found.post.faceIdentity)&&found.post.faceIdentity>=0)){
+        found.post.faceIdentity=(0x3E0000+wIdx)>>>0;
+      }
+      found.post.faceSpeaking=true;
+      engagedNpc={kind:'watch',actor:found.post,soul:found.soul,doing:found.doing,speakerIdentity:found.post.faceIdentity>>>0};
+      return engagedNpc;
+    }
+    if(found.deck){
+      const crewIdx=Number.isInteger(found.deckIndex)&&found.deckIndex>=0?found.deckIndex:0;
+      const isMate=found.deck.role==='Mate';
+      const fid=isMate?CREW_FACE_SPEAKER_MATE_ID:((0x3D0000+crewIdx)>>>0);
+      found.deck.faceIdentity=fid;
+      found.deck.faceSpeaking=true;
+      engagedNpc={kind:'deck',actor:found.deck,soul:found.soul,doing:found.doing,speakerIdentity:fid};
+      return engagedNpc;
+    }
+    if(found.mate&&mateAshore?.figure){
+      mateAshore.figure.faceSpeaking=true;
+      engagedNpc={kind:'mate',actor:mateAshore.figure,soul:found.soul,doing:found.doing,speakerIdentity:CREW_FACE_SPEAKER_MATE_ID};
+      return engagedNpc;
+    }
+    return null;
+  }
+  function engageActiveMate(){
+    if(ashore.on&&mateAshore?.figure?.visible){
+      return engageNpcFromTarget({mate:true,soul:mateAshore.figure.soul??firstMate,doing:mateDoing(mateAshore)});
+    }
+    const dm=syncShipMateFaceId();
+    if(dm){
+      const crewList=vessels[0]?.crew?.state?.crew??[];
+      return engageNpcFromTarget({deck:dm,deckIndex:crewList.indexOf(dm),soul:firstMate??{id:-1,name:dm.name,role:'First mate',sex:dm.sex==='female'?'f':'m',age:36},doing:'standing watch as first mate'});
+    }
+    return null;
+  }
+  function engagedNpcHeadWorld(){
+    if(!engagedNpc)return null;
+    if(engagedNpc.kind==='town'){
+      if(engagedNpc.frozenLocalPos){
+        const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
+        return [engagedNpc.frozenLocalPos[0]+wo.x,engagedNpc.frozenLocalPos[1]+1.52,engagedNpc.frozenLocalPos[2]+wo.z];
+      }
+      const streets=folkSeen();
+      const stride=streets&&engagedNpc.walkerIndex<townsfolk.people?folkWalker(streets,engagedNpc.walkerIndex):null;
+      return stride?[stride.position.x,stride.position.y+1.52,stride.position.z]:null;
+    }
+    if((engagedNpc.kind==='watch'||engagedNpc.kind==='mate')&&engagedNpc.actor?.position){
+      const p=engagedNpc.actor.position;
+      return [p[0],p[1]+1.52,p[2]];
+    }
+    if(engagedNpc.kind==='deck'&&engagedNpc.actor){
+      const w=ownDeckCrewWorld(engagedNpc.actor);
+      return w?[w[0],w[1]+1.52,w[2]]:null;
+    }
+    return null;
+  }
+  function stepEngagedNpc(){
+    if(!engagedNpc)return;
+    const focusX=ashore.on?ashore.x:cam.x, focusZ=ashore.on?ashore.z:cam.z;
+    if(engagedNpc.kind==='town'){
+      const streets=folkSeen();
+      if(engagedNpc.soul?.id!=null&&streets?.souls&&streets.souls[engagedNpc.walkerIndex]?.id!==engagedNpc.soul.id){
+        const nextIdx=streets.souls.findIndex(s=>s?.id===engagedNpc.soul.id);
+        if(nextIdx>=0){
+          const prevId=engagedNpc.speakerIdentity;
+          engagedNpc.walkerIndex=nextIdx;
+          engagedNpc.speakerIdentity=nextIdx>>>0;
+          if(facialSpeech.active&&facialSpeech.active.identity===prevId)facialSpeech.setActiveIdentity(engagedNpc.speakerIdentity);
+        }
+      }
+      const stride=streets&&engagedNpc.walkerIndex<townsfolk.people?folkWalker(streets,engagedNpc.walkerIndex):null;
+      // Keep townsperson halted and facing the captain unless you walk > 20 m away (only auto-drop while walking ashore, not Free Cam portraits).
+      if(ashore.on&&stride&&Math.hypot(stride.position.x-ashore.x,stride.position.z-ashore.z)>20){
+        folkCard.hide();
+        releaseEngagedNpc();
+        return;
+      }
+      townsfolk?.setEngaged?.(engagedNpc.walkerIndex,focusX,focusZ);
+      return;
+    }
+    if(engagedNpc.kind==='watch'&&engagedNpc.actor){
+      const p=engagedNpc.actor.position;
+      if(ashore.on&&Math.hypot(p[0]-ashore.x,p[2]-ashore.z)>20){folkCard.hide();releaseEngagedNpc();return;}
+      engagedNpc.actor.engageYaw=Math.atan2(focusX-p[0],focusZ-p[2]);
+      engagedNpc.actor.faceSpeaking=true;
+      return;
+    }
+    if(engagedNpc.kind==='deck'&&engagedNpc.actor){
+      const hd=vessels[0]?.hullData, w=ownDeckCrewWorld(engagedNpc.actor);
+      if(hd&&w){
+        const dx=focusX-w[0], dy=(ashore.on?ashore.y:cam.y)-w[1], dz=focusZ-w[2];
+        // Project world delta onto hull local right (+X = hd[0..2]) and forward (+Z = -hd[8..10])
+        const lx=dx*hd[0]+dy*hd[1]+dz*hd[2];
+        const lz=-(dx*hd[8]+dy*hd[9]+dz*hd[10]);
+        if(lx*lx+lz*lz>0.04)engagedNpc.actor.engageYaw=Math.atan2(lx,lz);
+      }
+      engagedNpc.actor.faceSpeaking=true;
+      return;
+    }
+    if(engagedNpc.kind==='mate'&&engagedNpc.actor){
+      engagedNpc.actor.faceSpeaking=true;
+    }
+  }
+
   let storyteller=null;
   // The model's card of someone. Of the mate it says they are on the road (they left its roll to go to sea, as one
   // of its travellers): here that line says where they truly are.
@@ -6640,11 +6871,15 @@ async function main() {
   const folkCard=createFolkCard({
     person:folkCardOf,
     whereabouts:folkWhereabouts,
-    extra:(soul,el,card)=>{
+    onClose:()=>{folkLiveUi=null;releaseEngagedNpc();},
+    extra:(soul,el,card,_raw,options)=>{
       storyteller?.card(soul,el);
-      if(!soul||!Number.isFinite(soul.id))return;
-      const isMyMate=Boolean(firstMate&&firstMate.id===soul.id);
+      if(!soul)return;
+      const isBoardSoul=Number.isFinite(soul.id)&&soul.id>=0;
+      const isMyMate=Boolean(firstMate&&isBoardSoul&&firstMate.id===soul.id);
+      const isDeckPerson=Boolean(options?.deckActor);
       const isAdult=!Number.isFinite(soul.age)||soul.age>=16;
+      const canRecruitMate=Boolean(isBoardSoul&&!isMyMate&&isAdult&&boardLife?.state==='alive'&&hasLivePortContact());
       const actions=document.createElement('div');actions.className='folk-actions';
       const replyBox=document.createElement('p');replyBox.className='folk-reply-note';replyBox.hidden=true;
       const anchor=el.querySelector('.folk-said')??el.querySelector('.folk-what');
@@ -6654,12 +6889,132 @@ async function main() {
         if(anchor&&anchor.parentNode===el)anchor.after(...valid);
         else el.append(...valid);
       };
+      // Grounded real-time Gemini 4 Live voice & text conversation panel for ANY human!
+      const liveBox=document.createElement('div');liveBox.className='folk-live-box';
+      const liveHead=document.createElement('div');liveHead.className='folk-live-head';
+      const liveBtn=document.createElement('button');liveBtn.type='button';liveBtn.textContent='Talk Live';
+      const micBtn=document.createElement('button');micBtn.type='button';micBtn.className='folk-live-mic';micBtn.textContent='Mic';micBtn.hidden=true;
+      const liveStatus=document.createElement('span');liveStatus.className='folk-live-status';liveStatus.textContent='';
+      const liveLog=document.createElement('div');liveLog.className='folk-live-log';
+      const liveForm=document.createElement('form');liveForm.className='folk-live-form';
+      const liveInput=document.createElement('input');liveInput.type='text';liveInput.maxLength=280;
+      liveInput.placeholder=`Speak to ${String(soul.name||'them').split(' ')[0]}…`;
+      const liveSend=document.createElement('button');liveSend.type='submit';liveSend.textContent='Say';
+      liveForm.append(liveInput,liveSend);
+      liveHead.append(liveBtn,micBtn,liveStatus);
+      liveBox.append(liveHead,liveLog,liveForm);
+      let curNpcP=null,curUserP=null;
+      const uiHooks={
+        soulId:soul.id,
+        setState(st){
+          if(!liveBox.isConnected)return;
+          const isMine=liveSessionScope==='folk-card';
+          const conn=isMine&&st.state==='connecting';
+          const on=isMine&&st.state==='connected';
+          liveBtn.textContent=conn?'Connecting…':(on?'End Live':'Talk Live');
+          liveBtn.classList.toggle('folk-live-on',conn||on);
+          liveBtn.disabled=conn;
+          micBtn.hidden=!on;
+          micBtn.textContent=st.micActive?'Listening…':'Mic';
+          micBtn.classList.toggle('listening',Boolean(on&&st.micActive));
+          if(on&&st.profile){
+            liveStatus.textContent=`${st.profile.voice} · ${st.profile.tongue}${st.micActive?' · Mic live':(st.speaking?' · Speaking':' · Ready')}`;
+          }else if(conn){
+            liveStatus.textContent='Opening Gemini 4 Live…';
+          }else if(st.state==='error'&&st.error){
+            liveStatus.textContent=st.error;
+          }else if(!on){
+            liveStatus.textContent='';
+          }
+        },
+        appendTranscript(ev){
+          if(!liveBox.isConnected||!ev?.text)return;
+          if(ev.role==='system'){
+            const p=document.createElement('p');p.className='live-sys';p.textContent=ev.text;
+            liveLog.append(p);liveLog.scrollTop=liveLog.scrollHeight;return;
+          }
+          if(ev.role==='user'){
+            curNpcP=null;
+            if(!curUserP){curUserP=document.createElement('p');curUserP.className='live-user';liveLog.append(curUserP);}
+            curUserP.textContent=`You: “${ev.text}”`;
+            if(ev.final)curUserP=null;
+          }else{
+            curUserP=null;
+            if(!curNpcP){curNpcP=document.createElement('p');curNpcP.className='live-npc';liveLog.append(curNpcP);}
+            curNpcP.textContent=`${ev.who||soul.name}: “${ev.text}”`;
+            if(ev.final)curNpcP=null;
+          }
+          liveLog.scrollTop=liveLog.scrollHeight;
+        },
+      };
+      folkLiveUi=uiHooks;
+      const startFolkLive=async(initialText='')=>{
+        if(!firstMate&&hasLivePortContact())await refreshMateLeadsCache();
+        const knows=mateKnows();
+        const spkId=engagedNpc?.speakerIdentity??(isMyMate||options?.deckActor?.role==='Mate'?CREW_FACE_SPEAKER_MATE_ID:resolveSpeakerIdentityForSoul(soul.id));
+        const character={
+          id:soul.id,name:soul.name,sex:soul.sex,age:soul.age,
+          role:soul.role||(isDeckPerson?'sailor':'citizen'),
+          port:knows.town?.name??terrain?.port?.name??'Lisboa',
+          people:portFolkCulture(terrain?.port),
+          skills:card?.skills??[],
+          about:{nature:card?.nature??'',learning:card?.learning??''},
+        };
+        const casNow=boat.damage?.crewCasualties;
+        const needHands=Boolean(isBoardSoul&&!isMyMate&&isAdult&&casNow&&((casNow.killed??0)+(casNow.wounded??0))>0&&careerPort);
+        const authority=classifyNpcVoiceAuthority({
+          role:character.role,
+          isFirstMate:isMyMate,
+          isCrew:Boolean(isDeckPerson&&!isMyMate),
+          canRecruitMate,
+          canRecruitDeckhand:needHands,
+          hasLivePort:hasLivePortContact(),
+          isAshore:Boolean(ashore.on),
+        });
+        liveSessionScope='folk-card';
+        const tools=buildNpcLiveTools({authority});
+        const res=await geminiLive.connect({
+          speakerIdentity:spkId,
+          character,
+          card,
+          doing:options?.doing??engagedNpc?.doing??'',
+          worldContext:knows,
+          authority,
+          tools,
+          onTool:(name,args)=>handleLiveTool(name,args,{soul,authority,canRecruitMate,isCrewOrMate:Boolean(isDeckPerson||isMyMate)}),
+          greetingText:initialText||`The captain has just walked up to speak with you. Greet the captain briefly in character.`,
+        });
+        if(!res?.ok){liveSessionScope=null;}
+        return res;
+      };
+      liveBtn.onclick=async()=>{
+        if(liveSessionScope==='folk-card'&&geminiLive.active){
+          geminiLive.disconnect();liveSessionScope=null;return;
+        }
+        const res=await startFolkLive();
+        if(res?.ok)await geminiLive.startMic();
+      };
+      micBtn.onclick=async()=>{
+        if(geminiLive.micActive)geminiLive.stopMic();
+        else await geminiLive.startMic();
+      };
+      liveForm.addEventListener('submit',async ev=>{
+        ev.preventDefault();
+        const msg=liveInput.value.trim();if(!msg)return;
+        liveInput.value='';
+        if(liveSessionScope==='folk-card'&&geminiLive.state==='connected'){
+          geminiLive.sendText(msg);
+        }else{
+          await startFolkLive(msg);
+        }
+      });
+
       let topBadge=null;
       if(isMyMate){
         topBadge=document.createElement('p');topBadge.className='folk-mate-preview';
         const tags=formatFirstMateBonuses(firstMate);
         topBadge.textContent=`Serving as your First Mate ✓${tags.length?' · '+tags.join(' · '):''}`;
-      }else if(isAdult&&boardLife?.state==='alive'&&hasLivePortContact()){
+      }else if(canRecruitMate){
         const preview=firstMateBonuses({name:soul.name,role:soul.role,skills:card?.skills??[],about:{learning:card?.learning??''}});
         topBadge=document.createElement('p');topBadge.className='folk-mate-preview';
         topBadge.textContent=`If signed as First Mate: ${preview.tags.join(' · ')}`;
@@ -6673,8 +7028,10 @@ async function main() {
           try{
             await storyMateChoose(soul.id);
             recruitBtn.textContent='Signed on as First Mate ✓';
-            replyBox.textContent=`“Aye, captain — ${soul.name}, at your command. I will fetch my sea chest and follow you aboard.”`;
+            const line=`Aye, captain — ${soul.name}, at your command. I will fetch my sea chest and follow you aboard.`;
+            replyBox.textContent=`“${line}”`;
             replyBox.hidden=false;
+            if(!geminiLive.active)speakStoryLine({kind:'say',person:soul.id,who:soul.name,text:line});
           }catch(err){
             recruitBtn.disabled=false;
             recruitBtn.textContent='Sign on as First Mate';
@@ -6683,20 +7040,40 @@ async function main() {
         };
         actions.append(recruitBtn);
       }
-      // Ask any citizen for live harbour news or trade word!
+      // When seeking a First Mate in town, let the captain ask any citizen for word-of-mouth leads!
+      if(isBoardSoul&&!firstMate&&hasLivePortContact()){
+        const leadBtn=document.createElement('button');leadBtn.type='button';leadBtn.textContent='Ask about a First Mate';
+        leadBtn.onclick=async()=>{
+          leadBtn.disabled=true;
+          const leads=await refreshMateLeadsCache();
+          leadBtn.disabled=false;
+          const others=leads.filter(l=>l.id!==soul.id);
+          const pick=others.length?others.slice(Math.abs(soul.id|0)%Math.max(1,others.length),Math.abs(soul.id|0)%Math.max(1,others.length)+2):[];
+          const picked=pick.length?pick:others.slice(0,2);
+          for(const l of picked)heardMateLeads.add(l.id);
+          const line=picked.length
+            ?`Looking for a First Mate, captain? Ask after ${picked.map(l=>`${l.name}, a ${l.role||'local hand'}${l.home?` near ${l.home}`:''} (${l.summary})`).join(' — or ')}.`
+            :`Folks say I know my own way around ropes and tides, captain — speak with me if you’d have me aboard.`;
+          replyBox.textContent=`“${line}”`;replyBox.hidden=false;
+          if(!geminiLive.active)speakStoryLine({kind:'say',person:soul.id,who:soul.name,text:line,speakerIdentityOverride:engagedNpc?.speakerIdentity});
+        };
+        actions.append(leadBtn);
+      }
+      // Ask any citizen for live harbour news or trade word (and speak it aloud with lip-sync)!
       const newsBtn=document.createElement('button');newsBtn.type='button';newsBtn.textContent='Ask for harbour news';
       newsBtn.onclick=()=>{
         const latest=(boardLife?.news??[]).slice(-3).reverse();
-        const line=latest.length
-          ?`“Word along the quay? ${latest[0].date}: ${latest[0].text}”`
-          :`“Quiet tide at ${rawPortName()||'the harbour'} today, captain. Check the Harbour Master for fresh charters.”`;
-        replyBox.textContent=line;replyBox.hidden=false;
+        const plain=latest.length
+          ?`Word along the quay? ${latest[0].date}: ${latest[0].text}`
+          :`Quiet tide at ${rawPortName()||'the harbour'} today, captain. Check the Harbour Master for fresh charters.`;
+        replyBox.textContent=`“${plain}”`;replyBox.hidden=false;
+        if(!geminiLive.active)speakStoryLine({kind:'say',person:isDeckPerson&&options?.deckActor?.role==='Mate'?null:soul.id,who:soul.name,text:plain,speakerIdentityOverride:engagedNpc?.speakerIdentity});
       };
       actions.append(newsBtn);
       // Offer to hire a lost hand directly off the street when shorthanded!
       const cas=boat.damage?.crewCasualties;
       const missingHands=cas?((cas.killed??0)+(cas.wounded??0)):0;
-      if(!isMyMate&&isAdult&&missingHands>0&&careerPort){
+      if(isBoardSoul&&!isMyMate&&isAdult&&missingHands>0&&careerPort){
         const bounty=NEW_WORLD_ERA.costs.handBounty;
         const deckBtn=document.createElement('button');deckBtn.type='button';
         deckBtn.textContent=`Sign on as deckhand (${careerMoney(NEW_WORLD_ERA.currency,bounty)})`;
@@ -6710,12 +7087,14 @@ async function main() {
           careerStore.write({career:careerPort.ledger});
           reviveCompany(crew?.state);refreshCrewRosterDOM();updateCrewUI();
           deckBtn.disabled=true;deckBtn.textContent='Signed aboard ✓';
-          replyBox.textContent=`“For ${careerMoney(NEW_WORLD_ERA.currency,bounty)} I’ll pull an oar and haul a halyard, captain!”`;
+          const line=`For ${careerMoney(NEW_WORLD_ERA.currency,bounty)} I’ll pull an oar and haul a halyard, captain!`;
+          replyBox.textContent=`“${line}”`;
           replyBox.hidden=false;
+          if(!geminiLive.active)speakStoryLine({kind:'say',person:soul.id,who:soul.name,text:line,speakerIdentityOverride:engagedNpc?.speakerIdentity});
         };
         actions.append(deckBtn);
       }
-      if(topBadge||actions.childElementCount)insertTop(topBadge,actions.childElementCount?actions:null,actions.childElementCount?replyBox:null);
+      insertTop(liveBox,topBadge,actions.childElementCount?actions:null,actions.childElementCount?replyBox:null);
     },
   });
   const folkName=document.createElement('div');folkName.id='folk-name';folkName.hidden=true;document.body.append(folkName);
@@ -6725,7 +7104,23 @@ async function main() {
     const press=folkPress;folkPress=null;
     if(!press||press.id!==e.pointerId||Math.hypot(e.clientX-press.x,e.clientY-press.y)>6||performance.now()-press.at>600)return;
     const found=folkUnder(e.clientX,e.clientY);
-    if(found){storyAsked={id:found.soul.id,name:found.soul.name};buildingCard.hide();folkCard.show(found.soul,found.doing);return;}
+    if(found){
+      storyAsked={id:found.soul.id,name:found.soul.name};
+      buildingCard.hide();
+      engageNpcFromTarget(found);
+      if(document.body.classList.contains('diegetic-mode') && typeof startDiegeticLiveWithTarget==='function'){
+        startDiegeticLiveWithTarget(found);
+        return;
+      }
+      if(found.deck){
+        const isMate=found.deck.role==='Mate'&&Boolean(firstMate);
+        const localSpeech=isMate?null:`${found.soul.name}, ${found.soul.role.toLowerCase()} aboard ${voyageCtl?.voyage?.shipName||'your vessel'}. Standing ready for your word, captain.`;
+        folkCard.show(found.soul,found.doing,{deckActor:found.deck,doing:found.doing,localSpeech});
+      }else{
+        folkCard.show(found.soul,found.doing,{doing:found.doing});
+      }
+      return;
+    }
     const building=buildingUnder(e.clientX,e.clientY);
     if(building){folkCard.hide();buildingCard.show(building);}
   });
@@ -6827,7 +7222,9 @@ async function main() {
     if(found){
       const shipTag=found.ship?(found.ship.shipName?' · '+found.ship.shipName+(found.ship.homePort?' ('+found.ship.homePort+')':''):''):'';
       const armyTag=found.army?(' · '+found.army.hostName):'';
-      const recruitCue=ashore.on&&!firstMate&&!found.mate?' · Click to speak & recruit':'';
+      const recruitCue=ashore.on&&!firstMate&&!found.mate
+        ?(heardMateLeads.has(found.soul.id)?' · ⭐ Recommended for First Mate':' · Click to speak')
+        :'';
       folkName.textContent=found.soul.name+(found.soul.role?', '+found.soul.role:'')+(found.ship?shipTag:found.army?armyTag:found.post?' · '+found.post.role:found.mate?' · first mate':'')+recruitCue;
       folkName.style.left=x+'px';folkName.style.top=y+'px';
       folkName.hidden=false;canvas.style.cursor='pointer';
@@ -6882,6 +7279,32 @@ async function main() {
   const MATE_KEPT='waterworld.mate';
   const mateOfRecord=()=>{const kept=careerStore.read()?.mate;if(kept)return kept;try{return JSON.parse(sessionStorage.getItem(MATE_KEPT)??'null');}catch{return null;}};
   firstMate=mateOfRecord();mateAshore=null;storyAsked=null;
+  boat.mateVacant=!firstMate;
+  let cachedMateLeads=[], cachedMateLeadsAt=-Infinity, cachedMateLeadsBoard='';
+  const heardMateLeads=new Set();
+  async function refreshMateLeadsCache(){
+    if(firstMate||!hasLivePortContact()||boardLife?.state!=='alive')return cachedMateLeads;
+    const bKey=`${boardLife.port}:${boardLife.year}:${boardLife.day}`;
+    if(cachedMateLeads.length&&cachedMateLeadsBoard===bKey&&performance.now()-cachedMateLeadsAt<45000)return cachedMateLeads;
+    try{
+      const list=await storyMateCandidates(6);
+      if(Array.isArray(list)){
+        const onStreetIds=new Set((folkSeen()?.souls??[]).map(s=>s?.id).filter(id=>id!=null));
+        cachedMateLeads=list.map(c=>{
+          const b=firstMateBonuses({name:c.name,role:c.role,about:{learning:c.learning??''}});
+          return {
+            id:c.id,name:c.name,age:c.age,sex:c.sex,role:c.role,home:c.home??null,
+            nature:c.nature??'',learning:c.learning??'',
+            onStreet:onStreetIds.has(c.id),
+            summary:[c.nature,c.learning,b.tags.slice(0,2).join(', ')].filter(Boolean).join(' · ')||'steady mariner',
+          };
+        });
+        cachedMateLeadsAt=performance.now();
+        cachedMateLeadsBoard=bKey;
+      }
+    }catch{/* board busy */}
+    return cachedMateLeads;
+  }
   // Whether the living model is the one the mate was born in: only there is their number theirs.
   function mateOfThisBoard(){return Boolean(firstMate&&boardLife?.state==='alive'&&firstMate.board===boardLife.port+':'+boardLife.year);}
   // The mate has gone to sea: the model is told so whenever it wakes with them still on its roll (a world taken up
@@ -6912,7 +7335,676 @@ async function main() {
       ...(isLisbon?{palace:'Paço da Ribeira (Terreiro do Paço) & Alcáçova Keep'}:{}),
     };
   };
-  const shipMate=()=>vessels[0]?.crew?.state?.crew?.find(s=>s.role==='Mate')?.name??'The mate';
+  const rawShipMateActor=()=>vessels[0]?.crew?.state?.crew?.find(s=>s.role==='Mate')??null;
+  const shipMateObj=()=>firstMate?rawShipMateActor():null;
+  const shipMate=()=>firstMate?.name??'';
+  // Sync the player ship's Mate billet: completely vacant until a First Mate is recruited ashore;
+  // once recruited, enlist that exact townsperson's identity, appearance, and speaker ID onto the deck Mate.
+  function syncShipMateFaceId(){
+    boat.mateVacant=!firstMate;
+    const m=rawShipMateActor();
+    if(!m)return null;
+    if(!firstMate){
+      m.vacant=true;
+      m.visible=false;
+      m.faceSpeaking=false;
+      m._recruitedMateId=null;
+      return null;
+    }
+    m.vacant=false;
+    if(m._recruitedMateId!==firstMate.id){
+      const people=firstMate.people??null;
+      m.indigenous=people!=null;
+      m.cultureId=people;
+      garrisonEnlist(m,{...firstMate,of:'mate'});
+      m.role='Mate';
+      m.name=firstMate.name;
+      m.sex=(firstMate.sex==='f'||firstMate.sex==='female')?'female':'male';
+      m._recruitedMateId=firstMate.id;
+    }
+    if(m.faceIdentity!==CREW_FACE_SPEAKER_MATE_ID)m.faceIdentity=CREW_FACE_SPEAKER_MATE_ID;
+    return m;
+  }
+  syncShipMateFaceId();
+  const facialSpeech=createFacialSpeech({
+    getAudioContext:()=>audio?.ctx??null,
+    enabled:qs.get('voice')!=='off',
+    onStatus:st=>{
+      if(!storyteller?.setVoiceStatus)return;
+      if(st?.live)return;
+      if(!st?.speaking){storyteller.setVoiceStatus('');return;}
+      const p=st.profile;
+      const tag=p?`${p.voice} · ${p.tongue}${st.mode==='preparing'?' …':''}`:'';
+      storyteller.setVoiceStatus(tag);
+    },
+  });
+  function resolveSpeakerIdentityForSoul(personId){
+    if(personId==null||personId===firstMate?.id)return CREW_FACE_SPEAKER_MATE_ID;
+    const folkList=folkSeen()?.souls;
+    const folkIdx=folkList?folkList.findIndex(one=>one?.id===personId):-1;
+    if(folkIdx>=0)return folkIdx>>>0;
+    const watchList=watchSeen();
+    const watchIdx=watchList?watchList.findIndex(s=>s.soul?.id===personId):-1;
+    if(watchIdx>=0){
+      const wp=watchList[watchIdx];
+      if(!(Number.isInteger(wp.faceIdentity)&&wp.faceIdentity>=0))wp.faceIdentity=(0x3E0000+watchIdx)>>>0;
+      return wp.faceIdentity>>>0;
+    }
+    return Number(personId)>>>0;
+  }
+  function parseVoiceBearingDeg(raw){
+    if(typeof raw==='number'&&Number.isFinite(raw))return ((raw%360)+360)%360;
+    const s=String(raw??'').trim();
+    if(!s)return NaN;
+    const num=Number(s.replace(/°|deg|degrees/gi,'').trim());
+    if(Number.isFinite(num))return ((num%360)+360)%360;
+    const clean=s.toUpperCase().replace(/\./g,'').replace(/\s+/g,' ');
+    const exactIdx=COMPASS_POINTS_32.findIndex(p=>p.toUpperCase()===clean);
+    if(exactIdx>=0)return exactIdx*11.25;
+    const wordMap={
+      NORTH:0,NORTHEAST:45,'NORTH-EAST':45,EAST:90,SOUTHEAST:135,'SOUTH-EAST':135,
+      SOUTH:180,SOUTHWEST:225,'SOUTH-WEST':225,WEST:270,NORTHWEST:315,'NORTH-WEST':315,
+      'NORTH-NORTHEAST':22.5,'EAST-NORTHEAST':67.5,'EAST-SOUTHEAST':112.5,'SOUTH-SOUTHEAST':157.5,
+      'SOUTH-SOUTHWEST':202.5,'WEST-SOUTHWEST':247.5,'WEST-NORTHWEST':292.5,'NORTH-NORTHWEST':337.5,
+    };
+    if(Object.hasOwn(wordMap,clean))return wordMap[clean];
+    return NaN;
+  }
+  function resolveVoicePlace(targetName){
+    const q=String(targetName??'').trim().toLowerCase();
+    if(!q)return null;
+    const ports=HISTORICAL_COLONIAL_PORTS??[];
+    const matchPort=ports.find(p=>p.name?.toLowerCase()===q||p.id?.toLowerCase()===q)
+      ??ports.find(p=>p.name?.toLowerCase().includes(q)||p.id?.toLowerCase().includes(q));
+    if(matchPort)return {lat:matchPort.latitude,lon:matchPort.longitude,name:matchPort.name,kind:'port'};
+    const region=(SPANISH_MAIN_1550_REGIONS??[]).find(r=>r.name?.toLowerCase().includes(q)||r.id?.toLowerCase().includes(q));
+    if(region&&Number.isFinite(region.latitude)&&Number.isFinite(region.longitude)){
+      return {lat:region.latitude,lon:region.longitude,name:region.name,kind:'landmark'};
+    }
+    const lv=(LANDFALL_VIEWS??[]).find(r=>r.name?.toLowerCase().includes(q)||r.id?.toLowerCase().includes(q));
+    if(lv&&Number.isFinite(lv.latitude)&&Number.isFinite(lv.longitude)){
+      return {lat:lv.latitude,lon:lv.longitude,name:lv.name,kind:'landmark'};
+    }
+    return null;
+  }
+  function matchVoiceGood(query, goodsList){
+    const q=String(query??'').trim().toLowerCase();
+    if(!q||!Array.isArray(goodsList))return null;
+    return goodsList.find(g=>g.id?.toLowerCase()===q||g.name?.toLowerCase()===q)
+      ??goodsList.find(g=>g.name?.toLowerCase().includes(q)||q.includes(g.id?.toLowerCase()||'___'));
+  }
+  async function handleLiveTool(name,args,{soul=null,authority=null,canRecruitMate=false,isCrewOrMate=false}={}){
+    const auth=authority??classifyNpcVoiceAuthority({role:soul?.role,isFirstMate:Boolean(firstMate&&soul?.id===firstMate.id),isCrew:Boolean(isCrewOrMate&&(!firstMate||soul?.id!==firstMate.id)),canRecruitMate,hasLivePort:hasLivePortContact(),isAshore:Boolean(ashore.on)});
+    if(name==='get_world_status'){
+      const k=mateKnows();
+      const v=voyageCtl?.voyage;
+      return {
+        port:k.town?.name??terrain?.port?.name??'At sea',
+        date:k.now?.date?.text??'AD 1550',
+        ashore:Boolean(ashore.on),
+        hasFirstMate:Boolean(firstMate),
+        firstMateName:firstMate?.name??null,
+        moored:dockingBoarding?.state?.mooringPhase==='moored',
+        anchored:Boolean(boat.anchorDeployed),
+        berthInReach:Boolean(dockingBoarding?.lineTarget?.()),
+        headingDeg:Math.round(((boat.heading??0)%360+360)%360),
+        compassCourse:v?Math.round(v.compassCourse):null,
+        warpTier:v?.tier??'deck',
+        warpRate:Math.round(v?.rate??1),
+        canvas:v?.canvas??'full',
+        waypoints:(v?.waypoints??[]).map((w,i)=>({leg:i+1,name:w.name||`Waypoint ${i+1}`,lat:+w.lat.toFixed(3),lon:+w.lon.toFixed(3)})),
+        wind:k.now?.ship?{knots:k.now.ship.windKnots,fromDeg:k.now.ship.windFrom,desc:k.now.ship.windWords}:null,
+        stores:k.now?.ship?{foodDays:Math.round(k.now.ship.foodDays??0),waterDays:Math.round(k.now.ship.waterDays??0)}:null,
+        purse:careerPort?Math.round(careerPort.purse):null,
+        cargo:k.now?.captain?.cargo??[],
+        recentNews:(k.news??[]).slice(-4).map(n=>({date:n.date,text:n.text})),
+        topMarket:(k.market??[]).slice(0,8).map(g=>({id:g.id,good:g.name||g.id,buy:g.buy,sell:g.sell,held:g.held??0})),
+      };
+    }
+    if(name==='cast_off_or_dock'&&auth.canCastOffOrAnchor){
+      const act=String(args?.action||'').toLowerCase();
+      if(act==='cast_off'){
+        if(ashore.on)toggleShoreWalkRef?.();
+        dockingBoarding?.castOff?.();
+        if(boat.anchorDeployed)anchor?.weigh?.();
+        updateAnchorUI?.();updateCrewUI?.();
+        return {ok:true,action:'cast_off',message:'Lines cast off; vessel is clear of the quay.'};
+      }
+      if(act==='moor'){
+        voyageCtl?.orderCanvas?.('furl');
+        const ok=Boolean(dockingBoarding?.dockAtPier?.({terrain,portLabel:terrain?.region?.name}));
+        updateCrewUI?.();
+        return ok?{ok:true,action:'moor',message:'Heaving lines across to make fast alongside the quay.'}:{ok:false,error:'No pier or berth is within reach right now.'};
+      }
+      if(act==='drop_anchor'){
+        const ok=Boolean(anchor?.drop?.(boat,anchorEnvironment));
+        if(ok){commandFriendlyFleet(vessels,{type:'crew',id:'drop-anchor'},{anchorEnv:anchorEnvironment});sceneAudio?.order?.('drop-anchor',{boat});updateAnchorUI?.();}
+        return ok?{ok:true,action:'drop_anchor',message:'Let go the bower anchor!'}:{ok:false,error:'Cannot drop anchor here (already anchored or water too deep).'};
+      }
+      if(act==='weigh_anchor'){
+        const ok=Boolean(anchor?.weigh?.());
+        if(ok){commandFriendlyFleet(vessels,{type:'crew',id:'weigh-anchor'},{anchorEnv:anchorEnvironment});sceneAudio?.order?.('weigh-anchor',{boat});updateAnchorUI?.();}
+        return ok?{ok:true,action:'weigh_anchor',message:'Weighing anchor; hook coming home.'}:{ok:false,error:'Anchor is not deployed.'};
+      }
+      if(act==='go_ashore'&&auth.canNavigate){
+        if(!ashore.on)toggleShoreWalkRef?.();
+        return {ok:Boolean(ashore.on),action:'go_ashore',message:ashore.on?'Stepping ashore into town.':'No shore landing is in reach yet.'};
+      }
+      if(act==='board_ship'&&auth.canNavigate){
+        if(ashore.on)toggleShoreWalkRef?.();
+        return {ok:!ashore.on,action:'board_ship',message:'Back aboard the quarterdeck.'};
+      }
+      if(act==='hire_pilot_out'&&auth.canNavigate&&careerPort){
+        if(ashore.on)toggleShoreWalkRef?.();
+        const ok=careerPort.putToSea();
+        return ok?{ok:true,action:'hire_pilot_out',message:'Harbour pilot aboard to carry us out past the bar.'}:{ok:false,error:'Not at a port with a harbour pilot available.'};
+      }
+      if(act==='hire_pilot_in'&&auth.canNavigate){
+        const ok=Boolean(pilotInRef?.());
+        return ok?{ok:true,action:'hire_pilot_in',message:'Harbour pilot bringing us into port.'}:{ok:false,error:'No port is within pilot range.'};
+      }
+      return {ok:false,error:'Unknown deck/landing action.'};
+    }
+    if(name==='set_sail_trim'&&auth.canSails){
+      const trim=String(args?.trim||'').toLowerCase();
+      const map={full:'full',reduced:'reduced',reef:'reduced',storm:'storm',hove:'hove',furl:'furl',transfer:'transfer'};
+      const orderId=map[trim];
+      if(!orderId)return {ok:false,error:'Unknown sail trim'};
+      if(orderId==='transfer'){
+        crew?.order?.(boat,'transfer');
+      }else{
+        voyageCtl?.orderCanvas?.(orderId);
+        crew?.order?.(boat,orderId==='storm'?'weather':orderId==='hove'?'reduced':orderId);
+      }
+      updateCrewUI?.();
+      return {ok:true,order:orderId,message:`Sail order executed: ${orderId}.`};
+    }
+    if(name==='steer_helm'&&auth.canSteerHelm){
+      const act=String(args?.action||'').toLowerCase();
+      const v=voyageCtl?.voyage;
+      if(act==='tack'){
+        voyageCtl?.tack?.();
+        return {ok:true,action:'tack',message:'Hard a-lee! Coming about onto the other tack.'};
+      }
+      if(act==='keep_her_so'){
+        voyageCtl?.keepHerSo?.();
+        return {ok:true,action:'keep_her_so',heading:Math.round(boat.heading??0),message:`Steady as she goes on ${compassPointName(boat.heading??0)}.`};
+      }
+      if(act==='manual_helm'){
+        voyageCtl?.manualSteering?.(true);
+        return {ok:true,action:'manual_helm',message:'Helm handed over to the captain.'};
+      }
+      if(act==='turn_relative'){
+        const delta=Number(args?.deltaDegrees);
+        if(!Number.isFinite(delta))return {ok:false,error:'Need deltaDegrees (+starboard / -port).'};
+        if(v){
+          voyageCtl.alterCourse(delta);
+          return {ok:true,action:'turn_relative',delta,newCourse:compassPointName(voyageCtl.helmsman.compassCourse),message:`Altered helm ${Math.abs(Math.round(delta))}° to ${delta>=0?'starboard':'larboard'}, now steering ${compassPointName(voyageCtl.helmsman.compassCourse)}.`};
+        }
+        boat.rudderTarget=Math.max(-35,Math.min(35,delta));
+        return {ok:true,action:'turn_relative',delta};
+      }
+      if(act==='set_course'){
+        const deg=parseVoiceBearingDeg(args?.bearing);
+        if(!Number.isFinite(deg))return {ok:false,error:'Could not read compass bearing.'};
+        const varEst=v?.pilot?.variationEstimate??v?.variation??0;
+        const compass=((deg-varEst)%360+360)%360;
+        voyageCtl?.orderCompassCourse?.(compass,{beat:Boolean(args?.beat)});
+        return {ok:true,action:'set_course',bearing:compassPointName(deg),degrees:Math.round(deg),message:`Course set to ${compassPointName(deg)} (${Math.round(deg)}°).`};
+      }
+      return {ok:false,error:'Unknown helm action.'};
+    }
+    if(name==='navigate_to_place'&&auth.canNavigate){
+      const mode=String(args?.mode||'direct').toLowerCase();
+      if(mode==='clear_waypoints'){
+        voyageCtl?.clearWaypoints?.();
+        return {ok:true,mode,message:'Cleared all charted waypoints.'};
+      }
+      if(mode==='sail_waypoints'){
+        const ok=Boolean(voyageCtl?.sailWaypoints?.());
+        const wps=voyageCtl?.voyage?.waypoints??[];
+        return ok?{ok:true,mode,legs:wps.length,next:wps[0]?.name||'Waypoint 1',message:`Steering charted waypoint route (${wps.length} legs).`}:{ok:false,error:'No waypoints are charted yet.'};
+      }
+      let target=null;
+      if(Number.isFinite(Number(args?.lat))&&Number.isFinite(Number(args?.lon))){
+        target={lat:Number(args.lat),lon:Number(args.lon),name:args?.targetName||'Charted point',kind:'waypoint'};
+      }else if(args?.targetName){
+        target=resolveVoicePlace(args.targetName);
+      }
+      if(!target)return {ok:false,error:`Could not find "${args?.targetName||''}" on the chart.`};
+      const v=voyageCtl?.voyage;
+      const from=v?.dr??v?.true??{lat:38.7,lon:-9.14};
+      const brg=rhumbBearing(from.lat,from.lon,target.lat,target.lon);
+      const distNm=rhumbDistanceNm(from.lat,from.lon,target.lat,target.lon);
+      if(mode==='add_waypoint'){
+        voyageCtl?.addWaypoint?.(target,{engage:true});
+        return {ok:true,mode,target:target.name,bearing:compassPointName(brg),distanceNm:+distNm.toFixed(1),message:`Added ${target.name} as a charted waypoint (${compassPointName(brg)}, ${distNm<10?distNm.toFixed(1):Math.round(distNm)} nm) and set the helmsman on the route.`};
+      }
+      voyageCtl?.layCourse?.(brg,target);
+      return {ok:true,mode:'direct',target:target.name,bearing:compassPointName(brg),distanceNm:+distNm.toFixed(1),message:`Course laid for ${target.name}: ${compassPointName(brg)} (${Math.round(brg)}°), ${distNm<10?distNm.toFixed(1):Math.round(distNm)} nm.`};
+    }
+    if(name==='set_time_warp'&&auth.canWarp){
+      const tier=String(args?.tier||'deck').toLowerCase();
+      if(!['deck','watch','passage','crossing'].includes(tier))return {ok:false,error:'Unknown warp tier.'};
+      if(ashore.on&&tier!=='deck')return {ok:false,error:'Cannot warp passage time while walking ashore; return aboard and cast off first.'};
+      voyageCtl?.setWarp?.(tier);
+      const actual=voyageCtl?.voyage;
+      return {ok:true,requested:tier,activeTier:actual?.tier??tier,rate:Math.round(actual?.rate??1),message:`Time watch set to ${actual?.tier??tier} (${Math.round(actual?.rate??1)}×).`};
+    }
+    if(name==='take_celestial_sight'&&auth.canNavigate){
+      const res=voyageCtl?.takeSight?.();
+      return res??{ok:false,error:'No ephemeris available.'};
+    }
+    if(name==='gunnery_order'&&auth.canGunnery&&shipGuns){
+      const act=String(args?.action||'').toLowerCase();
+      const side=act.includes('starboard')?'starboard':'port';
+      if(act==='fire_port'||act==='fire_starboard'){
+        if(shipGuns.canFire(side))shipGuns.fire(side);
+        else if(shipGuns.canFireLoaded?.(side))shipGuns.fireLoaded(side);
+        else shipGuns.prepare(side);
+        gunControls?.update?.();helm?.update?.(performance.now(),true);
+        return {ok:true,action:act,side,message:`${side} battery ordered to fire / run out.`};
+      }
+      if(act==='load'){
+        shipGuns.prepare(shipGuns.selectedSide||'port');
+        gunControls?.update?.();
+        return {ok:true,action:'load',message:'Run out and load the guns!'};
+      }
+      if(act==='secure'){
+        shipGuns.secure?.();
+        gunControls?.update?.();
+        return {ok:true,action:'secure',message:'Battery secured.'};
+      }
+      return {ok:false,error:'Unknown gunnery order.'};
+    }
+    if(name==='ship_maintenance'&&auth.canJuryRepair){
+      const act=String(args?.action||'damage_report').toLowerCase();
+      const d=boat.damage;
+      if(act==='jury_repair'&&careerPort){
+        const ok=careerPort.juryRepairWithTimber();
+        return ok?{ok:true,action:'jury_repair',hullPct:Math.round((d?.hullIntegrity??1)*100),rigPct:Math.round((d?.rigIntegrity??1)*100),message:'Jury-repairs carried out with spare timber.'}:{ok:false,error:'No timber aboard or no repairs needed.'};
+      }
+      return {
+        ok:true,action:'damage_report',
+        hullPct:Math.round((d?.hullIntegrity??1)*100),
+        rigPct:Math.round((d?.rigIntegrity??1)*100),
+        leaks:d?.holes?.length??0,
+        floodingTonnes:+(d?.floodingTonnes??0).toFixed(1),
+        timberTonnes:Math.floor(boat.rawMaterialsTonnes??0),
+      };
+    }
+    if(name==='open_or_close_view'){
+      const vw=String(args?.view||'').toLowerCase();
+      const want=args?.open===undefined?true:Boolean(args.open);
+      if(vw==='minimal_hud'){setDiegeticMode?.(true);return {ok:true,view:vw,message:'Buttons and HUD hidden for clean voice-first immersion.'};}
+      if(vw==='full_hud'){setDiegeticMode?.(false);return {ok:true,view:vw,message:'HUD controls restored.'};}
+      if(vw==='toggle_hud'){const on=setDiegeticMode?.(!document.body.classList.contains('diegetic-mode'));return {ok:true,minimal:on};}
+      if(vw==='chart'&&auth.canNavigate){if(want)chartDrawer?.open?.();else chartDrawer?.close?.();return {ok:true,view:'chart',open:want};}
+      if(vw==='port_panel'&&auth.canNavigate&&openPortCallPanelRef){if(want)openPortCallPanelRef();return {ok:true,view:'port_panel',open:want};}
+      if(vw==='spyglass'&&(auth.canNavigate||auth.canLookout)){setSpyglassActive(want);return {ok:true,view:'spyglass',open:want};}
+      if(vw==='crows_nest'&&(auth.canNavigate||auth.canLookout)){setBoatViewStation(boat,'crows-nest');setCameraMode('boat');return {ok:true,view:'crows_nest'};}
+      if(vw==='deck'&&(auth.canNavigate||auth.canLookout)){if(ashore.on)toggleShoreWalkRef?.();setBoatViewStation(boat,'deck');setCameraMode('boat');return {ok:true,view:'deck'};}
+      if(vw==='ship_orbit'&&auth.canNavigate){setCameraMode('ship');return {ok:true,view:'ship_orbit'};}
+      return {ok:false,error:'View unavailable for this role.'};
+    }
+    if(name==='get_port_market'&&careerPort){
+      const view=careerPort.view();
+      if(!view)return {ok:false,error:'Not currently in a trading port.'};
+      return {
+        ok:true,
+        port:view.port?.name,
+        purse:Math.round(view.purse),
+        currency:view.currency?.plural??'pesos',
+        holdUsed:view.hold?.used??0,
+        holdCapacity:view.hold?.capacity??0,
+        marketClosed:Boolean(view.marketClosed),
+        marketClosedReason:view.marketClosedReason??null,
+        goods:(view.goods??[]).map(g=>({id:g.id,name:g.name,buy:g.buy,sell:g.sell,held:g.held??0,offered:Boolean(g.offered)})),
+        provisions:{foodDays:Math.round(view.stores?.foodDays??0),waterDays:Math.round(view.stores?.waterDays??0),cost:view.stores?.pay??view.stores?.cost??0,affordable:Boolean(view.stores?.affordable)},
+        repair:{needed:Boolean(view.repair?.needed),cost:view.repair?.pay??view.repair?.cost??0,affordable:Boolean(view.repair?.affordable)},
+        charterOffers:(view.charters?.offers??[]).slice(0,4).map(c=>({id:c.id,title:c.title,reward:c.reward,destination:c.destinationPortName||c.patrolLabel})),
+        activeCharters:(view.charters?.active??[]).map(c=>({id:c.id,title:c.title,canDeliver:Boolean(c.canDeliver),progress:c.progressLabel})),
+      };
+    }
+    if(name==='trade_cargo'&&auth.canTrade&&careerPort){
+      const view=careerPort.view();
+      if(!view)return {ok:false,error:'Not at a trading port.'};
+      if(view.marketClosed)return {ok:false,error:view.marketClosedReason||'Market is closed.'};
+      const act=String(args?.action||'').toLowerCase();
+      const goodQuery=String(args?.good||'').trim().toLowerCase();
+      if(act==='sell'&&goodQuery==='all'){
+        let totalT=0, totalIncome=0;
+        const sold=[];
+        for(const g of view.goods??[]){
+          if((g.held??0)>0){
+            const r=careerPort.sell(g.id,Infinity);
+            if(r.tonnes>0){totalT+=r.tonnes;totalIncome+=r.income;sold.push(`${r.tonnes}t ${g.name} (+${r.income})`);}
+          }
+        }
+        if(!totalT)return {ok:false,error:'Hold has no cargo to sell.'};
+        voyageCtl?.showToast?.(`Sold ${sold.join(', ')} — purse now ${Math.round(careerPort.purse)} ${view.currency?.plural||'pesos'}.`,7);
+        return {ok:true,action:'sell',sold,totalTonnes:totalT,income:totalIncome,purse:Math.round(careerPort.purse)};
+      }
+      const g=matchVoiceGood(goodQuery,view.goods);
+      if(!g)return {ok:false,error:`No good matching "${args?.good}" in this market. Available: ${(view.goods??[]).map(x=>x.name).join(', ')}.`};
+      const qty=Number(args?.tonnes);
+      if(act==='buy'){
+        const want=Number.isFinite(qty)&&qty>0?Math.round(qty):1;
+        const res=careerPort.buy(g.id,want);
+        if(!res.tonnes)return {ok:false,error:res.hostile?'Crown standing is hostile; trade barred.':'Could not buy (insufficient coin, hold space, or stock).',purse:Math.round(careerPort.purse),price:g.buy};
+        voyageCtl?.showToast?.(`Bought ${res.tonnes}t ${g.name} for ${res.cost} ${view.currency?.plural||'pesos'}.`,6);
+        return {ok:true,action:'buy',good:g.name,tonnes:res.tonnes,cost:res.cost,purse:Math.round(careerPort.purse)};
+      }
+      if(act==='sell'){
+        const want=Number.isFinite(qty)&&qty>0?Math.round(qty):Infinity;
+        const res=careerPort.sell(g.id,want);
+        if(!res.tonnes)return {ok:false,error:`No ${g.name} in the hold to sell.`};
+        voyageCtl?.showToast?.(`Sold ${res.tonnes}t ${g.name} for ${res.income} ${view.currency?.plural||'pesos'}.`,6);
+        return {ok:true,action:'sell',good:g.name,tonnes:res.tonnes,income:res.income,purse:Math.round(careerPort.purse)};
+      }
+      return {ok:false,error:'Action must be buy or sell.'};
+    }
+    if(name==='buy_provisions'&&auth.canTrade&&careerPort){
+      const kind=String(args?.kind||'provisions').toLowerCase();
+      if(kind==='ordnance'){
+        const ok=careerPort.resupplyOrdnance();
+        return ok?{ok:true,kind:'ordnance',purse:Math.round(careerPort.purse),message:'Powder and shot stowed in the magazine.'}:{ok:false,error:'Magazine is full or purse too light.'};
+      }
+      const ok=careerPort.provision();
+      return ok?{ok:true,kind:'provisions',purse:Math.round(careerPort.purse),foodDays:Math.round(voyageCtl?.voyage?.provisions?.food??0),waterDays:Math.round(voyageCtl?.voyage?.provisions?.water??0),message:'Fresh water casks, biscuit, and salt provisions loaded aboard.'}:{ok:false,error:'Stores are full or purse too light.'};
+    }
+    if(name==='shipyard_service'&&auth.canShipyard&&careerPort){
+      const act=String(args?.action||'quote').toLowerCase();
+      const view=careerPort.view();
+      if(act==='quote')return {ok:true,repair:view?.repair??null,refits:(view?.refits??[]).filter(r=>!r.installed&&r.available).map(r=>({id:r.id,name:r.name,cost:r.cost}))};
+      if(act==='repair_hull'){
+        const ok=careerPort.repair();
+        return ok?{ok:true,action:'repair_hull',purse:Math.round(careerPort.purse),message:'Shipwrights repaired hull and rigging.'}:{ok:false,error:'No repairs needed or insufficient coin.'};
+      }
+      if(act==='buy_refit'&&args?.refitId){
+        const ok=careerPort.buyRefit(String(args.refitId));
+        return ok?{ok:true,action:'buy_refit',refitId:args.refitId,purse:Math.round(careerPort.purse)}:{ok:false,error:'Refit unavailable or unaffordable.'};
+      }
+      return {ok:false,error:'Unknown shipyard action.'};
+    }
+    if(name==='tavern_service'&&auth.canTavern&&careerPort){
+      const act=String(args?.action||'buy_round').toLowerCase();
+      if(act==='buy_round'){
+        if(careerPort.purse<15)return {ok:false,error:'Not enough coin (need 15) for a round.'};
+        careerPort.ledger.purse-=15;
+        if(voyageCtl?.voyage)voyageCtl.voyage.morale=Math.min(1,(voyageCtl.voyage.morale??0.85)+0.12);
+        careerStore.write({career:careerPort.ledger});voyageCtl?.saveNow?.();
+        return {ok:true,action:'buy_round',purse:Math.round(careerPort.purse),message:'Poured a round for the company; morale rises!'};
+      }
+      if(act==='hire_crew'){
+        const ok=careerPort.hireCrew();
+        return ok?{ok:true,action:'hire_crew',purse:Math.round(careerPort.purse),message:'Fresh hands signed from the taproom.'}:{ok:false,error:'Crew is already at full complement or coin is short.'};
+      }
+      return {ok:false,error:'Unknown tavern action.'};
+    }
+    if(name==='manage_charters'&&auth.canCharters&&careerPort){
+      const act=String(args?.action||'list').toLowerCase();
+      const view=careerPort.view();
+      if(act==='list')return {ok:true,offers:view?.charters?.offers??[],active:view?.charters?.active??[]};
+      if(act==='accept'){
+        const id=args?.charterId||view?.charters?.offers?.[0]?.id;
+        if(!id)return {ok:false,error:'No charter offers available.'};
+        return careerPort.acceptCharter(id);
+      }
+      if(act==='deliver'){
+        const ready=args?.charterId||(view?.charters?.active??[]).find(c=>c.canDeliver)?.id;
+        if(!ready)return {ok:false,error:'No active charter is ready to deliver here.'};
+        return careerPort.deliverCharter(ready);
+      }
+      if(act==='hire_pilot'){
+        const paid=careerPort.hirePilot();
+        return {ok:true,paid,purse:Math.round(careerPort.purse)};
+      }
+      if(act==='buy_pardon')return {ok:careerPort.buyPardon(),purse:Math.round(careerPort.purse)};
+      if(act==='buy_marque')return {ok:careerPort.buyLetterOfMarque(),purse:Math.round(careerPort.purse)};
+      return {ok:false,error:'Unknown charter action.'};
+    }
+    if(name==='get_first_mate_leads'&&auth.canShareMateLeads){
+      const leads=await refreshMateLeadsCache();
+      const filtered=leads.filter(l=>l.id!==soul?.id);
+      for(const l of filtered.slice(0,3))heardMateLeads.add(l.id);
+      return {ok:true,hasFirstMate:Boolean(firstMate),leads:filtered.slice(0,4)};
+    }
+    if(name==='sign_on_as_first_mate'&&auth.canRecruitMate&&soul&&Number.isFinite(soul.id)&&soul.id>=0){
+      await storyMateChoose(soul.id);
+      return {ok:true,signedOn:true,name:soul.name,message:`${soul.name} has signed articles as First Mate.`};
+    }
+    if(name==='sign_on_as_deckhand'&&auth.canRecruitDeckhand&&careerPort){
+      const cas=boat.damage?.crewCasualties;
+      const bounty=NEW_WORLD_ERA.costs.handBounty;
+      if(!cas||((cas.killed??0)+(cas.wounded??0))<=0)return {ok:false,error:'Company is already at full complement.'};
+      if(careerPort.purse<bounty)return {ok:false,error:`Need ${bounty} coin for hand bounty.`};
+      careerPort.ledger.purse-=bounty;
+      if(cas.wounded>0)cas.wounded--;else if(cas.killed>0){cas.killed--;careerPort.ledger.handsLost=(careerPort.ledger.handsLost??0)+1;}
+      cas.able=Math.min(cas.total,(cas.able??0)+1);
+      careerStore.write({career:careerPort.ledger});
+      reviveCompany(crew?.state);refreshCrewRosterDOM?.();updateCrewUI?.();
+      return {ok:true,signedDeckhand:true,cost:bounty,purse:Math.round(careerPort.purse)};
+    }
+    return {ok:false,error:'Action unavailable for your role in this context.'};
+  }
+  const dvbWho=diegeticVoiceBar.querySelector('.dvb-who');
+  const dvbLine=diegeticVoiceBar.querySelector('.dvb-line');
+  const dvbMic=diegeticVoiceBar.querySelector('.dvb-mic');
+  const dvbEnd=diegeticVoiceBar.querySelector('.dvb-end');
+  const dvbForm=diegeticVoiceBar.querySelector('.dvb-form');
+  const dvbInput=diegeticVoiceBar.querySelector('.dvb-form input');
+  dvbMic.onclick=async()=>{if(geminiLive.micActive)geminiLive.stopMic();else await geminiLive.startMic();};
+  dvbEnd.onclick=()=>{geminiLive.disconnect();liveSessionScope=null;diegeticVoiceBar.hidden=true;releaseEngagedNpc({keepLive:true});};
+  dvbForm.addEventListener('submit',ev=>{ev.preventDefault();const txt=dvbInput.value.trim();if(!txt)return;dvbInput.value='';geminiLive.sendText(txt);});
+  const geminiLive=createGeminiLiveController({
+    tokenEndpoint:'./api/live-token',
+    facialSpeech,
+    onState:st=>{
+      if(liveSessionScope==='folk-card'){
+        folkLiveUi?.setState?.(st);
+        storyteller?.setLiveState?.({active:false,connecting:false,micActive:false});
+        diegeticVoiceBar.hidden=true;
+      }else if(liveSessionScope==='diegetic'){
+        const on=st.state==='connected',conn=st.state==='connecting';
+        diegeticVoiceBar.hidden=!(on||conn);
+        const whoName=st.character?.name||engagedNpc?.soul?.name||'Speaker';
+        const roleTag=st.character?.role?` · ${st.character.role}`:'';
+        dvbWho.textContent=`${whoName}${roleTag}${conn?' · Connecting…':(st.micActive?' · Listening':(st.speaking?' · Speaking':' · Ready'))}`;
+        dvbMic.textContent=st.micActive?'Listening…':'Mic';
+        dvbMic.classList.toggle('dvb-mic-on',Boolean(on&&st.micActive));
+        dvbMic.hidden=!on;
+      }else if(liveSessionScope==='mate-bar'){
+        const on=st.state==='connected',conn=st.state==='connecting';
+        const label=conn?'Connecting Gemini 4 Live…':(on&&st.profile?`${st.profile.voice} · ${st.profile.tongue} · Live${st.micActive?' (Mic)':''}`:(st.state==='error'?(st.error||'Live error'):''));
+        storyteller?.setLiveState?.({active:on,connecting:conn,micActive:st.micActive,label});
+        diegeticVoiceBar.hidden=true;
+      }else{
+        folkLiveUi?.setState?.(st);
+        storyteller?.setLiveState?.({active:false,connecting:false,micActive:false,label:''});
+        diegeticVoiceBar.hidden=true;
+      }
+      if(st.state==='idle'){
+        if(liveSessionScope==='mate-bar'||liveSessionScope==='diegetic'){liveSessionScope=null;diegeticVoiceBar.hidden=true;releaseEngagedNpc({keepLive:true});}
+        else if(liveSessionScope==='folk-card'){liveSessionScope=null;}
+      }
+    },
+    onTranscript:ev=>{
+      if(liveSessionScope==='folk-card')folkLiveUi?.appendTranscript?.(ev);
+      else if(liveSessionScope==='mate-bar')storyteller?.showLiveTurn?.(ev);
+      else if(liveSessionScope==='diegetic'&&ev?.text){
+        dvbLine.textContent=ev.role==='user'?`You: “${ev.text}”`:ev.role==='system'?ev.text:`${ev.who||'Speaker'}: “${ev.text}”`;
+      }
+    },
+    onError:msg=>{
+      if(liveSessionScope==='folk-card')folkLiveUi?.appendTranscript?.({role:'system',text:msg,final:true});
+      else if(liveSessionScope==='diegetic'&&msg)dvbLine.textContent=msg;
+      else if(msg)voyageCtl?.showToast?.(`Live voice: ${msg}`,5);
+    },
+  });
+  async function startMateLive({ withMic = true, greetingText = '', diegetic = false } = {}){
+    if(!firstMate){
+      voyageCtl?.showToast?.('You have no First Mate yet — go ashore and speak with townsfolk to recruit one.',6);
+      return {ok:false,error:'No First Mate recruited yet'};
+    }
+    const knows=mateKnows();
+    syncShipMateFaceId();
+    engageActiveMate();
+    const character={id:firstMate.id,name:firstMate.name,sex:firstMate.sex,age:firstMate.age,role:firstMate.role||'first mate',port:firstMate.port,people:firstMate.people,skills:firstMate.skills,about:firstMate.about};
+    const authority=classifyNpcVoiceAuthority({role:'first mate',isFirstMate:true,hasLivePort:hasLivePortContact(),isAshore:Boolean(ashore.on)});
+    liveSessionScope=diegetic?'diegetic':'mate-bar';
+    if(diegetic){dvbLine.textContent='';diegeticVoiceBar.hidden=false;}
+    const tools=buildNpcLiveTools({authority});
+    const res=await geminiLive.connect({
+      speakerIdentity:CREW_FACE_SPEAKER_MATE_ID,
+      character,
+      doing:ashore.on?'walking beside the captain ashore':'standing watch on deck beside the captain',
+      worldContext:knows,
+      authority,
+      tools,
+      onTool:(name,args)=>handleLiveTool(name,args,{soul:firstMate,authority,canRecruitMate:false,isCrewOrMate:true}),
+      greetingText:greetingText||'The captain has turned to speak with you. Give a brief, lively greeting and await orders.',
+    });
+    if(!res?.ok){liveSessionScope=null;diegeticVoiceBar.hidden=true;return res;}
+    if(withMic)await geminiLive.startMic();
+    return res;
+  }
+  startDiegeticLiveWithTarget=async(found,{withMic=true,greetingText=''}={})=>{
+    if(!found?.soul)return {ok:false,error:'No person selected'};
+    if(!firstMate&&hasLivePortContact())await refreshMateLeadsCache();
+    engageNpcFromTarget(found);
+    const soul=found.soul;
+    const isBoardSoul=Number.isFinite(soul.id)&&soul.id>=0;
+    const isMyMate=Boolean(firstMate&&isBoardSoul&&firstMate.id===soul.id);
+    const isDeckPerson=Boolean(found.deck);
+    if(isMyMate)return startMateLive({withMic,greetingText,diegetic:true});
+    let card=null;
+    if(isBoardSoul&&boardLife?.state==='alive'){
+      try{const ans=await folkCardOf(soul.id);if(ans?.card)card=folkCardFacts(ans.card);}catch{/* ignore */}
+    }
+    const knows=mateKnows();
+    const isAdult=!Number.isFinite(soul.age)||soul.age>=16;
+    const canRecruitMate=Boolean(isBoardSoul&&!isMyMate&&isAdult&&boardLife?.state==='alive'&&hasLivePortContact());
+    const casNow=boat.damage?.crewCasualties;
+    const needHands=Boolean(isBoardSoul&&!isMyMate&&isAdult&&casNow&&((casNow.killed??0)+(casNow.wounded??0))>0&&careerPort);
+    const character={
+      id:soul.id,name:soul.name,sex:soul.sex,age:soul.age,
+      role:soul.role||(isDeckPerson?'sailor':'citizen'),
+      port:knows.town?.name??terrain?.port?.name??'Lisboa',
+      people:portFolkCulture(terrain?.port),
+      skills:card?.skills??[],
+      about:{nature:card?.nature??'',learning:card?.learning??''},
+    };
+    const authority=classifyNpcVoiceAuthority({
+      role:character.role,
+      isFirstMate:false,
+      isCrew:Boolean(isDeckPerson),
+      canRecruitMate,
+      canRecruitDeckhand:needHands,
+      hasLivePort:hasLivePortContact(),
+      isAshore:Boolean(ashore.on),
+    });
+    liveSessionScope='diegetic';
+    dvbLine.textContent='';
+    diegeticVoiceBar.hidden=false;
+    const tools=buildNpcLiveTools({authority});
+    const res=await geminiLive.connect({
+      speakerIdentity:engagedNpc?.speakerIdentity??resolveSpeakerIdentityForSoul(soul.id),
+      character,
+      card,
+      doing:found.doing??'',
+      worldContext:knows,
+      authority,
+      tools,
+      onTool:(name,args)=>handleLiveTool(name,args,{soul,authority,canRecruitMate,isCrewOrMate:Boolean(isDeckPerson)}),
+      greetingText:greetingText||'The captain has just stepped up to speak with you. Greet them briefly in character.',
+    });
+    if(!res?.ok){liveSessionScope=null;diegeticVoiceBar.hidden=true;return res;}
+    if(withMic)await geminiLive.startMic();
+    return res;
+  };
+  converseLiveNearest=async()=>{
+    if(geminiLive.active){
+      if(geminiLive.micActive)geminiLive.stopMic();
+      else await geminiLive.startMic();
+      return;
+    }
+    // Look for a person directly near the centre of view first (works both aboard deck & ashore)
+    const rect=canvas.getBoundingClientRect();
+    const centerHit=folkUnder(rect.left+rect.width*0.5,rect.top+rect.height*0.48);
+    if(centerHit){
+      storyAsked={id:centerHit.soul.id,name:centerHit.soul.name};
+      await startDiegeticLiveWithTarget(centerHit,{withMic:true});
+      return;
+    }
+    if(firstMate){
+      await startMateLive({withMic:true,diegetic:document.body.classList.contains('diegetic-mode')});
+      return;
+    }
+    voyageCtl?.showToast?.('No First Mate aboard yet — face a crew hand or walk ashore and look at any townsperson, then press C or click to talk.',6);
+  };
+  async function toggleMateLive(){
+    if(liveSessionScope==='mate-bar'&&geminiLive.active){
+      geminiLive.disconnect();
+      liveSessionScope=null;
+      releaseEngagedNpc({keepLive:true});
+      return;
+    }
+    await startMateLive({withMic:true});
+  }
+  window.oceanLive={
+    handleTool:handleLiveTool,
+    converseNearest:converseLiveNearest,
+    refreshLeads:refreshMateLeadsCache,
+    get leads(){return cachedMateLeads;},
+    get heardLeads(){return [...heardMateLeads];},
+    get firstMate(){return firstMate;},
+    get engagedNpc(){return engagedNpc;},
+    get active(){return geminiLive.active;},
+  };
+  function speakStoryLine(line){
+    if(!line||line.kind!=='say'||!line.text)return;
+    if(geminiLive.active)return;
+    const knows=mateKnows();
+    const isMateLine=line.person==null||line.person===firstMate?.id;
+    let speakerIdentity=CREW_FACE_SPEAKER_MATE_ID;
+    let character;
+    if(isMateLine){
+      const deckMate=syncShipMateFaceId();
+      if(firstMate){
+        character={
+          id:firstMate.id,name:firstMate.name,sex:firstMate.sex,age:firstMate.age,
+          role:firstMate.role||'first mate',port:firstMate.port,people:firstMate.people,
+          skills:firstMate.skills,about:firstMate.about,
+        };
+      }else{
+        character={
+          id:deckMate?.crewIndex??1,name:deckMate?.name??'Tomás',sex:deckMate?.sex??'male',
+          age:deckMate?.soul?.age??36,role:'first mate',
+          port:knows.now?.voyage?.from??knows.town?.name??terrain?.port?.name??'Lisboa',
+          about:{nature:'steady, weathered'},
+        };
+      }
+    }else{
+      const folkList=folkSeen()?.souls;
+      const folkIdx=folkList?folkList.findIndex(one=>one?.id===line.person):-1;
+      const watchList=watchSeen();
+      const watchIdx=folkIdx<0&&watchList?watchList.findIndex(s=>s.soul?.id===line.person):-1;
+      const watchPerson=watchIdx>=0?watchList[watchIdx]:null;
+      if(watchPerson&&!(Number.isInteger(watchPerson.faceIdentity)&&watchPerson.faceIdentity>=0)){
+        watchPerson.faceIdentity=(0x3E0000+watchIdx)>>>0;
+      }
+      speakerIdentity=line.speakerIdentityOverride!=null?(line.speakerIdentityOverride>>>0):(folkIdx>=0?(folkIdx>>>0):(watchPerson?watchPerson.faceIdentity:(Number(line.person)>>>0)));
+      const seen=folkIdx>=0?folkList[folkIdx]:watchPerson?.soul;
+      character={
+        id:line.person,name:seen?.name??line.who??'Townsperson',sex:seen?.sex??'m',
+        age:seen?.age??32,role:seen?.role??'citizen',
+        port:knows.town?.name??terrain?.port?.name??'Lisboa',
+        people:portFolkCulture(terrain?.port),
+      };
+    }
+    facialSpeech.speak({speakerIdentity,text:line.text,character,worldContext:knows,nowSec:simTime});
+  }
   const mateTown={name:null,at:-Infinity,data:null,asking:false};
   function mateTownRecordLive(){
     const name=boardLife?.state==='alive'?rawPortName():null,now=performance.now();
@@ -7154,7 +8246,8 @@ async function main() {
     if(!careerStore.write({mate:firstMate}))try{sessionStorage.setItem(MATE_KEPT,JSON.stringify(firstMate));}catch{/* a private window: the mate is kept while the page is */}
     const bonusTags=formatFirstMateBonuses(firstMate);
     if(bonusTags.length)voyageCtl?.showToast?.(`${firstMate.name} signed on as First Mate (${bonusTags.join(' · ')}).`,8);
-    // Their figure is made afresh, and the streets are laid again without them.
+    // Their figure is made afresh on deck & ashore, and the streets are laid again without them.
+    syncShipMateFaceId();
     mateAshore=null;folkPlan.at=-Infinity;folkPlan.day=-1;
     storyteller?.refresh?.();
     updateAshoreHud?.();
@@ -7174,7 +8267,9 @@ async function main() {
     if(inContact){
       captureLivePortIntel();
       return {
-        mate:firstMate?{...firstMate,model:true}:{name:shipMate(),model:false},
+        mate:firstMate?{...firstMate,model:true}:null,
+        hasFirstMate:Boolean(firstMate),
+        mateLeads:firstMate?[]:cachedMateLeads,
         now:storySituation(),
         near:ashore.on?storyNearby():null,
         news:boardLife?.state==='alive'?boardLife.news:[],
@@ -7186,7 +8281,9 @@ async function main() {
     }
     const frozen=resolveMateIntel(sessionIntelLedger,{nowDateMs:gameDateMs()});
     return {
-      mate:firstMate?{...firstMate,model:true}:{name:shipMate(),model:false},
+      mate:firstMate?{...firstMate,model:true}:null,
+      hasFirstMate:Boolean(firstMate),
+      mateLeads:[],
       now:storySituation(),
       near:null,
       news:frozen?.news??[],
@@ -7214,7 +8311,7 @@ async function main() {
     return {text:mateCounsel(id,mateKnows())};
   }
   const frozenIntelForMcp=()=>resolveMateIntel(sessionIntelLedger,{nowDateMs:gameDateMs()});
-  storyteller=createStoryteller({storage:careerBrowserStorage('sessionStorage'),counsel:{visible:()=>Boolean(firstMate),who:()=>({name:firstMate?.name??shipMate()}),topics:()=>mateTopics(mateKnows(),8),answer:mateAnswer,reply:q=>mateReply(q,mateKnows())},game:{
+  storyteller=createStoryteller({storage:careerBrowserStorage('sessionStorage'),onSay:speakStoryLine,voice:{enabled:()=>facialSpeech.enabled,toggle:()=>{facialSpeech.setEnabled(!facialSpeech.enabled);return facialSpeech.enabled;}},live:{toggle:toggleMateLive,toggleMic:async()=>{if(geminiLive.micActive)geminiLive.stopMic();else await geminiLive.startMic();},sendText:txt=>geminiLive.sendText(txt),isActive:()=>liveSessionScope==='mate-bar'&&geminiLive.state==='connected'},counsel:{visible:()=>Boolean(firstMate),who:()=>({name:firstMate?.name??''}),topics:()=>mateTopics(mateKnows(),8),answer:mateAnswer,reply:q=>mateReply(q,mateKnows())},game:{
     situation:storySituation,nearby:storyNearby,person:storyPerson,mateCandidates:storyMateCandidates,mateChoose:storyMateChoose,nameOf:storyName,mate:()=>firstMate,
     world:path=>{
       if(!hasLivePortContact()){
@@ -7331,6 +8428,38 @@ async function main() {
     situation:storySituation,nearby:storyNearby,candidates:storyMateCandidates,choose:storyMateChoose,knows:mateKnows,
     hasLivePortContact,hailNearbyShip,get intelLedger(){return sessionIntelLedger;},
     reply:q=>mateReply(q,mateKnows()),
+    speech:facialSpeech,
+    live:geminiLive,
+    startMateLive,
+    get engaged(){return engagedNpc;},
+    releaseEngaged:releaseEngagedNpc,
+    engageTownWalker(idx){
+      const streets=folkSeen();
+      if(!streets||idx<0||idx>=Math.min(streets.souls.length,townsfolk?.people??0))return null;
+      const soul=streets.souls[idx],stride=folkWalker(streets,idx);
+      const doing=stride?folkAbout(streets,idx,stride):'';
+      const eng=engageNpcFromTarget({index:idx,soul,doing});
+      folkCard.show(soul,doing,{doing});
+      return eng;
+    },
+    townWalkerAt(idx){
+      const streets=folkSeen();
+      if(!streets||idx<0||idx>=Math.min(streets.souls.length,townsfolk?.people??0))return null;
+      const stride=folkWalker(streets,idx);
+      if(!stride)return null;
+      const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
+      return {x:stride.position.x+wo.x,y:stride.position.y,z:stride.position.z+wo.z,stopped:Boolean(stride.stopped),hidden:Boolean(stride.hidden),soul:streets.souls[idx]};
+    },
+    get deckMate(){
+      const m=syncShipMateFaceId();if(!m)return null;
+      const hd=vessels[0]?.hullData;if(!hd)return null;
+      const p=m.position,T=m.transform;
+      const toW=(x,y,z)=>[hd[16]+hd[0]*x+hd[4]*y-hd[8]*z,hd[17]+hd[1]*x+hd[5]*y-hd[9]*z,hd[18]+hd[2]*x+hd[6]*y-hd[10]*z];
+      const f=[hd[0]*T[8]+hd[4]*T[9]-hd[8]*T[10],hd[1]*T[8]+hd[5]*T[9]-hd[9]*T[10],hd[2]*T[8]+hd[6]*T[9]-hd[10]*T[10]];
+      const fl=Math.hypot(f[0],f[1],f[2])||1;
+      const w=toW(p[0],p[1],p[2]);
+      return {name:m.name,sex:m.sex,role:m.role,faceIdentity:m.faceIdentity,at:{x:w[0],y:w[1],z:w[2]},fwd:{x:f[0]/fl,y:f[1]/fl,z:f[2]/fl},local:{x:p[0],y:p[1],z:p[2]}};
+    },
   };
   const fmtTris=n=>n>=1e5?(n/1e6).toFixed(2)+'M':n>=1e3?Math.round(n/1e3)+'k':String(n|0);
   async function measureStageBreakdown(){
@@ -7790,6 +8919,31 @@ async function main() {
       fortSoldiers?.update(castleDuel.port,dt,P.windSpeed,cam,false);
     }
     tendMate(dt);
+    stepEngagedNpc();
+    // Universal GPU facial rig update: drives live speech lip-sync, eyebrows, cheek-tension squint, gaze & mood across ALL humans.
+    {
+      const spk=facialSpeech.sample(simTime,dt);
+      const mateSpeaking=Boolean(spk&&spk.identity===CREW_FACE_SPEAKER_MATE_ID);
+      const deckMate=syncShipMateFaceId();
+      if(deckMate)deckMate.faceSpeaking=mateSpeaking||(engagedNpc?.actor===deckMate);
+      if(mateAshore?.figure)mateAshore.figure.faceSpeaking=mateSpeaking||(engagedNpc?.actor===mateAshore.figure);
+      // Engaged non-speaking listener keeps attentive eye contact and subtle warm expression on speaker1!
+      let listenerSpk=null;
+      if(engagedNpc&&engagedNpc.speakerIdentity!=null&&(!spk||spk.identity!==engagedNpc.speakerIdentity)){
+        listenerSpk={
+          identity:engagedNpc.speakerIdentity>>>0,
+          active:2,
+          viseme:{jawOpen:0,lipRound:0,lipSpread:0,lipPress:0},
+          expr:{smile:0.16,frown:0,browRaise:0.12,browFurrow:0},
+          squint:0.08,nod:0.015*Math.sin(simTime*1.3),tilt:0.025*Math.sin(simTime*0.6),
+          gazeWeight:1.0,gazeOffX:0,gazeOffY:0,
+        };
+      }
+      const windSquint=Math.min(1,Math.max(0,(P.windSpeed-5)/14));
+      const battleGrit=Math.min(1,Math.max(0,castleDuel.active?0.85:(gunEffects?.activeFlashCount?.()??0)>0?0.65:0));
+      const moodBias=Math.max(-0.5,Math.min(0.4,(P.windSpeed<10&&!(weather?.intensity>0.4)?0.12:-0.15)-(battleGrit*0.35)));
+      setCrewFaceState(device,{cam:[cam.x,cam.y,cam.z],time:simTime,moodBias,windSquint,battleGrit,speaker0:spk,speaker1:listenerSpk});
+    }
     townsfolk?.follow(terrain?.ports,cam,tWoFrame);tendFolk(now);tendCaravans(now);tendArmies(now);tendHerds(now);
     boardArmies?.update(dt,cam,tWoFrame);
     props?.follow(terrain?.ports,cam,tWoFrame);
@@ -8223,11 +9377,27 @@ async function main() {
       profiler,
     });
 
+    let dofDialogue=false, dofFocusDist=2.6;
+    if(folkCard?.open || (engagedNpc && geminiLive?.active)){
+      const head=engagedNpcHeadWorld();
+      if(head){
+        const fL=Math.hypot(frameF[28],frameF[29],frameF[30])||1;
+        const fx=frameF[28]/fL, fy=frameF[29]/fL, fz=frameF[30]/fL;
+        const dx=head[0]-frameF[16], dy=head[1]-frameF[17], dz=head[2]-frameF[18];
+        const zDepth=dx*fx+dy*fy+dz*fz;
+        const euclid=Math.hypot(dx,dy,dz);
+        const cosAngle=euclid>1e-4?(zDepth/euclid):0;
+        if(zDepth>=0.7 && zDepth<=16.0 && euclid<=18.0 && cosAngle>=0.65){
+          dofDialogue=true;
+          dofFocusDist=zDepth;
+        }
+      }
+    }
     opticalDoF.encode(enc,{
       hdrTex,
       spyglass:spyglassActive,
-      dialogue:Boolean(folkCard?.open),
-      focusDist:2.6,
+      dialogue:dofDialogue,
+      focusDist:dofFocusDist,
       dt,
       underwater:activeMediumBand,
       profiler,

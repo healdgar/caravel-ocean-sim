@@ -17,8 +17,12 @@ import { controlIcon } from '../controls.js';
 import { COMPASS_POINTS_32, compassPointName, formatLatitude, formatLongitude } from './compass.js';
 import { formatJulianDate, prevailingWind, oceanCurrentAt } from './ocean-climate.js';
 import { NM_PER_LEAGUE } from './passage.js';
+import { CHART_SKETCH_CELL_DEG } from './chart-sketch.js';
 export { COMPASS_POINTS_32, compassPointName } from './compass.js';
 export { NM_PER_LEAGUE } from './passage.js';
+
+/** Maximum chart zoom in CSS pixels per degree (3600 px/deg = 60 px/nm = 6 px/cable). */
+export const CHART_MAX_SCALE = 3600;
 
 // ---------------------------------------------------------------------------------------------
 // Compass points (Spanish names)
@@ -276,9 +280,9 @@ function chartLL(p) {
 }
 function chartFormatLeagues(nm) {
   const lg = nmToLeagues(nm);
-  return `${lg < 10 ? lg.toFixed(1) : Math.round(lg).toLocaleString('en-US')} leagues`;
+  return `${lg < 1 ? lg.toFixed(2) : lg < 10 ? lg.toFixed(1) : Math.round(lg).toLocaleString('en-US')} leagues`;
 }
-function chartFormatNm(nm) { return `${Math.round(nm).toLocaleString('en-US')} nm`; }
+function chartFormatNm(nm) { return `${nm < 10 ? nm.toFixed(1) : Math.round(nm).toLocaleString('en-US')} nm`; }
 function chartCourseText(deg) { return `${compassPointName(deg)} (${String(Math.round(chartNormDeg(deg)) % 360).padStart(3, '0')}°)`; }
 
 // ---------------------------------------------------------------------------------------------
@@ -337,7 +341,7 @@ const CHART_LETTERING = Object.freeze([
   { t: 'Malucos', lat: 0.5, lon: 127.5, size: 0.5, kind: 'land' },
 ]);
 
-let chartNoiseTile = null, chartHatchTile = null;
+let chartNoiseTile = null, chartHatchTile = null, chartShoalTile = null;
 function chartTile(size, paint) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
@@ -362,6 +366,17 @@ function chartHatch() {
     g.beginPath(); g.moveTo(0, 6); g.lineTo(6, 0); g.moveTo(-1, 1); g.lineTo(1, -1); g.moveTo(5, 7); g.lineTo(7, 5); g.stroke();
   });
   return chartHatchTile;
+}
+function chartShoalStipple() {
+  if (!chartShoalTile) chartShoalTile = chartTile(8, (g) => {
+    g.fillStyle = 'rgba(116,66,28,.46)';
+    g.fillRect(1, 1, 1.2, 1.2);
+    g.fillRect(5, 5, 1.2, 1.2);
+    g.fillStyle = 'rgba(32,102,106,.34)';
+    g.fillRect(5, 1, 1.1, 1.1);
+    g.fillRect(1, 5, 1.1, 1.1);
+  });
+  return chartShoalTile;
 }
 
 /** World copies (longitude offsets) that intersect the view. */
@@ -411,6 +426,19 @@ function chartTraceLonLat(path, pts, off, v, close = false) {
   if (close) path.closePath();
 }
 
+/** Adds a flat [lat0, lon0, lat1, lon1, ...] polyline/ring from chart-sketch.js into a Path2D. */
+function chartTraceFlatLatLon(path, flat, off, v, close = false) {
+  let lx = NaN, ly = NaN;
+  const n = flat.length;
+  for (let i = 0; i < n; i += 2) {
+    const p = chartProject(flat[i], flat[i + 1] + off, v);
+    if (i === 0) { path.moveTo(p.x, p.y); lx = p.x; ly = p.y; continue; }
+    if (i < n - 2 && Math.abs(p.x - lx) + Math.abs(p.y - ly) < 0.7) continue;
+    path.lineTo(p.x, p.y); lx = p.x; ly = p.y;
+  }
+  if (close) path.closePath();
+}
+
 function chartDrawVellum(ctx, v) {
   const { width: w, height: h } = v;
   const g = ctx.createLinearGradient(0, 0, w, h);
@@ -435,6 +463,9 @@ function chartDrawVellum(ctx, v) {
 }
 
 function chartDrawRhumbs(ctx, v) {
+  const rhumbFade = v.scale > 150 ? chartClamp(1 - (v.scale - 150) / 800, 0.32, 1) : 1;
+  ctx.save();
+  ctx.globalAlpha = rhumbFade;
   ctx.lineWidth = 0.7;
   for (const off of chartCopies(v)) for (const rose of CHART_ROSES) {
     const c = chartProject(rose.lat, rose.lon + off, v);
@@ -445,8 +476,34 @@ function chartDrawRhumbs(ctx, v) {
       const b = i * 11.25 * CHART_RAD;
       ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(c.x + Math.sin(b) * L, c.y - Math.cos(b) * L); ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(43,29,16,.16)'; ctx.setLineDash([2, 4]);
-    ctx.beginPath(); ctx.arc(c.x, c.y, 24 * v.scale, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    if (24 * v.scale <= 3500) {
+      ctx.strokeStyle = 'rgba(43,29,16,.16)'; ctx.setLineDash([2, 4]);
+      ctx.beginPath(); ctx.arc(c.x, c.y, 24 * v.scale, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+  ctx.restore();
+
+  // At coastal pilotage zoom, add a subtle minute-of-arc graticule so narrow passages & shoals are easy to judge.
+  if (v.scale >= 90) {
+    const stepDeg = v.scale >= 1800 ? 1 / 60 : v.scale >= 600 ? 2 / 60 : v.scale >= 200 ? 5 / 60 : 10 / 60;
+    const top = chartUnproject(0, 0, v).lat, bot = chartUnproject(0, v.height, v).lat;
+    const left = chartUnproject(0, 0, v).lon, right = chartUnproject(v.width, 0, v).lon;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(58,36,18,.11)';
+    ctx.lineWidth = 0.6;
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath();
+    for (let lat = Math.ceil(bot / stepDeg) * stepDeg; lat <= top; lat += stepDeg) {
+      const y = Math.round(chartProject(lat, 0, v).y) + 0.5;
+      ctx.moveTo(0, y); ctx.lineTo(v.width, y);
+    }
+    for (let lon = Math.ceil(left / stepDeg) * stepDeg; lon <= right; lon += stepDeg) {
+      const x = Math.round(chartProject(0, lon, v).x) + 0.5;
+      ctx.moveTo(x, 0); ctx.lineTo(x, v.height);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
   }
 }
 
@@ -500,8 +557,13 @@ function chartDrawParallels(ctx, v) {
   ctx.restore();
 }
 
-function chartDrawCoasts(ctx, v, coasts) {
+function chartDrawCoasts(ctx, v, coasts, hasHighResSketches = false) {
   const hatch = ctx.createPattern(chartHatch(), 'repeat');
+  // When zoomed tightly into captain-sketched coastal charts, fade the coarse Natural Earth world polygons
+  // so jagged 15-km segments don't clash with the crisp surveyed shorelines, islands, and shoals.
+  const coarseFade = hasHighResSketches && v.scale > 55
+    ? chartClamp(1 - (v.scale - 55) / 185, 0.14, 1)
+    : 1;
   ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   for (const off of chartCopies(v)) for (const c of coasts) {
     const a = chartProject(c.box.n, c.box.w + off, v), b = chartProject(c.box.s, c.box.e + off, v);
@@ -511,29 +573,228 @@ function chartDrawCoasts(ctx, v, coasts) {
       for (const r of c.runs) if (r.k === 'known') chartTraceLonLat(known, r.pts, off, v);
       // Inland hatching: a wide stroke clipped to the land polygon only shades the landward side.
       // Unknown parts of the outline are never revealed.
-      const poly = new Path2D(); chartTraceLonLat(poly, c.ring, off, v, true);
-      ctx.save(); ctx.clip(poly);
-      if (hatch) { ctx.strokeStyle = hatch; ctx.lineWidth = 10; ctx.stroke(known); }
-      ctx.strokeStyle = 'rgba(120,78,36,.2)'; ctx.lineWidth = 4; ctx.stroke(known);
-      ctx.restore();
-      ctx.setLineDash([]); ctx.strokeStyle = CHART_INK; ctx.lineWidth = 1.3; ctx.globalAlpha = 0.92; ctx.stroke(known); ctx.globalAlpha = 1;
+      if (coarseFade > 0.28) {
+        const poly = new Path2D(); chartTraceLonLat(poly, c.ring, off, v, true);
+        ctx.save(); ctx.globalAlpha = coarseFade; ctx.clip(poly);
+        if (hatch) { ctx.strokeStyle = hatch; ctx.lineWidth = 10; ctx.stroke(known); }
+        ctx.strokeStyle = 'rgba(120,78,36,.2)'; ctx.lineWidth = 4; ctx.stroke(known);
+        ctx.restore();
+      }
+      ctx.setLineDash([]); ctx.strokeStyle = CHART_INK; ctx.lineWidth = coarseFade < 0.5 ? 0.9 : 1.3; ctx.globalAlpha = 0.92 * coarseFade; ctx.stroke(known); ctx.globalAlpha = 1;
     }
     if (c.rumoured) {
       const rum = new Path2D();
       for (const r of c.runs) if (r.k === 'rumoured') chartTraceLonLat(rum, r.pts, off, v);
-      ctx.setLineDash([4, 3.5]); ctx.strokeStyle = 'rgba(58,36,18,.5)'; ctx.lineWidth = 1; ctx.stroke(rum); ctx.setLineDash([]);
+      ctx.setLineDash([4, 3.5]); ctx.strokeStyle = `rgba(58,36,18,${(0.5 * coarseFade).toFixed(3)})`; ctx.lineWidth = 1; ctx.stroke(rum); ctx.setLineDash([]);
+    }
+  }
+  ctx.restore();
+}
+
+/** Collect visible discovered sketch cells in the current chart viewport. */
+function chartVisibleSketchCells(v, sketches) {
+  if (!sketches?.cells) return [];
+  const cells = Object.values(sketches.cells);
+  if (!cells.length) return [];
+  const copies = chartCopies(v);
+  const out = [];
+  for (const off of copies) {
+    for (const cell of cells) {
+      const lat0 = cell.cj * CHART_SKETCH_CELL_DEG;
+      const lat1 = lat0 + CHART_SKETCH_CELL_DEG;
+      const lon0 = cell.ci * CHART_SKETCH_CELL_DEG + off;
+      const lon1 = lon0 + CHART_SKETCH_CELL_DEG;
+      const nw = chartProject(lat1, lon0, v);
+      const se = chartProject(lat0, lon1, v);
+      if (se.x < -16 || nw.x > v.width + 16 || se.y < -16 || nw.y > v.height + 16) continue;
+      out.push({ cell, off });
+    }
+  }
+  return out;
+}
+
+/** Period 1550 cartographic hill mound with eastern flank hachure shading. */
+function chartDrawPeakGlyph(ctx, x, y, elevM, scale) {
+  const s = chartClamp(3.8 + Math.sqrt(Math.max(30, elevM)) * 0.22, 4.5, 11) * chartClamp(scale / 180, 0.72, 1.25);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(58,36,18,.68)';
+  ctx.fillStyle = 'rgba(218,190,138,.45)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(x - s, y + s * 0.35);
+  ctx.quadraticCurveTo(x - s * 0.25, y - s * 0.85, x, y - s * 0.72);
+  ctx.quadraticCurveTo(x + s * 0.35, y - s * 0.82, x + s, y + s * 0.35);
+  ctx.fill();
+  ctx.stroke();
+  // Shade hachures along the east/southeast flank
+  ctx.lineWidth = 0.7;
+  ctx.strokeStyle = 'rgba(58,36,18,.48)';
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.08, y - s * 0.52); ctx.lineTo(x + s * 0.42, y + s * 0.28);
+  ctx.moveTo(x + s * 0.32, y - s * 0.36); ctx.lineTo(x + s * 0.68, y + s * 0.28);
+  ctx.moveTo(x + s * 0.56, y - s * 0.14); ctx.lineTo(x + s * 0.86, y + s * 0.3);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Period reef / shoal rock danger cross with stipple ring. */
+function chartDrawShoalCross(ctx, x, y, size, urgent = false) {
+  ctx.save();
+  ctx.strokeStyle = urgent ? '#9b2416' : 'rgba(139,42,26,.82)';
+  ctx.fillStyle = urgent ? '#9b2416' : 'rgba(139,42,26,.72)';
+  ctx.lineWidth = urgent ? 1.35 : 1.05;
+  ctx.beginPath();
+  ctx.moveTo(x - size, y - size); ctx.lineTo(x + size, y + size);
+  ctx.moveTo(x + size, y - size); ctx.lineTo(x - size, y + size);
+  ctx.stroke();
+  // Four tiny stipple dots framing the cross (classic pilot chart rock/shoal symbol)
+  const d = size + 1.8;
+  ctx.fillRect(x - 0.6, y - d, 1.2, 1.2);
+  ctx.fillRect(x - 0.6, y + d - 1.2, 1.2, 1.2);
+  ctx.fillRect(x - d, y - 0.6, 1.2, 1.2);
+  ctx.fillRect(x + d - 1.2, y - 0.6, 1.2, 1.2);
+  ctx.restore();
+}
+
+/**
+ * Draw captain-discovered islands, shorelines, shoal banks, reef hazards, relief peaks, and
+ * fathom soundings directly onto the cached vellum base layer in 1550 roteiro ink style.
+ */
+function chartDrawSketches(ctx, v, visibleCells) {
+  if (!visibleCells.length) return;
+  const hatch = ctx.createPattern(chartHatch(), 'repeat');
+  const stipple = ctx.createPattern(chartShoalStipple(), 'repeat');
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Pass 1: Submerged shoals & shallow banks (< 6 m / ~3 fm) underneath discovered land fills.
+  const shoalFillPath = new Path2D();
+  const shoalLinePath = new Path2D();
+  let hasShoals = false;
+  for (const { cell, off } of visibleCells) {
+    if (cell.shoalFills?.length) {
+      for (const flat of cell.shoalFills) { chartTraceFlatLatLon(shoalFillPath, flat, off, v, true); hasShoals = true; }
+    }
+    if (cell.shoalLines?.length) {
+      for (const flat of cell.shoalLines) { chartTraceFlatLatLon(shoalLinePath, flat, off, v, false); hasShoals = true; }
+    }
+  }
+  if (hasShoals) {
+    // Keep shoals 100% free of cell-grid edges by painting stippled shallow-bank bands
+    // strictly along discovered shoal contours (clipped to the shoal side).
+    ctx.save();
+    ctx.clip(shoalFillPath);
+    ctx.strokeStyle = 'rgba(136,128,84,.22)';
+    ctx.lineWidth = v.scale >= 160 ? 16 : 11;
+    ctx.stroke(shoalLinePath);
+    if (stipple) {
+      ctx.strokeStyle = stipple;
+      ctx.lineWidth = v.scale >= 160 ? 20 : 14;
+      ctx.stroke(shoalLinePath);
+    }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(122,64,26,.72)';
+    ctx.lineWidth = v.scale >= 120 ? 1.15 : 0.9;
+    ctx.setLineDash([2, 3]);
+    ctx.stroke(shoalLinePath);
+    ctx.setLineDash([]);
+  }
+
+  // Pass 2: Discovered islands & coasts (warm sepia land wash + landward coastal hachures + inked shore).
+  const landFillPath = new Path2D();
+  const coastStrokeHigh = new Path2D();
+  const coastStrokeDem = new Path2D();
+  let hasLand = false, hasHighCoast = false, hasDemCoast = false;
+  for (const { cell, off } of visibleCells) {
+    if (cell.landFills?.length) {
+      for (const flat of cell.landFills) { chartTraceFlatLatLon(landFillPath, flat, off, v, true); hasLand = true; }
+    }
+    if (cell.coastLines?.length) {
+      const target = cell.res === 'coast' ? coastStrokeHigh : coastStrokeDem;
+      for (const flat of cell.coastLines) chartTraceFlatLatLon(target, flat, off, v, false);
+      if (cell.res === 'coast') hasHighCoast = true;
+      else hasDemCoast = true;
+    }
+  }
+  if (hasLand) {
+    // 1550 portolan style: keep continuous vellum paper across land & sea (zero rectangular
+    // cell tiles) and distinguish discovered land purely via landward coastal hachures, warm
+    // sepia shoreline wash, crisp inked coast lines, and inland hill mounds.
+    ctx.save();
+    ctx.clip(landFillPath);
+    if (hasHighCoast) {
+      if (hatch) { ctx.strokeStyle = hatch; ctx.lineWidth = v.scale >= 160 ? 13 : 9; ctx.stroke(coastStrokeHigh); }
+      ctx.strokeStyle = 'rgba(136,86,38,.28)'; ctx.lineWidth = v.scale >= 160 ? 6 : 4.5; ctx.stroke(coastStrokeHigh);
+    }
+    if (hasDemCoast) {
+      if (hatch) { ctx.strokeStyle = hatch; ctx.lineWidth = 8; ctx.stroke(coastStrokeDem); }
+      ctx.strokeStyle = 'rgba(136,86,38,.20)'; ctx.lineWidth = 3.5; ctx.stroke(coastStrokeDem);
+    }
+    ctx.restore();
+  }
+  if (hasDemCoast) {
+    ctx.strokeStyle = 'rgba(58,36,18,.78)';
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([4, 2]);
+    ctx.stroke(coastStrokeDem);
+    ctx.setLineDash([]);
+  }
+  if (hasHighCoast) {
+    ctx.strokeStyle = '#2d190b';
+    ctx.lineWidth = v.scale >= 240 ? 1.75 : 1.45;
+    ctx.stroke(coastStrokeHigh);
+  }
+
+  // Pass 3: Inland relief peaks (1550 hill hachures), reef/rock danger crosses, and fathom soundings.
+  const drawPeaks = v.scale >= 22;
+  const drawHazards = v.scale >= 35;
+  const drawSoundings = v.scale >= 110;
+  for (const { cell, off } of visibleCells) {
+    if (drawPeaks && cell.peaks?.length) {
+      for (const pk of cell.peaks) {
+        const p = chartProject(pk[0], pk[1] + off, v);
+        if (p.x < -14 || p.x > v.width + 14 || p.y < -14 || p.y > v.height + 14) continue;
+        chartDrawPeakGlyph(ctx, p.x, p.y, pk[2], v.scale);
+      }
+    }
+    if (cell.hazards?.length) {
+      const sz = chartClamp(v.scale / 140, 2.3, 4.2);
+      for (const hz of cell.hazards) {
+        const urgent = hz[3] === 1;
+        if (!drawHazards && !urgent) continue;
+        const p = chartProject(hz[0], hz[1] + off, v);
+        if (p.x < -10 || p.x > v.width + 10 || p.y < -10 || p.y > v.height + 10) continue;
+        chartDrawShoalCross(ctx, p.x, p.y, urgent ? Math.max(3.4, sz) : sz, urgent);
+      }
+    }
+    if (drawSoundings && cell.soundings?.length) {
+      for (const sd of cell.soundings) {
+        const p = chartProject(sd[0], sd[1] + off, v);
+        if (p.x < 16 || p.x > v.width - 12 || p.y < 12 || p.y > v.height - 12) continue;
+        chartLabel(ctx, String(sd[2]), p.x, p.y, {
+          size: v.scale >= 450 ? 10.5 : 9.2,
+          italic: true,
+          alpha: 0.72,
+          color: '#344752',
+          halo: 'rgba(241,227,194,.85)',
+        });
+      }
     }
   }
   ctx.restore();
 }
 
 function chartDrawLettering(ctx, v) {
+  // Fade broad ocean/continent inscriptions smoothly when zoomed tightly into coastal charts.
+  const fade = v.scale > 120 ? chartClamp(1 - (v.scale - 120) / 200, 0, 1) : 1;
+  if (fade <= 0.02) return;
   const base = chartClamp(v.scale * 2.2, 10, 30);
   for (const off of chartCopies(v)) for (const l of CHART_LETTERING) {
     const p = chartProject(l.lat, l.lon + off, v), size = Math.max(9, base * l.size);
     if (p.x < -400 || p.x > v.width + 400 || p.y < -40 || p.y > v.height + 40) continue;
-    if (l.kind === 'land') chartLabel(ctx, l.t.toUpperCase(), p.x, p.y, { size, italic: false, alpha: 0.42, spacing: size * 0.25 });
-    else chartLabel(ctx, l.t, p.x, p.y, { size, alpha: l.kind === 'unknown' ? 0.3 : 0.52, spacing: size * 0.12 });
+    if (l.kind === 'land') chartLabel(ctx, l.t.toUpperCase(), p.x, p.y, { size, italic: false, alpha: 0.42 * fade, spacing: size * 0.25 });
+    else chartLabel(ctx, l.t, p.x, p.y, { size, alpha: (l.kind === 'unknown' ? 0.3 : 0.52) * fade, spacing: size * 0.12 });
   }
 }
 
@@ -595,13 +856,30 @@ function chartDrawLatScale(ctx, v) {
   ctx.fillStyle = 'rgba(214,188,140,.85)'; ctx.fillRect(0, 0, w, v.height);
   ctx.strokeStyle = CHART_INK; ctx.lineWidth = 0.8;
   ctx.beginPath(); ctx.moveTo(w + 0.5, 0); ctx.lineTo(w + 0.5, v.height); ctx.stroke();
-  const step = v.scale >= 10 ? 1 : v.scale >= 3 ? 5 : 10, major = step === 1 ? 5 : step === 5 ? 10 : 30;
-  const top = chartUnproject(0, 0, v).lat, bot = chartUnproject(0, v.height, v).lat;
-  for (let lat = Math.ceil(bot / step) * step; lat <= top; lat += step) {
+  let stepMin, majorMin;
+  if (v.scale >= 1800) { stepMin = 1; majorMin = 5; }
+  else if (v.scale >= 600) { stepMin = 2; majorMin = 10; }
+  else if (v.scale >= 200) { stepMin = 5; majorMin = 15; }
+  else if (v.scale >= 60) { stepMin = 10; majorMin = 30; }
+  else if (v.scale >= 18) { stepMin = 30; majorMin = 60; }
+  else if (v.scale >= 8) { stepMin = 60; majorMin = 300; }
+  else if (v.scale >= 3) { stepMin = 300; majorMin = 600; }
+  else { stepMin = 600; majorMin = 1800; }
+  const topMin = chartUnproject(0, 0, v).lat * 60;
+  const botMin = chartUnproject(0, v.height, v).lat * 60;
+  for (let m = Math.ceil(botMin / stepMin) * stepMin; m <= topMin; m += stepMin) {
+    const lat = m / 60;
     if (Math.abs(lat) > 90) continue;
-    const y = Math.round(chartProject(lat, 0, v).y) + 0.5, isMajor = lat % major === 0;
+    const y = Math.round(chartProject(lat, 0, v).y) + 0.5;
+    const isMajor = Math.abs(m % majorMin) < 1e-6;
     ctx.beginPath(); ctx.moveTo(w - (isMajor ? 10 : 5), y); ctx.lineTo(w, y); ctx.stroke();
-    if (isMajor) chartLabel(ctx, `${Math.abs(lat)}°${lat ? (lat > 0 ? 'N' : 'S') : ''}`, w + 3, y, { size: 10, italic: false, alpha: 0.75, align: 'left' });
+    if (isMajor) {
+      const absM = Math.round(Math.abs(m));
+      const deg = Math.floor(absM / 60), min = absM % 60;
+      const hemi = m === 0 ? '' : m > 0 ? 'N' : 'S';
+      const lbl = majorMin < 60 ? `${deg}°${String(min).padStart(2, '0')}′${hemi}` : `${deg}°${hemi}`;
+      chartLabel(ctx, lbl, w + 3, y, { size: 10, italic: false, alpha: 0.78, align: 'left', halo: 'rgba(241,227,194,.78)' });
+    }
   }
   ctx.restore();
 }
@@ -614,9 +892,9 @@ function chartDrawCartouche(ctx, v) {
   chartLabel(ctx, 'Carta universal', right, 20, { size: 17, alpha: 0.8, align: 'right' });
   chartLabel(ctx, 'en que se contiene todo lo que del mundo se ha descubierto', right, 37, { size: 10.5, alpha: 0.6, align: 'right' });
   const pxPerLeague = v.scale / LEAGUES_PER_DEGREE;
-  const nice = [5, 10, 25, 50, 100, 200, 250, 500, 1000, 2000];
+  const nice = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100, 200, 250, 500, 1000, 2000];
   const leagues = nice.find((n) => n * pxPerLeague >= 70) ?? 2000;
-  const px = leagues * pxPerLeague, y = 54, x0 = right - px;
+  const px = Math.min(220, leagues * pxPerLeague), y = 54, x0 = right - px;
   ctx.save(); ctx.strokeStyle = CHART_INK; ctx.lineWidth = 0.8;
   for (let i = 0; i < 5; i++) {
     ctx.fillStyle = i % 2 ? 'rgba(241,227,194,.9)' : 'rgba(58,36,18,.8)';
@@ -624,14 +902,21 @@ function chartDrawCartouche(ctx, v) {
   }
   ctx.strokeRect(x0, y, px, 4);
   ctx.restore();
-  chartLabel(ctx, `Escala de leguas · ${leagues}`, right, y + 15, { size: 10.5, alpha: 0.75, align: 'right', halo: 'rgba(236,220,182,.85)' });
+  const nm = leaguesToNm(leagues);
+  const scaleText = leagues <= 2
+    ? `Escala · ${leagues < 1 ? leagues.toFixed(2).replace(/0$/, '') : leagues} legua${leagues === 1 ? '' : 's'} (${nm < 10 ? nm.toFixed(1) : Math.round(nm)} nm)`
+    : `Escala de leguas · ${leagues}`;
+  chartLabel(ctx, scaleText, right, y + 15, { size: 10.5, alpha: 0.78, align: 'right', halo: 'rgba(236,220,182,.88)' });
 }
 
-function chartDrawBase(ctx, v, coasts) {
+function chartDrawBase(ctx, v, coasts, sketches) {
   chartDrawVellum(ctx, v);
   chartDrawRhumbs(ctx, v);
   chartDrawParallels(ctx, v);
-  if (coasts) chartDrawCoasts(ctx, v, coasts);
+  const visibleSketches = chartVisibleSketchCells(v, sketches);
+  const hasHighResSketches = visibleSketches.some(({ cell }) => cell.res === 'coast');
+  if (coasts) chartDrawCoasts(ctx, v, coasts, hasHighResSketches);
+  if (visibleSketches.length) chartDrawSketches(ctx, v, visibleSketches);
   chartDrawLettering(ctx, v);
   ctx.save(); ctx.globalAlpha = 0.82; // roses sit back so the pencilled track reads above them
   for (const off of chartCopies(v)) for (const rose of CHART_ROSES) {
@@ -692,8 +977,9 @@ function chartArrowHead(ctx, x, y, angle, size) {
 // DOM factory
 // ---------------------------------------------------------------------------------------------
 const CHART_TOOL_HINTS = Object.freeze({
-  pan: 'Drag to pan · scroll or pinch to zoom',
+  pan: 'Drag to pan · scroll or pinch to zoom · drag any waypoint pin to adjust',
   rule: 'Parallel rule: drag from the ship to a point, or tap a point to lay a course',
+  waypoint: 'Waypoints: click to drop a leg · drag pins to adjust · right-click a pin to remove · drag sea to pan',
   dividers: 'Dividers: drag between two points, or tap twice, to measure',
 });
 
@@ -705,11 +991,14 @@ const CHART_TOOL_HINTS = Object.freeze({
  * @param {string} [o.landRingsUrl] Natural Earth rings, as an array of [[lon, lat], ...]
  * @param {(c:{courseTrue:number, compassPoint:string, target:{lat:number,lon:number}, from:{lat:number,lon:number}|null, fromShip:boolean, distanceNm:number, setDestination?:boolean})=>void} [o.onSetCourse]
  * @param {(target:{lat:number,lon:number})=>void} [o.onSetDestination] optional. Without it, "Set as destination" calls onSetCourse with setDestination:true.
+ * @param {(waypoints:Array<{id:string,lat:number,lon:number,name?:string,kind?:string}>)=>void} [o.onWaypointsChange]
+ * @param {()=>void} [o.onSailWaypoints]
+ * @param {()=>void} [o.onOpen]
  * @param {()=>void} [o.onClose]
  * @param {(tierId:string)=>void} [o.onWarp]
  * @param {()=>object} [o.getSnapshot] polled about every 250 ms while the drawer is open
  */
-export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json', onSetCourse, onSetDestination, onPlotCharter, onTakeSight, onClose, onWarp, getSnapshot } = {}) {
+export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json', onSetCourse, onSetDestination, onWaypointsChange, onSailWaypoints, onPlotCharter, onTakeSight, onOpen, onClose, onWarp, getSnapshot } = {}) {
   const button = controlIcon(document.createElement('button'), 'chart', 'Chart');
   button.id = 'chart-button';
   button.setAttribute('aria-controls', 'chart-drawer');
@@ -726,6 +1015,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
         <div class="chart-toolbar" role="group" aria-label="Chart tools">
           <button type="button" data-tool="pan" aria-pressed="true" title="Pan and zoom the chart">Pan</button>
           <button type="button" data-tool="rule" aria-pressed="false" title="Lay a course with the parallel rule">Parallel rule</button>
+          <button type="button" data-tool="waypoint" aria-pressed="false" title="Plot chained waypoints around discovered islands and shoals">Waypoints</button>
           <button type="button" data-tool="dividers" aria-pressed="false" title="Measure a distance with the dividers">Dividers</button>
           <button type="button" data-action="toggle-winds" aria-pressed="true" title="Show seasonal trade winds and currents">Winds</button>
           <button type="button" data-action="sight" title="Take an astrolabe or Polaris latitude sight (N)">☉ Sight</button>
@@ -738,6 +1028,10 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
           <output class="chart-cursor" aria-live="off"></output>
           <div class="chart-readout-actions">
             <button type="button" data-action="plot-port" hidden>Plot course to port</button>
+            <button type="button" data-action="sail-waypoints" hidden>Sail route</button>
+            <button type="button" data-action="add-waypoint" hidden>Add waypoint</button>
+            <button type="button" data-action="undo-waypoint" hidden>Undo leg</button>
+            <button type="button" data-action="clear-waypoints" hidden>Clear route</button>
             <button type="button" data-action="lay" disabled>Lay this course</button>
             <button type="button" data-action="destination" disabled>Set as destination</button>
             <button type="button" data-action="clear" disabled>Clear</button>
@@ -753,6 +1047,10 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
           <div class="chart-provision"><span id="chart-water-label">Water &amp; wine</span><meter aria-labelledby="chart-water-label" min="0" max="60" low="10" high="25" optimum="60" value="0"></meter><output data-prov="water">—</output></div>
           <div class="chart-provision"><span id="chart-health-label">Crew health</span><meter aria-labelledby="chart-health-label" min="0" max="100" low="45" high="75" optimum="100" value="100"></meter><output data-prov="health">—</output></div>
           <div class="chart-provision"><span id="chart-morale-label">Morale</span><meter aria-labelledby="chart-morale-label" min="0" max="100" low="35" high="70" optimum="100" value="100"></meter><output data-prov="morale">—</output></div></section>
+        <section class="chart-side-block chart-waypoints-block" aria-labelledby="chart-waypoints-title" hidden><h3 id="chart-waypoints-title">Charted Route</h3>
+          <p class="chart-waypoints-summary"></p>
+          <ol class="chart-waypoints-list"></ol>
+          <div class="chart-waypoints-actions"><button type="button" data-action="side-sail-waypoints">Sail route</button><button type="button" data-action="side-clear-waypoints">Clear</button></div></section>
         <section class="chart-side-block chart-charters-block" aria-labelledby="chart-charters-title" hidden><h3 id="chart-charters-title">Active Charters</h3>
           <ul class="chart-charters-list"></ul></section>
         <section class="chart-side-block chart-log-block" aria-labelledby="chart-log-title"><h3 id="chart-log-title">Ship’s Log</h3>
@@ -767,6 +1065,9 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   const portTip = $('.chart-port-tip');
   const subtitle = $('.chart-subtitle'), readoutText = $('.chart-readout-text'), cursorOut = $('.chart-cursor'), srStatus = $('.chart-sr-only');
   const layButton = $('[data-action=lay]'), destButton = $('[data-action=destination]'), clearButton = $('[data-action=clear]'), plotPortButton = $('[data-action=plot-port]');
+  const sailWaypointsButton = $('[data-action=sail-waypoints]'), addWaypointButton = $('[data-action=add-waypoint]'), undoWaypointButton = $('[data-action=undo-waypoint]'), clearWaypointsButton = $('[data-action=clear-waypoints]');
+  const sideSailWaypointsButton = $('[data-action=side-sail-waypoints]'), sideClearWaypointsButton = $('[data-action=side-clear-waypoints]');
+  const waypointsBlock = $('.chart-waypoints-block'), waypointsSummary = $('.chart-waypoints-summary'), waypointsList = $('.chart-waypoints-list');
   const windsButton = $('[data-action=toggle-winds]'), sightButton = $('[data-action=sight]');
   const dateLine = $('.chart-date-line'), warpGroup = $('.chart-warp'), logList = $('.chart-log'), logEmpty = $('.chart-log-empty');
   const chartersBlock = $('.chart-charters-block'), chartersList = $('.chart-charters-list');
@@ -779,7 +1080,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   // --- state ---
   const view = { cx: -40, cy: 25, scale: 4, width: 0, height: 0 };
   let dpr = 1, viewReady = false, open = false, showWinds = true;
-  let snap = {}, canvasSig = null, sideSig = null, logSig = null, warpSig = null, chartersSig = null;
+  let snap = {}, canvasSig = null, sideSig = null, logSig = null, warpSig = null, chartersSig = null, waypointsSig = null;
   let rawRings = null, coasts = null, coastYearBucket = 1550, coastVersion = 0, ringsState = 'idle';
   const base = document.createElement('canvas'), baseCtx = base.getContext('2d');
   let baseKey = '';
@@ -787,11 +1088,12 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   let drag = null, pinch = null, rafId = 0, pollId = 0, anim = null, hover = null;
   let hoveredPort = null, selectedPort = null, plottedPorts = [];
   let hoveredZone = null, selectedZone = null, plottedZones = [];
+  let hoveredWaypoint = null, plottedWaypoints = [], draftWaypoints = null;
   const pointers = new Map();
 
   // --- view helpers ---
   const minScale = () => Math.max(0.5, Math.min(view.width / 360, view.height / 165));
-  const maxScale = 180;
+  const maxScale = CHART_MAX_SCALE;
   function clampView() {
     view.scale = chartClamp(view.scale, minScale(), maxScale);
     view.cy = chartClamp(view.cy, -82, 82);
@@ -827,9 +1129,9 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     const lon2 = chartWrapLonNear(p2[1], p1[1]);
     const midLat = (p1[0] + p2[0]) * 0.5;
     const midLon = chartLonDelta((p1[1] + lon2) * 0.5);
-    const dLat = Math.max(2.2, Math.abs(p2[0] - p1[0]) * 1.9);
-    const dLon = Math.max(3.0, Math.abs(lon2 - p1[1]) * 1.9);
-    view.scale = chartClamp(Math.min(view.height / dLat, view.width / dLon), minScale(), Math.min(maxScale, 36));
+    const dLat = Math.max(0.06, Math.abs(p2[0] - p1[0]) * 1.9);
+    const dLon = Math.max(0.08, Math.abs(lon2 - p1[1]) * 1.9);
+    view.scale = chartClamp(Math.min(view.height / dLat, view.width / dLon), minScale(), Math.min(maxScale, 800));
     view.cx = midLon;
     view.cy = midLat;
     clampView();
@@ -849,12 +1151,13 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       clampView();
       if (t >= 1) anim = null; else requestDraw();
     }
-    // The static layer (vellum, rhumbs, coasts and lettering) is cached per view.
-    const key = `${view.cx.toFixed(5)}|${view.cy.toFixed(5)}|${view.scale.toFixed(5)}|${view.width}|${view.height}|${dpr}|${coastVersion}`;
+    // The static layer (vellum, rhumbs, coasts, discovered sketches and lettering) is cached per view.
+    const sketchRev = snap?.sketches?.revision ?? 0;
+    const key = `${view.cx.toFixed(6)}|${view.cy.toFixed(6)}|${view.scale.toFixed(5)}|${view.width}|${view.height}|${dpr}|${coastVersion}|${sketchRev}`;
     if (key !== baseKey) {
       baseKey = key;
       baseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      chartDrawBase(baseCtx, view, coasts);
+      chartDrawBase(baseCtx, view, coasts, snap?.sketches ?? null);
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(base, 0, 0);
@@ -904,15 +1207,22 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   function drawWindsAndCurrents(s) {
     if (!showWinds || !view.width || !view.height) return;
     const ms = chartDateMs(s.date) ?? Date.UTC(1550, 2, 14);
-    const stepDeg = view.scale >= 14 ? 4 : view.scale >= 6 ? 8 : 14;
+    const stepDeg = view.scale >= 900 ? 0.1
+      : view.scale >= 360 ? 0.25
+      : view.scale >= 120 ? 0.5
+      : view.scale >= 45 ? 1.5
+      : view.scale >= 14 ? 4
+      : view.scale >= 6 ? 8
+      : 14;
     const latMin = Math.max(-68, Math.floor((view.cy - view.height / (2 * view.scale)) / stepDeg) * stepDeg);
     const latMax = Math.min(68, Math.ceil((view.cy + view.height / (2 * view.scale)) / stepDeg) * stepDeg);
     const lonSpan = view.width / view.scale;
     const lonStart = Math.floor((view.cx - lonSpan / 2) / stepDeg) * stepDeg;
     const lonEnd = Math.ceil((view.cx + lonSpan / 2) / stepDeg) * stepDeg;
     ctx.save();
-    for (let lat = latMin; lat <= latMax; lat += stepDeg) {
-      for (let lon = lonStart; lon <= lonEnd; lon += stepDeg) {
+    if (view.scale >= 120) ctx.globalAlpha = 0.5;
+    for (let lat = latMin; lat <= latMax + 1e-6; lat += stepDeg) {
+      for (let lon = lonStart; lon <= lonEnd + 1e-6; lon += stepDeg) {
         const wLon = chartLonDelta(lon);
         const p = chartProject(lat, lon, view);
         if (p.x < 18 || p.x > view.width - 18 || p.y < 18 || p.y > view.height - 18) continue;
@@ -951,7 +1261,11 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
         }
       }
     }
-    chartLabel(ctx, 'Trade winds (ochre) · Ocean currents (teal)', view.width - 14, view.height - 12, {
+    const hasSketches = Boolean(s.sketches?.cells && Object.keys(s.sketches.cells).length > 0);
+    const legendText = hasSketches && view.scale >= 60
+      ? 'Stipple: shoals (<3 fm) · × reef · numbers: fathoms · Trade winds (ochre) · Currents (teal)'
+      : 'Trade winds (ochre) · Ocean currents (teal)';
+    chartLabel(ctx, legendText, view.width - 14, view.height - 12, {
       size: 10.5, alpha: 0.72, align: 'right', baseline: 'bottom', color: '#3b2814', halo: 'rgba(241,227,194,.85)',
     });
     ctx.restore();
@@ -1165,6 +1479,136 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     portTip.style.top = `${top}px`;
   }
 
+  function activeWaypoints(s = snap) {
+    if (Array.isArray(draftWaypoints)) return draftWaypoints;
+    return Array.isArray(s?.waypoints) ? s.waypoints : [];
+  }
+
+  function commitWaypoints(nextList, announcement = '') {
+    const clean = nextList.map((w, i) => ({
+      id: w.id || `wp-${Date.now()}-${i + 1}`,
+      lat: chartClamp(w.lat, -85, 85),
+      lon: chartLonDelta(w.lon),
+      name: w.name || null,
+      kind: w.kind || null,
+    }));
+    draftWaypoints = null;
+    if (onWaypointsChange) {
+      onWaypointsChange(clean);
+      const now = getSnapshot?.();
+      if (now) update(now);
+    } else {
+      snap = { ...snap, waypoints: clean };
+    }
+    waypointsSig = null;
+    canvasSig = null;
+    updateSide();
+    refreshReadout(Boolean(announcement));
+    if (announcement) announce(announcement);
+    requestDraw();
+  }
+
+  function routeTotalNm(wps, dr) {
+    if (!wps.length) return 0;
+    let total = 0;
+    let prev = dr ? { lat: dr[0], lon: dr[1] } : null;
+    for (const wp of wps) {
+      if (prev) total += rhumbDistanceNm(prev.lat, prev.lon, wp.lat, wp.lon);
+      prev = wp;
+    }
+    return total;
+  }
+
+  function drawWaypoints(s, dr) {
+    plottedWaypoints = [];
+    const wps = activeWaypoints(s);
+    if (!wps.length) return;
+    const following = Boolean(s.followingWaypoints);
+    const anchors = [];
+    if (dr) anchors.push({ lat: dr[0], lon: dr[1], isShip: true });
+    for (let i = 0; i < wps.length; i++) anchors.push({ lat: wps[i].lat, lon: wps[i].lon, wp: wps[i], index: i });
+
+    ctx.save();
+    // Draw connected multi-leg rhumb lines
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const a = anchors[i], b = anchors[i + 1];
+      const isFirstLeg = i === 0 && Boolean(a.isShip);
+      const legPts = rhumbPath(a.lat, a.lon, b.lat, b.lon, 24);
+      ctx.strokeStyle = isFirstLeg
+        ? (following ? '#8b2a1a' : 'rgba(139,42,26,.78)')
+        : 'rgba(154,84,18,.84)';
+      ctx.lineWidth = isFirstLeg ? (following ? 2.4 : 2.0) : 1.75;
+      ctx.setLineDash(isFirstLeg ? [7, 4] : [5, 4]);
+      tracePolyline(legPts);
+      ctx.setLineDash([]);
+
+      const pa = P(a.lat, a.lon);
+      const pb = P(b.lat, b.lon, chartWrapLonNear(a.lon, view.cx));
+      const screenLen = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+      if (screenLen >= 42) {
+        const mx = (pa.x + pb.x) * 0.5, my = (pa.y + pb.y) * 0.5;
+        const ang = Math.atan2(pb.y - pa.y, pb.x - pa.x);
+        ctx.fillStyle = isFirstLeg ? '#8b2a1a' : '#8a4c12';
+        chartArrowHead(ctx, mx + Math.cos(ang) * 4, my + Math.sin(ang) * 4, ang, 6.5);
+        if (screenLen >= 74) {
+          const brg = rhumbBearing(a.lat, a.lon, b.lat, b.lon);
+          const nm = rhumbDistanceNm(a.lat, a.lon, b.lat, b.lon);
+          smallLabel(`${compassPointName(brg)} · ${chartFormatNm(nm)}`, mx + 6, my - 9, {
+            size: 10,
+            color: isFirstLeg ? '#7c2113' : '#6b3e12',
+            alpha: 0.92,
+          });
+        }
+      }
+    }
+
+    // Draw numbered brass-ringed parchment waypoint pins
+    for (let i = 0; i < wps.length; i++) {
+      const wp = wps[i];
+      const p = P(wp.lat, wp.lon);
+      plottedWaypoints.push({ index: i, wp, x: p.x, y: p.y });
+      if (p.x < -24 || p.x > view.width + 24 || p.y < -24 || p.y > view.height + 24) continue;
+      const isHovered = hoveredWaypoint?.index === i;
+      const isDragging = drag?.kind === 'move-waypoint' && drag.wpIndex === i;
+      const isActive = i === 0 && following;
+      const r = isHovered || isDragging ? 10.5 : 8.8;
+
+      if (isHovered || isDragging || isActive) {
+        ctx.fillStyle = isActive ? 'rgba(139,42,26,.22)' : 'rgba(184,124,26,.22)';
+        ctx.beginPath(); ctx.arc(p.x, p.y, r + 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = isActive ? '#8b2a1a' : '#f7ebd0';
+      ctx.strokeStyle = isActive ? '#f7ebd0' : (i === 0 ? '#8b2a1a' : '#5c3816');
+      ctx.lineWidth = isHovered || isDragging ? 2.2 : 1.7;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+      chartLabel(ctx, String(i + 1), p.x, p.y + 0.5, {
+        size: 10.5,
+        italic: false,
+        weight: '700',
+        alpha: 0.96,
+        color: isActive ? '#f7ebd0' : (i === 0 ? '#8b2a1a' : '#3a2412'),
+      });
+      if (wp.name) {
+        smallLabel(wp.name, p.x + r + 5, p.y - 1, {
+          size: 10.5,
+          weight: '600',
+          color: isActive ? '#8b2a1a' : '#4a2b12',
+        });
+      }
+    }
+    ctx.restore();
+  }
+
+  function findWaypointAt(px, py) {
+    let best = null, bestD = 16;
+    for (const item of plottedWaypoints) {
+      const d = Math.hypot(item.x - px, item.y - py);
+      if (d < bestD) { bestD = d; best = item; }
+    }
+    return best;
+  }
+
   function drawOverlays() {
     const s = snap || {}, dr = chartLL(s.drPos), reveal = !!s.revealTrue;
     ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -1172,13 +1616,15 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     drawWindsAndCurrents(s);
     drawKnownPorts(s);
     drawCharterPatrolZones(s);
+    drawWaypoints(s, dr);
 
-    // Destination & live rhumb line from DR ship
+    // Destination & live rhumb line from DR ship (suppress redundant straight dashed line when chained waypoints lead the route)
     const dest = chartLL(s.destination);
+    const hasWaypoints = activeWaypoints(s).length > 0;
     if (dest) {
       const isCorsairDest = s.destination?.kind === 'corsair';
       const destColor = isCorsairDest ? '#b0241a' : '#b87612';
-      if (dr) {
+      if (dr && !hasWaypoints) {
         const routePts = rhumbPath(dr[0], dr[1], dest[0], dest[1], 24);
         ctx.strokeStyle = isCorsairDest ? 'rgba(176,36,26,0.62)' : 'rgba(184,118,18,0.65)';
         ctx.lineWidth = 1.8;
@@ -1191,7 +1637,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       ctx.beginPath(); ctx.arc(p.x, p.y, 6.5, 0, Math.PI * 2); ctx.moveTo(p.x - 9, p.y); ctx.lineTo(p.x + 9, p.y); ctx.moveTo(p.x, p.y - 9); ctx.lineTo(p.x, p.y + 9); ctx.stroke();
       const name = s.destination.name || 'Destination';
       if (!isCorsairDest) smallLabel(name, p.x + 10, p.y - 9, { color: destColor, weight: '600' });
-      if (dr) smallLabel(`${chartFormatLeagues(rhumbDistanceNm(dr[0], dr[1], dest[0], dest[1]))} · ${compassPointName(rhumbBearing(dr[0], dr[1], dest[0], dest[1]))}`, p.x + 10, p.y + (isCorsairDest ? 22 : 5), { color: destColor, size: 10, alpha: 0.85 });
+      if (dr && !hasWaypoints) smallLabel(`${chartFormatLeagues(rhumbDistanceNm(dr[0], dr[1], dest[0], dest[1]))} · ${compassPointName(rhumbBearing(dr[0], dr[1], dest[0], dest[1]))}`, p.x + 10, p.y + (isCorsairDest ? 22 : 5), { color: destColor, size: 10, alpha: 0.85 });
     }
     // Discoveries: ink stars
     for (const d of Array.isArray(s.discoveries) ? s.discoveries : []) {
@@ -1341,9 +1787,19 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       const a = liveRuleStart(), b = rule.b;
       if (a && b) {
         const brg = rhumbBearing(a.lat, a.lon, b.lat, b.lon), nm = rhumbDistanceNm(a.lat, a.lon, b.lat, b.lon);
-        return `Course ${chartCourseText(brg)} · ${chartFormatLeagues(nm)}${rule.fromShip ? '' : ' · transferred to the ship'}`;
+        return `Course ${chartCourseText(brg)} · ${chartFormatLeagues(nm)} (${chartFormatNm(nm)})${rule.fromShip ? '' : ' · transferred to the ship'}`;
       }
       if (b) return `Point marked at ${formatLatLon(b.lat, b.lon)}`;
+    }
+    if (tool === 'waypoint') {
+      const wps = activeWaypoints(), dr = chartLL(snap.drPos);
+      if (wps.length > 0) {
+        const totNm = routeTotalNm(wps, dr);
+        const leg1 = dr ? `${compassPointName(rhumbBearing(dr[0], dr[1], wps[0].lat, wps[0].lon))} · ${chartFormatNm(rhumbDistanceNm(dr[0], dr[1], wps[0].lat, wps[0].lon))}` : '';
+        const status = snap.followingWaypoints ? 'Helmsman steering route' : 'Route plotted';
+        return `${status} · ${wps.length} waypoint${wps.length === 1 ? '' : 's'} · ${chartFormatLeagues(totNm)} (${chartFormatNm(totNm)})${leg1 ? ` · Leg 1 ${leg1}` : ''}`;
+      }
+      return CHART_TOOL_HINTS.waypoint;
     }
     if (tool === 'dividers' && dividers?.a) {
       if (!dividers.b) return 'Dividers: pick the second point';
@@ -1353,13 +1809,15 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     return CHART_TOOL_HINTS[tool];
   }
   function refreshReadout(announceIt = false) {
+    const wps = activeWaypoints();
     const text = selectedZone && tool === 'pan'
       ? `⚔ ${selectedZone.patrolLabel || 'Corsair patrol zone'} (${selectedZone.warrantShipName || 'Hostile corsair'}) — click “Plot course” to hunt.`
       : selectedPort && tool === 'pan'
-      ? `${selectedPort.name} selected — click “Plot course to port” to lay a rhumb line and set destination.`
+      ? `${selectedPort.name} selected — click “Plot course to port” or add it as a waypoint.`
       : toolReadout();
     readoutText.textContent = text;
     const hasRule = tool === 'rule' && rule;
+    const hasWps = wps.length > 0;
     layButton.disabled = !(hasRule && liveRuleStart() && rule.b);
     destButton.disabled = !(hasRule && rule.b);
     clearButton.disabled = clearButton.hidden = !(rule || dividers || selectedPort || selectedZone);
@@ -1369,10 +1827,31 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       if (selectedZone) plotPortButton.textContent = `Plot course to ${selectedZone.patrolLabel || 'patrol zone'}`;
       else if (selectedPort) plotPortButton.textContent = `Plot course to ${selectedPort.name}`;
     }
+    if (addWaypointButton) {
+      const canAddFromRule = tool === 'rule' && Boolean(rule?.b);
+      const canAddFromSelection = tool === 'pan' && Boolean(selectedPort || selectedZone);
+      addWaypointButton.hidden = !(canAddFromRule || canAddFromSelection);
+      addWaypointButton.textContent = selectedPort ? `Add ${selectedPort.name} as waypoint` : selectedZone ? 'Add patrol zone as waypoint' : 'Add as waypoint';
+    }
+    if (sailWaypointsButton) {
+      sailWaypointsButton.hidden = !(hasWps && (tool === 'waypoint' || (tool === 'pan' && !selectedPort && !selectedZone)));
+      sailWaypointsButton.textContent = snap.followingWaypoints ? 'Following route ✓' : `Sail route (${wps.length} leg${wps.length === 1 ? '' : 's'})`;
+    }
+    if (undoWaypointButton) {
+      undoWaypointButton.hidden = !(hasWps && tool === 'waypoint');
+    }
+    if (clearWaypointsButton) {
+      clearWaypointsButton.hidden = !(hasWps && tool === 'waypoint');
+    }
     if (announceIt) announce(text);
   }
   function announce(text) { srStatus.textContent = text; }
   function updateCursor() {
+    if (hoveredWaypoint) {
+      const wp = hoveredWaypoint.wp;
+      cursorOut.textContent = `Waypoint ${hoveredWaypoint.index + 1}${wp.name ? ` · ${wp.name}` : ''} (${formatLatLon(wp.lat, wp.lon)}) · drag to move · right-click to remove`;
+      return;
+    }
     cursorOut.textContent = hover ? `Cursor ${formatLatLon(hover.lat, hover.lon)}` : '';
   }
   function updateAria() {
@@ -1472,6 +1951,52 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       }));
       logEmpty.hidden = items.length > 0;
     }
+    if (waypointsBlock && waypointsList) {
+      const wps = activeWaypoints(s);
+      const dr = chartLL(s.drPos);
+      const wsig = `${s.followingWaypoints ? 1 : 0}|` + wps.map((w) => `${w.id}:${w.lat.toFixed(4)},${w.lon.toFixed(4)}:${w.name ?? ''}`).join('|') + '|' + (dr ? `${dr[0].toFixed(3)},${dr[1].toFixed(3)}` : '');
+      if (wsig !== waypointsSig) {
+        waypointsSig = wsig;
+        waypointsBlock.hidden = wps.length === 0;
+        if (wps.length > 0) {
+          const totalNm = routeTotalNm(wps, dr);
+          waypointsSummary.textContent = `${s.followingWaypoints ? 'Helmsman steering' : 'Plotted'} · ${chartFormatLeagues(totalNm)} (${chartFormatNm(totalNm)})`;
+          if (sideSailWaypointsButton) {
+            sideSailWaypointsButton.textContent = s.followingWaypoints ? 'Steering ✓' : 'Sail route';
+          }
+          let prev = dr ? { lat: dr[0], lon: dr[1] } : null;
+          waypointsList.replaceChildren(...wps.map((wp, idx) => {
+            const legNm = prev ? rhumbDistanceNm(prev.lat, prev.lon, wp.lat, wp.lon) : 0;
+            const legBrg = prev ? compassPointName(rhumbBearing(prev.lat, prev.lon, wp.lat, wp.lon)) : '';
+            prev = wp;
+            const li = document.createElement('li');
+            li.className = `chart-waypoint-item${idx === 0 && s.followingWaypoints ? ' is-active' : ''}`;
+            const info = document.createElement('button');
+            info.type = 'button';
+            info.className = 'chart-waypoint-focus';
+            info.innerHTML = `<strong>${idx + 1}. ${wp.name ? wp.name.replace(/[<>&]/g, '') : `Waypoint ${idx + 1}`}</strong><span>${legBrg ? `${legBrg} · ${chartFormatNm(legNm)}` : formatLatLon(wp.lat, wp.lon)}</span>`;
+            info.onclick = () => {
+              view.cx = wp.lon;
+              view.cy = wp.lat;
+              view.scale = Math.max(view.scale, 180);
+              clampView();
+              requestDraw();
+            };
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'chart-waypoint-del';
+            del.setAttribute('aria-label', `Remove waypoint ${idx + 1}`);
+            del.textContent = '×';
+            del.onclick = () => {
+              const next = activeWaypoints().filter((_, k) => k !== idx);
+              commitWaypoints(next, `Removed waypoint ${idx + 1}.`);
+            };
+            li.append(info, del);
+            return li;
+          }));
+        }
+      }
+    }
     if (chartersBlock && chartersList) {
       const charters = Array.isArray(s.charters) ? s.charters : [];
       const dr = chartLL(s.drPos);
@@ -1528,8 +2053,10 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     const intelKeys = s.intelLedger?.ports ? Object.keys(s.intelLedger.ports).length : 0;
     const rumorCount = Array.isArray(s.intelLedger?.seaRumors) ? s.intelLedger.seaRumors.length : 0;
     const charterSig = Array.isArray(s.charters) ? s.charters.map((c) => `${c.id}:${c.readyToClaim ? 1 : 0}:${c.patrolLat ?? ''}`).join(',') : '';
+    const wpSig = activeWaypoints(s).map((w) => `${w.lat.toFixed(4)},${w.lon.toFixed(4)}`).join(';');
+    const sketchRev = s.sketches?.revision ?? 0;
     return [ll(s.drPos), arr(s.drTrack), s.revealTrue ? `T${ll(s.truePos)}${arr(s.trueTrack)}` : 'F', arr(s.fixes), num(s.uncertaintyNm), num(s.latUncNm), num(s.lonUncNm),
-      num(s.courseTrue), num(s.courseCompass), ll(s.destination), s.destination?.name ?? '', arr(s.marks), arr(s.discoveries), s.ship?.name ?? '',
+      num(s.courseTrue), num(s.courseCompass), ll(s.destination), s.destination?.name ?? '', wpSig, s.followingWaypoints ? 1 : 0, sketchRev, arr(s.marks), arr(s.discoveries), s.ship?.name ?? '',
       Array.isArray(s.ports) ? s.ports.length : 0, Array.isArray(s.portsVisited) ? s.portsVisited.length : 0, intelKeys, rumorCount, charterSig, showWinds ? 1 : 0].join('|');
   }
   function getSnapshotYearBucket(s) {
@@ -1586,8 +2113,9 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     document.body.classList.toggle('chart-open', open);
     if (open) {
       if (document.pointerLockElement) document.exitPointerLock();
+      onOpen?.();
       loadRings();
-      canvasSig = sideSig = logSig = null; // force a full refresh
+      canvasSig = sideSig = logSig = waypointsSig = null; // force a full refresh
       update(getSnapshot?.() ?? snap);
       if (getSnapshot) pollId = setInterval(() => update(getSnapshot()), 250);
       refreshReadout();
@@ -1661,9 +2189,52 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       requestDraw();
     });
   }
-  $('[data-action=zoom-in]').addEventListener('click', () => zoomAt(view.width / 2, view.height / 2, 1.5));
-  $('[data-action=zoom-out]').addEventListener('click', () => zoomAt(view.width / 2, view.height / 2, 1 / 1.5));
+  $('[data-action=zoom-in]').addEventListener('click', () => zoomAt(view.width / 2, view.height / 2, 1.6));
+  $('[data-action=zoom-out]').addEventListener('click', () => zoomAt(view.width / 2, view.height / 2, 1 / 1.6));
   clearButton.addEventListener('click', () => { rule = dividers = selectedPort = selectedZone = null; updatePortTip(null); refreshReadout(true); requestDraw(); });
+  const triggerSailWaypoints = () => {
+    const wps = activeWaypoints();
+    if (!wps.length) return;
+    onSailWaypoints?.();
+    const now = getSnapshot?.();
+    if (now) update(now);
+    refreshReadout();
+    const label = `Helmsman ordered to sail charted route (${wps.length} waypoint${wps.length === 1 ? '' : 's'}).`;
+    readoutText.textContent = label;
+    announce(label);
+    requestDraw();
+  };
+  sailWaypointsButton?.addEventListener('click', triggerSailWaypoints);
+  sideSailWaypointsButton?.addEventListener('click', triggerSailWaypoints);
+  const triggerClearWaypoints = () => {
+    commitWaypoints([], 'Charted waypoint route cleared.');
+  };
+  clearWaypointsButton?.addEventListener('click', triggerClearWaypoints);
+  sideClearWaypointsButton?.addEventListener('click', triggerClearWaypoints);
+  undoWaypointButton?.addEventListener('click', () => {
+    const wps = activeWaypoints();
+    if (!wps.length) return;
+    commitWaypoints(wps.slice(0, -1), `Removed waypoint ${wps.length}.`);
+  });
+  addWaypointButton?.addEventListener('click', () => {
+    const wps = activeWaypoints().slice();
+    if (tool === 'rule' && rule?.b) {
+      wps.push({ lat: rule.b.lat, lon: chartLonDelta(rule.b.lon), name: null, kind: 'waypoint' });
+      rule = null;
+      commitWaypoints(wps, `Added waypoint ${wps.length}.`);
+    } else if (selectedPort) {
+      wps.push({ lat: selectedPort.latitude, lon: chartLonDelta(selectedPort.longitude), name: selectedPort.name, kind: 'port' });
+      const pname = selectedPort.name;
+      selectedPort = null;
+      updatePortTip(null);
+      commitWaypoints(wps, `Added ${pname} as waypoint ${wps.length}.`);
+    } else if (selectedZone) {
+      wps.push({ lat: selectedZone.patrolLat, lon: chartLonDelta(selectedZone.patrolLon), name: selectedZone.patrolLabel || 'Patrol Zone', kind: 'corsair' });
+      selectedZone = null;
+      updatePortTip(null);
+      commitWaypoints(wps, `Added patrol zone as waypoint ${wps.length}.`);
+    }
+  });
   layButton.addEventListener('click', () => {
     const a = liveRuleStart(), b = rule?.b; if (!a || !b) return;
     const courseTrue = rhumbBearing(a.lat, a.lon, b.lat, b.lon), compassPoint = compassPointName(courseTrue);
@@ -1702,8 +2273,21 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     canvas.focus({ preventScroll: true });
     canvas.setPointerCapture?.(e.pointerId);
     const p = local(e); pointers.set(e.pointerId, p); anim = null;
-    if (pointers.size === 2) { pinch = pinchState(); drag = null; return; } // two fingers always pan and zoom
+    if (pointers.size === 2) { pinch = pinchState(); drag = null; draftWaypoints = null; return; } // two fingers always pan and zoom
     if (pointers.size > 2) return;
+    const hitWp = (tool === 'waypoint' || tool === 'pan') ? findWaypointAt(p.x, p.y) : null;
+    if (hitWp && e.button === 2) {
+      drag = { kind: 'remove-waypoint', wpIndex: hitWp.index, id: e.pointerId, x0: p.x, y0: p.y, lx: p.x, ly: p.y, moved: false };
+      e.preventDefault();
+      return;
+    }
+    if (hitWp && e.button === 0) {
+      draftWaypoints = activeWaypoints().map((w) => ({ ...w }));
+      drag = { kind: 'move-waypoint', wpIndex: hitWp.index, id: e.pointerId, x0: p.x, y0: p.y, lx: p.x, ly: p.y, moved: false };
+      stage.dataset.panning = 'true';
+      e.preventDefault();
+      return;
+    }
     const kind = e.button === 1 || e.button === 2 || tool === 'pan' ? 'pan' : tool;
     drag = { kind, id: e.pointerId, x0: p.x, y0: p.y, lx: p.x, ly: p.y, moved: false, anchor: kind === 'rule' ? shipAnchor(p) : kind === 'dividers' ? { ll: toLL(p) } : null };
     if (kind === 'pan') stage.dataset.panning = 'true';
@@ -1713,10 +2297,11 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     const p = local(e);
     if (e.pointerType !== 'touch') {
       hover = toLL(p);
-      updateCursor();
-      const hitPort = findPortAt(p.x, p.y);
-      const hitZone = hitPort ? null : findZoneAt(p.x, p.y);
-      if (hitPort?.port?.id !== hoveredPort?.port?.id || hitZone?.charter?.id !== hoveredZone?.charter?.id) {
+      const hitWp = findWaypointAt(p.x, p.y);
+      const hitPort = hitWp ? null : findPortAt(p.x, p.y);
+      const hitZone = (hitWp || hitPort) ? null : findZoneAt(p.x, p.y);
+      if (hitWp?.index !== hoveredWaypoint?.index || hitPort?.port?.id !== hoveredPort?.port?.id || hitZone?.charter?.id !== hoveredZone?.charter?.id) {
+        hoveredWaypoint = hitWp;
         hoveredPort = hitPort;
         hoveredZone = hitZone;
         if (hitPort) updatePortTip(hitPort);
@@ -1728,6 +2313,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       } else if (hitZone) {
         updateZoneTip(hitZone);
       }
+      updateCursor();
     }
     if (!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, p);
@@ -1740,18 +2326,56 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     if (!drag || drag.id !== e.pointerId) return;
     if (!drag.moved && Math.hypot(p.x - drag.x0, p.y - drag.y0) > 5) drag.moved = true;
     if (drag.kind === 'pan') panBy(p.x - drag.lx, p.y - drag.ly);
-    else if (drag.moved && drag.kind === 'rule') { rule = { a: drag.anchor.ll, b: toLL(p), fromShip: drag.anchor.ship }; refreshReadout(); requestDraw(); }
+    else if (drag.kind === 'waypoint' && drag.moved) {
+      // Dragging empty sea in Waypoints mode pans seamlessly so plotting around islands feels effortless!
+      stage.dataset.panning = 'true';
+      panBy(p.x - drag.lx, p.y - drag.ly);
+    } else if (drag.kind === 'move-waypoint' && drag.moved && draftWaypoints?.[drag.wpIndex]) {
+      const ll = toLL(p);
+      draftWaypoints[drag.wpIndex].lat = ll.lat;
+      draftWaypoints[drag.wpIndex].lon = chartLonDelta(ll.lon);
+      refreshReadout();
+      requestDraw();
+    } else if (drag.kind === 'remove-waypoint' && drag.moved) {
+      // Right-dragging pans instead of deleting
+      drag.kind = 'pan';
+      stage.dataset.panning = 'true';
+      panBy(p.x - drag.lx, p.y - drag.ly);
+    } else if (drag.moved && drag.kind === 'rule') { rule = { a: drag.anchor.ll, b: toLL(p), fromShip: drag.anchor.ship }; refreshReadout(); requestDraw(); }
     else if (drag.moved && drag.kind === 'dividers') { dividers = { a: drag.anchor.ll, b: toLL(p) }; refreshReadout(); requestDraw(); }
     drag.lx = p.x; drag.ly = p.y;
   });
   function endPointer(e, cancelled) {
     pointers.delete(e.pointerId);
-    if (pinch && pointers.size < 2) { pinch = null; drag = null; }
+    if (pinch && pointers.size < 2) { pinch = null; drag = null; draftWaypoints = null; }
     if (!drag || drag.id !== e.pointerId) return;
     const d = drag; drag = null; delete stage.dataset.panning;
-    if (cancelled) return;
+    if (cancelled) { draftWaypoints = null; requestDraw(); return; }
     const pt = toLL({ x: d.lx, y: d.ly });
-    if (d.kind === 'rule') {
+    if (d.kind === 'move-waypoint') {
+      const movedList = draftWaypoints;
+      draftWaypoints = null;
+      if (d.moved && movedList) {
+        commitWaypoints(movedList, `Moved waypoint ${d.wpIndex + 1} to ${formatLatLon(movedList[d.wpIndex].lat, movedList[d.wpIndex].lon)}.`);
+      } else {
+        requestDraw();
+      }
+    } else if (d.kind === 'remove-waypoint' && !d.moved) {
+      const next = activeWaypoints().filter((_, k) => k !== d.wpIndex);
+      commitWaypoints(next, `Removed waypoint ${d.wpIndex + 1}.`);
+    } else if (d.kind === 'waypoint') {
+      if (!d.moved) {
+        const hitPort = findPortAt(d.lx, d.ly);
+        const wps = activeWaypoints().slice();
+        if (hitPort) {
+          wps.push({ lat: hitPort.port.latitude, lon: chartLonDelta(hitPort.port.longitude), name: hitPort.port.name, kind: 'port' });
+          commitWaypoints(wps, `Plotted waypoint ${wps.length} at ${hitPort.port.name}.`);
+        } else {
+          wps.push({ lat: pt.lat, lon: chartLonDelta(pt.lon), name: null, kind: 'waypoint' });
+          commitWaypoints(wps, `Plotted waypoint ${wps.length} at ${formatLatLon(pt.lat, pt.lon)}.`);
+        }
+      }
+    } else if (d.kind === 'rule') {
       if (!d.moved) { // a tap: run the rule from the ship to the tapped point
         const dr = chartLL(snap.drPos);
         rule = dr ? { a: { lat: dr[0], lon: dr[1] }, b: pt, fromShip: true } : { a: null, b: pt, fromShip: false };
@@ -1774,7 +2398,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   }
   canvas.addEventListener('pointerup', (e) => endPointer(e, false));
   canvas.addEventListener('pointercancel', (e) => endPointer(e, true));
-  canvas.addEventListener('pointerleave', () => { hover = null; hoveredPort = null; hoveredZone = null; updatePortTip(null); updateCursor(); requestDraw(); });
+  canvas.addEventListener('pointerleave', () => { hover = null; hoveredPort = null; hoveredZone = null; hoveredWaypoint = null; updatePortTip(null); updateCursor(); requestDraw(); });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();

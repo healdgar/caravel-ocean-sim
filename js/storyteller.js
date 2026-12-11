@@ -63,12 +63,17 @@ const STORYTELLER_STYLE = `
 #storyteller-says .mate-bar::before { content:'▸ '; }
 #storyteller-says[data-open="1"] .mate-bar::before { content:'▾ '; }
 #storyteller-says .mate-body { margin-top:6px; }
+#storyteller-says .mate-voice-row { display:flex; align-items:center; gap:6px; margin:0 0 6px; font-size:12px; color:#c8b691; }
+#storyteller-says .mate-voice-row button { min-height:24px; padding:2px 8px; font-size:12px; border-radius:12px; }
+#storyteller-says .mate-voice-tag { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.82; font-style:italic; }
 .mate-topics { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px; }
 .mate-topics button { min-height:30px; padding:3px 10px; border:1px solid #c9a46a; border-radius:14px; background:#1c1a14; color:#f0e4ca; font:13px Georgia,serif; cursor:pointer; }
 .mate-topics button:disabled { opacity:.55; cursor:default; }
 #folk-card .mate-topics { margin-top:8px; }
 #storyteller-says ol { list-style:none; margin:0 0 8px; padding:0; max-height:34vh; overflow-y:auto; }
 #storyteller-says li { margin:0 0 6px; }
+#storyteller-says .mate-voice-row button.live-active { background:#c9a46a; color:#1a140c; border-color:#f6d48d; font-weight:600; }
+#storyteller-says .mate-voice-row button.mic-active { background:#9e3326; color:#fff2e8; border-color:#f5a393; font-weight:600; }
 #storyteller-says li b, #folk-card .folk-talk-log b { font-weight:400; color:#edb86b; }
 #storyteller-says li.narrate { font-style:italic; color:#d9ccb0; }
 #storyteller-says li.mine, #folk-card .folk-talk-log li.mine { color:#b9ad95; }
@@ -84,11 +89,12 @@ const STORYTELLER_STYLE = `
  * reply ({text, topics} : `topics` what may be asked next, if the answer opens a choice). `Socket` and `storage` are
  * the browser's unless a test gives its own; `documentRef` may be null where there is no page.
  */
-export function createStoryteller({ game, counsel = null, documentRef = globalThis.document ?? null, Socket = globalThis.WebSocket, storage = null, onState = null } = {}) {
+export function createStoryteller({ game, counsel = null, documentRef = globalThis.document ?? null, Socket = globalThis.WebSocket, storage = null, onState = null, onSay = null, voice = null, live = null } = {}) {
   let socket = null, state = 'apart', said = '', code = '', retries = 0, wanted = false, timer = null;
   const lines = [], hearers = new Set(), topicEls = new Set();
-  let stateEl = null, codeEl = null, saysEl = null, listEl = null, speakEl = null, barEl = null, bodyEl = null, topicsEl = null;
-  let unfolded = false, follow = null, asking = false;
+  let stateEl = null, codeEl = null, saysEl = null, listEl = null, speakEl = null, barEl = null, bodyEl = null, topicsEl = null, voiceBtn = null, replayBtn = null, liveBtn = null, micBtn = null, voiceTagEl = null;
+  let liveStreamLi = null;
+  let unfolded = false, follow = null, asking = false, lastSpoken = null;
   const mateName = () => counsel?.who?.()?.name ?? game.mate?.()?.name ?? 'The mate';
   // The panel is there whenever a real first mate is signed on (or counsel has no visibility gate) or a storyteller is paired.
   const shown = () => (Boolean(counsel) && (counsel.visible ? Boolean(counsel.visible()) : true)) || state === 'paired' || lines.length > 0;
@@ -154,6 +160,11 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
       listEl.scrollTop = listEl.scrollHeight;
     }
     for (const hear of [...hearers]) { try { if (hear(kept) === false) hearers.delete(hear); } catch (fault) { console.error(fault); hearers.delete(hear); } }
+    if (kept.kind === 'say') {
+      lastSpoken = kept;
+      if (replayBtn) replayBtn.disabled = false;
+      if (typeof onSay === 'function') { try { onSay(kept); } catch (fault) { console.error(fault); } }
+    }
     return { shown: true };
   }
   // What the storyteller may ask of the game.
@@ -222,8 +233,11 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
     const text = String(words ?? '').trim().slice(0, STORYTELLER_SAID_MOST);
     if (!text) return false;
     const mate = game.mate?.() ?? null, to = soul ?? mate;
-    show({ kind: 'mine', who: 'You', person: to?.id ?? null, text });
     const kindTo = soul && soul.id !== mate?.id ? 'person' : 'mate';
+    if (kindTo === 'mate' && live?.isActive?.() && live?.sendText?.(text)) {
+      return true;
+    }
+    show({ kind: 'mine', who: 'You', person: to?.id ?? null, text });
     if (state === 'paired') {
       return tell({ kind: 'spoke', to: kindTo, person: to?.id ?? null, name: to?.name ?? null, text });
     }
@@ -259,7 +273,38 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
     const words = make('input'), sayIt = make('button', '', 'Say'); words.maxLength = STORYTELLER_SAID_MOST; words.placeholder = 'Speak to your mate…'; words.setAttribute('aria-label', 'Speak to your first mate');
     speakEl.append(words, sayIt);
     speakEl.addEventListener('submit', (event) => { event.preventDefault(); if (speak(null, words.value)) words.value = ''; });
-    bodyEl.append(listEl, topicsEl, speakEl); saysEl.append(barEl, bodyEl);
+    if (voice || live) {
+      const vRow = make('div', 'mate-voice-row');
+      if (voice) {
+        voiceBtn = make('button', '', voice.enabled?.() !== false ? 'Voice: On' : 'Voice: Off');
+        voiceBtn.type = 'button';
+        voiceBtn.addEventListener('click', () => {
+          const next = voice.toggle ? voice.toggle() : true;
+          if (voiceBtn) voiceBtn.textContent = next ? 'Voice: On' : 'Voice: Off';
+        });
+        replayBtn = make('button', '', 'Replay');
+        replayBtn.type = 'button';
+        replayBtn.disabled = !lastSpoken;
+        replayBtn.addEventListener('click', () => { if (lastSpoken && typeof onSay === 'function') onSay(lastSpoken); });
+        vRow.append(voiceBtn, replayBtn);
+      }
+      if (live) {
+        liveBtn = make('button', 'mate-live-btn', 'Talk Live');
+        liveBtn.type = 'button';
+        liveBtn.addEventListener('click', () => live.toggle?.());
+        micBtn = make('button', 'mate-mic-btn', 'Mic');
+        micBtn.type = 'button';
+        micBtn.hidden = true;
+        micBtn.addEventListener('click', () => live.toggleMic?.());
+        vRow.append(liveBtn, micBtn);
+      }
+      voiceTagEl = make('span', 'mate-voice-tag', '');
+      vRow.append(voiceTagEl);
+      bodyEl.append(vRow, listEl, topicsEl, speakEl);
+    } else {
+      bodyEl.append(listEl, topicsEl, speakEl);
+    }
+    saysEl.append(barEl, bodyEl);
     documentRef.body.append(saysEl);
     let was = null; try { was = storage?.getItem(STORYTELLER_OPEN); } catch { was = null; }
     setOpen(was === '1'); renderTopics();
@@ -285,5 +330,47 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
     tell({ kind: 'asked', person: soul.id, name: soul.name });
   }
 
-  return { pair, resume, close, tell, speak, show, mount, card, ask, refresh: renderTopics, get topics() { try { return counsel ? follow ?? counsel.topics() ?? [] : []; } catch { return []; } }, get state() { return state; }, get said() { return said; }, get lines() { return lines.map((line) => ({ ...line })); } };
+  function setVoiceStatus(label) {
+    if (voiceTagEl) voiceTagEl.textContent = String(label ?? '');
+  }
+
+  function setLiveState({ active = false, connecting = false, micActive = false, label = null } = {}) {
+    if (liveBtn) {
+      liveBtn.textContent = connecting ? 'Connecting…' : (active ? 'End Live' : 'Talk Live');
+      liveBtn.classList.toggle('live-active', Boolean(active || connecting));
+      liveBtn.disabled = Boolean(connecting);
+    }
+    if (micBtn) {
+      micBtn.hidden = !active;
+      micBtn.textContent = micActive ? 'Listening…' : 'Mic';
+      micBtn.classList.toggle('mic-active', Boolean(micActive));
+    }
+    if (label !== null && voiceTagEl) voiceTagEl.textContent = String(label);
+    if (!active) liveStreamLi = null;
+  }
+
+  function showLiveTurn({ role = 'npc', who = mateName(), text = '', final = false } = {}) {
+    if (!documentRef || !listEl || !text) return;
+    if (role === 'user') {
+      liveStreamLi = null;
+      if (final) {
+        const item = make('li', 'mine');
+        item.append(make('b', '', 'You: '), '“' + text + '”');
+        listEl.append(item);
+        while (listEl.childElementCount > STORYTELLER_LINES) listEl.firstElementChild.remove();
+        listEl.scrollTop = listEl.scrollHeight;
+      }
+      return;
+    }
+    if (!liveStreamLi || !liveStreamLi.isConnected) {
+      liveStreamLi = make('li', '');
+      listEl.append(liveStreamLi);
+      while (listEl.childElementCount > STORYTELLER_LINES) listEl.firstElementChild.remove();
+    }
+    liveStreamLi.replaceChildren(make('b', '', `${who || mateName()}: `), '“' + text + '”');
+    listEl.scrollTop = listEl.scrollHeight;
+    if (final) liveStreamLi = null;
+  }
+
+  return { pair, resume, close, tell, speak, show, mount, card, ask, refresh: renderTopics, setVoiceStatus, setLiveState, showLiveTurn, get topics() { try { return counsel ? follow ?? counsel.topics() ?? [] : []; } catch { return []; } }, get state() { return state; }, get said() { return said; }, get lines() { return lines.map((line) => ({ ...line })); } };
 }

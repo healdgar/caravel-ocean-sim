@@ -26,6 +26,7 @@ export async function createOpticalDoF({ device, shader, frameUBO, format = 'rgb
   let enabled = true;
   let currentStrength = 0;
   let lastMode = 0;
+  let lastFocusDist = 2.6;
   let manualStrength = null;
   let manualFocus = null;
   let manualMode = null;
@@ -40,6 +41,7 @@ export async function createOpticalDoF({ device, shader, frameUBO, format = 'rgb
     get enabled() { return enabled; },
     set enabled(v) { enabled = Boolean(v); if (!enabled) currentStrength = 0; },
     get strength() { return currentStrength; },
+    get focusDist() { return lastFocusDist; },
     get active() { return enabled && currentStrength > 0.001; },
     get mode() { return lastMode === 1 ? 'spyglass' : 'dialogue'; },
     get manualStrength() { return manualStrength; },
@@ -81,9 +83,10 @@ export async function createOpticalDoF({ device, shader, frameUBO, format = 'rgb
 
       const modeNum = manualMode !== null ? manualMode : (spyglass ? 1 : 0);
       lastMode = modeNum;
-      const focus = manualFocus !== null ? manualFocus : (modeNum === 1 ? -1.0 : Math.max(1.2, Math.min(12.0, focusDist)));
-      const aperture = modeNum === 1 ? 7.5 : 5.8;
-      const maxRadius = modeNum === 1 ? 6.5 : 5.5;
+      const focus = manualFocus !== null ? manualFocus : (modeNum === 1 ? -1.0 : Math.max(0.7, Math.min(40.0, focusDist)));
+      lastFocusDist = focus;
+      const aperture = modeNum === 1 ? 7.5 : 1.85;
+      const maxRadius = modeNum === 1 ? 6.5 : 2.2;
 
       paramsData[0] = width;
       paramsData[1] = height;
@@ -94,8 +97,8 @@ export async function createOpticalDoF({ device, shader, frameUBO, format = 'rgb
       paramsData[6] = maxRadius;
       paramsData[7] = currentStrength;
       paramsData[8] = modeNum;
-      paramsData[9] = modeNum === 1 ? 1.05 : 0.55;
-      paramsData[10] = modeNum === 1 ? 0.0 : 1.0;
+      paramsData[9] = modeNum === 1 ? 1.05 : 0.0;
+      paramsData[10] = modeNum === 1 ? 0.0 : 0.62;
       paramsData[11] = modeNum === 1 ? 1.65 : 0.0;
       device.queue.writeBuffer(paramsBuf, 0, paramsData);
 

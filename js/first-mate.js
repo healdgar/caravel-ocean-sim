@@ -5,6 +5,7 @@
 // posts (js/crew.js draws it, posed and skinned on the GPU), with the chosen person's name, sex and face, and the
 // few numbers that say where it stands and how it walks. Each frame only those numbers change.
 import { createDeckhand, garrisonEnlist } from './crew.js';
+import { CREW_FACE_SPEAKER_MATE_ID } from './crew-continuum-draw.js';
 import { crewAdvanceWalk } from './crew-motion.js';
 import { gltfTRS } from './gltf.js';
 
@@ -24,7 +25,7 @@ export function createMateFigure(person = null, shipCaptain = null) {
   if (person) {
     figure = createDeckhand();
     const people = person.people ?? null;
-    Object.assign(figure, { id: 'first-mate', role: 'First mate', stationKind: 'mate', garrison: true, indigenous: people != null, cultureId: people, modelVariant: 'colonial', crewIndex: 0,
+    Object.assign(figure, { id: 'first-mate', role: 'First mate', stationKind: 'mate', garrison: true, indigenous: people != null, cultureId: people, modelVariant: 'colonial', crewIndex: 0, faceIdentity: CREW_FACE_SPEAKER_MATE_ID,
       time: 0, walkTime: 0, walk: 0, brace: 0, work: 0, yaw: 0, visible: false, shirt: [...MATE_COAT], trousers: [...MATE_BREECHES], dress: 0, stuck: 0, placed: false });
     garrisonEnlist(figure, { ...person, of: 'mate' });
   }

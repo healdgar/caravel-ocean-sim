@@ -36,10 +36,11 @@ const PORT_REACH_M = 5200;
 const PORT_OFFSHORE_CULL_M = 5000;
 const PORT_CHECK_FRAMES = 45;
 const MOBILE_SHARE = 0.4;
-const CROWD_UNIFORM_WORDS = 36;
+const CROWD_UNIFORM_WORDS = 40;
 // Where in that block the pass reads the date, in hours, and how far it must move on before it is sent again.
 const CROWD_HOURS_WORD = 26;
 const CROWD_WORLD_OFFSET_WORD = 32;
+const CROWD_ENGAGE_WORD = 36;
 const TOWN_CALENDAR_STEP_HOURS = 0.25;
 // How many towns' people are remembered as they were left.
 const TOWN_FATES_KEPT = 8;
@@ -223,6 +224,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
 
   let activePort = null, crowd = null, frameCount = 0, lastCameraX = NaN, lastCameraZ = NaN;
   let worldOffsetX = 0, worldOffsetZ = 0;
+  let engagedIdx = -1, engagedX = 0, engagedZ = 0;
   const portDistanceTo = (port, x, z) => {
     const lx = x - worldOffsetX, lz = z - worldOffsetZ;
     const c = port?.center;
@@ -466,6 +468,10 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     crowdWords[28] = activeCapacity[0]; crowdWords[29] = activeCapacity[1]; crowdWords[30] = people; crowdWords[31] = 0;
     crowdFloats[CROWD_WORLD_OFFSET_WORD] = worldOffsetX;
     crowdFloats[CROWD_WORLD_OFFSET_WORD + 1] = worldOffsetZ;
+    crowdFloats[CROWD_ENGAGE_WORD] = engagedIdx >= 0 ? (engagedIdx + 1) : 0;
+    crowdFloats[CROWD_ENGAGE_WORD + 1] = engagedX;
+    crowdFloats[CROWD_ENGAGE_WORD + 2] = engagedZ;
+    crowdFloats[CROWD_ENGAGE_WORD + 3] = engagedIdx >= 0 ? 1 : 0;
     const uniform = buffer('townsfolk crowd', crowdWords, B.UNIFORM);
     const shots = device.createBuffer({ label: 'townsfolk shots', size: TOWN_SHOTS_WORDS * 4, usage: B.UNIFORM | B.COPY_DST });
     const fateRecord = fatesFor(port, people), fates = fateRecord.buffer;
@@ -513,6 +519,20 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
         crowd.crowdHours[CROWD_WORLD_OFFSET_WORD] = nx;
         crowd.crowdHours[CROWD_WORLD_OFFSET_WORD + 1] = nz;
         device.queue.writeBuffer(crowd.uniform, CROWD_WORLD_OFFSET_WORD * 4, crowd.crowdWords, CROWD_WORLD_OFFSET_WORD, 4);
+      }
+    },
+    setEngaged(walkerIndex = -1, targetX = 0, targetZ = 0) {
+      const idx = Number.isInteger(walkerIndex) && walkerIndex >= 0 ? walkerIndex : -1;
+      const tx = Number.isFinite(targetX) ? targetX : 0;
+      const tz = Number.isFinite(targetZ) ? targetZ : 0;
+      if (idx === engagedIdx && Math.abs(tx - engagedX) < 0.05 && Math.abs(tz - engagedZ) < 0.05) return;
+      engagedIdx = idx; engagedX = tx; engagedZ = tz;
+      if (crowd) {
+        crowd.crowdHours[CROWD_ENGAGE_WORD] = idx >= 0 ? (idx + 1) : 0;
+        crowd.crowdHours[CROWD_ENGAGE_WORD + 1] = tx;
+        crowd.crowdHours[CROWD_ENGAGE_WORD + 2] = tz;
+        crowd.crowdHours[CROWD_ENGAGE_WORD + 3] = idx >= 0 ? 1 : 0;
+        device.queue.writeBuffer(crowd.uniform, CROWD_ENGAGE_WORD * 4, crowd.crowdWords, CROWD_ENGAGE_WORD, 4);
       }
     },
     follow(ports, camera, worldOffset = null) {
