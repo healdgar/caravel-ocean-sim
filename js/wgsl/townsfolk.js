@@ -445,8 +445,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
         worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(vPos,0.36),vec4f(bodyHeading,0.0,0.0,f32(bFlags)));
       }
     }else{
-    // After dark most are home.
-    if(w.abroad>.1+.9*smoothstep(-.1,.14,F.sunDir.y)){
+    // After dark most are home — never despawn an actively engaged citizen mid-conversation.
+    if(!isEngaged&&w.abroad>.1+.9*smoothstep(-.1,.14,F.sunDir.y)){
       if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
       return;
     }
@@ -491,8 +491,11 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       let rawInit=(fate.how&1u)!=0u;
       let rawDt=select(0.0,secondsSince(fate.since,time),rawInit);
       // Re-initialize cleanly after genuinely returning from indoors (> 1.5 s), and cap per-step dt <= 0.10 s.
-      let init=rawInit&&rawDt>=0.0&&rawDt<1.5;
+      // When actively engaged with the captain, never drop elapsed time across hitches/mic-prompts (up to 60 s)
+      // so the citizen remains planted on the exact spot without creeping forward along their route.
+      let init=rawInit&&rawDt>=0.0&&(rawDt<1.5||(isEngaged&&rawDt<60.0));
       let dt=select(0.0,min(rawDt,0.10),init);
+      let engageHoldDt=select(0.0,min(rawDt,60.0),isEngaged&&rawInit&&rawDt>=0.0&&rawDt<60.0);
       let baseCenter=wayAtOffset(w,metres,0.0);
       let halfW=max(baseCenter.halfWidth,0.0);
       let prefLatM=going*w.side*halfW;
@@ -660,13 +663,15 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       let latBound=maxLat;
       let maxPushLat=dt*select(2.0,3.6,sawStatic||hardBlocked);
       let finalRightM=clamp(smoothRightM+clamp(pushRightM,-maxPushLat,maxPushLat),-latBound,latBound);
-      let finalLatM=finalRightM*going;
+      var finalLatM=finalRightM*going;
       let latVel=select(0.0,(finalRightM-curRightM)/max(dt,0.016),dt>1e-4);
       // Persist any backward contact yield into fate.clock so metres never snaps forward again on the next frame!
       let backStep=select(0.0,clamp(effPushFwd,-dt*1.35,0.0),dt>0.0);
       if(isEngaged){
-        // Halt in place and freeze the route schedule clock so the citizen faces the captain and resumes seamlessly after talking.
-        if(dt>0.0){fate.clock-=dt;}
+        // Halt firmly in place (zero lateral drift and zero hitch-clock leak) so the citizen stays
+        // facing the captain until dismissed, angered, or excused, then resumes seamlessly afterward.
+        if(engageHoldDt>0.0){fate.clock-=engageHoldDt;}
+        if(init){finalLatM=curLatM;}
         stopped=true;
         moveFrac=0.0;
       }else if(!stopped&&dt>0.0){

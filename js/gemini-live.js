@@ -441,7 +441,84 @@ export function buildNpcLiveTools(opts = {}) {
     });
   }
 
+  tools.push({
+    name: 'end_conversation',
+    description: 'End this conversation and walk away ONLY when: (1) the captain explicitly dismisses you or bids farewell ("dismissed"), (2) the captain insults, threatens, or provokes you enough that you break off contact in anger ("angered"), or (3) you are genuinely pressed for time on urgent duties after multiple exchanges and have apologized before taking your leave ("pressed_for_time"). NEVER call this after your first response or while the captain is still conversing normally.',
+    behavior: 'NON_BLOCKING',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        reason: {
+          type: 'STRING',
+          enum: ['dismissed', 'angered', 'pressed_for_time'],
+          description: 'Why the conversation is ending.',
+        },
+        farewellNote: {
+          type: 'STRING',
+          description: 'Brief plain description of how you depart (e.g. "stormed off in anger", "hurried back to the fish stalls", "tipped cap and returned to work").',
+        },
+      },
+      required: ['reason'],
+    },
+  });
+
   return tools;
+}
+
+/**
+ * Assesses an NPC's realistic 1550 schedule urgency / patience from their role, current errand,
+ * temperament, time of day, and whether the captain recently angered them.
+ */
+export function assessNpcTimePressure({ role = '', doing = '', worldContext = {}, card = null, authority = null } = {}) {
+  const r = String(role || '').toLowerCase();
+  const d = String(doing || '').toLowerCase();
+  const nature = String(card?.nature || '').toLowerCase();
+  const kind = authority?.kind || 'citizen';
+  const recentlyAngered = Boolean(worldContext?.recentlyAngered);
+
+  if (kind === 'first-mate') {
+    return {
+      level: 'unhurried',
+      recentlyAngered,
+      note: 'As First Mate, you stand at the captain’s disposal for as long as the captain wants to speak or give orders — stay engaged until explicitly dismissed (or provoked beyond endurance).',
+    };
+  }
+  if (kind === 'crew') {
+    return {
+      level: 'steady',
+      recentlyAngered,
+      note: 'You are aboard ship on watch; stay attentive and keep talking as long as the captain speaks to you until the captain dismisses you back to your station (or severely abuses you).',
+    };
+  }
+  if (kind === 'taverner' || kind === 'merchant') {
+    return {
+      level: 'unhurried',
+      recentlyAngered,
+      note: 'Talking with a ship’s captain is good business — you are glad to converse for as long as they wish until they dismiss you, unless they insult, cheat, or threaten you.',
+    };
+  }
+
+  let score = 0;
+  if (/cart|haul|load|porter|courier|messenger|baker|fisher|boatman|smith|soldier|watch|guard|constable|bailiff/.test(r)) score += 1;
+  if (/hurry|hauling|carrying|delivery|errand|watch|patrol|market|quay|heading home|dusk|evening/.test(d)) score += 1;
+  if (/hasty|impatient|brisk|short-tempered|proud|fierce|stern|busy/.test(nature)) score += 1;
+  if (/patient|gentle|easy|kind|idle|cheerful|curious|talkative/.test(nature)) score -= 1;
+
+  const hour = Number(worldContext?.now?.date?.hour);
+  if (Number.isFinite(hour) && (hour >= 18 || hour <= 6)) score += 1;
+
+  if (score >= 2) {
+    return {
+      level: 'pressed',
+      recentlyAngered,
+      note: 'You have real duties pressing on you today (work, tide, watch, or household errands). Still answer the captain courteously for several turns (never walk off after 1 or 2 replies), but if kept idling on small talk for 4–6+ turns without real business (like trade or a First Mate offer), politely apologize that time presses you and call end_conversation(reason="pressed_for_time").',
+    };
+  }
+  return {
+    level: 'steady',
+    recentlyAngered,
+    note: 'You have time to spare for a captain in port — stay stopped and keep talking across as many turns as they wish until they dismiss you, unless they seriously insult or threaten you.',
+  };
 }
 
 /**
@@ -461,9 +538,12 @@ export function buildNpcLiveInstruction({ character = {}, card = null, doing = '
   const auth = authority ?? classifyNpcVoiceAuthority({ role });
 
   const lines = [
-    `You are ${name}, a ${age}-year-old ${sexWord} living in the year 1550 (${dateText}), currently in ${portName}.`,
+    `VOICE & ACCENT PERFORMANCE (MANDATORY ON EVERY SINGLE TURN):`,
+    `- You are a native ${profile.tongue} speaker from ${portName} (${age}-year-old ${sexWord}).`,
+    `- Speak English with a ${profile.vocalCues || profile.accent}. Maintain this authentic ${profile.tongue} accent consistently on EVERY single reply — NEVER drift into flat General American or modern British English, even when the captain speaks American English to you.`,
+    profile.phrases ? `- Sprinkle occasional natural period expressions from ${profile.tongue} (such as: ${profile.phrases}) while keeping your spoken English clear to the captain.` : `- Keep your vocal rhythm grounded in your ${profile.tongue} heritage while speaking clearly to the captain.`,
+    `Identity: You are ${name}, a ${age}-year-old ${sexWord} living in the year 1550 (${dateText}), currently in ${portName}.`,
     `Role / calling: ${role}.`,
-    `Voice & accent: You are a native ${profile.tongue} speaker. Speak English with a ${profile.accent}, in a natural, grounded human cadence fitting your age and calling. Occasional authentic period greetings or single words from ${profile.tongue} are welcome, while keeping your meaning clear to the captain.`,
   ];
   if (doing) lines.push(`Right now, the captain has just approached you while you were: ${doing}.`);
 
@@ -484,7 +564,7 @@ export function buildNpcLiveInstruction({ character = {}, card = null, doing = '
     lines.push('Skills: ' + skills.map((s) => `${s.skill} (${s.ability})`).join(', ') + '.');
   }
   const nature = String(character.about?.nature || card?.nature || '').trim();
-  if (nature) lines.push(`Temperament: ${nature}.`);
+  if (nature) lines.push(`Appearance & bearing: ${nature}.`);
   const learning = String(character.about?.learning || card?.learning || '').trim();
   if (learning) lines.push(`Learning: ${learning}.`);
   if (card?.life?.length) {
@@ -586,12 +666,28 @@ export function buildNpcLiveInstruction({ character = {}, card = null, doing = '
     }
   }
 
+  const timePressure = assessNpcTimePressure({ role, doing, worldContext, card, authority: auth });
+  const persistenceRules = [
+    'Conversation persistence & leaving rules (CRITICAL):',
+    '- STAY STOPPED AND ENGAGED: Once the captain begins speaking with you, stay facing them and keep conversing across as many turns as they wish. NEVER end the conversation or walk away after your first response!',
+    `- Schedule & patience: ${timePressure.note}`,
+    '- ONLY call end_conversation in these three cases (and ALWAYS speak your closing line out loud before or alongside calling it):',
+    '  1. dismissed: The captain explicitly dismisses you, says goodbye/farewell, or sends you back to your duties.',
+    '  2. angered: The captain insults, threatens, belittles, or provokes you past your patience — react sharply in character and break off contact by calling end_conversation(reason="angered").',
+    '  3. pressed_for_time: ONLY if your duties genuinely press you AND several turns have passed with no urgent business, apologize warmly and call end_conversation(reason="pressed_for_time").',
+  ];
+  if (timePressure.recentlyAngered) {
+    persistenceRules.push('- MEMORY: This captain angered you just moments ago! You are guarded, cold, and short on patience — if they apologize sincerely you may thaw, but if they keep insulting you, break off contact right away with end_conversation(reason="angered").');
+  }
+
   lines.push(
+    ...persistenceRules,
     'Conversation rules:',
     '- Stay completely in character as a real 1550 human being. Never mention AI, models, prompts, tools, functions, video games, or modern 20th/21st-century concepts.',
     '- Speak naturally and concisely: 1 to 3 lively sentences per reply so conversation flows back and forth smoothly (unless the captain specifically asks you to tell a longer sea story).',
     '- React emotionally with genuine warmth, dry humour, caution, or concern where natural — laugh warmly if amused, warn earnestly if danger or low stores loom.',
     '- Only state world facts you actually know from your record above or from calling your tools; if asked about something unknown to you, answer honestly as someone of your station in 1550 would.',
+    `- Remember: keep your authentic ${profile.tongue} accent (${profile.accent}) audible in every sentence you speak!`,
   );
 
   return {
@@ -630,6 +726,47 @@ export function createGeminiLiveController({
   let micGainZero = null;
   let micActive = false;
   let sessionSeq = 0;
+  let pendingEnd = null; // { reason, farewellNote, onEnded, turnDone, timerId }
+
+  function clearPendingEnd() {
+    if (pendingEnd?.timerId) clearTimeout(pendingEnd.timerId);
+    pendingEnd = null;
+  }
+
+  function finalizePendingEnd() {
+    const end = pendingEnd;
+    if (!end) return;
+    clearPendingEnd();
+    const { reason, farewellNote, onEnded } = end;
+    disconnect({ silent: true });
+    emitState('idle', { endedBy: reason, farewellNote: farewellNote || '' });
+    try { onEnded?.({ reason, farewellNote: farewellNote || '' }); } catch { /* ignore */ }
+  }
+
+  function maybeFinishPendingEnd() {
+    if (!pendingEnd) return;
+    if (pendingEnd.turnDone && playingSources.size === 0) {
+      if (pendingEnd.timerId) clearTimeout(pendingEnd.timerId);
+      pendingEnd.timerId = setTimeout(finalizePendingEnd, 280);
+    }
+  }
+
+  function scheduleEndAfterTurn({ reason = 'dismissed', farewellNote = '', onEnded = null } = {}) {
+    if (state !== 'connected' && state !== 'connecting') {
+      try { onEnded?.({ reason, farewellNote }); } catch { /* ignore */ }
+      return false;
+    }
+    clearPendingEnd();
+    pendingEnd = {
+      reason,
+      farewellNote,
+      onEnded,
+      turnDone: false,
+      // Safety ceiling so silent / text-only tool exits still complete cleanly.
+      timerId: setTimeout(finalizePendingEnd, 11000),
+    };
+    return true;
+  }
 
   function emitState(next, extra = {}) {
     state = next;
@@ -677,6 +814,7 @@ export function createGeminiLiveController({
       if (playingSources.size === 0) {
         facialSpeech?.updateLiveStream?.({ speaking: false });
         emitState(state);
+        maybeFinishPendingEnd();
       }
     };
     src.start(startAt);
@@ -767,7 +905,8 @@ export function createGeminiLiveController({
     }
   }
 
-  function disconnect({ silent = false } = {}) {
+  function disconnect({ silent = false, endedBy = 'manual' } = {}) {
+    clearPendingEnd();
     sessionSeq++;
     stopMic({ sendEnd: false, silent: true });
     flushPlayback();
@@ -781,7 +920,7 @@ export function createGeminiLiveController({
     sessionMeta = null;
     outputBufferText = '';
     inputBufferText = '';
-    if (!silent) emitState('idle');
+    if (!silent) emitState('idle', { endedBy });
     else state = 'idle';
   }
 
@@ -863,10 +1002,16 @@ export function createGeminiLiveController({
           clearTimeout(timeout);
           if (seq !== sessionSeq) return;
           const wasConnected = state === 'connected';
+          const endInfo = pendingEnd;
           disconnect({ silent: true });
-          const reason = ev?.reason || (ev?.code === 1008 ? 'Session timed out from inactivity.' : '');
-          emitState('idle', { closeCode: ev?.code, reason });
-          if (!wasConnected) reject(new Error(reason || `Live closed (${ev?.code || 1006})`));
+          if (endInfo) {
+            emitState('idle', { closeCode: ev?.code, endedBy: endInfo.reason, farewellNote: endInfo.farewellNote || '' });
+            try { endInfo.onEnded?.({ reason: endInfo.reason, farewellNote: endInfo.farewellNote || '' }); } catch { /* ignore */ }
+          } else {
+            const reason = ev?.reason || (ev?.code === 1008 ? 'Session timed out from inactivity.' : '');
+            emitState('idle', { closeCode: ev?.code, reason, endedBy: 'network' });
+          }
+          if (!wasConnected) reject(new Error((ev?.reason || '') || `Live closed (${ev?.code || 1006})`));
         };
 
         socket.onmessage = async (ev) => {
@@ -884,7 +1029,8 @@ export function createGeminiLiveController({
             emitState('connected');
             resolve(true);
             if (greetingText) {
-              try { socket.send(JSON.stringify({ realtimeInput: { text: greetingText } })); } catch { /* ignore */ }
+              const accentedGreeting = `[Voice reminder: speak in your audible ${profile.tongue} accent] ${greetingText}`;
+              try { socket.send(JSON.stringify({ realtimeInput: { text: accentedGreeting } })); } catch { /* ignore */ }
             }
             return;
           }
@@ -927,6 +1073,10 @@ export function createGeminiLiveController({
               if (outputBufferText) {
                 onTranscript?.({ role: 'npc', text: outputBufferText, final: true, who: character.name });
                 outputBufferText = '';
+              }
+              if (pendingEnd) {
+                pendingEnd.turnDone = true;
+                maybeFinishPendingEnd();
               }
             }
           }
@@ -992,6 +1142,7 @@ export function createGeminiLiveController({
   return {
     connect,
     disconnect,
+    scheduleEndAfterTurn,
     startMic,
     stopMic,
     sendText,
@@ -999,5 +1150,6 @@ export function createGeminiLiveController({
     get micActive() { return micActive; },
     get active() { return state === 'connected' || state === 'connecting'; },
     get session() { return sessionMeta; },
+    get pendingEnd() { return pendingEnd ? { reason: pendingEnd.reason, farewellNote: pendingEnd.farewellNote } : null; },
   };
 }

@@ -16,6 +16,7 @@ import {
   createFacialSpeech,
 } from '../js/facial-speech.js';
 import {
+  assessNpcTimePressure,
   buildNpcLiveInstruction,
   buildNpcLiveTools,
   classifyNpcVoiceAuthority,
@@ -305,15 +306,140 @@ test('Gemini 4 Live persona grounding, PCM codecs, non-blocking tools, and live 
   assert.ok(warm.expr.smile > 0.15, 'live transcript updates smile emotion');
   fs.endLiveStream();
 
-  // GPU townsfolk stop-and-face engagement contract in WGSL
+  // GPU townsfolk stop-and-face engagement contract in WGSL (uncapped hitch hold + zero lateral drift)
   assert.match(TOWNSFOLK_WALK, /engage:vec4f/);
   assert.match(TOWNSFOLK_WALK, /let\s+isEngaged\s*=/);
-  assert.match(TOWNSFOLK_WALK, /fate\.clock-=dt/);
+  assert.match(TOWNSFOLK_WALK, /fate\.clock-=engageHoldDt/);
+  assert.match(TOWNSFOLK_WALK, /finalLatM=curLatM/);
 
   // Controller rejects missing transport cleanly
   const ctrl = createGeminiLiveController({ fetchFn: null, WebSocketCtor: null });
   const bad = await ctrl.connect({ speakerIdentity: 1, character: { name: 'Test' } });
   assert.equal(bad.ok, false);
+});
+
+test('Gemini Live stays engaged across multiple turns until dismissed, angered, or pressed for time', async () => {
+  // Every role includes end_conversation and stays within the 16-tool server cap
+  for (const spec of [
+    { role: 'First mate', isFirstMate: true, hasLivePort: true, isAshore: true },
+    { role: 'Sailmaker', isCrew: true },
+    { role: 'spicer', hasLivePort: true, isAshore: true, canRecruitMate: true },
+    { role: 'shipwright', hasLivePort: true, isAshore: true, canRecruitMate: true },
+    { role: 'taverner', hasLivePort: true, isAshore: true },
+    { role: 'harbourmaster', hasLivePort: true, isAshore: true },
+    { role: 'carter', hasLivePort: true, isAshore: true, canRecruitMate: true },
+  ]) {
+    const auth = classifyNpcVoiceAuthority(spec);
+    const tools = buildNpcLiveTools({ authority: auth });
+    assert.ok(tools.length <= 16, `${auth.kind} tools (${tools.length}) must stay <= 16`);
+    const endTool = tools.find((t) => t.name === 'end_conversation');
+    assert.ok(endTool, `${auth.kind} must expose end_conversation`);
+    assert.deepEqual(endTool.parameters.properties.reason.enum, ['dismissed', 'angered', 'pressed_for_time']);
+  }
+
+  // Time pressure assessment differentiates unhurried vs pressed errands & tracks recentlyAngered memory
+  const mateP = assessNpcTimePressure({
+    role: 'First mate',
+    authority: classifyNpcVoiceAuthority({ role: 'First mate', isFirstMate: true }),
+  });
+  assert.equal(mateP.level, 'unhurried');
+
+  const hurriedP = assessNpcTimePressure({
+    role: 'carter',
+    doing: 'hauling a load down to the quay',
+    card: { nature: 'hasty and brisk' },
+    worldContext: { now: { date: { hour: 19 } }, recentlyAngered: true },
+    authority: classifyNpcVoiceAuthority({ role: 'carter', hasLivePort: true, isAshore: true }),
+  });
+  assert.equal(hurriedP.level, 'pressed');
+  assert.equal(hurriedP.recentlyAngered, true);
+
+  const instr = buildNpcLiveInstruction({
+    character: { id: 44, name: 'Gil Carter', sex: 'm', age: 35, role: 'carter', port: 'Lisboa' },
+    card: { nature: 'hasty and brisk' },
+    doing: 'hauling casks down to the quay',
+    worldContext: { now: { date: { hour: 19 } }, recentlyAngered: true },
+    authority: classifyNpcVoiceAuthority({ role: 'carter', hasLivePort: true, isAshore: true }),
+  }).systemInstruction;
+  assert.match(instr, /NEVER end the conversation or walk away after your first response/);
+  assert.match(instr, /dismissed/);
+  assert.match(instr, /angered/);
+  assert.match(instr, /pressed_for_time/);
+  assert.match(instr, /angered you just moments ago/);
+
+  // Mock WebSocket to verify multi-turn persistence + deferred end_conversation after turnComplete
+  let liveSocket = null;
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this.sent = [];
+      liveSocket = this;
+      queueMicrotask(() => {
+        this.onopen?.();
+        this.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      });
+    }
+    send(msg) { this.sent.push(JSON.parse(msg)); }
+    close() { this.readyState = 3; }
+  }
+  const states = [];
+  let endedEvent = null;
+  const fakeFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ token: 'tok', wsUrl: 'wss://example.invalid/live', model: 'models/gemini-4-live' }),
+  });
+  const ctrl = createGeminiLiveController({
+    fetchFn: fakeFetch,
+    WebSocketCtor: FakeWebSocket,
+    onState: (s) => states.push(s),
+  });
+  const res = await ctrl.connect({
+    speakerIdentity: 7,
+    character: { id: 7, name: 'Leonor', sex: 'f', age: 36, role: 'fisher', port: 'Lisboa' },
+    tools: buildNpcLiveTools({ role: 'fisher', hasLivePort: true, isAshore: true }),
+    onTool: (name, args) => {
+      if (name === 'end_conversation') {
+        ctrl.scheduleEndAfterTurn({
+          reason: args.reason,
+          farewellNote: args.farewellNote,
+          onEnded: (ev) => { endedEvent = ev; },
+        });
+        return { ok: true, ending: true, reason: args.reason };
+      }
+      return { ok: true };
+    },
+    greetingText: 'Hello!',
+  });
+  assert.equal(res.ok, true);
+  assert.equal(ctrl.state, 'connected');
+
+  // Turn 1 completes -> session MUST remain connected and engaged!
+  liveSocket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: 'Good day, captain.' }, turnComplete: true } }) });
+  assert.equal(ctrl.state, 'connected', 'session stays open after first response');
+  assert.equal(endedEvent, null);
+
+  // Turn 2 completes -> session STILL stays connected!
+  assert.equal(ctrl.sendText('Where can I find a First Mate?'), true);
+  liveSocket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: 'Ask down at the Ribeira.' }, turnComplete: true } }) });
+  assert.equal(ctrl.state, 'connected', 'session stays open after second response');
+  assert.equal(endedEvent, null);
+
+  // Turn 3: NPC gets angered and calls end_conversation -> waits for turnComplete before disconnecting!
+  liveSocket.onmessage({
+    data: JSON.stringify({
+      toolCall: { functionCalls: [{ id: 'c1', name: 'end_conversation', args: { reason: 'angered', farewellNote: 'stormed off' } }] },
+    }),
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(ctrl.state, 'connected', 'still connected while speaking parting rebuke');
+  assert.equal(endedEvent, null, 'not ended before turnComplete');
+  liveSocket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: 'Speak to me no more, you cur!' }, turnComplete: true } }) });
+  await new Promise((r) => setTimeout(r, 380));
+  assert.equal(ctrl.state, 'idle', 'disconnects cleanly after closing turn finishes');
+  assert.deepEqual(endedEvent, { reason: 'angered', farewellNote: 'stormed off' });
+  assert.equal(states.at(-1).endedBy, 'angered');
 });
 
 test('dev server /api/live-token validates malformed JSON cleanly', async () => {

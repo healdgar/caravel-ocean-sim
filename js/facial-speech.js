@@ -14,34 +14,124 @@ const FEMALE_MATURE_VOICES = Object.freeze(['Aoede', 'Kore', 'Gacrux', 'Vindemia
 const FEMALE_YOUNG_VOICES = Object.freeze(['Zephyr', 'Leda', 'Despina', 'Callirrhoe']);
 
 const TONGUE_ACCENT_PROFILES = Object.freeze({
-  portuguese: { tongue: 'European Portuguese', accent: 'natural, grounded Iberian Portuguese accent' },
-  iberian: { tongue: 'Castilian Spanish', accent: 'natural, grounded Iberian Spanish accent' },
-  spanish: { tongue: 'Castilian Spanish', accent: 'natural, grounded Iberian Spanish accent' },
-  castilian: { tongue: 'Castilian Spanish', accent: 'natural, grounded Iberian Spanish accent' },
-  english: { tongue: '16th-century maritime English', accent: 'grounded West Country English seafaring accent' },
-  scots: { tongue: 'Scots', accent: 'natural, authentic Scottish coastal accent' },
-  scottish: { tongue: 'Scots', accent: 'natural, authentic Scottish coastal accent' },
-  french: { tongue: 'Atlantic French', accent: 'believable Atlantic French mariner accent' },
-  breton: { tongue: 'Breton and French', accent: 'grounded Breton-French coastal accent' },
-  norman: { tongue: 'Norman French', accent: 'grounded Norman French coastal accent' },
-  dutch: { tongue: 'Dutch', accent: 'natural Low Countries Dutch accent' },
-  flemish: { tongue: 'Flemish', accent: 'natural Flemish Low Countries accent' },
-  italian: { tongue: 'Italian', accent: 'warm Mediterranean Italian accent' },
-  venetian: { tongue: 'Venetian Italian', accent: 'warm Venetian Italian accent' },
-  genoese: { tongue: 'Genoese Italian', accent: 'grounded Genoese Italian accent' },
-  german: { tongue: 'Low German', accent: 'grounded northern Hanseatic German accent' },
-  arabic: { tongue: 'Maghrebi Arabic', accent: 'dignified North African Arabic accent' },
-  berber: { tongue: 'Amazigh and Maghrebi Arabic', accent: 'dignified North African coastal accent' },
-  iroquoian: { tongue: 'Iroquoian', accent: 'calm, measured St. Lawrence woodland cadence with subtle second-language accent' },
-  massachusett: { tongue: 'Algonquian', accent: 'calm, measured Eastern Woodlands Algonquian cadence with subtle second-language accent' },
-  algonquian: { tongue: 'Algonquian', accent: 'calm, measured Eastern Woodlands Algonquian cadence with subtle second-language accent' },
-  lenape: { tongue: 'Lenape Algonquian', accent: 'steady, deliberate Mid-Atlantic woodland cadence with subtle second-language accent' },
-  powhatan: { tongue: 'Powhatan Algonquian', accent: 'steady, deliberate Chesapeake woodland cadence with subtle second-language accent' },
-  taino: { tongue: 'Taíno Arawak', accent: 'warm, rhythmic Caribbean Taíno cadence with gentle second-language accent' },
-  kalinago: { tongue: 'Kalinago Carib', accent: 'resonant, rhythmic Lesser Antilles island cadence' },
-  maya: { tongue: 'Yucatec Maya', accent: 'poised, measured Mesoamerican Mayan cadence' },
-  tupi: { tongue: 'Tupinambá', accent: 'warm, resonant Brazilian coastal Tupí cadence' },
-  quechua: { tongue: 'Quechua', accent: 'steady, resonant Andean coastal cadence' },
+  portuguese: {
+    tongue: 'European Portuguese',
+    accent: 'natural, grounded Iberian Portuguese accent',
+    vocalCues: 'clearly audible European (Lisbon) Portuguese accent when speaking English — soft palatalized "sh" on final -s, reduced unstressed vowels, lightly tapped r, and authentic Lisbon European cadence (never flat American, British, or Brazilian)',
+    phrases: 'Bom dia, Senhor, Ora bem, Pois é, Com licença, Deus o guarde',
+  },
+  iberian: {
+    tongue: 'Castilian Spanish',
+    accent: 'natural, grounded Iberian Spanish accent',
+    vocalCues: 'clearly audible Castilian/Andalusian Spanish accent when speaking English — pure crisp vowels, lightly rolled or tapped r, and lively southern Iberian cadence (never flat American English)',
+    phrases: 'Buenos días, Capitán, Por Dios, Vaya, Con permiso',
+  },
+  spanish: {
+    tongue: 'Castilian Spanish',
+    accent: 'natural, grounded Iberian Spanish accent',
+    vocalCues: 'clearly audible Castilian/Andalusian Spanish accent when speaking English — pure crisp vowels, lightly rolled or tapped r, and lively southern Iberian cadence (never flat American English)',
+    phrases: 'Buenos días, Capitán, Por Dios, Vaya, Con permiso',
+  },
+  castilian: {
+    tongue: 'Castilian Spanish',
+    accent: 'natural, grounded Iberian Spanish accent',
+    vocalCues: 'clearly audible Castilian Spanish accent when speaking English — pure crisp vowels, tapped r, and measured Iberian cadence (never flat American English)',
+    phrases: 'Buenos días, Capitán, Con permiso, Vaya con Dios',
+  },
+  english: {
+    tongue: '16th-century maritime English',
+    accent: 'grounded West Country English seafaring accent',
+    vocalCues: 'clearly audible West Country English seafaring accent — burred rhotic r, warm maritime cadence, never modern General American',
+    phrases: 'Good morrow, Captain, Aye, Fair winds',
+  },
+  scots: {
+    tongue: 'Scots',
+    accent: 'natural, authentic Scottish coastal accent',
+    vocalCues: 'clearly audible Scottish coastal accent — rolled r, crisp northern vowels, and steady Scottish lilt (never flat American English)',
+    phrases: 'Aye, Captain, Guid day, Bide a wee',
+  },
+  scottish: {
+    tongue: 'Scots',
+    accent: 'natural, authentic Scottish coastal accent',
+    vocalCues: 'clearly audible Scottish coastal accent — rolled r, crisp northern vowels, and steady Scottish lilt (never flat American English)',
+    phrases: 'Aye, Captain, Guid day, Bide a wee',
+  },
+  french: {
+    tongue: 'Atlantic French',
+    accent: 'believable Atlantic French mariner accent',
+    vocalCues: 'clearly audible Atlantic French accent when speaking English — soft French r, light vowel colouring, and melodic French phrasing (never flat American English)',
+    phrases: 'Bonjour, Capitaine, Eh bien, Pardonnez-moi',
+  },
+  breton: {
+    tongue: 'Breton and French',
+    accent: 'grounded Breton-French coastal accent',
+    vocalCues: 'clearly audible Breton-French coastal accent when speaking English — grounded Atlantic French cadence and crisp consonants (never flat American English)',
+    phrases: 'Bonjour, Capitaine, Kenavo, Eh bien',
+  },
+  norman: {
+    tongue: 'Norman French',
+    accent: 'grounded Norman French coastal accent',
+    vocalCues: 'clearly audible Norman French coastal accent when speaking English — soft French r and maritime northern French rhythm',
+    phrases: 'Bonjour, Capitaine, Eh bien',
+  },
+  dutch: {
+    tongue: 'Dutch',
+    accent: 'natural Low Countries Dutch accent',
+    vocalCues: 'clearly audible Low Countries Dutch accent when speaking English — crisp consonants, rounded vowels, and steady northern cadence (never flat American English)',
+    phrases: 'Goedendag, Kapitein, Welnu, Jazeker',
+  },
+  flemish: {
+    tongue: 'Flemish',
+    accent: 'natural Flemish Low Countries accent',
+    vocalCues: 'clearly audible Flemish Low Countries accent when speaking English — warm rounded vowels and measured Flanders cadence',
+    phrases: 'Goedendag, Kapitein, Welnu',
+  },
+  italian: {
+    tongue: 'Italian',
+    accent: 'warm Mediterranean Italian accent',
+    vocalCues: 'clearly audible Mediterranean Italian accent when speaking English — open pure vowels, lightly rolled r, and expressive phrasing (never flat American English)',
+    phrases: 'Buongiorno, Capitano, Ebbene, Per favore',
+  },
+  venetian: {
+    tongue: 'Venetian Italian',
+    accent: 'warm Venetian Italian accent',
+    vocalCues: 'clearly audible Venetian Italian accent when speaking English — open melodic vowels, lightly rolled r, and Adriatic maritime flair',
+    phrases: 'Buongiorno, Capitano, Ciao, Ebbene',
+  },
+  genoese: {
+    tongue: 'Genoese Italian',
+    accent: 'grounded Genoese Italian accent',
+    vocalCues: 'clearly audible Genoese Italian accent when speaking English — crisp Ligurian phrasing and lightly rolled r',
+    phrases: 'Buongiorno, Capitano, Ebbene',
+  },
+  german: {
+    tongue: 'Low German',
+    accent: 'grounded northern Hanseatic German accent',
+    vocalCues: 'clearly audible northern Hanseatic German accent when speaking English — crisp consonants, clear vowels, and steady cadence (never flat American English)',
+    phrases: 'Guten Tag, Kapitän, Nun gut',
+  },
+  arabic: {
+    tongue: 'Maghrebi Arabic',
+    accent: 'dignified North African Arabic accent',
+    vocalCues: 'clearly audible dignified Maghrebi Arabic accent when speaking English — crisp consonants, resonant vowels, and measured North African cadence',
+    phrases: 'Salam, Captain, Marhaba',
+  },
+  berber: {
+    tongue: 'Amazigh and Maghrebi Arabic',
+    accent: 'dignified North African coastal accent',
+    vocalCues: 'clearly audible dignified North African coastal accent when speaking English — resonant consonants and poised cadence',
+    phrases: 'Salam, Captain',
+  },
+  iroquoian: { tongue: 'Iroquoian', accent: 'calm, measured St. Lawrence woodland cadence with subtle second-language accent', vocalCues: 'calm, unhurried St. Lawrence woodland cadence with a subtle, respectful second-language accent' },
+  massachusett: { tongue: 'Algonquian', accent: 'calm, measured Eastern Woodlands Algonquian cadence with subtle second-language accent', vocalCues: 'calm, measured Eastern Woodlands cadence with a subtle, respectful second-language accent' },
+  algonquian: { tongue: 'Algonquian', accent: 'calm, measured Eastern Woodlands Algonquian cadence with subtle second-language accent', vocalCues: 'calm, measured Eastern Woodlands cadence with a subtle, respectful second-language accent' },
+  lenape: { tongue: 'Lenape Algonquian', accent: 'steady, deliberate Mid-Atlantic woodland cadence with subtle second-language accent', vocalCues: 'steady, deliberate Mid-Atlantic woodland cadence with a subtle, respectful second-language accent' },
+  powhatan: { tongue: 'Powhatan Algonquian', accent: 'steady, deliberate Chesapeake woodland cadence with subtle second-language accent', vocalCues: 'steady, deliberate Chesapeake woodland cadence with a subtle, respectful second-language accent' },
+  taino: { tongue: 'Taíno Arawak', accent: 'warm, rhythmic Caribbean Taíno cadence with gentle second-language accent', vocalCues: 'warm, rhythmic Caribbean island cadence with a gentle, respectful second-language accent' },
+  kalinago: { tongue: 'Kalinago Carib', accent: 'resonant, rhythmic Lesser Antilles island cadence', vocalCues: 'resonant, rhythmic Lesser Antilles island cadence with a grounded second-language accent' },
+  maya: { tongue: 'Yucatec Maya', accent: 'poised, measured Mesoamerican Mayan cadence', vocalCues: 'poised, measured Mesoamerican cadence with a subtle, grounded second-language accent' },
+  tupi: { tongue: 'Tupinambá', accent: 'warm, resonant Brazilian coastal Tupí cadence', vocalCues: 'warm, resonant Brazilian coastal cadence with a subtle, grounded second-language accent' },
+  quechua: { tongue: 'Quechua', accent: 'steady, resonant Andean coastal cadence', vocalCues: 'steady, resonant Andean cadence with a subtle, grounded second-language accent' },
 });
 
 const CULTURE_TO_TONGUE = Object.freeze({
@@ -57,7 +147,7 @@ const CULTURE_TO_TONGUE = Object.freeze({
 });
 
 const PORT_TO_TONGUE = Object.freeze([
-  [/lisbo|lisbon|porto|set[uú]bal|faro|lagos|madeira|funchal|azores|angra|ceuta|goa|bahia|salvador|pernambuco/i, 'portuguese'],
+  [/lisbo|lisbon|cacilhas|almada|bel[eé]m|sintra|cascais|porto|set[uú]bal|faro|lagos|sines|tavira|coimbra|aveiro|viana|madeira|funchal|azores|a[cç]ores|angra|ceuta|goa|bahia|salvador|pernambuco/i, 'portuguese'],
   [/sevill|c[aá]diz|sanl[uú]car|palos|huelva|coru[nñ]a|bilbao|habana|havana|santo domingo|veracruz|cartagena|panam[aá]|lima|callao|canar/i, 'iberian'],
   [/edinburgh|leith|aberdeen|dundee|glasgow|orkney|shetland|scot/i, 'scots'],
   [/london|bristol|plymouth|southampton|portsmouth|dover|exeter|dartmouth|pemaquid|boston|jamestown|roanoke/i, 'english'],
@@ -236,7 +326,8 @@ export function buildCharacterVoiceProfile(character = {}, worldContext = {}, em
         : 'older, gravelly, deeply weathered voice';
 
   const expParts = [];
-  if (role && !/^first mate$/i.test(role)) expParts.push(`former ${role}, now first mate`);
+  if (role && /\bfirst mate\b/i.test(role)) expParts.push('experienced ship\'s first mate');
+  else if (role) expParts.push(role);
   else expParts.push('experienced ship\'s first mate');
   if (learning) expParts.push(learning);
   else if (skillsList.length) expParts.push(skillsList.slice(0, 2).join(' and '));
@@ -245,15 +336,22 @@ export function buildCharacterVoiceProfile(character = {}, worldContext = {}, em
   const parts = [
     `${age}-year-old ${sex === 'female' ? 'woman' : 'man'} from ${port || 'the coast'}`,
     expParts.join(', '),
-    `native ${accentInfo.tongue} speaker with a ${accentInfo.accent}`,
+    `native ${accentInfo.tongue} speaker with a ${accentInfo.vocalCues || accentInfo.accent}`,
     ageTimbre,
   ];
   if (nature) parts.push(`${nature} temperament`);
   if (emotion?.deliveryStyle) parts.push(emotion.deliveryStyle);
 
-  // Concise ~35-55 word director prompt for `speechMetadata.style` (never spoken aloud!)
-  const style = parts.filter(Boolean).join('; ').slice(0, 400);
-  return { voice, style, sex, age, port, tongue: accentInfo.tongue, accent: accentInfo.accent, role };
+  // Concise ~45-65 word director prompt for `speechMetadata.style` (never spoken aloud!)
+  const style = parts.filter(Boolean).join('; ').slice(0, 460);
+  return {
+    voice, style, sex, age, port,
+    tongue: accentInfo.tongue,
+    accent: accentInfo.accent,
+    vocalCues: accentInfo.vocalCues || accentInfo.accent,
+    phrases: accentInfo.phrases || '',
+    role,
+  };
 }
 
 /**
@@ -461,11 +559,13 @@ export function createFacialSpeech({
     return { audioCtx: ctx, analyser, profile: prof };
   }
 
-  function updateLiveStream({ transcriptDelta = '', fullTranscript = null, speaking = undefined, listening = undefined } = {}) {
+  function updateLiveStream({ transcriptDelta = '', fullTranscript = null, speaking = undefined, listening = undefined, emotion = null } = {}) {
     if (!activeSpeaker || activeSpeaker.mode !== 'live') return;
     if (fullTranscript != null) activeSpeaker.text = String(fullTranscript);
     else if (transcriptDelta) activeSpeaker.text = (activeSpeaker.text + transcriptDelta).slice(-480);
-    if (transcriptDelta || fullTranscript != null) {
+    if (emotion && typeof emotion === 'object') {
+      activeSpeaker.emotion = { ...(activeSpeaker.emotion || {}), ...emotion };
+    } else if (transcriptDelta || fullTranscript != null) {
       activeSpeaker.emotion = classifySpeechEmotion(activeSpeaker.text, activeSpeaker.liveWorldContext || {});
     }
     if (speaking !== undefined) activeSpeaker.liveSpeaking = Boolean(speaking);

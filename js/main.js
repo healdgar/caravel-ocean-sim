@@ -6324,6 +6324,7 @@ async function main() {
   // GPU-phase-locked road caravan drivers & riders cleanly ahead of town walkers.
   const FOLK_MOST=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)?240:640,FOLK_EYE_MOVED_M=120,FOLK_SETTLEMENT_JUMP_M=450,FOLK_DAY_WAIT_MS=30000,FOLK_EYE_WAIT_MS=8000,FOLK_JUMP_WAIT_MS=1500,FOLK_CHECK_FRAMES=30;
   const folkPlan={asking:false,day:-1,x:NaN,z:NaN,at:-Infinity,frames:0,laidMs:0,laid:0,kept:new Map(),keptFor:null,solids:null,settlements:[]};
+  let pendingStreetsRefreshPort=null;
   function applyPortStreets(port){
     if(!port)return;
     const townStreets=port.streetsTown??port.streetsOwn??port.streets;
@@ -6331,18 +6332,13 @@ async function main() {
     port.streets=port.caravanPeople?.people>0&&typeof mergeStreetPeople==='function'
       ?mergeStreetPeople(townStreets,port.caravanPeople,{prepend:true})
       :townStreets;
-    // Keep any engaged townsperson locked by soul.id if caravan merges or street refreshes shift walker indices!
-    if(engagedNpc?.kind==='town'&&engagedNpc.soul?.id!=null&&port.streets?.souls){
-      const nextIdx=port.streets.souls.findIndex(s=>s?.id===engagedNpc.soul.id);
-      if(nextIdx>=0){
-        const prevId=engagedNpc.speakerIdentity;
-        engagedNpc.walkerIndex=nextIdx;
-        engagedNpc.speakerIdentity=nextIdx>>>0;
-        if(facialSpeech.active&&facialSpeech.active.identity===prevId)facialSpeech.setActiveIdentity(engagedNpc.speakerIdentity);
-        const focusX=ashore.on?ashore.x:cam.x, focusZ=ashore.on?ashore.z:cam.z;
-        townsfolk?.setEngaged?.(nextIdx,focusX,focusZ);
-      }
+    // Never rebuild the GPU townsfolk fates buffer mid-conversation (that would wipe fate.clock
+    // and snap an engaged speaker back onto their schedule!). Flush cleanly once dismissed.
+    if(engagedNpc?.kind==='town'){
+      pendingStreetsRefreshPort=port;
+      return;
     }
+    pendingStreetsRefreshPort=null;
     townsfolk?.refresh?.(port);
   }
   // During fast voyage warp (>10x) or far offshore (>7 km from the port's base region), defer heavy port-interior
@@ -6377,7 +6373,7 @@ async function main() {
   }
   function tendFolk(now){
     const fastEcon=isEconFastForward();
-    if(isBoardDetailDeferred())return;
+    if(isBoardDetailDeferred()||engagedNpc?.kind==='town')return;
     const checkEvery=fastEcon?8:FOLK_CHECK_FRAMES;
     const dayWaitMs=fastEcon?350:FOLK_DAY_WAIT_MS;
     if(folkPlan.frames++%checkEvery||folkPlan.asking||boardLife?.state!=='alive')return;
@@ -6726,29 +6722,46 @@ async function main() {
   // Unified engagement controller: halts and turns any engaged human (townsperson on GPU, fort watch, ship deckhand,
   // or First Mate) to face the captain while conversing, and cleanly releases them when done or walking away.
   let engagedNpc=null;
-  let liveSessionScope=null; // 'mate-bar' | 'folk-card' | null
+  let lastDiegeticTarget=null;
+  let liveSessionScope=null; // 'mate-bar' | 'folk-card' | 'diegetic' | null
   let folkLiveUi=null;
+  const angeredNpcUntil=new Map(); // soul.id -> timestamp ms while they remember being angered
+  const isNpcRecentlyAngered=(soulId)=>{
+    if(soulId==null)return false;
+    const until=angeredNpcUntil.get(soulId);
+    if(!until)return false;
+    if(Date.now()>until){angeredNpcUntil.delete(soulId);return false;}
+    return true;
+  };
   function releaseEngagedNpc({ keepLive = false } = {}){
     const prev=engagedNpc;
     engagedNpc=null;
+    lastDiegeticTarget=null;
     if(prev?.actor){
       prev.actor.engageYaw=NaN;
       prev.actor.faceSpeaking=false;
     }
     townsfolk?.setEngaged?.(-1);
-    if(!keepLive && liveSessionScope==='folk-card' && geminiLive?.active){
-      geminiLive.disconnect();
+    if(!keepLive && (liveSessionScope==='folk-card'||liveSessionScope==='diegetic') && geminiLive?.active){
+      geminiLive.disconnect({ endedBy: 'manual' });
       liveSessionScope=null;
+    }
+    if(pendingStreetsRefreshPort&&pendingStreetsRefreshPort===terrain?.port){
+      const portToRefresh=pendingStreetsRefreshPort;
+      pendingStreetsRefreshPort=null;
+      townsfolk?.refresh?.(portToRefresh);
     }
   }
   function engageNpcFromTarget(found){
+    const sameTown=Boolean(found&&engagedNpc?.kind==='town'&&Number.isInteger(found.index)&&engagedNpc.soul?.id!=null&&found.soul?.id===engagedNpc.soul.id);
+    const keepFrozen=sameTown?engagedNpc.frozenLocalPos:null;
     releaseEngagedNpc({ keepLive: false });
     if(!found)return null;
     const focusX=ashore.on?ashore.x:cam.x, focusZ=ashore.on?ashore.z:cam.z;
     if(Number.isInteger(found.index)&&found.index>=0){
       const streets=folkSeen();
       const stride=streets&&found.index<townsfolk.people?folkWalker(streets,found.index):null;
-      const frozenLocalPos=stride?[stride.position.x,stride.position.y,stride.position.z]:null;
+      const frozenLocalPos=keepFrozen??(stride?[stride.position.x,stride.position.y,stride.position.z]:null);
       engagedNpc={kind:'town',walkerIndex:found.index,soul:found.soul,doing:found.doing,speakerIdentity:found.index>>>0,frozenLocalPos};
       townsfolk?.setEngaged?.(found.index,focusX,focusZ);
       return engagedNpc;
@@ -6825,12 +6838,17 @@ async function main() {
           if(facialSpeech.active&&facialSpeech.active.identity===prevId)facialSpeech.setActiveIdentity(engagedNpc.speakerIdentity);
         }
       }
-      const stride=streets&&engagedNpc.walkerIndex<townsfolk.people?folkWalker(streets,engagedNpc.walkerIndex):null;
-      // Keep townsperson halted and facing the captain unless you walk > 20 m away (only auto-drop while walking ashore, not Free Cam portraits).
-      if(ashore.on&&stride&&Math.hypot(stride.position.x-ashore.x,stride.position.z-ashore.z)>20){
-        folkCard.hide();
-        releaseEngagedNpc();
-        return;
+      // Measure distance against the citizen's FROZEN standing position (NEVER the unfrozen CPU
+      // folkWalker schedule, which would otherwise walk >20 m away mid-conversation and kick them loose!).
+      if(ashore.on&&engagedNpc.frozenLocalPos){
+        const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
+        const dx=(engagedNpc.frozenLocalPos[0]+wo.x)-ashore.x;
+        const dz=(engagedNpc.frozenLocalPos[2]+wo.z)-ashore.z;
+        if(Math.hypot(dx,dz)>22){
+          folkCard.hide();
+          releaseEngagedNpc();
+          return;
+        }
       }
       townsfolk?.setEngaged?.(engagedNpc.walkerIndex,focusX,focusZ);
       return;
@@ -6978,7 +6996,7 @@ async function main() {
           character,
           card,
           doing:options?.doing??engagedNpc?.doing??'',
-          worldContext:knows,
+          worldContext:{...knows,recentlyAngered:isNpcRecentlyAngered(soul?.id)},
           authority,
           tools,
           onTool:(name,args)=>handleLiveTool(name,args,{soul,authority,canRecruitMate,isCrewOrMate:Boolean(isDeckPerson||isMyMate)}),
@@ -7070,6 +7088,10 @@ async function main() {
         if(!geminiLive.active)speakStoryLine({kind:'say',person:isDeckPerson&&options?.deckActor?.role==='Mate'?null:soul.id,who:soul.name,text:plain,speakerIdentityOverride:engagedNpc?.speakerIdentity});
       };
       actions.append(newsBtn);
+      // Explicit dismissal button so the captain can also send the citizen back to their way in one click.
+      const dismissBtn=document.createElement('button');dismissBtn.type='button';dismissBtn.textContent='Farewell / Dismiss';
+      dismissBtn.onclick=()=>{folkCard.hide();};
+      actions.append(dismissBtn);
       // Offer to hire a lost hand directly off the street when shorthanded!
       const cas=boat.damage?.crewCasualties;
       const missingHands=cas?((cas.killed??0)+(cas.wounded??0)):0;
@@ -7786,6 +7808,35 @@ async function main() {
       reviveCompany(crew?.state);refreshCrewRosterDOM?.();updateCrewUI?.();
       return {ok:true,signedDeckhand:true,cost:bounty,purse:Math.round(careerPort.purse)};
     }
+    if(name==='end_conversation'){
+      const rawReason=String(args?.reason||'dismissed').toLowerCase();
+      const reason=['dismissed','angered','pressed_for_time'].includes(rawReason)?rawReason:'dismissed';
+      const farewellNote=String(args?.farewellNote||'').trim();
+      const whoName=soul?.name||engagedNpc?.soul?.name||'They';
+      if(reason==='angered'){
+        if(soul?.id!=null)angeredNpcUntil.set(soul.id,Date.now()+90_000);
+        facialSpeech?.updateLiveStream?.({
+          emotion:{mood:'grave',smile:0,frown:0.92,browRaise:0,browFurrow:0.95,eyeSquint:0.25},
+        });
+      }
+      const finishLeave=({reason:why,farewellNote:note})=>{
+        liveSessionScope=null;
+        diegeticVoiceBar.hidden=true;
+        if(folkCard?.open)folkCard.hide();
+        else releaseEngagedNpc({keepLive:true});
+        if(why==='angered'){
+          voyageCtl?.showToast?.(`${whoName} broke off the conversation and walked away in anger.`,5);
+        }else if(why==='pressed_for_time'){
+          voyageCtl?.showToast?.(`${whoName} excused themselves and hurried back to their duties${note?` (${note})`:''}.`,5);
+        }
+      };
+      if(geminiLive.active){
+        geminiLive.scheduleEndAfterTurn({reason,farewellNote,onEnded:finishLeave});
+      }else{
+        finishLeave({reason,farewellNote});
+      }
+      return {ok:true,ending:true,reason,message:`Conversation will conclude cleanly after you finish your closing words (${reason}).`};
+    }
     return {ok:false,error:'Action unavailable for your role in this context.'};
   }
   const dvbWho=diegeticVoiceBar.querySelector('.dvb-who');
@@ -7796,7 +7847,16 @@ async function main() {
   const dvbInput=diegeticVoiceBar.querySelector('.dvb-form input');
   dvbMic.onclick=async()=>{if(geminiLive.micActive)geminiLive.stopMic();else await geminiLive.startMic();};
   dvbEnd.onclick=()=>{geminiLive.disconnect();liveSessionScope=null;diegeticVoiceBar.hidden=true;releaseEngagedNpc({keepLive:true});};
-  dvbForm.addEventListener('submit',ev=>{ev.preventDefault();const txt=dvbInput.value.trim();if(!txt)return;dvbInput.value='';geminiLive.sendText(txt);});
+  dvbForm.addEventListener('submit',async ev=>{
+    ev.preventDefault();
+    const txt=dvbInput.value.trim();if(!txt)return;
+    dvbInput.value='';
+    if(geminiLive.state==='connected'){
+      geminiLive.sendText(txt);
+    }else if(lastDiegeticTarget&&engagedNpc){
+      await startDiegeticLiveWithTarget(lastDiegeticTarget,{withMic:false,greetingText:txt});
+    }
+  });
   const geminiLive=createGeminiLiveController({
     tokenEndpoint:'./api/live-token',
     facialSpeech,
@@ -7825,8 +7885,33 @@ async function main() {
         diegeticVoiceBar.hidden=true;
       }
       if(st.state==='idle'){
-        if(liveSessionScope==='mate-bar'||liveSessionScope==='diegetic'){liveSessionScope=null;diegeticVoiceBar.hidden=true;releaseEngagedNpc({keepLive:true});}
-        else if(liveSessionScope==='folk-card'){liveSessionScope=null;}
+        const explicitEnd=st.endedBy==='manual'||st.endedBy==='dismissed'||st.endedBy==='angered'||st.endedBy==='pressed_for_time';
+        if(liveSessionScope==='mate-bar'){
+          liveSessionScope=null;
+          if(explicitEnd)releaseEngagedNpc({keepLive:true});
+        }else if(liveSessionScope==='diegetic'){
+          if(explicitEnd){
+            liveSessionScope=null;
+            diegeticVoiceBar.hidden=true;
+            releaseEngagedNpc({keepLive:true});
+          }else if(engagedNpc){
+            // Transient network/timeout drop: keep the NPC standing attentively in front of the captain!
+            liveSessionScope=null;
+            diegeticVoiceBar.hidden=false;
+            const whoName=engagedNpc?.soul?.name||'Speaker';
+            dvbWho.textContent=`${whoName} · Listening paused`;
+            dvbLine.textContent=st.reason||'Connection paused — press C or type to keep speaking, or click End to dismiss.';
+            dvbMic.hidden=true;
+          }else{
+            liveSessionScope=null;
+            diegeticVoiceBar.hidden=true;
+          }
+        }else if(liveSessionScope==='folk-card'){
+          liveSessionScope=null;
+          if(!explicitEnd&&st.reason){
+            folkLiveUi?.appendTranscript?.({role:'system',text:`${st.reason} Click Talk Live or type below to continue.`,final:true});
+          }
+        }
       }
     },
     onTranscript:ev=>{
@@ -7859,7 +7944,7 @@ async function main() {
       speakerIdentity:CREW_FACE_SPEAKER_MATE_ID,
       character,
       doing:ashore.on?'walking beside the captain ashore':'standing watch on deck beside the captain',
-      worldContext:knows,
+      worldContext:{...knows,recentlyAngered:isNpcRecentlyAngered(firstMate?.id)},
       authority,
       tools,
       onTool:(name,args)=>handleLiveTool(name,args,{soul:firstMate,authority,canRecruitMate:false,isCrewOrMate:true}),
@@ -7873,6 +7958,7 @@ async function main() {
     if(!found?.soul)return {ok:false,error:'No person selected'};
     if(!firstMate&&hasLivePortContact())await refreshMateLeadsCache();
     engageNpcFromTarget(found);
+    lastDiegeticTarget=found;
     const soul=found.soul;
     const isBoardSoul=Number.isFinite(soul.id)&&soul.id>=0;
     const isMyMate=Boolean(firstMate&&isBoardSoul&&firstMate.id===soul.id);
@@ -7913,7 +7999,7 @@ async function main() {
       character,
       card,
       doing:found.doing??'',
-      worldContext:knows,
+      worldContext:{...knows,recentlyAngered:isNpcRecentlyAngered(soul?.id)},
       authority,
       tools,
       onTool:(name,args)=>handleLiveTool(name,args,{soul,authority,canRecruitMate,isCrewOrMate:Boolean(isDeckPerson)}),
@@ -7927,6 +8013,10 @@ async function main() {
     if(geminiLive.active){
       if(geminiLive.micActive)geminiLive.stopMic();
       else await geminiLive.startMic();
+      return;
+    }
+    if(engagedNpc&&lastDiegeticTarget){
+      await startDiegeticLiveWithTarget(lastDiegeticTarget,{withMic:true,greetingText:'The captain continues speaking with you.'});
       return;
     }
     // Look for a person directly near the centre of view first (works both aboard deck & ashore)
