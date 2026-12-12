@@ -4,7 +4,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import zlib from 'node:zlib';
+import {
+  CONTINUUM_HEADER,
+  CONTINUUM_CLUSTER_WORDS,
+  CONTINUUM_VERTEX_WORDS,
+  unpackContinuumVertex,
+  unpackContinuumUV,
+} from '../js/continuum-format.js';
+import { readGLB } from '../js/gltf.js';
 import { CREW_CONTINUUM_BODIES } from '../js/crew-continuum.js';
 import {
   TTS_ALLOWED_VOICES,
@@ -13,6 +22,7 @@ import {
   buildCharacterVoiceProfile,
   buildTextVisemeTrack,
   analyzeSpeechSpectrum,
+  refineVisemeCoarticulation,
   createFacialSpeech,
 } from '../js/facial-speech.js';
 import {
@@ -440,6 +450,147 @@ test('Gemini Live stays engaged across multiple turns until dismissed, angered, 
   assert.equal(ctrl.state, 'idle', 'disconnects cleanly after closing turn finishes');
   assert.deepEqual(endedEvent, { reason: 'angered', farewellNote: 'stormed off' });
   assert.equal(states.at(-1).endedBy, 'angered');
+});
+
+test('facial rig prevents lower-lip V-pinch via lever-normalized jaw, commissure coupling, and viseme coarticulation', () => {
+  const wgsl = crewContinuumStandWGSL({ ground: true });
+  assert.match(wgsl, /let jawLever=clamp\(pLipL\.z-pJaw\.z/, 'normalizes jaw pitch per character TMJ-to-lip lever arm');
+  assert.match(wgsl, /let MjawCor=crewStandMatPivot\(/, 'couples lip corners to mandible opening arc');
+  assert.match(wgsl, /D=MjawCor\*crewStandMatTrans\(/, 'lip corners inherit partial jaw rotation');
+  assert.match(wgsl, /crewStandFaceW\[3\]\.w>0\.5/, 'active speakers receive continuum importance priority');
+
+  // Bilabial press cleanly damps jawOpen and lipRound so lips close without lower-lip shear
+  const sealed = refineVisemeCoarticulation(0.75, 0.70, 0.10, 0.85);
+  assert.ok(sealed.jaw < 0.16, `bilabial seal damps jaw: ${sealed.jaw}`);
+  assert.ok(sealed.round < 0.25, `bilabial seal damps round: ${sealed.round}`);
+
+  // Antagonistic lipRound & lipSpread soften each other instead of fighting on corners
+  const mixed = refineVisemeCoarticulation(0.65, 0.75, 0.70, 0.0);
+  assert.ok(mixed.round < 0.45 && mixed.spread < 0.45, `opposing round/spread softly resolved: ${JSON.stringify(mixed)}`);
+});
+
+test('all 12 human continuum atlases (desktop + mobile) have zero mouth UV-jumps, zero Face/Oral UV bridging, and zero neck bleed on lips/eyes', () => {
+  const isOralUV = (u) => u[0] >= 0.455 && u[0] <= 0.965 && u[1] >= 0.785 && u[1] <= 0.995;
+  const auditAtlas = (atlasPath, bodyGlbPath, requireFullOralParts) => {
+    const raw = zlib.gunzipSync(readFileSync(atlasPath));
+    const words = new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+    const f32 = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+    const tAt = words[CONTINUUM_HEADER.typesAt];
+    const low = [f32[tAt], f32[tAt + 1], f32[tAt + 2]];
+    const span = f32[tAt + 3];
+    const cAt = words[CONTINUUM_HEADER.clustersAt];
+    const cCnt = words[CONTINUUM_HEADER.clusterCount];
+    const vAt = words[CONTINUUM_HEADER.verticesAt];
+    const iAt = words[CONTINUUM_HEADER.indicesAt];
+    const skinAt = words[CONTINUUM_HEADER.skin];
+    const uvAt = words[CONTINUUM_HEADER.uv];
+
+    // Read exact per-model mouth & eye landmarks from body.glb IBMs
+    const glb = readGLB(readFileSync(bodyGlbPath));
+    const skin0 = glb.json.skins[0];
+    const acc = glb.json.accessors[skin0.inverseBindMatrices];
+    const bv = glb.json.bufferViews[acc.bufferView];
+    const ibms = new Float32Array(glb.bin.buffer, glb.bin.byteOffset + (bv.byteOffset || 0) + (acc.byteOffset || 0), acc.count * 16);
+    const jPos = (j) => {
+      const o = j * 16;
+      const r00 = ibms[o], r10 = ibms[o + 1], r20 = ibms[o + 2];
+      const r01 = ibms[o + 4], r11 = ibms[o + 5], r21 = ibms[o + 6];
+      const r02 = ibms[o + 8], r12 = ibms[o + 9], r22 = ibms[o + 10];
+      const tx = ibms[o + 12], ty = ibms[o + 13], tz = ibms[o + 14];
+      return [-(r00 * tx + r10 * ty + r20 * tz), -(r01 * tx + r11 * ty + r21 * tz), -(r02 * tx + r12 * ty + r22 * tz)];
+    };
+    const pLipL = jPos(11), pLipU = jPos(12), pCorL = jPos(13), pCorR = jPos(14), pEyeL = jPos(15);
+    const xm = 0.5 * (pCorL[0] + pCorR[0]);
+    const ym = 0.5 * (pLipL[1] + pLipU[1]);
+    const zm = pLipL[2];
+    const ye = pEyeL[1];
+
+    let minLv = 255;
+    for (let c = 0; c < cCnt; c++) {
+      const lv = (words[cAt + c * CONTINUUM_CLUSTER_WORDS + 15] >>> 8) & 255;
+      if (lv < minLv) minLv = lv;
+    }
+
+    let uvJumps = 0, mixedOral = 0, neckLip = 0, neckEye = 0, teethTris = 0, tongueTris = 0, cavTris = 0;
+    const seen = new Set();
+    for (let c = 0; c < cCnt; c++) {
+      const b = cAt + c * CONTINUUM_CLUSTER_WORDS;
+      const meta = words[b + 15], tris = meta & 255, lv = (meta >>> 8) & 255;
+      if (lv !== minLv) continue;
+      // Sphere pre-filter around face box
+      const sx = f32[b + 8], sy = f32[b + 9], sz = f32[b + 10], sr = f32[b + 11];
+      if (Math.abs(sx - xm) > 0.08 + sr || sy + sr < ym - 0.03 || sy - sr > ye + 0.04 || sz + sr < zm - 0.06) continue;
+      const i0 = words[b + 14];
+      for (let t = 0; t < tris; t++) {
+        const a = words[iAt + i0 + t * 3], d = words[iAt + i0 + t * 3 + 1], e = words[iAt + i0 + t * 3 + 2];
+        const pa = unpackContinuumVertex(words, vAt + a * CONTINUUM_VERTEX_WORDS, { low, span }).position;
+        const pb = unpackContinuumVertex(words, vAt + d * CONTINUUM_VERTEX_WORDS, { low, span }).position;
+        const pc = unpackContinuumVertex(words, vAt + e * CONTINUUM_VERTEX_WORDS, { low, span }).position;
+        const cx = (pa[0] + pb[0] + pc[0]) / 3, cy = (pa[1] + pb[1] + pc[1]) / 3, cz = (pa[2] + pb[2] + pc[2]) / 3;
+        if (Math.abs(cx - xm) < 0.032 && Math.abs(cy - ym) < 0.022 && cz > zm - 0.052) {
+          const uva = unpackContinuumUV(words[uvAt + a]);
+          const uvb = unpackContinuumUV(words[uvAt + d]);
+          const uvc = unpackContinuumUV(words[uvAt + e]);
+          const du = Math.max(Math.abs(uva[0] - uvb[0]), Math.abs(uvb[0] - uvc[0]), Math.abs(uvc[0] - uva[0]));
+          const dv = Math.max(Math.abs(uva[1] - uvb[1]), Math.abs(uvb[1] - uvc[1]), Math.abs(uvc[1] - uva[1]));
+          if (du > 0.15 || dv > 0.20) uvJumps++;
+          const oa = isOralUV(uva), ob = isOralUV(uvb), oc = isOralUV(uvc);
+          if ((oa || ob || oc) && !(oa && ob && oc)) mixedOral++;
+          if (oa && ob && oc) {
+            const um = (uva[0] + uvb[0] + uvc[0]) / 3;
+            if (um < 0.648) teethTris++;
+            else if (um < 0.812) tongueTris++;
+            else cavTris++;
+          }
+        }
+        for (const vi of [a, d, e]) {
+          if (seen.has(vi)) continue;
+          seen.add(vi);
+          const p = unpackContinuumVertex(words, vAt + vi * CONTINUUM_VERTEX_WORDS, { low, span }).position;
+          const inLip = Math.abs(p[0] - xm) < 0.026 && Math.abs(p[1] - ym) < 0.015 && p[2] > zm - 0.030;
+          const inEye = Math.abs(p[0] - xm) < 0.052 && Math.abs(p[1] - ye) < 0.016 && p[2] > zm - 0.045;
+          if (!inLip && !inEye) continue;
+          const sw0 = words[skinAt + vi * 2], sw1 = words[skinAt + vi * 2 + 1];
+          for (let k = 0; k < 4; k++) {
+            const j = (sw0 >>> (k * 8)) & 255, w = ((sw1 >>> (k * 8)) & 255) / 255;
+            if ((j === 7 || j === 8) && w > 0.005) {
+              if (inLip) neckLip++;
+              if (inEye) neckEye++;
+              break;
+            }
+          }
+        }
+      }
+    }
+    assert.equal(uvJumps, 0, `${atlasPath}: expected 0 mouth UV-jump tris, got ${uvJumps}`);
+    assert.equal(mixedOral, 0, `${atlasPath}: expected 0 mixed Face/Oral UV tris, got ${mixedOral}`);
+    assert.equal(neckLip, 0, `${atlasPath}: expected 0 neck_01/02 verts on lips, got ${neckLip}`);
+    assert.equal(neckEye, 0, `${atlasPath}: expected 0 neck_01/02 verts on eyes, got ${neckEye}`);
+    if (requireFullOralParts) {
+      assert.ok(teethTris > 200 && tongueTris > 50 && cavTris > 200,
+        `${atlasPath}: expected full 3D oral parts (teeth=${teethTris}, tongue=${tongueTris}, cav=${cavTris})`);
+    }
+  };
+
+  for (const { id } of CREW_CONTINUUM_BODIES) {
+    const deskMan = JSON.parse(readFileSync(`assets/crew/continuum/${id}/manifest.json`, 'utf8'));
+    const mobMan = JSON.parse(readFileSync(`assets/mobile-continuum/crew/${id}/manifest.json`, 'utf8'));
+    assert.equal(deskMan.has3DMouth, true, `${id} desktop manifest has3DMouth`);
+    assert.equal(deskMan.has3DEyeballs, true, `${id} desktop manifest has3DEyeballs`);
+    assert.equal(mobMan.has3DMouth, true, `${id} mobile manifest has3DMouth`);
+    assert.equal(mobMan.has3DEyeballs, true, `${id} mobile manifest has3DEyeballs`);
+
+    const mobAtlas = `assets/mobile-continuum/crew/${id}/atlas.bin.gz`;
+    const mobBody = `assets/mobile-continuum/crew/${id}/body.glb`;
+    if (existsSync(mobAtlas) && existsSync(mobBody)) {
+      auditAtlas(mobAtlas, mobBody, false);
+    }
+    const deskAtlas = `assets/crew/continuum/${id}/atlas.bin.gz`;
+    const deskBody = `assets/crew/continuum/${id}/body.glb`;
+    if (existsSync(deskAtlas) && existsSync(deskBody)) {
+      auditAtlas(deskAtlas, deskBody, true);
+    }
+  }
 });
 
 test('dev server /api/live-token validates malformed JSON cleanly', async () => {

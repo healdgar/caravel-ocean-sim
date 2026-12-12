@@ -260,18 +260,30 @@ def split_lip_seam(pos, nrm, uv, jnt, wgt, reg, col0, idx, minfo):
     z_curve = z_arch_fn(pos[:, 0])
     s_val = pos[:, 1] - y_curve  # >0 upper lip, <0 lower lip
 
+    # Quantized 3D position key (0.01 mm grid) so coincident midline UV-seam vertices ALWAYS compute
+    # bit-identical s_safe, crossing parameter t, and split position (eliminates midline lower-lip notch!).
+    pos_q = np.round(pos * 1e5).astype(np.int64)
     in_slit_zone = (
         not_eye
         & (np.abs(pos[:, 0] - x_mid) < hw)
         & (np.abs(s_val) < 0.011)
-        & (pos[:, 2] > z_curve - 0.014)
-        & (nrm[:, 2] > -0.25)
+        & (pos[:, 2] > z_curve - 0.016)
+        & (nrm[:, 2] > -0.75)
     )
 
-    # Slight nudge for any vertex landing almost exactly on s == 0 so edge intersections stay clean
+    # Slight nudge for any vertex landing almost exactly on s == 0, keyed by quantized 3D position;
+    # nudge BOTH s_safe AND pos[:, 1] by +/-0.02 mm so refine_facial_weights ALWAYS agrees with split_lip_seam's sign!
+    pos = pos.copy()
     s_safe = s_val.copy()
-    near_zero = in_slit_zone & (np.abs(s_safe) < 1e-5)
-    s_safe[near_zero] = np.where(s_safe[near_zero] >= 0.0, 1e-5, -1e-5)
+    near_zero_idx = np.nonzero(in_slit_zone & (np.abs(s_safe) < 2e-5))[0]
+    if len(near_zero_idx):
+        q_s = {}
+        for vi in near_zero_idx:
+            pk = (int(pos_q[vi, 0]), int(pos_q[vi, 1]), int(pos_q[vi, 2]))
+            if pk not in q_s:
+                q_s[pk] = 2e-5 if s_safe[vi] >= 0.0 else -2e-5
+            s_safe[vi] = q_s[pk]
+            pos[vi, 1] = float(y_curve[vi]) + q_s[pk]
 
     # Triangles whose vertices all lie in the mouth front region and span s_safe == 0
     tri_in = in_slit_zone[tris].any(axis=1) & (
@@ -288,8 +300,9 @@ def split_lip_seam(pos, nrm, uv, jnt, wgt, reg, col0, idx, minfo):
     new_col0 = [] if col0 is not None else None
     base_n = len(pos)
     edge_cache = {}  # (min(a,b), max(a,b)) -> (u_vert_idx, l_vert_idx)
+    pos_edge_geom = {}  # canonicalized (pos_q[a], pos_q[b]) -> (p, n, gap) so UV-seam coincident edges match bit-for-bit!
 
-    # Track directed boundary edges along upper rim (u_b -> u_a) and lower rim (l_a -> l_b)
+    # Track directed boundary edges along upper rim and lower rim
     upper_edges = []
     lower_edges = []
 
@@ -297,45 +310,70 @@ def split_lip_seam(pos, nrm, uv, jnt, wgt, reg, col0, idx, minfo):
         key = (va, vb) if va < vb else (vb, va)
         if key in edge_cache:
             return edge_cache[key]
-        sa = float(s_safe[va])
-        sb = float(s_safe[vb])
-        t = float(np.clip(-sa / (sb - sa), 0.05, 0.95))
-        p = (1.0 - t) * pos[va] + t * pos[vb]
-        # Snap Y right onto exact smooth y_seam(x)
-        p[1] = float(y_seam_fn(p[0]))
-        n = (1.0 - t) * nrm[va] + t * nrm[vb]
-        nl = float(np.linalg.norm(n))
-        n = n / max(nl, 1e-6)
-        u_tex = (1.0 - t) * uv[va] + t * uv[vb]
-        # Taper micro-separation to 0 near corners so corners meet smoothly!
-        u_frac = abs(float(p[0]) - x_mid) / hw
-        gap = 0.00022 * float(max(0.0, 1.0 - u_frac * u_frac))
+        pka = (int(pos_q[va, 0]), int(pos_q[va, 1]), int(pos_q[va, 2]))
+        pkb = (int(pos_q[vb, 0]), int(pos_q[vb, 1]), int(pos_q[vb, 2]))
+        if pka <= pkb:
+            p_key = (pka, pkb)
+            v_lo, v_hi = va, vb
+        else:
+            p_key = (pkb, pka)
+            v_lo, v_hi = vb, va
 
-        # Copy 1: upper lip rim vertex (micro-nudged +gap in Y so Meshopt never re-welds it to lower lip!)
+        if p_key in pos_edge_geom:
+            p_base, n_base, t_lo, gap = pos_edge_geom[p_key]
+            t_cur = t_lo if v_lo == va else (1.0 - t_lo)
+        else:
+            s_lo = float(s_safe[v_lo])
+            s_hi = float(s_safe[v_hi])
+            t_lo = float(np.clip(-s_lo / (s_hi - s_lo), 0.04, 0.96))
+            p_base = (1.0 - t_lo) * pos[v_lo] + t_lo * pos[v_hi]
+            # Snap Y right onto exact smooth y_seam(x) and tuck fissure very subtly inward (-0.25mm)
+            # so upper & lower rounded vermilion lip cushions kiss naturally shut at rest!
+            p_base[1] = float(y_seam_fn(p_base[0]))
+            u_frac = abs(float(p_base[0]) - x_mid) / hw
+            c_fade = float(max(0.0, 1.0 - u_frac * u_frac))
+            p_base[2] -= 0.00025 * c_fade
+            n_base = (1.0 - t_lo) * nrm[v_lo] + t_lo * nrm[v_hi]
+            nl = float(np.linalg.norm(n_base))
+            n_base = n_base / max(nl, 1e-6)
+            # Sub-pixel micro-separation (0.055 mm each side = 0.11 mm total: invisible closed kiss at rest,
+            # yet >3.8x above 16-bit continuum quantization LSB so Meshopt never re-welds upper & lower lips!)
+            gap = 0.000055 * c_fade
+            pos_edge_geom[p_key] = (p_base, n_base, t_lo, gap)
+            t_cur = t_lo if v_lo == va else (1.0 - t_lo)
+
+        sa = float(s_safe[va])
+        u_tex = (1.0 - t_cur) * uv[va] + t_cur * uv[vb]
+
+        # Copy 1: upper lip rim vertex (smoothly tilted downward normal into the labial fissure!)
         u_idx = base_n + len(new_pos)
-        pu = p.copy()
+        pu = p_base.copy()
         pu[1] += gap
+        nu = np.array([n_base[0] * 0.75, -0.32, max(0.55, float(n_base[2]))], dtype=np.float32)
+        nu /= max(float(np.linalg.norm(nu)), 1e-6)
         new_pos.append(pu)
-        new_nrm.append(n.copy())
+        new_nrm.append(nu)
         new_uv.append(u_tex.copy())
         new_jnt.append(jnt[va].copy() if sa > 0 else jnt[vb].copy())
         new_wgt.append(wgt[va].copy() if sa > 0 else wgt[vb].copy())
         new_reg.append(reg[va].copy() if sa > 0 else reg[vb].copy())
         if new_col0 is not None:
-            new_col0.append((1.0 - t) * col0[va] + t * col0[vb])
+            new_col0.append((1.0 - t_cur) * col0[va] + t_cur * col0[vb])
 
-        # Copy 2: lower lip rim vertex (micro-nudged -gap in Y!)
+        # Copy 2: lower lip rim vertex (smoothly tilted upward normal into the labial fissure!)
         l_idx = base_n + len(new_pos)
-        pl = p.copy()
+        pl = p_base.copy()
         pl[1] -= gap
+        nl_v = np.array([n_base[0] * 0.75, +0.32, max(0.55, float(n_base[2]))], dtype=np.float32)
+        nl_v /= max(float(np.linalg.norm(nl_v)), 1e-6)
         new_pos.append(pl)
-        new_nrm.append(n.copy())
+        new_nrm.append(nl_v)
         new_uv.append(u_tex.copy())
         new_jnt.append(jnt[va].copy() if sa < 0 else jnt[vb].copy())
         new_wgt.append(wgt[va].copy() if sa < 0 else wgt[vb].copy())
         new_reg.append(reg[va].copy() if sa < 0 else reg[vb].copy())
         if new_col0 is not None:
-            new_col0.append((1.0 - t) * col0[va] + t * col0[vb])
+            new_col0.append((1.0 - t_cur) * col0[va] + t_cur * col0[vb])
 
         edge_cache[key] = (u_idx, l_idx)
         return u_idx, l_idx
@@ -397,33 +435,29 @@ def split_lip_seam(pos, nrm, uv, jnt, wgt, reg, col0, idx, minfo):
     return out_pos, out_nrm, out_uv, out_jnt, out_wgt, out_reg, out_col0, out_idx, upper_edges, lower_edges
 
 
-def build_oral_cavity_teeth_tongue(pos, nrm, uv, upper_edges, lower_edges, minfo):
+def build_oral_cavity_teeth_tongue(pos, nrm, uv, jnt, wgt, reg, upper_edges, lower_edges, minfo):
     """Builds:
-      1. Soft inward lip roll + deep watertight dark oral cavity stitched seamlessly to the parted
-         upper & lower lip rims (so opening the jaw never reveals any crack or background!).
-      2. Physical 3D upper dental arch (sculpted teeth + gum collar), skinned 100% to `head`.
-      3. Physical 3D lower dental arch (sculpted teeth + gum collar), skinned 100% to `FACIAL_C_Jaw`.
-      4. Physical 3D tongue resting inside the lower dental arch, skinned 100% to `FACIAL_C_Jaw`.
+      1. True 3D rounded vermilion lip roll (Ring 0 -> Ring 1 -> Ring 2A, keeping EXACT Face Lip UV,
+         EXACT SKIN _REGION, and EXACT outer rim skinning weights — ZERO UV jumps, ZERO fangs!).
+      2. Clean duplicated UV-seam at the tucked-back inner wet-line (Ring 2B, hidden 2.4 mm inside
+         behind the rounded vermilion cushion, carrying CAVITY_UV + _REGION=0 + identical weights)
+         extruding into a watertight dark oral cavity + lateral cheek walls.
+      3. Outward-CCW-verified physical 3D upper & lower dental arches (sculpted teeth + gums).
+      4. Outward-CCW-verified physical 3D tongue resting inside the lower dental arch.
     """
     head_slot = JOINT_INDEX['head']
     jaw_slot = JOINT_INDEX['FACIAL_C_Jaw']
-    lip_u_slot = JOINT_INDEX['FACIAL_C_LipUpper']
-    lip_l_slot = JOINT_INDEX['FACIAL_C_LipLower']
 
     x_mid = minfo['x_mid']
     y0 = minfo['y_seam0']
     hw = minfo['open_half_w']
     z_front = minfo['z_front']
     z_crease = minfo['z_crease']
-    z_corner = minfo['z_corner']
 
-    # Build a clean ordered mouth rim loop of N_LOOP=32 points around the elliptical lip aperture:
-    # We stitch directly to EVERY real split rim edge (`upper_edges`, `lower_edges`) via an inward
-    # lip-roll skirt that converges smoothly onto a deep watertight oral cavity sleeve!
     add_pos, add_nrm, add_uv, add_jnt, add_wgt, add_reg, add_idx = [], [], [], [], [], [], []
     base_n = len(pos)
 
-    def push_v(p, n, u_t, j0, w0, j1=head_slot, w1=0.0):
+    def push_v(p, n, u_t, j0, w0, j1=head_slot, w1=0.0, reg_val=(0, 0, 0, 0)):
         vi = base_n + len(add_pos)
         add_pos.append(p)
         nl = math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
@@ -436,16 +470,69 @@ def build_oral_cavity_teeth_tongue(pos, nrm, uv, upper_edges, lower_edges, minfo
         else:
             add_jnt.append((j0, 0, 0, 0))
             add_wgt.append((1.0, 0.0, 0.0, 0.0))
-        add_reg.append((0, 0, 0, 0))  # _REGION = 0 (un-dyed oral/teeth/tongue material!)
+        add_reg.append(reg_val)
         return vi
 
+    def push_v_skin(p, n, u_t, j_vec, w_vec, reg_vec):
+        vi = base_n + len(add_pos)
+        add_pos.append(p)
+        nl = math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
+        add_nrm.append((n[0] / max(nl, 1e-6), n[1] / max(nl, 1e-6), n[2] / max(nl, 1e-6)))
+        add_uv.append(u_t)
+        add_jnt.append((int(j_vec[0]), int(j_vec[1]), int(j_vec[2]), int(j_vec[3])))
+        add_wgt.append((float(w_vec[0]), float(w_vec[1]), float(w_vec[2]), float(w_vec[3])))
+        add_reg.append((int(reg_vec[0]), int(reg_vec[1]), int(reg_vec[2]), int(reg_vec[3])))
+        return vi
+
+    def blend_skin_toward(j_vec, w_vec, target_j, alpha):
+        """Smoothly blends a vertex's 4-joint skin toward target_j by alpha in [0, 1] without dropping continuity."""
+        acc = {}
+        for k in range(4):
+            wk = float(w_vec[k]) * (1.0 - alpha)
+            if wk > 1e-5:
+                jk = int(j_vec[k])
+                acc[jk] = acc.get(jk, 0.0) + wk
+        if alpha > 1e-5:
+            acc[target_j] = acc.get(target_j, 0.0) + alpha
+        items = sorted(acc.items(), key=lambda kv: -kv[1])[:4]
+        tot = sum(w for _, w in items) or 1.0
+        jo = [items[k][0] if k < len(items) else items[0][0] for k in range(4)]
+        wo = [items[k][1] / tot if k < len(items) else 0.0 for k in range(4)]
+        return jo, wo
+
+    def get_p_n(vi):
+        if vi < base_n:
+            return pos[vi], nrm[vi]
+        li = vi - base_n
+        return add_pos[li], add_nrm[li]
+
+    flipped_tris = [0]
+
+    def push_tri_oriented(i0, i1, i2, hint_n=None):
+        """Appends triangle (i0, i1, i2) guaranteeing CCW winding facing its air-side normal (never inside-out!)."""
+        p0, n0 = get_p_n(i0)
+        p1, n1 = get_p_n(i1)
+        p2, n2 = get_p_n(i2)
+        e1x, e1y, e1z = float(p1[0] - p0[0]), float(p1[1] - p0[1]), float(p1[2] - p0[2])
+        e2x, e2y, e2z = float(p2[0] - p0[0]), float(p2[1] - p0[1]), float(p2[2] - p0[2])
+        fx = e1y * e2z - e1z * e2y
+        fy = e1z * e2x - e1x * e2z
+        fz = e1x * e2y - e1y * e2x
+        if hint_n is not None:
+            hx, hy, hz = hint_n
+        else:
+            hx = float(n0[0] + n1[0] + n2[0])
+            hy = float(n0[1] + n1[1] + n2[1])
+            hz = float(n0[2] + n1[2] + n2[2])
+        if fx * hx + fy * hy + fz * hz < 0.0:
+            add_idx.extend([i0, i2, i1])
+            flipped_tris[0] += 1
+        else:
+            add_idx.extend([i0, i1, i2])
+
     cav_u0, cav_u1, cav_v0, cav_v1 = CAVITY_UV
-    # Ring depths stepping inward from parted lip rims into dark oral cavity & closing at back of throat
-    # Each lip rim edge (a, b) extrudes 4 rings inward into a sealed dark back wall so there is ZERO gap
-    # regardless of rim vertex count or topology!
     z_back = z_crease - 0.044
 
-    # Map every rim vertex (upper or lower) to a chain of 4 inward-rolled cavity vertices + 1 rear throat center
     throat_upper = push_v(
         (x_mid, y0 + 0.011, z_back),
         (0.0, 0.0, 1.0),
@@ -460,136 +547,142 @@ def build_oral_cavity_teeth_tongue(pos, nrm, uv, upper_edges, lower_edges, minfo
     )
 
     def build_rim_skirt(edges, is_upper):
+        """Builds a 2-ring Face-UV vermilion lip roll (Ring 0 -> Ring 1 -> Ring 2A, reg=SKIN)
+        followed by a clean duplicated UV-seam at Ring 2B (CAVITY_UV, reg=0) -> Ring 3 -> Ring 4 -> Ring 5 -> Throat!
+        ZERO triangles ever bridge Face UV to CAVITY_UV or SKIN reg=3 to ORAL reg=0!"""
         rim_map = {}
         sgn = +1.0 if is_upper else -1.0
-        lip_j = head_slot if is_upper else jaw_slot
-        lip_sec = lip_u_slot if is_upper else lip_l_slot
+        deep_j = head_slot if is_upper else jaw_slot
 
-        def get_chain(vi):
+        def get_chains(vi):
             if vi in rim_map:
                 return rim_map[vi]
             p0 = pos[vi]
             x, y, z = float(p0[0]), float(p0[1]), float(p0[2])
             u_norm = float(np.clip((x - x_mid) / hw, -1.0, 1.0))
-            au = abs(u_norm)
             c_fade = max(0.0, 1.0 - u_norm * u_norm)
-            # Corner-convergent jaw + corner-pull share matching refine_facial_weights verbatim so the inner
-            # cavity skirt pinches cleanly to 0 jaw / high corner weight at both commissures (smooth oval)!
-            cor_j = JOINT_INDEX['FACIAL_L_LipCorner'] if u_norm >= 0.0 else JOINT_INDEX['FACIAL_R_LipCorner']
-            cor_w = 0.78 * float(smoothstep(0.45, 0.98, au))
-            if is_upper:
-                rim_jaw_w = 0.0
-            else:
-                # Broad flat-bottomed U-arch matching real bony mandible (never a pointy V in the center!)
-                rim_jaw_w = max(0.0, (1.0 - (au ** 2.6)) * (1.0 - 0.80 * cor_w))
-            specs = [
-                (x, y + sgn * 0.0005 * c_fade, z - 0.0012, (0.0, -sgn * 0.7, 0.7), cav_v0 + 0.08 * (cav_v1 - cav_v0)),
-                (x, y + sgn * 0.0032 * (0.20 + 0.80 * c_fade), z - 0.0052, (0.0, -sgn * 0.9, 0.4), cav_v0 + 0.28 * (cav_v1 - cav_v0)),
-                (x_mid + (x - x_mid) * 1.10, y + sgn * (0.0145 * (0.20 + 0.80 * c_fade)), z - 0.018, (-(x - x_mid) * 8.0, -sgn * 0.95, 0.25), cav_v0 + 0.62 * (cav_v1 - cav_v0)),
-                (x_mid + (x - x_mid) * 0.82, y + sgn * (0.0140 * (0.30 + 0.70 * c_fade)), z_back + 0.004, (-(x - x_mid) * 10.0, -sgn * 0.5, 0.85), cav_v0 + 0.92 * (cav_v1 - cav_v0)),
+            face_uv = (float(uv[vi, 0]), float(uv[vi, 1]))
+            face_reg = reg[vi]
+            rj, rw = jnt[vi], wgt[vi]
+            nx_in = -(x - x_mid) * 5.0
+
+            # --- Part A: Rounded 3D vermilion lip roll (EXACT Face Lip UV, EXACT SKIN reg, EXACT outer rim weights!) ---
+            p_r1 = (x, y + sgn * 0.00038 * c_fade, z - 0.00095)
+            n_r1 = (nx_in * 0.25, -sgn * 0.72, 0.69)
+            v_r1 = push_v_skin(p_r1, n_r1, face_uv, rj, rw, face_reg)
+
+            p_r2 = (x, y + sgn * 0.00145 * (0.16 + 0.84 * c_fade), z - 0.00235)
+            n_r2 = (nx_in * 0.30, -sgn * 0.92, 0.38)
+            v_r2_face = push_v_skin(p_r2, n_r2, face_uv, rj, rw, face_reg)
+
+            # --- Part B: Clean duplicated UV-seam at tucked inner wet-line (EXACT same 3D pos, normal & weights!) ---
+            ru = cav_u0 + (0.5 + 0.42 * u_norm) * (cav_u1 - cav_u0)
+            v_r2_cav = push_v_skin(p_r2, n_r2, (ru, cav_v0 + 0.05 * (cav_v1 - cav_v0)), rj, rw, (0, 0, 0, 0))
+
+            cav_specs = [
+                (x, y + sgn * 0.0052 * (0.20 + 0.80 * c_fade), z - 0.0068,
+                 (nx_in * 0.45, -sgn * 0.92, 0.35), cav_v0 + 0.28 * (cav_v1 - cav_v0), 0.35),
+                (x_mid + (x - x_mid) * 1.10, y + sgn * 0.0150 * (0.22 + 0.78 * c_fade), z - 0.019,
+                 (nx_in * 1.40, -sgn * 0.94, 0.25), cav_v0 + 0.62 * (cav_v1 - cav_v0), 0.75),
+                (x_mid + (x - x_mid) * 0.82, y + sgn * 0.0142 * (0.30 + 0.70 * c_fade), z_back + 0.004,
+                 (nx_in * 1.80, -sgn * 0.50, 0.85), cav_v0 + 0.92 * (cav_v1 - cav_v0), 0.92 if is_upper else 0.72),
             ]
-            chain = [vi]
-            for ri, (rx, ry, rz, rn, rv) in enumerate(specs):
-                ru = cav_u0 + (0.5 + 0.42 * u_norm) * (cav_u1 - cav_u0)
-                if is_upper:
-                    cw = cor_w * (1.0 if ri == 0 else (0.55 if ri == 1 else 0.0))
-                    v_new = push_v((rx, ry, rz), rn, (ru, rv), head_slot, 1.0 - cw, cor_j, cw)
-                else:
-                    jw = rim_jaw_w * (1.0 if ri < 3 else 0.70)
-                    cw = cor_w * (1.0 if ri == 0 else (0.55 if ri == 1 else 0.0))
-                    if cw > jw and cw > 0.05:
-                        v_new = push_v((rx, ry, rz), rn, (ru, rv), cor_j, cw, head_slot, 1.0 - cw)
-                    else:
-                        v_new = push_v((rx, ry, rz), rn, (ru, rv), jaw_slot, jw, head_slot, 1.0 - jw)
-                chain.append(v_new)
-            rim_map[vi] = chain
-            return chain
+            cav_chain = [v_r2_cav]
+            for rx, ry, rz, rn, rv, alpha in cav_specs:
+                bj, bw = blend_skin_toward(rj, rw, deep_j, alpha)
+                cav_chain.append(push_v_skin((rx, ry, rz), rn, (ru, rv), bj, bw, (0, 0, 0, 0)))
+
+            res = ([vi, v_r1, v_r2_face], cav_chain)
+            rim_map[vi] = res
+            return res
 
         for a, b in edges:
-            ca = get_chain(a)
-            cb = get_chain(b)
-            # Stitch quad strip along the 4 inward rings (facing INWARD into the mouth!)
+            fa, ca = get_chains(a)
+            fb, cb = get_chains(b)
+            # 1. Face-UV vermilion lip roll (Ring 0 -> Ring 1 -> Ring 2A: pure Face UV & SKIN reg!)
+            for k in range(len(fa) - 1):
+                push_tri_oriented(fa[k], fb[k], fb[k + 1])
+                push_tri_oriented(fa[k], fb[k + 1], fa[k + 1])
+            # 2. Pure CAVITY_UV oral cavity sleeve (Ring 2B -> Ring 3 -> Ring 4 -> Ring 5: pure ORAL reg=0!)
             for k in range(len(ca) - 1):
-                a0, a1 = ca[k], ca[k + 1]
-                b0, b1 = cb[k], cb[k + 1]
-                # Original edge (a, b) runs along boundary of face mesh; reversing (a0, b0, b1) keeps manifold orientation!
-                add_idx.extend([a0, b0, b1, a0, b1, a1])
-            # Seal rear ring to throat center cap
+                push_tri_oriented(ca[k], cb[k], cb[k + 1])
+                push_tri_oriented(ca[k], cb[k + 1], ca[k + 1])
+            # 3. Seal rear cavity ring to throat center cap
             t_cap = throat_upper if is_upper else throat_lower
-            add_idx.extend([ca[-1], cb[-1], t_cap])
+            push_tri_oriented(ca[-1], cb[-1], t_cap, hint_n=(0.0, 0.0, 1.0))
 
         return rim_map
 
     u_chains = build_rim_skirt(upper_edges, True)
     l_chains = build_rim_skirt(lower_edges, False)
 
-    # Also stitch the two lateral cheek walls connecting upper & lower cavity skirts at left & right extremes
-    # so even if a mouth opens wide and is viewed from 60 deg side angle, the inner cheeks are 100% solid!
+    # Lateral inner cheek walls strictly connecting CAVITY_UV chains (Ring 2B..5) at left & right extremes
+    # (never touches Face-UV Ring 0/1/2A so zero UV jumps at corners!).
     if u_chains and l_chains:
         u_sorted = sorted(u_chains.keys(), key=lambda vi: float(pos[vi, 0]))
         l_sorted = sorted(l_chains.keys(), key=lambda vi: float(pos[vi, 0]))
-        for u_end, l_end, flip in ((u_sorted[0], l_sorted[0], False), (u_sorted[-1], l_sorted[-1], True)):
-            cu = u_chains[u_end]
-            cl = l_chains[l_end]
+        for u_end, l_end, inward_x in ((u_sorted[0], l_sorted[0], +1.0), (u_sorted[-1], l_sorted[-1], -1.0)):
+            cu = u_chains[u_end][1]  # CAVITY_UV chain only!
+            cl = l_chains[l_end][1]
+            hint = (inward_x, 0.0, 0.25)
             for k in range(len(cu) - 1):
-                if not flip:
-                    add_idx.extend([cu[k], cu[k + 1], cl[k + 1], cu[k], cl[k + 1], cl[k]])
-                else:
-                    add_idx.extend([cu[k], cl[k + 1], cu[k + 1], cu[k], cl[k], cl[k + 1]])
-            if not flip:
-                add_idx.extend([cu[-1], throat_upper, throat_lower, cu[-1], throat_lower, cl[-1]])
-            else:
-                add_idx.extend([cu[-1], throat_lower, throat_upper, cu[-1], cl[-1], throat_lower])
+                push_tri_oriented(cu[k], cu[k + 1], cl[k + 1], hint_n=hint)
+                push_tri_oriented(cu[k], cl[k + 1], cl[k], hint_n=hint)
+            push_tri_oriented(cu[-1], throat_upper, throat_lower, hint_n=hint)
+            push_tri_oriented(cu[-1], throat_lower, cl[-1], hint_n=hint)
 
-    # ---- 2. PHYSICAL 3D UPPER & LOWER DENTAL ARCHES (TEETH + GUMS) ----
+    # ---- 2. PHYSICAL 3D UPPER & LOWER DENTAL ARCHES (TEETH + GUMS, OUTWARD-CCW VERIFIED) ----
     tu0, tu1, tv0, tv1 = TEETH_UV
 
     def build_dental_arch(is_upper):
         """Builds a solid closed curved U-arch of teeth + gum base recessed cleanly behind the lips."""
         sgn = +1.0 if is_upper else -1.0
         joint = head_slot if is_upper else jaw_slot
-        # Anatomical dental arch sits cleanly inside mouth width (buccal corridor shadow at corners!)
-        rx = hw * (0.72 if is_upper else 0.66)
+        rx = hw * (0.70 if is_upper else 0.60)
         rz_depth = 0.023 if is_upper else 0.021
-        # Safely recessed 4.4 mm behind closed lip crease (zero poke-through at rest!);
-        # lower teeth sit 1.8 mm behind upper teeth (natural anatomical overbite).
-        z_apex = min(z_front - 0.0068, z_crease - 0.0042) - (0.0 if is_upper else 0.0018)
-        # Anatomically, upper central incisor biting edge rests ~2.0 mm BELOW the closed labial fissure
-        # (tucked behind lower lip), so even a modest smile or speech reveals clean curved upper enamel!
-        y_edge = y0 + (-0.0020 if is_upper else -0.0038)
-        tooth_h = 0.0086 if is_upper else 0.0072
-        gum_h = 0.0065
-        thick = 0.0036  # physical front-to-back tooth arch thickness (3.6 mm)
+        # Safely recessed behind the rounded vermilion lip roll (zero poke-through at rest!);
+        # lower dental arch sits 2.8 mm behind upper arch (natural anatomical overjet).
+        z_apex = min(z_front - 0.0068, z_crease - 0.0044) - (0.0 if is_upper else 0.0028)
+        # Anatomically, upper central incisors sit ~3.0 mm below closed labial fissure (hidden behind closed
+        # lower lip cushion at rest, showing ~3 mm of warm curved enamel in speech/smile), while lower incisors sit
+        # cleanly low (~8.0 mm below fissure) in a level plane so side premolars never poke up like tusks!
+        y_edge = y0 + (-0.0030 if is_upper else -0.0076)
+        tooth_h = 0.0084 if is_upper else 0.0056
+        gum_h = 0.0055 if is_upper else 0.0026
+        thick = 0.0020 if is_upper else 0.0017
+        # Taper the lower gum root cleanly backward (-3.2 mm) inside the mandible so it NEVER pokes through
+        # deep labiomental chin creases (e.g. caribbean-male, andean-female, maya-male)!
+        root_z_in = -0.0012 if is_upper else -0.0036
 
-        n_u = 28  # 28 columns across horseshoe -> 10 sculpted visible teeth
+        n_u = 32  # 32 columns across horseshoe -> crisp sculpted tooth crowns
         prof = [
-            (tooth_h + gum_h, -0.0006, 0.04, (0.0, sgn * 0.25, 0.96)),   # outer gum root
-            (tooth_h,          0.0002, 0.36, (0.0, sgn * 0.05, 0.99)),   # outer gumline
-            (tooth_h * 0.45,   0.0006, 0.68, (0.0, 0.0, 1.0)),           # outer enamel bulge
-            (0.0,             -0.0002, 0.96, (0.0, -sgn * 0.35, 0.92)),  # biting edge front
-            (0.0,             -thick,  0.96, (0.0, -sgn * 0.85, -0.50)), # biting edge back
-            (tooth_h + gum_h, -thick,  0.10, (0.0, sgn * 0.15, -0.98)),  # inner gum root
+            (tooth_h + gum_h, root_z_in, 0.04, (0.0, sgn * 0.25, 0.96)),   # outer gum root
+            (tooth_h,          0.0001 if is_upper else -0.0010, 0.36, (0.0, sgn * 0.05, 0.99)),   # outer gumline
+            (tooth_h * 0.45,   0.0006 if is_upper else 0.0002, 0.68, (0.0, 0.0, 1.0)),            # outer enamel labial bulge
+            (0.0,             -0.0002, 0.95, (0.0, -sgn * 0.32, 0.94)),  # biting edge front
+            (0.0,             -thick,  0.65, (0.0, -sgn * 0.72, -0.68)), # biting edge back (deeply shadowed)
+            (tooth_h * 0.45,  -thick,  0.42, (0.0, 0.0, -1.0)),          # inner enamel mid
+            (tooth_h + gum_h, root_z_in - thick, 0.10, (0.0, sgn * 0.15, -0.98)),  # inner gum root
         ]
 
         grid = []
         for iu in range(n_u + 1):
-            frac = iu / n_u  # 0..1 from right molar (-X) to left molar (+X)
+            frac = iu / n_u
             ang = -math.pi * 0.48 + frac * (math.pi * 0.96)
             sa = math.sin(ang)
             ca = math.cos(ang)
             cx = x_mid + rx * sa
             cz = z_apex - rz_depth * (1.0 - ca)
-            nx_out = sa
-            nz_out = ca
-            nlen = math.hypot(nx_out, nz_out)
-            nx_out /= nlen
-            nz_out /= nlen
+            nlen = math.hypot(sa, ca)
+            nx_out = sa / nlen
+            nz_out = ca / nlen
 
-            # Subtle sculptural tooth-scallop wave (10 teeth across arch) so incisors/canines catch real light!
+            # Sculptural tooth-crown convexity (10 teeth across arch) so individual incisors catch soft light!
             tooth_phase = frac * 10.0 * math.pi
-            scallop = 0.00038 * abs(math.sin(tooth_phase))
-            # Gentle smile-arc curvature: central incisors reach slightly lower, curving upward toward premolars
-            smile_arc = (0.0022 * (sa * sa)) if is_upper else (0.0014 * (sa * sa))
+            scallop = 0.00045 * abs(math.sin(tooth_phase))
+            # Upper arch has natural smile-arc curvature; lower arch stays gently level (curving slightly DOWN at molars,
+            # NEVER curving up into the mouth opening like tusks!)
+            smile_arc = (0.0018 * (sa * sa)) if is_upper else (-0.0010 * (sa * sa))
             incisor_curve = 1.0 - 0.16 * (sa * sa)
 
             col_v = []
@@ -614,48 +707,42 @@ def build_oral_cavity_teeth_tongue(pos, nrm, uv, upper_edges, lower_edges, minfo
                 b = grid[iu + 1][ip]
                 c = grid[iu + 1][ip_n]
                 d = grid[iu][ip_n]
-                if is_upper:
-                    add_idx.extend([a, b, d, b, c, d])
-                else:
-                    add_idx.extend([a, d, b, b, d, c])
-        # Cap molar ends cleanly
-        for end_i, flip in ((0, is_upper), (n_u, not is_upper)):
+                # Outward-CCW verified against analytical labial/lingual normals!
+                push_tri_oriented(a, d, b)
+                push_tri_oriented(b, d, c)
+        # Cap molar ends cleanly facing outward along -X / +X
+        for end_i, side_x in ((0, -1.0), (n_u, +1.0)):
             ring = grid[end_i]
             for ip in range(1, n_p - 1):
-                if not flip:
-                    add_idx.extend([ring[0], ring[ip], ring[ip + 1]])
-                else:
-                    add_idx.extend([ring[0], ring[ip + 1], ring[ip]])
+                push_tri_oriented(ring[0], ring[ip], ring[ip + 1], hint_n=(side_x, 0.0, -0.3))
 
     build_dental_arch(True)
     build_dental_arch(False)
 
-    # ---- 3. PHYSICAL 3D TONGUE (skinned to FACIAL_C_Jaw) ----
+    # ---- 3. PHYSICAL 3D TONGUE (broad soft rounded cushion resting low inside lower jaw, OUTWARD-CCW VERIFIED) ----
     tgu0, tgu1, tgv0, tgv1 = TONGUE_UV
     tg_rx = hw * 0.56
     tg_len = 0.032
-    tg_z_tip = min(z_front - 0.011, z_crease - 0.008)
-    tg_y_base = y0 - 0.0072
+    tg_z_tip = min(z_front - 0.0135, z_crease - 0.0105)
+    tg_y_base = y0 - 0.0112
     tg_rows = 8
     tg_cols = 10
     tg_grid = []
     for ir in range(tg_rows + 1):
-        v_f = ir / tg_rows  # 0 = anterior tip, 1 = posterior root
-        # Teardrop width narrows cleanly at tip
-        w_f = math.sin(min(1.0, v_f * 1.15 + 0.08) * math.pi * 0.55)
+        v_f = ir / tg_rows
+        # Broad natural rounded U-tongue tip (NEVER a pointy V-triangle!)
+        w_f = math.sqrt(min(1.0, 0.28 + 0.72 * math.sin(min(1.0, v_f * 1.45 + 0.18) * math.pi * 0.55)))
         z_r = tg_z_tip - v_f * tg_len
-        # Tongue arches gently upward in the middle then slopes down toward throat
-        arch_y = 0.0048 * math.sin(v_f * math.pi * 0.85)
+        arch_y = 0.0032 * math.sin(v_f * math.pi * 0.85)
         row_v = []
         for ic in range(tg_cols + 1):
-            u_f = ic / tg_cols  # 0..1 left-to-right
-            ux_c = (u_f - 0.5) * 2.0  # -1..+1
+            u_f = ic / tg_cols
+            ux_c = (u_f - 0.5) * 2.0
             px = x_mid + ux_c * tg_rx * w_f
-            # Rounded cushion cross-section with subtle median sulcus groove down center!
             dome = math.sqrt(max(0.0, 1.0 - ux_c * ux_c))
-            sulcus = -0.0008 * math.exp(-((ux_c / 0.22) ** 2)) * (1.0 - v_f * 0.5)
-            py = tg_y_base + (arch_y + 0.0042 * dome + sulcus) * (0.35 + 0.65 * w_f)
-            pz = z_r - 0.0030 * (ux_c * ux_c) * (1.0 - v_f)
+            sulcus = -0.0006 * math.exp(-((ux_c / 0.22) ** 2)) * (1.0 - v_f * 0.5)
+            py = tg_y_base + (arch_y + 0.0032 * dome + sulcus) * (0.45 + 0.55 * w_f)
+            pz = z_r - 0.0042 * (ux_c * ux_c) * (1.0 - 0.65 * v_f)
             nx = ux_c * 0.45
             ny = 0.88
             nz = 0.15 * (1.0 - v_f * 1.6)
@@ -671,10 +758,12 @@ def build_oral_cavity_teeth_tongue(pos, nrm, uv, upper_edges, lower_edges, minfo
             b = tg_grid[ir][ic + 1]
             c = tg_grid[ir + 1][ic + 1]
             d = tg_grid[ir + 1][ic]
-            add_idx.extend([a, b, d, b, c, d])
+            push_tri_oriented(a, b, d)
+            push_tri_oriented(b, c, d)
 
     print(
-        f"  [oral-parts] built oral cavity + upper/lower teeth + tongue: +{len(add_pos)} verts, +{len(add_idx)//3} tris"
+        f"  [oral-parts] built rolled vermilion lip + UV-isolated cavity + CCW teeth + tongue: "
+        f"+{len(add_pos)} verts, +{len(add_idx)//3} tris (auto-oriented {flipped_tris[0]} tris)"
     )
     return (
         np.array(add_pos, dtype=np.float32),
@@ -720,29 +809,29 @@ def paint_mouth_texture_patch(rgb_srgb_u8):
         gum_edge = 0.35 + 0.055 * (1.0 - np.sin(tooth_f * math.pi))
         is_tooth = smoothstep(gum_edge - 0.035, gum_edge + 0.035, v)
 
-        # Natural grounded 1550 ivory enamel (warm cream-ivory ~0.78 sRGB, natural not neon!)
-        enamel_base = linear_from_srgb(np.array([0.81, 0.77, 0.68], dtype=np.float32))[None, None, :]
-        enamel_root = linear_from_srgb(np.array([0.67, 0.61, 0.51], dtype=np.float32))[None, None, :]
+        # Natural grounded 1550 ivory enamel (warm cream-ivory countering sky-ambient coolness, never flat grey-white!)
+        enamel_base = linear_from_srgb(np.array([0.78, 0.72, 0.61], dtype=np.float32))[None, None, :]
+        enamel_root = linear_from_srgb(np.array([0.62, 0.55, 0.44], dtype=np.float32))[None, None, :]
         # Gently cooler/brighter near biting tip, warmer near gumline
         t_tip = smoothstep(0.36, 0.90, v)[..., None]
         tooth_col = enamel_root * (1.0 - t_tip) + enamel_base * t_tip
-        # Darken posterior molars smoothly into the dark buccal corridor
-        molar_ao = (1.0 - 0.68 * (u_c * u_c))[..., None]
-        tooth_col = tooth_col * molar_ao * (1.0 - 0.48 * inter_dental[..., None])
+        # Darken posterior molars smoothly into the dark buccal corridor (only central 6-8 teeth catch soft light!)
+        molar_ao = np.maximum(0.08, 1.0 - 0.86 * (u_c * u_c))[..., None]
+        tooth_col = tooth_col * molar_ao * (1.0 - 0.54 * inter_dental[..., None])
 
         # Natural moist dusky rose gums
-        gum_base = linear_from_srgb(np.array([0.46, 0.21, 0.20], dtype=np.float32))[None, None, :]
-        gum_deep = linear_from_srgb(np.array([0.28, 0.11, 0.11], dtype=np.float32))[None, None, :]
+        gum_base = linear_from_srgb(np.array([0.42, 0.18, 0.17], dtype=np.float32))[None, None, :]
+        gum_deep = linear_from_srgb(np.array([0.24, 0.09, 0.09], dtype=np.float32))[None, None, :]
         gum_t = smoothstep(0.0, 0.36, v)[..., None]
         gum_col = (gum_deep * (1.0 - gum_t) + gum_base * gum_t) * (0.75 + 0.25 * molar_ao)
 
         return gum_col * (1.0 - is_tooth[..., None]) + tooth_col * is_tooth[..., None]
 
-    # 2. TONGUE (moist muted rose-coral with subtle papilla grain & posterior oral shadow)
+    # 2. TONGUE (moist muted rose-plum nestled deeply in oral shadow)
     def tongue_fn(u, v):
         u_c = (u - 0.5) * 2.0
-        tip_col = linear_from_srgb(np.array([0.48, 0.22, 0.21], dtype=np.float32))[None, None, :]
-        back_col = linear_from_srgb(np.array([0.16, 0.06, 0.06], dtype=np.float32))[None, None, :]
+        tip_col = linear_from_srgb(np.array([0.33, 0.14, 0.14], dtype=np.float32))[None, None, :]
+        back_col = linear_from_srgb(np.array([0.07, 0.025, 0.025], dtype=np.float32))[None, None, :]
         sulcus = np.exp(-((u_c / 0.14) ** 2)) * 0.24 * (1.0 - v * 0.6)
         grain = 0.94 + 0.06 * np.sin(u * 140.0 + np.sin(v * 90.0)) * np.cos(v * 130.0)
         col = tip_col * (1.0 - v[..., None] * 0.85) + back_col * (v[..., None] * 0.85)
@@ -821,18 +910,26 @@ def refine_facial_weights(pos, nrm, uv, jnt, wgt, idx, base_before_oral, minfo):
         jnt[vi] = [eye_l_s if fp[vi, 0] >= x_mid else eye_r_s, 0, 0, 0]
         wgt[vi] = [1.0, 0.0, 0.0, 0.0]
 
-    # 2. Identify head/face skin vertices (exclude eyeball spheres, exclude body below neck)
-    face_y_min = float(p_jaw[1] - 0.115)
-    face_y_max = float(max(p_bl[1], p_br[1]) + 0.065)
-    # Only touch vertices whose existing weights are primarily on head/facial/neck (never hair/shoulders/collar)
+    # 2. Identify head/face/cranium vertices (exclude eyeball spheres, exclude shoulders/trunk below mid-neck)
+    face_y_min = float(minfo['y_seam0'] - 0.110)
+    face_y_max = float(fp[:, 1].max() + 0.05)
+    # Include the entire cranium & upper neck above face_y_min (so zero neck_01/neck_02 bleed survives on forehead/scalp/lips/eyelids!)
     has_head_or_face = np.zeros(n_face, dtype=np.float32)
     for k in range(4):
         jk = jnt[:n_face, k]
         wk = wgt[:n_face, k]
         has_head_or_face += np.where((jk >= head_s) & (jk <= brow_r_s), wk, 0.0)
 
-    cand_mask = (~is_eye_sphere) & (has_head_or_face > 0.20) & (fp[:, 1] > face_y_min) & (fp[:, 1] < face_y_max)
+    cand_mask = (~is_eye_sphere) & ((has_head_or_face > 0.08) | (fp[:, 1] > minfo['y_seam0'] - 0.035)) & (fp[:, 1] > face_y_min) & (fp[:, 1] < face_y_max)
     cand = np.nonzero(cand_mask)[0]
+
+    # Smooth anatomical head/face lock mask: strictly 1.000 across the ENTIRE face, lips, chin front, eyes,
+    # eyelids, brows, ears & cranium (ZERO neck_01/neck_02 weight bleed — eliminates Idle/lookYaw staircase tears!),
+    # tapering C1-smoothly down to 0.0 ONLY below the jawline into the throat & nape!
+    front_blend = smoothstep(p_jaw[2] - 0.040, p_jaw[2] - 0.005, fp[cand, 2])
+    lock_y_front = smoothstep(minfo['y_seam0'] - 0.092, minfo['y_seam0'] - 0.044, fp[cand, 1])
+    lock_y_back = smoothstep(minfo['y_seam0'] - 0.058, minfo['y_seam0'] - 0.015, fp[cand, 1])
+    face_head_lock = front_blend * lock_y_front + (1.0 - front_blend) * lock_y_back
 
     # Measure exact eye centers from the 3D eyeball sphere vertices themselves!
     el_pts = fp[is_eye_sphere & (fp[:, 0] >= x_mid)]
@@ -900,12 +997,12 @@ def refine_facial_weights(pos, nrm, uv, jnt, wgt, idx, base_before_oral, minfo):
     w_lip_u = np.where(w_lip_u < 0.015, 0.0, w_lip_u)
 
     # ---- D. LIP CORNERS (FACIAL_L/R_LipCorner, slots 13, 14) ----
-    # Broad smooth zygomaticus/risorius pull extending smoothly into outer lips & nasolabial cheek pads
-    # so smiling curves BOTH lips warmly upward into a genuine smile and frowning curves them smoothly down!
-    d_cl = np.sqrt(((fp[cand, 0] - (cl_pos[0] + 0.002)) / 0.0235) ** 2 + ((fp[cand, 1] - (cl_pos[1] + 0.002)) / 0.0165) ** 2 + ((fp[cand, 2] - cl_pos[2]) / 0.028) ** 2)
-    d_cr = np.sqrt(((fp[cand, 0] - (cr_pos[0] - 0.002)) / 0.0235) ** 2 + ((fp[cand, 1] - (cr_pos[1] + 0.002)) / 0.0165) ** 2 + ((fp[cand, 2] - cr_pos[2]) / 0.028) ** 2)
-    w_cor_l = np.exp(-1.35 * d_cl * d_cl) * 0.86 * smoothstep(x_mid - 0.002, x_mid + hw * 0.45, fp[cand, 0])
-    w_cor_r = np.exp(-1.35 * d_cr * d_cr) * 0.86 * smoothstep(x_mid + 0.002, x_mid - hw * 0.45, fp[cand, 0])
+    # Smooth zygomaticus/risorius pull centered on the lateral commissures (kept cleanly clear of x=0..0.38*hw
+    # so the central lower lip retains a broad flat-bottomed U-arch without any V-pinch at the midline!)
+    d_cl = np.sqrt(((fp[cand, 0] - (cl_pos[0] + 0.002)) / 0.0205) ** 2 + ((fp[cand, 1] - (cl_pos[1] + 0.002)) / 0.0150) ** 2 + ((fp[cand, 2] - cl_pos[2]) / 0.026) ** 2)
+    d_cr = np.sqrt(((fp[cand, 0] - (cr_pos[0] - 0.002)) / 0.0205) ** 2 + ((fp[cand, 1] - (cr_pos[1] + 0.002)) / 0.0150) ** 2 + ((fp[cand, 2] - cr_pos[2]) / 0.026) ** 2)
+    w_cor_l = np.exp(-1.50 * d_cl * d_cl) * 0.84 * smoothstep(x_mid + hw * 0.25, x_mid + hw * 0.72, fp[cand, 0])
+    w_cor_r = np.exp(-1.50 * d_cr * d_cr) * 0.84 * smoothstep(x_mid - hw * 0.25, x_mid - hw * 0.72, fp[cand, 0])
     w_cor_l = np.where(w_cor_l < 0.015, 0.0, w_cor_l)
     w_cor_r = np.where(w_cor_r < 0.015, 0.0, w_cor_r)
 
@@ -961,15 +1058,18 @@ def refine_facial_weights(pos, nrm, uv, jnt, wgt, idx, base_before_oral, minfo):
     ]
 
     for ci, vi in enumerate(cand):
-        # Preserve any non-head body weights (neck_01, neck_02, clavicle, etc.) verbatim!
+        # Strictly zero neck_01/neck_02 & body joints across the entire face/cranium (face_head_lock == 1.0),
+        # while smoothly handing off to original neck weights strictly below the jawline into the throat!
+        neck_keep = max(0.0, 1.0 - float(face_head_lock[ci]))
         non_head = []
         non_head_sum = 0.0
-        for k in range(4):
-            jk = int(jnt[vi, k])
-            wk = float(wgt[vi, k])
-            if wk > 1e-5 and (jk < head_s or jk > brow_r_s):
-                non_head.append((jk, wk))
-                non_head_sum += wk
+        if neck_keep > 1e-4:
+            for k in range(4):
+                jk = int(jnt[vi, k])
+                wk = float(wgt[vi, k]) * neck_keep
+                if wk > 1e-5 and (jk < head_s or jk > brow_r_s):
+                    non_head.append((jk, wk))
+                    non_head_sum += wk
         head_budget = max(0.0, 1.0 - non_head_sum)
         if head_budget <= 1e-5:
             continue
@@ -1043,6 +1143,8 @@ def refine_facial_weights(pos, nrm, uv, jnt, wgt, idx, base_before_oral, minfo):
         f"  [weights] skinned {len(eye_idx)} eyeball verts to FACIAL_L/R_Eye, refined {len(cand)} face verts, "
         f"lip-zone jaw-bridging tris={bridged}"
     )
+    if bridged > 0:
+        raise RuntimeError(f"Lip-zone jaw-bridging audit FAILED: bridged={bridged} (expected 0)")
     return jnt, wgt
 
 
@@ -1070,20 +1172,36 @@ def pose_face_preview(pos, nrm, jnt, wgt, jpos, expr):
     brow_raise = expr.get('brow_raise', 0.0)
     brow_furrow = expr.get('brow_furrow', 0.0)
     lip_round = expr.get('lip_round', 0.0)
+    lip_spread = expr.get('lip_spread', 0.0)
+    lip_press = expr.get('lip_press', 0.0)
 
-    # Jaw rotates naturally (+X pitch in glTF +Y up / +Z forward: ~12.5 deg max for natural speech!)
-    M_jaw = rot_x_at(jpos['FACIAL_C_Jaw'], jaw_open * 0.22)
+    # Exact mirror of js/wgsl/crew-continuum.js: per-model millimeter-calibrated mandible opening + 52% corner coupling
+    p_jaw = jpos['FACIAL_C_Jaw']
+    p_ll = jpos['FACIAL_C_LipLower']
+    jaw_lever = max(0.055, min(0.130, float(p_ll[2] - p_jaw[2])))
+    eff_jaw = max(0.0, min(1.0, jaw_open)) * (1.0 - 0.60 * max(0.0, min(1.0, lip_press)))
+    jaw_ang = eff_jaw * (0.0114 / jaw_lever)
+    M_jaw = rot_x_at(p_jaw, jaw_ang)
+    M_jaw_cor = rot_x_at(p_jaw, jaw_ang * 0.52)
     mats[JOINT_INDEX['FACIAL_C_Jaw']] = M_jaw
-    # Lower lip inherits jaw + subtle relaxation & gentle forward rounding on O/U vowels (never extreme pinch!)
-    mats[JOINT_INDEX['FACIAL_C_LipLower']] = M_jaw @ trans(0.0, -jaw_open * 0.0008 - smile * 0.0010 + frown * 0.0010, lip_round * 0.0028)
-    # Upper lip lifts in a natural Cupid's-bow arch on smile/open speech (revealing curved upper front teeth!)
-    mats[JOINT_INDEX['FACIAL_C_LipUpper']] = trans(0.0, smile * 0.0036 + jaw_open * 0.0022 - frown * 0.0008, lip_round * 0.0030 + smile * 0.0006)
-    # Lip corners: warm smile sweeps corners UP, OUT & BACK; frown pulls DOWN; gentle natural rounding on O/U
-    dx_c = smile * 0.0056 - frown * 0.0018 - lip_round * 0.0028
-    dy_c = smile * 0.0080 - frown * 0.0060 - jaw_open * 0.0012
-    dz_c = -smile * 0.0050 + lip_round * 0.0032
-    mats[JOINT_INDEX['FACIAL_L_LipCorner']] = trans(+dx_c, dy_c, dz_c)
-    mats[JOINT_INDEX['FACIAL_R_LipCorner']] = trans(-dx_c, dy_c, dz_c)
+    mats[JOINT_INDEX['FACIAL_C_LipLower']] = M_jaw @ trans(
+        0.0,
+        -eff_jaw * 0.0048 - smile * 0.0004 + frown * 0.0006 + lip_press * 0.0020,
+        eff_jaw * 0.0024 + lip_round * 0.0026 - lip_press * 0.0010,
+    )
+    mats[JOINT_INDEX['FACIAL_C_LipUpper']] = trans(
+        0.0,
+        smile * 0.0032 + eff_jaw * 0.0014 * (1.0 - 0.60 * frown) - frown * 0.0018 - lip_press * 0.0018,
+        lip_round * 0.0026 + smile * 0.0005 - lip_press * 0.0008,
+    )
+    smile_damp = 1.0 - 0.45 * eff_jaw
+    frown_damp = 1.0 - 0.35 * eff_jaw
+    round_in = lip_round * (1.0 - 0.40 * eff_jaw)
+    dx_c = smile * 0.0052 + lip_spread * 0.0026 - frown * 0.0015 - round_in * 0.0016
+    dy_c = smile * 0.0074 * smile_damp - frown * 0.0052 * frown_damp
+    dz_c = -smile * 0.0044 - lip_spread * 0.0015 + lip_round * 0.0022
+    mats[JOINT_INDEX['FACIAL_L_LipCorner']] = M_jaw_cor @ trans(+dx_c, dy_c, dz_c)
+    mats[JOINT_INDEX['FACIAL_R_LipCorner']] = M_jaw_cor @ trans(-dx_c, dy_c, dz_c)
     # Brows: raise lifts UP; furrow drops DOWN & pulls INWARD
     dx_b = -brow_furrow * 0.0034
     dy_b = brow_raise * 0.0054 - brow_furrow * 0.0046
@@ -1331,15 +1449,19 @@ def process_glb(in_path: Path, out_path: Path, preview_path: Path = None, previe
     jpos = joint_rest_positions(g, bin_data)
     minfo = measure_mouth(pos, nrm, uv, img_u8, jpos)
 
-    # 1. Exact topological lip fissure split
+    # 1. Exact position-consistent topological lip fissure split
     s_pos, s_nrm, s_uv, s_jnt, s_wgt, s_reg, s_col0, s_idx, u_edges, l_edges = split_lip_seam(
         pos, nrm, uv, jnt, wgt, reg, col0, idx, minfo
     )
-    base_before_oral = len(s_pos)
 
-    # 2. Build watertight dark oral cavity, upper & lower dental arches, and physical 3D tongue
+    # 2. Refine facial joint weights FIRST on the split head/face/rim mesh (STRICT ZERO neck_01/neck_02 bleed
+    #    anywhere on lips, eyelids, cheeks, or cranium; 3D eyeballs -> FACIAL_L/R_Eye; broad U-arch mandible!)
+    s_jnt, s_wgt = refine_facial_weights(s_pos, s_nrm, s_uv, s_jnt, s_wgt, s_idx, len(s_pos), minfo)
+
+    # 3. Build rounded Face-UV vermilion lip roll (copying exact refined rim weights!) + UV-isolated
+    #    watertight dark oral cavity + CCW-verified upper/lower dental arches & physical 3D tongue
     m_pos, m_nrm, m_uv, m_jnt, m_wgt, m_reg, m_idx = build_oral_cavity_teeth_tongue(
-        s_pos, s_nrm, s_uv, u_edges, l_edges, minfo
+        s_pos, s_nrm, s_uv, s_jnt, s_wgt, s_reg, u_edges, l_edges, minfo
     )
 
     all_pos = np.concatenate([s_pos, m_pos], axis=0)
@@ -1350,8 +1472,33 @@ def process_glb(in_path: Path, out_path: Path, preview_path: Path = None, previe
     all_reg = np.concatenate([s_reg, m_reg], axis=0)
     all_idx = np.concatenate([s_idx, m_idx], axis=0)
 
-    # 3. Refine facial joint weights (strictly 0 jaw bleed on upper lip, 3D eyeballs -> FACIAL_L/R_Eye)
-    all_jnt, all_wgt = refine_facial_weights(all_pos, all_nrm, all_uv, all_jnt, all_wgt, all_idx, base_before_oral, minfo)
+    # Hard quality audit: zero UV-atlas jump tris, zero mixed SKIN/ORAL region tris, zero neck weights on lips/eyes!
+    tris_all = all_idx.reshape(-1, 3)
+    x_mid, y0, hw, z_cr = minfo['x_mid'], minfo['y_seam0'], minfo['open_half_w'], minfo['z_crease']
+    tc = all_pos[tris_all].mean(axis=1)
+    m_tri_box = (np.abs(tc[:, 0] - x_mid) < hw * 1.35) & (np.abs(tc[:, 1] - y0) < 0.024) & (tc[:, 2] > z_cr - 0.050)
+    mt = tris_all[m_tri_box]
+    du_t = np.maximum(np.abs(all_uv[mt[:, 0], 0] - all_uv[mt[:, 1], 0]),
+                      np.maximum(np.abs(all_uv[mt[:, 1], 0] - all_uv[mt[:, 2], 0]),
+                                 np.abs(all_uv[mt[:, 2], 0] - all_uv[mt[:, 0], 0])))
+    dv_t = np.maximum(np.abs(all_uv[mt[:, 0], 1] - all_uv[mt[:, 1], 1]),
+                      np.maximum(np.abs(all_uv[mt[:, 1], 1] - all_uv[mt[:, 2], 1]),
+                                 np.abs(all_uv[mt[:, 2], 1] - all_uv[mt[:, 0], 1])))
+    uv_jumps = int(((du_t > 0.15) | (dv_t > 0.20)).sum())
+    in_oral_uv = (all_uv[:, 0] >= MOUTH_U_MIN - 0.005) & (all_uv[:, 0] <= MOUTH_U_MAX + 0.005) & (all_uv[:, 1] >= MOUTH_V_MIN - 0.005)
+    o_mt = in_oral_uv[mt]
+    mixed_oral = int((o_mt.any(axis=1) & (~o_mt).any(axis=1)).sum())
+    w_neck_all = np.sum(np.where((all_jnt == JOINT_INDEX['neck_01']) | (all_jnt == JOINT_INDEX['neck_02']), all_wgt, 0.0), axis=1)
+    lip_v = (np.abs(all_pos[:, 0] - x_mid) < hw * 1.2) & (np.abs(all_pos[:, 1] - y0) < 0.018) & (all_pos[:, 2] > z_cr - 0.030)
+    eye_v = (np.abs(all_pos[:, 0] - x_mid) < 0.058) & (all_pos[:, 1] > y0 + 0.042) & (all_pos[:, 1] < y0 + 0.095) & (all_pos[:, 2] > z_cr - 0.040)
+    neck_on_lips = int((w_neck_all[lip_v] > 1e-4).sum())
+    neck_on_eyes = int((w_neck_all[eye_v] > 1e-4).sum())
+    print(f"  [audit] mouth uvJumpTris={uv_jumps}, mixedFaceOralUV={mixed_oral}, neckOnLips={neck_on_lips}, neckOnEyes={neck_on_eyes}")
+    if uv_jumps > 0 or mixed_oral > 0 or neck_on_lips > 0 or neck_on_eyes > 0:
+        raise RuntimeError(
+            f"Mouth quality audit FAILED: uvJumpTris={uv_jumps}, mixedFaceOralUV={mixed_oral}, "
+            f"neckOnLips={neck_on_lips}, neckOnEyes={neck_on_eyes}"
+        )
 
     # 4. Paint crisp teeth/gums, tongue & oral cavity into unused bottom-right reserved UV strip
     img_u8 = paint_mouth_texture_patch(img_u8)

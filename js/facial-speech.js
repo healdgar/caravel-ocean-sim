@@ -456,11 +456,30 @@ export function analyzeSpeechSpectrum(freqData, timeData, sampleRate = 48000) {
   const highF = bandMean(2100, 5200);  // Spread E/I & sibilants S/T/F
   const voiceEnergy = Math.min(1, Math.max(0, (rms - 0.015) * 5.2));
   const jawOpen = Math.min(0.84, Math.max(0, voiceEnergy * 0.58 + midF * 0.44 + lowF * 0.18));
-  const lipRound = Math.min(0.80, Math.max(0, (lowF - highF * 0.65) * 1.15) * voiceEnergy);
-  const lipSpread = Math.min(0.75, Math.max(0, (highF * 0.95 + midF * 0.25 - lowF * 0.35) * 1.10) * voiceEnergy);
+  const rawRound = Math.min(0.80, Math.max(0, (lowF - highF * 0.65) * 1.15) * voiceEnergy);
+  const rawSpread = Math.min(0.75, Math.max(0, (highF * 0.95 + midF * 0.25 - lowF * 0.35) * 1.10) * voiceEnergy);
+  // Natural vowel coarticulation: wide-open vowels relax extreme corner pursing, and opposing round/spread don't fight
+  const lipRound = rawRound * (1 - 0.25 * jawOpen) * (1 - 0.55 * rawSpread);
+  const lipSpread = rawSpread * (1 - 0.55 * rawRound);
   const lipPress = voiceEnergy < 0.08 ? 0.15 : 0.0;
   const stress = Math.min(1, Math.max(0, (midF * 0.6 + lowF * 0.4) * voiceEnergy * 1.45));
   return { rms, jawOpen, lipRound, lipSpread, lipPress, stress };
+}
+
+/**
+ * Enforces anatomical coarticulation bounds so opposing viseme channels never fight or pinch the lower lip
+ * during rapid speech transitions (e.g., wide jaw + extreme round, simultaneous round + spread, or press + open jaw).
+ */
+export function refineVisemeCoarticulation(jaw, round, spread, press) {
+  const p = Math.max(0, Math.min(1, press || 0));
+  const sealDamp = p > 0.35 ? Math.min(1, (p - 0.35) / 0.45) : 0;
+  const j = Math.max(0, Math.min(0.84, (jaw || 0) * (1 - 0.85 * sealDamp)));
+  const r0 = Math.max(0, Math.min(0.80, (round || 0) * (1 - 0.70 * sealDamp)));
+  const s0 = Math.max(0, Math.min(0.76, spread || 0));
+  // Opposing lip purse (orbicularis) vs lateral stretch (risorius) softly yield to the dominant cue
+  const r = r0 * (1 - 0.60 * s0) * (1 - 0.20 * j);
+  const s = s0 * (1 - 0.60 * r0);
+  return { jaw: j, round: r, spread: s, press: p };
 }
 
 /**
@@ -863,6 +882,10 @@ export function createFacialSpeech({
       tBrowFur = emo.browFurrow * fade;
       tSquint = emo.squint * fade * 0.6;
     }
+
+    // Enforce smooth anatomical coarticulation across all speech modes before low-pass smoothing
+    const co = refineVisemeCoarticulation(tJaw, tRound, tSpread, tPress);
+    tJaw = co.jaw; tRound = co.round; tSpread = co.spread; tPress = co.press;
 
     // Fast response for jaw/lips (26/s = ~38ms crisp articulation), smooth organic response for brows/cheeks/head (9/s)
     const aVis = 1 - Math.exp(-dt * 26);

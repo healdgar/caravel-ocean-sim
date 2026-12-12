@@ -401,7 +401,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
         crewStandFaceW[0]=viseme*faceWeight;
         crewStandFaceW[1]=expr*faceWeight;
         crewStandFaceW[2]=vec4f(blinkT*faceWeight,squint*faceWeight,eyeYaw*faceWeight,eyePitch*faceWeight);
-        crewStandFaceW[3]=vec4f(nod*faceWeight,tilt*faceWeight,faceWeight,0.0);
+        crewStandFaceW[3]=vec4f(nod*faceWeight,tilt*faceWeight,faceWeight,select(0.0,1.0,isSpeaker));
       }
       crewStandAxes[3]=vec4f(lookYaw,lookPitch,plantL,plantR);
     }
@@ -424,21 +424,37 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       // Duchenne cheek-tension eyelid squint, synchronized blinking, and speech-driven brows!
       if(faceActive&&j>=10u&&j<=22u){
         let pJaw=crewStandRig[1u+${N}u].xyz;
-        let jawAng=clamp(vis.x,0.0,1.0)*0.22;
+        let pLipL=crewStandRig[1u+${N}u+1u].xyz;
+        // Per-model millimeter-calibrated mandible opening (~11.4 mm max across all 88-106 mm TMJ lever arms)
+        let jawLever=clamp(pLipL.z-pJaw.z,0.055,0.130);
+        let effJaw=clamp(vis.x,0.0,1.0)*(1.0-0.60*clamp(vis.w,0.0,1.0));
+        let jawAng=effJaw*(0.0114/jawLever);
         let Mjaw=crewStandMatPivot(crewStandRotAxis(vec3f(1.0,0.0,0.0),jawAng),pJaw);
+        // Commissures (modiolus) ride 52% of mandible opening arc so open vowels stay broad ovals (zero lower-lip V-pinch!)
+        let MjawCor=crewStandMatPivot(crewStandRotAxis(vec3f(1.0,0.0,0.0),jawAng*0.52),pJaw);
         var D=mat4x4f(vec4f(1.0,0.0,0.0,0.0),vec4f(0.0,1.0,0.0,0.0),vec4f(0.0,0.0,1.0,0.0),vec4f(0.0,0.0,0.0,1.0));
         if(j==10u){
           D=Mjaw;
         }else if(j==11u){
-          D=Mjaw*crewStandMatTrans(vec3f(0.0,-vis.x*0.0008-expF.x*0.0010+expF.y*0.0010+vis.w*0.0022,vis.y*0.0028-vis.w*0.0012));
+          // Lower lip carries broad flat U-arch opening + forward Z-roll countering Mjaw's backward swing
+          let llY=-effJaw*0.0048-expF.x*0.0004+expF.y*0.0006+vis.w*0.0020;
+          let llZ=effJaw*0.0024+vis.y*0.0026-vis.w*0.0010;
+          D=Mjaw*crewStandMatTrans(vec3f(0.0,llY,llZ));
         }else if(j==12u){
-          D=crewStandMatTrans(vec3f(0.0,expF.x*0.0036+vis.x*0.0022-expF.y*0.0008-vis.w*0.0020,vis.y*0.0030+expF.x*0.0006-vis.w*0.0010));
+          // Upper lip lifts warmly on smile and gently on open vowels (damped on frown so center never tents upward)
+          let luY=expF.x*0.0032+effJaw*0.0014*(1.0-0.60*expF.y)-expF.y*0.0018-vis.w*0.0018;
+          let luZ=vis.y*0.0026+expF.x*0.0005-vis.w*0.0008;
+          D=crewStandMatTrans(vec3f(0.0,luY,luZ));
         }else if(j==13u||j==14u){
+          // Lip corners follow MjawCor; smile/frown & O/U inward squeeze relax smoothly as jaw opens wide
           let sgn=select(-1.0,1.0,j==13u);
-          let dx=sgn*(expF.x*0.0056+vis.z*0.0030-expF.y*0.0018-vis.y*0.0026);
-          let dy=expF.x*0.0080-expF.y*0.0060-vis.x*0.0012;
-          let dz=-expF.x*0.0050-vis.z*0.0018+vis.y*0.0030;
-          D=crewStandMatTrans(vec3f(dx,dy,dz));
+          let smileDamp=1.0-0.45*effJaw;
+          let frownDamp=1.0-0.35*effJaw;
+          let roundIn=vis.y*(1.0-0.40*effJaw);
+          let dx=sgn*(expF.x*0.0052+vis.z*0.0026-expF.y*0.0015-roundIn*0.0016);
+          let dy=expF.x*0.0074*smileDamp-expF.y*0.0052*frownDamp;
+          let dz=-expF.x*0.0044-vis.z*0.0015+vis.y*0.0022;
+          D=MjawCor*crewStandMatTrans(vec3f(dx,dy,dz));
         }else if(j==15u||j==16u){
           let pEye=crewStandRig[1u+${N}u+(j-10u)].xyz;
           let Re=crewStandRotAxis(vec3f(0.0,1.0,0.0),eyeF.z)*crewStandRotAxis(vec3f(1.0,0.0,0.0),-eyeF.w);
@@ -523,7 +539,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     var flags=${CONTINUUM_KIND.SKINNED}u<<CONTINUUM_KIND_SHIFT;
     if(gone){flags|=CONTINUUM_GONE;}
     if((crewStandRun.flags&2u)!=0u){flags|=CONTINUUM_SEA;}
-    if((orders&${CREW_CONTINUUM_ORDER_IMPORTANT}u)!=0u){flags|=CONTINUUM_IMPORTANT_FLAG;}
+    if((orders&${CREW_CONTINUUM_ORDER_IMPORTANT}u)!=0u||crewStandFaceW[3].w>0.5){flags|=CONTINUUM_IMPORTANT_FLAG;}
     if(severed){flags|=CONTINUUM_DAMAGED;}
     crewStandRecords[person]=ContinuumRecord(vec4f(place+vec3f(0.0,lift,0.0),finalScale),vec4f(0.0,0.0,0.0,1.0),vec4u(flags,at,identity,0u),vec4u(slot,0u,morphZ,morphW));
     skinnedWriteHead(at,${N}u,slack);
@@ -887,9 +903,11 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let eyeH=select(eyeN,normalize(eyeHVec),dot(eyeHVec,eyeHVec)>1e-6);
   let eyeNdh=max(dot(eyeN,eyeH),0.0);
   if(isMouth){
-    // Recessed oral-cavity ambient & direct shadowing keeps teeth & tongue nestled naturally inside the mouth
-    // (warm grounded ivory under lip shade — never glowing white in noon sun — with a subtle moist enamel glint!).
-    let oralAO=select(0.46,0.68,isTeeth);
+    // Recessed oral-cavity ambient & direct shadowing keeps teeth, tongue & deep mucosa nestled naturally inside
+    // the mouth (deep velvety oral cavity, warm rose tongue, grounded ivory enamel with subtle moist glint!).
+    let isDeepCav=v.uv.x>=0.812;
+    let lowerFloorShade=1.0-0.38*smoothstep(0.25,0.85,eyeN.y);
+    let oralAO=select(select(0.46,0.24,isDeepCav),0.64*lowerFloorShade,isTeeth);
     let mouthSpec=select(0.0,min(pow(max(eyeNdh,1e-4),96.0)*0.22*eyeNdl,0.28),isTeeth);
     skinLit=skinLit*oralAO+eyeDirect*vec3f(mouthSpec)*0.55;
   }

@@ -301,18 +301,18 @@ def sculpt_sockets_and_lids(pos, nrm, idx, face_info):
                 modified[pi] = True
                 recessed += int(push.sum())
 
-        # 2. EYELID MARGIN COLLAR (0.96 <= r_alm <= 1.75): guarantee fleshy eyelid skin wraps cleanly
-        #    IN FRONT OF the 3D eyeball sphere everywhere around the full 360° rim (ZERO lower-lid poke-through!)
-        col_m = (r_alm >= 0.96) & (r_alm <= 1.75)
+        # 2. EYELID MARGIN COLLAR (0.94 <= r_alm <= 1.75): guarantee fleshy eyelid skin wraps smoothly
+        #    IN FRONT OF the 3D eyeball sphere everywhere around the full 360° rim (ZERO lower-lid shelf or poke-through!)
+        col_m = (r_alm >= 0.94) & (r_alm <= 1.75)
         if col_m.any():
             ci = oi[col_m]
             rc = r_alm[col_m]
-            ramp_in = np.clip((rc - 0.96) / 0.16, 0.0, 1.0)
+            ramp_in = np.clip((rc - 0.94) / 0.24, 0.0, 1.0)
             ramp_in = ramp_in * ramp_in * (3.0 - 2.0 * ramp_in)
-            ramp_out = 1.0 - np.clip((rc - 1.16) / 0.59, 0.0, 1.0)
+            ramp_out = 1.0 - np.clip((rc - 1.18) / 0.57, 0.0, 1.0)
             ramp_out = ramp_out * ramp_out * (3.0 - 2.0 * ramp_out)
             w_col = ramp_in * ramp_out
-            lid_thick = np.where(dy_c[col_m] >= 0.0, 0.0017, 0.0014)
+            lid_thick = np.where(dy_c[col_m] >= 0.0, 0.0016, 0.0013)
             min_z = sphere_z[col_m] + lid_thick * w_col
             max_hood = z_apex + 0.0046
             cur_z = pos[ci, 2]
@@ -324,9 +324,9 @@ def sculpt_sockets_and_lids(pos, nrm, idx, face_info):
                 pos[ci[changed], 2] = new_z[changed]
                 modified[ci[changed]] = True
                 lifted += int(changed.sum())
-            rim_mask[ci[(rc >= 0.96) & (rc <= 1.48)]] = True
+            rim_mask[ci[(rc >= 0.94) & (rc <= 1.62)]] = True
 
-    # 3. Gentle 3-iteration Laplacian Z-smoothing strictly along the eyelid margin collar
+    # 3. Gentle 6-iteration Laplacian Z-smoothing strictly along the eyelid margin collar (silky soft lower lid!)
     if rim_mask.any():
         rim_touch = rim_mask[tris].any(axis=1)
         rt = tris[rim_touch]
@@ -335,13 +335,13 @@ def sculpt_sockets_and_lids(pos, nrm, idx, face_info):
             np.add.at(deg, rt[:, a_k], 1.0)
             np.add.at(deg, rt[:, b_k], 1.0)
         ri = np.nonzero(rim_mask & (deg > 0))[0]
-        for _ in range(3):
+        for _ in range(6):
             acc_z = np.zeros(len(pos), dtype=np.float32)
             for a_k, b_k in ((0, 1), (1, 2), (2, 0)):
                 np.add.at(acc_z, rt[:, a_k], pos[rt[:, b_k], 2])
                 np.add.at(acc_z, rt[:, b_k], pos[rt[:, a_k], 2])
             avg_z = acc_z[ri] / deg[ri]
-            pos[ri, 2] = pos[ri, 2] * 0.65 + avg_z * 0.35
+            pos[ri, 2] = pos[ri, 2] * 0.60 + avg_z * 0.40
             modified[ri] = True
 
     # 4. Recompute smooth area-weighted normals strictly for triangles touching modified eyelid/socket vertices

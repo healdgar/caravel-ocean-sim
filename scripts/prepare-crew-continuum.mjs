@@ -160,22 +160,31 @@ function strongest(fit, v) {
 const SKIN_ROUNDS = 8, SKIN_PASSES = 8;
 function continuousSkin(fit, rounds = SKIN_ROUNDS, passes = SKIN_PASSES) {
   const count = fit.position.length / 3, remap = MeshoptSimplifier.generatePositionRemap(fit.position, 3), start = new Uint32Array(count + 1);
-  // When surgical 3D mouth & facial weights are authored (scripts/add-crew-mouths.py), preserve head/facial
-  // vertices verbatim so 64-ring body diffusion never bleeds jaw weights across the parted lip seam or onto eyeballs.
-  let savedFacial = null;
+  // When surgical 3D mouth & facial weights are authored (scripts/add-crew-mouths.py), lock the ENTIRE head & face
+  // (every vertex whose weight is 100% head + FACIAL_* slots 9..22) as a Dirichlet boundary during body diffusion:
+  //   1. neck_01/neck_02 NEVER diffuse up onto the face, lips, cheeks, or eyelids (zero Idle/lookYaw staircase tear!).
+  //   2. On the throat right below the locked jawline, neck_01/neck_02 decay smoothly to 0 right up to the boundary
+  //      (mathematically C0-continuous — zero scar line on the cheek or throat!).
+  //   3. FACIAL_* joints (10..22) are already analytically C1-smooth and are never smeared across the parted lip seam!
+  let lockedHead = null, savedJoints = null, savedWeights = null;
   if (fit.has3DMouth) {
-    const mask = new Uint8Array(count);
-    let nSaved = 0;
+    lockedHead = new Uint8Array(count);
+    let nLocked = 0;
     for (let v = 0; v < count; v++) {
-      let hasFace = false;
+      let headSum = 0;
       for (let k = 0; k < 4; k++) {
         const j = fit.joints[v * 4 + k], w = fit.weights[v * 4 + k];
-        if (w > 1e-4 && j >= 10 && j <= 22) { hasFace = true; break; }
+        if (j >= 9 && j <= 22) headSum += w;
       }
-      if (hasFace) { mask[v] = 1; nSaved++; }
+      if (headSum >= 0.995) { lockedHead[v] = 1; nLocked++; }
     }
-    if (nSaved > 0) {
-      savedFacial = { mask, joints: fit.joints.slice(), weights: fit.weights.slice() };
+    if (nLocked > 0) {
+      // Ensure welded coincident seam copies agree on lockedHead
+      for (let v = 0; v < count; v++) if (lockedHead[remap[v]]) lockedHead[v] = 1;
+      savedJoints = fit.joints.slice();
+      savedWeights = fit.weights.slice();
+    } else {
+      lockedHead = null;
     }
   }
   const edges = (each) => {
@@ -198,6 +207,17 @@ function continuousSkin(fit, rounds = SKIN_ROUNDS, passes = SKIN_PASSES) {
     // A joint's weight reaches `rounds` rings past the points that hold it, and is worked only there.
     for (let j = 0; j < CREW_JOINT_COUNT; j++) {
       if (!holders[j].length) continue;
+      // Preserve analytically authored FACIAL_* weights (slots 10..22) verbatim: never smear jaw across lip seam!
+      if (lockedHead && j >= 10 && j <= 22) {
+        for (const slot of holders[j]) {
+          const v = slot >> 2, w = fit.weights[slot];
+          if (!(w > heaviest[v * 5 + 4])) continue;
+          let k = 4;
+          for (; k > 0 && heaviest[v * 5 + k - 1] < w; k--) { heaviest[v * 5 + k] = heaviest[v * 5 + k - 1]; heaviestJoint[v * 5 + k] = heaviestJoint[v * 5 + k - 1]; }
+          heaviest[v * 5 + k] = w; heaviestJoint[v * 5 + k] = j;
+        }
+        continue;
+      }
       const reach = [];
       for (const slot of holders[j]) { const v = slot >> 2; field[v] += fit.weights[slot]; if (mark[v] !== j + 1) { mark[v] = j + 1; reach.push(v); } }
       for (let r = 0, from = 0; r < rounds; r++) {
@@ -207,6 +227,9 @@ function continuousSkin(fit, rounds = SKIN_ROUNDS, passes = SKIN_PASSES) {
       }
       for (let r = 0; r < rounds; r++) {
         for (const v of reach) {
+          // Dirichlet boundary on lockedHead: body/neck weights remain pinned at 0 on the head/face so neck
+          // diffuses smoothly down to 0 right at the jawline without bleeding up onto the lips/cheeks/eyelids!
+          if (lockedHead && lockedHead[v]) { next[v] = field[v]; continue; }
           let sum = 0;
           for (let e = start[v]; e < start[v + 1]; e++) sum += field[near[e]];
           next[v] = start[v + 1] > start[v] ? 0.5 * field[v] + 0.5 * sum / (start[v + 1] - start[v]) : field[v];
@@ -223,6 +246,7 @@ function continuousSkin(fit, rounds = SKIN_ROUNDS, passes = SKIN_PASSES) {
       }
     }
     for (let v = 0; v < count; v++) {
+      if (lockedHead && lockedHead[v]) continue;
       const r = remap[v] * 5, fifth = heaviest[r + 4];
       let sum = 0;
       for (let k = 0; k < 4; k++) sum += Math.max(0, heaviest[r + k] - fifth);
@@ -234,12 +258,11 @@ function continuousSkin(fit, rounds = SKIN_ROUNDS, passes = SKIN_PASSES) {
       }
     }
   }
-  if (savedFacial) {
-    const { mask, joints, weights } = savedFacial;
+  if (lockedHead) {
     for (let v = 0; v < count; v++) {
-      if (!mask[v]) continue;
-      fit.joints.set(joints.subarray(v * 4, v * 4 + 4), v * 4);
-      fit.weights.set(weights.subarray(v * 4, v * 4 + 4), v * 4);
+      if (!lockedHead[v]) continue;
+      fit.joints.set(savedJoints.subarray(v * 4, v * 4 + 4), v * 4);
+      fit.weights.set(savedWeights.subarray(v * 4, v * 4 + 4), v * 4);
     }
   }
 }
