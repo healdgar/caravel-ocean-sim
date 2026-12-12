@@ -4070,7 +4070,9 @@ async function main() {
         const liveYear=Number.isFinite(voyageCtl?.voyage?.dateMs)
           ?new Date(voyageCtl.voyage.dateMs).getUTCFullYear()
           :(terrain?.region?.year??1550);
-        const r=curatedNear(lat,lon,30,liveYear);
+        // Keep curated port snapping well inside the ±20.5 km regional DEM envelope so approaching the far side
+        // of a large island (e.g. SW Tenerife or W Gran Canaria) spawns real terrain on the actual approaching coast.
+        const r=curatedNear(lat,lon,14,liveYear);
         return r
           ?{id:r.id,name:r.name,latitude:r.latitude,longitude:r.longitude,year:liveYear}
           :{latitude:lat,longitude:lon,name:'Uncharted coast',year:liveYear};

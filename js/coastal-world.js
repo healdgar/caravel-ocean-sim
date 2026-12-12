@@ -7149,6 +7149,18 @@ export function sampleRegionalCoastalDem(regionalDem, lat, lon) {
   const latSpan = regionalDem.maxLat - regionalDem.minLat;
   const lonSpan = regionalDem.maxLon - regionalDem.minLon;
   if (!(latSpan > 1e-9) || !(lonSpan > 1e-9)) return NaN;
+  // Never clamp out-of-envelope coordinates to the boundary pixel: outer sections (±3, ±4) must not
+  // fabricate flat ocean or smeared cliff walls where real islands sit beyond the ringCount=2 envelope.
+  const epsLat = latSpan * 1e-4 + 1e-5;
+  const epsLon = lonSpan * 1e-4 + 1e-5;
+  if (
+    lat < regionalDem.minLat - epsLat ||
+    lat > regionalDem.maxLat + epsLat ||
+    lon < regionalDem.minLon - epsLon ||
+    lon > regionalDem.maxLon + epsLon
+  ) {
+    return NaN;
+  }
   const u = Math.max(0, Math.min(1, (lon - regionalDem.minLon) / lonSpan)) * (regionalDem.cols - 1);
   const vNorm = Math.max(0, Math.min(1, (regionalDem.maxLat - lat) / latSpan));
   const v = (regionalDem.northFirst === false ? 1 - vNorm : vNorm) * (regionalDem.rows - 1);
@@ -7486,10 +7498,16 @@ export async function upgradeProceduralPackWithRealDEM(
         return upgradeProceduralPackWithRealDEM(pack, { fetchTile, fetchSatelliteTile, zoom, demSpan, timeoutMs, _snapAttempted: true, groundOnly });
       }
     }
-    // Require real land and real water in the primary coastal window (neighbor sections preserve any real DEM land/water ratio!)
-    if (!isNeighborSection && (landRatio < 0.015 || (landRatio > 0.97 && !river) || maxDem < 0.35)) {
-      for (const item of satLoaded) item?.bmp?.close?.();
-      return ensureFallback(pack);
+    // Require real land and real water when snapping interactive coordinate picks; during live voyage
+    // lateSpawn (snapToCoast === false), never throw away loaded real SRTM DEM for a synthetic procedural
+    // island just because the coarse zoom-6 shoreline pick sat slightly offshore or inland of the 8 km core.
+    const centerLacksShoreline = landRatio < 0.015 || (landRatio > 0.97 && !river) || maxDem < 0.35;
+    if (!isNeighborSection && centerLacksShoreline) {
+      if (snapToCoast !== false) {
+        for (const item of satLoaded) item?.bmp?.close?.();
+        return ensureFallback(pack);
+      }
+      pack.skipPortPlacement = true;
     }
 
     // Damp SRTM tree-canopy / bridge radar spikes on flat low-lying coastal plains (e.g. Florida barrier islands where median land < 7m)

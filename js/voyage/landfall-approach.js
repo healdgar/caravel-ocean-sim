@@ -216,12 +216,17 @@ export function createDemProbe({ loadTile = fetchTerrariumTile, zoom = DEM_PROBE
     if (y < 0 || y >= n) return null;
     const k = tileKey(x, y);
     let t = tiles.get(k);
+    // Transient network errors retry after a short backoff instead of permanently treating a 550 km tile as open sea.
+    if (t && t.failed && Date.now() >= t.retryAfter) {
+      tiles.delete(k);
+      t = null;
+    }
     if (!t) {
-      t = { data: undefined, used: ++tick, promise: null };
+      t = { data: undefined, failed: false, retryAfter: 0, used: ++tick, promise: null };
       t.promise = Promise.resolve()
         .then(() => loadTile(zoom, x, y))
         .then((d) => { t.data = d || null; return t.data; })
-        .catch(() => { t.data = null; return null; });
+        .catch(() => { t.data = undefined; t.failed = true; t.retryAfter = Date.now() + 12000; return null; });
       tiles.set(k, t);
       if (tiles.size > maxTiles) {
         let oldest = null;
@@ -278,7 +283,42 @@ export function createDemProbe({ loadTile = fetchTerrariumTile, zoom = DEM_PROBE
 export function scanForLand(probe, lat, lon, { eyeM = 20, maxKm = 160, ringStepKm = 3, bearings = 72, headingDeg = null, forwardHalfAngle = 55 } = {}) {
   let visible = null, nearest = null, highest = null, complete = true;
   let forwardVisible = null, forwardNearest = null, forwardHighest = null;
+  let bowNearest = null, bowComplete = true;
   const hasHeading = Number.isFinite(headingDeg);
+  // Dedicated dense bow-corridor sweep (starting at 0.5 km, ±21°): catches narrow volcanic islands,
+  // headlands, and close shores (< 3 km) that coarse polar rings miss or that closer off-beam land masks.
+  if (hasHeading) {
+    const bowOffsets = [0, -6, 6, -13, 13, -21, 21];
+    for (let d = 0.5; d <= maxKm; d += d < 12 ? 0.75 : d < 40 ? 1.5 : 3) {
+      for (let oi = 0; oi < bowOffsets.length; oi++) {
+        const brg = (((headingDeg + bowOffsets[oi]) % 360) + 360) % 360;
+        const p = destinationPoint(lat, lon, brg, d);
+        const h = probe.elevation(p.lat, p.lon);
+        if (h === undefined) {
+          complete = false;
+          if (d <= 95) bowComplete = false;
+          continue;
+        }
+        if (h <= 0.5) continue;
+        if (!bowNearest) bowNearest = { lat: p.lat, lon: p.lon, distanceKm: d, bearing: brg, elevation: h };
+        if (!forwardNearest || d < forwardNearest.distanceKm) forwardNearest = { lat: p.lat, lon: p.lon, distanceKm: d, bearing: brg };
+        if (!nearest || d < nearest.distanceKm) nearest = { lat: p.lat, lon: p.lon, distanceKm: d, bearing: brg };
+        const rise = visibilityRangeKm(eyeM, h) - d;
+        if (!highest || rise > highest.rise) highest = { lat: p.lat, lon: p.lon, elevation: h, distanceKm: d, bearing: brg, rise };
+        if (!forwardHighest || rise > forwardHighest.rise) {
+          forwardHighest = { lat: p.lat, lon: p.lon, elevation: h, distanceKm: d, bearing: brg, rise };
+        }
+        const showing = h - hiddenHeightM(d * 1000, eyeM);
+        if (showing >= 4 && (!visible || showing / d > visible.showing / visible.distanceKm)) {
+          visible = { lat: p.lat, lon: p.lon, elevation: h, distanceKm: d, bearing: brg, showing };
+        }
+        if (showing >= 4 && (!forwardVisible || showing / d > forwardVisible.showing / forwardVisible.distanceKm)) {
+          forwardVisible = { lat: p.lat, lon: p.lon, elevation: h, distanceKm: d, bearing: brg, showing };
+        }
+      }
+      if (bowNearest && d > bowNearest.distanceKm + 25) break;
+    }
+  }
   for (let d = ringStepKm; d <= maxKm; d += ringStepKm * (d < 40 ? 1 : 1.5)) {
     const nb = Math.max(24, Math.round(bearings * Math.min(2, d / 40)));
     for (let b = 0; b < nb; b++) {
@@ -288,8 +328,8 @@ export function scanForLand(probe, lat, lon, { eyeM = 20, maxKm = 160, ringStepK
       if (h === undefined) { complete = false; continue; }
       if (h <= 0.5) continue;
       const inForward = hasHeading && Math.abs((((brg - headingDeg + 540) % 360) - 180)) <= forwardHalfAngle;
-      if (!nearest) nearest = { lat: p.lat, lon: p.lon, distanceKm: d, bearing: brg };
-      if (inForward && !forwardNearest) forwardNearest = { lat: p.lat, lon: p.lon, distanceKm: d, bearing: brg };
+      if (!nearest || d < nearest.distanceKm) nearest = { lat: p.lat, lon: p.lon, distanceKm: d, bearing: brg };
+      if (inForward && (!forwardNearest || d < forwardNearest.distanceKm)) forwardNearest = { lat: p.lat, lon: p.lon, distanceKm: d, bearing: brg };
       // Land that will top the horizon soonest relative to its distance (prominence ratio).
       const rise = visibilityRangeKm(eyeM, h) - d;
       if (!highest || rise > highest.rise) highest = { lat: p.lat, lon: p.lon, elevation: h, distanceKm: d, bearing: brg, rise };
@@ -305,10 +345,14 @@ export function scanForLand(probe, lat, lon, { eyeM = 20, maxKm = 160, ringStepK
         forwardVisible = { lat: p.lat, lon: p.lon, elevation: h, distanceKm: d, bearing: brg, showing };
       }
     }
-    // Once we have the nearest coast and are well beyond any possible visibility, stop early.
-    if (nearest && d > nearest.distanceKm + 40 && (visible || d > visibilityRangeKm(eyeM, 3000))) break;
+    // Never stop early on an island astern while searching for land ahead along the ship's heading.
+    if (hasHeading) {
+      if (forwardNearest && d > forwardNearest.distanceKm + 40 && (forwardVisible || d > visibilityRangeKm(eyeM, 3000))) break;
+    } else {
+      if (nearest && d > nearest.distanceKm + 40 && (visible || d > visibilityRangeKm(eyeM, 3000))) break;
+    }
   }
-  return { visible, nearest, highest, forwardVisible, forwardNearest, forwardHighest, complete };
+  return { visible, nearest, highest, forwardVisible, forwardNearest, forwardHighest, bowNearest, bowComplete, complete };
 }
 
 /**
@@ -434,14 +478,18 @@ export function approachStage({ coastKm = Infinity, sightKm = 40, visible = fals
  * call the sighting before land rises above the horizon. `groundSpeed` in m/s.
  */
 export function approachWarpCap({ coastKm = Infinity, sightKm = 40, groundSpeed = 3, leadSeconds = 25, stage = 'open', demComplete = true } = {}) {
-  // Inshore and sighting speeds are governed by live 3D shoal/shore distance rather than a flat low crawl cap.
-  if (stage === 'inshore') return 360;
-  if (stage === 'sighting') return 360;
+  // Inshore and sighting speeds are governed by live 3D shoal/shore distance rather than a flat low crawl cap,
+  // while still throttling down safely if close to unbuilt/map-only land.
+  const closeFloor = coastKm <= WARP_MAP_COAST_STOP_KM
+    ? 1
+    : approachClamp(((coastKm - WARP_MAP_COAST_STOP_KM) * 1000) / (Math.max(0.8, groundSpeed) * 1.8), 1, 120);
+  if (stage === 'inshore') return Math.min(360, coastKm < 14 ? Math.max(closeFloor, 1) : 360);
+  if (stage === 'sighting') return Math.min(360, coastKm < 14 ? Math.max(closeFloor, 1) : 360);
   const speed = Math.max(0.5, groundSpeed);
   // Unknown DEM coverage near land: keep a safety cushion without crawling tens of kilometres offshore.
   const margin = demComplete ? 8 : 16;
   const remaining = Math.max(0, (coastKm - sightKm - margin) * 1000);
-  return approachClamp(remaining / (speed * leadSeconds), 120, 3600);
+  return approachClamp(remaining / (speed * leadSeconds), closeFloor, 3600);
 }
 
 /**

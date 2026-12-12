@@ -53,7 +53,8 @@ import {
 } from '../js/voyage/passage.js';
 import { createEncounterDirector } from '../js/voyage/encounters.js';
 import { createVoyageController } from '../js/voyage/voyage-controller.js';
-import { constrainIslandMotion } from '../js/terrain-model.js';
+import { constrainIslandMotion, islandCoordinates } from '../js/terrain-model.js';
+import { sampleRegionalCoastalDem } from '../js/coastal-world.js';
 import { createAstronomyClock, computeAstronomy } from '../js/astronomy.js';
 
 // The controller holds warp until the coastline it was promised has arrived: let that promise settle.
@@ -1235,4 +1236,367 @@ test('charted multi-leg waypoints persist and autopilot steers leg-by-leg before
   assert.equal(ctrl.voyage.waypoints.length, 0, 'completed all charted waypoints');
   assert.equal(ctrl.voyage.followingWaypoints, false);
   assert.equal(ctrl.voyage.tier, 'deck', 'dropped warp to deck watch upon reaching final waypoint');
+});
+
+test('commitPendingWorldOffset never sweeps a phantom ray across land or teleports the ship onto an island', async () => {
+  // Volcanic island centered at (0, 0) with radius 4 km (high peak at center, deep water past 4 km).
+  const worldOffset = { x: 0, z: 0 };
+  const baseRegion = { x: 0, z: 0, span: 8192, latitude: 28.463, longitude: -16.251, name: 'Santa Cruz de Tenerife' };
+  const islandTerrain = {
+    get region() {
+      return worldOffset.x || worldOffset.z
+        ? { ...baseRegion, x: baseRegion.x + worldOffset.x, z: baseRegion.z + worldOffset.z }
+        : baseRegion;
+    },
+    get baseRegion() { return baseRegion; },
+    ports: [],
+    height(qx, qz) {
+      const lx = qx - worldOffset.x - baseRegion.x;
+      const lz = qz - worldOffset.z - baseRegion.z;
+      const r = Math.hypot(lx, lz);
+      return r < 4000 ? 1200 * (1 - r / 4000) + 2 : -45;
+    },
+    setWorldOffset(dx, dz) { worldOffset.x = dx; worldOffset.z = dz; },
+    getWorldOffset() { return { ...worldOffset }; },
+    commitWorldOffset({ boat: b, camera: c }) {
+      const dx = worldOffset.x, dz = worldOffset.z;
+      if (b) { b.x -= dx; b.z -= dz; }
+      if (c) { c.x -= dx; c.z -= dz; }
+      worldOffset.x = 0; worldOffset.z = 0;
+      return { dx, dz };
+    },
+    constrain(b, prevX, prevZ, extraOptions = null) {
+      return constrainIslandMotion(null, b, prevX, prevZ, (px, pz) => this.height(px, pz), this.region, extraOptions);
+    },
+  };
+
+  // Start 14 km east of Tenerife center, sailing due West toward the island under Passage warp.
+  const boat = {
+    x: 14000,
+    z: 0,
+    heading: 270,
+    length: 22,
+    beam: 6,
+    surgeVelocity: 4.5,
+    leewayVelocity: 0,
+    modelId: 'nina',
+    hydrodynamics: { draft: 2.0 },
+  };
+  const cam = { x: 14020, z: 0, y: 6 };
+  const P = { windSpeed: 7, windDir: 90, swellHs: 1, swellDir: 90, swellLength: 80, clouds: 0.2, rain: 0, thunder: 0, haze: 0.8, cloudBase: 1.2, cloudDepth: 1.8, cloudDensity: 1, cloudAnvil: 0.05 };
+  const startGeo = islandCoordinates(boat.x, boat.z, baseRegion);
+  const ctrl = createVoyageController({
+    boat,
+    P,
+    getTerrain: () => islandTerrain,
+    getCamera: () => cam,
+    regionLatLon: (t, x, z) => islandCoordinates(x, z, t.region),
+    loadLandRings: () => Promise.resolve([]),
+    loadTile: () => Promise.resolve(null),
+  });
+  await chartsAboard();
+  ctrl.start({ lat: startGeo.latitude, lon: startGeo.longitude, compassCourse: 270 });
+  ctrl.setWarp('passage');
+
+  // Accumulate several kilometres of floating-origin worldOffset while warping west toward the island,
+  // then drop back to 1× deck watch (triggering commitPendingWorldOffset + constrain).
+  for (let i = 0; i < 40; i++) {
+    ctrl.update(0.05, i * 50);
+    assert.ok(islandTerrain.height(boat.x, boat.z) <= -2.2, `ship stayed in deep water during warp frame ${i}`);
+    if (ctrl.voyage.tier === 'deck') break;
+  }
+  ctrl.setWarp('deck');
+  ctrl.update(0.05, 45 * 50);
+
+  assert.equal(worldOffset.x, 0, 'worldOffset committed cleanly to 0');
+  assert.ok(boat.x > 4200, `ship stayed offshore east of the 4 km island radius instead of teleporting onto land (boat.x=${boat.x.toFixed(1)})`);
+  assert.ok(islandTerrain.height(boat.x, boat.z) <= -10, `post-commit bed is deep navigable water (${islandTerrain.height(boat.x, boat.z).toFixed(1)}m)`);
+  assert.ok(Math.abs(cam.x - boat.x) < 100, 'camera remained synced with the ship');
+});
+
+test('high-warp ship cannot tunnel through a narrow Canary volcanic peninsula in a single large frame', async () => {
+  // Narrow 3.5 km N-S volcanic peninsula (like Anaga / Jandía) at lon -16.18°, lat 28.45°..28.62°, absent from land.json.
+  const loadTile = (z, x, y) => {
+    const data = new Float32Array(256 * 256).fill(-2500);
+    const n = 2 ** z;
+    for (let py = 0; py < 256; py++) {
+      for (let px = 0; px < 256; px++) {
+        const lon = ((x + (px + 0.5) / 256) / n) * 360 - 180;
+        const yy = y + (py + 0.5) / 256;
+        const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * yy) / n))) * 180) / Math.PI;
+        if (lat >= 28.42 && lat <= 28.65 && Math.abs(lon - -16.18) < 0.018) {
+          data[py * 256 + px] = 750;
+        }
+      }
+    }
+    return data;
+  };
+
+  // Fast clipper (8 m/s) heading due West straight into the 3.5 km peninsula with large 0.25s hitches (7.2 km/frame at 3600×!).
+  const boat = {
+    x: 0,
+    z: 0,
+    heading: 270,
+    length: 68,
+    beam: 12,
+    surgeVelocity: 8.0,
+    leewayVelocity: 0,
+    modelId: 'flying-cloud',
+    hydrodynamics: { draft: 5.5 },
+  };
+  const P = { windSpeed: 10, windDir: 90, swellHs: 1.5, swellDir: 90, swellLength: 100, clouds: 0.2, rain: 0, thunder: 0, haze: 0.8, cloudBase: 1.2, cloudDepth: 1.8, cloudDensity: 1, cloudAnvil: 0.05 };
+  const ctrl = createVoyageController({
+    boat,
+    P,
+    demLoader: loadTile,
+    loadLandRings: () => Promise.resolve([]),
+  });
+  await chartsAboard();
+  ctrl.start({ lat: 28.53, lon: -16.11, compassCourse: 270 }); // ~6.8 km East of the narrow peninsula
+  await new Promise((r) => setImmediate(r));
+  ctrl.setWarp('crossing');
+
+  for (let i = 0; i < 20; i++) {
+    ctrl.update(0.25, i * 250);
+    await new Promise((r) => setImmediate(r));
+  }
+
+  assert.ok(ctrl.voyage.true.lon > -16.165, `ship stopped East of the narrow peninsula instead of tunneling through to the west side (lon=${ctrl.voyage.true.lon.toFixed(4)})`);
+  assert.equal(ctrl.voyage.tier, 'deck', 'dropped warp to deck watch before crossing the peninsula');
+  assert.equal(ctrl.voyage.rate, 1);
+});
+
+test('Canary archipelago passage: island astern does not blind scanForLand, out-of-grid terrain swaps cleanly, and pending sections brake warp', async () => {
+  // Two volcanic islands absent from land.json: Gran Canaria (28.00, -15.60, r=16 km) and Tenerife (28.00, -16.40, r=18 km, ~78 km west).
+  const granCanaria = { lat: 28.00, lon: -15.60, rKm: 16, peak: 1900 };
+  const tenerife = { lat: 28.00, lon: -16.40, rKm: 18, peak: 3700 };
+  const demElev = (lat, lon) => {
+    const dG = greatCircleKm(lat, lon, granCanaria.lat, granCanaria.lon);
+    if (dG < granCanaria.rKm) return granCanaria.peak * (1 - dG / granCanaria.rKm) + 5;
+    const dT = greatCircleKm(lat, lon, tenerife.lat, tenerife.lon);
+    if (dT < tenerife.rKm) return tenerife.peak * (1 - dT / tenerife.rKm) + 5;
+    return -3000;
+  };
+  const loadTile = (z, x, y) => {
+    const data = new Float32Array(256 * 256).fill(-3000);
+    const n = 2 ** z;
+    for (let py = 0; py < 256; py++) {
+      for (let px = 0; px < 256; px++) {
+        const lon = ((x + (px + 0.5) / 256) / n) * 360 - 180;
+        const yy = y + (py + 0.5) / 256;
+        const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * yy) / n))) * 180) / Math.PI;
+        data[py * 256 + px] = demElev(lat, lon);
+      }
+    }
+    return data;
+  };
+
+  // 1. Direct scanForLand check: departing 5 km west of Gran Canaria heading west (270°) toward Tenerife ~55 km ahead.
+  const probe = createDemProbe({ loadTile });
+  const departPos = destinationPoint(granCanaria.lat, granCanaria.lon, 270, 21);
+  await probe.prefetch(departPos.lat, departPos.lon, 190);
+  const scan = scanForLand(probe, departPos.lat, departPos.lon, { eyeM: 20, maxKm: 160, headingDeg: 270, forwardHalfAngle: 55 });
+  assert.ok(scan.nearest && scan.nearest.distanceKm < 10, 'Gran Canaria detected astern');
+  assert.ok(scan.bowNearest && scan.bowNearest.distanceKm > 30 && scan.bowNearest.distanceKm < 50, `Tenerife detected dead ahead despite Gran Canaria astern (${scan.bowNearest?.distanceKm?.toFixed(1)} km)`);
+  assert.ok(scan.forwardVisible, 'Mt. Teide ahead is sighted above the horizon');
+
+  // 2. Full voyage transition with Gran Canaria terrain initially resident (and unbuilt 'pending' sections on Tenerife).
+  const makeArchTerrain = (lat, lon, bx, bz, name, { pendingOuter = false } = {}) => {
+    const wo = { x: 0, z: 0 };
+    const baseReg = { x: bx, z: bz, span: 8192, latitude: lat, longitude: lon, name };
+    const builtSections = new Set(['0,0']);
+    return {
+      get region() { return wo.x || wo.z ? { ...baseReg, x: baseReg.x + wo.x, z: baseReg.z + wo.z } : baseReg; },
+      get baseRegion() { return baseReg; },
+      ports: [],
+      coverageAt(qx, qz) {
+        const sx = Math.round((qx - wo.x - baseReg.x) / baseReg.span);
+        const sz = Math.round((qz - wo.z - baseReg.z) / baseReg.span);
+        if (Math.abs(sx) > 4 || Math.abs(sz) > 4) return 'none';
+        if (!pendingOuter || builtSections.has(`${sx},${sz}`)) return 'known';
+        return 'pending';
+      },
+      ensureSectionAt(qx, qz) {
+        const sx = Math.round((qx - wo.x - baseReg.x) / baseReg.span);
+        const sz = Math.round((qz - wo.z - baseReg.z) / baseReg.span);
+        if (Math.abs(sx) <= 4 && Math.abs(sz) <= 4) builtSections.add(`${sx},${sz}`);
+      },
+      height(qx, qz) {
+        if (this.coverageAt(qx, qz) !== 'known') return -120;
+        const g = islandCoordinates(qx, qz, this.region);
+        return demElev(g.latitude, g.longitude);
+      },
+      setWorldOffset(dx, dz) { wo.x = dx; wo.z = dz; },
+      getWorldOffset() { return { ...wo }; },
+      commitWorldOffset({ boat: b, camera: c }) {
+        const dx = wo.x, dz = wo.z;
+        if (b) { b.x -= dx; b.z -= dz; }
+        if (c) { c.x -= dx; c.z -= dz; }
+        wo.x = 0; wo.z = 0;
+        return { dx, dz };
+      },
+      constrain(b, prevX, prevZ, extraOptions = null) {
+        return constrainIslandMotion(null, b, prevX, prevZ, (px, pz) => this.height(px, pz), this.region, extraOptions);
+      },
+    };
+  };
+
+  let activeTerrain = makeArchTerrain(granCanaria.lat, granCanaria.lon, 21000, 0, 'Gran Canaria');
+  let disposedCount = 0;
+  let spawnedCount = 0;
+  const boat = { x: 0, z: 0, heading: 270, length: 22, beam: 6, surgeVelocity: 4.5, leewayVelocity: 0, modelId: 'nina', hydrodynamics: { draft: 2.0 } };
+  const cam = { x: 20, z: 0, y: 6 };
+  const P = { windSpeed: 8, windDir: 90, swellHs: 1.2, swellDir: 90, swellLength: 90, clouds: 0.2, rain: 0, thunder: 0, haze: 0.8, cloudBase: 1.2, cloudDepth: 1.8, cloudDensity: 1, cloudAnvil: 0.05 };
+  const ctrl = createVoyageController({
+    boat,
+    P,
+    getTerrain: () => activeTerrain,
+    getCamera: () => cam,
+    regionLatLon: (t, x, z) => islandCoordinates(x, z, t.region),
+    demLoader: loadTile,
+    loadLandRings: () => Promise.resolve([]),
+    disposeTerrain: () => { disposedCount++; activeTerrain = null; },
+    spawnTerrain: async ({ placement, lat, lon, name }) => {
+      spawnedCount++;
+      activeTerrain = makeArchTerrain(lat, lon, placement.x, placement.z, name || 'Tenerife', { pendingOuter: true });
+      return activeTerrain;
+    },
+  });
+  await chartsAboard();
+  ctrl.start({ lat: departPos.lat, lon: departPos.lon, compassCourse: 270 });
+  await new Promise((r) => setImmediate(r));
+  ctrl.setWarp('crossing');
+
+  for (let i = 0; i < 240; i++) {
+    ctrl.update(0.05, i * 50);
+    await new Promise((r) => setImmediate(r));
+    // Re-engage Crossing warp if Land Ho interrupted so we also test pushing all the way up to Tenerife's shore!
+    if (ctrl.voyage.interrupt?.type === 'land-ho') {
+      ctrl.resolveInterrupt('hold');
+      ctrl.setWarp('crossing');
+    }
+    assert.ok(demElev(ctrl.voyage.true.lat, ctrl.voyage.true.lon) <= 0.5, `ship never entered Tenerife or Gran Canaria land on frame ${i} (lat=${ctrl.voyage.true.lat.toFixed(4)}, lon=${ctrl.voyage.true.lon.toFixed(4)})`);
+    if (activeTerrain) {
+      assert.ok(activeTerrain.height(boat.x, boat.z) <= -2.2, `ship stayed in navigable 3D water on frame ${i}`);
+    }
+    if (ctrl.voyage.tier === 'deck' && !ctrl.voyage.interrupt) break;
+  }
+
+  assert.ok(disposedCount >= 1, 'disposed stale Gran Canaria terrain when approaching out-of-grid Tenerife');
+  assert.ok(spawnedCount >= 1, 'spawned Tenerife coastal terrain on approach');
+  assert.equal(ctrl.voyage.tier, 'deck', 'stopped warp safely offshore before Tenerife');
+});
+
+test('flanking island at 50° off bow and mocked flat-water terrain cannot mask a dead-ahead island during warp', async () => {
+  const startLat = 28.00, startLon = -15.80;
+  // Flanking island 6 km at 50° starboard of North (050°); dead-ahead island 10 km due North (000°).
+  const flank = destinationPoint(startLat, startLon, 50, 6.5);
+  const ahead = destinationPoint(startLat, startLon, 0, 12);
+  const demElev = (lat, lon) => {
+    if (greatCircleKm(lat, lon, flank.lat, flank.lon) < 2.2) return 220;
+    if (greatCircleKm(lat, lon, ahead.lat, ahead.lon) < 4.5) return 600;
+    return -3000;
+  };
+  const loadTile = (z, x, y) => {
+    const data = new Float32Array(256 * 256).fill(-3000);
+    const n = 2 ** z;
+    for (let py = 0; py < 256; py++) {
+      for (let px = 0; px < 256; px++) {
+        const lon = ((x + (px + 0.5) / 256) / n) * 360 - 180;
+        const yy = y + (py + 0.5) / 256;
+        const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * yy) / n))) * 180) / Math.PI;
+        data[py * 256 + px] = demElev(lat, lon);
+      }
+    }
+    return data;
+  };
+
+  // Resident terrain whose outer ring reports 'mocked' with flat -120 m water (simulating clamped/unbuilt outer mock).
+  const wo = { x: 0, z: 0 };
+  const baseReg = { x: 0, z: 18000, span: 8192, latitude: 27.84, longitude: -15.80, name: 'Mock Outer Shell' };
+  const mockedTerrain = {
+    get region() { return wo.x || wo.z ? { ...baseReg, x: baseReg.x + wo.x, z: baseReg.z + wo.z } : baseReg; },
+    get baseRegion() { return baseReg; },
+    ports: [],
+    coverageAt: () => 'mocked',
+    height: () => -120,
+    setWorldOffset(dx, dz) { wo.x = dx; wo.z = dz; },
+    getWorldOffset() { return { ...wo }; },
+    commitWorldOffset({ boat: b }) { b.x -= wo.x; b.z -= wo.z; wo.x = 0; wo.z = 0; return { dx: 0, dz: 0 }; },
+  };
+
+  const boat = { x: 0, z: 0, heading: 0, length: 22, beam: 6, surgeVelocity: 4.5, leewayVelocity: 0, modelId: 'nina', hydrodynamics: { draft: 2.0 } };
+  const P = { windSpeed: 8, windDir: 270, swellHs: 1, swellDir: 270, swellLength: 80, clouds: 0.2, rain: 0, thunder: 0, haze: 0.8, cloudBase: 1.2, cloudDepth: 1.8, cloudDensity: 1, cloudAnvil: 0.05 };
+  const ctrl = createVoyageController({
+    boat,
+    P,
+    getTerrain: () => mockedTerrain,
+    demLoader: loadTile,
+    loadLandRings: () => Promise.resolve([]),
+  });
+  await chartsAboard();
+  ctrl.start({ lat: startLat, lon: startLon, compassCourse: 0 });
+  ctrl.approach.landHoCalled = true; // Simulate player continuing warp after acknowledging Land Ho!
+  ctrl.approach.suppressLandHo = false;
+  await new Promise((r) => setImmediate(r));
+  ctrl.setWarp('crossing');
+
+  for (let i = 0; i < 80; i++) {
+    ctrl.update(0.05, i * 50);
+    await new Promise((r) => setImmediate(r));
+    assert.ok(demElev(ctrl.voyage.true.lat, ctrl.voyage.true.lon) <= 0.5, `mocked flat water + flanking island did not allow sailing onto dead-ahead island (frame ${i})`);
+    if (ctrl.voyage.tier === 'deck') break;
+  }
+
+  assert.equal(ctrl.voyage.tier, 'deck', 'bow-corridor DEM guard dropped warp safely before dead-ahead island');
+  assert.ok(greatCircleKm(ctrl.voyage.true.lat, ctrl.voyage.true.lon, ahead.lat, ahead.lon) > 5.0, 'stopped well offshore of the 4.5 km island');
+});
+
+test('uncached DEM tiles ahead throttle warp instead of flying blind, and sampleRegionalCoastalDem returns NaN out of bounds', async () => {
+  // 1. Regional DEM envelope must return NaN outside [minLat..maxLat, minLon..maxLon] instead of clamping to edge pixels.
+  const env = {
+    heights: new Float32Array([10, 20, 30, 40]),
+    cols: 2,
+    rows: 2,
+    minLat: 28.0,
+    maxLat: 28.4,
+    minLon: -16.5,
+    maxLon: -16.0,
+    northFirst: true,
+  };
+  assert.ok(Number.isFinite(sampleRegionalCoastalDem(env, 28.2, -16.25)), 'in-envelope coordinate returns finite elevation');
+  assert.ok(Number.isNaN(sampleRegionalCoastalDem(env, 28.2, -16.8)), 'out-of-envelope west coordinate returns NaN (no clamped ocean/land)');
+  assert.ok(Number.isNaN(sampleRegionalCoastalDem(env, 27.6, -16.25)), 'out-of-envelope south coordinate returns NaN');
+
+  // 2. Unloaded zoom-6 DEM tile ahead throttles Crossing (3600×) down and eventually holds at 1× instead of flying blind.
+  let releaseTiles;
+  const tileBarrier = new Promise((resolve) => { releaseTiles = resolve; });
+  const boat = { x: 0, z: 0, heading: 270, length: 22, beam: 6, surgeVelocity: 5.0, leewayVelocity: 0, modelId: 'nina', hydrodynamics: { draft: 2.0 } };
+  const P = { windSpeed: 8, windDir: 90, swellHs: 1, swellDir: 90, swellLength: 80, clouds: 0.2, rain: 0, thunder: 0, haze: 0.8, cloudBase: 1.2, cloudDepth: 1.8, cloudDensity: 1, cloudAnvil: 0.05 };
+  const ctrl = createVoyageController({
+    boat,
+    P,
+    demLoader: async () => { await tileBarrier; return new Float32Array(256 * 256).fill(-3000); },
+    loadLandRings: () => Promise.resolve([]),
+  });
+  await chartsAboard();
+  ctrl.start({ lat: 28.3, lon: -16.9, compassCourse: 270 });
+  ctrl.setWarp('crossing');
+
+  // Initial burst caps immediately well below 3600× (<= 300×), and once blind distance >= 10 km drops to 1×!
+  assert.ok(ctrl.voyage.warpCap <= 300, `uncached tile immediately caps Crossing below 3600× (got ${ctrl.voyage.warpCap})`);
+  for (let i = 0; i < 200; i++) {
+    ctrl.update(0.05, i * 50);
+  }
+  assert.equal(ctrl.voyage.warpCap, 1, 'holds at 1× rather than sailing blind across an uncached ocean tile');
+  assert.equal(ctrl.voyage.rate, 1);
+
+  // Once the tiles arrive, Crossing warp resumes freely.
+  releaseTiles();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  for (let i = 200; i < 240; i++) {
+    ctrl.update(0.05, i * 50);
+  }
+  assert.ok(ctrl.voyage.rate > 600, `resumes full Crossing warp once DEM tiles load (${ctrl.voyage.rate.toFixed(0)}×)`);
 });

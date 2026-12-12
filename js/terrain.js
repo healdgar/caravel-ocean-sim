@@ -3010,9 +3010,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     craters?.invalidate();
     if(boat&&Number.isFinite(boat.x)&&Number.isFinite(boat.z)){
       const draft=boat.hydrodynamics?.draft??2.1;
-      if(heightSample(boat.x,boat.z)>-draft*1.15){
-        const safe=safeLandfallStart(heights,{x:boat.x,z:boat.z,heading:boat.heading??0},boat,activeRegion,heightSample);
-        boat.x=safe.x;boat.z=safe.z;
+      const lx=boat.x-worldOffset.x,lz=boat.z-worldOffset.z;
+      if(heightSample(lx,lz)>-draft*1.15){
+        const safe=safeLandfallStart(heights,{x:lx,z:lz,heading:boat.heading??0},boat,activeRegion,heightSample);
+        boat.x=safe.x+worldOffset.x;boat.z=safe.z+worldOffset.z;
       }
     }
     discovery.applied=Boolean(isUpgraded);
