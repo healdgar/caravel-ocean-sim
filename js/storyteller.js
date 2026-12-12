@@ -62,6 +62,7 @@ const STORYTELLER_STYLE = `
 #storyteller-says .mate-bar { display:block; width:100%; min-height:30px; padding:2px 0; border:0; background:none; color:#edb86b; font:inherit; text-align:left; cursor:pointer; }
 #storyteller-says .mate-bar::before { content:'▸ '; }
 #storyteller-says[data-open="1"] .mate-bar::before { content:'▾ '; }
+#storyteller-says[data-unread="1"][data-open="0"] .mate-bar::after { content:' •'; color:#f7d58b; }
 #storyteller-says .mate-body { margin-top:6px; }
 #storyteller-says .mate-voice-row { display:flex; align-items:center; gap:6px; margin:0 0 6px; font-size:12px; color:#c8b691; }
 #storyteller-says .mate-voice-row button { min-height:24px; padding:2px 8px; font-size:12px; border-radius:12px; }
@@ -94,14 +95,18 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
   const lines = [], hearers = new Set(), topicEls = new Set();
   let stateEl = null, codeEl = null, saysEl = null, listEl = null, speakEl = null, barEl = null, bodyEl = null, topicsEl = null, voiceBtn = null, replayBtn = null, liveBtn = null, micBtn = null, voiceTagEl = null;
   let liveStreamLi = null;
-  let unfolded = false, follow = null, asking = false, lastSpoken = null;
+  let unfolded = false, userCollapsed = false, follow = null, asking = false, lastSpoken = null;
   const mateName = () => counsel?.who?.()?.name ?? game.mate?.()?.name ?? 'The mate';
   // The panel is there whenever a real first mate is signed on (or counsel has no visibility gate) or a storyteller is paired.
   const shown = () => (Boolean(counsel) && (counsel.visible ? Boolean(counsel.visible()) : true)) || state === 'paired' || lines.length > 0;
-  function setOpen(next) {
+  function setOpen(next, { byUser = false } = {}) {
     unfolded = Boolean(next);
+    if (byUser) userCollapsed = !unfolded;
+    if (unfolded) userCollapsed = false;
     if (!saysEl) return;
-    saysEl.dataset.open = unfolded ? '1' : '0'; bodyEl.hidden = !unfolded; barEl.setAttribute('aria-expanded', String(unfolded));
+    saysEl.dataset.open = unfolded ? '1' : '0';
+    if (unfolded) saysEl.dataset.unread = '0';
+    bodyEl.hidden = !unfolded; barEl.setAttribute('aria-expanded', String(unfolded));
     try { storage?.setItem(STORYTELLER_OPEN, unfolded ? '1' : '0'); } catch { /* a private window */ }
     if (unfolded) { renderTopics(); listEl.scrollTop = listEl.scrollHeight; }
   }
@@ -156,7 +161,11 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
       if (kept.kind !== 'narrate') item.append(make('b', '', kept.who + ': '));
       item.append(kept.kind === 'narrate' ? text : '“' + text + '”');
       listEl.append(item); while (listEl.children.length > 8) listEl.firstChild.remove();
-      saysEl.hidden = false; if (!unfolded) setOpen(true);
+      saysEl.hidden = false;
+      if (!unfolded) {
+        if (userCollapsed) saysEl.dataset.unread = '1';
+        else setOpen(true);
+      }
       listEl.scrollTop = listEl.scrollHeight;
     }
     for (const hear of [...hearers]) { try { if (hear(kept) === false) hearers.delete(hear); } catch (fault) { console.error(fault); hearers.delete(hear); } }
@@ -265,7 +274,7 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
     section.append(make('h3', '', 'Storyteller'), make('p', '', 'A dungeon master, run by an AI agent on this computer, who sails with you as your first mate and plays everyone you meet. Ask it for its pairing code and type it here.'), form, stateEl);
     parent.append(section);
     saysEl = make('aside'); saysEl.id = 'storyteller-says'; saysEl.hidden = true; saysEl.setAttribute('aria-label', 'The first mate');
-    barEl = make('button', 'mate-bar'); barEl.type = 'button'; barEl.addEventListener('click', () => setOpen(!unfolded));
+    barEl = make('button', 'mate-bar'); barEl.type = 'button'; barEl.addEventListener('click', () => setOpen(!unfolded, { byUser: true }));
     bodyEl = make('div', 'mate-body');
     listEl = make('ol'); listEl.setAttribute('aria-live', 'polite');
     topicsEl = make('div', 'mate-topics'); topicEls.add(topicsEl);
@@ -372,5 +381,5 @@ export function createStoryteller({ game, counsel = null, documentRef = globalTh
     if (final) liveStreamLi = null;
   }
 
-  return { pair, resume, close, tell, speak, show, mount, card, ask, refresh: renderTopics, setVoiceStatus, setLiveState, showLiveTurn, get topics() { try { return counsel ? follow ?? counsel.topics() ?? [] : []; } catch { return []; } }, get state() { return state; }, get said() { return said; }, get lines() { return lines.map((line) => ({ ...line })); } };
+  return { pair, resume, close, tell, speak, show, mount, card, ask, setOpen, refresh: renderTopics, setVoiceStatus, setLiveState, showLiveTurn, get open() { return unfolded; }, get topics() { try { return counsel ? follow ?? counsel.topics() ?? [] : []; } catch { return []; } }, get state() { return state; }, get said() { return said; }, get lines() { return lines.map((line) => ({ ...line })); } };
 }

@@ -147,6 +147,6 @@ export function createFolkCard({ person, whereabouts = () => '', documentRef = d
     }
     more(card, answer);
   }
-  documentRef.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.hidden) hide(); });
+  documentRef.addEventListener('keydown', (event) => { if (!event.defaultPrevented && event.key === 'Escape' && !el.hidden) hide(); });
   return { element: el, show, hide, get open() { return !el.hidden; } };
 }

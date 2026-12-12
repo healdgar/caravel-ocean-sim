@@ -100,7 +100,7 @@ const portWorksNamed = (works, most) => {
   return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1);
 };
 
-export function showPortPanel(parent, port, { getDateLabel = () => '', onClose = () => {}, onWalkTown = null, onPlotCharter = null } = {}) {
+export function showPortPanel(parent, port, { getDateLabel = () => '', onClose = () => {}, onWalkTown = null, onPlotCharter = null, onTalkMate = null } = {}) {
   const backdrop = careerEl('div', { id: 'port-panel' });
   const card = careerEl('div', { class: 'port-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'port-panel-title' });
   backdrop.append(card);
@@ -112,10 +112,14 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
   const close = () => {
     standDownRetire();
     document.removeEventListener('keydown', onKey);
+    document.body?.classList?.remove('port-open');
     backdrop.remove();
     onClose();
   };
-  const onKey = (event) => { if (event.key === 'Escape') close(); };
+  const onKey = (event) => {
+    if (event.defaultPrevented) return;
+    if (event.key === 'Escape') close();
+  };
   document.addEventListener('keydown', onKey);
   const act = (fn) => () => { standDownRetire(); fn(); render(); };
 
@@ -129,9 +133,14 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
   function mateBanner(view) {
     if (view.mate) {
       const bonusText = view.mate.bonuses?.tags?.length ? ` · ${view.mate.bonuses.tags.join(' · ')}` : '';
-      return careerEl('div', { class: 'port-mate-banner' },
-        careerEl('strong', { text: `First Mate: ${view.mate.name}${view.mate.role ? ` (${view.mate.role})` : ''}` }),
-        careerEl('span', { text: bonusText || ' · Keeping the watch' }));
+      const row = careerEl('div', { class: 'port-mate-banner' },
+        careerEl('span', {},
+          careerEl('strong', { text: `First Mate: ${view.mate.name}${view.mate.role ? ` (${view.mate.role})` : ''}` }),
+          careerEl('span', { text: bonusText || ' · Keeping the watch' })));
+      if (onTalkMate) {
+        row.append(careerButton('Talk Live', 'talk-mate', false, () => onTalkMate()));
+      }
+      return row;
     }
     const row = careerEl('div', { class: 'port-mate-banner port-mate-empty' },
       careerEl('span', { text: `No First Mate signed on yet — walk ${view.port.name}, approach any citizen, and click or press E to speak with them and sign one on (letters, reckoning, craft, arms).` }));
@@ -442,6 +451,7 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     if (again && !again.disabled) again.focus();
   }
   parent.append(backdrop);
+  document.body?.classList?.add('port-open');
   render();
   card.querySelector('.port-close')?.focus();
   return { element: backdrop, close, refresh: render };

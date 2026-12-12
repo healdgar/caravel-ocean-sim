@@ -998,7 +998,7 @@ const CHART_TOOL_HINTS = Object.freeze({
  * @param {(tierId:string)=>void} [o.onWarp]
  * @param {()=>object} [o.getSnapshot] polled about every 250 ms while the drawer is open
  */
-export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json', onSetCourse, onSetDestination, onWaypointsChange, onSailWaypoints, onPlotCharter, onTakeSight, onOpen, onClose, onWarp, getSnapshot } = {}) {
+export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json', onSetCourse, onSetDestination, onWaypointsChange, onSailWaypoints, onPlotCharter, onTakeSight, onTalkMate, canTalkMate, onOpen, onClose, onWarp, getSnapshot } = {}) {
   const button = controlIcon(document.createElement('button'), 'chart', 'Chart');
   button.id = 'chart-button';
   button.setAttribute('aria-controls', 'chart-drawer');
@@ -1058,8 +1058,22 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       </aside>
     </div>`;
   const header = root.querySelector('.panel-header');
+  const headerActions = document.createElement('div');
+  headerActions.className = 'chart-header-actions';
+  let talkMateButton = null;
+  if (onTalkMate) {
+    talkMateButton = document.createElement('button');
+    talkMateButton.type = 'button';
+    talkMateButton.className = 'chart-live-btn';
+    talkMateButton.textContent = 'Talk to Mate';
+    talkMateButton.title = 'Open or focus live conversation with your First Mate beside the chart';
+    talkMateButton.hidden = Boolean(canTalkMate && !canTalkMate());
+    talkMateButton.addEventListener('click', () => onTalkMate());
+    headerActions.append(talkMateButton);
+  }
   const closeButton = controlIcon(document.createElement('button'), 'close', 'Close chart');
-  header.append(closeButton);
+  headerActions.append(closeButton);
+  header.append(headerActions);
   const $ = (sel) => root.querySelector(sel);
   const stage = $('.chart-stage'), canvas = $('.chart-canvas'), ctx = canvas.getContext('2d');
   const portTip = $('.chart-port-tip');
@@ -2119,6 +2133,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       update(getSnapshot?.() ?? snap);
       if (getSnapshot) pollId = setInterval(() => update(getSnapshot()), 250);
       refreshReadout();
+      if (talkMateButton) talkMateButton.hidden = Boolean(canTalkMate && !canTalkMate());
       closeButton.focus({ preventScroll: true });
       requestDraw();
     } else {
@@ -2430,6 +2445,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     e.stopPropagation();
   });
   const onWindowKey = (e) => {
+    if (e.defaultPrevented) return;
     if (e.key === 'Escape' && open && !root.contains(e.target)) { setOpen(false, { returnFocus: false }); button.focus({ preventScroll: true }); }
   };
   addEventListener('keydown', onWindowKey);
@@ -2462,6 +2478,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   return {
     root, button,
     open: openDrawer, close: closeDrawer, toggle: () => setOpen(!open),
+    refresh: () => { if (open && getSnapshot) update(getSnapshot()); },
     focusRoute,
     get isOpen() { return open; },
     update, destroy,

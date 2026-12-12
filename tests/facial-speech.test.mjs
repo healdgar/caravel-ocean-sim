@@ -25,6 +25,14 @@ import {
   refineVisemeCoarticulation,
   createFacialSpeech,
 } from '../js/facial-speech.js';
+import { createStoryteller } from '../js/storyteller.js';
+import {
+  LIVE_CHAT_DOCK_MINIMIZED_KEY,
+  LIVE_CHAT_DOCK_WIDTH,
+  LIVE_CHAT_DOCK_MINI_HEIGHT,
+  computeLiveChatLayout,
+  createLiveChatDock,
+} from '../js/live-chat-dock.js';
 import {
   assessNpcTimePressure,
   buildNpcLiveInstruction,
@@ -612,4 +620,198 @@ test('dev server /api/live-token validates malformed JSON cleanly', async () => 
   } finally {
     await new Promise((resolve) => srv.close(resolve));
   }
+});
+
+test('computeLiveChatLayout keeps zero overlap across sailing, battle quarters, mobile, chart, and port screens', () => {
+  // 1. Desktop sailing (1280x800): centered 560px helm leaves bottom-left open -> bottom = 12, clear of instruments
+  const sailDesk = computeLiveChatLayout({
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    minimized: false,
+    topCeiling: 108,
+    bottomObstacles: [{ left: 360, top: 688, right: 920, bottom: 788 }],
+  });
+  assert.equal(sailDesk.mode, 'world-expanded');
+  assert.equal(sailDesk.left, 12);
+  assert.equal(sailDesk.bottom, 12);
+  assert.ok(sailDesk.left + sailDesk.width + 10 <= 360, 'clear horizontally of centered helm');
+  assert.ok(800 - sailDesk.bottom - sailDesk.maxHeight >= 108 + 10, 'clear vertically below top-left instruments');
+
+  // 2. Desktop battle quarters (940px wide helm spans x=170..1110): lifts cleanly above helm
+  const battle = computeLiveChatLayout({
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    minimized: false,
+    topCeiling: 240, // instruments + mission HUD
+    bottomObstacles: [{ left: 170, top: 620, right: 1110, bottom: 788 }],
+  });
+  assert.equal(battle.mode, 'world-expanded');
+  assert.ok(800 - battle.bottom <= 620 - 10, `dock foot (${800 - battle.bottom}) clears battle helm top (620)`);
+  assert.ok(800 - battle.bottom - battle.maxHeight >= 240 + 10, 'dock head clears mission HUD');
+
+  // 3. Mobile sailing (390x844): lifts above helm + port-call button
+  const mobile = computeLiveChatLayout({
+    viewportWidth: 390,
+    viewportHeight: 844,
+    minimized: false,
+    topCeiling: 164,
+    bottomObstacles: [
+      { left: 8, top: 668, right: 382, bottom: 836 },
+      { left: 110, top: 604, right: 280, bottom: 648 },
+    ],
+  });
+  assert.ok(844 - mobile.bottom <= 604 - 10, 'mobile dock sits cleanly above port-call and helm');
+
+  // 4. Chart / Port open on desktop expanded -> dedicated split-left column, 0 overlap
+  const chartSplit = computeLiveChatLayout({ viewportWidth: 1280, viewportHeight: 800, minimized: false, chartOpen: true });
+  assert.equal(chartSplit.mode, 'split-left');
+  assert.equal(chartSplit.width, LIVE_CHAT_DOCK_WIDTH);
+  assert.equal(chartSplit.overlayLeftInset, LIVE_CHAT_DOCK_WIDTH + 10);
+  assert.equal(chartSplit.overlayBottomInset, 0);
+
+  // 5. Chart / Port open minimized -> compact pill underneath full-width overlay, 0 overlap
+  const portMini = computeLiveChatLayout({ viewportWidth: 1280, viewportHeight: 800, minimized: true, portOpen: true });
+  assert.equal(portMini.mode, 'overlay-pill');
+  assert.equal(portMini.overlayLeftInset, 0);
+  assert.equal(portMini.overlayBottomInset, LIVE_CHAT_DOCK_MINI_HEIGHT + 10);
+
+  // 6. Narrow mobile Chart/Port expanded -> clean split-bottom drawer, 0 overlap
+  const mobileChart = computeLiveChatLayout({ viewportWidth: 420, viewportHeight: 844, minimized: false, chartOpen: true });
+  assert.equal(mobileChart.mode, 'split-bottom');
+  assert.equal(mobileChart.overlayLeftInset, 0);
+  assert.equal(mobileChart.overlayBottomInset, mobileChart.maxHeight + 10);
+});
+
+test('createLiveChatDock persists minimize, never auto-reopens on speech, isolates Escape, and storyteller respects manual collapse', () => {
+  const makeFakeDom = () => {
+    const byId = new Map();
+    const classSet = () => {
+      const s = new Set();
+      return {
+        add: (...xs) => xs.forEach((x) => s.add(x)),
+        remove: (...xs) => xs.forEach((x) => s.delete(x)),
+        toggle: (x, force) => (force === undefined ? (s.has(x) ? (s.delete(x), false) : (s.add(x), true)) : (force ? (s.add(x), true) : (s.delete(x), false))),
+        contains: (x) => s.has(x),
+      };
+    };
+    const makeEl = (tag) => {
+      const listeners = new Map();
+      const attrs = new Map();
+      const styleMap = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        _id: '',
+        get id() { return this._id; },
+        set id(v) { if (this._id) byId.delete(this._id); this._id = v; if (v) byId.set(v, this); },
+        className: '',
+        classList: classSet(),
+        dataset: {},
+        hidden: false,
+        disabled: false,
+        value: '',
+        textContent: '',
+        children: [],
+        get childElementCount() { return this.children.length; },
+        get firstElementChild() { return this.children[0] ?? null; },
+        get firstChild() { return this.children[0] ?? null; },
+        isConnected: true,
+        scrollTop: 0,
+        scrollHeight: 100,
+        style: {
+          setProperty: (k, v) => styleMap.set(k, String(v)),
+          removeProperty: (k) => styleMap.delete(k),
+          getPropertyValue: (k) => styleMap.get(k) ?? '',
+        },
+        append(...nodes) {
+          for (const n of nodes) {
+            if (typeof n === 'string') { this.textContent += n; continue; }
+            if (n) { n.parentNode = this; this.children.push(n); }
+          }
+        },
+        replaceChildren(...nodes) { this.children = []; this.textContent = ''; this.append(...nodes); },
+        remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this); if (this._id) byId.delete(this._id); },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.get(k) ?? null; },
+        addEventListener(type, fn) { (listeners.get(type) ?? (listeners.set(type, []), listeners.get(type))).push(fn); },
+        dispatch(type, ev = {}) { for (const fn of listeners.get(type) ?? []) fn(ev); },
+        focus() { doc.activeElement = this; },
+        blur() { if (doc.activeElement === this) doc.activeElement = null; },
+        getBoundingClientRect: () => ({ left: 12, top: 750, right: 324, bottom: 788, width: 312, height: 38 }),
+      };
+      return el;
+    };
+    const doc = {
+      head: makeEl('head'),
+      body: makeEl('body'),
+      documentElement: makeEl('html'),
+      activeElement: null,
+      createElement: makeEl,
+      getElementById: (id) => byId.get(id) ?? null,
+      querySelector: () => null,
+      addEventListener: () => {},
+    };
+    return doc;
+  };
+
+  const kept = new Map();
+  const storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
+  const doc = makeFakeDom();
+  const win = { innerWidth: 1280, innerHeight: 800, addEventListener: () => {}, removeEventListener: () => {}, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) };
+
+  let endedCount = 0;
+  const dock = createLiveChatDock({ documentRef: doc, windowRef: win, storage, onEnd: () => { endedCount++; } });
+  dock.mount(doc.body);
+  dock.openSession({ speakerName: 'Juana Cubero', role: 'First Mate', clearHistory: true, expand: true });
+  assert.equal(dock.active, true);
+  assert.equal(dock.minimized, false);
+  assert.equal(doc.body.classList.contains('live-chat-active'), true);
+  assert.equal(doc.body.classList.contains('live-chat-dock-open'), true);
+
+  // Minimize -> persists, switches body classes, and incoming NPC speech NEVER auto-reopens!
+  dock.minimize();
+  assert.equal(dock.minimized, true);
+  assert.equal(kept.get(LIVE_CHAT_DOCK_MINIMIZED_KEY), '1');
+  assert.equal(doc.body.classList.contains('live-chat-dock-mini'), true);
+  dock.appendTurn({ role: 'npc', who: 'Juana Cubero', text: 'Bearing south-southwest for Madeira, captain.', final: true });
+  assert.equal(dock.minimized, true, 'must stay minimized when NPC speaks');
+  assert.equal(dock.unread, 1, 'tracks unread count while minimized');
+
+  // Expand clears unread count; Escape inside dock minimizes & stops propagation (never closes Chart/Port)
+  dock.expand();
+  assert.equal(dock.unread, 0);
+  let prevented = false, stopped = false;
+  dock.element.dispatch('keydown', { key: 'Escape', preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; } });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(dock.minimized, true, 'Escape inside dock minimizes it cleanly');
+
+  // Opening Chart on narrow screen auto-minimizes without overwriting saved preference
+  dock.expand();
+  win.innerWidth = 420;
+  dock.notifyScreenChange({ chartOpen: true });
+  assert.equal(dock.minimized, true);
+  assert.equal(kept.get(LIVE_CHAT_DOCK_MINIMIZED_KEY), '0', 'auto-minimize on narrow screen does not overwrite desktop preference');
+
+  // Closing session resets classes and CSS vars
+  dock.closeSession();
+  assert.equal(dock.active, false);
+  assert.equal(doc.body.classList.contains('live-chat-active'), false);
+  assert.equal(endedCount, 0);
+
+  // Storyteller panel respects manual user collapse and does not pop open on subsequent lines
+  const parent = doc.createElement('div');
+  const door = createStoryteller({
+    game: { mate: () => ({ id: 42, name: 'Juana Cubero' }), nameOf: async () => 'Juana Cubero' },
+    counsel: { who: () => ({ name: 'Juana Cubero' }), topics: () => [], answer: async () => ({ text: 'Aye.' }) },
+    documentRef: doc,
+    storage,
+  });
+  door.mount(parent);
+  door.setOpen(true, { byUser: true });
+  assert.equal(door.open, true);
+  door.setOpen(false, { byUser: true });
+  assert.equal(door.open, false);
+  door.show({ kind: 'say', who: 'Juana Cubero', person: 42, text: 'Wind shifting west.' });
+  assert.equal(door.open, false, 'storyteller stays minimized after user collapsed it');
+  assert.equal(doc.getElementById('storyteller-says').dataset.unread, '1');
 });

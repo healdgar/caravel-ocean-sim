@@ -132,6 +132,7 @@ import { createBuildingCard } from './building-card.js';
 import { createStoryteller, mateShortlist, storytellerScene } from './storyteller.js';
 import { createFacialSpeech } from './facial-speech.js';
 import { buildNpcLiveTools, classifyNpcVoiceAuthority, createGeminiLiveController } from './gemini-live.js';
+import { createLiveChatDock } from './live-chat-dock.js';
 import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
@@ -1627,7 +1628,8 @@ async function main() {
   const LOOP = SIM_CLOCK_LOOP_S;  // s, spectrum time loop (frequencies quantised to it)
   let needSpectrum = true, envFull = true;
   // Chart Course voyage (covert time warp); created once the dock/UI exists.
-  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
+  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
+  const liveDockActions = { toggleMic: null, sendText: null, end: null };
   let sessionIntelLedger = normalizeIntelLedger(continuedCareer?.career?.intelLedger);
   const boardHistoricalLog = [];
   let skySun = NaN, skyHaze = NaN, skyHeight = NaN;
@@ -4113,7 +4115,13 @@ async function main() {
       },
       onOpen:()=>{
         voyageCtl?.surveyChart?.({maxCells:8});
+        liveChatDock?.notifyScreenChange?.({chartOpen:true});
       },
+      onClose:()=>{
+        liveChatDock?.notifyScreenChange?.({chartOpen:false});
+      },
+      onTalkMate:()=>openMateLiveFromScreenRef?.(),
+      canTalkMate:()=>Boolean(firstMate||liveChatDock?.active),
       onPlotCharter:c=>plotCharterCourse(c,{openChart:false,focusOpen:true}),
       onTakeSight:()=>voyageCtl?.takeSight?.(),
       onWarp:id=>{if(!voyageCtl.active)voyageCtl.start();voyageCtl.setWarp(id);},
@@ -4685,11 +4693,12 @@ async function main() {
       if(target.kind==='person'){
         storyAsked={id:target.soul.id,name:target.soul.name};
         buildingCard.hide();
-        engageNpcFromTarget(target);
+        lastFolkCardTarget=target;
+        if(!liveSession)engageNpcFromTarget(target,{keepLive:true});
         if(document.body.classList.contains('diegetic-mode') && typeof startDiegeticLiveWithTarget==='function'){
           startDiegeticLiveWithTarget(target);
         }else{
-          folkCard.show(target.soul,target.doing);
+          folkCard.show(target.soul,target.doing,{doing:target.doing,target});
         }
         return true;
       }
@@ -4839,10 +4848,12 @@ async function main() {
       }
       portPanel=showPortPanel(document.body,careerPort,{
         getDateLabel:()=>formatJulianDate(voyageCtl.voyage.dateMs),
-        onClose:()=>{portPanel=null;updatePortCall();},
+        onClose:()=>{portPanel=null;liveChatDock?.notifyScreenChange?.({portOpen:false});updatePortCall();},
         onWalkTown:()=>shoreWalkButton.onclick(),
         onPlotCharter:c=>plotCharterCourse(c,{openChart:true}),
+        onTalkMate:()=>openMateLiveFromScreenRef?.(),
       });
+      liveChatDock?.notifyScreenChange?.({portOpen:true});
       updatePortCall();
       if(scrollToId)requestAnimationFrame(()=>portPanel?.element?.querySelector?.(`#${scrollToId}`)?.scrollIntoView({behavior:'smooth',block:'start'}));
     };
@@ -4905,6 +4916,7 @@ async function main() {
         shoreWalkButton.hidden=!(atQuay&&(label==='Go ashore'||label==='Row ashore'));
         if(shoreWalkButton.textContent!=='Walk the town')shoreWalkButton.textContent='Walk the town';
       }
+      if(liveChatDock?.active)liveChatDock.layout();
     };
     updatePortCallRef=updatePortCall;
     portCallButton.onclick=()=>{
@@ -4979,11 +4991,14 @@ async function main() {
   diegeticRestorePill.textContent='U · Show controls · C · Speak';
   diegeticRestorePill.title='Restore HUD buttons & dashboards (U)';
   document.body.append(diegeticRestorePill);
-  const diegeticVoiceBar=document.createElement('aside');
-  diegeticVoiceBar.id='diegetic-voice-bar';diegeticVoiceBar.hidden=true;
-  diegeticVoiceBar.setAttribute('aria-label','Live voice conversation');
-  diegeticVoiceBar.innerHTML='<div class="dvb-head"><span class="dvb-who"></span><button type="button" class="dvb-mic">Mic</button><button type="button" class="dvb-ui">Show UI</button><button type="button" class="dvb-end">End</button></div><p class="dvb-line"></p><form class="dvb-form"><input type="text" maxlength="280" placeholder="Speak aloud or type…"/><button type="submit">Say</button></form>';
-  document.body.append(diegeticVoiceBar);
+  liveChatDock=createLiveChatDock({
+    storage:careerBrowserStorage('sessionStorage'),
+    onToggleMic:()=>liveDockActions.toggleMic?.(),
+    onSendText:txt=>liveDockActions.sendText?.(txt),
+    onEnd:()=>liveDockActions.end?.(),
+    onShowUI:()=>setDiegeticMode?.(false),
+  });
+  liveChatDock.mount(document.body);
   setDiegeticMode=on=>{
     const next=Boolean(on);
     document.body.classList.toggle('diegetic-mode',next);
@@ -4995,17 +5010,17 @@ async function main() {
       buildingCard?.hide?.();
       document.getElementById('career-opening-card')?.remove();
     }
+    liveChatDock?.setDiegeticMode?.(next);
     window.oceanDiegeticMode=next;
     return next;
   };
   cleanViewBtn.onclick=()=>setDiegeticMode(!document.body.classList.contains('diegetic-mode'));
   diegeticRestorePill.onclick=()=>setDiegeticMode(false);
-  diegeticVoiceBar.querySelector('.dvb-ui').onclick=()=>setDiegeticMode(false);
   window.setDiegeticMode=setDiegeticMode;
   cameraDock.append(cleanViewBtn,pauseButton,performanceButton);
   panel.before(cameraDock);
   addEventListener('keydown',e=>{
-    if(e.key!=='Escape')return;
+    if(e.defaultPrevented||e.key!=='Escape')return;
     keyList.hidden=true;
     document.querySelector('#scene-notice .scene-stay')?.click();
     if(!boatPanel.hidden)collapseBoat.click();
@@ -5026,6 +5041,7 @@ async function main() {
     css.setProperty('--instruments-bottom',instrumentsBottom+'px');
     css.setProperty('--controls-bottom',Math.max(cameraDock.getBoundingClientRect().bottom,instrumentsBottom)+8+'px');
     css.setProperty('--dock-width',cameraDock.getBoundingClientRect().width+'px');
+    if(liveChatDock?.active)liveChatDock.layout();
   };
   const controlsObserver=new ResizeObserver(layoutControls);controlsObserver.observe(cameraDock);controlsObserver.observe(instruments.root);
   window.visualViewport?.addEventListener('resize',layoutControls);
@@ -6724,9 +6740,9 @@ async function main() {
   // Unified engagement controller: halts and turns any engaged human (townsperson on GPU, fort watch, ship deckhand,
   // or First Mate) to face the captain while conversing, and cleanly releases them when done or walking away.
   let engagedNpc=null;
-  let lastDiegeticTarget=null;
-  let liveSessionScope=null; // 'mate-bar' | 'folk-card' | 'diegetic' | null
+  let liveSession=null; // { kind: 'mate' | 'npc', soulId, speakerName, role, isCrewOrMate, target, resumeFn }
   let folkLiveUi=null;
+  let lastFolkCardTarget=null;
   const angeredNpcUntil=new Map(); // soul.id -> timestamp ms while they remember being angered
   const isNpcRecentlyAngered=(soulId)=>{
     if(soulId==null)return false;
@@ -6738,15 +6754,13 @@ async function main() {
   function releaseEngagedNpc({ keepLive = false } = {}){
     const prev=engagedNpc;
     engagedNpc=null;
-    lastDiegeticTarget=null;
     if(prev?.actor){
       prev.actor.engageYaw=NaN;
       prev.actor.faceSpeaking=false;
     }
     townsfolk?.setEngaged?.(-1);
-    if(!keepLive && (liveSessionScope==='folk-card'||liveSessionScope==='diegetic') && geminiLive?.active){
-      geminiLive.disconnect({ endedBy: 'manual' });
-      liveSessionScope=null;
+    if(!keepLive && liveSession){
+      endLiveConversation();
     }
     if(pendingStreetsRefreshPort&&pendingStreetsRefreshPort===terrain?.port){
       const portToRefresh=pendingStreetsRefreshPort;
@@ -6754,10 +6768,10 @@ async function main() {
       townsfolk?.refresh?.(portToRefresh);
     }
   }
-  function engageNpcFromTarget(found){
+  function engageNpcFromTarget(found, { keepLive = true } = {}){
     const sameTown=Boolean(found&&engagedNpc?.kind==='town'&&Number.isInteger(found.index)&&engagedNpc.soul?.id!=null&&found.soul?.id===engagedNpc.soul.id);
     const keepFrozen=sameTown?engagedNpc.frozenLocalPos:null;
-    releaseEngagedNpc({ keepLive: false });
+    releaseEngagedNpc({ keepLive });
     if(!found)return null;
     const focusX=ashore.on?ashore.x:cam.x, focusZ=ashore.on?ashore.z:cam.z;
     if(Number.isInteger(found.index)&&found.index>=0){
@@ -6794,14 +6808,14 @@ async function main() {
     }
     return null;
   }
-  function engageActiveMate(){
+  function engageActiveMate({ keepLive = true } = {}){
     if(ashore.on&&mateAshore?.figure?.visible){
-      return engageNpcFromTarget({mate:true,soul:mateAshore.figure.soul??firstMate,doing:mateDoing(mateAshore)});
+      return engageNpcFromTarget({mate:true,soul:mateAshore.figure.soul??firstMate,doing:mateDoing(mateAshore)},{keepLive});
     }
     const dm=syncShipMateFaceId();
     if(dm){
       const crewList=vessels[0]?.crew?.state?.crew??[];
-      return engageNpcFromTarget({deck:dm,deckIndex:crewList.indexOf(dm),soul:firstMate??{id:-1,name:dm.name,role:'First mate',sex:dm.sex==='female'?'f':'m',age:36},doing:'standing watch as first mate'});
+      return engageNpcFromTarget({deck:dm,deckIndex:crewList.indexOf(dm),soul:firstMate??{id:-1,name:dm.name,role:'First mate',sex:dm.sex==='female'?'f':'m',age:36},doing:'standing watch as first mate'},{keepLive});
     }
     return null;
   }
@@ -6827,7 +6841,24 @@ async function main() {
     return null;
   }
   function stepEngagedNpc(){
+    // Keep First Mate live conversation physically anchored seamlessly across deck <-> ashore transitions!
+    if(liveSession?.kind==='mate'){
+      if(ashore.on&&mateAshore?.figure?.visible&&engagedNpc?.kind!=='mate'){
+        engageActiveMate({keepLive:true});
+      }else if(!ashore.on&&engagedNpc?.kind==='mate'){
+        engageActiveMate({keepLive:true});
+      }
+    }
+    // If the captain casts off and sails beyond port contact while talking to a shore-only townsperson, close politely.
+    if(liveSession?.kind==='npc'&&!liveSession.isCrewOrMate&&!hasLivePortContact()){
+      const who=liveSession.speakerName||'them';
+      liveChatDock?.appendTurn?.({role:'system',text:`Sailed out of earshot of ${who}.`,final:true});
+      endLiveConversation();
+      return;
+    }
     if(!engagedNpc)return;
+    const liveWithEngaged=Boolean(liveSession&&(liveSession.kind==='mate'?(engagedNpc.kind==='mate'||(engagedNpc.kind==='deck'&&engagedNpc.actor?.role==='Mate')):(engagedNpc.soul?.id!=null&&liveSession.soulId===engagedNpc.soul.id)));
+    const inOverlayScreen=Boolean(portPanel||chartDrawer?.isOpen);
     const focusX=ashore.on?ashore.x:cam.x, focusZ=ashore.on?ashore.z:cam.z;
     if(engagedNpc.kind==='town'){
       const streets=folkSeen();
@@ -6842,13 +6873,19 @@ async function main() {
       }
       // Measure distance against the citizen's FROZEN standing position (NEVER the unfrozen CPU
       // folkWalker schedule, which would otherwise walk >20 m away mid-conversation and kick them loose!).
-      if(ashore.on&&engagedNpc.frozenLocalPos){
+      if(ashore.on&&engagedNpc.frozenLocalPos&&!inOverlayScreen){
         const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
         const dx=(engagedNpc.frozenLocalPos[0]+wo.x)-ashore.x;
         const dz=(engagedNpc.frozenLocalPos[2]+wo.z)-ashore.z;
-        if(Math.hypot(dx,dz)>22){
+        const dist=Math.hypot(dx,dz);
+        if(!liveWithEngaged&&dist>22){
           folkCard.hide();
-          releaseEngagedNpc();
+          releaseEngagedNpc({keepLive:true});
+          return;
+        }
+        if(liveWithEngaged&&dist>45){
+          // Let the street walker resume their errands while keeping the running live dialogue open in port.
+          releaseEngagedNpc({keepLive:true});
           return;
         }
       }
@@ -6857,7 +6894,11 @@ async function main() {
     }
     if(engagedNpc.kind==='watch'&&engagedNpc.actor){
       const p=engagedNpc.actor.position;
-      if(ashore.on&&Math.hypot(p[0]-ashore.x,p[2]-ashore.z)>20){folkCard.hide();releaseEngagedNpc();return;}
+      if(ashore.on&&!inOverlayScreen){
+        const dist=Math.hypot(p[0]-ashore.x,p[2]-ashore.z);
+        if(!liveWithEngaged&&dist>20){folkCard.hide();releaseEngagedNpc({keepLive:true});return;}
+        if(liveWithEngaged&&dist>45){releaseEngagedNpc({keepLive:true});return;}
+      }
       engagedNpc.actor.engageYaw=Math.atan2(focusX-p[0],focusZ-p[2]);
       engagedNpc.actor.faceSpeaking=true;
       return;
@@ -6891,7 +6932,11 @@ async function main() {
   const folkCard=createFolkCard({
     person:folkCardOf,
     whereabouts:folkWhereabouts,
-    onClose:()=>{folkLiveUi=null;releaseEngagedNpc();},
+    onClose:()=>{
+      folkLiveUi=null;
+      // Closing the bio card NEVER disconnects an active live chat — it keeps running in #live-chat-dock!
+      if(!liveSession)releaseEngagedNpc({keepLive:true});
+    },
     extra:(soul,el,card,_raw,options)=>{
       storyteller?.card(soul,el);
       if(!soul)return;
@@ -6909,110 +6954,62 @@ async function main() {
         if(anchor&&anchor.parentNode===el)anchor.after(...valid);
         else el.append(...valid);
       };
-      // Grounded real-time Gemini 4 Live voice & text conversation panel for ANY human!
+      // Compact launcher & mirror for the unified non-blocking #live-chat-dock (no duplicate transcript box).
       const liveBox=document.createElement('div');liveBox.className='folk-live-box';
       const liveHead=document.createElement('div');liveHead.className='folk-live-head';
       const liveBtn=document.createElement('button');liveBtn.type='button';liveBtn.textContent='Talk Live';
       const micBtn=document.createElement('button');micBtn.type='button';micBtn.className='folk-live-mic';micBtn.textContent='Mic';micBtn.hidden=true;
+      const endLiveBtn=document.createElement('button');endLiveBtn.type='button';endLiveBtn.textContent='End';endLiveBtn.hidden=true;
       const liveStatus=document.createElement('span');liveStatus.className='folk-live-status';liveStatus.textContent='';
-      const liveLog=document.createElement('div');liveLog.className='folk-live-log';
       const liveForm=document.createElement('form');liveForm.className='folk-live-form';
       const liveInput=document.createElement('input');liveInput.type='text';liveInput.maxLength=280;
       liveInput.placeholder=`Speak to ${String(soul.name||'them').split(' ')[0]}…`;
       const liveSend=document.createElement('button');liveSend.type='submit';liveSend.textContent='Say';
       liveForm.append(liveInput,liveSend);
-      liveHead.append(liveBtn,micBtn,liveStatus);
-      liveBox.append(liveHead,liveLog,liveForm);
-      let curNpcP=null,curUserP=null;
+      liveHead.append(liveBtn,micBtn,endLiveBtn,liveStatus);
+      liveBox.append(liveHead,liveForm);
+      const isSameSpeaker=()=>Boolean(liveSession&&(isMyMate?liveSession.kind==='mate':liveSession.soulId===soul.id));
       const uiHooks={
         soulId:soul.id,
         setState(st){
           if(!liveBox.isConnected)return;
-          const isMine=liveSessionScope==='folk-card';
-          const conn=isMine&&st.state==='connecting';
-          const on=isMine&&st.state==='connected';
-          liveBtn.textContent=conn?'Connecting…':(on?'End Live':'Talk Live');
+          const mine=isSameSpeaker();
+          const conn=mine&&st.state==='connecting';
+          const on=mine&&st.state==='connected';
+          liveBtn.textContent=conn?'Connecting…':(on?'Focus Live Chat':'Talk Live');
           liveBtn.classList.toggle('folk-live-on',conn||on);
           liveBtn.disabled=conn;
           micBtn.hidden=!on;
           micBtn.textContent=st.micActive?'Listening…':'Mic';
           micBtn.classList.toggle('listening',Boolean(on&&st.micActive));
-          if(on&&st.profile){
-            liveStatus.textContent=`${st.profile.voice} · ${st.profile.tongue}${st.micActive?' · Mic live':(st.speaking?' · Speaking':' · Ready')}`;
+          endLiveBtn.hidden=!(on||conn);
+          if(on){
+            liveStatus.textContent='Running in chat dock (stays open across screens)';
           }else if(conn){
             liveStatus.textContent='Opening Gemini 4 Live…';
-          }else if(st.state==='error'&&st.error){
+          }else if(mine&&st.state==='error'&&st.error){
             liveStatus.textContent=st.error;
-          }else if(!on){
+          }else{
             liveStatus.textContent='';
           }
         },
-        appendTranscript(ev){
-          if(!liveBox.isConnected||!ev?.text)return;
-          if(ev.role==='system'){
-            const p=document.createElement('p');p.className='live-sys';p.textContent=ev.text;
-            liveLog.append(p);liveLog.scrollTop=liveLog.scrollHeight;return;
-          }
-          if(ev.role==='user'){
-            curNpcP=null;
-            if(!curUserP){curUserP=document.createElement('p');curUserP.className='live-user';liveLog.append(curUserP);}
-            curUserP.textContent=`You: “${ev.text}”`;
-            if(ev.final)curUserP=null;
-          }else{
-            curUserP=null;
-            if(!curNpcP){curNpcP=document.createElement('p');curNpcP.className='live-npc';liveLog.append(curNpcP);}
-            curNpcP.textContent=`${ev.who||soul.name}: “${ev.text}”`;
-            if(ev.final)curNpcP=null;
-          }
-          liveLog.scrollTop=liveLog.scrollHeight;
-        },
       };
       folkLiveUi=uiHooks;
-      const startFolkLive=async(initialText='')=>{
-        if(!firstMate&&hasLivePortContact())await refreshMateLeadsCache();
-        const knows=mateKnows();
-        const spkId=engagedNpc?.speakerIdentity??(isMyMate||options?.deckActor?.role==='Mate'?CREW_FACE_SPEAKER_MATE_ID:resolveSpeakerIdentityForSoul(soul.id));
-        const character={
-          id:soul.id,name:soul.name,sex:soul.sex,age:soul.age,
-          role:soul.role||(isDeckPerson?'sailor':'citizen'),
-          port:knows.town?.name??terrain?.port?.name??'Lisboa',
-          people:portFolkCulture(terrain?.port),
-          skills:card?.skills??[],
-          about:{nature:card?.nature??'',learning:card?.learning??''},
-        };
-        const casNow=boat.damage?.crewCasualties;
-        const needHands=Boolean(isBoardSoul&&!isMyMate&&isAdult&&casNow&&((casNow.killed??0)+(casNow.wounded??0))>0&&careerPort);
-        const authority=classifyNpcVoiceAuthority({
-          role:character.role,
-          isFirstMate:isMyMate,
-          isCrew:Boolean(isDeckPerson&&!isMyMate),
-          canRecruitMate,
-          canRecruitDeckhand:needHands,
-          hasLivePort:hasLivePortContact(),
-          isAshore:Boolean(ashore.on),
-        });
-        liveSessionScope='folk-card';
-        const tools=buildNpcLiveTools({authority});
-        const res=await geminiLive.connect({
-          speakerIdentity:spkId,
-          character,
-          card,
-          doing:options?.doing??engagedNpc?.doing??'',
-          worldContext:{...knows,recentlyAngered:isNpcRecentlyAngered(soul?.id)},
-          authority,
-          tools,
-          onTool:(name,args)=>handleLiveTool(name,args,{soul,authority,canRecruitMate,isCrewOrMate:Boolean(isDeckPerson||isMyMate)}),
-          greetingText:initialText||`The captain has just walked up to speak with you. Greet the captain briefly in character.`,
-        });
-        if(!res?.ok){liveSessionScope=null;}
-        return res;
+      uiHooks.setState({state:geminiLive.state,micActive:geminiLive.micActive,speaking:false});
+      const startFolkLive=async(initialText='', { withMic = true } = {})=>{
+        if(isMyMate)return startMateLive({withMic,greetingText:initialText,expand:true});
+        const target=options?.target??(lastFolkCardTarget?.soul?.id===soul.id?lastFolkCardTarget:null)??{soul,doing:options?.doing??'',deck:options?.deckActor??null};
+        return startNpcLive(target,{card,withMic,greetingText:initialText,expand:true});
       };
       liveBtn.onclick=async()=>{
-        if(liveSessionScope==='folk-card'&&geminiLive.active){
-          geminiLive.disconnect();liveSessionScope=null;return;
+        if(isSameSpeaker()&&geminiLive.active){
+          liveChatDock?.focusInput?.();
+          return;
         }
-        const res=await startFolkLive();
-        if(res?.ok)await geminiLive.startMic();
+        await startFolkLive('',{withMic:true});
+      };
+      endLiveBtn.onclick=()=>{
+        if(isSameSpeaker())endLiveConversation();
       };
       micBtn.onclick=async()=>{
         if(geminiLive.micActive)geminiLive.stopMic();
@@ -7022,10 +7019,11 @@ async function main() {
         ev.preventDefault();
         const msg=liveInput.value.trim();if(!msg)return;
         liveInput.value='';
-        if(liveSessionScope==='folk-card'&&geminiLive.state==='connected'){
+        if(isSameSpeaker()&&geminiLive.state==='connected'){
+          liveChatDock?.expand?.();
           geminiLive.sendText(msg);
         }else{
-          await startFolkLive(msg);
+          await startFolkLive(msg,{withMic:false});
         }
       });
 
@@ -7090,9 +7088,13 @@ async function main() {
         if(!geminiLive.active)speakStoryLine({kind:'say',person:isDeckPerson&&options?.deckActor?.role==='Mate'?null:soul.id,who:soul.name,text:plain,speakerIdentityOverride:engagedNpc?.speakerIdentity});
       };
       actions.append(newsBtn);
-      // Explicit dismissal button so the captain can also send the citizen back to their way in one click.
+      // Explicit dismissal button so the captain can also end live chat and send the citizen back to their way in one click.
       const dismissBtn=document.createElement('button');dismissBtn.type='button';dismissBtn.textContent='Farewell / Dismiss';
-      dismissBtn.onclick=()=>{folkCard.hide();};
+      dismissBtn.onclick=()=>{
+        if(isSameSpeaker())endLiveConversation();
+        folkCard.hide();
+        if(!liveSession)releaseEngagedNpc({keepLive:true});
+      };
       actions.append(dismissBtn);
       // Offer to hire a lost hand directly off the street when shorthanded!
       const cas=boat.damage?.crewCasualties;
@@ -7131,7 +7133,8 @@ async function main() {
     if(found){
       storyAsked={id:found.soul.id,name:found.soul.name};
       buildingCard.hide();
-      engageNpcFromTarget(found);
+      lastFolkCardTarget=found;
+      if(!liveSession)engageNpcFromTarget(found,{keepLive:true});
       if(document.body.classList.contains('diegetic-mode') && typeof startDiegeticLiveWithTarget==='function'){
         startDiegeticLiveWithTarget(found);
         return;
@@ -7139,9 +7142,9 @@ async function main() {
       if(found.deck){
         const isMate=found.deck.role==='Mate'&&Boolean(firstMate);
         const localSpeech=isMate?null:`${found.soul.name}, ${found.soul.role.toLowerCase()} aboard ${voyageCtl?.voyage?.shipName||'your vessel'}. Standing ready for your word, captain.`;
-        folkCard.show(found.soul,found.doing,{deckActor:found.deck,doing:found.doing,localSpeech});
+        folkCard.show(found.soul,found.doing,{deckActor:found.deck,doing:found.doing,localSpeech,target:found});
       }else{
-        folkCard.show(found.soul,found.doing,{doing:found.doing});
+        folkCard.show(found.soul,found.doing,{doing:found.doing,target:found});
       }
       return;
     }
@@ -7457,7 +7460,31 @@ async function main() {
     return goodsList.find(g=>g.id?.toLowerCase()===q||g.name?.toLowerCase()===q)
       ??goodsList.find(g=>g.name?.toLowerCase().includes(q)||q.includes(g.id?.toLowerCase()||'___'));
   }
-  async function handleLiveTool(name,args,{soul=null,authority=null,canRecruitMate=false,isCrewOrMate=false}={}){
+  const LIVE_TOOL_SYNC_NAMES=new Set([
+    'cast_off_or_dock','set_sail_trim','steer_helm','navigate_to_place','set_time_warp',
+    'gunnery_order','ship_maintenance','trade_cargo','buy_provisions','shipyard_service',
+    'tavern_service','manage_charters','sign_on_as_first_mate','sign_on_as_deckhand',
+  ]);
+  function syncScreensAfterLiveTool(name, result){
+    if(!result?.ok||!LIVE_TOOL_SYNC_NAMES.has(name))return;
+    portPanel?.refresh?.();
+    chartDrawer?.refresh?.();
+    updatePortCallRef?.();
+    updateCrewUI?.();
+    const noteText=result.message
+      ||(name==='trade_cargo'&&result.action==='buy'?`Bought ${result.tonnes}t ${result.good} (${result.cost} coin).`:'')
+      ||(name==='trade_cargo'&&result.action==='sell'?(result.sold?`Sold ${result.sold.join(', ')}.`:`Sold ${result.tonnes}t ${result.good} (+${result.income} coin).`):'')
+      ||(name==='manage_charters'&&result.title?`Charter updated: ${result.title}.`:'');
+    if(noteText&&liveChatDock?.active){
+      liveChatDock.appendTurn({role:'system',text:`✓ ${noteText}`,final:true});
+    }
+  }
+  async function handleLiveTool(name,args,ctx={}){
+    const result=await handleLiveToolInner(name,args,ctx);
+    syncScreensAfterLiveTool(name,result);
+    return result;
+  }
+  async function handleLiveToolInner(name,args,{soul=null,authority=null,canRecruitMate=false,isCrewOrMate=false}={}){
     const auth=authority??classifyNpcVoiceAuthority({role:soul?.role,isFirstMate:Boolean(firstMate&&soul?.id===firstMate.id),isCrew:Boolean(isCrewOrMate&&(!firstMate||soul?.id!==firstMate.id)),canRecruitMate,hasLivePort:hasLivePortContact(),isAshore:Boolean(ashore.on)});
     if(name==='get_world_status'){
       const k=mateKnows();
@@ -7663,8 +7690,12 @@ async function main() {
       if(vw==='minimal_hud'){setDiegeticMode?.(true);return {ok:true,view:vw,message:'Buttons and HUD hidden for clean voice-first immersion.'};}
       if(vw==='full_hud'){setDiegeticMode?.(false);return {ok:true,view:vw,message:'HUD controls restored.'};}
       if(vw==='toggle_hud'){const on=setDiegeticMode?.(!document.body.classList.contains('diegetic-mode'));return {ok:true,minimal:on};}
-      if(vw==='chart'&&auth.canNavigate){if(want)chartDrawer?.open?.();else chartDrawer?.close?.();return {ok:true,view:'chart',open:want};}
-      if(vw==='port_panel'&&auth.canNavigate&&openPortCallPanelRef){if(want)openPortCallPanelRef();return {ok:true,view:'port_panel',open:want};}
+      if(vw==='chart'&&(auth.canNavigate||!want)){if(want)chartDrawer?.open?.();else chartDrawer?.close?.();return {ok:true,view:'chart',open:want};}
+      if(vw==='port_panel'&&(auth.canNavigate||auth.canTrade||auth.canShipyard||auth.canTavern||auth.canCharters||!want)){
+        if(want)openPortCallPanelRef?.();
+        else portPanel?.close?.();
+        return {ok:true,view:'port_panel',open:want};
+      }
       if(vw==='spyglass'&&(auth.canNavigate||auth.canLookout)){setSpyglassActive(want);return {ok:true,view:'spyglass',open:want};}
       if(vw==='crows_nest'&&(auth.canNavigate||auth.canLookout)){setBoatViewStation(boat,'crows-nest');setCameraMode('boat');return {ok:true,view:'crows_nest'};}
       if(vw==='deck'&&(auth.canNavigate||auth.canLookout)){if(ashore.on)toggleShoreWalkRef?.();setBoatViewStation(boat,'deck');setCameraMode('boat');return {ok:true,view:'deck'};}
@@ -7822,10 +7853,8 @@ async function main() {
         });
       }
       const finishLeave=({reason:why,farewellNote:note})=>{
-        liveSessionScope=null;
-        diegeticVoiceBar.hidden=true;
+        endLiveConversation({silentDisconnect:true});
         if(folkCard?.open)folkCard.hide();
-        else releaseEngagedNpc({keepLive:true});
         if(why==='angered'){
           voyageCtl?.showToast?.(`${whoName} broke off the conversation and walked away in anger.`,5);
         }else if(why==='pressed_for_time'){
@@ -7841,106 +7870,114 @@ async function main() {
     }
     return {ok:false,error:'Action unavailable for your role in this context.'};
   }
-  const dvbWho=diegeticVoiceBar.querySelector('.dvb-who');
-  const dvbLine=diegeticVoiceBar.querySelector('.dvb-line');
-  const dvbMic=diegeticVoiceBar.querySelector('.dvb-mic');
-  const dvbEnd=diegeticVoiceBar.querySelector('.dvb-end');
-  const dvbForm=diegeticVoiceBar.querySelector('.dvb-form');
-  const dvbInput=diegeticVoiceBar.querySelector('.dvb-form input');
-  dvbMic.onclick=async()=>{if(geminiLive.micActive)geminiLive.stopMic();else await geminiLive.startMic();};
-  dvbEnd.onclick=()=>{geminiLive.disconnect();liveSessionScope=null;diegeticVoiceBar.hidden=true;releaseEngagedNpc({keepLive:true});};
-  dvbForm.addEventListener('submit',async ev=>{
-    ev.preventDefault();
-    const txt=dvbInput.value.trim();if(!txt)return;
-    dvbInput.value='';
+  function endLiveConversation({ silentDisconnect = false } = {}){
+    const hadSession=Boolean(liveSession);
+    liveSession=null;
+    if(!silentDisconnect&&geminiLive?.active){
+      geminiLive.disconnect({endedBy:'manual'});
+    }
+    liveChatDock?.closeSession?.({clearHistory:true});
+    storyteller?.setLiveState?.({active:false,connecting:false,micActive:false,label:''});
+    folkLiveUi?.setState?.({state:'idle',micActive:false,speaking:false});
+    if(hadSession||engagedNpc)releaseEngagedNpc({keepLive:true});
+  }
+  liveDockActions.toggleMic=async()=>{
+    if(geminiLive.state==='connected'){
+      if(geminiLive.micActive)geminiLive.stopMic();
+      else await geminiLive.startMic();
+    }else if(liveSession?.resumeFn){
+      await liveSession.resumeFn('',{withMic:true});
+    }
+  };
+  liveDockActions.sendText=async(txt)=>{
     if(geminiLive.state==='connected'){
       geminiLive.sendText(txt);
-    }else if(lastDiegeticTarget&&engagedNpc){
-      await startDiegeticLiveWithTarget(lastDiegeticTarget,{withMic:false,greetingText:txt});
+    }else if(liveSession?.resumeFn){
+      await liveSession.resumeFn(txt,{withMic:false});
     }
-  });
+  };
+  liveDockActions.end=()=>endLiveConversation();
   const geminiLive=createGeminiLiveController({
     tokenEndpoint:'./api/live-token',
     facialSpeech,
     onState:st=>{
-      if(liveSessionScope==='folk-card'){
-        folkLiveUi?.setState?.(st);
-        storyteller?.setLiveState?.({active:false,connecting:false,micActive:false});
-        diegeticVoiceBar.hidden=true;
-      }else if(liveSessionScope==='diegetic'){
-        const on=st.state==='connected',conn=st.state==='connecting';
-        diegeticVoiceBar.hidden=!(on||conn);
-        const whoName=st.character?.name||engagedNpc?.soul?.name||'Speaker';
-        const roleTag=st.character?.role?` · ${st.character.role}`:'';
-        dvbWho.textContent=`${whoName}${roleTag}${conn?' · Connecting…':(st.micActive?' · Listening':(st.speaking?' · Speaking':' · Ready'))}`;
-        dvbMic.textContent=st.micActive?'Listening…':'Mic';
-        dvbMic.classList.toggle('dvb-mic-on',Boolean(on&&st.micActive));
-        dvbMic.hidden=!on;
-      }else if(liveSessionScope==='mate-bar'){
-        const on=st.state==='connected',conn=st.state==='connecting';
+      const on=st.state==='connected', conn=st.state==='connecting';
+      if(liveSession){
+        const whoName=st.character?.name||liveSession.speakerName||engagedNpc?.soul?.name||'Speaker';
+        const roleTag=st.character?.role||liveSession.role||'';
+        const voiceLbl=st.profile?`${st.profile.voice} · ${st.profile.tongue}`:undefined;
+        const note=conn?'Connecting Gemini 4 Live…':(st.state==='error'?(st.error||'Live voice error'):'');
+        liveChatDock?.setConnectionState?.({
+          state:st.state==='idle'?'paused':st.state,
+          micActive:Boolean(on&&st.micActive),
+          speaking:Boolean(on&&st.speaking),
+          speakerName:whoName,
+          role:roleTag,
+          voiceLabel:voiceLbl,
+          statusNote:note,
+        });
+      }
+      if(liveSession?.kind==='mate'){
         const label=conn?'Connecting Gemini 4 Live…':(on&&st.profile?`${st.profile.voice} · ${st.profile.tongue} · Live${st.micActive?' (Mic)':''}`:(st.state==='error'?(st.error||'Live error'):''));
         storyteller?.setLiveState?.({active:on,connecting:conn,micActive:st.micActive,label});
-        diegeticVoiceBar.hidden=true;
       }else{
-        folkLiveUi?.setState?.(st);
         storyteller?.setLiveState?.({active:false,connecting:false,micActive:false,label:''});
-        diegeticVoiceBar.hidden=true;
       }
-      if(st.state==='idle'){
+      folkLiveUi?.setState?.(st);
+      if(st.state==='idle'&&liveSession){
         const explicitEnd=st.endedBy==='manual'||st.endedBy==='dismissed'||st.endedBy==='angered'||st.endedBy==='pressed_for_time';
-        if(liveSessionScope==='mate-bar'){
-          liveSessionScope=null;
-          if(explicitEnd)releaseEngagedNpc({keepLive:true});
-        }else if(liveSessionScope==='diegetic'){
-          if(explicitEnd){
-            liveSessionScope=null;
-            diegeticVoiceBar.hidden=true;
-            releaseEngagedNpc({keepLive:true});
-          }else if(engagedNpc){
-            // Transient network/timeout drop: keep the NPC standing attentively in front of the captain!
-            liveSessionScope=null;
-            diegeticVoiceBar.hidden=false;
-            const whoName=engagedNpc?.soul?.name||'Speaker';
-            dvbWho.textContent=`${whoName} · Listening paused`;
-            dvbLine.textContent=st.reason||'Connection paused — press C or type to keep speaking, or click End to dismiss.';
-            dvbMic.hidden=true;
-          }else{
-            liveSessionScope=null;
-            diegeticVoiceBar.hidden=true;
-          }
-        }else if(liveSessionScope==='folk-card'){
-          liveSessionScope=null;
-          if(!explicitEnd&&st.reason){
-            folkLiveUi?.appendTranscript?.({role:'system',text:`${st.reason} Click Talk Live or type below to continue.`,final:true});
-          }
+        if(explicitEnd){
+          endLiveConversation({silentDisconnect:true});
+        }else{
+          // Transient network/timeout drop: keep the conversation alive and resumable in the dock!
+          const note=st.reason||'Connection paused — type below or click Mic to continue, or × to end.';
+          liveChatDock?.setConnectionState?.({state:'paused',micActive:false,speaking:false,statusNote:note});
+          liveChatDock?.appendTurn?.({role:'system',text:note,final:true});
         }
       }
     },
     onTranscript:ev=>{
-      if(liveSessionScope==='folk-card')folkLiveUi?.appendTranscript?.(ev);
-      else if(liveSessionScope==='mate-bar')storyteller?.showLiveTurn?.(ev);
-      else if(liveSessionScope==='diegetic'&&ev?.text){
-        dvbLine.textContent=ev.role==='user'?`You: “${ev.text}”`:ev.role==='system'?ev.text:`${ev.who||'Speaker'}: “${ev.text}”`;
-      }
+      if(!ev?.text)return;
+      if(liveChatDock?.active)liveChatDock.appendTurn(ev);
+      if(liveSession?.kind==='mate')storyteller?.showLiveTurn?.(ev);
     },
     onError:msg=>{
-      if(liveSessionScope==='folk-card')folkLiveUi?.appendTranscript?.({role:'system',text:msg,final:true});
-      else if(liveSessionScope==='diegetic'&&msg)dvbLine.textContent=msg;
-      else if(msg)voyageCtl?.showToast?.(`Live voice: ${msg}`,5);
+      if(!msg)return;
+      if(liveChatDock?.active){
+        liveChatDock.setConnectionState({state:'error',micActive:false,speaking:false,statusNote:msg});
+        liveChatDock.appendTurn({role:'system',text:msg,final:true});
+      }else{
+        voyageCtl?.showToast?.(`Live voice: ${msg}`,5);
+      }
     },
   });
-  async function startMateLive({ withMic = true, greetingText = '', diegetic = false } = {}){
+  async function startMateLive({ withMic = true, greetingText = '', expand = false } = {}){
     if(!firstMate){
       voyageCtl?.showToast?.('You have no First Mate yet — go ashore and speak with townsfolk to recruit one.',6);
       return {ok:false,error:'No First Mate recruited yet'};
     }
     const knows=mateKnows();
     syncShipMateFaceId();
-    engageActiveMate();
+    engageActiveMate({keepLive:true});
+    const sameSpeaker=liveSession?.kind==='mate'&&liveSession.soulId===firstMate.id;
     const character={id:firstMate.id,name:firstMate.name,sex:firstMate.sex,age:firstMate.age,role:firstMate.role||'first mate',port:firstMate.port,people:firstMate.people,skills:firstMate.skills,about:firstMate.about};
     const authority=classifyNpcVoiceAuthority({role:'first mate',isFirstMate:true,hasLivePort:hasLivePortContact(),isAshore:Boolean(ashore.on)});
-    liveSessionScope=diegetic?'diegetic':'mate-bar';
-    if(diegetic){dvbLine.textContent='';diegeticVoiceBar.hidden=false;}
+    liveSession={
+      kind:'mate',
+      soulId:firstMate.id,
+      speakerName:firstMate.name,
+      role:firstMate.role||'First Mate',
+      isCrewOrMate:true,
+      target:null,
+      resumeFn:(txt,opts)=>startMateLive({withMic:Boolean(opts?.withMic),greetingText:txt||'The captain continues speaking with you.'}),
+    };
+    liveChatDock?.openSession?.({
+      speakerName:firstMate.name,
+      role:firstMate.role||'First Mate',
+      clearHistory:!sameSpeaker,
+      expand,
+    });
+    liveChatDock?.setConnectionState?.({state:'connecting',micActive:false,speaking:false,statusNote:'Opening Gemini 4 Live…'});
     const tools=buildNpcLiveTools({authority});
     const res=await geminiLive.connect({
       speakerIdentity:CREW_FACE_SPEAKER_MATE_ID,
@@ -7952,22 +7989,21 @@ async function main() {
       onTool:(name,args)=>handleLiveTool(name,args,{soul:firstMate,authority,canRecruitMate:false,isCrewOrMate:true}),
       greetingText:greetingText||'The captain has turned to speak with you. Give a brief, lively greeting and await orders.',
     });
-    if(!res?.ok){liveSessionScope=null;diegeticVoiceBar.hidden=true;return res;}
+    if(!res?.ok)return res;
     if(withMic)await geminiLive.startMic();
     return res;
   }
-  startDiegeticLiveWithTarget=async(found,{withMic=true,greetingText=''}={})=>{
+  async function startNpcLive(found,{card:knownCard=null,withMic=true,greetingText='',expand=false}={}){
     if(!found?.soul)return {ok:false,error:'No person selected'};
     if(!firstMate&&hasLivePortContact())await refreshMateLeadsCache();
-    engageNpcFromTarget(found);
-    lastDiegeticTarget=found;
     const soul=found.soul;
     const isBoardSoul=Number.isFinite(soul.id)&&soul.id>=0;
     const isMyMate=Boolean(firstMate&&isBoardSoul&&firstMate.id===soul.id);
+    if(isMyMate)return startMateLive({withMic,greetingText,expand});
+    engageNpcFromTarget(found,{keepLive:true});
     const isDeckPerson=Boolean(found.deck);
-    if(isMyMate)return startMateLive({withMic,greetingText,diegetic:true});
-    let card=null;
-    if(isBoardSoul&&boardLife?.state==='alive'){
+    let card=knownCard;
+    if(!card&&isBoardSoul&&boardLife?.state==='alive'){
       try{const ans=await folkCardOf(soul.id);if(ans?.card)card=folkCardFacts(ans.card);}catch{/* ignore */}
     }
     const knows=mateKnows();
@@ -7992,9 +8028,23 @@ async function main() {
       hasLivePort:hasLivePortContact(),
       isAshore:Boolean(ashore.on),
     });
-    liveSessionScope='diegetic';
-    dvbLine.textContent='';
-    diegeticVoiceBar.hidden=false;
+    const sameSpeaker=liveSession?.kind==='npc'&&liveSession.soulId===soul.id;
+    liveSession={
+      kind:'npc',
+      soulId:soul.id,
+      speakerName:soul.name,
+      role:character.role,
+      isCrewOrMate:Boolean(isDeckPerson),
+      target:found,
+      resumeFn:(txt,opts)=>startNpcLive(found,{card,withMic:Boolean(opts?.withMic),greetingText:txt||'The captain continues speaking with you.'}),
+    };
+    liveChatDock?.openSession?.({
+      speakerName:soul.name,
+      role:character.role,
+      clearHistory:!sameSpeaker,
+      expand,
+    });
+    liveChatDock?.setConnectionState?.({state:'connecting',micActive:false,speaking:false,statusNote:'Opening Gemini 4 Live…'});
     const tools=buildNpcLiveTools({authority});
     const res=await geminiLive.connect({
       speakerIdentity:engagedNpc?.speakerIdentity??resolveSpeakerIdentityForSoul(soul.id),
@@ -8007,9 +8057,17 @@ async function main() {
       onTool:(name,args)=>handleLiveTool(name,args,{soul,authority,canRecruitMate,isCrewOrMate:Boolean(isDeckPerson)}),
       greetingText:greetingText||'The captain has just stepped up to speak with you. Greet them briefly in character.',
     });
-    if(!res?.ok){liveSessionScope=null;diegeticVoiceBar.hidden=true;return res;}
+    if(!res?.ok)return res;
     if(withMic)await geminiLive.startMic();
     return res;
+  }
+  startDiegeticLiveWithTarget=(found,opts={})=>startNpcLive(found,{...opts,expand:false});
+  openMateLiveFromScreenRef=async()=>{
+    if(liveSession&&liveChatDock?.active){
+      liveChatDock.focusInput();
+      return;
+    }
+    await startMateLive({withMic:true,expand:true});
   };
   converseLiveNearest=async()=>{
     if(geminiLive.active){
@@ -8017,8 +8075,8 @@ async function main() {
       else await geminiLive.startMic();
       return;
     }
-    if(engagedNpc&&lastDiegeticTarget){
-      await startDiegeticLiveWithTarget(lastDiegeticTarget,{withMic:true,greetingText:'The captain continues speaking with you.'});
+    if(liveSession?.resumeFn){
+      await liveSession.resumeFn('',{withMic:true});
       return;
     }
     // Look for a person directly near the centre of view first (works both aboard deck & ashore)
@@ -8026,32 +8084,33 @@ async function main() {
     const centerHit=folkUnder(rect.left+rect.width*0.5,rect.top+rect.height*0.48);
     if(centerHit){
       storyAsked={id:centerHit.soul.id,name:centerHit.soul.name};
-      await startDiegeticLiveWithTarget(centerHit,{withMic:true});
+      await startNpcLive(centerHit,{withMic:true});
       return;
     }
     if(firstMate){
-      await startMateLive({withMic:true,diegetic:document.body.classList.contains('diegetic-mode')});
+      await startMateLive({withMic:true});
       return;
     }
     voyageCtl?.showToast?.('No First Mate aboard yet — face a crew hand or walk ashore and look at any townsperson, then press C or click to talk.',6);
   };
   async function toggleMateLive(){
-    if(liveSessionScope==='mate-bar'&&geminiLive.active){
-      geminiLive.disconnect();
-      liveSessionScope=null;
-      releaseEngagedNpc({keepLive:true});
+    if(liveSession?.kind==='mate'&&geminiLive.active){
+      endLiveConversation();
       return;
     }
-    await startMateLive({withMic:true});
+    await startMateLive({withMic:true,expand:true});
   }
   window.oceanLive={
     handleTool:handleLiveTool,
     converseNearest:converseLiveNearest,
+    endConversation:endLiveConversation,
     refreshLeads:refreshMateLeadsCache,
+    dock:liveChatDock,
     get leads(){return cachedMateLeads;},
     get heardLeads(){return [...heardMateLeads];},
     get firstMate(){return firstMate;},
     get engagedNpc(){return engagedNpc;},
+    get session(){return liveSession?{kind:liveSession.kind,soulId:liveSession.soulId,speakerName:liveSession.speakerName,role:liveSession.role}:null;},
     get active(){return geminiLive.active;},
   };
   function speakStoryLine(line){
@@ -8403,7 +8462,7 @@ async function main() {
     return {text:mateCounsel(id,mateKnows())};
   }
   const frozenIntelForMcp=()=>resolveMateIntel(sessionIntelLedger,{nowDateMs:gameDateMs()});
-  storyteller=createStoryteller({storage:careerBrowserStorage('sessionStorage'),onSay:speakStoryLine,voice:{enabled:()=>facialSpeech.enabled,toggle:()=>{facialSpeech.setEnabled(!facialSpeech.enabled);return facialSpeech.enabled;}},live:{toggle:toggleMateLive,toggleMic:async()=>{if(geminiLive.micActive)geminiLive.stopMic();else await geminiLive.startMic();},sendText:txt=>geminiLive.sendText(txt),isActive:()=>liveSessionScope==='mate-bar'&&geminiLive.state==='connected'},counsel:{visible:()=>Boolean(firstMate),who:()=>({name:firstMate?.name??''}),topics:()=>mateTopics(mateKnows(),8),answer:mateAnswer,reply:q=>mateReply(q,mateKnows())},game:{
+  storyteller=createStoryteller({storage:careerBrowserStorage('sessionStorage'),onSay:speakStoryLine,voice:{enabled:()=>facialSpeech.enabled,toggle:()=>{facialSpeech.setEnabled(!facialSpeech.enabled);return facialSpeech.enabled;}},live:{toggle:toggleMateLive,toggleMic:async()=>{if(geminiLive.micActive)geminiLive.stopMic();else await geminiLive.startMic();},sendText:txt=>geminiLive.sendText(txt),isActive:()=>liveSession?.kind==='mate'&&geminiLive.state==='connected'},counsel:{visible:()=>Boolean(firstMate),who:()=>({name:firstMate?.name??''}),topics:()=>mateTopics(mateKnows(),8),answer:mateAnswer,reply:q=>mateReply(q,mateKnows())},game:{
     situation:storySituation,nearby:storyNearby,person:storyPerson,mateCandidates:storyMateCandidates,mateChoose:storyMateChoose,nameOf:storyName,mate:()=>firstMate,
     world:path=>{
       if(!hasLivePortContact()){
