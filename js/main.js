@@ -1168,7 +1168,13 @@ async function main() {
   if(gunEffects)gunEffects.shot=props.shot;
   if(terrain&&sharedCrew)terrain.setSharedCrew?.(sharedCrew);
   // Deck hands aboard the land's vessels are drawn through the people continuum, with the scene's frame and lights.
-  const peopleOfTheLand=land=>{if(sharedCrew)land?.tradeVessels?.setPeople?.({frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shared:sharedCrew});};
+  // Buffered through setTradePeople because tradeVessels initializes asynchronously after Frame 0.
+  const peopleOfTheLand=land=>{
+    if(!sharedCrew||!land)return;
+    const drawing={frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shared:sharedCrew};
+    if(land.setTradePeople)land.setTradePeople(drawing);
+    else land.tradeVessels?.setPeople?.(drawing);
+  };
   peopleOfTheLand(terrain);
   if(terrain)coastalOcean??=oceanVariant(await ensureCoastalOcean());
   else if(!openOcean)openOcean=oceanVariant(await ensureOpenOcean());

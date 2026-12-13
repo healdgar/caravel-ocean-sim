@@ -7,13 +7,14 @@
 import { FRAME_WGSL, ATMO_CORE_WGSL } from './common.js';
 import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
+import { CLOUD_SHADOW_BINDINGS } from './clouds.js';
 import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './shadows.js';
 import { createNeuralPbrWGSL } from './neural-pbr.js';
 import { BOULDER_CONTINUUM_MATERIAL } from '../boulder-continuum.js';
 
 // Group 0: the land's resources a boulder is shaded by (js/boulder-continuum.js BOULDER_CONTINUUM_BINDINGS of
-// js/terrain.js nearResources, including the shared Neural PBR bank at bindings 22 & 23). Group 1 is unused;
-// the scene's data is group 2.
+// js/terrain.js nearResources, including near+far shadow cascades and the shared Neural PBR bank at bindings 22 & 23).
+// Group 1: live 2D cloud shadow map (CLOUD_SHADOW_BINDINGS); Group 2: the continuum scene's data.
 const boulderContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + SHADOW_FRAME + RAIN_SURFACE_WGSL + /* wgsl */`
 struct BoulderLand { domain:vec4f };
 @group(0) @binding(0) var<uniform> F:Frame;
@@ -29,7 +30,9 @@ struct BoulderLand { domain:vec4f };
 @group(0) @binding(19) var<uniform> landSH:ShadowFrame;
 @group(0) @binding(20) var landSolidShadow:texture_depth_2d;
 @group(0) @binding(21) var landShadowCompare:sampler_comparison;
-` + LAND_CLOTH_SHADOW + SKY_RENDER_FUNCS + createNeuralPbrWGSL({ group: 0, latentBinding: 22, weightBinding: 23 });
+@group(0) @binding(25) var<uniform> landNearSH:ShadowFrame;
+@group(0) @binding(26) var landNearShadow:texture_depth_2d;
+` + LAND_CLOTH_SHADOW + SKY_RENDER_FUNCS + CLOUD_SHADOW_BINDINGS + createNeuralPbrWGSL({ group: 0, latentBinding: 22, weightBinding: 23 });
 
 // Shared procedural lithology, triplanar rock strata, fracture fissure micro-crack AO, and mineral speckle used by
 // both live cluster shading and octahedral G-buffer card baking so near clusters and distant cards match seamlessly.
@@ -257,16 +260,49 @@ fn boulderContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) 
 
 fn boulderContinuumLandShadow(world:vec3f,normal:vec3f)->vec3f {
   if(landSH.origin.w<0.5){return vec3f(1.0);}
-  let facing=select(-1.0,1.0,dot(normal,landSH.sun.xyz)>=0.0);
-  let offset=normal*facing*0.032+landSH.sun.xyz*0.025;
+  let nl=dot(normal,landSH.sun.xyz);
+  let facing=select(-1.0,1.0,nl>=0.0);
+  let sinA=sqrt(max(1.0-nl*nl,0.0));
+  // High-res near shadow cascade (matches terrain near shadows around coastal headlands, trees, and piers)
+  var nearVis=vec3f(1.0);
+  var nearFade=0.0;
+  if(landNearSH.origin.w>0.5){
+    let nTex=max(landNearSH.texel.x,0.025);
+    let nOff=normal*facing*(nTex*0.36+nTex*0.44*sinA)+landNearSH.sun.xyz*(nTex*0.28);
+    let pN=landNearSH.lightView*vec4f(world-landNearSH.origin.xyz+nOff,1.0);
+    let uvN=pN.xy*vec2f(0.5,-0.5)+0.5;
+    let edgeN=min(min(uvN.x,1.0-uvN.x),min(uvN.y,1.0-uvN.y));
+    nearFade=smoothstep(0.0,0.12,edgeN)*step(0.0,pN.z)*step(pN.z,1.0);
+    if(nearFade>0.001){
+      let refN=min(pN.z-max(0.032,nTex*0.75)/max(landNearSH.sun.w,1.0),0.99999);
+      let stepN=0.85/max(vec2f(textureDimensions(landNearShadow)),vec2f(1.0));
+      let atN=clamp(uvN,vec2f(0.0),vec2f(1.0));
+      var nSum=0.0;
+      nSum+=textureSampleCompareLevel(landNearShadow,landShadowCompare,atN+vec2f(-stepN.x,-stepN.y),refN)*0.25;
+      nSum+=textureSampleCompareLevel(landNearShadow,landShadowCompare,atN+vec2f(stepN.x,-stepN.y),refN)*0.25;
+      nSum+=textureSampleCompareLevel(landNearShadow,landShadowCompare,atN+vec2f(-stepN.x,stepN.y),refN)*0.25;
+      nSum+=textureSampleCompareLevel(landNearShadow,landShadowCompare,atN+vec2f(stepN.x,stepN.y),refN)*0.25;
+      nearVis=nSum*landNearClothShadow(atN,refN);
+    }
+  }
+  let tex=max(landSH.texel.x,0.08);
+  let offset=normal*facing*(tex*0.34+tex*0.50*sinA)+landSH.sun.xyz*(tex*0.26);
   let p=landSH.lightView*vec4f(world-landSH.origin.xyz+offset,1.0);
   let uv=p.xy*vec2f(0.5,-0.5)+0.5;
   let edge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
   let fade=smoothstep(0.0,0.06,edge)*step(0.0,p.z)*step(p.z,1.0);
-  let refZ=min(p.z-0.08/max(landSH.sun.w,1.0),0.99999);
+  if(fade<=0.0){return vec3f(1.0);}
+  if(nearFade>=0.999){return mix(vec3f(1.0),nearVis,fade);}
+  let refZ=min(p.z-max(0.08,tex*0.85)/max(landSH.sun.w,1.0),0.99999);
   let at=clamp(uv,vec2f(0.0),vec2f(1.0));
-  let s1=textureSampleCompareLevel(landSolidShadow,landShadowCompare,at,refZ);
-  return mix(vec3f(1.0),s1*landClothShadow(at,refZ),fade);
+  let stepF=0.65/max(vec2f(textureDimensions(landSolidShadow)),vec2f(1.0));
+  var sum=0.0;
+  sum+=textureSampleCompareLevel(landSolidShadow,landShadowCompare,at+vec2f(-stepF.x,-stepF.y),refZ)*0.25;
+  sum+=textureSampleCompareLevel(landSolidShadow,landShadowCompare,at+vec2f(stepF.x,-stepF.y),refZ)*0.25;
+  sum+=textureSampleCompareLevel(landSolidShadow,landShadowCompare,at+vec2f(-stepF.x,stepF.y),refZ)*0.25;
+  sum+=textureSampleCompareLevel(landSolidShadow,landShadowCompare,at+vec2f(stepF.x,stepF.y),refZ)*0.25;
+  let farVis=sum*landClothShadow(at,refZ);
+  return mix(vec3f(1.0),mix(farVis,nearVis,nearFade),fade);
 }
 
 fn boulderContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
@@ -367,10 +403,12 @@ fn boulderContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   albedo=rained.albedo;roughness=rained.roughness;
   let wet=rained.wet;
 
-  // 5. Physically based sun, sky, ground bounce, GGX specular, wet sheen, shadow, lunar, and atmospheric lighting.
-  let shadowed=boulderContinuumLandShadow(world,n);
-  let direct=sunIlluminance()*sunlight.r*solarShadowVisibility(shadowed);
-  let valleyAO=clamp(1.0+sunlight.b*0.44,0.70,1.14);
+  // 5. Physically based sun, sky, cloud shadow, near+far terrain shadow, horizon sky-aperture AO, GGX specular & valley mist.
+  let shadowed=boulderContinuumLandShadow(world,base);
+  let cloudSun=solarShadowVisibility(vec3f(cloudShadowAt(world*0.001,F.sunDir.xyz))).x;
+  let direct=sunIlluminance()*sunlight.r*cloudSun*solarShadowVisibility(shadowed);
+  let valleyAO=clamp(1.0+sunlight.b*0.50,0.68,1.15);
+  let skyHorizonAO=clamp(sunlight.a,0.30,1.0);
   let skyDir=normalize(vec3f(n.x*0.65,max(n.y,0.14),n.z*0.65));
   let skyIrr=textureSampleLevel(envCube,sampC,skyDir,6.0).rgb;
   let hemiMix=clamp(n.y*0.5+0.5,0.0,1.0);
@@ -379,7 +417,7 @@ fn boulderContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let horizonVis=smoothstep(-0.08,0.16,dot(base,sun));
   let diffuse=max(dot(n,sun),0.0)*horizonVis;
   let cavityAO=clamp((1.0-rock.crack*0.32)*npbr.cavityAO,0.35,1.15);
-  let visibility=(0.36+0.34*max(n.y,0.0))*valleyAO*cavityAO;
+  let visibility=(0.36+0.34*max(n.y,0.0))*valleyAO*skyHorizonAO*cavityAO;
   let groundBounce=direct*max(sun.y,0.0)*(1.0-max(n.y,0.0))*0.062*soil*visibility;
   let toEye=normalize(eye-world);
 
@@ -397,10 +435,12 @@ fn boulderContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
     color+=envRefl*fresnel*wet*0.55*(0.55+0.45*visibility);
   }
 
-  color+=lunarSurface(n,toEye,albedo,roughness,vec3f(mix(0.035,0.055,wet)),vec3f(sunlight.g)*lunarShadowVisibility(shadowed));
+  let cloudMoon=lunarShadowVisibility(vec3f(cloudShadowAt(world*0.001,lunarDirection()))).x;
+  color+=lunarSurface(n,toEye,albedo,roughness,vec3f(mix(0.035,0.055,wet)),vec3f(sunlight.g*cloudMoon)*lunarShadowVisibility(shadowed));
   let shifted=world+continuumShift();
   color+=lightningSurface(n,toEye,albedo,roughness)+worldFireSurface(shifted,n,toEye,albedo,roughness);
-  return vec4f(continuumAir(color,shifted),1.0);
+  let valleyConcavity=clamp(-sunlight.b*1.85,0.0,1.0);
+  return vec4f(surfaceAirValleys(color,shifted,valleyConcavity),1.0);
 }
 `;
 

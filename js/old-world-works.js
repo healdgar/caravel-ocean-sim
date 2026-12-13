@@ -508,14 +508,151 @@ const WORKS_STANDARD = worksSpec('Estandarte (the standard of a host)', 1.9, 0.2
   worksBox('standard_staff', [-0.05, -1, -0.05], [0.05, 6, 0.05], 'oak', { partGroup: 'foundation_plinth' }),
   worksBox('standard_cloth', [0.05, 4.5, -0.02], [1.85, 5.8, 0.02], 'stucco'),
 ], 1);
-const WORKS_SCAFFOLD = worksSpec('Andaime (a work in hand: scaffold, stone and timber stacked by it)', 6, 6, 6, 10, [
-  worksBox('scaffold_stack', [-2.9, -0.5, -2.8], [-1.1, 0.9, -1.4], 'limestone', { partGroup: 'foundation_plinth' }),
-  ...[-2.4, 2.4].flatMap((x) => [0.2, 2.6].map((z) => worksPost('scaffold_pole', x, z, -0.8, 6, 0.07, 'timber'))),
-  ...[2, 4].flatMap((y) => [worksBox('scaffold_boards', [-2.6, y, 0.1], [2.6, y + 0.07, 2.7], 'wood'), worksBox('scaffold_ledger', [-2.6, y - 0.12, 0.14], [2.6, y, 0.26], 'timber'), worksBox('scaffold_ledger', [-2.6, y - 0.12, 2.54], [2.6, y, 2.66], 'timber')]),
-  { primitive: 'group', name: 'scaffold_ladder', position: [1.6, 0, -1.2], rotation: [-18, 0, 0], children: [worksBox('ladder_rail', [-0.28, 0, -0.04], [-0.22, 4.4, 0.04], 'oak'), worksBox('ladder_rail', [0.22, 0, -0.04], [0.28, 4.4, 0.04], 'oak'),
-    ...worksEvenly(6, 0.5, 3.9).map((y) => worksBox('ladder_rung', [-0.22, y, -0.03], [0.22, y + 0.05, 0.03], 'oak'))] },
-  worksBox('scaffold_timber', [0.4, 0, -2.9], [2.8, 0.5, -2.1], 'timber'),
+// Two-variant construction works family:
+//   0 (canonical): 2-tier mason's scaffold with properly leaning front ladder (+18 deg onto the y=4 m ledger),
+//      diagonal bracing, guardrails, and an upper outrigger pulley hoist lifting dressed stone.
+//   1 (tall crane): 16th-century wooden construction crane (Guindaste de Obra) with spoked treadwheel windlass,
+//      diagonal oak jib boom, upper & lower block-and-tackle wooden pulley sheaves, taut double hoist ropes,
+//      slung ashlar limestone block, heavy ballasted ground crib, and 3-tier braced scaffold for tall buildings.
+const worksPulleyWheel = (name, x, y, z, radius, thickness, axis = 'z', material = 'dark_wood') => {
+  const half = thickness / 2;
+  const rotA = axis === 'x' ? [0, 0, 90] : [90, 0, 0];
+  const rotB = axis === 'x' ? [0, 0, -90] : [-90, 0, 0];
+  return [
+    { primitive: 'group', name, position: [x, y, z], rotation: rotA, children: [
+      { primitive: 'cylinder', name: `${name}_a`, base: [0, 0, 0], height: half, radius, segments: 12, material },
+    ] },
+    { primitive: 'group', name, position: [x, y, z], rotation: rotB, children: [
+      { primitive: 'cylinder', name: `${name}_b`, base: [0, 0, 0], height: half, radius, segments: 12, material },
+    ] },
+  ];
+};
+const WORKS_SCAFFOLD_LOW = worksSpec('Andaime (a work in hand: braced scaffold, leaning ladder, pulley hoist, stone and timber)', 6, 6, 6, 10, [
+  worksBox('scaffold_stack', [-2.9, -0.7, -2.8], [-1.1, 0.9, -1.4], 'limestone', { partGroup: 'foundation_plinth' }),
+  ...[-2.4, 2.4].flatMap((x) => [0.2, 2.6].map((z) => worksPost('scaffold_pole', x, z, -0.9, 6.0, 0.075, 'timber'))),
+  ...[2, 4].flatMap((y) => [
+    worksBox('scaffold_boards', [-2.6, y, 0.1], [2.6, y + 0.08, 2.7], 'wood'),
+    worksBox('scaffold_ledger', [-2.6, y - 0.14, 0.14], [2.6, y, 0.26], 'timber'),
+    worksBox('scaffold_ledger', [-2.6, y - 0.14, 2.54], [2.6, y, 2.66], 'timber'),
+    ...[-2.4, 0, 2.4].map((x) => worksBox('scaffold_putlog', [x - 0.06, y - 0.14, 0.12], [x + 0.06, y, 2.68], 'timber')),
+  ]),
+  // Upper guardrails & diagonal wind brace
+  worksBox('scaffold_guardrail', [-2.46, 4.86, 0.15], [0.95, 4.98, 0.25], 'timber'),
+  worksPost('scaffold_guard_post', 0.95, 0.2, 4.0, 5.05, 0.055, 'timber'),
+  worksBox('scaffold_guardrail_l', [-2.46, 4.86, 0.15], [-2.34, 4.98, 2.65], 'timber'),
+  worksBox('scaffold_guardrail_r', [2.34, 4.86, 0.15], [2.46, 4.98, 2.65], 'timber'),
+  { primitive: 'group', name: 'scaffold_brace', position: [-2.4, 0.2, 0.2], rotation: [0, 0, -30], children: [
+    worksBox('brace_spar', [-0.05, 0, -0.05], [0.05, 4.4, 0.05], 'timber'),
+  ] },
+  // Ladder leaned FORWARD (+18 deg) so its upper rails rest squarely on the y=4.0 m front deck ledger (z=0.14..0.26)
+  { primitive: 'group', name: 'scaffold_ladder', position: [1.55, -0.2, -1.25], rotation: [18, 0, 0], children: [
+    worksBox('ladder_rail', [-0.28, 0, -0.04], [-0.22, 4.9, 0.04], 'oak'),
+    worksBox('ladder_rail', [0.22, 0, -0.04], [0.28, 4.9, 0.04], 'oak'),
+    ...worksEvenly(9, 0.45, 4.35).map((y) => worksBox('ladder_rung', [-0.24, y, -0.03], [0.24, y + 0.05, 0.03], 'oak')),
+  ] },
+  // Outrigger mason's pulley hoist arm & suspended stone block
+  worksBox('hoist_beam', [-2.48, 5.55, -1.35], [-2.32, 5.73, 0.38], 'oak'),
+  { primitive: 'group', name: 'hoist_knee', position: [-2.4, 4.7, 0.16], rotation: [-45, 0, 0], children: [
+    worksBox('hoist_knee_spar', [-0.06, 0, -0.06], [0.06, 1.25, 0.06], 'oak'),
+  ] },
+  worksBox('hoist_yoke', [-2.5, 5.18, -1.21], [-2.3, 5.6, -1.09], 'iron'),
+  ...worksPulleyWheel('hoist_sheave', -2.4, 5.34, -1.15, 0.17, 0.1, 'x', 'dark_wood'),
+  worksBox('hoist_axle', [-2.52, 5.31, -1.18], [-2.28, 5.37, -1.12], 'iron'),
+  { primitive: 'cylinder', name: 'hoist_rope', base: [-2.4, 1.85, -1.26], height: 3.55, radius: 0.025, segments: 6, material: 'wood' },
+  { primitive: 'cylinder', name: 'hoist_haul_rope', base: [-2.4, 0.85, -1.03], height: 4.55, radius: 0.022, segments: 6, material: 'wood' },
+  worksBox('hoist_hook', [-2.44, 1.82, -1.3], [-2.36, 2.02, -1.22], 'iron'),
+  worksBox('hoist_stone', [-2.68, 1.42, -1.52], [-2.12, 1.88, -1.0], 'limestone'),
+  worksBox('scaffold_timber', [0.4, -0.5, -2.9], [2.8, 0.5, -2.1], 'timber'),
 ], 0.8);
+const WORKS_SCAFFOLD_TALL = worksSpec('Guindaste de obra (16th-century wooden construction crane with pulleys, windlass and 3-tier scaffold)', 7.4, 7.0, 12.2, 10, [
+  // Heavy crossed oak ground sill crib & stone ballast anchoring the crane mast
+  worksBox('crane_sill_x', [-3.1, -0.7, -1.15], [-0.1, 0.24, -0.65], 'oak', { partGroup: 'foundation_plinth' }),
+  worksBox('crane_sill_z', [-1.85, -0.7, -2.4], [-1.35, 0.24, 0.6], 'oak', { partGroup: 'foundation_plinth' }),
+  worksBox('crane_ballast', [-3.2, -0.7, -2.6], [-0.4, 1.05, -1.25], 'limestone', { partGroup: 'foundation_plinth' }),
+  worksBox('scaffold_timber', [0.8, -0.6, -2.8], [3.2, 0.55, -1.9], 'timber'),
+  // 3-tier braced mason's scaffold frame (y = 2, 4, 6 m)
+  ...[-2.8, 0.1, 3.0].flatMap((x) => [0.25, 2.65].map((z) => worksPost('scaffold_pole', x, z, -0.9, 7.4, 0.08, 'timber'))),
+  ...[2, 4, 6].flatMap((y) => [
+    worksBox('scaffold_boards', [-3.0, y, 0.12], [3.2, y + 0.08, 2.78], 'wood'),
+    worksBox('scaffold_ledger', [-3.0, y - 0.14, 0.16], [3.2, y, 0.3], 'timber'),
+    worksBox('scaffold_ledger', [-3.0, y - 0.14, 2.58], [3.2, y, 2.72], 'timber'),
+    ...[-2.8, 0.1, 3.0].map((x) => worksBox('scaffold_putlog', [x - 0.07, y - 0.14, 0.14], [x + 0.07, y, 2.74], 'timber')),
+  ]),
+  worksBox('scaffold_guardrail', [-2.86, 6.9, 0.18], [1.35, 7.02, 0.28], 'timber'),
+  worksPost('scaffold_guard_post', 1.35, 0.25, 6.0, 7.1, 0.055, 'timber'),
+  worksBox('scaffold_guardrail_l', [-2.86, 6.9, 0.18], [-2.74, 7.02, 2.72], 'timber'),
+  worksBox('scaffold_guardrail_r', [2.94, 6.9, 0.18], [3.06, 7.02, 2.72], 'timber'),
+  { primitive: 'group', name: 'scaffold_brace_a', position: [-2.8, 0.2, 0.25], rotation: [0, 0, -28], children: [
+    worksBox('brace_spar_a', [-0.055, 0, -0.055], [0.055, 6.5, 0.055], 'timber'),
+  ] },
+  { primitive: 'group', name: 'scaffold_brace_b', position: [0.1, 0.2, 0.25], rotation: [0, 0, -28], children: [
+    worksBox('brace_spar_b', [-0.055, 0, -0.055], [0.055, 4.4, 0.055], 'timber'),
+  ] },
+  // Lower front ladder leaning forward (+18 deg) onto Deck 2 front ledger, plus upper deck-to-deck ladder
+  { primitive: 'group', name: 'scaffold_ladder_low', position: [1.85, -0.25, -1.2], rotation: [18, 0, 0], children: [
+    worksBox('ladder_rail', [-0.28, 0, -0.04], [-0.22, 4.95, 0.04], 'oak'),
+    worksBox('ladder_rail', [0.22, 0, -0.04], [0.28, 4.95, 0.04], 'oak'),
+    ...worksEvenly(9, 0.45, 4.35).map((y) => worksBox('ladder_rung', [-0.24, y, -0.03], [0.24, y + 0.05, 0.03], 'oak')),
+  ] },
+  { primitive: 'group', name: 'scaffold_ladder_high', position: [2.35, 2.02, 0.45], rotation: [16, 0, 0], children: [
+    worksBox('ladder_rail', [-0.26, 0, -0.04], [-0.2, 4.6, 0.04], 'oak'),
+    worksBox('ladder_rail', [0.2, 0, -0.04], [0.26, 4.6, 0.04], 'oak'),
+    ...worksEvenly(8, 0.45, 4.05).map((y) => worksBox('ladder_rung', [-0.22, y, -0.03], [0.22, y + 0.05, 0.03], 'oak')),
+  ] },
+  // Octagonal oak king-post crane mast, 4 raking struts, and scaffold tie-beam
+  { primitive: 'cylinder', name: 'crane_mast', base: [-1.6, -0.9, -0.9], height: 11.4, radius: 0.24, radiusTop: 0.2, segments: 8, material: 'oak' },
+  worksBox('crane_mast_cap', [-1.84, 10.3, -1.14], [-1.36, 10.56, -0.66], 'iron'),
+  { primitive: 'group', name: 'crane_strut_px', position: [-0.25, 0.15, -0.9], rotation: [0, 0, 24], children: [
+    worksBox('crane_strut_spar', [-0.09, 0, -0.09], [0.09, 3.5, 0.09], 'oak'),
+  ] },
+  { primitive: 'group', name: 'crane_strut_nx', position: [-2.95, 0.15, -0.9], rotation: [0, 0, -24], children: [
+    worksBox('crane_strut_spar', [-0.09, 0, -0.09], [0.09, 3.5, 0.09], 'oak'),
+  ] },
+  { primitive: 'group', name: 'crane_strut_pz', position: [-1.6, 0.15, 0.45], rotation: [-24, 0, 0], children: [
+    worksBox('crane_strut_spar', [-0.09, 0, -0.09], [0.09, 3.5, 0.09], 'oak'),
+  ] },
+  { primitive: 'group', name: 'crane_strut_nz', position: [-1.6, 0.15, -2.25], rotation: [24, 0, 0], children: [
+    worksBox('crane_strut_spar', [-0.09, 0, -0.09], [0.09, 3.5, 0.09], 'oak'),
+  ] },
+  worksBox('crane_scaffold_tie', [-1.72, 5.88, -0.95], [-1.48, 6.08, 0.35], 'oak'),
+  // Windlass drum & spoked wooden treadwheel on the crane mast
+  worksBox('windlass_cheek_l', [-1.76, 2.52, -1.48], [-1.44, 2.78, -0.32], 'oak'),
+  worksBox('windlass_axle', [-2.14, 2.58, -1.42], [-1.12, 2.72, -1.28], 'iron'),
+  ...worksPulleyWheel('windlass_drum', -1.55, 2.65, -1.35, 0.24, 0.72, 'x', 'wood'),
+  ...worksPulleyWheel('crane_treadwheel', -2.02, 2.65, -1.35, 0.94, 0.14, 'x', 'dark_wood'),
+  ...Array.from({ length: 4 }, (_, k) => ({
+    primitive: 'group', name: 'treadwheel_spoke', position: [-2.02, 2.65, -1.35], rotation: [45 * k, 0, 0], children: [
+      worksBox('spoke_bar', [-0.1, -0.96, -0.05], [0.1, 0.96, 0.05], 'oak'),
+    ],
+  })),
+  // Diagonal oak jib boom & horizontal crown tie-beam
+  { primitive: 'group', name: 'crane_jib', position: [-1.6, 7.1, -0.9], rotation: [0, 0, -38], children: [
+    worksBox('crane_jib_spar', [-0.11, 0, -0.11], [0.11, 6.2, 0.11], 'oak'),
+  ] },
+  worksBox('crane_crown_tie', [-1.7, 10.14, -1.0], [0.98, 10.36, -0.8], 'oak'),
+  // Mast crown guide pulley, jib-tip upper pulley block, double tackle ropes, lower block & slung limestone ashlar
+  ...worksPulleyWheel('mast_guide_sheave', -1.36, 10.42, -0.9, 0.16, 0.12, 'z', 'dark_wood'),
+  worksBox('mast_guide_axle', [-1.4, 10.38, -1.04], [-1.32, 10.46, -0.76], 'iron'),
+  { primitive: 'cylinder', name: 'crane_haul_rope', base: [-1.42, 2.6, -1.18], height: 7.82, radius: 0.028, segments: 6, material: 'wood' },
+  { primitive: 'group', name: 'crane_jib_rope', position: [-1.42, 10.42, -0.9], rotation: [0, 0, -72.1], children: [
+    { primitive: 'cylinder', name: 'jib_rope_seg', base: [0, 0, 0], height: 3.66, radius: 0.028, segments: 6, material: 'wood' },
+  ] },
+  worksBox('upper_pulley_strap', [1.99, 11.3, -1.04], [2.11, 11.92, -0.76], 'iron'),
+  worksBox('upper_pulley_cheek_a', [1.92, 11.18, -1.06], [2.18, 11.62, -0.98], 'oak'),
+  worksBox('upper_pulley_cheek_b', [1.92, 11.18, -0.82], [2.18, 11.62, -0.74], 'oak'),
+  ...worksPulleyWheel('upper_pulley_sheave', 2.05, 11.38, -0.9, 0.22, 0.14, 'z', 'dark_wood'),
+  worksBox('upper_pulley_axle', [2.01, 11.34, -1.1], [2.09, 11.42, -0.7], 'iron'),
+  { primitive: 'cylinder', name: 'tackle_rope_l', base: [1.94, 6.75, -0.9], height: 4.68, radius: 0.026, segments: 6, material: 'wood' },
+  { primitive: 'cylinder', name: 'tackle_rope_r', base: [2.16, 6.75, -0.9], height: 4.68, radius: 0.026, segments: 6, material: 'wood' },
+  worksBox('lower_pulley_cheek_a', [1.92, 6.55, -1.04], [2.18, 6.95, -0.97], 'oak'),
+  worksBox('lower_pulley_cheek_b', [1.92, 6.55, -0.83], [2.18, 6.95, -0.76], 'oak'),
+  ...worksPulleyWheel('lower_pulley_sheave', 2.05, 6.75, -0.9, 0.18, 0.12, 'z', 'dark_wood'),
+  worksBox('lower_pulley_axle', [2.01, 6.71, -1.07], [2.09, 6.79, -0.73], 'iron'),
+  worksBox('lower_pulley_hook', [2.0, 6.24, -0.95], [2.1, 6.62, -0.85], 'iron'),
+  worksBox('crane_stone_band', [1.98, 5.48, -1.28], [2.12, 6.32, -0.52], 'iron'),
+  worksBox('crane_hoisted_stone', [1.62, 5.52, -1.25], [2.48, 6.28, -0.55], 'limestone'),
+], 0.9);
+const WORKS_SCAFFOLD = [WORKS_SCAFFOLD_LOW, WORKS_SCAFFOLD_TALL];
 
 // The works in the order their numbers follow the street's: what stands on a footing as a house does, then the
 // slighter things. `key` is each one's name in CITY_TYPE; then its variants (one spec, or a list of them), and which
@@ -528,7 +665,7 @@ const CITY_WORKS_OLD_BUILT = [
 export const CITY_WORKS = Object.freeze([
   ...CITY_WORKS_OLD_BUILT, ...NATIVE_WORKS,
   ['FENCE_RAIL', WORKS_FENCE_RAIL, 1], ['FENCE_POST', WORKS_FENCE_POST], ['FENCE_STONE', WORKS_FENCE_STONE, 2], ['FOOTBRIDGE', WORKS_FOOTBRIDGE, 1], ['STONE_BRIDGE', WORKS_STONE_BRIDGE, 1], ['STONE_BRIDGE_SPAN', WORKS_STONE_BRIDGE_SPAN, 1],
-  ['GRAVES', WORKS_GRAVES], ['CAIRN', WORKS_CAIRN], ['TENT', WORKS_TENT], ['STANDARD', WORKS_STANDARD], ['SCAFFOLD', WORKS_SCAFFOLD],
+  ['GRAVES', WORKS_GRAVES], ['CAIRN', WORKS_CAIRN], ['TENT', WORKS_TENT], ['STANDARD', WORKS_STANDARD], ['SCAFFOLD', WORKS_SCAFFOLD, 0],
   ...NATIVE_SLIGHT_WORKS,
   ['FOOTBRIDGE_RAMP', WORKS_FOOTBRIDGE_RAMP, 1], ['STONE_BRIDGE_RAMP', WORKS_STONE_BRIDGE_RAMP, 1],
 ]);

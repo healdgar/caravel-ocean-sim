@@ -18,6 +18,7 @@ export const COASTAL_ROCK_LAYERS = 8; // 4 geological rock families x (even=sRGB
 export const COASTAL_ROCK_MIPS = 10;  // 512 -> 256 -> 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1
 
 // 100% GPU WebKit/iOS-safe 2x2 coastal rock PBR slicer (unpacks [128..255] safe-alpha roughness & AO cleanly).
+// Resolution-agnostic mapping across each quadrant [0..tile-1] -> [0..sz-1] so 1024/2048/4096 atlases never smear edges.
 const COASTAL_ROCK_INIT_WGSL = /* wgsl */ `
 @group(0) @binding(0) var rockRawAlb: texture_2d<f32>;
 @group(0) @binding(1) var rockRawDet: texture_2d<f32>;
@@ -29,35 +30,40 @@ fn unpackSafeA(a: f32) -> f32 { return clamp((a - 128.0 / 255.0) * (255.0 / 127.
   if (any(id.xy >= sz) || id.z >= 8u) { return; }
   let rockIdx = i32(id.z >> 1u);
   let isNormal = (id.z & 1u) == 1u;
-  let tile = i32(rockParams.x);
-  let step = max(i32(rockParams.y), 1);
+  let tile = max(i32(rockParams.x), 1);
+  let szI = max(vec2i(sz), vec2i(1));
   let origin = vec2i((rockIdx & 1) * tile, (rockIdx >> 1) * tile);
-  let base = origin + vec2i(id.xy) * step;
+  let p0 = (vec2i(id.xy) * tile) / szI;
+  let p1 = min(max(((vec2i(id.xy) + vec2i(1)) * tile) / szI, p0 + vec2i(1)), vec2i(tile));
   let hi = origin + vec2i(tile - 1);
   if (isNormal) {
     var nSum = vec3f(0.0);
     var aoSum = 0.0;
-    for (var dy = 0; dy < step; dy++) {
-      for (var dx = 0; dx < step; dx++) {
-        let d = textureLoad(rockRawDet, min(base + vec2i(dx, dy), hi), 0);
+    var count = 0.0;
+    for (var y = p0.y; y < p1.y; y++) {
+      for (var x = p0.x; x < p1.x; x++) {
+        let d = textureLoad(rockRawDet, min(origin + vec2i(x, y), hi), 0);
         nSum += normalize(d.xyz * 2.0 - 1.0);
         aoSum += unpackSafeA(d.a);
+        count += 1.0;
       }
     }
-    let inv = 1.0 / f32(step * step);
+    let inv = 1.0 / max(count, 1.0);
     let nAvg = normalize(nSum + vec3f(0.0, 0.0, 1e-4));
     textureStore(rockOut, vec2i(id.xy), i32(id.z), vec4f(nAvg * 0.5 + 0.5, aoSum * inv));
   } else {
     var linSum = vec3f(0.0);
     var rghSum = 0.0;
-    for (var dy = 0; dy < step; dy++) {
-      for (var dx = 0; dx < step; dx++) {
-        let c = textureLoad(rockRawAlb, min(base + vec2i(dx, dy), hi), 0);
+    var count = 0.0;
+    for (var y = p0.y; y < p1.y; y++) {
+      for (var x = p0.x; x < p1.x; x++) {
+        let c = textureLoad(rockRawAlb, min(origin + vec2i(x, y), hi), 0);
         linSum += pow(max(c.rgb, vec3f(0.0)), vec3f(2.2));
         rghSum += unpackSafeA(c.a);
+        count += 1.0;
       }
     }
-    let inv = 1.0 / f32(step * step);
+    let inv = 1.0 / max(count, 1.0);
     let srgb = pow(clamp(linSum * inv, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
     textureStore(rockOut, vec2i(id.xy), i32(id.z), vec4f(srgb, rghSum * inv));
   }

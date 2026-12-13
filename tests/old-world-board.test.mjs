@@ -15,7 +15,7 @@ import { WORKS_FENCE, WORKS_WHEEL } from '../js/old-world-works.js';
 import { cityContinuumMaterial } from '../js/wgsl/city-continuum.js';
 import { continuumModuleWGSL } from '../js/wgsl/continuum-cut.js';
 import { TERRAIN_CITY } from '../js/wgsl/terrain.js';
-import { OLD_WORLD_LAND, OLD_WORLD_NO_TREES, OLD_WORLD_PLACES, bakedBoardFor, oldWorldCountry, registerBakedBoard } from '../js/old-world.js';
+import { OLD_WORLD_LAND, OLD_WORLD_NO_TREES, OLD_WORLD_PLACES, bakedBoardFor, oldWorldCityOf, oldWorldCountry, registerBakedBoard } from '../js/old-world.js';
 import { openBoard } from '../scripts/board-host.mjs';
 
 // The bay of tests/board-model.test.mjs, set down where Lisbon is so that the country round it is Old World.
@@ -485,28 +485,45 @@ test('waterfront wharves chain continuously along shoreline contours and roadsid
   }
   registerBakedBoard(baked);
   const lisbonReg = { ...baked.region, size: tN, biomeSize: 128, albedoSize: 256, year: 1550 };
-  // The ground the fences are laid on, before the rivers are cut into it.
-  const laid = heights.slice(), gs = (tN - 1) / lisbonReg.span, gx0 = lisbonReg.x - lisbonReg.span / 2, gz0 = lisbonReg.z - lisbonReg.span / 2;
-  const laidAt = (x, z) => {
+  // The final terrain after rivers and ponds are cut into it: every fence/stone-wall section hugs the rendered ground.
+  const gs = (tN - 1) / lisbonReg.span, gx0 = lisbonReg.x - lisbonReg.span / 2, gz0 = lisbonReg.z - lisbonReg.span / 2;
+  const finalAt = (x, z) => {
     const u = Math.max(0, Math.min(tN - 1.0001, (x - gx0) * gs)), v = Math.max(0, Math.min(tN - 1.0001, (z - gz0) * gs)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, k = j * tN + i;
-    return (laid[k] * (1 - a) + laid[k + 1] * a) * (1 - b) + (laid[k + tN] * (1 - a) + laid[k + tN + 1] * a) * b;
+    return (heights[k] * (1 - a) + heights[k + 1] * a) * (1 - b) + (heights[k + tN] * (1 - a) + heights[k + tN + 1] * a) * b;
   };
   const lisbonCountry = oldWorldCountry(lisbonReg, heights, { center: { x: lisbonReg.x, z: lisbonReg.z }, clearRadius: 120, instances: [] });
   const lPlan = lisbonCountry.plan;
   // Previously 99.38% of Lisbon's 5,185 roadside fences were killed; now contiguous roadside & field runs stand intact.
   assert.ok(lPlan.stats.built.fences > 8000, `Lisbon roadside + field fence bays preserved: ${lPlan.stats.built.fences}`);
-  // Each section is no longer than lets it stand on its own ground where the ground falls along the run: both its ends
-  // within its footing of where it is seated, never sheared or stretched to the slope.
-  let hillside = 0;
+  // Each fence/stone-wall section sits at the midpoint elevation between its ends and records its exact dy/dz slope
+  // shear in typedSlopes so adjacent sections join flush along hillsides without stair-stepping while staying plumb.
+  assert.equal(lPlan.typedSlopes?.length, lPlan.typedCount, 'plan carries per-instance typedSlopes matching typedCount');
+  assert.equal(oldWorldCityOf(lPlan).typedSlopes?.length, lPlan.typedCount, 'oldWorldCityOf preserves typedSlopes for GPU continuum & targets');
+  let hillside = 0, slopedWalls = 0, contiguousJoints = 0;
   for (let i = 0; i < lPlan.typedCount; i++) {
     const t = lPlan.typedTypes[i];
     if (keyOf(t) !== 'FENCE_RAIL' && keyOf(t) !== 'FENCE_STONE') continue;
     const at = lPlan.typed.subarray(i * CITY_TYPED_FLOATS, (i + 1) * CITY_TYPED_FLOATS), half = CITY_BUILDING_TYPES[t].length / 2, ux = Math.sin(at[3]), uz = Math.cos(at[3]);
-    const a = laidAt(at[0] - ux * half, at[2] - uz * half), b = laidAt(at[0] + ux * half, at[2] + uz * half);
-    assert.ok(Math.abs(at[1] - a) < 0.75 && Math.abs(at[1] - b) < 0.75, `fence section ${i} stands on its ground (${at[1] - a}, ${at[1] - b})`);
+    const a = finalAt(at[0] - ux * half, at[2] - uz * half), b = finalAt(at[0] + ux * half, at[2] + uz * half);
+    const slope = lPlan.typedSlopes[i];
+    assert.ok(Math.abs(slope) <= 1.201, `fence section ${i} slope stays bounded (${slope})`);
+    const y0 = at[1] - half * slope, y1 = at[1] + half * slope;
+    const clampedSlope = Math.abs(b - a) / (2 * half) > 1.19;
+    assert.ok(clampedSlope || (Math.abs(y0 - a) < 0.05 && Math.abs(y1 - b) < 0.05), `sheared fence section ${i} hugs contour at both ends (${y0 - a}, ${y1 - b})`);
     if (Math.abs(a - b) > 0.08) hillside++;
+    if (Math.abs(slope) > 0.03) slopedWalls++;
+    if (i > 0 && keyOf(lPlan.typedTypes[i - 1]) === keyOf(t)) {
+      const prev = lPlan.typed.subarray((i - 1) * CITY_TYPED_FLOATS, i * CITY_TYPED_FLOATS), pHalf = CITY_BUILDING_TYPES[lPlan.typedTypes[i - 1]].length / 2;
+      const pux = Math.sin(prev[3]), puz = Math.cos(prev[3]);
+      const gapXZ = Math.hypot((prev[0] + pux * pHalf) - (at[0] - ux * half), (prev[2] + puz * pHalf) - (at[2] - uz * half));
+      if (gapXZ < 0.05) {
+        const prevEndY = prev[1] + pHalf * lPlan.typedSlopes[i - 1];
+        assert.ok(Math.abs(prevEndY - y0) < 0.02, `consecutive fence sections ${i - 1}->${i} meet flush without stepping (Δy=${prevEndY - y0})`);
+        contiguousJoints++;
+      }
+    }
   }
-  assert.ok(hillside > 500, `fence sections on hillsides, each on its own ground: ${hillside}`);
+  assert.ok(hillside > 500 && slopedWalls > 500 && contiguousJoints > 500, `contour-following hillside fences: hillside=${hillside}, sloped=${slopedWalls}, joints=${contiguousJoints}`);
   // The city's records are its types at their own size: its material reads no stretch; and the horizon's sections are
   // thinned through the shared core's area-preserving hash, not a copy of it.
   const CITY_RENDER = continuumModuleWGSL({ pass: 'view', material: cityContinuumMaterial(TERRAIN_CITY) }), CITY_SELECT = continuumModuleWGSL({ pass: 'select' });

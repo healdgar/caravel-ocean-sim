@@ -169,36 +169,45 @@ fn groundDetailEdge(w:f32,breakup:f32,near:f32)->f32{
   if(near<=0.0){return w;}
   return mix(w,smoothstep(-.09,.09,w-.5+breakup*2.2*min(1.0,8.0*w*(1.0-w))),near);
 }
-struct GroundLook{albedo:vec3f,relief:f32};
-// Bedding runs level round a slope, so rock is read off a world-true face with its plates drawn out along the level.
+struct GroundLook{albedo:vec3f,relief:f32,ao:f32,roughDelta:f32};
+// Bedding runs level round a slope: smooth triplanar X/Z blend eliminates 45-degree diagonal axis-swap seams!
 fn groundDetailStrata(world:vec3f,n:vec3f,dx:vec3f,dy:vec3f)->f32{
-  let bias=abs(n.z)-abs(n.x);
-  let along=select(world.z,world.x,bias>0.0);
-  let alongX=select(dx.z,dx.x,bias>0.0);
-  let alongY=select(dy.z,dy.x,bias>0.0);
-  let stretch=vec2f(.2,1.0)/5.3;
-  let wrap=5.3/.2;
-  let at=vec2f((along-wrap*floor(along/wrap))*stretch.x,world.y*stretch.y);
-  let s=textureSampleGrad(groundDetailTexture,groundDetailSampler,at,vec2f(alongX,dx.y)*stretch,vec2f(alongY,dy.y)*stretch).b-${GROUND_DETAIL_MEAN[2]};
-  return s*smoothstep(0.0,.08,abs(bias));
+  let wxRaw=pow(abs(n.x)+1e-4,6.0);
+  let wzRaw=pow(abs(n.z)+1e-4,6.0);
+  let wSum=wxRaw+wzRaw;
+  let wx=wxRaw/wSum;
+  let wz=wzRaw/wSum;
+  let stretch=vec2f(.18,1.0)/6.2;
+  let wrap=6.2/.18;
+  var acc=0.0;
+  if(wx>0.01){
+    let atX=vec2f((world.z-wrap*floor(world.z/wrap))*stretch.x,world.y*stretch.y);
+    acc+=(textureSampleGrad(groundDetailTexture,groundDetailSampler,atX,vec2f(dx.z,dx.y)*stretch,vec2f(dy.z,dy.y)*stretch).b-${GROUND_DETAIL_MEAN[2]})*wx;
+  }
+  if(wz>0.01){
+    let atZ=vec2f((world.x-wrap*floor(world.x/wrap))*stretch.x,world.y*stretch.y);
+    acc+=(textureSampleGrad(groundDetailTexture,groundDetailSampler,atZ,vec2f(dx.x,dx.y)*stretch,vec2f(dy.x,dy.y)*stretch).b-${GROUND_DETAIL_MEAN[2]})*wz;
+  }
+  return acc;
 }
-// Synchronized 2D advected wind wave shared identically by 3D Nanite meadow grasses and distant hillside terrain.
+// Synchronized 2D advected wind wave aligned in wavelength & phase velocity with meadowWindField (js/wgsl/meadow-continuum.js)
+// so gusts roll seamlessly from 3D foreground grass blades onto distant hillside terrain without a seam.
 fn grassWindWave(worldXZ:vec2f,time:f32,windParam:vec4f)->vec2f{
   let rawDir=windParam.xy;
   let windDir=select(vec2f(0.82,0.57),normalize(rawDir),dot(rawDir,rawDir)>0.0004);
   let acrossDir=vec2f(-windDir.y,windDir.x);
   let rawSpeed=max(windParam.z,0.0);
   let speed=max(rawSpeed,0.8);
-  let windGain=smoothstep(0.4,9.5,rawSpeed);
+  let windGain=smoothstep(0.35,9.5,rawSpeed);
   let u=dot(worldXZ,windDir);
   let v=dot(worldXZ,acrossDir);
-  let curve=sin(v*0.075+time*0.22)*2.15+cos(v*0.19-time*0.34)*1.05;
-  let p1=u*0.31-time*speed*0.58+curve;
-  let p2=u*0.78-time*speed*1.04+cos(v*0.33-time*0.47)*1.30;
-  let p3=u*1.72-time*speed*1.68+sin(v*0.88+time*0.62)*0.95;
-  let catsPaw=0.58+0.42*sin(u*0.095-time*speed*0.24+sin(v*0.06)*1.8)*cos(v*0.085+time*0.19);
-  let swell=(sin(p1)*0.56+sin(p2)*0.29+sin(p3)*0.15)*catsPaw*windGain;
-  return vec2f(clamp(0.46+0.62*swell,0.0,1.0),swell);
+  let adv=time*speed*1.05;
+  let curve=sin(v*0.085+time*0.24)*1.95+cos(v*0.21-time*0.36)*0.95;
+  let p1=u*0.4488-adv*0.65+curve;
+  let p2=u*1.3963-adv*1.12+cos(v*0.33-time*0.47)*1.20;
+  let catsPaw=0.56+0.44*sin(u*0.165-adv*0.32+sin(v*0.075)*1.7)*cos(v*0.095+time*0.21);
+  let swell=(sin(p1)*0.64+sin(p2)*0.36)*catsPaw*windGain;
+  return vec2f(clamp(0.48+0.58*swell,0.0,1.0),swell);
 }
 // Grass, soil, sand and rock from the same few fetches. Colour is scaled about its own value by a signal that is
 // zero on average, so from further off, as the mips flatten, each ground is just the colour it already was.
@@ -213,12 +222,12 @@ fn groundDetailLook(d:GroundDetail,base:vec3f,world:vec3f,n:vec3f,dx:vec3f,dy:ve
   // A normal needs its bump a few pixels across, or the slope between neighbouring pixels flickers as the view moves.
   // Colour holds a pattern far beyond where its normals may. Past these footprints it is colour alone.
   let footprint=max(length(dx),length(dy));
-  let fineBump=1.0-smoothstep(.003,.012,footprint);
-  let midBump=(1.0-smoothstep(.012,.05,footprint))*midGain;
-  let gritRelief=d.fine.g*.003*fineBump+d.mid.g*.01*midBump+d.big.g*.016;
+  let fineBump=1.0-smoothstep(.003,.014,footprint);
+  let midBump=(1.0-smoothstep(.018,.115,footprint))*midGain;
+  let gritRelief=d.fine.g*.0045*fineBump+d.mid.g*.015*midBump+d.big.g*.022;
   // Grass: blades over patches of richer and drier growth, thinning to bare soil where the patches run low.
   let blades=d.fine.r*1.15+d.mid.r*midGain+d.big.r*.5;
-  let bladeRelief=d.fine.r*.002*fineBump+d.mid.r*.006*midBump+d.big.r*.012;
+  let bladeRelief=d.fine.r*.003*fineBump+d.mid.r*.009*midBump+d.big.r*.016;
   let bareAt=d.fine.a*1.3+d.mid.a*.5-d.big.a*.5-.26+smoothstep(.03,.2,slope)*.3-blades*.2;
   let bareW=max(.03,footprint*.28);
   let bare=smoothstep(-bareW,bareW,bareAt)*d.near;
@@ -234,19 +243,30 @@ fn groundDetailLook(d:GroundDetail,base:vec3f,world:vec3f,n:vec3f,dx:vec3f,dy:ve
   let ground=base*(1.0+grit*1.35+patches*.4);
   var albedo=mix(ground,turf,cover);
   var relief=mix(gritRelief,mix(bladeRelief,gritRelief,bare),cover);
+  // Real micro-cavity AO & roughness delta: dark inter-blade/grit hollows occlude ambient sky light and dull specular glints.
+  var ao=clamp(1.0+min(mix(grit,blades,cover*(1.0-bare)),0.0)*0.48,0.68,1.0);
+  var roughDelta=clamp(-min(grit,0.0)*0.12-max(grit,0.0)*0.04,-0.06,0.12);
   // Loose stone below a face: the larger stones stand out and grass keeps to the gaps.
   if(scree>.01){
     let stones=d.mid.g*1.5+d.fine.g*.6;
-    albedo=mix(albedo,base*(1.0+stones*1.5+patches*.4),scree*.8*(1.0-rock));
-    relief=mix(relief,d.mid.g*.03*midBump+d.fine.g*.005*fineBump,scree*.8*(1.0-rock));
+    let scW=scree*.8*(1.0-rock);
+    albedo=mix(albedo,base*(1.0+stones*1.55+patches*.42),scW);
+    relief=mix(relief,d.mid.g*.036*midBump+d.fine.g*.007*fineBump,scW);
+    ao=mix(ao,clamp(1.0+min(stones,0.0)*0.55,0.62,1.0),scW);
+    roughDelta=mix(roughDelta,clamp(-stones*0.10,-0.08,0.14),scW);
   }
-  // Rock: strata and cracks that follow the slope. Only rock pays for the fourth fetch.
+  // Rock: strata and fractured cleavage cracks that follow the slope with crisp crevice AO & specular suppression.
+  // Fade planar-XZ noise on sheer vertical walls so it never stretches into vertical stripes up cliff faces.
   if(rock>.01){
     let strata=groundDetailStrata(world,n,dx,dy)*d.near;
-    let crack=d.mid.b*.7+d.fine.b*.8+d.big.b*.5;
-    let face=strata*mix(.3,1.0,cliff);
-    albedo=mix(albedo,base*(1.0+crack*1.1+face*1.3+patches*.35),rock);
-    relief=mix(relief,(d.mid.b*.7*midBump+d.fine.b*.8*fineBump+d.big.b*.5)*.018+face*.04,rock);
+    let xzFade=1.0-smoothstep(0.42,0.82,slope)*0.86;
+    let crack=(d.mid.b*.78+d.fine.b*.85+d.big.b*.55)*xzFade;
+    let face=strata*mix(.38,1.15,cliff);
+    let crevice=clamp(-min(crack+face*0.55,0.0)*1.35,0.0,0.52);
+    albedo=mix(albedo,base*(1.0+crack*1.15+face*1.35+patches*(0.38*xzFade)),rock);
+    relief=mix(relief,(d.mid.b*.75*midBump+d.fine.b*.85*fineBump+d.big.b*.55)*.028*xzFade+face*.062,rock);
+    ao=mix(ao,1.0-crevice*0.62,rock);
+    roughDelta=mix(roughDelta,crevice*0.18-max(crack,0.0)*0.07,rock);
   }
   // Sand: fine grain and wind ripples. Wet sand is smooth and dark, and holds neither.
   if(sand>.01){
@@ -264,8 +284,10 @@ fn groundDetailLook(d:GroundDetail,base:vec3f,world:vec3f,n:vec3f,dx:vec3f,dy:ve
     // A little sand hides the stones as well as a lot does.
     let sandy=smoothstep(.02,.4,sand);
     albedo=mix(albedo,base*(1.0+grain*mix(.16,.34,dry)+patches*.12+ripple*.07),sandy);
-    relief=mix(relief,(d.fine.a*.0015*fineBump+ripple*.0012*(1.0-smoothstep(.01,.06,footprint)))*dry,sandy);
+    relief=mix(relief,(d.fine.a*.002*fineBump+ripple*.0016*(1.0-smoothstep(.01,.06,footprint)))*dry,sandy);
+    ao=mix(ao,1.0,sandy);
+    roughDelta=mix(roughDelta,0.0,sandy);
   }
-  return GroundLook(albedo,relief);
+  return GroundLook(albedo,relief,ao,roughDelta);
 }
 `;

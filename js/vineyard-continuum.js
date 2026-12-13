@@ -1880,6 +1880,7 @@ export function createVineyardContinuum({
   frame,
   shadowUniform,
   resources,
+  clouds = null,
   capacity = VINEYARD_MAX_INSTANCES,
   samples = 4,
   savedStrikes = null,
@@ -1997,12 +1998,32 @@ export function createVineyardContinuum({
     ? surfaces.shadowEntries(seasonBuffer)
     : [{ binding: 0, resource: { buffer: seasonBuffer } }];
 
+  let fallbackCloudBuf = null;
+  let fallbackCloudTex = null;
+  const cloudEntries = clouds
+    ? [
+      { binding: 7, resource: { buffer: clouds.uniform } },
+      { binding: 8, resource: clouds.shadowMap.createView() },
+      { binding: 9, resource: clouds.shadowSampler },
+    ]
+    : (() => {
+      fallbackCloudBuf = device.createBuffer({ label: 'vineyard cloud fallback', size: 128, usage: B.UNIFORM });
+      fallbackCloudTex = device.createTexture({ label: 'vineyard cloud shadow fallback', size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      device.queue.writeTexture({ texture: fallbackCloudTex }, new Uint8Array([255, 0, 0, 255]), { bytesPerRow: 4 }, [1, 1]);
+      return [
+        { binding: 7, resource: { buffer: fallbackCloudBuf } },
+        { binding: 8, resource: fallbackCloudTex.createView() },
+        { binding: 9, resource: device.createSampler({ minFilter: 'linear', magFilter: 'linear' }) },
+      ];
+    })();
+
   const group1 = device.createBindGroup({
     label: 'vineyard botanical surfaces group',
     layout: view.pipeline.getBindGroupLayout(1),
-    entries: surfaces
-      ? surfaces.viewEntries(seasonBuffer)
-      : [{ binding: 0, resource: { buffer: seasonBuffer } }],
+    entries: [
+      ...(surfaces ? surfaces.viewEntries(seasonBuffer) : [{ binding: 0, resource: { buffer: seasonBuffer } }]),
+      ...cloudEntries,
+    ],
   });
   let group0 = null;
   const rebind = (next) => {
@@ -2253,6 +2274,8 @@ export function createVineyardContinuum({
       trunkGrid = null;
       activeInstances = [];
       seasonBuffer.destroy();
+      fallbackCloudBuf?.destroy();
+      fallbackCloudTex?.destroy();
       windRestBuf.destroy();
       windStateBuf.destroy();
       damageBuf.destroy();

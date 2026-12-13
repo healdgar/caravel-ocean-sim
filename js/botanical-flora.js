@@ -32,10 +32,10 @@ export const BOTANICAL_FLORA_ASSETS = Object.freeze({
   'atlas.bin.gz': 'assets/botanical-flora/atlas.bin.gz',
 });
 
-// Stand window around the eye matched to crisp 3D botanical cluster reach; dissolves seamlessly via MSAA into the matching GPU sward.
-const BOTANICAL_FLORA_DESKTOP = Object.freeze({ gridSide: 64, cellM: 0.52, maxDist: 16.5, fadeStart: 10.5, capacity: 4096 });
-const BOTANICAL_FLORA_SECONDARY = Object.freeze({ gridSide: 48, cellM: 0.60, maxDist: 13.5, fadeStart: 8.5, capacity: 1536 });
-const BOTANICAL_FLORA_MOBILE = Object.freeze({ gridSide: 44, cellM: 0.62, maxDist: 12.0, fadeStart: 7.5, capacity: 1024 });
+// Stand window around the eye reaching into the baked 18-step progressive far continuum; dissolves seamlessly via MSAA into the matching GPU sward.
+const BOTANICAL_FLORA_DESKTOP = Object.freeze({ gridSide: 80, cellM: 0.60, maxDist: 24.0, fadeStart: 15.5, capacity: 6144 });
+const BOTANICAL_FLORA_SECONDARY = Object.freeze({ gridSide: 56, cellM: 0.66, maxDist: 18.5, fadeStart: 12.0, capacity: 2048 });
+const BOTANICAL_FLORA_MOBILE = Object.freeze({ gridSide: 48, cellM: 0.68, maxDist: 16.0, fadeStart: 10.0, capacity: 1280 });
 
 const floraUnit = (v, bits) => Math.max(0, Math.min((1 << bits) - 1, Math.round(Math.max(0, Math.min(1, v)) * ((1 << bits) - 1))));
 

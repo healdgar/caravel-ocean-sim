@@ -992,8 +992,8 @@ fn forestContinuumShade(v:ContinuumVarying,front:bool)->vec4f{
    var own=forestOwnColour(surface.pigment);
    if(textured){own=forestBarkReflected(material,own,forestTwigTip(material,v.normal,dx,dy,ux,uy));}
    colour=own*mix(v.colour,pale,clamp(v.surface.z,0.,1.));
-   let rootCollar=(1.0-smoothstep(-0.08,0.95,v.surface.w))*(1.0-clamp(v.surface.z,0.0,1.0));
-   colour=mix(colour,colour*vec3f(0.56,0.65,0.46),rootCollar*0.44);
+   let rootCollar=(1.0-smoothstep(0.0,1.65,v.surface.w))*(1.0-clamp(v.surface.z,0.0,1.0));
+   colour=mix(colour,colour*vec3f(0.56,0.65,0.46),rootCollar*0.42);
    let detailVec=vec3f(surface.detail.xy*0.92,max(surface.detail.z,0.38));
    n=forestMappedNormal(n,detailVec,dx,dy,ux,uy)*select(-1.,1.,front);
    let rawRough=surface.detail.a/max(surface.pigment.a,FOREST_THINNEST_COVERAGE);
@@ -1018,7 +1018,9 @@ fn forestContinuumShade(v:ContinuumVarying,front:bool)->vec4f{
    if(!front){colour=forestLeafUnderside(colour,material,v.colour);}
    colour=continuumLeafInSeason(colour,v.crown);
    let nDotL=dot(n,F.sunDir.xyz);
-   let backlit=max(-nDotL,0.)*material.optics.z;
+   let viewDirLeaf=normalize(toEye);
+   let fwdSSS=pow(max(dot(-viewDirLeaf,F.sunDir.xyz),0.0),3.0)*0.48*(0.35+0.65*exposure);
+   let backlit=(max(-nDotL,0.)+fwdSSS)*material.optics.z;
    colour=forestLeafBacklit(colour,backlit,exposure);
    diffuse=(max(nDotL,0.)+backlit)*(.22+.78*exposure*exposure)*(.35+.65*canopy);
    ambient=(.12+exposure*.56+abs(n.y)*.09)*canopy;

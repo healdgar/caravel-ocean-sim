@@ -77,9 +77,16 @@ function* bakeLandContinuumPieceSteps(spec, cooperative = false) {
   const exists = (L, ix, iz) => L.level >= bs || (wn > 0 && ix * L.extent >= wx && iz * L.extent >= wz && (ix + 1) * L.extent <= wx + wn && (iz + 1) * L.extent <= wz + wn);
   const error = new Float32Array(total), low = new Float32Array(total).fill(Infinity), high = new Float32Array(total).fill(-Infinity);
   const leaf = new Uint8Array(total);
-  // Each node's error: the most the ground departs from its level's triangles anywhere in it, its edges included.
+  // Each node's error: the most the ground departs from its level's triangles anywhere in it, its edges included,
+  // with a modest ridge/silhouette preservation weight on convex crests above sea level so distant skylines stay crisp.
+  const silhouetteError = (height, line, stepUnits) => {
+    const raw = Math.abs(height - line);
+    if (height <= 12 || height <= line) return raw;
+    const ridgeWeight = Math.min(1, raw / Math.max(0.25, stepUnits * 0.14));
+    return raw * (1 + 0.85 * ridgeWeight);
+  };
   const accumulatePoint = (L, s, cellsAcross, x, z, height, line) => {
-    const departure = Math.abs(height - line);
+    const departure = silhouetteError(height, line, s * fine);
     const ext = L.extent, side = L.side, first = L.first;
     let ix = Math.floor(x / ext);
     if (ix >= side) ix = side - 1;
@@ -139,7 +146,7 @@ function* bakeLandContinuumPieceSteps(spec, cooperative = false) {
             line = h11 + (1 - a) * (heights[rowZ1 + x0] - h11) + (1 - b) * (heights[rowZ0 + x0 + s] - h11);
           }
           const height = heights[rowZ + x];
-          const departure = Math.abs(height - line);
+          const departure = silhouetteError(height, line, s * fine);
           let ix = Math.floor(x / ext);
           if (ix >= side) ix = side - 1;
           const xDual = (x & extMask) === 0 && ix > 0 && x < N;

@@ -36,7 +36,7 @@ test('getWaterworldBuild and formatBuildLabel format stamped build metadata clea
 test('the meadow loads nothing: the terrain names its sward and the GPU makes the blades', () => {
   const terrainSrc = fs.readFileSync(new URL('../js/terrain.js', import.meta.url), 'utf8');
   assert.doesNotMatch(terrainSrc, /loadMeadowGrass|MEADOW_GRASS_(?:MOBILE_)?ASSETS/, 'no meadow atlas is fetched');
-  assert.match(terrainSrc, /startMeadowLoad=\(\)=>Promise\.resolve\(\{sward:tropicalSward\?'tropical':'portugal'\}\)/);
+  assert.match(terrainSrc, /startMeadowLoad=\(\)=>Promise\.resolve\(\{sward:tropicalSward\?'tropical':borealSward\?'boreal':'portugal'\}\)/);
 });
 
 test('inland-water WGSL avoids world-coordinate lever-arm phase moire with rotating flow/shore vectors', () => {

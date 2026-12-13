@@ -256,7 +256,7 @@ fn overcastZenith(rain:f32)->vec3f {
 // a low-lying coastal sea-mist & river-valley haze layer (24 m) beyond 140 m that stacks
 // distant harbors, estuaries, and coastal ridges into layered aerial perspective while keeping
 // close-ups (< 140 m) and high mountain crests crystal clear.
-fn surfaceAir(color:vec3f,world:vec3f)->vec3f {
+fn surfaceAirCore(color:vec3f,world:vec3f,valleyConcavity:f32)->vec3f {
   let seaY=seaLevel();
   // When the camera is submerged, underwaterMedium handles all water-column extinction and scattering once:
   // skip atmospheric air haze here so main-pass seabed/terrain/flora are never double-filtered.
@@ -270,29 +270,36 @@ fn surfaceAir(color:vec3f,world:vec3f)->vec3f {
   let valleyInt=select(exp(-y0/24.0)*(1.0-exp(-dyV))/dyV,exp(-y0/24.0),abs(dyV)<1e-3);
   let hazeNorm=clamp(F.atmo.x/3.0,0.2,3.0);
   let mistGate=smoothstep(320.0,1400.0,d);
+  let nearRidgeGate=smoothstep(160.0,1050.0,d);
   let rain=clamp(F.reserved.x,0.0,1.0);
-  let valleyMist=(0.000095+0.00022*rain)*hazeNorm*valleyInt*mistGate;
-  let marine=F.fogExt.w*hazeNorm*marineInt+valleyMist;
-  let extinction=max(F.fogExt.rgb,vec3f(marine))+vec3f(rain*0.0022);
+  // Physically additive multi-layer aerial perspective:
+  //  1) Altitude-decayed marine boundary aerosol (210 m scale height) with cool Rayleigh blue depth tilt
+  //  2) Low coastal sea-mist & estuary layer (24 m scale height)
+  //  3) Inland concave-valley mist pooling driven by terrain cavity AO so stacked mountain ridges separate cleanly at any elevation.
+  let valleyMist=(0.00011+0.00024*rain)*hazeNorm*valleyInt*mistGate;
+  let ravineMist=clamp(valleyConcavity,0.0,1.0)*(0.00014+0.00018*rain)*hazeNorm*nearRidgeGate;
+  let marine=(F.fogExt.w*1.65*hazeNorm*marineInt+valleyMist+ravineMist);
+  let rayleighDepth=F.fogExt.rgb*mix(vec3f(0.92,0.98,1.12),vec3f(1.0),rain);
+  let marineSpec=marine*mix(vec3f(0.84,0.95,1.14),vec3f(1.0),rain);
+  let extinction=rayleighDepth+marineSpec+vec3f(rain*0.0022);
   let transmission=exp(-extinction*d);
-  // Keep the actual sightline: folding downward rays onto the bright sunset
-  // horizon projects its scattering lobe across opaque ships and water.
   let direction=delta/max(d,1e-6);
   let zenith=overcastZenith(rain);
-  // A short air segment cannot contain the infinite sky's horizon boundary.
-  // Reusing that image as local fog made nearby opaque sails inherit a horizon
-  // stripe, particularly when heavy rain raised the veil to ~25% at 100 m.
-  // Approximate local illumination with diffuse sky and a continuous aerosol
-  // phase lobe. Rain retains its extinction while weakening direct illumination.
   let cosine=clamp(dot(direction,F.sunDir.xyz),-1.0,1.0);
   let sunLow=smoothstep(-0.04,0.06,F.sunDir.y)*(1.0-smoothstep(0.18,0.42,F.sunDir.y));
-  let mistWarm=mix(vec3f(1.0),vec3f(1.12,0.97,0.82),sunLow*mistGate*valleyInt*0.75);
-  let localSun=sunIlluminance()*step(0.0,F.sunDir.y)*phaseHG(cosine,.8)*.06*mix(1.0,.15,rain);
+  let mistWarm=mix(vec3f(1.0),vec3f(1.14,0.97,0.80),sunLow*(mistGate*valleyInt*0.72+nearRidgeGate*clamp(valleyConcavity,0.0,1.0)*0.45));
+  let localSun=sunIlluminance()*step(0.0,F.sunDir.y)*phaseHG(cosine,.8)*.065*mix(1.0,.15,rain);
   let localMoon=lunarIlluminance()*phaseHG(dot(direction,lunarDirection()),.8)*.06*mix(1.0,.15,rain);
-  let localAir=zenith*mix(.45,.34,rain)+localSun+localMoon;
+  let localAir=zenith*mix(.46,.34,rain)+localSun+localMoon;
   let distantAir=mix(skyAtmo(direction),zenith*.65,rain*.7)*mistWarm;
-  let air=mix(localAir,distantAir,smoothstep(500.0,2500.0,d))+lightningCloud(direction);
+  let air=mix(localAir,distantAir,smoothstep(280.0,1750.0,d))+lightningCloud(direction);
   return color*transmission+air*(1.0-transmission);
+}
+fn surfaceAir(color:vec3f,world:vec3f)->vec3f {
+  return surfaceAirCore(color,world,0.0);
+}
+fn surfaceAirValleys(color:vec3f,world:vec3f,valleyConcavity:f32)->vec3f {
+  return surfaceAirCore(color,world,valleyConcavity);
 }
 
 fn skyViewUV(dir: vec3f) -> vec2f {

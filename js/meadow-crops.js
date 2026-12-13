@@ -48,15 +48,15 @@ const meadowWhole = (species) => {
 // Their height and colour green and ripe (foot, tip), the colour of their heads green and ripe, and the day after
 // sowing they are reaped.
 const MEADOW_CORNS = Object.freeze({
-  [MEADOW_GROUND.WHEAT]: { height: 1.15, width: 0.0095, droop: 0.10, ripeDroop: 0.12, stiffness: 15, reap: 238,
-    green: [[0.030, 0.083, 0.020], [0.058, 0.142, 0.032]], ripe: [[0.16, 0.12, 0.045], [0.40, 0.29, 0.095]],
-    headGreen: [0.07, 0.15, 0.04], headRipe: [0.43, 0.31, 0.11], headLength: 0.13 },
-  [MEADOW_GROUND.BARLEY]: { height: 0.85, width: 0.0105, droop: 0.12, ripeDroop: 0.40, stiffness: 11, reap: 218,
-    green: [[0.034, 0.088, 0.026], [0.066, 0.150, 0.040]], ripe: [[0.19, 0.15, 0.07], [0.45, 0.37, 0.17]],
-    headGreen: [0.08, 0.16, 0.05], headRipe: [0.49, 0.40, 0.19], headLength: 0.22 },
-  [MEADOW_GROUND.RYE]: { height: 1.45, width: 0.0072, droop: 0.14, ripeDroop: 0.22, stiffness: 12, reap: 244,
-    green: [[0.032, 0.080, 0.030], [0.062, 0.132, 0.048]], ripe: [[0.15, 0.12, 0.06], [0.33, 0.27, 0.13]],
-    headGreen: [0.07, 0.13, 0.06], headRipe: [0.31, 0.25, 0.12], headLength: 0.12 },
+  [MEADOW_GROUND.WHEAT]: { height: 1.15, width: 0.0095, droop: 0.14, ripeDroop: 0.18, stiffness: 14, reap: 238,
+    green: [[0.024, 0.062, 0.015], [0.052, 0.112, 0.025]], ripe: [[0.16, 0.12, 0.045], [0.40, 0.29, 0.095]],
+    headGreen: [0.07, 0.13, 0.035], headRipe: [0.43, 0.31, 0.11], headLength: 0.13 },
+  [MEADOW_GROUND.BARLEY]: { height: 0.85, width: 0.0105, droop: 0.16, ripeDroop: 0.42, stiffness: 10, reap: 218,
+    green: [[0.028, 0.066, 0.019], [0.058, 0.118, 0.030]], ripe: [[0.19, 0.15, 0.07], [0.45, 0.37, 0.17]],
+    headGreen: [0.08, 0.14, 0.045], headRipe: [0.49, 0.40, 0.19], headLength: 0.22 },
+  [MEADOW_GROUND.RYE]: { height: 1.45, width: 0.0072, droop: 0.18, ripeDroop: 0.26, stiffness: 11, reap: 244,
+    green: [[0.025, 0.060, 0.022], [0.050, 0.106, 0.036]], ripe: [[0.15, 0.12, 0.06], [0.33, 0.27, 0.13]],
+    headGreen: [0.07, 0.12, 0.05], headRipe: [0.31, 0.25, 0.12], headLength: 0.12 },
 });
 const MEADOW_SOWN = 305;
 const MEADOW_STRAW_FRESH = [[0.17, 0.14, 0.06], [0.34, 0.27, 0.11]], MEADOW_STRAW_GREY = [[0.09, 0.08, 0.06], [0.19, 0.17, 0.12]];
@@ -67,8 +67,8 @@ const MEADOW_POPPY = [0.36, 0.03, 0.02];
 // the ploughed ground. Broadcast on ridges a strip wide, the furrows between bare.
 function meadowCornMix(kind, day) {
   const c = MEADOW_CORNS[kind], a = meadowSince(day, MEADOW_SOWN);
-  // Broadcast, in ploughed strips with a bare furrow between.
-  const rows = [0, 1, 14, 0.35];
+  // Broadcast, in gentle ploughed lands with soft grassy drainage swales between.
+  const rows = [0, 1, 16, 0.22];
   if (a < 12 || a >= 352) {
     // Ploughed and harrowed: a few weeds on the clods.
     return { density: 0.012, rows, species: [meadowSpecies(1, 0.07, 0.004, ...MEADOW_WEED, 0.5, 6)] };
@@ -82,12 +82,12 @@ function meadowCornMix(kind, day) {
       // Dense standing grain shades its own strip floor (furrows stay bare via meadowBladeRowShare).
       thatch: [foot[0] * 0.78, foot[1] * 0.78, foot[2] * 0.78, Math.max(0, Math.min(0.65, (grow - 0.35) * 1.05))],
       species: meadowWhole([
-        meadowSpecies(0.88, c.height * grow, c.width * meadowLerp(0.6, 1, grow), foot, tip, meadowLerp(c.droop, c.ripeDroop, ripe), c.stiffness,
-          { head: 0.92 * heads, headColour: meadowLerp3(c.headGreen, c.headRipe, ripe), headLength: c.headLength, dry: 0.02 + 0.04 * ripe, vary: 0.08 }),
+        meadowSpecies(0.80, c.height * grow, c.width * meadowLerp(0.6, 1, grow), foot, tip, meadowLerp(c.droop, c.ripeDroop, ripe), c.stiffness,
+          { head: 0.92 * heads, headColour: meadowLerp3(c.headGreen, c.headRipe, ripe), headLength: c.headLength, dry: 0.04 + 0.05 * ripe, vary: 0.18 }),
         // Poppies and corn-marigold among it, flowering as it heads.
-        meadowSpecies(0.07, 0.62 * c.height * grow, 0.004, meadowLerp3(MEADOW_WEED[0], MEADOW_WEED_DRY[0], ripe), meadowLerp3(MEADOW_WEED[1], MEADOW_WEED_DRY[1], ripe),
-          0.2, 9, { head: 0.6 * flowering, headColour: MEADOW_POPPY, headLength: 0.1, vary: 0.3 }),
-        meadowSpecies(0.05, 0.28 * Math.max(grow, 0.4), 0.007, ...MEADOW_WEED, 0.5, 6, { vary: 0.35 }),
+        meadowSpecies(0.11, 0.62 * c.height * grow, 0.004, meadowLerp3(MEADOW_WEED[0], MEADOW_WEED_DRY[0], ripe), meadowLerp3(MEADOW_WEED[1], MEADOW_WEED_DRY[1], ripe),
+          0.25, 9, { head: 0.6 * flowering, headColour: MEADOW_POPPY, headLength: 0.1, vary: 0.32 }),
+        meadowSpecies(0.09, 0.30 * Math.max(grow, 0.4), 0.007, ...MEADOW_WEED, 0.55, 6, { vary: 0.38 }),
       ]),
     };
   }

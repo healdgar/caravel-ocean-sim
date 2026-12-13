@@ -34,6 +34,8 @@ test('1551 Lisbon Sumario demographics reflect ~10% African-descent residents an
   assert.equal(africanDescentShareForPort({ regionId: 'seville', name: 'Seville' }), 0.10);
   assert.equal(africanDescentShareForPort({ regionId: 'london', name: 'London' }), 0.03);
   assert.equal(africanDescentShareForPort({ regionId: 'cape-verde', name: 'Santiago' }), 0.75);
+  assert.equal(africanDescentShareForPort({ regionId: 'saba', name: 'Saba', lat: 17.63, lon: -63.23 }), 0.28);
+  assert.equal(africanDescentShareForPort({ name: 'Unnamed West Africa Anchor', lat: 5.5, lon: -1.3 }), 0.75);
   let seed = 42;
   const rng = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   const lisbonLooks = townLooks(rng, false, null, { regionId: 'lisbon', name: 'Lisbon' });
@@ -41,7 +43,7 @@ test('1551 Lisbon Sumario demographics reflect ~10% African-descent residents an
   let deepTone = 0;
   for (let i = 0; i < TOWNSFOLK_LOOKS; i++) {
     const linR = lisbonLooks[i * 20 + 8];
-    if (linR < 0.22) deepTone++;
+    if (linR < 0.15) deepTone++;
   }
   const share = deepTone / TOWNSFOLK_LOOKS;
   assert.ok(share >= 0.08 && share <= 0.13, `Lisbon deep-tone look share=${(share * 100).toFixed(1)}% (${deepTone}/${TOWNSFOLK_LOOKS})`);

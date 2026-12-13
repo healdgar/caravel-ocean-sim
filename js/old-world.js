@@ -486,7 +486,7 @@ export function runtimeBoardFor({ region, heights, port }) {
 
 // What of a city's plan (js/old-world-board.js) the world keeps to draw and name it: its blocks and typed things, what
 // each stands for and is called, the record's own tables and the tally; not what laying it out needed. Null for none.
-const OLD_WORLD_CITY_KEPT = Object.freeze(['blocks', 'count', 'typed', 'typedTypes', 'typedCount', 'typedBlocks', 'typedAttached', 'typedRefs', 'typedNames', 'boardBuildings', 'stats']);
+const OLD_WORLD_CITY_KEPT = Object.freeze(['blocks', 'count', 'typed', 'typedTypes', 'typedCount', 'typedBlocks', 'typedSlopes', 'typedAttached', 'typedRefs', 'typedNames', 'boardBuildings', 'stats']);
 export function oldWorldCityOf(plan) {
   return plan ? Object.fromEntries(OLD_WORLD_CITY_KEPT.map((key) => [key, plan[key] ?? null])) : null;
 }

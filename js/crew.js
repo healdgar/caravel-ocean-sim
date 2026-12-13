@@ -168,13 +168,13 @@ export function applyPirateCrewAttire(company,pirate=true){
 // The stylized company intentionally includes Black, white and East Asian
 // appearances, including two redheads; it is not a historical demographic claim.
 const CREW_APPEARANCES={
-  ines:    {skin:[126,79,56], hair:[28,20,18], face:[1.04,1.02,-.002,.96]},
+  ines:    {skin:[94,58,40],  hair:[22,17,15], face:[1.04,1.02,-.002,.96]},
   tomas:   {skin:[227,180,151],hair:[67,43,29], face:[.97,1.03,.003,1.02]},
   beatriz: {skin:[218,166,120],hair:[22,20,19], face:[1.06,.96,-.010,.80]},
-  duarte:  {skin:[89,53,39],  hair:[22,18,16], face:[1.05,1.04,-.003,1.00]},
+  duarte:  {skin:[56,34,24],  hair:[16,14,13], face:[1.05,1.04,-.003,1.00]},
   joao:    {skin:[185,133,94],hair:[29,24,21], face:[1.07,.98,-.012,.78]},
   catarina:{skin:[237,191,163],hair:[164,70,26],face:[.99,.95,.002,1.02]},
-  leonor:  {skin:[99,62,45],  hair:[37,24,19], face:[1.02,.97,-.004,.94]},
+  leonor:  {skin:[72,44,31],  hair:[20,16,14], face:[1.02,.97,-.004,.94]},
   rui:     {skin:[220,166,132],hair:[143,54,20],face:[1.02,1.03,.005,.98]},
   maria:   {skin:[230,181,137],hair:[39,29,24],face:[1.04,.98,-.008,.84]},
   afonso:  {skin:[153,96,64], hair:[30,23,18], face:[1.03,1.01,-.001,.96]},

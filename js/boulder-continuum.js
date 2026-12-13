@@ -1403,7 +1403,7 @@ export const BOULDER_CONTINUUM_MATERIAL = Object.freeze({ archetype: CONTINUUM_T
 export const BOULDER_CONTINUUM_TYPES = Object.freeze(Array.from({ length: ROCK_ARCHETYPES }, (_, archetype) => `boulder-${archetype}`));
 // The land's resources (js/terrain.js nearResources) the boulders' material binds in its group 0
 // (js/wgsl/boulder-continuum.js).
-export const BOULDER_CONTINUUM_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 19, 20, 21, 22, 23, 24]);
+export const BOULDER_CONTINUUM_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 19, 20, 21, 22, 23, 24, 25, 26]);
 // The baked atlas and its manifest. Spelled out, not composed, because the build publishes (and versions) only the
 // asset paths it finds quoted in the source. Both are kept in git: boulders are drawn from nothing else.
 export const BOULDER_CONTINUUM_ASSETS = Object.freeze({
@@ -1471,7 +1471,7 @@ function boulderTurn({ axisX: x, axisY: y, axisZ: z }) {
 // block of slots a patch); the records are kept dense, the last moved into any one let go. A rock shot apart is let
 // go as its pieces take its place (js/building-fracture.js, which draws them SHARDED). `view` is the boulders'
 // material's view (js/wgsl/boulder-continuum.js), `resources` the land's (js/terrain.js nearResources).
-export function createBoulderContinuum({ device, atlas, programs, view, frame, shadowUniform, resources, capacity, samples = 4, getPort = null, groundAt = () => 0, waterAt = null }) {
+export function createBoulderContinuum({ device, atlas, programs, view, frame, shadowUniform, resources, clouds = null, capacity, samples = 4, getPort = null, groundAt = () => 0, waterAt = null }) {
   // Room for every rock to be of the heaviest archetype.
   const heaviest = { clusters: Math.max(...atlas.types.map((type) => type.clusters)), farChunks: Math.max(...atlas.types.map((type) => type.farChunks)) };
   const { room } = continuumRoom([heaviest], [capacity]);
@@ -1522,7 +1522,7 @@ export function createBoulderContinuum({ device, atlas, programs, view, frame, s
     scene.setCount(count);
   };
   const field = createBoulderField({ getPort, groundAt, waterAt, onBoulderHidden: (slot) => { remove(slot); flush(); } });
-  const group1 = device.createBindGroup({ label: 'boulders unused', layout: view.pipeline.getBindGroupLayout(1), entries: [] });
+  const group1 = clouds ? clouds.bindVolume(view.pipeline, 'shadow') : device.createBindGroup({ label: 'boulders unused', layout: view.pipeline.getBindGroupLayout(1), entries: [] });
   let group0 = null;
   const rebind = (next) => {
     group0 = device.createBindGroup({

@@ -182,14 +182,14 @@ function coastalValueNoiseDeriv2D(x, z, seed) {
   };
 }
 
-// No Man's Sky-style "Uber-Noise": combines 2D domain warping with analytical
-// derivative-damped erosion (1 / (1 + erosion * |grad|^2)) and ridge folding so
-// mountain crests stay sharp while lower flanks erode into smooth coastal plains.
+// Steep-preserving Uber-Noise: combines 2D domain warping with ridge-preserving
+// valley erosion and incised gullies so mountain crests and headlands stay sharp
+// while lower flanks erode into natural alluvial basins and drainage ravines.
 export function coastalUberNoise2D(
   x,
   z,
   seed,
-  { octaves = 5, warp = 0.36, erosion = 1.45, sharpness = 0.52 } = {}
+  { octaves = 6, warp = 0.36, erosion = 1.45, sharpness = 0.52 } = {}
 ) {
   const wx =
     warp > 0
@@ -207,25 +207,35 @@ export function coastalUberNoise2D(
   let freq = 1.0;
   let gxSum = 0;
   let gzSum = 0;
+  let crestCarry = 1.0;
   for (let i = 0; i < octaves; i++) {
     const { val, dx, dz } = coastalValueNoiseDeriv2D(px * freq, pz * freq, (seed + i * 2029) >>> 0);
     const s = 2 * val - 1;
-    const smoothAbsS = Math.sqrt(s * s + 0.045);
-    const ridge = Math.max(0, 1.09 - smoothAbsS);
+    const smoothAbsS = Math.sqrt(s * s + 0.036);
+    const ridge = Math.max(0, 1.08 - smoothAbsS);
+    const ridgeSq = ridge * ridge;
     const dRidgeDval = -2 * (s / smoothAbsS);
-    const blended = val * (1 - sharpness) + ridge * ridge * sharpness;
+    const blended = val * (1 - sharpness) + ridgeSq * sharpness;
     const dBlendedDval = 1 - sharpness + sharpness * 2 * ridge * dRidgeDval;
-    const dBlendedX = dx * dBlendedDval;
-    const dBlendedZ = dz * dBlendedDval;
-    gxSum += dBlendedX * amp;
-    gzSum += dBlendedZ * amp;
-    const damp = 1 / (1 + erosion * (gxSum * gxSum + gzSum * gzSum));
-    sum += amp * blended * damp;
-    norm += amp * (1 - 0.18 * sharpness);
+    gxSum += dx * dBlendedDval * amp;
+    gzSum += dz * dBlendedDval * amp;
+    // Erode low concave flanks with derivative damping, but protect sharp ridge crests from flattening!
+    const grad2 = gxSum * gxSum + gzSum * gzSum;
+    const valleyDamp = 1 / (1 + erosion * grad2);
+    const crestKeep = Math.min(1, ridge * (0.45 + 0.55 * crestCarry));
+    const effDamp = valleyDamp + (1 - valleyDamp) * crestKeep * sharpness * 0.65;
+    sum += amp * blended * effDamp;
+    norm += amp * (1 - 0.16 * sharpness);
+    crestCarry = 0.55 * crestCarry + 0.45 * ridge;
     amp *= 0.5;
     freq *= 2.04;
   }
-  return Math.max(0, Math.min(1, sum / Math.max(1e-4, norm)));
+  const base = Math.max(0, Math.min(1, sum / Math.max(1e-4, norm)));
+  // Subtle branching fluvial gully incision on mid-flanks (never cutting flat plains or summit needles)
+  const gN = coastalValueNoise2D(px * 2.35 + 4.1, pz * 2.35 - 3.7, (seed ^ 0x51a7c3d9) >>> 0);
+  const gully = Math.max(0, 1 - Math.abs(2 * gN - 1) * 5.2);
+  const midFlank = Math.max(0, Math.min(1, base * (1 - base) * 4));
+  return Math.max(0, Math.min(1, base - gully * gully * midFlank * 0.055 * sharpness));
 }
 
 // Curated ~1550 Spanish Main & Caribbean landfalls.
@@ -4696,20 +4706,29 @@ function createCoastalAlbedoSynthesizer(
         rgba[outIdx + 3] = 255;
         continue;
       }
-      const sx = (coastalSampleClamped(heights, x + 8, z, region) - coastalSampleClamped(heights, x - 8, z, region)) / 16;
-      const sz = (coastalSampleClamped(heights, x, z + 8, region) - coastalSampleClamped(heights, x, z - 8, region)) / 16;
+      const hl = coastalSampleClamped(heights, x - 8, z, region);
+      const hr = coastalSampleClamped(heights, x + 8, z, region);
+      const hd = coastalSampleClamped(heights, x, z - 8, region);
+      const hu = coastalSampleClamped(heights, x, z + 8, region);
+      const sx = (hr - hl) / 16;
+      const sz = (hu - hd) / 16;
       const slope = Math.hypot(sx, sz);
+      // Local landform curvature (positive on ridge crests/spurs, negative in damp hollows/ravines)
+      // and solar slope aspect (warm sun-baked south-west flanks vs cool damp north-east slopes).
+      const curv = Math.max(-1, Math.min(1, (h - 0.25 * (hl + hr + hd + hu)) * 0.42));
+      const hemiSign = (region.latitude ?? 18) >= 0 ? 1 : -1;
+      const sunAspect = Math.max(-1, Math.min(1, (-sz * hemiSign * 0.72 + sx * 0.48) * 1.35));
 
       const veg = vegetationProbability(biomeMask, region.biomeSize, u, v);
       const fineGrain = (coastalValueNoise2D(u * 68, v * 68, seed ^ 0x55aa55aa) - 0.5) * 14;
       const canopyMottle = (coastalFbm2D(x * 0.0085, z * 0.0085, seed ^ 0x3c6ef372, 3) - 0.5) * 2;
 
-      // Base inland colour: continuous blend between climate-appropriate pasture/earth, baked canopy domes, and stratified cliff stone
+      // Base inland colour: continuous blend between climate-appropriate pasture/heath, baked canopy domes, and stratified cliff stone
       const canopyBlend = coastalSmoothstep(0.08, 0.72, veg);
       const pastureWarm = coastalSmoothstep(
-        0.24,
+        0.22,
         0.78,
-        coastalFbm2D(x * 0.0032 + 1.9, z * 0.0032 - 2.3, 0x2f6e2b1d, 3) + canopyMottle * 0.16,
+        coastalFbm2D(x * 0.0032 + 1.9, z * 0.0032 - 2.3, 0x2f6e2b1d, 3) + canopyMottle * 0.16 + sunAspect * 0.12 + curv * 0.10,
       );
       let soilR = 88 + sandNoise * 6;
       let soilG = 96 + sandNoise * 6;
@@ -4721,9 +4740,9 @@ function createCoastalAlbedoSynthesizer(
       if (isMediterranean) {
         // Warm Iberian Mediterranean pasture & olive-fescue hillsides matching board-stamp.js & meadow sward
         const oliveMix = coastalSmoothstep(0.08, 0.55, canopyBlend);
-        soilR = 104 + pastureWarm * 38 - oliveMix * 12 + sandNoise * 5 + fineGrain * 0.25;
-        soilG = 110 + pastureWarm * 24 - oliveMix * 5 + sandNoise * 5 + fineGrain * 0.28;
-        soilB = 64 + pastureWarm * 22 - oliveMix * 6 + sandNoise * 3 + fineGrain * 0.18;
+        soilR = 104 + pastureWarm * 42 - oliveMix * 12 + curv * 10 + sandNoise * 5 + fineGrain * 0.25;
+        soilG = 108 + pastureWarm * 24 - oliveMix * 5 + curv * 6 + sandNoise * 5 + fineGrain * 0.28;
+        soilB = 62 + pastureWarm * 20 - oliveMix * 6 + curv * 4 + sandNoise * 3 + fineGrain * 0.18;
         lushBaseR = 40;
         lushBaseG = 72;
         lushBaseB = 36;
@@ -4731,22 +4750,30 @@ function createCoastalAlbedoSynthesizer(
         forestBlend = coastalSmoothstep(0.45, 0.90, canopyBlend);
       } else if (isTemperate) {
         const meadowMix = coastalSmoothstep(0.08, 0.55, canopyBlend);
-        soilR = 96 + pastureWarm * 26 - meadowMix * 10 + sandNoise * 5 + fineGrain * 0.24;
-        soilG = 112 + pastureWarm * 16 - meadowMix * 4 + sandNoise * 5 + fineGrain * 0.28;
-        soilB = 62 + pastureWarm * 14 - meadowMix * 6 + sandNoise * 3 + fineGrain * 0.18;
-        lushBaseR = 34;
-        lushBaseG = 68;
-        lushBaseB = 34;
+        // Sub-boreal & glaciated northern coasts (Maine, Scotland, Nova Scotia) read as cool olive-moss,
+        // tawny coastal sedge, and russet heath — never flat bright Mediterranean green.
+        const borea = coldBed * (isGlaciatedRocky ? 0.92 : 0.60);
+        soilR = (94 - borea * 12) + pastureWarm * (26 + borea * 14) - meadowMix * 10 + curv * 8 + sandNoise * 5 + fineGrain * 0.24;
+        soilG = (108 - borea * 22) + pastureWarm * (14 - borea * 4) - meadowMix * 4 + curv * 5 + sandNoise * 5 + fineGrain * 0.28;
+        soilB = (60 - borea * 10) + pastureWarm * 12 - meadowMix * 6 + curv * 3 + sandNoise * 3 + fineGrain * 0.18;
+        lushBaseR = 34 - borea * 10;
+        lushBaseG = 66 - borea * 18;
+        lushBaseB = 34 - borea * 6;
         forestBlend = coastalSmoothstep(0.42, 0.88, canopyBlend);
       } else if (isArid) {
-        soilR = 136 + pastureWarm * 26 + sandNoise * 6 + fineGrain * 0.30;
-        soilG = 122 + pastureWarm * 20 + sandNoise * 5 + fineGrain * 0.25;
-        soilB = 82 + pastureWarm * 16 + sandNoise * 4 + fineGrain * 0.20;
+        soilR = 136 + pastureWarm * 26 + curv * 10 + sandNoise * 6 + fineGrain * 0.30;
+        soilG = 122 + pastureWarm * 20 + curv * 7 + sandNoise * 5 + fineGrain * 0.25;
+        soilB = 82 + pastureWarm * 16 + curv * 4 + sandNoise * 4 + fineGrain * 0.20;
         lushBaseR = 62;
         lushBaseG = 76;
         lushBaseB = 44;
         forestBlend = coastalSmoothstep(0.45, 0.90, canopyBlend);
       }
+      // Concave hollows & shaded north flanks carry slightly deeper humus/moss tone; dry crests lift warm stone/grass.
+      const topoTone = 1 + curv * 0.08 + sunAspect * 0.04;
+      soilR *= topoTone;
+      soilG *= 1 + curv * 0.05 + sunAspect * 0.02;
+      soilB *= 1 + curv * 0.04 - sunAspect * 0.03;
       let lushR = lushBaseR + 4 + canopyMottle * 6 + fineGrain * 0.30;
       let lushG = lushBaseG + 6 + canopyMottle * 10 + fineGrain * 0.40;
       let lushB = lushBaseB + 4 + canopyMottle * 5 + fineGrain * 0.25;
@@ -6068,6 +6095,15 @@ export function smoothCoastlineAndForeshoreBeaches(
 
   const maxLittoralM = Math.max(48, step * 2.8);
   const maxBeachM = Math.max(44, step * 2.5);
+  // Protect rocky glaciated/volcanic headlands from being flattened into smooth sandy beach ramps!
+  const smoothProv = resolveGeographicCoastalProvince(region);
+  const smoothGeo = region.geology ?? estimateGlobalGeologyProfile(region);
+  const isRockyHeadlandCoast =
+    smoothProv.province === 'glaciated-rocky' ||
+    smoothProv.province === 'volcanic-steep' ||
+    (smoothGeo.glaciated ?? 0) >= 0.55;
+  const gentleSlopeHi = isRockyHeadlandCoast ? 0.18 : 0.28;
+  const gentleSlopeLo = isRockyHeadlandCoast ? 0.065 : 0.105;
   work.set(heights);
   const sampleLocalSlope = (i, j) => {
     const il = Math.max(0, i - 1), ir = Math.min(n - 1, i + 1);
@@ -6083,7 +6119,7 @@ export function smoothCoastlineAndForeshoreBeaches(
       const s = sdf[k];
       const h = heights[k];
       const localSlope = sampleLocalSlope(i, j);
-      const gentleCoastWeight = coastalSmoothstep(0.32, 0.12, localSlope);
+      const gentleCoastWeight = coastalSmoothstep(gentleSlopeHi, gentleSlopeLo, localSlope);
       if (s <= 0 && s >= -maxLittoralM && h < 5.5 && gentleCoastWeight > 0.02) {
         // Continuous multi-cell nearshore shoal ramp: 0.0m at s=0, ~-0.45m at 1st wet cell, -2.1m at maxLittoralM
         const dSea = -s;
@@ -6155,7 +6191,7 @@ export function smoothCoastlineAndForeshoreBeaches(
         const h = work[k];
         if (Math.abs(s) > smoothBandM || h > 6.5 || h < -8.0) continue;
         const localSlope = sampleLocalSlope(i, j);
-        const gentleWeight = coastalSmoothstep(0.32, 0.12, localSlope);
+        const gentleWeight = coastalSmoothstep(gentleSlopeHi, gentleSlopeLo, localSlope);
         if (gentleWeight <= 0.02) continue;
         const g =
           (work[(j - 1) * n + (i - 1)] +
@@ -7647,6 +7683,7 @@ export async function upgradeProceduralPackWithRealDEM(
     const { distLand, distWater, step } = computeCoastalShoreDistances(rawDem, n, span, 0.25);
     const heights = new Float32Array(n * n);
     const sharpenSteepRelief = Boolean(region.steepIslandDem) && maxDem > 240;
+    const refineRockRelief = !sharpenSteepRelief && maxDem > 28;
     const seed = (region.vegetationSeed ?? coastalHashCoords(region.latitude, region.longitude)) >>> 0;
     const canYieldDem = typeof requestAnimationFrame === 'function';
     let demSliceT0 = typeof performance !== 'undefined' ? performance.now() : 0;
@@ -7677,7 +7714,7 @@ export async function upgradeProceduralPackWithRealDEM(
               const x = region.x + (i / (n - 1) - 0.5) * span;
               const laplacian = demH - 0.25 * (hl + hr + hd + hu);
               const uberVal = coastalUberNoise2D(x * 0.0068, z * 0.0068, seed + 613, {
-                octaves: 3,
+                octaves: 4,
                 warp: 0.36,
                 erosion: 1.5,
                 sharpness: 0.55,
@@ -7693,6 +7730,31 @@ export async function upgradeProceduralPackWithRealDEM(
                   : 0;
               const lapBoost = Math.max(-18, Math.min(18, laplacian * 1.95));
               hVal = Math.max(0.35, demH + (lapBoost + gutNoise) * steepW + coastalCliffScarp);
+            }
+          } else if (refineRockRelief && i > 0 && i < n - 1 && j > 0 && j < n - 1 && demH > 3.0) {
+            // Bounded, void-safe sub-DEM rock & ridge sharpening for global real-DEM hills and coastal headlands:
+            // restores geological crispness lost by SRTM Z13 bilinear interpolation while never lifting low harbors or voids.
+            const hl = rawDem[k - 1], hr = rawDem[k + 1], hd = rawDem[k - n], hu = rawDem[k + n];
+            const minN = Math.min(hl, hr, hd, hu);
+            const maxN = Math.max(hl, hr, hd, hu);
+            if (minN > 0.25 && maxN - minN < 95) {
+              const gx = (hr - hl) / (2 * step);
+              const gz = (hu - hd) / (2 * step);
+              const slope = Math.hypot(gx, gz);
+              if (slope > 0.13) {
+                const x = region.x + (i / (n - 1) - 0.5) * span;
+                const laplacian = demH - 0.25 * (hl + hr + hd + hu);
+                const uberVal = coastalUberNoise2D(x * 0.0074, z * 0.0074, seed + 613, {
+                  octaves: 3,
+                  warp: 0.34,
+                  erosion: 1.4,
+                  sharpness: 0.52,
+                });
+                const microSlopeW = coastalSmoothstep(0.13, 0.42, slope) * coastalSmoothstep(3.0, 18.0, demH);
+                const lapBoost = Math.max(-3.5, Math.min(3.5, laplacian * 0.45));
+                const cragBoost = (uberVal - 0.5) * Math.min(6.5, 1.8 + slope * 8.5);
+                hVal = Math.max(0.35, demH + (lapBoost + cragBoost) * microSlopeW);
+              }
             }
           }
           heights[k] = Math.min(895, hVal);
@@ -9160,7 +9222,7 @@ function synthContinuousCoastalHeights({ baseRegion, secX, secZ, secWorldX, secW
     const shoreStartM = span * (0.94 + 0.28 * bayNoise) - bayCurveM;
     const shoalT = coastalSmoothstep(shoreStartM - 3200, shoreStartM, inlandDistM);
     const plainT = coastalSmoothstep(shoreStartM, shoreStartM + 5200, inlandDistM);
-    const plainNoise = coastalUberNoise2D(x * 0.00055, z * 0.00055, seed + 557, 3, 0.36);
+    const plainNoise = coastalUberNoise2D(x * 0.00055, z * 0.00055, seed + 557, { octaves: 3, warp: 0.36 });
     const plainElev = 6.2 + 31.5 * plainT * (0.28 + 0.72 * plainNoise);
     const basinBed = Math.max(-18, hBase * (1 - shoalT * 0.85) + (-1.2) * (shoalT * 0.85));
     const landBlend = coastalSmoothstep(shoreStartM - 420, shoreStartM + 520, inlandDistM);
@@ -9210,7 +9272,7 @@ function synthContinuousCoastalHeights({ baseRegion, secX, secZ, secWorldX, secW
     const meander = cornerDrift + (fbmLarge * 0.42 + fbmMeso * 0.22) * dRamp * lowDamp * highDamp;
     const hBase = sample1D(prof, tCoord + meander);
     const enclosed = enclosedMask ? sample1D(enclosedMask, tCoord + meander) : 0;
-    const ridge = coastalUberNoise2D(x * 0.00065, z * 0.00065, seed + 43, 4, 0.42);
+    const ridge = coastalUberNoise2D(x * 0.00065, z * 0.00065, seed + 43, { octaves: 4, warp: 0.42 });
     const micro = (coastalFbm2D(x * 0.0024, z * 0.0024, seed + 109, 3) - 0.48) * 5.2;
 
     // Inland-hemisphere water border (e.g. Lisbon's East Mar da Palha inner estuary): shoal into alluvial bay shore + river!
@@ -9306,7 +9368,7 @@ function synthContinuousCoastalHeights({ baseRegion, secX, secZ, secWorldX, secW
         0.08 * Math.sin(along * 2.1 + 0.7);
       const signedShore = across + coastWobble;
       if (signedShore > 0) {
-        const ridge = coastalUberNoise2D(x * 0.00065, z * 0.00065, seed + 43, 4, 0.42);
+        const ridge = coastalUberNoise2D(x * 0.00065, z * 0.00065, seed + 43, { octaves: 4, warp: 0.42 });
         const ramp = coastalSmoothstep(0, 0.55, signedShore);
         heights[j * size + i] = Math.min(895, 0.35 + signedShore * 22 + ramp * peak * (0.28 + 0.72 * ridge));
       } else {

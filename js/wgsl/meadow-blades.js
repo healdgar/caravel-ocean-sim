@@ -268,7 +268,20 @@ fn meadowBladeChoose(at: vec2f, cover: vec4f, ground: MeadowGround, pickLitter: 
   let m = sward.mixes[mixAt];
   let along = vec2f(cos(ground.heading), sin(ground.heading));
   let across = dot(at, vec2f(-along.y, along.x));
-  if (m.rows.z > 0.0 && fract(across / m.rows.z) * m.rows.z < m.rows.w) { return MeadowChoice(0u, 0.0); }
+  var effAmount = amount;
+  if (m.rows.z > 0.0) {
+    // Organic ox-plough meander & grassy verge spill so furlong drainage swales read as natural shallow depressions,
+    // never harsh bare gravel trenches cutting across coastal rock or pasture.
+    let furrowWobble = (meadowBladeNoise(at * 0.08 + vec2f(3.1, -5.7)) - 0.5) * 0.68
+                     + (meadowBladeNoise(at * 0.48 + vec2f(-9.4, 4.2)) - 0.5) * 0.22;
+    let furrowWidth = m.rows.w * (0.45 + 0.65 * meadowBladeNoise(at * 0.29 + vec2f(17.2, 6.4)));
+    let inFurrow = fract((across + furrowWobble) / m.rows.z) * m.rows.z < furrowWidth;
+    if (inFurrow) {
+      let vergeGrass = meadowBladeNoise(at * 1.45 + vec2f(-4.3, 11.7));
+      if (vergeGrass < 0.42) { return MeadowChoice(0u, 0.0); }
+      effAmount *= 0.36;
+    }
+  }
   if (m.rows.x > 0.0) {
     // Soft organic wheel-rut / hoed-earth wobble on continuous grass-strip edges (such as vineyard alleys) so
     // bare soil meets alley grass naturally instead of a ruler-straight border.
@@ -288,7 +301,7 @@ fn meadowBladeChoose(at: vec2f, cover: vec4f, ground: MeadowGround, pickLitter: 
       mixAt = MEADOW_GROUND_MIX + m.span.z;
     }
   }
-  return MeadowChoice(mixAt, amount);
+  return MeadowChoice(mixAt, effAmount);
 }
 // A species' shape: from the oval on it lies on the ground; a needle and a twig are round.
 fn meadowShapeOf(sp: MeadowSpecies) -> u32 { return u32(sp.form.y + 0.5); }
@@ -392,18 +405,20 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   h = continuumHash(h + 0xb5297a4du); let jz = meadowBladeUnit(h);
   h = continuumHash(h + 0x1b56c4e9u); let rank = mix(meadowBladeRankLow(level), meadowBladeRankHigh(level), meadowBladeUnit(h));
   let sub = vec2f(f32(lane % 8u), f32(lane / 8u));
-  // Botanical tiller-tuft clumping on finest levels: group 2x2 subcells around shared tuft crowns so close-up blades
-  // radiate organically in natural rosettes instead of standing as isolated uniform sticks, while keeping coarser levels
-  // evenly stratified for gap-free far coverage.
+  // Botanical tiller-tuft clumping across near & mid levels (<= 3, ~70 m): group 2x2 subcells around shared tuft
+  // crowns with coherent dominant species, stature & phenology so meadows show real botanical clumps instead of salt-and-pepper noise.
   var localPos = (sub + vec2f(jx, jz)) / 8.0;
   var tuftTurnBias = 0.0;
   var hasTuftBias = false;
-  if (level <= 2u) {
+  var tuftHash = 0u;
+  if (level <= 3u) {
     let tuftIdx = vec2u((lane % 8u) >> 1u, (lane / 8u) >> 1u);
     let ht = continuumHash((bitcast<u32>(cell.x) * 0x517cc1b7u) ^ continuumHash((bitcast<u32>(cell.y) * 0x27220a95u) ^ (level * 0x9e3779b9u + tuftIdx.x + tuftIdx.y * 4u)));
+    tuftHash = ht;
     let tc = (vec2f(tuftIdx) + vec2f(0.18 + 0.64 * meadowBladeUnit(ht), 0.18 + 0.64 * meadowBladeUnit(continuumHash(ht + 17u)))) / 4.0;
     let radial = localPos - tc;
-    localPos = mix(localPos, tc, 0.42);
+    let pull = select(0.42, 0.28, level == 3u);
+    localPos = mix(localPos, tc, pull);
     if (dot(radial, radial) > 1e-8) {
       tuftTurnBias = atan2(radial.y, radial.x);
       hasTuftBias = true;
@@ -429,7 +444,12 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   var grows = choice.amount * mixOf.look.w;
   if (litter) { grows *= 1.0 - smoothstep(0.55 * MEADOW_LITTER_REACH, MEADOW_LITTER_REACH, distance(at, eye.xz)); }
   if (rank >= cap * grows) { return; }
-  h = continuumHash(h + 0x7a2e91c5u); let pickSpecies = meadowBladeUnit(h);
+  h = continuumHash(h + 0x7a2e91c5u);
+  let ownSpeciesU = meadowBladeUnit(h);
+  // 72% tuft-coherent species picking inside clumped rosettes so wildflowers, wild oats, and fescue form natural patches.
+  let tuftSpeciesU = meadowBladeUnit(continuumHash(tuftHash + 0x3c6ef372u));
+  let tuftKeep = select(false, meadowBladeUnit(continuumHash(h + 0x13u)) < 0.72, hasTuftBias);
+  let pickSpecies = select(ownSpeciesU, tuftSpeciesU, tuftKeep);
   let span = mixOf.span;
   var species = span.x;
   for (var k = 0u; k + 1u < span.y; k++) {
@@ -441,7 +461,10 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   let lying = shape >= MEADOW_SHAPE_OVAL;
   var ground = meadowBladeDrawnGround(at);
   if (ground < cfg.domain.w) { return; }
-  h = continuumHash(h + 0x4c8a5f13u); let tall = meadowBladeUnit(h);
+  h = continuumHash(h + 0x4c8a5f13u);
+  let rawTall = meadowBladeUnit(h);
+  let tuftTall = meadowBladeUnit(continuumHash(tuftHash + 0x7f4a7c15u));
+  let tall = select(rawTall, mix(rawTall, tuftTall, 0.42), hasTuftBias);
   h = continuumHash(h + 0x93d1e8b7u); let broad = meadowBladeUnit(h);
   h = continuumHash(h + 0x5e0f6a21u);
   let turn = select(meadowBladeUnit(h) * 6.2831853, tuftTurnBias + (meadowBladeUnit(h) - 0.5) * 1.45, hasTuftBias);
@@ -820,11 +843,12 @@ fn meadowShadowVis(world: vec3f, normal: vec3f) -> vec3f {
       n = normalize(vec3f(0.0, 1.0, 0.0) + facing * 0.3);
     }
   }
-  // Its colours: its species', a little lighter or darker as its seed has it; straw if dry.
-  let vary = 0.84 + 0.32 * f32((seed >> 10u) & 255u) / 255.0;
-  let green = 0.94 + 0.12 * f32((seed >> 18u) & 255u) / 255.0;
-  var footColour = sp.foot.rgb * vary;
-  var tipColour = sp.tip.rgb * vary * vec3f(1.0, green, 1.0);
+  // Its colours: its species', a little lighter or darker and subtly olive-warm or cool-sage as its seed has it; straw if dry.
+  let vary = 0.80 + 0.40 * f32((seed >> 10u) & 255u) / 255.0;
+  let hueU = f32((seed >> 18u) & 255u) / 255.0;
+  let bladeTone = vec3f(0.92 + 0.18 * hueU, 0.94 + 0.12 * (1.0 - hueU * 0.5), 0.90 + 0.18 * (1.0 - hueU));
+  var footColour = sp.foot.rgb * vary * bladeTone;
+  var tipColour = sp.tip.rgb * vary * bladeTone;
   if ((flags & 4u) != 0u) {
     footColour = mix(footColour, MEADOW_STRAW_FOOT * vary, 0.85);
     tipColour = mix(tipColour, MEADOW_STRAW_TIP * vary, 0.9);
@@ -895,9 +919,12 @@ fn meadowBladeRowShare(at: vec2f, ground: MeadowGround, foot: f32, up: f32, towa
   let leanAlong = lean * dot(along, toward);
   var share = 1.0;
   if (m.rows.z > 0.0) {
-    // A furrow is seen from its start to its end less the crop's shadow on it, at the end the eye looks toward.
-    let open = max(m.rows.w - abs(leanAcross), 0.0);
-    share *= 1.0 - meadowBandShare(across - max(-leanAcross, 0.0), m.rows.z, open, spanAcross);
+    // Match organic ox-plough meander & grassy verge spill from meadowBladeChoose seamlessly into far splats & thatch.
+    let furrowWobble = (meadowBladeNoise(at * 0.08 + vec2f(3.1, -5.7)) - 0.5) * 0.68
+                     + (meadowBladeNoise(at * 0.48 + vec2f(-9.4, 4.2)) - 0.5) * 0.22;
+    let furrowWidth = m.rows.w * (0.45 + 0.65 * meadowBladeNoise(at * 0.29 + vec2f(17.2, 6.4)));
+    let open = max(furrowWidth - abs(leanAcross), 0.0);
+    share *= 1.0 - 0.58 * meadowBandShare(across + furrowWobble - max(-leanAcross, 0.0), m.rows.z, open, spanAcross);
   }
   if (m.rows.x > 0.0 && m.span.z == MEADOW_NO_MIX) {
     // A row is planted about the middle of its spacing, a plant about the middle of its place along the row; each
@@ -1126,6 +1153,17 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, 
   return top;
 }
 
+// Macro 18-75 m soil-moisture & landform ecological hue drift shared by near blades, far splats, and woven basal thatch
+// so broad hillsides show lush damp hollows vs warm sun-cured knolls rather than a uniform carpet.
+fn meadowMacroPatchTint(at: vec2f, cavity: f32) -> vec3f {
+  let nBroad = meadowBladeNoise(at * (1.0 / 64.0) + vec2f(11.7, -8.3));
+  let nMid = meadowBladeNoise(at * (1.0 / 22.0) + vec2f(-17.4, 13.9));
+  let dryness = clamp((nBroad * 0.62 + nMid * 0.38) + cavity * 0.55, 0.0, 1.0);
+  let dampHollow = vec3f(0.86, 1.04, 0.84);
+  let sunKnoll = vec3f(1.18, 1.02, 0.78);
+  return mix(dampHollow, sunKnoll, smoothstep(0.18, 0.84, dryness));
+}
+
 fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
   let shift = meadowBladeShift();
   // Drawn larger than it is, a blade shows the sward its pixel's own line of sight meets, wherever that is: each of
@@ -1175,9 +1213,16 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
   let landUV = (local.xz - cfg.domain.xy) / cfg.domain.z + 0.5;
   let edge = min(min(landUV.x, 1.0 - landUV.x), min(landUV.y, 1.0 - landUV.y));
   let inDomain = select(0.0, smoothstep(0.0, 0.08, edge), cfg.more.z != 0u);
-  let baked = textureSampleLevel(landLight, sampC, clamp(landUV, vec2f(0.0), vec2f(1.0)), 0.0).rg;
+  let baked = textureSampleLevel(landLight, sampC, clamp(landUV, vec2f(0.0), vec2f(1.0)), 0.0);
+  let valleyAO = clamp(1.0 + baked.b * inDomain * 0.52, 0.66, 1.15);
+  let skyHorizonAO = mix(1.0, clamp(baked.a, 0.30, 1.0), inDomain);
+  let topoAmb = valleyAO * skyHorizonAO;
+  let patchTint = meadowMacroPatchTint(local.xz, baked.b * inDomain);
   var castShadow = vec3f(1.0);
-  if (dist < 220.0) { castShadow = meadowShadowVis(local, select(n, upFace, field > 0.5)); }
+  if (dist < 220.0) {
+    let shFade = 1.0 - smoothstep(180.0, 220.0, dist);
+    castShadow = mix(vec3f(1.0), meadowShadowVis(local, select(n, upFace, field > 0.5)), shFade);
+  }
   let sunSeen = mix(1.0, baked.r, inDomain) * solarShadowVisibility(vec3f(cloudShadowAt(world * 0.001, L))).x;
   let direct = sunIlluminance() * sunSeen * solarShadowVisibility(castShadow);
   let moonSeen = vec3f(mix(1.0, baked.g, inDomain)) * lunarShadowVisibility(castShadow);
@@ -1212,7 +1257,7 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     }
     // Litter lies under what stands over it, some pieces deeper in it than others.
     let shade = select(meadowBladeShade(t, v.info.w), mix(0.5, 0.92, v.info.w), lying);
-    if (!lying) { albedo *= gusted; }
+    if (!lying) { albedo *= gusted * patchTint; }
     let singe = v.info.z * smoothstep(0.35, 0.92, t);
     if (singe > 0.001) { albedo = mix(albedo, mix(vec3f(0.022, 0.016, 0.011), vec3f(0.11, 0.048, 0.014), smoothstep(0.7, 0.98, t)), singe * 0.88); }
     // Below the snow lying about it the blade is under it; above, it holds a little of what is fresh.
@@ -1227,7 +1272,7 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     let gloss = pow(max(dot(n, halfway), 0.0), 24.0) * (0.012 + 0.03 * pow(1.0 - max(dot(n, view), 0.0), 4.0));
     let skyLight = textureSampleLevel(envCube, sampC, normalize(vec3f(n.x * 0.6, max(n.y, 0.15), n.z * 0.6)), 6.0).rgb;
     let canopy = select(meadowBladeCanopy(t), vec3f(1.0), lying);
-    let ambient = skyLight * canopy * mix(0.55, 1.0, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * shade;
+    let ambient = skyLight * canopy * mix(0.55, 1.0, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * shade * topoAmb;
     // Laid over by a gust, a blade's upper face mirrors the sky: the sheen of the wind's bands.
     let sheen = skyLight * (crest * 0.05 * pow(1.0 - max(dot(n, view), 0.0), 2.0) + crest * 0.012) * shade;
     colour = albedo * (direct * diffuse * sunDeep / PI + ambient) + throughColour * direct * through * 0.32 / PI + direct * gloss * sunDeep / PI + sheen;
@@ -1259,11 +1304,11 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     lit /= f32(MEADOW_FIELD_TURNS);
     let manyFace = normalize(facing);
     let manySky = textureSampleLevel(envCube, sampC, normalize(vec3f(manyFace.x * 0.6, max(manyFace.y, 0.15), manyFace.z * 0.6)), 6.0).rgb;
-    let manyAmbient = manySky * mix(0.55, 1.0, clamp(manyFace.y * 0.5 + 0.5, 0.0, 1.0));
-    let manySheen = manySky * (crest * 0.05 * pow(1.0 - max(dot(manyFace, view), 0.0), 2.0) + crest * 0.012);
-    var standing = gusted * (top.manySun * direct * lit.x / PI + top.manySky * manyAmbient + top.manyThrough * direct * (lit.y * 0.55 + forward * 0.9) * 0.32 / PI)
+    let manyAmbient = manySky * mix(0.55, 1.0, clamp(manyFace.y * 0.5 + 0.5, 0.0, 1.0)) * topoAmb;
+    let manySheen = manySky * (crest * 0.05 * pow(1.0 - max(dot(manyFace, view), 0.0), 2.0) + crest * 0.012) * topoAmb;
+    var standing = patchTint * gusted * (top.manySun * direct * lit.x / PI + top.manySky * manyAmbient + top.manyThrough * direct * (lit.y * 0.55 + forward * 0.9) * 0.32 / PI)
       + direct * lit.z * top.manyDeep.x / PI + manySheen * top.manyDeep.y;
-    standing += lunarSurface(manyFace, view, top.manyAlbedo * gusted, 0.76, vec3f(0.034), moonSeen);
+    standing += lunarSurface(manyFace, view, top.manyAlbedo * patchTint * gusted, 0.76, vec3f(0.034), moonSeen);
     // What lies on the ground, face up, some pieces deeper in the litter than others.
     var floorFace = upFace;
     if (dot(floorFace, view) < 0.0) { floorFace = -floorFace; }
@@ -1272,11 +1317,12 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
     let floorGloss = pow(max(dot(floorFace, halfway), 0.0), 24.0) * (0.012 + 0.03 * pow(1.0 - max(dot(floorFace, view), 0.0), 4.0));
     let floorShade = 0.71;
     let floorSun = mix(floorShade, 1.0, 0.15);
-    var floorLit = top.lyingAlbedo * (direct * (max(floorL, 0.0) * 0.86 + max(floorL * 0.5 + 0.5, 0.0) * 0.14) * floorSun / PI
-      + floorSky * mix(0.55, 1.0, clamp(floorFace.y * 0.5 + 0.5, 0.0, 1.0)) * floorShade)
-      + top.lyingAlbedo * meadowBladeThroughTint(1.0) * direct * (max(-floorL, 0.0) * 0.55 + forward * 0.9) * floorSun * 0.25 * 0.32 / PI
+    let floorAlb = top.lyingAlbedo * mix(vec3f(1.0), patchTint, 0.55);
+    var floorLit = floorAlb * (direct * (max(floorL, 0.0) * 0.86 + max(floorL * 0.5 + 0.5, 0.0) * 0.14) * floorSun / PI
+      + floorSky * mix(0.55, 1.0, clamp(floorFace.y * 0.5 + 0.5, 0.0, 1.0)) * floorShade * topoAmb)
+      + floorAlb * meadowBladeThroughTint(1.0) * direct * (max(-floorL, 0.0) * 0.55 + forward * 0.9) * floorSun * 0.25 * 0.32 / PI
       + direct * floorGloss * floorSun / PI;
-    floorLit += lunarSurface(floorFace, view, top.lyingAlbedo, 0.76, vec3f(0.034), moonSeen);
+    floorLit += lunarSurface(floorFace, view, floorAlb, 0.76, vec3f(0.034), moonSeen);
     var fieldColour = mix(standing, floorLit, top.lying);
     if (top.single > 0.0) {
       // The one piece met, lit as meadowBladeFS lights a blade.
@@ -1285,11 +1331,11 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
       let terms = select(oneLit, vec4f(max(floorL, 0.0) * 0.86 + max(floorL * 0.5 + 0.5, 0.0) * 0.14, max(-floorL, 0.0), floorGloss, 0.0), oneLying);
       let shade = select(meadowBladeShade(top.oneT, top.oneStature), mix(0.5, 0.92, top.oneStature), oneLying);
       let sunDeep = mix(shade, 1.0, 0.15);
-      let albedo = top.oneAlbedo * select(gusted, 1.0, oneLying);
+      let albedo = top.oneAlbedo * select(gusted * patchTint, mix(vec3f(1.0), patchTint, 0.55), oneLying);
       let sky = textureSampleLevel(envCube, sampC, normalize(vec3f(face.x * 0.6, max(face.y, 0.15), face.z * 0.6)), 6.0).rgb;
       let canopy = select(meadowBladeCanopy(top.oneT), vec3f(1.0), oneLying);
-      let sheen = select(sky * (crest * 0.05 * pow(1.0 - max(dot(face, view), 0.0), 2.0) + crest * 0.012) * shade, vec3f(0.0), oneLying);
-      var one = albedo * (direct * terms.x * sunDeep / PI + sky * canopy * mix(0.55, 1.0, clamp(face.y * 0.5 + 0.5, 0.0, 1.0)) * shade)
+      let sheen = select(sky * (crest * 0.05 * pow(1.0 - max(dot(face, view), 0.0), 2.0) + crest * 0.012) * shade * topoAmb, vec3f(0.0), oneLying);
+      var one = albedo * (direct * terms.x * sunDeep / PI + sky * canopy * mix(0.55, 1.0, clamp(face.y * 0.5 + 0.5, 0.0, 1.0)) * shade * topoAmb)
         + albedo * meadowBladeThroughTint(top.oneDry) * direct * (terms.y * 0.55 + forward * 0.9) * sunDeep * select(1.0, 0.25, oneLying) * 0.32 / PI
         + direct * terms.z * sunDeep / PI + sheen;
       one += lunarSurface(face, view, albedo, 0.76, vec3f(0.034), moonSeen);
@@ -1316,7 +1362,8 @@ fn meadowBladeFragment(v: MeadowBladeVarying) -> MeadowBladeFieldOut {
   let samples = select(0xffffffffu, meadowAperiodicSamples(share, v.position.xy, MEADOW_BLADE_SAMPLES, MEADOW_FIELD_SEED), share < 0.999);
   let clip = F.viewProj * vec4f(earthCurve(world - F.camPos.xyz, F.camPos.y), 1.0);
   let depth = select(v.position.z, clamp(clip.z / max(clip.w, 1e-6), 0.0, 1.0), field > 0.0);
-  return MeadowBladeFieldOut(vec4f(surfaceAir(colour, world), 1.0), samples, depth);
+  let valleyConcavity = clamp(-baked.b * inDomain * 1.85, 0.0, 1.0);
+  return MeadowBladeFieldOut(vec4f(surfaceAirValleys(colour, world, valleyConcavity), 1.0), samples, depth);
 }
 // The near and middle lists, whose blades are drawn about as large as they are, lie where they are drawn and keep
 // the early depth test; the far list's splats lie where their pixels meet the sward.
@@ -1447,7 +1494,11 @@ fn meadowThatchOffset(idx: u32) -> f32 {
   let landUV = (local.xz - cfg.domain.xy) / cfg.domain.z + 0.5;
   let edge = min(min(landUV.x, 1.0 - landUV.x), min(landUV.y, 1.0 - landUV.y));
   let inDomain = select(0.0, smoothstep(0.0, 0.08, edge), cfg.more.z != 0u);
-  let baked = textureSampleLevel(landLight, sampC, clamp(landUV, vec2f(0.0), vec2f(1.0)), 0.0).rg;
+  let baked = textureSampleLevel(landLight, sampC, clamp(landUV, vec2f(0.0), vec2f(1.0)), 0.0);
+  let valleyAO = clamp(1.0 + baked.b * inDomain * 0.52, 0.66, 1.15);
+  let skyHorizonAO = mix(1.0, clamp(baked.a, 0.30, 1.0), inDomain);
+  let topoAmb = valleyAO * skyHorizonAO;
+  albedo *= mix(vec3f(1.0), meadowMacroPatchTint(local.xz, baked.b * inDomain), 0.65);
   let castShadow = meadowShadowVis(local, n);
   let sunSeen = mix(1.0, baked.r, inDomain) * solarShadowVisibility(vec3f(cloudShadowAt(v.world * 0.001, L))).x;
   let direct = sunIlluminance() * sunSeen * solarShadowVisibility(castShadow);
@@ -1461,7 +1512,7 @@ fn meadowThatchOffset(idx: u32) -> f32 {
   let skyLight = textureSampleLevel(envCube, sampC, normalize(vec3f(n.x * 0.6, max(n.y, 0.15), n.z * 0.6)), 6.0).rgb;
   let dryTone = smoothstep(0.68, 1.05, albedo.r / max(albedo.g, 1e-4));
   let canopyTint = mix(vec3f(0.76, 1.0, 0.58), vec3f(1.0, 0.96, 0.86), max(cured, dryTone));
-  let ambient = skyLight * canopyTint * mix(0.55, 1.0, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * basalShade;
+  let ambient = skyLight * canopyTint * mix(0.55, 1.0, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * basalShade * topoAmb;
   let halfway = normalize(view + L);
   var col = albedo * (direct * diffuse * sunDeep / PI + ambient);
   col += lunarSurface(n, view, albedo, 0.82, vec3f(0.025), moonSeen);
@@ -1474,7 +1525,8 @@ fn meadowThatchOffset(idx: u32) -> f32 {
       + lunarSurface(vec3f(0.0, 1.0, 0.0), view, floorSnow.albedo, floorSnow.roughness, vec3f(0.034), moonSeen);
     col = mix(col, snowLit, floorSnow.cover);
   }
-  return MeadowBladeOut(vec4f(surfaceAir(col, v.world), 1.0), mask);
+  let valleyConcavity = clamp(-baked.b * inDomain * 1.85, 0.0, 1.0);
+  return MeadowBladeOut(vec4f(surfaceAirValleys(col, v.world, valleyConcavity), 1.0), mask);
 }
 `;
 }

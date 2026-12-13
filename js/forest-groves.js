@@ -244,19 +244,30 @@ function visitForestGroveTileRow(tj, side, { stand, cover, size, region, harbour
     }
     if (!wooded) continue;
     const tx = x0 + ti * tile, tz = z0 + tj * tile, placeX = Math.round(tx / tile), placeZ = Math.round(tz / tile);
-    const variant = groveHash(placeX, placeZ) % FOREST_GROVE_VARIANTS;
+    const tileHash = groveHash(placeX, placeZ);
+    const variant = tileHash % FOREST_GROVE_VARIANTS;
+    // 8-way dihedral symmetry (4 quarter-turns x mirror) per grove tile eliminates visible 64 m tile repetition
+    // while mapping [0, tile)^2 bijectively onto [0, tile)^2 and preserving inter-tile boundary clearance!
+    const sym = (groveHash(placeX + 19, placeZ - 31) >>> 0) & 7;
+    const rot = sym & 3, flip = (sym & 4) !== 0;
     for (let id = 1; id < m.maxTrees; id++) {
       const at = (variant * m.maxTrees + id) * FOREST_GROVE_TREE_FLOATS, scale = trees[at + 3];
       if (!(scale > 0)) continue;
-      const x = tx + trees[at], z = tz + trees[at + 1];
+      let lx = trees[at], lz = trees[at + 1];
+      if (flip) lx = tile - lx;
+      if (rot === 1) { const t = lx; lx = tile - lz; lz = t; }
+      else if (rot === 2) { lx = tile - lx; lz = tile - lz; }
+      else if (rot === 3) { const t = lx; lx = lz; lz = tile - t; }
+      const x = tx + lx, z = tz + lz;
       if (x <= x0 || z <= z0 || x >= x0 + span || z >= z0 + span) continue;
       const standing = forestGroveStanding(cover, size, region, x, z);
       if (standing < FOREST_GROVE_STANDS) continue;
       const mantle = FOREST_GROVE_MANTLE + (1 - FOREST_GROVE_MANTLE) * groveSmoothstep(FOREST_GROVE_STANDS, 1, standing);
       const inland = groveSmoothstep(FOREST_GROVE_INLAND_METRES[0], FOREST_GROVE_INLAND_METRES[1], Math.hypot(x - harbour.x, z - harbour.z));
-      const seed = groveHash(groveHash(placeX, placeZ), id);
+      const seed = groveHash(tileHash, id);
+      const scaleJitter = 0.88 + (((seed >>> 16) & 0xffff) / 65535) * 0.24;
       const yaw = (trees[at + 2] + seed / 4294967296 * Math.PI * 2) % (Math.PI * 2);
-      visit(x, z, trees[at + 4] | 0, scale * mantle * (harbourShare + (1 - harbourShare) * inland), yaw, seed);
+      visit(x, z, trees[at + 4] | 0, scale * scaleJitter * mantle * (harbourShare + (1 - harbourShare) * inland), yaw, seed);
     }
   }
 }

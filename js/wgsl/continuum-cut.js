@@ -718,10 +718,14 @@ fn continuumTry(slot:u32,i:u32)->u32 {
               let start=farError*scale*focal/max(pixels,1e-4);
               share=u32(round(continuumHandoff(away,start)*255.0));
               let stretch=continuumStretch(record);
+              let isSheared=abs(stretch.w)>1e-4;
               let span=2.0*max(continuumTypeF(model,${CONTINUUM_TYPE.splatRx}u)*0.5*(stretch.x+stretch.z),continuumTypeF(model,${CONTINUUM_TYPE.splatRy}u)*stretch.y)*record.place.w*focal/away;
               let basePixels=continuumImportance(continuumView.scene.x,isImportant);
               let cardCellSize=continuumView.scene.w;
-              let hasCards=cardCellSize>0.5&&!continuumFlagged(record,CONTINUUM_STRUCK);
+              // Sheared contour-following structures (hillside stone walls, fences, palisades with stretch.w = dy/dz)
+              // bypass rigid un-sheared octahedral cards and stay on the GPU-sheared morph.bin continuum so buried
+              // foundations remain cleanly underground with smooth slope continuity down to the horizon splat.
+              let hasCards=cardCellSize>0.5&&!continuumFlagged(record,CONTINUUM_STRUCK)&&!isSheared;
               // Nyquist handoff derived directly from attached card cellSize (1.0 for 1-triangle horizon splats;
               // ~0.33..0.50 * cellSize px for cellSize x cellSize octahedral cards, giving >=2.0x texel supersampling
               // so tall ships, buildings, and trees never magnify pixelated cards at mid-range).
@@ -765,7 +769,7 @@ fn continuumTry(slot:u32,i:u32)->u32 {
             // do, it has none, and they fade as that nears. Each level hands over to the next across the same band.
             var cardShare=0u;
             let cardLevels=u32(continuumView.cards.x);
-            if(cardLevels>0u&&rangeKept&&!alone&&pixels>0.0&&!continuumFlagged(record,CONTINUUM_STRUCK)){
+            if(cardLevels>0u&&rangeKept&&!alone&&pixels>0.0&&!continuumFlagged(record,CONTINUUM_STRUCK)&&abs(continuumStretch(record).w)<=1e-4){
               let per=scale*focal/max(pixels*perspectiveFactor,1e-4);
               let cardStart=continuumView.cardErrors.x*per;
               let farStart=farError*scale*focal/max(pixels,1e-4);

@@ -173,11 +173,12 @@ fn floraTypeSpan(t: u32) -> f32 { return floraCfg.spans[t >> 2u][t & 3u]; }
   let texelM = cfg.domain.z / f32(gSize.x);
   if (gCode != 0u && gEdge >= 0.71 * texelM + 0.6) { return; }
   let litter = gSoft.a;
-  if (litter > 0.62) { return; }
+  if (litter > 0.90) { return; }
 
   let cover = meadowCoverAt(at + floraWarp(at));
-  let amount = smoothstep(0.08, 0.56, cover.r) * (1.0 - 0.72 * litter);
-  if (amount <= 0.06) { return; }
+  // Allow shade-tolerant woodland floor tufts & ferns to grow under dappled forest canopy instead of bare dirt!
+  let amount = smoothstep(0.08, 0.56, cover.r) * (1.0 - 0.52 * litter);
+  if (amount <= 0.05) { return; }
 
   h = continuumHash(h + 0x1b56c4e9u);
   let uKeep = floraUnit(h);
@@ -497,9 +498,13 @@ fn botanicalFloraShade(v: ContinuumVarying, front: bool) -> vec4f {
   let landUV = (v.world.xz - cfg.domain.xy) / cfg.domain.z + 0.5;
   let edge = min(min(landUV.x, 1.0 - landUV.x), min(landUV.y, 1.0 - landUV.y));
   let inDomain = select(0.0, smoothstep(0.0, 0.08, edge), cfg.more.z != 0u);
-  let baked = textureSampleLevel(landLight, sampC, clamp(landUV, vec2f(0.0), vec2f(1.0)), 0.0).rg;
+  let baked = textureSampleLevel(landLight, sampC, clamp(landUV, vec2f(0.0), vec2f(1.0)), 0.0);
+  let valleyAO = clamp(1.0 + baked.b * inDomain * 0.52, 0.66, 1.15);
+  let skyHorizonAO = mix(1.0, clamp(baked.a, 0.30, 1.0), inDomain);
+  let topoAmb = valleyAO * skyHorizonAO;
   var castShadow = vec3f(1.0);
-  if (dist < 180.0) { castShadow = botanicalFloraShadowVis(v.world, n); }
+  let shFade = 1.0 - smoothstep(160.0, 210.0, dist);
+  if (shFade > 0.001) { castShadow = mix(vec3f(1.0), botanicalFloraShadowVis(v.world, n), shFade); }
   let sunSeen = mix(1.0, baked.r, inDomain) * solarShadowVisibility(vec3f(cloudShadowAt(world * 0.001, L))).x;
   let direct = sunIlluminance() * sunSeen * solarShadowVisibility(castShadow);
   let moonSeen = vec3f(mix(1.0, baked.g, inDomain)) * lunarShadowVisibility(castShadow);
@@ -516,8 +521,8 @@ fn botanicalFloraShade(v: ContinuumVarying, front: bool) -> vec4f {
   let gloss = pow(max(dot(n, halfway), 0.0), 24.0) * (0.014 + 0.03 * pow(1.0 - max(dot(n, view), 0.0), 4.0));
   let skyLight = textureSampleLevel(envCube, sampC, normalize(vec3f(n.x * 0.6, max(n.y, 0.15), n.z * 0.6)), 6.0).rgb;
   let canopyTint = mix(vec3f(1.0), vec3f(0.72, 1.0, 0.52), (0.28 + 0.45 * (1.0 - along)) * (1.0 - isDry * 0.7));
-  let ambient = skyLight * canopyTint * mix(0.55, 1.0, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * shade;
-  let sheen = skyLight * (crest * 0.045 * pow(1.0 - max(dot(n, view), 0.0), 2.0) + crest * 0.010) * shade;
+  let ambient = skyLight * canopyTint * mix(0.55, 1.0, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * shade * topoAmb;
+  let sheen = skyLight * (crest * 0.045 * pow(1.0 - max(dot(n, view), 0.0), 2.0) + crest * 0.010) * shade * topoAmb;
 
   var col = albedo * (direct * diffuse * sunDeep / PI + ambient)
           + albedo * throughTint * direct * through * 0.34 / PI
@@ -528,7 +533,8 @@ fn botanicalFloraShade(v: ContinuumVarying, front: bool) -> vec4f {
     col += (textureSampleLevel(envCube, sampC, reflect(-view, n), 3.0).rgb * rainFilmMirror(n, view, rained.wet)
           + direct * pow(max(dot(n, halfway), 0.0), 48.0) * 0.35 * rained.wet / PI) * shade;
   }
-  return vec4f(continuumAir(col, world), 1.0);
+  let valleyConcavity = clamp(-baked.b * inDomain * 1.85, 0.0, 1.0);
+  return vec4f(surfaceAirValleys(col, world, valleyConcavity), 1.0);
 }
 `;
 }

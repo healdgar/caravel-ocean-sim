@@ -747,15 +747,29 @@ export const TERRAIN_LIGHT = FRAME_WGSL + ATMO_CORE_WGSL + /* wgsl */ `
 @group(0) @binding(8) var<storage,read> nearElevation:array<f32>;
 ` + LAND_SAMPLING + SKY_RENDER_FUNCS + /* wgsl */ `
 fn skyBodyVisibility(p:vec2f,h:f32,dir:vec3f)->f32{
-  // Pure mountain terrain-on-terrain horizon shadow; live 2D cloud shadows are sampled per-fragment from cloudShadowMap.
+  // Pure mountain & coastal-cliff terrain-on-terrain horizon shadow; live 2D cloud shadows are sampled per-fragment.
   var v=1.0;
   let horizontal=max(length(dir.xz),0.01);let direction=dir.xz/horizontal;
-  for(var i=0u;i<16u;i++){
-    let reach=28.0*pow(1.31,f32(i));
-    let rayHeight=h+8.0+reach*dir.y/horizontal;
-    v*=smoothstep(-5.0,12.0,rayHeight-landHeight(p+direction*reach));
+  for(var i=0u;i<20u;i++){
+    let reach=8.0*pow(1.24,f32(i));
+    let rayHeight=h+1.6+reach*dir.y/horizontal;
+    v*=smoothstep(-1.8,5.5,rayHeight-landHeight(p+direction*reach));
   }
   return v;
+}
+fn skyApertureVisibility(p:vec2f,h:f32)->f32{
+  // 8-azimuth horizon-angle cosine-weighted sky visibility baked into landLight.a for deep ravine & cliff-base AO.
+  var openSum=0.0;
+  for(var a=0u;a<8u;a++){
+    let ang=f32(a)*0.78539816;
+    let dir=vec2f(cos(ang),sin(ang));
+    var maxSlope=0.0;
+    maxSlope=max(maxSlope,(landHeight(p+dir*22.0)-h)/22.0);
+    maxSlope=max(maxSlope,(landHeight(p+dir*65.0)-h)/65.0);
+    maxSlope=max(maxSlope,(landHeight(p+dir*180.0)-h)/180.0);
+    openSum+=1.0/(1.0+maxSlope*maxSlope);
+  }
+  return clamp(openSum*0.125,0.30,1.0);
 }
 @compute @workgroup_size(8,8)
 fn main(@builtin(global_invocation_id) id:vec3u){
@@ -764,11 +778,13 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   let h=landHeight(p);
   var visibility=0.0;if(F.sunDir.y>0.0){visibility=skyBodyVisibility(p,h,F.sunDir.xyz);}
   var moonVisibility=0.0;if(lunarIrradiance()>0.0){moonVisibility=skyBodyVisibility(p,h,lunarDirection());}
-  // Multiscale valley/ridge cavity AO stored in .b for zero-extra-fetch ravine darkening & crest relief.
-  let hAvg1=0.25*(landHeight(p+vec2f(45.0,0.0))+landHeight(p-vec2f(45.0,0.0))+landHeight(p+vec2f(0.0,45.0))+landHeight(p-vec2f(0.0,45.0)));
-  let hAvg2=0.25*(landHeight(p+vec2f(120.0,0.0))+landHeight(p-vec2f(120.0,0.0))+landHeight(p+vec2f(0.0,120.0))+landHeight(p-vec2f(0.0,120.0)));
-  let cavity=clamp((h-hAvg1)*0.055+(h-hAvg2)*0.024,-0.45,0.35);
-  textureStore(lightOut,vec2i(id.xy),vec4f(visibility,moonVisibility,cavity,1.0));
+  // 3-scale valley/ridge cavity AO stored in .b for ravine darkening, ridge highlights & inland valley mist pooling.
+  let hAvg0=0.25*(landHeight(p+vec2f(18.0,0.0))+landHeight(p-vec2f(18.0,0.0))+landHeight(p+vec2f(0.0,18.0))+landHeight(p-vec2f(0.0,18.0)));
+  let hAvg1=0.25*(landHeight(p+vec2f(52.0,0.0))+landHeight(p-vec2f(52.0,0.0))+landHeight(p+vec2f(0.0,52.0))+landHeight(p-vec2f(0.0,52.0)));
+  let hAvg2=0.25*(landHeight(p+vec2f(140.0,0.0))+landHeight(p-vec2f(140.0,0.0))+landHeight(p+vec2f(0.0,140.0))+landHeight(p-vec2f(0.0,140.0)));
+  let cavity=clamp((h-hAvg0)*0.075+(h-hAvg1)*0.048+(h-hAvg2)*0.022,-0.55,0.40);
+  let skyVis=skyApertureVisibility(p,h);
+  textureStore(lightOut,vec2i(id.xy),vec4f(visibility,moonVisibility,cavity,skyVis));
 }
 `;
 
@@ -915,12 +931,13 @@ fn landFinishShadowed(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibi
   let edgeDist=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
   let isPrimary=select(0.0,1.0,LAND.domain.w>0.05);
   let inPrimaryDomain=isPrimary*smoothstep(0.0,0.08,edgeDist);
-  let bakedLight=textureSampleLevel(landLight,sampC,clamp(uv,vec2f(0.0),vec2f(1.0)),0.0).rgb;
+  let bakedLight=textureSampleLevel(landLight,sampC,clamp(uv,vec2f(0.0),vec2f(1.0)),0.0);
   // Crisp real-time 2D cloud shadows everywhere paired with baked mountain horizon occlusion.
   let cloudSun=solarShadowVisibility(vec3f(cloudShadowAt(world*0.001,F.sunDir.xyz))).x;
   let sunlight=mix(1.0,bakedLight.r,inPrimaryDomain)*cloudSun;
-  let valleyAO=clamp(1.0+bakedLight.b*inPrimaryDomain*0.48,0.70,1.14);
-  let effAmbVis=ambientVisibility*valleyAO;
+  let valleyAO=clamp(1.0+bakedLight.b*inPrimaryDomain*0.52,0.66,1.15);
+  let skyHorizonAO=mix(1.0,clamp(bakedLight.a,0.30,1.0),inPrimaryDomain);
+  let effAmbVis=ambientVisibility*valleyAO*skyHorizonAO;
   // By day the map shades the sun; once the moon is the light it shades the moon and the sun is down.
   let direct=sunIlluminance()*sunlight*solarShadowVisibility(shadowVis);
   // Directional sky-hemisphere + ground/sea bounce irradiance from envCube
@@ -962,7 +979,8 @@ fn landFinishShadowed(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibi
   let k=(effRough+1.0)*(effRough+1.0)*0.125;
   let G=(nDotV/(nDotV*(1.0-k)+k))*(nDotL/(nDotL*(1.0-k)+k));
   let specBRDF=(D*G*fresnelSun)/max(4.0*nDotV,1e-3);
-  let reflStrength=fresnel*smoothFilm*(1.0-effRough*0.78)*(0.26+0.74*effAmbVis);
+  let dielectricIBL=mix(0.26*(1.0-smoothstep(0.38,0.84,effRough)),1.0,smoothFilm);
+  let reflStrength=fresnel*dielectricIBL*(1.0-effRough*0.72)*(0.22+0.78*effAmbVis);
   var skyRefl=vec3f(0.0);
   if(reflStrength>0.001){
     var reflDir=reflect(-v,n);
@@ -976,7 +994,8 @@ fn landFinishShadowed(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibi
   let cloudMoon=lunarShadowVisibility(vec3f(cloudShadowAt(world*0.001,lunarDirection()))).x;
   col+=lunarSurface(n,v,albedo,effRough,vec3f(f0)*metalTint,vec3f(mix(1.0,bakedLight.g,inPrimaryDomain)*cloudMoon)*lunarShadowVisibility(shadowVis));
   col+=lightningSurface(n,v,albedo,effRough)+worldFireSurface(world,n,v,albedo,effRough)+landWindowEmission;
-  col=surfaceAir(col,world);
+  let valleyConcavity=clamp(-bakedLight.b*inPrimaryDomain*1.85,0.0,1.0);
+  col=surfaceAirValleys(col,world,valleyConcavity);
   // Clip cloud integration at high mountain surfaces: high peaks entering the cloud deck get veiled
   // directly from the 2D cloud shadow/optical-depth map (zero 3D texture reads).
   let cloudBaseM=CF.shape.x*1000.0;
@@ -1119,10 +1138,10 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let canopyWeight=smoothstep(0.14,0.62,vegetation)*(1.0-rocky*0.85);
     // The crowns painted on far forest give way to the floor beneath them, where the real trees stand.
     let crownKeep=1.0-gd.near;
-    // Bare slopes below about 60 degrees rest as loose stone; only steeper faces (or glaciated granite ledges) show bedding.
+    // Bare slopes below about 55 degrees rest as loose stone; steeper faces & glaciated coastal ledges expose local bedrock.
     let geo=unpackGeologyCode(nearTerrain.grid.w);
-    let cliff=max(groundDetailEdge(smoothstep(.34,.58,1.0-n.y+grain*.05),breakup,gd.near),coastRock*0.48);
-    // Steep coastal sea cliffs (Scotland gneiss, Dover chalk, basalt, sandstone) carry exposed local bedrock all the way up!
+    let cliff=max(groundDetailEdge(smoothstep(.26,.52,1.0-n.y+grain*.05),breakup,gd.near),coastRock*0.52);
+    // Steep sea & inland cliffs (basalt, gneiss, chalk, limestone, sandstone) carry exposed local bedrock all the way up!
     // Gate cleanly above spring low-water datum so exposed low-tide ledges show authentic coastal bedrock instead of seabed mud!
     let tideL=tideState();
     let tideY=tideL.x;
@@ -1132,10 +1151,14 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let ebbDampY=select(tideY,mix(tideY,tideHi,clamp(-tideRate/0.35,0.0,0.92)),tideRate<-0.01);
     let worldAboveSea=world.y-tideY;
     let worldAboveDamp=world.y-ebbDampY;
-    let cliffGeoRock=cliff*geo.enabled*smoothstep(0.10,0.34,1.0-n.y)*select(1.0,0.25,geo.style==7u);
+    let coldCoast=max(smoothstep(0.40,0.82,rainWeather().w),geo.glaciated*0.85);
+    let macroCav=textureSampleLevel(landLight,sampC,clamp(uv,vec2f(0.0),vec2f(1.0)),0.0).b*select(0.0,1.0,LAND.domain.w>0.05);
+    let cliffBench=smoothstep(0.56,0.82,n.y)*smoothstep(tideHi+2.2,tideHi+6.8,world.y);
+    let cliffGeoRock=cliff*geo.enabled*smoothstep(0.14,0.36,1.0-n.y)*select(1.0,0.28,geo.style==7u);
     let aboveSeaRock=smoothstep(tideLo-0.45,tideLo+0.25,world.y);
-    let geoRock=max(coastRock,cliffGeoRock)*aboveSeaRock;
-    let screeWeight=groundDetailEdge(smoothstep(.10,.30,1.0-n.y+grain*.07),breakup,gd.near)*(1.0-canopyWeight)*(1.0-cliff*.55)*(1.0-geoRock*0.96);
+    let geoRock=max(coastRock,cliffGeoRock*(1.0-cliffBench*0.52))*aboveSeaRock;
+    let screeWeight=groundDetailEdge(smoothstep(.10,.30,1.0-n.y+grain*.07),breakup,gd.near)*(1.0-canopyWeight)*(1.0-cliff*.45)*(1.0-geoRock*0.52);
+    landScreeW=screeWeight;
     // Up close the detail texture has the stones, so this search, the dearest thing on the land, need not run.
     let screeFarFade=1.0-smoothstep(0.35,0.85,footprint);
     var scree=vec3f(0.0,1.0,0.0);
@@ -1144,7 +1167,7 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let sandEdge=groundDetailEdge(select(0.0,clamp((in.kind.y-0.02)/0.98,0.0,1.0),in.kind.x<0.5&&in.kind.y>0.015),gd.big.a*1.4+gd.mid.r*.2+gd.fine.r*.3,gd.near);
     let coastSand=mix(select(0.0,clamp((in.kind.y-0.02)/0.98,0.0,1.0),in.kind.x<0.5&&in.kind.y>0.015),sandEdge,smoothstep(.05,.2,(source.g-max(source.r,source.b))/max(source.g,.02)));
     var sandWet=0.0;
-    let groundCover=landGroundCover(source,1.0-n.y,cliff,crownN1,crownN2,grain,scree.x,world.y-max(tideL.z,0.0),(1.0-canopyWeight)*(1.0-coastSand)*(1.0-geoRock*0.96),nearGround);
+    let groundCover=landGroundCover(source,1.0-n.y,cliff,crownN1,crownN2,grain,scree.x,world.y-max(tideL.z,0.0),(1.0-canopyWeight)*(1.0-coastSand)*(1.0-geoRock*0.72*(1.0-cliffBench*0.65)),nearGround);
     source=groundCover.rgb;
     // Single stones dissolve with distance into tone, so far slopes never read as masonry.
     let screeNear=1.0-smoothstep(.04,.45,footprint);
@@ -1186,6 +1209,7 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     var shoreFoamTrace=0.0;
     var striaCreviceAO=0.0;
     var coastRockRough=0.76;
+    var coastRockRelief=0.0;
     let tSw=F.camPos.w;
     let swHs=clamp(select(0.95,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.045,0.25,3.2);
     let swLen=clamp(select(95.0,F.cascL[1].w,F.cascL[1].w>1.0),30.0,300.0);
@@ -1258,15 +1282,14 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     if(geoRock>0.01){
       // Authentic Nano Banana 3 2K photographic coastal bedrock PBR (Pemaquid/Scottish gneiss, Acadia granite,
       // Dover white chalk & flint, volcanic basalt, red sandstone, continental limestone) — zero synthetic stripes!
-      let coldCoast=max(smoothstep(0.40,0.82,rainWeather().w),geo.glaciated*0.85);
       let effStyle=select(select(0u,1u,coldCoast>0.45),geo.style,geo.enabled>0.5);
       let cr=sampleCoastalRockPBR(effStyle,world,n,dx,dy,geo.strikeDir,footprint);
       var dryBedrock=cr.albedo;
       // Subtle broad geological weathering mottling across tens of meters so wide headlands read organically varied
       let broadMod=landFilteredNoise(world.xz*0.032+vec2f(4.2,-8.1),footprint*0.032);
       dryBedrock*=0.88+0.22*broadMod;
-      // Authentic North Atlantic intertidal biological zonation anchored to local spring tidal envelope [tideLo..tideHi],
-      // plus live wet tide-band darkening following the moving waterline & glistening ebb drainage!
+      // Authentic intertidal biological zonation anchored to local spring tidal envelope [tideLo..tideHi],
+      // golden coastal splash-zone lichen (Xanthoria), cliff-bench moss, and live wet tide-band darkening!
       let tideBand=1.0-smoothstep(min(tideY-0.08,ebbDampY-0.08),max(tideY+rockSplashTop*0.76,ebbDampY+0.42),world.y);
       let algaeClump=smoothstep(0.16,0.68,landFilteredNoise(world.xz*0.095+vec2f(3.2,-7.8),footprint*0.11));
       let midAlgaeElev=smoothstep(tideLo+0.10,tideLo+0.55,world.y)*(1.0-smoothstep(tideHi+0.15,tideHi+0.95,world.y));
@@ -1275,15 +1298,28 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
       let surgeElev=smoothstep(tideLo-0.35,tideLo+0.05,world.y)*(1.0-smoothstep(tideHi-0.15,tideHi+0.45,world.y));
       let surgePatch=coldCoast*surgeElev*smoothstep(0.24,0.78,0.34+0.55*algaeClump);
       let surgeCol=mix(vec3f(0.048,0.056,0.024),vec3f(0.072,0.052,0.034),smoothstep(-0.35,0.45,broadMod));
+      // Supralittoral golden-ochre maritime lichen (2..9 m above spring high tide) on salt-sprayed ledges
+      let lichenElev=smoothstep(tideHi+1.4,tideHi+2.8,world.y)*(1.0-smoothstep(tideHi+6.5,tideHi+11.5,world.y));
+      let lichenN=landFilteredNoise(world.xz*0.24+vec2f(-12.7,8.4),footprint*0.24);
+      let lichenMask=lichenElev*smoothstep(0.22,0.62,n.y)*smoothstep(0.18,0.64,lichenN+broadMod*0.28)*(0.38+0.62*coldCoast)*(1.0-tideBand);
+      let lichenCol=mix(vec3f(0.34,0.22,0.055),vec3f(0.24,0.25,0.12),smoothstep(-0.2,0.45,broadMod));
+      // Damp cliff-bench & crevice emerald/olive moss clinging to upward ledges and recessed hollows above salt spray
+      let mossElev=smoothstep(tideHi+2.4,tideHi+7.2,world.y);
+      let mossCavity=clamp(0.45+(1.0-cr.ao)*0.75+clamp(-macroCav*2.0,0.0,0.45),0.0,1.0);
+      let mossMask=mossElev*smoothstep(0.34,0.74,n.y)*smoothstep(0.06,0.58,algaeClump*0.65+mossCavity*0.55-0.25);
+      let mossCol=mix(vec3f(0.055,0.095,0.032),vec3f(0.092,0.112,0.038),clamp(0.5+0.45*broadMod,0.0,1.0));
       // Keep tide-band darkening modest here since landSurface applies shoreWet & rainWetSurface cleanly once!
       var ledgeTint=mix(dryBedrock,dryBedrock*0.78,tideBand*0.72);
       ledgeTint=mix(ledgeTint,emeraldAlgae,algaeSeep*0.36);
       ledgeTint=mix(ledgeTint,surgeCol,surgePatch*0.28);
+      ledgeTint=mix(ledgeTint,lichenCol,lichenMask*0.42);
+      ledgeTint=mix(ledgeTint,mossCol,mossMask*0.52);
       baseSource=mix(baseSource,ledgeTint,geoRock*0.96);
       swashGloss=max(swashGloss,geoRock*tideBand*0.82);
-      coastRockRough=cr.roughness;
-      striaCreviceAO=(1.0-clamp(cr.ao,0.25,1.0))*geoRock;
+      coastRockRough=mix(cr.roughness,0.92,mossMask*0.55);
+      striaCreviceAO=(1.0-clamp(cr.ao,0.12,1.0))*geoRock;
       coastRockNormalOff=cr.normalOff*geoRock;
+      coastRockRelief=cr.relief*geoRock;
     }
     // Seamless horizon coral-reef pavement on submerged tropical shallows (matches marine-flora.js reefField 1:1
     // so reefs extend continuously from 1 m to the 5 km aerial horizon with zero circular draw-distance cutoff!).
@@ -1329,11 +1365,12 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
       sandWet=max(sandWet,smoothstep(0.30,0.90,bankWet));
       drainRelief+=mudRill*0.004*(1.0-smoothstep(0.15,1.2,footprint));
     }
-    let strataDetailW=landDetailWeight(footprint*0.45)*cliff*rockKeep;
+    let steepCliffWall=smoothstep(0.24,0.62,1.0-n.y);
+    let strataDetailW=landDetailWeight(footprint*0.45)*cliff*rockKeep*(1.0-geoRock*0.92);
     cliffStrata=(sin(world.y*1.95+blockNoise*2.4)*0.65+sin(world.y*4.8-stoneRaw*1.7)*0.35)*strataDetailW;
     ledgeStep=(smoothstep(-0.22,0.32,cliffStrata)-0.5)*strataDetailW;
-    cragFacet=(abs(stoneRaw)-0.32)*landDetailWeight(materialWidth*0.82)*rocky*rockKeep;
-    let rockTone=mix(vec3f(1.0),mix(vec3f(0.94,0.96,1.04),vec3f(1.06,1.01,0.92),clamp(0.5+0.5*cliffStrata,0.0,1.0)),rocky*rockKeep*0.55);
+    cragFacet=(abs(stoneRaw)-0.32)*landDetailWeight(materialWidth*0.82)*rocky*rockKeep*(1.0-steepCliffWall*geoRock*0.85);
+    let rockTone=mix(vec3f(1.0),mix(vec3f(0.94,0.96,1.04),vec3f(1.06,1.01,0.92),clamp(0.5+0.5*cliffStrata,0.0,1.0)),rocky*rockKeep*0.55*(1.0-geoRock*0.85));
     // Dual-scale beach sand ripples: braided cross-shore swash ripples (smoothed under active water film) + fine wind ripples on dry berm
     // Wind and swash ripple only a gentle beach; sand cannot hold them on a hillside.
     let rippleW=landDetailWeight(materialWidth*0.45)*beachSand*(1.0-smoothstep(.05,.14,1.0-n.y));
@@ -1346,39 +1383,53 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let crownGap=clamp(0.42-crownSmooth,0.0,0.42)*landDetailWeight(crownW1)*effCanopy*crownKeep;
     let crownBumpFade=1.0-smoothstep(0.35,1.4,footprint);
     let canopyTone=mix(vec3f(1.0),vec3f(1.0+crownN2*0.09,1.0+crownBillow*0.14,1.0-crownN2*0.06),effCanopy);
-    let isoRockMod=1.0-geoRock;
+    let isoRockMod=mix(1.0,mix(0.36,0.06,steepCliffWall),geoRock);
     albedo=baseSource*rockTone*canopyTone*(1.0+screeTone*rockKeep+(blocks*.15+stone*0.11+cliffStrata*0.075+ledgeStep*0.06+cragFacet*0.05)*isoRockMod+pores*(0.055-beachSand*0.025)*isoRockMod+sandRipple+crownBillow*0.20-crownGap*0.42-(fissure*.085+coarseFissure*.095)*rocky*isoRockMod)*(1.0-basalWetRock*0.34*(1.0-geoRock*0.55));
+    // Mid/Far Macro-Geology Normal Layer (24 m, 82 m, 210 m analytically footprint-filtered):
+    // gives distant mountain flanks, escarpments, and volcanic buttresses crisp sculptural raking-sun relief!
+    let camDistLand=distance(world,F.camPos.xyz);
+    let macroGeoMask=smoothstep(24.0,95.0,camDistLand)*(1.0-smoothstep(2200.0,4800.0,camDistLand))*(0.28+0.72*rocky)*(1.0-beachSand);
+    let mGeo24=landFilteredNoise(world.xz*(1.0/24.0)+vec2f(world.y*0.028,-world.y*0.019),footprint*(1.0/24.0));
+    let mGeo82=landFilteredNoise(world.xz*(1.0/82.0)+vec2f(17.4,-9.2),footprint*(1.0/82.0));
+    let mGeo210=landFilteredNoise(world.xz*(1.0/210.0)+vec2f(-23.1,14.8),footprint*(1.0/210.0));
+    let macroGeoRelief=(mGeo24*0.22+mGeo82*0.48+mGeo210*0.65)*macroGeoMask;
     let soil=stone*(0.025+vegetation*0.012)+pores*(0.006+vegetation*0.006)+sandRipple*0.42+(crownBillow*0.42-crownGap*0.32)*crownBumpFade+drainRelief;
     let rockRelief=(stone*0.15+blocks*.24+cliffStrata*0.048+ledgeStep*0.042+cragFacet*0.035-fissure*0.075-coarseFissure*.11)*isoRockMod+drainRelief;
-    relief=screeRelief*rockKeep+mix(soil,rockRelief,rocky*rockKeep);
+    relief=screeRelief*rockKeep+mix(soil,rockRelief,rocky*rockKeep)+macroGeoRelief+coastRockRelief;
     // Thin receding swash foam lace clinging to wet beach sand & wave-drenched coastal rocks
     if(shoreFoamTrace>0.01){
       let swFoamAlb=mix(vec3f(0.76,0.75,0.72),vec3f(0.84,0.87,0.90),clamp(0.45+0.55*waterFilm,0.0,1.0));
       albedo=mix(albedo,swFoamAlb,shoreFoamTrace*0.72);
     }
-    // Item 3: Valley/ridge macro cavity tone + soft multi-scale organic pasture/turf mottling on open lowlands (no zero-crossing contour rings).
-    let macroCav=textureSampleLevel(landLight,sampC,clamp(uv,vec2f(0.0),vec2f(1.0)),0.0).b*select(0.0,1.0,LAND.domain.w>0.05);
+    // Item 3: Valley/ridge macro cavity tone + soft multi-scale organic pasture/turf/heath mottling on open lowlands.
     let valleyT=clamp(-macroCav*1.65,0.0,0.52)*(1.0-beachSand);
     let ridgeT=clamp(macroCav*1.45,0.0,0.42)*(1.0-beachSand);
     albedo*=mix(vec3f(1.0),vec3f(0.84,0.87,0.80),valleyT)*mix(vec3f(1.0),vec3f(1.08,1.05,0.96),ridgeT);
     let turfFoot=footprint*0.018;
-    let turfFade=landDetailWeight(turfFoot)*(1.0-rocky)*(1.0-beachSand)*(1.0-effCanopy*0.68)*smoothstep(tideHi+1.8,tideHi+7.5,world.y);
+    let turfFade=landDetailWeight(turfFoot)*(1.0-rocky)*(1.0-beachSand)*(1.0-effCanopy*0.68)*smoothstep(tideHi+1.6,tideHi+7.0,world.y);
     if(turfFade>0.01){
       let mBroad=landFilteredNoise(world.xz*0.014+vec2f(11.3,-7.9),footprint*0.014);
       let mMid=landFilteredNoise(vec2f(world.x*0.031-world.z*0.024,world.x*0.024+world.z*0.031)+vec2f(crownN2,crownN1)*0.65,footprint*0.039);
       let mTuft=landFilteredNoise(vec2f(world.x*0.24+world.z*0.17,-world.x*0.17+world.z*0.24)+vec2f(-19.3,14.7),footprint*0.30);
       let mottle=clamp(0.5+0.34*mBroad+0.24*mMid,0.0,1.0);
+      let drySlope=clamp(smoothstep(0.06,0.30,1.0-n.y)+ridgeT*0.6-valleyT*0.5,0.0,1.0);
       let pastureMask=clamp(groundCover.a,0.0,1.0);
-      let lushPasture=mix(albedo*vec3f(0.86,1.04,0.84),vec3f(0.062,0.126,0.038),pastureMask*0.34);
-      let olivePasture=mix(albedo*vec3f(1.02,1.03,0.84),vec3f(0.104,0.130,0.048),pastureMask*0.28);
-      let turfCol=mix(lushPasture,olivePasture,smoothstep(0.22,0.82,mottle))*(1.0+mTuft*0.18*pastureMask);
-      albedo=mix(albedo,turfCol,turfFade*mix(0.32,0.48,pastureMask));
-      relief+=((mottle-0.5)*0.006+mTuft*0.009*pastureMask)*turfFade;
+      // Warm Mediterranean/temperate vs authentic cool boreal coastal heath/moss-olive sward
+      let lushBase=mix(vec3f(0.062,0.122,0.038),vec3f(0.052,0.088,0.040),coldCoast);
+      let oliveBase=mix(vec3f(0.118,0.128,0.048),vec3f(0.096,0.092,0.046),coldCoast);
+      let dryOchre=mix(vec3f(0.185,0.150,0.068),vec3f(0.132,0.092,0.056),coldCoast);
+      let lushPasture=mix(albedo*mix(vec3f(0.86,1.02,0.84),vec3f(0.82,0.92,0.84),coldCoast),lushBase,pastureMask*0.38);
+      let olivePasture=mix(albedo*vec3f(1.02,1.01,0.84),oliveBase,pastureMask*0.34);
+      var turfCol=mix(lushPasture,olivePasture,smoothstep(0.20,0.82,mottle));
+      turfCol=mix(turfCol,mix(albedo*vec3f(1.08,1.00,0.82),dryOchre,0.46),drySlope*smoothstep(0.35,0.85,mottle)*0.48);
+      turfCol*=1.0+mTuft*0.18*pastureMask;
+      albedo=mix(albedo,turfCol,turfFade*mix(0.34,0.52,pastureMask));
+      relief+=((mottle-0.5)*0.006+mTuft*0.010*pastureMask)*turfFade;
     }
     // Item 4: Canopy-floor contact AO under dense forests beyond the real-time shadow-map range (260 m).
     let farCanopyAO=effCanopy*(1.0-landShadowCoverage(world));
     albedo*=1.0-farCanopyAO*0.24;
-    ambientVisibility*=(1.0-crownGap*0.38)*(1.0-(fissure*0.22+coarseFissure*0.25)*rocky)*(1.0-striaCreviceAO*0.42)*(1.0-farCanopyAO*0.44);
+    ambientVisibility*=(1.0-crownGap*0.38)*(1.0-(fissure*0.22+coarseFissure*0.25)*rocky)*(1.0-striaCreviceAO*0.76)*(1.0-farCanopyAO*0.44);
     surfaceWet=max(swashGloss,basalWetRock*0.82);
     let baseRough=mix(mix(0.89+vegetation*0.03-effCanopy*0.05+pores*0.055-rocky*0.09,coastRockRough,geoRock),0.76+pores*0.03,beachSand);
     roughness=clamp(mix(baseRough,mix(0.18,0.055,waterFilm),surfaceWet),0.045,0.98);
@@ -1386,9 +1437,12 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     canopyBackscatter=effCanopy*0.18;
     if(gd.near>0.0){
       let look=groundDetailLook(gd,albedo,world,n,dx,dy,groundCover.a,coastSand,rocky,cliff,screeWeight,canopyWeight,sandWet);
-      albedo=mix(look.albedo,albedo,geoRock*0.94);
+      let geoKeep=clamp(geoRock*mix(0.74,0.98,steepCliffWall),0.0,0.98);
+      albedo=mix(look.albedo,albedo,geoKeep);
       // Wet ground is glossy, and a bumped normal on it is exactly what makes sun glints flash. It stays smooth.
-      relief+=look.relief*(1.0-geoRock*0.84)*(1.0-smoothstep(.12,.45,max(surfaceWet,(1.0-smoothstep(.35,2.2,worldAboveDamp))*.45)));
+      relief+=look.relief*(1.0-geoRock*mix(0.58,0.95,steepCliffWall))*(1.0-smoothstep(.12,.45,max(surfaceWet,(1.0-smoothstep(.35,2.2,worldAboveDamp))*.45)));
+      ambientVisibility*=mix(1.0,look.ao,gd.near*(1.0-geoRock*mix(0.62,0.95,steepCliffWall)));
+      roughness=clamp(roughness+look.roughDelta*gd.near*(1.0-geoRock*mix(0.62,0.95,steepCliffWall))*(1.0-surfaceWet*0.85),0.045,0.98);
     }
     let windMask=clamp(groundCover.a,0.0,1.0)*(1.0-effCanopy)*(1.0-rocky)*(1.0-beachSand)*select(1.0,0.0,isRiverBank);
     let waveWeight=windMask*landDetailWeight(footprint/26.0)*(1.0-smoothstep(1400.0,2350.0,distance(world,F.camPos.xyz)));
@@ -1968,7 +2022,7 @@ struct NearLand {domain:vec4f,grid:vec4f};
 @group(0) @binding(14) var townField:texture_2d<f32>;
 @group(0) @binding(15) var<uniform> townWindow:vec4f;
 ` + ssrBindingsWGSL(0, 27, 28, 'sampC') + TERRAIN_FILTERING + TERRAIN_NEAR_MATERIAL + GROUND_DETAIL_RENDER + GEOLOGY_UNPACK_WGSL + /* wgsl */ `
-struct CoastalRockPBR { albedo:vec3f, normalOff:vec3f, roughness:f32, ao:f32 };
+struct CoastalRockPBR { albedo:vec3f, normalOff:vec3f, roughness:f32, ao:f32, relief:f32 };
 fn coastalRockFallback(style:u32,world:vec3f,n:vec3f,footprint:f32)->CoastalRockPBR{
   let m=0.5+0.5*landFilteredNoise(world.xz*0.18,footprint*0.18);
   var col=mix(vec3f(0.13,0.12,0.10),vec3f(0.20,0.18,0.15),m);
@@ -1977,7 +2031,7 @@ fn coastalRockFallback(style:u32,world:vec3f,n:vec3f,footprint:f32)->CoastalRock
   else if(style==3u){col=mix(vec3f(0.042,0.046,0.052),vec3f(0.088,0.088,0.086),m);}
   else if(style==4u){col=mix(vec3f(0.46,0.45,0.41),vec3f(0.62,0.61,0.56),m);}
   else if(style==6u){col=mix(vec3f(0.135,0.064,0.040),vec3f(0.225,0.115,0.068),m);}
-  return CoastalRockPBR(col,vec3f(0.0),0.78,0.92);
+  return CoastalRockPBR(col,vec3f(0.0),0.78,0.92,0.0);
 }
 fn sampleCoastalRockPBR(style:u32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,strikeDir:vec2f,footprint:f32)->CoastalRockPBR{return coastalRockFallback(style,world,n,footprint);}
 fn landOpaque(in:LandVertex)->vec4f{return landSurface(in,LandPit(vec3f(0.0),-1.0,vec3f(0.0),0.0,1.0,1.0,0.0,1.0,0.0));}
@@ -2001,13 +2055,14 @@ fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
   let verticalBias=abs(n.z)-abs(n.x);
   let vertical=select(world.zy,world.xy,verticalBias>0.0);
   let materialUV=select(world.xz,vertical,rocky>.5);
-  let materialSeam=smoothstep(0.0,.1,abs(rocky-.5))*select(1.0,smoothstep(0.0,.08,abs(verticalBias)),rocky>.5);
+  let materialSeam=smoothstep(0.0,.16,abs(rocky-.5))*select(1.0,smoothstep(0.0,.14,abs(verticalBias)),rocky>.5);
   let materialWidth=landMaterialFootprint3(dx,dy);
   var albedo=source;var relief=0.0;var roughness=0.95;
   var ambientVisibility=0.42+0.35*max(n.y,0.0);
   var surfaceWet=0.0;var mirrorSpread=0.0;
   var canopyBackscatter=0.0;
   var landOnPavedWay=0.0;
+  var landScreeW=0.0;
   var coastRockNormalOff=vec3f(0.0);
   var gd=GroundDetail(0.0,0.0,vec4f(0.0),vec4f(0.0),vec4f(0.0));
   {
@@ -2074,68 +2129,159 @@ export function withCoastalRockLand(source) {
     throw Error('withCoastalRockLand anchor missing from TERRAIN_LAND');
   }
   const rockImpl = /* wgsl */ `
-fn coastalRockTri(evenL:i32,oddL:i32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,strikeDir:vec2f,aniso:vec2f,uvWarp:vec2f,scale:f32,rotC:f32,rotS:f32,wantN:bool)->CoastalRockPBR{
+fn coastalRockHeight(rawA:f32)->f32{
+  // coastal-rock-detail.webp encodes cavity/height in [0.38..1.00]; remap to full [0..1] depth range for crisp POM & overhang shading.
+  return clamp((rawA-0.38)*1.6129,0.0,1.0);
+}
+fn coastalRockPOM(uv0:vec2f,oddL:i32,dux:vec2f,duy:vec2f,vTan:vec2f,vN:f32,depthScale:f32)->vec3f{
+  if(depthScale<=0.001){return vec3f(uv0,0.5);}
+  let invSteps=1.0/6.0;
+  let stepUV=(vTan/max(abs(vN),0.38))*(depthScale*invSteps);
+  var curUV=uv0;
+  var curLayer=1.0;
+  var h=coastalRockHeight(textureSampleGrad(coastalRockTex,groundDetailSampler,curUV,oddL,dux,duy).a);
+  for(var s=0;s<6;s++){
+    if(h>=curLayer){break;}
+    curUV-=stepUV;
+    curLayer-=invSteps;
+    h=coastalRockHeight(textureSampleGrad(coastalRockTex,groundDetailSampler,curUV,oddL,dux,duy).a);
+  }
+  let prevUV=curUV+stepUV;
+  let prevH=coastalRockHeight(textureSampleGrad(coastalRockTex,groundDetailSampler,prevUV,oddL,dux,duy).a);
+  let afterD=h-curLayer;
+  let beforeD=prevH-(curLayer+invSteps);
+  let t=clamp(afterD/max(afterD-beforeD,1e-4),0.0,1.0);
+  let hitUV=mix(curUV,prevUV,t);
+  let hitH=mix(h,prevH,t);
+  return vec3f(hitUV,hitH);
+}
+fn coastalRockTri(topEvenL:i32,topOddL:i32,sideEvenL:i32,sideOddL:i32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,strikeDir:vec2f,aniso:vec2f,uvWarp:vec2f,topScale:f32,sideScale:f32,rotC:f32,rotS:f32,wantN:bool,pomScale:f32)->CoastalRockPBR{
   let wRaw=pow(abs(n)+vec3f(1e-4),vec3f(5.0));
   let w=wRaw/(wRaw.x+wRaw.y+wRaw.z);
   let sDir=vec2f(strikeDir.x*rotC-strikeDir.y*rotS,strikeDir.x*rotS+strikeDir.y*rotC);
   let pDir=vec2f(-sDir.y,sDir.x);
+  let viewDir=normalize(F.camPos.xyz-world);
+  // Blend zenith sky (+Y) with solar direction so overhanging rock ledges cast real dark undersides & bright upward lips even in cliff shadow.
+  let rockKey=normalize(vec3f(F.sunDir.x*0.42,max(F.sunDir.y,0.0)*0.42+0.88,F.sunDir.z*0.42));
+  let doPOM=wantN&&pomScale>0.001;
   // Align top-down coastal ledges along dipping geological strike + organic domain warp (never ruler-straight!)
   let uSt=dot(world.xz,sDir);
   let uDp=dot(world.xz,pDir)*0.78+world.y*0.62;
-  let uvY=(vec2f(uSt,uDp)+uvWarp)*aniso*scale;
-  let duxY=vec2f(dot(dx.xz,sDir),dot(dx.xz,pDir)*0.78+dx.y*0.62)*aniso*scale;
-  let duyY=vec2f(dot(dy.xz,sDir),dot(dy.xz,pDir)*0.78+dy.y*0.62)*aniso*scale;
-  let uvX=(vec2f(world.z*rotC-world.y*rotS,world.z*rotS+world.y*rotC)+uvWarp*0.65)*scale;
-  let duxX=vec2f(dx.z*rotC-dx.y*rotS,dx.z*rotS+dx.y*rotC)*scale;
-  let duyX=vec2f(dy.z*rotC-dy.y*rotS,dy.z*rotS+dy.y*rotC)*scale;
-  let uvZ=(vec2f(world.x*rotC-world.y*rotS,world.x*rotS+world.y*rotC)+uvWarp*0.65)*scale;
-  let duxZ=vec2f(dx.x*rotC-dx.y*rotS,dx.x*rotS+dx.y*rotC)*scale;
-  let duyZ=vec2f(dy.x*rotC-dy.y*rotS,dy.x*rotS+dy.y*rotC)*scale;
-  var albSum=vec3f(0.0);var rghSum=0.0;var nOff=vec3f(0.0);var aoSum=0.0;
+  let uvY0=(vec2f(uSt,uDp)+uvWarp)*aniso*topScale;
+  let duxY=vec2f(dot(dx.xz,sDir),dot(dx.xz,pDir)*0.78+dx.y*0.62)*aniso*topScale;
+  let duyY=vec2f(dot(dy.xz,sDir),dot(dy.xz,pDir)*0.78+dy.y*0.62)*aniso*topScale;
+  let uvX0=(vec2f(world.z*rotC-world.y*rotS,world.z*rotS+world.y*rotC)+uvWarp*0.65)*sideScale;
+  let duxX=vec2f(dx.z*rotC-dx.y*rotS,dx.z*rotS+dx.y*rotC)*sideScale;
+  let duyX=vec2f(dy.z*rotC-dy.y*rotS,dy.z*rotS+dy.y*rotC)*sideScale;
+  let uvZ0=(vec2f(world.x*rotC-world.y*rotS,world.x*rotS+world.y*rotC)+uvWarp*0.65)*sideScale;
+  let duxZ=vec2f(dx.x*rotC-dx.y*rotS,dx.x*rotS+dx.y*rotC)*sideScale;
+  let duyZ=vec2f(dy.x*rotC-dy.y*rotS,dy.x*rotS+dy.y*rotC)*sideScale;
+  var albSum=vec3f(0.0);var rghSum=0.0;var nOff=vec3f(0.0);var aoSum=0.0;var relSum=0.0;
   if(w.y>0.02){
-    let aY=textureSampleGrad(coastalRockTex,groundDetailSampler,uvY,evenL,duxY,duyY);
-    albSum+=pow(max(aY.rgb,vec3f(0.005)),vec3f(2.2))*w.y;rghSum+=aY.a*w.y;
+    let vTanY=vec2f(dot(viewDir.xz,sDir),dot(viewDir.xz,pDir))*aniso;
+    let pomY=select(vec3f(uvY0,0.5),coastalRockPOM(uvY0,topOddL,duxY,duyY,vTanY,viewDir.y,pomScale),doPOM);
+    let uvY=pomY.xy;
+    let aY=textureSampleGrad(coastalRockTex,groundDetailSampler,uvY,topEvenL,duxY,duyY);
+    var colY=pow(max(aY.rgb,vec3f(0.005)),vec3f(2.2));
+    rghSum+=aY.a*w.y;
     if(wantN){
-      let dY=textureSampleGrad(coastalRockTex,groundDetailSampler,uvY,oddL,duxY,duyY);
+      let dY=textureSampleGrad(coastalRockTex,groundDetailSampler,uvY,topOddL,duxY,duyY);
       let tn=dY.rgb*2.0-1.0;
-      nOff+=(vec3f(sDir.x,0.0,sDir.y)*tn.x-vec3f(pDir.x,0.0,pDir.y)*tn.y)*w.y;aoSum+=dY.a*w.y;
+      let hY=coastalRockHeight(dY.a);
+      var occY=smoothstep(0.36,0.96,dY.a);
+      if(doPOM){
+        let lTanY=vec2f(dot(rockKey.xz,sDir),dot(rockKey.xz,pDir))*aniso;
+        let hUpY=coastalRockHeight(textureSampleGrad(coastalRockTex,groundDetailSampler,uvY+lTanY*(pomScale*0.52),topOddL,duxY,duyY).a);
+        let ovh=clamp((hUpY-hY)*2.1,0.0,0.62);
+        let rim=clamp((hY-hUpY)*1.1,0.0,0.34);
+        occY*=1.0-ovh;
+        colY*=1.0+rim*0.42-ovh*0.38;
+      }
+      nOff+=(vec3f(sDir.x,0.0,sDir.y)*tn.x-vec3f(pDir.x,0.0,pDir.y)*tn.y)*w.y;
+      aoSum+=occY*w.y;
+      relSum+=(hY-0.5)*0.34*w.y;
     }else{aoSum+=w.y;}
+    albSum+=colY*w.y;
   }
   if(w.x>0.02){
-    let aX=textureSampleGrad(coastalRockTex,groundDetailSampler,uvX,evenL,duxX,duyX);
-    albSum+=pow(max(aX.rgb,vec3f(0.005)),vec3f(2.2))*w.x;rghSum+=aX.a*w.x;
+    let vTanX=vec2f(viewDir.z*rotC-viewDir.y*rotS,viewDir.z*rotS+viewDir.y*rotC);
+    let pomX=select(vec3f(uvX0,0.5),coastalRockPOM(uvX0,sideOddL,duxX,duyX,vTanX,viewDir.x,pomScale*0.92),doPOM);
+    let uvX=pomX.xy;
+    let aX=textureSampleGrad(coastalRockTex,groundDetailSampler,uvX,sideEvenL,duxX,duyX);
+    var colX=pow(max(aX.rgb,vec3f(0.005)),vec3f(2.2));
+    rghSum+=aX.a*w.x;
     if(wantN){
-      let dX=textureSampleGrad(coastalRockTex,groundDetailSampler,uvX,oddL,duxX,duyX);
+      let dX=textureSampleGrad(coastalRockTex,groundDetailSampler,uvX,sideOddL,duxX,duyX);
       let tn=dX.rgb*2.0-1.0;
-      nOff+=(vec3f(0.0,-rotS,rotC)*tn.x-vec3f(0.0,rotC,rotS)*tn.y)*w.x;aoSum+=dX.a*w.x;
+      let hX=coastalRockHeight(dX.a);
+      var occX=smoothstep(0.36,0.96,dX.a);
+      if(doPOM){
+        let lTanX=vec2f(rockKey.z*rotC-rockKey.y*rotS,rockKey.z*rotS+rockKey.y*rotC);
+        let hUpX=coastalRockHeight(textureSampleGrad(coastalRockTex,groundDetailSampler,uvX+lTanX*(pomScale*0.58),sideOddL,duxX,duyX).a);
+        let ovh=clamp((hUpX-hX)*2.35,0.0,0.68);
+        let rim=clamp((hX-hUpX)*1.25,0.0,0.40);
+        occX*=1.0-ovh;
+        colX*=1.0+rim*0.52-ovh*0.44;
+      }
+      nOff+=(vec3f(0.0,-rotS,rotC)*tn.x-vec3f(0.0,rotC,rotS)*tn.y)*w.x;
+      aoSum+=occX*w.x;
+      relSum+=(hX-0.5)*0.42*w.x;
     }else{aoSum+=w.x;}
+    albSum+=colX*w.x;
   }
   if(w.z>0.02){
-    let aZ=textureSampleGrad(coastalRockTex,groundDetailSampler,uvZ,evenL,duxZ,duyZ);
-    albSum+=pow(max(aZ.rgb,vec3f(0.005)),vec3f(2.2))*w.z;rghSum+=aZ.a*w.z;
+    let vTanZ=vec2f(viewDir.x*rotC-viewDir.y*rotS,viewDir.x*rotS+viewDir.y*rotC);
+    let pomZ=select(vec3f(uvZ0,0.5),coastalRockPOM(uvZ0,sideOddL,duxZ,duyZ,vTanZ,viewDir.z,pomScale*0.92),doPOM);
+    let uvZ=pomZ.xy;
+    let aZ=textureSampleGrad(coastalRockTex,groundDetailSampler,uvZ,sideEvenL,duxZ,duyZ);
+    var colZ=pow(max(aZ.rgb,vec3f(0.005)),vec3f(2.2));
+    rghSum+=aZ.a*w.z;
     if(wantN){
-      let dZ=textureSampleGrad(coastalRockTex,groundDetailSampler,uvZ,oddL,duxZ,duyZ);
+      let dZ=textureSampleGrad(coastalRockTex,groundDetailSampler,uvZ,sideOddL,duxZ,duyZ);
       let tn=dZ.rgb*2.0-1.0;
-      nOff+=(vec3f(rotC,-rotS,0.0)*tn.x-vec3f(rotS,rotC,0.0)*tn.y)*w.z;aoSum+=dZ.a*w.z;
+      let hZ=coastalRockHeight(dZ.a);
+      var occZ=smoothstep(0.36,0.96,dZ.a);
+      if(doPOM){
+        let lTanZ=vec2f(rockKey.x*rotC-rockKey.y*rotS,rockKey.x*rotS+rockKey.y*rotC);
+        let hUpZ=coastalRockHeight(textureSampleGrad(coastalRockTex,groundDetailSampler,uvZ+lTanZ*(pomScale*0.58),sideOddL,duxZ,duyZ).a);
+        let ovh=clamp((hUpZ-hZ)*2.35,0.0,0.68);
+        let rim=clamp((hZ-hUpZ)*1.25,0.0,0.40);
+        occZ*=1.0-ovh;
+        colZ*=1.0+rim*0.52-ovh*0.44;
+      }
+      nOff+=(vec3f(rotC,-rotS,0.0)*tn.x-vec3f(rotS,rotC,0.0)*tn.y)*w.z;
+      aoSum+=occZ*w.z;
+      relSum+=(hZ-0.5)*0.42*w.z;
     }else{aoSum+=w.z;}
+    albSum+=colZ*w.z;
   }
-  return CoastalRockPBR(albSum,nOff,rghSum,aoSum);
+  return CoastalRockPBR(albSum,nOff,rghSum,aoSum,relSum);
 }
 fn sampleCoastalRockPBR(style:u32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,strikeDir:vec2f,footprint:f32)->CoastalRockPBR{
-  var evenL=2;
+  var topEvenL=2;
+  var sideEvenL=2;
   var tint=vec3f(0.90,0.88,0.80);
   // Tile 0 (striated_gneiss) has organic foliation running ~38 deg diagonally across the tile;
   // pre-rotating by -38 deg (c=0.788, s=-0.616) aligns the ragged photographic rock fabric along strikeDir!
   var baseC=1.0;var baseS=0.0;
   var aniso=vec2f(1.0,1.0);
-  if(style==1u){evenL=0;tint=vec3f(0.88,0.92,0.98);baseC=0.788;baseS=-0.616;aniso=vec2f(0.76,1.12);}
-  else if(style==2u){evenL=2;tint=vec3f(0.86,0.82,0.80);aniso=vec2f(0.92,1.04);}
-  else if(style==3u){evenL=6;tint=vec3f(0.82,0.84,0.88);}
-  else if(style==4u){evenL=4;tint=vec3f(1.00,0.99,0.95);}
-  else if(style==6u){evenL=2;tint=vec3f(0.96,0.68,0.50);aniso=vec2f(0.84,1.10);}
-  let oddL=evenL+1;
-  let nFade=1.0-smoothstep(0.16,1.35,footprint);
+  if(style==1u){topEvenL=0;sideEvenL=0;tint=vec3f(0.88,0.92,0.98);baseC=0.788;baseS=-0.616;aniso=vec2f(0.76,1.12);}
+  else if(style==2u){topEvenL=2;sideEvenL=2;tint=vec3f(0.86,0.82,0.80);aniso=vec2f(0.92,1.04);}
+  else if(style==3u){
+    // Volcanic basalt & andesite sea cliffs (Saba, Madeira, Azores, Canaries): dark hexagonal basalt on horizontal
+    // ledges (topEvenL=6) and craggy dark fractured rock (sideEvenL=0, rotated +25 deg) on vertical cliff walls —
+    // never salmon granite and never orthogonal grid lines!
+    topEvenL=6;sideEvenL=0;tint=mix(vec3f(0.92,0.94,0.97),vec3f(1.04,1.06,1.08),smoothstep(0.42,0.78,abs(n.y)));
+    baseC=0.9063;baseS=0.4226;aniso=vec2f(0.92,1.08);
+  }
+  else if(style==4u){topEvenL=4;sideEvenL=4;tint=vec3f(1.00,0.99,0.95);}
+  else if(style==6u){topEvenL=2;sideEvenL=2;tint=vec3f(0.96,0.68,0.50);aniso=vec2f(0.84,1.10);}
+  let topOddL=topEvenL+1;
+  let sideOddL=sideEvenL+1;
+  let nFade=1.0-smoothstep(0.24,1.85,footprint);
   let wantN=nFade>0.02;
+  let camD=distance(world,F.camPos.xyz);
+  let pomScale=(1.0-smoothstep(48.0,120.0,camD))*nFade*0.105;
 
   // Procedural geological strike-dip domain warp: bends & meanders the stone fabric organically without straightening it!
   let sDir0=strikeDir;
@@ -2153,17 +2299,22 @@ fn sampleCoastalRockPBR(style:u32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,strikeDi
   let geoCoord=vec2f(uS,uD)+warpMac*1.55+warpMes*1.45;
   let uvWarp=warpMac*0.58+warpMes*0.65;
 
-  // Dual-scale strike-coherent sampling: Pass B uses only a gentle +11 deg angle wander (NOT 41 deg cross-hatching!)
-  // so wide coastlines stay tile-free while preserving cohesive ragged geological strike flow into the sea.
-  let c11=0.9816;let s11=0.1908;
-  let bC=baseC*c11-baseS*s11;let bS=baseC*s11+baseS*c11;
-  let a=coastalRockTri(evenL,oddL,world,n,dx,dy,strikeDir,aniso,uvWarp,1.0/3.6,baseC,baseS,wantN);
-  let b=coastalRockTri(evenL,oddL,world+vec3f(17.3,5.1,-11.9),n,dx,dy,strikeDir,aniso,uvWarp*1.35,1.0/9.2,bC,bS,wantN);
+  // Dual-scale strike-coherent sampling with larger geological scale on vertical cliff walls (6.4 m & 15.8 m)
+  // so 30 m sea cliffs display heroic strata/fractures instead of miniature repeating tiles!
+  // On volcanic basalt walls (style 3), cross Pass A & B at a wide non-orthogonal angle (-52 deg) with incommensurate
+  // wall scales (6.8 m & 17.4 m) so sheer cliffs read as organic fractured crags with zero repeating grid.
+  let cOff=select(0.9816,0.6157,style==3u);let sOff=select(0.1908,-0.7880,style==3u);
+  let bC=baseC*cOff-baseS*sOff;let bS=baseC*sOff+baseS*cOff;
+  let sideScaleA=select(1.0/6.4,1.0/6.8,style==3u);
+  let sideScaleB=select(1.0/15.8,1.0/17.4,style==3u);
+  let a=coastalRockTri(topEvenL,topOddL,sideEvenL,sideOddL,world,n,dx,dy,strikeDir,aniso,uvWarp,1.0/3.8,sideScaleA,baseC,baseS,wantN,pomScale);
+  let b=coastalRockTri(topEvenL,topOddL,sideEvenL,sideOddL,world+vec3f(17.3,5.1,-11.9),n,dx,dy,strikeDir,aniso,uvWarp*1.35,1.0/9.6,sideScaleB,bC,bS,wantN,0.0);
   let mMix=smoothstep(0.22,0.78,0.5+0.5*landFilteredNoise(vec2f(geoCoord.x*0.038,geoCoord.y*0.095)+vec2f(3.7,-8.1),footprint*0.095));
-  var alb=mix(a.albedo,b.albedo,mMix*0.48)*tint;
-  var rgh=clamp(mix(a.roughness,b.roughness,mMix*0.48),0.45,0.96);
-  var ao=clamp(mix(a.ao,b.ao,mMix*0.48),0.32,1.0);
-  var nOff=mix(a.normalOff,b.normalOff,mMix*0.44)*(0.64*nFade);
+  var alb=mix(a.albedo,b.albedo,mMix*0.44)*tint;
+  var rgh=clamp(mix(a.roughness,b.roughness,mMix*0.44),0.44,0.96);
+  var ao=clamp(mix(a.ao,b.ao,mMix*0.38),0.14,1.0);
+  var nOff=mix(a.normalOff,b.normalOff,mMix*0.38)*(1.42*nFade);
+  var rockRel=mix(a.relief,b.relief,mMix*0.42)*nFade;
 
   // Combine procedural macro-geological lithology beds & irregular mineral lenses WITH the photographic stone texture!
   // Zero sin() corduroy stripes — purely ragged, strike-elongated warped geological noise!
@@ -2179,23 +2330,56 @@ fn sampleCoastalRockPBR(style:u32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,strikeDi
     alb=mix(alb,alb*vec3f(0.56,0.62,0.70),darkSchist*0.68);
     alb=mix(alb,alb*vec3f(1.16,1.18,1.22),paleGneiss*0.38);
     alb=mix(alb,mix(alb,vec3f(0.24,0.168,0.128),0.62),pinkPeg*0.56);
-    ao*=1.0-darkSchist*0.22;
+    ao*=1.0-darkSchist*0.28;
+    rockRel+=(bedField*0.18-darkSchist*0.12)*nFade;
     if(wantN){
-      let macroStep=(bedB*0.24+bedA*0.12)*nFade;
-      nOff+=vec3f(pDir0.x,0.0,pDir0.y)*macroStep;
+      let macroStep=(bedB*0.34+bedA*0.18)*nFade;
+      nOff+=vec3f(pDir0.x,0.14,pDir0.y)*macroStep;
     }
   }else if(style==2u){
     // Acadia granite: warm feldspar vs cool grey exfoliation blocks
     alb*=mix(vec3f(0.86,0.88,0.92),vec3f(1.12,1.02,0.94),clamp(0.5+0.6*bedA,0.0,1.0));
+    rockRel+=bedA*0.14*nFade;
+  }else if(style==3u){
+    // Volcanic basalt & andesite sea cliffs: desaturated dark charcoal-grey stone with angular fractured basalt blocks,
+    // cleaved specular mineral facets, deep POM/overhang shadow cavities, and weathered volcanic ochre pockets
+    // (zero orthogonal plaid grids and zero smooth Perlin zero-crossing contour loops!).
+    let cliffWall=1.0-smoothstep(0.38,0.74,abs(n.y));
+    let vLuma=dot(alb,vec3f(0.299,0.587,0.114));
+    alb=mix(vec3f(vLuma),alb,0.34);
+    let pFlow=vec2f(uS*0.92+world.y*0.39,world.y*0.92-uS*0.39)+warpMac*1.45+warpMes*0.65;
+    let brecciaMac=landFilteredNoise(pFlow*0.055+vec2f(7.3,-11.8),footprint*0.065);
+    let cragMed=landFilteredNoise(pFlow*0.185+vec2f(-9.4,13.7),footprint*0.20);
+    // Angular Voronoi volcanic rock-block joints (straight polygonal cliff fractures, never swirling zebra ribbons!)
+    let blkW=landDetailWeight(footprint*0.24)*cliffWall;
+    let vBlk=landStones(pFlow*0.135);
+    let blkJoint=(1.0-smoothstep(0.015,0.22,vBlk.y))*blkW;
+    let ironPocket=smoothstep(0.26,0.76,landFilteredNoise(pFlow*0.072+vec2f(21.4,6.2),footprint*0.085))*cliffWall;
+    let seepPatch=smoothstep(0.22,0.72,landFilteredNoise(vec2f(uS*0.085+warpMac.x*1.25,world.y*0.048+warpMac.y*1.05),footprint*0.095))*cliffWall;
+    let jutFace=smoothstep(0.10,0.68,cragMed*0.55+brecciaMac*0.45+vBlk.x*0.25)*cliffWall;
+    alb*=mix(vec3f(0.72,0.74,0.78),vec3f(1.26,1.24,1.20),clamp(0.5+0.48*brecciaMac+0.14*vBlk.x*blkW,0.0,1.0));
+    alb=mix(alb,alb*vec3f(1.18,0.96,0.78),ironPocket*0.36);
+    alb*=1.0-seepPatch*0.20;
+    alb*=1.0-blkJoint*0.24;
+    ao*=1.0-blkJoint*0.38;
+    rgh=clamp(mix(rgh,mix(0.95,0.50,jutFace*(1.0-blkJoint)),cliffWall*0.68),0.44,0.96);
+    rockRel+=(brecciaMac*0.26+cragMed*0.16+(vBlk.y-0.55)*0.24*blkW)*cliffWall*nFade;
+    if(wantN){
+      nOff+=(vec3f(sDir0.x,0.52,sDir0.y)*(cragMed*0.28)+vec3f(pDir0.x,-0.42,pDir0.y)*(brecciaMac*0.20))*cliffWall*nFade;
+    }
   }else if(style==4u){
     // Dover white chalk cliffs: subtle horizontal geological strata variation & dark flint shadow bands
     let chalkBed=landFilteredNoise(vec2f(uS*0.025,world.y*0.24+warpMac.y*0.18),footprint*0.24);
     alb*=0.90+0.16*chalkBed;
+    rockRel+=chalkBed*0.14*nFade;
   }else if(style==6u){
     // Old Red Sandstone: ragged warm terracotta vs buff sedimentary beds
     alb*=mix(vec3f(0.82,0.72,0.66),vec3f(1.14,1.06,0.96),clamp(0.5+0.65*bedField,0.0,1.0));
+    rockRel+=bedField*0.16*nFade;
   }
-  return CoastalRockPBR(alb,nOff,rgh,ao);
+  let nOffLen=length(nOff);
+  if(nOffLen>1.35){nOff*=1.35/nOffLen;}
+  return CoastalRockPBR(alb,nOff,rgh,ao,rockRel);
 }`;
   return source
     .replace(bindingAnchor, (m) => `${m}\n@group(0) @binding(10) var coastalRockTex:texture_2d_array<f32>;`)

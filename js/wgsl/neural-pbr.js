@@ -590,23 +590,44 @@ export function withNeuralPbrLand(source, opts = {}) {
     'land',
     `  {
     let npbrCamDist = distance(world, F.camPos.xyz);
-    let npbrWeight = clamp(max(rocky * 0.92, landOnPavedWay * 0.88) * (1.0 - max(pit.cover, 0.0)), 0.0, 1.0);
+    let npbrSoilW = clamp(landScreeW * 0.72, 0.0, 0.72);
+    let npbrWeight = clamp(max(max(rocky * 0.92, landOnPavedWay * 0.88), npbrSoilW) * (1.0 - max(pit.cover, 0.0)), 0.0, 1.0);
     landNpbrGloss = 0.0;
     if (npbrWeight > 0.002 && NPBR.params.x > 0.002 && npbrCamDist < NPBR.params.w) {
-      let horizFace = abs(n.y) > 0.65;
-      let wallAlongX = abs(n.z) >= abs(n.x);
-      let npbrUV = select(select(vec2f(world.z, world.y), vec2f(world.x, world.y), wallAlongX), world.xz, horizFace);
-      let npbrDuDx = select(select(vec2f(dx.z, dx.y), vec2f(dx.x, dx.y), wallAlongX), dx.xz, horizFace);
-      let npbrDuDy = select(select(vec2f(dy.z, dy.y), vec2f(dy.x, dy.y), wallAlongX), dy.xz, horizFace);
+      let an = abs(n);
+      let npbrMat = select(10u, 11u, (landOnPavedWay > 0.05 || npbrSoilW > rocky * 0.85) && rocky < 0.35);
+      // Smooth dominant-axis blend avoids harsh 45-degree UV-plane seam pop on curved cliffs.
+      let twRaw = pow(an + vec3f(1e-4), vec3f(6.0));
+      let tw = twRaw / (twRaw.x + twRaw.y + twRaw.z);
+      let horizFace = an.y >= max(an.x, an.z);
+      let wallAlongX = an.z >= an.x;
+      let seamFade = mix(0.35, 1.0, max(tw.x, max(tw.y, tw.z)));
+      var npbrUV = select(select(vec2f(world.z, world.y), vec2f(world.x, world.y), wallAlongX), world.xz, horizFace);
+      var npbrDuDx = select(select(vec2f(dx.z, dx.y), vec2f(dx.x, dx.y), wallAlongX), dx.xz, horizFace);
+      var npbrDuDy = select(select(vec2f(dy.z, dy.y), vec2f(dy.x, dy.y), wallAlongX), dy.xz, horizFace);
       let npbrHint = select(select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), wallAlongX), vec3f(1.0, 0.0, 0.0), horizFace);
-      let npbrMat = select(10u, 11u, landOnPavedWay > 0.05 && rocky < 0.35);
-      landNpbrGloss = clamp(NPBR.params.z, 0.0, 1.5) * clamp(NPBR.params.x, 0.0, 1.5) * (1.0 - smoothstep(NPBR.params.w * 0.55, NPBR.params.w, npbrCamDist)) * npbrWeight;
-      let npbr = evalNeuralPbr(npbrMat, npbrUV, npbrDuDx, npbrDuDy, npbrCamDist, npbrWeight);
+      // On cliff rock (mat 10), rotate 29 deg and add irrational 3D warp so the 2.27 m latent tile never grids on sheer walls.
+      let npbrRockRot = npbrMat == 10u;
+      if (npbrRockRot) {
+        let rc = 0.8746; let rs = 0.4848;
+        let rw = vec2f(
+          sin(world.y * 0.11 + world.x * 0.07 + world.z * 0.05) + 0.5 * cos(world.z * 0.19 - world.y * 0.08),
+          cos(world.y * 0.09 - world.x * 0.13 + world.z * 0.06) + 0.5 * sin(world.x * 0.17 + world.y * 0.14)
+        ) * 0.68;
+        let uvR = npbrUV + rw;
+        npbrUV = vec2f(uvR.x * rc - uvR.y * rs, uvR.x * rs + uvR.y * rc);
+        npbrDuDx = vec2f(npbrDuDx.x * rc - npbrDuDx.y * rs, npbrDuDx.x * rs + npbrDuDx.y * rc);
+        npbrDuDy = vec2f(npbrDuDy.x * rc - npbrDuDy.y * rs, npbrDuDy.x * rs + npbrDuDy.y * rc);
+      }
+      let effW = npbrWeight * seamFade * select(1.0, mix(0.85, 0.62, smoothstep(0.25, 0.65, 1.0 - an.y)), npbrRockRot);
+      landNpbrGloss = clamp(NPBR.params.z, 0.0, 1.5) * clamp(NPBR.params.x, 0.0, 1.5) * (1.0 - smoothstep(NPBR.params.w * 0.55, NPBR.params.w, npbrCamDist)) * effW;
+      let npbr = evalNeuralPbr(npbrMat, npbrUV, npbrDuDx, npbrDuDy, npbrCamDist, effW);
       let npbrBasis = neuralPbrTangentBasis(n, npbrHint);
+      let npbrN = select(npbr.normalTS, vec2f(npbr.normalTS.x * 0.8746 + npbr.normalTS.y * 0.4848, -npbr.normalTS.x * 0.4848 + npbr.normalTS.y * 0.8746), npbrRockRot);
       albedo = clamp(albedo * npbr.albedoMul, vec3f(0.005), vec3f(0.98));
       roughness = clamp(roughness + npbr.roughDelta, 0.08, 0.98);
       ambientVisibility = clamp(ambientVisibility * npbr.cavityAO, 0.05, 1.0);
-      n = applyNeuralPbrNormal(n, npbrBasis, npbr.normalTS);
+      n = applyNeuralPbrNormal(n, npbrBasis, npbrN);
     }
   }`,
     opts

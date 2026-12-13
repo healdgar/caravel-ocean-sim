@@ -7539,16 +7539,70 @@ const DECK_CREW_TROUSERS = Object.freeze([
   [0.11, 0.09, 0.075], [0.09, 0.11, 0.14], [0.16, 0.12, 0.08], [0.19, 0.15, 0.11],
   [0.07, 0.07, 0.08], [0.22, 0.11, 0.07],
 ]);
+// Atlantic maritime deck-crew complexion & feature palette (linear RGB skin/hair): reflects 1550s Iberian,
+// Mediterranean, Northern European, and West/Central African & Afro-Atlantic mariners working harbor & ocean craft.
 const DECK_CREW_PEOPLE = Object.freeze([
   { skin: [0.74, 0.45, 0.31], hair: [0.048, 0.024, 0.014], face: [0.98, 1.02, 0.003, 1.00] },
   { skin: [0.66, 0.38, 0.23], hair: [0.012, 0.009, 0.008], face: [1.03, 0.98, -0.004, 0.96] },
+  { skin: [0.036, 0.015, 0.009], hair: [0.006, 0.005, 0.005], face: [1.05, 1.04, -0.003, 1.00] },
   { skin: [0.56, 0.30, 0.17], hair: [0.016, 0.011, 0.009], face: [1.04, 1.00, 0.002, 0.98] },
   { skin: [0.39, 0.18, 0.10], hair: [0.010, 0.007, 0.006], face: [1.04, 1.02, 0.004, 0.94] },
-  { skin: [0.21, 0.085, 0.048], hair: [0.012, 0.008, 0.007], face: [1.04, 1.02, -0.002, 0.96] },
+  { skin: [0.062, 0.025, 0.014], hair: [0.007, 0.006, 0.005], face: [1.05, 1.03, -0.002, 0.99] },
   { skin: [0.80, 0.52, 0.36], hair: [0.31, 0.065, 0.016], face: [0.99, 0.96, 0.002, 1.02] },
   { skin: [0.61, 0.33, 0.20], hair: [0.030, 0.016, 0.011], face: [1.01, 1.00, 0.004, 0.98] },
+  { skin: [0.098, 0.041, 0.023], hair: [0.008, 0.006, 0.006], face: [1.04, 1.02, -0.002, 0.97] },
   { skin: [0.46, 0.22, 0.12], hair: [0.011, 0.008, 0.007], face: [1.04, 1.01, 0.003, 0.93] },
 ]);
+const DECK_CREW_INDIGENOUS = Object.freeze([
+  { skin: [0.39, 0.18, 0.10], hair: [0.008, 0.006, 0.006], face: [1.04, 1.02, 0.004, 0.94] },
+  { skin: [0.46, 0.22, 0.12], hair: [0.009, 0.007, 0.006], face: [1.04, 1.01, 0.003, 0.95] },
+]);
+
+// Resolves who mans a physical deck station aboard any active trade, coastal, ocean, ferry, fishing, or river vessel.
+// Guarantees every non-sunk ship has a real helmsman/captain and deck/oar crew (zero unmanned ghost ships).
+export function resolveTradeDeckStationSoul(route, st, stationIndex = 0) {
+  if (!route || !st) return null;
+  const crewList = Array.isArray(route.crew) && route.crew.length
+    ? route.crew
+    : (Array.isArray(route.oarsmen) ? route.oarsmen : []);
+  if (st.station === 'captain') {
+    return route.captain ?? route.pilot ?? {
+      id: null,
+      syntheticSeed: deckCrewStringHash(`${route.id ?? 'vessel'}:captain:${stationIndex}`),
+      sex: 'm',
+      role: st.role || 'captain',
+    };
+  }
+  if (st.station === 'pilot') {
+    return route.pilot ?? route.captain ?? {
+      id: null,
+      syntheticSeed: deckCrewStringHash(`${route.id ?? 'vessel'}:pilot:${stationIndex}`),
+      sex: 'm',
+      role: st.role || 'pilot',
+    };
+  }
+  if (st.station === 'merchant') {
+    if (route.merchant) return route.merchant;
+    const hasCargo = (Array.isArray(route.cargo) && route.cargo.length > 0) || (route.tonnage ?? 0) > 15;
+    if (hasCargo) {
+      return {
+        id: null,
+        syntheticSeed: deckCrewStringHash(`${route.id ?? 'vessel'}:merchant:${stationIndex}`),
+        sex: 'm',
+        role: 'merchant',
+      };
+    }
+    return null;
+  }
+  if (typeof st.station === 'string' && st.station.startsWith('crew:')) {
+    const ci = Number(st.station.slice(5)) | 0;
+    if (crewList[ci]) return crewList[ci];
+    const seed = deckCrewStringHash(`${route.id ?? 'vessel'}:crew:${ci}`);
+    const female = st.role !== 'oarsman' && deckCrewHash(seed, 17) < 0.08;
+    return { id: null, syntheticSeed: seed, sex: female ? 'f' : 'm', role: st.role || 'mariner' };
+  }
+  return null;
+}
 
 function deckCrewHash(a, b = 0) {
   let h = (Math.imul((a | 0) + 0x9e3779b9, 0x85ebca6b) ^ Math.imul((b | 0) + 0x7f4a7c15, 0xc2b2ae35)) >>> 0;
@@ -8360,7 +8414,10 @@ export async function createTradeVessels({
     const h4 = deckCrewHash(stationSeed, 71);
     const h5 = deckCrewHash(stationSeed, 89);
 
-    const person = DECK_CREW_PEOPLE[Math.floor(h0 * DECK_CREW_PEOPLE.length) % DECK_CREW_PEOPLE.length];
+    const isIndig = role === 'paddler';
+    const person = isIndig
+      ? DECK_CREW_INDIGENOUS[Math.floor(h0 * DECK_CREW_INDIGENOUS.length) % DECK_CREW_INDIGENOUS.length]
+      : DECK_CREW_PEOPLE[Math.floor(h0 * DECK_CREW_PEOPLE.length) % DECK_CREW_PEOPLE.length];
     const isElite = role === 'captain' || role === 'merchant';
     const shirt = isElite
       ? DECK_CREW_COATS_ELITE[Math.floor(h1 * DECK_CREW_COATS_ELITE.length) % DECK_CREW_COATS_ELITE.length]
@@ -8398,7 +8455,6 @@ export async function createTradeVessels({
       : (role === 'oarsman' ? (h5 < 0.60 ? 2 : 0) : (Math.floor(h5 * 4) & 3));
     const accent = isElite ? (h1 < 0.55 ? 1 : 2) : (Math.floor(h4 * 4) & 3);
     const rawCompMask = packCrewCompMask({ hair, hat, beard, garment, build, accent });
-    const isIndig = role === 'paddler';
     const sex = female ? 'female' : 'male';
     const reconciled = isIndig
       ? { dress: 0, compMask: 0 }
@@ -8418,29 +8474,7 @@ export async function createTradeVessels({
   }
 
   function resolveStationSoul(route, st, stationIndex) {
-    const crewList = Array.isArray(route.crew) && route.crew.length
-      ? route.crew
-      : (Array.isArray(route.oarsmen) ? route.oarsmen : []);
-    if (st.station === 'captain') {
-      return route.captain ?? route.pilot ?? null;
-    }
-    if (st.station === 'pilot') {
-      return route.pilot ?? route.captain ?? null;
-    }
-    if (st.station === 'merchant') {
-      return route.merchant ?? null;
-    }
-    if (st.station.startsWith('crew:')) {
-      const ci = Number(st.station.slice(5)) | 0;
-      if (crewList[ci]) return crewList[ci];
-      // Ensure every active river-barge oar (`mode === 'river'` / `archetype === 4`) has a seated oarsman at the handle.
-      if (route.mode === 'river' || route.archetype === 4 || String(route.id || '').startsWith('reach:')) {
-        return { id: null, syntheticSeed: deckCrewStringHash(`${route.id}:oar:${ci}`), sex: 'm', role: st.role };
-      }
-    } else if (st.station === 'pilot' && (route.mode === 'river' || String(route.id || '').startsWith('reach:'))) {
-      return { id: null, syntheticSeed: deckCrewStringHash(`${route.id}:pilot:${stationIndex}`), sex: 'm', role: 'pilot' };
-    }
-    return null;
+    return resolveTradeDeckStationSoul(route, st, stationIndex);
   }
 
   // Who stands at each station, which body they wear and which clip they work: laid out on the CPU when the traffic,
@@ -8466,13 +8500,9 @@ export async function createTradeVessels({
       v.crewSlot = slot;
       const stations = Array.isArray(v.arch?.deckStations) ? v.arch.deckStations : [];
       const r = v.route;
-      const isReachShuttle = String(r.id || '').startsWith('reach:');
       for (let si = 0; si < stations.length && si < MAX_DECK_STATIONS_PER_VESSEL; si++) {
         const st = stations[si];
-        let soul = resolveStationSoul(r, st, si);
-        if (!soul && isReachShuttle && st.station === 'pilot') {
-          soul = { id: null, syntheticSeed: deckCrewStringHash(`${r.id}:pilot`), sex: 'm', role: 'pilot' };
-        }
+        const soul = resolveStationSoul(r, st, si);
         if (!soul) continue;
         const seedBase = soul.id != null
           ? (Number(soul.id) || deckCrewStringHash(String(soul.id)))

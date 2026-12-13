@@ -145,12 +145,12 @@ export const CLOUD_BINDINGS = CLOUD_FRAME_STRUCT + /* wgsl */ `
 @group(1) @binding(3) var cloudSampler:sampler;
 `;
 
-// Single-tap 2D periodic cloud-shadow lookup for terrain, city, forest, meadow, herds, inland water & shafts.
+// Single-tap 2D periodic cloud-shadow lookup for terrain, city, forest, meadow, boulders, vineyards, herds, inland water & shafts.
 // Uses only 1 sampled 2D texture (saving a texture slot vs the old 2x 3D lookup) with exact wind advection.
-export const CLOUD_SHADOW_BINDINGS = CLOUD_FRAME_STRUCT + /* wgsl */ `
-@group(1) @binding(0) var<uniform> CF:CloudFrame;
-@group(1) @binding(5) var cloudShadowMap:texture_2d<f32>;
-@group(1) @binding(6) var cloudShadowSampler:sampler;
+export const cloudShadowBindingsAt = (group, cfBinding, mapBinding, samplerBinding) => CLOUD_FRAME_STRUCT + /* wgsl */ `
+@group(${group}) @binding(${cfBinding}) var<uniform> CF:CloudFrame;
+@group(${group}) @binding(${mapBinding}) var cloudShadowMap:texture_2d<f32>;
+@group(${group}) @binding(${samplerBinding}) var cloudShadowSampler:sampler;
 fn cloudShadowRawAt(worldKm:vec3f,lightDir:vec3f)->vec2f {
   if(CF.screen.w<0.5||lightDir.y<=0.0){return vec2f(1.0,0.0);}
   let elev=max(lightDir.y,0.08);
@@ -163,6 +163,7 @@ fn cloudShadowAt(worldKm:vec3f,lightDir:vec3f)->f32 {
   return cloudShadowRawAt(worldKm,lightDir).r;
 }
 `;
+export const CLOUD_SHADOW_BINDINGS = cloudShadowBindingsAt(1, 0, 5, 6);
 
 // Storage-buffer bilinear 2D cloud-shadow lookup for oceanPipe (0 extra sampled textures, keeps <= 16 limit).
 export const cloudShadowGridWGSL = (group, cfBinding, gridBinding) => /* wgsl */ `

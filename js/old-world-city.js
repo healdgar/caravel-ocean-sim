@@ -96,7 +96,7 @@ export function resampleCityLine(pts, step) {
  * as taken; `rr` answers a number from 0 to 1. Every building is stood at its type's own size (js/old-world-buildings.js
  * cityVariant chooses the size of its family that fits its plot): nothing is stretched.
  */
-export function cityMasonry({ heightAt, blocks, typed, typedTypes, typedBlocks, gates, keep, rr }) {
+export function cityMasonry({ heightAt, blocks, typed, typedTypes, typedBlocks, typedSlopes = null, gates, keep, rr }) {
   /* ---- how a block stands on ground that is not level: its floor at the height of its
      street side, its walls carried down to the lowest corner ---- */
   const seatBlock = (f, front = null) => {
@@ -113,10 +113,11 @@ export function cityMasonry({ heightAt, blocks, typed, typedTypes, typedBlocks, 
   };
   // A building of a Cairn type, at its own size: where it stands, how it is turned, and its tone. The blocks pushed
   // just before it are its plot's (`own` of them), which keep trees and grass off it and go when it is shot down.
-  const pushTyped = (type, x, floor, z, yaw, tone, own = 1) => {
+  const pushTyped = (type, x, floor, z, yaw, tone, own = 1, slope = 0) => {
     typed.push(x, floor, z, yaw, tone);
     typedTypes.push(type);
     typedBlocks.push(blocks.length / CITY_BLOCK_FLOATS - own, own);
+    if (typedSlopes) typedSlopes.push(slope);
   };
   // The type of `type`'s family that fits plot `f` (`up` high, if asked), and the ground it stands on within it: the
   // middle of its front, and back from the street as far as the plot's own front (`front`) or in the plot's middle.
@@ -154,6 +155,14 @@ export function cityMasonry({ heightAt, blocks, typed, typedTypes, typedBlocks, 
   // Where a section stands on its run: the higher of its ends' mean and a little below its middle, so that neither end
   // hangs over a hollow.
   const seatRun = ({ x, z, half, ux, uz }) => Math.max(0.5 * (heightAt(x - ux * half, z - uz * half) + heightAt(x + ux * half, z + uz * half)), heightAt(x, z) - 0.22);
+  // Where a contour-following run (dry-stone wall, rail fence, palisade) stands: midpoint elevation between its two
+  // ends and the vertical shear dy/dz along its local +z axis so consecutive sections join flush at shared joints and
+  // follow hillsides smoothly while masonry faces, posts and stakes stay plumb.
+  const slopeRun = ({ x, z, half, ux, uz }) => {
+    const h0 = heightAt(x - ux * half, z - uz * half), h1 = heightAt(x + ux * half, z + uz * half);
+    const slope = Math.max(-1.2, Math.min(1.2, (h1 - h0) / Math.max(2 * half, 1e-3)));
+    return { floor: 0.5 * (h0 + h1), slope };
+  };
   // A field fence from a to b, of rails or dry stone (js/old-world-works.js WORKS_FENCE): its panels or courses laid in
   // sections where `clear(x, z, half)` lets each stand, each rail section owning the post at its start and a post
   // ending every stretch of them. Answers how many sections it laid.
@@ -164,7 +173,8 @@ export function cityMasonry({ heightAt, blocks, typed, typedTypes, typedBlocks, 
     const post = () => { if (open) pushTyped(CITY_TYPE.FENCE_POST, open[0], heightAt(open[0], open[1]), open[1], open[2], tone, 0); open = null; };
     for (const run of list) {
       if (!clear(run.x, run.z, run.half)) { post(); continue; }
-      pushTyped(cityVariant(type, null, 2 * run.half), run.x, seatRun(run), run.z, run.yaw, tone, 0);
+      const { floor, slope } = slopeRun(run);
+      pushTyped(cityVariant(type, null, 2 * run.half), run.x, floor, run.z, run.yaw, tone, 0, slope);
       laid++;
       open = stone ? null : [run.x + run.ux * run.half, run.z + run.uz * run.half, run.yaw];
     }
@@ -232,5 +242,5 @@ export function cityMasonry({ heightAt, blocks, typed, typedTypes, typedBlocks, 
     keep(f);
     pushTyped(CITY_TYPE.GATE, q.x, floor, q.z, yaw, 0.9);
   };
-  return { seatBlock, pushBlock, pushTyped, fit, sections, seatRun, fence, curtain, tower, bastion, gate };
+  return { seatBlock, pushBlock, pushTyped, fit, sections, seatRun, slopeRun, fence, curtain, tower, bastion, gate };
 }

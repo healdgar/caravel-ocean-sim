@@ -63,17 +63,24 @@ const TOWN_PEOPLE_EUROPEAN = Object.freeze([
 // West & Central African residents (enslaved and freed): Cristóvão Rodrigues de Oliveira's 1551 Sumário
 // recorded ~9,950 people of African descent among Lisbon's ~100,000 residents (~10%).
 const TOWN_PEOPLE_AFRICAN = Object.freeze([
-  { skin: [122, 76, 52], hair: [18, 15, 14], face: [1.04, 1.02, -.002, .96] },
-  { skin: [96, 58, 40], hair: [16, 13, 12], face: [1.05, 1.04, -.003, 1] },
-  { skin: [78, 46, 32], hair: [15, 12, 11], face: [1.05, 1.03, -.002, .99] },
+  { skin: [52, 31, 22], hair: [14, 12, 11], face: [1.05, 1.04, -.003, 1.00] },
+  { skin: [66, 40, 28], hair: [15, 12, 11], face: [1.05, 1.03, -.002, .99] },
+  { skin: [82, 50, 34], hair: [16, 13, 12], face: [1.04, 1.02, -.002, .97] },
+  { skin: [98, 60, 42], hair: [18, 15, 14], face: [1.04, 1.02, -.002, .96] },
 ]);
 
 export function africanDescentShareForPort(port) {
   const key = String(port?.regionId ?? port?.id ?? port?.name ?? '').toLowerCase();
-  if (/cabo-verde|cape-verde|santiago|elmina|mina|guinea|senegal|goree|luanda|sao-tome/.test(key)) return 0.75;
-  if (/havana|habana|santo-domingo|cartagena|port-royal|jamaica|barbados|bahia|salvador|pernambuco|recife|veracruz|caribbean/.test(key)) return 0.28;
+  if (/cabo-verde|cape-verde|santiago|elmina|mina|guinea|senegal|goree|luanda|sao-tome|benin|accra|dakar|kongo|angola/.test(key)) return 0.75;
+  if (/havana|habana|santo-domingo|cartagena|port-royal|jamaica|barbados|bahia|salvador|pernambuco|recife|veracruz|caribbean|saba|curacao|antilles|martinique|guadeloupe|nevis|antigua|hispaniola|puerto-rico|trinidad/.test(key)) return 0.28;
   if (/lisbon|lisboa|tagus|setubal|lagos|faro|seville|sevilla|cadiz|sanlucar|madeira|funchal|azores|canary|canaries|tenerife|las-palmas/.test(key)) return 0.10;
   if (/porto|vigo|coruna|bilbao|bordeaux|nantes|la-rochelle|brest|london|bristol|plymouth|antwerp|amsterdam|rotterdam|hamburg|danzig|venice|genoa|naples|palermo|marseille/.test(key)) return 0.03;
+  const lat = Number(port?.lat), lon = Number(port?.lon);
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    if (lat >= -22 && lat <= 22 && lon >= -26 && lon <= 16) return 0.75;
+    if ((lat >= 8 && lat <= 26 && lon >= -88 && lon <= -58) || (lat >= -26 && lat <= 6 && lon >= -52 && lon <= -33)) return 0.28;
+    if (lat >= 27 && lat <= 41 && lon >= -32 && lon <= -5) return 0.10;
+  }
   return 0.08;
 }
 

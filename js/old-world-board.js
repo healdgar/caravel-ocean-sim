@@ -587,7 +587,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const bounds = { x0: ox - half, z0: oz - half, x1: ox + half, z1: oz + half };
   const inside = (x, z, pad) => x > bounds.x0 + pad && x < bounds.x1 - pad && z > bounds.z0 + pad && z < bounds.z1 - pad;
   const rr = mulberry((Math.round(port.center.x * 7.3) * 73856093) ^ (Math.round(port.center.z * 5.1) * 19349663) ^ (board.seed | 0) ^ 0x2b0a4d17);
-  const blocks = [], typed = [], typedTypes = [], typedBlocks = [], typedRefs = [], gates = [], lots = [], churches = [];
+  const blocks = [], typed = [], typedTypes = [], typedBlocks = [], typedSlopes = [], typedRefs = [], gates = [], lots = [], churches = [];
   // How many of the types stood just after a building are fixed to it (its pentice, sign, ale-stake): they are
   // no targets of their own, and go when it is shot down.
   const attached = new Map();
@@ -604,7 +604,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   // Whether a river's own channel, and the metre of bank its bed is carved to, runs under a footprint: what stands
   // over it must let its water through (js/board-waterfront.js lays a quay there on arches).
   const channelUnder = (fp) => riverSegs.some(fp.x, fp.z, Math.hypot(fp.w, fp.d) * 0.5 + 16, (g) => segRectDist(fp, g.ax, g.az, g.bx, g.bz) < g.channel + 1);
-  const { seatBlock, pushBlock, pushTyped, fit, sections, seatRun, fence: layFence, curtain, tower, bastion, gate } = cityMasonry({ heightAt, blocks, typed, typedTypes, typedBlocks, gates, keep, rr });
+  const { seatBlock, pushBlock, pushTyped, fit, sections, seatRun, slopeRun, fence: layFence, curtain, tower, bastion, gate } = cityMasonry({ heightAt, blocks, typed, typedTypes, typedBlocks, typedSlopes, gates, keep, rr });
   const taken = (f, gap) => solids.some(f.x, f.z, Math.hypot(f.w, f.d) / 2 + 34, (o) => cityFootprintsOverlap(f, o, gap));
   const overlapsPlaced = (f, gap = 0.45) => placed.some(f.x, f.z, Math.hypot(f.w, f.d) / 2 + 24, (o) => cityFootprintsOverlap(f, o, gap));
   const occupy = (f) => { const r = Math.hypot(f.w, f.d) / 2; placed.add(f, f.x - r, f.z - r, f.x + r, f.z + r); lots.push(f); };
@@ -1160,7 +1160,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       }
     }
     for (const { run, f } of laid) {
-      pushTyped(cityVariant(CITY_TYPE.PALISADE, null, 2 * run.half), run.x, seatRun(run), run.z, run.yaw, 0.5, 0);
+      const { floor, slope } = slopeRun(run);
+      pushTyped(cityVariant(CITY_TYPE.PALISADE, null, 2 * run.half), run.x, floor, run.z, run.yaw, 0.5, 0, slope);
       keep(f); palisadeLengths++;
     }
   };
@@ -1384,7 +1385,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         if (Math.hypot(bx - ax, bz - az) < 1) return;
         for (const run of sections(ax, az, bx, bz, { unit: unitM, counts, past: 0.1, cover: true, sink: 0.35 })) {
           const f = footprint(run.x, run.z, pWidth, 2 * run.half, run.yaw);
-          pushTyped(cityVariant(CITY_TYPE.PALISADE, null, 2 * run.half), run.x, seatRun(run), run.z, run.yaw, 0.5, 0);
+          const { floor, slope } = slopeRun(run);
+          pushTyped(cityVariant(CITY_TYPE.PALISADE, null, 2 * run.half), run.x, floor, run.z, run.yaw, 0.5, 0, slope);
           keep(f); palisadeLengths++;
         }
       };
@@ -1580,6 +1582,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     if (eaves) pushBlock(footprint(f.x, f.z, f.d, f.w, f.yaw + Math.PI / 2), T.height, 0.36 * T.length / 2, CITY_ROOF.GABLE + CITY_TYPED_ROOF, wallMat, tone, base);
     else pushBlock(f, T.height, 0.5 * T.width / 2, CITY_ROOF.GABLE + CITY_TYPED_ROOF, wallMat, tone, base);
     pushTyped(type, at.x, base.floor, at.z, at.yaw, tone);
+    at.h = T.height;
     occupy(at); houses++;
     const house = typedTypes.length - 1;
     if (toStreet && k < count) standFront(k, at, base.floor, T.height, extraMural);
@@ -1601,6 +1604,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
     pushTyped(type, nave.x, base.floor, nave.z, f.yaw, tone, 1 + sides.length);
     const whole = footprint(nave.x, nave.z, T.width + 2 * C.tower, T.length, f.yaw);
+    whole.h = T.height;
     keep(whole); occupy(whole);
     churches.push({ x: nave.x, z: nave.z, great });
   };
@@ -1622,6 +1626,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     pushBlock(Far, key === 'WHARF' ? 0.05 : key === 'QUARRY' ? 1.3 : T.height, rise, roof + CITY_TYPED_ROOF + thatch, wall, wall === 19 || paint < 0 && wall === 12 ? tone : 0.86 + 0.1 * hu, base);
     pushTyped(type, g.x, base.floor, g.z, g.yaw, tone);
     if (thatch) g.thatch = true;
+    g.h = T.height;
     keep(g); occupy(g);
     const stood = typedTypes.length - 1;
     if (fronted && toStreet) standFront(k, g, base.floor, T.height);
@@ -2599,21 +2604,30 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     if (!town) camp(x, z, Math.max(4, Math.min(24, Math.round(host.men / 25))), CITY_PAINT.LINEN, 113 + at);
   });
   // A work in hand. On a building that stands (its fabric being mended, raised or rebuilt): a scaffold against its
-  // back, a side or its front, whichever is clear, its frame to the wall. On open ground (something new): scaffold
-  // and stacks where it will stand.
+  // back, a side or its front, whichever is clear, its frame to the wall — tall masonry buildings and major fabric
+  // works erect a 16th-century wooden construction crane with pulleys & treadwheel windlass. On open ground:
+  // scaffold (or wooden derrick crane for major sites) and stacks where it will stand.
   const clearAt = (x, z, but) => dry(x, z) && streetEdge(x, z, 3) > 0.6 && !placed.some(x, z, 6, (o) => o !== but && rectDist(o, x, z) <= 2.6);
+  const tallCraneType = cityVariant(CITY_TYPE.SCAFFOLD, null, null, 12);
   for (const site of works.sites ?? []) {
     const x = ox + site.x, z = oz + site.z;
     let on = null;
     placed.some(x, z, 1, (o) => { if (rectDist(o, x, z) > 0.5) return false; on = o; return true; });
     if (!on) {
-      if (site.kind !== 'fabric' && clearAt(x, z, null)) { slight(CITY_TYPE.SCAFFOLD, x, heightAt(x, z), z, boardHashUnit(Math.round(x), Math.round(z)) * Math.PI); built.scaffolds++; }
+      if (site.kind !== 'fabric' && clearAt(x, z, null)) {
+        const useCrane = boardHashUnit(Math.round(x) + 17, Math.round(z) - 23) < 0.38;
+        slight(useCrane ? tallCraneType : CITY_TYPE.SCAFFOLD, x, heightAt(x, z), z, boardHashUnit(Math.round(x), Math.round(z)) * Math.PI);
+        built.scaffolds++;
+      }
       continue;
     }
+    const tall = (on.h ?? 0) >= 7.5 || Math.max(on.w, on.d) >= 13;
+    const scType = tall ? tallCraneType : CITY_TYPE.SCAFFOLD;
+    const scOff = tall ? 3.2 : 2.8;
     for (const [ux, uz, half, turn] of [[0, 1, on.d / 2, Math.PI], [1, 0, on.w / 2, -Math.PI / 2], [-1, 0, on.w / 2, Math.PI / 2], [0, -1, on.d / 2, 0]]) {
-      const [px, pz] = local(on, ux * (half + 2.8), uz * (half + 2.8));
+      const [px, pz] = local(on, ux * (half + scOff), uz * (half + scOff));
       if (!clearAt(px, pz, on)) continue;
-      slight(CITY_TYPE.SCAFFOLD, px, heightAt(px, pz), pz, on.yaw + turn); built.scaffolds++;
+      slight(scType, px, heightAt(px, pz), pz, on.yaw + turn); built.scaffolds++;
       break;
     }
   }
@@ -3868,6 +3882,22 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
             }
           }
         }
+      } else {
+        const fam = cityFamilyOf(typedTypes[i])?.key;
+        if (fam === 'FENCE_STONE' || fam === 'FENCE_RAIL' || fam === 'PALISADE') {
+          const at = i * CITY_TYPED_FLOATS, tx = typed[at], tz = typed[at + 2], yaw = typed[at + 3];
+          const halfLen = (CITY_BUILDING_TYPES[typedTypes[i]]?.length ?? 0) * 0.5;
+          const ux = Math.sin(yaw), uz = Math.cos(yaw);
+          const x0 = tx - ux * halfLen, z0 = tz - uz * halfLen, x1 = tx + ux * halfLen, z1 = tz + uz * halfLen;
+          if (Math.abs(origAt(x0, z0) - heightAt(x0, z0)) > 0.01 || Math.abs(origAt(x1, z1) - heightAt(x1, z1)) > 0.01) {
+            const { floor, slope } = slopeRun({ x: tx, z: tz, half: halfLen, ux, uz });
+            typed[at + 1] = floor;
+            typedSlopes[i] = slope;
+          }
+        } else if (fam === 'FENCE_POST') {
+          const at = i * CITY_TYPED_FLOATS, tx = typed[at], tz = typed[at + 2];
+          if (Math.abs(origAt(tx, tz) - heightAt(tx, tz)) > 0.01) typed[at + 1] = heightAt(tx, tz);
+        }
       }
       i += span;
     }
@@ -4135,6 +4165,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const plan = {
     blocks: new Float32Array(blocks), count: blockCount, houses, streets, places: squares, gates, churches, lots, paving, standing,
     typed: new Float32Array(typed), typedTypes: new Uint32Array(typedTypes), typedCount: typedTypes.length, typedBlocks: new Uint32Array(typedBlocks),
+    typedSlopes: new Float32Array(typedSlopes),
     typedAttached: Uint8Array.from({ length: typedTypes.length }, (_, i) => attached.get(i) ?? 0),
     // The model's building each stands for (an index into the record's buildings, -1 none), and what it is called.
     typedRefs: Int32Array.from({ length: typedTypes.length }, (_, i) => typedRefs[i] ?? -1), typedNames,

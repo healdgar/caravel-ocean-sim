@@ -25,7 +25,7 @@ export function seedVegetation(region,sampleHeight,mask){
 // Authored local ground cover: the rocks lying about the land, drawn by the boulder continuum
 // (js/boulder-continuum.js); its grass is the meadow's (js/meadow-grass.js). Region-resident patch bounds are
 // cheap; a patch's rocks are worked out when it comes into range.
-export const GROUND_COVER=Object.freeze({patchSpan:64,rocksPerPatch:36,maxExtent:5.2});
+export const GROUND_COVER=Object.freeze({patchSpan:64,rocksPerPatch:56,maxExtent:5.2});
 export const ROCK_ARCHETYPES=6;
 export function createGroundCoverPatches(region,sampleHeight,extraHeightBounds=null){
   const span=GROUND_COVER.patchSpan,count=Math.ceil(region.span/span),patches=[];
@@ -62,43 +62,61 @@ export function groundCoverInstances(patch,sampleHeight,mayLieAt=null,rockinessA
     let u=rand(),v=rand();
     const density=rand(),seed=rand(),size=rand(),tall=rand();
     let x=patch.x+u*span,z=patch.z+v*span,h=sampleHeight(x,z);
-    const coastalSlot=i>=3;
+    const coastalSlot=i>=23;
     if(coastalSlot){
       if(!patchHasCoast)continue;
-      // Physical 3D coastal bedrock slabs & glacial erratic boulders along rocky headlands (-0.85 m .. +5.4 m).
-      // Retry up to 5 deterministic samples inside a coastal patch so rocky headlands armor densely with real 3D rock!
-      const isSlab=i>=19;
-      const maxH=isSlab?5.4:3.6;
+      // Physical 3D coastal bedrock slabs & glacial erratic boulders along rocky headlands (-0.85 m .. +5.6 m).
+      // Retry up to 6 deterministic samples inside a coastal patch so rocky headlands armor densely with real 3D rock!
+      const isSlab=i>=39;
+      const maxH=isSlab?5.6:3.8;
       let placed=false;
       for(let attempt=0;attempt<6;attempt++){
         if(attempt>0){u=rand();v=rand();x=patch.x+u*span;z=patch.z+v*span;h=sampleHeight(x,z);}
         if(h<-0.85||h>maxH||(mayLieAt&&!mayLieAt(x,z)))continue;
         const rocky=rockinessAt?rockinessAt(x,z):-1;
-        if(rocky>=0&&rocky<(isSlab?0.28:0.20))continue;
+        if(rocky>=0&&rocky<(isSlab?0.26:0.18))continue;
         placed=true;break;
       }
       if(!placed)continue;
       const sx=(sampleHeight(x+.5,z)-sampleHeight(x-.5,z)),sz=(sampleHeight(x,z+.5)-sampleHeight(x,z-.5)),slope=Math.hypot(sx,sz);
       const rocky=rockinessAt?rockinessAt(x,z):-1;
-      const maxCoastalSlope=isSlab?0.74:0.86;
+      const maxCoastalSlope=isSlab?0.78:0.90;
       if(rocky>=0){
-        if(rocky<0.20||slope>maxCoastalSlope)continue;
-        const prob=Math.min(0.98,0.40+rocky*0.58+slope*0.22);
+        if(rocky<0.18||slope>maxCoastalSlope)continue;
+        const prob=Math.min(0.98,0.42+rocky*0.56+slope*0.22);
         if(density>prob)continue;
       }else{
         if(slope<0.18||slope>maxCoastalSlope||density>0.55+slope*0.35)continue;
       }
-      const whaleback=isSlab?1.80:1.05;
+      const whaleback=isSlab?1.82:1.08;
       const radius=Math.min(4.85,(0.95+size*2.25)*whaleback);
-      const height=Math.min(2.40,Math.max(0.44,radius*(isSlab?(0.20+tall*0.18):(0.40+tall*0.28))));
+      const height=Math.min(2.45,Math.max(0.44,radius*(isSlab?(0.20+tall*0.18):(0.40+tall*0.28))));
       groups[seed>.5?1:0].push(x,h-(isSlab?0.28:0.16),z,radius,height,seed,sx,sz);
       continue;
     }
-    if(h<5||h>855||(mayLieAt&&!mayLieAt(x,z)))continue;
+    if(h<4.5||h>855||(mayLieAt&&!mayLieAt(x,z)))continue;
     const sx=(sampleHeight(x+.5,z)-sampleHeight(x-.5,z)),sz=(sampleHeight(x,z+.5)-sampleHeight(x,z-.5)),slope=Math.hypot(sx,sz);
-    if(slope>1.8||density>.35+slope*.3)continue;
-    const radius=.62+size*1.78,height=Math.min(2.05,Math.max(.36,radius*(.38+tall*.28)));
-    groups[seed>.5?1:0].push(x,h,z,radius,height,seed,sx,sz);
+    if(slope>1.75)continue;
+    if(i<5){
+      // Habitat 1: Scattered woodland & pasture mossy fieldstones / glacial erratics
+      if(h<5||density>0.38+slope*0.34)continue;
+      const radius=0.58+size*1.65,height=Math.min(1.95,Math.max(0.34,radius*(0.38+tall*0.28)));
+      groups[seed>.5?1:0].push(x,h,z,radius,height,seed,sx,sz);
+    }else if(i<13){
+      // Habitat 2: Highland crags & bedrock tor outcrops on steep hillsides & ridge shoulders
+      if(h<12||slope<0.24||slope>1.65)continue;
+      const prob=Math.min(0.88,0.22+(slope-0.24)*0.82);
+      if(density>prob)continue;
+      const radius=Math.min(4.6,1.65+size*2.75),height=Math.min(2.55,Math.max(0.75,radius*(0.32+tall*0.26)));
+      groups[seed>.5?1:0].push(x,h,z,radius,height,seed,sx,sz);
+    }else{
+      // Habitat 3: Cliff-toe talus & scree boulder aprons below escarpments and rocky slopes
+      if(slope<0.34||slope>1.72)continue;
+      const prob=Math.min(0.92,0.18+(slope-0.34)*0.90);
+      if(density>prob)continue;
+      const radius=0.68+size*1.85,height=Math.min(2.10,Math.max(0.38,radius*(0.42+tall*0.28)));
+      groups[seed>.5?1:0].push(x,h,z,radius,height,seed,sx,sz);
+    }
   }
   patch.instances=groups.map(data=>new Float32Array(data));return patch.instances;
 }

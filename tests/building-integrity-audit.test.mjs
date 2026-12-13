@@ -177,7 +177,7 @@ export function auditBuildingConnectivity(verts, inds) {
   return { minY, maxY, nanCount, badNormals, floatingAir };
 }
 
-test('all 637 city building types (every family and size) and 7 Cairn templates stay grounded with foundation skirts, valid normals, and zero floating air islands', () => {
+test(`all ${CITY_BUILDING_TYPES.length} city building types (every family and size) and 7 Cairn templates stay grounded with foundation skirts, valid normals, and zero floating air islands`, () => {
   const floating = [], badGeometry = [];
   const check = (label, verts, inds, slight) => {
     const res = auditBuildingConnectivity(verts, inds);

@@ -25,15 +25,22 @@ const cityFraction = (value) => value - Math.floor(value);
 // A type's mesh as the builder made it, stood where the plan put this building at its type's own size: turned and
 // moved, as the continuum draws it, in the form a port's own mesh has. A masonry kind carries the building's turn in
 // its fraction, as js/building-fracture.js writes the stone a breach lays bare; a window's carries its place in its pane.
-export function standCityBuildingMesh(source, x, floor, z, yaw) {
+export function standCityBuildingMesh(source, x, floor, z, yaw, slope = 0) {
   const from = source.vertices, out = new Float32Array(from.length), c = Math.cos(yaw), s = Math.sin(yaw), turn = yaw / Math.PI;
+  const sheared = Math.abs(slope) > 1e-6;
   for (let at = 0; at < from.length; at += 8) {
-    const px = from[at], pz = from[at + 2], nx = from[at + 3], nz = from[at + 5];
+    const px = from[at], pz = from[at + 2], py = from[at + 1] + (sheared ? pz * slope : 0);
+    let nx = from[at + 3], ny = from[at + 4], nz = from[at + 5];
+    if (sheared) {
+      nz -= slope * ny;
+      const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+      nx *= inv; ny *= inv; nz *= inv;
+    }
     out[at] = x + px * c + pz * s;
-    out[at + 1] = floor + from[at + 1];
+    out[at + 1] = floor + py;
     out[at + 2] = z - px * s + pz * c;
     out[at + 3] = nx * c + nz * s;
-    out[at + 4] = from[at + 4];
+    out[at + 4] = ny;
     out[at + 5] = -nx * s + nz * c;
     const kind = from[at + 6], material = Math.floor(kind + 0.01);
     out[at + 6] = material === 14 ? kind : material + 0.02 + 0.46 * cityFraction((kind - material - 0.02) / 0.46 + turn);
@@ -49,7 +56,7 @@ export function standCityBuildingMesh(source, x, floor, z, yaw) {
  * from then on.
  */
 export function createCityTargets({ city, types, port, onStruck = null }) {
-  const typed = city?.typed, kinds = city?.typedTypes, count = city?.typedCount ?? 0, F = CITY_TYPED_FLOATS;
+  const typed = city?.typed, kinds = city?.typedTypes, slopes = city?.typedSlopes ?? null, count = city?.typedCount ?? 0, F = CITY_TYPED_FLOATS;
   const records = new Map(), ready = new Map();
   let grid = null, turns = null, seen = null, sweeps = 0;
   const typeOf = (index) => types(kinds[index]);
@@ -78,12 +85,14 @@ export function createCityTargets({ city, types, port, onStruck = null }) {
   // Whether the line from-to passes through a building's box, in its own frame. Cheap, and exact enough to
   // say which buildings are worth standing up.
   const nearBox = (index, from, to, radius) => {
-    const o = index * F, source = typeOf(index).source, c = turns[index * 2], s = turns[index * 2 + 1];
+    const o = index * F, source = typeOf(index).source, c = turns[index * 2], s = turns[index * 2 + 1], slope = slopes ? slopes[index] : 0;
     const ax = from[0] - typed[o], az = from[2] - typed[o + 2], bx = to[0] - typed[o], bz = to[2] - typed[o + 2];
-    const p = [ax * c - az * s, from[1] - typed[o + 1], ax * s + az * c], q = [bx * c - bz * s, to[1] - typed[o + 1], bx * s + bz * c];
+    const pz0 = ax * s + az * c, qz0 = bx * s + bz * c;
+    const p = [ax * c - az * s, from[1] - typed[o + 1] - pz0 * slope, pz0], q = [bx * c - bz * s, to[1] - typed[o + 1] - qz0 * slope, qz0];
     let enter = 0, leave = 1;
     for (let axis = 0; axis < 3; axis++) {
-      const low = source.min[axis] - radius, high = source.max[axis] + radius, d = q[axis] - p[axis];
+      const pad = axis === 1 && slope !== 0 ? radius * Math.hypot(1, slope) : radius;
+      const low = source.min[axis] - pad, high = source.max[axis] + pad, d = q[axis] - p[axis];
       if (Math.abs(d) < 1e-9) { if (p[axis] < low || p[axis] > high) return false; continue; }
       let t0 = (low - p[axis]) / d, t1 = (high - p[axis]) / d;
       if (t0 > t1) [t0, t1] = [t1, t0];
@@ -97,12 +106,13 @@ export function createCityTargets({ city, types, port, onStruck = null }) {
   // The mesh a building is traced against and cut from. Dropped once it is in pieces, which keep their own.
   const meshOf = (record) => {
     if (record.world) return record.world;
-    const o = record.index * F, source = typeOf(record.index).source;
-    record.world = standCityBuildingMesh(source, typed[o], typed[o + 1], typed[o + 2], typed[o + 3]);
+    const o = record.index * F, source = typeOf(record.index).source, slope = slopes ? slopes[record.index] : 0;
+    const shearY = Math.max(Math.abs(source.min[2]), Math.abs(source.max[2])) * Math.abs(slope);
+    record.world = standCityBuildingMesh(source, typed[o], typed[o + 1], typed[o + 2], typed[o + 3], slope);
     noteBuildingMesh(record.instance, {
       vertices: record.world, indices: source.indices, firstIndex: 0, endIndex: source.indices.length,
-      min: [source.min[0], typed[o + 1] + source.min[1], source.min[2]],
-      max: [source.max[0], typed[o + 1] + source.max[1], source.max[2]],
+      min: [source.min[0], typed[o + 1] + source.min[1] - shearY, source.min[2]],
+      max: [source.max[0], typed[o + 1] + source.max[1] + shearY, source.max[2]],
     });
     return record.world;
   };

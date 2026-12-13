@@ -17,6 +17,7 @@ import {
   createVesselAutopilotState,
   assignHarborBerthsAndQueue,
   stepTradeVesselAutopilot,
+  resolveTradeDeckStationSoul,
   REST_TO_POSED_WGSL,
   TRADE_VESSEL_CONTINUUM_MATERIAL,
   TRADE_VESSEL_WAVE_WGSL,
@@ -655,4 +656,19 @@ test('Trade ships obey displacement yaw inertia, realistic archetype turn rates,
   // 5. GPU DRAPED pose includes wind-driven sail billowing/luffing & wind-aligned ensigns
   assert.match(TRADE_VESSEL_VIEW, /fn\s+shipDrapedSailWind\(/);
   assert.match(TRADE_VESSEL_VIEW, /F\.windP\[0\]/);
+});
+
+test('Zero ghost ships: every active coastal, ocean, ferry, and river vessel archetype mans its captain, pilot, and crew stations even without board soul lists', () => {
+  for (let archIdx = 0; archIdx < TRADE_VESSEL_ARCHETYPES.length; archIdx++) {
+    const arch = getTradeVesselArchetype(archIdx);
+    const bareRoute = { id: `ghost-check:${archIdx}`, mode: archIdx === 4 ? 'river' : 'sea', archetype: archIdx, tonnage: 40 };
+    const manned = arch.deckStations.filter((st, si) => resolveTradeDeckStationSoul(bareRoute, st, si) != null);
+    assert.ok(manned.length >= Math.min(2, arch.deckStations.length), `archetype ${archIdx} (${arch.label}) has ${manned.length}/${arch.deckStations.length} manned stations`);
+    for (const [si, st] of arch.deckStations.entries()) {
+      if (st.station === 'captain' || st.station === 'pilot' || st.station.startsWith('crew:')) {
+        const soul = resolveTradeDeckStationSoul(bareRoute, st, si);
+        assert.ok(soul, `archetype ${archIdx} station ${st.station} must never be unmanned`);
+      }
+    }
+  }
 });

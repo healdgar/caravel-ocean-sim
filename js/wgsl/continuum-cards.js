@@ -19,6 +19,7 @@ export const CONTINUUM_CARD_TINT_NONE = 0;
 export const CONTINUUM_CARD_TINT_FOREST = 1;
 export const CONTINUUM_CARD_TINT_CITY = 2;
 export const CONTINUUM_CARD_TINT_VESSEL = 3;
+export const CONTINUUM_CARD_TINT_BOULDER = 4;
 // A family whose types change with the seasons bakes some of them twice (js/continuum-cards.js bareTypes): as they
 // are, and bare, from a bake record whose spare.w is CONTINUUM_CARD_BARE (a tree without its leaves). Its card table
 // then holds the bare tiles past its types' own, and its params' tint mode carries CONTINUUM_CARD_SEASONAL.
@@ -258,20 +259,21 @@ fn continuumCardClipPulled(world:vec3f,pull:f32)->vec4f {
   return F.viewProj*vec4f(earthCurve(relative*max(1.0-pull/max(length(relative),1e-3),0.05),F.camPos.y),1.0);
 }
 
-// Lean physical card finish matching landFinishShadowed without wasted GGX/env-reflection/moon/shadow taps on distant matte cards.
-fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibility:f32,roughness:f32,shadowVis:vec3f,wet:f32)->vec4f {
+// Lean physical card finish matching landFinishShadowed with baked horizon sky-aperture AO and valley mist pooling.
+fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisibility:f32,roughness:f32,shadowVis:vec3f,wet:f32,specBoost:f32)->vec4f {
   let uv=(world.xz-LAND.domain.xy)/LAND.domain.z+0.5;
   let edgeDist=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
   let isPrimary=select(0.0,1.0,LAND.domain.w>0.05);
   let inPrimaryDomain=isPrimary*smoothstep(0.0,0.08,edgeDist);
-  var bakedLight=vec3f(1.0,1.0,0.0);
+  var bakedLight=vec4f(1.0,1.0,0.0,1.0);
   if(inPrimaryDomain>0.001){
-    bakedLight=textureSampleLevel(landLight,sampC,clamp(uv,vec2f(0.0),vec2f(1.0)),0.0).rgb;
+    bakedLight=textureSampleLevel(landLight,sampC,clamp(uv,vec2f(0.0),vec2f(1.0)),0.0);
   }
   let cloudSun=solarShadowVisibility(vec3f(cloudShadowAt(world*0.001,F.sunDir.xyz))).x;
   let sunlight=mix(1.0,bakedLight.r,inPrimaryDomain)*cloudSun;
-  let valleyAO=clamp(1.0+bakedLight.b*inPrimaryDomain*0.48,0.70,1.14);
-  let effAmbVis=ambientVisibility*valleyAO;
+  let valleyAO=clamp(1.0+bakedLight.b*inPrimaryDomain*0.52,0.66,1.15);
+  let skyHorizonAO=mix(1.0,clamp(bakedLight.a,0.30,1.0),inPrimaryDomain);
+  let effAmbVis=ambientVisibility*valleyAO*skyHorizonAO;
   let direct=sunIlluminance()*sunlight*solarShadowVisibility(shadowVis);
   let skyDir=normalize(vec3f(n.x*0.65,max(n.y,0.12),n.z*0.65));
   let skyIrr=textureSampleLevel(envCube,sampC,skyDir,6.0).rgb;
@@ -282,6 +284,9 @@ fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisib
   let diffuseTerm=direct*diffuse*(0.30+0.70*archShadow)/PI+ambient*effAmbVis+sunGroundBounce;
   var col=albedo*diffuseTerm;
   let shifted=world+continuumShift();
+  if(specBoost>0.001){
+    col+=direct*specBoost*(0.30+0.70*archShadow);
+  }
   // A wet far face mirrors the sky as its near clusters' film does (js/wgsl/rain-surface.js).
   if(wet>0.001){
     let eye=normalize(F.camPos.xyz-shifted);
@@ -292,7 +297,8 @@ fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisib
     let cloudMoon=lunarShadowVisibility(vec3f(cloudShadowAt(world*0.001,lunarDirection()))).x;
     col+=lunarSurface(n,v,albedo,roughness,vec3f(0.04),vec3f(mix(1.0,bakedLight.g,inPrimaryDomain)*cloudMoon)*lunarShadowVisibility(shadowVis));
   }
-  col=surfaceAir(col,shifted);
+  let valleyConcavity=clamp(-bakedLight.b*inPrimaryDomain*1.85,0.0,1.0);
+  col=surfaceAirValleys(col,shifted,valleyConcavity);
   let cloudBaseM=CF.shape.x*1000.0;
   let mountainVeil=smoothstep(max(320.0,cloudBaseM-260.0),max(580.0,cloudBaseM+320.0),world.y)*step(0.5,CF.screen.w);
   if(mountainVeil>0.001){
@@ -319,11 +325,10 @@ fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisib
   let cardSp=select(rawSphere,cardSpheres[model],model<arrayLength(&cardSpheres)&&cardSpheres[model].w>0.0);
   let bound=continuumSphere(record,CONTINUUM_WHOLE,cardSp);
   if(bound.w<=0.0){out.position=CONTINUUM_HIDDEN;return out;}
-  let scale=continuumScale(record);
   // The card's picture is baked of the body at rest and framed to its rest sphere, so the card is that size. The
   // kind's bound is where the body may go (a tree's bones swaying, a pose's slack), not how big it is: sized by it, a
   // tree is drawn the larger the harder the wind blows.
-  let baseR=cardSp.w*scale*CONTINUUM_CARD_PAD;
+  let baseR=cardSp.w*record.place.w*continuumScale(record)*CONTINUUM_CARD_PAD;
   let centre=continuumPlace(record,bound.xyz)+lift;
   let toEyeVec=(F.camPos.xyz-continuumShift())-centre;
   let dist=max(length(toEyeVec),1e-3);
@@ -480,8 +485,8 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
         matFlag=(tb.matFlag*wL+tBare.matFlag*wB)*wInv;
       }
     }else{
-      // Sharpened barycentric weights prevent cross-view ghosting: cubic on rigid gables/masts, quadratic on foliage boughs.
-      let sharpRigid=tintMode==${CONTINUUM_CARD_TINT_CITY}u||tintMode==${CONTINUUM_CARD_TINT_VESSEL}u;
+      // Sharpened barycentric weights prevent cross-view ghosting: cubic on rigid gables/masts/boulders, quadratic on foliage boughs.
+      let sharpRigid=tintMode==${CONTINUUM_CARD_TINT_CITY}u||tintMode==${CONTINUUM_CARD_TINT_VESSEL}u||tintMode==${CONTINUUM_CARD_TINT_BOULDER}u;
       let rw0=select(w0*w0,w0*w0*w0,sharpRigid);
       let rw1=select(w1*w1,w1*w1*w1,sharpRigid);
       let rw2=select(w2*w2,w2*w2*w2,sharpRigid);
@@ -519,6 +524,8 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
     effAlpha=mix(alpha,smoothstep(0.16,0.68,alpha),crispW);
   }else if(tintMode==${CONTINUUM_CARD_TINT_VESSEL}u){
     effAlpha=mix(alpha,smoothstep(0.08,0.45,alpha),crispW);
+  }else if(tintMode==${CONTINUUM_CARD_TINT_BOULDER}u){
+    effAlpha=mix(alpha,smoothstep(0.14,0.62,alpha),crispW);
   }else if(tintMode==${CONTINUUM_CARD_TINT_FOREST}u&&!bareTile){
     effAlpha=mix(alpha,smoothstep(0.10,0.56,alpha),crispW*0.78);
   }
@@ -539,6 +546,10 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   var ambient=0.46+0.35*max(nWorld.y,0.0);
   var roughness=0.84;
   var shadowVis=vec3f(1.0);
+  var cardBaseWet=0.0;
+  var cardSpecBoost=0.0;
+  let shiftedPos=worldPos+continuumShift();
+  let viewDirCard=normalize(F.camPos.xyz-shiftedPos);
 
   if(tintMode==${CONTINUUM_CARD_TINT_FOREST}u){
     // The tree's tint greens or browns its leaves; its wood takes only how light it is (js/wgsl/forest-continuum.js).
@@ -547,17 +558,25 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
     albedo*=mix(vec3f(dot(tint,vec3f(0.2126,0.7152,0.0722))),tint,isLeaf);
     // Its leaves young, turned or browning, as its near leaves are.
     if(v.season.y!=0u){let season=unpack4x8unorm(v.season.y);albedo=mix(albedo,continuumLeafInSeason(albedo,vec4f(season.rgb*season.rgb,season.w)),isLeaf);}
-    let backlit=max(-nDotL,0.0)*0.30*isLeaf;
-    let leafCol=albedo*mix(vec3f(1.0),vec3f(1.12,1.18,0.72),backlit);
+    // 3D bough-lobe crown dome shading + view-aligned forward subsurface scattering + waxy cuticular sheen
+    // so distant forest cards match near 3D leaf clusters seamlessly across the MSAA handoff!
+    let crownHeight=clamp(localHit.y*0.5+0.55,0.0,1.0);
+    let domeMod=mix(0.84,1.12,crownHeight);
+    let fwdScatter=pow(max(dot(-viewDirCard,F.sunDir.xyz),0.0),3.0)*0.42*isLeaf;
+    let backlit=(max(-nDotL,0.0)*0.32+fwdScatter)*isLeaf;
+    let leafCol=albedo*domeMod*mix(vec3f(1.0),vec3f(1.16,1.22,0.68),clamp(backlit,0.0,1.0));
     albedo=mix(albedo,leafCol,isLeaf);
+    // Waxy leaf specular highlight from sun
+    let halfV=normalize(viewDirCard+F.sunDir.xyz);
+    cardSpecBoost=pow(max(dot(nWorld,halfV),0.0),16.0)*max(nDotL,0.0)*0.085*isLeaf;
     // Exact vertex canopy & exposure AO are baked into albedo during forestContinuumCardBake.
     let barkDiff=max(nDotL,0.0)*0.78;
     let barkAmb=(0.30+max(nWorld.y,0.0)*0.20)*0.76;
-    let leafDiff=(max(nDotL,0.0)+backlit)*0.82;
-    let leafAmb=(0.24+abs(nWorld.y)*0.16)*0.82;
+    let leafDiff=(max(nDotL,0.0)+backlit)*0.84;
+    let leafAmb=(0.24+abs(nWorld.y)*0.16)*0.84;
     diffuse=mix(barkDiff,leafDiff,isLeaf);
     ambient=mix(barkAmb,leafAmb,isLeaf);
-    roughness=mix(0.88,0.68,isLeaf);
+    roughness=mix(0.88,0.66,isLeaf);
     let shAt=worldPos+F.sunDir.xyz*0.45;
     if(landShadowCoverage(shAt)>0.001){shadowVis=landShadowVisibility(shAt,nWorld);}
   }else if(tintMode==${CONTINUUM_CARD_TINT_CITY}u){
@@ -584,18 +603,38 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
     diffuse=max(nDotL,0.0)+backlit;
     ambient=mix(0.55+0.30*max(nWorld.y,0.0),0.65+0.25*abs(nWorld.y),isSail);
     roughness=mix(0.76,0.88,isSail);
+  }else if(tintMode==${CONTINUUM_CARD_TINT_BOULDER}u){
+    // Per-boulder mineral tone variation + live tidal wet skirt + real-time shadow parity with near boulder clusters.
+    let bSeed=bitcast<f32>(v.info.z);
+    let h1=fract(bSeed*31.7+0.37);
+    let h2=fract(bSeed*73.1+0.19);
+    let bWarm=mix(vec3f(0.94,0.97,1.03),vec3f(1.06,0.99,0.92),h2);
+    albedo*=bWarm*(0.86+0.28*h1);
+    let tideC=tideState();
+    let tideY=tideC.x;
+    let tideHi=max(tideC.z,0.35);
+    let ebbC=select(tideY,mix(tideY,tideHi,clamp(-tideC.y/0.35,0.0,0.92)),tideC.y<-0.01);
+    let seaSplash=clamp(select(0.75,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.05,0.35,3.2);
+    let tideTop=mix(0.68,2.35,clamp((seaSplash-0.35)/2.2,0.0,1.0));
+    let tidal=1.0-smoothstep(min(tideY,ebbC)+0.16,max(tideY+tideTop,ebbC+0.48),worldPos.y);
+    albedo*=mix(1.0,0.46,tidal);
+    cardBaseWet=tidal;
+    ambient=0.36+0.34*max(nWorld.y,0.0);
+    roughness=mix(0.78,0.18,tidal);
+    let rockShAt=worldPos+nWorld*max(0.14,baseR*0.024)+F.sunDir.xyz*max(0.22,baseR*0.032);
+    if(landShadowCoverage(rockShAt)>0.001){shadowVis=landShadowVisibility(rockShAt,nWorld);}
   }
 
-  // What the rain leaves, as on the near clusters: bark, thatch, limewash and canvas drink it, leaves and tile less.
+  // What the rain leaves, as on the near clusters: bark, thatch, limewash and canvas drink it, leaves and stone less.
   var rainDrinks=0.55;
   if(tintMode==${CONTINUUM_CARD_TINT_FOREST}u){rainDrinks=mix(0.7,0.08,clamp(matFlag,0.0,1.0));}
   else if(tintMode==${CONTINUUM_CARD_TINT_CITY}u){rainDrinks=mix(0.55,0.7,clamp(matFlag,0.0,1.0));}
   else if(tintMode==${CONTINUUM_CARD_TINT_VESSEL}u){rainDrinks=mix(0.55,0.85,clamp(matFlag,0.0,1.0));}
+  else if(tintMode==${CONTINUUM_CARD_TINT_BOULDER}u){rainDrinks=0.35;}
   // Snow as on the near clusters: a tree's leaves and boughs hold what is fresh, roofs and decks take it as ground.
   let cardTree=tintMode==${CONTINUUM_CARD_TINT_FOREST}u;
-  let shiftedPos=worldPos+continuumShift();
-  let rained=rainWetStanding(albedo,roughness,nWorld,worldPos,rainPixelFoot(shiftedPos),rainDrinks,1.0,0.0,0.0,select(-1.0,1e4,cardTree),select(1.0,mix(0.35,0.55,clamp(matFlag,0.0,1.0)),cardTree));
-  let finished=continuumCardFinish(worldPos,nWorld,rained.albedo,diffuse,ambient,rained.roughness,shadowVis,rained.wet);
+  let rained=rainWetStanding(albedo,roughness,nWorld,worldPos,rainPixelFoot(shiftedPos),rainDrinks,1.0,0.0,cardBaseWet,select(-1.0,1e4,cardTree),select(1.0,mix(0.35,0.55,clamp(matFlag,0.0,1.0)),cardTree));
+  let finished=continuumCardFinish(worldPos,nWorld,rained.albedo,diffuse,ambient,rained.roughness,shadowVis,rained.wet,cardSpecBoost);
   // Keep multi-page Group 2 atlas bindings alive in fragment stage so continuumCardVS stays <= 6 vertex storage buffers even on 4-page atlases.
   return ContinuumCardOut(vec4f(finished.rgb+vec3f(continuumBindings()),finished.a),finalMask);
 }

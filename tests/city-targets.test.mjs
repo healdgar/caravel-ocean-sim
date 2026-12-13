@@ -94,6 +94,13 @@ test('a type stood in the world is the mesh the land shader would draw of it',()
     else if(kind===11&&Math.abs(source.vertices[at+6]-11.02)<1e-4){assert.ok(Math.abs(world[at+6]-buildingKindWithYaw(11,t[3]))<1e-4);stone++;}
   }
   assert.ok(stone>0&&glass>0);
+  // Sloped dry-stone wall shear parity: y' = y + z * slope and inverse-transpose normal (nx, ny, nz - slope * ny).
+  const slope=0.28,sloped=standCityBuildingMesh(source,t[0],t[1],t[2],t[3],slope);
+  for(let at=0;at<sloped.length;at+=8){
+    const px=source.vertices[at],py=source.vertices[at+1],pz=source.vertices[at+2];
+    assert.ok(Math.abs(sloped[at]-(t[0]+px*c+pz*s))<1e-3&&Math.abs(sloped[at+1]-(t[1]+py+pz*slope))<1e-3&&Math.abs(sloped[at+2]-(t[2]-px*s+pz*c))<1e-3);
+    assert.ok(Math.abs(Math.hypot(sloped[at+3],sloped[at+4],sloped[at+5])-1)<.02,'sheared unit normal');
+  }
 });
 
 test('shot meets a city building, which only then becomes a building of the port',()=>{

@@ -110,6 +110,33 @@ export const MEADOW_SWARDS = Object.freeze({
       ] },
     ],
   }),
+  boreal: Object.freeze({
+    name: 'boreal',
+    flower: [0.58, 0.52, 0.62],
+    mixes: [
+      // Downeast / Scottish coastal meadow: cool fescue, sweet vernal, timothy, sedge & wild clover
+      { density: 1.0, species: [
+        meadowSpecies(0.32, 0.52, 0.0042, [0.022, 0.066, 0.016], [0.044, 0.118, 0.026], 0.58, 8, { head: 0.10, dry: 0.06 }),
+        meadowSpecies(0.24, 0.68, 0.0046, [0.028, 0.064, 0.019], [0.056, 0.112, 0.028], 0.50, 9, { head: 0.16, headColour: [0.15, 0.13, 0.07], headLength: 0.18, dry: 0.10 }),
+        meadowSpecies(0.22, 0.38, 0.0032, [0.024, 0.062, 0.017], [0.046, 0.108, 0.026], 0.66, 6, { head: 0.08, headColour: [0.14, 0.11, 0.08], headLength: 0.22, dry: 0.08 }),
+        meadowSpecies(0.14, 0.22, 0.0105, [0.020, 0.056, 0.016], [0.040, 0.098, 0.024], 0.76, 5, { flower: 0.10, dry: 0.05 }),
+        meadowSpecies(0.08, 0.54, 0.0034, [0.030, 0.062, 0.020], [0.054, 0.102, 0.030], 0.18, 10, { flower: 0.40 }),
+      ] },
+      // Boreal coastal headland heath & sedge: muted olive-moss fescue, russet heather, seaside bent & tawny rush
+      { density: 0.92, species: [
+        meadowSpecies(0.36, 0.34, 0.0028, [0.030, 0.060, 0.020], [0.058, 0.102, 0.030], 0.62, 7, { head: 0.12, headColour: [0.16, 0.12, 0.08], dry: 0.16 }),
+        meadowSpecies(0.26, 0.58, 0.0052, [0.038, 0.062, 0.020], [0.076, 0.104, 0.032], 0.46, 10, { head: 0.24, headColour: [0.17, 0.13, 0.08], dry: 0.18 }),
+        meadowSpecies(0.22, 0.28, 0.0034, [0.046, 0.052, 0.024], [0.086, 0.084, 0.038], 0.68, 6, { dry: 0.22, flower: 0.16 }),
+        meadowSpecies(0.16, 0.72, 0.0048, [0.048, 0.064, 0.024], [0.094, 0.106, 0.040], 0.34, 9, { head: 0.48, headColour: [0.19, 0.15, 0.08], headLength: 0.24, dry: 0.28 }),
+      ] },
+      // Boreal rocky shore & forest verge: tall coastal marram/rye, sedge & bracken-olive margin
+      { density: 0.85, species: [
+        meadowSpecies(0.38, 0.82, 0.0062, [0.042, 0.066, 0.024], [0.086, 0.110, 0.038], 0.38, 10, { head: 0.48, headColour: [0.20, 0.16, 0.09], headLength: 0.24, dry: 0.28 }),
+        meadowSpecies(0.32, 0.62, 0.0048, [0.032, 0.062, 0.020], [0.064, 0.104, 0.032], 0.52, 8, { head: 0.35, headColour: [0.17, 0.12, 0.09], headLength: 0.22, dry: 0.22 }),
+        meadowSpecies(0.30, 0.42, 0.0054, [0.028, 0.058, 0.019], [0.056, 0.098, 0.030], 0.56, 9, { dry: 0.14, flower: 0.10 }),
+      ] },
+    ],
+  }),
 });
 // The straw a dry blade turns to, foot and tip (js/wgsl/meadow-blades.js MEADOW_STRAW_FOOT and _TIP).
 const MEADOW_STRAW = Object.freeze([[0.092, 0.078, 0.036], [0.215, 0.178, 0.084]]);
@@ -492,7 +519,7 @@ export function buildMeadowCoverMap({
       const a = stations[k], b = stations[k + 1];
       if (!a || !b) continue;
       if ((a.estuaryT ?? 0) > 0.52 && (b.estuaryT ?? 0) > 0.52 && Math.max(a.wy ?? 0, b.wy ?? 0) <= 0.03) continue;
-      carveTaperedCapsule(a.wx, a.wz, Math.max(1.8, a.hw ?? 2.4), b.wx, b.wz, Math.max(1.8, b.hw ?? 2.4), 3.0, 4.6, 0);
+      carveTaperedCapsule(a.wx, a.wz, Math.max(1.8, a.hw ?? 2.4), b.wx, b.wz, Math.max(1.8, b.hw ?? 2.4), 0.6, 1.8, 0);
     }
   }
 
@@ -504,7 +531,7 @@ export function buildMeadowCoverMap({
         carveTaperedCapsule(
           ox + river[k - 3], oz + river[k - 2], Math.max(1.8, river[k - 1]),
           ox + river[k], oz + river[k + 1], Math.max(1.8, river[k + 2]),
-          3.0, 4.6, 0,
+          0.6, 1.8, 0,
         );
       }
     }
@@ -513,9 +540,9 @@ export function buildMeadowCoverMap({
   // 3. Carve ALL estate & mill ponds
   for (const p of port?.country?.ponds ?? []) {
     const wx = p?.wx ?? p?.cx, wz = p?.wz ?? p?.cz;
-    const rx = (p?.rx ?? p?.radius ?? 0) + 3.0, rz = (p?.rz ?? p?.radius ?? 0) + 3.0;
-    if (!Number.isFinite(wx) || !Number.isFinite(wz) || !(rx > 3.0 && rz > 3.0)) continue;
-    const feather = 4.5;
+    const rx = (p?.rx ?? p?.radius ?? 0) + 0.6, rz = (p?.rz ?? p?.radius ?? 0) + 0.6;
+    if (!Number.isFinite(wx) || !Number.isFinite(wz) || !(rx > 0.6 && rz > 0.6)) continue;
+    const feather = 1.8;
     const ext = Math.max(rx, rz) + feather;
     const cosR = Math.cos(-(p.rot ?? 0)), sinR = Math.sin(-(p.rot ?? 0));
     const i0 = Math.max(0, Math.floor((wx - ext - x0) * invStep));
@@ -546,7 +573,7 @@ export function buildMeadowCoverMap({
   // 4. Exact triangle + edge-pad rasterization of EVERY rendered inlandWater mesh triangle
   const iwVerts = inlandWater?.vertices, iwIdx = inlandWater?.indices;
   if (iwVerts?.length >= INLAND_WATER_FLOATS * 3 && iwIdx?.length >= 3) {
-    const padClear = Math.max(4.0, step * Math.SQRT2 + 0.16), featherR = 4.4, padMax = padClear + featherR;
+    const padClear = Math.max(0.85, step * 0.55), featherR = 1.8, padMax = padClear + featherR;
     const padClearSq = padClear * padClear, padMaxSq = padMax * padMax;
     for (let t = 0; t + 2 < iwIdx.length; t += 3) {
       const o0 = iwIdx[t] * INLAND_WATER_FLOATS;

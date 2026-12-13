@@ -29,7 +29,7 @@ import {cityContinuumMaterial} from './wgsl/city-continuum.js';
 import {requestCityContinuumAtlas,createCityContinuum} from './city-continuum-draw.js';
 import {requestContinuumPrograms,requestContinuumView,requestContinuumCapture} from './continuum-scene.js';
 import {continuumHiZReset,continuumHiZUniform} from './continuum-hiz.js';
-import {CONTINUUM_CARD_TINT_CITY,CONTINUUM_CARD_TINT_FOREST} from './wgsl/continuum-cards.js';
+import {CONTINUUM_CARD_TINT_CITY,CONTINUUM_CARD_TINT_FOREST,CONTINUUM_CARD_TINT_BOULDER} from './wgsl/continuum-cards.js';
 import {requestContinuumCardRenderer,createContinuumCardSceneBindings,bakeContinuumCardAtlas} from './continuum-cards.js';
 import {createCityTargets} from './city-targets.js';
 import {createLandCraterLedger,createLandCraters,requestLandCraterPipelines,landCraterSize,landCraterMark} from './land-craters.js';
@@ -160,7 +160,7 @@ function createForestRetargeter(
         }
       }
       const w = weightMap?.[p.species];
-      const shrubTrim = fullGrown && p.species === 'blueberry' ? 0.25 : 1;
+      const shrubTrim = fullGrown && p.species === 'blueberry' ? 0.58 : 1;
       const baseW = Number.isFinite(w) && w > 0 ? w * shrubTrim : 0;
       return affinityFn ? baseW * affinityFn(p.species) : baseW;
     });
@@ -178,7 +178,7 @@ function createForestRetargeter(
     return cdf;
   };
   const vetMod = (sp) => SPECIES_VETERAN_AFFINITY[sp] ?? 1.0;
-  const shadeMod = (sp) => (sp === 'blueberry' ? (fullGrown ? 0.45 : 1.85) : 0.72 + 0.56 * (SPECIES_SHADE_TOLERANCE[sp] ?? 0.45));
+  const shadeMod = (sp) => (sp === 'blueberry' ? (fullGrown ? 0.85 : 1.85) : 0.72 + 0.56 * (SPECIES_SHADE_TOLERANCE[sp] ?? 0.45));
   const uplandCdf = buildSpeciesCdf(activeClimate.uplandForestWeights, null, 'canopy');
   const strandCdf = buildSpeciesCdf(activeClimate.coastalStrandWeights, null, 'canopy');
   const lagoonCdf = buildSpeciesCdf(activeClimate.lagoonMangroveWeights, null, 'canopy');
@@ -655,11 +655,13 @@ function createForestRetargeter(
       const basal = proto.basalRadius ?? 1.2;
       const sink = Math.min(1.6, 0.22 + 0.68 * basal * scale * slope);
       const yaw = (hash32Forest(key + 3) / 4294967296) * Math.PI * 2;
-      const tint = 0.92 + (hash32Forest(key + 4) / 4294967296) * 0.16;
+      const tint = 0.88 + (hash32Forest(key + 4) / 4294967296) * 0.24;
+      const hueWarm = ((hash32Forest(key + 11) / 4294967296) - 0.5) * 0.14;
+      const hueOlive = ((hash32Forest(key + 17) / 4294967296) - 0.5) * 0.12;
       const climateTint = activeClimate.foliageTint ?? (isTrop ? [0.78, 1.12, 0.68] : [1.0, 1.0, 1.0]);
-      const rTint = tint * climateTint[0] * (tended ? tended.tint[0] : 1);
-      const gTint = tint * climateTint[1] * (tended ? tended.tint[1] : 1);
-      const bTint = tint * climateTint[2] * (tended ? tended.tint[2] : 1);
+      const rTint = tint * (1 + hueWarm) * climateTint[0] * (tended ? tended.tint[0] : 1);
+      const gTint = tint * (1 + hueOlive) * climateTint[1] * (tended ? tended.tint[1] : 1);
+      const bTint = tint * (1 - hueWarm * 0.8) * climateTint[2] * (tended ? tended.tint[2] : 1);
       secRoots.set([x, gy - sink, z, scale, yaw, rTint, gTint, bTint, protoId, sink, rootIdentityZ, 0], placedIdx * 12);
       return placedIdx;
     };
@@ -881,8 +883,10 @@ function createForestRetargeter(
       const rim = Math.min(4.5, (proto.crownRadius ?? proto.crownRadiusMetres ?? 8.5) * scale * 0.2), rimMinGy = proto.species === 'mangrove' ? 0.08 : groveRimMinGy;
       if (ground(x + rim, z) < rimMinGy || ground(x - rim, z) < rimMinGy || ground(x, z + rim) < rimMinGy || ground(x, z - rim) < rimMinGy) return;
       const sink = Math.min(1.6, 0.22 + 0.68 * (proto.basalRadius ?? 1.2) * scale * slope);
-      const tint = 0.92 + ((seed >>> 8) & 0xffff) / 65536 * 0.16;
-      out.push(x, gy - sink, z, scale, yaw, tint * climateTint[0], tint * climateTint[1], tint * climateTint[2], kind, sink, rootIdentityZ, 0);
+      const tint = 0.88 + ((seed >>> 8) & 0xffff) / 65536 * 0.24;
+      const hueWarm = (((seed >>> 2) & 0xff) / 255 - 0.5) * 0.14;
+      const hueOlive = (((seed >>> 18) & 0xff) / 255 - 0.5) * 0.12;
+      out.push(x, gy - sink, z, scale, yaw, tint * (1 + hueWarm) * climateTint[0], tint * (1 + hueOlive) * climateTint[1], tint * (1 - hueWarm * 0.8) * climateTint[2], kind, sink, rootIdentityZ, 0);
     };
     return { region, heights, port, plantedFlat: planted, span, size, harbour, out, visit };
   };
@@ -1300,8 +1304,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // subtropical (Saba's among them), the Portuguese elsewhere. There is no cold-temperate or boreal sward or forest
   // yet, so Québec, New England and the north take the Portuguese.
   const tropicalSward=forestMixParam?useSubtropicalForest:activeClimate.forestPackKind==='subtropical';
+  const borealSward=!tropicalSward&&(forestMixParam?useNorthernForest:(activeClimate.forestPackKind==='northern'||Math.abs(targetLat??activeClimate?.latitude??38)>=42.5));
   // The sward is a table of species (js/meadow-grass.js MEADOW_SWARDS): its blades are made on the GPU, nothing loaded.
-  const startMeadowLoad=()=>Promise.resolve({sward:tropicalSward?'tropical':'portugal'});
+  const startMeadowLoad=()=>Promise.resolve({sward:tropicalSward?'tropical':borealSward?'boreal':'portugal'});
   const terrainYieldFrame=()=>typeof requestAnimationFrame==='function'?new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0))):Promise.resolve();
   const isLateSpawn=Boolean(options?.lateSpawn);
   const lateYield=()=>isLateSpawn?terrainYieldFrame():Promise.resolve();
@@ -1573,7 +1578,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   device.queue.writeTexture({texture:elevation},heights,{bytesPerRow:activeRegion.size*4},[activeRegion.size,activeRegion.size]);
   coastalField=await createCoastalField({device,computePipe,frameUBO,land:uniform,elevationView:elevation.createView(),nearDomain,nearElevation});
   coastalField.setClarity(coastalClarity(activeRegion.latitude??0,activeRegion.coastalArchetype));
-  const lighting=device.createTexture({label:'island sunlight',size:[64,64],format:'rgba16float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING});
+  const lightSize=isMobile?256:512;
+  const lighting=device.createTexture({label:'island sunlight',size:[lightSize,lightSize],format:'rgba16float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING});
   const albedoMips=1+Math.log2(activeRegion.albedoSize);
   const albedo=device.createTexture({label:'registered island imagery seed',size:[activeRegion.albedoSize,activeRegion.albedoSize],format:'rgba8unorm',mipLevelCount:albedoMips,
     usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_DST|GPUTextureUsage.RENDER_ATTACHMENT});
@@ -1682,9 +1688,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     const boulderCityBlock=getBoulderBlockTester();
     const boulderTown=proceduralPack?.port?.country?.town;
     const boulderTownR=boulderTown?.radius>0?boulderTown.radius+24:0;
-    const streetWin=proceduralPack?.port?.streets?.window;
     const mayPlaceBoulder=(x,z)=>{
-      if(streetWin&&Math.abs(x-streetWin.x)<=streetWin.span*0.52&&Math.abs(z-streetWin.z)<=streetWin.span*0.52)return false;
       if(streetEdgeAt(proceduralPack?.port?.streets,x,z)<Math.max(GROUND_COVER_STREET_GAP_M,12.0))return false;
       if(boulderCityBlock?.(x,z))return false;
       if(boulderTownR>0&&Math.hypot(x-boulderTown.x,z-boulderTown.z)<boulderTownR)return false;
@@ -1806,7 +1810,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     }
     const [atlas,programs]=await Promise.all([requestCityContinuumAtlas(device,fetch,{mobile:useCompactScenery}),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format})]);
     if(made!==cityContinuumMade||terrainDisposed)return;
-    cityContinuum=createCityContinuum({device,atlas,programs,view:cityView,typed:city.typed,types:city.typedTypes,grounded:cityGrounded(city),frame:frameUBO,shadowUniform:activeLandShadows.uniform,samples,label:'city',profile:'city'});
+    cityContinuum=createCityContinuum({device,atlas,programs,view:cityView,typed:city.typed,types:city.typedTypes,grounded:cityGrounded(city),slopes:city.typedSlopes??null,frame:frameUBO,shadowUniform:activeLandShadows.uniform,samples,label:'city',profile:'city'});
     cityContinuum.setWorldOffset(worldOffset.x,worldOffset.z);
     for(const index of cityStruckIndices)cityContinuum.hide(index,1+(city.typedAttached?.[index]??0),true);
     for(const index of cityHitIndices)cityContinuum.strike(index,1+(city.typedAttached?.[index]??0),true);
@@ -2090,11 +2094,13 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     return herds;
   }).catch(error=>{console.error('livestock herds',error);return null;}):Promise.resolve(null);
   let pendingTradeSharedCrew=options?.sharedCrew??null;
+  let pendingTradePeople=null;
   const startTradeVessels=()=>proceduralPack?createTradeVessels({device,format,samples,shader,computePipe,oceanBridge,coastalField,resources:nearResources,clouds,shadowUniform:activeLandShadows.uniform,shadowFormat:activeLandShadows.format,sharedCrew:pendingTradeSharedCrew,submerged:submerged??null,isMobile}).then(tv=>{
     if(terrainDisposed){tv?.destroy?.();return null;}
     tradeVessels=tv;
     tradeVessels.setWorldOffset?.(worldOffset.x,worldOffset.z);
     if(tradeVessels&&pendingTradeSharedCrew)tradeVessels.setSharedCrew?.(pendingTradeSharedCrew);
+    if(tradeVessels&&pendingTradePeople)tradeVessels.setPeople?.(pendingTradePeople);
     if(tradeVessels&&proceduralPack?.port?.country?.board){
       tradeVessels.setTraffic(null,activeRegion,proceduralPack.port.country.riverReaches??[],proceduralPack.port.country.places??[],{heights,region:activeRegion,port:proceduralPack.port,bridges:proceduralPack.port.country.bridges??[],inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx-worldOffset.x,wz-worldOffset.z):null});
     }
@@ -2105,7 +2111,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     Promise.all([requestBoulderContinuumAtlas(device),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}),boulderViewPromise])
       .then(([atlas,programs,view])=>{
         const made=createBoulderContinuum({
-          device,atlas,programs,view,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,capacity:groundBlocks*groundBlock,samples,
+          device,atlas,programs,view,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,clouds,capacity:groundBlocks*groundBlock,samples,
           getPort:()=>ensureBoulderFracturePort(),
           groundAt:(x,z)=>baseGroundSample(x,z),
           waterAt:(x,z)=>inlandWaterSampler?.(x,z)?.wy??null,
@@ -2118,7 +2124,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
           const baked=await bakeContinuumCardAtlas({
             device,shader,renderer:cardRenderer,atlas,material:view.material,
             typeIds,bakeGroup0Entries:[{binding:0,resource:landSampler},{binding:1,resource:albedo.createView()}],
-            cellSize:isMobile?32:64,gridSize:6,tintMode:0,salt:view.material.salt??5,
+            cellSize:isMobile?32:64,gridSize:6,tintMode:CONTINUUM_CARD_TINT_BOULDER,salt:view.material.salt??5,
             batchSize:6,isCancelled:()=>terrainDisposed,label:'boulder cards',
           });
           if(!baked)return;
@@ -2149,7 +2155,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     ]).then(([atlas,surfaces,programs,view,windPrograms])=>{
       if(terrainDisposed)return null;
       const made=createVineyardContinuum({
-        device,atlas,programs,view,windPrograms,surfaces,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,
+        device,atlas,programs,view,windPrograms,surfaces,frame:frameUBO,shadowUniform:activeLandShadows.uniform,resources:nearResources,clouds,
         capacity:isMobile?VINEYARD_MOBILE_MAX_INSTANCES:VINEYARD_MAX_INSTANCES,samples,
         savedStrikes:portDamage?.vineyardStrikes?.(forestStrikeKey)??null,
         strikeOrigin:{x:activeRegion.x??0,z:activeRegion.z??0},
@@ -2618,10 +2624,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
               secZ,
               (sx,sz,inc)=>(sx===secX&&sz===secZ)?null:getSectionAt(sx,sz,inc),
               {
-                size:isMobile?65:129,
-                biomeSize:isMobile?64:128,
-                albedoSize:isMobile?128:256,
-                vegetationCandidates:isMobile?1600:3600,
+                size:isMobile?65:257,
+                biomeSize:isMobile?64:256,
+                albedoSize:isMobile?128:512,
+                vegetationCandidates:isMobile?1600:6400,
                 useRealDEM:useDem,
                 use1550:Boolean(discovery?.applied),
                 taperUnconnectedOuter:true,
@@ -3606,6 +3612,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       meadowGrass.setBallisticWakes(shots,rings);
     },
     setSharedCrew(crewAssets){pendingTradeSharedCrew=crewAssets;tradeVessels?.setSharedCrew?.(crewAssets);},
+    setTradePeople(drawing){pendingTradePeople=drawing;tradeVessels?.setPeople?.(drawing);},
     // Where the player's guns would fall now ({x,y,z,radius} in the scene's frame, or null): the city's buildings
     // there are cut finer. Four floats a frame at most, written only when they change.
     setGunneryAim(fall){cityAim=fall??null;cityContinuum?.setAim(cityAim);vineyardContinuum?.setAim(cityAim);marineFlora?.setAim(cityAim);},
@@ -3818,8 +3825,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       for(const sec of loadedSections.values())if(sec.meadowGrass&&(!lastCamera||isSectionVisible(sec.region,lastCamera,lastView,9500)))sec.meadowGrass.encode(p);
       if(marineFlora){split('Cut: marine flora');marineFlora.encode(p);}
       if(tradeVessels?.encode){split('Cut: trade vessels');tradeVessels.encode(p);}
-      if((tick++%8)===0||changed){
-        p.setPipeline(lightPipe);p.setBindGroup(0,lightGroup);p.dispatchWorkgroups(8,8);
+      if((tick++%16)===0||changed){
+        const wg=Math.ceil(lightSize/8);
+        p.setPipeline(lightPipe);p.setBindGroup(0,lightGroup);p.dispatchWorkgroups(wg,wg);
       }
       return p;
     },

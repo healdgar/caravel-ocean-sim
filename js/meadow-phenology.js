@@ -51,10 +51,10 @@ export const BOTANICAL_FLORA_SEASON_BYTES = 256;
 
 // Seasonal palette anchors (linear RGB) calibrated to match js/wgsl/meadow-blades.js & js/meadow-crops.js.
 const MEADOW_PALETTE = Object.freeze({
-  springFoot: [0.022, 0.092, 0.012],
-  springTip: [0.052, 0.188, 0.020],
-  summerLushFoot: [0.029, 0.084, 0.016],
-  summerLushTip: [0.064, 0.156, 0.026],
+  springFoot: [0.022, 0.076, 0.012],
+  springTip: [0.054, 0.156, 0.022],
+  summerLushFoot: [0.029, 0.076, 0.016],
+  summerLushTip: [0.064, 0.142, 0.026],
   summerStrawFoot: [0.125, 0.104, 0.044],
   summerStrawTip: [0.275, 0.222, 0.092],
   autumnFoot: [0.078, 0.064, 0.024],
@@ -173,10 +173,18 @@ export function meadowSeasonMetrics(swardName, day = 90, climate = null, latitud
     const flowerScale = mpClamp01(mpYearWindow(d, 72, 104, 152, 198) * (1 - 0.75 * summerDry) * (1 - winter));
 
     // Blend seasonal leaf palette: spring emerald -> summer lush/straw -> autumn russet-ochre -> winter dormant.
+    // On northern/boreal coasts (Maine, Scotland, Nova Scotia), temper bright spring lime into cool coastal olive-moss & heath!
+    const isBoreal = swardName === 'boreal';
     const winterFoot = mpLerp3(MEADOW_PALETTE.winterMildFoot, MEADOW_PALETTE.winterHardFoot, prof.winterHardness);
     const winterTip = mpLerp3(MEADOW_PALETTE.winterMildTip, MEADOW_PALETTE.winterHardTip, prof.winterHardness);
     let leafFoot = mpLerp3(MEADOW_PALETTE.summerLushFoot, MEADOW_PALETTE.springFoot, freshGreen);
     let leafTip = mpLerp3(MEADOW_PALETTE.summerLushTip, MEADOW_PALETTE.springTip, freshGreen);
+    if (isBoreal) {
+      const borealFoot = role === 1 ? [0.036, 0.060, 0.022] : [0.024, 0.066, 0.018];
+      const borealTip = role === 1 ? [0.074, 0.104, 0.034] : [0.050, 0.116, 0.028];
+      leafFoot = mpLerp3(leafFoot, borealFoot, 0.74);
+      leafTip = mpLerp3(leafTip, borealTip, 0.76);
+    }
     leafFoot = mpLerp3(leafFoot, MEADOW_PALETTE.summerStrawFoot, summerDry * 0.88);
     leafTip = mpLerp3(leafTip, MEADOW_PALETTE.summerStrawTip, summerDry * 0.92);
     leafFoot = mpLerp3(leafFoot, MEADOW_PALETTE.autumnFoot, autumn * 0.78);
@@ -185,7 +193,9 @@ export function meadowSeasonMetrics(swardName, day = 90, climate = null, latitud
     leafTip = mpLerp3(leafTip, winterTip, winter * 0.90);
 
     // Woven basal turf/thatch floor color (slightly darker shaded version of the turf's own foot + cured dead mat).
-    const springThatch = role === 1 ? [0.040, 0.068, 0.019] : [0.028, 0.062, 0.013];
+    const springThatch = isBoreal
+      ? (role === 1 ? [0.044, 0.056, 0.022] : [0.028, 0.052, 0.017])
+      : (role === 1 ? [0.040, 0.068, 0.019] : [0.028, 0.062, 0.013]);
     const summerThatch = role === 0 ? [0.056, 0.072, 0.022] : [0.104, 0.088, 0.036];
     const autumnThatch = [0.068, 0.060, 0.024];
     const winterThatch = mpLerp3([0.048, 0.056, 0.022], [0.082, 0.068, 0.032], prof.winterHardness);
@@ -211,9 +221,11 @@ export function meadowSeasonMetrics(swardName, day = 90, climate = null, latitud
     };
   });
 
-  // Spring daisies/clover bright ivory-white; warm golden-cream in late spring/summer.
-  const flowerColor = mpLerp3([0.66, 0.66, 0.58], [0.68, 0.58, 0.28], summerPeak * 0.45);
-  return { swardName: 'portugal', day: d0, profile: prof, flowerColor, roles };
+  // Spring daisies/clover bright ivory-white; boreal coastal heath shifts gently toward pale cream & heather-violet.
+  const flowerColor = swardName === 'boreal'
+    ? mpLerp3([0.62, 0.58, 0.56], [0.58, 0.46, 0.58], summerPeak * 0.55)
+    : mpLerp3([0.66, 0.66, 0.58], [0.68, 0.58, 0.28], summerPeak * 0.45);
+  return { swardName: swardName === 'boreal' ? 'boreal' : 'portugal', day: d0, profile: prof, flowerColor, roles };
 }
 
 // Modulates a single species definition by its role's live seasonal metrics.

@@ -14,6 +14,7 @@
 import { FRAME_WGSL, ATMO_CORE_WGSL } from './common.js';
 import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
+import { cloudShadowBindingsAt } from './clouds.js';
 import { SHADOW_FRAME, LAND_CLOTH_SHADOW } from './shadows.js';
 import { CONTINUUM_RECORD_WGSL } from './continuum-cut.js';
 import { CONTINUUM_WIND_FORM, CONTINUUM_WIND_BONES, CONTINUUM_WIND_SKELETON, CONTINUUM_CROWN_BARE } from './continuum-wind.js';
@@ -64,7 +65,7 @@ struct VineyardLand { domain:vec4f };
 @group(0) @binding(20) var landSolidShadow:texture_depth_2d;
 @group(0) @binding(21) var landShadowCompare:sampler_comparison;
 @group(1) @binding(0) var<uniform> vineSeason:VineyardSeason;
-` + vineyardSurfaceBindingsWGSL(1, 1) + LAND_CLOTH_SHADOW + SKY_RENDER_FUNCS;
+` + vineyardSurfaceBindingsWGSL(1, 1) + cloudShadowBindingsAt(1, 7, 8, 9) + LAND_CLOTH_SHADOW + SKY_RENDER_FUNCS;
 
 // Shared MaterialCraft PBR botanical texture sampling + normal mapping used by both live 3D clusters and octahedral
 // G-buffer card baking so near 3D canopies and distant 1-triangle cards match seamlessly across all 4 cultivated species.
@@ -268,8 +269,8 @@ var<private> vineLastPigment:vec4f=vec4f(1.0);
 
 fn vineyardSampleMask(alpha:f32,seed:u32,pixel:vec2f,samples:u32)->u32 {
   let n=clamp(samples,1u,8u);let a=clamp(alpha,0.0,1.0);
-  if(n==1u){return select(0u,1u,a>=0.42);}
   let ign=fract(52.9829189*fract(dot(floor(pixel),vec2f(0.06711056,0.00583715)))+f32(seed&1023u)*0.61803398875);
+  if(n==1u){return select(0u,1u,a>ign);}
   let cov=a*f32(n);let whole=u32(floor(cov));
   let count=min(n,whole+select(0u,1u,fract(cov)>ign));
   let bits=(1u<<count)-1u;let rot=(seed>>10u)%n;
@@ -459,7 +460,10 @@ fn vineyardContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
     translucency=bot.translucency*(1.0-0.35*clamp(v.season.w,0.0,1.0));
   }
 
-  let rained=rainWetSurface(albedo,rough,n,world,worldFoot,select(0.65,0.18,isLeaf&&!isTwigSub),ao,0.0,0.0);
+  let shifted=world+continuumShift();
+  // Live rain film & winter snow catch on vineyard trellises, orchard boughs, and leaves (matching forest-continuum).
+  let snowCatch=select(0.42,0.55,isLeaf&&!isTwigSub);
+  let rained=rainWetStanding(albedo,rough,n,world,worldFoot,select(0.65,0.18,isLeaf&&!isTwigSub),ao,0.0,0.0,1e4,snowCatch);
   albedo=rained.albedo;
   rough=rained.roughness;
 
@@ -470,23 +474,26 @@ fn vineyardContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let sunDir=normalize(select(vec3f(0.0,1.0,0.0),F.sunDir.xyz,length(F.sunDir.xyz)>0.001));
   let viewDir=normalize(eye-world);
   let shd=vineyardLandShadow(world,n);
-  let sunVis=solarShadowVisibility(shd)*sunlight.r;
+  let cloudSun=solarShadowVisibility(vec3f(cloudShadowAt(world*0.001,sunDir))).x;
+  let sunVis=solarShadowVisibility(shd)*sunlight.r*cloudSun;
   let sunE=sunIlluminance()*sunVis;
   let nl=dot(n,sunDir);
   let nDotL=max(nl,0.0);
-  // Warm backlit translucency when sunlight shines through the opposite face of a living leaf.
-  let backLit=max(-nl,0.0)*translucency;
+  // Warm backlit & view-aligned forward subsurface scattering when sunlight shines through living vine/orchard leaves.
+  let fwdSSS=pow(max(dot(-viewDir,sunDir),0.0),3.0)*0.45*translucency;
+  let backLit=max(-nl,0.0)*translucency+fwdSSS;
   let transCol=albedo*vec3f(1.38,1.62,0.68);
   let directGain=select(1.0,0.84,isLeaf&&!isTwigSub);
   let direct=((albedo/PI)*sunE*nDotL+transCol*(sunE/PI)*backLit)*directGain;
 
-  let valleyAO=clamp(1.0+sunlight.b*0.40,0.72,1.12);
+  let valleyAO=clamp(1.0+sunlight.b*0.50,0.68,1.15);
+  let skyHorizonAO=clamp(sunlight.a,0.30,1.0);
   let skyDir=normalize(vec3f(n.x*0.65,max(n.y,0.14),n.z*0.65));
   let skyIrr=textureSampleLevel(envCube,sampC,skyDir,6.0).rgb;
   let groundBounce=soil*(0.38+0.62*max(sunDir.y,0.0))*0.24;
   let hemi=mix(groundBounce,skyIrr,clamp(0.5+0.5*n.y,0.0,1.0));
   let ambGain=select(0.42+0.58*ao,0.26+0.52*ao,isLeaf&&!isTwigSub);
-  let ambient=albedo*hemi*ambGain*valleyAO;
+  let ambient=albedo*hemi*ambGain*valleyAO*skyHorizonAO;
 
   // Waxy leaf & glossy fruit specular highlight catching the sun.
   var spec=vec3f(0.0);
@@ -499,10 +506,11 @@ fn vineyardContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
     let Fspec=0.04+0.96*pow(1.0-max(dot(h,viewDir),0.0),5.0);
     spec=sunE*(D*Fspec*0.18)*nDotL;
   }
-  let moonLit=lunarSurface(n,viewDir,albedo,rough,vec3f(0.04),vec3f(sunlight.g)*lunarShadowVisibility(shd));
-  let shifted=world+continuumShift();
+  let cloudMoon=lunarShadowVisibility(vec3f(cloudShadowAt(world*0.001,lunarDirection()))).x;
+  let moonLit=lunarSurface(n,viewDir,albedo,rough,vec3f(0.04),vec3f(sunlight.g*cloudMoon)*lunarShadowVisibility(shd));
   let extra=lightningSurface(n,viewDir,albedo,rough)+worldFireSurface(shifted,n,viewDir,albedo,rough);
-  return vec4f(continuumAir(ambient+direct+spec+moonLit+extra,shifted),1.0);
+  let valleyConcavity=clamp(-sunlight.b*1.85,0.0,1.0);
+  return vec4f(surfaceAirValleys(ambient+direct+spec+moonLit+extra,shifted,valleyConcavity),1.0);
 }
 `;
 }
