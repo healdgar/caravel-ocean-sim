@@ -7,7 +7,7 @@
 import { CREW_JOINT_COUNT } from '../crew-skeleton.js';
 
 // What one entry of a sailor's list asks for. An entry is eight numbers; a stance takes several entries.
-export const CREW_SOLVE_OP = Object.freeze({ blend: 1, neutral: 2, turn: 3, shift: 4, move: 5, limb: 6, limbHead: 7, gunBody: 8, seated: 9, rowFeet: 10, ragdoll: 11, grip: 12, seaLegs: 13, gaze: 14, fingers: 15, inertia: 16, injury: 17, climbBody: 18 });
+export const CREW_SOLVE_OP = Object.freeze({ blend: 1, neutral: 2, turn: 3, shift: 4, move: 5, limb: 6, limbHead: 7, gunBody: 8, seated: 9, rowFeet: 10, ragdoll: 11, grip: 12, seaLegs: 13, gaze: 14, fingers: 15, inertia: 16, injury: 17, climbBody: 18, landMotion: 19 });
 // The bones a pose step names, in the order the rig table lists their joints.
 export const CREW_SOLVE_BONES = Object.freeze(['root', 'pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'upperarm_l', 'lowerarm_l', 'hand_l', 'clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r', 'thigh_l', 'calf_l', 'foot_l', 'ball_l', 'thigh_r', 'calf_r', 'foot_r', 'ball_r']);
 // A limb is its upper bone's place in that list: an arm at 8 and 12, a leg at 15 and 19.
@@ -450,6 +450,108 @@ fn seaLegs(k: u32) {
   if (gripped[0] != 0u) { limb(0u, grip[0], vec3f(0.52, 0.92, 0.32)); }
   if (gripped[1] != 0u) { limb(1u, grip[1], vec3f(-0.52, 0.92, 0.32)); }
 }
+// Dynamic GTA-grade on-land locomotion layer: acceleration/sprint/slope lean, centrifugal cornering bank,
+// horizon-stabilized neck, ground-pinned landing compression crouch, and ballistic airborne jump/fall limb IK.
+// Exact GPU mirror of js/crew-physics.js applyCrewLandMotion.
+fn landMotion(k: u32) {
+  let a = ops[k].a; let b = ops[k].b; let c = ops[k + 1u].a;
+  let leanForward = a.y; let bankRoll = a.z; let runBlend = a.w;
+  let airborne = clamp(b.x, 0.0, 1.0); let airVelNorm = clamp(b.y, -1.0, 1.0);
+  let landSquash = clamp(b.z, 0.0, 1.0); let jumpFoot = select(-1.0, 1.0, b.w >= 0.0);
+  let slopePitch = c.y; let slopeRoll = c.z;
+  let grounded = clamp(1.0 - airborne, 0.0, 1.0);
+
+  let pitchTot = clamp(leanForward - runBlend * 0.06 * grounded + landSquash * 0.28 * grounded, -0.32, 0.46);
+  let rollTot = clamp(bankRoll, -0.26, 0.26);
+  let spineIds = array<u32, 4>(PELVIS, SPINE1, SPINE2, SPINE3);
+  let spineW = array<f32, 4>(0.16, 0.28, 0.30, 0.26);
+  for (var i = 0u; i < 4u; i++) {
+    let p = pitchTot * spineW[i]; let r = rollTot * spineW[i];
+    if (abs(p) > 1e-4 || abs(r) > 1e-4) {
+      turn(bone(spineIds[i]), UP, unit(vec3f(sin(r), cos(p) * cos(r), sin(p))));
+    }
+  }
+  let np = -pitchTot * 0.55; let nr = -rollTot * 0.50;
+  if (abs(np) > 1e-4 || abs(nr) > 1e-4) {
+    turn(bone(NECK), UP, unit(vec3f(sin(nr), cos(np) * cos(nr), sin(np))));
+  }
+
+  let slopeNormal = unit(vec3f(-sin(slopeRoll), cos(slopePitch) * cos(slopeRoll), -sin(slopePitch)));
+
+  if (landSquash > 0.004 && grounded > 0.05) {
+    let sq = landSquash * grounded;
+    let fL = at(bone(FOOT_L)); let fR = at(bone(FOOT_L + 4u));
+    let pelv = at(bone(PELVIS));
+    moveTo(bone(PELVIS), vec3f(pelv.x, pelv.y - sq * 0.24, pelv.z - sq * 0.055));
+    for (var side = 0u; side < 2u; side++) {
+      let sgn = select(-1.0, 1.0, side == 0u);
+      let fCur = select(fR, fL, side == 0u);
+      let slopeDy = fCur.z * sin(slopePitch) + fCur.x * sin(slopeRoll);
+      let groundAnkleY = rigs[RIG].contact[side] + slopeDy;
+      let goalF = vec3f(fCur.x, mix(fCur.y, groundAnkleY, sq), fCur.z);
+      limb(2u + side, goalF, vec3f(sgn * 0.24, 0.38, 0.88));
+      if (sq > 0.12) { bootFlat(side, slopeNormal); }
+    }
+    if (sq > 0.08) {
+      for (var side = 0u; side < 2u; side++) {
+        let sgn = select(-1.0, 1.0, side == 0u);
+        let base = limbBase(side);
+        let sh = at(bone(base)); let el = at(bone(base + 1u)); let curH = at(bone(base + 2u));
+        let armReach = length(el - sh) + length(curH - el);
+        let balH = sh + vec3f(sgn * 0.22, -0.58, 0.36) * armReach;
+        let poleH = sh + vec3f(sgn * 0.55, -0.55, -0.85) * armReach;
+        limb(side, mix(curH, balH, sq * 0.65), poleH);
+      }
+    }
+  }
+
+  if (airborne > 0.004) {
+    let rise = clamp(airVelNorm, 0.0, 1.0);
+    let fall = clamp(-airVelNorm, 0.0, 1.0);
+    let apex = clamp(1.0 - abs(airVelNorm), 0.0, 1.0);
+    let fallT = smoothstep(0.0, 0.85, fall);
+    let pelv = at(bone(PELVIS));
+    moveTo(bone(PELVIS), vec3f(pelv.x, pelv.y + (0.045 * apex - 0.03 * fall) * airborne, pelv.z + 0.025 * rise * airborne));
+    let toeTilt = 0.34 * rise - 0.06 * fall;
+    let airFootNorm = unit(vec3f(0.0, cos(toeTilt), sin(toeTilt)));
+    for (var side = 0u; side < 2u; side++) {
+      let sgn = select(-1.0, 1.0, side == 0u);
+      let isLead = (sgn * jumpFoot) > 0.0;
+      let hip = at(bone(THIGH_L + 4u * side));
+      let curF = at(bone(FOOT_L + 4u * side));
+      var upF: vec3f; var dnF: vec3f;
+      if (isLead) {
+        upF = vec3f(hip.x + sgn * 0.03, hip.y - 0.44 + 0.06 * rise, hip.z + 0.30 + 0.06 * apex);
+        dnF = vec3f(hip.x + sgn * 0.04, hip.y - 0.68, hip.z + 0.16);
+      } else {
+        upF = vec3f(hip.x + sgn * 0.02, hip.y - 0.54 - 0.06 * rise, hip.z - 0.28 - 0.06 * rise);
+        dnF = vec3f(hip.x + sgn * 0.04, hip.y - 0.71, hip.z - 0.06);
+      }
+      let goalF = mix(curF, mix(upF, dnF, fallT), airborne);
+      let poleF = vec3f(hip.x + sgn * 0.14, hip.y - 0.10, hip.z + 0.95);
+      limb(2u + side, goalF, poleF);
+      if (airborne > 0.35) { bootFlat(side, airFootNorm); }
+    }
+    for (var side = 0u; side < 2u; side++) {
+      let sgn = select(-1.0, 1.0, side == 0u);
+      let isDrive = (sgn * jumpFoot) < 0.0;
+      let base = limbBase(side);
+      let sh = at(bone(base)); let el = at(bone(base + 1u)); let curH = at(bone(base + 2u));
+      let armReach = length(el - sh) + length(curH - el);
+      var upH: vec3f; var dnH: vec3f;
+      if (isDrive) {
+        upH = sh + vec3f(sgn * 0.04, 0.08 + 0.22 * rise, 0.64) * armReach;
+        dnH = sh + vec3f(sgn * 0.32, -0.34, 0.46) * armReach;
+      } else {
+        upH = sh + vec3f(sgn * 0.28, -0.44, -0.26) * armReach;
+        dnH = sh + vec3f(sgn * 0.34, -0.28, 0.40) * armReach;
+      }
+      let goalH = mix(curH, mix(upH, dnH, fallT), airborne);
+      let poleH = sh + vec3f(sgn * 0.62, -0.56, -0.88) * armReach;
+      limb(side, goalH, poleH);
+    }
+  }
+}
 fn gaze(yaw: f32, pitch: f32) {
   let share = array<vec3f, 2>(vec3f(0.35, 0.35, 0.05), vec3f(0.65, 0.65, 0.12));
   for (var i = 0u; i < 2u; i++) {
@@ -512,6 +614,7 @@ fn inertia(sailor: u32, flags: u32, weight: f32) {
       // What a hand holds: a place it was sent to, or wherever its reach left it.
       case ${CREW_SOLVE_OP.grip}u { let side = u32(a.y); gripped[side] = 1u; grip[side] = select(vec3f(a.w, b.x, b.y), at(bone(HAND_L + 4u * side)), a.z > 0.5); k += 1u; }
       case ${CREW_SOLVE_OP.seaLegs}u { seaLegs(k); k += 2u; }
+      case ${CREW_SOLVE_OP.landMotion}u { landMotion(k); k += 2u; }
       case ${CREW_SOLVE_OP.gaze}u { gaze(a.y, a.z); k += 1u; }
       case ${CREW_SOLVE_OP.fingers}u { fingers(a.y, a.z); k += 1u; }
       case ${CREW_SOLVE_OP.inertia}u { inertia(sailor.at.w, u32(a.y), a.z); k += 1u; }

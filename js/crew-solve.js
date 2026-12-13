@@ -7,14 +7,14 @@
 import { crewSolveWGSL, crewPlaceWGSL, crewArrowWGSL, CREW_SOLVE_OP, CREW_SOLVE_BONES, CREW_SOLVE_LIMBS, CREW_SOLVE_JOINTS, CREW_SOLVE_MEMORY } from './wgsl/crew-solve.js';
 import { gltfSlerp } from './gltf.js';
 import { poseCrewWork, poseRotation } from './crew-pose.js';
-import { applyCrewRealism, getCrewMixerMasks } from './crew-physics.js';
+import { applyCrewRealism, ensureCrewRunClip, getCrewMixerMasks } from './crew-physics.js';
 import { applyCrewWounds, CREW_BROKEN_ANGLE, CREW_CRUSHED_SCALE, CREW_ARROW_LENGTH } from './crew-wounds.js';
 import { CREW_JOINT_NAMES } from './crew-skeleton.js';
 import { PROP_CONTINUUM_TOOLS, propContinuumTool } from './prop-continuum.js';
 import { LAND_IDLE_SWAY_SCALE } from './crew-clip-pose.js';
 
 // The published page is every module in one scope, so each name here says whose it is.
-const CREW_SOLVE_CLIPS = ['Idle', 'Walk', 'Brace'], CREW_SOLVE_RATE = 30;
+const CREW_SOLVE_CLIPS = ['Idle', 'Walk', 'Brace', 'Run'], CREW_SOLVE_RATE = 30;
 // The rig table, in 32-bit words: what precedes the joints, each joint, each inverse bind matrix.
 const CREW_RIG_HEAD_WORDS = 68, CREW_RIG_JOINT_WORDS = 20, CREW_RIG_WORDS = CREW_RIG_HEAD_WORDS + CREW_SOLVE_JOINTS * CREW_RIG_JOINT_WORDS + CREW_SOLVE_JOINTS * 16;
 // One sailor's order is twelve words, and each entry of his list eight. A list is seldom ten entries long, and the
@@ -41,6 +41,7 @@ export function crewSolveRig(animator, calmIdle = false) {
   const cache = calmIdle ? crewSolveCalmRigs : crewSolveRigs;
   if (cache.has(animator)) return cache.get(animator);
   const a = animator, joints = a.joints;
+  ensureCrewRunClip(a);
   if (joints.length !== CREW_SOLVE_JOINTS) throw Error('The crew pose pass expects a rig of ' + CREW_SOLVE_JOINTS + ' joints');
   // Every pose buffer holds the joints in the crew skeleton's order, js/crew-skeleton.js, and is read so elsewhere.
   joints.forEach((node, slot) => { if (a.names[node] !== CREW_JOINT_NAMES[slot]) throw Error('Crew joint ' + slot + ' is ' + a.names[node] + ', not ' + CREW_JOINT_NAMES[slot]); });

@@ -33,9 +33,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) ndc: vec2f };
 }
 @fragment fn fs(in: VO) -> @location(0) vec4f {
   let dir = normalize(F.camFwd.xyz + in.ndc.x * F.camRight.xyz + in.ndc.y * F.camUp.xyz);
-  var d2 = dir;
-  d2.y = max(d2.y, 0.0005);
-  d2 = normalize(d2);
+  let d2 = skyHorizonDir(dir);
   let volume = textureSampleLevel(cloudScreen, sampC, in.pos.xy * F.screen.zw, 0.0);
   // Reconstructed rgba16 cloud alpha lacks the dynamic range to occlude the
   // HDR solar disc. Use the same full-precision solar visibility as the boat.

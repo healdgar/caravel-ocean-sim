@@ -133,6 +133,7 @@ import { createStoryteller, mateShortlist, storytellerScene } from './storytelle
 import { createFacialSpeech } from './facial-speech.js';
 import { buildNpcLiveTools, classifyNpcVoiceAuthority, createGeminiLiveController } from './gemini-live.js';
 import { createLiveChatDock } from './live-chat-dock.js';
+import { createAshoreLocomotion, resetAshoreLocomotion, stepAshoreLocomotion } from './ashore-locomotion.js';
 import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
@@ -1659,12 +1660,11 @@ async function main() {
   // Camera & input
   // --------------------------------------------------------------------------------------
   const cam = { x: 0, y: 2.4, z: 0, yaw: 0, pitch: -5.5 * D2R, fovY: 58 * D2R, speed: 4.2 };
-  // The captain ashore: the free camera on foot. It keeps to dry ground at the height of an eye, at a walk or a run,
-  // and walks through no building of the port or its city. A pier is not walked yet: the ground under one is the
-  // river's bed.
-  const ASHORE_EYE_M=1.68,ASHORE_WALK_MS=1.5,ASHORE_RUN_MS=4.2,ASHORE_DRY_M=0.35,ASHORE_BODY_M=0.35;
+  // The captain ashore: physical GTA-grade on-land locomotion (stroll, walk, athletic sprint, jump,
+  // wall sliding, and slope adaptation) over dry ground, with 3rd-person over-the-shoulder & FPS-ready 1st-person cameras.
+  const ASHORE_EYE_M=1.68,ASHORE_DRY_M=0.35,ASHORE_BODY_M=0.35;
   const ASHORE_3P_DIST_M=3.65,ASHORE_3P_SIDE_M=0.52,ASHORE_3P_PIVOT_M=1.68;
-  const ashore={on:false,x:0,z:0,thirdPerson:true,solids:null,solidsOf:null,solidsCity:null,prevX:NaN,prevZ:NaN};
+  const ashore={on:false,x:0,y:0,z:0,thirdPerson:true,solids:null,solidsOf:null,solidsCity:null,prevX:NaN,prevZ:NaN,loco:createAshoreLocomotion(),landMotion:null,jumpQueued:false,camSmoothY:0};
   function ashoreOpen(x,z){
     if(!terrain||!(terrain.groundSample(x,z)>=(liveTide?.heightM??0)+ASHORE_DRY_M))return false;
     const port=terrain.port,offset=terrain.getWorldOffset(),lx=x-offset.x,lz=z-offset.z;
@@ -1674,28 +1674,36 @@ async function main() {
   }
   function placeAshoreCamera(dt,snap=false){
     if(!terrain)return;
-    const gy=terrain.groundSample(ashore.x,ashore.z);
+    const loco=ashore.loco;
+    const gy=Number.isFinite(ashore.y)?ashore.y:terrain.groundSample(ashore.x,ashore.z);
+    if(!spyglassActive)cam.fovY=BASE_FOV_Y+(loco?.camFovAdd??0);
     if(!ashore.thirdPerson){
-      cam.x=ashore.x;cam.z=ashore.z;
-      const targetY=gy+ASHORE_EYE_M;
-      cam.y=snap?targetY:cam.y+(targetY-cam.y)*Math.min(1,dt*14);
+      const bobY=Math.sin((loco?.headBobPhase??0)*2)*(loco?.headBobAmp??0);
+      const bobSide=Math.cos(loco?.headBobPhase??0)*(loco?.headBobAmp??0)*0.42;
+      cam.x=ashore.x+Math.cos(cam.yaw)*bobSide;
+      cam.z=ashore.z+Math.sin(cam.yaw)*bobSide;
+      const targetY=gy+ASHORE_EYE_M-(loco?.landSquash??0)*0.24-(loco?.camLandDip??0)*0.65+bobY;
+      cam.y=snap?targetY:cam.y+(targetY-cam.y)*Math.min(1,dt*18);
       return;
     }
     const cy=Math.cos(cam.yaw),sy=Math.sin(cam.yaw);
     const pitchClamped=Math.max(-0.65,Math.min(0.45,cam.pitch));
-    const goalX=ashore.x-sy*ASHORE_3P_DIST_M+cy*ASHORE_3P_SIDE_M;
-    const goalZ=ashore.z+cy*ASHORE_3P_DIST_M+sy*ASHORE_3P_SIDE_M;
+    const dist=ASHORE_3P_DIST_M+(loco?.camLagDist??0);
+    const goalX=ashore.x-sy*dist+cy*ASHORE_3P_SIDE_M;
+    const goalZ=ashore.z+cy*dist+sy*ASHORE_3P_SIDE_M;
     // Pull the 3rd-person camera forward along the sight ray if a wall or building lies behind the captain.
     let safeFrac=1;
-    for(let step=1;step<=6;step++){
-      const f=step/6;
+    for(let step=1;step<=8;step++){
+      const f=step/8;
       const tx=ashore.x+(goalX-ashore.x)*f,tz=ashore.z+(goalZ-ashore.z)*f;
-      if(!ashoreOpen(tx,tz)){safeFrac=Math.max(0.22,(step-1)/6);break;}
+      if(!ashoreOpen(tx,tz)){safeFrac=Math.max(0.22,(step-1)/8);break;}
     }
     const cx=ashore.x+(goalX-ashore.x)*safeFrac,cz=ashore.z+(goalZ-ashore.z)*safeFrac;
-    const pitchLift=Math.max(-0.4,Math.min(2.1,-Math.sin(pitchClamped)*ASHORE_3P_DIST_M*safeFrac));
+    const pitchLift=Math.max(-0.45,Math.min(2.2,-Math.sin(pitchClamped)*dist*safeFrac));
     const camGround=terrain.groundSample(cx,cz);
-    const targetY=Math.max((Number.isFinite(camGround)?camGround:gy)+0.55,gy+ASHORE_3P_PIVOT_M+pitchLift);
+    const pivotBaseY=snap?gy:ashore.camSmoothY+(gy-ashore.camSmoothY)*Math.min(1,dt*(loco?.grounded?14:11));
+    ashore.camSmoothY=pivotBaseY;
+    const targetY=Math.max((Number.isFinite(camGround)?camGround:gy)+0.55,pivotBaseY+ASHORE_3P_PIVOT_M-(loco?.camLandDip??0)*0.85+pitchLift);
     const blend=snap?1:Math.min(1,dt*14);
     cam.x=snap?cx:cam.x+(cx-cam.x)*blend;
     cam.z=snap?cz:cam.z+(cz-cam.z)*blend;
@@ -2383,11 +2391,15 @@ async function main() {
     // Command, Control or Option with a key is the browser's or the system's, never an order. macOS sends no keyup for
     // a key let go while Command is down, so pressing Command lets go of everything held.
     if (e.code.startsWith('Meta') || e.code.startsWith('OS')) for (const k in keys) keys[k] = false;
-    if ((e.metaKey || e.ctrlKey || e.altKey) && !/^(Shift|Control|Alt|Meta|OS)/.test(e.code)) return;
+    if ((e.metaKey || e.ctrlKey || (e.altKey && !(ashore.on && /^(Key[WASD]|Space|Shift)/.test(e.code)))) && !/^(Shift|Control|Alt|Meta|OS)/.test(e.code)) return;
+    if (ashore.on && e.altKey && /^(Key[WASD]|Space)$/.test(e.code)) e.preventDefault();
     // The castle duel has the keyboard: none of the ship's or the voyage's keys act while it runs.
     if (castleDuel.active) { if (castleDuel.freeView && DUEL_FLY_KEYS.has(e.code)) keys[e.code] = true; return; }
-    // Space lifts the free camera; it must not also press whichever button was clicked last.
-    if (e.code === 'Space' && cameraMode === 'free') e.preventDefault();
+    // Space jumps when ashore or lifts the free camera; it must not also press whichever button was clicked last.
+    if (e.code === 'Space' && cameraMode === 'free') {
+      e.preventDefault();
+      if (ashore.on && !e.repeat) ashore.jumpQueued = true;
+    }
     if (e.key === '?' && !e.repeat) { keyList.hidden = !keyList.hidden; e.preventDefault(); return; }
     if (voyageCtl?.onKey(e)) { e.preventDefault(); return; }
     if (e.code === 'KeyM' && !e.repeat && chartDrawer) { chartDrawer.toggle(); e.preventDefault(); return; }
@@ -2709,15 +2721,28 @@ async function main() {
     const str = Math.max(-1, Math.min(1, ((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0)) + (mob ? mob.strafe : 0)));
     const fast = Boolean(keys.ShiftLeft || keys.ShiftRight || shiftHeld || mob?.boost);
     if(ashore.on&&terrain){
-      // On foot: move the physical captain position (ashore.x, ashore.z) over dry ground with wall sliding,
-      // then place the 3rd-person over-the-shoulder or 1st-person eye camera cleanly around the captain.
-      const reach=Math.hypot(fwd,str),norm=Math.max(1,reach),pace=reach>1e-4?(fast?ASHORE_RUN_MS:ASHORE_WALK_MS)*dt/norm:0;
-      const dx=(fwd*sy+str*cy)*pace,dz=(-fwd*cy+str*sy)*pace;
-      if(pace){
-        if(ashoreOpen(ashore.x+dx,ashore.z+dz)){ashore.x+=dx;ashore.z+=dz;}
-        else if(dx&&ashoreOpen(ashore.x+dx,ashore.z))ashore.x+=dx;
-        else if(dz&&ashoreOpen(ashore.x,ashore.z+dz))ashore.z+=dz;
-      }
+      // Physical GTA-grade on-foot locomotion: weighted acceleration, sprint, stroll, ballistic jump,
+      // coyote time, multi-angle wall sliding, landing squash, and dynamic 3rd/1st-person camera feedback.
+      const lm=stepAshoreLocomotion(ashore.loco,dt,{
+        fwd,
+        str,
+        sprint:fast,
+        stroll:Boolean(keys.AltLeft||keys.AltRight),
+        jumpPressed:ashore.jumpQueued,
+        jumpHeld:Boolean(keys.Space||(mob?.up??0)>0.35),
+        camYaw:cam.yaw,
+        camPitch:cam.pitch,
+        firstPerson:!ashore.thirdPerson,
+      },{
+        ground:(x,z)=>terrain.groundSample(x,z),
+        open:ashoreOpen,
+        walkClipDuration:mateAshore?.captainFigure?.walkClipDuration,
+      });
+      ashore.jumpQueued=false;
+      ashore.x=ashore.loco.x;
+      ashore.y=ashore.loco.y;
+      ashore.z=ashore.loco.z;
+      ashore.landMotion=lm;
       placeAshoreCamera(dt,false);
       syncPlayerCaptain();
       return;
@@ -4674,7 +4699,7 @@ async function main() {
       const mateHint=firstMate
         ?`First Mate: ${firstMate.name} · Walking beside you`
         :'No First Mate yet — approach any citizen & press E or click to speak & recruit';
-      ashoreHud.innerHTML=`<span>Walking ${pName} · <b>WASD</b> Move · <b>Drag</b> Look · <b>E / Click</b> Speak &amp; Recruit · <b>V</b> ${camLabel} · <b>B</b> Back Aboard</span><span class="ashore-goal">${mateHint}</span>`;
+      ashoreHud.innerHTML=`<span>Exploring ${pName} · <b>WASD</b> Move · <b>Shift</b> Run · <b>Space</b> Jump · <b>Alt</b> Stroll · <b>Drag</b> Look · <b>E / Click</b> Speak &amp; Recruit · <b>V</b> ${camLabel} · <b>B</b> Back Aboard</span><span class="ashore-goal">${mateHint}</span>`;
       ashoreHud.hidden=false;
       currentAshoreTarget=findNearestAshoreTarget();
       if(currentAshoreTarget?.kind==='person'){
@@ -4772,10 +4797,15 @@ async function main() {
       boat.rowingEffort=0;boat.rowingTurn=0;
       boat.surgeVelocity=0;boat.leewayVelocity=0;
       setCameraMode('free');
-      ashore.x=landing.x;ashore.z=landing.z;
+      const landY=terrain?terrain.groundSample(landing.x,landing.z):0;
+      ashore.x=landing.x;ashore.y=landY;ashore.z=landing.z;
       ashore.prevX=landing.x;ashore.prevZ=landing.z;
+      ashore.camSmoothY=landY;
+      ashore.jumpQueued=false;
       cam.yaw=Math.atan2(landing.towards.x-ashore.x,-(landing.towards.z-ashore.z));
       cam.pitch=ashore.thirdPerson?-0.14:0;
+      resetAshoreLocomotion(ashore.loco,landing.x,landY,landing.z,Math.atan2(Math.sin(cam.yaw),-Math.cos(cam.yaw)));
+      ashore.landMotion=null;
       ashore.on=true;
       placeAshoreCamera(0,true);
       updateHelp(true);updateAshoreHud();updatePortCall();
@@ -4794,8 +4824,10 @@ async function main() {
       get ashore(){return ashore.on;},
       get thirdPerson(){return ashore.thirdPerson;},
       toggleView:()=>{if(ashore.on){ashore.thirdPerson=!ashore.thirdPerson;cam.pitch=ashore.thirdPerson?-0.14:0;placeAshoreCamera(0,true);updateAshoreHud();}},
-      get feet(){return {x:ashore.x,y:terrain?terrain.groundSample(ashore.x,ashore.z):0,z:ashore.z,yaw:cam.yaw};},
+      get feet(){return {x:ashore.x,y:Number.isFinite(ashore.y)?ashore.y:(terrain?terrain.groundSample(ashore.x,ashore.z):0),z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,grounded:ashore.loco.grounded};},
       get eye(){return {x:cam.x,y:cam.y,z:cam.z,yaw:cam.yaw};},
+      get locomotion(){const l=ashore.loco,lm=ashore.landMotion;return {speed:l.speed,vy:l.vy,grounded:l.grounded,runBlend:l.runBlend,walkWeight:l.walkWeight,airborne:lm?.airborne??0,landSquash:l.landSquash,leanForward:l.leanForward,bankRoll:l.bankRoll,slopePitch:l.slopePitch,slopeRoll:l.slopeRoll};},
+      jump:()=>{if(ashore.on)ashore.jumpQueued=true;},
       walk:()=>shoreWalkButton.onclick(),
       // Turn the eye ashore to a bearing (radians, 0 north, clockwise) and a pitch.
       look:(yaw,pitch=0)=>{if(ashore.on){cam.yaw=yaw;cam.pitch=pitch;placeAshoreCamera(0,true);}},
@@ -5083,7 +5115,7 @@ async function main() {
       : cameraMode === 'ship'
       ? 'Drag mouse or ↑↓←→ keys to orbit · Scroll zoom · Shift-drag pan'
       : ashore.on
-      ? (touchFree ? 'Left stick to walk · Drag or tap Motion to look · Tap someone to speak & recruit' : 'Drag mouse or ↑↓←→ look · W A S D walk · Shift run · E or click citizen to speak & recruit · V 3rd/1st camera')
+      ? (touchFree ? 'Left stick to move · Run / Jump buttons · Drag or tap Motion to look · Tap someone to speak' : 'Drag mouse or ↑↓←→ look · W A S D move · Shift run · Space jump · Alt stroll · E speak · V 3rd/1st camera')
       : (touchFree ? 'Left stick to fly · ▲/▼ altitude · Drag or tap Motion to look · Pinch speed' : 'Drag mouse or ↑↓←→ keys to look · WASD fly · E/Q up/down · Hold F to fire the cannon');
     lookHint.append(keysTip);
     freeCamMobile?.sync();
@@ -5103,7 +5135,7 @@ async function main() {
     }
   };
   function setCameraMode(mode) {
-    if(mode!=='free'){ashore.on=false;updateAshoreHud?.();}
+    if(mode!=='free'){ashore.on=false;ashore.jumpQueued=false;ashore.landMotion=null;if(!spyglassActive)cam.fovY=BASE_FOV_Y;updateAshoreHud?.();}
     if(mode===cameraMode) return;
     if(mode!=='boat'&&spyglassActive) {
       spyglassPrevCameraMode=null;
@@ -8565,7 +8597,7 @@ async function main() {
       mateAshore=createMateFigure(firstMate??null,shipCap);
       mateSoldiers.setPort(mateAshore.port);
     }
-    if(stepMateFigure(mateAshore,dt,{ashore:on,captain:on?{x:ashore.x,z:ashore.z,yaw:cam.yaw}:null,ground:(x,z)=>terrain.groundSample(x,z),open:ashoreOpen,firstPerson:!ashore.thirdPerson}))mateSoldiers.setPort(mateAshore.port);
+    if(stepMateFigure(mateAshore,dt,{ashore:on,captain:on?{x:ashore.x,y:ashore.y,z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,landMotion:ashore.landMotion}:null,ground:(x,z)=>terrain.groundSample(x,z),open:ashoreOpen,firstPerson:!ashore.thirdPerson}))mateSoldiers.setPort(mateAshore.port);
     mateSoldiers.update(mateAshore.port,dt,P.windSpeed,cam,false,gameDateMs());
   }
   window.oceanStoryteller={

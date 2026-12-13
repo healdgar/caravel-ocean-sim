@@ -270,7 +270,7 @@ fn marchCloudsTo(ro:vec3f,rd:vec3f,budget:u32,jitter:f32,sunColor:vec3f,skyColor
   let moonScatter=0.10+0.30*pow(moonPhase,4.0);
   let moonSilverBase=pow(moonPhase,24.0)*0.25;
   let extent=hit.y-hit.x;var tr=1.0;var color=vec3f(0);var depth=0.0;var weight=0.0;
-  let skyDistance=skyAtmo(rd);
+  let skyDistance=skyAtmo(skyHorizonDir(rd));
   for(var i=0u;i<budget;i++){
     // More intervals at entry, expanding towards the horizon. Jitter changes
     // only sample position; it never leaves the first/last interval uncovered.
@@ -298,7 +298,7 @@ fn marchCloudsTo(ro:vec3f,rd:vec3f,budget:u32,jitter:f32,sunColor:vec3f,skyColor
       let silver=silverPhase*root*pow(max(1.0-diffuse,0.0),0.90)*(1.0-smoothstep(0.02,0.20,density.a))*0.28;
       let moonSilver=moonSilverBase*root*pow(max(1.0-diffuse,0.0),0.90)*(1.0-smoothstep(0.02,0.20,density.a));
       let lit=sunColor*((direct*0.62+multiSun*0.42+bounce)*0.20+silver)+lunarCloudLight()*((direct+moonScatter*visibility+bounce)*0.20+moonSilver)+skyColor*(ambient*2.4+0.15);
-      let air=exp(-t*(0.009+F.atmo.x*0.003));
+      let air=exp(-t*(0.009+F.atmo.x*0.003))*(1.0-smoothstep(42.0,64.0,t));
       let radiance=mix(skyDistance,lit,air);
       let contribution=tr*alpha;color+=contribution*radiance;depth+=contribution*t;weight+=contribution;
       tr*=1.0-alpha;

@@ -4,6 +4,7 @@
 // captain walks a town they walk a step behind. This is that figure: one body of the same kind as stands the forts'
 // posts (js/crew.js draws it, posed and skinned on the GPU), with the chosen person's name, sex and face, and the
 // few numbers that say where it stands and how it walks. Each frame only those numbers change.
+import { ASHORE_RUN_CLIP_S, ASHORE_RUN_STRIDE_M, ASHORE_WALK_CLIP_S, ASHORE_WALK_STRIDE_M } from './ashore-locomotion.js';
 import { createDeckhand, garrisonEnlist } from './crew.js';
 import { CREW_FACE_SPEAKER_MATE_ID } from './crew-continuum-draw.js';
 import { crewAdvanceWalk } from './crew-motion.js';
@@ -12,7 +13,7 @@ import { gltfTRS } from './gltf.js';
 // A seaman's coat and breeches, in linear colour.
 const MATE_COAT = Object.freeze([0.035, 0.07, 0.16]), MATE_BREECHES = Object.freeze([0.3, 0.25, 0.17]);
 // The mate keeps within a few steps: sets off when the captain is this far, and stops this near.
-export const MATE_SETS_OFF_M = 2.4, MATE_STOPS_M = 1.5, MATE_WALK_MS = 1.5, MATE_RUN_MS = 4.6;
+export const MATE_SETS_OFF_M = 2.4, MATE_STOPS_M = 1.5, MATE_WALK_MS = 2.35, MATE_RUN_MS = 6.2;
 // Farther than this they are not walked to but found beside the captain (who came ashore, or was carried off).
 const MATE_LOST_M = 36, MATE_STUCK_S = 2.5, MATE_RECENTRE_M = 300;
 
@@ -81,25 +82,41 @@ export function stepMateFigure(mate, dt, { ashore, captain, ground, open, firstP
     const wasPlaced = cap.placed;
     cap.x = captain.x; cap.z = captain.z; cap.placed = true;
     cap.time += dt;
-    const moving = stepDist > 1e-4 && stepDist < 8.0;
-    if (moving) crewAdvanceWalk(cap, stepDist);
-    const lookYaw = Math.atan2(Math.sin(captain.yaw || 0), -Math.cos(captain.yaw || 0));
-    const goalYaw = moving ? Math.atan2(captain.x - prevX, captain.z - prevZ) : lookYaw;
-    cap.yaw = wasPlaced ? mateTurn(cap.yaw, goalYaw, dt * (moving ? 9.5 : 6.5)) : lookYaw;
-    cap.walk += (Number(moving) - cap.walk) * (1 - Math.exp(-dt * 10));
-    const cy = ground(cap.x, cap.z) + 0.028;
-    cap.y = Number.isFinite(cap.y) && !moved && wasPlaced ? cap.y + (cy - cap.y) * Math.min(1, dt * 12) : cy;
+    const lm = captain.landMotion;
+    if (lm?.active) {
+      cap.yaw = Number.isFinite(captain.yaw) ? captain.yaw : cap.yaw;
+      cap.walk = lm.walkWeight ?? 0;
+      cap.walkTime = lm.walkTime ?? cap.walkTime;
+      cap.landMotion = lm;
+      const cy = (Number.isFinite(captain.y) ? captain.y : ground(cap.x, cap.z)) + 0.028;
+      // Airborne jumps & landings track physical vertical position 1:1 with zero vertical lag.
+      cap.y = (lm.airborne > 0.01 || !wasPlaced || moved || !Number.isFinite(cap.y))
+        ? cy
+        : cap.y + (cy - cap.y) * Math.min(1, dt * 22);
+    } else {
+      cap.landMotion = null;
+      const moving = stepDist > 1e-4 && stepDist < 8.0;
+      if (moving) crewAdvanceWalk(cap, stepDist);
+      const lookYaw = Math.atan2(Math.sin(captain.yaw || 0), -Math.cos(captain.yaw || 0));
+      const goalYaw = moving ? Math.atan2(captain.x - prevX, captain.z - prevZ) : lookYaw;
+      cap.yaw = wasPlaced ? mateTurn(cap.yaw, goalYaw, dt * (moving ? 9.5 : 6.5)) : lookYaw;
+      cap.walk += (Number(moving) - cap.walk) * (1 - Math.exp(-dt * 10));
+      const cy = ground(cap.x, cap.z) + 0.028;
+      cap.y = Number.isFinite(cap.y) && !moved && wasPlaced ? cap.y + (cy - cap.y) * Math.min(1, dt * 12) : cy;
+    }
     cap.position.set([cap.x, cap.y, cap.z]);
     const ch = cap.yaw * 0.5;
     cap.rotation.set([0, Math.sin(ch), 0, Math.cos(ch)]);
     gltfTRS(cap.transform, [cap.x - garrison.origin[0], cap.y - garrison.origin[1], cap.z - garrison.origin[2]], cap.rotation, cap.scale);
     cap.visible = !firstPerson;
-    cap._poseReady = !moving && cap.walk < 1e-3;
+    cap._poseReady = lm?.active
+      ? (firstPerson && lm.gaitSpeed < 0.02 && lm.airborne < 0.005 && lm.landSquash < 0.005)
+      : (!(stepDist > 1e-4 && stepDist < 8.0) && cap.walk < 1e-3);
   }
   if (!s) return moved;
   const place = () => {
     // Beside the captain: behind first, then to either hand, then anywhere about them that is open.
-    const back = captain.yaw + Math.PI;
+    const back = (captain.viewYaw ?? captain.yaw ?? 0) + Math.PI;
     for (const turn of [0, 0.7, -0.7, 1.5, -1.5, 2.4, -2.4, Math.PI]) {
       const x = captain.x + Math.sin(back + turn) * MATE_STOPS_M, z = captain.z - Math.cos(back + turn) * MATE_STOPS_M;
       if (open(x, z)) { s.x = x; s.z = z; s.placed = true; s.stuck = 0; s.walk = 0; return; }
@@ -113,18 +130,66 @@ export function stepMateFigure(mate, dt, { ashore, captain, ground, open, firstP
   s.going = s.going ? away > MATE_STOPS_M : away > MATE_SETS_OFF_M;
   let stepped = 0;
   if (s.going && dt > 0) {
-    // A walk beside a walking captain, a run to catch one up.
-    const pace = Math.min(away - MATE_STOPS_M * 0.9, (away > 5 ? MATE_RUN_MS : MATE_WALK_MS) * dt), ux = dx / away, uz = dz / away;
+    // A walk beside a walking captain, an athletic sprint to catch up to a running captain.
+    const pace = Math.min(away - MATE_STOPS_M * 0.9, (away > 4.2 ? MATE_RUN_MS : MATE_WALK_MS) * dt), ux = dx / away, uz = dz / away;
     const nx = s.x + ux * pace, nz = s.z + uz * pace;
     if (open(nx, nz)) { s.x = nx; s.z = nz; stepped = pace; }
     else if (Math.abs(ux) > 0.05 && open(s.x + Math.sign(ux) * pace, s.z)) { s.x += Math.sign(ux) * pace; stepped = pace; }
     else if (Math.abs(uz) > 0.05 && open(s.x, s.z + Math.sign(uz) * pace)) { s.z += Math.sign(uz) * pace; stepped = pace; }
     s.stuck = stepped ? 0 : s.stuck + dt;
-    if (stepped) crewAdvanceWalk(s, stepped);
   } else s.stuck = 0;
   // They face the way they go, and the captain when they stand.
-  s.yaw = mateTurn(s.yaw, Math.atan2(dx, dz), dt * (stepped ? 7 : 3.5));
+  const prevMateYaw = s.yaw;
+  s.yaw = mateTurn(s.yaw, Math.atan2(dx, dz), dt * (stepped ? 8.5 : 4.2));
+  const mateSpeed = dt > 1e-5 ? stepped / dt : 0;
+  const targetMateRun = Math.max(0, Math.min(1, (mateSpeed - 2.65) / (MATE_RUN_MS - 2.8)));
+  s._runBlend = (s._runBlend ?? 0) + (targetMateRun - (s._runBlend ?? 0)) * (1 - Math.exp(-dt * 9));
   s.walk += (Number(stepped > 0) - s.walk) * (1 - Math.exp(-dt * 8));
+  if (stepped > 0) {
+    const effStride = ASHORE_WALK_STRIDE_M + (ASHORE_RUN_STRIDE_M - ASHORE_WALK_STRIDE_M) * s._runBlend;
+    s._stridePhase = ((s._stridePhase ?? 0) + (stepped / effStride) * Math.PI * 2) % (Math.PI * 2);
+    const norm = s._stridePhase / (Math.PI * 2);
+    s.walkTime = norm * (s.walkClipDuration > 0 ? s.walkClipDuration : ASHORE_WALK_CLIP_S);
+    s._runTime = norm * ASHORE_RUN_CLIP_S;
+  }
+  const mateTurnRate = dt > 1e-5 ? Math.atan2(Math.sin(s.yaw - prevMateYaw), Math.cos(s.yaw - prevMateYaw)) / dt : 0;
+  const targetMateBank = Math.max(-0.22, Math.min(0.22, mateTurnRate * Math.min(mateSpeed, MATE_RUN_MS) * 0.025));
+  s._bankRoll = (s._bankRoll ?? 0) + (targetMateBank - (s._bankRoll ?? 0)) * (1 - Math.exp(-dt * 9));
+  const mateBaseG = ground(s.x, s.z);
+  const safeMateG = (px, pz) => {
+    const h = ground(px, pz);
+    return (Number.isFinite(h) && Number.isFinite(mateBaseG) && Math.abs(h - mateBaseG) <= 0.55) ? h : (Number.isFinite(mateBaseG) ? mateBaseG : 0);
+  };
+  const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), lx = Math.cos(s.yaw), lz = -Math.sin(s.yaw);
+  const hFwd = safeMateG(s.x + fx * 0.45, s.z + fz * 0.45), hBack = safeMateG(s.x - fx * 0.45, s.z - fz * 0.45);
+  const hPX = safeMateG(s.x + lx * 0.45, s.z + lz * 0.45), hMX = safeMateG(s.x - lx * 0.45, s.z - lz * 0.45);
+  const mateSlopePitch = Math.max(-0.45, Math.min(0.45, Math.atan2(hFwd - hBack, 0.9)));
+  const mateSlopeRoll = Math.max(-0.38, Math.min(0.38, Math.atan2(hPX - hMX, 0.9)));
+  const targetMateLean = Math.max(-0.14, Math.min(0.26, s._runBlend * 0.16 + mateSlopePitch * 0.30));
+  s._leanForward = (s._leanForward ?? 0) + (targetMateLean - (s._leanForward ?? 0)) * (1 - Math.exp(-dt * 9));
+  const capBearing = Math.atan2(dx, dz);
+  const mateGazeYaw = Math.max(-0.75, Math.min(0.75, Math.atan2(Math.sin(capBearing - s.yaw), Math.cos(capBearing - s.yaw)) * 0.7));
+  s.landMotion = {
+    active: true,
+    gaitSpeed: mateSpeed,
+    runBlend: s._runBlend,
+    walkWeight: s.walk,
+    walkTime: s.walkTime,
+    runTime: s._runTime ?? 0,
+    leanForward: s._leanForward,
+    bankRoll: s._bankRoll,
+    airborne: 0,
+    airVelNorm: 0,
+    takeoffPulse: 0,
+    landSquash: 0,
+    jumpFoot: 1,
+    slopePitch: mateSlopePitch,
+    slopeRoll: mateSlopeRoll,
+    stopWeight: 0,
+    stridePhase: s._stridePhase ?? 0,
+    gazeYaw: mateGazeYaw,
+    gazePitch: 0,
+  };
   const y = ground(s.x, s.z) + 0.028;
   s.y = Number.isFinite(s.y) && s.placed && !moved ? s.y + (y - s.y) * Math.min(1, dt * 12) : y;
   s.position.set([s.x, s.y, s.z]);
@@ -132,7 +197,7 @@ export function stepMateFigure(mate, dt, { ashore, captain, ground, open, firstP
   s.rotation.set([0, Math.sin(half), 0, Math.cos(half)]);
   gltfTRS(s.transform, [s.x - garrison.origin[0], s.y - garrison.origin[1], s.z - garrison.origin[2]], s.rotation, s.scale);
   s.visible = true;
-  s._poseReady = stepped === 0 && s.walk < 1e-3;
+  s._poseReady = stepped === 0 && s.walk < 1e-3 && (s._runBlend ?? 0) < 1e-3;
   return moved;
 }
 

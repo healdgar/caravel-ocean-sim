@@ -281,17 +281,23 @@ fn surfaceAirCore(color:vec3f,world:vec3f,valleyConcavity:f32)->vec3f {
   let marine=(F.fogExt.w*1.65*hazeNorm*marineInt+valleyMist+ravineMist);
   let rayleighDepth=F.fogExt.rgb*mix(vec3f(0.92,0.98,1.12),vec3f(1.0),rain);
   let marineSpec=marine*mix(vec3f(0.84,0.95,1.14),vec3f(1.0),rain);
-  let extinction=rayleighDepth+marineSpec+vec3f(rain*0.0022);
-  let transmission=exp(-extinction*d);
   let direction=delta/max(d,1e-6);
+  // Gentle maritime horizon mist along long grazing sea sightlines (> 8 km, near eye-level)
+  // softens the far sea-to-sky transition without hazing close/mid-range harbors or cliffs.
+  let horizonGraze=smoothstep(8000.0,32000.0,d)*(1.0-smoothstep(0.0,0.038,abs(direction.y)));
+  let horizonExt=horizonGraze*(0.000048+0.000038*hazeNorm);
+  let extinction=rayleighDepth+marineSpec+vec3f(horizonExt+rain*0.0022);
+  let transmission=exp(-extinction*d);
   let zenith=overcastZenith(rain);
   let cosine=clamp(dot(direction,F.sunDir.xyz),-1.0,1.0);
   let sunLow=smoothstep(-0.04,0.06,F.sunDir.y)*(1.0-smoothstep(0.18,0.42,F.sunDir.y));
-  let mistWarm=mix(vec3f(1.0),vec3f(1.14,0.97,0.80),sunLow*(mistGate*valleyInt*0.72+nearRidgeGate*clamp(valleyConcavity,0.0,1.0)*0.45));
+  let warmFarFade=1.0-smoothstep(8000.0,28000.0,d);
+  let mistWarm=mix(vec3f(1.0),vec3f(1.14,0.97,0.80),sunLow*warmFarFade*(mistGate*valleyInt*0.72+nearRidgeGate*clamp(valleyConcavity,0.0,1.0)*0.45));
   let localSun=sunIlluminance()*step(0.0,F.sunDir.y)*phaseHG(cosine,.8)*.065*mix(1.0,.15,rain);
   let localMoon=lunarIlluminance()*phaseHG(dot(direction,lunarDirection()),.8)*.06*mix(1.0,.15,rain);
   let localAir=zenith*mix(.46,.34,rain)+localSun+localMoon;
-  let distantAir=mix(skyAtmo(direction),zenith*.65,rain*.7)*mistWarm;
+  let airDir=skyHorizonDir(direction);
+  let distantAir=mix(skyAtmo(airDir),zenith*.65,rain*.68)*mistWarm;
   let air=mix(localAir,distantAir,smoothstep(280.0,1750.0,d))+lightningCloud(direction);
   return color*transmission+air*(1.0-transmission);
 }
@@ -327,6 +333,15 @@ fn skyViewUV(dir: vec3f) -> vec2f {
   if (dl > 1e-6 && sl > 1e-6) { lvc = clamp(dot(dir.xz, F.sunDir.xz) / (dl * sl), -1.0, 1.0); }
   uv.x = sqrt(max(-lvc * 0.5 + 0.5, 0.0));
   return vec2f(fromUnitToSubUvs(uv.x, SKY_W), fromUnitToSubUvs(uv.y, SKY_H));
+}
+
+// Smooth C-infinity elevation mapping keeping skyLUT lookups strictly inside the sky
+// hemisphere above the spherical planet-horizon split (vzc = -cosBeta / uv.y = 0.5).
+// Shared by SKY_BG, skyRadiance, marchCloudsTo, and surfaceAirCore so mountains, forests,
+// clouds, and the distant sea converge to one continuous horizon radiance with zero seam.
+fn skyHorizonDir(dir: vec3f) -> vec3f {
+  let y = 0.5 * (dir.y + sqrt(dir.y * dir.y + 0.000484)) + 0.004;
+  return normalize(vec3f(dir.x, y, dir.z));
 }
 
 fn skyAtmo(dir: vec3f) -> vec3f {
@@ -369,9 +384,7 @@ fn sunDisk(dir: vec3f) -> vec3f {
 export const SKY_CLOUD_FUNCS = CLOUD_SAMPLE + SUN_DISK + /* wgsl */ `
 
 fn skyRadiance(dirIn: vec3f, withSun: bool) -> vec3f {
-  var dir = dirIn;
-  dir.y = max(dir.y, 0.0005);
-  dir = normalize(dir);
+  let dir = skyHorizonDir(dirIn);
   var L = skyAtmo(dir);
   let volume = marchClouds(F.camPos.xyz * 0.001, dir, 32u, 0.5, sunIlluminance(), skyAtmo(vec3f(0,1,0)));
   L = L * (1.0 - volume.color.a) + volume.color.rgb;
@@ -414,12 +427,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (dir.y >= 0.0) {
     L = skyRadiance(dir, false)+celestialStarBackground(dir)*volumeSunVisibility(F.camPos.xyz*.001,dir);
   } else {
-    // below the horizon: what a reflected ray would see -> far, hazy ocean
-    let hz = skyRadiance(normalize(vec3f(dir.x, 0.004, dir.z)), false);
+    // below the horizon: continuous horizon reflection fading smoothly into far ocean upwelling
+    let hz = skyRadiance(skyHorizonDir(vec3f(dir.x, 0.0, dir.z)), false);
     // Match the sea's cloud-shadowed upwelling light. An unshadowed fallback
     // makes the shaded hull receive bright teal light from an otherwise dark sea.
     let body = F.waterCol.rgb * (sunIlluminance() * sunVis[0] * max(F.sunDir.y, 0.0) * 0.8 + lunarIlluminance()*sunVis[1]*max(lunarDirection().y,0.0)*.8 + skyAtmo(vec3f(0.0, 1.0, 0.0)) * 1.6);
-    L = mix(hz * 0.75, body, clamp(-dir.y * 6.0, 0.0, 1.0));
+    L = mix(hz, body, smoothstep(0.02, 0.28, -dir.y));
   }
   textureStore(dst, id.xy, face, vec4f(L, 1.0));
 }

@@ -482,13 +482,34 @@ const WORKS_STONE_BRIDGE_SPAN = WORKS_BRIDGE.widths.flatMap((width) => WORKS_BRI
   worksBox('bridge_deck', [-width / 2 + 0.2, -0.4, -span / 2], [width / 2 - 0.2, 0.12, span / 2], 'limestone'),
   ...worksStoneArch(span, width),
 ], 5.5)));
-const WORKS_GRAVES = worksSpec('Campas (graves of a churchyard)', 6, 6, 1.2, 11, [
-  worksBox('grave_slab', [-2.6, -0.4, -2.4], [-1.7, 0.14, -0.5], 'stone', { partGroup: 'foundation_plinth' }),
-  ...[[-0.4, -2.2], [1.6, -1.9], [2.3, 0.4], [0.3, 0.2], [-1.9, 1.0], [1.1, 1.4]].flatMap(([x, z], k) => k % 3 === 2
-    ? [worksBox('grave_slab', [x - 0.45, -0.3, z - 0.95], [x + 0.45, 0.14, z + 0.95], 'stone')]
-    : [worksBox('grave_cross', [x - 0.07, -0.4, z - 0.06], [x + 0.07, 1.05 + 0.1 * (k % 2), z + 0.06], 'limestone'), worksBox('grave_cross', [x - 0.3, 0.66, z - 0.06], [x + 0.3, 0.8, z + 0.06], 'limestone'),
-      worksBox('grave_mound', [x - 0.4, -0.3, z + 0.1], [x + 0.4, 0.12, z + 1.5], 'earth')]),
-], 0.4);
+// Sculpted upright churchyard headstone with deep stepped plinth, shouldered arch crown, and subtle weathered tilt.
+const worksHeadstone = (name, x, z, h, w, material, tiltZ = 0, tiltX = 0, withMound = true) => ({
+  primitive: 'group',
+  name,
+  position: [x, 0, z],
+  rotation: [tiltX, 0, tiltZ],
+  children: [
+    worksBox(`${name}_plinth`, [-w * 0.62, -0.75, -0.18], [w * 0.62, 0.14, 0.18], 'stone', { partGroup: 'foundation_plinth' }),
+    worksBox(`${name}_slab`, [-w * 0.5, 0.12, -0.10], [w * 0.5, h * 0.78, 0.10], material),
+    worksBox(`${name}_shoulder`, [-w * 0.34, h * 0.76, -0.10], [w * 0.34, h * 0.92, 0.10], material),
+    worksBox(`${name}_crown`, [-w * 0.20, h * 0.90, -0.09], [w * 0.20, h, 0.09], material),
+    ...(withMound ? [worksBox(`${name}_mound`, [-w * 0.55, -0.55, 0.14], [w * 0.55, 0.15, 1.35], 'earth')] : []),
+  ],
+});
+const WORKS_GRAVES = worksSpec('Campas (churchyard gravestones, chest tomb & cross)', 4.2, 4.0, 1.5, 11, [
+  // Row 1: arched limestone headstone + raised carved ashlar table/chest tomb.
+  worksHeadstone('headstone_w', -1.25, -1.15, 1.24, 0.60, 'limestone', 3.5, 1.5, true),
+  worksBox('tomb_plinth', [0.18, -0.75, -1.55], [1.26, 0.16, 0.28], 'stone', { partGroup: 'foundation_plinth' }),
+  worksBox('tomb_chest', [0.26, 0.14, -1.46], [1.18, 0.62, 0.20], 'limestone'),
+  worksBox('tomb_ledger', [0.20, 0.60, -1.52], [1.24, 0.74, 0.26], 'stone'),
+  // Row 2: pedimented granite headstone, churchyard stone cross on 2-stepped pedestal, and weathered slate marker.
+  worksHeadstone('headstone_sw', -1.20, 0.85, 1.18, 0.56, 'stone', -4.0, -1.0, false),
+  worksBox('cross_step1', [-0.26, -0.75, 0.56], [0.50, 0.18, 1.32], 'stone', { partGroup: 'foundation_plinth' }),
+  worksBox('cross_step2', [-0.12, 0.16, 0.70], [0.36, 0.38, 1.18], 'stone'),
+  worksBox('cross_shaft', [0.02, 0.36, 0.85], [0.22, 1.48, 1.03], 'limestone'),
+  worksBox('cross_arms', [-0.28, 0.96, 0.86], [0.52, 1.14, 1.02], 'limestone'),
+  worksHeadstone('headstone_se', 1.25, 0.80, 1.04, 0.52, 'dark_stone', 4.5, 1.0, false),
+], 0.75);
 const WORKS_CAIRN = worksSpec('Moledro (memorial cairn)', 2.4, 2.4, 1.7, 11, [
   { primitive: 'cone', partGroup: 'foundation_plinth', name: 'cairn_heap', base: [0, -0.6, 0], height: 1.7, radius: 1.2, radiusTop: 0.3, segments: 7, material: 'stone' },
   worksBox('cairn_cross', [-0.06, 1.0, -0.05], [0.06, 1.7, 0.05], 'oak'), worksBox('cairn_cross', [-0.25, 1.36, -0.05], [0.25, 1.46, 0.05], 'oak'),

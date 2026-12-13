@@ -106,6 +106,19 @@ test('the pose pass puts every joint where the JavaScript skeleton has it, for c
         const struck = set('struck', 24, () => {}, { each: (f) => { if (f === 2) { struck.casualtyState = 'fallen'; struck.health = 0; } } });
         // A soldier ashore has no vessel and no work, and stands on sloping ground.
         set('ashore', 25, (s) => { s.building = { yaw: 0.4, slopeX: 0.08, slopeZ: -0.05 }; }, { work: false });
+        // Ashore GTA locomotion states: sprinting with corner bank, ballistic jump arc, and ground-pinned landing crouch.
+        const sprinter = set('ashore sprint', 26, (s) => {
+          s.walk = 1; s.walkTime = 0.2;
+          s.landMotion = { active: true, gaitSpeed: 5.8, runBlend: 0.92, walkWeight: 1, walkTime: 0.2, runTime: 0.12, leanForward: 0.22, bankRoll: 0.18, airborne: 0, airVelNorm: 0, takeoffPulse: 0, landSquash: 0, jumpFoot: 1, slopePitch: 0.12, slopeRoll: -0.05, stopWeight: 0, stridePhase: 0.94, gazeYaw: 0.35, gazePitch: -0.08 };
+        }, { work: false, each: (f) => { sprinter.landMotion.runTime = (0.12 + f * 0.14) % 0.8; sprinter.landMotion.bankRoll = (f % 2 ? 0.18 : -0.15); } });
+        const jumper = set('ashore jump', 27, (s) => {
+          s.walk = 0.3; s.walkTime = 0.5;
+          s.landMotion = { active: true, gaitSpeed: 4.5, runBlend: 0.6, walkWeight: 0.3, walkTime: 0.5, runTime: 0.3, leanForward: 0.14, bankRoll: 0.04, airborne: 0.95, airVelNorm: 0.85, takeoffPulse: 0.7, landSquash: 0, jumpFoot: 1, slopePitch: 0, slopeRoll: 0, stopWeight: 0, stridePhase: 1.5, gazeYaw: -0.2, gazePitch: 0.1 };
+        }, { work: false, each: (f) => { jumper.landMotion.airVelNorm = 0.85 - f * 0.42; jumper.landMotion.jumpFoot = f % 2 ? -1 : 1; } });
+        const lander = set('ashore land', 28, (s) => {
+          s.walk = 0.4; s.walkTime = 0.1;
+          s.landMotion = { active: true, gaitSpeed: 2.2, runBlend: 0.2, walkWeight: 0.4, walkTime: 0.1, runTime: 0.06, leanForward: 0.12, bankRoll: -0.04, airborne: 0, airVelNorm: 0, takeoffPulse: 0, landSquash: 0.82, jumpFoot: 1, slopePitch: 0.09, slopeRoll: 0.06, stopWeight: 0.3, stridePhase: 0.4, gazeYaw: 0.12, gazePitch: -0.12 };
+        }, { work: false, each: (f) => { lander.landMotion.landSquash = Math.max(0.05, 0.82 - f * 0.18); } });
       }
       const companies = cast.filter((c) => c.company), people = cast.filter((c) => c.s);
       people.forEach((c, i) => { c.index = i; c.rig = i % models.length; });

@@ -1606,7 +1606,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     const whole = footprint(nave.x, nave.z, T.width + 2 * C.tower, T.length, f.yaw);
     whole.h = T.height;
     keep(whole); occupy(whole);
-    churches.push({ x: nave.x, z: nave.z, great });
+    churches.push({ x: nave.x, z: nave.z, w: T.width + 2 * C.tower, d: T.length, yaw: f.yaw, great });
   };
   // One of the model's works that is no house: of its kind, the size that best fills the plot the model gave it,
   // fronted on its street where it has one.
@@ -2568,16 +2568,92 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     stampBridgeApproach(x, z, q.ux, q.uz, length, bridgeWidth, deck, isStone);
     built.roadBridges++;
   }
-  // A churchyard: a dry-stone wall about it, and its graves as they are dug.
+  // A churchyard: a dry-stone wall about it, and rows of carved gravestones, chest tombs & crosses inside its polygon.
+  // Even churchyards with zero burials in the recent 20-year window carry older weathered parish graves.
+  const yardInPoly = (pts, px, pz) => {
+    let insidePoly = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i][0], zi = pts[i][1], xj = pts[j][0], zj = pts[j][1];
+      if (((zi > pz) !== (zj > pz)) && (px < ((xj - xi) * (pz - zi)) / (zj - zi) + xi)) insidePoly = !insidePoly;
+    }
+    return insidePoly;
+  };
+  const yardWallDist = (pts, px, pz) => {
+    let best = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      best = Math.min(best, segDist(px, pz, a[0], a[1], b[0], b[1]));
+    }
+    return best;
+  };
+  const yardCentroids = [];
   for (const yard of works.yards ?? []) {
     const p = yard.points, m = p.length / 2;
-    let cx = 0, cz = 0;
-    for (let k = 0; k < m; k++) { cx += ox + p[k * 2]; cz += oz + p[k * 2 + 1]; fence(ox + p[k * 2], oz + p[k * 2 + 1], ox + p[((k + 1) % m) * 2], oz + p[((k + 1) % m) * 2 + 1], 1); }
+    if (m < 3) continue;
+    const pts = [];
+    let cx = 0, cz = 0, bestLen = -1, yardYaw = 0;
+    for (let k = 0; k < m; k++) {
+      const ax = ox + p[k * 2], az = oz + p[k * 2 + 1];
+      const bx = ox + p[((k + 1) % m) * 2], bz = oz + p[((k + 1) % m) * 2 + 1];
+      pts.push([ax, az]);
+      cx += ax; cz += az;
+      const edgeLen = Math.hypot(bx - ax, bz - az);
+      if (edgeLen > bestLen) { bestLen = edgeLen; yardYaw = Math.atan2(bz - az, bx - ax); }
+      fence(ax, az, bx, bz, 1);
+    }
     cx /= m; cz /= m;
+    yardCentroids.push([cx, cz]);
     built.yards++;
-    for (let g = 0, plots = Math.min(5, Math.ceil(yard.graves / 6)); g < plots; g++) {
-      const a = g / plots * 2 * Math.PI + boardHashUnit(yard.church, 97) * 6, far = plots > 1 ? 3.6 : 0, x = cx + Math.cos(a) * far, z = cz + Math.sin(a) * far;
-      if (dry(x, z)) { slight(CITY_TYPE.GRAVES, x, heightAt(x, z), z, boardHashUnit(yard.church, 101 + g) * Math.PI); built.graves++; }
+    // Sweep aligned rows inside the churchyard polygon so gravestones sit cleanly inside the walls.
+    const cY = Math.cos(yardYaw), sY = Math.sin(yardYaw);
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const [px, pz] of pts) {
+      const dx = px - cx, dz = pz - cz;
+      const u = dx * cY + dz * sY, v = -dx * sY + dz * cY;
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u);
+      v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+    const slots = [];
+    const stepU = 4.0, stepV = 3.8;
+    for (let v = v0 + 2.0, row = 0; v <= v1 - 1.8; v += stepV, row++) {
+      for (let u = u0 + 2.0 + (row % 2) * 0.6; u <= u1 - 1.8; u += stepU) {
+        const x = cx + u * cY - v * sY, z = cz + u * sY + v * cY;
+        if (!yardInPoly(pts, x, z) || yardWallDist(pts, x, z) < 1.55) continue;
+        if (!dry(x, z) || placed.some(x, z, 12, (o) => rectDist(o, x, z) <= 1.2)) continue;
+        slots.push([x, z]);
+      }
+    }
+    if (!slots.length && dry(cx, cz) && !placed.some(cx, cz, 12, (o) => rectDist(o, cx, cz) <= 0.8)) {
+      slots.push([cx, cz]);
+    }
+    const targetPlots = Math.min(slots.length, Math.min(10, Math.max(3, Math.ceil(Math.max(yard.graves || 0, 10) / 4))));
+    for (let g = 0; g < targetPlots; g++) {
+      const idx = Math.floor((g * slots.length) / Math.max(1, targetPlots));
+      const [x, z] = slots[idx];
+      const jitter = (boardHashUnit(yard.church, 101 + g) - 0.5) * 0.14;
+      slight(CITY_TYPE.GRAVES, x, heightAt(x, z), z, yardYaw + jitter, 0.42 + boardHashUnit(yard.church, 131 + g) * 0.30);
+      built.graves++;
+    }
+  }
+  // Parish churches without an explicit walled yard polygon also carry a modest burial plot on clear open ground beside or behind the nave.
+  for (let ci = 0; ci < churches.length; ci++) {
+    const ch = churches[ci];
+    if (yardCentroids.some(([yx, yz]) => Math.hypot(yx - ch.x, yz - ch.z) < 28)) continue;
+    const hw = (ch.w ?? 10) * 0.5, hd = (ch.d ?? 18) * 0.5, cy = Math.cos(ch.yaw ?? 0), sy = Math.sin(ch.yaw ?? 0);
+    const probes = [
+      [hw + 3.4, 1.5], [-(hw + 3.4), 1.5], [0, hd + 3.6], [hw + 3.4, -2.5], [-(hw + 3.4), -2.5],
+    ];
+    let placedHere = 0;
+    for (let pi = 0; pi < probes.length && placedHere < 2; pi++) {
+      const [lx, lz] = probes[pi];
+      const gx = ch.x + lx * cy + lz * sy, gz = ch.z - lx * sy + lz * cy;
+      if (!dry(gx, gz)) continue;
+      if (streetEdge(gx, gz, 2.8) <= 0.6) continue;
+      if (placed.some(gx, gz, 10, (o) => rectDist(o, gx, gz) <= 1.8)) continue;
+      if (solids.some(gx, gz, 10, (o) => rectDist(o, gx, gz) <= 1.8)) continue;
+      slight(CITY_TYPE.GRAVES, gx, heightAt(gx, gz), gz, (ch.yaw ?? 0) + (boardHashUnit(ci, 149 + pi) - 0.5) * 0.12, 0.45 + boardHashUnit(ci, 157 + pi) * 0.25);
+      built.graves++;
+      placedHere++;
     }
   }
   const cairns = works.memorials ?? [];

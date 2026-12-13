@@ -404,7 +404,10 @@ export function createFreeCamMobileControls({
     aboardBtn.hidden = duel;
 
     speedBar.hidden = ashore;
-    altitudeGroup.hidden = ashore;
+    altitudeGroup.hidden = false;
+    downBtn.hidden = ashore;
+    upBtn.textContent = ashore ? 'Jump' : '\u25B2';
+    upBtn.setAttribute('aria-label', ashore ? 'Jump ashore' : 'Fly up');
     fireBtn.hidden = ashore || duel;
 
     const cam = getCamera?.();

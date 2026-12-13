@@ -130,6 +130,197 @@ function crewPhysSolveTwoBoneIK(a, upperNode, lowerNode, endNode, target, pole) 
   crewPhysRotateBoneWorldDir(a, lowerNode, crewPhysSub(c2, b2), crewPhysSub(target, b2));
 }
 
+function crewPhysSmoothstep(edge0, edge1, x) {
+  const t = crewPhysClamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function crewPhysBootFlat(a, side, normal) {
+  const f = a.footContacts?.[side];
+  if (!f) return;
+  const parent = a.parent[f.node];
+  const q = parent < 0 ? [0, 0, 0, 1] : crewPhysMatRotQuat(a.world[parent]);
+  const inv = [-q[0], -q[1], -q[2], q[3]];
+  const d = [normal[2], 0, -normal[0], 1 + normal[1]];
+  const len = Math.hypot(d[0], d[1], d[2], d[3]) || 1;
+  const delta = [d[0] / len, d[1] / len, d[2] / len, d[3] / len];
+  const restQ = crewPhysMatRotQuat(f.restWorld);
+  const desired = new Float32Array(4);
+  gltfQuatMultiply(desired, delta, restQ);
+  gltfQuatMultiply(a.pose[f.node].r, inv, desired);
+  const toe = a.nodeIndex ? a.nodeIndex('ball_' + side) : a.names.indexOf('ball_' + side);
+  if (toe >= 0) a.pose[toe].r.set(a.rest[toe].r);
+  if (a.updateBranch) a.updateBranch(f.node);
+  else a.update();
+}
+
+const CREW_RUN_CLIP_STEPS = 24;
+const CREW_RUN_CLIP_RATE = 30;
+const CREW_RUN_CLIP_DURATION = CREW_RUN_CLIP_STEPS / CREW_RUN_CLIP_RATE;
+
+function crewRunFootTrajectory(phase01) {
+  const p = ((phase01 % 1) + 1) % 1;
+  if (p < 0.38) {
+    const t = p / 0.38;
+    return {
+      z: 0.30 - 0.72 * t,
+      yLift: 0.006 + 0.032 * t * t * t,
+      tilt: -0.14 * (1 - t) + 0.48 * t * t,
+    };
+  }
+  if (p < 0.62) {
+    const t = (p - 0.38) / 0.24;
+    const s = t * t * (3 - 2 * t);
+    return {
+      z: -0.42 - 0.08 * Math.sin(t * Math.PI) + 0.14 * s,
+      yLift: 0.038 + 0.31 * Math.sin(t * Math.PI * 0.5),
+      tilt: 0.48 * (1 - s) + 0.22 * s,
+    };
+  }
+  if (p < 0.85) {
+    const t = (p - 0.62) / 0.23;
+    const s = t * t * (3 - 2 * t);
+    return {
+      z: -0.28 + 0.58 * s,
+      yLift: 0.348 - 0.14 * s + 0.04 * Math.sin(t * Math.PI),
+      tilt: 0.22 * (1 - s) - 0.10 * s,
+    };
+  }
+  const t = (p - 0.85) / 0.15;
+  const s = t * t * (3 - 2 * t);
+  return {
+    z: 0.30 + 0.06 * Math.sin(t * Math.PI),
+    yLift: 0.208 * (1 - s) + 0.006 * s,
+    tilt: -0.10 * (1 - s) - 0.14 * s,
+  };
+}
+
+// Synthesizes a phase-locked athletic running clip ('Run', 0.80 s at 30 Hz = 24 exact steps) directly onto
+// any crew rig from its own Walk clip and measured bone lengths. Runs once per rig; GPU crewSolveRig bakes it
+// straight into Slot 3 (clipFirst.w / clipKeys.w / clipSeconds.w) with exact JS <-> GPU parity.
+export function ensureCrewRunClip(a) {
+  if (!a || a.record || !a.clips || a.clips.has('Run')) return;
+  const walk = a.clips.get('Walk');
+  if (!walk || !a.footContacts?.l || !a.footContacts?.r) return;
+  const m = getCrewMixerMasks(a);
+  if (m.pelvis < 0 || m.thighL < 0 || m.thighR < 0 || m.upperarmL < 0 || m.upperarmR < 0) return;
+
+  // Preserve caller's live pose so synthesis is completely side-effect-free.
+  const savedPose = a.pose.map((p) => ({ t: p.t.slice(), r: p.r.slice(), s: p.s.slice() }));
+
+  // Match the exact translated node used by Walk/Idle so crewSolveRig sees moved.size === 1.
+  let movedNode = m.pelvis;
+  for (const ch of walk.channels) {
+    if (ch.path === 'translation') { movedNode = ch.node; break; }
+  }
+
+  a.sample(null, 0);
+  const restPelvisY = crewPhysMatPos(a.world[m.pelvis])[1];
+  const armReach = {
+    l: Math.hypot(...crewPhysSub(crewPhysMatPos(a.world[m.lowerarmL]), crewPhysMatPos(a.world[m.upperarmL])))
+      + Math.hypot(...crewPhysSub(crewPhysMatPos(a.world[m.handL]), crewPhysMatPos(a.world[m.lowerarmL]))),
+    r: Math.hypot(...crewPhysSub(crewPhysMatPos(a.world[m.lowerarmR]), crewPhysMatPos(a.world[m.upperarmR])))
+      + Math.hypot(...crewPhysSub(crewPhysMatPos(a.world[m.handR]), crewPhysMatPos(a.world[m.lowerarmR]))),
+  };
+  const sole = { l: a.footContacts.l.ankleAboveSole, r: a.footContacts.r.ankleAboveSole };
+
+  const keyCount = CREW_RUN_CLIP_STEPS + 1;
+  const times = new Float32Array(keyCount);
+  for (let k = 0; k < keyCount; k++) times[k] = k / CREW_RUN_CLIP_RATE;
+  const rotValues = a.joints.map(() => new Float32Array(keyCount * 4));
+  const transValues = new Float32Array(keyCount * 3);
+
+  for (let k = 0; k < CREW_RUN_CLIP_STEPS; k++) {
+    const u = k / CREW_RUN_CLIP_STEPS;
+    const phi = u * Math.PI * 2;
+    a.sample('Walk', u * walk.duration);
+
+    // 1. Athletic center-of-mass drop + dual-frequency stance-absorption / flight-phase bounce.
+    const bounce = -Math.cos(2 * phi - 0.65);
+    const pCur = crewPhysMatPos(a.world[m.pelvis]);
+    const targetPelvisY = restPelvisY - 0.055 + bounce * 0.052;
+    const lateralSway = -Math.sin(phi) * 0.018;
+    crewPhysMoveBoneLocalTarget(a, m.pelvis, [lateralSway, targetPelvisY, pCur[2] + 0.025]);
+
+    // 2. Forward athletic trunk lean, counter-rotating ribcage drive, and horizon-level head.
+    for (const [node, ang] of [
+      [m.pelvis, 0.04],
+      [m.spine1, 0.06],
+      [m.spine2, 0.06],
+      [m.spine3, 0.05],
+      [m.neck, -0.14],
+    ]) {
+      if (node >= 0) crewPhysRotateBoneWorldDir(a, node, [0, 1, 0], [0, Math.cos(ang), Math.sin(ang)]);
+    }
+    const twist = Math.cos(phi) * 0.17;
+    for (const [node, w] of [[m.spine2, 0.45], [m.spine3, 0.55], [m.neck, -0.65]]) {
+      const tw = twist * w;
+      if (node >= 0 && Math.abs(tw) > 1e-4) {
+        crewPhysRotateBoneWorldDir(a, node, [0, 0, 1], [Math.sin(tw), 0, Math.cos(tw)]);
+      }
+    }
+
+    // 3. Athletic sprinting leg loop (wide stride, high rear heel-kick, high forward knee drive).
+    for (const [side, sgn, phase01, thigh, calf, foot] of [
+      ['l', 1, u, m.thighL, m.calfL, m.footL],
+      ['r', -1, (u + 0.5) % 1, m.thighR, m.calfR, m.footR],
+    ]) {
+      const traj = crewRunFootTrajectory(phase01);
+      const hip = crewPhysMatPos(a.world[thigh]);
+      const goal = [sgn * 0.105, sole[side] + traj.yLift, traj.z];
+      const pole = [hip[0] + sgn * 0.10, hip[1] - 0.05, hip[2] + 0.95];
+      crewPhysSolveTwoBoneIK(a, thigh, calf, foot, goal, pole);
+      crewPhysBootFlat(a, side, [0, Math.cos(traj.tilt), Math.sin(traj.tilt)]);
+    }
+
+    // 4. Athletic pumping arms (~90-deg bent elbows swinging opposite to legs).
+    for (const [side, sgn, armPhi, upper, lower, hand] of [
+      ['l', 1, phi + Math.PI, m.upperarmL, m.lowerarmL, m.handL],
+      ['r', -1, phi, m.upperarmR, m.lowerarmR, m.handR],
+    ]) {
+      const swing = Math.cos(armPhi);
+      const sh = crewPhysMatPos(a.world[upper]);
+      const reach = armReach[side];
+      const goal = [
+        sh[0] + sgn * (0.06 - 0.13 * swing) * reach,
+        sh[1] - (0.52 - 0.22 * swing - 0.08 * swing * swing) * reach,
+        sh[2] + (0.24 + 0.42 * swing) * reach,
+      ];
+      const pole = [
+        sh[0] + sgn * 0.35 * reach,
+        sh[1] - 0.55 * reach,
+        sh[2] - 0.85 * reach,
+      ];
+      crewPhysSolveTwoBoneIK(a, upper, lower, hand, goal, pole);
+    }
+
+    for (let j = 0; j < a.joints.length; j++) {
+      rotValues[j].set(a.pose[a.joints[j]].r, k * 4);
+    }
+    transValues.set(a.pose[movedNode].t, k * 3);
+  }
+
+  // Exact loop closure at k = CREW_RUN_CLIP_STEPS.
+  for (let j = 0; j < a.joints.length; j++) {
+    rotValues[j].set(rotValues[j].subarray(0, 4), CREW_RUN_CLIP_STEPS * 4);
+  }
+  transValues.set(transValues.subarray(0, 3), CREW_RUN_CLIP_STEPS * 3);
+
+  const channels = a.joints.map((node, j) => ({
+    path: 'rotation', node, n: 4, times, values: rotValues[j], step: false,
+  }));
+  channels.push({ path: 'translation', node: movedNode, n: 3, times, values: transValues, step: false });
+  a.clips.set('Run', { duration: CREW_RUN_CLIP_DURATION, channels });
+
+  // Restore caller's pose untouched.
+  for (let i = 0; i < savedPose.length; i++) {
+    a.pose[i].t.set(savedPose[i].t);
+    a.pose[i].r.set(savedPose[i].r);
+    a.pose[i].s.set(savedPose[i].s);
+  }
+  a.update();
+}
+
 export function getCrewMixerMasks(animator) {
   let masks = crewPhysMixerMaskCache.get(animator);
   if (masks) return masks;
@@ -189,6 +380,14 @@ function crewPhysResolveActionKey(s) {
   if (s.casualtyState === 'fallen') return 'ragdoll:fallen';
   if ((s.knockdownTimer ?? 0) > 0) return 'ragdoll:knockdown';
   if (s.seatedPose) return 'seated:rowing';
+  const lm = s.landMotion;
+  if (lm?.active) {
+    if ((lm.airborne ?? 0) > 0.15) return 'land:jump';
+    if ((lm.landSquash ?? 0) > 0.22) return 'land:land';
+    if ((lm.runBlend ?? 0) > 0.35) return 'land:run';
+    if ((lm.walkWeight ?? 0) > 0.25) return 'land:walk';
+    return 'land:idle';
+  }
   const j = s.job;
   if (j) {
     if (j.kind === 'gunnery' && j.stage === 'working') {
@@ -749,6 +948,10 @@ export function stepCrewPhysicsState(s, boat, dt, company = null) {
 
   const onShip = Boolean(boat);
   let targetExertion = (onShip ? 0.16 : 0.08) + (s.walk ?? 0) * 0.32 + (s.brace ?? 0) * 0.25;
+  if (s.landMotion?.active) {
+    const lm = s.landMotion;
+    targetExertion = Math.max(targetExertion, 0.12 + (lm.walkWeight ?? 0) * 0.22 + (lm.runBlend ?? 0) * 0.65 + (lm.airborne ?? 0) * 0.25);
+  }
   if (s.job?.stage === 'working' || s.job?.stage === 'ascending') {
     targetExertion = s.job.kind === 'boarding' ? 0.95 : s.job.lookoutAtStation ? 0.38 : 0.78;
   } else if (s.seatedPose) {
@@ -760,7 +963,11 @@ export function stepCrewPhysicsState(s, boat, dt, company = null) {
   phys.breathPhase = (phys.breathPhase + safeDt * breathFreq) % (Math.PI * 2);
 
   const j = s.job;
-  if (j && j.kind === 'lookout' && (j.lookoutAtStation || j.stage === 'working')) {
+  if (s.landMotion?.active && Number.isFinite(s.landMotion.gazeYaw)) {
+    phys.targetGazeYaw = crewPhysClamp(s.landMotion.gazeYaw, -0.88, 0.88);
+    phys.targetGazePitch = crewPhysClamp(s.landMotion.gazePitch ?? 0, -0.48, 0.44);
+    phys.gazeTimer = 0.1;
+  } else if (j && j.kind === 'lookout' && (j.lookoutAtStation || j.stage === 'working')) {
     const tgt = resolveLookoutTarget(s, boat);
     phys.lookoutKind = tgt.kind;
     phys.usingSpyglass = tgt.useSpyglass;
@@ -876,6 +1083,11 @@ export function poseCrewFingers(a, s, leftGrip = null, rightGrip = null) {
     } else if ((s.brace ?? 0) > 0.4) {
       leftGrip = 0.52;
       rightGrip = 0.52;
+    } else if (s.landMotion?.active) {
+      const lm = s.landMotion;
+      const fist = 0.26 + (lm.runBlend ?? 0) * 0.46 - (lm.airborne ?? 0) * 0.14 + (lm.landSquash ?? 0) * 0.12;
+      leftGrip = fist;
+      rightGrip = fist;
     } else {
       const idleWave = 0.04 * Math.sin((s.time ?? 0) * 1.7 + (s.crewIndex ?? 0));
       leftGrip = 0.26 + idleWave;
@@ -981,7 +1193,8 @@ export function applySeaLegsAndBreathing(a, s, boat = null) {
     s.grips?.foot_l ||
     s.grips?.foot_r ||
     (s.job?.rung ?? 0) > 0 ||
-    s.job?.lookoutAtStation,
+    s.job?.lookoutAtStation ||
+    (s.landMotion?.active && ((s.landMotion.airborne ?? 0) > 0.05 || (s.landMotion.landSquash ?? 0) > 0.05 || (s.landMotion.runBlend ?? 0) > 0.1)),
   );
   // Given a recorder (js/crew-solve.js), what follows is done on the GPU from these numbers. The deck under each
   // foot is read here, at where the clips put the feet, since the solved feet are not known here.
@@ -1093,6 +1306,159 @@ export function applySeaLegsAndBreathing(a, s, boat = null) {
   }
 }
 
+// Blend the synthesized athletic Run clip (Slot 3) ahead of breathing & procedural IK so
+// Walk -> Jog -> Sprint crossfades cleanly on GPU & CPU with identical timing.
+export function applyCrewLandRunBlend(a, s) {
+  const lm = s?.landMotion;
+  if (!lm?.active) return;
+  const runBlend = crewPhysClamp(lm.runBlend ?? 0, 0, 1);
+  if (runBlend <= 0.005) return;
+  if (!a.record) ensureCrewRunClip(a);
+  if (a.clips?.has('Run')) a.blend('Run', lm.runTime ?? 0, runBlend);
+}
+
+// Dynamic GTA-grade on-land locomotion layer: acceleration/sprint/slope lean, centrifugal cornering bank,
+// horizon-stabilized neck, ground-pinned landing compression crouch, and ballistic airborne jump/fall IK.
+// Exact JS twin of js/wgsl/crew-solve.js fn landMotion.
+export function applyCrewLandMotion(a, s) {
+  const lm = s?.landMotion;
+  if (!lm?.active) return;
+  const leanForward = lm.leanForward ?? 0;
+  const bankRoll = lm.bankRoll ?? 0;
+  const runBlend = crewPhysClamp(lm.runBlend ?? 0, 0, 1);
+  const airborne = crewPhysClamp(lm.airborne ?? 0, 0, 1);
+  const airVelNorm = crewPhysClamp(lm.airVelNorm ?? 0, -1, 1);
+  const landSquash = crewPhysClamp(lm.landSquash ?? 0, 0, 1);
+  const jumpFoot = (lm.jumpFoot ?? 1) >= 0 ? 1 : -1;
+  const takeoffPulse = crewPhysClamp(lm.takeoffPulse ?? 0, 0, 1);
+  const slopePitch = lm.slopePitch ?? 0;
+  const slopeRoll = lm.slopeRoll ?? 0;
+  const stopWeight = crewPhysClamp(lm.stopWeight ?? 0, 0, 1);
+  const stridePhase = lm.stridePhase ?? 0;
+
+  if (a.record) {
+    a.put(
+      CREW_SOLVE_OP.landMotion,
+      leanForward, bankRoll, runBlend, airborne, airVelNorm, landSquash, jumpFoot,
+      takeoffPulse, slopePitch, slopeRoll, stopWeight, stridePhase,
+    );
+    return;
+  }
+
+  const m = getCrewMixerMasks(a);
+  const grounded = crewPhysClamp(1 - airborne, 0, 1);
+  const pitchTot = crewPhysClamp(leanForward - runBlend * 0.06 * grounded + landSquash * 0.28 * grounded, -0.32, 0.46);
+  const rollTot = crewPhysClamp(bankRoll, -0.26, 0.26);
+  for (const [node, w] of [[m.pelvis, 0.16], [m.spine1, 0.28], [m.spine2, 0.30], [m.spine3, 0.26]]) {
+    const p = pitchTot * w, r = rollTot * w;
+    if (node >= 0 && (Math.abs(p) > 1e-4 || Math.abs(r) > 1e-4)) {
+      crewPhysRotateBoneWorldDir(a, node, [0, 1, 0], crewPhysUnit([Math.sin(r), Math.cos(p) * Math.cos(r), Math.sin(p)]));
+    }
+  }
+  const np = -pitchTot * 0.55, nr = -rollTot * 0.50;
+  if (m.neck >= 0 && (Math.abs(np) > 1e-4 || Math.abs(nr) > 1e-4)) {
+    crewPhysRotateBoneWorldDir(a, m.neck, [0, 1, 0], crewPhysUnit([Math.sin(nr), Math.cos(np) * Math.cos(nr), Math.sin(np)]));
+  }
+
+  const slopeNormal = crewPhysUnit([-Math.sin(slopeRoll), Math.cos(slopePitch) * Math.cos(slopeRoll), -Math.sin(slopePitch)]);
+
+  if (landSquash > 0.004 && grounded > 0.05 && m.pelvis >= 0 && m.footL >= 0 && m.footR >= 0) {
+    const sq = landSquash * grounded;
+    const fL = crewPhysMatPos(a.world[m.footL]);
+    const fR = crewPhysMatPos(a.world[m.footR]);
+    const pelv = crewPhysMatPos(a.world[m.pelvis]);
+    crewPhysMoveBoneLocalTarget(a, m.pelvis, [pelv[0], pelv[1] - sq * 0.24, pelv[2] - sq * 0.055]);
+    for (const [side, sgn, fCur, thigh, calf, foot] of [
+      ['l', 1, fL, m.thighL, m.calfL, m.footL],
+      ['r', -1, fR, m.thighR, m.calfR, m.footR],
+    ]) {
+      const slopeDy = fCur[2] * Math.sin(slopePitch) + fCur[0] * Math.sin(slopeRoll);
+      const groundAnkleY = (a.footContacts?.[side]?.ankleAboveSole ?? 0.106) + slopeDy;
+      const goalF = [fCur[0], fCur[1] + (groundAnkleY - fCur[1]) * sq, fCur[2]];
+      crewPhysSolveTwoBoneIK(a, thigh, calf, foot, goalF, [sgn * 0.24, 0.38, 0.88]);
+      if (sq > 0.12) crewPhysBootFlat(a, side, slopeNormal);
+    }
+    if (sq > 0.08) {
+      for (const [sgn, upper, lower, hand] of [
+        [1, m.upperarmL, m.lowerarmL, m.handL],
+        [-1, m.upperarmR, m.lowerarmR, m.handR],
+      ]) {
+        const sh = crewPhysMatPos(a.world[upper]);
+        const el = crewPhysMatPos(a.world[lower]);
+        const curH = crewPhysMatPos(a.world[hand]);
+        const armReach = Math.hypot(...crewPhysSub(el, sh)) + Math.hypot(...crewPhysSub(curH, el));
+        const balH = [sh[0] + sgn * 0.22 * armReach, sh[1] - 0.58 * armReach, sh[2] + 0.36 * armReach];
+        const w = sq * 0.65;
+        const goalH = [curH[0] + (balH[0] - curH[0]) * w, curH[1] + (balH[1] - curH[1]) * w, curH[2] + (balH[2] - curH[2]) * w];
+        const poleH = [sh[0] + sgn * 0.55 * armReach, sh[1] - 0.55 * armReach, sh[2] - 0.85 * armReach];
+        crewPhysSolveTwoBoneIK(a, upper, lower, hand, goalH, poleH);
+      }
+    }
+  }
+
+  if (airborne > 0.004 && m.pelvis >= 0) {
+    const rise = crewPhysClamp(airVelNorm, 0, 1);
+    const fall = crewPhysClamp(-airVelNorm, 0, 1);
+    const apex = crewPhysClamp(1 - Math.abs(airVelNorm), 0, 1);
+    const fallT = crewPhysSmoothstep(0, 0.85, fall);
+    const pelv = crewPhysMatPos(a.world[m.pelvis]);
+    crewPhysMoveBoneLocalTarget(a, m.pelvis, [
+      pelv[0],
+      pelv[1] + (0.045 * apex - 0.03 * fall) * airborne,
+      pelv[2] + 0.025 * rise * airborne,
+    ]);
+    const toeTilt = 0.34 * rise - 0.06 * fall;
+    const airFootNorm = crewPhysUnit([0, Math.cos(toeTilt), Math.sin(toeTilt)]);
+    for (const [side, sgn, thigh, calf, foot] of [
+      ['l', 1, m.thighL, m.calfL, m.footL],
+      ['r', -1, m.thighR, m.calfR, m.footR],
+    ]) {
+      const isLead = (sgn * jumpFoot) > 0;
+      const hip = crewPhysMatPos(a.world[thigh]);
+      const curF = crewPhysMatPos(a.world[foot]);
+      const upF = isLead
+        ? [hip[0] + sgn * 0.03, hip[1] - 0.44 + 0.06 * rise, hip[2] + 0.30 + 0.06 * apex]
+        : [hip[0] + sgn * 0.02, hip[1] - 0.54 - 0.06 * rise, hip[2] - 0.28 - 0.06 * rise];
+      const dnF = isLead
+        ? [hip[0] + sgn * 0.04, hip[1] - 0.68, hip[2] + 0.16]
+        : [hip[0] + sgn * 0.04, hip[1] - 0.71, hip[2] - 0.06];
+      const airF = [upF[0] + (dnF[0] - upF[0]) * fallT, upF[1] + (dnF[1] - upF[1]) * fallT, upF[2] + (dnF[2] - upF[2]) * fallT];
+      const goalF = [curF[0] + (airF[0] - curF[0]) * airborne, curF[1] + (airF[1] - curF[1]) * airborne, curF[2] + (airF[2] - curF[2]) * airborne];
+      const poleF = [hip[0] + sgn * 0.14, hip[1] - 0.10, hip[2] + 0.95];
+      crewPhysSolveTwoBoneIK(a, thigh, calf, foot, goalF, poleF);
+      if (airborne > 0.35) crewPhysBootFlat(a, side, airFootNorm);
+    }
+    for (const [sgn, upper, lower, hand] of [
+      [1, m.upperarmL, m.lowerarmL, m.handL],
+      [-1, m.upperarmR, m.lowerarmR, m.handR],
+    ]) {
+      const isDrive = (sgn * jumpFoot) < 0;
+      const sh = crewPhysMatPos(a.world[upper]);
+      const el = crewPhysMatPos(a.world[lower]);
+      const curH = crewPhysMatPos(a.world[hand]);
+      const armReach = Math.hypot(...crewPhysSub(el, sh)) + Math.hypot(...crewPhysSub(curH, el));
+      const upH = isDrive
+        ? [sh[0] + sgn * 0.04 * armReach, sh[1] + (0.08 + 0.22 * rise) * armReach, sh[2] + 0.64 * armReach]
+        : [sh[0] + sgn * 0.28 * armReach, sh[1] - 0.44 * armReach, sh[2] - 0.26 * armReach];
+      const dnH = isDrive
+        ? [sh[0] + sgn * 0.32 * armReach, sh[1] - 0.34 * armReach, sh[2] + 0.46 * armReach]
+        : [sh[0] + sgn * 0.34 * armReach, sh[1] - 0.28 * armReach, sh[2] + 0.40 * armReach];
+      const airH = [upH[0] + (dnH[0] - upH[0]) * fallT, upH[1] + (dnH[1] - upH[1]) * fallT, upH[2] + (dnH[2] - upH[2]) * fallT];
+      const goalH = [curH[0] + (airH[0] - curH[0]) * airborne, curH[1] + (airH[1] - curH[1]) * airborne, curH[2] + (airH[2] - curH[2]) * airborne];
+      const poleH = [sh[0] + sgn * 0.62 * armReach, sh[1] - 0.56 * armReach, sh[2] - 0.88 * armReach];
+      crewPhysSolveTwoBoneIK(a, upper, lower, hand, goalH, poleH);
+    }
+  }
+}
+
+const crewPhysTransitionDuration = (actionKey) => (
+  actionKey === 'land:jump' ? 0.11
+  : actionKey === 'land:land' ? 0.13
+  : actionKey.startsWith('ragdoll') ? 0.14
+  : actionKey === 'land:run' ? 0.18
+  : 0.24
+);
+
 export function applyPoseInertializer(a, s, dt) {
   const nodeCount = a.pose.length;
   let mixer = s._mixer;
@@ -1111,7 +1477,7 @@ export function applyPoseInertializer(a, s, dt) {
       changed = 2;
       mixer.actionKey = actionKey;
       mixer.transitionAge = 0;
-      mixer.transitionDuration = actionKey.startsWith('ragdoll') ? 0.14 : 0.24;
+      mixer.transitionDuration = crewPhysTransitionDuration(actionKey);
     }
     mixer.transitionAge += crewPhysClamp(Number.isFinite(dt) ? dt : 1 / 60, 0, 0.1);
     let outWeight = 0;
@@ -1153,7 +1519,7 @@ export function applyPoseInertializer(a, s, dt) {
     mixer.fromPelvisT.set(mixer.lastPelvisT);
     mixer.actionKey = actionKey;
     mixer.transitionAge = 0;
-    mixer.transitionDuration = actionKey.startsWith('ragdoll') ? 0.14 : 0.24;
+    mixer.transitionDuration = crewPhysTransitionDuration(actionKey);
   }
 
   const stepDt = crewPhysClamp(Number.isFinite(dt) ? dt : 1 / 60, 0, 0.1);
@@ -1204,7 +1570,9 @@ export function applyCrewRealism(a, s, boat = null, dt = 1 / 60, eased = true) {
     return;
   }
 
+  applyCrewLandRunBlend(a, s);
   applySeaLegsAndBreathing(a, s, boat);
+  applyCrewLandMotion(a, s);
   poseCrewGaze(a, s);
   poseCrewFingers(a, s);
   if (eased) applyPoseInertializer(a, s, dt);
