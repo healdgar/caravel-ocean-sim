@@ -6,43 +6,72 @@
 // within WebGPU's <= 16 sampled-texture ceiling with zero discard and zero non-uniform derivatives.
 import { SANE_HDR } from './common.js';
 
-export const WATER_FILTER_HIZ_MIP0 = SANE_HDR + /* wgsl */ `
+export function createWaterFilterHiZMip0WGSL({ samples = 4 } = {}) {
+  const sampleCount = Math.max(1, Math.floor(samples));
+  const depthType = sampleCount === 1 ? 'texture_depth_2d' : 'texture_depth_multisampled_2d';
+  const loadFront = sampleCount === 1
+    ? `fn waterFilterFrontDepth(p: vec2i) -> f32 {
+  return textureLoad(mainDepth, p, 0);
+}`
+    : `fn waterFilterFrontDepth(p: vec2i) -> f32 {
+  var d = 0.0;
+  for (var s = 0; s < ${sampleCount}; s++) {
+    d = max(d, textureLoad(mainDepth, p, s));
+  }
+  return d;
+}`;
+  return SANE_HDR + /* wgsl */ `
 @group(0) @binding(0) var src: texture_2d<f32>;
-@group(0) @binding(1) var hiZ: texture_2d<f32>;
+@group(0) @binding(1) var mainDepth: ${depthType};
 @group(0) @binding(2) var dst: texture_storage_2d<rgba16float, write>;
+
+${loadFront}
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(dst);
   if (any(id.xy >= size)) { return; }
   let extent = vec2i(textureDimensions(src)) - 1;
+  let dExtent = vec2i(textureDimensions(mainDepth)) - 1;
   let base = vec2i(id.xy) * 2;
-  let a = min(saneHDR(textureLoad(src, min(base, extent), 0).rgb), vec3f(6.0e4));
-  let b = min(saneHDR(textureLoad(src, min(base + vec2i(1, 0), extent), 0).rgb), vec3f(6.0e4));
-  let c = min(saneHDR(textureLoad(src, min(base + vec2i(0, 1), extent), 0).rgb), vec3f(6.0e4));
-  let d = min(saneHDR(textureLoad(src, min(base + vec2i(1, 1), extent), 0).rgb), vec3f(6.0e4));
-  let weights = 1.0 / (vec4f(
+  let p0 = min(base, extent);
+  let p1 = min(base + vec2i(1, 0), extent);
+  let p2 = min(base + vec2i(0, 1), extent);
+  let p3 = min(base + vec2i(1, 1), extent);
+  let a = min(saneHDR(textureLoad(src, p0, 0).rgb), vec3f(6.0e4));
+  let b = min(saneHDR(textureLoad(src, p1, 0).rgb), vec3f(6.0e4));
+  let c = min(saneHDR(textureLoad(src, p2, 0).rgb), vec3f(6.0e4));
+  let d = min(saneHDR(textureLoad(src, p3, 0).rgb), vec3f(6.0e4));
+
+  // Derive nearest reverse-Z directly from the same 2x2 MSAA footprint as reflection color
+  // so thin poles, masts, yards, and rigging against sky keep solid depth hits instead of
+  // collapsing to sky under the conservative farthest-depth occlusion Hi-Z pyramid.
+  let d0 = waterFilterFrontDepth(min(base, dExtent));
+  let d1 = waterFilterFrontDepth(min(base + vec2i(1, 0), dExtent));
+  let d2 = waterFilterFrontDepth(min(base + vec2i(0, 1), dExtent));
+  let d3 = waterFilterFrontDepth(min(base + vec2i(1, 1), dExtent));
+  let pixRevZ = vec4f(d0, d1, d2, d3);
+  let revZ = max(max(d0, d1), max(d2, d3));
+
+  var weights = 1.0 / (vec4f(
     dot(a, vec3f(0.2126, 0.7152, 0.0722)),
     dot(b, vec3f(0.2126, 0.7152, 0.0722)),
     dot(c, vec3f(0.2126, 0.7152, 0.0722)),
     dot(d, vec3f(0.2126, 0.7152, 0.0722)),
   ) * 0.03 + 1.0);
+  // Keep color consistent with the nearest surface stored in alpha when a thin silhouette shares a 2x2 cell with sky.
+  if (revZ > 1e-6) {
+    weights *= select(vec4f(0.18), vec4f(1.0), pixRevZ >= vec4f(revZ * 0.6));
+  }
   let color = saneHDR((a * weights.x + b * weights.y + c * weights.z + d * weights.w) / dot(weights, vec4f(1.0)));
 
-  // Pack synchronized previous-frame linear depth into alpha (60000 m sentinel for sky).
-  let hiZDims = vec2i(textureDimensions(hiZ, 0));
-  let uv = (vec2f(id.xy) + 0.5) / vec2f(size);
-  let hBase = clamp(vec2i(floor(uv * vec2f(hiZDims))), vec2i(0), hiZDims - vec2i(1));
-  let hMax = hiZDims - vec2i(1);
-  let d0 = textureLoad(hiZ, hBase, 0).r;
-  let d1 = textureLoad(hiZ, min(hBase + vec2i(1, 0), hMax), 0).r;
-  let d2 = textureLoad(hiZ, min(hBase + vec2i(0, 1), hMax), 0).r;
-  let d3 = textureLoad(hiZ, min(hBase + vec2i(1, 1), hMax), 0).r;
-  let revZ = max(max(d0, d1), max(d2, d3));
   let linZ = select(60000.0, clamp(0.05 / max(revZ, 1e-6), 0.05, 60000.0), revZ > 1e-6);
   textureStore(dst, vec2i(id.xy), vec4f(color, linZ));
 }
 `;
+}
+
+export const WATER_FILTER_HIZ_MIP0 = createWaterFilterHiZMip0WGSL({ samples: 4 });
 
 export const WATER_FILTER_HIZ_MIP = SANE_HDR + /* wgsl */ `
 @group(0) @binding(0) var src: texture_2d<f32>;

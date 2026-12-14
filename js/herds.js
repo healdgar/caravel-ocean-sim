@@ -307,6 +307,8 @@ function isOffBridgeWet(wx, wz, heightAt, inlandWaterAt) {
     const iw = inlandWaterAt(wx, wz);
     if (iw && Number.isFinite(iw.wy)) {
       if (!Number.isFinite(y0) || y0 < iw.wy - 0.15) return true;
+      // Always block off-bridge points inside the carved river/canal/pond channel even if a coarse DEM smears higher.
+      if (iw.kind === 'river' || iw.kind === 'canal' || iw.kind === 'pond') return true;
     }
   }
   return false;

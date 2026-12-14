@@ -38,7 +38,7 @@ import { poseSeatedCrew, solveCrewLimb, turnBone } from './crew-pose.js';
 import { poseCrewFingers } from './crew-physics.js';
 import { sharedNeuralPbrBank } from './neural-pbr.js';
 import { withNeuralPbrTradeVessels } from './wgsl/neural-pbr.js';
-import { SHIP_CONTINUUM_BODIES, SHIP_CONTINUUM_MATERIAL, SHIP_CONTINUUM_TURN_WGSL, loadShipContinuum, shipContinuumTurn } from './ship-continuum.js';
+import { SHIP_CONTINUUM_BODIES, SHIP_CONTINUUM_MATERIAL, SHIP_CONTINUUM_TURN_WGSL, loadShipContinuum, shipContinuumTurn, uploadShipClusterClasses, createShipClusterPartition } from './ship-continuum.js';
 import { CONTINUUM_KIND, CONTINUUM_DAMAGED, CONTINUUM_IMPORTANT_FLAG, CONTINUUM_HEADER, CONTINUUM_TYPE, CONTINUUM_TYPE_WORDS, continuumAtlasMetaWords, continuumRoom } from './continuum-format.js';
 import { CONTINUUM_RECORD_WGSL } from './wgsl/continuum-cut.js';
 import { VESSEL_COLOURS_WGSL } from './wgsl/ship-colours.js';
@@ -8161,6 +8161,7 @@ export async function createTradeVessels({
   // damaged vessel's flying shards reach beyond.
   const atlasWords = shipData.words;
   const atlas = uploadContinuumAtlas(device, atlasWords, 'trade vessel');
+  const shipClusterClasses = uploadShipClusterClasses(device, atlasWords, 'trade vessel');
   const atlasMetaWords = continuumAtlasMetaWords(atlasWords);
   const atlasFloats = new Float32Array(atlasMetaWords.buffer, atlasMetaWords.byteOffset, atlasMetaWords.length);
   const typeRadius = atlas.types.map((_, t) => atlasFloats[atlasMetaWords[CONTINUUM_HEADER.typesAt] + t * CONTINUUM_TYPE_WORDS + CONTINUUM_TYPE.sphere + 3]);
@@ -8206,6 +8207,7 @@ export async function createTradeVessels({
     return made;
   };
   let scene = makeScene(resources);
+  let shadowPartition = createShipClusterPartition({ device, scene, clusterClasses: shipClusterClasses, mode: 'shadow', label: 'trade vessel' });
   if (clouds) {
     Promise.all([
       requestContinuumCardRenderer({ device, shader, format, samples, pages: atlas.pages.length }),
@@ -8765,13 +8767,15 @@ export async function createTradeVessels({
   // every group that reads it made again. The old scene is retired once the queue has done with it.
   function relayScene() {
     const old = scene;
+    const oldPartition = shadowPartition;
     scene = makeScene(resources);
+    shadowPartition = createShipClusterPartition({ device, scene, clusterClasses: shipClusterClasses, mode: 'shadow', label: 'trade vessel' });
     sceneFrame = bufferOf(resources, 0);
     sceneShadow = bufferOf(resources, 19);
     scene.words.set(old.words);
     scene.send(0, sentIntact);
     scene.setCount(sentIntact);
-    retire(() => old.destroy());
+    retire(() => { oldPartition?.destroy(); old.destroy(); });
     regroup();
     waveBindGroups = makeWaveBindGroups(resources);
   }
@@ -11145,6 +11149,7 @@ export async function createTradeVessels({
       scene.setWorldOffset(worldOffsetX, worldOffsetZ);
       scene.setCount(sentIntact);
       scene.encode(pass);
+      shadowPartition?.encode(pass);
       // Deck hands: their counts emptied, everyone in sight placed from the vessels the wave pass just posed, each body's
       // people posed, then each body's cut, as many workgroups as the placing pass kept.
       if (deckCompany?.placeGroup && activeDeckSoulCount > 0) {
@@ -11185,7 +11190,7 @@ export async function createTradeVessels({
     // The indirect draws draw() submits in the main scene pass this frame, for the continuum census
     // (js/continuum-census.js). Every vessel is drawn through them; none is sized on the CPU.
     continuumDraws() {
-      return scene.continuumDraws();
+      return [...scene.continuumDraws(), ...(shadowPartition ? shadowPartition.continuumDraws() : [])];
     },
     // The scene and its buffers, for whoever reads them back (tests): its records, lists, draws and pose buffer.
     get continuum() {
@@ -11205,7 +11210,10 @@ export async function createTradeVessels({
     // Every vessel's coarse cut casts her shadow, a damaged one's clusters on her posed run: with `cloth` her canvas into
     // the land's canvas map, else all the rest of her, then the deck hands', into its solid map (js/shadows.js).
     drawShadow(pass, cloth = false) {
-      scene.drawShadow(pass, { part: cloth ? 'canvas' : 'solid' });
+      scene.drawShadow(pass, {
+        part: cloth ? 'canvas' : 'solid',
+        drawClusters: shadowPartition ? (p) => shadowPartition.draw(p, cloth ? 'shadowCanvas' : 'shadowSolid', 'shadow') : null,
+      });
       if (!cloth && crewEncoded && deckCompany) {
         for (const batch of deckCompany.batches) batch.drawShadow(pass);
       }
@@ -11216,6 +11224,8 @@ export async function createTradeVessels({
       if (destroyed) return;
       destroyed = true;
       for (const v of vessels) destroyVesselDamaged(v);
+      shadowPartition?.destroy();
+      shipClusterClasses?.destroy();
       for (const assets of fractureAssetsByArch.values()) releaseShipFractureAssets(assets);
       fractureAssetsByArch.clear();
       disposeDeckCompany(true);

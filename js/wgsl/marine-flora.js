@@ -578,21 +578,40 @@ fn marineFloraShade(v: ContinuumVarying, front: bool) -> vec4f {
   let typeTrans = clamp(v.marineA.z, 0.0, 1.0);
   let isRigid = v.marineA.w > 0.5;
   let instTint = v.marineB.y;
+  let organ = u32(round(v.marineB.z));
+  let isVesicle = (organ == 2u);
+  let isHoldfast = (organ == 0u);
   let isCluster = v.marineB.w > 0.5;
+  let isWrack = (layer == 6 || layer == 8);
+
+  // Calibrate metric UV scale per organ so tiny 2-3 cm gas bladders (organ==2) and narrow rockweed straps
+  // show true 1:1 smooth cellular epidermis rather than compressed high-frequency tiling.
+  var uvScaleOrgan = vec2f(1.0);
+  if (isVesicle) {
+    uvScaleOrgan = vec2f(0.38, 0.38);
+  } else if (isWrack) {
+    uvScaleOrgan = vec2f(0.42, 0.78);
+  }
+  let uvSample = v.uv * uvScaleOrgan;
 
   // Always compute screen-space derivatives in uniform control flow (TBDR rule)
-  let ux = dpdx(v.uv);
-  let uy = dpdy(v.uv);
+  let ux = dpdx(uvSample);
+  let uy = dpdy(uvSample);
   let dx = dpdx(v.world);
   let dy = dpdy(v.world);
-  let texAlb = textureSampleGrad(marineAlbedoTex, marineRepeatSamp, v.uv, layer, ux, uy);
-  let texDet = textureSampleGrad(marineDetailTex, marineRepeatSamp, v.uv, layer, ux, uy);
+  let texAlb = textureSampleGrad(marineAlbedoTex, marineRepeatSamp, uvSample, layer, ux, uy);
+  let texDet = textureSampleGrad(marineDetailTex, marineRepeatSamp, uvSample, layer, ux, uy);
 
   var geomN = normalize(v.normal + vec3f(0.0, 1e-5, 0.0));
   if (!front && !isRigid) { geomN = -geomN; }
-  let detSigned = texDet.xyz * (255.0 / 127.0) - vec3f(128.0 / 127.0);
+  let detRaw = texDet.xyz * (255.0 / 127.0) - vec3f(128.0 / 127.0);
+  // Pressurized gas bladders have smooth taut walls (gentler micro-normal relief than leathery straps).
+  let detXYScale = select(1.0, 0.32, isVesicle);
+  let detSigned = vec3f(detRaw.xy * detXYScale, detRaw.z);
   let n = select(geomN, marineFloraMappedNormal(geomN, detSigned, dx, dy, ux, uy), isCluster && dist < 44.0);
-  let roughness = clamp(select(0.62, texDet.a, isCluster), 0.16, 0.96);
+  var roughness = clamp(select(0.62, texDet.a, isCluster), 0.16, 0.96);
+  if (isVesicle) { roughness = clamp(roughness * 0.58, 0.14, 0.34); }
+  else if (isHoldfast) { roughness = max(roughness, 0.66); }
 
   // Combine Nano Banana 3 macro PBR albedo with normalized Forestmodeler tip/valley pigment variation.
   // Real living reef corals & submerged marine macroalgae have much lower macroscopic reflectance (~0.05..0.14 linear)
@@ -609,11 +628,16 @@ fn marineFloraShade(v: ContinuumVarying, front: bool) -> vec4f {
   // underwaterMedium already applies spectral attenuation & volume scatter, so avoid double-darkening flora.
   let subTone = mix(subToneAbove, select(vec3f(0.84, 0.86, 0.72), vec3f(0.78, 0.76, 0.72), isRigid), camSub);
   let wetTone = mix(subTone, vec3f(0.36, 0.40, 0.22), exposedWet);
-  let baseAlb = select(v.colour, mix(texLin, texLin * v.colour, 0.52), isCluster) * instTint * wetTone;
+  // Distinct botanical organ pigmentation: taut gas bladders read softly warmer translucent olive-gold than
+  // darker olive-bronze fronds, knotted wrack stays rich Downeast olive-green, and holdfasts stay dark umber.
+  let speciesTone = select(vec3f(1.0), vec3f(0.68, 0.80, 0.50), layer == 8);
+  let organTint = select(select(vec3f(1.0), vec3f(1.06, 1.12, 0.72), isVesicle), vec3f(0.68, 0.66, 0.58), isHoldfast);
+  let baseAlb = select(v.colour, mix(texLin, texLin * v.colour, 0.52), isCluster) * instTint * wetTone * speciesTone * organTint;
   // Deep canopy/branch & coral-crevice self-shadowing AO (roots, underside plates & inner branches hold rich dark shadow)
   let ao = mix(0.20, 0.94, smoothstep(0.0, 0.78, along));
   let albedo = clamp(baseAlb * (0.76 + 0.24 * ao), vec3f(0.006), vec3f(0.85));
-  let translucency = typeTrans * select(0.5, texAlb.a, isCluster) * (1.0 - exposedWet * 0.70);
+  let vesTransBoost = select(1.0, 1.55, isVesicle);
+  let translucency = clamp(typeTrans * select(0.5, texAlb.a, isCluster) * vesTransBoost * (1.0 - exposedWet * 0.70), 0.0, 1.0);
 
   // Refracted sunlight direction underwater (Snell's law into n=1.333 water column)
   let sunAir = F.sunDir.xyz;

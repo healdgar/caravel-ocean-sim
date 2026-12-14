@@ -1,6 +1,16 @@
 // Authored weather events, independent of the looping FFT clock and sailing speed.
 export const STORM_WEATHER={rain:1,precipitation:0,thunder:.85,clouds:.94,cloudBase:.65,
-  cloudDepth:4.5,cloudDensity:1.8,cloudAnvil:1,haze:7};
+  cloudDepth:4.5,cloudDensity:1.8,cloudAnvil:1,haze:7,
+  cirrus:.42,altocumulus:.45,frontKind:2,frontStrength:.88,frontDist:2.5,stormDist:11,rainbowGain:1};
+export const WARM_FRONT_WEATHER={rain:.12,precipitation:0,thunder:0,clouds:.52,cloudBase:1.15,
+  cloudDepth:2.4,cloudDensity:1.15,cloudAnvil:.12,haze:2.1,
+  cirrus:.82,altocumulus:.72,frontKind:1,frontStrength:.92,frontDist:18,stormDist:0,rainbowGain:1};
+export const SQUALL_FRONT_WEATHER={rain:.08,precipitation:0,thunder:.72,clouds:.46,cloudBase:.85,
+  cloudDepth:3.8,cloudDensity:1.45,cloudAnvil:.92,haze:1.6,
+  cirrus:.38,altocumulus:.44,frontKind:2,frontStrength:.95,frontDist:14,stormDist:22,rainbowGain:1};
+export const RAINBOW_SUNSET_WEATHER={rain:0,precipitation:0,thunder:.28,clouds:.34,cloudBase:1.05,
+  cloudDepth:2.9,cloudDensity:1.25,cloudAnvil:.78,haze:0.95,
+  cirrus:.58,altocumulus:.54,frontKind:3,frontStrength:.96,frontDist:3.5,stormDist:22,rainbowGain:1.25};
 export const WEATHER_TYPES=['Rain','Snow','Sleet','Hail'];
 export const weatherClamp=(x,lo=0,hi=1)=>Math.max(lo,Math.min(hi,Number.isFinite(x)?x:lo));
 
@@ -41,6 +51,9 @@ export function cloudFieldSky(settings,out={}){
   out.cloudDensity=step(wet?Math.max(density,1+.8*rain):density,20);
   out.cloudAnvil=step(settings.cloudAnvil??.15,100);
   if(Number.isFinite(settings.haze))out.haze=step(settings.haze,20);
+  if(Number.isFinite(settings.cirrus))out.cirrus=step(weatherClamp(settings.cirrus),100);
+  if(Number.isFinite(settings.altocumulus))out.altocumulus=step(weatherClamp(settings.altocumulus),100);
+  if(Number.isFinite(settings.frontStrength))out.frontStrength=step(weatherClamp(settings.frontStrength),100);
   return out;
 }
 
@@ -48,11 +61,11 @@ export function cloudFieldSky(settings,out={}){
 // a fair day's scattered cloud, an overcast, a day of rain, a storm, a snowy day. What falls is the air's (precipitationAt):
 // a mild port's snowy day rains, a hard winter's rain and storms come as snow.
 export const BOARD_SKY=Object.freeze({
-  clear:Object.freeze({clouds:.24,rain:0,thunder:0,haze:1,cloudAnvil:0}),
-  overcast:Object.freeze({clouds:.86,rain:0,thunder:0,haze:1.8,cloudAnvil:0}),
-  rain:Object.freeze({clouds:.9,rain:.55,thunder:0,haze:3.6,cloudAnvil:0}),
+  clear:Object.freeze({clouds:.24,rain:0,thunder:0,haze:1,cloudAnvil:0,cirrus:.26,altocumulus:.12,frontKind:0,frontStrength:0}),
+  overcast:Object.freeze({clouds:.86,rain:0,thunder:0,haze:1.8,cloudAnvil:0,cirrus:.62,altocumulus:.58,frontKind:1,frontStrength:.65}),
+  rain:Object.freeze({clouds:.9,rain:.55,thunder:0,haze:3.6,cloudAnvil:0,cirrus:.5,altocumulus:.45,frontKind:1,frontStrength:.8}),
   storm:Object.freeze({...STORM_WEATHER,rain:.9}),
-  snow:Object.freeze({clouds:.92,rain:.5,thunder:0,haze:3.2,cloudAnvil:0}),
+  snow:Object.freeze({clouds:.92,rain:.5,thunder:0,haze:3.2,cloudAnvil:0,cirrus:.55,altocumulus:.4,frontKind:1,frontStrength:.7}),
 });
 export function boardSky(state,airC=10,out={}){
   const sky=BOARD_SKY[state];
@@ -220,7 +233,7 @@ export function createWeatherState(random=Math.random){
     // The ground as long weather of this kind leaves it: wet through and brimming in rain, dry without.
     // falling: the rain of that weather as water, where it is not yet what the settings give.
     settle(falling=this.falling){settled=true;this.film=falling>.001?1:0;this.pool=falling>.001?Math.min(1,falling*1.2):0;},
-    step(dt,settings,listener,sun=0,timeScale=1){
+    step(dt,settings,listener,sun=0,timeScale=1,stormCell=null){
       dt=weatherClamp(dt,0,.1);time+=dt;this.time=time;this.event=null;
       this.intensity=weatherClamp(settings.rain);this.type=Math.round(weatherClamp(settings.precipitation,0,3));
       this.falling=this.intensity*PRECIPITATION_WATER[this.type];
@@ -233,10 +246,22 @@ export function createWeatherState(random=Math.random){
       if(active){
         wait-=dt*storm;
         if(wait<=0){
-          const angle=random()*Math.PI*2,distance=250+random()**1.6*3250;
+          let sx,sz,distance,cellSlot=0;
+          if(stormCell&&Number.isFinite(stormCell.x)&&Number.isFinite(stormCell.z)&&stormCell.radiusM>200){
+            const scatterA=random()*Math.PI*2,scatterR=Math.sqrt(random())*stormCell.radiusM*0.48;
+            sx=stormCell.x+Math.cos(scatterA)*scatterR;
+            sz=stormCell.z+Math.sin(scatterA)*scatterR;
+            distance=Math.max(250,Math.hypot(sx-listener.x,sz-listener.z));
+            cellSlot=stormCell.slot??0;
+          }else{
+            const angle=random()*Math.PI*2;
+            distance=250+random()**1.6*3250;
+            sx=listener.x+Math.sin(angle)*distance;
+            sz=listener.z+Math.cos(angle)*distance;
+          }
+          const strikeBaseM=stormCell&&Number.isFinite(stormCell.baseM)?stormCell.baseM:weatherClamp(settings.cloudBase??1.5,.3,5)*1000;
           strike={serial:++serial,at:time,distance,delay:distance/343,
-            x:listener.x+Math.sin(angle)*distance,z:listener.z+Math.cos(angle)*distance,
-            height:weatherClamp(settings.cloudBase??1.5,.3,5)*1000,
+            x:sx,z:sz,height:strikeBaseM,slot:cellSlot,
             strength:.65+random()*.35,seed:random()*1000};
           this.event=strike;wait=9+random()*15;
         }

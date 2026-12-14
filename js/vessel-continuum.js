@@ -11,7 +11,7 @@
 import { requestOnce } from './gpu-program-cache.js';
 import { CONTINUUM_KIND, CONTINUUM_IMPORTANT_FLAG, CONTINUUM_DAMAGED, continuumRoom } from './continuum-format.js';
 import { requestContinuumPrograms, requestContinuumView, requestContinuumCapture, continuumCaptureDraw, uploadContinuumAtlas, createContinuumScene } from './continuum-scene.js';
-import { SHIP_CONTINUUM_MATERIAL, loadShipContinuum, shipContinuumTurn } from './ship-continuum.js';
+import { SHIP_CONTINUUM_MATERIAL, loadShipContinuum, shipContinuumTurn, uploadShipClusterClasses, createShipClusterPartition } from './ship-continuum.js';
 import { SHIP_RIDER_HEADER } from './wgsl/ship-kinds.js';
 import { CANVAS_OPTICS } from './wgsl/vessel.js';
 import { HULL_HOLE_LIMIT, HULL_CRATER_LIMIT, NOISE_WGSL } from './wgsl/common.js';
@@ -23,10 +23,10 @@ import { vesselVerticalScale } from './hull.js';
 // Group 0: her own resources as her hull program had them (0-14), her damage record (15), the neural material bank
 // (16, 17) and her assembly as she now is (18), her scars baked in. Group 1: her shadow's lighting. Group 2: the scene.
 const VESSEL_CONTINUUM_ASSEMBLY = 18;
-const vesselContinuumShading = [null, null, null];
-const vesselContinuumPrelude = (capture, damaged = true) => () => {
-  const idx = capture ? 1 : damaged ? 0 : 2;
-  return (vesselContinuumShading[idx] ??= (capture ? vesselShadingWGSL(true, damaged) : withNeuralPbrVessel(vesselShadingWGSL(false, damaged)))
+const vesselContinuumShading = [null, null, null, null, null];
+const vesselContinuumPrelude = (capture, damaged = true, variant = 'full') => () => {
+  const idx = capture ? 1 : damaged ? 0 : variant === 'solid' ? 3 : variant === 'canvas' ? 4 : 2;
+  return (vesselContinuumShading[idx] ??= (capture ? vesselShadingWGSL(true, damaged) : withNeuralPbrVessel(vesselShadingWGSL(false, damaged, variant), { variant }))
     + `@group(0) @binding(${VESSEL_CONTINUUM_ASSEMBLY}) var<storage,read> vesselAssembly:array<f32>;\n`);
 };
 
@@ -216,10 +216,16 @@ fn vesselContinuumShadowTransmit(v:ContinuumShadowVarying)->vec3f {
 `,
 });
 
-const vesselContinuumMaterial = (capture, damaged = true) => {
-  const fnName = damaged ? 'vesselContinuum' : 'vesselContinuumIntact';
+const vesselContinuumMaterial = (capture, damaged = true, variant = 'full') => {
+  const fnName = damaged
+    ? 'vesselContinuum'
+    : variant === 'solid'
+      ? 'vesselContinuumSolid'
+      : variant === 'canvas'
+        ? 'vesselContinuumCanvas'
+        : 'vesselContinuumIntact';
   return Object.freeze({
-    name: fnName, prelude: vesselContinuumPrelude(capture, damaged), core: false, data: Object.freeze({ group: 2, binding: 0 }),
+    name: fnName, prelude: vesselContinuumPrelude(capture, damaged, variant), core: false, data: Object.freeze({ group: 2, binding: 0 }),
     varyings: [['local', 'vec3f'], ['normalLocal', 'vec3f'], ['uv', 'vec2f'], ['wet', 'vec2f'], ['damage', 'f32'], ['colour', 'vec3f'], ['material', 'u32', true]],
     wgsl: vesselContinuumWGSL(damaged, fnName, capture),
     salt: 7,
@@ -263,34 +269,40 @@ fn vesselContinuumFarShade(v:ContinuumVarying,front:bool)->vec4f {
   cullMode: 'none', air: true, capture: false, mask: false, visibility: true, shadow: null,
 });
 
-// Her material in the scene (intact cluster fast-path + lean far-body/splat pipeline + damaged variant), and capture.
-export const VESSEL_CONTINUUM_MATERIAL = vesselContinuumMaterial(false, true);
-export const VESSEL_CONTINUUM_INTACT_MATERIAL = vesselContinuumMaterial(false, false);
-export const VESSEL_CONTINUUM_CAPTURE_MATERIAL = vesselContinuumMaterial(true, true);
+// Her material in the scene (intact solid/canvas/mixed specialized pipelines + far-body/splat pipeline + damaged variant), and capture.
+export const VESSEL_CONTINUUM_MATERIAL = vesselContinuumMaterial(false, true, 'full');
+export const VESSEL_CONTINUUM_INTACT_MATERIAL = vesselContinuumMaterial(false, false, 'full');
+export const VESSEL_CONTINUUM_SOLID_MATERIAL = vesselContinuumMaterial(false, false, 'solid');
+export const VESSEL_CONTINUUM_CANVAS_MATERIAL = vesselContinuumMaterial(false, false, 'canvas');
+export const VESSEL_CONTINUUM_CAPTURE_MATERIAL = vesselContinuumMaterial(true, true, 'full');
 
-// The one select and shadow program, her material's intact, far and damaged views and, under water, its capture; once a device.
+// The one select and shadow program, her material's specialized intact/far/damaged views and, under water, its capture; once a device.
 export function requestVesselContinuumPrograms({ device, shader, format, samples, waterOptics = null }) {
   return requestOnce(device, `vessel continuum ${format} ${samples}`, async () => {
-    const [programs, view, viewIntact, viewFar] = await Promise.all([
+    const [programs, view, viewIntact, viewSolid, viewCanvas, viewFar] = await Promise.all([
       requestContinuumPrograms({ device, shader, shadowFormat: 'depth32float' }),
       requestContinuumView({ device, shader, material: VESSEL_CONTINUUM_MATERIAL, format, samples }),
       requestContinuumView({ device, shader, material: VESSEL_CONTINUUM_INTACT_MATERIAL, format, samples }),
+      requestContinuumView({ device, shader, material: VESSEL_CONTINUUM_SOLID_MATERIAL, format, samples }),
+      requestContinuumView({ device, shader, material: VESSEL_CONTINUUM_CANVAS_MATERIAL, format, samples }),
       requestContinuumView({ device, shader, material: VESSEL_CONTINUUM_FAR_MATERIAL, format, samples }),
     ]);
     const capture = await requestContinuumCapture(waterOptics, VESSEL_CONTINUUM_CAPTURE_MATERIAL).catch((error) => {
       console.error('Vessel continuum capture:', error);
       return null;
     });
-    return { programs, view, viewIntact, viewFar, capture };
+    return { programs, view, viewIntact, viewSolid, viewCanvas, viewFar, capture };
   });
 }
 
 // Each model's body, once a device: the bake checked against the ship as built here (js/ship-mesh.js), her riders
-// renumbered onto her assembly as built.
+// renumbered onto her assembly as built, and her per-cluster material classes uploaded for GPU view/shadow partitioning.
 export function loadVesselContinuumBody(device, asset, { fetchAsset = fetch } = {}) {
   return requestOnce(device, `vessel continuum body ${asset.model.id}`, async () => {
     const { manifest, words } = await loadShipContinuum({ ids: [`player-${asset.model.id}`], sources: [asset], label: `${asset.model.id} continuum`, fetchAsset });
-    return { manifest: manifest[0], words, ...uploadContinuumAtlas(device, words, `${asset.model.id} vessel`) };
+    const uploaded = uploadContinuumAtlas(device, words, `${asset.model.id} vessel`);
+    const clusterClasses = uploadShipClusterClasses(device, words, `${asset.model.id} vessel`);
+    return { manifest: manifest[0], words, ...uploaded, clusterClasses };
   });
 }
 
@@ -318,7 +330,12 @@ export function createVesselContinuum({ device, programs, body, asset, pose, fra
     ? [{ binding: 0, resource: { buffer: holesUBO } }, { binding: 1, resource: { buffer: vertexBuffer } }]
     : null;
   const capture = { draw: null, key: null };
+  const partition = body.clusterClasses
+    ? createShipClusterPartition({ device, scene, clusterClasses: body.clusterClasses, mode: 'view+shadow', label })
+    : null;
   let intactData = null;
+  let solidData = null;
+  let canvasData = null;
   let damagedData = null;
   let farData = null;
   return {
@@ -345,12 +362,14 @@ export function createVesselContinuum({ device, programs, body, asset, pose, fra
       scene.setCount(shown ? 1 : 0);
       scene.setShadows(true);
       scene.encode(pass);
+      partition?.encode(pass);
     },
     get damaged() { return scene.flagged(0, CONTINUUM_DAMAGED); },
     // The scene pass: her clusters, lines, far body and splat, each keeping its own samples. `groups(pipeline)` gives
     // her own resources and lighting, groups 0 and 1. Both intact and damaged ships lay per-sample depth first (intact
     // unmasked; damaged masked for holes/parted ropes/torn sails) so cluster shading always runs at depthCompare: 'equal'
-    // with zero @builtin(sample_mask) and full hardware Early-Z/HSR, while far body and splat route to viewFar.
+    // with zero @builtin(sample_mask) and full hardware Early-Z/HSR. Intact ships dispatch GPU-partitioned pure solid,
+    // pure sail-canvas, and mixed/flag cluster lists to specialized low-register shaders within the same physical cut.
     draw(pass, groups) {
       if (!shown) return;
       const isDamaged = this.damaged;
@@ -359,18 +378,40 @@ export function createVesselContinuum({ device, programs, body, asset, pose, fra
       } else {
         scene.drawVisibility(pass, { program: programs.viewIntact?.visibility ?? programs.view.visibility });
       }
-      const clusterView = !isDamaged && programs.viewIntact?.pipeline ? programs.viewIntact : programs.view;
-      const clusterPipe = clusterView.pipeline;
-      const clusterData = isDamaged
-        ? (damagedData ??= scene.dataGroup(clusterPipe, clusterView.material))
-        : (intactData ??= scene.dataGroup(clusterPipe, clusterView.material));
-      const [own, lighting] = groups(clusterPipe, false);
-      pass.setPipeline(clusterPipe);
-      pass.setBindGroup(0, own); pass.setBindGroup(1, lighting); pass.setBindGroup(2, clusterData);
-      for (let index = 0; index < 2; index++) {
-        const [at, n] = scene.lists[index];
-        pass.setVertexBuffer(0, scene.list, at * 8, n * 8);
-        pass.drawIndirect(scene.draws, index * 16);
+      if (!isDamaged && partition && programs.viewSolid?.pipeline && programs.viewCanvas?.pipeline && programs.viewIntact?.pipeline) {
+        const solidPipe = programs.viewSolid.pipeline;
+        solidData ??= scene.dataGroup(solidPipe, programs.viewSolid.material);
+        const [solidOwn, solidLighting] = groups(solidPipe, false);
+        pass.setPipeline(solidPipe);
+        pass.setBindGroup(0, solidOwn); pass.setBindGroup(1, solidLighting); pass.setBindGroup(2, solidData);
+        partition.draw(pass, 'solidLarge', 'color');
+        partition.draw(pass, 'solidSmall', 'color');
+
+        const canvasPipe = programs.viewCanvas.pipeline;
+        canvasData ??= scene.dataGroup(canvasPipe, programs.viewCanvas.material);
+        const [canvasOwn, canvasLighting] = groups(canvasPipe, false);
+        pass.setPipeline(canvasPipe);
+        pass.setBindGroup(0, canvasOwn); pass.setBindGroup(1, canvasLighting); pass.setBindGroup(2, canvasData);
+        partition.draw(pass, 'canvasLarge', 'color');
+        partition.draw(pass, 'canvasSmall', 'color');
+
+        const mixedPipe = programs.viewIntact.pipeline;
+        intactData ??= scene.dataGroup(mixedPipe, programs.viewIntact.material);
+        const [mixedOwn, mixedLighting] = groups(mixedPipe, false);
+        pass.setPipeline(mixedPipe);
+        pass.setBindGroup(0, mixedOwn); pass.setBindGroup(1, mixedLighting); pass.setBindGroup(2, intactData);
+        partition.draw(pass, 'mixedLarge', 'color');
+        partition.draw(pass, 'mixedSmall', 'color');
+      } else {
+        const clusterView = !isDamaged && programs.viewIntact?.pipeline ? programs.viewIntact : programs.view;
+        const clusterPipe = clusterView.pipeline;
+        const clusterData = isDamaged
+          ? (damagedData ??= scene.dataGroup(clusterPipe, clusterView.material))
+          : (intactData ??= scene.dataGroup(clusterPipe, clusterView.material));
+        const [own, lighting] = groups(clusterPipe, false);
+        pass.setPipeline(clusterPipe);
+        pass.setBindGroup(0, own); pass.setBindGroup(1, lighting); pass.setBindGroup(2, clusterData);
+        for (let index = 0; index < 2; index++) scene.drawList(pass, index, 'color');
       }
       if (programs.viewFar?.pipeline) {
         const farPipe = programs.viewFar.pipeline;
@@ -378,16 +419,23 @@ export function createVesselContinuum({ device, programs, body, asset, pose, fra
         const [farOwn, farLighting] = groups(farPipe, true);
         pass.setPipeline(farPipe);
         pass.setBindGroup(0, farOwn); pass.setBindGroup(1, farLighting); pass.setBindGroup(2, farData);
-        for (let index = 2; index < 4; index++) {
-          const [at, n] = scene.lists[index];
-          pass.setVertexBuffer(0, scene.list, at * 8, n * 8);
-          pass.drawIndirect(scene.draws, index * 16);
-        }
+        for (let index = 2; index < 4; index++) scene.drawList(pass, index, 'color');
       }
     },
-    // Her shadow (js/shadows.js castWith): her coarse cut, all but her canvas into her solid map and her canvas, with
-    // what it lets through, into her canvas map.
-    cast(pass, cloth) { if (shown) scene.drawShadow(pass, { part: cloth ? 'canvas' : 'solid', own: shadowOwn }); },
+    // Her shadow (js/shadows.js castWith): her coarse cut, GPU-partitioned so pure solid clusters only cast into her
+    // solid map and canvas/flag clusters (plus mixed boundary clusters) cast into her canvas map.
+    cast(pass, cloth) {
+      if (!shown) return;
+      if (partition) {
+        scene.drawShadow(pass, {
+          part: cloth ? 'canvas' : 'solid',
+          own: shadowOwn,
+          drawClusters: (p) => partition.draw(p, cloth ? 'shadowCanvas' : 'shadowSolid', 'shadow'),
+        });
+      } else {
+        scene.drawShadow(pass, { part: cloth ? 'canvas' : 'solid', own: shadowOwn });
+      }
+    },
     // Seen from under (or just over) the water: her coarse cut. `entries` her group 0's entries for the capture, made
     // anew when `key` changes (a resize).
     drawCapture(pass, above, entries, key) {
@@ -396,7 +444,7 @@ export function createVesselContinuum({ device, programs, body, asset, pose, fra
       capture.draw.draw(pass, [scene], above);
     },
     // What the census reads of the scene pass (js/continuum-census.js).
-    continuumDraws: () => (shown ? scene.continuumDraws() : []),
-    destroy() { scene.destroy(); },
+    continuumDraws: () => (shown ? [...scene.continuumDraws(), ...(partition ? partition.continuumDraws() : [])] : []),
+    destroy() { partition?.destroy(); scene.destroy(); },
   };
 }

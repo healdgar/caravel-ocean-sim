@@ -40,10 +40,11 @@
 import { CONTINUUM_KIND, CONTINUUM_HEADER, CONTINUUM_TYPE, CONTINUUM_STREAMS } from '../continuum-format.js';
 import { defineContinuumKind } from './continuum-kinds.js';
 
-export const CONTINUUM_WIND_FORM = Object.freeze({ STANDING: 0, DRAPED: 1, FELLED: 2, WOUNDED: 3, BUOYANT: 4 });
-// The pose data an instance of the kind takes, in vec4f; a draped one takes one more.
+export const CONTINUUM_WIND_FORM = Object.freeze({ STANDING: 0, DRAPED: 1, FELLED: 2, WOUNDED: 3, BUOYANT: 4, SWIM: 5 });
+// The pose data an instance of the kind takes, in vec4f; a draped one takes one more, swim takes two.
 export const CONTINUUM_WIND_POSE = 3;
 export const CONTINUUM_WIND_DRAPED_POSE = 4;
+export const CONTINUUM_WIND_SWIM_POSE = 2;
 // Bones a skeleton holds at most, and its block in the pose buffer: its reach, then two vec4f a bone.
 export const CONTINUUM_WIND_BONES = 32;
 // How much of a leafy crown's cover a bare one's twigs keep, and the cut error (the type's metres) over which a tree's
@@ -289,17 +290,33 @@ fn continuumWindSward(record:ContinuumRecord,data:u32,vertex:u32,word:u32,p:Cont
   out.position.y+=continuumWindDrape(record,data,p.position.xz);
   return out;
 }
+// Rigid SO(3) rotation of vector v from upright +Y toward horizontal unit direction dir by angle radians.
+// Preserves 100% of 3D cross-section & gas-bladder thickness and rotates 3D normals cleanly without flattening.
+fn continuumBuoyantRot(v:vec3f,dir:vec2f,angle:f32)->vec3f {
+  let c=cos(angle);let s=sin(angle);
+  let alongD=v.x*dir.x+v.z*dir.y;
+  let newAlong=alongD*c+v.y*s;
+  let newY=v.y*c-alongD*s;
+  return vec3f(v.x+dir.x*(newAlong-alongD),newY,v.z+dir.y*(newAlong-alongD));
+}
 // Buoyant submerged marine flora (kelp, gas-bladdered seaweed, seagrass, sea fans) AND Downeast Maine /
 // Bay of Fundy intertidal rockweed (Ascophyllum nodosum & Fucus vesiculosus clinging to waterline rocks):
-//   - Underwater (submerge -> 1): sways gently in wave-orbital surge and folds smoothly flat beneath the live
-//     moving wave surface (conserving arc length so buoyant fronds float on waves and never stick into dry air).
-//   - Intertidal rockweed exposed above the live wave (push.w < 0, submerge -> 0): gravity pulls the heavy wet
-//     gas-bladdered fronds straight downhill, draping & clinging tightly against the wet granite rock face,
-//     then buoyantly lifting off the rock into the surge whenever an incoming wave floods the ledge!
+//   - Separates each vertex into its 3D medial centerline cRest = p - n * rOff and rigid 3D shell offset n * rOff
+//     (using organ_id: 0=holdfast, 1=stipe, 2=3D gas bladder vesicle, 3=blade) so bending along the water surface
+//     or draping onto granite ledges ROTATES 3D bladders and stems cleanly instead of pancaking them into 2D sheets!
 fn continuumWindBuoyant(record:ContinuumRecord,data:u32,vertex:u32,word:u32,p:ContinuumPosed)->ContinuumPosed {
   var out=p;
+  let model=continuumTypeOf(record);
   var along=0.55;
-  if(vertex!=CONTINUUM_NO_VERTEX){along=f32(continuumPointAt(continuumTypeOf(record),vertex).high&255u)/255.0;}
+  var organ=3u;
+  if(vertex!=CONTINUUM_NO_VERTEX){
+    let hi=continuumPointAt(model,vertex).high;
+    along=f32(hi&255u)/255.0;
+    organ=(hi>>8u)&7u;
+  }
+  let rOff=select(select(select(0.005,0.013,organ==2u),0.0,organ==0u),0.0,vertex==CONTINUUM_NO_VERTEX);
+  let shellOff=p.normal*rOff;
+  let cRest=p.position-shellOff;
   let sway=f32(word&65535u)/65535.0;
   let plant=f32(word>>16u)/65535.0*6.2831853;
   let ceilInfo=continuumPoses[data];      // x=waterCeilingLocal, y=waveSlopeLocalX, z=waveSlopeLocalZ, w=BUOYANT
@@ -311,68 +328,160 @@ fn continuumWindBuoyant(record:ContinuumRecord,data:u32,vertex:u32,word:u32,p:Co
   let t=F.camPos.w;
   let isIntertidal=push.w<0.0;
   let ph=abs(push.w);
-  let ripple=vec2f(sin(t*1.45+plant+p.position.y*1.5+ph),cos(t*1.12+plant*1.7+p.position.y*1.1))*0.048*sway*flex/max(stretch.x,0.35);
+  let ripple=vec2f(sin(t*1.45+plant+cRest.y*1.5+ph),cos(t*1.12+plant*1.7+cRest.y*1.1))*0.048*sway*flex/max(stretch.x,0.35);
   let movedXZ=push.xz*(sway*flex)+ripple;
-  let hRest=max(p.position.y,0.0);
+  let hRest=max(cRest.y,0.0);
   let leaning=clamp(length(movedXZ*stretch.xz)/max(hRest*stretch.y,0.08),0.0,0.84);
   let drop=hRest*(1.0-sqrt(max(0.18,1.0-leaning*leaning)))*flex;
-  var posFloat=vec3f(p.position.x+movedXZ.x,p.position.y-drop+continuumWindDrape(record,data,p.position.xz),p.position.z+movedXZ.y);
-  var nrmFloat=p.normal;
-  // Arc-length-conserving buoyant surface lay-flat bend: smoothly approaches ceilY from below and streams horizontally
-  // along the tilted wave surface so kelp & gas-bladdered seaweed ride wave crests and lay flat across wave troughs!
-  let ceilY=ceilInfo.x+ceilInfo.y*posFloat.x+ceilInfo.z*posFloat.z;
-  let softZone=0.26/max(stretch.y,0.22);
-  let rawOver=posFloat.y-(ceilY-softZone);
+  var cPos=vec3f(cRest.x+movedXZ.x,cRest.y-drop+continuumWindDrape(record,data,cRest.xz),cRest.z+movedXZ.y);
+  let surgeLen=length(movedXZ);
+  let surgeDir=select(stream.xy,movedXZ/max(surgeLen,1e-4),surgeLen>1e-4);
+  var nRot=continuumBuoyantRot(p.normal,surgeDir,asin(leaning)*0.55*flex);
+  // 3D volume-preserving buoyant surface bend: bends the centerline smoothly beneath the tilted wave skin
+  // while rigidly rotating 3D gas bladders, stems, and normals so nothing ever pancakes into a 2D sheet!
+  let ceilY=ceilInfo.x+ceilInfo.y*cPos.x+ceilInfo.z*cPos.z-rOff*1.15;
+  let softZone=0.28/max(stretch.y,0.22);
+  let rawOver=cPos.y-(ceilY-softZone);
   if(rawOver>0.0){
     let fold=(rawOver*rawOver)/(rawOver+softZone);
     let deltaXZ=stream.xy*(fold*stream.z);
-    posFloat.x+=deltaXZ.x;
-    posFloat.z+=deltaXZ.y;
-    let ceilAt=ceilInfo.x+ceilInfo.y*posFloat.x+ceilInfo.z*posFloat.z;
-    posFloat.y=ceilAt-softZone+(rawOver*softZone)/(rawOver+softZone)-0.025*fold;
-    let layBlend=clamp(fold/max(softZone*1.1,0.05),0.0,0.85);
-    let waveN=normalize(vec3f(-ceilInfo.y,1.0,-ceilInfo.z));
-    nrmFloat=normalize(mix(p.normal,waveN,layBlend));
+    cPos.x+=deltaXZ.x;
+    cPos.z+=deltaXZ.y;
+    let ceilAt=ceilInfo.x+ceilInfo.y*cPos.x+ceilInfo.z*cPos.z-rOff*1.15;
+    let bendT=clamp(fold/max(softZone,0.05),0.0,1.0);
+    // Natural 3D vertical staggering across overlapping floating fronds so canopies form a plush 3D mat below the surface.
+    let layerOff=(0.055*(1.0-along)+0.032*(0.5+0.5*sin(plant*2.7+cRest.x*4.1-cRest.z*3.3)))/max(stretch.y,0.25);
+    cPos.y=ceilAt-softZone+(rawOver*softZone)/(rawOver+softZone)-0.030*fold-layerOff*bendT;
+    let waveSlopeS=ceilInfo.y*stream.x+ceilInfo.z*stream.y;
+    let maxBend=1.46-atan(clamp(waveSlopeS,-0.45,0.45));
+    let bendAng=maxBend*(rawOver/(rawOver+softZone*0.85));
+    nRot=continuumBuoyantRot(nRot,stream.xy,bendAng);
   }
+  let nrmFloat=normalize(nRot);
+  let posFloat=cPos+nrmFloat*rOff;
   if(!isIntertidal){
     out.position=posFloat;
     out.normal=nrmFloat;
     return out;
   }
-  // Intertidal granite-ledge receding-tide combing & gravity drape:
-  //   - Anchored at the holdfast (along -> 0), receding water pulls every sprig downslope into relatively aligned
-  //     parallel wet ribbons clinging tightly to the granite face (folding upslope/sideways fronds smoothly downhill
-  //     along the tide-drainage flow downDir instead of radiating in random 360-deg starburst directions).
-  //   - When an incoming wave or high tide floods over the rock (submerge -> 1), the beaded air bladders buoyantly
-  //     lift the fronds off the stone and open them back into floating 3D surge motion (posFloat)!
-  let spanLocal=max(continuumTypeF(continuumTypeOf(record),${CONTINUUM_TYPE.span}u),0.15);
+  // Intertidal granite-ledge receding-tide combing & gravity drape with full 3D gas-bladder volume preservation:
+  //   - Receding water combs fronds downslope along downDir while rigidly rotating each 3D bladder and strap onto
+  //     the granite slope so wet rockweed bladders remain plump 3D ellipsoids resting on the stone (never flat 2D).
+  //   - When waves or high tide flood over the ledge (submerge -> 1), air bladders buoyantly lift into posFloat!
+  let spanLocal=max(continuumTypeF(model,${CONTINUUM_TYPE.span}u),0.15);
   let rockGrad=vec2f(0.5*(dh.y-dh.x+dh.w-dh.z),0.5*(dh.z-dh.x+dh.w-dh.y))/spanLocal;
   let gradWorld=rockGrad*(stretch.y/max(stretch.x,0.12));
   let gMag=length(gradWorld);
   let localDown=select(stream.xy,-gradWorld/max(gMag,1e-4),gMag>0.06);
-  // Coherent receding-tide pull: blends the macro seaward drainage direction (stream.xy) with fine rock downslope.
   let downDir=normalize(stream.xy*0.62+localDown*(0.38*smoothstep(0.04,0.22,gMag))+vec2f(1e-5,0.0));
   let acrossDir=vec2f(-downDir.y,downDir.x);
-  // Decompose each frond's rest offset around the holdfast into downslope vs lateral components and comb parallel!
-  let alongDown=dot(p.position.xz,downDir);
-  let acrossVal=dot(p.position.xz,acrossDir);
+  let alongDown=dot(cRest.xz,downDir);
+  let acrossVal=dot(cRest.xz,acrossDir);
   let combW=smoothstep(0.04,0.68,along);
   let combedAcross=acrossVal*mix(0.62,0.24,combW)+sin(plant+along*2.8)*(0.055*combW);
-  // Redirect upslope branches (-alongDown) & vertical stem arc length downslope along downDir, pinned at holdfast.
   let downRun=(hRest*stream.z)/sqrt(1.0+gMag*gMag);
   let combedDown=max(alongDown,0.0)*0.68+max(-alongDown,0.0)*0.58+downRun*0.88;
   let drapeXZ=downDir*combedDown+acrossDir*combedAcross;
   let holdfastSeat=smoothstep(0.0,0.16,along);
-  let matThick=(0.015+0.075*holdfastSeat*(1.0-0.45*smoothstep(0.45,1.0,along)))/max(stretch.y,0.25);
-  let drapeY=dot(rockGrad,drapeXZ)+matThick+max(p.position.y,0.0)*0.06;
-  let posDrape=vec3f(drapeXZ.x,drapeY,drapeXZ.y);
-  let rockN=normalize(vec3f(-rockGrad.x,1.0,-rockGrad.y));
-  let nrmDrape=normalize(mix(p.normal,rockN,0.52));
+  let matThick=(0.014+0.058*holdfastSeat*(1.0-0.42*smoothstep(0.45,1.0,along)))/max(stretch.y,0.25);
+  let drapeGround=min(dot(rockGrad,drapeXZ),continuumWindDrape(record,data,drapeXZ));
+  let cDrapeY=drapeGround+matThick+rOff*1.05+max(cRest.y,0.0)*0.045;
+  let drapeAng=(1.48+atan(clamp(gMag,0.0,1.2))*0.55)*smoothstep(0.02,0.38,along);
+  let nrmDrape=normalize(continuumBuoyantRot(p.normal,downDir,drapeAng));
+  let posDrape=vec3f(drapeXZ.x,cDrapeY,drapeXZ.y)+nrmDrape*rOff;
   let ceilDrape=ceilInfo.x+ceilInfo.y*drapeXZ.x+ceilInfo.z*drapeXZ.y;
-  let wetCover=(ceilDrape-drapeY)*stretch.y;
+  let wetCover=(ceilDrape-cDrapeY)*stretch.y;
   let submerge=smoothstep(-0.04,0.34,wetCover);
   out.position=mix(posDrape,posFloat,submerge);
   out.normal=normalize(mix(nrmDrape,nrmFloat,submerge));
+  return out;
+}
+// Articulated shallow-water marine fauna (fish swimming S-wave, crustacean metachronal scuttle & claw/antenna sway,
+// and mollusk twin-valve gape + clam mantle pulse) sharing the one continuum cut without per-instance bone palettes!
+//   pose[data+0] (swimA): x=phase (rad), y=amplitude, z=waveFreq (fish) / surgePhase (crustacean) / gapeRad (mollusk), w=SWIM (5)
+//   pose[data+1] (swimB): x=turnCurv (fish) / sidewaysFlag (crustacean), y=rollBank, z=mode (0=fish,1=crustacean,2=mollusk), w=reachPad
+fn continuumWindSwim(record:ContinuumRecord,data:u32,vertex:u32,word:u32,p:ContinuumPosed)->ContinuumPosed {
+  var out=p;
+  let model=continuumTypeOf(record);
+  var along=clamp(0.5-p.position.z*2.2,0.0,1.0);
+  var organ=0u;
+  if(vertex!=CONTINUUM_NO_VERTEX){
+    let hi=continuumPointAt(model,vertex).high;
+    along=f32(hi&255u)/255.0;
+    organ=(hi>>8u)&7u;
+  }
+  let flex=f32(word&65535u)/65535.0;
+  let limbPh=f32(word>>16u)/65535.0*6.2831853;
+  let swimA=continuumPoses[data];
+  let swimB=continuumPoses[data+1u];
+  let mode=swimB.z;
+  if(mode<0.5){
+    // Mode 0: Carangiform / subcarangiform fish swimming S-wave + body-length-scaled turn curvature + pectoral sculling
+    let ph=swimA.x-along*swimA.z;
+    let waveX=swimA.y*flex*sin(ph)+swimB.x*along*along;
+    let yawAng=clamp(swimA.y*flex*4.2*cos(ph)+swimB.x*along*2.0,-0.45,0.45);
+    let cy=cos(yawAng);let sy=sin(yawAng);
+    var pos=vec3f(p.position.x+waveX,p.position.y,p.position.z);
+    var nrm=vec3f(p.normal.x*cy+p.normal.z*sy,p.normal.y,-p.normal.x*sy+p.normal.z*cy);
+    if(organ==2u||organ==3u){
+      // Independent paired pectoral fin rowing flutter (metric amplitude proportional to small reef/coastal fish)
+      let pSide=select(1.0,-1.0,organ==2u);
+      let pBeat=sin(swimA.x*1.12+limbPh);
+      pos.z+=pBeat*0.008*flex;
+      pos.y+=cos(swimA.x*1.12+limbPh)*0.005*flex;
+      pos.x+=pSide*(0.004*pBeat*flex);
+    }
+    let bank=clamp(swimB.y,-0.45,0.45);
+    if(abs(bank)>0.002){
+      let cb=cos(bank);let sb=sin(bank);
+      pos=vec3f(pos.x*cb-pos.y*sb,pos.x*sb+pos.y*cb,pos.z);
+      nrm=vec3f(nrm.x*cb-nrm.y*sb,nrm.x*sb+nrm.y*cb,nrm.z);
+    }
+    out.position=pos;
+    out.normal=normalize(nrm);
+    return out;
+  }
+  if(mode<1.5){
+    // Mode 1: Benthic crustacean (lobster forward walk / crab sideways scuttle) + defensive claw & antenna motion
+    var pos=p.position;
+    if(organ==2u||organ==3u){
+      let cyc=swimA.x+limbPh;
+      let lift=max(0.0,sin(cyc))*0.018*flex*swimA.y;
+      let sweep=cos(cyc)*0.024*flex*swimA.y;
+      let sideways=swimB.x>0.5;
+      pos.y+=lift;
+      pos.x+=select(sweep*0.30,sweep,sideways);
+      pos.z+=select(sweep,sweep*0.25,sideways);
+    }else if(organ==5u){
+      // Claws gently sway/open defensively; whip antennae stream in underwater surge
+      let sw=sin(swimA.z+limbPh+along*2.1);
+      let sw2=cos(swimA.z*0.83+limbPh);
+      pos.x+=sw*0.018*flex;
+      pos.y+=sw2*0.012*flex;
+    }else if(organ==1u){
+      pos.y+=sin(swimA.z*0.9)*0.006*flex;
+    }
+    out.position=pos;
+    return out;
+  }
+  // Mode 2: Watertight bivalve & mollusk gentle hinge breathing (weighted smoothly by flex so central mantle never tears!)
+  var pos=p.position;
+  var nrm=p.normal;
+  let gape=clamp(swimA.z,0.0,0.22)*flex;
+  if((organ==2u||organ==3u)&&gape>0.0005){
+    let sgn=select(1.0,-1.0,organ==2u);
+    let ang=sgn*gape;
+    let cg=cos(ang);let sg=sin(ang);
+    let dy=pos.y-0.015;
+    pos=vec3f(pos.x*cg+dy*sg,0.015-pos.x*sg+dy*cg,pos.z);
+    nrm=vec3f(nrm.x*cg+nrm.y*sg,-nrm.x*sg+nrm.y*cg,nrm.z);
+  }else if(organ==5u){
+    let pulse=sin(swimA.x+pos.z*22.0)*0.004*flex;
+    pos.y+=pulse;
+    pos.x+=cos(swimA.x*0.7+pos.z*16.0)*0.003*flex;
+  }
+  out.position=pos;
+  out.normal=normalize(nrm);
   return out;
 }
 fn continuumWindPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:ContinuumPosed)->ContinuumPosed {
@@ -380,6 +489,7 @@ fn continuumWindPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Conti
   let word=continuumStreamWord(${CONTINUUM_HEADER.wind}u,${wind.bit}u,${wind.words}u,vertex,0u);
   if(form==${F.DRAPED}u){return continuumWindSward(record,data,vertex,word,p);}
   if(form==${F.BUOYANT}u){return continuumWindBuoyant(record,data,vertex,word,p);}
+  if(form==${F.SWIM}u){return continuumWindSwim(record,data,vertex,word,p);}
   var out=p;
   // A leaf of its clusters out of season is not there (its far body's crown thins as a whole, by its material).
   if((word>>31u)!=0u&&record.spare.y!=0u&&vertex<continuumType(continuumTypeOf(record),${CONTINUUM_TYPE.chainVertices}u)){
@@ -411,6 +521,9 @@ fn continuumWindSphere(record:ContinuumRecord,data:u32,part:u32,sphere:vec4f)->v
     let slack=max(continuumPoses[data+3u].w,0.25);
     s=vec4f(s.x,s.y+at,s.z,s.w+max(max(abs(held.x-at),abs(held.y-at)),max(abs(held.z-at),abs(held.w-at))));
     return vec4f(s.xyz,s.w+length(continuumPoses[data+2u].xyz)+slack);
+  }
+  if(form==${F.SWIM}u){
+    return vec4f(s.xyz,s.w+max(held.w,0.06));
   }
   if(form==${F.FELLED}u){
     if(part!=CONTINUUM_WHOLE){

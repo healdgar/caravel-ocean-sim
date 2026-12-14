@@ -81,14 +81,52 @@ function cpuSeconds(){
 }
 function instrument(){
   const raf=window.requestAnimationFrame.bind(window),work=(window.perfWork=[]);
-  window.requestAnimationFrame=callback=>raf(t=>{const start=performance.now();try{callback(t);}finally{work.push(performance.now()-start);if(work.length>2000)work.shift();}});
-  const pass=GPURenderPassEncoder.prototype,pipelines=new WeakMap(),draws=(window.perfDraws=[]);window.perfCapture=false;
+  window.perfFrameId=0;
+  window.requestAnimationFrame=callback=>raf(t=>{window.perfFrameId++;const start=performance.now();try{callback(t);}finally{work.push(performance.now()-start);if(work.length>2000)work.shift();}});
+  const pass=GPURenderPassEncoder.prototype,pipelines=new WeakMap(),passEncoder=new WeakMap(),encoderDraws=new WeakMap();
+  const capturedBatches=(window.perfCapturedBatches=[]);window.perfCapture=false;
+  const destroyedBuffers=new WeakSet();
+  const destroyBuffer=GPUBuffer.prototype.destroy;GPUBuffer.prototype.destroy=function(){destroyedBuffers.add(this);return destroyBuffer.call(this);};
+  const beginRP=GPUCommandEncoder.prototype.beginRenderPass;
+  GPUCommandEncoder.prototype.beginRenderPass=function(desc){const rp=beginRP.call(this,desc);passEncoder.set(rp,this);return rp;};
+  const recordDraw=(rp,entry)=>{
+    if(!window.perfCapture)return;
+    const enc=passEncoder.get(rp);if(!enc)return;
+    let list=encoderDraws.get(enc);if(!list){list=[];encoderDraws.set(enc,list);}
+    list.push({...entry,frameId:window.perfFrameId});
+  };
   const setPipeline=pass.setPipeline;pass.setPipeline=function(p){pipelines.set(this,p.label||'unlabelled');return setPipeline.call(this,p);};
-  const draw=pass.draw;pass.draw=function(n,i=1,...r){if(window.perfCapture)draws.push({label:pipelines.get(this),count:n*i});return draw.call(this,n,i,...r);};
-  const indexed=pass.drawIndexed;pass.drawIndexed=function(n,i=1,...r){if(window.perfCapture)draws.push({label:pipelines.get(this),count:n*i});return indexed.call(this,n,i,...r);};
-  const indirect=pass.drawIndexedIndirect;pass.drawIndexedIndirect=function(b,o){if(window.perfCapture)draws.push({label:pipelines.get(this),buffer:b,offset:o});return indirect.call(this,b,o);};
-  const plainIndirect=pass.drawIndirect;pass.drawIndirect=function(b,o){if(window.perfCapture)draws.push({label:pipelines.get(this),buffer:b,offset:o});return plainIndirect.call(this,b,o);};
-  const createBuffer=GPUDevice.prototype.createBuffer;GPUDevice.prototype.createBuffer=function(desc){return createBuffer.call(this,/indirect| draws/i.test(desc.label||'')?{...desc,usage:desc.usage|GPUBufferUsage.COPY_SRC}:desc);};
+  const draw=pass.draw;pass.draw=function(n,i=1,...r){recordDraw(this,{label:pipelines.get(this)||'unlabelled',count:n*i});return draw.call(this,n,i,...r);};
+  const indexed=pass.drawIndexed;pass.drawIndexed=function(n,i=1,...r){recordDraw(this,{label:pipelines.get(this)||'unlabelled',count:n*i});return indexed.call(this,n,i,...r);};
+  const indirect=pass.drawIndexedIndirect;pass.drawIndexedIndirect=function(b,o=0){recordDraw(this,{label:pipelines.get(this)||'unlabelled',buffer:b,offset:o});return indirect.call(this,b,o);};
+  const plainIndirect=pass.drawIndirect;pass.drawIndirect=function(b,o=0){recordDraw(this,{label:pipelines.get(this)||'unlabelled',buffer:b,offset:o});return plainIndirect.call(this,b,o);};
+  // Copy indirect argument pairs on the SAME command encoder right before submission, so buffers
+  // destroyed during streaming can never cause WebGPU validation errors and counts match their exact frame.
+  const finishEnc=GPUCommandEncoder.prototype.finish;
+  GPUCommandEncoder.prototype.finish=function(desc){
+    const list=encoderDraws.get(this);
+    if(list&&list.length){
+      encoderDraws.delete(this);
+      const indirectEntries=list.filter(d=>d.buffer&&!destroyedBuffers.has(d.buffer)&&(d.buffer.usage&GPUBufferUsage.COPY_SRC)&&d.offset+8<=d.buffer.size);
+      let read=null;
+      if(indirectEntries.length&&window.perfDevice){
+        read=window.perfDevice.createBuffer({label:'perf indirect count readback',size:indirectEntries.length*8,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+        for(let i=0;i<indirectEntries.length;i++){
+          const e=indirectEntries[i];e.slot=i;
+          this.copyBufferToBuffer(e.buffer,e.offset,read,i*8,8);
+        }
+      }
+      const hasScene=list.some(d=>/ocean|sky|continuum visibility|landContinuum|cityContinuum|vesselContinuum/.test(d.label));
+      capturedBatches.push({frameId:list[0].frameId,gameFrameId:window.perfGameFrameId??null,hasScene,draws:list.map(d=>({label:d.label,count:d.count,slot:d.slot})),read});
+    }
+    return desc===undefined?finishEnc.call(this):finishEnc.call(this,desc);
+  };
+  const createBuffer=GPUDevice.prototype.createBuffer;
+  GPUDevice.prototype.createBuffer=function(desc){
+    const mappable=(desc.usage&(GPUBufferUsage.MAP_READ|GPUBufferUsage.MAP_WRITE))!==0;
+    const needsCopy=!mappable&&((desc.usage&GPUBufferUsage.INDIRECT)!==0||/indirect| draws/i.test(desc.label||''));
+    return createBuffer.call(this,needsCopy?{...desc,usage:desc.usage|GPUBufferUsage.COPY_SRC}:desc);
+  };
   const request=GPUAdapter.prototype.requestDevice;GPUAdapter.prototype.requestDevice=async function(...a){return window.perfDevice=await request.apply(this,a);};
   performance.setResourceTimingBufferSize(4096);
   const textures=(window.perfTextures=new Map());
@@ -101,22 +139,67 @@ function instrument(){
     return size===undefined?writeBuffer.call(this,buffer,offset,data,dataOffset):writeBuffer.call(this,buffer,offset,data,dataOffset,size);
   };
 }
-// Everything drawn over two frames, reading indirect arguments back from the GPU.
+// Everything drawn over two frames, using same-encoder pre-submission staging copies tagged by frame ID.
 const countTriangles=page=>page.evaluate(async()=>{
-  perfDraws.length=0;perfCapture=true;
-  await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);perfCapture=false;
-  const device=perfDevice,contents=new Map();
-  for(const buffer of new Set(perfDraws.filter(d=>d.buffer).map(d=>d.buffer))){
-    const read=device.createBuffer({size:buffer.size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ}),encoder=device.createCommandEncoder();
-    encoder.copyBufferToBuffer(buffer,0,read,0,buffer.size);device.queue.submit([encoder.finish()]);await read.mapAsync(GPUMapMode.READ);
-    contents.set(buffer,new Uint32Array(read.getMappedRange().slice(0)));read.unmap();read.destroy();
+  for(const b of perfCapturedBatches)b.read?.destroy();
+  perfCapturedBatches.length=0;perfCapture=true;
+  for(let i=0;i<5;i++)await new Promise(requestAnimationFrame);
+  perfCapture=false;
+  const device=perfDevice;
+  if(device)await device.queue.onSubmittedWorkDone();
+  // Let the async continuumCensus mapAsync for the captured frames resolve into __WATERWORLD_CENSUS_HISTORY__.
+  for(let i=0;i<4;i++)await new Promise(requestAnimationFrame);
+  const byFrame=new Map(),asyncWork={};
+  for(const batch of perfCapturedBatches){
+    let words=null;
+    if(batch.read){
+      await batch.read.mapAsync(GPUMapMode.READ);
+      words=new Uint32Array(batch.read.getMappedRange().slice(0));
+      batch.read.unmap();batch.read.destroy();
+    }
+    if(!batch.hasScene){
+      for(const d of batch.draws){
+        const triangles=d.slot!==undefined&&words?(words[d.slot*2]*words[d.slot*2+1])/3:(d.count??0)/3;
+        const row=asyncWork[d.label]??={triangles:0,draws:0};
+        row.triangles+=triangles;row.draws+=1;
+      }
+      continue;
+    }
+    const key=batch.gameFrameId??batch.frameId;
+    let frameTotals=byFrame.get(key);
+    if(!frameTotals){frameTotals={};byFrame.set(key,frameTotals);}
+    for(const d of batch.draws){
+      const triangles=d.slot!==undefined&&words?(words[d.slot*2]*words[d.slot*2+1])/3:(d.count??0)/3;
+      const row=frameTotals[d.label]??={triangles:0,draws:0};
+      row.triangles+=triangles;row.draws+=1;
+    }
   }
-  const totals={};
-  for(const d of perfDraws){
-    const words=d.buffer&&contents.get(d.buffer),triangles=words?words[d.offset/4]*words[d.offset/4+1]/3:d.count/3;
-    const row=totals[d.label]??={triangles:0,draws:0};row.triangles+=triangles/2;row.draws+=.5;
+  perfCapturedBatches.length=0;
+  // Match an exact common frameId between the independent encoder probe and the GPU continuum census.
+  const frameIds=[...byFrame.keys()].sort((a,b)=>a-b);
+  const full=frameIds.length>2?frameIds.slice(1,-1):frameIds;
+  const hist=window.__WATERWORLD_CENSUS_HISTORY__??(window.__WATERWORLD_CENSUS__?[window.__WATERWORLD_CENSUS__]:[]);
+  let matchedCensus=null,matchedFrame=null;
+  for(const fid of [...full].reverse()){
+    const hit=hist.find(c=>c&&c.frameId===fid);
+    if(hit){matchedCensus=hit;matchedFrame=fid;break;}
   }
-  return totals;
+  if(!matchedCensus){
+    for(const fid of [...frameIds].reverse()){
+      const hit=hist.find(c=>c&&c.frameId===fid);
+      if(hit){matchedCensus=hit;matchedFrame=fid;break;}
+    }
+  }
+  const totals={},n=Math.max(1,full.length);
+  const selectedIds=matchedFrame!==null?[matchedFrame]:full;
+  const denom=Math.max(1,selectedIds.length);
+  for(const fid of selectedIds){
+    for(const [label,row] of Object.entries(byFrame.get(fid))){
+      const out=totals[label]??={triangles:0,draws:0};
+      out.triangles+=row.triangles/denom;out.draws+=row.draws/denom;
+    }
+  }
+  return {frames:selectedIds,totals,asyncWork,census:matchedCensus??window.__WATERWORLD_CENSUS__??null};
 });
 
 // Bytes the textures still alive would occupy, by format, and what the forest's surfaces cost to fetch.
@@ -164,9 +247,16 @@ for(const [label,extra,edits] of rows){
   for(const [file,changes] of byFile)await page.route('**/js/'+file,async route=>{const response=await route.fetch();let text=await response.text();for(const [find,replace] of changes){if(!text.includes(find))console.log('EDIT NOT FOUND',find);text=text.split(find).join(replace);}route.fulfill({response,body:text});});
   await page.addInitScript(instrument);
   await page.goto(url.toString());
+  const settleMs=Number(process.env.SETTLE_MS??SETTLE_MS);
+  const tLoadStart=Date.now();
   await page.waitForFunction(()=>window.oceanStartup?.state==='ready'||window.oceanStartup?.state==='failed',null,{timeout:180000,polling:200});
+  const readyMs=Date.now()-tLoadStart;
   if(process.env.PANEL)await page.evaluate(()=>document.getElementById('performance-toggle')?.click());
-  await page.waitForTimeout(SETTLE_MS);
+  await page.waitForTimeout(settleMs);
+  const streamingState=await page.evaluate(()=>({
+    startup:window.oceanStartup?.state??'unknown',
+    forestUpgrading:Boolean(window.oceanFleet?.terrain?.forestUpgrading),
+  }));
   if(battle){
     console.log(' '.repeat(20),'battle:',JSON.stringify(await page.evaluate(fireBroadside,{volleys:[{shots:70,mass:14.5,speed:430,minY:15,maxY:34},{shots:45,mass:14.5,speed:430,minY:3.5,maxY:11}]})));
     await page.waitForTimeout(Number(process.env.BATTLE_SETTLE_MS??8000));
@@ -220,7 +310,7 @@ for(const [label,extra,edits] of rows){
   const g={device:mean(samples.map(s=>s.device)),renderer:mean(samples.map(s=>s.renderer)),tiler:mean(samples.map(s=>s.tiler)),splits:(samples.at(-1).splits-samples[0].splits)/SAMPLE_SECONDS,tiledMB:Math.max(...samples.map(s=>s.tiled))/1048576};
   const stagesTotal=Object.values(result.stages).reduce((sum,v)=>sum+v,0);
   const limit=stagesTotal>CPU_LIMITED_MS?'CPU':g.device>GPU_BUSY_PERCENT?(g.tiler>g.renderer?'GPU vertex':'GPU fragment'):result.p50>17.5?'pacing':'none';
-  console.log(label.padEnd(20),`${result.p50.toFixed(0).padStart(5)}/${result.p95.toFixed(0).padEnd(4)} ${result.fps.toFixed(1).padStart(6)}  | ${result.jsMean.toFixed(1).padStart(5)}/${result.jsP95.toFixed(1).padEnd(6)}   | ${main.toFixed(2).padStart(6)} + ${gpuProcess.toFixed(2).padEnd(6)}    | ${g.device.toFixed(0).padStart(4)}% ${g.renderer.toFixed(0).padStart(3)}% ${g.tiler.toFixed(0).padStart(3)}% | ${limit} · tiled ${g.tiledMB.toFixed(0)} MB · splits/s ${g.splits.toFixed(0)}`,errors.length?`ERROR ${errors[0].slice(0,120)}`:'');
+  console.log(label.padEnd(20),`${result.p50.toFixed(0).padStart(5)}/${result.p95.toFixed(0).padEnd(4)} ${result.fps.toFixed(1).padStart(6)}  | ${result.jsMean.toFixed(1).padStart(5)}/${result.jsP95.toFixed(1).padEnd(6)}   | ${main.toFixed(2).padStart(6)} + ${gpuProcess.toFixed(2).padEnd(6)}    | ${g.device.toFixed(0).padStart(4)}% ${g.renderer.toFixed(0).padStart(3)}% ${g.tiler.toFixed(0).padStart(3)}% | ${limit} · tiled ${g.tiledMB.toFixed(0)} MB · splits/s ${g.splits.toFixed(0)} · load ${(readyMs/1000).toFixed(1)}s${streamingState.forestUpgrading?' (streaming)':' (settled)'}`,errors.length?`ERROR ${errors[0].slice(0,120)}`:'');
   console.log(' '.repeat(20),`main thread ${stagesTotal.toFixed(1)} ms:`,Object.entries(result.stages).filter(([,ms])=>ms>=.05).sort((a,b)=>b[1]-a[1]).map(([name,ms])=>`${name} ${ms.toFixed(1)}`).join(' · '));
   if(process.env.PANEL){
     const text=await page.evaluate(()=>document.getElementById('gpu-profile')?.textContent??document.querySelector('[id*=profile]')?.textContent??'');
@@ -253,9 +343,18 @@ for(const [label,extra,edits] of rows){
     console.log(' '.repeat(20),`forest fetched: maps ${mib(t.maps)} MiB · blocks ${mib(t.blocks)} MiB · everything under forest-scenery ${mib(t.allForest)} MiB`);
   }
   if(wantTriangles){
-    const totals=Object.entries(await countTriangles(page)).sort((a,b)=>b[1].triangles-a[1].triangles);
-    console.log(' '.repeat(20),`${(totals.reduce((sum,[,r])=>sum+r.triangles,0)/1e6).toFixed(1)} M triangles per frame:`);
-    for(const [name,row] of totals)if(row.triangles>=5000)console.log(' '.repeat(20),`${(row.triangles/1e6).toFixed(2).padStart(6)} M ${String(row.draws).padStart(4)} draws  ${name}`);
+    const {frames:cFrames,totals:rawTotals,census}=await countTriangles(page);
+    const totals=Object.entries(rawTotals).sort((a,b)=>b[1].triangles-a[1].triangles);
+    const indTotal=totals.reduce((sum,[,r])=>sum+r.triangles,0);
+    console.log(' '.repeat(20),`${(indTotal/1e6).toFixed(2)} M triangles per frame (frame ${cFrames.join(',')}):`);
+    for(const [name,row] of totals)if(row.triangles>=5000)console.log(' '.repeat(20),`${(row.triangles/1e6).toFixed(2).padStart(6)} M ${String(Math.round(row.draws)).padStart(4)} draws  ${name}`);
+    if(census){
+      const p=census.passes??{visibility:0,color:0,shadow:0,capture:0};
+      const delta=census.submittedTotal-indTotal;
+      const pct=indTotal>0?(delta/indTotal)*100:0;
+      console.log(' '.repeat(20),`GPU census [frame ${census.frameId}]: submitted ${(census.submittedTotal/1e6).toFixed(2)}M (vis ${(p.visibility/1e6).toFixed(2)}M · col ${(p.color/1e6).toFixed(2)}M · shdw ${(p.shadow/1e6).toFixed(2)}M · cap ${(p.capture/1e6).toFixed(2)}M · fixed ${(census.fixedTotal/1e6).toFixed(2)}M) vs independent ${(indTotal/1e6).toFixed(2)}M (Δ ${(delta>=0?'+':'')+(delta/1e3).toFixed(1)}k / ${(pct>=0?'+':'')+pct.toFixed(2)}%)`);
+      console.log(' '.repeat(20),`GPU demand [frame ${census.frameId}]: view ${(census.demandTotal/1e6).toFixed(2)}M + shdw ${(census.shadowDemandTotal/1e6).toFixed(2)}M = ${(census.budgeted/1e6).toFixed(2)}M / ${(census.budget/1e6).toFixed(1)}M budget · pxErr ${census.pixels?.toFixed?.(2)??'?'} · gpuMs ${census.gpuMs?.toFixed?.(2)??'n/a'}`);
+    }
   }
   await page.close();
 }

@@ -75,7 +75,7 @@ struct NeuralPbrSample {
   aniso: f32,
 };
 
-@group(${group}) @binding(${latentBinding}) var<storage, read> neuralPbrLatents: array<u32>;
+@group(${group}) @binding(${latentBinding}) var<storage, read> neuralPbrLatents: array<vec2u>;
 @group(${group}) @binding(${weightBinding}) var<uniform> NPBR: NeuralPbrWeights;
 
 struct NeuralPbrPair {
@@ -87,8 +87,8 @@ fn neuralPbrMipOffset(mip: u32) -> u32 {
   return (16384u - (16384u >> (min(mip, 6u) * 2u))) / 3u;
 }
 
-fn neuralPbrSampleMipPair(baseWord: u32, uvWrap: vec2f, mip: u32) -> NeuralPbrPair {
-  if (mip >= 6u) {
+fn neuralPbrSampleMipPair(baseWord: u32, uvWrap: vec2f, mip: u32, maxMip: u32) -> NeuralPbrPair {
+  if (mip >= maxMip) {
     return NeuralPbrPair(vec4f(0.0), vec4f(0.0));
   }
   let sz = 64u >> mip;
@@ -99,37 +99,49 @@ fn neuralPbrSampleMipPair(baseWord: u32, uvWrap: vec2f, mip: u32) -> NeuralPbrPa
   let i0 = bitcast<vec2u>(vec2i(fl)) & vec2u(mask);
   let i1 = (i0 + vec2u(1u)) & vec2u(mask);
   let off = baseWord + neuralPbrMipOffset(mip);
-  let k00 = (off + i0.y * sz + i0.x) * 2u;
-  let k10 = (off + i0.y * sz + i1.x) * 2u;
-  let k01 = (off + i1.y * sz + i0.x) * 2u;
-  let k11 = (off + i1.y * sz + i1.x) * 2u;
+  let row0 = off + i0.y * sz;
+  let row1 = off + i1.y * sz;
+  let p00 = neuralPbrLatents[row0 + i0.x];
+  let p10 = neuralPbrLatents[row0 + i1.x];
+  let p01 = neuralPbrLatents[row1 + i0.x];
+  let p11 = neuralPbrLatents[row1 + i1.x];
   let a = mix(
-    mix(unpack4x8snorm(neuralPbrLatents[k00]), unpack4x8snorm(neuralPbrLatents[k10]), f.x),
-    mix(unpack4x8snorm(neuralPbrLatents[k01]), unpack4x8snorm(neuralPbrLatents[k11]), f.x),
+    mix(unpack4x8snorm(p00.x), unpack4x8snorm(p10.x), f.x),
+    mix(unpack4x8snorm(p01.x), unpack4x8snorm(p11.x), f.x),
     f.y
   );
   let b = mix(
-    mix(unpack4x8snorm(neuralPbrLatents[k00 + 1u]), unpack4x8snorm(neuralPbrLatents[k10 + 1u]), f.x),
-    mix(unpack4x8snorm(neuralPbrLatents[k01 + 1u]), unpack4x8snorm(neuralPbrLatents[k11 + 1u]), f.x),
+    mix(unpack4x8snorm(p00.y), unpack4x8snorm(p10.y), f.x),
+    mix(unpack4x8snorm(p01.y), unpack4x8snorm(p11.y), f.x),
     f.y
   );
   return NeuralPbrPair(a, b);
 }
 
 fn sampleNeuralPbrBandPair(matId: u32, band: u32, uv: vec2f, lod: f32) -> NeuralPbrPair {
-  if (lod >= 6.0) {
+  // Mip 6 of band 0 and mips 3..5 of band 1 are guaranteed zero (zero-identity invariant).
+  let maxMip = select(6u, 3u, band == 1u);
+  let maxLod = f32(maxMip);
+  if (lod >= maxLod) {
     return NeuralPbrPair(vec4f(0.0), vec4f(0.0));
   }
   let uvWrap = uv - floor(uv);
   let baseWord = min(matId, 11u) * ${NEURAL_PBR_WORDS_PER_MATERIAL}u + band * ${NEURAL_PBR_WORDS_PER_BAND}u;
-  let clod = clamp(lod, 0.0, 6.0);
+  let clod = clamp(lod, 0.0, maxLod);
   let m0 = u32(floor(clod));
   let ft = clod - f32(m0);
-  if (clod >= 2.0 || ft <= 0.12 || ft >= 0.88) {
-    return neuralPbrSampleMipPair(baseWord, uvWrap, min(m0 + select(0u, 1u, ft >= 0.5), 6u));
+  if (ft <= 0.02) {
+    return neuralPbrSampleMipPair(baseWord, uvWrap, m0, maxMip);
   }
-  let p0 = neuralPbrSampleMipPair(baseWord, uvWrap, m0);
-  let p1 = neuralPbrSampleMipPair(baseWord, uvWrap, min(m0 + 1u, 6u));
+  if (ft >= 0.98) {
+    return neuralPbrSampleMipPair(baseWord, uvWrap, m0 + 1u, maxMip);
+  }
+  let p0 = neuralPbrSampleMipPair(baseWord, uvWrap, m0, maxMip);
+  if (m0 + 1u >= maxMip) {
+    let w0 = 1.0 - ft;
+    return NeuralPbrPair(p0.a * w0, p0.b * w0);
+  }
+  let p1 = neuralPbrSampleMipPair(baseWord, uvWrap, m0 + 1u, maxMip);
   return NeuralPbrPair(mix(p0.a, p1.a, ft), mix(p0.b, p1.b, ft));
 }
 
@@ -150,22 +162,25 @@ fn evalNeuralPbr(
   }
   let footM = max(length(dUVdx), length(dUVdy));
   let lod0 = clamp(log2(max(footM * sc.x * 46.0, 1.0)), 0.0, 6.0);
-  if (lod0 >= 5.995) {
+  let mesoFade = 1.0 - smoothstep(3.2, 4.8, lod0);
+  if (mesoFade <= 0.015) {
     return NeuralPbrSample(vec3f(1.0), 0.0, vec2f(0.0), 1.0, 0.0);
   }
-  let lod1 = clamp(log2(max(footM * sc.y * 46.0, 1.0)), 0.0, 6.0);
   let uv0 = surfUV * sc.x + vec2f(sc.w, sc.w * 0.618034);
   let p0 = sampleNeuralPbrBandPair(m, 0u, uv0, lod0);
-  var accA = p0.a;
-  var accB = p0.b;
-  if (lod1 < 3.0 && distFade > 0.25) {
+  var accA = p0.a * mesoFade;
+  var accB = p0.b * mesoFade;
+  let lod1 = clamp(log2(max(footM * sc.y * 46.0, 1.0)), 0.0, 6.0);
+  // Smoothly fade unresolved microdetail before issuing band-1 buffer loads.
+  let microFade = (1.0 - smoothstep(1.2, 2.75, lod1)) * smoothstep(0.16, 0.42, distFade);
+  if (microFade > 0.015) {
     let uv1 = vec2f(
       uv0.x * ${NEURAL_PBR_ROT_COS} - uv0.y * ${NEURAL_PBR_ROT_SIN},
       uv0.x * ${NEURAL_PBR_ROT_SIN} + uv0.y * ${NEURAL_PBR_ROT_COS}
     ) * 5.61803399;
     let p1 = sampleNeuralPbrBandPair(m, 1u, uv1, lod1);
-    accA += p1.a;
-    accB += p1.b;
+    accA += p1.a * microFade;
+    accB += p1.b * microFade;
   }
   if (all(accA == vec4f(0.0)) && all(accB == vec4f(0.0))) {
     return NeuralPbrSample(vec3f(1.0), 0.0, vec2f(0.0), 1.0, 0.0);
@@ -291,7 +306,7 @@ function neuralPbrReplaceRequired(source, pattern, replacement, label) {
  * Injects Shared Neural PBR Material Bank evaluation & anisotropic GGX fiber/grain specular
  * into the vessel shading (js/wgsl/caravel.js vesselShadingWGSL, and CARAVEL), compatible with minified WGSL.
  */
-export function withNeuralPbrVessel(source, { group = 0, latentBinding = 16, weightBinding = 17 } = {}) {
+export function withNeuralPbrVessel(source, { group = 0, latentBinding = 16, weightBinding = 17, variant = 'full' } = {}) {
   const block = createNeuralPbrWGSL({ group, latentBinding, weightBinding });
   let out = neuralPbrReplaceRequired(
     source,
@@ -300,15 +315,55 @@ export function withNeuralPbrVessel(source, { group = 0, latentBinding = 16, wei
     'vessel bindings'
   );
 
-  // Compute metric 3D and sail-UV derivatives in uniform control flow right before Neural PBR evaluation
-  // (instead of holding 22 floats live across 600 lines of vessel material branching).
+  if (variant === 'canvas') {
+    out = neuralPbrReplaceRequired(
+      out,
+      /let\s+v\s*=\s*normalize\(\s*F\.camPos\.xyz\s*-\s*in\.world\s*\)\s*;\s*let\s+l\s*=\s*F\.sunDir\.xyz\s*;/,
+      `let npbrWorldFootM = max(length(dx), length(dy));
+  let npbrSailScale = clamp(hull.size.y * 0.34, 6.0, 14.0);
+  let npbrSailM = in.uv * npbrSailScale;
+  let npbrRawSailDx = dpdx(npbrSailM);
+  let npbrRawSailDy = dpdy(npbrSailM);
+  let npbrRawSailFoot = max(max(length(npbrRawSailDx), length(npbrRawSailDy)), 1e-6);
+  let npbrSailRatio = clamp(npbrWorldFootM / npbrRawSailFoot, 0.18, 2.5);
+  let npbrCamDist = distance(in.world, F.camPos.xyz);
+  var npbrCavityAO = 1.0;
+  if (NPBR.params.x > 0.04 && npbrCamDist < NPBR.params.w * 0.92) {
+    let npbrBasis = neuralPbrTangentBasis(n, rotateHull(vec3f(0.0, 1.0, 0.0)));
+    let npbr = evalNeuralPbr(6u, npbrSailM, npbrRawSailDx * npbrSailRatio, npbrRawSailDy * npbrSailRatio, npbrCamDist, 0.94 * (1.0 - wet.x * 0.25));
+    albedo = clamp(albedo * npbr.albedoMul, vec3f(0.004), vec3f(0.98));
+    rough = clamp(rough + npbr.roughDelta * (1.0 - wet.x * 0.55), 0.06, 0.98);
+    n = applyNeuralPbrNormal(n, npbrBasis, npbr.normalTS * (1.0 - wet.x * 0.35));
+    npbrCavityAO = npbr.cavityAO;
+  }
+  let v=normalize(F.camPos.xyz-in.world); let l=F.sunDir.xyz;`,
+      'vessel canvas material eval'
+    );
+    out = neuralPbrReplaceRequired(
+      out,
+      /let\s+ao\s*=\s*mix\(\s*0?\.65\s*,\s*1(?:\.0?)?\s*,\s*smoothstep\(\s*0?\.72\s*,\s*1\.5\s*,\s*p\.y\s*\)\s*\)\s*;/,
+      'let ao=mix(0.65,1.0,smoothstep(0.72,1.5,p.y))*npbrCavityAO;',
+      'vessel canvas cavity ao'
+    );
+    out = neuralPbrReplaceRequired(
+      out,
+      /let\s+spec\s*=\s*vesselSpecular\(\s*n\s*,\s*v\s*,\s*l\s*,\s*rough\s*,\s*f0\s*\)\s*;/,
+      'let spec=select(vec3f(0.0),vesselSpecular(n,v,l,rough,f0),nl>0.0001);',
+      'vessel canvas specular'
+    );
+    return out;
+  }
+
+  const isSolidOnly = variant === 'solid';
+  // Compute metric 3D (and sail-UV when not solid-only) derivatives in uniform control flow right before Neural PBR
+  // evaluation so those 12-18 floats are never held live across 500 lines of vessel material branching.
   out = neuralPbrReplaceRequired(
     out,
     /let\s+v\s*=\s*normalize\(\s*F\.camPos\.xyz\s*-\s*in\.world\s*\)\s*;\s*let\s+l\s*=\s*F\.sunDir\.xyz\s*;/,
     `let npbrMetres = p * vec3f(hull.size.x / 3.6, max(hull.right.w, 0.5), hull.size.y / 12.0);
   let npbrDxM = dpdx(npbrMetres);
   let npbrDyM = dpdy(npbrMetres);
-  let npbrWorldFootM = max(length(dx), length(dy));
+  ${isSolidOnly ? '' : `let npbrWorldFootM = max(length(dx), length(dy));
   let npbrSailScale = clamp(hull.size.y * 0.34, 6.0, 14.0);
   let npbrSailM = in.uv * npbrSailScale;
   let npbrRawSailDx = dpdx(npbrSailM);
@@ -316,7 +371,7 @@ export function withNeuralPbrVessel(source, { group = 0, latentBinding = 16, wei
   let npbrRawSailFoot = max(max(length(npbrRawSailDx), length(npbrRawSailDy)), 1e-6);
   let npbrSailRatio = clamp(npbrWorldFootM / npbrRawSailFoot, 0.18, 2.5);
   let npbrSailDx = npbrRawSailDx * npbrSailRatio;
-  let npbrSailDy = npbrRawSailDy * npbrSailRatio;
+  let npbrSailDy = npbrRawSailDy * npbrSailRatio;`}
   let npbrCamDist = distance(in.world, F.camPos.xyz);
   var npbrCavityAO = 1.0;
   var npbrAniso = 0.0;
@@ -340,14 +395,14 @@ export function withNeuralPbrVessel(source, { group = 0, latentBinding = 16, wei
       npbrUV = vec2f(npbrMetres.z + npbrMetres.x * 0.5, npbrMetres.y + npbrMetres.x * 0.5);
       npbrDuDx = vec2f(npbrDxM.z + npbrDxM.x * 0.5, npbrDxM.y + npbrDxM.x * 0.5);
       npbrDuDy = vec2f(npbrDyM.z + npbrDyM.x * 0.5, npbrDyM.y + npbrDyM.x * 0.5);
-    } else if (in.material == 9u || in.material == 13u) {
+    }${isSolidOnly ? '' : ` else if (in.material == 9u || in.material == 13u) {
       npbrMatId = 6u;
       npbrMask = 0.94;
       npbrUV = npbrSailM;
       npbrDuDx = npbrSailDx;
       npbrDuDy = npbrSailDy;
       npbrHintT = rotateHull(vec3f(0.0, 1.0, 0.0));
-    } else if (in.material == 2u || in.material == 12u || in.material == 19u) {
+    }`} else if (in.material == 2u || in.material == 12u || in.material == 19u) {
       npbrMatId = 7u;
       npbrMask = 0.92;
       let ropeVertical = abs(in.normalLocal.y) < 0.55;
@@ -423,7 +478,7 @@ export function withNeuralPbrVessel(source, { group = 0, latentBinding = 16, wei
   out = neuralPbrReplaceRequired(
     out,
     /let\s+spec\s*=\s*vesselSpecular\(\s*n\s*,\s*v\s*,\s*l\s*,\s*rough\s*,\s*f0\s*\)\s*;/,
-    'var spec:vec3f;if(abs(npbrAniso)>0.001){spec=neuralPbrAnisoSpecular(n,mat2x3f(npbrT,cross(n,npbrT)),v,l,rough,npbrAniso,f0);}else{spec=vesselSpecular(n,v,l,rough,f0);}',
+    'var spec=vec3f(0.0);if(nl>0.0001){if(abs(npbrAniso)>0.02&&rough<0.86){spec=neuralPbrAnisoSpecular(n,mat2x3f(npbrT,cross(n,npbrT)),v,l,rough,npbrAniso,f0);}else{spec=vesselSpecular(n,v,l,rough,f0);}}',
     'vessel anisotropic specular'
   );
 

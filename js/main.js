@@ -6,6 +6,7 @@ import {requestWebGPUAdapter,requestWebGPUDevice,describeMissingWebGPUAdapter} f
 import {withSceneHullProfile} from './wgsl/hull.js';
 import {pruneWGSLFunctions} from './wgsl-prune.js';
 import {createGPUProgramCache} from './gpu-program-cache.js';
+import {createOceanCDLOD,oceanCDLODBaseRange} from './ocean-cdlod.js';
 import {HULL_CONTACT_QUERY} from './wgsl/hull-contact.js';
 import {PART_ASSEMBLY_POSE_UPDATE} from './wgsl/part-assembly.js';
 import {SHIP_FRACTURE_POSE_UPDATE} from './wgsl/ship-fracture.js';
@@ -58,7 +59,7 @@ import { createDolphins } from './dolphins.js';
 import { createDolphinControls } from './dolphin-ui.js';
 import { createDeferredMarineLife } from './marine-loader.js';
 import { createMarineControls } from './marine-ui.js';
-import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WEATHER_TYPES, climateAirTempC, climateDayTempC, precipitationAt, createSnowpack, stepSnowpack, settleSnowpack, serializeSnowpack, restoreSnowpack } from './weather-state.js';
+import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WARM_FRONT_WEATHER, SQUALL_FRONT_WEATHER, RAINBOW_SUNSET_WEATHER, WEATHER_TYPES, climateAirTempC, climateDayTempC, precipitationAt, createSnowpack, stepSnowpack, settleSnowpack, serializeSnowpack, restoreSnowpack } from './weather-state.js';
 import { CREW_FACE_SPEAKER_MATE_ID, setCrewContinuumAir, setCrewFaceState } from './crew-continuum-draw.js';
 import { createWeatherRenderer, requestWeatherPipelines } from './weather.js';
 import { writeLateenUniform, yardTransferAvailable } from './lateen.js';
@@ -146,7 +147,7 @@ import { createProps } from './props.js';
 import { HELM_EYE_Z, HELM_EYE_HEIGHT, HULL_UNIFORM_BYTES, HULL_VERTICAL_SCALE, DEFAULT_BOAT_LENGTH, DEFAULT_BOAT_BEAM } from './hull.js';
 import { SAIL_KEYS, sailingState, pointOfSail } from './sailing.js';
 import { WATER_FILTER } from './wgsl/caravel.js';
-import { WATER_FILTER_HIZ_MIP0, WATER_FILTER_HIZ_MIP } from './wgsl/ssr.js';
+import { createWaterFilterHiZMip0WGSL, WATER_FILTER_HIZ_MIP0, WATER_FILTER_HIZ_MIP } from './wgsl/ssr.js';
 import { createHullFlood, requestHullFloodPipelines, HULL_DAMAGE_UNIFORM_BYTES } from './hull-flood.js';
 import { hullHoleDepth } from './hull-holes.js';
 import { loseHandInGale } from './crew-overboard.js';
@@ -301,6 +302,16 @@ export const P = {
   cloudDepth: 2.2,    // km
   cloudDensity: 1.0,
   cloudAnvil: 0.15,
+  cirrus: 0.26,
+  altocumulus: 0.14,
+  frontKind: 0,      // 0=none/mesoscale, 1=warm front, 2=cold squall, 3=post-frontal clearing / rainbow
+  frontStrength: 0,
+  frontAzim: NaN,    // deg compass bearing into front/storm wall (NaN = auto from wind / antisolar)
+  frontDist: NaN,    // km ahead of camera (NaN = auto)
+  stormDist: 0,      // km to primary cumulonimbus supercell (0 = auto)
+  stormAzim: NaN,    // deg compass bearing to storm cell (NaN = frontAzim)
+  rainbowGain: 1.0,
+  sunsetGlowGain: 1.0,
   cloudQuality: 0.5, // ray resolution fraction, capped at 1280 x 720
   rain: 0,           // precipitation amount; type selected independently
   precipitation: 0,  // rain, snow, sleet, hail
@@ -569,7 +580,7 @@ async function main() {
     return oakTex;
   });
   oakTexPromise.catch(() => {});
-  const waterFilterMip0PipePromise = computePipe(WATER_FILTER_HIZ_MIP0, 'water reflections Hi-Z mip0');
+  const waterFilterMip0PipePromise = computePipe(MSAA === 4 ? WATER_FILTER_HIZ_MIP0 : createWaterFilterHiZMip0WGSL({ samples: MSAA }), 'water reflections Hi-Z mip0');
   const waterFilterPipePromise = computePipe(WATER_FILTER_HIZ_MIP, 'water reflections Hi-Z mip');
   const surfaceWavesPromise = createSurfaceWaves({ device, computePipe, size: isMobile ? 256 : 512 });
   const shallowWaterPromise = surfaceWavesPromise.then(sw => createShallowWater({
@@ -978,7 +989,7 @@ async function main() {
   window.oceanStartup?.stage('weather-wildlife','Preparing weather, scenery and wildlife…');
   const weather=createWeatherState(),cloudFieldSettings={};
   // The sky settings an address or the weather controls may set; any of them set by hand stops the sky following the world.
-  const WORLD_SKY_KEYS=['clouds','rain','thunder','haze','cloudBase','cloudDepth','cloudDensity','cloudAnvil','precipitation','weather'];
+  const WORLD_SKY_KEYS=['clouds','rain','thunder','haze','cloudBase','cloudDepth','cloudDensity','cloudAnvil','cirrus','altocumulus','frontKind','frontStrength','front','preset','precipitation','weather'];
   const WORLD_SKY_BOARD_REACH_M=12000,WORLD_SKY_LOADING_S=25,WORLD_SKY_FRONT_S=8;
   let skyByHand=WORLD_SKY_KEYS.some(k=>qs.has(k)),worldSkyHeld=false;
   const skyByHandWatchers=[],setSkyByHand=v=>{if(skyByHand===v)return;skyByHand=v;for(const f of skyByHandWatchers)f();};
@@ -1298,8 +1309,11 @@ async function main() {
   }
   const idxBuf = mkBuf(idx.byteLength, GU.INDEX | GU.COPY_DST, 'grid idx');
   device.queue.writeBuffer(idxBuf, 0, idx);
-  const instData = new Float32Array(MAX_NODES * 4);
-  const instBuf = mkBuf(instData.byteLength, GU.VERTEX | GU.COPY_DST, 'instances');
+  const oceanCDLOD = createOceanCDLOD({ device, maxNodes: MAX_NODES, lods: LODS, leaf: LEAF, grid: GRID, maxDist: MAX_DIST });
+  const instBuf = oceanCDLOD.instanceBuffer;
+  const oceanIndirectBuf = oceanCDLOD.indirectBuffer;
+  const oceanNodesReported = () => Math.round((continuumCensus?.latest?.breakdown?.ocean?.colorSubmitted ?? 0) / (GRID * GRID * 2));
+  let liveOceanBaseRange = R0;
 
   // --------------------------------------------------------------------------------------
   // Screen-size dependent targets
@@ -1446,7 +1460,7 @@ async function main() {
     oceanBridge.waterCopyView = waterCopyFullView;
     oceanBridge.hiZUniform = continuumHiZUniform(device);
     terrain?.setSSRResources?.(waterCopyFullView, oceanBridge.hiZUniform);
-    waterMipGroups = [bg(waterFilterMip0Pipe,[hdrTex.createView(),continuumHiZView(device),lvl(waterCopy,0,'2d')],'water reflection Hi-Z mip0')];
+    waterMipGroups = [bg(waterFilterMip0Pipe,[hdrTex.createView(),depthMS.createView(),lvl(waterCopy,0,'2d')],'water reflection Hi-Z mip0')];
     for (let m=1;m<waterMips;m++) waterMipGroups.push(bg(waterFilterPipe,
       [lvl(waterCopy,m-1,'2d'),lvl(waterCopy,m,'2d')], 'water reflection mip'));
     for(const v of vessels){
@@ -2760,99 +2774,9 @@ async function main() {
   }
 
   // --------------------------------------------------------------------------------------
-  // CDLOD node selection (CPU, allocation free)
+  // CDLOD ocean patch selection runs on GPU compute (js/ocean-cdlod.js) using projected
+  // screen-space error coupled to the shared continuum pixel-error scalar.
   // --------------------------------------------------------------------------------------
-  const ranges = new Float64Array(LODS);
-  for (let l = 0; l < LODS; l++) ranges[l] = R0 * Math.pow(2, l);
-  const planes = new Float64Array(16);
-  let HB = 12.0;  // conservative bounds follow the selected sea state
-  let XB = 8.0;
-  let nodeCount = 0, ccx = 0, ccy = 0, ccz = 0;
-
-  function sphereHit(x0, z0, size, r) {
-    const dx = Math.max(x0 - ccx, 0, ccx - (x0 + size));
-    const dz = Math.max(z0 - ccz, 0, ccz - (z0 + size));
-    const ty = liveTide?.heightM ?? 0;
-    const dy = Math.max(ty - HB - ccy, 0, ccy - (ty + HB));
-    return dx * dx + dy * dy + dz * dz <= r * r;
-  }
-  function inFrustum(x0, z0, size) {
-    const minx = x0 - XB - ccx, maxx = x0 + size + XB - ccx;
-    const minz = z0 - XB - ccz, maxz = z0 + size + XB - ccz;
-    const ty = liveTide?.heightM ?? 0;
-    const miny = ty - HB - ccy, maxy = ty + HB - ccy;
-    for (let p = 0; p < 16; p += 4) {
-      const a = planes[p], b = planes[p + 1], c = planes[p + 2], d = planes[p + 3];
-      const px = a > 0 ? maxx : minx, py = b > 0 ? maxy : miny, pz = c > 0 ? maxz : minz;
-      if (a * px + b * py + c * pz + d < 0) return false;
-    }
-    return true;
-  }
-  let maxOceanNodes = MAX_NODES;
-  let minOceanLod = 0;
-  function addNode(x0, z0, size, lod) {
-    if (nodeCount >= MAX_NODES) return;
-    const o = nodeCount * 4;
-    instData[o] = x0; instData[o + 1] = z0; instData[o + 2] = size; instData[o + 3] = lod;
-    nodeCount++;
-  }
-  function selectNode(x0, z0, size, lod) {
-    if (!sphereHit(x0, z0, size, ranges[lod])) return false;
-    if (!sphereHit(x0, z0, size, MAX_DIST) || !inFrustum(x0, z0, size)) return true;
-    if (lod <= minOceanLod || nodeCount + 64 > maxOceanNodes || !sphereHit(x0, z0, size, ranges[lod - 1])) { addNode(x0, z0, size, lod); return true; }
-    const h = size * 0.5;
-    const firstX = ccx >= x0 + h ? 1 : 0, firstZ = ccz >= z0 + h ? 2 : 0;
-    for (let k = 0; k < 4; k++) {
-      const i = k === 0 ? (firstX | firstZ) : k === 3 ? ((firstX ^ 1) | (firstZ ^ 2)) : k === 1 ? ((firstX ^ 1) | firstZ) : (firstX | (firstZ ^ 2));
-      const nx = x0 + (i & 1) * h, nz = z0 + (i >> 1) * h;
-      if (!selectNode(nx, nz, h, lod - 1)) {
-        if (sphereHit(nx, nz, h, MAX_DIST) && inFrustum(nx, nz, h)) addNode(nx, nz, h, lod - 1);
-      }
-    }
-    return true;
-  }
-  const oceanRoots = [];
-  function selectAll() {
-    maxOceanNodes = polygons.maxNodes(MAX_NODES);
-    minOceanLod = polygons.scale < 0.2 ? 2 : polygons.scale < 0.45 ? 1 : 0;
-    const r0 = Math.max(4, R0 * polygons.oceanRangeScale);
-    for (let l = 0; l < LODS; l++) ranges[l] = r0 * Math.pow(2, l);
-    HB = 4 + 2 * P.swellHs + 0.025 * P.windSpeed * P.windSpeed;
-    XB = Math.max(4, HB * P.choppy * 0.65);
-    nodeCount = 0;
-    ccx = cam.x; ccy = cam.y; ccz = cam.z;
-    // side planes from the camera-relative view-projection (rows 3±0, 3±1)
-    const m = viewProj;
-    for (let i = 0; i < 4; i++) {
-      const r = i >> 1, s = (i & 1) ? -1 : 1;
-      planes[i * 4] = m[3] + s * m[r];
-      planes[i * 4 + 1] = m[7] + s * m[4 + r];
-      planes[i * 4 + 2] = m[11] + s * m[8 + r];
-      planes[i * 4 + 3] = m[15] + s * m[12 + r];
-    }
-    const top = LODS - 1;
-    const ts = LEAF * Math.pow(2, top);
-    const x0 = Math.floor((ccx - MAX_DIST) / ts), x1 = Math.floor((ccx + MAX_DIST) / ts);
-    const z0 = Math.floor((ccz - MAX_DIST) / ts), z1 = Math.floor((ccz + MAX_DIST) / ts);
-    let rootCount = 0;
-    for (let zi = z0; zi <= z1; zi++) {
-      for (let xi = x0; xi <= x1; xi++) {
-        const rx = xi * ts, rz = zi * ts, dx = rx + ts * 0.5 - ccx, dz = rz + ts * 0.5 - ccz;
-        const d2 = dx * dx + dz * dz;
-        let slot = oceanRoots[rootCount];
-        if (!slot) { slot = { rx: 0, rz: 0, d2: 0 }; oceanRoots[rootCount] = slot; }
-        slot.rx = rx; slot.rz = rz; slot.d2 = d2;
-        rootCount++;
-      }
-    }
-    for (let i = 1; i < rootCount; i++) {
-      const cur = oceanRoots[i], d2 = cur.d2;
-      let j = i - 1;
-      while (j >= 0 && oceanRoots[j].d2 > d2) { oceanRoots[j + 1] = oceanRoots[j]; j--; }
-      oceanRoots[j + 1] = cur;
-    }
-    for (let i = 0; i < rootCount; i++) selectNode(oceanRoots[i].rx, oceanRoots[i].rz, ts, top);
-  }
 
   // --------------------------------------------------------------------------------------
   // Per-frame uniforms
@@ -2967,7 +2891,8 @@ async function main() {
     f[56] = Math.cos(P.windDir * D2R); f[57] = Math.sin(P.windDir * D2R); f[58] = P.windSpeed; f[59] = P.swellDir * D2R + 2 * Math.PI;
     f[60] = boat.heading * D2R;
     f[63] = boat.showProw && qs.get('boatReflections') !== '0' ? 1 : 0;
-    f[64] = Math.max(4, R0 * polygons.oceanRangeScale); f[65] = GRID; f[66] = FOAM_LEVEL_SIZE[0]; f[67] = FOAM_LEVEL_SIZE[1];
+    liveOceanBaseRange = oceanCDLODBaseRange({ baseRange: R0, screenHeight: H, fovY: cam.fovY, pixelError: continuumPixelError() });
+    f[64] = liveOceanBaseRange; f[65] = GRID; f[66] = FOAM_LEVEL_SIZE[0]; f[67] = FOAM_LEVEL_SIZE[1];
     const exposure = P.exposure*(astronomy.mode==='astronomy'?astronomy.state.exposureScale:1);
     f[68] = Number.isFinite(exposure) && exposure > 0 ? exposure : 1.0; f[69] = P.bloom; f[70] = frameIndex; f[71] = DBG;
     f[72] = P.haze; f[73] = Math.max(cam.y, 10) * 0.001;
@@ -5415,7 +5340,24 @@ async function main() {
   const boatStatus = document.createElement('p'); boatStatus.setAttribute('aria-live', 'off'); boatBody.append(boatStatus);
   note = document.createElement('p'); boatBody.append(note);showPropulsionControls();
   if(LAND_STAGE)Object.assign(P,LANDFALL_WEATHER[LAND_WEATHER],coastalSeaForRegion(terrain?.region,LAND_STAGE));
+  const presetParam=(qs.get('preset')||'').toLowerCase();
+  if(presetParam==='thunderstorm'||presetParam==='storm')Object.assign(P,STORM_WEATHER);
+  else if(presetParam==='warm-front'||presetParam==='warm')Object.assign(P,WARM_FRONT_WEATHER);
+  else if(presetParam==='squall'||presetParam==='cold-front'||presetParam==='squall-line')Object.assign(P,SQUALL_FRONT_WEATHER);
+  else if(presetParam==='rainbow-sunset'||presetParam==='rainbow'){
+    Object.assign(P,RAINBOW_SUNSET_WEATHER);
+    if(!qs.has('sunElev'))P.sunElev=1.8;
+  }
+  const frontParam=(qs.get('front')||'').toLowerCase();
+  if(frontParam==='warm')P.frontKind=1;
+  else if(frontParam==='cold'||frontParam==='squall')P.frontKind=2;
+  else if(frontParam==='clearing'||frontParam==='rainbow')P.frontKind=3;
+  else if(frontParam==='none')P.frontKind=0;
   for (const k of Object.keys(P)) if (qs.has(k) && Number.isFinite(Number(qs.get(k)))) P[k] = Number(qs.get(k));
+  if(qs.has('rainbow')&&Number.isFinite(Number(qs.get('rainbow'))))P.rainbowGain=Math.max(0,Math.min(2,Number(qs.get('rainbow'))));
+  if(qs.has('clouds')&&Number(qs.get('clouds'))===0&&!qs.has('cirrus')&&!qs.has('altocumulus')&&!qs.has('front')&&!qs.has('frontKind')&&!presetParam){
+    P.cirrus=0;P.altocumulus=0;P.frontKind=0;P.frontStrength=0;P.stormDist=0;
+  }
   if (qs.has('neural') && Number.isFinite(Number(qs.get('neural')))) P.neuralLight = Math.max(0, Math.min(1.5, Number(qs.get('neural'))));
   if (qs.has('neuralPbr') && Number.isFinite(Number(qs.get('neuralPbr')))) P.neuralPbr = Math.max(0, Math.min(1.5, Number(qs.get('neuralPbr'))));
   if (P.neuralPbr > 0.001) neuralPbrSavedStrength = P.neuralPbr;
@@ -5779,9 +5721,22 @@ async function main() {
   const roughButton = document.createElement('button'); roughButton.textContent = 'Hella rough';
   roughButton.title = '28 m/s wind, 8 m swell, and crossing waves';
   const stormButton=document.createElement('button');stormButton.textContent='Thunderstorm';
+  const warmFrontButton=document.createElement('button');warmFrontButton.textContent='Warm front';
+  warmFrontButton.title='High mare\'s-tail cirrus, 22° ice halo, mackerel altocumulus, and an approaching rain front';
+  const squallButton=document.createElement('button');squallButton.textContent='Squall line';
+  squallButton.title='Clear sky ahead of a cold-front squall wall with towering 12.5 km cumulonimbus, rain shafts, and lightning';
+  const rainbowButton=document.createElement('button');rainbowButton.textContent='Rainbow sunset';
+  rainbowButton.title='Post-frontal clearing at low sun: glowing crimson-magenta cirrus & altocumulus plus a sunset rainbow against receding rain';
   const dryButton=document.createElement('button');dryButton.textContent='Stop precipitation & lightning';
-  const applyWeather=settings=>{Object.assign(P,settings);setSkyByHand(true);typeSelect.value=String(P.precipitation);for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}envFull=true;};
+  const applyWeather=settings=>{Object.assign(P,settings);setSkyByHand(true);typeSelect.value=String(P.precipitation);for(const [key,{input,output}] of seaSliders){if(Number.isFinite(P[key])){input.value=P[key];output.textContent=String(P[key]);}}envFull=true;};
   stormButton.onclick=()=>applyWeather(STORM_WEATHER);
+  warmFrontButton.onclick=()=>applyWeather(WARM_FRONT_WEATHER);
+  squallButton.onclick=()=>applyWeather(SQUALL_FRONT_WEATHER);
+  rainbowButton.onclick=()=>{
+    if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});
+    applyWeather({...RAINBOW_SUNSET_WEATHER,sunElev:1.8,frontAzim:NaN,stormAzim:NaN});
+    for(const k of ['sunElev','sunAzim']){const m=landfallMirrorSliders[k];if(m&&P[k]!==undefined){m.input.value=String(P[k]);m.output.textContent=String(P[k]);}}
+  };
   dryButton.onclick=()=>applyWeather({
     rain:0,thunder:0,
     clouds:Math.min(P.clouds,0.35),
@@ -5789,6 +5744,7 @@ async function main() {
     cloudDepth:Math.min(P.cloudDepth,2.2),
     cloudDensity:Math.min(P.cloudDensity,1.0),
     cloudAnvil:Math.min(P.cloudAnvil,0.15),
+    cirrus:0.24,altocumulus:0.12,frontKind:0,frontStrength:0,stormDist:0,
     haze:Math.min(P.haze,1.4),
   });
   // The career's own weather back, once the controls or the address have set the sky: it comes on as a front would.
@@ -5804,7 +5760,7 @@ async function main() {
     setSkyByHand(false);syncWorldWeatherButton();
   };
   skyByHandWatchers.push(syncWorldWeatherButton);syncWorldWeatherButton();
-  seaBody.append(stormButton,dryButton,worldWeatherButton);
+  seaBody.append(stormButton,warmFrontButton,squallButton,rainbowButton,dryButton,worldWeatherButton);
   roughButton.onclick = () => {
     Object.assign(P, ROUGH_SEAS);
     for (const [key, { input, output }] of seaSliders) { input.value = P[key]; output.textContent = String(P[key]); }
@@ -5832,6 +5788,9 @@ async function main() {
     ['sunAzim', 'Sun azimuth (deg)', 0, 360, 0.5, ''],
     ['haze', 'Haze', 0.5, 15, 0.1, ''],
     ['clouds', 'Cloud coverage', 0, 1, 0.01, ''],
+    ['cirrus', 'High cirrus & halo', 0, 1, 0.01, ''],
+    ['altocumulus', 'Mid altocumulus', 0, 1, 0.01, ''],
+    ['frontStrength', 'Weather front strength', 0, 1, 0.01, ''],
     ['cloudBase', 'Cloud base (km)', 0.3, 5, 0.1, ''],
     ['cloudDepth', 'Cloud depth (km)', 0.5, 5, 0.1, ''],
     ['cloudDensity', 'Cloud density', 0.1, 3, 0.05, ''],
@@ -6143,6 +6102,12 @@ async function main() {
     // the calendar runs at the voyage's rate, and the market's time-lapse on top of it in port
     const tau=nowS<worldSkyFrontUntil?WORLD_SKY_FRONT_S:weatherEaseSeconds((voyageCtl?.voyage?.rate??1)+Math.max(0,econTimeScale-1));
     easeSky(P,world.sky,laying?1:1-Math.exp(-dt/tau));
+    if(Number.isFinite(world.sky.frontKind)){
+      P.frontKind=world.sky.frontKind;
+      P.frontAzim=Number.isFinite(world.sky.frontBearing)?world.sky.frontBearing:NaN;
+      P.frontDist=Number.isFinite(world.sky.frontDistanceKm)?world.sky.frontDistanceKm:NaN;
+      P.stormDist=world.sky.frontKind>=2?Math.max(9,(world.sky.frontDistanceKm??12)+4):0;
+    }
     const type=world.sky.precipitation??(Number.isFinite(snowCover.airC)?precipitationAt(snowCover.airC):P.precipitation??0); // the ocean's weather names no kind: the air's
     P.precipitation=type;
     if(laying)weather.settle(Math.min(1,Math.max(0,P.rain))*PRECIPITATION_WATER[type]);
@@ -8698,25 +8663,23 @@ async function main() {
         });
       };
       const drawOceanDepth=rp=>{
-        if(nodeCount&&OCEAN_DEPTH){
+        if(OCEAN_DEPTH){
           const ocean=terrain?coastalOcean:openOcean;
           if(!ocean)return;
           rp.setVertexBuffer(0,instBuf);rp.setIndexBuffer(idxBuf,'uint16');
           rp.setPipeline(ocean.depthPipe);rp.setBindGroup(0,ocean.depthGroups[wakeIndex()]);
           if(coastalDepthGroup){rp.setBindGroup(1,opticsEmptyGroup);rp.setBindGroup(2,coastalDepthGroup);}
-          rp.drawIndexed(GRID*GRID*6,nodeCount);
+          rp.drawIndexedIndirect(oceanIndirectBuf,0);
         }
       };
       const drawOceanShade=rp=>{
-        if(nodeCount){
-          const ocean=terrain?coastalOcean:openOcean;
-          if(!ocean)return;
-          rp.setVertexBuffer(0,instBuf);rp.setIndexBuffer(idxBuf,'uint16');
-          rp.setPipeline(ocean.pipe);rp.setBindGroup(0,ocean.groups[foamCur][wakeIndex()]);
-          rp.setBindGroup(1,ocean.shadows);rp.setBindGroup(2,coastalGroup??opticsEmptyGroup);
-          rp.setBindGroup(3,ocean.optics??=oceanOpticsGroup(ocean));
-          rp.drawIndexed(GRID*GRID*6,nodeCount);
-        }
+        const ocean=terrain?coastalOcean:openOcean;
+        if(!ocean)return;
+        rp.setVertexBuffer(0,instBuf);rp.setIndexBuffer(idxBuf,'uint16');
+        rp.setPipeline(ocean.pipe);rp.setBindGroup(0,ocean.groups[foamCur][wakeIndex()]);
+        rp.setBindGroup(1,ocean.shadows);rp.setBindGroup(2,coastalGroup??opticsEmptyGroup);
+        rp.setBindGroup(3,ocean.optics??=oceanOpticsGroup(ocean));
+        rp.drawIndexedIndirect(oceanIndirectBuf,0);
       };
       const drawOceanAndSky=rp=>{
         drawOceanDepth(rp);
@@ -8772,7 +8735,7 @@ async function main() {
         cpuFrameWorkMs:frameWorkMs,cpuStages:frameStages.snapshot(),
         resolution:{mode:resolution.mode,scale:resolution.scale,fps:resolution.fps,trying:resolution.trying},
         polygons:{mode:polygons.mode,scale:polygons.scale,budgetScale:polygons.budgetScale,grantedScale:polygons.grantedScale,aimPixelError:polygons.pixelError,livePixelError:continuumPixelError(),fps:polygons.fps,trying:polygons.trying},
-        ocean:{nodes:nodeCount,grid:GRID,depthPrepass:OCEAN_DEPTH,surfaceTris:nodeCount*GRID*GRID*2,submittedTris:nodeCount*GRID*GRID*2*(OCEAN_DEPTH?2:1)},
+        ocean:{nodes:oceanNodesReported(),grid:GRID,depthPrepass:OCEAN_DEPTH,baseRange:liveOceanBaseRange,gpuIndirect:true,surfaceTris:oceanNodesReported()*GRID*GRID*2,submittedTris:oceanNodesReported()*GRID*GRID*2*(OCEAN_DEPTH?2:1)},
         profiles:continuumProfilesSnapshot(),
         census:continuumCensus?.latest??null,
         gpuProfiler:profiler.snapshot(),
@@ -8820,7 +8783,8 @@ async function main() {
   const censusShipsEntry={name:'ships',draws:censusShips};
   const censusDolphinsEntry={name:'dolphins',draws:null};
   const censusMarineEntry={name:'marine life',draws:null};
-  const censusAux={oceanSubmittedTris:0,oceanSurfaceTris:0,oceanNodes:0};
+  const censusAux={frameId:0,gpuMs:0,oceanSubmittedTris:0,oceanSurfaceTris:0,oceanNodes:0,direct:[]};
+  const censusHistory=[];
   const pushCensusPeopleDraws=(list)=>{
     if(!list)return;
     for(let i=0;i<list.length;i++){
@@ -8857,7 +8821,14 @@ async function main() {
     // Each new count of the scene's submitted triangles holds it to the one budget through the same scalar, judged
     // at the error the count was taken at; the scalar glides to wherever the governors aim it.
     const census=continuumCensus?.latest;
-    if(census&&census!==censusSeen){censusSeen=census;if(polygons.observeTriangles(census.budgeted,census.budget,census.pixels))aimContinuumPixelError(polygons.pixelError);}
+    if(census&&census!==censusSeen){
+      censusSeen=census;
+      window.__WATERWORLD_CENSUS__=census;
+      censusHistory.push(census);
+      if(censusHistory.length>12)censusHistory.shift();
+      window.__WATERWORLD_CENSUS_HISTORY__=censusHistory;
+      if(polygons.observeTriangles(census.budgeted,census.budget,census.pixels))aimContinuumPixelError(polygons.pixelError);
+    }
     stepContinuumPixelError(elapsed);
     resize();
     let camDt = Math.min(0.1, elapsed);
@@ -8866,11 +8837,11 @@ async function main() {
     if (fpsT > 0.5) {
       const fps = fpsN / fpsT;
       hudFps.textContent = `${fps.toFixed(0)} fps  ${(1000 / fps).toFixed(2)} ms` +
-        (profiler.detailed ? `  |  GPU window ${profiler.totalMs.toFixed(2)} ms` : '') + `  |  ${nodeCount} nodes  ${W}x${H}`;
-      const oceanSceneTris=nodeCount*GRID*GRID*2*(OCEAN_DEPTH?2:1);
+        (profiler.detailed ? `  |  GPU window ${profiler.totalMs.toFixed(2)} ms` : '') + `  |  ${oceanNodesReported()} nodes  ${W}x${H}`;
       const cen=continuumCensus?.latest;
       const cenLines=cen?(()=>{
         const bd=cen.breakdown??{};
+        const p=cen.passes??{visibility:0,color:0,shadow:0,capture:0};
         const rows=Object.entries(cen.families).filter(([k,n])=>n>0||(bd[k]?.submitted>0)||(bd[k]?.shadowSubmitted>0))
           .sort((a,b)=>(bd[b[0]]?.submitted??b[1])-(bd[a[0]]?.submitted??a[1]))
           .map(([name,dem])=>{
@@ -8880,12 +8851,14 @@ async function main() {
             const cl=b.clamped?.length?` [CLAMP:${b.clamped.join(',')}]`:'';
             return `${name} ${fmtTris(dem)}/${fmtTris(b.submitted)}${sh}${cl}`;
           });
-        return `\nTriangles (demand): ${(cen.total/1e6).toFixed(2)}M of ${(cen.budget/1e6).toFixed(1)}M`
-          +`\nGPU tris: scene ${((cen.submittedTotal+oceanSceneTris)/1e6).toFixed(2)}M (cont ${(cen.submittedTotal/1e6).toFixed(2)}M + sea ${(oceanSceneTris/1e6).toFixed(2)}M) · shdw ${(cen.shadowTotal/1e6).toFixed(2)}M`
+        const fTag=cen.frameId!=null?` [frame #${cen.frameId}]`:'';
+        const gpuTag=Number.isFinite(cen.gpuMs)&&cen.gpuMs>0?` · GPU ${cen.gpuMs.toFixed(1)} ms`:'';
+        return `\nTriangles (demand${fTag}): ${(cen.demandTotal/1e6).toFixed(2)}M view + ${(cen.shadowDemandTotal/1e6).toFixed(2)}M shdw = ${(cen.budgeted/1e6).toFixed(2)}M of ${(cen.budget/1e6).toFixed(1)}M${gpuTag}`
+          +`\nGPU submitted: ${(cen.submittedTotal/1e6).toFixed(2)}M (vis ${(p.visibility/1e6).toFixed(2)}M · col ${(p.color/1e6).toFixed(2)}M · shdw ${(p.shadow/1e6).toFixed(2)}M · cap ${(p.capture/1e6).toFixed(2)}M) · fixed ${(cen.fixedTotal/1e6).toFixed(2)}M`
           +(cen.clampedFamilies?.length?`\nList clamp: ${cen.clampedFamilies.join(' · ')}`:'')
           +(rows.length?`\nBy family (dem/sub): `+rows.join(' · '):'');
       })():'';
-      profileSummary=`${fps.toFixed(1)} fps · ${(1000/fps).toFixed(1)} ms/frame\n${W} × ${H} pixels · DPR ${window.devicePixelRatio||1}\nResolution: ${resolution.mode} · ${Math.round(resolution.scale*100)}%${resolution.mode==='auto'?' · target '+resolution.targetFPS+' FPS':''}\nPolygons: ${polygons.mode} · ${Math.round(polygons.grantedScale*100)}% (time ${Math.round(polygons.scale*100)}% · tris ${Math.round(polygons.budgetScale*100)}%) · aim ${polygons.pixelError.toFixed(1)} px · live ${continuumPixelError().toFixed(1)} px${cenLines}\nMain thread: ${frameStages.text()}\nCPU frame work: ${frameWorkMs.toFixed(2)} ms\nOcean nodes: ${nodeCount} · Active vessels: ${1+(followerEnabled?vessels.length-1:0)}\nOcean visibility: ${OCEAN_DEPTH?'depth first':'inline'}`;
+      profileSummary=`${fps.toFixed(1)} fps · ${(1000/fps).toFixed(1)} ms/frame\n${W} × ${H} pixels · DPR ${window.devicePixelRatio||1}\nResolution: ${resolution.mode} · ${Math.round(resolution.scale*100)}%${resolution.mode==='auto'?' · target '+resolution.targetFPS+' FPS':''}\nPolygons: ${polygons.mode} · ${Math.round(polygons.grantedScale*100)}% (time ${Math.round(polygons.scale*100)}% · tris ${Math.round(polygons.budgetScale*100)}%) · aim ${polygons.pixelError.toFixed(1)} px · live ${continuumPixelError().toFixed(1)} px${cenLines}\nMain thread: ${frameStages.text()}\nCPU frame work: ${frameWorkMs.toFixed(2)} ms\nOcean nodes (GPU): ${oceanNodesReported()} · Active vessels: ${1+(followerEnabled?vessels.length-1:0)}\nOcean visibility: ${OCEAN_DEPTH?'depth first':'inline'}`;
       if(!performancePanel.hidden){performanceSummary.textContent=profileSummary;profilePanel.textContent=profiler.text();}
       updateResolutionStatus();
       updatePolygonStatus();
@@ -8979,7 +8952,7 @@ async function main() {
     if(voyageCtl?.active&&!voyageCtl.voyage?.passive&&(frameIndex&7)===0)syncAstronomySliders(true);
     followSnow();
     followWorldSky(dt,now/1000);
-    weather.step(dt,P,cam,frameF[33],Math.max(1,(voyageCtl?.voyage?.rate??1)+Math.max(0,econTimeScale-1)));
+    weather.step(dt,P,cam,frameF[33],Math.max(1,(voyageCtl?.voyage?.rate??1)+Math.max(0,econTimeScale-1)),clouds.activeStormCell);
     frameStages.mark('Sailing and voyage');
     writeFrame(simTime);
     if(weatherRenderer)weatherRenderer.update(weather,P,dt);
@@ -8994,7 +8967,20 @@ async function main() {
       townShare:townsfolk?.share,
       rowingEvents:flushedRowingEvents,
     });
-    if (clouds.update(frameF,cloudFieldSky(P,cloudFieldSettings),dt)) envFull = true;
+    cloudFieldSky(P,cloudFieldSettings);
+    cloudFieldSettings.lightningFlash=weather.flash;
+    cloudFieldSettings.lightningSlot=weather.strike?.slot??0;
+    const orogRegion=terrain?.region;
+    if(orogRegion&&(orogRegion.peakElevationMetres??0)>380&&Number.isFinite(orogRegion.x)&&Number.isFinite(orogRegion.z)){
+      const wo=terrain.worldOffset?.()??frameWoScratch;
+      cloudFieldSettings.orogPeakKm={
+        x:(orogRegion.x-(wo.x??0))*0.001,
+        z:(orogRegion.z-(wo.z??0))*0.001,
+        radiusKm:Math.max(2.5,Math.min(12.0,(orogRegion.size??4096)*0.001*0.42)),
+        strength:Math.min(1,((orogRegion.peakElevationMetres??0)-350)/1100)*0.75,
+      };
+    }else cloudFieldSettings.orogPeakKm=null;
+    if (clouds.update(frameF,cloudFieldSettings,dt)) envFull = true;
     frameStages.mark('Weather and sound');
     for(let vi=1;vi<vessels.length;vi++){const v=vessels[vi];v.boat.showProw=!v.dormantEncounter&&followerEnabled;v.boat.crew=boat.crew;v.boat.effects=boat.effects;}
     // The ship her guns are trained on is cut as finely as her own (js/vessel-continuum.js).
@@ -9226,7 +9212,16 @@ async function main() {
     simF[52] = simTime; simF[53] = dt;
     device.queue.writeBuffer(simUBO, 0, simF);
     writeFoamUniforms(dt);
-    selectAll();
+    oceanCDLOD.update({
+      cam,
+      viewProj,
+      tideY: liveTide?.heightM ?? 0,
+      swellHs: P.swellHs,
+      windSpeed: P.windSpeed,
+      choppy: P.choppy,
+      baseRange: liveOceanBaseRange,
+      maxNodes: polygons.maxNodes(MAX_NODES),
+    });
     // A conservative band schedules the optional pass. Its shaders use the
     // current GPU eye-height probe, so crests switch the interface without a
     // CPU readback delay. High aerial and deck views pay no additional render pass.
@@ -9234,7 +9229,6 @@ async function main() {
     // The same crest bounds what the water's captures draw: nothing wholly above it is under the sea.
     waterOptics?.setSeaCrest?.(maxWaveCrest,liveTide.heightM);
     const cameraMediumBand=cam.y<waterH+maxWaveCrest;
-    if (nodeCount) device.queue.writeBuffer(instBuf, 0, instData, 0, nodeCount * 4);
 
     frameStages.mark('Effects');
     const terrainCamera=terrainCameraScratch;
@@ -9252,6 +9246,7 @@ async function main() {
       landShadows.update(terrainCamera,camGroundY,landShadowSun,landShadowRadius,qs.get('shadows')!=='0',terrain.groundSample,liveTide.heightM);
     }
     terrain?.prepare(terrainCamera,frameF);
+    window.perfGameFrameId=frameIndex;
     const enc = device.createCommandEncoder();
     if(celestial.update())envFull=true;celestial.encode(enc);
     if(gunEffects){gunEffects.encodeLights(enc,{frame:frameUBO,hull:vesselHullUBO});gunEffects.encode(enc);}
@@ -9283,6 +9278,7 @@ async function main() {
       cp.dispatchWorkgroups(32 / 8, 32 / 8);
     }
     encodeSim(cp, shipDt);
+    oceanCDLOD.encode(cp);
     for(const v of vessels){
       const ship=v.boat,p=v.probe;
       p.requested=!p.pending&&!v.bakedWreck&&(v.id==='player'?(ship.showProw||ship.enabled||(frameIndex&7)===0):followerEnabled);
@@ -9396,7 +9392,7 @@ async function main() {
     townsfolk?.drawSubmerged(underwater);
     props?.drawSubmerged(underwater);
     dolphins.drawSubmerged(underwater);marineLife.drawSubmerged(underwater);underwater.end();
-    if(cam.y<waterH+Math.min(HB,1.5)){
+    if(cam.y<waterH+1.5){
       aboveWaterPass.timestampWrites=profiler.writes('Above-water capture');
       const aboveWater=enc.beginRenderPass(aboveWaterPass);
       terrain?.drawSubmerged(aboveWater,true);
@@ -9438,7 +9434,7 @@ async function main() {
     const localLightsActive = localLightsCount > 0;
     const taaActive = Boolean(temporalAA?.enabled) && !activeMediumBand && qs.get('taa') !== '0';
     const dofWantsDepth = Boolean(opticalDoF?.enabled) && !activeMediumBand && (spyglassActive || Boolean(folkCard?.open) || opticalDoF.manualStrength !== null || opticalDoF.active);
-    mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||screenLightActive||localLightsActive||taaActive||dofWantsDepth||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled) ? 'store' : 'discard';
+    mainPass.depthStencilAttachment.depthStoreOp = gunVolumes||activeMediumBand||shaftsActive||screenLightActive||localLightsActive||taaActive||dofWantsDepth||(useNeuralLight&&neuralPass.wantsDepth)||Boolean(continuumHiZ?.enabled)||waterMipGroups.length>0 ? 'store' : 'discard';
     // One pass for the whole scene keeps its multisampled attachments in tile memory. Whole hulls
     // come first: they neither discard nor blend, so what they hide is never shaded, sea included.
     if(waterMipGroups.length){
@@ -9471,7 +9467,7 @@ async function main() {
     // Opaque city buildings & boulders first, then ocean depth prepass so hardware early-Z skips 100% of submerged
     // seabed in landContinuum, then opaque land/herds/trade vessels, then opaque ocean shading, then sample-mask foliage.
     terrain?.drawOpaqueCity?.(rp,terrainCamera,frameF);
-    if (nodeCount && OCEAN_DEPTH) {
+    if (OCEAN_DEPTH) {
       const ocean=terrain?coastalOcean:openOcean;
       if (ocean) {
         rp.setVertexBuffer(0, instBuf);
@@ -9482,11 +9478,11 @@ async function main() {
           rp.setBindGroup(1, opticsEmptyGroup);
           rp.setBindGroup(2, coastalDepthGroup);
         }
-        rp.drawIndexed(GRID * GRID * 6, nodeCount);
+        rp.drawIndexedIndirect(oceanIndirectBuf, 0);
       }
     }
     terrain?.drawOpaqueLand?.(rp,terrainCamera,frameF);
-    if (nodeCount) {
+    {
       // Keep depth and colour in one render pass so tile attachments stay live.
       // The second draw shades only the surviving surface, with no discard.
       const ocean=terrain?coastalOcean:openOcean;
@@ -9498,7 +9494,7 @@ async function main() {
         rp.setBindGroup(1, ocean.shadows);
         rp.setBindGroup(2,coastalGroup??opticsEmptyGroup);
         rp.setBindGroup(3,cameraMediumBand?(ocean.opticsSub??=oceanOpticsGroup(ocean,true)):(ocean.optics??=oceanOpticsGroup(ocean,false)));
-        rp.drawIndexed(GRID * GRID * 6, nodeCount);
+        rp.drawIndexedIndirect(oceanIndirectBuf, 0);
       }
     }
     terrain?.drawFoliage?.(rp);
@@ -9563,6 +9559,8 @@ async function main() {
       camPos:cam,
       fovY:cam.fovY,
       active:taaActive,
+      vessels:hulls,
+      tradeVessels:terrain?.tradeVessels?.getTargetVessels?.() ?? null,
       profiler,
     });
 
@@ -9659,7 +9657,7 @@ async function main() {
     const doAudio=Boolean(interaction)&&sceneAudio.enabled&&sceneAudio.ready&&!document.hidden&&!audioPending&&boat.showProw&&boat.effects!==false&&(frameIndex&7)===0;
     const audioRevision=boat.revision,audioEpoch=hullContactProbe?.epoch??0,audioRequestedAt=performance.now(),audioSimTime=simTime;
     if(doAudio){enc.copyBufferToBuffer(interaction.contacts,0,audioRead,0,72*64);hullContactProbe?.copy(enc,frameIndex);}
-    if(continuumCensus?.idle&&(!continuumCensus.latest||(frameIndex-lastCensusFrame)>=12)){
+    if(continuumCensus?.idle&&(!continuumCensus.latest||window.perfCapture||(frameIndex-lastCensusFrame)>=12)){
       lastCensusFrame=frameIndex;
       // People, their strand hair and their winter garments across every company, the garrison, the mate, the town and the decks of passing vessels.
       censusPeople.length=0;censusHair.length=0;censusGarments.length=0;censusShips.length=0;censusSources.length=0;
@@ -9685,10 +9683,37 @@ async function main() {
       if(dolphinDraws.length){censusDolphinsEntry.draws=dolphinDraws;censusSources.push(censusDolphinsEntry);}
       const marineDraws=marineLife.continuumDraws();
       if(marineDraws.length){censusMarineEntry.draws=marineDraws;censusSources.push(censusMarineEntry);}
-      const oceanSurfaceTris=nodeCount*GRID*GRID*2;
-      censusAux.oceanSubmittedTris=oceanSurfaceTris*(OCEAN_DEPTH?2:1);
-      censusAux.oceanSurfaceTris=oceanSurfaceTris;
-      censusAux.oceanNodes=nodeCount;
+      // GPU-indirect ocean draws (shared exact buffer across visibility + color) + fixed non-scalable water/sky/post effects.
+      const oceanActive=Boolean(terrain?coastalOcean:openOcean);
+      if(oceanActive){
+        const oceanDraws=OCEAN_DEPTH
+          ?[
+            {buffer:oceanIndirectBuf,offset:0,records:1,stride:5,bucket:'visibility',uses:1,isDemand:false},
+            {buffer:oceanIndirectBuf,offset:0,records:1,stride:5,bucket:'color',uses:1,isDemand:false},
+          ]
+          :[{buffer:oceanIndirectBuf,offset:0,records:1,stride:5,bucket:'color',uses:1,isDemand:false}];
+        censusSources.push({name:'ocean',draws:oceanDraws});
+      }
+      const censusDirect=censusAux.direct;
+      censusDirect.length=0;
+      let waterEffectsTris=shallowWater?.drawnTriangles??0;
+      if(drawProw){
+        for(let vi=0;vi<vessels.length;vi++){
+          const v=vessels[vi];
+          if(!v.bakedWreck&&!v.dormantEncounter&&v.boat.showProw&&v.interaction?.drawnTriangles)waterEffectsTris+=v.interaction.drawnTriangles;
+        }
+      }
+      if(waterEffectsTris>0)censusDirect.push({family:'water effects',bucket:'color',triangles:waterEffectsTris,fixed:true});
+      let postTris=3; // sky + clouds + composite
+      if(screenLightActive)postTris+=1;
+      if(localLightsActive)postTris+=1;
+      if(bloomActive)postTris+=bloomPasses.length;
+      if(activeMediumBand)postTris+=1;
+      if(neuralEncoded)postTris+=2;
+      censusDirect.push({family:'sky & post',bucket:'color',triangles:postTris,fixed:true});
+      censusAux.frameId=frameIndex;
+      censusAux.gpuMs=profiler.totalMs;
+      censusAux.oceanNodes=oceanNodesReported();
       continuumCensus.encode(enc,censusSources,censusAux);
     }
     const doTs=profiler.resolve(enc);
@@ -9828,7 +9853,7 @@ async function main() {
       await profiler.settled();performanceSummary.textContent=profileSummary;profilePanel.textContent=profiler.text();
       await fetch('/__shot?name='+encodeURIComponent(nm.replace(/\.png$/i,'')+'.json'),{method:'POST',body:JSON.stringify({width:W,height:H,frame:frameIndex,oceanDepth:OCEAN_DEPTH,resolution:{mode:resolution.mode,scale:resolution.scale,targetFPS:resolution.targetFPS},polygons:{mode:polygons.mode,scale:polygons.scale,pixelError:polygons.pixelError,targetFPS:polygons.targetFPS},parameters:P,boat:{targetKnots:boat.speed,speedKnots:boatForwardSpeed(boat)/KNOT_TO_MPS,acceleration:boat.surgeAcceleration,massKg:boat.hydrodynamics?.mass},profile:profiler.snapshot()},null,2)});
     }
-    log('shot saved ' + nm + ' gpu ' + profiler.totalMs.toFixed(2) + 'ms nodes ' + nodeCount);
+    log('shot saved ' + nm + ' gpu ' + profiler.totalMs.toFixed(2) + 'ms nodes ' + oceanNodesReported());
     shotIdx++;
     shooting = false;
     if (shotIdx < shotSeq) { requestAnimationFrame(frame); return; }

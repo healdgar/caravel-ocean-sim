@@ -6342,9 +6342,11 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
       wallCurtains: country.wallCurtains ?? null,
       gates: cityPlan?.gates ?? null,
     } : null;
+    const streetWaterAt = port?.country ? createInlandWaterSampler(port.country) : null;
     port.streets = layTownStreets(port, (x, z) => terrainSurfaceSample(heights, x, z, region), {
       suppressSyntheticCountryRoads,
       obstacles: streetObstacles,
+      inlandWaterAt: streetWaterAt,
     });
     port.props = layPortProps(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
     port.urbanClutter = layUrbanClutter(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
@@ -6419,9 +6421,11 @@ async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSou
       wallCurtains: country.wallCurtains ?? null,
       gates: cityPlan?.gates ?? null,
     } : null;
+    const streetWaterAt = port?.country ? createInlandWaterSampler(port.country) : null;
     port.streets = layTownStreets(port, (x, z) => terrainSurfaceSample(heights, x, z, region), {
       suppressSyntheticCountryRoads,
       obstacles: streetObstacles,
+      inlandWaterAt: streetWaterAt,
     });
     await coastalYieldFrame();
     port.props = layPortProps(port, (x, z) => terrainSurfaceSample(heights, x, z, region));

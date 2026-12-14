@@ -1,0 +1,257 @@
+{
+  "format": "waterworld.marine-fauna",
+  "version": 3,
+  "generator": "scripts/bake-marine-fauna.py + scripts/prepare-marine-fauna.mjs",
+  "atlas": {
+    "words": 3013529,
+    "bytes": 12054116,
+    "sha256": "4d5df8d8108de6c616f89c2483f51d96442e694e53f2d49692bcbca03bee6096",
+    "gzip": {
+      "file": "atlas.bin.gz",
+      "bytes": 6018323,
+      "sha256": "33e9bec1fe5d272950d165be925903620551e66f9a34bbe0391fb7fc1a2008e2"
+    }
+  },
+  "types": [
+    {
+      "id": 0,
+      "name": "blue_tang",
+      "speciesName": "Atlantic Blue Tang",
+      "group": "fish",
+      "animMode": 0,
+      "layer": 0,
+      "triangles": 24883,
+      "clusters": 423,
+      "height": 0.1706,
+      "span": 0.26,
+      "length": 0.26,
+      "iridescence": 0.72,
+      "swimSpeed": 0.85,
+      "schoolSize": 6,
+      "chain": {
+        "baseTriangles": 94,
+        "steps": 44
+      }
+    },
+    {
+      "id": 1,
+      "name": "parrotfish",
+      "speciesName": "Stoplight Parrotfish",
+      "group": "fish",
+      "animMode": 0,
+      "layer": 1,
+      "triangles": 24991,
+      "clusters": 415,
+      "height": 0.2091,
+      "span": 0.42,
+      "length": 0.42,
+      "iridescence": 0.85,
+      "swimSpeed": 0.72,
+      "schoolSize": 3,
+      "chain": {
+        "baseTriangles": 30,
+        "steps": 12
+      }
+    },
+    {
+      "id": 2,
+      "name": "sergeant_major",
+      "speciesName": "Sergeant Major Damselfish",
+      "group": "fish",
+      "animMode": 0,
+      "layer": 2,
+      "triangles": 23902,
+      "clusters": 437,
+      "height": 0.1232,
+      "span": 0.19,
+      "length": 0.19,
+      "iridescence": 0.92,
+      "swimSpeed": 0.78,
+      "schoolSize": 7,
+      "chain": {
+        "baseTriangles": 14,
+        "steps": 4
+      }
+    },
+    {
+      "id": 3,
+      "name": "sea_bream",
+      "speciesName": "White Sea Bream",
+      "group": "fish",
+      "animMode": 0,
+      "layer": 3,
+      "triangles": 24836,
+      "clusters": 421,
+      "height": 0.1931,
+      "span": 0.33,
+      "length": 0.33,
+      "iridescence": 0.9,
+      "swimSpeed": 0.82,
+      "schoolSize": 6,
+      "chain": {
+        "baseTriangles": 24,
+        "steps": 9
+      }
+    },
+    {
+      "id": 4,
+      "name": "atlantic_pollock",
+      "speciesName": "Atlantic Pollock",
+      "group": "fish",
+      "animMode": 0,
+      "layer": 4,
+      "triangles": 24836,
+      "clusters": 403,
+      "height": 0.2069,
+      "span": 0.52,
+      "length": 0.52,
+      "iridescence": 0.65,
+      "swimSpeed": 0.96,
+      "schoolSize": 5,
+      "chain": {
+        "baseTriangles": 36,
+        "steps": 15
+      }
+    },
+    {
+      "id": 5,
+      "name": "spiny_lobster",
+      "speciesName": "Caribbean Spiny Lobster",
+      "group": "crustacean",
+      "animMode": 1,
+      "layer": 5,
+      "triangles": 24980,
+      "clusters": 425,
+      "height": 0.1679,
+      "span": 0.54,
+      "length": 0.54,
+      "iridescence": 0.25,
+      "swimSpeed": 0.18,
+      "schoolSize": 1,
+      "chain": {
+        "baseTriangles": 540,
+        "steps": 262
+      }
+    },
+    {
+      "id": 6,
+      "name": "atlantic_lobster",
+      "speciesName": "Atlantic Clawed Lobster",
+      "group": "crustacean",
+      "animMode": 1,
+      "layer": 6,
+      "triangles": 24848,
+      "clusters": 418,
+      "height": 0.1157,
+      "span": 0.46,
+      "length": 0.46,
+      "iridescence": 0.28,
+      "swimSpeed": 0.16,
+      "schoolSize": 1,
+      "chain": {
+        "baseTriangles": 250,
+        "steps": 115
+      }
+    },
+    {
+      "id": 7,
+      "name": "shore_crab",
+      "speciesName": "Rock Shore Crab",
+      "group": "crustacean",
+      "animMode": 1,
+      "layer": 7,
+      "triangles": 24880,
+      "clusters": 404,
+      "height": 0.0622,
+      "span": 0.22,
+      "length": 0.1664,
+      "iridescence": 0.16,
+      "swimSpeed": 0.22,
+      "schoolSize": 1,
+      "chain": {
+        "baseTriangles": 12,
+        "steps": 3
+      }
+    },
+    {
+      "id": 8,
+      "name": "blue_crab",
+      "speciesName": "Atlantic Blue Crab",
+      "group": "crustacean",
+      "animMode": 1,
+      "layer": 8,
+      "triangles": 24928,
+      "clusters": 406,
+      "height": 0.0744,
+      "span": 0.27,
+      "length": 0.2226,
+      "iridescence": 0.34,
+      "swimSpeed": 0.26,
+      "schoolSize": 1,
+      "chain": {
+        "baseTriangles": 16,
+        "steps": 5
+      }
+    },
+    {
+      "id": 9,
+      "name": "queen_conch",
+      "speciesName": "Queen Conch",
+      "group": "mollusk",
+      "animMode": 2,
+      "layer": 9,
+      "triangles": 24308,
+      "clusters": 398,
+      "height": 0.1598,
+      "span": 0.26,
+      "length": 0.1883,
+      "iridescence": 0.22,
+      "swimSpeed": 0,
+      "schoolSize": 1,
+      "chain": {
+        "baseTriangles": 26,
+        "steps": 10
+      }
+    },
+    {
+      "id": 10,
+      "name": "giant_clam",
+      "speciesName": "Fluted Giant Clam",
+      "group": "mollusk",
+      "animMode": 2,
+      "layer": 10,
+      "triangles": 24279,
+      "clusters": 429,
+      "height": 0.2817,
+      "span": 0.42,
+      "length": 0.42,
+      "iridescence": 0.28,
+      "swimSpeed": 0,
+      "schoolSize": 1,
+      "chain": {
+        "baseTriangles": 64,
+        "steps": 29
+      }
+    },
+    {
+      "id": 11,
+      "name": "blue_mussel",
+      "speciesName": "Blue Mussel Bed Cluster",
+      "group": "mollusk",
+      "animMode": 2,
+      "layer": 11,
+      "triangles": 24910,
+      "clusters": 449,
+      "height": 0.1366,
+      "span": 0.32,
+      "length": 0.32,
+      "iridescence": 0.52,
+      "swimSpeed": 0,
+      "schoolSize": 1,
+      "chain": {
+        "baseTriangles": 122,
+        "steps": 58
+      }
+    }
+  ]
+}

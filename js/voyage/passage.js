@@ -589,7 +589,7 @@ function passageDecimate(track) {
 // ---------------------------------------------------------------------------------------------
 // Weather driver: eases the renderer/physics settings toward the voyage weather.
 // ---------------------------------------------------------------------------------------------
-export const PASSAGE_SKY_KEYS = ['clouds', 'rain', 'thunder', 'haze', 'cloudBase', 'cloudDepth', 'cloudDensity', 'cloudAnvil'];
+export const PASSAGE_SKY_KEYS = ['clouds', 'rain', 'thunder', 'haze', 'cloudBase', 'cloudDepth', 'cloudDensity', 'cloudAnvil', 'cirrus', 'altocumulus', 'frontStrength'];
 // Ease the sky's settings a share k of the way to a weather's; returns how far they moved.
 export function easeSky(P, weather, k) {
   let moved = 0;

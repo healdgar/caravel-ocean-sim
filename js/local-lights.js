@@ -25,6 +25,69 @@ function llHash(seed) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
+// Physical 3D stern lantern & helm binnacle anchors in each ship model's design coordinates
+// (matching js/victory.js, js/additional-ships.js, js/caravel.js, js/models/later-sail.js).
+// Open ancient/indigenous rowing craft carry no brass stern lantern.
+const SHIP_LANTERN_ANCHORS = Object.freeze({
+  victory: Object.freeze({
+    stern: Object.freeze([
+      Object.freeze({ p: Object.freeze([0, 2.466, 6.2756]), radius: 34, power: 34, phase: 0.19 }),
+      Object.freeze({ p: Object.freeze([-0.7076, 2.3881, 6.238]), radius: 24, power: 22, phase: 0.51 }),
+      Object.freeze({ p: Object.freeze([0.7076, 2.3881, 6.238]), radius: 24, power: 22, phase: 0.83 }),
+    ]),
+    binnacle: Object.freeze({ p: Object.freeze([0, 2.08, 3.05]), radius: 16, power: 24 }),
+  }),
+  pinta: Object.freeze({
+    stern: Object.freeze([
+      Object.freeze({ p: Object.freeze([0, 2.0896, 6.17]), radius: 26, power: 34, phase: 0.23 }),
+    ]),
+    binnacle: Object.freeze({ p: Object.freeze([0, 1.85, 3.4]), radius: 14, power: 20 }),
+  }),
+  'santa-maria': Object.freeze({
+    stern: Object.freeze([
+      Object.freeze({ p: Object.freeze([0, 2.7627, 6.17]), radius: 28, power: 38, phase: 0.37 }),
+    ]),
+    binnacle: Object.freeze({ p: Object.freeze([0, 2.05, 3.2]), radius: 15, power: 22 }),
+  }),
+  nina: Object.freeze({
+    stern: Object.freeze([
+      Object.freeze({ p: Object.freeze([0, 2.94, 5.76]), radius: 24, power: 32, phase: 0.17 }),
+    ]),
+    binnacle: Object.freeze({ p: Object.freeze([0, 2.55, 3.85]), radius: 14, power: 18 }),
+  }),
+  'flying-cloud': Object.freeze({
+    stern: Object.freeze([
+      Object.freeze({ p: Object.freeze([0, 1.325, 6.02]), radius: 28, power: 34, phase: 0.41 }),
+    ]),
+    binnacle: Object.freeze({ p: Object.freeze([0, 1.15, 3.9]), radius: 15, power: 20 }),
+  }),
+  'gipsy-moth-iv': Object.freeze({
+    stern: Object.freeze([
+      Object.freeze({ p: Object.freeze([0, 1.2632, 6.02]), radius: 16, power: 18, phase: 0.29 }),
+    ]),
+    binnacle: Object.freeze({ p: Object.freeze([0, 1.18, 2.8]), radius: 10, power: 12 }),
+  }),
+  oseberg: Object.freeze({ stern: Object.freeze([]), binnacle: null }),
+  lusoria: Object.freeze({ stern: Object.freeze([]), binnacle: null }),
+  'taino-canoe': Object.freeze({ stern: Object.freeze([]), binnacle: null }),
+});
+
+export function getShipLanternAnchors(modelId) {
+  return SHIP_LANTERN_ANCHORS[modelId] ?? SHIP_LANTERN_ANCHORS.pinta;
+}
+
+// Transform a design-frame point `[lx, ly, lz]` through the live GPU hull basis (`v.hullData`),
+// matching `hull.origin.xyz + rotateHull(local * scale)` in `js/wgsl/vessel.js`.
+export function hullDesignToWorld(hullData, p, out = [0, 0, 0]) {
+  const sx = p[0] * (hullData[12] / 3.6);
+  const sy = p[1] * hullData[3];
+  const sz = p[2] * (hullData[13] / 12.0);
+  out[0] = hullData[16] + hullData[0] * sx + hullData[4] * sy - hullData[8] * sz;
+  out[1] = hullData[17] + hullData[1] * sx + hullData[5] * sy - hullData[9] * sz;
+  out[2] = hullData[18] + hullData[2] * sx + hullData[6] * sy - hullData[10] * sz;
+  return out;
+}
+
 // Smooth twilight/night activation factor: 0 in midday (sunElev > 0.16), smoothly ramps to 1 at dusk/night.
 export function localLightsDuskFactor(sunElev) {
   const s = Number.isFinite(sunElev) ? sunElev : 0.4;
@@ -372,56 +435,87 @@ export async function createLocalLights({ device, shader, frameUBO, format = 'rg
       if (dusk > 0.005) {
         const lanternPwr = dusk * expScale;
 
-        // 3. Player ship & consort vessel stern taffrail + binnacle lanterns.
+        // 3. Player ship & consort vessel physical 3D stern poop lanterns + deck-only binnacle light.
+        // Anchored directly to each model's rendered 3D stern lanterns via v.hullData so lights never
+        // bury inside enclosed hulls or float in midair; binnacle uses WINDOW kind (deck lighting only,
+        // never casting phantom water ribbons through the keel).
+        const wpScratch = [0, 0, 0];
         if (Array.isArray(vessels)) {
           for (let i = 0; i < vessels.length; i++) {
             const v = vessels[i];
             const b = v?.boat;
             if (!b || !b.showProw || b.damage?.sunk) continue;
-            const bx = b.x, bz = b.z;
-            const by = (Number.isFinite(b.waterY) ? b.waterY : waterY) + (b.heave ?? 0) + (b.freeboard ?? 2.2);
+            const anchors = getShipLanternAnchors(b.modelId ?? v.modelId ?? 'nina');
+            const hd = v.hullData;
+            const hasBasis = hd && hd.length >= 19 && Number.isFinite(hd[16]) && Number.isFinite(hd[3]) && hd[3] > 0.05;
+            const bx = hasBasis ? hd[16] : b.x;
+            const bz = hasBasis ? hd[18] : b.z;
             if (!Number.isFinite(bx) || !Number.isFinite(bz)) continue;
             const hRad = (b.heading ?? 0) * D2R;
             const fx = Math.sin(hRad), fz = -Math.cos(hRad);
-            const sternDist = (b.length ?? 18) * 0.44;
-            // Aft poop/stern brass lantern.
-            pushCand(
-              bx - fx * sternDist,
-              by + 2.55,
-              bz - fz * sternDist,
-              28, 1.0, 0.58, 0.22, 54 * lanternPwr,
-              LOCAL_LIGHT_KIND.LANTERN, (0.19 + i * 0.31) % 1, 2.5e5,
-            );
-            // Midships / binnacle deck lantern on player vessel for clear night deck legibility.
-            if (i === 0) {
+            const rx = Math.cos(hRad), rz = Math.sin(hRad);
+            const fallbackOriginY = (Number.isFinite(b.heave) ? b.heave : waterY);
+            const fallbackScaleX = (b.beam ?? 6) / 3.6;
+            const fallbackScaleY = (b.length ?? 20) / 12.0;
+            const fallbackScaleZ = (b.length ?? 20) / 12.0;
+            const placeDesign = (pt) => {
+              if (hasBasis) return hullDesignToWorld(hd, pt, wpScratch);
+              const sx = pt[0] * fallbackScaleX, sy = pt[1] * fallbackScaleY, sz = pt[2] * fallbackScaleZ;
+              wpScratch[0] = bx + rx * sx - fx * sz;
+              wpScratch[1] = fallbackOriginY + sy;
+              wpScratch[2] = bz + rz * sx - fz * sz;
+              return wpScratch;
+            };
+            for (let li = 0; li < anchors.stern.length; li++) {
+              const st = anchors.stern[li];
+              const wp = placeDesign(st.p);
               pushCand(
-                bx - fx * (sternDist * 0.22),
-                by + 1.85,
-                bz - fz * (sternDist * 0.22),
-                18, 1.0, 0.56, 0.20, 32 * lanternPwr,
-                LOCAL_LIGHT_KIND.LANTERN, 0.63, 2.5e5,
+                wp[0], wp[1], wp[2],
+                st.radius, 1.0, 0.58, 0.22, st.power * lanternPwr,
+                LOCAL_LIGHT_KIND.LANTERN, (st.phase + i * 0.31) % 1, 2.5e5,
+              );
+            }
+            // Helm / binnacle warm deck pool on player vessel: WINDOW kind illuminates the weather deck
+            // and crew without drawing an unmodeled midair orb or water reflection ribbon through the hull.
+            if (i === 0 && anchors.binnacle) {
+              const bp = placeDesign(anchors.binnacle.p);
+              pushCand(
+                bp[0], bp[1], bp[2],
+                anchors.binnacle.radius, 1.0, 0.56, 0.20, anchors.binnacle.power * lanternPwr,
+                LOCAL_LIGHT_KIND.WINDOW, 0.63, 2.5e5,
               );
             }
           }
         }
 
-        // 4. Nearby NPC trade vessels & harbor boats: stern/masthead lanterns casting ribbons across harbor!
+        // 4. Nearby NPC trade vessels & harbor ships: anchored to each archetype's physical 3D stern lantern!
         if (Array.isArray(tradeVessels)) {
           for (let i = 0; i < tradeVessels.length; i++) {
             const tv = tradeVessels[i];
             if (!tv || tv.damage?.sunk) continue;
+            // Open river barges (arch 4) & rowing craft have no brass stern lantern cage.
+            if (tv.archetype === 4 || tv.archetype === 6) continue;
+            const anchors = getShipLanternAnchors(tv.modelId ?? 'pinta');
+            if (!anchors.stern.length) continue;
             const tx = tv.worldX ?? tv.x, tz = tv.worldZ ?? tv.z;
             if (!Number.isFinite(tx) || !Number.isFinite(tz)) continue;
             const hRad = Number.isFinite(tv.yaw) ? tv.yaw : (tv.heading ?? 0) * D2R;
             const len = tv.length ?? 16;
+            const beam = tv.beam ?? len * 0.28;
+            const vScale = tv.collider?.frame?.verticalScale ?? (len / 12.0);
             const fx = Math.sin(hRad), fz = -Math.cos(hRad);
-            const baseY = Number.isFinite(tv.waterY) ? tv.waterY : (Number.isFinite(tv.y) ? tv.y : waterY);
-            const ly = baseY + (tv.heave ?? 0) + Math.max(2.6, Math.min(6.2, len * 0.24));
+            const rx = Math.cos(hRad), rz = Math.sin(hRad);
+            // Trade vessel `tv.heave` already equals world origin Y (waterY - sinkage).
+            const originY = Number.isFinite(tv.heave) ? tv.heave : (Number.isFinite(tv.waterY) ? tv.waterY : waterY);
+            const st = anchors.stern[0];
+            const sx = st.p[0] * (beam / 3.6);
+            const sy = st.p[1] * vScale;
+            const sz = st.p[2] * (len / 12.0);
             pushCand(
-              tx - fx * (len * 0.36),
-              ly,
-              tz - fz * (len * 0.36),
-              26, 1.0, 0.56, 0.20, 44 * lanternPwr,
+              tx + rx * sx - fx * sz,
+              originY + sy,
+              tz + rz * sx - fz * sz,
+              26, 1.0, 0.56, 0.20, 34 * lanternPwr,
               LOCAL_LIGHT_KIND.LANTERN, (0.11 + i * 0.17) % 1, 8e4,
             );
           }

@@ -102,28 +102,28 @@ const SHADOW_SAMPLE_BASE = SHADOW_FRAME + /* wgsl */ `
 @group(1) @binding(5) var shadowLinear:sampler;
 // The widest tent that still needs only two taps along each axis.
 const LAND_SHADOW_TENT_TEXELS=1.5;
-struct ShadowTentAxis {position:vec3f,weight:vec3f};
+struct ShadowTentAxis {position:vec2f,weight:vec2f};
 fn shadowTentIntegral(x:f32,radius:f32)->f32 {
   let q=clamp(x,-radius,radius);
   if(q<=0.0){return .5*(q+radius)*(q+radius);}
   return radius*radius-.5*(radius-q)*(radius-q);
 }
-// Integrate a tent over each depth texel, then pair adjacent texel weights
-// into one bilinear comparison fetch. Contact shadows need at most four taps;
-// wider physical penumbrae use nine. Positions and normalized weights vary
-// continuously with subtexel receiver motion, unlike a sparse disk stencil.
+// Integrate a tent (radius <= 1.5 texels) over each depth texel, pairing adjacent texel weights
+// into two bilinear comparison fetches per axis (2x2 = 4 taps total; pair 2 is identically zero
+// since floor(pixel - radius) + 4 - pixel > 1.5 >= radius).
 fn shadowTentAxis(uv:f32,size:f32,radius:f32)->ShadowTentAxis {
   let pixel=uv*size;let base=floor(pixel-radius);
-  var result:ShadowTentAxis;
-  for(var pair=0u;pair<3u;pair++){
-    let left=base+f32(pair*2u);
-    let a=shadowTentIntegral(left+1.0-pixel,radius)-shadowTentIntegral(left-pixel,radius);
-    let b=shadowTentIntegral(left+2.0-pixel,radius)-shadowTentIntegral(left+1.0-pixel,radius);
-    let sum=max(a+b,0.0);
-    result.position[pair]=(left+.5+b/max(sum,.000001))/size;
-    result.weight[pair]=sum/(radius*radius);
-  }
-  return result;
+  let invR2=1.0/(radius*radius);
+  let a0=shadowTentIntegral(base+1.0-pixel,radius)-shadowTentIntegral(base-pixel,radius);
+  let b0=shadowTentIntegral(base+2.0-pixel,radius)-shadowTentIntegral(base+1.0-pixel,radius);
+  let s0=max(a0+b0,0.0);
+  let a1=shadowTentIntegral(base+3.0-pixel,radius)-shadowTentIntegral(base+2.0-pixel,radius);
+  let b1=shadowTentIntegral(base+4.0-pixel,radius)-shadowTentIntegral(base+3.0-pixel,radius);
+  let s1=max(a1+b1,0.0);
+  return ShadowTentAxis(
+    vec2f((base+0.5+b0/max(s0,.000001))/size,(base+2.5+b1/max(s1,.000001))/size),
+    vec2f(s0,s1)*invR2
+  );
 }
 fn shadowCanvasTransmission(sample:vec4f)->vec3f {
   // RGB is coverage-premultiplied by rasterization/filtering. White clear plus
@@ -169,16 +169,17 @@ fn vesselShadow(world:vec3f,normal:vec3f)->vec3f {
   let denominator=select(-1.0,1.0,nl>=0.0)*max(abs(nl),0.1)*SH.sun.w;
   let slope=vec2f(dot(normal,right),-dot(normal,up))*span/denominator;
   var result=vec3f(0);
-  for(var y=0u;y<3u;y++){
+  let invDim=1.0/vec2f(dim);
+  for(var y=0u;y<2u;y++){
     let wy=vertical.weight[y];
     if(wy<=.000001){continue;}
-    for(var x=0u;x<3u;x++){
+    for(var x=0u;x<2u;x++){
       let weight=horizontal.weight[x]*wy;
       if(weight<=.000001){continue;}
       let delta=(vec2f(horizontal.position[x],vertical.position[y])-uv)*spread;let q=uv+delta;
       let samplePhase=fract(q*vec2f(dim)-.5);
-      let footprintBias=dot(max(slope,vec2f(0)),samplePhase/vec2f(dim))
-        +dot(max(-slope,vec2f(0)),(vec2f(1)-samplePhase)/vec2f(dim));
+      let footprintBias=dot(max(slope,vec2f(0)),samplePhase*invDim)
+        +dot(max(-slope,vec2f(0)),(vec2f(1)-samplePhase)*invDim);
       let depth=min(reference+dot(slope,delta)-footprintBias,0.99999);
       let solid=textureSampleCompareLevel(solidShadow,shadowCompare,q,depth);
       if(solid<=0.001){continue;}
@@ -256,7 +257,8 @@ fn vesselClothShadow(world:vec3f,normal:vec3f,clothSlack:f32)->vec3f {
     let weight=select(1.0-phase.x,phase.x,step.x==1)*select(1.0-phase.y,phase.y,step.y==1);
     let solidD=textureLoad(solidShadow,at,0);
     let canvasD=textureLoad(canvasShadow,at,0);
-    let depth=min(solidD,select(1.0,canvasD,canvasD<p.z-clothDepthBias));
+    let effCanvasD=select(1.0,canvasD,canvasD<p.z-clothDepthBias);
+    let depth=min(solidD,effCanvasD);
     let bW=weight*smoothstep(0.00001,0.00012,p.z-depth);
     blockerSum+=depth*bW;blockerWeight+=bW;
   }
@@ -275,16 +277,17 @@ fn vesselClothShadow(world:vec3f,normal:vec3f,clothSlack:f32)->vec3f {
   let denominator=select(-1.0,1.0,nl>=0.0)*max(abs(nl),0.1)*SH.sun.w;
   let slope=vec2f(dot(normal,right),-dot(normal,up))*span/denominator;
   var result=vec3f(0);
-  for(var y=0u;y<3u;y++){
+  let invDim=1.0/vec2f(dim);
+  for(var y=0u;y<2u;y++){
     let wy=vertical.weight[y];
     if(wy<=.000001){continue;}
-    for(var x=0u;x<3u;x++){
+    for(var x=0u;x<2u;x++){
       let weight=horizontal.weight[x]*wy;
       if(weight<=.000001){continue;}
       let delta=(vec2f(horizontal.position[x],vertical.position[y])-uv)*spread;let q=uv+delta;
       let samplePhase=fract(q*vec2f(dim)-.5);
-      let footprintBias=dot(max(slope,vec2f(0)),samplePhase/vec2f(dim))
-        +dot(max(-slope,vec2f(0)),(vec2f(1)-samplePhase)/vec2f(dim));
+      let footprintBias=dot(max(slope,vec2f(0)),samplePhase*invDim)
+        +dot(max(-slope,vec2f(0)),(vec2f(1)-samplePhase)*invDim);
       let depth=min(reference+dot(slope,delta)-footprintBias,0.99999);
       let solid=textureSampleCompareLevel(solidShadow,shadowCompare,q,depth);
       if(solid<=0.001){continue;}

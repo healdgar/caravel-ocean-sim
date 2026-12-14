@@ -69,11 +69,12 @@ export const CONTINUUM_VIEW_BYTES = 32 + CONTINUUM_LISTS.length * 16 + 96;
 // The select's workgroups each cut this many instances, and are laid in rows of CONTINUUM_ROW.
 export const CONTINUUM_BATCH = 8;
 export const CONTINUUM_ROW = 8192;
-// Workgroup lanes and packed 8-bit cluster-test cache (4 clusters per u32 -> 12,288 clusters cached in 12 KB).
-// Total workgroup storage stays strictly under WebGPU's 16 KB guaranteed limit (~14.2 KB).
+// Workgroup lanes and packed 8-bit cluster-test cache (4 clusters per u32 -> 8,192 clusters cached in 8 KB)
+// plus 1-bit per-cluster submerged capture eligibility cache (1 KB). Total workgroup storage stays ~11.7 KB (< 16 KB limit).
 const CONTINUUM_WORKGROUP = 128;
-const CONTINUUM_KEPT_ITERS = 96;
+const CONTINUUM_KEPT_ITERS = 64;
 const CONTINUUM_KEPT_WORDS = (CONTINUUM_KEPT_ITERS / 4) * CONTINUUM_WORKGROUP;
+const CONTINUUM_KEPT_WET_WORDS = (CONTINUUM_KEPT_ITERS / 32) * CONTINUUM_WORKGROUP;
 // The entries ahead of the lists that hold an instance's state for the frame.
 export const CONTINUUM_STATE_ENTRIES = 3;
 // How each draw reads its list: the list buffer bound as an instance-rate vertex buffer at the list's first entry.
@@ -361,6 +362,7 @@ const CONTINUUM_BATCH:u32=${B}u;
 const CONTINUUM_LEVELS:u32=${L}u;
 const CONTINUUM_KEPT_ITERS:u32=${CONTINUUM_KEPT_ITERS}u;
 const CONTINUUM_KEPT_WORDS:u32=${CONTINUUM_KEPT_WORDS}u;
+const CONTINUUM_KEPT_WET_WORDS:u32=${CONTINUUM_KEPT_WET_WORDS}u;
 const CONTINUUM_LIVE:u32=${CONTINUUM_LIVE_WORD}u;
 // The morph search reads the steps of the type in hand.
 var<private> continuumStepsAt:u32;
@@ -478,14 +480,17 @@ var<workgroup> continuumSlotCut:array<vec4f,${B}>;      // focal, allowed pixels
 var<workgroup> continuumSlotTries:array<vec4u,${B}>;    // the view's clusters to try, the shadow's, its first cluster, its detail clusters
 var<workgroup> continuumSlotFar:array<vec4u,${B}>;      // where its far body's pieces go and how many; its shadow's
 var<workgroup> continuumSlotWet:array<vec4u,${B}>;      // where the captures' copies go: clusters, small clusters, far body; 1 if the sea can reach it
-var<workgroup> continuumSlotLift:array<f32,${B}>;       // how far it is raised to the view's drawn ground
+var<workgroup> continuumSlotLift:array<vec2f,${B}>;     // how far it is raised to the view's (x) and capture's (y) drawn ground
 var<workgroup> continuumSlotKey:array<u32,${B}>;        // how near it stands, for the plan (continuumPlanKey)
 var<workgroup> continuumSlotStart:array<u32,${B + 1}>;  // where each instance's tries begin among the workgroup's
 var<workgroup> continuumWanted:array<atomic<u32>,${B * 3 * L}>; // each instance's clusters in each list (clusters, small, shadow) at each level
+var<workgroup> continuumWetWanted:array<atomic<u32>,${B * 2 * L}>; // vertically eligible submerged capture clusters (big, small) at each level
 var<workgroup> continuumChosen:array<vec4u,${B}>;       // the level its view's clusters and its shadow's are listed at
 var<workgroup> continuumBase:array<vec4u,${B}>;         // where its clusters, small clusters and shadow clusters go
 var<workgroup> continuumCursor:array<atomic<u32>,${B * 3}>;
+var<workgroup> continuumWetCursor:array<atomic<u32>,${B * 2}>;
 var<workgroup> continuumKept:array<u32,CONTINUUM_KEPT_WORDS>;
+var<workgroup> continuumKeptWet:array<u32,CONTINUUM_KEPT_WET_WORDS>;
 var<workgroup> continuumCounted:array<atomic<u32>,${CONTINUUM_VIEW_LISTS}>; // real triangles the scene's error asks of each view list
 var<workgroup> continuumFrustum:array<vec4f,5>;         // unit-normal frustum planes, computed once per workgroup
 var<workgroup> continuumCardWant:array<u32,${B}>;       // 1 if slot wants a list-3 splat/card entry (batched once per workgroup)
@@ -527,9 +532,11 @@ fn continuumTry(slot:u32,i:u32)->u32 {
   let ownError=select(bitcast<f32>(continuumWord(at+12u))*cut.z,0.0,((packed>>8u)&255u)==0u);
   let parentError=bitcast<f32>(continuumWord(at+13u))*cut.z;
   var mask=0u;
+  var clusterWet=false;
   var checkedHide=false;
   if(i<tries.x){
-    let shift=continuumShift()-F.camPos.xyz+vec3f(0.0,continuumSlotLift[slot],0.0);
+    let liftPair=continuumSlotLift[slot];
+    let shift=continuumShift()-F.camPos.xyz+vec3f(0.0,liftPair.x,0.0);
     let parent=continuumGroupSphere(record,parentPart,part,${atlasVec4('at+4u')});
     checkedHide=parentPart==part;
     if(parent.w<0.0){return 0u;}
@@ -543,7 +550,7 @@ fn continuumTry(slot:u32,i:u32)->u32 {
       if(ownPx<=cut.y*continuumLevel(CONTINUUM_LEVELS-1u)){
         let cull=continuumSphere(record,part,${atlasVec4('at+8u')});
         if(cull.w<0.0){return 0u;}
-        let cullWorld=continuumPlace(record,cull.xyz)+vec3f(0.0,continuumSlotLift[slot],0.0);
+        let cullWorld=continuumPlace(record,cull.xyz)+vec3f(0.0,liftPair.x,0.0);
         let cullAt=cullWorld+continuumShift()-F.camPos.xyz;
         let sea=continuumFlagged(record,CONTINUUM_SEA);
         let cullR=cull.w*cut.z;
@@ -569,6 +576,16 @@ fn continuumTry(slot:u32,i:u32)->u32 {
             for(var j=0u;j<CONTINUUM_LEVELS;j++){
               let allowedJ=cut.y*continuumLevel(j);
               if(parentPx>allowedJ&&ownPx<=allowedJ){mask|=1u<<j;}
+            }
+            // Per-cluster vertical eligibility for submerged water captures: excludes dry upper building roofs and
+            // high rigging while keeping every foundation, waterline hull strake, and swollen wave-crest contact.
+            if(mask!=0u&&continuumSlotWet[slot].w!=0u){
+              let baseY=cullWorld.y-liftPair.x;
+              let poseSlack=max(bitcast<f32>(record.tag.w),select(0.0,0.25,continuumKindOf(record)==${CONTINUUM_KIND.RIDER}u));
+              let cReach=cullR+poseSlack;
+              let cLow=baseY+min(min(liftPair.x,liftPair.y),0.0)-cReach;
+              let cHigh=baseY+max(max(liftPair.x,liftPair.y),0.0)+cReach;
+              clusterWet=cLow<=continuumView.sea.x||(F.camPos.y<continuumView.sea.x+1.5&&cHigh>=continuumView.sea.y);
             }
           }
         }
@@ -598,7 +615,7 @@ fn continuumTry(slot:u32,i:u32)->u32 {
     }
   }
   if(mask==0u){return 0u;}
-  return mask|(triangles<<16u)|select(0u,256u,triangles<=${CONTINUUM_SMALL_CLUSTER}u);
+  return mask|(triangles<<16u)|select(0u,256u,triangles<=${CONTINUUM_SMALL_CLUSTER}u)|select(0u,512u,clusterWet);
 }
 @compute @workgroup_size(${W}) fn continuumSelect(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
   let batch=(group.x+group.y*${CONTINUUM_ROW}u)*CONTINUUM_BATCH;
@@ -803,7 +820,7 @@ fn continuumTry(slot:u32,i:u32)->u32 {
     }
     if(wet.w!=0u&&far.x!=CONTINUUM_FULL){wet.z=continuumReserve(${CONTINUUM_CAPTURE_LISTS[2]}u,far.y&0x7fffffffu);}
     continuumSlotWet[lane]=wet;
-    continuumSlotRecord[lane]=record;continuumSlotCut[lane]=cut;continuumSlotTries[lane]=tries;continuumSlotFar[lane]=far;continuumSlotLift[lane]=lift.x;continuumSlotKey[lane]=planKey;continuumCardWant[lane]=wantCard;continuumSlotCells[lane]=cells;
+    continuumSlotRecord[lane]=record;continuumSlotCut[lane]=cut;continuumSlotTries[lane]=tries;continuumSlotFar[lane]=far;continuumSlotLift[lane]=lift;continuumSlotKey[lane]=planKey;continuumCardWant[lane]=wantCard;continuumSlotCells[lane]=cells;
   }
   workgroupBarrier();
   if(lane==0u){
@@ -841,21 +858,29 @@ fn continuumTry(slot:u32,i:u32)->u32 {
   if(total>0u){
     // Every candidate cluster of the workgroup's instances tried by its lanes together, and counted at each level.
     var pack=0u;
+    var wetPack=0u;
     for(var iter=0u;;iter++){
       let f=iter*${W}u+lane;
       if(f>=total){break;}
       let slot=continuumSlotOf(f);
       let tried=continuumTry(slot,f-continuumSlotStart[slot]);
       let mask=tried&255u;
+      let clusterWet=(tried&512u)!=0u;
       if(iter<CONTINUUM_KEPT_ITERS){
         let sub=iter&3u;
         if(sub==0u){pack=mask;}else{pack|=mask<<(sub*8u);}
         if(sub==3u||f+${W}u>=total){continuumKept[(iter>>2u)*${W}u+lane]=pack;}
+        let wsub=iter&31u;
+        if(wsub==0u){wetPack=select(0u,1u,clusterWet);}else if(clusterWet){wetPack|=1u<<wsub;}
+        if(wsub==31u||f+${W}u>=total){continuumKeptWet[(iter>>5u)*${W}u+lane]=wetPack;}
       }
       if(mask!=0u){
         let small=(tried>>8u)&1u;
         for(var j=0u;j<CONTINUUM_LEVELS;j++){
-          if((mask&(1u<<j))!=0u){atomicAdd(&continuumWanted[(slot*3u+small)*CONTINUUM_LEVELS+j],1u);}
+          if((mask&(1u<<j))!=0u){
+            atomicAdd(&continuumWanted[(slot*3u+small)*CONTINUUM_LEVELS+j],1u);
+            if(clusterWet){atomicAdd(&continuumWetWanted[(slot*2u+small)*CONTINUUM_LEVELS+j],1u);}
+          }
           if((mask&(16u<<j))!=0u){atomicAdd(&continuumWanted[(slot*3u+2u)*CONTINUUM_LEVELS+j],1u);}
         }
         if((mask&1u)!=0u){atomicAdd(&continuumCounted[small],tried>>16u);}
@@ -883,11 +908,12 @@ fn continuumTry(slot:u32,i:u32)->u32 {
       }
       chosen.x=j;base.x=a;base.y=b;break;
     }
-    // The captures' copies of the clusters the view lists, where the sea can reach the instance.
+    // The captures' compacted copies of ONLY vertically eligible view clusters (dry upper roofs/rigging excluded).
     if(continuumSlotWet[lane].w!=0u&&chosen.x<CONTINUUM_LEVELS){
-      let big=atomicLoad(&continuumWanted[(lane*3u)*CONTINUUM_LEVELS+chosen.x]);let small=atomicLoad(&continuumWanted[(lane*3u+1u)*CONTINUUM_LEVELS+chosen.x]);
-      if(big>0u){continuumSlotWet[lane].x=continuumReserve(${CONTINUUM_CAPTURE_LISTS[0]}u,big);}
-      if(small>0u){continuumSlotWet[lane].y=continuumReserve(${CONTINUUM_CAPTURE_LISTS[1]}u,small);}
+      let wetBig=atomicLoad(&continuumWetWanted[(lane*2u)*CONTINUUM_LEVELS+chosen.x]);
+      let wetSmall=atomicLoad(&continuumWetWanted[(lane*2u+1u)*CONTINUUM_LEVELS+chosen.x]);
+      if(wetBig>0u){continuumSlotWet[lane].x=continuumReserve(${CONTINUUM_CAPTURE_LISTS[0]}u,wetBig);}
+      if(wetSmall>0u){continuumSlotWet[lane].y=continuumReserve(${CONTINUUM_CAPTURE_LISTS[1]}u,wetSmall);}
     }
     for(var j=continuumFloor(3u,planKey);j<CONTINUUM_LEVELS;j++){
       let n=atomicLoad(&continuumWanted[(lane*3u+2u)*CONTINUUM_LEVELS+j]);
@@ -905,11 +931,13 @@ fn continuumTry(slot:u32,i:u32)->u32 {
       var mask=0u;
       var smallKnown=false;
       var small=0u;
+      var clusterWet=false;
       var slot=0u;
       var i=0u;
       if(iter<CONTINUUM_KEPT_ITERS){
         mask=(continuumKept[(iter>>2u)*${W}u+lane]>>((iter&3u)*8u))&255u;
         if(mask==0u){continue;}
+        clusterWet=((continuumKeptWet[(iter>>5u)*${W}u+lane]>>(iter&31u))&1u)!=0u;
         slot=continuumSlotOf(f);i=f-continuumSlotStart[slot];
       }else{
         slot=continuumSlotOf(f);i=f-continuumSlotStart[slot];
@@ -917,6 +945,7 @@ fn continuumTry(slot:u32,i:u32)->u32 {
         mask=tried&255u;
         if(mask==0u){continue;}
         small=(tried>>8u)&1u;smallKnown=true;
+        clusterWet=(tried&512u)!=0u;
       }
       let chosen=continuumChosen[slot];let base=continuumBase[slot];
       let wantView=chosen.x<CONTINUUM_LEVELS&&(mask&(1u<<chosen.x))!=0u;
@@ -931,8 +960,13 @@ fn continuumTry(slot:u32,i:u32)->u32 {
         }
         let listed=atomicAdd(&continuumCursor[slot*3u+small],1u);
         continuumLists[select(base.x,base.y,small==1u)+listed]=entry;
-        let wetAt=select(continuumSlotWet[slot].x,continuumSlotWet[slot].y,small==1u);
-        if(wetAt!=CONTINUUM_FULL){continuumLists[wetAt+listed]=entry;}
+        if(clusterWet){
+          let wetAt=select(continuumSlotWet[slot].x,continuumSlotWet[slot].y,small==1u);
+          if(wetAt!=CONTINUUM_FULL){
+            let wetListed=atomicAdd(&continuumWetCursor[slot*2u+small],1u);
+            continuumLists[wetAt+wetListed]=entry;
+          }
+        }
       }
       if(wantShd){
         continuumLists[base.z+atomicAdd(&continuumCursor[slot*3u+2u],1u)]=entry;

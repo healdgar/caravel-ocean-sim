@@ -490,6 +490,7 @@ function createMockTradeEnv(t) {
     createTexture: () => ({ createView: () => ({}), destroy() {} }),
     createSampler: () => ({}),
     createRenderPipelineAsync: async ({ label } = {}) => ({ label, getBindGroupLayout: () => ({}) }),
+    createComputePipeline: ({ label } = {}) => ({ label, getBindGroupLayout: () => ({}) }),
     createComputePipelineAsync: async ({ label } = {}) => ({ label, getBindGroupLayout: () => ({}) }),
     createShaderModule: () => ({}),
     createBindGroup: () => ({}),

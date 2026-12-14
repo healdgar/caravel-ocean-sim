@@ -1952,7 +1952,7 @@ export function streetEdgeAt(streets, x, z) {
   return (field[k * 2] / 255) * STREET_FIELD_RANGE_M - STREET_FIELD_EDGE_M;
 }
 
-export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSize = MOST_FIELD_SIZE, suppressSyntheticCountryRoads = false, obstacles = null } = {}) {
+export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSize = MOST_FIELD_SIZE, suppressSyntheticCountryRoads = false, obstacles = null, inlandWaterAt = null } = {}) {
   const all = port?.waterfront ?? [];
   if (!all.length || !port.center) return null;
   const started = typeof performance === 'object' ? performance.now() : 0;
@@ -2056,6 +2056,16 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
     }
   };
   stampObstaclesOnGrid(grid, 0.8);
+  // Also stamp exact asymmetric rendered river/canal/pond footprints onto the waterfront grid (off-bridge).
+  if (typeof inlandWaterAt === 'function') {
+    for (let c = 0; c < grid.count; c++) {
+      if (!Number.isFinite(grid.cost[c])) continue;
+      const wx = grid.x(c), wz = grid.z(c);
+      if (bridgeAt(wx, wz)) continue;
+      const iw = inlandWaterAt(wx, wz);
+      if (iw && (iw.kind === 'river' || iw.kind === 'canal' || iw.kind === 'pond')) grid.cost[c] = Infinity;
+    }
+  }
   const citySolids = port?.city ? townSolids(port, 0.8, { includeFurniture: true, cityMargin: 0.45 }) : null;
   if (citySolids?.hasCity) {
     for (let c = 0; c < grid.count; c++) {
@@ -2399,7 +2409,14 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
     if (citySolids?.hasCity && line.length >= 2) {
       const detLine = detourPolylineAroundSolids(line, citySolids, {
         extraMargin: 0,
-        isWetOrBlocked: (wx, wz) => surfaceAt(wx, wz) < 0.25,
+        isWetOrBlocked: (wx, wz) => {
+          if (surfaceAt(wx, wz) < 0.25) return true;
+          if (typeof inlandWaterAt === 'function') {
+            const iw = inlandWaterAt(wx, wz);
+            if (iw && (iw.kind === 'river' || iw.kind === 'canal' || iw.kind === 'pond')) return true;
+          }
+          return false;
+        },
         preservePoint: (wx, wz) => Boolean(bridgeAt(wx, wz)) || decks.some(({ inst }) => {
           const { lx, lz } = worldToLocal(inst, wx, wz);
           return Math.abs(lx) <= inst.width * 0.5 + 0.16 && Math.abs(lz) <= inst.length * 0.5 + 0.18;

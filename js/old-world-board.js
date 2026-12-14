@@ -3601,7 +3601,15 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       minHalfWidth = Math.min(minHalfWidth, cur.hw);
       if (i > 0) length += Math.hypot(cur.wx - st[i - 1].wx, cur.wz - st[i - 1].wz);
       const speed = cur.speedCenter ?? (isCanal ? 0.35 : 0.9);
-      reachPts.push([cur.wx, cur.wz, cur.hw, cur.wy, cur.depth, cur.tx * speed, cur.tz * speed, cur.thalwegB, cur.estuaryT ?? 0]);
+      const estT = cur.estuaryT ?? 0;
+      const seaOpen = Math.max(0, Math.min(1, (estT - 0.36) / 0.18));
+      const bankW = Math.max(2.4, Math.min(6.5, 1.8 + cur.hw * 0.42));
+      const bankTuck = (1 - seaOpen) * Math.min(bankW * 0.46, 2.2) + seaOpen * 0.45;
+      const waterHwL = (cur.hwL ?? cur.hw) + bankTuck;
+      const waterHwR = (cur.hwR ?? cur.hw) + bankTuck;
+      const crestHwL = Math.max(waterHwL, cur.crestHwL ?? cur.crestHw ?? waterHwL);
+      const crestHwR = Math.max(waterHwR, cur.crestHwR ?? cur.crestHw ?? waterHwR);
+      reachPts.push([cur.wx, cur.wz, cur.hw, cur.wy, cur.depth, cur.tx * speed, cur.tz * speed, cur.thalwegB, estT, waterHwL, waterHwR, crestHwL, crestHwR]);
     }
     riverReaches.push({ id: cIdx, isCanal, minHalfWidth, length, seaConnected: Boolean(st[st.length - 1].seaMouth), points: reachPts });
     // Emit shared-crest embankment + subdivided bank ramps + asymmetric thalweg bed strips and convex 2D cut tris.

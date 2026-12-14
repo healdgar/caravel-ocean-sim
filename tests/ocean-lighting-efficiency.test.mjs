@@ -123,7 +123,7 @@ const ENV_MAXMIP:f32=${ENV_MIPS-1}.0;
       const cacheResources=[{buffer:frame},transView,sampler,envView,{buffer:sun}];
       const group=(pipeline,resources)=>device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:resources.map((resource,binding)=>({binding,resource}))});
       const cacheGroup=group(cachePipeline,cacheResources),referenceGroup=group(referencePipeline,[...cacheResources,{buffer:answer}]);
-      const shadowFrames=buffer(new Float32Array(56),B.UNIFORM),hulls=buffer(new Float32Array(48),B.UNIFORM),interaction=buffer(new Float32Array(16),B.UNIFORM);
+      const shadowFrames=buffer(new Float32Array(56),B.UNIFORM),noLandShadow=buffer(new Float32Array(28),B.UNIFORM),hulls=buffer(new Float32Array(48),B.UNIFORM),interaction=buffer(new Float32Array(16),B.UNIFORM);
       const shadowDepth=()=>device.createTexture({size:[2,2,2],format:'depth32float',usage:T.TEXTURE_BINDING|T.RENDER_ATTACHMENT});
       const solid=shadowDepth(),cloth=shadowDepth(),shadowTint=texture(2,2,2);
       for(let layer=0;layer<2;layer++)write(shadowTint,2,2,layer,0,()=>[1,1,1,1]);
@@ -138,7 +138,7 @@ const ENV_MAXMIP:f32=${ENV_MIPS-1}.0;
         const resources=[{buffer:frame},transView,skyView,sampler,displacement.createView({dimension:'2d-array'}),derivatives.createView({dimension:'2d-array'}),moments.createView({dimension:'2d-array'}),foam.createView(),envView,repeat,worldFoam.createView({dimension:'2d-array'}),{buffer:sun},{buffer:hulls},{buffer:interaction},wake.createView(),sampler,{buffer:interaction},wake.createView()];
         const mainGroup=group(pipeline,resources);
         const seaShadow=device.createTexture({size:[1,1,2],format:'rgba8unorm',usage:T.TEXTURE_BINDING|T.COPY_DST});for(const layer of [0,1])device.queue.writeTexture({texture:seaShadow,origin:[0,0,layer]},new Uint8Array([255,255,255,0]),{bytesPerRow:4},[1,1]);
-        const shadowGroup=device.createBindGroup({layout:pipeline.getBindGroupLayout(1),entries:[{binding:0,resource:{buffer:shadowFrames}},{binding:5,resource:sampler},{binding:6,resource:seaShadow.createView({dimension:'2d-array'})}]});
+        const shadowGroup=device.createBindGroup({layout:pipeline.getBindGroupLayout(1),entries:[{binding:0,resource:{buffer:shadowFrames}},{binding:5,resource:sampler},{binding:6,resource:seaShadow.createView({dimension:'2d-array'})},{binding:7,resource:{buffer:noLandShadow}}]});
         renderPipelines.push({pipeline,mainGroup,shadowGroup});
       }
       const states=[{elevation:.04,height:.004,visibility:1,strength:1.2},{elevation:.8,height:.02,visibility:.37,strength:.9},{elevation:-.04,height:.8,visibility:0,strength:1.1},{elevation:.2,height:2.3,visibility:.91,strength:1.6}];

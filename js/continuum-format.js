@@ -413,19 +413,320 @@ export function checkContinuumAtlas(words, label = 'continuum') {
   if (words[H.words] !== words.length) throw Error(`The ${label} atlas has the wrong size`);
   return words;
 }
+// Four atlas storage-buffer pages at most (plus records, lists, poses, draws = 8 storage buffers in select).
+export const CONTINUUM_ATLAS_MAX_PAGES = 4;
+
+// Exact preflight of a continuum atlas's GPU storage requirements (including optional runtime normal cones)
+// against BOTH maxStorageBufferBindingSize and maxBufferSize, accounting for the power-of-two page floor
+// and the 4-page cap used by continuumAtlasPaging / continuumAtlasPages.
+export function continuumAtlasFitsDevice(device, { words = 0, bytes = 0, clusters = 0, needsCones = false } = {}) {
+  const baseWords = words > 0 ? Math.ceil(words) : Math.ceil(bytes / 4);
+  const coneWords = needsCones ? Math.max(0, clusters | 0) : 0;
+  const totalWords = baseWords + coneWords;
+  const totalBytes = totalWords * 4;
+  const maxStorageBytes = device?.limits?.maxStorageBufferBindingSize ?? 2 ** 31;
+  const maxBufferBytes = device?.limits?.maxBufferSize ?? 2 ** 31;
+  const limitBytes = Math.min(maxStorageBytes, maxBufferBytes);
+  const shift = limitBytes >= 4 ? Math.min(31, Math.floor(Math.log2(limitBytes / 4))) : 0;
+  const pageWords = shift > 0 ? 2 ** shift : 0;
+  const pageBytes = pageWords * 4;
+  const maxAtlasBytes = pageBytes * CONTINUUM_ATLAS_MAX_PAGES;
+  const pagesNeeded = pageWords > 0 ? Math.max(1, Math.ceil(totalWords / pageWords)) : Infinity;
+  const fits = pageWords > 0 && pagesNeeded <= CONTINUUM_ATLAS_MAX_PAGES && pageBytes <= maxStorageBytes && pageBytes <= maxBufferBytes;
+  const fmtMiB = (b) => `${(b / (1024 * 1024)).toFixed(1)} MiB`;
+  const reason = fits
+    ? null
+    : `Atlas requires ${fmtMiB(totalBytes)} (${pagesNeeded} x ${fmtMiB(pageBytes)} pages; max ${CONTINUUM_ATLAS_MAX_PAGES} pages = ${fmtMiB(maxAtlasBytes)} for storage=${fmtMiB(maxStorageBytes)}, buffer=${fmtMiB(maxBufferBytes)})`;
+  return { fits, totalWords, totalBytes, coneWords, pagesNeeded, pageWords, pageBytes, maxAtlasBytes, maxStorageBytes, maxBufferBytes, reason };
+}
+
+// Self-contained Blob Web Worker for off-thread atlas decompression, SHA-256 verification, structural validation,
+// normal-cone synthesis, tight bounding-sphere computation, and metadata slicing so multi-hundred-MiB continuum
+// upgrades never block the main thread.
+let continuumPrepWorkerUrl = null;
+function continuumPrepWorkerSource() {
+  const H = CONTINUUM_HEADER;
+  const T = CONTINUUM_TYPE;
+  return `
+const H = ${JSON.stringify(H)};
+const T = ${JSON.stringify(T)};
+const MAGIC = ${CONTINUUM_ATLAS_MAGIC};
+const VERSION = ${CONTINUUM_ATLAS_VERSION};
+const HOPS = ${CONTINUUM_HOPS};
+const CHUNK_TRIS = ${CONTINUUM_CHUNK_TRIANGLES};
+const CLUSTER_TRIS = ${CONTINUUM_CLUSTER_TRIANGLES};
+const TYPE_WORDS = ${CONTINUUM_TYPE_WORDS};
+const CLUSTER_WORDS = ${CONTINUUM_CLUSTER_WORDS};
+const VERTEX_WORDS = ${CONTINUUM_VERTEX_WORDS};
+const STEP_WORDS = ${CONTINUUM_STEP_WORDS};
+const TYPE_PIECES = ${CONTINUUM_TYPE_PIECES};
+const NON_RIGID = 1 | 4 | 8;
+const HEADER_WORDS = ${CONTINUUM_HEADER_WORDS};
+
+function checkAtlas(words, label) {
+  if (words.length < HEADER_WORDS || words[H.magic] !== MAGIC || words[H.version] !== VERSION) throw Error('Invalid ' + label + ' continuum atlas: rebake it');
+  if (words[H.hops] !== HOPS || words[H.chunkTriangles] !== CHUNK_TRIS || words[H.clusterTriangles] !== CLUSTER_TRIS) throw Error('The ' + label + ' atlas was baked for another cut');
+  if (words[H.words] !== words.length) throw Error('The ' + label + ' atlas has the wrong size');
+  return words;
+}
+function atlasTypes(words) {
+  const n = words[H.typeCount], out = new Array(n);
+  for (let t = 0; t < n; t++) {
+    const at = words[H.typesAt] + t * TYPE_WORDS;
+    const pieces = (words[at + T.flags] & TYPE_PIECES) !== 0;
+    const heaviest = pieces ? 0 : words[words[at + T.steps] + words[at + T.farFirst] * STEP_WORDS];
+    out[t] = { clusters: words[at + T.clusterCount], farChunks: Math.ceil(heaviest / CHUNK_TRIS) };
+  }
+  return out;
+}
+function buildCones(words) {
+  const clusterCount = words[H.clusterCount];
+  const cones = new Uint32Array(clusterCount);
+  if (!clusterCount) return cones;
+  const clustersAt = words[H.clustersAt], verticesAt = words[H.verticesAt], indicesAt = words[H.indicesAt];
+  const tnx = new Float32Array(CLUSTER_TRIS), tny = new Float32Array(CLUSTER_TRIS), tnz = new Float32Array(CLUSTER_TRIS);
+  for (let c = 0; c < clusterCount; c++) {
+    const cb = clustersAt + c * CLUSTER_WORDS;
+    const first = indicesAt + words[cb + 14];
+    const tris = words[cb + 15] & 255;
+    let sx = 0, sy = 0, sz = 0, valid = 0;
+    for (let t = 0; t < tris; t++) {
+      const i0 = first + t * 3;
+      const v0 = verticesAt + words[i0] * VERTEX_WORDS;
+      const v1 = verticesAt + words[i0 + 1] * VERTEX_WORDS;
+      const v2 = verticesAt + words[i0 + 2] * VERTEX_WORDS;
+      const w0 = words[v0], x0 = w0 & 65535, y0 = w0 >>> 16, z0 = words[v0 + 1] & 65535;
+      const w1 = words[v1], x1 = w1 & 65535, y1 = w1 >>> 16, z1 = words[v1 + 1] & 65535;
+      const w2 = words[v2], x2 = w2 & 65535, y2 = w2 >>> 16, z2 = words[v2 + 1] & 65535;
+      const e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
+      const e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+      const cx = e1y * e2z - e1z * e2y, cy = e1z * e2x - e1x * e2z, cz = e1x * e2y - e1y * e2x;
+      const len = Math.hypot(cx, cy, cz);
+      if (len > 1e-6) {
+        const inv = 1 / len;
+        tnx[valid] = cx * inv; tny[valid] = cy * inv; tnz[valid] = cz * inv;
+        sx += tnx[valid]; sy += tny[valid]; sz += tnz[valid];
+        valid++;
+      }
+    }
+    const alen = Math.hypot(sx, sy, sz);
+    if (!valid || alen < 1e-5) { cones[c] = 0x7f007f00; continue; }
+    const ax = sx / alen, ay = sy / alen, az = sz / alen;
+    let minDot = 1;
+    for (let k = 0; k < valid; k++) {
+      const d = ax * tnx[k] + ay * tny[k] + az * tnz[k];
+      if (d < minDot) minDot = d;
+    }
+    if (minDot <= 0.15) { cones[c] = 0x7f007f00; continue; }
+    const sinHalf = Math.min(1, Math.sqrt(Math.max(0, 1 - minDot * minDot)) + 0.04);
+    const enc = (v) => (Math.max(-127, Math.min(127, Math.round(v * 127))) & 255);
+    cones[c] = (enc(ax) | (enc(ay) << 8) | (enc(az) << 16) | (enc(sinHalf) << 24)) >>> 0;
+  }
+  return cones;
+}
+function tightSpheres(words, clipBelowY) {
+  const typeCount = words[H.typeCount];
+  const ts = new Float32Array(typeCount * 4), ag = new Float32Array(typeCount * 4);
+  if (!typeCount) return { tightSpheres: ts, aboveGroundSpheres: ag };
+  const typesAt = words[H.typesAt], clustersAt = words[H.clustersAt], verticesAt = words[H.verticesAt], indicesAt = words[H.indicesAt];
+  const f32 = new Float32Array(words.buffer, words.byteOffset, words.length);
+  for (let ty = 0; ty < typeCount; ty++) {
+    const tb = typesAt + ty * TYPE_WORDS;
+    const rawX = f32[tb + T.sphere], rawY = f32[tb + T.sphere + 1], rawZ = f32[tb + T.sphere + 2], rawR = f32[tb + T.sphere + 3];
+    const lx = f32[tb + T.low], ly = f32[tb + T.low + 1], lz = f32[tb + T.low + 2], span = f32[tb + T.span];
+    const first = words[tb + T.clusterFirst], cnt = words[tb + T.clusterCount];
+    if (!(span > 0) || !cnt || verticesAt >= words.length) {
+      ts.set([rawX, rawY, rawZ, rawR], ty * 4); ag.set([rawX, rawY, rawZ, rawR], ty * 4); continue;
+    }
+    const q = span / 65535;
+    const needClip = clipBelowY != null && ly < clipBelowY;
+    const clipQ = needClip ? Math.ceil((clipBelowY - ly) / q) : 0;
+    let minX = 65536, minY = 65536, minZ = 65536, maxX = -1, maxY = -1, maxZ = -1;
+    let aMinX = 65536, aMinY = 65536, aMinZ = 65536, aMaxX = -1, aMaxY = -1, aMaxZ = -1;
+    for (let i = 0; i < cnt; i++) {
+      const cb = clustersAt + (first + i) * CLUSTER_WORDS;
+      const pk = words[cb + 15];
+      if (((pk >>> 8) & 255) !== 0) continue;
+      const tris = pk & 255, iFirst = indicesAt + words[cb + 14], step = tris > 64 ? 3 : 1;
+      for (let t = 0; t < tris; t += step) {
+        const i0 = iFirst + t * 3;
+        for (let c = 0; c < 3; c++) {
+          const va = verticesAt + words[i0 + c] * VERTEX_WORDS;
+          const w0 = words[va], qx = w0 & 65535, qy = w0 >>> 16, qz = words[va + 1] & 65535;
+          if (qx < minX) minX = qx; if (qx > maxX) maxX = qx;
+          if (qy < minY) minY = qy; if (qy > maxY) maxY = qy;
+          if (qz < minZ) minZ = qz; if (qz > maxZ) maxZ = qz;
+          if (needClip && qy >= clipQ) {
+            if (qx < aMinX) aMinX = qx; if (qx > aMaxX) aMaxX = qx;
+            if (qy < aMinY) aMinY = qy; if (qy > aMaxY) aMaxY = qy;
+            if (qz < aMinZ) aMinZ = qz; if (qz > aMaxZ) aMaxZ = qz;
+          }
+        }
+      }
+    }
+    if (maxX < 0) { ts.set([rawX, rawY, rawZ, rawR], ty * 4); ag.set([rawX, rawY, rawZ, rawR], ty * 4); continue; }
+    const cx = lx + 0.5 * (minX + maxX) * q, cy = ly + 0.5 * (minY + maxY) * q, cz = lz + 0.5 * (minZ + maxZ) * q;
+    const r = Math.min(rawR, Math.max(0.5 * q * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ), 1e-3));
+    ts[ty * 4] = cx; ts[ty * 4 + 1] = cy; ts[ty * 4 + 2] = cz; ts[ty * 4 + 3] = r;
+    const maxWorldY = ly + maxY * q;
+    if (needClip && aMaxX >= 0 && maxWorldY >= 2.0) {
+      const acx = lx + 0.5 * (aMinX + aMaxX) * q, acy = ly + 0.5 * (aMinY + aMaxY) * q, acz = lz + 0.5 * (aMinZ + aMaxZ) * q;
+      const ar = Math.min(rawR, Math.max(0.5 * q * Math.hypot(aMaxX - aMinX, aMaxY - aMinY, aMaxZ - aMinZ), 1e-3));
+      ag[ty * 4] = acx; ag[ty * 4 + 1] = acy; ag[ty * 4 + 2] = acz; ag[ty * 4 + 3] = ar;
+    } else {
+      ag[ty * 4] = cx; ag[ty * 4 + 1] = cy; ag[ty * 4 + 2] = cz; ag[ty * 4 + 3] = r;
+    }
+  }
+  return { tightSpheres: ts, aboveGroundSpheres: ag };
+}
+self.onmessage = async (ev) => {
+  const { id, buffer, compressed, expectedBytes, expectedSha256, verifySha256, label, clipBelowY, skipCheck } = ev.data;
+  try {
+    const t0 = performance.now();
+    let bytes;
+    if (compressed) {
+      const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const reader = stream.getReader();
+      bytes = new Uint8Array(expectedBytes);
+      let offset = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (offset + value.byteLength > expectedBytes) {
+            await reader.cancel();
+            throw Error('The ' + label + ' continuum atlas has the wrong size');
+          }
+          bytes.set(value, offset);
+          offset += value.byteLength;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (offset !== expectedBytes) throw Error('The ' + label + ' continuum atlas has the wrong size');
+    } else {
+      bytes = new Uint8Array(buffer);
+      if (expectedBytes && bytes.byteLength !== expectedBytes) throw Error('The ' + label + ' continuum atlas has the wrong size');
+    }
+    const tUnpack = performance.now();
+    if (verifySha256 && expectedSha256) {
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      let hex = '';
+      for (let i = 0; i < digest.length; i++) hex += digest[i].toString(16).padStart(2, '0');
+      if (hex !== expectedSha256) throw Error('The ' + label + ' continuum atlas failed verification');
+    }
+    const tHash = performance.now();
+    const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+    if (!skipCheck) checkAtlas(words, label);
+    const needCones = words[H.cones] === 0 && words[H.clusterCount] > 0 && (words[H.streams] & NON_RIGID) === 0;
+    const cones = needCones ? buildCones(words) : null;
+    const conesAt = cones ? words.length : words[H.cones];
+    const totalWords = cones ? words.length + cones.length : words.length;
+    const { tightSpheres: ts, aboveGroundSpheres: ag } = tightSpheres(words, clipBelowY);
+    const types = atlasTypes(words);
+    const cut = words[H.verticesAt];
+    const metaWords = (cut > 0 && words.length > cut) ? words.slice(0, cut) : words.slice();
+    const tDone = performance.now();
+    const transfer = [words.buffer, metaWords.buffer, ts.buffer, ag.buffer];
+    if (cones) transfer.push(cones.buffer);
+    self.postMessage({
+      id, ok: true, wordsBuffer: words.buffer, conesBuffer: cones ? cones.buffer : null, metaBuffer: metaWords.buffer,
+      tightBuffer: ts.buffer, aboveGroundBuffer: ag.buffer, types, conesAt, totalWords,
+      timings: { unpackMs: +(tUnpack - t0).toFixed(2), hashMs: +(tHash - tUnpack).toFixed(2), boundsMs: +(tDone - tHash).toFixed(2), totalMs: +(tDone - t0).toFixed(2), offThread: true },
+    }, transfer);
+  } catch (err) {
+    self.postMessage({ id, ok: false, error: err?.message || String(err) });
+  }
+};
+`;
+}
+
+export async function prepareContinuumAtlasAsync({
+  buffer, compressed = false, expectedBytes = 0, expectedSha256 = null, verifySha256 = false, label = 'continuum', clipBelowY = -2.2, skipCheck = false, signal = null,
+}) {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const canWorker = typeof Worker === 'function' && typeof Blob === 'function' && typeof URL?.createObjectURL === 'function';
+  if (canWorker && buffer instanceof ArrayBuffer) {
+    if (!continuumPrepWorkerUrl) {
+      continuumPrepWorkerUrl = URL.createObjectURL(new Blob([continuumPrepWorkerSource()], { type: 'text/javascript' }));
+    }
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(continuumPrepWorkerUrl);
+      const onAbort = () => {
+        worker.terminate();
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      const finish = (fn, val) => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        worker.terminate();
+        fn(val);
+      };
+      worker.onmessage = (ev) => {
+        const d = ev.data;
+        if (!d?.ok) return finish(reject, Error(d?.error || `Failed to prepare ${label} continuum atlas`));
+        finish(resolve, {
+          words: new Uint32Array(d.wordsBuffer),
+          cones: d.conesBuffer ? new Uint32Array(d.conesBuffer) : null,
+          metaWords: new Uint32Array(d.metaBuffer),
+          tightSpheres: new Float32Array(d.tightBuffer),
+          aboveGroundSpheres: new Float32Array(d.aboveGroundBuffer),
+          types: d.types,
+          conesAt: d.conesAt,
+          totalWords: d.totalWords,
+          timings: d.timings,
+        });
+      };
+      worker.onerror = (err) => finish(reject, Error(err?.message || `Worker failed preparing ${label} continuum atlas`));
+      worker.postMessage({ id: 1, buffer, compressed, expectedBytes, expectedSha256, verifySha256, label, clipBelowY, skipCheck }, [buffer]);
+    });
+  }
+  const t0 = performance.now();
+  let bytes;
+  if (compressed) {
+    const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+    bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    if (expectedBytes && bytes.byteLength !== expectedBytes) throw Error(`The ${label} continuum atlas has the wrong size`);
+  } else {
+    bytes = new Uint8Array(buffer);
+    if (expectedBytes && bytes.byteLength !== expectedBytes) throw Error(`The ${label} continuum atlas has the wrong size`);
+  }
+  const tUnpack = performance.now();
+  if (verifySha256 && expectedSha256) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    if (Array.from(digest, (v) => v.toString(16).padStart(2, '0')).join('') !== expectedSha256) throw Error(`The ${label} continuum atlas failed verification`);
+  }
+  const tHash = performance.now();
+  const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+  if (!skipCheck) checkContinuumAtlas(words, label);
+  const needCones = continuumAtlasNeedsCones(words);
+  const cones = needCones ? buildContinuumClusterCones(words) : null;
+  const conesAt = cones ? words.length : words[CONTINUUM_HEADER.cones];
+  const totalWords = cones ? words.length + cones.length : words.length;
+  const { tightSpheres, aboveGroundSpheres } = computeContinuumTightSpherePair(words, clipBelowY);
+  const types = continuumAtlasTypes(words);
+  const metaWords = continuumAtlasMetaWords(words);
+  const tDone = performance.now();
+  return {
+    words, cones, metaWords, tightSpheres, aboveGroundSpheres, types, conesAt, totalWords,
+    timings: { unpackMs: +(tUnpack - t0).toFixed(2), hashMs: +(tHash - tUnpack).toFixed(2), boundsMs: +(tDone - tHash).toFixed(2), totalMs: +(tDone - t0).toFixed(2), offThread: false },
+  };
+}
+
 // A family's baked atlas, fetched, unpacked, checked against its manifest's receipt and checked as an atlas. `assets`
 // names its 'manifest.json' and 'atlas.bin.gz'; `validate` checks its manifest. Resolves to { manifest, words }.
 // Streams decompressed bytes directly into a single exact-sized Uint8Array so large atlases never double-buffer on CPU.
 // Files that came and were not the pack (a manifest that does not read, an atlas that does not unpack, is of the wrong
 // size or fails its SHA-256) are dropped from the persistent cache, which takes a stored file on its length alone
 // (js/asset-cache.js), and both are fetched once more from the network before the fault is thrown.
-export async function loadContinuumAtlas({ assets, validate, label, fetchAsset = fetch, verifySha256 = true }) {
+export async function loadContinuumAtlas({ assets, validate, label, fetchAsset = fetch, verifySha256 = true, prepareOffThread = false, clipBelowY = -2.2, signal = null }) {
   const manifestPath = assets['manifest.json'], atlasPath = assets['atlas.bin.gz'];
   // Faults of the fetching itself (no network, a refusal): nothing was read, so nothing stored is to blame.
   const unfetched = new WeakSet();
   const get = async (path, init) => {
     try {
-      const response = await (init ? fetchAsset(path, init) : fetchAsset(path));
+      const opts = signal ? { ...(init || {}), signal } : init;
+      const response = await (opts ? fetchAsset(path, opts) : fetchAsset(path));
       if (!response.ok) throw Error(`The ${label} continuum is unavailable (${response.status}): ${path}`);
       return response;
     } catch (fault) {
@@ -442,6 +743,31 @@ export async function loadContinuumAtlas({ assets, validate, label, fetchAsset =
     const trustedRaw = isRawResponse && atlasRes.headers?.get?.('X-Waterworld-Verified') === '1' && verifyParam !== '1';
     const cacheHeader = atlasRes.headers?.get?.('X-Waterworld-Cache') || '';
     const alreadyVerifiedHit = !init && verifyParam !== '1' && cacheHeader.endsWith('-hit') && Boolean(storedCache?.isVerified?.(atlasPath, manifest.atlas.sha256));
+    const mustVerify = wantVerify && !trustedRaw && !alreadyVerifiedHit;
+    if (prepareOffThread && typeof Worker === 'function') {
+      const tFetch0 = performance.now();
+      const rawOrGz = await atlasRes.arrayBuffer();
+      const fetchReadMs = +(performance.now() - tFetch0).toFixed(2);
+      const prepared = await prepareContinuumAtlasAsync({
+        buffer: rawOrGz,
+        compressed: !isRawResponse,
+        expectedBytes,
+        expectedSha256: manifest.atlas.sha256,
+        verifySha256: mustVerify,
+        label,
+        clipBelowY,
+        signal,
+      });
+      if (mustVerify) storedCache?.markVerified?.(atlasPath, manifest.atlas.sha256);
+      const shouldPersist = !isRawResponse && (mustVerify || alreadyVerifiedHit) && typeof storedCache?.writeRaw === 'function';
+      const persistRaw = shouldPersist
+        ? (wordsRef) => {
+          const b = new Uint8Array(wordsRef.buffer, wordsRef.byteOffset, wordsRef.byteLength);
+          storedCache.writeRaw(atlasPath, manifest.atlas.sha256, b).catch(() => {});
+        }
+        : null;
+      return { prepared, fetchReadMs, persistRaw };
+    }
     let bytes;
     if (isRawResponse) {
       bytes = new Uint8Array(await atlasRes.arrayBuffer());
@@ -473,7 +799,6 @@ export async function loadContinuumAtlas({ assets, validate, label, fetchAsset =
         if (bytes.byteLength !== expectedBytes) throw Error(`The ${label} continuum atlas has the wrong size`);
       }
     }
-    const mustVerify = wantVerify && !trustedRaw && !alreadyVerifiedHit;
     if (mustVerify) {
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
       if (Array.from(digest, (v) => v.toString(16).padStart(2, '0')).join('') !== manifest.atlas.sha256) throw Error(`The ${label} continuum atlas failed verification`);
@@ -482,7 +807,7 @@ export async function loadContinuumAtlas({ assets, validate, label, fetchAsset =
     if (!isRawResponse && (mustVerify || alreadyVerifiedHit) && typeof storedCache?.writeRaw === 'function') {
       storedCache.writeRaw(atlasPath, manifest.atlas.sha256, bytes).catch(() => {});
     }
-    return bytes;
+    return { bytes };
   };
   // One reading of the pack. On a warm desktop OPFS raw hit we skip both fetching and gunzipping the .gz entirely;
   // otherwise the first attempt fetches manifest and compressed atlas concurrently to save a round-trip.
@@ -498,10 +823,27 @@ export async function loadContinuumAtlas({ assets, validate, label, fetchAsset =
       throw fault;
     }
     if (tryFastRaw) {
+      const tRaw0 = performance.now();
       const rawBytes = await storedCache.readRaw(atlasPath, manifest.atlas.sha256, manifest.atlas.bytes);
-      if (rawBytes) return { manifest, bytes: rawBytes };
+      if (rawBytes) {
+        if (prepareOffThread && typeof Worker === 'function' && rawBytes.byteOffset === 0 && rawBytes.byteLength === rawBytes.buffer.byteLength) {
+          const fetchReadMs = +(performance.now() - tRaw0).toFixed(2);
+          const prepared = await prepareContinuumAtlasAsync({
+            buffer: rawBytes.buffer,
+            compressed: false,
+            expectedBytes: manifest.atlas.bytes,
+            verifySha256: false,
+            label,
+            clipBelowY,
+            signal,
+          });
+          return { manifest, prepared, fetchReadMs, persistRaw: null };
+        }
+        return { manifest, bytes: rawBytes };
+      }
     }
-    return { manifest, bytes: await unpack(await (atlasAsked ?? get(atlasPath, init)), manifest, init) };
+    const unpacked = await unpack(await (atlasAsked ?? get(atlasPath, init)), manifest, init);
+    return { manifest, ...unpacked };
   };
   const evictStored = async () => {
     const stored = globalThis.__WATERWORLD_ASSET_CACHE__;
@@ -512,16 +854,25 @@ export async function loadContinuumAtlas({ assets, validate, label, fetchAsset =
   try {
     pack = await read();
   } catch (fault) {
-    if (unfetched.has(fault)) throw fault;
+    if (fault?.name === 'AbortError' || signal?.aborted || unfetched.has(fault)) throw fault;
     await evictStored();
     try {
       pack = await read({ cache: 'reload' });
     } catch (again) {
       // Where the network's own copy was read and is wrong too, it is not left stored either. The fault thrown is
       // the first one, of the files as they first came.
-      if (!unfetched.has(again)) await evictStored();
+      if (again?.name !== 'AbortError' && !unfetched.has(again)) await evictStored();
       throw fault;
     }
+  }
+  if (pack.prepared) {
+    return {
+      manifest: pack.manifest,
+      words: pack.prepared.words,
+      prepared: pack.prepared,
+      fetchReadMs: pack.fetchReadMs ?? 0,
+      persistRaw: pack.persistRaw ?? null,
+    };
   }
   return { manifest: pack.manifest, words: checkContinuumAtlas(new Uint32Array(pack.bytes.buffer, pack.bytes.byteOffset, pack.bytes.byteLength / 4), label) };
 }

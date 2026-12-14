@@ -324,6 +324,39 @@ fn llLocalShadow(worldRel: vec3f, lightRel: vec3f, N: vec3f, dims: vec2i, jitter
   return 1.0 - occ * 0.58;
 }
 
+fn llWaterShadow(worldRel: vec3f, lightRel: vec3f, z0: f32, waterY: f32, dims: vec2i, jitter: f32) -> f32 {
+  let start = worldRel + vec3f(0.0, 0.14, 0.0);
+  let ray = lightRel - start;
+  let dist = length(ray);
+  if (dist <= 0.45) { return 1.0; }
+  let vzL = dot(lightRel, F.camFwd.xyz);
+  let minDepthGate = min(z0, max(vzL, 0.0)) - 14.0;
+  let maxThick = clamp(dist * 0.65, 10.0, 26.0);
+  var occ = 0.0;
+  for (var s = 0u; s < 6u; s++) {
+    let f = (f32(s) + 0.30 + 0.35 * jitter) / 6.0;
+    let p = start + ray * f;
+    let proj = llProjectUVZ(p);
+    if (proj.z <= 0.15 || proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998) { continue; }
+    let spx = vec2i(clamp(floor(proj.xy * vec2f(dims)), vec2f(0.0), vec2f(dims - vec2i(1))));
+    let sd = llLoadFastDepth(spx, dims);
+    if (sd > 1e-6) {
+      let sz = llDepthToLinear(sd);
+      if (sz < minDepthGate) { continue; }
+      let hitY = F.camPos.y + (llViewRay(proj.xy) * sz).y;
+      if (hitY <= waterY + 0.45) { continue; }
+      let diff = proj.z - sz;
+      let bias = 0.12 + 0.022 * proj.z;
+      if (diff > bias && diff < maxThick) {
+        let hit = smoothstep(bias, bias + 0.35, diff) * (1.0 - smoothstep(maxThick * 0.72, maxThick, diff));
+        occ = max(occ, hit);
+        if (occ > 0.98) { return 0.0; }
+      }
+    }
+  }
+  return 1.0 - occ;
+}
+
 struct LocalLightVSOut {
   @builtin(position) pos: vec4f,
   @location(0) uv: vec2f,
@@ -414,11 +447,11 @@ fn fs(in: LocalLightVSOut) -> @location(0) vec4f {
         if (dPerp < rHalo) {
           let hw = clamp(1.0 - dPerp / rHalo, 0.0, 1.0);
           let hWin = hw * hw;
-          let coreR = select(0.10, select(0.18, 0.34, kind == 2u), kind >= 1u);
-          let haloR = select(0.55, select(0.85, 1.20, kind == 2u), kind >= 1u);
+          let coreR = select(0.15, select(0.20, 0.34, kind == 2u), kind >= 1u);
+          let haloR = select(0.62, select(0.85, 1.20, kind == 2u), kind >= 1u);
           let distFade = 1.0 - smoothstep(180.0, 360.0, tProj);
-          let core = exp(-(dPerp * dPerp) / (coreR * coreR)) * select(0.065, 0.085, kind == 2u) * hWin;
-          let halo = exp(-dPerp / haloR) * (0.0028 + 0.0020 * clamp(F.atmo.x * 0.25 + F.reserved.x, 0.0, 1.5)) * hWin;
+          let core = exp(-(dPerp * dPerp) / (coreR * coreR)) * select(0.095, 0.085, kind == 2u) * hWin;
+          let halo = exp(-dPerp / haloR) * (0.0038 + 0.0022 * clamp(F.atmo.x * 0.25 + F.reserved.x, 0.0, 1.5)) * hWin;
           accum += lCol * (core * vec3f(1.22, 1.08, 0.88) + halo) * distFade;
         }
       }
@@ -448,30 +481,34 @@ fn fs(in: LocalLightVSOut) -> @location(0) vec4f {
         }
       }
 
-      // 3. Shimmering golden water specular ribbons dancing across dark harbor waves & rivers.
+      // 3. Shimmering golden water specular ribbons dancing across dark harbor waves & rivers,
+      //    occluded by intervening hulls, piers, cliffs, and buildings so hidden lights never bleed through.
       if (isWater > 0.01 && kind != 3u && pos.y > LLP.cfg.y + 0.35 && d2 < 129600.0) {
         let d = sqrt(max(d2, 1e-4));
-        let lDir = delta / d;
-        let nW = llWaterNormal(world, N, t);
-        let ndvW = max(dot(nW, V), 0.01);
-        let fres = 0.02 + 0.98 * pow(1.0 - ndvW, 5.0);
-        // Stretched anisotropic wave-glint reflection column aligned along camera-to-light azimuth.
-        let horizCam = normalize(vec2f(V.x, V.z) + vec2f(1e-5, 0.0));
-        let horizL = normalize(vec2f(-lDir.x, -lDir.z) + vec2f(1e-5, 0.0));
-        let azDiff = 1.0 - clamp(dot(horizCam, horizL), -1.0, 1.0);
-        let Hw = normalize(V + lDir);
-        let slopeX = dot(Hw, vec3f(-horizCam.y, 0.0, horizCam.x));
-        let slopeZ = dot(Hw, vec3f(horizCam.x, 0.0, horizCam.y));
-        let nSlopeX = dot(nW, vec3f(-horizCam.y, 0.0, horizCam.x));
-        let nSlopeZ = dot(nW, vec3f(horizCam.x, 0.0, horizCam.y));
-        let dx = (slopeX - nSlopeX) / 0.055;
-        let dz = (slopeZ - nSlopeZ) / 0.22;
-        let glint = exp(-0.5 * (dx * dx + dz * dz));
-        let crisp = llGGX(nW, V, lDir, 0.085, vec3f(0.03)) * max(dot(nW, lDir), 0.0) * 0.35;
-        let ribbonAtten = (1.0 - smoothstep(180.0, 355.0, d)) / (1.0 + 0.0022 * d2);
-        let azGate = exp(-azDiff * 18.0);
-        let waterCol = lCol * ribbonAtten * fres * (glint * 0.16 * azGate + crisp * 0.22) * isWater;
-        accum += waterCol;
+        let waterVis = select(1.0, llWaterShadow(worldRel, pos - F.camPos.xyz, z0, LLP.cfg.y, dims, jitter), kind != 2u);
+        if (waterVis > 0.01) {
+          let lDir = delta / d;
+          let nW = llWaterNormal(world, N, t);
+          let ndvW = max(dot(nW, V), 0.01);
+          let fres = 0.02 + 0.98 * pow(1.0 - ndvW, 5.0);
+          // Stretched anisotropic wave-glint reflection column aligned along camera-to-light azimuth.
+          let horizCam = normalize(vec2f(V.x, V.z) + vec2f(1e-5, 0.0));
+          let horizL = normalize(vec2f(-lDir.x, -lDir.z) + vec2f(1e-5, 0.0));
+          let azDiff = 1.0 - clamp(dot(horizCam, horizL), -1.0, 1.0);
+          let Hw = normalize(V + lDir);
+          let slopeX = dot(Hw, vec3f(-horizCam.y, 0.0, horizCam.x));
+          let slopeZ = dot(Hw, vec3f(horizCam.x, 0.0, horizCam.y));
+          let nSlopeX = dot(nW, vec3f(-horizCam.y, 0.0, horizCam.x));
+          let nSlopeZ = dot(nW, vec3f(horizCam.x, 0.0, horizCam.y));
+          let dx = (slopeX - nSlopeX) / 0.052;
+          let dz = (slopeZ - nSlopeZ) / 0.22;
+          let glint = exp(-0.5 * (dx * dx + dz * dz));
+          let crisp = llGGX(nW, V, lDir, 0.085, vec3f(0.03)) * max(dot(nW, lDir), 0.0) * 0.30;
+          let ribbonAtten = (1.0 - smoothstep(180.0, 355.0, d)) / (2.6 + 0.0042 * d2);
+          let azGate = exp(-azDiff * 18.0);
+          let waterCol = lCol * (ribbonAtten * fres * waterVis) * (glint * 0.11 * azGate + crisp * 0.15) * isWater;
+          accum += waterCol;
+        }
       }
     }
   }

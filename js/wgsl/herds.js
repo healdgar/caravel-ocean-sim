@@ -667,6 +667,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       worldBodies[WB_MOUNT_POSE_BASE + caravanWalkerIdx] = WorldBody(vec4f(0.0), vec4f(0.0));
     }
     routeHeader = u32(seed.anchor.x);
+    let caravanAbroad = fract(f32(routeHeader) * 0.61803399 + clamp(-roamR - 1.0, 0.0, 0.9999) * 0.731);
+    if (fate.status.x < 1.5 && caravanAbroad > 0.1 + 0.9 * smoothstep(-0.1, 0.14, F.sunDir.y)) { return; }
     let head = routes[routeHeader];
     let days = max(head.y - head.x, 1e-3);
     let share = clamp((cfg.boardDay - head.x) / days, 0.0, 1.0);
@@ -948,6 +950,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       var pushRightM = 0.0;
       var moveFrac = 1.0;
       var sawStatic = false;
+      var solidBlockedM = false;
+      var yieldedToPeer = false;
 
       // Scan captain (slot 1), static square obstacles, all other herds/mounts/vehicles, and pedestrians.
       for (var passKind = 0u; passKind < 4u; passKind++) {
@@ -1000,23 +1004,57 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             let qCap = clamp(gap / select(0.65, 1.25, isStat || isVeh || isPeerMount), 0.0, 1.0);
             if (isStat || isCap || isVeh) {
               moveFrac = min(moveFrac, max(0.22, qCap));
-            } else {
+              if (isCap || isVeh) { solidBlockedM = true; }
+            } else if (isPeerMount) {
+              // Deterministic right-of-way between two horses: higher index yields first, lower index keeps moving!
+              let peerIdx = bi - WB_HERD_BASE;
               let oStopped = (oFlags & WB_FLAG_STOPPED) != 0u || ob.dir.z < 0.08;
-              let yieldTie = !isPeerMount || (idx > (bi - WB_HERD_BASE));
-              if (yieldTie || oStopped) { moveFrac = min(moveFrac, max(0.05, qCap)); }
+              let sameDir = dot(facing0, obDir);
+              if (idx > peerIdx || (sameDir > 0.35 && oStopped)) {
+                moveFrac = min(moveFrac, max(0.06, qCap));
+                yieldedToPeer = true;
+              } else {
+                moveFrac = min(moveFrac, max(0.28, qCap));
+              }
+            } else {
+              // Street mounts take courteous right-of-way over pedestrians: slow to a careful walk while riders &
+              // walkers step aside, never freezing into a permanent mutual standoff!
+              let oStopped = (oFlags & WB_FLAG_STOPPED) != 0u || ob.dir.z < 0.08;
+              let pedFloor = select(0.16, 0.24, oStopped || abs(lat) > 0.35);
+              moveFrac = min(moveFrac, max(pedFloor, qCap));
             }
           }
           if (pen > 0.0) {
             if (isStat) { sawStatic = true; }
+            if (isCap || isVeh) { solidBlockedM = true; }
             let latPush = dot(sep, right0);
             let pushSign = select(sign(latPush), select(select(-1.0, 1.0, lat < 0.0), tieBias, abs(lat) < 0.22), abs(latPush) < 0.22);
             // Half-step peer-peer separation (0.48) prevents 2x mutual overshoot oscillation; full resolution for solid static/vehicle.
             let wPush = select(select(0.48, 0.85, isCap || isVeh), 1.05, isStat);
             pushRightM += pushSign * (pen + select(0.02, 0.08, isStat)) * wPush;
-            if (fwd > 0.0) { moveFrac = min(moveFrac, 0.08); }
+            if (fwd > 0.0) {
+              let penFloor = select(select(0.16, 0.08, isPeerMount && idx > (bi - WB_HERD_BASE)), 0.08, isCap || isVeh);
+              moveFrac = min(moveFrac, penFloor);
+            }
           }
         }
       }
+
+      // Bounded stall-breaker for street mounts (persisted in fate.motion.x while healthy): releases any transient
+      // narrow-lane standoff against pedestrians or peer horses cleanly while still respecting captain & wagons.
+      var mountStallS = select(0.0, clamp(fate.motion.x, 0.0, 6.0), hasInit && fate.status.x < 0.5);
+      if (!streetMountStopped && moveFrac < 0.35 && !solidBlockedM && dt > 0.0) {
+        mountStallS = min(mountStallS + dt, 6.0);
+      } else if (dt > 0.0) {
+        mountStallS = max(mountStallS - dt * 1.8, 0.0);
+      }
+      if (fate.status.x < 0.5) {
+        fate.motion.x = mountStallS;
+        fates[idx].motion.x = mountStallS;
+      }
+      let stallStart = select(1.6, 2.8, yieldedToPeer);
+      let mountEscape = select(smoothstep(stallStart, stallStart + 1.5, mountStallS), 0.0, solidBlockedM);
+      moveFrac = max(moveFrac, mountEscape * 0.78);
 
       let maxLat = select(
         streetMountHalfW,

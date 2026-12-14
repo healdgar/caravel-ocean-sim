@@ -11,6 +11,8 @@ import {
 import {
   LOCAL_LIGHT_KIND,
   buildPortLocalLights,
+  getShipLanternAnchors,
+  hullDesignToWorld,
   localLightsDuskFactor,
 } from '../js/local-lights.js';
 import { GPU_PASS_NAMES, PRIMARY_GPU_PASS_NAMES } from '../js/profiler.js';
@@ -32,6 +34,8 @@ test('Pillar 5: tiled GPU local lights WGSL shaders obey TBDR & binding contract
   assert.match(cull4, /ribbonW/);
 
   assert.match(apply4, /fn\s+llLocalShadow\(/);
+  assert.match(apply4, /fn\s+llWaterShadow\(/);
+  assert.match(apply4, /waterVis/);
   assert.match(apply4, /fn\s+llWaterNormal\(/);
   assert.match(apply4, /fn\s+llGGX\(/);
   assert.match(apply4, /saneHDR/);
@@ -131,4 +135,51 @@ test('Pillar 5: a light source with no finite position is rejected, never upload
   const { ll } = await makeLocalLightsHarness();
   const n = ll.update({ cam: { x: 0, y: 3, z: 0 }, sunElev: 0.6, exposure: 1, tradeFires: [{ intensity: 0.8 }] });
   assert.equal(n, 0);
+});
+
+test('Pillar 5: ship lanterns anchor to physical 3D stern poop lanterns via hullData and binnacle stays deck-only WINDOW', async () => {
+  const { ll, writes } = await makeLocalLightsHarness();
+  // HMS Victory heading north (0 deg), length 69.34 m, beam 15.8 m, verticalScale 4.725 m/unit, heave 0.
+  const hd = new Float32Array(24);
+  hd[0] = 1; hd[1] = 0; hd[2] = 0; hd[3] = 4.725;
+  hd[4] = 0; hd[5] = 1; hd[6] = 0;
+  hd[8] = 0; hd[9] = 0; hd[10] = -1;
+  hd[12] = 15.8; hd[13] = 69.34;
+  hd[16] = 100; hd[17] = 0; hd[18] = 200;
+
+  const victoryVessel = {
+    modelId: 'victory',
+    hullData: hd,
+    boat: { modelId: 'victory', showProw: true, x: 100, z: 200, heading: 0, length: 69.34, beam: 15.8, heave: 0 },
+  };
+  const n = ll.update({ cam: { x: 140, y: 10, z: 200 }, sunElev: -0.05, exposure: 1.0, vessels: [victoryVessel] });
+  assert.equal(n, 4, 'Victory emits 3 physical poop stern lanterns + 1 deck-only binnacle WINDOW light');
+  const list = writes.filter((w) => w.label === 'local lights list').at(-1).data;
+  const lights = [];
+  for (let i = 0; i < n; i++) {
+    const o = i * 8;
+    lights.push({ x: list[o], y: list[o + 1], z: list[o + 2], r: list[o + 3], kind: Math.floor(list[o + 7]) });
+  }
+  const lanterns = lights.filter((l) => l.kind === LOCAL_LIGHT_KIND.LANTERN);
+  const windows = lights.filter((l) => l.kind === LOCAL_LIGHT_KIND.WINDOW);
+  assert.equal(lanterns.length, 3, 'three physical hexagonal stern poop lanterns');
+  assert.equal(windows.length, 1, 'helm binnacle uses WINDOW kind so it never casts phantom water ribbons through the keel');
+  for (const l of lanterns) {
+    assert.ok(l.y > 11.0 && l.y < 12.2, `Victory stern lantern must sit at true ~11.3-11.7 m taffrail height, got y=${l.y.toFixed(2)}`);
+    assert.ok(l.z > 200 + 69.34 * 0.5, `Victory stern lantern must overhang aft of transom (z=${l.z.toFixed(2)})`);
+  }
+
+  // Open ancient/indigenous craft and river barges carry no phantom midair brass stern lanterns.
+  for (const openId of ['taino-canoe', 'oseberg', 'lusoria']) {
+    assert.equal(getShipLanternAnchors(openId).stern.length, 0, `${openId} carries no brass stern lantern`);
+  }
+  const bargeCount = ll.update({
+    cam: { x: 0, y: 5, z: 0 }, sunElev: -0.1, exposure: 1,
+    tradeVessels: [{ archetype: 4, modelId: 'lusoria', x: 10, z: 10, length: 13, heave: 0 }],
+  });
+  assert.equal(bargeCount, 0, 'open river trade barges emit no floating brass stern lantern');
+
+  // hullDesignToWorld exact parity check.
+  const pt = hullDesignToWorld(hd, [0, 2.466, 6.2756]);
+  assert.ok(Math.abs(pt[1] - 2.466 * 4.725) < 1e-4);
 });

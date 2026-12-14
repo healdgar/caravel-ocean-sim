@@ -42,9 +42,9 @@ test('the census counts submitted triangles from the families\' own indirect rec
       const plain = device.createBuffer({ size: 32, usage });
       device.queue.writeBuffer(plain, 0, new Uint32Array([3, 250000, 0, 0, 30, 2, 0, 0]));
       const census = createContinuumCensus(device);
-      const frame = async (sources) => {
+      const frame = async (sources, aux = null) => {
         const encoder = device.createCommandEncoder();
-        census.encode(encoder, sources);
+        census.encode(encoder, sources, aux);
         device.queue.submit([encoder.finish()]);
         census.afterSubmit();
         await device.queue.onSubmittedWorkDone();
@@ -56,14 +56,37 @@ test('the census counts submitted triangles from the families\' own indirect rec
       // The forest's cut shrinks: the census follows the records the GPU holds now.
       device.queue.writeBuffer(indexed, 16, new Uint32Array([384, 10, 0, 0, 0]));
       const second = await frame([{ name: 'forest', draws: [{ buffer: indexed, offset: 16, records: 2, stride: 5 }] }, { name: 'splats', draws: [{ buffer: plain, offset: 0, records: 2, stride: 4 }] }]);
+      // Pass-use multipliers, direct draws, fixed work separation, and common frameId/gpuMs.
+      const third = await frame(
+        [
+          { name: 'forest', draws: [{ buffer: indexed, offset: 16, records: 2, stride: 5, bucket: 'shadow', uses: 2, isDemand: true }] },
+          { name: 'ocean', draws: [
+            { direct: 500000, bucket: 'visibility', fixed: false },
+            { direct: 500000, bucket: 'color', fixed: false },
+          ] },
+          { name: 'effects', draws: [{ direct: 45000, bucket: 'color', fixed: true }] },
+        ],
+        { frameId: 4242, gpuMs: 14.5 },
+      );
       census.destroy();
-      return { first, second, errors };
+      return { first, second, third, errors };
     });
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.first.families, { forest: 128 * 1000 + 12 * 7, splats: 250000 + 10 * 2 });
     assert.equal(result.first.total, 128084 + 250020);
+    assert.equal(result.first.demandTotal, 128084 + 250020);
+    assert.equal(result.first.submittedTotal, 128084 + 250020);
     assert.equal(result.first.budget, CONTINUUM_TRIANGLE_BUDGET);
     assert.equal(result.second.families.forest, 128 * 10 + 12 * 7);
+    assert.equal(result.third.frameId, 4242);
+    assert.equal(result.third.gpuMs, 14.5);
+    assert.equal(result.third.demandTotal, 128 * 10 + 12 * 7);
+    assert.equal(result.third.passes.shadow, (128 * 10 + 12 * 7) * 2);
+    assert.equal(result.third.passes.visibility, 500000);
+    assert.equal(result.third.passes.color, 545000);
+    assert.equal(result.third.fixedTotal, 45000);
+    assert.equal(result.third.submittedTotal, (128 * 10 + 12 * 7) * 2 + 1045000);
+    assert.equal(result.third.scalableSubmittedTotal, result.third.submittedTotal - 45000);
   } finally {
     await browser?.close();
     server.close();

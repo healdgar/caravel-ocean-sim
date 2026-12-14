@@ -3,13 +3,13 @@
   "version": 3,
   "generator": "forestmodeler:gardenplans.marine + scripts/prepare-marine-flora.mjs",
   "atlas": {
-    "words": 1405672,
-    "bytes": 5622688,
-    "sha256": "2282e05181ea1f72f2b7806174334f97d8dbe8d518ff4dadb242b127d784a707",
+    "words": 1288230,
+    "bytes": 5152920,
+    "sha256": "1e6d7f0985edf924ca2cef46059d7874e620c8150d8b151124ee5795d227dcfb",
     "gzip": {
       "file": "atlas.bin.gz",
-      "bytes": 2465927,
-      "sha256": "50ec64b2e6ad30b6cfb0c99dfd86de278d4f14daf9fc8c9e062e5c17135f7296"
+      "bytes": 2223748,
+      "sha256": "1c1b51caf142991fbbf655ffb930cfba61ad1121f7c52dd1c6501661bc22bd5f"
     }
   },
   "types": [
@@ -42,7 +42,7 @@
       "layer": 0,
       "isRigid": true,
       "triangles": 3900,
-      "clusters": 64,
+      "clusters": 62,
       "height": 0.9807,
       "span": 1.1332,
       "swayScale": 0,
@@ -147,7 +147,7 @@
       "layer": 3,
       "isRigid": false,
       "triangles": 2811,
-      "clusters": 48,
+      "clusters": 47,
       "height": 0.9322,
       "span": 1.2382,
       "swayScale": 0.1473,
@@ -210,7 +210,7 @@
       "layer": 4,
       "isRigid": false,
       "triangles": 6732,
-      "clusters": 119,
+      "clusters": 117,
       "height": 4.3115,
       "span": 2.3148,
       "swayScale": 0.55,
@@ -273,7 +273,7 @@
       "layer": 6,
       "isRigid": false,
       "triangles": 2134,
-      "clusters": 42,
+      "clusters": 41,
       "height": 0.7294,
       "span": 0.8388,
       "swayScale": 0.3007,
@@ -356,18 +356,18 @@
       "speciesName": "AscophyllumNodosum",
       "layer": 8,
       "isRigid": false,
-      "triangles": 13830,
-      "clusters": 257,
-      "height": 0.9682,
-      "span": 1.0697,
-      "swayScale": 0.4663,
+      "triangles": 9030,
+      "clusters": 157,
+      "height": 0.9645,
+      "span": 1.0492,
+      "swayScale": 0.4651,
       "translucency": 0.58,
       "minDepthM": 0,
       "maxDepthM": 3.2,
       "substrateRock": 0.98,
       "chain": {
-        "baseTriangles": 2386,
-        "steps": 1179
+        "baseTriangles": 2234,
+        "steps": 1108
       }
     },
     {
@@ -377,18 +377,18 @@
       "speciesName": "AscophyllumNodosum",
       "layer": 8,
       "isRigid": false,
-      "triangles": 13830,
-      "clusters": 256,
-      "height": 0.9395,
-      "span": 1.1325,
-      "swayScale": 0.4575,
+      "triangles": 9030,
+      "clusters": 156,
+      "height": 0.9275,
+      "span": 1.1144,
+      "swayScale": 0.4538,
       "translucency": 0.58,
       "minDepthM": 0,
       "maxDepthM": 3.2,
       "substrateRock": 0.98,
       "chain": {
-        "baseTriangles": 2956,
-        "steps": 1473
+        "baseTriangles": 2634,
+        "steps": 1302
       }
     }
   ]

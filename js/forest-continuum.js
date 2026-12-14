@@ -19,7 +19,7 @@
 //   its manifest's type  its skeleton's rest (wind.bones: CONTINUUM_WIND_BONES of FOREST_CONTINUUM_BONE_FLOATS, as
 //              scripts/prepare-forest-continuum.mjs windSkeleton lays them), which js/wgsl/forest-continuum.js steps.
 import {
-  CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER, CONTINUUM_TYPE, continuumFloatWord, packContinuumBody, packContinuumUV, loadContinuumAtlas,
+  CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER, CONTINUUM_TYPE, continuumFloatWord, packContinuumBody, packContinuumUV, loadContinuumAtlas, continuumAtlasFitsDevice,
 } from './continuum-format.js';
 import { CONTINUUM_WIND_BONES } from './wgsl/continuum-wind.js';
 
@@ -119,9 +119,28 @@ export function validateForestContinuumManifest(manifest) {
   if (!(atlas?.words > CONTINUUM_HEADER_WORDS) || atlas.bytes !== atlas.words * 4 || !/^[0-9a-f]{64}$/.test(atlas.sha256 ?? '') || !atlas.gzip?.file) throw Error('The forest continuum atlas is malformed');
   return manifest;
 }
-// A pack's atlas, fetched, unpacked and checked. Resolves to { manifest, words }.
-export function loadForestContinuum({ assets, fetchAsset = fetch }) {
-  return loadContinuumAtlas({ assets, validate: validateForestContinuumManifest, label: 'forest', fetchAsset });
+// Fetches and validates only a pack's manifest (zero atlas.bin.gz download).
+export async function fetchForestContinuumManifest({ assets, fetchAsset = fetch, signal = null }) {
+  const path = assets['manifest.json'];
+  const response = await (signal ? fetchAsset(path, { signal }) : fetchAsset(path));
+  if (!response.ok) throw Error(`The forest continuum manifest is unavailable (${response.status}): ${path}`);
+  return validateForestContinuumManifest(await response.json());
+}
+// Preflights whether a forest continuum pack fits this GPUDevice's exact storage-binding, maxBufferSize,
+// power-of-two page floor, and 4-page limits BEFORE downloading atlas.bin.gz.
+export async function preflightForestContinuum(device, { assets, fetchAsset = fetch, signal = null }) {
+  const manifest = await fetchForestContinuumManifest({ assets, fetchAsset, signal });
+  const hasWind = Array.isArray(manifest.types) && manifest.types.length > 0 && manifest.types.every((t) => Array.isArray(t.wind?.bones) && t.wind.bones.length > 0);
+  const fit = continuumAtlasFitsDevice(device, {
+    words: manifest.atlas.words,
+    clusters: manifest.totals?.clusters ?? 0,
+    needsCones: !hasWind,
+  });
+  return { ...fit, manifest };
+}
+// A pack's atlas, fetched, unpacked and checked. Resolves to { manifest, words, prepared?, fetchReadMs?, persistRaw? }.
+export function loadForestContinuum({ assets, fetchAsset = fetch, prepareOffThread = false, signal = null }) {
+  return loadContinuumAtlas({ assets, validate: validateForestContinuumManifest, label: 'forest', fetchAsset, prepareOffThread, signal });
 }
 // The atlas of the pack a manifest describes, and its prototypes' fingerprint: a pack's continuum is its own.
 export function forestContinuumAssetsFor(manifest, { mobile = false } = {}) {

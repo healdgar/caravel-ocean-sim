@@ -164,7 +164,9 @@ function vesselVertexWGSL() { return /* wgsl */ `
   return o;
 }
 `; }
-function vesselShadeWGSL(damaged) { return /* wgsl */ `
+function vesselShadeWGSL(damaged, variant = 'full') {
+  const isSolidOnly = variant === 'solid' && !damaged;
+  return /* wgsl */ `
 fn oceanHeight(p: vec2f) -> f32 {
   var h = 0.0;
   for (var c = 0u; c < 3u; c++) {
@@ -459,8 +461,7 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
   let grainUV = in.uv;
   let materialPoint = p * vec3f(hull.size.x / 3.6, hull.right.w, hull.size.y / 12.0);
   let materialFootprint = max(length(dpdx(materialPoint)), length(dpdy(materialPoint)));
-  let uvDx = dpdx(in.uv); let uvDy = dpdy(in.uv);
-  let uvFw = abs(uvDx) + abs(uvDy);
+  let uvFw = fwidth(in.uv);
   let paintedWood = vesselPainted(in.material);
   let isProceduralFleet=hull.rig.w<.5 && abs(hull.size.y-20.0)>.2;
   let isVictory = abs(hull.rig.w - 1.0) < 0.5;
@@ -490,8 +491,6 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
   let dx = dpdx(in.world); let dy = dpdy(in.world);
   let triangleNormal=cross(dx,dy);
   let shadowNormal=triangleNormal/max(length(triangleNormal),.000000000001);
-  let sx = cross(dy,n); let sy = cross(n,dx);
-  let det = dot(dx,sx);
   let courseFw = max(fwidth(course), .001);
   let deckCourseFw = max(fwidth(deckCourse), .002);
   let along=select(p.z,p.x,abs(in.normalLocal.z)>.75 && in.material!=15u);
@@ -524,7 +523,6 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
       isDugoutCanoe
     );
   } else if (isRowingShip && in.material == 1u && abs(in.normalLocal.y) > 0.65) {
-    // Transverse rowing thwarts run across X: align vertical-grain oakAlbedo and procedural grain along X.
     oakUV = vec2f(materialPoint.z * 0.96, materialPoint.x * 0.36);
   } else if (laterSailModel(hull.rig.w) && (in.material == 20u || in.material == 23u)) {
     oakUV = vec2f(materialPoint.y * 0.96, select(materialPoint.z, materialPoint.x, abs(in.normalLocal.z) > 0.72) * 0.36);
@@ -533,7 +531,7 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
   var timber = vec3f(0.18, 0.13, 0.08);
   var relief = 0.2;
   var grain = 0.5;
-  var bump = 0.0;
+  var surfRelief = 0.0;
   var join = 0.0;
   var deckCaulk = 0.0;
   var castleMoulding = 0.0;
@@ -545,49 +543,65 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     timber = pow(textureSampleGrad(oakAlbedo, oakSampler, oakUV, oakDx, oakDy).rgb, vec3f(2.2));
     relief = dot(timber, vec3f(0.2126,0.7152,0.0722));
     if (!vesselWaterCapture) {
-      let broad = gnoise(vec2f(oakUV.x * 18.0, oakUV.y * 0.7));
-      grain = gnoise(vec2f(oakUV.x * 180.0 + broad*3.0, oakUV.y * 5.0));
       let footprint = max(length(oakDx), length(oakDy));
-      let edge=min(fract(course),1.0-fract(course));
-      let seam=select(1.0-smoothstep(.008,.035+courseFw,edge), 0.0, isDugoutCanoe || isGunwaleRail);
-      let butt=min(fract(buttCoord),1.0-fract(buttCoord));
-      let buttSeam=select(1.0-smoothstep(.0008,.003+buttFw,butt), 0.0, isDugoutCanoe || isGunwaleRail);
-      let deckEdge=min(fract(deckCourse),1.0-fract(deckCourse));
-      let deckSeam=1.0-smoothstep(.014,.038+deckCourseFw,deckEdge);
-      let deckButtEdge=min(fract(deckButtCoord),1.0-fract(deckButtCoord));
-      let deckButtSeam=1.0-smoothstep(.001,.004+deckButtFw,deckButtEdge);
-      deckCaulk=select(0.0,max(deckSeam,deckButtSeam*.85),hasGaplessDeck);
-      let castleFore=select(${ADDITIONAL_DESIGNS['santa-maria'].deckZones.find(zone=>zone.id==='forecastle').bounds[1]},${ADDITIONAL_DESIGNS.pinta.deckZones.find(zone=>zone.id==='forecastle').bounds[1]},hull.rig.w<2.5);
-      let castleAft=select(${ADDITIONAL_DESIGNS['santa-maria'].deckZones.find(zone=>zone.id==='quarter').bounds[0]},${ADDITIONAL_DESIGNS.pinta.deckZones.find(zone=>zone.id==='quarter').bounds[0]},hull.rig.w<2.5);
-      let isCastleWall=isAdditionalIberian && in.material==15u && p.y>.60 && (p.z>castleAft || p.z<castleFore);
-      castleMoulding=select(0.0,1.0-smoothstep(.14,.22,abs(fract(course*.3333)-.5)*3.0),isCastleWall);
-      castleFuttock=select(0.0,1.0-smoothstep(.038,.062,abs(fract(p.z/.62)-.5)),isCastleWall && hull.rig.w>2.5 && castleMoulding<.5);
-      let castleRelief=(castleMoulding*.0024 + castleFuttock*.0018);
-      join=select(deckCaulk*.85,max(seam,buttSeam*.8),plankedWall);
       let grainFade=1.0-smoothstep(.0004,.0018,footprint);
-      grain=mix(0.5,grain,grainFade);
-      bump=relief*.00045*(1.0-smoothstep(.0015,.006,footprint)) - join*.0014 + castleRelief;
-      ${damaged?'if(in.damage>0.05){bump+=smoothstep(0.05,0.45,clamp(in.damage,0.0,1.5))*gnoise(vec2f(p.z*28.0,p.y*165.0))*.016*(1.0-smoothstep(.002,.015,footprint));}':''}
+      if (grainFade > 0.01) {
+        let broad = gnoise(vec2f(oakUV.x * 18.0, oakUV.y * 0.7));
+        grain = mix(0.5, gnoise(vec2f(oakUV.x * 180.0 + broad*3.0, oakUV.y * 5.0)), grainFade);
+      }
+      if (plankedWall) {
+        let edge=min(fract(course),1.0-fract(course));
+        let seam=1.0-smoothstep(.008,.035+courseFw,edge);
+        let butt=min(fract(buttCoord),1.0-fract(buttCoord));
+        let buttSeam=1.0-smoothstep(.0008,.003+buttFw,butt);
+        join=max(seam,buttSeam*.8);
+      } else if (hasGaplessDeck) {
+        let deckEdge=min(fract(deckCourse),1.0-fract(deckCourse));
+        let deckSeam=1.0-smoothstep(.014,.038+deckCourseFw,deckEdge);
+        let deckButtEdge=min(fract(deckButtCoord),1.0-fract(deckButtCoord));
+        let deckButtSeam=1.0-smoothstep(.001,.004+deckButtFw,deckButtEdge);
+        deckCaulk=max(deckSeam,deckButtSeam*.85);
+        join=deckCaulk*.85;
+      }
+      var castleRelief = 0.0;
+      if (isAdditionalIberian && in.material == 15u && p.y > .60) {
+        let castleFore=select(${ADDITIONAL_DESIGNS['santa-maria'].deckZones.find(zone=>zone.id==='forecastle').bounds[1]},${ADDITIONAL_DESIGNS.pinta.deckZones.find(zone=>zone.id==='forecastle').bounds[1]},hull.rig.w<2.5);
+        let castleAft=select(${ADDITIONAL_DESIGNS['santa-maria'].deckZones.find(zone=>zone.id==='quarter').bounds[0]},${ADDITIONAL_DESIGNS.pinta.deckZones.find(zone=>zone.id==='quarter').bounds[0]},hull.rig.w<2.5);
+        if (p.z > castleAft || p.z < castleFore) {
+          castleMoulding=1.0-smoothstep(.14,.22,abs(fract(course*.3333)-.5)*3.0);
+          castleFuttock=select(0.0,1.0-smoothstep(.038,.062,abs(fract(p.z/.62)-.5)),hull.rig.w>2.5 && castleMoulding<.5);
+          castleRelief=(castleMoulding*.0024 + castleFuttock*.0018);
+        }
+      }
+      surfRelief=relief*.00045*(1.0-smoothstep(.0015,.006,footprint)) - join*.0014 + castleRelief;
+      ${damaged?'if(in.damage>0.05){surfRelief+=smoothstep(0.05,0.45,clamp(in.damage,0.0,1.5))*gnoise(vec2f(p.z*28.0,p.y*165.0))*.016*(1.0-smoothstep(.002,.015,footprint));}':''}
     }
   }
   ${damaged?`// Timber stands raw and splintered around a hole, and whatever is seen through it lies in the dark of the hold.
   let holedTimber=u32(hullDamage.scale.w)>0u && vesselWoodMaterial(in.material,paintedWood);
   var holeRim=0.0;
   if(holedTimber){holeRim=max(hullHoleRim(p),0.0);}
-`:''}  let triArea=length(triangleNormal);
-  let bumpConf=smoothstep(0.08,0.25,abs(det)/max(triArea,1e-12));
-  let safeInvDet=sign(det)/max(abs(det),max(triArea*0.08,0.000001));
-  let gradient = (dpdx(bump)*sx + dpdy(bump)*sy) * safeInvDet;
-  n = normalize(n - clamp(gradient,vec3f(-.14),vec3f(.14))*bumpConf*select(0.0,1.0,isWood));
-  var iron:VesselIronSurface;
-  if(isIron){iron=vesselIronSurface(materialPoint,materialFootprint,vesselAirFilm(wet.y));}
-  // Derivatives remain outside material-dependent control flow. They use the
-  // same surface-gradient frame as timber but a separate, filtered cast relief.
-  let ironGradient=(dpdx(iron.relief)*sx+dpdy(iron.relief)*sy)*safeInvDet;
-  if(isIron){n=normalize(n-clamp(ironGradient,vec3f(-.16),vec3f(.16))*bumpConf);}
+`:''}  var iron:VesselIronSurface;
+  if(isIron){
+    iron=vesselIronSurface(materialPoint,materialFootprint,vesselAirFilm(wet.y));
+    surfRelief=iron.relief;
+  }
+  // Unified single-derivative relief gradient for both timber and cast iron (uniform control flow, half live registers).
+  let reliefDx = dpdx(surfRelief);
+  let reliefDy = dpdy(surfRelief);
+  if (isWood || isIron) {
+    let sx = cross(dy,n); let sy = cross(n,dx);
+    let det = dot(dx,sx);
+    let triArea=length(triangleNormal);
+    let bumpConf=smoothstep(0.08,0.25,abs(det)/max(triArea,1e-12));
+    let safeInvDet=sign(det)/max(abs(det),max(triArea*0.08,0.000001));
+    let gradient = (reliefDx*sx + reliefDy*sy) * safeInvDet;
+    let lim = select(0.14, 0.16, isIron);
+    n = normalize(n - clamp(gradient,vec3f(-lim),vec3f(lim))*bumpConf);
+  }
   var albedo = timber * vec3f(1.02,.98,.88);
   var rough = clamp(.64 + (.2-relief)*.14 + (grain-.5)*.06,.54,.78); var metal = 0.0;
-  let canvasDepth = select(1.0, canvasThickness(in.uv, in.material), !vesselWaterCapture) * canvasWetDepth(wet.x);
+  var canvasDepth = 1.0;
   let plank=select(deckPlankId,board,plankedWall);
   albedo *= .88 + .16 * select(fract(sin(plank*74.17)*4321.1), 0.5, isDugoutCanoe);
   albedo *= 1.0-join*.58;
@@ -753,7 +767,7 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
   }
   if(in.material == 4u) { albedo=vec3f(0.012,0.009,0.006); rough=0.92; }
   if(isIron){albedo=iron.albedo;rough=iron.rough;metal=iron.bare;}
-  if(in.material == 9u || in.material == 13u) {
+  ${isSolidOnly ? '' : `if(in.material == 9u || in.material == 13u) {
     let clothSeam = sailClothSeam(in.uv.x);
     let clothAA = max(uvFw.x * 10.0, 0.001);
     let weaveAA = max(uvFw.x + uvFw.y, 0.001);
@@ -772,6 +786,12 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     // Optical depth: overlapped stitching, reef bands, corner tabling patches and doubled edge cloth
     // block more light, while analytic cloth-panel slope gives each cloth panel 3D pillowing.
     let stitchShade=1.0 - 0.13*seam - 0.09*hem - 0.08*reefBand - 0.06*cornerPatch - 0.22*reefGrommet;
+    if (!vesselWaterCapture) {
+      let fold=pow(0.5+0.5*cos(in.uv.x*62.83185+sin(in.uv.y*9.0)*0.35),8.0);
+      canvasDepth=(1.0+0.95*seam+0.85*hem+0.65*reefBand+0.55*cornerPatch+0.18*fold+0.035*weave)*canvasWetDepth(wet.x);
+    } else {
+      canvasDepth=canvasWetDepth(wet.x);
+    }
     albedo=vec3f(0.58,0.55,0.48)*aged*panelTone*stitchShade*(1.0+0.025*weave);
     let baseClothN=normalize(in.normal)*select(-1.0,1.0,front);
     let pillowSlope = cos(fract(in.uv.x * 10.0 + 0.5) * 3.14159265) * (1.0 - smoothstep(0.004, 0.025, weaveAA));
@@ -800,7 +820,7 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     albedo = vesselColoursPattern(clamp(in.uv.x,0.0,1.0), clamp(in.uv.y,0.0,1.0), i32(colours % 16u), colours >= 16u, flagWeave, uvFw);
     n = normalize(in.normal)*select(-1.0,1.0,front);
     rough = 0.86; metal = 0.0;
-  }
+  }`}
   var windowPaneMask = 1.0;
   var windowHoleMask = 0.0;
   var windowShardRim = 0.0;
@@ -916,14 +936,23 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     // and underwater multiple scattering are not provided by this material.
     if(vesselWaterCapture){f0=mix(vec3f(vesselWoodDielectricF0()),vec3f(0.55,0.57,0.57),iron.bare);}
   }
-  let isBuntingMat = in.material >= ${VESSEL_COLOURS_MATERIAL}u;
-  let isCanvasMat = in.material == 9u || in.material == 13u;
-  var shadowSample:vec3f;
-  if(isCanvasMat || isBuntingMat){
-    shadowSample=vesselClothShadow(in.world,shadowNormal,select(0.45,0.65,isBuntingMat));
-  }else{
+  ${isSolidOnly ? `let isRopeMatShadow = in.material == 2u || in.material == 12u || in.material == 19u;
+  var shadowSample = vec3f(1.0);
+  let needSunShadow = (sunVis[0] > 0.001 && l.y > 0.0) && (nl > 0.0001 || isRopeMatShadow);
+  if (needSunShadow || sunVis[1] > 0.001) {
     shadowSample=vesselShadow(in.world,shadowNormal);
-  }
+  }` : `let isBuntingMat = in.material >= ${VESSEL_COLOURS_MATERIAL}u;
+  let isCanvasMat = in.material == 9u || in.material == 13u;
+  let isRopeMatShadow = in.material == 2u || in.material == 12u || in.material == 19u;
+  var shadowSample = vec3f(1.0);
+  let needSunShadow = (sunVis[0] > 0.001 && l.y > 0.0) && (nl > 0.0001 || isCanvasMat || isBuntingMat || isRopeMatShadow);
+  if (needSunShadow || sunVis[1] > 0.001) {
+    if(isCanvasMat || isBuntingMat){
+      shadowSample=vesselClothShadow(in.world,shadowNormal,select(0.45,0.65,isBuntingMat));
+    }else{
+      shadowSample=vesselShadow(in.world,shadowNormal);
+    }
+  }`}
   let direct=sunIlluminance()*sunVis[0]*step(0.0,l.y)*solarShadowVisibility(shadowSample);
   // The last cube mip is a face average, not diffuse irradiance. Sampling it
   // along a vertical timber normal mixes in the sea, then counts that green
@@ -941,7 +970,12 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     // The invalid-dimensions fallback keeps the original resources reachable
     // to automatic layout reflection, matching the capture fog bypass pattern.
     sky=textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),${ENV_MIPS - 1}.0).rgb;
-    reflected=waterLight(in.world,reflect(-v,n),rough,oceanY);
+    let reflDir=reflect(-v,n);
+    if(rough>=0.85&&F.screen.x>=0.0){
+      reflected=textureSampleLevel(envCube,sampC,reflDir,rough*8.0).rgb;
+    }else{
+      reflected=waterLight(in.world,reflDir,rough,oceanY);
+    }
     bounce=textureSampleLevel(envCube,sampC,normalize(vec3f(n.x,-0.65,n.z)),7.2).rgb;
   }
   let skyVisibility=0.5+0.5*n.y;
@@ -993,7 +1027,11 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     let filmReflection=waterLight(in.world,reflect(-v,n),iron.filmRough,oceanY);
     col+=iron.film*filmReflection*F.windP[1].w*vesselEnvironment(n,v,iron.filmRough,filmF0);
   }
-  if(in.material == 9u || in.material == 13u) {
+  ${isSolidOnly ? `if (sunVis[1] > 0.001) {
+    let moonVisibility=sunVis[1]*lunarShadowVisibility(shadowSample);
+    col+=lunarSurface(n,v,diffuse,rough,f0,moonVisibility);
+  }
+  col+=lightningSurface(n,v,albedo,rough)+gunFlashSurface(in.world,n,v,albedo,rough)+worldFireSurface(in.world,n,v,albedo,rough);` : `if(in.material == 9u || in.material == 13u) {
     let through=max(dot(-n,l),0.0);
     // Thin canvas transmits light without revealing the background. Beer
     // attenuation makes grazing rays and doubled cloth denser; blue absorption
@@ -1031,41 +1069,53 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     }
   }
   col+=lightningSurface(n,v,albedo,rough)+gunFlashSurface(in.world,n,v,albedo,rough)+worldFireSurface(in.world,n,v,albedo,rough);
-  if(in.material==9u || in.material==13u || isBuntingMat){col+=lightningLight()*albedo*max(dot(-n,lightningDirection()),0.0)*.12;}
-  // Captain's & Admiral's cabin candle lanterns glowing through stern and quarter-gallery windows
-  // in the evening, night, and early morning (compensated for night exposure so they never cause bloom glare).
+  if(in.material==9u || in.material==13u || isBuntingMat){col+=lightningLight()*albedo*max(dot(-n,lightningDirection()),0.0)*.12;}`}
+  // Captain's & Admiral's cabin candle lanterns glowing through stern and quarter-gallery windows,
+  // plus physical 3D brass & crown-glass poop stern lanterns perched on the taffrail.
+  // Synchronized with localLightsDuskFactor(sunElev) and exposure-compensated to avoid bloom glare.
   if(!vesselWaterCapture){
-    let darkEnv=1.0-smoothstep(-0.02,0.10,F.sunDir.y);
+    let darkEnv=1.0-smoothstep(-0.02,0.16,F.sunDir.y);
     let deepNight=smoothstep(-0.12,-0.45,F.sunDir.y)*(1.0-smoothstep(-0.05,0.20,F.sunDir.x)*0.55);
-    let candleSchedule=darkEnv*mix(1.0,0.42,deepNight);
+    let candleSchedule=darkEnv*mix(1.0,0.52,deepNight);
     if(candleSchedule>0.001){
-      let candleExposure=1.0/max(F.post.x,1.0);
+      let candleExposure=1.0/pow(max(F.post.x,1.0),0.78);
       if(in.material==11u){
-        let bayX=select(floor(p.z*5.2),floor((p.x+1.0)*4.5),abs(in.normalLocal.z)>0.45);
-        let bayY=floor((p.y-0.65)/0.50);
-        let baySeed=fract(sin(bayX*37.1+bayY*91.7)*43758.5453);
-        // Individual cabin bays have hanging gimbaled beeswax candle lanterns with gentle flicker
         let t=hull.origin.w;
-        let flicker=0.84+0.10*sin(t*6.2+baySeed*19.3)+0.06*sin(t*14.7-baySeed*31.1)+0.04*cos(t*22.9+baySeed*7.3);
-        let localU=select(fract(p.z*5.2),fract((p.x+1.0)*4.5),abs(in.normalLocal.z)>0.45)-0.5;
-        let tierCenter=0.89+clamp(bayY,0.0,2.0)*0.51;
-        let localV=(p.y-tierCenter)/0.24;
-        // View-dependent interior parallax shifts the hanging candle flame inside the cabin
-        let viewLocal=vec3f(dot(v,hull.right.xyz),dot(v,hull.up.xyz),dot(v,-hull.forward.xyz));
-        let parallax=clamp(viewLocal.xy/max(abs(dot(n,v)),0.28),vec2f(-0.45),vec2f(0.45))*0.14;
-        let flamePos=vec2f((baySeed-0.5)*0.22-parallax.x,-0.08-parallax.y*0.6);
-        let dFlame=length((vec2f(localU,localV)-flamePos)*vec2f(1.15,1.35));
-        let flameCore=exp(-dFlame*dFlame*18.0);
-        let lanternHalo=exp(-dFlame*dFlame*3.4);
-        let ceilingWarmth=smoothstep(-0.45,0.45,localV)*0.38+0.42;
-        let candleColor=vec3f(0.42,0.19,0.045)*flameCore+vec3f(0.18,0.078,0.018)*lanternHalo+vec3f(0.065,0.026,0.006)*ceilingWarmth;
-        // Intact crown-glass panes attenuate and softly diffuse the candle; shattered holes expose the raw flame
-        let transmission=mix(windowPaneMask*0.78,1.15,windowHoleMask)+windowShardRim*0.65;
-        col+=candleColor*(candleSchedule*flicker*transmission*candleExposure);
+        // Physical 3D hexagonal stern poop lanterns on Victory (triple taffrail lanterns, p.y > 2.18)
+        // and Pinta / Santa Maria (stern.lantern on iron crane, p.z > 6.04, p.y > 1.85).
+        let isPoopLantern=(p.z>6.04 && p.y>1.85) || (hull.rig.w>0.5 && hull.rig.w<1.5 && p.z>5.90 && p.y>2.18);
+        if(isPoopLantern){
+          let lSeed=fract(sin(floor((p.x+2.0)*3.0)*41.3+17.9)*43758.5453);
+          let lFlicker=0.88+0.07*sin(t*7.1+lSeed*19.3)+0.05*cos(t*16.3-lSeed*27.1);
+          let viewGlow=0.68+0.32*abs(dot(n,v));
+          let lanternEmit=vec3f(2.45,1.22,0.30)*(candleSchedule*lFlicker*viewGlow*candleExposure);
+          col+=lanternEmit;
+        }else{
+          let bayX=select(floor(p.z*5.2),floor((p.x+1.0)*4.5),abs(in.normalLocal.z)>0.45);
+          let bayY=floor((p.y-0.65)/0.50);
+          let baySeed=fract(sin(bayX*37.1+bayY*91.7)*43758.5453);
+          // Individual cabin bays have hanging gimbaled beeswax candle lanterns with gentle flicker
+          let flicker=0.84+0.10*sin(t*6.2+baySeed*19.3)+0.06*sin(t*14.7-baySeed*31.1)+0.04*cos(t*22.9+baySeed*7.3);
+          let localU=select(fract(p.z*5.2),fract((p.x+1.0)*4.5),abs(in.normalLocal.z)>0.45)-0.5;
+          let tierCenter=0.89+clamp(bayY,0.0,2.0)*0.51;
+          let localV=(p.y-tierCenter)/0.24;
+          // View-dependent interior parallax shifts the hanging candle flame inside the cabin
+          let viewLocal=vec3f(dot(v,hull.right.xyz),dot(v,hull.up.xyz),dot(v,-hull.forward.xyz));
+          let parallax=clamp(viewLocal.xy/max(abs(dot(n,v)),0.28),vec2f(-0.45),vec2f(0.45))*0.14;
+          let flamePos=vec2f((baySeed-0.5)*0.22-parallax.x,-0.08-parallax.y*0.6);
+          let dFlame=length((vec2f(localU,localV)-flamePos)*vec2f(1.15,1.35));
+          let flameCore=exp(-dFlame*dFlame*18.0);
+          let lanternHalo=exp(-dFlame*dFlame*3.4);
+          let ceilingWarmth=smoothstep(-0.45,0.45,localV)*0.38+0.42;
+          let candleColor=vec3f(0.55,0.25,0.06)*flameCore+vec3f(0.24,0.105,0.024)*lanternHalo+vec3f(0.085,0.034,0.008)*ceilingWarmth;
+          // Intact crown-glass panes attenuate and softly diffuse the candle; shattered holes expose the raw flame
+          let transmission=mix(windowPaneMask*0.78,1.15,windowHoleMask)+windowShardRim*0.65;
+          col+=candleColor*(candleSchedule*flicker*transmission*candleExposure);
+        }
       }else if(hull.rig.w>.5 && p.z>5.15 && p.y>0.72 && (in.material==25u || in.material==21u || in.material==20u)){
         // Warm candlelight spill onto the gilded stern mullions, balusters, and window frames
         let spillFlicker=0.88+0.08*sin(hull.origin.w*6.8+p.x*5.0+p.y*7.0);
-        let mullionWeight=select(0.025,0.055,in.material==25u);
+        let mullionWeight=select(0.028,0.062,in.material==25u);
         let facingUpOrIn=clamp(0.55-0.35*in.normalLocal.y,0.15,0.85);
         col+=vec3f(0.45,0.19,0.04)*(candleSchedule*spillFlicker*mullionWeight*facingUpOrIn*candleExposure);
       }
@@ -1075,10 +1125,101 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
   return vec4f(col,1.0);
 }
 `; }
-// The vessel shading the continuum's vessel material wears (js/vessel-continuum.js): the damaged variant's prelude
-// and vesselShade, which a ship's empty damage record leaves whole, its medium composed for the water's capture when
-// `capture`. The material brings vesselAir, its vertex and its sample mask.
-export const vesselShadingWGSL=(capture=false,damaged=true)=>vesselPrelude(true,capture)+vesselShadeWGSL(damaged);
+// Specialized low-register shading pass for pure intact sail-canvas clusters (mat 9u/13u):
+// preserves exact sail weave, panel seams/hems/reefs/grommets, linen Neural PBR, cloth shadows,
+// wetness, Beer-Lambert backlit transmission, grazing flax fuzz, and shared group-0 layout while
+// stripping all wood, metal, rope, window, candle, waterLight, and solid-shadow register pressure.
+function vesselCanvasShadeWGSL() { return /* wgsl */ `
+fn vesselClothEdge(uv:vec2f,material:u32)->f32 {
+  let squareEdge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
+  let triangleEdge=min(min(uv.x,uv.y),(1.0-uv.x-uv.y)*0.70710678);
+  return select(squareEdge,triangleEdge,material==13u);
+}
+fn vesselShade(in: BoatVertex, front: bool) -> vec4f {
+  let p = in.local;
+  let wet = clamp(in.wet, vec2f(0.0), vec2f(1.0));
+  let dx = dpdx(in.world); let dy = dpdy(in.world);
+  let triangleNormal = cross(dx, dy);
+  let shadowNormal = triangleNormal / max(length(triangleNormal), 1e-12);
+  let uvFw = fwidth(in.uv);
+  let clothSeam = sailClothSeam(in.uv.x);
+  let clothAA = max(uvFw.x * 10.0, 0.001);
+  let weaveAA = max(uvFw.x + uvFw.y, 0.001);
+  let clothEdge = vesselClothEdge(in.uv, in.material);
+  let edgeAA = max(max(uvFw.x, uvFw.y), 0.0005);
+  let reefDist = min(abs(in.uv.y - 0.26), abs(in.uv.y - 0.52));
+  let reefBand = select(0.0, 1.0 - smoothstep(0.007, 0.014 + max(uvFw.y, 0.0005), reefDist), in.material == 9u);
+  let reefGrommet = select(0.0, 1.0 - smoothstep(0.003, 0.007, length(vec2f((fract(in.uv.x * 20.0) - 0.5) * 0.05, reefDist))), in.material == 9u && reefDist < 0.012);
+  let cornerDist = min(min(length(in.uv), length(in.uv - vec2f(1.0, 0.0))), min(length(in.uv - vec2f(0.0, 1.0)), length(in.uv - vec2f(1.0, 1.0))));
+  let cornerPatch = 1.0 - smoothstep(0.055, 0.085, cornerDist);
+  let weave = sin(in.uv.x * 1400.0) * sin(in.uv.y * 1800.0) * (1.0 - smoothstep(0.0004, 0.003, weaveAA));
+  let aged = 0.94 + 0.045 * gnoise(in.uv * vec2f(21.0, 16.0));
+  let panelTone = 0.985 + 0.03 * fract(sin(floor(in.uv.x * 10.0) * 91.7) * 43758.5);
+  let seam = 1.0 - smoothstep(0.004, 0.013 + clothAA, clothSeam);
+  let hem = 1.0 - smoothstep(0.006, 0.014 + edgeAA, clothEdge);
+  let stitchShade = 1.0 - 0.13 * seam - 0.09 * hem - 0.08 * reefBand - 0.06 * cornerPatch - 0.22 * reefGrommet;
+  let fold = pow(0.5 + 0.5 * cos(in.uv.x * 62.83185 + sin(in.uv.y * 9.0) * 0.35), 8.0);
+  let canvasDepth = (1.0 + 0.95 * seam + 0.85 * hem + 0.65 * reefBand + 0.55 * cornerPatch + 0.18 * fold + 0.035 * weave) * canvasWetDepth(wet.x);
+  var albedo = vec3f(0.58, 0.55, 0.48) * aged * panelTone * stitchShade * (1.0 + 0.025 * weave);
+  let baseClothN = normalize(in.normal) * select(-1.0, 1.0, front);
+  let pillowSlope = cos(fract(in.uv.x * 10.0 + 0.5) * 3.14159265) * (1.0 - smoothstep(0.004, 0.025, weaveAA));
+  let clothTang = normalize(cross(vec3f(0.0, 1.0, 0.0), baseClothN) + vec3f(0.001, 0.0, 0.0));
+  var n = normalize(baseClothN + clothTang * (pillowSlope * 0.075));
+  albedo *= mix(1.0, 0.72, wet.x);
+  var rough = mix(0.93, 0.82, wet.x);
+  let v=normalize(F.camPos.xyz-in.world); let l=F.sunDir.xyz;
+  let nl = clamp(dot(n, l), 0.0, 1.0);
+  let f0 = vec3f(0.04);
+  var shadowSample = vec3f(1.0);
+  if ((sunVis[0] > 0.001 && l.y > 0.0) || sunVis[1] > 0.001) {
+    shadowSample = vesselClothShadow(in.world, shadowNormal, 0.45);
+  }
+  let direct = sunIlluminance() * sunVis[0] * step(0.0, l.y) * solarShadowVisibility(shadowSample);
+  let sky = textureSampleLevel(envCube, sampC, vec3f(0.0, 1.0, 0.0), ${ENV_MIPS - 1}.0).rgb;
+  let reflected = textureSampleLevel(envCube, sampC, reflect(-v, n), rough * 8.0).rgb;
+  let bounce = textureSampleLevel(envCube, sampC, normalize(vec3f(n.x, -0.65, n.z)), 7.2).rgb;
+  let skyVisibility = 0.5 + 0.5 * n.y;
+  let ambient = vesselAmbient(n, sky, bounce);
+  let ao=mix(0.65,1.0,smoothstep(0.72,1.5,p.y));
+  let spec=vesselSpecular(n,v,l,rough,f0);
+  var col = (albedo / PI + spec) * direct * nl + albedo * ambient * ao + reflected * F.windP[1].w * vesselEnvironment(n, v, rough, f0);
+  let grazing = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+  let g2 = grazing * grazing;
+  col += (direct * nl + ambient * 0.42) * albedo * (g2 * g2 * (1.0 - wet.x * 0.65) * 0.038);
+  let through = max(dot(-n, l), 0.0);
+  let opticalDepth = vec3f(0.90, 1.15, 1.60) * canvasDepth;
+  let transmitted = canvasTransmission(canvasDepth, through);
+  let alignment = max(dot(-v, l), 0.0);
+  let scatter = 0.70 / PI + 0.30 * (34.0 / (2.0 * PI)) * pow(alignment, 32.0);
+  col += direct * transmitted * through * scatter;
+  let behind = sky * (1.0 - skyVisibility) + bounce * 0.22 * skyVisibility;
+  col += behind * exp(-opticalDepth) * 0.7;
+  if (sunVis[1] > 0.001) {
+    let moonVisibility = sunVis[1] * lunarShadowVisibility(shadowSample);
+    col += lunarSurface(n, v, albedo, rough, f0, moonVisibility);
+    let ml = lunarDirection(); let throughMoon = max(dot(-n, ml), 0.0);
+    let moonScatter = 0.70 / PI + 0.30 * (34.0 / (2.0 * PI)) * pow(max(dot(-v, ml), 0.0), 32.0);
+    col += lunarIlluminance() * moonVisibility * canvasTransmission(canvasDepth, throughMoon) * throughMoon * moonScatter;
+  }
+  col += lightningSurface(n, v, albedo, rough) + gunFlashSurface(in.world, n, v, albedo, rough) + worldFireSurface(in.world, n, v, albedo, rough);
+  col += lightningLight() * albedo * max(dot(-n, lightningDirection()), 0.0) * 0.12;
+  if (F.screen.x < -1.0) {
+    col += textureSampleLevel(waterScene, sampC, vec2f(0.0), 0.0).rgb
+      + textureSampleLevel(dispTex, repeatSamp, vec2f(0.0), 0, 0.0).rgb
+      + textureSampleLevel(oakAlbedo, oakSampler, vec2f(0.0), 0.0).rgb
+      + textureLoad(deckWater, vec2i(0), 0).rgb
+      + hullDamage.scale.xyz;
+  }
+  col = vesselAir(col, in.world);
+  return vec4f(col, 1.0);
+}
+`; }
+// The vessel shading the continuum's vessel material wears (js/vessel-continuum.js): supports `'full'` (all materials),
+// `'solid'` (intact hull/deck/spars/ropes/metal without canvas/cloth-shadow weight), and `'canvas'` (ultra-lean pure
+// sail clusters with exact weave, linen Neural PBR, cloth shadows, and backlit transmission).
+export const vesselShadingWGSL=(capture=false,damaged=true,variant='full')=>variant==='canvas'&&!capture&&!damaged
+  ? vesselPrelude(true,false)+vesselCanvasShadeWGSL()
+  : vesselPrelude(true,capture)+vesselShadeWGSL(damaged,variant);
 // Lean 5-binding prelude for far-body and splat ship draws (no hull textures, no Neural PBR, no rigging).
 export const vesselFarPreludeWGSL=()=>FRAME_WGSL+ATMO_CORE_WGSL+VESSEL_LIGHTING+SHADOW_SAMPLE+/* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;

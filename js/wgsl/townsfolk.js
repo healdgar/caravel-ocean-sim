@@ -221,7 +221,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     intents[id.x]=TownIntent(vec4f(vPos,0.45),vec4f(vYaw,0.0,1.0,f32(2u|8u)),vec4u(vNext,vBkt,bitcast<u32>(vCell.x),bitcast<u32>(vCell.y)));
     if(id.x<WB_WALKER_MAX){
       let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|WB_FLAG_STOPPED;
-      worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(vPos,0.36),vec4f(vYaw,0.0,0.0,f32(bFlags)));
+      worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(vPos.x+crowd.worldOffset.x,vPos.y,vPos.z+crowd.worldOffset.y,0.36),vec4f(vYaw,0.0,0.0,f32(bFlags)));
     }
     return;
   }
@@ -291,7 +291,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   intents[id.x]=TownIntent(vec4f(spot.position,spot.halfWidth),vec4f(yaw,select(w.speed,0.0,stopped),going,f32(how)),vec4u(nextIdx,bkt,bitcast<u32>(cell.x),bitcast<u32>(cell.y)));
   if(!isMounted&&id.x<WB_WALKER_MAX){
     let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|select(0u,WB_FLAG_STOPPED,stopped);
-    worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(spot.position,0.36),vec4f(yaw,0.0,select(w.speed,0.0,stopped),f32(bFlags)));
+    worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(spot.position.x+crowd.worldOffset.x,spot.position.y,spot.position.z+crowd.worldOffset.y,0.36),vec4f(yaw,0.0,select(w.speed,0.0,stopped),f32(bFlags)));
   }
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3u){
@@ -350,7 +350,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
         return;
       }
       let mFwd=vec2f(sin(mp.pos.w),cos(mp.pos.w));
-      spot=TownSpot(mp.pos.xyz,mFwd,mp.pos.xz,0.45,1.0);
+      spot=TownSpot(vec3f(mp.pos.x-crowd.worldOffset.x,mp.pos.y,mp.pos.z-crowd.worldOffset.y),mFwd,mp.pos.xz-crowd.worldOffset.xy,0.45,1.0);
       walked=mp.dir.x;
       stopped=mp.dir.z>0.5;
       bodyHeading=mp.pos.w;
@@ -442,7 +442,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       fates[id.x]=fate;
       if(id.x<WB_WALKER_MAX){
         let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|WB_FLAG_STOPPED;
-        worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(vPos,0.36),vec4f(bodyHeading,0.0,0.0,f32(bFlags)));
+        worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(vPos.x+crowd.worldOffset.x,vPos.y,vPos.z+crowd.worldOffset.y,0.36),vec4f(bodyHeading,0.0,0.0,f32(bFlags)));
       }
     }else{
     // After dark most are home — never despawn an actively engaged citizen mid-conversation.
@@ -475,7 +475,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
         let mp=worldBodies[WB_MOUNT_POSE_BASE+id.x];
         if(mp.dir.w>0.5){
           let mFwd=vec2f(sin(mp.pos.w),cos(mp.pos.w));
-          spot=TownSpot(mp.pos.xyz,mFwd,mp.pos.xz,0.45,1.0);
+          spot=TownSpot(vec3f(mp.pos.x-crowd.worldOffset.x,mp.pos.y,mp.pos.z-crowd.worldOffset.y),mFwd,mp.pos.xz-crowd.worldOffset.xy,0.45,1.0);
           walked=mp.dir.x;
           stopped=mp.dir.z>0.5;
           bodyHeading=mp.pos.w;
@@ -514,7 +514,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       var pushFwdM=0.0;
       var moveFrac=1.0;
       var sawStatic=false;
-      var hardBlocked=false;
+      var solidBlocked=false;
+      var mountBlocked=false;
       var minCloseGap=9.0;
       var closeSide=0.0;
       // 1. Pedestrian-to-pedestrian physical collision, lateral passing & shoulder-squeeze via O(1) GPU spatial hash grid.
@@ -614,6 +615,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
           let isCap=(oFlags&WB_FLAG_CAPTAIN)!=0u;
           let isVeh=(oFlags&WB_FLAG_VEHICLE)!=0u;
           let isMount=(oFlags&WB_FLAG_MOUNT)!=0u;
+          let oStopped=(oFlags&WB_FLAG_STOPPED)!=0u||ob.dir.z<0.12;
           let obDir=vec2f(sin(ob.dir.x),cos(ob.dir.x));
           let ct=wbCapsuleContact(baseSpot.position.xz,facing0,0.0,rSelf,obXZ,obDir,ob.dir.y,ob.pos.w);
           let sep=ct.xy;
@@ -629,39 +631,44 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
             let prox=1.0-clamp(max(gap,0.0)/lookGap,0.0,1.0);
             let sideSign=select(select(-1.0,1.0,lat<0.0),tieBias,abs(lat)<0.24);
             let clearNeed=max(0.0,(rSelf+ob.pos.w+select(0.42,0.95,isStat||isVeh))-abs(lat));
-            steerRightM+=sideSign*(0.42+clearNeed)*prox*select(0.95,1.80,isStat||isCap||isVeh);
+            steerRightM+=sideSign*(0.42+clearNeed)*prox*select(0.95,1.80,isStat||isCap||isVeh||isMount);
           }
           if(!stopped&&fwd>0.05&&gap<select(0.65,1.10,isVeh||isMount||isCap)&&abs(lat)<(rSelf+ob.pos.w)*0.95){
             let qCap=clamp(gap/select(0.65,1.10,isVeh||isMount||isCap),0.0,1.0);
             moveFrac=min(moveFrac,qCap);
-            if(isStat||isCap||isVeh||isMount){hardBlocked=true;}
+            if(isStat||isCap||isVeh){solidBlocked=true;}
+            else if(isMount){mountBlocked=true;}
           }
           if(pen>0.0){
             if(isStat){sawStatic=true;}
-            hardBlocked=true;
+            if(isStat||isCap||isVeh){solidBlocked=true;}
+            else if(isMount){mountBlocked=true;}
             let latPush=dot(sep,right0);
             let fwdPush=dot(sep,facing0);
             let pSign=select(sign(latPush),select(select(-1.0,1.0,lat<0.0),tieBias,abs(lat)<0.22),abs(latPush)<0.22);
             pushRightM+=pSign*(pen+select(0.02,0.06,isStat))*select(0.75,0.95,isStat||isVeh);
-            if(fwdPush<-0.18){pushFwdM-=pen*0.50;moveFrac=min(moveFrac,0.06);}
+            if(fwdPush<-0.18&&(!isMount||!oStopped)){pushFwdM-=pen*0.50;moveFrac=min(moveFrac,0.06);}
+            else if(fwdPush<-0.18&&isMount&&oStopped){pushFwdM-=pen*0.18;moveFrac=min(moveFrac,0.18);}
           }
         }
       }
-      // Stall breaker ONLY releases human-vs-human pinches after 3.2 s; NEVER ghosts through solid monuments, captain, horses, or wagons.
+      // Bounded stall-breaker releases pedestrian-vs-pedestrian AND pedestrian-vs-mount pinches so narrow streets
+      // never deadlock permanently; NEVER ghosts through solid monuments, wells, stalls, captain, or ox-carts/wagons.
+      let hardBlocked=solidBlocked;
       var stallS=select(0.0,clamp(fate.look,0.0,6.0),init&&!turnedAround);
-      if(!stopped&&moveFrac<0.35&&!hardBlocked&&dt>0.0){stallS=min(stallS+dt,6.0);}
+      if(!stopped&&moveFrac<0.35&&!solidBlocked&&dt>0.0){stallS=min(stallS+dt*select(1.0,1.35,mountBlocked),6.0);}
       else if(dt>0.0){stallS=max(stallS-dt*1.8,0.0);}
-      let escape=select(smoothstep(3.2,4.8,stallS),0.0,hardBlocked);
-      moveFrac=max(moveFrac,escape);
-      let effPushFwd=select(pushFwdM*(1.0-escape),pushFwdM,hardBlocked);
+      let escape=select(smoothstep(select(3.0,2.2,mountBlocked),select(4.6,3.6,mountBlocked),stallS),0.0,solidBlocked);
+      moveFrac=max(moveFrac,escape*select(1.0,0.72,mountBlocked));
+      let effPushFwd=select(pushFwdM*(1.0-escape),pushFwdM,solidBlocked);
       let onRigidDeck=baseCenter.onDeck>0.5;
       let maxLat=select(halfW,max(0.0,halfW-0.06),onRigidDeck);
       let wantRightM=clamp(prefRightM+clamp(steerRightM,-maxLat*1.30,maxLat*1.30),-maxLat,maxLat);
-      let maxStep=dt*select(1.75,2.6,sawStatic||hardBlocked);
+      let maxStep=dt*select(1.75,2.6,sawStatic||hardBlocked||mountBlocked);
       // Smooth rate-limited lateral steering & dt-bounded penetration separation strictly inside physical wall-to-wall halfW.
       let smoothRightM=curRightM+clamp((wantRightM-curRightM)*(1.0-exp(-dt*5.5)),-maxStep,maxStep);
       let latBound=maxLat;
-      let maxPushLat=dt*select(2.0,3.6,sawStatic||hardBlocked);
+      let maxPushLat=dt*select(2.0,3.6,sawStatic||hardBlocked||mountBlocked);
       let finalRightM=clamp(smoothRightM+clamp(pushRightM,-maxPushLat,maxPushLat),-latBound,latBound);
       var finalLatM=finalRightM*going;
       let latVel=select(0.0,(finalRightM-curRightM)/max(dt,0.016),dt>1e-4);
@@ -711,7 +718,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       fates[id.x]=fate;
       if(id.x<WB_WALKER_MAX){
         let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|select(0u,WB_FLAG_STOPPED,stopped);
-        worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(spot.position,0.36),vec4f(bodyHeading,0.0,select(w.speed*moveFrac,0.0,stopped),f32(bFlags)));
+        worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(spot.position.x+crowd.worldOffset.x,spot.position.y,spot.position.z+crowd.worldOffset.y,0.36),vec4f(bodyHeading,0.0,select(w.speed*moveFrac,0.0,stopped),f32(bFlags)));
       }
     }
     }

@@ -50,7 +50,7 @@ export async function createWaterInteraction({ device, frameUBO, hullUBO, seaVie
   // Drop shading samples sky and transmittance, but not the contact population.
   const values = new Float32Array(16);
   let shadowGroups;
-  let current = 0, prevX = 0, prevZ = 0, previousExtent = 0, previousRevision = -1, wasEnabled = false, enabled = false, needsClear = true;
+  let current = 0, prevX = 0, prevZ = 0, previousExtent = 0, previousRevision = -1, wasEnabled = false, enabled = false, needsClear = true, drawnTris = 0;
   return {
     uniform, views, sampler, contacts, drops, sheets, textures, landings, deck,values,
     setShadows(shadows){deck.setShadows(shadows);shadowGroups=renderPipes.map(p=>shadows.bind(p));},
@@ -69,6 +69,7 @@ export async function createWaterInteraction({ device, frameUBO, hullUBO, seaVie
       prevX = x; prevZ = z; previousExtent = extent; previousRevision = boat.revision; wasEnabled = enabled;
     },
     encode(cp,destination=null) {
+      drawnTris = 0;
       if (!enabled && !needsClear) return;
       needsClear = enabled;
       if(destination!==null)current=1-destination;
@@ -87,6 +88,8 @@ export async function createWaterInteraction({ device, frameUBO, hullUBO, seaVie
       // Only detached impact water is a separate transparent surface.
       pass.setPipeline(renderPipes[0]); pass.setBindGroup(0, renderGroups[current][0]); pass.setBindGroup(1,shadowGroups[0]); pass.draw(SHEET_VERTS,SHEET_COUNT);
       pass.setPipeline(renderPipes[1]); pass.setBindGroup(0, renderGroups[current][1]); pass.setBindGroup(1,shadowGroups[1]); pass.draw(6, SPRAY_COUNT);
+      drawnTris += (SHEET_VERTS * SHEET_COUNT + 6 * SPRAY_COUNT) / 3;
     },
+    get drawnTriangles() { return drawnTris + (deck.drawnTriangles || 0); },
   };
 }

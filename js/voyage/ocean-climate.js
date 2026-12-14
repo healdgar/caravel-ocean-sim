@@ -358,6 +358,38 @@ export function sampleOceanWeather(lat, lon, ms, { seed = 1550 } = {}) {
   const thunder = climateClamp(Math.max(hurricane * 1.2, shower > 0.5 ? (shower - 0.5) * 1.2 : 0, rain > 0.8 ? (rain - 0.8) * 2 : 0), 0, 1);
   const windDir = rendererDirFromCompassFrom(wind.fromBearing);
   const beaufort = beaufortNumber(windSpeed);
+  // Derive spatial frontal structure & upper-level ice/mid cloud decks directly from the synoptic system
+  // so distant gales, hurricanes, and ITCZ squalls visibly build on the true compass bearing before arriving.
+  let frontKind = 0;
+  let frontStrength = 0;
+  let frontBearing = wind.fromBearing;
+  let frontDistanceKm = 24;
+  let cirrus = climateClamp(0.18 + 0.34 * climateSmooth(26, 48, absLat) + 0.25 * doldrums + climateNoise1(ms / (DAY_MS * 0.9), vs + 47) * 0.16, 0.04, 0.88);
+  let altocumulus = climateClamp(0.10 + 0.24 * climateSmooth(24, 46, absLat) + 0.22 * doldrums + climateNoise1(ms / (DAY_MS * 0.55), vs + 53) * 0.14, 0.02, 0.78);
+  if (nearest) {
+    const rel = nearest.dKm / Math.max(120, nearest.sys.radiusKm);
+    frontBearing = initialBearing(lat, lon, nearest.sys.lat, nearest.sys.lon);
+    if (rel < 1.85) {
+      const proximity = 1 - climateSmooth(0.25, 1.85, rel);
+      frontStrength = climateClamp(0.30 + 0.70 * proximity * nearest.sys.intensity, 0, 1);
+      if (nearest.sys.kind === 'hurricane' || thunder > 0.28 || rain > 0.45) {
+        frontKind = 2; // convective cold front / squall wall
+        frontDistanceKm = climateClamp((rel - 0.55) * 32, -8, 28);
+      } else if (rel > 0.95) {
+        frontKind = 1; // approaching warm-front cirrus/cirrostratus/altocumulus progression
+        frontDistanceKm = climateClamp((rel - 0.75) * 30, 4, 30);
+        cirrus = climateClamp(Math.max(cirrus, 0.52 + 0.38 * proximity), 0, 0.95);
+        altocumulus = climateClamp(Math.max(altocumulus, 0.36 + 0.36 * proximity), 0, 0.9);
+      } else {
+        frontKind = 3; // breaking post-frontal clearing with sunlit rain showers
+        frontDistanceKm = climateClamp((rel - 0.45) * 26, -6, 22);
+      }
+    }
+  } else if (shower > 0.22) {
+    frontKind = shower > 0.48 ? 2 : 3;
+    frontStrength = climateClamp(shower * 1.1, 0, 0.92);
+    frontDistanceKm = climateClamp(18 - shower * 14, 4, 20);
+  }
   return {
     windSpeed,
     windFrom: wind.fromBearing,
@@ -373,8 +405,14 @@ export function sampleOceanWeather(lat, lon, ms, { seed = 1550 } = {}) {
     cloudDepth: climateClamp(1.6 + rain * 2.8 + doldrums * 1.5, 1, 4.8),
     cloudDensity: climateClamp(1 + rain * 0.8, 0.8, 1.9),
     cloudAnvil: climateClamp(thunder * 0.9 + doldrums * 0.25, 0, 1),
+    cirrus,
+    altocumulus,
+    frontKind,
+    frontStrength,
+    frontBearing,
+    frontDistanceKm,
     systems,
-    nearestSystem: nearest ? { kind: nearest.sys.kind, distanceKm: nearest.dKm, bearing: initialBearing(lat, lon, nearest.sys.lat, nearest.sys.lon), intensity: nearest.sys.intensity, radiusKm: nearest.sys.radiusKm } : null,
+    nearestSystem: nearest ? { kind: nearest.sys.kind, distanceKm: nearest.dKm, bearing: frontBearing, intensity: nearest.sys.intensity, radiusKm: nearest.sys.radiusKm } : null,
     beaufort,
     description: windDescription(windSpeed),
   };

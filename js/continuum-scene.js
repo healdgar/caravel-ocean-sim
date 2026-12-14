@@ -6,14 +6,15 @@
 // instance at the scene's one pixel error, and each list is drawn with one indirect call. Every family's scene is cut
 // by the same select and cast by the same shadow program (or its material's part of it); each family's material has
 // its view (and, if it is seen under water, its capture) composed by the one composer.
-import { requestOnce } from './gpu-program-cache.js';
+import { requestOnce, acquireManagedResource } from './gpu-program-cache.js';
 import { continuumPixelError, continuumSeaReach, continuumSeaLevel, packContinuumProfile } from './continuum-core.js';
 import { continuumProfile } from './continuum-profiles.js';
 import { continuumGroundView } from './continuum-ground.js';
 import { continuumHiZView, continuumHiZUniform, CONTINUUM_HIZ_TEXTURE_BINDING, CONTINUUM_HIZ_UNIFORM_BINDING } from './continuum-hiz.js';
 import {
-  CONTINUUM_HEADER, CONTINUUM_RECORD_WORDS, CONTINUUM_RECORD, CONTINUUM_LISTS, CONTINUUM_VIEW_LISTS, CONTINUUM_SHADOW_LISTS, CONTINUUM_CAPTURE_LISTS, CONTINUUM_CARD_LIST, CONTINUUM_CARD_LEVELS,
-  writeContinuumRecord, continuumAtlasTypes, continuumAtlasNeedsCones, continuumAtlasTotalWords, continuumAtlasMetaWords, buildContinuumClusterCones, computeContinuumTightSpherePair, computeContinuumCardGrid,
+  CONTINUUM_ATLAS_MAX_PAGES, CONTINUUM_HEADER, CONTINUUM_RECORD_WORDS, CONTINUUM_RECORD, CONTINUUM_LISTS, CONTINUUM_VIEW_LISTS, CONTINUUM_SHADOW_LISTS, CONTINUUM_CAPTURE_LISTS, CONTINUUM_CARD_LIST, CONTINUUM_CARD_LEVELS,
+  writeContinuumRecord, continuumAtlasTypes, continuumAtlasNeedsCones, continuumAtlasTotalWords, continuumAtlasMetaWords, continuumAtlasFitsDevice,
+  buildContinuumClusterCones, computeContinuumTightSpherePair, computeContinuumCardGrid, prepareContinuumAtlasAsync,
 } from './continuum-format.js';
 import {
   CONTINUUM_ENTRY_LAYOUT, CONTINUUM_DRAW_WORDS, CONTINUUM_DRAWS_BYTES, CONTINUUM_PLAN_WORD, CONTINUUM_PLAN_GROUPS, CONTINUUM_VIEW_BYTES, CONTINUUM_ROW, CONTINUUM_BATCH, CONTINUUM_STATE_ENTRIES,
@@ -24,7 +25,8 @@ import {
 // finds a word's page by a shift. An atlas takes as many pages as it needs, and its programs bind as many: an atlas
 // that fits one page (every family's on a device that binds 512 MiB) costs no binding more. Four pages at most: the
 // select's storage buffers are the atlas's pages, the records, the lists, the poses and the draws, eight in all.
-export const CONTINUUM_ATLAS_PAGES = 4;
+export const CONTINUUM_ATLAS_PAGES = CONTINUUM_ATLAS_MAX_PAGES;
+export { continuumAtlasFitsDevice };
 const continuumPagings = new WeakMap();
 const continuumMobileDevices = new WeakSet();
 const continuumMobileAtlasQueues = new WeakMap();
@@ -215,13 +217,68 @@ export function continuumCaptureDraw(capture, main, shadows) {
 // header + types + clusters prefix (<2%) needed by card baking and metadata readers.
 export function requestContinuumAtlas(device, label, load, options = {}) {
   return requestOnce(device, `${label} continuum atlas`, () => enqueueMobileAtlasLoad(device, async () => {
-    const { manifest, words } = await load();
-    const uploaded = uploadContinuumAtlas(device, words, label, options);
-    const metaWords = continuumAtlasMetaWords(words);
-    return { manifest, words: metaWords, atlasBytes: words.byteLength, ...uploaded };
+    const loaded = await load();
+    const { manifest, words } = loaded;
+    const uploaded = options.paced
+      ? await uploadContinuumAtlasAsync(device, words, label, { ...options, prepared: loaded.prepared ?? null })
+      : uploadContinuumAtlas(device, words, label, options);
+    const metaWords = uploaded.metaWords ?? continuumAtlasMetaWords(words);
+    if (loaded.persistRaw) loaded.persistRaw(words);
+    return { manifest, words: metaWords, atlasBytes: uploaded.atlasBytes ?? words.byteLength, ...uploaded };
   }));
 }
+// Owned ref-counted continuum atlas acquisition: offloads unpack/validation/bounds off-thread, paces GPU
+// writeBuffer uploads across frames to prevent frame gaps, and retires GPU pages via onSubmittedWorkDone() when the
+// last caller releases its handle (preventing VRAM leaks across region transitions).
+export function acquireContinuumAtlas(device, label, load, options = {}) {
+  return acquireManagedResource(
+    device,
+    `${label} continuum atlas`,
+    () => enqueueMobileAtlasLoad(device, async () => {
+      const tStart = performance.now();
+      const loaded = await load();
+      const tLoaded = performance.now();
+      const { manifest, words } = loaded;
+      const uploaded = await uploadContinuumAtlasAsync(device, words, label, {
+        ...options,
+        prepared: loaded.prepared ?? null,
+      });
+      const metaWords = uploaded.metaWords ?? continuumAtlasMetaWords(words);
+      if (loaded.persistRaw) loaded.persistRaw(words);
+      const tEnd = performance.now();
+      const timings = {
+        loadMs: +(tLoaded - tStart).toFixed(2),
+        fetchReadMs: loaded.fetchReadMs ?? 0,
+        ...(uploaded.timings ?? {}),
+        endToEndMs: +(tEnd - tStart).toFixed(2),
+      };
+      return {
+        manifest,
+        words: metaWords,
+        atlasBytes: uploaded.atlasBytes ?? words.byteLength,
+        pages: uploaded.pages,
+        buffer: uploaded.buffer,
+        types: uploaded.types,
+        tightSpheres: uploaded.tightSpheres,
+        aboveGroundSpheres: uploaded.aboveGroundSpheres,
+        cardGrid: uploaded.cardGrid,
+        timings,
+        destroy: uploaded.destroy,
+      };
+    }),
+    (atlas) => atlas?.destroy?.(),
+  ).then(({ value, release }) => ({ ...value, release }));
+}
 const CONTINUUM_UPLOAD_CHUNK_WORDS = 4 * 1024 * 1024; // 16 MiB chunks prevent large IPC staging spikes in WebKit
+const CONTINUUM_PACED_CHUNK_WORDS = 2 * 1024 * 1024; // 8 MiB paced chunks
+const CONTINUUM_PACED_FRAME_BYTES_DESKTOP = 32 * 1024 * 1024; // 32 MiB/frame cap (~1.2 ms GPU writeBuffer)
+const CONTINUUM_PACED_FRAME_BYTES_MOBILE = 16 * 1024 * 1024;
+function nextContinuumFrame() {
+  if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
 function writeBufferChunked(device, buffer, dstByteOffset, src, startWord, endWord) {
   for (let at = startWord; at < endWord; at += CONTINUUM_UPLOAD_CHUNK_WORDS) {
     const next = Math.min(endWord, at + CONTINUUM_UPLOAD_CHUNK_WORDS);
@@ -232,6 +289,90 @@ function writeBufferChunked(device, buffer, dstByteOffset, src, startWord, endWo
 // in a shared JS engine function context (which would otherwise pin 100-800 MB of raw CPU atlas words forever).
 function makeAtlasDestroy(pages) {
   return function destroy() { for (const page of pages) page.destroy(); };
+}
+// Paced asynchronous GPU atlas uploader: uses off-thread prepared bounds/cones (or prepares them off-thread) and
+// yields between frames once `maxBytesPerFrame` have been queued so multi-hundred-MiB upgrades never stall a frame.
+export async function uploadContinuumAtlasAsync(device, words, label, { cardGrid = null, prepared = null, maxBytesPerFrame = null, signal = null } = {}) {
+  const tPrep0 = performance.now();
+  let prep = prepared;
+  if (!prep) {
+    if (words.byteLength >= 4 * 1024 * 1024 && words.byteOffset === 0 && words.byteLength === words.buffer.byteLength && typeof Worker === 'function') {
+      prep = await prepareContinuumAtlasAsync({ buffer: words.buffer, compressed: false, expectedBytes: words.byteLength, verifySha256: false, label, clipBelowY: -2.2, skipCheck: true, signal });
+    } else {
+      const needCones = continuumAtlasNeedsCones(words);
+      const cones = needCones ? buildContinuumClusterCones(words) : null;
+      const conesAt = cones ? words.length : words[CONTINUUM_HEADER.cones];
+      const totalWords = cones ? words.length + cones.length : words.length;
+      const { tightSpheres, aboveGroundSpheres } = computeContinuumTightSpherePair(words, -2.2);
+      prep = { words, cones, metaWords: continuumAtlasMetaWords(words), tightSpheres, aboveGroundSpheres, types: continuumAtlasTypes(words), conesAt, totalWords, timings: { offThread: false } };
+    }
+  }
+  const tPrepEnd = performance.now();
+  const srcWords = prep.words;
+  const cones = prep.cones;
+  const totalWords = prep.totalWords;
+  const count = continuumAtlasPages(device, totalWords), { pageWords } = continuumAtlasPaging(device, count);
+  const head = cones ? srcWords.slice(0, CONTINUUM_HEADER.cones + 1) : null;
+  if (cones) head[CONTINUUM_HEADER.cones] = prep.conesAt;
+  const segments = head ? [[0, head], [head.length, srcWords.subarray(head.length)]] : [[0, srcWords]];
+  if (cones) segments.push([srcWords.length, cones]);
+  const frameCapBytes = maxBytesPerFrame ?? (isContinuumDeviceMobile(device) ? CONTINUUM_PACED_FRAME_BYTES_MOBILE : CONTINUUM_PACED_FRAME_BYTES_DESKTOP);
+  const pages = [];
+  let frameBytes = 0, uploadFrames = 1;
+  const tUpload0 = performance.now();
+  try {
+    for (let p = 0; p < count; p++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const pageStart = p * pageWords;
+      const pageEnd = Math.min(totalWords, (p + 1) * pageWords);
+      const buffer = device.createBuffer({ label: `${label} continuum atlas${count > 1 ? ` page ${p}` : ''}`, size: (pageEnd - pageStart) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      pages.push(buffer);
+      for (const [segStart, arr] of segments) {
+        const s0 = Math.max(pageStart, segStart);
+        const s1 = Math.min(pageEnd, segStart + arr.length);
+        if (s0 >= s1) continue;
+        const dstBase = (s0 - pageStart) * 4;
+        const startWord = s0 - segStart;
+        const endWord = s1 - segStart;
+        for (let at = startWord; at < endWord; at += CONTINUUM_PACED_CHUNK_WORDS) {
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+          const next = Math.min(endWord, at + CONTINUUM_PACED_CHUNK_WORDS);
+          const chunkBytes = (next - at) * 4;
+          if (frameBytes > 0 && frameBytes + chunkBytes > frameCapBytes) {
+            await nextContinuumFrame();
+            if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+            frameBytes = 0;
+            uploadFrames++;
+          }
+          device.queue.writeBuffer(buffer, dstBase + (at - startWord) * 4, arr.subarray(at, next));
+          frameBytes += chunkBytes;
+        }
+      }
+    }
+  } catch (err) {
+    for (const page of pages) page.destroy();
+    throw err;
+  }
+  const tUploadEnd = performance.now();
+  const builtCardGrid = cardGrid ? computeContinuumCardGrid(srcWords, cardGrid) : null;
+  return {
+    pages,
+    buffer: pages[0],
+    types: prep.types,
+    tightSpheres: prep.tightSpheres,
+    aboveGroundSpheres: prep.aboveGroundSpheres,
+    metaWords: prep.metaWords,
+    atlasBytes: srcWords.byteLength,
+    cardGrid: builtCardGrid,
+    timings: {
+      prepMs: +(tPrepEnd - tPrep0).toFixed(2),
+      workerTimings: prep.timings ?? null,
+      uploadMs: +(tUploadEnd - tUpload0).toFixed(2),
+      uploadFrames,
+      offThread: Boolean(prep.timings?.offThread),
+    },
+    destroy: makeAtlasDestroy(pages),
+  };
 }
 // An atlas on the GPU, in as many pages as the device needs to bind it (continuumAtlasPages), with what each of its
 // types can enter in the lists (continuumAtlasTypes): { pages, buffer (the first page, which holds its header and
@@ -394,10 +535,23 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
     }
     return groups;
   };
-  const drawList = (pass, index) => {
+  const listUses = {
+    visibility: new Uint32Array(CONTINUUM_LISTS.length),
+    color: new Uint32Array(CONTINUUM_LISTS.length),
+    shadow: new Uint32Array(CONTINUUM_LISTS.length),
+    capture: new Uint32Array(CONTINUUM_LISTS.length),
+  };
+  const resetListUses = () => {
+    listUses.visibility.fill(0);
+    listUses.color.fill(0);
+    listUses.shadow.fill(0);
+    listUses.capture.fill(0);
+  };
+  const drawList = (pass, index, bucket = 'color') => {
     const [at, n] = lists[index];
     pass.setVertexBuffer(0, list, at * 8, n * 8);
     pass.drawIndirect(draws, index * 16);
+    if (listUses[bucket]) listUses[bucket][index]++;
   };
   let count = 0, destroyed = false, cards = null, cellCards = null;
   const drawCards = (pass) => {
@@ -407,7 +561,7 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
     pass.setBindGroup(1, cards.bindings.cloudGroup);
     pass.setBindGroup(2, cards.dataGroup);
     pass.setBindGroup(3, cards.atlas.bindGroup);
-    drawList(pass, CONTINUUM_VIEW_LISTS - 1);
+    drawList(pass, CONTINUUM_VIEW_LISTS - 1, 'color');
   };
   // The view's cell cards, by their material's own card program and its groups.
   const drawCellCards = (pass) => {
@@ -415,7 +569,7 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
     pass.setPipeline(cellCards.pipeline);
     cellCards.groups.forEach((bound, index) => { if (bound) pass.setBindGroup(index, bound); });
     pass.setBindGroup(view.material.data.group, cellCards.dataGroup);
-    drawList(pass, CONTINUUM_CARD_LIST);
+    drawList(pass, CONTINUUM_CARD_LIST, 'color');
   };
   const scene = {
     capacity, lists, list, draws, records, words, floats, poses: poses ?? ownPoses, paging,
@@ -487,6 +641,7 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
     // in that buffer's fourth word (its first three, its own workgroups, are not read); its count is then its capacity.
     encode(pass, indirect = null) {
       if (destroyed) return;
+      resetListUses();
       setFloat(4, continuumPixelError());
       const seaReach = continuumSeaReach(), seaY = continuumSeaLevel();
       setFloat(seaAt, seaY + seaReach);
@@ -522,7 +677,7 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
       pass.setBindGroup(0, groups.frame); pass.setBindGroup(1, groups.data);
       if (program.own) pass.setBindGroup(2, groups.own);
       const limit = cards ? CONTINUUM_VIEW_LISTS - 1 : CONTINUUM_VIEW_LISTS;
-      for (let index = 0; index < limit; index++) drawList(pass, index);
+      for (let index = 0; index < limit; index++) drawList(pass, index, 'visibility');
     },
     drawEqual(pass, sceneGroup, second, visibilityOwn = null) {
       if (destroyed || !count || !equalDrawn || !view?.equalPipeline) return;
@@ -530,7 +685,7 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
       pass.setPipeline(view.equalPipeline);
       pass.setBindGroup(0, sceneGroup); pass.setBindGroup(1, second); pass.setBindGroup(view.material.data.group, equalDrawn);
       const limit = cards ? CONTINUUM_VIEW_LISTS - 1 : CONTINUUM_VIEW_LISTS;
-      for (let index = 0; index < limit; index++) drawList(pass, index);
+      for (let index = 0; index < limit; index++) drawList(pass, index, 'color');
       drawCards(pass);
       drawCellCards(pass);
     },
@@ -543,7 +698,7 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
       pass.setPipeline(view.pipeline);
       pass.setBindGroup(0, sceneGroup); pass.setBindGroup(1, second); pass.setBindGroup(view.material.data.group, drawn);
       const limit = cards ? CONTINUUM_VIEW_LISTS - 1 : CONTINUUM_VIEW_LISTS;
-      for (let index = 0; index < limit; index++) drawList(pass, index);
+      for (let index = 0; index < limit; index++) drawList(pass, index, 'color');
       drawCards(pass);
       drawCellCards(pass);
     },
@@ -551,7 +706,7 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
     // (js/shadows.js createVesselShadows). Its material's own shadow program casts it where it has one, its `own`
     // entries bound as that program's group 2; the kernel's casts the rest, and a material with no canvas casts nothing
     // into a canvas map.
-    drawShadow(pass, { part = 'whole', own = null } = {}) {
+    drawShadow(pass, { part = 'whole', own = null, drawClusters = null } = {}) {
       if (destroyed || !count) return;
       const program = view?.shadows?.[part] ?? (part === 'canvas' ? null : P.shadow);
       if (!program) return;
@@ -559,26 +714,44 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
       pass.setPipeline(program.pipeline);
       pass.setBindGroup(0, groups.frame); pass.setBindGroup(1, groups.data);
       if (program.own) pass.setBindGroup(2, groups.own);
-      scene.drawCoarse(pass);
+      if (drawClusters) {
+        drawList(pass, 4, 'shadow');
+        drawClusters(pass);
+      } else {
+        scene.drawCoarse(pass);
+      }
     },
     // The shadow map's lists, the coarse cut it casts, by whatever pipeline and groups are bound.
     drawCoarse(pass) {
       if (destroyed || !count) return;
-      for (const index of CONTINUUM_SHADOW_LISTS) drawList(pass, index);
+      for (const index of CONTINUUM_SHADOW_LISTS) drawList(pass, index, 'shadow');
     },
     // The captures' lists: the view's own clusters and far body (no horizon splats), of the instances the sea as it
     // now runs can reach, so floating and sunken bodies are cut as the view cuts them and nothing clear of the water
     // costs a capture a vertex.
     drawCaptureLists(pass) {
       if (destroyed || !count) return;
-      for (const index of CONTINUUM_CAPTURE_LISTS) drawList(pass, index);
+      for (const index of CONTINUUM_CAPTURE_LISTS) drawList(pass, index, 'capture');
     },
+    drawList,
     dataGroup: dataGroupFor,
     // For the continuum census (js/continuum-census.js): the real triangles the scene's error asked of the view,
-    // alongside the draw/list buffer so diagnostics can also read submitted hardware triangles, shadow cuts, and list fill.
+    // alongside the draw/list buffer and exact per-pass draw uses from this frame so the GPU census sums both
+    // pre-clamp demand and true hardware-submitted triangles across visibility, color, shadow, and capture passes.
     continuumDraws() {
       return !destroyed && count
-        ? [{ buffer: draws, offset: CONTINUUM_DRAW_WORDS * 4, records: CONTINUUM_VIEW_LISTS, stride: 1, continuumScene: { buffer: draws, words: CONTINUUM_PLAN_WORD, capacity, lists, label } }]
+        ? [{
+          buffer: draws, offset: CONTINUUM_DRAW_WORDS * 4, records: CONTINUUM_VIEW_LISTS, stride: 1, bucket: 'demand',
+          continuumScene: {
+            buffer: draws, words: CONTINUUM_PLAN_WORD, capacity, lists, label,
+            listUses: {
+              visibility: listUses.visibility.slice(),
+              color: listUses.color.slice(),
+              shadow: listUses.shadow.slice(),
+              capture: listUses.capture.slice(),
+            },
+          },
+        }]
         : [];
     },
     destroy() { destroyed = true; for (const resource of [records, ownPoses, list, draws, viewBuffer, batches]) resource?.destroy(); },

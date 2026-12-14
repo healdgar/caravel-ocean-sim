@@ -219,7 +219,7 @@ test('runtime.js folk("all") populates Cacilhas and EVERY settlement on lisbon-1
 test('TOWNSFOLK_WALK, townsfolk.js, and main.js wire CARAVAN_POSE_FLAG, bridge clamping, and multi-settlement reach', () => {
   assert.match(TOWNSFOLK_WALK, /let isCaravanPose=\(w\.flags&32u\)!=0u;/);
   assert.match(TOWNSFOLK_WALK, /let onRigidDeck=baseCenter\.onDeck>0\.5;/);
-  assert.match(TOWNSFOLK_WALK, /max\(continuumGroundLift\(position\.xz\),-0\.55\)/);
+  assert.match(TOWNSFOLK_WALK, /max\(continuumGroundLift\((?:position|worldPos)\.xz\),-0\.55\)/);
   assert.match(TOWNSFOLK_WALK, /isPriority=.*isCaravanPose/);
 
   // assignStreetMountsToWalkers must never promote walking caravan drivers (flag 32) to urban mounts.

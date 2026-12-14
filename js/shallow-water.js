@@ -674,7 +674,9 @@ export async function createShallowWater({
     stats.dispatches++;
   }
 
+  let drawnSprayTris = 0;
   function encodeSprayUpdate(pass) {
+    drawnSprayTris = 0;
     if (destroyed || !active) return;
     // Continuous breaking waves live natively on the 6.25cm 3D ocean mesh (OCEAN_VS + OCEAN_FS);
     // SWE emitters feed crisp velocity-stretched ballistic water spray & rock-impact curtains only!
@@ -689,6 +691,7 @@ export async function createShallowWater({
     pass.setPipeline(sprayRenderPipe);
     pass.setBindGroup(0, sprayRenderGroup);
     pass.draw(6, SURF_SPRAY_COUNT, 0, 0);
+    drawnSprayTris += (6 * SURF_SPRAY_COUNT) / 3;
   }
 
   function destroy() {
@@ -708,6 +711,7 @@ export async function createShallowWater({
     encodeSubstep,
     encodeSprayUpdate,
     drawSpray,
+    get drawnTriangles() { return drawnSprayTris; },
     destroy,
   };
 }

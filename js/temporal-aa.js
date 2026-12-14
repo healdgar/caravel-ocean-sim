@@ -2,8 +2,13 @@
 // Pillar 6: Motion-Vector Temporal Anti-Aliasing (TAA / TSR) with 8-sample Halton(2,3)
 // sub-pixel projection jitter, ping-pong HDR history buffers, YCoCg variance clipping,
 // and FidelityFX RCAS contrast-adaptive sharpening.
+import { boatRotate } from './boat.js';
 import { requestOnce } from './gpu-program-cache.js';
-import { createTAAResolveWGSL, createTAASharpenWGSL } from './wgsl/temporal-aa.js';
+import { TAA_MAX_VESSELS, createTAAResolveWGSL, createTAASharpenWGSL } from './wgsl/temporal-aa.js';
+
+const TAA_MOTION_FLOATS = 4 + TAA_MAX_VESSELS * 32;
+const TAA_MOTION_BYTES = TAA_MOTION_FLOATS * 4;
+const TAA_D2R = Math.PI / 180;
 
 // 8-sample centered Halton(2, 3) sub-pixel jitter sequence scaled by 0.55x so native 4x MSAA
 // keeps textures razor-crisp on gently rolling decks and pans while eliminating edge/specular shimmer.
@@ -64,6 +69,15 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
   // TAAParams: mat4x4f (16 floats) + prevCamPos (4) + dims (4) + tuning (4) = 28 floats = 112 bytes.
   const paramsBuf = device.createBuffer({ label: 'TAA params', size: 112, usage: B.UNIFORM | B.COPY_DST });
   const paramsData = new Float32Array(28);
+  // TAAMotion: counts (vec4u) + up to TAA_MAX_VESSELS previous/current rigid GPU vessel transforms.
+  const motionBuf = device.createBuffer({ label: 'TAA vessel motion', size: TAA_MOTION_BYTES, usage: B.UNIFORM | B.COPY_DST });
+  const motionData = new ArrayBuffer(TAA_MOTION_BYTES);
+  const motionU32 = new Uint32Array(motionData);
+  const motionF32 = new Float32Array(motionData);
+  const basisR = new Float32Array(3), basisU = new Float32Array(3), basisF = new Float32Array(3);
+  let prevVessels = new Map();
+  let nextVessels = new Map();
+  const tvScratch = [];
   const linSamp = device.createSampler({
     label: 'TAA history linear',
     magFilter: 'linear',
@@ -76,6 +90,7 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
   let prevCamX = 0, prevCamY = 0, prevCamZ = 0, prevFovY = 1.0;
   let width = 0, height = 0;
   let historyTex = [null, null], historyView = [null, null];
+  let depthHistTex = [null, null], depthHistView = [null, null];
   let rcasTex = null, rcasView = null;
   let resolveGroups = [null, null], sharpenGroups = [null, null];
 
@@ -89,10 +104,14 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
   let destroyed = false;
 
   const disposeTargets = () => {
-    historyTex[0]?.destroy(); historyTex[1]?.destroy(); rcasTex?.destroy();
+    historyTex[0]?.destroy(); historyTex[1]?.destroy();
+    depthHistTex[0]?.destroy(); depthHistTex[1]?.destroy();
+    rcasTex?.destroy();
     historyTex = [null, null]; historyView = [null, null];
+    depthHistTex = [null, null]; depthHistView = [null, null];
     rcasTex = rcasView = null;
     resolveGroups = [null, null]; sharpenGroups = [null, null];
+    prevVessels.clear();
     historyValid = false;
   };
 
@@ -110,7 +129,7 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
     set motionAlpha(v) { if (Number.isFinite(v)) motionAlpha = Math.max(0.1, Math.min(0.95, v)); },
     get historyValid() { return historyValid; },
     get jitter() { return lastJitter; },
-    reset() { historyValid = false; },
+    reset() { historyValid = false; prevVessels.clear(); },
 
     jitterFor(frameIndex, active = true) {
       if (!enabled || !active || destroyed) {
@@ -132,6 +151,11 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
         device.createTexture({ label: 'TAA history 1', size: [w, h], format, usage: histUsage }),
       ];
       historyView = [historyTex[0].createView(), historyTex[1].createView()];
+      depthHistTex = [
+        device.createTexture({ label: 'TAA depth history 0', size: [w, h], format: 'r32float', usage: histUsage }),
+        device.createTexture({ label: 'TAA depth history 1', size: [w, h], format: 'r32float', usage: histUsage }),
+      ];
+      depthHistView = [depthHistTex[0].createView(), depthHistTex[1].createView()];
       rcasTex = device.createTexture({ label: 'TAA RCAS out', size: [w, h], format, usage: T.STORAGE_BINDING | T.COPY_SRC });
       rcasView = rcasTex.createView();
 
@@ -148,6 +172,9 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
             { binding: 4, resource: depthView },
             { binding: 5, resource: linSamp },
             { binding: 6, resource: historyView[cur] },
+            { binding: 7, resource: depthHistView[prev] },
+            { binding: 8, resource: depthHistView[cur] },
+            { binding: 9, resource: { buffer: motionBuf } },
           ],
         });
         sharpenGroups[cur] = device.createBindGroup({
@@ -164,9 +191,10 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
       historyValid = false;
     },
 
-    encode(encoder, { hdrTex, viewProj, camPos, fovY = 1.0, active = true, resetHistory = false, profiler } = {}) {
+    encode(encoder, { hdrTex, viewProj, camPos, fovY = 1.0, active = true, resetHistory = false, vessels = null, tradeVessels = null, profiler } = {}) {
       if (destroyed || !enabled || !active || !resolveGroups[0] || !hdrTex || !rcasTex || !viewProj || !camPos) {
         historyValid = false;
+        prevVessels.clear();
         return false;
       }
 
@@ -174,6 +202,82 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
       const camJump = Math.hypot(camPos.x - prevCamX, camPos.y - prevCamY, camPos.z - prevCamZ);
       const fovJump = Math.abs((fovY || 1.0) - prevFovY);
       const valid = historyValid && !resetHistory && camJump < 12.0 && fovJump < 0.05;
+
+      // Pack previous + current rigid GPU vessel transforms so moving ships, spars, and rigging reproject cleanly
+      // even when the camera is stationary.
+      nextVessels.clear();
+      let vesselSlots = 0;
+      const pushVessel = (key, ox, oy, oz, rx, ry, rz, ux, uy, uz, fx, fy, fz, beam, len) => {
+        if (!Number.isFinite(ox) || !Number.isFinite(oy) || !Number.isFinite(oz)) return;
+        const prev = valid ? prevVessels.get(key) : null;
+        let rec = prev;
+        if (prev && vesselSlots < TAA_MAX_VESSELS) {
+          const jump = Math.hypot(ox - prev[0], oy - prev[1], oz - prev[2]);
+          const rotDelta = 1.0 - Math.min(
+            rx * prev[3] + ry * prev[4] + rz * prev[5],
+            ux * prev[6] + uy * prev[7] + uz * prev[8],
+            fx * prev[9] + fy * prev[10] + fz * prev[11],
+          );
+          if (jump < 12.0 && (jump > 1e-4 || rotDelta > 1e-6)) {
+            const b = Math.max(2.0, beam || 6.0);
+            const l = Math.max(6.0, len || 20.0);
+            const deckH = Math.max(3.5, b * 0.65);
+            const mastTop = Math.max(l * 1.15, b * 3.8, 12.0);
+            const off = 4 + vesselSlots * 32;
+            motionF32[off + 0] = ox; motionF32[off + 1] = oy; motionF32[off + 2] = oz; motionF32[off + 3] = b * 0.64;
+            motionF32[off + 4] = rx; motionF32[off + 5] = ry; motionF32[off + 6] = rz; motionF32[off + 7] = l * 0.65;
+            motionF32[off + 8] = ux; motionF32[off + 9] = uy; motionF32[off + 10] = uz; motionF32[off + 11] = mastTop;
+            motionF32[off + 12] = fx; motionF32[off + 13] = fy; motionF32[off + 14] = fz; motionF32[off + 15] = deckH;
+            motionF32[off + 16] = prev[0]; motionF32[off + 17] = prev[1]; motionF32[off + 18] = prev[2]; motionF32[off + 19] = Math.max(b * 1.45, l * 0.44);
+            motionF32[off + 20] = prev[3]; motionF32[off + 21] = prev[4]; motionF32[off + 22] = prev[5]; motionF32[off + 23] = l * 0.78;
+            motionF32[off + 24] = prev[6]; motionF32[off + 25] = prev[7]; motionF32[off + 26] = prev[8]; motionF32[off + 27] = l * 1.05;
+            motionF32[off + 28] = prev[9]; motionF32[off + 29] = prev[10]; motionF32[off + 30] = prev[11]; motionF32[off + 31] = Math.max(4.5, b * 0.65);
+            vesselSlots++;
+          }
+        }
+        if (!rec) rec = new Float32Array(12);
+        rec[0] = ox; rec[1] = oy; rec[2] = oz;
+        rec[3] = rx; rec[4] = ry; rec[5] = rz;
+        rec[6] = ux; rec[7] = uy; rec[8] = uz;
+        rec[9] = fx; rec[10] = fy; rec[11] = fz;
+        nextVessels.set(key, rec);
+      };
+
+      if (vessels && vessels.length) {
+        for (let i = 0; i < vessels.length; i++) {
+          const v = vessels[i];
+          const d = v?.hullData;
+          if (!d) continue;
+          const key = v.id ?? v.boat?.id ?? `fleet-${i}`;
+          pushVessel(key, d[16], d[17], d[18], d[0], d[1], d[2], d[4], d[5], d[6], d[8], d[9], d[10], d[12] || v.boat?.beam, d[13] || v.boat?.length);
+        }
+      }
+      if (tradeVessels && tradeVessels.length) {
+        tvScratch.length = 0;
+        for (let i = 0; i < tradeVessels.length; i++) {
+          const b = tradeVessels[i];
+          if (!b || b.damage?.settledWreck) continue;
+          const dx = b.x - camPos.x, dz = b.z - camPos.z;
+          const dist2 = dx * dx + dz * dz;
+          if (dist2 > 450 * 450) continue;
+          tvScratch.push({ b, dist2 });
+        }
+        if (tvScratch.length > 1) tvScratch.sort((a, b) => a.dist2 - b.dist2);
+        const cap = Math.min(tvScratch.length, TAA_MAX_VESSELS);
+        for (let i = 0; i < cap; i++) {
+          const b = tvScratch[i].b;
+          const hd = (b.heading ?? 0) * TAA_D2R, pt = b.pitch ?? 0, rl = b.roll ?? 0;
+          boatRotate(basisR, 1, 0, 0, hd, pt, rl);
+          boatRotate(basisU, 0, 1, 0, hd, pt, rl);
+          boatRotate(basisF, 0, 0, -1, hd, pt, rl);
+          pushVessel(`tv-${b.id ?? i}`, b.x, b.heave ?? 0, b.z, basisR[0], basisR[1], basisR[2], basisU[0], basisU[1], basisU[2], basisF[0], basisF[1], basisF[2], b.beam, b.length);
+        }
+      }
+      const swapMap = prevVessels;
+      prevVessels = nextVessels;
+      nextVessels = swapMap;
+      motionU32[0] = vesselSlots; motionU32[1] = 0; motionU32[2] = 0; motionU32[3] = 0;
+      device.queue.writeBuffer(motionBuf, 0, motionData, 0, 16 + vesselSlots * 128);
 
       paramsData.set(valid ? prevViewProj : viewProj, 0);
       paramsData[16] = valid ? prevCamX : camPos.x;
@@ -225,6 +329,7 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
       destroyed = true;
       disposeTargets();
       paramsBuf.destroy();
+      motionBuf.destroy();
     },
   };
 }

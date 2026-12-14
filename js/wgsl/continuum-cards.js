@@ -219,24 +219,41 @@ export function continuumCardViewWGSL(paging = CONTINUUM_SINGLE_PAGE) {
 struct ContinuumCardVarying {
   @builtin(position) position:vec4f,
   @location(0) worldOnPlane:vec3f,
-  @location(1) corner:vec2f,
-  @location(2) @interpolate(flat) centreRadius:vec4f,
-  @location(3) @interpolate(flat) turn:vec4f,
-  @location(4) @interpolate(flat) viewDirLocal:vec3f,
-  @location(5) @interpolate(flat) cardRightLocal:vec3f,
-  @location(6) @interpolate(flat) cardUpLocal:vec3f,
-  @location(7) @interpolate(flat) coverage:vec4u,
-  @location(8) @interpolate(flat) info:vec4u, // layer, model, spareX, 0
-  @location(9) @interpolate(flat) place:vec3f,
+  @location(1) @interpolate(flat) centreRadius:vec4f,
+  @location(2) @interpolate(flat) turn:vec4f,
+  @location(3) @interpolate(flat) viewDirLocal:vec3f,
+  @location(4) @interpolate(flat) stretch:vec4f,
+  @location(5) @interpolate(flat) cardScale:vec3f, // placeScale, cardLocalR, thinned
+  @location(6) @interpolate(flat) coverage:vec4u,
+  @location(7) @interpolate(flat) info:vec4u, // layer, model, spareX, 0
+  @location(8) @interpolate(flat) place:vec3f,
   // A seasonal family's (CONTINUUM_CARD_SEASONAL): its bare tile, its leaves' season colour (square-rooted, and how
   // far toward it), and the share of its crown in leaf (f32).
-  @location(10) @interpolate(flat) season:vec4u
+  @location(9) @interpolate(flat) season:vec4u
 };
 
 struct ContinuumCardOut {
   @location(0) colour:vec4f,
-  @builtin(sample_mask) mask:u32
+  @builtin(sample_mask) mask:u32,
+  @builtin(frag_depth) depth:f32
 };
+
+// Exact inverse and forward linear placement transforms matching continuumPlace / continuumTurnNormal
+// (js/wgsl/continuum-cut.js) so stretched and sheared instances map accurately into and out of baked card space.
+fn continuumCardInvLinear(turn:vec4f,scale:f32,stretch:vec4f,w:vec3f)->vec3f {
+  let invTurn=vec4f(-turn.xyz,turn.w);
+  var q=continuumQuat(invTurn,w)/max(scale,1e-6);
+  q.y-=q.z*stretch.w;
+  return q/max(stretch.xyz,vec3f(1e-4));
+}
+fn continuumCardFwdLinear(turn:vec4f,scale:f32,stretch:vec4f,v:vec3f)->vec3f {
+  let s=v*stretch.xyz;
+  return continuumQuat(turn,vec3f(s.x,s.y+s.z*stretch.w,s.z)*scale);
+}
+fn continuumCardTurnNormal(turn:vec4f,stretch:vec4f,n:vec3f)->vec3f {
+  let b=n/max(stretch.xyz,vec3f(1e-3));
+  return normalize(continuumQuat(turn,normalize(vec3f(b.x,b.y,b.z-stretch.w*b.y))));
+}
 
 fn continuumCardCityWash(tint:f32)->vec3f {
   let idx=floor(tint);
@@ -327,31 +344,30 @@ fn continuumCardFinish(world:vec3f,n:vec3f,albedo:vec3f,diffuse:f32,ambientVisib
   if(bound.w<=0.0){out.position=CONTINUUM_HIDDEN;return out;}
   // The card's picture is baked of the body at rest and framed to its rest sphere, so the card is that size. The
   // kind's bound is where the body may go (a tree's bones swaying, a pose's slack), not how big it is: sized by it, a
-  // tree is drawn the larger the harder the wind blows.
-  let baseR=cardSp.w*record.place.w*continuumScale(record)*CONTINUUM_CARD_PAD;
+  // tree is drawn the larger the harder the wind blows. continuumScale(record) already includes record.place.w.
+  let stretch=continuumStretch(record);
+  let cardLocalR=cardSp.w*CONTINUUM_CARD_PAD;
+  let baseR=cardLocalR*continuumScale(record);
   let centre=continuumPlace(record,bound.xyz)+lift;
   let toEyeVec=(F.camPos.xyz-continuumShift())-centre;
   let dist=max(length(toEyeVec),1e-3);
   let toEye=toEyeVec/dist;
-  let invTurn=vec4f(-record.turn.xyz,record.turn.w);
-  let viewDirLocal=normalize(continuumQuat(invTurn,toEye));
-  let basis=continuumCardBasis(viewDirLocal);
-  let rightW=normalize(continuumQuat(record.turn,basis[0]));
-  let upW=normalize(continuumQuat(record.turn,basis[1]));
+  let viewDirLocal=normalize(continuumCardInvLinear(record.turn,record.place.w,stretch,toEyeVec));
+  let worldBasis=continuumCardBasis(toEye);
+  let rightW=worldBasis[0];
+  let upW=worldBasis[1];
   let perspBoost=clamp(dist/max(dist-baseR,0.25*baseR),1.0,1.18);
   let triR=baseR*thinned*perspBoost;
   let triCorner=array<vec2f,3>(vec2f(0.0,2.0),vec2f(-1.7320508,-1.0),vec2f(1.7320508,-1.0))[min(vertex,2u)];
   let worldOnPlane=centre+rightW*(triCorner.x*triR)+upW*(triCorner.y*triR);
   let layer=select(0xffffffffu,cardLayers[model],model<arrayLength(&cardLayers));
-  // Analytic front-pulled depth without frag_depth preserves full GPU Early-Z rejection while tight framing prevents plinth overhang.
-  out.position=continuumCardClipPulled(worldOnPlane,baseR*0.14);
+  out.position=continuumCardClipPulled(worldOnPlane,0.0);
   out.worldOnPlane=worldOnPlane;
-  out.corner=triCorner*perspBoost;
   out.centreRadius=vec4f(centre,baseR);
   out.turn=record.turn;
   out.viewDirLocal=viewDirLocal;
-  out.cardRightLocal=basis[0];
-  out.cardUpLocal=basis[1];
+  out.stretch=stretch;
+  out.cardScale=vec3f(record.place.w,cardLocalR,thinned);
   out.coverage=vec4u(CONTINUUM_SPLAT_ENTRY,state.x&65535u,record.tag.z,continuumView.counts.y);
   out.info=vec4u(layer,model,record.spare.x,0u);
   out.place=record.place.xyz;
@@ -401,8 +417,15 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
 }
 
 @fragment fn continuumCardFS(v:ContinuumCardVarying)->ContinuumCardOut {
-  let dcx=dpdx(v.corner);
-  let dcy=dpdy(v.corner);
+  let centre=v.centreRadius.xyz;
+  let baseR=v.centreRadius.w;
+  let cardR=max(v.cardScale.y*v.cardScale.z,1e-4);
+  let eyeToFrag=(F.camPos.xyz-continuumShift())-v.worldOnPlane;
+  let rayLocal=normalize(continuumCardInvLinear(v.turn,v.cardScale.x,v.stretch,eyeToFrag));
+  let pRaw=continuumCardInvLinear(v.turn,v.cardScale.x,v.stretch,v.worldOnPlane-centre)/cardR;
+  let p0=pRaw-rayLocal*dot(pRaw,rayLocal);
+  let dcx=dpdx(p0);
+  let dcy=dpdy(p0);
   let grid=max(cardParams.x&65535u,2u);
   let tilesPerSide=max(cardParams.x>>16u,1u);
   let invTiles=1.0/f32(tilesPerSide);
@@ -420,15 +443,12 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   let invGridM1=1.0/f32(grid-1u);
 
   let handoffMask=continuumMask(v.coverage,v.position.xy,salt,vec2f(0.0));
-  let r2=dot(v.corner,v.corner);
+  let r2=dot(p0,p0);
   if(handoffMask==0u||r2>1.12){
-    return ContinuumCardOut(vec4f(0.0),0u);
+    return ContinuumCardOut(vec4f(0.0),0u,v.position.z);
   }
 
-  let centre=v.centreRadius.xyz;
-  let baseR=v.centreRadius.w;
   var layerU=v.info.x;
-  let p0=v.cardRightLocal*v.corner.x+v.cardUpLocal*v.corner.y;
   // A crown partly out of leaf: its bare tile where its leaves are gone, a clump of them a texel at the mip it is seen at,
   // each the tree's own lot (as its near leaves each have theirs), so it thins as it sheds and fills as it leafs.
   let crownOn=bitcast<f32>(v.season.z);
@@ -443,9 +463,6 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
       if(lot>=crownOn){layerU=v.season.x;}
     }
   }
-  let invTurn=vec4f(-v.turn.xyz,v.turn.w);
-  let eyeToFrag=(F.camPos.xyz-continuumShift())-v.worldOnPlane;
-  let rayLocal=normalize(continuumQuat(invTurn,eyeToFrag));
 
   var albedo=vec3f(0.28,0.26,0.22);
   var alpha=0.0;
@@ -533,13 +550,15 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   let cardMask=select(0u,continuumSamples(effAlpha,v.position.xy,v.coverage.w,cardSeed),effAlpha>0.03);
   let finalMask=handoffMask&cardMask;
   if(finalMask==0u){
-    return ContinuumCardOut(vec4f(0.0),0u);
+    return ContinuumCardOut(vec4f(0.0),0u,v.position.z);
   }
 
-  // True 3D surface point for accurate lighting, shadows, and atmospheric perspective.
+  // True 3D surface point for accurate lighting, shadows, atmospheric perspective, and per-texel reverse-Z depth.
   let localHit=p0+rayLocal*clamp(zLocal,-0.95,0.95);
-  let worldPos=centre+continuumQuat(v.turn,localHit*baseR);
-  let nWorld=normalize(continuumQuat(v.turn,nLocal));
+  let worldPos=centre+continuumCardFwdLinear(v.turn,v.cardScale.x,v.stretch,localHit*cardR);
+  let nWorld=continuumCardTurnNormal(v.turn,v.stretch,nLocal);
+  let hitClip=continuumCardClipPulled(worldPos,0.0);
+  let hitDepth=clamp(hitClip.z/max(hitClip.w,1e-6),0.0,1.0);
   let nDotL=dot(nWorld,F.sunDir.xyz);
 
   var diffuse=max(nDotL,0.0);
@@ -636,7 +655,7 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   let rained=rainWetStanding(albedo,roughness,nWorld,worldPos,rainPixelFoot(shiftedPos),rainDrinks,1.0,0.0,cardBaseWet,select(-1.0,1e4,cardTree),select(1.0,mix(0.35,0.55,clamp(matFlag,0.0,1.0)),cardTree));
   let finished=continuumCardFinish(worldPos,nWorld,rained.albedo,diffuse,ambient,rained.roughness,shadowVis,rained.wet,cardSpecBoost);
   // Keep multi-page Group 2 atlas bindings alive in fragment stage so continuumCardVS stays <= 6 vertex storage buffers even on 4-page atlases.
-  return ContinuumCardOut(vec4f(finished.rgb+vec3f(continuumBindings()),finished.a),finalMask);
+  return ContinuumCardOut(vec4f(finished.rgb+vec3f(continuumBindings()),finished.a),finalMask,hitDepth);
 }
 `;
 }

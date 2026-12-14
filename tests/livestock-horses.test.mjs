@@ -636,7 +636,7 @@ test('mounted street riders lock < 1 mm on sloped banks, draw only through the c
   for (let k = 0; k < 45; k++) townsfolk.follow([lisbonPort, tainoPort], { x: 5000, z: 0 });
   assert.equal(herds.streetMounts, 0);
   assert.equal(herds.count, 0);
-  assert.match(HERDS_STEP_WGSL, /let\s+isVehicle\s*=\s*species\s*>=\s*4u\s*;/);
+  assert.match(HERDS_STEP_WGSL, /let\s+isVehicle\s*=\s*species\s*>=\s*4u(?:\s*&&\s*species\s*<=\s*6u)?\s*;/);
 
   // Maguana's own pair of bodies was asked for on the way in: it comes before the town is let go.
   await loadCrewContinuumBodies(device, townsfolkBodiesFor('caribbean'), { fetchAsset: fetchCrewContinuumAsset });

@@ -8,7 +8,8 @@
 // cut draws a ship posed as her physics poses her. This module is the family's data: its bodies, their receipts, and
 // how a family's atlas is assembled from them.
 import {
-  CONTINUUM_ATLAS_VERSION, CONTINUUM_STREAMS, CONTINUUM_TYPE, CONTINUUM_TYPE_DETAIL_SHIFT, assembleContinuumAtlas, checkContinuumAtlas, continuumBodyParts,
+  CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER, CONTINUUM_CLUSTER_WORDS, CONTINUUM_VERTEX_WORDS, CONTINUUM_CLUSTER_TRIANGLES, CONTINUUM_SMALL_CLUSTER,
+  CONTINUUM_STREAMS, CONTINUUM_TYPE, CONTINUUM_TYPE_DETAIL_SHIFT, assembleContinuumAtlas, checkContinuumAtlas, continuumBodyParts,
   continuumFloatWord, packContinuumBody, packContinuumUV,
 } from './continuum-format.js';
 import { SHIP_RIDER_FAR, SHIP_RIDER_LINE } from './wgsl/ship-kinds.js';
@@ -291,4 +292,289 @@ export async function loadShipContinuum({ ids, sources, label = 'ship', fetchAss
     return { manifest, body, assembly: { vertices, vertexShards: words32('shards.bin'), vertexCount: vertices.length / 9 } };
   }));
   return { manifest: loaded.map((l) => l.manifest), words: checkContinuumAtlas(assembleContinuumAtlas(loaded.map((l) => l.body)), label), assemblies: loaded.map((l) => l.assembly) };
+}
+
+// Per-cluster material classification bitmask for GPU view specialization and shadow-caster partitioning:
+//   bit 0 (1): solid surface (hull, deck, spars, rigging, metal, detail lines)
+//   bit 1 (2): sail canvas (materials 9, 13)
+//   bit 2 (4): bunting / ensign / pennant (materials 29, 30)
+// Mixed clusters carry multiple bits so solid and canvas shadow passes preserve every shared boundary cluster.
+export const SHIP_CLUSTER_SOLID = 1;
+export const SHIP_CLUSTER_CANVAS = 2;
+export const SHIP_CLUSTER_BUNTING = 4;
+
+export function buildShipClusterClasses(words) {
+  const clusterCount = words[CONTINUUM_HEADER.clusterCount] >>> 0;
+  const clustersAt = words[CONTINUUM_HEADER.clustersAt] >>> 0;
+  const verticesAt = words[CONTINUUM_HEADER.verticesAt] >>> 0;
+  const indicesAt = words[CONTINUUM_HEADER.indicesAt] >>> 0;
+  const riderStream = CONTINUUM_STREAMS.find((s) => s.name === 'rider');
+  const hasRider = Boolean(riderStream && (words[CONTINUUM_HEADER.streams] & riderStream.bit));
+  const riderAt = hasRider ? (words[CONTINUUM_HEADER.rider] >>> 0) : 0;
+  const f32 = new Float32Array(words.buffer, words.byteOffset, words.byteLength / 4);
+  const classes = new Uint32Array(Math.max(1, clusterCount));
+  for (let c = 0; c < clusterCount; c++) {
+    const cAt = clustersAt + c * CONTINUUM_CLUSTER_WORDS;
+    const first = words[cAt + 14] >>> 0;
+    const tris = words[cAt + 15] & 255;
+    let mask = 0;
+    for (let k = 0; k < tris * 3; k++) {
+      const v = words[indicesAt + first + k] >>> 0;
+      if (hasRider && (words[riderAt + v] & SHIP_RIDER_LINE) !== 0) {
+        mask |= SHIP_CLUSTER_SOLID;
+        continue;
+      }
+      const m = Math.round(f32[verticesAt + v * CONTINUUM_VERTEX_WORDS + 3]);
+      if (m === 9 || m === 13) mask |= SHIP_CLUSTER_CANVAS;
+      else if (m === 29 || m === 30) mask |= SHIP_CLUSTER_BUNTING;
+      else mask |= SHIP_CLUSTER_SOLID;
+    }
+    classes[c] = mask || SHIP_CLUSTER_SOLID;
+  }
+  return { classes, count: clusterCount };
+}
+
+export function uploadShipClusterClasses(device, words, label = 'ship') {
+  const { classes, count } = buildShipClusterClasses(words);
+  const buffer = device.createBuffer({
+    label: `${label} cluster classes`,
+    size: classes.byteLength,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  });
+  device.queue.writeBuffer(buffer, 0, classes);
+  return { buffer, count, destroy() { buffer.destroy(); } };
+}
+
+const SHIP_CLUSTER_PARTITION_SLOTS = Object.freeze({
+  solidLarge: 0,
+  solidSmall: 1,
+  canvasLarge: 2,
+  canvasSmall: 3,
+  mixedLarge: 4,
+  mixedSmall: 5,
+  shadowSolid: 6,
+  shadowCanvas: 7,
+});
+
+const SHIP_CLUSTER_PARTITION_WGSL = /* wgsl */`
+struct ShipPartCfg {
+  src0: vec4u, // list0Start, list0Room, list1Start, list1Room
+  src1: vec4u, // list5Start, list5Room, mode (0=shadow, 1=view+shadow), clusterCount
+  dst0: vec4u, // slot0Start, slot0Room, slot1Start, slot1Room
+  dst1: vec4u, // slot2Start, slot2Room, slot3Start, slot3Room
+  dst2: vec4u, // slot4Start, slot4Room, slot5Start, slot5Room
+  dst3: vec4u, // slot6Start, slot6Room, slot7Start, slot7Room
+};
+@group(0) @binding(0) var<uniform> cfg: ShipPartCfg;
+@group(0) @binding(1) var<storage, read> srcLists: array<vec2u>;
+@group(0) @binding(2) var<storage, read> srcDraws: array<u32>;
+@group(0) @binding(3) var<storage, read> clusterClasses: array<u32>;
+@group(0) @binding(4) var<storage, read_write> partLists: array<vec2u>;
+@group(0) @binding(5) var<storage, read_write> partDraws: array<atomic<u32>>;
+
+@compute @workgroup_size(8)
+fn shipPartitionReset(@builtin(global_invocation_id) gid: vec3u) {
+  let s = gid.x;
+  if (s >= 8u) { return; }
+  let verts = select(${CONTINUUM_CLUSTER_TRIANGLES * 3}u, ${CONTINUUM_SMALL_CLUSTER * 3}u, s == 1u || s == 3u || s == 5u);
+  atomicStore(&partDraws[s * 4u + 0u], verts);
+  atomicStore(&partDraws[s * 4u + 1u], 0u);
+  atomicStore(&partDraws[s * 4u + 2u], 0u);
+  atomicStore(&partDraws[s * 4u + 3u], 0u);
+}
+
+@compute @workgroup_size(64)
+fn shipPartitionRun(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+  let tid = gid.x;
+  let stride = max(nwg.x * 64u, 1u);
+  let clusterCount = cfg.src1.w;
+
+  let n5 = min(srcDraws[5u * 4u + 1u], cfg.src1.y);
+  for (var i = tid; i < n5; i += stride) {
+    let entry = srcLists[cfg.src1.x + i];
+    let cid = entry.y & 0x0fffffffu;
+    let cls = select(1u, clusterClasses[cid], cid < clusterCount);
+    if ((cls & ${SHIP_CLUSTER_SOLID}u) != 0u) {
+      let at = atomicAdd(&partDraws[6u * 4u + 1u], 1u);
+      if (at < cfg.dst3.y) { partLists[cfg.dst3.x + at] = entry; }
+    }
+    if ((cls & ${SHIP_CLUSTER_CANVAS | SHIP_CLUSTER_BUNTING}u) != 0u) {
+      let at = atomicAdd(&partDraws[7u * 4u + 1u], 1u);
+      if (at < cfg.dst3.w) { partLists[cfg.dst3.z + at] = entry; }
+    }
+  }
+
+  if (cfg.src1.z == 0u) { return; }
+
+  let n0 = min(srcDraws[0u * 4u + 1u], cfg.src0.y);
+  for (var i = tid; i < n0; i += stride) {
+    let entry = srcLists[cfg.src0.x + i];
+    let cid = entry.y & 0x0fffffffu;
+    let cls = select(1u, clusterClasses[cid], cid < clusterCount);
+    if (cls == ${SHIP_CLUSTER_SOLID}u) {
+      let at = atomicAdd(&partDraws[0u * 4u + 1u], 1u);
+      if (at < cfg.dst0.y) { partLists[cfg.dst0.x + at] = entry; }
+    } else if (cls == ${SHIP_CLUSTER_CANVAS}u) {
+      let at = atomicAdd(&partDraws[2u * 4u + 1u], 1u);
+      if (at < cfg.dst1.y) { partLists[cfg.dst1.x + at] = entry; }
+    } else {
+      let at = atomicAdd(&partDraws[4u * 4u + 1u], 1u);
+      if (at < cfg.dst2.y) { partLists[cfg.dst2.x + at] = entry; }
+    }
+  }
+
+  let n1 = min(srcDraws[1u * 4u + 1u], cfg.src0.w);
+  for (var i = tid; i < n1; i += stride) {
+    let entry = srcLists[cfg.src0.z + i];
+    let cid = entry.y & 0x0fffffffu;
+    let cls = select(1u, clusterClasses[cid], cid < clusterCount);
+    if (cls == ${SHIP_CLUSTER_SOLID}u) {
+      let at = atomicAdd(&partDraws[1u * 4u + 1u], 1u);
+      if (at < cfg.dst0.w) { partLists[cfg.dst0.z + at] = entry; }
+    } else if (cls == ${SHIP_CLUSTER_CANVAS}u) {
+      let at = atomicAdd(&partDraws[3u * 4u + 1u], 1u);
+      if (at < cfg.dst1.w) { partLists[cfg.dst1.z + at] = entry; }
+    } else {
+      let at = atomicAdd(&partDraws[5u * 4u + 1u], 1u);
+      if (at < cfg.dst2.w) { partLists[cfg.dst2.z + at] = entry; }
+    }
+  }
+}
+`;
+
+const shipPartitionPipelines = new WeakMap();
+function getShipPartitionPipelines(device) {
+  let cached = shipPartitionPipelines.get(device);
+  if (!cached) {
+    const C = GPUShaderStage.COMPUTE;
+    const bgl = device.createBindGroupLayout({
+      label: 'ship cluster partition',
+      entries: [
+        { binding: 0, visibility: C, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: C, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: C, buffer: { type: 'read-only-storage' } },
+        { binding: 3, visibility: C, buffer: { type: 'read-only-storage' } },
+        { binding: 4, visibility: C, buffer: { type: 'storage' } },
+        { binding: 5, visibility: C, buffer: { type: 'storage' } },
+      ],
+    });
+    const layout = device.createPipelineLayout({ label: 'ship cluster partition', bindGroupLayouts: [bgl] });
+    const module = device.createShaderModule({ label: 'ship cluster partition', code: SHIP_CLUSTER_PARTITION_WGSL });
+    cached = {
+      bgl,
+      reset: device.createComputePipeline({ label: 'ship cluster partition reset', layout, compute: { module, entryPoint: 'shipPartitionReset' } }),
+      run: device.createComputePipeline({ label: 'ship cluster partition run', layout, compute: { module, entryPoint: 'shipPartitionRun' } }),
+    };
+    shipPartitionPipelines.set(device, cached);
+  }
+  return cached;
+}
+
+// GPU compute partitioner that splits already-selected ship clusters by material class:
+//   - 'view+shadow': solid / sail-canvas / mixed view sub-lists + solid / canvas shadow sub-lists.
+//   - 'shadow': solid / canvas shadow sub-lists only (trade vessel fleet).
+export function createShipClusterPartition({ device, scene, clusterClasses, mode = 'view+shadow', label = 'ship' }) {
+  const B = GPUBufferUsage;
+  const pipes = getShipPartitionPipelines(device);
+  const full = mode === 'view+shadow';
+  const [src0Start, src0Room] = scene.lists[0];
+  const [src1Start, src1Room] = scene.lists[1];
+  const [src5Start, src5Room] = scene.lists[5];
+  const slotRooms = full
+    ? [Math.max(1, src0Room), Math.max(1, src1Room), Math.max(1, src0Room), Math.max(1, src1Room), Math.max(1, src0Room), Math.max(1, src1Room), Math.max(1, src5Room), Math.max(1, src5Room)]
+    : [0, 0, 0, 0, 0, 0, Math.max(1, src5Room), Math.max(1, src5Room)];
+  const slotStarts = new Uint32Array(8);
+  let totalEntries = 0;
+  for (let s = 0; s < 8; s++) {
+    slotStarts[s] = totalEntries;
+    totalEntries += slotRooms[s];
+  }
+  const partLists = device.createBuffer({
+    label: `${label} partitioned lists`,
+    size: Math.max(1, totalEntries) * 8,
+    usage: B.STORAGE | B.VERTEX | B.COPY_SRC,
+  });
+  const partDraws = device.createBuffer({
+    label: `${label} partitioned draws`,
+    size: 8 * 16,
+    usage: B.STORAGE | B.INDIRECT | B.COPY_SRC,
+  });
+  const cfgData = new Uint32Array([
+    src0Start, src0Room, src1Start, src1Room,
+    src5Start, src5Room, full ? 1 : 0, clusterClasses.count >>> 0,
+    slotStarts[0], slotRooms[0], slotStarts[1], slotRooms[1],
+    slotStarts[2], slotRooms[2], slotStarts[3], slotRooms[3],
+    slotStarts[4], slotRooms[4], slotStarts[5], slotRooms[5],
+    slotStarts[6], slotRooms[6], slotStarts[7], slotRooms[7],
+  ]);
+  const cfgBuffer = device.createBuffer({
+    label: `${label} partition config`,
+    size: cfgData.byteLength,
+    usage: B.UNIFORM | B.COPY_DST,
+  });
+  device.queue.writeBuffer(cfgBuffer, 0, cfgData);
+  const bindGroup = device.createBindGroup({
+    label: `${label} partition`,
+    layout: pipes.bgl,
+    entries: [
+      { binding: 0, resource: { buffer: cfgBuffer } },
+      { binding: 1, resource: { buffer: scene.list } },
+      { binding: 2, resource: { buffer: scene.draws } },
+      { binding: 3, resource: { buffer: clusterClasses.buffer } },
+      { binding: 4, resource: { buffer: partLists } },
+      { binding: 5, resource: { buffer: partDraws } },
+    ],
+  });
+  const maxWork = full ? Math.max(src0Room, src1Room, src5Room) : src5Room;
+  const runGroups = Math.min(64, Math.max(1, Math.ceil(maxWork / 64)));
+  const uses = new Uint32Array(8);
+  const slotBuckets = ['color', 'color', 'color', 'color', 'color', 'color', 'shadow', 'shadow'];
+  let destroyed = false;
+  return {
+    partLists,
+    partDraws,
+    encode(pass) {
+      if (destroyed) return;
+      uses.fill(0);
+      pass.setBindGroup(0, bindGroup);
+      pass.setPipeline(pipes.reset);
+      pass.dispatchWorkgroups(1);
+      if (!scene.count) return;
+      pass.setPipeline(pipes.run);
+      pass.dispatchWorkgroups(runGroups);
+    },
+    draw(pass, slotName, bucket = null) {
+      if (destroyed || !scene.count) return;
+      const s = typeof slotName === 'number' ? slotName : SHIP_CLUSTER_PARTITION_SLOTS[slotName];
+      if (s === undefined || !slotRooms[s]) return;
+      pass.setVertexBuffer(0, partLists, slotStarts[s] * 8, slotRooms[s] * 8);
+      pass.drawIndirect(partDraws, s * 16);
+      if (bucket) slotBuckets[s] = bucket;
+      uses[s]++;
+    },
+    continuumDraws() {
+      if (destroyed || !scene.count) return [];
+      const out = [];
+      for (let s = 0; s < 8; s++) {
+        if (!uses[s]) continue;
+        out.push({
+          buffer: partDraws,
+          offset: s * 16,
+          records: 1,
+          stride: 4,
+          bucket: slotBuckets[s],
+          uses: uses[s],
+          isDemand: false,
+        });
+      }
+      return out;
+    },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      partLists.destroy();
+      partDraws.destroy();
+      cfgBuffer.destroy();
+    },
+  };
 }

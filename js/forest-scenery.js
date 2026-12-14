@@ -11,12 +11,12 @@ import {createTaskYieldBudget} from './task-yield.js';
 import {CONTINUUM_RECORD_WORDS,continuumRoom} from './continuum-format.js';
 import {CONTINUUM_ROW} from './wgsl/continuum-cut.js';
 import {CONTINUUM_WIND_BONES,CONTINUUM_WIND_POSE,CONTINUUM_WIND_SKELETON} from './wgsl/continuum-wind.js';
-import {continuumShouldProgressiveUpgrade,createContinuumScene,requestContinuumAtlas,requestContinuumPrograms,requestContinuumView} from './continuum-scene.js';
+import {acquireContinuumAtlas,continuumShouldProgressiveUpgrade,createContinuumScene,requestContinuumPrograms,requestContinuumView} from './continuum-scene.js';
 import {CONTINUUM_CARD_TINT_FOREST} from './wgsl/continuum-cards.js';
 import {FOREST_PHENOLOGY,forestSeasonTable,forestYearPhase} from './forest-phenology.js';
 import {forestBarkOfMaterials} from './forest-bark.js';
 import {requestContinuumCardRenderer,createContinuumCardSceneBindings,bakeContinuumCardAtlas} from './continuum-cards.js';
-import {loadForestContinuum,forestContinuumAssetsFor,forestPackKindOf} from './forest-continuum.js';
+import {loadForestContinuum,preflightForestContinuum,forestContinuumAssetsFor,forestPackKindOf} from './forest-continuum.js';
 import {FOREST_BLOCK_ROOTS,FOREST_BLOCK_ROW,FOREST_CONTINUUM_STAND_BYTES,FOREST_CONTINUUM_STOOD_BYTES,FOREST_WIND_BASIS,FOREST_WIND_BYTES,FOREST_WIND_CAPSULES,FOREST_WIND_CAPSULE_AT,FOREST_WIND_EVENT,FOREST_WIND_FORCES,FOREST_WIND_FORCE_AT,FOREST_WIND_LANES,FOREST_WIND_OWN,forestContinuumBlocksWGSL,forestContinuumMaterial,forestContinuumStandWGSL,forestWindSkeletons,forestWindStateBytes,forestWindStepWGSL} from './wgsl/forest-continuum.js';
 import {FOREST_FALL_BEARINGS,FOREST_FALL_SECONDS,FOREST_LONG_FALLEN,TREE_STRIKE_REACH_M,blastForestRoot,buildForestTrunkGridAsync,forestStrikesFromSave,forestStrikesToSave,forestTrunkShape,nearestForestRoot,reapplyForestStrikes,strikeForestTree} from './forest-trunks.js';
 import {FOREST_SURFACE_ASSETS,SUBTROPICAL_FOREST_SURFACE_ASSETS,PORTUGAL_FOREST_SURFACE_ASSETS,NORTHERN_FOREST_SURFACE_ASSETS,chooseForestSurfaceCodec,createForestSurfaceTextures,forestMaterialOptics,FOREST_MATERIAL_FLOATS,loadForestSurfaceSet} from './forest-surfaces.js';
@@ -600,13 +600,58 @@ export function forestPackRoots(pack){
 // near or pushed, its own, stepped by the wind pass) and what shot has done to it; the one cut (js/continuum-scene.js)
 // cuts each at the scene's one pixel error and draws it with the forest's material, and casts its shadow. Nothing here
 // selects, lists or draws a tree of its own.
+// Preflights forest continuum compatibility across cold, warm-cache, and desktop entry paths before downloading
+// full atlas binaries: checks exact full-atlas page requirements against both maxStorageBufferBindingSize and
+// maxBufferSize (including power-of-two page floor and 4-page cap) and forces compact whenever full cannot bind.
+export async function selectForestContinuumPlan(device, packManifest, { isMobile = false, fetchAsset = fetch, signal = null } = {}) {
+  const fullAssets = forestContinuumAssetsFor(packManifest, { mobile: false });
+  const compactAssets = forestContinuumAssetsFor(packManifest, { mobile: true });
+  const hasCompact = compactAssets !== fullAssets;
+  if (isMobile && hasCompact) {
+    return { initialAssets: compactAssets, fullAssets, compactAssets, hasCompact, progressive: false, fullFits: false, fallbackReason: 'mobile-device', preflight: null };
+  }
+  if (!hasCompact) {
+    return { initialAssets: fullAssets, fullAssets, compactAssets, hasCompact: false, progressive: false, fullFits: true, fallbackReason: null, preflight: null };
+  }
+  const wantProgressive = continuumShouldProgressiveUpgrade(device, fullAssets['atlas.bin.gz']);
+  let preflight = null;
+  try {
+    preflight = await preflightForestContinuum(device, { assets: fullAssets, fetchAsset, signal });
+  } catch (error) {
+    if (error?.name === 'AbortError' || signal?.aborted) throw error;
+    return {
+      initialAssets: compactAssets, fullAssets, compactAssets, hasCompact, progressive: false, fullFits: false,
+      fallbackReason: `full-manifest-unavailable: ${error?.message ?? String(error)}`,
+      preflight: null,
+      preflightError: error?.message ?? String(error),
+    };
+  }
+  if (!preflight.fits) {
+    return {
+      initialAssets: compactAssets, fullAssets, compactAssets, hasCompact, progressive: false, fullFits: false,
+      fallbackReason: preflight.reason,
+      preflight,
+    };
+  }
+  return {
+    initialAssets: wantProgressive ? compactAssets : fullAssets,
+    fullAssets,
+    compactAssets,
+    hasCompact,
+    progressive: wantProgressive,
+    fullFits: true,
+    fallbackReason: null,
+    preflight,
+  };
+}
+
 export async function createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat,shadowUniform:casterShadowUniform=null,terrainSource,pack,groundSample,
-  savedStrikes=null,strikeOrigin={x:0,z:0},onStrikesChanged=null,isMobile=false}){
+  savedStrikes=null,strikeOrigin={x:0,z:0},onStrikesChanged=null,isMobile=false,fetchAsset=fetch}){
   if(samples<2)throw Error('Forest leaf coverage requires MSAA');
   const m=pack.manifest,allocated=[],B=GPUBufferUsage,P=m.prototypes.length;
   const make=(data,usage,label)=>{if(data.byteLength>device.limits.maxBufferSize)throw Error(label+' exceeds GPU maxBufferSize');const b=device.createBuffer({size:Math.max(4,data.byteLength),usage:usage|B.COPY_DST,label});allocated.push(b);if(data.byteLength)device.queue.writeBuffer(b,0,data);return b;};
   const abort=new AbortController();
-  let destroyed=false,surfaces=null,roots=null,scene=null,standGroup=null,blockGroup=null,blocksBuf=null,blockListBuf=null,blockCapacity=0,blocksDirty=true;
+  let destroyed=false,surfaces=null,roots=null,scene=null,standGroup=null,blockGroup=null,blocksBuf=null,blockListBuf=null,blockCapacity=0,blocksDirty=true,ownedAtlas=null;
   const query=typeof location==='undefined'?new URLSearchParams():new URLSearchParams(location.search);
   // Use the active per-cascade caster uniform (landShadows.uniform, swapped between nearUniform and farUniform by
   // landShadows.encode) so the near cascade never projects the 370 m far-cascade forest shrunk 5x into the 76 m near map!
@@ -619,19 +664,45 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
     const samplerOptions={minFilter:'linear',magFilter:'linear',mipmapFilter:'linear',maxAnisotropy:8};
     const nativeSampler=device.createSampler({...samplerOptions,addressModeU:'clamp-to-edge',addressModeV:'clamp-to-edge'});
     const nativeRepeatSampler=device.createSampler({...samplerOptions,addressModeU:'repeat',addressModeV:'repeat'});
-    // The pack's atlas, its programs, its view and its stand pass, asked for at once while the roots are laid, the
-    // programs binding as many pages as the atlas takes. Mobile and 128 MiB storage-binding GPUs load the compact
-    // mobile continuum pack (26.5 MB vs 807 MB) so the atlas fits one page and stays safely inside mobile VRAM.
-    const compactContinuum=isMobile||(device.limits?.maxStorageBufferBindingSize??Infinity)<256*1024*1024;
-    const fullAssets=forestContinuumAssetsFor(m,{mobile:false});
-    const compactAssets=forestContinuumAssetsFor(m,{mobile:true});
-    const progressiveForest=!compactContinuum&&compactAssets!==fullAssets&&continuumShouldProgressiveUpgrade(device,fullAssets['atlas.bin.gz']);
-    const assets=(compactContinuum||progressiveForest)?compactAssets:fullAssets;
-    const atlasReady=requestContinuumAtlas(device,`forest ${assets['manifest.json']}`,()=>loadForestContinuum({assets})),pages=atlasReady.then(a=>a.pages.length);
+    // Preflight the full atlas manifest against exact device limits (storage binding, maxBufferSize, power-of-two
+    // page floor, and 4-page cap) BEFORE downloading full binaries on every entry path (cold, warm cache, desktop).
+    // If a direct full load still fails at runtime, automatically fall back to compact so forests are never absent.
+    const loadContinuumBundle=async targetAssets=>{
+      const acquired=await acquireContinuumAtlas(
+        device,
+        `forest ${targetAssets['manifest.json']}`,
+        ()=>loadForestContinuum({assets:targetAssets,fetchAsset,prepareOffThread:true,signal:abort.signal}),
+        {signal:abort.signal},
+      );
+      if(destroyed||abort.signal.aborted){acquired.release();throw new DOMException('Aborted','AbortError');}
+      try{
+        const [progs,vw]=await Promise.all([
+          requestContinuumPrograms({device,shader,shadowFormat,pages:acquired.pages.length}),
+          requestContinuumView({device,shader,material:forestContinuumMaterial(terrainSource),format,samples,pages:acquired.pages.length}),
+        ]);
+        return {atlas:acquired,programs:progs,view:vw};
+      }catch(error){
+        acquired.release();
+        throw error;
+      }
+    };
+    const initialPlanReady=selectForestContinuumPlan(device,m,{isMobile,fetchAsset,signal:abort.signal});
+    const continuumBundleReady=initialPlanReady.then(async plan=>{
+      if(plan.fallbackReason)console.info('Forest continuum using compact tier:',plan.fallbackReason);
+      const tryingFull=plan.initialAssets===plan.fullAssets&&plan.hasCompact;
+      try{
+        const bundle=await loadContinuumBundle(plan.initialAssets);
+        return {...bundle,plan,tier:plan.initialAssets===plan.fullAssets?'full':'compact',fallbackReason:plan.fallbackReason,upgradeError:plan.preflightError??null};
+      }catch(error){
+        if(!tryingFull||destroyed||abort.signal.aborted||error?.name==='AbortError')throw error;
+        const msg=error?.message??String(error);
+        console.warn('Forest full continuum failed; falling back to compact:',error);
+        const fallback=await loadContinuumBundle(plan.compactAssets);
+        return {...fallback,plan:{...plan,progressive:false},tier:'compact',fallbackReason:`full-load-failed: ${msg}`,upgradeError:msg};
+      }
+    });
     const ready=Promise.all([
-      atlasReady,
-      requestContinuumPrograms({device,shader,shadowFormat,pages}),
-      requestContinuumView({device,shader,material:forestContinuumMaterial(terrainSource),format,samples,pages}),
+      continuumBundleReady,
       shader(forestContinuumStandWGSL(),'forest stand'),
       shader(forestContinuumBlocksWGSL(),'forest blocks'),
       shader(forestWindStepWGSL(),'forest wind'),
@@ -860,8 +931,13 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
     stats.materialLayers=surfaces.layers;stats.textureFamilies=surfaces.families.map(f=>({width:f.width,height:f.height,layers:f.rows.length,mipLevels:f.levels}));
     // The GPU holds the surfaces now; the pack lets go of its maps.
     pack.releaseSurfaces?.();
-    let standModule,blockModule,windModule;
-    [atlas,programs,view,standModule,blockModule,windModule]=await ready;forestLoadAbort(abort.signal);
+    let continuumBundle,standModule,blockModule,windModule;
+    [continuumBundle,standModule,blockModule,windModule]=await ready;forestLoadAbort(abort.signal);
+    ({atlas,programs,view}=continuumBundle);
+    ownedAtlas=atlas;
+    const {plan:continuumPlan}=continuumBundle;
+    const progressiveForest=Boolean(continuumPlan.progressive);
+    const fullAssets=continuumPlan.fullAssets;
     // A pack's atlas is its own: one type a prototype, in its order, named for it.
     const names=m.prototypes.map(p=>`${p.species}${p.cohort?`-${p.cohort}`:''}`),types=atlas.manifest.types;
     if(types.length!==P||types.some((type,id)=>type.name!==names[id]))throw Error(`The forest continuum atlas is not this pack's (${types.map(t=>t.name)} for ${names}): rebake it with scripts/prepare-forest-continuum.mjs`);
@@ -898,56 +974,82 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
     });
     let {sceneGroup,cloudGroup,surfaceGroup}=buildViewGroups(view);
     // Bake relightable octahedral G-buffer cards for all P tree types on the GPU once surfaces are ready.
-    const bakeForestCardsFor=targetAtlas=>requestContinuumCardRenderer({device,shader,format,samples,pages:targetAtlas.pages.length}).then(async cardRenderer=>{
-      if(destroyed||atlas!==targetAtlas)return;
+    const bakeForestCardsAsync=async(targetAtlas,targetView,isCancelled)=>{
+      const cardRenderer=await requestContinuumCardRenderer({device,shader,format,samples,pages:targetAtlas.pages.length});
+      if(isCancelled())return null;
       const cardBindings=createContinuumCardSceneBindings({device,renderer:cardRenderer,resources,clouds});
       const cardAtlas=await bakeContinuumCardAtlas({
-        device,shader,renderer:cardRenderer,atlas:targetAtlas,material:view.material,
+        device,shader,renderer:cardRenderer,atlas:targetAtlas,material:targetView.material,
         typeIds:Array.from({length:P},(_,i)=>i),
         bakeGroup0Entries:surfaceOwn,cellSize:isMobile?32:128,batchSize:1,tintMode:CONTINUUM_CARD_TINT_FOREST,salt:3,
         // A deciduous kind is baked bare as well, its winter crown (js/forest-phenology.js).
         bareTypes:m.prototypes.flatMap((p,i)=>FOREST_PHENOLOGY[p.species]?[i]:[]),
-        isCancelled:()=>destroyed||atlas!==targetAtlas,label:'forest cards',
+        isCancelled,label:'forest cards',
       });
-      if(!cardAtlas)return;
-      if(destroyed||atlas!==targetAtlas){cardAtlas.destroy();return;}
+      if(!cardAtlas)return null;
+      if(isCancelled()){cardAtlas.destroy();return null;}
+      return {atlas:cardAtlas,renderer:cardRenderer,bindings:cardBindings};
+    };
+    const bakeForestCardsFor=targetAtlas=>bakeForestCardsAsync(targetAtlas,view,()=>destroyed||atlas!==targetAtlas).then(built=>{
+      if(!built)return;
+      if(destroyed||atlas!==targetAtlas){built.atlas.destroy();return;}
       const prevCards=forestCards;
-      forestCards={atlas:cardAtlas,renderer:cardRenderer,bindings:cardBindings};
-      scene?.setCards(cardAtlas,cardRenderer,cardBindings);
+      forestCards=built;
+      scene?.setCards(built.atlas,built.renderer,built.bindings);
       if(prevCards?.atlas)retire([prevCards.atlas]);
     }).catch(error=>console.error('Forest octahedral card bake failed:',error));
     bakeForestCardsFor(atlas);
     const continuumStats=atlas.manifest.totals;
-    stats.continuumTier=(compactContinuum||progressiveForest)?'compact':'full';
+    stats.continuumTier=continuumBundle.tier;
+    stats.fallbackReason=continuumBundle.fallbackReason??null;
+    stats.upgradeError=continuumBundle.upgradeError??null;
+    stats.continuumTimings=atlas.timings??null;
     stats.continuum={types:continuumStats.types,clusters:continuumStats.clusters,vertices:continuumStats.vertices,atlasBytes:atlas.atlasBytes??atlas.words.byteLength,firstLayers};
     let upgradeTimer=null;
     if(progressiveForest){
-      upgradeTimer=setTimeout(()=>{
+      upgradeTimer=setTimeout(async()=>{
         upgradeTimer=null;
         if(destroyed||abort.signal.aborted)return;
-        const fullAtlasReady=requestContinuumAtlas(device,`forest ${fullAssets['manifest.json']}`,()=>loadForestContinuum({assets:fullAssets}));
-        const fullPages=fullAtlasReady.then(a=>a.pages.length);
-        Promise.all([
-          fullAtlasReady,
-          requestContinuumPrograms({device,shader,shadowFormat,pages:fullPages}),
-          requestContinuumView({device,shader,material:forestContinuumMaterial(terrainSource),format,samples,pages:fullPages}),
-        ]).then(([fullAtlas,fullPrograms,fullView])=>{
-          if(destroyed||abort.signal.aborted)return;
+        let fullBundle=null,nextCards=null;
+        try{
+          fullBundle=await loadContinuumBundle(fullAssets);
+          if(destroyed||abort.signal.aborted){fullBundle.atlas.release();return;}
+          const fullAtlas=fullBundle.atlas,fullPrograms=fullBundle.programs,fullView=fullBundle.view;
           const fullTypes=fullAtlas.manifest.types;
-          if(fullTypes.length!==P||fullTypes.some((type,id)=>type.name!==names[id]))return;
+          if(fullTypes.length!==P||fullTypes.some((type,id)=>type.name!==names[id])){
+            fullAtlas.release();
+            stats.upgradeError='Full forest continuum prototype names disagree with pack manifest';
+            console.warn('Forest continuum upgrade skipped:',stats.upgradeError);
+            return;
+          }
+          // Bake replacement octahedral cards BEFORE swapping the live scene/cards so distant trees never drop back
+          // to coarse far-body morphs during the full-tier transition.
+          nextCards=await bakeForestCardsAsync(fullAtlas,fullView,()=>destroyed||abort.signal.aborted);
+          if(destroyed||abort.signal.aborted){nextCards?.atlas?.destroy?.();fullAtlas.release();return;}
           const nextRest=new Float32Array(P*CONTINUUM_WIND_BONES*16);
           fullTypes.forEach((type,id)=>nextRest.set(type.wind.bones,id*CONTINUUM_WIND_BONES*16));
           device.queue.writeBuffer(windRest,0,nextRest);
-          const prevCards=forestCards;forestCards=null;
-          atlas=fullAtlas;programs=fullPrograms;view=fullView;
+          const prevCards=forestCards;
+          const prevOwnedAtlas=ownedAtlas;
+          forestCards=nextCards;
+          atlas=fullAtlas;ownedAtlas=fullAtlas;programs=fullPrograms;view=fullView;
           ({sceneGroup,cloudGroup,surfaceGroup}=buildViewGroups(fullView));
           makeScene(true);
           if(prevCards?.atlas)retire([prevCards.atlas]);
-          bakeForestCardsFor(fullAtlas);
+          prevOwnedAtlas?.release?.();
           const ft=fullAtlas.manifest.totals;
           stats.continuumTier='full';
+          stats.upgradeError=null;
+          stats.continuumTimings=fullAtlas.timings??null;
           stats.continuum={types:ft.types,clusters:ft.clusters,vertices:ft.vertices,atlasBytes:fullAtlas.atlasBytes??fullAtlas.words.byteLength,firstLayers};
-        }).catch(()=>{});
+        }catch(error){
+          nextCards?.atlas?.destroy?.();
+          fullBundle?.atlas?.release?.();
+          if(destroyed||abort.signal.aborted||error?.name==='AbortError')return;
+          const msg=error?.message??String(error);
+          stats.upgradeError=msg;
+          console.warn('Forest continuum upgrade failed (keeping compact):',error);
+        }
       },1200);
     }
     // A ball finds its trees through these: one grid an array, built off the frame one after another, nearest
@@ -998,7 +1100,7 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
       return null;
     };
     const saveStrikes=()=>{onStrikesChanged?.(forestStrikesToSave(strikes,strikeOrigin));};
-    const release=()=>{destroyed=true;if(upgradeTimer!==null){clearTimeout(upgradeTimer);upgradeTimer=null;}abort.abort();forestCards?.atlas?.destroy?.();forestCards=null;for(const b of allocated)b.destroy();blocksBuf?.destroy();blockListBuf?.destroy();roots?.destroy();scene?.destroy();surfaces?.destroy();};
+    const release=()=>{destroyed=true;if(upgradeTimer!==null){clearTimeout(upgradeTimer);upgradeTimer=null;}abort.abort();const c=forestCards;forestCards=null;const oa=ownedAtlas;ownedAtlas=null;oa?.release?.();retire([c?.atlas,...allocated,blocksBuf,blockListBuf,roots,scene,surfaces]);};
     return {stats,trunksReady,
       get trunks(){return trunkGrid;},
       updatePack(nextPack){
@@ -1106,5 +1208,5 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
       // The indirect draws the view submits, for the continuum census (js/continuum-census.js).
       continuumDraws(){return destroyed?[]:scene.continuumDraws();},
       destroy:release};
-  }catch(error){destroyed=true;abort.abort();for(const b of allocated)b.destroy();blocksBuf?.destroy();blockListBuf?.destroy();roots?.destroy();scene?.destroy();surfaces?.destroy();throw error;}
+  }catch(error){destroyed=true;abort.abort();ownedAtlas?.release?.();ownedAtlas=null;for(const b of allocated)b.destroy();blocksBuf?.destroy();blockListBuf?.destroy();roots?.destroy();scene?.destroy();surfaces?.destroy();throw error;}
 }

@@ -552,21 +552,29 @@ export function createInlandWaterSampler(country, opts = null) {
     const stations = Array.isArray(reach?.stations)
       ? reach.stations
       : Array.isArray(reach?.points)
-        ? reach.points.map(([wx, wz, hw, wy, depth, vx, vz, thalwegB, estuaryT]) => ({
+        ? reach.points.map(([wx, wz, hw, wy, depth, vx, vz, thalwegB, estuaryT, hwL, hwR, crestHwL, crestHwR]) => ({
             wx, wz, hw, wy, depth, vx, vz, thalwegB, estuaryT,
+            hwL: Number.isFinite(hwL) ? hwL : hw,
+            hwR: Number.isFinite(hwR) ? hwR : hw,
+            crestHwL: Number.isFinite(crestHwL) ? crestHwL : (Number.isFinite(hwL) ? hwL : hw),
+            crestHwR: Number.isFinite(crestHwR) ? crestHwR : (Number.isFinite(hwR) ? hwR : hw),
           }))
         : null;
     if (!stations || stations.length < 2) continue;
-    const kind = reach.canal ? 'canal' : 'river';
+    const kind = reach.canal || reach.isCanal ? 'canal' : 'river';
     for (let i = 0; i < stations.length - 1; i++) {
       const a = stations[i], b = stations[i + 1];
       if (!a || !b) continue;
-      if ((a.estuaryT ?? 0) > 0.48 && (b.estuaryT ?? 0) > 0.48 && Math.max(a.wy ?? 0, b.wy ?? 0) <= 0.03) continue;
+      // Only skip open-sea estuary plume stations well past the shoreline mouth (`estuaryT > 0.72`),
+      // keeping the carved river-mouth channel covered so walkers and carts never wade through it.
+      if ((a.estuaryT ?? 0) > 0.72 && (b.estuaryT ?? 0) > 0.72 && Math.max(a.wy ?? 0, b.wy ?? 0) <= 0.03) continue;
       const dx = b.wx - a.wx, dz = b.wz - a.wz;
       const lenSq = dx * dx + dz * dz;
       if (lenSq < 1e-6) continue;
       const len = Math.sqrt(lenSq);
-      const pad = Math.max(a.hw ?? 2, b.hw ?? 2) + extra;
+      const maxA = Math.max(a.hw ?? 2, a.hwL ?? 0, a.hwR ?? 0, a.crestHwL ?? 0, a.crestHwR ?? 0);
+      const maxB = Math.max(b.hw ?? 2, b.hwL ?? 0, b.hwR ?? 0, b.crestHwL ?? 0, b.crestHwR ?? 0);
+      const pad = Math.max(maxA, maxB) + extra;
       const hasFlow = Number.isFinite(a.vx) && Number.isFinite(a.vz) && Number.isFinite(b.vx) && Number.isFinite(b.vz);
       const seg = {
         a, b, dx, dz, invLenSq: 1 / lenSq,
@@ -604,10 +612,21 @@ export function createInlandWaterSampler(country, opts = null) {
         const px = wx - a.wx, pz = wz - a.wz;
         const t = Math.max(0, Math.min(1, (px * seg.dx + pz * seg.dz) * seg.invLenSq));
         const cx = a.wx + seg.dx * t, cz = a.wz + seg.dz * t;
-        const dist = Math.hypot(wx - cx, wz - cz);
+        const rx = wx - cx, rz = wz - cz;
+        const dist = Math.hypot(rx, rz);
         const hw = (a.hw ?? 2) + ((b.hw ?? 2) - (a.hw ?? 2)) * t;
-        if (dist <= hw + extra) {
-          const ratio = dist / Math.max(0.25, hw);
+        // Signed lateral side matches old-world-board.js normal (nx = -tz, nz = tx; -nx is left, +nx is right).
+        const signedLat = rx * (-seg.uz) + rz * seg.ux;
+        const sideWaterHw = signedLat < 0
+          ? (a.hwL ?? hw) + ((b.hwL ?? hw) - (a.hwL ?? hw)) * t
+          : (a.hwR ?? hw) + ((b.hwR ?? hw) - (a.hwR ?? hw)) * t;
+        const sideCrestHw = signedLat < 0
+          ? (a.crestHwL ?? sideWaterHw) + ((b.crestHwL ?? sideWaterHw) - (a.crestHwL ?? sideWaterHw)) * t
+          : (a.crestHwR ?? sideWaterHw) + ((b.crestHwR ?? sideWaterHw) - (a.crestHwR ?? sideWaterHw)) * t;
+        // Cover the full asymmetric rendered water surface (+ bankTuck) and lower wet carved bank slope.
+        const effHw = Math.max(hw, sideWaterHw + (sideCrestHw - sideWaterHw) * 0.35);
+        if (dist <= effHw + extra) {
+          const ratio = dist / Math.max(0.25, effHw);
           if (ratio < bestRatio) {
             bestRatio = ratio;
             const wy = (a.wy ?? 0) + ((b.wy ?? 0) - (a.wy ?? 0)) * t;
@@ -616,7 +635,7 @@ export function createInlandWaterSampler(country, opts = null) {
             const thalwegB = (a.thalwegB ?? 0) + ((b.thalwegB ?? 0) - (a.thalwegB ?? 0)) * t;
             const vx = seg.hasFlow ? a.vx + (b.vx - a.vx) * t : seg.ux;
             const vz = seg.hasFlow ? a.vz + (b.vz - a.vz) * t : seg.uz;
-            best = { wy, depth, vx, vz, hw, estuaryT, thalwegB, kind: seg.kind };
+            best = { wy, depth, vx, vz, hw: effHw, estuaryT, thalwegB, kind: seg.kind };
           }
         }
       }

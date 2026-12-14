@@ -6,7 +6,7 @@
 // age, calling, what it is about and where it lives, so that whoever is seen can be asked after by name.
 import {
   ROUTE_STEP_M, WALKER_VENDOR_FLAG, WALKER_WORDS, buildMarketVendorSeeds,
-  detourPolylineAroundFurniture, detourPolylineAroundSolids, furnitureObstacleHitAt, packRouteHalfWidthSlope, prepareFurnitureObstacles,
+  detourPolylineAroundFurniture, detourPolylineAroundSolids, furnitureObstacleHitAt, packRouteHalfWidthSlope, prepareFurnitureObstacles, unpackRouteHalfWidthSlope,
 } from './town-streets.js';
 import { buildStreetMountSeeds, STREET_MOUNT_FLAG } from './herds.js';
 
@@ -35,7 +35,7 @@ export function folkRoll(id, salt) {
   return (h >>> 8) / 16777216;
 }
 
-export function isMountedSoul(person, { indigenous = false, crowdCount = 0, routeMetres = 60, onPier = false } = {}) {
+export function isMountedSoul(person, { indigenous = false, crowdCount = 0, routeMetres = 60, onPier = false, minHalfW = Infinity, avgHalfW = Infinity } = {}) {
   if (indigenous || onPier || !person) return false;
   const age = person.age ?? 30;
   if (age < 16 || age > 65 || person.goal === 'play') return false;
@@ -43,11 +43,16 @@ export function isMountedSoul(person, { indigenous = false, crowdCount = 0, rout
   const trade = String(person.trade ?? '').toLowerCase();
   const office = String(person.office ?? '').toLowerCase();
   if (person.mounted === true || MOUNTED_EXPLICIT_ROLES.has(role) || MOUNTED_EXPLICIT_ROLES.has(trade) || MOUNTED_EXPLICIT_ROLES.has(office)) {
-    return routeMetres >= 15;
+    return routeMetres >= 15 && minHalfW >= 0.55 && avgHalfW >= 0.95;
   }
   if (crowdCount < 16 || routeMetres < 35) return false;
+  // Keep urban riders off narrow medieval alleys & zero-width building pinches where a horse (r=0.62 m) cannot pass walkers.
+  if (minHalfW < 0.65 || avgHalfW < 1.15) return false;
   const r = folkRoll(person.id ?? 0, 19);
-  const share = (MOUNTED_AFFLUENT_ROLES.has(role) || MOUNTED_AFFLUENT_ROLES.has(trade)) ? 0.22 : 0.08;
+  const wideAvenue = avgHalfW >= 1.35;
+  const share = (MOUNTED_AFFLUENT_ROLES.has(role) || MOUNTED_AFFLUENT_ROLES.has(trade))
+    ? (wideAvenue ? 0.28 : 0.22)
+    : (wideAvenue ? 0.16 : 0.08);
   return r < share;
 }
 
@@ -65,9 +70,9 @@ function isWaterBlockedPoint(wx, wz, wy, inlandWaterAt) {
     const iw = inlandWaterAt(wx, wz);
     if (iw && Number.isFinite(iw.wy)) {
       if (wy < iw.wy - 0.15) return true;
-      // Real river/canal/pond samplers only return non-null inside the water channel (`dist <= hw + margin`),
-      // where fine carved banks sit at or below `iw.wy` even if a coarse heightmap smears slightly above it.
-      if ((iw.kind === 'river' || iw.kind === 'canal' || iw.kind === 'pond') && wy < iw.wy + 2.0) return true;
+      // Real river/canal/pond samplers match the exact asymmetric rendered channel + carved wet bank footprint;
+      // always block off-bridge water points regardless of coarse-DEM height smearing over deeply carved gorges!
+      if (iw.kind === 'river' || iw.kind === 'canal' || iw.kind === 'pond') return true;
     }
   }
   return false;
@@ -195,49 +200,54 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
     if (deckFlags) deckFlags[k] = rawDecks[idx];
   }
   const hasBlocked = typeof blocked === 'function' || typeof inlandWaterAt === 'function' || Boolean(furniturePrep);
-  // Gently center off-deck city samples away from hugging one facade when the opposite side of the street is open.
+  // Gently center off-deck city samples away from hugging one facade or pinching a building corner (2 passes)
+  // when the opposite side of the street is open, eliminating unnecessary 0 m corridor pinches.
   if (hasCitySolids && nWalk >= 4) {
     const shiftX = new Float64Array(nWalk);
     const shiftZ = new Float64Array(nWalk);
-    for (let k = 1; k < nWalk - 1; k++) {
-      if (deckFlags && deckFlags[k] !== 0) continue;
-      const idx = from + k;
-      const x = points[idx * 2], z = points[idx * 2 + 1], y0 = ys[k];
-      const i0 = Math.max(from, idx - 2), i1 = Math.min(to, idx + 2);
-      const dx = points[i1 * 2] - points[i0 * 2], dz = points[i1 * 2 + 1] - points[i0 * 2 + 1];
-      const len = Math.hypot(dx, dz) || 1;
-      const rx = dz / len, rz = -dx / len;
-      const wallDist = (sign) => {
-        for (const d of [0.35, 0.70, 1.15, 1.65, 2.20]) {
-          const px = x + rx * sign * d, pz = z + rz * sign * d;
-          if (hitSolid(px, pz) || (furniturePrep && furnitureObstacleHitAt(furniturePrep, px, pz, 0.32))) return d - 0.35;
-          const py = heightAt(px, pz);
-          if (isWaterBlockedPoint(px, pz, py, inlandWaterAt) || Math.abs(py - y0) > 0.70) return d - 0.35;
+    for (let pass = 0; pass < 2; pass++) {
+      shiftX.fill(0);
+      shiftZ.fill(0);
+      for (let k = 1; k < nWalk - 1; k++) {
+        if (deckFlags && deckFlags[k] !== 0) continue;
+        const idx = from + k;
+        const x = points[idx * 2], z = points[idx * 2 + 1], y0 = ys[k];
+        const i0 = Math.max(from, idx - 2), i1 = Math.min(to, idx + 2);
+        const dx = points[i1 * 2] - points[i0 * 2], dz = points[i1 * 2 + 1] - points[i0 * 2 + 1];
+        const len = Math.hypot(dx, dz) || 1;
+        const rx = dz / len, rz = -dx / len;
+        const wallDist = (sign) => {
+          for (const d of [0.30, 0.65, 1.05, 1.55, 2.15, 2.80]) {
+            const px = x + rx * sign * d, pz = z + rz * sign * d;
+            if (hitSolid(px, pz) || (furniturePrep && furnitureObstacleHitAt(furniturePrep, px, pz, 0.32))) return Math.max(0, d - 0.30);
+            const py = heightAt(px, pz);
+            if (isWaterBlockedPoint(px, pz, py, inlandWaterAt) || Math.abs(py - y0) > 0.70) return Math.max(0, d - 0.30);
+          }
+          return 2.80;
+        };
+        const cPos = wallDist(1), cNeg = wallDist(-1);
+        if (Math.min(cPos, cNeg) < 0.85 && Math.abs(cPos - cNeg) > 0.35) {
+          const move = Math.max(-0.85, Math.min(0.85, (cPos - cNeg) * 0.45));
+          shiftX[k] = rx * move;
+          shiftZ[k] = rz * move;
         }
-        return 2.20;
-      };
-      const cPos = wallDist(1), cNeg = wallDist(-1);
-      if (Math.min(cPos, cNeg) < 0.55 && Math.abs(cPos - cNeg) > 0.45) {
-        const move = Math.max(-0.65, Math.min(0.65, (cPos - cNeg) * 0.42));
-        shiftX[k] = rx * move;
-        shiftZ[k] = rz * move;
       }
-    }
-    for (let k = 1; k < nWalk - 1; k++) {
-      const sx = 0.5 * shiftX[k] + 0.25 * (shiftX[k - 1] + shiftX[k + 1]);
-      const sz = 0.5 * shiftZ[k] + 0.25 * (shiftZ[k - 1] + shiftZ[k + 1]);
-      if (sx * sx + sz * sz < 1e-4) continue;
-      const idx = from + k;
-      const nx = points[idx * 2] + sx, nz = points[idx * 2 + 1] + sz;
-      if (hitSolid(nx, nz) || (furniturePrep && furnitureObstacleHitAt(furniturePrep, nx, nz, 0.32))) continue;
-      const ny = heightAt(nx, nz);
-      if (isWaterBlockedPoint(nx, nz, ny, inlandWaterAt) || Math.abs(ny - ys[k]) > 0.65) continue;
-      const px = points[(idx - 1) * 2], pz = points[(idx - 1) * 2 + 1];
-      const qx = points[(idx + 1) * 2], qz = points[(idx + 1) * 2 + 1];
-      if (hitSolid(0.5 * (px + nx), 0.5 * (pz + nz)) || hitSolid(0.5 * (nx + qx), 0.5 * (nz + qz))) continue;
-      points[idx * 2] = nx;
-      points[idx * 2 + 1] = nz;
-      ys[k] = ny;
+      for (let k = 1; k < nWalk - 1; k++) {
+        const sx = 0.5 * shiftX[k] + 0.25 * (shiftX[k - 1] + shiftX[k + 1]);
+        const sz = 0.5 * shiftZ[k] + 0.25 * (shiftZ[k - 1] + shiftZ[k + 1]);
+        if (sx * sx + sz * sz < 1e-4) continue;
+        const idx = from + k;
+        const nx = points[idx * 2] + sx, nz = points[idx * 2 + 1] + sz;
+        if (hitSolid(nx, nz) || (furniturePrep && furnitureObstacleHitAt(furniturePrep, nx, nz, 0.32))) continue;
+        const ny = heightAt(nx, nz);
+        if (isWaterBlockedPoint(nx, nz, ny, inlandWaterAt) || Math.abs(ny - ys[k]) > 0.65) continue;
+        const px = points[(idx - 1) * 2], pz = points[(idx - 1) * 2 + 1];
+        const qx = points[(idx + 1) * 2], qz = points[(idx + 1) * 2 + 1];
+        if (hitSolid(0.5 * (px + nx), 0.5 * (pz + nz)) || hitSolid(0.5 * (nx + qx), 0.5 * (nz + qz))) continue;
+        points[idx * 2] = nx;
+        points[idx * 2 + 1] = nz;
+        ys[k] = ny;
+      }
     }
   }
   // Measure real walkable lateral half-width AND cross-street terrain slope so villagers & street mounts
@@ -433,7 +443,16 @@ function folkWay(route, origin, heightAt, blocked, onDeckAt = null, bridgeAt = n
       samples.push(points[idx * 2], ys[k], points[idx * 2 + 1], packRouteHalfWidthSlope(lat.hw, lat.slope, lat.onDeck));
     }
   }
-  return { route, samples, fromDoor: from === 0, whole: to === count - 1 && length <= FOLK_WAY_MOST_M, cut: from > 0 || to < count - 1, furnId: furniturePrep?.id ?? 0, solidsId };
+  let minHalfW = Infinity, sumHalfW = 0;
+  if (hasBlocked) {
+    for (let k = 0; k < samples.length; k += 4) {
+      const [hw] = unpackRouteHalfWidthSlope(samples[k + 3]);
+      if (hw < minHalfW) minHalfW = hw;
+      sumHalfW += hw;
+    }
+  }
+  const avgHalfW = hasBlocked && samples.length ? sumHalfW / (samples.length / 4) : Infinity;
+  return { route, samples, fromDoor: from === 0, whole: to === count - 1 && length <= FOLK_WAY_MOST_M, cut: from > 0 || to < count - 1, minHalfW, avgHalfW, furnId: furniturePrep?.id ?? 0, solidsId };
 }
 const sameWay = (a, b) => a.length === b.length && a.every((v, k) => v === b[k]);
 
@@ -489,7 +508,7 @@ function stepFolkPerson(state, person) {
   if (way.cut) state.cut++;
   if (!count) return;
   for (let k = 0; k < way.samples.length; k++) state.samples.push(way.samples[k]);
-  state.ways.push({ person, first, count, whole: way.whole, fromDoor: way.fromDoor });
+  state.ways.push({ person, first, count, whole: way.whole, fromDoor: way.fromDoor, minHalfW: way.minHalfW ?? Infinity, avgHalfW: way.avgHalfW ?? Infinity });
 }
 
 function finalizeFolkStreets(state) {
@@ -525,11 +544,11 @@ function finalizeFolkStreets(state) {
 
   // 2. Planned Castle & Commons walkers (samples begin at vendorSampleCount + effOwnSamples).
   const waysSampleBase = vendorSampleCount + effOwnSamples;
-  ways.forEach(({ person, first, count, whole, fromDoor }, w) => {
+  ways.forEach(({ person, first, count, whole, fromDoor, minHalfW, avgHalfW }, w) => {
     const wi = vendorCount + w;
     const at = wi * WALKER_WORDS, id = person.id, roll = (salt) => folkRoll(id, salt);
     const lengthM = (count - 1) * ROUTE_STEP_M;
-    const mounted = isMountedSoul(person, { indigenous: isIndigenous, crowdCount: people, routeMetres: lengthM, onPier: false });
+    const mounted = isMountedSoul(person, { indigenous: isIndigenous, crowdCount: people, routeMetres: lengthM, onPier: false, minHalfW, avgHalfW });
     const stays = FOLK_STAYS[person.goal] ?? FOLK_STAYS.work;
     const pauses = !mounted && person.goal !== 'play' && roll(5) < FOLK_PAUSE_SHARE;
     words[at] = waysSampleBase + first; words[at + 1] = count;
@@ -583,7 +602,17 @@ function finalizeFolkStreets(state) {
       const baseFlags = words[at + 11] & ~(WALKER_MOUNTED_FLAG | WALKER_VENDOR_FLAG);
       const onPier = (baseFlags & 8) !== 0;
       const lengthM = floats[at + 8];
-      const mounted = isMountedSoul(soul, { indigenous: isIndigenous, crowdCount: people, routeMetres: lengthM, onPier });
+      const sFirst = from[srcAt], sCount = from[srcAt + 1];
+      let minHalfW = Infinity, sumHalfW = 0;
+      if (sCount > 0 && base.samples && (sFirst + sCount) * 4 <= base.samples.length) {
+        for (let s = 0; s < sCount; s++) {
+          const [hw] = unpackRouteHalfWidthSlope(base.samples[(sFirst + s) * 4 + 3]);
+          if (hw < minHalfW) minHalfW = hw;
+          sumHalfW += hw;
+        }
+      }
+      const avgHalfW = sCount > 0 && Number.isFinite(minHalfW) ? sumHalfW / sCount : Infinity;
+      const mounted = isMountedSoul(soul, { indigenous: isIndigenous, crowdCount: people, routeMetres: lengthM, onPier, minHalfW, avgHalfW });
       if (mounted) {
         floats[at + 3] = 2.45 + 0.45 * folkRoll(soul.id, 21);
         floats[at + 5] = 0;

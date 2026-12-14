@@ -45,6 +45,7 @@ import {BOULDER_CONTINUUM_MATERIAL_SPEC} from './wgsl/boulder-continuum.js';
 import {createVineyardContinuum,requestVineyardContinuumAtlas,requestVineyardSurfaces,requestVineyardWindPrograms,buildVineyardInstancesFromSections,VINEYARD_BARE_TYPE_IDS,VINEYARD_MAX_INSTANCES,VINEYARD_MOBILE_MAX_INSTANCES} from './vineyard-continuum.js';
 import {VINEYARD_CONTINUUM_MATERIAL_SPEC} from './wgsl/vineyard-continuum.js';
 import {createMarineFlora} from './marine-flora.js';
+import {createMarineFauna} from './marine-fauna.js';
 import {estimateGlobalGeologyProfile,packGeologyFloat} from './geology.js';
 
 import {
@@ -2142,6 +2143,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   boulderContinuum=boulderRes;
   boulderContinuum?.setArchetypePool?.(activeGeology().boulderArchetypes);
   let inlandWater=inlandWaterRes;
+  let inlandWaterTrisThisFrame=0;
   // Physical 3D cultivated botanicals (vineyards, apple/fig orchards, olive groves): on desktop start immediately
   // alongside meadow grass; on mobile or live-voyage lateSpawn stagger inside sceneryReady so frames stay smooth.
   const startVineyards=()=>{
@@ -2239,7 +2241,28 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     }).catch(error=>{console.error('marine flora continuum',error);return null;});
   };
   const marineFloraReadyPromise=(isMobile||isLateSpawn)?Promise.resolve(null):startMarineFlora();
-  const sceneryReady=Promise.all([forestReadyPromise,meadowReadyPromise,marineFloraReadyPromise]).then(async()=>{
+  let marineFauna=null;
+  const startMarineFauna=()=>{
+    if(terrainDisposed||marineFauna)return Promise.resolve(marineFauna);
+    return createMarineFauna({
+      device,shader,landUBO:uniform,elevationView:elevation.createView(),nearDomain,nearElevation,
+      coastalField,oceanBridge,
+      rockyShoreMask:proceduralPack?.beaches?.rockyShoreMask??null,
+      rockyShoreSize:activeRegion?.biomeSize??0,
+      climateProfile:activeClimate,
+      region:activeRegion,
+      resources:nearResources,clouds,waterOptics:waterOpticsResolvedPromise,
+      format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,isMobile,
+    }).then(made=>{
+      if(terrainDisposed){made?.destroy?.();return null;}
+      made.setWorldOffset(worldOffset.x,worldOffset.z);
+      if(cityAim)made.setAim(cityAim);
+      marineFauna=made;
+      return made;
+    }).catch(error=>{console.error('marine fauna continuum',error);return null;});
+  };
+  const marineFaunaReadyPromise=(isMobile||isLateSpawn)?Promise.resolve(null):startMarineFauna();
+  const sceneryReady=Promise.all([forestReadyPromise,meadowReadyPromise,marineFloraReadyPromise,marineFaunaReadyPromise]).then(async()=>{
     // The forest and the meadow ready, whichever first: the litter under the trees.
     if(!terrainDisposed&&meadowTrees){meadowGrass?.setTrees?.(meadowTrees);for(const sec of loadedSections.values())sec.meadowGrass?.setTrees?.(meadowTrees);}
     if((isMobile||isLateSpawn)&&!terrainDisposed){
@@ -2248,6 +2271,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(!terrainDisposed&&!vineyardContinuum)await startVineyards();
       await stepPause();
       if(!terrainDisposed&&!marineFlora)await startMarineFlora();
+      await stepPause();
+      if(!terrainDisposed&&!marineFauna)await startMarineFauna();
       await stepPause();
       if(!terrainDisposed&&!herds)await startHerds();
       await stepPause();
@@ -2549,6 +2574,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     herds?.rebind(nearResources);
     meadowGrass?.rebind(nearResources);
     marineFlora?.rebind({resources:nearResources});
+    marineFauna?.rebind({resources:nearResources});
     tradeVessels?.rebind(nearResources);
     if(oldTownField)retireGPU(()=>{oldTownField.texture?.destroy?.();oldTownField.window?.destroy?.();});
   }
@@ -3009,6 +3035,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     groundStats.patches=groundPatches.length;
     clearGroundResidency();
     marineFlora?.setRockyShore?.(proceduralPack?.beaches?.rockyShoreMask??null,activeRegion?.biomeSize??0);
+    marineFauna?.setRockyShore?.(proceduralPack?.beaches?.rockyShoreMask??null,activeRegion?.biomeSize??0);
+    marineFauna?.setBiome?.(activeClimate,activeRegion);
     lastCamera=null;
     tick=0;
 
@@ -3229,7 +3257,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         wallCurtains:country.wallCurtains??null,
         gates:country.plan?.gates??null,
       };
-      portObj.streets=layTownStreets(portObj,sampleGround,{suppressSyntheticCountryRoads:true,obstacles:streetObstacles});
+      const streetWaterAt=createInlandWaterSampler(portObj?.country??null);
+      portObj.streets=layTownStreets(portObj,sampleGround,{suppressSyntheticCountryRoads:true,obstacles:streetObstacles,inlandWaterAt:streetWaterAt});
       portObj.streetsOwn=null;
       portObj.streetsTown=null;
       portObj.props=layPortProps(portObj,sampleGround);
@@ -3274,6 +3303,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     groundStats.patches=groundPatches.length;
     clearGroundResidency();
     marineFlora?.setRockyShore?.(proceduralPack?.beaches?.rockyShoreMask??null,activeRegion?.biomeSize??0);
+    marineFauna?.setRockyShore?.(proceduralPack?.beaches?.rockyShoreMask??null,activeRegion?.biomeSize??0);
+    marineFauna?.setBiome?.(activeClimate,activeRegion);
     rebuildNeighborTreeInstances();
     portDamage?.capture(portObj);
     cityStruckIndices.clear();cityHitIndices.clear();
@@ -3303,23 +3334,26 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     get forestStrikeKey(){return forest?forestStrikeKey:null;},
     groundStats,forestStats,sceneryReady,
     prepare:(cam,vp)=>updateTrees(cam,vp,true),groundDetail,
-    // Each family's indirect draws for the continuum census (js/continuum-census.js): only the families that offer them.
+    // Each family's indirect and direct draws for the continuum census (js/continuum-census.js): only the families that offer them.
     continuumSources(){
       const pieceDraws=[...(portFractures?.continuumDraws?.()??[])];
       for(const sec of loadedSections.values())if(sec.portFractures)pieceDraws.push(...(sec.portFractures.continuumDraws?.()??[]));
       const meadowDraws=[...(meadowGrass?.continuumDraws?.()??[])];
       for(const sec of loadedSections.values())if(sec.meadowGrass)meadowDraws.push(...(sec.meadowGrass.continuumDraws?.()??[]));
+      const inlandDraws=inlandWaterTrisThisFrame>0?[{direct:inlandWaterTrisThisFrame,bucket:'color',fixed:true}]:null;
       return [
         ['forest',forest?.continuumDraws?.()],
         ['boulders',boulderContinuum?.continuumDraws?.()],
         ['vineyard',vineyardContinuum?.continuumDraws?.()],
         ['meadow',meadowDraws],
         ['marine flora',marineFlora?.continuumDraws?.()],
+        ['marine fauna',marineFauna?.continuumDraws?.()],
         ['herds',herds?.continuumDraws?.()],
         ['trade vessels',tradeVessels?.continuumDraws?.()],
         ['city',cityContinuum?.continuumDraws?.()],
         ['city pieces',pieceDraws],
         ['land',landContinuum?.continuumDraws?.()],
+        ['inland water',inlandDraws],
       ].filter(([,draws])=>draws?.length).map(([name,draws])=>({name,draws}));
     },
     nearStats:{loaded:!!nearTile,error:nearFailure,domain:nearTile?.manifest.domain??null},
@@ -3538,6 +3572,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     get boulderContinuum(){return boulderContinuum;},
     get vineyardContinuum(){return vineyardContinuum;},
     get marineFlora(){return marineFlora;},
+    get marineFauna(){return marineFauna;},
     get nearResources(){return nearResources;},
     sweepBoulderSegment(from,to,radius,options){return boulderContinuum?boulderContinuum.sweepBoulderSegment(from,to,radius,options):null;},
     strikeBoulder(event){
@@ -3615,14 +3650,14 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     setTradePeople(drawing){pendingTradePeople=drawing;tradeVessels?.setPeople?.(drawing);},
     // Where the player's guns would fall now ({x,y,z,radius} in the scene's frame, or null): the city's buildings
     // there are cut finer. Four floats a frame at most, written only when they change.
-    setGunneryAim(fall){cityAim=fall??null;cityContinuum?.setAim(cityAim);vineyardContinuum?.setAim(cityAim);marineFlora?.setAim(cityAim);},
+    setGunneryAim(fall){cityAim=fall??null;cityContinuum?.setAim(cityAim);vineyardContinuum?.setAim(cityAim);marineFlora?.setAim(cityAim);marineFauna?.setAim(cityAim);},
     get tradeVessels(){return tradeVessels;},
     setWorldOffset(dx=0,dz=0){
       const nx=Number.isFinite(dx)?dx:0,nz=Number.isFinite(dz)?dz:0;
       if(Math.abs(nx-worldOffset.x)<0.05&&Math.abs(nz-worldOffset.z)<0.05)return;
       worldOffset.x=nx;worldOffset.z=nz;
       cityContinuum?.setWorldOffset(nx,nz);forest?.setWorldOffset(nx,nz);
-      boulderContinuum?.setWorldOffset(nx,nz);vineyardContinuum?.setWorldOffset(nx,nz);meadowGrass?.setWorldOffset(nx,nz);marineFlora?.setWorldOffset(nx,nz);
+      boulderContinuum?.setWorldOffset(nx,nz);vineyardContinuum?.setWorldOffset(nx,nz);meadowGrass?.setWorldOffset(nx,nz);marineFlora?.setWorldOffset(nx,nz);marineFauna?.setWorldOffset(nx,nz);
       portFractures?.setWorldOffset?.(nx,nz);
       for(const sec of loadedSections.values()){
         sec.meadowGrass?.setWorldOffset?.(nx,nz);
@@ -3674,7 +3709,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       (dolphins?.state??dolphins)?.shift?.(-dx,-dz);
       worldOffset.x=0;worldOffset.z=0;
       cityContinuum?.setWorldOffset(0,0);forest?.setWorldOffset(0,0);
-      boulderContinuum?.setWorldOffset(0,0);vineyardContinuum?.setWorldOffset(0,0);meadowGrass?.setWorldOffset(0,0);marineFlora?.setWorldOffset(0,0);
+      boulderContinuum?.setWorldOffset(0,0);vineyardContinuum?.setWorldOffset(0,0);meadowGrass?.setWorldOffset(0,0);marineFlora?.setWorldOffset(0,0);marineFauna?.setWorldOffset(0,0);
       portFractures?.setWorldOffset?.(0,0);
       for(const sec of loadedSections.values()){
         sec.meadowGrass?.setWorldOffset?.(0,0);
@@ -3715,6 +3750,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       herds?.destroy?.();
       meadowGrass?.destroy?.();
       marineFlora?.destroy?.();marineFlora=null;
+      marineFauna?.destroy?.();marineFauna=null;
       tradeVessels?.destroy?.();
       forest?.destroy?.();
       if(ownsLandShadows)activeLandShadows.destroy();
@@ -3798,6 +3834,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       return Math.max(0.22,transmit*surfDamp*0.78+0.22);
     },
     encode(pass,changed=false,frame=null,splitPass=null){
+      inlandWaterTrisThisFrame=0;
       let p=pass;
       const split=name=>{if(!splitPass)return;const next=splitPass(name);if(next)p=next;};
       if(frame)coastalField.encode(p,frame);
@@ -3824,6 +3861,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if(meadowGrass){split('Cut: meadow');meadowGrass.encode(p);}
       for(const sec of loadedSections.values())if(sec.meadowGrass&&(!lastCamera||isSectionVisible(sec.region,lastCamera,lastView,9500)))sec.meadowGrass.encode(p);
       if(marineFlora){split('Cut: marine flora');marineFlora.encode(p);}
+      if(marineFauna){split('Cut: marine fauna');marineFauna.encode(p);}
       if(tradeVessels?.encode){split('Cut: trade vessels');tradeVessels.encode(p);}
       if((tick++%16)===0||changed){
         const wg=Math.ceil(lightSize/8);
@@ -3845,6 +3883,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         if(boulderContinuum&&isSectionVisible(activeRegion,camera,viewProjection,8500))boulderContinuum.draw(pass);
         if(vineyardContinuum&&isSectionVisible(activeRegion,camera,viewProjection,vineyardHasNeighbors?18000:9000))vineyardContinuum.draw(pass);
         if(marineFlora)marineFlora.draw(pass);
+        if(marineFauna)marineFauna.draw(pass);
         if(herds&&isSectionVisible(activeRegion,camera,viewProjection,4500))herds.draw(pass);
         // Trade vessels run per-vessel GPU frustum & Hi-Z culling inside continuumSelect; never gate offshore ships on activeRegion's land sphere!
         if(tradeVessels)tradeVessels.draw(pass);
@@ -3868,6 +3907,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       meadowGrass?.drawSubmerged(pass,above);
       for(const sec of loadedSections.values())sec.meadowGrass?.drawSubmerged?.(pass,above);
       marineFlora?.drawSubmerged?.(pass,above);
+      marineFauna?.drawSubmerged?.(pass,above);
       tradeVessels?.drawSubmerged?.(pass,above);
     },
     drawOpaqueCity(pass,camera={x:0,y:6,z:0},viewProjection=null){
@@ -3895,6 +3935,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       meadowGrass?.draw(pass);
       for(const sec of loadedSections.values())if(sec.meadowGrass&&(!lastCamera||isSectionVisible(sec.region,lastCamera,lastView,9500)))sec.meadowGrass.draw(pass);
       marineFlora?.draw?.(pass);
+      marineFauna?.draw?.(pass);
     },
     draw(pass,camera={x:0,y:6,z:0},viewProjection=null){
       this.drawOpaqueCity(pass,camera,viewProjection);
@@ -3904,6 +3945,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     drawWater(pass,camera={x:0,y:6,z:0},viewProjection=null){
       if(inlandWater&&isSectionVisible(activeRegion,camera,viewProjection,10000)){
         inlandWater.draw(pass,viewProjection,{shift:[worldOffset.x,worldOffset.z],camPos:[camera.x??0,camera.y??6,camera.z??0]});
+        inlandWaterTrisThisFrame+=Math.floor((inlandWater.stats?.visibleIndices??0)/3);
       }
     },
     drawShadow(pass,camera={x:0,y:6,z:0},viewProjection=null){

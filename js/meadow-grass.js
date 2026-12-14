@@ -506,20 +506,70 @@ export function buildMeadowCoverMap({
     }
   };
 
-  // 1. Carve ALL river reaches & canals from port.country
+  // 1. Carve ALL river reaches & canals from port.country using the exact asymmetric water + carved-bank footprint
+  //    (matching createInlandWaterSampler's waterHwL/R + 0.35*(crestHw - waterHw) so meadow never leaks onto wet riverbanks).
+  const carveAsymRiverSegment = (a, b, padClear, featherR) => {
+    const hwA = Math.max(1.8, a.hw ?? 2.4), hwB = Math.max(1.8, b.hw ?? 2.4);
+    const effAL = Math.max(hwA, (a.hwL ?? hwA) + ((a.crestHwL ?? a.hwL ?? hwA) - (a.hwL ?? hwA)) * 0.35);
+    const effAR = Math.max(hwA, (a.hwR ?? hwA) + ((a.crestHwR ?? a.hwR ?? hwA) - (a.hwR ?? hwA)) * 0.35);
+    const effBL = Math.max(hwB, (b.hwL ?? hwB) + ((b.crestHwL ?? b.hwL ?? hwB) - (b.hwL ?? hwB)) * 0.35);
+    const effBR = Math.max(hwB, (b.hwR ?? hwB) + ((b.crestHwR ?? b.hwR ?? hwB) - (b.hwR ?? hwB)) * 0.35);
+    const maxR = Math.max(effAL, effAR, effBL, effBR) + padClear + featherR;
+    const minX = Math.min(a.wx, b.wx) - maxR, maxX = Math.max(a.wx, b.wx) + maxR;
+    const minZ = Math.min(a.wz, b.wz) - maxR, maxZ = Math.max(a.wz, b.wz) + maxR;
+    if (maxX < x0 || minX > x0 + span || maxZ < z0 || minZ > z0 + span) return;
+    const i0 = Math.max(0, Math.floor((minX - x0) * invStep));
+    const i1 = Math.min(size - 1, Math.floor((maxX - x0) * invStep));
+    const j0 = Math.max(0, Math.floor((minZ - z0) * invStep));
+    const j1 = Math.min(size - 1, Math.floor((maxZ - z0) * invStep));
+    const dx = b.wx - a.wx, dz = b.wz - a.wz;
+    const lenSq = dx * dx + dz * dz;
+    if (lenSq <= 1e-8) return;
+    const invLenSq = 1 / lenSq;
+    const invLen = Math.sqrt(invLenSq);
+    const ux = dx * invLen, uz = dz * invLen;
+    for (let j = j0; j <= j1; j++) {
+      const wz = z0 + (j + 0.5) * step;
+      const row = j * size;
+      for (let i = i0; i <= i1; i++) {
+        const p4 = (row + i) * 4;
+        const cur = cover[p4];
+        if (cur === 0) continue;
+        const wx = x0 + (i + 0.5) * step;
+        const t = Math.max(0, Math.min(1, ((wx - a.wx) * dx + (wz - a.wz) * dz) * invLenSq));
+        const rx = wx - (a.wx + dx * t), rz = wz - (a.wz + dz * t);
+        const d = Math.hypot(rx, rz);
+        const signedLat = rx * (-uz) + rz * ux;
+        const clearR = (signedLat < 0 ? effAL + (effBL - effAL) * t : effAR + (effBR - effAR) * t) + padClear;
+        if (d <= clearR) {
+          cover[p4] = 0;
+        } else if (d < clearR + featherR) {
+          const next = Math.round(cur * smooth01(0, featherR, d - clearR));
+          if (next < cur) cover[p4] = next;
+        }
+      }
+    }
+  };
   const reaches = port?.country?.riverReaches ?? [];
+  const riverPadClear = Math.max(2.55, step * 0.65);
   for (const reach of reaches) {
     const stations = Array.isArray(reach?.stations)
       ? reach.stations
       : Array.isArray(reach?.points)
-        ? reach.points.map(([wx, wz, hw, wy, , , , , estuaryT]) => ({ wx, wz, hw, wy, estuaryT }))
+        ? reach.points.map(([wx, wz, hw, wy, , , , , estuaryT, hwL, hwR, crestHwL, crestHwR]) => ({
+            wx, wz, hw, wy, estuaryT,
+            hwL: Number.isFinite(hwL) ? hwL : hw,
+            hwR: Number.isFinite(hwR) ? hwR : hw,
+            crestHwL: Number.isFinite(crestHwL) ? crestHwL : (Number.isFinite(hwL) ? hwL : hw),
+            crestHwR: Number.isFinite(crestHwR) ? crestHwR : (Number.isFinite(hwR) ? hwR : hw),
+          }))
         : null;
     if (!stations || stations.length < 2) continue;
     for (let k = 0; k < stations.length - 1; k++) {
       const a = stations[k], b = stations[k + 1];
       if (!a || !b) continue;
-      if ((a.estuaryT ?? 0) > 0.52 && (b.estuaryT ?? 0) > 0.52 && Math.max(a.wy ?? 0, b.wy ?? 0) <= 0.03) continue;
-      carveTaperedCapsule(a.wx, a.wz, Math.max(1.8, a.hw ?? 2.4), b.wx, b.wz, Math.max(1.8, b.hw ?? 2.4), 0.6, 1.8, 0);
+      if ((a.estuaryT ?? 0) > 0.72 && (b.estuaryT ?? 0) > 0.72 && Math.max(a.wy ?? 0, b.wy ?? 0) <= 0.03) continue;
+      carveAsymRiverSegment(a, b, riverPadClear, 1.8);
     }
   }
 
@@ -573,7 +623,7 @@ export function buildMeadowCoverMap({
   // 4. Exact triangle + edge-pad rasterization of EVERY rendered inlandWater mesh triangle
   const iwVerts = inlandWater?.vertices, iwIdx = inlandWater?.indices;
   if (iwVerts?.length >= INLAND_WATER_FLOATS * 3 && iwIdx?.length >= 3) {
-    const padClear = Math.max(0.85, step * 0.55), featherR = 1.8, padMax = padClear + featherR;
+    const padClear = Math.max(1.2, step * 0.85), featherR = 1.8, padMax = padClear + featherR;
     const padClearSq = padClear * padClear, padMaxSq = padMax * padMax;
     for (let t = 0; t + 2 < iwIdx.length; t += 3) {
       const o0 = iwIdx[t] * INLAND_WATER_FLOATS;
@@ -1272,6 +1322,7 @@ export async function createMeadowGrass({
   }
 
   const cellGroups = Math.ceil(MEADOW_BLADE_GRID * MEADOW_BLADE_GRID / 64);
+  let bladeUses = 0;
   return {
     stats: {
       loaded: true,
@@ -1311,6 +1362,7 @@ export async function createMeadowGrass({
     // In the frame's compute pass: the cells in view listed, their blades sown, kept and leaned, and each list's draw
     // written, followed by the per-species 3D botanical flora stand & One-Continuum cut.
     encode(pass) {
+      bladeUses = 0;
       active = !destroyed && (coverTexels > 0 || fieldTexels > 0 || litterTexels > 0) && passGroups !== null;
       if (!active) return;
       const scale = continuumPixelError() / CONTINUUM_BASE_PIXEL_ERROR, mp = continuumProfile('meadow');
@@ -1342,6 +1394,7 @@ export async function createMeadowGrass({
     },
     draw(pass) {
       if (!active || destroyed) return;
+      bladeUses++;
       // 1. Baked 3D botanical flora archetypes (wild oats, brome, cocksfoot, ribwort rosettes, daisies, poppies, broomsedge)
       botanicalFlora?.draw(pass);
       // 2. Continuous tufted GPU bottom turf, worked crops, forest litter & opaque far sward
@@ -1381,10 +1434,13 @@ export async function createMeadowGrass({
       read.destroy();
       return { near: words[12], middle: words[13], far: words[14], breadth: new Float32Array(words.buffer)[15], cells: words[16], room: room.slice(), hasBotanicalFlora: Boolean(botanicalFlora) };
     },
-    // The indirect draws the view submits, for the continuum census (js/continuum-census.js).
+    // The indirect blade draws + direct basal thatch draw the view submits, for the continuum census (js/continuum-census.js).
     continuumDraws() {
       if (!active || destroyed) return [];
-      const out = [{ buffer: draws, offset: 0, records: 3, stride: 4 }];
+      const out = [{ buffer: draws, offset: 0, records: 3, stride: 4, bucket: 'color', uses: bladeUses, isDemand: true }];
+      if (programs.thatch && bladeUses > 0) {
+        out.push({ direct: Math.floor(MEADOW_THATCH_VERTICES / 3) * bladeUses, bucket: 'color', fixed: true });
+      }
       if (botanicalFlora) out.push(...botanicalFlora.continuumDraws());
       return out;
     },

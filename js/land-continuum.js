@@ -588,7 +588,7 @@ export function createLandContinuum({ device, pipelines: P, view: viewPipeline, 
     piece.captured = capture ? group(capture.pipeline.getBindGroupLayout(2), data) : null;
     piece.written = group(P.write.getBindGroupLayout(2), [...data, [62, piece.tiles]]);
   };
-  let destroyed = false;
+  let destroyed = false, viewUses = 0, captureUses = 0;
 
   const pieceBuffers = (piece) => [piece.lattice, piece.nodes, piece.uniform, piece.lists, piece.tiles];
   function release(piece) { for (const b of pieceBuffers(piece)) b.destroy(); freeSlots.push(piece.slot); }
@@ -671,6 +671,8 @@ export function createLandContinuum({ device, pipelines: P, view: viewPipeline, 
     // cut, then the drawn ground's field emptied and written from what each cut kept.
     encode(pass) {
       if (destroyed) return;
+      viewUses = 0;
+      captureUses = 0;
       // The scene's one pixel error, scaled by the land's symmetric profile when present; the captures' is coarser.
       const pixels = continuumPixelError() * continuumProfile(profile).errorScale;
       setView(0, pixels); setView(1, pixels * LAND_CONTINUUM_CAPTURE_COARSENING);
@@ -696,17 +698,26 @@ export function createLandContinuum({ device, pipelines: P, view: viewPipeline, 
     // Every piece's view lists. `clouds` is the land's group 1 for the view's pipeline.
     draw(pass, clouds) {
       if (destroyed || !pieces.size || !viewPipeline) return;
+      viewUses++;
       pass.setPipeline(viewPipeline); pass.setBindGroup(1, clouds); pass.setIndexBuffer(indexBuffer, 'uint16');
       for (const piece of pieces.values()) { pass.setBindGroup(0, piece.land); pass.setBindGroup(2, piece.drawn); drawPiece(pass, piece, 0); }
     },
     // The water's captures: the coarser cut. The capture's pipeline and group 3 are already bound by capture.bind.
     drawCapture(pass, clouds) {
       if (destroyed || !capture || !pieces.size) return;
+      captureUses++;
       pass.setBindGroup(1, clouds); pass.setIndexBuffer(indexBuffer, 'uint16');
       for (const piece of pieces.values()) { if (!piece.captureLand) continue; pass.setBindGroup(0, piece.captureLand); pass.setBindGroup(2, piece.captured); drawPiece(pass, piece, 1); }
     },
-    // For the continuum census (js/continuum-census.js): every slot's view draws, unused ones empty.
-    continuumDraws() { return destroyed ? [] : [{ buffer: draws, offset: 0, records: LAND_CONTINUUM_SLOTS * LAND_CONTINUUM_LISTS, stride: LAND_CONTINUUM_DRAW_WORDS }]; },
+    // For the continuum census (js/continuum-census.js): every slot's view and capture draws multiplied by active pass uses.
+    continuumDraws() {
+      if (destroyed) return [];
+      const cutRecords = LAND_CONTINUUM_SLOTS * LAND_CONTINUUM_LISTS;
+      const cutBytes = cutRecords * LAND_CONTINUUM_DRAW_WORDS * 4;
+      const out = [{ buffer: draws, offset: 0, records: cutRecords, stride: LAND_CONTINUUM_DRAW_WORDS, bucket: 'color', uses: viewUses, isDemand: true }];
+      if (captureUses > 0) out.push({ buffer: draws, offset: cutBytes, records: cutRecords, stride: LAND_CONTINUUM_DRAW_WORDS, bucket: 'capture', uses: captureUses, isDemand: false });
+      return out;
+    },
     // What the last cut kept, read back: for tests. Per piece, each cut's lists of nodes.
     async readCut() {
       const out = new Map();
