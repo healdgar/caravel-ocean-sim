@@ -46,6 +46,7 @@
 import { FRACTURE_GRAVITY } from '../ship-fracture.js';
 import { SIM_CLOCK_LOOP_S } from './common.js';
 import { CONTINUUM_KIND, CONTINUUM_HEADER, CONTINUUM_STREAMS } from '../continuum-format.js';
+import { CITY_TYPE } from '../old-world-buildings.js';
 import { HUMAN_MORPH_WGSL } from './human-morph.js';
 
 const continuumKindsDefined = new Map();
@@ -88,7 +89,34 @@ fn continuumErrorScale(record:ContinuumRecord,toEye:vec3f)->f32 {
 defineContinuumKind(CONTINUUM_KIND.RIGID, {
   name: 'Rigid',
   wgsl: () => /* wgsl */`
-fn continuumRigidPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:ContinuumPosed)->ContinuumPosed { return p; }
+fn continuumRigidPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:ContinuumPosed)->ContinuumPosed {
+  // 100% GPU animated rotating windmill sails (live wind speed F.windP[0].z) and watermill paddle wheels,
+  // running inside continuumRigidPose so color, depth prepass, shadow map, and water captures match bit-for-bit!
+  if(continuumAtlas[${CONTINUUM_HEADER.typeCount}u]>${Math.max(CITY_TYPE.WINDMILL, CITY_TYPE.WATERMILL)}u&&!continuumFlagged(record,CONTINUUM_BROKEN)){
+    let model=continuumTypeOf(record);
+    if(model==${CITY_TYPE.WINDMILL}u&&p.position.z< -2.76&&p.position.y>2.25){
+      let windSpd=F.windP[0].z;
+      let omega=clamp((windSpd-0.4)*0.14,0.0,1.55);
+      let ang=F.camPos.w*omega+f32(record.tag.z&255u)*0.09;
+      let cA=cos(ang);let sA=sin(ang);
+      let dx=p.position.x;let dy=p.position.y-6.12;
+      var out=p;
+      out.position=vec3f(dx*cA-dy*sA,6.12+dx*sA+dy*cA,p.position.z);
+      out.normal=vec3f(p.normal.x*cA-p.normal.y*sA,p.normal.x*sA+p.normal.y*cA,p.normal.z);
+      return out;
+    }
+    if(model==${CITY_TYPE.WATERMILL}u&&p.position.x>4.65&&p.position.y<3.78&&p.position.z<3.20){
+      let ang=F.camPos.w*0.85+f32(record.tag.z&255u)*0.11;
+      let cA=cos(ang);let sA=sin(ang);
+      let dy=p.position.y-1.30;let dz=p.position.z-0.50;
+      var out=p;
+      out.position=vec3f(p.position.x,1.30+dy*cA-dz*sA,0.50+dy*sA+dz*cA);
+      out.normal=vec3f(p.normal.x,p.normal.y*cA-p.normal.z*sA,p.normal.y*sA+p.normal.z*cA);
+      return out;
+    }
+  }
+  return p;
+}
 fn continuumRigidSphere(record:ContinuumRecord,data:u32,part:u32,sphere:vec4f)->vec4f { return sphere; }
 `,
 });

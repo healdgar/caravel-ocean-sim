@@ -3,6 +3,7 @@
 // laid out. js/props.js draws them. Every placed prop (cleats and beach jetties) partitions into rigid
 // shards that break apart and fall under gravity when struck by cannonballs.
 import { gltfAccessor, readGLB } from './gltf.js';
+import { streetEdgeAt } from './town-streets.js';
 import {
   FRACTURE_GRAVITY,
   FRACTURE_RECORD_FLOATS,
@@ -17,6 +18,36 @@ export const PROP_MODELS = Object.freeze([
   Object.freeze({ id: 'cleat', file: 'assets/props/cleat.glb', sizeAxis: 1, metres: 0.8 }),
   Object.freeze({ id: 'jetty-weathered', file: 'assets/props/jetty-weathered.glb', sizeAxis: 2, metres: 16, deckShare: 0.86 }),
   Object.freeze({ id: 'jetty-planked', file: 'assets/props/jetty-planked.glb', sizeAxis: 0, metres: 18, deckShare: 0.82, quarterTurn: true }),
+  // 1550s Iberian & coastal doorway, market, street, and waterfront props (Nano Banana 3 -> sculpted PBR 3D).
+  Object.freeze({ id: 'oak-barrel', file: 'assets/props/oak-barrel.glb', sizeAxis: 1, metres: 0.88, urban: true }),
+  Object.freeze({ id: 'cargo-crate', file: 'assets/props/cargo-crate.glb', sizeAxis: 1, metres: 0.72, urban: true }),
+  Object.freeze({ id: 'street-bench', file: 'assets/props/street-bench.glb', sizeAxis: 2, metres: 1.72, quarterTurn: true, urban: true }),
+  Object.freeze({ id: 'stone-bollard', file: 'assets/props/stone-bollard.glb', sizeAxis: 1, metres: 0.86, urban: true }),
+  Object.freeze({ id: 'terracotta-planter', file: 'assets/props/terracotta-planter.glb', sizeAxis: 1, metres: 0.82, urban: true }),
+  Object.freeze({ id: 'rope-coil', file: 'assets/props/rope-coil.glb', sizeAxis: 0, metres: 0.88, urban: true }),
+  Object.freeze({ id: 'grain-sacks', file: 'assets/props/grain-sacks.glb', sizeAxis: 1, metres: 0.78, quarterTurn: true, urban: true }),
+  Object.freeze({ id: 'wicker-basket', file: 'assets/props/wicker-basket.glb', sizeAxis: 1, metres: 0.46, urban: true }),
+  Object.freeze({ id: 'water-amphora', file: 'assets/props/water-amphora.glb', sizeAxis: 1, metres: 0.70, urban: true }),
+  Object.freeze({ id: 'handcart', file: 'assets/props/handcart.glb', sizeAxis: 2, metres: 1.85, quarterTurn: true, urban: true }),
+  Object.freeze({ id: 'firewood-stack', file: 'assets/props/firewood-stack.glb', sizeAxis: 0, metres: 1.18, urban: true }),
+  Object.freeze({ id: 'stone-trough', file: 'assets/props/stone-trough.glb', sizeAxis: 0, metres: 1.48, urban: true }),
+  // 1550s shipboard deck provisions, hold cargo & working fittings (Nano Banana 3 -> sculpted PBR 3D).
+  Object.freeze({ id: 'chicken-coop', file: 'assets/props/chicken-coop.glb', sizeAxis: 1, metres: 0.72, ship: true }),
+  Object.freeze({ id: 'ships-chest', file: 'assets/props/ships-chest.glb', sizeAxis: 1, metres: 0.50, ship: true }),
+  Object.freeze({ id: 'wooden-bucket', file: 'assets/props/wooden-bucket.glb', sizeAxis: 1, metres: 0.42, ship: true, urban: true }),
+  Object.freeze({ id: 'anchor-buoy', file: 'assets/props/anchor-buoy.glb', sizeAxis: 0, metres: 0.90, ship: true }),
+  Object.freeze({ id: 'cloth-bale', file: 'assets/props/cloth-bale.glb', sizeAxis: 0, metres: 0.88, ship: true, urban: true }),
+  Object.freeze({ id: 'spare-spars', file: 'assets/props/spare-spars.glb', sizeAxis: 0, metres: 3.10, ship: true }),
+  // 1550s rural harvest props (meadow haystacks & arable wheat stooks).
+  Object.freeze({ id: 'haystack', file: 'assets/props/haystack.glb', sizeAxis: 1, metres: 1.85, rural: true }),
+  Object.freeze({ id: 'wheat-stook', file: 'assets/props/wheat-stook.glb', sizeAxis: 1, metres: 1.25, rural: true }),
+  // 1550s held artisan, construction & agricultural tools (GPU hand-attached via crewContinuumPropStand).
+  Object.freeze({ id: 'tool-hammer', file: 'assets/props/tool-hammer.glb', sizeAxis: 1, metres: 0.42, tool: true }),
+  Object.freeze({ id: 'tool-scythe', file: 'assets/props/tool-scythe.glb', sizeAxis: 1, metres: 1.55, tool: true }),
+  Object.freeze({ id: 'tool-hoe', file: 'assets/props/tool-hoe.glb', sizeAxis: 1, metres: 1.25, tool: true }),
+  Object.freeze({ id: 'tool-axe', file: 'assets/props/tool-axe.glb', sizeAxis: 1, metres: 0.82, tool: true }),
+  Object.freeze({ id: 'tool-bread-peel', file: 'assets/props/tool-bread-peel.glb', sizeAxis: 1, metres: 1.45, tool: true }),
+  Object.freeze({ id: 'tool-shepherd-crook', file: 'assets/props/tool-shepherd-crook.glb', sizeAxis: 1, metres: 1.75, tool: true }),
 ]);
 export const PROP_WORDS = 8;
 const CLEAT = 0, FIRST_JETTY = 1, JETTY_KINDS = 2;
@@ -113,15 +144,44 @@ export function layPortProps(port, groundAt) {
   return placed;
 }
 
-const URBAN_CLUTTER_MAX = 420;
+const URBAN_CLUTTER_MAX = 920;
 const URBAN_CLUTTER_RADIUS = Object.freeze({
-  'oak-barrel': 0.42,
-  'cargo-crate': 0.52,
-  'street-bench': 0.96,
-  'stone-bollard': 0.30,
-  'terracotta-planter': 0.38,
-  'rope-coil': 0.44,
+  'oak-barrel': 0.38,
+  'cargo-crate': 0.48,
+  'street-bench': 0.90,
+  'stone-bollard': 0.28,
+  'terracotta-planter': 0.36,
+  'rope-coil': 0.46,
+  'grain-sacks': 0.46,
+  'wicker-basket': 0.40,
+  'water-amphora': 0.28,
+  'handcart': 1.02,
+  'firewood-stack': 0.62,
+  'stone-trough': 0.78,
+  'wooden-bucket': 0.26,
+  'cloth-bale': 0.52,
+  'haystack': 1.55,
+  'wheat-stook': 0.72,
 });
+const URBAN_CLUTTER_DEPTH = Object.freeze({
+  'oak-barrel': 0.35,
+  'cargo-crate': 0.44,
+  'street-bench': 0.28,
+  'stone-bollard': 0.24,
+  'terracotta-planter': 0.34,
+  'rope-coil': 0.44,
+  'grain-sacks': 0.30,
+  'wicker-basket': 0.38,
+  'water-amphora': 0.26,
+  'handcart': 0.66,
+  'firewood-stack': 0.32,
+  'stone-trough': 0.42,
+  'wooden-bucket': 0.24,
+  'cloth-bale': 0.46,
+  'haystack': 1.45,
+  'wheat-stook': 0.65,
+});
+const URBAN_CLUTTER_WIDE = new Set(['handcart', 'stone-trough']);
 
 function urbanHash(n) {
   let x = (n | 0) ^ 0x9e3779b9;
@@ -130,9 +190,11 @@ function urbanHash(n) {
   return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
 }
 
-// Deterministically lays physical 3D urban street clutter (barrels, crates, benches, granite bollards,
-// terracotta planters, and mooring rope coils) along quays, piers, market squares, and building verges.
-// Drawn through the GPU prop continuum (js/props.js) with CONTINUUM_GROUNDED snapping and zero CPU loops.
+// Deterministically lays sculpted 1550s doorway, street, market, and waterfront PBR props (barrels, crates, benches,
+// granite bollards, terracotta planters with geraniums, rope coils, burlap grain sacks, wicker produce baskets,
+// terracotta water amphorae, two-wheeled handcarts, stacked hearth firewood, and carved stone horse troughs) along
+// quays, piers, market squares, and house/shop doorways — never blocking thresholds or narrow street carriageways.
+// Drawn through the GPU prop continuum (js/props.js) with octahedral G-buffer cards & zero per-frame CPU loops.
 export function layUrbanClutter(port, groundAt) {
   if (!port?.center || typeof groundAt !== 'function') return [];
   if (port.indigenousSettlement?.isSovereignPolity) return [];
@@ -170,7 +232,7 @@ export function layUrbanClutter(port, groundAt) {
     const w = b.w ?? b.width ?? 0, d = b.d ?? b.length ?? 0;
     if (!(w > 0.5 && d > 0.5)) continue;
     const yaw = b.yaw ?? 0, c = Math.cos(yaw), s = Math.sin(yaw);
-    const box = { x: b.x, z: b.z, hw: w * 0.5, hd: d * 0.5, c, s, r: Math.hypot(w, d) * 0.5 };
+    const box = { x: b.x, z: b.z, hw: w * 0.5, hd: d * 0.5, c, s, r: Math.hypot(w, d) * 0.5, arch: b.arch ?? 'house' };
     solidBoxes.push(box);
     insertCell(lotGrid, box.x, box.z, box.r + 1.5, box);
   }
@@ -194,21 +256,29 @@ export function layUrbanClutter(port, groundAt) {
   const slopeOk = (x, z, y0) => {
     const gx = Math.abs(groundAt(x + 0.5, z) - groundAt(x - 0.5, z));
     const gz = Math.abs(groundAt(x, z + 0.5) - groundAt(x, z - 0.5));
-    return Number.isFinite(y0) && Number.isFinite(gx) && Number.isFinite(gz) && gx < 0.40 && gz < 0.40;
+    return Number.isFinite(y0) && Number.isFinite(gx) && Number.isFinite(gz) && gx < 0.38 && gz < 0.38;
   };
-  const tryAdd = (kind, x, y, z, yaw, { grounded = true, scale = 1.0, skipBuildings = false } = {}) => {
+  const tryAdd = (kind, x, y, z, yaw, { grounded = true, scale = 1.0, skipBuildings = false, skipStreetCheck = false } = {}) => {
     if (placed.length >= URBAN_CLUTTER_MAX) return false;
     if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
     const r = (URBAN_CLUTTER_RADIUS[kind] ?? 0.45) * scale;
+    const depthPad = (URBAN_CLUTTER_DEPTH[kind] ?? r) * scale;
     if (grounded) {
       const gy = groundAt(x, z);
       if (!Number.isFinite(gy) || gy < 0.35 || !slopeOk(x, z, gy)) return false;
       y = gy;
+      // Keep carriageways open: verge props may hug the curb line (>= -0.32 m) while wide props (handcarts, troughs)
+      // require wide aprons, squares, or recessed yards (>= 0.42 m outside traffic lanes).
+      if (!skipStreetCheck && port.streets) {
+        const se = streetEdgeAt(port.streets, x, z);
+        const minEdge = URBAN_CLUTTER_WIDE.has(kind) ? 0.42 : -0.32;
+        if (se < minEdge) return false;
+      }
     } else if (!Number.isFinite(y)) {
       return false;
     }
-    if (!skipBuildings && hitsBuilding(x, z, r * 0.72)) return false;
-    if (hitsProp(x, z, r + 0.12)) return false;
+    if (!skipBuildings && hitsBuilding(x, z, Math.max(0.18, depthPad * 0.72))) return false;
+    if (hitsProp(x, z, r + 0.14)) return false;
     const rec = { kind, x, y, z, yaw, scale, grounded, r };
     placed.push({ kind, x, y, z, yaw, scale, grounded });
     insertCell(propGrid, x, z, r + 0.2, rec);
@@ -218,16 +288,22 @@ export function layUrbanClutter(port, groundAt) {
   let seed = (Math.round((port.center.x ?? 0) * 13) ^ Math.round((port.center.z ?? 0) * 29)) | 0;
   const nextU = () => urbanHash(++seed);
 
-  // 1. Stone quays & timber piers: bollards, coiled hawsers, cargo crates & barrels right on waterfront decks.
+  const country = port._resolvedCountry ?? port.country ?? null;
+  const seat = country?.seat ?? country?.places?.[0] ?? null;
+  const storeFill = Number.isFinite(seat?.storeFill) ? Math.max(0, Math.min(1, seat.storeFill)) : 0.55;
+  const simDay = country?.plan?.stats?.day ?? 0;
+  const isFestival = Boolean((seat?.festivalUntil ?? 0) > simDay);
+
+  // 1. Stone quays & timber piers: granite bollards, coiled hawsers, oak casks, crates, grain sacks, cloth bales & handcarts.
   for (const inst of port.waterfront ?? []) {
-    if (placed.length >= 110) break;
+    if (placed.length >= 165) break;
     const hw = (inst.width ?? 8) * 0.5, hl = (inst.length ?? 16) * 0.5;
     const c = Math.cos(inst.yaw ?? 0), s = Math.sin(inst.yaw ?? 0);
     const toW = (lx, lz) => [inst.x + lx * c + lz * s, inst.z - lx * s + lz * c];
     const deckY = (inst.y ?? 0) + (inst.deck ?? 2.15);
     if (inst.kind === 'quay') {
       // Per js/board-waterfront.js, a quay spans `width` along the shoreline with its seaward edge at `-z` (`-hl`)
-      // and inland edge at `+z` (`+hl`). Line bollards & hawsers along the seaward edge, cargo inboard.
+      // and inland edge at `+z` (`+hl`). Line bollards & hawsers along the seaward edge, cargo & handcarts inboard.
       const quaySpan = inst.width ?? 16;
       const bays = Math.max(1, Math.floor(quaySpan / 7.2));
       for (let b = 0; b < bays; b++) {
@@ -236,14 +312,22 @@ export function layUrbanClutter(port, groundAt) {
         const [bx, bz] = toW(along, -hl + 1.15);
         tryAdd('stone-bollard', bx, deckY, bz, inst.yaw ?? 0, { grounded: false, skipBuildings: true });
         const roll = nextU();
-        if (roll < 0.55) {
-          const [rx, rz] = toW(along + 1.35, -hl + 2.25);
+        if (roll < 0.42) {
+          const [rx, rz] = toW(along + 1.45, -hl + 2.25);
           tryAdd('rope-coil', rx, deckY, rz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
-        } else if (roll < 0.88) {
+        } else if (roll < 0.68 && (storeFill > 0.20 || nextU() < 0.55)) {
           const [cx, cz] = toW(along + 0.5, hl - 2.4);
           tryAdd('oak-barrel', cx, deckY, cz, nextU() * Math.PI * 2, { grounded: false, scale: 0.96 + nextU() * 0.12, skipBuildings: true });
           const [cx2, cz2] = toW(along + 1.75, hl - 2.1);
-          tryAdd('cargo-crate', cx2, deckY, cz2, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.35, { grounded: false, skipBuildings: true });
+          tryAdd(storeFill > 0.62 && nextU() < 0.45 ? 'cloth-bale' : 'cargo-crate', cx2, deckY, cz2, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.35, { grounded: false, skipBuildings: true });
+        } else if (roll < 0.86 && (storeFill > 0.25 || nextU() < 0.50)) {
+          const [gx, gz] = toW(along + 0.4, hl - 2.25);
+          tryAdd('grain-sacks', gx, deckY, gz, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.4, { grounded: false, skipBuildings: true });
+          const [wx, wz] = toW(along + 1.65, hl - 2.15);
+          tryAdd('wicker-basket', wx, deckY, wz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
+        } else {
+          const [hx, hz] = toW(along + 0.6, hl - 2.55);
+          tryAdd('handcart', hx, deckY, hz, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.25, { grounded: false, skipBuildings: true });
         }
       }
     } else if (inst.kind === 'pier') {
@@ -254,77 +338,275 @@ export function layUrbanClutter(port, groundAt) {
       tryAdd('oak-barrel', bx, deckY, bz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
       const [kx, kz] = toW(-hw + 1.55, crane - 2.75);
       tryAdd('cargo-crate', kx, deckY, kz, (inst.yaw ?? 0) + 0.15, { grounded: false, skipBuildings: true });
+      const [gx, gz] = toW(hw - 1.45, crane + 1.8);
+      tryAdd(storeFill > 0.60 ? 'cloth-bale' : 'grain-sacks', gx, deckY, gz, (inst.yaw ?? 0) + Math.PI * 0.5, { grounded: false, skipBuildings: true });
     }
   }
 
-  // 2. Market squares & village wells: barrels, crates, benches, and terracotta planters beside stalls & wells.
+  // 2. Market squares & village wells: produce wicker baskets, grain sacks, casks, crates, cloth bales, handcarts,
+  // amphorae, stone horse watering troughs, timber benches, and terracotta geranium planters (scaled by storeFill & festivals).
   for (const f of port.furniture ?? []) {
-    if (placed.length >= 210) break;
+    if (placed.length >= 345) break;
     const c = Math.cos(f.yaw ?? 0), s = Math.sin(f.yaw ?? 0);
     const toW = (lx, lz) => [f.x + lx * c + lz * s, f.z - lx * s + lz * c];
     if (f.kind === 'stall') {
       const side = nextU() < 0.5 ? 1 : -1;
-      const [x1, z1] = toW(side * 1.82, 0.55);
-      tryAdd(nextU() < 0.55 ? 'oak-barrel' : 'cargo-crate', x1, 0, z1, (f.yaw ?? 0) + (nextU() - 0.5) * 0.4);
-      if (nextU() < 0.72) {
-        const [x2, z2] = toW(side * 1.92, -0.45);
-        tryAdd(nextU() < 0.45 ? 'terracotta-planter' : 'oak-barrel', x2, 0, z2, nextU() * Math.PI * 2);
+      const [x1, z1] = toW(side * 1.85, 0.62);
+      const r1 = nextU();
+      const k1 = r1 < 0.30 ? 'wicker-basket' : r1 < 0.56 ? 'grain-sacks' : r1 < 0.76 ? 'oak-barrel' : r1 < 0.90 ? 'cargo-crate' : 'cloth-bale';
+      if (storeFill > 0.18 || nextU() < 0.60) tryAdd(k1, x1, 0, z1, (f.yaw ?? 0) + (nextU() - 0.5) * 0.45);
+      const [x2, z2] = toW(side * 1.92, -0.52);
+      const r2 = nextU();
+      const k2 = r2 < 0.30 ? 'wicker-basket' : r2 < 0.55 ? 'water-amphora' : r2 < 0.78 ? 'terracotta-planter' : 'oak-barrel';
+      if (storeFill > 0.32 || isFestival || nextU() < 0.65) tryAdd(k2, x2, 0, z2, nextU() * Math.PI * 2);
+      if (isFestival || (storeFill > 0.62 && nextU() < 0.55)) {
+        const [x3, z3] = toW(-side * 1.90, -0.45);
+        tryAdd(isFestival ? 'oak-barrel' : 'cloth-bale', x3, 0, z3, nextU() * Math.PI * 2);
+      }
+      if (nextU() < (isFestival ? 0.45 : 0.30)) {
+        const [hx, hz] = toW(-side * 2.25, 0.1);
+        tryAdd('handcart', hx, 0, hz, (f.yaw ?? 0) + Math.PI * 0.5 + (nextU() - 0.5) * 0.3);
       }
     } else if (f.kind === 'well' || f.kind === 'market_cross') {
       for (let k = 0; k < 2; k++) {
         const ang = (f.yaw ?? 0) + k * Math.PI + 0.35;
-        const dist = f.kind === 'well' ? 3.15 : 2.95;
+        const dist = f.kind === 'well' ? 3.25 : 3.05;
         tryAdd('street-bench', f.x + Math.cos(ang) * dist, 0, f.z + Math.sin(ang) * dist, -ang + Math.PI * 0.5);
         const pang = ang + Math.PI * 0.5;
-        tryAdd('terracotta-planter', f.x + Math.cos(pang) * (dist - 0.35), 0, f.z + Math.sin(pang) * (dist - 0.35), nextU() * Math.PI * 2);
+        const companion = (k === 0 && f.kind === 'well') ? 'stone-trough' : (k === 1 ? 'water-amphora' : 'terracotta-planter');
+        tryAdd(companion, f.x + Math.cos(pang) * (dist + (companion === 'stone-trough' ? 0.35 : -0.25)), 0, f.z + Math.sin(pang) * (dist + (companion === 'stone-trough' ? 0.35 : -0.25)), -pang + Math.PI * 0.5);
+      }
+      if (f.kind === 'market_cross') {
+        const ang = (f.yaw ?? 0) + 1.2;
+        tryAdd('stone-trough', f.x + Math.cos(ang) * 4.4, 0, f.z + Math.sin(ang) * 4.4, -ang + Math.PI * 0.5);
       }
     }
   }
 
-  // 3. Urban house & shop verges: prioritize inner harbor/core lots nearest port.center so close streets feel lived-in.
+  // 3. Urban house, shop, bakery, tavern & church doorways: prioritize inner core lots nearest port.center so close
+  // streets feel authentically lived-in while keeping every threshold & narrow lane clear.
   const rankedLots = solidBoxes
-    .filter((b) => b.hw >= 2.0 && b.hw <= 10.5 && b.hd >= 2.0 && b.hd <= 10.5)
+    .filter((b) => b.hw >= 2.0 && b.hw <= 12.5 && b.hd >= 2.0 && b.hd <= 12.5 && b.arch !== 'ruin')
     .sort((a, b) => Math.hypot(a.x - port.center.x, a.z - port.center.z) - Math.hypot(b.x - port.center.x, b.z - port.center.z));
 
-  for (let i = 0; i < rankedLots.length && placed.length < URBAN_CLUTTER_MAX; i++) {
+  const urbanDoorCap = Math.min(URBAN_CLUTTER_MAX - 150, 760);
+  for (let i = 0; i < rankedLots.length && placed.length < urbanDoorCap; i++) {
     const b = rankedLots[i];
     const roll = nextU();
-    if (roll > 0.48) continue;
-    // Place off the front (-z) facade edge, shifted laterally off the center door bay so doors stay clear.
+    if (roll > 0.64) continue;
+    // Place off the front (-z) facade edge, shifted laterally clear of the central doorway opening.
     const side = nextU() < 0.5 ? 1 : -1;
-    const faceSign = nextU() < 0.82 ? -1 : 1;
-    const offAlong = side * Math.max(0.85, b.hw - 0.65);
-    const offOut = faceSign * (b.hd + 0.62);
-    const wx = b.x + offAlong * b.c + offOut * b.s;
-    const wz = b.z - offAlong * b.s + offOut * b.c;
+    const faceSign = nextU() < 0.88 ? -1 : 1;
+    const flankAlong = side * Math.max(0.95, b.hw - 0.72);
     const faceYaw = Math.atan2(b.s, b.c);
-    if (roll < 0.14) {
-      // Paired coopered oak barrels outside tavern/shop corner
-      if (tryAdd('oak-barrel', wx, 0, wz, nextU() * Math.PI * 2, { scale: 0.94 + nextU() * 0.14 })) {
-        const wx2 = wx - side * 0.78 * b.c + faceSign * 0.12 * b.s;
-        const wz2 = wz + side * 0.78 * b.s + faceSign * 0.12 * b.c;
-        tryAdd('oak-barrel', wx2, 0, wz2, nextU() * Math.PI * 2, { scale: 0.88 + nextU() * 0.14 });
+    const ptOnWall = (along, depthM) => {
+      const out = faceSign * (b.hd + depthM + 0.14);
+      return [b.x + along * b.c + out * b.s, b.z - along * b.s + out * b.c];
+    };
+    const arch = b.arch || 'house';
+    const isTrade = arch === 'shop' || arch === 'bakery' || arch === 'granary' || arch === 'mill' || arch === 'warehouse';
+    const isTavern = arch === 'tavern' || arch === 'inn' || arch === 'smithy';
+    const isCivic = arch === 'church' || arch === 'hall';
+
+    if (isCivic) {
+      // Civic/church steps: paired terracotta planters flanking entrance or stone bollard corner guards.
+      for (const sgn of [-1, 1]) {
+        const [px, pz] = ptOnWall(sgn * Math.max(1.35, b.hw * 0.42), 0.36);
+        tryAdd(roll < 0.42 ? 'terracotta-planter' : 'stone-bollard', px, 0, pz, faceYaw, { scale: 0.96 + nextU() * 0.12 });
       }
-    } else if (roll < 0.25) {
-      // Merchant cargo crate + companion barrel
-      if (tryAdd('cargo-crate', wx, 0, wz, faceYaw + (nextU() - 0.5) * 0.22)) {
-        const wx2 = wx - side * 0.95 * b.c;
-        const wz2 = wz + side * 0.95 * b.s;
-        tryAdd('oak-barrel', wx2, 0, wz2, nextU() * Math.PI * 2);
+      if (roll < 0.25) {
+        const [bx, bz] = ptOnWall(side * Math.max(2.0, b.hw - 1.2), 0.34);
+        tryAdd('street-bench', bx, 0, bz, faceYaw);
       }
-    } else if (roll < 0.34) {
-      // Timber street bench tucked parallel against sunny house wall
-      const bx = b.x + side * Math.max(0.4, b.hw - 1.15) * b.c + faceSign * (b.hd + 0.52) * b.s;
-      const bz = b.z - side * Math.max(0.4, b.hw - 1.15) * b.s + faceSign * (b.hd + 0.52) * b.c;
-      tryAdd('street-bench', bx, 0, bz, faceYaw);
-    } else if (roll < 0.42) {
-      // Iberian terracotta planter flanking doorway/corner
-      tryAdd('terracotta-planter', wx, 0, wz, nextU() * Math.PI * 2, { scale: 0.92 + nextU() * 0.18 });
+    } else if (isTrade) {
+      // Shops, bakeries & granaries: burlap grain sacks, wicker produce baskets, shipping crates, oven firewood, handcart.
+      const r = nextU();
+      if (r < 0.28) {
+        const [gx, gz] = ptOnWall(flankAlong, 0.34);
+        if (tryAdd('grain-sacks', gx, 0, gz, faceYaw + (nextU() - 0.5) * 0.18)) {
+          const [wx, wz] = ptOnWall(flankAlong - side * 0.92, 0.36);
+          tryAdd('wicker-basket', wx, 0, wz, nextU() * Math.PI * 2);
+        }
+      } else if (r < 0.52) {
+        const [cx, cz] = ptOnWall(flankAlong, 0.44);
+        if (tryAdd('cargo-crate', cx, 0, cz, faceYaw + (nextU() - 0.5) * 0.2)) {
+          const [bx, bz] = ptOnWall(flankAlong - side * 0.95, 0.36);
+          tryAdd('oak-barrel', bx, 0, bz, nextU() * Math.PI * 2);
+        }
+      } else if (r < 0.72) {
+        const [fx, fz] = ptOnWall(side * Math.max(1.05, b.hw - 0.95), 0.34);
+        tryAdd('firewood-stack', fx, 0, fz, faceYaw);
+      } else if (r < 0.88) {
+        const [wx, wz] = ptOnWall(flankAlong, 0.38);
+        tryAdd('wicker-basket', wx, 0, wz, nextU() * Math.PI * 2);
+        const [ax, az] = ptOnWall(-flankAlong, 0.28);
+        tryAdd('water-amphora', ax, 0, az, nextU() * Math.PI * 2);
+      } else {
+        const [hx, hz] = ptOnWall(side * Math.max(1.1, b.hw - 1.15), 0.72);
+        tryAdd('handcart', hx, 0, hz, faceYaw);
+      }
+    } else if (isTavern) {
+      // Taverns, inns & smithies: coopered wine casks, street bench, carved stone horse trough, stacked firewood.
+      const r = nextU();
+      if (r < 0.34) {
+        const [bx, bz] = ptOnWall(flankAlong, 0.36);
+        if (tryAdd('oak-barrel', bx, 0, bz, nextU() * Math.PI * 2, { scale: 0.94 + nextU() * 0.12 })) {
+          const [bx2, bz2] = ptOnWall(flankAlong - side * 0.76, 0.36);
+          tryAdd('oak-barrel', bx2, 0, bz2, nextU() * Math.PI * 2, { scale: 0.88 + nextU() * 0.12 });
+        }
+      } else if (r < 0.62) {
+        const [tx, tz] = ptOnWall(side * Math.max(1.1, b.hw - 1.05), 0.44);
+        if (!tryAdd('stone-trough', tx, 0, tz, faceYaw)) {
+          tryAdd('street-bench', tx, 0, tz, faceYaw);
+        }
+      } else if (r < 0.82) {
+        const [bx, bz] = ptOnWall(side * Math.max(1.05, b.hw - 1.15), 0.32);
+        tryAdd('street-bench', bx, 0, bz, faceYaw);
+      } else {
+        const [fx, fz] = ptOnWall(side * Math.max(1.05, b.hw - 0.95), 0.34);
+        tryAdd('firewood-stack', fx, 0, fz, faceYaw);
+      }
     } else {
-      // Dressed granite wheel-guard corner bollard
-      const cx = b.x + side * (b.hw + 0.44) * b.c + faceSign * (b.hd + 0.44) * b.s;
-      const cz = b.z - side * (b.hw + 0.44) * b.s + faceSign * (b.hd + 0.44) * b.c;
-      tryAdd('stone-bollard', cx, 0, cz, faceYaw);
+      // Iberian residential houses & cottages: potted terracotta geraniums flanking doorways, clay water amphorae,
+      // timber benches tucked under sunny eaves, hearth firewood stacks, wicker baskets, and granite corner bollards.
+      const r = nextU();
+      if (r < 0.24) {
+        const [px, pz] = ptOnWall(flankAlong, 0.36);
+        tryAdd('terracotta-planter', px, 0, pz, nextU() * Math.PI * 2, { scale: 0.92 + nextU() * 0.18 });
+        if (nextU() < 0.55) {
+          const [px2, pz2] = ptOnWall(-flankAlong, 0.36);
+          tryAdd('terracotta-planter', px2, 0, pz2, nextU() * Math.PI * 2, { scale: 0.90 + nextU() * 0.16 });
+        }
+      } else if (r < 0.40) {
+        const [ax, az] = ptOnWall(flankAlong, 0.28);
+        tryAdd('water-amphora', ax, 0, az, nextU() * Math.PI * 2, { scale: 0.92 + nextU() * 0.16 });
+        if (nextU() < 0.45) {
+          const [wx, wz] = ptOnWall(-flankAlong, 0.38);
+          tryAdd('wicker-basket', wx, 0, wz, nextU() * Math.PI * 2);
+        }
+      } else if (r < 0.54) {
+        const [bx, bz] = ptOnWall(side * Math.max(1.05, b.hw - 1.15), 0.32);
+        tryAdd('street-bench', bx, 0, bz, faceYaw);
+      } else if (r < 0.68) {
+        const [fx, fz] = ptOnWall(side * Math.max(1.05, b.hw - 0.95), 0.34);
+        tryAdd('firewood-stack', fx, 0, fz, faceYaw);
+      } else if (r < 0.80) {
+        const [gx, gz] = ptOnWall(flankAlong, 0.36);
+        tryAdd(nextU() < 0.55 ? 'oak-barrel' : 'grain-sacks', gx, 0, gz, faceYaw + (nextU() - 0.5) * 0.25);
+      } else if (r < 0.90) {
+        const [kx, kz] = ptOnWall(flankAlong, 0.42);
+        tryAdd(nextU() < 0.55 ? 'cargo-crate' : 'wicker-basket', kx, 0, kz, faceYaw + (nextU() - 0.5) * 0.25);
+      } else {
+        const cx = b.x + side * (b.hw + 0.36) * b.c + faceSign * (b.hd + 0.36) * b.s;
+        const cz = b.z - side * (b.hw + 0.36) * b.s + faceSign * (b.hd + 0.36) * b.c;
+        tryAdd('stone-bollard', cx, 0, cz, faceYaw);
+      }
+    }
+  }
+
+  // 4. Construction-yard materials around active C&C projects: timber stacks, tool crates, mortar buckets, rope coils.
+  const yardKinds = ['firewood-stack', 'cargo-crate', 'wooden-bucket', 'rope-coil'];
+  for (const cy of country?.constructionYards ?? []) {
+    if (placed.length >= URBAN_CLUTTER_MAX - 110) break;
+    if (!cy || !Number.isFinite(cy.x) || !Number.isFinite(cy.z)) continue;
+    const count = cy.stalled ? 2 : Math.max(2, Math.min(5, 2 + Math.round((cy.done ?? 0.5) * 3)));
+    for (let j = 0; j < count; j++) {
+      const ang = (j / count) * Math.PI * 2 + nextU() * 0.6;
+      const dist = 2.6 + nextU() * 2.4;
+      const kind = yardKinds[j % yardKinds.length];
+      tryAdd(kind, cy.x + Math.cos(ang) * dist, 0, cy.z + Math.sin(ang) * dist, nextU() * Math.PI * 2, { scale: 0.92 + nextU() * 0.18 });
+    }
+  }
+
+  // 5. Rural harvest props on surrounding C&C furlongs: sculpted haystacks on hay meadows / open pastures,
+  // and golden wheat stooks on arable corn furlongs (inset strictly clear of roads, lanes, rivers & buildings).
+  const stamp = country?.board ?? country?.stamp ?? null;
+  if (stamp?.figures?.length && stamp?.uses?.length) {
+    const RURAL_LAND_CORN = 4, RURAL_LAND_PASTURE = 6;
+    const originX = stamp.origin?.x ?? 0, originZ = stamp.origin?.z ?? 0;
+    const ruralSegDist = (px, pz, ax, az, bx, bz) => {
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+      const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)) : 0;
+      return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+    };
+    const polyContains = (fig, px, pz) => {
+      let inside = false;
+      const m = Math.floor(fig.length / 2);
+      for (let i = 0, j = m - 1; i < m; j = i++) {
+        const xi = fig[i * 2], zi = fig[i * 2 + 1], xj = fig[j * 2], zj = fig[j * 2 + 1];
+        if (((zi > pz) !== (zj > pz)) && (px < ((xj - xi) * (pz - zi)) / (zj - zi) + xi)) inside = !inside;
+      }
+      return inside;
+    };
+    const polyEdgeDist = (fig, px, pz) => {
+      let best = Infinity;
+      const m = Math.floor(fig.length / 2);
+      for (let i = 0; i < m; i++) {
+        const j = (i + 1) % m;
+        best = Math.min(best, ruralSegDist(px, pz, fig[i * 2], fig[i * 2 + 1], fig[j * 2], fig[j * 2 + 1]));
+      }
+      return best;
+    };
+    const clearOfRuralWays = (px, pz) => {
+      if (port.streets && streetEdgeAt(port.streets, px, pz) < 3.6) return false;
+      for (const road of stamp.roads ?? []) {
+        for (let k = 1; k < road.length; k++) {
+          if (ruralSegDist(px, pz, road[k - 1][0], road[k - 1][1], road[k][0], road[k][1]) < 6.0) return false;
+        }
+      }
+      const lanes = stamp.lanes ?? [];
+      for (let k = 0; k + 3 < lanes.length; k += 4) {
+        if (ruralSegDist(px, pz, originX + lanes[k], originZ + lanes[k + 1], originX + lanes[k + 2], originZ + lanes[k + 3]) < 4.4) return false;
+      }
+      for (const rv of stamp.rivers ?? []) {
+        for (let k = 0; k + 5 < rv.length; k += 3) {
+          const hw = Math.max(2.5, (rv[k + 2] + rv[k + 5]) * 0.5);
+          if (ruralSegDist(px, pz, originX + rv[k], originZ + rv[k + 1], originX + rv[k + 3], originZ + rv[k + 4]) < hw + 5.5) return false;
+        }
+      }
+      return true;
+    };
+    const ruralFields = [];
+    for (let id = 0; id < stamp.uses.length; id++) {
+      const u = stamp.uses[id], fig = stamp.figures[id];
+      if (!u || !fig || fig.length < 6 || u.wild) continue;
+      if (u.kind !== RURAL_LAND_CORN && u.kind !== RURAL_LAND_PASTURE) continue;
+      const m = Math.floor(fig.length / 2);
+      let cx = 0, cz = 0;
+      for (let k = 0; k < m; k++) { cx += fig[k * 2]; cz += fig[k * 2 + 1]; }
+      cx /= m; cz /= m;
+      const distPort = Math.hypot(cx - port.center.x, cz - port.center.z);
+      if (distPort > 950) continue;
+      ruralFields.push({ id, u, fig, cx, cz, distPort });
+    }
+    ruralFields.sort((a, b) => a.distPort - b.distPort);
+    let hayCount = 0, stookCount = 0;
+    for (const f of ruralFields) {
+      if (placed.length >= URBAN_CLUTTER_MAX) break;
+      const isCorn = f.u.kind === RURAL_LAND_CORN;
+      if (isCorn && stookCount >= 72) continue;
+      if (!isCorn && hayCount >= 44) continue;
+      if (!isCorn && !f.u.meadow && nextU() > 0.34) continue;
+      const th = Number.isFinite(f.u.heading) ? f.u.heading : 0;
+      const ax = Math.cos(th), az = Math.sin(th), pxDir = -az, pzDir = ax;
+      const target = isCorn ? (2 + (storeFill > 0.55 ? 2 : 1)) : (f.u.meadow ? 2 : 1);
+      for (let n = 0; n < target && placed.length < URBAN_CLUTTER_MAX; n++) {
+        const along = (n - (target - 1) * 0.5) * (isCorn ? 5.2 : 9.5) + (nextU() - 0.5) * 2.4;
+        const cross = (nextU() - 0.5) * (isCorn ? 14 : 12);
+        const rx = f.cx + ax * along + pxDir * cross;
+        const rz = f.cz + az * along + pzDir * cross;
+        if (!polyContains(f.fig, rx, rz) || polyEdgeDist(f.fig, rx, rz) < 4.5) continue;
+        if (!clearOfRuralWays(rx, rz)) continue;
+        const gy = groundAt(rx, rz);
+        if (!Number.isFinite(gy) || gy < 1.2) continue;
+        const ok = tryAdd(
+          isCorn ? 'wheat-stook' : 'haystack',
+          rx, 0, rz,
+          nextU() * Math.PI * 2,
+          { grounded: true, scale: isCorn ? (0.86 + nextU() * 0.28) : (0.85 + nextU() * 0.30), skipStreetCheck: true },
+        );
+        if (ok) { if (isCorn) stookCount++; else hayCount++; }
+      }
     }
   }
   return placed;

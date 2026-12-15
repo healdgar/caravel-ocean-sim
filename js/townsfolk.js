@@ -14,14 +14,15 @@ import { bakeTownClips } from './town-clips.js';
 import { buildStreetMountSeeds, getLivestockHerdsForDevice, STREET_MOUNT_FLAG } from './herds.js';
 import { TOWN_SHOTS_WORDS, createTownShots } from './town-shots.js';
 import {
-  TOWN_FATE_WORDS, TOWN_INTENT_WORDS, TOWN_SHOT_LIMIT, TOWN_SHOT_WORDS, TOWNSFOLK_COUNT_WORDS,
+  HELD_PROP_CATALOG, TOWN_FATE_WORDS, TOWN_INTENT_WORDS, TOWN_SHOT_LIMIT, TOWN_SHOT_WORDS, TOWNSFOLK_COUNT_WORDS,
   TOWNSFOLK_COUNTS_BUFFER_WORDS, TOWNSFOLK_DISPATCH_WORDS, TOWNSFOLK_LOOKS, TOWNSFOLK_MAX_ACTIVE_MOBILE_PER_BODY,
   TOWNSFOLK_MAX_ACTIVE_PER_BODY, TOWNSFOLK_MODELS, TOWNSFOLK_MOISTURE_SLOTS, TOWNSFOLK_RESET, TOWNSFOLK_WALK,
 } from './wgsl/townsfolk.js';
+import { propContinuumProp } from './prop-continuum.js';
 import { WALKER_VENDOR_FLAG, WALKER_WORDS, unpackRouteHalfWidthSlope } from './town-streets.js';
 import { continuumGroundView } from './continuum-ground.js';
 import { worldBodiesForDevice } from './world-bodies.js';
-import { CREW_CONTINUUM_PLACED_WORDS } from './wgsl/crew-continuum.js';
+import { CREW_CONTINUUM_PLACED_WORDS, crewContinuumPropStandWGSL } from './wgsl/crew-continuum.js';
 import {
   createCrewContinuumBatch, createCrewContinuumPoser, createCrewContinuumWorldHull, crewContinuumBodyFor, crewContinuumRestPlaces,
   loadCrewContinuumBodies, requestCrewContinuumPipelines, requestCrewContinuumPose,
@@ -40,7 +41,8 @@ const PORT_REACH_M = 5200;
 const PORT_OFFSHORE_CULL_M = 5000;
 const PORT_CHECK_FRAMES = 45;
 const MOBILE_SHARE = 0.4;
-const CROWD_UNIFORM_WORDS = 40;
+const CROWD_UNIFORM_WORDS = 64;
+const CROWD_WORK_CLIPS_WORD = 40;
 // Where in that block the pass reads the date, in hours, and how far it must move on before it is sent again.
 const CROWD_HOURS_WORD = 26;
 const CROWD_WORLD_OFFSET_WORD = 32;
@@ -236,15 +238,21 @@ export function assignStreetMountsToWalkers(streets, { indigenous = false, maxPe
 // The town's own passes, once a device: the walk that places everyone, the reset of its counts, and the continuum's
 // pose pass that gives each person kept their joints.
 export function requestTownsfolkPipelines({ device, shader }) {
-  return requestOnce(device, 'townsfolk v6', async () => {
-    const [walkModule, resetModule] = await Promise.all([shader(TOWNSFOLK_WALK, 'townsfolk walk'), shader(TOWNSFOLK_RESET, 'townsfolk reset')]);
-    const [intent, walk, reset, pose] = await Promise.all([
+  return requestOnce(device, 'townsfolk v7', async () => {
+    const propIds = HELD_PROP_CATALOG.map((id) => (id ? propContinuumProp(id) : 0));
+    const [walkModule, resetModule, propStandModule] = await Promise.all([
+      shader(TOWNSFOLK_WALK, 'townsfolk walk'),
+      shader(TOWNSFOLK_RESET, 'townsfolk reset'),
+      shader(crewContinuumPropStandWGSL({ propIds }), 'townsfolk prop stand'),
+    ]);
+    const [intent, walk, reset, pose, propStand] = await Promise.all([
       device.createComputePipelineAsync({ label: 'townsfolk intent', layout: 'auto', compute: { module: walkModule, entryPoint: 'intent' } }),
       device.createComputePipelineAsync({ label: 'townsfolk walk', layout: 'auto', compute: { module: walkModule, entryPoint: 'main' } }),
       device.createComputePipelineAsync({ label: 'townsfolk reset', layout: 'auto', compute: { module: resetModule, entryPoint: 'main' } }),
       requestCrewContinuumPose({ device, shader }),
+      device.createComputePipelineAsync({ label: 'townsfolk prop stand', layout: 'auto', compute: { module: propStandModule, entryPoint: 'crewContinuumPropStand' } }),
     ]);
-    return { intent, walk, reset, pose };
+    return { intent, walk, reset, pose, propStand };
   });
 }
 
@@ -255,7 +263,7 @@ export function townsfolkBodiesFor(culture = null) {
 }
 
 // `shared` is the crew's shared assets: the captain's picture its group 0 names. `fetchAsset` fetches the bodies' files.
-export async function createTownsfolk({ device, frameUBO, transView, skyView, sampClamp, envCubeView, sunVisBuf, shadows, shader, format = 'rgba16float', samples = 4, shared = null, herds = null, isMobile = false, waterOptics = null, fetchAsset }) {
+export async function createTownsfolk({ device, frameUBO, transView, skyView, sampClamp, envCubeView, sunVisBuf, shadows, shader, format = 'rgba16float', samples = 4, shared = null, herds = null, props = null, isMobile = false, waterOptics = null, fetchAsset }) {
   const B = GPUBufferUsage;
   const buffer = (label, data, usage) => {
     const b = device.createBuffer({ label, size: Math.max(16, data.byteLength), usage: usage | B.COPY_DST });
@@ -265,7 +273,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
   // People are drawn through the continuum alone. A colonial town's pair is had now, so that a body that is not baked
   // fails the load, naming its missing files; each culture's is fetched when a town of it first comes into reach.
   const bodyLoad = { fetchAsset };
-  const [{ intent: intentPipeline, walk: walkPipeline, reset: resetPipeline, pose: posePipeline }, continuum, colonial] = await Promise.all([
+  const [{ intent: intentPipeline, walk: walkPipeline, reset: resetPipeline, pose: posePipeline, propStand: propStandPipeline }, continuum, colonial] = await Promise.all([
     requestTownsfolkPipelines({ device, shader }),
     requestCrewContinuumPipelines({ device, shader, format, samples, waterOptics, fetchAsset }),
     loadCrewContinuumBodies(device, townsfolkBodiesFor(), bodyLoad),
@@ -280,7 +288,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
   const rigs = new Map();
   const rigOf = (animator) => {
     if (rigs.has(animator)) return rigs.get(animator);
-    const { palettes, layout: clips, rideFrames } = bakeTownClips(animator, { includeRide: true });
+    const { palettes, layout: clips, rideFrames } = bakeTownClips(animator, { includeRide: true, includeWork: true });
     const rig = { clips, rideFrames, palette: buffer('townsfolk clips', palettes, B.STORAGE), rest: buffer('townsfolk rest places', crewContinuumRestPlaces(animator), B.STORAGE) };
     rigs.set(animator, rig);
     return rig;
@@ -394,9 +402,10 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     crowd = null;
     delete old.port.townsfolkWatch;
     if (clearMounts) linkedHerds()?.setStreetMounts?.(null);
+    old.heldPropsScene?.setCount?.(0);
     worldBodies.setWalkerCount(0);
     retireResource(() => {
-      for (const b of [old.walkers, old.route, old.looks, old.genomes, old.placed, old.counts, old.joints, old.actors, old.uniform, old.shots, old.intents]) b?.destroy();
+      for (const b of [old.walkers, old.route, old.looks, old.genomes, old.placed, old.counts, old.joints, old.actors, old.uniform, old.shots, old.intents, ...(old.propRunBufs ?? [])]) b?.destroy();
       for (const made of [...old.posers, ...old.batches]) made.destroy();
     }, immediate);
   }
@@ -554,7 +563,12 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     device.queue.writeBuffer(counts, 0, countWords);
     const crowdWords = new Uint32Array(CROWD_UNIFORM_WORDS);
     const crowdFloats = new Float32Array(crowdWords.buffer);
-    for (let m = 0; m < MODELS; m++) crowdWords.set(rigsOfTown[m].clips.subarray(0, 12), m * 12);
+    for (let m = 0; m < MODELS; m++) {
+      crowdWords.set(rigsOfTown[m].clips.subarray(0, 12), m * 12);
+      if (rigsOfTown[m].clips.length >= 24) {
+        crowdWords.set(rigsOfTown[m].clips.subarray(14, 24), CROWD_WORK_CLIPS_WORD + m * 12);
+      }
+    }
     crowdWords[24] = firsts[1]; crowdWords[25] = TOWNSFOLK_LOOKS;
     crowdWords[27] = ((rigsOfTown[0]?.rideFrames ?? 0) & 0xffff) | (((rigsOfTown[1]?.rideFrames ?? 0) & 0xffff) << 16);
     crowdWords[28] = activeCapacity[0]; crowdWords[29] = activeCapacity[1]; crowdWords[30] = people; crowdWords[31] = 0;
@@ -580,11 +594,31 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     // ashore, on the ground the walk already set them on.
     const batches = bodies.map((body, m) => createCrewContinuumBatch({ device, pipelines: continuum, body, capacity: batchCap[m], first: firsts[m], samples, frame: frameUBO, hull, bones: joints, actor: actors, main, shadows, counted: countedOf(m), sea: false, genomes }));
     const posers = rigsOfTown.map((rig, m) => createCrewContinuumPoser({ device, pipeline: posePipeline, placed, palettes: rig.palette, looks, rest: rig.rest, joints, actors, orders: batches[m].orders, first: firsts[m], counted: countedOf(m) }));
+    const propRunBufs = [0, 1].map((m) => buffer(`townsfolk prop run ${m}`, new Uint32Array([firsts[m], batchCap[m], m * TOWNSFOLK_DISPATCH_WORDS, 0]), B.UNIFORM));
     crowd = {
-      port, cultureKey, indigenous, folkCulture, people, capacity, activeCapacity, batchCap, walkers, route, looks, genomes, placed, counts, joints, actors, uniform, crowdWords, crowdHours: new Float32Array(crowdWords.buffer), hours: NaN,
+      port, cultureKey, indigenous, folkCulture, people, capacity, activeCapacity, batchCap, firsts, slots, rigsOfTown, walkers, route, looks, genomes, placed, counts, joints, actors, uniform, crowdWords, crowdHours: new Float32Array(crowdWords.buffer), hours: NaN,
       shots, fates, intents, fateRecord, shotLog, shotWords: new Uint32Array(shotBytes), shotFloats: new Float32Array(shotBytes), shotsSent: 0, resetGroup, intentGroup, walkGroup, batches, posers,
+      propRunBufs, heldPropsScene: null, propStandGroups: null,
     };
   }
+  const ensureHeldPropStand = () => {
+    if (!crowd || !props?.requestHeldPropsScene || crowd.propStandGroups) return;
+    const heldScene = props.requestHeldPropsScene(crowd.slots);
+    if (!heldScene) return;
+    crowd.heldPropsScene = heldScene;
+    crowd.propStandGroups = crowd.rigsOfTown.map((rig, m) => device.createBindGroup({
+      label: `townsfolk prop stand ${m}`,
+      layout: propStandPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: crowd.placed } },
+        { binding: 1, resource: { buffer: crowd.joints } },
+        { binding: 2, resource: { buffer: rig.rest } },
+        { binding: 3, resource: { buffer: crowd.counts } },
+        { binding: 4, resource: { buffer: heldScene.records } },
+        { binding: 5, resource: { buffer: crowd.propRunBufs[m] } },
+      ],
+    }));
+  };
 
   return {
     get people() { return crowd?.people ?? 0; },
@@ -657,7 +691,10 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     // out is what counts the day: it is told the hour, measured from when this town's record began so that a
     // 32-bit float holds it, and only when the hour has moved on.
     encode(pass, dateMs = Date.now()) {
-      if (!withinPortReach()) return;
+      if (!withinPortReach()) {
+        crowd?.heldPropsScene?.setCount?.(0);
+        return;
+      }
       crowd.batches.forEach((batch, m) => batch.update(crowd.activeCapacity[m]));
       pass.setPipeline(resetPipeline);
       pass.setBindGroup(0, crowd.resetGroup);
@@ -681,8 +718,21 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
       pass.setPipeline(walkPipeline);
       pass.setBindGroup(0, crowd.walkGroup);
       pass.dispatchWorkgroups(Math.ceil(crowd.people / 64));
-      // Everyone kept, posed; then each body's cut, as many workgroups as the walk kept people.
+      // Everyone kept, posed; then each body's held tools/parcels stand and body cut.
       for (const poser of crowd.posers) poser.encode(pass);
+      ensureHeldPropStand();
+      if (crowd.propStandGroups && crowd.heldPropsScene) {
+        const heldCount = Math.min(crowd.slots, crowd.heldPropsScene.capacity);
+        crowd.heldPropsScene.setCount(heldCount);
+        pass.setPipeline(propStandPipeline);
+        for (let m = 0; m < crowd.propStandGroups.length; m++) {
+          const wgs = Math.ceil(crowd.batchCap[m] / 64);
+          if (wgs > 0) {
+            pass.setBindGroup(0, crowd.propStandGroups[m]);
+            pass.dispatchWorkgroups(wgs);
+          }
+        }
+      }
       for (const batch of crowd.batches) batch.encodeSelect(pass);
     },
     // With the other opaque bodies: no discard, so the GPU shades only what shows.

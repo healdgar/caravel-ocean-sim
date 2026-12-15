@@ -1029,7 +1029,7 @@ export function createSceneAudio({onStatus=()=>{}}={}){
       const fires=Array.isArray(activeFires)&&activeFires.length?activeFires:(boat?.damage?.worldFires??[]);
       let fireAudioLevel=0,nearestFirePos=null;
       for(const f of fires){
-        if(!f?.position||!(f.intensity>0.04))continue;
+        if(!f?.position||f.smokeOnly||!(f.intensity>0.04))continue;
         const d=Math.hypot(f.position[0]-listener.x,(f.position[1]??0)-listener.y,f.position[2]-listener.z);
         const atten=(f.intensity??0.5)/(1+Math.max(0,d-6)/22);
         if(atten>fireAudioLevel){

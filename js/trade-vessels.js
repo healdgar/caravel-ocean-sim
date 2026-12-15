@@ -9036,6 +9036,7 @@ export async function createTradeVessels({
   // Pre-allocated scratch buffers & caches for zero-GC sparse steps, spatial avoidance, and hot getters.
   const peerTargetsScratch = [];
   const targetVesselsScratch = [];
+  const cargoStatesScratch = [];
   const worldFiresScratch = [];
   const makeColScratch = () => ({
     bedY: -12, iw: null, hasInland: false, waterY: 0, waterDepth: 12,
@@ -9254,6 +9255,7 @@ export async function createTradeVessels({
       maxAirDraft: Math.max(0.35, (arch.maxAirDraftMetres ?? 2.15) * scaleMul - hydro.hydroSinkage),
       mass: hydro.massKg,
       hydrodynamics: hydro.hydrodynamics,
+      cargoFill: hydro.fill,
       x: 0,
       z: 0,
       heave: 0,
@@ -11221,6 +11223,40 @@ export async function createTradeVessels({
         targetVesselsScratch.push(v.boat);
       }
       return targetVesselsScratch;
+    },
+    getCargoVesselStates() {
+      const out = cargoStatesScratch;
+      let n = 0;
+      for (let i = 0; i < vessels.length; i++) {
+        const v = vessels[i];
+        const b = v?.boat;
+        if (!b || !v.arch) continue;
+        const sunk = Boolean(b.damage?.sunk || b.damage?.settledWreck || v.ai?.state === 'sunk');
+        if (sunk) continue;
+        let rec = out[n];
+        if (!rec) rec = out[n] = { x: 0, z: 0, heave: 0, heading: 0, pitch: 0, roll: 0, sx: 1, sy: 1, sz: 1, archIndex: 0, provFill: 0.65, cargoFill: 0.55, cargoMask: 0, sunk: false, seed: 0 };
+        const sm = v.scaleMul ?? 1;
+        const ds = v.arch.designScale ?? [1, 1, 1];
+        rec.x = b.x ?? 0;
+        rec.z = b.z ?? 0;
+        rec.heave = b.heave ?? 0;
+        rec.heading = b.heading ?? 0;
+        rec.pitch = b.pitch ?? 0;
+        rec.roll = b.roll ?? 0;
+        rec.sx = ds[0] * sm;
+        rec.sy = ds[1] * sm;
+        rec.sz = ds[2] * sm;
+        rec.archIndex = v.archIndex ?? v.arch.index ?? 0;
+        const fill = Number.isFinite(b.cargoFill) ? b.cargoFill : 0.6;
+        rec.cargoFill = fill;
+        rec.provFill = Math.max(0.25, Math.min(1.0, 0.35 + 0.6 * fill));
+        rec.cargoMask = 0;
+        rec.sunk = false;
+        rec.seed = (i * 131 + 17) & 0xffff;
+        n++;
+      }
+      out.length = n;
+      return out;
     },
     getWorldFires() {
       worldFiresScratch.length = 0;

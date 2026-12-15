@@ -5,10 +5,87 @@
 // once when a plan arrives. Nothing here runs by the frame. Every walker is a soul of the model: its number, name,
 // age, calling, what it is about and where it lives, so that whoever is seen can be asked after by name.
 import {
-  ROUTE_STEP_M, WALKER_VENDOR_FLAG, WALKER_WORDS, buildMarketVendorSeeds,
-  detourPolylineAroundFurniture, detourPolylineAroundSolids, furnitureObstacleHitAt, packRouteHalfWidthSlope, prepareFurnitureObstacles, unpackRouteHalfWidthSlope,
+  HELD_PROP_CATALOG, ROUTE_STEP_M, WALKER_PROP_ATTACH, WALKER_VENDOR_FLAG, WALKER_WORDS, WALKER_WORK_CLIP,
+  buildMarketVendorSeeds, detourPolylineAroundFurniture, detourPolylineAroundSolids, furnitureObstacleHitAt,
+  packRouteHalfWidthSlope, packWalkerWorkFlags, prepareFurnitureObstacles, unpackRouteHalfWidthSlope,
 } from './town-streets.js';
 import { buildStreetMountSeeds, STREET_MOUNT_FLAG } from './herds.js';
+
+const BF_WORK_CLIP_BY_NAME = Object.freeze({
+  carry: WALKER_WORK_CLIP.CARRY,
+  work: WALKER_WORK_CLIP.WORK,
+  swing: WALKER_WORK_CLIP.SWING,
+  plow: WALKER_WORK_CLIP.PLOW,
+  staff: WALKER_WORK_CLIP.STAFF,
+});
+const BF_ATTACH_BY_NAME = Object.freeze({
+  hand_r: WALKER_PROP_ATTACH.HAND_R,
+  cradle: WALKER_PROP_ATTACH.CRADLE,
+  hand_l: WALKER_PROP_ATTACH.HAND_L,
+  staff: WALKER_PROP_ATTACH.STAFF,
+});
+const BF_PROP_SLOT_BY_NAME = Object.freeze(Object.fromEntries(
+  HELD_PROP_CATALOG.map((name, idx) => (name ? [name, idx] : null)).filter(Boolean),
+));
+
+function resolveBoardFolkWorkFlags(person, { mounted = false, onPier = false, vendor = false } = {}) {
+  if (mounted || !person) return 0;
+  if (person.workClip || person.heldProp) {
+    const clip = BF_WORK_CLIP_BY_NAME[String(person.workClip || '').toLowerCase()] ?? WALKER_WORK_CLIP.NONE;
+    const slot = BF_PROP_SLOT_BY_NAME[String(person.heldProp || '').toLowerCase()] ?? 0;
+    const attach = BF_ATTACH_BY_NAME[String(person.propAttach || 'hand_r').toLowerCase()] ?? WALKER_PROP_ATTACH.HAND_R;
+    return packWalkerWorkFlags(clip, slot, attach, Boolean(person.workWhileWalking));
+  }
+  const role = String(person.role || '').toLowerCase();
+  const there = String(person.there || '').toLowerCase();
+  const id = person.id ?? 0;
+  if (vendor) {
+    const slot = (role === 'weaver' || role === 'tailor' || role === 'draper')
+      ? BF_PROP_SLOT_BY_NAME['cloth-bale']
+      : (role === 'baker' ? BF_PROP_SLOT_BY_NAME['tool-bread-peel'] : BF_PROP_SLOT_BY_NAME['wicker-basket']);
+    const attach = slot === BF_PROP_SLOT_BY_NAME['tool-bread-peel'] ? WALKER_PROP_ATTACH.HAND_R : WALKER_PROP_ATTACH.CRADLE;
+    return packWalkerWorkFlags(WALKER_WORK_CLIP.WORK, slot ?? 0, attach, false);
+  }
+  if (onPier) {
+    // Stevedores and dockhands walking along timber piers & stone quays carry physical cargo parcels!
+    const parcels = ['cargo-crate', 'grain-sacks', 'oak-barrel', 'cloth-bale', 'wooden-bucket'];
+    const name = parcels[Math.abs(id) % parcels.length];
+    const isBucket = name === 'wooden-bucket';
+    return packWalkerWorkFlags(
+      WALKER_WORK_CLIP.CARRY,
+      BF_PROP_SLOT_BY_NAME[name] ?? 0,
+      isBucket ? WALKER_PROP_ATTACH.HAND_R : WALKER_PROP_ATTACH.CRADLE,
+      true,
+    );
+  }
+  if (person.goal === 'church' || person.goal === 'play' || (person.age ?? 28) < 14) return 0;
+  if (role === 'shepherd' || role === 'herdsman') {
+    return packWalkerWorkFlags(WALKER_WORK_CLIP.STAFF, BF_PROP_SLOT_BY_NAME['tool-shepherd-crook'] ?? 0, WALKER_PROP_ATTACH.STAFF, true);
+  }
+  if (role === 'mason' || role === 'smith' || role === 'blacksmith' || role === 'quarryman' || role === 'miner') {
+    return packWalkerWorkFlags(WALKER_WORK_CLIP.SWING, BF_PROP_SLOT_BY_NAME['tool-hammer'] ?? 0, WALKER_PROP_ATTACH.HAND_R, false);
+  }
+  if (role === 'carpenter' || role === 'woodcutter' || role === 'forester' || role === 'cooper' || role === 'shipwright') {
+    return packWalkerWorkFlags(WALKER_WORK_CLIP.SWING, BF_PROP_SLOT_BY_NAME['tool-axe'] ?? 0, WALKER_PROP_ATTACH.HAND_R, false);
+  }
+  if (role === 'baker') {
+    return packWalkerWorkFlags(WALKER_WORK_CLIP.WORK, BF_PROP_SLOT_BY_NAME['tool-bread-peel'] ?? 0, WALKER_PROP_ATTACH.HAND_R, false);
+  }
+  if (role === 'miller') {
+    return packWalkerWorkFlags(WALKER_WORK_CLIP.CARRY, BF_PROP_SLOT_BY_NAME['grain-sacks'] ?? 0, WALKER_PROP_ATTACH.CRADLE, true);
+  }
+  if (role === 'porter' || role === 'stevedore' || role === 'dockhand' || role === 'boatman') {
+    const pName = (Math.abs(id) % 2 === 0) ? 'cargo-crate' : 'oak-barrel';
+    return packWalkerWorkFlags(WALKER_WORK_CLIP.CARRY, BF_PROP_SLOT_BY_NAME[pName] ?? 0, WALKER_PROP_ATTACH.CRADLE, true);
+  }
+  if (there.includes('reaping') || there.includes('harvest') || there.includes('sheaves')) {
+    return packWalkerWorkFlags(WALKER_WORK_CLIP.SWING, BF_PROP_SLOT_BY_NAME['tool-scythe'] ?? 0, WALKER_PROP_ATTACH.CRADLE, false);
+  }
+  if (there.includes('plough') || there.includes('weeding') || there.includes('sowing') || role === 'farmer' || role === 'peasant') {
+    return packWalkerWorkFlags(WALKER_WORK_CLIP.SWING, BF_PROP_SLOT_BY_NAME['tool-hoe'] ?? 0, WALKER_PROP_ATTACH.HAND_R, false);
+  }
+  return 0;
+}
 
 // How long they stay where they went and at home between goings, in seconds, by what they went for.
 const FOLK_STAYS = Object.freeze({ work: [150, 420], errand: [35, 120], church: [240, 420], play: [4, 18] });
@@ -539,7 +616,10 @@ function finalizeFolkStreets(state) {
   if (vendorCount > 0) {
     const vU32 = new Uint32Array(vendorSeeds.walkers.buffer, vendorSeeds.walkers.byteOffset, vendorCount * WALKER_WORDS);
     words.set(vU32, 0);
-    for (let i = 0; i < vendorCount; i++) souls[i] = vendorSeeds.souls[i];
+    for (let i = 0; i < vendorCount; i++) {
+      souls[i] = vendorSeeds.souls[i];
+      words[i * WALKER_WORDS + 11] = (words[i * WALKER_WORDS + 11] | resolveBoardFolkWorkFlags(souls[i], { vendor: true })) >>> 0;
+    }
   }
 
   // 2. Planned Castle & Commons walkers (samples begin at vendorSampleCount + effOwnSamples).
@@ -568,11 +648,13 @@ function finalizeFolkStreets(state) {
     // cut short at a building's wall is gone in at. Bits 8..15 pack exact board age (1..99) so the GPU renders
     // children, youths, adults, and elders at their true age (zero age/model mismatch!).
     const ageByte = Math.max(1, Math.min(99, Math.round(person.age ?? 28))) & 0xff;
-    words[at + 11] = (person.sex === 'f' ? 1 : 0)
+    const workBits = resolveBoardFolkWorkFlags(person, { mounted });
+    words[at + 11] = ((person.sex === 'f' ? 1 : 0)
       | (person.goal === 'play' && fromDoor ? 2 : 0)
       | (whole && (person.open || person.goal === 'play') ? 4 : 0)
       | (mounted ? WALKER_MOUNTED_FLAG : 0)
-      | (ageByte << 8);
+      | (ageByte << 8)
+      | workBits) >>> 0;
     const last = person.route.length - 2;
     const soulRec = {
       id, name: person.name, surname: person.surname, sex: person.sex, age: person.age, role: person.role,
@@ -580,6 +662,8 @@ function finalizeFolkStreets(state) {
       ...(Number.isInteger(person.fatherId) && person.fatherId > 0 ? { fatherId: person.fatherId } : {}),
       ...(Number.isInteger(person.familyId) && person.familyId >= 0 ? { familyId: person.familyId } : {}),
       ...(Number.isFinite(person.fed) ? { fed: person.fed } : {}),
+      ...(person.workClip ? { workClip: person.workClip } : {}),
+      ...(person.heldProp ? { heldProp: person.heldProp } : {}),
       goal: person.goal, there: person.there, via: person.via,
       home: here(person.home), to: here([person.route[last], person.route[last + 1]]), planned: true,
       ...(person.settlement ? { settlement: person.settlement } : {}),
@@ -624,8 +708,9 @@ function finalizeFolkStreets(state) {
         mountedCount++;
       }
       const ownAgeByte = Math.max(1, Math.min(99, Math.round(soul.age ?? 28))) & 0xff;
+      const ownWorkBits = resolveBoardFolkWorkFlags(soul, { mounted, onPier });
       words[at + 10] = Math.floor(folkRoll(soul.id, 8) * 0xffff);
-      words[at + 11] = ((baseFlags & ~1) & 0xff) | (soul.sex === 'f' ? 1 : 0) | (mounted ? WALKER_MOUNTED_FLAG : 0) | (ownAgeByte << 8);
+      words[at + 11] = (((baseFlags & ~1) & 0xff) | (soul.sex === 'f' ? 1 : 0) | (mounted ? WALKER_MOUNTED_FLAG : 0) | (ownAgeByte << 8) | ownWorkBits) >>> 0;
       const soulRec = { ...soul, goal: 'about', there: 'about the waterside', via: '', home: null, to: null, planned: false };
       if (mounted) soulRec.mounted = true;
       souls[dstIdx] = soulRec;

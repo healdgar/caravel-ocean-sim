@@ -360,6 +360,29 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
     }
   }
   group('hull.frames','hull',frameStart);
+  // Real planked lower cargo hold sole, keelson, under-deck beams, hatch stanchions & companionway ladder.
+  const holdStart=out.length,holdY=profile.levels[1]+.18;
+  const holdZs=Array.from({length:15},(_,i)=>-4.1+i*(6.3/14));
+  const holdHalfW=z=>Math.max(.14,additionalHullWidth(modelId,z,holdY)-.16);
+  for(let i=0;i<holdZs.length-1;i++){
+    const za=holdZs[i],zb=holdZs[i+1],wa=holdHalfW(za),wb=holdHalfW(zb);
+    quad([-wa,holdY,za],[wa,holdY,za],[wb,holdY,zb],[-wb,holdY,zb],0,null,[[-wa*sx*OAK_ACROSS_PER_METRE,za*sz*OAK_ALONG_PER_METRE],[wa*sx*OAK_ACROSS_PER_METRE,za*sz*OAK_ALONG_PER_METRE],[wb*sx*OAK_ACROSS_PER_METRE,zb*sz*OAK_ALONG_PER_METRE],[-wb*sx*OAK_ACROSS_PER_METRE,zb*sz*OAK_ALONG_PER_METRE]]);
+    quad([-wa,holdY-.028,za],[-wb,holdY-.028,zb],[wb,holdY-.028,zb],[wa,holdY-.028,za],1);
+  }
+  box([-.055,holdY,holdZs[0]+.08],[.055,holdY+.045,holdZs.at(-1)-.08],1);
+  for(const bz of [-3.6,-2.7,hatchFore-.04,hatchAft+.04,-.6,.5,1.6]){
+    if(bz>hatchFore+.02&&bz<hatchAft-.02)continue;
+    const by=additionalDeck(modelId,bz)-.065,bw=Math.max(.18,additionalHullWidth(modelId,bz,by)-.14);
+    box([-bw,by-.045,bz-.032],[bw,by+.015,bz+.032],1);
+  }
+  for(const hx of [hatchLeft-.02,hatchRight+.02])for(const hz of [hatchFore-.02,hatchAft+.02]){
+    const hyTop=additionalDeck(modelId,hz)-.03;
+    box([hx-.032,holdY,hz-.032],[hx+.032,hyTop,hz+.032],1);
+  }
+  const ladZ=hatchAft-.06,ladTop=additionalDeck(modelId,ladZ)-.03;
+  for(const lx of [-.17,.17])box([lx-.02,holdY,ladZ-.02],[lx+.02,ladTop,ladZ+.02],17);
+  for(let r=0;r<6;r++){const ry=holdY+.12+(ladTop-holdY-.20)*r/5;box([-.17,ry-.016,ladZ-.022],[.17,ry+.016,ladZ+.022],1);}
+  group('deck.hold.internal','deck.main',holdStart);
   const stock=design.steering.pivot,postStart=out.length,postLevels=levels.filter(y=>y>=profile.levels[0]&&y<=sternDeck);
   for(let j=0;j<postLevels.length-1;j++){
     const lo=postLevels[j],hi=postLevels[j+1],a=point(end,lo,0),b=point(end,hi,0),A=[0,a[1],Math.max(a[2]+.04,stock[2]-.035)],B=[0,b[1],Math.max(b[2]+.04,stock[2]-.035)];
@@ -424,12 +447,10 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
   group('bow.bowsprit','hull',bowStart);
   const coamingStart=out.length,hatchFloor=additionalDeck(modelId,design.hatch.centre[2]),coamingTop=design.hatch.centre[1]+.015;
   for(const x of [hatchLeft,hatchRight]){
-    box([x-.025,hatchFloor-.03,hatchFore-.025],[x+.025,coamingTop,hatchAft+.025],1);
-    quad([x,hatchFloor,hatchFore],[x,hatchFloor-.30,hatchFore],[x,hatchFloor-.30,hatchAft],[x,hatchFloor,hatchAft],4);
+    box([x-.025,hatchFloor-.25,hatchFore-.025],[x+.025,coamingTop,hatchAft+.025],1);
   }
-  for(const z of [hatchFore,hatchAft])box([hatchLeft-.025,hatchFloor-.03,z-.025],[hatchRight+.025,coamingTop,z+.025],1);
-  box([hatchLeft,hatchFloor-.32,hatchFore],[hatchRight,hatchFloor-.30,hatchAft],4);
-  // Recessed oak grating lattice inside the hatch coaming, visible under an open hatch.
+  for(const z of [hatchFore,hatchAft])box([hatchLeft-.025,hatchFloor-.25,z-.025],[hatchRight+.025,coamingTop,z+.025],1);
+  // Recessed oak grating lattice inside the open hatch coaming, looking directly down into the framed hold.
   for(let gx=hatchLeft+.07;gx<hatchRight-.05;gx+=.11)box([gx-.014,coamingTop-.036,hatchFore+.02],[gx+.014,coamingTop-.014,hatchAft-.02],1);
   for(let gz=hatchFore+.07;gz<hatchAft-.05;gz+=.12)box([hatchLeft+.02,coamingTop-.024,gz-.013],[hatchRight-.02,coamingTop-.008,gz+.013],6);
   group('hatch.coaming','hatch.main',coamingStart);

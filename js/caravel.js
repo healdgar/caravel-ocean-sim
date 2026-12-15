@@ -106,19 +106,64 @@ export function createCaravelMesh({parts,groups}={}) {
   const width=deckHalfWidth;
   const deck=hullDeck;
   const stations=[...Array.from({length:113},(_,i)=>-6.4+i*12/112),QUARTERDECK_START].sort((a,b)=>a-b);
-  // Fine individual deck boards with a recessed continuous caulk bed.
+  // Fine individual deck boards with a recessed continuous caulk bed, cut cleanly at the main hatchway.
+  const hatchX0=-0.44,hatchX1=0.44,hatchZ0=-3.61,hatchZ1=-2.69;
   const deckPlanksStart=out.length;
   for(let x=-1.8;x<1.8;x+=0.145)for(let z=5.6;z>-6.4;z-=0.16){
-    const end=Math.max(-6.4,z-0.16),l=Math.max(x,-width(z)+.075,-width(end)+.075),r=Math.min(x+.140,width(z)-.075,width(end)-.075);
-    if(r>l)deckBoard(l,r,deck(z),z,deck(end),end,Math.round((x+1.8)/.145));
+    const end=Math.max(-6.4,z-0.16),board=Math.round((x+1.8)/.145);
+    const zCuts=[end];
+    if(hatchZ0>end+1e-6&&hatchZ0<z-1e-6)zCuts.push(hatchZ0);
+    if(hatchZ1>end+1e-6&&hatchZ1<z-1e-6)zCuts.push(hatchZ1);
+    zCuts.push(z);
+    for(let k=0;k<zCuts.length-1;k++){
+      const za=zCuts[k],zb=zCuts[k+1],zm=(za+zb)*.5;
+      const l=Math.max(x,-width(zb)+.075,-width(za)+.075),r=Math.min(x+.140,width(zb)-.075,width(za)-.075);
+      if(r<=l)continue;
+      if(zm>hatchZ0&&zm<hatchZ1){
+        if(l<hatchX0)deckBoard(l,Math.min(r,hatchX0),deck(zb),zb,deck(za),za,board);
+        if(r>hatchX1)deckBoard(Math.max(l,hatchX1),r,deck(zb),zb,deck(za),za,board);
+      }else{
+        deckBoard(l,r,deck(zb),zb,deck(za),za,board);
+      }
+    }
   }
   group('deck.main.planks','deck.main',deckPlanksStart);
   const deckBedStart=out.length;
-  for(let i=0;i<stations.length-1;i++){
-    const z0=stations[i+1],z1=stations[i];
-    quad([-width(z0),deck(z0)-0.025,z0],[width(z0),deck(z0)-0.025,z0],[width(z1),deck(z1)-0.025,z1],[-width(z1),deck(z1)-0.025,z1],4);
+  const bedStations=[...new Set([...stations,hatchZ0,hatchZ1])].sort((a,b)=>a-b);
+  for(let i=0;i<bedStations.length-1;i++){
+    const z0=bedStations[i+1],z1=bedStations[i],zm=(z0+z1)*.5;
+    if(zm>hatchZ0&&zm<hatchZ1){
+      quad([-width(z0),deck(z0)-0.025,z0],[hatchX0,deck(z0)-0.025,z0],[hatchX0,deck(z1)-0.025,z1],[-width(z1),deck(z1)-0.025,z1],4);
+      quad([hatchX1,deck(z0)-0.025,z0],[width(z0),deck(z0)-0.025,z0],[width(z1),deck(z1)-0.025,z1],[hatchX1,deck(z1)-0.025,z1],4);
+    }else{
+      quad([-width(z0),deck(z0)-0.025,z0],[width(z0),deck(z0)-0.025,z0],[width(z1),deck(z1)-0.025,z1],[-width(z1),deck(z1)-0.025,z1],4);
+    }
   }
   group('deck.main.bed','deck.main',deckBedStart);
+  // Real planked lower cargo hold, keelson, hull ribs, under-deck beams, stanchions & companionway ladder.
+  const holdStart=out.length,holdY=-0.32;
+  const holdZs=Array.from({length:15},(_,i)=>-4.2+i*(6.4/14));
+  const holdHalfW=z=>Math.max(0.14,hullHalfWidth(z,holdY)-0.15);
+  for(let i=0;i<holdZs.length-1;i++){
+    const za=holdZs[i],zb=holdZs[i+1],wa=holdHalfW(za),wb=holdHalfW(zb);
+    quad([-wa,holdY,za],[wa,holdY,za],[wb,holdY,zb],[-wb,holdY,zb],0,null,[[-wa*1.6,za*.55],[wa*1.6,za*.55],[wb*1.6,zb*.55],[-wb*1.6,zb*.55]]);
+    quad([-wa,holdY-0.03,za],[-wb,holdY-0.03,zb],[wb,holdY-0.03,zb],[wa,holdY-0.03,za],1);
+  }
+  beam([0,holdY+0.025,-4.15],[0,holdY+0.025,2.15],0.12,0.08,1);
+  for(const z of [-4.1,-3.65,-2.65,-1.6,-0.5,0.6,1.7]){
+    const dy=deck(z)-0.08,bw=Math.max(0.2,hullHalfWidth(z,dy)-0.14);
+    if(z<-3.63||z>-2.67)beam([-bw,dy,z],[bw,dy,z],0.09,0.09,1);
+    for(const side of [-1,1]){
+      const yMid=(holdY+dy)*.5,wLo=holdHalfW(z),wMid=Math.max(0.16,hullHalfWidth(z,yMid)-0.14);
+      beam([side*wLo,holdY,z],[side*wMid,yMid,z],0.07,0.07,1);
+      beam([side*wMid,yMid,z],[side*bw,dy,z],0.07,0.07,1);
+    }
+  }
+  for(const sx of [-0.46,0.46])for(const sz of [-3.62,-2.68])beam([sx,holdY,sz],[sx,deck(sz)-0.04,sz],0.075,0.075,5);
+  const ladZ=-2.74,ladTop=deck(ladZ)-0.02;
+  for(const lx of [-0.18,0.18])beam([lx,holdY,ladZ],[lx,ladTop,ladZ],0.042,0.05,5);
+  for(let r=0;r<6;r++){const ry=holdY+0.14+(ladTop-holdY-0.24)*r/5;beam([-0.18,ry,ladZ],[0.18,ry,ladZ],0.032,0.045,1);}
+  group('deck.hold.internal','deck.main',holdStart);
   for(const side of [-1,1]){
     // Continuous beveled cap rail sweep: no overlapping end-caps at joints.
     const railRing=[[-0.095,-0.035],[-0.08,-0.055],[0.08,-0.055],[0.105,-0.03],[0.105,0.035],[0.08,0.055],[-0.08,0.055],[-0.095,0.035]];
@@ -185,10 +230,12 @@ export function createCaravelMesh({parts,groups}={}) {
   }
   for(let turn=0;turn<5;turn++)torus([0.86,deck(-3.2)+0.025,-3.2],0.13+turn*0.028,0.013,2,'y',48);
   group('bow.structure','hull',bowStart);
-  // Main-deck grating and its weathered frame.
+  // Main-deck grating, oak coaming well cheeks, and its weathered frame.
   const hatchFrameStart=out.length;
   for(const x of [-0.48,0.48])beam([x,deck(-3.0)+0.03,-2.65],[x,deck(-3.6)+0.03,-3.65],0.075,0.09,1);
   for(const z of [-2.65,-3.65])beam([-0.48,deck(z)+0.03,z],[0.48,deck(z)+0.03,z],0.075,0.09,6);
+  for(const x of [-0.44,0.44])quad([x,deck(-2.69)+0.03,-2.69],[x,deck(-2.69)-0.14,-2.69],[x,deck(-3.61)-0.14,-3.61],[x,deck(-3.61)+0.03,-3.61],1);
+  for(const z of [-2.69,-3.61])quad([-0.44,deck(z)+0.03,z],[0.44,deck(z)+0.03,z],[0.44,deck(z)-0.14,z],[-0.44,deck(z)-0.14,z],1);
   for(let x=-0.4;x<0.45;x+=0.10)beam([x,deck(-2.68),-2.68],[x,deck(-3.62),-3.62],0.027,0.035,1);
   for(let z=-2.75;z>-3.65;z-=0.12)beam([-0.43,deck(z)+0.016,z],[0.43,deck(z)+0.016,z],0.025,0.025,6);
   group('hatch.frame','deck.main',hatchFrameStart);

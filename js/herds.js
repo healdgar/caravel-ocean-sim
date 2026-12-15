@@ -11,8 +11,9 @@ import { requestAnimalContinuumAtlas, requestLivestockTextures, createAnimalScen
 import { requestContinuumPrograms, requestContinuumView } from './continuum-scene.js';
 import { LAND_SHADOW_FORMAT } from './shadows.js';
 import {
-  ROUTE_STEP_M, WALKER_WORDS, bridgeSurfaceAt, bridgeDeckYAt,
-  detourPolylineAroundFurniture, detourPolylineAroundSolids, packRouteHalfWidthSlope, prepareFurnitureObstacles, unpackRouteHalfWidthSlope,
+  ROUTE_STEP_M, WALKER_PROP_ATTACH, WALKER_WORDS, WALKER_WORK_CLIP, bridgeSurfaceAt, bridgeDeckYAt,
+  detourPolylineAroundFurniture, detourPolylineAroundSolids, packRouteHalfWidthSlope, packWalkerWorkFlags,
+  prepareFurnitureObstacles, unpackRouteHalfWidthSlope,
 } from './town-streets.js';
 import { continuumGroundView } from './continuum-ground.js';
 import { MAX_MOUNT_POSES, worldBodiesForDevice } from './world-bodies.js';
@@ -36,6 +37,7 @@ import {
 
 export const MAX_HERDS = 2048;
 export const CARAVAN_YOKE_AHEAD_M = 4.05;
+export const PLOW_YOKE_AHEAD_M = 2.45;
 export const STREET_MOUNT_FLAG = 16;
 export const CARAVAN_POSE_FLAG = 32;
 
@@ -817,7 +819,8 @@ export function caravanHerdSeeds(list, origin, bridges = null, options = null) {
   for (let ci = 0; ci < items.length; ci++) {
     const c = items[ci];
     const isRider = c?.mode === 'rider' || c?.mounted === true;
-    if ((c?.mode !== 'cart' && !isRider) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
+    const isPlow = c?.mode === 'plow';
+    if ((c?.mode !== 'cart' && !isRider && !isPlow) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
     const key = caravanKeyHash(c.key ?? 'road');
     const staggerSlot = Math.abs(key) & 3;
     const sanitized = getSanitizedCaravanRoute(c.points, origin, brList, {
@@ -876,7 +879,9 @@ export function caravanHerdSeeds(list, origin, bridges = null, options = null) {
     const tint = ((CARAVAN_CARGO_TINT[c.good] ?? Math.floor(caravanHash(key, 99) * 8)) + 0.5) / 8;
     const vehicleCount = Math.max(1, c.carts | 0);
     for (let k = 0; k < vehicleCount; k++) {
-      const { vehicleSpecies, draftSpecies } = chooseRoadVehicleArchetype(String(c.good ?? ''), key, k);
+      const { vehicleSpecies, draftSpecies } = isPlow
+        ? { vehicleSpecies: 14, draftSpecies: 1 }
+        : chooseRoadVehicleArchetype(String(c.good ?? ''), key, k);
       const behind = k * CARAVAN_CART_GAP_M + caravanHash(key, k) * 3;
       // Vehicle seed and both paired draft beasts share identical `behind` (`anchor.y`) so `HERDS_STEP_WGSL`
       // advances and culls the entire hitch atomically (`yokeRolled = anchorRolled + CARAVAN_YOKE_AHEAD_M`).
@@ -912,6 +917,127 @@ export function caravanHerdSeeds(list, origin, bridges = null, options = null) {
     }
   }
   return { routes, seeds: new Float32Array(seeds), header: HERD_ROUTE_HEADER, linkSlots };
+}
+
+// Build boustrophedon ox-plow teams (`mode: 'plow'`, species 14 sculpted PBR wooden plow + 2 yoked oxen + behind-handles
+// plowman walker) inside tilled fallow & arable corn furlong polygons (`port.country.stamp.figures`), strictly dry and
+// inset from stone walls & hedges. Emits zero teams on pre-contact Indigenous settlements.
+export function buildOxPlowCaravans(port, { origin = null, indigenous = false, heightAt = null, inlandWaterAt = null, maxTeams = 6 } = {}) {
+  const stamp = port?.country?.board ?? port?._resolvedCountry?.board ?? port?.country?.stamp ?? null;
+  if (indigenous || !stamp?.figures?.length || !stamp?.uses?.length) return [];
+  const { figures, uses, origin: stampOrigin } = stamp;
+  const ox = origin?.x ?? stampOrigin?.x ?? 0;
+  const oz = origin?.z ?? stampOrigin?.z ?? 0;
+  const centerX = port.center?.x ?? ox;
+  const centerZ = port.center?.z ?? oz;
+  const candidates = [];
+  for (let id = 0; id < figures.length; id++) {
+    const use = uses[id];
+    const fig = figures[id];
+    // OLD_WORLD_LAND.CORN = 4, OLD_WORLD_LAND.FALLOW = 5 (prioritize plowed fallow fields first, then arable corn).
+    if (!use || use.wild || (use.kind !== 5 && use.kind !== 4) || !fig || fig.length < 6) continue;
+    let cx = 0, cz = 0;
+    const n = fig.length / 2;
+    for (let k = 0; k < fig.length; k += 2) { cx += fig[k]; cz += fig[k + 1]; }
+    cx /= n; cz /= n;
+    const dist = Math.hypot(cx - centerX, cz - centerZ);
+    if (dist > 1600) continue;
+    candidates.push({ id, use, fig, cx, cz, dist, prio: use.kind === 5 ? 0 : 1 });
+  }
+  candidates.sort((a, b) => a.prio - b.prio || a.dist - b.dist || a.id - b.id);
+  const out = [];
+  for (let ci = 0; ci < candidates.length && out.length < maxTeams; ci++) {
+    const { id, use, fig, cx, cz } = candidates[ci];
+    const heading = Number.isFinite(use.heading) ? use.heading : 0;
+    const fx = Math.sin(heading), fz = Math.cos(heading);
+    const px = -fz, pz = fx;
+    const n = fig.length / 2;
+    const us = new Float64Array(n), vs = new Float64Array(n);
+    let vMin = Infinity, vMax = -Infinity;
+    for (let k = 0; k < n; k++) {
+      const dx = fig[k * 2] - cx, dz = fig[k * 2 + 1] - cz;
+      const u = dx * fx + dz * fz;
+      const v = dx * px + dz * pz;
+      us[k] = u; vs[k] = v;
+      if (v < vMin) vMin = v;
+      if (v > vMax) vMax = v;
+    }
+    const vStart = vMin + 5.5, vEnd = vMax - 5.5;
+    if (vEnd - vStart < 4.5) continue;
+    const laneSpacing = 3.8;
+    const maxLanes = 5;
+    const lanes = [];
+    for (let v = vStart; v <= vEnd && lanes.length < maxLanes; v += laneSpacing) {
+      const hits = [];
+      for (let k = 0; k < n; k++) {
+        const k2 = (k + 1) % n;
+        const v0 = vs[k], v1 = vs[k2];
+        if ((v0 <= v && v1 > v) || (v1 <= v && v0 > v)) {
+          const t = (v - v0) / (v1 - v0);
+          hits.push(us[k] + (us[k2] - us[k]) * t);
+        }
+      }
+      if (hits.length < 2) continue;
+      hits.sort((a, b) => a - b);
+      let bestLo = 0, bestHi = -1;
+      for (let h = 0; h + 1 < hits.length; h += 2) {
+        const lo = hits[h] + 4.8, hi = hits[h + 1] - 4.8;
+        if (hi - lo > bestHi - bestLo) { bestLo = lo; bestHi = hi; }
+      }
+      if (bestHi - bestLo < 14) continue;
+      // Validate dry non-river ground along this furrow lane.
+      let dryOk = true;
+      if (heightAt || inlandWaterAt) {
+        for (let s = 0; s <= 4; s++) {
+          const u = bestLo + (bestHi - bestLo) * (s / 4);
+          const wx = cx + fx * u + px * v;
+          const wz = cz + fz * u + pz * v;
+          if (heightAt) {
+            const wy = heightAt(wx, wz);
+            if (!Number.isFinite(wy) || wy < 0.65) { dryOk = false; break; }
+          }
+          if (inlandWaterAt?.(wx, wz)) { dryOk = false; break; }
+        }
+      }
+      if (dryOk) lanes.push({ v, lo: bestLo, hi: bestHi });
+    }
+    if (lanes.length < 2) continue;
+    const pts = [];
+    const pushUV = (u, v) => {
+      const wx = cx + fx * u + px * v;
+      const wz = cz + fz * u + pz * v;
+      pts.push(Math.round((wx - ox) * 10) / 10, Math.round((wz - oz) * 10) / 10);
+    };
+    for (let li = 0; li < lanes.length; li++) {
+      const lane = lanes[li];
+      const forward = (li & 1) === 0;
+      const u0 = forward ? lane.lo : lane.hi;
+      const u1 = forward ? lane.hi : lane.lo;
+      const steps = Math.max(2, Math.round(Math.abs(u1 - u0) / 10));
+      for (let s = 0; s <= steps; s++) {
+        pushUV(u0 + (u1 - u0) * (s / steps), lane.v);
+      }
+      if (li + 1 < lanes.length) {
+        const nextV = lanes[li + 1].v;
+        const turnU = u1 + (forward ? 1.8 : -1.8);
+        pushUV(turnU, lane.v + (nextV - lane.v) * 0.35);
+        pushUV(turnU, lane.v + (nextV - lane.v) * 0.65);
+      }
+    }
+    if (pts.length >= 8) {
+      out.push({
+        key: `plow:${id}`,
+        mode: 'plow',
+        carts: 1,
+        good: 'grain',
+        depart: -1e6,
+        arrive: 1e6,
+        phaseOffset: caravanHash(id * 37 + 11, 7),
+        points: pts,
+      });
+    }
+  }
+  return out;
 }
 
 // Build 1:1 GPU street-mount seeds & route slices matching every urban walker in `streets` flagged with
@@ -1086,7 +1212,8 @@ export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt =
   for (let ci = 0; ci < items.length; ci++) {
     const c = items[ci];
     const isRider = c?.mode === 'rider' || c?.mounted === true;
-    if ((c?.mode !== 'cart' && !isRider) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
+    const isPlow = c?.mode === 'plow';
+    if ((c?.mode !== 'cart' && !isRider && !isPlow) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
     const key = caravanKeyHash(c.key ?? 'road');
     const sanitized = getSanitizedCaravanRoute(c.points, origin, bridges, {
       heightAt,
@@ -1113,12 +1240,12 @@ export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt =
     const routeLenM = Math.max(ROUTE_STEP_M, sanitized.totalLen);
     const baseLinkKey = `${c.key ?? 'road'}@${ci}`;
     const rawPhaseOffset = Number(c.phaseOffset);
-    const pushWalker = ({ speed, mounted, lookSalt, age, sex, linkKey, soul }) => {
+    const pushWalker = ({ speed, mounted, lookSalt, age, sex, linkKey, soul, workFlags = 0 }) => {
       const phase = (((rawPhaseOffset || caravanHash(key, lookSalt + 3)) % 1) + 1) % 1;
       const look = Math.floor(caravanHash(key, lookSalt + 19) * 0xffff);
       const sexBit = sex === 'f' ? 1 : 0;
       const ageByte = Math.max(16, Math.min(72, Math.round(age))) & 0xff;
-      const flags = sexBit | 2 | 4 | CARAVAN_POSE_FLAG | (mounted ? STREET_MOUNT_FLAG : 0) | (ageByte << 8);
+      const flags = (sexBit | 2 | 4 | CARAVAN_POSE_FLAG | (mounted ? STREET_MOUNT_FLAG : 0) | (ageByte << 8) | workFlags) >>> 0;
       walkerRecs.push({ first, count: 2, phase, speed, lengthM: routeLenM, look, flags });
       souls.push({ ...soul, caravanLinkKey: linkKey, caravanKey: c.key ?? null });
       caravanLinkKeys.push(linkKey);
@@ -1190,22 +1317,27 @@ export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt =
     const goodName = String(c.good ?? 'goods');
     const vehicleCount = Math.max(1, c.carts | 0);
     for (let k = 0; k < vehicleCount; k++) {
-      const { vehicleSpecies } = chooseRoadVehicleArchetype(goodName, key, k);
+      const { vehicleSpecies } = isPlow
+        ? { vehicleSpecies: 14 }
+        : chooseRoadVehicleArchetype(goodName, key, k);
       const person = caravanPersonName(key, k * 11 + 5);
       const age = 24 + Math.floor(caravanHash(key, k * 17 + 29) * 30);
-      const role = vehicleSpecies === 5 ? 'coachman' : (vehicleSpecies === 6 ? 'carter' : 'wagoner');
-      const there = vehicleSpecies === 5
-        ? `driving a merchant coach`
-        : (vehicleSpecies === 6 ? `driving an ox-cart of ${goodName}` : `driving a covered wain of ${goodName}`);
+      const role = isPlow ? 'plowman' : (vehicleSpecies === 5 ? 'coachman' : (vehicleSpecies === 6 ? 'carter' : 'wagoner'));
+      const there = isPlow
+        ? 'plowing the furrow behind a team of oxen'
+        : (vehicleSpecies === 5
+          ? `driving a merchant coach`
+          : (vehicleSpecies === 6 ? `driving an ox-cart of ${goodName}` : `driving a covered wain of ${goodName}`));
       pushWalker({
-        speed: 0.92,
+        speed: isPlow ? 0.56 : 0.92,
         mounted: false,
         lookSalt: k * 13 + 3,
         age,
         sex: 'm',
         linkKey: `${baseLinkKey}:v${k}`,
+        workFlags: isPlow ? packWalkerWorkFlags(WALKER_WORK_CLIP.PLOW, 0, WALKER_PROP_ATTACH.CRADLE, true) : 0,
         soul: {
-          id: 1_900_000 + Math.abs(key % 80_000) + k,
+          id: (isPlow ? 1_940_000 : 1_900_000) + Math.abs(key % 50_000) + k,
           name: person.name,
           surname: person.surname,
           sex: 'm',
@@ -1289,7 +1421,8 @@ export function roadCaravanFingerprint(list, origin, bridges = null, { indigenou
   for (let i = 0; i < items.length; i++) {
     const c = items[i];
     const isRider = c?.mode === 'rider' || c?.mounted === true;
-    if ((c?.mode !== 'cart' && !isRider) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
+    const isPlow = c?.mode === 'plow';
+    if ((c?.mode !== 'cart' && !isRider && !isPlow) || !(c.points?.length >= 4) || !(c.arrive > c.depart)) continue;
     roadCount++;
     mixStr(c.key ?? i);
     mixInt(isRider ? 1 : 0);
@@ -1480,8 +1613,9 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
   const rawTraitX = seeds[so + 4], scale = seeds[so + 5] || 1;
   const species = Math.min(HERD_MAX_SPECIES, Math.max(0, Math.round(seeds[so + 6] || 0)));
   const traitW = seeds[so + 7] || 0;
-  const isVehicle = species >= 4 && species <= 6;
-  const isBird = species >= 12;
+  const isPlow = species === 14;
+  const isVehicle = (species >= 4 && species <= 6) || isPlow;
+  const isBird = species === 12 || species === 13;
   if (isBird) {
     const isGull = species === 13;
     const rawW = Math.max(0, traitW);
@@ -1611,7 +1745,10 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
     const phaseOffset = Math.max(0, Math.min(0.9999, -roamR - 1));
     const phaseShare = (share + phaseOffset) - Math.floor(share + phaseOffset);
     const calSpeed = (total / days) * daysPerSecond;
-    const basePace = hasTack ? 2.85 : 0.92;
+    const vehIdxPre = isVehicle ? idx : (traitW < 0 ? idx - 1 : idx - 2);
+    const isPlowHitch = isPlow || (isDraftBeast && vehIdxPre >= 0 && vehIdxPre < count && Math.round(seeds[vehIdxPre * HERD_SEED_FLOATS + 6] || 0) === 14);
+    const yokeAhead = isPlowHitch ? PLOW_YOKE_AHEAD_M : CARAVAN_YOKE_AHEAD_M;
+    const basePace = hasTack ? 2.85 : (isPlowHitch ? 0.56 : 0.92);
     const paceFloor = Math.max(0, basePace - calSpeed);
     const cycle = Math.max(total + 48, 1);
     const rawDist = phaseShare * total + paceFloor * t;
@@ -1621,7 +1758,7 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
     const wander = !isHitch && !hasTack ? 1 : 0;
     const behind = anchorY + wander * 0.9 * Math.sin(t * 0.11 + phase * 3);
     anchorRolled = headDist - behind;
-    const yokeRolled = anchorRolled + CARAVAN_YOKE_AHEAD_M;
+    const yokeRolled = anchorRolled + yokeAhead;
     rolled = isDraftBeast ? yokeRolled : anchorRolled;
 
     const atVeh = sampleRouteCPU(routes, header, anchorRolled);
@@ -1654,7 +1791,7 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
           } else if (fState < 1.5) {
             unhitchedBolt = true;
             const boltAge = secondsSinceCPU(fates[vfo + 1], t);
-            rolled = fates[vfo + 4] + CARAVAN_YOKE_AHEAD_M + Math.min(boltAge, 32) * 4.4;
+            rolled = fates[vfo + 4] + yokeAhead + Math.min(boltAge, 32) * 4.4;
             const bAt = sampleRouteCPU(routes, header, rolled);
             routeDeckY = bAt.deckY;
             const veer = traitW * (1 + 0.45 * smoothstepCPU(0, 2, boltAge));
@@ -1665,7 +1802,7 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
         } else if (fates[dlfo] >= 1.5 || fates[drfo] >= 1.5) {
           hitchDamaged = true;
           const hfo = fates[dlfo] >= 1.5 ? dlfo : drfo;
-          anchorRolled = fates[hfo + 4] - CARAVAN_YOKE_AHEAD_M;
+          anchorRolled = fates[hfo + 4] - yokeAhead;
           const hVeh = sampleRouteCPU(routes, header, anchorRolled);
           const hYoke = sampleRouteCPU(routes, header, fates[hfo + 4]);
           if (isVehicle) {
@@ -1766,9 +1903,9 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
 export function herdAvoidSlack(seeds, idx) {
   const so = idx * HERD_SEED_FLOATS, roamR = seeds[so + 2];
   const species = Math.round(seeds[so + 6] || 0);
-  if (species >= 12) return 0;
+  if (species === 12 || species === 13) return 0;
   if (roamR <= -10) return Infinity;
-  if ((species >= 4 && species <= 6) || (roamR < 0 && seeds[so + 4] < 1)) return 0;
+  if (((species >= 4 && species <= 6) || species === 14) || (roamR < 0 && seeds[so + 4] < 1)) return 0;
   return Math.max(Math.abs(roamR) + HERD_AVOID_BEYOND_ROAM_M, HERD_AVOID_LEAST_M);
 }
 

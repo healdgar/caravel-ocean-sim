@@ -3261,10 +3261,16 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       portObj.country={
         board:country.board??null,
         places:country.places??null,
+        seat:country.seat??null,
         riverReaches:country.riverReaches??null,
         ponds:country.ponds??null,
         bridges:country.bridges??null,
         rebuildHerds:country.rebuildHerds??null,
+        chimneys:country.chimneys??[],
+        burningSites:country.burningSites??[],
+        forgeLights:country.forgeLights??[],
+        constructionYards:country.constructionYards??[],
+        windmillClearings:country.windmillClearings??[],
       };
       portObj.riverCut=country.riverCut??null;
       if(country.watch)portObj.watch=country.watch;

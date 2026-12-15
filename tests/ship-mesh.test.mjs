@@ -32,8 +32,11 @@ function assertIndexesRaw(raw, { vertices, indices }, label) {
 // halyard moved to their new heads; the other 73 groups are byte-identical.
 // Re-expressed as a quantised digest (above) of the same mesh: the raw-byte digest eec22571... of 86873b3 is of this
 // very mesh on its author's machine.
+// Refrozen again for open main hatchway cutout (deck.main.planks / deck.main.bed), oak coaming
+// well cheeks, and real framed cargo hold interior (deck.hold.internal: sole, keelson, ribs, beams,
+// stanchions & hold ladder).
 const NINA_MESH_BASELINE = {
-  raw: '8f1d5747a995f9b5632d1ce443b9593b003ef13b06686ee5438b9ae977222137',
+  raw: '649bba56ea8851648df0f917a82982473e9da9bf2cca0250f3c59400a93f59b4',
 };
 
 test('shared construction primitives preserve Victory geometry, material seams and semantic ranges',()=>{
@@ -44,8 +47,9 @@ test('shared construction primitives preserve Victory geometry, material seams a
   // bowsprit and jibboom carry the spar material 10 in place of general trim 1; and fb203e9
   // moved Victory's stern ensign out of createVictoryMesh into the shared appendVesselStations
   // detail layer (433 -> 432 base groups).
-  // Quantised (above); the raw-byte digest of this mesh on its author's machine was 7e721612....
-  assert.equal(qsha(raw),'5a093b3f0f4d29b3be35f23a63ffb33712aa240cd759bafedd91b4f5b97e9faa');
+  // Refrozen for open deck hatchways, 3D open-lattice oak gratings (replacing solid hatch boxes
+  // & flat black sticker quads), and main waist hold companionway ladder.
+  assert.equal(qsha(raw),'7c340be1053fd27526b39b7b58d79ddc9685e62236e536977a47f418d82ace0a');
   assertIndexesRaw(raw, { vertices, indices }, 'Victory');
   assert.equal(groups.length,432);
   assert.equal(new Set(groups.map(g=>g.id)).size,groups.length);

@@ -6,24 +6,24 @@
  "archetype": 6,
  "label": "Harbor Barque",
  "source": {
-  "vertices": 75689,
-  "indices": 141003,
+  "vertices": 79244,
+  "indices": 145899,
   "shards": 267,
-  "key": "0bdcff9142171109eef11c4d32882849122ae7cd0d22fa41f0ec256580444579",
+  "key": "5f356c5099d921b436995efdf23841caf81a6b832a502914ee01132bce562044",
   "surface": {
-   "area": 340.2956635116016,
+   "area": 386.02265630946494,
    "centroid": [
-    0.10010488283914092,
-    1.5849368643470938,
-    0.5343489773519954
+    0.08824619407822507,
+    1.380333198713199,
+    0.3557556026211628
    ],
    "materials": {
-    "0": 33.97826813772143,
-    "1": 74.24056965232555,
+    "0": 49.05062557252707,
+    "1": 104.1578469007041,
     "2": 3.5703121012927532,
     "3": 8.825089446836433,
-    "4": 47.699935346227875,
-    "5": 7.613266618549767,
+    "4": 46.900586691986916,
+    "5": 9.149973387472663,
     "6": 5.685605042812352,
     "7": 1.542763944450104,
     "8": 0.1500707875772787,
@@ -55,14 +55,14 @@
   "rode": 0
  },
  "clusters": {
-  "count": 1175,
-  "triangles": 68691,
+  "count": 1203,
+  "triangles": 70306,
   "levels": 11,
-  "roots": 737,
+  "roots": 765,
   "groups": 134,
-  "parts": 382,
+  "parts": 383,
   "rootError": 5.0423,
-  "rootTriangles": 30142
+  "rootTriangles": 31757
  },
  "far": {
   "voxel": 0.0406,
@@ -98,12 +98,12 @@
   "baseVertices": 4004,
   "baseError": 0.1296,
   "baseGeometric": 0.0383,
-  "steps": 3998,
+  "steps": 3999,
   "coreTriangles": 4,
   "depth": 10,
   "errorRange": [
    0.1296,
-   8.5948
+   6.4116
   ],
   "inflateMax": 0.4714,
   "euler": 4,
@@ -119,9 +119,9 @@
   "rxSide": 3.6684,
   "rxEnd": 0.9397,
   "colour": [
-   0.51739,
-   0.43917,
-   0.34357
+   0.51635,
+   0.43812,
+   0.34282
   ]
  },
  "bound": {
@@ -135,30 +135,30 @@
  "poses": 17,
  "files": {
   "body.bin": {
-   "bytes": 3111864,
-   "sha256": "72fb0c5fe03fc57b8ff05d9548a92c60f1d38e0988478221118b9a68a854f3d7",
+   "bytes": 3218372,
+   "sha256": "24fdf2a310708bd470f0ee530caeb45b3aea3f025565a55837cb7f014223cc0f",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 972453,
-    "sha256": "95c07dd980b2c8c06fb9e51b89fcd056b9712652da3bdab88024cb0c489907bf"
+    "bytes": 1000690,
+    "sha256": "ef4f9603112c056f982bd75b1c9d52f175e102892b59b71c4ea44dce6b631b17"
    }
   },
   "vertices.bin": {
-   "bytes": 2724804,
-   "sha256": "13105c51cac4c286812411164cf9dff378b3d46769bcbb2fc12f4fd1eb7e1695",
+   "bytes": 2852784,
+   "sha256": "8016274f01ca9c90def36dfff78cd4cc432e7991e78bdff8aba56384c3996755",
    "gzip": {
     "file": "vertices.bin.gz",
-    "bytes": 596724,
-    "sha256": "c664fb7f336ac2081cbc68af0e620ac4b7001763c460cc3c419d434820434b84"
+    "bytes": 621656,
+    "sha256": "8c7bc147beca80128fd7ccb9cc9f4c1a93f78b92a1f56de8314baa088731c808"
    }
   },
   "shards.bin": {
-   "bytes": 302756,
-   "sha256": "52a48002c3295b39867ba1574dc3f9a8d52957f62fc333f56801ac3230109283",
+   "bytes": 316976,
+   "sha256": "c78c93af90ae7338c30cd57d9151f21428030d64a046c91cddc7191e53b9903b",
    "gzip": {
     "file": "shards.bin.gz",
-    "bytes": 7047,
-    "sha256": "9528304889c411cad0ce549ccbe9fc0a48a494878c13a22ad83f2dd86b97024b"
+    "bytes": 7088,
+    "sha256": "bb0c701cf629b8bebce14da4559b14badb2cbf70ff7bb8258ee024e5fad7b8dd"
    }
   }
  }

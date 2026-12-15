@@ -129,11 +129,161 @@ fn crewPoseBroken(injury:u32)->vec2u {
     let scorch=f32((damage>>7u)&15u)/15.0;
     let bandage=select(0.0,0.06+f32((damage>>11u)&7u)/7.0*0.32,damage>0u);
     let shirt=mix(look.shirt.rgb,look.shirt.rgb*vec3f(0.55,0.32,0.32)+vec3f(0.2,0.0,0.0),smoothstep(0.15,0.85,wound));
-    actors[slot]=CrewActor(at.transform,vec4f(shirt,wound*0.45),vec4f(look.trousers.rgb,scorch*0.42),vec4f(look.skin.rgb,floor(look.skin.w)+bandage),
+    let heldPacked=u32(max(0.0,round(at.blend.z)));
+    let hasHeld=(heldPacked&63u)>0u;
+    let heldAttach=(heldPacked>>6u)&3u;
+    let workClip=u32(max(0.0,round(at.blend.w)));
+    // Integer part of trousers.w encodes live GPU finger grasp (0=relaxed, 1=right fist, 2=two-hand fist/cradle, 3=left fist);
+    // fragment shaders read fract(trousers.w)/0.42 for scorch so zero visual interference!
+    let graspCode=select(select(0.0,2.0,workClip==4u),select(select(1.0,2.0,heldAttach==1u),3.0,heldAttach==2u),hasHeld);
+    actors[slot]=CrewActor(at.transform,vec4f(shirt,wound*0.45),vec4f(look.trousers.rgb,graspCode+scorch*0.42),vec4f(look.skin.rgb,floor(look.skin.w)+bandage),
       vec4f(look.hair.rgb,f32(at.who.w)+fract(look.hair.w)),look.face);
     let ageWord=((at.who.z>>8u)&127u)<<${CREW_CONTINUUM_AGE_SHIFT}u;
     orders[person]=(at.who.z&3u)|ageWord|((at.who.x+1u)<<${CREW_CONTINUUM_IDENTITY_SHIFT}u);
   }
+}
+`;
+}
+
+// --------------------------------------------------------------------------------------------- GPU held tools & parcels stand
+// Attaches sculpted PBR 1550s tools and cargo parcels (hammers, axes, scythes, hoes, bread peels, shepherd crooks,
+// crates, grain sacks, cloth bales, oak barrels, wicker baskets, wooden buckets) directly to posed townsfolk hands
+// (CREW_SLOT.hand_r / hand_l / middle_01_r / lowerarm_r) on the GPU, writing ContinuumRecords straight into the shared
+// prop-continuum scene (zero CPU loops, zero extra draw pipelines, full One Continuum LOD + shadows).
+export function crewContinuumPropStandWGSL({ propIds }) {
+  const N = CREW_JOINT_COUNT;
+  const ids = propIds.map((id) => `${(id >>> 0)}u`).join(',');
+  return CONTINUUM_RECORD_WGSL + CREW_CONTINUUM_PLACED_WGSL + /* wgsl */`
+@group(0) @binding(0) var<storage,read> placed:array<CrewPlaced>;
+@group(0) @binding(1) var<storage,read> joints:array<mat4x4f>;
+@group(0) @binding(2) var<storage,read> rest:array<vec4f>;
+@group(0) @binding(3) var<storage,read> counts:array<u32>;
+@group(0) @binding(4) var<storage,read_write> records:array<ContinuumRecord>;
+@group(0) @binding(5) var<uniform> propRun:vec4u; // (firstSlot, batchCap, countWordIdx, 0)
+const HELD_PROP_TYPES=array<u32,${propIds.length}>(${ids});
+fn propJointWorld(T:mat4x4f,slot:u32,j:u32)->vec3f {
+  let pAnim=(joints[slot*${N}u+j]*vec4f(rest[j].xyz,1.0)).xyz;
+  return (T*vec4f(pAnim,1.0)).xyz;
+}
+fn propSafeNorm(v:vec3f,fallback:vec3f)->vec3f {
+  let l2=dot(v,v);
+  return select(fallback,v*inverseSqrt(l2),l2>1e-8);
+}
+fn propBasisQuat(cx:vec3f,cy:vec3f,cz:vec3f)->vec4f {
+  let m00=cx.x;let m10=cx.y;let m20=cx.z;
+  let m01=cy.x;let m11=cy.y;let m21=cy.z;
+  let m02=cz.x;let m12=cz.y;let m22=cz.z;
+  let tr=m00+m11+m22;
+  if(tr>0.0){
+    let s=sqrt(tr+1.0)*2.0;
+    return normalize(vec4f((m21-m12)/s,(m02-m20)/s,(m10-m01)/s,0.25*s));
+  }else if(m00>m11&&m00>m22){
+    let s=sqrt(max(1.0+m00-m11-m22,1e-6))*2.0;
+    return normalize(vec4f(0.25*s,(m01+m10)/s,(m02+m20)/s,(m21-m12)/s));
+  }else if(m11>m22){
+    let s=sqrt(max(1.0+m11-m00-m22,1e-6))*2.0;
+    return normalize(vec4f((m01+m10)/s,0.25*s,(m12+m21)/s,(m02-m20)/s));
+  }
+  let s=sqrt(max(1.0+m22-m00-m11,1e-6))*2.0;
+  return normalize(vec4f((m02+m20)/s,(m12+m21)/s,0.25*s,(m10-m01)/s));
+}
+@compute @workgroup_size(64) fn crewContinuumPropStand(@builtin(global_invocation_id) gid:vec3u){
+  let person=gid.x;
+  if(person>=propRun.y){return;}
+  let slot=propRun.x+person;
+  if(slot>=arrayLength(&records)||slot>=arrayLength(&placed)){return;}
+  let activeCount=counts[propRun.z];
+  var rec:ContinuumRecord;
+  rec.place=vec4f(0.0,-9999.0,0.0,0.1);
+  rec.turn=vec4f(0.0,0.0,0.0,1.0);
+  rec.tag=vec4u((${CONTINUUM_KIND.RIGID}u<<CONTINUUM_KIND_SHIFT)|CONTINUUM_GONE,0u,slot,0u);
+  rec.spare=vec4u(0u);
+  if(person>=activeCount){records[slot]=rec;return;}
+  let at=placed[slot];
+  let heldPacked=u32(max(0.0,round(at.blend.z)));
+  let heldSlot=heldPacked&63u;
+  if(heldSlot==0u||heldSlot>=${propIds.length}u){records[slot]=rec;return;}
+  let propType=HELD_PROP_TYPES[heldSlot];
+  if(propType==0u){records[slot]=rec;return;}
+  let propAttach=(heldPacked>>6u)&3u;
+  let T=at.transform;
+  let bodyScale=max(0.45,length(T[1].xyz));
+  let bodyUp=propSafeNorm(T[1].xyz,vec3f(0.0,1.0,0.0));
+  let bodyFwd=propSafeNorm(T[2].xyz,vec3f(0.0,0.0,1.0));
+  let bodyLeft=propSafeNorm(T[0].xyz,vec3f(1.0,0.0,0.0));
+  let pElbR=propJointWorld(T,slot,${CREW_SLOT.lowerarm_r}u);
+  let pHandR=propJointWorld(T,slot,${CREW_SLOT.hand_r}u);
+  let pMidR=propJointWorld(T,slot,${CREW_SLOT.middle_01_r}u);
+  let pHandL=propJointWorld(T,slot,${CREW_SLOT.hand_l}u);
+  let pMidL=propJointWorld(T,slot,${CREW_SLOT.middle_01_l}u);
+  let pPalmR=mix(pHandR,pMidR,0.55);
+  let pPalmL=mix(pHandL,pMidL,0.55);
+  let forearmR=propSafeNorm(pHandR-pElbR,bodyFwd);
+  var colY=bodyUp;
+  var refZ=bodyFwd;
+  var pos=pPalmR;
+  var scale=bodyScale;
+  if(heldSlot==1u||heldSlot==4u){
+    // Hammer (1, H=0.42m) or Axe (4, H=0.82m): head at +Y, blade/face along +Z, swung cleanly from right fist!
+    let upOrtho=bodyUp-forearmR*dot(bodyUp,forearmR);
+    let swingUp=propSafeNorm(upOrtho,bodyFwd);
+    colY=propSafeNorm(swingUp*0.86+forearmR*0.51,bodyUp);
+    refZ=forearmR;
+    let gripM=select(0.20,0.11,heldSlot==1u)*bodyScale;
+    pos=pPalmR-colY*gripM;
+  }else if(heldSlot==2u){
+    // Scythe (2, H=1.55m): curved steel blade at bottom (y=0), snath gripped by both hands sweeping across front!
+    let handSpan=pPalmR-pPalmL;
+    colY=propSafeNorm(bodyUp*0.88-bodyFwd*0.24-handSpan*0.35,bodyUp);
+    refZ=propSafeNorm(bodyFwd+bodyLeft*0.35,bodyFwd);
+    pos=pPalmR-colY*(0.92*bodyScale);
+  }else if(heldSlot==3u){
+    // Hoe (3, H=1.25m): iron hoe head at +Y, tilted forward and downward toward tilled soil!
+    colY=propSafeNorm(forearmR*0.70-bodyUp*0.71,bodyFwd);
+    refZ=bodyUp;
+    pos=pPalmR-colY*(0.48*bodyScale);
+  }else if(heldSlot==5u){
+    // Baker's wooden bread peel (5, H=1.45m): wide flat paddle at +Y, carried forward from waist/chest!
+    colY=propSafeNorm(forearmR*0.86+bodyUp*0.50,bodyFwd);
+    refZ=bodyUp;
+    pos=pPalmR-colY*(0.52*bodyScale);
+  }else if(heldSlot==6u){
+    // Shepherd's crook (6, H=1.75m): curved wooden crook at +Y, tall upright staff beside right hand!
+    colY=propSafeNorm(bodyUp*0.93+forearmR*0.18,bodyUp);
+    refZ=bodyFwd;
+    pos=pPalmR-colY*(1.08*bodyScale);
+  }else if(heldSlot==12u){
+    // Wooden bucket (12, H=0.42m): hangs straight down under right hand by its bail!
+    colY=bodyUp;
+    refZ=bodyFwd;
+    scale=0.86*bodyScale;
+    pos=pPalmR-bodyUp*(0.35*bodyScale);
+  }else if(heldSlot==11u&&propAttach!=1u){
+    // Wicker basket (11, H=0.46m) carried one-handed by right handle or cradled at side.
+    colY=bodyUp;
+    refZ=bodyFwd;
+    scale=0.82*bodyScale;
+    pos=pPalmR-bodyUp*(0.32*bodyScale);
+  }else{
+    // Two-hand cradled cargo parcel (7=crate, 8=grain-sacks, 9=cloth-bale, 10=oak-barrel, 11=wicker-basket).
+    colY=bodyUp;
+    refZ=bodyFwd;
+    var pScale=0.62;
+    var dropM=0.19;
+    if(heldSlot==8u){pScale=0.62;dropM=0.20;}
+    else if(heldSlot==9u){pScale=0.58;dropM=0.17;}
+    else if(heldSlot==10u){pScale=0.56;dropM=0.22;}
+    else if(heldSlot==11u){pScale=0.84;dropM=0.16;}
+    scale=pScale*bodyScale;
+    pos=0.5*(pPalmL+pPalmR)+bodyFwd*(0.10*bodyScale)-bodyUp*(dropM*bodyScale);
+  }
+  let colX=propSafeNorm(cross(colY,refZ),bodyLeft);
+  let colZ=propSafeNorm(cross(colX,colY),bodyFwd);
+  rec.place=vec4f(pos,scale);
+  rec.turn=propBasisQuat(colX,colY,colZ);
+  rec.tag=vec4u((propType&0xffffu)|(${CONTINUUM_KIND.RIGID}u<<CONTINUUM_KIND_SHIFT),0u,(at.who.x*2654435761u)^(slot+16384u),0u);
+  rec.spare=vec4u(at.who.x,heldSlot,propAttach,0u);
+  records[slot]=rec;
 }
 `;
 }
@@ -794,10 +944,14 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
             let rankH=select(relH%4u,relH-16u+1u,isThumbH);
             if(rankH>0u){
               let relaxBase=0.14+0.055*f32(max(digitH,2u)-2u)+0.015*sin(bioB0.z+f32(digitH)*0.55+sgnH);
-              let poseId=u32(clamp(floor(select(crewStandGest[1].y,crewStandGest[1].x,isLHand)+0.5),0.0,9.0));
+              let holdGrasp=u32(floor(max(0.0,crewStandActors[slot].trousers.w)));
+              let handHolds=(holdGrasp==2u)||(holdGrasp==1u&&!isLHand)||(holdGrasp==3u&&isLHand);
+              let gestPoseId=u32(clamp(floor(select(crewStandGest[1].y,crewStandGest[1].x,isLHand)+0.5),0.0,9.0));
+              let poseId=select(gestPoseId,4u,handHolds&&gIntH<0.5);
+              let effInt=select(gIntH,max(gIntH,0.88),handHolds);
               let hp=humanHandPoseAngles(poseId,digitH,relaxBase);
-              let curlTarget=mix(select(relaxBase,0.16,isThumbH),hp.x,gIntH);
-              let spreadTarget=mix(select(0.0,0.08,isThumbH),hp.y,gIntH);
+              let curlTarget=mix(select(relaxBase,0.16,isThumbH),hp.x,effInt);
+              let spreadTarget=mix(select(0.0,0.08,isThumbH),hp.y,effInt);
               let slot1=j-(rankH-1u);
               let p1=crewStandRig[${CREW_RIG_REST_OFFSET}u+slot1].xyz;
               let p2=crewStandRig[${CREW_RIG_REST_OFFSET}u+slot1+1u].xyz;

@@ -612,10 +612,103 @@ let cachedWagonMesh = null;
 let cachedCoachMesh = null;
 let cachedOxCartMesh = null;
 let cachedVehicleMeshes = null;
+let cachedWoodenPlowMesh = null;
 
 export function getWagonMesh() { return cachedWagonMesh ??= buildWagonMesh(); }
 export function getCoachMesh() { return cachedCoachMesh ??= buildCoachMesh(); }
 export function getOxCartMesh() { return cachedOxCartMesh ??= buildOxCartMesh(); }
 export function getVehicleMeshes() {
   return cachedVehicleMeshes ??= Object.freeze([getWagonMesh(), getCoachMesh(), getOxCartMesh()]);
+}
+
+// Sculpted PBR 1550s Iberian wooden ox-plow (`assets/wildlife/wooden-plow.glb`, Nano Banana 3 -> sculpted PBR 3D),
+// scaled to real metric length (2.35 m along +Z forward toward ox-yoke), resting on y = 0, partitioned into 6
+// rigid shards so cannonfire splinters the oak beam, yoke, handles, and iron share cleanly.
+export function getWoodenPlowMesh() {
+  if (cachedWoodenPlowMesh) return cachedWoodenPlowMesh;
+  if (typeof process === "undefined" || !process.versions?.node || typeof process.getBuiltinModule !== "function") {
+    throw new Error("The wooden plow mesh is a bake source, read under node");
+  }
+  const fsSync = process.getBuiltinModule("node:fs");
+  const pathMod = process.getBuiltinModule("node:path");
+  const urlMod = process.getBuiltinModule("node:url");
+  const dir = pathMod.dirname(urlMod.fileURLToPath(import.meta.url));
+  const raw = fsSync.readFileSync(pathMod.resolve(dir, "../../assets/wildlife/wooden-plow.glb"));
+  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (dv.getUint32(0, true) !== 0x46546c67) throw new Error("Invalid wooden-plow.glb header");
+  const jsonLen = dv.getUint32(12, true);
+  const gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(raw.buffer, raw.byteOffset + 20, jsonLen)));
+  const binOff = 20 + jsonLen + 8;
+  const readAcc = (accIdx) => {
+    const acc = gltf.accessors[accIdx];
+    const bv = gltf.bufferViews[acc.bufferView];
+    const compCount = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
+    const off = raw.byteOffset + binOff + (bv.byteOffset || 0) + (acc.byteOffset || 0);
+    const len = acc.count * compCount;
+    if (acc.componentType === 5126) return new Float32Array(raw.buffer, off, len);
+    if (acc.componentType === 5125) return new Uint32Array(raw.buffer, off, len);
+    if (acc.componentType === 5123) return new Uint16Array(raw.buffer, off, len);
+    throw new Error(`Unsupported accessor componentType ${acc.componentType}`);
+  };
+  const prim = gltf.meshes[0].primitives[0];
+  const posRaw = readAcc(prim.attributes.POSITION);
+  const nrmRaw = prim.attributes.NORMAL != null ? readAcc(prim.attributes.NORMAL) : null;
+  const uvRaw = prim.attributes.TEXCOORD_0 != null ? readAcc(prim.attributes.TEXCOORD_0) : null;
+  const idxRaw = readAcc(prim.indices);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < posRaw.length; i += 3) {
+    if (posRaw[i] < minX) minX = posRaw[i]; if (posRaw[i] > maxX) maxX = posRaw[i];
+    if (posRaw[i + 1] < minY) minY = posRaw[i + 1]; if (posRaw[i + 1] > maxY) maxY = posRaw[i + 1];
+    if (posRaw[i + 2] < minZ) minZ = posRaw[i + 2]; if (posRaw[i + 2] > maxZ) maxZ = posRaw[i + 2];
+  }
+  const spanZ = Math.max(1e-4, maxZ - minZ);
+  const scale = 2.35 / spanZ;
+  const cx = 0.5 * (minX + maxX), cz = 0.5 * (minZ + maxZ);
+  // Partition triangles into 6 rigid shards by spatial zone (duplicating seam vertices cleanly so shards break apart without stretching).
+  const outV = [], outUV = [], outI = [];
+  const shardMaps = Array.from({ length: 6 }, () => new Map());
+  // Encoded weathered-oak RGB555 fallback color for far/splat rendering (`16 + RGB555` linear).
+  const oakFallback = 16 + ((13 << 10) | (10 << 5) | 7);
+  const ironFallback = 16 + ((7 << 10) | (7 << 5) | 7);
+  for (let t = 0; t < idxRaw.length; t += 3) {
+    const i0 = idxRaw[t], i1 = idxRaw[t + 1], i2 = idxRaw[t + 2];
+    const mz = (((posRaw[i0 * 3 + 2] + posRaw[i1 * 3 + 2] + posRaw[i2 * 3 + 2]) / 3) - cz) * scale;
+    const mx = (((posRaw[i0 * 3] + posRaw[i1 * 3] + posRaw[i2 * 3]) / 3) - cx) * scale;
+    const my = (((posRaw[i0 * 3 + 1] + posRaw[i1 * 3 + 1] + posRaw[i2 * 3 + 1]) / 3) - minY) * scale;
+    const zBand = mz > 0.35 ? 0 : mz > -0.35 ? 1 : 2;
+    const shard = zBand * 2 + (mx >= 0 ? 1 : 0);
+    const map = shardMaps[shard];
+    const isIronShare = my < 0.24 && mz > -0.55 && mz < 0.35;
+    for (const vi of [i0, i1, i2]) {
+      let dst = map.get(vi);
+      if (dst === undefined) {
+        dst = outV.length / 8;
+        map.set(vi, dst);
+        const px = (posRaw[vi * 3] - cx) * scale;
+        const py = (posRaw[vi * 3 + 1] - minY) * scale;
+        const pz = (posRaw[vi * 3 + 2] - cz) * scale;
+        const nx = nrmRaw ? nrmRaw[vi * 3] : 0;
+        const ny = nrmRaw ? nrmRaw[vi * 3 + 1] : 1;
+        const nz = nrmRaw ? nrmRaw[vi * 3 + 2] : 0;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        outV.push(px, py, pz, nx / nl, ny / nl, nz / nl, 10 + shard, isIronShare ? ironFallback : oakFallback);
+        outUV.push(uvRaw ? uvRaw[vi * 2] : 0.5, uvRaw ? uvRaw[vi * 2 + 1] : 0.5);
+      }
+      outI.push(dst);
+    }
+  }
+  const height = (maxY - minY) * scale;
+  cachedWoodenPlowMesh = Object.freeze({
+    name: 'wooden_plow',
+    neckPivot: Object.freeze([0.35, 0.55, 1.05]),
+    legY: 0.35,
+    frontZ: 0.95,
+    backZ: -0.95,
+    height,
+    vertices: new Float32Array(outV),
+    uvs: new Float32Array(outUV),
+    indices: new Uint32Array(outI),
+    indexCount: outI.length,
+  });
+  return cachedWoodenPlowMesh;
 }

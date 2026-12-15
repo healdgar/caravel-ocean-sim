@@ -1672,7 +1672,14 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
         surfaceWet=0.72*(1.0-frameMask*0.88)*(1.0-jambHit*0.90);
         mirrorSpread=smoothstep(.04,.4,length(dx)+length(dy))*.03;
         ambientVisibility=(0.46+0.34*winShade)*winAO*mix(topLintelAO,1.0,woodFrame*0.5);
-        let dmgIntact=1.0-clamp(structDmg*2.2,0.0,1.0);
+        let isWinVacant=in.leafUV.x<-0.5;
+        let dmgIntact=select(1.0-clamp(structDmg*2.2,0.0,1.0),0.0,isWinVacant);
+        if(isWinVacant){
+          let plank=0.88+0.12*sin(winUV.y*48.0+winUV.x*6.0)*microLodFade;
+          albedo=mix(vec3f(0.11,0.088,0.062)*plank*(0.75+0.25*winShade),woodCol,frameMask*0.8);
+          roughness=0.86;
+          surfaceWet=0.0;
+        }
         if(F.sunDir.y<0.10&&dmgIntact>0.01){
           let winId=floor(world.x*0.35+world.z*0.35)*31.7+floor(world.y*0.32)*73.1;
           let winSeed=fract(sin(winId)*43758.5453);
@@ -1741,7 +1748,14 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
     }else{
       // Kind 19: a city house's wall. Limewash over rubble, tinted house by house, with its
       // windows and door counted out along the wall: in.leafUV is bays across and storeys up.
-      let tint=floor(in.kind.y);
+      // Upper multiples of 16 in floor(in.kind.y) pack real C&C maintenance state:
+      //   bit 0 = vacant (boarded shutters, dark windows, dusty grime), bit 1 = weathered/neglected, bit 2 = freshly repaired.
+      let rawTint=floor(in.kind.y);
+      let maintBits=u32(max(0.0,floor(rawTint/16.0)));
+      let tint=rawTint-f32(maintBits)*16.0;
+      let isVacant=(maintBits&1u)!=0u;
+      let isWorn=(maintBits&2u)!=0u;
+      let isRepaired=(maintBits&4u)!=0u;
       let tone=0.72+0.28*fract(in.kind.y);
       var wash=vec3f(0.98,0.98,0.96);
       // Past the washes, the paints of a street's cloth and boards (js/old-world-buildings.js CITY_PAINT); past
@@ -1765,9 +1779,15 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       let neutralPlaster=mix(vec3f(stBaseLuma),pbr.albedo,select(0.58,0.75,tint>4.5));
       let stucco=neutralPlaster*wash*mix(vec3f(0.76,0.74,0.70),vec3f(0.99,0.98,0.96),damp);
       albedo=stucco*tone*(0.97+detailA*0.05+detailB*0.03);
+      if(isVacant||isWorn){
+        let grime=clamp(0.42+0.58*detailA,0.0,1.0);
+        albedo=mix(albedo,albedo*vec3f(0.74,0.73,0.66)+vec3f(0.010,0.015,0.006),select(0.32,0.48,isVacant)*grime);
+      }else if(isRepaired){
+        albedo=min(albedo*vec3f(1.06,1.05,1.03),vec3f(0.96));
+      }
       archNormalOffset=pbr.normalOffset*0.42;
       relief=detailA*0.005*archLodFade;
-      roughness=clamp(pbr.roughness+detailB*0.03,0.70,0.92);
+      roughness=clamp(pbr.roughness+detailB*0.03+select(0.0,0.08,isVacant||isWorn),0.70,0.96);
       if(leaf){
         albedo=wash*tone*(0.95+detailA*0.04);
         archNormalOffset=pbr.normalOffset*0.12;
@@ -1792,8 +1812,8 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
         let opening=across*upright;
         let cell=floor(in.leafUV.x)*17.0+storey*29.0+floor(world.x*0.11)*7.0+floor(world.z*0.11)*13.0;
         let pick=fract(sin(cell*12.9898)*43758.5453);
-        // A shutter closed over some, the room's dark behind the rest; a door is planks.
-        let shut=select(step(0.62,pick),1.0,door);
+        // A shutter closed over some, the room's dark behind the rest; vacant houses shutter every window; a door is planks.
+        let shut=select(select(step(0.62,pick),1.0,isVacant),1.0,door);
         let louver=0.88+0.12*sin(up*75.0)*microLodFade;
         let leaf=select(vec3f(0.115,0.150,0.105)*louver,vec3f(0.150,0.098,0.060),door||pick>0.84)*(0.8+0.3*fract(pick*7.0));
         let topDrop=mix(0.55,1.0,smoothstep(high,high-0.14,up));
@@ -1810,7 +1830,7 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
         surfaceWet=max(surfaceWet,opening*seen*(1.0-shut)*0.48);
         relief=relief+sillBar*seen*0.008-opening*seen*0.012;
         ambientVisibility*=1.0-opening*seen*0.36;
-        if(F.sunDir.y<0.10&&shut<0.5){
+        if(F.sunDir.y<0.10&&shut<0.5&&!isVacant){
           let roomSeed=fract(sin(cell*78.233+11.7)*43758.5453);
           let candleSched=landNightWindowFactor(F.sunDir.xyz,roomSeed);
           if(candleSched>0.001){
@@ -1824,7 +1844,8 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
     // cityTypeVS), and so weathers as a building does: splashed and damp at its foot, its limewash laid on in
     // patches and run with rain, its timber and stone never of one tone from end to end. A flat face stops
     // reading as the side of a block.
-    if(in.leafUV.y<-0.5&&(in.kind.x<12.5||in.kind.x>=18.5)&&!(in.kind.x>=18.5&&floor(in.kind.y)>4.5)){
+    let baseTintY=floor(in.kind.y)-floor(max(0.0,floor(in.kind.y))/16.0)*16.0;
+    if(in.leafUV.y<-0.5&&(in.kind.x<12.5||in.kind.x>=18.5)&&!(in.kind.x>=18.5&&baseTintY>4.5)){
       let above=-in.leafUV.y-1.0;
       let upright=1.0-smoothstep(0.35,0.8,abs(n.y));
       let runDown=vec3f(1.0,0.11,1.0);

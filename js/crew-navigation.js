@@ -62,7 +62,7 @@ export function crewNavigationObstacles(boat){
           const Z=a+(b-a)*k/3,Y=high+.008+victorySheer(Z),X=side*victoryHullHalfWidth(Z,Y)+side*.004;points.push([X,Y,Z],[X+side*.17,Y+.085,Z]);
         }
         box('gun.'+gun.id+'.port','gun',[0,1,2].map(i=>Math.min(...points.map(p=>p[i]))),[0,1,2].map(i=>Math.max(...points.map(p=>p[i]))),extra);
-        for(const Z of[z-.068,z+.068])tube('gun.'+gun.id+'.lashing.'+Z,'gun',[centreX+side*.12,y+.105+.075,Z],[centreX+side*.08,y+.105+.22,Z],.004,extra);
+        for(const Z of[z-.068,z+.068]){const yTop=y+.105+.22,xHull=side*victoryHullHalfWidth(Z,yTop);tube('gun.'+gun.id+'.lashing.'+Z,'gun',[centreX+side*.12,y+.105+.075,Z],[xHull,yTop,Z],.004,extra);}
       }
     }else{
       const additional=Object.hasOwn(ADDITIONAL_DESIGNS,id),x=additional?gun.centre[0]:gun.muzzleDesign[0]-side*.49;
@@ -111,6 +111,7 @@ export function crewNavigationObstacles(boat){
       box('binnacle','binnacle',[-.20,binY,binZ-.14],[.20,binY+.62,binZ+.14],{reservation:'fixed',meshGroup:'deck.fittings'});
     }else{
       const hatchExtra={reservation:'fixed',meshGroup:'hatch.frame'};
+      box('hatch.coaming.well','hatch',[-.48,Math.min(modelDeck(boat,-2.65),modelDeck(boat,-3.65))-.145,-3.65],[.48,Math.max(modelDeck(boat,-2.65),modelDeck(boat,-3.65))+.075,-2.65],hatchExtra);
       for(const x of[-.48,.48])beam('hatch.side.'+x,'hatch',[x,modelDeck(boat,-3)+.03,-2.65],[x,modelDeck(boat,-3.6)+.03,-3.65],.075,.09,hatchExtra);
       for(const z of[-2.65,-3.65])beam('hatch.end.'+z,'hatch',[-.48,modelDeck(boat,z)+.03,z],[.48,modelDeck(boat,z)+.03,z],.075,.09,hatchExtra);
       for(let x=-.4;x<.45;x+=.10)beam('hatch.grating.long.'+x,'hatch',[x,modelDeck(boat,-2.68),-2.68],[x,modelDeck(boat,-3.62),-3.62],.027,.035,hatchExtra);

@@ -19,10 +19,14 @@ export const TOWN_CLIP_FALL_FWD = 4;
 export const TOWN_CLIP_FALL_BACK = 5;
 export const CLIP_RIDE = 6;
 export const TOWN_CLIP_RIDE = 6;
-export const TOWN_CLIP_COUNT = 7;
+export const TOWN_CLIP_CARRY = 7;
+export const TOWN_CLIP_WORK = 8;
+export const TOWN_CLIP_SWING = 9;
+export const TOWN_CLIP_PLOW = 10;
+export const TOWN_CLIP_STAFF = 11;
+export const TOWN_CLIP_COUNT = 12;
 export const TOWN_RIDE_FRAMES = 20;
-export const TOWN_CLIP_CARRY = 6;
-export const TOWN_CLIP_WORK = 7;
+export const TOWN_WORK_FRAMES = 24;
 
 // How much wider than a walk a run swings each limb, and how it carries itself.
 const RUN_SWING = Object.freeze({ thigh: 1.40, calf: 1.35, upperarm: 1.42, lowerarm: 1.12 });
@@ -244,6 +248,63 @@ export function bakeWorkStationClip(a, frames, duration, keep) {
   }
 }
 
+// Standing rhythmic tool-swing cycle: blacksmith hammering, mason/carpenter framing, woodcutter chopping, farmer hoeing/reaping.
+export function bakeSwingWorkClip(a, frames, duration, keep) {
+  const spine1 = a.nodeIndex('spine_01'), spine2 = a.nodeIndex('spine_02'), neck = a.nodeIndex('neck_01');
+  for (let frame = 0; frame < frames; frame++) {
+    const u = frame / frames;
+    const phase = u * Math.PI * 2;
+    // Asymmetric strike curve: crisp upward wind-up, fast downward strike, brief impact recoil.
+    const strike = Math.sin(phase) - 0.28 * Math.sin(phase * 2);
+    a.sample('Idle', u * duration);
+    const lean = 0.14 - 0.12 * strike;
+    if (spine1 >= 0) turnBone(a, spine1, [0, 1, 0], [0, Math.cos(lean), Math.sin(lean)]);
+    if (spine2 >= 0) turnBone(a, spine2, [0, 0, 1], [0.06 * strike, 0, 1]);
+    if (neck >= 0) turnBone(a, neck, [0, 1, 0], [0, Math.cos(0.10), Math.sin(0.10)]);
+    const chest = nodeAt(a, a.nodeIndex('spine_02'));
+    // Right hand swings tool from shoulder height down to waist/bench strike zone.
+    const rTarget = [chest[0] - 0.15 + 0.04 * strike, chest[1] + 0.06 + 0.30 * strike, chest[2] + 0.26 + 0.10 * Math.cos(phase)];
+    solveCrewLimb(a, ['upperarm_r', 'lowerarm_r', 'hand_r'], rTarget, [-0.72, 0.15 + 0.25 * strike, -0.30]);
+    // Left hand braces workpiece or counterbalances near waist/chest height.
+    const lTarget = [chest[0] + 0.16, chest[1] - 0.04 - 0.04 * strike, chest[2] + 0.24];
+    solveCrewLimb(a, ['upperarm_l', 'lowerarm_l', 'hand_l'], lTarget, [0.68, -0.25, -0.40]);
+    keep(frame);
+  }
+}
+
+// Walking plowman cycle: striding forward leaning slightly into twin wooden plow stilt handles gripped in both hands.
+export function bakePlowWalkClip(a, frames, duration, keep) {
+  const spine1 = a.nodeIndex('spine_01'), neck = a.nodeIndex('neck_01');
+  for (let frame = 0; frame < frames; frame++) {
+    const u = frame / frames;
+    const phase = u * Math.PI * 2;
+    a.sample('Walk', u * duration);
+    const lean = 0.20 + 0.03 * Math.sin(phase * 2);
+    if (spine1 >= 0) turnBone(a, spine1, [0, 1, 0], [0, Math.cos(lean), Math.sin(lean)]);
+    if (neck >= 0) turnBone(a, neck, [0, 1, 0], [0, Math.cos(-0.10), Math.sin(-0.10)]);
+    const chest = nodeAt(a, a.nodeIndex('spine_02'));
+    LEFT_THEN_RIGHT.forEach(([side, sign]) => {
+      const bump = 0.02 * Math.sin(phase * 2 + sign);
+      const target = [chest[0] + sign * 0.21, chest[1] - 0.14 + bump, chest[2] + 0.38];
+      solveCrewLimb(a, ['upperarm_' + side, 'lowerarm_' + side, 'hand_' + side], target, [sign * 0.65, -0.25, -0.35]);
+    });
+    keep(frame);
+  }
+}
+
+// Walking/standing staff-carrier cycle: shepherd's crook, baker's peel, or long tool held upright in right hand.
+export function bakeStaffWalkClip(a, frames, duration, keep) {
+  for (let frame = 0; frame < frames; frame++) {
+    const u = frame / frames;
+    const phase = u * Math.PI * 2;
+    a.sample('Walk', u * duration);
+    const chest = nodeAt(a, a.nodeIndex('spine_02'));
+    const rTarget = [chest[0] - 0.22, chest[1] - 0.04 + 0.03 * Math.sin(phase), chest[2] + 0.25 + 0.04 * Math.cos(phase)];
+    solveCrewLimb(a, ['upperarm_r', 'lowerarm_r', 'hand_r'], rTarget, [-0.70, -0.30, -0.35]);
+    keep(frame);
+  }
+}
+
 function bakeFall(a, sign, keep) {
   const body = { position: [0, 0, 0], yaw: 0, climbPitch: 0, scale: [1, 1, 1], crewIndex: sign > 0 ? 0 : 1, fallDir: sign, casualtyState: 'fallen', navigationY: 0, knockbackVx: 0, knockbackVz: sign * FALL_THROW_M_S };
   initArticulatedRagdoll(body, null);
@@ -256,13 +317,14 @@ function bakeFall(a, sign, keep) {
 }
 
 // Palettes for every frame, and where each clip starts and how long it is: idle, walk, run, cower, fall on the face,
-// fall on the back, plus (when `includeRide` is requested by `townsfolk.js`) `CLIP_RIDE` (`6`) seated à gineta.
-export function bakeTownClips(a, { includeRide = false } = {}) {
+// fall on the back, plus optional `CLIP_RIDE` (6) and the 5 living-world work clips (`CARRY` 7, `WORK` 8, `SWING` 9, `PLOW` 10, `STAFF` 11).
+export function bakeTownClips(a, { includeRide = false, includeWork = false } = {}) {
   const framesOf = (name) => Math.max(1, Math.round(a.clips.get(name).duration * CREW_CLIP_RATE));
   const idle = framesOf('Idle'), walk = framesOf('Walk');
-  const lengths = includeRide
-    ? [idle, walk, walk, TOWN_COWER_FRAMES, TOWN_FALL_FRAMES, TOWN_FALL_FRAMES, TOWN_RIDE_FRAMES]
-    : [idle, walk, walk, TOWN_COWER_FRAMES, TOWN_FALL_FRAMES, TOWN_FALL_FRAMES];
+  const workDur = a.clips.get('Idle').duration, walkDur = a.clips.get('Walk').duration;
+  const lengths = [idle, walk, walk, TOWN_COWER_FRAMES, TOWN_FALL_FRAMES, TOWN_FALL_FRAMES];
+  if (includeRide || includeWork) lengths.push(TOWN_RIDE_FRAMES);
+  if (includeWork) lengths.push(walk, TOWN_WORK_FRAMES, TOWN_WORK_FRAMES, walk, walk);
   const layout = new Uint32Array(lengths.length * 2);
   let total = 0;
   lengths.forEach((frames, i) => { layout[i * 2] = total; layout[i * 2 + 1] = frames; total += frames; });
@@ -277,7 +339,7 @@ export function bakeTownClips(a, { includeRide = false } = {}) {
       keep(frame);
     }
   }
-  bakeRun(a, walk, a.clips.get('Walk').duration, keeper(TOWN_CLIP_RUN));
+  bakeRun(a, walk, walkDur, keeper(TOWN_CLIP_RUN));
   const keepCower = keeper(TOWN_CLIP_COWER);
   for (let frame = 0; frame < TOWN_COWER_FRAMES; frame++) {
     const t = frame / (TOWN_COWER_FRAMES - 1);
@@ -286,10 +348,17 @@ export function bakeTownClips(a, { includeRide = false } = {}) {
   }
   bakeFall(a, 1, keeper(TOWN_CLIP_FALL_FWD));
   bakeFall(a, -1, keeper(TOWN_CLIP_FALL_BACK));
-  if (includeRide) {
+  if (includeRide || includeWork) {
     bakeRideClip(a, TOWN_RIDE_FRAMES, keeper(CLIP_RIDE));
   }
-  return { palettes, layout, rideFrames: TOWN_RIDE_FRAMES };
+  if (includeWork) {
+    bakeCarryStationClip(a, walk, walkDur, keeper(TOWN_CLIP_CARRY));
+    bakeWorkStationClip(a, TOWN_WORK_FRAMES, workDur, keeper(TOWN_CLIP_WORK));
+    bakeSwingWorkClip(a, TOWN_WORK_FRAMES, workDur, keeper(TOWN_CLIP_SWING));
+    bakePlowWalkClip(a, walk, walkDur, keeper(TOWN_CLIP_PLOW));
+    bakeStaffWalkClip(a, walk, walkDur, keeper(TOWN_CLIP_STAFF));
+  }
+  return { palettes, layout, rideFrames: TOWN_RIDE_FRAMES, workClips: includeWork };
 }
 
 // Optional helper returning the two station clips (TOWN_CLIP_CARRY, TOWN_CLIP_WORK) without altering bakeTownClips layout.

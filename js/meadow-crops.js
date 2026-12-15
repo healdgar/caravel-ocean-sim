@@ -10,6 +10,7 @@
 // does and not at the map's texels; b the way its strips run (0 to pi); a how thick the litter lies, read smoothly.
 import { OLD_WORLD_LAND } from './old-world.js';
 import { CROFT_PATH_HALF, CROFT_SUBPLOT, croftSubplotAt } from './croft-layout.js';
+import { CITY_BLOCK_FLOATS } from './old-world-city.js';
 import { createFrameYieldBudget } from './task-yield.js';
 
 // A species of a sward: its share of its mix, height and width (m), colour at the foot and tip (linear), how far it
@@ -297,9 +298,11 @@ const meadowInsideFigure = (fig, x, z) => {
   return inside;
 };
 // The ground map's furlongs: every texel inside a worked furlong its crop, how far inside it lies and the way its
-// strips run, from the furlong's own figure. Where the board's index has cleared a furlong's wooded corner, nothing is
-// sown there. Set out once a board and region; the litter is laid over a copy (layMeadowLitter).
-export function bakeMeadowGroundFields({ region, board, size, tropical = false }) {
+// strips run, from the furlong's own figure. Where the board's index has cleared a furlong's wooded corner, or where
+// any road, rural lane, street, paved square, bridge or building runs across the furlong, nothing is sown there and
+// the smooth edge distance tapers cleanly down to the road/lot boundary. Set out once a board and region; the litter
+// is laid over a copy (layMeadowLitter).
+export function bakeMeadowGroundFields({ region, board, port = null, city = null, size, tropical = false }) {
   const map = new Uint8Array(size * size * 4);
   if (!region || !board?.figures || !board?.uses) return map;
   const span = region.span, x0 = region.x - span * 0.5, z0 = region.z - span * 0.5, step = span / size, inv = size / span;
@@ -394,6 +397,147 @@ export function bakeMeadowGroundFields({ region, board, size, tropical = false }
       }
     }
   });
+
+  // Carve EVERY road, rural lane, street, bridge, paved plaza, and building footprint out of worked crop fields
+  // so crops never bury roads or paths anywhere across the region (desktop OR mobile).
+  const shoulderM = Math.max(2.6, 0.71 * step + 1.1);
+  const ox = board.origin?.x ?? region.x, oz = board.origin?.z ?? region.z;
+  const carveCropSegment = (ax, az, bx, bz, hw) => {
+    const clearR = Math.max(hw, step * 0.45);
+    const maxR = clearR + shoulderM;
+    const minX = Math.min(ax, bx) - maxR, maxX = Math.max(ax, bx) + maxR;
+    const minZ = Math.min(az, bz) - maxR, maxZ = Math.max(az, bz) + maxR;
+    if (maxX < x0 || minX > x0 + span || maxZ < z0 || minZ > z0 + span) return;
+    const i0 = Math.max(0, Math.floor((minX - x0) * inv)), i1 = Math.min(size - 1, Math.floor((maxX - x0) * inv));
+    const j0 = Math.max(0, Math.floor((minZ - z0) * inv)), j1 = Math.min(size - 1, Math.floor((maxZ - z0) * inv));
+    const dx = bx - ax, dz = bz - az, lenSq = dx * dx + dz * dz;
+    const invLenSq = lenSq > 1e-8 ? 1 / lenSq : 0;
+    for (let j = j0; j <= j1; j++) {
+      const wz = z0 + (j + 0.5) * step, row = j * size;
+      for (let i = i0; i <= i1; i++) {
+        const o = (row + i) * 4;
+        if (map[o] === 0 && map[o + 1] === 0) continue;
+        const wx = x0 + (i + 0.5) * step;
+        const t = invLenSq ? Math.max(0, Math.min(1, ((wx - ax) * dx + (wz - az) * dz) * invLenSq)) : 0;
+        const d = Math.hypot(wx - (ax + dx * t), wz - (az + dz * t));
+        if (d <= clearR) {
+          map[o] = 0; map[o + 1] = 0; map[o + 2] = 0;
+        } else if (d < maxR) {
+          const edgeByte = Math.min(255, Math.round((d - clearR) / MEADOW_GROUND_EDGE_STEP));
+          if (edgeByte < map[o + 1]) map[o + 1] = edgeByte;
+        }
+      }
+    }
+  };
+  const carveCropStarPoly = (poly, pad = 0.8) => {
+    const rad = poly?.rad;
+    if (!Array.isArray(rad) || rad.length < 3) {
+      if (Number.isFinite(poly?.mean) && poly.mean > 0) carveCropSegment(poly.x, poly.z, poly.x, poly.z, poly.mean + pad);
+      return;
+    }
+    const n = rad.length, maxR = (poly.R ?? Math.max(...rad)) + pad + shoulderM;
+    const i0 = Math.max(0, Math.floor((poly.x - maxR - x0) * inv)), i1 = Math.min(size - 1, Math.floor((poly.x + maxR - x0) * inv));
+    const j0 = Math.max(0, Math.floor((poly.z - maxR - z0) * inv)), j1 = Math.min(size - 1, Math.floor((poly.z + maxR - z0) * inv));
+    for (let j = j0; j <= j1; j++) {
+      const dz = z0 + (j + 0.5) * step - poly.z, row = j * size;
+      for (let i = i0; i <= i1; i++) {
+        const o = (row + i) * 4;
+        if (map[o] === 0 && map[o + 1] === 0) continue;
+        const dx = x0 + (i + 0.5) * step - poly.x, d = Math.hypot(dx, dz);
+        if (d > maxR) continue;
+        const a = (Math.atan2(dz, dx) / (2 * Math.PI)) * n, idx = Math.floor(a), f = a - idx;
+        const r = rad[((idx % n) + n) % n] * (1 - f) + rad[(((idx + 1) % n) + n) % n] * f;
+        const edge = d - (r + pad);
+        if (edge <= 0) {
+          map[o] = 0; map[o + 1] = 0; map[o + 2] = 0;
+        } else if (edge < shoulderM) {
+          const edgeByte = Math.min(255, Math.round(edge / MEADOW_GROUND_EDGE_STEP));
+          if (edgeByte < map[o + 1]) map[o + 1] = edgeByte;
+        }
+      }
+    }
+  };
+  const carveCropOBB = (cx, cz, cosY, sinY, hw, hd) => {
+    const ext = Math.hypot(hw + shoulderM, hd + shoulderM);
+    if (cx + ext < x0 || cx - ext > x0 + span || cz + ext < z0 || cz - ext > z0 + span) return;
+    const i0 = Math.max(0, Math.floor((cx - ext - x0) * inv)), i1 = Math.min(size - 1, Math.floor((cx + ext - x0) * inv));
+    const j0 = Math.max(0, Math.floor((cz - ext - z0) * inv)), j1 = Math.min(size - 1, Math.floor((cz + ext - z0) * inv));
+    for (let j = j0; j <= j1; j++) {
+      const dz = z0 + (j + 0.5) * step - cz, row = j * size;
+      for (let i = i0; i <= i1; i++) {
+        const o = (row + i) * 4;
+        if (map[o] === 0 && map[o + 1] === 0) continue;
+        const dx = x0 + (i + 0.5) * step - cx;
+        const lx = dx * cosY - dz * sinY, lz = dx * sinY + dz * cosY;
+        const qx = Math.max(0, Math.abs(lx) - hw), qz = Math.max(0, Math.abs(lz) - hd);
+        if (qx === 0 && qz === 0) {
+          map[o] = 0; map[o + 1] = 0; map[o + 2] = 0;
+        } else {
+          const d = Math.hypot(qx, qz);
+          if (d < shoulderM) {
+            const edgeByte = Math.min(255, Math.round(d / MEADOW_GROUND_EDGE_STEP));
+            if (edgeByte < map[o + 1]) map[o + 1] = edgeByte;
+          }
+        }
+      }
+    }
+  };
+
+  for (const road of board.roads ?? []) {
+    for (let k = 1; k < road.length; k++) carveCropSegment(road[k - 1][0], road[k - 1][1], road[k][0], road[k][1], 3.2);
+  }
+  const lanes = board.lanes ?? [];
+  for (let k = 0; k + 3 < lanes.length; k += 4) {
+    carveCropSegment(ox + lanes[k], oz + lanes[k + 1], ox + lanes[k + 2], oz + lanes[k + 3], 1.55);
+  }
+  for (const st of board.streets ?? []) {
+    const pts = st?.pts;
+    if (!pts || pts.length < 2) continue;
+    const hw = st.kind === 'road' ? Math.max(st.hw || 3.0, 3.0) : st.kind === 'quay' ? Math.max(st.hw || 3.4, 3.4) : Math.max(1.35, (st.hw || 2.0) + 0.45);
+    for (let k = 1; k < pts.length; k++) carveCropSegment(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1], hw);
+  }
+  for (const br of board.bridges ?? port?.country?.bridges ?? []) {
+    const hl = Math.max(4, (br.length || 10) * 0.5 + 2.0);
+    const hw = Math.max(br.halfWidth || 2.8, 2.8) + 0.6;
+    carveCropSegment(br.x - br.ux * hl, br.z - br.uz * hl, br.x + br.ux * hl, br.z + br.uz * hl, hw);
+  }
+  for (const sq of board.squares ?? []) {
+    if (sq.kind === 'park') continue;
+    carveCropStarPoly(sq, 0.8);
+  }
+  for (const lot of board.lots ?? []) {
+    carveCropOBB(lot.x, lot.z, lot.c ?? 1, lot.s ?? 0, (lot.w || 6) * 0.5 + 1.0, (lot.d || 6) * 0.5 + 1.0);
+  }
+  if (port?.streets) {
+    for (const list of [port.streets.ways, port.streets.cityWays]) {
+      for (const way of list ?? []) {
+        if (way?.poly) { carveCropStarPoly(way.poly, 0.7); continue; }
+        const pts = way?.points;
+        if (!pts || pts.length < 2) continue;
+        const fallbackHw = Math.max(1.2, (way.halfWidth ?? way.width * 0.5) || 2.0);
+        for (let k = 1; k < pts.length; k++) {
+          const hw = Math.max(
+            Number.isFinite(pts[k - 1][2]) && pts[k - 1][2] > 0 ? pts[k - 1][2] * 0.5 : fallbackHw,
+            Number.isFinite(pts[k][2]) && pts[k][2] > 0 ? pts[k][2] * 0.5 : fallbackHw,
+          ) + 0.45;
+          carveCropSegment(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1], hw);
+        }
+      }
+    }
+  }
+  const blocks = city?.blocks;
+  if (blocks?.length >= CITY_BLOCK_FLOATS) {
+    for (let o = 0; o + CITY_BLOCK_FLOATS <= blocks.length; o += CITY_BLOCK_FLOATS) {
+      const bx = blocks[o], bz = blocks[o + 2], yaw = blocks[o + 3], w = blocks[o + 4], d = blocks[o + 5];
+      if (w > 0 && d > 0) carveCropOBB(bx, bz, Math.cos(yaw), Math.sin(yaw), w * 0.5 + 1.0, d * 0.5 + 1.0);
+    }
+  }
+  for (const inst of port?.instances ?? []) {
+    if (!Number.isFinite(inst?.x) || !Number.isFinite(inst?.z)) continue;
+    const yaw = inst.yaw || 0;
+    carveCropOBB(inst.x, inst.z, Math.cos(yaw), Math.sin(yaw), (inst.width || 8) * 0.5 + 1.0, (inst.length || 8) * 0.5 + 1.0);
+  }
+
   return map;
 }
 

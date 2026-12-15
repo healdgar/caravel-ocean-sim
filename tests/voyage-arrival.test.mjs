@@ -113,7 +113,7 @@ test('createArrivalDebriefController sets --arrival-card-clear and calls onLayou
       passageLine: '4 days at sea · 153 leagues logged',
       purseText: 'Chest: 407 pesos',
       deliveredLines: ['✓ Crown Dispatch to Funchal: +262 pesos'],
-      cargoLine: 'Hold waiting at Market: 5 t Salt Fish',
+      cargoLine: null,
       hooks: [{ kind: 'marque', text: 'Portugal Standing +8 — just +2 more for a Letter of Marque!' }],
       primaryLabel: 'Sell Hold & Harbour Master',
       walkLabel: 'Walk Funchal',
@@ -121,6 +121,8 @@ test('createArrivalDebriefController sets --arrival-card-clear and calls onLayou
     assert.equal(classes.has('arrival-card-open'), true);
     assert.equal(props.get('--arrival-card-clear'), '298px');
     assert.ok(layoutCalls >= 1);
+    const renderedCard = parent.children.at(-1);
+    assert.equal(renderedCard.children.includes(null), false, 'empty cargoLine must not append literal null text node');
 
     ctrl.dismiss();
     assert.equal(classes.has('arrival-card-open'), false);

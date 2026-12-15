@@ -200,7 +200,7 @@ export function createArrivalDebriefController(parent, {
         ...debrief.hooks.map((h) => vaEl('li', { class: `arrival-hook is-${h.kind}`, text: h.text })))
       : null;
 
-    card.append(
+    card.append(...[
       vaEl('div', { class: 'opening-log-head' },
         vaEl('span', { class: 'opening-log-kicker', text: debrief.kicker }),
         vaEl('button', { type: 'button', class: 'opening-log-close', 'aria-label': 'Dismiss arrival debrief', text: '✕', onclick: dismiss })),
@@ -225,7 +225,7 @@ export function createArrivalDebriefController(parent, {
           text: debrief.walkLabel,
           onclick: () => { dismiss(); onWalkTown?.(); },
         })),
-    );
+    ].filter(Boolean));
 
     parent.append(card);
     visible = true;

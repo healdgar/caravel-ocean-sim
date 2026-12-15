@@ -40,6 +40,42 @@ export const ROUTE_STEP_M = 1.25;
 export const WALKER_WORDS = 12;
 // Bit 6 of Walker.flags: stationary/tending marketplace stall vendor standing behind their stall counter facing customers.
 export const WALKER_VENDOR_FLAG = 64;
+// Living-world work animation & held-tool bit layout packed into free upper bits 16..28 of Walker.flags (zero struct widening,
+// preserving bits 8..15 cleanly for exact board age):
+//   bits 16..19: workClipId (0=none, 1=CARRY, 2=WORK, 3=SWING, 4=PLOW, 5=STAFF)
+//   bits 20..25: heldPropSlot (0=none, 1..12 catalog index into HELD_PROP_CATALOG)
+//   bits 26..27: propAttach (0=hand_r, 1=two_hand_cradle, 2=hand_l, 3=upright_staff)
+//   bit  28    : workWhileWalking (1 for stevedores/porters/shepherds/plowmen)
+export const WALKER_WORK_CLIP_SHIFT = 16;
+export const WALKER_PROP_SLOT_SHIFT = 20;
+export const WALKER_PROP_ATTACH_SHIFT = 26;
+export const WALKER_WORK_WALKING_BIT = 1 << 28;
+export const WALKER_WORK_CLIP = Object.freeze({ NONE: 0, CARRY: 1, WORK: 2, SWING: 3, PLOW: 4, STAFF: 5 });
+export const WALKER_PROP_ATTACH = Object.freeze({ HAND_R: 0, CRADLE: 1, HAND_L: 2, STAFF: 3 });
+// 1-based held-prop catalog shared by board-folk, townsfolk GPU, and crewContinuumPropStand.
+export const HELD_PROP_CATALOG = Object.freeze([
+  null,
+  'tool-hammer',        // 1
+  'tool-scythe',        // 2
+  'tool-hoe',           // 3
+  'tool-axe',           // 4
+  'tool-bread-peel',    // 5
+  'tool-shepherd-crook',// 6
+  'cargo-crate',        // 7
+  'grain-sacks',        // 8
+  'cloth-bale',         // 9
+  'oak-barrel',         // 10
+  'wicker-basket',      // 11
+  'wooden-bucket',      // 12
+]);
+export function packWalkerWorkFlags(workClip = 0, heldPropSlot = 0, attach = 0, workWhileWalking = false) {
+  return (
+    ((workClip & 15) << WALKER_WORK_CLIP_SHIFT)
+    | ((heldPropSlot & 63) << WALKER_PROP_SLOT_SHIFT)
+    | ((attach & 3) << WALKER_PROP_ATTACH_SHIFT)
+    | (workWhileWalking ? WALKER_WORK_WALKING_BIT : 0)
+  ) >>> 0;
+}
 // Pack / unpack (halfWidth, crossSlope, onDeck) into a route sample's 4th float (backwards-compatible with raw halfWidth < 16).
 // Bit layout above 16 (fits well inside exact 24-bit IEEE-754 f32 mantissa):
 //   bits 0..8   (9b): halfWidth * 100 (0..5.11 m)

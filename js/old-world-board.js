@@ -591,8 +591,11 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   // How many of the types stood just after a building are fixed to it (its pentice, sign, ale-stake): they are
   // no targets of their own, and go when it is shot down.
   const attached = new Map();
-  const solids = makeHash(32), placed = makeHash(16), riverSegs = makeHash(32), wallCurtains = makeHash(32);
+  const solids = makeHash(32), placed = makeHash(16), riverSegs = makeHash(32), wallCurtains = makeHash(32), wallSolids = makeHash(32), fortSolids = makeHash(32);
   const builtWallSegments = [];
+  const addWallSolid = (f) => { if (!f) return; const r = Math.hypot(f.w, f.d) * 0.5; wallSolids.add(f, f.x - r, f.z - r, f.x + r, f.z + r); };
+  let fortSolidCount = 0;
+  const addFortSolid = (f) => { if (!f) return; const r = Math.hypot(f.w, f.d) * 0.5; fortSolids.add(f, f.x - r, f.z - r, f.x + r, f.z + r); fortSolidCount++; };
   let segs = makeHash(24);
   const keep = (f, r = Math.hypot(f.w, f.d) / 2) => solids.add(f, f.x - r, f.z - r, f.x + r, f.z + r);
   const hitsRiverCorridor = (fp, pad = 0) => riverSegs.some(
@@ -694,6 +697,26 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     return riverSegs.some(px, pz, 18, (g) => segDist(px, pz, g.ax, g.az, g.bx, g.bz) < g.channel - 0.25);
   };
 
+  const chimneys = [], burningSites = [], forgeLights = [], constructionYards = [], windmillClearings = [];
+  const nearWindmillClearing = (px, pz, pad = 0) => {
+    for (let i = 0; i < windmillClearings.length; i++) {
+      const wm = windmillClearings[i], lim = wm.r + pad;
+      const dx = px - wm.x, dz = pz - wm.z;
+      if (dx * dx + dz * dz < lim * lim) return true;
+    }
+    return false;
+  };
+  const emitChimneySmoke = (x, y, z, intensity, seed, minSpace = 36) => {
+    if (chimneys.length >= 24) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+    const minSpace2 = minSpace * minSpace;
+    for (let i = 0; i < chimneys.length; i++) {
+      const dx = chimneys[i].x - x, dz = chimneys[i].z - z;
+      if (dx * dx + dz * dz < minSpace2) return;
+    }
+    chimneys.push({ x, y, z, intensity, smokeOnly: true, seed });
+  };
+
   /* ---- stone walls first: every closed masonry curtain and gate stands before streets so ways clip cleanly at walls ---- */
   // The model says of each stretch how its line was chosen, not what it is built of: 0 a wall on open ground, 1 a
   // cliff that is itself the wall (nothing is built there), 2 a wall along a bank, 3 one on the crest of a slope.
@@ -701,12 +724,21 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   // going up: which stretches stand so far. A stone circuit of the Italian trace has its angled bastions `bastionEvery`
   // metres apart along each standing run, as the model draws its trace, none within CITY_BASTION.clear of a run's end
   // or beside a gate; a tower stands where a bastion does not.
-  const ring = (cx, cz, rad, kind, gateAngles, stoneHeight, towerEvery = 56, stone = true, built = null, bastionEvery = 0) => {
+  const ring = (cx, cz, rad, kind, gateAngles, stoneHeight, towerEvery = 56, stone = true, built = null, bastionEvery = 0, wallDmg = null) => {
     const n = rad.length, pts = [], first = gates.length;
     for (let k = 0; k < n; k++) {
       const a = k / n * 2 * Math.PI, x = cx + Math.cos(a) * rad[k], z = cz + Math.sin(a) * rad[k];
       const dryPt = inside(x, z, 20) && heightAt(x, z) > 1.4 && !hitsRiverCorridor(footprint(x, z, 8, 8, 0), 0);
-      pts.push({ x, z, stone, open: (kind && kind[k] === BOARD_WALL_CLIFF) || (built && !built[k]) || !dryPt || taken(footprint(x, z, 6, 6, 0), 2) });
+      const breached = Boolean(wallDmg && wallDmg.length > 0 && wallDmg[k % wallDmg.length] >= 0.65);
+      pts.push({ x, z, stone, breached, open: breached || (kind && kind[k] === BOARD_WALL_CLIFF) || (built && !built[k]) || !dryPt || taken(footprint(x, z, 6, 6, 0), 2) });
+      if (breached && dryPt) {
+        const rb = footprint(x, z, 5.5, 4.5, a + Math.PI * 0.5);
+        const rBase = seatBlock(rb);
+        if (rBase.range <= 9) {
+          pushBlock(rb, 0.7, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 11, 0.78, rBase);
+          pushTyped(CITY_TYPE.RUBBLE, x, rBase.floor, z, a + Math.PI * 0.5, 0.78);
+        }
+      }
     }
     for (const angle of gateAngles) {
       const at = ((angle / (2 * Math.PI) * n) % n + n) % n, k = Math.floor(at), f = at - k, a = pts[k], b = pts[(k + 1) % n];
@@ -734,7 +766,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         if (gates.some((q) => Math.hypot(q.x - a.x, q.z - a.z) < q.half + halfB + CITY_GATE.reach)) continue;
         const reach = footprint(a.x + ox0 * halfB, a.z + oz0 * halfB, 2 * halfB, 2 * halfB, Math.atan2(oz0, -ox0));
         if (!inside(reach.x, reach.z, 20) || heightAt(a.x + ox0 * 2 * halfB, a.z + oz0 * 2 * halfB) <= 1.4 || hitsRiverCorridor(reach, 0) || taken(reach, 1)) continue;
-        bastion(a.x, a.z, ox0, oz0, halfB, stoneHeight, 0.84 + rr() * 0.1);
+        addWallSolid(bastion(a.x, a.z, ox0, oz0, halfB, stoneHeight, 0.84 + rr() * 0.1));
         flanked.push({ x: a.x, z: a.z, half: halfB });
         along = 0;
       }
@@ -745,7 +777,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       if (a.open) { since = towerEvery; continue; }
       const height = a.stone ? stoneHeight : BOARD_PALISADE_M;
       const nearGate = gates.some((q) => Math.hypot(q.x - a.x, q.z - a.z) < q.half + 9) || flanked.some((q) => Math.hypot(q.x - a.x, q.z - a.z) < q.half + 6);
-      if (a.stone && !nearGate && (since >= towerEvery || prev.open || b.open)) { tower(a.x, a.z, 6.2, height + 3.5 + rr() * 1.5, 0.86 + rr() * 0.12); since = 0; }
+      if (a.stone && !nearGate && (since >= towerEvery || prev.open || b.open)) { addWallSolid(tower(a.x, a.z, 6.2, height + 3.5 + rr() * 1.5, 0.86 + rr() * 0.12)); since = 0; }
       if (b.open) continue;
       const mx = (a.x + b.x) * 0.5, mz = (a.z + b.z) * 0.5;
       if (hitsRiverCorridor(footprint(mx, mz, Math.hypot(b.x - a.x, b.z - a.z), 4, Math.atan2(b.x - a.x, b.z - a.z)), 0)) {
@@ -802,7 +834,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   for (const place of places) {
     const first = typedTypes.length, own = place === seat;
     if (place.wall && !place.earthen) {
-      ring(place.x, place.z, place.wall.rad, place.wall.kind, place.wall.gates, CITY_CURTAIN.height, 56, place.walls >= 2 || place.wall.bastions, place.wall.built ?? null, place.wall.bastions ? CITY_BASTION.every : 0);
+      ring(place.x, place.z, place.wall.rad, place.wall.kind, place.wall.gates, CITY_CURTAIN.height, 56, place.walls >= 2 || place.wall.bastions, place.wall.built ?? null, place.wall.bastions ? CITY_BASTION.every : 0, place.wallDmg ?? null);
       if (own) circuit('town', place.x, place.z, first);
     }
     const hill = place.castle?.hill, citadel = place.castle?.citadel;
@@ -812,6 +844,29 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     const citadelFirst = typedTypes.length;
     if (citadel?.rad?.length) ring(ox + citadel.x, oz + citadel.z, citadel.rad, null, [citadel.gate], 9.5, 48, true, null, circuitLength(citadel.rad) / 4);
     if (own && citadel?.rad?.length) circuit('citadel', ox + citadel.x, oz + citadel.z, citadelFirst);
+    const motte = place.castle?.motte, bailey = place.castle?.bailey;
+    if (motte && Number.isFinite(motte.x) && Number.isFinite(motte.z)) {
+      const mx = ox + motte.x, mz = oz + motte.z;
+      if (inside(mx, mz, 20) && heightAt(mx, mz) > 1.4 && !hitsRiverCorridor(footprint(mx, mz, 10, 10, 0), 0)) {
+        const motteFirst = typedTypes.length;
+        const summitR = Math.max(7, Math.min(26, motte.summit || motte.r * 0.55 || 11));
+        const motteRad = new Array(12).fill(summitR);
+        const stoneMotte = (place.walls ?? 0) >= 2;
+        ring(mx, mz, motteRad, null, [motte.gate ?? 0], Math.max(6.5, (motte.height || 5) + 1.5), 32, stoneMotte);
+        const keepFp = footprint(mx, mz, 10, 10, 0);
+        if (!taken(keepFp, 1)) occupy(tower(mx, mz, Math.min(11, Math.max(7.5, summitR * 0.65)), Math.max(14, (motte.height || 6) + 10), 0.92, CITY_TYPE.KEEP));
+        if (own) circuit('motte', mx, mz, motteFirst);
+      }
+    }
+    if (bailey && Number.isFinite(bailey.x) && Number.isFinite(bailey.z)) {
+      const bx = ox + bailey.x, bz = oz + bailey.z;
+      const bRad = bailey.rad?.length ? bailey.rad : (bailey.r > 6 ? new Array(16).fill(bailey.r) : null);
+      if (bRad && inside(bx, bz, 20) && heightAt(bx, bz) > 1.4) {
+        const baileyFirst = typedTypes.length;
+        ring(bx, bz, bRad, null, [motte?.gate ?? 0], 6.8, 38, (place.walls ?? 0) >= 2);
+        if (own) circuit('bailey', bx, bz, baileyFirst);
+      }
+    }
   }
 
   const nearWallGate = (px, pz, pad = 6.5) => {
@@ -823,12 +878,13 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   };
   const hitsClosedWall = (px, pz, pad = 1.6) => {
     if (nearWallGate(px, pz, 6.5)) return false;
-    return wallCurtains.some(px, pz, 24 + pad, (w) => segDist(px, pz, w.ax, w.az, w.bx, w.bz) < w.half + pad);
+    if (wallCurtains.some(px, pz, 24 + pad, (w) => segDist(px, pz, w.ax, w.az, w.bx, w.bz) < w.half + pad)) return true;
+    return wallSolids.some(px, pz, 22 + pad, (o) => rectDist(o, px, pz) < pad);
   };
   const segCrossesClosedWall = (ax, az, bx, bz) => {
     const mx = 0.5 * (ax + bx), mz = 0.5 * (az + bz);
     const reach = 0.5 * Math.hypot(bx - ax, bz - az) + 18;
-    return wallCurtains.some(mx, mz, reach, (w) => {
+    if (wallCurtains.some(mx, mz, reach, (w) => {
       const den = (bx - ax) * (w.bz - w.az) - (bz - az) * (w.bx - w.ax);
       if (Math.abs(den) < 1e-9) return false;
       const t = ((w.ax - ax) * (w.bz - w.az) - (w.az - az) * (w.bx - w.ax)) / den;
@@ -836,7 +892,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       if (t < 0 || t > 1 || u < 0 || u > 1) return false;
       const ix = ax + (bx - ax) * t, iz = az + (bz - az) * t;
       return !nearWallGate(ix, iz, 6.5);
-    });
+    })) return true;
+    return wallSolids.some(mx, mz, reach, (o) => segRectDist(o, ax, az, bx, bz) < 0.8 && !nearWallGate(mx, mz, 6.5));
   };
   const splitOutlierJumps = (pts) => {
     if (pts.length < 6) return [pts];
@@ -1066,15 +1123,19 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     const rawLine = [];
     for (let k = 0; k < road.points.length; k += 2) rawLine.push([ox + road.points[k], oz + road.points[k + 1]]);
     if (rawLine.length < 2) continue;
-    const clippedChunks = clipWayPolyline(rawLine, { hw: 2.6, clipWalls: true, minArcM: 4.0 });
+    const cond = Number.isFinite(road.cond) ? Math.max(0, Math.min(1, road.cond)) : 1;
+    const roadHw = +(2.6 * (0.55 + 0.45 * cond)).toFixed(2);
+    const clippedChunks = clipWayPolyline(rawLine, { hw: roadHw, clipWalls: true, minArcM: 4.0 });
     for (const chunk of clippedChunks) {
       const pieces = trimRoadThroughPlaces(chunk);
       for (const line of pieces) {
         if (polylineArc(line) < 4) continue;
+        line.hw = roadHw;
+        line.cond = cond;
         roads.push(line);
         for (let i = 1; i < line.length; i++) {
-          const [ax, az] = line[i - 1], [bx, bz] = line[i], hw = 2.6;
-          segs.add({ ax, az, bx, bz, hw, road: true }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
+          const [ax, az] = line[i - 1], [bx, bz] = line[i], hw = roadHw;
+          segs.add({ ax, az, bx, bz, hw, road: true, cond }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
         }
       }
     }
@@ -1236,9 +1297,14 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       const T = CITY_BUILDING_TYPES[id], f = footprint(px, pz, T.width, T.length, turn);
       const floor = pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, wall, tone);
       pushTyped(id, px, floor, pz, turn, tone);
-      keep(f); occupy(f);
+      keep(f); occupy(f); addFortSolid(f);
       if (T.guns) arm(T.guns, px, floor, pz, turn);
       return { T, f, floor };
+    };
+    const fortCurtain = (ax, az, bx, bz, outward, h, tTone) => {
+      curtain(ax, az, bx, bz, outward, h, tTone);
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len > 0.5) addFortSolid(footprint((ax + bx) * 0.5, (az + bz) * 0.5, CITY_CURTAIN.thick, len, Math.atan2(bx - ax, bz - az)));
     };
     const box = (hw, z0, z1) => { for (const [lx, lz] of [[-hw, z0], [hw, z0], [hw, z1], [-hw, z1]]) outline.push(at(lx, lz)); };
     const finish = () => {
@@ -1315,6 +1381,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
     if (form === 'tower') {
       const f = tower(x, z, Math.min(work.w, work.d), 4 * CITY_TOWER.stage, 0.9, CITY_TYPE.WATCHTOWER);
+      addFortSolid(f);
       for (const [lx, lz] of [[-f.w / 2, -f.d / 2], [f.w / 2, -f.d / 2], [f.w / 2, f.d / 2], [-f.w / 2, f.d / 2]]) outline.push(local(f, lx, lz));
       return finish();
     }
@@ -1357,8 +1424,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     // The back curtain from a to b in two lengths either side of the gate in its middle.
     const gateCurtain = (a, b) => {
       const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], g = CITY_GATE.span / 2;
-      curtain(a[0], a[1], m[0] - u[0] * g, m[1] - u[1] * g, out(a, b), height, 0.86);
-      curtain(m[0] + u[0] * g, m[1] + u[1] * g, b[0], b[1], out(a, b), height, 0.86);
+      fortCurtain(a[0], a[1], m[0] - u[0] * g, m[1] - u[1] * g, out(a, b), height, 0.86);
+      fortCurtain(m[0] + u[0] * g, m[1] + u[1] * g, b[0], b[1], out(a, b), height, 0.86);
       const gyaw = Math.atan2(-u[1], u[0]), floor = heightAt(m[0], m[1]), f = footprint(m[0], m[1], CITY_GATE.span, CITY_GATE.thick, gyaw);
       blocks.push(m[0], floor, m[1], gyaw, CITY_GATE.span, CITY_GATE.thick, CITY_GATE.passage + CITY_GATE.chamber, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, CITY_WALL.ASHLAR, 0.9, 0);
       keep(f);
@@ -1412,11 +1479,11 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       const want = (Math.min(work.w, work.d) - 4 * CITY_CURTAIN.bay) / 2, tid = cityVariant(gunTowers, want, want, CITY_ARTILLERY_TOWER.heights[0]), TT = CITY_BUILDING_TYPES[tid];
       const hx = work.w / 2 - TT.width / 2, hz = work.d / 2 - TT.width / 2;
       const corners = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([lx, lz]) => at(lx, lz));
-      corners.forEach(([px, pz], k) => { if (k < 2) stand(tid, px, pz); else tower(px, pz, CITY_TOWER.sides[1], height + 3.5, 0.88); outline.push([px, pz]); });
-      for (const [a, b] of [[corners[0], corners[1]], [corners[1], corners[2]], [corners[3], corners[0]]]) curtain(a[0], a[1], b[0], b[1], out(a, b), height, 0.84 + rr() * 0.1);
+      corners.forEach(([px, pz], k) => { if (k < 2) stand(tid, px, pz); else addFortSolid(tower(px, pz, CITY_TOWER.sides[1], height + 3.5, 0.88)); outline.push([px, pz]); });
+      for (const [a, b] of [[corners[0], corners[1]], [corners[1], corners[2]], [corners[3], corners[0]]]) fortCurtain(a[0], a[1], b[0], b[1], out(a, b), height, 0.84 + rr() * 0.1);
       gateCurtain(corners[2], corners[3]);
       const room = Math.min(2 * hx, 2 * hz) - TT.width - 4;
-      if (room >= CITY_KEEP.sides[0] - 0.7) occupy(tower(x, z, room, 18, 0.95, CITY_TYPE.KEEP));
+      if (room >= CITY_KEEP.sides[0] - 0.7) { const kf = tower(x, z, room, 18, 0.95, CITY_TYPE.KEEP); occupy(kf); addFortSolid(kf); }
       return finish();
     }
     // A bastioned work or a citadel: the largest bastions that leave its back curtain room for its gate, one at each
@@ -1437,7 +1504,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       const mid = (P.F - P.s) / 2, T = CITY_BUILDING_TYPES[bid], f = footprint(corner[0] + mid * (ax + bx), corner[1] + mid * (az + bz), P.F + P.s, P.F + P.s, turn);
       const floor = pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, CITY_WALL.ASHLAR, tone);
       pushTyped(bid, corner[0], floor, corner[1], turn, tone);
-      keep(f); occupy(f);
+      keep(f); occupy(f); addFortSolid(f);
       arm(T.guns, corner[0], floor, corner[1], turn);
       const salient = [corner[0] - P.s * (next[0] + prev[0]), corner[1] - P.s * (next[1] + prev[1])];
       outline.push([corner[0] + P.F * (prev[0] - next[0]), corner[1] + P.F * (prev[1] - next[1])], salient, [corner[0] + P.F * (next[0] - prev[0]), corner[1] + P.F * (next[1] - prev[1])]);
@@ -1445,20 +1512,131 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     });
     for (let i = 0; i < 4; i++) {
       const a0 = K[i], b0 = K[(i + 1) % 4], u = unit(a0, b0), a = [a0[0] + u[0] * P.F, a0[1] + u[1] * P.F], b = [b0[0] - u[0] * P.F, b0[1] - u[1] * P.F];
-      if (i === 2) gateCurtain(a, b); else curtain(a[0], a[1], b[0], b[1], out(a0, b0), height, 0.84 + rr() * 0.1);
+      if (i === 2) gateCurtain(a, b); else fortCurtain(a[0], a[1], b[0], b[1], out(a0, b0), height, 0.84 + rr() * 0.1);
     }
     {
       const id = cityVariant(CITY_TYPE.HALL, CITY_HALL.widths[0], 2 * hz - 2 * CITY_CURTAIN.thick - 4), T = CITY_BUILDING_TYPES[id];
       const [hxw, hzw] = at(-hx + CITY_CURTAIN.thick + 1 + T.width / 2, 0), f = footprint(hxw, hzw, T.width, T.length, yaw);
       const floor = pushBlock(f, T.height, CITY_HALL.roof, CITY_ROOF.HIP + CITY_TYPED_ROOF, CITY_WALL.HOUSE, 0.9);
       pushTyped(id, hxw, floor, hzw, yaw, 0.9);
-      keep(f); occupy(f);
+      keep(f); occupy(f); addFortSolid(f);
     }
     return finish();
   };
   for (const place of places) for (const work of place.works ?? []) {
     workAt.add(workKey(ox + work.x, oz + work.z));
     if (!work.castle) workRecords.push(standWorkOf(place, work));
+  }
+  // Clip any street, road, or lane that pierces a historical coastal fort, gun tower, or battery stood above so no
+  // carriageway ever passes straight through masonry, then rebuild segs and placeSegs 1:1.
+  if (fortSolidCount > 0) {
+    const fortGates = workRecords.map((w) => w.gate).filter(Boolean);
+    const nearFortGate = (px, pz) => fortGates.some((g) => Math.hypot(g.x - px, g.z - pz) <= 4.0);
+    const hitsFort = (px, pz, pad) => !nearFortGate(px, pz) && fortSolids.some(px, pz, 28 + pad, (o) => rectDist(o, px, pz) < pad);
+    const segHitsFort = (ax, az, bx, bz, pad) => {
+      const mx = 0.5 * (ax + bx), mz = 0.5 * (az + bz);
+      if (nearFortGate(mx, mz)) return false;
+      const reach = 0.5 * Math.hypot(bx - ax, bz - az) + 28 + pad;
+      return fortSolids.some(mx, mz, reach, (o) => segRectDist(o, ax, az, bx, bz) < pad);
+    };
+    const clipLineByForts = (pts, hw, vertexPaved = null, minArcM = 2.5) => {
+      const pad = Math.min(1.6, hw * 0.65) + 0.65;
+      let anyHit = false;
+      for (let i = 1; i < pts.length; i++) {
+        if (segHitsFort(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], pad)) { anyHit = true; break; }
+      }
+      if (!anyHit) return [{ pts, vertexPaved }];
+      const dense = [], densePaved = vertexPaved ? [] : null;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i], pv = vertexPaved ? vertexPaved[i] : 0;
+        if (i > 0) {
+          const q = pts[i - 1], qv = vertexPaved ? vertexPaved[i - 1] : 0, segL = Math.hypot(p[0] - q[0], p[1] - q[1]);
+          if (segL > 2.2) {
+            const steps = Math.ceil(segL / 2.2);
+            for (let s = 1; s < steps; s++) {
+              const t = s / steps;
+              dense.push([q[0] + (p[0] - q[0]) * t, q[1] + (p[1] - q[1]) * t]);
+              if (densePaved) densePaved.push(qv + (pv - qv) * t);
+            }
+          }
+        }
+        dense.push(p);
+        if (densePaved) densePaved.push(pv);
+      }
+      const pieces = [];
+      let run = [], runPv = densePaved ? [] : null;
+      const flush = () => {
+        if (run.length >= 2 && polylineArc(run) >= minArcM) {
+          pieces.push({ pts: run, vertexPaved: runPv ? Float32Array.from(runPv) : null });
+        }
+        run = [];
+        if (runPv) runPv = [];
+      };
+      for (let i = 0; i < dense.length; i++) {
+        const p = dense[i];
+        if (hitsFort(p[0], p[1], pad)) { flush(); continue; }
+        if (run.length > 0) {
+          const prev = run[run.length - 1];
+          if (segHitsFort(prev[0], prev[1], p[0], p[1], pad * 0.85)) flush();
+        }
+        run.push(p);
+        if (runPv) runPv.push(densePaved[i]);
+      }
+      flush();
+      return pieces;
+    };
+    const nextStreets = [], nextRoads = [], nextLanes = [], nextLanesLocal = [];
+    for (const st of streets) {
+      for (const piece of clipLineByForts(st.pts, st.hw, st.vertexPaved, 2.5)) {
+        const vp = piece.vertexPaved;
+        let pvSum = 0;
+        if (vp) for (let i = 0; i < vp.length; i++) pvSum += vp[i];
+        nextStreets.push({ ...st, pts: piece.pts, vertexPaved: vp, paved: vp?.length ? pvSum / vp.length : st.paved });
+      }
+    }
+    for (const line of roads) {
+      const hw = line.hw ?? 2.6;
+      for (const piece of clipLineByForts(line, hw, null, 4.0)) {
+        piece.pts.hw = hw;
+        piece.pts.cond = line.cond ?? 1;
+        nextRoads.push(piece.pts);
+      }
+    }
+    for (const [ax, az, bx, bz] of sanitizedLanes) {
+      for (const piece of clipLineByForts([[ax, az], [bx, bz]], 1.15, null, 2.5)) {
+        for (let j = 1; j < piece.pts.length; j++) {
+          const [px, pz] = piece.pts[j - 1], [qx, qz] = piece.pts[j];
+          nextLanes.push([px, pz, qx, qz]);
+          nextLanesLocal.push(px - ox, pz - oz, qx - ox, qz - oz);
+        }
+      }
+    }
+    streets.splice(0, streets.length, ...nextStreets);
+    roads.splice(0, roads.length, ...nextRoads);
+    sanitizedLanes.splice(0, sanitizedLanes.length, ...nextLanes);
+    sanitizedLanesLocal.splice(0, sanitizedLanesLocal.length, ...nextLanesLocal);
+    segs = makeHash(24);
+    for (let at = 0; at < placeSegs.length; at++) placeSegs[at] = [];
+    for (const st of streets) {
+      const pts = st.pts;
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+        const seg = { ax, az, bx, bz, hw: st.hw, place: st.place, kind: st.kind, isEnd0: i === 1, isEnd1: i === pts.length - 1, streetRef: st };
+        segs.add(seg, Math.min(ax, bx) - st.hw, Math.min(az, bz) - st.hw, Math.max(ax, bx) + st.hw, Math.max(az, bz) + st.hw);
+        placeSegs[st.place].push(seg);
+      }
+    }
+    for (const line of roads) {
+      const hw = line.hw ?? 2.6;
+      for (let i = 1; i < line.length; i++) {
+        const [ax, az] = line[i - 1], [bx, bz] = line[i];
+        segs.add({ ax, az, bx, bz, hw, road: true, cond: line.cond ?? 1 }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
+      }
+    }
+    for (const [ax, az, bx, bz] of sanitizedLanes) {
+      const hw = 1.15;
+      segs.add({ ax, az, bx, bz, hw, lane: true }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
+    }
   }
 
   /* ---- the waterfront: the seat's quay, its moles, slipway and careening shed, and a quay to each other harbour ---- */
@@ -1474,6 +1652,9 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     for (const record of layBoardWaterfront({ place, seat: at === 0, sovereign: at === 0 && sovereign, springHighWaterM: tideEnv.springHighWaterM, heightAt, inlandAt: shoreAt, inside, taken, channelUnder, keep, occupy, pushBlock, pushTyped, typedTypes, rr })) {
       waterfront.push({ ...record, place: place.name, seat: at === 0 });
       if (record.kind === 'quay') quaysOf[at].push(record);
+      if (at === 0 && (record.kind === 'slipway' || record.kind === 'shed')) {
+        emitChimneySmoke(record.x, (record.y ?? heightAt(record.x, record.z)) + 2.6, record.z, 0.62, 7.1 + waterfront.length * 0.41, 14);
+      }
     }
   });
   // A fortified or sovereign Indigenous nation raises an earth-and-timber coastal artillery redoubt beside its landing,
@@ -1513,7 +1694,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   // the model's own, which stand clear of them.
   const landmarkBlocked = (f) => hitsRiverCorridor(f, 0.5) || segs.some(
     f.x, f.z, Math.hypot(f.w, f.d) * 0.5 + 10,
-    (g) => (g.road || g.kind === 'road' || g.kind === 'mstreet') && segRectDist(f, g.ax, g.az, g.bx, g.bz) < g.hw + 0.8,
+    (g) => (g.road || g.kind === 'road' || g.kind === 'mstreet' || g.kind === 'street' || g.kind === 'grid' || g.kind === 'wallst') && segRectDist(f, g.ax, g.az, g.bx, g.bz) < g.hw + 0.5,
   );
   const landmarks = layPlaceLandmarks({ port: baked.port, year: baked.year ?? region.year ?? 1550, region, heightAt, inlandAt: shoreAt, inside, taken, blocked: landmarkBlocked, keep, occupy, seatBlock, pushBlock, pushTyped, typedTypes, rr });
 
@@ -1521,9 +1702,45 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   const { count, stand, form, kinds, names = null, name: nameOf = null, trades = null, trade: tradeOf = null } = board.buildings, arches = board.arches;
   const market = board.quarters?.indexOf('market') ?? -1, quarter = board.buildings.quarter ?? null;
   let houses = 0, fronts = 0, stalls = 0;
-  const works = board.works ?? {}, stateOf = board.buildings.state ?? null, wheelOf = new Map();
+  const works = board.works ?? {}, stateOf = board.buildings.state ?? null, metaOf = board.buildings.meta ?? null, wheelOf = new Map();
   for (let w = 0; w + 2 < (works.wheels?.length ?? 0); w += 3) wheelOf.set(works.wheels[w], [ox + works.wheels[w + 1], oz + works.wheels[w + 2]]);
   const built = { thatched: 0, native: 0, palisade: palisadeLengths, roadBridges: 0, dams: 0, windmills: 0, watermills: 0, wheels: 0, stores: 0, sheds: 0, halls: 0, others: 0, ruins: 0, fences: 0, bridges: 0, yards: 0, graves: 0, cairns: 0, tents: 0, standards: 0, scaffolds: 0 };
+  // Per-building maintenance bitfield (bit 0 = vacant, bit 1 = weathered/worn, bit 2 = freshly repaired) packed into
+  // upper multiples of 16 of `tone` (js/wgsl/city-continuum.js & js/wgsl/terrain.js). Falls back cleanly on pre-baked JSON.
+  const maintCodeOf = (k, allowSynth = true) => {
+    if (metaOf && k >= 0 && k < metaOf.length) {
+      const m = metaOf[k] >>> 0;
+      const vacYrs = m & 63;
+      const occupied = (m & 64) !== 0;
+      const repairActive = (m & 256) !== 0;
+      const roofMaintained = (m & 512) !== 0;
+      return (!occupied ? 1 : 0) | (((vacYrs >= 2 || !roofMaintained) && !repairActive) ? 2 : 0) | (repairActive ? 4 : 0);
+    }
+    if (!allowSynth) return 0;
+    const u = boardHashUnit(k, 83);
+    if (u < 0.06) return 1 | 2;
+    if (u < 0.20) return 2;
+    if (u > 0.94) return 4;
+    return 0;
+  };
+  const addMaintTone = (baseTone, code) => (code > 0 && baseTone >= 0 && baseTone < 10.5 ? baseTone + code * 16 : baseTone);
+  const registerBuildingActivity = (k, at, floor, height, arch, maintCode) => {
+    if ((maintCode & 1) !== 0) return;
+    const isForge = arch === 'smithy' || arch === 'bakery';
+    const isHearth = arch === 'tavern' || arch === 'inn' || arch === 'dyer';
+    if (isForge) {
+      const [fxDoor, fzDoor] = local(at, 0, -(at.d * 0.5 + 0.65));
+      if (forgeLights.length < 28) forgeLights.push({ x: fxDoor, y: floor + 1.65, z: fzDoor, arch });
+      emitChimneySmoke(at.x, floor + height + 0.45, at.z, arch === 'smithy' ? 0.86 : 0.78, (k % 89) * 0.19 + 2.3, 18);
+    } else if (isHearth) {
+      emitChimneySmoke(at.x, floor + height + 0.40, at.z, 0.64, (k % 83) * 0.23 + 4.1, 28);
+    } else if (arch === 'house' || arch === 'burgher' || arch === 'shop') {
+      const dSeat = Math.hypot(at.x - seat.x, at.z - seat.z);
+      if (dSeat < Math.max(240, (seat.reach || 240) * 1.05)) {
+        emitChimneySmoke(at.x, floor + height + 0.35, at.z, 0.46, (k % 97) * 0.17 + 0.9, 44);
+      }
+    }
+  };
   // The wash of a house, its own from where it stands in the model's list.
   const washOf = (k) => { const hue = k < count ? form[k * 3 + 2] : -1; return BOARD_HOUSE_TINTS[Math.floor(boardHashUnit(k, 23) * BOARD_HOUSE_TINTS.length)] + 0.2 + 0.75 * (hue > 0 && hue < 1 ? hue : boardHashUnit(k, 31)); };
   // A thing of the street: a type stood as it is written, with no block of its own; of its family, the one as broad
@@ -1547,101 +1764,6 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     return false;
   };
 
-  // The street front of a house of trade: fixed to its front wall (`f`, the house as it is drawn), hung out over the street.
-  const standFront = (k, f, floor, wallH, extraMural = false) => {
-    const arch = arches[kinds[k * 6 + 1]], look = BOARD_STREETFRONT[arch === 'burgher' && quarter && quarter[k] === market ? 'shop' : arch];
-    if (!look) return;
-    // Suppress urban retail shop-awnings on extra-mural country road spokes; wayside inns/smithies keep only signs or bushes.
-    if (extraMural && !look.sign && !look.bush) return;
-    const hue = form[k * 3 + 2], hu = hue > 0 && hue < 1 ? hue : boardHashUnit(k, 31), side = hu > 0.5 ? 1 : -1;
-    // Under the eaves of a house of one floor; never so near the ground that a head meets them.
-    const penticeY = Math.min(BOARD_PENTICE_M, Math.max(2.25, wallH - 0.7)), signY = Math.min(BOARD_SIGN_M, Math.max(2.7, wallH - 0.3)), stakeY = Math.min(BOARD_STAKE_M, Math.max(2.9, wallH - 0.3));
-    if (look.awn && !extraMural) { const [x, z] = local(f, 0, -f.d / 2); furnish(CITY_TYPE.PENTICE, x, floor + penticeY, z, f.yaw, look.awn === true ? BOARD_CLOTHS[Math.floor(hu * 5)] : look.awn, boardHashUnit(k, 67), f.w - CITY_PENTICE.inset); }
-    if (look.sign) {
-      // Its board, and on it the picture its name calls for, or else the token of what its keeper sells, or of its trade.
-      const [x, z] = local(f, f.w * 0.36 * side, -f.d / 2), named = names && nameOf ? nameOf[k] : -1, worked = trades && tradeOf ? tradeOf[k] : -1;
-      const sign = signPictureOf(named >= 0 ? names[named] : '', arch, worked >= 0 ? trades[worked] : null);
-      const { field, ink } = sign ? boardSignPaints(look.sign, sign.tincture, boardHashUnit(k, 79)) : { field: look.sign, ink: 0 };
-      furnish(CITY_TYPE.SIGN, x, floor + signY, z, f.yaw, field, boardHashUnit(k, 71));
-      if (sign) furnish(citySignPictureType(sign.picture), x, floor + signY, z, f.yaw, ink, 0.9);
-    }
-    if (look.bush) { const [x, z] = local(f, -f.w * 0.36 * side, -f.d / 2); furnish(CITY_TYPE.ALE_STAKE, x, floor + stakeY, z, f.yaw, CITY_PAINT.GREEN, boardHashUnit(k, 73)); }
-    fronts++;
-  };
-  // A house on its plot `f`: of its storeys, ridge and manner, the size that best fills the plot, fronted on its street.
-  // Its storeys are their own height; a house outside the walls is of one.
-  const standHouse = (k, f, storeys, toStreet, mannered = true, { extraMural = false, royalProximity = false } = {}) => {
-    // A broad front keeps its eaves to the street; a narrow, deep plot more often turns its gable to it.
-    const eaves = boardHashUnit(k, 47) < (f.w >= f.d * 0.8 ? 0.85 : 0.5);
-    const { type, T, at } = fit(cityHouseType(extraMural ? 1 : storeys, eaves, (mannered && !extraMural) ? (royalProximity ? 0.85 : boardHashUnit(k, 53)) : 0), f, toStreet);
-    const base = seatBlock(at, toStreet ? heightAt(at.x - Math.sin(at.yaw) * (at.d / 2 + 1.5), at.z - Math.cos(at.yaw) * (at.d / 2 + 1.5)) : null);
-    const maxFoot = Math.max(2.5, (T.foundationDepth ?? 4.5) - 0.3);
-    if (base.range > 7.5 || base.lo < 0.0 || base.floor - base.lo > maxFoot) { dropped.steep++; return; }
-    const tone = royalProximity ? (0.90 + boardHashUnit(k, 29) * 0.09) : washOf(k);
-    const wallMat = royalProximity ? (boardHashUnit(k, 63) < 0.45 ? CITY_WALL.ASHLAR : CITY_WALL.STUCCO) : CITY_WALL.HOUSE;
-    if (eaves) pushBlock(footprint(f.x, f.z, f.d, f.w, f.yaw + Math.PI / 2), T.height, 0.36 * T.length / 2, CITY_ROOF.GABLE + CITY_TYPED_ROOF, wallMat, tone, base);
-    else pushBlock(f, T.height, 0.5 * T.width / 2, CITY_ROOF.GABLE + CITY_TYPED_ROOF, wallMat, tone, base);
-    pushTyped(type, at.x, base.floor, at.z, at.yaw, tone);
-    at.h = T.height;
-    occupy(at); houses++;
-    const house = typedTypes.length - 1;
-    if (toStreet && k < count) standFront(k, at, base.floor, T.height, extraMural);
-    if (typedTypes.length - 1 > house) attached.set(house, typedTypes.length - 1 - house);
-  };
-  // A church on its plot, its length running back from its door: of the breadths and nave bays it is built in, the
-  // one that best fills the plot (never less than a parish's nave of three bays).
-  const standChurch = (k, f, great) => {
-    const family = great ? CITY_TYPE.CHURCH_GREAT : boardHashUnit(k, 7) < 0.5 ? CITY_TYPE.CHURCH_LEFT : CITY_TYPE.CHURCH_RIGHT;
-    const plot = footprint(f.x, f.z, Math.max(CITY_CHURCH.parish[0].width, f.w), Math.max(18, f.d), f.yaw);
-    const { type, T, at: nave } = fit(family, plot), C = great ? CITY_CHURCH.great : CITY_CHURCH.parish.find((P) => P.width === T.width);
-    const base = seatBlock(nave), tone = 0.94 + boardHashUnit(k, 5) * 0.06;
-    if (base.range > 9) { dropped.steep++; return; }
-    pushBlock(nave, T.height, 0.42 * T.width / 2 + 0.6, CITY_ROOF.GABLE + CITY_TYPED_ROOF, great ? CITY_WALL.ASHLAR : CITY_WALL.STUCCO, tone, base);
-    const sides = great ? [-1, 1] : [family === CITY_TYPE.CHURCH_LEFT ? -1 : 1];
-    for (const side of sides) {
-      const [tx, tz] = local(nave, side * (T.width / 2 + C.tower / 2 - 0.3), -T.length / 2 + C.tower / 2), top = seatBlock(footprint(tx, tz, C.tower, C.tower, f.yaw));
-      blocks.push(tx, base.floor, tz, f.yaw, C.tower, C.tower, C.height + CITY_CHURCH.towerRise, CITY_CHURCH.spire, CITY_ROOF.PYRAMID + CITY_TYPED_ROOF, CITY_WALL.ASHLAR, 0.93, Math.max(top.plinth, base.floor - top.floor + top.plinth));
-    }
-    pushTyped(type, nave.x, base.floor, nave.z, f.yaw, tone, 1 + sides.length);
-    const whole = footprint(nave.x, nave.z, T.width + 2 * C.tower, T.length, f.yaw);
-    whole.h = T.height;
-    keep(whole); occupy(whole);
-    churches.push({ x: nave.x, z: nave.z, w: T.width + 2 * C.tower, d: T.length, yaw: f.yaw, great });
-  };
-  // One of the model's works that is no house: of its kind, the size that best fills the plot the model gave it,
-  // fronted on its street where it has one.
-  const standWork = (k, f, arch, toStreet, as = BOARD_WORKS[arch], wharfOverride = null) => {
-    const [key, roof, wall, rise, ridgeAlong, fronted] = as;
-    const thatch = key === 'COT' || as === BOARD_THATCHED[arch] || as[6] ? CITY_THATCH_ROOF : 0;
-    const { type, T, at: g } = fit(CITY_TYPE[key], f, toStreet && key !== 'WHARF');
-    if (key === 'WHARF') g.isWharf = true;
-    const base = key === 'WHARF' ? { floor: wharfOverride?.floor ?? Math.max(BOARD_WHARF_M, heightAt(g.x, g.z)), plinth: 0.3, range: 0, lo: BOARD_WHARF_M }
-      : seatBlock(g, toStreet ? heightAt(g.x - Math.sin(g.yaw) * (g.d / 2 + 1.5), g.z - Math.cos(g.yaw) * (g.d / 2 + 1.5)) : null);
-    const maxFoot = Math.max(2.5, (T.foundationDepth ?? 4.5) - 0.3);
-    if (base.range > 9 || (key !== 'WHARF' && key !== 'WATERMILL' && (base.lo < 0.0 || base.floor - base.lo > maxFoot))) { dropped.steep++; return; }
-    const hu = boardHashUnit(k, 31), paint = arch === 'tannery' ? CITY_PAINT.BROWN : arch === 'dyer' ? BOARD_CLOTHS[Math.floor(hu * 5)] : arch === 'toll' ? CITY_PAINT.RED : -1;
-    const tone = paint >= 0 ? paint + 0.3 + 0.65 * hu : key === 'WINDMILL' || key === 'DOVECOTE' || key === 'WHARF' ? 0.2 + 0.75 * hu : washOf(k);
-    // Its plot's block: the quarry's is its face, a wharf's its deck.
-    const Far = key === 'QUARRY' ? footprint(...local(g, 0, g.d * 0.3), g.w, g.d * 0.4, g.yaw) : ridgeAlong ? footprint(g.x, g.z, g.d, g.w, g.yaw + Math.PI / 2) : g;
-    pushBlock(Far, key === 'WHARF' ? 0.05 : key === 'QUARRY' ? 1.3 : T.height, rise, roof + CITY_TYPED_ROOF + thatch, wall, wall === 19 || paint < 0 && wall === 12 ? tone : 0.86 + 0.1 * hu, base);
-    pushTyped(type, g.x, base.floor, g.z, g.yaw, tone);
-    if (thatch) g.thatch = true;
-    g.h = T.height;
-    keep(g); occupy(g);
-    const stood = typedTypes.length - 1;
-    if (fronted && toStreet) standFront(k, g, base.floor, T.height);
-    if (typedTypes.length - 1 > stood) attached.set(stood, typedTypes.length - 1 - stood);
-    if (key === 'WINDMILL') built.windmills++; else if (key === 'WATERMILL') built.watermills++; else if (key === 'GRANARY' || key === 'BARN') built.stores++; else if (key === 'SHED') built.sheds++; else if (key === 'STONE_HALL') built.halls++; else if (as[6]) { built.native++; houses++; } else if (thatch && key !== 'COT') { built.thatched++; houses++; } else built.others++;
-  };
-  // What is left of a building the model has burnt to its walls (a ruin, a house's bays and depth) or thrown down (a heap).
-  const standLeft = (k, f, heap) => {
-    const { type, at } = fit(heap ? CITY_TYPE.RUBBLE : CITY_TYPE.RUIN, f), base = seatBlock(at);
-    if (base.range > 9) { dropped.steep++; return; }
-    const tone = washOf(k);
-    pushBlock(at, heap ? 0.6 : 2.4, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, heap ? 11 : 12, heap ? 0.8 : tone, base);
-    pushTyped(type, at.x, base.floor, at.z, at.yaw, tone);
-    occupy(at); built.ruins++;
-  };
   const wayClearance = (fp) => {
     let minC = Infinity, pushX = 0, pushZ = 0, roadHit = false;
     let minRiverC = Infinity, riverPushX = 0, riverPushZ = 0;
@@ -1688,6 +1810,169 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       return false;
     });
     return { clearance: minC, pushX, pushZ, roadHit, riverClearance: minRiverC, riverPushX, riverPushZ };
+  };
+  const nudgeClearOfWays = (fp, { minClear = -0.05, dropBelow = -0.25, steps = [0.6, 1.3, 2.2, 3.4, 5.0, 7.0, 9.5], allowRiver = false } = {}) => {
+    let cur = fp, wc = wayClearance(cur);
+    if (wc.clearance >= minClear && (allowRiver || !hitsRiverCorridor(cur, 0))) return { fp: cur, dx: 0, dz: 0, ok: true };
+    const dirs = [[wc.pushX, wc.pushZ]];
+    if (wc.pushX || wc.pushZ) dirs.push([wc.pushZ, -wc.pushX], [-wc.pushZ, wc.pushX]);
+    for (const [dx0, dz0] of dirs) {
+      if (!(dx0 || dz0)) continue;
+      for (const step of steps) {
+        const cx = fp.x + dx0 * step, cz = fp.z + dz0 * step;
+        if (!inside(cx, cz, 12) || heightAt(cx, cz) < BOARD_DRY_M) continue;
+        const cand = footprint(cx, cz, fp.w, fp.d, fp.yaw);
+        if (taken(cand, 0.55) || overlapsPlaced(cand, 0.20) || (!allowRiver && hitsRiverCorridor(cand, 0))) continue;
+        const nextWc = wayClearance(cand);
+        if (nextWc.clearance > wc.clearance + 0.12) {
+          cur = cand; wc = nextWc;
+          if (wc.clearance >= minClear) return { fp: cur, dx: cur.x - fp.x, dz: cur.z - fp.z, ok: true };
+        }
+      }
+    }
+    return { fp: cur, dx: cur.x - fp.x, dz: cur.z - fp.z, ok: wc.clearance >= dropBelow && (allowRiver || !hitsRiverCorridor(cur, 0)) };
+  };
+
+  // The street front of a house of trade: fixed to its front wall (`f`, the house as it is drawn), hung out over the street.
+  const standFront = (k, f, floor, wallH, extraMural = false) => {
+    const arch = arches[kinds[k * 6 + 1]], look = BOARD_STREETFRONT[arch === 'burgher' && quarter && quarter[k] === market ? 'shop' : arch];
+    if (!look) return;
+    // Suppress urban retail shop-awnings on extra-mural country road spokes; wayside inns/smithies keep only signs or bushes.
+    if (extraMural && !look.sign && !look.bush) return;
+    const hue = form[k * 3 + 2], hu = hue > 0 && hue < 1 ? hue : boardHashUnit(k, 31), side = hu > 0.5 ? 1 : -1;
+    // Under the eaves of a house of one floor; never so near the ground that a head meets them.
+    const penticeY = Math.min(BOARD_PENTICE_M, Math.max(2.25, wallH - 0.7)), signY = Math.min(BOARD_SIGN_M, Math.max(2.7, wallH - 0.3)), stakeY = Math.min(BOARD_STAKE_M, Math.max(2.9, wallH - 0.3));
+    if (look.awn && !extraMural) { const [x, z] = local(f, 0, -f.d / 2); furnish(CITY_TYPE.PENTICE, x, floor + penticeY, z, f.yaw, look.awn === true ? BOARD_CLOTHS[Math.floor(hu * 5)] : look.awn, boardHashUnit(k, 67), f.w - CITY_PENTICE.inset); }
+    if (look.sign) {
+      // Its board, and on it the picture its name calls for, or else the token of what its keeper sells, or of its trade.
+      const [x, z] = local(f, f.w * 0.36 * side, -f.d / 2), named = names && nameOf ? nameOf[k] : -1, worked = trades && tradeOf ? tradeOf[k] : -1;
+      const sign = signPictureOf(named >= 0 ? names[named] : '', arch, worked >= 0 ? trades[worked] : null);
+      const { field, ink } = sign ? boardSignPaints(look.sign, sign.tincture, boardHashUnit(k, 79)) : { field: look.sign, ink: 0 };
+      furnish(CITY_TYPE.SIGN, x, floor + signY, z, f.yaw, field, boardHashUnit(k, 71));
+      if (sign) furnish(citySignPictureType(sign.picture), x, floor + signY, z, f.yaw, ink, 0.9);
+    }
+    if (look.bush) { const [x, z] = local(f, -f.w * 0.36 * side, -f.d / 2); furnish(CITY_TYPE.ALE_STAKE, x, floor + stakeY, z, f.yaw, CITY_PAINT.GREEN, boardHashUnit(k, 73)); }
+    fronts++;
+  };
+  // A house on its plot `f`: of its storeys, ridge and manner, the size that best fills the plot, fronted on its street.
+  // Its storeys are their own height; a house outside the walls is of one.
+  const standHouse = (k, f, storeys, toStreet, mannered = true, { extraMural = false, royalProximity = false } = {}) => {
+    // A broad front keeps its eaves to the street; a narrow, deep plot more often turns its gable to it.
+    const eaves = boardHashUnit(k, 47) < (f.w >= f.d * 0.8 ? 0.85 : 0.5);
+    const { type, T, at: rawAt } = fit(cityHouseType(extraMural ? 1 : storeys, eaves, (mannered && !extraMural) ? (royalProximity ? 0.85 : boardHashUnit(k, 53)) : 0), f, toStreet);
+    const nudged = nudgeClearOfWays(rawAt, { minClear: -0.05, dropBelow: -0.25 });
+    if (!nudged.ok) { dropped.port++; return; }
+    const at = nudged.fp;
+    const fBlock = (nudged.dx || nudged.dz) ? footprint(f.x + nudged.dx, f.z + nudged.dz, f.w, f.d, f.yaw) : f;
+    const base = seatBlock(at, toStreet ? heightAt(at.x - Math.sin(at.yaw) * (at.d / 2 + 1.5), at.z - Math.cos(at.yaw) * (at.d / 2 + 1.5)) : null);
+    const maxFoot = Math.max(2.5, (T.foundationDepth ?? 4.5) - 0.3);
+    if (base.range > 7.5 || base.lo < 0.0 || base.floor - base.lo > maxFoot) { dropped.steep++; return; }
+    const maintCode = maintCodeOf(k, !royalProximity);
+    const baseTone = royalProximity ? (0.90 + boardHashUnit(k, 29) * 0.09) : washOf(k);
+    const tone = addMaintTone(baseTone, maintCode);
+    const wallMat = royalProximity ? (boardHashUnit(k, 63) < 0.45 ? CITY_WALL.ASHLAR : CITY_WALL.STUCCO) : CITY_WALL.HOUSE;
+    if (eaves) pushBlock(footprint(fBlock.x, fBlock.z, fBlock.d, fBlock.w, fBlock.yaw + Math.PI / 2), T.height, 0.36 * T.length / 2, CITY_ROOF.GABLE + CITY_TYPED_ROOF, wallMat, tone, base);
+    else pushBlock(fBlock, T.height, 0.5 * T.width / 2, CITY_ROOF.GABLE + CITY_TYPED_ROOF, wallMat, tone, base);
+    pushTyped(type, at.x, base.floor, at.z, at.yaw, tone);
+    at.h = T.height;
+    at.arch = k < count ? (arches[kinds[k * 6 + 1]] ?? 'house') : 'house';
+    occupy(at); houses++;
+    registerBuildingActivity(k, at, base.floor, T.height, at.arch, maintCode);
+    const house = typedTypes.length - 1;
+    if (toStreet && k < count) standFront(k, at, base.floor, T.height, extraMural);
+    if (typedTypes.length - 1 > house) attached.set(house, typedTypes.length - 1 - house);
+  };
+  // A church on its plot, its length running back from its door: of the breadths and nave bays it is built in, the
+  // one that best fills the plot (never less than a parish's nave of three bays).
+  const standChurch = (k, f, great) => {
+    const chBits = (metaOf && k >= 0 && k < metaOf.length) ? ((metaOf[k] >>> 13) & 1023) : 0;
+    const isGreat = great || (((chBits & 64) !== 0) && ((chBits & 8) !== 0));
+    const stoneFabric = isGreat || ((chBits & 1) !== 0) || ((kinds[k * 6 + 4] & 4) !== 0);
+    const extraRise = ((chBits & 128) !== 0 ? 1.8 : 0) + ((chBits & 2) !== 0 ? 1.2 : 0);
+    const pref = isGreat ? CITY_TYPE.CHURCH_GREAT : boardHashUnit(k, 7) < 0.5 ? CITY_TYPE.CHURCH_LEFT : CITY_TYPE.CHURCH_RIGHT;
+    const families = isGreat ? [CITY_TYPE.CHURCH_GREAT] : [pref, pref === CITY_TYPE.CHURCH_LEFT ? CITY_TYPE.CHURCH_RIGHT : CITY_TYPE.CHURCH_LEFT];
+    const plot = footprint(f.x, f.z, Math.max(CITY_CHURCH.parish[0].width, f.w), Math.max(18, f.d), f.yaw);
+    let chosen = null;
+    for (const family of families) {
+      const { type, T, at: rawNave } = fit(family, plot), C = isGreat ? CITY_CHURCH.great : CITY_CHURCH.parish.find((P) => P.width === T.width);
+      const sides = isGreat ? [-1, 1] : [family === CITY_TYPE.CHURCH_LEFT ? -1 : 1];
+      let hull;
+      if (isGreat) {
+        hull = footprint(rawNave.x, rawNave.z, T.width + 2 * C.tower, T.length, f.yaw);
+      } else {
+        const shiftX = sides[0] * (C.tower * 0.5 - 0.15);
+        const [hx, hz] = local(rawNave, shiftX, 0);
+        hull = footprint(hx, hz, T.width + C.tower - 0.3, T.length, f.yaw);
+      }
+      const nudged = nudgeClearOfWays(hull, { minClear: -0.05, dropBelow: -0.28, steps: [0.8, 1.8, 3.0, 4.5, 6.5, 9.0, 12.0, 15.0] });
+      const nave = (nudged.dx || nudged.dz) ? footprint(rawNave.x + nudged.dx, rawNave.z + nudged.dz, rawNave.w, rawNave.d, rawNave.yaw) : rawNave;
+      const cand = { family, type, T, C, sides, nave, hull: nudged.fp, ok: nudged.ok, clear: wayClearance(nudged.fp).clearance };
+      if (!chosen || (cand.ok && !chosen.ok) || (cand.ok === chosen.ok && cand.clear > chosen.clear)) chosen = cand;
+      if (chosen.ok && chosen.clear >= -0.05) break;
+    }
+    if (!chosen || !chosen.ok) { dropped.port++; return; }
+    const { type, T, C, sides, nave, hull } = chosen;
+    const base = seatBlock(nave), tone = 0.94 + boardHashUnit(k, 5) * 0.06;
+    if (base.range > 9) { dropped.steep++; return; }
+    pushBlock(nave, T.height, 0.42 * T.width / 2 + 0.6, CITY_ROOF.GABLE + CITY_TYPED_ROOF, stoneFabric ? CITY_WALL.ASHLAR : CITY_WALL.STUCCO, tone, base);
+    for (const side of sides) {
+      const [tx, tz] = local(nave, side * (T.width / 2 + C.tower / 2 - 0.3), -T.length / 2 + C.tower / 2), top = seatBlock(footprint(tx, tz, C.tower, C.tower, f.yaw));
+      blocks.push(tx, base.floor, tz, f.yaw, C.tower, C.tower, C.height + CITY_CHURCH.towerRise + extraRise, CITY_CHURCH.spire + extraRise * 0.35, CITY_ROOF.PYRAMID + CITY_TYPED_ROOF, CITY_WALL.ASHLAR, 0.93, Math.max(top.plinth, base.floor - top.floor + top.plinth));
+    }
+    pushTyped(type, nave.x, base.floor, nave.z, f.yaw, tone, 1 + sides.length);
+    const whole = hull;
+    whole.h = T.height;
+    whole.arch = 'church';
+    keep(whole); occupy(whole);
+    churches.push({ x: nave.x, z: nave.z, w: T.width + 2 * C.tower, d: T.length, yaw: f.yaw, great: isGreat });
+  };
+  // One of the model's works that is no house: of its kind, the size that best fills the plot the model gave it,
+  // fronted on its street where it has one.
+  const standWork = (k, f, arch, toStreet, as = BOARD_WORKS[arch], wharfOverride = null) => {
+    const [key, roof, wall, rise, ridgeAlong, fronted] = as;
+    const thatch = key === 'COT' || as === BOARD_THATCHED[arch] || as[6] ? CITY_THATCH_ROOF : 0;
+    const { type, T, at: rawG } = fit(CITY_TYPE[key], f, toStreet && key !== 'WHARF');
+    let g = rawG;
+    if (key !== 'WHARF' && key !== 'WATERMILL') {
+      const nudged = nudgeClearOfWays(rawG, { minClear: -0.05, dropBelow: -0.25 });
+      if (!nudged.ok) { dropped.port++; return; }
+      g = nudged.fp;
+    }
+    if (key === 'WHARF') g.isWharf = true;
+    const base = key === 'WHARF' ? { floor: wharfOverride?.floor ?? Math.max(BOARD_WHARF_M, heightAt(g.x, g.z)), plinth: 0.3, range: 0, lo: BOARD_WHARF_M }
+      : seatBlock(g, toStreet ? heightAt(g.x - Math.sin(g.yaw) * (g.d / 2 + 1.5), g.z - Math.cos(g.yaw) * (g.d / 2 + 1.5)) : null);
+    const maxFoot = Math.max(2.5, (T.foundationDepth ?? 4.5) - 0.3);
+    if (base.range > 9 || (key !== 'WHARF' && key !== 'WATERMILL' && (base.lo < 0.0 || base.floor - base.lo > maxFoot))) { dropped.steep++; return; }
+    const hu = boardHashUnit(k, 31), paint = arch === 'tannery' ? CITY_PAINT.BROWN : arch === 'dyer' ? BOARD_CLOTHS[Math.floor(hu * 5)] : arch === 'toll' ? CITY_PAINT.RED : -1;
+    const baseTone = paint >= 0 ? paint + 0.3 + 0.65 * hu : key === 'WINDMILL' || key === 'DOVECOTE' || key === 'WHARF' ? 0.2 + 0.75 * hu : washOf(k);
+    const maintCode = (key !== 'WHARF' && key !== 'QUARRY' && key !== 'WINDMILL' && key !== 'WATERMILL' && paint < 0) ? maintCodeOf(k, Boolean(thatch)) : 0;
+    const tone = addMaintTone(baseTone, maintCode);
+    // Its plot's block: the quarry's is its face, a wharf's its deck.
+    const Far = key === 'QUARRY' ? footprint(...local(g, 0, g.d * 0.3), g.w, g.d * 0.4, g.yaw) : ridgeAlong ? footprint(g.x, g.z, g.d, g.w, g.yaw + Math.PI / 2) : g;
+    pushBlock(Far, key === 'WHARF' ? 0.05 : key === 'QUARRY' ? 1.3 : T.height, rise, roof + CITY_TYPED_ROOF + thatch, wall, wall === 19 || paint < 0 && wall === 12 ? tone : 0.86 + 0.1 * hu, base);
+    pushTyped(type, g.x, base.floor, g.z, g.yaw, tone);
+    if (thatch) g.thatch = true;
+    g.h = T.height;
+    g.arch = arch;
+    keep(g); occupy(g);
+    registerBuildingActivity(k, g, base.floor, T.height, arch, maintCode);
+    const stood = typedTypes.length - 1;
+    if (fronted && toStreet) standFront(k, g, base.floor, T.height);
+    if (typedTypes.length - 1 > stood) attached.set(stood, typedTypes.length - 1 - stood);
+    if (key === 'WINDMILL') built.windmills++; else if (key === 'WATERMILL') built.watermills++; else if (key === 'GRANARY' || key === 'BARN') built.stores++; else if (key === 'SHED') built.sheds++; else if (key === 'STONE_HALL') built.halls++; else if (as[6]) { built.native++; houses++; } else if (thatch && key !== 'COT') { built.thatched++; houses++; } else built.others++;
+  };
+  // What is left of a building the model has burnt to its walls (a ruin, a house's bays and depth) or thrown down (a heap).
+  const standLeft = (k, f, heap) => {
+    const { type, at: rawAt } = fit(heap ? CITY_TYPE.RUBBLE : CITY_TYPE.RUIN, f);
+    const nudged = nudgeClearOfWays(rawAt, { minClear: -0.05, dropBelow: -0.25 });
+    if (!nudged.ok) { dropped.port++; return; }
+    const at = nudged.fp, base = seatBlock(at);
+    if (base.range > 9) { dropped.steep++; return; }
+    const tone = washOf(k);
+    pushBlock(at, heap ? 0.6 : 2.4, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, heap ? 11 : 12, heap ? 0.8 : tone, base);
+    pushTyped(type, at.x, base.floor, at.z, at.yaw, tone);
+    at.arch = 'ruin';
+    occupy(at); built.ruins++;
   };
 
   // Pre-align waterfront wharves along local sea/river shoreline contours (`∇inland` tangent) so adjacent
@@ -1743,6 +2028,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   );
 
   // Which of the model's buildings each typed thing stands for (-1 none): all a building's stand puts up is its own.
+  const deferredWindmills = [];
   let markedTo = typedTypes.length, markedK = -1;
   const markStood = (k) => { for (let i = markedTo; i < typedTypes.length; i++) typedRefs[i] = markedK; markedTo = typedTypes.length; markedK = k; };
   for (let k = 0; k < count; k++) {
@@ -1755,6 +2041,11 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     const w = wharfAlign ? wharfAlign.w : stand[k * 6 + 3];
     const d = wharfAlign ? wharfAlign.d : stand[k * 6 + 4];
     const h = stand[k * 6 + 5];
+    // Defer sound windmills until after all town buildings & infill stand so every windmill takes an unobstructed hilltop or open ridge.
+    if (arch === 'windmill' && !(stateOf && stateOf[k])) {
+      deferredWindmills.push({ k, place, x, z, rot, w, d });
+      continue;
+    }
     // A work the record names is built above, of its own types (a citadel being its place's castle).
     if (arch === 'fort' || arch === 'battery' || (arch === 'tower' && workAt.has(workKey(x, z)))) continue;
     if (!inside(x, z, 12)) { dropped.edge++; continue; }
@@ -1801,7 +2092,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
           }
         }
         if (hitsRiverCorridor(f, 0)) { dropped.wet++; continue; }
-        if (wc.clearance < -0.95 || (wc.roadHit && wc.clearance < -0.45)) { dropped.port++; continue; }
+        if (wc.clearance < -0.55 || (wc.roadHit && wc.clearance < -0.30)) { dropped.port++; continue; }
       } else if (
         (fx || fz)
         && wc.clearance > 0.55 && wc.clearance < 2.65
@@ -1829,7 +2120,12 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
     if (arch === 'wharf' ? wharfTaken(f) : taken(f, 0.8)) { dropped.port++; continue; }
     const left = stateOf ? stateOf[k] : 0;
-    if (left) standLeft(k, f, left === 3);
+    if (left) {
+      standLeft(k, f, left === 3);
+      if (left === 2) {
+        burningSites.push({ x: bx, y: heightAt(bx, bz) + Math.max(1.8, h * 0.55), z: bz, intensity: 1.35, smokeOnly: false, seed: (k % 97) * 0.17 + 1.1 });
+      }
+    }
     else if (arch === 'tower') {
       occupy(tower(bx, bz, 6.2, Math.max(10, Math.min(15, h)), 0.9));
     } else if (arch === 'wall') {
@@ -1844,9 +2140,14 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     } else if (arch === 'keep') {
       occupy(tower(bx, bz, Math.max(9, Math.min(14, Math.max(w, d))), Math.max(18, h), 0.95, CITY_TYPE.KEEP));
     } else if (arch === 'hall') {
-      const { type, T, at } = fit(CITY_TYPE.HALL, front > depth ? footprint(bx, bz, depth, front, yaw + Math.PI / 2) : f);
+      const { type, T, at: rawAt } = fit(CITY_TYPE.HALL, front > depth ? footprint(bx, bz, depth, front, yaw + Math.PI / 2) : f);
+      const nudged = nudgeClearOfWays(rawAt, { minClear: -0.05, dropBelow: -0.25 });
+      if (!nudged.ok) { dropped.port++; continue; }
+      const at = nudged.fp;
       const floor = pushBlock(at, T.height, CITY_HALL.roof, CITY_ROOF.HIP + CITY_TYPED_ROOF, CITY_WALL.HOUSE, 0.9);
       pushTyped(type, at.x, floor, at.z, at.yaw, 0.9);
+      at.h = T.height;
+      at.arch = 'hall';
       keep(at); occupy(at);
     } else if (kinds[k * 6 + 2] === 0 && BOARD_THATCHED[arch]) {
       standWork(k, f, arch, Boolean(fx || fz), BOARD_THATCHED[arch]);
@@ -1941,6 +2242,84 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
             if (houses > beforeHouses) placeInfillCount[at]++;
           }
         }
+      }
+    }
+    markStood(-1);
+  }
+
+  /* ---- hilltop & open-ridge windmill placement: never in low bowls or obstructed between buildings ---- */
+  if (deferredWindmills.length > 0) {
+    const WM_T = CITY_BUILDING_TYPES[CITY_TYPE.WINDMILL];
+    const wmW = WM_T.width, wmD = WM_T.length;
+    const evaluateWindmillSpot = (cx, cz, rawX, rawZ, pl) => {
+      if (!inside(cx, cz, 26)) return null;
+      const h0 = heightAt(cx, cz);
+      if (!Number.isFinite(h0) || h0 < Math.max(BOARD_DRY_M + 1.5, 3.0)) return null;
+      // Footing slope guard so mill sits solidly without overhanging a cliff.
+      const hN = heightAt(cx, cz - 3.5), hS = heightAt(cx, cz + 3.5), hE = heightAt(cx + 3.5, cz), hW = heightAt(cx - 3.5, cz);
+      const localRange = Math.max(h0, hN, hS, hE, hW) - Math.min(h0, hN, hS, hE, hW);
+      if (localRange > 2.2) return null;
+      const fp = footprint(cx, cz, wmW, wmD, 0);
+      if (hitsRiverCorridor(fp, 4.0)) return null;
+      if (taken(fp, 4.0) || overlapsPlaced(fp, 11.5)) return null;
+      if (inSquare(cx, cz, 12.0) || hitsClosedWall(cx, cz, 12.0)) return null;
+      if (nearWindmillClearing(cx, cz, 24.0)) return null;
+      const wc = wayClearance(fp);
+      if (wc.clearance < 3.0) return null;
+      // Measure 360° hilltop prominence at 32 m & 64 m and pick the most open breezy sail aspect.
+      let sumAround = 0, minAround = Infinity, openAng = 0;
+      for (let b = 0; b < 8; b++) {
+        const a = b * (Math.PI * 0.25);
+        const hr1 = heightAt(cx + Math.cos(a) * 32, cz + Math.sin(a) * 32);
+        const hr2 = heightAt(cx + Math.cos(a) * 64, cz + Math.sin(a) * 64);
+        const hr = hr1 * 0.65 + hr2 * 0.35;
+        sumAround += hr;
+        if (hr < minAround) { minAround = hr; openAng = a; }
+      }
+      const avgAround = sumAround / 8;
+      const prominence = h0 - avgAround;
+      const distCenter = pl ? Math.hypot(cx - pl.x, cz - pl.z) : 200;
+      const pavedR = Math.max(52, (pl?.paved || 0) * 0.96);
+      const wallR = pl?.wall?.rad?.length ? placeWallRadiusAt(pl, cx, cz) : 0;
+      const outsidePaved = distCenter >= pavedR;
+      const outsideWall = !wallR || distCenter >= wallR + 14;
+      const distFromRaw = Math.hypot(cx - rawX, cz - rawZ);
+      // Strongly favor true hilltops/ridges (high elevation + positive prominence) outside built-up cores.
+      const score = h0 * 1.25 + prominence * 4.5 + (outsidePaved ? 30 : -45) + (outsideWall ? 16 : -14) - distFromRaw * 0.055;
+      // Local -Z faces the sails; turn -Z toward the open downhill/breezy bearing `openAng`.
+      const yaw = Math.atan2(-Math.cos(openAng), -Math.sin(openAng));
+      return { x: cx, z: cz, yaw, h0, prominence, outsidePaved, score };
+    };
+    for (const wm of deferredWindmills) {
+      const pl = places[wm.place] ?? seat;
+      let best = evaluateWindmillSpot(wm.x, wm.z, wm.x, wm.z, pl);
+      // If raw site is in a low bowl or crowded by buildings, search surrounding hills & open flanks!
+      const needsBetter = !best || !best.outsidePaved || best.prominence < 0.25;
+      if (needsBetter) {
+        for (const r of [24, 48, 76, 112, 152, 198, 250]) {
+          for (let b = 0; b < 16; b++) {
+            const a = (b / 16) * Math.PI * 2 + (wm.k % 7) * 0.13;
+            const cand = evaluateWindmillSpot(wm.x + Math.cos(a) * r, wm.z + Math.sin(a) * r, wm.x, wm.z, pl);
+            if (cand && (!best || cand.score > best.score)) best = cand;
+          }
+        }
+        if (pl) {
+          const baseR = Math.max(68, (pl.reach || pl.radius || 85) * 0.92);
+          for (const r of [baseR, baseR + 55, baseR + 120, baseR + 200]) {
+            for (let b = 0; b < 16; b++) {
+              const a = (b / 16) * Math.PI * 2 + (wm.k % 11) * 0.17;
+              const cand = evaluateWindmillSpot(pl.x + Math.cos(a) * r, pl.z + Math.sin(a) * r, wm.x, wm.z, pl);
+              if (cand && (!best || cand.score > best.score)) best = cand;
+            }
+          }
+        }
+      }
+      if (!best) { dropped.port++; continue; }
+      markStood(wm.k);
+      const beforeMills = built.windmills;
+      standWork(wm.k, footprint(best.x, best.z, wmW, wmD, best.yaw), 'windmill', false, BOARD_WORKS.windmill);
+      if (built.windmills > beforeMills) {
+        windmillClearings.push({ x: best.x, z: best.z, r: 16.0 });
       }
     }
     markStood(-1);
@@ -2227,26 +2606,55 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   /* ---- the open places: a well on a green; on a market place its cross, and stalls round it ---- */
   const furniture = [];
   const open = (x, z, reach) => inside(x, z, 8) && heightAt(x, z) > BOARD_DRY_M && !hitsRiverCorridor(footprint(x, z, reach, reach, 0), -1.0) && !taken(footprint(x, z, reach, reach, 0), 0.5) && !placed.some(x, z, reach, (o) => rectDist(o, x, z) <= reach * 0.5);
+  const furnitureClear = (x, z, radius) => furniture.every((f) => Math.hypot(f.x - x, f.z - z) >= (f.radius || 1.8) + radius);
+  const findClearPlazaSpot = (p, baseX, baseZ, reach, halfR, maxFrac = 0.60) => {
+    const ok = (cx, cz) => open(cx, cz, reach) && streetEdge(cx, cz, halfR + 1.4) >= halfR + 0.30 && furnitureClear(cx, cz, halfR + 0.4);
+    if (ok(baseX, baseZ)) return [baseX, baseZ];
+    for (const r of [3.2, 4.8, 6.6]) {
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2 + 0.21;
+        const cx = p.x + Math.cos(ang) * r, cz = p.z + Math.sin(ang) * r;
+        if (r > squareRadius(p, cx, cz) * maxFrac) continue;
+        if (ok(cx, cz)) return [cx, cz];
+      }
+    }
+    return null;
+  };
   squares.forEach((p, at) => {
     if (p.kind === 'ground') return;
     if (p.kind === 'park') {
-      if (open(p.x, p.z, 4.2)) {
-        const y = heightAt(p.x, p.z), yaw = boardHashUnit(at, 79) * Math.PI;
-        furnish(CITY_TYPE.WELL, p.x, y, p.z, yaw, 0, 0.5);
-        furniture.push({ kind: 'well', x: p.x, y, z: p.z, yaw, width: 4.2, length: 4.2, radius: 2.15, halfLen: 0 });
+      const spot = findClearPlazaSpot(p, p.x, p.z, 4.2, 2.0, 0.72);
+      if (spot) {
+        const [wx, wz] = spot, y = heightAt(wx, wz), yaw = boardHashUnit(at, 79) * Math.PI;
+        furnish(CITY_TYPE.WELL, wx, y, wz, yaw, 0, 0.5);
+        furniture.push({ kind: 'well', x: wx, y, z: wz, yaw, width: 4.2, length: 4.2, radius: 2.15, halfLen: 0 });
       }
       return;
     }
-    if (open(p.x, p.z, 3.2)) {
-      const y = heightAt(p.x, p.z);
-      furnish(CITY_TYPE.MARKET_CROSS, p.x, y, p.z, 0, 0, 0.5);
-      furniture.push({ kind: 'market_cross', x: p.x, y, z: p.z, yaw: 0, width: 3.6, length: 3.6, radius: 2.35, halfLen: 0, si: p.place, place: places[p.place]?.name ?? '' });
+    const crossSpot = findClearPlazaSpot(p, p.x, p.z, 3.2, 1.85, 0.58);
+    if (crossSpot) {
+      const [cx, cz] = crossSpot, y = heightAt(cx, cz);
+      furnish(CITY_TYPE.MARKET_CROSS, cx, y, cz, 0, 0, 0.5);
+      furniture.push({ kind: 'market_cross', x: cx, y, z: cz, yaw: 0, width: 3.6, length: 3.6, radius: 2.35, halfLen: 0, si: p.place, place: places[p.place]?.name ?? '' });
     }
     const place = places[p.place], n = place.kind === 'capital' ? 12 : 7;
     for (let k = 0; k < n; k++) {
-      const a = k / n * 2 * Math.PI + 0.3, far = squareRadius(p, p.x + Math.cos(a), p.z + Math.sin(a)) * 0.62, x = p.x + Math.cos(a) * far, z = p.z + Math.sin(a) * far;
-      if (!open(x, z, 3.6)) continue;
-      const y = heightAt(x, z);
+      const a0 = k / n * 2 * Math.PI + 0.3;
+      let chosen = null;
+      for (const da of [0, 0.14, -0.14, 0.28, -0.28]) {
+        for (const rf of [0.62, 0.52, 0.72]) {
+          const a = a0 + da;
+          const far = squareRadius(p, p.x + Math.cos(a), p.z + Math.sin(a)) * rf;
+          const x = p.x + Math.cos(a) * far, z = p.z + Math.sin(a) * far;
+          if (!open(x, z, 3.6) || !furnitureClear(x, z, 2.1)) continue;
+          if (wayClearance(footprint(x, z, 2.8, 3.6, -a)).clearance < 0.35) continue;
+          chosen = { a, x, z };
+          break;
+        }
+        if (chosen) break;
+      }
+      if (!chosen) continue;
+      const { a, x, z } = chosen, y = heightAt(x, z);
       const cloth = BOARD_STALL_CLOTHS[(k * 3 + place.name.length) % BOARD_STALL_CLOTHS.length];
       furnish(CITY_TYPE.STALL, x, y, z, -a, cloth, boardHashUnit(at * 31 + k, 83));
       // Physical stall footprint is 2.8 m × 3.6 m (board ±1.1×±1.5, posts ±1.3×±1.7, canopy ±1.4×±1.8):
@@ -2485,6 +2893,25 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     if (L - cur >= 1.65) layFenceSubRun(ax + ux * cur, az + uz * cur, bx, bz, stone);
   };
   for (const run of prepareFenceRuns(works.fences ?? [])) fence(run.ax, run.az, run.bx, run.bz, run.stone);
+  // Urban residential backyard & garden lot fences exported from C&C `b.lot` polygons (skipping the street-front edge).
+  for (const lot of board.buildings.lots ?? []) {
+    const pts = lot?.pts;
+    if (!pts || pts.length < 6) continue;
+    const m = Math.floor(pts.length / 2);
+    let frontEdge = -1, bestWayD = Infinity;
+    for (let e = 0; e < m; e++) {
+      const mx = ox + 0.5 * (pts[e * 2] + pts[((e + 1) % m) * 2]);
+      const mz = oz + 0.5 * (pts[e * 2 + 1] + pts[((e + 1) % m) * 2 + 1]);
+      const d = streetEdge(mx, mz, 8);
+      if (d < bestWayD) { bestWayD = d; frontEdge = e; }
+    }
+    for (let e = 0; e < m; e++) {
+      if (e === frontEdge && bestWayD < 4.5) continue;
+      const ax = ox + pts[e * 2], az = oz + pts[e * 2 + 1];
+      const bx = ox + pts[((e + 1) % m) * 2], bz = oz + pts[((e + 1) % m) * 2 + 1];
+      fence(ax, az, bx, bz, Boolean(lot.stone));
+    }
+  }
   // A bridge `need` metres long from bank to bank, its middle at x, z and running along u, its deck at `deck`: of stone,
   // as few arches as reach, each of the least span of three that does (js/old-world-works.js WORKS_BRIDGE), `width`
   // wide; or of timber, as few bents as reach, in as few lengths as its longest. Answers how long it is as built, and
@@ -2683,27 +3110,67 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   // back, a side or its front, whichever is clear, its frame to the wall — tall masonry buildings and major fabric
   // works erect a 16th-century wooden construction crane with pulleys & treadwheel windlass. On open ground:
   // scaffold (or wooden derrick crane for major sites) and stacks where it will stand.
-  const clearAt = (x, z, but) => dry(x, z) && streetEdge(x, z, 3) > 0.6 && !placed.some(x, z, 6, (o) => o !== but && rectDist(o, x, z) <= 2.6);
+  const clearAt = (x, z, yaw, scType, but) => {
+    if (!dry(x, z)) return false;
+    const T = CITY_BUILDING_TYPES[scType];
+    const fp = footprint(x, z, T.width, T.length, yaw);
+    if (wayClearance(fp).clearance < 0.45) return false;
+    if (hitsRiverCorridor(fp, 0.3)) return false;
+    if (taken(fp, 0.5)) return false;
+    if (!furnitureClear(x, z, Math.max(T.width, T.length) * 0.5 + 0.5)) return false;
+    return !placed.some(x, z, Math.hypot(T.width, T.length) * 0.5 + 3, (o) => o !== but && cityFootprintsOverlap(fp, o, 0.35));
+  };
   const tallCraneType = cityVariant(CITY_TYPE.SCAFFOLD, null, null, 12);
   for (const site of works.sites ?? []) {
     const x = ox + site.x, z = oz + site.z;
+    const siteDone = Number.isFinite(site.done) ? Math.max(0, Math.min(1, site.done)) : 0.5;
+    const siteStalled = Boolean(site.stalled);
+    if (dry(x, z)) constructionYards.push({ x, z, done: siteDone, stalled: siteStalled, kind: site.kind || 'build' });
     let on = null;
     placed.some(x, z, 1, (o) => { if (rectDist(o, x, z) > 0.5) return false; on = o; return true; });
     if (!on) {
-      if (site.kind !== 'fabric' && clearAt(x, z, null)) {
-        const useCrane = boardHashUnit(Math.round(x) + 17, Math.round(z) - 23) < 0.38;
-        slight(useCrane ? tallCraneType : CITY_TYPE.SCAFFOLD, x, heightAt(x, z), z, boardHashUnit(Math.round(x), Math.round(z)) * Math.PI);
-        built.scaffolds++;
+      if (site.kind !== 'fabric') {
+        const yaw = boardHashUnit(Math.round(x), Math.round(z)) * Math.PI;
+        const useCrane = siteDone >= 0.40 || boardHashUnit(Math.round(x) + 17, Math.round(z) - 23) < 0.38;
+        const scType = useCrane && clearAt(x, z, yaw, tallCraneType, null)
+          ? tallCraneType
+          : clearAt(x, z, yaw, CITY_TYPE.SCAFFOLD, null) ? CITY_TYPE.SCAFFOLD : -1;
+        if (scType >= 0) {
+          slight(scType, x, heightAt(x, z), z, yaw);
+          built.scaffolds++;
+        }
       }
       continue;
     }
-    const tall = (on.h ?? 0) >= 7.5 || Math.max(on.w, on.d) >= 13;
-    const scType = tall ? tallCraneType : CITY_TYPE.SCAFFOLD;
-    const scOff = tall ? 3.2 : 2.8;
-    for (const [ux, uz, half, turn] of [[0, 1, on.d / 2, Math.PI], [1, 0, on.w / 2, -Math.PI / 2], [-1, 0, on.w / 2, Math.PI / 2], [0, -1, on.d / 2, 0]]) {
-      const [px, pz] = local(on, ux * (half + scOff), uz * (half + scOff));
-      if (!clearAt(px, pz, on)) continue;
-      slight(scType, px, heightAt(px, pz), pz, on.yaw + turn); built.scaffolds++;
+    const tall = (on.h ?? 0) >= 7.5 || Math.max(on.w, on.d) >= 13 || siteDone >= 0.55;
+    const candidates = (tall && siteDone >= 0.30) ? [[tallCraneType, 3.2], [CITY_TYPE.SCAFFOLD, 2.8]] : [[CITY_TYPE.SCAFFOLD, 2.8]];
+    let done = false;
+    for (const [scType, scOff] of candidates) {
+      for (const [ux, uz, half, turn] of [[0, 1, on.d / 2, Math.PI], [1, 0, on.w / 2, -Math.PI / 2], [-1, 0, on.w / 2, Math.PI / 2], [0, -1, on.d / 2, 0]]) {
+        const [px, pz] = local(on, ux * (half + scOff), uz * (half + scOff));
+        const scYaw = on.yaw + turn;
+        if (!clearAt(px, pz, scYaw, scType, on)) continue;
+        slight(scType, px, heightAt(px, pz), pz, scYaw); built.scaffolds++;
+        done = true;
+        break;
+      }
+      if (done) break;
+    }
+  }
+  // Plague & quarantine indicators: active funeral pyre outside town edge + dark quarantine marker banner at gate.
+  for (let pi = 0; pi < places.length; pi++) {
+    const pl = places[pi];
+    if (!pl || !(pl.infected > 0 || pl.pyres)) continue;
+    const rOut = Math.max(36, (pl.reach || pl.radius || 70) * 0.92);
+    for (let tries = 0; tries < 10; tries++) {
+      const a = (tries / 10) * Math.PI * 2 + 0.4;
+      const px = pl.x + Math.cos(a) * rOut, pz = pl.z + Math.sin(a) * rOut;
+      if (!dry(px, pz) || streetEdge(px, pz, 4) < 3.0 || placed.some(px, pz, 8, (o) => rectDist(o, px, pz) <= 4)) continue;
+      burningSites.push({ x: px, y: heightAt(px, pz) + 0.65, z: pz, intensity: 1.15, smokeOnly: false, seed: 13.7 + pi * 2.1 });
+      if (!pl.earthen) {
+        slight(CITY_TYPE.STANDARD, px + 3.2, heightAt(px + 3.2, pz), pz, a, CITY_PAINT.DARK + 0.4);
+        built.standards++;
+      }
       break;
     }
   }
@@ -2717,6 +3184,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     return p ? (p.kind === 'park' ? CITY_GROUND.PARK : CITY_GROUND.SQUARE) : CITY_GROUND.YARD;
   };
   const cityTreesAt = (x, z) => {
+    if (nearWindmillClearing(x, z, 2.0)) return CITY_TREES.NONE;
     const p = inSquare(x, z, 0);
     if (p) {
       if (p.kind === 'ground' || streetEdge(x, z, 5) < 4) return CITY_TREES.NONE;
@@ -4148,16 +4616,18 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     if (field.state === BOARD_STANDS.WOOD) kind = LAND.WOOD;
     else if (wild && (field.wood ?? 0) >= 0.5) kind = LAND.WOOD;
     else if (field.state === BOARD_STANDS.TILLED) {
+      const rotN = Math.max(2, field.rotation ?? 3);
+      const yearIdx = Math.floor((board.day ?? 0) / 360);
+      const isFallow = Number.isInteger(field.gf) ? (((field.gf + yearIdx) % rotN) === 0) : (boardHashUnit(id, 3) < 0.38);
       kind = field.kind === BOARD_HELD.GARDEN ? LAND.GARDEN : field.kind === BOARD_HELD.VINE ? LAND.VINES : field.kind === BOARD_HELD.CLOSE ? LAND.OLIVES : field.kind === BOARD_HELD.MEADOW ? LAND.PASTURE
-        // Corn stands one year in two.
-        : boardHashUnit(id, 3) < 0.38 ? LAND.FALLOW : LAND.CORN;
+        : isFallow ? LAND.FALLOW : LAND.CORN;
     } else if (field.state === BOARD_STANDS.PASTURE) kind = LAND.PASTURE;
     else if (field.state === BOARD_STANDS.SCRUB) kind = LAND.SCRUB;
     else if (field.state === BOARD_STANDS.BURNT) kind = LAND.FALLOW;
     // Open waste and unclaimed non-forest ground: open grassland (lone trees come from the model's treeSpots).
     else kind = LAND.PASTURE;
     uses[id] = {
-      kind, wild, place: field.place, heading: field.heading, strip: field.strip,
+      kind, wild, meadow: field.kind === BOARD_HELD.MEADOW, place: field.place, heading: field.heading, strip: field.strip,
       shade: boardHashUnit(id, 17), turn: boardHashUnit(id, 29),
       wooded: false,
       hedged: !wild && boardHashUnit(id, 53) < BOARD_HEDGED_SHARE[kind],
@@ -4288,6 +4758,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     if (!inside(wx, wz, 8) || heightAt(wx, wz) <= BOARD_DRY_M || fieldAt(town.inland, grid, wx, wz) < 4) continue;
     if (fieldAt(town.urban, grid, wx, wz) >= 0.45 || streetEdge(wx, wz, 4) < 3.5 || houseNear(wx, wz, 3.5)) continue;
     if (solids.some(wx, wz, 6, (o) => rectDist(o, wx, wz) < 4)) continue;
+    if (nearWindmillClearing(wx, wz, 2.0)) continue;
     if (woodShareAt(wx, wz) >= 0.45) continue;
     loneFloats.push(wx, wz, rawLone[k + 2], rawLone[k + 3]);
   }
@@ -4344,6 +4815,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   };
   return {
     plan, town, roads, parcelAt, places, seat, inlandWater, ponds, herds, rebuildHerds, wildlife: wildlife.ecology, loneTrees, bridges,
+    chimneys, burningSites, forgeLights, constructionYards, windmillClearings,
     wallCurtains: builtWallSegments,
     riverCut: (riverCuts.length || bankVerts.length) ? { cuts: riverCuts, bankVerts: new Float32Array(bankVerts), bankIndices: new Uint32Array(bankIndices) } : null,
     riverReaches,

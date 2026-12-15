@@ -193,8 +193,34 @@ fn gunneryUpright(centre:vec3f,across:f32,tall:f32,kind:f32,extinction:f32,age:f
   let fire=gunneryFires[index];let raw=gunneryFireIntensity(fire);
   if(raw<=.02){for(var k=0u;k<${GUNNERY_FIRE_VOLUMES}u;k++){gunneryVolumes[slot+k].optical=vec4f(0.0);}return;}
   let pos=gunneryFirePosition(fire);let heat=clamp(raw,.05,1.6);let seed=fire.state.x;
+  let isChimney=fire.state.z>0.5;
   let age=max(0.0,F.camPos.w-fire.burn.w);
   let wind=gunneryWind();
+  if(isChimney){
+    // Occupied house hearths, active bakeries & smithies: continuous overlapping ribbon of delicate pale blue-grey woodsmoke
+    // using all 5 fire-volume slots so puffs never separate into floating beads, fading gently past 140 m (zero flames).
+    let camDist=length(pos-F.camPos.xyz);
+    let distFade=1.0-smoothstep(140.0,340.0,camDist);
+    if(distFade<=0.01){for(var k=0u;k<${GUNNERY_FIRE_VOLUMES}u;k++){gunneryVolumes[slot+k].optical=vec4f(0.0);}return;}
+    let period=7.6;let grow=0.58+0.40*heat;
+    for(var parcel=0u;parcel<${GUNNERY_FIRE_VOLUMES}u;parcel++){
+      let n=f32(parcel);let phase=fract((age+n*(period/${GUNNERY_FIRE_VOLUMES}.0)+seed*2.3)/period);
+      // Smooth rise-in from roof chimney cap and whisper-soft dissolve at top of plume.
+      let riseIn=smoothstep(0.0,0.16,phase);
+      let fadeOut=pow(max(1.0-phase,0.0),1.35);
+      let swell=riseIn*fadeOut;
+      if(swell<.03){gunneryVolumes[slot+parcel].optical=vec4f(0.0);continue;}
+      let lean=phase*(0.55+phase*2.15);
+      let wide=(0.44+phase*1.48)*grow;
+      let tall=(1.05+phase*1.85)*grow;
+      let swayX=sin(phase*5.2+seed*11.0+n*1.3)*(0.14+phase*0.26)*grow;
+      let swayZ=cos(phase*5.2+seed*17.0+n*1.7)*(0.14+phase*0.26)*grow;
+      gunneryVolumes[slot+parcel]=gunneryUpright(
+        vec3f(pos.x+wind.x*lean+swayX,pos.y+(0.22+phase*5.4)*grow,pos.z+wind.z*lean+swayZ),
+        wide,tall,0.0,(0.95+1.10*heat)*swell*distFade,age*.28+n*2.7,seed*97.0+n*29.0,3.0+phase*.8);
+    }
+    return;
+  }
   let pulse=.88+.14*sin(age*11.3+seed*19.0)+.08*cos(age*19.7-seed*7.3);
   let across=(.56+.60*heat)*pulse;let tall=(.98+1.18*heat)*pulse;
   // The roaring body of the flame.
@@ -252,7 +278,8 @@ fn gunneryVolumeRange(index:u32)->f32{let d=gunneryVolumes[index].centre.xyz-F.c
   var clusters:array<vec4f,${fires}>;var count=0u;
   let fires=min(gunneryCounts.fires,GUNNERY_FIRES);
   for(var i=0u;i<fires;i++){
-    let fire=gunneryFires[i];let raw=gunneryFireIntensity(fire);if(raw<=.01){continue;}
+    let fire=gunneryFires[i];if(fire.state.z>0.5){continue;}
+    let raw=gunneryFireIntensity(fire);if(raw<=.01){continue;}
     let pos=gunneryFirePosition(fire);var merged=false;
     for(var c=0u;c<count;c++){
       let d=clusters[c].xyz-pos;
@@ -466,7 +493,7 @@ fn gunneryDensityAndFbm(local:vec3f,age:f32,seed:f32,subtype:f32)->vec2f{
   let boxMax=max(abs(local.x),max(abs(local.y),abs(local.z)));
   let boxGuard=1.0-smoothstep(.74,1.0,boxMax);if(boxGuard<=0.0){return vec2f(0.0,0.0);}
   let isFireSmoke=subtype>=1.8;
-  let firePhase=clamp((subtype-2.0)/0.8,0.0,1.0);
+  let firePhase=clamp((subtype-select(2.0,3.0,subtype>=2.95))/0.8,0.0,1.0);
   let effAge=select(age,0.65+firePhase*1.55,isFireSmoke);
   let curl=gunneryCurlWarp(local,effAge,seed);
   let p=local+curl*select(1.0,0.55,isFireSmoke);
@@ -765,24 +792,33 @@ struct GunneryVolumeVertex{@builtin(position)position:vec4f,@location(0)world:ve
         let multiScatter=exp(-shadowDepth*.34)*.34;
         let powder=1.0-.64*exp(-shadowDepth*2.8);
         let directTransfer=(beer*powder+multiScatter)*phase;
-        let isFireSmoke=subtype>=1.8;
-        let heightGrad=clamp(select(local.y,local.z,isFireSmoke)*.5+.5,0.0,1.0);
+        let isChimneySmoke=subtype>=2.95;
+        let isFireSmoke=subtype>=1.8&&!isChimneySmoke;
+        let heightGrad=clamp(select(local.y,local.z,isFireSmoke||isChimneySmoke)*.5+.5,0.0,1.0);
         let radialRim=clamp(length(local)*1.08,0.0,1.0);
         let creviceAO=mix(.34,1.0,billowRelief);
         let ambientOcclusion=mix(.32,1.0,clamp(heightGrad*.64+radialRim*.36,0.0,1.0))*creviceAO;
         let ambient=(mix(skyHorizon*.36,skyZenith*.72,heightGrad)+lightning)*ambientOcclusion;
-        // Black powder smoke transitions from warm charcoal-slate soot at discharge to
-        // sculpted silver-gray and warm sunlit cumulus wisps with deep slate-blue folds.
+        // Black powder smoke transitions from warm charcoal-slate soot to silver-gray wisps;
+        // hearth chimney woodsmoke stays pale warm-blue woodsmoke; burning pitch stays dark soot.
         let effSoot=select(sootFactor,0.96,isFireSmoke);
         let shadowTint=select(
-          mix(vec3f(.34,.39,.47),vec3f(.19,.18,.18),effSoot*.82),
-          vec3f(.055,.052,.054),
-          isFireSmoke
+          select(
+            mix(vec3f(.34,.39,.47),vec3f(.19,.18,.18),effSoot*.82),
+            vec3f(.055,.052,.054),
+            isFireSmoke
+          ),
+          vec3f(.34,.38,.44),
+          isChimneySmoke
         );
         let litTint=select(
-          mix(vec3f(.95,.93,.89),vec3f(.54,.50,.46),effSoot*.65),
-          vec3f(.24,.22,.21),
-          isFireSmoke
+          select(
+            mix(vec3f(.95,.93,.89),vec3f(.54,.50,.46),effSoot*.65),
+            vec3f(.24,.22,.21),
+            isFireSmoke
+          ),
+          vec3f(.86,.86,.88),
+          isChimneySmoke
         );
         let shadeMix=clamp(beer*.62+billowRelief*.46-.06,0.0,1.0);
         let cloudAlbedo=mix(shadowTint,litTint,shadeMix);

@@ -6,24 +6,24 @@
  "archetype": 5,
  "label": "Lateen Caravel",
  "source": {
-  "vertices": 99707,
-  "indices": 221139,
+  "vertices": 103262,
+  "indices": 226035,
   "shards": 288,
-  "key": "6d3a94c06c469a5dbfd1a3c103b830271050d25399ebc57cdcff248b1b18bd58",
+  "key": "a19d99cb8e4abf9c2edd219c9d768bad343c6715c3a1c9493b2bace7f5be1036",
   "surface": {
-   "area": 403.64659663364733,
+   "area": 450.76622445576066,
    "centroid": [
-    0.135261341920539,
-    1.9102422736630669,
-    0.5100280297461077
+    0.1211216676883854,
+    1.6953393639564225,
+    0.3540777891009705
    ],
    "materials": {
-    "0": 34.23807390751962,
-    "1": 81.59473880236546,
+    "0": 49.88892981918612,
+    "1": 112.3251937567076,
     "2": 2.1408180480282755,
     "3": 11.13510966880293,
-    "4": 48.08735603512386,
-    "5": 8.340280551014214,
+    "4": 47.28119140695841,
+    "5": 9.88476213528726,
     "6": 5.435045793911616,
     "7": 0.9705183403163755,
     "8": 0.09411837834275268,
@@ -56,14 +56,14 @@
   "rode": 0
  },
  "clusters": {
-  "count": 1976,
-  "triangles": 116105,
+  "count": 2001,
+  "triangles": 117631,
   "levels": 11,
-  "roots": 850,
+  "roots": 878,
   "groups": 567,
-  "parts": 478,
+  "parts": 479,
   "rootError": 13.8176,
-  "rootTriangles": 36601
+  "rootTriangles": 38239
  },
  "far": {
   "voxel": 0.0693,
@@ -99,12 +99,12 @@
   "baseVertices": 3998,
   "baseError": 0.5115,
   "baseGeometric": 0.5115,
-  "steps": 3987,
+  "steps": 3986,
   "coreTriangles": 4,
   "depth": 12,
   "errorRange": [
    0.5115,
-   33.0057
+   32.9892
   ],
   "inflateMax": 0.7831,
   "euler": -2,
@@ -120,9 +120,9 @@
   "rxSide": 6.9022,
   "rxEnd": 1.533,
   "colour": [
-   0.52904,
-   0.45084,
-   0.35548
+   0.52805,
+   0.44983,
+   0.35475
   ]
  },
  "bound": {
@@ -136,30 +136,30 @@
  "poses": 15,
  "files": {
   "body.bin": {
-   "bytes": 4333216,
-   "sha256": "e70cc8df3f53a75db54e82af16080f16cebe88f207c6ac298f34da2567ee0b67",
+   "bytes": 4438432,
+   "sha256": "810505fb2223b27d4a473061e3fabe06021d516ac9d8058878f3c96c94864ffc",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 1390333,
-    "sha256": "064eef25f7ebdbfe7faacab326a43bc4294323cdcb5da0e2ba34fbfc8e03afbb"
+    "bytes": 1417434,
+    "sha256": "cea2f246aded224807eac1355d01e8951719b271571f389f252025fb9715d3fd"
    }
   },
   "vertices.bin": {
-   "bytes": 3589452,
-   "sha256": "62535eeadfe4c1c7a8cdb910a9cf1f20f59b96ed04bc65c2e5facd621aef97ce",
+   "bytes": 3717432,
+   "sha256": "53af74865c0ae2ee66546772fd13e6fe9fc27aca7efe832a6050225095521827",
    "gzip": {
     "file": "vertices.bin.gz",
-    "bytes": 839319,
-    "sha256": "c523d968a11b139321bb2fa5d9770e7dfd18b5a6b0c748ebb2d9fd130ec8d9f4"
+    "bytes": 864399,
+    "sha256": "70d52e8b3957fd2ee7c7fb804a6300805cb899c2bf4b29e2987b33dfa62151b3"
    }
   },
   "shards.bin": {
-   "bytes": 398828,
-   "sha256": "8b171d8bedf4be74d4e85e9abfdb961499897be18f413acfd033008bbd0efeda",
+   "bytes": 413048,
+   "sha256": "25d205be8231d1598d4dc834242cee60330755a554e84021f0e5f5a75e35d01a",
    "gzip": {
     "file": "shards.bin.gz",
-    "bytes": 7471,
-    "sha256": "1893d01c7587664233a1d21b3b1005bcbbd47142a185eaa15f8486fa2d8dd414"
+    "bytes": 7505,
+    "sha256": "b26746850a4fd9ff8324503e7de994fa4afaddf2da51324488d90f226be41c86"
    }
   }
  }

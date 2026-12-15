@@ -11,16 +11,19 @@ import { CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER, CONTI
 export const ANIMAL_CONTINUUM_FORMAT = 'waterworld.animal-continuum';
 export const ANIMAL_CONTINUUM_VERSION = CONTINUUM_ATLAS_VERSION;
 
-// The catalogue. A herd's species is its type; the sea's animals follow; wild game & coastal birds follow them.
+// The catalogue. A herd's species is its type; the sea's animals follow; wild game & coastal birds follow them;
+// sculpted farm implements (14 = wooden plow) follow as textured vehicles.
 export const ANIMAL_CONTINUUM_TYPES = Object.freeze([
   'sheep', 'cattle', 'swine', 'horse', 'wain', 'coach', 'ox cart',
   'dolphin', 'shark', 'whale',
   'deer', 'rabbit', 'pigeon', 'gull',
+  'wooden plow',
 ]);
 export const ANIMAL_TYPE = Object.freeze({
   sheep: 0, cattle: 1, swine: 2, horse: 3, wain: 4, coach: 5, oxCart: 6,
   dolphin: 7, shark: 8, whale: 9,
   deer: 10, rabbit: 11, pigeon: 12, gull: 13,
+  woodenPlow: 14,
 });
 // How a type is jointed and worn: a herd/wild quadruped (its coat), a road vehicle (its coat; a joint a shard),
 // a sea animal bent by its stroke (its colour), the whale (its colour and its texture's place), or an articulated
@@ -28,7 +31,7 @@ export const ANIMAL_TYPE = Object.freeze({
 export const ANIMAL_FAMILY = Object.freeze({ livestock: 0, vehicle: 1, sea: 2, whale: 3, bird: 4 });
 // The herd/wild quadruped rig's largest downward neck-and-head pitch while grazing, by species (radians).
 export const ANIMAL_CONTINUUM_GRAZE_PITCH = Object.freeze([
-  0.52, 0.44, 0.28, 0.40, 0, 0, 0, 0, 0, 0, 0.56, 0.32, 0, 0,
+  0.52, 0.44, 0.28, 0.40, 0, 0, 0, 0, 0, 0, 0.56, 0.32, 0, 0, 0,
 ]);
 
 // The joints. A herd/wild quadruped: its body, neck, four legs, the four feet each leg lifts, its tail, its saddle
@@ -127,8 +130,9 @@ export const LIVESTOCK_TEXTURE_ASSETS = Object.freeze([
   'assets/wildlife/game/wildlife-pigeon.jpg',
   'assets/wildlife/game/wildlife-gull.jpg',
   'assets/animal-continuum/livestock-tack.jpg',
+  'assets/animal-continuum/vehicle-plow.jpg',
 ]);
-// Packed OpenGL tangent-space normal (RGB) + linear roughness (A) detail maps matching LIVESTOCK_TEXTURE_ASSETS (0..8).
+// Packed OpenGL tangent-space normal (RGB) + linear roughness (A) detail maps matching LIVESTOCK_TEXTURE_ASSETS (0..9).
 export const LIVESTOCK_DETAIL_ASSETS = Object.freeze([
   'assets/animal-continuum/livestock-sheep-detail.webp',
   'assets/animal-continuum/livestock-cattle-detail.webp',
@@ -139,6 +143,7 @@ export const LIVESTOCK_DETAIL_ASSETS = Object.freeze([
   'assets/wildlife/game/wildlife-pigeon-detail.webp',
   'assets/wildlife/game/wildlife-gull-detail.webp',
   'assets/animal-continuum/livestock-tack-detail.webp',
+  'assets/animal-continuum/vehicle-plow-detail.webp',
 ]);
 // High-resolution Nano Banana 3 de-lit albedo + packed tangent-normal/roughness detail maps
 // for procedural sea animals (dolphin = species 7, shark = species 8), spelled out literally.

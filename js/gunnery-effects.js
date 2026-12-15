@@ -9,7 +9,7 @@ import {surfaceWaveGroups} from './surface-bindings.js';
 
 // shots: guns whose flash and jet of smoke are still in the air. banks: the smoke those guns leave between them.
 // bankSeconds is the longest a bank hangs, in a dead calm; in a wind it is gone, and its record dropped, sooner.
-export const GUNNERY_FX_LIMITS=Object.freeze({shots:128,banks:48,impacts:96,projectiles:128,arcSegments:256,fires:48,drawnVolumes:256,
+export const GUNNERY_FX_LIMITS=Object.freeze({shots:128,banks:48,impacts:96,projectiles:128,arcSegments:256,fires:64,drawnVolumes:256,
   flashSeconds:GUNNERY_SMOKE_SECONDS.flash,jetSeconds:GUNNERY_SMOKE_SECONDS.jet,bankSeconds:GUNNERY_SMOKE_SECONDS.bank,impactSeconds:8});
 // A record outlives what the GPU draws from it by this much, in seconds, so the two never disagree by a frame.
 const GUNNERY_RECORD_MARGIN=Object.freeze({shot:.25,bank:1});
@@ -27,7 +27,7 @@ const gunneryFxClamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 export const GUNNERY_FIRE_TOLERANCE=.004;
 export function createGunneryFireLedger(limit=GUNNERY_FX_LIMITS.fires){
   const width=GUNNERY_FIRE_RECORD_FLOATS,records=new Float32Array(limit*width);
-  const slots=Array.from({length:limit},()=>({live:false,hull:-1,x:0,y:0,z:0,seed:0,at:0,intensity:0,rate:0,started:0,seen:0}));
+  const slots=Array.from({length:limit},()=>({live:false,hull:-1,x:0,y:0,z:0,seed:0,at:0,intensity:0,rate:0,started:0,seen:0,smokeOnly:false}));
   const burningHulls=new Set();
   let count=0,clock=0,first=limit,last=-1;
   const touch=k=>{if(k<first)first=k;if(k>last)last=k;};
@@ -36,7 +36,7 @@ export function createGunneryFireLedger(limit=GUNNERY_FX_LIMITS.fires){
     if(!s.live){records.fill(0,o,o+width);return;}
     records[o]=s.x;records[o+1]=s.y;records[o+2]=s.z;records[o+3]=s.hull;
     records[o+4]=s.at;records[o+5]=s.intensity;records[o+6]=s.rate;records[o+7]=s.started;
-    records[o+8]=s.seed;records[o+9]=1;records[o+10]=0;records[o+11]=0;
+    records[o+8]=s.seed;records[o+9]=1;records[o+10]=s.smokeOnly?1:0;records[o+11]=0;
   }
   return {records,slots,burningHulls,width,
     get count(){return count;},
@@ -53,8 +53,8 @@ export function createGunneryFireLedger(limit=GUNNERY_FX_LIMITS.fires){
         const f=fires[k],s=slots[k],hull=Number.isInteger(hulls?.[k])&&hulls[k]>=0&&f?.localPosition?hulls[k]:-1;
         const at=hull>=0?f.localPosition:f?.position,intensity=gunneryFxFinite(f?.intensity);
         if(!at||!(intensity>.02)||![at[0],at[1],at[2]].every(Number.isFinite)){if(s.live){s.live=false;write(k);touch(k);}continue;}
-        const seed=gunneryFxFinite(f.seed,1.7),age=Math.max(0,gunneryFxFinite(f.age));
-        const same=s.live&&s.hull===hull&&s.seed===seed;
+        const seed=gunneryFxFinite(f.seed,1.7),age=Math.max(0,gunneryFxFinite(f.age)),smokeOnly=Boolean(f.smokeOnly);
+        const same=s.live&&s.hull===hull&&s.seed===seed&&s.smokeOnly===smokeOnly;
         const moved=!same||Math.abs(s.x-at[0])+Math.abs(s.y-at[1])+Math.abs(s.z-at[2])>1e-3;
         // Its pace since the record was last written. A blow that fed or doused it is no pace: it shows as a
         // jump no burning makes in one step, and the pace it had is kept.
@@ -64,7 +64,7 @@ export function createGunneryFireLedger(limit=GUNNERY_FX_LIMITS.fires){
         const drifted=!same||Math.abs(gunneryFxClamp(s.intensity+s.rate*(time-s.at),0,1.65)-intensity)>GUNNERY_FIRE_TOLERANCE;
         const restarted=!same||Math.abs(time-s.started-age)>.5;
         if(!moved&&!drifted&&!restarted)continue;
-        s.live=true;s.hull=hull;s.x=at[0];s.y=at[1];s.z=at[2];s.seed=seed;s.at=time;s.intensity=intensity;
+        s.live=true;s.hull=hull;s.x=at[0];s.y=at[1];s.z=at[2];s.seed=seed;s.at=time;s.intensity=intensity;s.smokeOnly=smokeOnly;
         s.rate=!same?0:Math.abs(pace)<=.1?pace:s.rate;
         if(restarted)s.started=time-age;
         write(k);touch(k);

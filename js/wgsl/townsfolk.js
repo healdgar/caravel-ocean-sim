@@ -6,7 +6,14 @@
 // something befalls them. js/town-shots.js says what it is given.
 import { FRAME_WGSL, SIM_CLOCK_LOOP_S } from './common.js';
 import { RAIN_WEATHER_STUB, TIDE_STATE_STUB } from './celestial.js';
-import { ROUTE_STEP_M, WALKER_VENDOR_FLAG } from '../town-streets.js';
+import {
+  HELD_PROP_CATALOG, ROUTE_STEP_M, WALKER_PROP_ATTACH, WALKER_PROP_ATTACH_SHIFT, WALKER_PROP_SLOT_SHIFT,
+  WALKER_VENDOR_FLAG, WALKER_WORK_CLIP, WALKER_WORK_CLIP_SHIFT, WALKER_WORK_WALKING_BIT, packWalkerWorkFlags,
+} from '../town-streets.js';
+export {
+  HELD_PROP_CATALOG, WALKER_PROP_ATTACH, WALKER_PROP_ATTACH_SHIFT, WALKER_PROP_SLOT_SHIFT,
+  WALKER_WORK_CLIP, WALKER_WORK_CLIP_SHIFT, WALKER_WORK_WALKING_BIT, packWalkerWorkFlags,
+};
 import { CREW_WALK_CYCLE_METRES } from '../crew-motion.js';
 import { CREW_CONTINUUM_ORDER_IMPORTANT, CREW_CONTINUUM_ORDER_MOUNTED, CREW_CONTINUUM_PLACED_WGSL } from './crew-continuum.js';
 import { HUMAN_MORPH_WGSL } from './human-morph.js';
@@ -72,7 +79,8 @@ struct Walker {first:u32,count:u32,phase:f32,speed:f32,side:f32,pauseAt:f32,paus
 // caps: (activeCapBody0, activeCapBody1, totalPeople, 0). hours stays at word 26 of the block.
 // worldOffset: (ox, oz, 0, 0) floating-origin shift from unshifted port coordinates into camera-world coordinates.
 // engage: (walkerIdx+1, targetWorldX, targetWorldZ, active) so an engaged citizen halts, freezes schedule clock, and turns to face the captain.
-struct TownCrowd {clips:array<vec4u,6>,second:u32,looks:u32,hours:f32,ride:u32,caps:vec4u,worldOffset:vec4f,engage:vec4f};
+// workClips: per body (3 vec4u each = 6 total): [0]=(carryFirst,carryFrames,workFirst,workFrames), [1]=(swingFirst,swingFrames,plowFirst,plowFrames), [2]=(staffFirst,staffFrames,0,0).
+struct TownCrowd {clips:array<vec4u,6>,second:u32,looks:u32,hours:f32,ride:u32,caps:vec4u,worldOffset:vec4f,engage:vec4f,workClips:array<vec4u,6>};
 struct TownShot {start:vec3f,strike:f32,end:vec3f,blast:f32,reach:f32,seed:f32,padding:vec2f};
 struct TownShots {count:u32,list:array<TownShot,${TOWN_SHOT_LIMIT}>};
 // lane: how far aside of their way's centreline they are, in metres toward its right hand going out along it. It is
@@ -914,7 +922,12 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let shownAge=select(realAge,u32(clamp(round(lifeStage.w),1.0,127.0)),realAge==0u);
   let model=w.flags&1u;
   let plain=crowd.clips[model*3u];let fright=crowd.clips[model*3u+1u];let fall=crowd.clips[model*3u+2u];
-  var first=plain.z;var frames=plain.w;var frame=0.0;var looped=true;
+  let wcA=crowd.workClips[model*3u];let wcB=crowd.workClips[model*3u+1u];let wcC=crowd.workClips[model*3u+2u];
+  let workClipId=(w.flags>>16u)&15u;
+  let heldPropSlot=(w.flags>>20u)&63u;
+  let propAttach=(w.flags>>26u)&3u;
+  let workWhileWalk=(w.flags&${WALKER_WORK_WALKING_BIT >>> 0}u)!=0u;
+  var first=plain.z;var frames=plain.w;var frame=0.0;var looped=true;var activeWork=false;
   let breathing=(time+w.phase*97.0)*20.0;
   if(fate.mode==ABOUT){
     if(isMounted){
@@ -924,6 +937,31 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       var cycle=walked/${TOWN_RIDE_CYCLE_METRES.toFixed(3)}+w.phase*7.0;
       if(stopped){cycle=breathing/(f32(frames)*2.5);}
       frame=fract(cycle)*f32(frames);
+    }else if(!isEngaged&&workClipId==1u&&wcA.y>0u&&(workWhileWalk||!stopped)){
+      // Carrying crate / grain sack / cloth bale / barrel / basket in both hands.
+      first=wcA.x;frames=wcA.y;activeWork=true;
+      var cycle=walked/(${CREW_WALK_CYCLE_METRES.toFixed(3)}*bodyScale)+w.phase*7.0;
+      if(stopped){cycle=0.05*sin(breathing*0.08)+0.25;}
+      frame=fract(cycle)*f32(frames);
+    }else if(!isEngaged&&workClipId==4u&&wcB.w>0u){
+      // Plowman walking behind twin wooden plow handles.
+      first=wcB.z;frames=wcB.w;activeWork=true;
+      var cycle=walked/(${CREW_WALK_CYCLE_METRES.toFixed(3)}*bodyScale)+w.phase*7.0;
+      if(stopped){cycle=0.04*sin(breathing*0.08);}
+      frame=fract(cycle)*f32(frames);
+    }else if(!isEngaged&&workClipId==5u&&wcC.y>0u&&!stopped){
+      // Walking with upright shepherd's crook / bread peel / long pole.
+      first=wcC.x;frames=wcC.y;activeWork=true;
+      var cycle=walked/(${CREW_WALK_CYCLE_METRES.toFixed(3)}*bodyScale)+w.phase*7.0;
+      frame=fract(cycle)*f32(frames);
+    }else if(!isEngaged&&stopped&&workClipId==3u&&wcB.y>0u){
+      // Active rhythmic tool swing (hammering, chopping, hoeing, reaping at site/shop/field).
+      first=wcB.x;frames=wcB.y;activeWork=true;
+      frame=fract((time*0.78+w.phase*13.0))*f32(frames);
+    }else if(!isEngaged&&stopped&&(workClipId==2u||(isVendor&&workClipId==0u))&&wcA.w>0u){
+      // Active standing bench/shop/market-stall work cycle.
+      first=wcA.z;frames=wcA.w;activeWork=true;
+      frame=fract((time*0.52+w.phase*11.0))*f32(frames);
     }else{
       // A stride's frame follows the ground covered, scaled by leg length (bodyScale) so children's feet never slide!
       var cycle=walked/(${CREW_WALK_CYCLE_METRES.toFixed(3)}*bodyScale)+w.phase*7.0;
@@ -982,7 +1020,9 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   // The fallen and the hurt are cut finer, mounted riders carry bit 0, bits 8..14 carry their age, and anyone in the sea is wet through.
   let important=select(0u,${CREW_CONTINUUM_ORDER_IMPORTANT}u,fate.mode>=FALLING||dmgCode>0u||isEngaged)|select(0u,${CREW_CONTINUUM_ORDER_MOUNTED}u,isMounted)|(shownAge<<8u);
   let wet=select(0u,${TOWNSFOLK_SEA_MOISTURE}u,!dry);
-  placed[select(0u,crowd.second,model==1u)+kept]=CrewPlaced(transform,vec4u(first+whole,first+after,first+whole,model*crowd.looks+w.look%crowd.looks),vec4f(blend,0.0,0.0,0.0),vec4u(id.x,dmgCode,important,wet));
+  let showHeld=fate.mode==ABOUT&&!isMounted&&!isEngaged&&(heldPropSlot>0u)&&(activeWork||workWhileWalk||workClipId==2u||workClipId==3u||workClipId==5u);
+  let heldPacked=select(0u,heldPropSlot|(propAttach<<6u)|(select(0u,1u,activeWork)<<8u),showHeld);
+  placed[select(0u,crowd.second,model==1u)+kept]=CrewPlaced(transform,vec4u(first+whole,first+after,first+whole,model*crowd.looks+w.look%crowd.looks),vec4f(blend,0.0,f32(heldPacked),f32(workClipId)),vec4u(id.x,dmgCode,important,wet));
 }
 `;
 export const TOWNSFOLK_RESET = /* wgsl */ `

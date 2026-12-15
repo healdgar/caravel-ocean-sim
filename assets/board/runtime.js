@@ -2473,6 +2473,133 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
     // Where they go is said by its name where it has one (the model's own, as its sheets name it).
     const named = buildingNamer();
     const churchNamed = (at) => { const b = at && s.buildings.find((one) => one.arch === 'temple' && one.x === at.x && one.z === at.z); return b ? named(b) : null; };
+    const activeProjects = (W.projects || []).filter((q) => q && !q.dead && (q.si === si || q.site?.si === si) && Number.isFinite(q.x ?? q.f?.x ?? q.site?.f?.x ?? q.site?.x));
+    const dockedShips = (W.ships || []).filter((sh) => sh && sh.port === si && (sh.phase === 'dock' || sh.phase === 'in'));
+    const portLanding = s.harbor ? landingSeen(s) : null;
+    const quayWarehouse = (s.buildings || []).find((b) => b && b.state === 'sound' && (b.arch === 'granary' || b.arch === 'warehouse' || b.arch === 'storage' || b.arch === 'shop')) || marketCenter;
+    const seasonNow = typeof seasonIdx === 'function' ? seasonIdx() : Math.floor((((day() % 360) + 360) % 360) / 90);
+    const cargoPool = (() => {
+      const st = s.stores || {};
+      const out = [];
+      if ((st.grain || 0) + (st.flour || 0) > 10) out.push('grain-sacks');
+      if ((st.cloth || 0) + (st.wool || 0) + (st.silk || 0) > 5) out.push('cloth-bale');
+      if ((st.wine || 0) + (st.ale || 0) + (st.oil || 0) + (st.fish || 0) > 5) out.push('oak-barrel');
+      out.push('cargo-crate');
+      return out;
+    })();
+    const bldThreshold = (b) => {
+      if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.z)) return null;
+      const ry = Number.isFinite(b.ry) ? b.ry : 0;
+      const dist = ((Number(b.d) || 6) * 0.5) + 1.65;
+      return snapStreet({ x: b.x + Math.sin(ry) * dist, z: b.z + Math.cos(ry) * dist });
+    };
+    const workPlanFor = (p, c, goal, what, isMounted) => {
+      const age = ageYrs(p);
+      const tr = String(p.tr || '').toLowerCase();
+      const wStr = String(what || '').toLowerCase();
+      if (isMounted || goal === 'church') return null;
+      if (age < 14) {
+        if (wStr.includes('fetching water')) return { workClip: 'carry', heldProp: 'wooden-bucket', propAttach: 'hand_r', workWhileWalking: true };
+        return null;
+      }
+      if (!sunday && activeProjects.length && (
+        tr === 'mason' || tr === 'carpenter' || tr === 'thatcher' || tr === 'builder' || tr === 'stonecutter' || tr === 'bricklayer'
+        || (tr === 'quarryman' && (p.id % 2 === 0))
+        || (tr === 'laborer' && (p.id % 3 === 0))
+      )) {
+        const q = activeProjects[p.id % activeProjects.length];
+        const qx = q.x ?? q.f?.x ?? q.site?.f?.x ?? q.site?.x;
+        const qz = q.z ?? q.f?.z ?? q.site?.f?.z ?? q.site?.z;
+        const ang = (((p.id * 2654435761) >>> 0) / 4294967296) * Math.PI * 2;
+        const sitePt = snapStreet({ x: qx + Math.cos(ang) * 5.8, z: qz + Math.sin(ang) * 5.8 });
+        const title = q.title || q.kind || q.type || 'new works';
+        if (tr === 'laborer') {
+          const isBucket = (p.id % 2) === 0;
+          return {
+            workClip: 'carry', heldProp: isBucket ? 'wooden-bucket' : 'cargo-crate', propAttach: isBucket ? 'hand_r' : 'cradle', workWhileWalking: true,
+            to: sitePt, open: true, there: `hauling materials to ${title}`,
+          };
+        }
+        const usesAxe = tr === 'carpenter' || tr === 'thatcher';
+        return {
+          workClip: 'swing', heldProp: usesAxe ? 'tool-axe' : 'tool-hammer', propAttach: 'hand_r', workWhileWalking: false,
+          to: sitePt, open: true, there: `${usesAxe ? 'framing timber at' : 'building'} ${title}`,
+        };
+      }
+      if (!sunday && portLanding && (dockedShips.length > 0 || tr === 'porter' || tr === 'stevedore' || tr === 'dockhand') && (
+        tr === 'porter' || tr === 'stevedore' || tr === 'dockhand' || tr === 'boatman' || tr === 'sailor' || tr === 'mariner'
+        || (tr === 'carter' && (p.id % 2 === 0))
+        || (tr === 'laborer' && dockedShips.length > 0 && (p.id % 3 === 1))
+      )) {
+        const parcel = cargoPool[p.id % cargoPool.length];
+        const quayPt = snapStreet(spreadMarketSpot(portLanding, p.id, 3.0, 5.5));
+        const storePt = snapStreet(quayWarehouse);
+        return {
+          workClip: 'carry', heldProp: parcel, propAttach: 'cradle', workWhileWalking: true,
+          to: quayPt, beatB: storePt, open: true,
+          there: dockedShips.length ? 'loading cargo aboard ships at the quay' : 'hauling cargo along the quay',
+        };
+      }
+      if (!sunday && !c.chores && (c.workIn || c.door || (typeof TRADE_ARCH === 'object' && TRADE_ARCH?.[p.tr]))) {
+        const roomBld = (p.craft?.room != null && W.bldList?.[p.craft.room])
+          || (c.work && (s.buildings || []).find((b) => b && b.state === 'sound' && Math.abs(b.x - c.work.x) < 0.5 && Math.abs(b.z - c.work.z) < 0.5))
+          || null;
+        const shopPt = roomBld ? bldThreshold(roomBld) : null;
+        const shopAct = (() => {
+          if (tr === 'smith' || tr === 'blacksmith' || tr === 'armourer' || tr === 'goldsmith' || tr === 'mason' || tr === 'cobbler' || tr === 'wheelwright') {
+            return { workClip: 'swing', heldProp: 'tool-hammer', propAttach: 'hand_r', workWhileWalking: false };
+          }
+          if (tr === 'carpenter' || tr === 'cooper' || tr === 'shipwright' || tr === 'fletcher') {
+            return { workClip: 'swing', heldProp: 'tool-axe', propAttach: 'hand_r', workWhileWalking: false };
+          }
+          if (tr === 'baker') {
+            return { workClip: 'work', heldProp: 'tool-bread-peel', propAttach: 'hand_r', workWhileWalking: false };
+          }
+          if (tr === 'weaver' || tr === 'tailor' || tr === 'draper' || tr === 'clothier' || tr === 'dyer' || tr === 'fuller') {
+            return { workClip: 'work', heldProp: 'cloth-bale', propAttach: 'cradle', workWhileWalking: false };
+          }
+          if (tr === 'miller') {
+            return { workClip: 'carry', heldProp: 'grain-sacks', propAttach: 'cradle', workWhileWalking: true };
+          }
+          if (tr === 'brewer' || tr === 'vintner') {
+            return { workClip: 'carry', heldProp: 'oak-barrel', propAttach: 'cradle', workWhileWalking: true };
+          }
+          if (tr === 'butcher' || tr === 'chandler' || tr === 'potter' || tr === 'tanner' || tr === 'merchant' || tr === 'trader' || tr === 'spicer' || tr === 'apothecary') {
+            return { workClip: 'work', heldProp: 'wicker-basket', propAttach: 'cradle', workWhileWalking: false };
+          }
+          return null;
+        })();
+        if (shopAct) {
+          return { ...shopAct, ...(shopPt ? { to: shopPt, open: true } : { open: true }) };
+        }
+      }
+      if (!sunday) {
+        if (tr === 'shepherd' || tr === 'herdsman' || wStr.includes('minding the sheep') || wStr.includes('minding the cattle')) {
+          return { workClip: 'staff', heldProp: 'tool-shepherd-crook', propAttach: 'staff', workWhileWalking: true, open: true };
+        }
+        if (tr === 'woodcutter' || tr === 'forester' || wStr.includes('felling timber')) {
+          return { workClip: 'swing', heldProp: 'tool-axe', propAttach: 'hand_r', workWhileWalking: false, open: true };
+        }
+        if (wStr.includes('reaping') || wStr.includes('binding sheaves') || wStr.includes('hay') || (wStr.includes('meadow') && seasonNow >= 1)) {
+          return { workClip: 'swing', heldProp: 'tool-scythe', propAttach: 'cradle', workWhileWalking: false, open: true };
+        }
+        if (wStr.includes('plough') || wStr.includes('sowing') || wStr.includes('weeding') || wStr.includes('field') || wStr.includes('vine') || wStr.includes('orchard') || tr === 'farmer' || tr === 'peasant' || tr === 'cottar') {
+          const reap = seasonNow === 2;
+          return { workClip: 'swing', heldProp: reap ? 'tool-scythe' : 'tool-hoe', propAttach: reap ? 'cradle' : 'hand_r', workWhileWalking: false, open: true };
+        }
+        if (tr === 'quarryman' || tr === 'miner' || wStr.includes('quarry') || wStr.includes('mine-head')) {
+          return { workClip: 'swing', heldProp: 'tool-hammer', propAttach: 'hand_r', workWhileWalking: false, open: true };
+        }
+        if (tr === 'fisher' || wStr.includes('at the nets')) {
+          const bucket = (p.id % 2) === 0;
+          return { workClip: 'carry', heldProp: bucket ? 'wooden-bucket' : 'wicker-basket', propAttach: bucket ? 'hand_r' : 'cradle', workWhileWalking: true, open: true };
+        }
+      }
+      if (goal === 'errand' && (p.id % 3 === 0)) {
+        return { workClip: 'carry', heldProp: (p.id % 6 === 0) ? 'wooden-bucket' : 'wicker-basket', propAttach: 'hand_r', workWhileWalking: true };
+      }
+      return null;
+    };
     for (const c of plan) {
       const p = c.p, walker = { ...c };
       let to = c.work, goal = 'work', there = c.what, open = !c.workIn;
@@ -2484,6 +2611,12 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
         there = sign ? `at ${sign}` : shop ? `at the ${ARCH[shop.arch]?.[4] ?? shop.arch}` : 'at the market';
       } else if (ageYrs(p) < 14) goal = 'play';
       const sInfo = soul(p);
+      const act = workPlanFor(p, c, goal, there, Boolean(sInfo.mounted));
+      if (act) {
+        if (act.to) to = act.to;
+        if (act.there) there = act.there;
+        if (act.open !== undefined) open = act.open;
+      }
       if (sInfo.mounted && si === 0 && g?.N?.length) {
         const landPt = landingSeen(s);
         const rawPalace = landPt ? { x: s.pos.x * 0.55 + landPt.x * 0.45, z: s.pos.z * 0.55 + landPt.z * 0.45 } : s.pos;
@@ -2495,8 +2628,18 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
       planWalk(walker, to, goal);
       const route = [];
       for (const q of walker.route) route.push(r1(q.x), r1(q.z));
-      // Out of doors the work is a beat: up the furrow and back, from tree to tree, about the lane at play.
-      if (goal !== 'church' && goal !== 'errand' && c.fw && !sInfo.mounted) route.push(r1(c.fw.B.x), r1(c.fw.B.z));
+      // Out of doors the work is a beat: up the furrow and back, stevedore quay shuttle, from tree to tree, about the lane at play.
+      if (goal !== 'church' && goal !== 'errand' && !sInfo.mounted) {
+        if (act?.beatB && Number.isFinite(act.beatB.x) && Number.isFinite(act.beatB.z)) {
+          const shuttle = { g, p: { id: p.id }, x: to.x, z: to.z };
+          planWalk(shuttle, act.beatB, 'work');
+          for (let sk = 1; sk < (shuttle.route?.length || 0); sk++) {
+            route.push(r1(shuttle.route[sk].x), r1(shuttle.route[sk].z));
+          }
+        } else if (c.fw) {
+          route.push(r1(c.fw.B.x), r1(c.fw.B.z));
+        }
+      }
       // Small secondary villages/hamlets may have sparse street graphs or home-bound tasks whose route collapses < 4.5 m:
       // give those residents a natural village stroll so every settlement keeps live walking folk.
       let routeLen = 0;
@@ -2535,6 +2678,12 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
         pace: sInfo.mounted ? 1.85 : r3(c.pace / 2),
         home: [r1(c.home.x), r1(c.home.z)],
         route,
+        ...(act?.workClip ? {
+          workClip: act.workClip,
+          heldProp: act.heldProp || null,
+          propAttach: act.propAttach || 'hand_r',
+          ...(act.workWhileWalking ? { workWhileWalking: true } : {}),
+        } : {}),
       });
     }
     const MARKET_TRADES = new Set(['merchant', 'baker', 'butcher', 'weaver', 'tailor', 'potter', 'brewer', 'cobbler', 'chandler', 'tanner', 'fisher', 'miller']);
@@ -2643,11 +2792,29 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
   }
 
   function board() {
+    const todayNow = day();
+    const activeRepairBlds = new Set();
+    for (const q of W.projects || []) {
+      if (!q || q.dead) continue;
+      if (q.target != null && W.bldList?.[q.target]) activeRepairBlds.add(W.bldList[q.target]);
+    }
+    const storeFillOf = (s) => {
+      const st = s?.stores || {};
+      const tot = (st.grain || 0) + (st.flour || 0) + (st.wine || 0) + (st.cloth || 0) + (st.timber || 0) + (st.salt || 0) + (st.fish || 0);
+      return Math.max(0, Math.min(1, tot / Math.max(40, (s?.pop || 80) * 1.4)));
+    };
     const places = W.settlements.map((s, at) => ({
       name: s.name, kind: s.kind, role: s.role, culture: s.cult, people: Math.round(s.pop), x: r1(s.pos.x), z: r1(s.pos.z),
       radius: r1(s.radius || 0), reach: r1(s.extentR || 0), paved: r1(s.paveR || 0), harbour: Boolean(s.harbor), river: Boolean(s.river),
       founded: s.origin ? { kind: s.origin.kind, year: s.origin.foundedAD, layout: s.origin.layout } : null, layout: s.mode || null,
       walls: s.walls || 0,
+      ...(s.wallDmg?.length ? { wallDmg: list(s.wallDmg, r3) } : {}),
+      ...(s.breachUntil > todayNow ? { breachUntil: r1(s.breachUntil) } : {}),
+      ...(s.infected > 0 ? { infected: Math.round(s.infected) } : {}),
+      ...(s.pyres ? { pyres: true } : {}),
+      ...(s.quarantineUntil > todayNow ? { quarantineUntil: r1(s.quarantineUntil) } : {}),
+      ...(s.festivalUntil > todayNow ? { festivalUntil: r1(s.festivalUntil) } : {}),
+      storeFill: r3(storeFillOf(s)),
       // A place of a people with ways of its own (scripts/board-native.mjs) builds in earth and timber: its ways are
       // trodden, its open places bare ground, its wall a palisade of stakes.
       ...(typeof waysOf === 'function' && waysOf(s) ? { earthen: true } : {}),
@@ -2677,14 +2844,16 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
         },
       } : null,
     }));
-    const stand = [], form = [], kinds = [], quarter = [], standing = new Map(), state = [], wheels = [], yards = [];
+    const stand = [], form = [], kinds = [], quarter = [], standing = new Map(), state = [], wheels = [], yards = [], meta = [], lots = [];
     // Its name and its keeper's, each an index into `names` (-1 none), and its keeper's id in the model (-1 none).
     // What it is worked at, an index into `trades` (-1 none): what a shop's sign shows.
     const named = buildingNamer(), names = [], told = new Map(), name = [], keeper = [], keeperId = [], tradeNames = [], tradeMap = new Map(), trade = [];
     const tell = (word) => { let k = told.get(word); if (k === undefined) { k = names.length; names.push(word); told.set(word, k); } return k; };
     const tellTrade = (word) => { let k = tradeMap.get(word); if (k === undefined) { k = tradeNames.length; tradeNames.push(word); tradeMap.set(word, k); } return k; };
+    const CIVIC_OCCUPIED = new Set(['temple', 'hall', 'keep', 'tavern', 'inn', 'guildhall', 'market', 'hospital', 'bath', 'mill', 'windmill', 'watermill', 'toll', 'wharf']);
     W.settlements.forEach((s, at) => {
       const workedAt = buildingTrades(s);
+      const sFill7 = Math.min(7, Math.round(storeFillOf(s) * 7));
       for (const b of s.buildings) {
         if (b.removed || b.state === 'gone') continue;
         const own = named(b), head = buildingKeeper(b), tr = workedAt(b);
@@ -2692,17 +2861,49 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
         name.push(own ? tell(own) : -1);
         keeper.push(head ? tell(folkName(head)) : -1);
         keeperId.push(head ? head.id : -1);
-        standing.set(b, kinds.length / 6);
+        const bIdx = kinds.length / 6;
+        standing.set(b, bIdx);
         stand.push(r1(b.x), r1(b.z), r3(b.rot), r1(b.w), r1(b.d), r1(b.h));
         // To its street, as a unit vector; and whether a church has a tower or a spire.
         form.push(r3(b.fx ?? 0), r3(b.fz ?? 0), r3(b.hue ?? 0));
         kinds.push(at, ARCHES.indexOf(b.arch), b.tier | 0, b.roof | 0, b.ch ? (b.cathedral ? 3 : b.ch.spire ? 2 : b.ch.tower ? 1 : 0) + (b.ch.stone ? 4 : 0) : 0, b.shed ? 1 : 0);
         quarter.push(Math.max(0, QUARTERS.indexOf(b.district)));
         state.push(Math.max(0, STANDINGS.indexOf(b.state)));
+        // Pack real C&C maintenance, occupancy, craft activity, storage fill & full 10-trait church fabric into 1 u32:
+        const hasHH = Boolean(head || (Array.isArray(b.hh) && b.hh.some((h) => h && !h.dead)));
+        const occupied = hasHH || CIVIC_OCCUPIED.has(b.arch);
+        const vacYrs = occupied ? 0 : Math.min(63, Math.max(1, Math.round(b._vac || (b._vacSince != null ? Math.max(1, (todayNow - b._vacSince) / 360) : 1))));
+        const craftWorking = Boolean(tr && occupied);
+        const repairActive = activeRepairBlds.has(b);
+        const roofMaintained = Boolean((b.tier | 0) >= 2 || b.roof === 2 || b.roof === 4);
+        const ch = b.ch;
+        const chBits = ch ? (
+          (ch.stone ? 1 : 0)
+          | (ch.gothic ? 2 : 0)
+          | ((ch.aisles || 0) >= 1 ? 4 : 0)
+          | ((ch.aisles || 0) >= 2 ? 8 : 0)
+          | ((ch.tower || 0) >= 1 ? 16 : 0)
+          | ((ch.tower || 0) >= 2 ? 32 : 0)
+          | ((ch.tower || 0) >= 3 ? 64 : 0)
+          | ((ch.spire || 0) >= 1 ? 128 : 0)
+          | (ch.trans ? 256 : 0)
+          | (ch.porch ? 512 : 0)
+        ) : 0;
+        const mWord = ((vacYrs & 63)
+          | (occupied ? 64 : 0)
+          | (craftWorking ? 128 : 0)
+          | (repairActive ? 256 : 0)
+          | (roofMaintained ? 512 : 0)
+          | ((sFill7 & 7) << 10)
+          | ((chBits & 1023) << 13)) >>> 0;
+        meta.push(mWord);
+        if (b.lot?.length >= 3 && b.state === 'sound' && lots.length < 360 && b.arch !== 'temple') {
+          lots.push({ b: bIdx, stone: (b.tier | 0) >= 2 ? 1 : 0, pts: line(b.lot) });
+        }
         // A mill's wheel stands in its water; a church's yard lies beside it with its graves.
-        if (b.millWater) wheels.push(kinds.length / 6 - 1, r1(b.millWater.x), r1(b.millWater.z));
+        if (b.millWater) wheels.push(bIdx, r1(b.millWater.x), r1(b.millWater.z));
         const yard = b._graveyard;
-        if (yard && !yard.removed && yard.poly?.length > 2) yards.push({ church: kinds.length / 6 - 1, graves: typeof graveyardBurials === 'function' ? graveyardBurials(s, b).length : 0, points: line(yard.poly) });
+        if (yard && !yard.removed && yard.poly?.length > 2) yards.push({ church: bIdx, graves: typeof graveyardBurials === 'function' ? graveyardBurials(s, b).length : 0, points: line(yard.poly) });
       }
     });
     // Every cell of the model's ground where wood still stands (2 bits/cell: 0 open, 1 forest, 2 upland pine, 3 scrub).
@@ -2757,7 +2958,10 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
       const poly = f.poly || computeFurlongPoly(f);
       if (!poly || poly.length < 3) continue;
       const wood = f.state === LS.WOOD ? 1 : fDry[f.k] > 0 ? fWood[f.k] / fDry[f.k] : 0;
-      fields.push({ place: f.dom, kind: f.kind, state: f.state, wood: r3(wood), heading: r3(f.th ?? 0), strip: r1(f.w ?? 0), x: r1(f.x), z: r1(f.z), points: line(poly) });
+      fields.push({
+        place: f.dom, kind: f.kind, state: f.state, wood: r3(wood), heading: r3(f.th ?? 0), strip: r1(f.w ?? 0), x: r1(f.x), z: r1(f.z), points: line(poly),
+        ...(Number.isInteger(f.gf) ? { gf: f.gf, rotation: Number.isInteger(f.rotation) ? f.rotation : 3 } : {}),
+      });
     }
     // The people, six to a soul: place, given name, family, sex and age in years, trade, and the house they keep
     // (an index into the buildings, -1 if none stands in their own place: a household that has moved to another town
@@ -2807,7 +3011,7 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
       // a house is known by its household), the keeper's id in the model, and the trade it is worked at (`trades`).
       quarters: QUARTERS,
       standings: STANDINGS,
-      buildings: { count: kinds.length / 6, stand, form, kinds, quarter, state, names, name, keeper, keeperId, trades: tradeNames, trade },
+      buildings: { count: kinds.length / 6, stand, form, kinds, quarter, state, meta, lots, names, name, keeper, keeperId, trades: tradeNames, trade },
       // Whatever else the model has built or has standing on the ground, as its own scene would draw it: the fences
       // of worked furlongs (five numbers: from, to, and 1 for dry stone plus 2 along a lane), the bridges its tracks
       // cross water by (middle, heading, span, 1 for stone), mill wheels (building, where the wheel turns), churchyards,
@@ -2977,10 +3181,14 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
         memorials: (W.memorials || []).flatMap((m) => [r1(m.x), r1(m.z)]),
         camps: (W.banditCamps || []).flatMap((c) => [r1(c.x), r1(c.z), c.men?.length | 0]),
         armies: (W.armies || []).filter((a) => !a.gone).map((a) => { const at = armySimPos(a); return { name: a.name, house: a.house, men: a.men?.length || Math.round(a.strength) || 0, state: a.state, x: r1(at.x), z: r1(at.z) }; }),
-        sites: (W.projects || []).filter((q) => !q.dead).map((q) => ({ kind: q.kind || q.type || '', title: q.title || '', place: q.si ?? -1, x: q.x ?? q.f?.x ?? q.site?.f?.x ?? q.site?.x ?? null, z: q.z ?? q.f?.z ?? q.site?.f?.z ?? q.site?.z ?? null }))
+        sites: (W.projects || []).filter((q) => !q.dead).map((q) => ({
+          kind: q.kind || q.type || '', title: q.title || '', work: q.work || '', place: q.si ?? -1,
+          done: r3(q.done ?? 0), stalled: Boolean(q.stalled),
+          x: q.x ?? q.f?.x ?? q.site?.f?.x ?? q.site?.x ?? null, z: q.z ?? q.f?.z ?? q.site?.f?.z ?? q.site?.z ?? null,
+        }))
           .filter((q) => Number.isFinite(q.x) && Number.isFinite(q.z)).map((q) => ({ ...q, x: r1(q.x), z: r1(q.z) })),
       },
-      roads: W.roads.map((q) => ({ from: q.a, to: q.b, points: line(q.drawn || q.path) })),
+      roads: W.roads.map((q) => ({ from: q.a, to: q.b, cond: r3(q.cond ?? 1), grade: Number(q.grade || 0), points: line(q.drawn || q.path) })),
       rivers: (W.rivStrips || []).map((q) => ({ canal: Boolean(q.canal), points: q.pts.flatMap((p, i) => [r1(p.x), r1(p.z), r1(q.hw[i])]), levels: list(q.ys) })),
       lanes: workerTrackSegments().flatMap((t) => [r1(t.a.x), r1(t.a.z), r1(t.b.x), r1(t.b.z)]),
       // What a furlong is held as and what stands on it, in the model's own codes.

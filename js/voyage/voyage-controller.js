@@ -65,6 +65,8 @@ import { rhumbBearing, rhumbDistanceNm } from './chart-drawer.js';
 import { controlIcon, keyIsForField } from '../controls.js';
 import { probeHullBottomContact } from '../terrain-model.js';
 import { computeAstronomy } from '../astronomy.js';
+import { yardTransferAvailable, requestYardTransfer } from '../lateen.js';
+import { sailingState } from '../sailing.js';
 
 // Wind in metres a second at which a passage starts to cost hands, and the chance per game hour.
 const GALE_LOSS_WIND = 24;
@@ -167,6 +169,8 @@ export function createVoyageController(cfg) {
   let courseExplicitlyOrdered = false;
   let lastAstroRevision = astronomy?.revision ?? -1;
   let respectManualSky = false;
+  let backedYardTimer = 0;
+  let warpTurnThrottling = false;
 
   function alignDateToDaylightIfNight(v, targetSolarHour = 9.8) {
     if (!v || !Number.isFinite(v.dateMs)) return;
@@ -649,6 +653,9 @@ export function createVoyageController(cfg) {
   function raiseLookoutCallout(interrupt, dropTo = 'watch') {
     if (!voyage || !interrupt) return null;
     if (interruptHoldsTheDeck(voyage.interrupt)) return null;
+    if (interrupt.type === 'sail' && interrupt.priorTier === undefined) {
+      interrupt = { ...interrupt, priorTier: voyage.tier && voyage.tier !== 'deck' ? voyage.tier : null };
+    }
     raiseInterrupt(voyage, interrupt, dropTo);
     if (voyage.rate <= 1.05) commitPendingWorldOffset(getTerrain());
     showCallout(voyage.interrupt);
@@ -826,6 +833,11 @@ export function createVoyageController(cfg) {
           beginEncounterPursuit(enc, 'board');
         },
       });
+      // Match whale sighting UX: choosing "Hold course" on a mid-ocean sail sighting resumes the
+      // captain's prior warp tier cleanly when no danger/land cap intervened.
+      if (choiceId === 'hold' && it.priorTier && !voyage.interrupt && (voyage.warpCap ?? 3600) > 1.5 && warpTier(it.priorTier).rate > warpTier(voyage.tier).rate) {
+        setWarp(it.priorTier);
+      }
     } else if (it.type === 'mutiny') {
       if (choiceId === 'pay-share') {
         const paid = cfg.onMutinyPay?.(40) ?? 0;
@@ -959,7 +971,10 @@ export function createVoyageController(cfg) {
     if (wasRacing && voyage.canvas !== 'furl') orderCanvas('furl');
     addLog(voyage, text, 'order');
     showToast(wasRacing ? `${text} Warp is off and all sail struck. Make sail and take the helm to work her clear.` : `${text} No warp here: take the helm.`, 9);
-    cfg.onDangerStop?.({ text, wasRacing, voyage, boat, terrain: getTerrain(), coastIndex });
+    const dangerCallout = cfg.onDangerStop?.({ text, wasRacing, voyage, boat, terrain: getTerrain(), coastIndex });
+    if (dangerCallout && !voyage.interrupt) {
+      raiseLookoutCallout(dangerCallout, 'deck');
+    }
     if (wasRacing && nightSight() && !voyage.interrupt) {
       raiseInterrupt(voyage, {
         type: 'lay-to',
@@ -1465,6 +1480,59 @@ export function createVoyageController(cfg) {
       gameDt: dt * voyage.rate,
       terrain: getTerrain(),
     });
+    // Under warp autopilot, real-time 1x rudder turns (~3 deg/s) would carve 40-60 mile spirals during
+    // Crossing/Passage leg transitions: converge heading briskly onto the helmsman's ordered true course.
+    warpTurnThrottling = false;
+    if (voyage.rate > 10 && Number.isFinite(helmsman.steeredTrue) && Number.isFinite(boat.heading)) {
+      const errDeg = (((helmsman.steeredTrue - boat.heading + 540) % 360) - 180);
+      if (Math.abs(errDeg) > 1.2) {
+        const maxDegPerSec = Math.min(95, 16 + Math.sqrt(voyage.rate) * 1.5);
+        const stepDeg = Math.sign(errDeg) * Math.min(Math.abs(errDeg), maxDegPerSec * dt);
+        boat.heading = voyageWrap360(boat.heading + stepDeg);
+        if (Number.isFinite(boat.yawRate)) boat.yawRate *= Math.exp(-dt * 8);
+        const postErr = Math.abs((((helmsman.steeredTrue - boat.heading + 540) % 360) - 180));
+        if (postErr > 22) warpTurnThrottling = true;
+      }
+    }
+    // Keep lateen yards trimmed on the leeward side under autopilot so warp/leg turns never leave the ship
+    // indefinitely backed ("Canvas backed · transfer yards") across an entire ocean crossing.
+    try {
+      const ss = sailingState(boat);
+      if (ss && Array.isArray(ss.rig) && (ss.area ?? 0) > 0.08) {
+        if (voyage.rate > 5 && ss.maneuver) {
+          const targetSide = ss.maneuver.side ?? -ss.tack;
+          for (let i = 0; i < ss.rig.length; i++) {
+            ss.rig[i].side = targetSide;
+            ss.rig[i].dip = 0;
+            ss.rig[i].deployed = ss.set[i] ?? 1;
+            ss.rig[i].pressure = Math.abs(ss.rig[i].pressure || 1);
+          }
+          ss.maneuver = null;
+          ss.canvasTack = ss.tack;
+          backedYardTimer = 0;
+        } else if (yardTransferAvailable(ss)) {
+          if (voyage.rate > 5) {
+            const targetSide = -ss.tack;
+            for (const p of ss.rig) {
+              p.side = targetSide;
+              p.dip = 0;
+              p.pressure = Math.abs(p.pressure || 1);
+            }
+            ss.maneuver = null;
+            ss.canvasTack = ss.tack;
+            backedYardTimer = 0;
+          } else {
+            backedYardTimer += dt;
+            if (backedYardTimer >= 2.2) {
+              requestYardTransfer(ss);
+              backedYardTimer = 0;
+            }
+          }
+        } else {
+          backedYardTimer = 0;
+        }
+      }
+    } catch { /* non-sailing / stripped test boat */ }
   }
 
   /** Called when the player steers by hand (A/D). The helmsman stands by until re-ordered. */
@@ -1589,9 +1657,48 @@ export function createVoyageController(cfg) {
     }
     const mateBonuses = cfg.getMateBonuses?.() ?? null;
     const unpaidWageDays = cfg.getUnpaidWageDays?.() ?? 0;
+    // While autopilot steer() is swinging the hull >22° onto a new course or waypoint leg, briefly cap warp
+    // speed to <=30x so she turns cleanly on the spot instead of carving a 40-60 mile spiral orbit.
+    let savedTurnRate = null;
+    if (warpTurnThrottling && voyage.rate > 30 && helmsman.engaged && !manualHelm) {
+      savedTurnRate = voyage.rate;
+      voyage.rate = Math.min(voyage.rate, 30);
+    }
+    warpTurnThrottling = false;
     const events = stepVoyage(voyage, dt, { boat, ignoreCurrent, mateBonuses, unpaidWageDays });
+    if (savedTurnRate !== null && voyage.rate <= 30 && voyage.tier !== 'deck') {
+      voyage.rate = Math.min(savedTurnRate, voyage.warpCap ?? 3600);
+    }
     boat.voyageMorale = voyage.morale;
     handleEvents(events);
+
+    // Auto-step warp down cleanly when entering pilot range of the plotted destination port so Crossing
+    // never rockets past Funchal (or any destination harbour) in a single second.
+    if (!voyage.passive && voyage.destination && Number.isFinite(voyage.destination.lat) && Number.isFinite(voyage.destination.lon) && voyage.distanceTrueNm > 10) {
+      const destKm = greatCircleKm(voyage.true.lat, voyage.true.lon, voyage.destination.lat, voyage.destination.lon);
+      const pilotPort = cfg.getPilotablePort?.() ?? null;
+      const matchesPilotPort = Boolean(pilotPort && greatCircleKm(pilotPort.latitude, pilotPort.longitude, voyage.destination.lat, voyage.destination.lon) <= 30);
+      if (destKm <= 48 && voyage.rate > 1.5) {
+        const approachCap = destKm <= 28 ? 60 : 300;
+        voyage.warpCap = Math.min(voyage.warpCap ?? 3600, approachCap);
+        if (voyage.rate > voyage.warpCap) voyage.rate = voyage.warpCap;
+      }
+      if ((destKm <= 22 || matchesPilotPort) && voyage.rate > 1.5) {
+        const pilotKey = `${voyage.destination.name || 'port'}:${Math.round(voyage.destination.lat * 10)},${Math.round(voyage.destination.lon * 10)}`;
+        if (voyage.pilotBrakeAnnouncedKey !== pilotKey) {
+          voyage.pilotBrakeAnnouncedKey = pilotKey;
+          setWarpTier(voyage, 'deck');
+          voyage.rate = 1;
+          commitPendingWorldOffset(getTerrain());
+          const pName = pilotPort?.name || voyage.destination.name || 'port';
+          const msg = `Off ${pName} — harbour pilot in range. Click "Take a pilot in" or stand in under sail.`;
+          addLog(voyage, msg, 'order');
+          showToast(msg, 8);
+          updateHud();
+          emit('change');
+        }
+      }
+    }
     if (approach.scan?.bowComplete === false && voyage.rate > 1.05) {
       approach.bowPendingDistM = (approach.bowPendingDistM ?? 0) + Math.hypot(voyage.lastStep.eastM, voyage.lastStep.northM);
       if (!approach.bowPendingWallMs) approach.bowPendingWallMs = Date.now();
@@ -2035,17 +2142,18 @@ export function createVoyageController(cfg) {
       : null;
     const fwdLand = scan.forwardVisible ?? scan.forwardHighest ?? scan.bowNearest ?? scan.forwardNearest ?? (!scan.complete ? indexForward : null);
     const demFwdKm = scan.forwardNearest ? scan.forwardNearest.distanceKm : Infinity;
+    const hasRealDemHere = Boolean(probe.hasRealDem?.(lat, lon));
     const fwdCoastKm = !scan.complete && indexForward
       ? Math.min(demFwdKm, indexForward.distanceKm)
       : Number.isFinite(demFwdKm)
       ? demFwdKm
-      : (indexForward ? indexForward.distanceKm : Infinity);
+      : (scan.complete && hasRealDemHere ? Infinity : (indexForward ? indexForward.distanceKm : Infinity));
     const demBowKm = scan.bowNearest ? scan.bowNearest.distanceKm : Infinity;
     const bowCoastKm = !scan.bowComplete && indexBow
       ? Math.min(demBowKm, indexBow.distanceKm)
       : Number.isFinite(demBowKm)
       ? demBowKm
-      : (indexBow ? indexBow.distanceKm : Infinity);
+      : (scan.bowComplete && hasRealDemHere ? Infinity : (indexBow ? indexBow.distanceKm : Infinity));
     approach.sightKm = scan.forwardHighest
       ? visibilityRangeKm(eyeM, scan.forwardHighest.elevation)
       : scan.highest
@@ -2086,6 +2194,14 @@ export function createVoyageController(cfg) {
         landAheadIn3D = covAt === 'known';
       } else {
         landAheadIn3D = [[0, 0], [1500, 0], [-1500, 0], [0, 1500], [0, -1500]].some(([ox, oz]) => terrain.height(at.x + ox, at.z + oz) > -8);
+      }
+      // If authoritative 3D bathymetry at the ship & mapLandAhead proves deep open water (e.g. 120 m off Cascais),
+      // let the 3D heightfield corridor govern warp rather than a smeared 1:110m map chord.
+      if (!landAheadIn3D && typeof terrain.coverageAt === 'function' && terrain.coverageAt(boat.x, boat.z) === 'known' && terrain.height(boat.x, boat.z) < -12) {
+        const covAt = terrain.coverageAt(at.x, at.z);
+        if (covAt === 'known' || (covAt === 'mocked' && terrain.height(at.x, at.z) < -12)) {
+          landAheadIn3D = true;
+        }
       }
     }
     let targetOutsideTerrainGrid = false;

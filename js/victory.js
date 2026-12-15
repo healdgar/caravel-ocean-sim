@@ -106,11 +106,19 @@ export function createVictoryMesh({groups,parts}={}){
     }
     group(`gun.${p.deck}.${side<0?'port':'starboard'}.${index}`,'hull',start);
   }
+  const victoryHatches=[
+    {z:-4.52,w:.34,nodes:['deck.forecastle','deck.main']},
+    {z:-1.5,w:.34,nodes:['deck.main']},
+    {z:.65,w:.34,nodes:['deck.main']},
+    {z:2.35,w:.29,nodes:['deck.quarter','deck.main']},
+    {z:4.75,w:.34,nodes:['deck.poop']},
+  ];
   function deck(firstStation,lastStation,height,node){
     // The stem moves forward with height. Deck strips and their edge samples
     // must use the skin's physical longitudinal coordinates at this level.
     const start=hullPoint(firstStation,height,1)[2],end=hullPoint(lastStation,height,1)[2];
-    const skinZs=zs.map(station=>hullPoint(station,height,1)[2]);
+    const openings=victoryHatches.filter(h=>h.nodes.includes(node));
+    const skinZs=[...new Set([...zs.map(station=>hullPoint(station,height,1)[2]),...openings.flatMap(h=>[h.z-.31,h.z+.31])])].sort((a,b)=>a-b);
     const begin=out.length,N=Math.ceil((end-start)/.5),edges=[];
     // Clip each plank against both sloping deck edges. Taking the narrower
     // endpoint for the entire strip left missing wedges along the curved bow.
@@ -130,14 +138,17 @@ export function createVictoryMesh({groups,parts}={}){
       const breadthAt=p=>Math.max(0,victoryHullHalfWidth(p,height+victorySheer(p))-.035);
       const widths=stops.map(breadthAt),minimum=Math.min(...widths),maximum=Math.max(...widths);
       edges.push({z,Z,y,Y,w,W,outer,Outer,stops});
+      const hatchZs=openings.flatMap(h=>[h.z-.31,h.z+.31]).filter(p=>p>z+1e-9&&p<Z-1e-9).sort((a,b)=>a-b);
       for(let x=-1.8;x<1.8;x+=.054){
         if(x>maximum||x+.052< -maximum)continue;
-        // Interior boards need only the gentle sheer samples. Edge boards
-        // follow every skin station, including the changing stern flare.
-        const cuts=x>=-minimum&&x+.052<=minimum?[z,Z]:stops;
+        // Interior boards need only the gentle sheer samples plus any hatch cuts they cross.
+        const crossesHatch=openings.some(h=>Z>h.z-.31&&z<h.z+.31&&Math.abs(x+.026)<h.w-.038);
+        const cuts=x>=-minimum&&x+.052<=minimum?(crossesHatch?[z,...hatchZs,Z]:[z,Z]):stops;
         const offset=Math.sin(Math.round(x/.054)*13.4)*.4;
         for(let j=0;j<cuts.length-1;j++){
-          const a=cuts[j],b=cuts[j+1],A=height+victorySheer(a),B=height+victorySheer(b),wa=breadthAt(a),wb=breadthAt(b);
+          const a=cuts[j],b=cuts[j+1],zm=(a+b)*.5,xm=x+.026;
+          if(openings.some(h=>zm>h.z-.31&&zm<h.z+.31&&Math.abs(xm)<h.w-.038))continue;
+          const A=height+victorySheer(a),B=height+victorySheer(b),wa=breadthAt(a),wb=breadthAt(b);
           let polygon=[[x,A,a],[x,B,b],[x+.052,B,b],[x+.052,A,a]];
           const breadth=p=>wa+(wb-wa)*(p[2]-a)/(b-a);
           polygon=clip(clip(polygon,p=>p[0]+breadth(p)),p=>breadth(p)-p[0]);
@@ -163,21 +174,31 @@ export function createVictoryMesh({groups,parts}={}){
   }
   deck(-6,6,VICTORY_DESIGN.decks.main,'deck.main');deck(-6,VICTORY_DESIGN.decks.forecastle.end,VICTORY_DESIGN.decks.forecastle.height,'deck.forecastle');
   deck(VICTORY_DESIGN.decks.quarter.start,6,VICTORY_DESIGN.decks.quarter.height,'deck.quarter');deck(VICTORY_DESIGN.decks.poop.start,6,VICTORY_DESIGN.decks.poop.height,'deck.poop');
-  // Internal gun decks, orlop platform and transverse oak deck beams inside the hull.
-  const intZs=[-4.4,-3.5,-2.6,-1.7,-.8,.1,1.0,1.9,2.8,3.7,4.6];
+  // Internal gun decks, orlop platform and transverse oak deck beams inside the hull,
+  // with open waist hatchways through upper & middle gun decks so peering down reveals the lower decks & stores.
+  const intZs=[-4.4,-3.5,-2.6,-1.81,-1.19,-.8,.1,.34,.96,1.0,1.9,2.8,3.7,4.6];
   for(const [id,baseH]of [['orlop',-.42],['lower',.04],['middle',.54],['upper',1.04]]){
     const dStart=out.length;
     for(let i=0;i<intZs.length-1;i++){
-      const z0=intZs[i],z1=intZs[i+1],y0=baseH+victorySheer(z0),y1=baseH+victorySheer(z1);
+      const z0=intZs[i],z1=intZs[i+1],zm=(z0+z1)*.5,y0=baseH+victorySheer(z0),y1=baseH+victorySheer(z1);
       const w0=Math.max(.08,victoryHullHalfWidth(z0,y0)-.175),w1=Math.max(.08,victoryHullHalfWidth(z1,y1)-.175);
-      quad([-w0,y0,z0],[w0,y0,z0],[w1,y1,z1],[-w1,y1,z1],0,null,[[-w0*4,z0*2],[w0*4,z0*2],[w1*4,z1*2],[-w1*4,z1*2]]);
-      quad([-w0,y0-.025,z0],[-w1,y1-.025,z1],[w1,y1-.025,z1],[w0,y0-.025,z0],1);
+      const cutHatch=(id==='upper'||id==='middle')&&((zm>-1.81&&zm<-1.19)||(zm>.34&&zm<.96));
+      if(cutHatch){
+        const hw=.30;
+        quad([-w0,y0,z0],[-hw,y0,z0],[-hw,y1,z1],[-w1,y1,z1],0,null,[[-w0*4,z0*2],[-hw*4,z0*2],[-hw*4,z1*2],[-w1*4,z1*2]]);
+        quad([hw,y0,z0],[w0,y0,z0],[w1,y1,z1],[hw,y1,z1],0,null,[[hw*4,z0*2],[w0*4,z0*2],[w1*4,z1*2],[hw*4,z1*2]]);
+        quad([-w0,y0-.025,z0],[-w1,y1-.025,z1],[-hw,y1-.025,z1],[-hw,y0-.025,z0],1);
+        quad([hw,y0-.025,z0],[hw,y1-.025,z1],[w1,y1-.025,z1],[w0,y0-.025,z0],1);
+      }else{
+        quad([-w0,y0,z0],[w0,y0,z0],[w1,y1,z1],[-w1,y1,z1],0,null,[[-w0*4,z0*2],[w0*4,z0*2],[w1*4,z1*2],[-w1*4,z1*2]]);
+        quad([-w0,y0-.025,z0],[-w1,y1-.025,z1],[w1,y1-.025,z1],[w0,y0-.025,z0],1);
+      }
     }
     group(`deck.${id}.internal`,'deck.main',dStart);
     if(id!=='orlop'){
       const bStart=out.length;
-      for(let i=1;i<intZs.length-1;i++){
-        const z=intZs[i],y=baseH+victorySheer(z),w=Math.max(.08,victoryHullHalfWidth(z,y)-.175);
+      for(const z of [-3.5,-2.6,-1.84,-1.16,-.8,.1,1.0,1.9,2.8,3.7]){
+        const y=baseH+victorySheer(z),w=Math.max(.08,victoryHullHalfWidth(z,y)-.175);
         box([-w,y-.055,z-.028],[w,y-.012,z+.028],1);
       }
       group(`frames.beams.${id}`,'hull',bStart);
@@ -505,11 +526,19 @@ export function createVictoryMesh({groups,parts}={}){
   const fittingsStart=out.length;
   const binnacle=victoryVesselDeck(3.05);
   box([-.19,binnacle,2.89],[.19,binnacle+.28,3.16],1);box([-.205,binnacle+.27,2.88],[.205,binnacle+.305,3.17],25);
+  // Open four-sided oak hatch coamings with real 3D open-lattice gratings (revealing lower gun decks & hold below).
   for(const z of [-4.52,-1.5,.65,2.35,4.75]){
-    const y=victoryVesselDeck(z),w=z===2.35?.29:.34;
-    box([-w,y+.008,z-.35],[w,y+.12,z+.35],1);
-    for(let x=-w+.04;x<w-.02;x+=.07)for(let Z=z-.3;Z<z+.31;Z+=.09)
-      quad([x,y+.122,Z],[x,y+.122,Z+.045],[x+.035,y+.122,Z+.045],[x+.035,y+.122,Z],4);
+    const y=victoryVesselDeck(z),w=z===2.35?.29:.34,t=.042;
+    for(const sx of [-1,1])box([sx>0?w-t:-w,y-.04,z-.35],[sx>0?w:-w+t,y+.12,z+.35],1);
+    for(const sz of [-1,1])box([-w+t,y-.04,sz>0?z+.35-t:z-.35],[w-t,y+.12,sz>0?z+.35:z-.35+t],1);
+    for(let gx=-w+t+.06;gx<w-t-.03;gx+=.105)box([gx-.011,y+.088,z-.35+t],[gx+.011,y+.108,z+.35-t],1);
+    for(let gz=z-.35+t+.07;gz<z+.35-t-.03;gz+=.125)box([-w+t,y+.098,gz-.011],[w-t,y+.115,gz+.011],17);
+  }
+  // Companionway oak ladder descending through Victory's main waist hatch onto the lower gun decks.
+  {
+    const lz=-1.21,lTop=victoryVesselDeck(lz)+.06,lBot=.04+victorySheer(lz);
+    for(const lx of [-.14,.14])box([lx-.014,lBot,lz-.016],[lx+.014,lTop,lz+.016],1);
+    for(let r=0;r<7;r++){const ry=lBot+.10+(lTop-lBot-.18)*r/6;box([-.14,ry-.011,lz-.016],[.14,ry+.011,lz+.016],17);}
   }
   for(const z of [-4.85,2.68]){
     const y=victoryVesselDeck(z);

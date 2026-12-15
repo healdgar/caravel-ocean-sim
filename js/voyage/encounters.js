@@ -507,6 +507,8 @@ export function createEncounterDirector({ seed = 0x1550cafe, portIntelSource = n
     const { callout, distanceNm: distNm, compassBearingDeg: compassBrg } = enc;
     addMark(voyage, { kind: 'sail', lat: voyage.dr.lat, lon: voyage.dr.lon, label: `Sail (${arch.title})` });
     const nearbyIndigenousCulture = resolveIndigenousCultureRegion(lat, lon);
+    const priorTier = voyage?.tier && voyage.tier !== 'deck' ? voyage.tier : null;
+    const holdLabel = priorTier && priorTier !== 'watch' ? 'Hold course & resume' : 'Hold course';
     const choices = [
       { id: 'spyglass', label: "🔭 Crow's Nest & Spyglass" },
       ...(nearbyIndigenousCulture && !arch.indigenousAlly
@@ -518,7 +520,7 @@ export function createEncounterDirector({ seed = 0x1550cafe, portIntelSource = n
       { id: 'fight', label: '⚔️ Clear for action!' },
       { id: 'board', label: '🪝 Grapple & board her!' },
       { id: 'hail', label: '🎺 Close to hail' },
-      { id: 'hold', label: 'Hold course' },
+      { id: 'hold', label: holdLabel },
       { id: 'avoid', label: 'Bear away to avoid' },
     ];
     raiseInterrupt(
@@ -528,6 +530,7 @@ export function createEncounterDirector({ seed = 0x1550cafe, portIntelSource = n
         title: enc.title,
         text: enc.text,
         encounter: enc,
+        priorTier,
         choices,
         log: `Sail sighted ${callout} (${arch.rig}, ${distNm} nm, bearing ${compassPointName(compassBrg)}).`,
       },

@@ -122,6 +122,53 @@ export function createCoastlineIndex(rings) {
   function forwardCoast(lat, lon, headingDeg, { maxKm = 200, halfAngle = 55 } = {}) {
     lon = approachWrapLon(lon);
     if (!Number.isFinite(headingDeg)) return nearestCoast(lat, lon, maxKm);
+    // When afloat inside a carved bay/estuary/headland chord that coarse 1:110m land.json smears as land
+    // (e.g. Cascais Bay 38°35'N 9°23'W at 120 m depth, Tagus, Cádiz, Havana), heading SEAWARD exits the coarse
+    // polygon into open ocean within a short distance and must NOT false-trigger "Land close ahead" at 1.5 km.
+    // Heading INLAND stays inside coarse land past the exit horizon and IS flagged immediately as blocked land.
+    if (isLand(lat, lon)) {
+      const COARSE_EXIT_MAX_KM = 28;
+      let best = null, bestD = Infinity;
+      for (const off of [0, -18, 18, -35, 35]) {
+        if (Math.abs(off) > halfAngle) continue;
+        const brg = (((headingDeg + off) % 360) + 360) % 360;
+        let exited = false;
+        let reentry = null;
+        for (let d = 1.5; d <= Math.min(maxKm, bestD); d += d < 15 ? 2 : d < 50 ? 5 : 12) {
+          const p = destinationPoint(lat, lon, brg, d);
+          const onLand = isLand(p.lat, p.lon);
+          if (!exited) {
+            if (!onLand) {
+              exited = true;
+            } else if (d >= COARSE_EXIT_MAX_KM) {
+              // Ray stayed solidly inland past 28 km: genuine continent/landmass ahead.
+              reentry = { distanceKm: 1.5, lat: destinationPoint(lat, lon, brg, 1.5).lat, lon: destinationPoint(lat, lon, brg, 1.5).lon, bearing: brg };
+              break;
+            }
+          } else if (onLand) {
+            reentry = { distanceKm: d, lat: p.lat, lon: p.lon, bearing: brg };
+            break;
+          }
+        }
+        if (!exited && !reentry && maxKm < COARSE_EXIT_MAX_KM) {
+          // Short query window stayed completely inside coarse land: verify whether ray exits within 28 km.
+          let exitsSoon = false;
+          for (let d = Math.max(1.5, maxKm); d <= COARSE_EXIT_MAX_KM; d += 2.5) {
+            const p = destinationPoint(lat, lon, brg, d);
+            if (!isLand(p.lat, p.lon)) { exitsSoon = true; break; }
+          }
+          if (!exitsSoon) {
+            const p1 = destinationPoint(lat, lon, brg, 1.5);
+            reentry = { distanceKm: 1.5, lat: p1.lat, lon: p1.lon, bearing: brg };
+          }
+        }
+        if (reentry && reentry.distanceKm < bestD) {
+          bestD = reentry.distanceKm;
+          best = reentry;
+        }
+      }
+      return best;
+    }
     const kx = 111.32 * Math.cos(lat * APPROACH_RAD), ky = 110.57;
     const reachLat = Math.ceil(maxKm / ky / APPROACH_CELL_DEG) + 1;
     const reachLon = Math.ceil(maxKm / Math.max(10, kx) / APPROACH_CELL_DEG) + 1;
@@ -271,7 +318,13 @@ export function createDemProbe({ loadTile = fetchTerrariumTile, zoom = DEM_PROBE
     }
     return total ? ready / total : 1;
   }
-  return { elevation, prefetch, coverage, zoom, get tileCount() { return tiles.size; } };
+  function hasRealDem(lat, lon) {
+    const p = lonLatToTile(lat, lon, zoom);
+    const tx = Math.floor(p.x), ty = Math.floor(p.y);
+    const t = tiles.get(tileKey(((tx % n) + n) % n, ty));
+    return Boolean(t && t.data instanceof Float32Array);
+  }
+  return { elevation, prefetch, coverage, hasRealDem, zoom, get tileCount() { return tiles.size; } };
 }
 
 /**

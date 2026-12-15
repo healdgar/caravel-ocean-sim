@@ -73,7 +73,7 @@ order.splice(order.indexOf('js/wgsl/vessel-pose.js'),0,'js/wgsl/vessel-recoil.js
 wgslModules.push('js/wgsl/human-morph.js','js/wgsl/human-genome.js','js/wgsl/part-assembly.js','js/wgsl/rig-surfaces.js','js/wgsl/vessel-recoil.js','js/wgsl/hull-flood.js','js/wgsl/townsfolk.js');
 // Shaders read these constants as they are built, so they come first, after the fort plan and building footprints the streets import.
 order.unshift('js/version.js','js/asset-cache.js','js/geology.js','js/tides.js','js/fort-plan.js','js/fort-records.js','js/harbour-geography.js','js/harbour-defences.js','js/native-works.js','js/old-world-works.js','js/sign-pictures.js','js/old-world-buildings.js','js/town-streets.js','js/indigenous-dress.js');
-order.splice(order.indexOf('js/main.js'),0,'js/wgsl/townsfolk.js','js/town-clips.js','js/town-shots.js','js/townsfolk.js','js/board-armies.js','js/prop-continuum.js','js/wgsl/prop-continuum.js','js/gunnery-tools.js','js/props.js','js/free-cannon.js','js/castle-duel.js');
+order.splice(order.indexOf('js/main.js'),0,'js/prop-continuum.js','js/wgsl/prop-continuum.js','js/wgsl/townsfolk.js','js/town-clips.js','js/town-shots.js','js/townsfolk.js','js/board-armies.js','js/wgsl/vessel-cargo.js','js/vessel-cargo.js','js/gunnery-tools.js','js/props.js','js/free-cannon.js','js/castle-duel.js');
 order.splice(order.indexOf('js/coastal-world.js'),0,'js/port-props.js','js/tripo-pier-assets.js');
 wgslModules.push('js/wgsl/ship-fracture.js');
 order.splice(order.indexOf('js/wgsl/vessel-pose.js')+1,0,'js/wgsl/part-assembly.js');
@@ -166,6 +166,32 @@ const runtimeAssetTypes = new Map([
   ['assets/props/cleat.glb','model/gltf-binary'],
   ['assets/props/jetty-weathered.glb','model/gltf-binary'],
   ['assets/props/jetty-planked.glb','model/gltf-binary'],
+  ['assets/props/oak-barrel.glb','model/gltf-binary'],
+  ['assets/props/cargo-crate.glb','model/gltf-binary'],
+  ['assets/props/street-bench.glb','model/gltf-binary'],
+  ['assets/props/stone-bollard.glb','model/gltf-binary'],
+  ['assets/props/terracotta-planter.glb','model/gltf-binary'],
+  ['assets/props/rope-coil.glb','model/gltf-binary'],
+  ['assets/props/grain-sacks.glb','model/gltf-binary'],
+  ['assets/props/wicker-basket.glb','model/gltf-binary'],
+  ['assets/props/water-amphora.glb','model/gltf-binary'],
+  ['assets/props/handcart.glb','model/gltf-binary'],
+  ['assets/props/firewood-stack.glb','model/gltf-binary'],
+  ['assets/props/stone-trough.glb','model/gltf-binary'],
+  ['assets/props/chicken-coop.glb','model/gltf-binary'],
+  ['assets/props/ships-chest.glb','model/gltf-binary'],
+  ['assets/props/wooden-bucket.glb','model/gltf-binary'],
+  ['assets/props/anchor-buoy.glb','model/gltf-binary'],
+  ['assets/props/cloth-bale.glb','model/gltf-binary'],
+  ['assets/props/spare-spars.glb','model/gltf-binary'],
+  ['assets/props/haystack.glb','model/gltf-binary'],
+  ['assets/props/wheat-stook.glb','model/gltf-binary'],
+  ['assets/props/tool-hammer.glb','model/gltf-binary'],
+  ['assets/props/tool-scythe.glb','model/gltf-binary'],
+  ['assets/props/tool-hoe.glb','model/gltf-binary'],
+  ['assets/props/tool-axe.glb','model/gltf-binary'],
+  ['assets/props/tool-bread-peel.glb','model/gltf-binary'],
+  ['assets/props/tool-shepherd-crook.glb','model/gltf-binary'],
   ['assets/world/saba/albedo.png','image/png'],
   ['assets/world/saba/biome.bin','application/octet-stream'],
   ['assets/world/saba/height.bin','application/octet-stream'],

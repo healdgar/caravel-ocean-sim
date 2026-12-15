@@ -25,17 +25,19 @@ function vpCoastRayBlocked(lat, lon, brgDeg, maxKm, coastIndex, stepKm = 1.5, st
   return !exitedLand;
 }
 
-function vpTerrainRayClearM(boat, terrain, brgDeg, maxM = 9000, minDepthM = 4.2, stepM = 180) {
+function vpTerrainRayClearM(boat, terrain, brgDeg, maxM = 9000, minDepthM = 4.2, stepM = 180, startM = stepM) {
   if (!boat || !terrain || typeof terrain.height !== 'function') return maxM;
   const rad = brgDeg * VP_RAD;
   const sx = Math.sin(rad);
   const sz = -Math.cos(rad);
   let lastClear = 0;
-  for (let d = stepM; d <= maxM; d += stepM) {
+  for (let d = Math.max(stepM, startM); d <= maxM; d += stepM) {
     const wx = boat.x + sx * d;
     const wz = boat.z + sz * d;
-    if (typeof terrain.coverageAt === 'function' && terrain.coverageAt(wx, wz) === 'outside') {
-      return maxM;
+    if (typeof terrain.coverageAt === 'function') {
+      const cov = terrain.coverageAt(wx, wz);
+      if (cov === 'outside' || cov === 'none') return maxM;
+      if (cov === 'pending') { lastClear = d; continue; }
     }
     const h = terrain.height(wx, wz);
     if (Number.isFinite(h) && h > -minDepthM) return lastClear;
@@ -77,7 +79,7 @@ export function planPortDepartureRoute({
   const checkCoastKm = Math.min(48, Math.max(4, directKm - 6));
   const check3DM = Math.min(10500, directKm * 1000 * 0.6);
   const directCoastBlocked = vpCoastRayBlocked(fromPos.lat, fromPos.lon, directBrg, checkCoastKm, coastIndex, 1.4, 1.6);
-  const direct3DClear = vpTerrainRayClearM(boat, terrain, directBrg, check3DM, 4.4, 200);
+  const direct3DClear = vpTerrainRayClearM(boat, terrain, directBrg, check3DM, 4.4, 200, 240);
   const direct3DBlocked = Boolean(terrain && boat && direct3DClear < check3DM - 1);
 
   const nearOriginPort = Boolean(
@@ -98,8 +100,9 @@ export function planPortDepartureRoute({
     : Number.isFinite(originPort?.shoreBearing)
       ? vpWrap360(originPort.shoreBearing + 180)
       : directBrg;
-  // An enclosed estuary/river port heading sharply away from its seaward channel needs an offing check even before coastIndex finishes loading.
-  const enclosedAngled = isEnclosedPort && Math.abs(vpAngleDiff(directBrg, anchorSeaward)) > 16;
+  // Enclosed estuary/river/channel ports always check seaward offing clearance (even if direct bearing is within ~10°
+  // of anchorSeaward or before coastIndex finishes loading) so ships clear the bar before shaping ocean courses.
+  const enclosedAngled = isEnclosedPort && (directKm >= 25 || Math.abs(vpAngleDiff(directBrg, anchorSeaward)) > 10);
 
   if (!directCoastBlocked && !direct3DBlocked && !enclosedAngled) {
     return { needsOffing: false, waypoints: [destWp], courseTrue: directBrg, offingWaypoint: null, summary: null };
@@ -115,7 +118,7 @@ export function planPortDepartureRoute({
     }
   }
 
-  const offsets = [0, 15, -15, 30, -30, 45, -45, 65, -65, 90, -90, 120, -120, 150, -150, 180];
+  const offsets = [0, 5, -5, 10, -10, 15, -15, 22, -22, 30, -30, 40, -40, 52, -52, 65, -65, 80, -80, 100, -100, 125, -125, 150, -150, 180];
   const startInCoarseLand = Boolean(coastIndex?.isLand?.(fromPos.lat, fromPos.lon));
   const distsKm = (isEnclosedPort || startInCoarseLand) ? [18, 28, 38, 52] : [12, 20, 30, 42];
   for (const off of offsets) {
@@ -127,17 +130,19 @@ export function planPortDepartureRoute({
     }
   }
 
-  let best = null;
-  let bestScore = Infinity;
+  let bestStraight = null;
+  let bestStraightScore = Infinity;
+  let bestCurved = null;
+  let bestCurvedScore = Infinity;
   for (const cand of candidates) {
     if (coastIndex?.isLand?.(cand.lat, cand.lon)) continue;
     const leg1Max3D = Math.min(cand.dKm * 1000, 11000);
-    const leg1Clear3D = vpTerrainRayClearM(boat, terrain, cand.brg, leg1Max3D, 4.2, 200);
+    const leg1Clear3D = vpTerrainRayClearM(boat, terrain, cand.brg, leg1Max3D, 4.2, 200, 240);
     const leg1Blocked3D = Boolean(terrain && boat && leg1Clear3D < leg1Max3D - 1);
     // Inside carved 3D estuaries/rivers (e.g. Tagus, Guadalquivir), coarse 1:110m land.json covers the river channel:
     // allow exiting coarse land along a 3D-clear channel, while forbidding re-entering land once at sea.
     const leg1BlockedCoast = vpCoastRayBlocked(fromPos.lat, fromPos.lon, cand.brg, cand.dKm, coastIndex, 1.5, 1.8, startInCoarseLand);
-    if (leg1Blocked3D || leg1BlockedCoast) continue;
+    if (leg1BlockedCoast) continue;
 
     const leg2Brg = initialBearing(cand.lat, cand.lon, destination.lat, destination.lon);
     const leg2Km = greatCircleKm(cand.lat, cand.lon, destination.lat, destination.lon);
@@ -150,13 +155,26 @@ export function planPortDepartureRoute({
     const detourKm = (cand.dKm + leg2Km) - directKm;
     // Slightly favor seaward channel headings aligned with the port's known exit when detours are close.
     const channelBias = nearOriginPort ? Math.abs(vpAngleDiff(cand.brg, anchorSeaward)) * 0.14 : 0;
-    const score = detourKm + coastMarginPenalty + leg2Penalty + channelBias - (cand.isPilotDrop ? 6 : 0);
-    if (score < bestScore) {
-      bestScore = score;
-      best = { ...cand, leg2Brg, leg2Km, leg2BlockedCoast };
+    const baseScore = detourKm + coastMarginPenalty + leg2Penalty + channelBias - (cand.isPilotDrop ? 6 : 0);
+
+    if (!leg1Blocked3D) {
+      if (baseScore < bestStraightScore) {
+        bestStraightScore = baseScore;
+        bestStraight = { ...cand, leg1Clear3D, leg2Brg, leg2Km, leg2BlockedCoast };
+      }
+    } else if (isEnclosedPort || startInCoarseLand || directCoastBlocked || direct3DBlocked) {
+      // Curving estuaries (e.g. Lisbon Tagus, Seville Guadalquivir, Havana Channel) cannot be exited by one rigid
+      // 11 km straight line from the inner pier: retain the best offing point weighted by 3D channel reach.
+      const clear3DBonus = (leg1Clear3D / Math.max(1000, leg1Max3D)) * 28;
+      const curvedScore = baseScore - clear3DBonus;
+      if (curvedScore < bestCurvedScore) {
+        bestCurvedScore = curvedScore;
+        bestCurved = { ...cand, leg1Clear3D, leg2Brg, leg2Km, leg2BlockedCoast };
+      }
     }
   }
 
+  const best = bestStraight ?? bestCurved;
   if (!best) {
     return { needsOffing: false, waypoints: [destWp], courseTrue: directBrg, offingWaypoint: null, summary: null };
   }
@@ -170,13 +188,46 @@ export function planPortDepartureRoute({
     name: offingName,
     kind: 'offing',
   };
+
+  // When a curving 3D estuary/harbour blocks a single straight line from the berth to the offing bar,
+  // prepend an intermediate deep-water channel reach waypoint down the clearest 3D estuary axis.
+  let channelWaypoint = null;
+  if (!bestStraight && terrain && boat && typeof terrain.height === 'function') {
+    let bestReach = null;
+    for (let off = -65; off <= 65; off += 5) {
+      const brg = vpWrap360(anchorSeaward + off);
+      const clearM = vpTerrainRayClearM(boat, terrain, brg, 9000, 4.4, 180, 240);
+      const alignBonus = Math.cos(vpAngleDiff(brg, best.brg) * VP_RAD) * 900;
+      const reachScore = clearM + alignBonus;
+      if (clearM >= 1400 && (!bestReach || reachScore > bestReach.reachScore)) {
+        bestReach = { brg, clearM, reachScore };
+      }
+    }
+    if (bestReach && Math.abs(vpAngleDiff(bestReach.brg, best.brg)) >= 6) {
+      const reachKm = Math.max(1.2, Math.min(bestReach.clearM * 0.72, 6500) / 1000);
+      const midPt = destinationPoint(fromPos.lat, fromPos.lon, bestReach.brg, reachKm);
+      channelWaypoint = {
+        lat: +midPt.lat.toFixed(4),
+        lon: +midPt.lon.toFixed(4),
+        name: nearOriginPort && originPort?.name ? `${vpCleanPort(originPort.name)} Channel` : 'Harbour Channel',
+        kind: 'channel',
+        brg: bestReach.brg,
+      };
+    }
+  }
+
+  const waypoints = channelWaypoint ? [channelWaypoint, offingWaypoint, destWp] : [offingWaypoint, destWp];
+  const firstCourse = channelWaypoint ? channelWaypoint.brg : best.brg;
   return {
     needsOffing: true,
+    channelWaypoint,
     offingWaypoint,
-    waypoints: [offingWaypoint, destWp],
-    courseTrue: best.brg,
+    waypoints,
+    courseTrue: firstCourse,
     leg2CourseTrue: best.leg2Brg,
-    summary: `Clear ${offingName} (${compassPointName(best.brg)} ${Math.round(best.brg)}°), then ${compassPointName(best.leg2Brg)} for ${destWp.name}`,
+    summary: channelWaypoint
+      ? `Follow ${channelWaypoint.name} (${compassPointName(firstCourse)} ${Math.round(firstCourse)}°) to ${offingName}, then ${compassPointName(best.leg2Brg)} for ${destWp.name}`
+      : `Clear ${offingName} (${compassPointName(best.brg)} ${Math.round(best.brg)}°), then ${compassPointName(best.leg2Brg)} for ${destWp.name}`,
   };
 }
 

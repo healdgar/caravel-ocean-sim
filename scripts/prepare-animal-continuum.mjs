@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { getLivestockMeshes, getVehicleMeshes } from '../js/models/livestock-meshes.js';
+import { getLivestockMeshes, getVehicleMeshes, getWoodenPlowMesh } from '../js/models/livestock-meshes.js';
 import { getWildlifeGameMeshes, birdSegment, birdSkin } from '../js/models/wildlife-game-meshes.js';
 import { createDolphinMesh } from '../js/dolphin-mesh.js';
 import { createMarineMesh } from '../js/marine-mesh.js';
@@ -260,7 +260,7 @@ const placeOf = (n) => [(n % 4096) / 4095, Math.floor(n / 4096) / 4095];
 const KIND_COAT = 2 ** -16, KIND_WORD = 2 ** -24;
 
 function herdType(id, mesh) {
-  const vehicle = id >= 4 && id <= 6, F = mesh.vertices, uvs = !vehicle && mesh.uvs ? mesh.uvs : null, shards = vehicle ? vehicleShards(mesh) : null;
+  const vehicle = (id >= 4 && id <= 6) || id === 14, F = mesh.vertices, uvs = mesh.uvs ? mesh.uvs : null, shards = vehicle ? vehicleShards(mesh) : null;
   const rig = { neck: [...mesh.neckPivot, ANIMAL_CONTINUUM_GRAZE_PITCH[id]], legs: [mesh.legY, mesh.frontZ, mesh.backZ, mesh.height] };
   const skinOf = (v) => (vehicle ? [[shards[v], 1]] : livestockSkin(F[v * 8 + 6], F[v * 8 + 1], mesh.legY));
   // The coat (zone + its shade, or 16 + RGB555) plus real Tripo UV place in kind[1] for livestock.
@@ -571,6 +571,7 @@ async function main() {
     ...[...getLivestockMeshes(), ...getVehicleMeshes()].map((mesh, id) => herdType(id, mesh)),
     seaType(7, 'dolphin', createDolphinMesh()), seaType(8, 'shark', createMarineMesh('shark')), whaleType(9),
     herdType(10, deerMesh), herdType(11, rabbitMesh), birdType(12, pigeonMesh), birdType(13, gullMesh),
+    herdType(14, getWoodenPlowMesh()),
   ];
   const baked = [];
   for (const type of types) baked.push(await bake(type));

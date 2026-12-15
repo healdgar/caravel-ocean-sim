@@ -1,0 +1,137 @@
+// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
+// 1-pass GPU compute shader placing shipboard deck fittings, dynamic provision stores
+// (water butts, salt-beef casks), and hold/deck trade cargo (crates, grain sacks, cloth bales,
+// barrels, amphorae) for the player vessel and nearby AI trade vessels straight into the shared
+// prop-continuum ContinuumRecord buffer (AGENTS.md rules 1-3: physical models, GPU compute,
+// zero per-frame CPU prop loops, zero discard).
+import { CONTINUUM_RECORD_WGSL } from './continuum-cut.js';
+import { CONTINUUM_KIND } from '../continuum-format.js';
+
+export const VESSEL_CARGO_MAX_HULLS = 24;
+export const VESSEL_CARGO_MAX_SLOTS = 512;
+export const VESSEL_CARGO_HULL_FLOATS = 16; // origin+active(4), quat(4), scale+provFill(4), cargoFill+mask+flags+seed(4)
+export const VESSEL_CARGO_SLOT_FLOATS = 8;  // localPos+scale(4), localYaw+propType+packedMeta+threshold(4)
+
+// Cargo categories packed into slot.slotInfo.z bits 8..15:
+//   0 = fixed shipboard fitting (always visible while hull is active & afloat)
+//   1 = voyage provision store (visible when hull.scaleProv.w >= threshold)
+//   2 = trade cargo (visible when hull.cargoMeta.x >= threshold; type adapts to live commodity mask)
+export const VESSEL_CARGO_CAT = Object.freeze({ FITTING: 0, PROVISION: 1, CARGO: 2 });
+
+export function vesselCargoPlaceWGSL({ propIds }) {
+  const barrelId = propIds['oak-barrel'] >>> 0;
+  const crateId = propIds['cargo-crate'] >>> 0;
+  const sacksId = propIds['grain-sacks'] >>> 0;
+  const amphoraId = propIds['water-amphora'] >>> 0;
+  const baleId = propIds['cloth-bale'] >>> 0;
+  return CONTINUUM_RECORD_WGSL + /* wgsl */`
+struct VesselCargoParams {
+  slotCount: u32,
+  worldOffX: f32,
+  worldOffZ: f32,
+  _pad: u32,
+};
+
+struct VesselCargoHull {
+  originActive: vec4f, // xyz: hull origin in world space (before subtracting worldOffset), w: >0.5 active
+  quat: vec4f,         // unit quaternion rotating hull-local +X(stbd), +Y(up), +Z(aft) into world space
+  scaleProv: vec4f,    // xyz: design-to-metre scale, w: provisionFill in [0, 1]
+  cargoMeta: vec4f,    // x: cargoFill in [0, 1], y: f32(commodityMask), z: f32(flags), w: hullSeed
+};
+
+struct VesselCargoSlot {
+  localPosScale: vec4f, // xyz: hull design coords, w: scale multiplier
+  slotInfo: vec4f,      // x: localYaw (rad), y: default propType, z: bitcast u32(hullIdx | cat<<8 | variant<<16), w: threshold
+};
+
+@group(0) @binding(0) var<uniform> params: VesselCargoParams;
+@group(0) @binding(1) var<storage, read> hulls: array<VesselCargoHull>;
+@group(0) @binding(2) var<storage, read> slots: array<VesselCargoSlot>;
+@group(0) @binding(3) var<storage, read_write> records: array<ContinuumRecord>;
+
+fn vcQuatRotate(q: vec4f, v: vec3f) -> vec3f {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+}
+
+fn vcQuatMul(a: vec4f, b: vec4f) -> vec4f {
+  return vec4f(
+    a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+  );
+}
+
+fn vcSelectCargoProp(defaultType: u32, mask: u32, slotIdx: u32) -> u32 {
+  if (mask == 0u) {
+    return defaultType;
+  }
+  // Collect up to 4 active commodity classes from bitfield:
+  //   bit 0: grain/flour (grain-sacks)
+  //   bit 1: wine/oil/provisions (oak-barrel / water-amphora)
+  //   bit 2: cloth/wool/silk (cloth-bale)
+  //   bit 3: spices/sugar/timber/ironware (cargo-crate)
+  var choices: array<u32, 4>;
+  var n: u32 = 0u;
+  if ((mask & 1u) != 0u) { choices[n] = ${sacksId}u; n += 1u; }
+  if ((mask & 2u) != 0u) { choices[n] = select(${barrelId}u, ${amphoraId}u, (slotIdx & 3u) == 3u); n += 1u; }
+  if ((mask & 4u) != 0u) { choices[n] = ${baleId}u; n += 1u; }
+  if ((mask & 8u) != 0u) { choices[n] = ${crateId}u; n += 1u; }
+  if (n == 0u) {
+    return defaultType;
+  }
+  return choices[slotIdx % n];
+}
+
+@compute @workgroup_size(64)
+fn vesselCargoPlace(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= params.slotCount) { return; }
+  let s = slots[i];
+  let packed = bitcast<u32>(s.slotInfo.z);
+  let hullIdx = packed & 0xffu;
+  let cat = (packed >> 8u) & 0xffu;
+  let variant = (packed >> 16u) & 0xffu;
+
+  var visible = hullIdx < ${VESSEL_CARGO_MAX_HULLS}u;
+  var h: VesselCargoHull;
+  if (visible) {
+    h = hulls[hullIdx];
+    visible = h.originActive.w > 0.5;
+  }
+  if (visible) {
+    if (cat == 1u) {
+      visible = h.scaleProv.w >= s.slotInfo.w;
+    } else if (cat == 2u) {
+      visible = h.cargoMeta.x >= s.slotInfo.w;
+    }
+  }
+
+  let defaultType = u32(max(0.0, round(s.slotInfo.y)));
+  let mask = u32(max(0.0, round(h.cargoMeta.y)));
+  let propType = select(defaultType, vcSelectCargoProp(defaultType, mask, i + variant), cat == 2u);
+
+  var pos = vec3f(0.0, -9999.0, 0.0);
+  var turn = vec4f(0.0, 0.0, 0.0, 1.0);
+  var flags = CONTINUUM_SEA | CONTINUUM_GONE;
+  if (visible) {
+    let pLocal = s.localPosScale.xyz * h.scaleProv.xyz;
+    let worldPos = h.originActive.xyz + vcQuatRotate(h.quat, pLocal);
+    pos = vec3f(worldPos.x - params.worldOffX, worldPos.y, worldPos.z - params.worldOffZ);
+    let halfYaw = 0.5 * s.slotInfo.x;
+    let qLocal = vec4f(0.0, sin(halfYaw), 0.0, cos(halfYaw));
+    turn = normalize(vcQuatMul(h.quat, qLocal));
+    // Keep player vessel (hullIdx == 0) sharp under the scene triangle budget.
+    flags = CONTINUUM_SEA | select(0u, CONTINUUM_IMPORTANT_FLAG, hullIdx == 0u);
+  }
+
+  var rec: ContinuumRecord;
+  rec.place = vec4f(pos, max(0.05, s.localPosScale.w));
+  rec.turn = turn;
+  rec.tag = vec4u((propType & 0xffffu) | (${CONTINUUM_KIND.RIGID}u << CONTINUUM_KIND_SHIFT) | flags, 0u, (i + 8192u) ^ u32(max(0.0, h.cargoMeta.w)), 0u);
+  rec.spare = vec4u(hullIdx, cat, variant, 0u);
+  records[i] = rec;
+}
+`;
+}

@@ -116,7 +116,7 @@ fn herdWriteJoints(at: u32, species: u32, flags: u32, walk: vec4f, feet: array<v
   let graze = walk.z;
   let tail = walk.w;
   let hitAge = max(0.0, hit.x);
-  if (species >= 12u) {
+  if (species == 12u || species == 13u) {
     // Articulated 7-joint bird flight rig (js/animal-continuum.js ANIMAL_BIRD_JOINT; mirrored bit-for-bit in
     // scripts/prepare-animal-continuum.mjs birdJoints): body, head, left/right inner & outer wings, fanned tail.
     let flapPhase = walk.x;
@@ -147,11 +147,11 @@ fn herdWriteJoints(at: u32, species: u32, flags: u32, walk: vec4f, feet: array<v
     skinnedWriteJoint(at, count, 6u, skinnedThen(wholeB, tailM), herdJointBound(species, 6u), slack, false);
     return;
   }
-  if (species >= 4u && species <= 6u) {
+  if ((species >= 4u && species <= 6u) || species == 14u) {
     let bob = skinnedTranslate(vec3f(0.0, 0.005 * abs(sin(walkPhase * 2.7)) * walkAmp, 0.0));
     for (var shard = 0u; shard < count; shard++) {
-      let wheel = shard < 4u;
-      let pole = shard == 4u;
+      let wheel = shard < 4u && species != 14u;
+      let pole = shard == 4u && species != 14u;
       let front = (shard & 2u) != 0u;
       var m = bob;
       if (!shattered) {
@@ -264,6 +264,7 @@ struct HerdFate {
 };
 
 const CARAVAN_YOKE_AHEAD_M: f32 = 4.05;
+const PLOW_YOKE_AHEAD_M: f32 = 2.45;
 const HERD_STAMPEDE_M: f32 = ${HERD_STAMPEDE_RADIUS_M.toFixed(1)};
 const HERD_STAMPEDE_SPAN_S: f32 = ${HERD_STAMPEDE_SECONDS.toFixed(1)};
 
@@ -437,8 +438,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   herdGone(idx);
   let seed = seeds[idx];
   let species = min(${HERD_MAX_SPECIES}u, u32(round(seed.traits.z)));
-  let isVehicle = species >= 4u && species <= 6u;
-  let isBird = species >= 12u;
+  let isPlow = species == 14u;
+  let isVehicle = (species >= 4u && species <= 6u) || isPlow;
+  let isBird = species == 12u || species == 13u;
   let roamR = seed.anchor.z;
   let isStreetMount = roamR <= -10.0;
   let travelling = roamR < 0.0 && !isStreetMount;
@@ -676,11 +678,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let share = clamp((cfg.boardDay - head.x) / days, 0.0, 1.0);
     let phaseOffset = clamp(-roamR - 1.0, 0.0, 0.9999);
     let phaseShare = fract(share + phaseOffset);
-    let calSpeed = head.w / days * cfg.daysPerSecond;
-    // Active trains pace at 0.92 m/s; mounted road couriers/envoys trot/canter at 2.85 m/s.
-    let basePace = select(0.92, 2.85, hasTack);
-    let paceFloor = max(0.0, basePace - calSpeed);
-    let cycle = max(head.w + 48.0, 1.0);
     // Synchronized atomic hitch headway delay: all 3 members of a coupled hitch ([veh, draftL, draftR])
     // read the vehicle's snapshotted delayM & smoothMoveFrac from herdSeen so the whole rig brakes & queues as one.
     var hitchVehIdx = idx;
@@ -689,6 +686,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     let validHitchPair = isHitch && hitchVehIdx < cfg.count && (hitchVehIdx + 2u) < cfg.count
       && abs(seeds[hitchVehIdx].anchor.y - seed.anchor.y) < 1e-3;
+    let isPlowHitch = isPlow || (isDraftBeast && validHitchPair && u32(round(seeds[hitchVehIdx].traits.z)) == 14u);
+    let yokeAheadM = select(CARAVAN_YOKE_AHEAD_M, PLOW_YOKE_AHEAD_M, isPlowHitch);
+    let calSpeed = head.w / days * cfg.daysPerSecond;
+    // Active trains pace at 0.92 m/s; ox-plow teams work furrows at 0.56 m/s; mounted road couriers trot/canter at 2.85 m/s.
+    let basePace = select(select(0.92, 0.56, isPlowHitch), 2.85, hasTack);
+    let paceFloor = max(0.0, basePace - calSpeed);
+    let cycle = max(head.w + 48.0, 1.0);
     var hitchDelayM = 0.0;
     var hitchMoveFrac = 1.0;
     if (validHitchPair) {
@@ -705,7 +709,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let wander = select(0.0, 1.0, !isHitch && !hasTack);
     let behind = seed.anchor.y + wander * 0.9 * sin(t * 0.11 + phase * 3.0);
     anchorRolled = headDist - behind;
-    let yokeRolled = anchorRolled + CARAVAN_YOKE_AHEAD_M;
+    let yokeRolled = anchorRolled + yokeAheadM;
     rolled = select(anchorRolled, yokeRolled, isDraftBeast);
 
     let atVeh = herdRouteAt(routeHeader, anchorRolled);
@@ -757,7 +761,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             // Vehicle shattered: surviving unhitched draft beast breaks free and gallops ahead!
             unhitchedBolt = true;
             let boltAge = herdSecondsSince(vf.status.y, t);
-            rolled = vf.motion.x + CARAVAN_YOKE_AHEAD_M + min(boltAge, 32.0) * 4.4;
+            rolled = vf.motion.x + yokeAheadM + min(boltAge, 32.0) * 4.4;
             let boltAt = herdRouteAt(routeHeader, rolled);
             routeDeckY = boltAt.deckY;
             let veer = seed.traits.w * (1.0 + 0.45 * smoothstep(0.0, 2.0, boltAge));
@@ -770,7 +774,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
           let useLeft = dlf.status.x >= 1.5;
           let hfStatus = select(drf.status, dlf.status, useLeft);
           let hfMotion = select(drf.motion, dlf.motion, useLeft);
-          anchorRolled = hfMotion.x - CARAVAN_YOKE_AHEAD_M;
+          anchorRolled = hfMotion.x - yokeAheadM;
           let haltedVeh = herdRouteAt(routeHeader, anchorRolled);
           yokeSample = herdRouteAt(routeHeader, hfMotion.x);
           if (isVehicle) {
@@ -1427,16 +1431,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         vec4f(rolled, moveAmt, select(0.0, 1.0, moveAmt < 0.05), 1.0)
       );
     } else if (isVehicle && (flags & 4u) == 0u) {
-      // Ox-cart / wain / coach driver walking beside the oak draft pole & yoke, smoothly tucking inside bridge rails.
+      // Ox-cart / wain / coach driver walking beside the oak draft pole & yoke, OR plowman directly behind twin handles!
       let rTotal = routes[routeHeader].w;
-      let driverRolled = clamp(anchorRolled + 2.35, 0.0, rTotal);
+      let driverRolled = clamp(anchorRolled + select(2.35, -1.28, isPlow), 0.0, rTotal);
       let drvAt = herdRouteAt(routeHeader, driverRolled);
       let drvOnBridge = drvAt.deckY > 0.25;
       let b0 = select(0.0, 1.0, herdRouteAt(routeHeader, max(0.0, driverRolled - 3.5)).deckY > 0.25);
       let b1 = select(0.0, 1.0, drvOnBridge);
       let b2 = select(0.0, 1.0, herdRouteAt(routeHeader, min(rTotal, driverRolled + 3.5)).deckY > 0.25);
       let bridgeTuck = clamp((b0 + b1 * 2.0 + b2) * 0.25, 0.0, 1.0);
-      let drvLat = -mix(1.15, 0.72, bridgeTuck);
+      let drvLat = select(-mix(1.15, 0.72, bridgeTuck), 0.0, isPlow);
       let drvXZ = drvAt.pos + vec2f(drvAt.dir.y, -drvAt.dir.x) * drvLat;
       var drvY = herdSurfaceY(drvXZ, drvAt.deckY);
       if (!drvOnBridge && drvY <= herdGroundY(drvXZ) + 0.01) {
@@ -1603,6 +1607,10 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
     if (species == 13u) {
       // Harbor seagull: preserve crisp white plumage, black wingtips & yellow-red bill with subtle coastal grey-mantle variation.
       return col * mix(0.93, 1.06, h1);
+    }
+    if (species == 14u) {
+      // Sculpted PBR 1550s Iberian wooden ox-plow: weathered oak beam/handles & dark forged-iron plowshare.
+      return col * mix(0.88, 1.06, h1);
     }
     // Horse (species == 3u): preserve dark eyes/nostrils/hooves/mane while varying bay, chestnut, seal-brown, and Lusitano dapple-grey coats.
     let hoofKeepH = 1.0 - smoothstep(0.09, 0.19, localXZ.y);
@@ -1792,7 +1800,7 @@ fn herdOrganicRoughness(species: u32, rawR: f32, lum: f32, localXZ: vec2f) -> ve
   else if (species == 3u) { coatLo = 0.76; coatHi = 0.90; }   // Brushed short Lusitano horsehair coat
   else if (species == 10u) { coatLo = 0.82; coatHi = 0.94; }  // Woodland red deer fur & matte antlers
   else if (species == 11u) { coatLo = 0.89; coatHi = 0.97; }  // Dense fluffy wild rabbit fur
-  else if (species >= 12u) { coatLo = 0.82; coatHi = 0.94; }  // Overlapping dry pigeon & gull plumage
+  else if (species == 12u || species == 13u) { coatLo = 0.82; coatHi = 0.94; }  // Overlapping dry pigeon & gull plumage
 
   let detailWet = 1.0 - smoothstep(0.20, 0.40, rawR);
   let coatNorm = clamp((rawR - 0.38) / 0.52, 0.0, 1.0);
@@ -1813,8 +1821,8 @@ fn herdOrganicRoughness(species: u32, rawR: f32, lum: f32, localXZ: vec2f) -> ve
 
 fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: u32, zone: u32, roughOverride: f32, localXZ: vec2f) -> vec3f {
   // Physically based GGX + microfiber coat/wool/feather optics sharing Waterworld's canonical VESSEL_LIGHTING core.
-  let isVeh = species >= 4u && species <= 6u;
-  let isBird = species >= 12u;
+  let isVeh = (species >= 4u && species <= 6u) || species == 14u;
+  let isBird = species == 12u || species == 13u;
   let hasPbrRough = roughOverride >= 0.0;
   let isTack = species == 3u && zone >= 4u && zone <= 6u;
   // On textured Tripo HD saddle clusters (hasPbrRough && isTack), classify metal vs leather vs wool strictly
@@ -1838,6 +1846,9 @@ fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: 
     // Calibrated Tripo HD saddle PBR roughness: matte diamond-quilted wool (0.90..0.97), oiled Cordovan leather (0.52..0.68),
     // and forged wrought-iron stirrups / aged brass upholstery studs (0.34..0.48).
     dryRough = clamp(roughOverride, 0.28, 0.98);
+  } else if (hasPbrRough && species == 14u) {
+    // Sculpted PBR wooden ox-plow: satin iron plowshare (0.44) & matte weathered oak timber (0.82..0.92).
+    dryRough = clamp(roughOverride, 0.34, 0.96);
   } else if (isIron) {
     dryRough = 0.42;
   } else if (isGilt) {
@@ -1980,7 +1991,7 @@ fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
   var coatCode = v.coatInfo.x;
   let isHorseTack = species == 3u && coatCode >= 3.5 && coatCode < 16.0;
   let wildlifeLayer = min(4u + select(0u, species - 10u, species >= 10u), 7u);
-  let baseLayer = select(min(species, 3u), wildlifeLayer, species >= 10u);
+  let baseLayer = select(select(min(species, 3u), wildlifeLayer, species >= 10u), 9u, species == 14u);
   let layer = select(baseLayer, 8u, isHorseTack);
   // Sample the 9-layer livestock + wildlife + Tripo HD saddle albedo & packed tangent-normal/roughness detail arrays
   // unconditionally in uniform control flow for hardware trilinear + anisotropic mipmapping (zero extra TBDR bindings).
@@ -1996,7 +2007,7 @@ fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
   var texColor = v.texColor;
   var n = normalize(v.normal);
   var roughOverride = -1.0;
-  let isTexturedCluster = (v.coverage.x == CONTINUUM_CLUSTER_ENTRY) && isTexturedAnimal && (coatCode >= 16.0 || isHorseTack);
+  let isTexturedCluster = (v.coverage.x == CONTINUUM_CLUSTER_ENTRY) && isTexturedAnimal && (coatCode >= 16.0 || isHorseTack || species == 14u);
   if (isTexturedCluster) {
     texColor = mapSample;
     roughOverride = detailSample.a;
@@ -2007,7 +2018,7 @@ fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
     // A splat's upper half is a vehicle's tilt or roof (zone 2); a saddled horse's crest, its saddlecloth (zone 6).
     let uv = v.localXZ;
     if (coatCode < 16.0) {
-      let isVeh = species >= 4u && species <= 6u;
+      let isVeh = (species >= 4u && species <= 6u) || species == 14u;
       zone = select(0u, 2u, isVeh && uv.y > -0.05);
       if ((v.flags & 1u) != 0u && uv.y > 0.15 && abs(uv.x) < 0.45) { zone = 6u; }
       coatCode = f32(zone);

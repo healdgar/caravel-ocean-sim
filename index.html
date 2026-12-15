@@ -54,6 +54,8 @@
   #camera-dock #dock-tools-toggle { border-color:#edbd7855; color:var(--gold); }
   #camera-dock .dock-tools-group { display:contents; }
   #camera-dock[data-tools-open="0"] .dock-tools-group { display:none; }
+  #camera-dock[data-tools-open="1"] { max-width:min(410px,calc(100vw - 24px)); }
+  #camera-dock[data-tools-open="1"] .dock-tools-group { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:5px; flex-basis:100%; }
   @media (max-width:959px) { #camera-dock .dock-core-btn { width:40px; padding:9px; } #camera-dock .dock-core-btn .dock-label { display:none; } }
   #sailing-instruments { position:fixed; top:calc(var(--view-top) + max(12px,env(safe-area-inset-top))); left:max(12px,env(safe-area-inset-left)); z-index:5; display:flex; flex-wrap:wrap; width:344px; max-width:calc(100vw - 16px); box-sizing:border-box; border:1px solid #ffffff26; border-radius:10px; background:var(--glass); pointer-events:none; box-shadow:0 4px 20px #0002; }
   .instrument-heading,.instrument-speed { padding:9px 12px 6px; box-sizing:border-box; }
@@ -282,9 +284,9 @@
   #voyage-hud .voyage-clock { justify-content:space-between; }
   #voyage-hud .voyage-date { font-size:15px; letter-spacing:.02em; }
   #voyage-hud .voyage-watch { font-size:12px; font-style:italic; color:#d9c39b; }
-  #voyage-hud .voyage-warp { display:flex; gap:4px; align-items:center; }
-  #voyage-hud .voyage-warp::after { content:attr(data-rate); font:12px/1 system-ui,sans-serif; color:#d9c39b; margin-left:4px; font-variant-numeric:tabular-nums; min-width:9ch; }
-  #voyage-hud button { min-height:30px; padding:3px 9px; font-size:12px; border-radius:6px; }
+  #voyage-hud .voyage-warp { display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+  #voyage-hud .voyage-warp::after { content:attr(data-rate); font:12px/1 system-ui,sans-serif; color:#d9c39b; margin-left:4px; font-variant-numeric:tabular-nums; min-width:0; white-space:nowrap; }
+  #voyage-hud button { min-height:30px; padding:3px 9px; font-size:12px; border-radius:6px; white-space:nowrap; flex:0 0 auto; }
   #voyage-hud .voyage-warp button[aria-pressed=true] { background:#c9a46a; border-color:#e9cf9a; color:#1c1a14; font-weight:600; }
   #voyage-hud .voyage-course { flex:1 1 220px; font-size:14px; text-align:center; font-variant-numeric:tabular-nums; }
   #voyage-hud .voyage-beat,#voyage-hud .voyage-canvas-label { display:flex; align-items:center; gap:4px; font:12px system-ui,sans-serif; color:#d9c39b; }

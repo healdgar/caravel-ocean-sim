@@ -32,6 +32,7 @@ import { continuumGroundWGSL } from '../continuum-ground.js';
 import { MEADOW_COMMON_WGSL } from './meadow-continuum.js';
 import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { MEADOW_GROUND_MIX, MEADOW_LITTER_MIX, MEADOW_LITTERS, MEADOW_GROUND_EDGE_STEP, MEADOW_SHAPE } from '../meadow-crops.js';
+import { STREET_FIELD_RANGE_M, STREET_FIELD_EDGE_M } from '../town-streets.js';
 
 // Levels of the blades' hierarchy, blades a cell, the side of a finest cell (metres), and how many cells across each
 // level's square about the eye.
@@ -178,6 +179,27 @@ fn meadowBladeWarp(p: vec2f) -> vec2f {
   let coarse = vec2f(meadowBladeNoise(p * (1.0 / 3.5)), meadowBladeNoise(p * (1.0 / 3.5) + vec2f(31.7, 11.3))) - 0.5;
   let fine = vec2f(meadowBladeNoise(p * (1.0 / 1.1) + vec2f(7.1, 53.9)), meadowBladeNoise(p * (1.0 / 1.1) + vec2f(91.3, 2.7))) - 0.5;
   return coarse * 4.6 + fine * 1.3;
+}
+// High-resolution roaming town-street SDF cutout (0.78 m/texel, matching js/wgsl/terrain.js TERRAIN_TOWN_WAYS_BLOCK 1:1)
+// so roads, streets, lanes, and paved plazas stay crisp and clear of grass, crops, and basal thatch on desktop & mobile.
+fn meadowBladeWayKeep(at: vec2f) -> f32 {
+  if (townWindow.z <= 0.0) { return 1.0; }
+  let worldXZ = at + meadowBladeShift().xz;
+  let townUV = (worldXZ - townWindow.xy) / townWindow.z + 0.5;
+  if (any(townUV <= vec2f(0.0)) || any(townUV >= vec2f(1.0))) { return 1.0; }
+  let way = textureSampleLevel(townField, landSampler, townUV, 0.0).rg;
+  if (way.r >= 0.52) { return 1.0; }
+  let edgeM = way.r * ${STREET_FIELD_RANGE_M.toFixed(1)} - ${STREET_FIELD_EDGE_M.toFixed(1)};
+  return smoothstep(0.10, 0.65, edgeM);
+}
+// Warp-safe cover sample: damps edge-wander near carved roads, lanes, plazas, rivers, and buildings so warp never
+// drags crops or grass back across a cleared carriageway, then applies exact 0.78 m townField way clearing.
+fn meadowCoverSafe(at: vec2f) -> vec4f {
+  let raw = meadowCoverAt(at);
+  let warpScale = smoothstep(0.05, 0.72, raw.r);
+  var warped = meadowCoverAt(at + meadowBladeWarp(at) * warpScale);
+  warped.r = min(warped.r, raw.r) * meadowBladeWayKeep(at);
+  return warped;
 }
 // Where a meadow's flowers grow: in drifts some metres across, between them none (0 to 1, local metres).
 fn meadowBladeLattice(c: vec2i) -> f32 {
@@ -328,6 +350,8 @@ export function meadowBladesComputeWGSL() {
 @group(0) @binding(16) var<storage, read_write> bladesMiddle: array<vec4u>;
 @group(0) @binding(17) var<storage, read_write> bladesFar: array<vec4u>;
 @group(0) @binding(18) var meadowGround: texture_2d<f32>;
+@group(0) @binding(19) var townField: texture_2d<f32>;
+@group(0) @binding(20) var<uniform> townWindow: vec4f;
 ` + MEADOW_BLADE_TYPES_WGSL + /* wgsl */ `
 fn meadowBladeSegments(list: u32) -> u32 { return select(select(${MEADOW_BLADE_SEGMENTS[2]}u, ${MEADOW_BLADE_SEGMENTS[1]}u, (list == 1u)), ${MEADOW_BLADE_SEGMENTS[0]}u, (list == 0u)); }
 fn meadowBladeEye() -> vec3f { return F.camPos.xyz - meadowBladeShift(); }
@@ -430,7 +454,7 @@ fn meadowBladeSowOne(cell: vec2i, level: u32, lane: u32) {
   if (rank >= cap) { return; }
   let uv = (at - cfg.domain.xy) / cfg.domain.z + 0.5;
   if (any((uv < vec2f(0.0))) || any((uv > vec2f(1.0)))) { return; }
-  let cover = meadowCoverAt(at + meadowBladeWarp(at));
+  let cover = meadowCoverSafe(at);
   // Its mix, by what grows here (the meadow, a furlong's crop or the litter under a tree), and its species, by the
   // mix's shares.
   let lies = meadowGroundAt(at);
@@ -690,6 +714,8 @@ export function meadowBladesDrawWGSL() {
 @group(0) @binding(19) var<uniform> landSH: ShadowFrame;
 @group(0) @binding(20) var landSolidShadow: texture_depth_2d;
 @group(0) @binding(21) var landShadowCompare: sampler_comparison;
+@group(0) @binding(22) var townField: texture_2d<f32>;
+@group(0) @binding(23) var<uniform> townWindow: vec4f;
 ` + LAND_CLOTH_SHADOW + MEADOW_BLADE_TYPES_WGSL + /* wgsl */ `
 override MEADOW_BLADE_SEGMENTS_DRAWN: u32 = 6u;
 // The view's samples a pixel, which a far splat's pixel shares out between the sward and what shows through it.
@@ -1049,7 +1075,7 @@ fn meadowBladeFieldTop(at: vec2f, foot: f32, up: f32, toward: vec2f, lift: f32, 
   let speed = max(F.windP[0].z, 0.0);
   let lean = meadowWindDirection() * (0.05 + 0.20 * wind.x * smoothstep(0.5, 9.0, speed));
   let p = at - lean;
-  let cover = meadowCoverAt(at + meadowBladeWarp(at));
+  let cover = meadowCoverSafe(at);
   let lies = meadowGroundAt(at);
   let crop = meadowCropCode(lies);
   let amount = meadowBladeAmount(cover, lies);
@@ -1426,7 +1452,7 @@ fn meadowThatchOffset(idx: u32) -> f32 {
   if (any(uv <= vec2f(0.002)) || any(uv >= vec2f(0.998))) { return MeadowBladeOut(vec4f(0.0), 0u); }
   let rimFade = 1.0 - smoothstep(48.0, 62.0, v.info.x);
   let waterKeep = smoothstep(cfg.domain.w - 0.04, cfg.domain.w + 0.24, v.info.y);
-  let cover = meadowCoverAt(local.xz + meadowBladeWarp(local.xz));
+  let cover = meadowCoverSafe(local.xz);
   let lies = meadowGroundAt(local.xz);
   let crop = meadowCropCode(lies);
   let amount = meadowBladeAmount(cover, lies);

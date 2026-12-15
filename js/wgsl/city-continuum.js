@@ -26,6 +26,10 @@ fn cityContinuumWorn(kind:vec2f,record:ContinuumRecord,height:f32)->CityContinuu
   let tint=bitcast<f32>(record.spare.x);
   let root=vec4f(record.place.xyz,continuumYaw(record));
   let built=tint< -150.0;
+  let maintBits=select(u32(max(0.0,floor(floor(tint)/16.0))),0u,built);
+  let isVacant=(maintBits&1u)!=0u;
+  let isWorn=(maintBits&2u)!=0u;
+  let isRepaired=(maintBits&4u)!=0u;
   let tone=select(fract(tint),0.5,built);
   let material=floor(kind.x+0.01);
   var out:CityContinuumWorn;
@@ -34,12 +38,17 @@ fn cityContinuumWorn(kind:vec2f,record:ContinuumRecord,height:f32)->CityContinuu
     let turn=0.02+0.46*fract((fract(kind.x)-0.02)/0.46+root.w/PI);
     if(built){out.kind=vec2f(material+turn,kind.y);}
     else if(abs(material-12.0)<0.5){out.kind=vec2f(19.0+turn,floor(tint)+clamp(tone*kind.y,0.02,0.98));}
-    else if(abs(material-13.0)<0.5||abs(material-15.0)<0.5){out.kind=vec2f(material+turn,kind.y*cityRoofShade(root,tone));}
-    else{out.kind=vec2f(material+turn,kind.y);}
+    else if(abs(material-13.0)<0.5||abs(material-15.0)<0.5){
+      let rMod=select(1.0,0.85,isWorn||isVacant)*select(1.0,1.08,isRepaired);
+      out.kind=vec2f(material+turn,clamp(kind.y*cityRoofShade(root,tone)*rMod,0.12,1.0));
+    }else{out.kind=vec2f(material+turn,kind.y);}
   }
   var grain=0.0;
   if(abs(material-10.0)<0.5){grain=floor(kind.y*0.5);out.kind=vec2f(out.kind.x,kind.y-2.0*grain);}
-  out.leafUV=vec2f(select(select(cityRoofAge(root,tone),0.0,built),grain,grain>0.5),select(-1.0-max(height,0.0),-1.0,built));
+  let baseAge=select(cityRoofAge(root,tone),0.0,built);
+  let roofAge=clamp(baseAge+select(0.0,0.34,isWorn||isVacant)-select(0.0,0.42,isRepaired),0.02,0.98);
+  let leafX=select(select(roofAge,grain,grain>0.5),-2.0,isVacant&&abs(material-14.0)<0.5);
+  out.leafUV=vec2f(leafX,select(-1.0-max(height,0.0),-1.0,built));
   return out;
 }
 // The material block of a type: its splat's roof share, its walls' kind and its roof's.

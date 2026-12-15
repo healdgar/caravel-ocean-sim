@@ -6429,10 +6429,16 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
     port.country = {
       board: country.board ?? null,
       places: country.places ?? null,
+      seat: country.seat ?? null,
       riverReaches: country.riverReaches ?? null,
       ponds: country.ponds ?? null,
       bridges: country.bridges ?? null,
       rebuildHerds: country.rebuildHerds ?? null,
+      chimneys: country.chimneys ?? [],
+      burningSites: country.burningSites ?? [],
+      forgeLights: country.forgeLights ?? [],
+      constructionYards: country.constructionYards ?? [],
+      windmillClearings: country.windmillClearings ?? [],
     };
     port.riverCut = country.riverCut ?? null;
   }
@@ -6464,9 +6470,11 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
       inlandWaterAt: streetWaterAt,
     });
     port.props = layPortProps(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
-    port.urbanClutter = layUrbanClutter(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
   }
   if (cityPlan?.paving?.length) port.streets = paveCityStreets(port.streets, cityPlan.paving);
+  if (!pack.skipPortPlacement && port) {
+    port.urbanClutter = layUrbanClutter(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
+  }
   const shoreDist = computeCoastalShoreDistances(heights, region.size, region.span, 0.25);
   const beaches = synthesizeCoastalBeaches(region, heights, satelliteData, shoreDist, {
     rawHeights: pack.rawHeights,
@@ -6513,10 +6521,16 @@ async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSou
     port.country = {
       board: country.board ?? null,
       places: country.places ?? null,
+      seat: country.seat ?? null,
       riverReaches: country.riverReaches ?? null,
       ponds: country.ponds ?? null,
       bridges: country.bridges ?? null,
       rebuildHerds: country.rebuildHerds ?? null,
+      chimneys: country.chimneys ?? [],
+      burningSites: country.burningSites ?? [],
+      forgeLights: country.forgeLights ?? [],
+      constructionYards: country.constructionYards ?? [],
+      windmillClearings: country.windmillClearings ?? [],
     };
     port.riverCut = country.riverCut ?? null;
   }
@@ -6546,9 +6560,11 @@ async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSou
     });
     await coastalYieldFrame();
     port.props = layPortProps(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
-    port.urbanClutter = layUrbanClutter(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
   }
   if (cityPlan?.paving?.length) port.streets = paveCityStreets(port.streets, cityPlan.paving);
+  if (!pack.skipPortPlacement && port) {
+    port.urbanClutter = layUrbanClutter(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
+  }
   await coastalYieldFrame();
   const shoreDist = computeCoastalShoreDistances(heights, region.size, region.span, 0.25);
   const beaches = synthesizeCoastalBeaches(region, heights, satelliteData, shoreDist, {

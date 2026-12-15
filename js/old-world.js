@@ -563,6 +563,14 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
     || (Number.isFinite(region.latitude) && Math.abs(region.latitude) < 28.5);
   if (stood.stamp) stood.stamp.tropical = isTropical;
   const beyondTown = (x, z) => fieldAt(town.beyond, grid, x, z);
+  const windmillClearings = stood.windmillClearings ?? [];
+  const inWindmillClearing = (x, z) => {
+    for (let i = 0; i < windmillClearings.length; i++) {
+      const wm = windmillClearings[i], dx = x - wm.x, dz = z - wm.z;
+      if (dx * dx + dz * dz < wm.r * wm.r) return true;
+    }
+    return false;
+  };
   const roadNear = roads.length ? indexRoads(roads, region) : null;
   // Trees line a road near the town and by stretches beyond it.
   const roadLined = (way, x, z) => beyondTown(x, z) < 600 || unit(oldWorldHash(way.id, Math.floor(way.arc / 260), 0x2ffd72db)) < 0.5;
@@ -593,6 +601,7 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
     }
     const way = kind !== OLD_WORLD_LAND.CITY && kind !== OLD_WORLD_LAND.WOOD && roadNear ? roadNear(x, z) : null;
     if (way && way.distance < 14 && roadLined(way, x, z)) vegetation = Math.max(vegetation, SOME_TREES);
+    if (inWindmillClearing(x, z)) vegetation = 0;
     return { kind, vegetation };
   };
 
@@ -616,7 +625,7 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
   const PARK_TREES = { spacing: 8, height: [10.5, 5.5], scale: [0.58, 0.28], species: ['maple', 'birch', 'oak', 'chestnut'], cohort: 'veteran', tint: [0.94, 1, 0.9] };
   const YARD_TREES = { spacing: 13, height: [6.8, 3.8], scale: [0.55, 0.25], species: ['oak', 'maple', 'birch'], cohort: 'veteran', tint: [0.94, 0.98, 0.92] };
   const treesAt = (x, z) => {
-    if (fieldAt(inland, grid, x, z) < 4) return NO_TREES;
+    if (fieldAt(inland, grid, x, z) < 4 || inWindmillClearing(x, z)) return NO_TREES;
     if (fieldAt(town.urban, grid, x, z) >= 0.5) {
       const where = plan.treesAt(x, z);
       return where === CITY_TREES.SQUARE ? SQUARE_TREES : where === CITY_TREES.PARK ? PARK_TREES : where === CITY_TREES.YARD ? YARD_TREES : NO_TREES;
@@ -634,5 +643,5 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
     return NO_TREES;
   };
 
-  return { city, people, year, town, roads, plan, grid, inland, landAt, treesAt, beyondTown, board: stood.stamp, places: stood.places, watch: stood.watch, works: stood.works, circuits: stood.circuits ?? [], waterfront: stood.waterfront, furniture: stood.furniture ?? [], landmarks: stood.landmarks, inlandWater: stood.inlandWater, ponds: stood.ponds, herds: stood.herds, rebuildHerds: stood.rebuildHerds, wildlife: stood.wildlife, loneTrees: stood.loneTrees, bridges: stood.bridges, wallCurtains: stood.wallCurtains ?? [], riverCut: stood.riverCut, riverReaches: stood.riverReaches };
+  return { city, people, year, town, roads, plan, grid, inland, landAt, treesAt, beyondTown, board: stood.stamp, places: stood.places, seat: stood.seat ?? null, watch: stood.watch, works: stood.works, circuits: stood.circuits ?? [], waterfront: stood.waterfront, furniture: stood.furniture ?? [], landmarks: stood.landmarks, inlandWater: stood.inlandWater, ponds: stood.ponds, herds: stood.herds, rebuildHerds: stood.rebuildHerds, wildlife: stood.wildlife, loneTrees: stood.loneTrees, bridges: stood.bridges, chimneys: stood.chimneys ?? [], burningSites: stood.burningSites ?? [], forgeLights: stood.forgeLights ?? [], constructionYards: stood.constructionYards ?? [], windmillClearings: stood.windmillClearings ?? [], wallCurtains: stood.wallCurtains ?? [], riverCut: stood.riverCut, riverReaches: stood.riverReaches };
 }

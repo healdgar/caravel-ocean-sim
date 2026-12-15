@@ -237,6 +237,25 @@ export function buildPortLocalLights(port, groundAt) {
     );
   }
 
+  // 5. Active smithy forges & bakery ovens (from C&C building activity): warm flickering orange doorway glow!
+  const forgeSources = port.country?.forgeLights ?? port._resolvedCountry?.forgeLights ?? [];
+  for (let i = 0; i < forgeSources.length; i++) {
+    const fl = forgeSources[i];
+    if (!fl || !Number.isFinite(fl.x) || !Number.isFinite(fl.z)) continue;
+    const gy = Number.isFinite(fl.y) ? fl.y : (groundAt(fl.x, fl.z) + 1.65);
+    if (!Number.isFinite(gy)) continue;
+    const item = {
+      x: fl.x, y: gy, z: fl.z,
+      radius: fl.arch === 'smithy' ? 20 : 17,
+      r: 1.0, g: 0.40, b: 0.09,
+      power: fl.arch === 'smithy' ? 56 : 44,
+      kind: LOCAL_LIGHT_KIND.TORCH,
+      phase: Math.max(0.01, Math.min(0.99, nextU())),
+      forgeGlow: true,
+    };
+    lights.push(item);
+  }
+
   return lights;
 }
 
@@ -364,8 +383,10 @@ export async function createLocalLights({ device, shader, frameUBO, format = 'rg
       });
     },
 
-    update({ cam, sunElev = 0.4, exposure = 1.0, waterY = 0, dt = 0.016, port = null, ports = null, groundAt = null, vessels = null, tradeVessels = null, tradeFires = null } = {}) {
+    update({ cam, sunElev = 0.4, exposure = 1.0, waterY = 0, dt = 0.016, port = null, ports = null, groundAt = null, worldOffset = null, vessels = null, tradeVessels = null, tradeFires = null } = {}) {
       if (destroyed || !enabled || !cam) { activeCount = 0; return 0; }
+      const woX = Number.isFinite(worldOffset?.x) ? worldOffset.x : 0;
+      const woZ = Number.isFinite(worldOffset?.z) ? worldOffset.z : 0;
 
       // Step active muzzle flashes.
       for (let i = flashes.length - 1; i >= 0; i--) {
@@ -380,7 +401,7 @@ export async function createLocalLights({ device, shader, frameUBO, format = 'rg
         for (let i = 0; i < ports.length; i++) {
           const p = ports[i];
           if (!p?.center) continue;
-          const d = Math.hypot(p.center.x - cam.x, p.center.z - cam.z);
+          const d = Math.hypot(p.center.x + woX - cam.x, p.center.z + woZ - cam.z);
           if (d < bestD) { bestD = d; best = p; }
         }
         activePort = best ?? port;
@@ -389,7 +410,8 @@ export async function createLocalLights({ device, shader, frameUBO, format = 'rg
       // Rebuild static port emitter list only when active port instance changes.
       if (activePort !== cachedPort) {
         cachedPort = activePort;
-        portLights = activePort && typeof groundAt === 'function' ? buildPortLocalLights(activePort, groundAt) : [];
+        const localGround = typeof groundAt === 'function' ? ((x, z) => groundAt(x + woX, z + woZ)) : null;
+        portLights = activePort && localGround ? buildPortLocalLights(activePort, localGround) : [];
       }
 
       const dusk = forceDay ? 1.0 : localLightsDuskFactor(sunElev);
@@ -420,16 +442,24 @@ export async function createLocalLights({ device, shader, frameUBO, format = 'rg
         pushCand(f.x, f.y, f.z, 36, 1.0, 0.66, 0.28, pwr, LOCAL_LIGHT_KIND.FLASH, 0.5, 5e5);
       }
 
-      // 2. Active ship / world fires (active even in daylight!).
+      // 2. Active ship / world fires & plague pyres (active even in daylight! Skip chimney smokeOnly entries).
       if (Array.isArray(tradeFires)) {
         for (let i = 0; i < tradeFires.length; i++) {
           const tf = tradeFires[i];
-          if (!tf || !(tf.intensity > 0.02)) continue;
+          if (!tf || tf.smokeOnly || !(tf.intensity > 0.02)) continue;
           // Fire records carry `position: [x, y, z]` (gunnery-control worldFires); x/y/z is a fallback.
           const p = tf.position;
           const fx = p ? p[0] : tf.x, fy = p ? p[1] : tf.y, fz = p ? p[2] : tf.z;
           pushCand(fx, fy + 1.6, fz, 46, 1.0, 0.36, 0.08, 120 * tf.intensity * expScale, LOCAL_LIGHT_KIND.TORCH, (i * 0.27) % 1, 4e5);
         }
+      }
+
+      // 2b. Active smithy forges & bakery ovens glow subtly even in shaded daytime doorways, ramping up at dusk!
+      const forgeStrength = (0.35 + 0.85 * dusk) * expScale;
+      for (let i = 0; i < portLights.length; i++) {
+        const pl = portLights[i];
+        if (!pl.forgeGlow) continue;
+        pushCand(pl.x + woX, pl.y, pl.z + woZ, pl.radius, pl.r, pl.g, pl.b, pl.power * forgeStrength, pl.kind, pl.phase, 6e4);
       }
 
       if (dusk > 0.005) {
@@ -524,8 +554,9 @@ export async function createLocalLights({ device, shader, frameUBO, format = 'rg
         // 5. Static port emitters (waterfront quays/piers, fort beacons, market braziers, street sconces & windows).
         for (let i = 0; i < portLights.length; i++) {
           const pl = portLights[i];
+          if (pl.forgeGlow) continue;
           const boost = pl.kind === LOCAL_LIGHT_KIND.TORCH ? 4e4 : pl.kind === LOCAL_LIGHT_KIND.LANTERN ? 2e4 : 0;
-          pushCand(pl.x, pl.y, pl.z, pl.radius, pl.r, pl.g, pl.b, pl.power * lanternPwr, pl.kind, pl.phase, boost);
+          pushCand(pl.x + woX, pl.y, pl.z + woZ, pl.radius, pl.r, pl.g, pl.b, pl.power * lanternPwr, pl.kind, pl.phase, boost);
         }
       }
 

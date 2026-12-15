@@ -284,6 +284,31 @@ export function createLaterSailShipMesh(id,{groups,parts}={}){
   for(let gx=hatch.x0+.07/sx;gx<hatch.x1-.04/sx;gx+=.11/sx)box([gx-.014/sx,h.centre[1]-.035/sy,hatch.z0+.01],[gx+.014/sx,h.centre[1]-.01/sy,hatch.z1-.01],1);
   for(let gz=hatch.z0+.07/sz;gz<hatch.z1-.04/sz;gz+=.12/sz)box([hatch.x0+.01,h.centre[1]-.022/sy,gz-.013/sz],[hatch.x1-.01,h.centre[1]-.005/sy,gz+.013/sz],6);
   group('hatch.coaming','hull',coamingStart);
+  if(cloud){
+    // Real planked cargo tween-deck sole, keelson, under-deck beams, hatch stanchions & hold ladder beneath the clipper main hatch.
+    const holdStart=out.length,holdBase=Math.max(p.levels[0]+.18,p.deck-.44);
+    const holdZs=Array.from({length:15},(_,i)=>-3.8+i*(6.4/14));
+    const holdHalfW=z=>Math.max(.14,laterSailHullWidth(id,z,holdBase+hullLoftSheer(p,z))-.16);
+    for(let i=0;i<holdZs.length-1;i++){
+      const za=holdZs[i],zb=holdZs[i+1],ya=holdBase+hullLoftSheer(p,za),yb=holdBase+hullLoftSheer(p,zb),wa=holdHalfW(za),wb=holdHalfW(zb);
+      quad([-wa,ya,za],[wa,ya,za],[wb,yb,zb],[-wb,yb,zb],0,null,[[-wa*sx*OAK_ACROSS_PER_METRE,za*sz*OAK_ALONG_PER_METRE],[wa*sx*OAK_ACROSS_PER_METRE,za*sz*OAK_ALONG_PER_METRE],[wb*sx*OAK_ACROSS_PER_METRE,zb*sz*OAK_ALONG_PER_METRE],[-wb*sx*OAK_ACROSS_PER_METRE,zb*sz*OAK_ALONG_PER_METRE]]);
+      quad([-wa,ya-.022,za],[-wb,yb-.022,zb],[wb,yb-.022,zb],[wa,ya-.022,za],1);
+    }
+    const yMidK=holdBase+hullLoftSheer(p,h.centre[2]);
+    box([-.04,holdBase+hullLoftSheer(p,-3.7),-3.7],[.04,holdBase+hullLoftSheer(p,-3.7)+.03,2.5],1);
+    for(const bz of [-3.2,-2.2,hatch.z0-.04,hatch.z1+.04,.8,1.8]){
+      if(bz>hatch.z0+.02&&bz<hatch.z1-.02)continue;
+      const by=laterSailDeck(id,bz)-.05/sy,bw=Math.max(.16,laterSailHullWidth(id,bz,by)-.14);
+      box([-bw,by-.035/sy,bz-.025/sz],[bw,by+.01/sy,bz+.025/sz],1);
+    }
+    for(const hx of [hatch.x0,hatch.x1])for(const hz of [hatch.z0,hatch.z1]){
+      box([hx-.025/sx,holdBase+hullLoftSheer(p,hz),hz-.025/sz],[hx+.025/sx,laterSailDeck(id,hz)-.02/sy,hz+.025/sz],1);
+    }
+    const ladZ=hatch.z1-.05/sz,ladTop=laterSailDeck(id,ladZ)-.02/sy,ladBot=holdBase+hullLoftSheer(p,ladZ);
+    for(const lx of [-.14/sx,.14/sx])box([lx-.015/sx,ladBot,ladZ-.015/sz],[lx+.015/sx,ladTop,ladZ+.015/sz],17);
+    for(let r=0;r<7;r++){const ry=ladBot+.06/sy+(ladTop-ladBot-.12/sy)*r/6;box([-.14/sx,ry-.012/sy,ladZ-.015/sz],[.14/sx,ry+.012/sy,ladZ+.015/sz],1);}
+    group('deck.hold.internal','deck.main',holdStart);
+  }
   const hatchStart=out.length;
   box([hatch.x0,h.centre[1],hatch.z0],[hatch.x1,h.centre[1]+h.size[1],hatch.z1],18);
   for(const bz of [hatch.z0+.06/sz,hatch.z1-.06/sz])box([hatch.x0,h.centre[1]+h.size[1],bz-.022/sz],[hatch.x1,h.centre[1]+h.size[1]+.02/sy,bz+.022/sz],18);

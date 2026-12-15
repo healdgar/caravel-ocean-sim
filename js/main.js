@@ -144,7 +144,7 @@ import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFi
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
 import { WALKER_WORDS, bridgeSurfaceAt, townSolids } from './town-streets.js';
-import { caravanPeopleWaySeeds, mergeStreetPeople, roadCaravanFingerprint } from './herds.js';
+import { buildOxPlowCaravans, caravanPeopleWaySeeds, mergeStreetPeople, roadCaravanFingerprint } from './herds.js';
 import { worldBodiesForDevice } from './world-bodies.js';
 import { bakedBoardFor, runtimeBoardFor } from './old-world.js';
 import { coastalRegionId, resolveColonialEra, estimateLocalClimateProfile, resolveIndigenousCultureRegion } from './coastal-world.js';
@@ -385,6 +385,10 @@ async function main() {
   const fleetSpecs=[{id:'player',modelId:SHIP_ID,faction:'friendly'},...activeFleetSpecs,...standbyEncounterSpec];
   const fleetCount=fleetSpecs.length;
   const sceneModelCodes=fleetSpecs.map(spec=>fleetModelCode(getShipModel(spec.modelId)));
+  // Consume the preloaded oak planking albedo immediately at startup so it overlaps WebGPU init cleanly
+  // and matches <link rel="preload" as="fetch" crossorigin="anonymous"> without triggering browser preload warnings.
+  const oakFetchPromise = fetch('assets/caravel-oak-albedo.webp', { mode: 'cors', credentials: 'same-origin' });
+  oakFetchPromise.catch(() => {});
   window.oceanStartup?.stage('adapter','Starting the graphics device…');
   if (!navigator.gpu) fail('WebGPU is not available in this browser.');
   const adapterResult = await requestWebGPUAdapter(navigator.gpu);
@@ -557,7 +561,7 @@ async function main() {
 
   // Kick off all ocean, atmosphere, cloud, and landfall shader/pipeline compilations and asset fetches concurrently
   // The helm's wood grain reuses these bytes; a CSS url() of its own would download them again.
-  const oakImagePromise = fetch('assets/caravel-oak-albedo.webp').then(r => r.blob()).then(b => {
+  const oakImagePromise = oakFetchPromise.then(r => r.blob()).then(b => {
     document.documentElement.style.setProperty('--nautical-wood-tex',`url("${URL.createObjectURL(b)}")`);
     return isMobile
       ? createImageBitmap(b, { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'high' })
@@ -921,7 +925,7 @@ async function main() {
       .then(r=>{fortSoldiers=r;}).catch(error=>{console.error('Fort garrison initialization:',error);}),
     createFortSoldiers({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,shared:sharedCrew,waterOptics,most:2})
       .then(r=>{mateSoldiers=r;}).catch(error=>{console.error('The first mate\'s figure:',error);}),
-    createTownsfolk({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,shared:sharedCrew,waterOptics,isMobile})
+    createTownsfolk({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,shared:sharedCrew,props,waterOptics,isMobile})
       .then(r=>{townsfolk=r;window.oceanTownsfolk=r;}).catch(error=>{console.error('Townsfolk initialization:',error);}),
     ...(isIOS?[]:[createBoardArmies({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,shared:sharedCrew,waterOptics})
       .then(r=>{boardArmies=r;window.oceanArmies=r;}).catch(error=>{console.error('Board armies initialization:',error);})]),
@@ -1657,7 +1661,7 @@ async function main() {
   const LOOP = SIM_CLOCK_LOOP_S;  // s, spectrum time loop (frequencies quantised to it)
   let needSpectrum = true, envFull = true;
   // Chart Course voyage (covert time warp); created once the dock/UI exists.
-  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, arrivalDebrief = null, placeMateBarRef = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
+  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, arrivalDebrief = null, refreshArrivalDebrief = null, placeMateBarRef = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
   const liveDockActions = { toggleMic: null, sendText: null, end: null };
   let sessionIntelLedger = normalizeIntelLedger(continuedCareer?.career?.intelLedger);
   const boardHistoricalLog = [];
@@ -3910,10 +3914,15 @@ async function main() {
           ],
           onChoice:choiceId=>{
             if(choiceId==='steer-offing'){
-              voyageCtl?.orderCompassCourse?.(advice.compassCourse,{beat:false,keepWaypoints:true});
+              voyageCtl?.orderCompassCourse?.(advice.compassCourse,{beat:false,keepWaypoints:false});
               voyageCtl?.orderCanvas?.('full');
-              voyageCtl?.setWarp?.('watch');
-              voyageCtl?.showToast?.(`Coming round to ${advice.compassName} (${Math.round(advice.compassCourse)}°) for clear sea room.`,6);
+              const headErr=Math.abs((((advice.courseTrue-(b?.heading??0)+540)%360)-180));
+              if(headErr<=24){
+                voyageCtl?.setWarp?.('watch');
+                voyageCtl?.showToast?.(`Coming round to ${advice.compassName} (${Math.round(advice.compassCourse)}°) for clear sea room.`,6);
+              }else{
+                voyageCtl?.showToast?.(`Helm over to ${advice.compassName} (${Math.round(advice.compassCourse)}°) under full sail — bringing her bow clear before warping.`,7);
+              }
             }
           },
         };
@@ -3924,6 +3933,7 @@ async function main() {
         destination:v?.destination??null,
         coastIndex:ci,
       }),
+      getPilotablePort:()=>pilotablePort(),
       onWarpCarry:carrySailAstern,
       onInspectLand:()=>setSpyglassActive(true,null,{land:true}),
       onHandLostInGale:()=>{const lost=loseHandInGale(boat,crew?.state);if(lost)refreshCrewRosterDOM();return lost;},
@@ -4511,6 +4521,7 @@ async function main() {
               if(port?.id&&port.id!==terrain?.region?.id)careerPort.setBoardMarket(port.id,res.market);
             }
             portPanel?.refresh?.();
+            refreshArrivalDebrief?.();
             updateCrewUI();
           }
         }).catch(()=>{});
@@ -5169,17 +5180,24 @@ async function main() {
         const hailLabel=`🎺 Hail ${hailable.name} (${Math.round(hailable.distanceM)} m · Y)`;
         if(hailSailButton.textContent!==hailLabel)hailSailButton.textContent=hailLabel;
       }
-      // Poll open-sea proximity lookout so live 3D passing sails (like San Nicolás) never glide past without "Sail ho!".
+      // Poll open-sea proximity lookout so live 3D passing sails (like San Nicolás) never glide past without "Sail ho!",
+      // strictly gated to true open water (never firing for Lisbon harbour traffic or river ferries).
       if(free&&!ashore.on&&!mooredAtPier()&&voyageCtl?.voyage&&!voyageCtl.voyage.passive){
+        const geoNow=geoOfBoat();
+        const nearPortNow=nearestFoundedPort(HISTORICAL_COLONIAL_PORTS,geoNow.latitude,geoNow.longitude,new Date(gameDateMs()).getUTCFullYear());
+        const nearPortKm=nearPortNow?careerGreatCircleKm(geoNow.latitude,geoNow.longitude,nearPortNow.latitude,nearPortNow.longitude):Infinity;
+        const approachKm=Number.isFinite(voyageCtl?.approach?.coastKm)?voyageCtl.approach.coastKm:Infinity;
+        const realCoastKm=Math.min(approachKm,nearPortKm,atQuay?0:Infinity);
         const lookoutCall=seaWatchTracker.pollNearbySail({
           boat,
           voyage:voyageCtl.voyage,
           vessels,
           tradeVessels:terrain?.tradeVessels?.locate?.()??[],
-          coastKm:atQuay?0:Infinity,
+          coastKm:realCoastKm,
+          harbourActive:Boolean(atQuay||nearPortKm<16),
           moored:mooredAtPier(),
           battleActive:Boolean(voyageCtl?.isBattleActive?.()),
-          pursuitActive:false,
+          pursuitActive:Boolean(voyageCtl?.pursuit?.active),
         });
         if(lookoutCall){
           if(typeof voyageCtl?.raiseLookoutCallout==='function'){
@@ -5306,11 +5324,13 @@ async function main() {
         }catch{/* storage blocked */}
         const visitRes=careerPort.recordVisit(arrivedPort);
         updateMissionWayfinding?.(true);
-        const debrief=computeArrivalDebrief({
+        const deliveredAtArrival=visitRes?.completed??[];
+        const buildArrivalDebrief=()=>computeArrivalDebrief({
           view:careerPort.view(),
           arrivalMeta,
-          deliveredCharters:visitRes?.completed??[],
+          deliveredCharters:deliveredAtArrival,
         });
+        const debrief=buildArrivalDebrief();
         if(debrief){
           arrivalDebrief=createArrivalDebriefController(document.body,{
             onOpenMarket:()=>openPortCallPanel(),
@@ -5318,6 +5338,11 @@ async function main() {
             onDismiss:()=>{updatePortCall();placeMateBarRef?.();},
             onLayoutChange:()=>placeMateBarRef?.(),
           });
+          refreshArrivalDebrief=()=>{
+            if(!arrivalDebrief?.open)return;
+            const live=buildArrivalDebrief();
+            if(live)arrivalDebrief.show(live);
+          };
           arrivalDebrief.show(debrief);
         }
       }
@@ -5448,13 +5473,14 @@ async function main() {
       if(sec)toolsGroup.append(sec);
     }
     const startToolsOpen=!isCareerSession;
-    const setToolsOpen=open=>{
+    const setToolsOpen=(open,skipLayout=false)=>{
       cameraDock.dataset.toolsOpen=open?'1':'0';
       toolsToggle.setAttribute('aria-expanded',String(Boolean(open)));
+      if(!skipLayout)layoutControls();
     };
     toolsToggle.onclick=()=>setToolsOpen(cameraDock.dataset.toolsOpen!=='1');
     cameraDock.replaceChildren(...[chartBtnEl,captainButton,cameraButton,voyageBtnEl,toolsToggle,toolsGroup].filter(Boolean));
-    setToolsOpen(startToolsOpen);
+    setToolsOpen(startToolsOpen,true);
   }
   panel.before(cameraDock);
   addEventListener('keydown',e=>{
@@ -5469,7 +5495,7 @@ async function main() {
     if(warpUI?.isOpen?.())warpUI.close();
   });
   // Keep controls in the visible viewport, including browser bars and keyboards.
-  const layoutControls=()=>{
+  function layoutControls(){
     const viewport=window.visualViewport, top=viewport?.offsetTop || 0, height=viewport?.height || innerHeight;
     if(profileDetails?.open && height<420 && innerHeight-height>100)profileDetails.open=false;
     const css=document.documentElement.style;
@@ -5480,7 +5506,7 @@ async function main() {
     css.setProperty('--controls-bottom',Math.max(cameraDock.getBoundingClientRect().bottom,instrumentsBottom)+8+'px');
     css.setProperty('--dock-width',cameraDock.getBoundingClientRect().width+'px');
     if(liveChatDock?.active)liveChatDock.layout();
-  };
+  }
   const controlsObserver=new ResizeObserver(layoutControls);controlsObserver.observe(cameraDock);controlsObserver.observe(instruments.root);
   window.visualViewport?.addEventListener('resize',layoutControls);
   window.visualViewport?.addEventListener('scroll',layoutControls);
@@ -6413,6 +6439,8 @@ async function main() {
   const submitList = [null];
   const allProjectiles = [];
   const activeFires = [], activeFireHulls = [];
+  const townBurningScratch = Array.from({ length: 12 }, () => ({ position: [0, 0, 0], intensity: 0, seed: 1, age: 0, smokeOnly: false }));
+  const townChimneyScratch = Array.from({ length: 18 }, () => ({ position: [0, 0, 0], intensity: 0, seed: 1, age: 0, smokeOnly: true, d2: 0 }));
   const vesselHullUBO=index=>vessels[index]?.hullUBO??null;
   const shotName = qs.get('shot');
   const shotFrames = Number(qs.get('frames')) || 240;
@@ -6809,6 +6837,7 @@ async function main() {
           careerPort.setBoardMarket(regionId,market);
           if(activePort?.id&&activePort.id!==regionId)careerPort.setBoardMarket(activePort.id,market);
           portPanel?.refresh?.();
+          refreshArrivalDebrief?.();
           captureLivePortIntel();
         }
       }
@@ -6948,10 +6977,24 @@ async function main() {
       const bridges=terrain.bridges??[];
       const list=answer?.list??[];
       const riders=answer?.riders??[];
-      const combinedRoad=[...list,...riders];
       const origin={x:region.x,z:region.z};
       const port=terrain?.port;
       const indigenous=port?portFolkCulture(port)!=null:false;
+      if(caravanPlan.samplerTerrain!==terrain||caravanPlan.samplerBridges!==bridges){
+        caravanPlan.samplerTerrain=terrain;
+        caravanPlan.samplerBridges=bridges;
+        caravanPlan.samplerOffX=0;
+        caravanPlan.samplerOffZ=0;
+        const tRef=terrain;
+        caravanPlan.heightAt=(px,pz)=>{const w=tRef.getWorldOffset?.()??{x:0,z:0};return tRef.groundSample(px+w.x,pz+w.z);};
+        caravanPlan.inlandWaterAt=(px,pz)=>{const w=tRef.getWorldOffset?.()??{x:0,z:0};return tRef.inlandWaterAt?.(px+w.x,pz+w.z)??null;};
+        caravanPlan.bridgeAt=(px,pz)=>bridgeSurfaceAt(px,pz,bridges,{captureMargin:1.8});
+      }
+      const {heightAt,inlandWaterAt,bridgeAt}=caravanPlan;
+      const plowTeams=port&&typeof buildOxPlowCaravans==='function'
+        ?buildOxPlowCaravans(port,{origin,indigenous,heightAt,inlandWaterAt})
+        :[];
+      const combinedRoad=[...list,...riders,...plowTeams];
       const furniture=port?.furniture??null;
       const carCityRef=port?.city??null;
       if(caravanPlan.solidsPort!==port||caravanPlan.solidsCity!==carCityRef){
@@ -6965,17 +7008,6 @@ async function main() {
       const roadFp=roadCaravanFingerprint(combinedRoad,origin,bridges,{indigenous,offsetX:0,offsetZ:0,furniture,solids});
       const roadChanged=caravanPlan.seen!==herds||caravanPlan.roadPort!==port||caravanPlan.roadFp!==roadFp;
       if(roadChanged){
-        if(caravanPlan.samplerTerrain!==terrain||caravanPlan.samplerBridges!==bridges){
-          caravanPlan.samplerTerrain=terrain;
-          caravanPlan.samplerBridges=bridges;
-          caravanPlan.samplerOffX=0;
-          caravanPlan.samplerOffZ=0;
-          const tRef=terrain;
-          caravanPlan.heightAt=(px,pz)=>{const w=tRef.getWorldOffset?.()??{x:0,z:0};return tRef.groundSample(px+w.x,pz+w.z);};
-          caravanPlan.inlandWaterAt=(px,pz)=>{const w=tRef.getWorldOffset?.()??{x:0,z:0};return tRef.inlandWaterAt?.(px+w.x,pz+w.z)??null;};
-          caravanPlan.bridgeAt=(px,pz)=>bridgeSurfaceAt(px,pz,bridges,{captureMargin:1.8});
-        }
-        const {heightAt,inlandWaterAt,bridgeAt}=caravanPlan;
         herds.setCaravans(combinedRoad,origin,bridges,{heightAt,inlandWaterAt,bridgeAt,furniture,solids});
         if(port){
           if(!port.streetsOwn&&port.streets)port.streetsOwn=port.streets;
@@ -9820,6 +9852,7 @@ async function main() {
     tvStepOptsScratch.storm=tvStorm;
     tvStepOptsScratch.swellDir=P.swellDir*D2R;
     terrain?.tradeVessels?.stepSimulation?.(dt,simTime,tvStepOptsScratch,terrain);
+    props?.updateVesselCargo?.({boat,tradeVessels:terrain?.tradeVessels,camera:cam,cargoLedger:careerPort?.ledger?.cargo??null});
     if(dt>0||needSpectrum||frameIndex===0){
       const waveCenter=ashore.on||cameraMode==='free'?cam:boat;
       const tBridges=terrain?.bridges??[];
@@ -9888,6 +9921,59 @@ async function main() {
     }
     const tradeFires=terrain?.tradeVessels?.getWorldFires?.();
     if(tradeFires?.length)for(let i=0;i<tradeFires.length;i++){activeFires.push(tradeFires[i]);activeFireHulls.push(-1);}
+    // Living-world town chimneys (wind-drifted woodsmoke, smokeOnly=true) & active C&C burning buildings / plague pyres.
+    const townCountry=terrain?.port?.country??terrain?.port?._resolvedCountry??null;
+    if(townCountry&&!castleDuel.active){
+      const tOff=terrain.getWorldOffset?.(frameWoScratch)??frameWoScratch;
+      if(!terrain.getWorldOffset){tOff.x=0;tOff.z=0;}
+      const burning=townCountry.burningSites;
+      if(burning?.length){
+        let bSlot=0;
+        for(let i=0;i<burning.length&&bSlot<12;i++){
+          const b=burning[i];
+          const wx=b.x+tOff.x,wz=b.z+tOff.z;
+          const dx=wx-cam.x,dz=wz-cam.z;
+          if(dx*dx+dz*dz>810000)continue;
+          const entry=townBurningScratch[bSlot++];
+          entry.position[0]=wx;entry.position[1]=b.y;entry.position[2]=wz;
+          entry.intensity=b.intensity;entry.seed=b.seed;entry.age=simTime;entry.smokeOnly=false;
+          activeFires.push(entry);activeFireHulls.push(-1);
+        }
+      }
+      const chims=townCountry.chimneys;
+      if(chims?.length&&activeFires.length<56){
+        let cPick=0;
+        const maxChim=Math.min(18,56-activeFires.length);
+        for(let i=0;i<chims.length;i++){
+          const ch=chims[i];
+          const wx=ch.x+tOff.x,wz=ch.z+tOff.z;
+          const dx=wx-cam.x,dz=wz-cam.z,d2=dx*dx+dz*dz;
+          if(d2>302500)continue; // 550 m visibility radius
+          if(cPick<maxChim){
+            const entry=townChimneyScratch[cPick++];
+            entry.position[0]=wx;entry.position[1]=ch.y;entry.position[2]=wz;
+            entry.intensity=ch.intensity;entry.seed=ch.seed;entry.age=simTime;entry.d2=d2;
+          }else{
+            let worstIdx=0,worstD2=townChimneyScratch[0].d2;
+            for(let j=1;j<maxChim;j++){if(townChimneyScratch[j].d2>worstD2){worstD2=townChimneyScratch[j].d2;worstIdx=j;}}
+            if(d2<worstD2){
+              const entry=townChimneyScratch[worstIdx];
+              entry.position[0]=wx;entry.position[1]=ch.y;entry.position[2]=wz;
+              entry.intensity=ch.intensity;entry.seed=ch.seed;entry.age=simTime;entry.d2=d2;
+            }
+          }
+        }
+        // Keep stable ascending seed order so gunneryFireLedger slot matching never thrashes between frames!
+        if(cPick>1){
+          for(let a=1;a<cPick;a++){
+            const cur=townChimneyScratch[a];let b=a-1;
+            while(b>=0&&townChimneyScratch[b].seed>cur.seed){townChimneyScratch[b+1]=townChimneyScratch[b];b--;}
+            townChimneyScratch[b+1]=cur;
+          }
+        }
+        for(let i=0;i<cPick;i++){activeFires.push(townChimneyScratch[i]);activeFireHulls.push(-1);}
+      }
+    }
     // The frame block went up whole in writeFrame, its fire lights dark. The GPU chooses them from the fire records
     // kept here (gunEffects.encodeLights), so nothing more is sent for them. The wind only says how long smoke lasts.
     gunEffects?.update(dt,{wind:windVec,time:simTime,fires:activeFires,fireHulls:activeFireHulls});
@@ -10114,6 +10200,7 @@ async function main() {
         port: terrain?.port ?? null,
         ports: terrain?.ports ?? null,
         groundAt: terrain ? (x, z) => terrain.groundSample(x, z) : null,
+        worldOffset: terrain?.getWorldOffset?.(frameWoScratch) ?? null,
         vessels,
         tradeVessels: terrain?.tradeVessels?.getTargetVessels?.() ?? null,
         tradeFires: activeFires,

@@ -1,0 +1,536 @@
+// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
+// Dynamic shipboard provisions, deck fittings, and cargo-hold stowage for playable ships and
+// nearby AI trade vessels. Builds deterministic static slot tables once per ship layout and runs
+// a single GPU compute pass (js/wgsl/vessel-cargo.js) writing ContinuumRecords directly into
+// the shared prop-continuum scene (AGENTS.md rules 1-3).
+import { boatRotate } from './boat.js';
+import { vesselHull, vesselVerticalScale, modelDeck, modelDeckWidth } from './hull.js';
+import { ADDITIONAL_DESIGNS } from './models/additional.js';
+import { LATER_SAIL_DESIGNS } from './models/later-sail.js';
+import { VICTORY_DESIGN, victorySheer } from './models/victory.js';
+import { PROP_MODELS } from './port-props.js';
+import { propContinuumProp } from './prop-continuum.js';
+import {
+  VESSEL_CARGO_CAT, VESSEL_CARGO_HULL_FLOATS, VESSEL_CARGO_MAX_HULLS, VESSEL_CARGO_MAX_SLOTS,
+  VESSEL_CARGO_SLOT_FLOATS, vesselCargoPlaceWGSL,
+} from './wgsl/vessel-cargo.js';
+
+const VC_D2R = Math.PI / 180;
+const VC_TRADE_CARGO_RANGE_M = 750;
+const VC_TRADE_MAX_NEARBY = VESSEL_CARGO_MAX_HULLS - 1;
+const VC_TRADE_SLOTS_PER_VESSEL = 12;
+const VC_PLAYER_SLOT_BUDGET = 64;
+
+const VC_COMMODITY_GRAIN_RE = /grain|wheat|barley|flour|rye|oat|biscuit|corn|maize|rice|meal/i;
+const VC_COMMODITY_LIQUID_RE = /wine|oil|rum|ale|beer|vinegar|water|fish|salt|beef|pork|tallow|pitch|tar|honey/i;
+const VC_COMMODITY_CLOTH_RE = /cloth|wool|linen|silk|cotton|canvas|velvet|tapestry|sail|hemp|flax|hide|leather/i;
+
+// Convert an orthonormal right-handed 3x3 basis (columns right, up, back) to unit quaternion [x, y, z, w].
+export function basisToQuaternion(right, up, back, out = new Float32Array(4)) {
+  const m00 = right[0], m01 = up[0], m02 = back[0];
+  const m10 = right[1], m11 = up[1], m12 = back[1];
+  const m20 = right[2], m21 = up[2], m22 = back[2];
+  const tr = m00 + m11 + m22;
+  let x, y, z, w;
+  if (tr > 0) {
+    const s = 0.5 / Math.sqrt(tr + 1.0);
+    w = 0.25 / s;
+    x = (m21 - m12) * s;
+    y = (m02 - m20) * s;
+    z = (m10 - m01) * s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = 2.0 * Math.sqrt(1.0 + m00 - m11 - m22);
+    w = (m21 - m12) / s;
+    x = 0.25 * s;
+    y = (m01 + m10) / s;
+    z = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = 2.0 * Math.sqrt(1.0 + m11 - m00 - m22);
+    w = (m02 - m20) / s;
+    x = (m01 + m10) / s;
+    y = 0.25 * s;
+    z = (m12 + m21) / s;
+  } else {
+    const s = 2.0 * Math.sqrt(1.0 + m22 - m00 - m11);
+    w = (m10 - m01) / s;
+    x = (m02 + m20) / s;
+    y = (m12 + m21) / s;
+    z = 0.25 * s;
+  }
+  const len = Math.hypot(x, y, z, w) || 1;
+  out[0] = x / len; out[1] = y / len; out[2] = z / len; out[3] = w / len;
+  return out;
+}
+
+const vcRotR = new Float32Array(3), vcRotU = new Float32Array(3), vcRotB = new Float32Array(3);
+export function shipPoseQuaternion(headingRad, pitchRad, rollRad, out = new Float32Array(4)) {
+  boatRotate(vcRotR, 1, 0, 0, headingRad, pitchRad, rollRad);
+  boatRotate(vcRotU, 0, 1, 0, headingRad, pitchRad, rollRad);
+  boatRotate(vcRotB, 0, 0, 1, headingRad, pitchRad, rollRad);
+  return basisToQuaternion(vcRotR, vcRotU, vcRotB, out);
+}
+
+// Compute a 4-bit commodity class mask from a live cargo map/object ({ grain: 12, wine: 8, ... }).
+export function cargoCommodityMask(cargoObj) {
+  if (!cargoObj || typeof cargoObj !== 'object') return 0;
+  let mask = 0;
+  for (const [key, qty] of Object.entries(cargoObj)) {
+    const n = typeof qty === 'number' ? qty : Number(qty?.tonnes ?? qty?.qty ?? qty?.amount ?? 0);
+    if (!(n > 0)) continue;
+    if (VC_COMMODITY_GRAIN_RE.test(key)) mask |= 1;
+    else if (VC_COMMODITY_LIQUID_RE.test(key)) mask |= 2;
+    else if (VC_COMMODITY_CLOTH_RE.test(key)) mask |= 4;
+    else mask |= 8;
+  }
+  return mask;
+}
+
+function getVesselCargoPropIds() {
+  const ids = {};
+  for (const name of [
+    'oak-barrel', 'cargo-crate', 'rope-coil', 'grain-sacks', 'wicker-basket', 'water-amphora',
+    'chicken-coop', 'ships-chest', 'wooden-bucket', 'anchor-buoy', 'cloth-bale', 'spare-spars',
+  ]) {
+    ids[name] = propContinuumProp(name);
+  }
+  return ids;
+}
+
+// Build physical deck + hold slot specifications in hull design coordinates for any playable vessel.
+// Every deck slot sits clear of crew stations, stair lanes, gun recoil, masts, and hatch coamings;
+// every hold slot sits on the real framed hold sole directly visible through the open hatch grating.
+export function buildPlayerVesselCargoSlots(modelId = 'nina') {
+  const slots = [];
+  const add = (prop, x, y, z, { yaw = 0, scale = 1, cat = VESSEL_CARGO_CAT.FITTING, threshold = 0, deck = false, variant = 0 } = {}) => {
+    slots.push({ prop, x, y, z, yaw, scale, cat, threshold, deck, variant });
+  };
+  const CAT = VESSEL_CARGO_CAT;
+
+  if (modelId === 'nina') {
+    const dk = (z) => modelDeck('nina', z);
+    const dw = (z) => modelDeckWidth('nina', z);
+    const holdY = -0.32;
+
+    // 1. Open main hatch hold interior (directly under x in [-0.44, 0.44], z in [-3.61, -2.69]).
+    // Base provisions visible even on Day 0 (water & salt beef stowed low in the hold):
+    add('oak-barrel', -0.22, holdY, -3.32, { yaw: 0.3, scale: 0.92, cat: CAT.PROVISION, threshold: 0.12 });
+    add('oak-barrel', 0.22, holdY, -3.30, { yaw: -0.5, scale: 0.92, cat: CAT.PROVISION, threshold: 0.28 });
+    add('grain-sacks', -0.26, holdY, -2.96, { yaw: 0.8, scale: 0.92, cat: CAT.PROVISION, threshold: 0.42 });
+    add('water-amphora', 0.34, holdY, -2.92, { yaw: 0.2, scale: 0.90, cat: CAT.PROVISION, threshold: 0.56 });
+    // Dynamic trade cargo filling the hold beneath & around the hatch grating as cargoTonnes grows:
+    const holdCargo = [
+      ['cargo-crate', 0.00, holdY, -3.02, 0.12, 0.92, 0.04],
+      ['cloth-bale', -0.56, holdY, -3.22, 0.45, 0.88, 0.10],
+      ['oak-barrel', 0.56, holdY, -3.20, -0.3, 0.92, 0.18],
+      ['grain-sacks', -0.52, holdY, -2.76, 1.1, 0.92, 0.26],
+      ['cargo-crate', 0.52, holdY, -2.78, -0.2, 0.90, 0.34],
+      ['cloth-bale', 0.00, holdY, -3.52, 0.05, 0.88, 0.42],
+      ['water-amphora', -0.28, holdY, -2.52, 0.7, 0.90, 0.50],
+      ['oak-barrel', 0.28, holdY, -2.50, -0.4, 0.92, 0.58],
+      // Second tier stacked squarely over the lower tier right below the oak grating:
+      ['cargo-crate', -0.18, holdY + 0.40, -3.22, 0.25, 0.84, 0.66],
+      ['cloth-bale', 0.22, holdY + 0.40, -3.14, -0.18, 0.82, 0.75],
+      ['grain-sacks', 0.02, holdY + 0.38, -2.92, 0.62, 0.82, 0.85],
+    ];
+    holdCargo.forEach(([prop, x, y, z, yaw, scale, threshold], idx) =>
+      add(prop, x, y, z, { yaw, scale, cat: CAT.CARGO, threshold, variant: idx }),
+    );
+
+    // 2. Deck provisions lashed snugly along waist waterways (clear of crew lanes at |x|~1.0):
+    const provDeck = [
+      ['oak-barrel', -(dw(-1.72) - 0.24), dk(-1.72), -1.72, 0.2, 0.84, 0.15],
+      ['oak-barrel', (dw(-1.72) - 0.24), dk(-1.72), -1.72, -0.3, 0.84, 0.32],
+      ['oak-barrel', -(dw(-0.88) - 0.24), dk(-0.88), -0.88, 0.6, 0.84, 0.50],
+      ['oak-barrel', (dw(-0.88) - 0.24), dk(-0.88), -0.88, -0.7, 0.84, 0.68],
+      ['wicker-basket', -(dw(0.75) - 0.26), dk(0.75), 0.75, 0.4, 0.92, 0.45],
+      ['water-amphora', (dw(0.75) - 0.24), dk(0.75), 0.75, -0.2, 0.88, 0.80],
+    ];
+    for (const [prop, x, y, z, yaw, scale, threshold] of provDeck) {
+      add(prop, x, y, z, { yaw, scale, cat: CAT.PROVISION, threshold, deck: true });
+    }
+
+    // 3. Fixed shipboard working fittings (always aboard):
+    add('chicken-coop', -0.68, dk(2.15), 2.15, { yaw: 0.08, scale: 0.92, cat: CAT.FITTING, deck: true });
+    add('ships-chest', 0.72, dk(2.22), 2.22, { yaw: -0.14, scale: 0.92, cat: CAT.FITTING, deck: true });
+    add('spare-spars', dw(-0.15) - 0.18, dk(-0.15), -0.15, { yaw: Math.PI * 0.5, scale: 0.88, cat: CAT.FITTING, deck: true });
+    add('wooden-bucket', -0.46, dk(-4.48), -4.48, { yaw: 0.4, scale: 0.95, cat: CAT.FITTING, deck: true });
+    add('wooden-bucket', 0.44, dk(0.35), 0.35, { yaw: -0.8, scale: 0.95, cat: CAT.FITTING, deck: true });
+    add('anchor-buoy', 0.54, dk(-4.52), -4.52, { yaw: 0.55, scale: 0.88, cat: CAT.FITTING, deck: true });
+    add('rope-coil', -0.58, dk(-3.88), -3.88, { yaw: 0.0, scale: 0.80, cat: CAT.FITTING, deck: true });
+    add('rope-coil', 0.58, dk(1.48), 1.48, { yaw: 0.9, scale: 0.76, cat: CAT.FITTING, deck: true });
+  } else if (modelId === 'pinta' || modelId === 'santa-maria') {
+    const design = ADDITIONAL_DESIGNS[modelId];
+    const dk = (z) => modelDeck(modelId, z);
+    const dw = (z) => modelDeckWidth(modelId, z);
+    const holdY = design.profile.levels[1] + 0.18;
+    const hz = design.hatch.centre[2];
+
+    // Hold provisions + trade cargo right under the open main hatch grating:
+    add('oak-barrel', -0.22, holdY, hz - 0.24, { yaw: 0.2, scale: 0.95, cat: CAT.PROVISION, threshold: 0.12 });
+    add('oak-barrel', 0.22, holdY, hz - 0.22, { yaw: -0.4, scale: 0.95, cat: CAT.PROVISION, threshold: 0.30 });
+    add('grain-sacks', -0.24, holdY, hz + 0.14, { yaw: 0.7, scale: 0.95, cat: CAT.PROVISION, threshold: 0.48 });
+    const holdCargo = [
+      ['cargo-crate', 0.16, holdY, hz + 0.16, 0.15, 0.95, 0.04],
+      ['cloth-bale', -0.58, holdY, hz - 0.10, 0.4, 0.92, 0.12],
+      ['oak-barrel', 0.58, holdY, hz - 0.12, -0.3, 0.95, 0.20],
+      ['grain-sacks', -0.54, holdY, hz + 0.28, 1.0, 0.95, 0.30],
+      ['cargo-crate', 0.54, holdY, hz + 0.28, -0.2, 0.95, 0.40],
+      ['water-amphora', 0.00, holdY, hz - 0.42, 0.5, 0.92, 0.50],
+      ['cloth-bale', -0.14, holdY + 0.36, hz - 0.12, 0.18, 0.88, 0.64],
+      ['cargo-crate', 0.22, holdY + 0.36, hz + 0.04, -0.22, 0.88, 0.78],
+      ['grain-sacks', -0.02, holdY + 0.36, hz + 0.24, 0.6, 0.86, 0.88],
+    ];
+    holdCargo.forEach(([prop, x, y, z, yaw, scale, threshold], idx) =>
+      add(prop, x, y, z, { yaw, scale, cat: CAT.CARGO, threshold, variant: idx }),
+    );
+
+    // Waist deck provisions lashed snugly against bulwarks:
+    const zWaistA = modelId === 'santa-maria' ? -1.10 : -1.15;
+    const zWaistB = modelId === 'santa-maria' ? 0.45 : 0.65;
+    add('oak-barrel', -(dw(zWaistA) - 0.22), dk(zWaistA), zWaistA, { yaw: 0.3, scale: 0.90, cat: CAT.PROVISION, threshold: 0.15, deck: true });
+    add('oak-barrel', (dw(zWaistA) - 0.22), dk(zWaistA), zWaistA, { yaw: -0.3, scale: 0.90, cat: CAT.PROVISION, threshold: 0.35, deck: true });
+    add('oak-barrel', -(dw(zWaistB) - 0.22), dk(zWaistB), zWaistB, { yaw: 0.5, scale: 0.90, cat: CAT.PROVISION, threshold: 0.55, deck: true });
+    add('oak-barrel', (dw(zWaistB) - 0.22), dk(zWaistB), zWaistB, { yaw: -0.6, scale: 0.90, cat: CAT.PROVISION, threshold: 0.72, deck: true });
+    add('water-amphora', -(dw(zWaistB + 0.35) - 0.24), dk(zWaistB + 0.35), zWaistB + 0.35, { yaw: 0.2, scale: 0.92, cat: CAT.PROVISION, threshold: 0.82, deck: true });
+
+    // Fixed deck fittings:
+    const aftZ = modelId === 'santa-maria' ? 1.68 : 2.28;
+    add('chicken-coop', -0.78, dk(aftZ), aftZ, { yaw: 0.1, scale: 0.96, cat: CAT.FITTING, deck: true });
+    add('ships-chest', 0.78, dk(aftZ), aftZ, { yaw: -0.1, scale: 0.96, cat: CAT.FITTING, deck: true });
+    add('spare-spars', dw(-0.45) - 0.18, dk(-0.45), -0.45, { yaw: Math.PI * 0.5, scale: 0.95, cat: CAT.FITTING, deck: true });
+    add('wooden-bucket', -0.42, dk(0.18), 0.18, { yaw: 0.3, scale: 1.0, cat: CAT.FITTING, deck: true });
+    add('wooden-bucket', 0.42, dk(hz - 0.72), hz - 0.72, { yaw: -0.6, scale: 1.0, cat: CAT.FITTING, deck: true });
+    add('anchor-buoy', 0.52, dk(-4.75), -4.75, { yaw: 0.4, scale: 0.94, cat: CAT.FITTING, deck: true });
+    add('rope-coil', -0.56, dk(-3.92), -3.92, { yaw: 0.2, scale: 0.86, cat: CAT.FITTING, deck: true });
+  } else if (modelId === 'victory') {
+    const dk = (z) => modelDeck('victory', z);
+    const dw = (z) => modelDeckWidth('victory', z);
+    const lowerY = (z) => 0.04 + victorySheer(z);
+    const midY = (z) => 0.54 + victorySheer(z);
+
+    // Lower & middle gun deck stores directly visible through Victory's open waist hatchways (z = -1.5, 0.65):
+    for (const hz of [-1.5, 0.65]) {
+      add('oak-barrel', -0.14, lowerY(hz - 0.12), hz - 0.12, { yaw: 0.3, scale: 1.05, cat: CAT.PROVISION, threshold: 0.10 });
+      add('oak-barrel', 0.14, lowerY(hz - 0.10), hz - 0.10, { yaw: -0.4, scale: 1.05, cat: CAT.PROVISION, threshold: 0.25 });
+      add('cargo-crate', -0.14, lowerY(hz + 0.14), hz + 0.14, { yaw: 0.1, scale: 1.05, cat: CAT.CARGO, threshold: 0.06, variant: 1 });
+      add('cloth-bale', 0.14, lowerY(hz + 0.14), hz + 0.14, { yaw: -0.2, scale: 1.00, cat: CAT.CARGO, threshold: 0.20, variant: 2 });
+      add('grain-sacks', -0.42, midY(hz - 0.06), hz - 0.06, { yaw: 0.6, scale: 1.02, cat: CAT.CARGO, threshold: 0.36, variant: 3 });
+      add('oak-barrel', 0.42, midY(hz + 0.06), hz + 0.06, { yaw: -0.5, scale: 1.02, cat: CAT.PROVISION, threshold: 0.48 });
+    }
+    // Weather deck naval fittings & provisions:
+    add('wooden-bucket', -0.34, dk(-4.85), -4.85, { yaw: 0.2, scale: 1.05, cat: CAT.FITTING, deck: true });
+    add('wooden-bucket', 0.34, dk(2.68), 2.68, { yaw: -0.7, scale: 1.05, cat: CAT.FITTING, deck: true });
+    add('rope-coil', -0.54, dk(-4.35), -4.35, { yaw: 0.0, scale: 1.0, cat: CAT.FITTING, deck: true });
+    add('rope-coil', 0.54, dk(1.92), 1.92, { yaw: 0.8, scale: 1.0, cat: CAT.FITTING, deck: true });
+    add('anchor-buoy', 0.56, dk(-4.92), -4.92, { yaw: 0.5, scale: 1.05, cat: CAT.FITTING, deck: true });
+    add('chicken-coop', -0.68, dk(1.25), 1.25, { yaw: 0.05, scale: 1.05, cat: CAT.FITTING, deck: true });
+    add('ships-chest', 0.68, dk(1.25), 1.25, { yaw: -0.05, scale: 1.05, cat: CAT.FITTING, deck: true });
+    add('spare-spars', dw(-0.55) - 0.20, dk(-0.55), -0.55, { yaw: Math.PI * 0.5, scale: 1.25, cat: CAT.FITTING, deck: true });
+    add('oak-barrel', -(dw(-2.25) - 0.22), dk(-2.25), -2.25, { yaw: 0.2, scale: 1.05, cat: CAT.PROVISION, threshold: 0.20, deck: true });
+    add('oak-barrel', (dw(-2.25) - 0.22), dk(-2.25), -2.25, { yaw: -0.3, scale: 1.05, cat: CAT.PROVISION, threshold: 0.45, deck: true });
+  } else if (modelId === 'flying-cloud') {
+    const d = LATER_SAIL_DESIGNS['flying-cloud'];
+    const dk = (z) => modelDeck('flying-cloud', z);
+    const dw = (z) => modelDeckWidth('flying-cloud', z);
+    const holdY = Math.max(d.profile.levels[0] + 0.18, d.profile.deck - 0.44);
+    const hz = d.hatch.centre[2];
+
+    // Clipper tween-deck tea chests, silk bales & provisions under the open main hatch:
+    add('oak-barrel', -0.18, holdY, hz - 0.18, { yaw: 0.2, scale: 1.05, cat: CAT.PROVISION, threshold: 0.12 });
+    add('oak-barrel', 0.18, holdY, hz - 0.18, { yaw: -0.3, scale: 1.05, cat: CAT.PROVISION, threshold: 0.30 });
+    const holdCargo = [
+      ['cargo-crate', -0.16, holdY, hz + 0.10, 0.08, 1.05, 0.04],
+      ['cargo-crate', 0.16, holdY, hz + 0.10, -0.06, 1.05, 0.14],
+      ['cloth-bale', -0.44, holdY, hz - 0.04, 0.35, 1.02, 0.26],
+      ['grain-sacks', 0.44, holdY, hz - 0.04, -0.4, 1.05, 0.38],
+      ['cargo-crate', 0.00, holdY + 0.16, hz, 0.12, 1.00, 0.56],
+      ['cloth-bale', -0.18, holdY + 0.16, hz + 0.12, -0.2, 0.98, 0.72],
+    ];
+    holdCargo.forEach(([prop, x, y, z, yaw, scale, threshold], idx) =>
+      add(prop, x, y, z, { yaw, scale, cat: CAT.CARGO, threshold, variant: idx }),
+    );
+    // Clipper weather-deck fittings:
+    add('spare-spars', dw(-0.9) - 0.18, dk(-0.9), -0.9, { yaw: Math.PI * 0.5, scale: 1.35, cat: CAT.FITTING, deck: true });
+    add('wooden-bucket', -0.36, dk(-3.8), -3.8, { yaw: 0.3, scale: 1.05, cat: CAT.FITTING, deck: true });
+    add('wooden-bucket', 0.36, dk(1.45), 1.45, { yaw: -0.5, scale: 1.05, cat: CAT.FITTING, deck: true });
+    add('ships-chest', -0.52, dk(1.95), 1.95, { yaw: 0.12, scale: 1.05, cat: CAT.FITTING, deck: true });
+    add('chicken-coop', 0.52, dk(1.95), 1.95, { yaw: -0.12, scale: 1.05, cat: CAT.FITTING, deck: true });
+    add('rope-coil', -0.46, dk(-3.45), -3.45, { yaw: 0.0, scale: 1.0, cat: CAT.FITTING, deck: true });
+    add('anchor-buoy', 0.46, dk(-4.35), -4.35, { yaw: 0.4, scale: 1.05, cat: CAT.FITTING, deck: true });
+    add('oak-barrel', -(dw(-2.2) - 0.20), dk(-2.2), -2.2, { yaw: 0.2, scale: 1.05, cat: CAT.PROVISION, threshold: 0.25, deck: true });
+    add('oak-barrel', (dw(-2.2) - 0.20), dk(-2.2), -2.2, { yaw: -0.2, scale: 1.05, cat: CAT.PROVISION, threshold: 0.55, deck: true });
+  } else {
+    // Generic fallback for rowing/lateen/coastal vessels: compact waist provisions + fittings.
+    try {
+      const dk = (z) => modelDeck(modelId, z);
+      const dw = (z) => modelDeckWidth(modelId, z);
+      add('oak-barrel', -(dw(-0.4) * 0.45), dk(-0.4), -0.4, { yaw: 0.2, scale: 0.80, cat: CAT.PROVISION, threshold: 0.18, deck: true });
+      add('grain-sacks', (dw(-0.4) * 0.45), dk(-0.4), -0.4, { yaw: -0.4, scale: 0.80, cat: CAT.CARGO, threshold: 0.10, deck: true });
+      add('wooden-bucket', 0.22, dk(0.6), 0.6, { yaw: 0.0, scale: 0.88, cat: CAT.FITTING, deck: true });
+      add('rope-coil', -0.24, dk(-1.4), -1.4, { yaw: 0.3, scale: 0.72, cat: CAT.FITTING, deck: true });
+    } catch {
+      // Unknown hull fallback: no deck props placed.
+    }
+  }
+  return slots.slice(0, VC_PLAYER_SLOT_BUDGET);
+}
+
+// Physical trade-vessel deck/hold cargo template in design coordinates (hull length 12, beam 3.6).
+// Archetypes: 0/1 cog, 2/3 carrack, 4 river barge (open hold stacked with freight), 5 caravel, 6 barque.
+export function buildTradeVesselCargoSlots(archIndex = 0) {
+  const CAT = VESSEL_CARGO_CAT;
+  const slots = [];
+  const add = (prop, x, y, z, yaw, scale, cat, threshold, variant = 0) =>
+    slots.push({ prop, x, y, z, yaw, scale, cat, threshold, variant });
+
+  if (archIndex === 4) {
+    // Open river barge: visible freight stacked along the open midships cargo well!
+    const y = 0.22;
+    add('oak-barrel', -0.42, y, -1.6, 0.2, 0.76, CAT.CARGO, 0.08, 0);
+    add('oak-barrel', 0.40, y, -1.5, -0.3, 0.76, CAT.CARGO, 0.16, 1);
+    add('cargo-crate', -0.38, y, -0.4, 0.12, 0.74, CAT.CARGO, 0.24, 2);
+    add('grain-sacks', 0.38, y, -0.3, 0.65, 0.76, CAT.CARGO, 0.34, 3);
+    add('cloth-bale', -0.36, y, 0.75, -0.15, 0.72, CAT.CARGO, 0.45, 4);
+    add('water-amphora', 0.42, y, 0.85, 0.4, 0.74, CAT.CARGO, 0.56, 5);
+    add('oak-barrel', 0.0, y, 1.85, 0.1, 0.74, CAT.CARGO, 0.68, 6);
+    add('cargo-crate', 0.0, y + 0.35, -0.9, 0.25, 0.68, CAT.CARGO, 0.80, 7);
+    add('rope-coil', 0.0, y, -2.7, 0.0, 0.65, CAT.FITTING, 0, 8);
+    add('wooden-bucket', -0.45, y, 2.35, 0.3, 0.78, CAT.FITTING, 0, 9);
+  } else {
+    // Ocean-going cog / carrack / caravel / barque: waist water casks, lashed deck cargo & fittings.
+    const y = archIndex === 2 || archIndex === 3 ? 0.68 : 0.72;
+    add('oak-barrel', -1.18, y, -1.35, 0.2, 0.88, CAT.PROVISION, 0.12, 0);
+    add('oak-barrel', 1.18, y, -1.35, -0.3, 0.88, CAT.PROVISION, 0.25, 1);
+    add('cargo-crate', -1.10, y, -0.45, 0.1, 0.86, CAT.CARGO, 0.12, 2);
+    add('cloth-bale', 1.10, y, -0.45, -0.2, 0.86, CAT.CARGO, 0.26, 3);
+    add('grain-sacks', -1.08, y, 0.55, 0.7, 0.88, CAT.CARGO, 0.42, 4);
+    add('oak-barrel', 1.12, y, 0.55, -0.5, 0.88, CAT.CARGO, 0.58, 5);
+    add('water-amphora', -0.82, y, 1.35, 0.3, 0.86, CAT.CARGO, 0.74, 6);
+    add('cargo-crate', 0.82, y, 1.35, -0.15, 0.84, CAT.CARGO, 0.86, 7);
+    add('chicken-coop', -0.78, y, 2.05, 0.08, 0.90, CAT.FITTING, 0, 8);
+    add('spare-spars', 1.24, y, -0.15, Math.PI * 0.5, 0.92, CAT.FITTING, 0, 9);
+    add('wooden-bucket', -0.44, y, -3.55, 0.4, 0.92, CAT.FITTING, 0, 10);
+    add('rope-coil', 0.52, y, -3.45, 0.0, 0.80, CAT.FITTING, 0, 11);
+  }
+  return slots.slice(0, VC_TRADE_SLOTS_PER_VESSEL);
+}
+
+// Physical AABB obstacles in metres (vessel-local frame) for active deck cargo/fittings so crew
+// navigation and ship-collider agree with rendered deck stores.
+export function vesselDeckCargoObstacles(boat) {
+  const id = boat?.modelId ?? 'nina';
+  const h = (() => { try { return vesselHull(id); } catch { return null; } })();
+  if (!h) return [];
+  const sx = (boat.beam ?? h.runtime.beam) / h.frame.beam;
+  const sy = vesselVerticalScale(boat);
+  const sz = (boat.length ?? h.runtime.length) / h.frame.length;
+  const provFill = Math.max(0, Math.min(1, (boat.provisionDays ?? 45) / 60));
+  const out = [];
+  for (const [idx, s] of buildPlayerVesselCargoSlots(id).entries()) {
+    if (!s.deck) continue;
+    if (s.cat === VESSEL_CARGO_CAT.PROVISION && provFill < s.threshold) continue;
+    const spec = PROP_MODELS.find((m) => m.id === s.prop);
+    const half = Math.max(0.18, (spec?.metres ?? 0.7) * s.scale * 0.38);
+    const height = Math.max(0.28, (spec?.metres ?? 0.7) * s.scale * 0.85);
+    const px = s.x * sx, py = s.y * sy, pz = s.z * sz;
+    out.push(Object.freeze({
+      id: `deck.cargo.${idx}.${s.prop}`,
+      kind: 'cargo',
+      prop: s.prop,
+      min: Object.freeze([px - half, py, pz - half]),
+      max: Object.freeze([px + half, py + height, pz + half]),
+      reservation: 'fixed',
+    }));
+  }
+  return out;
+}
+
+function vcPackSlotMeta(hullIdx, cat, variant) {
+  const u32 = ((hullIdx & 0xff) | ((cat & 0xff) << 8) | ((variant & 0xff) << 16)) >>> 0;
+  const dv = new DataView(new ArrayBuffer(4));
+  dv.setUint32(0, u32, true);
+  return dv.getFloat32(0, true);
+}
+
+export async function createVesselCargoGPU({ device, shader, scene }) {
+  const B = GPUBufferUsage;
+  const propIds = getVesselCargoPropIds();
+  const module = await shader(vesselCargoPlaceWGSL({ propIds }), 'vessel cargo place');
+  const pipeline = await device.createComputePipelineAsync({
+    label: 'vessel cargo place',
+    layout: 'auto',
+    compute: { module, entryPoint: 'vesselCargoPlace' },
+  });
+
+  const paramsData = new ArrayBuffer(16);
+  const paramsU32 = new Uint32Array(paramsData);
+  const paramsF32 = new Float32Array(paramsData);
+  const paramsBuf = device.createBuffer({ label: 'vessel cargo params', size: 16, usage: B.UNIFORM | B.COPY_DST });
+
+  const hullData = new Float32Array(VESSEL_CARGO_MAX_HULLS * VESSEL_CARGO_HULL_FLOATS);
+  const hullBuf = device.createBuffer({ label: 'vessel cargo hulls', size: hullData.byteLength, usage: B.STORAGE | B.COPY_DST });
+
+  const slotData = new Float32Array(VESSEL_CARGO_MAX_SLOTS * VESSEL_CARGO_SLOT_FLOATS);
+  const slotBuf = device.createBuffer({ label: 'vessel cargo slots', size: slotData.byteLength, usage: B.STORAGE | B.COPY_DST });
+
+  const bindGroup = device.createBindGroup({
+    label: 'vessel cargo place',
+    layout: pipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: paramsBuf } },
+      { binding: 1, resource: { buffer: hullBuf } },
+      { binding: 2, resource: { buffer: slotBuf } },
+      { binding: 3, resource: { buffer: scene.records } },
+    ],
+  });
+
+  // Pre-build static trade vessel slot templates per archetype.
+  const tradeTemplates = Array.from({ length: 7 }, (_, a) => buildTradeVesselCargoSlots(a));
+  const tradeAssignedArch = new Int8Array(VC_TRADE_MAX_NEARBY).fill(-1);
+
+  let playerModelId = null;
+  let playerSlotCount = 0;
+  let totalSlotCount = 0;
+  let slotsDirty = true;
+  const quatScratch = new Float32Array(4);
+  const nearbyScratch = [];
+
+  function writeSlot(idx, hullIdx, s) {
+    const o = idx * VESSEL_CARGO_SLOT_FLOATS;
+    slotData[o] = s.x;
+    slotData[o + 1] = s.y;
+    slotData[o + 2] = s.z;
+    slotData[o + 3] = s.scale ?? 1;
+    slotData[o + 4] = s.yaw ?? 0;
+    slotData[o + 5] = propIds[s.prop] ?? propIds['oak-barrel'];
+    slotData[o + 6] = vcPackSlotMeta(hullIdx, s.cat ?? 0, s.variant ?? 0);
+    slotData[o + 7] = s.threshold ?? 0;
+  }
+
+  function rebuildPlayerSlots(modelId) {
+    playerModelId = modelId;
+    const list = buildPlayerVesselCargoSlots(modelId);
+    playerSlotCount = Math.min(list.length, VC_PLAYER_SLOT_BUDGET);
+    for (let i = 0; i < playerSlotCount; i++) writeSlot(i, 0, list[i]);
+    // Also populate trade slots immediately after VC_PLAYER_SLOT_BUDGET so slot indices never shift.
+    for (let t = 0; t < VC_TRADE_MAX_NEARBY; t++) {
+      const archIdx = tradeAssignedArch[t] >= 0 ? tradeAssignedArch[t] : 0;
+      const tpl = tradeTemplates[archIdx] ?? tradeTemplates[0];
+      const base = VC_PLAYER_SLOT_BUDGET + t * VC_TRADE_SLOTS_PER_VESSEL;
+      for (let j = 0; j < VC_TRADE_SLOTS_PER_VESSEL; j++) {
+        if (j < tpl.length) writeSlot(base + j, t + 1, tpl[j]);
+        else {
+          writeSlot(base + j, 255, { prop: 'oak-barrel', x: 0, y: -999, z: 0, scale: 0.1, cat: 0, threshold: 2 });
+        }
+      }
+    }
+    totalSlotCount = Math.min(VESSEL_CARGO_MAX_SLOTS, VC_PLAYER_SLOT_BUDGET + VC_TRADE_MAX_NEARBY * VC_TRADE_SLOTS_PER_VESSEL);
+    slotsDirty = true;
+  }
+
+  function update({ boat, tradeVessels = null, camera = null, worldOffsetX = 0, worldOffsetZ = 0, cargoLedger = null }) {
+    const modelId = boat?.modelId ?? 'nina';
+    if (modelId !== playerModelId) rebuildPlayerSlots(modelId);
+
+    // 1. Hull 0: Player vessel
+    hullData.fill(0);
+    if (boat && boat.showProw !== false && !(boat.damage?.settledWreck)) {
+      const h = (() => { try { return vesselHull(modelId); } catch { return null; } })();
+      const sx = h ? (boat.beam ?? h.runtime.beam) / h.frame.beam : 1;
+      const sy = vesselVerticalScale(boat);
+      const sz = h ? (boat.length ?? h.runtime.length) / h.frame.length : 1;
+      shipPoseQuaternion((boat.heading ?? 0) * VC_D2R, boat.pitch ?? 0, boat.roll ?? 0, quatScratch);
+      const provFill = Math.max(0, Math.min(1, (boat.provisionDays ?? 45) / 60));
+      const cargoCap = Math.max(20, (boat.length ?? 20) * (boat.beam ?? 6) * 0.45);
+      const cargoTonnes = Math.max(0, Number(boat.cargoTonnes ?? 0));
+      const cargoFill = Math.max(0, Math.min(1, cargoTonnes / cargoCap));
+      const mask = cargoCommodityMask(cargoLedger ?? boat.cargo ?? boat.tradeCargo ?? null);
+      hullData[0] = boat.x ?? 0;
+      hullData[1] = boat.heave ?? 0;
+      hullData[2] = boat.z ?? 0;
+      hullData[3] = 1.0;
+      hullData[4] = quatScratch[0]; hullData[5] = quatScratch[1]; hullData[6] = quatScratch[2]; hullData[7] = quatScratch[3];
+      hullData[8] = sx; hullData[9] = sy; hullData[10] = sz; hullData[11] = provFill;
+      hullData[12] = cargoFill; hullData[13] = mask; hullData[14] = 0; hullData[15] = 101;
+    }
+
+    // 2. Hulls 1..23: Nearest visible AI trade vessels within VC_TRADE_CARGO_RANGE_M
+    const liveList = tradeVessels?.getCargoVesselStates?.() ?? null;
+    if (liveList?.length && camera) {
+      nearbyScratch.length = 0;
+      const cx = camera.x ?? 0, cz = camera.z ?? 0;
+      for (let i = 0; i < liveList.length; i++) {
+        const tv = liveList[i];
+        if (!tv || tv.sunk) continue;
+        const dx = tv.x - cx, dz = tv.z - cz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > VC_TRADE_CARGO_RANGE_M * VC_TRADE_CARGO_RANGE_M) continue;
+        nearbyScratch.push({ tv, d2 });
+      }
+      if (nearbyScratch.length > VC_TRADE_MAX_NEARBY) {
+        nearbyScratch.sort((a, b) => a.d2 - b.d2);
+        nearbyScratch.length = VC_TRADE_MAX_NEARBY;
+      }
+      for (let t = 0; t < nearbyScratch.length; t++) {
+        const tv = nearbyScratch[t].tv;
+        const archIdx = tv.archIndex ?? 0;
+        if (tradeAssignedArch[t] !== archIdx) {
+          tradeAssignedArch[t] = archIdx;
+          const tpl = tradeTemplates[archIdx] ?? tradeTemplates[0];
+          const base = VC_PLAYER_SLOT_BUDGET + t * VC_TRADE_SLOTS_PER_VESSEL;
+          for (let j = 0; j < VC_TRADE_SLOTS_PER_VESSEL; j++) {
+            if (j < tpl.length) writeSlot(base + j, t + 1, tpl[j]);
+            else writeSlot(base + j, 255, { prop: 'oak-barrel', x: 0, y: -999, z: 0, scale: 0.1, cat: 0, threshold: 2 });
+          }
+          slotsDirty = true;
+        }
+        shipPoseQuaternion((tv.heading ?? 0) * VC_D2R, tv.pitch ?? 0, tv.roll ?? 0, quatScratch);
+        const o = (t + 1) * VESSEL_CARGO_HULL_FLOATS;
+        hullData[o] = tv.x;
+        hullData[o + 1] = tv.heave ?? 0;
+        hullData[o + 2] = tv.z;
+        hullData[o + 3] = 1.0;
+        hullData[o + 4] = quatScratch[0]; hullData[o + 5] = quatScratch[1]; hullData[o + 6] = quatScratch[2]; hullData[o + 7] = quatScratch[3];
+        hullData[o + 8] = tv.sx ?? 1; hullData[o + 9] = tv.sy ?? 1; hullData[o + 10] = tv.sz ?? 1;
+        hullData[o + 11] = tv.provFill ?? 0.65;
+        hullData[o + 12] = tv.cargoFill ?? 0.55;
+        hullData[o + 13] = tv.cargoMask ?? 0;
+        hullData[o + 14] = 0;
+        hullData[o + 15] = (tv.seed ?? (t + 17)) & 0xffff;
+      }
+    }
+
+    if (slotsDirty) {
+      device.queue.writeBuffer(slotBuf, 0, slotData, 0, totalSlotCount * VESSEL_CARGO_SLOT_FLOATS);
+      scene.setCount(totalSlotCount);
+      slotsDirty = false;
+    }
+    paramsU32[0] = totalSlotCount;
+    paramsF32[1] = 0;
+    paramsF32[2] = 0;
+    paramsU32[3] = 0;
+    device.queue.writeBuffer(paramsBuf, 0, paramsData);
+    device.queue.writeBuffer(hullBuf, 0, hullData);
+  }
+
+  function encode(pass) {
+    if (!totalSlotCount) return;
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.dispatchWorkgroups(Math.ceil(totalSlotCount / 64));
+  }
+
+  function destroy() {
+    paramsBuf.destroy();
+    hullBuf.destroy();
+    slotBuf.destroy();
+  }
+
+  return {
+    update,
+    encode,
+    destroy,
+    get slotCount() { return totalSlotCount; },
+    get playerSlotCount() { return playerSlotCount; },
+  };
+}

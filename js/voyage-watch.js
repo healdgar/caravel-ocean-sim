@@ -5,13 +5,24 @@ import { compassPointName, relativeBearingCall, formatLatitude } from './voyage/
 import { buildMarketRumorIntel } from './ashore-discourse.js';
 
 const vwWrap360 = (d) => ((d % 360) + 360) % 360;
+const LOCAL_HARBOUR_CRAFT_RE = /\b(barca|ferry|barge|lighter|skiff|launch|waterman|boatman|shallop|passagem)\b/i;
+
+export function isLocalHarbourCraft(tv) {
+  if (!tv) return true;
+  if (tv.kind === 'ferry' || tv.mode === 'river' || tv.archetype === 4 || tv.archetype === 6) return true;
+  if (tv.phase === 'dock' || tv.aiState === 'docked' || tv.aiState === 'waiting_berth') return true;
+  const label = `${tv.name || ''} ${tv.shipName || ''} ${tv.kind || ''} ${tv.archLabel || ''} ${tv.role || ''}`;
+  return LOCAL_HARBOUR_CRAFT_RE.test(label);
+}
 
 /**
- * Tracks open-sea visual proximity to ALL active 3D vessels (`vessels[1..]` and ambient `tradeVessels`)
- * so passing caravels or corsairs never glide past 500 m off the beam with zero lookout cry.
+ * Tracks open-sea visual proximity to active 3D ocean-going vessels (`vessels[1..]` and open-sea `tradeVessels`)
+ * so passing caravels or corsairs never glide past 500 m off the beam with zero lookout cry,
+ * while never spamming interrupts for busy harbour traffic or river ferries inside ports.
  */
-export function createSeaWatchTracker({ cooldownMs = 95000, detectRangeM = 1250 } = {}) {
+export function createSeaWatchTracker({ cooldownMs = 95000, globalCooldownMs = 30000, detectRangeM = 1250, minOpenCoastKm = 16 } = {}) {
   const seenAt = new Map();
+  let lastGlobalAlertMs = -Infinity;
 
   function markSeen(key, nowMs = Date.now()) {
     if (!key) return;
@@ -24,6 +35,7 @@ export function createSeaWatchTracker({ cooldownMs = 95000, detectRangeM = 1250 
     vessels = [],
     tradeVessels = [],
     coastKm = Infinity,
+    harbourActive = false,
     moored = false,
     battleActive = false,
     pursuitActive = false,
@@ -32,15 +44,22 @@ export function createSeaWatchTracker({ cooldownMs = 95000, detectRangeM = 1250 
     if (!boat || !voyage || voyage.passive || moored || battleActive || pursuitActive || voyage.interrupt) {
       return null;
     }
+    if (nowMs - lastGlobalAlertMs < globalCooldownMs) {
+      return null;
+    }
+    const openSea = !harbourActive && (!Number.isFinite(coastKm) || coastKm >= minOpenCoastKm);
     const candidates = [];
     for (let i = 1; i < (vessels?.length ?? 0); i++) {
       const v = vessels[i];
       const tb = v?.boat;
       if (!tb || tb.showProw === false || tb.damage?.sunk || tb.captured || v.dormantEncounter) continue;
       if (!Number.isFinite(tb.x) || !Number.isFinite(tb.z)) continue;
+      const enc = v.currentEncounter ?? null;
+      const hostile = Boolean(enc?.actuallyHostile || v.faction === 'enemy' || v.isPirate);
+      // Routine friendly/ambient vessels only trigger open-sea "Sail ho!" interrupts well clear of harbours.
+      if (!openSea && !hostile && !enc) continue;
       const distM = Math.hypot(tb.x - boat.x, tb.z - boat.z);
       if (distM > detectRangeM || distM < 25) continue;
-      const enc = v.currentEncounter ?? null;
       const key = enc?.id || `vessel:${tb.shipName || i}`;
       candidates.push({
         key,
@@ -50,26 +69,30 @@ export function createSeaWatchTracker({ cooldownMs = 95000, detectRangeM = 1250 
         shipName: tb.shipName || enc?.shipName || 'Strange Sail',
         flag: enc?.flag || tb.colorsLabel || tb.faction || 'unidentified colours',
         colors: enc?.colors || tb.colors || 'castile',
-        actuallyHostile: Boolean(enc?.actuallyHostile || v.faction === 'enemy' || v.isPirate),
+        actuallyHostile: hostile,
         encounter: enc,
         isAmbientTrade: false,
       });
     }
 
-    // Only alert ambient coastal trade vessels once well clear of busy harbour traffic (> 6 km off coast).
-    if (!Number.isFinite(coastKm) || coastKm >= 6) {
+    // Only alert ambient ocean-going trade vessels well clear of harbours (> 16 km / ~3 leagues off coast),
+    // and never trigger open-sea sail callouts for local harbour ferries or river barges.
+    if (openSea) {
       for (const tv of tradeVessels ?? []) {
-        if (!tv || !Number.isFinite(tv.x) || !Number.isFinite(tv.z)) continue;
-        const distM = Math.hypot(tv.x - boat.x, tv.z - boat.z);
+        if (!tv || isLocalHarbourCraft(tv)) continue;
+        const tx = Number.isFinite(tv.worldX) ? tv.worldX : tv.x;
+        const tz = Number.isFinite(tv.worldZ) ? tv.worldZ : tv.z;
+        if (!Number.isFinite(tx) || !Number.isFinite(tz)) continue;
+        const distM = Math.hypot(tx - boat.x, tz - boat.z);
         if (distM > detectRangeM || distM < 30) continue;
-        const key = `trade:${tv.id ?? tv.name ?? Math.round(tv.x)}`;
+        const key = `trade:${tv.id ?? tv.name ?? tv.shipName ?? Math.round(tx)}`;
         candidates.push({
           key,
           distM,
-          x: tv.x,
-          z: tv.z,
+          x: tx,
+          z: tz,
           shipName: tv.name || tv.shipName || 'Merchant Sail',
-          flag: tv.flag || tv.originName || 'merchant colours',
+          flag: tv.flag || tv.originName || tv.homePort || 'merchant colours',
           colors: tv.colors || 'portugal',
           actuallyHostile: false,
           encounter: null,
@@ -83,6 +106,7 @@ export function createSeaWatchTracker({ cooldownMs = 95000, detectRangeM = 1250 
       const prev = seenAt.get(cand.key);
       if (Number.isFinite(prev) && nowMs - prev < cooldownMs) continue;
       seenAt.set(cand.key, nowMs);
+      lastGlobalAlertMs = nowMs;
 
       const dx = cand.x - boat.x;
       const dz = cand.z - boat.z;
@@ -109,15 +133,18 @@ export function createSeaWatchTracker({ cooldownMs = 95000, detectRangeM = 1250 
         archetype: { title: cand.actuallyHostile ? 'Armed Corsair' : 'Passing Merchantman', rig: 'ocean-going sail' },
       };
 
+      const priorTier = voyage?.tier && voyage.tier !== 'deck' ? voyage.tier : null;
+      const holdLabel = priorTier && priorTier !== 'watch' ? 'Hold course & resume' : 'Hold course';
       return {
         type: 'sail',
         title: `¡Vela! Sail ho! ${callout}`,
         text: `The masthead lookout sings out: "Sail ${callout}!" ${cand.shipName} (${Math.round(cand.distM)} m off, bearing ${compassPointName(compassBrg)} by the compass — ${cand.flag}). What are your orders?`,
         encounter: enc,
+        priorTier,
         choices: [
           { id: 'spyglass', label: "🔭 Crow's Nest & Spyglass" },
           { id: 'hail', label: '🎺 Close to hail (News & Prices)' },
-          { id: 'hold', label: 'Hold course' },
+          { id: 'hold', label: holdLabel },
           { id: 'fight', label: '⚔️ Clear for action!' },
           { id: 'avoid', label: 'Bear away to avoid' },
         ],

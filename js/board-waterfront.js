@@ -364,6 +364,8 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, spr
         [sx, sz] = onLine(sx + dx * step, sz + dz * step);
         const sw = toWater(sx, sz);
         if (!sw || !inside(sx, sz, 30)) break;
+        // Stop before crossing an unbridged river mouth so slipways & careening sheds stay reachable on foot from the quay.
+        if (channelUnder(footprint(sx, sz, 6, 6, 0))) break;
         dx = which === 0 ? -sw[1] : sw[1];
         dz = which === 0 ? sw[0] : -sw[0];
         const [x, z] = onLine(sx, sz, T.length / 2 - 3);
@@ -375,7 +377,8 @@ export function layBoardWaterfront({ place, seat = false, sovereign = false, spr
           const h = heightAt(x + lx * f.c * T.width / 2 + lz * f.s * T.length / 2, z - lx * f.s * T.width / 2 + lz * f.c * T.length / 2);
           lo = Math.min(lo, h); hi = Math.max(hi, h);
         }
-        if (lo < -1.2 || hi - lo > 5.5 || hi > waterfrontLowM + 4 || taken(f, 1.5) || channelUnder(f)) continue;
+        if (channelUnder(f)) break;
+        if (lo < -1.2 || hi - lo > 5.5 || hi > waterfrontLowM + 4 || taken(f, 1.5)) continue;
         const floor = Math.max(0.3 + quayFloorY * 0.5, (lo + hi) / 2), tone = 0.7 + 0.2 * rr();
         keep(f); occupy(f);
         pushBlock(f, T.height, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 10, tone, { floor, plinth: Math.max(0.3, floor - lo + 0.5), range: hi - lo });

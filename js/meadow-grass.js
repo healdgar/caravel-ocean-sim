@@ -711,8 +711,9 @@ export function buildMeadowCoverMap({
       }
     }
     const lanes = activeBoard.lanes ?? [];
+    const laneHw = Math.min(2.05, Math.max(1.15, step * 0.42));
     for (let k = 0; k + 3 < lanes.length; k += 4) {
-      carveTaperedCapsule(ox + lanes[k], oz + lanes[k + 1], 1.15, ox + lanes[k + 2], oz + lanes[k + 3], 1.15, 0.45, 2.0, 0);
+      carveTaperedCapsule(ox + lanes[k], oz + lanes[k + 1], laneHw, ox + lanes[k + 2], oz + lanes[k + 3], laneHw, 0.55, 1.8, 0);
     }
     for (const st of activeBoard.streets ?? []) {
       const pts = st?.pts;
@@ -821,12 +822,12 @@ const MEADOW_BLADE_PASSES = Object.freeze({
   reset: Object.freeze([7, 8]),
   cells: Object.freeze([0, 1, 2, 3, 8, 13, 14]),
   args: Object.freeze([7, 8, 14]),
-  sow: Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]),
+  sow: Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]),
   finish: Object.freeze([7, 14]),
 });
 const MEADOW_BLADE_ENTRY_POINTS = Object.freeze({ reset: 'meadowBladeReset', cells: 'meadowBladeCells', args: 'meadowBladeArgs', sow: 'meadowBladeSow', finish: 'meadowBladeFinish' });
 // What the draws bind in group 0, beside the land's own (the frame, the sky's light, the land's light, craters and shadow map).
-const MEADOW_BLADE_VIEW_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24]);
+const MEADOW_BLADE_VIEW_BINDINGS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
 export function requestMeadowBladePrograms(device, shader, format, samples) {
   return requestOnce(device, `meadow blades ${format} ${samples}`, async () => {
     const C = GPUShaderStage.COMPUTE, VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
@@ -838,6 +839,7 @@ export function requestMeadowBladePrograms(device, shader, format, samples) {
       5: buffer(5, 'uniform'), 6: buffer(6, 'storage'), 7: buffer(7, 'storage'), 8: buffer(8, 'storage'), 9: buffer(9, 'uniform'),
       10: texture(10, 'sint'), 11: texture(11, 'float', '2d-array'), 12: sampler(12, 'filtering'), 13: texture(13, 'unfilterable-float', '2d-array'),
       14: buffer(14, 'uniform'), 15: buffer(15, 'read-only-storage'), 16: buffer(16, 'storage'), 17: buffer(17, 'storage'), 18: texture(18, 'float'),
+      19: texture(19, 'float'), 20: buffer(20, 'uniform'),
     };
     const computeModule = await shader(meadowBladesComputeWGSL(), 'meadow blades sow');
     const layouts = {}, passes = {};
@@ -855,7 +857,7 @@ export function requestMeadowBladePrograms(device, shader, format, samples) {
       buffer(5, 'uniform', VF), buffer(6, 'uniform', VF), buffer(7, 'uniform', VF), buffer(8, 'read-only-storage', VF), buffer(9, 'uniform', VF),
       texture(11, 'sint', '2d', VF), texture(12, 'float', '2d-array', VF),
       texture(13, 'unfilterable-float', '2d', VF), texture(14, 'unfilterable-float', '2d-array', VF), texture(15, 'float', '2d', VF), texture(16, 'float', '2d', VF), texture(17, 'float', '2d', VF), sampler(18, 'filtering', VF), buffer(19, 'uniform', VF),
-      texture(20, 'depth', '2d', VF), sampler(21, 'comparison', VF), buffer(24, 'read-only-storage', VF),
+      texture(20, 'depth', '2d', VF), sampler(21, 'comparison', VF), texture(22, 'float', '2d', VF), buffer(23, 'uniform', VF), buffer(24, 'read-only-storage', VF),
     ] });
     const clouds = device.createBindGroupLayout({ label: 'meadow blades clouds', entries: [
       buffer(0, 'uniform', VF), texture(5, 'float', '2d', VF), sampler(6, 'filtering', VF),
@@ -1000,6 +1002,15 @@ export async function createMeadowGrass({
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   });
   device.queue.writeTexture({ texture: fallbackCraterField }, new Uint16Array(4), { offset: 0 }, [1, 1, 1]);
+  const fallbackTownField = device.createTexture({
+    label: 'meadow town field fallback',
+    size: [1, 1],
+    format: 'rg8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: fallbackTownField }, new Uint8Array([255, 0]), { offset: 0 }, [1, 1]);
+  const fallbackTownFieldView = fallbackTownField.createView();
+  const fallbackTownWindow = mkBuf('meadow town window fallback', 16, B.UNIFORM | B.COPY_DST, new Float32Array(4));
 
   const coverTexture = device.createTexture({
     label: `${label} cover`,
@@ -1053,11 +1064,13 @@ export async function createMeadowGrass({
     const land = new Map(activeResources);
     const craterLookupView = (boundCraters?.lookupTexture ?? fallbackCraterLookup).createView();
     const craterFieldView = (boundCraters?.fieldTexture ?? fallbackCraterField).createView({ dimension: '2d-array' });
+    const townFieldView = land.get(14) ?? fallbackTownFieldView;
+    const townWindowRes = land.get(15) ?? { buffer: fallbackTownWindow };
     const resource = {
       0: land.get(0), 1: { buffer: cfgBuf }, 2: { buffer: nearDomain }, 3: elevationView, 4: coverView, 5: { buffer: swardBuf },
       6: { buffer: lists[0] }, 7: { buffer: draws }, 8: { buffer: cells }, 9: { buffer: wakeBuf }, 10: craterLookupView, 11: craterFieldView,
       12: land.get(8), 13: continuumGroundView(device), 14: { buffer: frameBuf }, 15: { buffer: cells }, 16: { buffer: lists[1] }, 17: { buffer: lists[2] },
-      18: groundView,
+      18: groundView, 19: townFieldView, 20: townWindowRes,
     };
     passGroups = Object.fromEntries(Object.entries(MEADOW_BLADE_PASSES).map(([name, ids]) => [name, device.createBindGroup({
       label: `${label} blades ${name}`, layout: programs.layouts[name], entries: ids.map((binding) => ({ binding, resource: resource[binding] })),
@@ -1067,6 +1080,7 @@ export async function createMeadowGrass({
         [5, { buffer: cfgBuf }], [6, { buffer: swardBuf }], [7, { buffer: frameBuf }], [8, { buffer: list }], [9, { buffer: nearDomain }],
         [11, craterLookupView], [12, craterFieldView],
         [13, elevationView], [14, continuumGroundView(device)], [15, land.get(5)], [16, coverView], [17, groundView], [18, land.get(8)],
+        [22, townFieldView], [23, townWindowRes],
       ]);
       return device.createBindGroup({
         label: `${label} blades view ${MEADOW_BLADE_SEGMENTS[k]}`, layout: programs.view,
@@ -1097,9 +1111,9 @@ export async function createMeadowGrass({
   function layGround(force = false, { asyncLitter = false } = {}) {
     const tropical = coast;
     let fieldsRebuilt = false;
-    if (!fields || fieldsOf?.board !== curBoard || fieldsOf?.region !== curRegion) {
-      fields = bakeMeadowGroundFields({ region: curRegion, board: curBoard, size: groundSize, tropical });
-      fieldsOf = { board: curBoard, region: curRegion };
+    if (!fields || fieldsOf?.board !== curBoard || fieldsOf?.region !== curRegion || fieldsOf?.port !== curPort) {
+      fields = bakeMeadowGroundFields({ region: curRegion, board: curBoard, port: curPort, city: curCity, size: groundSize, tropical });
+      fieldsOf = { board: curBoard, region: curRegion, port: curPort };
       let n = 0;
       for (let i = 0; i < fields.length; i += 4) if (fields[i] !== 0) n++;
       fieldTexels = n;
@@ -1452,9 +1466,10 @@ export async function createMeadowGrass({
       unsubscribeCraters?.();
       unsubscribeCraters = null;
       boundCraters = null;
-      for (const buf of [...lists, cells, draws, swardBuf, cfgBuf, frameBuf, wakeBuf]) buf?.destroy();
+      for (const buf of [...lists, cells, draws, swardBuf, cfgBuf, frameBuf, wakeBuf, fallbackTownWindow]) buf?.destroy();
       fallbackCraterLookup.destroy();
       fallbackCraterField.destroy();
+      fallbackTownField.destroy();
       coverTexture.destroy();
       groundTexture.destroy();
       fields = null;

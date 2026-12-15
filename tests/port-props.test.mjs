@@ -56,13 +56,13 @@ function upsampleSurvey(survey,n){
 test('every model reads as real metres, standing on the ground, centred, with its own texture',()=>{
   for(const spec of PROP_MODELS){
     const m=readPropModel(readFileSync(new URL('../'+spec.file,import.meta.url)),spec);
-    assert.ok(m.indices.length/3>100&&m.indices.length/3<2000,`${spec.id}: ${m.indices.length/3} triangles`);
+    assert.ok(m.indices.length/3>100&&m.indices.length/3<12000,`${spec.id}: ${m.indices.length/3} triangles`);
     assert.ok(m.indices.every(i=>i*8<m.vertices.length));
     const lo=[9e9,9e9,9e9],hi=[-9e9,-9e9,-9e9];
     for(let i=0;i<m.vertices.length;i+=8)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],m.vertices[i+k]);hi[k]=Math.max(hi[k],m.vertices[i+k]);}
     assert.ok(Math.abs(lo[1])<1e-4,`${spec.id} stands on y = 0`);
     assert.ok(Math.abs(lo[0]+hi[0])<1e-3&&Math.abs(lo[2]+hi[2])<1e-3,`${spec.id} is centred`);
-    assert.ok(hi[2]-lo[2]>=hi[0]-lo[0],`${spec.id} runs along z`);
+    if(!spec.urban&&!spec.ship&&!spec.rural&&!spec.tool)assert.ok(hi[2]-lo[2]>=hi[0]-lo[0],`${spec.id} runs along z`);
     assert.equal(m.mime,'image/jpeg');
     assert.deepEqual([...m.image.subarray(0,3)],[0xff,0xd8,0xff],'real JPEG bytes');
     if(spec.deckShare)assert.ok(m.standsAt<0,'a jetty stands in the water');

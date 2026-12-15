@@ -37,12 +37,12 @@
   "streams": 2
  },
  "totals": {
-  "types": 21,
-  "clusters": 251,
-  "vertices": 18725,
-  "indices": 54225,
-  "sourceTriangles": 11282,
-  "farTriangles": 12624
+  "types": 41,
+  "clusters": 1794,
+  "vertices": 143099,
+  "indices": 378927,
+  "sourceTriangles": 81168,
+  "farTriangles": 48168
  },
  "types": [
   {
@@ -111,7 +111,7 @@
     "ry": 0.42,
     "area": 0.266137
    },
-   "bakeMs": 1250
+   "bakeMs": 1332
   },
   {
    "id": 1,
@@ -179,7 +179,7 @@
     "ry": 3.15,
     "area": 45.518709
    },
-   "bakeMs": 6877
+   "bakeMs": 6412
   },
   {
    "id": 2,
@@ -247,10 +247,1778 @@
     "ry": 2.2781,
     "area": 42.808771
    },
-   "bakeMs": 5576
+   "bakeMs": 5000
   },
   {
    "id": 3,
+   "name": "oak-barrel",
+   "fingerprint": "66ae7a3e94ceee32f49e3a11a262545fb369ef30402329f473aaef932fa1690a",
+   "sourceTriangles": 2013,
+   "parts": 8,
+   "layer": 3,
+   "quantization": {
+    "low": [
+     -0.38402,
+     0,
+     -0.38453
+    ],
+    "span": 0.88
+   },
+   "sphere": [
+    -0.004,
+    0.44,
+    -0.0045,
+    0.981
+   ],
+   "clusters": {
+    "count": 42,
+    "levels": 3,
+    "roots": 9,
+    "finestTriangles": 2013,
+    "rootError": 0.51506
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     29,
+     33,
+     29
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 4200,
+    "baseTriangles": 2332,
+    "baseVertices": 1168,
+    "baseError": 0.0623,
+    "outward": 0.0623,
+    "inward": 0.0465,
+    "simplifyError": 0.0067,
+    "steps": 1163,
+    "coreTriangles": 6,
+    "depth": 7,
+    "errorRange": [
+     0.0623,
+     0.4588
+    ],
+    "inflateMax": 0.088,
+    "rootTriangles": 568,
+    "farFirst": 882,
+    "farFirstTriangles": 568,
+    "handoffError": 0.11
+   },
+   "splat": {
+    "centre": [
+     -0.004,
+     0.44,
+     -0.0045
+    ],
+    "rx": 0.4345,
+    "ry": 0.44,
+    "area": 0.60061
+   },
+   "bakeMs": 3759
+  },
+  {
+   "id": 4,
+   "name": "cargo-crate",
+   "fingerprint": "2519c7823cc7e440b8eb75d22d136c588162fe4414a90b71b2a4ace9368d614c",
+   "sourceTriangles": 2225,
+   "parts": 8,
+   "layer": 4,
+   "quantization": {
+    "low": [
+     -0.45936,
+     0,
+     -0.45521
+    ],
+    "span": 0.88
+   },
+   "sphere": [
+    -0.0194,
+    0.38,
+    -0.0152,
+    1.0439
+   ],
+   "clusters": {
+    "count": 48,
+    "levels": 2,
+    "roots": 24,
+    "finestTriangles": 2225,
+    "rootError": 0.33391
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     32,
+     30,
+     32
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 4844,
+    "baseTriangles": 1704,
+    "baseVertices": 854,
+    "baseError": 0.0788,
+    "outward": 0.0788,
+    "inward": 0.0748,
+    "simplifyError": 0.0105,
+    "steps": 849,
+    "coreTriangles": 6,
+    "depth": 8,
+    "errorRange": [
+     0.0788,
+     0.5062
+    ],
+    "inflateMax": 0.088,
+    "rootTriangles": 1508,
+    "farFirst": 98,
+    "farFirstTriangles": 1508,
+    "handoffError": 0.1071
+   },
+   "splat": {
+    "centre": [
+     -0.0194,
+     0.38,
+     -0.0152
+    ],
+    "rx": 0.4633,
+    "ry": 0.38,
+    "area": 0.55309
+   },
+   "bakeMs": 3117
+  },
+  {
+   "id": 5,
+   "name": "street-bench",
+   "fingerprint": "a94500a334ff47d7d0dba93168371c407762e840e1092a081a1fabe3e8a5c850",
+   "sourceTriangles": 2530,
+   "parts": 8,
+   "layer": 5,
+   "quantization": {
+    "low": [
+     -0.9,
+     0,
+     -0.22576
+    ],
+    "span": 1.8
+   },
+   "sphere": [
+    0,
+    0.28,
+    0.0142,
+    1.7294
+   ],
+   "clusters": {
+    "count": 49,
+    "levels": 4,
+    "roots": 8,
+    "finestTriangles": 2530,
+    "rootError": 0.6002
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     55,
+     25,
+     23
+    ],
+    "wellComposedCells": 3,
+    "wrapTriangles": 5080,
+    "baseTriangles": 2200,
+    "baseVertices": 1096,
+    "baseError": 0.0812,
+    "outward": 0.0812,
+    "inward": 0.0712,
+    "simplifyError": 0.0084,
+    "steps": 1089,
+    "coreTriangles": 4,
+    "depth": 8,
+    "errorRange": [
+     0.0812,
+     0.9966
+    ],
+    "inflateMax": 0.1799,
+    "rootTriangles": 644,
+    "farFirst": 778,
+    "farFirstTriangles": 644,
+    "handoffError": 0.1517
+   },
+   "splat": {
+    "centre": [
+     0,
+     0.28,
+     0.0142
+    ],
+    "rx": 0.3968,
+    "ry": 0.28,
+    "area": 0.349044
+   },
+   "bakeMs": 2060
+  },
+  {
+   "id": 6,
+   "name": "stone-bollard",
+   "fingerprint": "019dff5798e51067b2d4730206a0aee0a37592f1a8846c44786bf75a1966eef7",
+   "sourceTriangles": 2180,
+   "parts": 8,
+   "layer": 6,
+   "quantization": {
+    "low": [
+     -0.20891,
+     0,
+     -0.2081
+    ],
+    "span": 0.88
+   },
+   "sphere": [
+    0.0111,
+    0.44,
+    0.0119,
+    0.7787
+   ],
+   "clusters": {
+    "count": 46,
+    "levels": 4,
+    "roots": 8,
+    "finestTriangles": 2180,
+    "rootError": 0.27176
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     22,
+     33,
+     22
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 1856,
+    "baseTriangles": 768,
+    "baseVertices": 386,
+    "baseError": 0.0691,
+    "outward": 0.0691,
+    "inward": 0.0469,
+    "simplifyError": 0.0105,
+    "steps": 381,
+    "coreTriangles": 6,
+    "depth": 6,
+    "errorRange": [
+     0.0691,
+     0.3743
+    ],
+    "inflateMax": 0.088,
+    "rootTriangles": 512,
+    "farFirst": 128,
+    "farFirstTriangles": 512,
+    "handoffError": 0.1049
+   },
+   "splat": {
+    "centre": [
+     0.0111,
+     0.44,
+     0.0119
+    ],
+    "rx": 0.2061,
+    "ry": 0.44,
+    "area": 0.284892
+   },
+   "bakeMs": 793
+  },
+  {
+   "id": 7,
+   "name": "terracotta-planter",
+   "fingerprint": "aa21ad51b636fe777ec051cb804f76442092f6e11f6ebcaf4406070fe92159b4",
+   "sourceTriangles": 3140,
+   "parts": 8,
+   "layer": 7,
+   "quantization": {
+    "low": [
+     -0.30074,
+     0,
+     -0.33753
+    ],
+    "span": 0.84
+   },
+   "sphere": [
+    0.0028,
+    0.42,
+    0.0025,
+    0.808
+   ],
+   "clusters": {
+    "count": 54,
+    "levels": 3,
+    "roots": 20,
+    "finestTriangles": 3140,
+    "rootError": 0.20188
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     27,
+     32,
+     28
+    ],
+    "wellComposedCells": 7,
+    "wrapTriangles": 3316,
+    "baseTriangles": 258,
+    "baseVertices": 131,
+    "baseError": 0.1203,
+    "outward": 0.0703,
+    "inward": 0.1203,
+    "simplifyError": 0.04,
+    "steps": 126,
+    "coreTriangles": 6,
+    "depth": 5,
+    "errorRange": [
+     0.1203,
+     0.4086
+    ],
+    "inflateMax": 0.084,
+    "rootTriangles": 1424,
+    "farFirst": 0,
+    "farFirstTriangles": 258,
+    "handoffError": 0.1203
+   },
+   "splat": {
+    "centre": [
+     0.0028,
+     0.42,
+     0.0025
+    ],
+    "rx": 0.3388,
+    "ry": 0.42,
+    "area": 0.447036
+   },
+   "bakeMs": 710
+  },
+  {
+   "id": 8,
+   "name": "rope-coil",
+   "fingerprint": "9b2848ac2ba51c45af0cb54b610adf9013ce98b4abbd0cfc78d8961eb5630a6c",
+   "sourceTriangles": 2800,
+   "parts": 8,
+   "layer": 8,
+   "quantization": {
+    "low": [
+     -0.44,
+     0,
+     -0.41184
+    ],
+    "span": 0.88
+   },
+   "sphere": [
+    0,
+    0.12,
+    0.0082,
+    0.9244
+   ],
+   "clusters": {
+    "count": 76,
+    "levels": 2,
+    "roots": 42,
+    "finestTriangles": 2800,
+    "rootError": 0.06526
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     33,
+     17,
+     32
+    ],
+    "wellComposedCells": 3,
+    "wrapTriangles": 2788,
+    "baseTriangles": 196,
+    "baseVertices": 98,
+    "baseError": 0.084,
+    "outward": 0.0629,
+    "inward": 0.084,
+    "simplifyError": 0.04,
+    "steps": 93,
+    "coreTriangles": 6,
+    "depth": 5,
+    "errorRange": [
+     0.084,
+     0.6447
+    ],
+    "inflateMax": 0.088,
+    "rootTriangles": 2378,
+    "farFirst": 0,
+    "farFirstTriangles": 196,
+    "handoffError": 0.084
+   },
+   "splat": {
+    "centre": [
+     0,
+     0.12,
+     0.0082
+    ],
+    "rx": 0.4842,
+    "ry": 0.12,
+    "area": 0.182539
+   },
+   "bakeMs": 601
+  },
+  {
+   "id": 9,
+   "name": "grain-sacks",
+   "fingerprint": "11ddae3e5d847a7d5fd0497a14d7079a2a2da3b7d73e7322309f1e7b99c10b45",
+   "sourceTriangles": 2800,
+   "parts": 8,
+   "layer": 9,
+   "quantization": {
+    "low": [
+     -0.45908,
+     0,
+     -0.25962
+    ],
+    "span": 0.88
+   },
+   "sphere": [
+    -0.0191,
+    0.4,
+    0.0004,
+    0.96
+   ],
+   "clusters": {
+    "count": 70,
+    "levels": 2,
+    "roots": 40,
+    "finestTriangles": 2800,
+    "rootError": 0.15076
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     32,
+     31,
+     24
+    ],
+    "wellComposedCells": 2,
+    "wrapTriangles": 3320,
+    "baseTriangles": 1466,
+    "baseVertices": 735,
+    "baseError": 0.1097,
+    "outward": 0.0711,
+    "inward": 0.1097,
+    "simplifyError": 0.0105,
+    "steps": 730,
+    "coreTriangles": 6,
+    "depth": 8,
+    "errorRange": [
+     0.1097,
+     0.4498
+    ],
+    "inflateMax": 0.088,
+    "rootTriangles": 2336,
+    "farFirst": 0,
+    "farFirstTriangles": 1466,
+    "handoffError": 0.1097
+   },
+   "splat": {
+    "centre": [
+     -0.0191,
+     0.4,
+     0.0004
+    ],
+    "rx": 0.3448,
+    "ry": 0.4,
+    "area": 0.433288
+   },
+   "bakeMs": 2233
+  },
+  {
+   "id": 10,
+   "name": "wicker-basket",
+   "fingerprint": "9fe141cee3a2df8af46af91bd99c7ad337e22a0afb7cb8517528fcb5a1bfd197",
+   "sourceTriangles": 3172,
+   "parts": 8,
+   "layer": 10,
+   "quantization": {
+    "low": [
+     -0.41252,
+     0,
+     -0.41698
+    ],
+    "span": 0.8
+   },
+   "sphere": [
+    -0.0125,
+    0.24,
+    -0.017,
+    0.8447
+   ],
+   "clusters": {
+    "count": 68,
+    "levels": 3,
+    "roots": 15,
+    "finestTriangles": 3172,
+    "rootError": 0.43136
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     30,
+     23,
+     30
+    ],
+    "wellComposedCells": 6,
+    "wrapTriangles": 3088,
+    "baseTriangles": 1396,
+    "baseVertices": 700,
+    "baseError": 0.1004,
+    "outward": 0.0779,
+    "inward": 0.1004,
+    "simplifyError": 0.0105,
+    "steps": 695,
+    "coreTriangles": 6,
+    "depth": 7,
+    "errorRange": [
+     0.1004,
+     0.448
+    ],
+    "inflateMax": 0.08,
+    "rootTriangles": 1050,
+    "farFirst": 173,
+    "farFirstTriangles": 1050,
+    "handoffError": 0.1362
+   },
+   "splat": {
+    "centre": [
+     -0.0125,
+     0.24,
+     -0.017
+    ],
+    "rx": 0.4372,
+    "ry": 0.24,
+    "area": 0.329641
+   },
+   "bakeMs": 2141
+  },
+  {
+   "id": 11,
+   "name": "water-amphora",
+   "fingerprint": "94fe9c732de3adbaca42b5ac0a551f7a1e96d4a3981722528fcd3b85973b1a32",
+   "sourceTriangles": 2600,
+   "parts": 8,
+   "layer": 11,
+   "quantization": {
+    "low": [
+     -0.2303,
+     0,
+     -0.22501
+    ],
+    "span": 0.72
+   },
+   "sphere": [
+    0.0097,
+    0.36,
+    0.0153,
+    0.6924
+   ],
+   "clusters": {
+    "count": 49,
+    "levels": 4,
+    "roots": 11,
+    "finestTriangles": 2600,
+    "rootError": 0.11266
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     23,
+     29,
+     23
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 2048,
+    "baseTriangles": 1060,
+    "baseVertices": 532,
+    "baseError": 0.1027,
+    "outward": 0.0734,
+    "inward": 0.1027,
+    "simplifyError": 0.0131,
+    "steps": 527,
+    "coreTriangles": 6,
+    "depth": 7,
+    "errorRange": [
+     0.1027,
+     0.3327
+    ],
+    "inflateMax": 0.072,
+    "rootTriangles": 652,
+    "farFirst": 204,
+    "farFirstTriangles": 652,
+    "handoffError": 0.1427
+   },
+   "splat": {
+    "centre": [
+     0.0097,
+     0.36,
+     0.0153
+    ],
+    "rx": 0.2545,
+    "ry": 0.36,
+    "area": 0.287833
+   },
+   "bakeMs": 1705
+  },
+  {
+   "id": 12,
+   "name": "handcart",
+   "fingerprint": "41aa96719c7aaf6187dd107b69fc26c25dacba3de9215358f73fcc7f1b13ae00",
+   "sourceTriangles": 3186,
+   "parts": 8,
+   "layer": 12,
+   "quantization": {
+    "low": [
+     -0.925,
+     0,
+     -0.62561
+    ],
+    "span": 1.86
+   },
+   "sphere": [
+    0.005,
+    0.42,
+    0.0044,
+    1.766
+   ],
+   "clusters": {
+    "count": 59,
+    "levels": 2,
+    "roots": 26,
+    "finestTriangles": 3186,
+    "rootError": 0.40283
+   },
+   "chain": {
+    "cell": 0.06,
+    "cells": [
+     42,
+     25,
+     32
+    ],
+    "wellComposedCells": 2,
+    "wrapTriangles": 4860,
+    "baseTriangles": 2098,
+    "baseVertices": 1051,
+    "baseError": 0.1291,
+    "outward": 0.122,
+    "inward": 0.1291,
+    "simplifyError": 0.0157,
+    "steps": 1046,
+    "coreTriangles": 6,
+    "depth": 8,
+    "errorRange": [
+     0.1291,
+     0.8401
+    ],
+    "inflateMax": 0.1859,
+    "rootTriangles": 1814,
+    "farFirst": 142,
+    "farFirstTriangles": 1814,
+    "handoffError": 0.1828
+   },
+   "splat": {
+    "centre": [
+     0.005,
+     0.42,
+     0.0044
+    ],
+    "rx": 0.6427,
+    "ry": 0.42,
+    "area": 0.848023
+   },
+   "bakeMs": 3401
+  },
+  {
+   "id": 13,
+   "name": "firewood-stack",
+   "fingerprint": "e5eb1781148506a4769133bb5fe2f9a2b4fbb625f1ddb95de2125e98f11a155c",
+   "sourceTriangles": 2800,
+   "parts": 8,
+   "layer": 13,
+   "quantization": {
+    "low": [
+     -0.63,
+     0,
+     -0.27255
+    ],
+    "span": 1.24
+   },
+   "sphere": [
+    -0.01,
+    0.28,
+    0.0074,
+    1.0786
+   ],
+   "clusters": {
+    "count": 66,
+    "levels": 2,
+    "roots": 47,
+    "finestTriangles": 2800,
+    "rootError": 0.08624
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     41,
+     25,
+     25
+    ],
+    "wellComposedCells": 4,
+    "wrapTriangles": 4868,
+    "baseTriangles": 1778,
+    "baseVertices": 891,
+    "baseError": 0.0821,
+    "outward": 0.0671,
+    "inward": 0.0821,
+    "simplifyError": 0.0105,
+    "steps": 886,
+    "coreTriangles": 6,
+    "depth": 7,
+    "errorRange": [
+     0.0821,
+     0.4952
+    ],
+    "inflateMax": 0.1239,
+    "rootTriangles": 2606,
+    "farFirst": 0,
+    "farFirstTriangles": 1778,
+    "handoffError": 0.0821
+   },
+   "splat": {
+    "centre": [
+     -0.01,
+     0.28,
+     0.0074
+    ],
+    "rx": 0.545,
+    "ry": 0.28,
+    "area": 0.479407
+   },
+   "bakeMs": 1884
+  },
+  {
+   "id": 14,
+   "name": "stone-trough",
+   "fingerprint": "8172e4dff3d55e3b1da7aa9d990bc81c2a1f10a7aa556e9b8377bdf696d592f9",
+   "sourceTriangles": 2600,
+   "parts": 8,
+   "layer": 14,
+   "quantization": {
+    "low": [
+     -0.78,
+     0,
+     -0.40954
+    ],
+    "span": 1.56
+   },
+   "sphere": [
+    0,
+    0.34,
+    -0.0095,
+    1.6281
+   ],
+   "clusters": {
+    "count": 54,
+    "levels": 3,
+    "roots": 18,
+    "finestTriangles": 2600,
+    "rootError": 0.49505
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     49,
+     28,
+     30
+    ],
+    "wellComposedCells": 1,
+    "wrapTriangles": 7316,
+    "baseTriangles": 3350,
+    "baseVertices": 1677,
+    "baseError": 0.087,
+    "outward": 0.0854,
+    "inward": 0.087,
+    "simplifyError": 0.0043,
+    "steps": 1672,
+    "coreTriangles": 6,
+    "depth": 10,
+    "errorRange": [
+     0.087,
+     0.6394
+    ],
+    "inflateMax": 0.1559,
+    "rootTriangles": 1182,
+    "farFirst": 1084,
+    "farFirstTriangles": 1182,
+    "handoffError": 0.1469
+   },
+   "splat": {
+    "centre": [
+     0,
+     0.34,
+     -0.0095
+    ],
+    "rx": 0.6476,
+    "ry": 0.34,
+    "area": 0.691728
+   },
+   "bakeMs": 6986
+  },
+  {
+   "id": 15,
+   "name": "chicken-coop",
+   "fingerprint": "b45fb2a5e62188e735ea3a06a2725b047b06844cf1a7204dda12f417a20ccd95",
+   "sourceTriangles": 3558,
+   "parts": 8,
+   "layer": 15,
+   "quantization": {
+    "low": [
+     -0.5307,
+     0,
+     -0.44317
+    ],
+    "span": 1.04
+   },
+   "sphere": [
+    -0.0107,
+    0.38,
+    -0.0032,
+    1.3123
+   ],
+   "clusters": {
+    "count": 85,
+    "levels": 2,
+    "roots": 55,
+    "finestTriangles": 3558,
+    "rootError": 0.09084
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     36,
+     30,
+     32
+    ],
+    "wellComposedCells": 2,
+    "wrapTriangles": 9492,
+    "baseTriangles": 3812,
+    "baseVertices": 1866,
+    "baseError": 0.0817,
+    "outward": 0.0817,
+    "inward": 0.0691,
+    "simplifyError": 0.0054,
+    "steps": 1859,
+    "coreTriangles": 4,
+    "depth": 8,
+    "errorRange": [
+     0.0817,
+     0.826
+    ],
+    "inflateMax": 0.1039,
+    "rootTriangles": 3208,
+    "farFirst": 302,
+    "farFirstTriangles": 3208,
+    "handoffError": 0.1007
+   },
+   "splat": {
+    "centre": [
+     -0.0107,
+     0.38,
+     -0.0032
+    ],
+    "rx": 0.451,
+    "ry": 0.38,
+    "area": 0.538406
+   },
+   "bakeMs": 3974
+  },
+  {
+   "id": 16,
+   "name": "ships-chest",
+   "fingerprint": "db586d09ef14b71df768e04089b1643ace7915dcb2c9d8dcfdd2d49f3d5ab444",
+   "sourceTriangles": 3156,
+   "parts": 8,
+   "layer": 16,
+   "quantization": {
+    "low": [
+     -0.53994,
+     0,
+     -0.342
+    ],
+    "span": 1.04
+   },
+   "sphere": [
+    -0.0199,
+    0.26,
+    -0.002,
+    1.0179
+   ],
+   "clusters": {
+    "count": 77,
+    "levels": 2,
+    "roots": 47,
+    "finestTriangles": 3156,
+    "rootError": 0.03587
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     36,
+     24,
+     27
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 3536,
+    "baseTriangles": 958,
+    "baseVertices": 481,
+    "baseError": 0.0631,
+    "outward": 0.0631,
+    "inward": 0.0504,
+    "simplifyError": 0.0084,
+    "steps": 476,
+    "coreTriangles": 6,
+    "depth": 7,
+    "errorRange": [
+     0.0631,
+     0.4102
+    ],
+    "inflateMax": 0.0198,
+    "rootTriangles": 2722,
+    "farFirst": 0,
+    "farFirstTriangles": 958,
+    "handoffError": 0.0631
+   },
+   "splat": {
+    "centre": [
+     -0.0199,
+     0.26,
+     -0.002
+    ],
+    "rx": 0.489,
+    "ry": 0.26,
+    "area": 0.399422
+   },
+   "bakeMs": 1272
+  },
+  {
+   "id": 17,
+   "name": "wooden-bucket",
+   "fingerprint": "8df0c1c7e9577a1232329614ddfa0764c1b4dd404b2ea4d5d49f2dcd7b57fa21",
+   "sourceTriangles": 2400,
+   "parts": 8,
+   "layer": 17,
+   "quantization": {
+    "low": [
+     -0.16032,
+     0,
+     -0.14247
+    ],
+    "span": 0.44
+   },
+   "sphere": [
+    0.0197,
+    0.22,
+    0.0175,
+    0.4995
+   ],
+   "clusters": {
+    "count": 47,
+    "levels": 2,
+    "roots": 30,
+    "finestTriangles": 2400,
+    "rootError": 0.0364
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     20,
+     22,
+     19
+    ],
+    "wellComposedCells": 6,
+    "wrapTriangles": 836,
+    "baseTriangles": 328,
+    "baseVertices": 164,
+    "baseError": 0.0934,
+    "outward": 0.0934,
+    "inward": 0.0509,
+    "simplifyError": 0.0164,
+    "steps": 159,
+    "coreTriangles": 4,
+    "depth": 5,
+    "errorRange": [
+     0.0934,
+     0.3313
+    ],
+    "inflateMax": 0.044,
+    "rootTriangles": 1828,
+    "farFirst": 0,
+    "farFirstTriangles": 328,
+    "handoffError": 0.0934
+   },
+   "splat": {
+    "centre": [
+     0.0197,
+     0.22,
+     0.0175
+    ],
+    "rx": 0.1447,
+    "ry": 0.22,
+    "area": 0.100009
+   },
+   "bakeMs": 637
+  },
+  {
+   "id": 18,
+   "name": "anchor-buoy",
+   "fingerprint": "48ca7f136f372b30aeff8f99776a51263fb38ea1a998202a29f5ae81cb7c51b4",
+   "sourceTriangles": 3000,
+   "parts": 8,
+   "layer": 18,
+   "quantization": {
+    "low": [
+     -0.49,
+     0,
+     -0.19004
+    ],
+    "span": 0.96
+   },
+   "sphere": [
+    -0.01,
+    0.2,
+    0.01,
+    0.7991
+   ],
+   "clusters": {
+    "count": 64,
+    "levels": 1,
+    "roots": 64,
+    "finestTriangles": 3000,
+    "rootError": 0
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     34,
+     21,
+     21
+    ],
+    "wellComposedCells": 1,
+    "wrapTriangles": 1740,
+    "baseTriangles": 920,
+    "baseVertices": 462,
+    "baseError": 0.0725,
+    "outward": 0.0724,
+    "inward": 0.0725,
+    "simplifyError": 0.0105,
+    "steps": 457,
+    "coreTriangles": 6,
+    "depth": 7,
+    "errorRange": [
+     0.0725,
+     0.4048
+    ],
+    "inflateMax": 0.096,
+    "rootTriangles": 3000,
+    "farFirst": 0,
+    "farFirstTriangles": 920,
+    "handoffError": 0.0725
+   },
+   "splat": {
+    "centre": [
+     -0.01,
+     0.2,
+     0.01
+    ],
+    "rx": 0.3281,
+    "ry": 0.2,
+    "area": 0.206151
+   },
+   "bakeMs": 1150
+  },
+  {
+   "id": 19,
+   "name": "cloth-bale",
+   "fingerprint": "fb8514af620021ce2f48631222fd5541e89dcc3b58cd5671c35c2e02a50b78d4",
+   "sourceTriangles": 2400,
+   "parts": 8,
+   "layer": 19,
+   "quantization": {
+    "low": [
+     -0.48,
+     0,
+     -0.3757
+    ],
+    "span": 0.92
+   },
+   "sphere": [
+    -0.02,
+    0.26,
+    -0.0157,
+    0.8838
+   ],
+   "clusters": {
+    "count": 60,
+    "levels": 2,
+    "roots": 41,
+    "finestTriangles": 2400,
+    "rootError": 0.10078
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     33,
+     24,
+     28
+    ],
+    "wellComposedCells": 1,
+    "wrapTriangles": 3516,
+    "baseTriangles": 1372,
+    "baseVertices": 688,
+    "baseError": 0.0614,
+    "outward": 0.0614,
+    "inward": 0.0453,
+    "simplifyError": 0.0067,
+    "steps": 683,
+    "coreTriangles": 6,
+    "depth": 7,
+    "errorRange": [
+     0.0614,
+     0.4257
+    ],
+    "inflateMax": 0.0684,
+    "rootTriangles": 2212,
+    "farFirst": 0,
+    "farFirstTriangles": 1372,
+    "handoffError": 0.0614
+   },
+   "splat": {
+    "centre": [
+     -0.02,
+     0.26,
+     -0.0157
+    ],
+    "rx": 0.4743,
+    "ry": 0.26,
+    "area": 0.387415
+   },
+   "bakeMs": 1990
+  },
+  {
+   "id": 20,
+   "name": "spare-spars",
+   "fingerprint": "f22ac79ee2ab6f58330187ac12b389ad7859953ff31da03ea636be9197dd70c0",
+   "sourceTriangles": 2400,
+   "parts": 8,
+   "layer": 20,
+   "quantization": {
+    "low": [
+     -1.59,
+     0,
+     -0.23088
+    ],
+    "span": 3.16
+   },
+   "sphere": [
+    -0.01,
+    0.2,
+    0.0091,
+    2.8251
+   ],
+   "clusters": {
+    "count": 70,
+    "levels": 2,
+    "roots": 33,
+    "finestTriangles": 2400,
+    "rootError": 0.19554
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     89,
+     21,
+     23
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 6908,
+    "baseTriangles": 1924,
+    "baseVertices": 964,
+    "baseError": 0.1216,
+    "outward": 0.0654,
+    "inward": 0.1216,
+    "simplifyError": 0.0054,
+    "steps": 959,
+    "coreTriangles": 6,
+    "depth": 8,
+    "errorRange": [
+     0.1216,
+     0.4325
+    ],
+    "inflateMax": 0.1924,
+    "rootTriangles": 1768,
+    "farFirst": 78,
+    "farFirstTriangles": 1768,
+    "handoffError": 0.1612
+   },
+   "splat": {
+    "centre": [
+     -0.01,
+     0.2,
+     0.0091
+    ],
+    "rx": 1.0541,
+    "ry": 0.2,
+    "area": 0.662311
+   },
+   "bakeMs": 2545
+  },
+  {
+   "id": 21,
+   "name": "haystack",
+   "fingerprint": "167ebf25fd6b76695f178414bf521f728adaad6d8a221253a5574fe10170f82e",
+   "sourceTriangles": 2446,
+   "parts": 8,
+   "layer": 21,
+   "quantization": {
+    "low": [
+     -1.29391,
+     0,
+     -1.26658
+    ],
+    "span": 2.61
+   },
+   "sphere": [
+    0.0111,
+    0.945,
+    0.0384,
+    3.6444
+   ],
+   "clusters": {
+    "count": 61,
+    "levels": 3,
+    "roots": 24,
+    "finestTriangles": 2446,
+    "rootError": 0.43469
+   },
+   "chain": {
+    "cell": 0.09,
+    "cells": [
+     40,
+     32,
+     40
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 6064,
+    "baseTriangles": 2852,
+    "baseVertices": 1428,
+    "baseError": 0.1759,
+    "outward": 0.1759,
+    "inward": 0.0978,
+    "simplifyError": 0.0236,
+    "steps": 1423,
+    "coreTriangles": 6,
+    "depth": 8,
+    "errorRange": [
+     0.1759,
+     1.2894
+    ],
+    "inflateMax": 0.2609,
+    "rootTriangles": 1376,
+    "farFirst": 738,
+    "farFirstTriangles": 1376,
+    "handoffError": 0.2771
+   },
+   "splat": {
+    "centre": [
+     0.0111,
+     0.945,
+     0.0384
+    ],
+    "rx": 1.1732,
+    "ry": 0.945,
+    "area": 3.483002
+   },
+   "bakeMs": 5852
+  },
+  {
+   "id": 22,
+   "name": "wheat-stook",
+   "fingerprint": "af9a66e43df7a22df53ef83f2702e925a5317fc8a14b21ce37d876690ebcc7b1",
+   "sourceTriangles": 7652,
+   "parts": 8,
+   "layer": 22,
+   "quantization": {
+    "low": [
+     -0.5698,
+     0,
+     -0.57718
+    ],
+    "span": 1.27304
+   },
+   "sphere": [
+    0.0009,
+    0.6365,
+    0.0154,
+    1.3545
+   ],
+   "clusters": {
+    "count": 176,
+    "levels": 1,
+    "roots": 176,
+    "finestTriangles": 7652,
+    "rootError": 0
+   },
+   "chain": {
+    "cell": 0.0439,
+    "cells": [
+     37,
+     40,
+     38
+    ],
+    "wellComposedCells": 50,
+    "wrapTriangles": 9468,
+    "baseTriangles": 5782,
+    "baseVertices": 2885,
+    "baseError": 0.1075,
+    "outward": 0.1075,
+    "inward": 0.0944,
+    "simplifyError": 0.0059,
+    "steps": 2878,
+    "coreTriangles": 4,
+    "depth": 9,
+    "errorRange": [
+     0.1075,
+     0.7623
+    ],
+    "inflateMax": 0.1272,
+    "rootTriangles": 7652,
+    "farFirst": 0,
+    "farFirstTriangles": 5782,
+    "handoffError": 0.1075
+   },
+   "splat": {
+    "centre": [
+     0.0009,
+     0.6365,
+     0.0154
+    ],
+    "rx": 0.481,
+    "ry": 0.6365,
+    "area": 0.961819
+   },
+   "bakeMs": 14380
+  },
+  {
+   "id": 23,
+   "name": "tool-hammer",
+   "fingerprint": "af59f8c0221f2364e099fc320f4ebd08290f4cdf8c4f3a3b5f8be0e686fbad51",
+   "sourceTriangles": 2000,
+   "parts": 8,
+   "layer": 23,
+   "quantization": {
+    "low": [
+     -0.03362,
+     0,
+     -0.08181
+    ],
+    "span": 0.44
+   },
+   "sphere": [
+    0.0064,
+    0.22,
+    0.0182,
+    0.3288
+   ],
+   "clusters": {
+    "count": 43,
+    "levels": 3,
+    "roots": 11,
+    "finestTriangles": 2000,
+    "rootError": 0.03806
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     13,
+     22,
+     16
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 248,
+    "baseTriangles": 20,
+    "baseVertices": 12,
+    "baseError": 0.0586,
+    "outward": 0.0586,
+    "inward": 0.0399,
+    "simplifyError": 0.04,
+    "steps": 7,
+    "coreTriangles": 6,
+    "depth": 1,
+    "errorRange": [
+     0.0586,
+     0.1309
+    ],
+    "inflateMax": 0.0043,
+    "rootTriangles": 590,
+    "farFirst": 0,
+    "farFirstTriangles": 20,
+    "handoffError": 0.0586
+   },
+   "splat": {
+    "centre": [
+     0.0064,
+     0.22,
+     0.0182
+    ],
+    "rx": 0.0605,
+    "ry": 0.22,
+    "area": 0.041815
+   },
+   "bakeMs": 44
+  },
+  {
+   "id": 24,
+   "name": "tool-scythe",
+   "fingerprint": "8e6854abc3dbd66d4cfe328d5eae9032edb79715f532f23a3ffc0273cf1bbfbd",
+   "sourceTriangles": 2400,
+   "parts": 6,
+   "layer": 24,
+   "quantization": {
+    "low": [
+     -0.05179,
+     0,
+     -0.45465
+    ],
+    "span": 1.56
+   },
+   "sphere": [
+    0.0082,
+    0.78,
+    -0.0146,
+    1.3052
+   ],
+   "clusters": {
+    "count": 46,
+    "levels": 4,
+    "roots": 9,
+    "finestTriangles": 2400,
+    "rootError": 0.20123
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     14,
+     50,
+     32
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 1240,
+    "baseTriangles": 388,
+    "baseVertices": 196,
+    "baseError": 0.0646,
+    "outward": 0.0646,
+    "inward": 0.0399,
+    "simplifyError": 0.0105,
+    "steps": 191,
+    "coreTriangles": 6,
+    "depth": 6,
+    "errorRange": [
+     0.0646,
+     0.6646
+    ],
+    "inflateMax": 0.0208,
+    "rootTriangles": 654,
+    "farFirst": 0,
+    "farFirstTriangles": 388,
+    "handoffError": 0.0646
+   },
+   "splat": {
+    "centre": [
+     0.0082,
+     0.78,
+     -0.0146
+    ],
+    "rx": 0.0752,
+    "ry": 0.78,
+    "area": 0.184273
+   },
+   "bakeMs": 339
+  },
+  {
+   "id": 25,
+   "name": "tool-hoe",
+   "fingerprint": "7927cb5d59ed3e2c959376df018a0af1be033174ffa0d0c00576c5e8bec77b04",
+   "sourceTriangles": 2200,
+   "parts": 6,
+   "layer": 25,
+   "quantization": {
+    "low": [
+     -0.12037,
+     0,
+     -0.24675
+    ],
+    "span": 1.28
+   },
+   "sphere": [
+    0.0196,
+    0.64,
+    0.0133,
+    1.0826
+   ],
+   "clusters": {
+    "count": 46,
+    "levels": 4,
+    "roots": 10,
+    "finestTriangles": 2200,
+    "rootError": 0.13743
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     18,
+     43,
+     24
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 1252,
+    "baseTriangles": 456,
+    "baseVertices": 230,
+    "baseError": 0.0637,
+    "outward": 0.0637,
+    "inward": 0.0612,
+    "simplifyError": 0.0084,
+    "steps": 225,
+    "coreTriangles": 6,
+    "depth": 5,
+    "errorRange": [
+     0.0637,
+     0.3746
+    ],
+    "inflateMax": 0.1279,
+    "rootTriangles": 626,
+    "farFirst": 0,
+    "farFirstTriangles": 456,
+    "handoffError": 0.0637
+   },
+   "splat": {
+    "centre": [
+     0.0196,
+     0.64,
+     0.0133
+    ],
+    "rx": 0.0922,
+    "ry": 0.64,
+    "area": 0.185379
+   },
+   "bakeMs": 487
+  },
+  {
+   "id": 26,
+   "name": "tool-axe",
+   "fingerprint": "a6e7f1cbb1ac2272f8d43506490185a2eca423ce8d2a4393883a7193d36c3fbc",
+   "sourceTriangles": 2200,
+   "parts": 6,
+   "layer": 26,
+   "quantization": {
+    "low": [
+     -0.03381,
+     0,
+     -0.13385
+    ],
+    "span": 0.84
+   },
+   "sphere": [
+    0.0062,
+    0.42,
+    0.0062,
+    0.6569
+   ],
+   "clusters": {
+    "count": 43,
+    "levels": 4,
+    "roots": 8,
+    "finestTriangles": 2200,
+    "rootError": 0.12075
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     13,
+     32,
+     18
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 536,
+    "baseTriangles": 30,
+    "baseVertices": 17,
+    "baseError": 0.0557,
+    "outward": 0.0557,
+    "inward": 0.0389,
+    "simplifyError": 0.04,
+    "steps": 12,
+    "coreTriangles": 6,
+    "depth": 2,
+    "errorRange": [
+     0.0557,
+     0.1896
+    ],
+    "inflateMax": 0.0035,
+    "rootTriangles": 454,
+    "farFirst": 0,
+    "farFirstTriangles": 30,
+    "handoffError": 0.0557
+   },
+   "splat": {
+    "centre": [
+     0.0062,
+     0.42,
+     0.0062
+    ],
+    "rx": 0.0747,
+    "ry": 0.42,
+    "area": 0.098564
+   },
+   "bakeMs": 73
+  },
+  {
+   "id": 27,
+   "name": "tool-bread-peel",
+   "fingerprint": "3d9e8defa7f7b419a2260b238892816b65dc026bc1ff861e9f60329d5ffcd534",
+   "sourceTriangles": 2000,
+   "parts": 8,
+   "layer": 27,
+   "quantization": {
+    "low": [
+     -0.16086,
+     0,
+     -0.03739
+    ],
+    "span": 1.48
+   },
+   "sphere": [
+    0.0191,
+    0.74,
+    0.0026,
+    1.2366
+   ],
+   "clusters": {
+    "count": 38,
+    "levels": 3,
+    "roots": 9,
+    "finestTriangles": 2000,
+    "rootError": 0.29536
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     20,
+     48,
+     13
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 984,
+    "baseTriangles": 34,
+    "baseVertices": 19,
+    "baseError": 0.0602,
+    "outward": 0.0575,
+    "inward": 0.0602,
+    "simplifyError": 0.04,
+    "steps": 14,
+    "coreTriangles": 6,
+    "depth": 2,
+    "errorRange": [
+     0.0602,
+     0.2828
+    ],
+    "inflateMax": 0.0752,
+    "rootTriangles": 552,
+    "farFirst": 0,
+    "farFirstTriangles": 34,
+    "handoffError": 0.0602
+   },
+   "splat": {
+    "centre": [
+     0.035,
+     0.74,
+     0.0026
+    ],
+    "rx": 0.0696,
+    "ry": 0.74,
+    "area": 0.161805
+   },
+   "bakeMs": 65
+  },
+  {
+   "id": 28,
+   "name": "tool-shepherd-crook",
+   "fingerprint": "472871dd8dd2c66b1015e34d70d18e9785bf9958d6fb49720c1c065748795ef2",
+   "sourceTriangles": 2000,
+   "parts": 5,
+   "layer": 28,
+   "quantization": {
+    "low": [
+     -0.06148,
+     0,
+     -0.1426
+    ],
+    "span": 1.76
+   },
+   "sphere": [
+    0.0185,
+    0.88,
+    0.0174,
+    1.5679
+   ],
+   "clusters": {
+    "count": 41,
+    "levels": 5,
+    "roots": 5,
+    "finestTriangles": 2000,
+    "rootError": 0.78273
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     15,
+     55,
+     19
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 1032,
+    "baseTriangles": 50,
+    "baseVertices": 27,
+    "baseError": 0.0658,
+    "outward": 0.0658,
+    "inward": 0.0476,
+    "simplifyError": 0.04,
+    "steps": 22,
+    "coreTriangles": 6,
+    "depth": 3,
+    "errorRange": [
+     0.0658,
+     0.263
+    ],
+    "inflateMax": 0.052,
+    "rootTriangles": 260,
+    "farFirst": 0,
+    "farFirstTriangles": 50,
+    "handoffError": 0.0658
+   },
+   "splat": {
+    "centre": [
+     0.0185,
+     0.88,
+     0.0174
+    ],
+    "rx": 0.0619,
+    "ry": 0.88,
+    "area": 0.171129
+   },
+   "bakeMs": 111
+  },
+  {
+   "id": 29,
    "name": "round-shot",
    "fingerprint": "784911096e4a9f74b4e77625a204c9a5e01272d533940f92c6451324b5516655",
    "sourceTriangles": 5120,
@@ -315,10 +2083,10 @@
     "ry": 1,
     "area": 3.141593
    },
-   "bakeMs": 7172
+   "bakeMs": 6833
   },
   {
-   "id": 4,
+   "id": 30,
    "name": "rammer-staff",
    "fingerprint": "da254add4cc9494569b3a930e98c1a3b144868ee46a3aed5c529cf5db74a1842",
    "sourceTriangles": 64,
@@ -383,10 +2151,10 @@
     "ry": 0.66,
     "area": 0.05544
    },
-   "bakeMs": 23
+   "bakeMs": 22
   },
   {
-   "id": 5,
+   "id": 31,
    "name": "rammer-head",
    "fingerprint": "97f724a360c54f8416fb310fa58252ae939d4eb3d2a8b8f2fa1481c430f21146",
    "sourceTriangles": 64,
@@ -451,10 +2219,10 @@
     "ry": 0.06,
     "area": 0.010559999999999998
    },
-   "bakeMs": 164
+   "bakeMs": 156
   },
   {
-   "id": 6,
+   "id": 32,
    "name": "sponge-head",
    "fingerprint": "41545be711f167ef199527c08dfc595b45f684abf0cef41a2c045ca994189652",
    "sourceTriangles": 64,
@@ -519,10 +2287,10 @@
     "ry": 0.06,
     "area": 0.0156
    },
-   "bakeMs": 286
+   "bakeMs": 294
   },
   {
-   "id": 7,
+   "id": 33,
    "name": "spyglass-tube",
    "fingerprint": "84b8282746a813430ba6d9cd98f7a75425f9f9d8be783745a41e042384a545e0",
    "sourceTriangles": 64,
@@ -587,10 +2355,10 @@
     "ry": 0.19,
     "area": 0.01064
    },
-   "bakeMs": 65
+   "bakeMs": 66
   },
   {
-   "id": 8,
+   "id": 34,
    "name": "spyglass-cell",
    "fingerprint": "be9ee4f5443cb44cdbb2b629f49bb1298bb579854ea01426d26a708399db6a57",
    "sourceTriangles": 64,
@@ -655,10 +2423,10 @@
     "ry": 0.07,
     "area": 0.0061600000000000005
    },
-   "bakeMs": 97
+   "bakeMs": 99
   },
   {
-   "id": 9,
+   "id": 35,
    "name": "swivel-chamber",
    "fingerprint": "9e90c59be5a4c83032bb497efc0a56900ecc00d34efa7388a81d59d152fa5b68",
    "sourceTriangles": 64,
@@ -726,7 +2494,7 @@
    "bakeMs": 118
   },
   {
-   "id": 10,
+   "id": 36,
    "name": "cutlass",
    "fingerprint": "6e08f059913338866465a68073deb25286aaf8ccb5b4c3097dd22c6444749bbb",
    "sourceTriangles": 64,
@@ -791,10 +2559,10 @@
     "ry": 0.36,
     "area": 0.01728
    },
-   "bakeMs": 82
+   "bakeMs": 83
   },
   {
-   "id": 11,
+   "id": 37,
    "name": "macana",
    "fingerprint": "53439310c03d4b3183abeca68354a8777728de88170fb7c478f91158cd2815f3",
    "sourceTriangles": 64,
@@ -859,10 +2627,10 @@
     "ry": 0.33,
     "area": 0.0396
    },
-   "bakeMs": 72
+   "bakeMs": 76
   },
   {
-   "id": 12,
+   "id": 38,
    "name": "tackle-fall",
    "fingerprint": "08b63a6ec7df5ee0d61f4f27960279b1dfc346f2f9396c4cbd60aba2d07561dc",
    "sourceTriangles": 64,
@@ -927,10 +2695,10 @@
     "ry": 0.5,
     "area": 0.038
    },
-   "bakeMs": 96
+   "bakeMs": 99
   },
   {
-   "id": 13,
+   "id": 39,
    "name": "arrow-shaft",
    "fingerprint": "a2ee04450afd9cf89d741d4a17f96a81114296199a33a84bb8776f24e812c9a6",
    "sourceTriangles": 64,
@@ -995,10 +2763,10 @@
     "ry": 0.33,
     "area": 0.01452
    },
-   "bakeMs": 19
+   "bakeMs": 21
   },
   {
-   "id": 14,
+   "id": 40,
    "name": "arrow-fletching",
    "fingerprint": "d6a09959aab6b87db7269ffdbcdfd4a143569e54b55c7f3832e00e49cb1d152f",
    "sourceTriangles": 64,
@@ -1063,426 +2831,18 @@
     "ry": 0.05,
     "area": 0.004
    },
-   "bakeMs": 138
-  },
-  {
-   "id": 15,
-   "name": "oak-barrel",
-   "fingerprint": "3931c4709da3d0755a4506986505983081980e702364be4a2bacef0ea9b1ca3d",
-   "sourceTriangles": 476,
-   "parts": 1,
-   "layer": null,
-   "quantization": {
-    "low": [
-     -0.334,
-     0,
-     -0.32563
-    ],
-    "span": 0.9
-   },
-   "sphere": [
-    0,
-    0.45,
-    0,
-    0.9297
-   ],
-   "clusters": {
-    "count": 8,
-    "levels": 3,
-    "roots": 2,
-    "finestTriangles": 476,
-    "rootError": 0.51155
-   },
-   "chain": {
-    "cell": 0,
-    "cells": [
-     0,
-     0,
-     0
-    ],
-    "wellComposedCells": 0,
-    "wrapTriangles": 476,
-    "baseTriangles": 476,
-    "baseVertices": 240,
-    "baseError": 0,
-    "outward": 0,
-    "inward": 0,
-    "simplifyError": 0,
-    "steps": 235,
-    "coreTriangles": 6,
-    "depth": 5,
-    "errorRange": [
-     0,
-     0.3256
-    ],
-    "inflateMax": 0.09,
-    "rootTriangles": 138,
-    "farFirst": 169,
-    "farFirstTriangles": 138,
-    "handoffError": 0.0242
-   },
-   "splat": {
-    "centre": [
-     0,
-     0.45,
-     0
-    ],
-    "rx": 0.3827,
-    "ry": 0.45,
-    "area": 0.541029
-   },
-   "bakeMs": 681
-  },
-  {
-   "id": 16,
-   "name": "cargo-crate",
-   "fingerprint": "346a69e8be3cc783120c2b1b0fb7363146ad5546287f39d5c1264ee39f44f2b2",
-   "sourceTriangles": 84,
-   "parts": 1,
-   "layer": null,
-   "quantization": {
-    "low": [
-     -0.455,
-     0,
-     -0.405
-    ],
-    "span": 0.88
-   },
-   "sphere": [
-    -0.015,
-    0.36,
-    -0.005,
-    0.982
-   ],
-   "clusters": {
-    "count": 2,
-    "levels": 1,
-    "roots": 2,
-    "finestTriangles": 84,
-    "rootError": 0
-   },
-   "chain": {
-    "cell": 0.04,
-    "cells": [
-     32,
-     29,
-     30
-    ],
-    "wellComposedCells": 0,
-    "wrapTriangles": 5060,
-    "baseTriangles": 218,
-    "baseVertices": 111,
-    "baseError": 0.0667,
-    "outward": 0.064,
-    "inward": 0.0667,
-    "simplifyError": 0.0205,
-    "steps": 106,
-    "coreTriangles": 6,
-    "depth": 4,
-    "errorRange": [
-     0.0667,
-     0.5779
-    ],
-    "inflateMax": 0.088,
-    "rootTriangles": 84,
-    "farFirst": 67,
-    "farFirstTriangles": 84,
-    "handoffError": 0.1431
-   },
-   "splat": {
-    "centre": [
-     -0.015,
-     0.36,
-     -0.005
-    ],
-    "rx": 0.5234,
-    "ry": 0.36,
-    "area": 0.591951
-   },
-   "bakeMs": 717
-  },
-  {
-   "id": 17,
-   "name": "street-bench",
-   "fingerprint": "8293779fe5a674165672a11720374d91d2d2b01e489fdde56a589062fa7bf628",
-   "sourceTriangles": 48,
-   "parts": 1,
-   "layer": null,
-   "quantization": {
-    "low": [
-     -0.96,
-     0,
-     -0.27
-    ],
-    "span": 1.92
-   },
-   "sphere": [
-    0,
-    0.24,
-    -0.01,
-    1.225
-   ],
-   "clusters": {
-    "count": 1,
-    "levels": 0,
-    "roots": 1,
-    "finestTriangles": 48,
-    "rootError": 0
-   },
-   "chain": {
-    "cell": 0.04,
-    "cells": [
-     58,
-     23,
-     23
-    ],
-    "wellComposedCells": 0,
-    "wrapTriangles": 5360,
-    "baseTriangles": 150,
-    "baseVertices": 75,
-    "baseError": 0.0984,
-    "outward": 0.08,
-    "inward": 0.0984,
-    "simplifyError": 0.04,
-    "steps": 69,
-    "coreTriangles": 4,
-    "depth": 5,
-    "errorRange": [
-     0.0984,
-     0.6085
-    ],
-    "inflateMax": 0.1919,
-    "rootTriangles": 48,
-    "farFirst": 51,
-    "farFirstTriangles": 48,
-    "handoffError": 0.2205
-   },
-   "splat": {
-    "centre": [
-     0,
-     0.24,
-     -0.01
-    ],
-    "rx": 0.5212,
-    "ry": 0.24,
-    "area": 0.392976
-   },
-   "bakeMs": 310
-  },
-  {
-   "id": 18,
-   "name": "stone-bollard",
-   "fingerprint": "0dbc43604dfe4a6509952f0c674645abfa3f96ebf1d7ad7783b5ecacf7d2514b",
-   "sourceTriangles": 124,
-   "parts": 1,
-   "layer": null,
-   "quantization": {
-    "low": [
-     -0.23,
-     0,
-     -0.23
-    ],
-    "span": 0.88
-   },
-   "sphere": [
-    -0.01,
-    0.44,
-    -0.01,
-    0.7747
-   ],
-   "clusters": {
-    "count": 3,
-    "levels": 1,
-    "roots": 1,
-    "finestTriangles": 124,
-    "rootError": 0.08536
-   },
-   "chain": {
-    "cell": 0.04,
-    "cells": [
-     21,
-     33,
-     21
-    ],
-    "wellComposedCells": 0,
-    "wrapTriangles": 2004,
-    "baseTriangles": 106,
-    "baseVertices": 55,
-    "baseError": 0.0676,
-    "outward": 0.0676,
-    "inward": 0.0562,
-    "simplifyError": 0.04,
-    "steps": 50,
-    "coreTriangles": 6,
-    "depth": 4,
-    "errorRange": [
-     0.0676,
-     0.3258
-    ],
-    "inflateMax": 0.0416,
-    "rootTriangles": 62,
-    "farFirst": 22,
-    "farFirstTriangles": 62,
-    "handoffError": 0.1247
-   },
-   "splat": {
-    "centre": [
-     -0.01,
-     0.44,
-     -0.01
-    ],
-    "rx": 0.2144,
-    "ry": 0.44,
-    "area": 0.296365
-   },
-   "bakeMs": 237
-  },
-  {
-   "id": 19,
-   "name": "terracotta-planter",
-   "fingerprint": "6b48959c6955e0049127ff757e63d0bb4fec7528be9ccbe7c0ad8a55e8fe7a7c",
-   "sourceTriangles": 280,
-   "parts": 1,
-   "layer": null,
-   "quantization": {
-    "low": [
-     -0.282,
-     0,
-     -0.27493
-    ],
-    "span": 0.68
-   },
-   "sphere": [
-    0,
-    0.34,
-    0,
-    0.8251
-   ],
-   "clusters": {
-    "count": 6,
-    "levels": 2,
-    "roots": 1,
-    "finestTriangles": 280,
-    "rootError": 0.23108
-   },
-   "chain": {
-    "cell": 0,
-    "cells": [
-     0,
-     0,
-     0
-    ],
-    "wellComposedCells": 0,
-    "wrapTriangles": 280,
-    "baseTriangles": 280,
-    "baseVertices": 142,
-    "baseError": 0,
-    "outward": 0,
-    "inward": 0,
-    "simplifyError": 0,
-    "steps": 137,
-    "coreTriangles": 6,
-    "depth": 5,
-    "errorRange": [
-     0,
-     0.2613
-    ],
-    "inflateMax": 0.068,
-    "rootTriangles": 70,
-    "farFirst": 105,
-    "farFirstTriangles": 70,
-    "handoffError": 0.0622
-   },
-   "splat": {
-    "centre": [
-     0,
-     0.34,
-     0
-    ],
-    "rx": 0.2932,
-    "ry": 0.34,
-    "area": 0.313179
-   },
-   "bakeMs": 733
-  },
-  {
-   "id": 20,
-   "name": "rope-coil",
-   "fingerprint": "6566ebb173cf4b86fc70cb1ce03beb7d3b1edcf150a7d9a7afd666bb7c19239b",
-   "sourceTriangles": 960,
-   "parts": 1,
-   "layer": null,
-   "quantization": {
-    "low": [
-     -0.372,
-     0,
-     -0.372
-    ],
-    "span": 0.72
-   },
-   "sphere": [
-    -0.012,
-    0.14,
-    -0.012,
-    0.6651
-   ],
-   "clusters": {
-    "count": 15,
-    "levels": 3,
-    "roots": 1,
-    "finestTriangles": 960,
-    "rootError": 0.13353
-   },
-   "chain": {
-    "cell": 0.04,
-    "cells": [
-     28,
-     18,
-     28
-    ],
-    "wellComposedCells": 0,
-    "wrapTriangles": 2164,
-    "baseTriangles": 758,
-    "baseVertices": 379,
-    "baseError": 0.0926,
-    "outward": 0.082,
-    "inward": 0.0926,
-    "simplifyError": 0.0164,
-    "steps": 374,
-    "coreTriangles": 6,
-    "depth": 7,
-    "errorRange": [
-     0.0926,
-     0.3223
-    ],
-    "inflateMax": 0.072,
-    "rootTriangles": 118,
-    "farFirst": 320,
-    "farFirstTriangles": 118,
-    "handoffError": 0.1594
-   },
-   "splat": {
-    "centre": [
-     -0.012,
-     0.14,
-     -0.012
-    ],
-    "rx": 0.4008,
-    "ry": 0.14,
-    "area": 0.176281
-   },
-   "bakeMs": 1249
+   "bakeMs": 140
   }
  ],
  "atlas": {
-  "words": 266103,
-  "bytes": 1064412,
-  "sha256": "8b06efd6ef4ac0c3dadd5cca316aef809db6da03e4c4e522051975a1e05e6482",
+  "words": 1557499,
+  "bytes": 6229996,
+  "sha256": "699d476b59dee0d628027a623d40613583bbf20dd669f7bc174649bf1261443a",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 427388,
-   "sha256": "647ddeb41b984c76963c8fa535122960c46601cdd525718b8c567263bfa1ced0"
+   "bytes": 2712995,
+   "sha256": "63ec4debc2ee1cd3c8ca9c81a5981de7da8c4182377561d7dd35a12d5925606d"
   }
  },
- "bakeSeconds": 26.3
+ "bakeSeconds": 84.9
 }

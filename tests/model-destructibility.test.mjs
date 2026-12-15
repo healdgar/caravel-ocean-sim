@@ -87,6 +87,7 @@ const KNOWN_CREW_ACCESSORY_GLBS = new Set([
 
 const KNOWN_WILDLIFE_GLBS = new Set([
   'assets/wildlife/whale.glb',
+  'assets/wildlife/wooden-plow.glb',
 ]);
 
 test('every .glb asset on disk and in build.mjs is registered in a destructible model pipeline', () => {
