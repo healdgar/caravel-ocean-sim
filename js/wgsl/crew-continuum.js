@@ -1048,11 +1048,12 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let has3DEyes=!hasBakedCloth||crewWear[10u].w< -0.5;
   let inEyeUV=v.uv.x>=0.130&&v.uv.x<=0.370&&v.uv.y>=0.775&&v.uv.y<=1.000&&v.bodyPos.y>1.30;
   let isEye=has3DEyes&&!isGarment&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&v.look.y==0u&&(!hasBakedCloth||inEyeUV);
-  // Physical 3D oral cavity, upper/lower dental arches & tongue live in the reserved free bottom-right strip
-  // u in [0.455, 0.965], v in [0.785, 0.995] (scripts/add-crew-mouths.py): shaded with recessed oral AO & moist enamel sheen!
+  // Physical 3D oral cavity, 28 individual teeth, gingival gum collars & tongue live in the reserved bottom-right strip
+  // u in [0.455, 0.965], v in [0.785, 0.995] (scripts/add-crew-mouths.py): shaded with recessed oral AO & enamel PBR!
   let inMouthUV=v.uv.x>=0.455&&v.uv.x<=0.965&&v.uv.y>=0.785&&v.uv.y<=0.995&&v.bodyPos.y>1.25;
   let isMouth=!isGarment&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&v.look.y==0u&&inMouthUV;
-  let isTeeth=isMouth&&v.uv.x<=0.648;
+  let isTeeth=isMouth&&v.uv.x>=0.464&&v.uv.x<0.635&&v.uv.y>=0.808;
+  let isGums=isMouth&&v.uv.x>=0.635&&v.uv.x<=0.654;
   // Subtle micro-gaze UV tremor (primary conjugate eye tracking now rotates the real 3D FACIAL_L/R_Eye spheres in crewContinuumStand!)
   let gazeUV=crewEyeGaze(F.camPos.w,v.coverage.z)*0.35;
   let eyeSampleUV=clamp(v.uv-gazeUV,vec2f(0.135,0.778),vec2f(0.365,0.998));
@@ -1148,13 +1149,19 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let eyeH=select(eyeN,normalize(eyeHVec),dot(eyeHVec,eyeHVec)>1e-6);
   let eyeNdh=max(dot(eyeN,eyeH),0.0);
   if(isMouth){
-    // Recessed oral-cavity ambient & direct shadowing keeps teeth, tongue & deep mucosa nestled naturally inside
-    // the mouth (deep velvety oral cavity, warm rose tongue, grounded ivory enamel with subtle moist glint!).
+    // Recessed oral-cavity ambient & direct shadowing keeps individual 3D teeth, moist rose gums, tongue & deep mucosa
+    // nestled naturally inside the mouth, with age-driven 1550s enamel toning & wet hydroxyapatite enamel specular!
     let isDeepCav=v.uv.x>=0.812;
-    let lowerFloorShade=1.0-0.38*smoothstep(0.25,0.85,eyeN.y);
-    let oralAO=select(select(0.46,0.24,isDeepCav),0.64*lowerFloorShade,isTeeth);
-    let mouthSpec=select(0.0,min(pow(max(eyeNdh,1e-4),96.0)*0.22*eyeNdl,0.28),isTeeth);
-    skinLit=skinLit*oralAO+eyeDirect*vec3f(mouthSpec)*0.55;
+    let lowerFloorShade=1.0-0.34*smoothstep(0.25,0.85,eyeN.y);
+    let oralAO=select(select(select(0.46,0.24,isDeepCav),0.54,isGums),0.72*lowerFloorShade,isTeeth);
+    let dAgeM=select(28.0,mix(24.0,74.0,clamp(v.bioIrisB.w,0.0,1.0)),hasBio&&v.bioIrisB.w>=0.0);
+    let dAgeFinal=select(dAgeM,mix(16.0,6.0,childSh),childSh>0.01);
+    let dWearM=humanDentalWear(v.coverage.z,dAgeFinal);
+    // Youth: brighter clean ivory enamel; weathered 1550s elders: warm aged amber-ivory enamel tint + softer sheen
+    let toothTone=mix(vec3f(1.06,1.05,1.02),vec3f(0.90,0.82,0.68),dWearM);
+    let enamelExp=mix(128.0,54.0,dWearM);
+    let mouthSpec=select(select(0.0,min(pow(max(eyeNdh,1e-4),36.0)*0.07*eyeNdl,0.09),isGums),min(pow(max(eyeNdh,1e-4),enamelExp)*0.32*eyeNdl,0.38),isTeeth);
+    skinLit=skinLit*select(vec3f(1.0),toothTone,isTeeth)*oralAO+eyeDirect*vec3f(mouthSpec)*0.65;
   }
   // Legacy painted-eye bodies without 3D eyeballs: subtle wet-cornea catchlight strictly inside the eye opening.
   if(hasBakedCloth&&!isGarment&&!has3DEyes&&v.look.x==CONTINUUM_CLUSTER_ENTRY&&(v.look.y==0u||v.look.y==3u)){

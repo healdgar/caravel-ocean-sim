@@ -17,6 +17,7 @@ import { CREW_JOINT_COUNT, CREW_REST_MALE_PLACES, CREW_SLOT } from '../crew-skel
 import { BONE_MOTION_CLASS, HUMAN_BONE_COUNT } from '../human-skeleton-206.js';
 import { SKELETON_RIG_VEC4S_PER_BONE } from '../skeleton-continuum.js';
 import { HUMAN_PHENOTYPE_VEC4S } from './human-genome.js';
+import { HUMAN_MORPH_WGSL } from './human-morph.js';
 
 // Skeleton visualization modes carried in crewStandFace.global.w:
 //   0 = Internal (zero GPU draw cost beyond 1.45 m; auto-reveals when peering inside a person or on battle wounds)
@@ -70,7 +71,7 @@ export function humanSkeleton206StandWGSL() {
   const STRIDE_B = SKELETON_RIG_VEC4S_PER_BONE;
   const S = CREW_SLOT;
   const MC = BONE_MOTION_CLASS;
-  return FRAME_WGSL + CONTINUUM_RECORD_WGSL + SKINNED_POSE_WGSL + HUMAN_BIOMECHANICS_WGSL + /* wgsl */`
+  return FRAME_WGSL + CONTINUUM_RECORD_WGSL + SKINNED_POSE_WGSL + HUMAN_MORPH_WGSL + HUMAN_BIOMECHANICS_WGSL + /* wgsl */`
 struct CrewFaceUniformSkel {
   cam:vec4f,
   global:vec4f,    // w = skeletonMode (0=internal auto-reveal, 1=anatomy ivory, 2=Dia de los Muertos)
@@ -331,7 +332,11 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
     let sidePiece=bitcast<u32>(metaF.w);
     let sideEnc=sidePiece&255u;
     let side=select(select(0.0,-1.0,sideEnc==2u),1.0,sideEnc==1u);
-    let hidden=skelDriverHidden(body.tag.x,bPose,driver);
+    var hidden=skelDriverHidden(body.tag.x,bPose,driver);
+    if(!hidden&&(mc==${MC.TOOTH_UPPER}u||mc==${MC.TOOTH_LOWER}u)){
+      let dAge=humanDentalAge(body.spare.w);
+      hidden=humanToothMissing(body.spare.z>>2u,dAge,mc==${MC.TOOTH_UPPER}u,side>0.0,u32(param+0.5));
+    }
 
     // Choose exact anatomical segment fit: upright non-tilting fit for pelvis/spine/ribs/skull/pectoral girdle,
     // and exact 3D bone-axis segment retargeting for long limbs, hands, and feet!
@@ -341,7 +346,7 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
     var M:SkinnedJoint;
     if(mc==${MC.PELVIS}u){
       M=skinnedThen(skelReadDriver(bPose,driver),skelFitAxial(${S.pelvis}u,female));
-    }else if(mc==${MC.CRANIUM}u||mc==${MC.MANDIBLE}u||mc==${MC.HYOID}u){
+    }else if(mc==${MC.CRANIUM}u||mc==${MC.MANDIBLE}u||mc==${MC.HYOID}u||mc==${MC.TOOTH_UPPER}u||mc==${MC.TOOTH_LOWER}u){
       M=skinnedThen(skelReadDriver(bPose,driver),skelFitHead(female));
     }else if(mc==${MC.CLAVICLE}u||mc==${MC.SCAPULA}u){
       let shD=select(${S.upperarm_r}u,${S.upperarm_l}u,side>0.0);
@@ -474,7 +479,9 @@ fn skeletonContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>)
   let boneId=f32((s.word>>8u)&255u);
   let mc=f32((s.word>>24u)&255u);
   let mode=f32(s.record.spare.y&3u);
-  (*v).boneInfo=vec4f(ao,boneId,mc,mode);
+  let dentalAge=humanDentalAge(s.record.spare.w);
+  let dentalWear=humanDentalWear(s.record.spare.z>>2u,dentalAge);
+  (*v).boneInfo=vec4f(ao,boneId,mc,mode+dentalWear*0.25);
   (*v).localP=select(s.local,continuumPointAt(s.model,s.vertex).position,s.vertex!=CONTINUUM_NO_VERTEX);
 }
 fn skeletonContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
@@ -490,22 +497,42 @@ fn skeletonContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let duv2=dpdy(v.uv);
   let det=duv1.x*duv2.y-duv1.y*duv2.x;
   let tn=vec3f(boneDet.r*2.0-1.0,boneDet.g*2.0-1.0,max(boneDet.b*2.0-1.0,0.35));
+  let isTooth=v.boneInfo.z>25.5;
+  let normStrength=select(0.62,0.14,isTooth);
   if(abs(det)>1e-8){
     let invD=1.0/det;
     let T=normalize((dp1*duv2.y-dp2*duv1.y)*invD);
     let B=normalize((dp2*duv1.x-dp1*duv2.x)*invD);
-    let nPert=normalize(T*(tn.x*0.62)+B*(tn.y*0.62)+n*tn.z);
+    let nPert=normalize(T*(tn.x*normStrength)+B*(tn.y*normStrength)+n*tn.z);
     if(dot(nPert,n)>0.2){n=nPert;}
   }
 
-  let ao=clamp(v.boneInfo.x,0.30,1.0);
+  let aoRaw=v.boneInfo.x;
+  let ao=clamp(aoRaw,0.30,1.0);
   let boneId=v.boneInfo.y;
   let mc=v.boneInfo.z;
-  let mode=v.boneInfo.w;
+  let mode=floor(v.boneInfo.w);
+  let dentalWear=clamp((v.boneInfo.w-mode)*4.0,0.0,1.0);
   let idHash=fract(sin(f32(v.coverage.z)*12.9898+boneId*78.233)*43758.5453);
 
   // Subtle biological bone-to-bone mineral variation (epiphyses slightly warmer/more porous, diaphyses cleaner ivory)
   var albedo=boneTex*mix(0.88,1.04,idHash)*mix(0.76,1.04,ao);
+  var rough=clamp(boneDet.a,0.46,0.82);
+  var f0=vec3f(0.038); // Calcified hydroxyapatite cortical bone IOR ~1.48 -> F0 ~0.038
+
+  // Physical carbonated-hydroxyapatite dental enamel PBR (IOR ~1.63 -> F0 ~0.058, smooth glossy crown -> matte cementum root!)
+  if(isTooth){
+    let crownT=smoothstep(0.46,0.72,aoRaw);
+    let incisalT=smoothstep(0.78,0.98,aoRaw);
+    let rootCol=vec3f(0.56,0.47,0.34);
+    let youngEnamel=vec3f(0.84,0.81,0.74);
+    let agedEnamel=vec3f(0.69,0.61,0.47);
+    let crownBase=mix(youngEnamel,agedEnamel,dentalWear)*mix(0.95,1.04,idHash);
+    let crownTip=mix(crownBase,crownBase*vec3f(1.06,1.07,1.09),incisalT*0.45);
+    albedo=mix(rootCol,crownTip,crownT);
+    rough=mix(0.58,mix(0.18,0.32,dentalWear),crownT);
+    f0=mix(vec3f(0.038),vec3f(0.058),crownT);
+  }
   // Subtle costal-cartilage / intervertebral nuance vs crisp calcified enamel-ivory cranial plates
   if(mc>3.5&&mc<5.5){albedo*=vec3f(1.04,1.03,1.00);} // Cranium & mandible slightly cleaner ivory
   // Dia de los Muertos mode (mode >= 1.5): authentic hand-painted calavera cempasuchil marigold, turquoise & crimson motifs!
@@ -557,8 +584,6 @@ fn skeletonContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
     }
   }
 
-  let rough=clamp(boneDet.a,0.46,0.82);
-  let f0=vec3f(0.038); // Calcified hydroxyapatite cortical bone IOR ~1.48 -> F0 ~0.038
   let sun=F.sunDir.xyz;
   let shadowSample=vesselShadow(v.world,n);
   let direct=sunIlluminance()*sunVis[0]*step(0.0,sun.y)*solarShadowVisibility(shadowSample);

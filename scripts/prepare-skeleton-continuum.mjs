@@ -13,7 +13,7 @@ import {
 } from '../js/continuum-format.js';
 import { bakeContinuumBody, closest, triangleGrid } from '../js/continuum-bake.js';
 import {
-  HUMAN_BONE_COUNT, HUMAN_SKELETON_CLASSICAL_BONES, HUMAN_SKELETON_PIECES,
+  HUMAN_BONE_COUNT, HUMAN_MACROSCOPIC_BONE_COUNT, HUMAN_PERMANENT_TEETH_COUNT, HUMAN_SKELETON_CLASSICAL_BONES, HUMAN_SKELETON_PIECES,
 } from '../js/human-skeleton-206.js';
 import {
   SKELETON_CONTINUUM_FORMAT, SKELETON_CONTINUUM_VERSION, validateSkeletonContinuumManifest,
@@ -225,7 +225,9 @@ async function main() {
     },
     rig: {
       classicalBones: HUMAN_SKELETON_CLASSICAL_BONES,
-      macroscopicBones: HUMAN_BONE_COUNT,
+      macroscopicBones: HUMAN_MACROSCOPIC_BONE_COUNT,
+      permanentTeeth: HUMAN_PERMANENT_TEETH_COUNT,
+      totalJoints: HUMAN_BONE_COUNT,
       slack: 0.08,
       bones: enrichedBones,
     },

@@ -4,19 +4,21 @@
  "generator": "scripts/prepare-skeleton-continuum.mjs",
  "attribution": "BodyParts3D v4.0 (CC BY 4.0, DBCLS) + Nano Banana 3 cortical bone PBR",
  "atlas": {
-  "words": 701350,
+  "words": 750768,
   "headerWords": 32,
-  "bytes": 2805400,
-  "sha256": "211cc7cc4d1669080137eb946d4e3545736c9d59fd55f364e01c2391b2992662",
+  "bytes": 3003072,
+  "sha256": "6b851fdae79d232cb558e6fa263f2cc5ad512cacda77c8df3a266b501dee818c",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 1205493,
-   "sha256": "efee65c240fc17870ba980009a06c341e3b68473ee645fa1792e1f16682e7c42"
+   "bytes": 1286224,
+   "sha256": "c2511fcfdf321d19213fdc108a52db602244c5a9c872de3cc1a1d92f2100ef7f"
   }
  },
  "rig": {
   "classicalBones": 206,
   "macroscopicBones": 202,
+  "permanentTeeth": 28,
+  "totalJoints": 230,
   "slack": 0.08,
   "bones": [
    {
@@ -901,10 +903,10 @@
     ],
     "center": [
      0.00048,
-     1.6392,
+     1.63317,
      -0.00199
     ],
-    "radius": 0.33537,
+    "radius": 0.33936,
     "tris": 850
    },
    {
@@ -924,11 +926,11 @@
      0.0429
     ],
     "center": [
-     -0.03187,
-     1.58092,
-     0.06853
+     -0.02242,
+     1.58788,
+     0.06348
     ],
-    "radius": 0.27561,
+    "radius": 0.25947,
     "tris": 850
    },
    {
@@ -1214,9 +1216,9 @@
     "center": [
      -0.00032,
      1.55307,
-     0.03649
+     0.03974
     ],
-    "radius": 0.28418,
+    "radius": 0.28584,
     "tris": 1400
    },
    {
@@ -4866,6 +4868,678 @@
     ],
     "radius": 0.22057,
     "tris": 130
+   },
+   {
+    "index": 202,
+    "id": "tooth_u_i1_l",
+    "latin": "Dens incisivus medialis superior sinister",
+    "common": "Upper left central incisor",
+    "parent": 36,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.003,
+     1.56717,
+     0.07661
+    ],
+    "center": [
+     0.00397,
+     1.5548,
+     0.08057
+    ],
+    "radius": 0.2287,
+    "tris": 160
+   },
+   {
+    "index": 203,
+    "id": "tooth_u_i2_l",
+    "latin": "Dens incisivus lateralis superior sinister",
+    "common": "Upper left lateral incisor",
+    "parent": 36,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 2,
+    "side": 1,
+    "pivot": [
+     0.00856,
+     1.56863,
+     0.07516
+    ],
+    "center": [
+     0.01045,
+     1.55534,
+     0.0784
+    ],
+    "radius": 0.2298,
+    "tris": 160
+   },
+   {
+    "index": 204,
+    "id": "tooth_u_c_l",
+    "latin": "Dens caninus superior sinister",
+    "common": "Upper left canine",
+    "parent": 36,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 3,
+    "side": 1,
+    "pivot": [
+     0.01465,
+     1.57,
+     0.0733
+    ],
+    "center": [
+     0.01623,
+     1.55801,
+     0.0743
+    ],
+    "radius": 0.23098,
+    "tris": 160
+   },
+   {
+    "index": 205,
+    "id": "tooth_u_p1_l",
+    "latin": "Dens praemolaris primus superior sinister",
+    "common": "Upper left 1st premolar",
+    "parent": 36,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 4,
+    "side": 1,
+    "pivot": [
+     0.0161,
+     1.57033,
+     0.06771
+    ],
+    "center": [
+     0.01911,
+     1.5581,
+     0.06793
+    ],
+    "radius": 0.22947,
+    "tris": 159
+   },
+   {
+    "index": 206,
+    "id": "tooth_u_p2_l",
+    "latin": "Dens praemolaris secundus superior sinister",
+    "common": "Upper left 2nd premolar",
+    "parent": 36,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 5,
+    "side": 1,
+    "pivot": [
+     0.0191,
+     1.5696,
+     0.06433
+    ],
+    "center": [
+     0.02207,
+     1.55797,
+     0.06254
+    ],
+    "radius": 0.22826,
+    "tris": 160
+   },
+   {
+    "index": 207,
+    "id": "tooth_u_m1_l",
+    "latin": "Dens molaris primus superior sinister",
+    "common": "Upper left 1st molar",
+    "parent": 36,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 6,
+    "side": 1,
+    "pivot": [
+     0.02029,
+     1.56898,
+     0.05771
+    ],
+    "center": [
+     0.02319,
+     1.55932,
+     0.05427
+    ],
+    "radius": 0.22819,
+    "tris": 209
+   },
+   {
+    "index": 208,
+    "id": "tooth_u_m2_l",
+    "latin": "Dens molaris secundus superior sinister",
+    "common": "Upper left 2nd molar",
+    "parent": 36,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 7,
+    "side": 1,
+    "pivot": [
+     0.02204,
+     1.5663,
+     0.05057
+    ],
+    "center": [
+     0.02267,
+     1.56199,
+     0.04672
+    ],
+    "radius": 0.22738,
+    "tris": 210
+   },
+   {
+    "index": 209,
+    "id": "tooth_u_i1_r",
+    "latin": "Dens incisivus medialis superior dexter",
+    "common": "Upper right central incisor",
+    "parent": 37,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.0037,
+     1.56704,
+     0.07656
+    ],
+    "center": [
+     -0.00474,
+     1.55475,
+     0.08055
+    ],
+    "radius": 0.22879,
+    "tris": 159
+   },
+   {
+    "index": 210,
+    "id": "tooth_u_i2_r",
+    "latin": "Dens incisivus lateralis superior dexter",
+    "common": "Upper right lateral incisor",
+    "parent": 37,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 2,
+    "side": -1,
+    "pivot": [
+     -0.00927,
+     1.5695,
+     0.07537
+    ],
+    "center": [
+     -0.01516,
+     1.55456,
+     0.08696
+    ],
+    "radius": 0.23624,
+    "tris": 160
+   },
+   {
+    "index": 211,
+    "id": "tooth_u_c_r",
+    "latin": "Dens caninus superior dexter",
+    "common": "Upper right canine",
+    "parent": 37,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 3,
+    "side": -1,
+    "pivot": [
+     -0.01461,
+     1.57173,
+     0.0731
+    ],
+    "center": [
+     -0.03814,
+     1.55649,
+     0.08439
+    ],
+    "radius": 0.2491,
+    "tris": 160
+   },
+   {
+    "index": 212,
+    "id": "tooth_u_p1_r",
+    "latin": "Dens praemolaris primus superior dexter",
+    "common": "Upper right 1st premolar",
+    "parent": 37,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 4,
+    "side": -1,
+    "pivot": [
+     -0.01693,
+     1.57175,
+     0.06835
+    ],
+    "center": [
+     -0.01987,
+     1.55812,
+     0.06799
+    ],
+    "radius": 0.22941,
+    "tris": 159
+   },
+   {
+    "index": 213,
+    "id": "tooth_u_p2_r",
+    "latin": "Dens praemolaris secundus superior dexter",
+    "common": "Upper right 2nd premolar",
+    "parent": 37,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 5,
+    "side": -1,
+    "pivot": [
+     -0.01998,
+     1.57033,
+     0.06345
+    ],
+    "center": [
+     -0.02279,
+     1.55799,
+     0.06247
+    ],
+    "radius": 0.22824,
+    "tris": 160
+   },
+   {
+    "index": 214,
+    "id": "tooth_u_m1_r",
+    "latin": "Dens molaris primus superior dexter",
+    "common": "Upper right 1st molar",
+    "parent": 37,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 6,
+    "side": -1,
+    "pivot": [
+     -0.01994,
+     1.56968,
+     0.05664
+    ],
+    "center": [
+     -0.0239,
+     1.5593,
+     0.05427
+    ],
+    "radius": 0.22811,
+    "tris": 209
+   },
+   {
+    "index": 215,
+    "id": "tooth_u_m2_r",
+    "latin": "Dens molaris secundus superior dexter",
+    "common": "Upper right 2nd molar",
+    "parent": 37,
+    "driver": 9,
+    "motionClass": 26,
+    "pieceIndex": 5,
+    "param": 7,
+    "side": -1,
+    "pivot": [
+     -0.02349,
+     1.57008,
+     0.05006
+    ],
+    "center": [
+     -0.02335,
+     1.56205,
+     0.04671
+    ],
+    "radius": 0.22737,
+    "tris": 209
+   },
+   {
+    "index": 216,
+    "id": "tooth_l_i1_l",
+    "latin": "Dens incisivus medialis inferior sinister",
+    "common": "Lower left central incisor",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.00213,
+     1.53177,
+     0.06457
+    ],
+    "center": [
+     0.00259,
+     1.5301,
+     0.06715
+    ],
+    "radius": 0.23206,
+    "tris": 160
+   },
+   {
+    "index": 217,
+    "id": "tooth_l_i2_l",
+    "latin": "Dens incisivus lateralis inferior sinister",
+    "common": "Lower left lateral incisor",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 2,
+    "side": 1,
+    "pivot": [
+     0.00537,
+     1.53434,
+     0.06582
+    ],
+    "center": [
+     0.00736,
+     1.53021,
+     0.06723
+    ],
+    "radius": 0.23178,
+    "tris": 159
+   },
+   {
+    "index": 218,
+    "id": "tooth_l_c_l",
+    "latin": "Dens caninus inferior sinister",
+    "common": "Lower left canine",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 3,
+    "side": 1,
+    "pivot": [
+     0.0107,
+     1.53713,
+     0.06414
+    ],
+    "center": [
+     0.01163,
+     1.52986,
+     0.06386
+    ],
+    "radius": 0.23179,
+    "tris": 160
+   },
+   {
+    "index": 219,
+    "id": "tooth_l_p1_l",
+    "latin": "Dens praemolaris primus inferior sinister",
+    "common": "Lower left 1st premolar",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 4,
+    "side": 1,
+    "pivot": [
+     0.0137,
+     1.5385,
+     0.05996
+    ],
+    "center": [
+     0.01595,
+     1.53258,
+     0.05937
+    ],
+    "radius": 0.22903,
+    "tris": 160
+   },
+   {
+    "index": 220,
+    "id": "tooth_l_p2_l",
+    "latin": "Dens praemolaris secundus inferior sinister",
+    "common": "Lower left 2nd premolar",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 5,
+    "side": 1,
+    "pivot": [
+     0.01664,
+     1.54176,
+     0.05448
+    ],
+    "center": [
+     0.01885,
+     1.53338,
+     0.05358
+    ],
+    "radius": 0.22917,
+    "tris": 159
+   },
+   {
+    "index": 221,
+    "id": "tooth_l_m1_l",
+    "latin": "Dens molaris primus inferior sinister",
+    "common": "Lower left 1st molar",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 6,
+    "side": 1,
+    "pivot": [
+     0.01713,
+     1.54558,
+     0.0478
+    ],
+    "center": [
+     0.02159,
+     1.53821,
+     0.04779
+    ],
+    "radius": 0.22831,
+    "tris": 210
+   },
+   {
+    "index": 222,
+    "id": "tooth_l_m2_l",
+    "latin": "Dens molaris secundus inferior sinister",
+    "common": "Lower left 2nd molar",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 7,
+    "side": 1,
+    "pivot": [
+     0.02023,
+     1.5482,
+     0.04076
+    ],
+    "center": [
+     0.02498,
+     1.54305,
+     0.03791
+    ],
+    "radius": 0.22646,
+    "tris": 210
+   },
+   {
+    "index": 223,
+    "id": "tooth_l_i1_r",
+    "latin": "Dens incisivus medialis inferior dexter",
+    "common": "Lower right central incisor",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.00278,
+     1.53148,
+     0.06433
+    ],
+    "center": [
+     -0.00328,
+     1.53014,
+     0.06716
+    ],
+    "radius": 0.23213,
+    "tris": 160
+   },
+   {
+    "index": 224,
+    "id": "tooth_l_i2_r",
+    "latin": "Dens incisivus lateralis inferior dexter",
+    "common": "Lower right lateral incisor",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 2,
+    "side": -1,
+    "pivot": [
+     -0.00617,
+     1.53362,
+     0.06533
+    ],
+    "center": [
+     -0.00804,
+     1.53024,
+     0.06724
+    ],
+    "radius": 0.23181,
+    "tris": 160
+   },
+   {
+    "index": 225,
+    "id": "tooth_l_c_r",
+    "latin": "Dens caninus inferior dexter",
+    "common": "Lower right canine",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 3,
+    "side": -1,
+    "pivot": [
+     -0.01136,
+     1.53736,
+     0.06434
+    ],
+    "center": [
+     -0.01232,
+     1.52985,
+     0.06389
+    ],
+    "radius": 0.23178,
+    "tris": 160
+   },
+   {
+    "index": 226,
+    "id": "tooth_l_p1_r",
+    "latin": "Dens praemolaris primus inferior dexter",
+    "common": "Lower right 1st premolar",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 4,
+    "side": -1,
+    "pivot": [
+     -0.01454,
+     1.53853,
+     0.05993
+    ],
+    "center": [
+     -0.0166,
+     1.5326,
+     0.05943
+    ],
+    "radius": 0.22911,
+    "tris": 160
+   },
+   {
+    "index": 227,
+    "id": "tooth_l_p2_r",
+    "latin": "Dens praemolaris secundus inferior dexter",
+    "common": "Lower right 2nd premolar",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 5,
+    "side": -1,
+    "pivot": [
+     -0.01725,
+     1.54133,
+     0.05426
+    ],
+    "center": [
+     -0.01975,
+     1.53343,
+     0.05357
+    ],
+    "radius": 0.22922,
+    "tris": 159
+   },
+   {
+    "index": 228,
+    "id": "tooth_l_m1_r",
+    "latin": "Dens molaris primus inferior dexter",
+    "common": "Lower right 1st molar",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 6,
+    "side": -1,
+    "pivot": [
+     -0.01824,
+     1.54511,
+     0.04702
+    ],
+    "center": [
+     -0.02238,
+     1.53827,
+     0.04778
+    ],
+    "radius": 0.22825,
+    "tris": 209
+   },
+   {
+    "index": 229,
+    "id": "tooth_l_m2_r",
+    "latin": "Dens molaris secundus inferior dexter",
+    "common": "Lower right 2nd molar",
+    "parent": 49,
+    "driver": 10,
+    "motionClass": 27,
+    "pieceIndex": 6,
+    "param": 7,
+    "side": -1,
+    "pivot": [
+     -0.02074,
+     1.54738,
+     0.04044
+    ],
+    "center": [
+     -0.02575,
+     1.543,
+     0.03799
+    ],
+    "radius": 0.22645,
+    "tris": 209
    }
   ]
  },
@@ -4873,13 +5547,13 @@
   {
    "index": 0,
    "id": "human-skeleton-206",
-   "vertices": 44802,
-   "triangles": 63445,
+   "vertices": 47369,
+   "triangles": 68314,
    "clusters": {
-    "count": 1093,
+    "count": 1176,
     "levels": 14,
-    "roots": 26,
-    "finestTriangles": 63445,
+    "roots": 25,
+    "finestTriangles": 68314,
     "rootError": 0.2675
    },
    "chain": {
@@ -4905,7 +5579,7 @@
      0.824
     ],
     "inflateMax": 0.1799,
-    "rootTriangles": 2052,
+    "rootTriangles": 1939,
     "farFirst": 0,
     "farFirstTriangles": 1580,
     "handoffError": 0.0853

@@ -250,6 +250,20 @@ fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
   out.position=vec4f(bodyPos,1.0)*m;
   out.normal=normalize(vec4f(bodyNrm,0.0)*m);
   out.hidden=continuumPoses[data+1u+count*3u+min((joints>>(8u*lead))&255u,count-1u)].w<0.0;
+  // Individual 3D teeth in living human mouths: deterministic age/1550s missing-tooth collapse in vertex shader (ZERO discard!).
+  // Matches humanSkeleton206Stand tooth-for-tooth via shared humanToothMissing(identity, age, isUpper, isLeft, rank).
+  if(!out.hidden&&count==93u&&(record.spare.z&1u)!=0u&&(record.spare.w&HUMAN_MORPH_HAIR_STRAND_BIT)==0u&&p.position.y>1.25&&vertex!=CONTINUUM_NO_VERTEX){
+    let tUV=continuumUV(vertex);
+    if(tUV.x>=0.465&&tUV.x<0.633&&tUV.y>=0.810&&tUV.y<=0.986){
+      let tSlot=min(u32(floor((tUV.x-0.465)*(14.0/0.168))),13u);
+      let tLeft=tSlot>=7u;
+      let tRank=select(7u-tSlot,tSlot-6u,tLeft);
+      let tUpper=tUV.y>=0.898;
+      if(humanToothMissing(record.spare.z>>2u,humanDentalAge(record.spare.w),tUpper,tLeft,tRank)){
+        out.hidden=true;
+      }
+    }
+  }
   if(!out.hidden){
     let wLen=length(F.windP[0].xy);
     let wDir=select(vec2f(0.8,0.6),F.windP[0].xy/max(wLen,1e-4),wLen>1e-4);

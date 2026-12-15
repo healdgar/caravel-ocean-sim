@@ -171,7 +171,8 @@ def phase2_blender_build(spec_path: pathlib.Path) -> None:
         if len(cols) >= 3 and cols[2].strip() in zip_stems:
             fma_to_elems.setdefault(cols[0].strip(), []).append(cols[2].strip())
 
-    # 1. Load raw BodyParts3D OBJs for all 202 bones (+ 14 anterior costal cartilages)
+    teeth_dir = BP3D_CACHE / "teeth_obj"
+    # 1. Load raw BodyParts3D OBJs for all 202 bones (+ 14 anterior costal cartilages) + 28 permanent teeth (FJ1254..FJ1281)
     raw_meshes: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     all_z_min = float("inf")
     all_z_max = float("-inf")
@@ -184,6 +185,11 @@ def phase2_blender_build(spec_path: pathlib.Path) -> None:
         elems = []
         seen = set()
         for fma in fmas:
+            if fma.startswith("FJ") and (teeth_dir / f"{fma}.obj").exists():
+                if fma not in seen:
+                    seen.add(fma)
+                    elems.append(fma)
+                continue
             for e in fma_to_elems.get(fma, ()):
                 if e not in seen:
                     seen.add(e)
@@ -191,7 +197,13 @@ def phase2_blender_build(spec_path: pathlib.Path) -> None:
         v_list, f_list = [], []
         v_off = 0
         for e in elems:
-            vs, fs = parse_obj_bytes(zf.read(zip_stems[e]))
+            if e in zip_stems:
+                raw_bytes = zf.read(zip_stems[e])
+            elif (teeth_dir / f"{e}.obj").exists():
+                raw_bytes = (teeth_dir / f"{e}.obj").read_bytes()
+            else:
+                continue
+            vs, fs = parse_obj_bytes(raw_bytes)
             if len(vs) == 0:
                 continue
             v_list.append(vs)
@@ -455,6 +467,8 @@ def phase2_blender_build(spec_path: pathlib.Path) -> None:
             return 160
         if mc in (16, 24):  # metacarpals (10) & metatarsals (10)
             return 180
+        if mc in (26, 27):  # 28 individual BodyParts3D permanent teeth (keep cusps & crowns crisp!)
+            return 210 if b["param"] >= 6 else 160
         return 130  # individual finger (28) & toe (28) phalanges!
 
     all_pos = []
@@ -539,10 +553,17 @@ def phase2_blender_build(spec_path: pathlib.Path) -> None:
         else:
             piv = c_mid.copy()
 
-        # Subtle osteological cavity AO (inner ribcage / vertebral crevices / eye sockets darker, outer ridges crisp)
-        d_c = np.linalg.norm(bv - c_mid, axis=1)
-        out_dir = (bv - c_mid) / np.maximum(d_c[:, None], 1e-5)
-        ao_v = np.clip(0.58 + 0.24 * np.sum(bn * out_dir, axis=1) + 0.14 * bn[:, 1], 0.30, 0.98).astype(np.float32)
+        # Subtle osteological cavity AO (inner ribcage / vertebral crevices / eye sockets darker, outer ridges crisp).
+        # For the 28 individual teeth (mc 26/27), pack exact root-to-crown height (0 = deep root cementum .. 1 = enamel cusp)!
+        if b["motionClass"] in (26, 27):
+            y0_t, y1_t = float(bv[:, 1].min()), float(bv[:, 1].max())
+            span_t = max(y1_t - y0_t, 1e-4)
+            crown_t = ((y1_t - bv[:, 1]) / span_t) if b["motionClass"] == 26 else ((bv[:, 1] - y0_t) / span_t)
+            ao_v = np.clip(crown_t, 0.0, 1.0).astype(np.float32)
+        else:
+            d_c = np.linalg.norm(bv - c_mid, axis=1)
+            out_dir = (bv - c_mid) / np.maximum(d_c[:, None], 1e-5)
+            ao_v = np.clip(0.58 + 0.24 * np.sum(bn * out_dir, axis=1) + 0.14 * bn[:, 1], 0.30, 0.98).astype(np.float32)
 
         all_pos.append(bv)
         all_nrm.append(bn)

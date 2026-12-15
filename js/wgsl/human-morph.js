@@ -34,6 +34,46 @@ fn humanMorphS5(a:f32,b:f32,x:f32)->f32 {
   return t*t*t*(t*(t*6.0-15.0)+10.0);
 }
 
+// Reconstruct approximate physiological dental age (years) from spare.w (childByte | elderByte<<8).
+fn humanDentalAge(spareW:u32)->f32 {
+  let ch=f32(spareW&255u)*(1.0/255.0);
+  let el=f32((spareW>>8u)&255u)*(1.0/255.0);
+  if(ch>0.01){return mix(16.0,6.0,ch);}
+  return mix(24.0,74.0,el);
+}
+
+// Shared deterministic 1550s dentition health & eruption rule evaluated identically on BOTH living mouths and 206-bone skulls:
+//   rank: 1=central incisor, 2=lateral incisor, 3=canine, 4=1st premolar, 5=2nd premolar, 6=1st molar, 7=2nd molar.
+//   Returns true when that individual tooth is missing (unerupted 2nd molar in children, shed baby incisor at ages 6-8,
+//   or realistic 1550s age/scurvy dental attrition on older sailors & elders) — zero discard via vertex/joint hide!
+fn humanToothMissing(identity:u32,ageYears:f32,isUpper:bool,isLeft:bool,rank:u32)->bool {
+  let qSlot=(select(0u,14u,!isUpper))+(select(0u,7u,isLeft))+clamp(rank,1u,7u);
+  let u=humanMorphU01(identity,700u+qSlot);
+  // Children (< 12 yrs): 2nd permanent molars haven't erupted yet; ~35% of ages 6-8.5 have 1 shed front baby incisor!
+  if(ageYears<11.8&&rank==7u){return true;}
+  if(ageYears>=6.0&&ageYears<=8.8&&isUpper&&rank<=2u){
+    let shedSeed=humanMorphU01(identity,741u);
+    let pickSlot=1u+(humanMorphHash(identity*13u+7u)&3u);
+    let myFront=(select(0u,2u,isLeft))+rank;
+    if(shedSeed<0.36&&myFront==pickSlot){return true;}
+  }
+  // Young adults (12..32): healthy complete permanent dentition (very rare ~1.5% lost molar)
+  let wearAge=clamp((ageYears-30.0)/44.0,0.0,1.0);
+  if(wearAge<=0.001){return false;}
+  // 1550s sailors & elders: posterior molars/premolars wear & fall first; occasional lateral/premolar gap in older salts!
+  let scurvyBias=0.65+0.70*humanMorphU01(identity,742u);
+  let archRisk=select(select(0.08,0.16,rank==2u||rank==3u),select(0.24,0.34,rank>=6u),rank>=4u);
+  let prob=wearAge*wearAge*archRisk*scurvyBias;
+  return u<prob;
+}
+
+// Age & 1550s lifestyle enamel attrition factor in [0..1] (0 = bright youthful enamel, 1 = weathered amber 1550s elder).
+fn humanDentalWear(identity:u32,ageYears:f32)->f32 {
+  let base=clamp((ageYears-16.0)/56.0,0.0,1.0);
+  let jitter=(humanMorphU01(identity,743u)-0.5)*0.22;
+  return clamp(base*0.85+jitter+0.08,0.0,1.0);
+}
+
 // Deterministic life stage from stable person identity:
 //   x = base uniform scale, y = childness [0..1], z = elderness [0..1], w = ageYears
 fn humanLifeStage(identity:u32,allowChildren:bool,isRider:bool)->vec4f {

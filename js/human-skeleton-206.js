@@ -18,6 +18,8 @@
 import { CREW_SLOT } from './crew-skeleton.js';
 
 export const HUMAN_SKELETON_CLASSICAL_BONES = 206;
+export const HUMAN_MACROSCOPIC_BONE_COUNT = 202;
+export const HUMAN_PERMANENT_TEETH_COUNT = 28; // 14 upper maxillary + 14 lower mandibular BodyParts3D v4.0 permanent teeth (I1, I2, C, P1, P2, M1, M2 x 4 quadrants)
 
 // Biomechanical solver joint classes executed on the GPU in js/wgsl/human-skeleton-206.js:
 export const BONE_MOTION_CLASS = Object.freeze({
@@ -47,6 +49,8 @@ export const BONE_MOTION_CLASS = Object.freeze({
   TARSAL_SUBTALAR: 23, // Calcaneus, navicular, cuboid, cuneiforms (subtalar pronation & arch spring)
   METATARSAL: 24,      // Forefoot rays flexing smoothly across mid-stance -> toe-off
   TOE_PHALANX: 25,     // 14 individual toe phalanges per foot flexing on push-off & balance
+  TOOTH_UPPER: 26,     // 14 individual permanent maxillary teeth seated in maxilla_l/r (enamel PBR + age/1550s dentition)
+  TOOTH_LOWER: 27,     // 14 individual permanent mandibular teeth seated in mandibula (moves with live TMJ jaw)
 });
 
 // Anatomical continuum pieces (20 pieces: cleanly supports per-limb battle severing & crisp hierarchical cluster cuts).
@@ -348,6 +352,54 @@ function addLowerLimb(side) {
 addLowerLimb(1);
 addLowerLimb(-1);
 
+// ================================================================================================
+// 202..229: ALL 28 PERMANENT HUMAN TEETH (BodyParts3D v4.0 isa MRI/CT meshes FJ1254..FJ1281)
+// 14 maxillary (upper) teeth riding maxilla_l/r + head, 14 mandibular (lower) teeth riding mandibula + FACIAL_C_Jaw.
+// param = dental rank 1..7 (1=central incisor, 2=lateral incisor, 3=canine, 4=1st premolar, 5=2nd premolar, 6=1st molar, 7=2nd molar).
+// ================================================================================================
+const UPPER_TEETH = [
+  // [rank, code, latinName, commonName, side, fmaId, fjElem]
+  [1, 'i1', 'Dens incisivus medialis superior sinister', 'Upper left central incisor', 1, 'FMA55682', 'FJ1265'],
+  [2, 'i2', 'Dens incisivus lateralis superior sinister', 'Upper left lateral incisor', 1, 'FMA55683', 'FJ1266'],
+  [3, 'c',  'Dens caninus superior sinister', 'Upper left canine', 1, 'FMA55799', 'FJ1267'],
+  [4, 'p1', 'Dens praemolaris primus superior sinister', 'Upper left 1st premolar', 1, 'FMA55690', 'FJ1262'],
+  [5, 'p2', 'Dens praemolaris secundus superior sinister', 'Upper left 2nd premolar', 1, 'FMA55691', 'FJ1264'],
+  [6, 'm1', 'Dens molaris primus superior sinister', 'Upper left 1st molar', 1, 'FMA55699', 'FJ1261'],
+  [7, 'm2', 'Dens molaris secundus superior sinister', 'Upper left 2nd molar', 1, 'FMA55700', 'FJ1263'],
+  [1, 'i1', 'Dens incisivus medialis superior dexter', 'Upper right central incisor', -1, 'FMA55681', 'FJ1279'],
+  [2, 'i2', 'Dens incisivus lateralis superior dexter', 'Upper right lateral incisor', -1, 'FMA55680', 'FJ1280'],
+  [3, 'c',  'Dens caninus superior dexter', 'Upper right canine', -1, 'FMA55798', 'FJ1281'],
+  [4, 'p1', 'Dens praemolaris primus superior dexter', 'Upper right 1st premolar', -1, 'FMA55689', 'FJ1277'],
+  [5, 'p2', 'Dens praemolaris secundus superior dexter', 'Upper right 2nd premolar', -1, 'FMA55688', 'FJ1278'],
+  [6, 'm1', 'Dens molaris primus superior dexter', 'Upper right 1st molar', -1, 'FMA55698', 'FJ1276'],
+  [7, 'm2', 'Dens molaris secundus superior dexter', 'Upper right 2nd molar', -1, 'FMA55697', 'FJ1275'],
+];
+for (const [rank, code, latin, common, side, fma, fj] of UPPER_TEETH) {
+  const s = side > 0 ? 'l' : 'r';
+  addBone(`tooth_u_${code}_${s}`, latin, common, `maxilla_${s}`, [fma], 'head', BONE_MOTION_CLASS.TOOTH_UPPER, 'skull_cranium', rank, side, [fj]);
+}
+
+const LOWER_TEETH = [
+  [1, 'i1', 'Dens incisivus medialis inferior sinister', 'Lower left central incisor', 1, 'FMA57143', 'FJ1258'],
+  [2, 'i2', 'Dens incisivus lateralis inferior sinister', 'Lower left lateral incisor', 1, 'FMA57141', 'FJ1259'],
+  [3, 'c',  'Dens caninus inferior sinister', 'Lower left canine', 1, 'FMA55687', 'FJ1260'],
+  [4, 'p1', 'Dens praemolaris primus inferior sinister', 'Lower left 1st premolar', 1, 'FMA55693', 'FJ1255'],
+  [5, 'p2', 'Dens praemolaris secundus inferior sinister', 'Lower left 2nd premolar', 1, 'FMA55692', 'FJ1257'],
+  [6, 'm1', 'Dens molaris primus inferior sinister', 'Lower left 1st molar', 1, 'FMA55704', 'FJ1254'],
+  [7, 'm2', 'Dens molaris secundus inferior sinister', 'Lower left 2nd molar', 1, 'FMA55703', 'FJ1256'],
+  [1, 'i1', 'Dens incisivus medialis inferior dexter', 'Lower right central incisor', -1, 'FMA57142', 'FJ1272'],
+  [2, 'i2', 'Dens incisivus lateralis inferior dexter', 'Lower right lateral incisor', -1, 'FMA57140', 'FJ1273'],
+  [3, 'c',  'Dens caninus inferior dexter', 'Lower right canine', -1, 'FMA55686', 'FJ1274'],
+  [4, 'p1', 'Dens praemolaris primus inferior dexter', 'Lower right 1st premolar', -1, 'FMA55694', 'FJ1269'],
+  [5, 'p2', 'Dens praemolaris secundus inferior dexter', 'Lower right 2nd premolar', -1, 'FMA55695', 'FJ1271'],
+  [6, 'm1', 'Dens molaris primus inferior dexter', 'Lower right 1st molar', -1, 'FMA55705', 'FJ1268'],
+  [7, 'm2', 'Dens molaris secundus inferior dexter', 'Lower right 2nd molar', -1, 'FMA55706', 'FJ1270'],
+];
+for (const [rank, code, latin, common, side, fma, fj] of LOWER_TEETH) {
+  const s = side > 0 ? 'l' : 'r';
+  addBone(`tooth_l_${code}_${s}`, latin, common, 'mandibula', [fma], 'FACIAL_C_Jaw', BONE_MOTION_CLASS.TOOTH_LOWER, 'skull_mandible', rank, side, [fj]);
+}
+
 // 6 auditory middle-ear ossicles hosted inside os_temporale_l/r (completes classical 206 adult human bone count: 202 - 2 + 6 = 206).
 export const HUMAN_AUDITORY_OSSICLES = Object.freeze([
   Object.freeze({ id: 'malleus_l', latin: 'Malleus sinister', hostBone: 'os_temporale_l', fmaId: 'FMA52754' }),
@@ -359,12 +411,15 @@ export const HUMAN_AUDITORY_OSSICLES = Object.freeze([
 ]);
 
 export const HUMAN_SKELETON_BONES = Object.freeze(BONES);
-export const HUMAN_BONE_COUNT = HUMAN_SKELETON_BONES.length; // 202 macroscopic articulated GPU bone joints (0..201)
+export const HUMAN_BONE_COUNT = HUMAN_SKELETON_BONES.length; // 230 articulated GPU joints (202 macroscopic bones + 28 permanent teeth, <= 255)
 export const HUMAN_BONE_SLOT = Object.freeze(Object.fromEntries(HUMAN_SKELETON_BONES.map((b) => [b.id, b.index])));
 export const HUMAN_BONE_PARENTS = Object.freeze(HUMAN_SKELETON_BONES.map((b) => b.parent));
 export const HUMAN_BONE_DRIVERS = Object.freeze(HUMAN_SKELETON_BONES.map((b) => b.driver));
 
-// Verify exact classical 206 osteological accounting at module load.
-if (HUMAN_BONE_COUNT !== 202 || (HUMAN_BONE_COUNT - 2 + HUMAN_AUDITORY_OSSICLES.length) !== HUMAN_SKELETON_CLASSICAL_BONES) {
-  throw new Error(`Invalid human skeleton bone count: ${HUMAN_BONE_COUNT} macroscopic + ${HUMAN_AUDITORY_OSSICLES.length} ossicles`);
+// Verify exact classical 206 osteological + 28 permanent dentition accounting at module load.
+if (
+  HUMAN_BONE_COUNT !== HUMAN_MACROSCOPIC_BONE_COUNT + HUMAN_PERMANENT_TEETH_COUNT
+  || (HUMAN_MACROSCOPIC_BONE_COUNT - 2 + HUMAN_AUDITORY_OSSICLES.length) !== HUMAN_SKELETON_CLASSICAL_BONES
+) {
+  throw new Error(`Invalid human skeleton count: ${HUMAN_BONE_COUNT} joints (${HUMAN_MACROSCOPIC_BONE_COUNT} bones + ${HUMAN_PERMANENT_TEETH_COUNT} teeth + ${HUMAN_AUDITORY_OSSICLES.length} ossicles)`);
 }

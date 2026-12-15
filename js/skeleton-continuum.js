@@ -10,7 +10,9 @@ import {
 } from './continuum-format.js';
 import { CONTINUUM_NEVER } from './continuum-format.js';
 import { uploadContinuumAtlas } from './continuum-scene.js';
-import { HUMAN_BONE_COUNT, HUMAN_SKELETON_CLASSICAL_BONES } from './human-skeleton-206.js';
+import {
+  HUMAN_BONE_COUNT, HUMAN_MACROSCOPIC_BONE_COUNT, HUMAN_PERMANENT_TEETH_COUNT, HUMAN_SKELETON_CLASSICAL_BONES,
+} from './human-skeleton-206.js';
 
 export const SKELETON_CONTINUUM_FORMAT = 'waterworld.human-skeleton-206';
 export const SKELETON_CONTINUUM_VERSION = CONTINUUM_ATLAS_VERSION;
@@ -45,8 +47,13 @@ export function validateSkeletonContinuumManifest(manifest) {
   if (!(t.clusters?.count > 0) || !(t.chain?.baseTriangles >= 4) || !(t.chain?.steps >= 0 && t.chain.steps < CONTINUUM_NEVER)) {
     throw Error('Skeleton continuum type is incomplete');
   }
-  if (rig?.classicalBones !== HUMAN_SKELETON_CLASSICAL_BONES || rig?.macroscopicBones !== HUMAN_BONE_COUNT || rig?.bones?.length !== HUMAN_BONE_COUNT) {
-    throw Error(`Skeleton continuum rig mismatch: expected ${HUMAN_BONE_COUNT} macroscopic (${HUMAN_SKELETON_CLASSICAL_BONES} classical) bones`);
+  if (
+    rig?.classicalBones !== HUMAN_SKELETON_CLASSICAL_BONES
+    || rig?.macroscopicBones !== HUMAN_MACROSCOPIC_BONE_COUNT
+    || rig?.permanentTeeth !== HUMAN_PERMANENT_TEETH_COUNT
+    || rig?.bones?.length !== HUMAN_BONE_COUNT
+  ) {
+    throw Error(`Skeleton continuum rig mismatch: expected ${HUMAN_MACROSCOPIC_BONE_COUNT} bones + ${HUMAN_PERMANENT_TEETH_COUNT} teeth (${HUMAN_BONE_COUNT} total joints)`);
   }
   return manifest;
 }

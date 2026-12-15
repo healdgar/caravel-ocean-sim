@@ -9,19 +9,19 @@
  "generator": "scripts/prepare-crew-continuum.mjs",
  "source": {
   "file": "maya-male.glb",
-  "sha256": "906685162c9130bac10dc52394507108387dfedc36809e9add853dd0cd7d935e",
-  "vertices": 992230,
-  "triangles": 1911880
+  "sha256": "91785eb47feebabe330aeb3cccdfeb671339091d17dbd7bca70c1dc23f913519",
+  "vertices": 993743,
+  "triangles": 1914372
  },
  "atlas": {
-  "words": 19052498,
+  "words": 19080022,
   "headerWords": 32,
-  "bytes": 76209992,
-  "sha256": "86b486244d29c5b501b0a9f360ed4aa514532d680bf3b135b76382db8d6726a0",
+  "bytes": 76320088,
+  "sha256": "24528536201ac54286b0f7830c435031f137996a84c0d06540e574adc4db9662",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 35427763,
-   "sha256": "1d18b04c5548a0999ac247678e435c899645b9e42dee8988a4580416a999d281"
+   "bytes": 35480858,
+   "sha256": "5f7f51bd72f66afc621b9471bc49ae54c6b90f948493e74da7a8af1e6321e25b"
   }
  },
  "pieces": [
@@ -53,9 +53,9 @@
  ],
  "regionMedians": [
   [
-   0.01249,
-   0.00848,
-   0.00669
+   0.01349,
+   0.00879,
+   0.007
   ],
   [
    0.30404,
@@ -338,7 +338,7 @@
     0.82868,
     1.42403,
     0.00789,
-    0.28478
+    0.2856
    ],
    [
     0.85571,
@@ -356,7 +356,7 @@
     0.74792,
     1.42403,
     -0.03749,
-    0.30434
+    0.31213
    ],
    [
     0.79999,
@@ -379,8 +379,8 @@
    [
     0.74041,
     1.42403,
-    -0.03016,
-    0.28257
+    -0.0401,
+    0.27904
    ],
    [
     0.83203,
@@ -461,22 +461,22 @@
     0.32909
    ],
    [
-    -0.6568,
+    -0.66343,
     1.42403,
     -0.04459,
-    0.30476
+    0.31716
    ],
    [
-    -0.75257,
+    -0.7633,
     1.42403,
     0.03204,
-    0.31879
+    0.32767
    ],
    [
     -0.80428,
     1.42403,
     0.02716,
-    0.29535
+    0.28744
    ],
    [
     -0.82916,
@@ -492,9 +492,9 @@
    ],
    [
     -0.74162,
-    1.42403,
+    1.4394,
     -0.01839,
-    0.29338
+    0.286
    ],
    [
     -0.83552,
@@ -515,10 +515,10 @@
     0.26457
    ],
    [
-    -0.76979,
+    -0.75365,
     1.40514,
     -0.03944,
-    0.32803
+    0.30105
    ],
    [
     -0.80895,
@@ -541,8 +541,8 @@
    [
     -0.74617,
     1.42403,
-    -0.0317,
-    0.28498
+    -0.04109,
+    0.28156
    ],
    [
     -0.84083,
@@ -576,9 +576,9 @@
    ],
    [
     -0.74608,
-    1.40403,
+    1.39024,
     0.06774,
-    0.26609
+    0.2674
    ],
    [
     -0.00608,
@@ -594,9 +594,9 @@
    ],
    [
     0.10351,
-    0.51808,
+    0.51672,
     -0.03211,
-    0.5165
+    0.53778
    ],
    [
     0.11057,
@@ -679,39 +679,39 @@
   ]
  },
  "clusters": {
-  "count": 31325,
-  "levels": 13,
-  "roots": 44,
-  "finestTriangles": 1911880,
+  "count": 31327,
+  "levels": 12,
+  "roots": 41,
+  "finestTriangles": 1914372,
   "rootError": 0.1723,
   "pieceCopies": 9317,
   "groups": {
-   "count": 3915,
-   "spanning": 1653,
-   "byJoint": 834,
-   "whole": 819,
-   "grown": 366,
-   "growthMax": 0.261,
+   "count": 3918,
+   "spanning": 1618,
+   "byJoint": 814,
+   "whole": 804,
+   "grown": 356,
+   "growthMax": 0.2714,
    "byLevel": [
     [
-     1600,
-     262,
-     8
+     1617,
+     251,
+     5
     ],
     [
-     543,
-     371,
-     54
+     555,
+     367,
+     46
     ],
     [
-     108,
-     190,
-     205
+     117,
+     173,
+     216
     ],
     [
      11,
-     11,
-     245
+     23,
+     232
     ],
     [
      0,
@@ -726,17 +726,17 @@
     [
      0,
      0,
-     40
+     39
     ],
     [
      0,
      0,
-     22
+     23
     ],
     [
      0,
      0,
-     14
+     12
     ],
     [
      0,
@@ -746,12 +746,7 @@
     [
      0,
      0,
-     5
-    ],
-    [
-     0,
-     0,
-     1
+     6
     ]
    ]
   },
@@ -763,105 +758,97 @@
   "levelErrors": [
    {
     "level": 1,
-    "groups": 1870,
-    "simplifier": 0.00013,
+    "groups": 1873,
+    "simplifier": 0.00014,
     "rest": 0.00012,
-    "posed": 0.00065,
+    "posed": 0.00064,
     "posedMax": 0.00268
    },
    {
     "level": 2,
     "groups": 968,
     "simplifier": 0.00034,
-    "rest": 0.00028,
-    "posed": 0.00108,
-    "posedMax": 0.00544
+    "rest": 0.00027,
+    "posed": 0.00107,
+    "posedMax": 0.0055
    },
    {
     "level": 3,
-    "groups": 503,
+    "groups": 506,
     "simplifier": 0.00082,
     "rest": 0.00061,
-    "posed": 0.00179,
-    "posedMax": 0.00593
+    "posed": 0.00182,
+    "posedMax": 0.00844
    },
    {
     "level": 4,
-    "groups": 267,
+    "groups": 266,
     "simplifier": 0.002,
-    "rest": 0.00127,
-    "posed": 0.00311,
-    "posedMax": 0.01209
+    "rest": 0.00133,
+    "posed": 0.003,
+    "posedMax": 0.00902
    },
    {
     "level": 5,
     "groups": 141,
-    "simplifier": 0.00502,
-    "rest": 0.00296,
-    "posed": 0.00542,
-    "posedMax": 0.02408
+    "simplifier": 0.00511,
+    "rest": 0.00274,
+    "posed": 0.00547,
+    "posedMax": 0.01724
    },
    {
     "level": 6,
     "groups": 75,
-    "simplifier": 0.01016,
-    "rest": 0.00527,
-    "posed": 0.00825,
-    "posedMax": 0.0285
+    "simplifier": 0.01117,
+    "rest": 0.00559,
+    "posed": 0.00908,
+    "posedMax": 0.06145
    },
    {
     "level": 7,
-    "groups": 40,
-    "simplifier": 0.01942,
-    "rest": 0.0093,
-    "posed": 0.01277,
-    "posedMax": 0.06303
+    "groups": 39,
+    "simplifier": 0.03111,
+    "rest": 0.00927,
+    "posed": 0.0152,
+    "posedMax": 0.04344
    },
    {
     "level": 8,
-    "groups": 22,
-    "simplifier": 0.04689,
-    "rest": 0.01554,
-    "posed": 0.02463,
-    "posedMax": 0.0617
+    "groups": 23,
+    "simplifier": 0.0666,
+    "rest": 0.01483,
+    "posed": 0.02109,
+    "posedMax": 0.04642
    },
    {
     "level": 9,
-    "groups": 14,
-    "simplifier": 0.20947,
-    "rest": 0.02683,
-    "posed": 0.04134,
-    "posedMax": 0.10195
+    "groups": 12,
+    "simplifier": 0.12861,
+    "rest": 0.02599,
+    "posed": 0.03675,
+    "posedMax": 0.05584
    },
    {
     "level": 10,
     "groups": 9,
-    "simplifier": 0.67426,
-    "rest": 0.04289,
-    "posed": 0.07312,
+    "simplifier": 0.30208,
+    "rest": 0.04579,
+    "posed": 0.07422,
     "posedMax": 0.17235
    },
    {
     "level": 11,
-    "groups": 5,
-    "simplifier": 0.24602,
-    "rest": 0.02322,
-    "posed": 0.03809,
-    "posedMax": 0.05476
-   },
-   {
-    "level": 12,
-    "groups": 1,
-    "simplifier": 1.00456,
-    "rest": 0.07794,
-    "posed": 0.10266,
-    "posedMax": 0.10266
+    "groups": 6,
+    "simplifier": 0.45225,
+    "rest": 0.0363,
+    "posed": 0.05521,
+    "posedMax": 0.16728
    }
   ],
   "cuts": {
-   "3m": 132747,
-   "10m": 26550,
-   "30m": 8650
+   "3m": 139817,
+   "10m": 28533,
+   "30m": 12365
   }
  },
  "chain": {
@@ -872,26 +859,26 @@
    20
   ],
   "wellComposedCells": 1,
-  "wrapTriangles": 5132,
-  "baseTriangles": 2368,
-  "baseVertices": 1184,
+  "wrapTriangles": 5136,
+  "baseTriangles": 2496,
+  "baseVertices": 1248,
   "baseError": 0.1199,
   "outward": 0.0873,
   "inward": 0.1199,
-  "simplifyError": 0.0105,
-  "steps": 1179,
+  "simplifyError": 0.0084,
+  "steps": 1242,
   "coreTriangles": 6,
   "depth": 9,
   "errorRange": [
    0.1199,
-   1.1803
+   1.1984
   ],
   "inflateMax": 0.1839,
-  "rootTriangles": 2360,
-  "farFirst": 4,
-  "farFirstTriangles": 2360,
-  "handoffError": 0.126,
-  "farSourceTriangles": 50000,
+  "rootTriangles": 2354,
+  "farFirst": 71,
+  "farFirstTriangles": 2354,
+  "handoffError": 0.1482,
+  "farSourceTriangles": 49998,
   "posedError": 0.1199,
   "posedInward": 0.1195,
   "posedOutward": 0.0878,
@@ -903,21 +890,21 @@
    0.904,
    -0.0321
   ],
-  "rx": 0.2394,
+  "rx": 0.2395,
   "ry": 0.9,
   "regions": [
    {
     "name": "paint",
-    "share": 0.0355,
+    "share": 0.035,
     "mean": [
-     0.05104,
-     0.03149,
-     0.02235
+     0.05534,
+     0.03529,
+     0.02518
     ]
    },
    {
     "name": "shirt",
-    "share": 0.2506,
+    "share": 0.242,
     "mean": [
      0.33839,
      0.27209,
@@ -926,7 +913,7 @@
    },
    {
     "name": "trousers",
-    "share": 0.2781,
+    "share": 0.279,
     "mean": [
      0.24184,
      0.18786,
@@ -935,7 +922,7 @@
    },
    {
     "name": "skin",
-    "share": 0.4358,
+    "share": 0.444,
     "mean": [
      0.21933,
      0.0847,
@@ -952,7 +939,7 @@
  "texture": {
   "width": 4096,
   "height": 4096,
-  "coverage": 0.5653,
+  "coverage": 0.5539,
   "delightVersion": 0,
   "levels": [
    {
@@ -1037,10 +1024,10 @@
  },
  "body": {
   "file": "body.glb",
-  "bytes": 974860,
-  "sha256": "c0a68d38471c7eb444ca3f34262a1216eb0116a7218edf989ba01914405a3c0a",
-  "triangles": 19995,
-  "vertices": 10006,
+  "bytes": 976528,
+  "sha256": "f19fca193f1fbc492c957a3b31f0b325701ae99c5947e4146ac3aa9769985de6",
+  "triangles": 19983,
+  "vertices": 10035,
   "contactDrift": {
    "ankleAboveSole_l": 0,
    "ankleAboveSole_r": 0,
@@ -1051,32 +1038,32 @@
  "motion": 1,
  "files": {
   "atlas.bin": {
-   "bytes": 76209992,
-   "sha256": "86b486244d29c5b501b0a9f360ed4aa514532d680bf3b135b76382db8d6726a0",
+   "bytes": 76320088,
+   "sha256": "24528536201ac54286b0f7830c435031f137996a84c0d06540e574adc4db9662",
    "gzip": {
     "file": "atlas.bin.gz",
-    "bytes": 35427763,
-    "sha256": "1d18b04c5548a0999ac247678e435c899645b9e42dee8988a4580416a999d281"
+    "bytes": 35480858,
+    "sha256": "5f7f51bd72f66afc621b9471bc49ae54c6b90f948493e74da7a8af1e6321e25b"
    }
   },
   "albedo.bc7.bin": {
    "bytes": 22369648,
-   "sha256": "3496eff01e8efe0878a76bdb90f36afbdbf9167db379e95bb7f37f3cc3663cdb",
+   "sha256": "f772877f0d7dec4fdcce0e189415eeccb6b97b12442293b3dd4a17afecc3cf59",
    "gzip": {
     "file": "albedo.bc7.bin.gz",
-    "bytes": 10442844,
-    "sha256": "4681a9c94f1f8d24d10de7b51cda05482dd36fb0ccf78a8fdc95abbed5e4ece2"
+    "bytes": 10418421,
+    "sha256": "47d9458f06075296b253974005c3becc3d4b5c1de3598e6a846ba29a2e6c817b"
    }
   },
   "albedo.astc.bin": {
    "bytes": 22369648,
-   "sha256": "c116e1160835f931fa62bc93a86245901d483e487b7ac481c4aa4bd1234c4bea",
+   "sha256": "079eef442e8c5c525c4153bc1f5d62889256bb53c0beccd894b68ac7c24a8a04",
    "gzip": {
     "file": "albedo.astc.bin.gz",
-    "bytes": 10957129,
-    "sha256": "af8d4252cad7bb7528b2a101c1dbff445582889aecd0f13960a096973e8c1fdd"
+    "bytes": 10929101,
+    "sha256": "637539869d3d67df1a6eb5705266a96aa949700679ddfd781174e6a866085cb8"
    }
   }
  },
- "bakeSeconds": 122.9
+ "bakeSeconds": 118.2
 }

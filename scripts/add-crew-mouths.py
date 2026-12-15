@@ -54,9 +54,12 @@ MOUTH_U_MAX = 0.960
 MOUTH_V_MIN = 0.790
 MOUTH_V_MAX = 0.990
 
-TEETH_UV = (0.465, 0.640, 0.795, 0.985)   # u0, u1, v0, v1
-TONGUE_UV = (0.655, 0.805, 0.795, 0.985)  # u0, u1, v0, v1
+TEETH_UV = (0.465, 0.633, 0.812, 0.984)   # u0, u1, v0, v1 (14 exact slots x 0.012 wide; lower v=[.814,.892], upper v=[.904,.982])
+GUM_UV = (0.638, 0.652, 0.795, 0.985)     # u0, u1, v0, v1 (intact gingival gum ridge behind individual teeth)
+TONGUE_UV = (0.658, 0.805, 0.795, 0.985)  # u0, u1, v0, v1
 CAVITY_UV = (0.820, 0.955, 0.795, 0.985)  # u0, u1, v0, v1
+
+LIVING_TEETH_TEMPLATE = ROOT / '.tripo' / 'skeleton-206' / 'teeth-living-28.json'
 
 
 def linear_from_srgb(c):
@@ -631,90 +634,97 @@ def build_oral_cavity_teeth_tongue(pos, nrm, uv, jnt, wgt, reg, upper_edges, low
             push_tri_oriented(cu[-1], throat_upper, throat_lower, hint_n=hint)
             push_tri_oriented(cu[-1], throat_lower, cl[-1], hint_n=hint)
 
-    # ---- 2. PHYSICAL 3D UPPER & LOWER DENTAL ARCHES (TEETH + GUMS, OUTWARD-CCW VERIFIED) ----
+    # ---- 2. PHYSICAL 3D UPPER & LOWER INDIVIDUAL BODYPARTS3D TEETH + GINGIVAL GUM RIDGES ----
     tu0, tu1, tv0, tv1 = TEETH_UV
+    gu0, gu1, gv0, gv1 = GUM_UV
+    teeth_tpl = json.loads(LIVING_TEETH_TEMPLATE.read_text(encoding='utf-8'))
 
     def build_dental_arch(is_upper):
-        """Builds a solid closed curved U-arch of teeth + gum base recessed cleanly behind the lips."""
+        """Builds a watertight gingival gum ridge (GUM_UV) plus all 14 individual BodyParts3D v4.0
+        permanent tooth crowns (FJ1254..FJ1281, TEETH_UV 14-slot layout) seated cleanly behind closed lips."""
         sgn = +1.0 if is_upper else -1.0
         joint = head_slot if is_upper else jaw_slot
-        rx = hw * (0.70 if is_upper else 0.60)
-        rz_depth = 0.023 if is_upper else 0.021
-        # Safely recessed behind the rounded vermilion lip roll (zero poke-through at rest!);
+        rx = hw * (0.74 if is_upper else 0.66)
+        rz_depth = 0.025 if is_upper else 0.023
+        # Safely recessed behind the rounded vermilion lip roll (zero poke-through or slit glint at rest!);
         # lower dental arch sits 2.8 mm behind upper arch (natural anatomical overjet).
-        z_apex = min(z_front - 0.0068, z_crease - 0.0044) - (0.0 if is_upper else 0.0028)
-        # Anatomically, upper central incisors sit ~3.0 mm below closed labial fissure (hidden behind closed
-        # lower lip cushion at rest, showing ~3 mm of warm curved enamel in speech/smile), while lower incisors sit
-        # cleanly low (~8.0 mm below fissure) in a level plane so side premolars never poke up like tusks!
+        z_apex = min(z_front - 0.0076, z_crease - 0.0052) - (0.0 if is_upper else 0.0028)
         y_edge = y0 + (-0.0030 if is_upper else -0.0076)
-        tooth_h = 0.0084 if is_upper else 0.0056
-        gum_h = 0.0055 if is_upper else 0.0026
-        thick = 0.0020 if is_upper else 0.0017
-        # Taper the lower gum root cleanly backward (-3.2 mm) inside the mandible so it NEVER pokes through
-        # deep labiomental chin creases (e.g. caribbean-male, andean-female, maya-male)!
-        root_z_in = -0.0012 if is_upper else -0.0036
+        tooth_h = 0.0080 if is_upper else 0.0054
+        gum_h = 0.0056 if is_upper else 0.0028
+        thick = 0.0038 if is_upper else 0.0034
+        root_z_in = -0.0018 if is_upper else -0.0040
 
-        n_u = 32  # 32 columns across horseshoe -> crisp sculpted tooth crowns
-        prof = [
-            (tooth_h + gum_h, root_z_in, 0.04, (0.0, sgn * 0.25, 0.96)),   # outer gum root
-            (tooth_h,          0.0001 if is_upper else -0.0010, 0.36, (0.0, sgn * 0.05, 0.99)),   # outer gumline
-            (tooth_h * 0.45,   0.0006 if is_upper else 0.0002, 0.68, (0.0, 0.0, 1.0)),            # outer enamel labial bulge
-            (0.0,             -0.0002, 0.95, (0.0, -sgn * 0.32, 0.94)),  # biting edge front
-            (0.0,             -thick,  0.65, (0.0, -sgn * 0.72, -0.68)), # biting edge back (deeply shadowed)
-            (tooth_h * 0.45,  -thick,  0.42, (0.0, 0.0, -1.0)),          # inner enamel mid
-            (tooth_h + gum_h, root_z_in - thick, 0.10, (0.0, sgn * 0.15, -0.98)),  # inner gum root
+        # 2a. Continuous gingival gum collar tucked cleanly behind the tooth necks (remains visible if a tooth is missing!)
+        n_u = 24
+        g_prof = [
+            (tooth_h * 0.72 + gum_h, root_z_in,            0.06, (0.0, sgn * 0.25, 0.96)),
+            (tooth_h * 0.68,         -0.0008,              0.52, (0.0, sgn * 0.04, 0.99)),
+            (tooth_h * 0.56,         -0.0014,              0.92, (0.0, -sgn * 0.55, 0.82)),
+            (tooth_h * 0.56,         -0.0014 - thick,      0.72, (0.0, -sgn * 0.72, -0.68)),
+            (tooth_h * 0.72 + gum_h, root_z_in - thick,    0.12, (0.0, sgn * 0.15, -0.98)),
         ]
-
-        grid = []
+        g_grid = []
         for iu in range(n_u + 1):
             frac = iu / n_u
             ang = -math.pi * 0.48 + frac * (math.pi * 0.96)
-            sa = math.sin(ang)
-            ca = math.cos(ang)
+            sa, ca = math.sin(ang), math.cos(ang)
             cx = x_mid + rx * sa
             cz = z_apex - rz_depth * (1.0 - ca)
             nlen = math.hypot(sa, ca)
-            nx_out = sa / nlen
-            nz_out = ca / nlen
-
-            # Sculptural tooth-crown convexity (10 teeth across arch) so individual incisors catch soft light!
-            tooth_phase = frac * 10.0 * math.pi
-            scallop = 0.00045 * abs(math.sin(tooth_phase))
-            # Upper arch has natural smile-arc curvature; lower arch stays gently level (curving slightly DOWN at molars,
-            # NEVER curving up into the mouth opening like tusks!)
-            smile_arc = (0.0018 * (sa * sa)) if is_upper else (-0.0010 * (sa * sa))
-            incisor_curve = 1.0 - 0.16 * (sa * sa)
-
+            nx_out, nz_out = sa / nlen, ca / nlen
+            smile_arc = (0.0016 * (sa * sa)) if is_upper else (-0.0009 * (sa * sa))
             col_v = []
-            u_tex = tu0 + (0.04 + 0.92 * frac) * (tu1 - tu0)
-            for h_off, rad_off, vt_frac, (_, ny_p, nz_p) in prof:
-                r_total = rad_off + (scallop if rad_off >= 0.0 else 0.0)
-                px = cx + nx_out * r_total
-                pz = cz + nz_out * r_total
-                py = y_edge + smile_arc + sgn * (h_off * incisor_curve)
-                nx = nx_out * nz_p
-                nz = nz_out * nz_p
-                ny = ny_p
-                v_tex = tv0 + vt_frac * (tv1 - tv0)
-                col_v.append(push_v((px, py, pz), (nx, ny, nz), (u_tex, v_tex), joint, 1.0))
-            grid.append(col_v)
-
-        n_p = len(prof)
+            u_g = gu0 + (0.12 + 0.76 * frac) * (gu1 - gu0)
+            for h_off, rad_off, vg_f, (_, ny_p, nz_p) in g_prof:
+                px = cx + nx_out * rad_off
+                pz = cz + nz_out * rad_off
+                py = y_edge + smile_arc + sgn * h_off
+                col_v.append(push_v((px, py, pz), (nx_out * nz_p, ny_p, nz_out * nz_p), (u_g, gv0 + vg_f * (gv1 - gv0)), joint, 1.0))
+            g_grid.append(col_v)
+        n_gp = len(g_prof)
         for iu in range(n_u):
-            for ip in range(n_p):
-                ip_n = (ip + 1) % n_p
-                a = grid[iu][ip]
-                b = grid[iu + 1][ip]
-                c = grid[iu + 1][ip_n]
-                d = grid[iu][ip_n]
-                # Outward-CCW verified against analytical labial/lingual normals!
-                push_tri_oriented(a, d, b)
-                push_tri_oriented(b, d, c)
-        # Cap molar ends cleanly facing outward along -X / +X
-        for end_i, side_x in ((0, -1.0), (n_u, +1.0)):
-            ring = grid[end_i]
-            for ip in range(1, n_p - 1):
-                push_tri_oriented(ring[0], ring[ip], ring[ip + 1], hint_n=(side_x, 0.0, -0.3))
+            for ip in range(n_gp):
+                ip_n = (ip + 1) % n_gp
+                push_tri_oriented(g_grid[iu][ip], g_grid[iu][ip_n], g_grid[iu + 1][ip])
+                push_tri_oriented(g_grid[iu + 1][ip], g_grid[iu][ip_n], g_grid[iu + 1][ip_n])
+
+        # 2b. All 14 individual BodyParts3D medical teeth (real sculpted crowns, cusps, canines & interdental embrasures!)
+        arch_meta = teeth_tpl['upper'] if is_upper else teeth_tpl['lower']
+        sx = min(0.98, (hw * (0.86 if is_upper else 0.76)) / max(arch_meta['halfW'], 0.015))
+        sz = min(0.95, (0.030 if is_upper else 0.028) / max(arch_meta['depth'], 0.015))
+        sy = min(0.92, sx * (0.94 if is_upper else 0.86))
+        slot_w = (tu1 - tu0) / 14.0
+        v_band0, v_band1 = (0.904, 0.982) if is_upper else (0.814, 0.892)
+        # Strict anterior clearance envelope so ZERO teeth ever clip through closed lips or thin chin creases!
+        z_cap_front = min(z_front - 0.0056, z_crease - 0.0036) - (0.0 if is_upper else 0.0022)
+
+        for tooth in teeth_tpl['teeth']:
+            if bool(tooth['isUpper']) != is_upper:
+                continue
+            slot_i = int(tooth['slot'])
+            u_slot0 = tu0 + (slot_i + 0.12) * slot_w
+            u_slot_span = 0.76 * slot_w
+            v_map = []
+            for p_rel, n_rel, uv_loc in zip(tooth['pos'], tooth['nrm'], tooth['uvLocal']):
+                px = x_mid + p_rel[0] * sx
+                py = y_edge + p_rel[1] * sy
+                pz = z_apex + p_rel[2] * sz
+                # Gently tuck any deep lower cervical neck backward away from thin labiomental chin creases
+                if not is_upper and uv_loc[1] < 0.35:
+                    pz -= (0.35 - uv_loc[1]) * 0.0055
+                # Guarantee strict lip-clearance cap along the horseshoe front
+                x_rel_n = min(1.0, abs(px - x_mid) / max(hw * 1.05, 0.015))
+                z_env = z_cap_front - 0.0085 * (x_rel_n * x_rel_n)
+                if pz > z_env:
+                    pz = z_env
+                nx, ny, nz = n_rel[0] / sx, n_rel[1] / sy, n_rel[2] / sz
+                u_t = u_slot0 + uv_loc[0] * u_slot_span
+                v_t = v_band0 + uv_loc[1] * (v_band1 - v_band0)
+                v_map.append(push_v((px, py, pz), (nx, ny, nz), (u_t, v_t), joint, 1.0))
+            t_idx = tooth['idx']
+            for k in range(0, len(t_idx), 3):
+                push_tri_oriented(v_map[t_idx[k]], v_map[t_idx[k + 1]], v_map[t_idx[k + 2]])
 
     build_dental_arch(True)
     build_dental_arch(False)
@@ -795,37 +805,38 @@ def paint_mouth_texture_patch(rgb_srgb_u8):
         col_lin = fn(u_local, v_local)
         out[y0:y1, x0:x1, :] = np.round(np.clip(srgb_from_linear(col_lin), 0.0, 1.0) * 255.0).astype(np.uint8)
 
-    # 1. TEETH + GUMS (v_local: 0 = gum root, 0.36 = scalloped gumline, 1.0 = incisal biting edge)
+    # 1. INDIVIDUAL 28-TOOTH ENAMEL ATLAS (14 horizontal tooth slots x 2 vertical bands: lower v=[0..0.48], upper v=[0.52..1.0])
     def teeth_fn(u, v):
-        # 10 natural teeth across the dental arch (slightly wider central incisors!)
-        u_c = (u - 0.5) * 2.0  # -1..+1
-        tooth_coord = u * 10.0
-        tooth_f = tooth_coord - np.floor(tooth_coord)
-        # Subtle inter-dental dark crevice line between adjacent teeth
+        u_c = (u - 0.5) * 2.0  # -1..+1 across arch (right M2 .. center .. left M2)
+        slot_coord = u * 14.0
+        tooth_f = slot_coord - np.floor(slot_coord)
+        # Map vertical v into per-band crown_t [0 = cervical neck .. 1 = incisal/occlusal enamel tip]
+        crown_t = np.where(v >= 0.50, np.clip((v - 0.52) / 0.46, 0.0, 1.0), np.clip((v - 0.01) / 0.46, 0.0, 1.0))
+        # Subtle inter-dental contact shadowing near mesial/distal margins of each individual tooth
         seam_d = np.minimum(tooth_f, 1.0 - tooth_f)
-        inter_dental = 1.0 - np.clip(seam_d / 0.11, 0.0, 1.0)
+        inter_dental = 1.0 - np.clip(seam_d / 0.16, 0.0, 1.0)
         inter_dental = inter_dental * inter_dental
-        # Scalloped gum margin dipping slightly down between teeth
-        gum_edge = 0.35 + 0.055 * (1.0 - np.sin(tooth_f * math.pi))
-        is_tooth = smoothstep(gum_edge - 0.035, gum_edge + 0.035, v)
 
-        # Natural grounded 1550 ivory enamel (warm cream-ivory countering sky-ambient coolness, never flat grey-white!)
-        enamel_base = linear_from_srgb(np.array([0.78, 0.72, 0.61], dtype=np.float32))[None, None, :]
-        enamel_root = linear_from_srgb(np.array([0.62, 0.55, 0.44], dtype=np.float32))[None, None, :]
-        # Gently cooler/brighter near biting tip, warmer near gumline
-        t_tip = smoothstep(0.36, 0.90, v)[..., None]
-        tooth_col = enamel_root * (1.0 - t_tip) + enamel_base * t_tip
-        # Darken posterior molars smoothly into the dark buccal corridor (only central 6-8 teeth catch soft light!)
-        molar_ao = np.maximum(0.08, 1.0 - 0.86 * (u_c * u_c))[..., None]
-        tooth_col = tooth_col * molar_ao * (1.0 - 0.54 * inter_dental[..., None])
+        # Natural grounded 1550 ivory enamel (warm cervical dentin near gumline -> crisp pearl-ivory enamel crown)
+        enamel_cerv = linear_from_srgb(np.array([0.66, 0.58, 0.45], dtype=np.float32))[None, None, :]
+        enamel_mid = linear_from_srgb(np.array([0.82, 0.77, 0.67], dtype=np.float32))[None, None, :]
+        enamel_tip = linear_from_srgb(np.array([0.86, 0.83, 0.76], dtype=np.float32))[None, None, :]
+        t_mid = smoothstep(0.08, 0.55, crown_t)[..., None]
+        t_tip = smoothstep(0.65, 0.98, crown_t)[..., None]
+        tooth_col = enamel_cerv * (1.0 - t_mid) + enamel_mid * t_mid
+        tooth_col = tooth_col * (1.0 - t_tip * 0.45) + enamel_tip * (t_tip * 0.45)
+        # Gentle posterior buccal-corridor shading so front 8-10 teeth catch crisp light while back molars recede naturally
+        molar_ao = np.maximum(0.18, 1.0 - 0.74 * (u_c * u_c))[..., None]
+        return tooth_col * molar_ao * (1.0 - 0.34 * inter_dental[..., None])
 
-        # Natural moist dusky rose gums
-        gum_base = linear_from_srgb(np.array([0.42, 0.18, 0.17], dtype=np.float32))[None, None, :]
+    # 1b. INTACT GINGIVAL GUM COLLAR (moist dusky rose mucosa visible behind missing-tooth gaps!)
+    def gum_fn(u, v):
+        u_c = (u - 0.5) * 2.0
         gum_deep = linear_from_srgb(np.array([0.24, 0.09, 0.09], dtype=np.float32))[None, None, :]
-        gum_t = smoothstep(0.0, 0.36, v)[..., None]
-        gum_col = (gum_deep * (1.0 - gum_t) + gum_base * gum_t) * (0.75 + 0.25 * molar_ao)
-
-        return gum_col * (1.0 - is_tooth[..., None]) + tooth_col * is_tooth[..., None]
+        gum_base = linear_from_srgb(np.array([0.44, 0.19, 0.18], dtype=np.float32))[None, None, :]
+        t = smoothstep(0.05, 0.78, v)[..., None]
+        molar_ao = np.maximum(0.35, 1.0 - 0.55 * (u_c * u_c))[..., None]
+        return (gum_deep * (1.0 - t) + gum_base * t) * molar_ao
 
     # 2. TONGUE (moist muted rose-plum nestled deeply in oral shadow)
     def tongue_fn(u, v):
@@ -846,6 +857,7 @@ def paint_mouth_texture_patch(rgb_srgb_u8):
         return rim_col * (1.0 - t) + deep_col * t
 
     paint_rect(TEETH_UV, teeth_fn)
+    paint_rect(GUM_UV, gum_fn)
     paint_rect(TONGUE_UV, tongue_fn)
     paint_rect(CAVITY_UV, cavity_fn)
     return out

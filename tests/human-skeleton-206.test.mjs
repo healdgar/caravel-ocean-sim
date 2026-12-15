@@ -10,6 +10,8 @@ import {
   HUMAN_BONE_COUNT,
   HUMAN_BONE_PARENTS,
   HUMAN_BONE_SLOT,
+  HUMAN_MACROSCOPIC_BONE_COUNT,
+  HUMAN_PERMANENT_TEETH_COUNT,
   HUMAN_SKELETON_BONES,
   HUMAN_SKELETON_CLASSICAL_BONES,
   HUMAN_SKELETON_PIECES,
@@ -31,11 +33,13 @@ import { CREW_JOINT_COUNT } from '../js/crew-skeleton.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('206-bone osteology manifest covers every individual vertebra, rib, scapula, carpal, phalanx, tarsal, and toe bone', () => {
+test('206-bone osteology manifest covers every individual vertebra, rib, scapula, carpal, phalanx, tarsal, toe, and all 28 permanent teeth', () => {
   assert.equal(HUMAN_SKELETON_CLASSICAL_BONES, 206);
-  assert.equal(HUMAN_BONE_COUNT, 202);
+  assert.equal(HUMAN_MACROSCOPIC_BONE_COUNT, 202);
+  assert.equal(HUMAN_PERMANENT_TEETH_COUNT, 28);
+  assert.equal(HUMAN_BONE_COUNT, 230);
   assert.equal(HUMAN_AUDITORY_OSSICLES.length, 6);
-  assert.equal(HUMAN_BONE_COUNT - 2 + HUMAN_AUDITORY_OSSICLES.length, 206);
+  assert.equal(HUMAN_MACROSCOPIC_BONE_COUNT - 2 + HUMAN_AUDITORY_OSSICLES.length, 206);
   assert.ok(HUMAN_BONE_COUNT <= 255, 'must fit natively inside u8x4 GPU skin stream indices');
 
   const ids = new Set();
@@ -64,7 +68,10 @@ test('206-bone osteology manifest covers every individual vertebra, rib, scapula
   assert.equal(countByClass(BONE_MOTION_CLASS.TARSAL_ANKLE) + countByClass(BONE_MOTION_CLASS.TARSAL_SUBTALAR), 14, 'all 14 ankle/foot tarsals');
   assert.equal(countByClass(BONE_MOTION_CLASS.METATARSAL), 10, 'all 10 foot metatarsals');
   assert.equal(countByClass(BONE_MOTION_CLASS.TOE_PHALANX), 28, 'all 28 individual toe phalanges');
+  assert.equal(countByClass(BONE_MOTION_CLASS.TOOTH_UPPER), 14, 'all 14 individual maxillary permanent teeth');
+  assert.equal(countByClass(BONE_MOTION_CLASS.TOOTH_LOWER), 14, 'all 14 individual mandibular permanent teeth');
   assert.ok(HUMAN_BONE_SLOT.mandibula >= 0 && HUMAN_BONE_SLOT.os_hyoideum >= 0 && HUMAN_BONE_SLOT.atlas_C1 >= 0);
+  assert.ok(HUMAN_BONE_SLOT.tooth_u_i1_l >= 202 && HUMAN_BONE_SLOT.tooth_l_m2_r === 229);
 });
 
 test('baked 206-bone BodyParts3D continuum atlas, rig table, and cortical bone PBR assets are valid and compact', () => {
@@ -93,12 +100,14 @@ test('206-bone GPU solver & cortical-bone shader satisfy TBDR rules (<= 8 storag
   assert.match(standSrc, /pumpW/, 'must model costovertebral pump-handle rib breathing');
   assert.match(standSrc, /bucketW/, 'must model costovertebral bucket-handle rib breathing');
   assert.match(standSrc, /wgScapL/, 'must model 2:1 scapulohumeral shoulder-blade gliding');
+  assert.match(standSrc, /humanToothMissing/, 'must evaluate deterministic per-tooth age/1550s dentition');
   assert.ok(HUMAN_SKELETON_POSE_VEC4S === 1 + HUMAN_BONE_COUNT * 4 + 17);
 
   const matSrc = SKELETON_CONTINUUM_MATERIAL.prelude() + SKELETON_CONTINUUM_MATERIAL.wgsl();
   assert.ok(!/\bdiscard\b/.test(matSrc), 'skeleton material must never use discard in opaque pass');
   assert.match(matSrc, /boneAlbedo/, 'skeleton material must sample Nano Banana 3 cortical bone albedo');
   assert.match(matSrc, /boneDetail/, 'skeleton material must sample Nano Banana 3 cortical bone normal+roughness');
+  assert.match(matSrc, /isTooth/, 'skeleton material must shade enamel PBR distinctly from cortical bone');
 
   const crewStandAshore = crewContinuumStandWGSL(true);
   assert.match(crewStandAshore, /humanBiomechBreath/, 'living crew stand must share 206-bone respiratory biomechanics');
