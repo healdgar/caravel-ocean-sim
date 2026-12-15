@@ -3,6 +3,7 @@
 // and overseas market rumour intelligence. Pure, deterministic, zero DOM/GPU/network dependencies:
 // works offline and on static builds in every living port using real Castle & Commons records.
 import { firstMateBonuses } from './first-mate.js';
+import { captainHonorifics } from './captain-profile.js';
 import { goodsInSeason, marketQuote } from './career-trade.js';
 import { charterDistanceNm } from './career-charters.js';
 import { compassPointName, compassPointWords } from './voyage/compass.js';
@@ -115,9 +116,10 @@ export function describeMateQualities(soul, card = null) {
  * the captain toward waterfront mariners; sea-ready or willing hands state a real Signing Advance
  * paid from the captain's chest to leave with their household.
  */
-export function evaluateMateCandidate(soul, card = null, { era = null, firstMate = null, portName = 'the harbour' } = {}) {
+export function evaluateMateCandidate(soul, card = null, { era = null, firstMate = null, portName = 'the harbour', captain = null } = {}) {
   const currency = era?.currency ?? { singular: 'peso', plural: 'pesos' };
   const moneyWord = (n) => `${Math.round(n)} ${Math.round(n) === 1 ? currency.singular : currency.plural}`;
+  const capAddress = captain ? captainHonorifics(captain).title : 'captain';
   const name = String(soul?.name ?? 'Townsperson');
   const role = adLower(soul?.role);
   const age = Number.isFinite(soul?.age) ? Math.floor(soul.age) : 28;
@@ -146,7 +148,7 @@ export function evaluateMateCandidate(soul, card = null, { era = null, firstMate
       summary: qualities.summary,
       declineReason: null,
       declineLine: '',
-      vettingLine: `I have already signed your articles, captain — ${qualities.summary}.`,
+      vettingLine: `I have already signed your articles, ${capAddress} — ${qualities.summary}.`,
       termsLine: 'My sea chest is aboard; give the word whenever you are ready to weigh.',
     };
   }
@@ -161,8 +163,8 @@ export function evaluateMateCandidate(soul, card = null, { era = null, firstMate
       qualities: qualities.phrases,
       summary: 'too young for a mate’s berth',
       declineReason: 'Too young for a First Mate’s berth',
-      declineLine: `I am only ${age}, captain — still under my family’s roof. Ask the boatmen and fishers along the waterfront for a seasoned mate.`,
-      vettingLine: `I watch the caravels from the quay, captain, though I am too young to stand a watch as mate.`,
+      declineLine: `I am only ${age}, ${capAddress} — still under my family’s roof. Ask the boatmen and fishers along the waterfront for a seasoned mate.`,
+      vettingLine: `I watch the caravels from the quay, ${capAddress}, though I am too young to stand a watch as mate.`,
       termsLine: '',
     };
   }
@@ -177,7 +179,7 @@ export function evaluateMateCandidate(soul, card = null, { era = null, firstMate
       qualities: qualities.phrases,
       summary: 'settled ashore',
       declineReason: 'Past sea-going years',
-      declineLine: `At ${age}, my ocean crossings are behind me, captain. Look for a younger waterman or roper down by the quay.`,
+      declineLine: `At ${age}, my ocean crossings are behind me, ${capAddress}. Look for a younger waterman or roper down by the quay.`,
       vettingLine: `I have seen enough winters ashore in ${portName} to know the sea belongs to younger knees.`,
       termsLine: '',
     };
@@ -196,7 +198,7 @@ export function evaluateMateCandidate(soul, card = null, { era = null, firstMate
       qualities: qualities.phrases,
       summary: 'settled ashore',
       declineReason: 'Settled trade & frail health',
-      declineLine: `${familyHook}, when I am neither stout of health nor bred to the sea? No, captain — ask along the waterfront for a boatman, fisher, or carpenter.`,
+      declineLine: `${familyHook}, when I am neither stout of health nor bred to the sea? No, ${capAddress} — ask along the waterfront for a boatman, fisher, or carpenter.`,
       vettingLine: `I keep my trade ashore here in ${portName}; an Atlantic watch would break me before Madeira.`,
       termsLine: '',
     };
@@ -223,7 +225,7 @@ export function evaluateMateCandidate(soul, card = null, { era = null, firstMate
       qualities: qualities.phrases,
       summary: 'settled in town trade',
       declineReason: 'Will not leave settled household & trade',
-      declineLine: `Leave ${kinBit}${livingBit}? I am a ${role || 'townsman'}, captain, not a deep-water mate. Try the waterfront — the fishers, boatmen, and ropers know who is looking for a berth.`,
+      declineLine: `Leave ${kinBit}${livingBit}? I am a ${role || 'townsman'}, ${capAddress}, not a deep-water mate. Try the waterfront — the fishers, boatmen, and ropers know who is looking for a berth.`,
       vettingLine: `My living stands here in ${portName}${livingBit}; I have no business commanding a watch at sea.`,
       termsLine: '',
     };
@@ -253,7 +255,7 @@ export function evaluateMateCandidate(soul, card = null, { era = null, firstMate
 
   const vettingLine = isSeaCalling
     ? `I have worked as ${roleDesc} here in ${portName} — ${qualities.summary}. Put me on your quarterdeck and I will keep your watch honest.`
-    : `I have made my way as ${roleDesc}, captain, not a master mariner, yet I am ${qualities.summary}. Give me a berth and I will earn my keep.`;
+    : `I have made my way as ${roleDesc}, ${capAddress}, not a master mariner, yet I am ${qualities.summary}. Give me a berth and I will earn my keep.`;
 
   const termsLine = `Sign me on for ${moneyWord(advanceCost)} advance ${kinReason}, and I will fetch my gear and follow you aboard at once.`;
 
@@ -550,11 +552,15 @@ export function answerCitizenQuestion({
   works = null,
   era = null,
   firstMate = null,
+  captain = null,
 } = {}) {
   const q = String(question ?? '').trim();
   const qLow = q.toLowerCase();
   const speakerId = Number.isFinite(soul?.id) ? soul.id : 0;
-  const evaluation = mateEval ?? evaluateMateCandidate(soul, card, { era, firstMate, portName });
+  const capAddress = captain ? captainHonorifics(captain).title : 'captain';
+  const capAge = Number.isFinite(captain?.age) ? captain.age : null;
+  const capGen = Number.isFinite(captain?.generation) ? captain.generation : 1;
+  const evaluation = mateEval ?? evaluateMateCandidate(soul, card, { era, firstMate, portName, captain });
   const pickIdx = (len, salt = 0) => (len > 0 ? Math.floor(adHash(`${speakerId}:${salt}:${qLow}`) * len) % len : 0);
   const liveLeads = refreshLeadsForPlayer(leads, streetEntries, playerPos);
 
@@ -589,7 +595,7 @@ export function answerCitizenQuestion({
         discoveredRumors: [],
         text: nav
           ? `${namedStreet.soul.name}? Just about ${nav.paces} paces ${nav.compassWord} of where we stand.`
-          : `${namedStreet.soul.name} is somewhere about ${portName} today, captain.`,
+          : `${namedStreet.soul.name} is somewhere about ${portName} today, ${capAddress}.`,
       };
     }
   }
@@ -637,7 +643,7 @@ export function answerCitizenQuestion({
         intent: 'leads',
         discoveredLeads: picked,
         discoveredRumors: [],
-        text: `Looking for a First Mate, captain? Ask after ${parts.join('; or ')}.`,
+        text: `Looking for a First Mate, ${capAddress}? Ask after ${parts.join('; or ')}.`,
       };
     }
     if (evaluation.willing) {
@@ -645,14 +651,14 @@ export function answerCitizenQuestion({
         intent: 'vet-mate',
         discoveredLeads: [],
         discoveredRumors: [],
-        text: `No better hand right in front of you than myself, captain. ${evaluation.vettingLine} ${evaluation.termsLine}`,
+        text: `No better hand right in front of you than myself, ${capAddress}. ${evaluation.vettingLine} ${evaluation.termsLine}`,
       };
     }
     return {
       intent: 'leads',
       discoveredLeads: [],
       discoveredRumors: [],
-      text: `Walk down along the ${portName} waterfront and market stalls, captain — the boatmen, fishers, and ropers gather there by the tide.`,
+      text: `Walk down along the ${portName} waterfront and market stalls, ${capAddress} — the boatmen, fishers, and ropers gather there by the tide.`,
     };
   }
 
@@ -662,7 +668,7 @@ export function answerCitizenQuestion({
     : null;
   const asksTrade = topicId === 'trade-rumor'
     || Boolean(matchingPortRumor)
-    || /\b(trade|cargo|market|price|prices|sell|sells|buy|profit|merchant|good|goods|charter|dispatch|coin|money|peso|funchal|madeira|seville|cadiz|porto|azores)\b/i.test(qLow);
+    || /\b(trade|cargo|market|price|prices|sell|sells|buy|profit|merchant|goods|charter|dispatch|coin|money|peso|funchal|madeira|seville|cadiz|porto|azores)\b/i.test(qLow);
   if (asksTrade) {
     const chosen = matchingPortRumor ?? (marketRumors.length ? marketRumors[pickIdx(marketRumors.length, 23)] : null);
     if (chosen) {
@@ -678,7 +684,7 @@ export function answerCitizenQuestion({
       intent: 'trade',
       discoveredLeads: [],
       discoveredRumors: [],
-      text: `Check the Harbour Master & Market at the quay, captain — oil, flour, wine, and cloth leave ${portName} cheap and pay best across the sea lanes.`,
+      text: `Check the Harbour Master & Market at the quay, ${capAddress} — oil, flour, wine, and cloth leave ${portName} cheap and pay best across the sea lanes.`,
     };
   }
 
@@ -722,7 +728,7 @@ export function answerCitizenQuestion({
       intent: 'news',
       discoveredLeads: [],
       discoveredRumors: [],
-      text: `A brisk spring tide at ${portName} today, captain — the Harbour Master has fresh charters posted on the quay.`,
+      text: `A brisk spring tide at ${portName} today, ${capAddress} — the Harbour Master has fresh charters posted on the quay.`,
     };
   }
 
@@ -744,15 +750,18 @@ export function answerCitizenQuestion({
 
   // 8. Warm, grounded period fallback
   const doingBit = doing && doing !== 'indoors' ? ` I am ${sanitizeCardProse(doing)} just now.` : '';
+  const pedigreeBit = capGen >= 2
+    ? ' Your house’s pennant is well remembered along this quay.'
+    : (capAge != null && capAge >= 55 ? ' Salt and silver in your hair — a seasoned commander of the ocean lanes.' : '');
   const hintBit = !firstMate
     ? (evaluation.willing
       ? ` If you seek a First Mate for your caravel, ask my terms.`
       : ` If you are hunting a First Mate or word on cargoes out of ${portName}, just ask.`)
-    : ` Ask me for trade word or harbour news if you need it, captain.`;
+    : ` Ask me for trade word or harbour news if you need it, ${capAddress}.`;
   return {
     intent: 'greeting',
     discoveredLeads: [],
     discoveredRumors: [],
-    text: `Good day, captain — ${soul?.name ?? 'at your service'}${soul?.role ? `, ${soul.role}` : ''}.${doingBit}${hintBit}`,
+    text: `Good day, ${capAddress} — ${soul?.name ?? 'at your service'}${soul?.role ? `, ${soul.role}` : ''}.${pedigreeBit}${doingBit}${hintBit}`,
   };
 }

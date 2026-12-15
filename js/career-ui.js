@@ -2,6 +2,23 @@
 // The start-of-session choice: carry on the saved voyage or begin another.
 import { formatJulianDate } from './voyage/ocean-climate.js';
 import { armBeforeErasing } from './voyage/voyage-controller.js';
+import {
+  CAPTAIN_ANCESTRIES,
+  CAPTAIN_COAT_SWATCHES,
+  CAPTAIN_EYE_SWATCHES,
+  CAPTAIN_FACIAL_HAIR,
+  CAPTAIN_HAIR_STYLES_FEMALE,
+  CAPTAIN_HAIR_STYLES_MALE,
+  CAPTAIN_HAIR_SWATCHES,
+  CAPTAIN_MAX_AGE,
+  CAPTAIN_MIN_AGE,
+  birthDateForAge,
+  captainAgeAt,
+  captainHonorifics,
+  captainLifeStageLabel,
+  normalizeCaptainProfile,
+  randomizeCaptainProfile,
+} from './captain-profile.js';
 
 export function careerSaveSummary(save) {
   const voyage = save?.voyage;
@@ -110,6 +127,7 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
   let retireArmed = false, retireArmedAt = 0, retireTimer = null;
   let refitNotice = null;
   let anchorSectionId = null;
+  let heirOpen = false, heirName = '', heirSex = 'female', heirSpouseAncestry = 'iberian', heirMessage = null;
   const standDownRetire = () => { clearTimeout(retireTimer); retireTimer = null; retireArmed = false; };
   const close = () => {
     standDownRetire();
@@ -448,9 +466,102 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     return section;
   }
   function retireSection(view) {
-    return careerEl('section', { class: 'port-section', id: 'port-sec-retire' }, careerEl('h3', { text: 'Retire ashore' }),
-      careerEl('p', { class: 'port-note', text: `All you own comes to ${careerMoney(view.currency, view.worth)}. Retiring ends this life at sea.` }),
-      careerButton(retireArmed ? 'Leave the sea for good?' : 'Retire ashore', 'retire', false, () => {
+    const cap = view.captainProfile ?? null;
+    const capAge = Number.isFinite(view.captainAge) ? Math.round(view.captainAge) : 26;
+    const capHon = cap ? captainHonorifics(cap) : { title: 'Captain' };
+    const dynasty = view.dynasty ?? { generation: 1, ancestors: [] };
+    const canHeir = typeof port.passHelmToHeir === 'function';
+    const section = careerEl('section', { class: 'port-section', id: 'port-sec-retire' },
+      careerEl('h3', { text: 'Dynasty & Retirement' }),
+      careerEl('p', { class: 'port-note', text: `${cap ? `${capHon.title} ${cap.name} · Age ${capAge} (${captainLifeStageLabel(capAge)}) · Generation ${dynasty.generation}. ` : ''}All you own comes to ${careerMoney(view.currency, view.worth)}.` }));
+
+    if (dynasty.ancestors?.length) {
+      const list = careerEl('div', { class: 'port-dynasty-list' });
+      for (const anc of dynasty.ancestors) {
+        list.append(careerEl('div', { class: 'port-dynasty-row' },
+          careerEl('strong', { text: `Gen ${anc.generation} · ${anc.name}` }),
+          careerEl('span', { text: `Retired age ${Math.round(anc.ageAtRetirement ?? anc.retiredAge ?? 55)} · ${careerMoney(view.currency, anc.worth ?? 0)}` })));
+      }
+      section.append(list);
+    }
+
+    if (heirMessage) {
+      section.append(careerEl('p', { class: 'port-note port-heir-notice', role: 'status', text: heirMessage }));
+    }
+
+    if (canHeir) {
+      const box = careerEl('div', { class: 'port-heir-box' });
+      const showForm = heirOpen || capAge >= 52;
+      if (!showForm) {
+        box.append(
+          careerEl('p', { class: 'port-note', text: 'When ready, pass your vessel, squadron, refits, and purse to your heir (+18–22 years, inherited Mendelian biometrics).' }),
+          careerButton('Retire & Pass Helm to Heir', 'open-heir', false, () => { heirOpen = true; heirMessage = null; render(); }, 'port-primary'),
+        );
+      } else {
+        const surname = cap?.name ? String(cap.name).trim().split(/\s+/).slice(-1)[0] : 'Mendes';
+        const nameInput = careerEl('input', {
+          type: 'text',
+          class: 'port-heir-input',
+          value: heirName,
+          placeholder: `Heir name (e.g. ${heirSex === 'female' ? 'Beatriz' : 'Afonso'} ${surname})`,
+          'aria-label': 'Heir name',
+        });
+        nameInput.oninput = () => { heirName = nameInput.value; };
+
+        const sexRow = careerEl('div', { class: 'port-heir-row' },
+          careerEl('span', { class: 'port-heir-label', text: 'Heir' }),
+          careerEl('div', { class: 'port-heir-seg' },
+            careerButton('Female', 'heir-sex-female', false, () => { heirSex = 'female'; render(); }, heirSex === 'female' ? 'is-active' : ''),
+            careerButton('Male', 'heir-sex-male', false, () => { heirSex = 'male'; render(); }, heirSex === 'male' ? 'is-active' : ''),
+          ));
+
+        const ancSelect = careerEl('select', { class: 'port-heir-select', 'aria-label': 'Second parent ancestry' });
+        for (const a of CAPTAIN_ANCESTRIES) {
+          const opt = careerEl('option', { value: a.id, text: a.label });
+          if (a.id === heirSpouseAncestry) opt.selected = true;
+          ancSelect.append(opt);
+        }
+        ancSelect.onchange = () => { heirSpouseAncestry = ancSelect.value; };
+        const ancRow = careerEl('div', { class: 'port-heir-row' },
+          careerEl('span', { class: 'port-heir-label', text: 'Other parent' }),
+          ancSelect);
+
+        const actions = careerEl('div', { class: 'port-actions' },
+          careerButton('Pass Helm to Heir (+20 yrs)', 'confirm-heir', false, () => {
+            standDownRetire();
+            const res = port.passHelmToHeir({
+              heirName: heirName.trim(),
+              heirSex,
+              spouseAncestry: heirSpouseAncestry,
+            });
+            if (res?.ok || res?.heirProfile) {
+              const heir = res.heirProfile ?? res.heir;
+              heirOpen = false;
+              heirName = '';
+              const nextHon = captainHonorifics(heir);
+              const heirAge = Math.round(res.heirAge ?? captainAgeAt(heir, res.nextDateMs));
+              const yrs = res.yearsPassed ?? res.yearsElapsed ?? 20;
+              heirMessage = `Generation ${res.dynasty.generation}: ${nextHon.title} ${heir.name} (age ${heirAge}) takes the helm ${yrs} years on.`;
+              anchorSectionId = 'port-sec-retire';
+              render();
+            }
+          }, 'port-primary'),
+          careerButton('Cancel', 'cancel-heir', false, () => { heirOpen = false; render(); }));
+
+        box.append(
+          careerEl('p', { class: 'port-note', text: 'Your flagship, squadron, refits, and purse pass to the next generation. Calendar advances 18–22 years and your heir inherits blended 48-locus traits.' }),
+          nameInput,
+          sexRow,
+          ancRow,
+          actions,
+        );
+      }
+      section.append(box);
+    }
+
+    section.append(
+      careerEl('p', { class: 'port-note', text: 'Or close the logbook altogether — final retirement ends this career.' }),
+      careerButton(retireArmed ? 'Leave the sea for good?' : 'Retire ashore (End career)', 'retire', false, () => {
         if (!retireArmed) {
           retireArmed = true; retireArmedAt = performance.now();
           retireTimer = setTimeout(() => { standDownRetire(); render(); }, RETIRE_STAND_DOWN_MS);
@@ -463,6 +574,7 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
         backdrop.remove();
         port.retire();
       }, retireArmed ? 'port-danger' : ''));
+    return section;
   }
   function render() {
     const view = port.view();
@@ -474,7 +586,8 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
       careerButton('Market', 'nav-market', false, jumpTo('port-sec-market')),
       careerButton('Ship’s business', 'nav-business', false, jumpTo('port-sec-business')),
       careerButton('Refits & Yard', 'nav-yard', false, jumpTo('port-sec-yard')),
-      careerButton('Squadron', 'nav-fleet', false, jumpTo('port-sec-fleet')));
+      careerButton('Squadron', 'nav-fleet', false, jumpTo('port-sec-fleet')),
+      careerButton('Dynasty', 'nav-dynasty', false, jumpTo('port-sec-retire')));
     const prevAnchorEl = anchorSectionId ? card.querySelector(`#${anchorSectionId}`) : null;
     const prevAnchorTop = prevAnchorEl ? prevAnchorEl.offsetTop - card.scrollTop : null;
     card.replaceChildren(
@@ -516,7 +629,7 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
 }
 
 // Diegetic 1-card Captain's Log opening banner shown on a fresh Career start at Lisbon dock.
-export function showOpeningLogCard(parent, { portName = 'Lisbon', purse = 400, currency = { singular: 'peso', plural: 'pesos' }, onWalkTown = null, onPortBusiness = null, onCastOff = null, onDismiss = null } = {}) {
+export function showOpeningLogCard(parent, { portName = 'Lisbon', purse = 400, currency = { singular: 'peso', plural: 'pesos' }, onWalkTown = null, onPortBusiness = null, onCastOff = null, onCustomizeCaptain = null, onDismiss = null } = {}) {
   parent.querySelector?.('#career-opening-card')?.remove();
   const card = careerEl('aside', { id: 'career-opening-card', role: 'region', 'aria-labelledby': 'opening-log-title' });
   const dismiss = () => { card.remove(); onDismiss?.(); };
@@ -529,6 +642,7 @@ export function showOpeningLogCard(parent, { portName = 'Lisbon', purse = 400, c
     careerEl('div', { class: 'opening-log-actions' },
       onWalkTown ? careerButton('Walk the town', 'opening-walk', false, () => { dismiss(); onWalkTown(); }, 'port-primary') : null,
       onPortBusiness ? careerButton('Harbour Master & Market', 'opening-port', false, () => { dismiss(); onPortBusiness(); }) : null,
+      onCustomizeCaptain ? careerButton('Customize Captain', 'opening-customize', false, () => { dismiss(); onCustomizeCaptain(); }) : null,
       onCastOff ? careerButton('Cast off', 'opening-sail', false, () => { dismiss(); onCastOff(); }) : null));
   parent.append(card);
   return card;
@@ -634,4 +748,321 @@ export function createMissionTracker(parent, { onPlot = () => {}, onOpenChart = 
   }
 
   return { root, update };
+}
+
+// Collapsible live Captain Appearance customizer mounted inside #captain-panel.
+// Every slider/swatch/toggle writes directly into the captain's 48-locus diploid genome
+// and GPU age/sex state with zero page reload and zero DOM teardown during drags.
+export function mountCaptainCustomizer(parent, {
+  getProfile = () => normalizeCaptainProfile(),
+  getDateMs = () => Date.UTC(1550, 2, 24, 8, 0, 0),
+  getDynasty = () => ({ generation: 1, ancestors: [] }),
+  onChange = () => {},
+  onOpenPreview = null,
+  onClosePreview = null,
+} = {}) {
+  const details = careerEl('details', { id: 'captain-customizer', class: 'cc-panel' });
+  const summaryTitle = careerEl('span', { class: 'cc-summary-title', text: 'Captain Identity & Appearance' });
+  const summaryMeta = careerEl('span', { class: 'cc-summary-meta', text: '' });
+  const summary = careerEl('summary', { class: 'cc-summary' }, summaryTitle, summaryMeta);
+  const body = careerEl('div', { class: 'cc-body' });
+  details.append(summary, body);
+
+  let lastSexRendered = null;
+  let randCounter = 1;
+
+  const current = () => normalizeCaptainProfile(getProfile?.(), getDateMs());
+  const emitPatch = (patch) => {
+    const base = current();
+    const next = normalizeCaptainProfile({ ...base, ...patch }, getDateMs());
+    onChange(next);
+    syncControls(next);
+  };
+
+  // Name + Randomize row
+  const nameInput = careerEl('input', { type: 'text', class: 'cc-name-input', 'aria-label': 'Captain name', maxlength: '40' });
+  nameInput.oninput = () => {
+    const v = nameInput.value.trim();
+    if (v) emitPatch({ name: v });
+  };
+  const randBtn = careerEl('button', { type: 'button', class: 'cc-rand-btn', text: 'Randomize' });
+  randBtn.onclick = () => {
+    const base = current();
+    const next = randomizeCaptainProfile({
+      sex: base.sex,
+      dateMs: getDateMs(),
+      seed: ((Date.now() ^ (randCounter++ * 2654435761)) >>> 0) || 1,
+    });
+    onChange(next);
+    syncControls(next);
+  };
+  const nameRow = careerEl('div', { class: 'cc-row cc-name-row' }, nameInput, randBtn);
+
+  // Female / Male live physical body toggle
+  const femaleBtn = careerEl('button', { type: 'button', class: 'cc-seg-btn', text: 'Female (Capitã)', 'data-sex': 'female' });
+  const maleBtn = careerEl('button', { type: 'button', class: 'cc-seg-btn', text: 'Male (Capitão)', 'data-sex': 'male' });
+  femaleBtn.onclick = () => {
+    const base = current();
+    if (base.sex === 'female') return;
+    const patch = { sex: 'female', hairStyle: 'bun', facialHair: 'none', genomeHex: null };
+    if (base.name === 'Diogo Vasconcelos') patch.name = 'Inês Vasconcelos';
+    emitPatch(patch);
+  };
+  maleBtn.onclick = () => {
+    const base = current();
+    if (base.sex === 'male') return;
+    const patch = { sex: 'male', hairStyle: 'wavy', genomeHex: null };
+    if (base.name === 'Inês Vasconcelos') patch.name = 'Diogo Vasconcelos';
+    emitPatch(patch);
+  };
+  const sexGroup = careerEl('div', { class: 'cc-seg-group', role: 'group', 'aria-label': 'Captain body' }, femaleBtn, maleBtn);
+
+  // Helper to build a labeled live range slider without rebuilding DOM on drag
+  const makeSlider = ({ id, label, min, max, step = 1, format = (v) => String(v), onInput }) => {
+    const valEl = careerEl('span', { class: 'cc-slider-val' });
+    const input = careerEl('input', { type: 'range', id, class: 'cc-range', min: String(min), max: String(max), step: String(step) });
+    input.oninput = () => {
+      const n = Number(input.value);
+      valEl.textContent = format(n);
+      onInput(n);
+    };
+    const row = careerEl('label', { class: 'cc-slider-row', for: id },
+      careerEl('span', { class: 'cc-slider-head' }, careerEl('span', { text: label }), valEl),
+      input);
+    return { row, input, valEl, format };
+  };
+
+  const ageSlider = makeSlider({
+    id: 'cc-age',
+    label: 'Age',
+    min: CAPTAIN_MIN_AGE,
+    max: CAPTAIN_MAX_AGE,
+    step: 1,
+    format: (v) => `${Math.round(v)} · ${captainLifeStageLabel(v)}`,
+    onInput: (age) => emitPatch({ birthDateMs: birthDateForAge(age, getDateMs()) }),
+  });
+
+  // Ancestry select
+  const ancestrySelect = careerEl('select', { id: 'cc-ancestry', class: 'cc-select', 'aria-label': 'Ancestry' });
+  for (const a of CAPTAIN_ANCESTRIES) ancestrySelect.append(careerEl('option', { value: a.id, text: a.label }));
+  ancestrySelect.onchange = () => {
+    const anc = CAPTAIN_ANCESTRIES.find((a) => a.id === ancestrySelect.value) ?? CAPTAIN_ANCESTRIES[0];
+    emitPatch({ ancestry: anc.id, skinTone: anc.defaultSkin, hairCurl: anc.defaultCurl, genomeHex: null });
+  };
+  const ancestryRow = careerEl('label', { class: 'cc-field-row', for: 'cc-ancestry' },
+    careerEl('span', { class: 'cc-label', text: 'Ancestry' }),
+    ancestrySelect);
+
+  const skinSlider = makeSlider({
+    id: 'cc-skin',
+    label: 'Complexion',
+    min: 0,
+    max: 100,
+    format: (v) => `${Math.round(v)}%`,
+    onInput: (v) => emitPatch({ skinTone: v / 100, genomeHex: null }),
+  });
+  const heightSlider = makeSlider({
+    id: 'cc-height',
+    label: 'Stature',
+    min: 0,
+    max: 100,
+    format: (v) => `${Math.round(156 + v * 0.34)} cm`,
+    onInput: (v) => emitPatch({ stature: v / 100, genomeHex: null }),
+  });
+  const buildSlider = makeSlider({
+    id: 'cc-build',
+    label: 'Build',
+    min: 0,
+    max: 100,
+    format: (v) => (v < 30 ? 'Lean' : v < 70 ? 'Athletic' : 'Broad'),
+    onInput: (v) => emitPatch({ build: v / 100, genomeHex: null }),
+  });
+  const curlSlider = makeSlider({
+    id: 'cc-curl',
+    label: 'Hair curl',
+    min: 0,
+    max: 100,
+    format: (v) => (v < 25 ? 'Straight' : v < 60 ? 'Wavy' : 'Coiled'),
+    onInput: (v) => emitPatch({ hairCurl: v / 100, genomeHex: null }),
+  });
+
+  const makeSwatches = (label, list, key, clearGenome = true) => {
+    const wrap = careerEl('div', { class: 'cc-swatch-list' });
+    const btns = new Map();
+    for (const item of list) {
+      const btn = careerEl('button', {
+        type: 'button',
+        class: 'cc-swatch',
+        title: item.label,
+        'aria-label': `${label}: ${item.label}`,
+        'data-swatch': item.id,
+      });
+      btn.style.backgroundColor = item.hex;
+      btn.onclick = () => emitPatch(clearGenome ? { [key]: item.id, genomeHex: null } : { [key]: item.id });
+      btns.set(item.id, btn);
+      wrap.append(btn);
+    }
+    const row = careerEl('div', { class: 'cc-swatch-row' },
+      careerEl('span', { class: 'cc-label', text: label }),
+      wrap);
+    return {
+      row,
+      setActive: (id) => {
+        for (const [k, btn] of btns) {
+          const on = k === id;
+          btn.classList.toggle('is-active', on);
+          btn.setAttribute('aria-pressed', String(on));
+        }
+      },
+    };
+  };
+
+  const hairSwatches = makeSwatches('Hair', CAPTAIN_HAIR_SWATCHES, 'hairColor', true);
+  const eyeSwatches = makeSwatches('Eyes', CAPTAIN_EYE_SWATCHES, 'eyeColor', true);
+  const coatSwatches = makeSwatches('Coat', CAPTAIN_COAT_SWATCHES, 'coatColor', false);
+
+  const hairStyleWrap = careerEl('div', { class: 'cc-pill-list' });
+  const hairStyleRow = careerEl('div', { class: 'cc-field-row cc-pill-row' },
+    careerEl('span', { class: 'cc-label', text: 'Hair style' }),
+    hairStyleWrap);
+
+  const beardWrap = careerEl('div', { class: 'cc-pill-list' });
+  const beardRow = careerEl('div', { class: 'cc-field-row cc-pill-row' },
+    careerEl('span', { class: 'cc-label', text: 'Beard' }),
+    beardWrap);
+
+  const dynastyFoot = careerEl('div', { class: 'cc-dynasty-foot' });
+
+  body.append(
+    nameRow,
+    sexGroup,
+    ageSlider.row,
+    ancestryRow,
+    skinSlider.row,
+    heightSlider.row,
+    buildSlider.row,
+    curlSlider.row,
+    hairSwatches.row,
+    eyeSwatches.row,
+    coatSwatches.row,
+    hairStyleRow,
+    beardRow,
+    dynastyFoot,
+  );
+
+  function rebuildStylePills(profile) {
+    const styles = profile.sex === 'female' ? CAPTAIN_HAIR_STYLES_FEMALE : CAPTAIN_HAIR_STYLES_MALE;
+    hairStyleWrap.replaceChildren(...styles.map((st) => {
+      const btn = careerEl('button', {
+        type: 'button',
+        class: `cc-pill${profile.hairStyle === st.id ? ' is-active' : ''}`,
+        text: st.label,
+        'data-hair-style': st.id,
+        'aria-pressed': String(profile.hairStyle === st.id),
+      });
+      btn.onclick = () => emitPatch({ hairStyle: st.id });
+      return btn;
+    }));
+
+    beardRow.hidden = profile.sex !== 'male';
+    if (profile.sex === 'male') {
+      beardWrap.replaceChildren(...CAPTAIN_FACIAL_HAIR.map((fh) => {
+        const btn = careerEl('button', {
+          type: 'button',
+          class: `cc-pill${profile.facialHair === fh.id ? ' is-active' : ''}`,
+          text: fh.label,
+          'data-facial-hair': fh.id,
+          'aria-pressed': String(profile.facialHair === fh.id),
+        });
+        btn.onclick = () => emitPatch({ facialHair: fh.id });
+        return btn;
+      }));
+    }
+    lastSexRendered = profile.sex;
+  }
+
+  function syncControls(profile = current()) {
+    const age = Math.round(captainAgeAt(profile, getDateMs()));
+    const hon = captainHonorifics(profile);
+    const dyn = getDynasty?.() ?? { generation: 1, ancestors: [] };
+    summaryMeta.textContent = `${hon.title} ${profile.name} · ${age}`;
+
+    if (document.activeElement !== nameInput) nameInput.value = profile.name;
+    femaleBtn.classList.toggle('is-active', profile.sex === 'female');
+    femaleBtn.setAttribute('aria-pressed', String(profile.sex === 'female'));
+    maleBtn.classList.toggle('is-active', profile.sex === 'male');
+    maleBtn.setAttribute('aria-pressed', String(profile.sex === 'male'));
+
+    ageSlider.input.value = String(age);
+    ageSlider.valEl.textContent = ageSlider.format(age);
+    ancestrySelect.value = profile.ancestry;
+
+    const sk = Math.round(profile.skinTone * 100);
+    skinSlider.input.value = String(sk);
+    skinSlider.valEl.textContent = skinSlider.format(sk);
+
+    const ht = Math.round(profile.stature * 100);
+    heightSlider.input.value = String(ht);
+    heightSlider.valEl.textContent = heightSlider.format(ht);
+
+    const bd = Math.round(profile.build * 100);
+    buildSlider.input.value = String(bd);
+    buildSlider.valEl.textContent = buildSlider.format(bd);
+
+    const cr = Math.round(profile.hairCurl * 100);
+    curlSlider.input.value = String(cr);
+    curlSlider.valEl.textContent = curlSlider.format(cr);
+
+    hairSwatches.setActive(profile.hairColor);
+    eyeSwatches.setActive(profile.eyeColor);
+    coatSwatches.setActive(profile.coatColor);
+
+    if (lastSexRendered !== profile.sex) {
+      rebuildStylePills(profile);
+    } else {
+      for (const btn of hairStyleWrap.querySelectorAll('.cc-pill')) {
+        const on = btn.dataset.hairStyle === profile.hairStyle;
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-pressed', String(on));
+      }
+      for (const btn of beardWrap.querySelectorAll('.cc-pill')) {
+        const on = btn.dataset.facialHair === profile.facialHair;
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-pressed', String(on));
+      }
+    }
+
+    dynastyFoot.textContent = dyn.generation > 1
+      ? `House lineage · Generation ${dyn.generation} (${dyn.ancestors?.length ?? 0} predecessor${(dyn.ancestors?.length ?? 0) === 1 ? '' : 's'})`
+      : 'Generation 1 · Live 48-locus physical genome';
+  }
+
+  details.addEventListener('toggle', () => {
+    if (details.open) {
+      syncControls();
+      onOpenPreview?.();
+    } else {
+      onClosePreview?.();
+    }
+  });
+
+  parent.prepend ? parent.prepend(details) : parent.append(details);
+  syncControls();
+
+  return {
+    root: details,
+    open() {
+      if (!details.open) {
+        details.open = true;
+      } else {
+        syncControls();
+        onOpenPreview?.();
+      }
+    },
+    close() {
+      if (details.open) details.open = false;
+    },
+    isOpen: () => Boolean(details.open),
+    sync: () => syncControls(),
+  };
 }
