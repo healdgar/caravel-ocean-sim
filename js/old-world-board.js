@@ -3522,8 +3522,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
 
   /* ---- inland water: carve fluvial river/canal troughs and ponds, stand masonry weirs, and build hydraulic water ribbons ---- */
   const n = grid.n;
-  const uncarved = heights ? heights.slice() : null;
-  const origAt = uncarved ? ((x, z) => fieldAt(uncarved, grid, x, z)) : heightAt;
+  let uncarved = heights ? heights.slice() : null;
+  let origAt = uncarved ? ((x, z) => fieldAt(uncarved, grid, x, z)) : heightAt;
   const waterVerts = [], waterIdx = [];
   const pushWaterVert = (wx, wy, wz, kind, vx, vz, alongS, halfWidth, localDepth, bankB, thalwegB, eddy, riffle) => {
     const id = waterVerts.length / 12;
@@ -4792,6 +4792,9 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     vertices: new Float32Array(waterVerts),
     indices: new Uint32Array(waterIdx),
   } : null;
+  // Release temporary builder arrays immediately so returned closures in layBoardCountry never pin ~26 MB in V8 Context.
+  waterVerts.length = 0;
+  waterIdx.length = 0;
 
   // River and pond carving above may lower `heights` beneath bankside buildings that were seated against the
   // uncarved survey earlier in this pass. Re-seat every non-waterside building (and its attached street fronts)
@@ -4847,6 +4850,8 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       i += span;
     }
   }
+  uncarved = null;
+  origAt = null;
 
   /* ---- the town on the lattice: where it stands, how far beyond it each point lies, how near its middle ---- */
   const urbanMark = new Uint8Array(n * n), early = new Float32Array(n * n).fill(-1);
@@ -5127,11 +5132,23 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       milliseconds: typeof performance === 'object' ? performance.now() - started : 0,
     },
   };
+  const riverCut = (riverCuts.length || bankVerts.length)
+    ? { cuts: riverCuts, bankVerts: new Float32Array(bankVerts), bankIndices: new Uint32Array(bankIndices) }
+    : null;
+  // Release remaining plain-JS build arrays so closures returned below (groundAt, treesAt, parcelAt, rebuildHerds) do not retain them.
+  bankVerts.length = 0;
+  bankIndices.length = 0;
+  blocks.length = 0;
+  typed.length = 0;
+  typedTypes.length = 0;
+  typedBlocks.length = 0;
+  typedSlopes.length = 0;
+  typedRefs.length = 0;
   return {
     plan, town, roads, parcelAt, places, seat, inlandWater, ponds, herds, rebuildHerds, wildlife: wildlife.ecology, loneTrees, bridges,
     chimneys, burningSites, forgeLights, constructionYards, windmillClearings,
     wallCurtains: builtWallSegments,
-    riverCut: (riverCuts.length || bankVerts.length) ? { cuts: riverCuts, bankVerts: new Float32Array(bankVerts), bankIndices: new Uint32Array(bankIndices) } : null,
+    riverCut,
     riverReaches,
     // Who mans the seat, by the model's own roll on the board's day: its port's posts are manned from it (js/crew.js).
     watch: seat.watch ? { ...seat.watch, place: seat.name, day: board.day ?? 0 } : null,

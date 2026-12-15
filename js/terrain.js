@@ -83,8 +83,8 @@ function hash32Forest(value) {
 }
 
 const FORESHORE_PALMS_MAX = 520;
-// Roots in each array a section is planted into: 12 MB of records.
-const FOREST_ROOT_CHUNK = 262144;
+// Max roots in each chunk array a section is planted into: 3 MB strips for tight spatial trunk-grid windowing & low GC churn.
+const FOREST_ROOT_CHUNK = 65536;
 const GROUND_COVER_STREET_GAP_M = 0.4;
 const SPECIES_SHADE_TOLERANCE = Object.freeze({
   ceiba: 0.25,
@@ -199,18 +199,20 @@ function createForestRetargeter(
     return protoCount - 1;
   };
 
-  // A section's roots are written straight into arrays of records a fixed number of roots long, each filled before
-  // the next is made, and the last cut to what it holds. They are never joined: the forest holds each where it lies
-  // (js/forest-scenery.js), so a section's planting takes no more than its roots and one array besides.
-  const rootChunks = (chunkRoots = FOREST_ROOT_CHUNK) => {
+  // A section's roots are written straight into bounded chunk arrays, growing from a compact first chunk up to
+  // chunkRoots so small sections (e.g. foreshore palms) avoid 12 MB staging waste and large groves split into
+  // spatially coherent strips for near-focus trunk grids (js/forest-scenery.js).
+  const rootChunks = (chunkRoots = FOREST_ROOT_CHUNK, { firstChunk = Math.min(chunkRoots, 4096), maxTrees = Infinity } = {}) => {
     const chunks = [];
-    let data = null, length = 0, count = 0;
+    let data = null, length = 0, count = 0, nextRoots = Math.max(256, Math.min(chunkRoots, firstChunk));
     return {
       push(x, y, z, scale, yaw, r, g, b, kind, sink, identityZ, struck) {
         if (!data || length === data.length) {
-          data = new Float32Array(chunkRoots * 12);
+          const cap = Number.isFinite(maxTrees) ? Math.max(1, Math.min(nextRoots, maxTrees - count)) : nextRoots;
+          data = new Float32Array(cap * 12);
           chunks.push(data);
           length = 0;
+          nextRoots = Math.min(chunkRoots, nextRoots * 4);
         }
         data[length] = x; data[length + 1] = y; data[length + 2] = z; data[length + 3] = scale;
         data[length + 4] = yaw; data[length + 5] = r; data[length + 6] = g; data[length + 7] = b;
@@ -276,9 +278,11 @@ function createForestRetargeter(
     const span = region.span ?? 8192;
     const areaScale = span < 4096 ? Math.max(0.45, Math.min(1, Math.pow(span / 4096, 1.15))) : 1;
     const effectiveSecMaxRoots = Math.max(64, Math.round(secMaxRoots * areaScale));
-    const cacheKey = `${activeClimate.koppenCode ?? activeClimate.climate}:${protoCount}:${effectiveSecMaxRoots}:${span}:${heightFingerprint(secPack.heights)}:${secPack.port?.waterfront?.length ?? 0}:${secPack.city?.count ?? 0}`;
+    const cacheKey = `${activeClimate.koppenCode ?? activeClimate.climate}:${protoCount}:${span}:${heightFingerprint(secPack.heights)}:${secPack.port?.waterfront?.length ?? 0}:${secPack.city?.count ?? 0}`;
     const cachedPlanted = cachedFor(secPack._cachedForestPlanted, cacheKey);
-    if (cachedPlanted) return cachedPlanted.roots;
+    if (cachedPlanted && (!cachedPlanted.capped ? (cachedPlanted.roots.length / 12) <= effectiveSecMaxRoots : cachedPlanted.budget === effectiveSecMaxRoots)) {
+      return cachedPlanted.roots;
+    }
 
     const x0 = region.x - span * 0.5;
     const z0 = region.z - span * 0.5;
@@ -814,7 +818,7 @@ function createForestRetargeter(
       }
     }
     const planted = secRoots.slice(0, totalPlaced * 12);
-    secPack._cachedForestPlanted = { key: cacheKey, owner, roots: planted };
+    secPack._cachedForestPlanted = { key: cacheKey, owner, roots: planted, budget: effectiveSecMaxRoots, capped: totalPlaced >= effectiveSecMaxRoots };
     return planted;
   };
 
@@ -863,7 +867,7 @@ function createForestRetargeter(
     const groveRimMinGy = Math.max(1.05, groveSpringHi + 0.25);
     const climateTint = activeClimate.foliageTint ?? (isTrop ? [0.78, 1.12, 0.68] : [1.0, 1.0, 1.0]);
     const harbour = port?.center ?? proceduralPack.port?.center ?? proceduralPack.region;
-    const out = rootChunks();
+    const out = rootChunks(FOREST_ROOT_CHUNK, { firstChunk: 16384, maxTrees });
     const state = { overflowed: false };
     const visit = (x, z, kind, scale, yaw, seed) => {
       if (state.overflowed) return;
@@ -1739,7 +1743,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     updateGroundResidency(camera);
     const localCam = {x:camera.x-worldOffset.x,z:camera.z-worldOffset.z};
     if(Number.isFinite(localCam.x)&&Number.isFinite(localCam.z)){
-      forestNear=localCam;
+      // Keep forestNear stable across local walking/harbor motion (512 m hysteresis) so ring-2 section sort order never
+      // oscillates and thrashes grove caches; forest.setFocus tracks exact localCam (with its own 350 m hysteresis) for near trunk grids.
+      if(!forestNear||Math.hypot(localCam.x-forestNear.x,localCam.z-forestNear.z)>512)forestNear=localCam;
+      forest?.setFocus?.(localCam.x,localCam.z);
       vineyardNear=localCam;
       if(forestSectionsReleased>0&&forestHeldAt&&Math.hypot(localCam.x-forestHeldAt.x,localCam.z-forestHeldAt.z)>(activeRegion.span??8192)*0.25)scheduleNeighborTreeRebuild();
       if(vineyardContinuum&&vineyardClipped&&vineyardHeldAt&&Math.hypot(localCam.x-vineyardHeldAt.x,localCam.z-vineyardHeldAt.z)>450){
@@ -1906,7 +1913,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       ?await retargetForestPackToProceduralAsync(forestPack,proceduralPack,baseGroundSample,{isMobile,maxRootCapacity:streamMaxRoots,climateProfile:activeClimate,stand:grovePack,rootCapacity,near:forestNear,owner:forestOwner},()=>terrainDisposed)
       :forestPack;
     if(terrainDisposed||!activeForestPack)return null;
-    const made=await createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,terrainSource:TERRAIN_FINISH_ONLY,pack:activeForestPack,groundSample:proceduralPack?null:groundSample,savedStrikes:portDamage?.forestStrikes?.(forestStrikeKey)??null,strikeOrigin:{x:activeRegion.x??0,z:activeRegion.z??0},onStrikesChanged:trees=>portDamage?.setForestStrikes?.(forestStrikeKey,trees),isMobile}).catch(error=>{forestFailure=error.message;console.error('forest continuum',error);return null;});
+    const made=await createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,terrainSource:TERRAIN_FINISH_ONLY,pack:activeForestPack,groundSample:proceduralPack?null:groundSample,savedStrikes:portDamage?.forestStrikes?.(forestStrikeKey)??null,strikeOrigin:{x:activeRegion.x??0,z:activeRegion.z??0},focus:forestNear??activeRegion,onStrikesChanged:trees=>portDamage?.setForestStrikes?.(forestStrikeKey,trees),isMobile}).catch(error=>{forestFailure=error.message;console.error('forest continuum',error);return null;});
     if(terrainDisposed){made?.destroy?.();return null;}
     forest=made;
     if(forest)meadowTrees=meadowTreesOf(activeForestPack);
@@ -2481,16 +2488,32 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     if(!adjRec?.rawHeights||!proceduralPack)return;
     const sReg=adjRec.region;
     const prevConn=adjRec.connectedEdges;
+    const prevHeights=adjRec.heights;
     restitchCoastalSection(
       adjRec,
       {...proceduralPack,region:activeRegion,heights,rawHeights:proceduralPack.rawHeights||heights},
       (sx,sz,inc)=>(sx===adjRec.secX&&sz===adjRec.secZ)?null:getSectionAt(sx,sz,inc),
       {taperUnconnectedOuter:true,refreshTextures:false,skipMesh:true}
     );
-    adjRec._cachedForestPlanted=null;
+    let maxHeightDiff=Infinity;
+    if(prevHeights&&adjRec.heights&&prevHeights.length===adjRec.heights.length){
+      maxHeightDiff=0;
+      for(let i=0;i<prevHeights.length;i++){
+        const d=Math.abs(adjRec.heights[i]-prevHeights[i]);
+        if(d>maxHeightDiff)maxHeightDiff=d;
+      }
+    }
+    if(maxHeightDiff<=0.01&&prevHeights){
+      adjRec.heights=prevHeights;
+    }
+    if(maxHeightDiff>0.05){
+      adjRec._cachedForestPlanted=null;
+    }
     if(adjRec.mesh?.vertices){adjRec.landKind=landKind(adjRec.mesh.vertices,Math.round(Math.sqrt(adjRec.heights.length)));adjRec.mesh=null;}
-    landPiece(adjRec.key,landSectionSpec(adjRec));
-    craters?.invalidate(sReg);
+    if(maxHeightDiff>0.01){
+      landPiece(adjRec.key,landSectionSpec(adjRec));
+      craters?.invalidate(sReg);
+    }
     const connSame=Boolean(prevConn&&adjRec.connectedEdges
       &&prevConn.west===adjRec.connectedEdges.west&&prevConn.east===adjRec.connectedEdges.east
       &&prevConn.north===adjRec.connectedEdges.north&&prevConn.south===adjRec.connectedEdges.south);
@@ -2504,9 +2527,12 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     adjRec.meadowGrass?.sync?.({region:sReg,heights:adjRec.heights,biome:adjRec.biome,beaches:adjRec.beaches,port:adjRec.port});
   }
 
-  let treeRebuildTimer=null,treeRebuildEpoch=0,treeRebuildRunning=false,treeRebuildQueued=false;
+  let treeRebuildTimer=null,treeRebuildEpoch=0,treeRebuildRunning=false,treeRebuildQueued=false,initialMocksSeeding=false,deferredInitialTreeRebuild=false;
   function rebuildNeighborTreeInstances(){
     if(terrainDisposed||!proceduralPack)return;
+    if(treeRebuildTimer!==null){clearTimeout(treeRebuildTimer);treeRebuildTimer=null;}
+    treeRebuildEpoch++;
+    treeRebuildQueued=false;
     updateRegionalElevationGrid();
     if(forest&&forestPack){
       const extraSections=Array.from(loadedSections.values());
@@ -2534,6 +2560,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   }
   function scheduleNeighborTreeRebuild(delayMs=120){
     if(terrainDisposed||!proceduralPack)return;
+    if(initialMocksSeeding){deferredInitialTreeRebuild=true;return;}
     if(treeRebuildTimer!==null){clearTimeout(treeRebuildTimer);treeRebuildTimer=null;}
     if(treeRebuildRunning){treeRebuildQueued=true;return;}
     treeRebuildTimer=setTimeout(()=>{
@@ -2827,6 +2854,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       if((dx!==0||dz!==0)&&Math.abs(dx)<=4&&Math.abs(dz)<=4)plannedSections.add(`${dx},${dz}`);
     }
     // Spread mock section synthesis across rendered frames (1 section per frame) instead of blocking one frame for 1+ seconds.
+    initialMocksSeeding=true;
+    deferredInitialTreeRebuild=false;
     (async()=>{
       let addedMocks=0;
       try{
@@ -2839,14 +2868,22 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
           }
         }
       }finally{
-        if(myEpoch===sectionEpoch)plannedSections.clear();
+        if(myEpoch===sectionEpoch){
+          plannedSections.clear();
+          initialMocksSeeding=false;
+        }
       }
-      if(!terrainDisposed&&myEpoch===sectionEpoch&&(addedMocks||bordersModified))scheduleNeighborTreeRebuild(320);
+      if(!terrainDisposed&&myEpoch===sectionEpoch&&(addedMocks||bordersModified||deferredInitialTreeRebuild)){
+        deferredInitialTreeRebuild=false;
+        scheduleNeighborTreeRebuild(220);
+      }
     })();
   }
 
   function resetStreamedSections(){
     sectionEpoch++;
+    initialMocksSeeding=false;
+    deferredInitialTreeRebuild=false;
     sectionQueue.length=0;
     queuedSections.clear();
     plannedSections.clear();
@@ -2900,7 +2937,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
           if((nx===0&&nz===0)||Math.abs(nx)>4||Math.abs(nz)>4)continue;
           const nKey=`${nx},${nz}`;
           const adjInMosaic=Boolean(proceduralPack.regionalDem)||(Math.abs(nx)<=2&&Math.abs(nz)<=2);
-          if(!loadedSections.has(nKey)&&!queuedSections.has(nKey)&&(adjInMosaic||doesNeighborBorderHaveLand(nx,nz))){
+          if(!loadedSections.has(nKey)&&!queuedSections.has(nKey)&&!plannedSections.has(nKey)&&(adjInMosaic||doesNeighborBorderHaveLand(nx,nz))){
             if(syncMocks){
               ensureMockSection(nx,nz,{rebuildTrees:false});
               addedMocks++;
@@ -2937,6 +2974,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   };
   const willAutoUpgrade1550=Boolean(proceduralPack&&!preloaded1550&&search.get('discover')!=='1'&&search.get('era')!=='2026');
   if(proceduralPack&&!willAutoUpgrade1550){
+    initialMocksSeeding=true;
     whenStartupSettled(()=>seedInitialCoastalSections(),60);
   }
 
@@ -3126,13 +3164,18 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   if(proceduralPack&&search.get('publicClimate')!=='off'){
     fetchPublicClimateProfile(activeRegion.latitude,activeRegion.longitude,{region:activeRegion}).then(liveClimate=>{
       if(terrainDisposed||!liveClimate)return;
-      const prevKoppen=activeClimate?.koppenCode;
+      const prevClimate=activeClimate;
+      const prevKoppen=prevClimate?.koppenCode;
       activeClimate=liveClimate;
       discovery.climate=liveClimate;
-      if(liveClimate.source==='nasa-power-climatology'||liveClimate.koppenCode!==prevKoppen){
+      const densityDiff=Math.abs((liveClimate.canopyDensityMultiplier??1)-(prevClimate?.canopyDensityMultiplier??1));
+      const climateChanged=liveClimate.koppenCode!==prevKoppen||densityDiff>=0.08;
+      if(climateChanged){
         proceduralPack._cachedForestPlanted=null;
         for(const sec of loadedSections.values())sec._cachedForestPlanted=null;
-        rebuildNeighborTreeInstances();
+        scheduleNeighborTreeRebuild(180);
+      }
+      if(liveClimate.source==='nasa-power-climatology'||climateChanged){
         notifyDiscovery();
       }
     }).catch(()=>{/* retain fallback climate */});

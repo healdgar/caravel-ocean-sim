@@ -564,6 +564,11 @@ const MOBILE_FOREST_ROOT_CAPACITY=600000;
 const DESKTOP_FOREST_ROOT_BYTES=256*1024*1024;
 const FOREST_MAX_STOOD_MOBILE=131072;
 const FOREST_MAX_STOOD_DESKTOP=1048576;
+// CPU trunk collision grids stay resident only for slabs within reach of the player/camera focus
+// (covering full cannonball ballistics <= 2.5 km + ashore canopy pullback while GPU draws all distant sections).
+const TRUNK_GRID_BUILD_RADIUS_M=4200;
+const TRUNK_GRID_EVICT_RADIUS_M=5600;
+const TRUNK_GRID_FOCUS_STEP_M=350;
 export function forestRootCapacity(device){
   const limits=device?.limits??{};
   const bytes=Math.min(limits.maxStorageBufferBindingSize??134217728,limits.maxBufferSize??268435456,DESKTOP_FOREST_ROOT_BYTES);
@@ -653,7 +658,7 @@ export async function selectForestContinuumPlan(device, packManifest, { isMobile
 }
 
 export async function createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat,shadowUniform:casterShadowUniform=null,terrainSource,pack,groundSample,
-  savedStrikes=null,strikeOrigin={x:0,z:0},onStrikesChanged=null,isMobile=false,fetchAsset=fetch}){
+  savedStrikes=null,strikeOrigin={x:0,z:0},focus=null,onStrikesChanged=null,isMobile=false,fetchAsset=fetch}){
   if(samples<2)throw Error('Forest leaf coverage requires MSAA');
   const m=pack.manifest,allocated=[],B=GPUBufferUsage,P=m.prototypes.length;
   const make=(data,usage,label)=>{if(data.byteLength>device.limits.maxBufferSize)throw Error(label+' exceeds GPU maxBufferSize');const b=device.createBuffer({size:Math.max(4,data.byteLength),usage:usage|B.COPY_DST,label});allocated.push(b);if(data.byteLength)device.queue.writeBuffer(b,0,data);return b;};
@@ -1066,16 +1071,42 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
     // A pack's trees are struck as the wood measured for their species (js/forest-trunk-shapes.js). Full-grown trees are
     // not the size of the trees measured, so for them that wood is made as tall as each kind of tree and as stout in the trunk.
     let trunkGrid=null,trunkBuild=0;
+    let trunkFocus=focus&&Number.isFinite(focus.x)&&Number.isFinite(focus.z)?{x:focus.x,z:focus.z}:null;
+    const slabDistanceSq=(slab,fx,fz)=>{
+      if(!slab||!(slab.minX<=slab.maxX&&slab.minZ<=slab.maxZ))return Infinity;
+      const dx=fx<slab.minX?slab.minX-fx:(fx>slab.maxX?fx-slab.maxX:0);
+      const dz=fz<slab.minZ?slab.minZ-fz:(fz>slab.maxZ?fz-slab.maxZ:0);
+      return dx*dx+dz*dz;
+    };
     const publishTrunks=()=>{
       const list=order.map(part=>grids.get(part)).filter(Boolean);
       trunkGrid=list.length?{grids:list,trees:list.reduce((sum,grid)=>sum+grid.trees,0)}:null;
     };
     const rebuildTrunks=async()=>{
-      const build=++trunkBuild;publishTrunks();
-      try{
-        for(const part of order){
+      const build=++trunkBuild;
+      const focusNow=trunkFocus;
+      const buildR2=TRUNK_GRID_BUILD_RADIUS_M*TRUNK_GRID_BUILD_RADIUS_M;
+      const evictR2=TRUNK_GRID_EVICT_RADIUS_M*TRUNK_GRID_EVICT_RADIUS_M;
+      if(focusNow){
+        for(const part of [...grids.keys()]){
           const slab=slabs.get(part);
-          if(!slab||grids.has(part))continue;
+          if(!slab||slabDistanceSq(slab,focusNow.x,focusNow.z)>evictR2)grids.delete(part);
+        }
+      }
+      publishTrunks();
+      const pending=[];
+      for(const part of order){
+        const slab=slabs.get(part);
+        if(!slab||grids.has(part))continue;
+        const d2=focusNow?slabDistanceSq(slab,focusNow.x,focusNow.z):0;
+        if(focusNow&&d2>buildR2)continue;
+        pending.push({part,slab,d2});
+      }
+      if(focusNow&&pending.length>1)pending.sort((a,b)=>a.d2-b.d2);
+      try{
+        for(const {part,slab} of pending){
+          if(destroyed||build!==trunkBuild)return;
+          if(!slabs.has(part)||grids.has(part))continue;
           const grid=await buildForestTrunkGridAsync(part,slab.count,trunkShapes,{isCancelled:()=>destroyed||build!==trunkBuild||!slabs.has(part)});
           if(destroyed||build!==trunkBuild)return;
           if(grid&&slabs.has(part)){grids.set(part,grid);publishTrunks();}
@@ -1109,9 +1140,24 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
       return null;
     };
     const saveStrikes=()=>{onStrikesChanged?.(forestStrikesToSave(strikes,strikeOrigin));};
-    const release=()=>{destroyed=true;if(upgradeTimer!==null){clearTimeout(upgradeTimer);upgradeTimer=null;}abort.abort();const c=forestCards;forestCards=null;const oa=ownedAtlas;ownedAtlas=null;oa?.release?.();retire([c?.atlas,...allocated,blocksBuf,blockListBuf,roots,scene,surfaces]);};
+    const release=()=>{destroyed=true;trunkBuild++;if(upgradeTimer!==null){clearTimeout(upgradeTimer);upgradeTimer=null;}abort.abort();slabs.clear();grids.clear();order=[];trunkGrid=null;const c=forestCards;forestCards=null;const oa=ownedAtlas;ownedAtlas=null;oa?.release?.();retire([c?.atlas,...allocated,blocksBuf,blockListBuf,roots,scene,surfaces]);};
     return {stats,trunksReady,
       get trunks(){return trunkGrid;},
+      setFocus(x,z){
+        if(destroyed||!Number.isFinite(x)||!Number.isFinite(z))return;
+        if(trunkFocus&&Math.hypot(x-trunkFocus.x,z-trunkFocus.z)<TRUNK_GRID_FOCUS_STEP_M)return;
+        trunkFocus={x,z};
+        const buildR2=TRUNK_GRID_BUILD_RADIUS_M*TRUNK_GRID_BUILD_RADIUS_M;
+        const evictR2=TRUNK_GRID_EVICT_RADIUS_M*TRUNK_GRID_EVICT_RADIUS_M;
+        let evicted=false,needsBuild=false;
+        for(const [part,slab] of slabs){
+          const d2=slabDistanceSq(slab,x,z);
+          if(d2>evictR2&&grids.has(part)){grids.delete(part);evicted=true;}
+          else if(d2<=buildR2&&!grids.has(part)){needsBuild=true;}
+        }
+        if(needsBuild)rebuildTrunks();
+        else if(evicted)publishTrunks();
+      },
       updatePack(nextPack){
         if(destroyed||!nextPack?.manifest)return;
         applySections(forestPackSections(nextPack));

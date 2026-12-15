@@ -22,7 +22,7 @@ import { LAND_CRATER_TILE_M } from './wgsl/land-craters.js';
 import { streetEdgeAt, unpackRouteHalfWidthSlope } from './town-streets.js';
 import { MEADOW_MIX_ROLES } from './meadow-continuum.js';
 import {
-  meadowSpecies, MEADOW_SHAPE, MEADOW_GROUND_MIX, meadowCropMixes, meadowLitterMixes, meadowGrowthDay, bakeMeadowGroundFields, layMeadowLitter, layMeadowLitterAsync, meadowTreesSignature, meadowTreesOverlapParts, MEADOW_LITTER,
+  meadowSpecies, MEADOW_SHAPE, MEADOW_GROUND_MIX, meadowCropMixes, meadowLitterMixes, meadowGrowthDay, bakeMeadowGroundFields, clearMeadowLitter, layMeadowLitter, layMeadowLitterAsync, meadowTreesSignature, meadowTreesOverlapParts, MEADOW_LITTER,
 } from './meadow-crops.js';
 import { meadowSeasonalWildMixes } from './meadow-phenology.js';
 import { createBotanicalFlora } from './botanical-flora.js';
@@ -52,6 +52,14 @@ const MEADOW_BLADE_ROOM = Object.freeze({
 });
 // A phone draws its narrowest blades this much wider, and so fewer of them.
 const MEADOW_BLADE_MOBILE_COARSER = 1.25;
+// Weak identity tags for forest root chunks so meadow grass never pins stale 12 MB Float32Arrays in closure state.
+const meadowTreePartIds = new WeakMap();
+let nextMeadowTreePartId = 1;
+const meadowTreePartId = (part) => {
+  let id = meadowTreePartIds.get(part);
+  if (!id) { id = nextMeadowTreePartId++; meadowTreePartIds.set(part, id); }
+  return id;
+};
 
 // Each coast's sward, by its climate: three mixes in the roles of MEADOW_MIX_ROLES, each of species with their share
 // of the mix, their colour at the foot and the tip (linear), height and width (m), how far they droop at rest, how
@@ -1101,58 +1109,67 @@ export async function createMeadowGrass({
   let coverTexels = 0;
   let active = false;
   let destroyed = false;
-  // The furlongs' crops, set out once a board and region; the litter is laid over a copy whenever the trees change.
-  let fields = null, fieldsOf = null, treesOf = null, lastParts = null, litterEpoch = 0, fieldTexels = 0, litterTexels = 0;
-  function samePartList(a, b) {
+  // The furlongs' crops and tree litter are baked on demand, updated in-place without cloning 64 MB staging buffers,
+  // and released from CPU heap as soon as groundTexture receives the upload.
+  let fields = null, fieldsOf = null, treesOf = null, lastPartIds = null, litterEpoch = 0, fieldTexels = 0, litterTexels = 0;
+  function sameIdList(a, b) {
     if (!a || !b || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     return true;
   }
   function layGround(force = false, { asyncLitter = false } = {}) {
     const tropical = coast;
-    let fieldsRebuilt = false;
-    if (!fields || fieldsOf?.board !== curBoard || fieldsOf?.region !== curRegion || fieldsOf?.port !== curPort) {
-      fields = bakeMeadowGroundFields({ region: curRegion, board: curBoard, port: curPort, city: curCity, size: groundSize, tropical });
-      fieldsOf = { board: curBoard, region: curRegion, port: curPort };
-      let n = 0;
-      for (let i = 0; i < fields.length; i += 4) if (fields[i] !== 0) n++;
-      fieldTexels = n;
-      fieldsRebuilt = true;
-      force = true;
-      lastParts = null;
-    }
+    const fieldsKeyChanged = !fieldsOf || fieldsOf.board !== curBoard || fieldsOf.region !== curRegion || fieldsOf.port !== curPort || fieldsOf.city !== curCity;
     const overlapParts = meadowTreesOverlapParts(curRegion, curTrees);
-    if (!force && samePartList(overlapParts, lastParts)) return;
+    const overlapIds = overlapParts.map(meadowTreePartId);
+    if (!force && !fieldsKeyChanged && sameIdList(overlapIds, lastPartIds)) return;
     const signature = meadowTreesSignature(curRegion, curTrees);
-    if (!force && signature === treesOf) {
-      lastParts = overlapParts;
+    if (!force && !fieldsKeyChanged && signature === treesOf) {
+      lastPartIds = overlapIds;
       return;
     }
+    let map;
+    if (fields && !fieldsKeyChanged) {
+      map = fields;
+      clearMeadowLitter(map);
+    } else {
+      map = bakeMeadowGroundFields({ region: curRegion, board: curBoard, port: curPort, city: curCity, size: groundSize, tropical });
+      fieldsOf = { board: curBoard, region: curRegion, port: curPort, city: curCity };
+      let n = 0;
+      for (let i = 0; i < map.length; i += 4) if (map[i] !== 0) n++;
+      fieldTexels = n;
+    }
     treesOf = signature;
-    lastParts = overlapParts;
+    lastPartIds = overlapIds;
     if (asyncLitter && overlapParts.length > 0 && typeof globalThis.requestAnimationFrame === 'function') {
-      if (fieldsRebuilt) {
-        device.queue.writeTexture({ texture: groundTexture }, fields, { bytesPerRow: groundSize * 4 }, [groundSize, groundSize]);
+      if (fieldsKeyChanged) {
+        device.queue.writeTexture({ texture: groundTexture }, map, { bytesPerRow: groundSize * 4 }, [groundSize, groundSize]);
       }
+      fields = map;
       const myEpoch = ++litterEpoch;
       const snapRegion = curRegion, snapTrees = curTrees;
-      const map = fields.slice();
       layMeadowLitterAsync(map, {
         region: snapRegion,
         size: groundSize,
         trees: snapTrees,
         isCancelled: () => destroyed || myEpoch !== litterEpoch,
       }).then((laid) => {
-        if (destroyed || myEpoch !== litterEpoch || laid < 0) return;
+        if (destroyed || myEpoch !== litterEpoch || laid < 0) {
+          if (destroyed && fields === map) fields = null;
+          return;
+        }
         litterTexels = laid;
         device.queue.writeTexture({ texture: groundTexture }, map, { bytesPerRow: groundSize * 4 }, [groundSize, groundSize]);
-      }).catch(() => {});
+        if (fields === map) fields = null;
+      }).catch(() => {
+        if (fields === map) fields = null;
+      });
       return;
     }
     ++litterEpoch;
-    const map = fields.slice();
     litterTexels = layMeadowLitter(map, { region: curRegion, size: groundSize, trees: curTrees });
     device.queue.writeTexture({ texture: groundTexture }, map, { bytesPerRow: groundSize * 4 }, [groundSize, groundSize]);
+    fields = null;
   }
 
   function sync(next = {}) {
@@ -1473,6 +1490,16 @@ export async function createMeadowGrass({
       coverTexture.destroy();
       groundTexture.destroy();
       fields = null;
+      fieldsOf = null;
+      lastPartIds = null;
+      curTrees = null;
+      curHeights = null;
+      curBiome = null;
+      curBeaches = null;
+      curPort = null;
+      curCity = null;
+      curBoard = null;
+      curInlandWater = null;
       ownedElevation?.destroy();
       ownedElevation = null;
     },
