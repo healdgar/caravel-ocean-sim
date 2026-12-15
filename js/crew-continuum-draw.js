@@ -150,6 +150,27 @@ export function setCrewFaceState(device, state = null) {
     };
     writeSpeaker(state.speaker0, 8, 0);
     writeSpeaker(state.speaker1, 20, 1);
+    const emotes = state.emotes;
+    if (Array.isArray(emotes) && emotes.length) {
+      const limit = Math.min(emotes.length, 4);
+      for (let k = 0; k < limit; k++) {
+        const em = emotes[k];
+        if (!em) continue;
+        const emoteId = Math.max(0, Math.min(10, (em.emoteId ?? em.id ?? 0) >>> 0));
+        const intensity = Number.isFinite(em.intensity) ? Math.max(0, Math.min(1, em.intensity)) : 0;
+        if (!emoteId || intensity <= 0.001) continue;
+        const uBase = 64 + k * 4;
+        const fBase = 80 + k * 4;
+        crewFaceU32[uBase] = (em.identity >>> 0);
+        crewFaceU32[uBase + 1] = emoteId;
+        crewFaceU32[uBase + 2] = (em.flags >>> 0);
+        crewFaceU32[uBase + 3] = 1;
+        crewFaceF32[fBase] = intensity;
+        crewFaceF32[fBase + 1] = Number.isFinite(em.phase) ? Math.max(0, Math.min(1, em.phase)) : 0;
+        crewFaceF32[fBase + 2] = Number.isFinite(em.elapsed) ? Math.max(0, em.elapsed) : 0;
+        crewFaceF32[fBase + 3] = 0;
+      }
+    }
   }
   device.queue.writeBuffer(buf, 0, crewFaceScratch);
 }
@@ -160,7 +181,10 @@ export function setCrewFaceState(device, state = null) {
 export function crewContinuumBodyFor({ sex = 'male', role = 'hand', culture = null, afloat = false } = {}) {
   const female = sex === 'female';
   if (culture) return `${culture}-${female ? 'female' : 'male'}`;
-  if (role === 'captain') return 'captain';
+  if (role === 'captain') {
+    if (female) return CREW_CONTINUUM_BODIES.some((b) => b.id === 'captain-female') ? 'captain-female' : 'villager-female';
+    return 'captain';
+  }
   if (role === 'soldier') return female ? 'villager-female' : 'soldier';
   if (afloat) return 'sailor-male';
   return female ? 'villager-female' : 'sailor-male';

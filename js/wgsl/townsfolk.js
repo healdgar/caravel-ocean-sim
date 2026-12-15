@@ -183,11 +183,20 @@ fn wayAtLat(w:Walker,metres:f32,latFrac:f32)->TownSpot {
 fn wayAt(w:Walker,metres:f32,lane:f32)->TownSpot {
   return wayAtLat(w,metres,lane*w.side);
 }
+// Age-scaled walking pace: elders smoothly transition from full adult pace (1.0x at <=55 yrs)
+// to a calmer, dignified stroll (~0.62x at 82+ yrs) while mounted riders & caravan poses keep 1.0x.
+fn walkerEffSpeed(w:Walker,id:u32)->f32 {
+  if((w.flags&48u)!=0u){return w.speed;}
+  let realAge=(w.flags>>8u)&127u;
+  let st=humanLifeStageFromAge(realAge,id,true,false);
+  let agePace=mix(1.0,0.62,smoothstep(55.0,82.0,st.w));
+  return max(w.speed*agePace,0.28);
+}
 // What to add to the clock so that their day, which follows from the time, goes on from this point of it.
-fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
-  let walking=w.length/w.speed;
+fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
+  let walking=w.length/effSpeed;
   let leg=walking+w.pauseFor+w.indoors;
-  let walked=select(metres,w.length-metres,going<0.0)/w.speed;
+  let walked=select(metres,w.length-metres,going<0.0)/effSpeed;
   let inLeg=walked+select(0.0,w.pauseFor,w.pauseFor>0.0&&walked>=walking*w.pauseAt);
   return select(0.0,leg,going<0.0)+inLeg-fract(time/(2.0*leg)+w.phase)*2.0*leg;
 }
@@ -256,7 +265,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
     return;
   }
-  let walking=w.length/w.speed;
+  let effSpeed=walkerEffSpeed(w,id.x);
+  let walking=w.length/effSpeed;
   let leg=walking+w.pauseFor+w.indoors;
   let clk=select(fate.clock,0.0,isMounted);
   let turn=fract((time+clk)/(2.0*leg)+w.phase)*2.0*leg;
@@ -270,7 +280,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let stopAt=walking*w.pauseAt;
   let isEngagedI=crowd.engage.w>0.5&&crowd.engage.x>0.5&&(id.x+1u)==u32(crowd.engage.x+0.5);
   let stopped=isEngagedI||arrived||(w.pauseFor>0.0&&inLeg>=stopAt&&inLeg<stopAt+w.pauseFor);
-  let walked=min(w.length,(min(inLeg,stopAt)+max(0.0,inLeg-stopAt-w.pauseFor))*w.speed);
+  let walked=min(w.length,(min(inLeg,stopAt)+max(0.0,inLeg-stopAt-w.pauseFor))*effSpeed);
   let metres=select(walked,w.length-walked,back);
   let going=select(1.0,-1.0,back);
   if(isMounted&&id.x<WB_MOUNT_POSE_MAX){
@@ -296,10 +306,10 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     bkt=townGridBucket(cell);
     nextIdx=atomicExchange(&counts[TOWN_GRID_HEADS_OFFSET+bkt],id.x);
   }
-  intents[id.x]=TownIntent(vec4f(spot.position,spot.halfWidth),vec4f(yaw,select(w.speed,0.0,stopped),going,f32(how)),vec4u(nextIdx,bkt,bitcast<u32>(cell.x),bitcast<u32>(cell.y)));
+  intents[id.x]=TownIntent(vec4f(spot.position,spot.halfWidth),vec4f(yaw,select(effSpeed,0.0,stopped),going,f32(how)),vec4u(nextIdx,bkt,bitcast<u32>(cell.x),bitcast<u32>(cell.y)));
   if(!isMounted&&id.x<WB_WALKER_MAX){
     let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|select(0u,WB_FLAG_STOPPED,stopped);
-    worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(spot.position.x+crowd.worldOffset.x,spot.position.y,spot.position.z+crowd.worldOffset.y,0.36),vec4f(yaw,0.0,select(w.speed,0.0,stopped),f32(bFlags)));
+    worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(spot.position.x+crowd.worldOffset.x,spot.position.y,spot.position.z+crowd.worldOffset.y,0.36),vec4f(yaw,0.0,select(effSpeed,0.0,stopped),f32(bFlags)));
   }
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3u){
@@ -317,6 +327,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   let totalP=select(arrayLength(&walkers),min(arrayLength(&walkers),crowd.caps.z),crowd.caps.z>0u);
   if(id.x>=totalP){return;}
   let w=walkers[id.x];
+  let effSpeed=walkerEffSpeed(w,id.x);
   var fate=fates[id.x];
   let time=F.camPos.w;
   var age=secondsSince(fate.since,time);
@@ -324,7 +335,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
   // laid clear of walls and water, so they cannot go through a building or into the sea.
   if(fate.mode==AFRAID&&age>=fate.until){
     let ranFor=clamp(age-${TOWN_STARTLE_S.toFixed(2)},0.0,fate.runFor);
-    fate.clock=routineClock(w,clamp(fate.along+fate.going*fate.speed*ranFor,0.0,w.length),fate.going,time);
+    fate.clock=routineClock(w,clamp(fate.along+fate.going*fate.speed*ranFor,0.0,w.length),fate.going,time,effSpeed);
     fate.mode=ABOUT;
     fate.how=0u;
     fates[id.x]=fate;
@@ -459,7 +470,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       return;
     }
     // Out along the route, a stop on the way perhaps, then indoors; then the same way back.
-    let walking=w.length/w.speed;
+    let walking=w.length/effSpeed;
     let leg=walking+w.pauseFor+w.indoors;
     let clk=select(fate.clock,0.0,isMounted);
     let turn=fract((time+clk)/(2.0*leg)+w.phase)*2.0*leg;
@@ -473,7 +484,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
     }
     let stopAt=walking*w.pauseAt;
     stopped=arrived||(w.pauseFor>0.0&&inLeg>=stopAt&&inLeg<stopAt+w.pauseFor);
-    walked=min(w.length,(min(inLeg,stopAt)+max(0.0,inLeg-stopAt-w.pauseFor))*w.speed);
+    walked=min(w.length,(min(inLeg,stopAt)+max(0.0,inLeg-stopAt-w.pauseFor))*effSpeed);
     metres=select(walked,w.length-walked,back);
     going=select(1.0,-1.0,back);
     if(isMounted){
@@ -583,7 +594,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
                         let latOverlap=smoothstep(rSum*1.85,rSum*0.15,abs(lat));
                         let needClear=max(0.0,rSum*1.12-abs(lat));
                         // If same-direction walker ahead is roughly same speed or faster, no need to weave around them.
-                        let paceNeed=select(1.0,smoothstep(0.02,0.22,w.speed-oi.state.y),sameDir>=-0.25&&!oStopped);
+                        let paceNeed=select(1.0,smoothstep(0.02,0.22,effSpeed-oi.state.y),sameDir>=-0.25&&!oStopped);
                         steerRightM+=passDir*(0.30+needClear*0.92)*fwdT*latOverlap*paceNeed;
                       }
                       if(!stopped&&fwd>0.04&&fwd<rSum+0.85&&abs(lat)<rSum*0.88){
@@ -591,7 +602,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
                         if(sameDir>=-0.25){
                           if(!canPassSide&&!oStopped){
                             let qCap=clamp((fwd-rSum*0.88)/0.85,0.26,1.0);
-                            let matchAhead=clamp(oi.state.y/max(w.speed,0.15),0.26,1.0);
+                            let matchAhead=clamp(oi.state.y/max(effSpeed,0.15),0.26,1.0);
                             moveFrac=min(moveFrac,max(qCap,matchAhead));
                           }else if(abs(lat)<rSum*0.62){
                             moveFrac=min(moveFrac,select(0.58,0.46,oStopped));
@@ -709,21 +720,21 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       }else if(!stopped&&dt>0.0){
         if(moveFrac<0.995){fate.clock-=dt*(1.0-moveFrac);}
         if(backStep<-1e-4){
-          fate.clock+=backStep/max(w.speed,0.25);
+          fate.clock+=backStep/max(effSpeed,0.25);
           metres=clamp(metres+going*backStep,0.0,w.length);
         }
         // Hysteretic stop/go threshold (only for real solid/vehicle/mount blocks; ped-vs-ped passes keep >= 0.26 stride!).
         let stopThresh=select(0.11,0.24,wasBlockedStop);
         if(moveFrac<stopThresh){stopped=true;nowBlockedStop=true;}
       }else if(backStep<-0.005){
-        fate.clock+=backStep/max(w.speed,0.25);
+        fate.clock+=backStep/max(effSpeed,0.25);
         metres=clamp(metres+going*backStep,0.0,w.length);
       }
       spot=wayAtOffset(w,metres,finalLatM);
       // Smooth physical body-turning & gentle close-pass shoulder-turn (continuous through closeLat == 0 -> zero 44° heading snaps!).
       let baseYaw=atan2(facing0.x,facing0.y);
       let effLatVel=clamp(latVel,-0.95,0.95)*smoothstep(0.20,0.68,abs(latVel))*0.55;
-      let travelVec=facing0*max(0.55,w.speed*moveFrac)+right0*effLatVel;
+      let travelVec=facing0*max(0.55,effSpeed*moveFrac)+right0*effLatVel;
       let steerYaw=select(baseYaw,atan2(travelVec.x,travelVec.y),!stopped);
       let squeezeAmt=select(0.0,clamp(1.0-max(minCloseGap,0.0)/0.42,0.0,1.0),!stopped&&minCloseGap<0.42);
       let smoothCloseSide=sign(closeLat)*smoothstep(0.14,0.38,abs(closeLat));
@@ -746,7 +757,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       fates[id.x]=fate;
       if(id.x<WB_WALKER_MAX){
         let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|select(0u,WB_FLAG_STOPPED,stopped);
-        worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(spot.position.x+crowd.worldOffset.x,spot.position.y,spot.position.z+crowd.worldOffset.y,0.36),vec4f(bodyHeading,0.0,select(w.speed*moveFrac,0.0,stopped),f32(bFlags)));
+        worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(spot.position.x+crowd.worldOffset.x,spot.position.y,spot.position.z+crowd.worldOffset.y,0.36),vec4f(bodyHeading,0.0,select(effSpeed*moveFrac,0.0,stopped),f32(bFlags)));
       }
     }
     }

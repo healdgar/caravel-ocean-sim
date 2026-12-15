@@ -148,8 +148,8 @@ test('Gemini Live tools expose non-blocking perform_beat and prompt NPCs to use 
   assert.match(systemInstruction, /perform_beat/);
 });
 
-test('GPU co-speech WGSL & 206-bone skeleton stand honor 256-byte uniform, rig rest pivots, and TBDR rules', () => {
-  assert.equal(CREW_FACE_UNIFORM_FLOATS, 64);
+test('GPU co-speech WGSL & 206-bone skeleton stand honor 384-byte uniform, rig rest pivots, and TBDR rules', () => {
+  assert.equal(CREW_FACE_UNIFORM_FLOATS, 96);
   assert.equal(CREW_RIG_REST_OFFSET, 1 + CREW_JOINT_COUNT + 13);
   assert.equal(CREW_CONTINUUM_RIG_VEC4S, CREW_RIG_REST_OFFSET + CREW_JOINT_COUNT);
 

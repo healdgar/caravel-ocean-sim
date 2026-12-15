@@ -175,7 +175,7 @@ test('GPU facial rig WGSL, rig pivot table, and oral-cavity shading honor TBDR &
   }
   // Afloat stand MUST remain Frame-binding-free (Pillar 4 contract)
   assert.ok(!/@binding\(0\)\s+var<uniform>\s+F:Frame;/.test(afloat));
-  assert.equal(CREW_FACE_UNIFORM_FLOATS, 64);
+  assert.equal(CREW_FACE_UNIFORM_FLOATS, 96);
 
   const mat = CREW_CONTINUUM_MATERIAL.wgsl();
   assert.match(mat, /let\s+inMouthUV\s*=/);
