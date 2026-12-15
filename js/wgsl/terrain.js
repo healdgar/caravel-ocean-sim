@@ -322,7 +322,8 @@ export const COASTAL_FIELD_BAKE = FRAME_WGSL + TIDE_STATE_STUB + /* wgsl */ `
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id:vec3u){
   let tile=tiles[id.z];
   // Tiles bake directly in unshifted terrain coordinates so worldOffset sliding never invalidates cached shelter/slope tiles.
-  let p=tile.xy+(vec2f(id.xy)+0.5)*${COASTAL_FIELD_TEXEL_M.toFixed(1)};
+  let texelM=${COASTAL_FIELD_SPAN_M}.0/f32(textureDimensions(shelterOut).x);
+  let p=tile.xy+(vec2f(id.xy)+0.5)*texelM;
   let at=vec2i(tile.zw)+vec2i(id.xy);
   let tideY=seaLevel();
   let bed=landHeight(p);

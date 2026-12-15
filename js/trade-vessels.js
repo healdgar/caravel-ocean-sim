@@ -924,6 +924,83 @@ function effectiveTaxonomyLength(spec, model) {
 
 let sharedAssetCache = null;
 const archetypeCache = new Array(TRADE_VESSEL_ARCHETYPES).fill(null);
+const archetypeLiteCache = new Array(TRADE_VESSEL_ARCHETYPES).fill(null);
+
+function mkStaticDeckStation(station, role, poseKind, x, y, z, yaw, oarPhaseOffset = 0, oarSide, oarStationIdx, seatHeightMetres) {
+  const s = { station, role, poseKind, x, y, z, yaw, oarPhaseOffset, localMetres: Object.freeze([x, y, z]) };
+  if (oarSide !== undefined) {
+    s.oarSide = oarSide;
+    s.oarStationIdx = oarStationIdx;
+    s.seatHeightMetres = seatHeightMetres;
+  }
+  return Object.freeze(s);
+}
+
+// Pre-measured deterministic air-draft and deck-station metadata for the 7 static trade vessel archetypes
+// (matching STATIC_SAIL_BRAIL_SPECS). Lets createTradeVessels spawn and render fleets straight from the baked
+// Continuum atlas without synchronously constructing all 7 full procedural CPU ship meshes (~2.8 GB churn).
+// Physical collider, partAssembly, and fracture remain 100% full-mesh truth via lazy getters on first combat/hit.
+const STATIC_TRADE_ARCHETYPE_META = Object.freeze({
+  0: Object.freeze({ maxAirDraftMetres: 16.4314, deckStations: Object.freeze([
+    mkStaticDeckStation("captain", "captain", "brace", 0.665, 2.1098, 5.1925, 2.82),
+    mkStaticDeckStation("crew:0", "pilot", "helm", -0.44333, 2.15822, 6.5875, 3.02159),
+    mkStaticDeckStation("merchant", "merchant", "merchant", 1.39333, 1.15152, -1.7825, 2.35),
+    mkStaticDeckStation("crew:1", "crew", "idle", 0.6175, 1.92481, -6.82, 3.06159),
+    mkStaticDeckStation("crew:2", "crew", "brace", -1.45667, 1.1868, -3.0225, 0.78),
+  ]) }),
+  1: Object.freeze({ maxAirDraftMetres: 16.4298, deckStations: Object.freeze([
+    mkStaticDeckStation("captain", "captain", "brace", 0.665, 2.1098, 5.1925, 2.82),
+    mkStaticDeckStation("crew:0", "pilot", "helm", -0.44333, 2.15822, 6.5875, 3.02159),
+    mkStaticDeckStation("merchant", "merchant", "merchant", 1.39333, 1.15152, -1.7825, 2.35),
+    mkStaticDeckStation("crew:1", "crew", "idle", 0.6175, 1.92481, -6.82, 3.06159),
+    mkStaticDeckStation("crew:2", "crew", "brace", -1.45667, 1.1868, -3.0225, 0.78),
+  ]) }),
+  2: Object.freeze({ maxAirDraftMetres: 20.1328, deckStations: Object.freeze([
+    mkStaticDeckStation("captain", "captain", "brace", 0.92167, 3.00396, 5.99833, 2.82),
+    mkStaticDeckStation("crew:0", "pilot", "helm", -0.76806, 3.06541, 7.70933, 3.02159),
+    mkStaticDeckStation("merchant", "merchant", "merchant", 2.01889, 1.41822, -2.16333, 2.35),
+    mkStaticDeckStation("crew:1", "crew", "idle", 0.79, 2.65869, -8.94833, 3.06159),
+    mkStaticDeckStation("crew:2", "crew", "brace", -2.08472, 1.44719, -3.73667, 0.78),
+    mkStaticDeckStation("crew:3", "crew", "brace", -1.71167, 1.40415, 1.416, 2.55),
+    mkStaticDeckStation("crew:4", "crew", "idle", -1.14111, 4.36357, 10.12833, 2.89159),
+  ]) }),
+  3: Object.freeze({ maxAirDraftMetres: 20.1199, deckStations: Object.freeze([
+    mkStaticDeckStation("captain", "captain", "brace", 0.92167, 3.00396, 5.99833, 2.82),
+    mkStaticDeckStation("crew:0", "pilot", "helm", -0.76806, 3.06541, 7.70933, 3.02159),
+    mkStaticDeckStation("merchant", "merchant", "merchant", 2.01889, 1.41822, -2.16333, 2.35),
+    mkStaticDeckStation("crew:1", "crew", "idle", 0.79, 2.65869, -8.94833, 3.06159),
+    mkStaticDeckStation("crew:2", "crew", "brace", -2.08472, 1.44719, -3.73667, 0.78),
+    mkStaticDeckStation("crew:3", "crew", "brace", -1.71167, 1.40415, 1.416, 2.55),
+    mkStaticDeckStation("crew:4", "crew", "idle", -1.14111, 4.36357, 10.12833, 2.89159),
+  ]) }),
+  4: Object.freeze({ maxAirDraftMetres: 2.25, deckStations: Object.freeze([
+    mkStaticDeckStation("pilot", "pilot", "helm", 0.2, 0.40747, 4.67884, 2.98159),
+    mkStaticDeckStation("merchant", "merchant", "merchant", 0, 0.36947, -3.51508, 0.14),
+    mkStaticDeckStation("crew:0", "oarsman", "row", -0.71315, 0.35756, -3.05298, 0, 0.16, -1, 2, 0.23788),
+    mkStaticDeckStation("crew:1", "oarsman", "row", 0.71315, 0.35756, -3.05298, 0, 0.16, 1, 3, 0.23788),
+    mkStaticDeckStation("crew:2", "oarsman", "row", -0.77801, 0.32595, -1.07077, 0, 0.64, -1, 8, 0.23788),
+    mkStaticDeckStation("crew:3", "oarsman", "row", 0.77801, 0.32595, -1.07077, 0, 0.64, 1, 9, 0.23788),
+    mkStaticDeckStation("crew:4", "oarsman", "row", -0.77462, 0.32451, 0.87791, 0, 1.12, -1, 14, 0.23788),
+    mkStaticDeckStation("crew:5", "oarsman", "row", 0.77462, 0.32451, 0.87791, 0, 1.12, 1, 15, 0.23788),
+    mkStaticDeckStation("crew:6", "oarsman", "row", -0.66137, 0.35297, 2.85409, 0, 1.6, -1, 20, 0.23788),
+    mkStaticDeckStation("crew:7", "oarsman", "row", 0.66137, 0.35297, 2.85409, 0, 1.6, 1, 21, 0.23788),
+  ]) }),
+  5: Object.freeze({ maxAirDraftMetres: 14.872, deckStations: Object.freeze([
+    mkStaticDeckStation("captain", "captain", "brace", -0.6125, 3.11775, 4.6575, 2.82),
+    mkStaticDeckStation("crew:0", "pilot", "helm", -0.65333, 3.11775, 5.643, 3.02159),
+    mkStaticDeckStation("merchant", "merchant", "merchant", -0.84389, 0.95697, 1.1475, 2.35),
+    mkStaticDeckStation("crew:1", "crew", "idle", -0.49, 1.13208, -5.6025, 3.06159),
+  ]) }),
+  6: Object.freeze({ maxAirDraftMetres: 10.632, deckStations: Object.freeze([
+    mkStaticDeckStation("captain", "captain", "helm", -0.20167, 2.14667, 3.40083, 3.00159),
+    mkStaticDeckStation("merchant", "merchant", "merchant", -0.50417, 0.65758, -1.10417, 2.35),
+    mkStaticDeckStation("crew:0", "crew", "idle", -0.23833, 0.78617, -3.63933, 3.06159),
+  ]) }),
+});
+const STATIC_BARGE_INBOARD_TIPS = Object.freeze({
+  '-1': Object.freeze([-0.74161, 0.85154, -0.67135]),
+  '1': Object.freeze([0.74161, 0.85154, -0.66901]),
+});
 
 function archetypeDesignScale(spec, model) {
   const frame = model?.designFrame ?? { length: 12, beam: 3.6, verticalScale: 1 };
@@ -1754,7 +1831,7 @@ export function poseTradeVesselPoint(archIndex, position, normal, material, uv, 
     const pivot = [pivots[station * 4], pivots[station * 4 + 1], pivots[station * 4 + 2]], side = pivots[station * 4 + 3];
     const cyc = motion > 0.035 ? time * 2.15 + phase + (station >> 1) * 0.16 : Math.PI;
     const sweep = Math.sin(cyc) * 0.30, dip = -Math.cos(cyc) * 0.12;
-    const scale = getTradeVesselArchetype(4).designScale;
+    const scale = getTradeVesselArchetypeLite(4).designScale;
     let d = [px - pivot[0], py - pivot[1], pz - pivot[2]], n = [nx, ny, nz];
     const shaft = [side / scale[0], BARGE_OAR_SLOPE_M / scale[1], 0], shaftLength = Math.hypot(...shaft);
     const u = shaft.map((v) => v / shaftLength);
@@ -1776,7 +1853,7 @@ export function poseTradeVesselPoint(archIndex, position, normal, material, uv, 
   const f = Math.min(1, Math.max(0, furl));
   if (f > 0.002 && archIndex !== 1 && archIndex !== 3 && archIndex !== 4 && (mInt === 9 || mInt === 13 || mInt === 19)) {
     const code = Math.min(15, Math.round(Math.max(0, (material - Math.floor(material)) * 64)));
-    const rec = getTradeVesselArchetype(archIndex).sailBrailSpecs?.[code];
+    const rec = getTradeVesselArchetypeLite(archIndex).sailBrailSpecs?.[code];
     if (rec) {
       const nLength = Math.max(Math.hypot(nx, ny, nz), 1e-5);
       const u = Math.min(1, Math.max(0, uv[0])), v = Math.min(1, Math.max(0, uv[1]));
@@ -1804,7 +1881,7 @@ export function poseTradeVesselPoint(archIndex, position, normal, material, uv, 
   }
   if (mInt === 29 || mInt === 30) {
     // Her colours flown (js/wgsl/ship-kinds.js shipDrapedColours): `wind` the frame's wind speed, `seed` her record's.
-    const scale = getTradeVesselArchetype(archIndex).designScale;
+    const scale = getTradeVesselArchetypeLite(archIndex).designScale;
     const beat = time * (3.2 + 0.38 * Math.min(22, Math.max(1.5, wind))) + ((seed >>> 0) & 1023) * 0.37;
     const u = Math.min(1, Math.max(0, uv[0])), v = Math.min(1, Math.max(0, uv[1])), wave = beat - u * 6.8 + v * 0.9;
     px += (Math.sin(wave) + 0.38 * Math.sin(wave * 2.3 + 1.1)) * (0.06 + 0.16 * u * u) * Math.max(0.85, scale[0]) / scale[0];
@@ -2759,6 +2836,53 @@ export function getTradeVesselArchetype(index) {
   return archetypeCache[idx];
 }
 
+export function getTradeVesselArchetypeLite(index) {
+  const idx = Math.max(0, Math.min(TRADE_VESSEL_ARCHETYPES - 1, index | 0));
+  if (archetypeCache[idx]) return archetypeCache[idx];
+  if (!archetypeLiteCache[idx]) {
+    const spec = ARCHETYPE_SPECS[idx] ?? ARCHETYPE_SPECS[0];
+    const model = getShipModel(spec.modelId);
+    const designScale = archetypeDesignScale(spec, model);
+    const yRatio0 = designScale[1] / (model.designFrame.verticalScale || 1);
+    const baseHydro = spec.modelId === 'lusoria'
+      ? rowingDesign('lusoria')
+      : boatHydrodynamics(spec.length, spec.beam, 14, 0, spec.modelId);
+    const draft = spec.modelId === 'lusoria'
+      ? 0.305
+      : Math.max(0.85, (baseHydro.draft - baseHydro.sinkage) * yRatio0);
+    const freeboard = spec.modelId === 'lusoria'
+      ? 0.55 * yRatio0
+      : Math.max(0.55, (baseHydro.freeboard + baseHydro.sinkage) * yRatio0);
+    const taxLength = effectiveTaxonomyLength(spec, model);
+    const scaleSpec = computeArchetypeScaleSpec({ modelId: spec.modelId, length: taxLength, beam: spec.beam });
+    const staticMeta = STATIC_TRADE_ARCHETYPE_META[idx];
+    archetypeLiteCache[idx] = Object.freeze({
+      index: spec.index,
+      label: spec.label,
+      modelId: spec.modelId,
+      model,
+      length: spec.length,
+      beam: spec.beam,
+      unmasted: Boolean(spec.unmasted),
+      draft,
+      freeboard,
+      designScale,
+      scaleSpec,
+      maxAirDraftMetres: staticMeta?.maxAirDraftMetres ?? (idx === 4 ? 2.25 : 16.5),
+      deckStations: staticMeta?.deckStations ?? [],
+      sailBrailSpecs: STATIC_SAIL_BRAIL_SPECS[idx] ?? {},
+      baseHydro,
+      get vertices() { return getTradeVesselArchetype(idx).vertices; },
+      get indices() { return getTradeVesselArchetype(idx).indices; },
+      get groups() { return getTradeVesselArchetype(idx).groups; },
+      get partAssembly() { return getTradeVesselArchetype(idx).partAssembly; },
+      get fracture() { return getTradeVesselArchetype(idx).fracture; },
+      get collider() { return getTradeVesselArchetype(idx).collider; },
+    });
+  }
+  return archetypeLiteCache[idx];
+}
+
 export function inspectTradeVesselArchetypes() {
   return Array.from({ length: TRADE_VESSEL_ARCHETYPES }, (_, i) => getTradeVesselArchetype(i));
 }
@@ -3254,11 +3378,11 @@ export function buildTradeVesselRoutes(
   };
 
   const archAirDraft = (archIdx, scale = 1) => {
-    const a = getTradeVesselArchetype(archIdx);
+    const a = getTradeVesselArchetypeLite(archIdx);
     return (a?.maxAirDraftMetres ?? (archIdx === 4 ? 2.15 : 18.0)) * (scale || 1);
   };
   const archHalfBeam = (archIdx, scale = 1) => {
-    const a = getTradeVesselArchetype(archIdx);
+    const a = getTradeVesselArchetypeLite(archIdx);
     return Math.max(1.2, (a?.beam ?? 4.8) * 0.5 * (scale || 1));
   };
 
@@ -3699,7 +3823,7 @@ export function buildTradeVesselRoutes(
         expanded.push(k === steps ? cur : interpReachStation(prev, cur, k / steps));
       }
     }
-    const bargeBaseBeam = getTradeVesselArchetype(4).beam || 3.0;
+    const bargeBaseBeam = getTradeVesselArchetypeLite(4).beam || 3.0;
     const maxBeamScale = Math.max(0.58, (minHw - 0.55) / (bargeBaseBeam * 0.5));
     const effScale = Math.max(0.58, Math.min(desiredScale, maxBeamScale));
     const reqAir = archAirDraft(4, effScale);
@@ -7228,7 +7352,7 @@ export function tradeVesselDrapedBlocks() {
   const rows = SHIP_DRAPED_BLOCK + 1, out = new Float32Array(TRADE_VESSEL_ARCHETYPES * rows * 4);
   const pivots = bargeOarPivotsForWGSL();
   for (let a = 0; a < TRADE_VESSEL_ARCHETYPES; a++) {
-    const arch = getTradeVesselArchetype(a), at = a * rows * 4, specs = arch.sailBrailSpecs || {};
+    const arch = getTradeVesselArchetypeLite(a), at = a * rows * 4, specs = arch.sailBrailSpecs || {};
     const moves = (a === 1 || a === 3 || a === 4 ? 0 : SHIP_DRAPED_CANVAS) | (a === 4 ? SHIP_DRAPED_OARED : 0) | (a === 4 || a === 6 ? SHIP_DRAPED_HELM : 0);
     out.set([arch.designScale[0], arch.designScale[1], arch.designScale[2], moves], at);
     for (let s = 0; s < SHIP_DRAPED_SAILS; s++) {
@@ -7693,10 +7817,12 @@ export function bakeDeckCrewClips(a) {
   // Computed directly from Archetype 4's actual warped inboard oar shaft centerline & BARGE_OAR_PIVOTS
   // using the exact same R_roll(dip*side) * R_yaw(sweep*side) rotation as `animateTradeOar` in WGSL.
   const dummySeated = { position: [0, 0, 0], yaw: 0, pitch: 0, roll: 0, climbPitch: 0, scale: [1, 1, 1] };
-  const bargeArch = getTradeVesselArchetype(4);
+  const bargeArch = getTradeVesselArchetypeLite(4);
   const pivots = bargeOarPivotsForWGSL();
   const ds = bargeArch.designScale;
   const measureInboardTipDesign = (stIdx, side, px, py, pz) => {
+    const pre = STATIC_BARGE_INBOARD_TIPS[String(side)];
+    if (pre) return pre;
     const bv = bargeArch.vertices;
     let bestInboardX = Infinity;
     const oarPts = [];
@@ -8026,11 +8152,12 @@ export async function createTradeVessels({
   let lastContext = null;
   let contextRiverAt = null;
 
-  const archs = inspectTradeVesselArchetypes();
+  const archs = Array.from({ length: TRADE_VESSEL_ARCHETYPES }, (_, i) => getTradeVesselArchetypeLite(i));
   // Each archetype's body, baked offline from this same assembly (scripts/prepare-ship-continuum.mjs), in archetype
-  // order: an instance's archetype is its body. Nothing is drawn until every body is here.
+  // order: an instance's archetype is its body. Manifests & gzip streams are SHA-256 verified without eagerly building
+  // all 7 full procedural CPU ship meshes (~2.8 GB churn); collider/fracture/partAssembly materialize lazily on combat.
   const shipBodyIds = SHIP_CONTINUUM_BODIES.filter((b) => b.family === 'trade').sort((a, b) => a.archetype - b.archetype).map((b) => b.id);
-  const shipDataPromise = loadShipContinuum({ ids: shipBodyIds, sources: shipBodyIds.map((_, a) => archs[a]), label: 'trade vessel continuum', fetchAsset });
+  const shipDataPromise = loadShipContinuum({ ids: shipBodyIds, sources: null, label: 'trade vessel continuum', fetchAsset, lazyAssemblies: Boolean(isMobile) });
 
   // The deck crew's instances: each vessel's pose as the wave pass leaves it, for the crew's placing pass.
   const NEAR_SLICE_BYTES = MAX_TRADE_VESSELS * TRADE_VESSEL_INSTANCE_FLOATS * 4;
@@ -8817,15 +8944,19 @@ export async function createTradeVessels({
 
   function promoteDamagedBoat(v) {
     if (v.damaged || destroyed || !damagedPipes) return;
+    // Her own copy of the assembly her body was baked with (the riders name its vertices), to take her scars; and her
+    // RIDER header's design scale. On mobile, vertices.bin + shards.bin stream on demand on first hit.
+    const drawn = shipData.assemblies[v.archIndex];
+    if (!drawn?.vertices) {
+      shipData.loadAssembly?.(v.archIndex).catch(() => {});
+      return;
+    }
     let slot = damagedSlots.indexOf(null);
     if (slot < 0) slot = damagedSlots.length;
     // The fleet is no larger than its slots, and each vessel holds at most one.
     if (slot >= fleetCapacity) throw Error(`trade vessel damaged slot ${slot} past the fleet's ${fleetCapacity}`);
     if (slot >= slotRoom) growPoses(slot + 1);
     damagedSlots[slot] = v;
-    // Her own copy of the assembly her body was baked with (the riders name its vertices), to take her scars; and her
-    // RIDER header's design scale.
-    const drawn = shipData.assemblies[v.archIndex];
     const meshCopy = drawn.vertices.slice();
     const sourceBuffer = device.createBuffer({
       label: `trade vessel damaged src ${v.route.id}`,
@@ -9062,6 +9193,47 @@ export async function createTradeVessels({
     v.damaged = null;
   }
 
+  function bindLazyVesselMeshProps(boat, getArch, getScale) {
+    let cachedKey = '';
+    let cachedCol = null;
+    Object.defineProperties(boat, {
+      collider: {
+        configurable: true,
+        enumerable: true,
+        get() {
+          const a = getArch();
+          const sc = getScale();
+          const k = `${a.index}:${sc}`;
+          if (cachedKey !== k) {
+            cachedKey = k;
+            cachedCol = scaledColliderFor(a, sc);
+          }
+          return cachedCol;
+        },
+        set(val) {
+          cachedKey = '__override__';
+          cachedCol = val;
+        },
+      },
+      partAssembly: {
+        configurable: true,
+        enumerable: true,
+        get() { return getArch().partAssembly; },
+        set(val) {
+          Object.defineProperty(boat, 'partAssembly', { value: val, writable: true, enumerable: true, configurable: true });
+        },
+      },
+      fracture: {
+        configurable: true,
+        enumerable: true,
+        get() { return getArch().fracture; },
+        set(val) {
+          Object.defineProperty(boat, 'fracture', { value: val, writable: true, enumerable: true, configurable: true });
+        },
+      },
+    });
+  }
+
   function makeTradeVesselRecord(route) {
     const aIdx = Math.max(0, Math.min(TRADE_VESSEL_ARCHETYPES - 1, route.archetype | 0));
     const arch = archs[aIdx];
@@ -9074,9 +9246,6 @@ export async function createTradeVessels({
       archetype: aIdx,
       modelId: arch.modelId,
       model: arch.model,
-      collider: scaledColliderFor(arch, scaleMul),
-      partAssembly: arch.partAssembly,
-      fracture: arch.fracture,
       length,
       beam,
       draft: hydro.draft,
@@ -9106,6 +9275,10 @@ export async function createTradeVessels({
       target: { heave: 0, pitch: 0, roll: 0 },
       damage: null,
     };
+    let liveArch = arch;
+    let liveScale = scaleMul;
+    boat._syncArchScale = (nextArch, nextScale) => { liveArch = nextArch; liveScale = nextScale; };
+    bindLazyVesselMeshProps(boat, () => liveArch, () => liveScale);
     boat.damage = createVesselDamageState(boat);
 
     // Pass 0 elapsed for brand-new voyages (`phase !== 'shuttle'` when `simElapsedSec > 2`) so newly created
@@ -9337,8 +9510,7 @@ export async function createTradeVessels({
             prev.arch = nextArch;
             prev.boat.archetype = upIdx;
             prev.boat.model = nextArch.model;
-            prev.boat.partAssembly = nextArch.partAssembly;
-            prev.boat.fracture = nextArch.fracture;
+            prev.boat._syncArchScale?.(nextArch, prev.scaleMul);
           }
           const prevPhase = prev.route.phase;
           const ai = prev.ai;
@@ -9395,7 +9567,7 @@ export async function createTradeVessels({
           prev.scaleMul = route.scale || 1;
           prev.boat.length = prev.arch.length * prev.scaleMul;
           prev.boat.beam = prev.arch.beam * prev.scaleMul;
-          prev.boat.collider = scaledColliderFor(prev.arch, prev.scaleMul);
+          prev.boat._syncArchScale?.(prev.arch, prev.scaleMul);
           const hydro = computeVesselHydrostatics(prev.arch, prev.scaleMul, route);
           prev.hydroSinkage = hydro.hydroSinkage;
           prev.lightDraft = hydro.lightDraft;
@@ -9518,8 +9690,7 @@ export async function createTradeVessels({
             fresh.arch = nextArch;
             fresh.boat.archetype = upIdx;
             fresh.boat.model = nextArch.model;
-            fresh.boat.partAssembly = nextArch.partAssembly;
-            fresh.boat.fracture = nextArch.fracture;
+            fresh.boat._syncArchScale?.(nextArch, fresh.scaleMul);
           }
           let courseDx = fresh.ai.x - origSpawnX;
           let courseDz = fresh.ai.z - origSpawnZ;

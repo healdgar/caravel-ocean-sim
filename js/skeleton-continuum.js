@@ -9,7 +9,7 @@ import {
   CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, continuumAtlasMetaWords, loadContinuumAtlas,
 } from './continuum-format.js';
 import { CONTINUUM_NEVER } from './continuum-format.js';
-import { uploadContinuumAtlas } from './continuum-scene.js';
+import { isContinuumDeviceMobile, uploadContinuumAtlas } from './continuum-scene.js';
 import {
   HUMAN_BONE_COUNT, HUMAN_MACROSCOPIC_BONE_COUNT, HUMAN_PERMANENT_TEETH_COUNT, HUMAN_SKELETON_CLASSICAL_BONES,
 } from './human-skeleton-206.js';
@@ -86,11 +86,19 @@ export function packSkeletonRigTable(rig) {
   return new Uint8Array(words);
 }
 
-async function decodeImageTexture(device, url, format, label, fetchAsset) {
+async function decodeImageTexture(device, url, format, label, fetchAsset, mobileCap = 0) {
   const res = await fetchAsset(url);
   if (!res.ok) throw Error(`Failed to fetch ${label} (${url}): HTTP ${res.status}`);
   const blob = await res.blob();
-  const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none' });
+  const opts = mobileCap > 0
+    ? { colorSpaceConversion: 'none', resizeWidth: mobileCap, resizeHeight: mobileCap }
+    : { colorSpaceConversion: 'none' };
+  let bmp;
+  try {
+    bmp = await createImageBitmap(blob, opts);
+  } catch {
+    bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none' });
+  }
   const tex = device.createTexture({
     label,
     size: [bmp.width, bmp.height, 1],
@@ -138,12 +146,14 @@ export function loadSkeletonContinuum(device, { fetchAsset = fetch, verifySha256
       device.queue.writeBuffer(rigBuffer, 0, rigBytes);
 
       let albedoTex, detailTex;
+      const mobileCap = isContinuumDeviceMobile(device) ? 512 : 0;
       try {
-        [albedoTex, detailTex] = await Promise.all([
-          decodeImageTexture(device, SKELETON_CONTINUUM_ASSETS['bone-albedo.jpg'], 'rgba8unorm-srgb', 'cortical bone albedo', fetchAsset),
-          decodeImageTexture(device, SKELETON_CONTINUUM_ASSETS['bone-detail.webp'], 'rgba8unorm', 'cortical bone detail', fetchAsset),
-        ]);
+        // Sequential decode/upload avoids holding two decoded bone textures simultaneously on mobile.
+        albedoTex = await decodeImageTexture(device, SKELETON_CONTINUUM_ASSETS['bone-albedo.jpg'], 'rgba8unorm-srgb', 'cortical bone albedo', fetchAsset, mobileCap);
+        detailTex = await decodeImageTexture(device, SKELETON_CONTINUUM_ASSETS['bone-detail.webp'], 'rgba8unorm', 'cortical bone detail', fetchAsset, mobileCap);
       } catch {
+        albedoTex?.destroy?.();
+        detailTex?.destroy?.();
         albedoTex = makeFallbackTexture(device, [224, 212, 186, 255], 'rgba8unorm-srgb', 'cortical bone albedo fallback');
         detailTex = makeFallbackTexture(device, [128, 128, 255, 168], 'rgba8unorm', 'cortical bone detail fallback');
       }

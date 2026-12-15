@@ -617,7 +617,7 @@ fn marineFloraShade(v: ContinuumVarying, front: bool) -> vec4f {
   // Real living reef corals & submerged marine macroalgae have much lower macroscopic reflectance (~0.05..0.14 linear)
   // than bright carbonate reef sand (~0.50..0.65) due to dense branching/polyp self-shadowing and zooxanthellae absorption,
   // so reefs and underwater beds read richly darker and shadowed against turquoise sand from above water!
-  let texLin = texAlb.rgb;
+  let texLin = texAlb.rgb * texAlb.rgb;
   let seaY = seaLevel();
   let subDepth = max(0.0, seaY - world.y);
   let subMask = smoothstep(0.0, 0.22, subDepth);

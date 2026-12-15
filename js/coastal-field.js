@@ -31,9 +31,12 @@ export function createCoastalFieldState() {
   return { generation: 0, ownerX: new Int32Array(TILE_COUNT), ownerZ: new Int32Array(TILE_COUNT), bakedGeneration: new Int32Array(TILE_COUNT).fill(-1) };
 }
 
-export async function createCoastalField({ device, computePipe, frameUBO, land, elevationView, nearDomain, nearElevation }) {
+export async function createCoastalField({ device, computePipe, frameUBO, land, elevationView, nearDomain, nearElevation, isMobile = false }) {
+  const fieldSize = isMobile ? Math.max(256, COASTAL_FIELD_SIZE >> 1) : COASTAL_FIELD_SIZE;
+  const tileTexels = isMobile ? Math.max(16, COASTAL_FIELD_TILE_TEXELS >> 1) : COASTAL_FIELD_TILE_TEXELS;
+  const tileWorkgroups = Math.max(1, tileTexels / 8);
   const pipeline = await computePipe(COASTAL_FIELD_BAKE, 'coastal field');
-  const texture = (label) => device.createTexture({ label, size: [COASTAL_FIELD_SIZE, COASTAL_FIELD_SIZE], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING });
+  const texture = (label) => device.createTexture({ label, size: [fieldSize, fieldSize], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING });
   const shelter = texture('coastal field shelter and bed'), slope = texture('coastal field seabed slope');
   const sampler = device.createSampler({ label: 'coastal field', magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
   const tileData = new Float32Array(TILE_COUNT * 4);
@@ -98,11 +101,11 @@ export async function createCoastalField({ device, computePipe, frameUBO, land, 
         const { slot, x, z } = stale[i], at = i * 4;
         state.ownerX[slot] = x; state.ownerZ[slot] = z; state.bakedGeneration[slot] = state.generation;
         tileData[at] = x * TILE_METRES; tileData[at + 1] = z * TILE_METRES;
-        tileData[at + 2] = (slot % TILES_PER_SIDE) * COASTAL_FIELD_TILE_TEXELS; tileData[at + 3] = Math.floor(slot / TILES_PER_SIDE) * COASTAL_FIELD_TILE_TEXELS;
+        tileData[at + 2] = (slot % TILES_PER_SIDE) * tileTexels; tileData[at + 3] = Math.floor(slot / TILES_PER_SIDE) * tileTexels;
       }
       device.queue.writeBuffer(tiles, 0, tileData, 0, count * 4);
       pass.setPipeline(pipeline); pass.setBindGroup(0, group);
-      pass.dispatchWorkgroups(TILE_WORKGROUPS, TILE_WORKGROUPS, count);
+      pass.dispatchWorkgroups(tileWorkgroups, tileWorkgroups, count);
     },
     waterGroup: (pipe, groupIndex = 2) => device.createBindGroup({ label: 'coastal water', layout: pipe.getBindGroupLayout(groupIndex), entries: [
       { binding: 0, resource: shelter.createView() }, { binding: 1, resource: slope.createView() }, { binding: 2, resource: sampler }, { binding: 3, resource: { buffer: windowUniform } },

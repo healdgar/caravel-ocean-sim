@@ -124,7 +124,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
         if (!response.ok) throw Error(`Prop asset unavailable: ${spec.file}`);
         return readPropModel(new Uint8Array(await response.arrayBuffer()), spec);
       }));
-      const pigments = await uploadPigments(device, models, isMobile ? 512 : PROP_CONTINUUM_PIGMENT_SIZE);
+      const pigments = await uploadPigments(device, models, isMobile ? 256 : PROP_CONTINUUM_PIGMENT_SIZE);
       if (destroyed) { pigments.destroy(); return; }
       pigment.destroy();
       pigment = pigments;

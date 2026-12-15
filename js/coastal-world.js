@@ -5347,8 +5347,44 @@ export function riverPolygonDifference(tri, poly) {
     }
     return s;
   };
+  if (tri.length < 3 || poly.length < 3) return tri.length >= 3 ? [tri] : [];
+  // Exact AABB + Separating Axis early-out: disjoint convex polygons never split into slivers.
+  let ax0 = Infinity, az0 = Infinity, ax1 = -Infinity, az1 = -Infinity;
+  for (let i = 0; i < tri.length; i++) {
+    const x = tri[i][0], z = tri[i][1];
+    if (x < ax0) ax0 = x;
+    if (x > ax1) ax1 = x;
+    if (z < az0) az0 = z;
+    if (z > az1) az1 = z;
+  }
+  let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const x = poly[i][0], z = poly[i][1];
+    if (x < bx0) bx0 = x;
+    if (x > bx1) bx1 = x;
+    if (z < bz0) bz0 = z;
+    if (z > bz1) bz1 = z;
+  }
+  if (ax1 <= bx0 + 1e-6 || bx1 <= ax0 + 1e-6 || az1 <= bz0 + 1e-6 || bz1 <= az0 + 1e-6) return [tri];
   const clip = area2(poly) >= 0 ? poly : [...poly].reverse();
   const cross = (ax, az, bx, bz, px, pz) => (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+  for (let i = 0; i < clip.length; i++) {
+    const a = clip[i], b = clip[(i + 1) % clip.length];
+    let allOut = true;
+    for (let j = 0; j < tri.length; j++) {
+      if (cross(a[0], a[1], b[0], b[1], tri[j][0], tri[j][1]) > 1e-6) { allOut = false; break; }
+    }
+    if (allOut) return [tri];
+  }
+  const triSign = area2(tri) >= 0 ? 1 : -1;
+  for (let i = 0; i < tri.length; i++) {
+    const a = tri[i], b = tri[(i + 1) % tri.length];
+    let allOut = true;
+    for (let j = 0; j < clip.length; j++) {
+      if (triSign * cross(a[0], a[1], b[0], b[1], clip[j][0], clip[j][1]) > 1e-6) { allOut = false; break; }
+    }
+    if (allOut) return [tri];
+  }
   const splitHalfPlane = (pts, ax, az, bx, bz, keepPositive) => {
     const out = [], n = pts.length;
     if (n < 3) return out;
@@ -5374,6 +5410,85 @@ export function riverPolygonDifference(tri, poly) {
     rem = splitHalfPlane(rem, ax, az, bx, bz, true);
   }
   return out;
+}
+
+// Lightweight land-kind grid extractor for the land continuum (replaces full buildCoastalMesh when the GPU draws
+// terrain through js/land-continuum.js + js/land-banks.js: ~65 KB vs ~110 MB + zero river-cut polygon clipping!).
+export function computeCoastalLandKind(
+  regionSpec,
+  heights,
+  beaches = null,
+  shoreDist = null,
+  portPlacement = null,
+  rawHeights = null
+) {
+  const region = resolveGlobalCoastalRegion(regionSpec);
+  const prov = resolveGeographicCoastalProvince(region);
+  const naturalHeights = rawHeights ?? heights;
+  const n = region.size;
+  const m = region.biomeSize;
+  const step = region.span / (n - 1);
+  const distInfo = shoreDist ?? computeCoastalShoreDistances(heights, n, region.span, 0.25);
+  const maxMeshBeachInland = Math.max(prov.maxInlandM * 1.35, step * 1.85);
+  const hasBeachMasks = Boolean(beaches?.drySandMask && beaches?.swashMask);
+  const kind = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) {
+    const v = j / (n - 1);
+    const z = region.z + (v - 0.5) * region.span;
+    const bj = Math.min(m - 1, Math.max(0, Math.floor(v * m)));
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i;
+      const h = heights[k];
+      const u = i / (n - 1);
+      const x = region.x + (u - 0.5) * region.span;
+      const onBuildingPad = Boolean(portPlacement && h > 0.95 && !portClearanceEnvelope(portPlacement, x, z, 14));
+      let sandWeight = 0;
+      let rockyWeight = 0;
+      if (!onBuildingPad) {
+        if (hasBeachMasks) {
+          const bi = Math.min(m - 1, Math.max(0, Math.floor(u * m)));
+          const bIdx = bj * m + bi;
+          rockyWeight = beaches.rockyShoreMask ? beaches.rockyShoreMask[bIdx] / 255 : 0;
+          sandWeight = (Math.max(beaches.drySandMask[bIdx], beaches.swashMask[bIdx]) / 255) * Math.max(0, 1 - rockyWeight * 0.92);
+        } else {
+          const inlandM = distInfo.distWater[k];
+          const hNat = coastalSampleClamped(naturalHeights, x, z, region);
+          const sxNat =
+            (coastalSampleClamped(naturalHeights, x + 8, z, region) -
+              coastalSampleClamped(naturalHeights, x - 8, z, region)) /
+            16;
+          const szNat =
+            (coastalSampleClamped(naturalHeights, x, z + 8, region) -
+              coastalSampleClamped(naturalHeights, x, z - 8, region)) /
+            16;
+          const slopeNat = Math.hypot(sxNat, szNat);
+          const geo = evaluateGeographicBeachFactor(
+            region,
+            naturalHeights,
+            x,
+            z,
+            hNat,
+            slopeNat,
+            sxNat,
+            szNat,
+            inlandM,
+            null,
+            portPlacement
+          );
+          sandWeight =
+            geo *
+            coastalSmoothstep(-1.8, 0.2, hNat) *
+            coastalSmoothstep(prov.maxBermElev + 0.4, 0.95, hNat) *
+            coastalSmoothstep(prov.maxSlope + 0.04, 0.06, slopeNat) *
+            coastalSmoothstep(maxMeshBeachInland, maxMeshBeachInland * 0.28, inlandM);
+        }
+      }
+      kind[k] = rockyWeight > sandWeight && rockyWeight > 0.14
+        ? -Math.min(1, 0.02 + 0.98 * rockyWeight)
+        : Math.min(1, 0.02 + 0.98 * sandWeight);
+    }
+  }
+  return kind;
 }
 
 export function buildCoastalMesh(
@@ -6308,7 +6423,7 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
   // The country round the port, its board's (js/old-world.js): its town, its works and its waterfront are laid first,
   // and the port's dock, ways and props are read from them.
   const surveyHeights = pack.skipPortPlacement ? null : new Float32Array(heights);
-  const country = pack.skipPortPlacement ? null : oldWorldCountry(region, heights, port);
+  const country = pack.skipPortPlacement ? null : oldWorldCountry(region, heights, port, null, { skipRiverCutPolys: Boolean(pack.skipMesh) });
   if (port) port._resolvedCountry = country;
   if (country) {
     port.country = {
@@ -6357,7 +6472,8 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
     rawHeights: pack.rawHeights,
     portPlacement: port,
   });
-  const mesh = buildCoastalMesh(region, heights, beaches, shoreDist, port, pack.rawHeights);
+  const mesh = pack.skipMesh ? null : buildCoastalMesh(region, heights, beaches, shoreDist, port, pack.rawHeights);
+  const landKind = pack.skipMesh ? computeCoastalLandKind(region, heights, beaches, shoreDist, port, pack.rawHeights) : null;
   const biome = synthesizeCoastalBiome(region, heights, beaches, port, satelliteData);
   const albedo = synthesizeCoastalAlbedo(region, heights, beaches, port, biome, satelliteData, shoreDist);
   const vegetation = seedCoastalVegetation(region, heights, biome, beaches, port, 5, shoreDist);
@@ -6368,6 +6484,7 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
     region,
     heights,
     mesh,
+    landKind,
     beaches,
     port,
     city: builtCity,
@@ -6390,7 +6507,7 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
 async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSource, satelliteData, climateProfile) {
   const { region } = pack;
   const surveyHeights = pack.skipPortPlacement ? null : new Float32Array(heights);
-  const country = pack.skipPortPlacement ? null : oldWorldCountry(region, heights, port);
+  const country = pack.skipPortPlacement ? null : oldWorldCountry(region, heights, port, null, { skipRiverCutPolys: Boolean(pack.skipMesh) });
   if (port) port._resolvedCountry = country;
   if (country) {
     port.country = {
@@ -6439,7 +6556,8 @@ async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSou
     portPlacement: port,
   });
   await coastalYieldFrame();
-  const mesh = buildCoastalMesh(region, heights, beaches, shoreDist, port, pack.rawHeights);
+  const mesh = pack.skipMesh ? null : buildCoastalMesh(region, heights, beaches, shoreDist, port, pack.rawHeights);
+  const landKind = pack.skipMesh ? computeCoastalLandKind(region, heights, beaches, shoreDist, port, pack.rawHeights) : null;
   await coastalYieldFrame();
   const biome = synthesizeCoastalBiome(region, heights, beaches, port, satelliteData);
   await coastalYieldFrame();
@@ -6453,6 +6571,7 @@ async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSou
     region,
     heights,
     mesh,
+    landKind,
     beaches,
     port,
     city: builtCity,
@@ -6564,12 +6683,13 @@ export function generateProceduralCoastalPack(regionSpec = 'cartagena', override
         : { ...regionSpec, ...overrides }
       : regionSpec;
   const region = resolveGlobalCoastalRegion(mergedSpec);
+  const skipMesh = Boolean(overrides?.skipMesh);
   if (overrides?.deferSynthesis) {
-    return { region, elevationSource: 'pending-dem' };
+    return { region, elevationSource: 'pending-dem', ...(skipMesh ? { skipMesh: true } : {}) };
   }
   const srcHeights = precomputedHeights instanceof Float32Array ? new Float32Array(precomputedHeights) : synthesizeCoastalTerrain(region);
   return finalizeProceduralCoastalPack(
-    { region },
+    { region, ...(skipMesh ? { skipMesh: true } : {}) },
     srcHeights,
     precomputedHeights ? 'survey-dem' : 'procedural-geomorphology',
     null,
@@ -8070,6 +8190,7 @@ function create1550TerritoryBuilder(basePack, options = {}) {
     ...basePack,
     region,
     satelliteData: sat1550,
+    ...(options.skipMesh !== undefined ? { skipMesh: Boolean(options.skipMesh) } : {}),
     // Heights that came from the territory cache are only ever real elevation.
     coastIsReal: Boolean(options.precomputedHeights1550) || (basePack.coastIsReal ?? /terrarium|1550/.test(basePack.elevationSource ?? '')),
   });
@@ -9439,7 +9560,7 @@ export function buildMockCoastalSection(
   secX,
   secZ,
   getNeighborSection = null,
-  { size = undefined, biomeSize = 64, albedoSize = 64, vegetationCandidates = 320, taperUnconnectedOuter = true, skipStaticPalms = true } = {}
+  { size = undefined, biomeSize = 64, albedoSize = 64, vegetationCandidates = 320, taperUnconnectedOuter = true, skipStaticPalms = true, skipMesh = false } = {}
 ) {
   const hasRegionalDem = Boolean(basePack?.regionalDem?.heights?.length);
   const effSize = size ?? (hasRegionalDem ? 49 : 33);
@@ -9497,12 +9618,13 @@ export function buildMockCoastalSection(
   };
   const shoreDist = computeCoastalShoreDistances(stitched, effSize, span, 0.25);
   const beaches = synthesizeCoastalBeaches(sectionRegion, stitched, null, shoreDist);
-  const mesh = buildCoastalMesh(sectionRegion, stitched, beaches, shoreDist, null, rawHeights, {
+  const mesh = skipMesh ? null : buildCoastalMesh(sectionRegion, stitched, beaches, shoreDist, null, rawHeights, {
     lookupNeighbor,
     secX,
     secZ,
     isMock: true,
   });
+  const landKind = skipMesh ? computeCoastalLandKind(sectionRegion, stitched, beaches, shoreDist, null, rawHeights) : null;
   const biome = synthesizeCoastalBiome(sectionRegion, stitched, beaches, port, null);
   const albedo = synthesizeCoastalAlbedo(sectionRegion, stitched, beaches, port, biome, null, shoreDist);
   const vegetation = skipStaticPalms
@@ -9524,6 +9646,7 @@ export function buildMockCoastalSection(
     port,
     beaches,
     mesh,
+    landKind,
     biome,
     albedo,
     vegetation,
@@ -9546,6 +9669,7 @@ export async function generateCoastalNeighborSection(
     fetchSatelliteTile = null,
     taperUnconnectedOuter = true,
     skipStaticPalms = false,
+    skipMesh = false,
   } = {}
 ) {
   const { baseRegion, span, geoSpan, secWorldX, secWorldZ, sectionRegion, lookupNeighbor } = createNeighborSectionFrame(
@@ -9691,12 +9815,13 @@ export async function generateCoastalNeighborSection(
   await coastalYieldFrame();
   const shoreDist = computeCoastalShoreDistances(stitched, size, span, 0.25);
   const beaches = synthesizeCoastalBeaches(sectionRegion, stitched, null, shoreDist);
-  const mesh = buildCoastalMesh(sectionRegion, stitched, beaches, shoreDist, null, rawHeights, {
+  const mesh = skipMesh ? null : buildCoastalMesh(sectionRegion, stitched, beaches, shoreDist, null, rawHeights, {
     lookupNeighbor,
     secX,
     secZ,
     isMock: false,
   });
+  const landKind = skipMesh ? computeCoastalLandKind(sectionRegion, stitched, beaches, shoreDist, null, rawHeights) : null;
   await coastalYieldFrame();
   const biome = synthesizeCoastalBiome(sectionRegion, stitched, beaches, port, null);
   const albedo = await synthesizeCoastalAlbedoAsync(
@@ -9720,6 +9845,7 @@ export async function generateCoastalNeighborSection(
     heights: stitched,
     beaches,
     mesh,
+    landKind,
     biome,
     albedo,
     vegetation,
@@ -9732,7 +9858,7 @@ export function restitchCoastalSection(
   sectionPack,
   basePack,
   getNeighborSection = null,
-  { taperUnconnectedOuter = true, refreshTextures = false } = {}
+  { taperUnconnectedOuter = true, refreshTextures = false, skipMesh = false } = {}
 ) {
   if (!sectionPack?.region || !(sectionPack.rawHeights || sectionPack.heights)) return sectionPack;
   const { secX, secZ, region } = sectionPack;
@@ -9772,7 +9898,7 @@ export function restitchCoastalSection(
   });
   const shoreDist = computeCoastalShoreDistances(stitched, region.size, region.span, 0.25);
   const beaches = synthesizeCoastalBeaches(region, stitched, null, shoreDist);
-  const mesh = buildCoastalMesh(region, stitched, beaches, shoreDist, null, baseHeights, {
+  const mesh = skipMesh ? null : buildCoastalMesh(region, stitched, beaches, shoreDist, null, baseHeights, {
     lookupNeighbor,
     secX,
     secZ,
@@ -9782,6 +9908,7 @@ export function restitchCoastalSection(
   sectionPack.heights = stitched;
   sectionPack.beaches = beaches;
   sectionPack.mesh = mesh;
+  if (skipMesh) sectionPack.landKind = computeCoastalLandKind(region, stitched, beaches, shoreDist, null, baseHeights);
   if (refreshTextures) {
     sectionPack.biome = synthesizeCoastalBiome(region, stitched, beaches, sectionPack.port, null);
     sectionPack.albedo = synthesizeCoastalAlbedo(

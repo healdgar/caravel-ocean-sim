@@ -98,7 +98,7 @@ fn detailPlates(uv:vec2f,cells:i32,seed:u32)->vec2f{
   return vec2f(second-nearest,tone);
 }
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id:vec3u){
-  let uv=(vec2f(id.xy)+.5)/${GROUND_DETAIL_SIZE}.0;
+  let uv=(vec2f(id.xy)+.5)/f32(textureDimensions(detailOut).x);
   // Grass: fine blades and longer leaves over dark soil, in tufts that rise and fall.
   let tuft=.5+pfbm(uv*21.0,21,4)*1.25;
   let lay=pfbm(uv*5.0,5,2)*4.0;

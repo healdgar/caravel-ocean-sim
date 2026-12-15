@@ -165,37 +165,40 @@ async function animalUploadDetailWithMips(device, texture, layer, size, mipLevel
     usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT,
   });
   try {
-    device.queue.copyExternalImageToTexture({ source: bmp }, { texture: staging }, [bmp.width, bmp.height]);
-  } finally {
-    bmp.close?.();
-  }
-  const sliceView = (mip) => texture.createView(
-    layer === null
-      ? { dimension: '2d', baseMipLevel: mip, mipLevelCount: 1 }
-      : { dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 }
-  );
-  const layout = mipPipe.getBindGroupLayout(0);
-  const encoder = device.createCommandEncoder({ label: 'animal detail mip pyramid' });
-  const pass = encoder.beginComputePass();
-  pass.setPipeline(mipPipe);
-  pass.setBindGroup(0, device.createBindGroup({
-    layout,
-    entries: [{ binding: 0, resource: staging.createView() }, { binding: 1, resource: sliceView(0) }],
-  }));
-  pass.dispatchWorkgroups(Math.ceil(size / 8), Math.ceil(size / 8));
-  for (let mip = 1, w = size >> 1, h = size >> 1; mip < mipLevelCount; mip++, w = Math.max(1, w >> 1), h = Math.max(1, h >> 1)) {
+    try {
+      device.queue.copyExternalImageToTexture({ source: bmp }, { texture: staging }, [bmp.width, bmp.height]);
+    } finally {
+      bmp.close?.();
+    }
+    const sliceView = (mip) => texture.createView(
+      layer === null
+        ? { dimension: '2d', baseMipLevel: mip, mipLevelCount: 1 }
+        : { dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 }
+    );
+    const layout = mipPipe.getBindGroupLayout(0);
+    const encoder = device.createCommandEncoder({ label: 'animal detail mip pyramid' });
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(mipPipe);
     pass.setBindGroup(0, device.createBindGroup({
       layout,
-      entries: [{ binding: 0, resource: sliceView(mip - 1) }, { binding: 1, resource: sliceView(mip) }],
+      entries: [{ binding: 0, resource: staging.createView() }, { binding: 1, resource: sliceView(0) }],
     }));
-    pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
+    pass.dispatchWorkgroups(Math.ceil(size / 8), Math.ceil(size / 8));
+    for (let mip = 1, w = size >> 1, h = size >> 1; mip < mipLevelCount; mip++, w = Math.max(1, w >> 1), h = Math.max(1, h >> 1)) {
+      pass.setBindGroup(0, device.createBindGroup({
+        layout,
+        entries: [{ binding: 0, resource: sliceView(mip - 1) }, { binding: 1, resource: sliceView(mip) }],
+      }));
+      pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
+    }
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    if (typeof device.queue?.onSubmittedWorkDone === 'function') {
+      await device.queue.onSubmittedWorkDone();
+    }
+  } finally {
+    staging.destroy();
   }
-  pass.end();
-  device.queue.submit([encoder.finish()]);
-  if (typeof device.queue?.onSubmittedWorkDone === 'function') {
-    await device.queue.onSubmittedWorkDone();
-  }
-  staging.destroy();
 }
 
 // Loads all 8 Nano Banana 3 livestock + wildlife de-lit basecolor textures AND packed tangent-normal/roughness
@@ -205,8 +208,8 @@ async function animalUploadDetailWithMips(device, texture, layer, size, mipLevel
 const LIVESTOCK_FALLBACK_ROUGH = [245, 224, 230, 206, 222, 240, 224, 226, 150];
 export function requestLivestockTextures(device, { isMobile = false } = {}) {
   const mobile = animalIsMobileDevice(isMobile);
-  return requestOnce(device, `livestock pbr texture arrays ${mobile ? 512 : 1024}`, async () => {
-    const size = mobile ? 512 : 1024;
+  return requestOnce(device, `livestock pbr texture arrays ${mobile ? 256 : 1024}`, async () => {
+    const size = mobile ? 256 : 1024;
     const mipLevelCount = Math.floor(Math.log2(size)) + 1;
     const layers = LIVESTOCK_TEXTURE_ASSETS.length;
     const T = GPUTextureUsage;

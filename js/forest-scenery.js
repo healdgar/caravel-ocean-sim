@@ -11,7 +11,7 @@ import {createTaskYieldBudget} from './task-yield.js';
 import {CONTINUUM_RECORD_WORDS,continuumRoom} from './continuum-format.js';
 import {CONTINUUM_ROW} from './wgsl/continuum-cut.js';
 import {CONTINUUM_WIND_BONES,CONTINUUM_WIND_POSE,CONTINUUM_WIND_SKELETON} from './wgsl/continuum-wind.js';
-import {acquireContinuumAtlas,continuumShouldProgressiveUpgrade,createContinuumScene,requestContinuumPrograms,requestContinuumView} from './continuum-scene.js';
+import {acquireContinuumAtlas,continuumShouldProgressiveUpgrade,createContinuumScene,isContinuumDeviceMobile,requestContinuumPrograms,requestContinuumView} from './continuum-scene.js';
 import {CONTINUUM_CARD_TINT_FOREST} from './wgsl/continuum-cards.js';
 import {FOREST_PHENOLOGY,forestSeasonTable,forestYearPhase} from './forest-phenology.js';
 import {forestBarkOfMaterials} from './forest-bark.js';
@@ -557,11 +557,18 @@ export async function createForestLeafSurfaces({device,shader,pack}){
 
 // As many roots as the device lets one buffer hold and one storage binding see, at 48 bytes a root: the roots are
 // the largest of the buffers sized by them. The stand pass spreads its workgroups past one dispatch row, so that
-// bounds nothing.
+// bounds nothing. Mobile devices cap resident roots so unified memory stays well under iOS Jetsam limits while
+// terrain.js cycles sections nearest the player automatically; desktop caps at the 256 MiB binding tier (5.59M roots)
+// so 4 GiB Apple Silicon adapter limits never let distant rings blow up root RAM.
+const MOBILE_FOREST_ROOT_CAPACITY=600000;
+const DESKTOP_FOREST_ROOT_BYTES=256*1024*1024;
+const FOREST_MAX_STOOD_MOBILE=131072;
+const FOREST_MAX_STOOD_DESKTOP=1048576;
 export function forestRootCapacity(device){
   const limits=device?.limits??{};
-  const bytes=Math.min(limits.maxStorageBufferBindingSize??134217728,limits.maxBufferSize??268435456);
-  return Math.max(1,Math.floor(bytes/48));
+  const bytes=Math.min(limits.maxStorageBufferBindingSize??134217728,limits.maxBufferSize??268435456,DESKTOP_FOREST_ROOT_BYTES);
+  const hw=Math.max(1,Math.floor(bytes/48));
+  return isContinuumDeviceMobile(device)?Math.min(hw,MOBILE_FOREST_ROOT_CAPACITY):hw;
 }
 
 // A pack's roots, section by section, nearest the player first, each section as the arrays it was planted in
@@ -815,11 +822,13 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
       blockListBuf=device.createBuffer({label:'forest block list',size:(needed+1)*4,usage:B.STORAGE});
       blocksDirty=true;
     };
-    // One scene as large as the roots held: every root may stand in view at once, and every skeleton before them. Made
-    // anew when the roots grow.
+    // One scene sized for the compacted visible/shadow-box trees stood in a single frame (forestStandRoots guards
+    // `slot >= forestStand.counts.y` and forestStandFinish clamps to it), decoupled from total resident world roots so
+    // records/poses/lists stay compact even across multi-section forests. Made anew when the stood cap grows.
     const makeScene=(force=false)=>{
       ensureBlockBuffers();
-      const capacity=Math.max(1,Math.min(rootCapacity,Math.floor(Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize)/(CONTINUUM_RECORD_WORDS*4))));
+      const maxStood=isContinuumDeviceMobile(device)?FOREST_MAX_STOOD_MOBILE:FOREST_MAX_STOOD_DESKTOP;
+      const capacity=Math.max(1,Math.min(rootCapacity,maxStood,Math.floor(Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize)/(CONTINUUM_RECORD_WORDS*4))));
       if(!force&&scene?.capacity===capacity){standGroup=standBindGroup();blockGroup=blockBindGroup();windGroup=windBindGroup();return;}
       if(scene)retire([scene]);
       const {room}=continuumRoom(atlas.types,new Array(atlas.types.length).fill(capacity));

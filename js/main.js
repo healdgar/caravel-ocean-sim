@@ -498,7 +498,7 @@ async function main() {
     usage: TU.TEXTURE_BINDING | TU.STORAGE_BINDING,
   });
   const FOAM_LEVEL_SIZE = [128.0, 1024.0];
-  const FOAM_WORLD_RES = isMobile ? 512 : FOAM_RES;
+  const FOAM_WORLD_RES = isMobile ? 256 : FOAM_RES;
   const FOAMW_MIPS = Math.log2(FOAM_WORLD_RES) + 1;
   const foamW = [0, 1].map((i) => device.createTexture({
     label: 'foam world ' + i, size: [FOAM_WORLD_RES, FOAM_WORLD_RES, 2], format: 'rgba16float', mipLevelCount: FOAMW_MIPS,
@@ -554,7 +554,9 @@ async function main() {
   // The helm's wood grain reuses these bytes; a CSS url() of its own would download them again.
   const oakImagePromise = fetch('assets/caravel-oak-albedo.webp').then(r => r.blob()).then(b => {
     document.documentElement.style.setProperty('--nautical-wood-tex',`url("${URL.createObjectURL(b)}")`);
-    return createImageBitmap(b);
+    return isMobile
+      ? createImageBitmap(b, { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'high' })
+      : createImageBitmap(b);
   });
   oakImagePromise.catch(() => {});
   const rgba8MipPipePromise = computePipe(RGBA8_MIPS, 'rgba8 mips');
@@ -562,7 +564,7 @@ async function main() {
     addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 });
   const oakTexPromise = Promise.all([oakImagePromise, rgba8MipPipePromise]).then(([oakImage, rgba8MipPipe]) => {
     const oakMips = Math.floor(Math.log2(Math.max(oakImage.width, oakImage.height))) + 1;
-    const oakTex = device.createTexture({ size: [oakImage.width, oakImage.height], format: 'rgba8unorm',
+    const oakTex = device.createTexture({ label: 'oak planking', size: [oakImage.width, oakImage.height], format: 'rgba8unorm',
       mipLevelCount: oakMips, usage: TU.COPY_DST | TU.TEXTURE_BINDING | TU.STORAGE_BINDING | TU.RENDER_ATTACHMENT });
     device.queue.copyExternalImageToTexture({ source: oakImage }, { texture: oakTex }, [oakImage.width, oakImage.height]);
     const oakEnc = device.createCommandEncoder(); const oakPass = oakEnc.beginComputePass();

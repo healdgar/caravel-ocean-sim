@@ -20,6 +20,7 @@ export const SQUARE_RIG_PLAN = [
   {id:3,mast:2,kind:'lateen',corners:[[0,6.7,5.5],[0,2.5,1.35],[.7,3.7,6.2]],pivot:squareRigPoint(2,4.3),belly:.8},
 ];
 export const SAIL_KEYS = ['sailFore', 'sailMain', 'sailMizzen'];
+const SAIL_MAST_GROUPS = Object.freeze(['fore', 'main', 'mizzen']);
 export const SAIL_AREAS = SAIL_PLAN.map(s=>{
   if(s.kind==='square')return s.width*s.height*.95;
   const a=s.corners[1].map((x,i)=>x-s.corners[0][i]),b=s.corners[2].map((x,i)=>x-s.corners[0][i]);
@@ -99,7 +100,7 @@ export function apparentWind(out, heading, speed, sideways, windSpeed, windDirec
 
 // Canvas a mast can carry: integrity, reduced to 42% when sprung and nil once shot away.
 export function sailMastCap(boat, i) {
-  const group = ['fore', 'main', 'mizzen'][i];
+  const group = SAIL_MAST_GROUPS[i];
   const integrity = boat.damage?.sunk ? 0 : sailClamp(boat.damage?.mastIntegrity?.[group] ?? 1, 0, 1);
   const state = boat.damage?.mastState?.[group] ?? 0;
   return integrity * (state >= 2 ? 0 : state === 1 ? 0.42 : 1);
@@ -162,11 +163,10 @@ export function sailForces(boat, windSpeed, windDirection, velocity, sideways = 
   // subtract all rigid motion, including heave; otherwise rising/turning sails
   // see the air as if those components of their motion did not exist.
   const ox=pitchRate,oy=-yawRate-rollRate*sp,oz=rollRate*cp;
-  const mastGroups=['fore','main','mizzen'];
   const ripPenalty=(boat.damage?.sailRips??0)>0?Math.max(0.20,1-(boat.damage.sailRips)*0.045):1;
   for(let m=0;m<3;m++){
     let fill=0,area=0;
-    const mGroup=mastGroups[m];
+    const mGroup=SAIL_MAST_GROUPS[m];
     const mastInt=boat.damage?.sunk?0:sailClamp(boat.damage?.mastIntegrity?.[mGroup]??1,0,1);
     const mState=boat.damage?.mastState?.[mGroup]??0;
     const stateEff=mState>=2?0:mState===1?0.38:1;
@@ -174,7 +174,8 @@ export function sailForces(boat, windSpeed, windDirection, velocity, sideways = 
     const group=geometry.groups?geometry.groups[m]:panels,start=geometry.groups?0:m*geometry.indices.length,count=geometry.groups?group.length:geometry.indices.length;
     for(let j=0;j<count;j++){
       const panel=group[start+j];
-      const [x,y,z]=panel.point,[nx,ny,nz]=panel.normal;
+      const pt=panel.point,pn=panel.normal;
+      const x=pt[0],y=pt[1],z=pt[2],nx=pn[0],ny=pn[1],nz=pn[2];
       const rx=cr*x-sr*(y-cg),ry=cp*(sr*x+cr*(y-cg))-sp*z,rz=sp*(sr*x+cr*(y-cg))+cp*z;
       const normalX=cr*nx-sr*ny,normalY=cp*(sr*nx+cr*ny)-sp*nz,normalZ=sp*(sr*nx+cr*ny)+cp*nz;
       const height=cp*(sr*x+cr*y)-sp*z-(boat.hydrodynamics?.sinkage??0);
@@ -182,7 +183,7 @@ export function sailForces(boat, windSpeed, windDirection, velocity, sideways = 
       const wx=windX*localWind-sideways-(oy*rz-oz*ry);
       const wy=-heaveRate-(oz*rx-ox*rz),wz=windZ*localWind+velocity-(ox*ry-oy*rx);
       fill+=sailPanelForce(force,geometry.coefficients,normalX,normalY,normalZ,wx,wy,wz,panel.area,panel.aspect)*panel.area;
-      const [fx,fy,fz]=force;
+      const fx=force[0],fy=force[1],fz=force[2];
       const mx=ry*fz-rz*fy,my=rz*fx-rx*fz,mz=rx*fy-ry*fx;
       const rollMoment=-sp*my+cp*mz;
       const driveFz=fz<0?fz*mastEff:fz;

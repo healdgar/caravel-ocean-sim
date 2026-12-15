@@ -1022,13 +1022,13 @@ export function buildVineyardInstancesFromSections({
 
 // GPU 2D-grid slicer + coverage-weighted linear mipmap generator for cultivated botanical texture arrays
 // (matching FOREST_SURFACE_MIPS_WGSL in js/forest-scenery.js): slices <=2048 px 2D tile grids with a single
-// zero-origin copyExternalImageToTexture upload (WebKit/iOS-safe), converts sRGB albedo to linear premultiplied
-// RGB*alpha (rgba16float) and packs coverage-weighted normals + roughness into rgba8unorm (halving detail VRAM
-// with zero precision loss), with native 2x2 GPU downsampling on mobile to keep peak/steady VRAM minimal.
+// zero-origin copyExternalImageToTexture upload (WebKit/iOS-safe), converts sRGB albedo to sqrt-encoded linear
+// premultiplied RGB*alpha in rgba8unorm (halving VRAM with zero dark-tone banding) and packs coverage-weighted
+// normals + roughness into rgba8unorm, downsampling bark to 128px on mobile to stay well inside iOS Jetsam limits.
 const VINEYARD_SURFACE_INIT_WGSL = /* wgsl */`
 @group(0) @binding(0) var vineInitAlbedo:texture_2d<f32>;
 @group(0) @binding(1) var vineInitDetail:texture_2d<f32>;
-@group(0) @binding(2) var vineInitColourOut:texture_storage_2d_array<rgba16float,write>;
+@group(0) @binding(2) var vineInitColourOut:texture_storage_2d_array<rgba8unorm,write>;
 @group(0) @binding(3) var vineInitDetailOut:texture_storage_2d_array<rgba8unorm,write>;
 @group(0) @binding(4) var<uniform> vineInitParams:vec4u;
 fn vineMipLinear(c:vec3f)->vec3f {
@@ -1057,7 +1057,8 @@ fn vineMipLinear(c:vec3f)->vec3f {
     }
   }
   let inv=1.0/f32(step*step);
-  textureStore(vineInitColourOut,vec2i(id.xy),layer,colSum*inv);
+  let avg=colSum*inv;
+  textureStore(vineInitColourOut,vec2i(id.xy),layer,vec4f(sqrt(clamp(avg.rgb,vec3f(0.0),vec3f(1.0))),clamp(avg.a,0.0,1.0)));
   textureStore(vineInitDetailOut,vec2i(id.xy),layer,detSum*inv);
 }
 `;
@@ -1065,7 +1066,7 @@ fn vineMipLinear(c:vec3f)->vec3f {
 const VINEYARD_SURFACE_MIPS_WGSL = /* wgsl */`
 @group(0) @binding(0) var vineMipAlbedo:texture_2d_array<f32>;
 @group(0) @binding(1) var vineMipDetail:texture_2d_array<f32>;
-@group(0) @binding(2) var vineMipColourOut:texture_storage_2d_array<rgba16float,write>;
+@group(0) @binding(2) var vineMipColourOut:texture_storage_2d_array<rgba8unorm,write>;
 @group(0) @binding(3) var vineMipDetailOut:texture_storage_2d_array<rgba8unorm,write>;
 @compute @workgroup_size(8,8,1) fn vineSurfaceMips(@builtin(global_invocation_id) id:vec3u) {
   let size=textureDimensions(vineMipColourOut);
@@ -1075,26 +1076,32 @@ const VINEYARD_SURFACE_MIPS_WGSL = /* wgsl */`
   var col=vec4f(0.0);var det=vec4f(0.0);
   for(var y=0;y<2;y++){for(var x=0;x<2;x++){
     let q=min(p+vec2i(x,y),edge);
-    col+=textureLoad(vineMipAlbedo,q,layer,0);
+    let c=textureLoad(vineMipAlbedo,q,layer,0);
+    col+=vec4f(c.rgb*c.rgb,c.a);
     det+=textureLoad(vineMipDetail,q,layer,0);
   }}
-  textureStore(vineMipColourOut,vec2i(id.xy),layer,col*0.25);
+  let avg=col*0.25;
+  textureStore(vineMipColourOut,vec2i(id.xy),layer,vec4f(sqrt(clamp(avg.rgb,vec3f(0.0),vec3f(1.0))),clamp(avg.a,0.0,1.0)));
   textureStore(vineMipDetailOut,vec2i(id.xy),layer,det*0.25);
 }
 `;
 
 // Decodes and uploads the 4 MaterialCraft cultivated botanical 2D tile-grid atlases (6 barks + 4 fruits + 4 anatomical
 // whole-leaf cutouts) sequentially one pair at a time with GPU coverage-weighted linear mipmaps, cached once per GPUDevice.
-// On mobile (isMobile=true), downsamples 2x2 on the GPU (256x256x10 bark + 128x128x4 leaf) and frees each pair's staging
-// bitmaps and textures before decoding the next pair so peak memory stays well below iOS Safari's Jetsam ceiling.
+// On mobile (isMobile=true), resizes bark to 128px tiles (1.67 MiB vs 10 MiB) and frees each pair's staging bitmaps
+// and textures before decoding the next pair so peak memory stays well below iOS Safari's Jetsam ceiling.
 export function requestVineyardSurfaces({ device, shader, isMobile = false, fetchAsset = fetch }) {
   return requestOnce(device, isMobile ? 'vineyard surfaces mobile' : 'vineyard surfaces', async () => {
     const owned = [];
-    const decodeBitmap = async (blob) => {
+    const decodeBitmap = async (blob, resizeW = 0, resizeH = 0) => {
+      const opts = (resizeW > 0 && resizeH > 0)
+        ? { premultiplyAlpha: 'none', colorSpaceConversion: 'none', resizeWidth: resizeW, resizeHeight: resizeH }
+        : { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
       try {
-        return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        return await createImageBitmap(blob, opts);
       } catch {
-        return await createImageBitmap(blob);
+        try { return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
+        catch { return await createImageBitmap(blob); }
       }
     };
     const fetchBlob = async (key) => {
@@ -1116,21 +1123,24 @@ export function requestVineyardSurfaces({ device, shader, isMobile = false, fetc
       const B = GPUBufferUsage;
       const mipView = (tex, level) => tex.createView({ dimension: '2d-array', baseMipLevel: level, mipLevelCount: 1 });
 
-      const buildPair = async (label, albKey, detKey, expectedLayers, grid) => {
+      const buildPair = async (label, albKey, detKey, expectedLayers, grid, mobileTileCap = 0) => {
         const [cols, rows] = grid;
         const [albBlob, detBlob] = await Promise.all([fetchBlob(albKey), fetchBlob(detKey)]);
         let albBmp = null, detBmp = null;
         let rawAlb = null, rawDet = null, paramsBuf = null;
         let submitted = false;
         try {
-          [albBmp, detBmp] = await Promise.all([decodeBitmap(albBlob), decodeBitmap(detBlob)]);
+          const rw = (isMobile && mobileTileCap > 0) ? cols * mobileTileCap : 0;
+          const rh = (isMobile && mobileTileCap > 0) ? rows * mobileTileCap : 0;
+          [albBmp, detBmp] = await Promise.all([decodeBitmap(albBlob, rw, rh), decodeBitmap(detBlob, rw, rh)]);
           const tileSize = Math.floor(albBmp.width / cols);
           if (tileSize < 16 || (tileSize & (tileSize - 1)) !== 0
               || albBmp.width !== cols * tileSize || albBmp.height !== rows * tileSize
               || detBmp.width !== albBmp.width || detBmp.height !== albBmp.height) {
             throw Error(`Invalid vineyard surface grid ${label}: ${albBmp.width}x${albBmp.height} (expected ${cols}x${rows} square tiles)`);
           }
-          const step = isMobile && tileSize >= 256 ? 2 : 1;
+          const targetOut = (isMobile && mobileTileCap > 0) ? Math.min(tileSize, mobileTileCap) : (isMobile && tileSize >= 256 ? tileSize >> 1 : tileSize);
+          const step = Math.max(1, Math.floor(tileSize / targetOut));
           const outSize = tileSize / step;
           const levels = 1 + Math.floor(Math.log2(outSize));
           rawAlb = device.createTexture({ label: `${label} raw albedo`, size: [albBmp.width, albBmp.height], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
@@ -1143,7 +1153,7 @@ export function requestVineyardSurfaces({ device, shader, isMobile = false, fetc
           paramsBuf = device.createBuffer({ label: `${label} init params`, size: 16, usage: B.UNIFORM | B.COPY_DST });
           device.queue.writeBuffer(paramsBuf, 0, new Uint32Array([cols, tileSize, step, expectedLayers]));
 
-          const outAlb = device.createTexture({ label: `${label} albedo`, size: [outSize, outSize, expectedLayers], format: 'rgba16float', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
+          const outAlb = device.createTexture({ label: `${label} albedo`, size: [outSize, outSize, expectedLayers], format: 'rgba8unorm', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
           const outDet = device.createTexture({ label: `${label} detail`, size: [outSize, outSize, expectedLayers], format: 'rgba8unorm', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
           owned.push(outAlb, outDet);
 
@@ -1198,8 +1208,8 @@ export function requestVineyardSurfaces({ device, shader, isMobile = false, fetc
       };
 
       // Upload one pair at a time (bark/fruit first, free temp RAM/VRAM, then leaf cutouts) to avoid mobile peak spikes.
-      const bark = await buildPair('vineyard bark/fruit', 'bark-albedo.webp', 'bark-detail.webp', VINEYARD_BARK_LAYERS, VINEYARD_BARK_GRID);
-      const leaf = await buildPair('vineyard leaf cutouts', 'leaf-albedo.png', 'leaf-detail.png', VINEYARD_LEAF_LAYERS, VINEYARD_LEAF_GRID);
+      const bark = await buildPair('vineyard bark/fruit', 'bark-albedo.webp', 'bark-detail.webp', VINEYARD_BARK_LAYERS, VINEYARD_BARK_GRID, 128);
+      const leaf = await buildPair('vineyard leaf cutouts', 'leaf-albedo.png', 'leaf-detail.png', VINEYARD_LEAF_LAYERS, VINEYARD_LEAF_GRID, 0);
 
       const repeatSampler = device.createSampler({
         label: 'vineyard bark repeat sampler',

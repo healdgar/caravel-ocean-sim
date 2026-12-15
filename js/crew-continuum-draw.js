@@ -10,7 +10,7 @@
 import { loadCrewGLB } from './gltf.js';
 import { requestOnce } from './gpu-program-cache.js';
 import { continuumAtlasMetaWords, continuumAtlasTypes, continuumRoom, loadContinuumAtlas } from './continuum-format.js';
-import { continuumShouldProgressiveUpgrade, requestContinuumPrograms, requestContinuumView, requestContinuumCapture, continuumCaptureDraw, uploadContinuumAtlas, createContinuumScene } from './continuum-scene.js';
+import { continuumShouldProgressiveUpgrade, isContinuumDeviceMobile, requestContinuumPrograms, requestContinuumView, requestContinuumCapture, continuumCaptureDraw, uploadContinuumAtlas, createContinuumScene } from './continuum-scene.js';
 import { continuumGroundView } from './continuum-ground.js';
 import { transcodeBC7Texture } from './bc7-transcode.js';
 import { LAND_SHADOW_FORMAT } from './shadows.js';
@@ -40,6 +40,7 @@ export { HUMAN_SKELETON_MODE } from './wgsl/human-skeleton-206.js';
 //   2 = Día de los Muertos (every person across ships & towns walks as an animated 206-bone festive calavera skeleton)
 let crewSkeletonMode = HUMAN_SKELETON_MODE.INTERNAL;
 const crewFaceDevices = new Set();
+const crewSkeletonWatchers = new Set();
 export function parseCrewSkeletonMode(mode) {
   if (typeof mode === 'number' && Number.isFinite(mode)) return Math.max(0, Math.min(2, Math.round(mode)));
   const s = String(mode || '').trim().toLowerCase();
@@ -55,6 +56,9 @@ export function setCrewSkeletonMode(mode) {
   for (const dev of crewFaceDevices) {
     const buf = crewFaceUniforms.get(dev);
     if (buf) dev.queue.writeBuffer(buf, 28, crewFaceF32, 7, 1);
+  }
+  if (next > 0) {
+    for (const wake of crewSkeletonWatchers) wake();
   }
   return next;
 }
@@ -90,7 +94,11 @@ export function setCrewFaceState(device, state = null) {
     crewFaceF32[4] = Number.isFinite(state.moodBias) ? state.moodBias : 0;
     crewFaceF32[5] = Number.isFinite(state.windSquint) ? state.windSquint : 0;
     crewFaceF32[6] = Number.isFinite(state.battleGrit) ? state.battleGrit : 0;
-    if (state.skeletonMode !== undefined) crewFaceF32[7] = parseCrewSkeletonMode(state.skeletonMode);
+    if (state.skeletonMode !== undefined) {
+      const m = parseCrewSkeletonMode(state.skeletonMode);
+      crewFaceF32[7] = m;
+      if (m > 0) for (const wake of crewSkeletonWatchers) wake();
+    }
     const writeSpeaker = (spk, baseU32, slotIdx) => {
       if (!spk || !spk.active) return;
       crewFaceU32[baseU32] = (spk.identity >>> 0);
@@ -352,6 +360,7 @@ export function requestCrewContinuumPipelines({ device, shader, format = 'rgba16
     label: 'human skeleton 206 stand', layout: 'auto',
     compute: { module: await shader(humanSkeleton206StandWGSL(), 'human skeleton 206 stand'), entryPoint: 'humanSkeleton206Stand' },
   }));
+  const mobileDeferredSkeleton = isContinuumDeviceMobile(device) && crewSkeletonMode === HUMAN_SKELETON_MODE.INTERNAL;
   const loadAux = (asset, promise) => promise
     .then((value) => ({ value, error: null }))
     .catch((error) => crewContinuumRecordAssetError(asset, error));
@@ -368,19 +377,34 @@ export function requestCrewContinuumPipelines({ device, shader, format = 'rgba16
     requestContinuumView({ device, shader, material: SKELETON_CONTINUUM_MATERIAL, format, samples }),
     waterOptics ? requestOnce(device, `skeleton continuum capture ${format} ${samples}`, () => requestContinuumCapture(waterOptics, SKELETON_CONTINUUM_MATERIAL)) : null,
     skeletonStand,
-    fetchAsset ? loadAux('human skeleton 206 continuum', loadSkeletonContinuum(device, { fetchAsset })) : { value: null, error: null },
+    (fetchAsset && !mobileDeferredSkeleton)
+      ? loadAux('human skeleton 206 continuum', loadSkeletonContinuum(device, { fetchAsset }))
+      : { value: null, error: null },
   ]).then(([
     programs, view, capture, afloat, ashore, hairView, hairCapture, hairStandPipe, hairRes, garmentStandPipe,
     skeletonView, skeletonCapture, skeletonStandPipe, skelRes,
-  ]) => ({
-    programs, view, capture, stand: { afloat, ashore },
-    hair: hairRes.value, hairError: hairRes.error, hairView, hairCapture, hairStand: hairStandPipe,
-    // Garments are fetched by each batch when the cold first dresses its people (createCrewContinuumBatch).
-    garmentStand: garmentStandPipe,
-    // Full 206-bone BodyParts3D medical skeleton continuum attached inside every living person (zero GPU triangles when occluded!).
-    skeleton: skelRes.value, skeletonError: skelRes.error, skeletonView, skeletonCapture, skeletonStand: skeletonStandPipe,
-    fetchAsset,
-  }));
+  ]) => {
+    const out = {
+      programs, view, capture, stand: { afloat, ashore },
+      hair: hairRes.value, hairError: hairRes.error, hairView, hairCapture, hairStand: hairStandPipe,
+      // Garments are fetched by each batch when the cold first dresses its people (createCrewContinuumBatch).
+      garmentStand: garmentStandPipe,
+      // Full 206-bone BodyParts3D medical skeleton continuum attached inside every living person (zero GPU triangles
+      // when occluded; lazily fetched on mobile when Anatomy / Día de los Muertos is toggled to preserve Jetsam headroom).
+      skeleton: skelRes.value, skeletonError: skelRes.error, skeletonView, skeletonCapture, skeletonStand: skeletonStandPipe,
+      fetchAsset,
+      ensureSkeleton() {
+        if (out.skeleton) return Promise.resolve(out.skeleton);
+        if (!fetchAsset) return Promise.resolve(null);
+        return loadAux('human skeleton 206 continuum', loadSkeletonContinuum(device, { fetchAsset })).then((res) => {
+          out.skeleton = res.value;
+          out.skeletonError = res.error;
+          return res.value;
+        });
+      },
+    };
+    return out;
+  });
 }
 
 // The pass that poses people placed on the GPU (crewContinuumPoseWGSL), once a device.
@@ -564,9 +588,10 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
   const garmentViewGroups = () => (garmentView ??= [device.createBindGroup({ label: `crew continuum ${garment.id}`, layout: P.view.pipeline.getBindGroupLayout(0), entries: garmentEntries() }), shadows.bind(P.view.pipeline)]);
   const garmentCapture = () => (garmentUnder === undefined ? (garmentUnder = continuumCaptureDraw(P.capture, garmentEntries(), shadows)) : garmentUnder);
 
-  // Paired 206-bone BodyParts3D medical skeleton continuum nested inside every person (0 draw triangles when occluded!).
-  const activeSkeleton = P.skeleton ?? null;
-  let skeletonScene = null, skeletonRun = null, skeletonStandGroup = null, skeletonView = null, skeletonUnder;
+  // Paired 206-bone BodyParts3D medical skeleton continuum nested inside every person (0 draw triangles when occluded;
+  // lazily loaded & attached on mobile when Anatomy / Día de los Muertos mode is enabled).
+  let activeSkeleton = P.skeleton ?? null;
+  let skeletonScene = null, skeletonRun = null, skeletonStandGroup = null, skeletonView = null, skeletonUnder, skeletonAsked = false;
   const skeletonRunWords = new Uint32Array(4);
   const bindSkeletonStand = (srcScene, srcBody = activeBody) => {
     if (!activeSkeleton || !skeletonScene || !P.skeletonStand) return;
@@ -580,7 +605,10 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       ].map((buffer, binding) => ({ binding, resource: { buffer } })),
     });
   };
-  if (activeSkeleton && P.skeletonView && P.skeletonStand && activeSkeleton.atlas.pages.length === P.programs.paging.pages) {
+  const attachSkeleton = (skelPack) => {
+    if (destroyed || skeletonScene || !skelPack || !P.skeletonView || !P.skeletonStand) return;
+    if (skelPack.atlas.pages.length !== P.programs.paging.pages) return;
+    activeSkeleton = skelPack;
     skeletonScene = createContinuumScene({
       device, atlas: activeSkeleton.atlas, programs: P.programs, capacity,
       room: continuumRoom(activeSkeleton.types, [capacity]).room, view: P.skeletonView,
@@ -589,6 +617,27 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
     });
     skeletonRun = device.createBuffer({ label: `skeleton206 ${activeBody.id} run`, size: 16, usage: B.UNIFORM | B.COPY_DST });
     bindSkeletonStand(scene);
+    if (count > 0) {
+      skeletonRunWords[0] = count >>> 0;
+      skeletonRunWords[1] = (sea ? 2 : 0) >>> 0;
+      device.queue.writeBuffer(skeletonRun, 0, skeletonRunWords);
+      skeletonScene.setCount(count);
+    }
+  };
+  const wakeSkeleton = () => {
+    if (destroyed || skeletonScene || skeletonAsked) return;
+    if (P.skeleton) { attachSkeleton(P.skeleton); return; }
+    if (typeof P.ensureSkeleton === 'function') {
+      skeletonAsked = true;
+      P.ensureSkeleton().then((skel) => { if (skel) attachSkeleton(skel); }).catch(() => { skeletonAsked = false; });
+    }
+  };
+  if (activeSkeleton) {
+    attachSkeleton(activeSkeleton);
+  } else if (crewSkeletonMode > HUMAN_SKELETON_MODE.INTERNAL) {
+    wakeSkeleton();
+  } else if (typeof P.ensureSkeleton === 'function') {
+    crewSkeletonWatchers.add(wakeSkeleton);
   }
   const skeletonEntries = () => [...main, { binding: 15, resource: activeSkeleton.albedo }, { binding: 16, resource: activeSkeleton.sampler }, { binding: 17, resource: activeSkeleton.detail }]
     .map((resource, binding) => (resource?.resource !== undefined && resource?.binding !== undefined ? resource : { binding, resource }));
@@ -751,6 +800,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
     get garmentCount() { return garmentCount; },
     destroy() {
       destroyed = true;
+      crewSkeletonWatchers.delete(wakeSkeleton);
       if (bodyUpgradeTimer !== null) { clearTimeout(bodyUpgradeTimer); bodyUpgradeTimer = null; }
       if (hairUpgradeTimer !== null) { clearTimeout(hairUpgradeTimer); hairUpgradeTimer = null; }
       for (const resource of [orders, run, hairInfo, garmentRun, skeletonRun]) resource?.destroy();

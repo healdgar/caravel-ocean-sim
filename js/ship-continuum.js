@@ -268,19 +268,23 @@ function shipContinuumRiders(words) {
 // bake stops the game here). A player's riders are renumbered, corner by corner of her assembly (the same triangles in
 // the same order, whatever an engine's welding), onto her as built. Resolves to { manifest: the bodies' manifests,
 // words, assemblies }: each trade body's assembly as baked (vertices, their shards), for a damaged vessel's own copy.
-export async function loadShipContinuum({ ids, sources, label = 'ship', fetchAsset = fetch }) {
+export async function loadShipContinuum({ ids, sources = null, label = 'ship', fetchAsset = fetch, lazyAssemblies = false }) {
   const loaded = await Promise.all(ids.map(async (id, b) => {
     const response = await fetchAsset(SHIP_CONTINUUM_ASSETS[id]['manifest.json']);
     if (!response.ok) throw Error(`Ship continuum unavailable (${response.status}): ${id}`);
-    const manifest = validateShipContinuumManifest(await response.json()), source = sources[b], names = shipContinuumStreams(manifest.family);
-    const key = shipContinuumHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(shipContinuumSourceKey(source))));
-    if (key !== manifest.source.key || source.fracture.shardCount !== manifest.source.shards || !shipContinuumSurfaceMatches(manifest.source.surface, shipContinuumSurface(source.vertices, source.indices))) {
-      throw Error(`Ship continuum ${manifest.id} was baked from another assembly; run node scripts/prepare-ship-continuum.mjs`);
+    const manifest = validateShipContinuumManifest(await response.json()), source = sources?.[b] ?? null, names = shipContinuumStreams(manifest.family);
+    if (source) {
+      const key = shipContinuumHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(shipContinuumSourceKey(source))));
+      if (key !== manifest.source.key || source.fracture.shardCount !== manifest.source.shards || !shipContinuumSurfaceMatches(manifest.source.surface, shipContinuumSurface(source.vertices, source.indices))) {
+        throw Error(`Ship continuum ${manifest.id} was baked from another assembly; run node scripts/prepare-ship-continuum.mjs`);
+      }
     }
-    const files = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await shipContinuumFile(manifest, name, fetchAsset)])));
+    const fetchNames = (lazyAssemblies && manifest.family === 'trade') ? ['body.bin'] : names;
+    const files = Object.fromEntries(await Promise.all(fetchNames.map(async (name) => [name, await shipContinuumFile(manifest, name, fetchAsset)])));
     const words32 = (name) => new Uint32Array(files[name].buffer, files[name].byteOffset, files[name].byteLength / 4);
     const body = words32('body.bin').slice();
     if (files['corners.bin']) {
+      if (!source) throw Error(`Ship continuum ${manifest.id} requires source assembly for corner remapping`);
       const corners = words32('corners.bin'), built = new Uint32Array(manifest.source.vertices);
       if (corners.length !== source.indices.length) throw Error(`Ship continuum ${manifest.id} has another assembly's corners`);
       for (let i = 0; i < corners.length; i++) built[corners[i]] = source.indices[i];
@@ -288,10 +292,37 @@ export async function loadShipContinuum({ ids, sources, label = 'ship', fetchAss
       for (let i = 0; i < count; i++) { const w = body[at + i]; if (!(w & (SHIP_RIDER_FAR | SHIP_RIDER_LINE))) body[at + i] = built[w]; }
       return { manifest, body, assembly: null };
     }
+    if (lazyAssemblies && manifest.family === 'trade') {
+      return { manifest, body, assembly: { vertices: null, vertexShards: null, vertexCount: manifest.source.vertices } };
+    }
     const vertices = new Float32Array(files['vertices.bin'].buffer, files['vertices.bin'].byteOffset, files['vertices.bin'].byteLength / 4);
     return { manifest, body, assembly: { vertices, vertexShards: words32('shards.bin'), vertexCount: vertices.length / 9 } };
   }));
-  return { manifest: loaded.map((l) => l.manifest), words: checkContinuumAtlas(assembleContinuumAtlas(loaded.map((l) => l.body)), label), assemblies: loaded.map((l) => l.assembly) };
+  const manifests = loaded.map((l) => l.manifest);
+  const assemblies = loaded.map((l) => l.assembly);
+  const pendingAssemblies = new Array(loaded.length).fill(null);
+  const loadAssembly = (b) => {
+    const cur = assemblies[b];
+    if (!cur) return Promise.resolve(null);
+    if (cur.vertices && cur.vertexShards) return Promise.resolve(cur);
+    if (!pendingAssemblies[b]) {
+      const manifest = manifests[b];
+      pendingAssemblies[b] = Promise.all([
+        shipContinuumFile(manifest, 'vertices.bin', fetchAsset),
+        shipContinuumFile(manifest, 'shards.bin', fetchAsset),
+      ]).then(([vBytes, sBytes]) => {
+        cur.vertices = new Float32Array(vBytes.buffer, vBytes.byteOffset, vBytes.byteLength / 4);
+        cur.vertexShards = new Uint32Array(sBytes.buffer, sBytes.byteOffset, sBytes.byteLength / 4);
+        cur.vertexCount = cur.vertices.length / 9;
+        return cur;
+      }).catch((err) => {
+        pendingAssemblies[b] = null;
+        throw err;
+      });
+    }
+    return pendingAssemblies[b];
+  };
+  return { manifest: manifests, words: checkContinuumAtlas(assembleContinuumAtlas(loaded.map((l) => l.body)), label), assemblies, loadAssembly };
 }
 
 // Per-cluster material classification bitmask for GPU view specialization and shadow-caster partitioning:

@@ -438,9 +438,14 @@ export function createContinuumScene({ device, atlas, programs: P, capacity, roo
   if (!atlas?.pages?.length) throw Error(`The ${label} scene's atlas is not uploaded (uploadContinuumAtlas)`);
   if (atlas.pages.length !== paging.pages || (view && view.paging !== paging)) throw Error(`The ${label} scene's atlas takes ${atlas.pages.length} pages; its programs bind ${paging.pages}${view ? ` and its view ${view.paging.pages}` : ''} (request them with its pages)`);
   const deviceListMax = Math.min(device.limits?.maxStorageBufferBindingSize ?? Infinity, device.limits?.maxBufferSize ?? Infinity);
+  const mobileListCap = profile === 'hair'
+    ? 384 * 1024
+    : profile === 'people'
+      ? (capacity <= 16 ? 256 : capacity <= 64 ? 512 : 1024) * 1024
+      : 1536 * 1024;
   const mobileCap = isContinuumDeviceMobile(device)
     ? Math.max(
-      profile === 'hair' ? 1.5 * 1024 * 1024 : 4 * 1024 * 1024,
+      mobileListCap,
       (Math.max(1, capacity) * CONTINUUM_STATE_ENTRIES + CONTINUUM_LISTS.length * 128) * 8,
     )
     : Infinity;

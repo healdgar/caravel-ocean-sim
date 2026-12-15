@@ -580,7 +580,7 @@ export function historicalStreetHalfWidth(kind, rawHalf, isCap = false) {
   return Math.max(0.75, Math.min(h, 2.6));
 }
 
-export function layBoardCountry({ baked, region, grid, heights = null, heightAt, port, wet, LAND, fieldAt, distanceTo }) {
+export function layBoardCountry({ baked, region, grid, heights = null, heightAt, port, wet, LAND, fieldAt, distanceTo, skipRiverCutPolys = false }) {
   const started = typeof performance === 'object' ? performance.now() : 0;
   const board = baked.board, ox = region.x, oz = region.z, half = region.span / 2;
   const rivers = widenBoardRivers(board.rivers);
@@ -3508,6 +3508,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     return lower.concat(upper);
   };
   const pushRiverCutPoly = (rawPts) => {
+    if (skipRiverCutPolys) return;
     const poly = rawPts.length > 3 ? convexHull2D(rawPts) : rawPts;
     if (poly.length < 3) return;
     let area2 = 0, x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
@@ -3740,8 +3741,10 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         smoothSlopes[i] = 0.25 * tmp[i - 1] + 0.5 * tmp[i] + 0.25 * tmp[i + 1];
       }
     }
-    // 17-across high-resolution 3D hydraulic mesh so GPU 2D-SWE CFD pier waves, Kelvin wakes & 3D advected river waves sculpt real 3D relief.
-    const lanes = [-1.0, -0.90, -0.78, -0.66, -0.54, -0.40, -0.26, -0.13, 0.0, 0.13, 0.26, 0.40, 0.54, 0.66, 0.78, 0.90, 1.0];
+    // 17-across high-resolution 3D hydraulic mesh on desktop; 9-across on mobile (halves river vertex RAM/VRAM while keeping full bend/pier relief).
+    const lanes = (region?.size ?? 513) <= 257
+      ? [-1.0, -0.82, -0.60, -0.32, 0.0, 0.32, 0.60, 0.82, 1.0]
+      : [-1.0, -0.90, -0.78, -0.66, -0.54, -0.40, -0.26, -0.13, 0.0, 0.13, 0.26, 0.40, 0.54, 0.66, 0.78, 0.90, 1.0];
     let prevRow = null;
     for (let i = 0; i < st.length; i++) {
       const cur = st[i], p0 = st[Math.max(0, i - 1)], p1 = st[Math.min(st.length - 1, i + 1)];
@@ -4342,7 +4345,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   return {
     plan, town, roads, parcelAt, places, seat, inlandWater, ponds, herds, rebuildHerds, wildlife: wildlife.ecology, loneTrees, bridges,
     wallCurtains: builtWallSegments,
-    riverCut: riverCuts.length ? { cuts: riverCuts, bankVerts: new Float32Array(bankVerts), bankIndices: new Uint32Array(bankIndices) } : null,
+    riverCut: (riverCuts.length || bankVerts.length) ? { cuts: riverCuts, bankVerts: new Float32Array(bankVerts), bankIndices: new Uint32Array(bankIndices) } : null,
     riverReaches,
     // Who mans the seat, by the model's own roll on the board's day: its port's posts are manned from it (js/crew.js).
     watch: seat.watch ? { ...seat.watch, place: seat.name, day: board.day ?? 0 } : null,

@@ -156,7 +156,7 @@ export function landBankMark(baked) {
 export function createLandBanks({ device, isMobile = false }) {
   const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
   const place = device.createBuffer({ label: 'land banks place', size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const bankCells = isMobile ? 32 : LAND_BANK_CELLS;
+  const bankCells = isMobile ? 16 : LAND_BANK_CELLS;
   let lookup = null, field = null, blocks = null, mark = null, stats = { tiles: 0, dropped: 0, bytes: 0 };
   let lastRiverVerts = null, lastRiverIdx = null, lastRegKey = '';
   const listeners = new Set();

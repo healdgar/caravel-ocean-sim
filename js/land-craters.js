@@ -151,8 +151,9 @@ export function requestLandCraterPipelines({ computePipe }) {
  *   groundAt(x,z)    a rough height, as the tile's zero
  *   surfaceAt(x,z)   the land's own lattice surface, which a tile's ground is written from
  */
-export function createLandCraters({ device, computePipe, ledger, sectionAt, groundAt, surfaceAt = groundAt, maxLayers: wantedLayers = LAND_CRATER_MOST_LAYERS, region: initialRegion = null }) {
+export function createLandCraters({ device, computePipe, ledger, sectionAt, groundAt, surfaceAt = groundAt, maxLayers: wantedLayers = LAND_CRATER_MOST_LAYERS, firstLayers: wantedFirstLayers = CRATER_FIRST_LAYERS, region: initialRegion = null }) {
   const maxLayers = Math.min(wantedLayers, LAND_CRATER_MOST_LAYERS);
+  const firstLayers = Math.max(1, Math.min(maxLayers, wantedFirstLayers | 0));
   const tiles = new Map();
   let groundTexture = null, fieldTexture = null, layerCount = 0;
   const freeLayers = [];
@@ -258,7 +259,7 @@ export function createLandCraters({ device, computePipe, ledger, sectionAt, grou
   }
   function ensureLayers(encoder, needed) {
     if (needed <= layerCount) return false;
-    let next = Math.max(CRATER_FIRST_LAYERS, layerCount);
+    let next = Math.max(firstLayers, layerCount);
     while (next < needed) next *= 2;
     next = Math.min(next, Math.max(maxLayers, needed));
     const size = [LAND_CRATER_TEXELS, LAND_CRATER_TEXELS, next];

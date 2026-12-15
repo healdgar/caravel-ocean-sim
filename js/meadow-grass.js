@@ -35,10 +35,10 @@ import {
 } from './wgsl/meadow-blades.js';
 
 const MEADOW_COVER_DESKTOP = 2048; // 4.0 m/texel across 8192 m region with bilinear SDF filtering
-const MEADOW_COVER_MOBILE = 1024;
-// The ground map's texels across the region: 2 m on a desktop's own coast, 4 m on a neighbouring one's or a phone's.
+const MEADOW_COVER_MOBILE = 512;
+// The ground map's texels across the region: 2 m on a desktop's own coast, 4 m on a neighbouring one's, 8 m on a phone's.
 const MEADOW_GROUND_DESKTOP = 4096;
-const MEADOW_GROUND_MOBILE = 1024;
+const MEADOW_GROUND_MOBILE = 512;
 // The day of the year growth is seen at when no clock is given: the game's first, 1 April.
 const MEADOW_DEFAULT_DAY = 90;
 // The ground meadows stop at.
@@ -48,7 +48,7 @@ const MEADOW_WATERLINE = 0.75;
 const MEADOW_BLADE_ROOM = Object.freeze({
   primary: Object.freeze([196608, 524288, 1048576, 131072]),
   secondary: Object.freeze([49152, 131072, 262144, 65536]),
-  mobile: Object.freeze([32768, 131072, 262144, 65536]),
+  mobile: Object.freeze([16384, 65536, 131072, 32768]),
 });
 // A phone draws its narrowest blades this much wider, and so fewer of them.
 const MEADOW_BLADE_MOBILE_COARSER = 1.25;

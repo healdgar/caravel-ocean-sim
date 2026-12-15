@@ -738,9 +738,9 @@ fn marineFaunaShade(v: ContinuumVarying, front: bool) -> vec4f {
   var roughness = clamp(select(0.42, texDet.a, isCluster) * select(0.92, 0.78, isFish), 0.12, 0.88);
   if (isClamMantle) { roughness = clamp(roughness * 0.82, 0.22, 0.55); }
 
-  // Native UV-mapped Tripo HD v3.1 linear PBR albedo on near/mid clusters; seamlessly hands off to
-  // Tripo-sampled per-vertex linear colour (v.colour) on far morphs & horizon splats!
-  let baseAlb = select(v.colour, texAlb.rgb, isCluster) * instTint;
+  // Native UV-mapped Tripo HD v3.1 linear PBR albedo (decoded from sqrt-encoded rgba8unorm) on near/mid clusters;
+  // seamlessly hands off to Tripo-sampled per-vertex linear colour (v.colour) on far morphs & horizon splats!
+  let baseAlb = select(v.colour, texAlb.rgb * texAlb.rgb, isCluster) * instTint;
 
   let seaY = seaLevel();
   let subDepth = max(0.0, seaY - world.y);

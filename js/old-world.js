@@ -493,12 +493,12 @@ export function oldWorldCityOf(plan) {
 
 // The country a board founded on a region's ground, or null where none stands and the rules of a wild shore hold.
 // One is made per elevation field and kept, since land cover, ground colour and planting all ask.
-export function oldWorldCountry(region, heights, port = null) {
+export function oldWorldCountry(region, heights, port = null, explicitBaked = null, opts = null) {
   if (!region || !heights || !Number.isFinite(region.latitude) || !Number.isFinite(region.longitude)) return null;
   const kept = countries.get(heights);
-  if (kept && kept.port === port) return kept.country;
-  if (!inIberia(region.latitude, region.longitude) && !boardTownHeld(region) && !bakedBoardFor(region)) return null;
-  const country = makeCountry(region, heights, port);
+  if (kept && kept.port === port && !explicitBaked) return kept.country;
+  if (!explicitBaked && !inIberia(region.latitude, region.longitude) && !boardTownHeld(region) && !bakedBoardFor(region)) return null;
+  const country = makeCountry(region, heights, port, explicitBaked, opts);
   countries.set(heights, { port, country });
   return country;
 }
@@ -535,7 +535,7 @@ export function refreshOldWorldBoardCountry(nextBoardJson, region, heights, port
   return country;
 }
 
-function makeCountry(region, heights, port, explicitBaked = null) {
+function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
   const grid = sampler(heights, region), heightAt = grid.at;
   const held = boardTownHeld(region), city = held ?? oldWorldCityNear(region.latitude, region.longitude);
   const year = region.year ?? 1550;
@@ -554,7 +554,7 @@ function makeCountry(region, heights, port, explicitBaked = null) {
   }
   if (!uncarvedSurveys.has(heights)) uncarvedSurveys.set(heights, heights.slice());
   const marked = () => { const w = new Uint8Array(heights.length); for (let k = 0; k < w.length; k++) w[k] = heights[k] <= 0.25 ? 1 : 0; return w; };
-  const stood = layBoardCountry({ baked, region, grid, heights, heightAt, port, wet: marked(), LAND: OLD_WORLD_LAND, fieldAt, distanceTo });
+  const stood = layBoardCountry({ baked, region, grid, heights, heightAt, port, wet: marked(), LAND: OLD_WORLD_LAND, fieldAt, distanceTo, skipRiverCutPolys: Boolean(opts?.skipRiverCutPolys) });
   const { town, roads, plan, parcelAt } = stood, inland = town.inland;
   // Matches js/coastal-world.js's subtropical/tropical forest threshold (|lat| < 28.5): temperate coasts draw
   // cultivated apple, fig and olive trees through the vineyard/croft continuum (js/croft-layout.js), keeping wild

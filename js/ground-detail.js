@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // Bakes the land's detail texture once, on the GPU, when the first land loads. Nothing here runs per frame.
 import { GROUND_DETAIL_BAKE, GROUND_DETAIL_MEAN, GROUND_DETAIL_SIZE } from './wgsl/ground-detail.js';
+import { isContinuumDeviceMobile } from './continuum-scene.js';
 
 export const ARCH_MATERIAL_SIZE = 256;
 export const ARCH_MATERIAL_LAYERS = 18;
@@ -126,20 +127,22 @@ export function sharedGroundDetail(options) {
 }
 
 export async function createGroundDetail({ device, computePipe, mipPipe }) {
-  const mips = 1 + Math.log2(GROUND_DETAIL_SIZE);
-  const texture = device.createTexture({ label: 'ground detail', size: [GROUND_DETAIL_SIZE, GROUND_DETAIL_SIZE], format: 'rgba8unorm', mipLevelCount: mips, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
+  const isMobile = isContinuumDeviceMobile(device);
+  const detailSize = isMobile ? Math.max(256, GROUND_DETAIL_SIZE >> 1) : GROUND_DETAIL_SIZE;
+  const mips = 1 + Math.log2(detailSize);
+  const texture = device.createTexture({ label: 'ground detail', size: [detailSize, detailSize], format: 'rgba8unorm', mipLevelCount: mips, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
   const bake = await computePipe(GROUND_DETAIL_BAKE, 'ground detail bake');
   const encoder = device.createCommandEncoder({ label: 'ground detail bake' }), pass = encoder.beginComputePass();
   pass.setPipeline(bake);
   pass.setBindGroup(0, device.createBindGroup({ layout: bake.getBindGroupLayout(0), entries: [{ binding: 0, resource: texture.createView({ baseMipLevel: 0, mipLevelCount: 1 }) }] }));
-  pass.dispatchWorkgroups(GROUND_DETAIL_SIZE / 8, GROUND_DETAIL_SIZE / 8);
+  pass.dispatchWorkgroups(detailSize / 8, detailSize / 8);
   pass.setPipeline(mipPipe);
   for (let m = 1; m < mips; m++) {
     pass.setBindGroup(0, device.createBindGroup({ layout: mipPipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: texture.createView({ baseMipLevel: m - 1, mipLevelCount: 1 }) },
       { binding: 1, resource: texture.createView({ baseMipLevel: m, mipLevelCount: 1 }) },
     ] }));
-    pass.dispatchWorkgroups(Math.ceil((GROUND_DETAIL_SIZE >> m) / 8), Math.ceil((GROUND_DETAIL_SIZE >> m) / 8));
+    pass.dispatchWorkgroups(Math.ceil((detailSize >> m) / 8), Math.ceil((detailSize >> m) / 8));
   }
   pass.end();
   device.queue.submit([encoder.finish()]);
@@ -255,11 +258,13 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
   const archTextureView = archTexture.createView({ dimension: '2d-array' });
 
   // Nano Banana 3 2K Coastal Bedrock PBR texture array (4 geological families x Albedo+Roughness & OpenGL Normal+AO).
+  const rockSize = isMobile ? 256 : COASTAL_ROCK_SIZE;
+  const rockMips = 1 + Math.floor(Math.log2(rockSize));
   const coastalRockTexture = device.createTexture({
     label: 'Nano Banana 3 coastal bedrock PBR array',
-    size: [COASTAL_ROCK_SIZE, COASTAL_ROCK_SIZE, COASTAL_ROCK_LAYERS],
+    size: [rockSize, rockSize, COASTAL_ROCK_LAYERS],
     format: 'rgba8unorm',
-    mipLevelCount: COASTAL_ROCK_MIPS,
+    mipLevelCount: rockMips,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST,
   });
   let coastalRockLoaded = false;
@@ -270,8 +275,14 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
         const r = await fetch(resolveUrl(p));
         if (!r.ok) return null;
         const blob = await r.blob();
-        try { return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
-        catch { return await createImageBitmap(blob); }
+        const opts = isMobile
+          ? { premultiplyAlpha: 'none', colorSpaceConversion: 'none', resizeWidth: rockSize * 2, resizeHeight: rockSize * 2 }
+          : { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
+        try { return await createImageBitmap(blob, opts); }
+        catch {
+          try { return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
+          catch { return await createImageBitmap(blob); }
+        }
       };
       const [albBmp, detBmp] = await Promise.all([
         decodeRockBmp(COASTAL_ROCK_ASSETS['coastal-rock-albedo.webp']),
@@ -288,7 +299,7 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
         device.queue.copyExternalImageToTexture({ source: albBmp }, { texture: rawAlb }, [albBmp.width, albBmp.height]);
         device.queue.copyExternalImageToTexture({ source: detBmp }, { texture: rawDet }, [detBmp.width, detBmp.height]);
         const tile = Math.floor(albBmp.width / 2);
-        const step = Math.max(1, Math.floor(tile / COASTAL_ROCK_SIZE));
+        const step = Math.max(1, Math.floor(tile / rockSize));
         const paramsBuf = device.createBuffer({ label: 'coastal rock params', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
         device.queue.writeBuffer(paramsBuf, 0, new Uint32Array([tile, step, 0, 0]));
         const rMipView = (level) => coastalRockTexture.createView({ dimension: '2d-array', baseMipLevel: level, mipLevelCount: 1 });
@@ -304,9 +315,9 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
             { binding: 3, resource: { buffer: paramsBuf } },
           ],
         }));
-        rPass.dispatchWorkgroups(Math.ceil(COASTAL_ROCK_SIZE / 8), Math.ceil(COASTAL_ROCK_SIZE / 8), COASTAL_ROCK_LAYERS);
+        rPass.dispatchWorkgroups(Math.ceil(rockSize / 8), Math.ceil(rockSize / 8), COASTAL_ROCK_LAYERS);
         rPass.setPipeline(rockMipPipe);
-        for (let m = 1; m < COASTAL_ROCK_MIPS; m++) {
+        for (let m = 1; m < rockMips; m++) {
           rPass.setBindGroup(0, device.createBindGroup({
             layout: rockMipPipe.getBindGroupLayout(0),
             entries: [
@@ -314,7 +325,7 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
               { binding: 1, resource: rMipView(m) },
             ],
           }));
-          const sz = Math.max(1, COASTAL_ROCK_SIZE >> m);
+          const sz = Math.max(1, rockSize >> m);
           rPass.dispatchWorkgroups(Math.ceil(sz / 8), Math.ceil(sz / 8), COASTAL_ROCK_LAYERS);
         }
         rPass.end();
@@ -333,8 +344,8 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
     const neutralNrm = new Uint8Array([128, 128, 255, 232]);
     for (let layer = 0; layer < COASTAL_ROCK_LAYERS; layer++) {
       const px = (layer & 1) === 0 ? neutralAlb : neutralNrm;
-      for (let m = 0; m < COASTAL_ROCK_MIPS; m++) {
-        const sz = COASTAL_ROCK_SIZE >> m;
+      for (let m = 0; m < rockMips; m++) {
+        const sz = rockSize >> m;
         const fill = new Uint8Array(sz * sz * 4);
         for (let i = 0; i < fill.length; i += 4) { fill[i] = px[0]; fill[i + 1] = px[1]; fill[i + 2] = px[2]; fill[i + 3] = px[3]; }
         device.queue.writeTexture({ texture: coastalRockTexture, mipLevel: m, origin: [0, 0, layer] }, fill, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
@@ -351,7 +362,7 @@ export async function createGroundDetail({ device, computePipe, mipPipe }) {
     flatten() {
       const texel = GROUND_DETAIL_MEAN.map((v) => Math.round(v * 255));
       for (let m = 0; m < mips; m++) {
-        const size = GROUND_DETAIL_SIZE >> m;
+        const size = detailSize >> m;
         device.queue.writeTexture({ texture, mipLevel: m }, new Uint8Array(size * size * 4).map((_, i) => texel[i & 3]), { bytesPerRow: size * 4 }, [size, size]);
       }
     },

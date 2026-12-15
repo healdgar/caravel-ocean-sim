@@ -103,7 +103,7 @@ fn vineTwigAlbedo(species:u32)->vec3f {
   return vec3f(0.082,0.058,0.036);
 }
 fn vineOwnColour(pigment:vec4f)->vec3f {
-  return min(pigment.rgb/max(pigment.a,VINE_THINNEST_COV),vec3f(1.0));
+  return min((pigment.rgb*pigment.rgb)/max(pigment.a,VINE_THINNEST_COV),vec3f(1.0));
 }
 fn vineDetailSigned(d:vec4f)->vec4f {
   return vec4f(d.xyz*(255.0/127.0)-vec3f(128.0/127.0),d.a);

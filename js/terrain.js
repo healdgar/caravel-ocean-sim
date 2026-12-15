@@ -68,7 +68,7 @@ import {
   synthesizeCoastalBiome,
   synthesizeCoastalAlbedo,
   seedCoastalVegetation,
-  buildCoastalMesh,
+  computeCoastalLandKind,
   classifyKoppenClimateFromNormals,
   estimateLocalClimateProfile,
   fetchPublicClimateProfile,
@@ -830,7 +830,7 @@ function createForestRetargeter(
   // (rootChunks).
   const groveKey = (secPack, planted) => `${forestGroveStamp(secPack, planted)}:${activeClimate.koppenCode ?? activeClimate.climate}:${protoCount}:${isMobile ? 1 : 0}`;
   const groveCount = (secPack, planted) => cachedFor(secPack._cachedForestGrove, groveKey(secPack, planted))?.count ?? null;
-  const makeGroveContext = (secPack, planted) => {
+  const makeGroveContext = (secPack, planted, maxTrees = Infinity) => {
     const region = secPack.region, heights = secPack.heights, port = secPack.port;
     const span = region.span ?? 8192, x0 = region.x - span * 0.5, z0 = region.z - span * 0.5, borderMargin = 0.05;
     const size = secPack === proceduralPack ? (isMobile ? 512 : 1024) : (isMobile ? 256 : 512);
@@ -864,7 +864,9 @@ function createForestRetargeter(
     const climateTint = activeClimate.foliageTint ?? (isTrop ? [0.78, 1.12, 0.68] : [1.0, 1.0, 1.0]);
     const harbour = port?.center ?? proceduralPack.port?.center ?? proceduralPack.region;
     const out = rootChunks();
+    const state = { overflowed: false };
     const visit = (x, z, kind, scale, yaw, seed) => {
+      if (state.overflowed) return;
       const proto = forestPack.manifest.prototypes[kind];
       if (!proto) return;
       if (x <= x0 + borderMargin || x >= x0 + span - borderMargin || z <= z0 + borderMargin || z >= z0 + span - borderMargin) return;
@@ -883,31 +885,35 @@ function createForestRetargeter(
       if (!Number.isFinite(slope) || slope > 0.84 || (gy < 6 && slope > 0.48)) return;
       const rim = Math.min(4.5, (proto.crownRadius ?? proto.crownRadiusMetres ?? 8.5) * scale * 0.2), rimMinGy = proto.species === 'mangrove' ? 0.08 : groveRimMinGy;
       if (ground(x + rim, z) < rimMinGy || ground(x - rim, z) < rimMinGy || ground(x, z + rim) < rimMinGy || ground(x, z - rim) < rimMinGy) return;
+      if (out.count >= maxTrees) { state.overflowed = true; return; }
       const sink = Math.min(1.6, 0.22 + 0.68 * (proto.basalRadius ?? 1.2) * scale * slope);
       const tint = 0.88 + ((seed >>> 8) & 0xffff) / 65536 * 0.24;
       const hueWarm = (((seed >>> 2) & 0xff) / 255 - 0.5) * 0.14;
       const hueOlive = (((seed >>> 18) & 0xff) / 255 - 0.5) * 0.12;
       out.push(x, gy - sink, z, scale, yaw, tint * (1 + hueWarm) * climateTint[0], tint * (1 + hueOlive) * climateTint[1], tint * (1 - hueWarm * 0.8) * climateTint[2], kind, sink, rootIdentityZ, 0);
     };
-    return { region, heights, port, plantedFlat: planted, span, size, harbour, out, visit };
+    return { region, heights, port, plantedFlat: planted, span, size, harbour, out, visit, state };
   };
-  const groveSection = (secPack, planted) => {
+  const groveSection = (secPack, planted, maxTrees = Infinity) => {
     const key = groveKey(secPack, planted);
     const cachedGrove = cachedFor(secPack._cachedForestGrove, key);
     if (cachedGrove?.roots) return cachedGrove.roots;
-    const ctx = makeGroveContext(secPack, planted);
+    if (!(maxTrees > 0)) return { overflowed: true };
+    const ctx = makeGroveContext(secPack, planted, maxTrees);
     const cover = forestGroveCover({ region: { ...ctx.region, span: ctx.span }, heights: ctx.heights, biome: secPack.biome, beaches: secPack.beaches, port: ctx.port, mangrove: hasMangrove, size: ctx.size });
     forestGroveOccupy(cover, ctx.size, { ...ctx.region, span: ctx.span }, ctx.plantedFlat, groveReach);
     forestGroveTrees({ stand, cover, size: ctx.size, region: { ...ctx.region, span: ctx.span }, harbour: ctx.harbour, visit: ctx.visit });
+    if (ctx.state.overflowed) return { overflowed: true };
     const roots = ctx.out.finish();
     secPack._cachedForestGrove = { key, owner, roots, count: ctx.out.count };
     return roots;
   };
-  const groveSectionAsync = async (secPack, planted, isCancelled) => {
+  const groveSectionAsync = async (secPack, planted, isCancelled, maxTrees = Infinity) => {
     const key = groveKey(secPack, planted);
     const cachedGrove = cachedFor(secPack._cachedForestGrove, key);
     if (cachedGrove?.roots) return cachedGrove.roots;
-    const ctx = makeGroveContext(secPack, planted);
+    if (!(maxTrees > 0)) return { overflowed: true };
+    const ctx = makeGroveContext(secPack, planted, maxTrees);
     const cover = await forestGroveCoverAsync(
       { region: { ...ctx.region, span: ctx.span }, heights: ctx.heights, biome: secPack.biome, beaches: secPack.beaches, port: ctx.port, mangrove: hasMangrove, size: ctx.size },
       { isCancelled: () => Boolean(isCancelled?.()), budgetMs: 4.5 }
@@ -916,8 +922,9 @@ function createForestRetargeter(
     forestGroveOccupy(cover, ctx.size, { ...ctx.region, span: ctx.span }, ctx.plantedFlat, groveReach);
     const ok = await forestGroveTreesAsync(
       { stand, cover, size: ctx.size, region: { ...ctx.region, span: ctx.span }, harbour: ctx.harbour, visit: ctx.visit },
-      { isCancelled: () => Boolean(isCancelled?.()), budgetMs: 4.5 }
+      { isCancelled: () => Boolean(isCancelled?.()) || ctx.state.overflowed, budgetMs: 4.5 }
     );
+    if (ctx.state.overflowed) return { overflowed: true };
     if (!ok || isCancelled?.()) return null;
     const roots = ctx.out.finish();
     secPack._cachedForestGrove = { key, owner, roots, count: ctx.out.count };
@@ -1066,18 +1073,25 @@ function createForestRetargeter(
       plantedOf.set(sec, planted);
       plantedTotal += planted.length / 12;
     }
-    const mainGrove = stand ? groveSection(proceduralPack, plantedOf.get(proceduralPack)) : null;
+    const mainPlanted = plantedOf.get(proceduralPack);
+    const mainMaxTrees = ordered[0]?.index === 0 ? Math.max(0, rootCapacity - mainPlanted.length / 12) : Infinity;
+    const mainGroveRaw = stand ? groveSection(proceduralPack, mainPlanted, mainMaxTrees) : null;
+    const mainGrove = mainGroveRaw?.overflowed ? null : mainGroveRaw;
     const groveList = [];
     let estTotal = 0, estLetGo = false;
     for (const { secPack, index } of ordered) {
       if (estLetGo) { groveList.push({ secPack, index, grove: null, released: true }); continue; }
       const planted = plantedOf.get(secPack);
       const countBase = planted.length / 12;
+      const roomLeft = rootCapacity - estTotal - countBase;
+      if (roomLeft < 0) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
       let grove = null;
       if (stand) {
         const known = index === 0 ? null : groveCount(secPack, planted);
         if (known !== null && estTotal + countBase + known > rootCapacity) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
-        grove = index === 0 ? mainGrove : groveSection(secPack, planted);
+        const res = index === 0 ? (mainGroveRaw?.overflowed ? mainGroveRaw : mainGrove) : groveSection(secPack, planted, roomLeft);
+        if (res?.overflowed) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
+        grove = res;
       }
       const c = countBase + rootsIn(grove);
       if (estTotal + c > rootCapacity) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
@@ -1107,20 +1121,27 @@ function createForestRetargeter(
       if (!wasCached && planted.length > 0) await yieldFrame();
       if (isCancelled?.()) return null;
     }
-    const mainGrove = stand ? await groveSectionAsync(proceduralPack, plantedOf.get(proceduralPack), isCancelled) : null;
+    const mainPlanted = plantedOf.get(proceduralPack);
+    const mainMaxTrees = ordered[0]?.index === 0 ? Math.max(0, rootCapacity - mainPlanted.length / 12) : Infinity;
+    const mainGroveRaw = stand ? await groveSectionAsync(proceduralPack, mainPlanted, isCancelled, mainMaxTrees) : null;
     if (isCancelled?.()) return null;
+    const mainGrove = mainGroveRaw?.overflowed ? null : mainGroveRaw;
     const groveList = [];
     let estTotal = 0, estLetGo = false;
     for (const { secPack, index } of ordered) {
       if (estLetGo) { groveList.push({ secPack, index, grove: null, released: true }); continue; }
       const planted = plantedOf.get(secPack);
       const countBase = planted.length / 12;
+      const roomLeft = rootCapacity - estTotal - countBase;
+      if (roomLeft < 0) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
       let grove = null;
       if (stand) {
         const known = index === 0 ? null : groveCount(secPack, planted);
         if (known !== null && estTotal + countBase + known > rootCapacity) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
-        grove = index === 0 ? mainGrove : await groveSectionAsync(secPack, planted, isCancelled);
+        const res = index === 0 ? (mainGroveRaw?.overflowed ? mainGroveRaw : mainGrove) : await groveSectionAsync(secPack, planted, isCancelled, roomLeft);
         if (isCancelled?.()) return null;
+        if (res?.overflowed) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
+        grove = res;
       }
       const c = countBase + rootsIn(grove);
       if (estTotal + c > rootCapacity) { estLetGo = true; groveList.push({ secPack, index, grove: null, released: true }); continue; }
@@ -1321,8 +1342,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   const autoCurated1550=(isKnownSpanishMain||isLateSpawn)&&search.get('discover')!=='1'&&search.get('era')!=='2026'&&search.get('realDEM')!=='off';
   const useRealDEM=useProcedural&&search.get('realDEM')!=='off'&&!autoCurated1550;
   const proceduralGridOpts=isMobile
-    ?{size:257,biomeSize:256,albedoSize:512,vegetationCandidates:12000,deferSynthesis:useRealDEM||autoCurated1550}
-    :{size:513,biomeSize:512,albedoSize:1024,vegetationCandidates:24000,deferSynthesis:useRealDEM||autoCurated1550};
+    ?{size:257,biomeSize:256,albedoSize:512,vegetationCandidates:12000,deferSynthesis:useRealDEM||autoCurated1550,skipMesh:true}
+    :{size:513,biomeSize:512,albedoSize:1024,vegetationCandidates:24000,deferSynthesis:useRealDEM||autoCurated1550,skipMesh:true};
   const placedX=Number.isFinite(placement?.x)?Number(placement.x):Number.isFinite(explicitObj?.x)?Number(explicitObj.x):undefined;
   const placedZ=Number.isFinite(placement?.z)?Number(placement.z):Number.isFinite(explicitObj?.z)?Number(explicitObj.z):undefined;
   const hasPlacementOverride=placedX!==undefined||placedZ!==undefined;
@@ -1446,7 +1467,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // A coast's mesh is not drawn (the land draws through the continuum); extract only the compact 1-float/grid-point
   // sand-kind array and immediately drop the 55+ MB CPU vertex/index buffers so mobile stays well below Jetsam limits.
   const landKind=(vertices,n)=>{const kind=new Float32Array(n*n);if(vertices)for(let k=0;k<n*n;k++)kind[k]=vertices[k*8+7];return kind;};
-  let centerLandKind=proceduralPack?.mesh?.vertices?landKind(proceduralPack.mesh.vertices,activeRegion.size):null;
+  let centerLandKind=proceduralPack?.landKind??(proceduralPack?.mesh?.vertices?landKind(proceduralPack.mesh.vertices,activeRegion.size):null);
   if(proceduralPack)proceduralPack.mesh=null;
   if(preloaded1550?.upgradedPack)preloaded1550.upgradedPack.mesh=null;
   let groundPatches=createGroundCoverPatches(activeRegion,baseGroundSample,nearTile?(x,z,span)=>terrainNearPatchBounds(nearTile,x,z,span):null);
@@ -1577,7 +1598,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   const uniform=buffer(new Float32Array([activeRegion.x,activeRegion.z,activeRegion.span,proceduralPack?0.22:1]),GPUBufferUsage.UNIFORM,'land domain');
   const elevation=device.createTexture({label:'island elevation',size:[activeRegion.size,activeRegion.size],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
   device.queue.writeTexture({texture:elevation},heights,{bytesPerRow:activeRegion.size*4},[activeRegion.size,activeRegion.size]);
-  coastalField=await createCoastalField({device,computePipe,frameUBO,land:uniform,elevationView:elevation.createView(),nearDomain,nearElevation});
+  coastalField=await createCoastalField({device,computePipe,frameUBO,land:uniform,elevationView:elevation.createView(),nearDomain,nearElevation,isMobile});
   coastalField.setClarity(coastalClarity(activeRegion.latitude??0,activeRegion.coastalArchetype));
   const lightSize=isMobile?256:512;
   const lighting=device.createTexture({label:'island sunlight',size:[lightSize,lightSize],format:'rgba16float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING});
@@ -1624,8 +1645,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   fractureView=cityView;
   requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}).then(programs=>{fracturePrograms=programs;},error=>console.error('struck buildings continuum',error));
   // A block of slots a ground-cover patch: its rocks, drawn by the boulder continuum.
+  const groundResidentM=isMobile?650:GROUND_RESIDENT_M;
   const groundBlock=GROUND_COVER.rocksPerPatch;
-  const groundBlocks=Math.ceil(Math.PI*(GROUND_RESIDENT_M*GROUND_RESIDENT_RELEASE/GROUND_COVER.patchSpan+1)**2);
+  const groundBlocks=Math.ceil(Math.PI*(groundResidentM*GROUND_RESIDENT_RELEASE/GROUND_COVER.patchSpan+1)**2);
   let boulderContinuum=null;
   const groundStats={patches:groundPatches.length,resident:0};
   const groundResident=new Map(),groundFreeBlocks=Array.from({length:groundBlocks},(_,block)=>block);
@@ -1681,10 +1703,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     if(moved){
       groundResidencyAt={x:localCamX,z:localCamZ};
       const distanceOf=patch=>Math.hypot(patch.centre[0]-localCamX,patch.centre[2]-localCamZ);
-      for(const [patch,block] of groundResident)if(distanceOf(patch)>GROUND_RESIDENT_M*GROUND_RESIDENT_RELEASE){
+      for(const [patch,block] of groundResident)if(distanceOf(patch)>groundResidentM*GROUND_RESIDENT_RELEASE){
         boulderContinuum?.clearSlots(block*groundBlock,groundBlock);groundFreeBlocks.push(block);groundResident.delete(patch);
       }
-      groundWanted=groundPatches.filter(patch=>!groundResident.has(patch)&&distanceOf(patch)<GROUND_RESIDENT_M).sort((a,b)=>distanceOf(b)-distanceOf(a));
+      groundWanted=groundPatches.filter(patch=>!groundResident.has(patch)&&distanceOf(patch)<groundResidentM).sort((a,b)=>distanceOf(b)-distanceOf(a));
     }
     const boulderCityBlock=getBoulderBlockTester();
     const boulderTown=proceduralPack?.port?.country?.town;
@@ -2419,7 +2441,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       port:secPack.port,
       vegetation:secPack.vegetation,
       // Kept only as compact 1-float/grid-point sand-kind array; the section's land draws through the continuum.
-      landKind:landKind(sMesh.vertices,Math.round(Math.sqrt(secPack.heights.length))),
+      landKind:secPack.landKind??landKind(sMesh?.vertices,Math.round(Math.sqrt(secPack.heights.length))),
       portFractures:null,
       uniform:sUniform,
       albedo:sAlbedo,
@@ -2463,7 +2485,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       adjRec,
       {...proceduralPack,region:activeRegion,heights,rawHeights:proceduralPack.rawHeights||heights},
       (sx,sz,inc)=>(sx===adjRec.secX&&sz===adjRec.secZ)?null:getSectionAt(sx,sz,inc),
-      {taperUnconnectedOuter:true,refreshTextures:false}
+      {taperUnconnectedOuter:true,refreshTextures:false,skipMesh:true}
     );
     adjRec._cachedForestPlanted=null;
     if(adjRec.mesh?.vertices){adjRec.landKind=landKind(adjRec.mesh.vertices,Math.round(Math.sqrt(adjRec.heights.length)));adjRec.mesh=null;}
@@ -2612,6 +2634,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         vegetationCandidates:isMobile?180:320,
         taperUnconnectedOuter:true,
         skipStaticPalms:Boolean(forest&&forestPack),
+        skipMesh:true,
       }
     );
     const rec=buildSectionGPURecord(secPack);
@@ -2658,6 +2681,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
                 use1550:Boolean(discovery?.applied),
                 taperUnconnectedOuter:true,
                 skipStaticPalms:Boolean(forest&&forestPack),
+                skipMesh:true,
               }
             );
             if(myEpoch!==sectionEpoch)break;
@@ -2761,9 +2785,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     const myEpoch=sectionEpoch;
     let dirs;
     if(proceduralPack.regionalDem?.heights?.length){
+      const ring=isMobile?1:2;
       dirs=[];
-      for(let dz=-2;dz<=2;dz++){
-        for(let dx=-2;dx<=2;dx++){
+      for(let dz=-ring;dz<=ring;dz++){
+        for(let dx=-ring;dx<=ring;dx++){
           if(dx===0&&dz===0)continue;
           dirs.push({dx,dz});
         }
@@ -2793,8 +2818,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         bordersModified=true;
         proceduralPack._cachedForestPlanted=null;
         device.queue.writeTexture({texture:elevation},heights,{bytesPerRow:activeRegion.size*4},[activeRegion.size,activeRegion.size]);
-        const rebuiltMesh=buildCoastalMesh(activeRegion,heights,proceduralPack.beaches,null,proceduralPack.port,proceduralPack.rawHeights||heights,{lookupNeighbor:getSectionAt,secX:0,secZ:0,isMock:false});
-        centerLandKind=rebuiltMesh?.vertices?landKind(rebuiltMesh.vertices,activeRegion.size):centerLandKind;
+        centerLandKind=computeCoastalLandKind(activeRegion,heights,proceduralPack.beaches,null,proceduralPack.port,proceduralPack.rawHeights||heights);
         landCentre(proceduralPack.port?.riverCut);
         craters?.invalidate(activeRegion);
       }
@@ -3192,7 +3216,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
 
   // Anything saved as ruined is a ruin before the port is first seen.
   await portFractures?.restoreNow();
-  craters=createLandCraters({device,computePipe,ledger:craterLedger,maxLayers:isMobile?96:384,region:activeRegion,
+  craters=createLandCraters({device,computePipe,ledger:craterLedger,maxLayers:isMobile?96:384,firstLayers:isMobile?4:32,region:activeRegion,
     sectionAt(x,z){
       const sx=Math.round((x-activeRegion.x)/activeRegion.span),sz=Math.round((z-activeRegion.z)/activeRegion.span);
       if(sx===0&&sz===0)return 'main';

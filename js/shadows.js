@@ -270,8 +270,8 @@ export function createLandShadows(device, resolution = LAND_SHADOW_RESOLUTION) {
   const uniform = device.createBuffer({ label: 'land shadow caster frame', size: 112, usage: B.UNIFORM | B.COPY_DST });
   const farUniform = device.createBuffer({ label: 'land shadow far frame', size: 112, usage: B.UNIFORM | B.COPY_SRC | B.COPY_DST });
   const nearUniform = device.createBuffer({ label: 'land shadow near frame', size: 112, usage: B.UNIFORM | B.COPY_SRC | B.COPY_DST });
-  const nearResolution = resolution >= 1024 ? Math.min(1536, resolution) : resolution;
-  const clothResolution = Math.max(1, resolution >> 1);
+  const nearResolution = resolution <= 1024 ? Math.max(512, resolution >> 1) : Math.min(1536, resolution);
+  const clothResolution = resolution <= 1024 ? Math.max(256, resolution >> 2) : Math.max(1, resolution >> 1);
   const depth = (label, size) => device.createTexture({ label, size: [size, size], format: LAND_SHADOW_FORMAT, usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING });
   const solid = depth('land solid shadow', resolution);
   const nearSolid = depth('land near solid shadow', nearResolution);

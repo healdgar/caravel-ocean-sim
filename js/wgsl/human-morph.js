@@ -45,7 +45,7 @@ fn humanDentalAge(spareW:u32)->f32 {
 // Shared deterministic 1550s dentition health & eruption rule evaluated identically on BOTH living mouths and 206-bone skulls:
 //   rank: 1=central incisor, 2=lateral incisor, 3=canine, 4=1st premolar, 5=2nd premolar, 6=1st molar, 7=2nd molar.
 //   Returns true when that individual tooth is missing (unerupted 2nd molar in children, shed baby incisor at ages 6-8,
-//   or realistic 1550s age/scurvy dental attrition on older sailors & elders) — zero discard via vertex/joint hide!
+//   or realistic 1550s age/scurvy dental attrition on older sailors & elders) — TBDR-safe vertex/joint hide!
 fn humanToothMissing(identity:u32,ageYears:f32,isUpper:bool,isLeft:bool,rank:u32)->bool {
   let qSlot=(select(0u,14u,!isUpper))+(select(0u,7u,isLeft))+clamp(rank,1u,7u);
   let u=humanMorphU01(identity,700u+qSlot);

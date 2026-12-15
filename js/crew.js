@@ -2810,12 +2810,17 @@ export async function createFortSoldiers({
     const portCultureId = nextPort?.indigenousSettlement?.cultureId
       ?? garrison.soldiers.find(s => s.indigenous && s.cultureId)?.cultureId
       ?? null;
-    // The culture's pair, if it has come. Until it does that batch stands empty, and is filled when it comes.
-    const archetype = indigenousArchetypeForCulture(portCultureId), pair = cultureReady.get(archetype);
-    if (pair) pair.forEach((body, k) => { if (batches[2 + k].body !== body) Object.assign(batches[2 + k], continuumVariant(batches[2 + k], body)); });
-    else {
+    const hasIndigenous = Boolean(portCultureId || garrison.soldiers.some(s => s.indigenous));
+    if (hasIndigenous) {
+      // The culture's pair, if it has come. Until it does that batch stands empty, and is filled when it comes.
+      const archetype = indigenousArchetypeForCulture(portCultureId), pair = cultureReady.get(archetype);
+      if (pair) pair.forEach((body, k) => { if (batches[2 + k].body !== body) Object.assign(batches[2 + k], continuumVariant(batches[2 + k], body)); });
+      else {
+        for (const b of batches.slice(2)) Object.assign(b, { model: null, body: null, clip: null, solve: null, soldierCut: null });
+        fetchCulture(archetype).then(came => { if (came && activePort === nextPort && garrison) { came.forEach((body, k) => Object.assign(batches[2 + k], continuumVariant(batches[2 + k], body))); posesDirty = true; assignSlots(); } });
+      }
+    } else {
       for (const b of batches.slice(2)) Object.assign(b, { model: null, body: null, clip: null, solve: null, soldierCut: null });
-      fetchCulture(archetype).then(came => { if (came && activePort === nextPort && garrison) { came.forEach((body, k) => Object.assign(batches[2 + k], continuumVariant(batches[2 + k], body))); posesDirty = true; assignSlots(); } });
     }
     reach = garrisonReach(garrison);
     hullData[16] = garrison.origin[0] + worldOffsetX;

@@ -149,19 +149,19 @@ export function marineFaunaWaterTempNorm(climateProfile = null, region = null) {
 }
 
 // 100% GPU WebKit/iOS-safe 4x3 tile-grid slicer & linear-space mipmap generator (zero Canvas2D premultiplication!).
-const FAUNA_SURFACE_INIT_WGSL = /* wgsl */ `
+// Split into sequential albedo + detail compute passes so mobile never holds two 4K bitmaps or staging textures at once;
+// stores sqrt-encoded linear RGB + safe-alpha in rgba8unorm (halving VRAM across desktop & mobile with zero banding).
+const FAUNA_ALBEDO_INIT_WGSL = /* wgsl */ `
 @group(0) @binding(0) var faunaInitAlbedo: texture_2d<f32>;
-@group(0) @binding(1) var faunaInitDetail: texture_2d<f32>;
-@group(0) @binding(2) var faunaInitColourOut: texture_storage_2d_array<rgba16float, write>;
-@group(0) @binding(3) var faunaInitDetailOut: texture_storage_2d_array<rgba8unorm, write>;
-@group(0) @binding(4) var<uniform> faunaInitParams: vec4u;
+@group(0) @binding(1) var faunaInitColourOut: texture_storage_2d_array<rgba8unorm, write>;
+@group(0) @binding(2) var<uniform> faunaInitParams: vec4u;
 fn faunaSrgbToLin(c: vec3f) -> vec3f {
   return select(pow((c + vec3f(0.055)) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
 }
 fn faunaUnpackSafeAlpha(a: f32) -> f32 {
   return clamp((a - 128.0 / 255.0) * (255.0 / 127.0), 0.0, 1.0);
 }
-@compute @workgroup_size(8, 8, 1) fn faunaSurfaceInit(@builtin(global_invocation_id) id: vec3u) {
+@compute @workgroup_size(8, 8, 1) fn faunaAlbedoInit(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(faunaInitColourOut);
   if (any(id.xy >= size) || id.z >= faunaInitParams.w) { return; }
   let cols = max(faunaInitParams.x, 1u);
@@ -172,133 +172,189 @@ fn faunaUnpackSafeAlpha(a: f32) -> f32 {
   let base = origin + vec2i(id.xy) * step;
   let hi = origin + vec2i(tile - 1);
   var colSum = vec4f(0.0);
+  for (var dy = 0; dy < step; dy++) {
+    for (var dx = 0; dx < step; dx++) {
+      let q = min(base + vec2i(dx, dy), hi);
+      let c = textureLoad(faunaInitAlbedo, q, 0);
+      colSum += vec4f(faunaSrgbToLin(c.rgb), faunaUnpackSafeAlpha(c.a));
+    }
+  }
+  let inv = 1.0 / f32(step * step);
+  let avg = colSum * inv;
+  textureStore(faunaInitColourOut, vec2i(id.xy), layer, vec4f(sqrt(clamp(avg.rgb, vec3f(0.0), vec3f(1.0))), clamp(avg.a, 0.0, 1.0)));
+}
+`;
+
+const FAUNA_DETAIL_INIT_WGSL = /* wgsl */ `
+@group(0) @binding(0) var faunaInitDetail: texture_2d<f32>;
+@group(0) @binding(1) var faunaInitDetailOut: texture_storage_2d_array<rgba8unorm, write>;
+@group(0) @binding(2) var<uniform> faunaInitParams: vec4u;
+fn faunaUnpackSafeAlpha(a: f32) -> f32 {
+  return clamp((a - 128.0 / 255.0) * (255.0 / 127.0), 0.0, 1.0);
+}
+@compute @workgroup_size(8, 8, 1) fn faunaDetailInit(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(faunaInitDetailOut);
+  if (any(id.xy >= size) || id.z >= faunaInitParams.w) { return; }
+  let cols = max(faunaInitParams.x, 1u);
+  let tile = i32(faunaInitParams.y);
+  let step = max(i32(faunaInitParams.z), 1);
+  let layer = i32(id.z);
+  let origin = vec2i((layer % i32(cols)) * tile, (layer / i32(cols)) * tile);
+  let base = origin + vec2i(id.xy) * step;
+  let hi = origin + vec2i(tile - 1);
   var nrmSum = vec3f(0.0);
   var rghSum = 0.0;
   for (var dy = 0; dy < step; dy++) {
     for (var dx = 0; dx < step; dx++) {
       let q = min(base + vec2i(dx, dy), hi);
-      let c = textureLoad(faunaInitAlbedo, q, 0);
       let d = textureLoad(faunaInitDetail, q, 0);
-      colSum += vec4f(faunaSrgbToLin(c.rgb), faunaUnpackSafeAlpha(c.a));
       nrmSum += normalize(d.xyz * 2.0 - 1.0);
       rghSum += faunaUnpackSafeAlpha(d.a);
     }
   }
   let inv = 1.0 / f32(step * step);
   let nAvg = normalize(nrmSum + vec3f(0.0, 0.0, 1e-4));
-  textureStore(faunaInitColourOut, vec2i(id.xy), layer, colSum * inv);
   textureStore(faunaInitDetailOut, vec2i(id.xy), layer, vec4f((nAvg * 127.0 + vec3f(128.0)) / 255.0, rghSum * inv));
 }
 `;
 
-const FAUNA_SURFACE_MIPS_WGSL = /* wgsl */ `
+const FAUNA_ALBEDO_MIPS_WGSL = /* wgsl */ `
 @group(0) @binding(0) var faunaMipAlbedo: texture_2d_array<f32>;
-@group(0) @binding(1) var faunaMipDetail: texture_2d_array<f32>;
-@group(0) @binding(2) var faunaMipColourOut: texture_storage_2d_array<rgba16float, write>;
-@group(0) @binding(3) var faunaMipDetailOut: texture_storage_2d_array<rgba8unorm, write>;
-@compute @workgroup_size(8, 8, 1) fn faunaSurfaceMips(@builtin(global_invocation_id) id: vec3u) {
+@group(0) @binding(1) var faunaMipColourOut: texture_storage_2d_array<rgba8unorm, write>;
+@compute @workgroup_size(8, 8, 1) fn faunaAlbedoMips(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(faunaMipColourOut);
   if (any(id.xy >= size) || id.z >= textureNumLayers(faunaMipColourOut)) { return; }
   let edge = vec2i(textureDimensions(faunaMipAlbedo)) - 1;
   let p = vec2i(id.xy) * 2;
   let layer = i32(id.z);
   var col = vec4f(0.0);
+  for (var y = 0; y < 2; y++) {
+    for (var x = 0; x < 2; x++) {
+      let c = textureLoad(faunaMipAlbedo, min(p + vec2i(x, y), edge), layer, 0);
+      col += vec4f(c.rgb * c.rgb, c.a);
+    }
+  }
+  let avg = col * 0.25;
+  textureStore(faunaMipColourOut, vec2i(id.xy), layer, vec4f(sqrt(clamp(avg.rgb, vec3f(0.0), vec3f(1.0))), clamp(avg.a, 0.0, 1.0)));
+}
+`;
+
+const FAUNA_DETAIL_MIPS_WGSL = /* wgsl */ `
+@group(0) @binding(0) var faunaMipDetail: texture_2d_array<f32>;
+@group(0) @binding(1) var faunaMipDetailOut: texture_storage_2d_array<rgba8unorm, write>;
+@compute @workgroup_size(8, 8, 1) fn faunaDetailMips(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(faunaMipDetailOut);
+  if (any(id.xy >= size) || id.z >= textureNumLayers(faunaMipDetailOut)) { return; }
+  let edge = vec2i(textureDimensions(faunaMipDetail)) - 1;
+  let p = vec2i(id.xy) * 2;
+  let layer = i32(id.z);
   var nrm = vec3f(0.0);
   var rgh = 0.0;
   for (var y = 0; y < 2; y++) {
     for (var x = 0; x < 2; x++) {
-      let q = min(p + vec2i(x, y), edge);
-      col += textureLoad(faunaMipAlbedo, q, layer, 0);
-      let d = textureLoad(faunaMipDetail, q, layer, 0);
+      let d = textureLoad(faunaMipDetail, min(p + vec2i(x, y), edge), layer, 0);
       nrm += d.xyz * (255.0 / 127.0) - vec3f(128.0 / 127.0);
       rgh += d.a;
     }
   }
   let nAvg = normalize(nrm + vec3f(0.0, 0.0, 1e-4));
-  textureStore(faunaMipColourOut, vec2i(id.xy), layer, col * 0.25);
   textureStore(faunaMipDetailOut, vec2i(id.xy), layer, vec4f((nAvg * 127.0 + vec3f(128.0)) / 255.0, rgh * 0.25));
 }
 `;
 
 export function requestMarineFaunaTextures(device, shader, isMobile = false) {
   return requestOnce(device, isMobile ? 'marine fauna PBR textures mobile' : 'marine fauna PBR textures', async () => {
-    const [cols] = MARINE_FAUNA_GRID;
+    const [cols, rows] = MARINE_FAUNA_GRID;
+    const mobileTargetTile = 128;
     const decodeBitmap = async (url) => {
       const res = await fetch(url);
       if (!res.ok) throw Error(`Failed to fetch ${url} (${res.status})`);
       const blob = await res.blob();
+      const opts = isMobile
+        ? { premultiplyAlpha: 'none', colorSpaceConversion: 'none', resizeWidth: cols * mobileTargetTile, resizeHeight: rows * mobileTargetTile }
+        : { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
       try {
-        return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        return await createImageBitmap(blob, opts);
       } catch {
-        return await createImageBitmap(blob);
+        try { return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
+        catch { return await createImageBitmap(blob); }
       }
     };
-    const [initPipe, mipPipe, albBmp, detBmp] = await Promise.all([
-      shader(FAUNA_SURFACE_INIT_WGSL, 'marine fauna surface init').then((module) => (
-        device.createComputePipelineAsync({ label: 'fauna surface init', layout: 'auto', compute: { module, entryPoint: 'faunaSurfaceInit' } })
+    const [albInitPipe, detInitPipe, albMipPipe, detMipPipe] = await Promise.all([
+      shader(FAUNA_ALBEDO_INIT_WGSL, 'marine fauna albedo init').then((module) => (
+        device.createComputePipelineAsync({ label: 'fauna albedo init', layout: 'auto', compute: { module, entryPoint: 'faunaAlbedoInit' } })
       )),
-      shader(FAUNA_SURFACE_MIPS_WGSL, 'marine fauna surface mipmaps').then((module) => (
-        device.createComputePipelineAsync({ label: 'fauna surface mips', layout: 'auto', compute: { module, entryPoint: 'faunaSurfaceMips' } })
+      shader(FAUNA_DETAIL_INIT_WGSL, 'marine fauna detail init').then((module) => (
+        device.createComputePipelineAsync({ label: 'fauna detail init', layout: 'auto', compute: { module, entryPoint: 'faunaDetailInit' } })
       )),
-      decodeBitmap(MARINE_FAUNA_ASSETS['fauna-albedo.webp']),
-      decodeBitmap(MARINE_FAUNA_ASSETS['fauna-detail.webp']),
+      shader(FAUNA_ALBEDO_MIPS_WGSL, 'marine fauna albedo mips').then((module) => (
+        device.createComputePipelineAsync({ label: 'fauna albedo mips', layout: 'auto', compute: { module, entryPoint: 'faunaAlbedoMips' } })
+      )),
+      shader(FAUNA_DETAIL_MIPS_WGSL, 'marine fauna detail mips').then((module) => (
+        device.createComputePipelineAsync({ label: 'fauna detail mips', layout: 'auto', compute: { module, entryPoint: 'faunaDetailMips' } })
+      )),
     ]);
 
-    const tileSize = Math.floor(albBmp.width / cols);
-    const step = isMobile && tileSize >= 256 ? 2 : 1;
-    const outSize = tileSize / step;
-    const levels = 1 + Math.floor(Math.log2(outSize));
     const T = GPUTextureUsage;
     const B = GPUBufferUsage;
-    const rawAlb = device.createTexture({ label: 'fauna raw albedo', size: [albBmp.width, albBmp.height], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
-    const rawDet = device.createTexture({ label: 'fauna raw detail', size: [detBmp.width, detBmp.height], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
-    device.queue.copyExternalImageToTexture({ source: albBmp }, { texture: rawAlb }, [albBmp.width, albBmp.height]);
-    device.queue.copyExternalImageToTexture({ source: detBmp }, { texture: rawDet }, [detBmp.width, detBmp.height]);
-    albBmp.close?.();
-    detBmp.close?.();
-
-    const paramsBuf = device.createBuffer({ label: 'fauna init params', size: 16, usage: B.UNIFORM | B.COPY_DST });
-    device.queue.writeBuffer(paramsBuf, 0, new Uint32Array([cols, tileSize, step, MARINE_FAUNA_LAYERS]));
-
-    const albedoTex = device.createTexture({ label: 'marine fauna albedo', size: [outSize, outSize, MARINE_FAUNA_LAYERS], format: 'rgba16float', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
-    const detailTex = device.createTexture({ label: 'marine fauna detail', size: [outSize, outSize, MARINE_FAUNA_LAYERS], format: 'rgba8unorm', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
     const mipView = (tex, level) => tex.createView({ dimension: '2d-array', baseMipLevel: level, mipLevelCount: 1 });
 
-    const encoder = device.createCommandEncoder({ label: 'marine fauna surface mips' });
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(initPipe);
-    pass.setBindGroup(0, device.createBindGroup({
-      layout: initPipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: rawAlb.createView() },
-        { binding: 1, resource: rawDet.createView() },
-        { binding: 2, resource: mipView(albedoTex, 0) },
-        { binding: 3, resource: mipView(detailTex, 0) },
-        { binding: 4, resource: { buffer: paramsBuf } },
-      ],
-    }));
-    pass.dispatchWorkgroups(Math.ceil(outSize / 8), Math.ceil(outSize / 8), MARINE_FAUNA_LAYERS);
-    pass.setPipeline(mipPipe);
-    for (let level = 1; level < levels; level++) {
-      pass.setBindGroup(0, device.createBindGroup({
-        layout: mipPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: mipView(albedoTex, level - 1) },
-          { binding: 1, resource: mipView(detailTex, level - 1) },
-          { binding: 2, resource: mipView(albedoTex, level) },
-          { binding: 3, resource: mipView(detailTex, level) },
-        ],
-      }));
-      const w = Math.max(1, outSize >> level);
-      pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(w / 8), MARINE_FAUNA_LAYERS);
-    }
-    pass.end();
-    device.queue.submit([encoder.finish()]);
-    device.queue.onSubmittedWorkDone().finally(() => {
-      rawAlb.destroy();
-      rawDet.destroy();
-      paramsBuf.destroy();
-    });
+    // Strictly sequential decode -> GPU slice+mips -> destroy staging so mobile peaks at <2 MB instead of 192 MB!
+    const uploadChannel = async (url, label, initPipe, mipPipe) => {
+      const bmp = await decodeBitmap(url);
+      const tileSize = Math.floor(bmp.width / cols);
+      const targetOut = isMobile ? Math.min(tileSize, mobileTargetTile) : Math.min(tileSize, 512);
+      const step = Math.max(1, Math.floor(tileSize / targetOut));
+      const outSize = Math.floor(tileSize / step);
+      const levels = 1 + Math.floor(Math.log2(outSize));
+      const raw = device.createTexture({ label: `fauna raw ${label}`, size: [bmp.width, bmp.height], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+      const paramsBuf = device.createBuffer({ label: `fauna ${label} params`, size: 16, usage: B.UNIFORM | B.COPY_DST });
+      try {
+        device.queue.copyExternalImageToTexture({ source: bmp }, { texture: raw }, [bmp.width, bmp.height]);
+      } finally {
+        bmp.close?.();
+      }
+      device.queue.writeBuffer(paramsBuf, 0, new Uint32Array([cols, tileSize, step, MARINE_FAUNA_LAYERS]));
+      const dst = device.createTexture({ label: `marine fauna ${label}`, size: [outSize, outSize, MARINE_FAUNA_LAYERS], format: 'rgba8unorm', mipLevelCount: levels, usage: T.TEXTURE_BINDING | T.STORAGE_BINDING });
+      try {
+        const encoder = device.createCommandEncoder({ label: `marine fauna ${label} mips` });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(initPipe);
+        pass.setBindGroup(0, device.createBindGroup({
+          layout: initPipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: raw.createView() },
+            { binding: 1, resource: mipView(dst, 0) },
+            { binding: 2, resource: { buffer: paramsBuf } },
+          ],
+        }));
+        pass.dispatchWorkgroups(Math.ceil(outSize / 8), Math.ceil(outSize / 8), MARINE_FAUNA_LAYERS);
+        pass.setPipeline(mipPipe);
+        for (let level = 1; level < levels; level++) {
+          pass.setBindGroup(0, device.createBindGroup({
+            layout: mipPipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: mipView(dst, level - 1) },
+              { binding: 1, resource: mipView(dst, level) },
+            ],
+          }));
+          const w = Math.max(1, outSize >> level);
+          pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(w / 8), MARINE_FAUNA_LAYERS);
+        }
+        pass.end();
+        device.queue.submit([encoder.finish()]);
+        if (typeof device.queue.onSubmittedWorkDone === 'function') {
+          await device.queue.onSubmittedWorkDone();
+        }
+      } finally {
+        raw.destroy();
+        paramsBuf.destroy();
+      }
+      return dst;
+    };
+
+    const albedoTex = await uploadChannel(MARINE_FAUNA_ASSETS['fauna-albedo.webp'], 'albedo', albInitPipe, albMipPipe);
+    const detailTex = await uploadChannel(MARINE_FAUNA_ASSETS['fauna-detail.webp'], 'detail', detInitPipe, detMipPipe);
 
     const repeatSampler = device.createSampler({
       label: 'marine fauna uv sampler',
