@@ -632,6 +632,34 @@ function crewKeepClearOfCamera(s, boat, dt, company = null) {
   }
   if (s.job && !(s.job.rung > 0)) {
     s.job.position = [s.x, s.navigationY, s.z];
+    // Never let camera keep-out trap a working deckhand in an infinite approach/return ping-pong loop:
+    // skip intermediate waypoints lying inside the keep-out, and let a deflected haul hand work the fall
+    // from their clear deck footing once near the rail or deflected past 1.0 s.
+    const j = s.job;
+    if (['approach', 'reposition', 'return'].includes(j.stage)) {
+      j.cameraDeflectTime = (j.cameraDeflectTime ?? 0) + Math.max(dt, 1 / 60);
+      if (Array.isArray(j.path)) {
+        while (j.cursor < j.path.length - 1) {
+          const wp = j.path[j.cursor];
+          const wpSt = crewCameraClearanceState(wp[0] * sx, wp[1] * sy + 0.028, wp[2] * sz, anchor);
+          if (!wpSt.violated) break;
+          j.cursor++;
+        }
+      }
+      if (j.kind === 'haul' && (j.stage === 'approach' || j.stage === 'reposition')) {
+        const end = Array.isArray(j.path) && j.path.length ? j.path[j.path.length - 1] : null;
+        const endDist = end ? Math.hypot((end[0] - s.x) * sx, (end[2] - s.z) * sz) : Infinity;
+        if (endDist <= 2.4 || j.cameraDeflectTime >= 1.0) {
+          j.stage = 'working';
+          j.elapsed = 0;
+          j.cameraDeflectTime = 0;
+        }
+      } else if (j.stage === 'return' && j.cameraDeflectTime >= 1.2) {
+        s.job = null;
+        s.home = [s.x, s.z];
+        s.wait = 2;
+      }
+    }
   }
   const stepped = Math.hypot(s.x * sx - wx, s.z * sz - wz);
   if (!severe && stepped > 0.02) {

@@ -2,6 +2,7 @@ import { boatForwardSpeed, KNOT_TO_MPS } from './boat.js';
 import { sailingState, pointOfSail } from './sailing.js';
 import {ROWING_DESIGNS} from './models/rowing.js';
 import {celestialNavigationSight} from './astronomy.js';
+import {openOceanBasinName} from './tides.js';
 
 export function instrumentReadout(boat,astronomyState=boat?.astronomy??null){
   const s=sailingState(boat),speed=boatForwardSpeed(boat)/KNOT_TO_MPS;
@@ -86,8 +87,11 @@ export function createSailingInstruments(boat,search,controls){
         const arrowT=td.state==='rising'?'▲':td.state==='falling'?'▼':td.state==='high-slack'?'▲':td.state==='low-slack'?'▼':'●';
         const signH=td.heightM>=0?'+':'';
         const stateTxt=td.state==='rising'?'Flood':td.state==='falling'?'Ebb':td.state==='high-slack'?'High':td.state==='low-slack'?'Low':'Slack';
-        const ukcTxt=Number.isFinite(boat.liveDepthM)?` · Depth ${Math.max(0,boat.liveDepthM).toFixed(1)} m`:'';
-        const label=`≈ Tide ${signH}${td.heightM.toFixed(2)} m ${arrowT} ${stateTxt} · ${td.stationName}${ukcTxt}`;
+        const distKm=td.stationKm??td.profile?.stationKm??Infinity;
+        const openSea=distKm>55||!td.stationName||td.stationName==='Open Ocean Equilibrium';
+        const stationLabel=openSea?openOceanBasinName(td.profile?.lat,td.profile?.lon):td.stationName;
+        const ukcTxt=Number.isFinite(boat.liveDepthM)?` · Depth ${Math.max(0,boat.liveDepthM).toFixed(1)} m`:(openSea?' · Deep water':'');
+        const label=`≈ Tide ${signH}${td.heightM.toFixed(2)} m ${arrowT} ${stateTxt} · ${stationLabel}${ukcTxt}`;
         tideEl.hidden=false;
         if(tideEl.textContent!==label)tideEl.textContent=label;
       }else{

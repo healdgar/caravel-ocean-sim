@@ -238,6 +238,19 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
   }
 
   if(hasGuns){
+    if(typeof document!=='undefined'&&document.head&&!document.getElementById('helm-quarters-layout-fix')){
+      const st=document.createElement('style');
+      st.id='helm-quarters-layout-fix';
+      st.textContent=
+        '.helm-battle-bar{flex-wrap:wrap;align-items:center;gap:6px 10px;}'+
+        '.helm-battle-status-group{flex:1 1 260px;flex-wrap:wrap;overflow:visible;gap:4px 8px;min-width:0;}'+
+        '.helm-vitality-pill{flex:0 1 auto;max-width:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'+
+        '.helm-battle-telemetry{flex:1 1 150px;min-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'+
+        '.helm-battle-toggles{flex:0 1 auto;flex-wrap:wrap;gap:4px;}'+
+        '#helm-sails-meta{min-width:0;overflow:hidden;}'+
+        '#helm-canvas{display:inline-block;max-width:195px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;}';
+      document.head.append(st);
+    }
     const notifyGunnery=()=>{battleContext?.onGunneryChange?.();update(performance.now(),true);};
     quartersBtn=document.createElement('button');
     quartersBtn.type='button';quartersBtn.id='helm-quarters-toggle';quartersBtn.className='helm-quarters-pill';
@@ -465,12 +478,19 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
 
     const db=battleContext?.getDockingBoarding?.()?.state??null;
     const vessels=battleContext?.getVessels?.()??[];
-    const nearbyShip=vessels.slice(1).find(v=>v&&!v.dormantEncounter&&v.boat?.showProw&&!v.boat.damage?.sunk);
+    const BOARD_UI_RANGE_M=280;
+    const bx=boat.x??0,bz=boat.z??0;
+    const nearbyShip=vessels.slice(1).find(v=>{
+      if(!v||v.dormantEncounter||!v.boat?.showProw||v.boat.damage?.sunk)return false;
+      if(db?.targetVessel===v&&db?.boardingPhase&&db.boardingPhase!=='none')return true;
+      const dist=Math.hypot((v.boat.x??0)-bx,(v.boat.z??0)-bz);
+      return Number.isFinite(dist)&&dist<=BOARD_UI_RANGE_M;
+    });
     if(dockBtn){
       const phase=db?.mooringPhase??'clear';
       const isMoored=phase==='moored'||phase==='grappled'||phase==='making-fast'||phase==='throwing-lines';
-      dockBtn.hidden=false;
       const lineTarget=battleContext?.getDockingBoarding?.()?.lineTarget?.()??null;
+      dockBtn.hidden=!isMoored&&!lineTarget;
       dockBtn.disabled=!isMoored&&!lineTarget;
       if(isMoored){
         dockBtn.textContent='🪢 Cast off';
@@ -598,7 +618,10 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
       const rigPct=Math.round((dmg?.rigIntegrity??1)*100);
       const fires=dmg?.worldFires?.length??0;
       const cas=dmg?.crewCasualties;
-      const moralePct=Math.round((dmg?.battleMorale??1)*100);
+      const voyageMorale=Number.isFinite(boat.voyageMorale)?boat.voyageMorale:null;
+      const battleMorale=Number.isFinite(dmg?.battleMorale)?dmg.battleMorale:null;
+      const effMorale=voyageMorale!==null&&battleMorale!==null?Math.min(voyageMorale,battleMorale):(voyageMorale??battleMorale??1);
+      const moralePct=Math.round(Math.max(0,Math.min(1,effMorale))*100);
       const crewTxt=cas?` · Crew ${cas.able}/${cas.total} · Morale ${moralePct}%`:'';
       const vitTxt=dmg?.surrendered
         ?`🏳️ Colors struck · Hull ${hullPct}%${crewTxt}`

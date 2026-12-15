@@ -91,9 +91,11 @@ export function marketQuote(era, ledger, port, good, dateMs, { tradeBonus = 0, s
   const quoteBuy = (mid) => Math.max(1, tradeWhole(mid * (1 + spread) * buyMul));
   const quoteSell = (mid, buy) => Math.max(1, Math.min(buy > 1 ? buy - 1 : buy, tradeWhole(mid * (1 - spread) * sellMul)));
   const bm = getBoardMarket(ledger, port?.id), bEntry = good?.boardGood ? bm?.goods?.[good.boardGood] : null;
+  const eraBaseline = marketMidPrice(era, port, good, dateMs, 0);
+  const clampBoardMid = (raw) => Math.max(eraBaseline * 0.35, Math.min(eraBaseline * 3.25, raw));
   if (bm?.closed) {
     const mid = bEntry?.price > 0
-      ? bEntry.price * (good.boardPerTonne || 10)
+      ? clampBoardMid(bEntry.price * (good.boardPerTonne || 10))
       : marketMidPrice(era, port, good, dateMs, marketPressure(ledger, port, good.id, dateMs));
     const buy = quoteBuy(mid);
     return {
@@ -110,7 +112,7 @@ export function marketQuote(era, ledger, port, good, dateMs, { tradeBonus = 0, s
   }
   if (bEntry && bEntry.price > 0) {
     const perTonne = good.boardPerTonne || 10;
-    const mid = bEntry.price * perTonne;
+    const mid = clampBoardMid(bEntry.price * perTonne);
     const units = bEntry.onMarket ?? bEntry.store ?? 0;
     const closed = Boolean(bm.closed);
     const offered = !closed && units >= perTonne * 0.95;

@@ -4382,8 +4382,8 @@ export function buildTradeVesselRoutes(
       phaseOffset: Number.isFinite(f.phaseOffset) ? f.phaseOffset : (hashU32((f.id ?? 0) + 9, 83) % 1000) / 1000,
     });
   }
-  if (unroutedFerries.length) {
-    console.warn(`trade-vessels: ${unroutedFerries.length} of the board's ferries find no safe water on their crossing (${unroutedFerries.slice(0, 6).join(', ')})`);
+  if (unroutedFerries.length && typeof console !== 'undefined' && typeof console.debug === 'function') {
+    console.debug(`trade-vessels: ${unroutedFerries.length} of the board's ferries find no safe water on their crossing (${unroutedFerries.slice(0, 6).join(', ')})`);
   }
 
   const coveredRiverSubIndices = new Set();
@@ -4571,8 +4571,8 @@ export function buildTradeVesselRoutes(
   }
   // The board's boats go only where a barge has water (RIVER_BARGE_MIN_HALF_WIDTH); one that finds no way here is
   // stopped by a bridge too low for her, or the model and the drawn rivers disagree.
-  if (unroutedRiverBoats.length) {
-    console.warn(`trade-vessels: ${unroutedRiverBoats.length} of the board's river boats find no navigable water (${unroutedRiverBoats.slice(0, 6).join(', ')})`);
+  if (unroutedRiverBoats.length && typeof console !== 'undefined' && typeof console.debug === 'function') {
+    console.debug(`trade-vessels: ${unroutedRiverBoats.length} of the board's river boats find no navigable water (${unroutedRiverBoats.slice(0, 6).join(', ')})`);
   }
 
   // Each flies the colours of her home port's crown; one whose home port no record holds, those of the port she lies at.
