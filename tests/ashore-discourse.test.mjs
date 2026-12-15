@@ -5,6 +5,8 @@ import {
   describeMateQualities,
   evaluateMateCandidate,
   resolveWalkableMateLeads,
+  computeLeadNav,
+  refreshLeadsForPlayer,
   formatLeadDirection,
   buildMarketRumorIntel,
   citizenQuickTopics,
@@ -174,4 +176,47 @@ test('answerCitizenQuestion responds offline to named lead lookup, vetting, trad
 
   const qual = describeMateQualities(LOPO_SOUL, LOPO_CARD);
   assert.doesNotMatch(qual.summary, /%|drift/i);
+});
+
+test('spoken lead referrals and computeLeadNav stay 1:1 synced to live walker and player positions', () => {
+  const NEAR_MARINER = { id: 601, name: 'Vasco Cerieiro', age: 31, sex: 'm', role: 'boatman' };
+  const FAR_MARINER = { id: 602, name: 'Diogo Barqueiro', age: 33, sex: 'm', role: 'mariner' };
+  const streetNow = [
+    { soul: NEAR_MARINER, position: { x: 25, z: -18 }, doing: 'along the quay' },
+    { soul: FAR_MARINER, position: { x: -240, z: 165 }, doing: 'in the upper quarter' },
+  ];
+  // Simulate stale leads cached from an earlier pier position (0, 0).
+  const staleLeads = resolveWalkableMateLeads({
+    streetEntries: [
+      { soul: NEAR_MARINER, position: { x: 200, z: 200 }, doing: 'earlier' },
+      { soul: FAR_MARINER, position: { x: 200, z: 200 }, doing: 'earlier' },
+    ],
+    playerPos: { x: 0, z: 0 },
+  });
+
+  // Player walked to (5, 2): spoken reply MUST recompute live paces from streetNow & playerPos!
+  const playerPos = { x: 5, z: 2 };
+  const refreshed = refreshLeadsForPlayer(staleLeads, streetNow, playerPos);
+  assert.notEqual(refreshed[0].nav.paces, refreshed[1].nav.paces, 'distinct citizens never share aliased paces');
+
+  const sortedLive = resolveWalkableMateLeads({ streetEntries: streetNow, playerPos });
+  assert.equal(sortedLive[0].id, NEAR_MARINER.id, 'nearby waterfront mariner beats 290 m distant mariner');
+
+  const reply = answerCitizenQuestion({
+    topicId: 'mate-leads',
+    soul: MARTIM_SOUL,
+    card: MARTIM_CARD,
+    portName: 'Lisboa',
+    leads: staleLeads,
+    streetEntries: streetNow,
+    playerPos,
+    era: NEW_WORLD_ERA,
+  });
+  const hudNav0 = computeLeadNav(playerPos, streetNow[0].position);
+  const hudNav1 = computeLeadNav(playerPos, streetNow[1].position);
+  assert.equal(reply.discoveredLeads[0].id, NEAR_MARINER.id);
+  assert.equal(reply.discoveredLeads[0].nav.paces, hudNav0.paces, 'spoken primary lead paces match #ashore-hud exactly');
+  assert.equal(reply.discoveredLeads[0].nav.compassAbbr, hudNav0.compassAbbr);
+  assert.match(reply.text, new RegExp(`about ${hudNav0.paces} paces ${hudNav0.compassWord}`));
+  assert.match(reply.text, new RegExp(`about ${hudNav1.paces} paces ${hudNav1.compassWord}`));
 });

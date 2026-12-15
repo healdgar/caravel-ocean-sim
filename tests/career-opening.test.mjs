@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeOpeningProgress, formatAshoreLeadCue } from '../js/career-opening.js';
+import { computeOpeningProgress, formatAshoreLeadCue, createOpeningArcController } from '../js/career-opening.js';
 import { createCareerPort } from '../js/career-port.js';
 import { NEW_WORLD_ERA } from '../js/career-era.js';
 import { buildMarketRumorIntel } from '../js/ashore-discourse.js';
@@ -99,4 +99,70 @@ test('careerPort pays First Mate signing advance and surfaces heard trade rumour
   const hintedGood = view.goods.find((g) => g.id === rumors[0].goodId);
   assert.ok(hintedGood?.rumorHint, 'market view exposes heard rumour hint on matching good');
   assert.match(hintedGood.rumorHint, /^Rumour:/);
+});
+
+test('createOpeningArcController publishes --opening-card-clear and invokes onLayoutChange so First Mate pill stays uncovered', () => {
+  const props = new Map();
+  const classes = new Set();
+  let layoutCalls = 0;
+  const makeNode = (tag) => ({
+    tag,
+    hidden: false,
+    isConnected: true,
+    children: [],
+    className: '',
+    textContent: '',
+    attrs: new Map(),
+    classList: {
+      toggle: () => {},
+    },
+    setAttribute(k, v) { this.attrs.set(k, v); },
+    append(...kids) { this.children.push(...kids); },
+    replaceChildren(...kids) { this.children = [...kids]; },
+    remove() { this.isConnected = false; },
+    getBoundingClientRect() { return { top: 640, height: 242, left: 14, bottom: 882 }; },
+  });
+  const doc = {
+    documentElement: {
+      style: {
+        setProperty: (k, v) => props.set(k, v),
+        removeProperty: (k) => props.delete(k),
+      },
+    },
+    body: {
+      classList: {
+        toggle: (cls, force) => { if (force) classes.add(cls); else classes.delete(cls); },
+      },
+    },
+    createElement: (tag) => makeNode(tag),
+  };
+  const parent = {
+    children: [],
+    querySelector: () => null,
+    append(n) { this.children.push(n); },
+  };
+  const prevDoc = globalThis.document;
+  const prevH = globalThis.innerHeight;
+  globalThis.document = doc;
+  globalThis.innerHeight = 900;
+  try {
+    const ctrl = createOpeningArcController(parent, {
+      documentRef: doc,
+      onLayoutChange: () => { layoutCalls++; },
+    });
+    ctrl.update({ portName: 'Lisboa', firstMate: { name: 'Vasco Cerieiro' }, activeCharters: [{ title: 'Funchal' }], moored: true });
+    assert.equal(classes.has('opening-card-open'), true);
+    assert.equal(props.get('--opening-card-clear'), '268px');
+    assert.ok(layoutCalls >= 1);
+
+    ctrl.update({ portName: 'Lisboa', firstMate: { name: 'Vasco Cerieiro' }, ashore: true, moored: true });
+    assert.equal(classes.has('opening-card-open'), false);
+    assert.equal(props.has('--opening-card-clear'), false, 'clears offset when hidden ashore');
+
+    ctrl.dismiss();
+    assert.equal(ctrl.dismissed, true);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.innerHeight = prevH;
+  }
 });
