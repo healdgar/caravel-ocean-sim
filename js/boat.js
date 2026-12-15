@@ -784,6 +784,34 @@ export function stepBoatView(boat,dt){
   }
   boatSpring(boat,'eyeSide',side,4,dt);
 }
+// Exact deck camera design coordinates (including moored pier-side quarterdeck offset and deck-walk),
+// shared by boatEyePosition and crew camera keep-out so both always reference the exact same eye anchor.
+export function deckCameraDesignPosition(boat) {
+  const { side, baseX, baseZ, baseEye, helmX, helmZ } = helmDesignStation(boat);
+  const walkX = boat.deckWalkX || 0, walkZ = boat.deckWalkZ || 0;
+  let designX = baseX, designZ = baseZ, eye = baseEye;
+  const isMooredDeck = (boat.mooringRestraint ?? 0) > 0.08;
+  const moorBlend = isMooredDeck ? (boat.mooringCameraBlend ?? 1) : (boat.mooringCameraBlend ?? 0);
+  if (moorBlend > 1e-4 && walkX === 0 && walkZ === 0 && (boat.modelId ?? 'nina') === 'nina') {
+    // When moored alongside a quay on the Niña caravel, step forward to the quarterdeck break rail
+    // (clear of mainmast shrouds at x=0.65, z=2.36) for an unobstructed opening view of pier & port.
+    const pierSide = boat.mooringSide === 'port' ? -1 : boat.mooringSide === 'starboard' ? 1 : (Math.sign(side) || 1);
+    const clearX = pierSide * 1.06;
+    const clearZ = 2.86;
+    designX = baseX + (clearX - baseX) * moorBlend;
+    designZ = baseZ + (clearZ - baseZ) * moorBlend;
+  }
+  if (walkX !== 0 || walkZ !== 0 || Math.abs(boat.deckWalkY || 0) > 1e-6) {
+    designX = baseX + walkX;
+    designZ = baseZ + walkZ;
+    const deckDelta = Number.isFinite(boat.deckWalkY)
+      ? boat.deckWalkY
+      : (modelDeck(boat, designZ, designX) - modelDeck(boat, helmZ, helmX)) * vesselVerticalScale(boat);
+    eye = baseEye + deckDelta;
+  }
+  return { x: designX, z: designZ, eye, side, moorBlend };
+}
+
 // World-space eye anchor; keeping it separate from the vessel allows inspection.
 export function boatEyePosition(out, boat) {
   hydroModelCode(boat.modelId??'nina');
@@ -803,28 +831,7 @@ export function boatEyePosition(out, boat) {
     out[2] += boat.z || 0;
     return out;
   }
-  const {side,baseX,baseZ,baseEye,helmX,helmZ}=helmDesignStation(boat);
-  const walkX=boat.deckWalkX||0,walkZ=boat.deckWalkZ||0;
-  let designX=baseX,designZ=baseZ,eye=baseEye;
-  const isMooredDeck = (boat.mooringRestraint ?? 0) > 0.08;
-  const moorBlend = isMooredDeck ? (boat.mooringCameraBlend ?? 1) : (boat.mooringCameraBlend ?? 0);
-  if (moorBlend > 1e-4 && walkX === 0 && walkZ === 0 && (boat.modelId ?? 'nina') === 'nina') {
-    // When moored alongside a quay on the Niña caravel, step forward to the quarterdeck break rail
-    // (clear of mainmast shrouds at x=0.65, z=2.36) for an unobstructed opening view of pier & port.
-    const pierSide = boat.mooringSide === 'port' ? -1 : boat.mooringSide === 'starboard' ? 1 : (Math.sign(side) || 1);
-    const clearX = pierSide * 1.06;
-    const clearZ = 2.86;
-    designX = baseX + (clearX - baseX) * moorBlend;
-    designZ = baseZ + (clearZ - baseZ) * moorBlend;
-  }
-  if(walkX!==0||walkZ!==0||Math.abs(boat.deckWalkY||0)>1e-6){
-    designX=baseX+walkX;
-    designZ=baseZ+walkZ;
-    const deckDelta=Number.isFinite(boat.deckWalkY)
-      ?boat.deckWalkY
-      :(modelDeck(boat,designZ,designX)-modelDeck(boat,helmZ,helmX))*vesselVerticalScale(boat);
-    eye=baseEye+deckDelta;
-  }
+  const { x: designX, z: designZ, eye } = deckCameraDesignPosition(boat);
   boatRotate(out, designX * boat.beam / 3.6, eye, designZ * boat.length / 12,
     boat.heading * Math.PI / 180, boat.pitch, boat.roll);
   out[0] += boat.x; out[1] += boat.heave; out[2] += boat.z;

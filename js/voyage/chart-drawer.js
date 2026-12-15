@@ -137,6 +137,8 @@ const CHART_LABEL_SLOTS = Object.freeze([
   { dx: -6, dy: 11, align: 'right' },
   { dx: 0, dy: -12, align: 'center' },
   { dx: 0, dy: 13, align: 'center' },
+  { dx: 0, dy: -18, align: 'center' },
+  { dx: 0, dy: 19, align: 'center' },
 ]);
 
 function chartBoxOverlapArea(a, b) {
@@ -146,12 +148,48 @@ function chartBoxOverlapArea(a, b) {
   return oy > 0 ? ox * oy : 0;
 }
 
-export function layoutChartPortLabels(candidates, { pinRadius = 5, padX = 4, padY = 2, viewport = null } = {}) {
+export function chartLabelBox(lx, ly, width, height, align = 'left', padX = 4, padY = 2) {
+  const w = Math.max(10, Number(width) || 10);
+  const h = Math.max(10, Number(height) || 12);
+  const x0 = align === 'right' ? lx - w : align === 'center' ? lx - w * 0.5 : lx;
+  return { x0: x0 - padX, y0: ly - h * 0.5 - padY, x1: x0 + w + padX, y1: ly + h * 0.5 + padY };
+}
+
+export function pickChartLabelSlot(slots, occupied = [], viewport = null) {
+  if (!Array.isArray(slots) || !slots.length) return null;
+  let best = null;
+  let bestPenalty = Infinity;
+  for (let i = 0; i < slots.length; i++) {
+    const cand = slots[i];
+    const box = cand.box ?? chartLabelBox(cand.lx, cand.ly, cand.width, cand.height, cand.align ?? 'left');
+    let penalty = i * 1.5;
+    if (viewport) {
+      if (box.x0 < 2) penalty += (2 - box.x0) * 12;
+      if (box.x1 > viewport.width - 2) penalty += (box.x1 - (viewport.width - 2)) * 12;
+      if (box.y0 < 2) penalty += (2 - box.y0) * 12;
+      if (box.y1 > viewport.height - 2) penalty += (box.y1 - (viewport.height - 2)) * 12;
+    }
+    let overlap = 0;
+    for (const prev of occupied) {
+      if (!prev) continue;
+      overlap += chartBoxOverlapArea(box, prev);
+    }
+    if (overlap === 0 && penalty === i * 1.5) return { ...cand, box };
+    const total = overlap * 20 + penalty;
+    if (total < bestPenalty) {
+      bestPenalty = total;
+      best = { ...cand, box };
+    }
+  }
+  return best;
+}
+
+export function layoutChartPortLabels(candidates, { pinRadius = 5, padX = 4, padY = 2, viewport = null, occupied = [] } = {}) {
   if (!Array.isArray(candidates) || !candidates.length) return [];
   const ordered = candidates.slice().sort((a, b) =>
     (b.priority ?? 0) - (a.priority ?? 0) || String(a.id ?? a.name ?? '').localeCompare(String(b.id ?? b.name ?? '')));
   const pins = ordered.map((c) => ({ id: c.id, x0: c.x - pinRadius, y0: c.y - pinRadius, x1: c.x + pinRadius, y1: c.y + pinRadius }));
-  const placedBoxes = [];
+  const placedBoxes = Array.isArray(occupied) ? occupied.filter((b) => b && Number.isFinite(b.x0) && Number.isFinite(b.x1) && Number.isFinite(b.y0) && Number.isFinite(b.y1)) : [];
   const placed = [];
 
   for (const c of ordered) {
@@ -165,8 +203,7 @@ export function layoutChartPortLabels(candidates, { pinRadius = 5, padX = 4, pad
       const slot = CHART_LABEL_SLOTS[sIdx];
       const lx = c.x + slot.dx;
       const ly = c.y + slot.dy;
-      const x0 = slot.align === 'right' ? lx - w : slot.align === 'center' ? lx - w * 0.5 : lx;
-      const box = { x0: x0 - padX, y0: ly - h * 0.5 - padY, x1: x0 + w + padX, y1: ly + h * 0.5 + padY };
+      const box = chartLabelBox(lx, ly, w, h, slot.align, padX, padY);
       if (viewport && (box.x0 < 2 || box.x1 > viewport.width - 2 || box.y0 < 2 || box.y1 > viewport.height - 2)) {
         // Penalize clipped edge positions so inland/border ports flip inward automatically.
         if (!c.mustShow) continue;
@@ -1357,10 +1394,10 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     ctx.restore();
   }
 
-  function drawKnownPorts(s) {
+  function drawKnownPorts(s, occupied = [], { destPt = null, destName = '' } = {}) {
     plottedPorts = [];
     const ports = Array.isArray(s.ports) ? s.ports : [];
-    if (!ports.length) return;
+    if (!ports.length) return [];
     const ms = chartDateMs(s.date);
     const year = Number.isFinite(ms) ? new Date(ms).getUTCFullYear() : 1550;
     const visited = new Set(Array.isArray(s.portsVisited) ? s.portsVisited : []);
@@ -1423,7 +1460,9 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
         ctx.beginPath(); ctx.arc(p.x + 5.5, p.y - 5.5, 2.3, 0, Math.PI * 2); ctx.fill();
       }
 
-      const showLabel = isHovered || isSelected || charter || hasCrisis || isVisited || view.scale >= 8 || (port.baseTier ?? 2) >= 3;
+      // Suppress duplicate port label when the active destination reticle already prints this exact port name.
+      const duplicatedByDest = Boolean(destPt && Math.hypot(p.x - destPt.x, p.y - destPt.y) <= 10 && (!destName || destName === port.name));
+      const showLabel = !duplicatedByDest && (isHovered || isSelected || charter || hasCrisis || isVisited || view.scale >= 8 || (port.baseTier ?? 2) >= 3);
       if (showLabel) {
         const size = isHovered || isSelected || charter ? 11 : 9.8;
         const weight = charter || isSelected ? '700' : isVisited ? '600' : '500';
@@ -1446,7 +1485,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
         });
       }
     }
-    const placedLabels = layoutChartPortLabels(labelCandidates, { viewport: view });
+    const placedLabels = layoutChartPortLabels(labelCandidates, { viewport: view, occupied });
     for (const lbl of placedLabels) {
       smallLabel(lbl.name, lbl.lx, lbl.ly, {
         size: lbl.size,
@@ -1456,6 +1495,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
         align: lbl.align,
       });
     }
+    return placedLabels;
   }
 
   function findPortAt(px, py) {
@@ -1723,16 +1763,90 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     const s = snap || {}, dr = chartLL(s.drPos), reveal = !!s.revealTrue;
     ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
 
+    const dest = chartLL(s.destination);
+    const hasWaypoints = activeWaypoints(s).length > 0;
+    const isCorsairDest = s.destination?.kind === 'corsair';
+    const destPt = dest ? P(dest[0], dest[1]) : null;
+    const destName = s.destination?.name || 'Destination';
+    const destSub = (dest && dr && !hasWaypoints)
+      ? `${chartFormatLeagues(rhumbDistanceNm(dr[0], dr[1], dest[0], dest[1]))} · ${compassPointName(rhumbBearing(dr[0], dr[1], dest[0], dest[1]))}`
+      : '';
+
+    // Pre-register high-priority overlay footprints (destination reticle/labels, ship pin/name, and heading arrow/label)
+    // BEFORE placing port labels so heading-arrow text and port names never collide on top of one another.
+    const occupiedRects = [];
+    if (destPt) {
+      occupiedRects.push({ x0: destPt.x - 10, y0: destPt.y - 10, x1: destPt.x + 10, y1: destPt.y + 10 });
+      if (!isCorsairDest) {
+        ctx.font = `italic 600 11px ${CHART_FONT}`;
+        occupiedRects.push(chartLabelBox(destPt.x + 10, destPt.y - 9, ctx.measureText(destName).width, 13, 'left'));
+      }
+      if (destSub) {
+        ctx.font = `italic 400 10px ${CHART_FONT}`;
+        occupiedRects.push(chartLabelBox(destPt.x + 10, destPt.y + (isCorsairDest ? 22 : 5), ctx.measureText(destSub).width, 12, 'left'));
+      }
+    }
+    if (dr) {
+      const sp = P(dr[0], dr[1]);
+      occupiedRects.push({ x0: sp.x - 10, y0: sp.y - 20, x1: sp.x + 10, y1: sp.y + 8 });
+      const shipLbl = s.ship?.name || 'DR';
+      ctx.font = `italic 400 10px ${CHART_FONT}`;
+      occupiedRects.push(chartLabelBox(sp.x + 10, sp.y + 9, ctx.measureText(shipLbl).width, 12, 'left'));
+    }
+
+    let courseDraw = null;
+    if (dr && Number.isFinite(s.courseTrue)) {
+      const p = P(dr[0], dr[1]);
+      const [ux, uy] = rhumbScreenDir(s.courseTrue, dr[0]), L = 64;
+      const tipX = p.x + ux * (L + 6), tipY = p.y + uy * (L + 6);
+      // Reserve arrow head & midpoint shaft so port labels stay legible around the heading ray.
+      occupiedRects.push({ x0: tipX - 8, y0: tipY - 8, x1: tipX + 8, y1: tipY + 8 });
+      const label = compassPointName(s.courseTrue) + (Number.isFinite(s.courseCompass) ? ` · comp. ${Math.round(chartNormDeg(s.courseCompass))}°` : '');
+      ctx.font = `italic 400 10.5px ${CHART_FONT}`;
+      const lw = ctx.measureText(label).width, lh = 13;
+      const defaultAlign = ux >= 0 ? 'left' : 'right';
+      const oppAlign = ux >= 0 ? 'right' : 'left';
+      // Perpendicular normal to the heading ray for clean left/right shaft offsets if the tip nears a port/destination.
+      const nx = -uy, ny = ux;
+      const slots = [
+        { lx: p.x + ux * (L + 12) + (ux >= 0 ? 4 : -4), ly: p.y + uy * (L + 12), align: defaultAlign, width: lw, height: lh },
+        { lx: p.x + ux * (L + 12) + (ux >= 0 ? -4 : 4), ly: p.y + uy * (L + 12), align: oppAlign, width: lw, height: lh },
+        { lx: p.x + ux * (L * 0.56) + nx * 10, ly: p.y + uy * (L * 0.56) + ny * 10, align: nx >= 0 ? 'left' : 'right', width: lw, height: lh },
+        { lx: p.x + ux * (L * 0.56) - nx * 10, ly: p.y + uy * (L * 0.56) - ny * 10, align: nx >= 0 ? 'right' : 'left', width: lw, height: lh },
+        { lx: tipX, ly: tipY + (uy >= 0 ? 14 : -14), align: 'center', width: lw, height: lh },
+        { lx: tipX + (ux >= 0 ? 12 : -12), ly: tipY - 12, align: defaultAlign, width: lw, height: lh },
+      ];
+      const chosen = pickChartLabelSlot(slots, occupiedRects, view);
+      if (chosen?.box) occupiedRects.push(chosen.box);
+      courseDraw = { p, ux, uy, L, label, chosen };
+    }
+
     drawWindsAndCurrents(s);
-    drawKnownPorts(s);
+    const placedPortLabels = drawKnownPorts(s, occupiedRects, { destPt: isCorsairDest ? null : destPt, destName });
+    // Re-check heading label if a high-priority mustShow port landed near it, flipping cleanly into an open slot.
+    if (courseDraw && placedPortLabels.length) {
+      const portBoxes = placedPortLabels.map((l) => l.box).filter(Boolean);
+      const hitsPort = courseDraw.chosen?.box && portBoxes.some((b) => chartBoxOverlapArea(courseDraw.chosen.box, b) > 0);
+      if (hitsPort) {
+        const { p, ux, uy, L, label } = courseDraw;
+        const tipX = p.x + ux * (L + 6), tipY = p.y + uy * (L + 6);
+        ctx.font = `italic 400 10.5px ${CHART_FONT}`;
+        const lw = ctx.measureText(label).width, lh = 13;
+        const nx = -uy, ny = ux;
+        const allAvoid = occupiedRects.filter((b) => b !== courseDraw.chosen.box).concat(portBoxes);
+        courseDraw.chosen = pickChartLabelSlot([
+          { lx: p.x + ux * (L + 12) + (ux >= 0 ? -4 : 4), ly: p.y + uy * (L + 12), align: ux >= 0 ? 'right' : 'left', width: lw, height: lh },
+          { lx: p.x + ux * (L * 0.56) + nx * 10, ly: p.y + uy * (L * 0.56) + ny * 10, align: nx >= 0 ? 'left' : 'right', width: lw, height: lh },
+          { lx: p.x + ux * (L * 0.56) - nx * 10, ly: p.y + uy * (L * 0.56) - ny * 10, align: nx >= 0 ? 'right' : 'left', width: lw, height: lh },
+          { lx: tipX, ly: tipY + (uy >= 0 ? 14 : -14), align: 'center', width: lw, height: lh },
+        ], allAvoid, view);
+      }
+    }
     drawCharterPatrolZones(s);
     drawWaypoints(s, dr);
 
     // Destination & live rhumb line from DR ship (suppress redundant straight dashed line when chained waypoints lead the route)
-    const dest = chartLL(s.destination);
-    const hasWaypoints = activeWaypoints(s).length > 0;
-    if (dest) {
-      const isCorsairDest = s.destination?.kind === 'corsair';
+    if (dest && destPt) {
       const destColor = isCorsairDest ? '#b0241a' : '#b87612';
       if (dr && !hasWaypoints) {
         const routePts = rhumbPath(dr[0], dr[1], dest[0], dest[1], 24);
@@ -1742,12 +1856,10 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
         tracePolyline(routePts);
         ctx.setLineDash([]);
       }
-      const p = P(dest[0], dest[1]);
       ctx.strokeStyle = destColor; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.arc(p.x, p.y, 6.5, 0, Math.PI * 2); ctx.moveTo(p.x - 9, p.y); ctx.lineTo(p.x + 9, p.y); ctx.moveTo(p.x, p.y - 9); ctx.lineTo(p.x, p.y + 9); ctx.stroke();
-      const name = s.destination.name || 'Destination';
-      if (!isCorsairDest) smallLabel(name, p.x + 10, p.y - 9, { color: destColor, weight: '600' });
-      if (dr && !hasWaypoints) smallLabel(`${chartFormatLeagues(rhumbDistanceNm(dr[0], dr[1], dest[0], dest[1]))} · ${compassPointName(rhumbBearing(dr[0], dr[1], dest[0], dest[1]))}`, p.x + 10, p.y + (isCorsairDest ? 22 : 5), { color: destColor, size: 10, alpha: 0.85 });
+      ctx.beginPath(); ctx.arc(destPt.x, destPt.y, 6.5, 0, Math.PI * 2); ctx.moveTo(destPt.x - 9, destPt.y); ctx.lineTo(destPt.x + 9, destPt.y); ctx.moveTo(destPt.x, destPt.y - 9); ctx.lineTo(destPt.x, destPt.y + 9); ctx.stroke();
+      if (!isCorsairDest) smallLabel(destName, destPt.x + 10, destPt.y - 9, { color: destColor, weight: '600' });
+      if (destSub) smallLabel(destSub, destPt.x + 10, destPt.y + (isCorsairDest ? 22 : 5), { color: destColor, size: 10, alpha: 0.85 });
     }
     // Discoveries: ink stars
     for (const d of Array.isArray(s.discoveries) ? s.discoveries : []) {
@@ -1805,17 +1917,18 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       }
     }
     // Course: a solid heading ray from the DR position, plus a faint rhumb running ahead
-    if (dr && Number.isFinite(s.courseTrue)) {
-      const p = P(dr[0], dr[1]);
+    if (courseDraw) {
+      const { p, ux, uy, L, label, chosen } = courseDraw;
       const end = rhumbDestination(dr[0], dr[1], s.courseTrue, 900);
       const ahead = rhumbPath(dr[0], dr[1], end.lat, end.lon, 30);
       ctx.strokeStyle = 'rgba(139,42,26,.4)'; ctx.lineWidth = 1; ctx.setLineDash([2, 5]); tracePolyline(ahead); ctx.setLineDash([]);
-      const [ux, uy] = rhumbScreenDir(s.courseTrue, dr[0]), L = 64;
       ctx.strokeStyle = CHART_RED; ctx.fillStyle = CHART_RED; ctx.lineWidth = 1.8;
       ctx.beginPath(); ctx.moveTo(p.x + ux * 10, p.y + uy * 10); ctx.lineTo(p.x + ux * L, p.y + uy * L); ctx.stroke();
       chartArrowHead(ctx, p.x + ux * (L + 6), p.y + uy * (L + 6), Math.atan2(uy, ux), 9);
-      const label = compassPointName(s.courseTrue) + (Number.isFinite(s.courseCompass) ? ` · comp. ${Math.round(chartNormDeg(s.courseCompass))}°` : '');
-      smallLabel(label, p.x + ux * (L + 12) + (ux >= 0 ? 4 : -4), p.y + uy * (L + 12), { color: CHART_RED, align: ux >= 0 ? 'left' : 'right', size: 10.5 });
+      const lx = chosen ? chosen.lx : (p.x + ux * (L + 12) + (ux >= 0 ? 4 : -4));
+      const ly = chosen ? chosen.ly : (p.y + uy * (L + 12));
+      const align = chosen ? chosen.align : (ux >= 0 ? 'left' : 'right');
+      smallLabel(label, lx, ly, { color: CHART_RED, align, size: 10.5 });
     }
     // DR ship
     if (dr) {
