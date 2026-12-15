@@ -2,7 +2,7 @@ import { footingUnder, restingHeightUnder } from './building-fracture.js';
 import { CIRCUIT_PREFAB_IDS, WORK_GUNNER_BACK_M, WORK_GUNNER_BESIDE_M, deckCenterPoint, deckClampPoint, deckContainsPoint, deckFromLocal, depthInOutline, insetOutline, nearestWorkDeck, portPostBuildings, portWorkBuildings, traceWalls, workDeckAt, workPieceUnder } from './fort-plan.js';
 import { DRESS_MASK_SCALE, DRESS_PIECES, indigenousDress } from './indigenous-dress.js';
 import { gltfTRS, readGLB, gltfAccessor } from './gltf.js';
-import { hullDeck, vesselDeck, HULL_VERTICAL_SCALE, modelDeck, modelHullDeck, modelDeckWidth, vesselVerticalScale } from './hull.js';
+import { hullDeck, vesselDeck, HULL_VERTICAL_SCALE, modelDeck, modelHullDeck, modelDeckWidth, vesselHull, vesselVerticalScale } from './hull.js';
 import { SAIL_KEYS, sailingState } from './sailing.js';
 import { requestYardTransfer } from './lateen.js';
 import { assignCrewWork, stepCrewWork, updateCrewGunneryAttendance, updateCrewRowingAttendance, hasExtendedCrewModel, crewSeatedPose, crewDeckHeight, crewHelmStand } from './crew-work.js';
@@ -22,7 +22,7 @@ import {ROWING_DESIGNS} from './models/rowing.js';
 import {proceduralDesign} from './models/procedural.js';
 import { crewDeckHazard, crewMotionPolicy, crewTurnTowards, crewAdvanceWalk } from './crew-motion.js';
 import { crewNavigationStation, crewNavigationRoute, crewRoutineSegmentClear } from './crew-navigation.js';
-import { crewTrafficStep, crewTrafficAfterStep, crewTrafficCameraAnchor, CREW_CAMERA_HARD_M, CREW_CAMERA_KEEP_OUT_M } from './crew-traffic.js';
+import { crewTrafficStep, crewTrafficAfterStep, crewTrafficCameraAnchor, CREW_CAMERA_HARD_M, CREW_CAMERA_KEEP_OUT_M, CREW_CAMERA_CONE_FWD_M, CREW_CAMERA_CONE_LAT_M } from './crew-traffic.js';
 import { crewDeckField, crewDeckRoom } from './crew-deck.js';
 import { crewCompanyDistance, crewPoseInterval, fortPoseStride, crewApparentDistance, crewLensZoom, crewClipOnly, crewBakedPose, crewPoseDue, crewPoseSolved, fortPoseDue } from './crew-pose-cadence.js';
 import { createCrewClipPipeline, createCrewClipBatch, createCrewTurnPipeline, createCrewTurnBatch } from './crew-clip-pose.js';
@@ -383,11 +383,16 @@ export function stepCompany(company,boat,dt,wind) {
     if(!stepCrewWork(s,company,boat,sailorDt)){
       s.observation.job=null;
       stepDeckhand(s,boat,hadJob?0:sailorDt,wind,company);
-    }else if(crewKeepClearOfCamera(s,boat,sailorDt)){
+    }
+    // Hard post-step camera keep-out AFTER every station, patrol, procedural, and work update
+    // so no hand (stationary or working) ever stands inside the captain's 1.25 m cylinder or forward sight-cone.
+    if(crewKeepClearOfCamera(s,boat,sailorDt,company)){
       const sxJ=Math.max(0.25,(boat.beam||3.6)/3.6),syJ=vesselVerticalScale(boat),szJ=Math.max(0.5,(boat.length||12)/12);
-      s.position.set([s.x*sxJ,(s.navigationY??crewDeckHeight(boat,s.z,s.x))*syJ+.028,s.z*szJ]);
+      const nyJ=s.navigationY??crewDeckHeight(boat,s.z,s.x);
+      s.position.set([s.x*sxJ,nyJ*syJ+.028,s.z*szJ]);
       const hy=Math.sin((s.yaw??0)/2),cy=Math.cos((s.yaw??0)/2);
-      s.rotation.set([0,hy,0,cy]);
+      const sp=Math.sin((s.climbPitch??0)/2),cp=Math.cos((s.climbPitch??0)/2);
+      s.rotation.set([cy*sp,hy*cp,-hy*sp,cy*cp]);
       gltfTRS(s.transform,s.position,s.rotation,s.scale);
     }
     stepCrewPhysicsState(s,boat,sailorDt,company);
@@ -519,45 +524,120 @@ function crewPatrolMotion(s,boat,dt,company){
   if(distance<=travel+1e-7&&++s.navigationCursor>=path.length)crewFinishPatrol(s);
   return true;
 }
-// Smoothly keep non-captain deckhands clear of the first-person captain's camera so nobody walks into the lens at 30 cm.
-function crewKeepClearOfCamera(s, boat, dt) {
+// Evaluate whether a deck position (wx, wy, wz) in ship metres violates the captain's hard cylinder
+// (>= 1.25 m) or forward sight-cone (<= 2.25 m ahead, +/-0.72 m lateral on the same deck tier).
+function crewCameraClearanceState(wx, wy, wz, anchor) {
+  if (!anchor || Math.abs(wy - anchor.y) > 1.25) {
+    return { violated: false, dist: Infinity, fwd: 0, lat: 0, inCylinder: false, inCone: false };
+  }
+  const dx = wx - anchor.x, dz = wz - anchor.z;
+  const dist = Math.hypot(dx, dz);
+  const fwd = dx * anchor.fx + dz * anchor.fz;
+  const lat = dx * anchor.rx + dz * anchor.rz;
+  const inCylinder = dist < CREW_CAMERA_HARD_M;
+  const inViewCone = fwd > -0.15 && fwd < CREW_CAMERA_CONE_FWD_M && Math.abs(lat) < CREW_CAMERA_CONE_LAT_M;
+  const inBowCone = anchor.fz < -0.5 && (-dz) > -0.1 && (-dz) < 2.05 && Math.abs(dx) < 0.62;
+  const inCone = inViewCone || inBowCone;
+  return { violated: inCylinder || inCone, dist, fwd, lat, inCylinder, inCone };
+}
+
+// Keep every non-captain deckhand (stationary watch, first mate, mizzen hand, or working hand) clear of
+// both the captain's 1.25 m cylinder AND forward sightline cone, deflecting laterally inboard/aft on the
+// same deck tier (never straight forward into the lens and never off a quarterdeck drop).
+function crewKeepClearOfCamera(s, boat, dt, company = null) {
   if (!boat?.enabled || boat.viewStation === 'crows-nest' || boat.playerCaptain?.ashore) return false;
-  if (isCaptainActor(s) || s.role === 'Helmsman' || s.roles?.includes?.('helmsman') || s.seatedPose || s.visible === false || s.overboard || (s.job?.rung ?? 0) > 0) return false;
+  if (isCaptainActor(s) || s.role === 'Helmsman' || s.roles?.includes?.('helmsman') || s.seatedPose || s.visible === false || s.overboard || s.aloftFall || (s.job?.rung ?? 0) > 0 || s.casualtyState === 'fallen') return false;
   const anchor = crewTrafficCameraAnchor(boat);
   if (!anchor) return false;
   const sx = Math.max(0.25, (boat.beam || 3.6) / 3.6);
   const sy = vesselVerticalScale(boat);
   const sz = Math.max(0.5, (boat.length || 12) / 12);
-  const wx = s.x * sx, wy = crewDeckHeight(boat, s.z, s.x) * sy + 0.028, wz = s.z * sz;
-  if (Math.abs(wy - anchor.y) > 1.15) return false;
-  const dx = wx - anchor.x, dz = wz - anchor.z, dist = Math.hypot(dx, dz);
-  if (dist >= CREW_CAMERA_HARD_M + 0.05) return false;
+  const curDeckY = crewDeckHeight(boat, s.z, s.x);
+  const wx = s.x * sx, wy = curDeckY * sy + 0.028, wz = s.z * sz;
+  const cur = crewCameraClearanceState(wx, wy, wz, anchor);
+  if (!cur.violated) return false;
+
   const field = crewDeckField(boat);
-  const baseAng = dist > 1e-4 ? Math.atan2(dz, dx) : Math.PI;
-  const stepDist = Math.min(CREW_CAMERA_KEEP_OUT_M - dist, Math.max(0.08, (dist < 0.62 ? 2.4 : 1.45) * Math.max(dt, 1 / 60)));
+  const curRoom = field ? crewDeckRoom(field, boat, wx, wz) : 0.6;
+  const minRoom = Math.min(0.24, Math.max(0, curRoom - 0.02));
+  const [zMin, zMax] = vesselHull(boat).bounds;
+  const peers = (company?.crew ?? []).filter((o) =>
+    o && o !== s && !isCaptainActor(o) && o.visible !== false && o.casualtyState !== 'fallen' && !o.overboard && o.position && Math.abs(o.position[1] - wy) < 1.15);
+
+  const candidates = [];
+  // Prefer stepping laterally inboard toward the opposite side of the deck or aft behind the camera.
+  const inboardSign = anchor.x > 0.05 ? -1 : anchor.x < -0.05 ? 1 : (wx >= anchor.x ? 1 : -1);
+  for (const latOff of [inboardSign * 1.15, inboardSign * 1.65, inboardSign * 2.15, inboardSign * 0.85, -inboardSign * 1.25]) {
+    for (const zOff of [0.35, 0.95, 1.5, -0.25, -0.95, -1.6, 2.05]) {
+      candidates.push([anchor.x + latOff, anchor.z + zOff]);
+    }
+  }
+  for (const r of [0.45, 0.9, 1.4, 1.9, 2.4]) {
+    for (let k = 0; k < 12; k++) {
+      const ang = (k / 12) * Math.PI * 2;
+      candidates.push([wx + Math.cos(ang) * r, wz + Math.sin(ang) * r]);
+    }
+  }
+
   let best = null, bestScore = -Infinity;
-  for (const off of [0, 0.45, -0.45, 0.95, -0.95, 1.5, -1.5, Math.PI]) {
-    const ang = baseAng + off;
-    const nx = wx + Math.cos(ang) * stepDist;
-    const nz = wz + Math.sin(ang) * stepDist;
-    const nd = Math.hypot(nx - anchor.x, nz - anchor.z);
-    if (nd <= dist + 1e-4) continue;
-    const room = field ? crewDeckRoom(field, boat, nx, nz) : 0.6;
+  for (const [nx, nz] of candidates) {
     const designX = nx / sx, designZ = nz / sz;
+    if (designZ < zMin + 0.55 || designZ > zMax - 0.42) continue;
     const maxW = Math.max(0.2, modelDeckWidth(boat, designZ) - 0.34 / sx);
     if (Math.abs(designX) > maxW) continue;
-    if (field && room < 0.28) continue;
-    const score = nd * 3 + Math.min(room, 1.0) - Math.abs(off) * 0.25;
-    if (score > bestScore) { bestScore = score; best = { nx, nz, designX, designZ, ang }; }
+    const candDeckY = crewDeckHeight(boat, designZ, designX);
+    if (Math.abs(candDeckY - curDeckY) > 0.18) continue;
+    const candRoom = field ? crewDeckRoom(field, boat, nx, nz) : 0.6;
+    if (field && candRoom < minRoom) continue;
+
+    const candWy = candDeckY * sy + 0.028;
+    const st = crewCameraClearanceState(nx, candWy, nz, anchor);
+    const moveDist = Math.hypot(nx - wx, nz - wz);
+    let score = st.violated ? 0 : 120;
+    if (st.inCylinder) score -= (CREW_CAMERA_HARD_M - st.dist) * 45;
+    if (st.inCone) score -= (CREW_CAMERA_CONE_LAT_M - Math.min(CREW_CAMERA_CONE_LAT_M, Math.abs(st.lat))) * 50;
+    // Reward open deck room, short clean deflections, and standing inboard/aft rather than dead ahead of the lens.
+    score += Math.min(candRoom, 0.8) * 10 - moveDist * 3.2;
+    if (st.fwd < 0) score += 4.5;
+    if (Math.sign(nx - anchor.x) === inboardSign) score += 2.5;
+    for (const o of peers) {
+      const pd = Math.hypot(nx - o.position[0], nz - o.position[2]);
+      if (pd < 0.52) score -= (0.52 - pd) * 28;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = { nx, nz, designX, designZ, candDeckY, clear: !st.violated, moveDist };
+    }
   }
   if (!best) return false;
-  s.x = best.designX;
-  s.z = best.designZ;
-  const ny = crewDeckHeight(boat, s.z, s.x);
-  s.navigationY = ny;
-  s._cachedDeckY = ny;
-  s.yaw = crewTurnTowards(s.yaw, Math.atan2(best.nx - wx, best.nz - wz), dt, 6.5);
-  crewAdvanceWalk(s, Math.hypot(best.nx - wx, best.nz - wz));
+
+  // Immediate clear relocation when standing directly inside the hard cylinder or center forward cone
+  // (e.g. stationary quarterdeck post when casting off) so there is zero multi-frame face blocking.
+  const severe = dt <= 0 || cur.inCylinder || (cur.inCone && cur.fwd > -0.05 && cur.fwd < 2.0 && Math.abs(cur.lat) < 0.62);
+  const stepFrac = severe || best.moveDist <= 1e-4 ? 1 : Math.min(1, Math.max(0.22, 4.5 * Math.max(dt, 1 / 60)) / best.moveDist);
+  const finalX = wx + (best.nx - wx) * stepFrac;
+  const finalZ = wz + (best.nz - wz) * stepFrac;
+  const finalDesignX = finalX / sx, finalDesignZ = finalZ / sz;
+  const ny = crewDeckHeight(boat, finalDesignZ, finalDesignX);
+  if (Math.abs(ny - curDeckY) > 0.18) {
+    s.x = best.designX;
+    s.z = best.designZ;
+    s.navigationY = best.candDeckY;
+    s._cachedDeckY = best.candDeckY;
+  } else {
+    s.x = finalDesignX;
+    s.z = finalDesignZ;
+    s.navigationY = ny;
+    s._cachedDeckY = ny;
+  }
+  if (s.job && !(s.job.rung > 0)) {
+    s.job.position = [s.x, s.navigationY, s.z];
+  }
+  const stepped = Math.hypot(s.x * sx - wx, s.z * sz - wz);
+  if (!severe && stepped > 0.02) {
+    s.yaw = crewTurnTowards(s.yaw, Math.atan2(s.x * sx - wx, s.z * sz - wz), dt, 6.5);
+    crewAdvanceWalk(s, stepped);
+  }
   return true;
 }
 
@@ -575,7 +655,8 @@ function stepProceduralDeckhand(s,boat,dt,wind,company){
     const seat=seated.seat,feet=seated.feet;s.moisturePoints=[feet[0].map((v,i)=>(v+feet[1][i])*.5),seat.map((v,i)=>v+(i===1?.10:0)),seat.map((v,i)=>v+(i===1?.50:0)),seat.map((v,i)=>v+(i===1?.95:0))];
   }else{
     const engaged=!isDown&&Number.isFinite(s.engageYaw)&&!s.roles?.includes('helmsman');
-    const moving=isDown?false:crewStepInboard(s,boat,dt)||crewKeepClearOfCamera(s,boat,dt)||(engaged?false:crewPatrolMotion(s,boat,dt,company));
+    const moving=isDown?false:crewStepInboard(s,boat,dt)||(engaged?false:crewPatrolMotion(s,boat,dt,company));
+    if(!isDown)crewKeepClearOfCamera(s,boat,dt,company);
     if(engaged&&!moving)s.yaw=crewTurnTowards(s.yaw,s.engageYaw,dt,4.5);
     s.walk+=(Number(moving)-s.walk)*(1-Math.exp(-dt*8));s.moisturePoints=null;
     const proneLift=isDown?0.11*Math.abs(Math.sin(s.climbPitch??0)):0;
@@ -605,7 +686,8 @@ export function stepDeckhand(s,boat,dt,wind=0,company=null) {
   s.visible=!s.obliterated&&!s.vacant&&!mateVacant&&boat.beam>=(s.company?3.2:2.8)&&boat.length>=(s.company?10.5:8);
   if(mateVacant||s.vacant){s.job=null;s.walk=0;}
   const engaged=!isDown&&Number.isFinite(s.engageYaw)&&s.role!=='Helmsman';
-  const moving=isDown?false:crewStepInboard(s,boat,dt)||crewKeepClearOfCamera(s,boat,dt)||(engaged?false:crewPatrolMotion(s,boat,dt,company)),lengthScale=boat.length/12;
+  const moving=isDown?false:crewStepInboard(s,boat,dt)||(engaged?false:crewPatrolMotion(s,boat,dt,company)),lengthScale=boat.length/12;
+  if(!isDown)crewKeepClearOfCamera(s,boat,dt,company);
   if(engaged&&!moving)s.yaw=crewTurnTowards(s.yaw,s.engageYaw,dt,4.5);
   const blend=1-Math.exp(-dt*8);s.walk+=(Number(moving)-s.walk)*blend;s.brace+=(Number(s.intent==='brace')-s.brace)*blend;
   if((boat.modelId==='victory'||ADDITIONAL_DESIGNS[boat.modelId])&&s.role!=='Helmsman'){

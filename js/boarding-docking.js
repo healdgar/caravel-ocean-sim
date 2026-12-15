@@ -537,12 +537,36 @@ export function createDockingBoardingState(boat, options = {}) {
           }
         }
       }
-      // Align heading parallel to the pier face when safe, keeping the pier on the same side.
+      // Align heading parallel to a parallel quay/pier, while never whipping a ship 70+ deg away
+      // from a sunlit port waterfront (or straight into a shore wall) at a perpendicular finger mole.
       if (Number.isFinite(state.berthHeading) && Number.isFinite(boat.heading)) {
         const hDiff = ((state.berthHeading - boat.heading + 540) % 360) - 180;
-        if (Math.abs(hDiff) > 0.5 && Math.abs(hDiff) <= 75) {
+        let swing = 0;
+        if (Math.abs(hDiff) > 0.5) {
+          if (Math.abs(hDiff) <= 35) {
+            swing = hDiff;
+          } else {
+            const maxEase = 16;
+            const rawSwing = Math.sign(hDiff) * Math.min(maxEase, Math.abs(hDiff));
+            const shoreBrg = env?.terrain?.region?.shoreBearing;
+            if (Number.isFinite(shoreBrg)) {
+              const curShoreOff = diffDeg(boat.heading, shoreBrg);
+              const easedH = ((boat.heading + rawSwing) % 360 + 360) % 360;
+              const nextShoreOff = diffDeg(easedH, shoreBrg);
+              if (nextShoreOff > 116 && nextShoreOff > curShoreOff) {
+                const room = Math.max(0, 116 - curShoreOff);
+                swing = Math.sign(hDiff) * Math.min(Math.abs(rawSwing), room);
+              } else {
+                swing = rawSwing;
+              }
+            } else {
+              swing = rawSwing;
+            }
+          }
+        }
+        if (Math.abs(swing) > 0.5) {
           const prevH = boat.heading;
-          boat.heading = state.berthHeading;
+          boat.heading = ((prevH + swing) % 360 + 360) % 360;
           if (state.terrain && typeof state.terrain.constrain === 'function') {
             const blocked = state.terrain.constrain(boat, boat.x, boat.z);
             if (blocked) boat.heading = prevH;

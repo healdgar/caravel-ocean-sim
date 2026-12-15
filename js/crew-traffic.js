@@ -8,15 +8,17 @@
 import {crewDeckField,crewDeckFloor,crewDeckLineRoom,crewDeckRoom,CREW_DECK_BODY_M} from './crew-deck.js';
 import {crewTurnTowards} from './crew-motion.js';
 import {vesselVerticalScale} from './hull.js';
-import {helmDesignStation} from './boat.js';
+import {deckCameraDesignPosition} from './boat.js';
 
 // A sailor's torso from above, from the meshes: arms hang outside this, and a brush of them is allowed.
 const CREW_BODY_HALF_WIDTH=.24,CREW_BODY_HALF_DEPTH=.19;
 // Centre to centre: clear of each other's arms, shoulders touching, and turned to fit.
 const TRAFFIC_ROOMY=.56,TRAFFIC_BY_STANDER=.545,TRAFFIC_BRUSH=.50,TRAFFIC_TURNED=.40,TRAFFIC_SQUEEZED=.32,TRAFFIC_SQUEEZE_AFTER=4,TRAFFIC_SQUEEZE_FOR=2;
-// First-person deck camera keep-out: hands must never walk into the captain's face at 30 cm.
-export const CREW_CAMERA_KEEP_OUT_M = 1.05;
-export const CREW_CAMERA_HARD_M = 0.85;
+// First-person deck camera keep-out: hard cylinder + forward sight-cone so no sailor ever blocks the lens.
+export const CREW_CAMERA_KEEP_OUT_M = 1.45;
+export const CREW_CAMERA_HARD_M = 1.25;
+export const CREW_CAMERA_CONE_FWD_M = 2.25;
+export const CREW_CAMERA_CONE_LAT_M = 0.72;
 
 function crewTrafficIsPlayerCaptain(o, boat) {
   if (!boat?.enabled || boat.viewStation === 'crows-nest' || boat.playerCaptain?.ashore) return false;
@@ -29,15 +31,16 @@ export function crewTrafficCameraAnchor(boat) {
   const sy = vesselVerticalScale(boat);
   const sz = Math.max(0.5, (boat.length || 12) / 12);
   const pc = boat.playerCaptain;
-  if (pc && Number.isFinite(pc.x) && Number.isFinite(pc.z)) {
-    const py = Number.isFinite(pc.y) ? pc.y : crewDeckFloor(boat, pc.z, pc.x);
-    return { x: pc.x * sx, y: py * sy + 0.028, z: pc.z * sz };
-  }
-  const { baseX, baseZ } = helmDesignStation(boat);
-  const dx = baseX + (boat.deckWalkX || 0);
-  const dz = baseZ + (boat.deckWalkZ || 0);
-  const dy = crewDeckFloor(boat, dz, dx);
-  return { x: dx * sx, y: dy * sy + 0.028, z: dz * sz };
+  const camDesign = deckCameraDesignPosition(boat);
+  const usePlayerCap = Boolean(pc && Number.isFinite(pc.x) && Number.isFinite(pc.z) && camDesign.moorBlend <= 1e-4);
+  const dx = usePlayerCap ? pc.x : camDesign.x;
+  const dz = usePlayerCap ? pc.z : camDesign.z;
+  const dy = (usePlayerCap && Number.isFinite(pc.y)) ? pc.y : crewDeckFloor(boat, dz, dx);
+  const defaultYaw = (boat.eyeSide ?? boat.sailState?.tack ?? 1) * (15 * Math.PI / 180);
+  const viewYaw = (pc && Number.isFinite(pc.viewYaw)) ? pc.viewYaw : defaultYaw;
+  const fx = Math.sin(viewYaw), fz = -Math.cos(viewYaw);
+  const rx = Math.cos(viewYaw), rz = Math.sin(viewYaw);
+  return { x: dx * sx, y: dy * sy + 0.028, z: dz * sz, fx, fz, rx, rz, viewYaw };
 }
 const CREW_TURN_FULL=1.05;
 const TRAFFIC_TURN_RATE=4.5,TRAFFIC_HEMMED=.8,TRAFFIC_CREEP=.1,TRAFFIC_EASE=14,TRAFFIC_TURN_ABOVE=.25,TRAFFIC_GRAZE=.003,TRAFFIC_NOT_COMING=1.2,TRAFFIC_GIVE_SECONDS=4,TRAFFIC_GIVE_CLEAR=1.25;
@@ -390,7 +393,7 @@ export function crewTrafficStep(s,company,boat,{x,z,toX,toZ,speed,dt,segmentClea
     if(gap<keepRadius&&gap<d-.003){threat=true;crewTrafficNote(o,px,pz,d,t,moving,ovx,ovz,gap);}
     else if(d<(isCamCap?CREW_CAMERA_KEEP_OUT_M+0.5:1.4))crewTrafficNote(o,px,pz,d,t,moving,ovx,ovz,gap);
   }
-  if (camAnchor && !sawPlayerCaptain && !crewTrafficIsPlayerCaptain(s, boat) && Math.abs(camAnchor.y - s.position[1]) <= 1.2) {
+  if (camAnchor && !sawPlayerCaptain && !crewTrafficIsPlayerCaptain(s, boat) && Math.abs(camAnchor.y - s.position[1]) <= 1.25) {
     const px = camAnchor.x - x, pz = camAnchor.z - z, d = Math.hypot(px, pz);
     if (d <= TRAFFIC_SIGHT) {
       const r2 = prefX * prefX + prefZ * prefZ;
@@ -399,6 +402,19 @@ export function crewTrafficStep(s,company,boat,{x,z,toX,toZ,speed,dt,segmentClea
       const phantomCap = { role: 'Captain', position: [camAnchor.x, camAnchor.y, camAnchor.z], casualState: 'able' };
       if (gap < CREW_CAMERA_KEEP_OUT_M && gap < d - 0.003) { threat = true; crewTrafficNote(phantomCap, px, pz, d, t, false, 0, 0, gap); }
       else if (d < CREW_CAMERA_KEEP_OUT_M + 0.5) crewTrafficNote(phantomCap, px, pz, d, t, false, 0, 0, gap);
+    }
+  }
+  // Also guard the forward sight-cone in front of the captain's eyes so passing walkers detour laterally/aft instead of crossing the lens.
+  if (camAnchor && !crewTrafficIsPlayerCaptain(s, boat) && Math.abs(camAnchor.y - s.position[1]) <= 1.25) {
+    const coneX = camAnchor.x + camAnchor.fx * 1.15, coneZ = camAnchor.z + camAnchor.fz * 1.15;
+    const px = coneX - x, pz = coneZ - z, d = Math.hypot(px, pz);
+    if (d <= TRAFFIC_SIGHT) {
+      const r2 = prefX * prefX + prefZ * prefZ;
+      const t = r2 > 1e-9 ? Math.max(0, Math.min(TRAFFIC_LOOK_TIME, (px * prefX + pz * prefZ) / r2)) : 0;
+      const gap = Math.hypot(px - prefX * t, pz - prefZ * t);
+      const coneGuard = { role: 'CameraCone', position: [coneX, camAnchor.y, coneZ], casualState: 'able' };
+      if (gap < CREW_CAMERA_CONE_LAT_M + 0.25 && gap < d - 0.003) { threat = true; crewTrafficNote(coneGuard, px, pz, d, t, false, 0, 0, gap); }
+      else if (d < CREW_CAMERA_CONE_LAT_M + 0.45) crewTrafficNote(coneGuard, px, pz, d, t, false, 0, 0, gap);
     }
   }
   if(!threat&&!holding){

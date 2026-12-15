@@ -61,7 +61,20 @@ function wrapStaleCounsel(about, bodyText) {
     return `By word of the ${vesselKind} ${vesselName}${masterBit}, spoken ${spokenBit} (${outBit}), ${trimmed.charAt(0).toLowerCase()}${trimmed.slice(1)}`;
   }
   const dayWord = meta.ageDays === 1 ? 'day' : 'days';
-  return `When we weighed from ${meta.portName} ${meta.ageDays} ${dayWord} back, ${trimmed.charAt(0).toLowerCase()}${trimmed.slice(1)} — no word has reached us since unless we speak a passing sail.`;
+  const whenBit = meta.ageDays === 0 ? 'earlier today' : `${meta.ageDays} ${dayWord} back`;
+  return `When we weighed from ${meta.portName} ${whenBit}, ${trimmed.charAt(0).toLowerCase()}${trimmed.slice(1)} — no word has reached us since unless we speak a passing sail.`;
+}
+
+// Historical 1550 Lisboa / Portugal sits under King João III (r. 1521–1557, with Queen Catarina of Austria),
+// even when the procedural Castle & Commons board rolls a female house-0 monarch title ("Queen ...").
+function isHistoricalLisbon1550(now, town) {
+  const placeBlob = [town?.name, now?.where?.name, now?.voyage?.from, now?.realm?.name, now?.realm?.palace, town?.palace].filter(Boolean).join(' ');
+  if (!/\b(lisbo[an]?|portugal)\b|pa[cç]o\s+da\s+ribeira|alc[aá][cç]ova/i.test(placeBlob)) return false;
+  const rawYear = Number(now?.date?.year);
+  const parsedYear = Number.isFinite(rawYear)
+    ? rawYear
+    : Number((/\b(1[4-7]\d\d)\b/.exec(String(now?.date?.text ?? '')) || [])[1]);
+  return !Number.isFinite(parsedYear) || (parsedYear >= 1521 && parsedYear <= 1557);
 }
 
 // The questions that fit the moment, most pressing first: no more than `most` of them.
@@ -79,11 +92,13 @@ export function mateTopics(about, most = 6) {
   if (now?.realm) add('realm', port ? 'Who rules here?' : 'How stood the realm?');
   if (now?.realm?.palace || town?.palace) {
     const monarchTitle = String(now?.realm?.monarch ?? town?.monarch ?? '');
-    const royalLabel = /\b(queen|rainha|reina|empress)\b/i.test(monarchTitle)
-      ? 'Where does the Queen keep court?'
-      : /\b(king|rei|rey|dom|emperor)\b/i.test(monarchTitle)
-        ? 'Where does the King keep court?'
-        : 'Where does the Crown keep court?';
+    const royalLabel = isHistoricalLisbon1550(now, town)
+      ? 'Where does the King keep court?'
+      : /\b(queen|rainha|reina|empress)\b/i.test(monarchTitle)
+        ? 'Where does the Queen keep court?'
+        : /\b(king|rei|rey|dom|emperor)\b/i.test(monarchTitle)
+          ? 'Where does the King keep court?'
+          : 'Where does the Crown keep court?';
     add('royal', royalLabel);
   }
   if (now?.ship && (now.ship.foodDays != null || now.captain?.coin != null)) add('stores', 'How are our stores?');
