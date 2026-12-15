@@ -39,7 +39,7 @@ import { resetActiveIndigenousSovereigntyState } from './indigenous-sovereignty.
 import { coastalRegionStageURL } from './landfall.js';
 import { showCareerPrompt, showSceneNotice, showPortPanel, showOpeningLogCard, showForageCard, showCareerEnding, createMissionTracker, careerMoney } from './career-ui.js';
 import { charterActiveObjective, charterDistanceNm, charterBearingDeg } from './career-charters.js';
-import { sanitizeCardProse, describeMateQualities, evaluateMateCandidate, resolveWalkableMateLeads, formatLeadDirection, buildMarketRumorIntel, citizenQuickTopics, answerCitizenQuestion } from './ashore-discourse.js';
+import { sanitizeCardProse, describeMateQualities, evaluateMateCandidate, resolveWalkableMateLeads, computeLeadNav, formatLeadDirection, buildMarketRumorIntel, citizenQuickTopics, answerCitizenQuestion } from './ashore-discourse.js';
 import { createOpeningArcController, formatAshoreLeadCue } from './career-opening.js';
 import { COMPASS_POINTS_32, compassPointName } from './voyage/compass.js';
 import { NEW_WORLD_ERA } from './career-era.js';
@@ -1654,7 +1654,7 @@ async function main() {
   const LOOP = SIM_CLOCK_LOOP_S;  // s, spectrum time loop (frequencies quantised to it)
   let needSpectrum = true, envFull = true;
   // Chart Course voyage (covert time warp); created once the dock/UI exists.
-  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
+  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, placeMateBarRef = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
   const liveDockActions = { toggleMic: null, sendText: null, end: null };
   let sessionIntelLedger = normalizeIntelLedger(continuedCareer?.career?.intelLedger);
   const boardHistoricalLog = [];
@@ -4631,12 +4631,14 @@ async function main() {
         if(score<bestScore){bestScore=score;best={...entry,dist,wx,wz};}
       };
       const streets=folkSeen();
+      const woFolk=terrain?.getWorldOffset?.()??{x:0,z:0};
       const count=streets?Math.min(streets.souls.length,townsfolk?.people??0):0;
       for(let i=0;i<count;i++){
         const soul=streets.souls[i];if(!soul)continue;
         const stride=folkWalker(streets,i);if(!stride)continue;
-        const d=Math.hypot(stride.position.x-ashore.x,stride.position.z-ashore.z);
-        consider({kind:'person',index:i,soul,doing:folkAbout(streets,i,stride)},d,stride.position.x,stride.position.z,8.5);
+        const wx=stride.position.x+woFolk.x,wz=stride.position.z+woFolk.z;
+        const d=Math.hypot(wx-ashore.x,wz-ashore.z);
+        consider({kind:'person',index:i,soul,doing:folkAbout(streets,i,stride)},d,wx,wz,8.5);
       }
       for(const s of watchSeen()??[]){
         if(!s?.soul||s.visible===false||s.casualtyState==='fallen')continue;
@@ -4764,24 +4766,52 @@ async function main() {
       return res;
     };
     hailSailButton.onclick=()=>triggerHailNearby();
-    const ashoreClearFootprint=(x,z,towards)=>{
+    const waterfrontOf=port=>(port?.waterfront?.length?port.waterfront:(port?.country?.waterfront??[]));
+    const wfLocalToWorld=(inst,lx,lz)=>{
+      const c=Math.cos(inst.yaw??0),s=Math.sin(inst.yaw??0);
+      return {x:inst.x+lx*c+lz*s,z:inst.z-lx*s+lz*c};
+    };
+    const onWoodenPier=(port,lx,lz,margin=2.2)=>{
+      for(const inst of waterfrontOf(port)){
+        if(inst?.kind!=='pier'||!Number.isFinite(inst.x)||!Number.isFinite(inst.z)||!(inst.width>0)||!(inst.length>0))continue;
+        const c=Math.cos(inst.yaw??0),s=Math.sin(inst.yaw??0);
+        const dx=lx-inst.x,dz=lz-inst.z;
+        const plx=dx*c-dz*s,plz=dx*s+dz*c;
+        if(Math.abs(plx)<=inst.width*0.5+margin&&Math.abs(plz)<=inst.length*0.5+margin)return true;
+      }
+      return false;
+    };
+    const ashoreClearFootprint=(x,z,towards,{allowPier=false,requireForward=true}={})=>{
       if(!ashoreOpen(x,z))return false;
+      const port=terrain?.port,offset=terrain?.getWorldOffset?.()??{x:0,z:0};
+      if(!allowPier&&onWoodenPier(port,x-offset.x,z-offset.z,2.2))return false;
       const tideH=liveTide?.heightM??0;
       const gy=terrain?.groundSample?.(x,z);
       if(!Number.isFinite(gy)||gy<tideH+0.72)return false;
-      // Require breathing room on all sides so the captain never spawns wedged behind pier cranes or crates.
+      // Require breathing room on all sides so the captain never spawns wedged behind pier cranes, bollards, or crates.
       for(const rad of [0.85,1.55]){
         for(let k=0;k<8;k++){
           const a=(k*Math.PI)/4;
-          if(!ashoreOpen(x+Math.cos(a)*rad,z+Math.sin(a)*rad))return false;
+          const px=x+Math.cos(a)*rad,pz=z+Math.sin(a)*rad;
+          if(!ashoreOpen(px,pz))return false;
+          if(!allowPier&&onWoodenPier(port,px-offset.x,pz-offset.z,1.4))return false;
         }
       }
-      // Verify the 3rd-person camera back-ray behind the captain is unobstructed!
+      // Verify the 3rd-person camera back-ray and forward walking runway are unobstructed and off wooden piers!
       if(towards){
         const dx=towards.x-x,dz=towards.z-z,len=Math.hypot(dx,dz)||1;
-        const bx=-dx/len,bz=-dz/len;
+        const ux=dx/len,uz=dz/len;
         for(const back of [1.2,2.4,3.4]){
-          if(!ashoreOpen(x+bx*back,z+bz*back))return false;
+          const bx=x-ux*back,bz=z-uz*back;
+          if(!ashoreOpen(bx,bz))return false;
+          if(!allowPier&&onWoodenPier(port,bx-offset.x,bz-offset.z,1.0))return false;
+        }
+        if(requireForward){
+          for(const fwd of [1.6,3.2,4.8]){
+            const fx=x+ux*fwd,fz=z+uz*fwd;
+            if(!ashoreOpen(fx,fz))return false;
+            if(!allowPier&&onWoodenPier(port,fx-offset.x,fz-offset.z,1.0))return false;
+          }
         }
       }
       return true;
@@ -4791,21 +4821,60 @@ async function main() {
       if(!doors?.length)return null;
       const offset=terrain.getWorldOffset();
       const towards={x:port.center.x+offset.x,z:port.center.z+offset.z};
-      let bestClear=null,leastClear=Infinity;
+      let bestQuay=null,leastQuay=Infinity;
+      let bestQuaySoft=null,leastQuaySoft=Infinity;
+      let bestDoor=null,leastDoor=Infinity;
+      let bestDoorSoft=null,leastDoorSoft=Infinity;
+      let bestPierInland=null,leastPierInland=Infinity;
+      let bestNonPierFallback=null,leastNonPierFallback=Infinity;
       let bestFallback=null,leastFallback=Infinity;
+      // 1. Prefer the wide-open stone quay apron & waterfront plaza inland past any wooden pier root/crane.
+      for(const inst of waterfrontOf(port)){
+        if((inst?.kind!=='quay'&&inst?.kind!=='quay-turn')||!Number.isFinite(inst.x)||!Number.isFinite(inst.z)||!(inst.width>0)||!(inst.length>0))continue;
+        const halfL=inst.length*0.5;
+        for(const lzOff of [1.6,3.2,4.6,6.8,9.2]){
+          if(lzOff>halfL+4.5)continue;
+          for(const lxFrac of [0,-0.22,0.22,-0.38,0.38]){
+            const loc=wfLocalToWorld(inst,lxFrac*inst.width,lzOff);
+            const x=loc.x+offset.x,z=loc.z+offset.z;
+            const d=Math.hypot(x-boat.x,z-boat.z);
+            if(d<leastQuay&&ashoreClearFootprint(x,z,towards,{allowPier:false,requireForward:true})){leastQuay=d;bestQuay={x,z};}
+            else if(d<leastQuaySoft&&ashoreClearFootprint(x,z,towards,{allowPier:false,requireForward:false})){leastQuaySoft=d;bestQuaySoft={x,z};}
+          }
+        }
+      }
+      // 2. Also inspect non-pier town street doors (for native landings, beaches, or tight coves) and inland pier exits.
       for(const door of doors){
         const x0=door.x+offset.x,z0=door.z+offset.z;
         const dx=towards.x-x0,dz=towards.z-z0,len=Math.hypot(dx,dz)||1;
         const ux=dx/len,uz=dz/len,rx=-uz,rz=ux;
-        // Probe both the door and nearby open quay/plaza points stepping clear of cranes & bollards.
-        for(const [fwd,side] of [[0,0],[2.6,0],[5.2,0],[3.2,2.4],[3.2,-2.4],[7.5,0]]){
-          const x=x0+ux*fwd+rx*side,z=z0+uz*fwd+rz*side;
-          const d=Math.hypot(x-boat.x,z-boat.z);
-          if(d<leastClear&&ashoreClearFootprint(x,z,towards)){leastClear=d;bestClear={x,z};}
-          if(fwd===0&&side===0&&d<leastFallback&&ashoreOpen(x,z)){leastFallback=d;bestFallback={x,z};}
+        if(door.kind!=='pier'){
+          for(const [fwd,side] of [[0,0],[2.6,0],[5.2,0],[3.2,2.4],[3.2,-2.4],[7.5,0]]){
+            const x=x0+ux*fwd+rx*side,z=z0+uz*fwd+rz*side;
+            const d=Math.hypot(x-boat.x,z-boat.z);
+            if(d<leastDoor&&ashoreClearFootprint(x,z,towards,{allowPier:false,requireForward:true})){leastDoor=d;bestDoor={x,z};}
+            else if(d<leastDoorSoft&&ashoreClearFootprint(x,z,towards,{allowPier:false,requireForward:false})){leastDoorSoft=d;bestDoorSoft={x,z};}
+          }
+          const d0=Math.hypot(x0-boat.x,z0-boat.z);
+          if(d0<leastNonPierFallback&&ashoreOpen(x0,z0)&&!onWoodenPier(port,door.x,door.z,1.4)){leastNonPierFallback=d0;bestNonPierFallback={x:x0,z:z0};}
+        }else{
+          // If only a pier door exists, step cleanly inland past the wooden pier root and crane onto open shore.
+          for(const [fwd,side] of [[8,0],[12,0],[16,0],[22,0],[14,3.5],[14,-3.5],[28,0]]){
+            const x=x0+ux*fwd+rx*side,z=z0+uz*fwd+rz*side;
+            const d=Math.hypot(x-boat.x,z-boat.z);
+            if(d<leastPierInland&&ashoreClearFootprint(x,z,towards,{allowPier:false,requireForward:false})){leastPierInland=d;bestPierInland={x,z};}
+          }
         }
+        const d0=Math.hypot(x0-boat.x,z0-boat.z);
+        if(d0<leastFallback&&ashoreOpen(x0,z0)){leastFallback=d0;bestFallback={x:x0,z:z0};}
       }
-      const picked=bestClear??bestFallback;
+      const bestClearRunway=bestQuay&&(!bestDoor||leastQuay<=leastDoor+25)?bestQuay:(bestDoor??bestQuay);
+      const leastClearRunway=bestClearRunway===bestQuay?leastQuay:leastDoor;
+      const bestSoft=bestQuaySoft&&(!bestDoorSoft||leastQuaySoft<=leastDoorSoft+25)?bestQuaySoft:(bestDoorSoft??bestQuaySoft);
+      const leastSoft=bestSoft===bestQuaySoft?leastQuaySoft:leastDoorSoft;
+      const picked=(bestClearRunway&&(!bestSoft||leastClearRunway<=leastSoft+45))
+        ?bestClearRunway
+        :(bestSoft??bestClearRunway??bestPierInland??bestNonPierFallback??bestFallback);
       return picked&&{...picked,towards};
     };
     shoreWalkButton.onclick=()=>{
@@ -4885,6 +4954,8 @@ async function main() {
     const mooredAtPier=()=>dockingBoarding.state.mooringPhase==='moored'&&dockingBoarding.state.mooringTargetKind==='pier';
     let openPortPanelOnMoored=false;
     const openPortCallPanel=(scrollToId=null)=>{
+      folkCard?.hide?.();
+      buildingCard?.hide?.();
       if(portPanel){
         if(scrollToId)portPanel.element?.querySelector?.(`#${scrollToId}`)?.scrollIntoView({behavior:'smooth',block:'start'});
         return;
@@ -4917,13 +4988,14 @@ async function main() {
       }
       portPanel=showPortPanel(document.body,careerPort,{
         getDateLabel:()=>formatJulianDate(voyageCtl.voyage.dateMs),
-        onClose:()=>{portPanel=null;liveChatDock?.notifyScreenChange?.({portOpen:false});updatePortCall();},
+        onClose:()=>{portPanel=null;liveChatDock?.notifyScreenChange?.({portOpen:false});updatePortCall();syncOpeningArc?.();},
         onWalkTown:()=>shoreWalkButton.onclick(),
         onPlotCharter:c=>plotCharterCourse(c,{openChart:true}),
         onTalkMate:()=>openMateLiveFromScreenRef?.(),
       });
       liveChatDock?.notifyScreenChange?.({portOpen:true});
       updatePortCall();
+      syncOpeningArc?.();
       if(scrollToId)requestAnimationFrame(()=>portPanel?.element?.querySelector?.(`#${scrollToId}`)?.scrollIntoView({behavior:'smooth',block:'start'}));
     };
     openPortCallPanelRef=openPortCallPanel;
@@ -5044,6 +5116,7 @@ async function main() {
         modalOpen:Boolean(portPanel||chartDrawer?.isOpen),
         diegetic:document.body.classList.contains('diegetic-mode'),
       });
+      placeMateBarRef?.();
     };
     setInterval(updatePortCall,500);
     updatePortCall();
@@ -5061,7 +5134,9 @@ async function main() {
           careerPort.ledger.openingRead=true;
           if(careerStore.owned())careerStore.write({career:careerPort.ledger});
           updatePortCall();
+          placeMateBarRef?.();
         },
+        onLayoutChange:()=>placeMateBarRef?.(),
       });
       syncOpeningArc();
     }
@@ -7605,7 +7680,7 @@ async function main() {
   const mateOfRecord=()=>{const kept=careerStore.read()?.mate;if(kept)return kept;try{return JSON.parse(sessionStorage.getItem(MATE_KEPT)??'null');}catch{return null;}};
   firstMate=mateOfRecord();mateAshore=null;storyAsked=null;
   boat.mateVacant=!firstMate;
-  let cachedMateLeads=[], cachedMateLeadsAt=-Infinity, cachedMateLeadsBoard='';
+  let cachedMateLeads=[], cachedMateShortlist=[], cachedMateLeadsAt=-Infinity, cachedMateLeadsBoard='';
   const heardMateLeads=new Set();
   const heardMateLeadsMap=new Map();
   let trackedLeadId=null;
@@ -7613,12 +7688,19 @@ async function main() {
   function gatherStreetEntries(){
     const streets=folkSeen();
     if(!streets?.souls?.length)return [];
+    const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
     const n=Math.min(streets.souls.length,townsfolk?.people??0);
     const entries=[];
     for(let i=0;i<n;i++){
       const soul=streets.souls[i];if(!soul)continue;
       const stride=folkWalker(streets,i);if(!stride)continue;
-      entries.push({index:i,soul,position:stride.position,doing:folkAbout(streets,i,stride)});
+      // Clone stride.position per walker! folkWalker reuses a single shared folkStride scratch object.
+      entries.push({
+        index:i,
+        soul,
+        position:{x:stride.position.x+wo.x,y:stride.position.y,z:stride.position.z+wo.z},
+        doing:folkAbout(streets,i,stride),
+      });
     }
     return entries;
   }
@@ -7657,40 +7739,43 @@ async function main() {
     const base=heardMateLeadsMap.get(trackedLeadId)??cachedMateLeads.find(l=>l.id===trackedLeadId);
     if(!base)return null;
     if(!ashore.on)return base;
-    // Live-recompute bearing & paces from the captain's current shore position if the lead is on the streets.
+    // Live-recompute bearing & paces from the captain's exact live shore position using the same math as spoken leads.
     const streets=folkSeen();
+    const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
+    const playerPos={x:ashore.x,z:ashore.z};
     const n=streets?Math.min(streets.souls.length,townsfolk?.people??0):0;
     for(let i=0;i<n;i++){
       if(streets.souls[i]?.id!==base.id)continue;
       const stride=folkWalker(streets,i);
       if(!stride)break;
-      const updated=resolveWalkableMateLeads({
-        streetEntries:[{soul:streets.souls[i],position:stride.position,doing:folkAbout(streets,i,stride)}],
-        shortlist:[base],
-        playerPos:{x:ashore.x,z:ashore.z},
-        maxLeads:1,
-      })[0];
-      if(updated)return updated;
+      const livePos={x:stride.position.x+wo.x,y:stride.position.y,z:stride.position.z+wo.z};
+      return {
+        ...base,
+        onStreet:true,
+        position:livePos,
+        doing:sanitizeCardProse(folkAbout(streets,i,stride))||base.doing,
+        nav:computeLeadNav(playerPos,livePos),
+      };
     }
-    return base;
+    return base.position?{...base,nav:computeLeadNav(playerPos,base.position)}:base;
   };
   async function refreshMateLeadsCache(){
     if(firstMate||!hasLivePortContact()||boardLife?.state!=='alive')return cachedMateLeads;
     const bKey=`${boardLife.port}:${boardLife.year}:${boardLife.day}`;
-    const streetEntries=gatherStreetEntries();
-    const playerPos=ashore.on?{x:ashore.x,z:ashore.z}:null;
-    let shortlist=cachedMateLeadsBoard===bKey&&performance.now()-cachedMateLeadsAt<45000?cachedMateLeads:[];
-    if(!shortlist.length){
+    if(cachedMateLeadsBoard!==bKey||performance.now()-cachedMateLeadsAt>=45000||!cachedMateShortlist.length){
       try{
         const list=await storyMateCandidates(6);
-        if(Array.isArray(list))shortlist=list;
+        if(Array.isArray(list))cachedMateShortlist=list;
       }catch{/* board busy */}
       cachedMateLeadsAt=performance.now();
       cachedMateLeadsBoard=bKey;
     }
+    // Gather live street walker positions & player position AFTER any async board query so distances never lag.
+    const streetEntries=gatherStreetEntries();
+    const playerPos=ashore.on?{x:ashore.x,z:ashore.z}:null;
     cachedMateLeads=resolveWalkableMateLeads({
       streetEntries,
-      shortlist,
+      shortlist:cachedMateShortlist,
       playerPos,
       maxLeads:6,
     });
@@ -8914,11 +8999,18 @@ async function main() {
   const MATE_BAR_GAP=8,MATE_BAR_CLOSED=44;
   const placeMateBar=()=>{
     const bar=document.getElementById('storyteller-says');if(!bar)return;
-    const helmBox=document.getElementById('helm-controls')?.getBoundingClientRect(),foot=helmBox?.height?helmBox.top-MATE_BAR_GAP:innerHeight-12;
+    const helmBox=document.getElementById('helm-controls')?.getBoundingClientRect();
+    let foot=helmBox?.height?helmBox.top-MATE_BAR_GAP:innerHeight-12;
+    const openCard=document.getElementById('career-opening-card');
+    if(openCard&&!openCard.hidden){
+      const openBox=openCard.getBoundingClientRect();
+      if(openBox.height>0&&openBox.left<420)foot=Math.min(foot,openBox.top-MATE_BAR_GAP);
+    }
     const above=parseFloat(document.documentElement.style.getPropertyValue('--controls-bottom'))||0;
     bar.style.setProperty('--mate-bottom',Math.round(innerHeight-foot)+'px');
     bar.dataset.crowded=foot-MATE_BAR_CLOSED<above?'1':'0';
   };
+  placeMateBarRef=placeMateBar;
   {
     const watched=new ResizeObserver(placeMateBar);
     for(const id of ['helm-controls','camera-dock'])if(document.getElementById(id))watched.observe(document.getElementById(id));

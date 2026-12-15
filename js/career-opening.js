@@ -143,6 +143,7 @@ export function createOpeningArcController(parent, {
   onOpenPort = null,
   onCastOff = null,
   onDismiss = null,
+  onLayoutChange = null,
   documentRef = globalThis.document ?? null,
 } = {}) {
   let card = null;
@@ -151,8 +152,24 @@ export function createOpeningArcController(parent, {
   let lastSig = '';
   let currentProgress = null;
 
+  const syncLayoutClearance = () => {
+    const rootStyle = documentRef?.documentElement?.style;
+    if (!rootStyle) return;
+    if (!visible || dismissed || !card || card.hidden || !card.isConnected) {
+      rootStyle.removeProperty('--opening-card-clear');
+      onLayoutChange?.();
+      return;
+    }
+    const rect = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect() : null;
+    const winH = Number.isFinite(globalThis.innerHeight) && globalThis.innerHeight > 0 ? globalThis.innerHeight : 900;
+    const clearPx = rect && rect.height > 0 ? Math.max(120, Math.ceil(winH - rect.top + 8)) : 296;
+    rootStyle.setProperty('--opening-card-clear', `${clearPx}px`);
+    onLayoutChange?.();
+  };
+
   const syncBodyFlag = () => {
     documentRef?.body?.classList?.toggle('opening-card-open', Boolean(visible && !dismissed));
+    syncLayoutClearance();
   };
 
   const triggerAction = (action) => {
@@ -237,6 +254,11 @@ export function createOpeningArcController(parent, {
       list,
       coEl('div', { class: 'opening-log-actions' }, primaryBtn),
     );
+    card.classList.toggle('is-prepared', Boolean(progress.allPrepared));
+    syncLayoutClearance();
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      globalThis.requestAnimationFrame(() => syncLayoutClearance());
+    }
     return progress;
   };
 

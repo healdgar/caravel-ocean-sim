@@ -280,7 +280,7 @@ function adBearingAndPaces(fromPos, toPos) {
   const distM = Math.hypot(dx, dz);
   // World +X is east, -Z is north (standard Waterworld right-handed coordinates).
   const bearingDeg = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
-  const paces = Math.max(5, Math.round(distM / 0.85));
+  const paces = Math.max(1, Math.round(distM / 0.85));
   return {
     distM: Math.round(distM),
     paces,
@@ -288,6 +288,52 @@ function adBearingAndPaces(fromPos, toPos) {
     compassAbbr: compassPointName(bearingDeg),
     compassWord: compassPointWords(bearingDeg),
   };
+}
+
+/**
+ * Single shared bearing/pace computation for both spoken referrals and #ashore-hud.
+ */
+export function computeLeadNav(fromPos, toPos) {
+  return adBearingAndPaces(fromPos, toPos);
+}
+
+/**
+ * Refreshes an existing lead list against live street walker positions and the captain's
+ * live `(x, z)` so spoken directions and #ashore-hud always report identical bearing & paces.
+ */
+export function refreshLeadsForPlayer(leads = [], streetEntries = [], playerPos = null) {
+  const byId = new Map();
+  for (const entry of Array.isArray(streetEntries) ? streetEntries : []) {
+    const id = entry?.soul?.id;
+    const p = entry?.position;
+    if (!Number.isFinite(id) || !p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
+    byId.set(id, {
+      position: { x: p.x, z: p.z },
+      doing: entry.doing ? sanitizeCardProse(entry.doing) : '',
+    });
+  }
+  return (Array.isArray(leads) ? leads : []).map((lead) => {
+    if (!lead || !Number.isFinite(lead.id)) return lead;
+    const live = byId.get(lead.id);
+    if (live) {
+      const nav = adBearingAndPaces(playerPos, live.position);
+      return {
+        ...lead,
+        onStreet: true,
+        position: live.position,
+        doing: live.doing || lead.doing,
+        nav,
+      };
+    }
+    const pos = lead.position && Number.isFinite(lead.position.x) && Number.isFinite(lead.position.z)
+      ? { x: lead.position.x, z: lead.position.z }
+      : null;
+    return {
+      ...lead,
+      position: pos,
+      nav: pos ? adBearingAndPaces(playerPos, pos) : null,
+    };
+  });
 }
 
 /**
@@ -319,7 +365,7 @@ export function resolveWalkableMateLeads({
       : null;
     const nav = pos ? adBearingAndPaces(playerPos, pos) : null;
     const qual = describeMateQualities(soul);
-    const distScore = nav ? Math.max(0, 22 - Math.min(22, nav.distM / 12)) : 0;
+    const distScore = nav ? Math.round(Math.max(0, 48 - Math.min(48, nav.distM * 0.28))) : 0;
     const score = (isSea ? 60 : 22) + (pos ? 35 : 0) + distScore + Math.round((1 - qual.bonuses.drFactor) * 40 + qual.bonuses.seamanshipBonus * 60);
     byId.set(soul.id, {
       id: soul.id,
@@ -509,10 +555,11 @@ export function answerCitizenQuestion({
   const speakerId = Number.isFinite(soul?.id) ? soul.id : 0;
   const evaluation = mateEval ?? evaluateMateCandidate(soul, card, { era, firstMate, portName });
   const pickIdx = (len, salt = 0) => (len > 0 ? Math.floor(adHash(`${speakerId}:${salt}:${qLow}`) * len) % len : 0);
+  const liveLeads = refreshLeadsForPlayer(leads, streetEntries, playerPos);
 
   // 1. Asking for directions to a specific named person (e.g. "Where can I find Lopo Pescador?")
   if (!topicId && qLow) {
-    const namedLead = leads.find((l) => {
+    const namedLead = liveLeads.find((l) => {
       const full = adLower(l.name);
       const first = adFirstName(l.name).toLowerCase();
       return (full && qLow.includes(full)) || (first.length >= 4 && new RegExp(`\\b${first}\\b`, 'i').test(qLow));
@@ -558,7 +605,7 @@ export function answerCitizenQuestion({
         text: `${evaluation.vettingLine} ${evaluation.termsLine}`,
       };
     }
-    const altLeads = leads.filter((l) => l.id !== speakerId).slice(0, 2);
+    const altLeads = liveLeads.filter((l) => l.id !== speakerId).slice(0, 2);
     const referral = altLeads.length
       ? ` Try ${altLeads.map((l) => `${l.name} (${l.role}, ${formatLeadDirection(l)})`).join(' or ')}.`
       : '';
@@ -574,11 +621,16 @@ export function answerCitizenQuestion({
   const asksLeads = topicId === 'mate-leads'
     || /\b(first\s*mate|mate|mariner|sailor|pilot|navigator|recruit|hire|berth|who\s*(here|can|should)|recommend|lead)\b/i.test(qLow);
   if (asksLeads) {
-    const others = leads.filter((l) => l.id !== speakerId);
+    const others = liveLeads.filter((l) => l.id !== speakerId);
     if (others.length) {
-      const start = pickIdx(others.length, 11);
-      const picked = [others[start]];
-      if (others.length > 1) picked.push(others[(start + 1) % others.length]);
+      // Favor genuinely nearby, walkable on-street leads so following word-of-mouth stays crisp and direct.
+      const nearbyStreet = others.filter((l) => l.onStreet && (!l.nav || l.nav.distM <= 140));
+      const primaryPool = nearbyStreet.length ? nearbyStreet.slice(0, Math.min(2, nearbyStreet.length)) : others.slice(0, 1);
+      const primary = primaryPool[pickIdx(primaryPool.length, 11)];
+      const rest = others.filter((l) => l.id !== primary.id);
+      const secondPool = rest.slice(0, Math.min(3, rest.length));
+      const picked = [primary];
+      if (secondPool.length) picked.push(secondPool[pickIdx(secondPool.length, 17)]);
       const parts = picked.map((l) => `${l.name}, ${adArticle(l.role)} (${l.qualities}) — ${formatLeadDirection(l)}`);
       return {
         intent: 'leads',
