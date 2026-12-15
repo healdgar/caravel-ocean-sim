@@ -355,7 +355,7 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
       let toeR=clamp(strideLR*1.6,0.0,0.42);
       wgLegs=vec4f(kFlexL,kFlexR,toeL,toeR);
       let sTwist=clamp(strideLR*0.26,-0.16,0.16);
-      wgSpine=vec4f(sTwist,breath.x*breath.y*0.022,elderKyph0*0.22,select(0.0,1.0,female));
+      wgSpine=vec4f(sTwist,breath.x*breath.y*0.022,elderKyph0*0.16,select(0.0,1.0,female));
     }
   }
   workgroupBarrier();

@@ -157,8 +157,9 @@ test('WGSL structural & TBDR audits for GPU aging, silver hair, elder posture, 1
   for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
     assert.match(ashore, new RegExp(`eId==${id}u`), `crewEmoteBodyEval/Arm handles emote ${id}`);
   }
-  assert.match(ashore, /0\.145\*elderPosture/, 'elder thoracic kyphosis active in crewContinuumStand');
-  assert.match(ashore, /0\.115\*elderPosture0/, 'compensating cervical pitch-up active in crewContinuumStand');
+  assert.match(ashore, /0\.105\*elderPosture/, 'dignified elder thoracic kyphosis active in crewContinuumStand');
+  assert.match(ashore, /0\.088\*elderPosture0/, 'compensating cervical pitch-up active in crewContinuumStand');
+  assert.match(ashore, /0\.0007\*elderPosture0/, 'subtle non-squatting elder knee flexion (~0.04 rad) active in crewContinuumStand');
 
   // Dermal aging PBR + luminous silver hair + zero discard
   assert.ok(!/\bdiscard\b/.test(bodyMat.replace(/\/\/[^\n]*/g, '')), 'body material has zero discard');

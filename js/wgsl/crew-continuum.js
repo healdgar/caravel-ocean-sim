@@ -760,8 +760,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       let emFlair0=select(0.0,1.0,(emFlags0&1u)!=0u||female0);
       let emUsesLegs0=emAct0&&(emId0==2u||emId0==3u||emId0==4u||emId0==7u||emId0==8u);
       let emLegBlend0=select(0.0,emInt0,emUsesLegs0);
-      let elderKneeLift0=0.016*elderPosture0*(1.0-emLegBlend0);
-      let elderDrop0=-0.014*elderPosture0*(1.0-emLegBlend0);
+      let elderKneeLift0=0.0007*elderPosture0*(1.0-emLegBlend0);
+      let elderDrop0=-0.0006*elderPosture0*(1.0-emLegBlend0);
       crewStandEmoteU=vec4u(emId0,emFlags0,select(0u,1u,emAct0),0u);
       crewStandEmoteF=vec4f(emInt0,emPhase0,emElapsed0,emFlair0);
       crewStandPosture=vec4f(elderPosture0,elderKneeLift0,elderDrop0,emLegBlend0);
@@ -978,8 +978,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
         lookYaw=clamp(lookYaw+ebFar.head.z,-0.55,0.55);
         crewStandFaceW[3]=vec4f(ebFar.head.x,ebFar.head.y,0.0,0.0);
       }
-      // Compensating cervical pitch-up (+0.115 * elderPosture) counters elder thoracic kyphosis so elders keep warm level eye contact!
-      crewStandAxes[3]=vec4f(lookYaw,lookPitch+0.115*elderPosture0,plantL,plantR);
+      // Compensating cervical pitch-up (+0.088 * elderPosture) counters elder thoracic kyphosis so elders keep warm level eye contact!
+      crewStandAxes[3]=vec4f(lookYaw,lookPitch+0.088*elderPosture0,plantL,plantR);
       // Evaluate 48-locus diploid human genome + live FACS musculature once per visible human in workgroup lane 0.
       let gCount=arrayLength(&crewStandGenomes);
       var gRec:HumanGenomePacked;
@@ -1344,8 +1344,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
             gTwist=-gHand*0.05*gIntA*sin(crewStandGest[0].z*3.14159265);
           }
         }
-        // Compose natural geriatric thoracic kyphosis (+0.145 rad forward arc on 84+ yr olds) with co-speech & emote torso motion
-        let tLean=0.145*elderPosture+mix(gLean,emBody.torso.x,emInt);
+        // Compose natural geriatric thoracic kyphosis (+0.105 rad forward arc on 84+ yr olds) with co-speech & emote torso motion
+        let tLean=0.105*elderPosture+mix(gLean,emBody.torso.x,emInt);
         let tTwist=mix(gTwist,emBody.torso.y,emInt);
         let tRoll=emBody.torso.z;
         var spW=1.0;
