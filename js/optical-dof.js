@@ -83,10 +83,14 @@ export async function createOpticalDoF({ device, shader, frameUBO, format = 'rgb
 
       const modeNum = manualMode !== null ? manualMode : (spyglass ? 1 : 0);
       lastMode = modeNum;
-      const focus = manualFocus !== null ? manualFocus : (modeNum === 1 ? -1.0 : Math.max(0.7, Math.min(40.0, focusDist)));
+      // Preserve the previous focus plane while fading out so closing dialogue or switching
+      // to View: Ship never snaps focus back to 2.6 m and blurs the whole vessel during decay.
+      const focus = manualFocus !== null
+        ? manualFocus
+        : (modeNum === 1 ? -1.0 : (dialogue ? Math.max(0.7, Math.min(40.0, focusDist)) : lastFocusDist));
       lastFocusDist = focus;
-      const aperture = modeNum === 1 ? 7.5 : 1.85;
-      const maxRadius = modeNum === 1 ? 6.5 : 2.2;
+      const aperture = modeNum === 1 ? 7.5 : 1.35;
+      const maxRadius = modeNum === 1 ? 6.5 : 1.85;
 
       paramsData[0] = width;
       paramsData[1] = height;

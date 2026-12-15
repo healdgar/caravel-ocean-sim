@@ -184,7 +184,7 @@ export function createGunneryControls(parent,gunnery){
       r.fireLoaded.disabled=!canPartial;
       const loadedName=bows?'Loose ready':'Fire loaded',loadedLabel=s.ready>0&&s.ready<s.total?`${loadedName} (${s.ready})`:loadedName;
       if(r.fireLoaded.textContent!==loadedLabel)r.fireLoaded.textContent=loadedLabel;
-      r.prepare.disabled=!!gunnery.ordered||!!s.queued||(s.ready+s.loading===s.total&&s.spent===0&&gunnery.selectedSide===r.side);
+      r.prepare.disabled=gunnery.ordered===r.side||!!s.queued||(s.ready+s.loading===s.total&&s.spent===0&&gunnery.selectedSide===r.side);
     }
     const faw=Boolean(gunnery.fireAtWill);
     fireAtWill.setAttribute('aria-pressed',String(faw));

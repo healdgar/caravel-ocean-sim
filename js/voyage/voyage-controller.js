@@ -1465,10 +1465,63 @@ export function createVoyageController(cfg) {
     }
   }
 
+  // Keep lateen yards trimmed on the leeward side under autopilot AND during combat turns
+  // (e.g. "Bear" broadside maneuvers) so backed yards never blind the quarterdeck or stall the ship.
+  function autoTrimBackedLateen(dt, inCombat = false) {
+    try {
+      const ss = sailingState(boat);
+      if (!ss || !Array.isArray(ss.rig) || (ss.area ?? 0) <= 0.08) {
+        backedYardTimer = 0;
+        return;
+      }
+      if (voyage.rate > 5 && ss.maneuver) {
+        const targetSide = ss.maneuver.side ?? -ss.tack;
+        for (let i = 0; i < ss.rig.length; i++) {
+          ss.rig[i].side = targetSide;
+          ss.rig[i].dip = 0;
+          ss.rig[i].deployed = ss.set[i] ?? 1;
+          ss.rig[i].pressure = Math.abs(ss.rig[i].pressure || 1);
+        }
+        ss.maneuver = null;
+        ss.canvasTack = ss.tack;
+        backedYardTimer = 0;
+      } else if (yardTransferAvailable(ss)) {
+        if (voyage.rate > 5) {
+          const targetSide = -ss.tack;
+          for (const p of ss.rig) {
+            p.side = targetSide;
+            p.dip = 0;
+            p.pressure = Math.abs(p.pressure || 1);
+          }
+          ss.maneuver = null;
+          ss.canvasTack = ss.tack;
+          backedYardTimer = 0;
+        } else {
+          backedYardTimer += dt;
+          const threshold = inCombat ? 1.0 : 2.2;
+          if (backedYardTimer >= threshold) {
+            requestYardTransfer(ss);
+            backedYardTimer = 0;
+          }
+        }
+      } else {
+        backedYardTimer = 0;
+      }
+    } catch { /* non-sailing / stripped test boat */ }
+  }
+
   // ------------------------------------------------------------------ Per-frame
   function steer(dt) {
-    if (!voyage || manualHelm || !helmsman.engaged) return;
-    if ((boat.mooringRestraint ?? 0) > 0.08) {
+    if (!voyage) return;
+    const moored = (boat.mooringRestraint ?? 0) > 0.08;
+    const inCombat = Boolean(cfg.isBattleActive?.());
+    if (manualHelm || !helmsman.engaged) {
+      if (inCombat && !moored && !boat.anchorDeployed && !boat.aground) {
+        autoTrimBackedLateen(dt, true);
+      }
+      return;
+    }
+    if (moored) {
       helmsman.status = courseExplicitlyOrdered || voyage.destination ? 'Moored · course ready' : 'Moored · helm stood down';
       return;
     }
@@ -1494,45 +1547,7 @@ export function createVoyageController(cfg) {
         if (postErr > 22) warpTurnThrottling = true;
       }
     }
-    // Keep lateen yards trimmed on the leeward side under autopilot so warp/leg turns never leave the ship
-    // indefinitely backed ("Canvas backed · transfer yards") across an entire ocean crossing.
-    try {
-      const ss = sailingState(boat);
-      if (ss && Array.isArray(ss.rig) && (ss.area ?? 0) > 0.08) {
-        if (voyage.rate > 5 && ss.maneuver) {
-          const targetSide = ss.maneuver.side ?? -ss.tack;
-          for (let i = 0; i < ss.rig.length; i++) {
-            ss.rig[i].side = targetSide;
-            ss.rig[i].dip = 0;
-            ss.rig[i].deployed = ss.set[i] ?? 1;
-            ss.rig[i].pressure = Math.abs(ss.rig[i].pressure || 1);
-          }
-          ss.maneuver = null;
-          ss.canvasTack = ss.tack;
-          backedYardTimer = 0;
-        } else if (yardTransferAvailable(ss)) {
-          if (voyage.rate > 5) {
-            const targetSide = -ss.tack;
-            for (const p of ss.rig) {
-              p.side = targetSide;
-              p.dip = 0;
-              p.pressure = Math.abs(p.pressure || 1);
-            }
-            ss.maneuver = null;
-            ss.canvasTack = ss.tack;
-            backedYardTimer = 0;
-          } else {
-            backedYardTimer += dt;
-            if (backedYardTimer >= 2.2) {
-              requestYardTransfer(ss);
-              backedYardTimer = 0;
-            }
-          }
-        } else {
-          backedYardTimer = 0;
-        }
-      }
-    } catch { /* non-sailing / stripped test boat */ }
+    autoTrimBackedLateen(dt, inCombat);
   }
 
   /** Called when the player steers by hand (A/D). The helmsman stands by until re-ordered. */
@@ -2734,6 +2749,7 @@ export function createVoyageController(cfg) {
     resolveInterrupt,
     presentPrizeDisposition,
     presentShipwreck,
+    setHudExpanded(open) { setHudExpanded(Boolean(open)); },
     isBattleActive: () => Boolean(cfg.isBattleActive?.()),
     // Time spent ashore runs on the voyage's clock.
     passDays(days) {
@@ -2762,6 +2778,8 @@ export function createVoyageController(cfg) {
       const terrain = getTerrain();
       if (!voyage || !terrain) return null;
       const { lat, lon } = voyage.true, shore = terrain.region?.shoreBearing;
+      const originLat = lat, originLon = lon;
+      const originName = String(terrain.region?.name ?? '').trim().toLowerCase();
       const seaward = Number.isFinite(shore) ? (shore + 180) % 360 : 0;
       const out = pilotDropPoint(lat, lon, shore, coastIndex, { drop }) ?? { ...destinationPoint(lat, lon, seaward, 30), bearing: seaward, distanceKm: 30 };
       const { bearing, distanceKm: clearKm } = out;
@@ -2783,7 +2801,26 @@ export function createVoyageController(cfg) {
       boat.groundingRoll = 0;
       boat.groundingPitch = 0;
       cfg.onPilotOut?.();
-      const dest = (voyage.followingWaypoints && voyage.waypoints?.[0]) || voyage.destination || null;
+      // Drop stale prior-leg arrival destinations pointing back at the port we are departing from
+      // (so pilot departure never turns back toward the origin port or logs "shaping course for <origin>").
+      const isOriginDest = (d) => {
+        if (!d || !Number.isFinite(d.lat) || !Number.isFinite(d.lon)) return true;
+        if (d.kind === 'corsair') return false;
+        const kmFromOrigin = greatCircleKm(originLat, originLon, d.lat, d.lon);
+        if (kmFromOrigin < 22) return true;
+        const dName = String(d.name ?? '').trim().toLowerCase();
+        if (originName && dName && (dName === originName || dName.startsWith(originName) || originName.startsWith(dName)) && kmFromOrigin < 60) {
+          return true;
+        }
+        return false;
+      };
+      if (voyage.destination && isOriginDest(voyage.destination)) {
+        voyage.destination = null;
+      }
+      const wpDest = (voyage.followingWaypoints && voyage.waypoints?.[0] && !isOriginDest(voyage.waypoints[0]))
+        ? voyage.waypoints[0]
+        : null;
+      const dest = wpDest || (voyage.destination && !isOriginDest(voyage.destination) ? voyage.destination : null);
       const hasPlottedDest = Boolean(dest && Number.isFinite(dest.lat) && Number.isFinite(dest.lon));
       const shapeTrue = hasPlottedDest ? rhumbBearing(out.lat, out.lon, dest.lat, dest.lon) : bearing;
       const outCompass = (shapeTrue - (voyage.pilot?.variationEstimate ?? voyage.variation ?? 0) + 360) % 360;

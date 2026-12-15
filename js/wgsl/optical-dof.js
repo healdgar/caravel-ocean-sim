@@ -63,23 +63,31 @@ fn dofAutoFocusZ(dims: vec2i) -> f32 {
 }
 
 fn dofAutoFocusDialogue(dims: vec2i, hintZ: f32) -> f32 {
-  // Sample the actual rendered depth buffer in the central conversational zone so CPU/GPU
-  // stride clock drift can never pull focus behind or in front of the person you are facing.
+  // Sample the actual rendered depth buffer around the spoken NPC's expected distance (hintZ),
+  // explicitly ignoring closer foreground geometry (like the captain's own shoulder/back in
+  // 3rd-person ashore camera) so foreground never steals focus and blurs the speaker.
   let cx = dims.x / 2;
   let cy = dims.y / 2;
   let rx = max(8, dims.x / 10);
   let ry = max(8, dims.y / 10);
+  let minAllowed = max(0.7, hintZ * 0.78);
+  let maxAllowed = max(hintZ + 2.5, 6.0);
   var bestZ = hintZ;
+  var bestErr = 1e9;
   for (var oy = -1; oy <= 1; oy++) {
     for (var ox = -1; ox <= 1; ox++) {
       let d = dofLoadDepth(vec2i(cx + ox * rx, cy + oy * ry), dims);
       let z = dofLinearZ(d);
-      if (z >= 0.55 && z <= max(hintZ + 2.5, 6.0)) {
-        bestZ = min(bestZ, z);
+      if (z >= minAllowed && z <= maxAllowed) {
+        let err = abs(z - hintZ);
+        if (err < bestErr) {
+          bestErr = err;
+          bestZ = z;
+        }
       }
     }
   }
-  return clamp(bestZ, 0.6, 18.0);
+  return clamp(max(bestZ, hintZ * 0.85), 0.7, 36.0);
 }
 
 fn dofSignedCoC(z: f32, focusZ: f32, uv: vec2f) -> f32 {
@@ -93,9 +101,9 @@ fn dofSignedCoC(z: f32, focusZ: f32, uv: vec2f) -> f32 {
     let rimBlur = smoothstep(0.32, 0.52, rad) * DP.mode.w;
     return clamp(select(rimBlur, fgCoc, abs(fgCoc) > rimBlur), -maxR, maxR);
   }
-  // Dialogue portrait mode: everything from camera up through the speaker (+ wide depth margin)
-  // stays bit-for-bit tack-sharp (zero foreground blur), while only the distant background yields gently.
-  let deadZone = max(1.8, focusZ * 0.40);
+  // Dialogue portrait mode: keep foreground, captain, speaker, and immediate square tack-sharp
+  // while letting only the far town backdrop soften gently.
+  let deadZone = max(2.8, focusZ * 0.55);
   let delta = z - focusZ;
   if (delta <= deadZone) { return 0.0; }
   let signedDelta = delta - deadZone;

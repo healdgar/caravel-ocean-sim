@@ -234,6 +234,62 @@ export function layoutChartPortLabels(candidates, { pinRadius = 5, padX = 4, pad
   return placed;
 }
 
+/**
+ * Places a single chart overlay label (patrol zone, ship's log mark, latitude fix, discovery)
+ * against the shared `occupied` collision box list. Always preserves crisp pins/glyphs while
+ * moving labels to an open cardinal/diagonal slot or gracefully thinning non-essential text
+ * when zoomed out over a crowded corridor.
+ */
+export function placeChartOverlayLabel(x, y, width, height, occupied = [], viewport = null, { offset = 9, mustShow = false, padX = 4, padY = 2 } = {}) {
+  const w = Math.max(10, Number(width) || 10);
+  const h = Math.max(10, Number(height) || 12);
+  const o = Math.max(4, Number(offset) || 9);
+  const vy = Math.round(h + padY * 2 + 2);
+  const slots = [
+    { lx: x + o, ly: y, align: 'left' },
+    { lx: x - o, ly: y, align: 'right' },
+    { lx: x + o, ly: y - vy, align: 'left' },
+    { lx: x + o, ly: y + vy, align: 'left' },
+    { lx: x - o, ly: y - vy, align: 'right' },
+    { lx: x - o, ly: y + vy, align: 'right' },
+    { lx: x, ly: y - Math.max(o + Math.round(h * 0.6), vy), align: 'center' },
+    { lx: x, ly: y + Math.max(o + Math.round(h * 0.6), vy), align: 'center' },
+  ];
+  let bestFallback = null;
+  let bestPenalty = Infinity;
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    const box = chartLabelBox(s.lx, s.ly, w, h, s.align, padX, padY);
+    let edgePen = 0;
+    if (viewport) {
+      if (box.x0 < 2) edgePen += (2 - box.x0) * 12;
+      if (box.x1 > viewport.width - 2) edgePen += (box.x1 - (viewport.width - 2)) * 12;
+      if (box.y0 < 2) edgePen += (2 - box.y0) * 12;
+      if (box.y1 > viewport.height - 2) edgePen += (box.y1 - (viewport.height - 2)) * 12;
+    }
+    let overlap = 0;
+    for (let j = 0; j < occupied.length; j++) {
+      const prev = occupied[j];
+      if (!prev) continue;
+      overlap += chartBoxOverlapArea(box, prev);
+    }
+    if (overlap === 0 && edgePen === 0) {
+      occupied.push(box);
+      return { lx: s.lx, ly: s.ly, align: s.align, box };
+    }
+    const pen = overlap * 20 + edgePen + i * 2;
+    if (pen < bestPenalty) {
+      bestPenalty = pen;
+      bestFallback = { lx: s.lx, ly: s.ly, align: s.align, box };
+    }
+  }
+  if (mustShow && bestFallback) {
+    occupied.push(bestFallback.box);
+    return bestFallback;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------------------------
 // What a Castilian pilot knew c. 1550
 // ---------------------------------------------------------------------------------------------
@@ -1507,7 +1563,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     return best;
   }
 
-  function drawCharterPatrolZones(s) {
+  function drawCharterPatrolZones(s, occupied = []) {
     plottedZones = [];
     const charters = Array.isArray(s.charters) ? s.charters : [];
     for (const c of charters) {
@@ -1544,13 +1600,29 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       ctx.fillStyle = '#b0241a';
       ctx.beginPath(); ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2); ctx.fill();
 
-      const label = c.patrolLabel || 'Corsair Patrol Zone';
-      smallLabel(`⚔ ${label}`, p.x + Math.min(rx, 46) + 6, p.y - 4, {
-        size: 11, weight: '700', color: '#8b1a10', alpha: 0.96,
+      const label = `⚔ ${c.patrolLabel || 'Corsair Patrol Zone'}`;
+      ctx.font = `italic 700 11px ${CHART_FONT}`;
+      const w1 = ctx.measureText(label).width;
+      let w2 = 0;
+      if (c.warrantShipName) {
+        ctx.font = `italic 500 9.8px ${CHART_FONT}`;
+        w2 = ctx.measureText(c.warrantShipName).width;
+      }
+      const blockW = Math.max(w1, w2);
+      const blockH = c.warrantShipName ? 24 : 13;
+      const slot = placeChartOverlayLabel(p.x, p.y, blockW, blockH, occupied, view, {
+        offset: Math.min(rx, 46) + 6,
+        mustShow: true,
+      });
+      const lx = slot ? slot.lx : (p.x + Math.min(rx, 46) + 6);
+      const ly = slot ? slot.ly : p.y;
+      const align = slot ? slot.align : 'left';
+      smallLabel(label, lx, c.warrantShipName ? ly - 6 : ly, {
+        size: 11, weight: '700', color: '#8b1a10', alpha: 0.96, align,
       });
       if (c.warrantShipName) {
-        smallLabel(c.warrantShipName, p.x + Math.min(rx, 46) + 6, p.y + 9, {
-          size: 9.8, weight: '500', color: '#6b1c14', alpha: 0.85,
+        smallLabel(c.warrantShipName, lx, ly + 7, {
+          size: 9.8, weight: '500', color: '#6b1c14', alpha: 0.85, align,
         });
       }
       ctx.restore();
@@ -1823,6 +1895,9 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
 
     drawWindsAndCurrents(s);
     const placedPortLabels = drawKnownPorts(s, occupiedRects, { destPt: isCorsairDest ? null : destPt, destName });
+    for (const pl of placedPortLabels) {
+      if (pl?.box) occupiedRects.push(pl.box);
+    }
     // Re-check heading label if a high-priority mustShow port landed near it, flipping cleanly into an open slot.
     if (courseDraw && placedPortLabels.length) {
       const portBoxes = placedPortLabels.map((l) => l.box).filter(Boolean);
@@ -1840,9 +1915,10 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
           { lx: p.x + ux * (L * 0.56) - nx * 10, ly: p.y + uy * (L * 0.56) - ny * 10, align: nx >= 0 ? 'right' : 'left', width: lw, height: lh },
           { lx: tipX, ly: tipY + (uy >= 0 ? 14 : -14), align: 'center', width: lw, height: lh },
         ], allAvoid, view);
+        if (courseDraw.chosen?.box) occupiedRects.push(courseDraw.chosen.box);
       }
     }
-    drawCharterPatrolZones(s);
+    drawCharterPatrolZones(s, occupiedRects);
     drawWaypoints(s, dr);
 
     // Destination & live rhumb line from DR ship (suppress redundant straight dashed line when chained waypoints lead the route)
@@ -1861,21 +1937,39 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       if (!isCorsairDest) smallLabel(destName, destPt.x + 10, destPt.y - 9, { color: destColor, weight: '600' });
       if (destSub) smallLabel(destSub, destPt.x + 10, destPt.y + (isCorsairDest ? 22 : 5), { color: destColor, size: 10, alpha: 0.85 });
     }
-    // Discoveries: ink stars
+    // Discoveries: ink stars (always draw star; de-overlap label against ports/ship/patrol zones)
     for (const d of Array.isArray(s.discoveries) ? s.discoveries : []) {
       const ll = chartLL(d); if (!ll) continue;
       const p = P(ll[0], ll[1]);
       ctx.fillStyle = CHART_INK; ctx.strokeStyle = '#b8862e'; ctx.lineWidth = 1;
       chartDrawStar(ctx, p.x, p.y, 7); ctx.fill(); ctx.stroke();
-      if (d.name) smallLabel(d.name, p.x + 9, p.y - 2, { weight: '600' });
-      if (d.by) smallLabel(`descubierta por ${d.by}`, p.x + 9, p.y + 11, { size: 9.5, alpha: 0.65 });
+      if (d.name) {
+        ctx.font = `italic 600 11px ${CHART_FONT}`;
+        const dw = ctx.measureText(d.name).width;
+        const slot = placeChartOverlayLabel(p.x, p.y, dw, d.by ? 24 : 13, occupiedRects, view, { offset: 9, mustShow: false });
+        if (slot) {
+          smallLabel(d.name, slot.lx, d.by ? slot.ly - 5 : slot.ly, { weight: '600', align: slot.align });
+          if (d.by) smallLabel(`descubierta por ${d.by}`, slot.lx, slot.ly + 8, { size: 9.5, alpha: 0.65, align: slot.align });
+        }
+      }
     }
-    // Marks (encounters, land sightings)
-    for (const m of Array.isArray(s.marks) ? s.marks : []) {
+    // Marks (encounters, land sightings): always draw glyphs; place labels newest-first with collision thinning
+    const marks = Array.isArray(s.marks) ? s.marks : [];
+    const markPoints = [];
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i];
       const ll = chartLL(m); if (!ll) continue;
       const p = P(ll[0], ll[1]);
       chartDrawMarkGlyph(ctx, m.kind, p.x, p.y);
-      if (m.label) smallLabel(m.label, p.x + 9, p.y, { size: 10.5, alpha: 0.75 });
+      markPoints.push({ m, p });
+    }
+    for (let i = markPoints.length - 1; i >= 0; i--) {
+      const { m, p } = markPoints[i];
+      if (!m.label) continue;
+      ctx.font = `italic 400 10.5px ${CHART_FONT}`;
+      const mw = ctx.measureText(m.label).width;
+      const slot = placeChartOverlayLabel(p.x, p.y, mw, 12, occupiedRects, view, { offset: 9, mustShow: false });
+      if (slot) smallLabel(m.label, slot.lx, slot.ly, { size: 10.5, alpha: 0.78, align: slot.align });
     }
     // True track and position: revealed in easy mode or after landfall
     if (reveal && Array.isArray(s.trueTrack) && s.trueTrack.length > 1) {
@@ -1885,9 +1979,10 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     if (Array.isArray(s.drTrack) && s.drTrack.length > 1) {
       ctx.strokeStyle = CHART_PENCIL; ctx.lineWidth = 1.6; tracePolyline(s.drTrack);
     }
-    // Latitude fixes: a short pencil line across the DR longitude
+    // Latitude fixes: a short pencil line across the DR longitude; de-overlap recent date labels newest-first
     const fixes = Array.isArray(s.fixes) ? s.fixes : [];
     const uNm = Number.isFinite(s.uncertaintyNm) ? s.uncertaintyNm : 0;
+    const fixLabelCandidates = [];
     fixes.forEach((f, i) => {
       if (!Number.isFinite(f?.lat)) return;
       const lon = Number.isFinite(f.lon) ? f.lon : dr ? dr[1] : null;
@@ -1897,13 +1992,21 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       ctx.strokeStyle = CHART_PENCIL; ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.moveTo(p.x - half, p.y); ctx.lineTo(p.x + half, p.y);
       ctx.moveTo(p.x - half, p.y - 3); ctx.lineTo(p.x - half, p.y + 3); ctx.moveTo(p.x + half, p.y - 3); ctx.lineTo(p.x + half, p.y + 3); ctx.stroke();
-      if (i >= fixes.length - 12) { // label only recent fixes to avoid clutter
+      if (i >= fixes.length - 12) {
         const glyph = f.kind === 'polaris' ? '✶' : '☉';
         const ms = chartDateMs(f.date);
         const when = Number.isFinite(ms) ? formatJulianDate(ms).replace(/ de \d+$/, '') : '';
-        smallLabel(`${glyph} ${when}`.trim(), p.x + half + 4, p.y, { size: 9.5, alpha: 0.7, color: '#3c3c42' });
+        const text = `${glyph} ${when}`.trim();
+        if (text) fixLabelCandidates.push({ p, half, text });
       }
     });
+    for (let i = fixLabelCandidates.length - 1; i >= 0; i--) {
+      const { p, half, text } = fixLabelCandidates[i];
+      ctx.font = `italic 400 9.5px ${CHART_FONT}`;
+      const fw = ctx.measureText(text).width;
+      const slot = placeChartOverlayLabel(p.x, p.y, fw, 11, occupiedRects, view, { offset: half + 4, mustShow: false });
+      if (slot) smallLabel(text, slot.lx, slot.ly, { size: 9.5, alpha: 0.72, color: '#3c3c42', align: slot.align });
+    }
     // Uncertainty of the reckoning, shown as an anisotropic ellipse (N/S from sights, E/W from dead reckoning)
     const latUnc = Number.isFinite(s.latUncNm) ? s.latUncNm : uNm;
     const lonUnc = Number.isFinite(s.lonUncNm) ? s.lonUncNm : uNm;
