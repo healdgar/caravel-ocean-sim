@@ -61,6 +61,21 @@ test('formatAshoreLeadCue reflects live wayfinding paces, mate status, and ventu
 
   const c3 = formatAshoreLeadCue({ firstMate: { name: 'Lopo Pescador' }, cargoTonnes: 4 });
   assert.match(c3, /return aboard \[B\]/);
+
+  const c4 = formatAshoreLeadCue({
+    firstMate: { name: 'Nuno Cerieiro' },
+    portId: 'funchal',
+    portName: 'Funchal · Madeira',
+    profitableCargoCount: 2,
+  });
+  assert.match(c4, /sell your profitable cargo/);
+
+  const c5 = formatAshoreLeadCue({
+    firstMate: { name: 'Nuno Cerieiro' },
+    portId: 'funchal',
+    portName: 'Funchal · Madeira',
+  });
+  assert.match(c5, /Ask Funchal folk for outward trade rumours/);
 });
 
 test('careerPort pays First Mate signing advance and surfaces heard trade rumours in market view', () => {

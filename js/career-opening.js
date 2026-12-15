@@ -116,8 +116,13 @@ export function formatAshoreLeadCue({
   cargoTonnes = 0,
   trackedLead = null,
   heardRumorsCount = 0,
+  portId = null,
+  portName = null,
+  deliverableChartersCount = 0,
+  profitableCargoCount = 0,
 } = {}) {
-  const hasVenture = (Array.isArray(activeCharters) && activeCharters.length > 0) || (Number(cargoTonnes) || 0) > 0;
+  const charters = Array.isArray(activeCharters) ? activeCharters : [];
+  const cleanPort = portName ? String(portName).split(' · ')[0].trim() : 'port';
   if (!firstMate) {
     if (trackedLead) {
       if (trackedLead.nav) {
@@ -127,9 +132,25 @@ export function formatAshoreLeadCue({
     }
     return 'Ask waterfront citizens [E / Click] for First Mate leads & overseas trade rumours';
   }
+  if (deliverableChartersCount > 0 || profitableCargoCount > 0) {
+    const what = deliverableChartersCount > 0 && profitableCargoCount > 0
+      ? 'deliver charters & sell cargo'
+      : deliverableChartersCount > 0
+        ? 'deliver your charter'
+        : 'sell your profitable cargo';
+    return `First Mate: ${firstMate.name} beside you · Visit Harbour Master & Market to ${what}`;
+  }
+  const outwardCharter = charters.find((c) => !portId || c.destinationPortId !== portId) ?? null;
+  const hasVenture = Boolean(outwardCharter) || (Number(cargoTonnes) || 0) > 0;
   if (!hasVenture) {
     const rumBit = heardRumorsCount > 0 ? ` (${heardRumorsCount} market tip${heardRumorsCount === 1 ? '' : 's'} logged)` : '';
-    return `First Mate: ${firstMate.name} beside you · Visit Harbour Master & Market${rumBit}`;
+    return portId
+      ? `First Mate: ${firstMate.name} beside you · Ask ${cleanPort} folk for outward trade rumours or visit Harbour Master & Market${rumBit}`
+      : `First Mate: ${firstMate.name} beside you · Visit Harbour Master & Market${rumBit}`;
+  }
+  if (outwardCharter?.destinationPortName) {
+    const dest = String(outwardCharter.destinationPortName).split(' · ')[0];
+    return `First Mate: ${firstMate.name} beside you · Bound for ${dest} — return aboard [B] and put to sea`;
   }
   return `First Mate: ${firstMate.name} beside you · Ready to return aboard [B] and put to sea`;
 }

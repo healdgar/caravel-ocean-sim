@@ -273,10 +273,20 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
         actions.append(careerButton('Sell all', `sellall-${good.id}`, closed, act(() => port.sell(good.id))));
       }
       const stockText = good.live && !closed && good.offered ? ` · ${good.availTonnes} t stock` : '';
+      let profitEl = null;
+      if (good.held > 0 && Number.isFinite(good.avgCost) && Number.isFinite(good.unitProfit)) {
+        const sign = good.unitProfit > 0 ? '+' : '';
+        const cls = good.unitProfit > 0 ? 'port-profit-hint is-gain' : good.unitProfit < 0 ? 'port-profit-hint is-loss' : 'port-profit-hint';
+        profitEl = careerEl('span', {
+          class: cls,
+          text: `Bought ${good.avgCost.toLocaleString('en-US')} → Pays ${good.sell.toLocaleString('en-US')} (${sign}${good.unitProfit.toLocaleString('en-US')}/t · ${sign}${good.totalProfit.toLocaleString('en-US')} ${view.currency.plural})`,
+        });
+      }
       section.append(careerEl('div', { class: 'port-row', 'data-good': good.id },
         careerEl('div', { class: 'port-good' },
           careerEl('strong', { text: good.name }),
           careerEl('span', { text: `${closed ? 'Closed · ' : ''}${good.offered ? `Costs ${good.buy.toLocaleString('en-US')} · ` : ''}Pays ${good.sell.toLocaleString('en-US')}${stockText}${good.held ? ` · ${good.held} t aboard` : ''}` }),
+          profitEl,
           good.rumorHint ? careerEl('span', { class: 'port-rumor-hint', text: good.rumorHint }) : null),
         actions));
     }

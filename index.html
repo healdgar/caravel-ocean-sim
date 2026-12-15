@@ -369,8 +369,11 @@ body.ashore-mode #shore-walk { bottom:calc(14px + env(safe-area-inset-bottom,0px
 body.ashore-mode #ashore-interact { bottom:calc(62px + env(safe-area-inset-bottom,0px)); }
 body.ashore-mode #storyteller-says { bottom:calc(14px + env(safe-area-inset-bottom,0px)); }
 body.opening-card-open:not(.ashore-mode) #port-call,
-body.opening-card-open:not(.ashore-mode) #shore-walk { display:none !important; }
+body.opening-card-open:not(.ashore-mode) #shore-walk,
+body.arrival-card-open:not(.ashore-mode) #port-call,
+body.arrival-card-open:not(.ashore-mode) #shore-walk { display:none !important; }
 body.opening-card-open:not(.ashore-mode) #storyteller-says { bottom:max(var(--mate-bottom,106px),var(--opening-card-clear,296px)); z-index:34; }
+body.arrival-card-open:not(.ashore-mode) #storyteller-says { bottom:max(var(--mate-bottom,106px),var(--arrival-card-clear,310px)); z-index:34; }
 #forage-shore { position:fixed; left:50%; bottom:calc(var(--port-call-bottom,206px) + 52px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:30; max-width:calc(100vw - 32px); min-height:40px; padding:6px 16px; border:1px solid #8fc98a; border-radius:8px; background:rgba(20,36,24,.92); color:#e2f5df; font:14px Georgia,serif; cursor:pointer; box-shadow:0 3px 10px rgba(0,0,0,.38); }
   #forage-shore[hidden] { display:none; }
   body.spyglass-active #forage-shore { display:none; }
@@ -421,6 +424,24 @@ body.opening-card-open:not(.ashore-mode) #storyteller-says { bottom:max(var(--ma
   #career-opening-card .opening-log-actions { display:flex; flex-wrap:wrap; gap:6px; }
   #career-opening-card .port-button { flex:1; min-height:36px; padding:6px 12px; border:1px solid #c9a46a; border-radius:7px; background:#1c1a14; color:#f0e4ca; font:13.5px Georgia,serif; cursor:pointer; }
   #career-opening-card .port-primary { background:#c9a46a; color:#1c1a14; border-color:#e9cf9a; font-weight:600; }
+#voyage-arrival-card { position:fixed; left:max(14px,env(safe-area-inset-left,0px)); bottom:calc(max(14px,env(safe-area-inset-bottom,0px)) + 4px); z-index:32; width:min(360px,calc(100vw - 28px)); padding:11px 14px; border:1.5px solid var(--ww-hud-brass,#e9cf9a); border-radius:12px; background:rgba(24,19,13,.92); backdrop-filter:blur(10px); box-shadow:0 14px 36px rgba(0,0,0,.58),inset 0 0 0 1px rgba(200,155,60,.3); color:#f0e4ca; font:13.5px/1.38 Georgia,serif; }
+  @media (max-width:1180px) { #voyage-arrival-card { bottom:calc(var(--helm-top-clear,134px) + 12px + env(safe-area-inset-bottom,0px)); } }
+  #voyage-arrival-card .opening-log-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:2px; }
+  #voyage-arrival-card .opening-log-kicker { font:600 10px/1.2 system-ui,sans-serif; letter-spacing:.13em; color:#8ee09f; }
+  #voyage-arrival-card .opening-log-close { width:26px; height:26px; min-height:26px; padding:0; border:1px solid #c9a46a88; border-radius:6px; background:#1c1a14; color:#f0e4ca; cursor:pointer; font-size:12px; }
+  #voyage-arrival-card h2 { margin:0 0 2px; font-size:17px; font-weight:normal; color:#f6d48d; }
+  #voyage-arrival-card .arrival-passage-meta { margin:0 0 5px; font-size:12px; color:#c8b897; font-style:italic; }
+  #voyage-arrival-card .opening-log-body { margin:0 0 7px; font-size:12.5px; color:#f3e5c7; }
+  #voyage-arrival-card .arrival-paydays { list-style:none; margin:0 0 7px; padding:6px 8px; border:1px solid #6bc98a66; border-radius:7px; background:rgba(32,68,42,.36); color:#c3f5ca; font-size:12.5px; }
+  #voyage-arrival-card .arrival-paydays li + li { margin-top:3px; }
+  #voyage-arrival-card .arrival-cargo-note { margin:0 0 7px; padding:5px 8px; border-left:2.5px solid #e6be72; background:rgba(201,164,106,.11); font-size:12px; color:#f5dfab; }
+  #voyage-arrival-card .arrival-hooks { list-style:none; margin:0 0 9px; padding:0; display:flex; flex-direction:column; gap:4px; }
+  #voyage-arrival-card .arrival-hook { padding:4px 8px; border:1px solid #c9a46a33; border-radius:6px; background:rgba(16,12,8,.55); font-size:12px; color:#e6d7b8; }
+  #voyage-arrival-card .arrival-hook.is-marque { border-color:#f6d48d66; color:#f8de9d; }
+  #voyage-arrival-card .arrival-hook.is-refit { border-color:#8eb8d966; color:#cde8ff; }
+  #voyage-arrival-card .opening-log-actions { display:flex; flex-wrap:wrap; gap:6px; }
+  #voyage-arrival-card .port-button { flex:1; min-height:36px; padding:6px 10px; border:1px solid #c9a46a; border-radius:7px; background:#1c1a14; color:#f0e4ca; font:13px Georgia,serif; cursor:pointer; }
+  #voyage-arrival-card .port-primary { background:#c9a46a; color:#1c1a14; border-color:#e9cf9a; font-weight:600; }
   #port-call:disabled { opacity:.75; cursor:default; }
   #port-panel { position:fixed; inset:0; z-index:55; box-sizing:border-box; display:flex; align-items:flex-start; justify-content:center; padding:max(12px,env(safe-area-inset-top,0px)) 12px 12px; background:rgba(8,12,18,.62); }
   #port-panel .port-card { box-sizing:border-box; width:min(620px,100%); max-height:100%; overflow-y:auto; padding:16px 18px; border:1.5px solid var(--ww-hud-brass,#e9cf9a); border-radius:var(--ww-hud-radius,12px); background:var(--ww-hud-bg,#2a2115); backdrop-filter:blur(var(--ww-hud-glass-blur,12px)); box-shadow:0 18px 48px rgba(0,0,0,.65),inset 0 0 0 1px var(--ww-hud-brass-subtle,rgba(200,155,60,.32)); color:var(--ww-hud-parchment,#f0e4ca); font:15px Georgia,serif; }
@@ -438,6 +459,9 @@ body.opening-card-open:not(.ashore-mode) #storyteller-says { bottom:max(var(--ma
   #port-panel .port-good strong { display:block; font-weight:normal; }
   #port-panel .port-good span { font-size:13px; color:#cdbb98; font-variant-numeric:tabular-nums; }
   #port-panel .port-good .port-rumor-hint { display:block; margin-top:2px; font-size:12px; font-style:italic; color:#f6d48d; }
+  #port-panel .port-good .port-profit-hint { display:block; margin-top:2px; font-size:12px; font-weight:600; color:#d8cbb0; font-variant-numeric:tabular-nums; }
+  #port-panel .port-good .port-profit-hint.is-gain { color:#7ce89d; }
+  #port-panel .port-good .port-profit-hint.is-loss { color:#f2b082; }
   #port-panel .port-actions { display:flex; flex-wrap:wrap; gap:6px; }
   #port-panel .port-button { min-height:44px; padding:6px 12px; border:1px solid #c9a46a; border-radius:7px; background:#1c1a14; color:#f0e4ca; font:14px Georgia,serif; cursor:pointer; }
   #port-panel .port-button:disabled { opacity:.45; cursor:default; }

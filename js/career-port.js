@@ -246,6 +246,9 @@ export function createCareerPort({
         stowCargo,
       });
       if (res.ok || res.reason === 'expired') {
+        if (res.ok && active?.goodId && !(current.cargo?.[active.goodId] > 0) && current.cargoCost) {
+          delete current.cargoCost[active.goodId];
+        }
         if (res.ok && port.crown && CAREER_CROWNS.includes(port.crown)) {
           const bonus = res.charter?.kind === 'bounty' || res.charter?.kind === 'blockade' ? 12 : 8;
           const stRes = adjustCrownStanding(current, port.crown, bonus, `Delivered ${res.charter?.title ?? 'charter'}`);
@@ -301,7 +304,16 @@ export function createCareerPort({
           standingSellMul: st.tier.sellMul,
         });
         const rum = rumorByGood.get(good.id) ?? null;
-        return rum ? { ...q, rumorHint: rum.hintTag, rumorDest: rum.destPortName } : q;
+        const avgCost = q.held > 0 && Number.isFinite(current.cargoCost?.[good.id]) && current.cargoCost[good.id] > 0
+          ? Math.round(current.cargoCost[good.id])
+          : null;
+        const unitProfit = avgCost != null ? (q.sell - avgCost) : null;
+        const totalProfit = unitProfit != null ? Math.round(unitProfit * q.held) : null;
+        return {
+          ...q,
+          ...(rum ? { rumorHint: rum.hintTag, rumorDest: rum.destPortName } : {}),
+          ...(avgCost != null ? { avgCost, unitProfit, totalProfit } : {}),
+        };
       });
       const marketClosed = Boolean(getBoardMarket(current, port.id)?.closed) || st.hostile;
       const marketClosedReason = st.hostile
@@ -413,6 +425,7 @@ export function createCareerPort({
       const current = load();
       const st = portStandingInfo(current, port);
       if (st.hostile) return { tonnes: 0, cost: 0, hostile: true };
+      const prevHeld = current.cargo[good.id] ?? 0;
       const result = buyGood(current, era, port, good, tonnes, {
         dateMs: dateMs(),
         capacity: capacity(),
@@ -421,6 +434,10 @@ export function createCareerPort({
         standingSellMul: st.tier.sellMul,
       });
       if (result.tonnes) {
+        current.cargoCost ??= {};
+        const prevAvg = Number.isFinite(current.cargoCost[good.id]) && current.cargoCost[good.id] > 0 ? current.cargoCost[good.id] : 0;
+        const nextHeld = prevHeld + result.tonnes;
+        current.cargoCost[good.id] = nextHeld > 0 ? Math.round(((prevHeld * prevAvg) + result.cost) / nextHeld) : 0;
         stowCargo(result.tonnes);
         save();
         if (good.boardGood && getBoardMarket(current, port.id)) {
@@ -446,6 +463,7 @@ export function createCareerPort({
         standingSellMul: st.tier.sellMul,
       });
       if (result.tonnes) {
+        if (!(current.cargo[good.id] > 0) && current.cargoCost) delete current.cargoCost[good.id];
         stowCargo(-result.tonnes);
         save();
         if (good.boardGood && getBoardMarket(current, port.id)) {
@@ -471,7 +489,10 @@ export function createCareerPort({
         const removeT = Math.min(held, diff);
         if (removeT > 0) {
           current.cargo[good.id] = held - removeT;
-          if (current.cargo[good.id] <= 0) delete current.cargo[good.id];
+          if (current.cargo[good.id] <= 0) {
+            delete current.cargo[good.id];
+            if (current.cargoCost) delete current.cargoCost[good.id];
+          }
           current.purse += Math.round(cost * (removeT / tonnes));
           current.tonnesTraded = Math.max(0, (current.tonnesTraded ?? 0) - removeT);
           stowCargo(-removeT);

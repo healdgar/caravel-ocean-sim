@@ -41,6 +41,9 @@ import { showCareerPrompt, showSceneNotice, showPortPanel, showOpeningLogCard, s
 import { charterActiveObjective, charterDistanceNm, charterBearingDeg } from './career-charters.js';
 import { sanitizeCardProse, describeMateQualities, evaluateMateCandidate, resolveWalkableMateLeads, computeLeadNav, formatLeadDirection, buildMarketRumorIntel, citizenQuickTopics, answerCitizenQuestion } from './ashore-discourse.js';
 import { createOpeningArcController, formatAshoreLeadCue } from './career-opening.js';
+import { planPortDepartureRoute, suggestSeaRoomHeading, suggestLandfallApproachCourse } from './voyage-piloting.js';
+import { createSeaWatchTracker, buildHailSeaRumorOutcome, formatSightCelebration } from './voyage-watch.js';
+import { computeArrivalDebrief, createArrivalDebriefController } from './voyage-arrival.js';
 import { COMPASS_POINTS_32, compassPointName } from './voyage/compass.js';
 import { NEW_WORLD_ERA } from './career-era.js';
 import { FLEET_MAX_CONSORTS, applyRefitsToBoat, isCrownHostile, crownFromShipColors, prizeIntegrityBonus, canForageAtSite, computeForageYield } from './career-fleet-standing.js';
@@ -1654,7 +1657,7 @@ async function main() {
   const LOOP = SIM_CLOCK_LOOP_S;  // s, spectrum time loop (frequencies quantised to it)
   let needSpectrum = true, envFull = true;
   // Chart Course voyage (covert time warp); created once the dock/UI exists.
-  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, placeMateBarRef = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
+  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, arrivalDebrief = null, placeMateBarRef = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
   const liveDockActions = { toggleMic: null, sendText: null, end: null };
   let sessionIntelLedger = normalizeIntelLedger(continuedCareer?.career?.intelLedger);
   const boardHistoricalLog = [];
@@ -1767,6 +1770,7 @@ async function main() {
   }
   const pilotArrivedOnLoad = qs.get('pilotArrived') === '1';
   const openedBareInitial = window.oceanOpenedBare ?? ![...qs.keys()].length;
+  const isCareerSession = Boolean(openedBareInitial || qs.get('continue') === '1' || pilotArrivedOnLoad);
   const freshBareCareerMoor = Boolean(openedBareInitial && DEFAULT_LISBON_DOCK && !qs.has('sailFore') && !qs.has('sailMain') && !qs.has('sailMizzen') && !qs.has('canvas') && !qs.has('boatSpeed') && qs.get('voyage') !== '1');
   const moorFastOnLoad = pilotArrivedOnLoad || freshBareCareerMoor;
   const boat = {
@@ -3235,7 +3239,10 @@ async function main() {
     updateCrewUI();helm?.update?.(performance.now(),true);
   };
   castOffBtn.onclick=()=>{
+    openingArc?.dismiss?.();
+    arrivalDebrief?.dismiss?.();
     dockingBoarding.castOff();
+    voyageCtl?.promoteActive?.();
     updateCrewUI();helm?.update?.(performance.now(),true);
   };
   // There must be a ship in sight to board: the pooled hull lying dormant over the horizon is not one.
@@ -3836,6 +3843,9 @@ async function main() {
       updateCrewUI();
       helm?.update?.(performance.now(),true);
     };
+    const ARRIVAL_META_KEY='waterworld.arrival.v1';
+    const seaWatchTracker=createSeaWatchTracker();
+    let lastLandfallVerdict=null;
     voyageCtl=createVoyageController({
       boat,P,astronomy,hudParent:document.body,dock:cameraDock,storage:careerStore.voyageStorage,
       onHudOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);},
@@ -3873,7 +3883,47 @@ async function main() {
         url.searchParams.set('newVoyage','1');
         location.href=url.href;
       },
-      onSightVessel:enc=>activateEncounterVessel(enc,{mode:'sight'}),
+      onSightVessel:enc=>{
+        seaWatchTracker.markSeen(enc?.id||(enc?.shipName?`vessel:${enc.shipName}`:null));
+        activateEncounterVessel(enc,{mode:'sight'});
+      },
+      onDangerStop:({text,voyage:v,boat:b,terrain:t,coastIndex:ci})=>{
+        const fromPos=v?.true&&Number.isFinite(v.true.lat)?v.true:geoOfBoat();
+        const advice=suggestSeaRoomHeading({
+          boat:b,
+          terrain:t,
+          coastIndex:ci,
+          fromPos:fromPos&&Number.isFinite(fromPos.lat)?fromPos:{lat:fromPos?.latitude,lon:fromPos?.longitude},
+          headingDeg:b?.heading??0,
+          destination:v?.destination??null,
+          variation:v?.variation??0,
+        });
+        const mateWho=firstMate?.name||'The pilot';
+        const steerLabel=`Steer ${advice.compassName} (${Math.round(advice.compassCourse)}°) & Make Sail`;
+        return {
+          type:'danger-offing',
+          title:`${String(text||'Shoal water ahead').replace(/\.$/,'')} — Clear Sea Room`,
+          text:`${text} ${mateWho} sights clear water bearing ${advice.compassWords} (${Math.round(advice.compassCourse)}° by compass). Stand out for sea room before shaping course.`,
+          choices:[
+            {id:'steer-offing',label:steerLabel},
+            {id:'helm',label:'Take the helm myself'},
+          ],
+          onChoice:choiceId=>{
+            if(choiceId==='steer-offing'){
+              voyageCtl?.orderCompassCourse?.(advice.compassCourse,{beat:false,keepWaypoints:true});
+              voyageCtl?.orderCanvas?.('full');
+              voyageCtl?.setWarp?.('watch');
+              voyageCtl?.showToast?.(`Coming round to ${advice.compassName} (${Math.round(advice.compassCourse)}°) for clear sea room.`,6);
+            }
+          },
+        };
+      },
+      onStandInCourse:({interrupt:it,voyage:v,coastIndex:ci})=>suggestLandfallApproachCourse({
+        fromPos:v?.true&&Number.isFinite(v.true.lat)?v.true:null,
+        sightingBearing:it?.bearing??boat.heading,
+        destination:v?.destination??null,
+        coastIndex:ci,
+      }),
       onWarpCarry:carrySailAstern,
       onInspectLand:()=>setSpyglassActive(true,null,{land:true}),
       onHandLostInGale:()=>{const lost=loseHandInGale(boat,crew?.state);if(lost)refreshCrewRosterDOM();return lost;},
@@ -3915,12 +3965,28 @@ async function main() {
         }
       },
       onHailVessel:enc=>activateEncounterVessel(enc,{mode:'hail',keepPosition:true}),
-      onHailIntel:(intelPacket)=>{
+      onHailIntel:(intelPacket,enc)=>{
         if(!intelPacket)return;
         const nowMs=gameDateMs();
         const res=mergeHailIntel(sessionIntelLedger,intelPacket,nowMs);
         if(careerPort?.ledger)careerPort.ledger.intelLedger=sessionIntelLedger;
+        const seaOutcome=buildHailSeaRumorOutcome({
+          intelPacket,
+          encounter:enc,
+          voyage:voyageCtl?.voyage??null,
+          ports:HISTORICAL_COLONIAL_PORTS,
+          era:NEW_WORLD_ERA,
+          ledger:careerPort?.ledger??null,
+        });
+        if(seaOutcome.rumors.length&&careerPort){
+          careerPort.recordTradeRumors(seaOutcome.rumors);
+          portPanel?.refresh?.();
+        }
         if(careerStore.owned())careerStore.write({career:{...(careerStore.read()?.career??{}),...(careerPort?.ledger??{}),intelLedger:sessionIntelLedger}});
+        if(seaOutcome.rumors.length||seaOutcome.drTightened){
+          voyageCtl?.logExternal?.(seaOutcome.summary,'encounter');
+          voyageCtl?.showToast?.(seaOutcome.summary,8);
+        }
         if(res.updated)storyteller?.refresh?.();
       },
       portIntelSource:(originPort,departedDateMs)=>{
@@ -4069,9 +4135,14 @@ async function main() {
       spawnTerrain:typeof spawnTerrainLate==='function'?spawnTerrainLate:null,
       disposeTerrain:typeof disposeTerrainLate==='function'?disposeTerrainLate:null,
     });
-    voyageCtl.subscribe(type=>{
+    voyageCtl.subscribe((type,data)=>{
       if(type==='open-chart')chartDrawer?.open();
       else if(type==='land-ho')sceneAudio.event?.({type:'lookout-sighting',kind:'land'},boat);
+      else if(type==='arrival'&&data)lastLandfallVerdict={rank:data.verdict?.rank??null,errorLeagues:data.errorLeagues??null};
+      else if(type==='sight'&&data?.ok){
+        const msg=formatSightCelebration({sightRes:data,firstMateName:firstMate?.name??null});
+        if(msg)voyageCtl?.showToast?.(msg,7);
+      }
     });
     const idleSnapshot=()=>{
       const g=geoOfBoat();
@@ -4084,6 +4155,25 @@ async function main() {
       dock:cameraDock,
       onSetCourse:({courseTrue,target,setDestination})=>{
         const dest=setDestination&&target?{lat:target.lat,lon:target.lon,name:target.name??'Destination',kind:target.kind??null,charterId:target.charterId??null,radiusNm:target.radiusNm??0}:null;
+        if(dest){
+          const g=geoOfBoat();
+          const fromPos=voyageCtl?.voyage?.dr&&Number.isFinite(voyageCtl.voyage.dr.lat)?voyageCtl.voyage.dr:{lat:g.latitude,lon:g.longitude};
+          const nearPort=nearestFoundedPort(HISTORICAL_COLONIAL_PORTS,fromPos.lat,fromPos.lon,new Date(gameDateMs()).getUTCFullYear());
+          const route=planPortDepartureRoute({
+            fromPos,
+            destination:dest,
+            originPort:nearPort,
+            coastIndex:voyageCtl?.getCoastIndex?.()??voyageCtl?._debug?.coastIndex??null,
+            terrain,
+            boat,
+          });
+          if(route?.needsOffing&&route.waypoints?.length>=2){
+            voyageCtl.setDestination(dest);
+            voyageCtl.setWaypoints(route.waypoints,{engage:true});
+            voyageCtl.showToast?.(`Pilotage plotted: ${route.summary}.`,7);
+            return;
+          }
+        }
         if(Number.isFinite(courseTrue)){
           voyageCtl.layCourse(courseTrue,dest);
         }else if(dest&&voyageCtl.active){
@@ -4430,6 +4520,18 @@ async function main() {
       onPlot:c=>plotCharterCourse(c,{openChart:false}),
       onOpenChart:c=>plotCharterCourse(c,{openChart:true}),
     });
+    // Within reach of what any loaded port's board built at its water or as its works (world-offset compensated).
+    const nearPortBuildings=()=>{
+      const ports=terrain?.ports?.length?terrain.ports:(terrain?.port?[terrain.port]:[]);
+      const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
+      for(const port of ports){
+        for(const built of [...(port?.waterfront??[]),...(port?.works??[])]){
+          if(Math.hypot((built.x??0)+wo.x-boat.x,(built.z??0)+wo.z-boat.z)<=700)return true;
+        }
+      }
+      return false;
+    };
+    const mooredAtPier=()=>dockingBoarding.state.mooringPhase==='moored'&&dockingBoarding.state.mooringTargetKind==='pier';
     let lastMissionHudAt=-Infinity;
     const shipGeoPos=()=>{
       const dr=voyageCtl?.voyage?.dr;
@@ -4443,16 +4545,20 @@ async function main() {
       lastMissionHudAt=now;
       const ledger=careerPort?.ledger;
       const charters=Array.isArray(ledger?.charters)?ledger.charters:[];
-      const hereId=careerPort?.here?.id??null;
+      // Only mark charters "Ready in port" when physically in harbour/moored — never leagues offshore in open sea.
+      const inPortHarbour=Boolean(mooredAtPier?.()||nearPortBuildings?.());
+      const hereId=inPortHarbour?(careerPort?.here?.id??null):null;
       const pos=shipGeoPos();
       const dest=voyageCtl?.voyage?.destination??null;
-      const nowMs=gameDateMs();
+      const nowMs=voyageCtl?.voyage?.dateMs??gameDateMs();
       const rows=charters.map(c=>{
         const obj=charterActiveObjective(c,ledger,hereId);
         const distNm=obj?charterDistanceNm(pos.lat,pos.lon,obj.lat,obj.lon):NaN;
         const brgDeg=obj?charterBearingDeg(pos.lat,pos.lon,obj.lat,obj.lon):NaN;
         const leagues=Number.isFinite(distNm)?Math.max(0,Math.round(distNm/NM_PER_LEAGUE)):0;
-        const daysLeft=c.deadlineMs>0?Math.max(0,Math.ceil((c.deadlineMs-nowMs)/86400000)):(c.daysAllowed||14);
+        // Dates in 1550 have negative Unix ms timestamps: test !== 0 instead of > 0 so deadlines count down live!
+        const hasDeadline=Number.isFinite(c.deadlineMs)&&c.deadlineMs!==0;
+        const daysLeft=hasDeadline?Math.max(0,Math.ceil((c.deadlineMs-nowMs)/86400000)):(c.daysAllowed||14);
         const inZone=Boolean(obj?.isCorsairZone&&Number.isFinite(distNm)&&distNm<=(obj.radiusNm||18)*1.15);
         const tracked=Boolean(dest&&((dest.charterId&&dest.charterId===c.id)||(obj&&Math.abs(dest.lat-obj.lat)<0.05&&Math.abs(dest.lon-obj.lon)<0.05)));
         const glyph=obj?.ready?'✓':obj?.isCorsairZone?'⚔':'⚑';
@@ -4508,18 +4614,35 @@ async function main() {
     };
     plotCharterCourse=(c,{openChart=false,focusOpen=false}={})=>{
       if(!c)return;
-      const obj=charterActiveObjective(c,careerPort?.ledger,careerPort?.here?.id);
+      const inPortHarbour=Boolean(mooredAtPier?.()||nearPortBuildings?.());
+      const obj=charterActiveObjective(c,careerPort?.ledger,inPortHarbour?(careerPort?.here?.id??null):null);
       if(!obj)return;
       const pos=shipGeoPos();
       const courseTrue=charterBearingDeg(pos.lat,pos.lon,obj.lat,obj.lon);
       const distNm=charterDistanceNm(pos.lat,pos.lon,obj.lat,obj.lon);
       const dest={lat:obj.lat,lon:obj.lon,name:obj.name,kind:obj.isCorsairZone?'corsair':'charter',charterId:c.id,radiusNm:obj.radiusNm||0};
-      voyageCtl?.layCourse?.(courseTrue,dest);
+      const nearOrigin=nearestFoundedPort(HISTORICAL_COLONIAL_PORTS,pos.lat,pos.lon,new Date(gameDateMs()).getUTCFullYear());
+      const route=planPortDepartureRoute({
+        fromPos:pos,
+        destination:dest,
+        originPort:nearOrigin,
+        coastIndex:voyageCtl?.getCoastIndex?.()??voyageCtl?._debug?.coastIndex??null,
+        terrain,
+        boat,
+      });
       const leagues=Math.max(1,Math.round(distNm/NM_PER_LEAGUE));
       const mooredNote=mooredAtPier()?' (helmsman will steer it as soon as you cast off)':'';
-      const msg=obj.isCorsairZone
-        ?`Course laid: ${compassPointName(courseTrue)} (${Math.round(courseTrue)}°) · ${leagues} lg to ${obj.name} (hunt ${c.warrantShipName||'corsair'})${mooredNote}.`
-        :`Course laid: ${compassPointName(courseTrue)} (${Math.round(courseTrue)}°) · ${leagues} lg to ${obj.name}${mooredNote}.`;
+      let msg;
+      if(route?.needsOffing&&route.waypoints?.length>=2){
+        voyageCtl?.setDestination?.(dest);
+        voyageCtl?.setWaypoints?.(route.waypoints,{engage:true});
+        msg=`Pilotage plotted: ${route.summary} (${leagues} lg total)${mooredNote}.`;
+      }else{
+        voyageCtl?.layCourse?.(courseTrue,dest);
+        msg=obj.isCorsairZone
+          ?`Course laid: ${compassPointName(courseTrue)} (${Math.round(courseTrue)}°) · ${leagues} lg to ${obj.name} (hunt ${c.warrantShipName||'corsair'})${mooredNote}.`
+          :`Course laid: ${compassPointName(courseTrue)} (${Math.round(courseTrue)}°) · ${leagues} lg to ${obj.name}${mooredNote}.`;
+      }
       voyageCtl?.showToast?.(msg,7);
       updateMissionWayfinding(true);
       syncOpeningArc?.();
@@ -4555,6 +4678,17 @@ async function main() {
           v.provisions.food=Math.max(0,(v.provisions.food??0)-elapsedDays);
           v.provisions.water=Math.max(0,(v.provisions.water??0)-elapsedDays);
         }
+        try{
+          const legDays=Math.max(0,(v.dayAtSea??0)-(v.legStartDay??0));
+          const legLeagues=Math.max(0,((v.distanceLoggedNm??0)-(v.legStartLoggedNm??0))/NM_PER_LEAGUE);
+          sessionStorage.setItem(ARRIVAL_META_KEY,JSON.stringify({
+            portId:port.id,
+            daysAtSea:legDays,
+            leaguesLogged:Math.round(legLeagues),
+            reckoningRank:lastLandfallVerdict?.rank??null,
+            reckoningErrorLeagues:lastLandfallVerdict?.errorLeagues??null,
+          }));
+        }catch{/* storage blocked */}
       }
       careerStore.setSnapshotProvider(()=>({}));
       careerStore.write({voyage:JSON.parse(serializeVoyage(v))});
@@ -4676,12 +4810,20 @@ async function main() {
       const activeCharters=careerPort?.ledger?.charters??[];
       const cargoTonnes=Object.values(careerPort?.ledger?.cargo??{}).reduce((s,n)=>s+(Number(n)||0),0);
       const heardRumorsCount=careerPort?.ledger?.intelLedger?.tradeRumors?.length??0;
+      const portHere=careerPort?.here??null;
+      const pView=portHere?careerPort?.view?.():null;
+      const deliverableChartersCount=(pView?.charters?.active??[]).filter(c=>c.canDeliver).length;
+      const profitableCargoCount=(pView?.goods??[]).filter(g=>(g.held??0)>0&&Number.isFinite(g.unitProfit)&&g.unitProfit>0).length;
       const mateHint=formatAshoreLeadCue({
         firstMate,
         activeCharters,
         cargoTonnes,
         trackedLead:getActiveTrackedLead?.()??null,
         heardRumorsCount,
+        portId:portHere?.id??null,
+        portName:pName,
+        deliverableChartersCount,
+        profitableCargoCount,
       });
       ashoreHud.innerHTML=`<span>Exploring ${pName} · <b>WASD</b> Move · <b>Shift</b> Run · <b>Space</b> Jump · <b>E / Click</b> Speak · <b>V</b> ${camLabel} · <b>B</b> Back Aboard</span><span class="ashore-goal">${mateHint}</span>`;
       ashoreHud.hidden=false;
@@ -4878,6 +5020,7 @@ async function main() {
       return picked&&{...picked,towards};
     };
     shoreWalkButton.onclick=()=>{
+      arrivalDebrief?.dismiss?.();
       if(ashore.on){
         folkCard?.hide?.();
         buildingCard?.hide?.();
@@ -4940,20 +5083,9 @@ async function main() {
       const port=nearestFoundedPort(HISTORICAL_COLONIAL_PORTS,v.true.lat,v.true.lon,new Date(v.dateMs).getUTCFullYear());
       return port&&careerGreatCircleKm(v.true.lat,v.true.lon,port.latitude,port.longitude)<=PILOT_RANGE_KM?port:null;
     };
-    // Within reach of what any loaded port's board built at its water or as its works (world-offset compensated).
-    const nearPortBuildings=()=>{
-      const ports=terrain?.ports?.length?terrain.ports:(terrain?.port?[terrain.port]:[]);
-      const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
-      for(const port of ports){
-        for(const built of [...(port?.waterfront??[]),...(port?.works??[])]){
-          if(Math.hypot((built.x??0)+wo.x-boat.x,(built.z??0)+wo.z-boat.z)<=700)return true;
-        }
-      }
-      return false;
-    };
-    const mooredAtPier=()=>dockingBoarding.state.mooringPhase==='moored'&&dockingBoarding.state.mooringTargetKind==='pier';
     let openPortPanelOnMoored=false;
     const openPortCallPanel=(scrollToId=null)=>{
+      arrivalDebrief?.dismiss?.();
       folkCard?.hide?.();
       buildingCard?.hide?.();
       if(portPanel){
@@ -5011,7 +5143,7 @@ async function main() {
       portCallButton.style.setProperty('--port-call-bottom',lift+'px');
       document.documentElement.style.setProperty('--port-call-bottom',lift+'px');
     };
-    const SHORE_WAYS={'Take a pilot in':'pilot','Moor and go ashore':'moor','Making fast…':'making-fast','Go ashore':'alongside','Row ashore':'boat','Stop her to row ashore':'under-way'};
+    const SHORE_WAYS={'Take a pilot in':'pilot','Moor and go ashore':'moor','Making fast…':'making-fast','Go ashore':'alongside','Harbour Master & Market':'alongside','Row ashore':'boat','Stop her to row ashore':'under-way'};
     const updatePortCall=()=>{
       if(openPortPanelOnMoored){
         const ph=dockingBoarding.state.mooringPhase;
@@ -5037,6 +5169,26 @@ async function main() {
         const hailLabel=`🎺 Hail ${hailable.name} (${Math.round(hailable.distanceM)} m · Y)`;
         if(hailSailButton.textContent!==hailLabel)hailSailButton.textContent=hailLabel;
       }
+      // Poll open-sea proximity lookout so live 3D passing sails (like San Nicolás) never glide past without "Sail ho!".
+      if(free&&!ashore.on&&!mooredAtPier()&&voyageCtl?.voyage&&!voyageCtl.voyage.passive){
+        const lookoutCall=seaWatchTracker.pollNearbySail({
+          boat,
+          voyage:voyageCtl.voyage,
+          vessels,
+          tradeVessels:terrain?.tradeVessels?.locate?.()??[],
+          coastKm:atQuay?0:Infinity,
+          moored:mooredAtPier(),
+          battleActive:Boolean(voyageCtl?.isBattleActive?.()),
+          pursuitActive:false,
+        });
+        if(lookoutCall){
+          if(typeof voyageCtl?.raiseLookoutCallout==='function'){
+            voyageCtl.raiseLookoutCallout(lookoutCall,'watch');
+          }else{
+            voyageCtl?.showToast?.(`${lookoutCall.title} — ${lookoutCall.encounter?.shipName??'Strange sail'} (${Math.round((lookoutCall.encounter?.distanceNm??0.3)*1852)} m).`,8);
+          }
+        }
+      }
       if(!port)shoreWay=null;
       if(!port||ashore.on){
         shoreWalkButton.hidden=!ashore.on;
@@ -5053,14 +5205,15 @@ async function main() {
       }
       const phase=dockingBoarding.state.mooringPhase;
       // With no pier in reach it is the ship's boat, once she has stopped.
-      const label=offPort?'Take a pilot in':mooredAtPier()?'Go ashore':phase!=='clear'?'Making fast…':dockingBoarding.lineTarget()==='pier'?'Moor and go ashore':stopped?'Row ashore':'Stop her to row ashore';
+      const mooredBizLabel=isCareerSession?'Harbour Master & Market':'Go ashore';
+      const label=offPort?'Take a pilot in':mooredAtPier()?mooredBizLabel:phase!=='clear'?'Making fast…':dockingBoarding.lineTarget()==='pier'?'Moor and go ashore':stopped?'Row ashore':'Stop her to row ashore';
       if(portCallButton.textContent!==label){portCallButton.textContent=label;portCallButton.setAttribute('aria-label',`${label}, ${port.name}`);}
-      portCallButton.title=label==='Go ashore'?'Open Harbour Master, Charters, Market & Shipyard':'';
+      portCallButton.title=(label==='Go ashore'||label==='Harbour Master & Market')?'Open Harbour Master, Charters, Market & Shipyard':'';
       portCallButton.disabled=label==='Making fast…'||label==='Stop her to row ashore';
       // What the mate is asked of the way ashore (js/mate-counsel.js).
       shoreWay={way:SHORE_WAYS[label],port:String(port.name).split(' · ')[0],keeps};
       if(!ashore.on){
-        shoreWalkButton.hidden=!(atQuay&&(label==='Go ashore'||label==='Row ashore'));
+        shoreWalkButton.hidden=!(atQuay&&(label==='Go ashore'||label==='Harbour Master & Market'||label==='Row ashore'));
         if(shoreWalkButton.textContent!=='Walk the town')shoreWalkButton.textContent='Walk the town';
       }
       syncOpeningArc?.();
@@ -5126,7 +5279,9 @@ async function main() {
         onOpenPort:()=>openPortCallPanel(),
         onCastOff:()=>{
           openingArc?.dismiss?.();
+          arrivalDebrief?.dismiss?.();
           dockingBoarding.castOff();
+          voyageCtl?.promoteActive?.();
           voyageCtl?.orderCanvas?.('full');
           updatePortCall();updateCrewUI();
         },
@@ -5139,6 +5294,33 @@ async function main() {
         onLayoutChange:()=>placeMateBarRef?.(),
       });
       syncOpeningArc();
+    }
+    if(pilotArrivedOnLoad&&careerStore.owned()&&qs.get('ui')!=='0'){
+      const arrivedPort=careerPort.here;
+      if(arrivedPort){
+        let arrivalMeta=null;
+        try{
+          const raw=sessionStorage.getItem(ARRIVAL_META_KEY);
+          if(raw)arrivalMeta=JSON.parse(raw);
+          sessionStorage.removeItem(ARRIVAL_META_KEY);
+        }catch{/* storage blocked */}
+        const visitRes=careerPort.recordVisit(arrivedPort);
+        updateMissionWayfinding?.(true);
+        const debrief=computeArrivalDebrief({
+          view:careerPort.view(),
+          arrivalMeta,
+          deliveredCharters:visitRes?.completed??[],
+        });
+        if(debrief){
+          arrivalDebrief=createArrivalDebriefController(document.body,{
+            onOpenMarket:()=>openPortCallPanel(),
+            onWalkTown:()=>shoreWalkButton.onclick(),
+            onDismiss:()=>{updatePortCall();placeMateBarRef?.();},
+            onLayoutChange:()=>placeMateBarRef?.(),
+          });
+          arrivalDebrief.show(debrief);
+        }
+      }
     }
   }
   performanceButton=document.createElement('button');performanceButton.id='performance-toggle';performanceButton.type='button';performanceButton.className='icon-button';
@@ -5265,7 +5447,7 @@ async function main() {
     for(const sec of [landfallBtnEl,warpBtnEl,seaSettingsButton,shipSettingsButton,shareButton,photoModeBtn,cleanViewBtn,pauseButton,performanceButton]){
       if(sec)toolsGroup.append(sec);
     }
-    const startToolsOpen=!openedBareInitial;
+    const startToolsOpen=!isCareerSession;
     const setToolsOpen=open=>{
       cameraDock.dataset.toolsOpen=open?'1':'0';
       toolsToggle.setAttribute('aria-expanded',String(Boolean(open)));
@@ -9001,10 +9183,12 @@ async function main() {
     const bar=document.getElementById('storyteller-says');if(!bar)return;
     const helmBox=document.getElementById('helm-controls')?.getBoundingClientRect();
     let foot=helmBox?.height?helmBox.top-MATE_BAR_GAP:innerHeight-12;
-    const openCard=document.getElementById('career-opening-card');
-    if(openCard&&!openCard.hidden){
-      const openBox=openCard.getBoundingClientRect();
-      if(openBox.height>0&&openBox.left<420)foot=Math.min(foot,openBox.top-MATE_BAR_GAP);
+    for(const cardId of ['career-opening-card','voyage-arrival-card']){
+      const cardEl=document.getElementById(cardId);
+      if(cardEl&&!cardEl.hidden){
+        const cardBox=cardEl.getBoundingClientRect();
+        if(cardBox.height>0&&cardBox.left<420)foot=Math.min(foot,cardBox.top-MATE_BAR_GAP);
+      }
     }
     const above=parseFloat(document.documentElement.style.getPropertyValue('--controls-bottom'))||0;
     bar.style.setProperty('--mate-bottom',Math.round(innerHeight-foot)+'px');
