@@ -150,6 +150,7 @@ order.splice(
   'js/voyage-piloting.js',
   'js/voyage-watch.js',
   'js/voyage-arrival.js',
+  'js/combat-hud.js',
 );
 // Downloads keep embedded assets. Pages uses identical bytes in independently
 // cacheable, content-addressed files; optional audio/terrain need not travel in
@@ -637,10 +638,9 @@ if (fs.existsSync(docsAssetsRoot)) {
 }
 fs.writeFileSync(path.join(root,'docs','assets-manifest.json'),JSON.stringify(Object.fromEntries(pagesAssets),null,2)+'\n');
 fs.writeFileSync(path.join(root,'docs','build-info.json'),JSON.stringify(buildInfo,null,2)+'\n');
-// Only sailing essentials preload. Marine encounters load their whale asset
-// on demand, keeping optional downloads off the first-frame critical path.
-const startupPreloads=['assets/caravel-oak-albedo.webp']
-  .map(file=>`<link rel="preload" as="fetch" href="${pagesAssets.get(file).url}" crossorigin="anonymous">`).join('');
+// Oak planking albedo is already fetched immediately in js/main.js in parallel with WebGPU init;
+// omitting <link rel="preload"> prevents Chromium's unused-preload warnings across port reloads.
+const startupPreloads='';
 write('docs/index.html', minifyPage(pagesJs).replace('</head>','<meta name="robots" content="noindex, nofollow, noarchive">'+startupPreloads+'</head>')
   .replace('<script type="module">', pagesBootstrap + '<script type="module">'));
 console.log(`stamped build #${buildInfo.build} (v${buildInfo.version} ${buildInfo.commit}${buildInfo.dirty ? '*' : ''})`);

@@ -68,6 +68,12 @@ export function createCareerPort({
     const current = load();
     return capacityOf(boat.modelId) + computeRefitBonuses(current.refits).cargoBonusTonnes + fleetCargoBonus(current, capacityOf);
   };
+  const syncFlagshipCapacity = (current) => {
+    if (!boat) return;
+    const baseCap = Number(capacityOf(boat.modelId)) || 28;
+    const bonus = computeRefitBonuses(current?.refits).cargoBonusTonnes || 0;
+    boat.cargoCapacityTonnes = Math.max(12, baseCap + bonus);
+  };
   const value = () => hullValue(era, boat.modelId, hullMassOf(boat.modelId));
   const goodById = (id) => goodsInSeason(era, year()).find((g) => g.id === id);
   const stowCargo = (delta) => { boat.cargoTonnes = Math.max(0, (boat.cargoTonnes ?? 0) + delta); };
@@ -87,6 +93,11 @@ export function createCareerPort({
       marque: crown ? letterOfMarqueQuote(current, crown) : { held: false, eligible: false, cost: 350, score: 0 },
     };
   };
+  const charterSemanticKey = (c) => {
+    if (!c) return '';
+    if (c.kind === 'bounty') return `bounty|${c.issuerPortId ?? ''}`;
+    return `${c.kind ?? ''}|${c.destinationPortId ?? ''}|${c.goodId ?? ''}`;
+  };
   const currentOffers = (port) => {
     if (!port) return [];
     const current = load();
@@ -103,8 +114,17 @@ export function createCareerPort({
       capacity: capacity(),
       isLand,
     });
-    const activeIds = new Set((current.charters ?? []).map((c) => c.id));
-    return raw.filter((c) => !activeIds.has(c.id));
+    const active = current.charters ?? [];
+    const activeIds = new Set(active.map((c) => c.id));
+    const activeKeys = new Set(active.map(charterSemanticKey).filter(Boolean));
+    const seenOfferKeys = new Set();
+    return raw.filter((c) => {
+      if (activeIds.has(c.id)) return false;
+      const key = charterSemanticKey(c);
+      if (key && (activeKeys.has(key) || seenOfferKeys.has(key))) return false;
+      if (key) seenOfferKeys.add(key);
+      return true;
+    });
   };
 
   return {
@@ -337,6 +357,8 @@ export function createCareerPort({
       const worth = careerWorth(era, current, { value: value(), hullIntegrity: damage?.hullIntegrity ?? 1, hullMassOf });
       const canCareen = portHasYard(port, works, 'careens');
       const canBuild = portHasYard(port, works, 'builds');
+      const refitBonuses = computeRefitBonuses(current.refits);
+      syncFlagshipCapacity(current);
       const refits = SHIP_REFITS.map((def) => ({
         ...def,
         installed: Boolean(current.refits?.[def.id]),
@@ -385,6 +407,7 @@ export function createCareerPort({
         ships: shipOffers(era, port, { currentId: boat.modelId, currentValue: value(), hullIntegrity: damage?.hullIntegrity ?? 1, cargoTonnes: cargoLoad(current), capacityOf, works }),
         commissions,
         refits,
+        refitBonuses,
         fleet: {
           consorts,
           max: FLEET_MAX_CONSORTS,
@@ -566,6 +589,7 @@ export function createCareerPort({
       current.purse -= def.cost;
       current.refits[def.id] = true;
       applyRefitsToBoat(boat, current.refits);
+      syncFlagshipCapacity(current);
       passDays(def.days);
       onRefitBought(def);
       save();

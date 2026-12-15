@@ -108,6 +108,8 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
   // the question lapses if it is left alone or the captain turns to other business.
   const RETIRE_SETTLE_MS = 500, RETIRE_STAND_DOWN_MS = 6000;
   let retireArmed = false, retireArmedAt = 0, retireTimer = null;
+  let refitNotice = null;
+  let anchorSectionId = null;
   const standDownRetire = () => { clearTimeout(retireTimer); retireTimer = null; retireArmed = false; };
   const close = () => {
     standDownRetire();
@@ -353,6 +355,29 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     const tradeNote = view.ships.length ? `Your present hull is worth ${money(view.ships[0].tradeIn)} in part exchange.` : '';
     const section = careerEl('section', { class: 'port-section', id: 'port-sec-yard' }, careerEl('h3', { text: 'Shipyard & Refits' }),
       careerEl('p', { class: 'port-note', text: `${builtAt}${tradeNote || 'Permanent shipwright refits and commissioned hulls.'}` }));
+    if (refitNotice) {
+      section.append(careerEl('p', {
+        class: 'port-refit-banner',
+        role: 'status',
+        text: `✓ ${refitNotice.name} fitted (${refitNotice.days} day${refitNotice.days === 1 ? '' : 's'} in yard) — ${refitNotice.desc}`,
+      }));
+    }
+    const rb = view.refitBonuses ?? {};
+    const capPills = [
+      { label: `Hold ${view.hold.capacity} t`, boosted: (rb.cargoBonusTonnes ?? 0) > 0 },
+      { label: `Hull ${Math.round((rb.hullEnergyMultiplier ?? 1) * 100)}%`, boosted: (rb.hullEnergyMultiplier ?? 1) > 1.001 },
+      { label: (rb.dragMultiplier ?? 1) < 0.999 ? `Drag −${Math.round((1 - rb.dragMultiplier) * 100)}%` : 'Hull Drag 100%', boosted: (rb.dragMultiplier ?? 1) < 0.999 },
+      { label: `Sails ${Math.round((rb.sailDriveMultiplier ?? 1) * 100)}%`, boosted: (rb.sailDriveMultiplier ?? 1) > 1.001 },
+      { label: `Guns ${Math.round((rb.firepowerMultiplier ?? 1) * 100)}%`, boosted: (rb.firepowerMultiplier ?? 1) > 1.001 },
+    ];
+    if ((rb.medicineBonus ?? 0) > 0.001) {
+      capPills.push({ label: `Scurvy −${Math.round(rb.medicineBonus * 100)}%`, boosted: true });
+    }
+    const capStrip = careerEl('div', { class: 'port-capabilities-strip', 'aria-label': 'Active vessel capabilities' });
+    for (const pill of capPills) {
+      capStrip.append(careerEl('span', { class: `port-cap-pill${pill.boosted ? ' is-boosted' : ''}`, text: pill.label }));
+    }
+    section.append(capStrip);
     for (const refit of refits) {
       const badge = refit.installed
         ? careerEl('span', { class: 'port-refit-installed', text: 'Installed ✓' })
@@ -360,9 +385,14 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
             refit.available ? `Install (${money(refit.cost)} · ${refit.days}d)` : 'Needs yard',
             `refit-${refit.id}`,
             !refit.available || refit.cost > view.purse,
-            act(() => port.buyRefit(refit.id)),
+            act(() => {
+              if (port.buyRefit(refit.id)) {
+                refitNotice = { id: refit.id, name: refit.name, days: refit.days, desc: refit.desc };
+                anchorSectionId = 'port-sec-yard';
+              }
+            }),
           );
-      section.append(careerEl('div', { class: 'port-row', 'data-refit': refit.id },
+      section.append(careerEl('div', { class: `port-row${refitNotice?.id === refit.id ? ' is-fresh-refit' : ''}`, 'data-refit': refit.id },
         careerEl('div', { class: 'port-good' },
           careerEl('strong', { text: refit.name }),
           careerEl('span', { text: refit.desc })),
@@ -445,6 +475,8 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
       careerButton('Ship’s business', 'nav-business', false, jumpTo('port-sec-business')),
       careerButton('Refits & Yard', 'nav-yard', false, jumpTo('port-sec-yard')),
       careerButton('Squadron', 'nav-fleet', false, jumpTo('port-sec-fleet')));
+    const prevAnchorEl = anchorSectionId ? card.querySelector(`#${anchorSectionId}`) : null;
+    const prevAnchorTop = prevAnchorEl ? prevAnchorEl.offsetTop - card.scrollTop : null;
     card.replaceChildren(
       careerEl('header', { class: 'port-header' },
         careerEl('div', {},
@@ -461,9 +493,20 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
       yardSection(view) ?? '',
       fleetSection(view) ?? '',
       retireSection(view));
-    card.scrollTop = scroll;
+    if (anchorSectionId) {
+      const nextAnchorEl = card.querySelector(`#${anchorSectionId}`);
+      if (nextAnchorEl) {
+        if (prevAnchorTop != null) card.scrollTop = Math.max(0, nextAnchorEl.offsetTop - prevAnchorTop);
+        else nextAnchorEl.scrollIntoView?.({ block: 'start' });
+      } else {
+        card.scrollTop = scroll;
+      }
+      anchorSectionId = null;
+    } else {
+      card.scrollTop = scroll;
+    }
     const again = focused && card.querySelector(`[data-action="${focused}"]`);
-    if (again && !again.disabled) again.focus();
+    if (again && !again.disabled) again.focus({ preventScroll: true });
   }
   parent.append(backdrop);
   document.body?.classList?.add('port-open');

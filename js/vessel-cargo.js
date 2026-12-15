@@ -127,13 +127,28 @@ export function buildPlayerVesselCargoSlots(modelId = 'nina') {
       ['cloth-bale', 0.00, holdY, -3.52, 0.05, 0.88, 0.42],
       ['water-amphora', -0.28, holdY, -2.52, 0.7, 0.90, 0.50],
       ['oak-barrel', 0.28, holdY, -2.50, -0.4, 0.92, 0.58],
-      // Second tier stacked squarely over the lower tier right below the oak grating:
-      ['cargo-crate', -0.18, holdY + 0.40, -3.22, 0.25, 0.84, 0.66],
-      ['cloth-bale', 0.22, holdY + 0.40, -3.14, -0.18, 0.82, 0.75],
-      ['grain-sacks', 0.02, holdY + 0.38, -2.92, 0.62, 0.82, 0.85],
+      // Second tier stacked squarely over the lower tier right below the oak grating (catches daylight through hatch):
+      ['cargo-crate', -0.18, holdY + 0.45, -3.22, 0.25, 0.90, 0.42],
+      ['cloth-bale', 0.20, holdY + 0.45, -3.14, -0.18, 0.88, 0.52],
+      ['grain-sacks', 0.02, holdY + 0.44, -2.92, 0.62, 0.88, 0.62],
     ];
     holdCargo.forEach(([prop, x, y, z, yaw, scale, threshold], idx) =>
       add(prop, x, y, z, { yaw, scale, cat: CAT.CARGO, threshold, variant: idx }),
+    );
+    // Commodity-matched lashed deck-cargo stowed snugly around the main hatch coaming & waist waterways
+    // (strictly clear of crew lanes at |x|~1.0, guns, and companionway): unmistakably visible from View: Deck & View: Ship!
+    const deckCargo = [
+      ['grain-sacks', -(dw(-3.28) - 0.28), dk(-3.28), -3.28, 0.35, 0.92, 0.05],
+      ['cargo-crate', (dw(-3.22) - 0.28), dk(-3.22), -3.22, -0.22, 0.90, 0.12],
+      ['cloth-bale', -(dw(-2.55) - 0.28), dk(-2.55), -2.55, 0.18, 0.90, 0.20],
+      ['oak-barrel', (dw(-2.52) - 0.26), dk(-2.52), -2.52, -0.45, 0.88, 0.28],
+      ['cargo-crate', -0.58, dk(-3.16), -3.16, 0.08, 0.82, 0.38],
+      ['cloth-bale', 0.58, dk(-3.12), -3.12, -0.14, 0.82, 0.48],
+      ['grain-sacks', -(dw(-0.22) - 0.26), dk(-0.22), -0.22, 0.52, 0.88, 0.62],
+      ['oak-barrel', (dw(-0.22) - 0.26), dk(-0.22), -0.22, -0.35, 0.88, 0.76],
+    ];
+    deckCargo.forEach(([prop, x, y, z, yaw, scale, threshold], idx) =>
+      add(prop, x, y, z, { yaw, scale, cat: CAT.CARGO, threshold, deck: true, variant: 16 + idx }),
     );
 
     // 2. Deck provisions lashed snugly along waist waterways (clear of crew lanes at |x|~1.0):
@@ -176,12 +191,23 @@ export function buildPlayerVesselCargoSlots(modelId = 'nina') {
       ['grain-sacks', -0.54, holdY, hz + 0.28, 1.0, 0.95, 0.30],
       ['cargo-crate', 0.54, holdY, hz + 0.28, -0.2, 0.95, 0.40],
       ['water-amphora', 0.00, holdY, hz - 0.42, 0.5, 0.92, 0.50],
-      ['cloth-bale', -0.14, holdY + 0.36, hz - 0.12, 0.18, 0.88, 0.64],
-      ['cargo-crate', 0.22, holdY + 0.36, hz + 0.04, -0.22, 0.88, 0.78],
-      ['grain-sacks', -0.02, holdY + 0.36, hz + 0.24, 0.6, 0.86, 0.88],
+      ['cloth-bale', -0.14, holdY + 0.40, hz - 0.12, 0.18, 0.90, 0.48],
+      ['cargo-crate', 0.22, holdY + 0.40, hz + 0.04, -0.22, 0.90, 0.60],
+      ['grain-sacks', -0.02, holdY + 0.40, hz + 0.24, 0.6, 0.88, 0.74],
     ];
     holdCargo.forEach(([prop, x, y, z, yaw, scale, threshold], idx) =>
       add(prop, x, y, z, { yaw, scale, cat: CAT.CARGO, threshold, variant: idx }),
+    );
+    const deckCargo = [
+      ['grain-sacks', -(dw(hz - 0.15) - 0.28), dk(hz - 0.15), hz - 0.15, 0.3, 0.94, 0.05],
+      ['cargo-crate', (dw(hz - 0.15) - 0.28), dk(hz - 0.15), hz - 0.15, -0.2, 0.92, 0.14],
+      ['cloth-bale', -(dw(hz + 0.65) - 0.28), dk(hz + 0.65), hz + 0.65, 0.15, 0.92, 0.26],
+      ['oak-barrel', (dw(hz + 0.65) - 0.26), dk(hz + 0.65), hz + 0.65, -0.4, 0.90, 0.40],
+      ['cargo-crate', -0.62, dk(hz), hz, 0.06, 0.84, 0.56],
+      ['cloth-bale', 0.62, dk(hz), hz, -0.08, 0.84, 0.72],
+    ];
+    deckCargo.forEach(([prop, x, y, z, yaw, scale, threshold], idx) =>
+      add(prop, x, y, z, { yaw, scale, cat: CAT.CARGO, threshold, deck: true, variant: 16 + idx }),
     );
 
     // Waist deck provisions lashed snugly against bulwarks:
@@ -228,6 +254,10 @@ export function buildPlayerVesselCargoSlots(modelId = 'nina') {
     add('spare-spars', dw(-0.55) - 0.20, dk(-0.55), -0.55, { yaw: Math.PI * 0.5, scale: 1.25, cat: CAT.FITTING, deck: true });
     add('oak-barrel', -(dw(-2.25) - 0.22), dk(-2.25), -2.25, { yaw: 0.2, scale: 1.05, cat: CAT.PROVISION, threshold: 0.20, deck: true });
     add('oak-barrel', (dw(-2.25) - 0.22), dk(-2.25), -2.25, { yaw: -0.3, scale: 1.05, cat: CAT.PROVISION, threshold: 0.45, deck: true });
+    add('cargo-crate', -(dw(-1.55) - 0.26), dk(-1.55), -1.55, { yaw: 0.15, scale: 1.04, cat: CAT.CARGO, threshold: 0.06, deck: true, variant: 20 });
+    add('cloth-bale', (dw(-1.55) - 0.26), dk(-1.55), -1.55, { yaw: -0.2, scale: 1.02, cat: CAT.CARGO, threshold: 0.18, deck: true, variant: 21 });
+    add('grain-sacks', -(dw(0.42) - 0.26), dk(0.42), 0.42, { yaw: 0.45, scale: 1.04, cat: CAT.CARGO, threshold: 0.36, deck: true, variant: 22 });
+    add('oak-barrel', (dw(0.42) - 0.26), dk(0.42), 0.42, { yaw: -0.4, scale: 1.04, cat: CAT.CARGO, threshold: 0.56, deck: true, variant: 23 });
   } else if (modelId === 'flying-cloud') {
     const d = LATER_SAIL_DESIGNS['flying-cloud'];
     const dk = (z) => modelDeck('flying-cloud', z);
@@ -259,6 +289,10 @@ export function buildPlayerVesselCargoSlots(modelId = 'nina') {
     add('anchor-buoy', 0.46, dk(-4.35), -4.35, { yaw: 0.4, scale: 1.05, cat: CAT.FITTING, deck: true });
     add('oak-barrel', -(dw(-2.2) - 0.20), dk(-2.2), -2.2, { yaw: 0.2, scale: 1.05, cat: CAT.PROVISION, threshold: 0.25, deck: true });
     add('oak-barrel', (dw(-2.2) - 0.20), dk(-2.2), -2.2, { yaw: -0.2, scale: 1.05, cat: CAT.PROVISION, threshold: 0.55, deck: true });
+    add('cargo-crate', -(dw(hz) - 0.24), dk(hz), hz, { yaw: 0.12, scale: 1.04, cat: CAT.CARGO, threshold: 0.06, deck: true, variant: 24 });
+    add('cloth-bale', (dw(hz) - 0.24), dk(hz), hz, { yaw: -0.15, scale: 1.02, cat: CAT.CARGO, threshold: 0.20, deck: true, variant: 25 });
+    add('grain-sacks', -(dw(hz + 0.65) - 0.24), dk(hz + 0.65), hz + 0.65, { yaw: 0.4, scale: 1.04, cat: CAT.CARGO, threshold: 0.40, deck: true, variant: 26 });
+    add('cargo-crate', (dw(hz + 0.65) - 0.24), dk(hz + 0.65), hz + 0.65, { yaw: -0.3, scale: 1.02, cat: CAT.CARGO, threshold: 0.60, deck: true, variant: 27 });
   } else {
     // Generic fallback for rowing/lateen/coastal vessels: compact waist provisions + fittings.
     try {
@@ -325,10 +359,13 @@ export function vesselDeckCargoObstacles(boat) {
   const sy = vesselVerticalScale(boat);
   const sz = (boat.length ?? h.runtime.length) / h.frame.length;
   const provFill = Math.max(0, Math.min(1, (boat.provisionDays ?? 45) / 60));
+  const cargoCap = Math.max(12, Math.min(100, Number(boat.cargoCapacityTonnes) || (boat.length ?? 20) * (boat.beam ?? 6) * 0.24));
+  const cargoFill = Math.max(0, Math.min(1, Math.max(0, Number(boat.cargoTonnes ?? 0)) / cargoCap));
   const out = [];
   for (const [idx, s] of buildPlayerVesselCargoSlots(id).entries()) {
     if (!s.deck) continue;
     if (s.cat === VESSEL_CARGO_CAT.PROVISION && provFill < s.threshold) continue;
+    if (s.cat === VESSEL_CARGO_CAT.CARGO && cargoFill < s.threshold) continue;
     const spec = PROP_MODELS.find((m) => m.id === s.prop);
     const half = Math.max(0.18, (spec?.metres ?? 0.7) * s.scale * 0.38);
     const height = Math.max(0.28, (spec?.metres ?? 0.7) * s.scale * 0.85);
@@ -441,7 +478,7 @@ export async function createVesselCargoGPU({ device, shader, scene }) {
       const sz = h ? (boat.length ?? h.runtime.length) / h.frame.length : 1;
       shipPoseQuaternion((boat.heading ?? 0) * VC_D2R, boat.pitch ?? 0, boat.roll ?? 0, quatScratch);
       const provFill = Math.max(0, Math.min(1, (boat.provisionDays ?? 45) / 60));
-      const cargoCap = Math.max(20, (boat.length ?? 20) * (boat.beam ?? 6) * 0.45);
+      const cargoCap = Math.max(12, Math.min(100, Number(boat.cargoCapacityTonnes) || (boat.length ?? 20) * (boat.beam ?? 6) * 0.24));
       const cargoTonnes = Math.max(0, Number(boat.cargoTonnes ?? 0));
       const cargoFill = Math.max(0, Math.min(1, cargoTonnes / cargoCap));
       const mask = cargoCommodityMask(cargoLedger ?? boat.cargo ?? boat.tradeCargo ?? null);
