@@ -134,41 +134,51 @@ const trunkCellHash = (cx, cz, mask) => (Math.imul(cx, 73856093) ^ Math.imul(cz,
 // tree the roots hold, its species, or is the wood that stands for it (forestTrunkShape).
 export function* prepareForestTrunkGridSteps(roots, count, speciesOf) {
   const shapes = speciesOf.map((species) => (typeof species === 'string' ? forestTrunkShape(species) : species));
-  const tree = new Float32Array(count * TRUNK_TREE_FLOATS), rootOf = new Uint32Array(count), shapeOf = new Uint8Array(count), cells = new Int32Array(count * 2);
+  // Size the open-addressing 16 m cell table by unique occupied cells (not 2 * total trees), growing only when
+  // load exceeds 0.5, and read `roots` in two passes so build peak never duplicates tree/rootOf/shapeOf/cells.
+  let size = 64;
+  const initialTarget = Math.min(4096, Math.max(64, count >> 3));
+  while (size < initialTarget) size *= 2;
+  let mask = size - 1, keyX = new Int32Array(size), keyZ = new Int32Array(size), filled = new Uint8Array(size), counts = new Uint32Array(size);
+  let uniqueCells = 0;
+  const growTable = () => {
+    const nextSize = size * 2, nextMask = nextSize - 1;
+    const nextKeyX = new Int32Array(nextSize), nextKeyZ = new Int32Array(nextSize), nextFilled = new Uint8Array(nextSize), nextCounts = new Uint32Array(nextSize);
+    for (let old = 0; old < size; old++) {
+      if (!filled[old]) continue;
+      const cx = keyX[old], cz = keyZ[old];
+      let h = trunkCellHash(cx, cz, nextMask);
+      while (nextFilled[h]) h = (h + 1) & nextMask;
+      nextFilled[h] = 1; nextKeyX[h] = cx; nextKeyZ[h] = cz; nextCounts[h] = counts[old];
+    }
+    size = nextSize; mask = nextMask; keyX = nextKeyX; keyZ = nextKeyZ; filled = nextFilled; counts = nextCounts;
+  };
   let n = 0, minY = Infinity, maxY = -Infinity, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, widest = 0;
   for (let i = 0; i < count; i++) {
     const at = i * TRUNK_ROOT_FLOATS, scale = roots[at + TRUNK_ROOT_SCALE], prototype = roots[at + TRUNK_ROOT_PROTOTYPE] | 0, shape = shapes[prototype];
     if (!(scale > 0) || !shape) continue;
-    const x = roots[at], y = roots[at + 1], z = roots[at + 2], yaw = roots[at + TRUNK_ROOT_YAW], reach = shape.reach * scale;
-    const t = n * TRUNK_TREE_FLOATS;
-    tree[t] = x; tree[t + 1] = y; tree[t + 2] = z; tree[t + 3] = scale; tree[t + 4] = Math.cos(yaw); tree[t + 5] = Math.sin(yaw);
-    tree[t + 6] = reach; tree[t + 7] = y + shape.bottom * scale; tree[t + 8] = y + shape.top * scale;
-    rootOf[n] = i;
-    shapeOf[n] = prototype;
-    cells[n * 2] = Math.floor(x / TRUNK_CELL_M);
-    cells[n * 2 + 1] = Math.floor(z / TRUNK_CELL_M);
-    if (tree[t + 7] < minY) minY = tree[t + 7];
-    if (tree[t + 8] > maxY) maxY = tree[t + 8];
+    const x = roots[at], y = roots[at + 1], z = roots[at + 2], reach = shape.reach * scale;
+    const lowY = y + shape.bottom * scale, highY = y + shape.top * scale;
+    if (lowY < minY) minY = lowY;
+    if (highY > maxY) maxY = highY;
     if (x < minX) minX = x;
     if (x > maxX) maxX = x;
     if (z < minZ) minZ = z;
     if (z > maxZ) maxZ = z;
     if (reach > widest) widest = reach;
-    n++;
-    if ((i & (TRUNK_TREES_PER_STEP - 1)) === 0) yield;
-  }
-  // An open table of the cells that hold a tree. A coast and its streamed sections can be 70 km across, mostly sea.
-  let size = 64;
-  while (size < n * 2) size *= 2;
-  const mask = size - 1, keyX = new Int32Array(size), keyZ = new Int32Array(size), filled = new Uint8Array(size), counts = new Uint32Array(size);
-  const slotOf = (cx, cz) => {
+    const cx = Math.floor(x / TRUNK_CELL_M), cz = Math.floor(z / TRUNK_CELL_M);
     let h = trunkCellHash(cx, cz, mask);
     while (filled[h] && (keyX[h] !== cx || keyZ[h] !== cz)) h = (h + 1) & mask;
-    return h;
-  };
-  for (let i = 0; i < n; i++) {
-    const h = slotOf(cells[i * 2], cells[i * 2 + 1]);
-    filled[h] = 1; keyX[h] = cells[i * 2]; keyZ[h] = cells[i * 2 + 1]; counts[h]++;
+    if (!filled[h]) {
+      if ((uniqueCells + 1) * 2 > size) {
+        growTable();
+        h = trunkCellHash(cx, cz, mask);
+        while (filled[h] && (keyX[h] !== cx || keyZ[h] !== cz)) h = (h + 1) & mask;
+      }
+      filled[h] = 1; keyX[h] = cx; keyZ[h] = cz; uniqueCells++;
+    }
+    counts[h]++;
+    n++;
     if ((i & (TRUNK_TREES_PER_STEP - 1)) === 0) yield;
   }
   const starts = new Uint32Array(size);
@@ -176,20 +186,26 @@ export function* prepareForestTrunkGridSteps(roots, count, speciesOf) {
   yield;
   // In cell order, so a query reads neighbours next to one another.
   const placed = new Uint32Array(size), sorted = new Float32Array(n * TRUNK_TREE_FLOATS), sortedRoot = new Uint32Array(n), sortedShape = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    const h = slotOf(cells[i * 2], cells[i * 2 + 1]), to = starts[h] + placed[h]++;
-    const src = i * TRUNK_TREE_FLOATS, dst = to * TRUNK_TREE_FLOATS;
-    sorted[dst] = tree[src];
-    sorted[dst + 1] = tree[src + 1];
-    sorted[dst + 2] = tree[src + 2];
-    sorted[dst + 3] = tree[src + 3];
-    sorted[dst + 4] = tree[src + 4];
-    sorted[dst + 5] = tree[src + 5];
-    sorted[dst + 6] = tree[src + 6];
-    sorted[dst + 7] = tree[src + 7];
-    sorted[dst + 8] = tree[src + 8];
-    sortedRoot[to] = rootOf[i];
-    sortedShape[to] = shapeOf[i];
+  for (let i = 0; i < count; i++) {
+    const at = i * TRUNK_ROOT_FLOATS, scale = roots[at + TRUNK_ROOT_SCALE], prototype = roots[at + TRUNK_ROOT_PROTOTYPE] | 0, shape = shapes[prototype];
+    if (!(scale > 0) || !shape) continue;
+    const x = roots[at], y = roots[at + 1], z = roots[at + 2], yaw = roots[at + TRUNK_ROOT_YAW], reach = shape.reach * scale;
+    const cx = Math.floor(x / TRUNK_CELL_M), cz = Math.floor(z / TRUNK_CELL_M);
+    let h = trunkCellHash(cx, cz, mask);
+    while (filled[h] && (keyX[h] !== cx || keyZ[h] !== cz)) h = (h + 1) & mask;
+    const to = starts[h] + placed[h]++;
+    const dst = to * TRUNK_TREE_FLOATS;
+    sorted[dst] = x;
+    sorted[dst + 1] = y;
+    sorted[dst + 2] = z;
+    sorted[dst + 3] = scale;
+    sorted[dst + 4] = Math.cos(yaw);
+    sorted[dst + 5] = Math.sin(yaw);
+    sorted[dst + 6] = reach;
+    sorted[dst + 7] = y + shape.bottom * scale;
+    sorted[dst + 8] = y + shape.top * scale;
+    sortedRoot[to] = i;
+    sortedShape[to] = prototype;
     if ((i & (TRUNK_TREES_PER_STEP - 1)) === 0) yield;
   }
   return { roots, count, trees: n, shapes, tree: sorted, rootOf: sortedRoot, shapeOf: sortedShape, mask, keyX, keyZ, filled, counts, starts, widest, minX, maxX, minZ, maxZ, minY, maxY };

@@ -586,12 +586,25 @@ export function meadowTreesSignature(region, trees) {
   return `${count}:${sum.toFixed(2)}`;
 }
 
+// Clears litter channels (high nibble of r + alpha) in-place while preserving crop fields, edges, and strip angles.
+export function clearMeadowLitter(map) {
+  if (!(map instanceof Uint8Array)) return;
+  for (let o = 0; o < map.length; o += 4) {
+    map[o] &= 15;
+    map[o + 3] = 0;
+  }
+}
+
 // The litter under every tree standing on the region, laid into a ground map's high bits of r (whose litter) and a
 // (how thick): where crowns overlap, the thickest.
 function layMeadowLitterPartRange(map, part, kStart, kEnd, x0, z0, step, inv, size, kinds) {
   let laid = 0;
+  const pad = 20 + 1.5 * step;
+  const minX = x0 - pad, maxX = x0 + size * step + pad, minZ = z0 - pad, maxZ = z0 + size * step + pad;
   for (let k = kStart; k < kEnd; k += 12) {
-    const x = part[k], y = part[k + 1], z = part[k + 2], scale = part[k + 3], kind = kinds[part[k + 8] | 0];
+    const x = part[k], z = part[k + 2];
+    if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
+    const y = part[k + 1], scale = part[k + 3], kind = kinds[part[k + 8] | 0];
     if (!kind || !(scale > 0) || y < -100) continue;
     const reach = Math.max(1.2, Math.min(16, kind.crown * scale * 0.9)) * 1.12;
     const outer = reach + 1.5 * step;
