@@ -23,6 +23,10 @@ import {
 import { firstMateBonuses } from './first-mate.js';
 import { repairVessel } from './vessel-damage.js';
 import { DEFAULT_DEPARTURE, voyageDateInEra } from './voyage/passage.js';
+import {
+  buildCaptainGenome, captainAgeAt, createHeirFromCaptain, genomeToHex, hexToGenome,
+  normalizeCaptainProfile, normalizeDynasty,
+} from './captain-profile.js';
 
 const WAGES_MORALE_GAIN = 0.1;
 
@@ -34,6 +38,7 @@ export function createCareerPort({
   onShipBought = () => {}, onRetired = () => {}, onBoardTrade = () => {}, onCharterEvent = () => {},
   onStandingChanged = () => {}, onRefitBought = () => {}, onFleetChanged = () => {},
   onOrdnanceResupplied = () => {}, onForaged = () => {},
+  onCaptainProfileChanged = () => {}, onHeirSucceeded = () => {},
 }) {
   let ledger = null;
   let cachedBoardState = null;
@@ -51,6 +56,8 @@ export function createCareerPort({
     ledger.standing = normalizeStanding(ledger.standing);
     ledger.marques = normalizeMarques(ledger.marques);
     ledger.forageLog = normalizeForageLog(ledger.forageLog);
+    ledger.captainProfile = normalizeCaptainProfile(ledger.captainProfile, dateMs());
+    ledger.dynasty = normalizeDynasty(ledger.dynasty);
     for (const [portId, snapshot] of Object.entries(boardMarkets)) setBoardMarket(ledger, portId, snapshot);
     return ledger;
   };
@@ -134,6 +141,54 @@ export function createCareerPort({
     // A new life in the same tab starts from whatever the save now says.
     reset() { ledger = null; cachedBoardState = null; },
     get purse() { return load().purse; },
+    getCaptainProfile() { return load().captainProfile; },
+    getDynasty() { return load().dynasty; },
+    setCaptainProfile(patch) {
+      const current = load();
+      const prev = current.captainProfile;
+      const mergedRaw = { ...prev, ...(patch ?? {}) };
+      const resetBaseGenome = patch?.ancestry != null && patch.ancestry !== prev.ancestry
+        || (Number.isInteger(patch?.seed) && patch.seed !== prev.seed);
+      const baseGenome = resetBaseGenome ? null : hexToGenome(prev.genomeHex);
+      if (patch?.genomeHex && /^[0-9a-fA-F]{128}$/.test(patch.genomeHex)) {
+        mergedRaw.genomeHex = patch.genomeHex;
+      } else {
+        const nextPre = normalizeCaptainProfile({ ...mergedRaw, genomeHex: '' }, dateMs());
+        mergedRaw.genomeHex = genomeToHex(buildCaptainGenome(nextPre, baseGenome));
+      }
+      const next = normalizeCaptainProfile(mergedRaw, dateMs());
+      current.captainProfile = next;
+      save();
+      onCaptainProfileChanged(next);
+      return next;
+    },
+    passHelmToHeir({ heirName = null, heirSex = null, spouseAncestry = null, seed = null } = {}) {
+      const port = getPort();
+      const current = load();
+      const nowMs = dateMs();
+      const worth = careerWorth(era, current, { value: value(), hullIntegrity: boat.damage?.hullIntegrity ?? 1, hullMassOf });
+      const res = createHeirFromCaptain(current.captainProfile, {
+        dateMs: nowMs,
+        heirName,
+        heirSex,
+        spouseAncestry,
+        dynasty: current.dynasty,
+        portName: port?.name ?? 'Lisbon',
+        worth,
+        portsVisited: current.portsVisited?.length ?? 1,
+        prizesTaken: current.prizesTaken ?? 0,
+        seed,
+      });
+      passDays(Math.round(res.yearsPassed * 365.2425));
+      current.captainProfile = res.heirProfile;
+      current.dynasty = res.dynasty;
+      current.wagesPaidMs = dateMs();
+      save();
+      onCaptainProfileChanged(res.heirProfile);
+      const out = { ok: true, ...res, heir: res.heirProfile, heirAge: Math.round(captainAgeAt(res.heirProfile, dateMs())), port };
+      onHeirSucceeded(out);
+      return out;
+    },
     // Coin that comes aboard at sea, such as a prize's strongbox.
     earn(amount, { prize = false } = {}) {
       load().purse += amount;
@@ -433,6 +488,9 @@ export function createCareerPort({
           maxActive: CHARTER_MAX_ACTIVE,
           completed: current.completedCharters ?? 0,
         },
+        captainProfile: current.captainProfile,
+        captainAge: captainAgeAt(current.captainProfile, date),
+        dynasty: current.dynasty,
         worth,
       };
     },

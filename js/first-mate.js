@@ -9,6 +9,7 @@ import { createDeckhand, garrisonEnlist } from './crew.js';
 import { CREW_FACE_SPEAKER_MATE_ID } from './crew-continuum-draw.js';
 import { crewAdvanceWalk } from './crew-motion.js';
 import { gltfTRS } from './gltf.js';
+import { CAPTAIN_DEFAULT_EPOCH_MS, PLAYER_CAPTAIN_FACE_IDENTITY, applyCaptainProfileToActor, birthDateForAge } from './captain-profile.js';
 
 // A seaman's coat and breeches, in linear colour.
 const MATE_COAT = Object.freeze([0.035, 0.07, 0.16]), MATE_BREECHES = Object.freeze([0.3, 0.25, 0.17]);
@@ -27,6 +28,7 @@ export function createMateFigure(person = null, shipCaptain = null) {
     figure = createDeckhand();
     const people = person.people ?? null;
     Object.assign(figure, { id: 'first-mate', role: 'First mate', stationKind: 'mate', garrison: true, indigenous: people != null, cultureId: people, modelVariant: 'colonial', crewIndex: 0, faceIdentity: CREW_FACE_SPEAKER_MATE_ID,
+      birthDateMs: Number.isFinite(person.birthDateMs) ? person.birthDateMs : birthDateForAge(person.age ?? 30, person.hiredAtDateMs ?? CAPTAIN_DEFAULT_EPOCH_MS),
       time: 0, walkTime: 0, walk: 0, brace: 0, work: 0, yaw: 0, visible: false, shirt: [...MATE_COAT], trousers: [...MATE_BREECHES], dress: 0, stuck: 0, placed: false });
     garrisonEnlist(figure, { ...person, of: 'mate' });
   }
@@ -35,6 +37,11 @@ export function createMateFigure(person = null, shipCaptain = null) {
   Object.assign(captainFigure, {
     id: shipCaptain?.id ?? 'player-captain', name: shipCaptain?.name ?? 'Captain', role: 'Captain',
     sex: capSex, stationKind: 'captain', garrison: true, indigenous: false, modelVariant: 'colonial', crewIndex: figure ? 1 : 0,
+    faceIdentity: PLAYER_CAPTAIN_FACE_IDENTITY,
+    birthDateMs: Number.isFinite(shipCaptain?.birthDateMs) ? shipCaptain.birthDateMs : birthDateForAge(shipCaptain?.soul?.age ?? 26, CAPTAIN_DEFAULT_EPOCH_MS),
+    genome: shipCaptain?.genome ?? null,
+    biometrics: shipCaptain?.biometrics ?? null,
+    soul: shipCaptain?.soul ? { ...shipCaptain.soul } : { id: PLAYER_CAPTAIN_FACE_IDENTITY, name: shipCaptain?.name ?? 'Captain', sex: capSex === 'male' ? 'm' : 'f', age: 26 },
     time: 0, walkTime: 0, walk: 0, brace: 0, work: 0, yaw: 0, visible: false,
     shirt: shipCaptain?.shirt ? [...shipCaptain.shirt] : [0.06, 0.08, 0.14],
     trousers: shipCaptain?.trousers ? [...shipCaptain.trousers] : [0.12, 0.10, 0.09],
@@ -42,18 +49,26 @@ export function createMateFigure(person = null, shipCaptain = null) {
     hair: shipCaptain?.hair ? [...shipCaptain.hair] : captainFigure.hair,
     hat: shipCaptain?.hat ? [...shipCaptain.hat] : captainFigure.hat,
     face: shipCaptain?.face ? [...shipCaptain.face] : captainFigure.face,
-    dress: 0, placed: false,
+    dress: Number.isFinite(shipCaptain?.dress) ? shipCaptain.dress : 0,
+    compMask: Number.isFinite(shipCaptain?.compMask) ? shipCaptain.compMask : 0,
+    placed: false,
   });
   // A captain whose ship brings no look of theirs wears one of the company's faces, under their own name and post.
   if (!captainFigure.skin || !captainFigure.hair || !captainFigure.face) {
-    const { name, role, stationKind } = captainFigure;
+    const { name, role, stationKind, faceIdentity, birthDateMs } = captainFigure;
     garrisonEnlist(captainFigure, { id: 1, name, sex: captainFigure.sex === 'male' ? 'm' : 'f' });
-    Object.assign(captainFigure, { name, role, stationKind, soul: null });
+    Object.assign(captainFigure, { name, role, stationKind, faceIdentity, birthDateMs });
   }
   const port = { instances: [{ prefabId: 'first-mate' }], center: { x: 0, z: 0 } };
   const garrison = { port, origin: [0, 0, 0], soldiers: figure ? [figure, captainFigure] : [captainFigure], byBuilding: new Map(), units: [], time: 0, dateMs: null, watch: null };
   port.garrison = garrison;
   return { person: person ?? null, figure, captainFigure, garrison, port };
+}
+
+/** Updates the ashore Captain figure's live diploid genome, sex, age, coat dye, and groom mask in place. */
+export function syncMateFigureAppearance(mate, profile, dateMs = CAPTAIN_DEFAULT_EPOCH_MS) {
+  if (!mate?.captainFigure || !profile) return null;
+  return applyCaptainProfileToActor(mate.captainFigure, profile, dateMs);
 }
 
 const mateTurn = (yaw, desired, most) => { const angle = Math.atan2(Math.sin(desired - yaw), Math.cos(desired - yaw)); return yaw + Math.max(-most, Math.min(most, angle)); };

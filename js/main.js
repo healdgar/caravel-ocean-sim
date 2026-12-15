@@ -37,7 +37,24 @@ import {lookoutEyeHeight} from './voyage/landfall-approach.js';
 import { DEFAULT_DEPARTURE, NM_PER_LEAGUE, serializeVoyage, normaliseVoyageEra, easeSky, weatherEaseSeconds } from './voyage/passage.js';
 import { resetActiveIndigenousSovereigntyState } from './indigenous-sovereignty.js';
 import { coastalRegionStageURL } from './landfall.js';
-import { showCareerPrompt, showSceneNotice, showPortPanel, showOpeningLogCard, showForageCard, showCareerEnding, createMissionTracker, careerMoney } from './career-ui.js';
+import { showCareerPrompt, showSceneNotice, showPortPanel, showOpeningLogCard, showForageCard, showCareerEnding, createMissionTracker, careerMoney, mountCaptainCustomizer } from './career-ui.js';
+import {
+  CAPTAIN_YEAR_MS,
+  PLAYER_CAPTAIN_FACE_IDENTITY,
+  ageFromBirthDate,
+  captainAgeAt,
+  captainHonorifics,
+  compactProfileToUrlParam,
+  createDefaultCaptainProfile,
+  normalizeCaptainProfile,
+  parseProfileFromUrlParam,
+} from './captain-profile.js';
+import {
+  PLAYER_EMOTES,
+  createPlayerEmoteController,
+  mountPlayerEmoteTray,
+  parseEmoteVoiceCommand,
+} from './player-emotes.js';
 import { charterActiveObjective, charterDistanceNm, charterBearingDeg } from './career-charters.js';
 import { sanitizeCardProse, describeMateQualities, evaluateMateCandidate, resolveWalkableMateLeads, computeLeadNav, formatLeadDirection, buildMarketRumorIntel, citizenQuickTopics, answerCitizenQuestion } from './ashore-discourse.js';
 import { createOpeningArcController, formatAshoreLeadCue } from './career-opening.js';
@@ -133,7 +150,7 @@ import { createBoardArmies } from './board-armies.js';
 import { createBoardLife } from './board-life.js';
 import { BOARD_KEEP_CAREER, boardKeepDescriptor, forgetKeptBoards, keepBoard, keptBoard } from './board-keep.js';
 import { resolveBakedBoardYear } from './board-model.js';
-import { boardFolkStreets, boardFolkStreetsAsync, folkDoing, watchDoing } from './board-folk.js';
+import { boardFolkStreets, boardFolkStreetsAsync, folkDoing, watchDoing, refreshTownsfolkAges } from './board-folk.js';
 import { createFolkCard, folkCardFacts, folkSoulOfTitle } from './folk-card.js';
 import { createBuildingCard } from './building-card.js';
 import { createStoryteller, mateShortlist, storytellerScene } from './storyteller.js';
@@ -141,7 +158,7 @@ import { createFacialSpeech } from './facial-speech.js';
 import { buildNpcLiveTools, classifyNpcVoiceAuthority, createGeminiLiveController } from './gemini-live.js';
 import { createLiveChatDock } from './live-chat-dock.js';
 import { createAshoreLocomotion, resetAshoreLocomotion, stepAshoreLocomotion } from './ashore-locomotion.js';
-import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses } from './first-mate.js';
+import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses, syncMateFigureAppearance } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
 import { WALKER_WORDS, bridgeSurfaceAt, townSolids } from './town-streets.js';
@@ -1664,6 +1681,9 @@ async function main() {
   // Chart Course voyage (covert time warp); created once the dock/UI exists.
   let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, arrivalDebrief = null, refreshArrivalDebrief = null, combatHud = null, placeMateBarRef = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
   const liveDockActions = { toggleMic: null, sendText: null, end: null };
+  let captainProfile = null, captainProfileCustomized = false, captainCustomizer = null, captainPreviewSaved = null, lastAgedYear = null;
+  let playerEmotes = null, emoteTray = null, emoteToggleBtn = null;
+  let applyLiveCaptainProfile = null, syncLivingAges = null, maybeTriggerSpokenEmote = null, captainDiscourseContext = null;
   let sessionIntelLedger = normalizeIntelLedger(continuedCareer?.career?.intelLedger);
   const boardHistoricalLog = [];
   let skySun = NaN, skyHaze = NaN, skyHeight = NaN;
@@ -2453,6 +2473,8 @@ async function main() {
     if (castleDuel.active) { if (castleDuel.freeView && DUEL_FLY_KEYS.has(e.code)) keys[e.code] = true; return; }
     // Photo & Movie Studio hotkeys (O exit, H hide UI, Enter snap PNG, R record movie, P freeze, G guides, 1/2/3 A->B track).
     if (photoMode?.handleKeyDown(e)) return;
+    // Captain Emotes tray (G toggles tray; 1-9, 0 trigger emotes while open; never steals broadside test hotkey).
+    if (!BROADSIDE_SCENARIO && emoteTray?.handleKeyDown?.(e)) return;
     if (e.code === 'KeyO' && !e.repeat && photoMode) { photoMode.enter(); e.preventDefault(); return; }
     // Space jumps when ashore or lifts the free camera; it must not also press whichever button was clicked last.
     if (e.code === 'Space' && cameraMode === 'free') {
@@ -2802,6 +2824,7 @@ async function main() {
       ashore.y=ashore.loco.y;
       ashore.z=ashore.loco.z;
       ashore.landMotion=lm;
+      if(ashore.loco.speed>0.45&&playerEmotes?.isActive?.())playerEmotes.cancel();
       placeAshoreCamera(dt,false);
       syncPlayerCaptain();
       return;
@@ -3170,9 +3193,211 @@ async function main() {
   function setCaptainOpen(open){
     captainPanel.hidden=!open;document.body.classList.toggle('captain-open',open);captainButton.setAttribute('aria-expanded',String(open));
     if(open){try{folkCard?.hide?.();}catch{}try{buildingCard?.hide?.();}catch{}setPerformanceOpen(false);setPanelOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);if(document.pointerLockElement)document.exitPointerLock();captainHide.focus({preventScroll:true});}
+    else{captainCustomizer?.close?.();}
   }
   captainButton.onclick=()=>setCaptainOpen(captainPanel.hidden);
   addEventListener('keydown',e=>{if(e.key==='Escape'&&!captainPanel.hidden)captainHide.click();});
+  // Canonical Captain identity, live 48-locus customizer, continuous aging clock, and 206-bone GPU emotes.
+  {
+    const safeCaptainDateMs=()=>{
+      const v=voyageCtl?.voyage?.dateMs;
+      if(Number.isFinite(v))return v;
+      const d=Date.parse(astronomy?.state?.date);
+      return Number.isFinite(d)?d:(continuedCareer?.voyage?.dateMs??DEFAULT_DEPARTURE.dateMs);
+    };
+    const urlCap=qs.has('cap')?parseProfileFromUrlParam(qs.get('cap'),safeCaptainDateMs()):null;
+    const savedCap=continuedCareer?.career?.captainProfile?normalizeCaptainProfile(continuedCareer.career.captainProfile,safeCaptainDateMs()):null;
+    captainProfile=urlCap??savedCap??createDefaultCaptainProfile({dateMs:safeCaptainDateMs()});
+    captainProfileCustomized=Boolean(urlCap||savedCap);
+
+    captainDiscourseContext=()=>{
+      const p=captainProfile??createDefaultCaptainProfile({dateMs:safeCaptainDateMs()});
+      const hon=captainHonorifics(p);
+      const age=Math.round(captainAgeAt(p,safeCaptainDateMs()));
+      const gen=careerPort?.getDynasty?.()?.generation??1;
+      return {name:p.name,sex:p.sex,age,generation:gen,...hon};
+    };
+
+    const openCaptainPreview=()=>{
+      if(!captainPreviewSaved){
+        captainPreviewSaved={
+          mode:cameraMode,
+          orbit:{...shipOrbit},
+          ashoreThirdPerson:ashore.thirdPerson,
+          camYaw:cam.yaw,
+          camPitch:cam.pitch,
+        };
+      }
+      if(ashore.on){
+        ashore.thirdPerson=true;
+        cam.yaw=ashore.loco.yaw+Math.PI;
+        cam.pitch=-0.06;
+        placeAshoreCamera(0,true);
+        updateAshoreHud?.();
+      }else{
+        setCameraMode('ship');
+        shipOrbit.fleet=false;
+        shipOrbit.wildlife=false;
+        shipOrbit.distance=Math.min(shipOrbit.distance,7.2);
+        shipOrbit.elevation=0.14;
+        shipOrbit.yaw=boat.heading*D2R+0.52;
+        shipOrbit.panX=0;shipOrbit.panY=0;shipOrbit.panZ=0;
+      }
+    };
+    const closeCaptainPreview=()=>{
+      if(!captainPreviewSaved)return;
+      const prev=captainPreviewSaved;
+      captainPreviewSaved=null;
+      if(ashore.on){
+        ashore.thirdPerson=prev.ashoreThirdPerson;
+        cam.yaw=prev.camYaw;
+        cam.pitch=prev.camPitch;
+        placeAshoreCamera(0,true);
+        updateAshoreHud?.();
+      }else{
+        Object.assign(shipOrbit,prev.orbit);
+        if(cameraMode!==prev.mode)setCameraMode(prev.mode);
+      }
+    };
+
+    applyLiveCaptainProfile=(profile,{persist=true,markCustom=true}={})=>{
+      const dateMs=safeCaptainDateMs();
+      const next=normalizeCaptainProfile(profile,dateMs);
+      captainProfile=next;
+      if(markCustom)captainProfileCustomized=true;
+      if(persist&&careerPort?.setCaptainProfile)careerPort.setCaptainProfile(next);
+      vessels[0]?.crew?.syncCaptainAppearance?.(next,{dateMs});
+      if(mateAshore){
+        syncMateFigureAppearance(mateAshore,next,dateMs);
+        mateSoldiers?.refreshAppearance?.();
+      }
+      captainCustomizer?.sync?.();
+      if(markCustom)syncBrowserUrlState?.(performance.now(),true);
+      return next;
+    };
+
+    syncLivingAges=(force=false)=>{
+      const dateMs=safeCaptainDateMs();
+      if(!Number.isFinite(dateMs))return;
+      const yr=Math.floor(dateMs/CAPTAIN_YEAR_MS);
+      if(!force&&yr===lastAgedYear)return;
+      lastAgedYear=yr;
+      vessels[0]?.crew?.syncAges?.(dateMs);
+      if(firstMate&&Number.isFinite(firstMate.birthDateMs)){
+        firstMate.age=Math.round(ageFromBirthDate(firstMate.birthDateMs,dateMs,firstMate.age??30));
+      }
+      if(mateAshore){
+        if(mateAshore.figure?.soul&&Number.isFinite(mateAshore.figure.birthDateMs)){
+          mateAshore.figure.soul.age=Math.round(ageFromBirthDate(mateAshore.figure.birthDateMs,dateMs,mateAshore.figure.soul.age??30));
+        }
+        if(mateAshore.captainFigure?.soul&&captainProfile){
+          mateAshore.captainFigure.soul.age=Math.round(captainAgeAt(captainProfile,dateMs));
+        }
+        mateSoldiers?.refreshAppearance?.();
+      }
+      if(terrain?.port?.streets&&refreshTownsfolkAges(terrain.port.streets,dateMs)){
+        townsfolk?.refresh?.(terrain.port);
+      }
+      captainCustomizer?.sync?.();
+    };
+
+    captainCustomizer=mountCaptainCustomizer(captainBody,{
+      getProfile:()=>captainProfile,
+      getDateMs:safeCaptainDateMs,
+      getDynasty:()=>careerPort?.getDynasty?.()??{generation:1,ancestors:[]},
+      onChange:next=>applyLiveCaptainProfile(next,{persist:true,markCustom:true}),
+      onOpenPreview:openCaptainPreview,
+      onClosePreview:closeCaptainPreview,
+    });
+
+    const gatherNearbyEmoteActors=()=>{
+      const actors=[];
+      if(ashore.on){
+        if(mateAshore?.figure?.visible){
+          const f=mateAshore.figure;
+          actors.push({identity:CREW_FACE_SPEAKER_MATE_ID,sex:f.sex,distM:Math.hypot((f.position[0]??0)-ashore.x,(f.position[2]??0)-ashore.z)});
+        }
+        const entries=typeof gatherStreetEntries==='function'?gatherStreetEntries():[];
+        for(let i=0;i<entries.length;i++){
+          const e=entries[i];
+          const p=e?.position;
+          if(!p)continue;
+          const d=Math.hypot(p.x-ashore.x,p.z-ashore.z);
+          if(d<=12)actors.push({identity:e.index>>>0,sex:e.soul?.sex==='f'?'female':'male',distM:d});
+        }
+      }else{
+        const crewList=vessels[0]?.crew?.state?.crew??[];
+        const cap=crewList.find(s=>s.role==='Captain'||s.roles?.includes?.('captain'));
+        if(cap){
+          for(let i=0;i<crewList.length;i++){
+            const s=crewList[i];
+            if(!s||s===cap||!Number.isInteger(s.faceIdentity))continue;
+            const d=Math.hypot((s.position[0]??0)-(cap.position[0]??0),(s.position[2]??0)-(cap.position[2]??0));
+            if(d<=12)actors.push({identity:s.faceIdentity>>>0,sex:s.sex,distM:d});
+          }
+        }
+      }
+      return actors;
+    };
+
+    const ensureEmoteVisible=()=>{
+      if(ashore.on&&!ashore.thirdPerson){
+        ashore.thirdPerson=true;
+        cam.pitch=-0.14;
+        placeAshoreCamera(0,true);
+        updateAshoreHud?.();
+      }else if(!ashore.on&&cameraMode==='boat'){
+        setCameraMode('ship');
+        shipOrbit.fleet=false;shipOrbit.wildlife=false;
+        shipOrbit.distance=Math.min(shipOrbit.distance,8.5);
+        shipOrbit.elevation=0.16;
+      }
+    };
+
+    playerEmotes=createPlayerEmoteController({
+      getCaptainIdentity:()=>PLAYER_CAPTAIN_FACE_IDENTITY,
+      getCaptainSex:()=>captainProfile?.sex??'female',
+      getNearbyActors:gatherNearbyEmoteActors,
+      onStateChange:()=>{
+        emoteTray?.sync?.();
+        emoteToggleBtn?.classList?.toggle?.('is-active',playerEmotes.isActive());
+      },
+    });
+    emoteTray=mountPlayerEmoteTray(document.body,{
+      controller:playerEmotes,
+      onTrigger:()=>ensureEmoteVisible(),
+    });
+    maybeTriggerSpokenEmote=text=>{
+      const hit=parseEmoteVoiceCommand(text);
+      if(!hit||!playerEmotes)return null;
+      if(hit.action==='stop'){playerEmotes.cancel();return hit;}
+      if(!hit.emote)return null;
+      ensureEmoteVisible();
+      return playerEmotes.trigger(hit.emote.id,performance.now()*0.001);
+    };
+
+    // Apply initial captain profile to the flagship company immediately.
+    vessels[0]?.crew?.syncCaptainAppearance?.(captainProfile,{dateMs:safeCaptainDateMs()});
+
+    window.oceanCaptainProfile={
+      get:()=>captainProfile,
+      set:patch=>applyLiveCaptainProfile({...captainProfile,...patch},{persist:true,markCustom:true}),
+      openCustomizer:()=>{setCaptainOpen(true);captainCustomizer?.open?.();},
+      closeCustomizer:()=>captainCustomizer?.close?.(),
+      age:()=>captainAgeAt(captainProfile,safeCaptainDateMs()),
+      dynasty:()=>careerPort?.getDynasty?.()??{generation:1,ancestors:[]},
+      passHelmToHeir:opts=>careerPort?.passHelmToHeir?.(opts)??null,
+    };
+    window.oceanEmotes={
+      list:PLAYER_EMOTES,
+      trigger:id=>{ensureEmoteVisible();return playerEmotes.trigger(id,performance.now()*0.001);},
+      cancel:()=>playerEmotes.cancel(),
+      toggleTray:()=>emoteTray.toggle(),
+      isOpen:()=>emoteTray.isOpen(),
+      sample:()=>playerEmotes.sample(performance.now()*0.001),
+      applyRemotePacket:pkt=>playerEmotes.applyRemotePacket(pkt,performance.now()*0.001),
+    };
+  }
   const crewStatus=document.createElement('p');crewStatus.id='crew-status';crewStatus.setAttribute('role','status');crewStatus.textContent=crewError||'Sea watch · 12 aboard';captainBody.append(crewStatus);
   const orderButtons=new Map(),orders=document.createElement('div');orders.className='captain-orders';
   for(const order of CAPTAIN_ORDERS){
@@ -3549,13 +3774,22 @@ async function main() {
     vessels[0].pose?.updateDamage?.(boat);
   };
   let playerWreckRaised = false;
+  const withCaptainUrlParam = (rawUrl) => {
+    try {
+      if (!captainProfile || !captainProfileCustomized) return rawUrl;
+      const u = new URL(String(rawUrl), location.href);
+      const enc = compactProfileToUrlParam(captainProfile, voyageCtl?.voyage?.dateMs ?? DEFAULT_DEPARTURE.dateMs);
+      if (enc) u.searchParams.set('cap', enc);
+      return u.toString();
+    } catch { return rawUrl; }
+  };
   let lastUrlSyncMs = 0;
   const syncBrowserUrlState = (now = performance.now(), force = false) => {
     if (IS_HEADLESS_TEST && !force) return;
     if (!force && now - lastUrlSyncMs < 4000) return;
     lastUrlSyncMs = now;
     try {
-      const url = createShareLink(location.href, P, boat, cameraMode, buildShareCameraPayload());
+      const url = withCaptainUrlParam(createShareLink(location.href, P, boat, cameraMode, buildShareCameraPayload()));
       history.replaceState(null, '', url);
       if (!sharePanel.hidden) shareInput.value = url;
     } catch { /* standalone file */ }
@@ -3589,7 +3823,7 @@ async function main() {
     }
   } catch {}
   shareButton.onclick = async () => {
-    const url = createShareLink(location.href, P, boat, cameraMode, buildShareCameraPayload());
+    const url = withCaptainUrlParam(createShareLink(location.href, P, boat, cameraMode, buildShareCameraPayload()));
     setPanelOpen(false);setBoatOpen(false);setCaptainOpen(false);setCameraOpen(false);landfallUI.close();warpUI?.close?.();
     setShareOpen(true); shareInput.value = url;
     // Also leave a shareable address in the browser if clipboard access is unavailable.
@@ -4524,6 +4758,23 @@ async function main() {
         reloadAtPort(port,modelId);
       },
       onRetired:ending=>showCareerEnding(document.body,ending,{onNewLife:()=>{location.href=location.pathname;}}),
+      onCaptainProfileChanged:profile=>applyLiveCaptainProfile?.(profile,{persist:false,markCustom:true}),
+      onHeirSucceeded:res=>{
+        const heir=res?.heirProfile??res?.heir;
+        if(!heir)return;
+        applyLiveCaptainProfile?.(heir,{persist:false,markCustom:true});
+        syncLivingAges?.(true);
+        const hon=captainHonorifics(heir);
+        const ageNow=Math.round(captainAgeAt(heir,gameDateMs()));
+        const yrs=res.yearsPassed??res.yearsElapsed??20;
+        const msg=`Generation ${res.dynasty.generation}: ${hon.title} ${heir.name} (age ${ageNow}) takes the helm ${yrs} years on.`;
+        voyageCtl?.logExternal?.(msg,'order');
+        voyageCtl?.showToast?.(msg,9);
+        portDamage?.setClock?.(gameDateMs);
+        updateCrewUI();
+        updatePortCall();
+        helm?.update?.(performance.now(),true);
+      },
       onStandingChanged:res=>{
         if(!res)return;
         const sign=res.delta>0?'+':'';
@@ -4582,6 +4833,15 @@ async function main() {
         }).catch(()=>{});
       },
     });
+    if(careerPort){
+      const storedCap=careerPort.getCaptainProfile?.();
+      if(!qs.has('cap')&&storedCap){
+        applyLiveCaptainProfile?.(storedCap,{persist:false,markCustom:Boolean(continuedCareer?.career?.captainProfile)});
+      }else if(captainProfile&&captainProfileCustomized){
+        careerPort.setCaptainProfile?.(captainProfile);
+      }
+      captainCustomizer?.sync?.();
+    }
     const missionHud=createMissionTracker(document.body,{
       onPlot:c=>plotCharterCourse(c,{openChart:false}),
       onOpenChart:c=>plotCharterCourse(c,{openChart:true}),
@@ -5420,6 +5680,16 @@ async function main() {
         modalOpen:Boolean(portPanel||chartDrawer?.isOpen),
         diegetic:document.body.classList.contains('diegetic-mode'),
       });
+      const openingActions=document.querySelector('#career-opening-card .opening-log-actions');
+      if(openingActions&&!openingActions.querySelector('[data-action="opening-customize"]')){
+        const custBtn=document.createElement('button');
+        custBtn.type='button';
+        custBtn.className='port-button';
+        custBtn.dataset.action='opening-customize';
+        custBtn.textContent='Customize Captain';
+        custBtn.onclick=()=>{setCaptainOpen(true);captainCustomizer?.open?.();};
+        openingActions.append(custBtn);
+      }
       placeMateBarRef?.();
     };
     setInterval(updatePortCall,500);
@@ -5525,6 +5795,7 @@ async function main() {
       if(folkCard?.open)folkCard.hide();
       buildingCard?.hide?.();
       openingArc?.dismiss?.();
+      emoteTray?.close?.();
     }
     syncOpeningArc?.();
     liveChatDock?.setDiegeticMode?.(next);
@@ -5596,6 +5867,12 @@ async function main() {
     labelCore(chartBtnEl,'Chart');
     labelCore(captainButton,'Captain');
     labelCore(cameraButton,'View');
+    emoteToggleBtn=document.createElement('button');
+    emoteToggleBtn.id='emote-toggle';emoteToggleBtn.type='button';emoteToggleBtn.className='icon-button dock-core-btn';
+    emoteToggleBtn.title='Captain emotes & dances (G)';
+    emoteToggleBtn.setAttribute('aria-label','Captain emotes');
+    emoteToggleBtn.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10V5a2 2 0 0 0-4 0v9"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.3L3.3 17a2 2 0 0 1 2.8-2.8L7 15"/></svg><span class="dock-label">Emote</span>';
+    emoteToggleBtn.onclick=()=>emoteTray?.toggle?.();
     const toolsToggle=document.createElement('button');
     toolsToggle.id='dock-tools-toggle';toolsToggle.type='button';toolsToggle.className='icon-button dock-core-btn';
     toolsToggle.title='Sandbox, camera & performance tools';
@@ -5612,8 +5889,15 @@ async function main() {
       if(!skipLayout)layoutControls();
     };
     toolsToggle.onclick=()=>setToolsOpen(cameraDock.dataset.toolsOpen!=='1');
-    cameraDock.replaceChildren(...[chartBtnEl,captainButton,cameraButton,voyageBtnEl,toolsToggle,toolsGroup].filter(Boolean));
+    cameraDock.replaceChildren(...[chartBtnEl,captainButton,emoteToggleBtn,cameraButton,voyageBtnEl,toolsToggle,toolsGroup].filter(Boolean));
     setToolsOpen(startToolsOpen,true);
+    // Floating Photo-Mode Emote shortcut so players can trigger jigs/salutes/waves while composing shots.
+    const photoEmoteBtn=document.createElement('button');
+    photoEmoteBtn.id='photo-emote-shortcut';photoEmoteBtn.type='button';
+    photoEmoteBtn.textContent='Emotes';
+    photoEmoteBtn.title='Trigger Captain emotes & dances during Photo Mode';
+    photoEmoteBtn.onclick=()=>emoteTray?.toggle?.();
+    document.body.append(photoEmoteBtn);
   }
   panel.before(cameraDock);
   addEventListener('keydown',e=>{
@@ -5626,6 +5910,7 @@ async function main() {
     if(!sharePanel.hidden)closeShare.click();
     if(!performancePanel.hidden)performanceClose.click();
     if(warpUI?.isOpen?.())warpUI.close();
+    if(emoteTray?.isOpen?.())emoteTray.close();
   });
   // Keep controls in the visible viewport, including browser bars and keyboards.
   function layoutControls(){
@@ -7621,7 +7906,8 @@ async function main() {
       const isAdult=!Number.isFinite(soul.age)||soul.age>=16;
       const canRecruitMate=Boolean(isBoardSoul&&!isMyMate&&isAdult&&boardLife?.state==='alive'&&hasLivePortContact());
       const portName=rawPortName()||terrain?.region?.name?.split(' · ')?.[0]||'Lisboa';
-      const evaluation=evaluateMateCandidate(soul,card,{era:NEW_WORLD_ERA,firstMate,portName});
+      const capCtx=captainDiscourseContext?.()??null;
+      const evaluation=evaluateMateCandidate(soul,card,{era:NEW_WORLD_ERA,firstMate,portName,captain:capCtx});
       const actions=document.createElement('div');actions.className='folk-actions';
       const chatLog=document.createElement('ol');chatLog.className='folk-chat-log';
       const appendCardTurn=(who,text,isPlayer=false)=>{
@@ -7721,6 +8007,7 @@ async function main() {
           works:terrain?.portWorks?.()??null,
           era:NEW_WORLD_ERA,
           firstMate,
+          captain:capCtx,
         });
         if(reply.discoveredLeads?.length){
           recordDiscoveredLeads?.(reply.discoveredLeads);
@@ -8743,6 +9030,7 @@ async function main() {
     }
   };
   liveDockActions.sendText=async(txt)=>{
+    maybeTriggerSpokenEmote?.(txt);
     if(geminiLive.state==='connected'){
       geminiLive.sendText(txt);
     }else if(liveSession?.resumeFn){
@@ -8791,6 +9079,7 @@ async function main() {
     },
     onTranscript:ev=>{
       if(!ev?.text)return;
+      if(ev.role==='user')maybeTriggerSpokenEmote?.(ev.text);
       if(liveChatDock?.active)liveChatDock.appendTurn(ev);
       if(liveSession?.kind==='mate')storyteller?.showLiveTurn?.(ev);
     },
@@ -8844,7 +9133,7 @@ async function main() {
       authority,
       tools,
       onTool:(name,args)=>handleLiveTool(name,args,{soul:firstMate,authority,canRecruitMate:false,isCrewOrMate:true}),
-      greetingText:greetingText||'The captain has turned to speak with you. Give a brief, lively greeting and await orders.',
+      greetingText:greetingText||`The captain (${knows.captain?.title??'Captain'} ${knows.captain?.name??''}, ${knows.captain?.sex==='female'?'she/her':'he/him'}, age ${knows.captain?.age??26}${knows.captain?.generation>1?`, generation ${knows.captain.generation}`:''}) has turned to speak with you. Address them naturally and await orders.`,
     });
     if(!res?.ok){
       endLiveConversation({silentDisconnect:true});
@@ -8916,7 +9205,7 @@ async function main() {
       authority,
       tools,
       onTool:(name,args)=>handleLiveTool(name,args,{soul,authority,canRecruitMate,isCrewOrMate:Boolean(isDeckPerson)}),
-      greetingText:greetingText||'The captain has just stepped up to speak with you. Greet them briefly in character.',
+      greetingText:greetingText||`The captain (${knows.captain?.title??'Captain'} ${knows.captain?.name??''}, ${knows.captain?.sex==='female'?'she/her':'he/him'}, age ${knows.captain?.age??26}) has just stepped up to speak with you. Greet them briefly in character using the right honorific.`,
     });
     if(!res?.ok){
       endLiveConversation({silentDisconnect:true});
@@ -9281,9 +9570,11 @@ async function main() {
   };
   function mateKnows(){
     const inContact=hasLivePortContact();
+    const capCtx=captainDiscourseContext?.()??null;
     if(inContact){
       captureLivePortIntel();
       return {
+        captain:capCtx,
         mate:firstMate?{...firstMate,model:true}:null,
         hasFirstMate:Boolean(firstMate),
         mateLeads:firstMate?[]:cachedMateLeads,
@@ -9298,6 +9589,7 @@ async function main() {
     }
     const frozen=resolveMateIntel(sessionIntelLedger,{nowDateMs:gameDateMs()});
     return {
+      captain:capCtx,
       mate:firstMate?{...firstMate,model:true}:null,
       hasFirstMate:Boolean(firstMate),
       mateLeads:[],
@@ -9328,7 +9620,7 @@ async function main() {
     return {text:mateCounsel(id,mateKnows())};
   }
   const frozenIntelForMcp=()=>resolveMateIntel(sessionIntelLedger,{nowDateMs:gameDateMs()});
-  storyteller=createStoryteller({storage:careerBrowserStorage('sessionStorage'),onSay:speakStoryLine,voice:{enabled:()=>facialSpeech.enabled,toggle:()=>{facialSpeech.setEnabled(!facialSpeech.enabled);return facialSpeech.enabled;}},live:{toggle:toggleMateLive,toggleMic:async()=>{if(geminiLive.micActive)geminiLive.stopMic();else await geminiLive.startMic();},sendText:txt=>geminiLive.sendText(txt),isActive:()=>liveSession?.kind==='mate'&&geminiLive.state==='connected'},counsel:{visible:()=>Boolean(firstMate),who:()=>({name:firstMate?.name??''}),topics:()=>mateTopics(mateKnows(),8),answer:mateAnswer,reply:q=>mateReply(q,mateKnows())},game:{
+  storyteller=createStoryteller({storage:careerBrowserStorage('sessionStorage'),onSay:speakStoryLine,voice:{enabled:()=>facialSpeech.enabled,toggle:()=>{facialSpeech.setEnabled(!facialSpeech.enabled);return facialSpeech.enabled;}},live:{toggle:toggleMateLive,toggleMic:async()=>{if(geminiLive.micActive)geminiLive.stopMic();else await geminiLive.startMic();},sendText:txt=>{maybeTriggerSpokenEmote?.(txt);geminiLive.sendText(txt);},isActive:()=>liveSession?.kind==='mate'&&geminiLive.state==='connected'},counsel:{visible:()=>Boolean(firstMate),who:()=>({name:firstMate?.name??''}),topics:()=>mateTopics(mateKnows(),8),answer:mateAnswer,reply:q=>{maybeTriggerSpokenEmote?.(q);return mateReply(q,mateKnows());}},game:{
     situation:storySituation,nearby:storyNearby,person:storyPerson,mateCandidates:storyMateCandidates,mateChoose:storyMateChoose,nameOf:storyName,mate:()=>firstMate,
     world:path=>{
       if(!hasLivePortContact()){
@@ -9432,6 +9724,7 @@ async function main() {
       if(!on){mateAshore=null;mateSoldiers.setPort(null);return;}
       const shipCap=vessels[0]?.crew?.state?.crew?.find(s=>s.role==='Captain'||s.roles?.includes('captain'))??null;
       mateAshore=createMateFigure(firstMate??null,shipCap);
+      if(captainProfile)syncMateFigureAppearance(mateAshore,captainProfile,gameDateMs());
       mateSoldiers.setPort(mateAshore.port);
     }
     if(stepMateFigure(mateAshore,dt,{ashore:on,captain:on?{x:ashore.x,y:ashore.y,z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,landMotion:ashore.landMotion}:null,ground:(x,z)=>terrain.groundSample(x,z),open:ashoreOpen,firstPerson:!ashore.thirdPerson}))mateSoldiers.setPort(mateAshore.port);
@@ -9974,6 +10267,7 @@ async function main() {
       fortSoldiers?.update(castleDuel.port,dt,P.windSpeed,cam,false);
     }
     tendMate(dt);
+    syncLivingAges?.(false);
     stepEngagedNpc();
     // Universal GPU facial & co-speech rig update: uses real monotonic wall clock so lip-sync & hand gestures
     // stay 1x real-time even when game time is paused or accelerated (Watch / Passage)!
@@ -10005,7 +10299,8 @@ async function main() {
       const windSquint=Math.min(1,Math.max(0,(P.windSpeed-5)/14));
       const battleGrit=Math.min(1,Math.max(0,castleDuel.active?0.85:(gunEffects?.activeFlashCount?.()??0)>0?0.65:0));
       const moodBias=Math.max(-0.5,Math.min(0.4,(P.windSpeed<10&&!(weather?.intensity>0.4)?0.12:-0.15)-(battleGrit*0.35)));
-      setCrewFaceState(device,{cam:[cam.x,cam.y,cam.z],time:speechNowSec,moodBias,windSquint,battleGrit,speaker0:spk,speaker1:listenerSpk});
+      const activeEmotes=playerEmotes?playerEmotes.sample(speechNowSec):null;
+      setCrewFaceState(device,{cam:[cam.x,cam.y,cam.z],time:speechNowSec,moodBias,windSquint,battleGrit,speaker0:spk,speaker1:listenerSpk,emotes:activeEmotes});
     }
     townsfolk?.follow(terrain?.ports,cam,tWoFrame);tendFolk(now);tendCaravans(now);tendArmies(now);tendHerds(now);
     boardArmies?.update(dt,cam,tWoFrame);

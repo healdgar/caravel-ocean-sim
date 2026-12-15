@@ -5,6 +5,7 @@
 import {
   normalizeFleet, normalizeRefits, normalizeStanding, normalizeMarques, normalizeForageLog,
 } from './career-fleet-standing.js';
+import { normalizeCaptainProfile, normalizeDynasty } from './captain-profile.js';
 
 export const CAREER_SAVE_KEY = 'waterworld.career.v1';
 export const CAREER_SESSION_KEY = 'waterworld.career.session';
@@ -198,6 +199,10 @@ export function parseCareerSave(raw) {
     career.standing = normalizeStanding(career.standing);
     career.marques = normalizeMarques(career.marques);
     career.forageLog = normalizeForageLog(career.forageLog);
+    if (career.captainProfile) {
+      career.captainProfile = normalizeCaptainProfile(career.captainProfile, save?.voyage?.dateMs);
+    }
+    career.dynasty = normalizeDynasty(career.dynasty);
     return { ...createCareerSave(), ...save, career };
   } catch {
     return null;

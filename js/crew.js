@@ -30,7 +30,9 @@ import { createCrewSolver, createCrewSolveBatch, createCrewArrowPipeline, create
 import { crewComponentMaskForActor, packCrewFaceW } from './crew-components.js';
 import { CREW_JOINT_COUNT, CREW_SLOT } from './crew-skeleton.js';
 import { CREW_CONTINUUM_AGE_SHIFT, CREW_CONTINUUM_IDENTITY_SHIFT, CREW_CONTINUUM_ORDER_IMPORTANT, createCrewContinuumBatch, loadCrewContinuumBodies, requestCrewContinuumPipelines } from './crew-continuum-draw.js';
+import { CREW_CONTINUUM_BODIES } from './crew-continuum.js';
 import { HUMAN_GENOME_WORDS, HUMAN_LOCUS_INDEX, expressHumanPhenotype, packHumanGenome, sampleFounderHumanGenome } from './human-genome.js';
+import { CAPTAIN_DEFAULT_EPOCH_MS, PLAYER_CAPTAIN_FACE_IDENTITY, ageFromBirthDate, applyCaptainProfileToActor, birthDateForAge } from './captain-profile.js';
 
 // Authored, disjoint stations keep a full company clear of stairs and masts.
 // Policies choose intent. The executor alone changes position and animation.
@@ -259,6 +261,10 @@ export function createCompany(policy=deckhandDecision,modelId='nina',options={})
         );
     s.compMask=reconciled.compMask;
     s.dress=reconciled.dress;
+    const defaultAge=isCap?26:(20+((i*7)%24));
+    s.birthDateMs=birthDateForAge(defaultAge,CAPTAIN_DEFAULT_EPOCH_MS);
+    s.soul={...(s.soul??{}),id:isCap?PLAYER_CAPTAIN_FACE_IDENTITY:((0x3F0010+(i&0xfff))>>>0),name:s.name,sex:s.sex==='female'?'f':'m',age:defaultAge};
+    s.faceIdentity=isCap?PLAYER_CAPTAIN_FACE_IDENTITY:((0x3F0010+(i&0xfff))>>>0);
     return s;
   })};
 }
@@ -816,15 +822,24 @@ export const CREW_CONTINUUM_SIGHT=6000;
 // The youngest anyone who stands a post or works a ship is drawn: a roll that lists someone younger still mans the
 // post with them, drawn as the youngest who would, and never with a child's proportions.
 const CREW_POST_LEAST_AGE=16;
+const hasFemaleCaptainBody=()=>CREW_CONTINUUM_BODIES.some(b=>b.id==='captain-female');
+const femaleCaptainBodyId=()=>hasFemaleCaptainBody()?'captain-female':'villager-female';
 // A person's age in years as the model knows it (the roll a port's posts are manned from gives each soul's), for the
 // order's age bits; 0 where no model says, and the stand then draws a hand, soldier or mate of working age.
-const crewContinuumAge=s=>{const age=s.soul?.age;return Number.isFinite(age)&&age>0?Math.min(127,Math.max(CREW_POST_LEAST_AGE,Math.round(age))):0;};
+const crewContinuumAge=(s,dateMs=null)=>{
+  if(Number.isFinite(s?.birthDateMs)&&Number.isFinite(dateMs)){
+    const liveAge=ageFromBirthDate(s.birthDateMs,dateMs,s.soul?.age??28);
+    return Math.min(127,Math.max(CREW_POST_LEAST_AGE,liveAge));
+  }
+  const age=s.soul?.age;
+  return Number.isFinite(age)&&age>0?Math.min(127,Math.max(CREW_POST_LEAST_AGE,Math.round(age))):0;
+};
 // What the cut is told of a person: cut finer while hurt, falling or speaking, their own age where the model knows it,
 // and an optional stable 23-bit face/speaker identity (so CrewFaceUniform targets the exact speaking individual).
-const crewContinuumOrder=s=>{
+const crewContinuumOrder=(s,dateMs=null)=>{
   const important=s.casualtyState==='wounded'||s.casualtyState==='fallen'||s.pendingWounds?.length||s.stuckArrows?.length||(s.knockdownTimer??0)>0||Boolean(s.faceSpeaking);
   const idWord=Number.isInteger(s.faceIdentity)&&s.faceIdentity>=0?(((s.faceIdentity+1)&0x7fffff)<<CREW_CONTINUUM_IDENTITY_SHIFT):0;
-  return ((important?CREW_CONTINUUM_ORDER_IMPORTANT:0)|(crewContinuumAge(s)<<CREW_CONTINUUM_AGE_SHIFT)|idWord)>>>0;
+  return ((important?CREW_CONTINUUM_ORDER_IMPORTANT:0)|(crewContinuumAge(s,dateMs)<<CREW_CONTINUUM_AGE_SHIFT)|idWord)>>>0;
 };
 // The bodies a company or garrison wears, and the programs that cut and draw them. People are drawn through nothing
 // else: a body that is not baked fails the load, naming its missing files and how to bake them.
@@ -842,8 +857,11 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
   crewDeckField({modelId,...requirePlayableShipModel(modelId).runtime});
   const buffer=(label,data,usage)=>{const b=device.createBuffer({label,size:data.byteLength,usage:usage|B.COPY_DST});device.queue.writeBuffer(b,0,data);return b;};
   // Authentic 1550 mariner attire for all European ship hands (never medieval village skirts aboard caravels);
-  // female hands keep female 3D hair & clean face (`sex: 'female'`, `crewBodyKind = 2`) over mariner kit.
-  const continuumIds=[...(state.indigenousAttire?['caribbean-male','caribbean-female']:['sailor-male','sailor-male']),'captain'];
+  // load BOTH male ('captain') and female ('captain-female' when registered, else 'villager-female') captain meshes
+  // so toggling captain gender switches physical 3D body live at 60 FPS with zero pipeline rebuild!
+  const capMaleId=state.indigenousAttire?'caribbean-male':'captain';
+  const capFemaleId=state.indigenousAttire?'caribbean-female':femaleCaptainBodyId();
+  const continuumIds=[...(state.indigenousAttire?['caribbean-male','caribbean-female']:['sailor-male','sailor-male']),capMaleId,capFemaleId];
   const [requested,{bodies,pipelines}]=await Promise.all([requestCrewPipelines({device,shader,format,samples,waterOptics}),loadCrewContinuum({device,shader,format,samples,waterOptics},continuumIds)]);
   const captainTexture=shared?.captainTexture??placeholderCaptainTexture(device);
   // The crew's group 0 names the captain's picture (bindings 13 and 14); the continuum binds it and never reads it.
@@ -856,20 +874,25 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
   const turnPipeline=shared?.turnPipeline??requested.turnPipeline;
   // Each body is posed on its own rig, with its own bind pose, and cut and drawn from its own streams, held once a
   // device and shared by the fleet.
-  const pairModels=[bodies[0].standIn,bodies[1].standIn],captainModel=bodies[2].standIn;
+  const pairModels=[bodies[0].standIn,bodies[1].standIn];
+  const captainBodies=[bodies[2],bodies[3]];
+  const captainModels=[bodies[2].standIn,bodies[3].standIn];
   const moistureProbeAlignOffset=Math.max(0,Math.min(wetness.crewOffset,Math.max(0,(wetness.probeCount??1)-1))&~31);
   const moistureByteOffset=moistureProbeAlignOffset*8;
-  // A vessel has two batches of bodies, by sex. Her captain is one more body in his or her own, last in it, and
-  // drawn from it with the captain's mesh: one person is not worth a third set of joint and actor storage.
+  const captainCapacity=Math.max(1,state.crew.filter(isCaptainActor).length);
+  // A vessel has two batches of bodies, by sex. Both batches reserve captain capacity at the end so
+  // live Female <-> Male customization swaps the captain's sculpted 3D body seamlessly without rebuilding buffers.
   const batches=pairModels.map((model,i)=>{
+    const capBody=captainBodies[i],capModel=captainModels[i];
     const ofSex=state.crew.filter(s=>s.sex===(i?'female':'male')),hands=ofSex.filter(s=>!isCaptainActor(s)),captains=ofSex.filter(isCaptainActor);
     const people=[...hands,...captains];
+    const slotCapacity=Math.max(1,hands.length+captainCapacity);
     for(const s of hands)s.walkClipDuration=model.animator.clips.get('Walk').duration;
-    for(const s of captains)s.walkClipDuration=captainModel.animator.clips.get('Walk').duration;
+    for(const s of captains)s.walkClipDuration=capModel.animator.clips.get('Walk').duration;
     // A one-person company legitimately has no actors in one sex batch.
     // Bind valid storage buffers, but submit no phantom instance for that batch.
-    const poses=new Float32Array(Math.max(1,people.length)*CREW_JOINT_COUNT*16),actors=new Float32Array(Math.max(1,people.length)*CREW_ACTOR_FLOATS),actorsU32=new Uint32Array(actors.buffer);
-    const genomesData=new Uint32Array(Math.max(1,people.length)*HUMAN_GENOME_WORDS);
+    const poses=new Float32Array(slotCapacity*CREW_JOINT_COUNT*16),actors=new Float32Array(slotCapacity*CREW_ACTOR_FLOATS),actorsU32=new Uint32Array(actors.buffer);
+    const genomesData=new Uint32Array(slotCapacity*HUMAN_GENOME_WORDS);
     for(let k=0;k<people.length;k++){
       const s=people[k];
       let g=s.soul?.genome??s.genome??null;
@@ -889,22 +912,25 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
     const genomesBuf=buffer('crew genomes',genomesData,B.STORAGE);
     const bones=buffer('crew joints',poses,B.STORAGE),actor=buffer('crew transforms',actors,B.STORAGE);
     // Two solved poses per sailor, and how far along the way from one to the other each is.
-    const blends=new Float32Array(Math.max(1,people.length)*2);
+    const blends=new Float32Array(slotCapacity*2);
     const solved=device.createBuffer({label:'crew solved poses',size:poses.byteLength*2,usage:B.STORAGE|B.COPY_DST}),blend=buffer('crew pose blends',blends,B.STORAGE);
     const poseBlendGroup=device.createBindGroup({label:'crew pose blend',layout:poseBlendPipeline.getBindGroupLayout(0),entries:[solved,blend,bones].map((resource,binding)=>({binding,resource:{buffer:resource}}))});
-    const clip=createCrewClipBatch(device,clipPipeline,model,bones,people.length);
+    const clip=createCrewClipBatch(device,clipPipeline,model,bones,slotCapacity);
     // The captain's body is built on its own rig, so far off its joints come from its own baked clips.
-    const captainClip=captains.length?createCrewClipBatch(device,clipPipeline,captainModel,bones,people.length):null;
-    const turn=createCrewTurnBatch(device,turnPipeline,model,bones,people.length);
+    const captainClip=createCrewClipBatch(device,clipPipeline,capModel,bones,slotCapacity);
+    const turn=createCrewTurnBatch(device,turnPipeline,model,bones,slotCapacity);
     // Anyone near enough to see what their hands are at is solved on the GPU, into the two poses they are shown between.
-    const solve=createCrewSolveBatch(device,solver,model,solved,people.length),captainSolve=captains.length?createCrewSolveBatch(device,solver,captainModel,solved,people.length):null;
+    const solve=createCrewSolveBatch(device,solver,model,solved,slotCapacity),captainSolve=createCrewSolveBatch(device,solver,capModel,solved,slotCapacity);
     const mainResources=[{buffer:frameUBO},{buffer:hullUBO},{buffer:bones},{buffer:actor},transView,sampClamp,envCubeView,{buffer:sunVisBuf},{buffer:wetness.state,offset:moistureByteOffset},skyView,{binding:13,resource:captainTexView},{binding:14,resource:captainSampler}];
     // What is drawn from this batch's storage: its own people, then the captain, each a run of its slots and one
     // batch of the cut, reading the same joints and actors.
     const batchSex=i?'female':'male';
-    const parts=[{model,first:0,people:hands,body:bodies[i]},...(captains.length?[{model:captainModel,first:hands.length,people:captains,body:bodies[2]}]:[])];
-    for(const part of parts)if(part.people.length)part.continuum=createCrewContinuumBatch({device,pipelines,body:part.body,capacity:part.people.length,first:part.first,samples,frame:frameUBO,hull:hullUBO,bones,actor,main:mainResources,shadows,genomes:genomesBuf,sex:batchSex});
-    return {model,body:bodies[i],people,hands:hands.length,parts,poses,actors,actorsU32,bones,actor,genomesBuf,mainResources,solved,blend,blends,poseBlendGroup,clip,captainClip,turn,solve,captainSolve};
+    const handPart={model,first:0,people:hands,body:bodies[i]};
+    const captainPart={model:capModel,first:hands.length,people:captains,body:capBody};
+    if(handPart.people.length)handPart.continuum=createCrewContinuumBatch({device,pipelines,body:handPart.body,capacity:handPart.people.length,first:0,samples,frame:frameUBO,hull:hullUBO,bones,actor,main:mainResources,shadows,genomes:genomesBuf,sex:batchSex});
+    captainPart.continuum=createCrewContinuumBatch({device,pipelines,body:captainPart.body,capacity:captainCapacity,first:hands.length,samples,frame:frameUBO,hull:hullUBO,bones,actor,main:mainResources,shadows,genomes:genomesBuf,sex:batchSex});
+    const parts=[handPart,captainPart];
+    return {model,captainModel:capModel,body:bodies[i],captainBody:capBody,handPeople:[...hands],people,hands:hands.length,parts,captainPart,poses,actors,actorsU32,genomesData,bones,actor,genomesBuf,mainResources,solved,blend,blends,poseBlendGroup,clip,captainClip,turn,solve,captainSolve};
   });
   const everyPart=batches.flatMap(b=>b.parts);
   // What their hands hold, and the arrows in them: pieces of the props' atlas, cut and lit as this vessel's people are.
@@ -913,19 +939,68 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
   const placeOf=new Map();
   for(const b of batches){
     b.arrows=createCrewArrowBatch(device,arrowPipeline,b.bones,b.actor,gunTools.tubes,GUNNERY_TOOL_ARROWS);
-    b.people.forEach((s,i)=>placeOf.set(s,{b,i,animator:(i<b.hands?b.model:captainModel).animator}));
+    b.people.forEach((s,i)=>placeOf.set(s,{b,i,animator:(i<b.hands?b.model:b.captainModel).animator}));
   }
-  let enabled=true,drawEnabled=false,posed=false,poseFrame=0;
+  let enabled=true,drawEnabled=false,posed=false,poseFrame=0,liveDateMs=CAPTAIN_DEFAULT_EPOCH_MS;
   // Whether the company is drawn at all from where the camera is.
   const inSight=(boat,camera)=>!(crewCompanyDistance(boat,camera)/crewLensZoom(camera)>CREW_CONTINUUM_SIGHT);
   // Each part's cut is told who is drawn and how, at the scene's pixel error, every frame the company is shown.
-  const orderCut=()=>{for(const part of everyPart)part.continuum?.update(part.people,crewContinuumOrder,true);};
+  const orderAt=s=>crewContinuumOrder(s,liveDateMs);
+  const orderCut=()=>{for(const part of everyPart)part.continuum?.update(part.people,orderAt,true);};
+  function syncCaptainAppearance(profile,{dateMs=liveDateMs}={}){
+    if(Number.isFinite(dateMs))liveDateMs=dateMs;
+    const cap=state.crew.find(isCaptainActor);
+    if(!cap||!profile)return null;
+    const prevSex=cap.sex;
+    const res=applyCaptainProfileToActor(cap,profile,liveDateMs);
+    if(cap.sex!==prevSex)posed=false;
+    for(let bi=0;bi<batches.length;bi++){
+      const b=batches[bi];
+      const wantsHere=cap.sex===(bi?'female':'male');
+      b.people=wantsHere?[...b.handPeople,cap]:[...b.handPeople];
+      b.captainPart.people=wantsHere?[cap]:[];
+      if(wantsHere){
+        cap.walkClipDuration=b.captainModel.animator.clips.get('Walk').duration;
+        cap.posedOnce=false;
+        placeOf.set(cap,{b,i:b.hands,animator:b.captainModel.animator});
+        if(cap.genome&&b.genomesData&&b.genomesBuf){
+          packHumanGenome(cap.genome,b.genomesData,b.hands*HUMAN_GENOME_WORDS);
+          device.queue.writeBuffer(b.genomesBuf,b.hands*HUMAN_GENOME_WORDS*4,b.genomesData,b.hands*HUMAN_GENOME_WORDS,HUMAN_GENOME_WORDS);
+        }
+        const offset=b.hands*CREW_ACTOR_FLOATS;
+        b.actors.set(cap.transform,offset);
+        b.actors.set(cap.shirt,offset+16);
+        b.actors.set(cap.trousers,offset+20);
+        b.actors.set(cap.skin,offset+24);
+        b.actors.set(cap.hair,offset+28);
+        b.actors.set(cap.face,offset+32);
+        b.actors[offset+35]=packCrewFaceW(cap.face[3],cap.compMask??0,Boolean(cap.indigenous));
+        b.actors[offset+27]=crewBodyKind(cap,b.captainBody?.manifest?.sex===cap.sex);
+        b.actors[offset+19]=!cap.visible?1.0:0;
+        b.actors[offset+31]=(cap.dress??0)/DRESS_MASK_SCALE;
+        device.queue.writeBuffer(b.actor,offset*4,b.actors,offset,CREW_ACTOR_FLOATS);
+      }
+      b.captainPart.continuum?.update(b.captainPart.people,orderAt,true);
+    }
+    return res;
+  }
+  function syncAges(dateMs){
+    if(!Number.isFinite(dateMs))return;
+    liveDateMs=dateMs;
+    for(const s of state.crew){
+      if(!Number.isFinite(s.birthDateMs))continue;
+      const age=ageFromBirthDate(s.birthDateMs,dateMs,s.soul?.age??28);
+      if(s.soul)s.soul.age=age;
+    }
+  }
   return {state,assets:{poseBlendPipeline,clipPipeline,turnPipeline,arrowPipeline,captainTexture,captainTexView,captainSampler},
     // The finest cut is each body whole; what is drawn of it is the GPU's to choose.
     triangles:everyPart.reduce((n,part)=>n+part.body.triangles*part.people.length,0),
     get posed(){return posed;},
     joints:CREW_JOINT_COUNT,
     order(boat,id){return issueCaptainOrder(state,boat,id);},
+    syncCaptainAppearance,
+    syncAges,
     // A paused frame moves nobody, but the camera and the crew and ship toggles still apply.
     refreshDraw(boat,camera=null){
       drawEnabled=boat.crew!==false&&boat.showProw&&inSight(boat,camera)&&state.crew.some(s=>s.visible);
@@ -938,7 +1013,7 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
         for(const b of batches){b.arrows.begin();b.arrows.upload();}
         // Hidden rendering does not turn a seated body's moisture samples back
         // into standing-height probes or change its physical rowing attendance.
-        if(Object.hasOwn(ROWING_DESIGNS,modelId))for(const b of batches){b.solve.begin();b.captainSolve?.begin();for(const part of b.parts)for(const s of part.people)if(s.seatedPose)poseCrewWork((part.model===captainModel?b.captainSolve:b.solve).recorder,s,boat);}
+        if(Object.hasOwn(ROWING_DESIGNS,modelId))for(const b of batches){b.solve.begin();b.captainSolve?.begin();for(const part of b.parts)for(const s of part.people)if(s.seatedPose)poseCrewWork((part.model===b.captainModel?b.captainSolve:b.solve).recorder,s,boat);}
         return;
       }
       posed=true;poseFrame++;
@@ -946,7 +1021,7 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
         b.clip.begin(b.people.length);b.captainClip?.begin(b.people.length);b.solve.begin();b.captainSolve?.begin();
         for(let i=0;i<b.people.length;i++){
           // The captain's slots follow the hands', and are solved on the captain's own rig.
-          const s=b.people[i],own=i<b.hands,a=own?b.model.animator:captainModel.animator,clips=own?b.clip:b.captainClip,solve=own?b.solve:b.captainSolve;
+          const s=b.people[i],own=i<b.hands,a=own?b.model.animator:b.captainModel.animator,clips=own?b.clip:b.captainClip,solve=own?b.solve:b.captainSolve;
           s.poseElapsed=(s.poseElapsed??0)+dt;
           // A wound or a fall shows at once. Anyone not on show keeps their slot until they are.
           const apparent=crewApparentDistance(s.position,boat,camera);
@@ -995,7 +1070,7 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
               ?[s.shirt[0]*0.78+0.12,s.shirt[1]*0.62,s.shirt[2]*0.62]
               :s.shirt;
           b.actors.set(shirt,offset+16);b.actors.set(s.trousers,offset+20);b.actors.set(s.skin,offset+24);b.actors.set(s.hair,offset+28);
-          const bodyMatchesSex=own&&(b.body?.manifest?.sex===s.sex||Boolean(state.indigenousAttire));
+          const bodyMatchesSex=own?(b.body?.manifest?.sex===s.sex||Boolean(state.indigenousAttire)):(b.captainBody?.manifest?.sex===s.sex);
           b.actors.set(s.face,offset+32);b.actors[offset+35]=packCrewFaceW(s.face[3],s.compMask??0,Boolean(s.indigenous));b.actors[offset+27]=crewBodyKind(s,bodyMatchesSex)+bandageSeed;
           // Fractional part of shirt.w (< 0.5) carries wound severity to the crew shader.
           b.actors[offset+19]=!s.visible?1.0:(woundAmt*0.45);
@@ -2967,9 +3042,13 @@ export async function createFortSoldiers({
     device.queue.writeBuffer(b, 0, data);
     return b;
   };
-  // Soldiers, the women of the post and its captains; a port's indigenous pair is fetched when the port is. A body
-  // that is not baked fails the garrison's load, naming its missing files.
-  const { bodies, pipelines } = await loadCrewContinuum({ device, shader, format, samples, waterOptics }, ['soldier', 'villager-female', 'captain']);
+  // Soldiers, the women of the post and its captains (male 'captain' + 'captain-female' when registered,
+  // falling back cleanly to 'villager-female' before bake).
+  const hasFemaleCap = hasFemaleCaptainBody();
+  const { bodies, pipelines } = await loadCrewContinuum(
+    { device, shader, format, samples, waterOptics },
+    ['soldier', 'villager-female', 'captain', ...(hasFemaleCap ? ['captain-female'] : [])],
+  );
   // The crew's group 0 names the captain's picture (bindings 13 and 14). The continuum binds it and never reads it, so
   // a garrison of its own holds a single texel.
   const captainTexture = shared?.captainTexture ?? placeholderCaptainTexture(device);
@@ -3010,8 +3089,9 @@ export async function createFortSoldiers({
     return cultureFetches.get(archetype);
   };
   // A fort's captains are few. Each is one more body in the batch of his or her own sex, after its soldiers, cut from
-  // that batch's storage as the captain's own body.
-  const captainModel = bodies[2].standIn;
+  // that batch's storage as the captain's own sculpted body ('captain' for male, 'captain-female' or fallback for female).
+  const captainBodies = [bodies[2], hasFemaleCap ? bodies[3] : bodies[1]];
+  const captainModels = [captainBodies[0].standIn, captainBodies[1].standIn];
   const batches = allModels.map((model, i) => {
     const isIndigenousBatch = i === 2 || i === 3;
     const poses = new Float32Array(most * CREW_JOINT_COUNT * 16);
@@ -3021,14 +3101,16 @@ export async function createFortSoldiers({
     const actor = buffer('fort crew transforms', actors, B.STORAGE);
     const genomesBuf = buffer('fort crew genomes', genomesData, B.STORAGE);
     const mainResources = [{ buffer: frameUBO }, { buffer: fortHullUBO }, { buffer: bones }, { buffer: actor }, transView, sampClamp, envCubeView, { buffer: sunVisBuf }, { buffer: dryMoistureBuf }, skyView, { binding: 13, resource: captainTexView }, { binding: 14, resource: captainSampler }];
-    if (isIndigenousBatch) return { model: null, body: null, isIndigenousBatch, people: [], soldiers: 0, actors, bones, actor, genomesData, genomesBuf, mainResources, clip: null, solve: null, soldierCut: null, captainClip: null, captainSolve: null };
+    if (isIndigenousBatch) return { model: null, captainModel: null, body: null, isIndigenousBatch, people: [], soldiers: 0, actors, bones, actor, genomesData, genomesBuf, mainResources, clip: null, solve: null, soldierCut: null, captainClip: null, captainSolve: null };
+    const capBody = captainBodies[i];
+    const capModel = captainModels[i];
     const clip = createCrewClipBatch(device, clipPipeline, model, bones, most, true, true);
-    const captainClip = createCrewClipBatch(device, clipPipeline, captainModel, bones, most, true, true);
+    const captainClip = createCrewClipBatch(device, clipPipeline, capModel, bones, most, true, true);
     // A soldier near enough to see his hands is solved on the GPU, straight into the joints he is drawn from.
     const solve = createCrewSolveBatch(device, solver, model, bones, most, true);
-    const captainSolve = createCrewSolveBatch(device, solver, captainModel, bones, most, true);
-    const b = { model, isIndigenousBatch, people: [], soldiers: 0, actors, bones, actor, genomesData, genomesBuf, mainResources, clip, captainClip, solve, captainSolve, body: bodies[i] };
-    return Object.assign(b, { soldierCut: fortCut(b, bodies[i], most), captainCut: fortCut(b, bodies[2], Math.min(MAX_FORT_CAPTAINS_PER_BATCH, most)) });
+    const captainSolve = createCrewSolveBatch(device, solver, capModel, bones, most, true);
+    const b = { model, captainModel: capModel, isIndigenousBatch, people: [], soldiers: 0, actors, bones, actor, genomesData, genomesBuf, mainResources, clip, captainClip, solve, captainSolve, body: bodies[i], captainBody: capBody };
+    return Object.assign(b, { soldierCut: fortCut(b, bodies[i], most), captainCut: fortCut(b, capBody, Math.min(MAX_FORT_CAPTAINS_PER_BATCH, most)) });
   });
 
   let activePort = null;
@@ -3095,7 +3177,7 @@ export async function createFortSoldiers({
       if (b.genomesData) b.genomesData.fill(0);
       for (let i = 0; i < b.people.length; i++) {
         const s = b.people[i], own = i < b.soldiers;
-        s.walkClipDuration = (own ? b.model : captainModel).animator.clips.get('Walk').duration;
+        s.walkClipDuration = (own ? b.model : b.captainModel).animator.clips.get('Walk').duration;
         const offset = i * CREW_ACTOR_FLOATS;
         b.actors.set(s.transform, offset);
         b.actors.set(s.shirt, offset + 16);
@@ -3106,7 +3188,7 @@ export async function createFortSoldiers({
         b.actors[offset + 35] = packCrewFaceW(s.face[3], s.compMask ?? 0, Boolean(s.indigenous));
         b.actors[offset + 19] = Number(!s.visible);
         b.actors[offset + 23] = 1;
-        b.actors[offset + 27] = crewBodyKind(s, own);
+        b.actors[offset + 27] = crewBodyKind(s, own || (b.captainBody?.manifest?.sex === s.sex));
         // A fort's moisture lookup is always the first entry, so the whole of this slot's fraction is free.
         b.actors[offset + 31] = (s.dress ?? 0) / DRESS_MASK_SCALE;
         if (canUseExplicitGenomes) {
@@ -3131,6 +3213,11 @@ export async function createFortSoldiers({
   return {
     get state() { return garrison; },
     setPort(nextPort) { syncPort(nextPort); },
+    refreshAppearance() {
+      if (!garrison) return;
+      posesDirty = true;
+      assignSlots();
+    },
     // `dateMs` is the game's date, by which a fallen soldier's day on the ground is counted.
     update(nextPort, dt, wind = 0, camera = null, stepSimulation = true, dateMs = null, worldOffset = null) {
       const nextOx = Number.isFinite(worldOffset?.x) ? worldOffset.x : 0;
@@ -3193,7 +3280,7 @@ export async function createFortSoldiers({
         for (let i = 0; i < b.people.length; i++) {
           // A captain's slot follows the soldiers', and is solved on the captain's own rig.
           const s = b.people[i], own = i < b.soldiers;
-          const a = (own ? b.model : captainModel).animator, clips = own ? b.clip : b.captainClip, solve = own ? b.solve : b.captainSolve;
+          const a = (own ? b.model : b.captainModel).animator, clips = own ? b.clip : b.captainClip, solve = own ? b.solve : b.captainSolve;
           const offset = i * CREW_ACTOR_FLOATS;
           const woundAmt = s.casualtyState === 'fallen'
             ? 1.0
@@ -3213,7 +3300,7 @@ export async function createFortSoldiers({
           b.actors.set(shirt, offset + 16);
           b.actors[offset + 19] = !s.visible ? 1.0 : (woundAmt * 0.45);
           b.actors[offset + 23] = 1 + scorchAmt * 0.42;
-          b.actors[offset + 27] = crewBodyKind(s, own) + bandageSeed;
+          b.actors[offset + 27] = crewBodyKind(s, own || (b.captainBody?.manifest?.sex === s.sex)) + bandageSeed;
           // Only someone close enough to see their hands needs a skeleton solved for them.
           const away = localCam ? Math.hypot(s.position[0] - localCam.x, (s.position[1] ?? 0) - (localCam.y ?? 0), s.position[2] - localCam.z) / crewLensZoom(localCam) : 0;
           const stirred = !s._poseReady && s.poseWasReady !== false;
@@ -3243,9 +3330,10 @@ export async function createFortSoldiers({
         device.queue.writeBuffer(b.actor, 0, b.actors, 0, b.people.length * CREW_ACTOR_FLOATS);
       }
       // Each run's cut is told who is in it, every frame the garrison is shown.
+      const orderAt = (s) => crewContinuumOrder(s, dateMs);
       for (const b of batches) {
-        b.soldierCut?.update(b.people.length ? b.soldierPeople : [], crewContinuumOrder, true);
-        b.captainCut?.update(b.people.length ? b.captainPeople : [], crewContinuumOrder, true, b.soldiers);
+        b.soldierCut?.update(b.people.length ? b.soldierPeople : [], orderAt, true);
+        b.captainCut?.update(b.people.length ? b.captainPeople : [], orderAt, true, b.soldiers);
       }
     },
     encodePose(pass) {

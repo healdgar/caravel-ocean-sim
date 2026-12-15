@@ -92,6 +92,33 @@ const FOLK_STAYS = Object.freeze({ work: [150, 420], errand: [35, 120], church: 
 // A way is walked no farther than this from the door: the fields of a great town lie half an hour off.
 export const FOLK_WAY_MOST_M = 1400;
 export const WALKER_MOUNTED_FLAG = STREET_MOUNT_FLAG;
+const BF_YEAR_MS = 365.2425 * 86_400_000;
+
+/**
+ * Advances townsfolk `souls[i].age` and the GPU walker `ageByte` (bits 8..15 of word 11)
+ * whenever sim/voyage calendar years roll forward (`1550 -> 1565 -> 1590+`), zero allocations.
+ */
+export function refreshTownsfolkAges(streets, dateMs, baseDateMs = null) {
+  if (!streets?.walkers || !Array.isArray(streets.souls) || !Number.isFinite(dateMs)) return false;
+  if (!Number.isFinite(streets._agedBaseDateMs)) {
+    streets._agedBaseDateMs = Number.isFinite(baseDateMs) ? baseDateMs : dateMs;
+  }
+  const yearDelta = Math.max(0, Math.floor((dateMs - streets._agedBaseDateMs) / BF_YEAR_MS));
+  if (yearDelta === (streets._agedYearDelta ?? 0)) return false;
+  streets._agedYearDelta = yearDelta;
+  const count = Math.min(streets.souls.length, Math.floor(streets.walkers.length / WALKER_WORDS));
+  const words = new Uint32Array(streets.walkers.buffer, streets.walkers.byteOffset, count * WALKER_WORDS);
+  for (let i = 0; i < count; i++) {
+    const soul = streets.souls[i];
+    if (!soul) continue;
+    if (!Number.isFinite(soul._baseAge)) soul._baseAge = Number.isFinite(soul.age) ? soul.age : 28;
+    const nextAge = Math.max(1, Math.min(99, Math.round(soul._baseAge + yearDelta)));
+    soul.age = nextAge;
+    const at = i * WALKER_WORDS + 11;
+    words[at] = ((words[at] & ~(0xff << 8)) | ((nextAge & 0xff) << 8)) >>> 0;
+  }
+  return true;
+}
 // To either hand of the line the model gives (which already keeps each to one side of the street).
 const FOLK_LANE_M = 0.45;
 const FOLK_PAUSE_SHARE = 0.3, FOLK_PAUSE_SECONDS = 9;

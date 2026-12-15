@@ -782,7 +782,7 @@ body.combat-hud-open #voyage-hud:not([data-alert="true"]) > :not(.voyage-clock) 
   /* Clean capture mode (?hud=0 / ?clean=1) & Photo / Movie Studio Mode (O / ?photo=1):
      guarantees ZERO game panels, prompts, toasts, live chat, or center crosshairs in screenshots & videos! */
   body.clean-capture-mode > :not(#c):not(#err),
-  body.photo-mode > :not(#c):not(#photo-studio-root):not(#err) { display:none !important; }
+  body.photo-mode > :not(#c):not(#photo-studio-root):not(#emote-tray):not(#photo-emote-shortcut):not(#err) { display:none !important; }
   body.clean-capture-mode::after,
   body.photo-mode::after { display:none !important; content:none !important; }
   #photo-studio-root { position:fixed; inset:0; z-index:70; pointer-events:none; font-family:system-ui,-apple-system,sans-serif; color:#f3eee3; }
@@ -814,7 +814,9 @@ body.combat-hud-open #voyage-hud:not([data-alert="true"]) > :not(.voyage-clock) 
   #photo-reveal-pill:hover { opacity:1; background:rgba(22,18,13,.88); }
   body.photo-mode.photo-ui-hidden #photo-reveal-pill { display:inline-flex; }
   body.photo-mode.photo-ui-hidden #photo-studio-bar,
-  body.photo-mode.photo-ui-hidden #photo-studio-drawer { display:none !important; }
+  body.photo-mode.photo-ui-hidden #photo-studio-drawer,
+  body.photo-mode.photo-ui-hidden #emote-tray,
+  body.photo-mode.photo-ui-hidden #photo-emote-shortcut { display:none !important; }
   #photo-snap-toast { position:fixed; top:max(14px,env(safe-area-inset-top)); left:50%; transform:translateX(-50%); display:inline-flex; align-items:center; gap:10px; padding:6px 12px; border-radius:10px; border:1px solid #edbd7877; background:rgba(16,24,30,.90); backdrop-filter:blur(8px); color:#f4e6c8; font:600 12.5px/1.2 system-ui,sans-serif; box-shadow:0 10px 28px rgba(0,0,0,.55); }
   #photo-snap-toast[hidden] { display:none; }
   #photo-snap-toast img { width:56px; height:32px; object-fit:cover; border-radius:4px; border:1px solid #edbd7855; }
@@ -892,6 +894,71 @@ body.combat-hud-open #voyage-hud:not([data-alert="true"]) > :not(.voyage-clock) 
   #live-chat-dock .lcd-input { flex:1; min-width:0; min-height:30px; padding:3px 9px; border:1px solid #c9a46a77; border-radius:7px; background:rgba(12,10,7,.84); color:#f3e5c8; font:13.5px Georgia,serif; }
   #live-chat-dock .lcd-send { min-height:30px; padding:3px 11px; border:1px solid #c9a46a; border-radius:7px; background:#231d14; color:#f3e5c8; font:12.5px Georgia,serif; cursor:pointer; }
   #live-chat-dock .lcd-send:hover { background:#352b1c; }
+  /* Captain Identity & Live 48-Locus Appearance Customizer (#captain-customizer inside #captain-panel) */
+  #captain-customizer.cc-panel { margin:0 0 10px; border:1px solid rgba(201,164,106,.34); border-radius:9px; background:rgba(20,16,11,.72); overflow:hidden; }
+  #captain-customizer .cc-summary { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; cursor:pointer; list-style:none; font:600 13px/1.25 'IM Fell English',Georgia,serif; color:#f3dfba; user-select:none; }
+  #captain-customizer .cc-summary::-webkit-details-marker { display:none; }
+  #captain-customizer .cc-summary::after { content:'▾'; font-size:11px; color:#c9a46a; transition:transform .16s; }
+  #captain-customizer:not([open]) .cc-summary::after { transform:rotate(-90deg); }
+  #captain-customizer .cc-summary-meta { margin-left:auto; font:500 11.5px/1.2 system-ui,sans-serif; color:#cbb997; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:140px; }
+  #captain-customizer .cc-body { display:flex; flex-direction:column; gap:8px; padding:8px 10px 10px; border-top:1px solid rgba(201,164,106,.20); }
+  #captain-customizer .cc-name-row { display:flex; gap:6px; align-items:center; }
+  #captain-customizer .cc-name-input { flex:1; min-width:0; min-height:30px; padding:4px 8px; border-radius:6px; border:1px solid rgba(201,164,106,.42); background:rgba(12,10,7,.84); color:#f3e5c8; font:13px/1.2 Georgia,serif; }
+  #captain-customizer .cc-rand-btn { flex:none; min-height:30px; padding:4px 9px; border-radius:6px; border:1px solid rgba(201,164,106,.5); background:rgba(42,32,20,.9); color:#f3dfba; font:600 11.5px/1 system-ui,sans-serif; cursor:pointer; }
+  #captain-customizer .cc-rand-btn:hover { background:rgba(62,48,29,.95); border-color:#edbd78; }
+  #captain-customizer .cc-seg-group { display:grid; grid-template-columns:1fr 1fr; gap:5px; }
+  #captain-customizer .cc-seg-btn { min-height:30px; padding:5px 8px; border-radius:7px; border:1px solid rgba(201,164,106,.34); background:rgba(18,15,11,.78); color:#d9c8a6; font:600 12px/1.1 system-ui,sans-serif; cursor:pointer; }
+  #captain-customizer .cc-seg-btn.is-active { background:#c9a25e; color:#18130b; border-color:#f3d291; }
+  #captain-customizer .cc-slider-row { display:flex; flex-direction:column; gap:3px; font:12px/1.2 system-ui,sans-serif; color:#e4d5b6; }
+  #captain-customizer .cc-slider-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  #captain-customizer .cc-slider-val { color:#f0cc85; font:600 11.5px/1 ui-monospace,monospace; font-variant-numeric:tabular-nums; }
+  #captain-customizer .cc-range { width:100%; margin:0; accent-color:#d8ad62; cursor:pointer; }
+  #captain-customizer .cc-field-row { display:flex; align-items:center; justify-content:space-between; gap:8px; font:12px/1.2 system-ui,sans-serif; color:#e4d5b6; }
+  #captain-customizer .cc-pill-row { flex-direction:column; align-items:stretch; gap:5px; }
+  #captain-customizer .cc-label { font-size:12px; color:#d8c8a8; }
+  #captain-customizer .cc-select { flex:1; min-width:0; min-height:28px; padding:3px 7px; border-radius:6px; border:1px solid rgba(201,164,106,.4); background:rgba(12,10,7,.88); color:#f3e5c8; font:12px/1.2 system-ui,sans-serif; }
+  #captain-customizer .cc-swatch-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  #captain-customizer .cc-swatch-list { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  #captain-customizer .cc-swatch { width:22px; height:22px; padding:0; border-radius:50%; border:2px solid rgba(255,255,255,.26); cursor:pointer; transition:transform .12s,border-color .12s,box-shadow .12s; }
+  #captain-customizer .cc-swatch:hover { transform:scale(1.1); }
+  #captain-customizer .cc-swatch.is-active { border-color:#f8dc9e; box-shadow:0 0 0 2px rgba(216,173,98,.65); transform:scale(1.12); }
+  #captain-customizer .cc-pill-list { display:flex; flex-wrap:wrap; gap:5px; }
+  #captain-customizer .cc-pill { min-height:26px; padding:3px 8px; border-radius:999px; border:1px solid rgba(201,164,106,.34); background:rgba(20,17,13,.84); color:#dfd0b2; font:500 11.5px/1.1 system-ui,sans-serif; cursor:pointer; }
+  #captain-customizer .cc-pill.is-active { background:#c9a25e; color:#18130b; border-color:#f3d291; font-weight:600; }
+  #captain-customizer .cc-dynasty-foot { margin-top:2px; padding-top:6px; border-top:1px solid rgba(201,164,106,.16); font:italic 11.5px/1.3 Georgia,serif; color:#bfa982; }
+
+  /* Retire & Pass Helm to Heir Dynasty UI inside #port-panel */
+  #port-panel .port-dynasty-list { display:flex; flex-direction:column; gap:5px; margin:6px 0 8px; }
+  #port-panel .port-dynasty-row { display:flex; justify-content:space-between; align-items:baseline; gap:8px; padding:5px 8px; border-radius:6px; background:rgba(201,164,106,.10); border:1px solid rgba(201,164,106,.24); font-size:12.5px; }
+  #port-panel .port-heir-box { margin:8px 0 10px; padding:10px 11px; border-radius:8px; border:1px solid rgba(201,164,106,.38); background:rgba(30,23,14,.55); display:flex; flex-direction:column; gap:8px; }
+  #port-panel .port-heir-input, #port-panel .port-heir-select { width:100%; box-sizing:border-box; min-height:32px; padding:5px 9px; border-radius:6px; border:1px solid rgba(201,164,106,.45); background:rgba(14,11,8,.88); color:#f4e6c9; font:13.5px/1.2 Georgia,serif; }
+  #port-panel .port-heir-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  #port-panel .port-heir-label { font-size:12.5px; color:#d8c6a3; flex:none; }
+  #port-panel .port-heir-seg { display:flex; gap:6px; }
+  #port-panel .port-heir-seg .port-button.is-active { background:#c9a25e; color:#18130b; border-color:#f3d291; font-weight:600; }
+  #port-panel .port-heir-notice { padding:7px 9px; border-radius:7px; border:1px solid rgba(143,201,138,.5); background:rgba(36,78,44,.32); color:#d8f5d3; }
+
+  /* On-Demand 206-Bone GPU Emote Tray (G toggles, 1-9/0 trigger, accessible in normal play & Photo Mode) */
+  #emote-toggle.is-active { border-color:#f3d291; background:rgba(201,162,94,.28); color:#fff2cf; }
+  #photo-emote-shortcut { display:none; position:fixed; top:max(14px,env(safe-area-inset-top)); right:max(14px,env(safe-area-inset-right)); z-index:74; min-height:32px; padding:5px 12px; border-radius:999px; border:1px solid rgba(237,189,120,.5); background:rgba(15,22,28,.86); backdrop-filter:blur(10px); color:#f4e6c8; font:600 12px/1.1 system-ui,sans-serif; cursor:pointer; box-shadow:0 8px 22px rgba(0,0,0,.48); }
+  #photo-emote-shortcut:hover { border-color:#f7d795; background:rgba(32,42,50,.94); }
+  body.photo-mode:not(.photo-ui-hidden) #photo-emote-shortcut { display:inline-flex; align-items:center; gap:6px; }
+  #emote-tray { position:fixed; top:calc(var(--controls-bottom,60px) + 4px); right:max(12px,env(safe-area-inset-right)); z-index:75; width:min(310px,calc(100vw - 24px)); padding:9px 10px 10px; box-sizing:border-box; border-radius:11px; border:1px solid rgba(201,164,106,.55); background:rgba(18,15,11,.92); backdrop-filter:blur(10px); color:#f3e5c8; font:13px/1.25 system-ui,-apple-system,sans-serif; box-shadow:0 14px 34px rgba(0,0,0,.58); }
+  body.photo-mode #emote-tray { top:calc(max(14px,env(safe-area-inset-top)) + 42px); }
+  #emote-tray[hidden] { display:none !important; }
+  #emote-tray .emote-tray-head { display:flex; align-items:center; gap:6px; margin-bottom:7px; padding-bottom:6px; border-bottom:1px solid rgba(201,164,106,.24); font:600 13px/1.2 'IM Fell English',Georgia,serif; color:#f4d390; }
+  #emote-tray .emote-stop-btn { margin-left:auto; min-height:24px; padding:2px 8px; border-radius:999px; border:1px solid rgba(240,126,112,.6); background:rgba(136,36,28,.85); color:#ffece8; font:600 11px/1 system-ui,sans-serif; cursor:pointer; }
+  #emote-tray .emote-close-btn { margin-left:auto; min-height:24px; min-width:24px; padding:0; border-radius:6px; border:1px solid rgba(201,164,106,.34); background:rgba(28,23,16,.8); color:#e8d7b4; font:600 12px/1 system-ui,sans-serif; cursor:pointer; }
+  #emote-tray .emote-stop-btn:not([hidden]) + .emote-close-btn { margin-left:0; }
+  #emote-tray .emote-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; }
+  #emote-tray .emote-btn { display:flex; align-items:center; gap:6px; min-height:32px; padding:4px 7px; border-radius:7px; border:1px solid rgba(201,164,106,.28); background:rgba(28,23,16,.84); color:#f0e2c4; font:500 12px/1.15 system-ui,sans-serif; text-align:left; cursor:pointer; transition:background .12s,border-color .12s; }
+  #emote-tray .emote-btn:hover { background:rgba(48,39,26,.92); border-color:#e5bd73; }
+  #emote-tray .emote-btn.is-active { background:#c9a25e; color:#18130b; border-color:#f6d99a; font-weight:600; }
+  #emote-tray .emote-ico { font-size:14px; line-height:1; flex:none; }
+  #emote-tray .emote-lbl { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #emote-tray .emote-key { flex:none; min-width:16px; padding:1px 4px; border-radius:4px; background:rgba(255,255,255,.10); color:#cbb997; font:600 10px/1.2 ui-monospace,monospace; text-align:center; }
+  #emote-tray .emote-btn.is-active .emote-key { background:rgba(24,19,11,.22); color:#18130b; }
+
   #err { position:fixed; top:16px; left:16px; right:16px; max-width:680px; max-height:38vh; overflow:auto; display:none; padding:14px 18px; border-radius:8px; border:1px solid rgba(255,120,120,0.45); background:rgba(12,14,18,0.92); color:#ffb4b4; font:14px/1.45 system-ui,sans-serif; white-space:pre-wrap; box-shadow:0 10px 28px rgba(0,0,0,0.55); pointer-events:auto; z-index:20; }
 </style>
 </head>
