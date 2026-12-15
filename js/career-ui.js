@@ -127,7 +127,7 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
   let retireArmed = false, retireArmedAt = 0, retireTimer = null;
   let refitNotice = null;
   let anchorSectionId = null;
-  let heirOpen = false, heirName = '', heirSex = 'female', heirSpouseAncestry = 'iberian', heirMessage = null;
+  let heirOpen = false, heirName = '', heirSex = 'female', heirSpouseAncestry = 'iberian', heirMessage = null, scrollToHeirBox = false;
   const standDownRetire = () => { clearTimeout(retireTimer); retireTimer = null; retireArmed = false; };
   const close = () => {
     standDownRetire();
@@ -495,7 +495,7 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
       if (!showForm) {
         box.append(
           careerEl('p', { class: 'port-note', text: 'When ready, pass your vessel, squadron, refits, and purse to your heir (+18–22 years, inherited Mendelian biometrics).' }),
-          careerButton('Retire & Pass Helm to Heir', 'open-heir', false, () => { heirOpen = true; heirMessage = null; render(); }, 'port-primary'),
+          careerButton('Retire & Pass Helm to Heir', 'open-heir', false, () => { heirOpen = true; heirMessage = null; scrollToHeirBox = true; render(); }, 'port-primary'),
         );
       } else {
         const surname = cap?.name ? String(cap.name).trim().split(/\s+/).slice(-1)[0] : 'Mendes';
@@ -617,6 +617,16 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
       anchorSectionId = null;
     } else {
       card.scrollTop = scroll;
+    }
+    if (scrollToHeirBox) {
+      scrollToHeirBox = false;
+      const heirEl = card.querySelector('.port-heir-box');
+      if (heirEl) {
+        heirEl.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        if (typeof globalThis.requestAnimationFrame === 'function') {
+          globalThis.requestAnimationFrame(() => heirEl.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }));
+        }
+      }
     }
     const again = focused && card.querySelector(`[data-action="${focused}"]`);
     if (again && !again.disabled) again.focus({ preventScroll: true });
