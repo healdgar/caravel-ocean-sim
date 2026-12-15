@@ -764,6 +764,8 @@ export function parseCoSpeechCues(text, emotion = {}, handedness = 1, worldConte
   return out;
 }
 
+const FACIAL_SPEECH_UNAVAILABLE_ENDPOINTS = new Set();
+
 export function createFacialSpeech({
   endpoint = './api/tts',
   fetchFn = typeof fetch === 'function' ? fetch.bind(globalThis) : null,
@@ -772,6 +774,8 @@ export function createFacialSpeech({
   onStatus = null,
 } = {}) {
   let voiceEnabled = Boolean(enabled);
+  let ttsUnavailable = false;
+  const isDefaultFetch = typeof globalThis.fetch === 'function' && fetchFn === globalThis.fetch;
   let audioCtx = null;
   let activeSource = null;
   let analyser = null;
@@ -1033,8 +1037,9 @@ export function createFacialSpeech({
     holdUntilSec = startSec + track.durationSec + 1.6;
     onStatus?.({ speaking: true, mode: 'preparing', profile, emotion, text: cleanText });
 
-    // If voice audio is muted or fetch unavailable, run pure silent text-timed lip-sync + expressions
-    if (!voiceEnabled || !fetchFn) {
+    // If voice audio is muted, file:// origin, or endpoint already returned 404/unavailable, run silent lip-sync immediately.
+    const isFileOrigin = typeof location !== 'undefined' && location.protocol === 'file:';
+    if (!voiceEnabled || !fetchFn || isFileOrigin || ttsUnavailable || (isDefaultFetch && FACIAL_SPEECH_UNAVAILABLE_ENDPOINTS.has(endpoint))) {
       activeSpeaker.mode = 'text';
       activeSpeaker.audioStartSec = lastNowSec || startSec;
       activeSpeaker.audioDurationSec = track.durationSec;
@@ -1053,6 +1058,17 @@ export function createFacialSpeech({
           body: JSON.stringify({ text: cleanText, voice: profile.voice, style: profile.style }),
         });
         if (seq !== requestSeq) return { ok: false, reason: 'superseded' };
+        if (res.status === 404 || res.status === 405 || res.status === 501) {
+          ttsUnavailable = true;
+          if (isDefaultFetch) FACIAL_SPEECH_UNAVAILABLE_ENDPOINTS.add(endpoint);
+          const fbNow = lastNowSec || performance.now() * 0.001;
+          activeSpeaker.mode = 'text';
+          activeSpeaker.audioStartSec = fbNow;
+          activeSpeaker.audioDurationSec = track.durationSec;
+          holdUntilSec = fbNow + track.durationSec + 1.4;
+          onStatus?.({ speaking: true, mode: 'text', profile, emotion, text: cleanText });
+          return { ok: true, mode: 'text', unavailable: true, profile, emotion };
+        }
         if (!res.ok) {
           throw new Error(`TTS HTTP ${res.status}`);
         }

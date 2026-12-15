@@ -8403,6 +8403,8 @@ async function apply1550TerritoryCachePayloadAsync(basePack, payloadBytes, ortho
   return merge1550TerritoryCacheMeta(built, decoded.meta);
 }
 
+const LANDFALL_DISCOVERY_UNAVAILABLE_BASES = new Set();
+
 export async function runLandfallDiscoveryPipeline(basePack, {
   apiBase = waterworldApiBase(),
   onFirstExplorer = null,
@@ -8439,7 +8441,15 @@ export async function runLandfallDiscoveryPipeline(basePack, {
   let remoteAvailable = false;
 
   const isFileOrigin = typeof location !== 'undefined' && location.protocol === 'file:';
-  if (!forceFirstExplorer && fetchImpl && !isFileOrigin) {
+  const isDefaultFetch = typeof globalThis.fetch === 'function' && fetchImpl === globalThis.fetch;
+  const isStaticLocalPreview = Boolean(
+    isDefaultFetch &&
+    typeof location !== 'undefined' &&
+    (location.hostname === '127.0.0.1' || location.hostname === 'localhost' || location.hostname === '::1') &&
+    !String(location.pathname || '').startsWith('/waterworld')
+  );
+  const apiUnavailableCached = isDefaultFetch && LANDFALL_DISCOVERY_UNAVAILABLE_BASES.has(apiBase);
+  if (!forceFirstExplorer && fetchImpl && !isFileOrigin && !isStaticLocalPreview && !apiUnavailableCached) {
     try {
       const q = new URLSearchParams({
         cell: cellInfo.cellId,
@@ -8455,6 +8465,8 @@ export async function runLandfallDiscoveryPipeline(basePack, {
         visits = Number(info.visits) || 1;
         discoveredAt = info.discoveredAt || discoveredAt;
         hasOrthophoto = Boolean(info.hasOrthophoto);
+      } else if (res && (res.status === 404 || res.status === 405 || res.status === 501) && isDefaultFetch) {
+        LANDFALL_DISCOVERY_UNAVAILABLE_BASES.add(apiBase);
       }
     } catch { /* fallback to localStorage when offline */ }
   }

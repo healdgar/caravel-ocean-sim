@@ -22,7 +22,7 @@ import {ROWING_DESIGNS} from './models/rowing.js';
 import {proceduralDesign} from './models/procedural.js';
 import { crewDeckHazard, crewMotionPolicy, crewTurnTowards, crewAdvanceWalk } from './crew-motion.js';
 import { crewNavigationStation, crewNavigationRoute, crewRoutineSegmentClear } from './crew-navigation.js';
-import { crewTrafficStep, crewTrafficAfterStep } from './crew-traffic.js';
+import { crewTrafficStep, crewTrafficAfterStep, crewTrafficCameraAnchor, CREW_CAMERA_HARD_M, CREW_CAMERA_KEEP_OUT_M } from './crew-traffic.js';
 import { crewDeckField, crewDeckRoom } from './crew-deck.js';
 import { crewCompanyDistance, crewPoseInterval, fortPoseStride, crewApparentDistance, crewLensZoom, crewClipOnly, crewBakedPose, crewPoseDue, crewPoseSolved, fortPoseDue } from './crew-pose-cadence.js';
 import { createCrewClipPipeline, createCrewClipBatch, createCrewTurnPipeline, createCrewTurnBatch } from './crew-clip-pose.js';
@@ -30,7 +30,7 @@ import { createCrewSolver, createCrewSolveBatch, createCrewArrowPipeline, create
 import { crewComponentMaskForActor, packCrewFaceW } from './crew-components.js';
 import { CREW_JOINT_COUNT, CREW_SLOT } from './crew-skeleton.js';
 import { CREW_CONTINUUM_AGE_SHIFT, CREW_CONTINUUM_IDENTITY_SHIFT, CREW_CONTINUUM_ORDER_IMPORTANT, createCrewContinuumBatch, loadCrewContinuumBodies, requestCrewContinuumPipelines } from './crew-continuum-draw.js';
-import { HUMAN_GENOME_WORDS, expressHumanPhenotype, packHumanGenome, sampleFounderHumanGenome } from './human-genome.js';
+import { HUMAN_GENOME_WORDS, HUMAN_LOCUS_INDEX, expressHumanPhenotype, packHumanGenome, sampleFounderHumanGenome } from './human-genome.js';
 
 // Authored, disjoint stations keep a full company clear of stairs and masts.
 // Policies choose intent. The executor alone changes position and animation.
@@ -380,7 +380,16 @@ export function stepCompany(company,boat,dt,wind) {
     }
     if(s.job){s.seatedPose=null;s.moisturePoints=null;s.navigationPath=null;s.navigationKey=null;s.navigationY=null;}
     const hadJob=!!s.job;
-    if(!stepCrewWork(s,company,boat,sailorDt)){s.observation.job=null;stepDeckhand(s,boat,hadJob?0:sailorDt,wind,company);}
+    if(!stepCrewWork(s,company,boat,sailorDt)){
+      s.observation.job=null;
+      stepDeckhand(s,boat,hadJob?0:sailorDt,wind,company);
+    }else if(crewKeepClearOfCamera(s,boat,sailorDt)){
+      const sxJ=Math.max(0.25,(boat.beam||3.6)/3.6),syJ=vesselVerticalScale(boat),szJ=Math.max(0.5,(boat.length||12)/12);
+      s.position.set([s.x*sxJ,(s.navigationY??crewDeckHeight(boat,s.z,s.x))*syJ+.028,s.z*szJ]);
+      const hy=Math.sin((s.yaw??0)/2),cy=Math.cos((s.yaw??0)/2);
+      s.rotation.set([0,hy,0,cy]);
+      gltfTRS(s.transform,s.position,s.rotation,s.scale);
+    }
     stepCrewPhysicsState(s,boat,sailorDt,company);
   }
   crewTrafficAfterStep(company,boat,dt);
@@ -510,6 +519,48 @@ function crewPatrolMotion(s,boat,dt,company){
   if(distance<=travel+1e-7&&++s.navigationCursor>=path.length)crewFinishPatrol(s);
   return true;
 }
+// Smoothly keep non-captain deckhands clear of the first-person captain's camera so nobody walks into the lens at 30 cm.
+function crewKeepClearOfCamera(s, boat, dt) {
+  if (!boat?.enabled || boat.viewStation === 'crows-nest' || boat.playerCaptain?.ashore) return false;
+  if (isCaptainActor(s) || s.role === 'Helmsman' || s.roles?.includes?.('helmsman') || s.seatedPose || s.visible === false || s.overboard || (s.job?.rung ?? 0) > 0) return false;
+  const anchor = crewTrafficCameraAnchor(boat);
+  if (!anchor) return false;
+  const sx = Math.max(0.25, (boat.beam || 3.6) / 3.6);
+  const sy = vesselVerticalScale(boat);
+  const sz = Math.max(0.5, (boat.length || 12) / 12);
+  const wx = s.x * sx, wy = crewDeckHeight(boat, s.z, s.x) * sy + 0.028, wz = s.z * sz;
+  if (Math.abs(wy - anchor.y) > 1.15) return false;
+  const dx = wx - anchor.x, dz = wz - anchor.z, dist = Math.hypot(dx, dz);
+  if (dist >= CREW_CAMERA_HARD_M + 0.05) return false;
+  const field = crewDeckField(boat);
+  const baseAng = dist > 1e-4 ? Math.atan2(dz, dx) : Math.PI;
+  const stepDist = Math.min(CREW_CAMERA_KEEP_OUT_M - dist, Math.max(0.08, (dist < 0.62 ? 2.4 : 1.45) * Math.max(dt, 1 / 60)));
+  let best = null, bestScore = -Infinity;
+  for (const off of [0, 0.45, -0.45, 0.95, -0.95, 1.5, -1.5, Math.PI]) {
+    const ang = baseAng + off;
+    const nx = wx + Math.cos(ang) * stepDist;
+    const nz = wz + Math.sin(ang) * stepDist;
+    const nd = Math.hypot(nx - anchor.x, nz - anchor.z);
+    if (nd <= dist + 1e-4) continue;
+    const room = field ? crewDeckRoom(field, boat, nx, nz) : 0.6;
+    const designX = nx / sx, designZ = nz / sz;
+    const maxW = Math.max(0.2, modelDeckWidth(boat, designZ) - 0.34 / sx);
+    if (Math.abs(designX) > maxW) continue;
+    if (field && room < 0.28) continue;
+    const score = nd * 3 + Math.min(room, 1.0) - Math.abs(off) * 0.25;
+    if (score > bestScore) { bestScore = score; best = { nx, nz, designX, designZ, ang }; }
+  }
+  if (!best) return false;
+  s.x = best.designX;
+  s.z = best.designZ;
+  const ny = crewDeckHeight(boat, s.z, s.x);
+  s.navigationY = ny;
+  s._cachedDeckY = ny;
+  s.yaw = crewTurnTowards(s.yaw, Math.atan2(best.nx - wx, best.nz - wz), dt, 6.5);
+  crewAdvanceWalk(s, Math.hypot(best.nx - wx, best.nz - wz));
+  return true;
+}
+
 function stepProceduralDeckhand(s,boat,dt,wind,company){
   const isDown=s.casualtyState==='fallen'||(s.knockdownTimer??0)>0;
   s.time+=dt;if(!isDown)s.climbPitch=0;
@@ -524,7 +575,7 @@ function stepProceduralDeckhand(s,boat,dt,wind,company){
     const seat=seated.seat,feet=seated.feet;s.moisturePoints=[feet[0].map((v,i)=>(v+feet[1][i])*.5),seat.map((v,i)=>v+(i===1?.10:0)),seat.map((v,i)=>v+(i===1?.50:0)),seat.map((v,i)=>v+(i===1?.95:0))];
   }else{
     const engaged=!isDown&&Number.isFinite(s.engageYaw)&&!s.roles?.includes('helmsman');
-    const moving=isDown?false:crewStepInboard(s,boat,dt)||(engaged?false:crewPatrolMotion(s,boat,dt,company));
+    const moving=isDown?false:crewStepInboard(s,boat,dt)||crewKeepClearOfCamera(s,boat,dt)||(engaged?false:crewPatrolMotion(s,boat,dt,company));
     if(engaged&&!moving)s.yaw=crewTurnTowards(s.yaw,s.engageYaw,dt,4.5);
     s.walk+=(Number(moving)-s.walk)*(1-Math.exp(-dt*8));s.moisturePoints=null;
     const proneLift=isDown?0.11*Math.abs(Math.sin(s.climbPitch??0)):0;
@@ -554,7 +605,7 @@ export function stepDeckhand(s,boat,dt,wind=0,company=null) {
   s.visible=!s.obliterated&&!s.vacant&&!mateVacant&&boat.beam>=(s.company?3.2:2.8)&&boat.length>=(s.company?10.5:8);
   if(mateVacant||s.vacant){s.job=null;s.walk=0;}
   const engaged=!isDown&&Number.isFinite(s.engageYaw)&&s.role!=='Helmsman';
-  const moving=isDown?false:crewStepInboard(s,boat,dt)||(engaged?false:crewPatrolMotion(s,boat,dt,company)),lengthScale=boat.length/12;
+  const moving=isDown?false:crewStepInboard(s,boat,dt)||crewKeepClearOfCamera(s,boat,dt)||(engaged?false:crewPatrolMotion(s,boat,dt,company)),lengthScale=boat.length/12;
   if(engaged&&!moving)s.yaw=crewTurnTowards(s.yaw,s.engageYaw,dt,4.5);
   const blend=1-Math.exp(-dt*8);s.walk+=(Number(moving)-s.walk)*blend;s.brace+=(Number(s.intent==='brace')-s.brace)*blend;
   if((boat.modelId==='victory'||ADDITIONAL_DESIGNS[boat.modelId])&&s.role!=='Helmsman'){
@@ -680,8 +731,9 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
   // Built now, at loading, rather than the first time anyone has to step aside.
   crewDeckField({modelId,...requirePlayableShipModel(modelId).runtime});
   const buffer=(label,data,usage)=>{const b=device.createBuffer({label,size:data.byteLength,usage:usage|B.COPY_DST});device.queue.writeBuffer(b,0,data);return b;};
-  // Hands by sex and the captain; an indigenous company its own culture's pair.
-  const continuumIds=[...(state.indigenousAttire?['caribbean-male','caribbean-female']:['sailor-male','villager-female']),'captain'];
+  // Authentic 1550 mariner attire for all European ship hands (never medieval village skirts aboard caravels);
+  // female hands keep female 3D hair & clean face (`sex: 'female'`, `crewBodyKind = 2`) over mariner kit.
+  const continuumIds=[...(state.indigenousAttire?['caribbean-male','caribbean-female']:['sailor-male','sailor-male']),'captain'];
   const [requested,{bodies,pipelines}]=await Promise.all([requestCrewPipelines({device,shader,format,samples,waterOptics}),loadCrewContinuum({device,shader,format,samples,waterOptics},continuumIds)]);
   const captainTexture=shared?.captainTexture??placeholderCaptainTexture(device);
   // The crew's group 0 names the captain's picture (bindings 13 and 14); the continuum binds it and never reads it.
@@ -739,9 +791,10 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
     const mainResources=[{buffer:frameUBO},{buffer:hullUBO},{buffer:bones},{buffer:actor},transView,sampClamp,envCubeView,{buffer:sunVisBuf},{buffer:wetness.state,offset:moistureByteOffset},skyView,{binding:13,resource:captainTexView},{binding:14,resource:captainSampler}];
     // What is drawn from this batch's storage: its own people, then the captain, each a run of its slots and one
     // batch of the cut, reading the same joints and actors.
+    const batchSex=i?'female':'male';
     const parts=[{model,first:0,people:hands,body:bodies[i]},...(captains.length?[{model:captainModel,first:hands.length,people:captains,body:bodies[2]}]:[])];
-    for(const part of parts)if(part.people.length)part.continuum=createCrewContinuumBatch({device,pipelines,body:part.body,capacity:part.people.length,first:part.first,samples,frame:frameUBO,hull:hullUBO,bones,actor,main:mainResources,shadows,genomes:genomesBuf});
-    return {model,people,hands:hands.length,parts,poses,actors,actorsU32,bones,actor,genomesBuf,mainResources,solved,blend,blends,poseBlendGroup,clip,captainClip,turn,solve,captainSolve};
+    for(const part of parts)if(part.people.length)part.continuum=createCrewContinuumBatch({device,pipelines,body:part.body,capacity:part.people.length,first:part.first,samples,frame:frameUBO,hull:hullUBO,bones,actor,main:mainResources,shadows,genomes:genomesBuf,sex:batchSex});
+    return {model,body:bodies[i],people,hands:hands.length,parts,poses,actors,actorsU32,bones,actor,genomesBuf,mainResources,solved,blend,blends,poseBlendGroup,clip,captainClip,turn,solve,captainSolve};
   });
   const everyPart=batches.flatMap(b=>b.parts);
   // What their hands hold, and the arrows in them: pieces of the props' atlas, cut and lit as this vessel's people are.
@@ -832,7 +885,8 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
               ?[s.shirt[0]*0.78+0.12,s.shirt[1]*0.62,s.shirt[2]*0.62]
               :s.shirt;
           b.actors.set(shirt,offset+16);b.actors.set(s.trousers,offset+20);b.actors.set(s.skin,offset+24);b.actors.set(s.hair,offset+28);
-          b.actors.set(s.face,offset+32);b.actors[offset+35]=packCrewFaceW(s.face[3],s.compMask??0,Boolean(s.indigenous));b.actors[offset+27]=crewBodyKind(s,own)+bandageSeed;
+          const bodyMatchesSex=own&&(b.body?.manifest?.sex===s.sex||Boolean(state.indigenousAttire));
+          b.actors.set(s.face,offset+32);b.actors[offset+35]=packCrewFaceW(s.face[3],s.compMask??0,Boolean(s.indigenous));b.actors[offset+27]=crewBodyKind(s,bodyMatchesSex)+bandageSeed;
           // Fractional part of shirt.w (< 0.5) carries wound severity to the crew shader.
           b.actors[offset+19]=!s.visible?1.0:(woundAmt*0.45);
           // trousers.w carries soot/scorch (< 0.45).
@@ -2186,6 +2240,74 @@ function garrisonMuster(watch) {
     return men.shift() ?? null;
   };
 }
+// Match a Town Model person's bio hair/complexion traits (`dark-haired`, `fair-haired`, `red-haired`, etc.)
+// so enlisted First Mates and garrison watchmen visually match their own bio across both CPU and GPU 48-locus shaders.
+const CREW_BIO_HAIR_SPECS = Object.freeze({
+  black: { rgb: [20, 17, 16], eumelanin: 14, red: 1, graying: 1 },
+  dark: { rgb: [34, 24, 19], eumelanin: 12, red: 2, graying: 1 },
+  brown: { rgb: [72, 46, 29], eumelanin: 9, red: 3, graying: 2 },
+  red: { rgb: [152, 62, 22], eumelanin: 3, red: 14, graying: 2 },
+  fair: { rgb: [184, 146, 82], eumelanin: 2, red: 3, graying: 2 },
+  grey: { rgb: [158, 154, 148], eumelanin: 7, red: 1, graying: 15 },
+});
+
+export function parseBioHairSpec(natureText) {
+  const text = String(natureText ?? '').toLowerCase();
+  if (!text) return null;
+  if (/\b(grey|gray|white|silver|hoary)[\s-]*(haired|locks|beard)?\b/.test(text)) return { key: 'grey', ...CREW_BIO_HAIR_SPECS.grey };
+  if (/\b(black|raven|jet|coal)[\s-]*(haired|locks)\b/.test(text)) return { key: 'black', ...CREW_BIO_HAIR_SPECS.black };
+  if (/\b(dark)[\s-]*(haired|brown|locks)\b/.test(text)) return { key: 'dark', ...CREW_BIO_HAIR_SPECS.dark };
+  if (/\b(red|ginger|auburn|flame|copper|sandy-red)[\s-]*(haired|locks)?\b/.test(text)) return { key: 'red', ...CREW_BIO_HAIR_SPECS.red };
+  if (/\b(fair|blonde?|flaxen|golden|yellow)[\s-]*(haired|locks)\b/.test(text)) return { key: 'fair', ...CREW_BIO_HAIR_SPECS.fair };
+  if (/\b(brown|chestnut|russet|nut-brown)[\s-]*(haired|locks)\b/.test(text)) return { key: 'brown', ...CREW_BIO_HAIR_SPECS.brown };
+  return null;
+}
+
+export function applyBioTraitsToGenome(genome, natureText, age = 30) {
+  if (!genome?.maternal || !genome?.paternal) return genome;
+  const hair = parseBioHairSpec(natureText);
+  if (hair) {
+    const iEu = HUMAN_LOCUS_INDEX.hair_eumelanin;
+    const iRed = HUMAN_LOCUS_INDEX.hair_pheomelanin_red;
+    const iGray = HUMAN_LOCUS_INDEX.canities_graying_onset;
+    genome.maternal[iEu] = hair.eumelanin;
+    genome.paternal[iEu] = hair.eumelanin;
+    genome.maternal[iRed] = hair.red;
+    genome.paternal[iRed] = hair.red;
+    if (hair.key === 'grey') {
+      genome.maternal[iGray] = 15;
+      genome.paternal[iGray] = 15;
+    } else if (Number.isFinite(age) && age < 52) {
+      genome.maternal[iGray] = Math.min(genome.maternal[iGray], 3);
+      genome.paternal[iGray] = Math.min(genome.paternal[iGray], 3);
+    }
+  }
+  const text = String(natureText ?? '').toLowerCase();
+  if (/\b(fair of face|pale|fair-skinned)\b/.test(text)) {
+    const iA = HUMAN_LOCUS_INDEX.skin_eumelanin_a, iB = HUMAN_LOCUS_INDEX.skin_eumelanin_b;
+    genome.maternal[iA] = Math.min(genome.maternal[iA], 3);
+    genome.paternal[iA] = Math.min(genome.paternal[iA], 3);
+    genome.maternal[iB] = Math.min(genome.maternal[iB], 4);
+    genome.paternal[iB] = Math.min(genome.paternal[iB], 4);
+  } else if (/\b(swarthy|olive|dark of face|sun-browned)\b/.test(text)) {
+    const iA = HUMAN_LOCUS_INDEX.skin_eumelanin_a;
+    genome.maternal[iA] = Math.max(genome.maternal[iA], 7);
+    genome.paternal[iA] = Math.max(genome.paternal[iA], 7);
+  }
+  return genome;
+}
+
+function buildEnlistedGenome(person, sex, seedOffset = 0) {
+  const pid = Math.abs(Number(person?.id) | 0) || (101 + seedOffset);
+  const src = person?.genome;
+  const g = src?.maternal && src?.paternal
+    ? { ...src, maternal: new Uint8Array(src.maternal), paternal: new Uint8Array(src.paternal) }
+    : sampleFounderHumanGenome('iberian_atlantic', 1550 + pid * 31 + seedOffset, { sexXY: sex !== 'female', personId: pid });
+  const natureText = person?.about?.nature ?? person?.nature ?? '';
+  applyBioTraitsToGenome(g, natureText, person?.age ?? 30);
+  return g;
+}
+
 export function garrisonEnlist(s, person) {
   const sex = person.sex === 'f' ? 'female' : 'male', faces = CREW_IDENTITIES.filter((one) => one.sex === sex);
   // One of a native people (a native fort's post, or a mate chosen in their town) is drawn as their people are, in
@@ -2196,8 +2318,18 @@ export function garrisonEnlist(s, person) {
     s.scale.fill((sex === 'female' ? 1.04 : 1.02) * (1 + (((s.crewIndex ?? 0) % 3) - 1) * 0.02));
     return s;
   }
-  const identity = faces[Math.abs(person.id | 0) % faces.length], look = CREW_APPEARANCES[identity.id];
-  Object.assign(s, { soul: person, name: person.name, sex, identityId: identity.id, skin: crewLinearColour(look.skin), hair: crewLinearColour(look.hair), face: [...look.face] });
+  const natureText = person.about?.nature ?? person.nature ?? '';
+  const hairSpec = parseBioHairSpec(natureText);
+  const redFaceIds = new Set(['rui', 'catarina']);
+  const candidateFaces = hairSpec && hairSpec.key !== 'red'
+    ? faces.filter((f) => !redFaceIds.has(f.id))
+    : faces;
+  const facePool = candidateFaces.length ? candidateFaces : faces;
+  const identity = facePool[Math.abs(person.id | 0) % facePool.length], look = CREW_APPEARANCES[identity.id];
+  const genome = buildEnlistedGenome(person, sex, s.crewIndex ?? 0);
+  const biometrics = expressHumanPhenotype(genome, { ageYears: person.age ?? 30, activity: 0.72 });
+  const hairLinear = hairSpec ? crewLinearColour(hairSpec.rgb) : crewLinearColour(look.hair);
+  Object.assign(s, { soul: person, name: person.name, sex, identityId: identity.id, skin: crewLinearColour(look.skin), hair: hairLinear, face: [...look.face], genome, biometrics });
   const idx = s.crewIndex ?? 0;
   const isGarrison = Boolean(s.garrison);
   const fullComp = crewComponentMaskForActor(s, idx, { garrison: isGarrison });
@@ -2746,7 +2878,7 @@ export async function createFortSoldiers({
   const solver = await createCrewSolver(device, shader);
   // One run of a batch's slots cut and drawn through the continuum: its soldiers, or its captains after them.
   // They stand on the land, drawn on the ground the land draws there (js/continuum-ground.js).
-  const fortCut = (b, body, capacity) => createCrewContinuumBatch({ device, pipelines, body, capacity, samples, frame: frameUBO, hull: fortHullUBO, bones: b.bones, actor: b.actor, main: b.mainResources, shadows, ground: true });
+  const fortCut = (b, body, capacity) => createCrewContinuumBatch({ device, pipelines, body, capacity, samples, frame: frameUBO, hull: fortHullUBO, bones: b.bones, actor: b.actor, main: b.mainResources, shadows, ground: true, genomes: b.genomesBuf });
   const indigenousBatchCache = new Map();
   // An indigenous batch wearing one culture's continuum body, kept for the next port of that culture.
   const continuumVariant = (b, body) => {
@@ -2774,16 +2906,18 @@ export async function createFortSoldiers({
     const isIndigenousBatch = i === 2 || i === 3;
     const poses = new Float32Array(most * CREW_JOINT_COUNT * 16);
     const actors = new Float32Array(most * CREW_ACTOR_FLOATS);
+    const genomesData = new Uint32Array(Math.max(1, most) * HUMAN_GENOME_WORDS);
     const bones = buffer('fort crew joints', poses, B.STORAGE);
     const actor = buffer('fort crew transforms', actors, B.STORAGE);
+    const genomesBuf = buffer('fort crew genomes', genomesData, B.STORAGE);
     const mainResources = [{ buffer: frameUBO }, { buffer: fortHullUBO }, { buffer: bones }, { buffer: actor }, transView, sampClamp, envCubeView, { buffer: sunVisBuf }, { buffer: dryMoistureBuf }, skyView, { binding: 13, resource: captainTexView }, { binding: 14, resource: captainSampler }];
-    if (isIndigenousBatch) return { model: null, body: null, isIndigenousBatch, people: [], soldiers: 0, actors, bones, actor, mainResources, clip: null, solve: null, soldierCut: null, captainClip: null, captainSolve: null };
+    if (isIndigenousBatch) return { model: null, body: null, isIndigenousBatch, people: [], soldiers: 0, actors, bones, actor, genomesData, genomesBuf, mainResources, clip: null, solve: null, soldierCut: null, captainClip: null, captainSolve: null };
     const clip = createCrewClipBatch(device, clipPipeline, model, bones, most, true, true);
     const captainClip = createCrewClipBatch(device, clipPipeline, captainModel, bones, most, true, true);
     // A soldier near enough to see his hands is solved on the GPU, straight into the joints he is drawn from.
     const solve = createCrewSolveBatch(device, solver, model, bones, most, true);
     const captainSolve = createCrewSolveBatch(device, solver, captainModel, bones, most, true);
-    const b = { model, isIndigenousBatch, people: [], soldiers: 0, actors, bones, actor, mainResources, clip, captainClip, solve, captainSolve, body: bodies[i] };
+    const b = { model, isIndigenousBatch, people: [], soldiers: 0, actors, bones, actor, genomesData, genomesBuf, mainResources, clip, captainClip, solve, captainSolve, body: bodies[i] };
     return Object.assign(b, { soldierCut: fortCut(b, bodies[i], most), captainCut: fortCut(b, bodies[2], Math.min(MAX_FORT_CAPTAINS_PER_BATCH, most)) });
   });
 
@@ -2844,6 +2978,11 @@ export async function createFortSoldiers({
       b.captainPeople = b.people.slice(soldiers.length);
     });
     for (const b of batches) {
+      const canUseExplicitGenomes = Boolean(b.genomesData && b.people.length > 0 && b.people.every((p) => {
+        const idVal = Number.isInteger(p.faceIdentity) ? p.faceIdentity : (Number.isInteger(p.soul?.id) ? p.soul.id : null);
+        return idVal === null || idVal >= most;
+      }));
+      if (b.genomesData) b.genomesData.fill(0);
       for (let i = 0; i < b.people.length; i++) {
         const s = b.people[i], own = i < b.soldiers;
         s.walkClipDuration = (own ? b.model : captainModel).animator.clips.get('Walk').duration;
@@ -2860,6 +2999,20 @@ export async function createFortSoldiers({
         b.actors[offset + 27] = crewBodyKind(s, own);
         // A fort's moisture lookup is always the first entry, so the whole of this slot's fraction is free.
         b.actors[offset + 31] = (s.dress ?? 0) / DRESS_MASK_SCALE;
+        if (canUseExplicitGenomes) {
+          let g = s.genome ?? s.soul?.genome ?? null;
+          if (!g) {
+            const pool = s.indigenous ? 'caribbean_taino' : 'iberian_atlantic';
+            const pid = Math.abs(Number(s.soul?.id) | 0) || (200 + i);
+            g = sampleFounderHumanGenome(pool, 1550 + pid * 31 + i, { sexXY: s.sex !== 'female', personId: pid });
+            applyBioTraitsToGenome(g, s.soul?.about?.nature ?? s.soul?.nature ?? '', s.soul?.age ?? 30);
+            s.genome = g;
+          }
+          packHumanGenome(g, b.genomesData, i * HUMAN_GENOME_WORDS);
+        }
+      }
+      if (b.genomesBuf && b.genomesData && b.people.length > 0) {
+        device.queue.writeBuffer(b.genomesBuf, 0, b.genomesData, 0, Math.min(b.genomesData.length, Math.max(b.people.length, 2) * HUMAN_GENOME_WORDS));
       }
     }
   }

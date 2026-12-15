@@ -470,7 +470,7 @@ export function createDockingBoardingState(boat, options = {}) {
     const sideSign = side === 'port' ? -1 : 1;
     const { rightX, rightZ } = boatBasis(boat);
     const halfBeam = Math.max(1.8, (boat.beam ?? 3.6) * 0.5);
-    const fenderGap = halfBeam + 1.6;
+    const fenderGap = halfBeam + 1.35;
 
     // Furl sails & cut rowing effort immediately upon throwing mooring lines so the hull never drags past the pier!
     boat.sailFore = 0;
@@ -481,9 +481,13 @@ export function createDockingBoardingState(boat, options = {}) {
 
     state.terrain = env?.terrain ?? state.terrain ?? null;
     state.pier = pier;
-    state.pierNormalX = rightX * sideSign;
-    state.pierNormalZ = rightZ * sideSign;
-    state.lateralGap = Math.max(0.6, (pier.acrossDistance ?? pier.distance ?? (fenderGap + 3.6)) - fenderGap);
+    // Direction from hull toward the nearest point on the pier face so immediate mooring closes true distance cleanly.
+    const toPierX = pier.x - (boat.x ?? 0), toPierZ = pier.z - (boat.z ?? 0);
+    const toPierLen = Math.hypot(toPierX, toPierZ);
+    state.pierNormalX = toPierLen > 0.25 ? (toPierX / toPierLen) : (rightX * sideSign);
+    state.pierNormalZ = toPierLen > 0.25 ? (toPierZ / toPierLen) : (rightZ * sideSign);
+    const rawPierDist = toPierLen > 0.25 ? toPierLen : (pier.acrossDistance ?? pier.distance ?? (fenderGap + 3.6));
+    state.lateralGap = Math.max(0, rawPierDist - fenderGap);
     state.lateralSpeed = 0;
     state.berthX = (boat.x ?? 0) + state.pierNormalX * state.lateralGap;
     state.berthZ = (boat.z ?? 0) + state.pierNormalZ * state.lateralGap;
@@ -498,12 +502,59 @@ export function createDockingBoardingState(boat, options = {}) {
     state.targetVessel = null;
     state.mooringTargetKind = 'pier';
     state.mooringSide = side;
+    boat.mooringSide = side;
     state.boardingPhase = 'none';
     state.boardingMode = null;
     state.gangplankProgress = 0;
-    state.lines = buildLineDescriptorsForPier(boat, pier, side);
 
     if (immediate) {
+      // Lay the vessel physically alongside the pier face (never stranded 30 m out with stretched lines),
+      // respecting seabed draft and terrain/structure constraints at every 0.5 m step.
+      const draft = boat.hydrodynamics?.draft ?? 2.1;
+      const minSafeBed = -(draft + 0.45);
+      const stepM = 0.5;
+      const maxSteps = Math.min(80, Math.ceil(state.lateralGap / stepM));
+      for (let k = 0; k < maxSteps; k++) {
+        const prevX = boat.x ?? 0, prevZ = boat.z ?? 0;
+        const cp = pier.closestPoint ? pier.closestPoint(prevX, prevZ) : { x: pier.x, z: pier.z };
+        const dxp = cp.x - prevX, dzp = cp.z - prevZ, curDist = Math.hypot(dxp, dzp);
+        if (curDist <= fenderGap + 0.15) break;
+        const advance = Math.min(stepM, curDist - fenderGap);
+        const ux = dxp / Math.max(curDist, 1e-4), uz = dzp / Math.max(curDist, 1e-4);
+        const nx = prevX + ux * advance, nz = prevZ + uz * advance;
+        if (state.terrain && typeof state.terrain.height === 'function') {
+          const bed = state.terrain.height(nx, nz);
+          if (Number.isFinite(bed) && bed > minSafeBed) break;
+        }
+        boat.x = nx;
+        boat.z = nz;
+        if (state.terrain && typeof state.terrain.constrain === 'function') {
+          const blocked = state.terrain.constrain(boat, prevX, prevZ);
+          if (blocked) {
+            boat.x = prevX;
+            boat.z = prevZ;
+            break;
+          }
+        }
+      }
+      // Align heading parallel to the pier face when safe, keeping the pier on the same side.
+      if (Number.isFinite(state.berthHeading) && Number.isFinite(boat.heading)) {
+        const hDiff = ((state.berthHeading - boat.heading + 540) % 360) - 180;
+        if (Math.abs(hDiff) > 0.5 && Math.abs(hDiff) <= 75) {
+          const prevH = boat.heading;
+          boat.heading = state.berthHeading;
+          if (state.terrain && typeof state.terrain.constrain === 'function') {
+            const blocked = state.terrain.constrain(boat, boat.x, boat.z);
+            if (blocked) boat.heading = prevH;
+          }
+        }
+      }
+      const snugPier = findNearestPier(boat, env) ?? pier;
+      state.pier = snugPier;
+      const snugSide = snugPier.side ?? determineSideToward(snugPier.x, snugPier.z);
+      state.mooringSide = snugSide;
+      boat.mooringSide = snugSide;
+      state.lines = buildLineDescriptorsForPier(boat, snugPier, snugSide);
       state.mooringPhase = 'moored';
       state.lineProgress = 1.0;
       state.lineTension = 1.0;
@@ -514,8 +565,9 @@ export function createDockingBoardingState(boat, options = {}) {
       boat.yawRate = 0;
       boat.mooringActive = false;
       boat.mooringRestraint = 1.0;
-      state.statusText = `Moored alongside ${pier.label} (${side} lines fast)`;
+      state.statusText = `Moored alongside ${snugPier.label} (${snugSide} lines fast)`;
     } else {
+      state.lines = buildLineDescriptorsForPier(boat, pier, side);
       state.mooringPhase = 'throwing-lines';
       state.lineProgress = 0.05;
       state.lineTension = 0.0;
@@ -1294,6 +1346,7 @@ export function createDockingBoardingState(boat, options = {}) {
     state.lineTension = 0;
     boat.mooringForce = null;
     boat.mooringRestraint = 0;
+    boat.mooringSide = null;
     boat.boardingActive = false;
     boat.mooringActive = true;
     if (state.targetVessel?.boat) {
@@ -1624,6 +1677,7 @@ export function createDockingBoardingState(boat, options = {}) {
         state.mooringPhase = state.mooringTargetKind === 'pier' ? 'moored' : 'grappled';
         state.phaseTimer = 0;
         if (state.mooringPhase === 'moored') {
+          if (state.pier) state.lines = buildLineDescriptorsForPier(boat, state.pier, state.mooringSide);
           releaseCrewRailAction(state.company, boat);
           state.statusText = `Moored fast alongside ${state.pier?.label || 'pier'} (${state.mooringSide} side). Ready to cast off.`;
           emit('dock-complete', { pier: state.pier });

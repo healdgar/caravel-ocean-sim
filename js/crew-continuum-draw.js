@@ -155,12 +155,14 @@ export function setCrewFaceState(device, state = null) {
 }
 
 // Which body each person wears (the owner's choice of 2026-11-17): hands by sex, captains, soldiers, and each
-// indigenous culture its own pair.
-export function crewContinuumBodyFor({ sex = 'male', role = 'hand', culture = null } = {}) {
+// indigenous culture its own pair. Afloat non-indigenous deckhands wear 1550 mariner kit (`sailor-male`, paired
+// with sex-matched 3D hair and clean female face when `sex === 'female'`) instead of medieval village skirts.
+export function crewContinuumBodyFor({ sex = 'male', role = 'hand', culture = null, afloat = false } = {}) {
   const female = sex === 'female';
   if (culture) return `${culture}-${female ? 'female' : 'male'}`;
   if (role === 'captain') return 'captain';
   if (role === 'soldier') return female ? 'villager-female' : 'soldier';
+  if (afloat) return 'sailor-male';
   return female ? 'villager-female' : 'sailor-male';
 }
 
@@ -479,7 +481,8 @@ function crewDefaultGenomesBuffer(device) {
 //                               that says how many there are; the orders are then the pose pass's to write
 //   ground                      they stand on the land, on the ground the land draws; else `sea`: they are afloat
 //   genomes                     optional storage buffer of 64-byte HumanGenomePacked records indexed by identity/slot
-export function createCrewContinuumBatch({ device, pipelines: P, body, capacity, first = 0, samples = 4, frame, hull, bones, actor, main, shadows, counted = null, ground = false, sea = !ground, genomes = null }) {
+//   sex                         optional 'male' | 'female' override for hair/beard grooming when wearing a shared body
+export function createCrewContinuumBatch({ device, pipelines: P, body, capacity, first = 0, samples = 4, frame, hull, bones, actor, main, shadows, counted = null, ground = false, sea = !ground, genomes = null, sex = null }) {
   const B = GPUBufferUsage;
   const retireLater = (resource) => {
     if (!resource) return;
@@ -535,7 +538,10 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       poses: scene.poses, frame, shadowUniform: shadows.uniform, samples, label: `hair ${activeBody.id}`, profile: 'hair',
     });
     if (!hairInfo) {
-      hairInfoFloats.set(hairContinuumShiftsFor(activeBody.id, activeBody.manifest?.sex === 'female'), 0);
+      const hairShifts = hairContinuumShiftsFor(activeBody.id, activeBody.manifest?.sex === 'female');
+      if (sex === 'female') hairShifts[3] = 1;
+      else if (sex === 'male') hairShifts[3] = 0;
+      hairInfoFloats.set(hairShifts, 0);
       const [scalpFitWord, beardFitWord] = hairContinuumFitWordsFor(activeBody.id);
       hairInfoWords[9] = scalpFitWord >>> 0;
       hairInfoWords[10] = beardFitWord >>> 0;

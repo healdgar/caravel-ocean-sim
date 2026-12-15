@@ -125,6 +125,78 @@ export function chartUnproject(x, y, view) {
 /** Returns the copy of `lon` (±360°) nearest `refLon`. This keeps overlays continuous across the antimeridian. */
 export function chartWrapLonNear(lon, refLon) { return refLon + chartLonDelta(lon - refLon); }
 
+// Deterministic, zero-overlap greedy port label placer across 8 cardinal/diagonal slots.
+// Prevents nearby Atlantic/Iberian ports (Lisboa, Cádiz, Sevilla, Sanlúcar, Funchal, Porto) from
+// printing on top of one another or obscuring neighboring port pins at any chart zoom level.
+const CHART_LABEL_SLOTS = Object.freeze([
+  { dx: 7, dy: -1, align: 'left' },
+  { dx: -7, dy: -1, align: 'right' },
+  { dx: 6, dy: -11, align: 'left' },
+  { dx: 6, dy: 11, align: 'left' },
+  { dx: -6, dy: -11, align: 'right' },
+  { dx: -6, dy: 11, align: 'right' },
+  { dx: 0, dy: -12, align: 'center' },
+  { dx: 0, dy: 13, align: 'center' },
+]);
+
+function chartBoxOverlapArea(a, b) {
+  const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+  if (ox <= 0) return 0;
+  const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  return oy > 0 ? ox * oy : 0;
+}
+
+export function layoutChartPortLabels(candidates, { pinRadius = 5, padX = 4, padY = 2, viewport = null } = {}) {
+  if (!Array.isArray(candidates) || !candidates.length) return [];
+  const ordered = candidates.slice().sort((a, b) =>
+    (b.priority ?? 0) - (a.priority ?? 0) || String(a.id ?? a.name ?? '').localeCompare(String(b.id ?? b.name ?? '')));
+  const pins = ordered.map((c) => ({ id: c.id, x0: c.x - pinRadius, y0: c.y - pinRadius, x1: c.x + pinRadius, y1: c.y + pinRadius }));
+  const placedBoxes = [];
+  const placed = [];
+
+  for (const c of ordered) {
+    const w = Math.max(12, Number(c.width) || (String(c.name ?? '').length * (c.size ?? 10) * 0.56));
+    const h = Math.max(10, Number(c.height) || ((c.size ?? 10) * 1.18));
+    let chosen = null;
+    let bestFallback = null;
+    let bestFallbackPenalty = Infinity;
+
+    for (let sIdx = 0; sIdx < CHART_LABEL_SLOTS.length; sIdx++) {
+      const slot = CHART_LABEL_SLOTS[sIdx];
+      const lx = c.x + slot.dx;
+      const ly = c.y + slot.dy;
+      const x0 = slot.align === 'right' ? lx - w : slot.align === 'center' ? lx - w * 0.5 : lx;
+      const box = { x0: x0 - padX, y0: ly - h * 0.5 - padY, x1: x0 + w + padX, y1: ly + h * 0.5 + padY };
+      if (viewport && (box.x0 < 2 || box.x1 > viewport.width - 2 || box.y0 < 2 || box.y1 > viewport.height - 2)) {
+        // Penalize clipped edge positions so inland/border ports flip inward automatically.
+        if (!c.mustShow) continue;
+      }
+      let overlap = 0;
+      for (const prev of placedBoxes) overlap += chartBoxOverlapArea(box, prev);
+      for (const pin of pins) {
+        if (pin.id === c.id) continue;
+        overlap += chartBoxOverlapArea(box, pin) * 1.5;
+      }
+      if (overlap === 0) {
+        chosen = { ...c, lx, ly, align: slot.align, box };
+        break;
+      }
+      const penalty = overlap + sIdx * 2;
+      if (penalty < bestFallbackPenalty) {
+        bestFallbackPenalty = penalty;
+        bestFallback = { ...c, lx, ly, align: slot.align, box };
+      }
+    }
+
+    const pick = chosen || (c.mustShow ? bestFallback : null);
+    if (pick) {
+      placedBoxes.push(pick.box);
+      placed.push(pick);
+    }
+  }
+  return placed;
+}
+
 // ---------------------------------------------------------------------------------------------
 // What a Castilian pilot knew c. 1550
 // ---------------------------------------------------------------------------------------------
@@ -1300,6 +1372,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     const intelPorts = s.intelLedger?.ports ?? {};
     const rumors = Array.isArray(s.intelLedger?.seaRumors) ? s.intelLedger.seaRumors : [];
 
+    const labelCandidates = [];
     for (const port of ports) {
       if (!Number.isFinite(port?.latitude) || !Number.isFinite(port?.longitude)) continue;
       if ((port.foundedYear ?? 0) > year) continue;
@@ -1352,13 +1425,36 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
 
       const showLabel = isHovered || isSelected || charter || hasCrisis || isVisited || view.scale >= 8 || (port.baseTier ?? 2) >= 3;
       if (showLabel) {
-        smallLabel(port.name, p.x + 7, p.y - 1, {
-          size: isHovered || isSelected || charter ? 11 : 9.8,
-          weight: charter || isSelected ? '700' : isVisited ? '600' : '500',
+        const size = isHovered || isSelected || charter ? 11 : 9.8;
+        const weight = charter || isSelected ? '700' : isVisited ? '600' : '500';
+        ctx.font = `${weight} ${size}px ${CHART_FONT}`;
+        const width = ctx.measureText(port.name).width;
+        const priority = (isSelected ? 1000 : 0) + (isHovered ? 900 : 0) + (charter ? 700 : 0) + (hasCrisis ? 500 : 0) + (isVisited ? 300 : 0) + ((port.baseTier ?? 2) * 20);
+        labelCandidates.push({
+          id: port.id,
+          name: port.name,
+          x: p.x,
+          y: p.y,
+          width,
+          height: size * 1.2,
+          size,
+          weight,
           color: hasCrisis ? '#8b1f14' : charter ? '#7a4b06' : CHART_INK,
           alpha: isHovered || isSelected || charter || isVisited ? 0.96 : 0.78,
+          priority,
+          mustShow: Boolean(isHovered || isSelected || charter || hasCrisis),
         });
       }
+    }
+    const placedLabels = layoutChartPortLabels(labelCandidates, { viewport: view });
+    for (const lbl of placedLabels) {
+      smallLabel(lbl.name, lbl.lx, lbl.ly, {
+        size: lbl.size,
+        weight: lbl.weight,
+        color: lbl.color,
+        alpha: lbl.alpha,
+        align: lbl.align,
+      });
     }
   }
 

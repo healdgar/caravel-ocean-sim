@@ -170,6 +170,7 @@ export function createLiveChatDock({
   let speakerName = '';
   let speakerRole = '';
   let connState = 'idle';
+  let everConnected = false;
   let micActive = false;
   let speaking = false;
   let voiceLabel = '';
@@ -411,6 +412,7 @@ export function createLiveChatDock({
     speakerRole = role || '';
     if (vLabel !== undefined) voiceLabel = vLabel || '';
     statusNote = '';
+    everConnected = false;
     active = true;
     if (expand) minimized = false;
     if (root) {
@@ -428,6 +430,7 @@ export function createLiveChatDock({
   function closeSession({ clearHistory = true } = {}) {
     active = false;
     connState = 'idle';
+    everConnected = false;
     micActive = false;
     speaking = false;
     statusNote = '';
@@ -452,7 +455,15 @@ export function createLiveChatDock({
     role: nextRole,
     voiceLabel: nextVoice,
     statusNote: nextNote,
+    unavailable = false,
   } = {}) {
+    if (state === 'connected') everConnected = true;
+    // Never strand a dead error dock on screen when a live connection never opened (e.g. static host 404).
+    const hasConversation = lines.some((l) => l.role === 'user' || l.role === 'npc');
+    if (active && !everConnected && !hasConversation && (unavailable || state === 'error' || state === 'unavailable')) {
+      closeSession({ clearHistory: true });
+      return;
+    }
     connState = state;
     micActive = Boolean(nextMic);
     speaking = Boolean(nextSpeak);
