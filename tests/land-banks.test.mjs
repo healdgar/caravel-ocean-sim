@@ -87,3 +87,31 @@ test('mobile half-resolution land banks quarter texel count and mobile city/hair
   assert.ok(cityMob.atlas.bytes < 60 * 1024 * 1024, `mobile city atlas must stay well under 60 MB (got ${(cityMob.atlas.bytes / 1048576).toFixed(1)} MB)`);
   assert.ok(hairMob.atlas.bytes < 8 * 1024 * 1024, `mobile hair atlas must stay under 8 MB (got ${(hairMob.atlas.bytes / 1048576).toFixed(1)} MB)`);
 });
+
+
+test('outer bank crest feathers smoothly to zero height jump and inland-water silt stays riffle-independent with Gaussian sea plume', async () => {
+  const v = (x, y, z, wet) => [x, y, z, 0, 1, 0, 2, wet];
+  const feathered = {
+    bankVerts: new Float32Array([
+      ...v(40, GROUND + 1.2, 60, 0.0), ...v(80, GROUND + 1.2, 60, 0.0),
+      ...v(80, GROUND - 1.5, 64, 0.9), ...v(40, GROUND - 1.5, 64, 0.9),
+    ]),
+    bankIndices: new Uint32Array([0, 2, 1, 0, 3, 2]),
+  };
+  const baked = bakeLandBanks(feathered, REGION, () => GROUND);
+  for (const tile of baked.tiles) {
+    const X = baked.texels;
+    for (let j = 0; j < X; j++) for (let i = 0; i < X; i++) {
+      const k = (j * X + i) * 4;
+      const wet = tile.texels[k + 2];
+      if (wet <= 1e-4) {
+        assert.equal(tile.texels[k], 0, 'outer crest (wet=0) must have zero vertical deltaH jump');
+        assert.equal(tile.texels[k + 1], 0, 'outer crest (wet=0) must have zero bank cover jump');
+      }
+    }
+  }
+  const { INLAND_WATER_WGSL } = await import('../js/wgsl/inland-water.js');
+  assert.doesNotMatch(INLAND_WATER_WGSL, /\brockyClear\b/, 'river silt must be watershed-conserved, never toggling on local riffles');
+  assert.match(INLAND_WATER_WGSL, /\bseaDilute\b/, 'estuarine silt must dilute smoothly as saltwater mixes in');
+  assert.match(INLAND_WATER_WGSL, /\blatBell\b/, 'offshore river plume must dissolve with Gaussian lateral falloff');
+});

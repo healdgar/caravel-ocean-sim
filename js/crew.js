@@ -30,6 +30,7 @@ import { createCrewSolver, createCrewSolveBatch, createCrewArrowPipeline, create
 import { crewComponentMaskForActor, packCrewFaceW } from './crew-components.js';
 import { CREW_JOINT_COUNT, CREW_SLOT } from './crew-skeleton.js';
 import { CREW_CONTINUUM_AGE_SHIFT, CREW_CONTINUUM_IDENTITY_SHIFT, CREW_CONTINUUM_ORDER_IMPORTANT, createCrewContinuumBatch, loadCrewContinuumBodies, requestCrewContinuumPipelines } from './crew-continuum-draw.js';
+import { HUMAN_GENOME_WORDS, expressHumanPhenotype, packHumanGenome, sampleFounderHumanGenome } from './human-genome.js';
 
 // Authored, disjoint stations keep a full company clear of stairs and masts.
 // Policies choose intent. The executor alone changes position and animation.
@@ -706,6 +707,24 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
     // A one-person company legitimately has no actors in one sex batch.
     // Bind valid storage buffers, but submit no phantom instance for that batch.
     const poses=new Float32Array(Math.max(1,people.length)*CREW_JOINT_COUNT*16),actors=new Float32Array(Math.max(1,people.length)*CREW_ACTOR_FLOATS),actorsU32=new Uint32Array(actors.buffer);
+    const genomesData=new Uint32Array(Math.max(1,people.length)*HUMAN_GENOME_WORDS);
+    for(let k=0;k<people.length;k++){
+      const s=people[k];
+      let g=s.soul?.genome??s.genome??null;
+      if(!g){
+        const idKey=String(s.identityId??s.id??k);
+        const pool=state.indigenousAttire?'caribbean_taino'
+          :(idKey==='duarte'||idKey==='ines'||idKey==='leonor')?'west_central_african'
+          :(idKey==='catarina'||idKey==='rui'||idKey==='isabel')?'northern_european'
+          :'iberian_atlantic';
+        const pid=(s.soul&&Number.isInteger(s.soul.id))?s.soul.id:((s.crewIndex??k)+101);
+        g=sampleFounderHumanGenome(pool,1550+(i*977),{sexXY:s.sex!=='female',personId:pid});
+      }
+      s.genome=g;
+      s.biometrics=expressHumanPhenotype(g,{ageYears:s.soul?.age??28,activity:0.75});
+      packHumanGenome(g,genomesData,k*HUMAN_GENOME_WORDS);
+    }
+    const genomesBuf=buffer('crew genomes',genomesData,B.STORAGE);
     const bones=buffer('crew joints',poses,B.STORAGE),actor=buffer('crew transforms',actors,B.STORAGE);
     // Two solved poses per sailor, and how far along the way from one to the other each is.
     const blends=new Float32Array(Math.max(1,people.length)*2);
@@ -721,8 +740,8 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
     // What is drawn from this batch's storage: its own people, then the captain, each a run of its slots and one
     // batch of the cut, reading the same joints and actors.
     const parts=[{model,first:0,people:hands,body:bodies[i]},...(captains.length?[{model:captainModel,first:hands.length,people:captains,body:bodies[2]}]:[])];
-    for(const part of parts)if(part.people.length)part.continuum=createCrewContinuumBatch({device,pipelines,body:part.body,capacity:part.people.length,first:part.first,samples,frame:frameUBO,hull:hullUBO,bones,actor,main:mainResources,shadows});
-    return {model,people,hands:hands.length,parts,poses,actors,actorsU32,bones,actor,mainResources,solved,blend,blends,poseBlendGroup,clip,captainClip,turn,solve,captainSolve};
+    for(const part of parts)if(part.people.length)part.continuum=createCrewContinuumBatch({device,pipelines,body:part.body,capacity:part.people.length,first:part.first,samples,frame:frameUBO,hull:hullUBO,bones,actor,main:mainResources,shadows,genomes:genomesBuf});
+    return {model,people,hands:hands.length,parts,poses,actors,actorsU32,bones,actor,genomesBuf,mainResources,solved,blend,blends,poseBlendGroup,clip,captainClip,turn,solve,captainSolve};
   });
   const everyPart=batches.flatMap(b=>b.parts);
   // What their hands hold, and the arrows in them: pieces of the props' atlas, cut and lit as this vessel's people are.
@@ -867,7 +886,7 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
       gunTools.destroy();
       if(!shared)captainTexture?.destroy?.();
       for(const part of everyPart)part.continuum?.destroy();
-      for(const b of batches){for(const resource of [b.bones,b.actor,b.solved,b.blend])resource.destroy();b.clip.destroy();b.captainClip?.destroy();b.turn.destroy();b.solve.destroy();b.captainSolve?.destroy();b.arrows.destroy();}
+      for(const b of batches){for(const resource of [b.bones,b.actor,b.genomesBuf,b.solved,b.blend])resource?.destroy();b.clip.destroy();b.captainClip?.destroy();b.turn.destroy();b.solve.destroy();b.captainSolve?.destroy();b.arrows.destroy();}
     },
   };
 }

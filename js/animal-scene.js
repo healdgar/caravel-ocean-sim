@@ -202,7 +202,7 @@ async function animalUploadDetailWithMips(device, texture, layer, size, mipLevel
 // detail maps (sheep, cattle, swine, horse, deer, rabbit, pigeon, gull) into two mipmapped texture_2d_arrays using
 // sequential low-RAM decoding, linear-light albedo mipmaps, zero-premultiplication GPU vector-renormalized normal
 // mipmaps, and 256-byte-aligned / zero-origin uploads (iOS Safari / WebKit safe).
-const LIVESTOCK_FALLBACK_ROUGH = [235, 168, 168, 168, 178, 198, 166, 162];
+const LIVESTOCK_FALLBACK_ROUGH = [245, 224, 230, 206, 222, 240, 224, 226, 150];
 export function requestLivestockTextures(device, { isMobile = false } = {}) {
   const mobile = animalIsMobileDevice(isMobile);
   return requestOnce(device, `livestock pbr texture arrays ${mobile ? 512 : 1024}`, async () => {

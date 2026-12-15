@@ -15,9 +15,10 @@
 // clusters, far body or splat, poses them by those joints, casts its shadow and draws it in the herds' material below.
 // Also: atomic coupled hitch culling & hitch destruction, ballistic vehicle shard flight, livestock felling & 38 m
 // stampedes.
-import { FRAME_WGSL, ATMO_CORE_WGSL, SIM_CLOCK_LOOP_S } from './common.js';
+import { FRAME_WGSL, ATMO_CORE_WGSL, ENV_MIPS, SIM_CLOCK_LOOP_S } from './common.js';
 import { RAIN_SURFACE_WGSL } from './rain-surface.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
+import { VESSEL_LIGHTING } from './vessel.js';
 import { continuumGroundWGSL } from '../continuum-ground.js';
 import { worldBodiesWGSL } from '../world-bodies.js';
 import { CLOUD_SHADOW_BINDINGS } from './clouds.js';
@@ -438,9 +439,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let species = min(${HERD_MAX_SPECIES}u, u32(round(seed.traits.z)));
   let isVehicle = species >= 4u && species <= 6u;
   let isBird = species >= 12u;
-  let hasTack = species == 3u && seed.traits.x >= 10.0;
-  let coatSeed = select(seed.traits.x, fract(seed.traits.x), hasTack);
   let roamR = seed.anchor.z;
+  let isStreetMount = roamR <= -10.0;
+  let travelling = roamR < 0.0 && !isStreetMount;
+  // Grazing pasture horses (roamR >= 0) never wear saddles — tack is strictly reserved for mounted street/caravan horses.
+  let hasTack = species == 3u && seed.traits.x >= 10.0 && (isStreetMount || travelling);
+  let coatSeed = select(seed.traits.x, fract(seed.traits.x), species == 3u && seed.traits.x >= 10.0);
   let flockHeading = seed.traits.w;
   let t = F.camPos.w;
   let shiftXZ = vec2f(nearTerrain.grid.y, nearTerrain.grid.z);
@@ -543,8 +547,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       vec4f(flapPhase, flapAmp, glideDihedral, tailPitch), bFeet, vec3f(0.0, 0.0, bTint));
     return;
   }
-  let isStreetMount = roamR <= -10.0;
-  let travelling = roamR < 0.0 && !isStreetMount;
   let rawPhase = seed.anchor.w;
   let caravanWalkerCode = select(0u, u32(floor(max(rawPhase, 0.0) * 0.5)), travelling);
   let phase = select(rawPhase, rawPhase - f32(caravanWalkerCode) * 2.0, caravanWalkerCode > 0u);
@@ -1480,7 +1482,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // The herds' material in the one continuum's pipeline family (js/wgsl/continuum-cut.js): how a beast's coat and a
 // vehicle's timber and cloth are worn and lit. Group 0: the frame, the sky's light and the land's shadow map; group 1
 // the clouds' volume (their shadow); group 2 the scene's data.
-const herdContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + RAIN_SURFACE_WGSL + /* wgsl */ `
+const herdContinuumPreludeWGSL = () => FRAME_WGSL + ATMO_CORE_WGSL + VESSEL_LIGHTING + RAIN_SURFACE_WGSL + /* wgsl */ `
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var transLUT: texture_2d<f32>;
 @group(0) @binding(2) var skyLUT: texture_2d<f32>;
@@ -1542,12 +1544,15 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
       let paleHeadKeep = headRegion * (1.0 - smoothstep(0.20, 0.40, sat)) * smoothstep(0.12, 0.26, lum);
       let hoofKeep = 1.0 - smoothstep(0.08, 0.18, localXZ.y);
       let hideMask = smoothstep(0.035, 0.105, lum) * (1.0 - max(max(hornKeep, paleHeadKeep), hoofKeep));
+      // Compress residual baked flank specular streaks smoothly without dulling cowhide hair micro-contrast.
+      let hiCompC = 1.0 / (1.0 + max(lum - 0.19, 0.0) * 1.65);
+      col = mix(col, col * hiCompC, hideMask);
       if (h1 < 0.22) {
-        col = mix(col, vec3f(lum * 0.42, lum * 0.37, lum * 0.34), hideMask * 0.85);
+        col = mix(col, vec3f(lum * 0.34, lum * 0.30, lum * 0.27), hideMask * 0.85);
       } else if (h1 < 0.52) {
-        col = mix(col, col * vec3f(1.06, 0.96, 0.88), hideMask * 0.65);
+        col = mix(col, col * vec3f(0.96, 0.85, 0.76), hideMask * 0.65);
       } else if (h1 < 0.78) {
-        col = mix(col, vec3f(col.r * 1.24, col.g * 1.48 + 0.015, col.b * 1.56 + 0.012), hideMask * 0.72);
+        col = mix(col, col * vec3f(1.10, 1.16, 1.08), hideMask * 0.68);
       }
       if (h2 < 0.22) {
         // Soft organic belted/spotted piebald markings strictly on torso/flank (localXZ.x = rest.z < 0.55, below poll).
@@ -1557,17 +1562,17 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
         let patchN = gnoise(localXZ * 2.1 + vec2f(seed * 19.0, seed * 7.0))
           + 0.35 * gnoise(localXZ * 5.2 + vec2f(seed * 3.0, seed * 11.0));
         let coatPatch = smoothstep(0.04, 0.36, patchN);
-        let furShade = 0.58 + 0.72 * sqrt(clamp(lum, 0.01, 1.0));
-        col = mix(col, vec3f(0.56, 0.52, 0.45) * furShade, hideMask * torsoMask * coatPatch * 0.78);
+        let furShade = 0.54 + 0.66 * sqrt(clamp(lum, 0.01, 1.0));
+        col = mix(col, vec3f(0.52, 0.48, 0.42) * furShade, hideMask * torsoMask * coatPatch * 0.78);
       }
       return col;
     }
     if (species == 2u) {
       let bristleMask = smoothstep(0.015, 0.055, lum);
       if (h1 < 0.32) {
-        col = mix(col, col * vec3f(1.65, 1.12, 0.88) + vec3f(0.032, 0.012, 0.005), bristleMask * 0.75);
+        col = mix(col, col * vec3f(1.38, 1.02, 0.82), bristleMask * 0.75);
       } else {
-        col *= mix(0.86, 1.18, h1);
+        col *= mix(0.84, 1.14, h1);
       }
       return col;
     }
@@ -1602,26 +1607,29 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
     // Horse (species == 3u): preserve dark eyes/nostrils/hooves/mane while varying bay, chestnut, seal-brown, and Lusitano dapple-grey coats.
     let hoofKeepH = 1.0 - smoothstep(0.09, 0.19, localXZ.y);
     let coatMask = smoothstep(0.025, 0.085, lum) * (1.0 - hoofKeepH);
+    // Smoothly tame residual baked highlight streaks on the shoulder/rump pelt so live PBR lighting defines all muscle form.
+    let hiCompH = 1.0 / (1.0 + max(lum - 0.14, 0.0) * 1.90);
+    col = mix(col, col * hiCompH, coatMask);
     if (h1 < 0.16) {
       let maxC = max(col.r, max(col.g, col.b));
       let minC = min(col.r, min(col.g, col.b));
       let chroma = maxC - minC;
       let coatTone = sqrt(clamp(lum, 0.002, 1.0));
       let bodyDapple = smoothstep(0.28, 0.65, localXZ.y) * (1.0 - smoothstep(0.62, 0.92, localXZ.x));
-      let dapple = 1.0 + (0.11 * gnoise(localXZ * 7.5 + vec2f(seed * 13.0, seed * 5.0))) * bodyDapple;
-      // Smooth continuous blend: warm bay coat -> dappled Lusitano silver-grey; dark mane/tail -> charcoal-grey; eyes/nostrils/hooves stay dark.
-      let warmHide = smoothstep(0.018, 0.12, chroma) * smoothstep(0.022, 0.095, lum) * (1.0 - hoofKeepH);
-      let greyCoat = vec3f(0.45, 0.44, 0.41) * dapple * clamp(0.42 + 0.98 * coatTone, 0.32, 1.12);
-      let charcoalMane = vec3f(0.11, 0.108, 0.104) * clamp(0.45 + 1.35 * coatTone, 0.30, 1.05);
-      let maneMask = smoothstep(0.012, 0.045, lum) * (1.0 - warmHide) * (1.0 - hoofKeepH) * smoothstep(0.18, 0.34, localXZ.y);
-      col = mix(col, charcoalMane, maneMask * 0.55);
+      let dapple = 1.0 + (0.12 * gnoise(localXZ * 7.5 + vec2f(seed * 13.0, seed * 5.0))) * bodyDapple;
+      // Smooth continuous blend: warm bay coat -> dappled Lusitano silver-grey; dark mane/tail -> cool charcoal-grey; eyes/nostrils/hooves stay dark.
+      let warmHide = smoothstep(0.032, 0.11, chroma) * smoothstep(0.036, 0.11, lum) * (1.0 - hoofKeepH);
+      let greyCoat = vec3f(0.42, 0.41, 0.385) * dapple * clamp(0.40 + 0.92 * coatTone, 0.30, 1.06);
+      let charcoalMane = vec3f(0.068, 0.068, 0.070) * clamp(0.45 + 1.25 * coatTone, 0.28, 0.95);
+      let maneMask = smoothstep(0.008, 0.042, lum) * (1.0 - warmHide) * (1.0 - hoofKeepH) * smoothstep(0.16, 0.32, localXZ.y);
+      col = mix(col, charcoalMane, maneMask * 0.78);
       col = mix(col, greyCoat, warmHide * 0.88);
     } else if (h1 < 0.48) {
-      col = mix(col, col * vec3f(1.34, 1.20, 0.94) + vec3f(0.024, 0.008, 0.002), coatMask * 0.76);
+      col = mix(col, col * vec3f(1.22, 1.00, 0.74), coatMask * 0.76);
     } else if (h1 < 0.74) {
-      col = mix(col, col * vec3f(0.54, 0.57, 0.62), coatMask * 0.80);
+      col = mix(col, col * vec3f(0.42, 0.39, 0.36), coatMask * 0.84);
     } else {
-      col = mix(col, col * vec3f(1.06, 1.02, 0.96), coatMask * 0.48);
+      col = mix(col, col * vec3f(0.96, 0.90, 0.84), coatMask * 0.48);
     }
     return col;
   }
@@ -1704,23 +1712,37 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
     }
     return mix(vec3f(0.25, 0.17, 0.10), vec3f(0.38, 0.27, 0.16), h1) * grain;
   }
-  // Horse (3): rich bay, chestnut, dark seal-brown, warm Lusitano dapple-grey, plus 1550 sela à gineta tack zones (4..6).
-  if (zone == 4u) {
-    // Oiled Cordovan saddle leather, breastplate, crupper, headstall & reins.
-    let grain = 0.92 + 0.08 * gnoise(localXZ * 16.0 + vec2f(seed * 29.0));
-    return mix(vec3f(0.20, 0.078, 0.038), vec3f(0.31, 0.135, 0.062), fract(seed * 23.7)) * grain;
-  }
-  if (zone == 5u) {
-    // Forged iron gineta stirrups, curb bit & harness bosses.
-    return vec3f(0.33, 0.34, 0.36);
-  }
-  if (zone == 6u) {
-    // Dyed 1550 royal courier saddlecloth (xairel) & alforjas saddlebags: crimson, royal blue, forest green, or ochre.
-    var cloth = vec3f(0.46, 0.08, 0.075);
-    if (h2 < 0.26) { cloth = vec3f(0.09, 0.15, 0.36); }
-    else if (h2 < 0.50) { cloth = vec3f(0.10, 0.24, 0.13); }
-    else if (h2 < 0.72) { cloth = vec3f(0.52, 0.36, 0.11); }
-    return cloth * (0.93 + 0.07 * gnoise(localXZ * 11.0 + vec2f(seed * 17.0)));
+  // Horse (3): rich bay, chestnut, dark seal-brown, warm Lusitano dapple-grey, plus sculpted Tripo HD 1550s sela à gineta tack (zones 4..6).
+  if (zone >= 4u && zone <= 6u) {
+    if (texColor.x >= 0.0) {
+      // Strictly per-pixel material classification on the Tripo HD saddle atlas (zero vertex-zone triangle seams!):
+      // linear madder crimson wool has R >> G and B >= G*0.72 (cool burgundy), whereas warm Cordovan leather has G > B.
+      let isCrimsonWool = texColor.r > 0.016 && texColor.r > texColor.g * 3.0 && texColor.b >= texColor.g * 0.72;
+      if (isCrimsonWool) {
+        if (h2 < 0.34) { return texColor; } // Keep authentic Venetian madder crimson quilting verbatim
+        let lumaW = dot(texColor, vec3f(0.2126, 0.7152, 0.0722));
+        let shadeW = clamp(lumaW / 0.036, 0.32, 1.55);
+        var dye = vec3f(0.022, 0.038, 0.115);                            // Deep woad indigo
+        if (h2 >= 0.58 && h2 < 0.80) { dye = vec3f(0.024, 0.074, 0.034); } // Dark Lincoln forest green
+        else if (h2 >= 0.80) { dye = vec3f(0.17, 0.105, 0.026); }          // Rich weld gold-ochre
+        return dye * shadeW;
+      }
+      return texColor * mix(0.84, 1.04, fract(seed * 23.7));
+    }
+    if (zone == 4u) {
+      let grain = 0.88 + 0.12 * gnoise(localXZ * 26.0 + vec2f(seed * 29.0));
+      return mix(vec3f(0.055, 0.022, 0.010), vec3f(0.095, 0.038, 0.016), fract(seed * 23.7)) * grain;
+    }
+    if (zone == 5u) {
+      let scale = 0.90 + 0.10 * gnoise(localXZ * 38.0 + vec2f(seed * 13.0));
+      return vec3f(0.24, 0.25, 0.27) * scale;
+    }
+    var cloth = vec3f(0.22, 0.028, 0.026);
+    if (h2 < 0.26) { cloth = vec3f(0.035, 0.058, 0.145); }
+    else if (h2 < 0.50) { cloth = vec3f(0.036, 0.092, 0.046); }
+    else if (h2 < 0.72) { cloth = vec3f(0.24, 0.15, 0.040); }
+    let weave = 0.90 + 0.10 * gnoise(localXZ * 28.0 + vec2f(seed * 17.0));
+    return cloth * weave;
   }
   var coat = vec3f(0.22, 0.095, 0.048);
   var mane = vec3f(0.035, 0.032, 0.030);
@@ -1758,55 +1780,150 @@ fn herdMappedOpenGLNormal(geometric: vec3f, detail: vec3f, dx: vec3f, dy: vec3f,
   return n;
 }
 
-fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: u32, zone: u32, roughOverride: f32) -> vec3f {
-  // What the rain leaves: a coat or a fleece drinks it and darkens, a cart's timber less, iron not at all; what is
-  // soaked through takes a film that mirrors the sky (js/wgsl/rain-surface.js).
+// Maps detail-map alpha (rawR) into physically accurate mammalian fur, wool, bristle, and feather microfacet
+// roughness while preserving genuinely glossy anatomical details (eyes, wet nostrils, beaks, satin keratin hooves/horns).
+// Returns vec2f(dryRough, detailWet) where detailWet is 1 on wet/glossy anatomical features and 0 on matte hair/wool/feathers.
+fn herdOrganicRoughness(species: u32, rawR: f32, lum: f32, localXZ: vec2f) -> vec2f {
+  var coatLo = 0.82;
+  var coatHi = 0.94;
+  if (species == 0u) { coatLo = 0.91; coatHi = 0.98; }        // Merino curly wool & dark facial hair
+  else if (species == 1u) { coatLo = 0.82; coatHi = 0.94; }   // Short coarse cattle hide
+  else if (species == 2u) { coatLo = 0.84; coatHi = 0.95; }   // Coarse Porco Preto bristles & dusty hide
+  else if (species == 3u) { coatLo = 0.76; coatHi = 0.90; }   // Brushed short Lusitano horsehair coat
+  else if (species == 10u) { coatLo = 0.82; coatHi = 0.94; }  // Woodland red deer fur & matte antlers
+  else if (species == 11u) { coatLo = 0.89; coatHi = 0.97; }  // Dense fluffy wild rabbit fur
+  else if (species >= 12u) { coatLo = 0.82; coatHi = 0.94; }  // Overlapping dry pigeon & gull plumage
+
+  let detailWet = 1.0 - smoothstep(0.20, 0.40, rawR);
+  let coatNorm = clamp((rawR - 0.38) / 0.52, 0.0, 1.0);
+  var coatRough = mix(coatLo, coatHi, coatNorm);
+  if (species == 3u) {
+    // Coarse dry horse mane & tail stay distinctly rougher than brushed body coat; hard hooves keep satin keratin luster.
+    let hoofZone = 1.0 - smoothstep(0.08, 0.16, localXZ.y);
+    let maneZone = (1.0 - smoothstep(0.025, 0.065, lum)) * (1.0 - hoofZone) * smoothstep(0.22, 0.40, localXZ.y);
+    coatRough = clamp(coatRough + maneZone * 0.08, coatLo, 0.95);
+    coatRough = mix(coatRough, 0.52, hoofZone * 0.80);
+  } else if (species == 1u) {
+    let hoofOrHorn = max(1.0 - smoothstep(0.08, 0.16, localXZ.y), smoothstep(1.06, 1.24, localXZ.y) * smoothstep(0.32, 0.56, localXZ.x));
+    coatRough = mix(coatRough, 0.56, hoofOrHorn * 0.72);
+  }
+  let mapped = mix(coatRough, clamp(rawR * 1.05, 0.22, 0.46), detailWet);
+  return vec2f(mapped, detailWet);
+}
+
+fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: u32, zone: u32, roughOverride: f32, localXZ: vec2f) -> vec3f {
+  // Physically based GGX + microfiber coat/wool/feather optics sharing Waterworld's canonical VESSEL_LIGHTING core.
   let isVeh = species >= 4u && species <= 6u;
   let isBird = species >= 12u;
-  let soaks = select(select(select(0.65, 0.22, isBird), 0.45, isVeh), 0.0, species == 3u && zone == 5u);
-  let isPolished = species == 5u || (species == 3u && (zone == 4u || zone == 5u));
-  let isIron = species == 3u && zone == 5u;
-  let defaultRough = select(select(0.56, 0.34, isPolished), 0.92, species == 0u);
   let hasPbrRough = roughOverride >= 0.0;
-  let dryRough = select(defaultRough, clamp(roughOverride, 0.16, 0.98), hasPbrRough);
+  let isTack = species == 3u && zone >= 4u && zone <= 6u;
+  // On textured Tripo HD saddle clusters (hasPbrRough && isTack), classify metal vs leather vs wool strictly
+  // per-pixel from the non-overlapping roughness bands in livestock-tack-detail.webp (zero vertex-zone triangle seams!).
+  let isTackIron = isTack && select(zone == 5u, roughOverride < 0.48, hasPbrRough);
+  let isTackWool = isTack && select(zone == 6u, roughOverride > 0.86, hasPbrRough);
+  let isLeather = isTack && !isTackIron && !isTackWool;
+  let isIron = isTackIron || (isVeh && zone == 1u);
+  let isTackCloth = isTackWool;
+  let isGilt = species == 5u && zone == 3u;
+  let isMetal = isIron || isGilt;
+
+  let lumDry = dot(dryAlbedo, vec3f(0.2126, 0.7152, 0.0722));
+  var dryRough = 0.84;
+  var detailWet = 0.0;
+  if (hasPbrRough && !isVeh && !isTack) {
+    let org = herdOrganicRoughness(species, roughOverride, lumDry, localXZ);
+    dryRough = org.x;
+    detailWet = org.y;
+  } else if (hasPbrRough && isTack) {
+    // Calibrated Tripo HD saddle PBR roughness: matte diamond-quilted wool (0.90..0.97), oiled Cordovan leather (0.52..0.68),
+    // and forged wrought-iron stirrups / aged brass upholstery studs (0.34..0.48).
+    dryRough = clamp(roughOverride, 0.28, 0.98);
+  } else if (isIron) {
+    dryRough = 0.42;
+  } else if (isGilt) {
+    dryRough = 0.34;
+  } else if (isLeather) {
+    dryRough = 0.54 + 0.06 * gnoise(localXZ * 30.0);
+  } else if (isTackCloth || (isVeh && zone == 2u)) {
+    dryRough = 0.92;
+  } else if (isVeh) {
+    dryRough = select(0.76, 0.54, species == 5u);
+  } else if (species == 0u || species == 11u) {
+    dryRough = 0.94;
+  } else if (species == 3u) {
+    dryRough = 0.80;
+  } else {
+    dryRough = 0.86;
+  }
+
+  // What the rain leaves: a coat or a fleece drinks it and darkens, a cart's timber less, iron not at all; what is
+  // soaked through takes a film that mirrors the sky (js/wgsl/rain-surface.js).
+  let soaks = select(select(select(0.65, 0.22, isBird), 0.45, isVeh), 0.0, isMetal);
   // Snow on a back only while it falls fresh: a beast shakes it off, birds carry none in flight, a cart's bed holds it.
   let rained = rainWetStanding(dryAlbedo, dryRough, n, world, rainPixelFoot(world), soaks, 1.0, 0.0, 0.0, 1e4, select(select(0.15, 0.0, isBird), 0.6, isVeh));
   let albedo = rained.albedo;
-  let rough = rained.roughness;
+  let rough = clamp(rained.roughness, 0.16, 0.99);
   let shadow = herdShadowVis(world, n) * herdCloudShadow(world);
   let sunVis = solarShadowVisibility(shadow);
-  let nDotL = max(dot(n, F.sunDir.xyz), 0.0);
-  let wrap = max(0.0, dot(n, F.sunDir.xyz) * 0.65 + 0.35) * select(select(0.12, 0.20, species == 11u || isBird), 0.28, species == 0u);
-  let direct = sunIlluminance() * sunVis * (nDotL + wrap);
+  let sun = F.sunDir.xyz;
+  let sunLit = sunIlluminance() * sunVis * step(0.0, sun.y);
+  let nDotL = max(dot(n, sun), 0.0);
 
-  let skyDir = normalize(vec3f(n.x * 0.65, max(n.y, 0.12), n.z * 0.65));
-  let envIrr = textureSampleLevel(envCube, sampC, skyDir, 6.0).rgb;
-  let skyUp = skyAtmo(vec3f(0.0, 1.0, 0.0));
-  let groundBounce = skyUp * vec3f(0.24, 0.21, 0.14) * (1.0 - max(n.y, 0.0)) * 0.45;
-  let ambient = (envIrr * 0.88 + groundBounce) * (0.38 + 0.68 * ao);
+  // Soft subsurface / multi-scatter diffuse wrap on dense wool, fur, and feathers (zero on hard wood/leather/iron).
+  let wrapGain = select(select(select(0.08, 0.15, species == 0u || species == 11u), 0.11, isBird), 0.0, isVeh || isTack);
+  let wrap = max(0.0, dot(n, sun) * 0.55 + 0.45) * wrapGain;
+
+  // Hemisphere ambient matching Waterworld's crew/vessel lighting (mip-8 zenith sky + warm earth ground bounce).
+  let sky = textureSampleLevel(envCube, sampC, vec3f(0.0, 1.0, 0.0), ${ENV_MIPS - 1}.0).rgb;
+  let ground = sky * vec3f(0.30, 0.26, 0.19);
+  let skyVis = 0.5 + 0.5 * n.y;
+  let ambient = (sky * skyVis * 0.80 + ground * (1.0 - skyVis) * 0.55) * (0.32 + 0.68 * ao);
 
   let v = normalize(F.camPos.xyz - world);
-  let hRaw = v + F.sunDir.xyz;
-  let h = select(vec3f(0.0, 1.0, 0.0), normalize(hRaw), length(hRaw) > 1e-5);
-  let invR = 1.0 - rough;
-  let invR2 = invR * invR;
-  let specPow = select(select(select(18.0, select(34.0, 56.0, isIron), isPolished), 4.0, species == 0u), mix(4.0, 96.0, invR2), hasPbrRough);
-  let sheenAmt = select(select(select(0.055, select(0.105, 0.22, isIron), isPolished), 0.012, species == 0u), mix(0.010, 0.18, invR2), hasPbrRough);
-  let sheen = pow(max(dot(n, h), 0.0), specPow) * sheenAmt * nDotL;
+  let metallic = select(0.0, select(0.82, 0.88, isGilt), isMetal);
+  let baseF0 = select(mix(vec3f(0.024), vec3f(0.038), detailWet), vec3f(0.036), isVeh || isTack);
+  let metalCol = select(max(albedo * 1.40, vec3f(0.24, 0.24, 0.25)), vec3f(0.82, 0.64, 0.24), isGilt);
+  let f0 = mix(baseF0, metalCol, metallic);
+  let diffAlbedo = albedo * (1.0 - metallic);
 
-  var col = albedo * (direct / PI + ambient) + sunIlluminance() * sunVis * sheen;
+  // Energy-conserving GGX direct specular (vesselSpecular) with fibrous-coat hair tint & micro-shadowing.
+  let rawSpec = vesselSpecular(n, v, sun, rough, f0) * sunLit * nDotL;
+  let coatSpecGain = select(select(select(0.45, 0.18, species == 0u || species == 11u), 0.62, species == 3u), 1.0, isVeh || isTack);
+  let effSpecGain = mix(coatSpecGain, 1.0, max(detailWet, rained.wet));
+  let coatSpecTint = mix(vec3f(1.0), normalize(albedo + vec3f(0.08)) * 0.78 + vec3f(0.22), select(0.35 * (1.0 - max(detailWet, rained.wet)), 0.0, isVeh || isTack));
+  let directSpec = rawSpec * effSpecGain * coatSpecTint;
+
+  // Tactile microfiber grazing velvet/fur/wool sheen (Marschner/Charlie-style warm coat rim, strictly energy-bounded).
+  let grazing = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+  let g4 = grazing * grazing * grazing * grazing;
+  let sheenGain = select(
+    select(select(0.032, 0.052, species == 0u || species == 11u), 0.042, species == 3u || species == 10u),
+    select(0.0, 0.038, isTackCloth || (isVeh && zone == 2u)),
+    isVeh || isTack
+  );
+  let sheenTint = mix(albedo * 1.15 + vec3f(0.030, 0.026, 0.020), vec3f(0.24, 0.22, 0.19), 0.22);
+  let furSheen = sheenTint * g4 * sheenGain * (1.0 - detailWet) * (1.0 - rained.wet * 0.80) * (sunLit * max(dot(n, sun) * 0.5 + 0.5, 0.0) / PI + ambient * 0.55);
+
+  var col = diffAlbedo * (sunLit * (nDotL + wrap) / PI + ambient) + directSpec + furSheen;
+
   if (isBird) {
     // Subtle sunlit feather translucency/rim when wings catch low sun against the sky.
-    let backLit = pow(max(dot(-v, F.sunDir.xyz), 0.0), 4.0) * (1.0 - abs(dot(n, v))) * 0.22;
-    col += albedo * sunIlluminance() * sunVis * backLit;
+    let backLit = pow(max(dot(-v, sun), 0.0), 4.0) * (1.0 - abs(dot(n, v))) * 0.22;
+    col += albedo * sunLit * backLit;
   }
-  if (hasPbrRough && invR > 0.12) {
-    let f0 = 0.035;
-    let fres = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-    col += textureSampleLevel(envCube, sampC, reflect(-v, n), rough * 7.5).rgb * fres * invR * (0.35 + 0.65 * ao);
+
+  // Roughness-attenuated environment reflection (vesselEnvironment) damped on fibrous fur/wool/feathers where
+  // micro-hairs self-shadow grazing sky reflections; full strength on wrought iron, gilt, oiled leather & wet eyes.
+  let envMip = clamp(rough * ${ENV_MIPS - 1}.0, 1.0, ${ENV_MIPS - 1}.0);
+  let envSpec = textureSampleLevel(envCube, sampC, reflect(-v, n), envMip).rgb * vesselEnvironment(n, v, rough, f0);
+  let organicEnvDamp = select(select(0.12, 0.04, species == 0u || species == 11u), 0.18, species == 3u);
+  let envGain = mix(select(organicEnvDamp, 1.0, isVeh || isLeather || isMetal), 0.82, detailWet) * F.windP[1].w;
+  col += envSpec * envGain * (0.35 + 0.65 * ao);
+
+  if (rained.wet > 0.001) {
+    col += textureSampleLevel(envCube, sampC, reflect(-v, n), 3.5).rgb * rainFilmMirror(n, v, rained.wet) * 0.65 * (0.38 + 0.62 * ao);
   }
-  if (rained.wet > 0.001) { col += textureSampleLevel(envCube, sampC, reflect(-v, n), 3.0).rgb * rainFilmMirror(n, v, rained.wet) * (0.38 + 0.62 * ao); }
-  col += lunarSurface(n, v, albedo, rough, vec3f(0.035), lunarShadowVisibility(shadow));
+  col += lunarSurface(n, v, diffAlbedo, rough, f0, lunarShadowVisibility(shadow));
   return surfaceAir(col, world);
 }
 
@@ -1860,9 +1977,12 @@ fn herdContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVarying>)
 fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
   let species = min(${HERD_MAX_SPECIES}u, u32(round(v.coatInfo.w)));
   let isTexturedAnimal = species < 4u || species >= 10u;
+  var coatCode = v.coatInfo.x;
+  let isHorseTack = species == 3u && coatCode >= 3.5 && coatCode < 16.0;
   let wildlifeLayer = min(4u + select(0u, species - 10u, species >= 10u), 7u);
-  let layer = select(min(species, 3u), wildlifeLayer, species >= 10u);
-  // Sample the 8-layer Nano Banana 3 livestock + wildlife de-lit albedo & packed tangent-normal/roughness detail arrays
+  let baseLayer = select(min(species, 3u), wildlifeLayer, species >= 10u);
+  let layer = select(baseLayer, 8u, isHorseTack);
+  // Sample the 9-layer livestock + wildlife + Tripo HD saddle albedo & packed tangent-normal/roughness detail arrays
   // unconditionally in uniform control flow for hardware trilinear + anisotropic mipmapping (zero extra TBDR bindings).
   let mapSample = textureSample(livestockAlbedo, livestockSampler, v.uv, layer).rgb;
   let detailSample = textureSample(livestockDetail, livestockSampler, v.uv, layer);
@@ -1870,18 +1990,17 @@ fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
   let dyW = dpdy(v.world);
   let ux = dpdx(v.uv);
   let uy = dpdy(v.uv);
-  var coatCode = v.coatInfo.x;
   var ao = v.coatInfo.y;
   var zone = select(u32(round(coatCode)), 0u, coatCode >= 16.0);
   var localXZ = v.localXZ;
   var texColor = v.texColor;
   var n = normalize(v.normal);
   var roughOverride = -1.0;
-  let isTexturedCluster = (v.coverage.x == CONTINUUM_CLUSTER_ENTRY) && isTexturedAnimal && coatCode >= 16.0;
+  let isTexturedCluster = (v.coverage.x == CONTINUUM_CLUSTER_ENTRY) && isTexturedAnimal && (coatCode >= 16.0 || isHorseTack);
   if (isTexturedCluster) {
     texColor = mapSample;
     roughOverride = detailSample.a;
-    let mapN = vec3f((detailSample.xy * 2.0 - 1.0) * 0.92, max(detailSample.z * 2.0 - 1.0, 0.28));
+    let mapN = vec3f((detailSample.xy * 2.0 - 1.0) * select(0.92, 0.96, isHorseTack), max(detailSample.z * 2.0 - 1.0, 0.28));
     n = herdMappedOpenGLNormal(n, mapN, dxW, dyW, ux, uy);
   }
   if (v.coverage.x == CONTINUUM_SPLAT_ENTRY) {
@@ -1897,7 +2016,7 @@ fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
     localXZ = uv * 0.5;
   }
   let albedo = livestockCoatAlbedo(species, coatCode, texColor, v.coatInfo.z, localXZ);
-  return vec4f(shadeHerdSurface(v.world, n, albedo, ao, species, zone, roughOverride), 1.0);
+  return vec4f(shadeHerdSurface(v.world, n, albedo, ao, species, zone, roughOverride, localXZ), 1.0);
 }
 `;
 

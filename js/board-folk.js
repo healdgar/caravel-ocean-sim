@@ -576,6 +576,10 @@ function finalizeFolkStreets(state) {
     const last = person.route.length - 2;
     const soulRec = {
       id, name: person.name, surname: person.surname, sex: person.sex, age: person.age, role: person.role,
+      ...(Number.isInteger(person.motherId) && person.motherId > 0 ? { motherId: person.motherId } : {}),
+      ...(Number.isInteger(person.fatherId) && person.fatherId > 0 ? { fatherId: person.fatherId } : {}),
+      ...(Number.isInteger(person.familyId) && person.familyId >= 0 ? { familyId: person.familyId } : {}),
+      ...(Number.isFinite(person.fed) ? { fed: person.fed } : {}),
       goal: person.goal, there: person.there, via: person.via,
       home: here(person.home), to: here([person.route[last], person.route[last + 1]]), planned: true,
       ...(person.settlement ? { settlement: person.settlement } : {}),

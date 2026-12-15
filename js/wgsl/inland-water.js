@@ -241,28 +241,28 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
     barY = riverBarWave(xzBase, chCoordV, flowDir, cws.shoreDir, speed, t).x * barEnv * opposing * (0.30 + 0.70 * seaEnergyV);
   }
 
-  let seaBlendV = smoothstep(0.32, 0.56, estuaryT);
-  let tideVert = smoothstep(0.14, 0.55, estuaryT);
-  let horzW = smoothstep(0.28, 0.54, estuaryT);
-  let vertW = mix(tideVert * bankMask * 0.45, 1.0, seaBlendV);
+  let seaBlendV = smoothstep(0.24, 0.46, estuaryT);
+  let tideVert = smoothstep(0.04, 0.40, estuaryT);
+  let horzW = smoothstep(0.22, 0.46, estuaryT);
+  let vertW = mix(tideVert * bankMask * 0.55, 1.0, seaBlendV);
   let displacedXZ = xzBase + oceanDisp.xz * horzW + fluvialXZ;
   let sweV2 = shallowWaterAt(displacedXZ);
   let swV = surfaceWaveAt(displacedXZ);
   let splashY = (swV.x * INLAND_WAVE_GAIN + sweV2.x * INLAND_SHALLOW_GAIN) * inlandSplashMask(bankAbs, estuaryT);
   let seaY = seaLevel();
-  let tideEst = seaY * smoothstep(0.05, 0.55, estuaryT);
+  // Tidal elevation tracks 100% of seaLevel() smoothly right into the shoreline so low/high tides never leave a floating ramp!
+  let tideEst = seaY * smoothstep(0.02, 0.38, estuaryT);
   let rawRelY = posKind.y + tideEst + fluvialY + barY;
-  let plumeRelY = max(rawRelY, seaY) + mix(0.095, 0.065, smoothstep(0.42, 0.98, estuaryT));
-  let relToOceanY = mix(
-    rawRelY + select(0.0, 0.018 * smoothstep(0.08, 0.30, estuaryT) * bankMask, estuaryT > 0.08),
-    plumeRelY,
-    seaBlendV
-  );
-  // Prevent finer ocean clipmap wave crests from poking through the coarser estuary mesh over submerged sea bed.
-  let seaClearance = mix(0.055, 0.13, smoothstep(0.06, 0.45, estuaryT)) * smoothstep(-0.04, -0.45, cwsBedV);
+  // Over open ocean, sit flush on live ocean waves (+1.4..2.4 cm reverse-Z bias only — never an elevated floating slab!).
+  let seaBias = mix(0.024, 0.014, smoothstep(0.38, 0.96, estuaryT));
+  let plumeRelY = max(rawRelY, seaY) + seaBias;
+  let relToOceanY = mix(rawRelY, plumeRelY, seaBlendV);
+  // Smooth clearance floor over submerged seabed (no discontinuous posKind.y < 0.35 step!).
+  let nearSeaMask = smoothstep(0.02, 0.24, estuaryT) * smoothstep(0.55, 0.06, posKind.y);
+  let seaClearance = mix(0.012, 0.024, smoothstep(0.08, 0.40, estuaryT)) * smoothstep(-0.04, -0.45, cwsBedV);
   let tidalOceanFloor = seaY + oceanDisp.y + max(splashY, 0.0) + seaClearance;
   let baseSurfaceY = oceanDisp.y * vertW + splashY + relToOceanY;
-  let finalSurfaceY = select(baseSurfaceY, max(baseSurfaceY, tidalOceanFloor), estuaryT > 0.02 && posKind.y < 0.35);
+  let finalSurfaceY = mix(baseSurfaceY, max(baseSurfaceY, tidalOceanFloor), nearSeaMask);
   let shifted = vec3f(
     displacedXZ.x,
     finalSurfaceY,
@@ -556,7 +556,7 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
     let ssrHit = ssrTrace(in.world, nV, V, R, sig, in.pos.xy, clamp(180.0 + dist * 0.5, 110.0, 320.0));
     refl = mix(refl, ssrHit.rgb, ssrHit.a * 0.94);
   }
-  let nF = normalize(mix(nrm, vec3f(0.0, 1.0, 0.0), 0.25));
+  let nF = normalize(mix(nrm, vec3f(0.0, 1.0, 0.0), mix(0.25, 0.45, oceanBlend)));
   let Fr = fresnelWater(max(dot(nF, V), 0.0)) * mix(0.84, 1.0, oceanBlend);
 
   // ---- Refracted riverbed + advected solar caustics + Beer-Lambert freshwater-to-ocean convergence ----
@@ -574,30 +574,31 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   let bedAlbedo = mix(bedShallow, bedDeep, smoothstep(0.20, 1.55, depth));
 
   // ---- Variable per-river watershed silt load, humic tannins & suspended sediment clouding ----
-  // Different rivers span crystal-clear rocky cobble streams, dark boreal peat-tea creeks,
-  // and heavily clouded silt/clay rivers driven by watershed geology, channel width/slope,
-  // live rainfall runoff, and cutbank/tidal sediment resuspension.
+  // Suspended sediment is a watershed-conserved property (smooth along any single river — NEVER toggling on local
+  // riffle steps or spiking on estuary flare!) while varying realistically from clear brooks to silty alluvial rivers,
+  // and diluting smoothly into clear saltwater at the river mouth.
   let rw = rainWeather();
   let geo = unpackGeologyCode(nearTerrain.grid.w);
   let coastCdom = clamp(rw.w, 0.0, 1.4);
   let rainRunoff = clamp(rw.x * 0.45 + rw.y * 0.40 + rw.z * 0.75, 0.0, 1.0);
-  let basinRaw = gnoise(xz * 0.00085 + vec2f(11.3, -6.7)) * 0.72 + gnoise(xz * 0.0021 + vec2f(-4.9, 8.2)) * 0.28;
-  let basinSilt = smoothstep(-0.38, 0.36, basinRaw);
+  let basinRaw = gnoise(xz * 0.00055 + vec2f(11.3, -6.7)) * 0.76 + gnoise(xz * 0.0014 + vec2f(-4.9, 8.2)) * 0.24;
+  let basinSilt = smoothstep(-0.38, 0.38, basinRaw);
   let hwMean = in.coordThal.y;
-  let widthSilt = smoothstep(4.5, 22.0, hwMean) * 0.38;
-  let narrowBrookClear = smoothstep(6.2, 2.4, hwMean) * 0.24;
-  let rockyClear = smoothstep(0.28, 0.95, riffleAmt) * (1.0 - smoothstep(10.0, 24.0, hwMean)) * 0.34;
-  let canalSilt = select(0.0, 0.24, isCanal);
+  let riverHw = hwMean * mix(1.0, 0.40, seaOpen);
+  let widthSilt = smoothstep(4.8, 22.0, riverHw) * 0.24;
+  let narrowBrookClear = smoothstep(6.2, 2.2, riverHw) * 0.22;
+  let canalSilt = select(0.0, 0.20, isCanal);
   let pondClear = select(0.0, 0.22, isPond);
+  let seaDilute = 1.0 - smoothstep(0.24, 0.88, estuaryT) * 0.72;
   let siltLoad = clamp(
-    0.04 + basinSilt * 0.62 + widthSilt + canalSilt + geo.siltBias + rainRunoff * 0.28 + eddyAmt * 0.08 + estuaryT * 0.14 - rockyClear - narrowBrookClear - pondClear,
-    0.03, 0.96
+    (0.04 + basinSilt * 0.56 + widthSilt + canalSilt + geo.siltBias + rainRunoff * 0.26 - narrowBrookClear - pondClear) * seaDilute,
+    0.02, 0.92
   );
   let humicTannin = clamp(coastCdom * 0.78, 0.0, 0.95) * (1.0 - siltLoad * 0.55);
   let siltSwirl = 0.5 + 0.5 * mix(gnoise(posA * 0.24 + vec2f(2.1, -3.4)), gnoise(posB * 0.24 + vec2f(-5.7, 4.3)), wB);
   let fineCloud = 0.5 + 0.5 * mix(gnoise(posA * 0.68 - vec2f(1.3, 6.2)), gnoise(posB * 0.68 + vec2f(4.8, -2.9)), wB);
-  let siltPlumeMod = 0.80 + 0.40 * (siltSwirl * 0.68 + fineCloud * 0.32);
-  let effSilt = clamp(siltLoad * (0.86 + 0.28 * siltSwirl), 0.03, 0.98);
+  let siltPlumeMod = 0.84 + 0.32 * (siltSwirl * 0.68 + fineCloud * 0.32);
+  let effSilt = clamp(siltLoad * (0.90 + 0.20 * siltSwirl), 0.02, 0.95);
 
   // Current-advected underwater solar caustics along shallow gravel/sand beds (damped out in silty/humic rivers).
   var caustic = 1.0;
@@ -624,17 +625,17 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   let humicRiverCol = vec3f(0.020, 0.028, 0.011);
   let baseClearCol = mix(clearRiverCol, humicRiverCol, humicTannin * 0.78);
   let glacialMix = clamp(max(smoothstep(0.45, 0.95, coastCdom) * 0.65, geo.glaciated * 0.75) + (0.5 + 0.5 * gnoise(xz * 0.0005 - vec2f(7.4, 3.1))) * 0.35, 0.0, 1.0);
-  let ochreSiltCol = vec3f(0.078, 0.054, 0.026);
-  let glacialSiltCol = vec3f(0.056, 0.054, 0.036);
+  let ochreSiltCol = vec3f(0.046, 0.035, 0.019);
+  let glacialSiltCol = vec3f(0.034, 0.037, 0.027);
   var geoSiltCol = mix(ochreSiltCol, glacialSiltCol, glacialMix);
   if (geo.enabled > 0.5 && geo.style == 4u) {
-    geoSiltCol = vec3f(0.105, 0.128, 0.112); // Chalk stream milky aqua-white sediment
+    geoSiltCol = vec3f(0.072, 0.094, 0.082); // Chalk stream milky aqua-white sediment
   } else if (geo.enabled > 0.5 && geo.style == 6u) {
-    geoSiltCol = vec3f(0.095, 0.048, 0.022); // Red sandstone / Fundy terracotta silt
+    geoSiltCol = vec3f(0.064, 0.033, 0.016); // Red sandstone / Fundy terracotta silt
   }
   let siltCol = geoSiltCol * siltPlumeMod;
   let riverTint = mix(baseClearCol, siltCol, smoothstep(0.08, 0.88, effSilt));
-  let riverScatter = riverTint * (skyHemi * 1.35 * bankAO + sunE * max(Ld.y, 0.0) * (0.62 + 0.22 * effSilt) * bankAO + moonE * max(lunarDirection().y, 0.0) * 0.62) * (1.0 - absorb);
+  let riverScatter = riverTint * (skyHemi * 1.35 * bankAO + sunE * max(Ld.y, 0.0) * (0.62 + 0.20 * effSilt) * bankAO + moonE * max(lunarDirection().y, 0.0) * 0.62) * (1.0 - absorb);
   var riverBody = bedLit * absorb + riverScatter;
 
   var body = riverBody;
@@ -646,12 +647,14 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
     let k1 = F.sssCol.w * crest * crest * pow(toSun, 4.0) * thin * exp(-dist / 600.0);
     oceanBody += F.sssCol.rgb * mix(waterSun, sunE, 0.65) * k1;
     oceanBody = coastalBody(oceanBody, cwsBed);
-    // Outflow sediment plume carries the river's own silt/tannin load along the center jet before dispersing seaward.
-    let jetPlume = exp(-bankAbs * bankAbs * mix(1.9, 1.25, effSilt)) * (1.0 - oceanBlend * mix(0.62, 0.34, effSilt));
-    let plumeCol = mix(vec3f(0.018, 0.044, 0.032), siltCol * 0.92, smoothstep(0.12, 0.78, effSilt));
-    let plumeBody = mix(riverScatter + bedLit * absorb * 0.35, plumeCol * (skyHemi * 1.42 + waterSun * max(Ld.y, 0.0) * 0.75), 0.62 * (1.0 - absorb.r));
-    let seaMix = mix(oceanBlend, oceanBlend * oceanBlend, effSilt * 0.45 * jetPlume);
-    body = mix(mix(riverBody, plumeBody, clamp(estuaryT * 1.45 * jetPlume, 0.0, 1.0)), oceanBody, seaMix);
+    // Turbulent brackish outflow plume carries a gentle, naturally dispersing freshwater tint into the ocean waves.
+    let plumeTurb = gnoise(xz * 0.075 - dir * t * 0.22) * 0.65 + gnoise(xz * 0.19 + vec2f(5.3, -2.9) - dir * t * 0.38) * 0.35;
+    let plumeLat = exp(-bankAbs * bankAbs * mix(3.2, 2.4, effSilt));
+    let jetPlume = clamp(plumeLat * (1.0 + plumeTurb * 0.35), 0.0, 1.0) * (1.0 - smoothstep(0.30, 0.82, estuaryT));
+    let plumeCol = mix(vec3f(0.012, 0.034, 0.028), siltCol * 0.86, smoothstep(0.14, 0.80, effSilt));
+    let plumeBody = mix(riverScatter + bedLit * absorb * 0.28, plumeCol * (skyHemi * 1.38 + waterSun * max(Ld.y, 0.0) * 0.68), 0.52 * (1.0 - absorb.r));
+    let seaMix = smoothstep(0.16, 0.72, oceanConv - jetPlume * effSilt * 0.22);
+    body = mix(mix(riverBody, plumeBody, clamp(estuaryT * 1.15 * jetPlume, 0.0, 1.0)), oceanBody, seaMix);
   }
 
   // ---- Foam: clear glossy river flow with delicate flow-aligned whitewater ONLY at pier cutwaters, steep riffles & bars ----
@@ -702,12 +705,15 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
     col = mix(col, swashCol, oceanBlend);
   }
   col = surfaceAir(col, in.world);
-  let overSea = smoothstep(-0.08, -0.55, cwsBed) * smoothstep(0.02, 0.18, estuaryT);
-  let seaWing = max(smoothstep(0.32, 0.52, estuaryT), overSea);
-  let lateralFade = mix(1.0, pow(clamp(1.0 - smoothstep(0.48, 0.98, bankAbs), 0.0, 1.0), 1.35), seaWing);
-  let axialFade = 1.0 - smoothstep(0.35, 0.95, estuaryT);
-  let rippleHold = clamp(length(fluvialSl) * 1.4 + length(barSl) * 1.8 + barFoam * 0.65, 0.0, 0.30)
-    * (1.0 - smoothstep(0.68, 0.95, estuaryT)) * lateralFade;
+  let overSea = smoothstep(-0.08, -0.55, cwsBed) * smoothstep(0.04, 0.22, estuaryT);
+  let seaWing = max(smoothstep(0.28, 0.48, estuaryT), overSea);
+  let edgeTurb = (gnoise(xz * 0.085 - dir * t * 0.20) * 0.62 + gnoise(xz * 0.23 + vec2f(3.7, -6.1) - dir * t * 0.36) * 0.38) * 0.14;
+  // Smooth Gaussian lateral dissolution over open ocean (zero straight ruler-edged highway slab!)
+  let latBell = exp(-bankAbs * bankAbs * 3.6) * (1.0 - smoothstep(0.72, 0.99, bankAbs));
+  let lateralFade = mix(1.0, clamp(latBell + edgeTurb * latBell * 1.6, 0.0, 1.0), seaWing);
+  let axialFade = 1.0 - smoothstep(0.30, 0.82, estuaryT + edgeTurb * 0.65);
+  let rippleHold = clamp(length(barSl) * 1.1 + barFoam * 0.55, 0.0, 0.18)
+    * (1.0 - smoothstep(0.55, 0.84, estuaryT)) * lateralFade;
   let outAlpha = select(1.0, clamp(axialFade * lateralFade + rippleHold, 0.0, 1.0), estuaryT > 0.02);
   return vec4f(col, outAlpha);
 }

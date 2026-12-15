@@ -86,7 +86,13 @@ export function bakeLandBanks(riverCut, region, surfaceAt, { cells = LAND_BANK_C
     for (let j = 0; j < X; j++) for (let i = 0; i < X; i++) {
       const k = j * X + i;
       if (tile.top[k] === -Infinity) continue;
-      tile.texels.set([tile.top[k] - surfaceAt(tile.x + i * C, tile.z + j * C), 1, tile.wet[k], 0], k * 4);
+      // C1-smooth outer crest & mouth feather: guarantees deltaH === 0 right at the bank boundary (wet -> 0)
+      // so steep valleys & coarse grid diagonals never leave vertical cliffs or dark triangular shadow spikes!
+      const wet = tile.wet[k];
+      const uEdge = Math.min(1, wet / 0.24);
+      const edgeW = uEdge * uEdge * (3 - 2 * uEdge);
+      const moved = (tile.top[k] - surfaceAt(tile.x + i * C, tile.z + j * C)) * edgeW;
+      tile.texels.set([moved, edgeW, wet, 0], k * 4);
     }
     // Each block's most: every texel its ground is drawn from, its edges' too.
     tile.blocks = new Float32Array(B * B);

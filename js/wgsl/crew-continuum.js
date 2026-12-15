@@ -13,6 +13,8 @@ import { CONTINUUM_KIND } from '../continuum-format.js';
 import { CREW_JOINT_COUNT, CREW_JOINT_PARENTS, CREW_SLOT } from '../crew-skeleton.js';
 import { CREW_CONTINUUM_RIG_VEC4S, CREW_CONTINUUM_WEAR_VEC4S } from '../crew-continuum.js';
 import { HUMAN_MORPH_WGSL } from './human-morph.js';
+import { HUMAN_GENOME_PHENO_BIT, HUMAN_GENOME_WGSL, HUMAN_PHENOTYPE_VEC4S } from './human-genome.js';
+import { HUMAN_BIOMECHANICS_WGSL } from './human-skeleton-206.js';
 
 // What the GPU is told of a person, beside their joints and actor record (the batch's orders): bit 0 marks a mounted
 // horseback rider, bit 1 as CREW_CONTINUUM_ORDER_IMPORTANT says; above the low two bits, when not 0, who they are plus
@@ -27,8 +29,10 @@ export const CREW_STAND_FLAG_CLOTHED = 4;         // run.flags bit 2: garments d
 export const CREW_FACE_SPEAKER_MATE_ID = 0x3F0001;
 // Shared per-device GPU facial expression, gaze, blink & lip-sync uniform (11 vec4 = 176 bytes).
 export const CREW_FACE_UNIFORM_FLOATS = 44;
-// A person's pose data in its scene's pose buffer: the SKINNED kind's head, then every joint's rows and posed sphere.
-export const CREW_CONTINUUM_POSE_VEC4S = skinnedPoseVec4s(CREW_JOINT_COUNT);
+// A person's pose data in its scene's pose buffer: the SKINNED kind's head, every joint's rows and posed sphere,
+// the 16-vec4f evaluated diploid genomic phenotype & live FACS musculature tail, plus 1 vec4f per-body measured
+// rest-space facial eye anchor (faceX, eyeY, eyeZ, ipdHalf) — zero extra render storage buffers.
+export const CREW_CONTINUUM_POSE_VEC4S = skinnedPoseVec4s(CREW_JOINT_COUNT) + HUMAN_PHENOTYPE_VEC4S + 1;
 // How far a severed person's points may stray from their joints' bounds: a forearm, shin or head drawn in to its stump
 // is carried by the stump's joint and the one it hung from at once.
 const CREW_CONTINUUM_SEVERED_SLACK = 0.6;
@@ -146,7 +150,7 @@ fn crewPoseBroken(injury:u32)->vec2u {
 //        counts them, flags: 1 counted on the GPU, 2 afloat
 export function crewContinuumStandWGSL(ground) {
   const N = CREW_JOINT_COUNT;
-  return FRAME_WGSL + CONTINUUM_RECORD_WGSL + SKINNED_POSE_WGSL + HUMAN_MORPH_WGSL + (ground ? continuumGroundWGSL(0, 10) : '') + /* wgsl */`
+  return FRAME_WGSL + CONTINUUM_RECORD_WGSL + SKINNED_POSE_WGSL + HUMAN_MORPH_WGSL + HUMAN_GENOME_WGSL + HUMAN_BIOMECHANICS_WGSL + (ground ? continuumGroundWGSL(0, 10) : '') + /* wgsl */`
 struct CrewStandHull { right:vec4f, up:vec4f, forward:vec4f, size:vec4f, origin:vec4f };
 struct CrewStandActor { transform:mat4x4f, shirt:vec4f, trousers:vec4f, skin:vec4f, hair:vec4f, face:vec4f };
 struct CrewStandRun { first:u32, count:u32, counted:u32, flags:u32 };
@@ -174,12 +178,19 @@ ${ground ? '@group(0) @binding(0) var<uniform> F:Frame;' : ''}
 @group(0) @binding(8) var<uniform> crewStandRig:array<vec4f,${CREW_CONTINUUM_RIG_VEC4S}>;
 @group(0) @binding(9) var<storage,read> crewStandCounted:array<u32>;
 @group(0) @binding(11) var<uniform> crewStandFace:CrewFaceUniform;
+@group(0) @binding(12) var<storage,read> crewStandGenomes:array<HumanGenomePacked>;
 var<workgroup> crewStandSevered:atomic<u32>;
 var<workgroup> crewStandAxes:array<vec4f,4>;
 // Facial rig workgroup scratch: [0]=viseme(jaw,round,spread,press), [1]=expr(smile,frown,browUp,browFurrow),
 // [2]=eye/lid(blink,squint,eyeYaw,eyePitch), [3]=head(nod,tilt,faceWeight,0), [4]=headMat cols 0..3.
 var<workgroup> crewStandFaceW:array<vec4f,4>;
 var<workgroup> crewStandHeadM:mat4x4f;
+// Evaluated 48-locus diploid phenotype & live FACS musculature (16 vec4f) + developmental stage (age, child, elder, scale).
+var<workgroup> crewStandPheno:array<vec4f,16>;
+var<workgroup> crewStandStage:vec4f;
+// Live 206-bone shared biomechanics: [0]=(breath, amp, gaitPhase, exert), [1]=(clavElevL, clavElevR, toeL, toeR).
+var<workgroup> crewStandBio:array<vec4f,2>;
+fn crewStandMat3Mul(m:mat4x4f,v:vec3f)->vec3f { return m[0].xyz*v.x+m[1].xyz*v.y+m[2].xyz*v.z; }
 fn crewStandRotAxis(axis:vec3f,ang:f32)->mat3x3f {
   let c=cos(ang);let s=sin(ang);let t=1.0-c;
   let x=axis.x;let y=axis.y;let z=axis.z;
@@ -258,6 +269,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     crewStandFaceW[2]=vec4f(0.0);
     crewStandFaceW[3]=vec4f(0.0);
     crewStandHeadM=mat4x4f(vec4f(1.0,0.0,0.0,0.0),vec4f(0.0,1.0,0.0,0.0),vec4f(0.0,0.0,1.0,0.0),vec4f(0.0,0.0,0.0,1.0));
+    crewStandStage=vec4f(28.0,0.0,0.0,1.0);
+    for(var pk=0u;pk<16u;pk++){crewStandPheno[pk]=vec4f(0.0);}
     if(!gone){
       let liftC=${ground ? 'continuumGroundLift(place.xz)' : '0.0'};
       let orders0=crewStandOrders[min(person,arrayLength(&crewStandOrders)-1u)];
@@ -404,27 +417,88 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
         crewStandFaceW[3]=vec4f(nod*faceWeight,tilt*faceWeight,faceWeight,select(0.0,1.0,isSpeaker));
       }
       crewStandAxes[3]=vec4f(lookYaw,lookPitch,plantL,plantR);
+      // Evaluate 48-locus diploid human genome + live FACS musculature once per visible human in workgroup lane 0.
+      let realAge0=(orders0>>${CREW_CONTINUUM_AGE_SHIFT}u)&127u;
+      let stage0=humanLifeStageFromAge(realAge0,identity0,false,isMounted0);
+      let gCount=arrayLength(&crewStandGenomes);
+      var gRec:HumanGenomePacked;
+      var hasExplicitG=false;
+      if(identity0<gCount){
+        let cand=crewStandGenomes[identity0];
+        if((cand.hdr.x&0xfeu)!=0u){gRec=cand;hasExplicitG=true;}
+      }
+      if(!hasExplicitG&&slot<gCount){
+        let cand=crewStandGenomes[slot];
+        if((cand.hdr.x&0xfeu)!=0u){gRec=cand;hasExplicitG=true;}
+      }
+      if(!hasExplicitG){
+        gRec=humanGenomeSynthesize(identity0,female0,actor.skin.rgb,actor.hair.rgb,actor.face.w>1.5);
+      }
+      let evPheno=humanEvalPhenotype(gRec,stage0.w,1.0,0.5,crewStandFaceW[0],crewStandFaceW[1],crewStandFaceW[2],crewStandFace.global.z);
+      for(var pk=0u;pk<16u;pk++){crewStandPheno[pk]=evPheno[pk];}
+      let childN=hgClamp((15.5-stage0.w)/10.5,0.0,1.0);
+      let elderN=hgSmooth(50.0,78.0,stage0.w);
+      crewStandStage=vec4f(stage0.w,childN,elderN,clamp(evPheno[0].x,0.52,1.22));
+      // Shared live 206-bone biomechanics (respiratory ribcage expansion, scapulohumeral clavicle lift, toe push-off)
+      // synced identically with humanSkeleton206Stand so living skin & internal bones breathe and articulate in lockstep!
+      let mSp5=crewStandJoints[slot*${N}u+${CREW_SLOT.spine_05}u];
+      let mUL=crewStandJoints[slot*${N}u+${CREW_SLOT.upperarm_l}u];
+      let mUR=crewStandJoints[slot*${N}u+${CREW_SLOT.upperarm_r}u];
+      let mFL=crewStandJoints[slot*${N}u+${CREW_SLOT.foot_l}u];
+      let mFR=crewStandJoints[slot*${N}u+${CREW_SLOT.foot_r}u];
+      let thUp0=normalize(mSp5[1].xyz+vec3f(0.0,1e-5,0.0));
+      let thFwd0=normalize(mSp5[2].xyz+vec3f(0.0,0.0,1e-5));
+      let fPosL=(mFL*vec4f(crewStandRig[1u+${CREW_SLOT.foot_l}u].xyz,1.0)).xyz;
+      let fPosR=(mFR*vec4f(crewStandRig[1u+${CREW_SLOT.foot_r}u].xyz,1.0)).xyz;
+      let strideLen0=clamp(length(fPosL.xz-fPosR.xz)-0.22,0.0,0.75);
+      let bioB=humanBiomechBreath(identity0,timeNow,strideLen0);
+      let armDirL=normalize(mUL[0].xyz+vec3f(1e-5,0.0,0.0));
+      let armDirR=normalize(-mUR[0].xyz+vec3f(-1e-5,0.0,0.0));
+      let elevL0=clamp((dot(armDirL,thUp0)+0.45)*0.60,0.0,1.0);
+      let elevR0=clamp((dot(armDirR,thUp0)+0.45)*0.60,0.0,1.0);
+      let strideLR0=dot(fPosL-fPosR,thFwd0);
+      crewStandBio[0]=bioB;
+      crewStandBio[1]=vec4f(elevL0*0.16+bioB.x*bioB.y*0.022,elevR0*0.16+bioB.x*bioB.y*0.022,clamp(-strideLR0*1.4,0.0,0.34),clamp(strideLR0*1.4,0.0,0.34));
     }
   }
   workgroupBarrier();
   let at=person*${CREW_CONTINUUM_POSE_VEC4S}u;
   let slack=crewStandRig[0].y+${ground ? '0.14' : '0.08'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed);
   if(!gone){
+    let eL0=crewStandRig[1u+${N}u+5u].xyz;
+    let eR0=crewStandRig[1u+${N}u+6u].xyz;
+    let faceRef0=vec4f(0.5*(eL0.x+eR0.x),0.5*(eL0.y+eR0.y),0.5*(eL0.z+eR0.z),max(abs(eL0.x-eR0.x)*0.5,0.026));
+    if(lane<HUMAN_PHENOTYPE_VEC4S){
+      skinnedPoses[at+1u+${N}u*4u+lane]=crewStandPheno[lane];
+    }else if(lane==HUMAN_PHENOTYPE_VEC4S){
+      skinnedPoses[at+1u+${N}u*4u+HUMAN_PHENOTYPE_VEC4S]=faceRef0;
+    }
     let over=1.0/scale;
     let leftW=crewStandAxes[0].xyz;let fwdW=crewStandAxes[1].xyz;let pNeck=crewStandAxes[2].xyz;
     let lookYaw=crewStandAxes[3].x;let lookPitch=crewStandAxes[3].y+crewStandFaceW[3].x;let headTilt=crewStandFaceW[3].y;
     let faceActive=crewStandFaceW[3].z>0.001;
-    let vis=crewStandFaceW[0];let expF=crewStandFaceW[1];let eyeF=crewStandFaceW[2];${ground ? `
+    let vis=crewStandFaceW[0];let expF=crewStandFaceW[1];let eyeF=crewStandFaceW[2];
+    let bioP0=crewStandPheno[0];let bioP1=crewStandPheno[1];let bioP2=crewStandPheno[2];let bioP4=crewStandPheno[4];
+    let muscleTone=clamp(crewStandPheno[7].w,0.55,1.15);
+    let childN=crewStandStage.y;
+    let cCurve=select(0.0,pow(childN,0.84),childN>0.001);
+    let cF=1.0-0.68*cCurve;
+    let headPivotS=vec3f(faceRef0.x,faceRef0.y-0.155,faceRef0.z-0.085);${ground ? `
     let plantL=crewStandAxes[3].z;let plantR=crewStandAxes[3].w;
     let footLiftL=crewStandGround.z;let footLiftR=crewStandGround.w;let gNorm=crewStandGNorm.xyz;` : ''}
     for(var j=lane;j<${N}u;j+=64u){
       var J=crewStandJoints[slot*${N}u+j];
+      let jointLive=max(max(length(J[0].xyz),length(J[1].xyz)),length(J[2].xyz))>0.01;
       // Universal hierarchical GPU facial rig across ALL 13 FACIAL_* joints (slots 10..22):
       // jaw pitch (+ beard/teeth/tongue), lip visemes, smile/frown corners, physical eyeball gaze,
-      // Duchenne cheek-tension eyelid squint, synchronized blinking, and speech-driven brows!
-      if(faceActive&&j>=10u&&j<=22u){
-        let pJaw=crewStandRig[1u+${N}u].xyz;
-        let pLipL=crewStandRig[1u+${N}u+1u].xyz;
+      // Duchenne cheek-tension eyelid squint, synchronized blinking, pediatric eye/brow openness, and speech-driven brows!
+      if((faceActive||cCurve>0.005)&&jointLive&&j>=10u&&j<=22u){
+        let cervDy=bioP2.x*0.012*cF;
+        let childMouthUp=0.0135*cCurve;
+        let pJawRaw=crewStandRig[1u+${N}u].xyz;
+        let pLipRaw=crewStandRig[1u+${N}u+1u].xyz;
+        let pJaw=pJawRaw+(pJawRaw-headPivotS)*(0.15*cCurve)+vec3f(0.0,cervDy+childMouthUp,0.0);
+        let pLipL=pLipRaw+(pLipRaw-headPivotS)*(0.15*cCurve)+vec3f(0.0,cervDy+childMouthUp,0.0);
         // Per-model millimeter-calibrated mandible opening (~11.4 mm max across all 88-106 mm TMJ lever arms)
         let jawLever=clamp(pLipL.z-pJaw.z,0.055,0.130);
         let effJaw=clamp(vis.x,0.0,1.0)*(1.0-0.60*clamp(vis.w,0.0,1.0));
@@ -437,13 +511,13 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           D=Mjaw;
         }else if(j==11u){
           // Lower lip carries broad flat U-arch opening + forward Z-roll countering Mjaw's backward swing
-          let llY=-effJaw*0.0048-expF.x*0.0004+expF.y*0.0006+vis.w*0.0020;
+          let llY=-effJaw*0.0048-expF.x*0.0004*muscleTone+expF.y*0.0006*muscleTone+vis.w*0.0020;
           let llZ=effJaw*0.0024+vis.y*0.0026-vis.w*0.0010;
           D=Mjaw*crewStandMatTrans(vec3f(0.0,llY,llZ));
         }else if(j==12u){
           // Upper lip lifts warmly on smile and gently on open vowels (damped on frown so center never tents upward)
-          let luY=expF.x*0.0032+effJaw*0.0014*(1.0-0.60*expF.y)-expF.y*0.0018-vis.w*0.0018;
-          let luZ=vis.y*0.0026+expF.x*0.0005-vis.w*0.0008;
+          let luY=expF.x*0.0032*muscleTone+effJaw*0.0014*(1.0-0.60*expF.y)-expF.y*0.0018*muscleTone-vis.w*0.0018;
+          let luZ=vis.y*0.0026+expF.x*0.0005*muscleTone-vis.w*0.0008;
           D=crewStandMatTrans(vec3f(0.0,luY,luZ));
         }else if(j==13u||j==14u){
           // Lip corners follow MjawCor; smile/frown & O/U inward squeeze relax smoothly as jaw opens wide
@@ -451,33 +525,112 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           let smileDamp=1.0-0.45*effJaw;
           let frownDamp=1.0-0.35*effJaw;
           let roundIn=vis.y*(1.0-0.40*effJaw);
-          let dx=sgn*(expF.x*0.0052+vis.z*0.0026-expF.y*0.0015-roundIn*0.0016);
-          let dy=expF.x*0.0074*smileDamp-expF.y*0.0052*frownDamp;
-          let dz=-expF.x*0.0044-vis.z*0.0015+vis.y*0.0022;
+          let dx=sgn*(expF.x*0.0052*muscleTone+vis.z*0.0026-expF.y*0.0015*muscleTone-roundIn*0.0016);
+          let dy=(expF.x*0.0074*smileDamp-expF.y*0.0052*frownDamp)*muscleTone;
+          let dz=-expF.x*0.0044*muscleTone-vis.z*0.0015+vis.y*0.0022;
           D=MjawCor*crewStandMatTrans(vec3f(dx,dy,dz));
         }else if(j==15u||j==16u){
-          let pEye=crewStandRig[1u+${N}u+(j-10u)].xyz;
+          // Pivot physical 24 mm oculus globe around its genomic interocular & pediatric-scaled socket!
+          let eyeSgn=select(-1.0,1.0,j==15u);
+          let pEyeRaw=crewStandRig[1u+${N}u+(j-10u)].xyz;
+          let pEye=pEyeRaw+(pEyeRaw-headPivotS)*(0.15*cCurve)+vec3f(eyeSgn*bioP4.z*0.0036*cF,cervDy,0.0);
           let Re=crewStandRotAxis(vec3f(0.0,1.0,0.0),eyeF.z)*crewStandRotAxis(vec3f(1.0,0.0,0.0),-eyeF.w);
           D=crewStandMatPivot(Re,pEye);
         }else if(j==17u||j==19u){
-          // Upper eyelid: live blink + Duchenne/wind/furrow squint + surprise brow lift (+Z keeps lid strictly outside sclera)
-          let dyU=-eyeF.x*0.0024-eyeF.y*0.0014-expF.w*0.0013+expF.z*0.0014;
+          // Upper eyelid: live blink + Duchenne/wind/furrow squint + bright open pediatric palpebral lift
+          let openChild=0.0014*cCurve*(1.0-eyeF.x);
+          let dyU=-eyeF.x*0.0024-eyeF.y*0.0014-expF.w*0.0013*muscleTone+expF.z*0.0014*muscleTone+openChild;
           let dzU=eyeF.x*0.0008+eyeF.y*0.0005;
           D=crewStandMatTrans(vec3f(0.0,dyU,dzU));
         }else if(j==18u||j==20u){
-          // Lower eyelid: Duchenne smile/laugh cheek-tension lift + wind squint (+Z glides cleanly in front of sclera!)
-          let dyL=expF.x*0.0012+eyeF.y*0.0010+eyeF.x*0.0005;
+          // Lower eyelid: Duchenne smile/laugh cheek-tension lift + gentle pediatric palpebral openness
+          let openChildL=-0.0005*cCurve*(1.0-eyeF.x);
+          let dyL=(expF.x*0.0012+eyeF.y*0.0010)*muscleTone+eyeF.x*0.0005+openChildL;
           let dzL=(expF.x+eyeF.y+eyeF.x)*0.00045;
           D=crewStandMatTrans(vec3f(0.0,dyL,dzL));
         }else if(j==21u||j==22u){
-          // Brows: expressive speech-stress raise, worry/anger furrow knit, squint compression
+          // Brows: expressive speech-stress raise, worry/anger furrow knit, squint compression, & gentle child brow arch
           let sgn=select(-1.0,1.0,j==21u);
-          let dxB=-sgn*expF.w*0.0034;
-          let dyB=expF.z*0.0054-expF.w*0.0044-eyeF.y*0.0014;
-          let dzB=expF.w*0.0014;
+          let dxB=-sgn*expF.w*0.0034*muscleTone;
+          let dyB=(expF.z*0.0054-expF.w*0.0044)*muscleTone-eyeF.y*0.0014+0.0022*cCurve;
+          let dzB=expF.w*0.0014*muscleTone-0.0008*cCurve;
           D=crewStandMatTrans(vec3f(dxB,dyB,dzB));
         }
         J=crewStandHeadM*D;
+      }
+      // Exact parent-anchored biometric pivot conjugation: (R_anchor - R_j) * delta ensures zero double-shift in T-pose
+      // while rotating widened shoulders, elongated forearms/shins, wider pelvis, and longer necks around their true sockets!
+      if(jointLive){
+        var pCorr=vec3f(0.0);
+        let isArmL=j>=23u&&j<=49u;let isArmR=j>=50u&&j<=76u;
+        if(isArmL||isArmR){
+          let sgn=select(-1.0,1.0,isArmL);
+          let shD=vec3f(sgn*(bioP1.x*0.018*cF-0.020*cCurve),bioP0.y*0.008*cF,0.0);
+          pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+${CREW_SLOT.spine_05}u],shD)-crewStandMat3Mul(J,shD);
+          if((j>=27u&&j<=49u)||(j>=54u&&j<=76u)){
+            let foreD=vec3f(sgn*(bioP0.y*0.014+bioP0.z*0.010)*cF,0.0,0.0);
+            let upSlot=select(${CREW_SLOT.upperarm_r}u,${CREW_SLOT.upperarm_l}u,isArmL);
+            pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+upSlot],foreD)-crewStandMat3Mul(J,foreD);
+          }
+          if((j>=30u&&j<=49u)||(j>=57u&&j<=76u)){
+            let handD=vec3f(sgn*(bioP0.z*0.014)*cF,0.0,0.0);
+            let loSlot=select(${CREW_SLOT.lowerarm_r}u,${CREW_SLOT.lowerarm_l}u,isArmL);
+            pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+loSlot],handD)-crewStandMat3Mul(J,handD);
+          }
+        }else if(j>=77u&&j<=92u){
+          let isLegL=j<=84u;let sgn=select(-1.0,1.0,isLegL);
+          let hipD=vec3f(sgn*(bioP1.z*0.012*cF-0.009*childN),0.0,0.0);
+          pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+${CREW_SLOT.pelvis}u],hipD)-crewStandMat3Mul(J,hipD);
+          if((j>=80u&&j<=84u)||(j>=88u&&j<=92u)){
+            let kneeD=vec3f(0.0,(bioP0.y*0.012+bioP0.w*0.014)*cF,0.0);
+            let thSlot=select(${CREW_SLOT.thigh_r}u,${CREW_SLOT.thigh_l}u,isLegL);
+            pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+thSlot],kneeD)-crewStandMat3Mul(J,kneeD);
+          }
+        }else if(j>=7u&&j<=22u){
+          let neckD=vec3f(0.0,bioP2.x*0.012*cF*select(1.0,0.65,j<9u),0.0);
+          pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+${CREW_SLOT.spine_05}u],neckD)-crewStandMat3Mul(J,neckD);
+        }
+        J[3]+=vec4f(pCorr,0.0);
+        // Live 206-bone biomechanical motion enrichment on living skin/clothing joints (locked to internal skeleton):
+        //   - Thoracic breathing ribcage lift & lateral bucket-handle expansion (spine_03..05)
+        //   - Scapulohumeral clavicle elevation & protraction (clavicle_l/r)
+        //   - Physiological tenodesis finger curl cascade (all 19 finger/thumb joints per hand -> zero flat mannequin paddles!)
+        //   - Gait-synchronized forefoot toe-off articulation (ball_l/r)
+        let bioB0=crewStandBio[0];
+        let bioS0=crewStandBio[1];
+        let brVal=bioB0.x*bioB0.y;
+        let jPiv=crewStandRig[1u+j].xyz;
+        if(j>=${CREW_SLOT.spine_03}u&&j<=${CREW_SLOT.spine_05}u){
+          let ribW=select(1.0,0.65,j==${CREW_SLOT.spine_05}u);
+          let Sbr=mat3x3f(
+            vec3f(1.0+brVal*0.014*ribW,0.0,0.0),
+            vec3f(0.0,1.0+brVal*0.005*ribW,0.0),
+            vec3f(0.0,0.0,1.0+brVal*0.022*ribW)
+          );
+          let Rbr=crewStandRotAxis(vec3f(1.0,0.0,0.0),-brVal*0.015*ribW);
+          J=J*crewStandMatPivot(Rbr*Sbr,jPiv);
+        }else if(j==${CREW_SLOT.clavicle_l}u||j==${CREW_SLOT.clavicle_r}u){
+          let sgnC=select(-1.0,1.0,j==${CREW_SLOT.clavicle_l}u);
+          let cElev=select(bioS0.y,bioS0.x,j==${CREW_SLOT.clavicle_l}u);
+          J=J*crewStandMatPivot(crewStandRotAxis(vec3f(0.0,0.0,1.0),sgnC*cElev),jPiv);
+        }else if((j>=${CREW_SLOT.index_metacarpal_l}u&&j<=${CREW_SLOT.thumb_03_l}u)||(j>=${CREW_SLOT.index_metacarpal_r}u&&j<=${CREW_SLOT.thumb_03_r}u)){
+          let isLHand=j<=${CREW_SLOT.thumb_03_l}u;
+          let relH=select(j-${CREW_SLOT.index_metacarpal_r}u,j-${CREW_SLOT.index_metacarpal_l}u,isLHand);
+          let isThumbH=relH>=16u;
+          let digitH=select(relH/4u+2u,1u,isThumbH);
+          let rankH=select(relH%4u,relH-16u+1u,isThumbH);
+          if(rankH>0u){
+            let sgnH=select(-1.0,1.0,isLHand);
+            let curlH=(0.045+0.018*f32(digitH)+0.015*sin(bioB0.z+f32(digitH)*0.55+sgnH))*(0.70+0.25*f32(rankH));
+            var Rh:mat3x3f;
+            if(isThumbH){Rh=crewStandRotAxis(vec3f(0.0,1.0,0.0),sgnH*curlH*0.65);}
+            else{Rh=crewStandRotAxis(vec3f(0.0,0.0,1.0),-sgnH*curlH);}
+            J=J*crewStandMatPivot(Rh,jPiv);
+          }
+        }else if(j==${CREW_SLOT.ball_l}u||j==${CREW_SLOT.ball_r}u){
+          let tAng=select(bioS0.w,bioS0.z,j==${CREW_SLOT.ball_l}u);
+          if(tAng>0.01){J=J*crewStandMatPivot(crewStandRotAxis(vec3f(1.0,0.0,0.0),-tAng*0.55),jPiv);}
+        }
       }
       let A=T*J;
       var x=crewStandTurn(A[0].xyz)*over;var y=crewStandTurn(A[1].xyz)*over;var z=crewStandTurn(A[2].xyz)*over;
@@ -523,25 +676,29 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     if(!gone){lift=crewStandGround.x+crewStandGround.y*scale;}` : ''}
     let orders=crewStandOrders[min(person,arrayLength(&crewStandOrders)-1u)];
     let identity=select(slot,(orders>>${CREW_CONTINUUM_IDENTITY_SHIFT}u)-1u,(orders>>${CREW_CONTINUUM_IDENTITY_SHIFT}u)!=0u);
-    let realAge=(orders>>${CREW_CONTINUUM_AGE_SHIFT}u)&127u;
     let isMounted=(orders&${CREW_CONTINUUM_ORDER_MOUNTED}u)!=0u;
     let female=actor.skin.w>0.5&&actor.skin.w<1.5;
-    // Their age is theirs to carry (the order's age bits: a roll's soul, a town's walker). With none, they are a hand,
-    // a soldier or a mate, of working age: whoever is stood here is never guessed to be a child, ashore or afloat.
-    let stage=humanLifeStageFromAge(realAge,identity,false,isMounted);
-    // Townsfolk bake baseScale into actor.transform on placement; deck crew apply height diversity directly here!
-    let finalScale=select(scale,scale*stage.x,${ground ? 'false' : 'true'}&&abs(scale-1.0)<0.01);
+    // Apply inherited genomic stature scale directly (keeping mounted riders fitted cleanly to their saddle!).
+    let genScale=crewStandStage.w;
+    let finalScale=select(
+      select(genScale,scale*genScale,abs(scale-1.0)<0.01),
+      select(scale,clamp(genScale,0.94,1.06),abs(scale-1.0)<0.01),
+      isMounted
+    );
     let morphZ=humanMorphPackZ(identity,female);
     // Gate HUMAN_MORPH_BODY_INSET_BIT strictly on CREW_STAND_FLAG_CLOTHED (4u) so dressed bodies and any body whose
     // modular clothing failed to load are NEVER shrunk/pinched inward.
     let bodyInset=select(0u,HUMAN_MORPH_BODY_INSET_BIT,(crewStandRun.flags&${CREW_STAND_FLAG_CLOTHED}u)!=0u);
-    let morphW=humanMorphPackW(stage.y,stage.z,isMounted)|bodyInset;
+    let morphW=humanMorphPackW(crewStandStage.y,crewStandStage.z,isMounted)|bodyInset|HUMAN_GENOME_PHENO_BIT;
     var flags=${CONTINUUM_KIND.SKINNED}u<<CONTINUUM_KIND_SHIFT;
-    if(gone){flags|=CONTINUUM_GONE;}
+    let skelMode0=u32(clamp(floor(crewStandFace.global.w+0.5),0.0,2.0));
+    let hideSkinForSkel=(!gone)&&(skelMode0>0u);
+    if(gone||hideSkinForSkel){flags|=CONTINUUM_GONE;}
     if((crewStandRun.flags&2u)!=0u){flags|=CONTINUUM_SEA;}
     if((orders&${CREW_CONTINUUM_ORDER_IMPORTANT}u)!=0u||crewStandFaceW[3].w>0.5){flags|=CONTINUUM_IMPORTANT_FLAG;}
     if(severed){flags|=CONTINUUM_DAMAGED;}
-    crewStandRecords[person]=ContinuumRecord(vec4f(place+vec3f(0.0,lift,0.0),finalScale),vec4f(0.0,0.0,0.0,1.0),vec4u(flags,at,identity,0u),vec4u(slot,0u,morphZ,morphW));
+    let skelAliveBit=select(0u,0x40000000u,hideSkinForSkel);
+    crewStandRecords[person]=ContinuumRecord(vec4f(place+vec3f(0.0,lift,0.0),finalScale),vec4f(0.0,0.0,0.0,1.0),vec4u(flags,at,identity,0u),vec4u(slot,skelAliveBit,morphZ,morphW));
     skinnedWriteHead(at,${N}u,slack);
   }
 }
@@ -582,7 +739,7 @@ fn crewScalpMode(actor:CrewActor,identity:u32,slot:u32)->f32 {
 // has them, cloth the person's own shirt or trousers at the shade the picture holds against that region's median, and
 // hair the person's own colour at the picture's shade. w: how much of it is skin. The body adds to this what depends
 // on the place (crewContinuumWorn); the far splat, which has no place on the body, wears each region's mean by this.
-fn crewContinuumRegionWorn(region:u32,picture:vec3f,actor:CrewActor)->vec4f {
+fn crewContinuumRegionWorn(region:u32,picture:vec3f,actor:CrewActor,childSh:f32)->vec4f {
   let median=crewWear[min(region,4u)];
   if(median.w>=0.5){
     if(region==1u||region==2u){
@@ -590,6 +747,21 @@ fn crewContinuumRegionWorn(region:u32,picture:vec3f,actor:CrewActor)->vec4f {
       // Bounded, so a stain or a pale fleck in dark cloth stays a fleck and does not blaze in a pale shirt.
       let shade=clamp(picture/max(median.xyz,vec3f(1e-3)),vec3f(0.35),vec3f(1.45));
       return vec4f(worn*mix(vec3f(dot(shade,vec3f(0.299,0.587,0.114))),shade,0.2),0.0);
+    }
+    if(region==3u){
+      // Smooth C-infinity luminance-normalized chromaticity transfer onto the person's Beer-Lambert genomic complexion.
+      // For children (childSh > 0), smoothly damp adult albedo contrast so weathered brow hollows, gaunt cheek shadows,
+      // stubble shading, neck SCM cords, and muscular forearm tendons melt into soft youthful child skin!
+      let skinLuma=max(dot(median.xyz,vec3f(0.299,0.587,0.114)),0.04);
+      let picLuma=max(dot(picture,vec3f(0.299,0.587,0.114)),1e-4);
+      let rawRatio=clamp(picLuma/skinLuma,0.18,2.40);
+      let softRatio=mix(rawRatio,mix(0.98,rawRatio,0.34),childSh);
+      let lumaMod=pow(softRatio,mix(0.68,0.26,childSh));
+      let deltaChrom=clamp((picture/picLuma)-(median.xyz/skinLuma),vec3f(-0.32),vec3f(0.32));
+      let skinDst=max(actor.skin.rgb,vec3f(0.010,0.006,0.004));
+      let skinDstLuma=max(dot(skinDst,vec3f(0.299,0.587,0.114)),0.012);
+      let skinTone=max(skinDst*lumaMod+deltaChrom*(skinDstLuma*lumaMod*mix(0.26,0.10,childSh)),vec3f(0.004));
+      return vec4f(skinTone,1.0);
     }
     if(region==4u){
       let hairCol=max(actor.hair.rgb,vec3f(0.012,0.010,0.008));
@@ -600,7 +772,7 @@ fn crewContinuumRegionWorn(region:u32,picture:vec3f,actor:CrewActor)->vec4f {
   }
   return vec4f(picture,select(0.0,1.0,region==3u));
 }
-fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scalpMode:f32)->vec4f {
+fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scalpMode:f32,childSh:f32)->vec4f {
   let female=actor.skin.w>0.5&&actor.skin.w<1.5;
   let indigenous=actor.face.w>1.5;
   let hasBakedCloth=crewWear[1u].w>=0.5||crewWear[2u].w>=0.5;
@@ -611,13 +783,20 @@ fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scal
   if(hasBakedCloth){
     // A dressed body (.tripo/1550-hd/fit-regions) wears each region by its label alone (crewContinuumRegionWorn): the
     // labels are drawn whole from the picture by scripts/crew_regions.py, so no place on the body overrules them.
-    var baseOut=crewContinuumRegionWorn(region,picture,actor);
-    // Fibrous hair-root scalp under-coat inside the hair-bearing cranium so bare scalp never flashes through locks.
+    var baseOut=crewContinuumRegionWorn(region,picture,actor,childSh);
+    // Subtle healthy rosy-peach malar warmth on plump pediatric buccal cheeks (luminance-proportional across all skin tones).
     let headMetrics=crewWear[10u];
     let has3DEyesW=headMetrics.w< -0.5;
     let crownY=select(select(select(1.768,1.769,indigenous),1.705,female),headMetrics.x,headMetrics.x>1.0);
+    let midZ=select(select(select(0.021,-0.025,indigenous),-0.027,female),headMetrics.y,headMetrics.x>1.0);
+    let eyeYC=select(select(1.648,1.587,female),headMetrics.z,headMetrics.z>1.0);
+    if(childSh>0.02&&region==3u&&bodyPos.y>eyeYC-0.11&&bodyPos.y<eyeYC+0.02){
+      let ckD=length(vec2f((abs(bodyPos.x)-0.042)/0.028,(bodyPos.y-(eyeYC-0.044))/0.022));
+      let ckFlush=exp(-ckD*ckD)*smoothstep(midZ+0.025,midZ+0.075,bodyPos.z)*childSh;
+      baseOut=vec4f(baseOut.rgb*mix(vec3f(1.0),vec3f(1.11,0.94,0.91),ckFlush*0.34),baseOut.w);
+    }
+    // Fibrous hair-root scalp under-coat inside the hair-bearing cranium so bare scalp never flashes through locks.
     if(crewWear[3u].w>=0.5&&bodyPos.y>crownY-0.185&&(region==3u||(region==0u&&!has3DEyesW))){
-      let midZ=select(select(select(0.021,-0.025,indigenous),-0.027,female),headMetrics.y,headMetrics.x>1.0);
       let ax=abs(bodyPos.x);
       let rz=bodyPos.z-midZ;
       let wispNoise=sin(bodyPos.x*220.0+bodyPos.z*140.0)*0.0028+sin(bodyPos.x*470.0-bodyPos.y*280.0)*0.0014;
@@ -654,12 +833,14 @@ fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scal
     return vec4f(picture,0.0);
   }
 
-  // Luminance-preserving warm skin transfer: avoids raw per-channel RGB division AND avoids additive fair-skin
-  // chroma bias on darker complexions (relChroma = 0 on plain skin, proportional to actorLuma on lips/cheeks)!
-  let lumaSh=clamp(picLuma/skinLuma,0.58,1.26);
-  let actorLuma=max(dot(actor.skin.rgb,vec3f(0.299,0.587,0.114)),0.015);
-  let relChroma=(picture/skinLuma)-(skin.xyz/skinLuma);
-  var skinTone=max(actor.skin.rgb*mix(1.0,lumaSh,0.78)+relChroma*actorLuma*0.42,vec3f(0.006));
+  // Smooth C-infinity luminance-normalized chromaticity transfer: zero highlight clamp rings & smooth youthful child skin!
+  let picLumaSafe=max(picLuma,1e-4);
+  let rawRatioU=clamp(picLumaSafe/skinLuma,0.18,2.40);
+  let softRatioU=mix(rawRatioU,mix(0.98,rawRatioU,0.34),childSh);
+  let lumaMod=pow(softRatioU,mix(0.68,0.26,childSh));
+  let actorLuma=max(dot(actor.skin.rgb,vec3f(0.299,0.587,0.114)),0.012);
+  let deltaChrom=clamp((picture/picLumaSafe)-(skin.xyz/skinLuma),vec3f(-0.32),vec3f(0.32));
+  var skinTone=max(actor.skin.rgb*lumaMod+deltaChrom*(actorLuma*lumaMod*mix(0.26,0.10,childSh)),vec3f(0.004));
 
   // Gentle lip warmth reinforcement across all skin tones.
   let lipY=select(1.584,1.506,female);
@@ -735,12 +916,51 @@ fn crewContinuumTouch()->f32 {
 }
 fn crewContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   let slot=s.record.spare.x;
-  let actor=actors[slot];
+  var actor=actors[slot];
   var region=s.word>>24u;
   var rest=s.local;
   var tone=vec4f(crewContinuumWordColour(s.word),0.0);
   (*v).uv=vec2f(0.5);
-  let scalpMode=crewScalpMode(actor,s.record.tag.z,slot);
+  // Read evaluated 48-locus diploid skin, iris, hair, graying & dermal age from continuumPoses tail (zero extra storage buffers).
+  let hasPheno=(s.record.spare.w&${HUMAN_GENOME_PHENO_BIT >>> 0}u)!=0u;
+  var bioSkin=vec4f(actor.skin.rgb,0.0);
+  var bioIrisA=vec4f(0.0);
+  var bioIrisB=vec4f(0.0);
+  var bioHairRgb=max(actor.hair.rgb,vec3f(0.010,0.008,0.007));
+  var bioRecess=0.0;
+  if(hasPheno){
+    let data=continuumKindData(s.record);
+    let jCount=u32(continuumPoses[data].x);
+    if(jCount>0u){
+      let pBase=data+1u+jCount*4u;
+      let p8=continuumPoses[pBase+8u];
+      let p9=continuumPoses[pBase+9u];
+      let p10=continuumPoses[pBase+10u];
+      let p11=continuumPoses[pBase+11u];
+      let p12=continuumPoses[pBase+12u];
+      let p13=continuumPoses[pBase+13u];
+      bioSkin=p8;
+      bioIrisA=p9;
+      bioIrisB=vec4f(p10.rgb,p13.w);
+      bioHairRgb=mix(max(p11.rgb,vec3f(0.008,0.006,0.005)),vec3f(0.46,0.44,0.42),p11.w*0.78);
+      bioRecess=p12.w;
+      actor.skin=vec4f(p8.rgb,actor.skin.w);
+      actor.hair=vec4f(bioHairRgb,actor.hair.w);
+    }
+  }
+  let childV=f32(s.record.spare.w&255u)*(1.0/255.0);
+  if(childV>0.01){bioIrisB.w=-childV;}
+  (*v).bioSkin=bioSkin;
+  (*v).bioIrisA=bioIrisA;
+  (*v).bioIrisB=bioIrisB;
+  var scalpMode=crewScalpMode(actor,s.record.tag.z,slot);
+  let femaleV=actor.skin.w>0.5&&actor.skin.w<1.5;
+  let isChildV=(s.record.spare.w&255u)>45u;
+  if(hasPheno&&!femaleV&&!isChildV&&actor.face.w<=1.5&&bioRecess>0.74){
+    var hr=(s.record.tag.z*131u+1u)*0x9e3779b1u+0x85ebca6bu;
+    hr=(hr^(hr>>15u))*0x2c1b3c6du;hr=hr^(hr>>13u);
+    scalpMode=select(2.0,0.0,bioRecess>0.88&&(hr&3u)==0u);
+  }
   if(s.what==CONTINUUM_SPLAT_ENTRY){
     // Each region's mean, worn, by its share of the outline. A splat has no place on the body, so a dressed body's
     // regions are worn by their labels alone: judged at one stand-in point, as the body's are by theirs, every share of
@@ -751,15 +971,18 @@ fn crewContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
       let share=crewWear[5u+r];
       if(share.w<=0.0){continue;}
       var worn:vec4f;
-      if(dressed){worn=crewContinuumRegionWorn(r,share.xyz,actor);}
-      else{worn=crewContinuumWorn(r,share.xyz,actor,vec3f(0.0,1.0,0.0),0.0);}
+      if(dressed){worn=crewContinuumRegionWorn(r,share.xyz,actor,childV);}
+      else{worn=crewContinuumWorn(r,share.xyz,actor,vec3f(0.0,1.0,0.0),0.0,childV);}
       colour+=worn.rgb*share.w;skin+=worn.w*share.w;
     }
     tone=vec4f(colour,skin);region=0u;
   }else{
     rest=continuumPointAt(s.model,s.vertex).position;
-    if(s.what==CONTINUUM_CLUSTER_ENTRY){(*v).uv=continuumUV(s.vertex);}
-    else{tone=crewContinuumWorn(region,tone.rgb,actor,rest,scalpMode);}
+    if(s.what==CONTINUUM_CLUSTER_ENTRY){
+      (*v).uv=continuumUV(s.vertex);
+      // Near clusters overwrite v.tone in fragment shade, so carry genomic grayed hair RGB here for scalp/eyebrow match!
+      tone=vec4f(bioHairRgb,0.0);
+    }else{tone=crewContinuumWorn(region,tone.rgb,actor,rest,scalpMode,childV);}
   }
   (*v).tone=tone;
   (*v).bodyPos=rest;
@@ -844,9 +1067,31 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let garDWdx=dpdx(v.world);
   let garDWdy=dpdy(v.world);
   let garUVFoot=max(length(dpdx(v.uv)),length(dpdy(v.uv)));
-  let actor=actors[v.look.z];
+  var actor=actors[v.look.z];
+  let hasBio=v.bioIrisA.w>0.1;
+  if(hasBio){
+    actor.skin=vec4f(v.bioSkin.rgb,actor.skin.w);
+    if(v.look.x==CONTINUUM_CLUSTER_ENTRY){actor.hair=vec4f(v.tone.rgb,actor.hair.w);}
+  }
+  let childSh=clamp(-v.bioIrisB.w,0.0,1.0);
   var surface=v.tone;
-  if(v.look.x==CONTINUUM_CLUSTER_ENTRY){surface=crewContinuumWorn(v.look.y,picture,actor,v.bodyPos,v.hurt.w);}
+  if(v.look.x==CONTINUUM_CLUSTER_ENTRY){surface=crewContinuumWorn(v.look.y,picture,actor,v.bodyPos,v.hurt.w,childSh);}
+  // Subtle genomic freckling across fair-skin nose/cheeks + dermal age micro-creases on elders (zero extra textures).
+  if(hasBio&&!isGarment&&!isEye&&!isMouth&&surface.w>0.5&&v.bodyPos.y>1.46&&v.bodyPos.z>0.032){
+    if(v.bioSkin.w>0.05){
+      let noseCheek=smoothstep(1.50,1.62,v.bodyPos.y)*(1.0-smoothstep(1.63,1.70,v.bodyPos.y))*(1.0-smoothstep(0.045,0.078,abs(v.bodyPos.x)));
+      let fCell=floor(v.bodyPos*420.0);
+      let fRand=fract(sin(dot(fCell,vec3f(127.1,311.7,74.7)))*43758.5453);
+      let fDot=smoothstep(0.74,0.96,fRand)*noseCheek*v.bioSkin.w;
+      surface=vec4f(surface.rgb*mix(vec3f(1.0),vec3f(0.84,0.74,0.66),fDot*0.36),surface.w);
+    }
+    if(v.bioIrisB.w>0.08){
+      let foreBand=smoothstep(1.61,1.69,v.bodyPos.y)*(1.0-smoothstep(0.042,0.068,abs(v.bodyPos.x)));
+      let foreLine=0.5+0.5*sin(v.bodyPos.y*340.0+sin(v.bodyPos.x*65.0)*0.8);
+      let wShade=foreBand*pow(foreLine,3.0)*v.bioIrisB.w*0.075;
+      surface=vec4f(surface.rgb*(1.0-wShade),surface.w);
+    }
+  }
   var shadeNormal=v.normal;
   let isGarmentFur=isRobe&&v.look.y==0u&&(v.uv.y>=0.44||v.uv.y<0.055||v.uv.x>0.965);
   let isCloakCollar=!isRobe&&isGarment&&v.look.y==0u&&v.uv.y<0.04;
@@ -887,7 +1132,7 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let rimV=max(1.0-clamp(dot(eyeN,eyeView),0.0,1.0),0.0);
   let backRim=(backDot*backDot*backDot)*(rimV*rimV)*(0.25+0.75*clamp(earNoseThin,0.0,1.0));
   let sssTint=vec3f(0.58,0.28,0.20)*max(surface.rgb,vec3f(0.012));
-  var skinLit=skinBase+(eyeDirect/3.14159265)*sssTint*(termBand*0.048+backRim*0.095)*skinWeight;
+  var skinLit=skinBase+(eyeDirect/3.14159265)*sssTint*(termBand*mix(0.048,0.095,childSh)+backRim*0.095)*skinWeight;
   // Soft grazing nap & backlit guard-hair rim scattering on cold-weather fur trims, broadcloth wool & buckskin robes.
   if(isGarment){
     let furWeight=select(select(0.0,0.45,isCloakCollar),1.0,isGarmentFur);
@@ -945,19 +1190,23 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   var procEye=mix(vec3f(0.46,0.41,0.36),vec3f(0.16,0.085,0.068),sclEdge);
   let cornerPink=smoothstep(0.38,0.74,abs(eyeDuG))*(1.0-smoothstep(0.0,0.34,abs(eyeDvG)));
   procEye=mix(procEye,vec3f(0.24,0.075,0.060),cornerPink*0.42);
-  // True linear-light per-person natural iris tones: rich chestnut, deep espresso, weathered sea-hazel.
+  // True diploid Mendelian iris pigmentation (HERC2/OCA2 + stromal Rayleigh blue + TYRP1 lipochrome ring),
+  // falling back cleanly to 3-tone hash when genome tail is absent.
   let irisSeed=crewFaceHash(v.coverage.z*131u+47u);
-  let irisInner=select(select(vec3f(0.068,0.028,0.010),vec3f(0.040,0.017,0.007),irisSeed<0.42),vec3f(0.056,0.048,0.024),irisSeed>0.82);
-  let irisMid=select(select(vec3f(0.024,0.010,0.004),vec3f(0.013,0.006,0.003),irisSeed<0.42),vec3f(0.018,0.029,0.032),irisSeed>0.82);
-  let rIris=0.370;
-  let rPupil=0.172;
+  let fbIrisIn=select(select(vec3f(0.068,0.028,0.010),vec3f(0.040,0.017,0.007),irisSeed<0.42),vec3f(0.056,0.048,0.024),irisSeed>0.82);
+  let fbIrisMid=select(select(vec3f(0.024,0.010,0.004),vec3f(0.013,0.006,0.003),irisSeed<0.42),vec3f(0.018,0.029,0.032),irisSeed>0.82);
+  let irisInner=select(fbIrisIn,v.bioIrisA.rgb,hasBio);
+  let irisMid=select(fbIrisMid,v.bioIrisB.rgb,hasBio);
+  let limbalStr=select(0.92,clamp(0.62+0.34*v.bioIrisA.w,0.52,0.96),hasBio);
+  let rIris=mix(0.370,0.405,childSh);
+  let rPupil=mix(0.172,0.194,childSh);
   let irisFrac=clamp((eyeR-rPupil)/max(rIris-rPupil,1e-4),0.0,1.0);
   let irisFib=0.80+0.26*(0.55*sin(eyeAng*32.0+sin(eyeAng*7.0)*1.3)+0.45*sin(eyeAng*68.0-irisFrac*5.0));
   // Lower-iris corneal caustic brightening + crisp dark outer limbal ring.
   let irisCaustic=0.76+0.44*clamp(-eyeDvG/rIris,-0.45,1.0);
   var irisCol=mix(irisInner,irisMid,smoothstep(0.0,0.48,irisFrac))*irisFib*irisCaustic;
   let limbus=smoothstep(0.66,0.98,irisFrac);
-  irisCol=mix(irisCol,vec3f(0.003,0.0022,0.0018),limbus*limbus*0.92);
+  irisCol=mix(irisCol,vec3f(0.003,0.0022,0.0018),limbus*limbus*limbalStr);
   let irisMask=1.0-smoothstep(rIris-eyeFw,rIris+eyeFw,eyeR);
   procEye=mix(procEye,irisCol,irisMask);
   // Crisp jet-black pupil (anti-aliased via bounded fwidth so it stays unmistakably deep black at every distance).
@@ -976,14 +1225,15 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let eyeLidAO=1.0-clamp(staticUpperAO*0.56+lowerCornerAO+blinkLashSh*0.48,0.0,0.75);
   let dCrease=(eyeDv-(lidEdge+0.015))/0.035;
   let lidCrease=exp(-(dCrease*dCrease));
-  let lidSkinBase=select(actor.skin.rgb,crewWear[3u].rgb,hasBakedCloth);
+  let lidSkinBase=select(select(actor.skin.rgb,crewWear[3u].rgb,hasBakedCloth),v.bioSkin.rgb,hasBio);
   let lidSkin=max(lidSkinBase*(0.88-0.26*lidCrease),vec3f(0.008));
   let eyeAlbedo=mix(procEye*eyeLidAO,lidSkin,lidCov);
   let eyeOpen=1.0-lidCov;
   let eyeSky=textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),${ENV_MIPS - 1}.0).rgb;
   let eyeSea=textureSampleLevel(envCube,sampC,normalize(vec3f(eyeN.x,-0.65,eyeN.z)),${ENV_MIPS - 1}.0).rgb;
-  // Orbital bony socket ambient occlusion keeps eyes deeply nested instead of glowing in full sky radiance.
-  let eyeAmb=vesselAmbient(eyeN,eyeSky,eyeSea)*mix(1.0,0.52*eyeLidAO+0.10,eyeOpen);
+  // Orbital bony socket ambient occlusion keeps eyes deeply nested instead of glowing in full sky radiance
+  // (softened gently on children whose shallow infant/child orbits catch brighter daylight!).
+  let eyeAmb=vesselAmbient(eyeN,eyeSky,eyeSea)*mix(1.0,mix(0.52,0.72,childSh)*eyeLidAO+0.10,eyeOpen);
   let eyeRough=mix(0.11,0.84,lidCov);
   let eyeF0=mix(vec3f(0.025),vec3f(0.020),lidCov);
   // Bounded wet corneal specular + razor-sharp pinpoint catchlight (clamped so HDR never blows bloom over the pupil!).
@@ -1012,7 +1262,7 @@ export const CREW_CONTINUUM_MATERIAL = Object.freeze({
 @group(0) @binding(17) var<uniform> crewWear:array<vec4f,${CREW_CONTINUUM_WEAR_VEC4S}>;
 `,
   core: false, data: Object.freeze({ group: 2, binding: 0 }),
-  varyings: Object.freeze([['uv', 'vec2f'], ['tone', 'vec4f'], ['bodyPos', 'vec3f'], ['wet', 'vec2f'], ['look', 'vec4u', true], ['hurt', 'vec4f', true]].map(Object.freeze)),
+  varyings: Object.freeze([['uv', 'vec2f'], ['tone', 'vec4f'], ['bodyPos', 'vec3f'], ['wet', 'vec2f'], ['look', 'vec4u', true], ['hurt', 'vec4f', true], ['bioSkin', 'vec4f', true], ['bioIrisA', 'vec4f', true], ['bioIrisB', 'vec4f', true]].map(Object.freeze)),
   wgsl: crewContinuumMaterialWGSL, salt: 20,
   // Sleeves, collars and hems are open shells, lit from whichever side is seen.
   cullMode: 'none', air: true, capture: true, visibility: true,
@@ -1089,6 +1339,10 @@ fn crewHairHash(v:u32)->u32 {
   let hairCode=compMask&7u;
   let beardCode=(compMask>>6u)&3u;
 
+  let hasPheno=(rec.spare.w&${HUMAN_GENOME_PHENO_BIT >>> 0}u)!=0u;
+  let pheno12=select(vec4f(0.35,0.5,0.5,0.0),skinnedPoses[at+1u+${N}u*4u+12u],hasPheno);
+  let pheno13=select(vec4f(0.0),skinnedPoses[at+1u+${N}u*4u+13u],hasPheno);
+
   var scalpType=0u;
   var scalpGone=false;
   if(indigenous){
@@ -1099,15 +1353,20 @@ fn crewHairHash(v:u32)->u32 {
     else if(hairCode==5u){scalpType=7u;}
     else if(hairCode==3u){scalpType=8u;}
     else if(hairCode==1u||hairCode==2u){scalpType=5u;}
+    else if(hasPheno&&pheno12.x>0.65){scalpType=select(5u,7u,(h&3u)==0u);}
     else{scalpType=5u+(h&3u);}
   }else{
     if(hairCode==1u){scalpType=0u;}
     else if(hairCode==2u||hairCode==4u||hairCode==5u){scalpType=1u;}
     else if(hairCode==3u){scalpType=2u;}
     else{
-      // Roll full period hair for ~97% of hairCode==0 men, leaving ~1.5% tonsure fringe and ~1.5% shaved dome.
       let roll=h&63u;
-      if(roll==0u){scalpGone=true;}
+      if(hasPheno&&pheno12.w>0.74){
+        if(pheno12.w>0.88&&(roll&3u)==0u){scalpGone=true;}
+        else{scalpType=4u;}
+      }else if(hasPheno&&pheno12.x>0.62){
+        scalpType=0u;
+      }else if(roll==0u){scalpGone=true;}
       else if(roll==1u){scalpType=4u;}
       else if(roll<=22u){scalpType=0u;}
       else if(roll<=44u){scalpType=1u;}
@@ -1121,7 +1380,13 @@ fn crewHairHash(v:u32)->u32 {
     if(beardCode==1u){beardType=9u;beardGone=false;}
     else if(beardCode==2u){beardType=10u;beardGone=false;}
     else if(beardCode==3u){beardType=11u;beardGone=false;}
-    else{
+    else if(hasPheno){
+      // Inherited X-linked AR + Y-linked virilization facial hair zones modulated by period grooming choice.
+      let shaveRoll=f32((h>>8u)&255u)*(1.0/255.0);
+      if(pheno13.z>0.42&&shaveRoll<0.74){beardType=11u;beardGone=false;}
+      else if(pheno13.y>0.32&&shaveRoll<0.70){beardType=10u;beardGone=false;}
+      else if(pheno13.x>0.26&&shaveRoll<0.62){beardType=9u;beardGone=false;}
+    }else{
       let bRoll=(h>>4u)&7u;
       if(bRoll==2u||bRoll==3u){beardType=9u;beardGone=false;}
       else if(bRoll==4u||bRoll==5u){beardType=10u;beardGone=false;}
@@ -1144,7 +1409,8 @@ fn crewHairHash(v:u32)->u32 {
 
   let sFlags=select(baseFlags|scalpType,baseFlags|CONTINUUM_GONE,scalpGone);
   let bFlags=select(baseFlags|beardType,baseFlags|CONTINUUM_GONE,beardGone);
-  let cleanW=rec.spare.w&(~(1u<<17u));
+  // Clear bodyInset (bit 17), preserve HUMAN_GENOME_PHENO_BIT (bit 18), and set HUMAN_MORPH_HAIR_STRAND_BIT (bit 19).
+  let cleanW=(rec.spare.w&(~(1u<<17u)))|(1u<<19u);
   let scalpFit=crewHairInfo.counts.y;
   let beardFit=crewHairInfo.counts.z;
   hairRecords[person*2u]=ContinuumRecord(vec4f(rec.place.xyz+scalpDelta,scale),rec.turn,vec4u(sFlags,at,identity*2u,reachWord),vec4u(slot,select(scalpType,scalpFit,scalpFit!=0u),rec.spare.z,cleanW));
@@ -1186,6 +1452,9 @@ fn crewGarmentHash(v:u32)->f32 {
   let gone=(body.tag.x&CONTINUUM_GONE)!=0u||!worn;
   let slack=crewGarmentRig[0].y+0.08+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},(body.tag.x&CONTINUUM_DAMAGED)!=0u);
   if(!gone){
+    if(lane<${HUMAN_PHENOTYPE_VEC4S + 1}u){
+      skinnedPoses[mine+1u+${N}u*4u+lane]=crewBodyPoses[at+1u+${N}u*4u+lane];
+    }
     for(var j=lane;j<${N}u;j+=64u){
       let row=at+1u+j*3u;
       // A joint the body hides (a parted limb: one that carries some of the body, posed with no bound) hides what it
@@ -1256,8 +1525,18 @@ fn hairContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   }
   (*v).fiberT=tWorld;
   (*v).strand=vec4f(along,crossV,lockTone,seedPhase);
-  let elderness=f32((s.record.spare.w>>8u)&255u)*(1.0/255.0);
-  (*v).tone=mix(baseHair,vec3f(0.46,0.44,0.42),smoothstep(0.30,1.0,elderness)*0.75);
+  let hasPheno=(s.record.spare.w&${HUMAN_GENOME_PHENO_BIT >>> 0}u)!=0u;
+  if(hasPheno&&count>0u){
+    let pBase=data+1u+count*4u;
+    let p11=continuumPoses[pBase+11u];
+    let p12=continuumPoses[pBase+12u];
+    (*v).tone=mix(max(p11.rgb,vec3f(0.008,0.006,0.005)),vec3f(0.46,0.44,0.42),p11.w*0.78);
+    (*v).bioHair=vec4f(p12.x,p12.y,p11.w,1.0);
+  }else{
+    let elderness=f32((s.record.spare.w>>8u)&255u)*(1.0/255.0);
+    (*v).tone=mix(baseHair,vec3f(0.46,0.44,0.42),smoothstep(0.30,1.0,elderness)*0.75);
+    (*v).bioHair=vec4f(0.35,0.5,0.0,0.0);
+  }
   let mBase=crewMoistureBase(actor.hair.w);
   (*v).wet=moisture[mBase+3u];
 }
@@ -1306,9 +1585,10 @@ fn hairContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let lockTone=v.strand.z;
   let seedPhase=v.strand.w;
 
-  // Dense multi-frequency individual hair-fiber striations, fwidth band-limited in uniform control flow.
+  // Dense multi-frequency individual hair-fiber striations modulated by genomic curl/kink (1A straight -> 4C coiled).
   let B=normalize(cross(n,T)+vec3f(1e-5,0.0,0.0));
-  let wobble=sin(along*14.0+seedPhase*6.2831853)*0.22;
+  let curlK=clamp(v.bioHair.x,0.0,1.0);
+  let wobble=sin(along*mix(12.0,38.0,curlK)+seedPhase*6.2831853)*mix(0.16,0.44,curlK);
   let uFiber=crossV+wobble;
   let du=max(fwidth(uFiber),1e-4);
   let band1=1.0-smoothstep(0.08,0.28,du);
@@ -1358,7 +1638,7 @@ fn hairContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let atten=smoothstep(-0.22,0.42,ndl)*rootAO;
   let rootSpecMask=smoothstep(0.08,0.28,along);
   let shimmerR=0.58+0.42*smoothstep(-0.3,0.7,micro);
-  let expR=mix(44.0,108.0,wet.y)*mix(0.80,1.24,seedPhase);
+  let expR=mix(mix(56.0,18.0,curlK),mix(112.0,46.0,curlK),wet.y)*mix(0.80,1.24,seedPhase);
   let fresR=mix(0.017,0.054,wet.y)*(0.80+0.35*fresRim);
   let specR=mix(vec3f(1.0,0.97,0.92),max(albedo*2.2,vec3f(0.18)),0.28)*(pow(max(sinTH1,1e-4),expR)*fresR*shimmerR*rootSpecMask*atten);
   let tintTRT=pow(max(albedo,vec3f(0.015)),vec3f(0.75))*1.32;
@@ -1387,7 +1667,7 @@ export const HAIR_CONTINUUM_MATERIAL = Object.freeze({
   name: 'hairContinuum',
   prelude: () => crewRenderWGSL(),
   core: false, data: Object.freeze({ group: 2, binding: 0 }),
-  varyings: Object.freeze([['fiberT', 'vec3f'], ['strand', 'vec4f'], ['tone', 'vec3f'], ['wet', 'vec2f']].map(Object.freeze)),
+  varyings: Object.freeze([['fiberT', 'vec3f'], ['strand', 'vec4f'], ['tone', 'vec3f'], ['wet', 'vec2f'], ['bioHair', 'vec4f', true]].map(Object.freeze)),
   wgsl: hairContinuumMaterialWGSL, salt: 19,
   cullMode: 'none', air: true, capture: true, coverage: true,
 });

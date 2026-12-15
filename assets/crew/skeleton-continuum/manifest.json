@@ -1,0 +1,4924 @@
+{
+ "format": "waterworld.human-skeleton-206",
+ "version": 3,
+ "generator": "scripts/prepare-skeleton-continuum.mjs",
+ "attribution": "BodyParts3D v4.0 (CC BY 4.0, DBCLS) + Nano Banana 3 cortical bone PBR",
+ "atlas": {
+  "words": 701350,
+  "headerWords": 32,
+  "bytes": 2805400,
+  "sha256": "211cc7cc4d1669080137eb946d4e3545736c9d59fd55f364e01c2391b2992662",
+  "gzip": {
+   "file": "atlas.bin.gz",
+   "bytes": 1205493,
+   "sha256": "efee65c240fc17870ba980009a06c341e3b68473ee645fa1792e1f16682e7c42"
+  }
+ },
+ "rig": {
+  "classicalBones": 206,
+  "macroscopicBones": 202,
+  "slack": 0.08,
+  "bones": [
+   {
+    "index": 0,
+    "id": "sacrum",
+    "latin": "Os sacrum",
+    "common": "Sacrum",
+    "parent": -1,
+    "driver": 1,
+    "motionClass": 0,
+    "pieceIndex": 0,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     -0.00013,
+     0.9684,
+     -0.04481
+    ],
+    "center": [
+     0.0001,
+     0.94549,
+     -0.00936
+    ],
+    "radius": 0.38433,
+    "tris": 1599
+   },
+   {
+    "index": 1,
+    "id": "coccyx",
+    "latin": "Os coccygis",
+    "common": "Coccyx (Tailbone)",
+    "parent": 0,
+    "driver": 1,
+    "motionClass": 0,
+    "pieceIndex": 0,
+    "param": 1,
+    "side": 0,
+    "pivot": [
+     -0.00088,
+     0.90644,
+     -0.06223
+    ],
+    "center": [
+     -0.00377,
+     0.88473,
+     -0.0762
+    ],
+    "radius": 0.25557,
+    "tris": 1074
+   },
+   {
+    "index": 2,
+    "id": "os_coxae_l",
+    "latin": "Os coxae sinistrum",
+    "common": "Left hip bone",
+    "parent": 0,
+    "driver": 1,
+    "motionClass": 0,
+    "pieceIndex": 0,
+    "param": 0.5,
+    "side": 1,
+    "pivot": [
+     0.04593,
+     0.97339,
+     -0.05074
+    ],
+    "center": [
+     0.08968,
+     0.91931,
+     -0.02085
+    ],
+    "radius": 0.39791,
+    "tris": 1600
+   },
+   {
+    "index": 3,
+    "id": "os_coxae_r",
+    "latin": "Os coxae dextrum",
+    "common": "Right hip bone",
+    "parent": 0,
+    "driver": 1,
+    "motionClass": 0,
+    "pieceIndex": 0,
+    "param": 0.5,
+    "side": -1,
+    "pivot": [
+     -0.04541,
+     0.9726,
+     -0.04793
+    ],
+    "center": [
+     -0.09319,
+     0.91931,
+     -0.02085
+    ],
+    "radius": 0.39984,
+    "tris": 1598
+   },
+   {
+    "index": 4,
+    "id": "vertebra_L5",
+    "latin": "Vertebra lumbalis V",
+    "common": "L5 lumbar vertebra",
+    "parent": 0,
+    "driver": 2,
+    "motionClass": 1,
+    "pieceIndex": 1,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     -0.00504,
+     1.00642,
+     -0.03887
+    ],
+    "center": [
+     -0.00026,
+     1.02046,
+     -0.02044
+    ],
+    "radius": 0.2645,
+    "tris": 339
+   },
+   {
+    "index": 5,
+    "id": "vertebra_L4",
+    "latin": "Vertebra lumbalis IV",
+    "common": "L4 lumbar vertebra",
+    "parent": 4,
+    "driver": 2,
+    "motionClass": 1,
+    "pieceIndex": 1,
+    "param": 0.25,
+    "side": 0,
+    "pivot": [
+     -0.00134,
+     1.04095,
+     -0.02862
+    ],
+    "center": [
+     -0.00377,
+     1.04705,
+     -0.02085
+    ],
+    "radius": 0.3019,
+    "tris": 340
+   },
+   {
+    "index": 6,
+    "id": "vertebra_L3",
+    "latin": "Vertebra lumbalis III",
+    "common": "L3 lumbar vertebra",
+    "parent": 5,
+    "driver": 2,
+    "motionClass": 1,
+    "pieceIndex": 1,
+    "param": 0.5,
+    "side": 0,
+    "pivot": [
+     0.00067,
+     1.06484,
+     -0.02775
+    ],
+    "center": [
+     -0.00026,
+     1.07856,
+     -0.01707
+    ],
+    "radius": 0.30248,
+    "tris": 340
+   },
+   {
+    "index": 7,
+    "id": "vertebra_L2",
+    "latin": "Vertebra lumbalis II",
+    "common": "L2 lumbar vertebra",
+    "parent": 6,
+    "driver": 3,
+    "motionClass": 1,
+    "pieceIndex": 1,
+    "param": 0.75,
+    "side": 0,
+    "pivot": [
+     -0.0006,
+     1.08845,
+     -0.02059
+    ],
+    "center": [
+     0.00905,
+     1.11112,
+     0.00442
+    ],
+    "radius": 0.28812,
+    "tris": 339
+   },
+   {
+    "index": 8,
+    "id": "vertebra_L1",
+    "latin": "Vertebra lumbalis I",
+    "common": "L1 lumbar vertebra",
+    "parent": 7,
+    "driver": 3,
+    "motionClass": 1,
+    "pieceIndex": 1,
+    "param": 1,
+    "side": 0,
+    "pivot": [
+     -0.00225,
+     1.1169,
+     -0.02734
+    ],
+    "center": [
+     0.01145,
+     1.14211,
+     0.00062
+    ],
+    "radius": 0.28442,
+    "tris": 339
+   },
+   {
+    "index": 9,
+    "id": "vertebra_T12",
+    "latin": "Vertebra thoracica XII",
+    "common": "T12 thoracic vertebra",
+    "parent": 8,
+    "driver": 3,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     0.00031,
+     1.14725,
+     -0.03743
+    ],
+    "center": [
+     -0.00059,
+     1.16622,
+     -0.03027
+    ],
+    "radius": 0.25633,
+    "tris": 339
+   },
+   {
+    "index": 10,
+    "id": "vertebra_T11",
+    "latin": "Vertebra thoracica XI",
+    "common": "T11 thoracic vertebra",
+    "parent": 9,
+    "driver": 3,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0.09090909090909091,
+    "side": 0,
+    "pivot": [
+     0.00133,
+     1.17615,
+     -0.05301
+    ],
+    "center": [
+     -0.00023,
+     1.19251,
+     -0.04139
+    ],
+    "radius": 0.25847,
+    "tris": 339
+   },
+   {
+    "index": 11,
+    "id": "vertebra_T10",
+    "latin": "Vertebra thoracica X",
+    "common": "T10 thoracic vertebra",
+    "parent": 10,
+    "driver": 4,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0.18181818181818182,
+    "side": 0,
+    "pivot": [
+     -0.00044,
+     1.20517,
+     -0.06017
+    ],
+    "center": [
+     -0.00048,
+     1.2184,
+     -0.05002
+    ],
+    "radius": 0.25754,
+    "tris": 340
+   },
+   {
+    "index": 12,
+    "id": "vertebra_T9",
+    "latin": "Vertebra thoracica IX",
+    "common": "T9 thoracic vertebra",
+    "parent": 11,
+    "driver": 4,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0.2727272727272727,
+    "side": 0,
+    "pivot": [
+     0.00041,
+     1.23711,
+     -0.06643
+    ],
+    "center": [
+     -0.00017,
+     1.2458,
+     -0.05596
+    ],
+    "radius": 0.25626,
+    "tris": 340
+   },
+   {
+    "index": 13,
+    "id": "vertebra_T8",
+    "latin": "Vertebra thoracica VIII",
+    "common": "T8 thoracic vertebra",
+    "parent": 12,
+    "driver": 4,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0.36363636363636365,
+    "side": 0,
+    "pivot": [
+     0.0004,
+     1.26324,
+     -0.07616
+    ],
+    "center": [
+     -0.00037,
+     1.27336,
+     -0.06334
+    ],
+    "radius": 0.25547,
+    "tris": 338
+   },
+   {
+    "index": 14,
+    "id": "vertebra_T7",
+    "latin": "Vertebra thoracica VII",
+    "common": "T7 thoracic vertebra",
+    "parent": 13,
+    "driver": 4,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0.45454545454545453,
+    "side": 0,
+    "pivot": [
+     0.00296,
+     1.28871,
+     -0.08339
+    ],
+    "center": [
+     0.00005,
+     1.30093,
+     -0.0695
+    ],
+    "radius": 0.25782,
+    "tris": 340
+   },
+   {
+    "index": 15,
+    "id": "vertebra_T6",
+    "latin": "Vertebra thoracica VI",
+    "common": "T6 thoracic vertebra",
+    "parent": 14,
+    "driver": 5,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0.5454545454545454,
+    "side": 0,
+    "pivot": [
+     0.00192,
+     1.31754,
+     -0.08786
+    ],
+    "center": [
+     -0.00077,
+     1.3293,
+     -0.09113
+    ],
+    "radius": 0.2754,
+    "tris": 340
+   },
+   {
+    "index": 16,
+    "id": "vertebra_T5",
+    "latin": "Vertebra thoracica V",
+    "common": "T5 thoracic vertebra",
+    "parent": 15,
+    "driver": 5,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0.6363636363636364,
+    "side": 0,
+    "pivot": [
+     0.00001,
+     1.34859,
+     -0.08762
+    ],
+    "center": [
+     -0.00032,
+     1.35839,
+     -0.07337
+    ],
+    "radius": 0.25512,
+    "tris": 340
+   },
+   {
+    "index": 17,
+    "id": "vertebra_T4",
+    "latin": "Vertebra thoracica IV",
+    "common": "T4 thoracic vertebra",
+    "parent": 16,
+    "driver": 5,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0.7272727272727273,
+    "side": 0,
+    "pivot": [
+     0.00273,
+     1.37923,
+     -0.08075
+    ],
+    "center": [
+     -0.00028,
+     1.3893,
+     -0.07452
+    ],
+    "radius": 0.25148,
+    "tris": 339
+   },
+   {
+    "index": 18,
+    "id": "vertebra_T3",
+    "latin": "Vertebra thoracica III",
+    "common": "T3 thoracic vertebra",
+    "parent": 17,
+    "driver": 6,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0.8181818181818182,
+    "side": 0,
+    "pivot": [
+     -0.00188,
+     1.40287,
+     -0.07776
+    ],
+    "center": [
+     -0.00019,
+     1.41171,
+     -0.08928
+    ],
+    "radius": 0.26955,
+    "tris": 340
+   },
+   {
+    "index": 19,
+    "id": "vertebra_T2",
+    "latin": "Vertebra thoracica II",
+    "common": "T2 thoracic vertebra",
+    "parent": 18,
+    "driver": 6,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 0.9090909090909091,
+    "side": 0,
+    "pivot": [
+     0.00048,
+     1.42453,
+     -0.06805
+    ],
+    "center": [
+     0.00001,
+     1.43297,
+     -0.06716
+    ],
+    "radius": 0.25471,
+    "tris": 340
+   },
+   {
+    "index": 20,
+    "id": "vertebra_T1",
+    "latin": "Vertebra thoracica I",
+    "common": "T1 thoracic vertebra",
+    "parent": 19,
+    "driver": 6,
+    "motionClass": 2,
+    "pieceIndex": 2,
+    "param": 1,
+    "side": 0,
+    "pivot": [
+     -0.00207,
+     1.44395,
+     -0.05841
+    ],
+    "center": [
+     0.00005,
+     1.30356,
+     -0.05019
+    ],
+    "radius": 0.37962,
+    "tris": 340
+   },
+   {
+    "index": 21,
+    "id": "vertebra_C7",
+    "latin": "Vertebra cervicalis VII (Vertebra prominens)",
+    "common": "C7 cervical vertebra",
+    "parent": 20,
+    "driver": 7,
+    "motionClass": 3,
+    "pieceIndex": 4,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     -0.00111,
+     1.46079,
+     -0.05771
+    ],
+    "center": [
+     -0.00002,
+     1.5124,
+     -0.0323
+    ],
+    "radius": 0.29716,
+    "tris": 339
+   },
+   {
+    "index": 22,
+    "id": "vertebra_C6",
+    "latin": "Vertebra cervicalis VI",
+    "common": "C6 cervical vertebra",
+    "parent": 21,
+    "driver": 7,
+    "motionClass": 3,
+    "pieceIndex": 4,
+    "param": 0.16666666666666666,
+    "side": 0,
+    "pivot": [
+     -0.0027,
+     1.477,
+     -0.04465
+    ],
+    "center": [
+     -0.00062,
+     1.48258,
+     -0.0483
+    ],
+    "radius": 0.24812,
+    "tris": 339
+   },
+   {
+    "index": 23,
+    "id": "vertebra_C5",
+    "latin": "Vertebra cervicalis V",
+    "common": "C5 cervical vertebra",
+    "parent": 22,
+    "driver": 7,
+    "motionClass": 3,
+    "pieceIndex": 4,
+    "param": 0.3333333333333333,
+    "side": 0,
+    "pivot": [
+     0.00188,
+     1.48973,
+     -0.03863
+    ],
+    "center": [
+     -0.00377,
+     1.49542,
+     -0.0437
+    ],
+    "radius": 0.27922,
+    "tris": 339
+   },
+   {
+    "index": 24,
+    "id": "vertebra_C4",
+    "latin": "Vertebra cervicalis IV",
+    "common": "C4 cervical vertebra",
+    "parent": 23,
+    "driver": 8,
+    "motionClass": 3,
+    "pieceIndex": 4,
+    "param": 0.5,
+    "side": 0,
+    "pivot": [
+     -0.00316,
+     1.50412,
+     -0.03479
+    ],
+    "center": [
+     -0.00021,
+     1.5079,
+     -0.03756
+    ],
+    "radius": 0.24387,
+    "tris": 340
+   },
+   {
+    "index": 25,
+    "id": "vertebra_C3",
+    "latin": "Vertebra cervicalis III",
+    "common": "C3 cervical vertebra",
+    "parent": 24,
+    "driver": 8,
+    "motionClass": 3,
+    "pieceIndex": 4,
+    "param": 0.6666666666666666,
+    "side": 0,
+    "pivot": [
+     -0.00365,
+     1.51979,
+     -0.03125
+    ],
+    "center": [
+     -0.00025,
+     1.5213,
+     -0.03588
+    ],
+    "radius": 0.24639,
+    "tris": 340
+   },
+   {
+    "index": 26,
+    "id": "axis_C2",
+    "latin": "Axis (Vertebra cervicalis II)",
+    "common": "C2 Axis vertebra",
+    "parent": 25,
+    "driver": 8,
+    "motionClass": 3,
+    "pieceIndex": 4,
+    "param": 0.8333333333333334,
+    "side": 0,
+    "pivot": [
+     -0.001,
+     1.53364,
+     -0.03184
+    ],
+    "center": [
+     -0.00072,
+     1.54465,
+     -0.05412
+    ],
+    "radius": 0.26728,
+    "tris": 340
+   },
+   {
+    "index": 27,
+    "id": "atlas_C1",
+    "latin": "Atlas (Vertebra cervicalis I)",
+    "common": "C1 Atlas vertebra",
+    "parent": 26,
+    "driver": 8,
+    "motionClass": 3,
+    "pieceIndex": 4,
+    "param": 1,
+    "side": 0,
+    "pivot": [
+     -0.00158,
+     1.5561,
+     -0.02742
+    ],
+    "center": [
+     -0.00002,
+     1.56124,
+     -0.02445
+    ],
+    "radius": 0.25385,
+    "tris": 340
+   },
+   {
+    "index": 28,
+    "id": "os_occipitale",
+    "latin": "Os occipitale",
+    "common": "Occipital bone",
+    "parent": 27,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     -0.00018,
+     1.57239,
+     -0.02167
+    ],
+    "center": [
+     0.01623,
+     1.60627,
+     -0.0449
+    ],
+    "radius": 0.33328,
+    "tris": 849
+   },
+   {
+    "index": 29,
+    "id": "os_sphenoidale",
+    "latin": "Os sphenoidale",
+    "common": "Sphenoid bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     -0.00027,
+     1.60325,
+     0.00669
+    ],
+    "center": [
+     -0.00059,
+     1.60169,
+     0.02669
+    ],
+    "radius": 0.2719,
+    "tris": 408
+   },
+   {
+    "index": 30,
+    "id": "os_ethmoidale",
+    "latin": "Os ethmoidale",
+    "common": "Ethmoid bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     -0.00172,
+     1.59987,
+     0.03288
+    ],
+    "center": [
+     -0.00058,
+     1.60427,
+     0.05114
+    ],
+    "radius": 0.24216,
+    "tris": 667
+   },
+   {
+    "index": 31,
+    "id": "os_frontale",
+    "latin": "Os frontale",
+    "common": "Frontal bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     -0.00733,
+     1.62442,
+     0.03633
+    ],
+    "center": [
+     0.01623,
+     1.6745,
+     0.05772
+    ],
+    "radius": 0.31786,
+    "tris": 849
+   },
+   {
+    "index": 32,
+    "id": "os_parietale_l",
+    "latin": "Os parietale sinistrum",
+    "common": "Left parietal bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.02843,
+     1.64838,
+     -0.08853
+    ],
+    "center": [
+     0.04451,
+     1.67308,
+     -0.03047
+    ],
+    "radius": 0.31249,
+    "tris": 850
+   },
+   {
+    "index": 33,
+    "id": "os_parietale_r",
+    "latin": "Os parietale dextrum",
+    "common": "Right parietal bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.03131,
+     1.64605,
+     -0.08853
+    ],
+    "center": [
+     -0.04957,
+     1.67301,
+     -0.03236
+    ],
+    "radius": 0.31128,
+    "tris": 850
+   },
+   {
+    "index": 34,
+    "id": "os_temporale_l",
+    "latin": "Os temporale sinistrum",
+    "common": "Left temporal bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.04125,
+     1.6009,
+     -0.03155
+    ],
+    "center": [
+     0.03991,
+     1.60226,
+     -0.00462
+    ],
+    "radius": 0.26441,
+    "tris": 319
+   },
+   {
+    "index": 35,
+    "id": "os_temporale_r",
+    "latin": "Os temporale dextrum",
+    "common": "Right temporal bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.04554,
+     1.60053,
+     -0.03553
+    ],
+    "center": [
+     -0.05777,
+     1.6022,
+     -0.00966
+    ],
+    "radius": 0.28743,
+    "tris": 320
+   },
+   {
+    "index": 36,
+    "id": "maxilla_l",
+    "latin": "Maxilla sinistra",
+    "common": "Left maxilla",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.01856,
+     1.58458,
+     0.04511
+    ],
+    "center": [
+     0.00048,
+     1.6392,
+     -0.00199
+    ],
+    "radius": 0.33537,
+    "tris": 850
+   },
+   {
+    "index": 37,
+    "id": "maxilla_r",
+    "latin": "Maxilla dextra",
+    "common": "Right maxilla",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.01752,
+     1.5913,
+     0.0429
+    ],
+    "center": [
+     -0.03187,
+     1.58092,
+     0.06853
+    ],
+    "radius": 0.27561,
+    "tris": 850
+   },
+   {
+    "index": 38,
+    "id": "os_zygomaticum_l",
+    "latin": "Os zygomaticum sinistrum",
+    "common": "Left zygomatic cheekbone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.03928,
+     1.59723,
+     0.04196
+    ],
+    "center": [
+     0.06335,
+     1.59781,
+     0.04909
+    ],
+    "radius": 0.25395,
+    "tris": 320
+   },
+   {
+    "index": 39,
+    "id": "os_zygomaticum_r",
+    "latin": "Os zygomaticum dextrum",
+    "common": "Right zygomatic cheekbone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.03397,
+     1.60385,
+     0.04401
+    ],
+    "center": [
+     -0.04608,
+     1.59765,
+     0.04908
+    ],
+    "radius": 0.24506,
+    "tris": 320
+   },
+   {
+    "index": 40,
+    "id": "os_nasale_l",
+    "latin": "Os nasale sinistrum",
+    "common": "Left nasal bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.00118,
+     1.62166,
+     0.07573
+    ],
+    "center": [
+     0.00248,
+     1.60676,
+     0.08456
+    ],
+    "radius": 0.23307,
+    "tris": 320
+   },
+   {
+    "index": 41,
+    "id": "os_nasale_r",
+    "latin": "Os nasale dextrum",
+    "common": "Right nasal bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.0031,
+     1.62098,
+     0.07597
+    ],
+    "center": [
+     -0.00444,
+     1.60623,
+     0.08535
+    ],
+    "radius": 0.23337,
+    "tris": 319
+   },
+   {
+    "index": 42,
+    "id": "os_lacrimale_l",
+    "latin": "Os lacrimale sinistrum",
+    "common": "Left lacrimal bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.0103,
+     1.60588,
+     0.05927
+    ],
+    "center": [
+     0.01218,
+     1.60141,
+     0.06428
+    ],
+    "radius": 0.2299,
+    "tris": 320
+   },
+   {
+    "index": 43,
+    "id": "os_lacrimale_r",
+    "latin": "Os lacrimale dextrum",
+    "common": "Right lacrimal bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.01086,
+     1.60829,
+     0.0588
+    ],
+    "center": [
+     -0.01184,
+     1.60371,
+     0.06475
+    ],
+    "radius": 0.22851,
+    "tris": 319
+   },
+   {
+    "index": 44,
+    "id": "os_palatinum_l",
+    "latin": "Os palatinum sinistrum",
+    "common": "Left palatine bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.00715,
+     1.59506,
+     0.01772
+    ],
+    "center": [
+     0.01266,
+     1.58102,
+     0.03508
+    ],
+    "radius": 0.24471,
+    "tris": 320
+   },
+   {
+    "index": 45,
+    "id": "os_palatinum_r",
+    "latin": "Os palatinum dextrum",
+    "common": "Right palatine bone",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.00846,
+     1.59545,
+     0.01618
+    ],
+    "center": [
+     -0.01343,
+     1.5811,
+     0.03506
+    ],
+    "radius": 0.24442,
+    "tris": 320
+   },
+   {
+    "index": 46,
+    "id": "concha_nasalis_inf_l",
+    "latin": "Concha nasalis inferior sinistra",
+    "common": "Left inferior nasal concha",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.00682,
+     1.57422,
+     0.04301
+    ],
+    "center": [
+     0.01002,
+     1.57953,
+     0.05864
+    ],
+    "radius": 0.23319,
+    "tris": 319
+   },
+   {
+    "index": 47,
+    "id": "concha_nasalis_inf_r",
+    "latin": "Concha nasalis inferior dextra",
+    "common": "Right inferior nasal concha",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.01258,
+     1.57272,
+     0.04137
+    ],
+    "center": [
+     -0.01081,
+     1.57767,
+     0.05527
+    ],
+    "radius": 0.23416,
+    "tris": 320
+   },
+   {
+    "index": 48,
+    "id": "vomer",
+    "latin": "Vomer",
+    "common": "Vomer (nasal septum)",
+    "parent": 28,
+    "driver": 9,
+    "motionClass": 4,
+    "pieceIndex": 5,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     -0.00024,
+     1.59538,
+     0.02109
+    ],
+    "center": [
+     -0.00038,
+     1.58548,
+     0.04606
+    ],
+    "radius": 0.24785,
+    "tris": 319
+   },
+   {
+    "index": 49,
+    "id": "mandibula",
+    "latin": "Mandibula",
+    "common": "Mandible (lower jaw)",
+    "parent": 28,
+    "driver": 10,
+    "motionClass": 5,
+    "pieceIndex": 6,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     0,
+     1.59112,
+     0.00442
+    ],
+    "center": [
+     -0.00032,
+     1.55307,
+     0.03649
+    ],
+    "radius": 0.28418,
+    "tris": 1400
+   },
+   {
+    "index": 50,
+    "id": "os_hyoideum",
+    "latin": "Os hyoideum",
+    "common": "Hyoid bone",
+    "parent": 24,
+    "driver": 8,
+    "motionClass": 6,
+    "pieceIndex": 4,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     -0.00406,
+     1.52614,
+     -0.00302
+    ],
+    "center": [
+     -0.00303,
+     1.51479,
+     0.01149
+    ],
+    "radius": 0.24381,
+    "tris": 318
+   },
+   {
+    "index": 51,
+    "id": "manubrium_sterni",
+    "latin": "Manubrium sterni",
+    "common": "Manubrium of sternum",
+    "parent": 19,
+    "driver": 6,
+    "motionClass": 7,
+    "pieceIndex": 3,
+    "param": 0,
+    "side": 0,
+    "pivot": [
+     -0.00048,
+     1.40573,
+     0.01705
+    ],
+    "center": [
+     0.00016,
+     1.3946,
+     0.05651
+    ],
+    "radius": 0.26673,
+    "tris": 319
+   },
+   {
+    "index": 52,
+    "id": "corpus_sterni",
+    "latin": "Corpus sterni",
+    "common": "Body of sternum",
+    "parent": 51,
+    "driver": 5,
+    "motionClass": 7,
+    "pieceIndex": 3,
+    "param": 0.5,
+    "side": 0,
+    "pivot": [
+     0.00152,
+     1.37128,
+     0.05551
+    ],
+    "center": [
+     -0.00031,
+     1.27924,
+     0.00296
+    ],
+    "radius": 0.42164,
+    "tris": 320
+   },
+   {
+    "index": 53,
+    "id": "processus_xiphoideus",
+    "latin": "Processus xiphoideus",
+    "common": "Xiphoid process",
+    "parent": 52,
+    "driver": 4,
+    "motionClass": 7,
+    "pieceIndex": 3,
+    "param": 1,
+    "side": 0,
+    "pivot": [
+     0.00373,
+     1.2735,
+     0.08955
+    ],
+    "center": [
+     0.00037,
+     1.26429,
+     0.09497
+    ],
+    "radius": 0.22818,
+    "tris": 319
+   },
+   {
+    "index": 54,
+    "id": "costa_01_l",
+    "latin": "Costa 01 sinistra",
+    "common": "Left rib 1",
+    "parent": 20,
+    "driver": 6,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.01548,
+     1.45087,
+     -0.04243
+    ],
+    "center": [
+     0.03916,
+     1.42326,
+     -0.00861
+    ],
+    "radius": 0.27179,
+    "tris": 360
+   },
+   {
+    "index": 55,
+    "id": "costa_02_l",
+    "latin": "Costa 02 sinistra",
+    "common": "Left rib 2",
+    "parent": 19,
+    "driver": 6,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 2,
+    "side": 1,
+    "pivot": [
+     0.01714,
+     1.43891,
+     -0.04897
+    ],
+    "center": [
+     0.05324,
+     1.40391,
+     -0.00147
+    ],
+    "radius": 0.29927,
+    "tris": 360
+   },
+   {
+    "index": 56,
+    "id": "costa_03_l",
+    "latin": "Costa 03 sinistra",
+    "common": "Left rib 3",
+    "parent": 18,
+    "driver": 6,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 3,
+    "side": 1,
+    "pivot": [
+     0.01618,
+     1.41868,
+     -0.06106
+    ],
+    "center": [
+     0.07422,
+     1.37878,
+     -0.00085
+    ],
+    "radius": 0.32429,
+    "tris": 359
+   },
+   {
+    "index": 57,
+    "id": "costa_04_l",
+    "latin": "Costa 04 sinistra",
+    "common": "Left rib 4",
+    "parent": 17,
+    "driver": 5,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 4,
+    "side": 1,
+    "pivot": [
+     0.01777,
+     1.39769,
+     -0.06505
+    ],
+    "center": [
+     0.06151,
+     1.35289,
+     0.00658
+    ],
+    "radius": 0.32208,
+    "tris": 359
+   },
+   {
+    "index": 58,
+    "id": "costa_05_l",
+    "latin": "Costa 05 sinistra",
+    "common": "Left rib 5",
+    "parent": 16,
+    "driver": 5,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 5,
+    "side": 1,
+    "pivot": [
+     0.01618,
+     1.37217,
+     -0.06856
+    ],
+    "center": [
+     0.09498,
+     1.32008,
+     0.02296
+    ],
+    "radius": 0.35221,
+    "tris": 360
+   },
+   {
+    "index": 59,
+    "id": "costa_06_l",
+    "latin": "Costa 06 sinistra",
+    "common": "Left rib 6",
+    "parent": 15,
+    "driver": 5,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 6,
+    "side": 1,
+    "pivot": [
+     0.01898,
+     1.34809,
+     -0.07387
+    ],
+    "center": [
+     0.09424,
+     1.29233,
+     0.02026
+    ],
+    "radius": 0.35358,
+    "tris": 359
+   },
+   {
+    "index": 60,
+    "id": "costa_07_l",
+    "latin": "Costa 07 sinistra",
+    "common": "Left rib 7",
+    "parent": 14,
+    "driver": 4,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 7,
+    "side": 1,
+    "pivot": [
+     0.0191,
+     1.32205,
+     -0.07456
+    ],
+    "center": [
+     0.06624,
+     1.23481,
+     0.02176
+    ],
+    "radius": 0.36,
+    "tris": 370
+   },
+   {
+    "index": 61,
+    "id": "costa_08_l",
+    "latin": "Costa 08 sinistra",
+    "common": "Left rib 8",
+    "parent": 13,
+    "driver": 4,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 8,
+    "side": 1,
+    "pivot": [
+     0.0144,
+     1.29474,
+     -0.0662
+    ],
+    "center": [
+     0.0741,
+     1.22024,
+     -0.00085
+    ],
+    "radius": 0.35777,
+    "tris": 360
+   },
+   {
+    "index": 62,
+    "id": "costa_09_l",
+    "latin": "Costa 09 sinistra",
+    "common": "Left rib 9",
+    "parent": 12,
+    "driver": 4,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 9,
+    "side": 1,
+    "pivot": [
+     0.01891,
+     1.26765,
+     -0.063
+    ],
+    "center": [
+     0.07514,
+     1.20725,
+     -0.02085
+    ],
+    "radius": 0.33634,
+    "tris": 359
+   },
+   {
+    "index": 63,
+    "id": "costa_10_l",
+    "latin": "Costa 10 sinistra",
+    "common": "Left rib 10",
+    "parent": 11,
+    "driver": 4,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 10,
+    "side": 1,
+    "pivot": [
+     0.02098,
+     1.23951,
+     -0.05799
+    ],
+    "center": [
+     0.07567,
+     1.17416,
+     -0.01149
+    ],
+    "radius": 0.33432,
+    "tris": 359
+   },
+   {
+    "index": 64,
+    "id": "costa_11_l",
+    "latin": "Costa 11 sinistra",
+    "common": "Left rib 11",
+    "parent": 10,
+    "driver": 3,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 11,
+    "side": 1,
+    "pivot": [
+     0.02415,
+     1.20042,
+     -0.05708
+    ],
+    "center": [
+     0.06009,
+     1.15532,
+     -0.04085
+    ],
+    "radius": 0.30459,
+    "tris": 360
+   },
+   {
+    "index": 65,
+    "id": "costa_12_l",
+    "latin": "Costa 12 sinistra",
+    "common": "Left rib 12",
+    "parent": 9,
+    "driver": 3,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 12,
+    "side": 1,
+    "pivot": [
+     0.01789,
+     1.17286,
+     -0.03724
+    ],
+    "center": [
+     0.04859,
+     1.13941,
+     -0.04101
+    ],
+    "radius": 0.26606,
+    "tris": 360
+   },
+   {
+    "index": 66,
+    "id": "costa_01_r",
+    "latin": "Costa 01 dextra",
+    "common": "Right rib 1",
+    "parent": 20,
+    "driver": 6,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.01639,
+     1.45145,
+     -0.04288
+    ],
+    "center": [
+     -0.03983,
+     1.42332,
+     -0.00859
+    ],
+    "radius": 0.27246,
+    "tris": 359
+   },
+   {
+    "index": 67,
+    "id": "costa_02_r",
+    "latin": "Costa 02 dextra",
+    "common": "Right rib 2",
+    "parent": 19,
+    "driver": 6,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 2,
+    "side": -1,
+    "pivot": [
+     -0.01771,
+     1.43872,
+     -0.04889
+    ],
+    "center": [
+     -0.05676,
+     1.40413,
+     -0.00163
+    ],
+    "radius": 0.30124,
+    "tris": 360
+   },
+   {
+    "index": 68,
+    "id": "costa_03_r",
+    "latin": "Costa 03 dextra",
+    "common": "Right rib 3",
+    "parent": 18,
+    "driver": 6,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 3,
+    "side": -1,
+    "pivot": [
+     -0.01523,
+     1.4184,
+     -0.06007
+    ],
+    "center": [
+     -0.07775,
+     1.3789,
+     0.01203
+    ],
+    "radius": 0.32292,
+    "tris": 359
+   },
+   {
+    "index": 69,
+    "id": "costa_04_r",
+    "latin": "Costa 04 dextra",
+    "common": "Right rib 4",
+    "parent": 17,
+    "driver": 5,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 4,
+    "side": -1,
+    "pivot": [
+     -0.0194,
+     1.39773,
+     -0.06573
+    ],
+    "center": [
+     -0.07869,
+     1.35302,
+     0.00668
+    ],
+    "radius": 0.32807,
+    "tris": 360
+   },
+   {
+    "index": 70,
+    "id": "costa_05_r",
+    "latin": "Costa 05 dextra",
+    "common": "Right rib 5",
+    "parent": 16,
+    "driver": 5,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 5,
+    "side": -1,
+    "pivot": [
+     -0.01797,
+     1.37358,
+     -0.0692
+    ],
+    "center": [
+     -0.099,
+     1.32145,
+     0.0233
+    ],
+    "radius": 0.35355,
+    "tris": 359
+   },
+   {
+    "index": 71,
+    "id": "costa_06_r",
+    "latin": "Costa 06 dextra",
+    "common": "Right rib 6",
+    "parent": 15,
+    "driver": 5,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 6,
+    "side": -1,
+    "pivot": [
+     -0.02393,
+     1.34574,
+     -0.07775
+    ],
+    "center": [
+     -0.09836,
+     1.29177,
+     0.00099
+    ],
+    "radius": 0.34442,
+    "tris": 359
+   },
+   {
+    "index": 72,
+    "id": "costa_07_r",
+    "latin": "Costa 07 dextra",
+    "common": "Right rib 7",
+    "parent": 14,
+    "driver": 4,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 7,
+    "side": -1,
+    "pivot": [
+     -0.02109,
+     1.32042,
+     -0.07413
+    ],
+    "center": [
+     -0.07402,
+     1.2348,
+     0.02194
+    ],
+    "radius": 0.36285,
+    "tris": 374
+   },
+   {
+    "index": 73,
+    "id": "costa_08_r",
+    "latin": "Costa 08 dextra",
+    "common": "Right rib 8",
+    "parent": 13,
+    "driver": 4,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 8,
+    "side": -1,
+    "pivot": [
+     -0.01519,
+     1.2949,
+     -0.06623
+    ],
+    "center": [
+     -0.07821,
+     1.22025,
+     0.00296
+    ],
+    "radius": 0.35668,
+    "tris": 360
+   },
+   {
+    "index": 74,
+    "id": "costa_09_r",
+    "latin": "Costa 09 dextra",
+    "common": "Right rib 9",
+    "parent": 12,
+    "driver": 4,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 9,
+    "side": -1,
+    "pivot": [
+     -0.02093,
+     1.26673,
+     -0.06466
+    ],
+    "center": [
+     -0.07925,
+     1.20734,
+     -0.01434
+    ],
+    "radius": 0.33402,
+    "tris": 359
+   },
+   {
+    "index": 75,
+    "id": "costa_10_r",
+    "latin": "Costa 10 dextra",
+    "common": "Right rib 10",
+    "parent": 11,
+    "driver": 4,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 10,
+    "side": -1,
+    "pivot": [
+     -0.02226,
+     1.23863,
+     -0.05903
+    ],
+    "center": [
+     -0.07977,
+     1.1742,
+     -0.01142
+    ],
+    "radius": 0.33608,
+    "tris": 359
+   },
+   {
+    "index": 76,
+    "id": "costa_11_r",
+    "latin": "Costa 11 dextra",
+    "common": "Right rib 11",
+    "parent": 10,
+    "driver": 3,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 11,
+    "side": -1,
+    "pivot": [
+     -0.02485,
+     1.20103,
+     -0.05716
+    ],
+    "center": [
+     -0.08002,
+     1.15519,
+     -0.04758
+    ],
+    "radius": 0.30378,
+    "tris": 360
+   },
+   {
+    "index": 77,
+    "id": "costa_12_r",
+    "latin": "Costa 12 dextra",
+    "common": "Right rib 12",
+    "parent": 9,
+    "driver": 3,
+    "motionClass": 8,
+    "pieceIndex": 3,
+    "param": 12,
+    "side": -1,
+    "pivot": [
+     -0.01855,
+     1.17303,
+     -0.03725
+    ],
+    "center": [
+     -0.04934,
+     1.1394,
+     -0.04109
+    ],
+    "radius": 0.26606,
+    "tris": 359
+   },
+   {
+    "index": 78,
+    "id": "clavicula_l",
+    "latin": "Clavicula sinistra",
+    "common": "Left clavicle",
+    "parent": 51,
+    "driver": 23,
+    "motionClass": 9,
+    "pieceIndex": 7,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.01545,
+     1.40276,
+     0.0206
+    ],
+    "center": [
+     0.07866,
+     1.44875,
+     -0.02085
+    ],
+    "radius": 0.31693,
+    "tris": 749
+   },
+   {
+    "index": 79,
+    "id": "scapula_l",
+    "latin": "Scapula sinistra",
+    "common": "Left shoulder blade (scapula)",
+    "parent": 78,
+    "driver": 23,
+    "motionClass": 10,
+    "pieceIndex": 7,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.12875,
+     1.40501,
+     -0.06455
+    ],
+    "center": [
+     0.09004,
+     1.3511,
+     -0.05513
+    ],
+    "radius": 0.34344,
+    "tris": 843
+   },
+   {
+    "index": 80,
+    "id": "humerus_l",
+    "latin": "Humerus sinister",
+    "common": "Left humerus",
+    "parent": 79,
+    "driver": 24,
+    "motionClass": 11,
+    "pieceIndex": 8,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.18072,
+     1.40719,
+     -0.0905
+    ],
+    "center": [
+     0.30161,
+     1.41811,
+     -0.09239
+    ],
+    "radius": 0.34561,
+    "tris": 719
+   },
+   {
+    "index": 81,
+    "id": "ulna_l",
+    "latin": "Ulna sinistra",
+    "common": "Left ulna",
+    "parent": 80,
+    "driver": 27,
+    "motionClass": 12,
+    "pieceIndex": 9,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.41161,
+     1.42157,
+     -0.09795
+    ],
+    "center": [
+     0.52363,
+     1.41791,
+     -0.07194
+    ],
+    "radius": 0.33401,
+    "tris": 719
+   },
+   {
+    "index": 82,
+    "id": "radius_l",
+    "latin": "Radius sinister",
+    "common": "Left radius",
+    "parent": 80,
+    "driver": 28,
+    "motionClass": 13,
+    "pieceIndex": 9,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.42932,
+     1.41217,
+     -0.08173
+    ],
+    "center": [
+     0.53281,
+     1.41931,
+     -0.06085
+    ],
+    "radius": 0.3223,
+    "tris": 632
+   },
+   {
+    "index": 83,
+    "id": "scaphoideum_l",
+    "latin": "Os scaphoideum sinistrum",
+    "common": "Left scaphoid",
+    "parent": 82,
+    "driver": 30,
+    "motionClass": 14,
+    "pieceIndex": 10,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.6297,
+     1.41103,
+     -0.05391
+    ],
+    "center": [
+     0.63884,
+     1.41103,
+     -0.0514
+    ],
+    "radius": 0.22773,
+    "tris": 160
+   },
+   {
+    "index": 84,
+    "id": "lunatum_l",
+    "latin": "Os lunatum sinistrum",
+    "common": "Left lunate",
+    "parent": 82,
+    "driver": 30,
+    "motionClass": 14,
+    "pieceIndex": 10,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.63457,
+     1.41253,
+     -0.06798
+    ],
+    "center": [
+     0.64158,
+     1.41151,
+     -0.06525
+    ],
+    "radius": 0.22575,
+    "tris": 159
+   },
+   {
+    "index": 85,
+    "id": "triquetrum_l",
+    "latin": "Os triquetrum sinistrum",
+    "common": "Left triquetral",
+    "parent": 82,
+    "driver": 30,
+    "motionClass": 14,
+    "pieceIndex": 10,
+    "param": 2,
+    "side": 1,
+    "pivot": [
+     0.64503,
+     1.41255,
+     -0.07217
+    ],
+    "center": [
+     0.65413,
+     1.41134,
+     -0.07003
+    ],
+    "radius": 0.22571,
+    "tris": 160
+   },
+   {
+    "index": 86,
+    "id": "pisiforme_l",
+    "latin": "Os pisiforme sinistrum",
+    "common": "Left pisiform",
+    "parent": 85,
+    "driver": 30,
+    "motionClass": 14,
+    "pieceIndex": 10,
+    "param": 3,
+    "side": 1,
+    "pivot": [
+     0.65275,
+     1.40589,
+     -0.07116
+    ],
+    "center": [
+     0.67397,
+     1.39276,
+     -0.08283
+    ],
+    "radius": 0.24654,
+    "tris": 159
+   },
+   {
+    "index": 87,
+    "id": "trapezium_l",
+    "latin": "Os trapezium sinistrum",
+    "common": "Left trapezium",
+    "parent": 83,
+    "driver": 30,
+    "motionClass": 15,
+    "pieceIndex": 10,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.6426,
+     1.40339,
+     -0.04288
+    ],
+    "center": [
+     0.65193,
+     1.4077,
+     -0.03733
+    ],
+    "radius": 0.22883,
+    "tris": 160
+   },
+   {
+    "index": 88,
+    "id": "trapezoideum_l",
+    "latin": "Os trapezoideum sinistrum",
+    "common": "Left trapezoid",
+    "parent": 83,
+    "driver": 30,
+    "motionClass": 15,
+    "pieceIndex": 10,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.65042,
+     1.41199,
+     -0.04356
+    ],
+    "center": [
+     0.74272,
+     1.40765,
+     -0.01791
+    ],
+    "radius": 0.33525,
+    "tris": 159
+   },
+   {
+    "index": 89,
+    "id": "capitatum_l",
+    "latin": "Os capitatum sinistrum",
+    "common": "Left capitate",
+    "parent": 84,
+    "driver": 30,
+    "motionClass": 15,
+    "pieceIndex": 10,
+    "param": 2,
+    "side": 1,
+    "pivot": [
+     0.64454,
+     1.41172,
+     -0.05998
+    ],
+    "center": [
+     0.65227,
+     1.41519,
+     -0.05263
+    ],
+    "radius": 0.23054,
+    "tris": 159
+   },
+   {
+    "index": 90,
+    "id": "hamatum_l",
+    "latin": "Os hamatum sinistrum",
+    "common": "Left hamate",
+    "parent": 85,
+    "driver": 30,
+    "motionClass": 15,
+    "pieceIndex": 10,
+    "param": 3,
+    "side": 1,
+    "pivot": [
+     0.65618,
+     1.41311,
+     -0.065
+    ],
+    "center": [
+     0.65601,
+     1.41205,
+     -0.06115
+    ],
+    "radius": 0.22914,
+    "tris": 160
+   },
+   {
+    "index": 91,
+    "id": "metacarpale_1_l",
+    "latin": "Os metacarpi I sinistrum",
+    "common": "Left 1st metacarpal (thumb)",
+    "parent": 87,
+    "driver": 47,
+    "motionClass": 16,
+    "pieceIndex": 10,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.6523,
+     1.40695,
+     -0.03218
+    ],
+    "center": [
+     0.67399,
+     1.41931,
+     -0.00823
+    ],
+    "radius": 0.26652,
+    "tris": 179
+   },
+   {
+    "index": 92,
+    "id": "metacarpale_2_l",
+    "latin": "Os metacarpi II sinistrum",
+    "common": "Left 2nd metacarpal (index)",
+    "parent": 88,
+    "driver": 31,
+    "motionClass": 16,
+    "pieceIndex": 10,
+    "param": 2,
+    "side": 1,
+    "pivot": [
+     0.6605,
+     1.41633,
+     -0.0382
+    ],
+    "center": [
+     0.70299,
+     1.41607,
+     -0.02156
+    ],
+    "radius": 0.2628,
+    "tris": 179
+   },
+   {
+    "index": 93,
+    "id": "metacarpale_3_l",
+    "latin": "Os metacarpi III sinistrum",
+    "common": "Left 3rd metacarpal (middle)",
+    "parent": 89,
+    "driver": 35,
+    "motionClass": 16,
+    "pieceIndex": 10,
+    "param": 3,
+    "side": 1,
+    "pivot": [
+     0.66113,
+     1.41846,
+     -0.04522
+    ],
+    "center": [
+     0.70317,
+     1.41801,
+     -0.03505
+    ],
+    "radius": 0.26144,
+    "tris": 180
+   },
+   {
+    "index": 94,
+    "id": "metacarpale_4_l",
+    "latin": "Os metacarpi IV sinistrum",
+    "common": "Left 4th metacarpal (ring)",
+    "parent": 90,
+    "driver": 43,
+    "motionClass": 16,
+    "pieceIndex": 10,
+    "param": 4,
+    "side": 1,
+    "pivot": [
+     0.66626,
+     1.41389,
+     -0.05534
+    ],
+    "center": [
+     0.70501,
+     1.43485,
+     -0.04848
+    ],
+    "radius": 0.26083,
+    "tris": 180
+   },
+   {
+    "index": 95,
+    "id": "metacarpale_5_l",
+    "latin": "Os metacarpi V sinistrum",
+    "common": "Left 5th metacarpal (little)",
+    "parent": 90,
+    "driver": 39,
+    "motionClass": 16,
+    "pieceIndex": 10,
+    "param": 5,
+    "side": 1,
+    "pivot": [
+     0.66751,
+     1.41243,
+     -0.06026
+    ],
+    "center": [
+     0.70306,
+     1.43366,
+     -0.07623
+    ],
+    "radius": 0.26353,
+    "tris": 180
+   },
+   {
+    "index": 96,
+    "id": "phalanx_prox_1_l",
+    "latin": "Phalanx proximalis pollicis sinistra",
+    "common": "Left thumb proximal phalanx",
+    "parent": 91,
+    "driver": 48,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 11,
+    "side": 1,
+    "pivot": [
+     0.69537,
+     1.39784,
+     0.00241
+    ],
+    "center": [
+     0.71348,
+     1.39931,
+     0.02824
+    ],
+    "radius": 0.25555,
+    "tris": 129
+   },
+   {
+    "index": 97,
+    "id": "phalanx_dist_1_l",
+    "latin": "Phalanx distalis pollicis sinistra",
+    "common": "Left thumb distal phalanx",
+    "parent": 96,
+    "driver": 49,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 13,
+    "side": 1,
+    "pivot": [
+     0.73014,
+     1.39514,
+     0.01864
+    ],
+    "center": [
+     0.74442,
+     1.39455,
+     0.02462
+    ],
+    "radius": 0.23142,
+    "tris": 130
+   },
+   {
+    "index": 98,
+    "id": "phalanx_prox_2_l",
+    "latin": "Phalanx proximalis indicis sinistra",
+    "common": "Left index finger proximal phalanx",
+    "parent": 92,
+    "driver": 32,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 21,
+    "side": 1,
+    "pivot": [
+     0.7438,
+     1.41864,
+     -0.00058
+    ],
+    "center": [
+     0.7682,
+     1.43668,
+     0.02581
+    ],
+    "radius": 0.25787,
+    "tris": 129
+   },
+   {
+    "index": 99,
+    "id": "phalanx_med_2_l",
+    "latin": "Phalanx media indicis sinistra",
+    "common": "Left index finger middle phalanx",
+    "parent": 98,
+    "driver": 33,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 22,
+    "side": 1,
+    "pivot": [
+     0.78848,
+     1.41374,
+     0.02058
+    ],
+    "center": [
+     0.79823,
+     1.43257,
+     0.03721
+    ],
+    "radius": 0.25389,
+    "tris": 129
+   },
+   {
+    "index": 100,
+    "id": "phalanx_dist_2_l",
+    "latin": "Phalanx distalis indicis sinistra",
+    "common": "Left index finger distal phalanx",
+    "parent": 99,
+    "driver": 34,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 23,
+    "side": 1,
+    "pivot": [
+     0.81555,
+     1.40563,
+     0.03001
+    ],
+    "center": [
+     0.83544,
+     1.39931,
+     0.04318
+    ],
+    "radius": 0.24787,
+    "tris": 130
+   },
+   {
+    "index": 101,
+    "id": "phalanx_prox_3_l",
+    "latin": "Phalanx proximalis digiti medii sinistra",
+    "common": "Left middle finger proximal phalanx",
+    "parent": 93,
+    "driver": 36,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 31,
+    "side": 1,
+    "pivot": [
+     0.74572,
+     1.41715,
+     -0.01991
+    ],
+    "center": [
+     0.77365,
+     1.41645,
+     -0.01349
+    ],
+    "radius": 0.24579,
+    "tris": 129
+   },
+   {
+    "index": 102,
+    "id": "phalanx_med_3_l",
+    "latin": "Phalanx media digiti medii sinistra",
+    "common": "Left middle finger middle phalanx",
+    "parent": 101,
+    "driver": 37,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 32,
+    "side": 1,
+    "pivot": [
+     0.80109,
+     1.41171,
+     -0.00383
+    ],
+    "center": [
+     0.81944,
+     1.40875,
+     0.00143
+    ],
+    "radius": 0.23523,
+    "tris": 130
+   },
+   {
+    "index": 103,
+    "id": "phalanx_dist_3_l",
+    "latin": "Phalanx distalis digiti medii sinistra",
+    "common": "Left middle finger distal phalanx",
+    "parent": 102,
+    "driver": 38,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 33,
+    "side": 1,
+    "pivot": [
+     0.83491,
+     1.40154,
+     0.00715
+    ],
+    "center": [
+     0.86532,
+     1.39931,
+     -0.00085
+    ],
+    "radius": 0.2568,
+    "tris": 130
+   },
+   {
+    "index": 104,
+    "id": "phalanx_prox_4_l",
+    "latin": "Phalanx proximalis digiti anularis sinistra",
+    "common": "Left ring finger proximal phalanx",
+    "parent": 94,
+    "driver": 44,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 41,
+    "side": 1,
+    "pivot": [
+     0.74353,
+     1.41593,
+     -0.03951
+    ],
+    "center": [
+     0.77012,
+     1.41565,
+     -0.03349
+    ],
+    "radius": 0.2441,
+    "tris": 130
+   },
+   {
+    "index": 105,
+    "id": "phalanx_med_4_l",
+    "latin": "Phalanx media digiti anularis sinistra",
+    "common": "Left ring finger middle phalanx",
+    "parent": 104,
+    "driver": 45,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 42,
+    "side": 1,
+    "pivot": [
+     0.79623,
+     1.40853,
+     -0.02734
+    ],
+    "center": [
+     0.81385,
+     1.40763,
+     -0.02249
+    ],
+    "radius": 0.23555,
+    "tris": 129
+   },
+   {
+    "index": 106,
+    "id": "phalanx_dist_4_l",
+    "latin": "Phalanx distalis digiti anularis sinistra",
+    "common": "Left ring finger distal phalanx",
+    "parent": 105,
+    "driver": 46,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 43,
+    "side": 1,
+    "pivot": [
+     0.82974,
+     1.39955,
+     -0.01842
+    ],
+    "center": [
+     0.86268,
+     1.39931,
+     -0.01682
+    ],
+    "radius": 0.25417,
+    "tris": 130
+   },
+   {
+    "index": 107,
+    "id": "phalanx_prox_5_l",
+    "latin": "Phalanx proximalis digiti minimi sinistra",
+    "common": "Left little finger proximal phalanx",
+    "parent": 95,
+    "driver": 40,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 51,
+    "side": 1,
+    "pivot": [
+     0.73855,
+     1.41267,
+     -0.06029
+    ],
+    "center": [
+     0.76104,
+     1.41338,
+     -0.0738
+    ],
+    "radius": 0.2502,
+    "tris": 129
+   },
+   {
+    "index": 108,
+    "id": "phalanx_med_5_l",
+    "latin": "Phalanx media digiti minimi sinistra",
+    "common": "Left little finger middle phalanx",
+    "parent": 107,
+    "driver": 41,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 52,
+    "side": 1,
+    "pivot": [
+     0.7823,
+     1.4085,
+     -0.05148
+    ],
+    "center": [
+     0.79623,
+     1.41931,
+     -0.0723
+    ],
+    "radius": 0.26796,
+    "tris": 130
+   },
+   {
+    "index": 109,
+    "id": "phalanx_dist_5_l",
+    "latin": "Phalanx distalis digiti minimi sinistra",
+    "common": "Left little finger distal phalanx",
+    "parent": 108,
+    "driver": 42,
+    "motionClass": 17,
+    "pieceIndex": 10,
+    "param": 53,
+    "side": 1,
+    "pivot": [
+     0.80974,
+     1.40367,
+     -0.04715
+    ],
+    "center": [
+     0.83277,
+     1.39931,
+     -0.05133
+    ],
+    "radius": 0.24716,
+    "tris": 129
+   },
+   {
+    "index": 110,
+    "id": "clavicula_r",
+    "latin": "Clavicula dextra",
+    "common": "Right clavicle",
+    "parent": 51,
+    "driver": 50,
+    "motionClass": 9,
+    "pieceIndex": 11,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.01686,
+     1.40296,
+     0.02124
+    ],
+    "center": [
+     -0.07637,
+     1.44879,
+     -0.02085
+    ],
+    "radius": 0.32004,
+    "tris": 750
+   },
+   {
+    "index": 111,
+    "id": "scapula_r",
+    "latin": "Scapula dextra",
+    "common": "Right shoulder blade (scapula)",
+    "parent": 110,
+    "driver": 50,
+    "motionClass": 10,
+    "pieceIndex": 11,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.12327,
+     1.40535,
+     -0.06264
+    ],
+    "center": [
+     -0.08681,
+     1.35112,
+     -0.05528
+    ],
+    "radius": 0.34125,
+    "tris": 785
+   },
+   {
+    "index": 112,
+    "id": "humerus_r",
+    "latin": "Humerus dexter",
+    "common": "Right humerus",
+    "parent": 111,
+    "driver": 51,
+    "motionClass": 11,
+    "pieceIndex": 12,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.17639,
+     1.40618,
+     -0.09034
+    ],
+    "center": [
+     -0.29777,
+     1.41956,
+     -0.09649
+    ],
+    "radius": 0.35,
+    "tris": 719
+   },
+   {
+    "index": 113,
+    "id": "ulna_r",
+    "latin": "Ulna dextra",
+    "common": "Right ulna",
+    "parent": 112,
+    "driver": 54,
+    "motionClass": 12,
+    "pieceIndex": 13,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.41072,
+     1.42118,
+     -0.10564
+    ],
+    "center": [
+     -0.52675,
+     1.41868,
+     -0.07375
+    ],
+    "radius": 0.33888,
+    "tris": 720
+   },
+   {
+    "index": 114,
+    "id": "radius_r",
+    "latin": "Radius dexter",
+    "common": "Right radius",
+    "parent": 112,
+    "driver": 55,
+    "motionClass": 13,
+    "pieceIndex": 13,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.42948,
+     1.41215,
+     -0.08415
+    ],
+    "center": [
+     -0.5363,
+     1.41931,
+     -0.06085
+    ],
+    "radius": 0.32683,
+    "tris": 672
+   },
+   {
+    "index": 115,
+    "id": "scaphoideum_r",
+    "latin": "Os scaphoideum dextrum",
+    "common": "Right scaphoid",
+    "parent": 114,
+    "driver": 57,
+    "motionClass": 14,
+    "pieceIndex": 14,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.63722,
+     1.41581,
+     -0.05236
+    ],
+    "center": [
+     -0.64626,
+     1.41531,
+     -0.04904
+    ],
+    "radius": 0.22734,
+    "tris": 160
+   },
+   {
+    "index": 116,
+    "id": "lunatum_r",
+    "latin": "Os lunatum dextrum",
+    "common": "Right lunate",
+    "parent": 114,
+    "driver": 57,
+    "motionClass": 14,
+    "pieceIndex": 14,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.64223,
+     1.41654,
+     -0.06467
+    ],
+    "center": [
+     -0.64903,
+     1.41628,
+     -0.06319
+    ],
+    "radius": 0.22584,
+    "tris": 160
+   },
+   {
+    "index": 117,
+    "id": "triquetrum_r",
+    "latin": "Os triquetrum dextrum",
+    "common": "Right triquetral",
+    "parent": 114,
+    "driver": 57,
+    "motionClass": 14,
+    "pieceIndex": 14,
+    "param": 2,
+    "side": -1,
+    "pivot": [
+     -0.6524,
+     1.4175,
+     -0.07074
+    ],
+    "center": [
+     -0.66146,
+     1.41604,
+     -0.06782
+    ],
+    "radius": 0.22536,
+    "tris": 160
+   },
+   {
+    "index": 118,
+    "id": "pisiforme_r",
+    "latin": "Os pisiforme dextrum",
+    "common": "Right pisiform",
+    "parent": 117,
+    "driver": 57,
+    "motionClass": 14,
+    "pieceIndex": 14,
+    "param": 3,
+    "side": -1,
+    "pivot": [
+     -0.66034,
+     1.41067,
+     -0.06953
+    ],
+    "center": [
+     -0.66654,
+     1.4068,
+     -0.06725
+    ],
+    "radius": 0.22323,
+    "tris": 160
+   },
+   {
+    "index": 119,
+    "id": "trapezium_r",
+    "latin": "Os trapezium dextrum",
+    "common": "Right trapezium",
+    "parent": 115,
+    "driver": 57,
+    "motionClass": 15,
+    "pieceIndex": 14,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.65182,
+     1.40813,
+     -0.0417
+    ],
+    "center": [
+     -0.65883,
+     1.41182,
+     -0.03537
+    ],
+    "radius": 0.22844,
+    "tris": 160
+   },
+   {
+    "index": 120,
+    "id": "trapezoideum_r",
+    "latin": "Os trapezoideum dextrum",
+    "common": "Right trapezoid",
+    "parent": 115,
+    "driver": 57,
+    "motionClass": 15,
+    "pieceIndex": 14,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.65795,
+     1.41661,
+     -0.0416
+    ],
+    "center": [
+     -0.74996,
+     1.40995,
+     -0.01665
+    ],
+    "radius": 0.33485,
+    "tris": 160
+   },
+   {
+    "index": 121,
+    "id": "capitatum_r",
+    "latin": "Os capitatum dextrum",
+    "common": "Right capitate",
+    "parent": 116,
+    "driver": 57,
+    "motionClass": 15,
+    "pieceIndex": 14,
+    "param": 2,
+    "side": -1,
+    "pivot": [
+     -0.65139,
+     1.41729,
+     -0.05808
+    ],
+    "center": [
+     -0.6596,
+     1.41941,
+     -0.05073
+    ],
+    "radius": 0.23074,
+    "tris": 159
+   },
+   {
+    "index": 122,
+    "id": "hamatum_r",
+    "latin": "Os hamatum dextrum",
+    "common": "Right hamate",
+    "parent": 117,
+    "driver": 57,
+    "motionClass": 15,
+    "pieceIndex": 14,
+    "param": 3,
+    "side": -1,
+    "pivot": [
+     -0.66588,
+     1.41777,
+     -0.06382
+    ],
+    "center": [
+     -0.66314,
+     1.4165,
+     -0.059
+    ],
+    "radius": 0.22918,
+    "tris": 160
+   },
+   {
+    "index": 123,
+    "id": "metacarpale_1_r",
+    "latin": "Os metacarpi I dextrum",
+    "common": "Right 1st metacarpal (thumb)",
+    "parent": 119,
+    "driver": 74,
+    "motionClass": 16,
+    "pieceIndex": 14,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.66192,
+     1.41101,
+     -0.03112
+    ],
+    "center": [
+     -0.68155,
+     1.41931,
+     -0.00727
+    ],
+    "radius": 0.26603,
+    "tris": 180
+   },
+   {
+    "index": 124,
+    "id": "metacarpale_2_r",
+    "latin": "Os metacarpi II dextrum",
+    "common": "Right 2nd metacarpal (index)",
+    "parent": 120,
+    "driver": 58,
+    "motionClass": 16,
+    "pieceIndex": 14,
+    "param": 2,
+    "side": -1,
+    "pivot": [
+     -0.66947,
+     1.42087,
+     -0.04002
+    ],
+    "center": [
+     -0.71077,
+     1.41906,
+     -0.02012
+    ],
+    "radius": 0.26228,
+    "tris": 179
+   },
+   {
+    "index": 125,
+    "id": "metacarpale_3_r",
+    "latin": "Os metacarpi III dextrum",
+    "common": "Right 3rd metacarpal (middle)",
+    "parent": 121,
+    "driver": 62,
+    "motionClass": 16,
+    "pieceIndex": 14,
+    "param": 3,
+    "side": -1,
+    "pivot": [
+     -0.66938,
+     1.42287,
+     -0.04363
+    ],
+    "center": [
+     -0.71055,
+     1.42145,
+     -0.03347
+    ],
+    "radius": 0.26132,
+    "tris": 179
+   },
+   {
+    "index": 126,
+    "id": "metacarpale_4_r",
+    "latin": "Os metacarpi IV dextrum",
+    "common": "Right 4th metacarpal (ring)",
+    "parent": 122,
+    "driver": 70,
+    "motionClass": 16,
+    "pieceIndex": 14,
+    "param": 4,
+    "side": -1,
+    "pivot": [
+     -0.67367,
+     1.42141,
+     -0.05504
+    ],
+    "center": [
+     -0.71257,
+     1.42135,
+     -0.0465
+    ],
+    "radius": 0.25534,
+    "tris": 180
+   },
+   {
+    "index": 127,
+    "id": "metacarpale_5_r",
+    "latin": "Os metacarpi V dextrum",
+    "common": "Right 5th metacarpal (little)",
+    "parent": 122,
+    "driver": 66,
+    "motionClass": 16,
+    "pieceIndex": 14,
+    "param": 5,
+    "side": -1,
+    "pivot": [
+     -0.6745,
+     1.41729,
+     -0.05964
+    ],
+    "center": [
+     -0.71026,
+     1.41931,
+     -0.07554
+    ],
+    "radius": 0.27289,
+    "tris": 180
+   },
+   {
+    "index": 128,
+    "id": "phalanx_prox_1_r",
+    "latin": "Phalanx proximalis pollicis dextra",
+    "common": "Right thumb proximal phalanx",
+    "parent": 123,
+    "driver": 75,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 11,
+    "side": -1,
+    "pivot": [
+     -0.70352,
+     1.39993,
+     0.00274
+    ],
+    "center": [
+     -0.72066,
+     1.39931,
+     0.02895
+    ],
+    "radius": 0.25486,
+    "tris": 130
+   },
+   {
+    "index": 129,
+    "id": "phalanx_dist_1_r",
+    "latin": "Phalanx distalis pollicis dextra",
+    "common": "Right thumb distal phalanx",
+    "parent": 128,
+    "driver": 76,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 13,
+    "side": -1,
+    "pivot": [
+     -0.73715,
+     1.39463,
+     0.0187
+    ],
+    "center": [
+     -0.75129,
+     1.39629,
+     0.02543
+    ],
+    "radius": 0.23172,
+    "tris": 130
+   },
+   {
+    "index": 130,
+    "id": "phalanx_prox_2_r",
+    "latin": "Phalanx proximalis indicis dextra",
+    "common": "Right index finger proximal phalanx",
+    "parent": 124,
+    "driver": 59,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 21,
+    "side": -1,
+    "pivot": [
+     -0.75027,
+     1.42162,
+     0.00118
+    ],
+    "center": [
+     -0.77548,
+     1.43713,
+     0.0264
+    ],
+    "radius": 0.25646,
+    "tris": 129
+   },
+   {
+    "index": 131,
+    "id": "phalanx_med_2_r",
+    "latin": "Phalanx media indicis dextra",
+    "common": "Right index finger middle phalanx",
+    "parent": 130,
+    "driver": 60,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 22,
+    "side": -1,
+    "pivot": [
+     -0.79619,
+     1.41487,
+     0.02181
+    ],
+    "center": [
+     -0.80554,
+     1.43276,
+     0.03765
+    ],
+    "radius": 0.25362,
+    "tris": 130
+   },
+   {
+    "index": 132,
+    "id": "phalanx_dist_2_r",
+    "latin": "Phalanx distalis indicis dextra",
+    "common": "Right index finger distal phalanx",
+    "parent": 131,
+    "driver": 61,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 23,
+    "side": -1,
+    "pivot": [
+     -0.82215,
+     1.40582,
+     0.03041
+    ],
+    "center": [
+     -0.84279,
+     1.39931,
+     0.04333
+    ],
+    "radius": 0.24791,
+    "tris": 130
+   },
+   {
+    "index": 133,
+    "id": "phalanx_prox_3_r",
+    "latin": "Phalanx proximalis digiti medii dextra",
+    "common": "Right middle finger proximal phalanx",
+    "parent": 125,
+    "driver": 63,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 31,
+    "side": -1,
+    "pivot": [
+     -0.7523,
+     1.4187,
+     -0.01762
+    ],
+    "center": [
+     -0.78075,
+     1.41801,
+     -0.01243
+    ],
+    "radius": 0.24602,
+    "tris": 130
+   },
+   {
+    "index": 134,
+    "id": "phalanx_med_3_r",
+    "latin": "Phalanx media digiti medii dextra",
+    "common": "Right middle finger middle phalanx",
+    "parent": 133,
+    "driver": 64,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 32,
+    "side": -1,
+    "pivot": [
+     -0.80819,
+     1.4134,
+     -0.00275
+    ],
+    "center": [
+     -0.82653,
+     1.40947,
+     0.00193
+    ],
+    "radius": 0.23513,
+    "tris": 129
+   },
+   {
+    "index": 135,
+    "id": "phalanx_dist_3_r",
+    "latin": "Phalanx distalis digiti medii dextra",
+    "common": "Right middle finger distal phalanx",
+    "parent": 134,
+    "driver": 65,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 33,
+    "side": -1,
+    "pivot": [
+     -0.84181,
+     1.4018,
+     0.00755
+    ],
+    "center": [
+     -0.87259,
+     1.39931,
+     -0.00085
+    ],
+    "radius": 0.257,
+    "tris": 129
+   },
+   {
+    "index": 136,
+    "id": "phalanx_prox_4_r",
+    "latin": "Phalanx proximalis digiti anularis dextra",
+    "common": "Right ring finger proximal phalanx",
+    "parent": 126,
+    "driver": 71,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 41,
+    "side": -1,
+    "pivot": [
+     -0.7505,
+     1.41936,
+     -0.03629
+    ],
+    "center": [
+     -0.77749,
+     1.41779,
+     -0.03246
+    ],
+    "radius": 0.24385,
+    "tris": 129
+   },
+   {
+    "index": 137,
+    "id": "phalanx_med_4_r",
+    "latin": "Phalanx media digiti anularis dextra",
+    "common": "Right ring finger middle phalanx",
+    "parent": 136,
+    "driver": 72,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 42,
+    "side": -1,
+    "pivot": [
+     -0.80321,
+     1.41026,
+     -0.02621
+    ],
+    "center": [
+     -0.82109,
+     1.40895,
+     -0.02194
+    ],
+    "radius": 0.23576,
+    "tris": 130
+   },
+   {
+    "index": 138,
+    "id": "phalanx_dist_4_r",
+    "latin": "Phalanx distalis digiti anularis dextra",
+    "common": "Right ring finger distal phalanx",
+    "parent": 137,
+    "driver": 73,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 43,
+    "side": -1,
+    "pivot": [
+     -0.83631,
+     1.40032,
+     -0.01882
+    ],
+    "center": [
+     -0.86982,
+     1.39931,
+     -0.01657
+    ],
+    "radius": 0.25453,
+    "tris": 112
+   },
+   {
+    "index": 139,
+    "id": "phalanx_prox_5_r",
+    "latin": "Phalanx proximalis digiti minimi dextra",
+    "common": "Right little finger proximal phalanx",
+    "parent": 127,
+    "driver": 67,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 51,
+    "side": -1,
+    "pivot": [
+     -0.74594,
+     1.41516,
+     -0.05675
+    ],
+    "center": [
+     -0.76733,
+     1.39998,
+     -0.05327
+    ],
+    "radius": 0.24714,
+    "tris": 130
+   },
+   {
+    "index": 140,
+    "id": "phalanx_med_5_r",
+    "latin": "Phalanx media digiti minimi dextra",
+    "common": "Right little finger middle phalanx",
+    "parent": 139,
+    "driver": 68,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 52,
+    "side": -1,
+    "pivot": [
+     -0.78915,
+     1.41125,
+     -0.05064
+    ],
+    "center": [
+     -0.80618,
+     1.43189,
+     -0.05203
+    ],
+    "radius": 0.24864,
+    "tris": 129
+   },
+   {
+    "index": 141,
+    "id": "phalanx_dist_5_r",
+    "latin": "Phalanx distalis digiti minimi dextra",
+    "common": "Right little finger distal phalanx",
+    "parent": 140,
+    "driver": 69,
+    "motionClass": 17,
+    "pieceIndex": 14,
+    "param": 53,
+    "side": -1,
+    "pivot": [
+     -0.81628,
+     1.4047,
+     -0.04553
+    ],
+    "center": [
+     -0.83996,
+     1.39931,
+     -0.05113
+    ],
+    "radius": 0.24748,
+    "tris": 129
+   },
+   {
+    "index": 142,
+    "id": "femur_l",
+    "latin": "Femur sinistrum",
+    "common": "Left femur",
+    "parent": 2,
+    "driver": 77,
+    "motionClass": 18,
+    "pieceIndex": 15,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.09781,
+     0.92249,
+     0.00649
+    ],
+    "center": [
+     0.13157,
+     0.71882,
+     0.00487
+    ],
+    "radius": 0.43571,
+    "tris": 719
+   },
+   {
+    "index": 143,
+    "id": "patella_l",
+    "latin": "Patella sinistra",
+    "common": "Left patella (kneecap)",
+    "parent": 142,
+    "driver": 80,
+    "motionClass": 19,
+    "pieceIndex": 15,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.14769,
+     0.53515,
+     0.02919
+    ],
+    "center": [
+     0.14678,
+     0.518,
+     0.02804
+    ],
+    "radius": 0.23475,
+    "tris": 260
+   },
+   {
+    "index": 144,
+    "id": "tibia_l",
+    "latin": "Tibia sinistra",
+    "common": "Left tibia",
+    "parent": 142,
+    "driver": 80,
+    "motionClass": 20,
+    "pieceIndex": 16,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.14179,
+     0.50914,
+     -0.00544
+    ],
+    "center": [
+     0.16124,
+     0.28854,
+     -0.04655
+    ],
+    "radius": 0.45285,
+    "tris": 720
+   },
+   {
+    "index": 145,
+    "id": "fibula_l",
+    "latin": "Fibula sinistra",
+    "common": "Left fibula",
+    "parent": 144,
+    "driver": 80,
+    "motionClass": 21,
+    "pieceIndex": 16,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.18604,
+     0.34647,
+     -0.05162
+    ],
+    "center": [
+     0.20962,
+     0.28326,
+     -0.07521
+    ],
+    "radius": 0.44196,
+    "tris": 719
+   },
+   {
+    "index": 146,
+    "id": "talus_l",
+    "latin": "Talus sinister",
+    "common": "Left talus",
+    "parent": 144,
+    "driver": 83,
+    "motionClass": 22,
+    "pieceIndex": 17,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.18355,
+     0.08127,
+     -0.07709
+    ],
+    "center": [
+     0.16979,
+     0.07021,
+     -0.09034
+    ],
+    "radius": 0.25328,
+    "tris": 159
+   },
+   {
+    "index": 147,
+    "id": "calcaneus_l",
+    "latin": "Calcaneus sinister",
+    "common": "Left calcaneus (heel bone)",
+    "parent": 146,
+    "driver": 83,
+    "motionClass": 23,
+    "pieceIndex": 17,
+    "param": 0,
+    "side": 1,
+    "pivot": [
+     0.18465,
+     0.05812,
+     -0.0903
+    ],
+    "center": [
+     0.17623,
+     0.04198,
+     -0.10085
+    ],
+    "radius": 0.27584,
+    "tris": 160
+   },
+   {
+    "index": 148,
+    "id": "naviculare_l",
+    "latin": "Os naviculare sinistrum",
+    "common": "Left navicular",
+    "parent": 146,
+    "driver": 83,
+    "motionClass": 23,
+    "pieceIndex": 17,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.19681,
+     0.06011,
+     -0.06825
+    ],
+    "center": [
+     0.17391,
+     0.06753,
+     -0.04645
+    ],
+    "radius": 0.26119,
+    "tris": 160
+   },
+   {
+    "index": 149,
+    "id": "cuboideum_l",
+    "latin": "Os cuboideum sinistrum",
+    "common": "Left cuboid",
+    "parent": 147,
+    "driver": 83,
+    "motionClass": 23,
+    "pieceIndex": 17,
+    "param": 2,
+    "side": 1,
+    "pivot": [
+     0.2031,
+     0.04708,
+     -0.0748
+    ],
+    "center": [
+     0.21408,
+     0.05099,
+     -0.06392
+    ],
+    "radius": 0.23353,
+    "tris": 160
+   },
+   {
+    "index": 150,
+    "id": "cuneiforme_med_l",
+    "latin": "Os cuneiforme mediale sinistrum",
+    "common": "Left medial cuneiform",
+    "parent": 148,
+    "driver": 83,
+    "motionClass": 23,
+    "pieceIndex": 17,
+    "param": 3,
+    "side": 1,
+    "pivot": [
+     0.19702,
+     0.05821,
+     -0.05182
+    ],
+    "center": [
+     0.19623,
+     0.0721,
+     -0.0373
+    ],
+    "radius": 0.25246,
+    "tris": 160
+   },
+   {
+    "index": 151,
+    "id": "cuneiforme_intermed_l",
+    "latin": "Os cuneiforme intermedium sinistrum",
+    "common": "Left intermediate cuneiform",
+    "parent": 148,
+    "driver": 83,
+    "motionClass": 23,
+    "pieceIndex": 17,
+    "param": 4,
+    "side": 1,
+    "pivot": [
+     0.20363,
+     0.06245,
+     -0.05527
+    ],
+    "center": [
+     0.20813,
+     0.06441,
+     -0.0459
+    ],
+    "radius": 0.22797,
+    "tris": 160
+   },
+   {
+    "index": 152,
+    "id": "cuneiforme_lat_l",
+    "latin": "Os cuneiforme laterale sinistrum",
+    "common": "Left lateral cuneiform",
+    "parent": 148,
+    "driver": 83,
+    "motionClass": 23,
+    "pieceIndex": 17,
+    "param": 5,
+    "side": 1,
+    "pivot": [
+     0.20541,
+     0.05916,
+     -0.05841
+    ],
+    "center": [
+     0.21574,
+     0.06,
+     -0.05252
+    ],
+    "radius": 0.22985,
+    "tris": 160
+   },
+   {
+    "index": 153,
+    "id": "metatarsale_1_l",
+    "latin": "Os metatarsi I sinistrum",
+    "common": "Left 1st metatarsal",
+    "parent": 150,
+    "driver": 83,
+    "motionClass": 24,
+    "pieceIndex": 17,
+    "param": 1,
+    "side": 1,
+    "pivot": [
+     0.20344,
+     0.05391,
+     -0.03099
+    ],
+    "center": [
+     0.20056,
+     0.06402,
+     0.01236
+    ],
+    "radius": 0.26785,
+    "tris": 179
+   },
+   {
+    "index": 154,
+    "id": "metatarsale_2_l",
+    "latin": "Os metatarsi II sinistrum",
+    "common": "Left 2nd metatarsal",
+    "parent": 151,
+    "driver": 83,
+    "motionClass": 24,
+    "pieceIndex": 17,
+    "param": 2,
+    "side": 1,
+    "pivot": [
+     0.21461,
+     0.06339,
+     -0.04039
+    ],
+    "center": [
+     0.22373,
+     0.0529,
+     -0.03312
+    ],
+    "radius": 0.33197,
+    "tris": 179
+   },
+   {
+    "index": 155,
+    "id": "metatarsale_3_l",
+    "latin": "Os metatarsi III sinistrum",
+    "common": "Left 3rd metatarsal",
+    "parent": 152,
+    "driver": 83,
+    "motionClass": 24,
+    "pieceIndex": 17,
+    "param": 3,
+    "side": 1,
+    "pivot": [
+     0.22198,
+     0.05274,
+     -0.0449
+    ],
+    "center": [
+     0.23566,
+     0.06347,
+     -0.01345
+    ],
+    "radius": 0.26754,
+    "tris": 180
+   },
+   {
+    "index": 156,
+    "id": "metatarsale_4_l",
+    "latin": "Os metatarsi IV sinistrum",
+    "common": "Left 4th metatarsal",
+    "parent": 149,
+    "driver": 83,
+    "motionClass": 24,
+    "pieceIndex": 17,
+    "param": 4,
+    "side": 1,
+    "pivot": [
+     0.22698,
+     0.04995,
+     -0.05427
+    ],
+    "center": [
+     0.23889,
+     0.04158,
+     -0.02405
+    ],
+    "radius": 0.25199,
+    "tris": 180
+   },
+   {
+    "index": 157,
+    "id": "metatarsale_5_l",
+    "latin": "Os metatarsi V sinistrum",
+    "common": "Left 5th metatarsal",
+    "parent": 149,
+    "driver": 83,
+    "motionClass": 24,
+    "pieceIndex": 17,
+    "param": 5,
+    "side": 1,
+    "pivot": [
+     0.22803,
+     0.0459,
+     -0.05724
+    ],
+    "center": [
+     0.25929,
+     0.03931,
+     -0.05311
+    ],
+    "radius": 0.26675,
+    "tris": 180
+   },
+   {
+    "index": 158,
+    "id": "phalanx_pedis_prox_1_l",
+    "latin": "Phalanx proximalis hallucis sinistra",
+    "common": "Left great toe proximal phalanx",
+    "parent": 153,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 11,
+    "side": 1,
+    "pivot": [
+     0.2216,
+     0.0407,
+     0.02667
+    ],
+    "center": [
+     0.20748,
+     0.03931,
+     0.04175
+    ],
+    "radius": 0.25588,
+    "tris": 130
+   },
+   {
+    "index": 159,
+    "id": "phalanx_pedis_dist_1_l",
+    "latin": "Phalanx distalis hallucis sinistra",
+    "common": "Left great toe distal phalanx",
+    "parent": 158,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 13,
+    "side": 1,
+    "pivot": [
+     0.23269,
+     0.02939,
+     0.05118
+    ],
+    "center": [
+     0.23168,
+     0.03931,
+     0.07438
+    ],
+    "radius": 0.25029,
+    "tris": 130
+   },
+   {
+    "index": 160,
+    "id": "phalanx_pedis_prox_2_l",
+    "latin": "Phalanx proximalis digiti II pedis sinistra",
+    "common": "Left 2nd toe proximal phalanx",
+    "parent": 154,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 21,
+    "side": 1,
+    "pivot": [
+     0.23997,
+     0.03755,
+     0.02258
+    ],
+    "center": [
+     0.24256,
+     0.03411,
+     0.03621
+    ],
+    "radius": 0.23053,
+    "tris": 130
+   },
+   {
+    "index": 161,
+    "id": "phalanx_pedis_med_2_l",
+    "latin": "Phalanx media digiti II pedis sinistra",
+    "common": "Left 2nd toe middle phalanx",
+    "parent": 160,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 22,
+    "side": 1,
+    "pivot": [
+     0.2484,
+     0.03033,
+     0.04841
+    ],
+    "center": [
+     0.25272,
+     0.03229,
+     0.05541
+    ],
+    "radius": 0.22378,
+    "tris": 129
+   },
+   {
+    "index": 162,
+    "id": "phalanx_pedis_dist_2_l",
+    "latin": "Phalanx distalis digiti II pedis sinistra",
+    "common": "Left 2nd toe distal phalanx",
+    "parent": 161,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 23,
+    "side": 1,
+    "pivot": [
+     0.25728,
+     0.03137,
+     0.06105
+    ],
+    "center": [
+     0.27477,
+     0.04315,
+     0.07981
+    ],
+    "radius": 0.248,
+    "tris": 130
+   },
+   {
+    "index": 163,
+    "id": "phalanx_pedis_prox_3_l",
+    "latin": "Phalanx proximalis digiti III pedis sinistra",
+    "common": "Left 3rd toe proximal phalanx",
+    "parent": 155,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 31,
+    "side": 1,
+    "pivot": [
+     0.25155,
+     0.0323,
+     0.01409
+    ],
+    "center": [
+     0.2542,
+     0.033,
+     0.02806
+    ],
+    "radius": 0.2301,
+    "tris": 130
+   },
+   {
+    "index": 164,
+    "id": "phalanx_pedis_med_3_l",
+    "latin": "Phalanx media digiti III pedis sinistra",
+    "common": "Left 3rd toe middle phalanx",
+    "parent": 163,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 32,
+    "side": 1,
+    "pivot": [
+     0.2618,
+     0.02975,
+     0.03959
+    ],
+    "center": [
+     0.26459,
+     0.03084,
+     0.0471
+    ],
+    "radius": 0.22351,
+    "tris": 130
+   },
+   {
+    "index": 165,
+    "id": "phalanx_pedis_dist_3_l",
+    "latin": "Phalanx distalis digiti III pedis sinistra",
+    "common": "Left 3rd toe distal phalanx",
+    "parent": 164,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 33,
+    "side": 1,
+    "pivot": [
+     0.2689,
+     0.02848,
+     0.05283
+    ],
+    "center": [
+     0.28086,
+     0.0257,
+     0.07578
+    ],
+    "radius": 0.24359,
+    "tris": 130
+   },
+   {
+    "index": 166,
+    "id": "phalanx_pedis_prox_4_l",
+    "latin": "Phalanx proximalis digiti IV pedis sinistra",
+    "common": "Left 4th toe proximal phalanx",
+    "parent": 156,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 41,
+    "side": 1,
+    "pivot": [
+     0.25701,
+     0.03455,
+     0.00579
+    ],
+    "center": [
+     0.26263,
+     0.0315,
+     0.01592
+    ],
+    "radius": 0.22959,
+    "tris": 130
+   },
+   {
+    "index": 167,
+    "id": "phalanx_pedis_med_4_l",
+    "latin": "Phalanx media digiti IV pedis sinistra",
+    "common": "Left 4th toe middle phalanx",
+    "parent": 166,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 42,
+    "side": 1,
+    "pivot": [
+     0.2699,
+     0.02979,
+     0.02632
+    ],
+    "center": [
+     0.27285,
+     0.02961,
+     0.03216
+    ],
+    "radius": 0.22213,
+    "tris": 129
+   },
+   {
+    "index": 168,
+    "id": "phalanx_pedis_dist_4_l",
+    "latin": "Phalanx distalis digiti IV pedis sinistra",
+    "common": "Left 4th toe distal phalanx",
+    "parent": 167,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 43,
+    "side": 1,
+    "pivot": [
+     0.27586,
+     0.02838,
+     0.03655
+    ],
+    "center": [
+     0.27753,
+     0.02934,
+     0.04141
+    ],
+    "radius": 0.22128,
+    "tris": 129
+   },
+   {
+    "index": 169,
+    "id": "phalanx_pedis_prox_5_l",
+    "latin": "Phalanx proximalis digiti minimi pedis sinistra",
+    "common": "Left little toe proximal phalanx",
+    "parent": 157,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 51,
+    "side": 1,
+    "pivot": [
+     0.26272,
+     0.02937,
+     -0.0076
+    ],
+    "center": [
+     0.26997,
+     0.02907,
+     0.00155
+    ],
+    "radius": 0.22975,
+    "tris": 129
+   },
+   {
+    "index": 170,
+    "id": "phalanx_pedis_med_5_l",
+    "latin": "Phalanx media digiti minimi pedis sinistra",
+    "common": "Left little toe middle phalanx",
+    "parent": 169,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 52,
+    "side": 1,
+    "pivot": [
+     0.27645,
+     0.02655,
+     0.01236
+    ],
+    "center": [
+     0.27863,
+     0.02829,
+     0.01578
+    ],
+    "radius": 0.21953,
+    "tris": 129
+   },
+   {
+    "index": 171,
+    "id": "phalanx_pedis_dist_5_l",
+    "latin": "Phalanx distalis digiti minimi pedis sinistra",
+    "common": "Left little toe distal phalanx",
+    "parent": 170,
+    "driver": 84,
+    "motionClass": 25,
+    "pieceIndex": 17,
+    "param": 53,
+    "side": 1,
+    "pivot": [
+     0.28035,
+     0.02687,
+     0.01723
+    ],
+    "center": [
+     0.28176,
+     0.02786,
+     0.02195
+    ],
+    "radius": 0.22057,
+    "tris": 130
+   },
+   {
+    "index": 172,
+    "id": "femur_r",
+    "latin": "Femur dextrum",
+    "common": "Right femur",
+    "parent": 3,
+    "driver": 85,
+    "motionClass": 18,
+    "pieceIndex": 18,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.09519,
+     0.92172,
+     0.00716
+    ],
+    "center": [
+     -0.1282,
+     0.71855,
+     0.0041
+    ],
+    "radius": 0.43579,
+    "tris": 719
+   },
+   {
+    "index": 173,
+    "id": "patella_r",
+    "latin": "Patella dextra",
+    "common": "Right patella (kneecap)",
+    "parent": 172,
+    "driver": 88,
+    "motionClass": 19,
+    "pieceIndex": 18,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.14052,
+     0.5347,
+     0.0274
+    ],
+    "center": [
+     -0.14116,
+     0.51751,
+     0.02752
+    ],
+    "radius": 0.23488,
+    "tris": 259
+   },
+   {
+    "index": 174,
+    "id": "tibia_r",
+    "latin": "Tibia dextra",
+    "common": "Right tibia",
+    "parent": 172,
+    "driver": 88,
+    "motionClass": 20,
+    "pieceIndex": 19,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.13809,
+     0.50848,
+     -0.00652
+    ],
+    "center": [
+     -0.15495,
+     0.2881,
+     -0.04637
+    ],
+    "radius": 0.45264,
+    "tris": 720
+   },
+   {
+    "index": 175,
+    "id": "fibula_r",
+    "latin": "Fibula dextra",
+    "common": "Right fibula",
+    "parent": 174,
+    "driver": 88,
+    "motionClass": 21,
+    "pieceIndex": 19,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.18062,
+     0.34488,
+     -0.05196
+    ],
+    "center": [
+     -0.18377,
+     0.28004,
+     -0.07548
+    ],
+    "radius": 0.44185,
+    "tris": 719
+   },
+   {
+    "index": 176,
+    "id": "talus_r",
+    "latin": "Talus dexter",
+    "common": "Right talus",
+    "parent": 174,
+    "driver": 91,
+    "motionClass": 22,
+    "pieceIndex": 20,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.17812,
+     0.08163,
+     -0.07472
+    ],
+    "center": [
+     -0.17743,
+     0.06944,
+     -0.08997
+    ],
+    "radius": 0.24528,
+    "tris": 160
+   },
+   {
+    "index": 177,
+    "id": "calcaneus_r",
+    "latin": "Calcaneus dexter",
+    "common": "Right calcaneus (heel bone)",
+    "parent": 176,
+    "driver": 91,
+    "motionClass": 23,
+    "pieceIndex": 20,
+    "param": 0,
+    "side": -1,
+    "pivot": [
+     -0.17809,
+     0.05903,
+     -0.0881
+    ],
+    "center": [
+     -0.18377,
+     0.04244,
+     -0.10622
+    ],
+    "radius": 0.27264,
+    "tris": 160
+   },
+   {
+    "index": 178,
+    "id": "naviculare_r",
+    "latin": "Os naviculare dextrum",
+    "common": "Right navicular",
+    "parent": 176,
+    "driver": 91,
+    "motionClass": 23,
+    "pieceIndex": 20,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.19137,
+     0.06159,
+     -0.06891
+    ],
+    "center": [
+     -0.18698,
+     0.06764,
+     -0.05829
+    ],
+    "radius": 0.23378,
+    "tris": 160
+   },
+   {
+    "index": 179,
+    "id": "cuboideum_r",
+    "latin": "Os cuboideum dextrum",
+    "common": "Right cuboid",
+    "parent": 177,
+    "driver": 91,
+    "motionClass": 23,
+    "pieceIndex": 20,
+    "param": 2,
+    "side": -1,
+    "pivot": [
+     -0.19519,
+     0.04863,
+     -0.07395
+    ],
+    "center": [
+     -0.20668,
+     0.05065,
+     -0.06319
+    ],
+    "radius": 0.23374,
+    "tris": 160
+   },
+   {
+    "index": 180,
+    "id": "cuneiforme_med_r",
+    "latin": "Os cuneiforme mediale dextrum",
+    "common": "Right medial cuneiform",
+    "parent": 178,
+    "driver": 91,
+    "motionClass": 23,
+    "pieceIndex": 20,
+    "param": 3,
+    "side": -1,
+    "pivot": [
+     -0.18933,
+     0.06305,
+     -0.04891
+    ],
+    "center": [
+     -0.174,
+     0.05931,
+     -0.03674
+    ],
+    "radius": 0.2675,
+    "tris": 160
+   },
+   {
+    "index": 181,
+    "id": "cuneiforme_intermed_r",
+    "latin": "Os cuneiforme intermedium dextrum",
+    "common": "Right intermediate cuneiform",
+    "parent": 178,
+    "driver": 91,
+    "motionClass": 23,
+    "pieceIndex": 20,
+    "param": 4,
+    "side": -1,
+    "pivot": [
+     -0.19568,
+     0.06217,
+     -0.05401
+    ],
+    "center": [
+     -0.20121,
+     0.0644,
+     -0.04534
+    ],
+    "radius": 0.2277,
+    "tris": 160
+   },
+   {
+    "index": 182,
+    "id": "cuneiforme_lat_r",
+    "latin": "Os cuneiforme laterale dextrum",
+    "common": "Right lateral cuneiform",
+    "parent": 178,
+    "driver": 91,
+    "motionClass": 23,
+    "pieceIndex": 20,
+    "param": 5,
+    "side": -1,
+    "pivot": [
+     -0.19769,
+     0.05873,
+     -0.05749
+    ],
+    "center": [
+     -0.20883,
+     0.05988,
+     -0.05196
+    ],
+    "radius": 0.22959,
+    "tris": 160
+   },
+   {
+    "index": 183,
+    "id": "metatarsale_1_r",
+    "latin": "Os metatarsi I dextrum",
+    "common": "Right 1st metatarsal",
+    "parent": 180,
+    "driver": 91,
+    "motionClass": 24,
+    "pieceIndex": 20,
+    "param": 1,
+    "side": -1,
+    "pivot": [
+     -0.19118,
+     0.05691,
+     -0.02736
+    ],
+    "center": [
+     -0.20097,
+     0.0641,
+     -0.00191
+    ],
+    "radius": 0.25993,
+    "tris": 180
+   },
+   {
+    "index": 184,
+    "id": "metatarsale_2_r",
+    "latin": "Os metatarsi II dextrum",
+    "common": "Right 2nd metatarsal",
+    "parent": 181,
+    "driver": 91,
+    "motionClass": 24,
+    "pieceIndex": 20,
+    "param": 2,
+    "side": -1,
+    "pivot": [
+     -0.20807,
+     0.06381,
+     -0.04004
+    ],
+    "center": [
+     -0.2165,
+     0.05263,
+     -0.0317
+    ],
+    "radius": 0.33185,
+    "tris": 180
+   },
+   {
+    "index": 185,
+    "id": "metatarsale_3_r",
+    "latin": "Os metatarsi III dextrum",
+    "common": "Right 3rd metatarsal",
+    "parent": 182,
+    "driver": 91,
+    "motionClass": 24,
+    "pieceIndex": 20,
+    "param": 3,
+    "side": -1,
+    "pivot": [
+     -0.21482,
+     0.05323,
+     -0.04362
+    ],
+    "center": [
+     -0.22633,
+     0.04603,
+     -0.01275
+    ],
+    "radius": 0.25279,
+    "tris": 179
+   },
+   {
+    "index": 186,
+    "id": "metatarsale_4_r",
+    "latin": "Os metatarsi IV dextrum",
+    "common": "Right 4th metatarsal",
+    "parent": 179,
+    "driver": 91,
+    "motionClass": 24,
+    "pieceIndex": 20,
+    "param": 4,
+    "side": -1,
+    "pivot": [
+     -0.21904,
+     0.04878,
+     -0.05327
+    ],
+    "center": [
+     -0.23165,
+     0.04162,
+     -0.02332
+    ],
+    "radius": 0.25223,
+    "tris": 180
+   },
+   {
+    "index": 187,
+    "id": "metatarsale_5_r",
+    "latin": "Os metatarsi V dextrum",
+    "common": "Right 5th metatarsal",
+    "parent": 179,
+    "driver": 91,
+    "motionClass": 24,
+    "pieceIndex": 20,
+    "param": 5,
+    "side": -1,
+    "pivot": [
+     -0.21925,
+     0.04502,
+     -0.05467
+    ],
+    "center": [
+     -0.25962,
+     0.03931,
+     -0.05287
+    ],
+    "radius": 0.27805,
+    "tris": 180
+   },
+   {
+    "index": 188,
+    "id": "phalanx_pedis_prox_1_r",
+    "latin": "Phalanx proximalis hallucis dextra",
+    "common": "Right great toe proximal phalanx",
+    "parent": 183,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 11,
+    "side": -1,
+    "pivot": [
+     -0.21515,
+     0.04046,
+     0.02674
+    ],
+    "center": [
+     -0.2169,
+     0.03401,
+     0.04172
+    ],
+    "radius": 0.23442,
+    "tris": 130
+   },
+   {
+    "index": 189,
+    "id": "phalanx_pedis_dist_1_r",
+    "latin": "Phalanx distalis hallucis dextra",
+    "common": "Right great toe distal phalanx",
+    "parent": 188,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 13,
+    "side": -1,
+    "pivot": [
+     -0.22604,
+     0.02949,
+     0.05157
+    ],
+    "center": [
+     -0.21183,
+     0.03931,
+     0.07461
+    ],
+    "radius": 0.25721,
+    "tris": 130
+   },
+   {
+    "index": 190,
+    "id": "phalanx_pedis_prox_2_r",
+    "latin": "Phalanx proximalis digiti II pedis dextra",
+    "common": "Right 2nd toe proximal phalanx",
+    "parent": 184,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 21,
+    "side": -1,
+    "pivot": [
+     -0.23082,
+     0.03759,
+     0.02405
+    ],
+    "center": [
+     -0.23559,
+     0.03392,
+     0.03655
+    ],
+    "radius": 0.23066,
+    "tris": 129
+   },
+   {
+    "index": 191,
+    "id": "phalanx_pedis_med_2_r",
+    "latin": "Phalanx media digiti II pedis dextra",
+    "common": "Right 2nd toe middle phalanx",
+    "parent": 190,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 22,
+    "side": -1,
+    "pivot": [
+     -0.24212,
+     0.03071,
+     0.04893
+    ],
+    "center": [
+     -0.24594,
+     0.03227,
+     0.05605
+    ],
+    "radius": 0.22404,
+    "tris": 130
+   },
+   {
+    "index": 192,
+    "id": "phalanx_pedis_dist_2_r",
+    "latin": "Phalanx distalis digiti II pedis dextra",
+    "common": "Right 2nd toe distal phalanx",
+    "parent": 191,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 23,
+    "side": -1,
+    "pivot": [
+     -0.24918,
+     0.02881,
+     0.06163
+    ],
+    "center": [
+     -0.25169,
+     0.03005,
+     0.06773
+    ],
+    "radius": 0.22203,
+    "tris": 130
+   },
+   {
+    "index": 193,
+    "id": "phalanx_pedis_prox_3_r",
+    "latin": "Phalanx proximalis digiti III pedis dextra",
+    "common": "Right 3rd toe proximal phalanx",
+    "parent": 185,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 31,
+    "side": -1,
+    "pivot": [
+     -0.24356,
+     0.03455,
+     0.01626
+    ],
+    "center": [
+     -0.24743,
+     0.0328,
+     0.02862
+    ],
+    "radius": 0.23029,
+    "tris": 129
+   },
+   {
+    "index": 194,
+    "id": "phalanx_pedis_med_3_r",
+    "latin": "Phalanx media digiti III pedis dextra",
+    "common": "Right 3rd toe middle phalanx",
+    "parent": 193,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 32,
+    "side": -1,
+    "pivot": [
+     -0.25389,
+     0.02968,
+     0.0409
+    ],
+    "center": [
+     -0.25744,
+     0.03089,
+     0.04765
+    ],
+    "radius": 0.22358,
+    "tris": 129
+   },
+   {
+    "index": 195,
+    "id": "phalanx_pedis_dist_3_r",
+    "latin": "Phalanx distalis digiti III pedis dextra",
+    "common": "Right 3rd toe distal phalanx",
+    "parent": 194,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 33,
+    "side": -1,
+    "pivot": [
+     -0.2618,
+     0.0284,
+     0.05335
+    ],
+    "center": [
+     -0.2812,
+     0.03931,
+     0.07596
+    ],
+    "radius": 0.25294,
+    "tris": 130
+   },
+   {
+    "index": 196,
+    "id": "phalanx_pedis_prox_4_r",
+    "latin": "Phalanx proximalis digiti IV pedis dextra",
+    "common": "Right 4th toe proximal phalanx",
+    "parent": 186,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 41,
+    "side": -1,
+    "pivot": [
+     -0.24918,
+     0.03349,
+     0.00654
+    ],
+    "center": [
+     -0.25555,
+     0.03137,
+     0.0164
+    ],
+    "radius": 0.22959,
+    "tris": 130
+   },
+   {
+    "index": 197,
+    "id": "phalanx_pedis_med_4_r",
+    "latin": "Phalanx media digiti IV pedis dextra",
+    "common": "Right 4th toe middle phalanx",
+    "parent": 196,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 42,
+    "side": -1,
+    "pivot": [
+     -0.26294,
+     0.03062,
+     0.02726
+    ],
+    "center": [
+     -0.26583,
+     0.02946,
+     0.03282
+    ],
+    "radius": 0.22222,
+    "tris": 129
+   },
+   {
+    "index": 198,
+    "id": "phalanx_pedis_dist_4_r",
+    "latin": "Phalanx distalis digiti IV pedis dextra",
+    "common": "Right 4th toe distal phalanx",
+    "parent": 197,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 43,
+    "side": -1,
+    "pivot": [
+     -0.26797,
+     0.02795,
+     0.03733
+    ],
+    "center": [
+     -0.27061,
+     0.02919,
+     0.04194
+    ],
+    "radius": 0.22119,
+    "tris": 129
+   },
+   {
+    "index": 199,
+    "id": "phalanx_pedis_prox_5_r",
+    "latin": "Phalanx proximalis digiti minimi pedis dextra",
+    "common": "Right little toe proximal phalanx",
+    "parent": 187,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 51,
+    "side": -1,
+    "pivot": [
+     -0.25674,
+     0.02923,
+     -0.00795
+    ],
+    "center": [
+     -0.27805,
+     0.02635,
+     -0.0029
+    ],
+    "radius": 0.24705,
+    "tris": 130
+   },
+   {
+    "index": 200,
+    "id": "phalanx_pedis_med_5_r",
+    "latin": "Phalanx media digiti minimi pedis dextra",
+    "common": "Right little toe middle phalanx",
+    "parent": 199,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 52,
+    "side": -1,
+    "pivot": [
+     -0.26915,
+     0.0265,
+     0.01301
+    ],
+    "center": [
+     -0.27161,
+     0.02815,
+     0.01616
+    ],
+    "radius": 0.21954,
+    "tris": 130
+   },
+   {
+    "index": 201,
+    "id": "phalanx_pedis_dist_5_r",
+    "latin": "Phalanx distalis digiti minimi pedis dextra",
+    "common": "Right little toe distal phalanx",
+    "parent": 200,
+    "driver": 92,
+    "motionClass": 25,
+    "pieceIndex": 20,
+    "param": 53,
+    "side": -1,
+    "pivot": [
+     -0.27333,
+     0.02649,
+     0.01774
+    ],
+    "center": [
+     -0.27469,
+     0.02777,
+     0.02252
+    ],
+    "radius": 0.22057,
+    "tris": 130
+   }
+  ]
+ },
+ "types": [
+  {
+   "index": 0,
+   "id": "human-skeleton-206",
+   "vertices": 44802,
+   "triangles": 63445,
+   "clusters": {
+    "count": 1093,
+    "levels": 14,
+    "roots": 26,
+    "finestTriangles": 63445,
+    "rootError": 0.2675
+   },
+   "chain": {
+    "cell": 0.04,
+    "cells": [
+     55,
+     54,
+     18
+    ],
+    "wellComposedCells": 1,
+    "wrapTriangles": 3156,
+    "baseTriangles": 1580,
+    "baseVertices": 792,
+    "baseError": 0.0853,
+    "outward": 0.0721,
+    "inward": 0.0853,
+    "simplifyError": 0.0084,
+    "steps": 787,
+    "coreTriangles": 6,
+    "depth": 8,
+    "errorRange": [
+     0.0853,
+     0.824
+    ],
+    "inflateMax": 0.1799,
+    "rootTriangles": 2052,
+    "farFirst": 0,
+    "farFirstTriangles": 1580,
+    "handoffError": 0.0853
+   },
+   "splat": {
+    "centre": [
+     -0.0038,
+     0.8793,
+     -0.0008
+    ],
+    "rx": 0.1473,
+    "ry": 0.86
+   }
+  }
+ ]
+}

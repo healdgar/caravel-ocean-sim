@@ -27,6 +27,10 @@ import {
   loadCrewContinuumBodies, requestCrewContinuumPipelines, requestCrewContinuumPose,
 } from './crew-continuum-draw.js';
 import { CREW_JOINT_COUNT } from './crew-skeleton.js';
+import {
+  HUMAN_GENOME_WORDS, expressHumanPhenotype, foundingPoolForPerson, packHumanGenome,
+  resolvePedigreeGenomes, sampleFounderHumanGenome,
+} from './human-genome.js';
 
 const MODELS = TOWNSFOLK_MODELS;
 const TOWN_JOINT_BYTES = CREW_JOINT_COUNT * 64, TOWN_ACTOR_BYTES = CREW_ACTOR_FLOATS * 4, TOWN_PLACED_BYTES = CREW_CONTINUUM_PLACED_WORDS * 4;
@@ -82,6 +86,62 @@ export function africanDescentShareForPort(port) {
     if (lat >= 27 && lat <= 41 && lon >= -32 && lon <= -5) return 0.10;
   }
   return 0.08;
+}
+
+export function northernDescentShareForPort(port) {
+  const key = String(port?.regionId ?? port?.id ?? port?.name ?? '').toLowerCase();
+  if (/pemaquid|maine|plymouth|london|bristol|scotland|edinburgh|glasgow|dublin|ireland|england|antwerp|amsterdam|rotterdam|hamburg|danzig|baltic|norway|sweden|denmark|flanders|normandy|brest/.test(key)) return 0.80;
+  if (/lisbon|lisboa|tagus|seville|sevilla|cadiz|porto|vigo|bordeaux|nantes|la-rochelle|venice|genoa|marseille/.test(key)) return 0.06;
+  const lat = Number(port?.lat), lon = Number(port?.lon);
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    if (lat >= 43 && lon >= -76 && lon <= 32) return 0.78;
+    if (lat >= 36 && lat < 43 && lon >= -12 && lon <= 20) return 0.06;
+  }
+  return 0.04;
+}
+
+function townWorldSeedForPort(port) {
+  const key = String(port?.regionId ?? port?.id ?? port?.name ?? 'lisbon-1550');
+  let h = 1550;
+  for (let i = 0; i < key.length; i++) h = (Math.imul(h, 131) + key.charCodeAt(i)) >>> 0;
+  return h || 1550;
+}
+
+// Resolve every resident's 48-locus diploid genome (real autosomal + XX/XY meiosis from Castle & Commons mother/father
+// pedigrees where known; deterministic regional founding allele pools otherwise) and pack 64 bytes/person for GPU.
+export function buildTownGenomesData(streets, people, { indigenous = false, folkCulture = null, port = null } = {}) {
+  const count = Math.max(1, people | 0);
+  const out = new Uint32Array(count * HUMAN_GENOME_WORDS);
+  const africanShare = indigenous ? 0 : africanDescentShareForPort(port);
+  const northernShare = indigenous ? 0 : northernDescentShareForPort(port);
+  const worldSeed = townWorldSeedForPort(port);
+  const souls = streets?.souls;
+  const pedigreeMap = Array.isArray(souls) && souls.length
+    ? resolvePedigreeGenomes(souls, { worldSeed, indigenous, cultureId: folkCulture, africanShare, northernShare })
+    : null;
+  const walkerFloats = streets?.walkers;
+  const walkerWords = walkerFloats?.length
+    ? new Uint32Array(walkerFloats.buffer, walkerFloats.byteOffset, Math.min(count * WALKER_WORDS, walkerFloats.length))
+    : null;
+  for (let i = 0; i < count; i++) {
+    const soul = Array.isArray(souls) ? souls[i] : null;
+    let genome = (soul && Number.isInteger(soul.id) && pedigreeMap?.get(soul.id)) || null;
+    if (!genome) {
+      const flags = walkerWords && (i * WALKER_WORDS + 11) < walkerWords.length ? walkerWords[i * WALKER_WORDS + 11] : 0;
+      const sexXY = soul ? (soul.sex !== 'f' && soul.sex !== 'female') : ((flags & 1) === 0);
+      const pid = (soul && Number.isInteger(soul.id)) ? soul.id : (i + 1);
+      const fam = (soul && Number.isInteger(soul.familyId)) ? soul.familyId : -1;
+      const pool = foundingPoolForPerson({ personId: pid, familyId: fam, indigenous, cultureId: folkCulture, africanShare, northernShare });
+      genome = sampleFounderHumanGenome(pool, worldSeed, { sexXY, personId: pid });
+    }
+    if (soul) {
+      soul.genome = genome;
+      const nutr = Number.isFinite(soul.fed) && soul.fed > 0 ? Math.max(0.78, Math.min(1.12, 0.86 + 0.16 * soul.fed)) : 1.0;
+      soul.biometrics = expressHumanPhenotype(genome, { ageYears: soul.age ?? 28, nutrition: nutr });
+    }
+    packHumanGenome(genome, out, i * HUMAN_GENOME_WORDS);
+  }
+  return out;
 }
 
 export function townLooks(random, indigenous, cultureId, port = null) {
@@ -336,7 +396,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     if (clearMounts) linkedHerds()?.setStreetMounts?.(null);
     worldBodies.setWalkerCount(0);
     retireResource(() => {
-      for (const b of [old.walkers, old.route, old.looks, old.placed, old.counts, old.joints, old.actors, old.uniform, old.shots, old.intents]) b.destroy();
+      for (const b of [old.walkers, old.route, old.looks, old.genomes, old.placed, old.counts, old.joints, old.actors, old.uniform, old.shots, old.intents]) b?.destroy();
       for (const made of [...old.posers, ...old.batches]) made.destroy();
     }, immediate);
   }
@@ -370,6 +430,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const activeCapacity = [Math.min(capacity[0], maxActivePerBody), Math.min(capacity[1], maxActivePerBody)];
     const countWords = new Uint32Array(TOWNSFOLK_COUNT_WORDS);
     for (let m = 0; m < MODELS; m++) countWords.set([0, 1, 1, 0], m * TOWNSFOLK_DISPATCH_WORDS);
+    const genomesData = buildTownGenomesData(streets, people, { indigenous, folkCulture, port });
 
     // Reuse persistent GPU buffers, posed pool, batches, and posers in place whenever existing capacity fits,
     // updating walker/route data via writeBuffer instead of tearing down ~40 MB VRAM on every 120 m move or day turn.
@@ -380,6 +441,17 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
       && activeCapacity[1] <= crowd.batchCap[1]
     ) {
       let rebind = false;
+      if (crowd.genomes && genomesData.byteLength <= crowd.genomes.size) {
+        device.queue.writeBuffer(crowd.genomes, 0, genomesData);
+      } else {
+        const oldGenomes = crowd.genomes;
+        const nextBytes = Math.max(HUMAN_GENOME_WORDS * 4, Math.ceil(genomesData.byteLength * 1.25 / 16) * 16);
+        const nextGenomes = device.createBuffer({ label: 'townsfolk genomes', size: nextBytes, usage: B.STORAGE | B.COPY_DST });
+        device.queue.writeBuffer(nextGenomes, 0, genomesData);
+        crowd.genomes = nextGenomes;
+        for (const batch of crowd.batches) batch.setGenomes(nextGenomes);
+        if (oldGenomes) retireResource(() => oldGenomes.destroy());
+      }
       if (walkerFloats.byteLength <= crowd.walkers.size) {
         device.queue.writeBuffer(crowd.walkers, 0, walkerFloats);
       } else {
@@ -472,6 +544,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const walkers = sizedBuffer('townsfolk walkers', walkerFloats, B.STORAGE, headroom > 1 ? 1.25 : 1);
     const route = sizedBuffer('townsfolk routes', streets.samples, B.STORAGE, headroom > 1 ? 1.5 : 1);
     const looks = buffer('townsfolk looks', townLooks(random, indigenous, folkCulture, port), B.STORAGE);
+    const genomes = sizedBuffer('townsfolk genomes', genomesData, B.STORAGE, headroom > 1 ? 1.25 : 1);
     const placed = device.createBuffer({ label: 'townsfolk placed', size: slots * TOWN_PLACED_BYTES, usage: B.STORAGE });
     const joints = device.createBuffer({ label: 'townsfolk joints', size: slots * TOWN_JOINT_BYTES, usage: B.STORAGE });
     const actors = device.createBuffer({ label: 'townsfolk actors', size: slots * TOWN_ACTOR_BYTES, usage: B.STORAGE });
@@ -505,10 +578,10 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const main = [{ buffer: frameUBO }, { buffer: hull }, { buffer: joints }, { buffer: actors }, transView, sampClamp, envCubeView, { buffer: sunVisBuf }, { buffer: moisture }, skyView, { binding: 13, resource: shared.captainTexView }, { binding: 14, resource: shared.captainSampler }];
     // One batch for each body, cut and drawn through the continuum from the slots its people were posed into. They are
     // ashore, on the ground the walk already set them on.
-    const batches = bodies.map((body, m) => createCrewContinuumBatch({ device, pipelines: continuum, body, capacity: batchCap[m], first: firsts[m], samples, frame: frameUBO, hull, bones: joints, actor: actors, main, shadows, counted: countedOf(m), sea: false }));
+    const batches = bodies.map((body, m) => createCrewContinuumBatch({ device, pipelines: continuum, body, capacity: batchCap[m], first: firsts[m], samples, frame: frameUBO, hull, bones: joints, actor: actors, main, shadows, counted: countedOf(m), sea: false, genomes }));
     const posers = rigsOfTown.map((rig, m) => createCrewContinuumPoser({ device, pipeline: posePipeline, placed, palettes: rig.palette, looks, rest: rig.rest, joints, actors, orders: batches[m].orders, first: firsts[m], counted: countedOf(m) }));
     crowd = {
-      port, cultureKey, indigenous, folkCulture, people, capacity, activeCapacity, batchCap, walkers, route, looks, placed, counts, joints, actors, uniform, crowdWords, crowdHours: new Float32Array(crowdWords.buffer), hours: NaN,
+      port, cultureKey, indigenous, folkCulture, people, capacity, activeCapacity, batchCap, walkers, route, looks, genomes, placed, counts, joints, actors, uniform, crowdWords, crowdHours: new Float32Array(crowdWords.buffer), hours: NaN,
       shots, fates, intents, fateRecord, shotLog, shotWords: new Uint32Array(shotBytes), shotFloats: new Float32Array(shotBytes), shotsSent: 0, resetGroup, intentGroup, walkGroup, batches, posers,
     };
   }

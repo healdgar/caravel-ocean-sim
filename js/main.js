@@ -60,7 +60,7 @@ import { createDolphinControls } from './dolphin-ui.js';
 import { createDeferredMarineLife } from './marine-loader.js';
 import { createMarineControls } from './marine-ui.js';
 import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WARM_FRONT_WEATHER, SQUALL_FRONT_WEATHER, RAINBOW_SUNSET_WEATHER, WEATHER_TYPES, climateAirTempC, climateDayTempC, precipitationAt, createSnowpack, stepSnowpack, settleSnowpack, serializeSnowpack, restoreSnowpack } from './weather-state.js';
-import { CREW_FACE_SPEAKER_MATE_ID, setCrewContinuumAir, setCrewFaceState } from './crew-continuum-draw.js';
+import { CREW_FACE_SPEAKER_MATE_ID, HUMAN_SKELETON_MODE, getCrewSkeletonMode, setCrewContinuumAir, setCrewFaceState, setCrewSkeletonMode } from './crew-continuum-draw.js';
 import { createWeatherRenderer, requestWeatherPipelines } from './weather.js';
 import { writeLateenUniform, yardTransferAvailable } from './lateen.js';
 import { packRopeChainUniform } from './rope-wave.js';
@@ -160,6 +160,7 @@ import { createCastleDuelController, CASTLE_DUEL_PLACE } from './castle-duel.js'
 import { cameraModeFromLink, propulsionFromLink, createShareLink, encodeGameStateParam, decodeGameStateParam, ROUGH_SEAS } from './sharing.js';
 import { ORBIT_LIMIT, orbitElevation, orbitDistance, panOrbit, placeOrbitCamera } from './camera.js';
 import { createFreeCamMobileControls, installViewportZoomGuard } from './free-cam-mobile.js';
+import { createPhotoMode } from './photo-mode.js';
 // WebGPU ocean — custom renderer.
 // FFT ocean (6 cascades) + CDLOD surface mesh + physically based sky + HDR post.
 // All per-frame data lives in preallocated typed arrays / descriptors (no per-frame garbage
@@ -1673,7 +1674,9 @@ async function main() {
   // --------------------------------------------------------------------------------------
   // Camera & input
   // --------------------------------------------------------------------------------------
-  const cam = { x: 0, y: 2.4, z: 0, yaw: 0, pitch: -5.5 * D2R, fovY: 58 * D2R, speed: 4.2 };
+  const cam = { x: 0, y: 2.4, z: 0, yaw: 0, pitch: -5.5 * D2R, roll: 0, fovY: 58 * D2R, speed: 4.2 };
+  let photoMode = null;
+  let photoSnapPending = null;
   // The captain ashore: physical GTA-grade on-land locomotion (stroll, walk, athletic sprint, jump,
   // wall sliding, and slope adaptation) over dry ground, with 3rd-person over-the-shoulder & FPS-ready 1st-person cameras.
   const ASHORE_EYE_M=1.68,ASHORE_DRY_M=0.35,ASHORE_BODY_M=0.35;
@@ -2409,6 +2412,9 @@ async function main() {
     if (ashore.on && e.altKey && /^(Key[WASD]|Space)$/.test(e.code)) e.preventDefault();
     // The castle duel has the keyboard: none of the ship's or the voyage's keys act while it runs.
     if (castleDuel.active) { if (castleDuel.freeView && DUEL_FLY_KEYS.has(e.code)) keys[e.code] = true; return; }
+    // Photo & Movie Studio hotkeys (O exit, H hide UI, Enter snap PNG, R record movie, P freeze, G guides, 1/2/3 A->B track).
+    if (photoMode?.handleKeyDown(e)) return;
+    if (e.code === 'KeyO' && !e.repeat && photoMode) { photoMode.enter(); e.preventDefault(); return; }
     // Space jumps when ashore or lifts the free camera; it must not also press whichever button was clicked last.
     if (e.code === 'Space' && cameraMode === 'free') {
       e.preventDefault();
@@ -2844,6 +2850,12 @@ async function main() {
     let fx = cp * sy, fy = sp, fz = -cp * cy;            // forward
     let rx = cy, ry = 0, rz = sy;                          // right
     let ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx; // up = right x fwd
+    if (cam.roll) {
+      const cr = Math.cos(cam.roll), sr = Math.sin(cam.roll);
+      const rx2 = rx * cr + ux * sr, ry2 = ry * cr + uy * sr, rz2 = rz * cr + uz * sr;
+      const ux2 = -rx * sr + ux * cr, uy2 = -ry * sr + uy * cr, uz2 = -rz * sr + uz * cr;
+      rx = rx2; ry = ry2; rz = rz2; ux = ux2; uy = uy2; uz = uz2;
+    }
     if (boat.enabled) {
       boatRotate(boatForward, fx, fy, fz, boat.heading * D2R, boat.pitch, boat.roll);
       boatRotate(boatRight, rx, ry, rz, boat.heading * D2R, boat.pitch, boat.roll);
@@ -3081,7 +3093,20 @@ async function main() {
   mobilePadToggleBtn.onclick=()=>{setCameraMode('free');freeCamMobile?.setManualPadEnabled(!freeCamMobile.manualPadEnabled);setCameraOpen(false);};
   const gyroPanelToggleBtn=document.createElement('button');gyroPanelToggleBtn.id='camera-gyro-toggle';gyroPanelToggleBtn.textContent='Free-cam motion look (Gyro)';gyroPanelToggleBtn.setAttribute('aria-pressed','false');
   gyroPanelToggleBtn.onclick=async()=>{setCameraMode('free');await freeCamMobile?.toggleGyro();setCameraOpen(false);};
-  cameraBody.append(mobilePadToggleBtn,gyroPanelToggleBtn);
+  const photoModePanelBtn=document.createElement('button');photoModePanelBtn.id='camera-photo-mode';photoModePanelBtn.textContent='Photo & Movie Studio (O)';
+  photoModePanelBtn.onclick=()=>{setCameraOpen(false);photoMode?.enter();};
+  const skelModeLabels=['Skeleton: Internal (206 bones)','Skeleton: Anatomy (206 bones)','Skeleton: Día de los Muertos'];
+  const skelModeBtn=document.createElement('button');skelModeBtn.id='camera-skeleton-mode';
+  const syncSkelBtn=()=>{skelModeBtn.textContent=skelModeLabels[getCrewSkeletonMode()]||skelModeLabels[0];};
+  syncSkelBtn();
+  skelModeBtn.onclick=()=>{setCrewSkeletonMode((getCrewSkeletonMode()+1)%3);syncSkelBtn();};
+  window.oceanSkeletonMode={
+    get:()=>getCrewSkeletonMode(),
+    set:(m)=>{const v=setCrewSkeletonMode(m);syncSkelBtn();return v;},
+    cycle:()=>{const v=setCrewSkeletonMode((getCrewSkeletonMode()+1)%3);syncSkelBtn();return v;},
+    modes:HUMAN_SKELETON_MODE,
+  };
+  cameraBody.append(photoModePanelBtn,skelModeBtn,mobilePadToggleBtn,gyroPanelToggleBtn);
   const cameraHint=document.createElement('p');cameraHint.className='help';
   cameraHint.textContent='View ship: drag to orbit; two fingers pan and pinch to zoom. Free camera on mobile: left thumbstick moves, ▲/▼ sets altitude, pinch or −/+ sets speed, and Motion aims by tilting your device.';
   cameraBody.append(cameraHint);
@@ -4980,7 +5005,50 @@ async function main() {
   cleanViewBtn.onclick=()=>setDiegeticMode(!document.body.classList.contains('diegetic-mode'));
   diegeticRestorePill.onclick=()=>setDiegeticMode(false);
   window.setDiegeticMode=setDiegeticMode;
-  cameraDock.append(cleanViewBtn,pauseButton,performanceButton);
+  const photoModeBtn=document.createElement('button');
+  photoModeBtn.id='photo-mode-toggle';photoModeBtn.type='button';photoModeBtn.className='icon-button';
+  photoModeBtn.title='Photo & Movie Studio — clean zero-HUD stills & 60 FPS video (O)';
+  photoModeBtn.setAttribute('aria-label','Open Photo and Movie Studio');
+  photoModeBtn.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.2"/><path d="M12 3l2.6 5.8M19.8 7.5l-6.2.6M19.8 16.5l-3.6-5.2M12 21l-2.6-5.8M4.2 16.5l6.2-.6M4.2 7.5l3.6 5.2"/></svg>';
+  photoMode=createPhotoMode({
+    canvas,
+    cam,
+    params:P,
+    getCameraMode:()=>cameraMode,
+    setCameraMode:mode=>setCameraMode(mode),
+    getSimPaused:()=>simPaused,
+    setSimPaused:p=>setSimPaused(p),
+    opticalDoF,
+    getAstronomyMode:()=>astronomy.mode,
+    setAstronomyManual:(elev,az)=>{
+      if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});
+      if(Number.isFinite(elev))P.sunElev=elev;
+      if(Number.isFinite(az))P.sunAzim=az;
+      if(typeof showSunSliders==='function')showSunSliders();
+      envFull=true;
+    },
+    restoreAstronomy:(mode,elev,az)=>{
+      if(Number.isFinite(elev))P.sunElev=elev;
+      if(Number.isFinite(az))P.sunAzim=az;
+      if(typeof showSunSliders==='function')showSunSliders();
+      if(astronomy.mode!==mode)applyAstronomy({mode});
+      envFull=true;
+    },
+    closePanels:()=>{
+      setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);setPerformanceOpen(false);
+      try{landfallUI?.close?.();}catch{}
+      try{warpUI?.close?.();}catch{}
+      try{if(folkCard?.open)folkCard.hide();}catch{}
+      try{buildingCard?.hide?.();}catch{}
+      try{if(chartDrawer&&!chartDrawer.element?.hidden)chartDrawer.close?.();}catch{}
+    },
+    requestCanvasPNG:({letterbox=false}={})=>new Promise(resolve=>{
+      photoSnapPending={resolve,letterbox:Boolean(letterbox)};
+    }),
+  });
+  photoModeBtn.onclick=()=>photoMode.toggle();
+  window.oceanPhotoMode=photoMode;
+  cameraDock.append(photoModeBtn,cleanViewBtn,pauseButton,performanceButton);
   panel.before(cameraDock);
   addEventListener('keydown',e=>{
     if(e.defaultPrevented||e.key!=='Escape')return;
@@ -5023,7 +5091,7 @@ async function main() {
     ship:[['Drag  ↑ ↓ ← →','Orbit the ship'],['Shift-drag','Pan'],['Wheel','Zoom'],['B','Go aboard']],
     free:[['Drag  ↑ ↓ ← →','Look about'],['W A S D','Fly'],['Space  E','Up'],['Q  C','Down'],['Wheel','Flying speed'],['Hold F','Fire the cannon'],['B','Go aboard']],
   };
-  const SHIP_KEYS=[['[  ]','Alter course a point (with Shift, a degree)'],['K','Keep her so: the helmsman holds this heading'],['T','Tack'],['N','Take celestial sight (Polaris / noon Sun)'],['Y','Hail nearby passing ship'],[',  .','Slower, faster time'],['P','Pause'],['M','Chart'],['L','Warp to place or coordinates'],['H','Sea settings'],['Enter','Answer a hail with its first choice'],['Esc','Close a panel'],['?','This list']];
+  const SHIP_KEYS=[['[  ]','Alter course a point (with Shift, a degree)'],['K','Keep her so: the helmsman holds this heading'],['T','Tack'],['N','Take celestial sight (Polaris / noon Sun)'],['Y','Hail nearby passing ship'],[',  .','Slower, faster time'],['P','Pause'],['O','Photo & Movie Studio (clean stills & 60 FPS video)'],['U','Hide HUD buttons (voice-first immersion)'],['M','Chart'],['L','Warp to place or coordinates'],['H','Sea settings'],['Enter','Answer a hail with its first choice'],['Esc','Close a panel'],['?','This list']];
   const GUN_KEYS=[['F','Ready the battery, then fire it']];
   const REHEARSAL_KEYS=[['Shift+F','Fire at once, skipping the drill'],['G','The other ship fires back']];
   const updateHelp = (flashHint=false) => {
@@ -8776,10 +8844,11 @@ async function main() {
   const terrainCameraScratch={x:0,y:0,z:0,screenHeight:0,tanHalfFovY:0,forward:null,playerX:0,playerZ:0,onFoot:false,hulls:null};
   const activeHullsScratch=[];
   const debugCamPosScratch=[0,0,0];
-  const censusPeople=[],censusHair=[],censusGarments=[],censusShips=[],censusSources=[];
+  const censusPeople=[],censusHair=[],censusGarments=[],censusSkeletons=[],censusShips=[],censusSources=[];
   const censusPeopleEntry={name:'people',draws:censusPeople};
   const censusHairEntry={name:'hair',draws:censusHair};
   const censusGarmentsEntry={name:'garments',draws:censusGarments};
+  const censusSkeletonsEntry={name:'skeletons',draws:censusSkeletons};
   const censusShipsEntry={name:'ships',draws:censusShips};
   const censusDolphinsEntry={name:'dolphins',draws:null};
   const censusMarineEntry={name:'marine life',draws:null};
@@ -8791,6 +8860,7 @@ async function main() {
       const d=list[i];
       if(d.hair)censusHair.push(d);
       else if(d.garment)censusGarments.push(d);
+      else if(d.skeleton)censusSkeletons.push(d);
       else censusPeople.push(d);
     }
   };
@@ -8880,7 +8950,8 @@ async function main() {
       fpsN = 0; fpsT = 0;
     }
     if (fixedDt) camDt = fixedDt;
-    const dt = simPaused ? 0 : camDt;
+    photoMode?.step(camDt);
+    const dt = simPaused ? 0 : camDt * (photoMode ? photoMode.timeScale : 1);
     // While the castle duel runs the ships, their guns and crews, and the voyage wait as they were.
     const shipDt=castleDuel.active?0:dt;
     frameWind[0]=Math.cos(P.windDir*D2R)*P.windSpeed;frameWind[2]=Math.sin(P.windDir*D2R)*P.windSpeed;
@@ -9085,7 +9156,7 @@ async function main() {
     const windVec=frameWind;
     if(!castleDuel.active){
       portGunnery?.update(dt,windVec,gameDateMs());
-      const freeFiring=cameraMode==='free'&&!ashore.on&&(keys.KeyF===true||Boolean(freeCamMobile?.state.firing));
+      const freeFiring=!photoMode?.active&&cameraMode==='free'&&!ashore.on&&(keys.KeyF===true||Boolean(freeCamMobile?.state.firing));
       if(isWebKit&&freeFiring&&!gunEffects)ensureGunneryDeferred();
       freeCannon.update(dt,{firing:freeFiring,eye:[cam.x,cam.y,cam.z],
         forward:[Math.cos(cam.pitch)*Math.sin(cam.yaw),Math.sin(cam.pitch),-Math.cos(cam.pitch)*Math.cos(cam.yaw)],wind:windVec});
@@ -9585,7 +9656,7 @@ async function main() {
       spyglass:spyglassActive,
       dialogue:dofDialogue,
       focusDist:dofFocusDist,
-      dt,
+      dt:photoMode?.active?Math.max(dt,camDt):dt,
       underwater:activeMediumBand,
       profiler,
     });
@@ -9629,6 +9700,7 @@ async function main() {
     compData[5] = 1.07 + 0.015 * goldenBell - 0.025 * nightChill;
     compData[6] = 0.006 * Math.max(0, Math.min(1, sunElevSin * 4)) + 0.028 * goldenBell - 0.016 * nightChill;
     compData[7] = 1 / Math.max(1, bloomLevels);
+    photoMode?.applyCompositeGrading(compData);
     device.queue.writeBuffer(compUBO, 0, compData);
     let swapTex = null;
     try {
@@ -9660,7 +9732,7 @@ async function main() {
     if(continuumCensus?.idle&&(!continuumCensus.latest||window.perfCapture||(frameIndex-lastCensusFrame)>=12)){
       lastCensusFrame=frameIndex;
       // People, their strand hair and their winter garments across every company, the garrison, the mate, the town and the decks of passing vessels.
-      censusPeople.length=0;censusHair.length=0;censusGarments.length=0;censusShips.length=0;censusSources.length=0;
+      censusPeople.length=0;censusHair.length=0;censusGarments.length=0;censusSkeletons.length=0;censusShips.length=0;censusSources.length=0;
       for(let vi=0;vi<vessels.length;vi++)pushCensusPeopleDraws(vessels[vi].crew?.continuumDraws?.());
       pushCensusPeopleDraws(fortSoldiers?.continuumDraws?.());
       pushCensusPeopleDraws(mateSoldiers?.continuumDraws?.());
@@ -9678,6 +9750,7 @@ async function main() {
       if(censusPeople.length)censusSources.push(censusPeopleEntry);
       if(censusHair.length)censusSources.push(censusHairEntry);
       if(censusGarments.length)censusSources.push(censusGarmentsEntry);
+      if(censusSkeletons.length)censusSources.push(censusSkeletonsEntry);
       if(censusShips.length)censusSources.push(censusShipsEntry);
       const dolphinDraws=dolphins.continuumDraws();
       if(dolphinDraws.length){censusDolphinsEntry.draws=dolphinDraws;censusSources.push(censusDolphinsEntry);}
@@ -9724,8 +9797,52 @@ async function main() {
       readBuf = device.createBuffer({ size: bpr * H, usage: GU.MAP_READ | GU.COPY_DST });
       enc.copyTextureToBuffer({ texture: swapTex }, { buffer: readBuf, bytesPerRow: bpr }, [W, H]);
     }
+    let photoSnapReq = null, photoSnapBuf = null, photoSnapBpr = 0, photoSnapW = 0, photoSnapH = 0;
+    if (photoSnapPending && !readBuf) {
+      photoSnapReq = photoSnapPending;
+      photoSnapPending = null;
+      photoSnapW = W; photoSnapH = H;
+      photoSnapBpr = Math.ceil(W * 4 / 256) * 256;
+      photoSnapBuf = device.createBuffer({ size: photoSnapBpr * H, usage: GU.MAP_READ | GU.COPY_DST });
+      enc.copyTextureToBuffer({ texture: swapTex }, { buffer: photoSnapBuf, bytesPerRow: photoSnapBpr }, [W, H]);
+    }
     submitList[0] = enc.finish();
     device.queue.submit(submitList);
+    if (photoSnapBuf && photoSnapReq) {
+      const req = photoSnapReq, buf = photoSnapBuf, bpr = photoSnapBpr, sw = photoSnapW, sh = photoSnapH;
+      buf.mapAsync(GPUMapMode.READ).then(async () => {
+        try {
+          const src = new Uint8Array(buf.getMappedRange());
+          const bgra = swapFormat === 'bgra8unorm';
+          let y0 = 0, outH = sh;
+          if (req.letterbox && sw / sh < 2.38) {
+            outH = Math.max(2, Math.round(sw / 2.39));
+            y0 = Math.floor((sh - outH) * 0.5);
+          }
+          const img = new ImageData(sw, outH);
+          const dst = img.data;
+          for (let y = 0; y < outH; y++) {
+            const sy = y + y0;
+            for (let x = 0; x < sw; x++) {
+              const s = sy * bpr + x * 4, d = (y * sw + x) * 4;
+              dst[d] = src[s + (bgra ? 2 : 0)];
+              dst[d + 1] = src[s + 1];
+              dst[d + 2] = src[s + (bgra ? 0 : 2)];
+              dst[d + 3] = 255;
+            }
+          }
+          const oc = new OffscreenCanvas(sw, outH);
+          oc.getContext('2d').putImageData(img, 0, 0);
+          const blob = await oc.convertToBlob({ type: 'image/png' });
+          req.resolve({ blob, width: sw, height: outH });
+        } catch (err) {
+          req.resolve({ blob: null, width: 0, height: 0, error: err });
+        } finally {
+          if (buf.mapState === 'mapped') buf.unmap();
+          buf.destroy();
+        }
+      }, () => { try { buf.destroy(); } catch {} req.resolve({ blob: null, width: 0, height: 0 }); });
+    }
     continuumCensus?.afterSubmit();
     if (ranSpectrum) needSpectrum = false;
     foamFirst = false;
@@ -9866,6 +9983,9 @@ async function main() {
   updateResolutionStatus();
   updatePolygonStatus();
   addEventListener('resize', resize);
+  if(qs.get('hud')==='0'||qs.get('clean')==='1')photoMode.setCleanMode(true);
+  if(qs.get('skeleton'))window.oceanSkeletonMode?.set(qs.get('skeleton'));
+  if(qs.get('photo')==='1')photoMode.enter();
   window.oceanStartup?.stage('first-frame','Rendering the first view…');
   requestAnimationFrame(frame);
 }

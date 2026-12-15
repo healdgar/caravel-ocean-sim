@@ -200,12 +200,56 @@ fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
   m=m*(1.0/max(weights.x+weights.y+weights.z+weights.w,1e-6));
   var out=p;
   let fittedPos=humanHairFitPoint(p.position,record.spare.y,record.spare.z);
-  let morphed=humanMorphPosNrm(fittedPos,p.normal,record.spare.z,record.spare.w);
-  let bodyPos=humanBodyUnderClothInset(morphed.pos,morphed.nrm,record.spare.z,record.spare.w);
-  out.position=vec4f(bodyPos,1.0)*m;
-  out.normal=normalize(vec4f(morphed.nrm,0.0)*m);
-  out.hidden=continuumPoses[data+1u+count*3u+min((joints>>(8u*lead))&255u,count-1u)].w<0.0;
+  let hasPheno=(record.spare.w&HUMAN_MORPH_PHENO_TAIL_BIT)!=0u;
+  let phenoBase=data+1u+count*4u;
+  var morphed:HumanMorphed;
+  if(hasPheno){
+    let isHairV=(record.spare.w&HUMAN_MORPH_HAIR_STRAND_BIT)!=0u;
+    let femaleV=(record.spare.z&2u)!=0u;
+    let hairRef=select(vec4f(-0.0074,1.6477,0.1204,0.0379),vec4f(-0.0037,1.5867,0.0528,0.0330),femaleV);
+    let rawRef=continuumPoses[phenoBase+16u];
+    let faceRef=select(select(hairRef,rawRef,rawRef.w>0.01),hairRef,isHairV);
+    let bio=HumanBiometricsGPU(
+      continuumPoses[phenoBase],continuumPoses[phenoBase+1u],continuumPoses[phenoBase+2u],continuumPoses[phenoBase+3u],
+      continuumPoses[phenoBase+4u],continuumPoses[phenoBase+5u],continuumPoses[phenoBase+6u],continuumPoses[phenoBase+7u],
+      continuumPoses[phenoBase+14u],continuumPoses[phenoBase+15u],faceRef
+    );
+    morphed=humanBiometricsMorphPosNrm(fittedPos,p.normal,record.spare.z,record.spare.w,bio);
+  }else{
+    morphed=humanMorphPosNrm(fittedPos,p.normal,record.spare.z,record.spare.w);
+  }
+  var bodyPos=humanBodyUnderClothInset(morphed.pos,morphed.nrm,record.spare.z,record.spare.w);
+  var bodyNrm=morphed.nrm;
   let windWord=continuumStreamWord(${CONTINUUM_HEADER.wind}u,${wind.bit}u,${wind.words}u,vertex,0u);
+  // Root-anchored 3D genomic hair curl / kink helix (1A straight -> 2B waves -> 3B ringlets -> 4C coils).
+  if(hasPheno&&(record.spare.w&HUMAN_MORPH_HAIR_STRAND_BIT)!=0u&&windWord!=0u){
+    let hairCurl=continuumPoses[phenoBase+12u].x;
+    let flexC=f32(windWord&65535u)*(1.0/65535.0);
+    if(hairCurl>0.22&&flexC>0.01){
+      let curlW=smoothstep(0.22,0.95,hairCurl);
+      let phaseC=f32(windWord>>16u)*(6.2831853/65535.0)+f32(record.tag.z&1023u)*0.371;
+      let rootW=smoothstep(0.02,0.34,flexC);
+      let freq=mix(18.0,74.0,curlW);
+      let amp=mix(0.0020,0.0098,curlW)*rootW;
+      let ang=fittedPos.y*freq+phaseC*3.0;
+      let coil=vec3f(cos(ang),0.22*sin(ang*1.5),sin(ang))*amp;
+      let shrinkW=smoothstep(0.55,0.95,hairCurl)*rootW;
+      let femaleC=(record.spare.z&2u)!=0u;
+      let headMid=vec3f(0.0,select(1.66,1.59,femaleC),select(0.01,-0.02,femaleC));
+      let outDir=normalize(bodyPos-headMid+vec3f(0.0,0.001,0.0));
+      let isBeardV=(record.spare.y&0x40000000u)!=0u||fittedPos.y<select(1.59,1.52,femaleC);
+      // Coiled 4A-4C scalp strands lift slightly with natural spring shrinkage & crown volume (zero skull clipping!).
+      let loft=select(outDir*(shrinkW*0.011)+vec3f(0.0,shrinkW*0.012,0.0),outDir*(shrinkW*0.004),isBeardV);
+      var dCoil=coil+loft;
+      let inC=dot(dCoil,outDir);
+      if(inC<0.0){dCoil-=outDir*inC*0.92;}
+      bodyPos+=dCoil;
+      bodyNrm=normalize(bodyNrm+coil*22.0);
+    }
+  }
+  out.position=vec4f(bodyPos,1.0)*m;
+  out.normal=normalize(vec4f(bodyNrm,0.0)*m);
+  out.hidden=continuumPoses[data+1u+count*3u+min((joints>>(8u*lead))&255u,count-1u)].w<0.0;
   if(!out.hidden){
     let wLen=length(F.windP[0].xy);
     let wDir=select(vec2f(0.8,0.6),F.windP[0].xy/max(wLen,1e-4),wLen>1e-4);

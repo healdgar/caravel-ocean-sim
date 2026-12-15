@@ -113,9 +113,10 @@ export const ANIMAL_CONTINUUM_ASSETS = Object.freeze({
   'manifest.json': 'assets/animal-continuum/manifest.json',
   'atlas.bin.gz': 'assets/animal-continuum/atlas.bin.gz',
 });
-// High-resolution Nano Banana 3 de-lit basecolor textures for livestock (0..3: sheep, cattle, swine, horse)
-// and wild game & coastal birds (4..7: deer, rabbit, pigeon, gull -> species 10..13), spelled out literally
-// so build.mjs publishes and content-hashes every file into the single 8-layer texture_2d_array.
+// High-resolution Nano Banana 3 de-lit basecolor textures for livestock (0..3: sheep, cattle, swine, horse),
+// wild game & coastal birds (4..7: deer, rabbit, pigeon, gull -> species 10..13), and sculpted Tripo HD 1550s
+// Iberian `sela à gineta` horse tack (8), spelled out literally so build.mjs publishes and content-hashes every
+// file into the single 9-layer texture_2d_array (zero extra TBDR bindings).
 export const LIVESTOCK_TEXTURE_ASSETS = Object.freeze([
   'assets/animal-continuum/livestock-sheep.jpg',
   'assets/animal-continuum/livestock-cattle.jpg',
@@ -125,8 +126,9 @@ export const LIVESTOCK_TEXTURE_ASSETS = Object.freeze([
   'assets/wildlife/game/wildlife-rabbit.jpg',
   'assets/wildlife/game/wildlife-pigeon.jpg',
   'assets/wildlife/game/wildlife-gull.jpg',
+  'assets/animal-continuum/livestock-tack.jpg',
 ]);
-// Packed OpenGL tangent-space normal (RGB) + linear roughness (A) detail maps matching LIVESTOCK_TEXTURE_ASSETS (0..7).
+// Packed OpenGL tangent-space normal (RGB) + linear roughness (A) detail maps matching LIVESTOCK_TEXTURE_ASSETS (0..8).
 export const LIVESTOCK_DETAIL_ASSETS = Object.freeze([
   'assets/animal-continuum/livestock-sheep-detail.webp',
   'assets/animal-continuum/livestock-cattle-detail.webp',
@@ -136,6 +138,7 @@ export const LIVESTOCK_DETAIL_ASSETS = Object.freeze([
   'assets/wildlife/game/wildlife-rabbit-detail.webp',
   'assets/wildlife/game/wildlife-pigeon-detail.webp',
   'assets/wildlife/game/wildlife-gull-detail.webp',
+  'assets/animal-continuum/livestock-tack-detail.webp',
 ]);
 // High-resolution Nano Banana 3 de-lit albedo + packed tangent-normal/roughness detail maps
 // for procedural sea animals (dolphin = species 7, shark = species 8), spelled out literally.

@@ -2770,17 +2770,45 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     built.dams++;
   }
 
-  // Pool-Adjacent-Violators descending isotonic smoother + confluence leveling + sub-grid river cuts.
+  // Exact same fixed-diagonal triangulation as land-continuum.js & terrainSurfaceSample so bank crests never jump at cell diagonals!
   const triHeightAt = heights ? ((x, z) => {
     const fx = Math.max(0, Math.min(n - 1.0001, (x - grid.x0) / grid.step));
     const fz = Math.max(0, Math.min(n - 1.0001, (z - grid.z0) / grid.step));
     const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
     const k = j * n + i;
     const h00 = heights[k], h10 = heights[k + 1], h01 = heights[k + n], h11 = heights[k + n + 1];
-    const mainDiag = Math.abs(h00 - h11) < Math.abs(h10 - h01) - 0.01;
-    if (mainDiag) return u <= v ? h00 + (h01 - h00) * v + (h11 - h01) * u : h00 + (h10 - h00) * u + (h11 - h10) * v;
-    return u + v <= 1 ? h00 + (h10 - h00) * u + (h01 - h00) * v : h10 * (1 - v) + h01 * (1 - u) + h11 * (u + v - 1);
+    return u + v <= 1
+      ? h00 + (h10 - h00) * u + (h01 - h00) * v
+      : h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
   }) : heightAt;
+  // Upper-bound-preserving, strictly monotone hydraulic longitudinal profile smoother:
+  // eliminates staircase flat shelves and sharp cliff drops while guaranteeing wy never rises above natural banks.
+  const smoothHydraulicProfile = (st, isCanal, { hasSeaMouth = false, shoreIdx = -1, passes = 24 } = {}) => {
+    if (isCanal || st.length < 3) return;
+    const cap = new Float64Array(st.length);
+    for (let i = 0; i < st.length; i++) {
+      cap[i] = st[i].seaPlume ? 0.0 : Math.max(0.0, st[i].wy);
+    }
+    if (hasSeaMouth && shoreIdx >= 0) {
+      for (let i = shoreIdx; i < st.length; i++) {
+        cap[i] = 0.0;
+        st[i].wy = 0.0;
+      }
+    }
+    const endIdx = (hasSeaMouth && shoreIdx >= 0) ? Math.min(st.length - 1, shoreIdx) : st.length - 1;
+    for (let p = 0; p < passes; p++) {
+      for (let i = 1; i < endIdx; i++) {
+        const ds0 = Math.max(0.4, (st[i].alongS ?? 0) - (st[i - 1].alongS ?? 0));
+        const ds1 = Math.max(0.4, (st[i + 1].alongS ?? 0) - (st[i].alongS ?? 0));
+        const avg = (st[i - 1].wy * ds1 + st[i + 1].wy * ds0) / (ds0 + ds1);
+        const relaxed = st[i].wy + (avg - st[i].wy) * 0.65;
+        st[i].wy = Math.max(0.0, Math.min(cap[i], relaxed));
+      }
+      for (let i = 1; i <= endIdx; i++) {
+        if (st[i].wy > st[i - 1].wy) st[i].wy = st[i - 1].wy;
+      }
+    }
+  };
   const pavMonotoneDesc = (vals) => {
     const blocks = [];
     for (let i = 0; i < vals.length; i++) {
@@ -2941,7 +2969,17 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       if (oh <= 0.12) {
         if (stations.length >= 1) {
           const reachedSea = !isCanal && stations.length >= 4;
-          stations.push({ wx, wz, hw, wy: 0.02, bankMaxY: 0.18, depth: Math.min(2.6, 1.05 + 0.25 * hw), seaMouth: true, hwL: hw, hwR: hw, thalwegB: 0, curvature: 0, alongS: 0 });
+          // Interpolate exact shoreline crossing so seaMouth starts right at the real shore instead of 10 m offshore!
+          const prevS = stations[stations.length - 1];
+          const hPrev = prevS.bankMaxY;
+          let mx = wx, mz = wz, mHw = hw;
+          if (hPrev > 0.12 && hPrev > oh + 0.05) {
+            const frac = Math.max(0.05, Math.min(1.0, (hPrev - 0.10) / (hPrev - oh)));
+            mx = prevS.wx + (wx - prevS.wx) * frac;
+            mz = prevS.wz + (wz - prevS.wz) * frac;
+            mHw = prevS.hw + (hw - prevS.hw) * frac;
+          }
+          stations.push({ wx: mx, wz: mz, hw: mHw, wy: 0.0, bankMaxY: Math.max(0.08, origAt(mx, mz)), depth: Math.min(2.6, 1.05 + 0.25 * mHw), seaMouth: true, hwL: mHw, hwR: mHw, thalwegB: 0, curvature: 0, alongS: 0 });
           flushReach();
           if (reachedSea) break;
         } else {
@@ -3098,28 +3136,28 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         s.hwR = (s.hwR ?? s.hw) * wMul;
       }
       const baseW = last.hw;
-      last.wy = 0.03;
+      last.wy = 0.0;
       chain.shoreIdx = st.length - 1;
       chain.shoreS = shoreAlong;
-      const distSteps = [3, 6, 10, 14, 19, 25, 31, 38, 46, 54];
+      const distSteps = [2.5, 5.5, 9, 13, 18, 24, 31, 39];
       let maxOut = 0;
       for (const distOut of distSteps) {
         const qx = shoreX + ux * distOut, qz = shoreZ + uz * distOut;
         if (!inside(qx, qz, 6) || origAt(qx, qz) > 0.22) break;
         maxOut = distOut;
-        const mw = baseW * (1 + distOut / 32);
-        const taper = 1 - 0.18 * (distOut / 54);
+        const mw = baseW * (1 + distOut / 34);
+        const taper = 1 - 0.15 * (distOut / 39);
         st.push({
           wx: qx,
           wz: qz,
           hw: mw,
           hwL: mw,
           hwR: mw,
-          wy: Math.max(0.0, 0.028 * Math.exp(-distOut / 9)),
+          wy: 0.0,
           bankMaxY: origAt(qx, qz),
           depth: Math.max(1.15, last.depth * taper),
           seaMouth: true,
-          seaPlume: distOut > 6,
+          seaPlume: distOut > 5.5,
           distOut,
           thalwegB: 0,
           curvature: 0,
@@ -3206,15 +3244,17 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       if (clampInitialWy && !st[i].seaMouth) {
         const natMin = Math.min(origAt(st[i].wx, st[i].wz), origAt(lx, lz), origAt(rx, rz));
         const cap = Math.min(st[i].wy, Math.min(ly, ry) - 0.22, natMin - 0.32);
-        st[i].wy = Math.max(0.06, cap);
+        const minWy = chain.shoreIdx != null ? 0.0 : 0.06;
+        st[i].wy = Math.max(minWy, cap);
       }
     }
   };
   for (const chain of reachChains) {
     updateChainCrests(chain, true);
     const st = chain.stations;
+    const hasSea = Boolean(!chain.isCanal && st[st.length - 1]?.seaMouth && !chain.mouthJoin);
     for (let i = 0; i < st.length; i++) {
-      if (!st[i].seaMouth) st[i].wy = Math.max(0.06, st[i].wy);
+      if (!st[i].seaMouth && !hasSea) st[i].wy = Math.max(0.06, st[i].wy);
       else st[i].wy = Math.max(0.0, st[i].wy);
       if (i > 0) st[i].wy = Math.min(st[i].wy, st[i - 1].wy);
     }
@@ -3272,9 +3312,10 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   }
   for (const chain of reachChains) {
     if (chain.isCanal) continue;
-    for (let i = 1; i < chain.stations.length; i++) {
-      chain.stations[i].wy = Math.min(chain.stations[i].wy, chain.stations[i - 1].wy);
-    }
+    const st = chain.stations;
+    for (let i = 1; i < st.length; i++) st[i].wy = Math.min(st[i].wy, st[i - 1].wy);
+    const hasSea = Boolean(st[st.length - 1]?.seaMouth && !chain.mouthJoin);
+    smoothHydraulicProfile(st, false, { hasSeaMouth: hasSea, shoreIdx: chain.shoreIdx ?? -1, passes: 28 });
   }
 
   // 4. Carve asymmetric riverbed troughs and sea-mouth bars into heights AFTER confluence extension & final wy leveling.
@@ -3426,21 +3467,24 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
   }
   // Refresh outer bank crest heights (ly, ry) against the carved terrain surface, then guarantee every inland
-  // station's water surface stays strictly seated below BOTH bank crests so rivers never float above valley ground.
+  // station's water surface stays strictly seated below BOTH bank crests and follows a smooth hydraulic grade.
   for (const chain of reachChains) {
     updateChainCrests(chain, false);
     const st = chain.stations;
+    const hasSea = Boolean(!chain.isCanal && st[st.length - 1]?.seaMouth && !chain.mouthJoin);
+    const floorWy = hasSea ? 0.0 : 0.06;
     for (let i = 0; i < st.length; i++) {
       if (!st[i].seaMouth) {
         const minBankY = Math.min(st[i].ly, st[i].ry);
         if (minBankY > 0.24) {
-          st[i].wy = Math.max(0.06, Math.min(st[i].wy, minBankY - 0.16));
+          st[i].wy = Math.max(floorWy, Math.min(st[i].wy, minBankY - 0.16));
         } else {
-          st[i].wy = Math.max(0.06, Math.min(st[i].wy, Math.max(0.06, minBankY - 0.04)));
+          st[i].wy = Math.max(floorWy, Math.min(st[i].wy, Math.max(floorWy, minBankY - 0.04)));
         }
       }
       if (i > 0) st[i].wy = Math.min(st[i].wy, st[i - 1].wy);
     }
+    smoothHydraulicProfile(st, chain.isCanal, { hasSeaMouth: hasSea, shoreIdx: chain.shoreIdx ?? -1, passes: 24 });
   }
 
   // Convex hull helper for watertight 2D sub-grid terrain riverCuts clipping across junctions (zero dry-rim pyramid!).
@@ -3613,10 +3657,15 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
     riverReaches.push({ id: cIdx, isCanal, minHalfWidth, length, seaConnected: Boolean(st[st.length - 1].seaMouth), points: reachPts });
     // Emit shared-crest embankment + subdivided bank ramps + asymmetric thalweg bed strips and convex 2D cut tris.
+    // Smoothly taper carved banks into the natural seabed as a sea-connected reach approaches the mouth (zero mouth wedge!).
+    const hasSeaBank = Boolean(!isCanal && st[st.length - 1]?.seaMouth && !chain?.mouthJoin);
     let prevRow = null;
     for (let i = 0; i < st.length; i++) {
       const cur = st[i], nx = cur.nx, nz = cur.nz;
-      if (cur.seaPlume) { prevRow = null; continue; }
+      const estBank = cur.estuaryT ?? 0;
+      const mU = hasSeaBank ? Math.max(0, Math.min(1, (estBank - 0.22) / 0.22)) : 0;
+      const mouthFade = 1 - mU * mU * (3 - 2 * mU);
+      if (cur.seaPlume || mouthFade <= 0.005) { prevRow = null; continue; }
       const hwL = cur.hwL ?? cur.hw, hwR = cur.hwR ?? cur.hw, thal = cur.thalwegB ?? 0;
       const crestHwL = cur.crestHwL ?? cur.crestHw, crestHwR = cur.crestHwR ?? cur.crestHw;
       const bedOff = thal * cur.hw * 0.45;
@@ -3634,15 +3683,22 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       const rnx = (cur.ry - srY) / rSlopeLen, rny = bankDxR / rSlopeLen;
       const slX = cur.wx - nx * hwL, slZ = cur.wz - nz * hwL;
       const srX = cur.wx + nx * hwR, srZ = cur.wz + nz * hwR;
+      const blendMouthY = (vx, vy, vz) => (mouthFade >= 0.999 ? vy : triHeightAt(vx, vz) + (vy - triHeightAt(vx, vz)) * mouthFade);
+      const blX = cur.wx + nx * (bedOff - bedHwL), blZ = cur.wz + nz * (bedOff - bedHwL);
+      const brX = cur.wx + nx * (bedOff + bedHwR), brZ = cur.wz + nz * (bedOff + bedHwR);
+      const ml1X = cur.lx + (slX - cur.lx) * 0.34, ml1Z = cur.lz + (slZ - cur.lz) * 0.34;
+      const ml2X = cur.lx + (slX - cur.lx) * 0.68, ml2Z = cur.lz + (slZ - cur.lz) * 0.68;
+      const mr2X = cur.rx + (srX - cur.rx) * 0.68, mr2Z = cur.rz + (srZ - cur.rz) * 0.68;
+      const mr1X = cur.rx + (srX - cur.rx) * 0.34, mr1Z = cur.rz + (srZ - cur.rz) * 0.34;
       const vCL = pushDepressedBankVert(cIdx, cur.lx, cur.ly, cur.lz, 0, 1, 0, 0.0);
-      const vML1 = pushDepressedBankVert(cIdx, cur.lx + (slX - cur.lx) * 0.34, cur.ly + (slY - cur.ly) * 0.34, cur.lz + (slZ - cur.lz) * 0.34, nx * lnx, lny, nz * lnx, 0.24);
-      const vML2 = pushDepressedBankVert(cIdx, cur.lx + (slX - cur.lx) * 0.68, cur.ly + (slY - cur.ly) * 0.68, cur.lz + (slZ - cur.lz) * 0.68, nx * lnx, lny, nz * lnx, 0.56);
-      const vSL = pushDepressedBankVert(cIdx, slX, slY, slZ, nx * lnx, lny, nz * lnx, 0.82);
-      const vBL = pushDepressedBankVert(cIdx, cur.wx + nx * (bedOff - bedHwL), bedY - 0.12 * cur.depth * Math.max(0, thal), cur.wz + nz * (bedOff - bedHwL), nx * 0.28, 0.96, nz * 0.28, 1.0);
-      const vBR = pushDepressedBankVert(cIdx, cur.wx + nx * (bedOff + bedHwR), bedY - 0.12 * cur.depth * Math.max(0, -thal), cur.wz + nz * (bedOff + bedHwR), -nx * 0.28, 0.96, -nz * 0.28, 1.0);
-      const vSR = pushDepressedBankVert(cIdx, srX, srY, srZ, -nx * rnx, rny, -nz * rnx, 0.82);
-      const vMR2 = pushDepressedBankVert(cIdx, cur.rx + (srX - cur.rx) * 0.68, cur.ry + (srY - cur.ry) * 0.68, cur.rz + (srZ - cur.rz) * 0.68, -nx * rnx, rny, -nz * rnx, 0.56);
-      const vMR1 = pushDepressedBankVert(cIdx, cur.rx + (srX - cur.rx) * 0.34, cur.ry + (srY - cur.ry) * 0.34, cur.rz + (srZ - cur.rz) * 0.34, -nx * rnx, rny, -nz * rnx, 0.24);
+      const vML1 = pushDepressedBankVert(cIdx, ml1X, blendMouthY(ml1X, cur.ly + (slY - cur.ly) * 0.34, ml1Z), ml1Z, nx * lnx, lny, nz * lnx, 0.24 * mouthFade);
+      const vML2 = pushDepressedBankVert(cIdx, ml2X, blendMouthY(ml2X, cur.ly + (slY - cur.ly) * 0.68, ml2Z), ml2Z, nx * lnx, lny, nz * lnx, 0.56 * mouthFade);
+      const vSL = pushDepressedBankVert(cIdx, slX, blendMouthY(slX, slY, slZ), slZ, nx * lnx, lny, nz * lnx, 0.82 * mouthFade);
+      const vBL = pushDepressedBankVert(cIdx, blX, blendMouthY(blX, bedY - 0.12 * cur.depth * Math.max(0, thal), blZ), blZ, nx * 0.28, 0.96, nz * 0.28, 1.0 * mouthFade);
+      const vBR = pushDepressedBankVert(cIdx, brX, blendMouthY(brX, bedY - 0.12 * cur.depth * Math.max(0, -thal), brZ), brZ, -nx * 0.28, 0.96, -nz * 0.28, 1.0 * mouthFade);
+      const vSR = pushDepressedBankVert(cIdx, srX, blendMouthY(srX, srY, srZ), srZ, -nx * rnx, rny, -nz * rnx, 0.82 * mouthFade);
+      const vMR2 = pushDepressedBankVert(cIdx, mr2X, blendMouthY(mr2X, cur.ry + (srY - cur.ry) * 0.68, mr2Z), mr2Z, -nx * rnx, rny, -nz * rnx, 0.56 * mouthFade);
+      const vMR1 = pushDepressedBankVert(cIdx, mr1X, blendMouthY(mr1X, cur.ry + (srY - cur.ry) * 0.34, mr1Z), mr1Z, -nx * rnx, rny, -nz * rnx, 0.24 * mouthFade);
       const vCR = pushDepressedBankVert(cIdx, cur.rx, cur.ry, cur.rz, 0, 1, 0, 0.0);
       const row = [vCL, vML1, vML2, vSL, vBL, vBR, vSR, vMR2, vMR1, vCR];
       if (prevRow) {
@@ -3668,6 +3724,22 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     const tidalSpan = Math.min(80, Math.max(26, shoreHw * 10));
     const tidalStartS = Math.max(0, shoreS - tidalSpan);
     let maxEstT = 0;
+    // Precompute smooth longitudinal hydraulic slope over +/- 12 m arclength windows (eliminates transverse speed/riffle banding!).
+    const smoothSlopes = new Float32Array(st.length);
+    for (let i = 0; i < st.length; i++) {
+      const sCur = st[i].alongS ?? 0;
+      let i0 = i, i1 = i;
+      while (i0 > 0 && sCur - (st[i0].alongS ?? 0) < 12.0) i0--;
+      while (i1 < st.length - 1 && (st[i1].alongS ?? 0) - sCur < 12.0) i1++;
+      const spanS = Math.max(1.0, (st[i1].alongS ?? 0) - (st[i0].alongS ?? 0));
+      smoothSlopes[i] = Math.max(0, (st[i0].wy - st[i1].wy) / spanS);
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      const tmp = smoothSlopes.slice();
+      for (let i = 1; i < st.length - 1; i++) {
+        smoothSlopes[i] = 0.25 * tmp[i - 1] + 0.5 * tmp[i] + 0.25 * tmp[i + 1];
+      }
+    }
     // 17-across high-resolution 3D hydraulic mesh so GPU 2D-SWE CFD pier waves, Kelvin wakes & 3D advected river waves sculpt real 3D relief.
     const lanes = [-1.0, -0.90, -0.78, -0.66, -0.54, -0.40, -0.26, -0.13, 0.0, 0.13, 0.26, 0.40, 0.54, 0.66, 0.78, 0.90, 1.0];
     let prevRow = null;
@@ -3675,15 +3747,19 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       const cur = st[i], p0 = st[Math.max(0, i - 1)], p1 = st[Math.min(st.length - 1, i + 1)];
       const dx = p1.wx - p0.wx, dz = p1.wz - p0.wz, dLen = Math.hypot(dx, dz) || 1;
       const tx = dx / dLen, tz = dz / dLen, nx = -tz, nz = tx;
-      const slope = Math.max(0, (p0.wy - p1.wy) / dLen);
-      const speed = isCanal ? 0.36 : Math.max(0.58, Math.min(3.35, 0.65 + Math.sqrt(slope) * 7.6));
+      const slope = smoothSlopes[i];
+      const speed = isCanal ? 0.36 : Math.max(0.58, Math.min(3.05, 0.65 + Math.sqrt(slope) * 6.8));
       cur.speedCenter = speed;
       let estuaryT = 0;
       if (hasSeaMouth) {
         const sPos = cur.alongS ?? 0;
-        if (sPos <= tidalStartS || cur.wy > 0.68) estuaryT = 0;
+        if (sPos <= tidalStartS) estuaryT = 0;
         else if (sPos <= shoreS) {
-          estuaryT = 0.38 * ((sPos - tidalStartS) / Math.max(1, shoreS - tidalStartS)) * Math.min(1, Math.max(0, (0.68 - cur.wy) / 0.55));
+          const uTide = Math.max(0, Math.min(1, (sPos - tidalStartS) / Math.max(1, shoreS - tidalStartS)));
+          const smTide = uTide * uTide * (3 - 2 * uTide);
+          const uElev = Math.max(0, Math.min(1, (1.35 - cur.wy) / 1.25));
+          const smElev = uElev * uElev * (3 - 2 * uElev);
+          estuaryT = 0.38 * smTide * smElev;
         } else {
           estuaryT = 0.38 + 0.62 * ((sPos - shoreS) / Math.max(1, totalS - shoreS));
         }

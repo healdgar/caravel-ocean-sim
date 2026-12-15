@@ -1529,9 +1529,10 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
       isBird: true,
     };
   }
-  const hasTack = species === 3 && rawTraitX >= 10;
   const isStreetMount = roamR <= -10;
   const travelling = roamR < 0 && !isStreetMount;
+  // Grazing pasture horses (roamR >= 0) never wear saddles — tack is strictly reserved for mounted road/street horses.
+  const hasTack = species === 3 && rawTraitX >= 10 && (isStreetMount || travelling);
   const rawPhase = seeds[so + 3];
   const caravanWalkerCode = travelling ? Math.floor(Math.max(rawPhase, 0) * 0.5) : 0;
   const phase = caravanWalkerCode > 0 ? rawPhase - caravanWalkerCode * 2 : rawPhase;

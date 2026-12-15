@@ -19,14 +19,45 @@ import {
   crewContinuumGarmentFor, crewContinuumGarmentShare, crewContinuumMissingMessage, crewContinuumRig, crewContinuumWear, validateCrewContinuumManifest,
 } from './crew-continuum.js';
 import { HAIR_BODY_ANCHORS, HAIR_REF_ANCHORS, hairContinuumFitWordsFor, hairContinuumShiftsFor, loadHairContinuum } from './hair-continuum.js';
+import { loadSkeletonContinuum } from './skeleton-continuum.js';
 import {
   CREW_CONTINUUM_MATERIAL, CREW_CONTINUUM_POSE_VEC4S, CREW_FACE_SPEAKER_MATE_ID, CREW_FACE_UNIFORM_FLOATS, HAIR_CONTINUUM_MATERIAL,
   crewContinuumGarmentStandWGSL, crewContinuumHairStandWGSL, crewContinuumPoseWGSL, crewContinuumStandWGSL,
 } from './wgsl/crew-continuum.js';
-import { CREW_JOINT_COUNT } from './crew-skeleton.js';
+import {
+  HUMAN_SKELETON_MODE, HUMAN_SKELETON_POSE_VEC4S, SKELETON_CONTINUUM_MATERIAL, humanSkeleton206StandWGSL,
+} from './wgsl/human-skeleton-206.js';
+import { CREW_JOINT_COUNT, CREW_REST_MALE_PLACES } from './crew-skeleton.js';
+import { HUMAN_GENOME_WORDS } from './human-genome.js';
 
 // What the GPU is told of a person, beside their joints and actor record (the batch's orders).
 export { CREW_CONTINUUM_AGE_SHIFT, CREW_CONTINUUM_IDENTITY_SHIFT, CREW_CONTINUUM_ORDER_IMPORTANT, CREW_FACE_SPEAKER_MATE_ID } from './wgsl/crew-continuum.js';
+export { HUMAN_SKELETON_MODE } from './wgsl/human-skeleton-206.js';
+
+// Global 206-bone skeleton visualization mode:
+//   0 = Internal (0 GPU triangles drawn when occluded; auto-reveals when peering inside a person or on battle wounds)
+//   1 = Anatomy / X-Ray (suppresses living skin/hair/garments; renders full medical 206-bone cortical ivory skeleton)
+//   2 = Día de los Muertos (every person across ships & towns walks as an animated 206-bone festive calavera skeleton)
+let crewSkeletonMode = HUMAN_SKELETON_MODE.INTERNAL;
+const crewFaceDevices = new Set();
+export function parseCrewSkeletonMode(mode) {
+  if (typeof mode === 'number' && Number.isFinite(mode)) return Math.max(0, Math.min(2, Math.round(mode)));
+  const s = String(mode || '').trim().toLowerCase();
+  if (s === '1' || s === 'anatomy' || s === 'xray' || s === 'x-ray' || s === 'bones' || s === 'skeleton') return HUMAN_SKELETON_MODE.ANATOMY;
+  if (s === '2' || s === 'muertos' || s === 'dia' || s === 'calavera' || s === 'dia-de-los-muertos') return HUMAN_SKELETON_MODE.DIA_DE_LOS_MUERTOS;
+  return HUMAN_SKELETON_MODE.INTERNAL;
+}
+export function getCrewSkeletonMode() { return crewSkeletonMode; }
+export function setCrewSkeletonMode(mode) {
+  const next = parseCrewSkeletonMode(mode);
+  crewSkeletonMode = next;
+  crewFaceF32[7] = next;
+  for (const dev of crewFaceDevices) {
+    const buf = crewFaceUniforms.get(dev);
+    if (buf) dev.queue.writeBuffer(buf, 28, crewFaceF32, 7, 1);
+  }
+  return next;
+}
 
 // Shared per-device uniform buffer driving live facial expressions, blinking, gaze, squint & lip-sync across ALL humans.
 const crewFaceUniforms = new WeakMap();
@@ -37,8 +68,11 @@ export function crewFaceUniform(device) {
   let buf = crewFaceUniforms.get(device);
   if (!buf) {
     buf = device.createBuffer({ label: 'crew continuum face uniform', size: CREW_FACE_UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(buf, 0, new Float32Array(CREW_FACE_UNIFORM_FLOATS));
+    const init = new Float32Array(CREW_FACE_UNIFORM_FLOATS);
+    init[7] = crewSkeletonMode;
+    device.queue.writeBuffer(buf, 0, init);
     crewFaceUniforms.set(device, buf);
+    crewFaceDevices.add(device);
   }
   return buf;
 }
@@ -46,6 +80,7 @@ export function setCrewFaceState(device, state = null) {
   if (!device) return;
   const buf = crewFaceUniform(device);
   crewFaceF32.fill(0);
+  crewFaceF32[7] = crewSkeletonMode;
   if (state) {
     const cam = state.cam;
     if (cam) {
@@ -55,6 +90,7 @@ export function setCrewFaceState(device, state = null) {
     crewFaceF32[4] = Number.isFinite(state.moodBias) ? state.moodBias : 0;
     crewFaceF32[5] = Number.isFinite(state.windSquint) ? state.windSquint : 0;
     crewFaceF32[6] = Number.isFinite(state.battleGrit) ? state.battleGrit : 0;
+    if (state.skeletonMode !== undefined) crewFaceF32[7] = parseCrewSkeletonMode(state.skeletonMode);
     const writeSpeaker = (spk, baseU32, slotIdx) => {
       if (!spk || !spk.active) return;
       crewFaceU32[baseU32] = (spk.identity >>> 0);
@@ -215,9 +251,11 @@ async function openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha
   const hRef = hAnc ? HAIR_REF_ANCHORS[hAnc.sex] : null;
   const headMetrics = hRef ? { crownY: hRef.crownY + hAnc.scalp[1], midZ: hRef.midZ + hAnc.scalp[2] } : null;
   const restPlaces = standIn?.animator ? crewContinuumRestPlaces(standIn.animator) : null;
+  const restPlacesData = restPlaces ?? Float32Array.from(CREW_REST_MALE_PLACES.flatMap(([x, y, z]) => [x, y, z, 1]));
   return {
     id, manifest, standIn, words: continuumAtlasMetaWords(words), types: uploadedAtlas.types, atlas: uploadedAtlas,
     rig: uniform(`crew continuum ${id} rig`, crewContinuumRig(manifest, restPlaces)), wear: uniform(`crew continuum ${id} wear`, crewContinuumWear(manifest, headMetrics)),
+    restPlacesBuf: uniform(`crew continuum ${id} restPlaces`, restPlacesData),
     texture, albedo: texture.createView(),
     sampler: device.createSampler({ label: `crew continuum ${id} picture`, magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', maxAnisotropy: 8 }),
     triangles: manifest.source.triangles,
@@ -282,6 +320,10 @@ export function requestCrewContinuumPipelines({ device, shader, format = 'rgba16
     label: 'crew continuum garment stand', layout: 'auto',
     compute: { module: await shader(crewContinuumGarmentStandWGSL(), 'crew continuum garment stand'), entryPoint: 'crewContinuumGarmentStand' },
   }));
+  const skeletonStand = requestOnce(device, 'human skeleton 206 stand', async () => device.createComputePipelineAsync({
+    label: 'human skeleton 206 stand', layout: 'auto',
+    compute: { module: await shader(humanSkeleton206StandWGSL(), 'human skeleton 206 stand'), entryPoint: 'humanSkeleton206Stand' },
+  }));
   const loadAux = (asset, promise) => promise
     .then((value) => ({ value, error: null }))
     .catch((error) => crewContinuumRecordAssetError(asset, error));
@@ -295,11 +337,21 @@ export function requestCrewContinuumPipelines({ device, shader, format = 'rgba16
     hairStand,
     fetchAsset ? loadAux('hair continuum', loadHairContinuum(device, { fetchAsset })) : { value: null, error: null },
     garmentStand,
-  ]).then(([programs, view, capture, afloat, ashore, hairView, hairCapture, hairStandPipe, hairRes, garmentStandPipe]) => ({
+    requestContinuumView({ device, shader, material: SKELETON_CONTINUUM_MATERIAL, format, samples }),
+    waterOptics ? requestOnce(device, `skeleton continuum capture ${format} ${samples}`, () => requestContinuumCapture(waterOptics, SKELETON_CONTINUUM_MATERIAL)) : null,
+    skeletonStand,
+    fetchAsset ? loadAux('human skeleton 206 continuum', loadSkeletonContinuum(device, { fetchAsset })) : { value: null, error: null },
+  ]).then(([
+    programs, view, capture, afloat, ashore, hairView, hairCapture, hairStandPipe, hairRes, garmentStandPipe,
+    skeletonView, skeletonCapture, skeletonStandPipe, skelRes,
+  ]) => ({
     programs, view, capture, stand: { afloat, ashore },
     hair: hairRes.value, hairError: hairRes.error, hairView, hairCapture, hairStand: hairStandPipe,
     // Garments are fetched by each batch when the cold first dresses its people (createCrewContinuumBatch).
-    garmentStand: garmentStandPipe, fetchAsset,
+    garmentStand: garmentStandPipe,
+    // Full 206-bone BodyParts3D medical skeleton continuum attached inside every living person (zero GPU triangles when occluded!).
+    skeleton: skelRes.value, skeletonError: skelRes.error, skeletonView, skeletonCapture, skeletonStand: skeletonStandPipe,
+    fetchAsset,
   }));
 }
 
@@ -355,6 +407,18 @@ export function createCrewContinuumPoser({ device, pipeline, placed, palettes, l
   };
 }
 
+// Default 1-record zeroed genome buffer (meta.x == 0 -> crewContinuumStand falls back to humanGenomeSynthesize).
+const crewDefaultGenomes = new WeakMap();
+function crewDefaultGenomesBuffer(device) {
+  let buf = crewDefaultGenomes.get(device);
+  if (!buf) {
+    buf = device.createBuffer({ label: 'crew continuum default genomes', size: HUMAN_GENOME_WORDS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(buf, 0, new Uint32Array(HUMAN_GENOME_WORDS));
+    crewDefaultGenomes.set(device, buf);
+  }
+  return buf;
+}
+
 // One batch: people `first`..`first + capacity` of a joint and actor buffer, all wearing `body`, one scene of the cut.
 //   frame, hull, bones, actor   the crew's own buffers (the stand's, and the material's group 0)
 //   main                        the crew's group-0 resources for drawing, in binding order (bindings 13 and 14 as entries)
@@ -362,7 +426,8 @@ export function createCrewContinuumPoser({ device, pipeline, placed, palettes, l
 //   counted                     for people a GPU pass keeps: { buffer, offset } of the indirect dispatch (count, 1, 1)
 //                               that says how many there are; the orders are then the pose pass's to write
 //   ground                      they stand on the land, on the ground the land draws; else `sea`: they are afloat
-export function createCrewContinuumBatch({ device, pipelines: P, body, capacity, first = 0, samples = 4, frame, hull, bones, actor, main, shadows, counted = null, ground = false, sea = !ground }) {
+//   genomes                     optional storage buffer of 64-byte HumanGenomePacked records indexed by identity/slot
+export function createCrewContinuumBatch({ device, pipelines: P, body, capacity, first = 0, samples = 4, frame, hull, bones, actor, main, shadows, counted = null, ground = false, sea = !ground, genomes = null }) {
   const B = GPUBufferUsage;
   const retireLater = (resource) => {
     if (!resource) return;
@@ -378,6 +443,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
   device.queue.writeBuffer(orders, 0, new Uint32Array(Math.max(4, capacity)));
   const run = device.createBuffer({ label: `crew continuum ${activeBody.id} stand`, size: 16, usage: B.UNIFORM | B.COPY_DST });
   const orderWords = new Uint32Array(Math.max(4, capacity)), runWords = new Uint32Array(4);
+  let activeGenomes = genomes ?? crewDefaultGenomesBuffer(device);
   const stand = ground ? P.stand.ashore : P.stand.afloat;
   const buildStandGroup = (b, s) => device.createBindGroup({
     label: `crew continuum ${b.id} stand`, layout: stand.getBindGroupLayout(0),
@@ -387,6 +453,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
         .filter(({ binding }) => ground || binding > 0),
       ...(ground ? [{ binding: 10, resource: continuumGroundView(device) }] : []),
       { binding: 11, resource: { buffer: crewFaceUniform(device) } },
+      { binding: 12, resource: { buffer: activeGenomes } },
     ],
   });
   let standGroup = buildStandGroup(activeBody, scene);
@@ -469,6 +536,37 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
   const garmentViewGroups = () => (garmentView ??= [device.createBindGroup({ label: `crew continuum ${garment.id}`, layout: P.view.pipeline.getBindGroupLayout(0), entries: garmentEntries() }), shadows.bind(P.view.pipeline)]);
   const garmentCapture = () => (garmentUnder === undefined ? (garmentUnder = continuumCaptureDraw(P.capture, garmentEntries(), shadows)) : garmentUnder);
 
+  // Paired 206-bone BodyParts3D medical skeleton continuum nested inside every person (0 draw triangles when occluded!).
+  const activeSkeleton = P.skeleton ?? null;
+  let skeletonScene = null, skeletonRun = null, skeletonStandGroup = null, skeletonView = null, skeletonUnder;
+  const skeletonRunWords = new Uint32Array(4);
+  const bindSkeletonStand = (srcScene, srcBody = activeBody) => {
+    if (!activeSkeleton || !skeletonScene || !P.skeletonStand) return;
+    skeletonStandGroup = device.createBindGroup({
+      label: `human skeleton 206 ${srcBody.id} stand`,
+      layout: P.skeletonStand.getBindGroupLayout(0),
+      entries: [
+        frame, srcScene.records, srcScene.poses, activeSkeleton.rig,
+        skeletonRun, crewFaceUniform(device), skeletonScene.records, skeletonScene.poses,
+        srcBody.restPlacesBuf,
+      ].map((buffer, binding) => ({ binding, resource: { buffer } })),
+    });
+  };
+  if (activeSkeleton && P.skeletonView && P.skeletonStand && activeSkeleton.atlas.pages.length === P.programs.paging.pages) {
+    skeletonScene = createContinuumScene({
+      device, atlas: activeSkeleton.atlas, programs: P.programs, capacity,
+      room: continuumRoom(activeSkeleton.types, [capacity]).room, view: P.skeletonView,
+      poseRoom: capacity * HUMAN_SKELETON_POSE_VEC4S, frame, shadowUniform: shadows.uniform, samples,
+      label: `skeleton206 ${activeBody.id}`, profile: 'people',
+    });
+    skeletonRun = device.createBuffer({ label: `skeleton206 ${activeBody.id} run`, size: 16, usage: B.UNIFORM | B.COPY_DST });
+    bindSkeletonStand(scene);
+  }
+  const skeletonEntries = () => [...main, { binding: 15, resource: activeSkeleton.albedo }, { binding: 16, resource: activeSkeleton.sampler }, { binding: 17, resource: activeSkeleton.detail }]
+    .map((resource, binding) => (resource?.resource !== undefined && resource?.binding !== undefined ? resource : { binding, resource }));
+  const skeletonViewGroups = () => (skeletonView ??= [device.createBindGroup({ label: `skeleton206 ${activeBody.id}`, layout: P.skeletonView.pipeline.getBindGroupLayout(0), entries: skeletonEntries() }), shadows.bind(P.skeletonView.pipeline)]);
+  const skeletonCapture = () => (skeletonUnder === undefined ? (skeletonUnder = continuumCaptureDraw(P.skeletonCapture, skeletonEntries(), shadows)) : skeletonUnder);
+
   if (activeBody.mobile && typeof activeBody.upgradeFull === 'function') {
     bodyUpgradeTimer = setTimeout(() => {
       bodyUpgradeTimer = null;
@@ -493,6 +591,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
             entries: [scene.records, scene.poses, garmentScene.poses, garment.rig, garmentRun, garmentScene.records, activeBody.rig].map((buffer, binding) => ({ binding, resource: { buffer } })),
           });
         }
+        if (skeletonScene) bindSkeletonStand(nextScene, fullBody);
         retireLater(prevScene);
       }).catch(() => {});
     }, 1500);
@@ -511,8 +610,15 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
     get body() { return activeBody; },
     get scene() { return scene; },
     get hairScene() { return hairScene; },
+    get skeletonScene() { return skeletonScene; },
     orders,
     get count() { return count; },
+    setGenomes(nextGenomes = null) {
+      const target = nextGenomes ?? crewDefaultGenomesBuffer(device);
+      if (target === activeGenomes) return;
+      activeGenomes = target;
+      standGroup = buildStandGroup(activeBody, scene);
+    },
     // Before the frame's passes: who is drawn, with what orders. `at` moves the batch's first slot, where a garrison's
     // captains follow however many soldiers a port has. A counted batch is given how many it may hold (a number), and
     // the GPU says how many there are.
@@ -542,6 +648,13 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
         garmentScene.setCount(garmentCount);
         garmentScene.setShadows(castShadows);
       }
+      if (skeletonScene) {
+        skeletonRunWords[0] = count >>> 0;
+        skeletonRunWords[1] = (sea ? 2 : 0) >>> 0;
+        device.queue.writeBuffer(skeletonRun, 0, skeletonRunWords);
+        skeletonScene.setCount(count);
+        skeletonScene.setShadows(castShadows);
+      }
       armed = true;
     },
     // In a compute pass, after every joint of the batch is final for the frame: each person stood, then the one cut.
@@ -562,22 +675,30 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
           pass.setBindGroup(0, garmentStandGroup);
           pass.dispatchWorkgroups(garmentCount);
         }
+        if (skeletonScene && skeletonStandGroup) {
+          pass.setPipeline(P.skeletonStand);
+          pass.setBindGroup(0, skeletonStandGroup);
+          pass.dispatchWorkgroups(count);
+        }
       }
       scene.encode(pass);
       if (hairScene) hairScene.encode(pass);
       if (garmentScene) garmentScene.encode(pass);
+      if (skeletonScene) skeletonScene.encode(pass);
     },
     drawOpaque(pass) {
       if (!count) return;
       scene.draw(pass, ...viewGroups());
       if (hairScene) hairScene.draw(pass, ...hairViewGroups());
       if (garmentCount) garmentScene.draw(pass, ...garmentViewGroups());
+      if (skeletonScene) skeletonScene.draw(pass, ...skeletonViewGroups());
     },
     drawShadow(pass) {
       if (!count) return;
       scene.drawShadow(pass);
       if (hairScene) hairScene.drawShadow(pass);
       if (garmentCount) garmentScene.drawShadow(pass);
+      if (skeletonScene) skeletonScene.drawShadow(pass);
     },
     // Under water, single-sampled, through the water's own capture: the coarse cut the shadow's lists hold.
     drawSubmerged(pass, above = false) {
@@ -585,6 +706,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       capture()?.draw(pass, [scene], above);
       if (hairScene) hairCapture()?.draw(pass, [hairScene], above);
       if (garmentCount) garmentCapture()?.draw(pass, [garmentScene], above);
+      if (skeletonScene) skeletonCapture()?.draw(pass, [skeletonScene], above);
     },
     // For the continuum census: the one cut's triangle counts, with how many people the batch stands (for a counted
     // batch, how many it may hold).
@@ -593,7 +715,8 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       const bodyDraws = scene.continuumDraws().map((draw) => ({ ...draw, people: count }));
       const strandDraws = hairScene ? hairScene.continuumDraws().map((draw) => ({ ...draw, hair: true, people: count })) : [];
       const garmentDraws = garmentCount ? garmentScene.continuumDraws().map((draw) => ({ ...draw, garment: garment.id, people: count })) : [];
-      return [...bodyDraws, ...strandDraws, ...garmentDraws];
+      const skelDraws = skeletonScene ? skeletonScene.continuumDraws().map((draw) => ({ ...draw, skeleton: true, people: count })) : [];
+      return [...bodyDraws, ...strandDraws, ...garmentDraws, ...skelDraws];
     },
     // The garment this batch's people put on in the cold, and how many may wear it this frame (for tests and the census).
     get garment() { return garment; },
@@ -602,10 +725,11 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       destroyed = true;
       if (bodyUpgradeTimer !== null) { clearTimeout(bodyUpgradeTimer); bodyUpgradeTimer = null; }
       if (hairUpgradeTimer !== null) { clearTimeout(hairUpgradeTimer); hairUpgradeTimer = null; }
-      for (const resource of [orders, run, hairInfo, garmentRun]) resource?.destroy();
+      for (const resource of [orders, run, hairInfo, garmentRun, skeletonRun]) resource?.destroy();
       scene.destroy();
       hairScene?.destroy();
       garmentScene?.destroy();
+      skeletonScene?.destroy();
     },
   };
 }

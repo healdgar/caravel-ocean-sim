@@ -4,8 +4,8 @@
  "generator": "scripts/prepare-animal-continuum.mjs",
  "totals": {
   "types": 14,
-  "sourceTriangles": 136476,
-  "clusters": 2426
+  "sourceTriangles": 144824,
+  "clusters": 2564
  },
  "types": [
   {
@@ -162,7 +162,7 @@
     ]
    },
    "poses": 86,
-   "bakeMs": 10602
+   "bakeMs": 10252
   },
   {
    "id": 1,
@@ -318,7 +318,7 @@
     ]
    },
    "poses": 86,
-   "bakeMs": 11093
+   "bakeMs": 10580
   },
   {
    "id": 2,
@@ -474,14 +474,14 @@
     ]
    },
    "poses": 86,
-   "bakeMs": 10930
+   "bakeMs": 10467
   },
   {
    "id": 3,
    "name": "horse",
    "family": "livestock",
-   "fingerprint": "e0c9e26649dab0bc8e0933019d3b4508cd70ca6e3e5f2d92951a2a56847d3e16",
-   "sourceTriangles": 15880,
+   "fingerprint": "79b7d3e785c175a9311632a56bfff5e1d88fbedf982cfc1b0ace217c2bd9743e",
+   "sourceTriangles": 24228,
    "rig": {
     "neck": [
      0,
@@ -496,7 +496,7 @@
      1.840000033378601
     ],
     "joints": 13,
-    "slack": 0.21103,
+    "slack": 0.20443,
     "spheres": [
      [
       0.027,
@@ -565,25 +565,25 @@
       0.76034
      ],
      [
-      0,
-      1.227,
-      0.213,
-      1.13119
+      -0.004,
+      1.232,
+      0.384,
+      1.009
      ],
      [
-      0.048,
-      1.5125,
-      0.777,
-      0.65733
+      0.022,
+      1.4765,
+      0.718,
+      0.68426
      ]
     ]
    },
    "clusters": {
-    "count": 267,
-    "levels": 8,
-    "roots": 12,
-    "finestTriangles": 15880,
-    "rootError": 0.6637,
+    "count": 405,
+    "levels": 6,
+    "roots": 42,
+    "finestTriangles": 24228,
+    "rootError": 0.8338,
     "pieces": 9
    },
    "chain": {
@@ -609,10 +609,10 @@
      0.9038
     ],
     "inflateMax": 0.2099,
-    "rootTriangles": 822,
-    "farFirst": 700,
-    "farFirstTriangles": 822,
-    "handoffError": 0.2555,
+    "rootTriangles": 3371,
+    "farFirst": 0,
+    "farFirstTriangles": 2222,
+    "handoffError": 0.1599,
     "posedDelta": 0.0364
    },
    "splat": {
@@ -630,7 +630,7 @@
     ]
    },
    "poses": 86,
-   "bakeMs": 13067
+   "bakeMs": 14420
   },
   {
    "id": 4,
@@ -900,7 +900,7 @@
     ]
    },
    "poses": 41,
-   "bakeMs": 7388
+   "bakeMs": 7041
   },
   {
    "id": 5,
@@ -1170,7 +1170,7 @@
     ]
    },
    "poses": 41,
-   "bakeMs": 8146
+   "bakeMs": 7700
   },
   {
    "id": 6,
@@ -1440,7 +1440,7 @@
     ]
    },
    "poses": 41,
-   "bakeMs": 6179
+   "bakeMs": 5957
   },
   {
    "id": 7,
@@ -1555,7 +1555,7 @@
     ]
    },
    "poses": 5,
-   "bakeMs": 6843
+   "bakeMs": 6456
   },
   {
    "id": 8,
@@ -1670,7 +1670,7 @@
     ]
    },
    "poses": 5,
-   "bakeMs": 5605
+   "bakeMs": 5204
   },
   {
    "id": 9,
@@ -1856,7 +1856,7 @@
     ]
    },
    "poses": 9,
-   "bakeMs": 6823
+   "bakeMs": 6371
   },
   {
    "id": 10,
@@ -2012,7 +2012,7 @@
     ]
    },
    "poses": 86,
-   "bakeMs": 22082
+   "bakeMs": 21158
   },
   {
    "id": 11,
@@ -2168,7 +2168,7 @@
     ]
    },
    "poses": 86,
-   "bakeMs": 1118
+   "bakeMs": 1073
   },
   {
    "id": 12,
@@ -2289,7 +2289,7 @@
     ]
    },
    "poses": 21,
-   "bakeMs": 1319
+   "bakeMs": 1246
   },
   {
    "id": 13,
@@ -2410,19 +2410,19 @@
     ]
    },
    "poses": 21,
-   "bakeMs": 1728
+   "bakeMs": 1654
   }
  ],
  "atlas": {
-  "words": 1904894,
+  "words": 2006042,
   "headerWords": 32,
-  "bytes": 7619576,
-  "sha256": "582f307399ab092da3d34a27557eab8fa97bae29b5380cf9cdd57e11ee9bc078",
+  "bytes": 8024168,
+  "sha256": "15842753de829364bb18eb033451e75a6fdf1a394345327892f12f7cd186020c",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 3053631,
-   "sha256": "3fc60c2eabc04492cdcb569a1a49d2c3446e7ba19a59b091e708cde288ed5956"
+   "bytes": 3226692,
+   "sha256": "42e7424e56adfd8d596b4f12a33c24f7ab244a5d62fbb8a961ddfd49e6061943"
   }
  },
- "bakeSeconds": 114.2
+ "bakeSeconds": 110.9
 }

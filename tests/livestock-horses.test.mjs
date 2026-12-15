@@ -121,7 +121,7 @@ test('Tripo H3.1 4K livestock bodies bake whole into the one continuum: RGB555 c
   assert.equal(view.match(/@fragment\s+fn\s+continuumFS\b/g).length, 1, 'one fragment entry');
 
   const expectedHeights = [0.82, 1.52, 0.66, 1.84];
-  const triRanges = [[11000, 13000], [11000, 13000], [11000, 13000], [15000, 17000]];
+  const triRanges = [[11000, 13000], [11000, 13000], [11000, 13000], [15000, 26000]];
   const livestock = getLivestockMeshes();
   assert.equal(livestock.length, 4);
 
@@ -642,4 +642,26 @@ test('mounted street riders lock < 1 mm on sloped banks, draw only through the c
   await loadCrewContinuumBodies(device, townsfolkBodiesFor('caribbean'), { fetchAsset: fetchCrewContinuumAsset });
   townsfolk.destroy();
   herds.destroy();
+});
+
+test('animal PBR material uses canonical GGX + roughness-attenuated environment lighting with organic coat roughness and submerged air-film gating', async () => {
+  const { DOLPHIN_CONTINUUM_MATERIAL_SPEC } = await import('../js/wgsl/dolphins.js');
+  const view = continuumModuleWGSL({ pass: 'view', material: HERD_CONTINUUM_MATERIAL_SPEC });
+  // Uses Waterworld's shared GGX & roughness-attenuated environment functions instead of legacy raw mirror Fresnel.
+  assert.match(view, /fn\s+herdOrganicRoughness\b/, 'per-species fur/wool/feather roughness remapping exists');
+  assert.match(view, /vesselSpecular\s*\(/, 'herds material uses canonical GGX vesselSpecular');
+  assert.match(view, /vesselEnvironment\s*\(/, 'herds material uses roughness-attenuated vesselEnvironment');
+  assert.doesNotMatch(view, /pow\s*\(\s*1\.0\s*-\s*max\s*\(\s*dot\s*\(\s*n\s*,\s*v\s*\)\s*,\s*0\.0\s*\)\s*,\s*5\.0\s*\)/, 'legacy un-attenuated mirror Fresnel is removed');
+  assert.match(view, /organicEnvDamp/, 'fibrous fur/wool/feather cavity environment damping is applied');
+  assert.match(view, /furSheen/, 'tactile microfiber velvet coat sheen is present');
+
+  const seaView = continuumModuleWGSL({ pass: 'view', material: DOLPHIN_CONTINUUM_MATERIAL_SPEC });
+  assert.match(seaView, /let\s+airFilm\s*=\s*smoothstep\s*\([^)]*seaLevel\s*\(\s*\)\s*\)/, 'sea-animal wet clearcoat film is gated above seaLevel()');
+
+  // Grazing pasture horses (roamR >= 0) never wear saddles — enforced on both GPU compute and CPU sweep.
+  assert.match(HERDS_STEP_WGSL, /let\s+hasTack\s*=\s*species\s*==\s*3u\s*&&\s*seed\.traits\.x\s*>=\s*10\.0\s*&&\s*\(isStreetMount\s*\|\|\s*travelling\)/, 'GPU compute forbids saddles on grazing pasture horses');
+  assert.match(view, /let\s+layer\s*=\s*select\s*\(\s*baseLayer\s*,\s*8u\s*,\s*isHorseTack\s*\)/, 'sculpted Tripo HD saddle samples dedicated layer 8 PBR maps');
+  const grazingHorseSeeds = new Float32Array([0, 0, 8.0, 0.1, 10.5, 1.0, 3, 0.2]);
+  const grazingState = evaluateHerdStateAt(grazingHorseSeeds, new Float32Array([0, 1, 0, 0]), null, 0, 5.0, () => 4.0);
+  assert.equal(grazingState.hasTack, false, 'CPU sweep forbids saddles on grazing pasture horses even if traits.x >= 10');
 });

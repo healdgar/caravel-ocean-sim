@@ -680,6 +680,68 @@ body.ashore-mode #storyteller-says { bottom:calc(14px + env(safe-area-inset-bott
   #diegetic-restore-pill { position:fixed; top:max(10px,env(safe-area-inset-top)); right:max(12px,env(safe-area-inset-right)); z-index:48; display:none; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; border:1px solid #c9a46a55; background:rgba(18,15,11,.56); backdrop-filter:blur(6px); color:#e8d7b4; font:12px/1.2 'IM Fell English',Georgia,serif; opacity:.58; transition:opacity .2s; cursor:pointer; }
   #diegetic-restore-pill:hover { opacity:1; background:rgba(24,19,13,.88); }
   body.diegetic-mode #diegetic-restore-pill { display:inline-flex; }
+  /* Clean capture mode (?hud=0 / ?clean=1) & Photo / Movie Studio Mode (O / ?photo=1):
+     guarantees ZERO game panels, prompts, toasts, live chat, or center crosshairs in screenshots & videos! */
+  body.clean-capture-mode > :not(#c):not(#err),
+  body.photo-mode > :not(#c):not(#photo-studio-root):not(#err) { display:none !important; }
+  body.clean-capture-mode::after,
+  body.photo-mode::after { display:none !important; content:none !important; }
+  #photo-studio-root { position:fixed; inset:0; z-index:70; pointer-events:none; font-family:system-ui,-apple-system,sans-serif; color:#f3eee3; }
+  #photo-studio-root[hidden] { display:none !important; }
+  #photo-studio-guides { position:fixed; inset:0; pointer-events:none; }
+  #photo-studio-guides .ps-grid { display:none; position:absolute; inset:0; }
+  #photo-studio-guides[data-mode="thirds"] .ps-thirds,
+  #photo-studio-guides[data-mode="golden"] .ps-golden { display:block; }
+  #photo-studio-guides .ps-grid i { position:absolute; display:block; background:rgba(243,232,202,.28); box-shadow:0 0 1px rgba(0,0,0,.45); }
+  #photo-studio-guides .ps-thirds i:nth-child(1) { left:33.333%; top:0; bottom:0; width:1px; }
+  #photo-studio-guides .ps-thirds i:nth-child(2) { left:66.666%; top:0; bottom:0; width:1px; }
+  #photo-studio-guides .ps-thirds i:nth-child(3) { top:33.333%; left:0; right:0; height:1px; }
+  #photo-studio-guides .ps-thirds i:nth-child(4) { top:66.666%; left:0; right:0; height:1px; }
+  #photo-studio-guides .ps-golden i:nth-child(1) { left:38.197%; top:0; bottom:0; width:1px; }
+  #photo-studio-guides .ps-golden i:nth-child(2) { left:61.803%; top:0; bottom:0; width:1px; }
+  #photo-studio-guides .ps-golden i:nth-child(3) { top:38.197%; left:0; right:0; height:1px; }
+  #photo-studio-guides .ps-golden i:nth-child(4) { top:61.803%; left:0; right:0; height:1px; }
+  #photo-studio-guides .ps-scope-top,#photo-studio-guides .ps-scope-bot { display:none; position:absolute; left:0; right:0; height:max(0px,calc((100vh - 100vw / 2.39) * 0.5)); background:rgba(8,7,6,.76); border-color:rgba(237,189,120,.38); border-style:solid; border-width:0; }
+  #photo-studio-guides .ps-scope-top { top:0; border-bottom-width:1px; }
+  #photo-studio-guides .ps-scope-bot { bottom:0; border-top-width:1px; }
+  #photo-studio-guides[data-mode="scope"] .ps-scope-top,#photo-studio-guides[data-mode="scope"] .ps-scope-bot { display:block; }
+  #photo-studio-flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; }
+  #photo-studio-flash.is-flashing { animation:ps-shutter 220ms ease-out forwards; }
+  @keyframes ps-shutter { 0% { opacity:.72; } 100% { opacity:0; } }
+  #photo-rec-badge { position:fixed; top:max(14px,env(safe-area-inset-top)); left:max(14px,env(safe-area-inset-left)); display:inline-flex; align-items:center; gap:7px; padding:5px 11px; border-radius:999px; background:rgba(28,10,10,.82); border:1px solid rgba(255,112,102,.65); color:#ffe7e4; font:700 12px/1 ui-monospace,monospace; letter-spacing:.06em; box-shadow:0 4px 16px rgba(0,0,0,.45); }
+  #photo-rec-badge[hidden] { display:none; }
+  #photo-rec-badge .ps-rec-dot { width:9px; height:9px; border-radius:50%; background:#ff4238; box-shadow:0 0 8px #ff4238; animation:lcd-pulse 1s ease-in-out infinite; }
+  #photo-reveal-pill { position:fixed; top:max(12px,env(safe-area-inset-top)); right:max(12px,env(safe-area-inset-right)); display:none; pointer-events:auto; padding:5px 12px; border-radius:999px; border:1px solid #c9a46a66; background:rgba(16,14,11,.52); backdrop-filter:blur(6px); color:#e8d7b4; font:12px/1.2 system-ui,sans-serif; opacity:.55; cursor:pointer; transition:opacity .2s; }
+  #photo-reveal-pill:hover { opacity:1; background:rgba(22,18,13,.88); }
+  body.photo-mode.photo-ui-hidden #photo-reveal-pill { display:inline-flex; }
+  body.photo-mode.photo-ui-hidden #photo-studio-bar,
+  body.photo-mode.photo-ui-hidden #photo-studio-drawer { display:none !important; }
+  #photo-snap-toast { position:fixed; top:max(14px,env(safe-area-inset-top)); left:50%; transform:translateX(-50%); display:inline-flex; align-items:center; gap:10px; padding:6px 12px; border-radius:10px; border:1px solid #edbd7877; background:rgba(16,24,30,.90); backdrop-filter:blur(8px); color:#f4e6c8; font:600 12.5px/1.2 system-ui,sans-serif; box-shadow:0 10px 28px rgba(0,0,0,.55); }
+  #photo-snap-toast[hidden] { display:none; }
+  #photo-snap-toast img { width:56px; height:32px; object-fit:cover; border-radius:4px; border:1px solid #edbd7855; }
+  #photo-studio-bar { position:fixed; left:50%; bottom:max(14px,env(safe-area-inset-bottom)); transform:translateX(-50%); pointer-events:auto; display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:5px; max-width:calc(100vw - 24px); padding:6px 8px; border-radius:12px; border:1px solid #edbd7859; background:rgba(15,22,28,.86); backdrop-filter:blur(12px); box-shadow:0 12px 32px rgba(0,0,0,.55); }
+  #photo-studio-drawer { position:fixed; left:50%; bottom:calc(max(14px,env(safe-area-inset-bottom)) + 54px); transform:translateX(-50%); pointer-events:auto; width:min(520px,calc(100vw - 24px)); max-height:46vh; overflow-y:auto; padding:11px 14px; box-sizing:border-box; border-radius:12px; border:1px solid #edbd7855; background:rgba(15,22,28,.88); backdrop-filter:blur(12px); box-shadow:0 14px 36px rgba(0,0,0,.58); }
+  #photo-studio-drawer[hidden] { display:none; }
+  #photo-studio-root .ps-pane { display:flex; flex-direction:column; gap:7px; }
+  #photo-studio-root .ps-btn { min-height:32px; padding:5px 11px; border-radius:8px; border:1px solid rgba(237,189,120,.34); background:rgba(28,38,46,.85); color:#f2e8d4; font:600 12px/1.1 system-ui,sans-serif; cursor:pointer; white-space:nowrap; transition:background .15s,border-color .15s; }
+  #photo-studio-root .ps-btn:hover:not(:disabled) { background:rgba(46,60,72,.94); border-color:#edbd78; }
+  #photo-studio-root .ps-btn:disabled { opacity:.42; cursor:default; }
+  #photo-studio-root .ps-btn.is-active { background:#d6b070; color:#18140d; border-color:#f6d99a; }
+  #photo-studio-root .ps-btn-primary { background:#c9a25e; color:#16120b; border-color:#f5d595; font-weight:700; }
+  #photo-studio-root .ps-btn-primary:hover { background:#e2bc78; }
+  #photo-studio-root .ps-btn-rec { background:rgba(116,28,24,.88); border-color:rgba(240,126,112,.6); color:#ffece8; }
+  #photo-studio-root .ps-btn-rec:hover { background:rgba(160,36,30,.94); }
+  #photo-studio-root .ps-btn-rec.is-recording { background:#d93228; border-color:#ff9e96; color:#fff; animation:lcd-pulse 1.2s ease-in-out infinite; }
+  #photo-studio-root .ps-btn-exit { border-color:rgba(255,255,255,.22); background:rgba(26,28,32,.8); }
+  #photo-studio-root .ps-chip-row { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+  #photo-studio-root .ps-chip { min-height:26px; padding:3px 9px; font-size:11.5px; }
+  #photo-studio-root .ps-inline-label { font-size:11.5px; color:#c8bca6; margin-right:2px; }
+  #photo-studio-root .ps-slider-row { display:grid; grid-template-columns:88px minmax(0,1fr) 78px; align-items:center; gap:8px; font-size:12px; }
+  #photo-studio-root .ps-slider-label { color:#d8cbb4; }
+  #photo-studio-root .ps-slider-row input[type=range] { width:100%; accent-color:#edbd78; margin:0; }
+  #photo-studio-root .ps-slider-row output { text-align:right; color:#f2cf88; font:600 11.5px/1 ui-monospace,monospace; font-variant-numeric:tabular-nums; }
+  #photo-studio-root .ps-check-row { display:flex; align-items:center; gap:8px; font-size:12px; color:#e6d9bf; cursor:pointer; }
+  #photo-studio-root .ps-help { margin:0; font-size:11.5px; line-height:1.4; color:#b9ae9a; }
   /* Unified persistent, non-blocking, minimizable live conversation dock (js/live-chat-dock.js).
      Stays alive across deck, ashore, Chart navigation, Port trading, settings, and Diegetic mode. */
   body.live-chat-active #storyteller-says,

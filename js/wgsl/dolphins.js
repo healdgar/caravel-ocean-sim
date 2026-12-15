@@ -40,15 +40,16 @@ fn seaSkinRadiance(world:vec3f,normal:vec3f,albedo:vec3f,rough:f32,shadow:vec3f)
   let moon=vec3f(sunVis[1])*lunarShadowVisibility(shadow);
   let sky=textureSampleLevel(envCube,sampC,vec3f(0,1,0),8.0).rgb;
   let sea=textureSampleLevel(envCube,sampC,vec3f(0,-.4,1),8.0).rgb;
+  let airFilm=smoothstep(-0.14,0.14,world.y-seaLevel());
   let f0=vec3f(.035);let coatRough=.11;let coatF0=vec3f(.0204);
-  let coatF=vesselFresnel(coatF0,max(dot(n,eye),0.0));
+  let coatF=vesselFresnel(coatF0,max(dot(n,eye),0.0))*airFilm;
   let diffuse=albedo*(vesselAmbient(n,sky,sea)+direct*max(dot(n,sun),0.0)/PI);
-  let reflected=textureSampleLevel(envCube,sampC,reflect(-eye,n),rough*8.0).rgb*vesselEnvironment(n,eye,rough,f0);
-  let spec=vesselSpecular(n,eye,sun,rough,f0)*direct*max(dot(n,sun),0.0);
-  let waterReflection=textureSampleLevel(envCube,sampC,reflect(-eye,n),coatRough*8.0).rgb*vesselEnvironment(n,eye,coatRough,coatF0);
-  let waterGlint=vesselSpecular(n,eye,sun,coatRough,coatF0)*direct*max(dot(n,sun),0.0);
+  let reflected=textureSampleLevel(envCube,sampC,reflect(-eye,n),rough*8.0).rgb*vesselEnvironment(n,eye,rough,f0)*mix(.12,1.0,airFilm);
+  let spec=vesselSpecular(n,eye,sun,rough,f0)*direct*max(dot(n,sun),0.0)*mix(.28,1.0,airFilm);
+  let waterReflection=textureSampleLevel(envCube,sampC,reflect(-eye,n),coatRough*8.0).rgb*vesselEnvironment(n,eye,coatRough,coatF0)*airFilm;
+  let waterGlint=vesselSpecular(n,eye,sun,coatRough,coatF0)*direct*max(dot(n,sun),0.0)*airFilm;
   let moonSkin=lunarSurface(n,eye,albedo,rough,f0,moon);
-  let moonCoat=lunarSurface(n,eye,vec3f(0),coatRough,coatF0,moon);
+  let moonCoat=lunarSurface(n,eye,vec3f(0),coatRough,coatF0,moon)*airFilm;
   return (diffuse+reflected+spec+moonSkin)*(1.0-coatF)+waterReflection+waterGlint+moonCoat+lightningSurface(n,eye,albedo,coatRough);
 }
 fn dolphinSkinRadiance(world:vec3f,normal:vec3f,albedo:vec3f,rough:f32)->vec3f {return seaSkinRadiance(world,normal,albedo,rough,vec3f(1.0));}
