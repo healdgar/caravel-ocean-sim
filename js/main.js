@@ -1682,6 +1682,8 @@ async function main() {
   let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, arrivalDebrief = null, refreshArrivalDebrief = null, combatHud = null, placeMateBarRef = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
   const liveDockActions = { toggleMic: null, sendText: null, end: null };
   let captainProfile = null, captainProfileCustomized = false, captainCustomizer = null, captainPreviewSaved = null, lastAgedYear = null;
+  const captainPreview = { active: false, orbitYaw: 0.28, orbitPitch: 0.04, distance: 2.05, lockedViewYaw: 0, targetScratch: [0, 0, 0], camScratch: [0, 0, 0] };
+  let placeCaptainPreviewCamera = null;
   let playerEmotes = null, emoteTray = null, emoteToggleBtn = null;
   let applyLiveCaptainProfile = null, syncLivingAges = null, maybeTriggerSpokenEmote = null, captainDiscourseContext = null;
   let sessionIntelLedger = normalizeIntelLedger(continuedCareer?.career?.intelLedger);
@@ -2558,6 +2560,11 @@ async function main() {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   let freeCamMobile = null;
   function turnView(dx,dy) {
+    if (captainPreview.active) {
+      captainPreview.orbitYaw -= dx * 0.006;
+      captainPreview.orbitPitch = Math.max(-0.35, Math.min(0.45, captainPreview.orbitPitch + dy * 0.004));
+      return;
+    }
     if(cameraMode === 'ship') {
       shipOrbit.yaw -= dx * 0.005;
       shipOrbit.elevation = orbitElevation(shipOrbit.elevation+dy*0.004);
@@ -2619,6 +2626,10 @@ async function main() {
     // Trackpad pinch arrives as Ctrl-wheel in Chromium. The scene owns this
     // gesture; allowing its browser default would also scale the HUD/panels.
     e.preventDefault();
+    if (captainPreview.active) {
+      captainPreview.distance = Math.max(1.15, Math.min(3.6, captainPreview.distance * (e.deltaY < 0 ? 0.92 : 1 / 0.92)));
+      return;
+    }
     if(cameraMode === 'ship'&&(shipOrbit.fleet||shipOrbit.wildlife))shipOrbit.fleetZoom=Math.max(.1,Math.min(6,shipOrbit.fleetZoom*(e.deltaY<0?.9:1/.9)));
     else if(cameraMode === 'ship') shipOrbit.distance=orbitDistance(shipOrbit.distance*(e.deltaY<0?0.9:1/0.9));
     else { cam.speed = Math.max(0.5, Math.min(400, cam.speed * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); freeCamMobile?.sync(); }
@@ -2738,9 +2749,9 @@ async function main() {
       x: cn ? cn.x : (hStation.baseX + (boat.deckWalkX || 0)),
       z: cn ? cn.z : (hStation.baseZ + (boat.deckWalkZ || 0)),
       y: cn ? (cn.deckHeight / vesselVerticalScale(boat)) : null,
-      viewYaw: localViewYaw,
+      viewYaw: captainPreview.active ? captainPreview.lockedViewYaw : localViewYaw,
       ashore: Boolean(ashore.on),
-      firstPerson: Boolean(boat.enabled),
+      firstPerson: Boolean(boat.enabled) && !captainPreview.active,
     };
   }
   function updateCamera(dt) {
@@ -2749,6 +2760,31 @@ async function main() {
     if(lookYaw||lookPitch){
       turnView(lookYaw*dt*420,lookPitch*dt*320);
       document.body.classList.add('has-looked');
+    }
+    if (captainPreview.active) {
+      if (ashore.on && terrain) {
+        if (keys.KeyW || keys.KeyS || keys.KeyA || keys.KeyD) {
+          captainCustomizer?.close?.();
+        } else {
+          const lm = stepAshoreLocomotion(ashore.loco, dt, {
+            fwd: 0, str: 0, sprint: false, stroll: false, jumpPressed: false, jumpHeld: false,
+            camYaw: cam.yaw, camPitch: cam.pitch, firstPerson: false,
+          }, {
+            ground: (x, z) => terrain.groundSample(x, z),
+            open: ashoreOpen,
+            walkClipDuration: mateAshore?.captainFigure?.walkClipDuration,
+          });
+          ashore.x = ashore.loco.x; ashore.y = ashore.loco.y; ashore.z = ashore.loco.z;
+          ashore.landMotion = lm;
+          placeCaptainPreviewCamera?.(false);
+          syncPlayerCaptain();
+          return;
+        }
+      } else {
+        syncPlayerCaptain();
+        placeCaptainPreviewCamera?.(false);
+        return;
+      }
     }
     if (boat.enabled) {
       const walkFwd=(keys.KeyW?1:0)-(keys.KeyS?1:0);
@@ -3192,7 +3228,7 @@ async function main() {
   captainHide.onclick=()=>{setCaptainOpen(false);captainButton.focus();};captainPanel.querySelector('.panel-header').append(captainHide);
   function setCaptainOpen(open){
     captainPanel.hidden=!open;document.body.classList.toggle('captain-open',open);captainButton.setAttribute('aria-expanded',String(open));
-    if(open){try{folkCard?.hide?.();}catch{}try{buildingCard?.hide?.();}catch{}setPerformanceOpen(false);setPanelOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);if(document.pointerLockElement)document.exitPointerLock();captainHide.focus({preventScroll:true});}
+    if(open){try{folkCard?.hide?.();}catch{}try{buildingCard?.hide?.();}catch{}emoteTray?.close?.();setPerformanceOpen(false);setPanelOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);if(document.pointerLockElement)document.exitPointerLock();captainHide.focus({preventScroll:true});}
     else{captainCustomizer?.close?.();}
   }
   captainButton.onclick=()=>setCaptainOpen(captainPanel.hidden);
@@ -3218,36 +3254,122 @@ async function main() {
       return {name:p.name,sex:p.sex,age,generation:gen,...hon};
     };
 
+    placeCaptainPreviewCamera=()=>{
+      const rightShift=innerWidth>=760?0.32:0;
+      const targetH=1.32;
+      if(ashore.on&&terrain){
+        const gy=Number.isFinite(ashore.y)?ashore.y:terrain.groundSample(ashore.x,ashore.z);
+        const capYaw=Number.isFinite(mateAshore?.captainFigure?.yaw)?mateAshore.captainFigure.yaw:ashore.loco.yaw;
+        const theta=capYaw+captainPreview.orbitYaw;
+        const dist=captainPreview.distance;
+        const pitch=captainPreview.orbitPitch;
+        const horizDist=Math.cos(pitch)*dist;
+        const goalX=ashore.x+Math.sin(theta)*horizDist;
+        const goalZ=ashore.z+Math.cos(theta)*horizDist;
+        const pivotY=(Number.isFinite(gy)?gy:0)+targetH;
+        let safeFrac=1;
+        if(typeof resolveAshoreCameraPullback==='function'){
+          const wo=terrain.getWorldOffset?.(ashoreWoScratch)??null;
+          safeFrac=resolveAshoreCameraPullback(ashore.x,pivotY,ashore.z,goalX,pivotY,goalZ,ashoreOpen,terrain.forestTrunks,terrain.vineyardTrunks,wo,0.45);
+        }
+        const cx=ashore.x+(goalX-ashore.x)*safeFrac;
+        const cz=ashore.z+(goalZ-ashore.z)*safeFrac;
+        const camGround=terrain.groundSample(cx,cz);
+        const cy=Math.max((Number.isFinite(camGround)?camGround:gy)+0.48,pivotY+Math.sin(pitch)*dist*safeFrac);
+        const dx0=ashore.x-cx,dz0=ashore.z-cz;
+        const baseYaw=Math.atan2(dx0,-dz0);
+        const lookX=ashore.x+Math.cos(baseYaw)*rightShift;
+        const lookZ=ashore.z+Math.sin(baseYaw)*rightShift;
+        const dx=lookX-cx,dy=pivotY-cy,dz=lookZ-cz;
+        const h=Math.max(0.05,Math.hypot(dx,dz));
+        cam.x=cx;cam.y=cy;cam.z=cz;
+        cam.yaw=Math.atan2(dx,-dz);
+        cam.pitch=Math.atan2(dy,h);
+        if(!spyglassActive)cam.fovY=44*D2R;
+        return;
+      }
+      const cap=vessels[0]?.crew?.state?.crew?.find(s=>s.role==='Captain'||s.roles?.includes?.('captain'));
+      if(!cap?.position)return;
+      const hRad=(boat.heading||0)*D2R,pitchB=boat.pitch||0,rollB=boat.roll||0;
+      const tlx=cap.position[0],tly=cap.position[1]+targetH,tlz=cap.position[2];
+      const capYawLocal=Number.isFinite(cap.yaw)?cap.yaw:Math.PI;
+      const theta=capYawLocal+captainPreview.orbitYaw;
+      const dist=captainPreview.distance;
+      const horizDist=Math.cos(captainPreview.orbitPitch)*dist;
+      const clx=tlx+Math.sin(theta)*horizDist;
+      const cly=tly+Math.sin(captainPreview.orbitPitch)*dist;
+      const clz=tlz+Math.cos(theta)*horizDist;
+      boatRotate(captainPreview.targetScratch,tlx,tly,tlz,hRad,pitchB,rollB);
+      const tx=captainPreview.targetScratch[0]+boat.x;
+      const ty=captainPreview.targetScratch[1]+boat.heave;
+      const tz=captainPreview.targetScratch[2]+boat.z;
+      boatRotate(captainPreview.camScratch,clx,cly,clz,hRad,pitchB,rollB);
+      const cx=captainPreview.camScratch[0]+boat.x;
+      const cy=captainPreview.camScratch[1]+boat.heave;
+      const cz=captainPreview.camScratch[2]+boat.z;
+      const dx0=tx-cx,dz0=tz-cz;
+      const baseYaw=Math.atan2(dx0,-dz0);
+      const lookX=tx+Math.cos(baseYaw)*rightShift;
+      const lookZ=tz+Math.sin(baseYaw)*rightShift;
+      const dx=lookX-cx,dy=ty-cy,dz=lookZ-cz;
+      const h=Math.max(0.05,Math.hypot(dx,dz));
+      cam.x=cx;cam.y=cy;cam.z=cz;
+      cam.yaw=Math.atan2(dx,-dz);
+      cam.pitch=Math.atan2(dy,h);
+      if(!spyglassActive)cam.fovY=44*D2R;
+    };
+
     const openCaptainPreview=()=>{
       if(!captainPreviewSaved){
         captainPreviewSaved={
+          wasAshore:Boolean(ashore.on),
           mode:cameraMode,
           orbit:{...shipOrbit},
           ashoreThirdPerson:ashore.thirdPerson,
+          camX:cam.x,
+          camY:cam.y,
+          camZ:cam.z,
           camYaw:cam.yaw,
           camPitch:cam.pitch,
+          fovY:cam.fovY,
+          showProw:boat.showProw,
         };
       }
+      captainPreview.active=true;
+      captainPreview.orbitPitch=0.04;
       if(ashore.on){
         ashore.thirdPerson=true;
-        cam.yaw=ashore.loco.yaw+Math.PI;
-        cam.pitch=-0.06;
-        placeAshoreCamera(0,true);
+        captainPreview.distance=2.05;
+        captainPreview.orbitYaw=0.28;
         updateAshoreHud?.();
       }else{
         setCameraMode('ship');
+        boat.showProw=true;
         shipOrbit.fleet=false;
         shipOrbit.wildlife=false;
-        shipOrbit.distance=Math.min(shipOrbit.distance,7.2);
-        shipOrbit.elevation=0.14;
-        shipOrbit.yaw=boat.heading*D2R+0.52;
-        shipOrbit.panX=0;shipOrbit.panY=0;shipOrbit.panZ=0;
+        captainPreview.lockedViewYaw=0;
+        const cap=vessels[0]?.crew?.state?.crew?.find(s=>s.role==='Captain'||s.roles?.includes?.('captain'));
+        if(cap){
+          cap.yaw=Math.PI;
+          cap.visible=true;
+          if(cap.rotation)cap.rotation.set([0,Math.sin(Math.PI*0.5),0,Math.cos(Math.PI*0.5)]);
+        }
+        captainPreview.distance=1.95;
+        captainPreview.orbitYaw=(cap?.position?.[0]??0)<0?-0.28:0.28;
+        syncPlayerCaptain();
       }
+      placeCaptainPreviewCamera();
     };
     const closeCaptainPreview=()=>{
+      captainPreview.active=false;
       if(!captainPreviewSaved)return;
       const prev=captainPreviewSaved;
       captainPreviewSaved=null;
+      if(!spyglassActive&&Number.isFinite(prev.fovY))cam.fovY=prev.fovY;
+      if(Boolean(ashore.on)!==prev.wasAshore){
+        if(ashore.on)placeAshoreCamera(0,true);
+        return;
+      }
       if(ashore.on){
         ashore.thirdPerson=prev.ashoreThirdPerson;
         cam.yaw=prev.camYaw;
@@ -3255,7 +3377,10 @@ async function main() {
         placeAshoreCamera(0,true);
         updateAshoreHud?.();
       }else{
+        boat.showProw=prev.showProw;
         Object.assign(shipOrbit,prev.orbit);
+        cam.x=prev.camX;cam.y=prev.camY;cam.z=prev.camZ;
+        cam.yaw=prev.camYaw;cam.pitch=prev.camPitch;
         if(cameraMode!==prev.mode)setCameraMode(prev.mode);
       }
     };
@@ -3384,6 +3509,7 @@ async function main() {
       set:patch=>applyLiveCaptainProfile({...captainProfile,...patch},{persist:true,markCustom:true}),
       openCustomizer:()=>{setCaptainOpen(true);captainCustomizer?.open?.();},
       closeCustomizer:()=>captainCustomizer?.close?.(),
+      preview:()=>({active:captainPreview.active,orbitYaw:captainPreview.orbitYaw,orbitPitch:captainPreview.orbitPitch,distance:captainPreview.distance}),
       age:()=>captainAgeAt(captainProfile,safeCaptainDateMs()),
       dynasty:()=>careerPort?.getDynasty?.()??{generation:1,ancestors:[]},
       passHelmToHeir:opts=>careerPort?.passHelmToHeir?.(opts)??null,
@@ -5492,6 +5618,7 @@ async function main() {
       arrivalDebrief?.dismiss?.();
       folkCard?.hide?.();
       buildingCard?.hide?.();
+      emoteTray?.close?.();
       if(portPanel){
         if(scrollToId)portPanel.element?.querySelector?.(`#${scrollToId}`)?.scrollIntoView({behavior:'smooth',block:'start'});
         return;
