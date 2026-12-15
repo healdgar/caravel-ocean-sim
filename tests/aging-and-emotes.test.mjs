@@ -197,12 +197,14 @@ before(async () => {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = `http://127.0.0.1:${server.address().port}`;
-  browser = await chromiumMod.launch({
-    executablePath: process.env.CHROMIUM_PATH || undefined,
-    args: process.env.WEBGPU_BACKEND === 'metal'
-      ? ['--enable-unsafe-webgpu', '--use-angle=metal', '--disable-gpu-watchdog']
-      : ['--enable-unsafe-webgpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-watchdog'],
-  });
+  const args = process.env.WEBGPU_BACKEND === 'metal'
+    ? ['--enable-unsafe-webgpu', '--use-angle=metal', '--disable-gpu-watchdog']
+    : ['--enable-unsafe-webgpu', '--use-angle=metal', '--disable-gpu-watchdog'];
+  try {
+    browser = await chromiumMod.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args });
+  } catch {
+    browser = await chromiumMod.launch({ channel: 'chrome', args });
+  }
 });
 after(async () => {
   await browser?.close();

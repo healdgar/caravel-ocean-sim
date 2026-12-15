@@ -220,8 +220,8 @@ test('dev server /api/tts rejects empty text and malformed JSON cleanly', async 
   }
 });
 
-test('all 12 human continuum bodies carry physical 3D eyeballs and physical 3D mouths', () => {
-  assert.equal(CREW_CONTINUUM_BODIES.length, 12);
+test('all 13 human continuum bodies carry physical 3D eyeballs and physical 3D mouths', () => {
+  assert.equal(CREW_CONTINUUM_BODIES.length, 13);
   for (const { id } of CREW_CONTINUUM_BODIES) {
     const manifest = JSON.parse(readFileSync(`assets/crew/continuum/${id}/manifest.json`, 'utf8'));
     assert.equal(manifest.has3DEyeballs, true, `${id} must have physical 3D eyeballs`);
