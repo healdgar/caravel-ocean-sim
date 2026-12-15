@@ -138,6 +138,8 @@ struct CrewFaceUniformSkel {
   gest1:vec4f,
   gestAim:vec4f,
   gestListen:vec4f,
+  emotes:array<vec4u,4>,
+  emoteParams:array<vec4f,4>,
 };
 struct SkeletonRun { count:u32, flags:u32, pad0:u32, pad1:u32 };
 @group(0) @binding(0) var<uniform> F:Frame;
@@ -160,6 +162,22 @@ var<workgroup> wgScapL:vec4f;       // upRot, protract, elev, posteriorTilt
 var<workgroup> wgScapR:vec4f;       // upRot, protract, elev, posteriorTilt
 var<workgroup> wgLegs:vec4f;        // kneeFlexL, kneeFlexR, toeFlexL, toeFlexR
 var<workgroup> wgSpine:vec4f;       // strideTwist, breathExt, elderKyph, femaleFlag
+var<workgroup> wgEmote:vec4f;       // emoteIdF, intensity, femaleFlair, activeFlag
+
+fn skelEmoteHandPose(eId:u32,side:f32,femaleFlair:f32)->u32 {
+  let isRight=side<0.0;
+  if(eId==1u){return select(1u,7u,isRight);}
+  if(eId==2u){return select(1u,7u,femaleFlair>=0.5);}
+  if(eId==3u){return 1u;}
+  if(eId==4u){return select(4u,7u,femaleFlair>=0.5);}
+  if(eId==5u){return 6u;}
+  if(eId==6u){return select(0u,6u,isRight);}
+  if(eId==7u){return 1u;}
+  if(eId==8u){return select(6u,2u,isRight);}
+  if(eId==9u){return 1u;}
+  if(eId==10u){return select(0u,1u,isRight);}
+  return 0u;
+}
 
 fn skelReadDriver(poseAt:u32,j:u32)->SkinnedJoint {
   let row=poseAt+1u+min(j,${N93 - 1}u)*3u;
@@ -272,11 +290,23 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
     let nearPeer=distCam<0.78;
     let show=personAlive&&(mode>0u||nearPeer||severed);
     wgShow=select(0u,1u,show);
+    wgEmote=vec4f(0.0);
     if(show){
       let bPose=body.tag.y;
       let id=body.tag.z;
+      let idSkel0=body.spare.z>>2u;
       let female=(body.spare.z&2u)!=0u;
-      let elder=f32((body.spare.w>>8u)&255u)*(1.0/255.0);
+      let skelAge=humanDentalAge(body.spare.w);
+      let elderKyph0=humanMorphS5(54.0,84.0,skelAge);
+      for(var ek=0u;ek<4u;ek++){
+        let eu=skelFace.emotes[ek];
+        let ep=skelFace.emoteParams[ek];
+        if(eu.y>0u&&eu.y<=10u&&eu.w>0u&&eu.x==idSkel0&&ep.x>0.001){
+          let fl=select(0.0,1.0,(eu.z&1u)!=0u||female);
+          wgEmote=vec4f(f32(eu.y),clamp(ep.x,0.0,1.0),fl,1.0);
+          break;
+        }
+      }
       // Measure live foot stride & knee flexion FIRST so gait speed drives respiratory rate even when hair is hidden!
       let mTh=skelReadDriver(bPose,${S.spine_05}u);
       let thUp=normalize(vec3f(mTh.r0.y,mTh.r1.y,mTh.r2.y)+vec3f(0.0,1e-5,0.0));
@@ -325,7 +355,7 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
       let toeR=clamp(strideLR*1.6,0.0,0.42);
       wgLegs=vec4f(kFlexL,kFlexR,toeL,toeR);
       let sTwist=clamp(strideLR*0.26,-0.16,0.16);
-      wgSpine=vec4f(sTwist,breath.x*breath.y*0.022,elder*0.12,select(0.0,1.0,female));
+      wgSpine=vec4f(sTwist,breath.x*breath.y*0.022,elderKyph0*0.22,select(0.0,1.0,female));
     }
   }
   workgroupBarrier();
@@ -348,7 +378,11 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
   let exert=wgBreath.w;
   let idSkel=body.spare.z>>2u;
   let isSpk0Gest=skelFace.speaker0.y>0u&&idSkel==skelFace.speaker0.x&&skelFace.gest0.y>0.01;
-  let slack=skelRig[0].y+0.06+select(0.0,0.38,isSpk0Gest);
+  let emActiveS=wgEmote.w>0.5;
+  let emIdS=u32(clamp(floor(wgEmote.x+0.5),0.0,10.0));
+  let emIntS=select(0.0,wgEmote.y,emActiveS);
+  let emFlairS=wgEmote.z;
+  let slack=skelRig[0].y+0.06+select(0.0,0.38,isSpk0Gest)+select(0.0,0.48,emActiveS);
 
   // Copy exact 17-vec4f diploid HumanBiometricsGPU phenotype tail from living body so all 202 bones match age & genome!
   if(lane<${HUMAN_PHENOTYPE_VEC4S + 1}u){
@@ -395,7 +429,8 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
       bio=skinnedAbout(pivot,skinnedThen(skinnedRotY(wgSpine.x*(0.32+0.68*param)),skinnedRotX(wgSpine.z*arch*0.18-wgSpine.y*(0.65*arch))));
     }else if(mc==${MC.VERTEBRA_CERVICAL}u){
       M=skelSpineAt(bPose,param,${MC.VERTEBRA_CERVICAL}u,female,pivot);
-      bio=skinnedAbout(pivot,skinnedRotX(wgSpine.y*(0.25*(1.0-param))));
+      // Compensating cervical lordosis extension counters elder thoracic kyphosis so skull faces level forward!
+      bio=skinnedAbout(pivot,skinnedRotX(wgSpine.y*(0.25*(1.0-param))-wgSpine.z*0.16*(1.0-param*0.35)));
     }else if(mc==${MC.RIB}u){
       // Each of the 24 individual ribs hinges from its exact thoracic vertebra (T1..T12) at its costovertebral pivot!
       let ribN=clamp(param,1.0,12.0);
@@ -436,8 +471,10 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
     }else if(mc==${MC.METACARPAL}u){
       // 1st metacarpal (thumb CMC) articulates cleanly with shared hand pose; 4th & 5th CMC keep subtle palmar arch!
       if(param<1.5){
-        let gIntS=select(0.0,clamp(skelFace.gest0.y,0.0,1.0),isSpk0Gest);
-        let poseIdS=select(0u,u32(clamp(floor(select(skelFace.gest1.y,skelFace.gest1.x,side>0.0)+0.5),0.0,9.0)),isSpk0Gest);
+        let useEmS=emActiveS&&emIntS>0.12;
+        let gIntS=select(select(0.0,clamp(skelFace.gest0.y,0.0,1.0),isSpk0Gest),max(select(0.0,clamp(skelFace.gest0.y,0.0,1.0),isSpk0Gest),emIntS),useEmS);
+        let gestPoseS=select(0u,u32(clamp(floor(select(skelFace.gest1.y,skelFace.gest1.x,side>0.0)+0.5),0.0,9.0)),isSpk0Gest);
+        let poseIdS=select(gestPoseS,skelEmoteHandPose(emIdS,side,emFlairS),useEmS);
         let hp=humanHandPoseAngles(poseIdS,1u,0.16);
         let cT=mix(0.16,hp.x,gIntS);let sT=mix(0.08,hp.y,gIntS);
         let tAxis=normalize(ctrPar.xyz-pivot+vec3f(side*0.01,0.0,0.01));
@@ -452,7 +489,9 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
       // anatomical knuckle condyles (p1=MCP, p2=PIP, p3=DIP) -> 0.0 mm gap between carpals, metacarpals & phalanges!
       let digitU=u32(floor(param*0.1+0.01));
       let rankU=u32(floor(param-f32(digitU)*10.0+0.5));
-      let gIntS=select(0.0,clamp(skelFace.gest0.y,0.0,1.0),isSpk0Gest);
+      let useEmS=emActiveS&&emIntS>0.12;
+      let gIntBase=select(0.0,clamp(skelFace.gest0.y,0.0,1.0),isSpk0Gest);
+      let gIntS=select(gIntBase,max(gIntBase,emIntS),useEmS);
       // Match crewContinuumStand's automatic same-side pointing arm hand swap when aiming left vs right!
       var poseRaw=select(skelFace.gest1.y,skelFace.gest1.x,side>0.0);
       if(isSpk0Gest&&u32(clamp(floor(skelFace.gest0.x+0.5),0.0,11.0))==3u&&skelFace.gestAim.w>0.15){
@@ -466,7 +505,8 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
           poseRaw=select(0.0,select(2.0,ptP,ptP>0.5),(side>0.0)==wantL);
         }
       }
-      let poseIdS=select(0u,u32(clamp(floor(poseRaw+0.5),0.0,9.0)),isSpk0Gest);
+      let gestPoseS=select(0u,u32(clamp(floor(poseRaw+0.5),0.0,9.0)),isSpk0Gest);
+      let poseIdS=select(gestPoseS,skelEmoteHandPose(emIdS,side,emFlairS),useEmS);
       let relaxS=0.14+0.055*f32(max(digitU,2u)-2u)+0.018*sin(wgBreath.z+f32(digitU)*0.55+side);
       let hp=humanHandPoseAngles(poseIdS,digitU,relaxS);
       let curlT=mix(select(relaxS,0.16,digitU==1u),hp.x,gIntS);
