@@ -31,11 +31,12 @@ export const CREW_CONTINUUM_JOINT_PIECE = Object.freeze(CREW_JOINT_NAMES.map((na
 // and skin are worn as they were made; cloth and hair take each person's own colours.
 export const CREW_CONTINUUM_REGIONS = Object.freeze(['paint', 'shirt', 'trousers', 'skin', 'hair']);
 
-// The twelve bodies, and who wears each.
+// The thirteen bodies, and who wears each.
 export const CREW_CONTINUUM_BODIES = Object.freeze([
   { id: 'sailor-male', sex: 'male', role: 'hand' },
   { id: 'villager-female', sex: 'female', role: 'hand' },
   { id: 'captain', sex: 'male', role: 'captain' },
+  { id: 'captain-female', sex: 'female', role: 'captain' },
   { id: 'soldier', sex: 'male', role: 'soldier' },
   { id: 'algonquian-male', sex: 'male', role: 'algonquian' },
   { id: 'algonquian-female', sex: 'female', role: 'algonquian' },
@@ -96,6 +97,13 @@ export const CREW_CONTINUUM_ASSETS = Object.freeze({
     'atlas.bin.gz': 'assets/crew/continuum/captain/atlas.bin.gz',
     'albedo.bc7.bin.gz': 'assets/crew/continuum/captain/albedo.bc7.bin.gz',
     'albedo.astc.bin.gz': 'assets/crew/continuum/captain/albedo.astc.bin.gz',
+  }),
+  'captain-female': Object.freeze({
+    'manifest.json': 'assets/crew/continuum/captain-female/manifest.json',
+    'body.glb': 'assets/crew/continuum/captain-female/body.glb',
+    'atlas.bin.gz': 'assets/crew/continuum/captain-female/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/crew/continuum/captain-female/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/crew/continuum/captain-female/albedo.astc.bin.gz',
   }),
   'soldier': Object.freeze({
     'manifest.json': 'assets/crew/continuum/soldier/manifest.json',
@@ -225,6 +233,13 @@ export const CREW_CONTINUUM_MOBILE_ASSETS = Object.freeze({
     'atlas.bin.gz': 'assets/mobile-continuum/crew/captain/atlas.bin.gz',
     'albedo.bc7.bin.gz': 'assets/mobile-continuum/crew/captain/albedo.bc7.bin.gz',
     'albedo.astc.bin.gz': 'assets/mobile-continuum/crew/captain/albedo.astc.bin.gz',
+  }),
+  'captain-female': Object.freeze({
+    'manifest.json': 'assets/mobile-continuum/crew/captain-female/manifest.json',
+    'body.glb': 'assets/crew/continuum/captain-female/body.glb',
+    'atlas.bin.gz': 'assets/mobile-continuum/crew/captain-female/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/mobile-continuum/crew/captain-female/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/mobile-continuum/crew/captain-female/albedo.astc.bin.gz',
   }),
   'soldier': Object.freeze({
     'manifest.json': 'assets/mobile-continuum/crew/soldier/manifest.json',
