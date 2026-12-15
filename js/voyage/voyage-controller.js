@@ -146,8 +146,9 @@ export function createVoyageController(cfg) {
   // Not `storage`: that one holds the voyage alone, whatever key it is handed.
   const hudPrefs = () => { try { return globalThis.localStorage ?? null; } catch { return null; } };
   const hudFolded = () => { try { return hudPrefs()?.getItem(HUD_FOLDED_KEY) === '1'; } catch { return false; } };
-  const hudRestsOpen = () => !hudCompact() && !hudFolded();
-  let hudExpanded = false, hudAutoExpanded = false;
+  const isMooredInPort = () => Boolean(cfg.isMoored?.() || (boat.mooringRestraint ?? 0) > 0.08);
+  const hudRestsOpen = () => !hudCompact() && !hudFolded() && !voyage?.passive && !isMooredInPort();
+  let hudExpanded = false, hudAutoExpanded = false, hudMooredState = null;
 
   let voyage = null;
   const helmsman = createHelmsman({ engaged: false });
@@ -163,6 +164,7 @@ export function createVoyageController(cfg) {
   let toastTimer = 0;
   let lastAdvice = null;
   let manualHelm = false;
+  let courseExplicitlyOrdered = false;
   let lastAstroRevision = astronomy?.revision ?? -1;
   let respectManualSky = false;
 
@@ -275,7 +277,10 @@ export function createVoyageController(cfg) {
       dock.append(toggle);
     }
     // Notices at the head of the screen stack below whatever the HUD occupies.
-    const publishBottom = () => document.documentElement.style.setProperty('--voyage-hud-bottom', `${root.hidden ? 0 : root.getBoundingClientRect().bottom}px`);
+    const publishBottom = () => {
+      const bottom = root.hidden ? 0 : Math.ceil(root.getBoundingClientRect().bottom);
+      document.documentElement.style.setProperty('--voyage-hud-bottom', `${bottom}px`);
+    };
     const hudBounds = new ResizeObserver(publishBottom);
     hudBounds.observe(root);
     hudBounds.observe(document.documentElement);
@@ -324,7 +329,13 @@ export function createVoyageController(cfg) {
         },
       });
     }
-    return { root, toggle, hide, warpButtons, canvasSel, beat, resetBtn };
+    return { root, toggle, hide, warpButtons, canvasSel, beat, resetBtn, publishBottom };
+  }
+
+  function syncHudBottom() {
+    if (!hud?.publishBottom) return;
+    hud.publishBottom();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(hud.publishBottom);
   }
 
   function setHudVisible(visible) {
@@ -334,10 +345,11 @@ export function createVoyageController(cfg) {
     if (hud.toggle) hud.toggle.hidden = !visible;
     if (!visible) setHudExpanded(false);
     else if (!shown) restHud();
+    syncHudBottom();
   }
 
   // The panel as it stands when nothing calls for it: open on a roomy screen unless the player folded it, shut on a
-  // compact one. A call still waiting for its answer keeps it open, and lets it fold again once answered.
+  // compact one or while moored/passive in port. A call still waiting for its answer keeps it open, and lets it fold again once answered.
   function restHud() {
     if (!hud) return;
     const calling = !hud.root.querySelector('.voyage-callout').hidden;
@@ -357,6 +369,7 @@ export function createVoyageController(cfg) {
     controlIcon(hud.hide, open ? (compact ? 'close' : 'fold') : 'unfold', open ? 'Hide voyage' : 'Show voyage');
     document.body.classList.toggle('voyage-open', open);
     if (open) hud.root.scrollTop = 0;
+    syncHudBottom();
   }
 
   function showToast(text, seconds = 6) {
@@ -365,6 +378,7 @@ export function createVoyageController(cfg) {
     t.textContent = text;
     t.hidden = false;
     toastTimer = seconds;
+    syncHudBottom();
   }
 
   function showCallout(interrupt) {
@@ -374,6 +388,7 @@ export function createVoyageController(cfg) {
       box.hidden = true;
       box.innerHTML = '';
       if (hudAutoExpanded) setHudExpanded(false);
+      syncHudBottom();
       return;
     }
     setHudVisible(true);
@@ -392,6 +407,7 @@ export function createVoyageController(cfg) {
       actions.append(b);
     }
     actions.querySelector('button')?.focus({ preventScroll: true });
+    syncHudBottom();
   }
 
   function beginEncounterPursuit(enc, mode = 'fight') {
@@ -817,8 +833,17 @@ export function createVoyageController(cfg) {
       if ((!astronomy || astronomy.mode === 'manual' || respectManualSky) && (P?.sunElev ?? 32) > 2) {
         alignDateToDaylightIfNight(voyage, (P?.sunAzim ?? 135) > 180 ? 14.2 : 9.8);
       }
+      // If a charter/destination was already chosen while passive (before casting off), shape the
+      // helmsman's course toward it instead of locking onto the stale dock heading.
+      const dest = voyage.destination;
+      const navPos = voyage.dr ?? voyage.true;
+      if (!courseExplicitlyOrdered && dest && Number.isFinite(dest.lat) && Number.isFinite(dest.lon) && navPos && Number.isFinite(navPos.lat) && Number.isFinite(navPos.lon)) {
+        const brgTrue = rhumbBearing(navPos.lat, navPos.lon, dest.lat, dest.lon);
+        voyage.compassCourse = voyageWrap360(brgTrue - (voyage.pilot?.variationEstimate ?? voyage.variation ?? 0));
+      }
       orderCourse(helmsman, voyage.compassCourse, { beat: helmsman.beat });
       beginScene({ showHud: true });
+      if (hud && !hud.root.hidden) restHud();
     }
   }
   let lastStepRate = 1;
@@ -957,13 +982,17 @@ export function createVoyageController(cfg) {
     emit('change');
   }
   function orderCompassCourse(compassDeg, { beat, keepWaypoints = false } = {}) {
+    courseExplicitlyOrdered = true;
     promoteActive();
     setHudVisible(true);
     if (!keepWaypoints && voyage) voyage.followingWaypoints = false;
     orderCourse(helmsman, compassDeg, { beat: beat ?? helmsman.beat });
     voyage.compassCourse = helmsman.compassCourse;
     manualHelm = false;
+    if (isMooredInPort()) helmsman.status = 'Moored · course ready';
     addLog(voyage, `Ordered the helmsman to steer ${compassPointName(helmsman.compassCourse)} by the compass.`, 'order');
+    persistNow();
+    updateHud();
     emit('change');
   }
   function setDestination(target) {
@@ -1014,6 +1043,7 @@ export function createVoyageController(cfg) {
   function sailWaypoints() {
     if (!voyage) start({ passive: false });
     if (!voyage || !Array.isArray(voyage.waypoints) || voyage.waypoints.length === 0) return false;
+    courseExplicitlyOrdered = true;
     promoteActive();
     setHudVisible(true);
     voyage.followingWaypoints = true;
@@ -1218,6 +1248,8 @@ export function createVoyageController(cfg) {
     orderCourse(helmsman, voyage.compassCourse);
     helmsman.engaged = !passive;
     manualHelm = passive;
+    courseExplicitlyOrdered = !passive;
+    hudMooredState = isMooredInPort();
     encounterDirector = createEncounterDirector({ seed: voyage.seed ^ 0x1550cafe });
     attachExistingTerrain();
     probe.prefetch?.(voyage.true.lat, voyage.true.lon, 190).catch(() => {});
@@ -1237,6 +1269,8 @@ export function createVoyageController(cfg) {
     orderCourse(helmsman, voyage.compassCourse);
     helmsman.engaged = !voyage.passive;
     manualHelm = Boolean(voyage.passive);
+    courseExplicitlyOrdered = !voyage.passive;
+    hudMooredState = isMooredInPort();
     encounterDirector = encounterDirector ?? createEncounterDirector({ seed: voyage.seed ^ 0x1550cafe });
     applyCanvasOrder(boat, voyage.canvas);
     approach.landHoCalled = false;
@@ -1291,7 +1325,7 @@ export function createVoyageController(cfg) {
       voyage.dr.lat = geo.lat;
       voyage.dr.lon = geo.lon;
     }
-    if (voyage.passive || voyage.distanceTrueNm < 0.05) {
+    if (voyage.passive && !courseExplicitlyOrdered && !voyage.destination && voyage.distanceTrueNm < 0.05) {
       const wasEngaged = helmsman.engaged;
       voyage.compassCourse = voyageWrap360(boat.heading - voyage.variation);
       orderCourse(helmsman, voyage.compassCourse, { beat: helmsman.beat });
@@ -1358,7 +1392,11 @@ export function createVoyageController(cfg) {
   // ------------------------------------------------------------------ Per-frame
   function steer(dt) {
     if (!voyage || manualHelm || !helmsman.engaged) return;
-    if ((boat.mooringRestraint ?? 0) > 0.08 || boat.anchorDeployed || boat.aground) return;
+    if ((boat.mooringRestraint ?? 0) > 0.08) {
+      helmsman.status = courseExplicitlyOrdered || voyage.destination ? 'Moored · course ready' : 'Moored · helm stood down';
+      return;
+    }
+    if (boat.anchorDeployed || boat.aground) return;
     steerHelmsman(helmsman, boat, dt, {
       windSpeed: P.windSpeed,
       windDirection: (P.windDir * Math.PI) / 180,
@@ -1371,6 +1409,8 @@ export function createVoyageController(cfg) {
   /** Called when the player steers by hand (A/D). The helmsman stands by until re-ordered. */
   function manualSteering(active) {
     if (!voyage) return;
+    // Rudder keys cannot turn a hull tied fast to a pier, so never clear a plotted course before cast-off.
+    if (active && isMooredInPort()) return;
     if (active && !manualHelm) {
       manualHelm = true;
       showToast('You have the helm. Press K to give it back to the helmsman ("keep her so").', 5);
@@ -1799,7 +1839,22 @@ export function createVoyageController(cfg) {
     }
     if (toastTimer > 0) {
       toastTimer -= dt;
-      if (toastTimer <= 0 && hud) hud.root.querySelector('.voyage-toast').hidden = true;
+      if (toastTimer <= 0 && hud) {
+        hud.root.querySelector('.voyage-toast').hidden = true;
+        syncHudBottom();
+      }
+    }
+    if (hud && !hud.root.hidden) {
+      const nowMoored = isMooredInPort();
+      if (hudMooredState !== null && nowMoored !== hudMooredState) {
+        const calling = !hud.root.querySelector('.voyage-callout').hidden;
+        if (!nowMoored && !voyage.passive && !hudCompact() && !hudFolded() && !hudExpanded) {
+          setHudExpanded(true);
+        } else if (nowMoored && !calling && hudExpanded) {
+          setHudExpanded(false);
+        }
+      }
+      hudMooredState = nowMoored;
     }
     updateHud();
     persist(now);
@@ -2536,16 +2591,25 @@ export function createVoyageController(cfg) {
       boat.groundingRoll = 0;
       boat.groundingPitch = 0;
       cfg.onPilotOut?.();
-      const outCompass = (bearing - (voyage.variation ?? 0) + 360) % 360;
+      const dest = (voyage.followingWaypoints && voyage.waypoints?.[0]) || voyage.destination || null;
+      const hasPlottedDest = Boolean(dest && Number.isFinite(dest.lat) && Number.isFinite(dest.lon));
+      const shapeTrue = hasPlottedDest ? rhumbBearing(out.lat, out.lon, dest.lat, dest.lon) : bearing;
+      const outCompass = (shapeTrue - (voyage.pilot?.variationEstimate ?? voyage.variation ?? 0) + 360) % 360;
       // Set voyage.compassCourse BEFORE promoteActive() so promoteActive() never overwrites it with the stale dock heading!
       voyage.compassCourse = outCompass;
       helmsman.compassCourse = outCompass;
       helmsman.engaged = true;
       manualHelm = false;
+      courseExplicitlyOrdered = true;
       if (voyage.canvas === 'furl') orderCanvas('full');
       if (voyage.passive) promoteActive();
       orderCourse(helmsman, outCompass, { beat: helmsman.beat });
-      addLog(voyage, `Dropped the pilot in open water, ${Math.round(clearKm / 5.556)} leagues off the port.`, 'order');
+      hudMooredState = false;
+      if (hud && !hud.root.hidden && hudRestsOpen() && !hudExpanded) setHudExpanded(true);
+      updateHud();
+      addLog(voyage, hasPlottedDest
+        ? `Dropped the pilot in open water, ${Math.round(clearKm / 5.556)} leagues off the port, shaping course ${compassPointName(shapeTrue)} for ${dest.name || 'our destination'}.`
+        : `Dropped the pilot in open water, ${Math.round(clearKm / 5.556)} leagues off the port.`, 'order');
       emit('change');
       return { bearing, lat: out.lat, lon: out.lon };
     },

@@ -729,6 +729,8 @@ export function buildNpcLiveInstruction({ character = {}, card = null, doing = '
  * Browser Gemini 4 Live controller: manages one active live conversation at a time,
  * streaming mic PCM up and 24 kHz PCM down straight through `facialSpeech`'s AnalyserNode.
  */
+const GEMINI_LIVE_UNAVAILABLE_ENDPOINTS = new Set();
+
 export function createGeminiLiveController({
   tokenEndpoint = './api/live-token',
   fetchFn = typeof fetch === 'function' ? fetch.bind(globalThis) : null,
@@ -755,6 +757,8 @@ export function createGeminiLiveController({
   let micActive = false;
   let sessionSeq = 0;
   let pendingEnd = null; // { reason, farewellNote, onEnded, turnDone, timerId }
+  let endpointUnavailable = false;
+  const isDefaultFetch = typeof globalThis.fetch === 'function' && fetchFn === globalThis.fetch;
 
   function clearPendingEnd() {
     if (pendingEnd?.timerId) clearTimeout(pendingEnd.timerId);
@@ -972,7 +976,13 @@ export function createGeminiLiveController({
     if (!fetchFn || !WebSocketCtor) {
       const msg = 'Browser WebSocket/Fetch unavailable for Gemini Live.';
       onError?.(msg);
-      return { ok: false, error: msg };
+      return { ok: false, unavailable: true, error: msg };
+    }
+    const isFileOrigin = typeof location !== 'undefined' && location.protocol === 'file:';
+    if (isFileOrigin || endpointUnavailable || (isDefaultFetch && GEMINI_LIVE_UNAVAILABLE_ENDPOINTS.has(tokenEndpoint))) {
+      disconnect({ silent: true });
+      emitState('idle', { unavailable: true, reason: 'Live voice is unavailable offline.' });
+      return { ok: false, unavailable: true, error: 'Live voice is unavailable offline.' };
     }
     disconnect({ silent: true });
     const seq = ++sessionSeq;
@@ -992,6 +1002,13 @@ export function createGeminiLiveController({
         }),
       });
       if (seq !== sessionSeq) return { ok: false, error: 'superseded' };
+      if (tokRes.status === 404 || tokRes.status === 405 || tokRes.status === 501) {
+        endpointUnavailable = true;
+        if (isDefaultFetch) GEMINI_LIVE_UNAVAILABLE_ENDPOINTS.add(tokenEndpoint);
+        disconnect({ silent: true });
+        emitState('idle', { unavailable: true, reason: 'Live voice is unavailable on this static host.' });
+        return { ok: false, unavailable: true, status: tokRes.status, error: 'Live voice is unavailable on this static host.' };
+      }
       const tokData = await tokRes.json().catch(() => ({}));
       if (!tokRes.ok || !tokData?.token || !tokData?.wsUrl) {
         throw new Error(tokData?.error || `Live token HTTP ${tokRes.status}`);

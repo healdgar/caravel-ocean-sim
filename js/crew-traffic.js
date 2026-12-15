@@ -8,11 +8,37 @@
 import {crewDeckField,crewDeckFloor,crewDeckLineRoom,crewDeckRoom,CREW_DECK_BODY_M} from './crew-deck.js';
 import {crewTurnTowards} from './crew-motion.js';
 import {vesselVerticalScale} from './hull.js';
+import {helmDesignStation} from './boat.js';
 
 // A sailor's torso from above, from the meshes: arms hang outside this, and a brush of them is allowed.
 const CREW_BODY_HALF_WIDTH=.24,CREW_BODY_HALF_DEPTH=.19;
 // Centre to centre: clear of each other's arms, shoulders touching, and turned to fit.
 const TRAFFIC_ROOMY=.56,TRAFFIC_BY_STANDER=.545,TRAFFIC_BRUSH=.50,TRAFFIC_TURNED=.40,TRAFFIC_SQUEEZED=.32,TRAFFIC_SQUEEZE_AFTER=4,TRAFFIC_SQUEEZE_FOR=2;
+// First-person deck camera keep-out: hands must never walk into the captain's face at 30 cm.
+export const CREW_CAMERA_KEEP_OUT_M = 1.05;
+export const CREW_CAMERA_HARD_M = 0.85;
+
+function crewTrafficIsPlayerCaptain(o, boat) {
+  if (!boat?.enabled || boat.viewStation === 'crows-nest' || boat.playerCaptain?.ashore) return false;
+  return Boolean(o && (o.role === 'Captain' || o.roles?.includes?.('captain') || o.id === 'ines'));
+}
+
+export function crewTrafficCameraAnchor(boat) {
+  if (!boat?.enabled || boat.viewStation === 'crows-nest' || boat.playerCaptain?.ashore) return null;
+  const sx = Math.max(0.25, (boat.beam || 3.6) / 3.6);
+  const sy = vesselVerticalScale(boat);
+  const sz = Math.max(0.5, (boat.length || 12) / 12);
+  const pc = boat.playerCaptain;
+  if (pc && Number.isFinite(pc.x) && Number.isFinite(pc.z)) {
+    const py = Number.isFinite(pc.y) ? pc.y : crewDeckFloor(boat, pc.z, pc.x);
+    return { x: pc.x * sx, y: py * sy + 0.028, z: pc.z * sz };
+  }
+  const { baseX, baseZ } = helmDesignStation(boat);
+  const dx = baseX + (boat.deckWalkX || 0);
+  const dz = baseZ + (boat.deckWalkZ || 0);
+  const dy = crewDeckFloor(boat, dz, dx);
+  return { x: dx * sx, y: dy * sy + 0.028, z: dz * sz };
+}
 const CREW_TURN_FULL=1.05;
 const TRAFFIC_TURN_RATE=4.5,TRAFFIC_HEMMED=.8,TRAFFIC_CREEP=.1,TRAFFIC_EASE=14,TRAFFIC_TURN_ABOVE=.25,TRAFFIC_GRAZE=.003,TRAFFIC_NOT_COMING=1.2,TRAFFIC_GIVE_SECONDS=4,TRAFFIC_GIVE_CLEAR=1.25;
 // A route's check keeps a body .30 from each face of a box, corners included. Clearance measures round the corners, so it can vouch only from .30 times root two, and half a cell.
@@ -249,7 +275,7 @@ function crewTrafficRoundable(field,boat,o,sideX,sideZ){
   return true;
 }
 // How close another body may be let, as they stand, to one who has turned his shoulders to go by.
-const crewTrafficHard=(s,o,dx,dz)=>s.trafficSqueeze>0?TRAFFIC_SQUEEZED:Math.max(TRAFFIC_TURNED-.02,crewBodyHalf(o,dx,dz)+CREW_BODY_HALF_DEPTH-.03);
+const crewTrafficHard=(s,o,dx,dz,boat)=>crewTrafficIsPlayerCaptain(o,boat)?CREW_CAMERA_HARD_M:(s.trafficSqueeze>0?TRAFFIC_SQUEEZED:Math.max(TRAFFIC_TURNED-.02,crewBodyHalf(o,dx,dz)+CREW_BODY_HALF_DEPTH-.03));
 // May a body step here? Solid things by the clearance, or, below what that can vouch for, by the exact check: along the
 // route, or away from what is near. Bodies by what they are standing like, unless he is drawing away from them.
 function crewTrafficAllowed(s,boat,field,x,z,nx,nz,atLeast,segmentClear){
@@ -260,8 +286,9 @@ function crewTrafficAllowed(s,boat,field,x,z,nx,nz,atLeast,segmentClear){
   for(const n of crewTrafficNear){
     const o=n.o,px=o.position[0]-nx,pz=o.position[2]-nz,d=Math.hypot(px,pz);
     if(d>=n.d-1e-6||o.casualtyState==='fallen')continue;
+    const hard=crewTrafficHard(s,o,px,pz,boat);
     // Going by a shoulder closes on it a little, for a moment, and that is all right. Walking into it is not.
-    if(d<crewTrafficHard(s,o,px,pz)-TRAFFIC_GRAZE*4||(d<crewTrafficHard(s,o,px,pz)&&d<n.d-TRAFFIC_GRAZE))return false;
+    if(d<hard-TRAFFIC_GRAZE*4||(d<hard&&d<n.d-TRAFFIC_GRAZE))return false;
   }
   return true;
 }
@@ -344,19 +371,35 @@ export function crewTrafficStep(s,company,boat,{x,z,toX,toZ,speed,dt,segmentClea
   // Who is near, on this deck, and might be met within a couple of seconds?
   crewTrafficNear.length=0;
   let threat=false;
+  const camAnchor = crewTrafficCameraAnchor(boat);
+  let sawPlayerCaptain = false;
   for(const o of company.crew){
     if(o===s||!o.position||o.overboard||o.aloftFall||(o.job?.rung??0)>0)continue;
     if(Math.abs(o.position[1]-s.position[1])>1.2)continue;
     // A man lying on the deck is gone round if there is room and stepped over if not. He keeps no one from taking his place.
     if(o.casualtyState==='fallen'&&(s.trafficSqueeze>0||Math.hypot(o.position[0]-toX,o.position[2]-toZ)<.7))continue;
-    const px=o.position[0]-x,pz=o.position[2]-z,d=Math.hypot(px,pz);
+    const isCamCap = crewTrafficIsPlayerCaptain(o, boat);
+    if (isCamCap) sawPlayerCaptain = true;
+    const ox = isCamCap && camAnchor ? camAnchor.x : o.position[0];
+    const oz = isCamCap && camAnchor ? camAnchor.z : o.position[2];
+    const px=ox-x,pz=oz-z,d=Math.hypot(px,pz);
     if(d>TRAFFIC_SIGHT)continue;
-    const moving=crewTrafficMoving(o),ovx=moving?o.trafficVx??0:0,ovz=moving?o.trafficVz??0:0;
+    const moving=!isCamCap&&crewTrafficMoving(o),ovx=moving?o.trafficVx??0:0,ovz=moving?o.trafficVz??0:0;
     const rx=prefX-ovx,rz=prefZ-ovz,r2=rx*rx+rz*rz,t=r2>1e-9?Math.max(0,Math.min(TRAFFIC_LOOK_TIME,(px*rx+pz*rz)/r2)):0,gap=Math.hypot(px-rx*t,pz-rz*t);
-    // Closing on them is the concern. Someone already near and not getting nearer is only someone to keep in mind.
-    // Going by someone at arm's length is enough for a body standing still, and more is wanted of two on the move.
-    if(gap<(moving?TRAFFIC_ROOMY:TRAFFIC_BY_STANDER)&&gap<d-.003){threat=true;crewTrafficNote(o,px,pz,d,t,moving,ovx,ovz,gap);}
-    else if(d<1.4)crewTrafficNote(o,px,pz,d,t,moving,ovx,ovz,gap);
+    const keepRadius = isCamCap ? CREW_CAMERA_KEEP_OUT_M : (moving ? TRAFFIC_ROOMY : TRAFFIC_BY_STANDER);
+    if(gap<keepRadius&&gap<d-.003){threat=true;crewTrafficNote(o,px,pz,d,t,moving,ovx,ovz,gap);}
+    else if(d<(isCamCap?CREW_CAMERA_KEEP_OUT_M+0.5:1.4))crewTrafficNote(o,px,pz,d,t,moving,ovx,ovz,gap);
+  }
+  if (camAnchor && !sawPlayerCaptain && !crewTrafficIsPlayerCaptain(s, boat) && Math.abs(camAnchor.y - s.position[1]) <= 1.2) {
+    const px = camAnchor.x - x, pz = camAnchor.z - z, d = Math.hypot(px, pz);
+    if (d <= TRAFFIC_SIGHT) {
+      const r2 = prefX * prefX + prefZ * prefZ;
+      const t = r2 > 1e-9 ? Math.max(0, Math.min(TRAFFIC_LOOK_TIME, (px * prefX + pz * prefZ) / r2)) : 0;
+      const gap = Math.hypot(px - prefX * t, pz - prefZ * t);
+      const phantomCap = { role: 'Captain', position: [camAnchor.x, camAnchor.y, camAnchor.z], casualState: 'able' };
+      if (gap < CREW_CAMERA_KEEP_OUT_M && gap < d - 0.003) { threat = true; crewTrafficNote(phantomCap, px, pz, d, t, false, 0, 0, gap); }
+      else if (d < CREW_CAMERA_KEEP_OUT_M + 0.5) crewTrafficNote(phantomCap, px, pz, d, t, false, 0, 0, gap);
+    }
   }
   if(!threat&&!holding){
     s.shoulderTurnTarget=0;
@@ -373,7 +416,7 @@ export function crewTrafficStep(s,company,boat,{x,z,toX,toZ,speed,dt,segmentClea
     const last=lane?.samples.at(-1),rightX=-dirZ,rightZ=dirX;
     for(const n of crewTrafficNear){
       const o=n.o;
-      if(n.moving||o.job||n.d>1.8||n.gap>=.5||n.t<=0||o.seatedPose)continue;
+      if(n.moving||o.job||n.d>1.8||n.gap>=.5||n.t<=0||o.seatedPose||crewTrafficIsPlayerCaptain(o,boat))continue;
       const onGoal=last&&Math.hypot(o.position[0]-last.x,o.position[2]-last.z)<TRAFFIC_ROOMY;
       if(onGoal||!(crewTrafficRoundable(field,boat,o,rightX,rightZ)||crewTrafficRoundable(field,boat,o,-rightX,-rightZ))){ask=o;break;}
     }
@@ -409,8 +452,10 @@ export function crewTrafficStep(s,company,boat,{x,z,toX,toZ,speed,dt,segmentClea
     let count=0;
     for(const n of crewTrafficNear){
       const o=n.o,hurt=o.casualtyState==='fallen';
-      const combined=Math.max(hurt?TRAFFIC_TURNED*.6:crewTrafficHard(s,o,n.px,n.pz),Math.min(radius,n.d-.002));
-      const share=!n.moving?1:crewTrafficUrgency(s)===crewTrafficUrgency(o)?.5:crewTrafficUrgency(s)>crewTrafficUrgency(o)?.15:.85;
+      const isCamCap=crewTrafficIsPlayerCaptain(o,boat);
+      const targetRad=isCamCap?CREW_CAMERA_KEEP_OUT_M:radius;
+      const combined=Math.max(hurt?TRAFFIC_TURNED*.6:crewTrafficHard(s,o,n.px,n.pz,boat),Math.min(targetRad,n.d-.002));
+      const share=(isCamCap||!n.moving)?1:crewTrafficUrgency(s)===crewTrafficUrgency(o)?.5:crewTrafficUrgency(s)>crewTrafficUrgency(o)?.15:.85;
       crewTrafficPlane(count++,n.px,n.pz,vx,vz,n.ovx,n.ovz,combined,n.moving?TRAFFIC_MOVING_HORIZON:TRAFFIC_STILL_HORIZON,share);
     }
     count=crewTrafficWall(count,field,boat,x,z,.3,routeX,routeZ);
@@ -465,7 +510,7 @@ export function crewTrafficStep(s,company,boat,{x,z,toX,toZ,speed,dt,segmentClea
   let hemmed=false;
   if(blocked)for(const n of crewTrafficNear)if(n.d<TRAFFIC_HEMMED){
     hemmed=true;
-    if(!ask&&s.job&&!n.moving&&!n.o.job&&!n.o.seatedPose&&n.o.casualtyState!=='fallen')ask=n.o;
+    if(!ask&&s.job&&!n.moving&&!n.o.job&&!n.o.seatedPose&&n.o.casualtyState!=='fallen'&&!crewTrafficIsPlayerCaptain(n.o,boat))ask=n.o;
     // Nose to nose with someone who goes first: he steps out of their way.
     if(!s.trafficGive&&crewTrafficWalking(n.o)&&crewTrafficOutranks(n.o,false,s,false)&&!crewTrafficGiveWay(s,n.o,field,boat,x,z,segmentClear)&&lane){
       // Nowhere to stand aside: he goes back the way he came.

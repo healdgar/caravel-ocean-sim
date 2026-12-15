@@ -77,7 +77,15 @@ export function mateTopics(about, most = 6) {
   if (news?.length || now?.voyage?.log?.length) add('news', port ? 'What is the talk?' : 'What of late?');
   if ((port || about?.intel?.stale) && market?.length) add('trade', port ? 'What sells here?' : 'What were prices?');
   if (now?.realm) add('realm', port ? 'Who rules here?' : 'How stood the realm?');
-  if (now?.realm?.palace || town?.palace) add('royal', 'Where does the Queen keep court?');
+  if (now?.realm?.palace || town?.palace) {
+    const monarchTitle = String(now?.realm?.monarch ?? town?.monarch ?? '');
+    const royalLabel = /\b(queen|rainha|reina|empress)\b/i.test(monarchTitle)
+      ? 'Where does the Queen keep court?'
+      : /\b(king|rei|rey|dom|emperor)\b/i.test(monarchTitle)
+        ? 'Where does the King keep court?'
+        : 'Where does the Crown keep court?';
+    add('royal', royalLabel);
+  }
   if (now?.ship && (now.ship.foodDays != null || now.captain?.coin != null)) add('stores', 'How are our stores?');
   if (mate?.model && mate.about) { add('self', 'Tell me of yourself'); if (mate.about.spouse || mate.about.children || mate.about.head) add('home', 'Who waits for you at home?'); }
   if (port && where.living && !mate?.model) add('sign', 'Who here would sign on as mate?');
@@ -182,7 +190,7 @@ const SAY = {
     if (!isLisbon && !realm.monarch) {
       return `I know of no royal palace at ${placeName}, captain; in Lisboa the Crown keeps court at the waterfront Paço da Ribeira on Terreiro do Paço and the hilltop Alcáçova of Castelo de São Jorge.`;
     }
-    const base = `In Lisboa the Crown keeps court down by the Tagus at the waterfront Paço da Ribeira on Terreiro do Paço, right beside the Casa da Índia and the Ribeira das Naus — where King Manuel I brought the royal household down from the hilltop Alcáçova of Castelo de São Jorge in 1511, and where Queen Catarina of Austria and King João III keep the 1550 royal apartments, while the old Paço da Alcáçova (Alcázar de Lisboa) still crowns the castle hill above Alfama. In our realm's rolls, ${monarch} reigns and walks between the Paço da Ribeira terrace and the Alcáçova Keep.`;
+    const base = `In Lisboa the Crown keeps court down by the Tagus at the waterfront Paço da Ribeira on Terreiro do Paço, right beside the Casa da Índia and the Ribeira das Naus — where King Manuel I brought the royal household down from the hilltop Alcáçova of Castelo de São Jorge in 1511, and where King João III and Queen Catarina of Austria keep the 1550 royal apartments, while the old Paço da Alcáçova (Alcázar de Lisboa) still crowns the castle hill above Alfama. In our realm's rolls, ${monarch} reigns and walks between the Paço da Ribeira terrace and the Alcáçova Keep.`;
     return wrapStaleCounsel(whole, base);
   },
   trade(whole) {

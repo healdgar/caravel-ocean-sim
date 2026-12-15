@@ -2,6 +2,9 @@
 // Living port charters and contracts driven by Castle & Commons board state,
 // epistemic market intelligence, and historical port geography. Pure module: no DOM or GPU.
 import { goodsInSeason, marketQuote, marketRegion } from './career-trade.js';
+import { NM_PER_LEAGUE } from './voyage/passage.js';
+
+const charterLeagues = (nm) => Math.max(1, Math.round(nm / NM_PER_LEAGUE));
 
 export const CHARTER_KINDS = Object.freeze({
   SHORTAGE: 'shortage',
@@ -390,7 +393,7 @@ export function generatePortCharters({
       id: `chg:${port.id}:${cand.port.id}:${good.id}:${dayBucket}`,
       kind: CHARTER_KINDS.SHORTAGE,
       title: `Supply Charter · ${good.name} to ${cand.port.name}`,
-      summary: `Carry ${tonnes} t of ${good.name.toLowerCase()} to ${cand.port.name} (${Math.round(cand.distanceNm / 3)} leagues) within ${days} days${petitionHook}.`,
+      summary: `Carry ${tonnes} t of ${good.name.toLowerCase()} to ${cand.port.name} (${charterLeagues(cand.distanceNm)} leagues) within ${days} days${petitionHook}.`,
       issuerPortId: port.id,
       issuerPortName: port.name,
       authority,
@@ -429,7 +432,7 @@ export function generatePortCharters({
       id: `dsp:${port.id}:${picked.port.id}:${dayBucket}`,
       kind: CHARTER_KINDS.DISPATCH,
       title: `Crown Dispatch to ${picked.port.name}`,
-      summary: `Carry ${who}${aboutText} to the factor at ${picked.port.name} (${Math.round(picked.distanceNm / 3)} leagues) within ${days} days. Takes no hold space.`,
+      summary: `Carry ${who}${aboutText} to the factor at ${picked.port.name} (${charterLeagues(picked.distanceNm)} leagues) within ${days} days. Takes no hold space.`,
       issuerPortId: port.id,
       issuerPortName: port.name,
       authority,
@@ -458,7 +461,7 @@ export function generatePortCharters({
   const bountyDays = 45;
   const bountyReward = liveCamp ? Math.min(600, 260 + Math.round((liveCamp.raids ?? 0) * 25 + (liveCamp.members ?? 10) * 6)) : 280;
   const patrol = computeCorsairPatrolZone(port, `${dayBucket}|${kingName || 'corsair'}`, isLand, kingName);
-  const patrolLeagues = Math.max(1, Math.round(patrol.distanceNm / 3));
+  const patrolLeagues = charterLeagues(patrol.distanceNm);
   offers.push({
     id: `bnt:${port.id}:${kingName || 'corsair'}:${dayBucket}`,
     kind: CHARTER_KINDS.BOUNTY,
@@ -508,7 +511,7 @@ export function generatePortCharters({
         id: `vnt:${port.id}:${longCand.port.id}:${longGood.id}:${dayBucket}`,
         kind: CHARTER_KINDS.SHORTAGE,
         title: `Ocean Venture · ${longGood.name} to ${longCand.port.name}`,
-        summary: `Long-haul venture: deliver ${tonnes} t of ${longGood.name.toLowerCase()} across ${Math.round(longCand.distanceNm / 3)} leagues to ${longCand.port.name} within ${days} days.`,
+        summary: `Long-haul venture: deliver ${tonnes} t of ${longGood.name.toLowerCase()} across ${charterLeagues(longCand.distanceNm)} leagues to ${longCand.port.name} within ${days} days.`,
         issuerPortId: port.id,
         issuerPortName: port.name,
         authority,
