@@ -85,6 +85,7 @@ CREW_BODIES = [
     ("sailor-male", "male"),
     ("villager-female", "female"),
     ("captain", "male"),
+    ("captain-female", "female"),
     ("soldier", "male"),
     ("algonquian-male", "male"),
     ("algonquian-female", "female"),
