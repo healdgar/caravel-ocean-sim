@@ -1694,7 +1694,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   // the model's own, which stand clear of them.
   const landmarkBlocked = (f) => hitsRiverCorridor(f, 0.5) || segs.some(
     f.x, f.z, Math.hypot(f.w, f.d) * 0.5 + 10,
-    (g) => (g.road || g.kind === 'road' || g.kind === 'mstreet' || g.kind === 'street' || g.kind === 'grid' || g.kind === 'wallst') && segRectDist(f, g.ax, g.az, g.bx, g.bz) < g.hw + 0.5,
+    (g) => (g.road || g.lane || g.kind === 'road' || g.kind === 'mstreet' || g.kind === 'street' || g.kind === 'grid' || g.kind === 'wallst' || g.kind === 'lane' || g.kind === 'alley') && segRectDist(f, g.ax, g.az, g.bx, g.bz) < g.hw + 0.5,
   );
   const landmarks = layPlaceLandmarks({ port: baked.port, year: baked.year ?? region.year ?? 1550, region, heightAt, inlandAt: shoreAt, inside, taken, blocked: landmarkBlocked, keep, occupy, seatBlock, pushBlock, pushTyped, typedTypes, rr });
 
@@ -1834,25 +1834,95 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
   };
 
   // The street front of a house of trade: fixed to its front wall (`f`, the house as it is drawn), hung out over the street.
+  // Enforces vertical pentice-vs-sign separation on low 1-storey facades and real street-width / opposing-sign clearance
+  // so signs never disappear inside low awnings or clip into opposing walls or adjacent shops.
+  const frontOverhangs = makeHash(8);
   const standFront = (k, f, floor, wallH, extraMural = false) => {
     const arch = arches[kinds[k * 6 + 1]], look = BOARD_STREETFRONT[arch === 'burgher' && quarter && quarter[k] === market ? 'shop' : arch];
     if (!look) return;
     // Suppress urban retail shop-awnings on extra-mural country road spokes; wayside inns/smithies keep only signs or bushes.
     if (extraMural && !look.sign && !look.bush) return;
     const hue = form[k * 3 + 2], hu = hue > 0 && hue < 1 ? hue : boardHashUnit(k, 31), side = hu > 0.5 ? 1 : -1;
-    // Under the eaves of a house of one floor; never so near the ground that a head meets them.
-    const penticeY = Math.min(BOARD_PENTICE_M, Math.max(2.25, wallH - 0.7)), signY = Math.min(BOARD_SIGN_M, Math.max(2.7, wallH - 0.3)), stakeY = Math.min(BOARD_STAKE_M, Math.max(2.9, wallH - 0.3));
-    if (look.awn && !extraMural) { const [x, z] = local(f, 0, -f.d / 2); furnish(CITY_TYPE.PENTICE, x, floor + penticeY, z, f.yaw, look.awn === true ? BOARD_CLOTHS[Math.floor(hu * 5)] : look.awn, boardHashUnit(k, 67), f.w - CITY_PENTICE.inset); }
-    if (look.sign) {
-      // Its board, and on it the picture its name calls for, or else the token of what its keeper sells, or of its trade.
-      const [x, z] = local(f, f.w * 0.36 * side, -f.d / 2), named = names && nameOf ? nameOf[k] : -1, worked = trades && tradeOf ? tradeOf[k] : -1;
+    // Measure clear corridor depth in front of this facade against standing buildings, walls, AND street width in `segs`.
+    const pointHitsOther = (px, pz, pad = 0.65) => (
+      hitsClosedWall(px, pz, pad)
+      || solids.some(px, pz, 28, (o) => o !== f && rectDist(o, px, pz) < pad)
+      || placed.some(px, pz, 24, (o) => o !== f && rectDist(o, px, pz) < pad)
+    );
+    let frontClear = 5.0;
+    for (const d of [0.8, 1.4, 2.0, 2.6, 3.2, 3.8, 4.4]) {
+      const [px, pz] = local(f, 0, -f.d / 2 - d);
+      if (pointHitsOther(px, pz, 0.35)) { frontClear = d; break; }
+    }
+    const [fx1, fz1] = local(f, 0, -f.d / 2 - 1.1);
+    let streetSpan = 5.0;
+    if (!inSquare(fx1, fz1, 2.5)) {
+      let bestD = 3.2, nearHw = 2.5;
+      segs.some(fx1, fz1, 5.0, (g) => {
+        const d = segDist(fx1, fz1, g.ax, g.az, g.bx, g.bz);
+        if (d < bestD) { bestD = d; nearHw = g.hw || 1.2; }
+        return false;
+      });
+      if (bestD < 3.2) streetSpan = nearHw * 2 + 0.6;
+    }
+    const effClear = Math.min(frontClear, streetSpan);
+    // A hanging sign spans [signY - 0.90, signY + 0.14] at z = [-1.68, 0]; a pentice spans [penticeY - 0.24, penticeY + 0.10]
+    // at z = [-1.40, 0]. On low 1-storey buildings (wallH < 3.90 m), omit the pentice completely so awnings never bury
+    // trade signs or clog narrow lanes, and bolt the sign bracket directly to the wall/eaves timber (never floating up
+    // through a sloping thatch roof!). On taller 2+ storey facades, hang the sign cleanly ABOVE the pentice roof.
+    const penticeY = Math.min(BOARD_PENTICE_M, Math.max(2.28, wallH - 0.72));
+    const canCoexist = wallH >= 3.90;
+    const signY = (look.awn && !extraMural && canCoexist)
+      ? Math.min(4.15, Math.max(penticeY + 1.08, wallH - 0.28))
+      : Math.min(BOARD_SIGN_M, Math.max(2.32, wallH - 0.06));
+    const stakeY = Math.min(BOARD_STAKE_M, Math.max(2.38, wallH - 0.08));
+    let added = false;
+    // 1. Place the trade sign first (highest street readability) in the clearest unobstructed lateral slot,
+    //    leaving >= 0.75 m tip clearance for opposite-house roof eaves overhangs across tight alleys.
+    let signSlot = null;
+    if (look.sign && effClear >= 2.45) {
+      const named = names && nameOf ? nameOf[k] : -1, worked = trades && tradeOf ? tradeOf[k] : -1;
       const sign = signPictureOf(named >= 0 ? names[named] : '', arch, worked >= 0 ? trades[worked] : null);
       const { field, ink } = sign ? boardSignPaints(look.sign, sign.tincture, boardHashUnit(k, 79)) : { field: look.sign, ink: 0 };
-      furnish(CITY_TYPE.SIGN, x, floor + signY, z, f.yaw, field, boardHashUnit(k, 71));
-      if (sign) furnish(citySignPictureType(sign.picture), x, floor + signY, z, f.yaw, ink, 0.9);
+      const candX = [f.w * 0.36 * side, -f.w * 0.36 * side, 0];
+      for (const xo of candX) {
+        const [bx, bz] = local(f, xo, -f.d / 2 - 1.15);
+        const [tx, tz] = local(f, xo, -f.d / 2 - 1.65);
+        if (pointHitsOther(bx, bz, 0.78) || pointHitsOther(tx, tz, 0.75)) continue;
+        // Stagger against opposing or neighboring signs/stakes so signs never block or clip each other.
+        if (frontOverhangs.some(bx, bz, 2.2, (oh) => oh.kind !== 'pentice' && Math.hypot(oh.x - bx, oh.z - bz) < 1.85 && Math.abs(oh.y - (floor + signY)) < 1.35)) continue;
+        const [x, z] = local(f, xo, -f.d / 2);
+        furnish(CITY_TYPE.SIGN, x, floor + signY, z, f.yaw, field, boardHashUnit(k, 71));
+        if (sign) furnish(citySignPictureType(sign.picture), x, floor + signY, z, f.yaw, ink, 0.9);
+        frontOverhangs.add({ kind: 'sign', x: bx, y: floor + signY, z: bz }, bx - 1.2, bz - 1.2, bx + 1.2, bz + 1.2);
+        signSlot = xo;
+        added = true;
+        break;
+      }
     }
-    if (look.bush) { const [x, z] = local(f, -f.w * 0.36 * side, -f.d / 2); furnish(CITY_TYPE.ALE_STAKE, x, floor + stakeY, z, f.yaw, CITY_PAINT.GREEN, boardHashUnit(k, 73)); }
-    fronts++;
+    // 2. Place shop pentice only on 2+ storey facades (wallH >= 3.90) with generous street width (>= 3.4 m).
+    if (look.awn && !extraMural && canCoexist && effClear >= 3.4) {
+      const [px, pz] = local(f, 0, -f.d / 2 - 0.95);
+      const [ex, ez] = local(f, 0, -f.d / 2 - 1.45);
+      if (!pointHitsOther(ex, ez, 0.45) && !frontOverhangs.some(px, pz, 2.4, (oh) => oh.kind === 'pentice' && Math.hypot(oh.x - px, oh.z - pz) < 2.1)) {
+        const [x, z] = local(f, 0, -f.d / 2);
+        furnish(CITY_TYPE.PENTICE, x, floor + penticeY, z, f.yaw, look.awn === true ? BOARD_CLOTHS[Math.floor(hu * 5)] : look.awn, boardHashUnit(k, 67), f.w - CITY_PENTICE.inset);
+        frontOverhangs.add({ kind: 'pentice', x: px, y: floor + penticeY, z: pz }, px - 1.6, pz - 1.6, px + 1.6, pz + 1.6);
+        added = true;
+      }
+    }
+    // 3. Place ale-stake on the side opposite the sign when street room clears its 2.1 m pole.
+    if (look.bush && effClear >= 2.5) {
+      const xo = signSlot !== null && Math.abs(signSlot) > 0.1 ? -signSlot : -f.w * 0.36 * side;
+      const [bx, bz] = local(f, xo, -f.d / 2 - 1.75);
+      if (!pointHitsOther(bx, bz, 0.45) && !frontOverhangs.some(bx, bz, 2.2, (oh) => oh.kind !== 'pentice' && Math.hypot(oh.x - bx, oh.z - bz) < 1.7)) {
+        const [x, z] = local(f, xo, -f.d / 2);
+        furnish(CITY_TYPE.ALE_STAKE, x, floor + stakeY, z, f.yaw, CITY_PAINT.GREEN, boardHashUnit(k, 73));
+        frontOverhangs.add({ kind: 'stake', x: bx, y: floor + stakeY, z: bz }, bx - 1.2, bz - 1.2, bx + 1.2, bz + 1.2);
+        added = true;
+      }
+    }
+    if (added) fronts++;
   };
   // A house on its plot `f`: of its storeys, ridge and manner, the size that best fills the plot, fronted on its street.
   // Its storeys are their own height; a house outside the walls is of one.
@@ -2560,6 +2630,250 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       break;
     }
   });
+
+  /* ---- general post-building street/path vs solid-wall solver: detour around blocking buildings or cleanly clip wall stubs ---- */
+  {
+    const deckCoords = waterfront.filter((w) => w && w.deck != null).map((w) => [w.x, w.z]);
+    const isWalkableDeck = (o) => {
+      if (!o || o.isWharf) return true;
+      for (let i = 0; i < deckCoords.length; i++) {
+        if (Math.hypot(o.x - deckCoords[i][0], o.z - deckCoords[i][1]) < 0.75) return true;
+      }
+      return false;
+    };
+    const findWallOrBuildingBlocker = (px, pz, pad = 0.32) => {
+      if (hitsClosedWall(px, pz, pad + 0.45)) return { isWall: true };
+      let hit = null;
+      solids.some(px, pz, 38, (o) => {
+        if (!isWalkableDeck(o) && rectDist(o, px, pz) < pad) { hit = o; return true; }
+        return false;
+      });
+      if (hit) return hit;
+      placed.some(px, pz, 28, (o) => {
+        if (!isWalkableDeck(o) && rectDist(o, px, pz) < pad) { hit = o; return true; }
+        return false;
+      });
+      return hit;
+    };
+    const chordClear = (ax, az, bx, bz, pad = 0.25) => {
+      const L = Math.hypot(bx - ax, bz - az), steps = Math.max(2, Math.ceil(L / 1.4));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+        if (!inside(x, z, 4) || heightAt(x, z) < 0.22) return false;
+        if (riverSegs.some(x, z, 20, (g) => segDist(x, z, g.ax, g.az, g.bx, g.bz) < g.channel + 0.4)) return false;
+        if (findWallOrBuildingBlocker(x, z, pad)) return false;
+      }
+      return true;
+    };
+    const detourAroundBuilding = (ax, az, bx, bz, obs, hw) => {
+      if (!obs || obs.isWall || !(obs.w > 0) || !(obs.d > 0)) return null;
+      const rx = obs.w * 0.5 + Math.min(hw, 2.2) + 1.15;
+      const rz = obs.d * 0.5 + Math.min(hw, 2.2) + 1.15;
+      const corners = [
+        local(obs, -rx, -rz),
+        local(obs, rx, -rz),
+        local(obs, rx, rz),
+        local(obs, -rx, rz),
+      ];
+      let cA = 0, dA = Infinity, cB = 0, dB = Infinity;
+      for (let i = 0; i < 4; i++) {
+        const da = Math.hypot(corners[i][0] - ax, corners[i][1] - az);
+        const db = Math.hypot(corners[i][0] - bx, corners[i][1] - bz);
+        if (da < dA) { dA = da; cA = i; }
+        if (db < dB) { dB = db; cB = i; }
+      }
+      const tryChain = (indices) => {
+        const pts = [[ax, az], ...indices.map((idx) => corners[idx]), [bx, bz]];
+        let len = 0;
+        for (let i = 1; i < pts.length; i++) {
+          if (!chordClear(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], 0.22)) return null;
+          len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        }
+        return { via: indices.map((idx) => corners[idx]), len };
+      };
+      const candidates = [];
+      if (cA === cB) {
+        candidates.push([cA]);
+      } else {
+        const cw = [], ccw = [];
+        for (let idx = cA; ; idx = (idx + 1) & 3) { cw.push(idx); if (idx === cB) break; }
+        for (let idx = cA; ; idx = (idx + 3) & 3) { ccw.push(idx); if (idx === cB) break; }
+        candidates.push(cw, ccw);
+      }
+      let best = null;
+      for (const ch of candidates) {
+        const res = tryChain(ch);
+        if (res && (!best || res.len < best.len)) best = res;
+      }
+      return best ? best.via : null;
+    };
+    const trimEndBackFromWall = (pts, fromStart, pullM) => {
+      if (pts.length < 2 || pullM <= 0) return pts;
+      let rem = pullM;
+      const out = fromStart ? pts.slice().reverse() : pts.slice();
+      while (out.length >= 2 && rem > 0) {
+        const a = out[out.length - 2], b = out[out.length - 1];
+        const segL = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (segL <= rem + 0.25) {
+          rem -= segL;
+          out.pop();
+        } else {
+          const t = (segL - rem) / segL;
+          out[out.length - 1] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          rem = 0;
+        }
+      }
+      return fromStart ? out.reverse() : out;
+    };
+    const polyLength = (pts) => {
+      let s = 0;
+      for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      return s;
+    };
+    const sanitizePolyline = (pts, hw) => {
+      if (!pts || pts.length < 2) return { changed: false, runs: [] };
+      // Sample polyline densely enough that no corner or narrow building wall is skipped between vertices.
+      const dense = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+        const segL = Math.hypot(bx - ax, bz - az);
+        const n = Math.max(1, Math.ceil(segL / 1.35));
+        for (let k = 0; k < n; k++) {
+          const t = k / n;
+          dense.push([ax + (bx - ax) * t, az + (bz - az) * t]);
+        }
+      }
+      dense.push(pts[pts.length - 1]);
+      const blockers = dense.map(([px, pz]) => findWallOrBuildingBlocker(px, pz, 0.35));
+      if (!blockers.some(Boolean)) return { changed: false, runs: [{ pts, clip0: false, clip1: false }] };
+      const runs = [];
+      let cur = [];
+      let curClip0 = false;
+      let i = 0;
+      while (i < dense.length) {
+        if (!blockers[i]) {
+          cur.push(dense[i]);
+          i++;
+          continue;
+        }
+        // Found a blocked span [i .. j-1].
+        const obs = blockers[i];
+        let j = i;
+        while (j < dense.length && blockers[j]) j++;
+        if (cur.length >= 1 && j < dense.length && !obs.isWall) {
+          const exitPt = cur[cur.length - 1], rePt = dense[j];
+          const via = detourAroundBuilding(exitPt[0], exitPt[1], rePt[0], rePt[1], obs, hw);
+          if (via && via.length) {
+            for (const vp of via) cur.push(vp);
+            i = j;
+            continue;
+          }
+        }
+        if (cur.length >= 2) runs.push({ pts: cur, clip0: curClip0, clip1: true });
+        cur = [];
+        curClip0 = true;
+        i = j;
+      }
+      if (cur.length >= 2) runs.push({ pts: cur, clip0: curClip0, clip1: false });
+      const pullM = Math.min(2.2, Math.max(0.85, hw * 0.75 + 0.55));
+      const cleanRuns = [];
+      for (const r of runs) {
+        let p = r.pts;
+        if (r.clip0) p = trimEndBackFromWall(p, true, pullM);
+        if (r.clip1) p = trimEndBackFromWall(p, false, pullM);
+        if (p.length < 2) continue;
+        // Thin redundant collinear 1.35 m points while keeping corners & detours sharp.
+        const simp = [p[0]];
+        for (let k = 1; k < p.length - 1; k++) {
+          const prev = simp[simp.length - 1], mid = p[k], nxt = p[k + 1];
+          const d1x = mid[0] - prev[0], d1z = mid[1] - prev[1];
+          const d2x = nxt[0] - mid[0], d2z = nxt[1] - mid[1];
+          const l1 = Math.hypot(d1x, d1z), l2 = Math.hypot(d2x, d2z);
+          if (l1 > 0.1 && l2 > 0.1 && (d1x * d2x + d1z * d2z) / (l1 * l2) > 0.998 && l1 < 12) continue;
+          simp.push(mid);
+        }
+        simp.push(p[p.length - 1]);
+        const L = polyLength(simp);
+        // Drop short dead-end stubs that terminate against a solid wall on either end.
+        if (L < 3.5 || ((r.clip0 || r.clip1) && L < 14.0 && (r.clip0 && r.clip1 || L < 10.5))) continue;
+        cleanRuns.push({ pts: simp, clip0: r.clip0, clip1: r.clip1 });
+      }
+      return { changed: true, runs: cleanRuns };
+    };
+
+    let anyStreetEdited = false;
+    const nextStreets = [];
+    for (let si = 0; si < streets.length; si++) {
+      const st = streets[si];
+      if (st.quay || !st.pts || st.pts.length < 2) { nextStreets.push(st); continue; }
+      const res = sanitizePolyline(st.pts, st.hw);
+      if (!res.changed) { nextStreets.push(st); continue; }
+      anyStreetEdited = true;
+      for (const r of res.runs) {
+        nextStreets.push({ ...st, pts: r.pts, vertexPaved: null });
+      }
+    }
+    if (anyStreetEdited) {
+      streets.splice(0, streets.length, ...nextStreets);
+    }
+    let anyRoadEdited = false;
+    const nextRoads = [];
+    for (let ri = 0; ri < roads.length; ri++) {
+      const res = sanitizePolyline(roads[ri], 2.2);
+      if (!res.changed) { nextRoads.push(roads[ri]); continue; }
+      anyRoadEdited = true;
+      for (const r of res.runs) nextRoads.push(r.pts);
+    }
+    if (anyRoadEdited) {
+      roads.splice(0, roads.length, ...nextRoads);
+    }
+    let anyLaneEdited = false;
+    const nextSanLanes = [], nextSanLanesLocal = [];
+    for (let li = 0; li < sanitizedLanes.length; li++) {
+      const [ax, az, bx, bz] = sanitizedLanes[li];
+      const res = sanitizePolyline([[ax, az], [bx, bz]], 0.95);
+      if (!res.changed) {
+        nextSanLanes.push([ax, az, bx, bz]);
+        nextSanLanesLocal.push(ax - ox, az - oz, bx - ox, bz - oz);
+        continue;
+      }
+      anyLaneEdited = true;
+      for (const r of res.runs) {
+        for (let k = 1; k < r.pts.length; k++) {
+          const [p0x, p0z] = r.pts[k - 1], [p1x, p1z] = r.pts[k];
+          nextSanLanes.push([p0x, p0z, p1x, p1z]);
+          nextSanLanesLocal.push(p0x - ox, p0z - oz, p1x - ox, p1z - oz);
+        }
+      }
+    }
+    if (anyLaneEdited) {
+      sanitizedLanes.splice(0, sanitizedLanes.length, ...nextSanLanes);
+      sanitizedLanesLocal.splice(0, sanitizedLanesLocal.length, ...nextSanLanesLocal);
+    }
+    if (anyStreetEdited || anyRoadEdited || anyLaneEdited) {
+      segs = makeHash(24);
+      for (let at = 0; at < placeSegs.length; at++) placeSegs[at].length = 0;
+      for (const st of streets) {
+        const pts = st.pts;
+        for (let i = 1; i < pts.length; i++) {
+          const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+          const seg = { ax, az, bx, bz, hw: st.hw, place: st.place, kind: st.kind, isEnd0: i === 1, isEnd1: i === pts.length - 1, streetRef: st };
+          segs.add(seg, Math.min(ax, bx) - st.hw, Math.min(az, bz) - st.hw, Math.max(ax, bx) + st.hw, Math.max(az, bz) + st.hw);
+          if (placeSegs[st.place]) placeSegs[st.place].push(seg);
+        }
+      }
+      for (const line of roads) {
+        for (let i = 1; i < line.length; i++) {
+          const [ax, az] = line[i - 1], [bx, bz] = line[i], hw = 2.6;
+          segs.add({ ax, az, bx, bz, hw, road: true }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
+        }
+      }
+      for (const [ax, az, bx, bz] of sanitizedLanes) {
+        const hw = 1.15;
+        segs.add({ ax, az, bx, bz, hw, lane: true }, Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw);
+      }
+    }
+  }
 
   /* ---- build paving ONCE from finalized sanitized streets, squares (exact polygons), roads and lanes ---- */
   for (const st of streets) {

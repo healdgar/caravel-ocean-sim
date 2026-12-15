@@ -100,19 +100,28 @@ export function layPlaceLandmarks({ port, year, region, heightAt, inlandAt, insi
       }
       continue;
     }
-    // Its site, or the nearest dry and free ground inland of it (preferring sites clear of roads & rivers, with fallback).
-    let [x, z] = [at.x, at.z], fallback = null;
-    for (let moved = 0; moved <= LANDMARK_SLIDE_M; moved += LANDMARK_STEP_M) {
-      const f = site(T, x, z, yawFacing(facing, x, z));
-      if (f) {
-        if (!blocked || !blocked(f)) { stand(name, key, type, T, f); fallback = null; break; }
-        if (!fallback) fallback = f;
-      }
+    // Its site, or the nearest dry and free ground inland or laterally along shore clear of roads & rivers (with fallback).
+    let [x, z] = [at.x, at.z], fallback = null, placedMark = false;
+    for (let moved = 0; moved <= LANDMARK_SLIDE_M && !placedMark; moved += LANDMARK_STEP_M) {
       const w = toWater(x, z);
+      const tryOffsets = w ? [0, 12, -12, 24, -24, 36, -36] : [0];
+      for (const lat of tryOffsets) {
+        const cx = lat && w ? x - w[1] * lat : x;
+        const cz = lat && w ? z + w[0] * lat : z;
+        const f = site(T, cx, cz, yawFacing(facing, cx, cz));
+        if (!f) continue;
+        if (!blocked || !blocked(f)) {
+          stand(name, key, type, T, f);
+          fallback = null;
+          placedMark = true;
+          break;
+        }
+        if (!fallback && lat === 0) fallback = f;
+      }
       if (!w) break;
       x -= w[0] * LANDMARK_STEP_M; z -= w[1] * LANDMARK_STEP_M;
     }
-    if (fallback) stand(name, key, type, T, fallback);
+    if (!placedMark && fallback) stand(name, key, type, T, fallback);
   }
   return out;
 }

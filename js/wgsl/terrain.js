@@ -1476,8 +1476,8 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
     let archLodFade=(1.0-smoothstep(320.0,900.0,camDist))*detailFade;
     var detailA=0.0;
     var detailB=0.0;
-    if(archLodFade>0.01){detailA=landOrientedDetail(world,n,dx,dy,1.45);}
-    if(microLodFade>0.01){detailB=landOrientedDetail(world+vec3f(7.3,3.1,11.9),n,dx,dy,5.2);}
+    if(archLodFade>0.01){detailA=landOrientedDetail(texWorld,texN,texDx,texDy,1.45);}
+    if(microLodFade>0.01){detailB=landOrientedDetail(texWorld+vec3f(7.3,3.1,11.9),texN,texDx,texDy,5.2);}
     var archNormalOffset=vec3f(0.0);
     var archMatIdx=8;
     var archScale=vec2f(0.65,0.65);
@@ -1495,7 +1495,7 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
     let timberGrain=select(0.0,floor(in.leafUV.x+0.001),typedBuilding&&archMatIdx==0);
     var pbr=ArchPBR(vec3f(0.5),vec3f(0.0),0.8,1.0,vec2f(0.0),vec2f(0.0),vec2f(0.0),vec3f(1.0,0.0,0.0),vec3f(0.0,-1.0,0.0));
     if(in.kind.x<13.5||in.kind.x>=14.5){
-      pbr=sampleArchMaterialPBR(archMatIdx,world,n,dx,dy,archScale,archLodFade,instYaw,timberGrain);
+      pbr=sampleArchMaterialPBR(archMatIdx,texWorld,texN,texDx,texDy,archScale,archLodFade,instYaw,timberGrain);
     }
     if(in.kind.x<10.5){
       // Kind 10: MaterialCraft-cooked dressed Iberian oak, weathered cedar & pitch-pine timber
@@ -2430,12 +2430,15 @@ fn cityRainPorosity(kind:f32)->f32{
   if(kind>=10.5){return 0.35;}
   return 0.55;
 }
-fn landSurface(in:LandVertex,pit:LandPit)->vec4f{
+fn landSurface(in:LandVertex,pit:LandPit)->vec4f{return landCitySurface(in,pit,in.world,in.normal);}
+fn landCitySurface(in:LandVertex,pit:LandPit,texWorld:vec3f,texRawN:vec3f)->vec4f{
   let world=in.world;
   let rawNLen=length(in.normal);
   let structDmg=clamp(rawNLen-1.0,0.0,1.5);
   var n=in.normal/max(rawNLen,1e-4);
+  let texN=normalize(texRawN+vec3f(0.0,1e-6,0.0));
   let dx=dpdx(world);let dy=dpdy(world);
+  let texDx=dpdx(texWorld);let texDy=dpdy(texWorld);
   let footprint=max(length(dx),length(dy));
   let detailFade=1.0-smoothstep(0.25,2.5,footprint);
   let bldgUV=clamp(vec2f(in.kind.x-20.0,in.kind.y),vec2f(0.001),vec2f(0.999));

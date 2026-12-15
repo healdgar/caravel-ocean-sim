@@ -5,6 +5,7 @@
 // (js/wgsl/terrain.js landOpaque) with a building's limewash, tiles and thatch, its age and its weathering. Its view is
 // a module of its own, the land's source its prelude (the land shades it, but does not carry it).
 import { CITY_CONTINUUM_KIND_Y, CITY_CONTINUUM_MATERIAL } from '../city-continuum.js';
+import { CITY_TYPE } from '../old-world-buildings.js';
 import { withCapturedAir } from '../water-optics.js';
 
 // A record's identity word, as a city's building holds it (f32): its tint (fract its tone, floor its limewash), or
@@ -81,6 +82,43 @@ fn cityContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   // The land reads a face's damage by its normal's length past one: raw stone or timber where a cut opened it, and
   // scorch where fire has been.
   (*v).normal=s.normal*(1.0+s.wear);
+  // Lock procedural material coordinates (texWorld / texNormal) to rotating windmill sails and watermill paddle wheels
+  // so canvas weave, stucco plaster, and oak wood grain travel rigidly with the turning blades instead of swimming in world space.
+  var texWorld=s.world;
+  var texNormal=s.normal;
+  if(s.what!=CONTINUUM_SPLAT_ENTRY&&!continuumFlagged(s.record,CONTINUUM_BROKEN)){
+    if(s.model==${CITY_TYPE.WINDMILL}u&&s.local.z< -2.76){
+      let windSpd=F.windP[0].z;
+      let omega=clamp((windSpd-0.4)*0.14,0.0,1.55);
+      let ang=F.camPos.w*omega+f32(s.record.tag.z&255u)*0.09;
+      let cA=cos(ang);let sA=sin(ang);
+      let dx=s.local.x;let dy=s.local.y-6.12;
+      let restX=dx*cA+dy*sA;let restY=6.12-dx*sA+dy*cA;
+      if(restY>2.25){
+        let restLocal=vec3f(restX,restY,s.local.z);
+        texWorld=s.world+(continuumPlace(s.record,restLocal)-continuumPlace(s.record,s.local));
+        let invQ=vec4f(-s.record.turn.xyz,s.record.turn.w);
+        let locN=continuumQuat(invQ,s.normal);
+        let restN=vec3f(locN.x*cA+locN.y*sA,-locN.x*sA+locN.y*cA,locN.z);
+        texNormal=continuumTurnNormal(s.record,restN);
+      }
+    }else if(s.model==${CITY_TYPE.WATERMILL}u&&s.local.x>4.65){
+      let ang=F.camPos.w*0.85+f32(s.record.tag.z&255u)*0.11;
+      let cA=cos(ang);let sA=sin(ang);
+      let dy=s.local.y-1.30;let dz=s.local.z-0.50;
+      let restY=1.30+dy*cA+dz*sA;let restZ=0.50-dy*sA+dz*cA;
+      if(restY<3.78&&restZ<3.20){
+        let restLocal=vec3f(s.local.x,restY,restZ);
+        texWorld=s.world+(continuumPlace(s.record,restLocal)-continuumPlace(s.record,s.local));
+        let invQ=vec4f(-s.record.turn.xyz,s.record.turn.w);
+        let locN=continuumQuat(invQ,s.normal);
+        let restN=vec3f(locN.x,locN.y*cA+locN.z*sA,-locN.y*sA+locN.z*cA);
+        texNormal=continuumTurnNormal(s.record,restN);
+      }
+    }
+  }
+  (*v).texWorld=texWorld;
+  (*v).texNormal=texNormal;
 }
 fn cityContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   // Where a far face still stands as one wall (its optical normals agree and align with its plane), keep the wall's
@@ -102,7 +140,7 @@ fn cityContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   // Far, the sun and sky its optical moments say reach what is seen of the building: the sky shut out beneath its
   // eaves, in its yards and at the foot of its towers. Near they are (1, 0, 1, 0).
   let reach=continuumOpticLight(normalize(normal),F.sunDir.xyz,v.optics);
-  return landSurface(LandVertex(v.position,v.world,normal,kind,v.leafUV),LandPit(vec3f(0.0),-1.0,vec3f(0.0),0.0,clamp(reach.x+reach.y,0.0,1.0),reach.z,0.0,1.0,0.0));
+  return landCitySurface(LandVertex(v.position,v.world,normal,kind,v.leafUV),LandPit(vec3f(0.0),-1.0,vec3f(0.0),0.0,clamp(reach.x+reach.y,0.0,1.0),reach.z,0.0,1.0,0.0),v.texWorld,v.texNormal);
 }
 `;
 
@@ -212,7 +250,7 @@ export function cityContinuumMaterial(landSource) {
   const captured = withCapturedAir(landSource);
   return Object.freeze({
     name: 'cityContinuum', prelude: (pass) => (pass === 'capture' ? captured : landSource), core: true, data: CITY_CONTINUUM_DATA,
-    varyings: [['kind', 'vec2f'], ['leafUV', 'vec2f'], ['splatKinds', 'vec4f', true], ['splat', 'vec2f']],
+    varyings: [['kind', 'vec2f'], ['leafUV', 'vec2f'], ['splatKinds', 'vec4f', true], ['splat', 'vec2f'], ['texWorld', 'vec3f'], ['texNormal', 'vec3f']],
     wgsl: () => CITY_CONTINUUM_MATERIAL_WGSL, salt: 1,
     // Every type, its far body and its splat are wound outward, so the far faces are left out.
     cullMode: 'back', air: false, capture: true, visibility: true,

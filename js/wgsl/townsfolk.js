@@ -516,8 +516,10 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       let curRightM=curLatM*going;
       let prefRightM=w.side*halfW;
       let tieBias=select(select(-1.0,1.0,(id.x&1u)==0u),select(-1.0,1.0,curRightM>=0.0),abs(curRightM)>0.22);
+      let wasBlockedStop=init&&(fate.how&2u)!=0u;
       let rSelf=0.38;
       var steerRightM=0.0;
+      var pedSlideRightM=0.0;
       var pushRightM=0.0;
       var pushFwdM=0.0;
       var moveFrac=1.0;
@@ -525,8 +527,12 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       var solidBlocked=false;
       var mountBlocked=false;
       var minCloseGap=9.0;
-      var closeSide=0.0;
-      // 1. Pedestrian-to-pedestrian physical collision, lateral passing & shoulder-squeeze via O(1) GPU spatial hash grid.
+      var closeLat=0.0;
+      // 1. Pedestrian-to-pedestrian smooth passing via O(1) GPU spatial hash grid:
+      //    - Deterministic right-hand passing rule for oncoming pairs (and left-hand overtake for slower walkers) so
+      //      meeting walkers NEVER choose conflicting sides or oscillate left/right frame-to-frame.
+      //    - Contact separation honors the SAME committed passing side and folds into critically damped lateral glide
+      //      with ZERO backward bounce (pushFwdM = 0) and ZERO single-frame walk<->idle clip flicker!
       let hasGrid=arrayLength(&counts)>=TOWN_GRID_HEADS_OFFSET+TOWN_GRID_BUCKETS;
       if(hasGrid){
         let myCell=townGridCell(baseSpot.position.xz);
@@ -543,55 +549,62 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
                 let oHow=u32(oi.state.w+0.5);
                 if((oHow&2u)!=0u&&(oHow&4u)==0u){
                   let dXZ=vec2f(oi.pos.x-baseSpot.position.x,oi.pos.z-baseSpot.position.z);
-                  if(abs(dXZ.x)<=4.2&&abs(dXZ.y)<=4.2&&abs(oi.pos.y-baseSpot.position.y)<=1.6){
+                  if(abs(dXZ.x)<=5.2&&abs(dXZ.y)<=5.2&&abs(oi.pos.y-baseSpot.position.y)<=1.6){
                     let dist=length(dXZ);
-                    if(dist<=4.2){
+                    if(dist<=5.2){
                       let fwd=dot(dXZ,facing0);
                       let lat=dot(dXZ,right0);
                       let rOther=0.38;
                       let rSum=rSelf+rOther;
                       let gap=dist-rSum;
-                      if(gap<minCloseGap&&fwd>-0.45&&fwd<1.35){minCloseGap=gap;closeSide=select(-1.0,1.0,lat>=0.0);}
+                      if(gap<minCloseGap&&fwd>-0.40&&fwd<1.45){minCloseGap=gap;closeLat=lat;}
                       let oDir=vec2f(sin(oi.state.x),cos(oi.state.x));
                       let sameDir=dot(facing0,oDir);
                       let oStopped=(oHow&8u)!=0u||oi.state.y<0.05;
-                      let oGoing=oi.state.z;
                       let oRightPos=curRightM+lat;
                       let roomRight=halfW-oRightPos;
                       let roomLeft=oRightPos+halfW;
-                      if(fwd>-0.45&&fwd<3.8&&abs(lat)<rSum*1.65&&halfW>0.26){
-                        let prox=1.0-clamp(max(fwd,0.0)/3.8,0.0,1.0);
-                        var passDir=select(-1.0,1.0,roomRight>=roomLeft);
-                        if(sameDir<-0.25&&roomRight>=rSum*0.80){passDir=1.0;}
-                        else if(sameDir>=-0.25&&roomLeft>=rSum*0.85&&oi.state.y<w.speed*0.95){passDir=-1.0;}
-                        let needClear=max(0.0,rSum*1.15-abs(lat));
-                        steerRightM+=passDir*(0.38+needClear)*prox;
+                      // Committed, consistent passing side shared by both steering anticipation AND shoulder-glide separation:
+                      var passDir=1.0;
+                      if(sameDir<-0.25&&!oStopped){
+                        // Oncoming pedestrians ALWAYS pass on their own RIGHT (opposite world sides, zero mirror dance),
+                        // stepping left only if already cleanly committed far left of the oncoming person and right is walled off.
+                        passDir=select(1.0,-1.0,lat>0.26&&roomRight<0.30&&roomLeft>roomRight+0.30);
+                      }else if(oStopped){
+                        // Stationary person: hold current side if already committed (|lat| > 0.20), else take wider side stably.
+                        let wideSide=select(select(-1.0,1.0,roomRight>=roomLeft),tieBias,abs(roomRight-roomLeft)<0.18);
+                        passDir=select(wideSide,select(-1.0,1.0,lat<0.0),abs(lat)>0.20);
+                      }else{
+                        // Same-direction walker: overtake cleanly on the LEFT if room, else RIGHT if room, else match speed.
+                        passDir=select(select(-1.0,1.0,roomRight>=roomLeft),-1.0,roomLeft>=rSum*0.72);
                       }
-                      if(!stopped&&fwd>0.02&&fwd<rSum+0.72&&abs(lat)<rSum*0.94){
-                        let canPassSide=max(roomLeft,roomRight)>=rSum*0.92;
+                      if(fwd>-0.45&&fwd<5.0&&abs(lat)<rSum*1.85&&halfW>0.24){
+                        let fwdT=smoothstep(5.0,0.6,max(fwd,0.0))*smoothstep(-0.55,-0.05,fwd);
+                        let latOverlap=smoothstep(rSum*1.85,rSum*0.15,abs(lat));
+                        let needClear=max(0.0,rSum*1.12-abs(lat));
+                        // If same-direction walker ahead is roughly same speed or faster, no need to weave around them.
+                        let paceNeed=select(1.0,smoothstep(0.02,0.22,w.speed-oi.state.y),sameDir>=-0.25&&!oStopped);
+                        steerRightM+=passDir*(0.30+needClear*0.92)*fwdT*latOverlap*paceNeed;
+                      }
+                      if(!stopped&&fwd>0.04&&fwd<rSum+0.85&&abs(lat)<rSum*0.88){
+                        let canPassSide=max(roomLeft,roomRight)>=rSum*0.85;
                         if(sameDir>=-0.25){
                           if(!canPassSide&&!oStopped){
-                            let qCap=clamp((fwd-rSum*0.98)/0.72,0.0,1.0);
-                            let matchAhead=select(0.0,clamp(oi.state.y/max(w.speed,0.15),0.0,1.0),fwd>rSum*1.00);
-                            moveFrac=min(moveFrac,max(qCap,matchAhead*clamp((fwd-rSum*0.94)/0.35,0.0,1.0)));
-                          }else if(abs(lat)<rSum*0.72){
-                            moveFrac=min(moveFrac,select(0.42,0.34,oStopped));
+                            let qCap=clamp((fwd-rSum*0.88)/0.85,0.26,1.0);
+                            let matchAhead=clamp(oi.state.y/max(w.speed,0.15),0.26,1.0);
+                            moveFrac=min(moveFrac,max(qCap,matchAhead));
+                          }else if(abs(lat)<rSum*0.62){
+                            moveFrac=min(moveFrac,select(0.58,0.46,oStopped));
                           }
-                        }else if(!canPassSide&&abs(lat)<rSum*0.78){
-                          let yieldToOther=(going>0.0&&oGoing<0.0)||((going*oGoing>0.0)&&(facing0.x<oDir.x));
-                          if(yieldToOther){
-                            moveFrac=min(moveFrac,clamp((fwd-rSum*0.92)/0.65,0.08,0.58));
-                          }
+                        }else if(abs(lat)<rSum*0.65){
+                          // Gentle polite pace ease while gliding past an oncoming pedestrian — NEVER halt/flicker!
+                          moveFrac=min(moveFrac,select(0.62,0.44,!canPassSide));
                         }
                       }
-                      // Smooth half-step non-penetration (0.48 per body prevents 2x mutual overshoot bounce!).
+                      // Soft critically-damped shoulder glide using the EXACT SAME committed passDir (no backward kick, no 2-cycle bounce).
                       if(dist<rSum){
                         let pen=rSum-dist;
-                        let latSign=select(select(-1.0,1.0,lat<0.0),select(-1.0,1.0,id.x>j),abs(lat)<0.18);
-                        pushRightM+=latSign*(pen+0.015)*0.48;
-                        let edgeBlocked=(latSign>0.0&&curRightM>halfW-0.14)||(latSign<0.0&&curRightM<-halfW+0.14)||halfW<0.34;
-                        if(edgeBlocked&&fwd>=0.0){pushFwdM-=pen*0.45;moveFrac=min(moveFrac,0.08);}
-                        else if(fwd>0.0&&dist<rSum*0.76){pushFwdM-=pen*0.32;}
+                        pedSlideRightM+=passDir*(pen*0.55+0.04);
                       }
                     }
                   }
@@ -631,7 +644,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
           let pen=ct.w;
           let fwd=dot(dXZ,facing0);
           let lat=dot(dXZ,right0);
-          if(!isStat&&gap<minCloseGap&&fwd>-0.5&&fwd<1.8){minCloseGap=gap;closeSide=select(-1.0,1.0,lat>=0.0);}
+          if(!isStat&&gap<minCloseGap&&fwd>-0.5&&fwd<1.8){minCloseGap=gap;closeLat=lat;}
           let lookGap=select(select(1.45,2.2,isCap||isMount),2.8,isStat||isVeh);
           let backDist=select(-1.2,-2.4,isStat||isVeh);
           if(fwd>backDist&&fwd<5.5&&gap<lookGap){
@@ -660,8 +673,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
           }
         }
       }
-      // Bounded stall-breaker releases pedestrian-vs-pedestrian AND pedestrian-vs-mount pinches so narrow streets
-      // never deadlock permanently; NEVER ghosts through solid monuments, wells, stalls, captain, or ox-carts/wagons.
+      // Bounded stall-breaker releases mount pinches so narrow streets never deadlock permanently;
+      // NEVER ghosts through solid monuments, wells, stalls, captain, or ox-carts/wagons.
       let hardBlocked=solidBlocked;
       var stallS=select(0.0,clamp(fate.look,0.0,6.0),init&&!turnedAround);
       if(!stopped&&moveFrac<0.35&&!solidBlocked&&dt>0.0){stallS=min(stallS+dt*select(1.0,1.35,mountBlocked),6.0);}
@@ -671,17 +684,21 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       let effPushFwd=select(pushFwdM*(1.0-escape),pushFwdM,solidBlocked);
       let onRigidDeck=baseCenter.onDeck>0.5;
       let maxLat=select(halfW,max(0.0,halfW-0.06),onRigidDeck);
-      let wantRightM=clamp(prefRightM+clamp(steerRightM,-maxLat*1.30,maxLat*1.30),-maxLat,maxLat);
-      let maxStep=dt*select(1.75,2.6,sawStatic||hardBlocked||mountBlocked);
-      // Smooth rate-limited lateral steering & dt-bounded penetration separation strictly inside physical wall-to-wall halfW.
-      let smoothRightM=curRightM+clamp((wantRightM-curRightM)*(1.0-exp(-dt*5.5)),-maxStep,maxStep);
+      // Fold gentle pedestrian shoulder-glide into the critically damped target so ped-vs-ped passing is C1-smooth (zero jump/bounce!).
+      let combinedSteer=steerRightM+clamp(pedSlideRightM,-0.85,0.85);
+      let wantRightM=clamp(prefRightM+clamp(combinedSteer,-maxLat*1.35,maxLat*1.35),-maxLat,maxLat);
+      let maxStep=dt*select(1.25,2.4,sawStatic||hardBlocked||mountBlocked);
+      // Smooth critically-damped lateral glide strictly inside physical wall-to-wall halfW; raw pushRightM applies ONLY to rigid solids/vehicles/mounts.
+      let smoothRightM=curRightM+clamp((wantRightM-curRightM)*(1.0-exp(-dt*select(4.2,5.8,sawStatic||hardBlocked||mountBlocked))),-maxStep,maxStep);
       let latBound=maxLat;
-      let maxPushLat=dt*select(2.0,3.6,sawStatic||hardBlocked||mountBlocked);
+      let maxPushLat=dt*select(1.4,3.2,sawStatic||hardBlocked||mountBlocked);
       let finalRightM=clamp(smoothRightM+clamp(pushRightM,-maxPushLat,maxPushLat),-latBound,latBound);
       var finalLatM=finalRightM*going;
-      let latVel=select(0.0,(finalRightM-curRightM)/max(dt,0.016),dt>1e-4);
+      // Derive heading steering velocity exclusively from the filtered lateral glide (never raw contact impulses).
+      let latVel=select(0.0,(smoothRightM-curRightM)/max(dt,0.016),dt>1e-4);
       // Persist any backward contact yield into fate.clock so metres never snaps forward again on the next frame!
       let backStep=select(0.0,clamp(effPushFwd,-dt*1.35,0.0),dt>0.0);
+      var nowBlockedStop=false;
       if(isEngaged){
         // Halt firmly in place (zero lateral drift and zero hitch-clock leak) so the citizen stays
         // facing the captain until dismissed, angered, or excused, then resumes seamlessly afterward.
@@ -695,26 +712,29 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
           fate.clock+=backStep/max(w.speed,0.25);
           metres=clamp(metres+going*backStep,0.0,w.length);
         }
-        if(moveFrac<0.14){stopped=true;}
+        // Hysteretic stop/go threshold (only for real solid/vehicle/mount blocks; ped-vs-ped passes keep >= 0.26 stride!).
+        let stopThresh=select(0.11,0.24,wasBlockedStop);
+        if(moveFrac<stopThresh){stopped=true;nowBlockedStop=true;}
       }else if(backStep<-0.005){
         fate.clock+=backStep/max(w.speed,0.25);
         metres=clamp(metres+going*backStep,0.0,w.length);
       }
       spot=wayAtOffset(w,metres,finalLatM);
-      // Visible physical body-turning & close-pass shoulder-squeeze with deadband filtering (zero heading chatter).
+      // Smooth physical body-turning & gentle close-pass shoulder-turn (continuous through closeLat == 0 -> zero 44° heading snaps!).
       let baseYaw=atan2(facing0.x,facing0.y);
-      let effLatVel=clamp(latVel,-1.25,1.25)*smoothstep(0.18,0.65,abs(latVel));
-      let travelVec=facing0*max(0.45,w.speed*moveFrac)+right0*effLatVel;
+      let effLatVel=clamp(latVel,-0.95,0.95)*smoothstep(0.20,0.68,abs(latVel))*0.55;
+      let travelVec=facing0*max(0.55,w.speed*moveFrac)+right0*effLatVel;
       let steerYaw=select(baseYaw,atan2(travelVec.x,travelVec.y),!stopped);
-      let squeezeAmt=select(0.0,clamp(1.0-max(minCloseGap,0.0)/0.48,0.0,1.0),!stopped&&minCloseGap<0.48);
-      var targetYaw=steerYaw-closeSide*0.38*squeezeAmt;
+      let squeezeAmt=select(0.0,clamp(1.0-max(minCloseGap,0.0)/0.42,0.0,1.0),!stopped&&minCloseGap<0.42);
+      let smoothCloseSide=sign(closeLat)*smoothstep(0.14,0.38,abs(closeLat));
+      var targetYaw=steerYaw-smoothCloseSide*0.18*squeezeAmt;
       if(isEngaged){
         let toEng=engageXZ-spot.position.xz;
         if(dot(toEng,toEng)>0.01){targetYaw=atan2(toEng.x,toEng.y);}
       }
       let prevYaw=select(baseYaw,fate.heading,init);
-      let maxTurn=dt*select(3.2,4.8,isEngaged);
-      bodyHeading=prevYaw+clamp(turnTo(prevYaw,targetYaw)*(1.0-exp(-dt*select(7.5,9.0,isEngaged))),-maxTurn,maxTurn);
+      let maxTurn=dt*select(2.2,4.8,isEngaged);
+      bodyHeading=prevYaw+clamp(turnTo(prevYaw,targetYaw)*(1.0-exp(-dt*select(5.0,9.0,isEngaged))),-maxTurn,maxTurn);
       useBodyHeading=true;
       latM=finalLatM;
       fate.since=time;
@@ -722,7 +742,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32)->f32 {
       fate.going=going;
       fate.heading=bodyHeading;
       fate.look=stallS;
-      fate.how=1u;
+      fate.how=1u|select(0u,2u,nowBlockedStop);
       fates[id.x]=fate;
       if(id.x<WB_WALKER_MAX){
         let bFlags=WB_FLAG_ACTIVE|WB_FLAG_HUMAN|select(0u,WB_FLAG_STOPPED,stopped);

@@ -249,3 +249,77 @@ test('architectural windmill rule: relocates obstructed low-bowl windmills onto 
   // Verify no trees grow inside the windmill's wind-catch clearing
   assert.equal(country.plan.treesAt(wm.x, wm.z), 0, 'cityTreesAt suppresses trees inside windmill clearing');
 });
+
+test('architectural polish: rotating mill texture lock, zero-bounce pedestrian passing, unobstructed shop signs & wall-safe streets', () => {
+  const cityMat = fs.readFileSync('js/wgsl/city-continuum.js', 'utf8');
+  assert.match(cityMat, /texWorld/, 'city-continuum passes local-locked texWorld for rotating mill sails/wheels');
+  assert.match(cityMat, /texNormal/, 'city-continuum passes local-locked texNormal for rotating mill spars/paddles');
+  assert.match(cityMat, /landCitySurface\(/, 'cityContinuumShade invokes landCitySurface with rest-pose material coordinates');
+
+  const terrainWgsl = fs.readFileSync('js/wgsl/terrain.js', 'utf8');
+  assert.match(terrainWgsl, /fn landCitySurface\(in:LandVertex,pit:LandPit,texWorld:vec3f,texRawN:vec3f\)/, 'TERRAIN_CITY defines landCitySurface');
+  assert.match(terrainWgsl, /sampleArchMaterialPBR\(archMatIdx,texWorld,texN,texDx,texDy/, 'TERRAIN_CITY samples architectural PBR in locked texWorld');
+
+  const folkWgsl = fs.readFileSync('js/wgsl/townsfolk.js', 'utf8');
+  assert.match(folkWgsl, /var pedSlideRightM=0\.0;/, 'pedestrian shoulder glide folds cleanly into damped lateral steering');
+  assert.match(folkWgsl, /let wasBlockedStop=init&&\(fate\.how&2u\)!=0u;/, 'stop/go hysteresis bit prevents 1-frame walk/idle flicker');
+  assert.match(folkWgsl, /let smoothCloseSide=sign\(closeLat\)\*smoothstep/, 'shoulder-turn yaw is continuous across closeLat==0');
+
+  // Verify low 1-storey facing shops across a narrow lane never bury hanging signs under low pentices
+  const n = 33, span = 240;
+  const heights = new Float32Array(n * n).fill(8.0);
+  const grid = { n, step: span / (n - 1), x0: -120, z0: -120 };
+  const heightAt = () => 8.0;
+  const region = { x: 0, z: 0, span, lat: 38.7, lon: -9.1, year: 1550 };
+  const wet = new Uint8Array(n * n);
+  const board = {
+    span, day: 0,
+    places: [{
+      name: 'Shopville', kind: 'town', x: 0, z: 0, radius: 55, reach: 75, paved: 55, walls: 0,
+      streets: [{ kind: 'lane', half: 1.5, points: [-30, 0, 30, 0] }],
+      squares: [],
+    }],
+    arches: ['shop', 'hall'],
+    quarters: ['', 'market'],
+    buildings: {
+      count: 3,
+      // Two low 1-storey shops facing across a narrow 3 m lane + a large solid hall straddling the lane!
+      stand: [
+        -12, 5.5, 0, 6.6, 6.6, 3.0,
+        -12, -5.5, Math.PI, 6.6, 6.6, 3.0,
+        14, 0, 0, 10, 10, 8.0,
+      ],
+      form: [0, -1, 0.3, 0, -1, 0.3, 0, -1, 0.5],
+      kinds: [
+        0, 0, 1, 1, 0, 0,
+        0, 0, 1, 1, 0, 0,
+        0, 1, 1, 0, 0, 0,
+      ],
+    },
+    works: { fences: [] }, roads: [], rivers: [], lanes: [], fields: [], people: 30,
+  };
+  const country = layBoardCountry({
+    baked: { port: 'shopville', year: 1550, board },
+    region, grid, heights, heightAt,
+    port: { center: { x: 0, z: 0 }, clearRadius: 65 },
+    wet, LAND: OLD_WORLD_LAND, fieldAt: () => 60, distanceTo: () => new Float32Array(n * n).fill(60),
+  });
+  const signs = [], pentices = [];
+  for (let i = 0; i < country.plan.typedTypes.length; i++) {
+    const t = country.plan.typedTypes[i], y = country.plan.typed[i * 5 + 1];
+    if (t === 423) signs.push(y);
+    if (t >= 418 && t <= 422) pentices.push(y);
+  }
+  assert.ok(signs.length >= 2, 'both facing shops keep visible staggered hanging trade signs');
+  assert.ok(pentices.length <= 1, 'opposing shops across narrow lane never collide awnings');
+  if (pentices.length > 0) {
+    assert.ok(signs.every((sy) => sy - 0.90 >= pentices[0] + 0.15), 'every hanging sign clears above the pentice roof');
+  }
+  // Verify NO paving centerline passes through the solid hall at (14, 0)
+  for (const pv of country.plan.paving ?? []) {
+    for (const pt of pv.points ?? []) {
+      const insideHall = Math.abs(pt[0] - 14) < 4.5 && Math.abs(pt[1]) < 4.5;
+      assert.equal(insideHall, false, `paving point (${pt[0].toFixed(1)}, ${pt[1].toFixed(1)}) must not run inside blocking building`);
+    }
+  }
+});
