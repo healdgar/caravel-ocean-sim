@@ -4574,7 +4574,55 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
   const previousStages=new Array(state.guns.length);
   const solidSweep=sweep??createGunnerySolidSweep({sourceBoat:boat,getVessels,getTerrain,onRigTorn:report=>{lastDamageReport=report;if(damageLog.length>=32)damageLog.shift();damageLog.push(report);}});
   const damageLog=[];
-  let pending=null,prepared=false,lastReady=false,flash=null,lastDamageReport=null,fireAtWillMode=false,showTrajectoryMode=true,lastAimSummary=null;
+  let pending=null,prepared=false,lastReady=false,flash=null,lastDamageReport=null,lastShotReport=null,shotReportSeq=0,fireAtWillMode=false,showTrajectoryMode=true,lastAimSummary=null;
+  function recordShotReport(event,report=null){
+    const evGun=state.guns.find(g=>g.id===event?.gunId)??null;
+    const evSide=evGun?.side??boat.gunnerySide??null;
+    const pos=event?.surfacePosition??event?.position;
+    const bx=boat.x??0,bz=boat.z??0;
+    const rangeM=Array.isArray(pos)&&Number.isFinite(pos[0])&&Number.isFinite(pos[2])
+      ?Math.round(Math.hypot(pos[0]-bx,pos[2]-bz))
+      :0;
+    let targetRangeM=null,targetName=report?.targetName??null;
+    if(report){
+      targetRangeM=rangeM;
+    }else{
+      const vessels=getVessels?.()??[];
+      let bestScore=Infinity,bestDist=null,bestName=null;
+      for(const entry of vessels){
+        const tb=entry?.boat??entry;
+        if(!tb||tb===boat||tb.damage?.sunk||tb.showProw===false)continue;
+        const d=Math.hypot((tb.x??0)-bx,(tb.z??0)-bz);
+        if(!Number.isFinite(d))continue;
+        const isEnemy=entry?.faction==='enemy'||tb.faction==='enemy';
+        const score=isEnemy?d:d+5000;
+        if(score<bestScore){
+          bestScore=score;
+          bestDist=Math.round(d);
+          bestName=tb.shipName||tb.name||entry?.asset?.model?.name||entry?.modelId||'Target';
+        }
+      }
+      targetRangeM=bestDist;
+      if(!targetName)targetName=bestName;
+    }
+    const shortByM=report?0:(targetRangeM!==null?targetRangeM-rangeM:null);
+    lastShotReport={
+      kind:report?'hit':'splash',
+      side:evSide,
+      rangeM,
+      targetRangeM,
+      shortByM,
+      targetName,
+      hitZone:report?.hitZone??event?.hitZone??(report?'hull':'water'),
+      energyKj:report?.energyKj??0,
+      hullIntegrity:report?.hullIntegrity??null,
+      rigIntegrity:report?.rigIntegrity??null,
+      fires:report?.fires??0,
+      surrendered:Boolean(report?.surrendered),
+      at:state.time,
+      seq:++shotReportSeq,
+    };
+  }
   let cachedAimArcs=null,cachedAimTime=-1,cachedAimSide=null,cachedAimAmmo=null,cachedAimElev=NaN,cachedAimTrav=NaN,cachedAimQuoin=NaN,cachedAimX=NaN,cachedAimZ=NaN,cachedAimHeading=NaN,cachedAimRoll=NaN;
   const attended=gun=>!gun.visibleCrew||boat.aiGunneryAttended===true||boat.gunneryAttendance?.has(gun.id)===true;
   const sideValid=side=>side==='port'||side==='starboard';
@@ -4774,6 +4822,7 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
     get effectiveRange(){return weapon.effectiveRange;},
     get magazine(){return weapon.usesPowder?boat.magazine:null;},
     get lastDamageReport(){return lastDamageReport;},
+    get lastShotReport(){return lastShotReport;},
     get fireAtWill(){return fireAtWillMode;},
     setFireAtWill(enabled,side=null){
       fireAtWillMode=Boolean(enabled);
@@ -4787,9 +4836,15 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
     prepare(side){
       syncScaledGuns();
       if(!sideValid(side))return false;
-      if(pending||state.queue.length)return false;
       const changed=boat.gunnerySide!==side;
-      if(changed)for(const g of state.guns)if(g.side!==side){g.loading=false;g.queued=false;}
+      if(!changed&&(pending?.side===side||state.queue.some(q=>q.gun.side===side)))return false;
+      if(changed){
+        if(pending&&pending.side!==side)pending=null;
+        for(let i=state.queue.length-1;i>=0;i--){
+          if(state.queue[i].gun.side!==side){state.queue[i].gun.queued=false;state.queue.splice(i,1);}
+        }
+        for(const g of state.guns)if(g.side!==side){g.loading=false;g.queued=false;}
+      }
       boat.gunnerySide=side;prepared=true;lastReady=false;
       const count=prepareGunnery(state,side);if(count||changed)onOrder('prepare',boat);
       return count>0||changed;
@@ -4916,10 +4971,12 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
           if(event.type==='shot'&&weapon.usesPowder){consumeMagazineOrdnance(boat,event);recoil(event);flash={gunId:event.gunId,side:event.gun.sideSign,time:event.time,mass:event.mass};}
           if(event.type==='impact'&&event.kind==='water'){
             resolveWaterGunneryImpact(event,{getVessels});
+            recordShotReport(event,null);
           }else if(event.type==='impact'&&event.kind!=='water'){
             event.sourceBoat=boat;
             const report=resolveSolidGunneryImpact(event,{getTerrain});
-            if(report){event.damageReport=report;lastDamageReport=report;if(damageLog.length>=32)damageLog.shift();damageLog.push(report);}
+            if(report){event.damageReport=report;lastDamageReport=report;if(damageLog.length>=32)damageLog.shift();damageLog.push(report);recordShotReport(event,report);}
+            else recordShotReport(event,null);
           }
           if(event.type!=='ready')onEvent(event);
         },

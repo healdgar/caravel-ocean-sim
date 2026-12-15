@@ -384,12 +384,14 @@ test('Quarters HUD injects wrap/truncation styles, syncs voyage morale, and hide
     assert.equal(dockBtn.hidden, true, 'Dock hidden in open ocean with no pier or vessel in reach');
     assert.equal(boardBtn.hidden, true, 'Board & Fight hidden when other ship is 1800 m away');
 
-    // Bring ship into boardable range and pier into line reach
+    // Bring ship into boardable range and pier into line reach (Quarters open deduplicates lower Board pill)
     vessels = [{ boat }, closeShip];
     target = 'pier';
     ctrl.update(2000, true);
     assert.equal(dockBtn.hidden, false, 'Dock appears when a pier is within line reach');
-    assert.equal(boardBtn.hidden, false, 'Board & Fight appears when another ship is within 280 m');
+    const battleBoardBtn = doc.getElementById('helm-battle-board');
+    assert.equal(boardBtn.hidden, true, 'Lower Board & Fight deduplicated while Quarters is open');
+    assert.ok(battleBoardBtn && battleBoardBtn.title.includes('close') || battleBoardBtn?.title?.length > 0, 'Quarters Board carries clear tooltip');
   });
 });
 

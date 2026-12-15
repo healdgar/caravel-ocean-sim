@@ -9,7 +9,12 @@ const FOLK_CARD_KEYS = Object.freeze(['Home', 'Wife', 'Husband', 'Mother', 'Fath
   'Household of', 'Household worth', 'Living', 'Personal status', 'Family', 'Office', 'Craft', 'Master', 'Lord', 'Guild', 'School', 'Tenure', 'Debt']);
 const FOLK_CARD_ENDS = /^(Family tree|Household goods|Household property|Household members|Learning and skills)\b/;
 
-const folkCleanProse = (text) => String(text ?? '').replace(/\s+-\s*/g, '-').replace(/\s+([,.;:!?])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+const folkCleanProse = (text) => String(text ?? '')
+  .replace(/\s+-\s*/g, '-')
+  .replace(/\s+([,.;:!?])/g, '$1')
+  .replace(/\bhovel-built\s+(burgher|merchant|guild|stone|brick|noble)\b/gi, 'timber-framed $1')
+  .replace(/\s{2,}/g, ' ')
+  .trim();
 
 // The model's card of a person (plain text: a line to a fact, then its tables, then their nature, learning and
 // life) as facts by name, the people of their household, what they have learned, and their life as it is recorded.
@@ -89,24 +94,57 @@ export function folkSoulOfTitle(id, title) {
  * `extra(soul, el)` may add to an opened card (the storyteller's place to speak to them, js/storyteller.js).
  */
 export function createFolkCard({ person, whereabouts = () => '', documentRef = document, extra = null, onClose = null }) {
+  if (documentRef?.head && typeof documentRef.getElementById === 'function' && !documentRef.getElementById('folk-card-polish')) {
+    const style = documentRef.createElement('style');
+    style.id = 'folk-card-polish';
+    style.textContent =
+      '#folk-card .folk-header-btns{float:right;display:flex;align-items:center;gap:6px;margin:-4px -6px 4px 8px;}' +
+      '#folk-card .folk-header-btns .folk-close,#folk-card .folk-header-btns .folk-minimize{float:none;margin:0;width:36px;height:36px;border:1px solid #c9a46a;border-radius:7px;background:#1c1a14;color:#f0e4ca;font-size:17px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;}' +
+      '#folk-card .folk-header-btns .folk-minimize:hover,#folk-card .folk-header-btns .folk-close:hover{background:#2c2519;}' +
+      '#folk-card.is-minimized{padding-bottom:9px;max-height:none;overflow:visible;}' +
+      '#folk-card.is-minimized .folk-what{margin-bottom:0;}' +
+      '#folk-card.is-minimized > :not(.folk-header-btns):not(h2):not(.folk-what){display:none!important;}' +
+      '#folk-card .folk-chat-log{max-height:220px;padding:6px 4px;scroll-padding-top:8px;scroll-padding-bottom:8px;border-top:1px solid rgba(201,164,106,.24);border-bottom:1px solid rgba(201,164,106,.18);background:rgba(12,9,6,.36);border-radius:7px;}' +
+      '#folk-card .folk-chat-log li{scroll-snap-align:start;overflow-wrap:anywhere;}';
+    documentRef.head.append(style);
+  }
   const el = documentRef.createElement('aside');
   el.id = 'folk-card'; el.hidden = true; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Townsperson');
   documentRef.body.append(el);
   const make = (tag, className, text) => { const node = documentRef.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
   let asked = 0;
+  let minimized = false;
+  let activeMinBtn = null;
+  const setMinimized = (next) => {
+    minimized = Boolean(next);
+    el.classList?.toggle?.('is-minimized', minimized);
+    if (activeMinBtn) {
+      activeMinBtn.textContent = minimized ? '▸' : '▾';
+      activeMinBtn.setAttribute('aria-expanded', String(!minimized));
+      activeMinBtn.setAttribute('aria-label', minimized ? 'Expand conversation' : 'Minimize conversation');
+      activeMinBtn.title = minimized ? 'Expand conversation' : 'Minimize conversation';
+    }
+  };
   const hide = () => {
     const wasOpen = !el.hidden;
     el.hidden = true;
+    setMinimized(false);
     asked++;
     if (wasOpen) { try { onClose?.(); } catch (fault) { console.error(fault); } }
   };
   async function show(soul, doing = '', options = null) {
     const mine = ++asked;
     el.replaceChildren();
+    const headerBtns = make('div', 'folk-header-btns');
+    const minBtn = make('button', 'folk-minimize', '▾'); minBtn.type = 'button';
+    minBtn.addEventListener('click', () => setMinimized(!minimized));
+    activeMinBtn = minBtn;
+    setMinimized(false);
     const close = make('button', 'folk-close', '×'); close.type = 'button'; close.setAttribute('aria-label', 'Close'); close.addEventListener('click', hide);
+    headerBtns.append(minBtn, close);
     const age = Number.isFinite(soul.age) ? `${Math.floor(soul.age)}` : '';
     const said = make('p', 'folk-said', '…');
-    el.append(close, make('h2', '', soul.name), make('p', 'folk-what', [age, soul.role, doing].filter(Boolean).join(' · ')), said);
+    el.append(headerBtns, make('h2', '', soul.name), make('p', 'folk-what', [age, soul.role, doing].filter(Boolean).join(' · ')), said);
     el.hidden = false;
     const more = (parsed = null, raw = null) => { try { extra?.(soul, el, parsed, raw, options); } catch (fault) { console.error(fault); } };
     if (options?.localSpeech) {
@@ -162,5 +200,5 @@ export function createFolkCard({ person, whereabouts = () => '', documentRef = d
     more(card, answer);
   }
   documentRef.addEventListener('keydown', (event) => { if (!event.defaultPrevented && event.key === 'Escape' && !el.hidden) hide(); });
-  return { element: el, show, hide, get open() { return !el.hidden; } };
+  return { element: el, show, hide, setMinimized, get minimized() { return minimized; }, get open() { return !el.hidden; } };
 }

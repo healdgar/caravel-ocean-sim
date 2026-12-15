@@ -46,6 +46,7 @@ export function sanitizeCardProse(text) {
   return String(text ?? '')
     .replace(/\s+-\s*/g, '-')
     .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/\bhovel-built\s+(burgher|merchant|guild|stone|brick|noble)\b/gi, 'timber-framed $1')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }

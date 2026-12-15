@@ -162,6 +162,16 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
     return best;
   }
 
+  function preferredTargetBroadside(){
+    const target=findNearestCombatTarget();
+    if(!target)return battleContext?.broadsideSide??'starboard';
+    const dx=target.x-(boat.x??0),dz=target.z-(boat.z??0);
+    const bearingDeg=(Math.atan2(dx,-dz)*180/Math.PI+360)%360;
+    const heading=((boat.heading??0)%360+360)%360;
+    const rel=((bearingDeg-heading+540)%360)-180;
+    return rel<0?'port':'starboard';
+  }
+
   function steerBroadsideToBear(){
     const target=findNearestCombatTarget();
     if(!target)return;
@@ -247,6 +257,16 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
         '.helm-vitality-pill{flex:0 1 auto;max-width:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'+
         '.helm-battle-telemetry{flex:1 1 150px;min-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'+
         '.helm-battle-toggles{flex:0 1 auto;flex-wrap:wrap;gap:4px;}'+
+        '.helm-battle-center{min-width:0;overflow:hidden;}'+
+        '.helm-ordnance-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;min-width:0;max-width:100%;}'+
+        '.helm-ammo-pills{flex:0 1 auto;min-width:0;}'+
+        '.helm-aim-sliders{display:flex;flex:1 1 200px;min-width:0;max-width:100%;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:nowrap;}'+
+        '.helm-aim-control{display:flex;align-items:center;gap:4px;flex:1 1 0;min-width:0;}'+
+        '.helm-aim-control input[type=range]{flex:1 1 44px;min-width:40px;max-width:72px;width:auto;}'+
+        '.helm-aim-control output{flex:0 0 auto;min-width:34px;text-align:right;font-size:10px;white-space:nowrap;}'+
+        '.helm-battery-card{min-width:0;overflow:hidden;}'+
+        '.helm-battery-head{gap:6px;min-width:0;}'+
+        '.helm-battery-status{min-width:0;flex:1 1 auto;}'+
         '#helm-sails-meta{min-width:0;overflow:hidden;}'+
         '#helm-canvas{display:inline-block;max-width:195px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;}';
       document.head.append(st);
@@ -416,6 +436,13 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
       document.body.classList.toggle('battle-ui-open',activeBattle);
       if(rudderKicker)rudderKicker.textContent=activeBattle?'BATTLE HELM':'HELM';
       if(sailsKicker)sailsKicker.textContent=activeBattle?'FIGHTING RIG':'RIG';
+      // Auto-prep the broadside facing the threat when Quarters opens so guns never sit idle & disabled.
+      if(activeBattle&&hasGuns&&!gunnery.selectedSide&&!gunnery.ordered){
+        const pSum=gunnery.summary('port'),sSum=gunnery.summary('starboard');
+        if(pSum.ready+pSum.loading+sSum.ready+sSum.loading===0){
+          gunnery.prepare(preferredTargetBroadside());
+        }
+      }
     }
     if(quartersBtn)quartersBtn.setAttribute('aria-pressed',String(inBattleState));
     if(document.activeElement!==slider)slider.value=boat.rudderTarget;
@@ -504,17 +531,34 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
     }
     if(boardBtn||boardBattleBtn){
       const tb=nearbyShip?.boat;
+      const tbName=tb?.shipName||tb?.name||nearbyShip?.asset?.model?.name||'target vessel';
+      const distM=tb?Math.hypot((tb.x??0)-bx,(tb.z??0)-bz):Infinity;
+      const grappleRangeM=tb?Math.round(30+((boat.beam??4.8)+(tb.beam??4.8))*0.5):35;
+      const inGrappleRange=Boolean(tb)&&Number.isFinite(distM)&&distM<=grappleRangeM;
       const surrendered=Boolean(tb?.damage?.surrendered||tb?.colors==='surrender');
       const captured=Boolean(tb?.captured);
       const bPhase=db?.boardingPhase??'none';
       const fighting=bPhase==='boarding-melee'||bPhase==='grappling'||bPhase==='capturing-surrendered';
+      const canAttemptBoard=Boolean(nearbyShip)&&(inGrappleRange||fighting)&&!captured;
       const label=captured?'🏴 Prize Taken':fighting?'⚔️ Boarding…':surrendered?'⚔️ Take Prize':'⚔️ Board & Fight';
-      const tip=captured?`${tb?.name??'Prize'} captured and under our colors`:fighting?(db?.statusText??'Boarding action in progress'):surrendered?'Board surrendered vessel and take her as a prize':'Throw grappling hooks, board, and fight crew-to-crew';
+      const outOfRangeTip=nearbyShip
+        ?`Close within ${grappleRangeM} m to board ${tbName} (currently ${Math.round(distM)} m)`
+        :'No enemy vessel within boarding range';
+      const tip=captured
+        ?`${tbName} captured and under our colors`
+        :fighting
+          ?(db?.statusText??'Boarding action in progress')
+          :!inGrappleRange
+            ?outOfRangeTip
+            :surrendered
+              ?'Board surrendered vessel and take her as a prize'
+              :'Throw grappling hooks, board, and fight crew-to-crew';
       if(boardBtn){
-        boardBtn.hidden=!nearbyShip;
-        if(nearbyShip){
+        // Deduplicate: when Battle Quarters is open, keep a single Board button in Quarters.
+        boardBtn.hidden=!nearbyShip||inBattleState;
+        if(nearbyShip&&!inBattleState){
           if(boardBtn.textContent!==label)boardBtn.textContent=label;
-          boardBtn.disabled=captured||fighting;
+          boardBtn.disabled=!canAttemptBoard||fighting;
           boardBtn.setAttribute('aria-pressed',String(fighting||captured));
           boardBtn.title=tip;
         }
@@ -522,9 +566,10 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
       if(boardBattleBtn){
         const bLabel=captured?'Prize Taken':fighting?'Boarding…':surrendered?'Take Prize':'Board';
         if(boardBattleBtn.textContent!==bLabel)boardBattleBtn.textContent=bLabel;
-        boardBattleBtn.disabled=!nearbyShip||captured||fighting;
+        boardBattleBtn.disabled=!canAttemptBoard||fighting;
         boardBattleBtn.setAttribute('aria-pressed',String(fighting||captured));
         boardBattleBtn.title=tip;
+        boardBattleBtn.setAttribute('aria-label',`${bLabel} — ${tip}`);
       }
     }
 
@@ -562,14 +607,17 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
         const rs=ordered?gunnery.rollStatus?.(b.side):null;
         const held=s.ready===s.total?gunnery.blockedReason(b.side):null;
         const stall=gunnery.stallReason?.(b.side)??null;
-        const lostTxt=s.dismounted?` · ${s.dismounted} dismounted`:'';
+        const lostTxt=s.dismounted?` · ${s.dismounted} lost`:'';
+        const shortStall=stall
+          ?(/awaiting crew|hands at/i.test(stall)?'manning':/powder/i.test(stall)?'no powder':/shot/i.test(stall)?'no shot':/stood down/i.test(stall)?'stood down':/reload/i.test(stall)?'reload':stall)
+          :null;
         const statusTxt=ordered
           ?(rs?.stage==='firing'?`Give fire!`:rs?.stage==='steady'?`Steady (${formatHelmElevation(rs.worldElevation)})`:`Laying (${formatHelmElevation(rs?.targetElevation??0)})`)
           :s.queued?`${s.queued} firing`
-          :(s.total===0&&stall)?stall
-          :s.loading?`${s.ready}/${s.total} · ${s.loading} load${stall?` · ${stall}`:''}${lostTxt}`
-          :s.ready?`${s.ready}/${s.total} ready${held?' · held':stall?` · ${stall}`:''}${lostTxt}`
-          :s.spent?`${s.spent} spent${stall?` · ${stall}`:''}${lostTxt}`
+          :(s.total===0&&stall)?(shortStall||stall)
+          :s.loading?(shortStall?`${s.ready}/${s.total} · ${shortStall}${lostTxt}`:`${s.ready}/${s.total} · ${s.loading} load${lostTxt}`)
+          :s.ready?`${s.ready}/${s.total} ready${held?' · held':shortStall?` · ${shortStall}`:''}${lostTxt}`
+          :s.spent?`${s.spent} spent${shortStall?` · ${shortStall}`:''}${lostTxt}`
           :`${s.total} secured${lostTxt}`;
         if(b.status.textContent!==statusTxt)b.status.textContent=statusTxt;
         const statusTitle=[held,stall,s.dismounted?`${s.dismounted} gun${s.dismounted>1?'s':''} dismounted by enemy fire`:null].filter(Boolean).join(' · ');
@@ -585,7 +633,7 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
         b.fireLoadedBtn.disabled=!canPart;
         const loadedWord=bowBattery?'Ready':'Loaded',partialLabel=s.ready>0&&s.ready<s.total?`${loadedWord} (${s.ready})`:loadedWord;
         if(b.fireLoadedBtn.textContent!==partialLabel)b.fireLoadedBtn.textContent=partialLabel;
-        b.prepBtn.disabled=!!gunnery.ordered||!!s.queued||(s.ready+s.loading===s.total&&s.spent===0&&gunnery.selectedSide===b.side);
+        b.prepBtn.disabled=gunnery.ordered===b.side||!!s.queued||(s.ready+s.loading===s.total&&s.spent===0&&gunnery.selectedSide===b.side);
         const prepLabel=bowBattery?'Nock':s.spent>0&&s.loading===0?'Reload':'Prep';
         if(b.prepBtn.textContent!==prepLabel)b.prepBtn.textContent=prepLabel;
         b.card.dataset.active=String(gunnery.selectedSide===b.side||ordered);

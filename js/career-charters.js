@@ -16,6 +16,20 @@ export const CHARTER_MAX_ACTIVE = 3;
 
 const CHARTER_DAY_MS = 86400000;
 const CHARTER_RAD = Math.PI / 180;
+// Historical 1550 dates are negative Unix timestamps (ms before 1970-01-01), so zero/non-finite means no deadline.
+const hasCharterDeadline = (ms) => Number.isFinite(ms) && ms !== 0;
+
+/**
+ * Stable semantic identity for a charter independent of rotating `dayBucket` offer IDs,
+ * preventing refit/repair time advances from spawning duplicate copies of an already-active commission.
+ */
+export function charterSemanticKey(charter) {
+  if (!charter || !charter.kind) return '';
+  if (charter.kind === CHARTER_KINDS.BOUNTY) {
+    return `bounty:${charter.issuerPortId ?? ''}:${charter.warrantShipName || charter.targetName || ''}`;
+  }
+  return `${charter.kind}:${charter.issuerPortId ?? ''}:${charter.destinationPortId ?? ''}:${charter.goodId ?? ''}`;
+}
 
 function charterHash(str) {
   let h = 2166136261;
@@ -541,7 +555,10 @@ export function generatePortCharters({
 export function acceptCharter(ledger, charter, dateMs) {
   if (!ledger || !charter?.id) return { ok: false, reason: 'invalid' };
   ledger.charters = normalizeCharters(ledger.charters);
-  if (ledger.charters.some((c) => c.id === charter.id)) return { ok: false, reason: 'already-active' };
+  const semKey = charterSemanticKey(charter);
+  if (ledger.charters.some((c) => c.id === charter.id || (semKey && charterSemanticKey(c) === semKey))) {
+    return { ok: false, reason: 'already-active' };
+  }
   if (ledger.charters.length >= CHARTER_MAX_ACTIVE) return { ok: false, reason: 'max-active' };
   const active = {
     ...charter,
@@ -598,7 +615,7 @@ export function evaluateChartersOnArrival(ledger, { portId, dateMs }) {
   const completed = [], expired = [], remaining = [];
   let totalReward = 0;
   for (const c of ledger.charters) {
-    if (c.deadlineMs > 0 && dateMs > c.deadlineMs) {
+    if (hasCharterDeadline(c.deadlineMs) && Number.isFinite(dateMs) && dateMs > c.deadlineMs) {
       expired.push(c);
       continue;
     }
@@ -620,7 +637,7 @@ export function deliverCharterAtPort(ledger, charterId, { portId, dateMs, sellPr
   const idx = ledger.charters.findIndex((c) => c.id === charterId);
   if (idx < 0) return { ok: false, reason: 'not-found' };
   const c = ledger.charters[idx];
-  if (c.deadlineMs > 0 && dateMs > c.deadlineMs) {
+  if (hasCharterDeadline(c.deadlineMs) && Number.isFinite(dateMs) && dateMs > c.deadlineMs) {
     ledger.charters.splice(idx, 1);
     return { ok: false, reason: 'expired', charter: c };
   }
@@ -661,7 +678,9 @@ export function deliverCharterAtPort(ledger, charterId, { portId, dateMs, sellPr
 
 export function charterProgressLabel(charter, ledger, portId, dateMs) {
   if (!charter) return '';
-  const daysLeft = charter.deadlineMs > 0 ? Math.max(0, Math.ceil((charter.deadlineMs - dateMs) / CHARTER_DAY_MS)) : charter.daysAllowed;
+  const daysLeft = hasCharterDeadline(charter.deadlineMs) && Number.isFinite(dateMs)
+    ? Math.max(0, Math.ceil((charter.deadlineMs - dateMs) / CHARTER_DAY_MS))
+    : charter.daysAllowed;
   if (charter.kind === CHARTER_KINDS.BOUNTY) {
     if (charter.readyToClaim) {
       return `Prize taken — report to ${charter.issuerPortName || 'Harbour Master'} to claim (${daysLeft}d left)`;
