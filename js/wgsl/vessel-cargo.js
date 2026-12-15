@@ -36,12 +36,18 @@ struct VesselCargoHull {
   originActive: vec4f, // xyz: hull origin in world space (before subtracting worldOffset), w: >0.5 active
   quat: vec4f,         // unit quaternion rotating hull-local +X(stbd), +Y(up), +Z(aft) into world space
   scaleProv: vec4f,    // xyz: design-to-metre scale, w: provisionFill in [0, 1]
-  cargoMeta: vec4f,    // x: cargoFill in [0, 1], y: f32(commodityMask), z: f32(flags), w: hullSeed
+  cargoFill: f32,      // cargoFill in [0, 1]
+  cargoMask: u32,      // 4-bit commodity class mask (native u32)
+  flags: u32,          // reserved flags (native u32)
+  hullSeed: u32,       // deterministic per-hull seed (native u32)
 };
 
 struct VesselCargoSlot {
   localPosScale: vec4f, // xyz: hull design coords, w: scale multiplier
-  slotInfo: vec4f,      // x: localYaw (rad), y: default propType, z: bitcast u32(hullIdx | cat<<8 | variant<<16), w: threshold
+  localYaw: f32,        // local yaw around +Y (rad)
+  defaultType: u32,     // default prop continuum type id (native u32)
+  packedMeta: u32,      // hullIdx | (cat << 8u) | (variant << 16u) — native u32 (zero Metal f32 subnormal FTZ!)
+  threshold: f32,       // visibility fill threshold in [0, 1]
 };
 
 @group(0) @binding(0) var<uniform> params: VesselCargoParams;
@@ -89,7 +95,7 @@ fn vesselCargoPlace(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= params.slotCount) { return; }
   let s = slots[i];
-  let packed = bitcast<u32>(s.slotInfo.z);
+  let packed = s.packedMeta;
   let hullIdx = packed & 0xffu;
   let cat = (packed >> 8u) & 0xffu;
   let variant = (packed >> 16u) & 0xffu;
@@ -102,14 +108,14 @@ fn vesselCargoPlace(@builtin(global_invocation_id) gid: vec3u) {
   }
   if (visible) {
     if (cat == 1u) {
-      visible = h.scaleProv.w >= s.slotInfo.w;
+      visible = h.scaleProv.w >= s.threshold;
     } else if (cat == 2u) {
-      visible = h.cargoMeta.x >= s.slotInfo.w;
+      visible = h.cargoFill >= s.threshold;
     }
   }
 
-  let defaultType = u32(max(0.0, round(s.slotInfo.y)));
-  let mask = u32(max(0.0, round(h.cargoMeta.y)));
+  let defaultType = s.defaultType;
+  let mask = h.cargoMask;
   let propType = select(defaultType, vcSelectCargoProp(defaultType, mask, i + variant), cat == 2u);
 
   var pos = vec3f(0.0, -9999.0, 0.0);
@@ -119,7 +125,7 @@ fn vesselCargoPlace(@builtin(global_invocation_id) gid: vec3u) {
     let pLocal = s.localPosScale.xyz * h.scaleProv.xyz;
     let worldPos = h.originActive.xyz + vcQuatRotate(h.quat, pLocal);
     pos = vec3f(worldPos.x - params.worldOffX, worldPos.y, worldPos.z - params.worldOffZ);
-    let halfYaw = 0.5 * s.slotInfo.x;
+    let halfYaw = 0.5 * s.localYaw;
     let qLocal = vec4f(0.0, sin(halfYaw), 0.0, cos(halfYaw));
     turn = normalize(vcQuatMul(h.quat, qLocal));
     // Keep player vessel (hullIdx == 0) sharp under the scene triangle budget.
@@ -129,7 +135,7 @@ fn vesselCargoPlace(@builtin(global_invocation_id) gid: vec3u) {
   var rec: ContinuumRecord;
   rec.place = vec4f(pos, max(0.05, s.localPosScale.w));
   rec.turn = turn;
-  rec.tag = vec4u((propType & 0xffffu) | (${CONTINUUM_KIND.RIGID}u << CONTINUUM_KIND_SHIFT) | flags, 0u, (i + 8192u) ^ u32(max(0.0, h.cargoMeta.w)), 0u);
+  rec.tag = vec4u((propType & 0xffffu) | (${CONTINUUM_KIND.RIGID}u << CONTINUUM_KIND_SHIFT) | flags, 0u, (i + 8192u) ^ h.hullSeed, 0u);
   rec.spare = vec4u(hullIdx, cat, variant, 0u);
   records[i] = rec;
 }
