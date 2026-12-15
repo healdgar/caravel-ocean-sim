@@ -12,7 +12,7 @@
 //     • Clear for action (spawn/position live 3D ship encounter at 1× On deck)
 
 import { compassPointName, relativeBearingCall, formatLatitude, formatLongitude } from './compass.js';
-import { addLog, addMark, raiseInterrupt } from './passage.js';
+import { addLog, addMark, raiseInterrupt, interruptHoldsTheDeck } from './passage.js';
 import { mulberry32 } from './ocean-climate.js';
 import { resolveIndigenousCultureRegion } from '../coastal-world.js';
 import {
@@ -464,7 +464,24 @@ export function createEncounterDirector({ seed = 0x1550cafe, portIntelSource = n
     const msg = `¡Ballena! Whale spout ${callout} (~${distYards} yds).`;
     addLog(voyage, msg, 'whale');
     addMark(voyage, { kind: 'whale', lat: voyage.dr.lat, lon: voyage.dr.lon, label: 'Whale sighted' });
-    env.onToast?.(msg, 7);
+    if ((voyage?.rate ?? 1) > 2 && !voyage?.interrupt && !interruptHoldsTheDeck(voyage?.interrupt)) {
+      const priorTier = voyage.tier && voyage.tier !== 'deck' ? voyage.tier : 'passage';
+      raiseInterrupt(voyage, {
+        type: 'whale',
+        title: '¡Ballena! Whale spout!',
+        text: `The masthead sings out: "Whale ${callout}, ~${distYards} yards off!" Great flukes rise and blow beside the hull.`,
+        priorTier,
+        relBearingDeg: relDeg,
+        choices: [
+          { id: 'watch', label: 'Watch from deck (1×, +morale)' },
+          { id: 'resume', label: 'Hold course & resume' },
+        ],
+        log: msg,
+      }, 'watch');
+      env.onInterrupt?.(voyage.interrupt);
+    } else {
+      env.onToast?.(msg, 7);
+    }
     return {
       kind: 'whale',
       message: msg,

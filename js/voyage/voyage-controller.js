@@ -646,6 +646,17 @@ export function createVoyageController(cfg) {
     emit('change');
   }
 
+  function raiseLookoutCallout(interrupt, dropTo = 'watch') {
+    if (!voyage || !interrupt) return null;
+    if (interruptHoldsTheDeck(voyage.interrupt)) return null;
+    raiseInterrupt(voyage, interrupt, dropTo);
+    if (voyage.rate <= 1.05) commitPendingWorldOffset(getTerrain());
+    showCallout(voyage.interrupt);
+    updateHud();
+    emit('change');
+    return voyage.interrupt;
+  }
+
   function triggerSailEncounter() {
     if (cfg.isBattleActive?.()) {
       showToast('The lookout has no eyes for strange sails while we are engaged.');
@@ -753,18 +764,49 @@ export function createVoyageController(cfg) {
     }
     clearInterrupt(voyage);
     showCallout(null);
-    if (it.type === 'storm') {
+    if (typeof it.onChoice === 'function') {
+      it.onChoice(choiceId, { voyage, boat, helmsman, setWarp, orderCompassCourse, orderCanvas, layCourse, emit });
+    } else if (it.type === 'storm') {
       if (choiceId === 'shorten') orderCanvas('reduced');
       if (choiceId === 'storm') orderCanvas('storm');
       if (choiceId === 'heave') orderCanvas('hove');
     } else if (it.type === 'land-ho') {
       if (choiceId === 'stand-in') {
-        const brg = it.bearing ?? boat.heading;
-        orderCourse(helmsman, voyageWrap360(brg - voyage.variation), { beat: false });
-        voyage.compassCourse = helmsman.compassCourse;
-        setWarp('passage');
+        if (voyage.canvas === 'hove' || voyage.canvas === 'furl') {
+          orderCanvas((P?.windSpeed ?? 0) > 15 ? 'reduced' : 'full');
+        }
+        const standIn = cfg.onStandInCourse?.({ interrupt: it, voyage, boat, terrain: getTerrain(), coastIndex });
+        if (!standIn?.handled) {
+          let compassTarget = null;
+          if (typeof standIn === 'number' && Number.isFinite(standIn)) {
+            compassTarget = voyageWrap360(standIn - voyage.variation);
+          } else if (Number.isFinite(standIn?.bearingTrue ?? standIn?.bearing)) {
+            compassTarget = voyageWrap360((standIn.bearingTrue ?? standIn.bearing) - voyage.variation);
+          } else if (Number.isFinite(standIn?.compassCourse)) {
+            compassTarget = voyageWrap360(standIn.compassCourse);
+          } else {
+            const brg = it.bearing ?? boat.heading;
+            compassTarget = voyageWrap360(brg - voyage.variation);
+          }
+          orderCourse(helmsman, compassTarget, { beat: false });
+          voyage.compassCourse = helmsman.compassCourse;
+          setWarp(standIn?.warpTier ?? 'passage');
+        }
       } else if (choiceId === 'chart') {
         emit('open-chart');
+      }
+    } else if (it.type === 'whale') {
+      if (choiceId === 'watch') {
+        setWarp('deck');
+        voyage.morale = Math.min(1, (voyage.morale ?? 0.85) + 0.03);
+        boat.voyageMorale = voyage.morale;
+        const msg = 'All hands to the rail to watch the whale breach! Spirits lift across the deck (+3% morale).';
+        addLog(voyage, msg, 'whale');
+        showToast(msg, 7);
+        updateHud();
+      } else if (choiceId === 'resume') {
+        const backTier = it.priorTier && it.priorTier !== 'deck' ? it.priorTier : 'passage';
+        setWarp(backTier);
       }
     } else if (it.type === 'canvas') {
       if (choiceId === 'apply' && it.suggest) orderCanvas(it.suggest);
@@ -842,8 +884,15 @@ export function createVoyageController(cfg) {
         voyage.compassCourse = voyageWrap360(brgTrue - (voyage.pilot?.variationEstimate ?? voyage.variation ?? 0));
       }
       orderCourse(helmsman, voyage.compassCourse, { beat: helmsman.beat });
+      hudMooredState = isMooredInPort();
       beginScene({ showHud: true });
-      if (hud && !hud.root.hidden) restHud();
+      if (hud && !hud.root.hidden) {
+        if (!isMooredInPort() && !hudCompact() && !hudFolded()) setHudExpanded(true);
+        else restHud();
+      }
+    } else if (hud && !hud.root.hidden && !isMooredInPort() && !hudCompact() && !hudFolded() && !hudExpanded) {
+      hudMooredState = false;
+      setHudExpanded(true);
     }
   }
   let lastStepRate = 1;
@@ -910,6 +959,7 @@ export function createVoyageController(cfg) {
     if (wasRacing && voyage.canvas !== 'furl') orderCanvas('furl');
     addLog(voyage, text, 'order');
     showToast(wasRacing ? `${text} Warp is off and all sail struck. Make sail and take the helm to work her clear.` : `${text} No warp here: take the helm.`, 9);
+    cfg.onDangerStop?.({ text, wasRacing, voyage, boat, terrain: getTerrain(), coastIndex });
     if (wasRacing && nightSight() && !voyage.interrupt) {
       raiseInterrupt(voyage, {
         type: 'lay-to',
@@ -969,6 +1019,11 @@ export function createVoyageController(cfg) {
       if (encounterDirector?.state) encounterDirector.state.active = null;
     }
     setHudVisible(true);
+    if (tierRate > 1 && voyage.canvas === 'furl' && boat.propulsion === 'sail' && !boat.damage?.sunk && (boat.rowingEffort ?? 0) <= 0.01) {
+      const autoCanvas = (P?.windSpeed ?? 0) > 16 ? 'reduced' : 'full';
+      orderCanvas(autoCanvas);
+      showToast(autoCanvas === 'reduced' ? 'Setting working canvas for passage.' : 'Making plain sail for passage.', 5);
+    }
     setWarpTier(voyage, id);
     // Forcing warp past a sighting is allowed, but how fast she may go is settled before the clock moves, from where
     // she lies now: the limit left by the last look may be a long way astern.
@@ -1211,6 +1266,12 @@ export function createVoyageController(cfg) {
     applyCanvasOrder(boat, id);
     voyage.canvas = id;
     if (hud) hud.canvasSel.value = id;
+    if (id === 'furl' && voyage.rate > 1.05 && boat.propulsion === 'sail' && (boat.rowingEffort ?? 0) <= 0.01) {
+      setWarpTier(voyage, 'deck');
+      voyage.rate = 1;
+      commitPendingWorldOffset(getTerrain());
+      showToast('All sail struck — deck watch (1×).', 5);
+    }
     cfg.onCanvasOrder?.(id);
     addLog(voyage, `Ordered: ${CANVAS_ORDERS[id]?.label ?? id}.`, 'order');
     emit('change');
@@ -1529,6 +1590,7 @@ export function createVoyageController(cfg) {
     const mateBonuses = cfg.getMateBonuses?.() ?? null;
     const unpaidWageDays = cfg.getUnpaidWageDays?.() ?? 0;
     const events = stepVoyage(voyage, dt, { boat, ignoreCurrent, mateBonuses, unpaidWageDays });
+    boat.voyageMorale = voyage.morale;
     handleEvents(events);
     if (approach.scan?.bowComplete === false && voyage.rate > 1.05) {
       approach.bowPendingDistM = (approach.bowPendingDistM ?? 0) + Math.hypot(voyage.lastStep.eastM, voyage.lastStep.northM);
@@ -2442,7 +2504,15 @@ export function createVoyageController(cfg) {
       : '';
     r.querySelector('.voyage-course').textContent = `${compassPointName(helmsman.compassCourse)} (${Math.round(helmsman.compassCourse)}°) by compass · heading ${compassPointName(boat.heading - voyage.variation)}${wpTag}`;
     const posEl = r.querySelector('.voyage-pos');
-    if (posEl) posEl.textContent = `${formatLatitude(voyage.dr.lat)} · ${formatLongitude(voyage.dr.lon)}`;
+    if (posEl) {
+      const latLg = Math.round((voyage.latUncNm ?? 0) / NM_PER_LEAGUE);
+      const lonLg = Math.round((voyage.lonUncNm ?? 0) / NM_PER_LEAGUE);
+      const drPrefix = voyage.arrived ? '' : 'DR ';
+      const latUnc = !voyage.arrived && latLg >= 1 ? ` (±${latLg} lg)` : '';
+      const lonUnc = !voyage.arrived && lonLg >= 1 ? ` (±${lonLg} lg)` : '';
+      posEl.textContent = `${drPrefix}${formatLatitude(voyage.dr.lat)}${latUnc} · ${formatLongitude(voyage.dr.lon)}${lonUnc}`;
+    }
+    boat.voyageMorale = voyage.morale;
     r.querySelector('.voyage-helmsman').textContent = manualHelm ? 'Helm: by hand' : `Helmsman: ${helmsman.status}`;
     const w = voyage.weather;
     r.querySelector('.voyage-wind').textContent = w ? `Wind ${compassPointName(w.windFrom)}, ${w.description}` : '';
@@ -2501,7 +2571,10 @@ export function createVoyageController(cfg) {
     const res = takeCelestialSight(voyage, sight, { cloudCover, mateDrFactor });
     showToast(res.ok ? res.summary : res.reason, res.ok ? 8 : 6);
     if (res.ok) {
+      voyage.morale = Math.min(1, (voyage.morale ?? 0.85) + 0.02);
+      boat.voyageMorale = voyage.morale;
       updateHud();
+      emit('sight', res);
       emit('change');
     }
     return res;
@@ -2518,6 +2591,9 @@ export function createVoyageController(cfg) {
     start,
     resume,
     end,
+    promoteActive,
+    raiseLookoutCallout,
+    getCoastIndex: () => coastIndex,
     syncToTerrainBoat,
     hasSavedVoyage,
     steer,

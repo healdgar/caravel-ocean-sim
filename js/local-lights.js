@@ -35,37 +35,37 @@ const SHIP_LANTERN_ANCHORS = Object.freeze({
       Object.freeze({ p: Object.freeze([-0.7076, 2.3881, 6.238]), radius: 24, power: 22, phase: 0.51 }),
       Object.freeze({ p: Object.freeze([0.7076, 2.3881, 6.238]), radius: 24, power: 22, phase: 0.83 }),
     ]),
-    binnacle: Object.freeze({ p: Object.freeze([0, 2.08, 3.05]), radius: 16, power: 24 }),
+    binnacle: Object.freeze({ p: Object.freeze([0, 2.04, 3.05]), radius: 15, power: 12 }),
   }),
   pinta: Object.freeze({
     stern: Object.freeze([
       Object.freeze({ p: Object.freeze([0, 2.0896, 6.17]), radius: 26, power: 34, phase: 0.23 }),
     ]),
-    binnacle: Object.freeze({ p: Object.freeze([0, 1.85, 3.4]), radius: 14, power: 20 }),
+    binnacle: Object.freeze({ p: Object.freeze([0, 1.80, 3.4]), radius: 13, power: 10 }),
   }),
   'santa-maria': Object.freeze({
     stern: Object.freeze([
       Object.freeze({ p: Object.freeze([0, 2.7627, 6.17]), radius: 28, power: 38, phase: 0.37 }),
     ]),
-    binnacle: Object.freeze({ p: Object.freeze([0, 2.05, 3.2]), radius: 15, power: 22 }),
+    binnacle: Object.freeze({ p: Object.freeze([0, 2.00, 3.2]), radius: 14, power: 11 }),
   }),
   nina: Object.freeze({
     stern: Object.freeze([
-      Object.freeze({ p: Object.freeze([0, 2.94, 5.76]), radius: 24, power: 32, phase: 0.17 }),
+      Object.freeze({ p: Object.freeze([0, 2.94, 5.76]), radius: 24, power: 30, phase: 0.17 }),
     ]),
-    binnacle: Object.freeze({ p: Object.freeze([0, 2.55, 3.85]), radius: 14, power: 18 }),
+    binnacle: Object.freeze({ p: Object.freeze([0, 2.42, 3.85]), radius: 12, power: 9 }),
   }),
   'flying-cloud': Object.freeze({
     stern: Object.freeze([
       Object.freeze({ p: Object.freeze([0, 1.325, 6.02]), radius: 28, power: 34, phase: 0.41 }),
     ]),
-    binnacle: Object.freeze({ p: Object.freeze([0, 1.15, 3.9]), radius: 15, power: 20 }),
+    binnacle: Object.freeze({ p: Object.freeze([0, 1.15, 3.9]), radius: 13, power: 10 }),
   }),
   'gipsy-moth-iv': Object.freeze({
     stern: Object.freeze([
       Object.freeze({ p: Object.freeze([0, 1.2632, 6.02]), radius: 16, power: 18, phase: 0.29 }),
     ]),
-    binnacle: Object.freeze({ p: Object.freeze([0, 1.18, 2.8]), radius: 10, power: 12 }),
+    binnacle: Object.freeze({ p: Object.freeze([0, 1.15, 2.8]), radius: 10, power: 7 }),
   }),
   oseberg: Object.freeze({ stern: Object.freeze([]), binnacle: null }),
   lusoria: Object.freeze({ stern: Object.freeze([]), binnacle: null }),
@@ -396,8 +396,8 @@ export async function createLocalLights({ device, shader, frameUBO, format = 'rg
       lastDusk = dusk;
 
       const expSafe = Math.max(0.25, Number.isFinite(exposure) ? exposure : 1.0);
-      // Calibrate lantern radiance against auto-exposure so dusk & moonlit midnight stay rich amber without white clip.
-      const expScale = 1.0 / Math.pow(Math.max(expSafe, 1.0), 0.78);
+      // Calibrate lantern radiance against auto-exposure so dusk, dawn & moonlit midnight stay rich amber without white clip.
+      const expScale = 1.0 / Math.pow(Math.max(expSafe, 0.78), 0.78);
       const maxRange = 420;
       const maxRange2 = maxRange * maxRange;
       const D2R = Math.PI / 180;

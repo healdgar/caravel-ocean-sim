@@ -18,6 +18,7 @@ import {shipMastSpecs,fracturePartsGone,LINE_MADE_FAST_BELOW_TOP} from './ship-f
 import {crewOpenEdgeInset} from './crew-overboard.js';
 import {crewTrafficStep,crewTrafficGate,crewTrafficBackTo} from './crew-traffic.js';
 import {crewDeckField,crewDeckLineRoom,crewDeckRoom,CREW_DECK_BODY_M} from './crew-deck.js';
+import {deckCameraDesignPosition} from './boat.js';
 
 export const hasExtendedCrewModel=id=>Object.hasOwn(ROWING_DESIGNS,id??'')||Object.hasOwn(LATER_SAIL_DESIGNS,id??'');
 export const CREW_CLIMB_SPEED=.65;
@@ -201,7 +202,31 @@ export function crewClimbSide(boat,mast,side){
   return crewRunnerGone(boat,mast,-side)?0:-side;
 }
 function haulStation(mast,boat){
-  return resolveShipNode(boat,`station.haul.${['fore','main','mizzen'][mast]}`,{space:'design'});
+  const st=resolveShipNode(boat,`station.haul.${['fore','main','mizzen'][mast]}`,{space:'design'});
+  if(!st||!boat?.enabled||boat.viewStation==='crows-nest'||boat.playerCaptain?.ashore)return st;
+  const cam=deckCameraDesignPosition(boat);
+  if(!cam)return st;
+  const sx=Math.max(.25,(boat.beam||3.6)/3.6),sz=Math.max(.5,(boat.length||12)/12),sy=vesselVerticalScale(boat);
+  const camDeckY=crewDeckHeight(boat,cam.z,cam.x);
+  if(Math.abs((st[1]-camDeckY)*sy)>=.95)return st;
+  const latGap=Math.abs(st[0]-cam.x)*sx,foreAftGap=Math.abs(st[2]-cam.z)*sz;
+  const dist=Math.hypot(latGap,foreAftGap);
+  if(dist>=2.25&&latGap>=1.55)return st;
+  // Belaying pin-rails stand on both sides of the mast: when the captain's camera keep-out pinches the
+  // default rail or its approach corridor, shift the hand cleanly to the clear opposite side of the mast.
+  const clearSign=cam.x>=0?-1:1;
+  const maxW=Math.max(.2,modelDeckWidth(boat,st[2])-.34/sx);
+  const field=crewDeckField(boat);
+  let best=null,bestDist=dist;
+  for(const frac of [Math.max(.35,Math.abs(st[0])),.52,.68,.82]){
+    const cx=Math.max(-maxW,Math.min(maxW,clearSign*Math.min(maxW,frac)));
+    const cy=crewDeckHeight(boat,st[2],cx);
+    if(Math.abs(cy-st[1])>.18)continue;
+    if(field&&crewDeckRoom(field,boat,cx*sx,st[2]*sz)<.22)continue;
+    const cd=Math.hypot((cx-cam.x)*sx,(st[2]-cam.z)*sz);
+    if(cd>bestDist){bestDist=cd;best=[cx,cy,st[2]];}
+  }
+  return best??st;
 }
 function crewWorkDescend(s){
   const j=s.job;
@@ -1235,6 +1260,18 @@ export function stepCrewWork(s,company,boat,dt) {
         if(mayPass&&(left<.2||taken)&&crewWorkSegmentClear(s,boat,next,after))j.cursor++;
         else if(left<.05&&travel+left<=motion.speedMetresPerSecond*dt+1e-6&&crewWorkWaypointReached(s,j,goal.slice()))return false;
         if(passing.blocked){j.blockedTime=(j.blockedTime??0)+dt;j.totalBlockedTime=(j.totalBlockedTime??0)+dt;}else{j.blockedTime=0;j.totalBlockedTime=0;}
+        // Guard against ORCA/camera-keepout oscillation stalling a haul hand forever on tight quarterdecks:
+        // if net progress toward the final fall stalls for > 2.2 s while near the station (or > 4.5 s anywhere),
+        // let the hand haul from their current clear deck footing rather than deadlocking the ship's canvas.
+        if(j.kind==='haul'&&(j.stage==='approach'||j.stage==='reposition')&&j.path?.length){
+          const endWorld=physical(j.path[j.path.length-1],boat);
+          const distToEnd=Math.hypot(endWorld[0]-world[0],endWorld[2]-world[2]);
+          if(!Number.isFinite(j.bestEndDist)||distToEnd<j.bestEndDist-.12){j.bestEndDist=distToEnd;j.haulStallTime=0;}
+          else{
+            j.haulStallTime=(j.haulStallTime??0)+dt;
+            if((j.haulStallTime>=2.2&&distToEnd<=3.0)||j.haulStallTime>=4.5){j.stage='working';j.elapsed=0;j.haulStallTime=0;}
+          }
+        }
       }else if(clear&&!occupied){
         const walking=crewRowingWalkState(s,boat);if(walking)walking.distance=Math.min(walking.length,walking.distance+Math.hypot(world[0]-a[0],world[2]-a[2]));
         j.position=next;s.x=next[0];s.z=next[2];moving=travel>0;crewAdvanceWalk(s,travel,{strideMetres:motion.strideMetres});

@@ -288,6 +288,17 @@ export function stepVoyage(voyage, realDt, { boat, weatherIntervalMs = 15 * 6000
   voyage.dateMs += gameDt * 1000;
 
   // --- True track: real hull motion over the water + ocean current, warped.
+  // If warping under bare furled poles (zero sail area and no rowing effort), damp stale 1× coasting momentum
+  // proportionally to warped time so a struck-sail hull never ghost-sails across the ocean at 6 kn.
+  if (voyage.rate > 1.5 && boat && voyage.canvas === 'furl' && boat.propulsion === 'sail' && (boat.rowingEffort ?? 0) <= 0.01) {
+    const sailArea = boat.sailState?.area ?? 0;
+    const targetSum = (boat.sailFore ?? 0) + (boat.sailMain ?? 0) + (boat.sailMizzen ?? 0);
+    if (sailArea < 0.05 && targetSum <= 0.02) {
+      const coastDecay = Math.exp(-Math.min(gameDt, 600) * 0.018);
+      if (Number.isFinite(boat.surgeVelocity)) boat.surgeVelocity *= coastDecay;
+      if (Number.isFinite(boat.leewayVelocity)) boat.leewayVelocity *= coastDecay;
+    }
+  }
   const v = hullVelocity(boat);
   const cur = oceanCurrentAt(voyage.true.lat, voyage.true.lon);
   voyage.current = cur;
@@ -498,7 +509,7 @@ export function takeCelestialSight(voyage, sight, { cloudCover = 0, mateDrFactor
   voyage.dr.lat = observedLat;
   voyage.latUncNm = Math.max(3, Math.round(sigmaDeg * 60));
   voyage.fixes.push({ kind, lat: observedLat, lon: voyage.dr.lon, dateMs: voyage.dateMs, altDeg: Number.isFinite(altDeg) ? +altDeg.toFixed(2) : undefined });
-  const summary = `${label} (${Number.isFinite(altDeg) ? `alt ${altDeg.toFixed(1)}°` : 'horizon fix'}) puts us at ${formatLatitude(observedLat)} (±${Math.max(1, Math.round(voyage.latUncNm / 3))} leagues N/S).`;
+  const summary = `${label} (${Number.isFinite(altDeg) ? `alt ${altDeg.toFixed(1)}°` : 'horizon fix'}) puts us at ${formatLatitude(observedLat)} (±${Math.max(1, Math.round(voyage.latUncNm / NM_PER_LEAGUE))} leagues N/S).`;
   addLog(voyage, summary, 'sight');
   return { ok: true, kind, lat: observedLat, altDeg, latUncNm: voyage.latUncNm, summary };
 }

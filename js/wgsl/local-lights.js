@@ -71,6 +71,9 @@ function depthLoaderWGSL(samples) {
 }
 fn llLoadFastDepth(px: vec2i, dims: vec2i) -> f32 {
   return textureLoad(llDepth, clamp(px, vec2i(0), dims - vec2i(1)), 0);
+}
+fn llSampleCoverage(px: vec2i, dims: vec2i, d0: f32) -> f32 {
+  return select(0.0, 1.0, d0 > 1e-6);
 }`
     : `fn llLoadFrontDepth(px: vec2i, dims: vec2i) -> f32 {
   let c = clamp(px, vec2i(0), dims - vec2i(1));
@@ -82,6 +85,17 @@ fn llLoadFastDepth(px: vec2i, dims: vec2i) -> f32 {
 }
 fn llLoadFastDepth(px: vec2i, dims: vec2i) -> f32 {
   return textureLoad(llDepth, clamp(px, vec2i(0), dims - vec2i(1)), 0);
+}
+fn llSampleCoverage(px: vec2i, dims: vec2i, d0: f32) -> f32 {
+  if (d0 <= 1e-6) { return 0.0; }
+  let c = clamp(px, vec2i(0), dims - vec2i(1));
+  let tol = max(d0 * 0.08, 1e-5);
+  var hits = 0.0;
+  for (var s = 0; s < ${sampleCount}; s++) {
+    let sd = textureLoad(llDepth, c, s);
+    if (sd > 1e-6 && abs(sd - d0) <= tol) { hits += 1.0; }
+  }
+  return hits / ${sampleCount}.0;
 }`;
   return { depthType, fnCode };
 }
@@ -247,8 +261,14 @@ fn llReconstructNormal(px: vec2i, dims: vec2i, d0: f32, p0: vec3f) -> vec3f {
   let maxJump = 0.06 * z0 + 0.08;
   let fbX = F.camRight.xyz * (z0 * 0.002);
   let fbY = -F.camUp.xyz * (z0 * 0.002);
-  let rawDx = select(pR - pC, pC - pL, errL < errR);
-  let rawDy = select(pD - pC, pC - pU, errU < errD);
+  // Smooth centered derivative when both opposite neighbors lie on the same surface (eliminates flat-faceted
+  // triangle seams on close-up crew & curved sails), falling back to one-sided minimum-error across silhouettes.
+  let bothX = errL < maxJump && errR < maxJump;
+  let bothY = errU < maxJump && errD < maxJump;
+  let oneX = select(pR - pC, pC - pL, errL < errR);
+  let oneY = select(pD - pC, pC - pU, errU < errD);
+  let rawDx = select(oneX, (pR - pL) * 0.5, bothX);
+  let rawDy = select(oneY, (pD - pU) * 0.5, bothY);
   let dx = select(fbX, rawDx, min(errL, errR) < maxJump);
   let dy = select(fbY, rawDy, min(errU, errD) < maxJump);
   let n = cross(dy, dx);
@@ -396,8 +416,10 @@ fn fs(in: LocalLightVSOut) -> @location(0) vec4f {
   var albedoEst = vec3f(0.18);
   var isWater = 0.0;
   var surfRough = 0.62;
+  var surfCov = 1.0;
 
   if (!isSky) {
+    surfCov = llSampleCoverage(px, dims, d0);
     worldRel = rayVec * z0;
     world = F.camPos.xyz + worldRel;
     N = llReconstructNormal(px, dims, d0, worldRel);
@@ -462,22 +484,38 @@ fn fs(in: LocalLightVSOut) -> @location(0) vec4f {
       let d2 = dot(delta, delta);
 
       // 2. Solid surface tiled diffuse + GGX specular + screen-space occlusion shadows.
-      if (d2 < R * R && isWater < 0.96) {
+      if (d2 < R * R && isWater < 0.96 && surfCov > 0.01) {
         let d = sqrt(max(d2, 1e-4));
         let lDir = delta / d;
-        let ndl = max(dot(N, lDir), 0.0);
-        if (ndl > 0.001) {
+        let rawDot = dot(N, lDir);
+        let ndl = max(rawDot, 0.0);
+        // Soft diffused oil-lamp wrap on deck binnacles & lanterns prevents stark faceted polygons on close crew.
+        let softLight = kind == 0u || kind == 3u;
+        let wrapNdl = clamp((rawDot + 0.24) / 1.24, 0.0, 1.0);
+        let effNdl = select(ndl, mix(ndl, wrapNdl, 0.45), softLight);
+        if (effNdl > 0.001) {
           let ratio = d / max(R, 0.5);
           let r2 = ratio * ratio;
           let win = clamp(1.0 - r2 * r2, 0.0, 1.0);
-          let atten = (win * win) / (d2 + 0.48);
+          let softD2 = select(select(1.15, 0.95, kind == 1u), select(0.65, 2.45, kind == 3u), kind >= 2u);
+          let atten = (win * win) / (d2 + softD2);
           var vis = 1.0;
           if (d < 22.0 && z0 < 65.0 && kind != 2u) {
             vis = llLocalShadow(worldRel, pos - F.camPos.xyz, N, dims, jitter);
           }
-          let diff = albedoEst * (ndl / LL_PI);
-          let spec = llGGX(N, V, lDir, surfRough, vec3f(0.04)) * ndl;
-          accum += lCol * (atten * vis * (1.0 - isWater)) * (diff + spec * 0.85);
+          let nearSpecDamp = smoothstep(1.1, 4.2, z0);
+          let diff = albedoEst * (effNdl / LL_PI);
+          let spec = llGGX(N, V, lDir, surfRough, vec3f(0.04)) * ndl * (0.85 * nearSpecDamp);
+          var contrib = lCol * (atten * vis * (1.0 - isWater) * surfCov) * (diff + spec);
+          // Chromatic soft-shoulder cap on non-flash lanterns/binnacles so close crew & sails stay warm gold, never chalk-white.
+          if (kind != 2u) {
+            let maxC = max(contrib.r, max(contrib.g, contrib.b));
+            let limit = select(1.45, 0.72, kind == 3u);
+            if (maxC > 1e-4) {
+              contrib *= (limit * maxC / (limit + maxC)) / maxC;
+            }
+          }
+          accum += contrib;
         }
       }
 

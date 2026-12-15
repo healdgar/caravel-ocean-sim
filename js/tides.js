@@ -312,6 +312,16 @@ export function tidalConstituentsAt(lat, lon) {
   return result;
 }
 
+export function openOceanBasinName(lat, lon) {
+  const cLat = Number.isFinite(lat) ? lat : 35;
+  const cLon = Number.isFinite(lon) ? ((((lon + 180) % 360) + 360) % 360) - 180 : -20;
+  if (cLat >= 30 && cLat <= 46 && cLon > -5.6 && cLon <= 37) return 'Mediterranean Sea';
+  if (cLat >= 8 && cLat <= 24 && cLon >= -88 && cLon <= -59) return 'Caribbean Sea';
+  if (cLon >= -80 && cLon <= 20) return 'Open Atlantic';
+  if (cLon > 20 && cLon <= 120 && cLat <= 32) return 'Indian Ocean';
+  return 'Open Ocean';
+}
+
 // Evaluate height (m rel MSL) and vertical rate (m/hr) from a resolved constituent profile at UTC `dateMs`.
 export function evaluateTideFromProfile(profile, dateMs) {
   const args = tideAstronomicalArguments(dateMs);
@@ -359,6 +369,7 @@ export function evaluateTideFromProfile(profile, dateMs) {
     regime: profile.regime,
     station: profile.station,
     stationName: profile.station,
+    stationKm: profile.stationKm,
     profile,
   };
 }
