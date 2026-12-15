@@ -34,11 +34,13 @@ import {
   snapshotPortIntel,
 } from './career-save.js';
 import {lookoutEyeHeight} from './voyage/landfall-approach.js';
-import { DEFAULT_DEPARTURE, serializeVoyage, normaliseVoyageEra, easeSky, weatherEaseSeconds } from './voyage/passage.js';
+import { DEFAULT_DEPARTURE, NM_PER_LEAGUE, serializeVoyage, normaliseVoyageEra, easeSky, weatherEaseSeconds } from './voyage/passage.js';
 import { resetActiveIndigenousSovereigntyState } from './indigenous-sovereignty.js';
 import { coastalRegionStageURL } from './landfall.js';
 import { showCareerPrompt, showSceneNotice, showPortPanel, showOpeningLogCard, showForageCard, showCareerEnding, createMissionTracker, careerMoney } from './career-ui.js';
 import { charterActiveObjective, charterDistanceNm, charterBearingDeg } from './career-charters.js';
+import { sanitizeCardProse, describeMateQualities, evaluateMateCandidate, resolveWalkableMateLeads, formatLeadDirection, buildMarketRumorIntel, citizenQuickTopics, answerCitizenQuestion } from './ashore-discourse.js';
+import { createOpeningArcController, formatAshoreLeadCue } from './career-opening.js';
 import { COMPASS_POINTS_32, compassPointName } from './voyage/compass.js';
 import { NEW_WORLD_ERA } from './career-era.js';
 import { FLEET_MAX_CONSORTS, applyRefitsToBoat, isCrownHostile, crownFromShipColors, prizeIntegrityBonus, canForageAtSite, computeForageYield } from './career-fleet-standing.js';
@@ -1652,7 +1654,7 @@ async function main() {
   const LOOP = SIM_CLOCK_LOOP_S;  // s, spectrum time loop (frequencies quantised to it)
   let needSpectrum = true, envFull = true;
   // Chart Course voyage (covert time warp); created once the dock/UI exists.
-  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
+  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
   const liveDockActions = { toggleMic: null, sendText: null, end: null };
   let sessionIntelLedger = normalizeIntelLedger(continuedCareer?.career?.intelLedger);
   const boardHistoricalLog = [];
@@ -3844,6 +3846,7 @@ async function main() {
       getEncounterVessel:()=>getEncounterVessel()?.boat??null,
       getAnchor:()=>anchor,
       getDockingBoarding:()=>dockingBoarding,
+      isMoored:()=>dockingBoarding?.state?.mooringPhase==='moored',
       onPilotOut:()=>{
         if(ashore.on){setCameraMode('boat');updateAshoreHud?.();}
         clearHailedShips();
@@ -4448,7 +4451,7 @@ async function main() {
         const obj=charterActiveObjective(c,ledger,hereId);
         const distNm=obj?charterDistanceNm(pos.lat,pos.lon,obj.lat,obj.lon):NaN;
         const brgDeg=obj?charterBearingDeg(pos.lat,pos.lon,obj.lat,obj.lon):NaN;
-        const leagues=Number.isFinite(distNm)?Math.max(0,Math.round(distNm/3)):0;
+        const leagues=Number.isFinite(distNm)?Math.max(0,Math.round(distNm/NM_PER_LEAGUE)):0;
         const daysLeft=c.deadlineMs>0?Math.max(0,Math.ceil((c.deadlineMs-nowMs)/86400000)):(c.daysAllowed||14);
         const inZone=Boolean(obj?.isCorsairZone&&Number.isFinite(distNm)&&distNm<=(obj.radiusNm||18)*1.15);
         const tracked=Boolean(dest&&((dest.charterId&&dest.charterId===c.id)||(obj&&Math.abs(dest.lat-obj.lat)<0.05&&Math.abs(dest.lon-obj.lon)<0.05)));
@@ -4479,7 +4482,7 @@ async function main() {
         const bDeg=charterBearingDeg(pos.lat,pos.lon,dest.lat,dest.lon);
         const isCorsair=dest.kind==='corsair';
         const inZ=Boolean(isCorsair&&dNm<=(dest.radiusNm||18)*1.15);
-        const lg=Math.max(0,Math.round(dNm/3));
+        const lg=Math.max(0,Math.round(dNm/NM_PER_LEAGUE));
         targetInfo={
           name:dest.name||'Destination',
           bearingDeg:bDeg,
@@ -4512,12 +4515,14 @@ async function main() {
       const distNm=charterDistanceNm(pos.lat,pos.lon,obj.lat,obj.lon);
       const dest={lat:obj.lat,lon:obj.lon,name:obj.name,kind:obj.isCorsairZone?'corsair':'charter',charterId:c.id,radiusNm:obj.radiusNm||0};
       voyageCtl?.layCourse?.(courseTrue,dest);
-      const leagues=Math.max(1,Math.round(distNm/3));
+      const leagues=Math.max(1,Math.round(distNm/NM_PER_LEAGUE));
+      const mooredNote=mooredAtPier()?' (helmsman will steer it as soon as you cast off)':'';
       const msg=obj.isCorsairZone
-        ?`Course laid: ${compassPointName(courseTrue)} (${Math.round(courseTrue)}°) · ${leagues} lg to ${obj.name} (hunt ${c.warrantShipName||'corsair'}).`
-        :`Course laid: ${compassPointName(courseTrue)} (${Math.round(courseTrue)}°) · ${leagues} lg to ${obj.name}.`;
+        ?`Course laid: ${compassPointName(courseTrue)} (${Math.round(courseTrue)}°) · ${leagues} lg to ${obj.name} (hunt ${c.warrantShipName||'corsair'})${mooredNote}.`
+        :`Course laid: ${compassPointName(courseTrue)} (${Math.round(courseTrue)}°) · ${leagues} lg to ${obj.name}${mooredNote}.`;
       voyageCtl?.showToast?.(msg,7);
       updateMissionWayfinding(true);
+      syncOpeningArc?.();
       if(openChart){
         chartDrawer?.open?.();
         requestAnimationFrame(()=>chartDrawer?.focusRoute?.(pos,dest));
@@ -4594,6 +4599,23 @@ async function main() {
     ashoreInteractButton.id='ashore-interact';ashoreInteractButton.type='button';ashoreInteractButton.hidden=true;
     document.body.append(ashoreInteractButton);
     let currentAshoreTarget=null;
+    const ashoreLineOfSight=(ax,az,bx,bz)=>{
+      if(!terrain)return true;
+      const dx=bx-ax,dz=bz-az,dist=Math.hypot(dx,dz);
+      if(dist<=1.4)return true;
+      const port=terrain.port,offset=terrain.getWorldOffset();
+      const cityRef=port?.city??null;
+      if(ashore.solidsOf!==port||ashore.solidsCity!==cityRef){ashore.solidsOf=port;ashore.solidsCity=cityRef;ashore.solids=townSolids(port,ASHORE_BODY_M,{includeFurniture:true,cityMargin:ASHORE_BODY_M});}
+      const steps=Math.max(2,Math.ceil(dist/0.65));
+      for(let s=1;s<steps;s++){
+        const t=s/steps;
+        const px=ax+dx*t,pz=az+dz*t;
+        const lx=px-offset.x,lz=pz-offset.z;
+        if(terrain.cityTargets?.inside(lx,lz,0.12))return false;
+        if(ashore.solids&&ashore.solids(lx,lz))return false;
+      }
+      return true;
+    };
     const findNearestAshoreTarget=()=>{
       if(!ashore.on||!terrain)return null;
       const fx=Math.sin(cam.yaw),fz=-Math.cos(cam.yaw);
@@ -4602,10 +4624,11 @@ async function main() {
         if(!(dist<=maxDist))return;
         const dx=wx-ashore.x,dz=wz-ashore.z,inv=dist>1e-3?1/dist:0;
         const dot=dist>0.8?(dx*inv*fx+dz*inv*fz):1;
-        // Strongly favor people in front of the captain while still catching anyone within 3.5 m.
-        if(dist>3.5&&dot<0.15)return;
+        // Strongly favor people visibly in front of the captain and never talk through walls.
+        if(dist>2.8&&dot<0.25)return;
+        if(!ashoreLineOfSight(ashore.x,ashore.z,wx,wz))return;
         const score=dist*(1.35-0.45*Math.max(-1,dot))+(entry.kind==='building'?2.5:0);
-        if(score<bestScore){bestScore=score;best={...entry,dist};}
+        if(score<bestScore){bestScore=score;best={...entry,dist,wx,wz};}
       };
       const streets=folkSeen();
       const count=streets?Math.min(streets.souls.length,townsfolk?.people??0):0;
@@ -4613,17 +4636,17 @@ async function main() {
         const soul=streets.souls[i];if(!soul)continue;
         const stride=folkWalker(streets,i);if(!stride)continue;
         const d=Math.hypot(stride.position.x-ashore.x,stride.position.z-ashore.z);
-        consider({kind:'person',index:i,soul,doing:folkAbout(streets,i,stride)},d,stride.position.x,stride.position.z,14);
+        consider({kind:'person',index:i,soul,doing:folkAbout(streets,i,stride)},d,stride.position.x,stride.position.z,8.5);
       }
       for(const s of watchSeen()??[]){
         if(!s?.soul||s.visible===false||s.casualtyState==='fallen')continue;
         const d=Math.hypot(s.position[0]-ashore.x,s.position[2]-ashore.z);
-        consider({kind:'person',post:s,soul:s.soul,doing:watchDoing(s)},d,s.position[0],s.position[2],14);
+        consider({kind:'person',post:s,soul:s.soul,doing:watchDoing(s)},d,s.position[0],s.position[2],8.5);
       }
       if(mateAshore?.figure?.visible&&mateAshore.figure.soul){
         const mf=mateAshore.figure;
         const d=Math.hypot(mf.position[0]-ashore.x,mf.position[2]-ashore.z);
-        consider({kind:'person',mate:true,soul:mf.soul,doing:mateDoing(mateAshore)},d,mf.position[0],mf.position[2],12);
+        consider({kind:'person',mate:true,soul:mf.soul,doing:mateDoing(mateAshore)},d,mf.position[0],mf.position[2],8.5);
       }
       // If no citizen is within easy speaking distance, offer to inspect the building directly ahead.
       if(!best){
@@ -4633,7 +4656,7 @@ async function main() {
           const wo=terrain.getWorldOffset?.()??{x:0,z:0};
           const bx=(bHit.x??0)+wo.x,bz=(bHit.z??0)+wo.z;
           const bd=Number.isFinite(bHit.x)&&Number.isFinite(bHit.z)?Math.hypot(bx-ashore.x,bz-ashore.z):10;
-          if(bd<=26)best={kind:'building',building:bHit,dist:bd};
+          if(bd<=18)best={kind:'building',building:bHit,dist:bd};
         }
       }
       return best;
@@ -4648,10 +4671,17 @@ async function main() {
       }
       const pName=rawPortName()||terrain?.region?.name?.split(' · ')?.[0]||'Town';
       const camLabel=ashore.thirdPerson?'3rd-Person':'1st-Person';
-      const mateHint=firstMate
-        ?`First Mate: ${firstMate.name} · Walking beside you`
-        :'No First Mate yet — approach any citizen & press E or click to speak & recruit';
-      ashoreHud.innerHTML=`<span>Exploring ${pName} · <b>WASD</b> Move · <b>Shift</b> Run · <b>Space</b> Jump · <b>Alt</b> Stroll · <b>Drag</b> Look · <b>E / Click</b> Speak &amp; Recruit · <b>V</b> ${camLabel} · <b>B</b> Back Aboard</span><span class="ashore-goal">${mateHint}</span>`;
+      const activeCharters=careerPort?.ledger?.charters??[];
+      const cargoTonnes=Object.values(careerPort?.ledger?.cargo??{}).reduce((s,n)=>s+(Number(n)||0),0);
+      const heardRumorsCount=careerPort?.ledger?.intelLedger?.tradeRumors?.length??0;
+      const mateHint=formatAshoreLeadCue({
+        firstMate,
+        activeCharters,
+        cargoTonnes,
+        trackedLead:getActiveTrackedLead?.()??null,
+        heardRumorsCount,
+      });
+      ashoreHud.innerHTML=`<span>Exploring ${pName} · <b>WASD</b> Move · <b>Shift</b> Run · <b>Space</b> Jump · <b>E / Click</b> Speak · <b>V</b> ${camLabel} · <b>B</b> Back Aboard</span><span class="ashore-goal">${mateHint}</span>`;
       ashoreHud.hidden=false;
       currentAshoreTarget=findNearestAshoreTarget();
       if(currentAshoreTarget?.kind==='person'){
@@ -4674,6 +4704,13 @@ async function main() {
       const target=currentAshoreTarget??findNearestAshoreTarget();
       if(!target){voyageCtl?.showToast?.('Walk closer to a citizen or building to speak or inspect.',4);return false;}
       if(target.kind==='person'){
+        if(Number.isFinite(target.wx)&&Number.isFinite(target.wz)){
+          const dx=target.wx-ashore.x,dz=target.wz-ashore.z;
+          if(Math.hypot(dx,dz)>0.35){
+            cam.yaw=Math.atan2(dx,-dz);
+            placeAshoreCamera(0,true);
+          }
+        }
         storyAsked={id:target.soul.id,name:target.soul.name};
         buildingCard.hide();
         lastFolkCardTarget=target;
@@ -4727,22 +4764,63 @@ async function main() {
       return res;
     };
     hailSailButton.onclick=()=>triggerHailNearby();
+    const ashoreClearFootprint=(x,z,towards)=>{
+      if(!ashoreOpen(x,z))return false;
+      const tideH=liveTide?.heightM??0;
+      const gy=terrain?.groundSample?.(x,z);
+      if(!Number.isFinite(gy)||gy<tideH+0.72)return false;
+      // Require breathing room on all sides so the captain never spawns wedged behind pier cranes or crates.
+      for(const rad of [0.85,1.55]){
+        for(let k=0;k<8;k++){
+          const a=(k*Math.PI)/4;
+          if(!ashoreOpen(x+Math.cos(a)*rad,z+Math.sin(a)*rad))return false;
+        }
+      }
+      // Verify the 3rd-person camera back-ray behind the captain is unobstructed!
+      if(towards){
+        const dx=towards.x-x,dz=towards.z-z,len=Math.hypot(dx,dz)||1;
+        const bx=-dx/len,bz=-dz/len;
+        for(const back of [1.2,2.4,3.4]){
+          if(!ashoreOpen(x+bx*back,z+bz*back))return false;
+        }
+      }
+      return true;
+    };
     const shoreLanding=()=>{
       const port=terrain?.port,doors=(port?.streetsOwn??port?.streets)?.doors;
       if(!doors?.length)return null;
       const offset=terrain.getWorldOffset();
-      let best=null,least=Infinity;
+      const towards={x:port.center.x+offset.x,z:port.center.z+offset.z};
+      let bestClear=null,leastClear=Infinity;
+      let bestFallback=null,leastFallback=Infinity;
       for(const door of doors){
-        const x=door.x+offset.x,z=door.z+offset.z,d=Math.hypot(x-boat.x,z-boat.z);
-        if(d<least&&ashoreOpen(x,z)){least=d;best={x,z};}
+        const x0=door.x+offset.x,z0=door.z+offset.z;
+        const dx=towards.x-x0,dz=towards.z-z0,len=Math.hypot(dx,dz)||1;
+        const ux=dx/len,uz=dz/len,rx=-uz,rz=ux;
+        // Probe both the door and nearby open quay/plaza points stepping clear of cranes & bollards.
+        for(const [fwd,side] of [[0,0],[2.6,0],[5.2,0],[3.2,2.4],[3.2,-2.4],[7.5,0]]){
+          const x=x0+ux*fwd+rx*side,z=z0+uz*fwd+rz*side;
+          const d=Math.hypot(x-boat.x,z-boat.z);
+          if(d<leastClear&&ashoreClearFootprint(x,z,towards)){leastClear=d;bestClear={x,z};}
+          if(fwd===0&&side===0&&d<leastFallback&&ashoreOpen(x,z)){leastFallback=d;bestFallback={x,z};}
+        }
       }
-      return best&&{...best,towards:{x:port.center.x+offset.x,z:port.center.z+offset.z}};
+      const picked=bestClear??bestFallback;
+      return picked&&{...picked,towards};
     };
     shoreWalkButton.onclick=()=>{
-      if(ashore.on){setCameraMode('boat');updateAshoreHud();updatePortCall();return;}
+      if(ashore.on){
+        folkCard?.hide?.();
+        buildingCard?.hide?.();
+        releaseEngagedNpc({keepLive:true});
+        setCameraMode('boat');
+        updateAshoreHud();
+        updatePortCall();
+        syncOpeningArc?.();
+        return;
+      }
       const landing=shoreLanding();
       if(!landing){voyageCtl?.showToast?.('There is no landing here to walk from.',5);return;}
-      document.getElementById('career-opening-card')?.remove();
       // Furl sails and steady way before the captain steps ashore so the unmanned ship does not drift onto rocks.
       voyageCtl?.orderCanvas?.('furl');
       boat.sailFore=0;boat.sailMain=0;boat.sailMizzen=0;
@@ -4760,7 +4838,8 @@ async function main() {
       ashore.landMotion=null;
       ashore.on=true;
       placeAshoreCamera(0,true);
-      updateHelp(true);updateAshoreHud();updatePortCall();
+      refreshAshoreLeadsNow?.();
+      updateHelp(true);updateAshoreHud();updatePortCall();syncOpeningArc?.();
     };
     toggleShoreWalkRef=()=>shoreWalkButton.onclick();
     pilotInRef=()=>{
@@ -4850,11 +4929,13 @@ async function main() {
     openPortCallPanelRef=openPortCallPanel;
     // The button keeps its place above the helm panel and the look hint, and rises with the panel when battle quarters
     // or a narrow screen make it taller than that place allows for.
-    const PORT_CALL_BOTTOM=206,PORT_CALL_CLEARANCE=51;
+    const PORT_CALL_BOTTOM=160,PORT_CALL_CLEARANCE=36;
     let portCallLifted=false;
     const liftPortCall=()=>{
       const helmBox=document.getElementById('helm-controls')?.getBoundingClientRect();
+      const helmClear=helmBox?.height?Math.max(126,Math.round(innerHeight-helmBox.top+10)):128;
       const lift=helmBox?.height?Math.max(PORT_CALL_BOTTOM,Math.round(innerHeight-helmBox.top+PORT_CALL_CLEARANCE)):PORT_CALL_BOTTOM;
+      document.documentElement.style.setProperty('--helm-top-clear',helmClear+'px');
       portCallButton.style.setProperty('--port-call-bottom',lift+'px');
       document.documentElement.style.setProperty('--port-call-bottom',lift+'px');
     };
@@ -4867,7 +4948,7 @@ async function main() {
       }
       if(!portCallLifted){
         const helmPanel=document.getElementById('helm-controls');
-        if(helmPanel){portCallLifted=true;new ResizeObserver(liftPortCall).observe(helmPanel);addEventListener('resize',liftPortCall);}
+        if(helmPanel){portCallLifted=true;new ResizeObserver(liftPortCall).observe(helmPanel);addEventListener('resize',liftPortCall);liftPortCall();}
       }
       const free=!portPanel&&!portDeparting&&!voyageCtl?.isBattleActive?.()&&!boat.damage?.sunk&&!boat.damage?.surrendered,keeps=careerStore.owned();
       const atQuay=free&&nearPortBuildings()?careerPort.here:null,offPort=free&&keeps&&!atQuay?pilotablePort():null;
@@ -4877,7 +4958,8 @@ async function main() {
       const stopped=Math.hypot(boat.surgeVelocity??0,boat.leewayVelocity??0)<ROW_ASHORE_SPEED;
       const canForage=free&&!ashore.on&&!port&&Boolean(terrain)&&(anchor.active||stopped);
       forageShoreButton.hidden=!canForage;
-      const hailable=free&&!ashore.on&&!voyageCtl?.voyage?.interrupt?findHailableShip(280):null;
+      // Suppress passing-ship hailing while fast alongside a stone quay so moored decks stay calm and focused.
+      const hailable=free&&!ashore.on&&!mooredAtPier()&&!voyageCtl?.voyage?.interrupt?findHailableShip(280):null;
       hailSailButton.hidden=!hailable;
       if(hailable){
         const hailLabel=`🎺 Hail ${hailable.name} (${Math.round(hailable.distanceM)} m · Y)`;
@@ -4888,17 +4970,20 @@ async function main() {
         shoreWalkButton.hidden=!ashore.on;
         if(ashore.on&&shoreWalkButton.textContent!=='Back aboard')shoreWalkButton.textContent='Back aboard';
         if(ashore.on&&port){
-          const bizLabel='Port Business & Market';
+          const bizLabel='Harbour Master & Market';
           if(portCallButton.textContent!==bizLabel){portCallButton.textContent=bizLabel;portCallButton.setAttribute('aria-label',`${bizLabel}, ${port.name}`);}
           portCallButton.disabled=false;
+          syncOpeningArc?.();
           return;
         }
+        syncOpeningArc?.();
         if(!port)return;
       }
       const phase=dockingBoarding.state.mooringPhase;
       // With no pier in reach it is the ship's boat, once she has stopped.
       const label=offPort?'Take a pilot in':mooredAtPier()?'Go ashore':phase!=='clear'?'Making fast…':dockingBoarding.lineTarget()==='pier'?'Moor and go ashore':stopped?'Row ashore':'Stop her to row ashore';
       if(portCallButton.textContent!==label){portCallButton.textContent=label;portCallButton.setAttribute('aria-label',`${label}, ${port.name}`);}
+      portCallButton.title=label==='Go ashore'?'Open Harbour Master, Charters, Market & Shipyard':'';
       portCallButton.disabled=label==='Making fast…'||label==='Stop her to row ashore';
       // What the mate is asked of the way ashore (js/mate-counsel.js).
       shoreWay={way:SHORE_WAYS[label],port:String(port.name).split(' · ')[0],keeps};
@@ -4906,6 +4991,7 @@ async function main() {
         shoreWalkButton.hidden=!(atQuay&&(label==='Go ashore'||label==='Row ashore'));
         if(shoreWalkButton.textContent!=='Walk the town')shoreWalkButton.textContent='Walk the town';
       }
+      syncOpeningArc?.();
       if(liveChatDock?.active)liveChatDock.layout();
     };
     updatePortCallRef=updatePortCall;
@@ -4934,16 +5020,39 @@ async function main() {
       }
       openPortCallPanel();
     };
+    syncOpeningArc=()=>{
+      if(!openingArc||openingArc.dismissed)return;
+      const ledger=careerPort?.ledger;
+      const cargoTonnes=Object.values(ledger?.cargo??{}).reduce((s,n)=>s+(Number(n)||0),0);
+      const heardRumorsCount=ledger?.intelLedger?.tradeRumors?.length??0;
+      const lead=getActiveTrackedLead?.()??null;
+      const dateMs=voyageCtl?.voyage?.dateMs??DEFAULT_DEPARTURE.dateMs;
+      const spd=Math.hypot(boat.surgeVelocity??0,boat.leewayVelocity??0);
+      openingArc.update({
+        portName:terrain?.region?.name?.split(' · ')?.[0]||'Lisboa',
+        year:new Date(dateMs).getUTCFullYear(),
+        purse:careerPort?.purse??NEW_WORLD_ERA.startingPurse,
+        currency:NEW_WORLD_ERA.currency,
+        firstMate,
+        activeCharters:ledger?.charters??[],
+        cargoTonnes,
+        heardLeads:lead?[lead]:[],
+        heardRumorsCount,
+        moored:mooredAtPier(),
+        ashore:Boolean(ashore.on),
+        underway:!mooredAtPier()&&(spd>0.6||!nearPortBuildings()),
+        modalOpen:Boolean(portPanel||chartDrawer?.isOpen),
+        diegetic:document.body.classList.contains('diegetic-mode'),
+      });
+    };
     setInterval(updatePortCall,500);
     updatePortCall();
     if(freshBareCareerMoor&&!continuing&&!savedCareer?.voyage&&qs.get('ui')!=='0'&&!careerPort.ledger.openingRead){
-      showOpeningLogCard(document.body,{
-        portName:terrain?.region?.name?.split(' · ')?.[0]||'Lisbon',
-        purse:careerPort.purse,
-        currency:NEW_WORLD_ERA.currency,
+      openingArc=createOpeningArcController(document.body,{
         onWalkTown:()=>shoreWalkButton.onclick(),
-        onPortBusiness:()=>openPortCallPanel(),
+        onOpenPort:()=>openPortCallPanel(),
         onCastOff:()=>{
+          openingArc?.dismiss?.();
           dockingBoarding.castOff();
           voyageCtl?.orderCanvas?.('full');
           updatePortCall();updateCrewUI();
@@ -4951,8 +5060,10 @@ async function main() {
         onDismiss:()=>{
           careerPort.ledger.openingRead=true;
           if(careerStore.owned())careerStore.write({career:careerPort.ledger});
+          updatePortCall();
         },
       });
+      syncOpeningArc();
     }
   }
   performanceButton=document.createElement('button');performanceButton.id='performance-toggle';performanceButton.type='button';performanceButton.className='icon-button';
@@ -4998,8 +5109,9 @@ async function main() {
       landfallUI?.close?.();warpUI?.close?.();
       if(folkCard?.open)folkCard.hide();
       buildingCard?.hide?.();
-      document.getElementById('career-opening-card')?.remove();
+      openingArc?.dismiss?.();
     }
+    syncOpeningArc?.();
     liveChatDock?.setDiegeticMode?.(next);
     window.oceanDiegeticMode=next;
     return next;
@@ -5051,6 +5163,42 @@ async function main() {
   photoModeBtn.onclick=()=>photoMode.toggle();
   window.oceanPhotoMode=photoMode;
   cameraDock.append(photoModeBtn,cleanViewBtn,pauseButton,performanceButton);
+  // Keep core play controls crisp and labeled in the top-right dock; fold secondary sandbox/dev tools
+  // behind a compact Tools toggle on bare career starts (expanded by default in URL-staged/test scenes).
+  {
+    const labelCore=(btn,label)=>{
+      if(!btn)return;
+      btn.classList.add('dock-core-btn');
+      if(!btn.querySelector('.dock-label')){
+        const sp=document.createElement('span');sp.className='dock-label';sp.textContent=label;
+        btn.append(sp);
+      }
+    };
+    const chartBtnEl=cameraDock.querySelector('#chart-button');
+    const voyageBtnEl=cameraDock.querySelector('#voyage-button');
+    const warpBtnEl=cameraDock.querySelector('#warp-button');
+    const landfallBtnEl=cameraDock.querySelector('#landfall-button');
+    labelCore(chartBtnEl,'Chart');
+    labelCore(captainButton,'Captain');
+    labelCore(cameraButton,'View');
+    const toolsToggle=document.createElement('button');
+    toolsToggle.id='dock-tools-toggle';toolsToggle.type='button';toolsToggle.className='icon-button dock-core-btn';
+    toolsToggle.title='Sandbox, camera & performance tools';
+    toolsToggle.setAttribute('aria-label','Tools');
+    toolsToggle.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="dock-label">Tools</span>';
+    const toolsGroup=document.createElement('div');toolsGroup.className='dock-tools-group';
+    for(const sec of [landfallBtnEl,warpBtnEl,seaSettingsButton,shipSettingsButton,shareButton,photoModeBtn,cleanViewBtn,pauseButton,performanceButton]){
+      if(sec)toolsGroup.append(sec);
+    }
+    const startToolsOpen=!openedBareInitial;
+    const setToolsOpen=open=>{
+      cameraDock.dataset.toolsOpen=open?'1':'0';
+      toolsToggle.setAttribute('aria-expanded',String(Boolean(open)));
+    };
+    toolsToggle.onclick=()=>setToolsOpen(cameraDock.dataset.toolsOpen!=='1');
+    cameraDock.replaceChildren(...[chartBtnEl,captainButton,cameraButton,voyageBtnEl,toolsToggle,toolsGroup].filter(Boolean));
+    setToolsOpen(startToolsOpen);
+  }
   panel.before(cameraDock);
   addEventListener('keydown',e=>{
     if(e.defaultPrevented||e.key!=='Escape')return;
@@ -5130,7 +5278,8 @@ async function main() {
     }
   };
   function setCameraMode(mode) {
-    if(mode!=='free'){ashore.on=false;ashore.jumpQueued=false;ashore.landMotion=null;if(!spyglassActive)cam.fovY=BASE_FOV_Y;updateAshoreHud?.();}
+    if(mode!=='free'&&ashore.on){folkCard?.hide?.();buildingCard?.hide?.();releaseEngagedNpc({keepLive:true});}
+    if(mode!=='free'){ashore.on=false;ashore.jumpQueued=false;ashore.landMotion=null;if(!spyglassActive)cam.fovY=BASE_FOV_Y;updateAshoreHud?.();syncOpeningArc?.();}
     if(mode===cameraMode) return;
     if(mode!=='boat'&&spyglassActive) {
       spyglassPrevCameraMode=null;
@@ -7019,8 +7168,21 @@ async function main() {
       const isDeckPerson=Boolean(options?.deckActor);
       const isAdult=!Number.isFinite(soul.age)||soul.age>=16;
       const canRecruitMate=Boolean(isBoardSoul&&!isMyMate&&isAdult&&boardLife?.state==='alive'&&hasLivePortContact());
+      const portName=rawPortName()||terrain?.region?.name?.split(' · ')?.[0]||'Lisboa';
+      const evaluation=evaluateMateCandidate(soul,card,{era:NEW_WORLD_ERA,firstMate,portName});
       const actions=document.createElement('div');actions.className='folk-actions';
-      const replyBox=document.createElement('p');replyBox.className='folk-reply-note';replyBox.hidden=true;
+      const chatLog=document.createElement('ol');chatLog.className='folk-chat-log';
+      const appendCardTurn=(who,text,isPlayer=false)=>{
+        const clean=sanitizeCardProse(text);
+        if(!clean)return;
+        const li=document.createElement('li');
+        li.className=isPlayer?'is-player':'is-npc';
+        const b=document.createElement('b');b.textContent=`${who}: `;
+        li.append(b,isPlayer?clean:`“${clean}”`);
+        chatLog.append(li);
+        while(chatLog.childElementCount>10)chatLog.firstElementChild.remove();
+        chatLog.scrollTop=chatLog.scrollHeight;
+      };
       const anchor=el.querySelector('.folk-said')??el.querySelector('.folk-what');
       const insertTop=(...nodes)=>{
         const valid=nodes.filter(Boolean);
@@ -7028,7 +7190,8 @@ async function main() {
         if(anchor&&anchor.parentNode===el)anchor.after(...valid);
         else el.append(...valid);
       };
-      // Compact launcher & mirror for the unified non-blocking #live-chat-dock (no duplicate transcript box).
+      // Compact conversation box: offline/static Say responds immediately from the citizen's real Town Model
+      // record & harbour rumours; Talk Live upgrades to real-time Gemini 4 voice when the live backend is up.
       const liveBox=document.createElement('div');liveBox.className='folk-live-box';
       const liveHead=document.createElement('div');liveHead.className='folk-live-head';
       const liveBtn=document.createElement('button');liveBtn.type='button';liveBtn.textContent='Talk Live';
@@ -7037,7 +7200,7 @@ async function main() {
       const liveStatus=document.createElement('span');liveStatus.className='folk-live-status';liveStatus.textContent='';
       const liveForm=document.createElement('form');liveForm.className='folk-live-form';
       const liveInput=document.createElement('input');liveInput.type='text';liveInput.maxLength=280;
-      liveInput.placeholder=`Speak to ${String(soul.name||'them').split(' ')[0]}…`;
+      liveInput.placeholder=`Ask ${String(soul.name||'them').split(' ')[0]} anything…`;
       const liveSend=document.createElement('button');liveSend.type='submit';liveSend.textContent='Say';
       liveForm.append(liveInput,liveSend);
       liveHead.append(liveBtn,micBtn,endLiveBtn,liveStatus);
@@ -7058,11 +7221,11 @@ async function main() {
           micBtn.classList.toggle('listening',Boolean(on&&st.micActive));
           endLiveBtn.hidden=!(on||conn);
           if(on){
-            liveStatus.textContent='Running in chat dock (stays open across screens)';
+            liveStatus.textContent='Live voice active in chat dock';
           }else if(conn){
-            liveStatus.textContent='Opening Gemini 4 Live…';
-          }else if(mine&&st.state==='error'&&st.error){
-            liveStatus.textContent=st.error;
+            liveStatus.textContent='Connecting live voice…';
+          }else if(mine&&st.state==='error'){
+            liveStatus.textContent='Live voice unavailable offline — type below to speak';
           }else{
             liveStatus.textContent='';
           }
@@ -7071,9 +7234,56 @@ async function main() {
       folkLiveUi=uiHooks;
       uiHooks.setState({state:geminiLive.state,micActive:geminiLive.micActive,speaking:false});
       const startFolkLive=async(initialText='', { withMic = true } = {})=>{
-        if(isMyMate)return startMateLive({withMic,greetingText:initialText,expand:true});
-        const target=options?.target??(lastFolkCardTarget?.soul?.id===soul.id?lastFolkCardTarget:null)??{soul,doing:options?.doing??'',deck:options?.deckActor??null};
-        return startNpcLive(target,{card,withMic,greetingText:initialText,expand:true});
+        const res=isMyMate
+          ?await startMateLive({withMic,greetingText:initialText,expand:true})
+          :await startNpcLive(
+              options?.target??(lastFolkCardTarget?.soul?.id===soul.id?lastFolkCardTarget:null)??{soul,doing:options?.doing??'',deck:options?.deckActor??null},
+              {card,withMic,greetingText:initialText,expand:true},
+            );
+        if(!res?.ok){
+          // Cleanly dismiss any half-opened live dock so static/offline play never gets a stuck error box.
+          endLiveConversation({silentDisconnect:true});
+          liveStatus.textContent='Live voice unavailable offline — type below or use topics';
+        }
+        return res;
+      };
+      const answerLocally=async({question='',topicId=null,playerLabel=''}={})=>{
+        if(playerLabel)appendCardTurn('You',playerLabel,true);
+        const leads=await refreshAshoreLeadsNow?.()??[];
+        const streetEntries=gatherStreetEntries();
+        const marketRumors=getPortMarketRumors?.()??[];
+        const playerPos=ashore.on?{x:ashore.x,z:ashore.z}:null;
+        const reply=answerCitizenQuestion({
+          question,
+          topicId,
+          soul,
+          card,
+          doing:options?.doing??'',
+          portName,
+          news:boardLife?.news??[],
+          leads,
+          streetEntries,
+          playerPos,
+          mateEval:evaluation,
+          marketRumors,
+          works:terrain?.portWorks?.()??null,
+          era:NEW_WORLD_ERA,
+          firstMate,
+        });
+        if(reply.discoveredLeads?.length){
+          recordDiscoveredLeads?.(reply.discoveredLeads);
+        }
+        if(reply.discoveredRumors?.length&&careerPort){
+          careerPort.recordTradeRumors(reply.discoveredRumors);
+          portPanel?.refresh?.();
+          updateAshoreHud?.();
+          syncOpeningArc?.();
+        }
+        appendCardTurn(String(soul.name||'Citizen').split(' ')[0],reply.text,false);
+        if(!geminiLive.active){
+          speakStoryLine({kind:'say',person:isDeckPerson&&options?.deckActor?.role==='Mate'?null:soul.id,who:soul.name,text:reply.text,speakerIdentityOverride:engagedNpc?.speakerIdentity});
+        }
+        return reply;
       };
       liveBtn.onclick=async()=>{
         if(isSameSpeaker()&&geminiLive.active){
@@ -7096,80 +7306,78 @@ async function main() {
         if(isSameSpeaker()&&geminiLive.state==='connected'){
           liveChatDock?.expand?.();
           geminiLive.sendText(msg);
+        }else if(isMyMate&&storyteller?.state!=='paired'){
+          appendCardTurn('You',msg,true);
+          const ans=mateReply(msg,mateKnows());
+          appendCardTurn(String(soul.name||'Mate').split(' ')[0],ans,false);
+          if(!geminiLive.active)speakStoryLine({kind:'say',person:soul.id,who:soul.name,text:ans,speakerIdentityOverride:engagedNpc?.speakerIdentity});
         }else{
-          await startFolkLive(msg,{withMic:false});
+          await answerLocally({question:msg,playerLabel:msg});
         }
       });
 
       let topBadge=null;
       if(isMyMate){
         topBadge=document.createElement('p');topBadge.className='folk-mate-preview';
-        const tags=formatFirstMateBonuses(firstMate);
-        topBadge.textContent=`Serving as your First Mate ✓${tags.length?' · '+tags.join(' · '):''}`;
-      }else if(canRecruitMate){
-        const preview=firstMateBonuses({name:soul.name,role:soul.role,skills:card?.skills??[],about:{learning:card?.learning??''}});
+        topBadge.textContent=`Serving as your First Mate ✓ · ${evaluation.summary}`;
+      }else if(canRecruitMate&&evaluation.willing){
+        const tierWord=evaluation.tier==='seasoned'?'Seasoned mariner':evaluation.tier==='able'?'Capable hand':'Willing hand';
         topBadge=document.createElement('p');topBadge.className='folk-mate-preview';
-        topBadge.textContent=`If signed as First Mate: ${preview.tags.join(' · ')}`;
+        topBadge.textContent=`${tierWord} · ${evaluation.summary}`;
+        const advance=evaluation.advanceCost;
+        const canAfford=!careerPort||careerPort.purse>=advance;
         const recruitBtn=document.createElement('button');
         recruitBtn.type='button';recruitBtn.className='folk-action-primary';
         recruitBtn.dataset.action='recruit-first-mate';
-        recruitBtn.textContent=firstMate?'Replace First Mate':'Sign on as First Mate';
+        const costTxt=advance>0?` (${careerMoney(NEW_WORLD_ERA.currency,advance)} advance)`:'';
+        recruitBtn.textContent=firstMate?`Replace First Mate${costTxt}`:`Sign articles as First Mate${costTxt}`;
+        recruitBtn.disabled=!canAfford;
+        if(!canAfford)recruitBtn.title=`Need ${careerMoney(NEW_WORLD_ERA.currency,advance)} in the ship’s chest for their signing advance`;
         recruitBtn.onclick=async()=>{
+          if(careerPort&&advance>0&&careerPort.purse<advance){
+            voyageCtl?.showToast?.(`You need ${careerMoney(NEW_WORLD_ERA.currency,advance)} in the chest for their signing advance.`,5);
+            return;
+          }
           recruitBtn.disabled=true;
           recruitBtn.textContent='Signing articles…';
           try{
+            const paid=careerPort&&advance>0?careerPort.paySigningAdvance(advance):{ok:true,paid:0};
+            if(!paid.ok){
+              recruitBtn.disabled=false;
+              recruitBtn.textContent=`Sign articles as First Mate${costTxt}`;
+              voyageCtl?.showToast?.(`Not enough coin for ${careerMoney(NEW_WORLD_ERA.currency,advance)} advance.`,5);
+              return;
+            }
             await storyMateChoose(soul.id);
             recruitBtn.textContent='Signed on as First Mate ✓';
-            const line=`Aye, captain — ${soul.name}, at your command. I will fetch my sea chest and follow you aboard.`;
-            replyBox.textContent=`“${line}”`;
-            replyBox.hidden=false;
+            const line=advance>0
+              ?`Aye, captain — ${soul.name}, at your word. I will leave the ${careerMoney(NEW_WORLD_ERA.currency,advance)} with my household, fetch my sea chest, and follow you aboard.`
+              :`Aye, captain — ${soul.name}, at your command. I will fetch my sea chest and follow you aboard.`;
+            appendCardTurn(String(soul.name||'Mate').split(' ')[0],line,false);
             if(!geminiLive.active)speakStoryLine({kind:'say',person:soul.id,who:soul.name,text:line,speakerIdentityOverride:engagedNpc?.speakerIdentity});
           }catch(err){
             recruitBtn.disabled=false;
-            recruitBtn.textContent='Sign on as First Mate';
+            recruitBtn.textContent=`Sign articles as First Mate${costTxt}`;
             voyageCtl?.showToast?.(String(err?.message||'Could not sign them on just now.'),5);
           }
         };
         actions.append(recruitBtn);
+      }else if(canRecruitMate&&evaluation.status==='declines'){
+        topBadge=document.createElement('p');topBadge.className='folk-mate-preview is-declines';
+        topBadge.textContent=`${evaluation.declineReason} — ask them who along the waterfront is looking for a berth`;
       }
-      // When seeking a First Mate in town, let the captain ask any citizen for word-of-mouth leads!
-      if(isBoardSoul&&!firstMate&&hasLivePortContact()){
-        const leadBtn=document.createElement('button');leadBtn.type='button';leadBtn.textContent='Ask about a First Mate';
-        leadBtn.onclick=async()=>{
-          leadBtn.disabled=true;
-          const leads=await refreshMateLeadsCache();
-          leadBtn.disabled=false;
-          const others=leads.filter(l=>l.id!==soul.id);
-          const pick=others.length?others.slice(Math.abs(soul.id|0)%Math.max(1,others.length),Math.abs(soul.id|0)%Math.max(1,others.length)+2):[];
-          const picked=pick.length?pick:others.slice(0,2);
-          for(const l of picked)heardMateLeads.add(l.id);
-          const line=picked.length
-            ?`Looking for a First Mate, captain? Ask after ${picked.map(l=>`${l.name}, a ${l.role||'local hand'}${l.home?` near ${l.home}`:''} (${l.summary})`).join(' — or ')}.`
-            :`Folks say I know my own way around ropes and tides, captain — speak with me if you’d have me aboard.`;
-          replyBox.textContent=`“${line}”`;replyBox.hidden=false;
-          if(!geminiLive.active)speakStoryLine({kind:'say',person:soul.id,who:soul.name,text:line,speakerIdentityOverride:engagedNpc?.speakerIdentity});
+
+      // Contextual quick-conversation chips (work offline and online!)
+      for(const topic of citizenQuickTopics({soul,mateEval:evaluation,firstMate})){
+        const btn=document.createElement('button');btn.type='button';btn.textContent=topic.label;
+        btn.onclick=async()=>{
+          btn.disabled=true;
+          await answerLocally({topicId:topic.id,playerLabel:topic.label});
+          btn.disabled=false;
         };
-        actions.append(leadBtn);
+        actions.append(btn);
       }
-      // Ask any citizen for live harbour news or trade word (and speak it aloud with lip-sync)!
-      const newsBtn=document.createElement('button');newsBtn.type='button';newsBtn.textContent='Ask for harbour news';
-      newsBtn.onclick=()=>{
-        const latest=(boardLife?.news??[]).slice(-3).reverse();
-        const plain=latest.length
-          ?`Word along the quay? ${latest[0].date}: ${latest[0].text}`
-          :`Quiet tide at ${rawPortName()||'the harbour'} today, captain. Check the Harbour Master for fresh charters.`;
-        replyBox.textContent=`“${plain}”`;replyBox.hidden=false;
-        if(!geminiLive.active)speakStoryLine({kind:'say',person:isDeckPerson&&options?.deckActor?.role==='Mate'?null:soul.id,who:soul.name,text:plain,speakerIdentityOverride:engagedNpc?.speakerIdentity});
-      };
-      actions.append(newsBtn);
-      // Explicit dismissal button so the captain can also end live chat and send the citizen back to their way in one click.
-      const dismissBtn=document.createElement('button');dismissBtn.type='button';dismissBtn.textContent='Farewell / Dismiss';
-      dismissBtn.onclick=()=>{
-        if(isSameSpeaker())endLiveConversation();
-        folkCard.hide();
-        if(!liveSession)releaseEngagedNpc({keepLive:true});
-      };
-      actions.append(dismissBtn);
+
       // Offer to hire a lost hand directly off the street when shorthanded!
       const cas=boat.damage?.crewCasualties;
       const missingHands=cas?((cas.killed??0)+(cas.wounded??0)):0;
@@ -7188,13 +7396,20 @@ async function main() {
           reviveCompany(crew?.state);refreshCrewRosterDOM();updateCrewUI();
           deckBtn.disabled=true;deckBtn.textContent='Signed aboard ✓';
           const line=`For ${careerMoney(NEW_WORLD_ERA.currency,bounty)} I’ll pull an oar and haul a halyard, captain!`;
-          replyBox.textContent=`“${line}”`;
-          replyBox.hidden=false;
+          appendCardTurn(String(soul.name||'Hand').split(' ')[0],line,false);
           if(!geminiLive.active)speakStoryLine({kind:'say',person:soul.id,who:soul.name,text:line,speakerIdentityOverride:engagedNpc?.speakerIdentity});
         };
         actions.append(deckBtn);
       }
-      insertTop(liveBox,topBadge,actions.childElementCount?actions:null,actions.childElementCount?replyBox:null);
+      // Explicit dismissal button so the captain can also end live chat and send the citizen back to their way in one click.
+      const dismissBtn=document.createElement('button');dismissBtn.type='button';dismissBtn.textContent='Farewell';
+      dismissBtn.onclick=()=>{
+        if(isSameSpeaker())endLiveConversation();
+        folkCard.hide();
+        if(!liveSession)releaseEngagedNpc({keepLive:true});
+      };
+      actions.append(dismissBtn);
+      insertTop(liveBox,topBadge,actions.childElementCount?actions:null,chatLog);
     },
   });
   const folkName=document.createElement('div');folkName.id='folk-name';folkName.hidden=true;document.body.append(folkName);
@@ -7255,9 +7470,18 @@ async function main() {
             noteEl.textContent='Tankards raised — crew morale rises and tavern tongues loosen.';noteEl.hidden=false;
           });
         }
-        addBtn('Listen for harbour rumours',false,()=>{
+        addBtn('Listen for harbour & trade rumours',false,()=>{
+          const rumors=getPortMarketRumors?.()??[];
           const news=(boardLife?.news??[]).slice(-2);
-          noteEl.textContent=news.length?`Overheard at the taproom: ${news.map(n=>`${n.date}: ${n.text}`).join(' ')}`:'Sailors talk of spice cargoes and corsairs off the cape.';
+          if(rumors.length&&careerPort){
+            careerPort.recordTradeRumors(rumors.slice(0,2));
+            portPanel?.refresh?.();
+            syncOpeningArc?.();
+          }
+          const parts=[];
+          if(rumors.length)parts.push(rumors[0].spokenLine);
+          if(news.length)parts.push(news.map(n=>`${n.date}: ${sanitizeCardProse(n.text)}`).join(' '));
+          noteEl.textContent=parts.length?`Overheard at the taproom: ${parts.join(' ')}`:'Sailors talk of spice cargoes and corsairs off the cape.';
           noteEl.hidden=false;
         });
       }
@@ -7383,29 +7607,96 @@ async function main() {
   boat.mateVacant=!firstMate;
   let cachedMateLeads=[], cachedMateLeadsAt=-Infinity, cachedMateLeadsBoard='';
   const heardMateLeads=new Set();
+  const heardMateLeadsMap=new Map();
+  let trackedLeadId=null;
+  let cachedMarketRumors=[], cachedMarketRumorsKey='';
+  function gatherStreetEntries(){
+    const streets=folkSeen();
+    if(!streets?.souls?.length)return [];
+    const n=Math.min(streets.souls.length,townsfolk?.people??0);
+    const entries=[];
+    for(let i=0;i<n;i++){
+      const soul=streets.souls[i];if(!soul)continue;
+      const stride=folkWalker(streets,i);if(!stride)continue;
+      entries.push({index:i,soul,position:stride.position,doing:folkAbout(streets,i,stride)});
+    }
+    return entries;
+  }
+  getPortMarketRumors=()=>{
+    const port=careerPort?.here;
+    if(!port)return [];
+    const dateMs=voyageCtl?.voyage?.dateMs??DEFAULT_DEPARTURE.dateMs;
+    const key=`${port.id}:${Math.floor(dateMs/86400000)}`;
+    if(key!==cachedMarketRumorsKey||!cachedMarketRumors.length){
+      cachedMarketRumors=buildMarketRumorIntel({
+        port,
+        ports:HISTORICAL_COLONIAL_PORTS,
+        era:NEW_WORLD_ERA,
+        ledger:careerPort?.ledger,
+        dateMs,
+        maxRumors:4,
+      });
+      cachedMarketRumorsKey=key;
+    }
+    return cachedMarketRumors;
+  };
+  recordDiscoveredLeads=leads=>{
+    if(!Array.isArray(leads)||!leads.length)return;
+    for(const l of leads){
+      if(!l||!Number.isFinite(l.id))continue;
+      heardMateLeads.add(l.id);
+      heardMateLeadsMap.set(l.id,l);
+    }
+    const streetLead=leads.find(l=>l?.onStreet)??leads[0];
+    if(streetLead&&Number.isFinite(streetLead.id))trackedLeadId=streetLead.id;
+    updateAshoreHud?.();
+    syncOpeningArc?.();
+  };
+  getActiveTrackedLead=()=>{
+    if(firstMate||trackedLeadId==null)return null;
+    const base=heardMateLeadsMap.get(trackedLeadId)??cachedMateLeads.find(l=>l.id===trackedLeadId);
+    if(!base)return null;
+    if(!ashore.on)return base;
+    // Live-recompute bearing & paces from the captain's current shore position if the lead is on the streets.
+    const streets=folkSeen();
+    const n=streets?Math.min(streets.souls.length,townsfolk?.people??0):0;
+    for(let i=0;i<n;i++){
+      if(streets.souls[i]?.id!==base.id)continue;
+      const stride=folkWalker(streets,i);
+      if(!stride)break;
+      const updated=resolveWalkableMateLeads({
+        streetEntries:[{soul:streets.souls[i],position:stride.position,doing:folkAbout(streets,i,stride)}],
+        shortlist:[base],
+        playerPos:{x:ashore.x,z:ashore.z},
+        maxLeads:1,
+      })[0];
+      if(updated)return updated;
+    }
+    return base;
+  };
   async function refreshMateLeadsCache(){
     if(firstMate||!hasLivePortContact()||boardLife?.state!=='alive')return cachedMateLeads;
     const bKey=`${boardLife.port}:${boardLife.year}:${boardLife.day}`;
-    if(cachedMateLeads.length&&cachedMateLeadsBoard===bKey&&performance.now()-cachedMateLeadsAt<45000)return cachedMateLeads;
-    try{
-      const list=await storyMateCandidates(6);
-      if(Array.isArray(list)){
-        const onStreetIds=new Set((folkSeen()?.souls??[]).map(s=>s?.id).filter(id=>id!=null));
-        cachedMateLeads=list.map(c=>{
-          const b=firstMateBonuses({name:c.name,role:c.role,about:{learning:c.learning??''}});
-          return {
-            id:c.id,name:c.name,age:c.age,sex:c.sex,role:c.role,home:c.home??null,
-            nature:c.nature??'',learning:c.learning??'',
-            onStreet:onStreetIds.has(c.id),
-            summary:[c.nature,c.learning,b.tags.slice(0,2).join(', ')].filter(Boolean).join(' · ')||'steady mariner',
-          };
-        });
-        cachedMateLeadsAt=performance.now();
-        cachedMateLeadsBoard=bKey;
-      }
-    }catch{/* board busy */}
+    const streetEntries=gatherStreetEntries();
+    const playerPos=ashore.on?{x:ashore.x,z:ashore.z}:null;
+    let shortlist=cachedMateLeadsBoard===bKey&&performance.now()-cachedMateLeadsAt<45000?cachedMateLeads:[];
+    if(!shortlist.length){
+      try{
+        const list=await storyMateCandidates(6);
+        if(Array.isArray(list))shortlist=list;
+      }catch{/* board busy */}
+      cachedMateLeadsAt=performance.now();
+      cachedMateLeadsBoard=bKey;
+    }
+    cachedMateLeads=resolveWalkableMateLeads({
+      streetEntries,
+      shortlist,
+      playerPos,
+      maxLeads:6,
+    });
     return cachedMateLeads;
   }
+  refreshAshoreLeadsNow=refreshMateLeadsCache;
   // Whether the living model is the one the mate was born in: only there is their number theirs.
   function mateOfThisBoard(){return Boolean(firstMate&&boardLife?.state==='alive'&&firstMate.board===boardLife.port+':'+boardLife.year);}
   // The mate has gone to sea: the model is told so whenever it wakes with them still on its roll (a world taken up
@@ -8043,6 +8334,10 @@ async function main() {
     },
     onError:msg=>{
       if(!msg)return;
+      if(/404|not found|unavailable/i.test(String(msg))&&geminiLive.state!=='connected'){
+        endLiveConversation({silentDisconnect:true});
+        return;
+      }
       if(liveChatDock?.active){
         liveChatDock.setConnectionState({state:'error',micActive:false,speaking:false,statusNote:msg});
         liveChatDock.appendTurn({role:'system',text:msg,final:true});
@@ -8089,7 +8384,11 @@ async function main() {
       onTool:(name,args)=>handleLiveTool(name,args,{soul:firstMate,authority,canRecruitMate:false,isCrewOrMate:true}),
       greetingText:greetingText||'The captain has turned to speak with you. Give a brief, lively greeting and await orders.',
     });
-    if(!res?.ok)return res;
+    if(!res?.ok){
+      endLiveConversation({silentDisconnect:true});
+      storyteller?.setOpen?.(true);
+      return res;
+    }
     if(withMic)await geminiLive.startMic();
     return res;
   }
@@ -8157,7 +8456,10 @@ async function main() {
       onTool:(name,args)=>handleLiveTool(name,args,{soul,authority,canRecruitMate,isCrewOrMate:Boolean(isDeckPerson)}),
       greetingText:greetingText||'The captain has just stepped up to speak with you. Greet them briefly in character.',
     });
-    if(!res?.ok)return res;
+    if(!res?.ok){
+      endLiveConversation({silentDisconnect:true});
+      return res;
+    }
     if(withMic)await geminiLive.startMic();
     return res;
   }
@@ -8495,14 +8797,16 @@ async function main() {
     const scene=await storyPerson(id);
     firstMate={id,name:scene.person.name,sex:scene.person.sex,age:Math.floor(scene.person.age),role:same?was.role:scene.person.role,port:storyPort(),board,people:portFolkCulture(terrain?.port),since:same?was.since:life.status?.date??'',skills:Array.isArray(scene.card?.skills)?scene.card.skills:[],about:mateAbout(scene.card)};
     if(!careerStore.write({mate:firstMate}))try{sessionStorage.setItem(MATE_KEPT,JSON.stringify(firstMate));}catch{/* a private window: the mate is kept while the page is */}
-    const bonusTags=formatFirstMateBonuses(firstMate);
-    if(bonusTags.length)voyageCtl?.showToast?.(`${firstMate.name} signed on as First Mate (${bonusTags.join(' · ')}).`,8);
+    const qualSummary=describeMateQualities(firstMate).summary;
+    voyageCtl?.showToast?.(`${firstMate.name} signed on as First Mate — ${qualSummary}.`,7);
     // Their figure is made afresh on deck & ashore, and the streets are laid again without them.
     syncShipMateFaceId();
     mateAshore=null;folkPlan.at=-Infinity;folkPlan.day=-1;
+    trackedLeadId=null;
     storyteller?.refresh?.();
     updateAshoreHud?.();
     updateCrewUI?.();
+    syncOpeningArc?.();
     return {person:{...scene.person,role:firstMate.role},card:scene.card,place:scene.place,date:scene.date};
   }
   const storyName=async person=>{

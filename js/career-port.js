@@ -120,6 +120,52 @@ export function createCareerPort({
       if (prize) ledger.prizesTaken += 1;
       save();
     },
+    // Signing advance paid from the chest to a newly engaged First Mate's household.
+    paySigningAdvance(amount) {
+      const cost = Math.max(0, Math.round(Number(amount) || 0));
+      const current = load();
+      if (cost <= 0) return { ok: true, paid: 0, purse: current.purse };
+      if (current.purse < cost) return { ok: false, reason: 'short-purse', cost, purse: current.purse };
+      current.purse -= cost;
+      save();
+      return { ok: true, paid: cost, purse: current.purse };
+    },
+    // Record overseas market rumours heard from merchants, taverners, and mariners ashore.
+    recordTradeRumors(rumors = []) {
+      if (!Array.isArray(rumors) || !rumors.length) return [];
+      const current = load();
+      current.intelLedger ??= { lastDepartedPortId: null, ports: {}, seaRumors: [] };
+      const list = Array.isArray(current.intelLedger.tradeRumors) ? [...current.intelLedger.tradeRumors] : [];
+      const nowMs = dateMs();
+      let changed = false;
+      for (const r of rumors) {
+        if (!r || !r.goodId || !r.destPortName) continue;
+        const id = String(r.id || `rumor:${r.originPortId ?? ''}:${r.destPortId ?? ''}:${r.goodId}`);
+        const entry = {
+          id,
+          originPortId: r.originPortId ?? null,
+          destPortId: r.destPortId ?? null,
+          destPortName: String(r.destPortName),
+          goodId: String(r.goodId),
+          goodName: String(r.goodName ?? r.goodId),
+          localBuy: Number(r.localBuy) || 0,
+          destSell: Number(r.destSell) || 0,
+          spread: Number(r.spread) || 0,
+          leagues: Number(r.leagues) || 0,
+          hintTag: String(r.hintTag || `Rumour: ${r.destPortName} pays ~${Math.round(Number(r.destSell) || 0)}`),
+          heardAtMs: nowMs,
+        };
+        const idx = list.findIndex((x) => x.id === id);
+        if (idx >= 0) list[idx] = entry;
+        else list.push(entry);
+        changed = true;
+      }
+      if (changed) {
+        current.intelLedger.tradeRumors = list.slice(-12);
+        save();
+      }
+      return current.intelLedger.tradeRumors ?? [];
+    },
     setBoardState(state) {
       cachedBoardState = state ?? null;
     },
@@ -240,11 +286,23 @@ export function createCareerPort({
       const crew = partialCrewQuote(era, casualties(), current.purse);
       const ordnance = partialOrdnanceQuote(boat.magazine, current.purse);
       const salvage = salvageRepairQuote(boat);
-      const goods = goodsInSeason(era, year()).map((good) => marketQuote(era, current, port, good, date, {
-        tradeBonus,
-        standingBuyMul: st.tier.buyMul,
-        standingSellMul: st.tier.sellMul,
-      }));
+      const tradeRumors = Array.isArray(current.intelLedger?.tradeRumors) ? current.intelLedger.tradeRumors : [];
+      const rumorByGood = new Map();
+      for (const r of tradeRumors) {
+        if (!r?.goodId) continue;
+        if (r.originPortId && r.originPortId !== port.id) continue;
+        const prev = rumorByGood.get(r.goodId);
+        if (!prev || (r.spread ?? 0) > (prev.spread ?? 0)) rumorByGood.set(r.goodId, r);
+      }
+      const goods = goodsInSeason(era, year()).map((good) => {
+        const q = marketQuote(era, current, port, good, date, {
+          tradeBonus,
+          standingBuyMul: st.tier.buyMul,
+          standingSellMul: st.tier.sellMul,
+        });
+        const rum = rumorByGood.get(good.id) ?? null;
+        return rum ? { ...q, rumorHint: rum.hintTag, rumorDest: rum.destPortName } : q;
+      });
       const marketClosed = Boolean(getBoardMarket(current, port.id)?.closed) || st.hostile;
       const marketClosedReason = st.hostile
         ? `Hostile standing with ${st.crownName} (${st.score}) — merchants and customs are barred until you purchase a Crown pardon.`
@@ -302,6 +360,7 @@ export function createCareerPort({
         currency: era.currency,
         hold: { used: cargoLoad(current), capacity: capacity() },
         goods,
+        tradeRumors: [...rumorByGood.values()],
         marketClosed,
         marketClosedReason,
         wages,

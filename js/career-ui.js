@@ -143,7 +143,7 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
       return row;
     }
     const row = careerEl('div', { class: 'port-mate-banner port-mate-empty' },
-      careerEl('span', { text: `No First Mate signed on yet — walk ${view.port.name}, approach any citizen, and click or press E to speak with them and sign one on (letters, reckoning, craft, arms).` }));
+      careerEl('span', { text: `No First Mate signed on yet — walk ${view.port.name}, follow waterfront leads to a vetted mariner, and pay their signing advance to bring them aboard.` }));
     if (onWalkTown) {
       row.append(careerButton('Walk the town', 'walk-town', false, () => { close(); onWalkTown(); }));
     }
@@ -250,8 +250,12 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     const room = view.hold.capacity - view.hold.used;
     const rows = [...view.goods].sort((a, b) => Number(b.held > 0) - Number(a.held > 0) || Number(b.offered) - Number(a.offered) || a.name.localeCompare(b.name));
     const merchants = view.works?.shops?.length ? ` Dealing here: ${portWorksNamed(view.works.shops, 3)}${view.works.shops.length > 3 ? ` and ${view.works.shops.length - 3} more` : ''}.` : '';
+    const rumorsCount = view.tradeRumors?.length ?? 0;
+    const rumorNote = rumorsCount > 0
+      ? ` ${rumorsCount} overseas price rumour${rumorsCount === 1 ? '' : 's'} heard ashore marked below.`
+      : ' Tip: ask merchants, taverners, or waterfront folk ashore what nearby ports pay.';
     const section = careerEl('section', { class: 'port-section', id: 'port-sec-market' }, careerEl('h3', { text: 'Market' }),
-      careerEl('p', { class: 'port-note', text: `Per tonne: what it costs here, and what this market pays. Hold ${view.hold.used} of ${view.hold.capacity} t.${merchants}` }));
+      careerEl('p', { class: 'port-note', text: `Per tonne: what it costs here, and what this market pays. Hold ${view.hold.used} of ${view.hold.capacity} t.${merchants}${rumorNote}` }));
     if (view.marketClosed || rows.some((g) => g.closed)) {
       section.append(careerEl('p', { class: 'port-closed-banner', text: view.marketClosedReason || 'Market closed to trade — siege or quarantine in force. No buying or selling until the gates reopen.' }));
     }
@@ -272,7 +276,8 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
       section.append(careerEl('div', { class: 'port-row', 'data-good': good.id },
         careerEl('div', { class: 'port-good' },
           careerEl('strong', { text: good.name }),
-          careerEl('span', { text: `${closed ? 'Closed · ' : ''}${good.offered ? `Costs ${good.buy.toLocaleString('en-US')} · ` : ''}Pays ${good.sell.toLocaleString('en-US')}${stockText}${good.held ? ` · ${good.held} t aboard` : ''}` })),
+          careerEl('span', { text: `${closed ? 'Closed · ' : ''}${good.offered ? `Costs ${good.buy.toLocaleString('en-US')} · ` : ''}Pays ${good.sell.toLocaleString('en-US')}${stockText}${good.held ? ` · ${good.held} t aboard` : ''}` }),
+          good.rumorHint ? careerEl('span', { class: 'port-rumor-hint', text: good.rumorHint }) : null),
         actions));
     }
     if (!rows.length) section.append(careerEl('p', { class: 'port-note', text: 'Nothing is traded here.' }));

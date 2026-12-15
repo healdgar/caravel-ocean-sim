@@ -145,6 +145,8 @@ order.splice(
   'js/voyage/encounters.js',
   'js/voyage/chart-drawer.js',
   'js/voyage/voyage-controller.js',
+  'js/ashore-discourse.js',
+  'js/career-opening.js',
 );
 // Downloads keep embedded assets. Pages uses identical bytes in independently
 // cacheable, content-addressed files; optional audio/terrain need not travel in

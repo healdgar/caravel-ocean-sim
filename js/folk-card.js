@@ -9,6 +9,8 @@ const FOLK_CARD_KEYS = Object.freeze(['Home', 'Wife', 'Husband', 'Mother', 'Fath
   'Household of', 'Household worth', 'Living', 'Personal status', 'Family', 'Office', 'Craft', 'Master', 'Lord', 'Guild', 'School', 'Tenure', 'Debt']);
 const FOLK_CARD_ENDS = /^(Family tree|Household goods|Household property|Household members|Learning and skills)\b/;
 
+const folkCleanProse = (text) => String(text ?? '').replace(/\s+-\s*/g, '-').replace(/\s+([,.;:!?])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+
 // The model's card of a person (plain text: a line to a fact, then its tables, then their nature, learning and
 // life) as facts by name, the people of their household, what they have learned, and their life as it is recorded.
 export function folkCardFacts(text) {
@@ -18,21 +20,21 @@ export function folkCardFacts(text) {
     const line = lines[at];
     if (!line || line.startsWith('←') || line === 'Credit and coin') continue;
     const key = FOLK_CARD_KEYS.find((name) => line.startsWith(name + ' '));
-    if (key) facts[key] = line.slice(key.length + 1).replace(/\s+([,;:])/g, '$1').trim(); else notes.push(line);
+    if (key) facts[key] = folkCleanProse(line.slice(key.length + 1)); else notes.push(folkCleanProse(line));
   }
   const table = (head) => {
     const from = lines.findIndex((line) => line.startsWith(head)), rows = [];
     for (let k = from + 2; from >= 0 && k < lines.length && lines[k].includes(' | '); k++) rows.push(lines[k].split(' | ').map((cell) => cell.trim()));
     return rows;
   };
-  const after = (word) => lines.find((line, k) => k > at && line.startsWith(word + ' ') && line !== 'Learning and skills')?.slice(word.length + 1) ?? '';
+  const after = (word) => folkCleanProse(lines.find((line, k) => k > at && line.startsWith(word + ' ') && line !== 'Learning and skills')?.slice(word.length + 1) ?? '');
   const lived = lines.indexOf('Life', at);
   return {
-    title: lines[0] ?? '', facts, notes,
+    title: folkCleanProse(lines[0] ?? ''), facts, notes,
     household: table('Household members').map(([name, age, place]) => ({ name, age: Number(age), place })),
     skills: table('Learning and skills').map(([skill, ability]) => ({ skill, ability: (ability ?? '').split(' · ')[0] })),
     nature: after('Nature'), learning: after('Learning'),
-    life: lived < 0 ? [] : lines.slice(lived + 1).filter(Boolean),
+    life: lived < 0 ? [] : lines.slice(lived + 1).filter(Boolean).map(folkCleanProse),
   };
 }
 
@@ -119,16 +121,26 @@ export function createFolkCard({ person, whereabouts = () => '', documentRef = d
     if (!answer?.card) { said.textContent = 'No one here knows them.'; more(null, answer); return; }
     const card = folkCardFacts(answer.card);
     said.textContent = '“' + folkSpeech(soul, card, doing) + '”';
+    const PRIMARY_FACTS = new Set(['Home', 'Living', 'Household of']);
     const facts = make('dl', 'folk-facts');
-    for (const [key, value] of Object.entries(card.facts)) facts.append(make('dt', '', key), make('dd', '', value));
-    el.append(facts);
-    if (card.household.length > 1) el.append(make('p', 'folk-house', 'Under one roof: ' + card.household.map((one) => `${one.name} (${one.age})`).join(', ') + '.'));
-    if (card.nature) el.append(make('p', 'folk-house', 'By nature ' + card.nature + '.'));
-    if (card.learning) el.append(make('p', 'folk-house', 'Learning: ' + card.learning + '.'));
+    const extraFacts = make('dl', 'folk-facts');
+    for (const [key, value] of Object.entries(card.facts)) {
+      const target = PRIMARY_FACTS.has(key) ? facts : extraFacts;
+      target.append(make('dt', '', key), make('dd', '', value));
+    }
+    if (facts.childElementCount) el.append(facts);
+    const ledger = make('details', 'folk-ledger');
+    ledger.append(make('summary', '', 'Town record & kin'));
+    let hasLedger = false;
+    if (extraFacts.childElementCount) { ledger.append(extraFacts); hasLedger = true; }
+    if (card.household.length > 1) { ledger.append(make('p', 'folk-house', 'Under one roof: ' + card.household.map((one) => `${one.name} (${one.age})`).join(', ') + '.')); hasLedger = true; }
+    if (card.nature) { ledger.append(make('p', 'folk-house', 'By nature ' + card.nature + '.')); hasLedger = true; }
+    if (card.learning) { ledger.append(make('p', 'folk-house', 'Learning: ' + card.learning + '.')); hasLedger = true; }
     if (card.life.length) {
       const life = make('ul', 'folk-life');
       for (const line of card.life.slice(-12)) life.append(make('li', '', line));
-      el.append(life);
+      ledger.append(life);
+      hasLedger = true;
     }
     // Anyone the card names can be asked after in turn.
     const kin = (answer.links ?? []).filter((link) => /^p\d+$/.test(link.code) && Number(link.code.slice(1)) !== soul.id), seen = new Set();
@@ -143,8 +155,10 @@ export function createFolkCard({ person, whereabouts = () => '', documentRef = d
         });
         row.append(button);
       }
-      el.append(row);
+      ledger.append(row);
+      hasLedger = true;
     }
+    if (hasLedger) el.append(ledger);
     more(card, answer);
   }
   documentRef.addEventListener('keydown', (event) => { if (!event.defaultPrevented && event.key === 'Escape' && !el.hidden) hide(); });
