@@ -6,7 +6,7 @@
 // (js/wgsl/continuum-kinds.js), stood with the crew's own joints by js/wgsl/crew-continuum.js, cut by the one select
 // and shaded by the crew's material; this module holds only the family's data.
 import { CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER } from './continuum-format.js';
-import { CREW_JOINT_NAMES, CREW_JOINT_PARENTS, CREW_JOINT_COUNT, CREW_SLOT } from './crew-skeleton.js';
+import { CREW_JOINT_NAMES, CREW_JOINT_PARENTS, CREW_JOINT_COUNT, CREW_REST_MALE_PLACES, CREW_SLOT } from './crew-skeleton.js';
 
 export const CREW_CONTINUUM_FORMAT = 'waterworld.crew-continuum';
 export const CREW_CONTINUUM_VERSION = CONTINUUM_ATLAS_VERSION;
@@ -301,12 +301,14 @@ export function crewContinuumMissingMessage(missing) {
 }
 
 // A body's rig as its stand reads it (js/wgsl/crew-continuum.js), CREW_CONTINUUM_RIG_VEC4S vec4f:
-//   [0]               [joints, pose slack, 0, 0]
-//   [1 .. N]          the sphere about each joint's points at rest (a radius below 0: a joint that carries none)
-//   [1 + N .. 1+N+12] the 13 facial joints' exact bind-space rest pivots (FACIAL_C_Jaw .. FACIAL_R_Brow)
+//   [0]                         [joints, pose slack, 0, 0]
+//   [1 .. N]                    the sphere about each joint's points at rest (a radius below 0: a joint that carries none)
+//   [1 + N .. 1 + N + 12]       the 13 facial joints' exact bind-space rest pivots (FACIAL_C_Jaw .. FACIAL_R_Brow)
+//   [1 + N + 13 .. 1 + 2*N + 12] all N exact bind-space joint rest pivots (for zero-crack GPU co-speech arms & 30-joint hands!)
 export const CREW_FACIAL_JOINT_FIRST = CREW_SLOT.FACIAL_C_Jaw;
 export const CREW_FACIAL_JOINT_COUNT = 13;
-export const CREW_CONTINUUM_RIG_VEC4S = 1 + CREW_JOINT_COUNT + CREW_FACIAL_JOINT_COUNT;
+export const CREW_RIG_REST_OFFSET = 1 + CREW_JOINT_COUNT + CREW_FACIAL_JOINT_COUNT;
+export const CREW_CONTINUUM_RIG_VEC4S = CREW_RIG_REST_OFFSET + CREW_JOINT_COUNT;
 export function crewContinuumRig(manifest, restPlaces = null) {
   const table = new Float32Array(CREW_CONTINUUM_RIG_VEC4S * 4);
   table.set([CREW_JOINT_COUNT, manifest.rig.slack, 0, 0], 0);
@@ -322,6 +324,21 @@ export function crewContinuumRig(manifest, restPlaces = null) {
     } else {
       const sph = manifest.rig.spheres[slot];
       if (sph) table.set([sph[0], sph[1], sph[2], 1], dst);
+    }
+  }
+  for (let j = 0; j < CREW_JOINT_COUNT; j++) {
+    const dst = (CREW_RIG_REST_OFFSET + j) * 4;
+    if (restPlaces && restPlaces.length >= (j + 1) * 4) {
+      table[dst] = restPlaces[j * 4];
+      table[dst + 1] = restPlaces[j * 4 + 1];
+      table[dst + 2] = restPlaces[j * 4 + 2];
+      table[dst + 3] = 1;
+    } else {
+      const fb = CREW_REST_MALE_PLACES[j] ?? [0, 0, 0];
+      table[dst] = fb[0];
+      table[dst + 1] = fb[1];
+      table[dst + 2] = fb[2];
+      table[dst + 3] = 1;
     }
   }
   return table;

@@ -488,6 +488,282 @@ export function refineVisemeCoarticulation(jaw, round, spread, press) {
  * with a live `AnalyserNode`, and outputs smooth 60 fps `CrewFaceUniform` state (visemes, smile/frown,
  * prosody-driven eyebrows, cheek-tension eye-squint, head nod/tilt, and conversational gaze).
  */
+export const CO_SPEECH_GESTURE = Object.freeze({
+  NONE: 0,
+  BEAT: 1,        // rhythmic prosodic forearm/wrist speech beats
+  OPEN_PALM: 2,   // welcoming / explaining open upturned palms in chest gesture space
+  POINT: 3,       // deictic index pointing (can aim at real world compass / landmark vector!)
+  SHRUG: 4,       // bilateral clavicle+scapula shrug + upturned palms + skeptical brow arch
+  WAVE: 5,        // friendly overhead/chest greeting or farewell wave
+  THUMBS_UP: 6,   // emphatic approval / agreement thumbs-up gesture
+  PALM_STOP: 7,   // defensive / cautionary raised open palm halt + head shake
+  FIST_EMPH: 8,   // stern warning / anger clenched fist emphasis + forward lean
+  COUNT: 9,       // enumerating fingers (1 -> 2 -> 3) during lists/numbers
+  THINK_CHIN: 10, // pensive hand near chin/chest + brief thinking-gaze aversion
+  HEART_HAND: 11, // sincere hand over chest (gratitude, oath, apology)
+});
+
+export const HAND_POSE = Object.freeze({
+  RELAXED: 0,
+  OPEN_PALM: 1,
+  POINT_INDEX: 2,
+  THUMBS_UP: 3,
+  FIST: 4,
+  PINCH: 5,
+  PALM_STOP: 6,
+  WAVE_SPREAD: 7,
+  COUNT_2: 8,
+  COUNT_3: 9,
+});
+
+const GESTURE_BY_NAME = Object.freeze({
+  none: CO_SPEECH_GESTURE.NONE,
+  beat: CO_SPEECH_GESTURE.BEAT,
+  open_palm: CO_SPEECH_GESTURE.OPEN_PALM,
+  explain: CO_SPEECH_GESTURE.OPEN_PALM,
+  point: CO_SPEECH_GESTURE.POINT,
+  shrug: CO_SPEECH_GESTURE.SHRUG,
+  wave: CO_SPEECH_GESTURE.WAVE,
+  greet: CO_SPEECH_GESTURE.WAVE,
+  thumbs_up: CO_SPEECH_GESTURE.THUMBS_UP,
+  approve: CO_SPEECH_GESTURE.THUMBS_UP,
+  stop: CO_SPEECH_GESTURE.PALM_STOP,
+  palm_stop: CO_SPEECH_GESTURE.PALM_STOP,
+  refuse: CO_SPEECH_GESTURE.PALM_STOP,
+  fist: CO_SPEECH_GESTURE.FIST_EMPH,
+  warn: CO_SPEECH_GESTURE.FIST_EMPH,
+  anger: CO_SPEECH_GESTURE.FIST_EMPH,
+  count: CO_SPEECH_GESTURE.COUNT,
+  think: CO_SPEECH_GESTURE.THINK_CHIN,
+  heart: CO_SPEECH_GESTURE.HEART_HAND,
+  salute: CO_SPEECH_GESTURE.HEART_HAND,
+  bow: CO_SPEECH_GESTURE.HEART_HAND,
+  thank: CO_SPEECH_GESTURE.HEART_HAND,
+});
+
+const COMPASS_DIRS = Object.freeze({
+  north: [0, 0.08, -1],
+  northeast: [0.70, 0.08, -0.70],
+  northwest: [-0.70, 0.08, -0.70],
+  south: [0, 0.08, 1],
+  southeast: [0.70, 0.08, 0.70],
+  southwest: [-0.70, 0.08, 0.70],
+  east: [1, 0.08, 0],
+  west: [-1, 0.08, 0],
+});
+
+/**
+ * Derives a grounded cultural, role & age gesture expressiveness multiplier in [0.58 .. 1.28]
+ * plus natural handedness (+1 right, -1 left) from a character's existing profile.
+ */
+export function resolveExpressiveness(profile = {}, character = {}) {
+  const tongue = String(profile.tongueKey ?? character.tongue ?? '').toLowerCase();
+  const role = String(character.role ?? '').toLowerCase();
+  const age = Number.isFinite(character.age) ? character.age : 32;
+  let amp = 0.92;
+  if (/italian|venetian|genoese|portuguese|iberian|spanish|castilian|taino|kalinago|tupi/.test(tongue)) amp += 0.18;
+  else if (/french|breton|norman|arabic|berber/.test(tongue)) amp += 0.08;
+  else if (/scots|scottish|german|dutch|flemish/.test(tongue)) amp -= 0.12;
+  if (/merchant|tavern|bard|child|boy|girl|lookout/.test(role)) amp += 0.12;
+  else if (/captain|admiral|guard|soldier|priest|magistrate/.test(role)) amp -= 0.08;
+  if (age < 16) amp += 0.16;
+  else if (age > 55) amp -= 0.14;
+  const h = hashString32(String(character.name ?? profile.voice ?? 'crew'));
+  const hand = (h & 7) === 0 ? -1 : 1; // ~12.5% left-handed, 87.5% right-handed!
+  return {
+    amp: Math.max(0.58, Math.min(1.28, amp)),
+    handedness: hand,
+    seed: (h % 1000) / 1000,
+  };
+}
+
+function defaultHandsForGesture(gesture, handedness = 1, countNum = 1) {
+  const domR = handedness >= 0;
+  switch (gesture) {
+    case CO_SPEECH_GESTURE.POINT:
+      return domR ? [HAND_POSE.RELAXED, HAND_POSE.POINT_INDEX] : [HAND_POSE.POINT_INDEX, HAND_POSE.RELAXED];
+    case CO_SPEECH_GESTURE.SHRUG:
+      return [HAND_POSE.OPEN_PALM, HAND_POSE.OPEN_PALM];
+    case CO_SPEECH_GESTURE.WAVE:
+      return domR ? [HAND_POSE.RELAXED, HAND_POSE.WAVE_SPREAD] : [HAND_POSE.WAVE_SPREAD, HAND_POSE.RELAXED];
+    case CO_SPEECH_GESTURE.THUMBS_UP:
+      return domR ? [HAND_POSE.RELAXED, HAND_POSE.THUMBS_UP] : [HAND_POSE.THUMBS_UP, HAND_POSE.RELAXED];
+    case CO_SPEECH_GESTURE.PALM_STOP:
+      return domR ? [HAND_POSE.OPEN_PALM, HAND_POSE.PALM_STOP] : [HAND_POSE.PALM_STOP, HAND_POSE.OPEN_PALM];
+    case CO_SPEECH_GESTURE.FIST_EMPH:
+      return domR ? [HAND_POSE.RELAXED, HAND_POSE.FIST] : [HAND_POSE.FIST, HAND_POSE.RELAXED];
+    case CO_SPEECH_GESTURE.COUNT: {
+      const p = countNum >= 3 ? HAND_POSE.COUNT_3 : (countNum === 2 ? HAND_POSE.COUNT_2 : HAND_POSE.POINT_INDEX);
+      return domR ? [HAND_POSE.OPEN_PALM, p] : [p, HAND_POSE.OPEN_PALM];
+    }
+    case CO_SPEECH_GESTURE.THINK_CHIN:
+      return domR ? [HAND_POSE.RELAXED, HAND_POSE.PINCH] : [HAND_POSE.PINCH, HAND_POSE.RELAXED];
+    case CO_SPEECH_GESTURE.HEART_HAND:
+      return domR ? [HAND_POSE.RELAXED, HAND_POSE.OPEN_PALM] : [HAND_POSE.OPEN_PALM, HAND_POSE.RELAXED];
+    case CO_SPEECH_GESTURE.OPEN_PALM:
+      return [HAND_POSE.OPEN_PALM, HAND_POSE.OPEN_PALM];
+    case CO_SPEECH_GESTURE.BEAT:
+      return [HAND_POSE.PINCH, HAND_POSE.OPEN_PALM];
+    default:
+      return [HAND_POSE.RELAXED, HAND_POSE.RELAXED];
+  }
+}
+
+/**
+ * Classifies one clause or streaming transcript chunk into a communicative co-speech gesture &
+ * whole-face acting cue (brow asymmetry, wry smirk, nostril flare, lid widen, torso lean, shrug, compass aim).
+ */
+export function classifyClauseCue(clauseText, emotion = {}, handedness = 1, worldContext = {}) {
+  const raw = String(clauseText ?? '').trim();
+  const s = raw.toLowerCase();
+  if (!s) return null;
+  let gesture = CO_SPEECH_GESTURE.NONE;
+  let intensity = 0.72;
+  let handOverride = handedness;
+  let browAsym = 0;
+  let smirkAsym = 0;
+  let noseFlare = 0;
+  let lidWiden = 0;
+  let torsoLean = 0.02;
+  let shrug = 0;
+  let shake = 0;
+  let countNum = 1;
+  let thinkingGlance = 0;
+  let aimDir = null;
+  let holdSec = 1.65;
+
+  // Resolve real world compass aim if spoken!
+  for (const [word, vec] of Object.entries(COMPASS_DIRS)) {
+    if (new RegExp(`\\b${word}\\b`).test(s)) { aimDir = vec; break; }
+  }
+  if (!aimDir && worldContext?.pointTargetDir && /\b(ship|vessel|caravel|galleon|fort|castle|harbor|harbour|port|island|shore|dock|quay|market|tavern|church)\b/.test(s)) {
+    aimDir = worldContext.pointTargetDir;
+  }
+
+  if (/\b(bom dia|buenos d[ií]as|ahoy|good morrow|good day|bonjour|goedendag|buongiorno|guten tag|salam|welcome|hail|farewell|goodbye|godspeed|adeus|adi[oó]s)\b/.test(s)) {
+    gesture = CO_SPEECH_GESTURE.WAVE;
+    intensity = 0.92;
+    lidWiden = 0.38; // universal human 180ms greeting eyebrow/lid flash!
+    torsoLean = 0.04;
+    holdSec = 1.85;
+  } else if (/\b(beware|stand back|halt|stop|never|madness|fool|scoundrel|thief|pirate|pirates|cannon|cannons|broadside|fire!|mutiny|treason|storm|squall|shoal|rocks|danger)\b/.test(s)) {
+    const isHalt = /\b(stop|halt|stand back|never|no,|no!|don't|do not|wait)\b/.test(s);
+    gesture = isHalt ? CO_SPEECH_GESTURE.PALM_STOP : CO_SPEECH_GESTURE.FIST_EMPH;
+    intensity = 0.95;
+    noseFlare = 0.78;
+    lidWiden = 0.25;
+    torsoLean = 0.10;
+    shake = isHalt ? 0.55 : 0.22;
+    holdSec = 1.9;
+  } else if (/\b(look|yonder|over there|see there|behold|that ship|that vessel|starboard|larboard|port side|horizon|point|north|south|east|west|northeast|northwest|southeast|southwest)\b/.test(s)) {
+    gesture = CO_SPEECH_GESTURE.POINT;
+    intensity = 0.94;
+    lidWiden = 0.22;
+    torsoLean = 0.06;
+    holdSec = 2.0;
+  } else if (/\b(perhaps|maybe|who knows|cannot say|hard to tell|i wonder|unsure|strange|odd|peculiar|doubt|unlikely|really\?|eh\?)\b/.test(s) || (/\?$/.test(s) && s.length < 48)) {
+    gesture = CO_SPEECH_GESTURE.SHRUG;
+    intensity = 0.88;
+    handOverride = 0; // bilateral shrug
+    browAsym = handedness >= 0 ? 0.82 : -0.82; // authentic skeptical single-brow raise!
+    smirkAsym = handedness >= 0 ? 0.28 : -0.28;
+    shrug = 0.85;
+    torsoLean = -0.02;
+    thinkingGlance = 0.45;
+    holdSec = 1.8;
+  } else if (/\b(aye|yes|indeed|agreed|well said|fair winds|bravo|splendid|done|deal|good bargain|right you are|certainly|gladly|very well)\b/.test(s)) {
+    gesture = CO_SPEECH_GESTURE.THUMBS_UP;
+    intensity = 0.86;
+    smirkAsym = handedness >= 0 ? 0.22 : -0.22;
+    lidWiden = 0.16;
+    torsoLean = 0.04;
+    holdSec = 1.7;
+  } else if (/\b(thank|thanks|obrigado|gracias|honor|honour|swear|my word|my heart|mercy|pardon|forgive|sorry|apologies|excuse me|com licen[cç]a)\b/.test(s)) {
+    gesture = CO_SPEECH_GESTURE.HEART_HAND;
+    intensity = 0.85;
+    torsoLean = 0.06;
+    holdSec = 1.8;
+  } else if (/\b(first|second|third|one|two|three|four|five|leagues|pesos|ducats|barrels|casks|days|hours|knots)\b/.test(s)) {
+    gesture = CO_SPEECH_GESTURE.COUNT;
+    countNum = /\b(three|third|four|five)\b/.test(s) ? 3 : (/\b(two|second)\b/.test(s) ? 2 : 1);
+    intensity = 0.82;
+    browAsym = handedness >= 0 ? 0.24 : -0.24;
+    torsoLean = 0.04;
+    holdSec = 1.6;
+  } else if (/\b(let me think|remember|recall|whisper|secret|rumor|rumour|heard tell|reckon|suppose|hmmm|hmm)\b/.test(s)) {
+    gesture = CO_SPEECH_GESTURE.THINK_CHIN;
+    intensity = 0.82;
+    browAsym = handedness >= 0 ? -0.45 : 0.45;
+    thinkingGlance = 0.90;
+    torsoLean = 0.05;
+    holdSec = 1.9;
+  } else if (/\b(no\b|not\b|never|nothing|none|refuse|impossible|wrong|rubbish|nonsense)\b/.test(s)) {
+    gesture = CO_SPEECH_GESTURE.PALM_STOP;
+    intensity = 0.78;
+    shake = 0.65;
+    noseFlare = 0.35;
+    smirkAsym = handedness >= 0 ? -0.30 : 0.30;
+    holdSec = 1.6;
+  } else if (/\b(wide|huge|great|vast|all|every|together|cargo|spices|silk|gold|silver|open|free|wind|sea|ocean)\b/.test(s)) {
+    gesture = CO_SPEECH_GESTURE.OPEN_PALM;
+    handOverride = 0; // bilateral expressive sweep
+    intensity = 0.80;
+    lidWiden = 0.14;
+    torsoLean = 0.04;
+    holdSec = 1.65;
+  } else {
+    // Organic conversational prosody beat so speech always feels embodied and clearly visible at chest height!
+    const isGrave = emotion?.mood === 'grave';
+    gesture = isGrave ? CO_SPEECH_GESTURE.BEAT : (raw.length > 18 ? CO_SPEECH_GESTURE.OPEN_PALM : CO_SPEECH_GESTURE.BEAT);
+    handOverride = gesture === CO_SPEECH_GESTURE.OPEN_PALM ? 0 : handedness;
+    intensity = 0.84;
+    noseFlare = isGrave ? 0.28 : 0;
+    smirkAsym = emotion?.mood === 'amused' ? (handedness >= 0 ? 0.45 : -0.45) : 0;
+    torsoLean = 0.04;
+    holdSec = 1.65;
+  }
+
+  const [handL, handR] = defaultHandsForGesture(gesture, handOverride === 0 ? handedness : handOverride, countNum);
+  return {
+    gesture,
+    intensity,
+    handedness: handOverride,
+    handL,
+    handR,
+    browAsym,
+    smirkAsym,
+    noseFlare,
+    lidWiden,
+    torsoLean,
+    shrug,
+    shake,
+    thinkingGlance,
+    aimDir,
+    holdSec,
+  };
+}
+
+/**
+ * Parses an entire TTS utterance into clause-timed co-speech performance cues along progress [0..1].
+ */
+export function parseCoSpeechCues(text, emotion = {}, handedness = 1, worldContext = {}) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return [];
+  const clauses = clean.split(/(?<=[.!?,;:\u2014])\s+/).filter(Boolean);
+  const totalChars = Math.max(1, clauses.reduce((acc, c) => acc + c.length, 0));
+  const out = [];
+  let cursor = 0;
+  for (let i = 0; i < clauses.length; i++) {
+    const c = clauses[i];
+    const p0 = cursor / totalChars;
+    cursor += c.length;
+    const p1 = cursor / totalChars;
+    const cue = classifyClauseCue(c, emotion, handedness, worldContext);
+    if (cue) out.push({ ...cue, p0, p1, text: c });
+  }
+  return out;
+}
+
 export function createFacialSpeech({
   endpoint = './api/tts',
   fetchFn = typeof fetch === 'function' ? fetch.bind(globalThis) : null,
@@ -509,14 +785,20 @@ export function createFacialSpeech({
   let activeSpeaker = null;
   let holdUntilSec = 0;
   let lastNowSec = 0;
-  let manualOverride = null; // optional debug/test expression override (window.__waterworldFaceOverride)
+  let manualOverride = null; // optional debug/test expression override
 
   // Smooth damped state for 60 fps natural muscle inertia (zero jerky popping!)
   const cur = {
     jawOpen: 0, lipRound: 0, lipSpread: 0, lipPress: 0,
     smile: 0, frown: 0, browRaise: 0, browFurrow: 0,
     squint: 0, nod: 0, tilt: 0, gazeOffX: 0, gazeOffY: 0,
+    browAsym: 0, smirkAsym: 0, noseFlare: 0, lidWiden: 0,
+    gestureId: 0, gestInt: 0, gestPhase: 0, gestHand: 1,
+    handL: 0, handR: 0, torsoLean: 0, shrug: 0,
+    aimX: 0, aimY: 0, aimZ: 0, aimW: 0,
+    breathPrep: 0, shakePhase: 0,
     prevRms: 0, prosodyPulse: 0, laughPhase: 0,
+    userVoiceEnergy: 0,
   };
 
   function ensureAudio() {
@@ -559,27 +841,93 @@ export function createFacialSpeech({
     stopAudio();
     const emotion = classifySpeechEmotion('', worldContext);
     const prof = profile || buildCharacterVoiceProfile(character, worldContext, emotion);
+    const exprStyle = resolveExpressiveness(prof, character);
     const ctx = ensureAudio();
+    const tNow = lastNowSec || performance.now() * 0.001;
     activeSpeaker = {
       identity: speakerIdentity >>> 0,
       text: '',
       emotion,
       profile: prof,
+      exprStyle,
       track: null,
+      cues: [],
+      liveCue: null,
+      liveCueStartSec: tNow,
+      liveCueEndSec: 0,
+      livePendingText: '',
       mode: 'live',
       liveSpeaking: false,
       liveListening: false,
+      liveUserEnergy: 0,
       liveWorldContext: worldContext,
-      startSec: lastNowSec || performance.now() * 0.001,
-      audioStartSec: lastNowSec || performance.now() * 0.001,
+      speechOnsetSec: tNow,
+      startSec: tNow,
+      audioStartSec: tNow,
       audioDurationSec: 0,
     };
     onStatus?.({ speaking: false, live: true, mode: 'live', profile: prof, emotion });
     return { audioCtx: ctx, analyser, profile: prof };
   }
 
-  function updateLiveStream({ transcriptDelta = '', fullTranscript = null, speaking = undefined, listening = undefined, emotion = null } = {}) {
+  function triggerBeat({
+    gesture = 'open_palm',
+    emotion: beatEmo = null,
+    intensity = 0.92,
+    browAsym = null,
+    smirkAsym = null,
+    noseFlare = null,
+    lidWiden = null,
+    torsoLean = null,
+    shrug = null,
+    shake = null,
+    aimDir = null,
+    durationSec = null,
+    holdSec = null,
+    nowSec = null,
+    handedness = null,
+  } = {}) {
+    if (!activeSpeaker) return { ok: false, reason: 'no_active_speaker' };
+    const tNow = Number.isFinite(nowSec) ? nowSec : (lastNowSec || performance.now() * 0.001);
+    const holdDur = Number.isFinite(durationSec) ? durationSec : (Number.isFinite(holdSec) ? holdSec : 2.0);
+    const gId = typeof gesture === 'number'
+      ? Math.max(0, Math.min(11, Math.round(gesture)))
+      : (GESTURE_BY_NAME[String(gesture ?? '').trim().toLowerCase()] ?? CO_SPEECH_GESTURE.OPEN_PALM);
+    const h = handedness != null ? handedness : (gId === CO_SPEECH_GESTURE.SHRUG || gId === CO_SPEECH_GESTURE.OPEN_PALM ? 0 : (activeSpeaker.exprStyle?.handedness ?? 1));
+    const [handL, handR] = defaultHandsForGesture(gId, h === 0 ? (activeSpeaker.exprStyle?.handedness ?? 1) : h, 2);
+    const cue = {
+      gesture: gId,
+      intensity: Math.max(0.2, Math.min(1.0, Number(intensity) || 0.9)),
+      handedness: h,
+      handL,
+      handR,
+      browAsym: browAsym != null ? Number(browAsym) : (gId === CO_SPEECH_GESTURE.SHRUG ? 0.80 : (gId === CO_SPEECH_GESTURE.THINK_CHIN ? -0.45 : 0)),
+      smirkAsym: smirkAsym != null ? Number(smirkAsym) : (gId === CO_SPEECH_GESTURE.THUMBS_UP ? 0.28 : 0),
+      noseFlare: noseFlare != null ? Number(noseFlare) : (gId === CO_SPEECH_GESTURE.FIST_EMPH ? 0.72 : (gId === CO_SPEECH_GESTURE.PALM_STOP ? 0.42 : 0)),
+      lidWiden: lidWiden != null ? Number(lidWiden) : (gId === CO_SPEECH_GESTURE.WAVE ? 0.36 : (gId === CO_SPEECH_GESTURE.POINT ? 0.22 : 0)),
+      torsoLean: torsoLean != null ? Number(torsoLean) : (gId === CO_SPEECH_GESTURE.FIST_EMPH ? 0.11 : (gId === CO_SPEECH_GESTURE.HEART_HAND ? 0.07 : 0.04)),
+      shrug: shrug != null ? Number(shrug) : (gId === CO_SPEECH_GESTURE.SHRUG ? 0.88 : 0),
+      shake: shake != null ? Number(shake) : (gId === CO_SPEECH_GESTURE.PALM_STOP ? 0.55 : 0),
+      thinkingGlance: gId === CO_SPEECH_GESTURE.THINK_CHIN ? 0.85 : (gId === CO_SPEECH_GESTURE.SHRUG ? 0.35 : 0),
+      aimDir: Array.isArray(aimDir) && aimDir.length >= 3 ? aimDir : null,
+      holdSec: Math.max(0.6, Math.min(4.5, Number(holdDur) || 2.0)),
+    };
+    activeSpeaker.liveCue = cue;
+    activeSpeaker.liveCueStartSec = tNow;
+    activeSpeaker.liveCueEndSec = tNow + cue.holdSec;
+    if (beatEmo && typeof beatEmo === 'string') {
+      const m = beatEmo.toLowerCase();
+      const base = activeSpeaker.emotion || classifySpeechEmotion('');
+      if (/laugh|amuse|joy|happy|warm/.test(m)) activeSpeaker.emotion = { ...base, mood: 'amused', smile: 0.78, squint: 0.58, laugh: 0.65, browRaise: 0.34, frown: 0, browFurrow: 0 };
+      else if (/angry|stern|warn|grave|fear/.test(m)) activeSpeaker.emotion = { ...base, mood: 'grave', frown: 0.58, browFurrow: 0.78, smile: 0, laugh: 0 };
+      else if (/skeptic|doubt|curious|surprise/.test(m)) activeSpeaker.emotion = { ...base, mood: 'curious', browRaise: 0.52, smile: 0.12, frown: 0.08, browFurrow: 0.10 };
+    }
+    return { ok: true, gesture: gId };
+  }
+
+  function updateLiveStream({ transcriptDelta = '', fullTranscript = null, speaking = undefined, listening = undefined, userVoiceEnergy = undefined, emotion = null } = {}) {
     if (!activeSpeaker || activeSpeaker.mode !== 'live') return;
+    const tNow = lastNowSec || performance.now() * 0.001;
     if (fullTranscript != null) activeSpeaker.text = String(fullTranscript);
     else if (transcriptDelta) activeSpeaker.text = (activeSpeaker.text + transcriptDelta).slice(-480);
     if (emotion && typeof emotion === 'object') {
@@ -587,8 +935,38 @@ export function createFacialSpeech({
     } else if (transcriptDelta || fullTranscript != null) {
       activeSpeaker.emotion = classifySpeechEmotion(activeSpeaker.text, activeSpeaker.liveWorldContext || {});
     }
-    if (speaking !== undefined) activeSpeaker.liveSpeaking = Boolean(speaking);
+    // Live streaming discourse trigger detection: react immediately as words arrive from Gemini Live!
+    if (transcriptDelta) {
+      activeSpeaker.livePendingText = ((activeSpeaker.livePendingText || '') + transcriptDelta).slice(-140);
+      const pending = activeSpeaker.livePendingText;
+      const hitBoundary = /[.!?,;:\u2014]/.test(transcriptDelta) || pending.length >= 12;
+      if (hitBoundary) {
+        const hand = activeSpeaker.exprStyle?.handedness ?? 1;
+        const cue = classifyClauseCue(pending, activeSpeaker.emotion, hand, activeSpeaker.liveWorldContext || {});
+        if (cue && (cue.gesture !== CO_SPEECH_GESTURE.BEAT || tNow >= (activeSpeaker.liveCueEndSec || 0))) {
+          activeSpeaker.liveCue = cue;
+          activeSpeaker.liveCueStartSec = tNow;
+          activeSpeaker.liveCueEndSec = tNow + cue.holdSec;
+        }
+        if (/[.!?,;:\u2014]/.test(transcriptDelta)) activeSpeaker.livePendingText = '';
+      }
+    }
+    if (speaking !== undefined) {
+      const nextSpk = Boolean(speaking);
+      if (nextSpk && !activeSpeaker.liveSpeaking) {
+        activeSpeaker.speechOnsetSec = tNow; // triggers subtle 220ms pre-speech inhale & lid lift!
+        // Kick off an immediate conversational gesture on speech onset even before the first transcript token arrives!
+        if (!activeSpeaker.liveCue || tNow >= (activeSpeaker.liveCueEndSec || 0)) {
+          const hand = activeSpeaker.exprStyle?.handedness ?? 1;
+          activeSpeaker.liveCue = classifyClauseCue('open', activeSpeaker.emotion, hand, activeSpeaker.liveWorldContext || {});
+          activeSpeaker.liveCueStartSec = tNow;
+          activeSpeaker.liveCueEndSec = tNow + 1.85;
+        }
+      }
+      activeSpeaker.liveSpeaking = nextSpk;
+    }
     if (listening !== undefined) activeSpeaker.liveListening = Boolean(listening);
+    if (Number.isFinite(userVoiceEnergy)) activeSpeaker.liveUserEnergy = Math.max(0, Math.min(1, userVoiceEnergy));
     onStatus?.({
       speaking: activeSpeaker.liveSpeaking,
       listening: activeSpeaker.liveListening,
@@ -628,18 +1006,26 @@ export function createFacialSpeech({
 
     const emotion = classifySpeechEmotion(cleanText, worldContext);
     const profile = buildCharacterVoiceProfile(character, worldContext, emotion);
+    const exprStyle = resolveExpressiveness(profile, character);
     const track = buildTextVisemeTrack(cleanText);
+    const cues = parseCoSpeechCues(cleanText, emotion, exprStyle.handedness, worldContext);
     const startSec = Number.isFinite(nowSec) && nowSec > 0 ? nowSec : (lastNowSec || performance.now() * 0.001);
     if (Number.isFinite(nowSec) && nowSec > 0) lastNowSec = nowSec;
 
-    // Begin expressive face immediately (soft anticipatory brow + smile/frown while TTS fetches ~0.4-0.8s!)
+    // Begin expressive face immediately (soft anticipatory breath & brow while TTS fetches ~0.4-0.8s!)
     activeSpeaker = {
       identity: speakerIdentity >>> 0,
       text: cleanText,
       emotion,
       profile,
+      exprStyle,
       track,
+      cues,
+      liveCue: null,
+      liveCueStartSec: startSec,
+      liveCueEndSec: 0,
       mode: 'preparing',
+      speechOnsetSec: startSec,
       startSec,
       audioStartSec: startSec,
       audioDurationSec: track.durationSec,
@@ -739,7 +1125,35 @@ export function createFacialSpeech({
     let tBrowUp = emo.browRaise, tBrowFur = emo.browFurrow;
     let tSquint = emo.squint, tNod = 0, tTilt = 0;
     let tGazeX = 0, tGazeY = 0;
+    let tBrowAsym = 0, tSmirkAsym = 0, tNoseFlare = 0, tLidWiden = 0;
+    let tGestId = CO_SPEECH_GESTURE.NONE, tGestInt = 0, tGestPhase = 0;
+    let tGestHand = spk.exprStyle?.handedness ?? 1;
+    let tHandL = HAND_POSE.RELAXED, tHandR = HAND_POSE.RELAXED;
+    let tTorsoLean = 0, tShrug = 0, tBreathPrep = 0;
+    let tAimX = 0, tAimY = 0, tAimZ = 0, tAimW = 0;
     let speakingNow = false;
+    let activeCue = null;
+    let cueLocalPhase = 0;
+    const styleAmp = spk.exprStyle?.amp ?? 0.95;
+
+    // Helper: pick active clause cue for timed TTS ('audio'/'text') or live streaming ('live')
+    const resolveActiveCue = (prog01) => {
+      // Explicit triggerBeat or live streaming cue takes priority while active
+      if (spk.liveCue && lastNowSec < (spk.liveCueEndSec || 0)) {
+        const dur = Math.max(0.25, spk.liveCueEndSec - spk.liveCueStartSec);
+        return { cue: spk.liveCue, phase: Math.max(0, Math.min(1, (lastNowSec - spk.liveCueStartSec) / dur)) };
+      }
+      if (prog01 != null && Array.isArray(spk.cues) && spk.cues.length) {
+        for (let i = 0; i < spk.cues.length; i++) {
+          const c = spk.cues[i];
+          if (prog01 >= c.p0 && prog01 <= c.p1 + 0.02) {
+            const p = (prog01 - c.p0) / Math.max(0.04, c.p1 - c.p0);
+            return { cue: c, phase: Math.max(0, Math.min(1, p)) };
+          }
+        }
+      }
+      return null;
+    };
 
     if (spk.mode === 'audio' && analyser && activeSource) {
       speakingNow = true;
@@ -781,6 +1195,8 @@ export function createFacialSpeech({
       const glanceWave = Math.sin(lastNowSec * 0.95) * Math.sin(lastNowSec * 0.37);
       tGazeX = glanceWave > 0.55 ? (glanceWave - 0.55) * 0.14 : 0;
       tGazeY = glanceWave > 0.65 ? (glanceWave - 0.65) * 0.06 : 0;
+      const rc = resolveActiveCue(prog);
+      if (rc) { activeCue = rc.cue; cueLocalPhase = rc.phase; }
     } else if (spk.mode === 'live') {
       if (spk.liveSpeaking && analyser) {
         speakingNow = true;
@@ -817,15 +1233,39 @@ export function createFacialSpeech({
         const glanceWave = Math.sin(lastNowSec * 0.92) * Math.sin(lastNowSec * 0.35);
         tGazeX = glanceWave > 0.58 ? (glanceWave - 0.58) * 0.13 : 0;
         tGazeY = glanceWave > 0.68 ? (glanceWave - 0.68) * 0.05 : 0;
+        const rc = resolveActiveCue(null);
+        if (rc) {
+          activeCue = rc.cue; cueLocalPhase = rc.phase;
+        } else {
+          // Sustained organic conversational cadence while speaking between semantic keywords (never drops arms between syllables!)
+          const phraseIdx = Math.floor(lastNowSec * 0.42) & 1;
+          const isOpen = phraseIdx === 0;
+          activeCue = {
+            gesture: isOpen ? CO_SPEECH_GESTURE.OPEN_PALM : CO_SPEECH_GESTURE.BEAT,
+            intensity: 0.74 + 0.24 * pros,
+            handedness: isOpen ? 0 : (spk.exprStyle?.handedness ?? 1),
+            handL: isOpen ? HAND_POSE.OPEN_PALM : HAND_POSE.PINCH,
+            handR: HAND_POSE.OPEN_PALM,
+            browAsym: 0, smirkAsym: 0, noseFlare: emo.mood === 'grave' ? 0.25 : 0, lidWiden: pros * 0.14,
+            torsoLean: 0.04 + pros * 0.03, shrug: 0, shake: 0, thinkingGlance: 0, aimDir: null,
+          };
+          cueLocalPhase = 0.25 + 0.50 * (0.5 + 0.5 * Math.sin(lastNowSec * 3.8));
+        }
       } else if (spk.liveListening) {
-        // Attentive listening posture while the captain is speaking to them
-        tSmile = Math.max(0.14, emo.smile * 0.55);
+        // Active attentive listening backchanneling while the player speaks into the mic!
+        cur.userVoiceEnergy += ((spk.liveUserEnergy || 0) - cur.userVoiceEnergy) * (1 - Math.exp(-dt * 9));
+        const uE = cur.userVoiceEnergy;
+        tSmile = Math.max(0.14, emo.smile * 0.55 + uE * 0.12);
         tFrown = emo.frown * 0.45;
-        tBrowUp = 0.16 + 0.08 * Math.sin(lastNowSec * 0.95);
+        tBrowUp = 0.16 + 0.08 * Math.sin(lastNowSec * 0.95) + uE * 0.22;
         tBrowFur = emo.browFurrow * 0.35;
-        tSquint = Math.max(0.06, emo.squint * 0.45);
-        tNod = 0.024 * Math.sin(lastNowSec * 1.45);
-        tTilt = 0.032 * Math.sin(lastNowSec * 0.65);
+        tSquint = Math.max(0.06, emo.squint * 0.45 + uE * 0.08);
+        tNod = (0.024 + uE * 0.045) * Math.sin(lastNowSec * (1.5 + uE * 1.6));
+        tTilt = 0.035 * Math.sin(lastNowSec * 0.65);
+        tTorsoLean = 0.035 + uE * 0.045; // leans in gently as the captain speaks!
+        tBrowAsym = 0.18 * Math.sin(lastNowSec * 0.72) * (0.4 + 0.6 * uE);
+        const rc = resolveActiveCue(null);
+        if (rc) { activeCue = rc.cue; cueLocalPhase = rc.phase; }
       } else {
         // Engaged pause between turns: warm attentive eye contact
         tSmile = Math.max(0.10, emo.smile * 0.65);
@@ -834,6 +1274,8 @@ export function createFacialSpeech({
         tBrowFur = emo.browFurrow * 0.5;
         tSquint = emo.squint * 0.55;
         tTilt = 0.022 * Math.sin(lastNowSec * 0.55);
+        const rc = resolveActiveCue(null);
+        if (rc) { activeCue = rc.cue; cueLocalPhase = rc.phase; }
       }
     } else if (spk.mode === 'text') {
       const elapsed = lastNowSec - spk.audioStartSec;
@@ -851,14 +1293,17 @@ export function createFacialSpeech({
         tSpread = txt.spread;
         tPress = txt.press;
         const pros = txt.accent;
+        cur.prosodyPulse = Math.max(cur.prosodyPulse * Math.exp(-dt * 6.5), pros);
         tBrowUp = Math.min(0.90, emo.browRaise + pros * emo.browProsody);
         tBrowFur = emo.mood === 'grave' ? Math.min(0.92, emo.browFurrow + pros * 0.14) : emo.browFurrow;
         tSquint = Math.min(0.80, emo.squint + emo.smile * pros * 0.22);
         tNod = Math.sin(elapsed * 4.2) * emo.nodAmp * (0.4 + 0.6 * pros);
         tTilt = Math.sin(elapsed * 1.1) * 0.038;
+        const rc = resolveActiveCue(prog);
+        if (rc) { activeCue = rc.cue; cueLocalPhase = rc.phase; }
       }
     } else if (spk.mode === 'preparing') {
-      // Gentle anticipatory breath & expression while waiting <0.6s for TTS audio
+      // Gentle anticipatory breath-in & brow lift while waiting <0.5s for TTS audio!
       const waitT = lastNowSec - spk.startSec;
       if (waitT > 8.0) {
         spk.mode = 'text';
@@ -866,9 +1311,16 @@ export function createFacialSpeech({
       }
       tSmile = emo.smile * 0.65;
       tFrown = emo.frown * 0.65;
-      tBrowUp = emo.browRaise * 0.8 + 0.08;
+      tBrowUp = emo.browRaise * 0.8 + 0.10;
       tBrowFur = emo.browFurrow * 0.65;
       tSquint = emo.squint * 0.5;
+      tLidWiden = 0.22 * Math.min(1, waitT * 3.0);
+      tBreathPrep = Math.min(1, waitT * 3.5);
+      if (spk.cues?.length) {
+        const c0 = spk.cues[0];
+        activeCue = { ...c0, intensity: Math.min(0.45, (c0.intensity || 0.8) * 0.45) };
+        cueLocalPhase = Math.min(0.18, waitT * 0.4);
+      }
     } else if (spk.mode === 'linger') {
       const rem = holdUntilSec - lastNowSec;
       if (rem <= 0) {
@@ -883,14 +1335,63 @@ export function createFacialSpeech({
       tSquint = emo.squint * fade * 0.6;
     }
 
+    // Apply active co-speech gesture & whole-face acting cue (McNeill prep -> stroke -> hold -> retract envelope!)
+    if (speakingNow) {
+      const onsetAge = Math.max(0, lastNowSec - (spk.speechOnsetSec ?? spk.audioStartSec ?? lastNowSec));
+      if (onsetAge < 0.28) {
+        const prep = Math.sin((onsetAge / 0.28) * Math.PI);
+        tBreathPrep = Math.max(tBreathPrep, prep * 0.85);
+        tLidWiden = Math.max(tLidWiden, prep * 0.20);
+      }
+    }
+    if (activeCue) {
+      // Smooth McNeill gesture envelope: brisk prep (0..0.18), sustained expressive stroke+hold (0.18..0.80), smooth retract (0.80..1.0)
+      const p = cueLocalPhase;
+      const env = p < 0.18 ? (p / 0.18) : (p > 0.80 ? Math.max(0, (1 - p) / 0.20) : 1.0);
+      const smoothEnv = env * env * (3 - 2 * env);
+      const prosBoost = 0.85 + 0.24 * cur.prosodyPulse;
+      tGestId = activeCue.gesture;
+      tGestInt = Math.min(1.0, activeCue.intensity * smoothEnv * styleAmp * prosBoost);
+      // Stroke wave synced to syllabic prosody + smooth gesture progression
+      tGestPhase = Math.max(0, Math.min(1, 0.5 + 0.5 * Math.sin(p * Math.PI * 2.5 - 0.6) * (0.55 + 0.45 * cur.prosodyPulse)));
+      tGestHand = activeCue.handedness;
+      tHandL = activeCue.handL;
+      tHandR = activeCue.handR;
+      tBrowAsym = (activeCue.browAsym || 0) * smoothEnv;
+      tSmirkAsym = (activeCue.smirkAsym || 0) * smoothEnv;
+      tNoseFlare = Math.min(1.0, (activeCue.noseFlare || 0) * smoothEnv * (0.7 + 0.3 * cur.prosodyPulse));
+      tLidWiden = Math.max(tLidWiden, (activeCue.lidWiden || 0) * smoothEnv);
+      tTorsoLean = (activeCue.torsoLean || 0) * smoothEnv * styleAmp;
+      tShrug = (activeCue.shrug || 0) * smoothEnv * styleAmp;
+      if ((activeCue.shake || 0) > 0.05) {
+        cur.shakePhase += dt * 11.5;
+        tGazeX += Math.sin(cur.shakePhase) * 0.08 * activeCue.shake * smoothEnv;
+        tTilt += Math.cos(cur.shakePhase) * 0.045 * activeCue.shake * smoothEnv;
+      }
+      if ((activeCue.thinkingGlance || 0) > 0.1 && p < 0.55) {
+        // Real human thinking-gaze aversion: eyes flick briefly up-left while recalling, then lock back on the listener!
+        const gEnv = Math.sin((p / 0.55) * Math.PI);
+        tGazeX = (tGestHand >= 0 ? -0.20 : 0.20) * activeCue.thinkingGlance * gEnv;
+        tGazeY = 0.11 * activeCue.thinkingGlance * gEnv;
+      }
+      if (Array.isArray(activeCue.aimDir) && activeCue.aimDir.length >= 3) {
+        const al = Math.hypot(activeCue.aimDir[0], activeCue.aimDir[1], activeCue.aimDir[2]) || 1;
+        tAimX = activeCue.aimDir[0] / al;
+        tAimY = activeCue.aimDir[1] / al;
+        tAimZ = activeCue.aimDir[2] / al;
+        tAimW = smoothEnv;
+      }
+    }
+
     // Enforce smooth anatomical coarticulation across all speech modes before low-pass smoothing
     const co = refineVisemeCoarticulation(tJaw, tRound, tSpread, tPress);
     tJaw = co.jaw; tRound = co.round; tSpread = co.spread; tPress = co.press;
 
-    // Fast response for jaw/lips (26/s = ~38ms crisp articulation), smooth organic response for brows/cheeks/head (9/s)
+    // Fast response for jaw/lips (26/s = ~38ms crisp articulation), smooth organic response for brows/cheeks/head/arms
     const aVis = 1 - Math.exp(-dt * 26);
     const aExp = 1 - Math.exp(-dt * 8.5);
     const aHead = 1 - Math.exp(-dt * 6.0);
+    const aGest = 1 - Math.exp(-dt * 7.5);
     cur.jawOpen += (tJaw - cur.jawOpen) * aVis;
     cur.lipRound += (tRound - cur.lipRound) * aVis;
     cur.lipSpread += (tSpread - cur.lipSpread) * aVis;
@@ -904,12 +1405,50 @@ export function createFacialSpeech({
     cur.tilt += (tTilt - cur.tilt) * aHead;
     cur.gazeOffX += (tGazeX - cur.gazeOffX) * aHead;
     cur.gazeOffY += (tGazeY - cur.gazeOffY) * aHead;
+    cur.browAsym += (tBrowAsym - cur.browAsym) * aExp;
+    cur.smirkAsym += (tSmirkAsym - cur.smirkAsym) * aExp;
+    cur.noseFlare += (tNoseFlare - cur.noseFlare) * aExp;
+    cur.lidWiden += (tLidWiden - cur.lidWiden) * aExp;
+    cur.breathPrep += (tBreathPrep - cur.breathPrep) * aExp;
+    // Switch discrete gesture/hand IDs cleanly when active or faded out
+    if (tGestInt > 0.04) {
+      cur.gestureId = tGestId;
+      cur.gestHand = tGestHand;
+      cur.handL = tHandL;
+      cur.handR = tHandR;
+    } else if (cur.gestInt < 0.03) {
+      cur.gestureId = CO_SPEECH_GESTURE.NONE;
+      cur.handL = HAND_POSE.RELAXED;
+      cur.handR = HAND_POSE.RELAXED;
+    }
+    cur.gestInt += (tGestInt - cur.gestInt) * aGest;
+    cur.gestPhase += (tGestPhase - cur.gestPhase) * aGest;
+    cur.torsoLean += (tTorsoLean - cur.torsoLean) * aHead;
+    cur.shrug += (tShrug - cur.shrug) * aGest;
+    cur.aimX += (tAimX - cur.aimX) * aGest;
+    cur.aimY += (tAimY - cur.aimY) * aGest;
+    cur.aimZ += (tAimZ - cur.aimZ) * aGest;
+    cur.aimW += (tAimW - cur.aimW) * aGest;
 
     return {
       identity: spk.identity,
       active: speakingNow ? 1 : 2,
       viseme: { jawOpen: cur.jawOpen, lipRound: cur.lipRound, lipSpread: cur.lipSpread, lipPress: cur.lipPress },
       expr: { smile: cur.smile, frown: cur.frown, browRaise: cur.browRaise, browFurrow: cur.browFurrow },
+      faceAsym: { browAsym: cur.browAsym, smirkAsym: cur.smirkAsym, noseFlare: cur.noseFlare, lidWiden: cur.lidWiden },
+      gesture: {
+        id: cur.gestureId,
+        intensity: cur.gestInt,
+        phase: cur.gestPhase,
+        handedness: cur.gestHand,
+        handL: cur.handL,
+        handR: cur.handR,
+        torsoLean: cur.torsoLean,
+        shrug: cur.shrug,
+        aimDir: [cur.aimX, cur.aimY, cur.aimZ],
+        aimWeight: cur.aimW,
+        breathPrep: cur.breathPrep,
+      },
       squint: cur.squint,
       nod: cur.nod,
       tilt: cur.tilt,
@@ -926,6 +1465,7 @@ export function createFacialSpeech({
     speak,
     stop,
     sample,
+    triggerBeat,
     beginLiveStream,
     updateLiveStream,
     endLiveStream,

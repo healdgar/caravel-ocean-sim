@@ -442,6 +442,33 @@ export function buildNpcLiveTools(opts = {}) {
   }
 
   tools.push({
+    name: 'perform_beat',
+    description: 'Physically act out a live gesture and facial expression on your 3D body while speaking (e.g. wave a greeting, point toward a ship/harbor/compass bearing, shrug skeptically with a raised eyebrow, give a thumbs-up, raise a halting palm, tap your chest sincerely, or pump a fist). Non-blocking; call freely when a strong physical beat suits your line.',
+    behavior: 'NON_BLOCKING',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        gesture: {
+          type: 'STRING',
+          enum: ['wave', 'point', 'shrug', 'thumbs_up', 'stop', 'fist', 'open_palm', 'count', 'think', 'heart', 'beat'],
+          description: 'Physical upper-body & hand gesture to perform right now.',
+        },
+        emotion: {
+          type: 'STRING',
+          enum: ['warm', 'amused', 'skeptical', 'grave', 'angry', 'surprised', 'neutral'],
+          description: 'Optional whole-face emotional colour (raises eyebrow, narrows eyes, flares nostrils, or smiles).',
+        },
+        target: {
+          type: 'STRING',
+          enum: ['north', 'south', 'east', 'west', 'ship', 'harbor', 'sea'],
+          description: 'Optional real-world direction or landmark to point toward when gesture is "point".',
+        },
+      },
+      required: ['gesture'],
+    },
+  });
+
+  tools.push({
     name: 'end_conversation',
     description: 'End this conversation and walk away ONLY when: (1) the captain explicitly dismisses you or bids farewell ("dismissed"), (2) the captain insults, threatens, or provokes you enough that you break off contact in anger ("angered"), or (3) you are genuinely pressed for time on urgent duties after multiple exchanges and have apologized before taking your leave ("pressed_for_time"). NEVER call this after your first response or while the captain is still conversing normally.',
     behavior: 'NON_BLOCKING',
@@ -686,6 +713,7 @@ export function buildNpcLiveInstruction({ character = {}, card = null, doing = '
     '- Stay completely in character as a real 1550 human being. Never mention AI, models, prompts, tools, functions, video games, or modern 20th/21st-century concepts.',
     '- Speak naturally and concisely: 1 to 3 lively sentences per reply so conversation flows back and forth smoothly (unless the captain specifically asks you to tell a longer sea story).',
     '- React emotionally with genuine warmth, dry humour, caution, or concern where natural — laugh warmly if amused, warn earnestly if danger or low stores loom.',
+    '- You have an expressive face, hands, and arms: call perform_beat(gesture, emotion, target) when a vivid wave, pointing toward the ship/harbor/compass, skeptical shrug, thumbs-up, raised palm to halt, or fist emphasis fits your words.',
     '- Only state world facts you actually know from your record above or from calling your tools; if asked about something unknown to you, answer honestly as someone of your station in 1550 would.',
     `- Remember: keep your authentic ${profile.tongue} accent (${profile.accent}) audible in every sentence you speak!`,
   );
@@ -845,7 +873,7 @@ export function createGeminiLiveController({
       try { ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } })); } catch { /* ignore */ }
     }
     if (!silent) {
-      facialSpeech?.updateLiveStream?.({ listening: false });
+      facialSpeech?.updateLiveStream?.({ listening: false, userVoiceEnergy: 0 });
       emitState(state);
     }
   }
@@ -880,6 +908,12 @@ export function createGeminiLiveController({
       micProcessor.onaudioprocess = (ev) => {
         if (!micActive || !ws || ws.readyState !== 1) return;
         const ch = ev.inputBuffer.getChannelData(0);
+        // Compute live player voice energy (~12 Hz) so the NPC nods & leans in while listening!
+        let sumSq = 0;
+        for (let i = 0; i < ch.length; i += 4) { const v = ch[i]; sumSq += v * v; }
+        const rms = Math.sqrt(sumSq / Math.max(1, ch.length >> 2));
+        const userVoiceEnergy = Math.max(0, Math.min(1, (rms - 0.008) / 0.09));
+        facialSpeech?.updateLiveStream?.({ listening: true, userVoiceEnergy });
         const b64 = downsampleFloat32ToInt16Base64(ch, inRate, GEMINI_LIVE_IN_RATE);
         if (b64) {
           try {

@@ -175,15 +175,15 @@ test('GPU facial rig WGSL, rig pivot table, and oral-cavity shading honor TBDR &
   }
   // Afloat stand MUST remain Frame-binding-free (Pillar 4 contract)
   assert.ok(!/@binding\(0\)\s+var<uniform>\s+F:Frame;/.test(afloat));
-  assert.equal(CREW_FACE_UNIFORM_FLOATS, 44);
+  assert.equal(CREW_FACE_UNIFORM_FLOATS, 64);
 
   const mat = CREW_CONTINUUM_MATERIAL.wgsl();
   assert.match(mat, /let\s+inMouthUV\s*=/);
   assert.match(mat, /let\s+isTeeth\s*=/);
   assert.ok(!/\bdiscard\b/.test(mat.replace(/\/\/[^\n]*/g, '')), 'zero discard in fragment shader');
 
-  // Rig uniform includes exact 13 facial joint rest pivots right after the 93 joint spheres
-  assert.equal(CREW_CONTINUUM_RIG_VEC4S, 1 + CREW_JOINT_COUNT + 13);
+  // Rig uniform includes exact 13 facial joint rest pivots + all 93 per-body bind-space joint rest pivots
+  assert.equal(CREW_CONTINUUM_RIG_VEC4S, 1 + CREW_JOINT_COUNT + 13 + CREW_JOINT_COUNT);
   const fakeManifest = {
     rig: { slack: 0.25, spheres: Array.from({ length: CREW_JOINT_COUNT }, (_, j) => [j * 0.01, 1.5, 0.02, 0.1]) },
   };

@@ -111,6 +111,34 @@ export function setCrewFaceState(device, state = null) {
       crewFaceF32[38 + slotIdx] = spk.tilt ?? 0;
       crewFaceF32[40 + slotIdx * 2] = spk.gazeOffX ?? 0;
       crewFaceF32[41 + slotIdx * 2] = spk.gazeOffY ?? 0;
+      if (slotIdx === 0) {
+        const fa = spk.faceAsym ?? {};
+        crewFaceF32[44] = fa.browAsym ?? 0;
+        crewFaceF32[45] = fa.smirkAsym ?? 0;
+        crewFaceF32[46] = fa.noseFlare ?? 0;
+        crewFaceF32[47] = fa.lidWiden ?? 0;
+        const g = spk.gesture ?? {};
+        crewFaceF32[48] = g.id ?? 0;
+        crewFaceF32[49] = g.intensity ?? 0;
+        crewFaceF32[50] = g.phase ?? 0;
+        crewFaceF32[51] = g.handedness ?? 1;
+        crewFaceF32[52] = g.handL ?? 0;
+        crewFaceF32[53] = g.handR ?? 0;
+        crewFaceF32[54] = g.torsoLean ?? 0;
+        crewFaceF32[55] = g.shrug ?? 0;
+        const aim = g.aimDir;
+        crewFaceF32[56] = aim?.[0] ?? 0;
+        crewFaceF32[57] = aim?.[1] ?? 0;
+        crewFaceF32[58] = aim?.[2] ?? 0;
+        crewFaceF32[59] = g.aimWeight ?? 0;
+        crewFaceF32[63] = g.breathPrep ?? 0;
+      } else {
+        const fa1 = spk.faceAsym ?? {};
+        const g1 = spk.gesture ?? {};
+        crewFaceF32[60] = fa1.browAsym ?? 0;
+        crewFaceF32[61] = g1.torsoLean ?? 0;
+        crewFaceF32[62] = g1.shrug ?? 0;
+      }
     };
     writeSpeaker(state.speaker0, 8, 0);
     writeSpeaker(state.speaker1, 20, 1);

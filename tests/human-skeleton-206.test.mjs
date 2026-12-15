@@ -29,6 +29,7 @@ import {
   humanSkeleton206StandWGSL,
 } from '../js/wgsl/human-skeleton-206.js';
 import { crewContinuumStandWGSL } from '../js/wgsl/crew-continuum.js';
+import { CREW_CONTINUUM_BODIES, CREW_CONTINUUM_GARMENTS } from '../js/crew-continuum.js';
 import { CREW_JOINT_COUNT } from '../js/crew-skeleton.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -113,4 +114,24 @@ test('206-bone GPU solver & cortical-bone shader satisfy TBDR rules (<= 8 storag
   assert.match(crewStandAshore, /humanBiomechBreath/, 'living crew stand must share 206-bone respiratory biomechanics');
   assert.match(crewStandAshore, /hideSkinForSkel/, 'living crew stand must suppress outer skin cleanly in Anatomy/Muertos modes');
   assert.deepEqual(HUMAN_SKELETON_MODE, { INTERNAL: 0, ANATOMY: 1, DIA_DE_LOS_MUERTOS: 2 });
+});
+
+test('Skeleton-First contract: all 12 living bodies, 6 garments, and hair are bound 1:1 onto canonical 206-bone rest frame with zero cross-finger bleed', () => {
+  const standSrc = humanSkeleton206StandWGSL();
+  assert.match(standSrc, /fn skelCanonFit/, '206-bone stand must use analytical 1:1 canonical dimorphic fit');
+  assert.doesNotMatch(standSrc, /fn skelFitSegment/, 'legacy per-body Tripo limb warping must be removed');
+  assert.doesNotMatch(standSrc, /fn skelRodrigues/, 'legacy runtime bone Rodrigues retargeting must be removed');
+
+  for (const { id } of CREW_CONTINUUM_BODIES) {
+    const m = JSON.parse(fs.readFileSync(path.join(ROOT, `assets/crew/continuum/${id}/manifest.json`), 'utf8'));
+    assert.equal(m.skeletonBound, 'human-skeleton-206', `${id} must be bound to human-skeleton-206`);
+    assert.equal(m.crossFingerBleed, 0, `${id} must have 0 cross-finger skin bleed`);
+    assert.ok(m.maxJointDeviationMm < 0.5, `${id} maxJointDeviationMm=${m.maxJointDeviationMm} must be < 0.5 mm`);
+  }
+  for (const { id } of CREW_CONTINUUM_GARMENTS) {
+    const m = JSON.parse(fs.readFileSync(path.join(ROOT, `assets/crew/wardrobe/${id}/manifest.json`), 'utf8'));
+    assert.equal(m.skeletonBound, 'human-skeleton-206', `garment ${id} must be conformed to wearer 206-bone frame`);
+  }
+  const hairM = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/crew/hair-continuum/manifest.json'), 'utf8'));
+  assert.equal(hairM.skeletonBound, 'human-skeleton-206', 'hair continuum must be aligned to canonical 206-bone skulls');
 });

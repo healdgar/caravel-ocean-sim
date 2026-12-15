@@ -51,32 +51,31 @@ export const HAIR_CONTINUUM_TYPES = Object.freeze([
 // relative to sailor-male (male reference) and villager-female (female reference), so one 12-type strand atlas seats
 // flush on every body's skull and upper lip/jaw in every pose.
 export const HAIR_REF_ANCHORS = Object.freeze({
-  male: Object.freeze({ crownY: 1.7714, midZ: 0.0328, lipY: 1.5927, lipZ: 0.1507 }),
-  female: Object.freeze({ crownY: 1.7018, midZ: -0.0250, lipY: 1.5375, lipZ: 0.0812 }),
+  male: Object.freeze({ crownY: 1.7721, midZ: -0.0046, lipY: 1.5789, lipZ: 0.0976 }),
+  female: Object.freeze({ crownY: 1.6898, midZ: -0.0002, lipY: 1.5108, lipZ: 0.0912 }),
 });
 
 export const HAIR_BODY_ANCHORS = Object.freeze({
   'sailor-male': Object.freeze({ sex: 'male', scalp: [0, 0, 0], beard: [0, 0, 0] }),
   'villager-female': Object.freeze({ sex: 'female', scalp: [0, 0, 0], beard: [0, 0, 0] }),
-  // Hyper3D 1550s Master Navigator: measured directly from body.glb vs sailor-male (crownY +27mm, midZ -40mm,
-  // lipUpperY +44.5mm, lipZ -42.7mm, square mandible +16.1% wider).
+  // Hyper3D 1550s Master Navigator bound to canonical 206-bone skeleton (scripts/bind-body-to-skeleton-206.py):
   // scalpFit = [scaleX, scaleZ, foreheadPushZ_m], beardFit = [jawScaleX, chinShearZ_m, beardScaleY].
   'captain': Object.freeze({
     sex: 'male',
-    scalp: [0, 0.0275, -0.0410],
-    beard: [0, 0.0445, -0.0425],
+    scalp: [0, -0.0144, 0.0057],
+    beard: [0, 0.0038, 0.0059],
     scalpFit: [0.02, 0.01, 0.004],
     beardFit: [0.18, 0.002, -0.10],
   }),
-  'soldier': Object.freeze({ sex: 'male', scalp: [0, -0.0064, -0.0185], beard: [0, -0.0052, -0.0138] }),
-  'algonquian-male': Object.freeze({ sex: 'male', scalp: [0, -0.0102, -0.0619], beard: [0, 0.0055, -0.0668] }),
-  'algonquian-female': Object.freeze({ sex: 'female', scalp: [-0.0066, -0.0033, -0.0067], beard: [0, 0, 0] }),
-  'caribbean-male': Object.freeze({ sex: 'male', scalp: [0, -0.0010, -0.0320], beard: [0, 0.0021, -0.0298] }),
-  'caribbean-female': Object.freeze({ sex: 'female', scalp: [0, 0.0045, -0.0116], beard: [0, 0, 0] }),
-  'maya-male': Object.freeze({ sex: 'male', scalp: [0, -0.0025, -0.0637], beard: [0, -0.0190, -0.0654] }),
-  'maya-female': Object.freeze({ sex: 'female', scalp: [0, 0.0062, 0.0135], beard: [0, 0, 0] }),
-  'andean-male': Object.freeze({ sex: 'male', scalp: [-0.0069, 0.0056, -0.0686], beard: [-0.0069, 0.0030, -0.0650] }),
-  'andean-female': Object.freeze({ sex: 'female', scalp: [-0.0067, 0.0113, -0.0057], beard: [0, 0, 0] }),
+  'soldier': Object.freeze({ sex: 'male', scalp: [0, -0.0003, -0.0022], beard: [0, -0.0039, -0.0040] }),
+  'algonquian-male': Object.freeze({ sex: 'male', scalp: [0, -0.0117, 0.0039], beard: [0, 0.0010, 0.0007] }),
+  'algonquian-female': Object.freeze({ sex: 'female', scalp: [0, -0.0009, 0.0011], beard: [0, 0, 0] }),
+  'caribbean-male': Object.freeze({ sex: 'male', scalp: [0, 0.0044, 0.0018], beard: [0, 0.0029, -0.0030] }),
+  'caribbean-female': Object.freeze({ sex: 'female', scalp: [0, 0.0150, -0.0039], beard: [0, 0, 0] }),
+  'maya-male': Object.freeze({ sex: 'male', scalp: [0, 0.0028, 0.0014], beard: [0, -0.0028, 0.0010] }),
+  'maya-female': Object.freeze({ sex: 'female', scalp: [0, 0.0063, -0.0113], beard: [0, 0, 0] }),
+  'andean-male': Object.freeze({ sex: 'male', scalp: [0, -0.0041, -0.0013], beard: [0, -0.0057, 0.0009] }),
+  'andean-female': Object.freeze({ sex: 'female', scalp: [0, -0.0030, -0.0137], beard: [0, 0, 0] }),
 });
 
 // Packs optional per-body bind-space cranial/jaw fit into a single u32 carried in ContinuumRecord.spare.y

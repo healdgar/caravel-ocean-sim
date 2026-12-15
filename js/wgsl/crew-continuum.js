@@ -11,7 +11,7 @@ import { SKINNED_POSE_WGSL, skinnedPoseVec4s } from './skinned-pose.js';
 import { continuumGroundWGSL } from '../continuum-ground.js';
 import { CONTINUUM_KIND } from '../continuum-format.js';
 import { CREW_JOINT_COUNT, CREW_JOINT_PARENTS, CREW_SLOT } from '../crew-skeleton.js';
-import { CREW_CONTINUUM_RIG_VEC4S, CREW_CONTINUUM_WEAR_VEC4S } from '../crew-continuum.js';
+import { CREW_CONTINUUM_RIG_VEC4S, CREW_CONTINUUM_WEAR_VEC4S, CREW_RIG_REST_OFFSET } from '../crew-continuum.js';
 import { HUMAN_MORPH_WGSL } from './human-morph.js';
 import { HUMAN_GENOME_PHENO_BIT, HUMAN_GENOME_WGSL, HUMAN_PHENOTYPE_VEC4S } from './human-genome.js';
 import { HUMAN_BIOMECHANICS_WGSL } from './human-skeleton-206.js';
@@ -27,8 +27,8 @@ export const CREW_CONTINUUM_IDENTITY_SHIFT = 9;   // bits 9..31: stable person i
 export const CREW_STAND_FLAG_CLOTHED = 4;         // run.flags bit 2: garments drawn over the body (gates its under-cloth inset); no batch sets it now
 // Reserved 23-bit speaker identity for the captain's First Mate (shared ashore & aboard so one speaker target works seamlessly).
 export const CREW_FACE_SPEAKER_MATE_ID = 0x3F0001;
-// Shared per-device GPU facial expression, gaze, blink & lip-sync uniform (11 vec4 = 176 bytes).
-export const CREW_FACE_UNIFORM_FLOATS = 44;
+// Shared per-device GPU facial expression, asymmetry, gaze, blink, lip-sync & co-speech gesture uniform (16 vec4 = 256 bytes).
+export const CREW_FACE_UNIFORM_FLOATS = 64;
 // A person's pose data in its scene's pose buffer: the SKINNED kind's head, every joint's rows and posed sphere,
 // the 16-vec4f evaluated diploid genomic phenotype & live FACS musculature tail, plus 1 vec4f per-body measured
 // rest-space facial eye anchor (faceX, eyeY, eyeZ, ipdHalf) — zero extra render storage buffers.
@@ -166,6 +166,11 @@ struct CrewFaceUniform {
   focus:vec4f,     // x nod0 rad, y nod1 rad, z gazeWeight0, w gazeWeight1
   extras:vec4f,    // x squint0, y squint1, z tilt0 rad, w tilt1 rad
   gazeOff:vec4f,   // xy gaze offset 0 (yaw,pitch rad), zw gaze offset 1
+  faceAsym:vec4f,  // x browAsym0 (-1..1), y smirkAsym0 (-1..1), z noseFlare0 (0..1), w lidWiden0 (0..1)
+  gest0:vec4f,     // x gestureId (0..11), y intensity (0..1), z phase (0..1), w handedness (+1 R, -1 L, 0 both)
+  gest1:vec4f,     // x handPoseL (0..9), y handPoseR (0..9), z torsoLean rad, w shrugAmt (0..1)
+  gestAim:vec4f,   // xyz world aim direction for pointing, w aimWeight (0..1)
+  gestListen:vec4f,// x browAsym1, y listenLean1, z listenShrug1, w breathPrep0 (0..1)
 };
 ${ground ? '@group(0) @binding(0) var<uniform> F:Frame;' : ''}
 @group(0) @binding(1) var<uniform> crewStandHull:CrewStandHull;
@@ -182,8 +187,12 @@ ${ground ? '@group(0) @binding(0) var<uniform> F:Frame;' : ''}
 var<workgroup> crewStandSevered:atomic<u32>;
 var<workgroup> crewStandAxes:array<vec4f,4>;
 // Facial rig workgroup scratch: [0]=viseme(jaw,round,spread,press), [1]=expr(smile,frown,browUp,browFurrow),
-// [2]=eye/lid(blink,squint,eyeYaw,eyePitch), [3]=head(nod,tilt,faceWeight,0), [4]=headMat cols 0..3.
+// [2]=eye/lid(blink,squint,eyeYaw,eyePitch), [3]=head(nod,tilt,faceWeight,isSpeaker).
 var<workgroup> crewStandFaceW:array<vec4f,4>;
+// Whole-face asymmetry (browAsym, smirkAsym, noseFlare, lidWiden) + co-speech gesture state & live posed arm pivots!
+var<workgroup> crewStandFaceAsym:vec4f;
+var<workgroup> crewStandGest:array<vec4f,4>; // [0]=gest0, [1]=gest1, [2]=aimLocal+w, [3]=(activeFlag, breathPrep, timeNow, 0)
+var<workgroup> crewStandArmPiv:array<vec4f,9>; // 0:spine2, 1:clavL, 2:shL, 3:elL, 4:wrL, 5:clavR, 6:shR, 7:elR, 8:wrR
 var<workgroup> crewStandHeadM:mat4x4f;
 // Evaluated 48-locus diploid phenotype & live FACS musculature (16 vec4f) + developmental stage (age, child, elder, scale).
 var<workgroup> crewStandPheno:array<vec4f,16>;
@@ -193,12 +202,88 @@ var<workgroup> crewStandBio:array<vec4f,2>;
 fn crewStandMat3Mul(m:mat4x4f,v:vec3f)->vec3f { return m[0].xyz*v.x+m[1].xyz*v.y+m[2].xyz*v.z; }
 fn crewStandRotAxis(axis:vec3f,ang:f32)->mat3x3f {
   let c=cos(ang);let s=sin(ang);let t=1.0-c;
-  let x=axis.x;let y=axis.y;let z=axis.z;
   return mat3x3f(
-    vec3f(t*x*x+c,t*x*y+s*z,t*x*z-s*y),
-    vec3f(t*x*y-s*z,t*y*y+c,t*y*z+s*x),
-    vec3f(t*x*z+s*y,t*y*z-s*x,t*z*z+c)
+    vec3f(t*axis.x*axis.x+c,t*axis.x*axis.y+s*axis.z,t*axis.x*axis.z-s*axis.y),
+    vec3f(t*axis.x*axis.y-s*axis.z,t*axis.y*axis.y+c,t*axis.y*axis.z+s*axis.x),
+    vec3f(t*axis.x*axis.z+s*axis.y,t*axis.y*axis.z-s*axis.x,t*axis.z*axis.z+c)
   );
+}
+struct CrewGestArm { sh:vec4f, arm:vec4f, clav:f32 };
+// Co-speech upper-body arm pose solver:
+//   sh  = (shFwd, shAbd, shInward, shExtRot)
+//   arm = (elFlex, faSupinate, wrFlex, wrWave)
+//   clav = clavicle shrug elevation rad
+fn crewGestArmAngles(gId:u32,phase:f32,timeNow:f32,side:f32,isDom:bool,isBilat:bool,aimLoc:vec3f,aimW:f32)->CrewGestArm {
+  var sh=vec4f(0.0);var arm=vec4f(0.0);var clav=0.0;
+  let isAct=isDom||isBilat;
+  if(!isAct&&gId!=4u){
+    // Natural supportive counter-poise on non-dominant arm during emphatic speech
+    if(gId==2u||gId==1u||gId==9u){
+      sh=vec4f(0.26+0.08*phase,0.14,0.04,0.20);
+      arm=vec4f(0.86+0.10*phase,0.52,0.02,0.0);
+      clav=0.02;
+    }
+    return CrewGestArm(sh,arm,clav);
+  }
+  let stroke=sin(phase*3.14159265);
+  if(gId==1u){ // BEAT: crisp rhythmic forearm/hand beats cleanly visible in mid-chest gesture box!
+    sh=vec4f(0.38+0.14*stroke,0.18+0.06*phase,0.06,0.22);
+    arm=vec4f(1.06+0.20*stroke,0.82,0.06*stroke-0.04,0.06*stroke);
+    clav=0.05*stroke;
+  }else if(gId==2u){ // OPEN_PALM: welcoming / explaining upturned open palms at mid-chest
+    sh=vec4f(0.28+0.10*stroke,0.22+0.06*stroke,-0.04,0.34+0.06*stroke);
+    arm=vec4f(0.98+0.12*stroke,1.24,-0.10,0.06*stroke);
+    clav=0.05;
+  }else if(gId==3u){ // POINT: extended deictic arm aiming cleanly outward/forward along aimLoc (zero chest clipping!)
+    var pFwd=1.32+0.05*stroke;
+    var pAbd=0.22;
+    var pIn=-0.04;
+    if(aimW>0.01){
+      let tYaw=clamp(atan2(aimLoc.x,max(aimLoc.z,0.18)),-0.95,0.95);
+      let tEl=clamp(asin(clamp(aimLoc.y,-0.50,0.65)),-0.30,0.65);
+      pFwd=mix(pFwd,clamp(1.36+tEl*0.80,0.78,1.95),aimW);
+      // Clamp inward cross-body sweep to <= 0.20 rad while allowing up to 0.85 rad natural outward pointing!
+      pIn=mix(pIn,clamp(-side*tYaw*0.92,-0.85,0.20),aimW);
+      pAbd=mix(pAbd,clamp(0.18+max(0.0,side*tYaw*0.26),0.14,0.44),aimW);
+    }
+    sh=vec4f(pFwd,pAbd,pIn,0.08);
+    arm=vec4f(0.08+0.04*(1.0-stroke),-0.45,-0.04,0.0);
+    clav=0.07;
+  }else if(gId==4u){ // SHRUG: bilateral clavicle lift + natural waist/chest-height elbows + upturned open palms!
+    sh=vec4f(0.14+0.06*stroke,0.26+0.05*stroke,-0.04,0.38+0.06*stroke);
+    arm=vec4f(0.92+0.08*stroke,1.34,-0.12,0.06);
+    clav=0.19;
+  }else if(gId==5u){ // WAVE: warm raised hand oscillating side-to-side with anatomical external rotation!
+    let wOsc=sin(timeNow*8.2);
+    sh=vec4f(0.24,1.26+0.08*wOsc,0.0,1.24);
+    arm=vec4f(1.56+0.14*wOsc,0.06,-0.08,0.28*wOsc);
+    clav=0.12;
+  }else if(gId==6u){ // THUMBS_UP: horizontal forward forearm -> curled fist inward & proud thumb straight UP!
+    sh=vec4f(0.44+0.06*stroke,0.18,0.04,0.02);
+    arm=vec4f(0.84+0.08*stroke,0.06,-0.04,0.0);
+    clav=0.05;
+  }else if(gId==7u){ // PALM_STOP: raised forearm pronated down + wrist extended back so palm faces straight ahead!
+    sh=vec4f(1.06+0.08*stroke,0.16,0.04,0.0);
+    arm=vec4f(0.46+0.08*(1.0-stroke),-1.32,-1.12,0.0);
+    clav=0.07;
+  }else if(gId==8u){ // FIST_EMPH: emphatic forward fist pump!
+    sh=vec4f(0.56+0.16*stroke,0.18,0.08,0.06);
+    arm=vec4f(1.28-0.22*stroke,0.22,0.04,0.0);
+    clav=0.08*stroke;
+  }else if(gId==9u){ // COUNT: rhythmic enumeration beats at upper chest!
+    sh=vec4f(0.46+0.08*stroke,0.16,0.06,0.16);
+    arm=vec4f(1.36+0.12*stroke,0.58,-0.10,0.0);
+    clav=0.04;
+  }else if(gId==10u){ // THINK_CHIN: pensive hand lifted near chin/upper chest!
+    sh=vec4f(0.56,0.16,0.10,-0.42);
+    arm=vec4f(1.78,0.68,-0.14,0.0);
+    clav=0.04;
+  }else if(gId==11u){ // HEART_HAND: sincere open palm resting over sternum/heart!
+    sh=vec4f(0.32,0.18,0.04,-0.78);
+    arm=vec4f(1.66,0.08,-0.12,0.0);
+    clav=0.05;
+  }
+  return CrewGestArm(sh,arm,clav);
 }
 fn crewStandFaceHash(v:u32)->f32 {
   var h=v*0x9e3779b1u+0x85ebca6bu;
@@ -268,6 +353,12 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     crewStandFaceW[1]=vec4f(0.0);
     crewStandFaceW[2]=vec4f(0.0);
     crewStandFaceW[3]=vec4f(0.0);
+    crewStandFaceAsym=vec4f(0.0);
+    crewStandGest[0]=vec4f(0.0);
+    crewStandGest[1]=vec4f(0.0);
+    crewStandGest[2]=vec4f(0.0);
+    crewStandGest[3]=vec4f(0.0);
+    for(var ap=0u;ap<9u;ap++){crewStandArmPiv[ap]=vec4f(0.0);}
     crewStandHeadM=mat4x4f(vec4f(1.0,0.0,0.0,0.0),vec4f(0.0,1.0,0.0,0.0),vec4f(0.0,0.0,1.0,0.0),vec4f(0.0,0.0,0.0,1.0));
     crewStandStage=vec4f(28.0,0.0,0.0,1.0);
     for(var pk=0u;pk<16u;pk++){crewStandPheno[pk]=vec4f(0.0);}
@@ -286,8 +377,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       let leftW=normalize(cross(vec3f(0.0,1.0,0.0),fwdW));
       crewStandAxes[0]=vec4f(leftW,0.0);
       crewStandAxes[1]=vec4f(fwdW,0.0);
-      let rNeck=select(vec3f(0.0,1.4763,-0.0599),vec3f(0.0,1.4176,-0.0633),female0);
-      let rHead=select(vec3f(0.0,1.5797,-0.0323),vec3f(0.0,1.5235,-0.0434),female0);
+      let rNeck=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.neck_01}u].xyz;
+      let rHead=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.head}u].xyz;
       crewStandHeadM=crewStandJoints[slot*${N}u+${CREW_SLOT.head}u];
       let pNeck=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.neck_01}u]*vec4f(rNeck,1.0))).xyz-T[3].xyz)*over0;
       let pHead=crewStandTurn((T*(crewStandHeadM*vec4f(rHead,1.0))).xyz-T[3].xyz)*over0;
@@ -296,12 +387,12 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       let timeNow=${ground ? 'F.camPos.w' : 'crewStandFace.cam.w'};
       let distCam=length(camW-(place+vec3f(0.0,liftC+1.45*scale,0.0)));
       var pelvisDrop=0.0;var plantL=0.0;var plantR=0.0;${ground ? `
-      let rHipL=select(vec3f(0.0965,0.8970,-0.0116),vec3f(0.0927,0.9078,-0.0434),female0);
-      let rKneeL=select(vec3f(0.1379,0.5108,-0.0048),vec3f(0.0927,0.5039,-0.0500),female0);
-      let rAnkL=select(vec3f(0.1862,0.1247,-0.0875),vec3f(0.0927,0.1000,-0.0765),female0);
-      let rHipR=select(vec3f(-0.0965,0.8970,-0.0116),vec3f(-0.0927,0.9078,-0.0434),female0);
-      let rKneeR=select(vec3f(-0.1310,0.5108,-0.0048),vec3f(-0.0927,0.5039,-0.0500),female0);
-      let rAnkR=select(vec3f(-0.1793,0.1247,-0.0875),vec3f(-0.0927,0.1000,-0.0765),female0);
+      let rHipL=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.thigh_l}u].xyz;
+      let rKneeL=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.calf_l}u].xyz;
+      let rAnkL=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.foot_l}u].xyz;
+      let rHipR=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.thigh_r}u].xyz;
+      let rKneeR=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.calf_r}u].xyz;
+      let rAnkR=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.foot_r}u].xyz;
       let pHipL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.thigh_l}u]*vec4f(rHipL,1.0))).xyz-T[3].xyz)*over0;
       let pKneeL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.calf_l}u]*vec4f(rKneeL,1.0))).xyz-T[3].xyz)*over0;
       let pAnkL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.foot_l}u]*vec4f(rAnkL,1.0))).xyz-T[3].xyz)*over0;
@@ -399,6 +490,27 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           tilt=crewStandFace.extras.z;
           eyeYaw=clamp(eyeYaw+crewStandFace.gazeOff.x,-0.26,0.26);
           eyePitch=clamp(eyePitch+crewStandFace.gazeOff.y,-0.15,0.15);
+          crewStandFaceAsym=crewStandFace.faceAsym*faceWeight;
+          let g0=vec4f(crewStandFace.gest0.x,clamp(crewStandFace.gest0.y,0.0,1.0)*faceWeight,crewStandFace.gest0.z,crewStandFace.gest0.w);
+          let g1=vec4f(crewStandFace.gest1.x,crewStandFace.gest1.y,crewStandFace.gest1.z*faceWeight,clamp(crewStandFace.gest1.w,0.0,1.0)*faceWeight);
+          let aimWld=crewStandFace.gestAim.xyz;
+          let aimLoc=vec3f(dot(aimWld,leftW),aimWld.y,dot(aimWld,fwdW));
+          let aimW=clamp(crewStandFace.gestAim.w,0.0,1.0)*faceWeight;
+          // Auto same-side arm selection when pointing to left vs right so arms NEVER clip across the torso!
+          var g0Adj=g0;
+          var g1Adj=g1;
+          if(u32(clamp(floor(g0.x+0.5),0.0,11.0))==3u&&aimW>0.15&&abs(aimLoc.x)>0.22){
+            let wantL=aimLoc.x>0.0;
+            g0Adj.w=select(1.0,-1.0,wantL);
+            let ptPose=max(g1.x,g1.y);
+            if(wantL){g1Adj.x=select(2.0,ptPose,ptPose>0.5);g1Adj.y=0.0;}
+            else{g1Adj.x=0.0;g1Adj.y=select(2.0,ptPose,ptPose>0.5);}
+          }
+          crewStandGest[0]=g0Adj;
+          crewStandGest[1]=g1Adj;
+          crewStandGest[2]=vec4f(aimLoc,aimW);
+          let gAct=(g0.x>0.5&&g0.y>0.002)||abs(g1.z)>0.002||g1.w>0.002;
+          crewStandGest[3]=vec4f(select(0.0,1.0,gAct),clamp(crewStandFace.gestListen.w,0.0,1.0)*faceWeight,timeNow,0.0);
         }else if(isSpk1){
           viseme=crewStandFace.viseme1;
           expr=crewStandFace.expr1;
@@ -407,6 +519,12 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           tilt=crewStandFace.extras.w;
           eyeYaw=clamp(eyeYaw+crewStandFace.gazeOff.z,-0.26,0.26);
           eyePitch=clamp(eyePitch+crewStandFace.gazeOff.w,-0.15,0.15);
+          crewStandFaceAsym=vec4f(crewStandFace.gestListen.x*faceWeight,0.0,0.0,0.0);
+          let lLean=crewStandFace.gestListen.y*faceWeight;
+          let lShrug=clamp(crewStandFace.gestListen.z,0.0,1.0)*faceWeight;
+          crewStandGest[1]=vec4f(0.0,0.0,lLean,lShrug);
+          let gAct=abs(lLean)>0.002||lShrug>0.002;
+          crewStandGest[3]=vec4f(select(0.0,1.0,gAct),0.0,timeNow,0.0);
         }
         // Real human Duchenne smile / laugh cheek-tension eye-squint coupling!
         squint=clamp(squint+expr.x*0.48+expr.w*0.28,0.0,1.0);
@@ -436,6 +554,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       }
       let evPheno=humanEvalPhenotype(gRec,stage0.w,1.0,0.5,crewStandFaceW[0],crewStandFaceW[1],crewStandFaceW[2],crewStandFace.global.z);
       for(var pk=0u;pk<16u;pk++){crewStandPheno[pk]=evPheno[pk];}
+      // Feed live whole-face nostril flare (AU38) directly into Stage-3 sculpted FACS musculature!
+      crewStandPheno[14].w=clamp(crewStandPheno[14].w+crewStandFaceAsym.z*0.85,0.0,1.0);
       let childN=hgClamp((15.5-stage0.w)/10.5,0.0,1.0);
       let elderN=hgSmooth(50.0,78.0,stage0.w);
       crewStandStage=vec4f(stage0.w,childN,elderN,clamp(evPheno[0].x,0.52,1.22));
@@ -457,13 +577,28 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       let elevL0=clamp((dot(armDirL,thUp0)+0.45)*0.60,0.0,1.0);
       let elevR0=clamp((dot(armDirR,thUp0)+0.45)*0.60,0.0,1.0);
       let strideLR0=dot(fPosL-fPosR,thFwd0);
-      crewStandBio[0]=bioB;
+      crewStandBio[0]=vec4f(clamp(bioB.x+crewStandGest[3].y*0.65,-1.15,1.45),bioB.y,bioB.z,bioB.w);
       crewStandBio[1]=vec4f(elevL0*0.16+bioB.x*bioB.y*0.022,elevR0*0.16+bioB.x*bioB.y*0.022,clamp(-strideLR0*1.4,0.0,0.34),clamp(strideLR0*1.4,0.0,0.34));
+      if(crewStandGest[3].x>0.5&&!severed){
+        // Exact per-body live posed upper-body joint pivots (actor space) for zero-seam hierarchical co-speech kinematics!
+        let pSp2=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.spine_02}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.spine_02}u].xyz,1.0))).xyz-T[3].xyz)*over0;
+        let pClL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.clavicle_l}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.clavicle_l}u].xyz,1.0))).xyz-T[3].xyz)*over0;
+        let pShL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.upperarm_l}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.upperarm_l}u].xyz,1.0))).xyz-T[3].xyz)*over0;
+        let pElL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.lowerarm_l}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.lowerarm_l}u].xyz,1.0))).xyz-T[3].xyz)*over0;
+        let pWrL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.hand_l}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.hand_l}u].xyz,1.0))).xyz-T[3].xyz)*over0;
+        let pClR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.clavicle_r}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.clavicle_r}u].xyz,1.0))).xyz-T[3].xyz)*over0;
+        let pShR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.upperarm_r}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.upperarm_r}u].xyz,1.0))).xyz-T[3].xyz)*over0;
+        let pElR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.lowerarm_r}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.lowerarm_r}u].xyz,1.0))).xyz-T[3].xyz)*over0;
+        let pWrR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.hand_r}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.hand_r}u].xyz,1.0))).xyz-T[3].xyz)*over0;
+        crewStandArmPiv[0]=vec4f(pSp2,0.0);
+        crewStandArmPiv[1]=vec4f(pClL,0.0);crewStandArmPiv[2]=vec4f(pShL,0.0);crewStandArmPiv[3]=vec4f(pElL,0.0);crewStandArmPiv[4]=vec4f(pWrL,0.0);
+        crewStandArmPiv[5]=vec4f(pClR,0.0);crewStandArmPiv[6]=vec4f(pShR,0.0);crewStandArmPiv[7]=vec4f(pElR,0.0);crewStandArmPiv[8]=vec4f(pWrR,0.0);
+      }
     }
   }
   workgroupBarrier();
   let at=person*${CREW_CONTINUUM_POSE_VEC4S}u;
-  let slack=crewStandRig[0].y+${ground ? '0.14' : '0.08'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed);
+  let slack=crewStandRig[0].y+${ground ? '0.14' : '0.08'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed)+select(0.0,0.38,crewStandGest[3].x>0.5);
   if(!gone){
     let eL0=crewStandRig[1u+${N}u+5u].xyz;
     let eR0=crewStandRig[1u+${N}u+6u].xyz;
@@ -520,14 +655,16 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           let luZ=vis.y*0.0026+expF.x*0.0005*muscleTone-vis.w*0.0008;
           D=crewStandMatTrans(vec3f(0.0,luY,luZ));
         }else if(j==13u||j==14u){
-          // Lip corners follow MjawCor; smile/frown & O/U inward squeeze relax smoothly as jaw opens wide
+          // Lip corners follow MjawCor; asymmetric smirk lifts one corner cleanly while relaxing the other
           let sgn=select(-1.0,1.0,j==13u);
+          let sA=crewStandFaceAsym.y;
+          let smSide=clamp(expF.x+select(max(0.0,-sA),max(0.0,sA),j==13u)*0.72-select(max(0.0,sA),max(0.0,-sA),j==13u)*0.22,0.0,1.15);
           let smileDamp=1.0-0.45*effJaw;
           let frownDamp=1.0-0.35*effJaw;
           let roundIn=vis.y*(1.0-0.40*effJaw);
-          let dx=sgn*(expF.x*0.0052*muscleTone+vis.z*0.0026-expF.y*0.0015*muscleTone-roundIn*0.0016);
-          let dy=(expF.x*0.0074*smileDamp-expF.y*0.0052*frownDamp)*muscleTone;
-          let dz=-expF.x*0.0044*muscleTone-vis.z*0.0015+vis.y*0.0022;
+          let dx=sgn*(smSide*0.0052*muscleTone+vis.z*0.0026-expF.y*0.0015*muscleTone-roundIn*0.0016);
+          let dy=(smSide*0.0074*smileDamp-expF.y*0.0052*frownDamp)*muscleTone;
+          let dz=-smSide*0.0044*muscleTone-vis.z*0.0015+vis.y*0.0022;
           D=MjawCor*crewStandMatTrans(vec3f(dx,dy,dz));
         }else if(j==15u||j==16u){
           // Pivot physical 24 mm oculus globe around its genomic interocular & pediatric-scaled socket!
@@ -537,10 +674,12 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           let Re=crewStandRotAxis(vec3f(0.0,1.0,0.0),eyeF.z)*crewStandRotAxis(vec3f(1.0,0.0,0.0),-eyeF.w);
           D=crewStandMatPivot(Re,pEye);
         }else if(j==17u||j==19u){
-          // Upper eyelid: live blink + Duchenne/wind/furrow squint + bright open pediatric palpebral lift
+          // Upper eyelid: live blink + warm Duchenne smile squint + expressive lidWiden + bright open pediatric lift
           let openChild=0.0014*cCurve*(1.0-eyeF.x);
-          let dyU=-eyeF.x*0.0024-eyeF.y*0.0014-expF.w*0.0013*muscleTone+expF.z*0.0014*muscleTone+openChild;
-          let dzU=eyeF.x*0.0008+eyeF.y*0.0005;
+          let lidW=crewStandFaceAsym.w*0.0022*(1.0-eyeF.x)*(1.0-0.55*expF.x);
+          let browLid=expF.z*0.0012*(1.0-0.65*expF.x)*muscleTone;
+          let dyU=-eyeF.x*0.0024-eyeF.y*0.0018-expF.w*0.0013*muscleTone+browLid+lidW+openChild;
+          let dzU=eyeF.x*0.0008+eyeF.y*0.0006;
           D=crewStandMatTrans(vec3f(0.0,dyU,dzU));
         }else if(j==18u||j==20u){
           // Lower eyelid: Duchenne smile/laugh cheek-tension lift + gentle pediatric palpebral openness
@@ -549,11 +688,14 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           let dzL=(expF.x+eyeF.y+eyeF.x)*0.00045;
           D=crewStandMatTrans(vec3f(0.0,dyL,dzL));
         }else if(j==21u||j==22u){
-          // Brows: expressive speech-stress raise, worry/anger furrow knit, squint compression, & gentle child brow arch
+          // Brows: expressive speech-stress raise, independent asymmetric skeptical single-brow arch, worry/anger furrow knit!
           let sgn=select(-1.0,1.0,j==21u);
-          let dxB=-sgn*expF.w*0.0034*muscleTone;
-          let dyB=(expF.z*0.0054-expF.w*0.0044)*muscleTone-eyeF.y*0.0014+0.0022*cCurve;
-          let dzB=expF.w*0.0014*muscleTone-0.0008*cCurve;
+          let bA=crewStandFaceAsym.x;
+          let bRaiseSide=clamp(expF.z+select(max(0.0,-bA),max(0.0,bA),j==21u)*0.95-select(max(0.0,bA),max(0.0,-bA),j==21u)*0.28,-0.25,1.35);
+          let bDip=select(max(0.0,bA),max(0.0,-bA),j==21u)*0.22;
+          let dxB=-sgn*(expF.w+bDip*0.5)*0.0034*muscleTone;
+          let dyB=(bRaiseSide*0.0056-(expF.w+bDip)*0.0044)*muscleTone-eyeF.y*0.0014+0.0022*cCurve;
+          let dzB=(expF.w+bDip)*0.0014*muscleTone-0.0008*cCurve;
           D=crewStandMatTrans(vec3f(dxB,dyB,dzB));
         }
         J=crewStandHeadM*D;
@@ -561,6 +703,14 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       // Exact parent-anchored biometric pivot conjugation: (R_anchor - R_j) * delta ensures zero double-shift in T-pose
       // while rotating widened shoulders, elongated forearms/shins, wider pelvis, and longer necks around their true sockets!
       if(jointLive){
+        // Re-parent all 19 hand/finger joints per hand cleanly onto the straight bind-space wrist (hand_l/r) BEFORE
+        // biometric pivot conjugation and finger articulation — eliminates the 224-deg overfolded Idle fist baked into
+        // base clips AND ensures zero wrist-to-finger drift across all 12 bodies!
+        if((j>=${CREW_SLOT.index_metacarpal_l}u&&j<=${CREW_SLOT.thumb_03_l}u)||(j>=${CREW_SLOT.index_metacarpal_r}u&&j<=${CREW_SLOT.thumb_03_r}u)){
+          let hSlot0=select(${CREW_SLOT.hand_r}u,${CREW_SLOT.hand_l}u,j<=${CREW_SLOT.thumb_03_l}u);
+          let Jhand0=crewStandJoints[slot*${N}u+hSlot0];
+          if(max(max(length(Jhand0[0].xyz),length(Jhand0[1].xyz)),length(Jhand0[2].xyz))>0.01){J=Jhand0;}
+        }
         var pCorr=vec3f(0.0);
         let isArmL=j>=23u&&j<=49u;let isArmR=j>=50u&&j<=76u;
         if(isArmL||isArmR){
@@ -613,19 +763,75 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           let sgnC=select(-1.0,1.0,j==${CREW_SLOT.clavicle_l}u);
           let cElev=select(bioS0.y,bioS0.x,j==${CREW_SLOT.clavicle_l}u);
           J=J*crewStandMatPivot(crewStandRotAxis(vec3f(0.0,0.0,1.0),sgnC*cElev),jPiv);
-        }else if((j>=${CREW_SLOT.index_metacarpal_l}u&&j<=${CREW_SLOT.thumb_03_l}u)||(j>=${CREW_SLOT.index_metacarpal_r}u&&j<=${CREW_SLOT.thumb_03_r}u)){
+        }else if((j>=${CREW_SLOT.hand_l}u&&j<=${CREW_SLOT.thumb_03_l}u)||(j>=${CREW_SLOT.hand_r}u&&j<=${CREW_SLOT.thumb_03_r}u)){
           let isLHand=j<=${CREW_SLOT.thumb_03_l}u;
-          let relH=select(j-${CREW_SLOT.index_metacarpal_r}u,j-${CREW_SLOT.index_metacarpal_l}u,isLHand);
-          let isThumbH=relH>=16u;
-          let digitH=select(relH/4u+2u,1u,isThumbH);
-          let rankH=select(relH%4u,relH-16u+1u,isThumbH);
-          if(rankH>0u){
-            let sgnH=select(-1.0,1.0,isLHand);
-            let curlH=(0.045+0.018*f32(digitH)+0.015*sin(bioB0.z+f32(digitH)*0.55+sgnH))*(0.70+0.25*f32(rankH));
-            var Rh:mat3x3f;
-            if(isThumbH){Rh=crewStandRotAxis(vec3f(0.0,1.0,0.0),sgnH*curlH*0.65);}
-            else{Rh=crewStandRotAxis(vec3f(0.0,0.0,1.0),-sgnH*curlH);}
-            J=J*crewStandMatPivot(Rh,jPiv);
+          let sgnH=select(-1.0,1.0,isLHand);
+          let handSlot=select(${CREW_SLOT.hand_r}u,${CREW_SLOT.hand_l}u,isLHand);
+          let pHandRest=crewStandRig[${CREW_RIG_REST_OFFSET}u+handSlot].xyz;
+          let gOn=crewStandGest[3].x>0.5&&!severed;
+          let gIdH=u32(clamp(floor(crewStandGest[0].x+0.5),0.0,11.0));
+          let gIntH=select(0.0,crewStandGest[0].y,gOn);
+          // Rest-space radiocarpal wrist flexion/extension & side-to-side wave (applies cleanly to hand + all 19 hand bones!)
+          if(gOn&&gIdH>0u&&gIntH>0.002){
+            let hDom=crewStandGest[0].w;
+            let isBilatH=abs(hDom)<0.5;
+            let isDomH=(isLHand&&hDom<0.0)||(!isLHand&&hDom>=0.0);
+            let aH=crewGestArmAngles(gIdH,crewStandGest[0].z,crewStandGest[3].z,sgnH,isDomH,isBilatH,crewStandGest[2].xyz,crewStandGest[2].w);
+            let wrF=aH.arm.z*gIntH;
+            let wrW=aH.arm.w*gIntH;
+            if(abs(wrF)>1e-4||abs(wrW)>1e-4){
+              let Rwr=crewStandRotAxis(vec3f(0.0,0.0,1.0),-sgnH*wrF)*crewStandRotAxis(vec3f(0.0,1.0,0.0),sgnH*wrW);
+              J=J*crewStandMatPivot(Rwr,pHandRest);
+            }
+          }
+          // Exact 3-joint parent-chained finger pose solver across all 30 hand/finger joints (shared with 206-bone skeleton!):
+          // NOTE: CREW_SLOT order is index(0..3), middle(4..7), PINKY(8..11), RING(12..15), thumb(16..18)!
+          if(j!=handSlot){
+            let relH=select(j-${CREW_SLOT.index_metacarpal_r}u,j-${CREW_SLOT.index_metacarpal_l}u,isLHand);
+            let isThumbH=relH>=16u;
+            let grpH=relH/4u;
+            let digitH=select(select(select(grpH+2u,5u,grpH==2u),4u,grpH==3u),1u,isThumbH);
+            let rankH=select(relH%4u,relH-16u+1u,isThumbH);
+            if(rankH>0u){
+              let relaxBase=0.14+0.055*f32(max(digitH,2u)-2u)+0.015*sin(bioB0.z+f32(digitH)*0.55+sgnH);
+              let poseId=u32(clamp(floor(select(crewStandGest[1].y,crewStandGest[1].x,isLHand)+0.5),0.0,9.0));
+              let hp=humanHandPoseAngles(poseId,digitH,relaxBase);
+              let curlTarget=mix(select(relaxBase,0.16,isThumbH),hp.x,gIntH);
+              let spreadTarget=mix(select(0.0,0.08,isThumbH),hp.y,gIntH);
+              let slot1=j-(rankH-1u);
+              let p1=crewStandRig[${CREW_RIG_REST_OFFSET}u+slot1].xyz;
+              let p2=crewStandRig[${CREW_RIG_REST_OFFSET}u+slot1+1u].xyz;
+              let p3=crewStandRig[${CREW_RIG_REST_OFFSET}u+slot1+2u].xyz;
+              if(isThumbH){
+                let tAxis=normalize(p3-p1+vec3f(sgnH*0.01,0.0,0.01));
+                let tAb=normalize(cross(vec3f(0.0,1.0,0.0),tAxis)+vec3f(0.0,0.0,1e-4));
+                let R1=crewStandRotAxis(vec3f(0.0,1.0,0.0),sgnH*curlTarget*0.48)*crewStandRotAxis(tAb,-spreadTarget*0.75);
+                J=J*crewStandMatPivot(R1,p1);
+                if(rankH>=2u){
+                  let R2=crewStandRotAxis(vec3f(0.0,1.0,0.0),sgnH*curlTarget*0.55)*crewStandRotAxis(tAb,-spreadTarget*0.25);
+                  J=J*crewStandMatPivot(R2,p2);
+                }
+                if(rankH>=3u){
+                  let R3=crewStandRotAxis(vec3f(0.0,1.0,0.0),sgnH*curlTarget*0.50);
+                  J=J*crewStandMatPivot(R3,p3);
+                }
+              }else{
+                // Exact per-finger anatomical flexion hinge axis perpendicular to THIS finger's rest bone direction!
+                let fAxis=normalize(p3-p1+vec3f(sgnH*0.01,0.0,0.0));
+                let curlAx=normalize(cross(fAxis,vec3f(0.0,-1.0,0.0))+vec3f(0.0,0.0,-sgnH*1e-4));
+                let c1=curlTarget*0.85;let c2=curlTarget*1.00;let c3=curlTarget*0.58;
+                let R1=crewStandRotAxis(curlAx,c1)*crewStandRotAxis(vec3f(0.0,1.0,0.0),sgnH*spreadTarget);
+                J=J*crewStandMatPivot(R1,p1);
+                if(rankH>=2u){
+                  let R2=crewStandRotAxis(curlAx,c2);
+                  J=J*crewStandMatPivot(R2,p2);
+                }
+                if(rankH>=3u){
+                  let R3=crewStandRotAxis(curlAx,c3);
+                  J=J*crewStandMatPivot(R3,p3);
+                }
+              }
+            }
           }
         }else if(j==${CREW_SLOT.ball_l}u||j==${CREW_SLOT.ball_r}u){
           let tAng=select(bioS0.w,bioS0.z,j==${CREW_SLOT.ball_l}u);
@@ -635,10 +841,97 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       let A=T*J;
       var x=crewStandTurn(A[0].xyz)*over;var y=crewStandTurn(A[1].xyz)*over;var z=crewStandTurn(A[2].xyz)*over;
       var t=crewStandTurn(A[3].xyz-T[3].xyz)*over;
+      // Hierarchical actor-space co-speech torso lean/twist + clavicles + shoulders + elbows + pronating forearms!
+      // Runs identically on living bodies & propagates through skinnedPoses into garments, hair, and the 206-bone skeleton!
+      let gestOn=crewStandGest[3].x>0.5&&!severed&&jointLive;
+      var pNeckUse=pNeck;
+      if(gestOn&&j>=${CREW_SLOT.spine_02}u&&j<=${CREW_SLOT.thumb_03_r}u){
+        let pSp2=crewStandArmPiv[0].xyz;
+        let tLean=crewStandGest[1].z;
+        let gIdA=u32(clamp(floor(crewStandGest[0].x+0.5),0.0,11.0));
+        let gIntA=crewStandGest[0].y;
+        let gHand=crewStandGest[0].w;
+        // Subtle natural torso counter-twist toward pointing or emphatic gestures
+        var tTwist=0.0;
+        if(gIdA==3u&&crewStandGest[2].w>0.01){
+          tTwist=clamp(atan2(crewStandGest[2].x,max(crewStandGest[2].z,0.2))*0.24,-0.24,0.24)*crewStandGest[2].w*gIntA;
+        }else if(gIdA==1u||gIdA==8u){
+          tTwist=-gHand*0.05*gIntA*sin(crewStandGest[0].z*3.14159265);
+        }
+        var spW=1.0;
+        if(j==${CREW_SLOT.spine_02}u){spW=0.25;}
+        else if(j==${CREW_SLOT.spine_03}u){spW=0.50;}
+        else if(j==${CREW_SLOT.spine_04}u){spW=0.78;}
+        let QtFull=crewStandRotAxis(vec3f(0.0,1.0,0.0),tTwist)*crewStandRotAxis(leftW,tLean);
+        if(abs(tLean)>1e-4||abs(tTwist)>1e-4){
+          let Qt=crewStandRotAxis(vec3f(0.0,1.0,0.0),tTwist*spW)*crewStandRotAxis(leftW,tLean*spW);
+          x=Qt*x;y=Qt*y;z=Qt*z;t=Qt*(t-pSp2)+pSp2;
+          pNeckUse=QtFull*(pNeck-pSp2)+pSp2;
+        }
+        if(j>=${CREW_SLOT.clavicle_l}u&&j<=${CREW_SLOT.thumb_03_r}u){
+          let isL=j<=${CREW_SLOT.thumb_03_l}u;
+          let sideA=select(-1.0,1.0,isL);
+          let pBase=select(5u,1u,isL);
+          let isBilatA=abs(gHand)<0.5;
+          let isDomA=(isL&&gHand<0.0)||(!isL&&gHand>=0.0);
+          let armP=crewGestArmAngles(gIdA,crewStandGest[0].z,crewStandGest[3].z,sideA,isDomA,isBilatA,crewStandGest[2].xyz,crewStandGest[2].w);
+          let shFwd=armP.sh.x*gIntA;
+          let shAbd=armP.sh.y*gIntA;
+          let shInw=armP.sh.z*gIntA;
+          let shExt=armP.sh.w*gIntA;
+          let elFlex=armP.arm.x*gIntA;
+          let faSup=armP.arm.y*gIntA;
+          let clavElev=max(armP.clav*gIntA,crewStandGest[1].w*0.20);
+          var pClav=QtFull*(crewStandArmPiv[pBase].xyz-pSp2)+pSp2;
+          var pSh=QtFull*(crewStandArmPiv[pBase+1u].xyz-pSp2)+pSp2;
+          var pEl=QtFull*(crewStandArmPiv[pBase+2u].xyz-pSp2)+pSp2;
+          var pWr=QtFull*(crewStandArmPiv[pBase+3u].xyz-pSp2)+pSp2;
+          var armF=QtFull;
+          if(abs(clavElev)>1e-4){
+            let Qcl=crewStandRotAxis(normalize(armF*fwdW),sideA*clavElev);
+            x=Qcl*x;y=Qcl*y;z=Qcl*z;t=Qcl*(t-pClav)+pClav;
+            pSh=Qcl*(pSh-pClav)+pClav;
+            pEl=Qcl*(pEl-pClav)+pClav;
+            pWr=Qcl*(pWr-pClav)+pClav;
+            armF=Qcl*armF;
+          }
+          let isPastClav=select(j>=${CREW_SLOT.upperarm_r}u,j>=${CREW_SLOT.upperarm_l}u,isL);
+          if(isPastClav&&(abs(shFwd)+abs(shAbd)+abs(shInw)+abs(shExt)>1e-4)){
+            let fUp=normalize(armF*vec3f(0.0,1.0,0.0));
+            let fLeft=normalize(armF*leftW);
+            let fFwd=normalize(armF*fwdW);
+            let Qsh=crewStandRotAxis(fUp,-sideA*shInw)*crewStandRotAxis(fLeft,-shFwd)*crewStandRotAxis(fFwd,sideA*shAbd)*crewStandRotAxis(fUp,sideA*shExt);
+            x=Qsh*x;y=Qsh*y;z=Qsh*z;t=Qsh*(t-pSh)+pSh;
+            pEl=Qsh*(pEl-pSh)+pSh;
+            pWr=Qsh*(pWr-pSh)+pSh;
+            armF=Qsh*armF;
+          }
+          let isForearm=select(j>=${CREW_SLOT.lowerarm_r}u,j>=${CREW_SLOT.lowerarm_l}u,isL);
+          if(isForearm&&abs(elFlex)>1e-4){
+            let elAxis=normalize(armF*leftW);
+            let Qel=crewStandRotAxis(elAxis,-elFlex);
+            x=Qel*x;y=Qel*y;z=Qel*z;t=Qel*(t-pEl)+pEl;
+            pWr=Qel*(pWr-pEl)+pEl;
+            armF=Qel*armF;
+          }
+          if(isForearm&&abs(faSup)>1e-4){
+            let faDir=pWr-pEl;
+            let faLen=length(faDir);
+            if(faLen>0.05){
+              var rollW=1.0;
+              if(j==${CREW_SLOT.lowerarm_l}u||j==${CREW_SLOT.lowerarm_r}u){rollW=0.12;}
+              else if(j==${CREW_SLOT.lowerarm_twist_02_l}u||j==${CREW_SLOT.lowerarm_twist_02_r}u){rollW=0.50;}
+              else if(j==${CREW_SLOT.lowerarm_twist_01_l}u||j==${CREW_SLOT.lowerarm_twist_01_r}u){rollW=0.80;}
+              let Qroll=crewStandRotAxis(faDir/faLen,-sideA*faSup*rollW);
+              x=Qroll*x;y=Qroll*y;z=Qroll*z;t=Qroll*(t-pEl)+pEl;
+            }
+          }
+        }
+      }
       if(j>=${CREW_SLOT.neck_01}u&&j<=22u&&(abs(lookYaw)>1e-4||abs(lookPitch)>1e-4||abs(headTilt)>1e-4)){
         let w=select(1.0,select(0.35,0.68,j==${CREW_SLOT.neck_02}u),j<${CREW_SLOT.head}u);
         let Q=crewStandRotAxis(vec3f(0.0,1.0,0.0),lookYaw*w)*crewStandRotAxis(leftW,-lookPitch*w)*crewStandRotAxis(fwdW,headTilt*w);
-        x=Q*x;y=Q*y;z=Q*z;t=Q*(t-pNeck)+pNeck;
+        x=Q*x;y=Q*y;z=Q*z;t=Q*(t-pNeckUse)+pNeckUse;
       }${ground ? `else if(j>=${CREW_SLOT.thigh_l}u&&j<=${CREW_SLOT.ball_l}u&&(footLiftL>1e-4||plantL>1e-4)){
         let pHip=crewStandLegPivots[0].xyz;let pKnee=crewStandLegPivots[1].xyz;let pAnk=crewStandLegPivots[2].xyz;
         let L1=max(length(pKnee-pHip),0.25);let L2=max(length(pAnk-pKnee),0.25);

@@ -6873,6 +6873,7 @@ async function main() {
       return engagedNpc;
     }
     if(found.mate&&mateAshore?.figure){
+      mateAshore.figure.faceIdentity=CREW_FACE_SPEAKER_MATE_ID;
       mateAshore.figure.faceSpeaking=true;
       engagedNpc={kind:'mate',actor:mateAshore.figure,soul:found.soul,doing:found.doing,speakerIdentity:CREW_FACE_SPEAKER_MATE_ID};
       return engagedNpc;
@@ -7120,7 +7121,7 @@ async function main() {
             const line=`Aye, captain — ${soul.name}, at your command. I will fetch my sea chest and follow you aboard.`;
             replyBox.textContent=`“${line}”`;
             replyBox.hidden=false;
-            if(!geminiLive.active)speakStoryLine({kind:'say',person:soul.id,who:soul.name,text:line});
+            if(!geminiLive.active)speakStoryLine({kind:'say',person:soul.id,who:soul.name,text:line,speakerIdentityOverride:engagedNpc?.speakerIdentity});
           }catch(err){
             recruitBtn.disabled=false;
             recruitBtn.textContent='Sign on as First Mate';
@@ -7912,6 +7913,31 @@ async function main() {
       reviveCompany(crew?.state);refreshCrewRosterDOM?.();updateCrewUI?.();
       return {ok:true,signedDeckhand:true,cost:bounty,purse:Math.round(careerPort.purse)};
     }
+    if(name==='perform_beat'){
+      const gesture=String(args?.gesture||'beat').toLowerCase();
+      const emotion=args?.emotion?String(args.emotion).toLowerCase():null;
+      const tgt=args?.target?String(args.target).toLowerCase():null;
+      let aimDir=null;
+      const compassMap={north:[0,0,-1],south:[0,0,1],east:[1,0,0],west:[-1,0,0]};
+      if(tgt&&compassMap[tgt]){
+        aimDir=compassMap[tgt];
+      }else if(tgt==='ship'||tgt==='harbor'||tgt==='sea'){
+        const fromX=engagedNpc?.actor?.x??cam.x;
+        const fromZ=engagedNpc?.actor?.z??cam.z;
+        let toX=boat?.x??fromX,toZ=boat?.z??(fromZ+20);
+        if(tgt==='harbor'&&terrain?.port){toX=terrain.port.x??toX;toZ=terrain.port.z??toZ;}
+        else if(tgt==='sea'&&terrain?.port){
+          const dx=(boat?.x??fromX)-(terrain.port.x??fromX);
+          const dz=(boat?.z??fromZ)-(terrain.port.z??fromZ);
+          if(Math.hypot(dx,dz)>2){toX=fromX+dx;toZ=fromZ+dz;}
+          else{toX=fromX-100;toZ=fromZ+40;}
+        }
+        const dx=toX-fromX,dz=toZ-fromZ,len=Math.hypot(dx,dz);
+        if(len>0.5)aimDir=[dx/len,0.06,dz/len];
+      }
+      facialSpeech?.triggerBeat?.({gesture,emotion,aimDir,intensity:0.94,holdSec:2.1});
+      return {ok:true,performed:true,gesture,emotion,target:tgt};
+    }
     if(name==='end_conversation'){
       const rawReason=String(args?.reason||'dismissed').toLowerCase();
       const reason=['dismissed','angered','pressed_for_time'].includes(rawReason)?rawReason:'dismissed';
@@ -7922,6 +7948,7 @@ async function main() {
         facialSpeech?.updateLiveStream?.({
           emotion:{mood:'grave',smile:0,frown:0.92,browRaise:0,browFurrow:0.95,eyeSquint:0.25},
         });
+        facialSpeech?.triggerBeat?.({gesture:'stop',emotion:'angry',intensity:0.95,holdSec:2.0});
       }
       const finishLeave=({reason:why,farewellNote:note})=>{
         endLiveConversation({silentDisconnect:true});
@@ -8225,7 +8252,7 @@ async function main() {
         people:portFolkCulture(terrain?.port),
       };
     }
-    facialSpeech.speak({speakerIdentity,text:line.text,character,worldContext:knows,nowSec:simTime});
+    facialSpeech.speak({speakerIdentity,text:line.text,character,worldContext:knows,nowSec:performance.now()*0.001});
   }
   const mateTown={name:null,at:-Infinity,data:null,asking:false};
   function mateTownRecordLive(){
@@ -9166,13 +9193,19 @@ async function main() {
     }
     tendMate(dt);
     stepEngagedNpc();
-    // Universal GPU facial rig update: drives live speech lip-sync, eyebrows, cheek-tension squint, gaze & mood across ALL humans.
+    // Universal GPU facial & co-speech rig update: uses real monotonic wall clock so lip-sync & hand gestures
+    // stay 1x real-time even when game time is paused or accelerated (Watch / Passage)!
     {
-      const spk=facialSpeech.sample(simTime,dt);
+      const speechNowSec=now*0.001;
+      const speechDtSec=Math.max(0.001,Math.min(0.08,elapsed||1/60));
+      const spk=facialSpeech.sample(speechNowSec,speechDtSec);
       const mateSpeaking=Boolean(spk&&spk.identity===CREW_FACE_SPEAKER_MATE_ID);
       const deckMate=syncShipMateFaceId();
       if(deckMate)deckMate.faceSpeaking=mateSpeaking||(engagedNpc?.actor===deckMate);
-      if(mateAshore?.figure)mateAshore.figure.faceSpeaking=mateSpeaking||(engagedNpc?.actor===mateAshore.figure);
+      if(mateAshore?.figure){
+        if(mateAshore.figure.faceIdentity!==CREW_FACE_SPEAKER_MATE_ID)mateAshore.figure.faceIdentity=CREW_FACE_SPEAKER_MATE_ID;
+        mateAshore.figure.faceSpeaking=mateSpeaking||(engagedNpc?.actor===mateAshore.figure);
+      }
       // Engaged non-speaking listener keeps attentive eye contact and subtle warm expression on speaker1!
       let listenerSpk=null;
       if(engagedNpc&&engagedNpc.speakerIdentity!=null&&(!spk||spk.identity!==engagedNpc.speakerIdentity)){
@@ -9181,14 +9214,16 @@ async function main() {
           active:2,
           viseme:{jawOpen:0,lipRound:0,lipSpread:0,lipPress:0},
           expr:{smile:0.16,frown:0,browRaise:0.12,browFurrow:0},
-          squint:0.08,nod:0.015*Math.sin(simTime*1.3),tilt:0.025*Math.sin(simTime*0.6),
+          faceAsym:{browAsym:0.14*Math.sin(speechNowSec*0.45),smirkAsym:0,noseFlare:0,lidWiden:0.06},
+          gesture:{torsoLean:0.045+0.015*Math.sin(speechNowSec*0.7),shrug:0},
+          squint:0.08,nod:0.015*Math.sin(speechNowSec*1.3),tilt:0.025*Math.sin(speechNowSec*0.6),
           gazeWeight:1.0,gazeOffX:0,gazeOffY:0,
         };
       }
       const windSquint=Math.min(1,Math.max(0,(P.windSpeed-5)/14));
       const battleGrit=Math.min(1,Math.max(0,castleDuel.active?0.85:(gunEffects?.activeFlashCount?.()??0)>0?0.65:0));
       const moodBias=Math.max(-0.5,Math.min(0.4,(P.windSpeed<10&&!(weather?.intensity>0.4)?0.12:-0.15)-(battleGrit*0.35)));
-      setCrewFaceState(device,{cam:[cam.x,cam.y,cam.z],time:simTime,moodBias,windSquint,battleGrit,speaker0:spk,speaker1:listenerSpk});
+      setCrewFaceState(device,{cam:[cam.x,cam.y,cam.z],time:speechNowSec,moodBias,windSquint,battleGrit,speaker0:spk,speaker1:listenerSpk});
     }
     townsfolk?.follow(terrain?.ports,cam,tWoFrame);tendFolk(now);tendCaravans(now);tendArmies(now);tendHerds(now);
     boardArmies?.update(dt,cam,tWoFrame);
