@@ -21,8 +21,10 @@ import {
   HAIR_CONTINUUM_TYPES,
   HAIR_FAR_HANDOFF_SCALP_M,
   HAIR_FAR_HANDOFF_BEARD_M,
+  HAIR_FAR_HANDOFF_LASH_M,
   HAIR_CLUSTER_ROOT_MIN_SCALP_M,
   HAIR_CLUSTER_ROOT_MIN_BEARD_M,
+  HAIR_CLUSTER_ROOT_MIN_LASH_M,
   reanchorHairContinuumFarSteps,
 } from '../js/hair-continuum.js';
 import { CONTINUUM_CLUSTER_WORDS, CONTINUUM_HEADER, CONTINUUM_TYPE, CONTINUUM_TYPE_WORDS, CONTINUUM_VERTEX_WORDS, checkContinuumAtlas } from '../js/continuum-format.js';
@@ -152,17 +154,27 @@ test('hair continuum re-anchors far-shell handoff before strands thin out and bo
     const farFirst = deskWords[to + CONTINUUM_TYPE.farFirst];
     assert.equal(farFirst, 0, `${spec.id} farFirst resets to 0 (full sculpted far shell)`);
     const err0 = f32d[stepsAt + farFirst * CONTINUUM_STEP_WORDS + 1];
-    const expected = spec.slot === 'beard' ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M;
+    const expected = spec.slot === 'lashbrow'
+      ? HAIR_FAR_HANDOFF_LASH_M
+      : (spec.slot === 'beard' ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M);
     assert.ok(Math.abs(err0 - expected) < 1e-5, `${spec.id} farErr0 re-anchored to ${expected}, got ${err0}`);
     const cFirst = deskWords[to + CONTINUUM_TYPE.clusterFirst];
     const cCount = deskWords[to + CONTINUUM_TYPE.clusterCount];
-    let rootErr = 0;
+    let rootErr = 0, rootCount = 0;
     for (let k = 0; k < cCount; k++) {
       const co = clustersAt + (cFirst + k) * CONTINUUM_CLUSTER_WORDS;
-      if (f32d[co + 13] >= 1e20) rootErr = Math.max(rootErr, f32d[co + 12]);
+      if (f32d[co + 13] >= 1e20) {
+        rootCount++;
+        rootErr = Math.max(rootErr, f32d[co + 12]);
+      }
     }
-    const minRoot = spec.slot === 'beard' ? HAIR_CLUSTER_ROOT_MIN_BEARD_M : HAIR_CLUSTER_ROOT_MIN_SCALP_M;
-    assert.ok(rootErr >= minRoot - 1e-5, `${spec.id} rootError scaled to >= ${minRoot}, got ${rootErr}`);
+    assert.ok(rootCount > 0, `${spec.id} has >= 1 root cluster`);
+    if (spec.slot === 'lashbrow') {
+      assert.equal(rootErr, 0, `${spec.id} detail-layer roots preserve error=0 out to handoff`);
+    } else {
+      const minRoot = spec.slot === 'beard' ? HAIR_CLUSTER_ROOT_MIN_BEARD_M : HAIR_CLUSTER_ROOT_MIN_SCALP_M;
+      assert.ok(rootErr >= minRoot - 1e-5, `${spec.id} rootError scaled to >= ${minRoot}, got ${rootErr}`);
+    }
   });
 
   // Desktop scalp far shells cover male temples cleanly (never flat-sliced back to midZ + 0.032)
@@ -207,7 +219,7 @@ test('hair continuum re-anchors far-shell handoff before strands thin out and bo
   // Hair WGSL measures crossFw in uniform control flow, fills thin ribbons without discard, and decodes baked far along
   const wgsl = HAIR_CONTINUUM_MATERIAL.wgsl();
   assert.match(wgsl, /fn hairContinuumCoverage[\s\S]*?let crossFw=max\(fwidth\(v\.strand\.y\),1e-4\);/);
-  assert.match(wgsl, /let thinFill=smoothstep\(0\.20,0\.65,crossFw\);/);
+  assert.match(wgsl, /let thinFill=smoothstep\(0\.40,0\.92,crossFw\);/);
   assert.match(wgsl, /if\(v\.coverage\.x==CONTINUUM_SPLAT_ENTRY\)\{return 0u;\}/);
   assert.match(wgsl, /if\(v\.coverage\.x!=CONTINUUM_CLUSTER_ENTRY\)\{return 0xffffffffu;\}/);
   assert.doesNotMatch(wgsl.replace(/\/\/[^\n]*/g, ''), /\bdiscard\b/);

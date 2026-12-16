@@ -13,6 +13,7 @@ import { continuumAtlasMetaWords, continuumAtlasTypes, continuumRoom, loadContin
 import { continuumShouldProgressiveUpgrade, isContinuumDeviceMobile, requestContinuumPrograms, requestContinuumView, requestContinuumCapture, continuumCaptureDraw, uploadContinuumAtlas, createContinuumScene } from './continuum-scene.js';
 import { continuumGroundView } from './continuum-ground.js';
 import { transcodeBC7Texture } from './bc7-transcode.js';
+import { getSkinDetailTexture } from './skin-detail-texture.js';
 import { LAND_SHADOW_FORMAT } from './shadows.js';
 import {
   CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_BODIES, CREW_CONTINUUM_GARMENTS, CREW_CONTINUUM_GARMENT_ASSETS, CREW_CONTINUUM_MOBILE_ASSETS,
@@ -536,8 +537,9 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
     ],
   });
   let standGroup = buildStandGroup(activeBody, scene);
-  // The material's group 0: the crew's own, then the body's picture, its sampler and its wear. Bound when first drawn.
-  const bodyEntries = (b) => [...main, { binding: 15, resource: b.albedo }, { binding: 16, resource: b.sampler }, { binding: 17, resource: { buffer: b.wear } }]
+  const skinDetail = getSkinDetailTexture(device);
+  // The material's group 0: the crew's own, then the body's picture, its sampler, wear, and dermal pore detail map.
+  const bodyEntries = (b) => [...main, { binding: 15, resource: b.albedo }, { binding: 16, resource: b.sampler }, { binding: 17, resource: { buffer: b.wear } }, { binding: 18, resource: skinDetail.view }, { binding: 19, resource: skinDetail.sampler }]
     .map((resource, binding) => (resource?.resource !== undefined && resource?.binding !== undefined ? resource : { binding, resource }));
   const hairEntries = main.map((resource, binding) => (resource?.resource !== undefined && resource?.binding !== undefined ? resource : { binding, resource }));
   let view = null, under;
@@ -554,7 +556,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
   const attachHairScene = (hairPack) => {
     if (!hairPack || !P.hairView || !P.hairStand) return;
     if (hairPack.atlas.pages.length !== P.programs.paging.pages) return;
-    const hairCapacity = Math.max(2, capacity * 2);
+    const hairCapacity = Math.max(3, capacity * 3);
     const perType = Math.max(1, Math.ceil(capacity * 0.35));
     const hairRoom = continuumRoom(hairPack.types, Array(hairPack.types.length).fill(perType)).room;
     const nextHair = createContinuumScene({
@@ -581,7 +583,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
     if (count > 0) {
       hairInfoWords[8] = count >>> 0;
       device.queue.writeBuffer(hairInfo, 32, hairInfoWords, 8, 4);
-      nextHair.setCount(count * 2);
+      nextHair.setCount(count * 3);
     }
     const prevHair = hairScene;
     activeHair = hairPack;
@@ -619,7 +621,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       entries: [scene.records, scene.poses, garmentScene.poses, worn.rig, garmentRun, garmentScene.records, activeBody.rig].map((buffer, binding) => ({ binding, resource: { buffer } })),
     });
   };
-  const garmentEntries = () => [...main, { binding: 15, resource: garment.albedo }, { binding: 16, resource: garment.sampler }, { binding: 17, resource: { buffer: garment.wear } }]
+  const garmentEntries = () => [...main, { binding: 15, resource: garment.albedo }, { binding: 16, resource: garment.sampler }, { binding: 17, resource: { buffer: garment.wear } }, { binding: 18, resource: skinDetail.view }, { binding: 19, resource: skinDetail.sampler }]
     .map((resource, binding) => (resource?.resource !== undefined && resource?.binding !== undefined ? resource : { binding, resource }));
   const garmentViewGroups = () => (garmentView ??= [device.createBindGroup({ label: `crew continuum ${garment.id}`, layout: P.view.pipeline.getBindGroupLayout(0), entries: garmentEntries() }), shadows.bind(P.view.pipeline)]);
   const garmentCapture = () => (garmentUnder === undefined ? (garmentUnder = continuumCaptureDraw(P.capture, garmentEntries(), shadows)) : garmentUnder);
@@ -756,7 +758,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       if (hairScene) {
         hairInfoWords[8] = count >>> 0;
         device.queue.writeBuffer(hairInfo, 32, hairInfoWords, 8, 4);
-        hairScene.setCount(count * 2);
+        hairScene.setCount(count * 3);
         hairScene.setShadows(castShadows);
       }
       const share = wardrobe ? crewContinuumGarmentShare(wardrobe.kind, crewContinuumAirC) : 0;

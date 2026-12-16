@@ -1666,18 +1666,22 @@ fn crewContinuumRegionWorn(region:u32,picture:vec3f,actor:CrewActor,childSh:f32)
       return vec4f(worn*mix(vec3f(dot(shade,vec3f(0.299,0.587,0.114))),shade,0.2),0.0);
     }
     if(region==3u){
-      // Smooth C-infinity luminance-normalized chromaticity transfer onto the person's Beer-Lambert genomic complexion.
-      // For children (childSh > 0), smoothly damp adult albedo contrast so weathered brow hollows, gaunt cheek shadows,
-      // stubble shading, neck SCM cords, and muscular forearm tendons melt into soft youthful child skin!
+      // Smooth C-infinity highlight-delighted luminance & asymptotic chromaticity transfer onto the person's Beer-Lambert
+      // genomic complexion: compresses bright Tripo-baked studio specular hotspots (eliminating sharp orange clamp rings
+      // around lower eyelids, nose bridges, cheeks, and necks!) while preserving natural subtle anatomical crevice AO.
       let skinLuma=max(dot(median.xyz,vec3f(0.299,0.587,0.114)),0.04);
       let picLuma=max(dot(picture,vec3f(0.299,0.587,0.114)),1e-4);
       let rawRatio=clamp(picLuma/skinLuma,0.18,2.40);
       let softRatio=mix(rawRatio,mix(0.98,rawRatio,0.34),childSh);
-      let lumaMod=pow(softRatio,mix(0.68,0.26,childSh));
-      let deltaChrom=clamp((picture/picLuma)-(median.xyz/skinLuma),vec3f(-0.32),vec3f(0.32));
+      let hiBoost=max(softRatio-1.0,0.0);
+      let lumaHi=1.0+(hiBoost/(1.0+hiBoost*2.2))*mix(0.24,0.10,childSh);
+      let lumaLo=pow(min(softRatio,1.0),mix(0.46,0.20,childSh));
+      let lumaMod=select(lumaLo,lumaHi,softRatio>1.0);
+      let rawChrom=(picture/picLuma)-(median.xyz/skinLuma);
+      let deltaChrom=rawChrom/(vec3f(1.0)+abs(rawChrom)*3.5);
       let skinDst=max(actor.skin.rgb,vec3f(0.010,0.006,0.004));
       let skinDstLuma=max(dot(skinDst,vec3f(0.299,0.587,0.114)),0.012);
-      let skinTone=max(skinDst*lumaMod+deltaChrom*(skinDstLuma*lumaMod*mix(0.26,0.10,childSh)),vec3f(0.004));
+      let skinTone=max(skinDst*lumaMod+deltaChrom*(skinDstLuma*lumaMod*mix(0.08,0.03,childSh)),vec3f(0.004));
       return vec4f(skinTone,1.0);
     }
     if(region==4u){
@@ -1753,14 +1757,18 @@ fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scal
     return vec4f(picture,0.0);
   }
 
-  // Smooth C-infinity luminance-normalized chromaticity transfer: zero highlight clamp rings & smooth youthful child skin!
+  // Smooth C-infinity highlight-delighted chromaticity transfer: zero highlight clamp rings & smooth youthful child skin!
   let picLumaSafe=max(picLuma,1e-4);
   let rawRatioU=clamp(picLumaSafe/skinLuma,0.18,2.40);
   let softRatioU=mix(rawRatioU,mix(0.98,rawRatioU,0.34),childSh);
-  let lumaMod=pow(softRatioU,mix(0.68,0.26,childSh));
+  let hiBoostU=max(softRatioU-1.0,0.0);
+  let lumaHiU=1.0+(hiBoostU/(1.0+hiBoostU*2.2))*mix(0.24,0.10,childSh);
+  let lumaLoU=pow(min(softRatioU,1.0),mix(0.46,0.20,childSh));
+  let lumaMod=select(lumaLoU,lumaHiU,softRatioU>1.0);
   let actorLuma=max(dot(actor.skin.rgb,vec3f(0.299,0.587,0.114)),0.012);
-  let deltaChrom=clamp((picture/picLumaSafe)-(skin.xyz/skinLuma),vec3f(-0.32),vec3f(0.32));
-  var skinTone=max(actor.skin.rgb*lumaMod+deltaChrom*(actorLuma*lumaMod*mix(0.26,0.10,childSh)),vec3f(0.004));
+  let rawChromU=(picture/picLumaSafe)-(skin.xyz/skinLuma);
+  let deltaChrom=rawChromU/(vec3f(1.0)+abs(rawChromU)*3.5);
+  var skinTone=max(actor.skin.rgb*lumaMod+deltaChrom*(actorLuma*lumaMod*mix(0.08,0.03,childSh)),vec3f(0.004));
 
   // Gentle lip warmth reinforcement across all skin tones.
   let lipY=select(1.584,1.506,female);
@@ -1832,6 +1840,7 @@ fn crewContinuumTouch()->f32 {
   if(F.screen.x>=-1.0){return 0.0;}
   return textureSampleLevel(transLUT,sampC,vec2f(0.0),0.0).x+textureSampleLevel(skyLUT,sampC,vec2f(0.0),0.0).x+textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),0.0).x
     +textureSampleLevel(captainTex,captainSampler,vec2f(0.0),0.0).x+textureSampleLevel(crewAlbedo,crewAlbedoSampler,vec2f(0.0),0.0).x
+    +textureSampleLevel(skinDetailTex,skinDetailSampler,vec2f(0.0),0.0).x
     +joints[0][0].x+hull.origin.x+moisture[0].x+crewWear[0].x;
 }
 fn crewContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
@@ -1846,6 +1855,7 @@ fn crewContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   var bioSkin=vec4f(actor.skin.rgb,0.0);
   var bioIrisA=vec4f(0.0);
   var bioIrisB=vec4f(0.0);
+  var facsW=vec4f(0.0);
   var bioHairRgb=crewNaturalHairPigment(actor.hair.rgb);
   actor.hair=vec4f(bioHairRgb,actor.hair.w);
   var bioRecess=0.0;
@@ -1860,9 +1870,12 @@ fn crewContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
       let p11=continuumPoses[pBase+11u];
       let p12=continuumPoses[pBase+12u];
       let p13=continuumPoses[pBase+13u];
+      let p14=continuumPoses[pBase+14u];
+      let p15=continuumPoses[pBase+15u];
       bioSkin=p8;
       bioIrisA=p9;
       bioIrisB=vec4f(p10.rgb,p13.w);
+      facsW=vec4f(clamp(p14.x,0.0,1.0),clamp(p14.y,0.0,1.0),clamp(p14.z,0.0,1.0),clamp(p15.x,0.0,1.0));
       let silverBodyCol=vec3f(0.76,0.75,0.72);
       let natHairCol=crewNaturalHairPigment(p11.rgb);
       bioHairRgb=mix(natHairCol,silverBodyCol,smoothstep(0.0,1.0,clamp(p11.w,0.0,1.0))*0.94);
@@ -1876,6 +1889,7 @@ fn crewContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   (*v).bioSkin=bioSkin;
   (*v).bioIrisA=bioIrisA;
   (*v).bioIrisB=bioIrisB;
+  (*v).facsW=facsW;
   var scalpMode=crewScalpMode(actor,s.record.tag.z,slot,s.record.spare.w);
   let femaleV=actor.skin.w>0.5&&actor.skin.w<1.5;
   let isChildV=(s.record.spare.w&255u)>45u;
@@ -1965,6 +1979,33 @@ fn crewEyeGaze(time:f32,seed:u32)->vec2f {
   let gy=mix(g0y*abs(g0y),g1y*abs(g1y),s)*0.0020;
   return vec2f(gx,gy);
 }
+fn skinSpotHash2(c:vec2f,seed:f32)->vec3f {
+  let p=vec3f(dot(c,vec2f(127.1,311.7))+seed*19.3,dot(c,vec2f(269.5,183.3))+seed*47.1,dot(c,vec2f(419.2,371.9))+seed*83.7);
+  return fract(sin(p)*43758.5453);
+}
+// Organic circular/irregular 2D Voronoi radial spot generator (replaces square voxel freckles & age spots!).
+// Returns vec2f(radialFalloff 0..1, cellHash 0..1).
+fn skinOrganicSpot(p:vec2f,scale:f32,seed:f32,radiusBase:f32)->vec2f {
+  let g=p*scale;
+  let cell=floor(g);
+  let f=fract(g);
+  var bestD=9.0;
+  var bestH=0.0;
+  for(var dy=-1;dy<=1;dy++){
+    for(var dx=-1;dx<=1;dx++){
+      let nc=cell+vec2f(f32(dx),f32(dy));
+      let h=skinSpotHash2(nc,seed);
+      let off=vec2f(f32(dx),f32(dy))+vec2f(0.18,0.18)+h.xy*0.64-f;
+      // Subtle organic oval eccentricity so freckles & sun-spots look biological rather than stamped circles
+      let ecc=vec2f(0.85+0.30*h.z,1.15-0.30*h.z);
+      let d=length(off*ecc);
+      if(d<bestD){bestD=d;bestH=h.z;}
+    }
+  }
+  let r=radiusBase*(0.62+0.76*fract(bestH*13.7));
+  let fall=1.0-smoothstep(r*0.25,r,bestD);
+  return vec2f(fall*fall,bestH);
+}
 fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let hasBakedCloth=crewWear[1u].w>=0.5||crewWear[2u].w>=0.5;
   let isGarment=hasBakedCloth&&crewWear[3u].w<0.5;
@@ -1984,20 +2025,23 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let gazeUV=crewEyeGaze(F.camPos.w,v.coverage.z)*0.35;
   let eyeSampleUV=clamp(v.uv-gazeUV,vec2f(0.135,0.778),vec2f(0.365,0.998));
   let sampleUV=select(v.uv,eyeSampleUV,isEye);
-  // Read in uniform control flow; worn only by the full body.
+  // Read BOTH albedo and mipmapped dermal micro-pore detail in uniform control flow (zero aliasing at any distance!).
   let picture=textureSample(crewAlbedo,crewAlbedoSampler,sampleUV).rgb;
-  // Uniform-control-flow screen-space micro-relief derivatives for 2K Nano Banana 3 wardrobe fabrics, hide & fur
-  // (zero extra texture bindings: keeps TBDR sampled texture count strictly unchanged).
+  let skinDetailSample=textureSample(skinDetailTex,skinDetailSampler,v.uv*46.0);
+  // Uniform-control-flow screen-space derivatives for fabrics, dermal pores, wrinkles, curvature SSS, and eye refraction!
   let garLuma=dot(picture,vec3f(0.299,0.587,0.114));
   let garDLdx=dpdx(garLuma);
   let garDLdy=dpdy(garLuma);
   let garDWdx=dpdx(v.world);
   let garDWdy=dpdy(v.world);
-  let garUVFoot=max(length(dpdx(v.uv)),length(dpdy(v.uv)));
-  // Uniform-control-flow body-space derivatives for zero-texture normal-perturbed dermal aging creases!
+  let skinUVdx=dpdx(v.uv);
+  let skinUVdy=dpdy(v.uv);
+  let garUVFoot=max(length(skinUVdx),length(skinUVdy));
   let skinBpDx=dpdx(v.bodyPos);
   let skinBpDy=dpdy(v.bodyPos);
   let skinBpFoot=max(length(skinBpDx),length(skinBpDy));
+  let skinCurvRaw=length(fwidth(v.normal))/max(length(fwidth(v.world)),1e-4);
+  let skinCurv=clamp(skinCurvRaw*0.015,0.0,1.0);
   var actor=actors[v.look.z];
   let hasBio=v.bioIrisA.w>0.1;
   if(hasBio){
@@ -2008,99 +2052,224 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   var surface=v.tone;
   if(v.look.x==CONTINUUM_CLUSTER_ENTRY){surface=crewContinuumWorn(v.look.y,picture,actor,v.bodyPos,v.hurt.w,childSh,v.tone.w);}
   var shadeNormal=v.normal;
-  // Subtle genomic freckling + zero-texture anatomical PBR dermal aging (normal-perturbed forehead furrows, glabella "11"
-  // frown lines, lateral canthal crow's feet, nasolabial folds, perioral/marionette lines & subtle solar weathering!).
-  if(hasBio&&!isGarment&&!isEye&&!isMouth&&surface.w>0.5&&v.bodyPos.y>1.36){
+  var skinPoreCav=1.0;
+  var skinPoreRough=0.5;
+  var lipMoistMask=0.0;
+  var skinTZoneBoost=0.0;
+  // Close-up dermal realism across ALL 13 human bodies:
+  //   1. Hardware-mipmapped Voronoi skin pores & Langer dermatoglyphic micro-grain (zone-scaled, zero shimmer!)
+  //   2. Organic circular/oval Voronoi freckles, beauty marks/nevi, regional hemoglobin flush, under-eye thin skin,
+  //      clean-shaven male beard-follicle shadow, elder solar lentigines, and subtle healed maritime micro-scars
+  //   3. Dynamic FACS expression wrinkles (forehead, glabella "11", crow's feet, nasolabial) + age creases
+  //   4. Vermilion lip micro-pleats, hemoglobin warmth & moist satin sheen (now active on ALL dressed bodies!)
+  if(!isGarment&&!isEye&&!isMouth&&surface.w>0.5&&v.look.x==CONTINUUM_CLUSTER_ENTRY){
     let femaleS=actor.skin.w>0.5&&actor.skin.w<1.5;
     let indigS=actor.face.w>1.5;
     let hmS=crewWear[10u];
     let midZS=select(select(select(0.021,-0.025,indigS),-0.027,femaleS),hmS.y,hmS.x>1.0);
-    let eyeYS=select(select(1.648,1.587,femaleS),hmS.z,hmS.z>1.0);
+    let eyeYS=select(select(1.648,1.574,femaleS),hmS.z,hmS.z>1.0);
     let fx=v.bodyPos.x;let ax=abs(fx);let sgnF=select(-1.0,1.0,fx>=0.0);
     let fy=v.bodyPos.y-eyeYS;let fz=v.bodyPos.z-midZS;
-    if(v.bioSkin.w>0.05&&fz>0.035){
-      let noseCheek=smoothstep(-0.085,-0.015,fy)*(1.0-smoothstep(0.015,0.065,fy))*(1.0-smoothstep(0.045,0.078,ax));
-      let fCell=floor(v.bodyPos*420.0);
-      let fRand=fract(sin(dot(fCell,vec3f(127.1,311.7,74.7)))*43758.5453);
-      let fDot=smoothstep(0.74,0.96,fRand)*noseCheek*v.bioSkin.w;
-      surface=vec4f(surface.rgb*mix(vec3f(1.0),vec3f(0.84,0.74,0.66),fDot*0.36),surface.w);
+    let inFaceZone=v.bodyPos.y>1.36&&fy>-0.16&&fy<0.14&&fz>0.012;
+    let idSeed=crewFaceHash(v.coverage.z*197u+31u);
+    let idSeed2=crewFaceHash(v.coverage.z*353u+89u);
+    let wAge=select(0.18,clamp(v.bioIrisB.w,0.0,1.0),hasBio);
+
+    // Facial anatomical masks
+    let noseZone=(1.0-smoothstep(0.008,0.024,ax))*smoothstep(-0.048,-0.020,fy)*(1.0-smoothstep(0.004,0.026,fy))*smoothstep(0.045,0.075,fz);
+    let innerCheek=smoothstep(0.012,0.028,ax)*(1.0-smoothstep(0.042,0.068,ax))*smoothstep(-0.056,-0.022,fy)*(1.0-smoothstep(-0.006,0.014,fy))*smoothstep(0.032,0.068,fz);
+    let foreZone=smoothstep(0.018,0.036,fy)*(1.0-smoothstep(0.078,0.105,fy))*(1.0-smoothstep(0.048,0.070,ax))*smoothstep(0.028,0.065,fz);
+    let chinZone=(1.0-smoothstep(0.012,0.034,ax))*smoothstep(-0.125,-0.100,fy)*(1.0-smoothstep(-0.082,-0.066,fy))*smoothstep(0.032,0.068,fz);
+    let eyelidZone=smoothstep(0.014,0.022,ax)*(1.0-smoothstep(0.046,0.058,ax))*smoothstep(-0.012,-0.004,fy)*(1.0-smoothstep(0.007,0.016,fy))*smoothstep(0.040,0.068,fz);
+    // Vermilion lip contour (anatomical cupid's bow + lower pillow, active on ALL 13 dressed bodies!)
+    let lipY0=select(-0.076,-0.070,femaleS);
+    let lipArch=0.0022*cos(clamp(ax/0.024,0.0,1.0)*3.14159);
+    let lipEnvX=1.0-smoothstep(0.014,0.029,ax);
+    let lipEnvY=1.0-smoothstep(0.0045,0.0125,abs(fy-(lipY0+lipArch)));
+    let lipMask=lipEnvX*lipEnvY*smoothstep(0.044,0.074,fz)*select(0.0,1.0,inFaceZone);
+    lipMoistMask=lipMask;
+    skinTZoneBoost=clamp(noseZone*0.95+innerCheek*0.55+foreZone*0.48+chinZone*0.42,0.0,1.0);
+
+    // 1. Hardware-mipmapped Voronoi dermal micro-pores & Langer skin-grain normal/cavity detail
+    let adultPore=mix(1.0,0.22,childSh);
+    let zonePore=select(0.58,clamp(0.68+noseZone*0.56+innerCheek*0.42+foreZone*0.24+chinZone*0.22-eyelidZone*0.48-lipMask*0.58,0.16,1.30),inFaceZone)*adultPore;
+    let poreAA=(1.0-smoothstep(0.0018,0.0085,garUVFoot))*step(1e-6,garUVFoot);
+    skinPoreCav=mix(1.0,skinDetailSample.b,0.28*zonePore*poreAA);
+    skinPoreRough=skinDetailSample.a;
+    let poreNxy=(skinDetailSample.rg*2.0-1.0)*(0.24*zonePore*poreAA);
+
+    // Compute world-space tangent basis from UV derivatives in uniform-safe form for dermal pores
+    let nBaseS=normalize(select(-v.normal,v.normal,front));
+    var nPertS=nBaseS;
+    let detUV=skinUVdx.x*skinUVdy.y-skinUVdx.y*skinUVdy.x;
+    if(abs(detUV)>1e-10&&poreAA>0.01){
+      let invDet=1.0/detUV;
+      let tRaw=(garDWdx*skinUVdy.y-garDWdy*skinUVdx.y)*invDet;
+      let bRaw=(garDWdy*skinUVdx.x-garDWdx*skinUVdy.x)*invDet;
+      let tProj=tRaw-nBaseS*dot(tRaw,nBaseS);
+      let bProj=bRaw-nBaseS*dot(bRaw,nBaseS);
+      let tLen=length(tProj);let bLen=length(bProj);
+      if(tLen>1e-5&&bLen>1e-5){
+        let tDir=tProj/tLen;
+        let bDir=bProj/bLen;
+        nPertS=normalize(nBaseS+tDir*poreNxy.x+bDir*poreNxy.y);
+      }
     }
-    let wAge=clamp(v.bioIrisB.w,0.0,1.0);
-    if(wAge>0.04&&fy>-0.14&&fy<0.13&&fz>0.012){
-      let skinAA=1.0-smoothstep(0.0008,0.0042,skinBpFoot);
-      var crevice=0.0;
-      var gBody=vec3f(0.0);
-      // 1. Horizontal forehead furrows curving gently over each brow arch
-      let yWarp=fy-0.005*exp(-((ax-0.026)/0.022)*((ax-0.026)/0.022));
-      let pFore=yWarp*560.0+sin(fx*55.0)*0.45;
-      let cForeBase=0.5+0.5*cos(pFore);
-      let cFore=cForeBase*cForeBase*cForeBase;
-      let dcForeY=-1.5*cForeBase*cForeBase*sin(pFore)*560.0;
-      let mFore=smoothstep(0.022,0.036,fy)*(1.0-smoothstep(0.082,0.105,fy))*(1.0-smoothstep(0.044,0.064,ax))*smoothstep(0.028,0.065,fz);
-      crevice+=mFore*cFore*0.24;
-      gBody.y+=mFore*dcForeY*0.00018;
-      // 2. Glabella vertical frown lines ("11" creases between medial brows)
-      let dGlab=(ax-0.0085)/0.0038;
-      let cGlab=exp(-dGlab*dGlab);
-      let mGlab=smoothstep(0.004,0.012,fy)*(1.0-smoothstep(0.030,0.042,fy))*smoothstep(0.038,0.072,fz);
-      crevice+=mGlab*cGlab*0.22;
-      gBody.x+=mGlab*(-2.0*dGlab*cGlab*sgnF/0.0038)*0.00024;
-      // 3. Lateral canthal crow's feet (radial fan outside eye corner, strictly outside orbital globe!)
-      let cx=ax-0.043;let cy=fy+0.001;let cr2=cx*cx+cy*cy+1e-5;let cr=sqrt(cr2);
-      let cAng=atan2(cy,max(cx,0.003));
-      let pCrow=cAng*11.5;
-      let cCrowBase=0.5+0.5*cos(pCrow);
-      let cCrow=cCrowBase*cCrowBase*cCrowBase;
-      let dcCrow=-1.5*cCrowBase*cCrowBase*sin(pCrow)*11.5;
-      let mCrow=smoothstep(0.004,0.010,cx)*(1.0-smoothstep(0.022,0.034,cr))*(1.0-smoothstep(0.65,1.05,abs(cAng)))*smoothstep(0.018,0.052,fz);
-      crevice+=mCrow*cCrow*0.22;
-      gBody.x+=mCrow*dcCrow*(-cy/cr2)*sgnF*0.00018;
-      gBody.y+=mCrow*dcCrow*(cx/cr2)*0.00018;
-      // 4. Deepened nasolabial fold crease (nasal alae -> oral commissure)
-      let nlU=clamp((-fy-0.036)/0.048,0.0,1.0);
-      let nlD=(ax-mix(0.020,0.037,nlU))/0.0042;
-      let cNL=exp(-nlD*nlD);
-      let mNL=smoothstep(-0.090,-0.078,fy)*(1.0-smoothstep(-0.042,-0.030,fy))*smoothstep(0.030,0.068,fz);
-      let dNL=-2.0*nlD*cNL/0.0042;
-      crevice+=mNL*cNL*0.26;
-      gBody.x+=mNL*dNL*sgnF*0.94*0.00028;
-      gBody.y+=mNL*dNL*0.34*0.00028;
-      // 5. Marionette & perioral radial lip-margin lines
-      let dMar=(ax-0.029)/0.0045;
-      let cMar=exp(-dMar*dMar)*smoothstep(-0.108,-0.096,fy)*(1.0-smoothstep(-0.080,-0.068,fy))*smoothstep(0.028,0.065,fz);
-      let pPer=fx*520.0;
-      let cPerBase=0.5+0.5*cos(pPer);
-      let cPer=cPerBase*cPerBase*cPerBase*smoothstep(-0.090,-0.082,fy)*(1.0-smoothstep(-0.062,-0.054,fy))*(1.0-smoothstep(0.022,0.034,ax))*smoothstep(0.005,0.011,abs(fy+0.073))*smoothstep(0.042,0.075,fz);
-      crevice+=cMar*0.20+cPer*0.14;
-      gBody.x+=cMar*(-2.0*dMar/0.0045)*sgnF*0.00022+cPer*(-sin(pPer)*520.0)*0.00009;
-      // 6. Subtle sun-weathered solar lentigines / sea-air epidermal mottling on seasoned elders
+
+    // Apply subtle pore micro-cavity occlusion to skin base reflectance
+    var skinRgb=surface.rgb*mix(1.0,skinPoreCav,0.68);
+
+    if(inFaceZone){
+      let skinAA=1.0-smoothstep(0.0007,0.0042,skinBpFoot);
+      // 2. Regional living chromophore variation (hemoglobin warmth in cheeks/nose/ears, cool thin under-eye skin)
+      let malarBlush=innerCheek*mix(0.45,0.85,select(0.45,0.80,femaleS));
+      let noseWarm=noseZone*0.65;
+      let earFlush=smoothstep(0.062,0.082,ax)*smoothstep(-0.032,0.018,fy)*(1.0-smoothstep(0.018,0.036,fy))*0.55;
+      let weatherCap=clamp(wAge*0.65+idSeed*0.35,0.0,1.0)*select(0.55,0.22,femaleS);
+      let hemoMask=clamp((malarBlush*0.55+noseWarm*0.50+earFlush*0.45)*(0.55+0.65*weatherCap),0.0,0.85);
+      // Scale hemoglobin flush proportionally with skin luminance so both light and dark complexions warm richly
+      skinRgb=skinRgb*mix(vec3f(1.0),vec3f(1.075,0.955,0.935),hemoMask*0.58);
+      // Subtle periorbital thin-skin under-eye hollow tint
+      let underEye=smoothstep(0.014,0.025,ax)*(1.0-smoothstep(0.044,0.056,ax))*smoothstep(-0.024,-0.014,fy)*(1.0-smoothstep(-0.010,-0.003,fy))*smoothstep(0.036,0.066,fz);
+      let darkCircle=underEye*(0.14+0.24*wAge+0.10*idSeed2)*(1.0-childSh*0.85);
+      skinRgb=skinRgb*mix(vec3f(1.0),vec3f(0.86,0.81,0.84),darkCircle);
+      // Subtle clean-shaven adult male 5-o'clock beard-follicle shadow along lower jaw, chin & philtrum
+      if(!femaleS&&!indigS&&childSh<0.05){
+        let jawBand=smoothstep(-0.128,-0.095,fy)*(1.0-smoothstep(-0.048,-0.026,fy))*(1.0-smoothstep(0.046,0.072,ax))*smoothstep(0.022,0.058,fz)*(1.0-lipMask);
+        let follSpot=skinOrganicSpot(vec2f(fx,fy),520.0,idSeed*7.0+1.1,0.44);
+        let stubbleAmt=jawBand*(0.06+0.09*idSeed)*(0.72+0.28*follSpot.x*skinAA)*(1.0-wAge*0.45);
+        skinRgb=skinRgb*mix(vec3f(1.0),vec3f(0.82,0.84,0.87),stubbleAmt);
+      }
+      // 3. Organic multi-scale Voronoi-radial freckles (ZERO square blocks!)
+      if(hasBio&&v.bioSkin.w>0.05&&fz>0.032){
+        let freckZone=smoothstep(-0.068,-0.012,fy)*(1.0-smoothstep(0.014,0.058,fy))*(1.0-smoothstep(0.044,0.076,ax))*(1.0-eyelidZone)*(1.0-lipMask);
+        let sp1=skinOrganicSpot(vec2f(fx,fy),210.0,idSeed*13.0+2.3,0.34);
+        let sp2=skinOrganicSpot(vec2f(fx,fy),360.0,idSeed*29.0+5.7,0.30);
+        let fDot=clamp((sp1.x*step(0.56,sp1.y)+sp2.x*step(0.62,sp2.y)*0.75)*freckZone*v.bioSkin.w,0.0,1.0);
+        skinRgb=skinRgb*mix(vec3f(1.0),vec3f(0.76,0.58,0.46),fDot*0.42);
+      }
+      // 4. Deterministic tiny facial beauty marks / pigmented nevi (1-3 per face, strictly outside eyes & lips)
+      let moleZone=smoothstep(-0.095,-0.020,fy)*(1.0-smoothstep(0.048,0.085,fy))*(1.0-smoothstep(0.052,0.078,ax))*smoothstep(0.026,0.058,fz)*(1.0-eyelidZone)*(1.0-lipMask);
+      if(moleZone>0.05&&childSh<0.35){
+        let mSpot=skinOrganicSpot(vec2f(fx,fy),54.0,idSeed*31.0+9.1,0.11);
+        let moleMask=mSpot.x*step(0.84,mSpot.y)*moleZone;
+        skinRgb=skinRgb*mix(vec3f(1.0),vec3f(0.42,0.30,0.24),moleMask*0.62);
+      }
+      // 5. Soft radial elder solar lentigines (sun spots on seasoned elders, zero square voxels!)
       let wSun=wAge*wAge;
       if(wSun>0.08){
-        let sCell=floor(v.bodyPos*260.0);
-        let sRand=fract(sin(dot(sCell,vec3f(91.7,213.3,147.9)))*43758.5453);
-        let sZone=smoothstep(-0.065,0.065,fy)*(1.0-smoothstep(0.085,0.120,fy))*(1.0-smoothstep(0.055,0.085,ax))*smoothstep(0.022,0.060,fz);
-        let sSpot=smoothstep(0.76,0.97,sRand)*sZone*wSun;
-        surface=vec4f(surface.rgb*mix(vec3f(1.0),vec3f(0.86,0.77,0.68),sSpot*0.28),surface.w);
+        let sZone=smoothstep(-0.065,0.065,fy)*(1.0-smoothstep(0.085,0.120,fy))*(1.0-smoothstep(0.055,0.085,ax))*smoothstep(0.022,0.060,fz)*(1.0-eyelidZone)*(1.0-lipMask);
+        let sSp=skinOrganicSpot(vec2f(fx,fy),115.0,idSeed2*17.0+4.2,0.32);
+        let sSpot=sSp.x*step(0.68,sSp.y)*sZone*wSun;
+        skinRgb=skinRgb*mix(vec3f(1.0),vec3f(0.82,0.70,0.58),sSpot*0.34);
       }
-      let crevShade=clamp(crevice*wAge*skinAA,0.0,0.30);
-      surface=vec4f(surface.rgb*(1.0-crevShade),surface.w);
+      // 6. Vermilion lip hemoglobin warmth + vertical micro-pleat creases (works on ALL 13 dressed bodies!)
+      if(lipMask>0.02){
+        let lipTint=select(vec3f(1.16,0.82,0.80),vec3f(1.22,0.78,0.78),femaleS);
+        skinRgb=skinRgb*mix(vec3f(1.0),lipTint,lipMask*0.58);
+      }
+      // 7. Softly harmonize any remaining painted brow tint underneath the physical 3D brow hairs toward genome hair color
+      if(hasBakedCloth){
+        let browBand=smoothstep(0.010,0.018,ax)*(1.0-smoothstep(0.048,0.060,ax))*smoothstep(0.011,0.016,fy)*(1.0-smoothstep(0.022,0.028,fy))*smoothstep(0.042,0.072,fz);
+        let darkPix=smoothstep(0.16,0.04,garLuma);
+        if(browBand*darkPix>0.02){
+          let tgtBrow=max(actor.hair.rgb*0.72,vec3f(0.015));
+          skinRgb=mix(skinRgb,mix(skinRgb,tgtBrow,0.55),browBand*darkPix*0.65);
+        }
+      }
+      // 8. Combined Age + Live FACS Expression Wrinkles (forehead frontalis, glabella corrugator, crow's feet orbicularis, nasolabial zygomaticus)
+      //    plus fine vertical lip pleats and optional weathered maritime micro-scar!
+      let wFore=clamp(wAge+v.facsW.x*0.65*(1.0-childSh),0.0,1.2);
+      let wGlab=clamp(wAge+v.facsW.y*0.72*(1.0-childSh),0.0,1.2);
+      let wCrow=clamp(wAge+v.facsW.z*0.62*(1.0-childSh),0.0,1.2);
+      let wNL=clamp(wAge+0.12*(1.0-childSh)+v.facsW.w*0.60*(1.0-childSh),0.0,1.2);
+      let wAny=max(max(wFore,wGlab),max(wCrow,wNL));
+      var crevice=0.0;
+      var gBody=vec3f(0.0);
+      // Lip vertical micro-pleats (always active up close on adult & child lips!)
+      if(lipMask>0.04&&skinAA>0.01){
+        let lpPhase=fx*980.0+sin(fy*380.0)*1.3;
+        let lpGroove=0.5+0.5*cos(lpPhase);
+        crevice+=lipMask*lpGroove*0.08;
+        gBody.x+=lipMask*(-sin(lpPhase)*980.0)*0.000045;
+      }
+      // Subtle healed maritime micro-scar (~14% of older male sailors/soldiers)
+      if(!femaleS&&childSh<0.05&&wAge>0.06&&idSeed>0.86){
+        let scX=fx-select(-0.028,0.030,idSeed2>0.5);
+        let scY=fy+0.028;
+        let scAlong=scX*0.78+scY*0.62;
+        let scPerp=-scX*0.62+scY*0.78;
+        let scEnv=(1.0-smoothstep(0.004,0.011,abs(scAlong)))*exp(-((scPerp/0.0014)*(scPerp/0.0014)))*smoothstep(0.035,0.065,fz);
+        skinRgb=mix(skinRgb,skinRgb*vec3f(1.12,1.02,0.99)+vec3f(0.025,0.018,0.016),scEnv*0.38);
+        gBody.x+=scEnv*(-2.0*scPerp/(0.0014*0.0014))*(-0.62)*0.00006;
+        gBody.y+=scEnv*(-2.0*scPerp/(0.0014*0.0014))*(0.78)*0.00006;
+      }
+      if(wAny>0.04&&fy>-0.14&&fy<0.13&&fz>0.012){
+        // 1. Horizontal forehead furrows curving gently over each brow arch
+        let yWarp=fy-0.005*exp(-((ax-0.026)/0.022)*((ax-0.026)/0.022));
+        let pFore=yWarp*560.0+sin(fx*55.0)*0.45;
+        let cForeBase=0.5+0.5*cos(pFore);
+        let cFore=cForeBase*cForeBase*cForeBase;
+        let dcForeY=-1.5*cForeBase*cForeBase*sin(pFore)*560.0;
+        let mFore=smoothstep(0.022,0.036,fy)*(1.0-smoothstep(0.082,0.105,fy))*(1.0-smoothstep(0.044,0.064,ax))*smoothstep(0.028,0.065,fz)*wFore;
+        crevice+=mFore*cFore*0.24;
+        gBody.y+=mFore*dcForeY*0.00018;
+        // 2. Glabella vertical frown lines ("11" creases between medial brows)
+        let dGlab=(ax-0.0085)/0.0038;
+        let cGlab=exp(-dGlab*dGlab);
+        let mGlab=smoothstep(0.004,0.012,fy)*(1.0-smoothstep(0.030,0.042,fy))*smoothstep(0.038,0.072,fz)*wGlab;
+        crevice+=mGlab*cGlab*0.22;
+        gBody.x+=mGlab*(-2.0*dGlab*cGlab*sgnF/0.0038)*0.00024;
+        // 3. Lateral canthal crow's feet (radial fan outside eye corner, strictly outside orbital globe!)
+        let cx=ax-0.043;let cy=fy+0.001;let cr2=cx*cx+cy*cy+1e-5;let cr=sqrt(cr2);
+        let cAng=atan2(cy,max(cx,0.003));
+        let pCrow=cAng*11.5;
+        let cCrowBase=0.5+0.5*cos(pCrow);
+        let cCrow=cCrowBase*cCrowBase*cCrowBase;
+        let dcCrow=-1.5*cCrowBase*cCrowBase*sin(pCrow)*11.5;
+        let mCrow=smoothstep(0.004,0.010,cx)*(1.0-smoothstep(0.022,0.034,cr))*(1.0-smoothstep(0.65,1.05,abs(cAng)))*smoothstep(0.018,0.052,fz)*wCrow;
+        crevice+=mCrow*cCrow*0.22;
+        gBody.x+=mCrow*dcCrow*(-cy/cr2)*sgnF*0.00018;
+        gBody.y+=mCrow*dcCrow*(cx/cr2)*0.00018;
+        // 4. Nasolabial fold crease (nasal alae -> oral commissure)
+        let nlU=clamp((-fy-0.036)/0.048,0.0,1.0);
+        let nlD=(ax-mix(0.020,0.037,nlU))/0.0042;
+        let cNL=exp(-nlD*nlD);
+        let mNL=smoothstep(-0.090,-0.078,fy)*(1.0-smoothstep(-0.042,-0.030,fy))*smoothstep(0.030,0.068,fz)*wNL;
+        let dNL=-2.0*nlD*cNL/0.0042;
+        crevice+=mNL*cNL*0.24;
+        gBody.x+=mNL*dNL*sgnF*0.94*0.00026;
+        gBody.y+=mNL*dNL*0.34*0.00026;
+        // 5. Marionette & perioral radial lip-margin lines (age-driven)
+        if(wAge>0.04){
+          let dMar=(ax-0.029)/0.0045;
+          let cMar=exp(-dMar*dMar)*smoothstep(-0.108,-0.096,fy)*(1.0-smoothstep(-0.080,-0.068,fy))*smoothstep(0.028,0.065,fz)*wAge;
+          let pPer=fx*520.0;
+          let cPerBase=0.5+0.5*cos(pPer);
+          let cPer=cPerBase*cPerBase*cPerBase*smoothstep(-0.090,-0.082,fy)*(1.0-smoothstep(-0.062,-0.054,fy))*(1.0-smoothstep(0.022,0.034,ax))*smoothstep(0.005,0.011,abs(fy-lipY0))*smoothstep(0.042,0.075,fz)*wAge;
+          crevice+=cMar*0.20+cPer*0.14;
+          gBody.x+=cMar*(-2.0*dMar/0.0045)*sgnF*0.00022+cPer*(-sin(pPer)*520.0)*0.00009;
+        }
+      }
+      let crevShade=clamp(crevice*skinAA,0.0,0.30);
+      skinRgb=skinRgb*(1.0-crevShade);
       if(skinAA>0.01&&(abs(gBody.x)+abs(gBody.y)>1e-5)){
-        let nS=normalize(select(-v.normal,v.normal,front));
-        let r1S=cross(garDWdy,nS);
-        let r2S=cross(nS,garDWdx);
+        let r1S=cross(garDWdy,nPertS);
+        let r2S=cross(nPertS,garDWdx);
         let detS=dot(garDWdx,r1S);
         let detScaleS=length(garDWdx)*length(garDWdy);
         let detOkS=abs(detS)>1e-5&&abs(detS)>1e-4*detScaleS;
         let safeDetS=select(1.0,detS,detOkS);
         let dhDx=dot(gBody,skinBpDx);
         let dhDy=dot(gBody,skinBpDy);
-        let rawSkinBump=select(vec3f(0.0),(r1S*dhDx+r2S*dhDy)*(wAge*skinAA/safeDetS),detOkS);
+        let rawSkinBump=select(vec3f(0.0),(r1S*dhDx+r2S*dhDy)*(skinAA/safeDetS),detOkS);
         let sbLen=length(rawSkinBump);
-        let clampedSB=select(rawSkinBump,rawSkinBump*(0.30/sbLen),sbLen>0.30);
-        let nSkinP=normalize(nS-clampedSB);
-        shadeNormal=select(-nSkinP,nSkinP,front);
+        let clampedSB=select(rawSkinBump,rawSkinBump*(0.32/sbLen),sbLen>0.32);
+        nPertS=normalize(nPertS-clampedSB);
       }
     }
+    surface=vec4f(skinRgb,surface.w);
+    shadeNormal=select(-nPertS,nPertS,front);
   }
   let isGarmentFur=isRobe&&v.look.y==0u&&(v.uv.y>=0.44||v.uv.y<0.055||v.uv.x>0.965);
   let isCloakCollar=!isRobe&&isGarment&&v.look.y==0u&&v.uv.y<0.04;
@@ -2130,18 +2299,23 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let eyeSun=F.sunDir.xyz;
   let eyeShadow=vesselShadow(v.world,eyeN);
   let eyeDirect=sunIlluminance()*sunVis[0]*step(0.0,eyeSun.y)*solarShadowVisibility(eyeShadow);
-  // Subtle living subsurface skin warmth (BRDF-normalized by 1/PI so faces stay natural across all complexions).
+  // Curvature-driven pre-integrated living subsurface skin warmth + pore-modulated dual-lobe sebum & lip sheen!
   let skinWeight=smoothstep(0.5,0.95,c.skin);
+  let nSkinSh=normalize(select(-shadeNormal,shadeNormal,front));
   let ndlSkin=dot(eyeN,eyeSun);
-  let dTerm=(ndlSkin-0.08)/0.36;
-  let termBand=exp(-(dTerm*dTerm))*smoothstep(-0.28,0.18,ndlSkin);
+  let dTerm=(ndlSkin-0.06)/0.38;
+  let termBand=exp(-(dTerm*dTerm))*smoothstep(-0.30,0.22,ndlSkin);
   let headMask=smoothstep(1.42,1.54,v.bodyPos.y);
-  let earNoseThin=headMask*(smoothstep(0.055,0.082,abs(v.bodyPos.x))+smoothstep(0.082,0.105,v.bodyPos.z));
+  let earNoseThin=headMask*(smoothstep(0.055,0.082,abs(v.bodyPos.x))+smoothstep(0.082,0.105,v.bodyPos.z)+lipMoistMask*0.8);
   let backDot=clamp(dot(-eyeSun,eyeView),0.0,1.0);
   let rimV=max(1.0-clamp(dot(eyeN,eyeView),0.0,1.0),0.0);
-  let backRim=(backDot*backDot*backDot)*(rimV*rimV)*(0.25+0.75*clamp(earNoseThin,0.0,1.0));
-  let sssTint=vec3f(0.58,0.28,0.20)*max(surface.rgb,vec3f(0.012));
-  var skinLit=skinBase+(eyeDirect/3.14159265)*sssTint*(termBand*mix(0.048,0.095,childSh)+backRim*0.095)*skinWeight;
+  let backRim=(backDot*backDot*backDot)*(rimV*rimV)*(0.28+0.72*clamp(earNoseThin,0.0,1.0));
+  let curvBoost=0.62+0.88*skinCurv;
+  let sssTint=vec3f(0.62,0.27,0.18)*max(surface.rgb,vec3f(0.012));
+  // Micro-pore sebum sparkle & moist vermilion lip specular (attenuated inside pore pits by skinPoreCav!)
+  let sebumRough=clamp(mix(0.46,0.28,skinTZoneBoost*0.65+lipMoistMask*0.75)+(skinPoreRough-0.5)*0.14,0.20,0.62);
+  let sebumSpec=vesselSpecular(nSkinSh,eyeView,eyeSun,sebumRough,vec3f(0.030))*max(dot(nSkinSh,eyeSun),0.0)*skinPoreCav*(skinTZoneBoost*0.18+lipMoistMask*0.42)*skinWeight;
+  var skinLit=skinBase+(eyeDirect/3.14159265)*(sssTint*(termBand*mix(0.058,0.105,childSh)*curvBoost+backRim*0.115)*skinWeight+vec3f(sebumSpec));
   // Soft grazing nap & backlit guard-hair rim scattering on cold-weather fur trims, broadcloth wool & buckskin robes.
   if(isGarment){
     let furWeight=select(select(0.0,0.45,isCloakCollar),1.0,isGarmentFur);
@@ -2190,81 +2364,182 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
       skinLit+=(eyeDirect*(cSpec+vec3f(cCatch))+cSky)*dressedEye;
     }
   }
-  // Real 3D spherical eyeballs (region == 0): analytical anti-aliased iris/limbal/pupil optics (zero mip6/7 blur
-  // at deck or mobile resolutions!), live blinking curtain, orbital socket AO, crisp wet catchlight & tear meniscus.
+  // Real 3D spherical eyeballs (region == 0): physical corneal dome Snell refraction (IOR 1.376), concave iris dish
+  // normal & optical caustics, scalloped collarette ring, twisted stromal fibers, Fuchs crypts, contraction furrows,
+  // peripupillary ruff, light-reactive pupil, scleral micro-capillaries, wet corneal reflection & lower tear meniscus!
   let eyeDuRaw=(v.uv.x-0.25)/0.095;
   let eyeDvRaw=(0.89-v.uv.y)/0.095;
   let gazeD=gazeUV/0.095;
   let eyeDuG=eyeDuRaw-gazeD.x;
   let eyeDvG=eyeDvRaw+gazeD.y;
-  let eyeR=length(vec2f(eyeDuG,eyeDvG));
-  let eyeFw=clamp(fwidth(eyeR),0.005,0.050);
-  let eyeAng=atan2(eyeDvG,eyeDuG);
-  // Warm grounded linear-light sclera (~0.70 sRGB center, shading naturally deeper at corners & socket edges).
-  let sclEdge=smoothstep(0.36,0.80,eyeR);
-  var procEye=mix(vec3f(0.46,0.41,0.36),vec3f(0.16,0.085,0.068),sclEdge);
-  let cornerPink=smoothstep(0.38,0.74,abs(eyeDuG))*(1.0-smoothstep(0.0,0.34,abs(eyeDvG)));
-  procEye=mix(procEye,vec3f(0.24,0.075,0.060),cornerPink*0.42);
-  // True diploid Mendelian iris pigmentation (HERC2/OCA2 + stromal Rayleigh blue + TYRP1 lipochrome ring),
-  // falling back cleanly to 3-tone hash when genome tail is absent.
+  let eyeR0=length(vec2f(eyeDuG,eyeDvG));
+  let eyeFw=clamp(fwidth(eyeR0),0.004,0.048);
+  let rIris=mix(0.375,0.408,childSh);
+  // Construct exact 3D eye tangent basis (eyeTanU, eyeTanV) from uniform-control-flow UV derivatives
+  var eyeTanU=normalize(cross(vec3f(0.0,1.0,0.0),eyeN)+vec3f(1e-4,0.0,0.0));
+  var eyeTanV=normalize(cross(eyeN,eyeTanU));
+  let detEyeUV=skinUVdx.x*skinUVdy.y-skinUVdx.y*skinUVdy.x;
+  if(abs(detEyeUV)>1e-10){
+    let invDE=1.0/detEyeUV;
+    let euR=(garDWdx*skinUVdy.y-garDWdy*skinUVdx.y)*invDE;
+    let evR=(garDWdy*skinUVdx.x-garDWdx*skinUVdy.x)*invDE;
+    let euP=euR-eyeN*dot(euR,eyeN);
+    let evP=evR-eyeN*dot(evR,eyeN);
+    if(length(euP)>1e-5&&length(evP)>1e-5){
+      eyeTanU=normalize(euP);
+      // v increases downward in eyeDvRaw = (0.89 - v.uv.y) / 0.095, so +eyeDv points along -evP
+      eyeTanV=-normalize(evP);
+    }
+  }
+  // Protruding corneal dome normal (real ~7.8 mm radius cornea sitting forward of the 11.8 mm scleral sphere)
+  let corneaDomeW=1.0-smoothstep(rIris*0.86,rIris*1.12,eyeR0);
+  let corneaN=normalize(eyeN+(eyeTanU*eyeDuG+eyeTanV*eyeDvG)*(0.52*corneaDomeW));
+  // Physical Snell refraction through aqueous humor (IOR 1.376) onto the recessed iris plane -> real side-angle parallax!
+  let refrEye=refract(-eyeView,corneaN,1.0/1.376);
+  let refrDen=max(dot(refrEye,-eyeN),0.25);
+  let irisPlaneDepth=0.145*(1.0-0.28*clamp((eyeR0/max(rIris,0.1))*(eyeR0/max(rIris,0.1)),0.0,1.0))*corneaDomeW;
+  let refrShift=vec2f(dot(refrEye,eyeTanU),dot(refrEye,eyeTanV))*(irisPlaneDepth/refrDen);
+  let irisDu=eyeDuG+refrShift.x;
+  let irisDv=eyeDvG+refrShift.y;
+  let irisR=length(vec2f(irisDu,irisDv));
+  let eyeAng=atan2(irisDv,irisDu);
+
+  // Living sclera: warm translucent off-white shading gently into orbital corners + delicate branching micro-capillaries
+  let sclEdge=smoothstep(0.36,0.82,eyeR0);
+  var procEye=mix(vec3f(0.47,0.42,0.37),vec3f(0.16,0.082,0.066),sclEdge);
+  let cornerPink=smoothstep(0.36,0.74,abs(eyeDuG))*(1.0-smoothstep(0.0,0.38,abs(eyeDvG)));
+  procEye=mix(procEye,vec3f(0.27,0.080,0.062),cornerPink*0.46);
+  // Subtle branching scleral micro-capillaries radiating inward from medial & lateral corners (AA-filtered, never bloodshot!)
+  let capAA=1.0-smoothstep(0.012,0.036,eyeFw);
+  let capZone=smoothstep(rIris+0.05,0.68,eyeR0)*(1.0-smoothstep(0.0,0.44,abs(eyeDvG)))*capAA;
+  let capSeed=crewFaceHash(v.coverage.z*293u+19u);
+  let capWarp=sin(eyeR0*24.0+capSeed*6.283)*0.12+cos(eyeAng*6.0-eyeR0*15.0)*0.08;
+  let capWave1=1.0-smoothstep(0.0,0.10,abs(sin((eyeAng+capWarp)*9.0+capSeed*12.0)));
+  let capWave2=1.0-smoothstep(0.0,0.08,abs(sin((eyeAng-capWarp*1.4)*17.0-eyeR0*6.0+capSeed*23.0)));
+  let sclCap=(capWave1*0.65+capWave2*0.45)*capZone*smoothstep(0.40,0.75,abs(eyeDuG));
+  procEye=mix(procEye,vec3f(0.34,0.095,0.082),sclCap*0.26);
+
+  // True diploid Mendelian iris pigmentation (HERC2/OCA2 + stromal Rayleigh blue + TYRP1 lipochrome ring)
   let irisSeed=crewFaceHash(v.coverage.z*131u+47u);
-  let fbIrisIn=select(select(vec3f(0.068,0.028,0.010),vec3f(0.040,0.017,0.007),irisSeed<0.42),vec3f(0.056,0.048,0.024),irisSeed>0.82);
-  let fbIrisMid=select(select(vec3f(0.024,0.010,0.004),vec3f(0.013,0.006,0.003),irisSeed<0.42),vec3f(0.018,0.029,0.032),irisSeed>0.82);
-  let irisInner=select(fbIrisIn,v.bioIrisA.rgb,hasBio);
-  let irisMid=select(fbIrisMid,v.bioIrisB.rgb,hasBio);
-  let limbalStr=select(0.92,clamp(0.62+0.34*v.bioIrisA.w,0.52,0.96),hasBio);
-  let rIris=mix(0.370,0.405,childSh);
-  let rPupil=mix(0.172,0.194,childSh);
-  let irisFrac=clamp((eyeR-rPupil)/max(rIris-rPupil,1e-4),0.0,1.0);
-  let irisFib=0.80+0.26*(0.55*sin(eyeAng*32.0+sin(eyeAng*7.0)*1.3)+0.45*sin(eyeAng*68.0-irisFrac*5.0));
-  // Lower-iris corneal caustic brightening + crisp dark outer limbal ring.
-  let irisCaustic=0.76+0.44*clamp(-eyeDvG/rIris,-0.45,1.0);
-  var irisCol=mix(irisInner,irisMid,smoothstep(0.0,0.48,irisFrac))*irisFib*irisCaustic;
-  let limbus=smoothstep(0.66,0.98,irisFrac);
-  irisCol=mix(irisCol,vec3f(0.003,0.0022,0.0018),limbus*limbus*limbalStr);
-  let irisMask=1.0-smoothstep(rIris-eyeFw,rIris+eyeFw,eyeR);
+  let irisSeed2=crewFaceHash(v.coverage.z*389u+71u);
+  let fbIrisIn=select(select(vec3f(0.072,0.030,0.011),vec3f(0.044,0.019,0.008),irisSeed<0.42),vec3f(0.058,0.050,0.025),irisSeed>0.82);
+  let fbIrisMid=select(select(vec3f(0.026,0.011,0.004),vec3f(0.015,0.007,0.003),irisSeed<0.42),vec3f(0.020,0.032,0.036),irisSeed>0.82);
+  let irisInner=max(select(fbIrisIn,v.bioIrisA.rgb,hasBio),vec3f(0.042,0.018,0.008));
+  let irisMid=max(select(fbIrisMid,v.bioIrisB.rgb,hasBio),vec3f(0.022,0.010,0.005));
+  let limbalStr=select(0.90,clamp(0.58+0.36*v.bioIrisA.w,0.48,0.94),hasBio);
+  // Light-reactive pupil dilation: crisp bright-daylight pupil leaves a wide, richly detailed iris ring!
+  let sunBright=clamp(dot(eyeDirect,vec3f(0.3,0.6,0.1))*0.35,0.0,1.0);
+  let rPupil=mix(0.142,0.165,childSh)*mix(1.06,0.84,sunBright);
+  let irisFrac=clamp((irisR-rPupil)/max(rIris-rPupil,1e-4),0.0,1.0);
+
+  // Scalloped Collarette ring separating inner pupillary zone & outer ciliary stroma
+  let collShape=0.41+0.055*sin(eyeAng*5.0+irisSeed*6.283)+0.032*cos(eyeAng*11.0-irisSeed2*9.4)+0.018*sin(eyeAng*19.0+irisSeed*14.0);
+  let collDist=abs(irisFrac-collShape);
+  let collRidge=exp(-((collDist/0.075)*(collDist/0.075)));
+  // Multi-layered twisted radial stromal collagen fibers & trabeculae (zero flat sine spokes!)
+  let angTwist=eyeAng+0.045*sin(irisFrac*9.0+eyeAng*4.0+irisSeed*6.283)+0.022*cos(irisFrac*18.0-eyeAng*9.0);
+  let fib1=0.5+0.5*sin(angTwist*36.0+sin(eyeAng*7.0+irisSeed*5.0)*1.8+irisFrac*4.0);
+  let fib2=0.5+0.5*sin(angTwist*74.0-irisFrac*9.0+cos(eyeAng*13.0)*1.2);
+  let fib3=0.5+0.5*sin(angTwist*128.0+irisFrac*15.0+irisSeed2*11.0);
+  let irisAA=1.0-smoothstep(0.008,0.032,eyeFw);
+  let fiberHeight=(fib1*0.52+fib2*0.32+fib3*0.16)*irisAA;
+  let irisFib=mix(0.68,1.34,fiberHeight);
+  // Organic Fuchs crypts: dark recessed diamond/teardrop openings nestled near the collarette ridge
+  let cryptCell=floor(vec2f(eyeAng*2.387+irisSeed*7.0,irisFrac*6.5));
+  let cryptH=skinSpotHash2(cryptCell,irisSeed*5.0+1.7);
+  let cryptF=fract(vec2f(eyeAng*2.387+irisSeed*7.0,irisFrac*6.5))-vec2f(0.5);
+  let cryptD=length(cryptF*vec2f(1.3,1.8));
+  let cryptMask=(1.0-smoothstep(0.10,0.42,cryptD))*step(0.52,cryptH.z)*smoothstep(0.14,0.34,irisFrac)*(1.0-smoothstep(0.56,0.82,irisFrac))*irisAA;
+  // Concentric contraction furrows in outer ciliary zone + rare tiny iris pigment freckles
+  let furrow=pow(0.5+0.5*sin(irisFrac*26.0+sin(eyeAng*4.0)*0.9),6.0)*smoothstep(0.52,0.78,irisFrac)*(1.0-smoothstep(0.84,0.96,irisFrac))*irisAA;
+  let nevusAng=sin(eyeAng*3.0+irisSeed2*12.0)*cos(irisFrac*5.0-irisSeed*9.0);
+  let irisFreckle=smoothstep(0.92,0.99,nevusAng)*step(0.45,irisSeed2)*smoothstep(0.25,0.75,irisFrac);
+  // Peripupillary dark velvet pigment ruff right around the pupil edge
+  let pupilRuff=exp(-((irisFrac/0.085)*(irisFrac/0.085)))*(0.65+0.35*fib2);
+
+  // Compose rich multi-zone anatomical iris albedo
+  let zoneBlend=smoothstep(collShape-0.14,collShape+0.18,irisFrac);
+  var irisCol=mix(irisInner*1.12,irisMid*1.08,zoneBlend);
+  irisCol=irisCol*irisFib;
+  // Brighter pale collagen highlights along the scalloped collarette peaks
+  irisCol=mix(irisCol,max(irisInner,irisMid)*1.45+vec3f(0.015,0.012,0.008),collRidge*(0.24+0.26*fib1)*irisAA);
+  // Darken recessed Fuchs crypts, contraction furrows, and peripupillary ruff
+  irisCol*=1.0-cryptMask*0.58-furrow*0.30-pupilRuff*0.36;
+  irisCol=mix(irisCol,vec3f(0.055,0.028,0.010),irisFreckle*0.55);
+  // Soft translucent outer limbal ring + subtle elder arcus senilis hazy margin on 70+ elders
+  let limbus=smoothstep(0.68,0.98,irisFrac);
+  let elderEye=select(0.0,clamp((v.bioIrisB.w-0.62)/0.38,0.0,1.0),hasBio&&v.bioIrisB.w>0.62);
+  let arcus=smoothstep(0.76,0.92,irisFrac)*(1.0-smoothstep(0.93,1.0,irisFrac))*elderEye*0.42;
+  irisCol=mix(irisCol,vec3f(0.004,0.0032,0.0028),limbus*limbus*limbalStr);
+  irisCol=mix(irisCol,vec3f(0.22,0.23,0.24),arcus);
+
+  // Physical Concave Iris Dish Normal + Refracted Corneal Caustic Pooling (solar + open sky hemisphere!)
+  // Because the iris dish is concave beneath the convex cornea, both sunlight and overhead skylight refract through
+  // the aqueous humor and pool as a warm internal glow on the opposite/lower rim of the iris dish — even in brow shade!
+  let irisRadDir=normalize(eyeTanU*irisDu+eyeTanV*irisDv+vec3f(1e-5,0.0,0.0));
+  let irisTangDir=cross(eyeN,irisRadDir);
+  let irisDishN=normalize(eyeN-irisRadDir*(0.52*smoothstep(0.05,0.85,irisFrac))+irisTangDir*((fib1-0.5)*0.24*irisAA));
+  let sunOnDish=max(dot(irisDishN,eyeSun),0.0);
+  let sunRadDot=dot(irisRadDir,eyeSun);
+  let causticSide=smoothstep(-0.25,0.95,-sunRadDot)*smoothstep(0.08,0.66,irisFrac)*(1.0-smoothstep(0.78,0.98,irisFrac));
+  let skyCaustic=smoothstep(-0.15,0.85,-irisDv/max(irisR,0.08))*smoothstep(0.08,0.68,irisFrac)*(1.0-smoothstep(0.80,0.98,irisFrac));
+  let irisCaustic=mix(0.86,1.82,max(causticSide,skyCaustic*0.72))*(0.78+0.45*sunOnDish);
+  irisCol=irisCol*irisCaustic+max(irisInner,irisMid)*vec3f(0.42,0.28,0.14)*skyCaustic*0.48;
+
+  let irisMask=1.0-smoothstep(rIris-eyeFw*1.35,rIris+eyeFw*1.35,irisR);
   procEye=mix(procEye,irisCol,irisMask);
-  // Crisp jet-black pupil (anti-aliased via bounded fwidth so it stays unmistakably deep black at every distance).
-  let pupilMask=1.0-smoothstep(rPupil-eyeFw,rPupil+eyeFw,eyeR);
-  procEye=mix(procEye,vec3f(0.0012,0.0010,0.0012),pupilMask);
+  // Crisp jet-black recessed pupil (anti-aliased via bounded fwidth)
+  let pupilMask=1.0-smoothstep(rPupil-eyeFw,rPupil+eyeFw,irisR);
+  procEye=mix(procEye,vec3f(0.0010,0.0009,0.0011),pupilMask);
+
   let eyeDu=eyeDuRaw;
   let eyeDv=eyeDvRaw;
   let blinkT=crewEyeBlink(F.camPos.w,v.coverage.z);
   let lidArch=-0.08*eyeDu*eyeDu;
   let lidEdge=mix(0.44,-0.36,blinkT)+lidArch;
   let lidCov=smoothstep(lidEdge-0.035,lidEdge+0.030,eyeDv);
-  let staticUpperAO=smoothstep(0.04,0.34,eyeDv-lidArch*0.5);
-  let lowerCornerAO=smoothstep(0.18,0.48,-eyeDv)*0.24;
+  let staticUpperAO=smoothstep(0.08,0.38,eyeDv-lidArch*0.5);
+  let lowerCornerAO=smoothstep(0.20,0.50,-eyeDv)*0.18;
   let dLash=(eyeDv-(lidEdge-0.045))/0.055;
   let blinkLashSh=exp(-(dLash*dLash))*smoothstep(0.02,0.25,blinkT);
-  let eyeLidAO=1.0-clamp(staticUpperAO*0.56+lowerCornerAO+blinkLashSh*0.48,0.0,0.75);
+  // Subtle static upper-lash fringe shadow across upper sclera/iris
+  let staticLashSh=exp(-(((eyeDv-(0.34+lidArch))/0.070)*((eyeDv-(0.34+lidArch))/0.070)))*0.16;
+  let eyeLidAO=1.0-clamp(staticUpperAO*0.38+staticLashSh+lowerCornerAO+blinkLashSh*0.48,0.0,0.68);
   let dCrease=(eyeDv-(lidEdge+0.015))/0.035;
   let lidCrease=exp(-(dCrease*dCrease));
   let lidSkinBase=select(select(actor.skin.rgb,crewWear[3u].rgb,hasBakedCloth),v.bioSkin.rgb,hasBio);
-  let lidSkin=max(lidSkinBase*(0.88-0.26*lidCrease),vec3f(0.008));
+  let lidSkin=max(lidSkinBase*(0.76-0.22*lidCrease),vec3f(0.008));
   let eyeAlbedo=mix(procEye*eyeLidAO,lidSkin,lidCov);
   let eyeOpen=1.0-lidCov;
   let eyeSky=textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),${ENV_MIPS - 1}.0).rgb;
   let eyeSea=textureSampleLevel(envCube,sampC,normalize(vec3f(eyeN.x,-0.65,eyeN.z)),${ENV_MIPS - 1}.0).rgb;
-  // Orbital bony socket ambient occlusion keeps eyes deeply nested instead of glowing in full sky radiance
-  // (softened gently on children whose shallow infant/child orbits catch brighter daylight!).
-  let eyeAmb=vesselAmbient(eyeN,eyeSky,eyeSea)*mix(1.0,mix(0.52,0.72,childSh)*eyeLidAO+0.10,eyeOpen);
-  let eyeRough=mix(0.11,0.84,lidCov);
-  let eyeF0=mix(vec3f(0.025),vec3f(0.020),lidCov);
-  // Bounded wet corneal specular + razor-sharp pinpoint catchlight (clamped so HDR never blows bloom over the pupil!).
-  let eyeSpec=min(eyeDirect*vesselSpecular(eyeN,eyeView,eyeSun,eyeRough,eyeF0)*eyeNdl*mix(1.0,eyeLidAO,eyeOpen)*0.28,vec3f(0.45));
-  let catchlight=min(eyeDirect*pow(max(eyeNdh,1e-4),640.0)*0.45*eyeNdl*eyeOpen*eyeLidAO,vec3f(1.25));
-  // Subtle non-milky corneal sky glint (kept dim over pupil so zero cataract veil!).
-  let eyeFres=vesselEnvironment(eyeN,eyeView,0.08,vec3f(0.025));
-  let eyeRefl=min(textureSampleLevel(envCube,sampC,reflect(-eyeView,eyeN),0.35).rgb*eyeFres*0.10*eyeOpen*eyeLidAO*F.windP[1].w,vec3f(0.12));
-  // Subtle glistening wet tear-duct meniscus along the lower lid rim.
-  let dMen=(eyeDv+0.255)/0.055;
+  let eyeAmb=vesselAmbient(eyeN,eyeSky,eyeSea)*mix(1.0,mix(0.64,0.82,childSh)*eyeLidAO+0.14,eyeOpen);
+  // Ultra-glossy wet corneal dome specular (rough 0.020 over cornea, 0.052 over wet sclera, 0.84 on closed eyelid!)
+  let wetCorneaN=normalize(mix(eyeN,corneaN,eyeOpen));
+  let eyeRough=mix(mix(0.052,0.020,corneaDomeW),0.84,lidCov);
+  let eyeF0=mix(vec3f(0.036),vec3f(0.020),lidCov);
+  let corneaNdl=max(dot(wetCorneaN,eyeSun),0.0);
+  let corneaHVec=eyeSun+eyeView;
+  let corneaH=select(wetCorneaN,normalize(corneaHVec),dot(corneaHVec,corneaHVec)>1e-6);
+  let corneaNdh=max(dot(wetCorneaN,corneaH),0.0);
+  let eyeSpec=min(eyeDirect*vesselSpecular(wetCorneaN,eyeView,eyeSun,eyeRough,eyeF0)*corneaNdl*mix(1.0,eyeLidAO,eyeOpen)*0.36,vec3f(0.60));
+  let catchlight=min(eyeDirect*pow(max(corneaNdh,1e-4),860.0)*0.75*corneaNdl*eyeOpen*eyeLidAO,vec3f(1.65));
+  // Crisp sky-window wet corneal reflection + upper-hemisphere catchlight (keeps eyes glossy & alive even in brow shade!)
+  let eyeFres=vesselEnvironment(wetCorneaN,eyeView,0.025,vec3f(0.036));
+  let eyeReflDir=reflect(-eyeView,wetCorneaN);
+  let skyCatchMask=smoothstep(0.18,0.62,eyeReflDir.y)*corneaDomeW*eyeOpen;
+  let skyCatch=eyeSky*pow(max(eyeReflDir.y,0.0),6.0)*0.45*skyCatchMask;
+  let pupilDamp=1.0-pupilMask*0.28;
+  let eyeRefl=min((textureSampleLevel(envCube,sampC,eyeReflDir,0.05).rgb*eyeFres*0.28*pupilDamp+skyCatch)*eyeOpen*eyeLidAO*F.windP[1].w,vec3f(0.38));
+  // Glistening wet lower-lid tear-duct meniscus line
+  let dMen=(eyeDv+0.255)/0.048;
   let meniscus=exp(-(dMen*dMen))*(1.0-smoothstep(0.45,0.72,abs(eyeDu)))*eyeOpen;
-  let tearSpec=min(eyeDirect*pow(max(eyeNdh,1e-4),96.0)*0.08*eyeNdl+eyeSky*0.035,vec3f(0.35))*meniscus;
-  let eyeLit=eyeAlbedo*(eyeDirect*(eyeNdl/3.14159265)*mix(1.0,0.76,eyeOpen)+eyeAmb)+eyeSpec+catchlight+eyeRefl+tearSpec
-    +lunarSurface(eyeN,eyeView,eyeAlbedo,eyeRough,eyeF0,sunVis[1]*lunarShadowVisibility(eyeShadow))
-    +lightningSurface(eyeN,eyeView,eyeAlbedo,eyeRough)+gunFlashSurface(v.world,eyeN,eyeView,eyeAlbedo,eyeRough)
-    +worldFireSurface(v.world,eyeN,eyeView,eyeAlbedo,eyeRough);
+  let tearSpec=min(eyeDirect*pow(max(corneaNdh,1e-4),140.0)*0.12*corneaNdl+eyeSky*0.048,vec3f(0.42))*meniscus;
+  let eyeDiffNdl=mix(eyeNdl,max(dot(irisDishN,eyeSun),0.0),irisMask*eyeOpen);
+  let eyeLit=eyeAlbedo*(eyeDirect*(eyeDiffNdl/3.14159265)*mix(1.0,0.84,eyeOpen)+eyeAmb)+eyeSpec+catchlight+eyeRefl+tearSpec
+    +lunarSurface(wetCorneaN,eyeView,eyeAlbedo,eyeRough,eyeF0,sunVis[1]*lunarShadowVisibility(eyeShadow))
+    +lightningSurface(wetCorneaN,eyeView,eyeAlbedo,eyeRough)+gunFlashSurface(v.world,wetCorneaN,eyeView,eyeAlbedo,eyeRough)
+    +worldFireSurface(v.world,wetCorneaN,eyeView,eyeAlbedo,eyeRough);
   return vec4f(continuumAir(select(skinLit,eyeLit,isEye),v.world)+vec3f(crewContinuumTouch()),1.0);
 }
 `;
@@ -2275,9 +2550,11 @@ export const CREW_CONTINUUM_MATERIAL = Object.freeze({
 @group(0) @binding(15) var crewAlbedo:texture_2d<f32>;
 @group(0) @binding(16) var crewAlbedoSampler:sampler;
 @group(0) @binding(17) var<uniform> crewWear:array<vec4f,${CREW_CONTINUUM_WEAR_VEC4S}>;
+@group(0) @binding(18) var skinDetailTex:texture_2d<f32>;
+@group(0) @binding(19) var skinDetailSampler:sampler;
 `,
   core: false, data: Object.freeze({ group: 2, binding: 0 }),
-  varyings: Object.freeze([['uv', 'vec2f'], ['tone', 'vec4f'], ['bodyPos', 'vec3f'], ['wet', 'vec2f'], ['look', 'vec4u', true], ['hurt', 'vec4f', true], ['bioSkin', 'vec4f', true], ['bioIrisA', 'vec4f', true], ['bioIrisB', 'vec4f', true]].map(Object.freeze)),
+  varyings: Object.freeze([['uv', 'vec2f'], ['tone', 'vec4f'], ['bodyPos', 'vec3f'], ['wet', 'vec2f'], ['look', 'vec4u', true], ['hurt', 'vec4f', true], ['bioSkin', 'vec4f', true], ['bioIrisA', 'vec4f', true], ['bioIrisB', 'vec4f', true], ['facsW', 'vec4f', true]].map(Object.freeze)),
   wgsl: crewContinuumMaterialWGSL, salt: 20,
   // Sleeves, collars and hems are open shells, lit from whichever side is seen.
   cullMode: 'none', air: true, capture: true, visibility: true,
@@ -2330,9 +2607,10 @@ fn crewHairHash(v:u32)->u32 {
   let personGone=(rec.tag.x&CONTINUUM_GONE)!=0u||headSph.w<0.0;
   let baseFlags=rec.tag.x&(~65535u)&(~CONTINUUM_GONE);
   if(personGone){
-    let dead=ContinuumRecord(rec.place,rec.turn,vec4u(baseFlags|CONTINUUM_GONE,at,rec.tag.z*2u,0u),vec4u(rec.spare.x,0u,0u,0u));
-    hairRecords[person*2u]=dead;
-    hairRecords[person*2u+1u]=dead;
+    let dead=ContinuumRecord(rec.place,rec.turn,vec4u(baseFlags|CONTINUUM_GONE,at,rec.tag.z*3u,0u),vec4u(rec.spare.x,0u,0u,0u));
+    hairRecords[person*3u]=dead;
+    hairRecords[person*3u+1u]=dead;
+    hairRecords[person*3u+2u]=dead;
     return;
   }
 
@@ -2445,12 +2723,18 @@ fn crewHairHash(v:u32)->u32 {
 
   let sFlags=select(baseFlags|scalpType,baseFlags|CONTINUUM_GONE,scalpGone);
   let bFlags=select(baseFlags|beardType,baseFlags|CONTINUUM_GONE,beardGone);
+  // Physical 3D curved eyelashes + layered directional 3D eyebrows (type 12 male, type 13 female), worn by every person!
+  let lbType=select(12u,13u,bodyFemale);
+  let lbFlags=baseFlags|lbType;
+  let lbFit=0x20000000u|select(0u,0x10000000u,bodyFemale);
   // Clear bodyInset (bit 17), preserve HUMAN_GENOME_PHENO_BIT (bit 18), and set HUMAN_MORPH_HAIR_STRAND_BIT (bit 19).
   let cleanW=(rec.spare.w&(~(1u<<17u)))|(1u<<19u);
   let scalpFit=select(crewHairInfo.counts.y,0u,bodyFemale&&!hairMeshIsFemale);
   let beardFit=crewHairInfo.counts.z;
-  hairRecords[person*2u]=ContinuumRecord(vec4f(rec.place.xyz+scalpDelta,scale),rec.turn,vec4u(sFlags,at,identity*2u,reachWord),vec4u(slot,select(scalpType,scalpFit,scalpFit!=0u),rec.spare.z,cleanW));
-  hairRecords[person*2u+1u]=ContinuumRecord(vec4f(rec.place.xyz+beardDelta,scale),rec.turn,vec4u(bFlags,at,identity*2u+1u,reachWord),vec4u(slot,select(beardType,beardFit,beardFit!=0u),rec.spare.z,cleanW));
+  let lbReachWord=bitcast<u32>(0.06f);
+  hairRecords[person*3u]=ContinuumRecord(vec4f(rec.place.xyz+scalpDelta,scale),rec.turn,vec4u(sFlags,at,identity*3u,reachWord),vec4u(slot,select(scalpType,scalpFit,scalpFit!=0u),rec.spare.z,cleanW));
+  hairRecords[person*3u+1u]=ContinuumRecord(vec4f(rec.place.xyz+beardDelta,scale),rec.turn,vec4u(bFlags,at,identity*3u+1u,reachWord),vec4u(slot,select(beardType,beardFit,beardFit!=0u),rec.spare.z,cleanW));
+  hairRecords[person*3u+2u]=ContinuumRecord(vec4f(rec.place.xyz,scale),rec.turn,vec4u(lbFlags,at,identity*3u+2u,lbReachWord),vec4u(slot,lbFit,rec.spare.z,cleanW));
 }
 `;
 }
@@ -2565,13 +2849,18 @@ fn hairContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
     let tr=vec4f(tLocal,0.0)*mHead;
     if(length(tr)>1e-4){tWorld=normalize(tr);}
   }
+  // Keep strand tangent strictly orthogonal to the fully-skinned & wind-bent surface normal so Marschner specular
+  // bands align accurately across neck/shoulder drape, beard jaw motion, and eyelid blinks!
+  let tOrtho=tWorld-s.normal*dot(tWorld,s.normal);
+  if(dot(tOrtho,tOrtho)>1e-5){tWorld=normalize(tOrtho);}
   (*v).fiberT=tWorld;
   (*v).strand=vec4f(along,crossV,lockTone,seedPhase);
+  let isLashBrow=(s.record.spare.y&0x20000000u)!=0u;
   let hasPheno=(s.record.spare.w&${HUMAN_GENOME_PHENO_BIT >>> 0}u)!=0u;
   // Anatomical early-silvering zones: anterior temples & facial hair/beards silver earlier than the crown!
   let templeW=smoothstep(0.042,0.068,abs(s.local.x))*smoothstep(-0.045,0.025,s.local.z)*(1.0-smoothstep(1.68,1.74,s.local.y));
   let beardW=smoothstep(0.018,0.045,s.local.z)*(1.0-smoothstep(1.56,1.62,s.local.y));
-  let earlyZone=max(templeW*0.85,beardW);
+  let earlyZone=select(max(templeW*0.85,beardW),0.25,isLashBrow);
   if(hasPheno&&count>0u){
     let pBase=data+1u+count*4u;
     let p11=continuumPoses[pBase+11u];
@@ -2579,54 +2868,102 @@ fn hairContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
     let grayRaw=clamp(p11.w,0.0,1.0);
     let grayZone=clamp(grayRaw*(1.0+0.42*earlyZone)+0.14*earlyZone*smoothstep(0.04,0.30,grayRaw),0.0,1.0);
     (*v).tone=crewNaturalHairPigment(p11.rgb);
-    (*v).bioHair=vec4f(p12.x,p12.y,grayZone,1.0);
+    let browPacked=1.0+clamp(p12.z,0.0,1.0);
+    (*v).bioHair=vec4f(p12.x,p12.y,grayZone,select(browPacked,-browPacked,isLashBrow));
   }else{
     let elderness=f32((s.record.spare.w>>8u)&255u)*(1.0/255.0);
     let grayRaw=smoothstep(0.12,0.95,elderness);
     let grayZone=clamp(grayRaw*(1.0+0.42*earlyZone)+0.14*earlyZone*smoothstep(0.04,0.30,grayRaw),0.0,1.0);
     (*v).tone=baseHair;
-    (*v).bioHair=vec4f(0.35,0.5,grayZone,0.0);
+    (*v).bioHair=vec4f(0.35,0.5,grayZone,select(1.5,-1.5,isLashBrow));
   }
   let mBase=crewMoistureBase(actor.hair.w);
   (*v).wet=moisture[mBase+3u];
 }
+fn hairStrandHash(idx:f32,seed:f32)->f32 {
+  return fract(sin(idx*127.1+seed*311.7)*43758.5453);
+}
 fn hairContinuumCoverage(v:ContinuumVarying,front:bool)->u32 {
-  // Uniform control flow: measure cross-ribbon screen-space width before any early return so thin ribbons at 2-6 m
-  // preserve full visual volume instead of eroding into sparse see-through fuzz.
+  // Uniform control flow: measure cross-ribbon screen-space width before any early return so thin fibers at mid-distance
+  // preserve full visual volume while close-up ribbons split cleanly into fine individual hair strands (zero discard!).
   let crossFw=max(fwidth(v.strand.y),1e-4);
-  // Past far-shell range, dissolve cleanly onto the body's hair-colored scalp under-coat rather than drawing a flat
-  // billboard splat over the head. Both scalp and beard far shells are voxel-wrapped directly from the real 3D strands.
   if(v.coverage.x==CONTINUUM_SPLAT_ENTRY){return 0u;}
+  let isLashBrow=v.bioHair.w<0.0;
+  // Dissolve tiny physical 3D eyelashes & brows cleanly past ~3.2 m (never draw a far proxy blob over eyes!).
+  if(isLashBrow&&v.coverage.x!=CONTINUUM_CLUSTER_ENTRY){return 0u;}
   if(v.coverage.x!=CONTINUUM_CLUSTER_ENTRY){return 0xffffffffu;}
   let along=clamp(v.strand.x,0.0,1.0);
-  // Keep scalp under-cap (along ~= 0.06, crossV == 0) and immediate follicle roots 100% solid.
-  if(along<0.07){return 0xffffffffu;}
+  // Keep scalp under-cap (along ~= 0.06) and immediate follicle roots 100% solid so zero bald gaps flash!
+  if(!isLashBrow&&along<0.07){return 0xffffffffu;}
   let crossV=clamp(v.strand.y,-1.0,1.0);
   let absCross=abs(crossV);
+  let lockTone=v.strand.z;
   let seedPhase=v.strand.w;
-  // Multi-fiber cross-ribbon striations driving deterministic MSAA @builtin(sample_mask) coverage (zero discard!):
-  // splits fine ribbons up close into lush parallel fibers while filling solid as ribbons narrow past ~3 px wide.
-  let wobble=sin(along*12.0+seedPhase*6.2831853)*0.11+cos(along*23.0-seedPhase*9.424778)*0.04;
-  let uFiber=crossV+wobble;
-  let fCell=fract((uFiber*0.5+0.5)*5.5+seedPhase*3.7);
-  let fiberCore=1.0-smoothstep(0.18,0.48,abs(fCell-0.5));
-  let subFiber=0.5+0.5*sin(uFiber*34.5575+seedPhase*6.2831853+along*3.2);
-  let fiberDensity=clamp(0.46+0.42*fiberCore+0.18*subFiber,0.0,1.0);
-  let rootSolid=1.0-smoothstep(0.07,0.26,along);
-  let edgeMask=1.0-smoothstep(0.54+0.34*fiberDensity,1.02,absCross);
-  let tipEnd=0.72+0.28*fiberDensity;
-  let tipMask=1.0-smoothstep(tipEnd-0.18,tipEnd+0.04,along);
-  let midCarve=mix(1.0,0.64+0.36*fiberDensity,smoothstep(0.22,0.68,along)*smoothstep(0.24,0.78,absCross));
-  let thinFill=smoothstep(0.20,0.65,crossFw);
-  let tipPreserve=1.0-smoothstep(0.88,1.02,along);
-  let baseAlpha=clamp(max(rootSolid,edgeMask*tipMask*midCarve),0.0,1.0);
-  let alpha=mix(baseAlpha,max(baseAlpha,0.96*tipPreserve),thinFill);
+  if(isLashBrow){
+    let isEyelash=lockTone<0.35;
+    let browFull=clamp(abs(v.bioHair.w)-1.0,0.0,1.0);
+    if(isEyelash){
+      // Individual curved physical eyelash filament: crisp tapered needle tip, AA-preserved at sub-pixel widths
+      let lashEdge=1.0-smoothstep(0.42,0.96,absCross);
+      let lashTip=1.0-smoothstep(0.76,1.02,along);
+      let subPxBoost=smoothstep(0.35,0.95,crossFw);
+      let lashA=clamp(mix(lashEdge*lashTip,max(lashEdge*lashTip,0.86*lashTip),subPxBoost),0.0,1.0);
+      if(lashA>=0.995){return 0xffffffffu;}
+      let lSeed=v.coverage.z*0x9e3779b9u+u32(seedPhase*255.0)*2654435761u+17u;
+      return continuumSamples(lashA,v.position.xy,v.coverage.w,lSeed);
+    }
+    // Physical 3D eyebrow hair: genome browFull modulates fullness & sparse-brow thinning smoothly!
+    let browKeep=smoothstep(clamp(0.44-browFull*0.44,0.0,0.45),clamp(0.62-browFull*0.44,0.08,0.65),seedPhase);
+    let browRoot=smoothstep(0.0,0.14,along);
+    let browTip=1.0-smoothstep(0.68+0.24*browFull,1.02,along);
+    let browEdge=1.0-smoothstep(0.32+0.32*browFull,0.98,absCross);
+    let browA=clamp(browKeep*browEdge*browTip*(0.45+0.55*browRoot),0.0,1.0);
+    if(browA>=0.995){return 0xffffffffu;}
+    let bSeed=v.coverage.z*0x9e3779b9u+u32(seedPhase*255.0)*2654435761u+53u;
+    return continuumSamples(browA,v.position.xy,v.coverage.w,bSeed);
+  }
+  // GTA VI / MetaHuman Layered Coverage:
+  //   - Layer 0/1 main cohesive locks (lockTone <= 0.86): solid interior core across mid-length so bright sky NEVER
+  //     bleeds through as noisy 4x MSAA static fuzz, feathering cleanly into staggered individual fine micro-fibers
+  //     along outer lock margins and tapered tips (while hairContinuumShade renders all 8-12 individual strands with
+  //     deep inter-strand grooves & Marschner glints across 100% of every lock!).
+  //   - Layer 2 wispy silhouette flyaways & hairline baby-hairs (lockTone > 0.86): full inter-fiber air gaps for airy wisps!
+  let isWisp=lockTone>0.86;
+  let curlK=clamp(v.bioHair.x,0.0,1.0);
+  let caliber=clamp(v.bioHair.y,0.0,1.0);
+  let numStrands=mix(11.0,7.5,caliber);
+  let wobble=sin(along*mix(9.0,22.0,curlK)+seedPhase*6.2831853)*mix(0.07,0.18,curlK)+cos(along*18.0-seedPhase*9.424778)*0.03;
+  let tipFan=1.0+0.12*along*along;
+  let uCard=(crossV+wobble)*tipFan;
+  let sCoord=(uCard*0.5+0.5)*numStrands+seedPhase*4.31;
+  let sId=floor(sCoord);
+  let sFrac=fract(sCoord)-0.5;
+  let sHash=hairStrandHash(sId,seedPhase);
+  let sHash2=hairStrandHash(sId+19.3,seedPhase+0.37);
+  // Staggered per-fiber lengths so every lock terminates in fine feathered individual hair points!
+  let fiberTip=select(0.62+0.38*sHash,0.46+0.54*sHash,isWisp);
+  let fiberTipMask=1.0-smoothstep(fiberTip-0.16,fiberTip+0.03,along);
+  let strandHalfW=select(mix(0.32,0.44,caliber),mix(0.22,0.34,caliber),isWisp)*mix(0.78,1.16,sHash2)*(1.0-0.25*along);
+  let fiberCore=1.0-smoothstep(strandHalfW*0.42,strandHalfW+0.12,abs(sFrac));
+  let cardEnv=1.0-smoothstep(0.66,1.01,absCross);
+  // Solid interior body on main volume locks (eliminating MSAA pepper-static cloud!) while outer edges & tips feather cleanly
+  let coreBody=(1.0-smoothstep(0.46,0.74,absCross))*(1.0-smoothstep(0.54,0.82,along));
+  let rootSolid=1.0-smoothstep(0.07,0.22,along);
+  let lockAlpha=select(clamp(max(max(coreBody,rootSolid*cardEnv),fiberCore*fiberTipMask*cardEnv),0.0,1.0),clamp(fiberCore*fiberTipMask*cardEnv*smoothstep(0.0,0.16,along)*0.82,0.0,1.0),isWisp);
+  let closeAlpha=lockAlpha;
+  // Energy-preserving mid-range consolidation: only fill solid once ribbon narrows below ~4.5 px on screen
+  let thinFill=smoothstep(0.40,0.92,crossFw);
+  let tipPreserve=1.0-smoothstep(0.76,1.02,along);
+  let midSolid=cardEnv*tipPreserve*select(mix(0.80,0.96,caliber),0.42,isWisp);
+  let alpha=mix(closeAlpha,max(closeAlpha,midSolid),thinFill);
   if(alpha>=0.995){return 0xffffffffu;}
-  let hairSeed=v.coverage.z*0x9e3779b9u+u32(clamp(seedPhase,0.0,1.0)*255.0)*2654435761u+97u;
+  // Interleaved gradient noise salt breaks up MSAA dithering into silky hair strands!
+  let ign=fract(52.9829189*fract(dot(v.position.xy,vec2f(0.06711056,0.00583715))));
+  let hairSeed=v.coverage.z*0x9e3779b9u+u32(clamp(seedPhase+ign*0.25,0.0,1.0)*255.0)*2654435761u+97u;
   return continuumSamples(alpha,v.position.xy,v.coverage.w,hairSeed);
 }
 fn hairContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
-  var n=normalize(select(-v.normal,v.normal,front));
+  var nGeom=normalize(select(-v.normal,v.normal,front));
   var T=v.fiberT;
   let tl=length(T);
   T=select(vec3f(0.0,-1.0,0.0),T/max(tl,1e-4),tl>1e-4);
@@ -2634,88 +2971,129 @@ fn hairContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let crossV=clamp(v.strand.y,-1.0,1.0);
   let lockTone=v.strand.z;
   let seedPhase=v.strand.w;
+  let isLashBrow=v.bioHair.w<0.0;
+  let isEyelash=isLashBrow&&lockTone<0.35;
+  let isEyebrow=isLashBrow&&!isEyelash;
 
-  // Dense multi-frequency individual hair-fiber striations modulated by genomic curl/kink (1A straight -> 4C coiled).
-  let B=normalize(cross(n,T)+vec3f(1e-5,0.0,0.0));
+  // Per-micro-strand cylindrical fiber normals & individual strand melanin ID (replaces old chunky noodle normal bulge!).
+  let B=normalize(cross(nGeom,T)+vec3f(1e-5,0.0,0.0));
   let curlK=clamp(v.bioHair.x,0.0,1.0);
-  let wobble=sin(along*mix(12.0,38.0,curlK)+seedPhase*6.2831853)*mix(0.16,0.44,curlK);
-  let uFiber=crossV+wobble;
-  let du=max(fwidth(uFiber),1e-4);
-  let band1=1.0-smoothstep(0.08,0.28,du);
-  let band2=1.0-smoothstep(0.035,0.14,du);
-  let band3=1.0-smoothstep(0.018,0.075,du);
-  let micro=sin(uFiber*28.27+seedPhase*6.2831853)*band1;
-  let micro2=sin(uFiber*62.83-seedPhase*12.566+along*4.0)*band2;
-  let micro3=sin(uFiber*113.10+seedPhase*18.85-along*7.5)*band3;
+  let caliber=clamp(v.bioHair.y,0.0,1.0);
+  let numStrands=select(mix(11.0,7.5,caliber),3.0,isLashBrow);
+  let wobble=select(sin(along*mix(9.0,24.0,curlK)+seedPhase*6.2831853)*mix(0.08,0.22,curlK)+cos(along*19.0-seedPhase*9.424778)*0.035,0.0,isLashBrow);
+  let uCard=(crossV+wobble)*(1.0+0.15*along*along);
+  let du=max(fwidth(uCard),1e-4);
+  let sCoord=(uCard*0.5+0.5)*numStrands+seedPhase*4.31;
+  let sId=floor(sCoord);
+  let sFrac=fract(sCoord)*2.0-1.0; // -1..+1 across EACH individual micro-strand!
+  let sHash=hairStrandHash(sId,seedPhase);
+  let sHash2=hairStrandHash(sId+7.1,seedPhase+0.53);
+  let bandStrand=1.0-smoothstep(0.04,0.22,du*numStrands*0.25);
+  let bandFine=1.0-smoothstep(0.02,0.10,du*numStrands*0.25);
+  let fineGroove=sin(sCoord*18.8495+along*5.0+sHash*6.283)*bandFine;
   let edgeFluff=smoothstep(0.55,1.0,abs(crossV));
-  n=normalize(n+B*(crossV*0.34+micro*0.20+micro2*0.11+micro3*0.055));
+  // Micro-strand cylindrical curvature per individual fiber (zero fat macaroni ridge across the whole card!)
+  let strandBump=(sFrac*0.34*bandStrand+fineGroove*0.09)*select(1.0,0.35,isLashBrow);
+  let n=normalize(nGeom+B*strandBump);
 
-  // Root-to-tip melanin variation, deep follicle/parting & nape cavity AO, sub-strand striations, salt-and-pepper -> luminous silver-white!
-  let rootAO=mix(0.24,1.0,smoothstep(0.0,0.34,along))*mix(0.70,1.0,smoothstep(-0.68,0.18,n.y));
-  let fiberShade=0.84+0.12*micro+0.07*micro2+0.04*micro3-edgeFluff*0.08;
-  let lockVar=mix(0.66,1.36,lockTone)*fiberShade;
+  // Deep volumetric root-to-tip & inner-layer self-shadowing (Dual Scattering depth proxy) + per-strand melanin variation.
+  let rootAO=select(mix(0.28,1.0,smoothstep(0.0,0.32,along))*mix(0.68,1.0,smoothstep(-0.68,0.20,nGeom.y)),mix(0.65,1.0,along),isLashBrow);
+  let strandValVar=mix(0.84,1.18,sHash)*mix(0.92,1.08,1.0-sFrac*sFrac*bandStrand);
+  let lockVar=select(mix(0.72,1.28,lockTone)*strandValVar*(1.0-edgeFluff*0.06),mix(0.86,1.14,sHash),isLashBrow);
   let silverCol=vec3f(0.76,0.75,0.72);
   let grayAmt=clamp(v.bioHair.z,0.0,1.0);
-  let strandRoll=fract(lockTone*0.58+seedPhase*0.42+0.18*sin(uFiber*19.0+seedPhase*11.0));
-  let pepperMask=smoothstep(clamp(1.0-grayAmt*1.25-0.08,0.0,1.0),clamp(1.0-grayAmt*0.72+0.12,0.0,1.0),strandRoll);
-  let silverMix=clamp(mix(grayAmt*0.62,1.0,pepperMask)*smoothstep(0.01,0.14,grayAmt)*0.95+smoothstep(0.72,1.0,grayAmt)*0.18,0.0,0.96);
-  let hairBaseRgb=mix(v.tone,silverCol,silverMix);
+  // Individual micro-strand salt-and-pepper silvering!
+  let strandRoll=fract(lockTone*0.42+sHash*0.44+seedPhase*0.14);
+  let pepperMask=smoothstep(clamp(1.0-grayAmt*1.25-0.06,0.0,1.0),clamp(1.0-grayAmt*0.72+0.10,0.0,1.0),strandRoll);
+  let silverMix=select(clamp(mix(grayAmt*0.58,1.0,pepperMask)*smoothstep(0.01,0.14,grayAmt)*0.95+smoothstep(0.72,1.0,grayAmt)*0.18,0.0,0.96),0.0,isEyelash);
+  var hairBaseRgb=mix(v.tone,silverCol,silverMix);
+  if(isEyelash){
+    // Eyelashes: rich dark velvet-espresso keratin (slightly darker than brows even on light-haired people)
+    hairBaseRgb=mix(vec3f(0.016,0.013,0.011),min(v.tone*0.35,vec3f(0.045,0.032,0.022)),0.35);
+  }else if(isEyebrow){
+    hairBaseRgb=hairBaseRgb*0.76;
+  }
   let tipRedDamp=1.0-smoothstep(1.80,3.10,hairBaseRgb.r/max(hairBaseRgb.g,0.008))*0.68;
   let tipTarget=mix(vec3f(1.06,1.04,0.98),vec3f(1.18,1.09,0.94),tipRedDamp);
-  let tipWarm=mix(mix(vec3f(1.0),tipTarget,along*along*0.48),vec3f(1.0),silverMix*0.78);
+  let tipWarm=select(mix(mix(vec3f(1.0),tipTarget,along*along*0.44),vec3f(1.0),silverMix*0.78),vec3f(1.0),isLashBrow);
   let wet=clamp(v.wet,vec2f(0.0),vec2f(1.0));
-  let albedo=clamp(hairBaseRgb*lockVar*tipWarm*mix(1.0,0.62,wet.x),vec3f(0.005),vec3f(0.94));
+  let albedo=clamp(hairBaseRgb*lockVar*tipWarm*mix(1.0,0.58,wet.x),vec3f(0.005),vec3f(0.94));
 
   let sun=F.sunDir.xyz;
-  let shadowSample=vesselShadow(v.world,n);
+  let shadowSample=vesselShadow(v.world,nGeom);
   let direct=sunIlluminance()*sunVis[0]*step(0.0,sun.y)*solarShadowVisibility(shadowSample);
   let sky=textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),${ENV_MIPS - 1}.0).rgb;
-  let sea=textureSampleLevel(envCube,sampC,normalize(vec3f(n.x,-0.65,n.z)),${ENV_MIPS - 1}.0).rgb;
+  let sea=textureSampleLevel(envCube,sampC,normalize(vec3f(nGeom.x,-0.65,nGeom.z)),${ENV_MIPS - 1}.0).rgb;
   let ambient=vesselAmbient(n,sky,sea)*rootAO;
   let view=normalize(F.camPos.xyz-v.world);
-  let hVec=sun+view;
-  let H=select(n,normalize(hVec),dot(hVec,hVec)>1e-6);
   let ndl=dot(n,sun);
   let ndv=max(dot(n,view),0.0);
   let fresBase=max(1.0-ndv,0.0);
-  let fresRim=pow(max(fresBase,1e-4),3.5);
   let fres2=fresBase*fresBase;
 
-  // True Marschner Dual-Lobe Anisotropic Hair Optics:
-  //   R   (Primary cuticle reflection): root-shifted tangent, crisp white-tinted Fresnel sheen + per-strand shimmer breakup
-  //   TRT (Secondary internal reflection): tip-shifted tangent, broader exponent, richly tinted by melanin/albedo
-  //   TT  (Backlit rim transmission): physical forward-scattering glow through hair edges & tips
-  let shiftR=-0.08+0.045*(seedPhase-0.5)+0.025*micro;
-  let shiftTRT=0.13+0.04*(lockTone-0.5);
-  let T1=normalize(T+n*shiftR);
-  let T2=normalize(T+n*shiftTRT);
-  let tdH1=clamp(dot(T1,H),-1.0,1.0);
-  let tdH2=clamp(dot(T2,H),-1.0,1.0);
-  let sinTH1=sqrt(max(0.0,1.0-tdH1*tdH1));
-  let sinTH2=sqrt(max(0.0,1.0-tdH2*tdH2));
-  let atten=smoothstep(-0.22,0.42,ndl)*rootAO;
-  let rootSpecMask=smoothstep(0.08,0.28,along);
-  let shimmerR=0.58+0.42*smoothstep(-0.3,0.7,micro);
-  let expR=mix(mix(56.0,18.0,curlK),mix(112.0,46.0,curlK),wet.y)*mix(0.80,1.24,seedPhase);
-  let fresR=mix(0.017,0.054,wet.y)*(0.80+0.35*fresRim);
-  let specR=mix(vec3f(1.0,0.97,0.92),max(albedo*2.2,vec3f(0.18)),0.28)*(pow(max(sinTH1,1e-4),expR)*fresR*shimmerR*rootSpecMask*atten);
-  let tintTRT=pow(max(albedo,vec3f(0.015)),vec3f(0.75))*1.32;
-  let specTRT=pow(max(sinTH2,1e-4),20.0)*0.050*atten*rootSpecMask*(1.0-wet.x*0.30)*tintTRT;
+  // GTA VI / Frostbite / Marschner Physical Hair Optics (R + TRT + TT + Dual Scattering):
+  // Longitudinal & azimuthal scattering angles in the cylindrical hair fiber frame around tangent T:
+  let sinTi=clamp(dot(T,sun),-0.995,0.995);
+  let sinTo=clamp(dot(T,view),-0.995,0.995);
+  let thetaI=asin(sinTi);
+  let thetaO=asin(sinTo);
+  let thetaH=0.5*(thetaI+thetaO);
+  let thetaD=0.5*(thetaO-thetaI);
+  let cosTd=max(cos(thetaD),0.12);
+  let sPerp=sun-T*sinTi;
+  let vPerp=view-T*sinTo;
+  let spL=length(sPerp);
+  let vpL=length(vPerp);
+  let cosPhi=select(1.0,clamp(dot(sPerp,vPerp)/max(spL*vpL,1e-5),-1.0,1.0),spL>1e-4&&vpL>1e-4);
+  // Natural per-person + per-strand gloss variation (straight/smooth & wet hair gleam crisply; tight curls sparkle softly)
+  let personGloss=fract(f32(v.coverage.z)*0.38196601);
+  let sheenBoost=mix(0.78,1.38,personGloss)*mix(1.18,0.68,curlK)*mix(0.86,1.16,1.0-caliber);
+  // Cuticle scale tilt (alpha_R ~ -5.5 deg toward root, alpha_TRT ~ +8.5 deg toward tip) + per-strand tangent jitter
+  let shiftJitter=(sHash2-0.5)*0.075*bandStrand+(seedPhase-0.5)*0.045;
+  let alphaR=-0.095+shiftJitter;
+  let alphaTRT=0.148+shiftJitter*0.75;
+  let alphaTT=-0.045+shiftJitter*0.5;
+  let betaR=mix(mix(0.135,0.265,curlK),mix(0.078,0.165,curlK),wet.y)*mix(0.88,1.14,sHash);
+  let betaTRT=betaR*1.85;
+  let betaTT=betaR*1.10;
+  let dR=(thetaH-alphaR)/max(betaR,0.05);
+  let dTRT=(thetaH-alphaTRT)/max(betaTRT,0.08);
+  let dTT=(thetaH-alphaTT)/max(betaTT,0.06);
+  let mR=exp(-0.5*dR*dR)/(max(betaR,0.05)*2.5066);
+  let mTRT=exp(-0.5*dTRT*dTRT)/(max(betaTRT,0.08)*2.5066);
+  let mTT=exp(-0.5*dTT*dTT)/(max(betaTT,0.06)*2.5066);
+  // Azimuthal Fresnel & caustic lobes (N_R, N_TRT, N_TT)
+  let cosHalfPhi=sqrt(max(0.0,0.5*(1.0+cosPhi)));
+  let fresD=0.046+0.954*pow(clamp(1.0-cosTd*cosHalfPhi,0.0,1.0),5.0);
+  let nR=0.25*cosHalfPhi*fresD;
+  let nTRT=0.28+0.72*pow(cosHalfPhi,2.2);
+  let nTT=pow(max(0.0,0.5*(1.0-cosPhi)),3.0);
+  let atten=smoothstep(-0.24,0.36,ndl)*rootAO;
+  let rootSpecMask=select(smoothstep(0.06,0.22,along),0.65,isLashBrow);
+  let strandGlint=0.68+0.44*smoothstep(0.25,0.88,sHash2)*bandStrand;
+  // R lobe: crisp glossy cool/neutral cuticle sheen ("angel-ring" band across the hair crown & waves!)
+  let rGain=mix(0.44,0.88,wet.y)*sheenBoost*select(1.0,0.48,isLashBrow);
+  let specR=mix(vec3f(1.0,0.98,0.95),max(albedo*2.0,vec3f(0.24)),0.16)*(mR*nR*rGain*strandGlint*rootSpecMask*atten);
+  // TRT lobe: rich melanin-tinted secondary internal reflection giving chestnut/auburn/blonde/black depth!
+  let melaninTint=pow(max(albedo,vec3f(0.015)),vec3f(0.78))*1.55;
+  let trtGain=mix(0.075,0.048,wet.x)*mix(0.85,1.28,personGloss)*select(1.0,0.25,isLashBrow);
+  let specTRT=melaninTint*(mTRT*nTRT*trtGain*rootSpecMask*atten);
+  // TT lobe: backlit forward-scattered rim transmission through wispy edges & tips
+  let ttTint=pow(max(albedo,vec3f(0.012)),vec3f(0.72))*vec3f(1.26,1.04,0.84);
+  let transTT=ttTint*(mTT*nTT*rootAO*(0.16+0.48*along)*(0.45+0.55*edgeFluff)*0.22*select(1.0,0.20,isLashBrow));
 
-  // Multi-scattering diffuse + backlit rim transmission (TT) + subtle anisotropic environment reflection.
-  let wrapDiff=max(0.0,(ndl+0.35)/1.35)/3.14159265*rootAO;
-  let ttFwd=pow(max(clamp(dot(-sun,view),0.0,1.0),1e-4),3.2)*(0.18+0.42*along)*(0.45+0.55*edgeFluff);
-  let transTT=ttFwd*rootAO*pow(max(albedo,vec3f(0.012)),vec3f(0.78))*vec3f(1.22,1.02,0.84)*0.24;
-  let vPerp=view-T*dot(view,T);
-  let nAniso=normalize(mix(n,select(n,normalize(vPerp),dot(vPerp,vPerp)>1e-4),0.45));
-  let envMip=mix(5.0,2.8,wet.y);
-  let envFres=mix(0.008,0.028,wet.y)+0.016*(fres2*fres2);
-  let envSheen=textureSampleLevel(envCube,sampC,reflect(-view,nAniso),envMip).rgb*envFres*rootAO*rootSpecMask*mix(vec3f(1.0),tintTRT*0.75,0.45);
-  let rough=mix(0.82,0.46,wet.y);
-  let f0=vec3f(0.025);
+  // Dual Scattering local/global multi-bounce diffuse + crisp anisotropic environment sheen (sky/sun gleam in shade!)
+  let wrapDiff=max(0.0,(ndl+0.40)/1.40)/3.14159265*rootAO;
+  let multiBounce=pow(max(albedo,vec3f(0.015)),vec3f(0.74))*0.18*rootAO;
+  let nAniso=normalize(mix(n,select(n,normalize(vPerp),vpL>1e-4),0.52));
+  let envMip=mix(mix(2.6,3.8,curlK),1.2,wet.y);
+  let envFres=(mix(0.022,0.068,wet.y)*sheenBoost+0.028*(fres2*fres2))*select(1.0,0.35,isLashBrow);
+  let envSheen=textureSampleLevel(envCube,sampC,reflect(-view,nAniso),envMip).rgb*envFres*rootAO*rootSpecMask*mix(vec3f(1.0),melaninTint*0.72,0.35);
+  let rough=mix(mix(0.54,0.72,curlK),0.32,wet.y);
+  let f0=vec3f(0.036);
   let col=lunarSurface(n,view,albedo,rough,f0,sunVis[1]*lunarShadowVisibility(shadowSample))
     +lightningSurface(n,view,albedo,rough)+gunFlashSurface(v.world,n,view,albedo,rough)+worldFireSurface(v.world,n,view,albedo,rough)
-    +albedo*(direct*wrapDiff+ambient)+(direct/3.14159265)*(specR*2.4+specTRT*2.2+transTT)+envSheen*F.windP[1].w;
+    +(albedo+multiBounce)*(direct*wrapDiff+ambient)+(direct/3.14159265)*(specR+specTRT+transTT)+envSheen*F.windP[1].w;
   return vec4f(continuumAir(col,v.world)+vec3f(hairContinuumTouch()),1.0);
 }
 `;

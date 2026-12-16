@@ -285,9 +285,12 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
     let skinHiddenForSkel=(body.spare.y&0x40000000u)!=0u;
     let personAlive=(!bodyGone)||skinHiddenForSkel;
     let centerW=body.place.xyz+vec3f(0.0,0.92*max(body.place.w,0.4),0.0);
-    let distCam=distance(F.camPos.xyz,centerW);
+    let camRel=F.camPos.xyz-centerW;
+    let distCamXZ=length(camRel.xz);
     let severed=(body.tag.x&CONTINUUM_DAMAGED)!=0u;
-    let nearPeer=distCam<0.78;
+    // Only auto-reveal internal bones when the camera physically penetrates inside the body envelope (< 22 cm)
+    // so 35-75 cm close-up face portraits and conversations never poke mandible/sternum/orbit bones through skin!
+    let nearPeer=distCamXZ<0.22&&abs(camRel.y)<0.90*max(body.place.w,0.4);
     let show=personAlive&&(mode>0u||nearPeer||severed);
     wgShow=select(0u,1u,show);
     wgEmote=vec4f(0.0);

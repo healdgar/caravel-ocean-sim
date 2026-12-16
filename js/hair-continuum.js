@@ -28,10 +28,11 @@ export const HAIR_CONTINUUM_MOBILE_ASSETS = Object.freeze({
   'atlas.bin.gz': 'assets/mobile-continuum/hair/atlas.bin.gz',
 });
 
-// Twelve physical 3D strand grooms:
+// Fourteen physical 3D strand grooms:
 //   0..4   male scalp grooms
 //   5..8   female scalp grooms
 //   9..11  male facial hair grooms (moustache, Iberian barba, full mariner sea-beard)
+//   12..13 physical 3D curved eyelashes + layered directional 3D eyebrows (male & female)
 export const HAIR_CONTINUUM_TYPES = Object.freeze([
   { index: 0, id: 'cropped-curls', sex: 'male', slot: 'scalp' },
   { index: 1, id: 'parted-locks', sex: 'male', slot: 'scalp' },
@@ -45,6 +46,8 @@ export const HAIR_CONTINUUM_TYPES = Object.freeze([
   { index: 9, id: 'moustache', sex: 'male', slot: 'beard' },
   { index: 10, id: 'iberian-barba', sex: 'male', slot: 'beard' },
   { index: 11, id: 'sea-beard', sex: 'male', slot: 'beard' },
+  { index: 12, id: 'lashes-brows-m', sex: 'male', slot: 'lashbrow' },
+  { index: 13, id: 'lashes-brows-f', sex: 'female', slot: 'lashbrow' },
 ].map(Object.freeze));
 
 // Measured cranial (crownY, skullMidZ) and oral (lipY, lipZ) bind-space landmarks across all twelve fitted crew bodies
@@ -145,8 +148,10 @@ export function validateHairContinuumManifest(manifest) {
 //     via MSAA sample_mask with ZERO ellipsoid chin blobs (suppressed in hairContinuumCoverage).
 export const HAIR_FAR_HANDOFF_SCALP_M = 0.0110;
 export const HAIR_FAR_HANDOFF_BEARD_M = 0.0145;
+export const HAIR_FAR_HANDOFF_LASH_M = 0.0024;
 export const HAIR_CLUSTER_ROOT_MIN_SCALP_M = 0.0185;
 export const HAIR_CLUSTER_ROOT_MIN_BEARD_M = 0.0260;
+export const HAIR_CLUSTER_ROOT_MIN_LASH_M = 0.0040;
 
 export function reanchorHairContinuumFarSteps(words) {
   if (!(words instanceof Uint32Array) || words.length <= CONTINUUM_HEADER_WORDS) return words;
@@ -156,7 +161,9 @@ export function reanchorHairContinuumFarSteps(words) {
   const typeCount = Math.min(words[CONTINUUM_HEADER.typeCount], HAIR_CONTINUUM_TYPES.length);
   for (let ti = 0; ti < typeCount; ti++) {
     const to = typesAt + ti * CONTINUUM_TYPE_WORDS;
-    const isBeard = HAIR_CONTINUUM_TYPES[ti].slot === 'beard';
+    const slot = HAIR_CONTINUUM_TYPES[ti].slot;
+    const isBeard = slot === 'beard';
+    const isLash = slot === 'lashbrow';
 
     // Target-anchored (idempotent) cluster DAG error scaling: preserves strict descending parentError prefix ordering
     // while keeping full 3D strand density all the way into the MSAA handoff band across every scalp & beard style.
@@ -172,7 +179,7 @@ export function reanchorHairContinuumFarSteps(words) {
           if (Number.isFinite(err) && err > maxRootErr) maxRootErr = err;
         }
       }
-      const targetRoot = isBeard ? HAIR_CLUSTER_ROOT_MIN_BEARD_M : HAIR_CLUSTER_ROOT_MIN_SCALP_M;
+      const targetRoot = isLash ? HAIR_CLUSTER_ROOT_MIN_LASH_M : (isBeard ? HAIR_CLUSTER_ROOT_MIN_BEARD_M : HAIR_CLUSTER_ROOT_MIN_SCALP_M);
       if (maxRootErr > 1e-6 && maxRootErr < targetRoot * (1 - 1e-5)) {
         const errScale = targetRoot / maxRootErr;
         for (let k = 0; k < cCount; k++) {
@@ -196,7 +203,7 @@ export function reanchorHairContinuumFarSteps(words) {
     const farFirst = 0;
     const n = stepCount - farFirst + 1;
     if (!(n > 0) || stepsAt + (stepCount + 1) * CONTINUUM_STEP_WORDS > words.length) continue;
-    const eLo = isBeard ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M;
+    const eLo = isLash ? HAIR_FAR_HANDOFF_LASH_M : (isBeard ? HAIR_FAR_HANDOFF_BEARD_M : HAIR_FAR_HANDOFF_SCALP_M);
     const origLo = f32[stepsAt + farFirst * CONTINUUM_STEP_WORDS + 1];
     const origHi = f32[stepsAt + stepCount * CONTINUUM_STEP_WORDS + 1];
     const eHi = Math.max(0.20, Number.isFinite(origHi) ? origHi : 0.20);

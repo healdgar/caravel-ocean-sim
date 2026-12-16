@@ -227,16 +227,32 @@ fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
   }
   m=m*(1.0/max(weights.x+weights.y+weights.z+weights.w,1e-6));
   var out=p;
-  let fittedPos=humanHairFitPoint(p.position,record.spare.y,record.spare.z);
+  let isLashBrow=(record.spare.y&0x20000000u)!=0u;
   let hasPheno=(record.spare.w&HUMAN_MORPH_PHENO_TAIL_BIT)!=0u;
   let phenoBase=data+1u+count*4u;
+  var fittedPos=select(humanHairFitPoint(p.position,record.spare.y,record.spare.z),p.position,isLashBrow);
+  // Rigidly anchor physical 3D eyelashes & layered 3D eyebrows onto every body's measured rest eyeball centers
+  // (rawRef = faceX, eyeY, eyeZ, ipdHalf) without distorting the 13.2/13.4 mm palpebral aperture width!
+  if(isLashBrow&&hasPheno){
+    let meshFemale=(record.spare.y&0x10000000u)!=0u;
+    let refEye=select(vec4f(0.0,1.6480,0.0720,0.0379),vec4f(0.0,1.5738,0.0688,0.0330),meshFemale);
+    let rawRefLB=continuumPoses[phenoBase+16u];
+    if(rawRefLB.w>0.01){
+      let sideSgn=select(-1.0,1.0,fittedPos.x>=0.0);
+      fittedPos=vec3f(
+        fittedPos.x+(rawRefLB.x-refEye.x)+sideSgn*(rawRefLB.w-refEye.w),
+        fittedPos.y+(rawRefLB.y-refEye.y),
+        fittedPos.z+(rawRefLB.z-refEye.z)
+      );
+    }
+  }
   var morphed:HumanMorphed;
   if(hasPheno){
     let isHairV=(record.spare.w&HUMAN_MORPH_HAIR_STRAND_BIT)!=0u;
     let femaleV=(record.spare.z&2u)!=0u;
     let hairRef=select(vec4f(-0.0074,1.6477,0.1204,0.0379),vec4f(-0.0037,1.5867,0.0528,0.0330),femaleV);
     let rawRef=continuumPoses[phenoBase+16u];
-    let faceRef=select(select(hairRef,rawRef,rawRef.w>0.01),hairRef,isHairV);
+    let faceRef=select(select(hairRef,rawRef,rawRef.w>0.01),hairRef,isHairV&&!isLashBrow);
     let bio=HumanBiometricsGPU(
       continuumPoses[phenoBase],continuumPoses[phenoBase+1u],continuumPoses[phenoBase+2u],continuumPoses[phenoBase+3u],
       continuumPoses[phenoBase+4u],continuumPoses[phenoBase+5u],continuumPoses[phenoBase+6u],continuumPoses[phenoBase+7u],
@@ -249,16 +265,16 @@ fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
   var bodyPos=humanBodyUnderClothInset(morphed.pos,morphed.nrm,record.spare.z,record.spare.w);
   var bodyNrm=morphed.nrm;
   let windWord=continuumStreamWord(${CONTINUUM_HEADER.wind}u,${wind.bit}u,${wind.words}u,vertex,0u);
-  // Root-anchored 3D genomic hair curl / kink helix (1A straight -> 2B waves -> 3B ringlets -> 4C coils).
-  if(hasPheno&&(record.spare.w&HUMAN_MORPH_HAIR_STRAND_BIT)!=0u&&windWord!=0u){
+  // Root-anchored 3D genomic hair curl / kink helix (1A straight -> 2B waves -> 3B ringlets -> 4C coils); skipped on lashes/brows.
+  if(!isLashBrow&&hasPheno&&(record.spare.w&HUMAN_MORPH_HAIR_STRAND_BIT)!=0u&&windWord!=0u){
     let hairCurl=continuumPoses[phenoBase+12u].x;
     let flexC=f32(windWord&65535u)*(1.0/65535.0);
     if(hairCurl>0.22&&flexC>0.01){
       let curlW=smoothstep(0.22,0.95,hairCurl);
       let phaseC=f32(windWord>>16u)*(6.2831853/65535.0)+f32(record.tag.z&1023u)*0.371;
       let rootW=smoothstep(0.02,0.34,flexC);
-      let freq=mix(18.0,74.0,curlW);
-      let amp=mix(0.0020,0.0098,curlW)*rootW;
+      let freq=mix(14.0,46.0,curlW);
+      let amp=mix(0.0018,0.0078,curlW)*rootW;
       let ang=fittedPos.y*freq+phaseC*3.0;
       let coil=vec3f(cos(ang),0.22*sin(ang*1.5),sin(ang))*amp;
       let shrinkW=smoothstep(0.55,0.95,hairCurl)*rootW;

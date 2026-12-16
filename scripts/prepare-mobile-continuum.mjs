@@ -98,6 +98,7 @@ const JOBS = [
     srcDir: 'assets/crew/hair-continuum',
     outDir: 'assets/mobile-continuum/hair',
     minLevel: 3,
+    keepRootsBelow: true,
     maxChainTriangles: 480,
     validate: validateHairContinuumManifest,
   },
