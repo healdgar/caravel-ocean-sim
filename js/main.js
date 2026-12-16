@@ -56,12 +56,12 @@ import {
   parseEmoteVoiceCommand,
 } from './player-emotes.js';
 import { charterActiveObjective, charterDistanceNm, charterBearingDeg } from './career-charters.js';
-import { sanitizeCardProse, describeMateQualities, evaluateMateCandidate, resolveWalkableMateLeads, computeLeadNav, formatLeadDirection, buildMarketRumorIntel, citizenQuickTopics, answerCitizenQuestion } from './ashore-discourse.js';
+import { sanitizeCardProse, describeMateQualities, evaluateMateCandidate, resolveWalkableMateLeads, computeLeadNav, formatLeadDirection, buildMarketRumorIntel, citizenQuickTopics, answerCitizenQuestion, describePortLandmark } from './ashore-discourse.js';
 import { createOpeningArcController, formatAshoreLeadCue } from './career-opening.js';
 import { planPortDepartureRoute, suggestSeaRoomHeading, suggestLandfallApproachCourse } from './voyage-piloting.js';
 import { createSeaWatchTracker, buildHailSeaRumorOutcome, formatSightCelebration } from './voyage-watch.js';
 import { computeArrivalDebrief, createArrivalDebriefController } from './voyage-arrival.js';
-import { createCombatHudController, computeCombatBroadsideOrbit, formatCombatShotEvent } from './combat-hud.js';
+import { createCombatHudController, computeCombatBroadsideOrbit, computeWindSafeBroadsideHeading, formatCombatShotEvent, showPrizeTakenCard } from './combat-hud.js';
 import { COMPASS_POINTS_32, compassPointName } from './voyage/compass.js';
 import { NEW_WORLD_ERA } from './career-era.js';
 import { FLEET_MAX_CONSORTS, applyRefitsToBoat, computeRefitBonuses, isCrownHostile, crownFromShipColors, prizeIntegrityBonus, canForageAtSite, computeForageYield } from './career-fleet-standing.js';
@@ -1679,7 +1679,7 @@ async function main() {
   const LOOP = SIM_CLOCK_LOOP_S;  // s, spectrum time loop (frequencies quantised to it)
   let needSpectrum = true, envFull = true;
   // Chart Course voyage (covert time warp); created once the dock/UI exists.
-  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, arrivalDebrief = null, refreshArrivalDebrief = null, combatHud = null, placeMateBarRef = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null;
+  let careerPort = null, portPanel = null, shoreWay = null, voyageCtl = null, chartDrawer = null, triggerHailNearby = null, triggerAshoreInteract = null, updateAshoreHud = null, updateMissionWayfinding = null, openPortCallPanelRef = null, toggleShoreWalkRef = null, pilotInRef = null, setDiegeticMode = null, converseLiveNearest = null, startDiegeticLiveWithTarget = null, liveChatDock = null, openMateLiveFromScreenRef = null, openingArc = null, syncOpeningArc = null, arrivalDebrief = null, refreshArrivalDebrief = null, combatHud = null, placeMateBarRef = null, refreshAshoreLeadsNow = null, getActiveTrackedLead = null, getPortMarketRumors = null, recordDiscoveredLeads = null, firstMate = null, mateAshore = null, storyAsked = null, propulsionInput = null, sailInputs = [], speedRow = null, sailControls = null, note = null, helm = null, forageShoreBtnRef = null, applyPrizeDisposition = null, openPrizeTakenDisposition = null, syncWildAnchorButton = null, syncBattleQuartersUi = null, pendingWildAnchorDrop = false;
   const liveDockActions = { toggleMic: null, sendText: null, end: null };
   let captainProfile = null, captainProfileCustomized = false, captainCustomizer = null, captainPreviewSaved = null, lastAgedYear = null;
   const captainPreview = { active: false, orbitYaw: 0.28, orbitPitch: 0.04, distance: 2.05, lockedViewYaw: 0, targetScratch: [0, 0, 0], camScratch: [0, 0, 0] };
@@ -1894,7 +1894,7 @@ async function main() {
       const msg=`🏳️ ${shipTitle} has struck her colors and hoisted the white flag of surrender! (${reason})`;
       sceneAudio.event?.({type:'enemy-voice',action:'surrender',position:[surrenderedBoat.x??0,(surrenderedBoat.heave??0)+2,surrenderedBoat.z??0]},surrenderedBoat);
       voyageCtl?.logExternal?.(msg,'combat');
-      combatHud?.pushFeedback?.(`🏳️ ${shipTitle} STRUCK HER COLORS! Close within 35 m to board & claim prize!`,'victory',performance.now());
+      combatHud?.pushFeedback?.(`🏳️ ${shipTitle} STRUCK HER COLORS! Click Claim Prize (within 240 m) or close to board!`,'victory',performance.now());
       gunControls?.update?.();
       helm?.update?.(performance.now(),true);
     };
@@ -2119,14 +2119,17 @@ async function main() {
     onEvent:ev=>{
       sceneAudio?.event?.(ev,ev.vessel?.boat??boat);
       if(ev.type==='vessel-captured'){
-        if(voyageCtl?.presentPrizeDisposition){
-          const baseCoin=NEW_WORLD_ERA.prizeCoin[ev.captureMethod==='boarded-and-fought'?'fought':'surrendered'];
-          const intact=prizeIntegrityBonus(baseCoin,ev.vessel?.boat?.damage?.hullIntegrity??1);
-          ev.plunder.coin=intact.total;
-          ev.plunder.intactBonus=intact.bonus;
-          ev.plunder.coinLabel=intact.bonus>0
-            ?`${careerMoney(NEW_WORLD_ERA.currency,intact.total)} (+${careerMoney(NEW_WORLD_ERA.currency,intact.bonus)} intact prize)`
-            :careerMoney(NEW_WORLD_ERA.currency,intact.total);
+        const baseCoin=NEW_WORLD_ERA.prizeCoin[ev.captureMethod==='boarded-and-fought'?'fought':'surrendered'];
+        const intact=prizeIntegrityBonus(baseCoin,ev.vessel?.boat?.damage?.hullIntegrity??1);
+        ev.plunder=ev.plunder||{};
+        ev.plunder.coin=intact.total;
+        ev.plunder.intactBonus=intact.bonus;
+        ev.plunder.coinLabel=intact.bonus>0
+          ?`${careerMoney(NEW_WORLD_ERA.currency,intact.total)} (+${careerMoney(NEW_WORLD_ERA.currency,intact.bonus)} intact prize)`
+          :careerMoney(NEW_WORLD_ERA.currency,intact.total);
+        if(typeof openPrizeTakenDisposition==='function'){
+          openPrizeTakenDisposition(ev.vessel,ev.plunder);
+        }else if(voyageCtl?.presentPrizeDisposition){
           voyageCtl.presentPrizeDisposition(ev.vessel,ev.plunder);
         }else if(voyageCtl?.voyage?.provisions){
           const p=ev.plunder;
@@ -2144,6 +2147,102 @@ async function main() {
     },
   });
   window.oceanDockingBoarding=dockingBoarding;
+  applyPrizeDisposition=(disposition,targetVessel,plunder)=>{
+    const prize=targetVessel||getEncounterVessel();
+    const normDisp=disposition==='plunder'?'impress-plunder':disposition==='sink'?'scuttle-repair':disposition;
+    const res=dockingBoarding.resolvePrizeDisposition(prize,normDisp,{
+      voyage:voyageCtl?.voyage,
+      playerVessel:vessels[0],
+    });
+    if(res?.ok){
+      if(normDisp!=='gift-indigenous'&&plunder?.coin)careerPort?.earn?.(plunder.coin,{prize:true});
+      // Salvage powder and shot from the captured ship's magazine!
+      if(boat.magazine&&(normDisp==='impress-plunder'||normDisp==='scuttle-repair'||normDisp==='ally')){
+        boat.magazine.powderKg=+Math.min(boat.magazine.initialPowderKg,(boat.magazine.powderKg??0)+160).toFixed(1);
+        boat.magazine.powderFraction=boat.magazine.initialPowderKg>0?+(boat.magazine.powderKg/boat.magazine.initialPowderKg).toFixed(4):0;
+        boat.magazine.barrelsRemaining=Math.ceil(boat.magazine.powderKg/(boat.magazine.barrelMassKg||40.8));
+        if(boat.magazine.rounds&&boat.magazine.initialRounds){
+          for(const k of ['round','chain','grape'])boat.magazine.rounds[k]=Math.min(boat.magazine.initialRounds[k]??0,(boat.magazine.rounds[k]??0)+12);
+        }
+      }
+      if(normDisp==='impress-plunder'){
+        const extraTimber=Math.max(4,Math.round(plunder?.cargoTonnes??8));
+        boat.rawMaterialsTonnes=(boat.rawMaterialsTonnes??0)+extraTimber;
+      }
+      // Persist prize consort in career.fleet when adding as ally!
+      if(normDisp==='ally'&&prize?.boat&&careerPort){
+        const added=careerPort.addPrizeConsort({
+          modelId:prize.modelId||SHIP_ID,
+          name:prize.boat.shipName||prize.asset?.model?.name||'Prize Consort',
+          colors:boat.colors||'portugal',
+          hullIntegrity:prize.boat.damage?.hullIntegrity??0.8,
+          rigIntegrity:prize.boat.damage?.rigIntegrity??0.8,
+        });
+        if(!added?.ok&&added?.reason==='fleet-full'){
+          voyageCtl?.showToast?.('Squadron already at maximum 3 consorts — prize sails independently.',6);
+        }
+      }
+      // Crown standing adjustments for piracy, privateering under marque, or suppressing corsairs.
+      if(careerPort&&prize?.boat){
+        const victimCrown=crownFromShipColors(prize.boat.colors);
+        if(victimCrown){
+          const marques=careerPort.ledger?.marques??{};
+          const rivalMarque=Object.keys(marques).find(c=>marques[c]&&c!==victimCrown);
+          if(rivalMarque){
+            careerPort.adjustStanding(rivalMarque,6,`Captured ${victimCrown} prize under Letter of Marque`);
+            careerPort.adjustStanding(victimCrown,-15,`Privateered ${victimCrown} vessel`);
+          }else{
+            careerPort.adjustStanding(victimCrown,-25,`Piracy against ${victimCrown} shipping`);
+          }
+        }else{
+          const localCrown=careerPort.here?.crown??'portugal';
+          careerPort.adjustStanding(localCrown,6,'Captured corsair / hostile vessel');
+        }
+      }
+      const takenAt=voyageCtl?.voyage?.true;
+      const takenGeo=Number.isFinite(takenAt?.lat)&&Number.isFinite(takenAt?.lon)?{lat:takenAt.lat,lon:takenAt.lon}:(g=>({lat:g.latitude,lon:g.longitude}))(geoOfBoat());
+      careerPort?.recordCombatVictory?.({shipName:prize?.boat?.shipName||prize?.name||'Hostile sail',...takenGeo});
+      if(careerPort&&careerStore.owned())careerStore.write({career:careerPort.ledger});
+      const coinNote=normDisp!=='gift-indigenous'&&plunder?.coinLabel?` · +${plunder.coinLabel}`:'';
+      voyageCtl?.showToast?.(`${res.summary}${coinNote}`,9);
+      combatHud?.pushFeedback?.(`${res.summary}${coinNote}`,'victory',performance.now());
+      if(dockingBoarding.state.mooringPhase!=='clear')dockingBoarding.castOff();
+      if(typeof refreshCrewRosterDOM==='function')refreshCrewRosterDOM();
+      if(typeof updateCrewUI==='function')updateCrewUI();
+      gunControls?.update?.();
+      helm?.update?.(performance.now(),true);
+    }
+    return res;
+  };
+  openPrizeTakenDisposition=(targetVessel,plunder={})=>{
+    const prize=targetVessel||getEncounterVessel();
+    if(!prize?.boat)return null;
+    const tb=prize.boat;
+    const shipName=tb.shipName||prize.asset?.model?.name||'Captured Vessel';
+    const flagInfo=getShipColorsInfo?.(tb.battleColors||tb.colors);
+    const flag=flagInfo?.label||(tb.faction==='enemy'?'Hostile Sail':'Foreign Vessel');
+    const hullPct=Math.round((tb.damage?.hullIntegrity??0.75)*100);
+    const baseCoin=Number.isFinite(plunder?.coin)?plunder.coin:NEW_WORLD_ERA.prizeCoin.surrendered;
+    const intact=Number.isFinite(plunder?.coin)?{total:plunder.coin,bonus:plunder.intactBonus??0}:prizeIntegrityBonus(baseCoin,tb.damage?.hullIntegrity??0.75);
+    const coinLabel=plunder?.coinLabel||(intact.bonus>0
+      ?`${careerMoney(NEW_WORLD_ERA.currency,intact.total)} (+${careerMoney(NEW_WORLD_ERA.currency,intact.bonus)} intact prize)`
+      :careerMoney(NEW_WORLD_ERA.currency,intact.total));
+    const consortCount=careerPort?.ledger?.fleet?.length??0;
+    const canCommissionConsort=Boolean(consortCount<FLEET_MAX_CONSORTS);
+    return showPrizeTakenCard(document.body,{
+      shipName,
+      flag,
+      hullPct,
+      plunder:{...plunder,coin:intact.total,intactBonus:intact.bonus,coinLabel},
+      canCommissionConsort,
+      consortCount,
+      consortMax:FLEET_MAX_CONSORTS,
+      coinLabel,
+      onCommission:()=>applyPrizeDisposition('ally',prize,{...plunder,coin:Math.round(intact.total*0.5),coinLabel:careerMoney(NEW_WORLD_ERA.currency,Math.round(intact.total*0.5))}),
+      onRansomPlunder:()=>applyPrizeDisposition('impress-plunder',prize,{...plunder,coin:intact.total,intactBonus:intact.bonus,coinLabel}),
+      onSinkSalvage:()=>applyPrizeDisposition('scuttle-repair',prize,{...plunder,coin:Math.round(intact.total*0.35),coinLabel:careerMoney(NEW_WORLD_ERA.currency,Math.round(intact.total*0.35))}),
+    });
+  };
   dockingBoarding.state.getLineEnv=()=>({terrain,portLabel:terrain?.region?.name});
   const dolphinVessels=vessels.map(v=>v.boat),dolphinPlayer=[boat];
   window.oceanFleet={vessels,config:fleetConfig,wakes:wakePool,renderAssets};
@@ -2476,7 +2575,10 @@ async function main() {
     // Photo & Movie Studio hotkeys (O exit, H hide UI, Enter snap PNG, R record movie, P freeze, G guides, 1/2/3 A->B track).
     if (photoMode?.handleKeyDown(e)) return;
     // Captain Emotes tray (G toggles tray; 1-9, 0 trigger emotes while open; never steals broadside test hotkey).
-    if (!BROADSIDE_SCENARIO && emoteTray?.handleKeyDown?.(e)) return;
+    if (!BROADSIDE_SCENARIO && emoteTray?.handleKeyDown?.(e)) {
+      if (emoteTray.isOpen?.() && !captainPanel.hidden) setCaptainOpen(false);
+      return;
+    }
     if (e.code === 'KeyO' && !e.repeat && photoMode) { photoMode.enter(); e.preventDefault(); return; }
     // Space jumps when ashore or lifts the free camera; it must not also press whichever button was clicked last.
     if (e.code === 'Space' && cameraMode === 'free') {
@@ -3548,7 +3650,12 @@ async function main() {
   anchorWeigh.id='weigh-anchor';anchorWeigh.setAttribute('aria-label','Weigh anchor');anchorWeigh.innerHTML='<strong>Weigh anchor</strong><span>Haul in the rode and raise the anchor.</span>';
   anchorDrop.onclick=()=>{if(anchor.drop(boat,anchorEnvironment)){commandFriendlyFleet(vessels,{type:'crew',id:'drop-anchor'},{anchorEnv:anchorEnvironment});sceneAudio.order('drop-anchor',{boat});updateAnchorUI();}};
   anchorWeigh.onclick=()=>{if(anchor.weigh()){commandFriendlyFleet(vessels,{type:'crew',id:'weigh-anchor'},{anchorEnv:anchorEnvironment});sceneAudio.order('weigh-anchor',{boat});updateAnchorUI();}};
-  orders.append(anchorDrop,anchorWeigh);
+  const captainForageBtn=document.createElement('button');
+  captainForageBtn.id='captain-forage-btn';captainForageBtn.type='button';captainForageBtn.hidden=true;
+  captainForageBtn.setAttribute('aria-label','Send boats ashore to forage or careen');
+  captainForageBtn.innerHTML='<strong>Send boats ashore</strong><span>Forage water, greens &amp; timber or careen the hull.</span>';
+  captainForageBtn.onclick=()=>{setCaptainOpen(false);forageShoreBtnRef?.click?.();};
+  orders.append(anchorDrop,anchorWeigh,captainForageBtn);
   const anchorStatus=document.createElement('p');anchorStatus.id='anchor-status';anchorStatus.setAttribute('role','status');captainBody.append(anchorStatus);
   if(followerEnabled){
     const squadronRow=document.createElement('label');squadronRow.id='squadron-orders-row';
@@ -4354,9 +4461,14 @@ async function main() {
           }
           const sideSign=(enc?.relBearingDeg??25)<0?-1:1;
           const playerSide=sideSign<0?'port':'starboard';
+          shipGuns.setAutoRange?.(true);
           shipGuns.readyAtQuarters?.(playerSide);
+          shipGuns.trainOnTarget?.(playerSide);
           if(crew)manGunStationsImmediate(crew.state,boat);
           target.gunnery?.readyAtQuarters?.(sideSign<0?'starboard':'port');
+          if(!captainPanel.hidden)setCaptainOpen(false);
+          emoteTray?.close?.();
+          document.body.classList.add('battle-quarters-open');
           // Elevate from quarterdeck to an unobstructed aft-quarter broadside camera so mainsails never blind combat.
           if(!ashore.on&&cameraMode==='boat'){
             setCameraMode('ship');
@@ -4369,7 +4481,7 @@ async function main() {
           }
           voyageCtl?.setHudExpanded?.(false);
           try{storyteller?.setOpen?.(false);}catch{}
-          combatHud?.pushFeedback?.(`⚔ Engaging ${target.boat.shipName||enc?.shipName||'Hostile Sail'} — ${playerSide} guns manned!`,'info',performance.now());
+          combatHud?.pushFeedback?.(`⚔ Engaging ${target.boat.shipName||enc?.shipName||'Hostile Sail'} — ${playerSide} guns auto-ranged!`,'info',performance.now());
           gunControls?.update?.();
           helm?.update?.(performance.now(),true);
         }
@@ -4412,17 +4524,26 @@ async function main() {
       onEngageVessel:enc=>{
         activateEncounterVessel(enc,{mode:'engage',keepPosition:true});
         voyageCtl?.setHudExpanded?.(false);
+        if(!captainPanel.hidden)setCaptainOpen(false);
+        emoteTray?.close?.();
+        document.body.classList.add('battle-quarters-open');
         try{storyteller?.setOpen?.(false);}catch{}
+        const engageSide=shipGuns.selectedSide||BROADSIDE_SIDE;
+        shipGuns.setAutoRange?.(true);
+        shipGuns.readyAtQuarters?.(engageSide);
+        shipGuns.trainOnTarget?.(engageSide);
         const encV=getEncounterVessel();
         if(!ashore.on&&cameraMode==='boat'&&encV?.boat){
           setCameraMode('ship');
-          const orb=computeCombatBroadsideOrbit({playerBoat:boat,targetBoat:encV.boat,fallbackSide:shipGuns.selectedSide||BROADSIDE_SIDE});
+          const orb=computeCombatBroadsideOrbit({playerBoat:boat,targetBoat:encV.boat,fallbackSide:engageSide});
           if(orb){
             shipOrbit.fleet=false;shipOrbit.wildlife=false;
             shipOrbit.yaw=orb.yaw;shipOrbit.elevation=orb.elevation;shipOrbit.distance=orb.distance;
             shipOrbit.panX=shipOrbit.panY=shipOrbit.panZ=0;
           }
         }
+        gunControls?.update?.();
+        helm?.update?.(performance.now(),true);
       },
       onBoardVessel:enc=>{
         activateEncounterVessel(enc,{mode:'engage',keepPosition:true});
@@ -4462,63 +4583,7 @@ async function main() {
         return pay;
       },
       onPrizeDisposition:(disposition,targetVessel,plunder)=>{
-        const prize=targetVessel||getEncounterVessel();
-        const res=dockingBoarding.resolvePrizeDisposition(prize,disposition,{
-          voyage:voyageCtl?.voyage,
-          playerVessel:vessels[0],
-        });
-        if(res?.ok){
-          if(disposition!=='gift-indigenous'&&plunder?.coin)careerPort?.earn(plunder.coin,{prize:true});
-          // Salvage powder and shot from the captured ship's magazine!
-          if(boat.magazine&&(disposition==='plunder'||disposition==='sink'||disposition==='ally')){
-            boat.magazine.powderKg=+Math.min(boat.magazine.initialPowderKg,(boat.magazine.powderKg??0)+160).toFixed(1);
-            boat.magazine.powderFraction=boat.magazine.initialPowderKg>0?+(boat.magazine.powderKg/boat.magazine.initialPowderKg).toFixed(4):0;
-            boat.magazine.barrelsRemaining=Math.ceil(boat.magazine.powderKg/(boat.magazine.barrelMassKg||40.8));
-            if(boat.magazine.rounds&&boat.magazine.initialRounds){
-              for(const k of ['round','chain','grape'])boat.magazine.rounds[k]=Math.min(boat.magazine.initialRounds[k]??0,(boat.magazine.rounds[k]??0)+12);
-            }
-          }
-          // Persist prize consort in career.fleet when adding as ally!
-          if(disposition==='ally'&&prize?.boat&&careerPort){
-            const added=careerPort.addPrizeConsort({
-              modelId:prize.modelId||SHIP_ID,
-              name:prize.boat.shipName||prize.asset?.model?.name||'Prize Consort',
-              colors:boat.colors||'portugal',
-              hullIntegrity:prize.boat.damage?.hullIntegrity??0.8,
-              rigIntegrity:prize.boat.damage?.rigIntegrity??0.8,
-            });
-            if(!added?.ok&&added?.reason==='fleet-full'){
-              voyageCtl?.showToast?.('Squadron already at maximum 3 consorts — prize sails independently.',6);
-            }
-          }
-          // Crown standing adjustments for piracy, privateering under marque, or suppressing corsairs.
-          if(careerPort&&prize?.boat){
-            const victimCrown=crownFromShipColors(prize.boat.colors);
-            if(victimCrown){
-              const marques=careerPort.ledger?.marques??{};
-              const rivalMarque=Object.keys(marques).find(c=>marques[c]&&c!==victimCrown);
-              if(rivalMarque){
-                careerPort.adjustStanding(rivalMarque,6,`Captured ${victimCrown} prize under Letter of Marque`);
-                careerPort.adjustStanding(victimCrown,-15,`Privateered ${victimCrown} vessel`);
-              }else{
-                careerPort.adjustStanding(victimCrown,-25,`Piracy against ${victimCrown} shipping`);
-              }
-            }else{
-              const localCrown=careerPort.here?.crown??'portugal';
-              careerPort.adjustStanding(localCrown,6,'Captured corsair / hostile vessel');
-            }
-          }
-          // A prize answers only the warrant whose patrol zone she was taken in, so the bounty sees where.
-          const takenAt=voyageCtl?.voyage?.true;
-          const takenGeo=Number.isFinite(takenAt?.lat)&&Number.isFinite(takenAt?.lon)?{lat:takenAt.lat,lon:takenAt.lon}:(g=>({lat:g.latitude,lon:g.longitude}))(geoOfBoat());
-          careerPort?.recordCombatVictory?.({shipName:prize?.boat?.shipName||prize?.name||'Hostile sail',...takenGeo});
-          voyageCtl?.showToast?.(res.summary,8);
-          dockingBoarding.castOff();
-          refreshCrewRosterDOM();
-          updateCrewUI();
-          gunControls?.update?.();
-          helm?.update?.(performance.now(),true);
-        }
+        applyPrizeDisposition?.(disposition,targetVessel,plunder);
       },
       onCanvasOrder:id=>{
         const crewOrder=id==='full'?'full':id==='reduced'?'reduced':id==='storm'?'weather':id==='furl'?'furl':'watch';
@@ -4973,16 +5038,19 @@ async function main() {
       onOpenChart:c=>plotCharterCourse(c,{openChart:true}),
     });
     // Within reach of what any loaded port's board built at its water or as its works (world-offset compensated).
-    const nearPortBuildings=()=>{
+    const nearestPortBuildingDist=()=>{
       const ports=terrain?.ports?.length?terrain.ports:(terrain?.port?[terrain.port]:[]);
       const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
+      let best=Infinity;
       for(const port of ports){
         for(const built of [...(port?.waterfront??[]),...(port?.works??[])]){
-          if(Math.hypot((built.x??0)+wo.x-boat.x,(built.z??0)+wo.z-boat.z)<=700)return true;
+          const d=Math.hypot((built.x??0)+wo.x-boat.x,(built.z??0)+wo.z-boat.z);
+          if(d<best)best=d;
         }
       }
-      return false;
+      return best;
     };
+    const nearPortBuildings=()=>nearestPortBuildingDist()<=700;
     const mooredAtPier=()=>dockingBoarding.state.mooringPhase==='moored'&&dockingBoarding.state.mooringTargetKind==='pier';
     let lastMissionHudAt=-Infinity;
     const shipGeoPos=()=>{
@@ -5178,6 +5246,7 @@ async function main() {
     forageShoreButton.id='forage-shore';forageShoreButton.type='button';forageShoreButton.hidden=true;
     forageShoreButton.textContent='🌿 Send Boats Ashore (Forage / Careen)';
     document.body.append(forageShoreButton);
+    forageShoreBtnRef=forageShoreButton;
     const ashoreHud=document.createElement('div');
     ashoreHud.id='ashore-hud';ashoreHud.hidden=true;
     document.body.append(ashoreHud);
@@ -5185,7 +5254,7 @@ async function main() {
     ashoreInteractButton.id='ashore-interact';ashoreInteractButton.type='button';ashoreInteractButton.hidden=true;
     document.body.append(ashoreInteractButton);
     let currentAshoreTarget=null;
-    const ashoreLineOfSight=(ax,az,bx,bz)=>{
+    const ashoreLineOfSight=(ax,az,bx,bz,{ignoreFurniture=false}={})=>{
       if(!terrain)return true;
       const dx=bx-ax,dz=bz-az,dist=Math.hypot(dx,dz);
       if(dist<=1.4)return true;
@@ -5198,22 +5267,29 @@ async function main() {
         const px=ax+dx*t,pz=az+dz*t;
         const lx=px-offset.x,lz=pz-offset.z;
         if(terrain.cityTargets?.inside(lx,lz,0.12))return false;
-        if(ashore.solids&&ashore.solids(lx,lz))return false;
+        if(!ignoreFurniture&&ashore.solids&&ashore.solids(lx,lz))return false;
       }
       return true;
     };
+    const VENDOR_LEAD_RE=/merchant|vendor|baker|fisher|butcher|grocer|taverner|innkeeper|smith|apothecary|chandler|pedlar|hawker|master|pilot|bosun|quartermaster|factor|broker|harbour/i;
     const findNearestAshoreTarget=()=>{
       if(!ashore.on||!terrain)return null;
       const fx=Math.sin(cam.yaw),fz=-Math.cos(cam.yaw);
+      const trackedLeadId=getActiveTrackedLead?.()?.id??null;
       let best=null,bestScore=Infinity;
       const consider=(entry,dist,wx,wz,maxDist)=>{
         if(!(dist<=maxDist))return;
         const dx=wx-ashore.x,dz=wz-ashore.z,inv=dist>1e-3?1/dist:0;
         const dot=dist>0.8?(dx*inv*fx+dz*inv*fz):1;
-        // Strongly favor people visibly in front of the captain and never talk through walls.
-        if(dist>2.8&&dot<0.25)return;
-        if(!ashoreLineOfSight(ashore.x,ashore.z,wx,wz))return;
-        const score=dist*(1.35-0.45*Math.max(-1,dot))+(entry.kind==='building'?2.5:0);
+        // Allow speaking across market stalls & counters within 4.5 m; keep strict forward cone further away.
+        const minDot=dist<=4.5?-0.35:0.25;
+        if(dist>1.6&&dot<minDot)return;
+        if(!ashoreLineOfSight(ashore.x,ashore.z,wx,wz,{ignoreFurniture:dist<=5.5}))return;
+        const isPriorityPerson=entry.kind==='person'&&dist<=4.5&&(
+          (trackedLeadId&&entry.soul?.id===trackedLeadId)
+          ||VENDOR_LEAD_RE.test(`${entry.soul?.role||''} ${entry.doing||''}`)
+        );
+        const score=dist*(1.35-0.45*Math.max(-1,dot))+(entry.kind==='building'?2.5:0)-(isPriorityPerson?1.4:0);
         if(score<bestScore){bestScore=score;best={...entry,dist,wx,wz};}
       };
       const streets=folkSeen();
@@ -5277,7 +5353,7 @@ async function main() {
         deliverableChartersCount,
         profitableCargoCount,
       });
-      ashoreHud.innerHTML=`<span>Exploring ${pName} · <b>WASD</b> Move · <b>Shift</b> Run · <b>Space</b> Jump · <b>E / Click</b> Speak · <b>V</b> ${camLabel} · <b>B</b> Back Aboard</span><span class="ashore-goal">${mateHint}</span>`;
+      ashoreHud.innerHTML=`<span>Exploring ${pName} · <b>WASD</b> Move · <b>Shift</b> Run · <b>Space</b> Jump · <b>E / Click</b> Speak · <b>V</b> ${camLabel} · <span class="ashore-key-pair"><b>B</b> Back Aboard</span></span><span class="ashore-goal">${mateHint}</span>`;
       ashoreHud.hidden=false;
       currentAshoreTarget=findNearestAshoreTarget();
       if(currentAshoreTarget?.kind==='person'){
@@ -5327,13 +5403,12 @@ async function main() {
     };
     ashoreInteractButton.onclick=()=>triggerAshoreInteract();
     forageShoreButton.onclick=()=>{
-      if(!careerPort)return;
       const v=voyageCtl?.voyage;
       const geo=terrain?.region?islandCoordinates(boat.x,boat.z,terrain.region):null;
       const lat=Number.isFinite(v?.true?.lat)?v.true.lat:(geo?.latitude??35);
       const lon=Number.isFinite(v?.true?.lon)?v.true.lon:(geo?.longitude??-10);
       const climate=landClimate()?.zone??terrain?.region?.climate??'temperate';
-      const gate=canForageAtSite(careerPort.ledger,lat,lon,gameDateMs());
+      const gate=careerPort?canForageAtSite(careerPort.ledger,lat,lon,gameDateMs()):{ok:true,waitDays:0};
       const mateB=firstMateBonuses(firstMate);
       const pYield=computeForageYield({climate,latitude:lat,mateBonuses:mateB,action:'provisions'});
       const cYield=computeForageYield({climate,latitude:lat,mateBonuses:mateB,action:'careen'});
@@ -5343,8 +5418,29 @@ async function main() {
         cooldownDays:gate.ok?0:gate.waitDays,
         provisionsPreview:`Forage (+${pYield.waterDays}d water, +${pYield.foodDays}d food · 0.5d)`,
         careenPreview:`Careen (+${cYield.timberGain} t timber, hull 80% · 1d)`,
-        onProvisions:()=>{careerPort.forageCoast({lat,lon,climate,action:'provisions'});updatePortCall();},
-        onCareen:()=>{careerPort.forageCoast({lat,lon,climate,action:'careen'});updatePortCall();},
+        onProvisions:()=>{
+          if(careerPort){
+            careerPort.forageCoast({lat,lon,climate,action:'provisions'});
+          }else{
+            if(v?.provisions){
+              v.provisions.water=Math.min(90,(v.provisions.water??30)+pYield.waterDays);
+              v.provisions.food=Math.min(120,(v.provisions.food??40)+pYield.foodDays);
+            }
+            boat.provisionDays=Math.min(120,(boat.provisionDays??60)+pYield.foodDays);
+            voyageCtl?.showToast?.(`🌿 Boats returned with +${pYield.waterDays}d fresh water and +${pYield.foodDays}d provisions.`,7);
+          }
+          updatePortCall();
+        },
+        onCareen:()=>{
+          if(careerPort){
+            careerPort.forageCoast({lat,lon,climate,action:'careen'});
+          }else{
+            boat.rawMaterialsTonnes=(boat.rawMaterialsTonnes??0)+cYield.timberGain;
+            if(boat.damage)boat.damage.hullIntegrity=Math.max(boat.damage.hullIntegrity??1,0.8);
+            voyageCtl?.showToast?.(`🪵 Hull careened to ≥80% and +${cYield.timberGain} t timber stowed aboard.`,7);
+          }
+          updatePortCall();
+        },
       });
     };
     triggerHailNearby=()=>{
@@ -5690,9 +5786,13 @@ async function main() {
       const port=atQuay??offPort;
       portCallButton.hidden=!port;
       updateAshoreHud();
-      const stopped=Math.hypot(boat.surgeVelocity??0,boat.leewayVelocity??0)<ROW_ASHORE_SPEED;
-      const canForage=free&&!ashore.on&&!port&&Boolean(terrain)&&(anchor.active||stopped);
+      const boatSpeedMps=Math.hypot(boat.surgeVelocity??0,boat.leewayVelocity??0);
+      const stopped=boatSpeedMps<ROW_ASHORE_SPEED;
+      const anchorDepthM=anchor?.eligibility?.depth;
+      const inAnchorableWaters=Boolean(anchor?.active||(Number.isFinite(anchorDepthM)&&anchorDepthM<45));
+      const canForage=free&&!ashore.on&&!atQuay&&Boolean(terrain)&&(anchor.active||(stopped&&inAnchorableWaters));
       forageShoreButton.hidden=!canForage;
+      if(captainForageBtn)captainForageBtn.hidden=!canForage;
       // Suppress passing-ship hailing while fast alongside a stone quay so moored decks stay calm and focused.
       const hailable=free&&!ashore.on&&!mooredAtPier()&&!voyageCtl?.voyage?.interrupt?findHailableShip(280):null;
       hailSailButton.hidden=!hailable;
@@ -5745,6 +5845,14 @@ async function main() {
       // With no pier in reach it is the ship's boat, once she has stopped.
       const mooredBizLabel=isCareerSession?'Harbour Master & Market':'Go ashore';
       const label=offPort?'Take a pilot in':mooredAtPier()?mooredBizLabel:phase!=='clear'?'Making fast…':dockingBoarding.lineTarget()==='pier'?'Moor and go ashore':stopped?'Row ashore':'Stop her to row ashore';
+      // Suppress stale "Stop her to row ashore" when well out in the estuary or briskly underway past the mole.
+      if(label==='Stop her to row ashore'&&(nearestPortBuildingDist()>220||boatSpeedMps>2.2)){
+        portCallButton.hidden=true;
+        shoreWalkButton.hidden=true;
+        shoreWay=null;
+        syncOpeningArc?.();
+        return;
+      }
       if(portCallButton.textContent!==label){portCallButton.textContent=label;portCallButton.setAttribute('aria-label',`${label}, ${port.name}`);}
       portCallButton.title=(label==='Go ashore'||label==='Harbour Master & Market')?'Open Harbour Master, Charters, Market & Shipyard':'';
       portCallButton.disabled=label==='Making fast…'||label==='Stop her to row ashore';
@@ -5999,15 +6107,32 @@ async function main() {
     emoteToggleBtn.title='Captain emotes & dances (G)';
     emoteToggleBtn.setAttribute('aria-label','Captain emotes');
     emoteToggleBtn.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10V5a2 2 0 0 0-4 0v9"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.3L3.3 17a2 2 0 0 1 2.8-2.8L7 15"/></svg><span class="dock-label">Emote</span>';
-    emoteToggleBtn.onclick=()=>emoteTray?.toggle?.();
+    emoteToggleBtn.onclick=()=>{
+      if(!emoteTray?.isOpen?.()&&!captainPanel.hidden)setCaptainOpen(false);
+      emoteTray?.toggle?.();
+    };
     const toolsToggle=document.createElement('button');
     toolsToggle.id='dock-tools-toggle';toolsToggle.type='button';toolsToggle.className='icon-button dock-core-btn';
     toolsToggle.title='Sandbox, camera & performance tools';
     toolsToggle.setAttribute('aria-label','Tools');
     toolsToggle.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="dock-label">Tools</span>';
     const toolsGroup=document.createElement('div');toolsGroup.className='dock-tools-group';
-    for(const sec of [landfallBtnEl,warpBtnEl,seaSettingsButton,shipSettingsButton,shareButton,photoModeBtn,cleanViewBtn,pauseButton,performanceButton]){
-      if(sec)toolsGroup.append(sec);
+    const toolEntries=[
+      [landfallBtnEl,'Landfall'],
+      [warpBtnEl,'Warp'],
+      [seaSettingsButton,'Sea & Sky'],
+      [shipSettingsButton,'Ship'],
+      [shareButton,'Share Link'],
+      [photoModeBtn,'Photo Studio (O)'],
+      [cleanViewBtn,'Clean View (U)'],
+      [pauseButton,'Pause (P)'],
+      [performanceButton,'Perf Stats'],
+    ];
+    for(const [sec,tip] of toolEntries){
+      if(!sec)continue;
+      sec.dataset.tip=tip;
+      if(!sec.title)sec.title=tip;
+      toolsGroup.append(sec);
     }
     const startToolsOpen=!isCareerSession;
     const setToolsOpen=(open,skipLayout=false)=>{
@@ -6328,14 +6453,29 @@ async function main() {
         encV.boat.faction=encV.faction;
         encV.boat.colors=encV.faction==='enemy'?'jolly-roger':'castile';
       }
-      if(encV)dockingBoarding.boardVessel(encV);
+      if(encV){
+        const d=Math.round(Math.hypot((encV.boat.x??0)-boat.x,(encV.boat.z??0)-boat.z));
+        if(encV.boat.damage?.surrendered&&d<=240&&typeof openPrizeTakenDisposition==='function'){
+          openPrizeTakenDisposition(encV,{scuttleHullRepair:0.25,cargoTonnes:10});
+        }else{
+          dockingBoarding.boardVessel(encV);
+        }
+      }
       updateCrewUI();
     },
     onAnchorToggle:()=>{
       if(anchor.active){
+        pendingWildAnchorDrop=false;
         if(anchor.weigh()){commandFriendlyFleet(vessels,{type:'crew',id:'weigh-anchor'},{anchorEnv:anchorEnvironment});sceneAudio.order('weigh-anchor',{boat});updateAnchorUI();}
       }else if(anchor.drop(boat,anchorEnvironment)){
+        pendingWildAnchorDrop=false;
         commandFriendlyFleet(vessels,{type:'crew',id:'drop-anchor'},{anchorEnv:anchorEnvironment});sceneAudio.order('drop-anchor',{boat});updateAnchorUI();
+      }else if(Number.isFinite(anchor.eligibility?.depth)&&anchor.eligibility.depth>=2.5&&anchor.eligibility.depth<40){
+        for(const k of SAIL_KEYS)boat[k]=0;
+        crew?.order?.(boat,'furl');
+        pendingWildAnchorDrop=true;
+        voyageCtl?.showToast?.('⚓ Furling sails to let go anchor as headway drops…',6);
+        updateAnchorUI();
       }
     },
     getCameraMode:()=>cameraMode,
@@ -6380,6 +6520,80 @@ async function main() {
       }
     },
   },()=>voyageCtl?.manualSteering(true));
+  // Wind-safe Bear auto-helm + Quarters auto-collapse + Wild-coast anchor surfacing.
+  {
+    let wasBattleQuartersOpen=false;
+    syncBattleQuartersUi=()=>{
+      const qOpen=Boolean(document.querySelector('#helm-controls .helm-battle-deck:not([hidden])')||voyageCtl?.isBattleActive?.());
+      document.body.classList.toggle('battle-quarters-open',qOpen);
+      if(qOpen&&!wasBattleQuartersOpen){
+        if(!captainPanel.hidden)setCaptainOpen(false);
+        emoteTray?.close?.();
+      }
+      wasBattleQuartersOpen=qOpen;
+    };
+    const quartersToggleEl=document.getElementById('helm-quarters-toggle');
+    if(quartersToggleEl)quartersToggleEl.addEventListener('click',()=>requestAnimationFrame(()=>syncBattleQuartersUi?.()));
+    const steerBearEl=document.getElementById('helm-steer-bear');
+    if(steerBearEl){
+      steerBearEl.title='Steer a wind-safe broadside reach (never luffs into irons) and range guns on the enemy';
+      steerBearEl.onclick=()=>{
+        const encV=getEncounterVessel();
+        const targetBoat=encV&&!encV.dormantEncounter&&encV.boat?.showProw?encV.boat:null;
+        if(!targetBoat){
+          combatHud?.pushFeedback?.('No hostile vessel in range to bear upon.', 'info', performance.now());
+          return;
+        }
+        const sol=computeWindSafeBroadsideHeading({
+          playerBoat:boat,
+          targetBoat,
+          windDirDeg:P.windDir,
+          preferredSide:shipGuns.selectedSide,
+        });
+        if(!sol)return;
+        boat.rudderTarget=sol.rudderDeg;
+        voyageCtl?.manualSteering?.(true);
+        shipGuns.setAutoRange?.(true);
+        shipGuns.prepare(sol.side);
+        shipGuns.trainOnTarget?.(sol.side);
+        combatHud?.pushFeedback?.(
+          `🧭 Bearing ${sol.side} battery — heading ${sol.headingDeg}° (${sol.angleOffWindDeg}° off wind${sol.inIronsAvoided?', irons avoided':''})`,
+          'info',
+          performance.now(),
+        );
+        gunControls?.update?.();
+        helm?.update?.(performance.now(),true);
+      };
+    }
+    syncWildAnchorButton=()=>{
+      const anchorBtnEl=document.getElementById('helm-anchor-btn');
+      if(!anchorBtnEl||!anchor?.installed)return;
+      if(pendingWildAnchorDrop){
+        if(anchor.active){
+          pendingWildAnchorDrop=false;
+        }else if(anchor.eligibility?.allowed){
+          pendingWildAnchorDrop=false;
+          if(anchor.drop(boat,anchorEnvironment)){
+            commandFriendlyFleet(vessels,{type:'crew',id:'drop-anchor'},{anchorEnv:anchorEnvironment});
+            sceneAudio.order('drop-anchor',{boat});
+            updateAnchorUI();
+          }
+        }
+      }
+      const depthM=anchor.eligibility?.depth;
+      const inShallow=!ashore.on&&dockingBoarding.state.mooringPhase!=='moored'&&Number.isFinite(depthM)&&depthM>=2.5&&depthM<40;
+      if(!anchor.active&&!anchor.eligibility?.allowed&&inShallow){
+        const fm=anchor.eligibility?.depthFathoms??(depthM/1.8288);
+        const fmTxt=Number.isFinite(fm)?` ${Math.round(fm)}fm`:'';
+        anchorBtnEl.hidden=false;
+        anchorBtnEl.disabled=false;
+        anchorBtnEl.textContent=pendingWildAnchorDrop?`⚓ Furling…${fmTxt}`:`⚓ Furl & Drop${fmTxt}`;
+        anchorBtnEl.title=pendingWildAnchorDrop
+          ?'Furling canvas — anchor will drop as soon as headway eases'
+          :`${depthM.toFixed(0)} m depth (${fm.toFixed(1)} fm) — click to furl sails & drop anchor`;
+      }
+    };
+  }
   combatHud=createCombatHudController(document.body,{
     onToggleCombatView:()=>{
       const encV=getEncounterVessel();
@@ -6397,12 +6611,23 @@ async function main() {
       }
       helm?.update?.(performance.now(),true);
     },
+    onToggleAutoRange:()=>{
+      const next=!(shipGuns.autoRange!==false);
+      shipGuns.setAutoRange?.(next);
+      if(next&&shipGuns.selectedSide)shipGuns.trainOnTarget?.(shipGuns.selectedSide);
+      gunControls?.update?.();
+      helm?.update?.(performance.now(),true);
+    },
     onBoardTarget:()=>{
       const encV=getEncounterVessel();
       if(!encV||encV.dormantEncounter||!encV.boat?.showProw)return;
       const d=Math.round(Math.hypot((encV.boat.x??0)-boat.x,(encV.boat.z??0)-boat.z));
+      if(encV.boat.damage?.surrendered&&d<=240&&typeof openPrizeTakenDisposition==='function'){
+        openPrizeTakenDisposition(encV,{scuttleHullRepair:0.25,cargoTonnes:10});
+        return;
+      }
       if(d>38){
-        combatHud?.pushFeedback?.(`Close within 35 m to grapple & board — currently ${d} m`,'info',performance.now());
+        combatHud?.pushFeedback?.(encV.boat.damage?.surrendered?`Close within 240 m to send a boat & claim prize — currently ${d} m`:`Close within 35 m to grapple & board — currently ${d} m`,'info',performance.now());
         return;
       }
       dockingBoarding.boardVessel(encV);
@@ -8319,12 +8544,41 @@ async function main() {
     },
     extra:(ref,el,card)=>{
       const tag=`${ref.kind||''} ${ref.prefabId||''} ${ref.name||''} ${card?.what||''}`.toLowerCase();
+      const saidEl=el.querySelector('.folk-said');
+      const fallbackSaid=!card||!saidEl?.textContent||/no one here can say more/i.test(saidEl.textContent);
+      let lore=null;
+      if(fallbackSaid){
+        const pName=rawPortName()||terrain?.region?.name?.split(' · ')?.[0]||'the harbour';
+        lore=describePortLandmark({
+          ref,
+          portName:pName,
+          works:terrain?.portWorks?.()??null,
+          marketRumors:getPortMarketRumors?.()??[],
+          news:boardLife?.news??[],
+        });
+        if(saidEl&&lore?.text)saidEl.textContent=lore.text;
+        if(lore?.discoveredRumors?.length&&careerPort){
+          careerPort.recordTradeRumors(lore.discoveredRumors);
+          portPanel?.refresh?.();
+          updateAshoreHud?.();
+          syncOpeningArc?.();
+        }
+      }
       const actions=document.createElement('div');actions.className='folk-actions';
       const noteEl=document.createElement('p');noteEl.className='folk-reply-note';noteEl.hidden=true;
+      const addedLabels=new Set();
       const addBtn=(label,primary,fn)=>{
+        if(addedLabels.has(label))return null;
+        addedLabels.add(label);
         const b=document.createElement('button');b.type='button';if(primary)b.className='folk-action-primary';b.textContent=label;
         b.onclick=()=>fn(b);actions.append(b);return b;
       };
+      if(lore?.openMarket&&openPortCallPanelRef){
+        addBtn('Open Port Market',true,()=>{buildingCard.hide();openPortCallPanelRef('port-sec-market');});
+      }
+      if(lore?.openYard&&openPortCallPanelRef){
+        addBtn('Shipyard, Repairs & Refits',true,()=>{buildingCard.hide();openPortCallPanelRef('port-sec-yard');});
+      }
       if(/tavern|inn|alehouse|posada|taberna/.test(tag)){
         if(careerPort){
           addBtn(`Buy round for crew (15 ${NEW_WORLD_ERA.currency.plural})`,true,b=>{
@@ -10229,6 +10483,8 @@ async function main() {
     if(typeof updateMissionWayfinding==='function')updateMissionWayfinding(false);
     instruments.update(now);
     helm.update(now);
+    syncBattleQuartersUi?.();
+    syncWildAnchorButton?.();
     if(combatHud){
       const encV=getEncounterVessel();
       const hasCombatTarget=Boolean(!ashore.on&&encV&&!encV.dormantEncounter&&encV.boat?.showProw&&(encV.faction==='enemy'||encV.boat?.faction==='enemy'||encV.boat?.damage?.surrendered||(shipGuns.selectedSide&&Math.hypot((encV.boat.x??0)-boat.x,(encV.boat.z??0)-boat.z)<1200)));

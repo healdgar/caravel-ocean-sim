@@ -86,6 +86,10 @@ export function createGunneryControls(parent,gunnery){
     update();
   };
   section.append(trainTargetBtn);
+  const autoRangeBtn=document.createElement('button');autoRangeBtn.id='guns-auto-range';
+  autoRangeBtn.title='Gunner’s Mate automatically adjusts elevation and train for the enemy’s live range';
+  autoRangeBtn.onclick=()=>{gunnery.setAutoRange?.(!(gunnery.autoRange??true));update();};
+  section.append(autoRangeBtn);
   const aimArcsBtn=document.createElement('button');aimArcsBtn.id='guns-aim-arcs';
   aimArcsBtn.title='Toggle 3D aerial ballistic trajectory ribbons and impact rings';
   aimArcsBtn.onclick=()=>{gunnery.setShowTrajectory?.(!(gunnery.showTrajectory??true));update();};
@@ -190,6 +194,10 @@ export function createGunneryControls(parent,gunnery){
     fireAtWill.setAttribute('aria-pressed',String(faw));
     const fawName=bows?'Loose at will':'Fire at will',fawText=faw?`${fawName}: On (${gunnery.selectedSide||'port'})`:`${fawName}: Off`;
     if(fireAtWill.textContent!==fawText)fireAtWill.textContent=fawText;
+    const autoOn=Boolean(gunnery.autoRange);
+    autoRangeBtn.setAttribute('aria-pressed',String(autoOn));
+    const autoText=`Gunner’s Mate Auto-Range: ${autoOn?'On':'Off'}`;
+    if(autoRangeBtn.textContent!==autoText)autoRangeBtn.textContent=autoText;
     const showArcs=gunnery.showTrajectory??true;
     aimArcsBtn.setAttribute('aria-pressed',String(showArcs));
     const arcsBtnText=showArcs?'Aiming arcs: On':'Aiming arcs: Off';
@@ -197,8 +205,10 @@ export function createGunneryControls(parent,gunnery){
     const aim=gunnery.aimSummary;
     if(showArcs&&aim){
       aimStatus.hidden=false;
-      const zoneLabel=aim.hitKind==='ship'
-        ?(aim.hitZone==='rigging'?'Target rigging hit':'Target hull hit')
+      const onShip=aim.hitKind==='ship';
+      aimStatus.classList.toggle('is-on-target',onShip);
+      const zoneLabel=onShip
+        ?(aim.hitZone==='rigging'?'🎯 ON TARGET — Rigging':'🎯 ON TARGET — Enemy hull')
         :(aim.hitKind==='building'||aim.hitKind==='terrain')
           ?'Shore / fort impact'
           :'Sea splash';

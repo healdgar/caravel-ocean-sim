@@ -49,17 +49,21 @@ export function computeCombatTelemetry({
   const flooding = Boolean((dmg.floodingRate ?? 0) > 0.002 || (dmg.floodingTonnes ?? 0) > 0.8);
   const surrendered = Boolean(dmg.surrendered || tb.surrendered);
   const sunk = Boolean(dmg.sunk);
-  const canBoard = distM <= 36 && !sunk;
+  const canBoard = !sunk && (distM <= 36 || (surrendered && distM <= 240));
+  const aimOnTarget = gunnery?.aimSummary?.hitKind === 'ship';
+  const autoRangeOn = Boolean(gunnery?.autoRange);
 
   let arcHint;
   if (sunk) {
     arcHint = 'Enemy foundering!';
   } else if (surrendered) {
-    arcHint = canBoard ? 'Struck colors — board to claim prize!' : 'Struck colors — close within 35 m to board';
+    arcHint = canBoard ? 'Struck colors — board to claim prize!' : 'Struck colors — close within 240 m to board to claim prize';
   } else if (distM > 540) {
     arcHint = `Closing to cannon range (${distM} m)`;
   } else if (inBroadsideArc) {
-    arcHint = `${sideLabel} broadside bears ✓`;
+    arcHint = aimOnTarget
+      ? `🎯 ${sideLabel} guns ON TARGET (${distM} m) — give fire!`
+      : `${sideLabel} broadside bears ✓`;
   } else if (Math.abs(relDeg) < 90 - arcHalfDeg) {
     const turnDir = relDeg >= 0 ? 'port' : 'starboard';
     arcHint = `Off the bow — turn ${turnDir} to unmask ${sideLabel.toLowerCase()} guns`;
@@ -76,6 +80,8 @@ export function computeCombatTelemetry({
     relDeg: Math.round(relDeg),
     broadsideSide,
     inBroadsideArc,
+    aimOnTarget,
+    autoRangeOn,
     arcHint,
     hullPct,
     rigPct,
@@ -143,8 +149,10 @@ export function formatCombatShotEvent(report, { isOwnHit = false, targetName = '
 }
 
 /**
- * Computes an elevated broadside tactical orbit framing both the player's engaged rail
- * and the enemy target cleanly without the mainsail blocking the view.
+ * Computes an elevated broadside tactical orbit framing BOTH ships:
+ * camera sits behind our opposite aft-quarter looking across our manned gun deck
+ * straight at the enemy hull (`placeOrbitCamera` sets `camera.yaw = -orbit.yaw`, so
+ * `orbit.yaw = -targetBrgRad + sideSign * 0.24` aims directly toward `targetBoat`).
  */
 export function computeCombatBroadsideOrbit({ playerBoat, targetBoat, fallbackSide = 'starboard' } = {}) {
   if (!playerBoat) return null;
@@ -157,17 +165,71 @@ export function computeCombatBroadsideOrbit({ playerBoat, targetBoat, fallbackSi
     const brg = chWrap360((Math.atan2(dx, -dz) * 180) / Math.PI);
     relDeg = chRelAngle(brg, playerBoat.heading ?? 0);
   }
-  // Place orbit camera behind the OPPOSITE quarter looking across our smoking guns directly toward the enemy!
   const targetBrgRad = targetBoat
     ? Math.atan2(targetBoat.x - playerBoat.x, -(targetBoat.z - playerBoat.z))
     : ((playerBoat.heading ?? 0) + relDeg) * CH_RAD;
   const sideSign = relDeg >= 0 ? 1 : -1;
-  // Slight aft-quarter offset (0.34 rad) shows our hull, deck crew & firing guns cleanly beside the enemy!
-  const yaw = targetBrgRad - sideSign * 0.34;
+  // Negate targetBrgRad to match placeOrbitCamera's `camera.yaw = -orbit.yaw`,
+  // then offset slightly aft (+sideSign * 0.24) so our engaged gun deck frames the foreground!
+  const yaw = -targetBrgRad + sideSign * 0.24;
   return {
     yaw,
-    elevation: 0.29,
-    distance: chClamp(28 + distM * 0.04, 28, 44),
+    elevation: 0.26,
+    distance: chClamp(28 + distM * 0.035, 28, 38),
+  };
+}
+
+/**
+ * Computes a wind-safe broadside sailing heading (`>= 54°` off true wind) so `Bear`
+ * brings our guns cleanly to bear on a beam/broad reach and NEVER luffs the ship into irons.
+ * Note: `P.windDir` blows toward `(cos(w), sin(w))`, so wind-FROM compass heading is `(windDirDeg - 90 + 360) % 360`.
+ */
+export function computeWindSafeBroadsideHeading({
+  playerBoat = null,
+  targetBoat = null,
+  windDirDeg = 118,
+  preferredSide = null,
+  minOffWindDeg = 54,
+} = {}) {
+  if (!playerBoat || !targetBoat) return null;
+  const dx = (targetBoat.x ?? 0) - (playerBoat.x ?? 0);
+  const dz = (targetBoat.z ?? 0) - (playerBoat.z ?? 0);
+  const bearingDeg = chWrap360((Math.atan2(dx, -dz) * 180) / Math.PI);
+  const curHeading = chWrap360(playerBoat.heading ?? 0);
+  const windFromDeg = chWrap360((Number.isFinite(windDirDeg) ? windDirDeg : 118) - 90);
+
+  const evalCandidate = (side) => {
+    const rawHdg = chWrap360(side === 'starboard' ? bearingDeg - 90 : bearingDeg + 90);
+    const windRel = chRelAngle(rawHdg, windFromDeg);
+    let safeHdg = rawHdg;
+    let clamped = false;
+    if (Math.abs(windRel) < minOffWindDeg) {
+      clamped = true;
+      // Push to the edge of the sailing cone that keeps the enemy best inside the broadside arc.
+      const plusHdg = chWrap360(windFromDeg + minOffWindDeg);
+      const minusHdg = chWrap360(windFromDeg - minOffWindDeg);
+      const errPlus = Math.abs(chRelAngle(plusHdg, rawHdg));
+      const errMinus = Math.abs(chRelAngle(minusHdg, rawHdg));
+      safeHdg = errPlus <= errMinus ? plusHdg : minusHdg;
+    }
+    const turnDiff = chRelAngle(safeHdg, curHeading);
+    const angleOffWindDeg = Math.abs(chRelAngle(safeHdg, windFromDeg));
+    const arcErrorDeg = Math.abs(chRelAngle(safeHdg, rawHdg));
+    // Prefer un-clamped clean reaches, then smaller turn, with gentle tie-break for preferredSide.
+    const score = (clamped ? 90 : 0) + arcErrorDeg * 1.4 + Math.abs(turnDiff) * 0.45 - (preferredSide === side ? 12 : 0);
+    return { side, headingDeg: Math.round(safeHdg), turnDiff, angleOffWindDeg: Math.round(angleOffWindDeg), clamped, score };
+  };
+
+  const stbd = evalCandidate('starboard');
+  const port = evalCandidate('port');
+  const best = stbd.score <= port.score ? stbd : port;
+  const rudderDeg = Math.max(-30, Math.min(30, Math.round(best.turnDiff * 0.85 * 2) / 2));
+  return {
+    side: best.side,
+    headingDeg: best.headingDeg,
+    rudderDeg,
+    angleOffWindDeg: best.angleOffWindDeg,
+    inIronsAvoided: stbd.clamped || port.clamped,
   };
 }
 
@@ -177,6 +239,7 @@ export function computeCombatBroadsideOrbit({ playerBoat, targetBoat, fallbackSi
 export function createCombatHudController(parent, {
   onToggleCombatView = null,
   onBoardTarget = null,
+  onToggleAutoRange = null,
   documentRef = globalThis.document ?? null,
 } = {}) {
   if (!parent || !documentRef) {
@@ -207,10 +270,14 @@ export function createCombatHudController(parent, {
   boardBtn.type = 'button';
   boardBtn.hidden = true;
   boardBtn.onclick = () => onBoardTarget?.();
+  const autoBtn = el('button', 'cth-btn cth-auto', 'Auto-Aim: ON');
+  autoBtn.type = 'button';
+  autoBtn.title = 'Toggle Gunner’s Mate live ballistic ranging';
+  autoBtn.onclick = () => onToggleAutoRange?.();
   const viewBtn = el('button', 'cth-btn cth-view', 'Broadside View');
   viewBtn.type = 'button';
   viewBtn.onclick = () => onToggleCombatView?.();
-  btnWrap.append(boardBtn, viewBtn);
+  btnWrap.append(boardBtn, viewBtn, autoBtn);
   head.append(titleWrap, btnWrap);
 
   const arcEl = el('div', 'cth-arc');
@@ -252,7 +319,7 @@ export function createCombatHudController(parent, {
   let feedbackHighPriorityUntilMs = 0;
 
   // Cached last-written strings for zero-allocation DOM diffing
-  let cName = '', cRange = '', cArc = '', cArcBear = '', cView = '', cHullTxt = '', cHullW = '', cRigTxt = '', cRigW = '', cCrewTxt = '', cCrewW = '', cTags = '', cFeed = '', cFeedTone = '';
+  let cName = '', cRange = '', cArc = '', cArcBear = '', cView = '', cAuto = '', cBoardLbl = '', cHullTxt = '', cHullW = '', cRigTxt = '', cRigW = '', cCrewTxt = '', cCrewW = '', cTags = '', cFeed = '', cFeedTone = '';
   let cBoardHidden = true;
 
   const setText = (node, prev, next) => {
@@ -348,8 +415,15 @@ export function createCombatHudController(parent, {
 
     const nextViewLbl = cameraMode === 'ship' ? 'View: Deck' : 'Broadside View';
     cView = setText(viewBtn, cView, nextViewLbl);
+    const nextAutoLbl = tel.autoRangeOn ? 'Auto-Aim: ON' : 'Auto-Aim: OFF';
+    cAuto = setText(autoBtn, cAuto, nextAutoLbl);
+    if (tel.autoRangeOn) autoBtn.classList?.add?.('is-on');
+    else autoBtn.classList?.remove?.('is-on');
+    autoBtn.setAttribute('aria-pressed', String(tel.autoRangeOn));
     const hideBoard = !tel.canBoard;
     if (cBoardHidden !== hideBoard) { cBoardHidden = hideBoard; boardBtn.hidden = hideBoard; }
+    const nextBoardLbl = tel.surrendered ? '🏳️ Claim Prize' : '🪝 Board Prize';
+    cBoardLbl = setText(boardBtn, cBoardLbl, nextBoardLbl);
 
     cHullTxt = setText(hullBar.val, cHullTxt, `${tel.hullPct}%`);
     cHullW = setWidth(hullBar.fill, cHullW, `${tel.hullPct}%`);
@@ -383,4 +457,82 @@ export function createCombatHudController(parent, {
     hide,
     get visible() { return !root.hidden; },
   };
+}
+
+/**
+ * Rewarding Prize Taken! disposition card when an enemy strikes colors or is boarded:
+ * Commission into Squadron (when consort slot open), Ransom & Plunder Purse, or Sink & Salvage.
+ */
+export function showPrizeTakenCard(parent, {
+  shipName = 'Captured Vessel',
+  flag = 'Hostile Sail',
+  hullPct = 75,
+  plunder = {},
+  canCommissionConsort = false,
+  consortCount = 0,
+  consortMax = 3,
+  coinLabel = '',
+  onCommission = null,
+  onRansomPlunder = null,
+  onSinkSalvage = null,
+  onClose = null,
+  documentRef = globalThis.document ?? null,
+} = {}) {
+  if (!parent || !documentRef) return null;
+  parent.querySelector?.('#prize-taken-modal')?.remove();
+
+  const el = (tag, cls = '', text = '') => {
+    const n = documentRef.createElement(tag);
+    if (cls) n.className = cls;
+    if (text) n.textContent = text;
+    return n;
+  };
+
+  const backdrop = el('div', 'prize-backdrop');
+  backdrop.id = 'prize-taken-modal';
+  const card = el('div', 'prize-card');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-labelledby', 'prize-taken-title');
+
+  const close = () => { backdrop.remove(); onClose?.(); };
+  const kicker = el('div', 'prize-kicker', `VICTORY AT SEA · ${String(flag).toUpperCase()}`);
+  const title = el('h2', 'prize-title', `⚔️ Prize Taken: ${shipName}`);
+  title.id = 'prize-taken-title';
+  const repairPct = Math.round((plunder?.scuttleHullRepair ?? 0.25) * 100);
+  const cargoT = Math.max(4, Math.round(plunder?.cargoTonnes ?? 8));
+  const summary = el(
+    'p',
+    'prize-summary',
+    `${shipName} (${Math.round(hullPct)}% hull remaining) has yielded to your colours. ${coinLabel ? `Her strongbox & ransom value: ${coinLabel}. ` : ''}Choose how to dispose of your prize:`,
+  );
+
+  const actions = el('div', 'prize-actions');
+  if (canCommissionConsort && onCommission) {
+    const btn = el('button', 'prize-btn prize-btn-primary', `🏴 Commission into Squadron (${consortCount}/${consortMax} consorts)`);
+    btn.type = 'button';
+    btn.dataset.prizeAction = 'commission';
+    btn.onclick = () => { close(); onCommission(); };
+    actions.append(btn);
+  }
+  if (onRansomPlunder) {
+    const btn = el('button', `prize-btn${canCommissionConsort ? '' : ' prize-btn-primary'}`, `💰 Ransom & Plunder Purse (${coinLabel || '+coin'} · +${cargoT} t cargo & standing)`);
+    btn.type = 'button';
+    btn.dataset.prizeAction = 'ransom';
+    btn.onclick = () => { close(); onRansomPlunder(); };
+    actions.append(btn);
+  }
+  if (onSinkSalvage) {
+    const btn = el('button', 'prize-btn', `🔨 Sink & Salvage (+${repairPct}% hull/rig repair & stores)`);
+    btn.type = 'button';
+    btn.dataset.prizeAction = 'salvage';
+    btn.onclick = () => { close(); onSinkSalvage(); };
+    actions.append(btn);
+  }
+
+  card.append(kicker, title, summary, actions);
+  backdrop.append(card);
+  parent.append(backdrop);
+  actions.querySelector('button')?.focus?.();
+  return { element: backdrop, close };
 }

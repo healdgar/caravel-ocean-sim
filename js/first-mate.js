@@ -55,9 +55,9 @@ export function createMateFigure(person = null, shipCaptain = null) {
   });
   // A captain whose ship brings no look of theirs wears one of the company's faces, under their own name and post.
   if (!captainFigure.skin || !captainFigure.hair || !captainFigure.face) {
-    const { name, role, stationKind, faceIdentity, birthDateMs } = captainFigure;
+    const { name, role, stationKind, faceIdentity, birthDateMs, compMask } = captainFigure;
     garrisonEnlist(captainFigure, { id: 1, name, sex: captainFigure.sex === 'male' ? 'm' : 'f' });
-    Object.assign(captainFigure, { name, role, stationKind, faceIdentity, birthDateMs });
+    Object.assign(captainFigure, { name, role, stationKind, faceIdentity, birthDateMs, compMask });
   }
   const port = { instances: [{ prefabId: 'first-mate' }], center: { x: 0, z: 0 } };
   const garrison = { port, origin: [0, 0, 0], soldiers: figure ? [figure, captainFigure] : [captainFigure], byBuilding: new Map(), units: [], time: 0, dateMs: null, watch: null };

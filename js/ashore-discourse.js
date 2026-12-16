@@ -468,6 +468,7 @@ export function buildMarketRumorIntel({
       const pct = localQ.buy > 0 ? spread / localQ.buy : 0;
       if (spread < 6 || pct < 0.14) continue;
       const leagues = Math.max(1, Math.round(dest.distanceNm / NM_PER_LEAGUE));
+      const multiplier = +(destQ.sell / Math.max(1, localQ.buy)).toFixed(1);
       const score = spread + pct * 30 - dest.distanceNm * 0.008;
       candidates.push({
         id: `rumor:${port.id}:${dest.port.id}:${good.id}`,
@@ -479,10 +480,11 @@ export function buildMarketRumorIntel({
         localBuy: localQ.buy,
         destSell: destQ.sell,
         spread,
+        multiplier,
         leagues,
         score,
-        hintTag: `Rumour: ${dest.port.name} pays ~${destQ.sell} (+${spread}/t)`,
-        spokenLine: `Word off the last caravel from ${dest.port.name} (${leagues} leagues out): they are paying near ${destQ.sell} ${currency.plural} a tonne for ${good.name.toLowerCase()}, when merchants here let it go for ${localQ.buy}.`,
+        hintTag: `Rumour: ${dest.port.name} pays ${multiplier}× (~${destQ.sell}, +${spread}/t)`,
+        spokenLine: `Word off the last caravel from ${dest.port.name} (${leagues} leagues out): they are paying ${multiplier}× — near ${destQ.sell} ${currency.plural} a tonne for ${good.name.toLowerCase()}, when merchants here let it go for ${localQ.buy}.`,
       });
     }
   }
@@ -763,5 +765,123 @@ export function answerCitizenQuestion({
     discoveredLeads: [],
     discoveredRumors: [],
     text: `Good day, ${capAddress} — ${soul?.name ?? 'at your service'}${soul?.role ? `, ${soul.role}` : ''}.${pedigreeBit}${doingBit}${hintBit}`,
+  };
+}
+
+/**
+ * Generates authentic, historically grounded 1550s architectural, civic, and port-trade prose
+ * whenever a player inspects a landmark (`Wall tower`, `Market`, `Quay`, `Church`, `Shipyard`,
+ * `Town gate`, etc.) whose board record has no household occupants — never dead-ending in
+ * "No one here can say more of it just now."
+ */
+export function describePortLandmark({
+  ref = null,
+  portName = 'the harbour',
+  works = null,
+  marketRumors = [],
+  news = [],
+} = {}) {
+  const name = sanitizeCardProse(ref?.name || '');
+  const kind = sanitizeCardProse(ref?.kind || '');
+  const tag = `${kind} ${ref?.prefabId || ''} ${name}`.toLowerCase();
+  const topRumor = Array.isArray(marketRumors) && marketRumors.length ? marketRumors[0] : null;
+  const latestNews = (Array.isArray(news) ? news : []).filter((n) => n?.text).at(-1) ?? null;
+
+  if (/wall|tower|bastion|fort|citadel|castle|keep|watch|rampart|barbican|battery/.test(tag)) {
+    const newsBit = latestNews
+      ? ` The wardens repeat the quay’s latest word: ${sanitizeCardProse(latestNews.text)}`
+      : ` From the parapet, lookouts keep glass on the river bar for returning caravels and Barbary corsairs.`;
+    return {
+      category: 'defence',
+      title: name || kind || 'Harbour Wall Tower',
+      text: `Dressed limestone curtain masonry guarding ${portName}’s seaward approaches, pierced for demi-culverins and watch-bells.${newsBit}`,
+      discoveredRumors: [],
+      openMarket: false,
+      openYard: false,
+    };
+  }
+  if (/market|stall|plaza|square|exchange|casa|custom|warehouse|store|shop|mercer|factor|bazaar/.test(tag)) {
+    const shops = works?.shops?.length
+      ? ` Active stalls around this square include ${adList(works.shops.slice(0, 2).map((s) => s.name))}.`
+      : '';
+    const rumorBit = topRumor
+      ? ` Factors chalk fresh rates on slate: ${topRumor.destPortName} is paying ${topRumor.multiplier ?? (topRumor.destSell / Math.max(1, topRumor.localBuy)).toFixed(1)}× for ${topRumor.goodName} (+${topRumor.spread}/t).`
+      : ` Weigh-masters and factors bargain here daily over salt fish, wine, olive oil, and cloth for outward passages.`;
+    return {
+      category: 'market',
+      title: name || kind || 'Harbour Market',
+      text: `The commercial heart of ${portName}, where overseas cargoes are weighed, taxed, and tallied for outgoing ships.${shops}${rumorBit}`,
+      discoveredRumors: topRumor ? [topRumor] : [],
+      openMarket: true,
+      openYard: false,
+    };
+  }
+  if (/shipyard|yard|arsenal|ribeira|slipway|dock|ropewalk|careen/.test(tag)) {
+    const yardName = works?.yard?.name ? `${works.yard.name} works` : 'Master shipwrights work';
+    return {
+      category: 'yard',
+      title: name || kind || 'Shipyard & Slipway',
+      text: `${yardName} along the tide-line of ${portName} — oak ribs, pitch cauldrons, and hemp cordage ready for hull refits, bronze ordnance, and new caravel commissions.`,
+      discoveredRumors: [],
+      openMarket: false,
+      openYard: true,
+    };
+  }
+  if (/quay|wharf|pier|jetty|crane|landing|harbour|harbor/.test(tag)) {
+    const rumorBit = topRumor
+      ? ` Stevedores loading lighters say ${topRumor.destPortName} is hungry for ${topRumor.goodName} (${topRumor.hintTag}).`
+      : ` Harbour pilots and lightermen gather along the stone bollards at every slack tide.`;
+    return {
+      category: 'quay',
+      title: name || kind || 'Waterfront Quay',
+      text: `Broad dressed-stone lading quay of ${portName}, where caravels warp alongside to discharge casks and sign fresh hands.${rumorBit}`,
+      discoveredRumors: topRumor ? [topRumor] : [],
+      openMarket: true,
+      openYard: false,
+    };
+  }
+  if (/church|cathedral|chapel|abbey|convent|monastery|shrine|belfry/.test(tag)) {
+    return {
+      category: 'church',
+      title: name || kind || 'Parish Church',
+      text: `Whitewashed sanctuary of ${portName}, its stone nave hung with painted ex-voto caravels gifted by crews who survived Atlantic gales. Its bells mark the watches across the anchorage.`,
+      discoveredRumors: [],
+      openMarket: false,
+      openYard: false,
+    };
+  }
+  if (/gate|arch|bridge|aqueduct|fountain|well/.test(tag)) {
+    return {
+      category: 'civic',
+      title: name || kind || 'Town Gate',
+      text: `Stone-arched passage linking ${portName}’s waterfront wards with the upper town; muleteers and ox-carts pay their toll here hauling wine, grain, and timber down to the waiting ships.`,
+      discoveredRumors: [],
+      openMarket: false,
+      openYard: false,
+    };
+  }
+  if (/tavern|inn|alehouse|taberna|posada/.test(tag)) {
+    const rumorBit = topRumor
+      ? ` Over jugs of red wine, coasting masters whisper that ${topRumor.destPortName} pays ${topRumor.multiplier ?? (topRumor.destSell / Math.max(1, topRumor.localBuy)).toFixed(1)}× for ${topRumor.goodName}.`
+      : ` Sailors, pilots, and watermen trade port gossip and look for berths here between voyages.`;
+    return {
+      category: 'tavern',
+      title: name || kind || 'Waterside Tavern',
+      text: `A timber-beamed sailors’ house smelling of salt cod, resin, and lamp oil.${rumorBit}`,
+      discoveredRumors: topRumor ? [topRumor] : [],
+      openMarket: false,
+      openYard: false,
+    };
+  }
+  const rumorBit = topRumor
+    ? ` Neighbours along this street trade word that ${topRumor.destPortName} is paying well for ${topRumor.goodName}.`
+    : '';
+  return {
+    category: 'town',
+    title: name || kind || `${portName} Quarter`,
+    text: `Limestone and red-tile townhouse of 1550 ${portName}, shutters tilted against the Atlantic glare while merchants and artisans ply their craft below.${rumorBit}`,
+    discoveredRumors: topRumor ? [topRumor] : [],
+    openMarket: false,
+    openYard: false,
   };
 }
