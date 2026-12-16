@@ -3574,6 +3574,12 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       for(const sec of loadedSections.values())sec.meadowGrass?.setCalendar?.(ms,climate);
       forest?.setSeason?.(ms,climate,climate?.latitude??activeRegion?.latitude??40);
     },
+    // Regional climate anomalies from the living simulation (e.g. prolonged drought parching meadows & flora).
+    setSimEnvironment({drought=0}={}){
+      const d=Math.max(0,Math.min(1,Number.isFinite(drought)?drought:0));
+      meadowGrass?.setDrought?.(d);
+      for(const sec of loadedSections.values())sec.meadowGrass?.setDrought?.(d);
+    },
     get views(){return proceduralPack?.views??null;},get port(){return proceduralPack?.port??null;},
     get ports(){return getActivePorts();},
     // What a shot meets among the city's buildings, for js/gunnery-control.js.

@@ -43,7 +43,9 @@ struct VO { @builtin(position) pos: vec4f, @location(0) ndc: vec2f };
   let rainVeil=mix(overcastZenith(rain)*.65,cloudTint,clamp(volume.a,0.0,0.75)*0.6);
   let L = mix(skyAtmo(d2) * (1.0 - volume.a) + volume.rgb + sunDisk(dir) * sunVis[0],rainVeil,haze)
     +lightningCloud(dir)*(.4+volume.a*.6)
-    +lunarDisk(dir)*sunVis[1]+celestialStarBackground(dir)*(1.0-smoothstep(.95,.995,volume.a))*(1.0-volume.a);
+    +lunarDisk(dir)*sunVis[1]
+    +cometSky(dir)*(1.0-volume.a)*(1.0-haze*0.85)
+    +celestialStarBackground(dir)*(1.0-smoothstep(.95,.995,volume.a))*(1.0-volume.a);
   return vec4f(L, 1.0);
 }
 `;

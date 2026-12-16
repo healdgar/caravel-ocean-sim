@@ -29,7 +29,7 @@ export const BOARD_INDEX_SIZE = 1024;
 const BOARD_HELD = Object.freeze({ NONE: 0, FIELD: 1, HUFE: 2, MEADOW: 3, GARDEN: 4, VINE: 5, DEMESNE: 6, CLOSE: 7 });
 const BOARD_STANDS = Object.freeze({ WILD: 0, WOOD: 1, TILLED: 2, PASTURE: 3, SCRUB: 4, BURNT: 5 });
 // The chance a furlong of each land use (OLD_WORLD_LAND) is bounded by a line of trees.
-const BOARD_HEDGED_SHARE = [0, 0.6, 0.3, 0.3, 0.25, 0.25, 0.22, 0, 0];
+const BOARD_HEDGED_SHARE = [0, 0.6, 0.3, 0.3, 0.25, 0.25, 0.22, 0, 0, 0];
 // What hangs on a trade's front, by the model's own rule (its STREETFRONT): a pentice over the open shop (`true`, a
 // cloth of the house's own colour), a sign board on its bracket, the ale-stake's bush. A burgher's house in the
 // market quarter is a shop.
@@ -706,7 +706,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
     return false;
   };
-  const emitChimneySmoke = (x, y, z, intensity, seed, minSpace = 36) => {
+  const emitChimneySmoke = (x, y, z, intensity, seed, minSpace = 36, workshop = false) => {
     if (chimneys.length >= 24) return;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
     const minSpace2 = minSpace * minSpace;
@@ -714,8 +714,10 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       const dx = chimneys[i].x - x, dz = chimneys[i].z - z;
       if (dx * dx + dz * dz < minSpace2) return;
     }
-    chimneys.push({ x, y, z, intensity, smokeOnly: true, seed });
+    chimneys.push({ x, y, z, intensity, smokeOnly: true, seed, workshop: Boolean(workshop) });
   };
+  // Pack weathered/battered masonry code (+32, maintCode bit 1) onto partially bombarded wall sections (0.14 <= wallDmg < 0.65).
+  const wallWearTone = (baseTone, dmg) => (dmg >= 0.14 ? Math.max(0.55, baseTone - dmg * 0.24) + 32 : baseTone);
 
   /* ---- stone walls first: every closed masonry curtain and gate stands before streets so ways clip cleanly at walls ---- */
   // The model says of each stretch how its line was chosen, not what it is built of: 0 a wall on open ground, 1 a
@@ -729,14 +731,22 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     for (let k = 0; k < n; k++) {
       const a = k / n * 2 * Math.PI, x = cx + Math.cos(a) * rad[k], z = cz + Math.sin(a) * rad[k];
       const dryPt = inside(x, z, 20) && heightAt(x, z) > 1.4 && !hitsRiverCorridor(footprint(x, z, 8, 8, 0), 0);
-      const breached = Boolean(wallDmg && wallDmg.length > 0 && wallDmg[k % wallDmg.length] >= 0.65);
-      pts.push({ x, z, stone, breached, open: breached || (kind && kind[k] === BOARD_WALL_CLIFF) || (built && !built[k]) || !dryPt || taken(footprint(x, z, 6, 6, 0), 2) });
+      const dmg = wallDmg && wallDmg.length > 0 ? Math.max(0, Math.min(1, wallDmg[k % wallDmg.length] || 0)) : 0;
+      const breached = dmg >= 0.65;
+      pts.push({ x, z, stone, dmg, breached, open: breached || (kind && kind[k] === BOARD_WALL_CLIFF) || (built && !built[k]) || !dryPt || taken(footprint(x, z, 6, 6, 0), 2) });
       if (breached && dryPt) {
         const rb = footprint(x, z, 5.5, 4.5, a + Math.PI * 0.5);
         const rBase = seatBlock(rb);
         if (rBase.range <= 9) {
           pushBlock(rb, 0.7, 0, CITY_ROOF.FLAT + CITY_TYPED_ROOF, 11, 0.78, rBase);
           pushTyped(CITY_TYPE.RUBBLE, x, rBase.floor, z, a + Math.PI * 0.5, 0.78);
+        }
+      } else if (dmg >= 0.35 && dryPt && !taken(footprint(x, z, 5, 5, 0), 1)) {
+        // Heavy siege battering below breach threshold: visible fallen stone rubble at the wall foot.
+        const outR = 3.2;
+        const rx = x + Math.cos(a) * outR, rz = z + Math.sin(a) * outR;
+        if (inside(rx, rz, 14) && heightAt(rx, rz) > 1.2) {
+          pushTyped(CITY_TYPE.RUBBLE, rx, heightAt(rx, rz), rz, a + Math.PI * 0.5, 0.72);
         }
       }
     }
@@ -766,7 +776,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         if (gates.some((q) => Math.hypot(q.x - a.x, q.z - a.z) < q.half + halfB + CITY_GATE.reach)) continue;
         const reach = footprint(a.x + ox0 * halfB, a.z + oz0 * halfB, 2 * halfB, 2 * halfB, Math.atan2(oz0, -ox0));
         if (!inside(reach.x, reach.z, 20) || heightAt(a.x + ox0 * 2 * halfB, a.z + oz0 * 2 * halfB) <= 1.4 || hitsRiverCorridor(reach, 0) || taken(reach, 1)) continue;
-        addWallSolid(bastion(a.x, a.z, ox0, oz0, halfB, stoneHeight, 0.84 + rr() * 0.1));
+        addWallSolid(bastion(a.x, a.z, ox0, oz0, halfB, stoneHeight, wallWearTone(0.84 + rr() * 0.1, a.dmg || 0)));
         flanked.push({ x: a.x, z: a.z, half: halfB });
         along = 0;
       }
@@ -777,14 +787,15 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       if (a.open) { since = towerEvery; continue; }
       const height = a.stone ? stoneHeight : BOARD_PALISADE_M;
       const nearGate = gates.some((q) => Math.hypot(q.x - a.x, q.z - a.z) < q.half + 9) || flanked.some((q) => Math.hypot(q.x - a.x, q.z - a.z) < q.half + 6);
-      if (a.stone && !nearGate && (since >= towerEvery || prev.open || b.open)) { addWallSolid(tower(a.x, a.z, 6.2, height + 3.5 + rr() * 1.5, 0.86 + rr() * 0.12)); since = 0; }
+      if (a.stone && !nearGate && (since >= towerEvery || prev.open || b.open)) { addWallSolid(tower(a.x, a.z, 6.2, height + 3.5 + rr() * 1.5, wallWearTone(0.86 + rr() * 0.12, a.dmg || 0))); since = 0; }
       if (b.open) continue;
       const mx = (a.x + b.x) * 0.5, mz = (a.z + b.z) * 0.5;
       if (hitsRiverCorridor(footprint(mx, mz, Math.hypot(b.x - a.x, b.z - a.z), 4, Math.atan2(b.x - a.x, b.z - a.z)), 0)) {
         since = towerEvery;
         continue;
       }
-      curtain(a.x, a.z, b.x, b.z, [a.x - cx, a.z - cz], height, a.stone ? 0.84 + rr() * 0.1 : 0.62 + rr() * 0.08);
+      const segDmg = Math.max(a.dmg || 0, b.dmg || 0);
+      curtain(a.x, a.z, b.x, b.z, [a.x - cx, a.z - cz], height, wallWearTone(a.stone ? 0.84 + rr() * 0.1 : 0.62 + rr() * 0.08, segDmg));
       const wHalf = CITY_CURTAIN.thick * 0.5;
       builtWallSegments.push([a.x, a.z, b.x, b.z]);
       wallCurtains.add(
@@ -1726,20 +1737,48 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     return 0;
   };
   const addMaintTone = (baseTone, code) => (code > 0 && baseTone >= 0 && baseTone < 10.5 ? baseTone + code * 16 : baseTone);
+  // Aggregate unpacked per-building storeFill (bits 10..12 of buildings.meta) per place when place.storeFill wasn't pre-set.
+  if (metaOf && kinds) {
+    const sfSum = new Float64Array(places.length), sfCnt = new Int32Array(places.length);
+    for (let k = 0; k < count && k < metaOf.length; k++) {
+      const pi = kinds[k * 6];
+      const arch = arches[kinds[k * 6 + 1]];
+      if (pi >= 0 && pi < places.length && (arch === 'warehouse' || arch === 'granary' || arch === 'wharf' || arch === 'market' || arch === 'shop' || arch === 'guildhall')) {
+        const fill = ((metaOf[k] >>> 10) & 7) / 7;
+        sfSum[pi] += fill;
+        sfCnt[pi]++;
+      }
+    }
+    for (let pi = 0; pi < places.length; pi++) {
+      if (sfCnt[pi] > 0 && !Number.isFinite(places[pi].storeFill)) {
+        places[pi].storeFill = sfSum[pi] / sfCnt[pi];
+      }
+    }
+  }
   const registerBuildingActivity = (k, at, floor, height, arch, maintCode) => {
     if ((maintCode & 1) !== 0) return;
+    const hasMeta = Boolean(metaOf && k >= 0 && k < metaOf.length);
+    // Bit 7 (128) of buildings.meta is live C&C `craftWorking` (active smithy/bakery/dyer work).
+    const craftWorking = hasMeta ? (metaOf[k] & 128) !== 0 : true;
     const isForge = arch === 'smithy' || arch === 'bakery';
     const isHearth = arch === 'tavern' || arch === 'inn' || arch === 'dyer';
     if (isForge) {
-      const [fxDoor, fzDoor] = local(at, 0, -(at.d * 0.5 + 0.65));
-      if (forgeLights.length < 28) forgeLights.push({ x: fxDoor, y: floor + 1.65, z: fzDoor, arch });
-      emitChimneySmoke(at.x, floor + height + 0.45, at.z, arch === 'smithy' ? 0.86 : 0.78, (k % 89) * 0.19 + 2.3, 18);
+      if (craftWorking) {
+        const [fxDoor, fzDoor] = local(at, 0, -(at.d * 0.5 + 0.65));
+        if (forgeLights.length < 28) forgeLights.push({ x: fxDoor, y: floor + 1.65, z: fzDoor, arch });
+        emitChimneySmoke(at.x, floor + height + 0.45, at.z, arch === 'smithy' ? 0.88 : 0.78, (k % 89) * 0.19 + 2.3, 18, true);
+      } else {
+        // Banked hearth when workshop is idle: gentle wisp, no roaring forge glow.
+        emitChimneySmoke(at.x, floor + height + 0.45, at.z, 0.24, (k % 89) * 0.19 + 2.3, 28, true);
+      }
     } else if (isHearth) {
-      emitChimneySmoke(at.x, floor + height + 0.40, at.z, 0.64, (k % 83) * 0.23 + 4.1, 28);
+      const workFlag = arch === 'dyer';
+      const mult = workFlag && !craftWorking ? 0.35 : 1.0;
+      emitChimneySmoke(at.x, floor + height + 0.40, at.z, 0.64 * mult, (k % 83) * 0.23 + 4.1, 28, workFlag);
     } else if (arch === 'house' || arch === 'burgher' || arch === 'shop') {
       const dSeat = Math.hypot(at.x - seat.x, at.z - seat.z);
       if (dSeat < Math.max(240, (seat.reach || 240) * 1.05)) {
-        emitChimneySmoke(at.x, floor + height + 0.35, at.z, 0.46, (k % 97) * 0.17 + 0.9, 44);
+        emitChimneySmoke(at.x, floor + height + 0.35, at.z, 0.46, (k % 97) * 0.17 + 0.9, 44, false);
       }
     }
   };
@@ -3473,21 +3512,62 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       if (done) break;
     }
   }
-  // Plague & quarantine indicators: active funeral pyre outside town edge + dark quarantine marker banner at gate.
+  // Plague & quarantine indicators: pyre count & intensity scale with infection share; dark quarantine standards at gates.
+  const simDayNow = board.day ?? 0;
   for (let pi = 0; pi < places.length; pi++) {
     const pl = places[pi];
-    if (!pl || !(pl.infected > 0 || pl.pyres)) continue;
-    const rOut = Math.max(36, (pl.reach || pl.radius || 70) * 0.92);
-    for (let tries = 0; tries < 10; tries++) {
-      const a = (tries / 10) * Math.PI * 2 + 0.4;
-      const px = pl.x + Math.cos(a) * rOut, pz = pl.z + Math.sin(a) * rOut;
-      if (!dry(px, pz) || streetEdge(px, pz, 4) < 3.0 || placed.some(px, pz, 8, (o) => rectDist(o, px, pz) <= 4)) continue;
-      burningSites.push({ x: px, y: heightAt(px, pz) + 0.65, z: pz, intensity: 1.15, smokeOnly: false, seed: 13.7 + pi * 2.1 });
-      if (!pl.earthen) {
-        slight(CITY_TYPE.STANDARD, px + 3.2, heightAt(px + 3.2, pz), pz, a, CITY_PAINT.DARK + 0.4);
+    if (!pl) continue;
+    const pop = Math.max(1, pl.people || 100);
+    const infShare = Math.max(0, Math.min(1, (pl.infected || 0) / pop));
+    const quarantined = (pl.quarantineUntil ?? 0) > simDayNow;
+    if (pl.infected > 0 || pl.pyres) {
+      const pyreGoal = Math.max(1, Math.min(3, Math.ceil(infShare * 12) || (pl.pyres ? 1 : 0)));
+      const pyreIntensity = Math.min(1.65, 0.98 + infShare * 2.2);
+      const rOut = Math.max(36, (pl.reach || pl.radius || 70) * 0.92);
+      let laid = 0;
+      for (let tries = 0; tries < 14 && laid < pyreGoal; tries++) {
+        const a = (tries / 14) * Math.PI * 2 + 0.4 + laid * 0.9;
+        const px = pl.x + Math.cos(a) * rOut, pz = pl.z + Math.sin(a) * rOut;
+        if (!dry(px, pz) || streetEdge(px, pz, 4) < 3.0 || placed.some(px, pz, 8, (o) => rectDist(o, px, pz) <= 4)) continue;
+        burningSites.push({ x: px, y: heightAt(px, pz) + 0.65, z: pz, intensity: pyreIntensity, smokeOnly: false, seed: 13.7 + pi * 2.1 + laid * 0.7 });
+        if (!pl.earthen && laid === 0) {
+          slight(CITY_TYPE.STANDARD, px + 3.2, heightAt(px + 3.2, pz), pz, a, CITY_PAINT.DARK + 0.4);
+          built.standards++;
+        }
+        laid++;
+      }
+    }
+    if (quarantined && !pl.earthen) {
+      // Dark quarantine warning standards beside the nearest gate(s) of a quarantined town.
+      let qPlaced = 0;
+      for (let gi = 0; gi < gates.length && qPlaced < 2; gi++) {
+        const g = gates[gi];
+        if (Math.hypot(g.x - pl.x, g.z - pl.z) > Math.max(140, (pl.reach || 120) * 1.4)) continue;
+        const gx = g.x + 3.6, gz = g.z + 2.4;
+        if (dry(gx, gz)) {
+          slight(CITY_TYPE.STANDARD, gx, heightAt(gx, gz), gz, 0.4 * gi, CITY_PAINT.DARK + 0.35);
+          built.standards++;
+          qPlaced++;
+        }
+      }
+    }
+    // Festivals & tourneys: vivid crimson/gold heraldic standards around the town square + evening festival bonfire.
+    const isFest = (pl.festivalUntil ?? 0) > simDayNow || Boolean(pl.tourney);
+    if (isFest && !pl.earthen) {
+      const sq = squares.find((s) => Math.hypot(s.x - pl.x, s.z - pl.z) < Math.max(95, (pl.reach || 80) * 0.9)) ?? { x: pl.x, z: pl.z, mean: 16 };
+      const ringR = Math.max(7.5, Math.min(18, (sq.mean || 14) * 0.62));
+      const festPaints = [CITY_PAINT.RED, CITY_PAINT.GOLD, CITY_PAINT.BLUE, CITY_PAINT.RED];
+      const bannerCount = pl.tourney ? 4 : 3;
+      for (let bi = 0; bi < bannerCount; bi++) {
+        const ba = (bi / bannerCount) * Math.PI * 2 + 0.35;
+        const bx = sq.x + Math.cos(ba) * ringR, bz = sq.z + Math.sin(ba) * ringR;
+        if (!dry(bx, bz) || placed.some(bx, bz, 4, (o) => rectDist(o, bx, bz) <= 1.8)) continue;
+        slight(CITY_TYPE.STANDARD, bx, heightAt(bx, bz), bz, ba + Math.PI * 0.5, festPaints[bi % festPaints.length] + 0.65);
         built.standards++;
       }
-      break;
+      if (dry(sq.x, sq.z)) {
+        burningSites.push({ x: sq.x, y: heightAt(sq.x, sq.z) + 0.55, z: sq.z, intensity: 0.95, smokeOnly: false, festivalBonfire: true, seed: 31.3 + pi * 3.7 });
+      }
     }
   }
 
@@ -4944,7 +5024,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
         : isFallow ? LAND.FALLOW : LAND.CORN;
     } else if (field.state === BOARD_STANDS.PASTURE) kind = LAND.PASTURE;
     else if (field.state === BOARD_STANDS.SCRUB) kind = LAND.SCRUB;
-    else if (field.state === BOARD_STANDS.BURNT) kind = LAND.FALLOW;
+    else if (field.state === BOARD_STANDS.BURNT) kind = LAND.BURNT;
     // Open waste and unclaimed non-forest ground: open grassland (lone trees come from the model's treeSpots).
     else kind = LAND.PASTURE;
     uses[id] = {

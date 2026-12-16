@@ -295,19 +295,22 @@ fn armyPolylineHeading(wpStart: u32, wpCount: u32, d: f32, dir: f32) -> f32 {
     walkW = mix(0.48, 1.0, mv);
     walkF = mix(0.0, fract(totalWalkM / strideM + s.motion.w) * walkFrames, mv);
   } else if (mode > 0.75) {
-    // Mode 1.0: Active Field March (steady forward column pace along facing axis, Shoulder Arms).
+    // Mode 1.0: Active Field March (disciplined Shoulder Arms column) or Rout (s.slope.w < 0.0: panicked lateral weave & sprint).
+    let isRouting = s.slope.w < -0.5;
     let cy0 = cos(baseYaw);
     let sy0 = sin(baseYaw);
-    let stepOff = sin(t * 0.16) * 1.6;
-    let dx = sy0 * stepOff;
-    let dz = cy0 * stepOff;
+    let stepOff = select(sin(t * 0.16) * 1.6, sin(t * 0.34 + s.motion.z) * 2.8, isRouting);
+    let weaveOff = select(0.0, sin(t * 1.15 + s.motion.w * 12.0) * 0.85, isRouting);
+    let dx = sy0 * stepOff + cy0 * weaveOff;
+    let dz = cy0 * stepOff - sy0 * weaveOff;
     px = s.basePosYaw.x + dx;
     pz = s.basePosYaw.z + dz;
     py = s.basePosYaw.y + dx * s.slope.x + dz * s.slope.y;
-    walkW = max(s.slope.z, 0.92);
+    yaw = baseYaw + select(0.0, cos(t * 1.15 + s.motion.w * 12.0) * 0.34, isRouting);
+    walkW = max(s.slope.z, select(0.92, 1.48, isRouting));
     let walkT = armyCfg.x * walkW + s.motion.w;
     walkF = fract(walkT * armyCfg.z / walkFrames) * walkFrames;
-    drillCode = 4.0;
+    drillCode = select(4.0, 0.0, isRouting);
   } else if (mode > 0.25) {
     // Mode 0.5: Active Perimeter Guard Sentry (constant-speed linear beat with endpoint alert pauses).
     let span = max(s.slope.w, 4.0);
@@ -720,13 +723,17 @@ export function evalBoardArmyMotion(p, simTime = 0, waypoints = null) {
     walkW = 0.48 + (1.0 - 0.48) * mv;
     moving = mv > 0.25;
   } else if (mode > 0.75) {
-    const stepOff = Math.sin(t * 0.16) * 1.6;
-    const dx = Math.sin(baseYaw) * stepOff, dz = Math.cos(baseYaw) * stepOff;
+    const isRouting = runOrStance < -0.5;
+    const stepOff = isRouting ? Math.sin(t * 0.34 + timeOffset) * 2.8 : Math.sin(t * 0.16) * 1.6;
+    const weaveOff = isRouting ? Math.sin(t * 1.15 + walkOffset * 12.0) * 0.85 : 0;
+    const cy0 = Math.cos(baseYaw), sy0 = Math.sin(baseYaw);
+    const dx = sy0 * stepOff + cy0 * weaveOff, dz = cy0 * stepOff - sy0 * weaveOff;
     px = baseX + dx; pz = baseZ + dz; py = baseY + dx * dydx + dz * dydz;
-    walkW = Math.max(speedOrWalk, 0.92);
+    yaw = isRouting ? baseYaw + Math.cos(t * 1.15 + walkOffset * 12.0) * 0.34 : baseYaw;
+    walkW = Math.max(speedOrWalk, isRouting ? 1.48 : 0.92);
     moving = true;
-    drillCode = 4;
-    dutyLabel = 'Marching in column';
+    drillCode = isRouting ? 0 : 4;
+    dutyLabel = isRouting ? 'Fleeing in rout' : 'Marching in column';
   } else if (mode > 0.25) {
     const span = Math.max(runOrStance, 4.0);
     const halfSpan = 0.5 * span;
@@ -1674,11 +1681,17 @@ export async function createBoardArmies({
           }, false);
         }
       } else {
-        // Active field march or battle/siege formation: tight military files.
-        const cols = isMarching ? 4 : Math.min(12, Math.max(6, Math.ceil(rankCount / 2)));
-        const colSpacing = isMarching ? 1.35 : 1.45;
-        const rowSpacing = isMarching ? 1.55 : 1.70;
-        const posJitter = 0.24;
+        // Active field march, chaotic rout scatter, or battle/siege formation (modulated by real C&C morale & fatigue).
+        const isRouting = a.state === 'rout';
+        const morale = Number.isFinite(a.morale) ? Math.max(0, Math.min(100, a.morale)) : 80;
+        const fatigue = Number.isFinite(a.fatigue) ? Math.max(0, Math.min(100, a.fatigue)) : 10;
+        const moraleLoss = Math.max(0, (60 - morale) / 60);
+        const fatigue01 = fatigue / 100;
+        const cols = isRouting ? 5 : isMarching ? 4 : Math.min(12, Math.max(6, Math.ceil(rankCount / 2)));
+        const colSpacing = isRouting ? 2.65 : (isMarching ? 1.35 + moraleLoss * 0.45 : 1.45);
+        const rowSpacing = isRouting ? 2.45 : (isMarching ? 1.55 + fatigue01 * 0.40 : 1.70);
+        const posJitter = isRouting ? 2.15 : (0.24 + moraleLoss * 0.55 + fatigue01 * 0.35);
+        const paceMul = isRouting ? 1.52 : Math.max(0.72, 1.0 - fatigue01 * 0.24 - moraleLoss * 0.10);
 
         for (let si = 0; si < rankCount; si++) {
           const col = si % cols;
@@ -1694,7 +1707,8 @@ export async function createBoardArmies({
           const sy = sampleGround(sx, sz);
           if (sy <= 0.35) continue;
           drawnSoldiers++;
-          const yawJitter = ((((sSeed >>> 20) & 31) / 31) - 0.5) * 0.14;
+          const yawSpread = isRouting ? 0.48 : (0.14 + moraleLoss * 0.20);
+          const yawJitter = ((((sSeed >>> 20) & 31) / 31) - 0.5) * yawSpread;
           const soldierYaw = yaw + yawJitter;
           const sDyDx = isMarching ? (sampleGround(sx + 1.0, sz) - sampleGround(sx - 1.0, sz)) * 0.5 : 0;
           const sDyDz = isMarching ? (sampleGround(sx, sz + 1.0) - sampleGround(sx, sz - 1.0)) * 0.5 : 0;
@@ -1703,17 +1717,21 @@ export async function createBoardArmies({
             hostName: a.name,
             houseName: a.houseName || '',
             state: a.state,
+            morale,
+            fatigue,
             x: sx, y: sy, z: sz, yaw: soldierYaw,
             baseX: sx, baseY: sy, baseZ: sz, baseYaw: soldierYaw,
             dydx: sDyDx, dydz: sDyDz,
             isMarching,
             motionMode: isMarching ? BOARD_ARMY_MODE.MARCH : BOARD_ARMY_MODE.WATCH,
-            patrolOrStance: (sSeed & 1) ? 0.49 : 0.0,
-            walk: isMarching ? 1.0 : 0.48,
-            speedOrWalk: isMarching ? 1.0 : 0.48,
-            walkSpeed: isMarching ? 1.38 : 0.0,
+            patrolOrStance: isRouting ? -1.0 : ((sSeed & 1) ? 0.49 : 0.0),
+            walk: isMarching ? paceMul : 0.48,
+            speedOrWalk: isMarching ? paceMul : 0.48,
+            walkSpeed: isMarching ? 1.38 * paceMul : 0.0,
             time: (sSeed % 1000) * 0.023,
-            walkTime: isMarching ? ((row * 0.14) + ((sSeed >>> 16) % 100) * 0.002) : (((sSeed >>> 16) & 255) / 255),
+            walkTime: isRouting
+              ? (((sSeed >>> 16) % 100) * 0.01)
+              : (isMarching ? ((row * 0.14) + ((sSeed >>> 16) % 100) * 0.002) : (((sSeed >>> 16) & 255) / 255)),
             wpStart: 0, wpCount: 0, wpTotalLen: 0, fileSlotDist: 0,
             identity: personId & 0x3fff,
             age,

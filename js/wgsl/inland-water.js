@@ -189,17 +189,21 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   //   2. Live 2D-SWE GPU CFD free-surface elevation (stagnation bow pillows at piers, Venturi drawdown,
   //      Kármán vortex troughs, and 3D Kelvin ship/barge wake crests & troughs).
   //   3. Outer-bend superelevation & gentle shear eddy dimples, strictly tapered to 0 at bank edges.
+  let omenV = simOmenState();
+  let droughtV = clamp(omenV.z, 0.0, 1.0);
+  let floodV = clamp(omenV.w, 0.0, 1.0);
+  let flowStageV = 1.0 + 0.72 * floodV - 0.25 * droughtV;
   let advPeriodV = select(2.4, 3.6, isPond);
   let phVA = fract(t / advPeriodV);
   let phVB = fract(t / advPeriodV + 0.5);
   let wVB = 0.5 + 0.5 * cos(2.0 * PI * phVA);
-  let advVelV = select(liveFlowV * 0.85, vec2f(0.05, 0.035), isPond);
+  let advVelV = select(liveFlowV * (0.85 * flowStageV), vec2f(0.05, 0.035), isPond);
   let advPosA = xzBase - advVelV * (phVA - 0.5) * advPeriodV;
   let advPosB = xzBase - advVelV * (phVB - 0.5) * advPeriodV;
   let fluvialWeightV = (1.0 - smoothstep(0.45, 0.88, oceanConv)) * bankMask;
   var fluvialDisp = vec3f(0.0);
   if (fluvialWeightV > 0.002) {
-    let riverWaveScale = select(clamp(0.28 + speed * 0.24 + vRiffle * 0.22 + vEddy * 0.14, 0.24, 0.95), 0.16, isPond || isCanal);
+    let riverWaveScale = select(clamp((0.28 + speed * 0.24 + vRiffle * 0.22 + vEddy * 0.14) * (1.0 + 0.65 * floodV - 0.20 * droughtV), 0.22, 1.45), 0.16, isPond || isCanal);
     for (var c = 2u; c < min(${CASCADES}u, 5u); c++) {
       let invL = F.cascInvL[c >> 2u][c & 3u];
       let dA = textureSampleLevel(dispTex, sampR, advPosA * invL, c, 0.5).xyz;
@@ -252,7 +256,11 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   let seaY = seaLevel();
   // Tidal elevation tracks 100% of seaLevel() smoothly right into the shoreline so low/high tides never leave a floating ramp!
   let tideEst = seaY * smoothstep(0.02, 0.38, estuaryT);
-  let rawRelY = posKind.y + tideEst + fluvialY + barY;
+  // Simulation river flood stage (W.flooding) lifts fluvial water up to +1.35 m; regional drought draws down up to -0.22 m (clamped safely above bed).
+  let fluvialStageMask = (1.0 - smoothstep(0.28, 0.68, estuaryT)) * select(1.0, 0.45, isPond);
+  let stageDeltaRaw = (1.35 * floodV - 0.22 * droughtV * (1.0 - floodV)) * fluvialStageMask;
+  let stageDelta = max(stageDeltaRaw, -max(0.0, hydro.x - 0.14));
+  let rawRelY = posKind.y + tideEst + stageDelta + fluvialY + barY;
   // Over open ocean, sit flush on live ocean waves (+1.4..2.4 cm reverse-Z bias only — never an elevated floating slab!).
   let seaBias = mix(0.024, 0.014, smoothstep(0.38, 0.96, estuaryT));
   let plumeRelY = max(rawRelY, seaY) + seaBias;
@@ -308,12 +316,16 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   let sweC = shallowWaterAt(xz);
   let sweFlowSpd = length(sweC.yz);
   let liveFlow = select(in.flow, mix(in.flow, sweC.yz, clamp(sweFlowSpd * 0.85, 0.0, 0.78)), !isPond && sweFlowSpd > 0.05);
+  let omenF = simOmenState();
+  let droughtF = clamp(omenF.z, 0.0, 1.0);
+  let floodF = clamp(omenF.w, 0.0, 1.0);
+  let flowStageF = 1.0 + 0.72 * floodF - 0.25 * droughtF;
   let advPeriod = select(1.85, 3.2, isPond);
   let phA = fract(t / advPeriod);
   let phB = fract(t / advPeriod + 0.5);
   let wA = 0.5 - 0.5 * cos(2.0 * PI * phA);
   let wB = 1.0 - wA;
-  let advVel = select(liveFlow * 0.72, vec2f(0.05, 0.035), isPond);
+  let advVel = select(liveFlow * (0.72 * flowStageF), vec2f(0.05, 0.035), isPond);
   let posA = in.rawXZ - advVel * (phA - 0.5) * advPeriod;
   let posB = in.rawXZ - advVel * (phB - 0.5) * advPeriod;
 
@@ -321,7 +333,7 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   // so world coordinates (~6 km from origin) never amplify gentle river-bend rotation into moiré stripes.
   let acrossS = in.hydroVars.y * in.coordThal.y;
   let alongS = in.coordThal.x;
-  let chanFlowSpd = length(liveFlow) * 0.72;
+  let chanFlowSpd = length(liveFlow) * (0.72 * flowStageF);
   let chanPosA = vec2f(acrossS, alongS - chanFlowSpd * (phA - 0.5) * advPeriod);
   let chanPosB = vec2f(acrossS, alongS - chanFlowSpd * (phB - 0.5) * advPeriod);
   let flowUvA = select(vec2f(chanPosA.x * 0.52, chanPosA.y * 0.13), posA * 0.28, isPond);
@@ -368,10 +380,10 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
     let phFA = fract(t / advPeriodF);
     let phFB = fract(t / advPeriodF + 0.5);
     let wFB = 0.5 + 0.5 * cos(2.0 * PI * phFA);
-    let advVelF = select(liveFlow * 0.85, vec2f(0.05, 0.035), isPond);
+    let advVelF = select(liveFlow * (0.85 * flowStageF), vec2f(0.05, 0.035), isPond);
     let fPosA = xz - advVelF * (phFA - 0.5) * advPeriodF;
     let fPosB = xz - advVelF * (phFB - 0.5) * advPeriodF;
-    let riverWaveScale = select(clamp(0.32 + speed * 0.24 + riffleAmt * 0.20 + eddyAmt * 0.12, 0.26, 0.96), 0.20, isPond || isCanal);
+    let riverWaveScale = select(clamp((0.32 + speed * 0.24 + riffleAmt * 0.20 + eddyAmt * 0.12) * (1.0 + 0.65 * floodF - 0.20 * droughtF), 0.24, 1.45), 0.20, isPond || isCanal);
     for (var c = 2u; c < ${CASCADES}u; c++) {
       let invL = F.cascInvL[c >> 2u][c & 3u];
       let mipLod = max(0.0, log2(max(footprint * invL * TEX_N, 1.0)));
@@ -591,8 +603,8 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
   let pondClear = select(0.0, 0.22, isPond);
   let seaDilute = 1.0 - smoothstep(0.24, 0.88, estuaryT) * 0.72;
   let siltLoad = clamp(
-    (0.04 + basinSilt * 0.56 + widthSilt + canalSilt + geo.siltBias + rainRunoff * 0.26 - narrowBrookClear - pondClear) * seaDilute,
-    0.02, 0.92
+    (0.04 + basinSilt * 0.56 + widthSilt + canalSilt + geo.siltBias + rainRunoff * 0.26 + floodF * 0.58 - droughtF * 0.08 - narrowBrookClear - pondClear) * seaDilute,
+    0.02, 0.95
   );
   let humicTannin = clamp(coastCdom * 0.78, 0.0, 0.95) * (1.0 - siltLoad * 0.55);
   let siltSwirl = 0.5 + 0.5 * mix(gnoise(posA * 0.24 + vec2f(2.1, -3.4)), gnoise(posB * 0.24 + vec2f(-5.7, 4.3)), wB);
@@ -664,8 +676,8 @@ fn thalwegBoil(p: vec2f, t: f32, scale: f32) -> vec3f {
     riffleMod = mix(patFluvial, clamp(0.45 + 0.65 * gnoise(flowUvA * 2.2), 0.0, 1.0), distFade1);
   }
   let riffleCover = riffleBase * (0.28 + 0.55 * riffleMod);
-  let eddyCover = smoothstep(0.68, 0.98, eddyAmt) * smoothstep(1.15, 2.6, speed) * (0.25 + 0.45 * eddyDimple) * 0.22;
-  let bankLace = smoothstep(0.92, 0.995, bankAbs) * (1.0 - seaOpen) * smoothstep(1.25, 2.4, speed) * 0.14;
+  let eddyCover = smoothstep(0.68, 0.98, eddyAmt) * smoothstep(1.15, 2.6, speed * flowStageF) * (0.25 + 0.45 * eddyDimple) * (0.22 + 0.26 * floodF);
+  let bankLace = smoothstep(0.92 - 0.08 * floodF, 0.995, bankAbs) * (1.0 - seaOpen) * smoothstep(1.25 - 0.45 * floodF, 2.4, speed * flowStageF) * (0.14 + 0.24 * floodF);
   let freshOcean = select(0.0, breakingCompression(jxx, jzz, jxz, F.foamP.x), estuaryT > 0.001);
   // Pier/wake foam from 2D SWE stays tightly sculpted into slender flow-stretched lacy ribbons right off cutwaters & moving bows
   let pierLace = smoothstep(0.18, 0.72, splashFoam) * (0.42 + 0.58 * smoothstep(0.28, 0.80, flowStreak));

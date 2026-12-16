@@ -2408,6 +2408,8 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
         for (const q of walker.route || []) route.push(r1(q.x), r1(q.z));
         if (route.length >= 4) {
           planned.add(pid);
+          const houseObj = W.houses?.[n.house] || null;
+          const houseHue = Array.isArray(houseObj?.sigilHue) ? houseObj.sigilHue[0] : (Number.isFinite(houseObj?.sigilHue) ? houseObj.sigilHue : null);
           people.push({
             id: pid,
             si,
@@ -2416,6 +2418,8 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
             notable: true,
             royal: isRoyal,
             monarch: isMonarch,
+            socialTier: isMonarch ? 7 : isRoyal ? 7 : 6,
+            ...(houseHue != null ? { houseHue } : {}),
             mounted,
             name: isMonarch && typeof fullTitle === 'function' ? fullTitle(n) : String(n.name || 'Noble'),
             surname: houseSurname(n),
@@ -2454,8 +2458,46 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
     };
 
     // A child's calling on the model's record is the household's; they have none of their own yet.
+    const plaguePct = Math.min(48, Math.round(((Number(s.infected) || 0) / Math.max(1, Number(s.pop) || 1)) * 180));
     const soul = (p) => {
       const mounted = isMountedTownsman(p);
+      const off = typeof officeHeld === 'function' ? String(officeHeld(p) || '') : String(p.office || p.estateOffice || '');
+      const hh = typeof householdAccount === 'function' ? householdAccount(p) : null;
+      const wealth = Number(hh?.assets?.w) || 0;
+      const inDebt = Boolean((hh?.assets?._debt || 0) > Math.max(4, wealth * 0.6));
+      const craftRank = String(p.craft?.rank || '');
+      const tr = String(p.tr || '').toLowerCase();
+      let vocation = '';
+      if (p.militaryOrder) vocation = 'knight-order';
+      else if (off === 'bishop' || tr === 'bishop') vocation = 'bishop';
+      else if (p.abbey || p.religious || tr === 'monk' || tr === 'nun' || tr === 'friar') {
+        vocation = tr === 'friar' ? 'friar' : (p.sx === 'f' ? 'nun' : 'monk');
+      } else if (p.churchBody || tr === 'priest' || tr === 'cleric' || tr === 'curate') {
+        vocation = 'priest';
+      } else if (p.schoolMaster || p.study || tr === 'scholar' || tr === 'scribe') {
+        vocation = 'scholar';
+      }
+      let socialTier = 3;
+      if (off && (off === 'mayor' || off === 'alderman' || off === 'bailiff' || off === 'sheriff' || off === 'justice' || off === 'marshal' || off === 'steward' || off === 'bishop')) {
+        socialTier = 5;
+      } else if (craftRank === 'master' || tr === 'merchant' || tr === 'banker' || tr === 'goldsmith' || wealth >= 180) {
+        socialTier = 4;
+      } else if (craftRank === 'apprentice' || tr === 'servant') {
+        socialTier = 2;
+      } else if (inDebt || tr === 'beggar' || (hh && wealth < 6 && (hh.hunger || 0) > 0.35)) {
+        socialTier = 0;
+      } else if (p.status === 'villein' || tr === 'laborer' || tr === 'cottar' || tr === 'peasant') {
+        socialTier = 1;
+      }
+      const hunger = Math.max(0, Math.min(1, Number(hh?.hunger ?? s.hunger ?? 0) || 0));
+      const sicklyTrait = Boolean(Array.isArray(p.traits) ? p.traits.includes('sickly') : (p.traits?.has?.('sickly')));
+      const plagueRoll = plaguePct > 0 && ((((p.id * 2654435761) >>> 0) % 100) < plaguePct);
+      const sick = sicklyTrait || plagueRoll;
+      const widowed = Boolean(p.spR);
+      const hair = Number.isInteger(p.hair) ? p.hair : -1;
+      // C&C gene vector `p.g` indices (game.js:3734): GW=0, GV=1 (vigour), GS=2 (stature)
+      const vigour = Array.isArray(p.g) && Number.isFinite(p.g[1]) ? r3(Math.max(0, Math.min(1, p.g[1]))) : 0.5;
+      const stature = Array.isArray(p.g) && Number.isFinite(p.g[2]) ? r3(Math.max(0, Math.min(1, p.g[2]))) : 0.5;
       return {
         id: p.id,
         name: folkName(p),
@@ -2466,6 +2508,14 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
         fatherId: Number.isInteger(p.pa?.id) ? p.pa.id : 0,
         familyId: Number.isInteger(p.fam) ? p.fam : -1,
         fed: Number.isFinite(p.fed) ? r1(p.fed) : 0,
+        socialTier,
+        ...(vocation ? { vocation } : {}),
+        ...(hunger > 0.05 ? { hunger: r3(hunger) } : {}),
+        ...(sick ? { sick: true } : {}),
+        ...(widowed ? { widowed: true } : {}),
+        ...(hair >= 0 ? { hair } : {}),
+        vigour,
+        stature,
         role: ageYrs(p) >= 14 ? (mounted && p.tr === 'carter' ? 'messenger' : (p.tr || null)) : null,
         ...(mounted ? { mounted: true } : {}),
       };
@@ -2814,6 +2864,12 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
       ...(s.pyres ? { pyres: true } : {}),
       ...(s.quarantineUntil > todayNow ? { quarantineUntil: r1(s.quarantineUntil) } : {}),
       ...(s.festivalUntil > todayNow ? { festivalUntil: r1(s.festivalUntil) } : {}),
+      ...(s.tourney && (!s.tourney.until || s.tourney.until > todayNow) ? { tourney: true } : {}),
+      ...(s.raidedUntil > todayNow ? { raidedUntil: r1(s.raidedUntil) } : {}),
+      owner: Number.isInteger(s.owner) ? s.owner : 0,
+      unrest: Math.round(Number(s.unrest) || 0),
+      prosperity: Math.round(Number(s.prosperity) || 0),
+      ...(s.famineFlag ? { famine: true } : {}),
       storeFill: r3(storeFillOf(s)),
       // A place of a people with ways of its own (scripts/board-native.mjs) builds in earth and timber: its ways are
       // trodden, its open places bare ground, its wall a palisade of stakes.
@@ -3264,6 +3320,11 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
       if (!sh.captain || !sh.merchant || !Array.isArray(sh.crew) || !sh.crew.length) {
         staffOceanShip(sh);
       }
+      const ownerHouse = W.houses?.[settlement?.owner ?? 0] || null;
+      const houseHue = Array.isArray(ownerHouse?.sigilHue) ? ownerHouse.sigilHue[0] : (Number.isFinite(ownerHouse?.sigilHue) ? ownerHouse.sigilHue : null);
+      const hullCond = r3(Math.max(0.15, Math.min(1, Number(sh.vessel?.hull ?? sh.returningHull ?? 1) || 1)));
+      const voyageDays = r1(Math.max(0, (sh.t1 ?? 0) - (sh.t0 ?? 0)));
+      const quarantined = Boolean(sh.portQuarantine || sh.plagueDeparture || ((settlement?.quarantineUntil ?? 0) > day() && (settlement?.infected ?? 0) > 0 && sh.phase === 'in'));
       out.push({
         id: sh.id ?? index,
         kind: String(sh.kind || 'cog'),
@@ -3287,6 +3348,11 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
         portBerths,
         cargo: { ...(sh.cargo || {}) },
         load: { ...(sh.load || {}) },
+        hullCond,
+        voyageDays,
+        ...(quarantined ? { quarantined: true } : {}),
+        ...(sh.expedition ? { expedition: true } : {}),
+        ...(houseHue != null ? { houseHue } : {}),
         points: line(sh.poly),
       });
     });
@@ -4087,6 +4153,8 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
           entry.captain = cached?.captain || (c.captain ? { ...c.captain } : null);
           entry.merchant = cached?.merchant || (c.merchant ? { ...c.merchant } : null);
           entry.crew = cached?.crew || (Array.isArray(c.crew) ? c.crew.map((m) => ({ ...m })) : []);
+          if (c.portQuarantine || c.plagueDeparture) entry.quarantined = true;
+          if (Number.isFinite(c.hull)) entry.hullCond = r3(Math.max(0.15, Math.min(1, c.hull)));
           if (!cached && entry.shipName) {
             corridorCache.set(laneKey, {
               shipName: entry.shipName, homePort: entry.homePort, pilot: entry.pilot,
@@ -4126,6 +4194,32 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
       };
     });
 
+    const liveFires = [];
+    const livePyres = [];
+    const liveFestivals = [];
+    for (let si = 0; si < S.length; si++) {
+      const s = S[si];
+      if (!s) continue;
+      for (const b of s.buildings || []) {
+        if (!b || b.removed || b.state !== 'burning') continue;
+        liveFires.push({ si, x: r1(b.x), z: r1(b.z), h: r1(b.h || 5), burnT: r3(Number(b.burnT) || 1) });
+        if (liveFires.length >= 16) break;
+      }
+      if ((s.infected || 0) > 0 || s.pyres) {
+        const sev = Math.max(0.15, Math.min(1, ((Number(s.infected) || 0) / Math.max(1, Number(s.pop) || 80)) * 3.5));
+        livePyres.push({ si, x: r1(s.pos?.x || 0), z: r1(s.pos?.z || 0), radius: r1(s.radius || 50), severity: r3(sev), quarantine: (s.quarantineUntil || 0) > now });
+      }
+      if ((s.festivalUntil || 0) > now || (s.tourney && (!s.tourney.until || s.tourney.until > now))) {
+        liveFestivals.push({ si, x: r1(s.pos?.x || 0), z: r1(s.pos?.z || 0), radius: r1(s.radius || 50), tourney: Boolean(s.tourney) });
+      }
+    }
+    const hubSt = hub?.stores || {};
+    const hubTot = (hubSt.grain || 0) + (hubSt.flour || 0) + (hubSt.wine || 0) + (hubSt.cloth || 0) + (hubSt.timber || 0) + (hubSt.salt || 0) + (hubSt.fish || 0);
+    const hubStoreFill = r3(Math.max(0, Math.min(1, hubTot / Math.max(40, (hub?.pop || 80) * 1.4))));
+    const cometLive = W.comet && now >= (W.comet.start ?? 0) && now <= (W.comet.until ?? -1)
+      ? { teeth: Boolean(W.comet.teeth), progress: r3((now - (W.comet.start ?? 0)) / Math.max(1, (W.comet.until ?? 1) - (W.comet.start ?? 0))) }
+      : null;
+
     return {
       day: now,
       year: typeof AD === 'function' ? AD() : 1550,
@@ -4133,6 +4227,21 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
       realm: String(W?.name || hub?.name || 'Lisboa'),
       coinWeight: +(W?.coinWeight || 1).toFixed(4),
       weather: { state: String(W.weather?.state ?? 'clear'), wind: r3(W.weather?.wind ?? 0) },
+      worldPulse: {
+        drought: Boolean(W.drought),
+        flooding: Math.max(0, Number(W.flooding) || 0),
+        eclipse: Math.max(0, Number(W.eclipse) || 0),
+        comet: cometLive,
+        snowpack: r1(Number(W.snowpack) || 0),
+        plagueShare: r3(Math.max(0, Math.min(1, (Number(hub?.infected) || 0) / Math.max(1, Number(hub?.pop) || 1)))),
+        quarantined: Boolean((hub?.quarantineUntil || 0) > now),
+        unrest: Math.round(Number(hub?.unrest) || 0),
+        famine: Boolean(hub?.famineFlag),
+        storeFill: hubStoreFill,
+        fires: liveFires,
+        pyres: livePyres,
+        festivals: liveFestivals,
+      },
       list: out,
       riders,
       riverBoats: riverBoatList,
@@ -4252,6 +4361,10 @@ function streetHalfWidthOf(kind,hw,isCap){ // 1550-era urban street hierarchy: n
           strength: Math.round(Number(a.strength) || a.men?.length || 0),
           horses: Math.round(Number(a.horses) || 0),
           supply: Math.round(Number(a.supply) || 0),
+          morale: Math.round(Number(a.morale) || 80),
+          fatigue: r3(Number(a.fatigue) || 0),
+          side: String(a.side || ''),
+          charge: String(houseObj?.charge || ''),
           pos: { x: r1(pos.x), z: r1(pos.z), sea: Boolean(pos.sea) },
           target: { tx: r1(tx), tz: r1(tz) },
           commander,

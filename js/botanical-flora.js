@@ -293,9 +293,9 @@ export async function createBotanicalFlora({
       if (nextCF) curCraterField = nextCF;
       buildGroups();
     },
-    setSeason(nextDay, nextClimate, nextLatitude) {
+    setSeason(nextDay, nextClimate, nextLatitude, drought = 0) {
       if (destroyed) return;
-      packBotanicalFloraSeason(swardName, nextDay, nextClimate, nextLatitude, seasonF);
+      packBotanicalFloraSeason(swardName, nextDay, nextClimate, nextLatitude, seasonF, drought);
       device.queue.writeBuffer(seasonBuf, 0, seasonF);
     },
     setWorldOffset(x, z) { scene.setWorldOffset(x, z); },

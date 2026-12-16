@@ -3,9 +3,9 @@ import { FRAME_WGSL } from './common.js';
 // Production Frame extension: original 384 bytes are unchanged. Every production
 // shader is specialized by main.shader(), including capture/compute/post paths.
 // 384 moonDir, 400 moonRight, 416 moonUp, 432 moonSun, 448 celestial,
-// 464 starRotation (64 bytes), 528 weather, 544 snowDepth, 560 snow, 576 tide: total 592. Legacy isolated snippets remain 384.
-export const CELESTIAL_FRAME_FLOATS=148;
-export const CELESTIAL_FRAME_BYTES=592;
+// 464 starRotation (64 bytes), 528 weather, 544 snowDepth, 560 snow, 576 tide, 592 omen: total 608. Legacy isolated snippets remain 384.
+export const CELESTIAL_FRAME_FLOATS=152;
+export const CELESTIAL_FRAME_BYTES=608;
 // The float where the frame's weather on the ground begins (js/weather-state.js, js/wgsl/rain-surface.js).
 export const FRAME_WEATHER=132;
 // The float where the frame's snow begins: its depth at the pack's heights (js/weather-state.js SNOW_BANDS_M), then its surface.
@@ -13,6 +13,9 @@ export const FRAME_SNOW=136;
 // The float where the frame's astronomical harmonic tide state begins (js/tides.js):
 // [live sea level (m rel MSL), vertical rate (m/hr, +flood/-ebb), local spring high water MHHW (m), spring low water MLLW (m)].
 export const FRAME_TIDE=144;
+// The float where live simulation weather & celestial omens begin:
+// [solar eclipse totality 0..1, great comet intensity (0..1 normal, >1.05 fanged teeth), regional drought 0..1, river flood stage 0..1].
+export const FRAME_OMEN=148;
 export const CELESTIAL_SOLAR_STUB=`fn celestialSolarVisibility()->f32{return 1.0;}`;
 export const CELESTIAL_FRAME_WGSL=FRAME_WGSL.replace(/};\s*$/,`
   moonDir:vec4f,       // world direction, photometric irradiance
@@ -25,6 +28,7 @@ export const CELESTIAL_FRAME_WGSL=FRAME_WGSL.replace(/};\s*$/,`
   snowDepth:vec4f,     // the snow lying, m, at 0, 400, 1000 and 2000 m above the sea
   snow:vec4f,          // its surface: fresh (1 new, 0 old), wet, the air at sea level °C, snow falling mm of water an hour
   tide:vec4f,          // astronomical tide: x=live sea level (m rel MSL), y=rate (m/hr), z=spring high water (m), w=spring low water (m)
+  omen:vec4f,          // live sim omens & climate anomalies: x=solar eclipse (0..1), y=great comet (0..1, >1.05 fanged), z=drought (0..1), w=river flood (0..1)
 };`);
 // What the rain leaves on what it falls on (js/wgsl/rain-surface.js): none where a shader is built without the production
 // Frame, the frame's own in every production shader.
@@ -39,6 +43,9 @@ const WATER_BIO_OPTICS_REAL=`fn waterBioCdom()->f32{return max(F.weather.w,0.0);
 // Astronomical harmonic tide state (F.tide): zero in isolated unit tests, live geographic tide in production.
 export const TIDE_STATE_STUB=`fn tideState()->vec4f{return vec4f(0.0);}\nfn seaLevel()->f32{return 0.0;}`;
 const TIDE_STATE_REAL=`fn tideState()->vec4f{return F.tide;}\nfn seaLevel()->f32{return F.tide.x;}`;
+// Live simulation omens & regional climate anomalies (F.omen): zero in isolated unit tests, live in production.
+export const SIM_OMEN_STUB=`fn simOmenState()->vec4f{return vec4f(0.0);}`;
+const SIM_OMEN_REAL=`fn simOmenState()->vec4f{return F.omen;}`;
 
 // No lunar bindings leak into legacy isolated tests. Production replaces this
 // exact block, not heuristic fragments or otherwise unused uniform components.
@@ -123,6 +130,7 @@ export function withCelestialFrame(source){
     if(source.includes(SNOW_WEATHER_STUB))source=source.replaceAll(SNOW_WEATHER_STUB,SNOW_WEATHER_REAL);
     if(source.includes(WATER_BIO_OPTICS_STUB))source=source.replaceAll(WATER_BIO_OPTICS_STUB,WATER_BIO_OPTICS_REAL);
     if(source.includes(TIDE_STATE_STUB))source=source.replaceAll(TIDE_STATE_STUB,TIDE_STATE_REAL);
+    if(source.includes(SIM_OMEN_STUB))source=source.replaceAll(SIM_OMEN_STUB,SIM_OMEN_REAL);
   }
   if(source.includes(CELESTIAL_LIGHT_STUB))source=source.replaceAll(CELESTIAL_LIGHT_STUB,CELESTIAL_LIGHT_REAL);
   return source;

@@ -1169,7 +1169,9 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let coastSand=mix(select(0.0,clamp((in.kind.y-0.02)/0.98,0.0,1.0),in.kind.x<0.5&&in.kind.y>0.015),sandEdge,smoothstep(.05,.2,(source.g-max(source.r,source.b))/max(source.g,.02)));
     var sandWet=0.0;
     let groundCover=landGroundCover(source,1.0-n.y,cliff,crownN1,crownN2,grain,scree.x,world.y-max(tideL.z,0.0),(1.0-canopyWeight)*(1.0-coastSand)*(1.0-geoRock*0.72*(1.0-cliffBench*0.65)),nearGround);
-    source=groundCover.rgb;
+    let simDrought=clamp(simOmenState().z,0.0,1.0);
+    let droughtStraw=mix(vec3f(0.18,0.135,0.058),vec3f(0.24,0.185,0.082),smoothstep(-0.35,0.35,crownN2+grain*0.35));
+    source=mix(groundCover.rgb,droughtStraw,simDrought*groundCover.a*0.68*(1.0-coastSand));
     // Single stones dissolve with distance into tone, so far slopes never read as masonry.
     let screeNear=1.0-smoothstep(.04,.45,footprint);
     let screeMottle=crownN1*.2+crownN2*.3;

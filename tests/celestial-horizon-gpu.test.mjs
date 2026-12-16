@@ -73,7 +73,7 @@ test('actual544B direct sunlight obeys planet/finite-disc horizon while twilight
       }
       device.destroy();return {errors,frameBytes:frame.size,rows,nights};
     });
-    assert.deepEqual(result.errors,[]);assert.equal(result.frameBytes,592);
+    assert.deepEqual(result.errors,[]);assert.equal(result.frameBytes,608);
     const rgb=[14,3.5,.875],black=values=>values.every(value=>value===0),close=(a,b,tolerance,label)=>assert.ok(Math.abs(a-b)<=tolerance,`${label}: ${a} vs ${b}`);
     const deep=result.rows.find(row=>row.name==='deep-night'),day=result.rows.find(row=>row.name==='day');
     assert.ok(black(deep.direct)&&black(deep.cachedDirect),'deep-below-horizon Sun supplies no direct solar light to materials or cached ocean foam');

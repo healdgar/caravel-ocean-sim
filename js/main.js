@@ -12,7 +12,7 @@ import {PART_ASSEMBLY_POSE_UPDATE} from './wgsl/part-assembly.js';
 import {SHIP_FRACTURE_POSE_UPDATE} from './wgsl/ship-fracture.js';
 import {createAstronomyClock,writeAstronomyFrame,celestialNavigationSight} from './astronomy.js';
 import {createCelestialRenderer} from './celestial.js';
-import {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_FRAME_FLOATS,FRAME_WEATHER,FRAME_SNOW,FRAME_TIDE} from './wgsl/celestial.js';
+import {withCelestialFrame,CELESTIAL_FRAME_BYTES,CELESTIAL_FRAME_FLOATS,FRAME_WEATHER,FRAME_SNOW,FRAME_TIDE,FRAME_OMEN} from './wgsl/celestial.js';
 import {evaluateTide,computeTideTable,parseTideOverride} from './tides.js';
 import { createSailingInstruments } from './instruments.js';
 import { ECON_BOARD_DAY_MS, bindEconSimControls, controlIcon, createHelmControls, keyIsForField } from './controls.js';
@@ -3130,6 +3130,18 @@ async function main() {
     f[32] = Math.sin(sa) * Math.cos(se); f[33] = Math.sin(se); f[34] = -Math.cos(sa) * Math.cos(se); f[35] = 14.0;
     if(astronomy.mode==='astronomy')f.set(astronomy.state.sun.direction,32);
     writeAstronomyFrame(f,astronomy);
+    // Live simulation celestial omens & climate anomalies (js/wgsl/celestial.js FRAME_OMEN):
+    // [solar eclipse totality 0..1, great comet intensity (0..1, >1.05 fanged), regional drought 0..1, river flood stage 0..1].
+    const omenEclipse = Math.max(0, Math.min(1, simWorldPulse.curEclipse));
+    const omenComet = Math.max(0, Math.min(2, simWorldPulse.curComet));
+    const omenDrought = Math.max(0, Math.min(1, simWorldPulse.curDrought));
+    const omenFlood = Math.max(0, Math.min(1, simWorldPulse.curFlood));
+    if (omenEclipse > 0.01) {
+      // Total eclipse dims direct & scattered solar light into twilight and lets bright daytime stars appear.
+      f[35] *= (1 - 0.89 * omenEclipse);
+      f[113] = Math.max(f[113], omenEclipse * 0.92);
+    }
+    f[FRAME_OMEN] = omenEclipse; f[FRAME_OMEN + 1] = omenComet; f[FRAME_OMEN + 2] = omenDrought; f[FRAME_OMEN + 3] = omenFlood;
     f[36] = W; f[37] = H; f[38] = 1 / W; f[39] = 1 / H;
     for (let c = 0; c < C; c++) { f[40 + c] = CASC_L[c]; f[48 + c] = 1 / CASC_L[c]; }
     f[46] = P.swellHs; f[47] = P.swellLength;
@@ -7425,9 +7437,86 @@ async function main() {
     snowCover.place=place;snowCover.dateMs=dateMs;
     if(leap>0&&leap<=SNOW_SETTLE_LEAP_MS)stepSnowpack(snowCover,leap/1000,{airC,intensity:P.rain,type:P.precipitation,sun:frameF[33],clouds:P.clouds});
     else snowCover.airC=airC;
+    // Gently sync lowland snowpack floor with the living Castle & Commons snowpack when air is near/below freezing.
+    if(simWorldPulse.snowpack>0&&(snowCover.airC??10)<4&&distToActivePortM()<WORLD_SKY_BOARD_REACH_M){
+      const targetLow=Math.min(0.32,(simWorldPulse.snowpack/100)*0.24);
+      if(snowCover.bands?.[0]&&snowCover.bands[0].depth<targetLow){
+        snowCover.bands[0].depth+=Math.min(0.02,(targetLow-snowCover.bands[0].depth)*0.15);
+      }
+    }
   }
   let boardLife=null,boardToldAt=-Infinity,missedQuayNews=[],wasInPortContact=true;
   let econTimeScale=1,econStepTargetDay=null,econLastFabricDay=-1,econFabricBusy=false,econDiagBusy=false,econLastDiagAt=-Infinity,econLastDiag=null;
+  // Live 1x-pace simulation visual pulse fed by boardLife.caravans().worldPulse (zero full town rebuild needed).
+  const simWorldPulse={
+    eclipse:0,comet:0,cometTeeth:false,drought:0,flood:0,snowpack:0,
+    windRad:NaN,plagueShare:0,quarantined:false,unrest:0,famine:false,storeFill:0.55,
+    fires:[],pyres:[],festivals:[],
+    curEclipse:0,curComet:0,curDrought:0,curFlood:0,
+    lastEclipseStarOn:false,lastDroughtPushed:-1,override:null,
+  };
+  function updateSimWorldPulse(answer){
+    const wp=answer?.worldPulse;
+    if(Number.isFinite(answer?.weather?.wind))simWorldPulse.windRad=answer.weather.wind;
+    if(!wp)return;
+    simWorldPulse.eclipse=(wp.eclipse??0)>0?1:0;
+    simWorldPulse.comet=wp.comet?.active?(wp.comet.teeth?1.5:1.0):0;
+    simWorldPulse.cometTeeth=Boolean(wp.comet?.active&&wp.comet?.teeth);
+    simWorldPulse.drought=wp.drought?1:0;
+    simWorldPulse.flood=Math.max(0,Math.min(1,(wp.flooding??0)/5));
+    simWorldPulse.snowpack=Number.isFinite(wp.snowpack)?wp.snowpack:0;
+    simWorldPulse.plagueShare=Number.isFinite(wp.plagueShare)?wp.plagueShare:0;
+    simWorldPulse.quarantined=Boolean(wp.quarantined);
+    simWorldPulse.unrest=Number.isFinite(wp.unrest)?wp.unrest:0;
+    simWorldPulse.famine=Boolean(wp.famine);
+    if(Number.isFinite(wp.storeFill))simWorldPulse.storeFill=wp.storeFill;
+    simWorldPulse.fires=Array.isArray(wp.fires)?wp.fires:[];
+    simWorldPulse.pyres=Array.isArray(wp.pyres)?wp.pyres:[];
+    simWorldPulse.festivals=Array.isArray(wp.festivals)?wp.festivals:[];
+  }
+  function stepSimWorldPulse(dt){
+    const ov=simWorldPulse.override;
+    const tEclipse=ov&&ov.eclipse!=null?Math.max(0,Math.min(1,+ov.eclipse)):simWorldPulse.eclipse;
+    const tComet=ov&&ov.comet!=null?Math.max(0,Math.min(2,+ov.comet*(ov.cometTeeth?1.5:1))):simWorldPulse.comet;
+    const tDrought=ov&&ov.drought!=null?Math.max(0,Math.min(1,+ov.drought)):simWorldPulse.drought;
+    const tFlood=ov&&ov.flood!=null?Math.max(0,Math.min(1,+ov.flood)):simWorldPulse.flood;
+    const k=ov?1:1-Math.exp(-Math.max(0,dt)/3.0);
+    simWorldPulse.curEclipse+=(tEclipse-simWorldPulse.curEclipse)*k;
+    simWorldPulse.curComet+=(tComet-simWorldPulse.curComet)*k;
+    simWorldPulse.curDrought+=(tDrought-simWorldPulse.curDrought)*k;
+    simWorldPulse.curFlood+=(tFlood-simWorldPulse.curFlood)*k;
+    const starOn=simWorldPulse.curEclipse>0.08;
+    if(starOn!==simWorldPulse.lastEclipseStarOn){
+      simWorldPulse.lastEclipseStarOn=starOn;
+      if(astronomy)astronomy.revision=(astronomy.revision??0)+1;
+    }
+    if(Math.abs(simWorldPulse.curDrought-simWorldPulse.lastDroughtPushed)>=0.025){
+      simWorldPulse.lastDroughtPushed=simWorldPulse.curDrought;
+      terrain?.setSimEnvironment?.({drought:simWorldPulse.curDrought});
+    }
+  }
+  window.oceanSimVisuals={
+    get:()=>({
+      eclipse:simWorldPulse.curEclipse,comet:simWorldPulse.curComet,cometTeeth:simWorldPulse.curComet>1.05,
+      drought:simWorldPulse.curDrought,flood:simWorldPulse.curFlood,
+      snowpack:simWorldPulse.snowpack,plagueShare:simWorldPulse.plagueShare,quarantined:simWorldPulse.quarantined,
+      unrest:simWorldPulse.unrest,famine:simWorldPulse.famine,storeFill:simWorldPulse.storeFill,
+      fires:simWorldPulse.fires.length,pyres:simWorldPulse.pyres.length,festivals:simWorldPulse.festivals.length,
+      airC:snowCover.airC??10,windDir:P.windDir,override:simWorldPulse.override?{...simWorldPulse.override}:null,
+    }),
+    setOverride(patch){
+      simWorldPulse.override=patch?{...(simWorldPulse.override??{}),...patch}:null;
+      stepSimWorldPulse(10);
+      terrain?.tradeVessels?.setVisualOverride?.(simWorldPulse.override);
+      return window.oceanSimVisuals.get();
+    },
+    clearOverride(){
+      simWorldPulse.override=null;
+      stepSimWorldPulse(10);
+      terrain?.tradeVessels?.setVisualOverride?.(null);
+      return window.oceanSimVisuals.get();
+    },
+  };
 
   const portDistOffScratch={x:0,z:0};
   function distToActivePortM(){
@@ -7462,6 +7551,7 @@ async function main() {
   // coming, are laid at once with the ground as that weather leaves it; a later change of source comes on as a front.
   // The cloud field and the light follow in steps of their own (js/weather-state.js cloudFieldSky).
   function followWorldSky(dt,nowS){
+    stepSimWorldPulse(dt);
     const owned=careerStore.owned();
     if(owned!==worldSkyOwned){worldSkyOwned=owned;syncWorldWeatherButton();} // a career begun or left: the button says so
     const world=worldSkyNow();
@@ -7472,6 +7562,14 @@ async function main() {
     // the calendar runs at the voyage's rate, and the market's time-lapse on top of it in port
     const tau=nowS<worldSkyFrontUntil?WORLD_SKY_FRONT_S:weatherEaseSeconds((voyageCtl?.voyage?.rate??1)+Math.max(0,econTimeScale-1));
     easeSky(P,world.sky,laying?1:1-Math.exp(-dt/tau));
+    // Smoothly align wind direction with the living simulation's meteorological wind azimuth when near port.
+    if(!skyByHand&&world.key!=='sea'&&Number.isFinite(simWorldPulse.windRad)){
+      const targetDeg=((simWorldPulse.windRad*180/Math.PI)%360+360)%360;
+      const curDeg=((P.windDir%360)+360)%360;
+      const diff=((targetDeg-curDeg+540)%360)-180;
+      const alpha=laying?1:1-Math.exp(-dt/Math.max(tau,6));
+      P.windDir=((curDeg+diff*alpha)%360+360)%360;
+    }
     if(Number.isFinite(world.sky.frontKind)){
       P.frontKind=world.sky.frontKind;
       P.frontAzim=Number.isFinite(world.sky.frontBearing)?world.sky.frontBearing:NaN;
@@ -7837,6 +7935,7 @@ async function main() {
     if(boardLife.day===caravanPlan.day&&caravanPlan.seen===herds||now-caravanPlan.at<waitMs)return;
     caravanPlan.asking=true;
     boardLife.caravans().then(answer=>{
+      updateSimWorldPulse(answer);
       if(terrain?.herds!==herds)return;
       const region=terrain.baseRegion;
       const offset=terrain.getWorldOffset?.()??{x:0,z:0};
@@ -10850,10 +10949,12 @@ async function main() {
       const tOff=terrain.getWorldOffset?.(frameWoScratch)??frameWoScratch;
       if(!terrain.getWorldOffset){tOff.x=0;tOff.z=0;}
       const burning=townCountry.burningSites;
+      let bSlot=0;
+      const sunYNow=frameF[33];
       if(burning?.length){
-        let bSlot=0;
         for(let i=0;i<burning.length&&bSlot<12;i++){
           const b=burning[i];
+          if(b.festivalBonfire&&sunYNow>0.18)continue;
           const wx=b.x+tOff.x,wz=b.z+tOff.z;
           const dx=wx-cam.x,dz=wz-cam.z;
           if(dx*dx+dz*dz>810000)continue;
@@ -10863,8 +10964,50 @@ async function main() {
           activeFires.push(entry);activeFireHulls.push(-1);
         }
       }
+      // Live 1x-pace simulation delta fires, plague pyres & evening festival bonfires (no full town mesh rebuild needed!).
+      const bOrigin=terrain?.baseRegion;
+      if(bOrigin&&bSlot<12&&(simWorldPulse.fires.length||simWorldPulse.pyres.length||(simWorldPulse.festivals.length&&sunYNow<=0.18))){
+        const pushLiveBurn=(lx,lz,intensity,seed,yLift)=>{
+          if(bSlot>=12)return;
+          const wx=bOrigin.x+lx+tOff.x,wz=bOrigin.z+lz+tOff.z;
+          const dx=wx-cam.x,dz=wz-cam.z;
+          if(dx*dx+dz*dz>810000)return;
+          for(let j=0;j<bSlot;j++){
+            const prev=townBurningScratch[j];
+            const pdx=prev.position[0]-wx,pdz=prev.position[2]-wz;
+            if(pdx*pdx+pdz*pdz<144)return;
+          }
+          const gy=terrain.groundSample?.(wx,wz)??1;
+          if(gy<0.2)return;
+          const entry=townBurningScratch[bSlot++];
+          entry.position[0]=wx;entry.position[1]=gy+yLift;entry.position[2]=wz;
+          entry.intensity=intensity;entry.seed=seed;entry.age=simTime;entry.smokeOnly=false;
+          activeFires.push(entry);activeFireHulls.push(-1);
+        };
+        for(let i=0;i<simWorldPulse.fires.length&&bSlot<12;i++){
+          const fSite=simWorldPulse.fires[i];
+          pushLiveBurn(fSite.x,fSite.z,1.35,41.1+i*1.7,2.0);
+        }
+        for(let i=0;i<simWorldPulse.pyres.length&&bSlot<12;i++){
+          const pSite=simWorldPulse.pyres[i];
+          pushLiveBurn(pSite.x,pSite.z,Math.min(1.65,0.98+(pSite.share??0.05)*2.2),53.3+i*2.3,0.75);
+        }
+        if(sunYNow<=0.18){
+          for(let i=0;i<simWorldPulse.festivals.length&&bSlot<12;i++){
+            const fest=simWorldPulse.festivals[i];
+            pushLiveBurn(fest.x,fest.z,fest.tourney?1.15:0.95,67.9+i*2.9,0.65);
+          }
+        }
+      }
       const chims=townCountry.chimneys;
       if(chims?.length&&activeFires.length<56){
+        // Cold-weather domestic hearth demand + dawn/dusk cooking peak; active workshops (ch.workshop) draw steady smoke.
+        const airC=snowCover.airC??12;
+        const coldDemand=Math.max(0.18,Math.min(1.55,(18-airC)/15));
+        const sunY=frameF[33];
+        const mealPeak=sunY>-0.08&&sunY<0.32?1.25:sunY<=-0.08?0.45:0.85;
+        const domesticScale=Math.max(0.14,Math.min(1.75,coldDemand*mealPeak));
+        const workshopScale=sunY>-0.05?(0.95+0.25*coldDemand):0.30;
         let cPick=0;
         const maxChim=Math.min(18,56-activeFires.length);
         for(let i=0;i<chims.length;i++){
@@ -10872,17 +11015,19 @@ async function main() {
           const wx=ch.x+tOff.x,wz=ch.z+tOff.z;
           const dx=wx-cam.x,dz=wz-cam.z,d2=dx*dx+dz*dz;
           if(d2>302500)continue; // 550 m visibility radius
+          const effInt=ch.intensity*(ch.workshop?workshopScale:domesticScale);
+          if(effInt<0.05)continue;
           if(cPick<maxChim){
             const entry=townChimneyScratch[cPick++];
             entry.position[0]=wx;entry.position[1]=ch.y;entry.position[2]=wz;
-            entry.intensity=ch.intensity;entry.seed=ch.seed;entry.age=simTime;entry.d2=d2;
+            entry.intensity=effInt;entry.seed=ch.seed;entry.age=simTime;entry.d2=d2;
           }else{
             let worstIdx=0,worstD2=townChimneyScratch[0].d2;
             for(let j=1;j<maxChim;j++){if(townChimneyScratch[j].d2>worstD2){worstD2=townChimneyScratch[j].d2;worstIdx=j;}}
             if(d2<worstD2){
               const entry=townChimneyScratch[worstIdx];
               entry.position[0]=wx;entry.position[1]=ch.y;entry.position[2]=wz;
-              entry.intensity=ch.intensity;entry.seed=ch.seed;entry.age=simTime;entry.d2=d2;
+              entry.intensity=effInt;entry.seed=ch.seed;entry.age=simTime;entry.d2=d2;
             }
           }
         }
@@ -11028,6 +11173,11 @@ async function main() {
     if(!profiler.deepTrace)splitComputePass?.('Continuum people + props');
     if(townsfolk?.people){
       if(profiler.deepTrace)splitComputePass?.('Cut: people');
+      const ovMood=simWorldPulse.override;
+      const pq=ovMood&&ovMood.plagueQuiet!=null
+        ?Math.max(0,Math.min(0.75,+ovMood.plagueQuiet))
+        :Math.max(0,Math.min(0.75,simWorldPulse.plagueShare*3.5+(simWorldPulse.quarantined?0.35:0)));
+      townsfolk.setSimMood?.({plagueQuiet:pq});
       // The townsfolk after the land, whose cut writes the ground they are drawn walking on (js/continuum-ground.js).
       townsfolk.encode(cp,gameDateMs());
     }

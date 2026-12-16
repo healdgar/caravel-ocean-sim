@@ -152,11 +152,11 @@ const MEADOW_STRAW = Object.freeze([[0.092, 0.078, 0.036], [0.215, 0.178, 0.084]
 // A sward as the GPU reads it (MeadowSward) on a day of the year: its meadow's three seasonal wild mixes
 // (js/meadow-phenology.js), the crops of worked ground and the litters under trees as they stand that day
 // (js/meadow-crops.js); each mix carries its seasonal basal woven thatch colour/strength and far mean colour.
-export function packMeadowSward(sward, day = MEADOW_DEFAULT_DAY, litterCalendar = null, climate = null, latitude = climate?.latitude ?? 39) {
+export function packMeadowSward(sward, day = MEADOW_DEFAULT_DAY, litterCalendar = null, climate = null, latitude = climate?.latitude ?? 39, drought = 0) {
   const data = new ArrayBuffer(MEADOW_SWARD_BYTES), f = new Float32Array(data), u = new Uint32Array(data);
   const swardName = typeof sward === 'string' ? sward : sward?.name;
   const seasonal = swardName === 'portugal' || swardName === 'tropical'
-    ? meadowSeasonalWildMixes(swardName, day, climate, latitude)
+    ? meadowSeasonalWildMixes(swardName, day, climate, latitude, drought)
     : null;
   const wildMixes = seasonal ? seasonal.mixes : sward.mixes;
   const flower = seasonal ? seasonal.flower : sward.flower;
@@ -958,9 +958,10 @@ export async function createMeadowGrass({
   let curRegion = region;
   const latitude = () => curRegion?.latitude ?? 40;
   let day = meadowGrowthDay(dateMs, latitude()) ?? MEADOW_DEFAULT_DAY;
+  let simDrought = 0;
   // When each kind of tree's leaves fall here (js/forest-phenology.js), worked once a climate.
   let litterClimate = climate, litterCalendar = forestLitterCalendar(MEADOW_LITTER, climate, climate?.latitude ?? latitude());
-  let packed = packMeadowSward(sward, day, litterCalendar, litterClimate, latitude());
+  let packed = packMeadowSward(sward, day, litterCalendar, litterClimate, latitude(), simDrought);
   const swardBuf = mkBuf(`${label} sward`, MEADOW_SWARD_BYTES, B.UNIFORM | B.COPY_DST, new Uint8Array(packed.data));
   // The uniform the passes and the draws read: MeadowCfg.
   const cfgData = new ArrayBuffer(MEADOW_CONTINUUM_CFG_BYTES);
@@ -1312,18 +1313,27 @@ export async function createMeadowGrass({
     curTrees = nextTrees;
     if (!destroyed) layGround(false, { asyncLitter: true });
   }
-  // The wild sward, crops, litter and 3D botanical flora as they stand on the game's date & climate.
+  // The wild sward, crops, litter and 3D botanical flora as they stand on the game's date, climate & drought.
+  function repackSeason() {
+    packed = packMeadowSward(sward, day, litterCalendar, litterClimate, latitude(), simDrought);
+    device.queue.writeBuffer(swardBuf, 0, packed.data);
+    packed.means.slice(0, 3).forEach((mean, m) => cfgF.set([...mean, 1], 24 + m * 4));
+    cfgDirty = true;
+    botanicalFlora?.setSeason(day, litterClimate, latitude(), simDrought);
+  }
   function setCalendar(nextDateMs, nextClimate = litterClimate) {
     const next = meadowGrowthDay(nextDateMs, latitude());
     const moved = nextClimate !== litterClimate;
     if (next === null || (next === day && !moved) || destroyed) return;
     day = next;
     if (moved) { litterClimate = nextClimate; litterCalendar = forestLitterCalendar(MEADOW_LITTER, nextClimate, nextClimate?.latitude ?? latitude()); }
-    packed = packMeadowSward(sward, day, litterCalendar, litterClimate, latitude());
-    device.queue.writeBuffer(swardBuf, 0, packed.data);
-    packed.means.slice(0, 3).forEach((mean, m) => cfgF.set([...mean, 1], 24 + m * 4));
-    cfgDirty = true;
-    botanicalFlora?.setSeason(day, litterClimate, latitude());
+    repackSeason();
+  }
+  function setDrought(nextDrought = 0) {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(nextDrought) ? nextDrought : 0));
+    if (destroyed || Math.abs(clamped - simDrought) < 0.015) return;
+    simDrought = clamped;
+    repackSeason();
   }
 
   sync({ region, heights, biome, beaches, port, city, board, inlandWater });
@@ -1343,7 +1353,7 @@ export async function createMeadowGrass({
       if (destroyed) { made?.destroy?.(); return; }
       botanicalFlora = made;
       botanicalFlora.setWorldOffset(curWorldOffset.x, curWorldOffset.z);
-      botanicalFlora.setSeason(day, litterClimate, latitude());
+      botanicalFlora.setSeason(day, litterClimate, latitude(), simDrought);
       const cl = (boundCraters?.lookupTexture ?? fallbackCraterLookup).createView();
       const cf = (boundCraters?.fieldTexture ?? fallbackCraterField).createView({ dimension: '2d-array' });
       botanicalFlora.rebind({ resources: activeResources, elevationView, craterLookupView: cl, craterFieldView: cf });
@@ -1379,6 +1389,7 @@ export async function createMeadowGrass({
     sync,
     setTrees,
     setCalendar,
+    setDrought,
     bindCraters,
     setBallisticWakes,
     rebind(nextResources) {

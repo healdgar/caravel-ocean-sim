@@ -660,9 +660,12 @@ function finalizeFolkStreets(state) {
     const pauses = !mounted && person.goal !== 'play' && roll(5) < FOLK_PAUSE_SHARE;
     words[at] = waysSampleBase + first; words[at + 1] = count;
     floats[at + 2] = roll(1);
+    const healthPace = (person.sick ? 0.68 : 1.0)
+      * (Number.isFinite(person.hunger) && person.hunger > 0.5 ? (1.0 - (person.hunger - 0.5) * 0.42) : 1.0)
+      * (Number.isFinite(person.vigour) ? (0.94 + Math.max(0, Math.min(1, person.vigour / 10)) * 0.12) : 1.0);
     floats[at + 3] = mounted
       ? (2.45 + 0.45 * roll(21))
-      : Math.max(0.7, Math.min(2.4, person.pace * (person.run ? 1.5 : 1)));
+      : Math.max(0.55, Math.min(2.4, person.pace * healthPace * (person.run ? 1.5 : 1)));
     floats[at + 4] = 0.25 + 0.75 * roll(2);
     floats[at + 5] = pauses ? 0.2 + 0.6 * roll(3) : 0;
     floats[at + 6] = pauses ? FOLK_PAUSE_SECONDS * (0.5 + roll(4)) : 0;
@@ -685,6 +688,18 @@ function finalizeFolkStreets(state) {
     const last = person.route.length - 2;
     const soulRec = {
       id, name: person.name, surname: person.surname, sex: person.sex, age: person.age, role: person.role,
+      ...(person.notable ? { notable: true } : {}),
+      ...(person.royal ? { royal: true } : {}),
+      ...(person.monarch ? { monarch: true } : {}),
+      ...(Number.isInteger(person.socialTier) ? { socialTier: person.socialTier } : {}),
+      ...(Number.isFinite(person.houseHue) ? { houseHue: person.houseHue } : {}),
+      ...(person.vocation ? { vocation: person.vocation } : {}),
+      ...(Number.isFinite(person.hunger) ? { hunger: person.hunger } : {}),
+      ...(person.sick ? { sick: true } : {}),
+      ...(person.widowed ? { widowed: true } : {}),
+      ...(Number.isInteger(person.hair) ? { hair: person.hair } : {}),
+      ...(Number.isFinite(person.vigour) ? { vigour: person.vigour } : {}),
+      ...(Number.isFinite(person.stature) ? { stature: person.stature } : {}),
       ...(Number.isInteger(person.motherId) && person.motherId > 0 ? { motherId: person.motherId } : {}),
       ...(Number.isInteger(person.fatherId) && person.fatherId > 0 ? { fatherId: person.fatherId } : {}),
       ...(Number.isInteger(person.familyId) && person.familyId >= 0 ? { familyId: person.familyId } : {}),

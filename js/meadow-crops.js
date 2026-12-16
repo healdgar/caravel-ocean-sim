@@ -22,9 +22,9 @@ export const meadowSpecies = (share, height, width, foot, tip, droop, stiffness,
   Object.freeze({ share, height, width, foot, tip, droop, stiffness, head, headColour, headLength, dry, flower, shape, curl, vary, stalk });
 
 // The crops a furlong may stand in (r's low four bits); each is mix MEADOW_GROUND_MIX + its code.
-export const MEADOW_GROUND = Object.freeze({ NONE: 0, WHEAT: 1, BARLEY: 2, RYE: 3, FALLOW: 4, OLIVES: 5, VINES: 6, GARDEN: 7, MAIZE: 8 });
+export const MEADOW_GROUND = Object.freeze({ NONE: 0, WHEAT: 1, BARLEY: 2, RYE: 3, FALLOW: 4, OLIVES: 5, VINES: 6, GARDEN: 7, MAIZE: 8, BURNT: 9 });
 export const MEADOW_GROUND_MIX = 2;
-export const MEADOW_GROUND_CROPS = 8;
+export const MEADOW_GROUND_CROPS = 9;
 // The litters (r's high four bits), by the species of tree (js/forest-scenery.js prototypes); each is mix
 // MEADOW_LITTER_MIX + its slot.
 export const MEADOW_LITTER = Object.freeze({ oak: 0, chestnut: 1, maple: 2, elm: 3, birch: 4, blueberry: 5, palm: 6, royal_palm: 6, ceiba: 7, mangrove: 8, pine: 9, olive: 10, broadleaf: 11, fir: 12, larch: 13 });
@@ -192,6 +192,15 @@ function meadowMaizeMix(day) {
   ]) };
 }
 
+// Scorched war-burnt field (BOARD_STANDS.BURNT): blackened ash earth with ultra-sparse charred stubble.
+function meadowBurntMix() {
+  return {
+    density: 0.035,
+    thatch: [0.018, 0.015, 0.013, 0.85],
+    species: [meadowSpecies(1, 0.075, 0.004, [0.014, 0.012, 0.010], [0.032, 0.028, 0.022], 0.35, 14, { dry: 0.95, vary: 0.45 })],
+  };
+}
+
 // The crops of each MEADOW_GROUND code on a day of the year (0 to 364, the northern year's).
 // Each is a mix: its density, its species, its rows (how far apart, the share of a row planted, a ploughed strip's
 // width and the bare furrow between strips), its plants along a row (how far apart, the share of that planted) and
@@ -201,7 +210,7 @@ export function meadowCropMixes(day) {
   const mixes = [];
   for (let code = 1; code <= MEADOW_GROUND_CROPS; code++) {
     const mix = code <= MEADOW_GROUND.RYE ? meadowCornMix(code, d) : code === MEADOW_GROUND.FALLOW ? meadowFallowMix(d) : code === MEADOW_GROUND.OLIVES ? meadowOliveFloorMix(d)
-      : code === MEADOW_GROUND.VINES ? meadowVineMix(d) : code === MEADOW_GROUND.GARDEN ? meadowGardenMix(d) : meadowMaizeMix(d);
+      : code === MEADOW_GROUND.VINES ? meadowVineMix(d) : code === MEADOW_GROUND.GARDEN ? meadowGardenMix(d) : code === MEADOW_GROUND.MAIZE ? meadowMaizeMix(d) : meadowBurntMix();
     mixes.push({ rows: [0, 1, 0, 0], plants: [0, 1], between: -1, ...mix });
   }
   return mixes;
@@ -285,6 +294,7 @@ function meadowGroundCodeOf(use, id, tropical) {
     case OLD_WORLD_LAND.OLIVES: return tropical ? MEADOW_GROUND.GARDEN : MEADOW_GROUND.OLIVES;
     case OLD_WORLD_LAND.VINES: return tropical ? MEADOW_GROUND.GARDEN : MEADOW_GROUND.VINES;
     case OLD_WORLD_LAND.GARDEN: return MEADOW_GROUND.GARDEN;
+    case OLD_WORLD_LAND.BURNT: return MEADOW_GROUND.BURNT;
     default: return MEADOW_GROUND.NONE;
   }
 }

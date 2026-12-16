@@ -11,6 +11,10 @@ export const VESSEL_ENSIGN_MATERIAL = 29;
 export const VESSEL_PENNANT_MATERIAL = 30;
 export const VESSEL_COLOURS_MATERIAL = 64;
 export const VESSEL_COLOURS_PENNANT = 16;
+// Dedicated semantic flag codes (bits 12..15 of vessel identity):
+// 11 = Maritime Quarantine Jack (yellow & black quarters), 12 = War Expedition Armada Banner (crimson & gold cross).
+export const VESSEL_COLOURS_QUARANTINE = 11;
+export const VESSEL_COLOURS_EXPEDITION = 12;
 
 // u along the fly from the hoist, v down the hoist; `weaveFade` fades the weave out where a pixel spans its threads;
 // `uvFw` is abs(dpdx(uv)) + abs(dpdy(uv)) evaluated in uniform control flow for crisp analytical anti-aliasing.
@@ -125,6 +129,31 @@ fn vesselColoursPattern(u: f32, v: f32, code: i32, pennant: bool, weaveFade: f32
     col = mix(col, vec3f(0.11, 0.36, 0.16), saltire);
     let whiteCross = max(vcBand(abs(u - 0.48), 0.055, fwX), vcBand(abs(v - 0.50), 0.085, fwY));
     col = mix(col, vec3f(0.89, 0.87, 0.82), whiteCross);
+    return col * weave * hemShade;
+  }
+  if (code == 11) {
+    // Historic Maritime Quarantine Jack ("Yellow Jack"): bold saffron-yellow & tar-black quarters (striped pennant).
+    let yellow = vec3f(0.88, 0.72, 0.08);
+    let black = vec3f(0.045, 0.045, 0.052);
+    if (pennant) {
+      let stripe = vcStep(0.5, fract(u * 5.0), fwX * 5.0);
+      return mix(yellow, black, stripe) * weave * hemShade;
+    }
+    let qx = vcStep(0.50, u, fwX);
+    let qy = vcStep(0.50, v, fwY);
+    let checker = abs(qx - qy);
+    return mix(yellow, black, checker) * weave * hemShade;
+  }
+  if (code == 12) {
+    // War Expedition Armada Banner: deep crimson field with bold golden cross (swallowtail war pennant stripes).
+    var col = vec3f(0.58, 0.048, 0.048);
+    let gold = vec3f(0.88, 0.68, 0.12);
+    if (pennant) {
+      let band = vcBand(abs(v - 0.50), 0.16, fwY);
+      return mix(col, gold, band) * weave * hemShade;
+    }
+    let cross = max(vcBand(abs(u - 0.42), 0.075, fwX), vcBand(abs(v - 0.50), 0.105, fwY));
+    col = mix(col, gold, cross);
     return col * weave * hemShade;
   }
   if (code == 10) {

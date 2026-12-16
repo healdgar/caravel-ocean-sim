@@ -200,8 +200,9 @@ const BOARD_USE_TINT = [
   [154, 142, 92, 0.6], // summer pasture
   [88, 94, 58, 0.5], // scrub
   [40, 70, 34, 0], // wood
+  [48, 42, 36, 0.90], // war-scorched burnt field (charred ash earth)
 ];
-const BOARD_STRIP_M = [0, 0, 0, 0, 14, 14, 0, 0, 0];
+const BOARD_STRIP_M = [0, 0, 0, 0, 14, 14, 0, 0, 0, 0];
 const BOARD_ROAD_TINT = [182, 166, 134, 0.94], BOARD_LANE_TINT = [136, 124, 98, 0.52], BOARD_STREET_TINT = [164, 152, 130, 0.95], BOARD_QUAY_TINT = [174, 164, 148, 0.96], BOARD_SQUARE_TINT = [174, 164, 142, 0.96], BOARD_GROUND_SQUARE_TINT = [152, 134, 108, 0.72], BOARD_BRIDGE_TINT = [178, 168, 150, 0.98];
 const BOARD_WATER_TINT = [46, 54, 48, 0.82], BOARD_BANK_TINT = [70, 84, 58, 0.5], BOARD_ROOF_TINT = [158, 94, 66, 0.9], BOARD_THATCH_TINT = [164, 142, 92, 0.88];
 export const BOARD_WAY_FLOATS = 12;

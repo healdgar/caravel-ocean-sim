@@ -101,8 +101,9 @@ export function meadowClimateProfile(swardName, climate = null, latitude = clima
 
 // Per-role seasonal metrics on a northern-equivalent day of year (0..364, after meadowGrowthDay hemisphere shift).
 // Roles: 0 = lowland hay/pasture, 1 = upland hill pasture/savanna, 2 = margin/coastal strand.
-export function meadowSeasonMetrics(swardName, day = 90, climate = null, latitude = climate?.latitude ?? 39) {
+export function meadowSeasonMetrics(swardName, day = 90, climate = null, latitude = climate?.latitude ?? 39, drought = 0) {
   const d0 = ((Number.isFinite(day) ? day : 90) % 365 + 365) % 365;
+  const simDrought = mpClamp01(Number.isFinite(drought) ? drought : 0);
   const prof = meadowClimateProfile(swardName, climate, latitude);
 
   if (prof.tropical) {
@@ -111,16 +112,16 @@ export function meadowSeasonMetrics(swardName, day = 90, climate = null, latitud
     const wetPeak = mpYearWindow(d0, 130, 175, 305, 355);
     const roles = [0, 1, 2].map((role) => {
       const droughtRole = role === 0 ? 0.55 : role === 1 ? 1.0 : 0.85;
-      const dryness = mpClamp01(drySeason * droughtRole);
+      const dryness = mpClamp01(Math.max(drySeason * droughtRole, simDrought * (role === 0 ? 0.78 : 0.96)));
       const heightScale = mpLerp(role === 2 ? 0.85 : 0.96, 1.08, wetPeak) * (1 - 0.34 * dryness);
       const headScale = mpClamp01(0.22 + 0.78 * mpYearWindow(d0, 145, 200, 320, 20));
-      const flowerScale = mpClamp01(0.25 + 0.75 * mpYearWindow(d0, 115, 165, 290, 355) * (1 - 0.5 * dryness));
+      const flowerScale = mpClamp01(0.25 + 0.75 * mpYearWindow(d0, 115, 165, 290, 355) * (1 - 0.5 * dryness) * (1 - 0.65 * simDrought));
       const thatchBase = role === 2 ? [0.095, 0.085, 0.045] : mpLerp3([0.036, 0.068, 0.018], [0.088, 0.076, 0.032], dryness * 0.85 + (role === 1 ? 0.14 : 0));
       return {
         role,
         heightScale,
         densityScale: role === 2 ? 1.0 : mpLerp(1.0, 0.86, dryness),
-        droopAdd: 0.08 * dryness,
+        droopAdd: 0.08 * dryness + 0.10 * simDrought,
         freshGreen: wetPeak * (1 - dryness),
         dryness,
         senescence: dryness * 0.45,
@@ -148,24 +149,24 @@ export function meadowSeasonMetrics(swardName, day = 90, climate = null, latitud
   const roles = [0, 1, 2].map((role) => {
     // Lowland hay holds valley moisture; upland hill pasture & margins bake dry in Mediterranean summer.
     const roleDrought = role === 0 ? 0.56 : role === 1 ? 0.94 : 1.0;
-    const summerDry = summerPeak * prof.summerDrought * roleDrought;
+    const summerDry = Math.max(summerPeak * prof.summerDrought * roleDrought, simDrought * (role === 0 ? 0.78 : 0.96));
     const winterDormancy = winter * mpLerp(0.55, 1.0, prof.winterHardness);
     const winterCure = winter * mpLerp(0.38, 0.92, prof.winterHardness);
     const autumnDry = autumn * (0.34 + 0.36 * prof.summerDrought * roleDrought - 0.16 * autumnGreenup);
 
     const dryness = mpClamp01(Math.max(summerDry, winterCure, autumnDry));
-    const senescence = mpClamp01(autumn * 0.78 + winterDormancy * 0.45);
-    const freshGreen = mpClamp01(springFlush * (1 - 0.65 * summerDry) + autumnGreenup * 0.30);
+    const senescence = mpClamp01(autumn * 0.78 + winterDormancy * 0.45 + simDrought * 0.35);
+    const freshGreen = mpClamp01(springFlush * (1 - 0.65 * summerDry) + autumnGreenup * 0.30) * (1 - 0.78 * simDrought);
 
     // Height: short dormant winter turf -> rapid spring growth -> tall summer hay/seeding -> matted autumn.
     const winterMinH = mpLerp(0.44, 0.28, prof.winterHardness) * (role === 1 ? 0.90 : 1.0);
     const growthCurve = mpClamp01(1 - winter);
     const summerLift = (role === 0 ? 1.08 : role === 2 ? 1.06 : 0.98) * (1 - 0.16 * summerDry);
     const autumnMat = 1 - 0.28 * autumn;
-    const heightScale = mpClamp(mpLerp(winterMinH, summerLift, growthCurve) * autumnMat, 0.25, 1.12);
+    const heightScale = mpClamp(mpLerp(winterMinH, summerLift, growthCurve) * autumnMat * (1 - 0.24 * simDrought), 0.25, 1.12);
 
-    const densityScale = mpClamp(1 - 0.16 * winterDormancy - 0.10 * summerDry * (role === 1 ? 1.0 : 0.5), 0.72, 1.0);
-    const droopAdd = 0.22 * winterDormancy + 0.16 * autumn + 0.08 * summerDry;
+    const densityScale = mpClamp(1 - 0.16 * winterDormancy - 0.10 * summerDry * (role === 1 ? 1.0 : 0.5) - 0.10 * simDrought, 0.68, 1.0);
+    const droopAdd = 0.22 * winterDormancy + 0.16 * autumn + 0.08 * summerDry + 0.12 * simDrought;
 
     // Seed heads emerge late April -> peak Jun-Jul -> shatter through Aug-Sep -> zero in winter.
     const headScale = mpClamp01(mpYearWindow(d, 108, 148, 212, 268) * (1 - winter));
@@ -268,8 +269,8 @@ function mpSeasonaliseSpecies(base, roleState, {
 // Returns the three seasonal wild meadow mixes (lowland, upland, margin) + flower colour for packMeadowSward.
 // Every dense turf mix includes prostrate/lax basal rosette blades (droop 0.80-0.94) so vertical look-down sees
 // dense horizontal criss-crossing foliage over the woven seasonal basal thatch floor (never bare soil).
-export function meadowSeasonalWildMixes(swardName, day = 90, climate = null, latitude = climate?.latitude ?? 39) {
-  const state = meadowSeasonMetrics(swardName, day, climate, latitude);
+export function meadowSeasonalWildMixes(swardName, day = 90, climate = null, latitude = climate?.latitude ?? 39, drought = 0) {
+  const state = meadowSeasonMetrics(swardName, day, climate, latitude, drought);
   const [r0, r1, r2] = state.roles;
 
   if (state.swardName === 'tropical') {
@@ -381,8 +382,8 @@ export function meadowSeasonalWildMixes(swardName, day = 90, climate = null, lat
 //     [13] flowerWhite.rgb, dormancy
 //     [14] flowerPoppy.rgb, isTropical (0 or 1)
 //     [15] thatchLow.rgb, droopAdd
-export function packBotanicalFloraSeason(swardName, day = 90, climate = null, latitude = climate?.latitude ?? 39, out = new Float32Array(BOTANICAL_FLORA_SEASON_BYTES / 4)) {
-  const state = meadowSeasonMetrics(swardName, day, climate, latitude);
+export function packBotanicalFloraSeason(swardName, day = 90, climate = null, latitude = climate?.latitude ?? 39, out = new Float32Array(BOTANICAL_FLORA_SEASON_BYTES / 4), drought = 0) {
+  const state = meadowSeasonMetrics(swardName, day, climate, latitude, drought);
   const dryFoot = state.swardName === 'tropical' ? MEADOW_PALETTE.tropDryFoot : MEADOW_PALETTE.summerStrawFoot;
   const dryTip = state.swardName === 'tropical' ? MEADOW_PALETTE.tropDryTip : MEADOW_PALETTE.summerStrawTip;
   for (let r = 0; r < 3; r++) {

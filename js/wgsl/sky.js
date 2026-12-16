@@ -1,4 +1,4 @@
-import { CELESTIAL_LIGHT_STUB, CELESTIAL_STAR_STUB, CELESTIAL_SOLAR_STUB, TIDE_STATE_STUB } from './celestial.js';
+import { CELESTIAL_LIGHT_STUB, CELESTIAL_STAR_STUB, CELESTIAL_SOLAR_STUB, TIDE_STATE_STUB, SIM_OMEN_STUB } from './celestial.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 // Hillaire atmosphere + Joshbrew volumetric clouds.
 import { FRAME_WGSL, ATMO_CORE_WGSL, NOISE_WGSL, SKY_W, SKY_H, ENV_SIZE } from './common.js';
@@ -183,7 +183,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
 // Functions for rendering the sky (background, env cube, ocean fog).
 // Requires: F (Frame), transLUT, skyLUT, sampC declared by the including module.
-export const SKY_RENDER_FUNCS = NOISE_WGSL + CELESTIAL_LIGHT_STUB + CELESTIAL_SOLAR_STUB + TIDE_STATE_STUB + /* wgsl */ `
+export const SKY_RENDER_FUNCS = NOISE_WGSL + CELESTIAL_LIGHT_STUB + CELESTIAL_SOLAR_STUB + TIDE_STATE_STUB + SIM_OMEN_STUB + /* wgsl */ `
 const SKY_W: f32 = ${SKY_W}.0;
 const SKY_H: f32 = ${SKY_H}.0;
 
@@ -345,11 +345,20 @@ fn skyHorizonDir(dir: vec3f) -> vec3f {
 }
 
 fn skyAtmo(dir: vec3f) -> vec3f {
-  return textureSampleLevel(skyLUT, sampC, skyViewUV(dir), 0.0).rgb * F.sunDir.w+lunarSky(dir);
+  var col = textureSampleLevel(skyLUT, sampC, skyViewUV(dir), 0.0).rgb * F.sunDir.w + lunarSky(dir);
+  // Total solar eclipse: 360-degree amber-rose horizon twilight band beneath the deep indigo umbral sky.
+  let eclipse = clamp(simOmenState().x, 0.0, 1.0);
+  if (eclipse > 0.05 && F.sunDir.y > 0.0) {
+    let band = exp(-max(dir.y, 0.0) * 14.0) * smoothstep(-0.04, 0.01, dir.y);
+    let twilight = vec3f(0.55, 0.22, 0.09) * band * eclipse * eclipse * 0.28 * smoothstep(0.0, 0.14, F.sunDir.y);
+    let umbraTint = mix(vec3f(1.0), vec3f(0.76, 0.84, 1.15), eclipse * 0.65);
+    col = col * umbraTint + twilight;
+  }
+  return col;
 }
 `;
 
-// Solar disc + subtle Mie atmospheric aureole shared by air and refracted underwater views.
+// Solar disc + subtle Mie atmospheric aureole + physical total solar eclipse corona & Great Comet sky omen.
 export const SUN_DISK = /* wgsl */ `
 fn sunDisk(dir: vec3f) -> vec3f {
   let sunVisDisk = celestialSolarVisibility();
@@ -360,23 +369,90 @@ fn sunDisk(dir: vec3f) -> vec3f {
   let trans = sampleTrans(camR(), max(dir.y, -0.01));
   let pix = F.screen.w * 2.0 * length(F.camUp.xyz) * 0.75;
   let edge = 1.0 - smoothstep(SUN_ANG_R - pix, SUN_ANG_R + pix, ang);
+  let eclipse = clamp(simOmenState().x, 0.0, 1.0);
+  // Lunar silhouette sliding over the solar photosphere during a simulation solar eclipse.
+  let refUp = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(F.sunDir.y) > 0.98);
+  let sunTx = normalize(cross(refUp, F.sunDir.xyz));
+  let sunTy = cross(F.sunDir.xyz, sunTx);
+  var moonOcc = 0.0;
+  var moonAng = ang;
+  if (eclipse > 0.01) {
+    let offset = (1.0 - eclipse) * SUN_ANG_R * 2.15;
+    let occDir = normalize(F.sunDir.xyz + sunTx * offset);
+    moonAng = sqrt(max(2.0 * (1.0 - dot(dir, occDir)), 0.0));
+    moonOcc = (1.0 - smoothstep(SUN_ANG_R * 1.018 - pix, SUN_ANG_R * 1.018 + pix, moonAng)) * smoothstep(0.01, 0.12, eclipse);
+  }
   var out = vec3f(0.0);
-  if (edge > 0.0) {
+  let photVis = 1.0 - moonOcc;
+  if (edge > 0.0 && photVis > 0.001) {
     let x = min(ang / SUN_ANG_R, 1.0);
     let mu = sqrt(max(1.0 - x * x, 0.0));
     // Eddington chromatic limb darkening (warm amber solar rim, blazing white photosphere core).
     let eddington = pow(max(mu, 1e-4), 0.55);
     let limb = mix(vec3f(1.0) - vec3f(0.397, 0.503, 0.652) * (1.0 - eddington), vec3f(1.0), 0.15 * eddington);
     let rad = F.sunDir.w / (PI * SUN_ANG_R * SUN_ANG_R);
-    out += rad * limb * edge;
+    out += rad * limb * edge * photVis;
   }
   // Subtle physical Mie solar aureole / forward-scatter corona outside the photosphere edge,
   // smoothly windowed to zero well before the c < 0.96 cutoff so no hard semicircle ring can ever appear.
   let aureoleWin = smoothstep(0.96, 0.992, c);
   let aureole = (exp(-ang / (SUN_ANG_R * 4.5)) * 0.32 + exp(-ang / (SUN_ANG_R * 16.0)) * 0.045) * aureoleWin;
   let lowSun = 0.65 + 0.85 * (1.0 - smoothstep(0.04, 0.42, F.sunDir.y));
-  out += F.sunDir.w * (0.045 + 0.022 * F.atmo.x) * lowSun * aureole * (1.0 - edge * 0.85);
+  out += F.sunDir.w * (0.045 + 0.022 * F.atmo.x) * lowSun * aureole * (1.0 - edge * 0.85) * (1.0 - eclipse * 0.82);
+  // Pearly solar corona + sweeping equatorial helmet streamers + ruby chromospheric rim during totality.
+  if (eclipse > 0.45) {
+    let coronaVis = smoothstep(0.45, 0.96, eclipse);
+    let outerMask = smoothstep(SUN_ANG_R * 0.98, SUN_ANG_R * 1.08, moonAng);
+    let phi = atan2(dot(dir, sunTy), dot(dir, sunTx));
+    let rSun = max(ang / SUN_ANG_R, 1.0);
+    let eqAxis = abs(cos(phi - 0.28));
+    let streamers = 0.68 + 0.95 * pow(eqAxis, 2.2) + 0.26 * sin(phi * 5.0 + 1.1) + 0.16 * cos(phi * 11.0 - 0.7) + 0.08 * sin(phi * 19.0 + 2.3);
+    let innerCorona = exp(-(rSun - 1.0) * 2.4) * 1.45 + exp(-(rSun - 1.0) * 0.68) * 0.42 + exp(-(rSun - 1.0) * 0.28) * 0.10 * pow(eqAxis, 1.6);
+    let chromoRing = exp(-pow((rSun - 1.015) * 18.0, 2.0)) * vec3f(1.45, 0.22, 0.34) * 1.15;
+    out += (vec3f(0.90, 0.95, 1.12) * innerCorona * streamers + chromoRing) * outerMask * coronaVis * aureoleWin * 6.8;
+  }
   return out * trans * sunVisDisk;
+}
+
+// Great Comet omen (W.comet / comet.teeth): delicate anti-solar cyan ion tail (splitting into fanged twin rays
+// when omen.y > 1.05), softly curved warm-ivory dust fan, and condensed starry coma nucleus.
+fn cometSky(dir: vec3f) -> vec3f {
+  let cometRaw = simOmenState().y;
+  if (cometRaw <= 0.01 || dir.y <= -0.02) { return vec3f(0.0); }
+  let strength = clamp(cometRaw, 0.0, 1.0);
+  let fanged = smoothstep(1.05, 1.35, cometRaw);
+  // Prominent upper-sky celestial bearing (clearly separated from low afternoon/morning sun).
+  let headDir = normalize(vec3f(-0.22, 0.43, -0.875));
+  let cosA = dot(dir, headDir);
+  if (cosA < 0.78) { return vec3f(0.0); }
+  // Physical anti-solar tail axis pointing away from the Sun (with graceful upward arc).
+  let antiRaw = headDir - F.sunDir.xyz * dot(headDir, F.sunDir.xyz) + vec3f(0.0, 0.42, 0.0);
+  let tailAxis = normalize(antiRaw - headDir * dot(antiRaw, headDir));
+  let sideAxis = normalize(cross(headDir, tailAxis));
+  let rel = dir - headDir * cosA;
+  let s = dot(rel, tailAxis);
+  let p = dot(rel, sideAxis);
+  let r2 = s * s + p * p;
+  let r = sqrt(max(r2, 1e-8));
+  let nucleus = exp(-r2 / (0.0028 * 0.0028)) * 5.8 + exp(-r / 0.012) * 0.62 + exp(-r / 0.032) * 0.14;
+  let alongMask = smoothstep(-0.004, 0.014, s) * smoothstep(0.36, 0.03, s);
+  let sPos = max(s, 0.0);
+  let filNoise = 0.78 + 0.22 * gnoise(vec2f(sPos * 28.0, p * 95.0));
+  // Soft broad curved warm-ivory dust fan (subtler & more organic than a spotlight cone).
+  let pDust = p - 0.28 * sPos * sPos;
+  let wDust = 0.0065 + 0.115 * sPos;
+  let dustTail = exp(-0.5 * (pDust * pDust) / (wDust * wDust)) * exp(-sPos * 6.2) * alongMask * filNoise;
+  // Delicate luminous pale-cyan ion streamer, forking into fine fanged twin filaments when W.comet.teeth is active.
+  let wIon = 0.0026 + 0.016 * sPos;
+  let singleIon = exp(-0.5 * (p * p) / (wIon * wIon));
+  let fangOff = 0.0065 + 0.052 * sPos;
+  let twinIon = (exp(-0.5 * pow((p - fangOff) / (wIon * 0.85), 2.0)) + exp(-0.5 * pow((p + fangOff) / (wIon * 0.85), 2.0)) * 0.72) * 0.75;
+  let ionTail = mix(singleIon, twinIon, fanged) * exp(-sPos * 4.8) * alongMask * (0.85 + 0.15 * filNoise);
+  let eclipse = clamp(simOmenState().x, 0.0, 1.0);
+  let dayDim = mix(1.0, 0.28, smoothstep(0.02, 0.34, F.sunDir.y) * (1.0 - eclipse));
+  let horizonExt = smoothstep(-0.02, 0.08, dir.y);
+  let col = vec3f(1.0, 0.97, 0.91) * nucleus + vec3f(1.0, 0.86, 0.64) * dustTail * 0.44 + vec3f(0.46, 0.78, 1.0) * ionTail * (0.48 + 0.24 * fanged);
+  return col * strength * dayDim * horizonExt * 1.15;
 }
 `;
 
@@ -391,6 +467,7 @@ fn skyRadiance(dirIn: vec3f, withSun: bool) -> vec3f {
   if (withSun) {
     L += sunDisk(dir) * volumeSunVisibility(F.camPos.xyz * 0.001, dir);
     L += lunarDisk(dirIn)*volumeSunVisibility(F.camPos.xyz*.001,dirIn);
+    L += cometSky(dirIn) * (1.0 - volume.color.a);
   }
   return L;
 }

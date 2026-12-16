@@ -290,9 +290,13 @@ export function layUrbanClutter(port, groundAt) {
 
   const country = port._resolvedCountry ?? port.country ?? null;
   const seat = country?.seat ?? country?.places?.[0] ?? null;
-  const storeFill = Number.isFinite(seat?.storeFill) ? Math.max(0, Math.min(1, seat.storeFill)) : 0.55;
+  const rawFill = Number.isFinite(seat?.storeFill) ? Math.max(0, Math.min(1, seat.storeFill)) : 0.55;
+  const prosperity = Number.isFinite(seat?.prosperity) ? Math.max(0, Math.min(1, seat.prosperity)) : 0.55;
+  const isFamine = Boolean(seat?.famine);
+  // Famine empties granary & market stock stacks dramatically; booming prosperity + full stores stack bustling quays.
+  const storeFill = isFamine ? Math.min(rawFill, 0.12) : Math.max(0.08, Math.min(1, rawFill * 0.72 + prosperity * 0.28));
   const simDay = country?.plan?.stats?.day ?? 0;
-  const isFestival = Boolean((seat?.festivalUntil ?? 0) > simDay);
+  const isFestival = Boolean((seat?.festivalUntil ?? 0) > simDay || seat?.tourney);
 
   // 1. Stone quays & timber piers: granite bollards, coiled hawsers, oak casks, crates, grain sacks, cloth bales & handcarts.
   for (const inst of port.waterfront ?? []) {

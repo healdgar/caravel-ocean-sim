@@ -58,6 +58,41 @@ const linearRGB = (rgb) => rgb.map(townLinear);
 // Undyed and cheaply dyed cloth: linen, wool, ochre, madder, indigo, and whatever had faded.
 const TOWN_SHIRTS = Object.freeze([[.62,.57,.46],[.55,.50,.40],[.46,.40,.30],[.40,.31,.20],[.50,.36,.17],[.42,.14,.09],[.16,.22,.31],[.30,.30,.28],[.58,.52,.36],[.24,.17,.12]]);
 const TOWN_LOWER = Object.freeze([[.11,.09,.075],[.09,.10,.12],[.16,.12,.08],[.20,.16,.11],[.07,.07,.08],[.24,.11,.07],[.13,.15,.19]]);
+// Destitute / villein coarse undyed homespun wool & burlap (slots 16..23).
+const TOWN_POOR_SHIRTS = Object.freeze([[.42,.38,.31],[.36,.31,.25],[.31,.27,.22],[.46,.41,.33]]);
+const TOWN_POOR_LOWER = Object.freeze([[.10,.085,.070],[.085,.075,.062],[.12,.10,.080],[.075,.068,.058]]);
+// Clerical & academic vestments (slots 24..29): Benedictine, Franciscan, Cistercian, Parish Priest, Bishop/Prelate, Scholar.
+const TOWN_CLERGY_PALETTE = Object.freeze([
+  { shirt: [.044, .043, .046], lower: [.035, .034, .038], elite: false, tonsure: true },  // 24: Benedictine monk / nun
+  { shirt: [.135, .092, .056], lower: [.092, .064, .040], elite: false, tonsure: true },  // 25: Franciscan friar / Poor Clare
+  { shirt: [.54, .49, .40],    lower: [.40, .36, .29],    elite: false, tonsure: true },  // 26: Cistercian / Carthusian
+  { shirt: [.048, .048, .052], lower: [.038, .038, .042], elite: false, tonsure: false }, // 27: Parish priest / chaplain
+  { shirt: [.24, .056, .145],  lower: [.15, .040, .092],  elite: true,  tonsure: false }, // 28: Bishop / abbot / prelate
+  { shirt: [.076, .090, .135], lower: [.052, .060, .086], elite: false, tonsure: false }, // 29: Scholar / physician
+]);
+// Noble / Magistrate house-hue broadcloth & velvet livery (slots 30..35, indexed by houseHue / 60°).
+const TOWN_NOBLE_PALETTE = Object.freeze([
+  { shirt: [.32, .062, .052], lower: [.11, .042, .040] }, // 30: Madder crimson (0° / military order)
+  { shirt: [.34, .23, .068],  lower: [.14, .10, .052] },  // 31: Venetian ochre-gold (60°)
+  { shirt: [.085, .19, .095], lower: [.055, .095, .058] },// 32: Lincoln emerald wool (120°)
+  { shirt: [.072, .16, .185], lower: [.048, .085, .10] }, // 33: Verdigris teal silk (180°)
+  { shirt: [.075, .115, .24], lower: [.048, .065, .13] }, // 34: Woad sapphire velvet (240°)
+  { shirt: [.22, .072, .165], lower: [.10, .045, .088] }, // 35: Murrey plum damask (300°)
+]);
+// Royalty & Sovereign court brocade (slots 36..39).
+const TOWN_ROYAL_PALETTE = Object.freeze([
+  { shirt: [.38, .055, .058], lower: [.18, .040, .045] }, // 36: Royal crimson & gold
+  { shirt: [.068, .105, .28], lower: [.045, .060, .14] }, // 37: Royal azure velvet
+  { shirt: [.24, .052, .19],  lower: [.11, .035, .095] }, // 38: Imperial Tyrian purple
+  { shirt: [.38, .27, .072],  lower: [.16, .11, .048] },  // 39: Sovereign gold damask
+]);
+// C&C genetic hair bands (p.hair: 0=dark, 1=brown, 2=fair, 3=red) for European residents.
+const TOWN_HAIR_BY_CODE = Object.freeze([
+  [24, 20, 18],   // 0: dark / raven
+  [66, 44, 28],   // 1: chestnut brown
+  [168, 134, 82], // 2: fair / honey blonde
+  [148, 66, 26],  // 3: auburn / red
+]);
 const TOWN_PEOPLE_EUROPEAN = Object.freeze([
   { skin: [226, 178, 148], hair: [62, 41, 28], face: [.98, 1.02, .003, 1] },
   { skin: [214, 164, 124], hair: [24, 20, 18], face: [1.03, .98, -.004, .96] },
@@ -137,13 +172,62 @@ export function buildTownGenomesData(streets, people, { indigenous = false, folk
       genome = sampleFounderHumanGenome(pool, worldSeed, { sexXY, personId: pid });
     }
     if (soul) {
+      // Gently align diploid stature alleles with real C&C person genetics (without mutating cached pedigree objects).
+      if (Number.isFinite(soul.stature) && genome.maternal && genome.paternal) {
+        const stBias = Math.round((soul.stature - 5) * 0.45);
+        if (stBias !== 0) {
+          const mat = genome.maternal.slice(), pat = genome.paternal.slice();
+          for (let li = 0; li < 4; li++) {
+            mat[li] = Math.max(0, Math.min(15, mat[li] + stBias));
+            pat[li] = Math.max(0, Math.min(15, pat[li] + stBias));
+          }
+          genome = { ...genome, maternal: mat, paternal: pat };
+        }
+      }
       soul.genome = genome;
-      const nutr = Number.isFinite(soul.fed) && soul.fed > 0 ? Math.max(0.78, Math.min(1.12, 0.86 + 0.16 * soul.fed)) : 1.0;
+      const fedN = Number.isFinite(soul.fed) && soul.fed > 0 ? Math.max(0.78, Math.min(1.12, 0.86 + 0.16 * soul.fed)) : 1.0;
+      const hungerPenalty = Number.isFinite(soul.hunger) && soul.hunger > 0 ? (1 - Math.min(0.32, soul.hunger * 0.32)) : 1.0;
+      const sickPenalty = soul.sick ? 0.90 : 1.0;
+      const nutr = Math.max(0.72, Math.min(1.12, fedN * hungerPenalty * sickPenalty));
       soul.biometrics = expressHumanPhenotype(genome, { ageYears: soul.age ?? 28, nutrition: nutr });
     }
     packHumanGenome(genome, out, i * HUMAN_GENOME_WORDS);
   }
   return out;
+}
+
+// Maps a real Castle & Commons person onto their semantic look slot (0..47) in `townLooks` so social rank,
+// noble house livery, monastic/clerical vestments, widow mourning, C&C hair genetics, and illness/hunger show live.
+export function resolveTownLookSlot(soul, seed = 0, { indigenous = false } = {}) {
+  const s = Math.abs(seed | 0);
+  if (indigenous) {
+    const isChief = Boolean(soul && (soul.monarch || soul.royal || soul.notable || (soul.socialTier ?? 0) >= 5));
+    if (isChief) return (s % Math.max(1, Math.floor(TOWNSFOLK_LOOKS / ELITE_LOOK_EVERY))) * ELITE_LOOK_EVERY;
+    const raw = s % TOWNSFOLK_LOOKS;
+    return (raw % ELITE_LOOK_EVERY) === 0 ? ((raw + 1) % TOWNSFOLK_LOOKS) : raw;
+  }
+  if (!soul) return s % 16;
+  const hair = Number.isInteger(soul.hair) ? (soul.hair & 3) : (s & 3);
+  const voc = typeof soul.vocation === 'string' ? soul.vocation.toLowerCase() : '';
+  if (voc === 'bishop') return 28;
+  if (voc === 'friar') return 25;
+  if (voc === 'monk' || voc === 'nun') return (s % 3 === 0) ? 26 : 24;
+  if (voc === 'priest') return 27;
+  if (voc === 'scholar') return 29;
+  if (voc === 'knight-order') return 30;
+  if (soul.monarch || soul.royal || (Number.isInteger(soul.socialTier) && soul.socialTier >= 7)) {
+    return 36 + (s & 3);
+  }
+  if ((Number.isInteger(soul.socialTier) && soul.socialTier >= 5) || soul.notable) {
+    if (Number.isFinite(soul.houseHue)) {
+      return 30 + (Math.round((((soul.houseHue % 360) + 360) % 360) / 60) % 6);
+    }
+    return 30 + (s % 6);
+  }
+  if (soul.widowed) return 40 + hair;
+  if (soul.sick || (Number.isFinite(soul.hunger) && soul.hunger > 0.65)) return 44 + hair;
+  if (Number.isInteger(soul.socialTier) && soul.socialTier <= 1) return 16 + ((s & 1) * 4) + hair;
+  return ((s & 3) * 4) + hair;
 }
 
 export function townLooks(random, indigenous, cultureId, port = null) {
@@ -164,17 +248,64 @@ export function townLooks(random, indigenous, cultureId, port = null) {
       continue;
     }
     const pick = (list) => list[Math.floor(random() * list.length) % list.length];
-    // Deterministic evenly-spaced demographic slots across 0..47 so walker `look % 48` matches the port's census share.
+    // Deterministic evenly-spaced demographic slots across 0..47 so census share matches the port's historical records.
     const isAfricanSlot = africanCount > 0 && (((i * africanCount) % TOWNSFOLK_LOOKS) < africanCount);
     const person = isAfricanSlot ? TOWN_PEOPLE_AFRICAN[i % TOWN_PEOPLE_AFRICAN.length] : pick(TOWN_PEOPLE_EUROPEAN);
-    data.set(pick(TOWN_SHIRTS), at);
-    data.set(pick(TOWN_LOWER), at + 4);
-    data.set(linearRGB(person.skin), at + 8);
+    let shirt = pick(TOWN_SHIRTS);
+    let lower = pick(TOWN_LOWER);
+    let skinLin = linearRGB(person.skin);
+    let hairRgb = isAfricanSlot ? person.hair : TOWN_HAIR_BY_CODE[i & 3];
+    let isElite = false;
+    let isTonsure = false;
+    if (i >= 16 && i < 24) {
+      // Destitute / villein poor: coarse undyed homespun.
+      shirt = TOWN_POOR_SHIRTS[i % TOWN_POOR_SHIRTS.length];
+      lower = TOWN_POOR_LOWER[i % TOWN_POOR_LOWER.length];
+    } else if (i >= 24 && i < 30) {
+      // Monastic, clerical & academic vestments.
+      const cl = TOWN_CLERGY_PALETTE[i - 24];
+      shirt = cl.shirt;
+      lower = cl.lower;
+      isElite = cl.elite;
+      isTonsure = cl.tonsure && model === 0;
+    } else if (i >= 30 && i < 36) {
+      // Burghers, magistrates & nobles (house-hue broadcloth/velvet + elite attire).
+      const nb = TOWN_NOBLE_PALETTE[i - 30];
+      shirt = nb.shirt;
+      lower = nb.lower;
+      isElite = true;
+    } else if (i >= 36 && i < 40) {
+      // Royalty & sovereign court brocade.
+      const ry = TOWN_ROYAL_PALETTE[i - 36];
+      shirt = ry.shirt;
+      lower = ry.lower;
+      isElite = true;
+    } else if (i >= 40 && i < 44) {
+      // Widows & widowers: solemn black/charcoal 1550s Iberian mourning cloth (`luto`).
+      shirt = [.044, .042, .045];
+      lower = [.034, .033, .036];
+    } else if (i >= 44) {
+      // Sick / famished citizens: visibly wan, desaturated complexion & threadbare worn cloth.
+      shirt = [.34, .32, .27];
+      lower = [.09, .085, .078];
+      if (!isAfricanSlot) {
+        const luma = skinLin[0] * 0.299 + skinLin[1] * 0.587 + skinLin[2] * 0.114;
+        skinLin = [
+          Math.max(0.22, skinLin[0] * 0.72 + luma * 0.22),
+          Math.max(0.18, skinLin[1] * 0.78 + luma * 0.20),
+          Math.max(0.14, skinLin[2] * 0.80 + luma * 0.18),
+        ];
+      }
+    }
+    data.set(shirt, at);
+    data.set(lower, at + 4);
+    data.set(skinLin, at + 8);
     data[at + 11] = model;
-    data.set(linearRGB(person.hair), at + 12);
-    const fullComp = townComponentMaskForLook(model, i, null, i % ELITE_LOOK_EVERY === 0);
+    data.set(linearRGB(hairRgb), at + 12);
+    const fullComp = townComponentMaskForLook(model, i, null, isElite);
     const sex = model ? 'female' : 'male';
-    const { dress, compMask } = reconcileColonialGroomAndComp(colonialGroomMask(sex, i), fullComp, sex, { seed: i });
+    const rawGroom = isTonsure ? 0 : colonialGroomMask(sex, i);
+    const { dress, compMask } = reconcileColonialGroomAndComp(rawGroom, fullComp, sex, { seed: i });
     data[at + 15] = dress / DRESS_MASK_SCALE;
     data.set(person.face, at + 16);
     data[at + 19] = packCrewFaceW(person.face[3], compMask, false);
@@ -310,7 +441,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
   };
 
   let activePort = null, crowd = null, frameCount = 0, lastCameraX = NaN, lastCameraZ = NaN;
-  let worldOffsetX = 0, worldOffsetZ = 0;
+  let worldOffsetX = 0, worldOffsetZ = 0, simPlagueQuiet = 0;
   let engagedIdx = -1, engagedX = 0, engagedZ = 0;
   const portDistanceTo = (port, x, z) => {
     const lx = x - worldOffsetX, lz = z - worldOffsetZ;
@@ -439,6 +570,17 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     const activeCapacity = [Math.min(capacity[0], maxActivePerBody), Math.min(capacity[1], maxActivePerBody)];
     const countWords = new Uint32Array(TOWNSFOLK_COUNT_WORDS);
     for (let m = 0; m < MODELS; m++) countWords.set([0, 1, 1, 0], m * TOWNSFOLK_DISPATCH_WORDS);
+    // Map each real C&C citizen's `walker.look` (word 10) directly to their authentic semantic look slot
+    // (social rank, noble house livery, monastic/clerical vestments, widow mourning, C&C hair genetics & illness/hunger).
+    if (Array.isArray(streets.souls) && streets.souls.length) {
+      const lookW = new Uint32Array(walkerFloats.buffer, walkerFloats.byteOffset, Math.min(people * WALKER_WORDS, walkerFloats.length));
+      for (let i = 0; i < people && i < streets.souls.length; i++) {
+        const soul = streets.souls[i];
+        if (!soul) continue;
+        const seedVal = Number.isInteger(soul.id) ? soul.id : (lookW[i * WALKER_WORDS + 10] || i);
+        lookW[i * WALKER_WORDS + 10] = resolveTownLookSlot(soul, seedVal, { indigenous });
+      }
+    }
     const genomesData = buildTownGenomesData(streets, people, { indigenous, folkCulture, port });
 
     // Reuse persistent GPU buffers, posed pool, batches, and posers in place whenever existing capacity fits,
@@ -574,6 +716,8 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     crowdWords[28] = activeCapacity[0]; crowdWords[29] = activeCapacity[1]; crowdWords[30] = people; crowdWords[31] = 0;
     crowdFloats[CROWD_WORLD_OFFSET_WORD] = worldOffsetX;
     crowdFloats[CROWD_WORLD_OFFSET_WORD + 1] = worldOffsetZ;
+    crowdFloats[CROWD_WORLD_OFFSET_WORD + 2] = simPlagueQuiet;
+    crowdFloats[CROWD_WORLD_OFFSET_WORD + 3] = 0;
     crowdFloats[CROWD_ENGAGE_WORD] = engagedIdx >= 0 ? (engagedIdx + 1) : 0;
     crowdFloats[CROWD_ENGAGE_WORD + 1] = engagedX;
     crowdFloats[CROWD_ENGAGE_WORD + 2] = engagedZ;
@@ -644,6 +788,19 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
       if (crowd) {
         crowd.crowdHours[CROWD_WORLD_OFFSET_WORD] = nx;
         crowd.crowdHours[CROWD_WORLD_OFFSET_WORD + 1] = nz;
+        crowd.crowdHours[CROWD_WORLD_OFFSET_WORD + 2] = simPlagueQuiet;
+        device.queue.writeBuffer(crowd.uniform, CROWD_WORLD_OFFSET_WORD * 4, crowd.crowdWords, CROWD_WORLD_OFFSET_WORD, 4);
+      }
+    },
+    // Live town atmosphere mood (plague/quarantine quiets streets via crowd.worldOffset.z on GPU).
+    setSimMood({ plagueQuiet = 0 } = {}) {
+      const pq = Math.max(0, Math.min(0.75, Number.isFinite(plagueQuiet) ? plagueQuiet : 0));
+      if (Math.abs(pq - simPlagueQuiet) < 0.015) return;
+      simPlagueQuiet = pq;
+      if (crowd) {
+        crowd.crowdHours[CROWD_WORLD_OFFSET_WORD] = worldOffsetX;
+        crowd.crowdHours[CROWD_WORLD_OFFSET_WORD + 1] = worldOffsetZ;
+        crowd.crowdHours[CROWD_WORLD_OFFSET_WORD + 2] = pq;
         device.queue.writeBuffer(crowd.uniform, CROWD_WORLD_OFFSET_WORD * 4, crowd.crowdWords, CROWD_WORLD_OFFSET_WORD, 4);
       }
     },

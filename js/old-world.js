@@ -23,7 +23,7 @@ const OLD_WORLD_METRES_PER_DEGREE = 111195;
 export const OLD_WORLD_NO_TREES = Object.freeze({ none: true });
 
 // What a board's furlong is put to. The order is the order a shader will read them in.
-export const OLD_WORLD_LAND = Object.freeze({ CITY: 0, GARDEN: 1, OLIVES: 2, VINES: 3, CORN: 4, FALLOW: 5, PASTURE: 6, SCRUB: 7, WOOD: 8 });
+export const OLD_WORLD_LAND = Object.freeze({ CITY: 0, GARDEN: 1, OLIVES: 2, VINES: 3, CORN: 4, FALLOW: 5, PASTURE: 6, SCRUB: 7, WOOD: 8, BURNT: 9 });
 
 // People by year, read from period counts and later estimates, to the nearest few thousand; where
 // the record is thin the figure is a judgement. A city's ground follows from its people. `port` is the
@@ -574,7 +574,7 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
   const roadNear = roads.length ? indexRoads(roads, region) : null;
   // Trees line a road near the town and by stretches beyond it.
   const roadLined = (way, x, z) => beyondTown(x, z) < 600 || unit(oldWorldHash(way.id, Math.floor(way.arc / 260), 0x2ffd72db)) < 0.5;
-  const VEGETATION = isTropical ? [0, 0.24, 0.28, 0, 0, 0, 0, 0, 0.96] : [0, 0, 0, 0, 0, 0, 0, 0, 0.96];
+  const VEGETATION = isTropical ? [0, 0.24, 0.28, 0, 0, 0, 0, 0, 0.96, 0] : [0, 0, 0, 0, 0, 0, 0, 0, 0.96, 0];
   const SOME_TREES = 0.19;
 
   // What stands at a point of dry ground: its use, and how much of it bears trees (as the vegetation mask counts it).

@@ -41,7 +41,7 @@ import { withNeuralPbrTradeVessels } from './wgsl/neural-pbr.js';
 import { SHIP_CONTINUUM_BODIES, SHIP_CONTINUUM_MATERIAL, SHIP_CONTINUUM_TURN_WGSL, loadShipContinuum, shipContinuumTurn, uploadShipClusterClasses, createShipClusterPartition } from './ship-continuum.js';
 import { CONTINUUM_KIND, CONTINUUM_DAMAGED, CONTINUUM_IMPORTANT_FLAG, CONTINUUM_HEADER, CONTINUUM_TYPE, CONTINUUM_TYPE_WORDS, continuumAtlasMetaWords, continuumRoom } from './continuum-format.js';
 import { CONTINUUM_RECORD_WGSL } from './wgsl/continuum-cut.js';
-import { VESSEL_COLOURS_WGSL } from './wgsl/ship-colours.js';
+import { VESSEL_COLOURS_WGSL, VESSEL_COLOURS_QUARANTINE, VESSEL_COLOURS_EXPEDITION } from './wgsl/ship-colours.js';
 import { DEFAULT_SHIP_COLORS, crownShipColors, getShipColorsInfo } from './ship-colors.js';
 import { portCrownByName } from './coastal-world.js';
 import { SHIP_RIDER_HEADER, SHIP_DRAPED_SAILS, SHIP_DRAPED_OARS, SHIP_DRAPED_BLOCK, SHIP_DRAPED_CANVAS, SHIP_DRAPED_OARED, SHIP_DRAPED_HELM } from './wgsl/ship-kinds.js';
@@ -4176,7 +4176,41 @@ export function buildTradeVesselRoutes(
       merchant: sh.merchant ?? null,
       crew: Array.isArray(sh.crew) ? sh.crew : [],
       pilot: sh.captain ?? null,
+      ...(Number.isFinite(sh.hullCond) ? { hullCond: sh.hullCond } : {}),
+      ...(Number.isFinite(sh.voyageDays) ? { voyageDays: sh.voyageDays } : {}),
+      ...(sh.quarantined ? { quarantined: true } : {}),
+      ...(sh.expedition ? { expedition: true } : {}),
+      ...(Number.isFinite(sh.houseHue) ? { houseHue: sh.houseHue } : {}),
     };
+    if (sh.quarantined) {
+      // Hold quarantined ships strictly in the outer roadstead anchorage flying the yellow-and-black Quarantine Jack.
+      const qAnchor = sh.berth ? { x: ox + sh.berth.x, z: oz + sh.berth.z } : (destAnchor ?? { x: ox, z: oz });
+      let qSpot = null;
+      for (let dist = 210; dist <= 520 && !qSpot; dist += 65) {
+        for (let a = 0; a < 16 && !qSpot; a++) {
+          const ang = (a / 16) * Math.PI * 2 + (hashU32(sh.id | 0, 73) % 16) * 0.39;
+          const ax = qAnchor.x + Math.cos(ang) * dist, az = qAnchor.z + Math.sin(ang) * dist;
+          if (!isSafeWater(ax, az, minDepth, berthClear)) continue;
+          if (occupiedBerths.some((e) => Math.hypot(e.x - ax, e.z - az) < 55)) continue;
+          qSpot = { x: ax, z: az, rot: ang + Math.PI * 0.5 };
+        }
+      }
+      if (qSpot) {
+        occupiedBerths.push({ x: qSpot.x, z: qSpot.z, length: reqLength });
+        routes.push({
+          id: `ship:${sh.id}`, shipId: sh.id, mode: 'sea', phase: 'dock',
+          archetype: carrack ? 3 : 1,
+          scale,
+          depart: sh.t0 ?? 0, arrive: sh.t1 ?? 1, until: sh.until ?? 0, waited: sh.waited ?? 0, bi: sh.bi ?? -1,
+          berth: { key: `quarantine:${sh.id}`, x: qSpot.x, y: seaLevel, z: qSpot.z, rot: qSpot.rot, shore: false, anchored: true, length: reqLength, appX: 0, appZ: 0, place: shPlace },
+          portBerths,
+          pts: poly?.pts ?? null, totalLen: poly?.totalLen ?? 0,
+          phaseOffset: (hashU32(sh.id | 0, 17) % 1000) / 1000,
+          ...shipMeta,
+        });
+        continue;
+      }
+    }
     if (sh.phase === 'dock' && sh.berth) {
       const berthYaw = boardRotToShipYaw(sh.berth.rot);
       const safeB = resolveUnoccupiedBerth(
@@ -4581,11 +4615,20 @@ export function buildTradeVesselRoutes(
   return routes.slice(0, MAX_TRADE_VESSELS);
 }
 
-// The code of the colours a trade vessel wears (js/ship-colors.js SHIP_COLORS): her home port's crown's, else her port
-// of departure's, else `localCrown`'s.
+// The code of the colours a trade vessel wears (js/ship-colors.js SHIP_COLORS): quarantine jack if quarantined,
+// war expedition banner if sailing on an expedition, else her home port's crown's, else `localCrown`'s.
 export function tradeVesselColoursCode(route, localCrown = null) {
+  if (route?.quarantined) return VESSEL_COLOURS_QUARANTINE;
+  if (route?.expedition) return VESSEL_COLOURS_EXPEDITION;
   const crown = portCrownByName(route?.homePort) ?? portCrownByName(route?.from) ?? localCrown;
   return (crownShipColors(crown) ?? getShipColorsInfo(DEFAULT_SHIP_COLORS)).code;
+}
+
+// Baseline sea-voyage hull & sail weathering [0..1] from C&C `vessel.hull` condition and elapsed `voyageDays`.
+export function computeTradeVesselSeaWear(route) {
+  const cond = Number.isFinite(route?.hullCond) ? Math.max(0.15, Math.min(1, route.hullCond)) : 1;
+  const days = Number.isFinite(route?.voyageDays) ? Math.max(0, route.voyageDays) : 0;
+  return Math.max(0, Math.min(1, (1 - cond) * 0.85 + Math.min(0.28, (days / 35) * 0.28)));
 }
 
 /**
@@ -6645,8 +6688,13 @@ fn tradeVesselContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVa
   let slack = select(0.0, (bitcast<f32>(continuumStepWord(s.model, held, 1u)) + bitcast<f32>(continuumStepWord(s.model, held, 2u))) * continuumScale(s.record), continuumShadowShare(s.instance) > 0u);
   (*v).state = vec3f(s.wear, material, slack);
   let identity = u32(max(bitcast<f32>(s.record.spare.x), 0.0));
-  // Her archetype, and above it the code of the colours she wears (her identity's bits 12-15).
-  (*v).ids = vec4u(u32(max(0.0, floor(material))), min(s.model, ${TRADE_VESSEL_ARCHETYPES - 1}u) | (((identity >> 12u) & 15u) << 8u), identity >> 16u, bitcast<u32>(max(s.record.place.w, 0.25)));
+  // Archetype (bits 0..7), flag colours code (bits 8..11 from identity bits 12..15), baseline sea-wear nibble (bits 12..15 from identity bits 8..11).
+  (*v).ids = vec4u(
+    u32(max(0.0, floor(material))),
+    min(s.model, ${TRADE_VESSEL_ARCHETYPES - 1}u) | (((identity >> 12u) & 15u) << 8u) | (((identity >> 8u) & 15u) << 12u),
+    identity >> 16u,
+    bitcast<u32>(max(s.record.place.w, 0.25))
+  );
   (*v).turn = s.record.turn;
   let word = select(continuumType(s.model, ${SHIP_CONTINUUM_MATERIAL.splat}u), s.word, s.what == CONTINUUM_FAR_ENTRY);
   let colour = vec3f(f32(word & 255u), f32((word >> 8u) & 255u), f32((word >> 16u) & 255u)) / 255.0;
@@ -7024,10 +7072,23 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
   } else if (m == 26u) {
     albedo = vec3f(0.020, 0.042, 0.10);
   } else if (m == 29u || m == 30u) {
-    // Her colours: the bunting of her ensign (29) and masthead pennant (30), woven in her crown's pattern.
+    // Her colours: the bunting of her ensign (29) and masthead pennant (30), woven in her crown's or quarantine/expedition pattern.
     isBunting = true;
-    albedo = vesselColoursPattern(clamp(in.uv.x, 0.0, 1.0), clamp(in.uv.y, 0.0, 1.0), i32(in.ids.y >> 8u), m == 30u, 1.0 - smoothstep(0.35, 1.2, weaveAA * 120.0), uvFw);
+    albedo = vesselColoursPattern(clamp(in.uv.x, 0.0, 1.0), clamp(in.uv.y, 0.0, 1.0), i32((in.ids.y >> 8u) & 15u), m == 30u, 1.0 - smoothstep(0.35, 1.2, weaveAA * 120.0), uvFw);
     rough = 0.86;
+  }
+  // Baseline sea-voyage weathering from sim hull condition & voyage length (salt-bleached planking, algae line, salt-stained canvas).
+  let seaWear = f32((in.ids.y >> 12u) & 15u) / 15.0;
+  if (seaWear > 0.04) {
+    if (isWoodMat(m)) {
+      let algaeMask = smoothstep(0.65, -0.15, tvMetres.y - draftRatio * 0.4) * seaWear;
+      albedo = mix(albedo, vec3f(0.115, 0.102, 0.086), seaWear * 0.42);
+      albedo = mix(albedo, vec3f(0.042, 0.072, 0.036), algaeMask * 0.48);
+      rough = mix(rough, 0.94, seaWear * 0.45);
+    } else if (isSail) {
+      albedo = mix(albedo, vec3f(0.31, 0.26, 0.19), seaWear * 0.45);
+      rough = mix(rough, 0.96, seaWear * 0.30);
+    }
   }
 
   if (tvWet > 0.01 && m != 3u && m != 8u && m != 11u && m != 22u && m != 25u) {
@@ -8928,6 +8989,7 @@ export async function createTradeVessels({
 
   // Her rest pose pass's group: her own scarred copy of the assembly posed into her slot's run of the pose buffer, on
   // the frame's clock.
+  let visualOverride = null;
   function bindDamagedPose(v) {
     const d = v.damaged;
     if (!d) return;
@@ -9106,8 +9168,9 @@ export async function createTradeVessels({
         ? (outUnits > 0 ? outUnits : inUnits * 0.45) + qtyUnits
         : (inUnits + qtyUnits);
     const capUnits = Math.max(8, Number(route?.tonnage) > 0 ? Number(route.tonnage) * 0.75 : (arch.unmasted ? 10 : 36));
-    const phaseDefaultFill = route?.phase === 'dock' ? 0.52 : (route?.phase === 'in' ? 0.82 : 0.68);
-    const fill = cargoUnits > 0 ? Math.max(0.22, Math.min(1.0, cargoUnits / capUnits)) : phaseDefaultFill;
+    const hasBoardManifest = route?.shipId != null;
+    const phaseDefaultFill = hasBoardManifest ? 0.05 : (route?.phase === 'dock' ? 0.52 : (route?.phase === 'in' ? 0.82 : 0.68));
+    const fill = cargoUnits > 0 ? Math.max(0.05, Math.min(1.0, cargoUnits / capUnits)) : phaseDefaultFill;
 
     let refL = arch.length;
     let refB = arch.beam;
@@ -10770,6 +10833,12 @@ export async function createTradeVessels({
       if (totalIntact < fleetCapacity) {
         // Assign intactSlot for BOTH whole and damaged vessels so GPU wave hydro continues riding real waves while flooding.
         v.intactSlot = totalIntact >>> 0;
+        const ovFlags = visualOverride;
+        const baseColours = (ovFlags?.quarantineFleet || (ovFlags?.quarantineIndex === vi))
+          ? VESSEL_COLOURS_QUARANTINE
+          : (ovFlags?.expeditionIndex === vi ? VESSEL_COLOURS_EXPEDITION : (v.route.colours ?? 0));
+        const seaWear = Number.isFinite(ovFlags?.seaWear) ? Math.max(0, Math.min(1, ovFlags.seaWear)) : computeTradeVesselSeaWear(v.route);
+        const wearNibble = Math.round(seaWear * 15) & 15;
         scene.place(totalIntact, {
           position: [ai.x, effY, ai.z], scale: v.scaleMul, turn: shipContinuumTurn(ai.yaw, effPitch, effRoll), type: v.archIndex,
           kind: drawnDamaged ? CONTINUUM_KIND.RIDER : CONTINUUM_KIND.DRAPED,
@@ -10777,8 +10846,9 @@ export async function createTradeVessels({
           pose: drawnDamaged ? headersAt + wreck.slot * SHIP_RIDER_HEADER : v.archIndex * drapedRows,
           seed: v.identity,
           reach: drawnDamaged ? typeRadius[v.archIndex] * v.scaleMul + 20 : 0,
-          // Her identity word: her hash's low bits, her colours' code (bits 12-15) and her damaged slot above them.
-          identity: (v.identity & 4095) + (v.route.colours ?? 0) * 4096 + (drawnDamaged ? (wreck.slot + 1) * 65536 : 0), phase: phaseAnim, motion, furl,
+          // Her identity word: hash low byte (bits 0..7), baseline sea-wear nibble (bits 8..11),
+          // flag colours code (bits 12..15), and damaged slot (bits 16..23).
+          identity: (v.identity & 255) + wearNibble * 256 + (baseColours & 15) * 4096 + (drawnDamaged ? (wreck.slot + 1) * 65536 : 0), phase: phaseAnim, motion, furl,
         });
         totalIntact++;
       }
@@ -11267,6 +11337,9 @@ export async function createTradeVessels({
         }
       }
       return worldFiresScratch;
+    },
+    setVisualOverride(ov = null) {
+      visualOverride = ov ? { ...ov } : null;
     },
     setBoardClock(day, rate, elapsedSec = NaN) {
       if (Number.isFinite(day)) boardDay = day;

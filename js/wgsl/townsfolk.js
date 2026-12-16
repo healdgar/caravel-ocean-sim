@@ -183,14 +183,23 @@ fn wayAtLat(w:Walker,metres:f32,latFrac:f32)->TownSpot {
 fn wayAt(w:Walker,metres:f32,lane:f32)->TownSpot {
   return wayAtLat(w,metres,lane*w.side);
 }
-// Age-scaled walking pace: elders smoothly transition from full adult pace (1.0x at <=55 yrs)
-// to a calmer, dignified stroll (~0.62x at 82+ yrs) while mounted riders & caravan poses keep 1.0x.
+// Age-scaled & weather-responsive walking pace: elders stroll calmly (~0.62x at 82+ yrs), while pedestrians caught
+// in heavy rain hustle briskly (+26%) toward shelter; mounted riders & caravan poses keep 1.0x.
+fn townOutdoorCap()->f32 {
+  let dayOpen=0.1+0.9*smoothstep(-0.1,0.14,F.sunDir.y);
+  let rainAmt=clamp(max(rainWeather().z,F.reserved.x*select(0.0,1.0,F.reserved.y<0.5||(F.reserved.y>1.5&&F.reserved.y<2.5))),0.0,1.0);
+  let rainShelter=1.0-0.55*smoothstep(0.18,0.85,rainAmt);
+  let plagueQuiet=1.0-clamp(crowd.worldOffset.z,0.0,0.75);
+  return max(0.08,dayOpen*rainShelter*plagueQuiet);
+}
 fn walkerEffSpeed(w:Walker,id:u32)->f32 {
   if((w.flags&48u)!=0u){return w.speed;}
   let realAge=(w.flags>>8u)&127u;
   let st=humanLifeStageFromAge(realAge,id,true,false);
   let agePace=mix(1.0,0.62,smoothstep(55.0,82.0,st.w));
-  return max(w.speed*agePace,0.28);
+  let rainAmt=clamp(max(rainWeather().z,F.reserved.x*select(0.0,1.0,F.reserved.y<0.5||(F.reserved.y>1.5&&F.reserved.y<2.5))),0.0,1.0);
+  let rainHustle=1.0+0.26*smoothstep(0.20,0.85,rainAmt);
+  return max(w.speed*agePace*rainHustle,0.28);
 }
 // What to add to the clock so that their day, which follows from the time, goes on from this point of it.
 fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
@@ -221,7 +230,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
   }
   if(isVendor){
     let vTime=F.camPos.w;
-    if(w.abroad>.1+.9*smoothstep(-.1,.14,F.sunDir.y)){
+    if(!isEngaged&&w.abroad>townOutdoorCap()){
       intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
       return;
     }
@@ -261,7 +270,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
     return;
   }
   let time=F.camPos.w;
-  if(w.abroad>.1+.9*smoothstep(-.1,.14,F.sunDir.y)){
+  if(!isEngaged&&w.abroad>townOutdoorCap()){
     intents[id.x]=TownIntent(vec4f(0.0),vec4f(0.0),vec4u(TOWN_GRID_EMPTY,0u,0u,0u));
     return;
   }
@@ -385,7 +394,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
     }else if(isVendor){
       // Stationary/tending marketplace stall vendor: stands behind their stall counter facing customers, gently
       // shifts weight along the counter, and turns softly toward approaching shoppers or the ashore captain.
-      if(w.abroad>.1+.9*smoothstep(-.1,.14,F.sunDir.y)){
+      if(!isEngaged&&w.abroad>townOutdoorCap()){
         if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
         return;
       }
@@ -464,8 +473,8 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
         worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(vPos.x+crowd.worldOffset.x,vPos.y,vPos.z+crowd.worldOffset.y,0.36),vec4f(bodyHeading,0.0,0.0,f32(bFlags)));
       }
     }else{
-    // After dark most are home — never despawn an actively engaged citizen mid-conversation.
-    if(!isEngaged&&w.abroad>.1+.9*smoothstep(-.1,.14,F.sunDir.y)){
+    // After dark, in heavy rain, or during severe plague/quarantine most shelter indoors — never despawn an engaged citizen.
+    if(!isEngaged&&w.abroad>townOutdoorCap()){
       if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
       return;
     }
